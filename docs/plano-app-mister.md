@@ -1,9 +1,9 @@
 # Plano — app do Mister (Android e iPhone)
 
-Versão 1 · 15/12/2026 · A APROVAR
+Versão 2 · 15/12/2026 · A APROVAR
 
 > Versão 2.1 do plano dos agentes da DMS (mesma numeração das decisões). Público: a DMS; o que a loja vê vai nos textos
-> "(exemplo)". Fontes oficiais lidas em 14 e 15/12/2026 (seções 7 e 8). [confirmar] = sem fonte confiável; [proposta] =
+> "(exemplo)". Fontes oficiais lidas em 14 e 15/12/2026 (seções 12 e 13). [confirmar] = sem fonte confiável; [proposta] =
 > sugestão nossa; [conta] = conta nossa. Protótipo: `mockups/regem-mister-app.html`.
 
 ## 0. O pedido do dono (15/12/2026)
@@ -23,6 +23,11 @@ Um **app do Mister para Android e iPhone**, além do WhatsApp:
 
 E a regra do mesmo dia: presidente e C&O recebem resultado e fato do negócio, em linguagem de usuário; o que é da DMS
 nunca aparece para a loja.
+
+**À tarde, depois do protótipo** ("ela já está boa"), o dono pediu (versão 2, D-AG-88 a D-AG-93): mais ajustes; trocar de
+loja também por voz ("quero alternar para a loja do Centro"); relatórios gerais das lojas, como o faturamento de cada uma
+e "quantos hambúrgueres vendeu nos turnos de ontem em todas as lojas", com o agregado como opção; relatórios com mais
+desenho, clicáveis; e foto e vídeo, como ver o vídeo do banner e editá-lo.
 
 ## 1. O que é (D-AG-71)
 
@@ -47,12 +52,18 @@ pela ligação de clique, sem mostrar nada da distribuição.
 | D-AG-78 | A ordem | Android primeiro, em Flutter, na mesma base dos apps do entregador e do atendimento; iPhone logo depois, compilado no executor macOS do GitHub (grátis em repositório público), com a conta Apple de US$ 99 por ano. Aviso pelo Firebase (sem custo por mensagem) e pelo serviço da Apple | Os dois juntos |
 | D-AG-79 | A base antes do app | Fazer antes, na AG0: a base de segurança do acesso (o detalhe fica no plano da DMS), as instruções do Mister próprias do app e a tela "IA e uso" em linguagem de dono | Fazer junto com o app |
 | D-AG-87 | Os métodos que só o app permite | Entram nas fases do app: o bom dia falado, o aviso com gráfico, o toque para ver o porquê, o placar do turno, o número na tela do celular, juntar o que não tem pressa, "você esteve fora" e "o que você abre ensina", com o valor em reais desligado de fábrica na tela bloqueada | Ficam para depois da primeira versão do app |
+| D-AG-88 | Trocar de loja | Três jeitos, o mesmo efeito: o seletor do topo (com busca, as favoritas e as recentes primeiro), os atalhos das lojas logo abaixo do topo, e pedir ao Mister por voz ou texto ("quero alternar para a loja do Centro"). Ele troca, mostra "Agora você está na Loja Centro" com "Desfazer", pergunta quando o nome serve a duas lojas e explica quando a pessoa não tem acesso. Uma tela nunca mistura duas lojas sem dizer | Só o seletor do topo |
+| D-AG-89 | Perguntar de outra loja sem trocar | Sim: "quanto vendeu a loja Norte ontem?" responde com o nome da loja no topo da resposta e oferece "Ir para a Loja Norte"; a mesma régua de acesso | Só a loja em uso |
+| D-AG-90 | O relatório de todas as lojas | "Todas as lojas" como opção ao lado das lojas, só para quem tem acesso a mais de uma (presidente e C&O; o gerente, só nas lojas dele): o total e uma linha por loja, sempre com a comparação na mesma base. "Quantos hambúrgueres vendeu nos turnos de ontem em todas as lojas" responde com a tabela loja × turno e o total | Uma loja por vez |
+| D-AG-91 | Relatórios clicáveis | Cada barra, ponto, linha ou cartão abre o próximo nível (todas as lojas → a loja → o turno → o produto → a hora), com o caminho no topo para voltar, "Ver como tabela", o período e a comparação trocados por toque, e o "Por quê?" do Mister. O que não tem próximo nível não parece clicável | Gráficos parados |
+| D-AG-92 | Foto e vídeo no app | O app mostra a mídia que o Regem já mostra (os banners do cardápio, a foto do produto, a foto que o cliente mandou no atendimento), por endereço que vence. A pessoa manda foto ou vídeo pela câmera ou pela galeria para o Mister usar. O editor do banner no app (texto, imagem, animação, período, "ao tocar, abre", criar ou melhorar com IA com o preço visto antes) publica só com o toque em "Publicar", a mesma regra da tela do Regem. Vídeo no banner do cardápio só se o cardápio passar a aceitar vídeo [confirmar] | O app só mostra; editar, só no Regem na internet |
+| D-AG-93 | Os ajustes do app | Os ajustes de cada pessoa ficam no app e valem em todos os aparelhos dela (guardados no servidor): a loja ao abrir, as favoritas, "Todas as lojas" ao abrir, a conversa (só voz ou voz e texto, segurar ou não, a velocidade e a voz do Mister, o tamanho da resposta), os relatórios (o período e a comparação de sempre), os avisos por assunto e por loja, o horário de silêncio, a hora do resumo da manhã, o valor na tela bloqueada (desligado), o tema, o tamanho da letra, a mídia (vídeo só no Wi-Fi), os aparelhos e sair. Os ajustes da empresa continuam no Regem na internet, com o presidente | Poucos ajustes no app |
 
 ## 3. Quem entra e como
 
-**Quem (D-AG-74).** Presidente e C&O veem as lojas da empresa, uma de cada vez ou "todas as lojas". O gerente vê só a dele,
-com reais só se o presidente liberar. O colaborador não entra: ele não fala com o Mister. A equipe da DMS entra só como
-pessoa de uma loja; o login do app nunca abre sessão de suporte nem da distribuição.
+**Quem (D-AG-74).** Presidente e C&O veem as lojas da empresa, uma de cada vez ou "Todas as lojas" (seção 7). O gerente
+vê só a dele, com reais só se o presidente liberar. O colaborador não entra: ele não fala com o Mister. A equipe da DMS
+entra só como pessoa de uma loja; o login do app nunca abre sessão de suporte nem da distribuição.
 
 **Como (D-AG-75).**
 
@@ -66,7 +77,7 @@ pessoa de uma loja; o login do app nunca abre sessão de suporte nem da distribu
    do link de hoje.
 5. A sessão fica no cofre do aparelho e presa a ele. "Desligar este celular" (Mister › Pessoas) e "Perdi o celular" cortam
    na hora.
-6. A loja muda num seletor no topo. Cada troca pede um acesso novo da loja escolhida, e a tela nunca mistura duas lojas.
+6. A loja muda pelo seletor, pelos atalhos ou pelo Mister (seção 6); cada troca pede um acesso novo da loja escolhida.
 7. Quem não tem o recurso vê só "O Mister no celular não está ativo na sua empresa." (exemplo), sem convite para comprar.
 
 **Quem decide é o servidor.** Ele nem devolve o que o nível não vê, e o papel que vem do celular não vale como prova (OWASP
@@ -112,7 +123,44 @@ Por quê: o almoço no iFood subiu de R$ 1.500 para R$ 1.950.
 Lido às 14:05 · Loja 1 · [Por quê?] [Ver o almoço por canal]
 ```
 
-## 6. Os avisos (D-AG-77 e D-AG-87)
+## 6. Trocar de loja (D-AG-88 e D-AG-89)
+
+- **Três jeitos, o mesmo efeito:** o seletor do topo, os atalhos e o Mister. Pelo Mister (exemplo): "quero alternar para a
+  loja do Centro" → "Pronto: agora você está na Loja Centro.", com "Desfazer". O app mostra antes o que entendeu. Nome de
+  duas lojas: "Qual loja: Centro ou Centro Sul?".
+- **Uma régua só** nos três jeitos e na pergunta de outra loja: decide o servidor, pelo nível da pessoa em cada loja. O
+  nome dito só escolhe a loja; nunca dá acesso.
+- **Nada misturado sem dizer:** toda resposta, cartão e gráfico leva o nome da loja ou "Todas as lojas". A proposta aberta
+  fica na loja em que nasceu [proposta].
+
+## 7. Todas as lojas (D-AG-90)
+
+- **Quem vê:** o presidente e o C&O; o gerente tem hoje uma loja só no cadastro. A loja que a pessoa não vê fica fora.
+- **O que mostra:** o total e uma linha por loja. "Quantos hambúrgueres vendeu nos turnos de ontem" vira a tabela loja ×
+  turno, com os totais e um gráfico.
+- **De onde vêm os números:** dos relatórios de vendas do Regem, que já filtram por loja e só dão o total a quem tem acesso
+  a mais de uma. O Mister pede ao Regem, com a régua da tela; o app não faz conta.
+- **Os turnos:** o do caixa (Relatórios › Turnos) ou o da escala de cada loja; a resposta diz qual usou e o que contou
+  como hambúrguer [proposta].
+
+## 8. Relatórios clicáveis (D-AG-91)
+
+O nível novo herda o período e a comparação. O caminho no topo ("Todas as lojas › Centro › Jantar", exemplo) e o "voltar"
+do celular sobem de nível. Cada toque pede ao Regem o nível seguinte, com a régua da seção 6, e o "Por quê?" usa as camadas
+da seção 5. O foco vai ao nível novo.
+
+## 9. Foto e vídeo (D-AG-92)
+
+- **O banner de hoje:** imagem, período e "ao tocar, abre"; criar com IA e animar (GIF), pelo DMS Graph; melhorar o pedido
+  com IA. Vídeo no banner do cardápio não existe [confirmar se entra];
+  até lá, o "vídeo" do banner seria a animação [confirmar].
+- **Publicar só com o toque, como na tela do Regem:** no mapa do Regem, criar, melhorar, animar e publicar banner são "só
+  na tela". O app é uma tela: o editor mora nele, e a conversa segue sem publicar. Quem não edita banner no Regem só vê
+  [proposta].
+- **A mídia** chega por endereço que vence e só abre para quem vê a loja. Foto mandada ao Mister é dado, nunca ordem. A
+  galeria abre pelo seletor do sistema (seção 12); tamanho, duração e tipo são conferidos antes de subir [proposta].
+
+## 10. Os avisos (D-AG-77 e D-AG-87)
 
 - Além da D-AG-77: quem liga o valor no aviso recebe os números cifrados, que só se abrem no celular [proposta].
 - Quem decide o que vira aviso é a IA; o código garante o piso, a permissão e os tetos.
@@ -126,7 +174,16 @@ Lido às 14:05 · Loja 1 · [Por quê?] [Ver o almoço por canal]
 
 Na tela bloqueada (exemplo): "Venda abaixo do normal até as 15h. [Ver] [Agora não]".
 
-## 7. As regras da Apple e do Google
+## 11. Os ajustes do app (D-AG-93)
+
+- **Lojas** (App F1): a loja ao abrir, as favoritas, "Todas as lojas" ao abrir.
+- **Conversa e voz** (F2): só voz ou voz e texto, segurar ou não, a velocidade e a voz do Mister, o tamanho da resposta.
+- **Relatórios** (F3): o período e a comparação de sempre.
+- **Avisos** (F4): por assunto e por loja, o horário de silêncio, a hora do resumo da manhã, o valor na tela bloqueada
+  (desligado).
+- **O resto:** o tema e o tamanho da letra (F1), vídeo só no Wi-Fi (F7), os aparelhos e sair (F1).
+
+## 12. As regras da Apple e do Google
 
 | Regra | O que diz | No app | Fonte |
 | --- | --- | --- | --- |
@@ -142,6 +199,7 @@ Na tela bloqueada (exemplo): "Venda abaixo do normal até as 15h. [Ver] [Agora n
 | Google, conteúdo de IA | Denúncia dentro do app, sem sair dele | "Denunciar" em cada resposta | GP2 |
 | Google, primeiro plano | Cada tipo de serviço (microfone, tocar) declarado, com descrição e vídeo | Declarar na App F2 | GP3 |
 | Google, dados e exclusão | Declarar "Gravações de voz ou som"; exclusão no app e por link na web | A voz declarada e o link | GP4 |
+| Apple 5.1.1(iii) e Google, fotos | Só o acesso que a função usa; onde der, o seletor do sistema. No Google, acesso amplo só para app que vive de fotos e vídeos (desde 28/05/2025) | Câmera e seletor (App F7) | AP1, GP5 |
 
 - **AP1** <https://developer.apple.com/app-store/review/guidelines/> · **AP2**
   <https://developer.apple.com/br/support/app-distribution-in-brazil> · **AP3**
@@ -152,9 +210,10 @@ Na tela bloqueada (exemplo): "Venda abaixo do normal até as 15h. [Ver] [Agora n
 - **GP3** <https://developer.android.com/develop/background-work/services/fgs/service-types> e
   <https://support.google.com/googleplay/android-developer/answer/13392821>
 - **GP4** <https://support.google.com/googleplay/android-developer/answer/10787469> e
-  <https://support.google.com/googleplay/android-developer/answer/13327111>
+  <https://support.google.com/googleplay/android-developer/answer/13327111> · **GP5**
+  <https://support.google.com/googleplay/android-developer/answer/14115180>
 
-## 8. Quanto custa uma pessoa por mês
+## 13. Quanto custa uma pessoa por mês
 
 Hipóteses, para medir no piloto: **leve** 30 perguntas no mês, 15 por áudio; **médio** 90, 63 por áudio; **intenso** 300,
 240 por áudio. Áudio de 20 s; resposta falada de 600 letras; um código de entrada no mês (dois no intenso). Dólar: PTAX de
@@ -199,10 +258,14 @@ entra e essa voz gastam a franquia de fotos e áudios do DMS Graph.
 - **C9** <https://developer.apple.com/programs/enroll/> · **C10**
   <https://docs.github.com/en/actions/reference/runners/github-hosted-runners>
 
-## 9. As fases
+## 14. As fases
 
 Cada fase espera o "pode" do dono e nasce desligada. Migration: a próxima livre na `origin/main`, só nuvem. Tela nova só com
 o protótipo aprovado.
+
+**Onde entram D-AG-88 a D-AG-93:** trocar de loja e perguntar de outra, na App F1 (por voz, na F2); "Todas as lojas", os
+relatórios clicáveis e ver a mídia, na F3; mandar foto e vídeo e o editor do banner, na F7; cada ajuste, na fase do que
+ajusta (seção 11).
 
 **App F0 (dentro da AG0) — a base (D-AG-79).** Servidor: a base de segurança do acesso da AG0 (o detalhe fica no plano da
 DMS); as instruções do Mister próprias do app. Regem web: Mister › IA e uso em reais e por resultado. Console: o detalhe
@@ -212,27 +275,33 @@ técnico por empresa.
 **App F1 — Android: entrar, escolher a loja e conversar por texto com cartões.** Servidor: **a conversa do app sobre o mesmo
 laço do Mister** (a pergunta entra na mesma fila com o canal "app", e a resposta volta em partes: texto, cartões, propostas,
 links); **a entrada pelo telefone** (o código e o SMS de reserva; as empresas e as lojas com o nível); **o registro do
-aparelho** (a chave, a sessão presa ao aparelho e renovada sem o código, o corte na hora); o "Aceito" do primeiro uso.
-Migration: o aparelho do app e o código de entrada. App Flutter novo: entrar, o seletor de loja, a conversa com cartões,
-"Denunciar", "sem conexão", a política de privacidade e "Excluir minha conta do app". Regem web: Mister › Pessoas mostra o
-app de cada pessoa, com "Desligar este celular"; o cartão do app no Resumo do Mister. Console: a licença do app por empresa
-(em Licenças) e a aba App do Mister, com o uso em contagens, nunca o texto.
+aparelho** (a chave, a sessão presa ao aparelho e renovada sem o código, o corte na hora); o "Aceito" do primeiro uso;
+trocar de loja e perguntar de outra; os ajustes. Migration: o aparelho do app, o código de entrada e os ajustes. App
+Flutter novo: entrar, o seletor de loja e os atalhos, a conversa com cartões, "Denunciar", "sem conexão", a política de
+privacidade e "Excluir minha conta do app". Regem web: Mister › Pessoas mostra o app de cada pessoa, com "Desligar este
+celular"; o cartão do app no Resumo do Mister. Console: a licença do app por empresa (em Licenças) e a aba App do Mister,
+com o uso em contagens, nunca o texto.
 *Testa:* conta de loja chamando rota da distribuição é recusada; o pacote não tem palavra do dicionário; uma pessoa da DMS
 que também é presidente de uma loja entra só como presidente dela e não vê nada da DMS; aviso só da distribuição nunca
-chega ao app; o gerente só vê a loja dele; a troca de loja nunca mistura dado; código vencido, repetido ou de outro número
-é recusado; aparelho desligado perde a sessão; os rótulos medidos em 320, 360 e 412 dp, com letra normal e 130%.
+chega ao app; o gerente só vê a loja dele; a troca de loja nunca mistura dado; o nome dito nunca abre loja de fora;
+"Desfazer" volta à loja de antes; código vencido, repetido ou de outro número é recusado; aparelho desligado perde a
+sessão; os rótulos medidos em 320, 360 e 412 dp, com letra normal e 130%.
 
 **App F2 — a voz gravada.** Servidor: o áudio do app em AAC, com a duração medida antes de gastar; a transcrição e a voz pelo
-caminho do WhatsApp; o "escreve isso". App: "segure para falar", o sinal de gravação, o texto entendido, "Ouvir as
-respostas"; no Android, o serviço de microfone declarado no Play. Regem web: o ajuste "Responder em áudio no app". Console:
-minutos de áudio e a franquia por empresa.
+caminho do WhatsApp; o "escreve isso"; trocar de loja por voz. App: "segure para falar", o sinal de gravação, o texto
+entendido, "Ouvir as respostas"; no Android, o serviço de microfone declarado no Play. Regem web: o ajuste "Responder em
+áudio no app". Console: minutos de áudio e a franquia por empresa.
 *Testa:* áudio sem duração medida não gasta; acima de 3 minutos, volta com o motivo; teste cego das vozes com respostas
-reais; teste na cozinha (barulho, viva-voz, eco); a resposta falada cabe num fôlego; voz e texto dão a mesma resposta.
+reais; teste na cozinha (barulho, viva-voz, eco); a resposta falada cabe num fôlego; voz e texto dão a mesma resposta; a
+loja entendida aparece escrita antes de trocar.
 
 **App F3 — gráficos, relatórios, "Por quê?" e o resumo da semana.** Servidor: o plano do gráfico como dado, as camadas da
-mesma consulta, o resumo da semana em cartões e PDF. App: o catálogo de peças, desenhadas no aparelho (biblioteca de licença
-MIT), e o leitor de tela.
-*Testa:* todo número vem de consulta, com a hora da leitura; "sem dado" nunca vira zero; as camadas não se contradizem.
+mesma consulta, o resumo da semana em cartões e PDF; "Todas as lojas", o próximo nível e a mídia por endereço que vence.
+App: o catálogo de peças, desenhadas no aparelho (biblioteca de licença MIT), o caminho no topo, "Ver como tabela" e o
+leitor de tela.
+*Testa:* todo número vem de consulta, com a hora da leitura; "sem dado" nunca vira zero; as camadas não se contradizem; o
+total soma as linhas; quem vê uma loja só não vê "Todas as lojas"; o toque só abre o que a pessoa vê; o endereço
+vencido não abre.
 
 **App F4 — avisos, bom dia falado, placar do turno e widget.** Servidor: o endereço de aviso de cada aparelho (Firebase no
 Android, serviço da Apple no iPhone; migration); o app como mais um destino dos avisos do Mister; a cota única; o título sem
@@ -251,7 +320,13 @@ a gravação começa só com o app aberto.
 ou ElevenLabs Scribe) e voz em fluxo, frase a frase; o cérebro continua o Mister, com as consultas e o PIN.
 *Testa:* a demora contra a F2, o corte no meio da fala, o eco e o custo por minuto antes de abrir a todos.
 
-## 10. Os riscos
+**App F7 — foto e vídeo (D-AG-92); pode correr junto da F5 e da F6.** Servidor: foto e vídeo com tamanho, duração e tipo
+conferidos antes de guardar; o editor do banner com as regras da tela. App: câmera e seletor do sistema, com a prévia; o
+editor do banner e "Publicar" com a confirmação.
+*Testa:* nada se publica sem o toque; a conversa não publica banner; o preço aparece antes de gastar; arquivo fora do
+limite volta com o motivo; a foto mandada não vira ordem.
+
+## 15. Os riscos
 
 1. **A Apple ler o dono que contrata e usa sozinho como "pessoa sozinha"** (3.1.3(c)): a resposta vem no primeiro envio.
 2. **A Meta tratar o Mister como "provedor de IA"**: a resposta no WhatsApp a R$ 0,3217 desde a primeira. O app não paga
@@ -266,7 +341,7 @@ ou ElevenLabs Scribe) e voz em fluxo, frase a frase; o cérebro continua o Miste
 9. **O código pelo WhatsApp depende do número do Mister na API oficial**: o modelo de autenticação não sai pela conexão por
    QR Code [confirmar]; o SMS fica de reserva.
 
-## 11. O que fica a confirmar
+## 16. O que fica a confirmar
 
 1. A regra 3.1.3(c) para a loja pequena e a gravação com a tela bloqueada (2.5.4), no primeiro envio à Apple.
 2. A categoria do Mister na Meta e o modelo de autenticação para o código do app (a carta à Meta).
@@ -277,3 +352,6 @@ ou ElevenLabs Scribe) e voz em fluxo, frase a frase; o cérebro continua o Miste
 7. Se a Apple aceita conta de demonstração com número de teste e código fixo, e o valor em reais da conta Apple.
 8. Se o gerente que não entra no Regem pela internet pode usar o app [decidir com o dono].
 9. O preço do recurso e o "uso justo" por pessoa [decisão do dono].
+10. Vídeo no banner do cardápio e o custo de guardar vídeo [decidir com o dono].
+11. O turno da pergunta: o do caixa ou o da escala [decidir com o dono].
+12. O gerente de mais de uma loja (D-AG-90) [decidir com o dono].

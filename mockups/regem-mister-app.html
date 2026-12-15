@@ -3,16 +3,16 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>App do Mister — protótipo</title>
-<meta name="claude:search" content="Protótipo navegável de um aplicativo de celular em que o dono de um restaurante conversa por voz ou texto com um assistente de gestão. Mostra em abas as telas de entrar pelo telefone, conversar, agir com PIN, avisos na tela bloqueada e as telas de gestão no computador, em molduras de celular claras e escuras. Também chamado de app do assistente, mock-up de app de IA por voz.">
+<title>App do Mister — protótipo, versão 2</title>
+<meta name="claude:search" content="Protótipo navegável, versão 2, de um app de celular em que o dono de um restaurante conversa por voz ou texto com um assistente de gestão: entrar pelo telefone, trocar de loja falando, relatórios de todas as lojas que abrem ao toque, agir com PIN, editar o banner do cardápio, avisos e ajustes. Também chamado de app do assistente, mock-up de app de IA por voz.">
 
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Archivo:wght@600;700;800&family=Figtree:wght@400;500;600;700&family=JetBrains+Mono:wght@500;700&display=swap" rel="stylesheet">
 <style>
-/* REGEM · PROTÓTIPO DO APP DO MISTER (Android e iPhone), versão 2.1 do plano dos agentes (15/12/2026), A APROVAR.
-   Cabeçalho, fontes e tokens do protótipo da versão 10 do Mister. As telas do celular têm tema próprio (claro e
-   escuro), trocado pelo botão do topo; a página continua clara. Dados de exemplo. */
+/* REGEM · PROTÓTIPO DO APP DO MISTER · VERSÃO 2 · 15/12/2026 · A APROVAR (plano dos agentes 2.1, D-AG-71 a 79, 87 e
+   88 a 93). Tokens e fontes do protótipo da versão 10 do Mister; as telas do celular têm tema claro e escuro, a página
+   continua clara. As cores dos turnos passaram no validador de paleta nos dois temas (daltonismo, visão normal, 3:1). */
 :root{
   --bg:#EDF0F4;--card:#FFFFFF;--ink:#0F2230;--ink-2:#43586C;--line:#DEE5EC;--line-2:#C8D2DC;
   --gold:#E2A340;--on-gold:#281B06;--gold-ink:#7A5209;--gold-bg:#FFF9EC;--navy:#0F2230;
@@ -25,12 +25,14 @@
   --t-bg:#EDF0F4;--t-sup:#FFFFFF;--t-ink:#0F2230;--t-ink2:#4A5E70;--t-linha:#D9E1E8;--t-topo:#FFFFFF;--t-eu:#0F2230;--t-eu-ink:#FFFFFF;--t-campo:#F2F5F8;
   --t-ok:#0E7C66;--t-ok-bg:#E3F4EE;--t-warn:#8A4318;--t-warn-bg:#FCEDE4;--t-crit:#B93232;--t-gink:#7A5209;--t-gbg:#FFF6E3;
   --t-hoje:#C08118;--t-ant:#7A8B9A;--t-barra:#2F4A60;--t-grade:#C9D3DC;--t-folha:#FFFFFF;--t-sombra:rgba(15,34,48,.10);--t-nt:rgba(255,255,255,.94);--t-nt-ink:#0F2230;
+  --t-almoco:#D9480F;--t-jantar:#257DE0;--t-madrugada:#00897B;
 }
 /* telas do celular, escuro */
 html[data-theme="dark"]{
   --t-bg:#0B1822;--t-sup:#13283A;--t-ink:#E9EFF4;--t-ink2:#A8BBCB;--t-linha:#294052;--t-topo:#0F2131;--t-eu:#2B4A63;--t-eu-ink:#F2F6F9;--t-campo:#0D1E2C;
   --t-ok:#4CCBA6;--t-ok-bg:#12352E;--t-warn:#F2B27E;--t-warn-bg:#3A2616;--t-crit:#F29393;--t-gink:#F0BE6A;--t-gbg:#2E2615;
   --t-hoje:#E2A340;--t-ant:#6F8599;--t-barra:#8DB3D3;--t-grade:#3A5164;--t-folha:#162E42;--t-sombra:rgba(0,0,0,.35);--t-nt:rgba(19,40,58,.95);--t-nt-ink:#E9EFF4;
+  --t-almoco:#E8590C;--t-jantar:#338CED;--t-madrugada:#00A888;
 }
 *{box-sizing:border-box}
 body{margin:0;font:15px/1.5 var(--body);background:var(--bg);color:var(--ink)}
@@ -85,7 +87,8 @@ ul,ol{margin:0;padding-left:20px}
 .nm{flex:1 1 90px;min-width:0;line-height:1.2}
 .nm b{display:block;font:700 15.5px var(--display)}
 .nm small{font-size:12px;color:var(--t-ink2)}
-.sel{display:inline-flex;align-items:center;gap:4px;min-height:36px;padding:4px 8px 4px 12px;border-radius:999px;border:1px solid var(--t-linha);background:var(--t-sup);color:var(--t-ink);font-weight:700;font-size:13px;cursor:pointer;max-width:100%}
+.sel{display:inline-flex;align-items:center;gap:4px;min-height:36px;padding:4px 8px 4px 12px;border-radius:999px;border:1px solid var(--t-linha);background:var(--t-sup);color:var(--t-ink);font-weight:700;font-size:13px;max-width:100%}
+button.sel,button.mic{cursor:pointer}
 .sel .i{width:16px;height:16px}
 .conv{flex:1;display:flex;flex-direction:column;gap:10px;padding:12px}
 .dia{align-self:center;font-size:12px;font-weight:600;color:var(--t-ink2);background:var(--t-sup);border:1px solid var(--t-linha);border-radius:999px;padding:2px 10px;text-align:center}
@@ -117,10 +120,11 @@ ul,ol{margin:0;padding-left:20px}
 .bts{display:flex;flex-wrap:wrap;gap:6px}
 .bt{display:inline-flex;align-items:center;justify-content:center;gap:6px;min-height:38px;padding:6px 12px;border-radius:12px;border:1px solid var(--t-linha);background:var(--t-sup);color:var(--t-ink);font-weight:700;font-size:13.5px;cursor:pointer;text-align:center}
 .bt.pri{background:var(--gold);border-color:var(--gold);color:var(--on-gold)}
-/* apertado: o fundo muda e um aro dourado por dentro marca o estado (no escuro, o fundo sozinho quase não se distingue) */
+/* apertado: o fundo muda e um aro dourado por dentro marca o estado */
 .bt[aria-expanded="true"],.bt[aria-pressed="true"]{background:var(--t-eu);border-color:var(--t-eu);color:var(--t-eu-ink);box-shadow:inset 0 0 0 2px var(--gold)}
 .bt.lg{width:100%;min-height:48px;font-size:15px;border-radius:14px}
 .bt.perigo{color:var(--t-crit)}
+.bt.perigo[aria-expanded="true"]{color:var(--t-eu-ink)}
 .bt[disabled]{opacity:.5;cursor:not-allowed}
 .chips{display:flex;flex-wrap:wrap;gap:6px}
 .chips span{border:1px solid var(--t-linha);background:var(--t-sup);border-radius:999px;padding:5px 11px;font-size:13px;font-weight:600}
@@ -133,8 +137,7 @@ ul,ol{margin:0;padding-left:20px}
 .esc li{margin-bottom:2px}
 .pq{border-top:1px dashed var(--t-linha);padding-top:10px;display:flex;flex-direction:column;gap:6px}
 
-/* o gráfico: rótulos e números em HTML, no tamanho de verdade (a letra não encolhe com a largura do celular);
-   as barras são caixas com a largura em %, a ponta arredondada e a base reta; a terça passada é a barra fina */
+/* o gráfico: rótulos e números em HTML, no tamanho de verdade; barras com a largura em %, a base é a fina */
 .gr{background:var(--t-sup);border:1px solid var(--t-linha);border-radius:12px;padding:10px;min-width:0}
 .gr>b{display:block;font:700 14px/1.3 var(--display)}
 .gr>small{display:block;font-size:12px;color:var(--t-ink2)}
@@ -150,7 +153,7 @@ ul,ol{margin:0;padding-left:20px}
 .gx i.gh,.gx i.gb{height:10px;border-radius:0 4px 4px 0}
 .gx i.ga{height:5px;border-radius:0 2px 2px 0}
 .gx .gh{background:var(--t-hoje)} .gx .ga{background:var(--t-ant)} .gx .gb{background:var(--t-barra)}
-/* venda por dia: a barra desta semana, o traço da anterior e o número logo depois dos dois */
+/* venda por dia: a barra desta semana e o traço da anterior */
 .gx-s{display:grid;grid-template-columns:2.4em minmax(0,1fr);align-items:center;gap:2px 6px}
 .gx-s.dest>span:first-child{font-weight:700;color:var(--t-ink)}
 .gx-t{position:relative;height:20px;min-width:0}
@@ -184,7 +187,7 @@ div.lg{display:flex;flex-wrap:wrap;gap:4px 12px;margin-top:8px;font-size:12px;co
 /* falar */
 .comp{display:flex;align-items:center;gap:8px;padding:10px 12px 14px;background:var(--t-topo);border-top:1px solid var(--t-linha)}
 .cx{flex:1;min-width:0;min-height:46px;display:flex;align-items:center;padding:4px 14px;border-radius:23px;background:var(--t-campo);border:1px solid var(--t-linha);color:var(--t-ink2);font-size:13.5px;line-height:1.3}
-.mic{width:50px;height:50px;border-radius:50%;border:0;background:var(--gold);color:var(--on-gold);display:grid;place-items:center;flex:none;cursor:pointer;touch-action:none;user-select:none;-webkit-user-select:none}
+.mic{width:50px;height:50px;border-radius:50%;border:0;background:var(--gold);color:var(--on-gold);display:grid;place-items:center;flex:none;touch-action:none;user-select:none;-webkit-user-select:none}
 .mic .i{width:22px;height:22px}
 .grav{display:none;flex:1;min-width:0;min-height:46px;align-items:center;gap:8px;padding:4px 12px;border-radius:23px;background:var(--t-gbg);color:var(--t-gink);font-weight:700;font-size:13px}
 .gravando .cx{display:none} .gravando .grav{display:flex}
@@ -339,7 +342,6 @@ div.lg{display:flex;flex-wrap:wrap;gap:4px 12px;margin-top:8px;font-size:12px;co
 .sw[aria-checked="true"]::after{left:23px;background:var(--t-sup)}
 .seg{display:flex;flex-wrap:wrap;gap:6px}
 .seg button{flex:1 1 auto;min-height:38px;padding:6px 10px;border-radius:10px;border:1px solid var(--t-linha);background:var(--t-sup);color:var(--t-ink);font-weight:700;font-size:13px;cursor:pointer}
-.seg [aria-pressed="true"]{background:var(--t-eu);border-color:var(--t-eu);color:var(--t-eu-ink);box-shadow:inset 0 0 0 2px var(--gold)}
 .aj-b{display:flex;flex-wrap:wrap;gap:8px;padding-top:10px;border-top:1px solid var(--t-linha)}
 
 /* telas de computador */
@@ -442,11 +444,208 @@ div.lg{display:flex;flex-wrap:wrap;gap:4px 12px;margin-top:8px;font-size:12px;co
   .fases td[data-rot]::before{content:attr(data-rot);display:block;font:600 11px var(--display);letter-spacing:.08em;text-transform:uppercase;color:var(--ink-2)}
 }
 
+/* ═══ versão 2 ═══ */
+.ver{font:700 12px var(--display);letter-spacing:.04em;color:#F0BE6A;border:1px solid #6B5326;border-radius:999px;padding:2px 10px;white-space:nowrap}
+.mudou{flex-basis:100%;margin:0;font-size:13px;color:#E2EAF1}
+.mudou b{color:#fff}
+.nv2{display:inline-block;font:700 10.5px var(--display);letter-spacing:.05em;text-transform:uppercase;color:var(--ok);background:var(--ok-bg);border-radius:999px;padding:1px 8px;margin-left:6px;vertical-align:2px;white-space:nowrap}
+.cab .dica{margin-top:10px}
+/* os atalhos das lojas, logo abaixo do topo; a loja da tela leva aria-current */
+.atl{display:flex;flex-wrap:wrap;gap:6px;padding:8px 12px;background:var(--t-topo);border-bottom:1px solid var(--t-linha)}
+.atl button{display:inline-flex;align-items:center;gap:4px;min-height:34px;padding:4px 10px;border-radius:999px;border:1px solid var(--t-linha);background:var(--t-sup);color:var(--t-ink);font-weight:700;font-size:13px;cursor:pointer}
+.atl .i,.op b .i{width:14px;height:14px;color:var(--t-gink);fill:currentColor}
+.atl [aria-current="true"]{background:var(--t-eu);border-color:var(--t-eu);color:var(--t-eu-ink);box-shadow:inset 0 0 0 2px var(--gold)}
+.atl [aria-current="true"] .i{color:var(--gold)}
+.op b{display:inline-flex;align-items:center;gap:6px}
+.op b .i{grid-column:auto;grid-row:auto;visibility:visible}
+.dela{align-self:flex-start;display:inline-flex;align-items:center;gap:6px;font:700 12px var(--display);letter-spacing:.04em;text-transform:uppercase;background:var(--t-gbg);color:var(--t-ink);border:1px solid var(--t-linha);border-radius:999px;padding:2px 10px}
+.tro{display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px;background:var(--t-ok-bg);color:var(--t-ink);border-radius:12px;padding:8px 10px;font-weight:600}
+.tro>.i{color:var(--t-ok)}
+.tro>span{flex:1 1 140px;min-width:0}
+.tro .bt{min-height:34px}
+.msg{font-size:13.5px;font-weight:600}
+/* o seletor com busca */
+.bus{display:flex;align-items:center;gap:8px;min-height:44px;margin:2px 0 4px;padding:0 12px;border:1.5px solid var(--t-ink2);border-radius:12px;background:var(--t-sup);color:var(--t-ink2)}
+.bus input{flex:1;min-width:0;border:0;background:transparent;color:var(--t-ink);font:inherit;font-size:15px;min-height:40px;outline:0}
+.bus:focus-within{outline:3px solid var(--foco);outline-offset:2px}
+.bus input::placeholder{color:var(--t-ink2)}
+.folha .et{margin:8px 0 2px}
+.vazio{font-size:13.5px;color:var(--t-ink2);padding:10px 4px}
+/* o relatório de tocar: caminho, filtros, cartões, barras e tabela */
+.rel{flex:1;display:flex;flex-direction:column;gap:10px;padding:10px 12px 16px;min-width:0}
+.rel>*{margin:0}
+.volta{align-self:flex-start;display:inline-flex;align-items:center;gap:4px;min-height:34px;padding:4px 12px 4px 6px;border-radius:999px;border:1px solid var(--t-linha);background:var(--t-sup);color:var(--t-ink);font-weight:700;font-size:13px;cursor:pointer}
+.cam ol{list-style:none;margin:0;padding:0;display:flex;flex-wrap:wrap;align-items:center;gap:0 4px;font-size:13px}
+.cam li{display:inline-flex;align-items:center;gap:4px;min-width:0}
+.cam li+li::before{content:"›";color:var(--t-ink2);font-weight:700}
+.cam button{background:none;border:0;padding:4px 2px;min-height:32px;color:var(--t-ink);font-weight:700;text-decoration:underline;text-underline-offset:3px;cursor:pointer}
+.cam [aria-current]{color:var(--t-ink2);font-weight:600;padding:4px 2px}
+.rel-t{font:800 18px/1.2 var(--display);outline-offset:4px}
+.rel-s{font-size:12.5px;color:var(--t-ink2)}
+.fil{display:flex;flex-wrap:wrap;gap:8px 12px}
+.fl{display:flex;flex-direction:column;gap:4px;min-width:0}
+.fil .fl{flex:1 1 200px}
+.seg [aria-checked="true"]{background:var(--t-eu);border-color:var(--t-eu);color:var(--t-eu-ink);box-shadow:inset 0 0 0 2px var(--gold)}
+.seg button[disabled]{opacity:.5;cursor:not-allowed}
+.kpi{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,140px),1fr));gap:8px}
+.kp2{background:var(--t-sup);border:1px solid var(--t-linha);border-radius:12px;padding:8px 10px;min-width:0;display:flex;flex-direction:column;gap:1px}
+.kp2 .n{font:700 11px var(--display);letter-spacing:.05em;text-transform:uppercase;color:var(--t-ink2)}
+.kp2 .v{font:700 19px/1.2 var(--body);white-space:nowrap}
+.kp2 .d{font-size:12.5px;font-weight:700}
+.kp2 .b{font-size:12px;color:var(--t-ink2)}
+.sobe{color:var(--t-ok)} .cai{color:var(--t-crit)}
+.rb{width:100%;text-align:left;padding:6px 8px;border:1px solid transparent;border-radius:10px;background:transparent;color:inherit;font:inherit;line-height:1.3}
+button.rb{cursor:pointer;border-color:var(--t-linha);background:var(--t-sup)}
+button.rb:hover{border-color:var(--t-ink2)}
+.gx-l .vai{width:16px;height:16px;color:var(--t-gink);margin-left:2px}
+.gx-l .gx-n{display:inline-flex;align-items:center}
+.gx .fecha{font-size:12.5px;color:var(--t-ink2)}
+.pil{display:flex;gap:2px;height:12px;width:calc((100% - 2px) * var(--p));min-width:0}
+.pil>i{display:block;height:100%;min-width:2px}
+.pil>i:first-child{border-radius:6px 0 0 6px} .pil>i:last-child{border-radius:0 6px 6px 0} .pil>i:only-child{border-radius:6px}
+.c-almoco{background:var(--t-almoco)} .c-jantar{background:var(--t-jantar)} .c-madrugada{background:var(--t-madrugada)}
+.lg i.c-almoco,.lg i.c-jantar,.lg i.c-madrugada{width:12px;height:12px;border-radius:3px;vertical-align:-1px}
+.tbw{container-type:inline-size;min-width:0}
+.tbr{width:100%;border-collapse:collapse;font-size:13px}
+.tbr caption{text-align:left;font-size:12px;color:var(--t-ink2);padding-bottom:4px}
+.tbr thead th{font:700 12px/1.25 var(--body);color:var(--t-ink2);text-align:right;padding:6px 4px;border-bottom:2px solid var(--t-linha)}
+.tbr thead th:first-child{text-align:left}
+.tbr td{padding:5px 4px;border-bottom:1px solid var(--t-linha);text-align:right;font:500 13px/1.3 var(--mono);font-variant-numeric:tabular-nums;white-space:nowrap}
+.tbr tbody th,.tbr tfoot th{font:700 13px/1.3 var(--body);color:var(--t-ink);text-align:left;padding:5px 4px;border-bottom:1px solid var(--t-linha)}
+.tbr tfoot td,.tbr tfoot th{font-weight:700;border-top:2px solid var(--t-linha);border-bottom:0}
+.tbr td.fx{font:500 12.5px var(--body);color:var(--t-ink2);white-space:normal;text-align:left}
+.tbr button{font:inherit;font-weight:700;color:var(--t-ink);background:none;border:0;padding:4px 2px;min-height:44px;min-width:44px;cursor:pointer;text-decoration:underline dotted;text-underline-offset:3px;display:inline-flex;align-items:center;justify-content:flex-end;gap:2px;text-align:left}
+.tbr th button{justify-content:flex-start}
+.tbr button .i{width:14px;height:14px;color:var(--t-gink);flex:none}
+@container (max-width:309px){
+  .tbr thead{display:none}
+  .tbr,.tbr tbody,.tbr tfoot,.tbr caption{display:block}
+  .tbr tr{display:flex;flex-wrap:wrap;align-items:baseline;gap:0 12px;padding:6px 0;border-bottom:1px solid var(--t-linha)}
+  .tbr td,.tbr tbody th,.tbr tfoot th,.tbr tfoot td{border:0;padding:0;text-align:left}
+  .tbr tr>th{flex-basis:100%}
+  .tbr td[data-rot]::before{content:attr(data-rot) " ";font:600 12px var(--body);color:var(--t-ink2)}
+  .tbr td button{justify-content:flex-start}
+  .tbr tfoot tr{border-top:2px solid var(--t-linha);border-bottom:0}
+}
+.gx.lrg .gx-b>i{width:calc((100% - 64px) * var(--p))}
+/* o banner do cardápio: imagem e animação desenhadas aqui (no Regem, a imagem e o GIF são arquivos) */
+.bn{position:relative;display:block;border-radius:14px;container-type:inline-size;color:#fff;isolation:isolate;background:#2A1408}
+.bn-f{position:absolute;inset:0;border-radius:inherit;pointer-events:none}
+.bn-f>i,.hb,.hb>i{position:absolute;display:block}
+.bn-txt{position:relative;z-index:1;display:flex;flex-direction:column;justify-content:center;align-items:flex-start;gap:3px;width:60%;min-height:max(40cqw,112px);padding:10px 0 10px 14px}
+.bn.pc .bn-txt{min-height:max(33.3cqw,96px)}
+.bn-t{font:800 clamp(15px,6.4cqw,26px)/1.1 var(--display);text-wrap:balance;overflow-wrap:anywhere}
+.bn-c{font:600 clamp(12px,4.4cqw,17px)/1.25 var(--body);color:#FFE3B3}
+.bn-p{margin-top:4px;font:700 12px/1.2 var(--body);background:#E2A340;color:#281B06;border-radius:999px;padding:3px 10px}
+.bn.mini{width:76px;flex:none;border-radius:8px}
+.bn.mini .bn-txt{min-height:30.4px;width:auto;padding:0}
+.bn.mini .bn-txt>*{display:none}
+.hb{right:8%;bottom:12%;width:30%;aspect-ratio:1.1}
+.hb>i{left:0;right:0}
+.hb .p1{top:2%;height:38%;left:5%;right:5%;border-radius:50% 50% 14% 14%/86% 86% 14% 14%;background:radial-gradient(circle at 30% 45%,#FFF1CF 0 3%,transparent 3.6%),radial-gradient(circle at 52% 26%,#FFF1CF 0 3%,transparent 3.6%),radial-gradient(circle at 72% 48%,#FFF1CF 0 3%,transparent 3.6%),radial-gradient(circle at 40% 70%,#FFF1CF 0 2.6%,transparent 3.2%),linear-gradient(#F4B85A,#D98A2B)}
+.hb .al{top:36%;height:10%;border-radius:40%;background:radial-gradient(circle at 50% 0,#6CC24A 0 46%,transparent 50%) 0 0/18% 100% repeat-x,#3E9B35}
+.hb .qj{top:42%;height:13%;left:2%;right:2%;background:#F7C948;clip-path:polygon(0 0,100% 0,97% 55%,82% 100%,66% 50%,46% 100%,26% 48%,6% 92%)}
+.hb .cn{top:50%;height:18%;left:4%;right:4%;border-radius:18px/40%;background:linear-gradient(#7A4320,#4A2612)}
+.hb .cn2{display:none;top:58%;height:13%;left:5%;right:5%;border-radius:18px/40%;background:linear-gradient(#7A4320,#4A2612)}
+.hb .bc{top:65%;height:8%;left:7%;right:7%;border-radius:40%;background:repeating-linear-gradient(90deg,#C0472B 0 12%,#E58466 12% 19%)}
+.hb .p2{top:71%;height:25%;left:4%;right:4%;border-radius:12% 12% 40% 40%/22% 22% 62% 62%;background:linear-gradient(#EAA54A,#C97D27)}
+.bn .hb{animation:pula 2.2s ease-in-out infinite}
+.bri{width:5%;aspect-ratio:1;background:#FFE08A;clip-path:polygon(50% 0,62% 38%,100% 50%,62% 62%,50% 100%,38% 62%,0 50%,38% 38%);animation:pisca 1.8s ease-in-out infinite;display:none!important}
+.b1{right:41%;top:14%} .b2{right:5%;top:10%;animation-delay:.6s!important} .b3{right:36%;bottom:12%;animation-delay:1.2s!important}
+.vap{width:2.4%;height:18%;top:12%;border-radius:999px;border-left:2px solid rgba(255,255,255,.6);animation:sobe2 2.4s ease-in infinite;display:none!important}
+.v1{right:20%} .v2{right:27%;animation-delay:1.1s!important}
+.lua,.es,.bt-f{display:none!important}
+.a-sem{background:radial-gradient(120% 95% at 80% 58%,#7A3A12 0%,#3A1A08 58%,#1F0D04 100%)}
+.a-sem .bri,.a-sem .vap,.a-qui .bri,.a-ia .bri,.a-ia .vap{display:block!important}
+.a-mad{background:linear-gradient(160deg,#0B1A33 0%,#1E3A6B 100%)}
+.a-mad .lua{display:block!important;right:44%;top:12%;width:8%;aspect-ratio:1;border-radius:50%;background:#F4E7B0;box-shadow:inset -5px 2px 0 0 #1B3561}
+.a-mad .es{display:block!important;width:1.6%;aspect-ratio:1;border-radius:50%;background:#fff;animation:pisca 2.6s ease-in-out infinite}
+.a-mad .e1{right:30%;top:20%} .a-mad .e2{right:12%;top:12%;animation-delay:1s}
+.a-mad .hb{right:16%}
+.a-mad .bt-f{display:block!important;right:5%;bottom:12%;width:11%;aspect-ratio:.8;border-radius:2px 2px 6px 6px;background:linear-gradient(90deg,transparent 0 12%,#F6D365 12% 24%,transparent 24% 38%,#F6D365 38% 50%,transparent 50% 64%,#F6D365 64% 76%,transparent 76%) 0 0/100% 40% no-repeat,linear-gradient(#D6362A,#A72318) 0 40%/100% 60% no-repeat}
+.a-qui{background:radial-gradient(110% 95% at 80% 52%,#8E2433 0%,#4A0F1A 60%,#2A0710 100%)}
+.a-qui .al,.a-qui .bc{display:none}
+.a-qui .cn{top:45%;height:13%} .a-qui .cn2{display:block}
+.a-ia{background:radial-gradient(55% 70% at 78% 52%,rgba(255,196,96,.55),transparent 72%),radial-gradient(120% 95% at 80% 58%,#8A4214 0%,#3A1A08 58%,#1F0D04 100%)}
+.a-foto{background:radial-gradient(70% 80% at 50% 50%,rgba(255,240,210,.18),transparent 70%),repeating-linear-gradient(90deg,#8B5A2B 0 14px,#96622F 14px 30px,#7C4F25 30px 38px)}
+.a-foto .hb,.a-cli .hb{right:auto;left:26%;width:48%;bottom:12%}
+.bn.a-foto .hb{left:auto;right:8%;width:30%}
+.a-cli{background:linear-gradient(180deg,#3B2C1E 0 14%,#8A6236 14% 18%,transparent 18%),radial-gradient(80% 70% at 50% 60%,#D9B07A,#B98A52 70%,#A2763F)}
+.a-cli .bc{display:none}
+.a-novo{background:#33414D}.a-novo .hb{display:none}
+.bn-c[data-vazio],.bn-t[data-vazio]{opacity:.7}
+@keyframes pula{0%,100%{transform:translateY(0)}50%{transform:translateY(-6%)}}
+@keyframes pisca{0%,100%{opacity:.25;transform:scale(.6)}50%{opacity:1;transform:scale(1)}}
+@keyframes sobe2{0%{opacity:0;transform:translateY(25%)}40%{opacity:.8}100%{opacity:0;transform:translateY(-25%)}}
+@keyframes bate{0%,100%{transform:scale(1)}50%{transform:scale(1.06)}}
+@keyframes prog{from{transform:scaleX(0)}to{transform:scaleX(1)}}
+.bn:not(.mini) .bn-p{animation:bate 2.2s ease-in-out infinite}
+.bn.parado,.bn.parado *{animation-play-state:paused!important}
+.bn.mini *,.bn.quieto *{animation:none!important}
+.prog{height:4px;border-radius:2px;background:var(--t-linha);overflow:hidden}
+.prog i{display:block;height:100%;background:var(--t-hoje);transform-origin:left;animation:prog 4s linear infinite}
+.prog.parado i{animation-play-state:paused}
+.ctl{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
+.ctl .li{margin-left:auto}
+.so-rm{display:none}
+.lb{list-style:none;padding:0;margin:0;display:grid;gap:8px}
+.bi{display:grid;grid-template-columns:76px minmax(0,1fr) auto;align-items:center;gap:10px;width:100%;text-align:left;padding:10px;border:1px solid var(--t-linha);border-radius:14px;background:var(--t-sup);color:var(--t-ink);cursor:pointer}
+.bi b{display:block;font-size:14.5px}
+.bi small{display:block;font-size:12.5px;color:var(--t-ink2)}
+.bi>.i{color:var(--t-gink)}
+.bi[aria-current="true"]{border-color:var(--gold);box-shadow:inset 0 0 0 1px var(--gold)}
+.chp{display:inline-block;font:700 11.5px var(--display);border-radius:999px;padding:1px 8px;margin-bottom:2px}
+.chp.ar{background:var(--t-ok-bg);color:var(--t-ok)} .chp.ag{background:var(--t-gbg);color:var(--t-gink)}
+.info{margin:0;border:1px solid var(--t-linha);border-radius:12px}
+.info div{display:grid;grid-template-columns:minmax(0,7.5em) minmax(0,1fr);gap:8px;padding:7px 10px;border-top:1px solid var(--t-linha);font-size:13.5px}
+.info div:first-child{border-top:0}
+.info dt{color:var(--t-ink2);font-weight:600}
+.info dd{margin:0;overflow-wrap:anywhere}
+/* o editor do banner */
+.ed{display:flex;flex-direction:column;gap:10px;padding:8px 14px 18px}
+.ed>*{margin:0}
+.ed label,.rot2{font-weight:700;font-size:13px}
+.cp{width:100%;min-height:44px;border:1.5px solid var(--t-ink2);border-radius:12px;padding:8px 12px;background:var(--t-sup);color:var(--t-ink);font:inherit;font-size:15px;color-scheme:light}
+html[data-theme="dark"] .cp,html[data-theme="dark"] .hr input{color-scheme:dark}
+.cp:focus-visible{outline:3px solid var(--foco);outline-offset:2px}
+.cmp{display:flex;flex-direction:column;gap:4px;min-width:0}
+.dts{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,128px),1fr));gap:8px}
+.nota2{font-size:12.5px;color:var(--t-ink2)}
+/* foto e vídeo na conversa */
+.anx{display:flex;flex-direction:column;gap:8px;margin:0 12px 10px;padding:10px;border:1px solid var(--t-linha);border-radius:16px;background:var(--t-sup);box-shadow:0 -4px 14px var(--t-sombra)}
+.anx-c{display:grid;grid-template-columns:88px minmax(0,1fr);gap:10px;align-items:center}
+.foto{position:relative;display:block;border-radius:12px;aspect-ratio:4/3;background-color:#7C4F25}
+textarea.cp{resize:none;line-height:1.35}
+.foto .hb{animation:none}
+.foto.alta{aspect-ratio:3/4}
+.foto.vd{display:grid;place-items:center;background:#22313D;color:#fff}
+.foto.vd b{position:absolute;right:6px;bottom:4px;font:700 12px var(--mono)}
+.eu .foto{width:150px;max-width:100%}
+.anexo{display:grid;place-items:center;width:46px;height:46px;flex:none;border-radius:50%;border:1px solid var(--t-linha);background:var(--t-sup);color:var(--t-ink);cursor:pointer}
+.menu-a{display:flex;flex-wrap:wrap;gap:6px;padding:0 12px 10px}
+/* ajustes da versão 2 */
+.aj .seg{margin-top:4px}
+.aj-l h3.et{margin:14px 0 2px}
+.sub3{margin:10px 0 0;font-weight:700;font-size:13.5px}
+.favs{display:flex;flex-wrap:wrap;gap:6px;margin-top:4px}
+.favs button{display:inline-flex;align-items:center;gap:4px;min-height:36px;padding:4px 10px;border-radius:999px;border:1px solid var(--t-linha);background:var(--t-sup);color:var(--t-ink);font-weight:700;font-size:13px;cursor:pointer}
+.favs .i{width:15px;height:15px;color:var(--t-gink)}
+.favs [aria-pressed="true"]{border-color:var(--t-gink)}
+.favs [aria-pressed="true"] .i{fill:currentColor}
+.hr{display:flex;flex-wrap:wrap;align-items:center;gap:6px 8px;font-size:13.5px;margin-top:4px}
+.hr input{min-height:40px;border:1.5px solid var(--t-ink2);border-radius:10px;padding:4px 8px;background:var(--t-sup);color:var(--t-ink);font:600 15px var(--mono);color-scheme:light}
+.disp{list-style:none;margin:4px 0 0;padding:0;display:grid;gap:6px}
+.disp li{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:2px 10px;padding:8px 10px;border:1px solid var(--t-linha);border-radius:12px;background:var(--t-sup)}
+.disp b{font-size:14px} .disp small{grid-column:1;font-size:12.5px;color:var(--t-ink2)}
+.disp .bt,.disp .nv{grid-column:2;grid-row:1/span 2}
+.amostra{margin-top:6px;padding:8px 10px;border-radius:10px;background:var(--t-campo)}
+.aj-n{margin:4px 0 6px;padding:10px 12px;border-radius:12px;background:var(--t-gbg);font-size:13.5px}
+
 @media (max-width:900px){
   .app{grid-template-columns:minmax(0,1fr)} .lado{display:none}
   .pagina{padding:16px 12px 36px} .topo{padding:10px 12px} .corpo{padding:12px}
 }
-@media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+@media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}.so-rm{display:block}[data-pausa]{display:none}}
 </style>
 </head>
 <body>
@@ -470,26 +669,38 @@ div.lg{display:flex;flex-wrap:wrap;gap:4px 12px;margin-top:8px;font-size:12px;co
 <symbol id="i-copia" viewBox="0 0 24 24"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></symbol>
 <symbol id="i-lua" viewBox="0 0 24 24"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></symbol>
 <symbol id="i-info" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 8h.01"/></symbol>
+<symbol id="i-estrela" viewBox="0 0 24 24"><path d="m12 3 2.7 5.6 6.1.9-4.4 4.3 1 6.1L12 17l-5.4 2.9 1-6.1-4.4-4.3 6.1-.9z"/></symbol>
+<symbol id="i-lupa" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></symbol>
+<symbol id="i-anexo" viewBox="0 0 24 24"><path d="m21 12-8.5 8.5a5.5 5.5 0 0 1-7.8-7.8l9-9a3.7 3.7 0 0 1 5.2 5.2l-9 9a1.8 1.8 0 0 1-2.6-2.6l8.3-8.3"/></symbol>
+<symbol id="i-camera" viewBox="0 0 24 24"><path d="M4 8h3l2-3h6l2 3h3a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V9a1 1 0 0 1 1-1z"/><circle cx="12" cy="13.5" r="3.5"/></symbol>
+<symbol id="i-galeria" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="9" cy="10" r="2"/><path d="m21 16-5-5-9 9"/></symbol>
+<symbol id="i-video" viewBox="0 0 24 24"><rect x="3" y="6" width="13" height="12" rx="2"/><path d="m16 10 5-3v10l-5-3z"/></symbol>
+<symbol id="i-ampliar" viewBox="0 0 24 24"><path d="M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7"/></symbol>
+<symbol id="i-mais" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
 <symbol id="i-mr" viewBox="0 0 40 40"><circle cx="20" cy="20" r="20" fill="#0F2230"/><ellipse cx="20" cy="20" rx="15.5" ry="6.5" fill="none" stroke="#E2A340" stroke-width="2.2" transform="rotate(-28 20 20)"/><circle cx="33.7" cy="12.7" r="2.8" fill="#E2A340"/><text x="20" y="25.6" text-anchor="middle" font-family="Archivo,Segoe UI,sans-serif" font-weight="800" font-size="15" fill="#fff">M</text></symbol>
 <symbol id="i-sb" viewBox="0 0 54 12"><g fill="currentColor"><rect x="0" y="8" width="2.6" height="4" rx=".6"/><rect x="4" y="6" width="2.6" height="6" rx=".6"/><rect x="8" y="3.5" width="2.6" height="8.5" rx=".6"/><rect x="12" y="1" width="2.6" height="11" rx=".6"/><path d="M24.5 11.5 21 7.8a5 5 0 0 1 7 0zM19.2 6a7.6 7.6 0 0 1 10.6 0l1.3-1.3a9.5 9.5 0 0 0-13.2 0z"/><rect x="36" y="1.5" width="15" height="9" rx="2.4" fill="none" stroke="currentColor" stroke-width="1.2"/><rect x="37.8" y="3.3" width="9.5" height="5.4" rx="1.2"/><rect x="52" y="4.4" width="1.6" height="3.2" rx=".6"/></g></symbol>
 </svg>
 <a class="pular" href="#conteudo">Pular para o conteúdo</a>
 <header class="proto">
   <span class="titulo">Protótipo · App do Mister</span>
+  <span class="ver">Versão 2 · 15/12/2026 · A APROVAR</span>
   <div class="abas" role="tablist" aria-label="Partes do protótipo">
     <button type="button" role="tab" id="t-entrar" data-aba="entrar" aria-controls="p-entrar" aria-selected="true">Entrar</button>
     <button type="button" role="tab" id="t-conversar" data-aba="conversar" aria-controls="p-conversar" aria-selected="false" tabindex="-1">Conversar</button>
+    <button type="button" role="tab" id="t-relatorios" data-aba="relatorios" aria-controls="p-relatorios" aria-selected="false" tabindex="-1">Lojas e relatórios</button>
     <button type="button" role="tab" id="t-agir" data-aba="agir" aria-controls="p-agir" aria-selected="false" tabindex="-1">Agir</button>
-    <button type="button" role="tab" id="t-avisos" data-aba="avisos" aria-controls="p-avisos" aria-selected="false" tabindex="-1">Avisos</button>
+    <button type="button" role="tab" id="t-midia" data-aba="midia" aria-controls="p-midia" aria-selected="false" tabindex="-1">Foto e vídeo</button>
+    <button type="button" role="tab" id="t-avisos" data-aba="avisos" aria-controls="p-avisos" aria-selected="false" tabindex="-1">Avisos e ajustes</button>
     <button type="button" role="tab" id="t-na-loja" data-aba="na-loja" aria-controls="p-na-loja" aria-selected="false" tabindex="-1">Na loja e no console</button>
     <button type="button" role="tab" id="t-notas" data-aba="notas" aria-controls="p-notas" aria-selected="false" tabindex="-1">Notas e decisões</button>
   </div>
   <div class="tema" role="group" aria-label="Tema das telas do celular"><svg class="i p"><use href="#i-lua"/></svg><button type="button" id="tema-claro" data-tema="light" aria-pressed="true">Claro</button><button type="button" id="tema-escuro" data-tema="dark" aria-pressed="false">Escuro</button></div>
   <span class="nota">Dados de exemplo: empresas, lojas, pessoas e valores são inventados. Claro e Escuro trocam o tema das telas do celular.</span>
+  <p class="mudou"><b>Novo na versão 2:</b> trocar de loja falando e pelos atalhos, todas as lojas com relatórios de tocar (a loja, o turno, o produto e a hora), foto e vídeo com o editor do banner, e os ajustes completos do app.</p>
 </header>
 <main id="conteudo" tabindex="-1">
 
-<!-- ═════════════ ENTRAR ═════════════ -->
+<!-- ENTRAR -->
 <section role="tabpanel" id="p-entrar" aria-labelledby="t-entrar" tabindex="0">
 <div class="pagina">
 <div class="cab"><h1>Entrar: o celular, o código e a loja</h1>
@@ -499,7 +710,7 @@ div.lg{display:flex;flex-wrap:wrap;gap:4px 12px;margin-top:8px;font-size:12px;co
 
 <figure class="caso"><h2>Abertura</h2>
 <div class="cel"><div class="vid ab">
-<div class="sb"><span>08:12</span><svg><use href="#i-sb"/></svg></div>
+<div class="sb"><span>08:12</span></div>
 <div class="pd">
 <div class="ab-c"><span class="aro"><svg class="av"><use href="#i-mr"/></svg></span><b class="ab-t">Mister</b><span class="ab-s">a IA do Regem</span><p class="ab-d">Pergunte da sua loja falando ou escrevendo. A resposta vem em voz, em texto e em gráfico.</p></div>
 <div class="ab-p"><button class="bt pri lg" type="button">Entrar com o meu celular</button><span class="mi">Para quem a empresa ligou o Mister no celular.</span><span class="lk">Política de privacidade</span></div>
@@ -508,7 +719,7 @@ div.lg{display:flex;flex-wrap:wrap;gap:4px 12px;margin-top:8px;font-size:12px;co
 
 <figure class="caso"><h2>O número do celular</h2>
 <div class="cel"><div class="vid">
-<div class="sb"><span>08:12</span><svg><use href="#i-sb"/></svg></div>
+<div class="sb"><span>08:12</span></div>
 <div class="tt"><span class="vt"><svg class="i"><use href="#i-voltar"/></svg></span><b>Entrar</b></div>
 <div class="pd">
 <h3 class="h">Qual é o seu celular?</h3>
@@ -522,7 +733,7 @@ div.lg{display:flex;flex-wrap:wrap;gap:4px 12px;margin-top:8px;font-size:12px;co
 
 <figure class="caso"><h2>O código pelo WhatsApp</h2>
 <div class="cel"><div class="vid">
-<div class="sb"><span>08:13</span><svg><use href="#i-sb"/></svg></div>
+<div class="sb"><span>08:13</span></div>
 <div class="ntf"><span class="ic"><svg class="i p"><use href="#i-msg"/></svg></span><span><b>WhatsApp · Mister</b>482917 é o seu código de verificação. Para sua segurança, não o compartilhe.<span class="ntf-b"><button class="bt" type="button"><svg class="i p"><use href="#i-copia"/></svg>Copiar código</button></span></span></div>
 <div class="tt"><span class="vt"><svg class="i"><use href="#i-voltar"/></svg></span><b>Entrar</b></div>
 <div class="pd">
@@ -537,7 +748,7 @@ div.lg{display:flex;flex-wrap:wrap;gap:4px 12px;margin-top:8px;font-size:12px;co
 
 <figure class="caso"><h2>Sem WhatsApp: o código por SMS</h2>
 <div class="cel"><div class="vid">
-<div class="sb"><span>08:14</span><svg><use href="#i-sb"/></svg></div>
+<div class="sb"><span>08:14</span></div>
 <div class="tt"><span class="vt"><svg class="i"><use href="#i-voltar"/></svg></span><b>Entrar</b></div>
 <div class="pd">
 <span class="bio"><svg class="i"><use href="#i-msg"/></svg></span>
@@ -550,12 +761,12 @@ div.lg{display:flex;flex-wrap:wrap;gap:4px 12px;margin-top:8px;font-size:12px;co
 
 <figure class="caso"><h2>A empresa e o nível</h2>
 <div class="cel"><div class="vid">
-<div class="sb"><span>08:15</span><svg><use href="#i-sb"/></svg></div>
+<div class="sb"><span>08:15</span></div>
 <div class="pd">
 <h3 class="h">Em qual empresa?</h3>
 <p class="c">Este número está em duas empresas.</p>
 <ul class="lst">
-<li><button class="it" type="button"><b>Lanchonete Exemplo</b><small>3 lojas</small><span class="nv">Presidente</span></button></li>
+<li><button class="it" type="button"><b>Lanchonete Exemplo</b><small>4 lojas</small><span class="nv">Presidente</span></button></li>
 <li><button class="it" type="button"><b>Pizzaria Exemplo</b><small>Como C&amp;O, você vê a empresa inteira: 2 lojas.</small><span class="nv">C&amp;O</span></button></li>
 </ul>
 <p class="mi">Dá para trocar de empresa depois, em Ajustes › Sua conta.</p>
@@ -564,24 +775,25 @@ div.lg{display:flex;flex-wrap:wrap;gap:4px 12px;margin-top:8px;font-size:12px;co
 
 <figure class="caso"><h2>A loja</h2>
 <div class="cel"><div class="vid">
-<div class="sb"><span>08:15</span><svg><use href="#i-sb"/></svg></div>
+<div class="sb"><span>08:15</span></div>
 <div class="tt"><span class="vt"><svg class="i"><use href="#i-voltar"/></svg></span><b>Lanchonete Exemplo</b></div>
 <div class="pd">
 <h3 class="h">Qual loja agora?</h3>
-<p class="c">Você é presidente e vê as 3 lojas.</p>
+<p class="c">Você é presidente e vê as 4 lojas.</p>
 <ul class="lst">
-<li><button class="it" type="button"><b>Todas as lojas</b><small>A soma e a comparação entre elas</small></button></li>
+<li><button class="it" type="button"><b>Todas as lojas</b><small>A soma e uma linha de cada loja</small></button></li>
 <li><button class="it on2" type="button"><b>Loja Centro</b><small>A última que você viu</small><svg class="i"><use href="#i-ok"/></svg></button></li>
+<li><button class="it" type="button"><b>Loja Norte</b></button></li>
 <li><button class="it" type="button"><b>Loja Shopping</b></button></li>
 <li><button class="it" type="button"><b>Loja Jardim</b></button></li>
 </ul>
-<p class="mi">O gerente não escolhe: entra direto na loja dele.</p>
+<p class="mi">O gerente de uma loja não escolhe: entra direto na loja dele.</p>
 </div></div></div>
-<figcaption><b>O que acontece aqui:</b> a troca fica no topo da conversa. Cada troca relê a loja escolhida; a tela nunca mistura duas lojas.</figcaption></figure>
+<figcaption><b>O que acontece aqui:</b> depois, a troca fica no topo, nos atalhos logo abaixo dele e na conversa ("quero alternar para a loja do Centro"). Cada troca relê a loja escolhida; a tela nunca mistura duas lojas sem dizer.</figcaption></figure>
 
 <figure class="caso"><h2>Para onde vai o que você fala</h2>
 <div class="cel"><div class="vid">
-<div class="sb"><span>08:16</span><svg><use href="#i-sb"/></svg></div>
+<div class="sb"><span>08:16</span></div>
 <div class="pd">
 <h3 class="h">Antes de começar</h3>
 <p class="c">Para responder, o Mister conta com duas empresas de fora. Elas recebem só o que precisam:</p>
@@ -599,7 +811,7 @@ div.lg{display:flex;flex-wrap:wrap;gap:4px 12px;margin-top:8px;font-size:12px;co
 
 <figure class="caso"><h2>A digital ou o rosto</h2>
 <div class="cel"><div class="vid">
-<div class="sb"><span>08:16</span><svg><use href="#i-sb"/></svg></div>
+<div class="sb"><span>08:16</span></div>
 <div class="pd ce">
 <div class="bios"><span class="bio"><svg class="i"><use href="#i-dig"/></svg></span><span class="bio"><svg class="i"><use href="#i-rosto"/></svg></span></div>
 <h3 class="h">Da próxima vez, entre com a digital ou o rosto</h3>
@@ -612,7 +824,7 @@ div.lg{display:flex;flex-wrap:wrap;gap:4px 12px;margin-top:8px;font-size:12px;co
 
 <figure class="caso"><h2>Sem o app contratado</h2>
 <div class="cel"><div class="vid">
-<div class="sb"><span>08:20</span><svg><use href="#i-sb"/></svg></div>
+<div class="sb"><span>08:20</span></div>
 <div class="pd ce">
 <span class="bio"><svg class="i"><use href="#i-cad"/></svg></span>
 <h3 class="h">O Mister no celular não está ativo na sua empresa</h3>
@@ -623,21 +835,22 @@ div.lg{display:flex;flex-wrap:wrap;gap:4px 12px;margin-top:8px;font-size:12px;co
 
 </div></div></section>
 
-<!-- ═════════════ CONVERSAR ═════════════ -->
+<!-- CONVERSAR -->
 <section role="tabpanel" id="p-conversar" aria-labelledby="t-conversar" tabindex="0" hidden>
 <div class="pagina">
-<div class="cab"><h1>Conversar: falar, ouvir e ver na tela</h1>
-<p class="sub">O mesmo Mister do WhatsApp, com as mesmas consultas, permissões e PIN. A fala dá a conclusão num fôlego; a tela mostra o número, o gráfico e o porquê. Todo número vem do Regem, com a hora da leitura.</p>
+<div class="cab"><h1>Conversar: falar, ouvir, ver na tela e trocar de loja</h1>
+<p class="sub">O mesmo Mister do WhatsApp, com as mesmas consultas, permissões e PIN. A fala dá a conclusão num fôlego; a tela mostra o número, o gráfico e o porquê. Todo número vem do Regem, com a hora da leitura. Trocar de loja tem três jeitos com o mesmo efeito: o seletor do topo, os atalhos logo abaixo dele e pedir ao Mister, falando ou escrevendo.</p>
 <span class="fase">App F1 · App F2 · App F3</span></div>
 <div class="casos">
 
 <figure class="caso"><h2>O início do dia</h2>
 <div class="cel"><div class="vid">
-<div class="sb"><span>08:30</span><svg><use href="#i-sb"/></svg></div>
-<div class="top"><svg class="av"><use href="#i-mr"/></svg><div class="nm"><b>Mister</b><small>a IA do Regem</small></div><button class="sel" type="button" aria-haspopup="dialog" aria-expanded="false" aria-controls="fo-c1" data-folha="fo-c1"><span data-rot>Loja Centro</span><svg class="i"><use href="#i-baixo"/></svg></button></div>
+<div class="sb"><span>08:30</span></div>
+<div class="top" data-mr><button class="sel" type="button" data-folha><span data-rot>Loja Centro</span><svg class="i"><use href="#i-baixo"/></svg></button></div>
+<div class="atl" role="group" aria-label="Atalhos das lojas" data-atl></div>
 <div class="conv">
 <div class="dia">Terça, 15 de dezembro</div>
-<div class="ms"><div class="quem"><svg class="av"><use href="#i-mr"/></svg>Mister · 08:30</div>
+<div class="ms"><div class="quem">Mister · 08:30</div>
 <p>Bom dia, Roberto. Ontem a loja vendeu <b class="mono">R$&nbsp;4.420</b>, dentro do normal de uma segunda. Hoje, três coisas valem mais:</p></div>
 <div class="cd"><span class="n">1 · Contas</span><b class="v">R$&nbsp;1.240,00</b><span class="c">O boleto do gás vence hoje.</span><div class="bts"><button class="bt pri" type="button">Ver o boleto</button></div></div>
 <div class="cd"><span class="n">2 · Preço</span><b class="v">R$&nbsp;3,10</b><span class="c">É o que sobra do executivo no iFood. Em novembro, sobravam R$&nbsp;5,40: a carne subiu.</span><div class="bts"><button class="bt" type="button">Ver o preço</button></div></div>
@@ -646,25 +859,92 @@ div.lg{display:flex;flex-wrap:wrap;gap:4px 12px;margin-top:8px;font-size:12px;co
 <div class="chips"><span>Como estão as vendas?</span><span>Quem faltou hoje?</span><span>O que vence na semana?</span></div>
 </div>
 <div class="comp"><div class="cx">Escreva ou segure para falar</div><div class="grav"><span class="pt"></span><span class="mono">0:00</span><span class="wv"></span><small>Solte para mandar</small></div><button class="mic" type="button" data-segure aria-pressed="false" aria-label="Segure para falar"><svg class="i"><use href="#i-mic"/></svg></button></div>
-<div class="fo" id="fo-c1" hidden><div class="veu"></div>
-<div class="folha" role="dialog" aria-modal="true" aria-labelledby="fo-c1-t">
-<div class="fh"><h3 id="fo-c1-t">Ver qual loja?</h3><button class="fe" type="button" data-fecha aria-label="Fechar"><svg class="i"><use href="#i-x"/></svg></button></div>
-<div role="radiogroup" aria-labelledby="fo-c1-t">
-<button class="op" type="button" role="radio" aria-checked="false" tabindex="-1" data-loja="Todas as lojas"><b>Todas as lojas</b><small>Você vê as 3 porque é presidente</small><svg class="i"><use href="#i-ok"/></svg></button>
-<button class="op" type="button" role="radio" aria-checked="true" tabindex="0" data-loja="Loja Centro"><b>Loja Centro</b><small>Salão, delivery e retirada</small><svg class="i"><use href="#i-ok"/></svg></button>
-<button class="op" type="button" role="radio" aria-checked="false" tabindex="-1" data-loja="Loja Shopping"><b>Loja Shopping</b><small>Praça de alimentação</small><svg class="i"><use href="#i-ok"/></svg></button>
-<button class="op" type="button" role="radio" aria-checked="false" tabindex="-1" data-loja="Loja Jardim"><b>Loja Jardim</b><small>Só delivery e retirada</small><svg class="i"><use href="#i-ok"/></svg></button>
+</div></div>
+<figcaption><b>O que acontece aqui:</b> abre nas 3 coisas que mais valem hoje, cada uma com o valor e o que fazer. Os atalhos abaixo do topo trazem as favoritas (com estrela), a recente e "Todas as lojas", e somem ao rolar. Toque num atalho ou na loja do topo para trocar.</figcaption></figure>
+
+<figure class="caso"><h2>Trocar de loja falando <span class="nv2">Novo</span></h2>
+<div class="cel"><div class="vid">
+<div class="sb"><span>14:30</span></div>
+<div class="top" data-mr><span class="sel"><span data-rot>Loja Centro</span><svg class="i"><use href="#i-baixo"/></svg></span></div>
+<div class="atl" role="group" aria-label="Atalhos das lojas" data-atl></div>
+<div class="conv">
+<div class="ms velho"><div class="quem">Mister · 14:12</div><p>Até as 14h, a Loja Shopping vendeu <b class="mono">R$&nbsp;1.570</b>.</p><p class="li">Lido às 14:05 · Loja Shopping</p></div>
+<div class="eu"><div class="au"><span class="pl"><svg class="i"><use href="#i-play"/></svg></span><span class="wv"></span><small>0:02</small></div><span>"Quero alternar para a loja do Centro."</span></div>
+<div class="ms"><div class="quem">Mister · 14:30</div>
+<p class="li">Entendi: "quero alternar para a loja do Centro".</p>
+<div class="tro" data-tro data-de="Loja Shopping" data-para="Loja Centro" data-est="para"><svg class="i"><use href="#i-ok"/></svg><span role="status" data-msg tabindex="-1">Pronto: agora você está na <b>Loja Centro</b>.</span><button class="bt" type="button" data-desfaz>Desfazer</button></div>
+<p>Até as 14h, a Centro vendeu <b class="mono">R$&nbsp;2.410</b>.</p>
+<p class="li">Lido às 14:30 · Loja Centro</p>
 </div>
+</div>
+<div class="comp"><div class="cx">Escreva ou segure para falar</div><span class="mic"><svg class="i"><use href="#i-mic"/></svg></span></div>
 </div></div>
+<figcaption><b>O que acontece aqui:</b> a fala troca a loja como o seletor e os atalhos. O topo já mostra a Loja Centro, e a mensagem antiga continua dizendo que era da Shopping. "Desfazer" volta para a Shopping e vale só até a próxima troca; a última linha da conversa diz sempre a loja de agora. Na Lanchonete Exemplo, só uma loja tem Centro no nome, então o Mister troca direto.</figcaption></figure>
+
+<figure class="caso"><h2>Nome que serve a duas lojas <span class="nv2">Novo</span></h2>
+<div class="cel"><div class="vid">
+<div class="sb"><span>19:10</span></div>
+<div class="top" data-mr><span class="sel"><span data-rot>Todas as lojas</span><svg class="i"><use href="#i-baixo"/></svg></span></div>
+<div class="atl" role="group" aria-label="Atalhos das lojas"><button type="button" data-ir-loja="Loja Centro">Centro</button><button type="button" data-ir-loja="Loja Centro Sul">Centro Sul</button><button type="button" data-ir-loja="Todas as lojas" aria-current="true">Todas as lojas</button></div>
+<div class="conv">
+<div class="dia">Pizzaria Exemplo · você é C&amp;O</div>
+<div class="eu"><div class="au"><span class="pl"><svg class="i"><use href="#i-play"/></svg></span><span class="wv"></span><small>0:02</small></div><span>"Quero alternar para a loja do Centro."</span></div>
+<div class="ms"><div class="quem">Mister · 19:10</div>
+<p class="li">Entendi: "quero alternar para a loja do Centro".</p>
+<p class="curta">Duas lojas têm Centro no nome. Qual loja: Centro ou Centro Sul?</p>
+<div class="bts"><button class="bt" type="button" data-ir-loja="Loja Centro">Centro</button><button class="bt" type="button" data-ir-loja="Loja Centro Sul">Centro Sul</button></div>
+<div class="tro" data-tro data-est="para" hidden><svg class="i"><use href="#i-ok"/></svg><span role="status" data-msg tabindex="-1"></span><button class="bt" type="button" data-desfaz>Desfazer</button></div>
+</div>
+</div>
+<div class="comp"><div class="cx">Escreva ou segure para falar</div><span class="mic"><svg class="i"><use href="#i-mic"/></svg></span></div>
 </div></div>
-<figcaption><b>O que acontece aqui:</b> abre nas 3 coisas que mais valem hoje, cada uma com o valor e o que fazer. Toque na loja para trocar; segure o microfone para falar.</figcaption></figure>
+<figcaption><b>O que acontece aqui:</b> na Pizzaria Exemplo, a Centro e a Centro Sul servem ao mesmo nome. O Mister pergunta, em vez de adivinhar; toque numa das duas para trocar.</figcaption></figure>
+
+<figure class="caso"><h2>Sem acesso à outra loja <span class="nv2">Novo</span></h2>
+<div class="cel"><div class="vid">
+<div class="sb"><span>10:05</span></div>
+<div class="top" data-mr><span class="sel"><svg class="i"><use href="#i-cad"/></svg><span data-rot>Loja Centro</span></span></div>
+<div class="conv">
+<div class="dia">Paulo · gerente da Loja Centro</div>
+<div class="eu"><span>Muda para a loja Norte.</span></div>
+<div class="ms" data-resp-box><div class="quem">Mister · 10:05</div>
+<p class="curta">A Loja Norte não está no seu acesso: você é gerente da Loja Centro. Quem libera outra loja é o presidente.</p>
+<p>Você continua na Loja Centro, e nenhum número da Norte aparece aqui.</p>
+<div class="bts"><button class="bt pri" type="button" data-resp="Pedi ao Roberto às 10:06. Aviso aqui quando ele responder.">Pedir ao presidente</button><button class="bt" type="button" data-resp="Certo: você continua na Loja Centro.">Ficar na Loja Centro</button></div>
+<p class="msg" role="status" data-resp-msg tabindex="-1" hidden></p>
+</div>
+</div>
+<div class="comp"><div class="cx">Escreva ou segure para falar</div><span class="mic"><svg class="i"><use href="#i-mic"/></svg></span></div>
+</div></div>
+<figcaption><b>O que acontece aqui:</b> quem decide as lojas de cada um é o Regem, nunca o app nem a IA. O gerente que tem uma loja só não vê os atalhos nem "Todas as lojas"; o pedido de acesso vai ao presidente.</figcaption></figure>
+
+<figure class="caso"><h2>Perguntar de outra loja, sem trocar <span class="nv2">Novo</span></h2>
+<div class="cel"><div class="vid">
+<div class="sb"><span>08:35</span></div>
+<div class="top" data-mr><span class="sel"><span data-rot>Loja Centro</span><svg class="i"><use href="#i-baixo"/></svg></span></div>
+<div class="atl" role="group" aria-label="Atalhos das lojas" data-atl></div>
+<div class="conv">
+<div class="eu"><span>Quanto vendeu a loja Norte ontem?</span></div>
+<div class="ms"><div class="quem">Mister · 08:35</div>
+<span class="dela">Loja Norte · ontem</span>
+<p class="curta">Ontem, a Loja Norte vendeu <b class="mono">R$&nbsp;4.180</b>: R$&nbsp;240 a mais que na segunda, 07/12 (<b class="mono">R$&nbsp;3.940</b>).</p>
+<div data-graf="d1:norte"></div>
+<p class="li">Lido às 08:35 · Loja Norte. Você continua na Loja Centro.</p>
+<div class="bts"><button class="bt pri" type="button" data-ir-loja="Loja Norte">Ir para a Loja Norte</button></div>
+<div class="tro" data-tro data-est="para" hidden><svg class="i"><use href="#i-ok"/></svg><span role="status" data-msg tabindex="-1"></span><button class="bt" type="button" data-desfaz>Desfazer</button></div>
+</div>
+</div>
+<div class="rel" data-rel data-met="rs" data-per="d1" data-cmp="s" data-lido="08:35" data-sobre hidden></div>
+<div class="comp"><div class="cx">Escreva ou segure para falar</div><span class="mic"><svg class="i"><use href="#i-mic"/></svg></span></div>
+</div></div>
+<figcaption><b>O que acontece aqui:</b> a resposta traz o nome da loja no topo, e a tela continua na Centro. Toque num turno para ver os produtos, por cima da conversa. "Ir para a Loja Norte" troca de loja, com "Desfazer". Vale a mesma régua de acesso: o gerente da Centro recebe o motivo, como em "Sem acesso à outra loja".</figcaption></figure>
 
 <figure class="caso"><h2>Falando: segure para falar</h2>
 <div class="cel"><div class="vid">
-<div class="sb"><span>14:04</span><svg><use href="#i-sb"/></svg></div>
-<div class="top"><svg class="av"><use href="#i-mr"/></svg><div class="nm"><b>Mister</b><small>a IA do Regem</small></div><span class="sel">Loja Centro<svg class="i"><use href="#i-baixo"/></svg></span></div>
+<div class="sb"><span>14:04</span></div>
+<div class="top" data-mr><span class="sel">Loja Centro<svg class="i"><use href="#i-baixo"/></svg></span></div>
 <div class="conv">
-<div class="ms"><div class="quem"><svg class="av"><use href="#i-mr"/></svg>Mister · 13:58</div><p>Pode perguntar. Segure o botão dourado enquanto fala: dá para pausar e pensar. Eu respondo quando você soltar.</p><p class="li">Respondo falando e mostro aqui na tela.</p></div>
+<div class="ms"><div class="quem">Mister · 13:58</div><p>Pode perguntar. Segure o botão dourado enquanto fala: dá para pausar e pensar. Eu respondo quando você soltar.</p><p class="li">Respondo falando e mostro aqui na tela.</p></div>
 <div class="eu vivo"><span>Como estão as vendas hoje, comparando com a terça passada</span><small>O texto aparece enquanto você fala</small></div>
 </div>
 <div class="comp gravando"><div class="grav"><span class="pt"></span><span class="mono">0:04</span><span class="wv"></span><small>Solte para mandar · arraste para cancelar</small></div><span class="mic"><svg class="i"><use href="#i-mic"/></svg></span></div>
@@ -673,27 +953,27 @@ div.lg{display:flex;flex-wrap:wrap;gap:4px 12px;margin-top:8px;font-size:12px;co
 
 <figure class="caso"><h2>A resposta falada, o gráfico e o porquê</h2>
 <div class="cel"><div class="vid">
-<div class="sb"><span>14:05</span><svg><use href="#i-sb"/></svg></div>
-<div class="top"><svg class="av"><use href="#i-mr"/></svg><div class="nm"><b>Mister</b><small>a IA do Regem</small></div><span class="sel">Loja Centro<svg class="i"><use href="#i-baixo"/></svg></span></div>
+<div class="sb"><span>14:05</span></div>
+<div class="top" data-mr><span class="sel">Loja Centro<svg class="i"><use href="#i-baixo"/></svg></span></div>
 <div class="conv">
 <div class="eu"><div class="au"><span class="pl"><svg class="i"><use href="#i-play"/></svg></span><span class="wv"></span><small>0:04</small></div><span>"Como estão as vendas hoje?"</span></div>
-<div class="ms"><div class="quem"><svg class="av"><use href="#i-mr"/></svg>Mister · 14:05</div>
+<div class="ms"><div class="quem">Mister · 14:05</div>
 <div id="fal-c3" class="esc"><div class="au"><span class="pl"><svg class="i"><use href="#i-pausa"/></svg></span><span class="wv"></span><small>0:09</small></div>
-<p class="curta">Até as 14h, <b class="mono">R$&nbsp;4.820</b>. São <b class="mono">R$&nbsp;516</b> a mais que na terça passada até as 14h.</p></div>
+<p class="curta">Até as 14h, <b class="mono">R$&nbsp;2.410</b>. São <b class="mono">R$&nbsp;258</b> a mais que na terça passada até as 14h.</p></div>
 <div id="esc-c3" class="esc" hidden>
 <b class="et">Vendas de hoje · Loja Centro · até as 14h</b>
-<ul><li>Hoje: <b class="mono">R$&nbsp;4.820</b></li><li>Terça passada, até as 14h: <b class="mono">R$&nbsp;4.304</b></li><li>Diferença: <b class="mono">R$&nbsp;516</b> a mais (12%)</li></ul>
+<ul><li>Hoje: <b class="mono">R$&nbsp;2.410</b></li><li>Terça passada, até as 14h: <b class="mono">R$&nbsp;2.152</b></li><li>Diferença: <b class="mono">R$&nbsp;258</b> a mais (12%)</li></ul>
 <b class="et">O que puxou</b>
-<ul><li>O almoço no iFood: de R$&nbsp;1.500 para R$&nbsp;1.950.</li></ul>
+<ul><li>O almoço no iFood: de R$&nbsp;750 para R$&nbsp;975.</li></ul>
 <b class="et">Próximo passo</b>
-<ul><li>Acompanhar o jantar a partir das 18h.</li></ul>
+<ul><li>Acompanhar o jantar a partir das 18:00.</li></ul>
 <div class="bts"><button class="bt" type="button"><svg class="i p"><use href="#i-copia"/></svg>Copiar o texto</button></div>
 </div>
-<div class="gr"><b>Até as 14h, R$&nbsp;516 acima da terça passada</b><small>Venda por hora, em reais · Loja Centro</small>
-<div class="gx" role="img" aria-label="Venda por hora. Das 11h às 12h: hoje R$&nbsp;1.020, terça passada R$&nbsp;930. Das 12h às 13h: hoje R$&nbsp;2.150, terça passada R$&nbsp;1.844. Das 13h às 14h: hoje R$&nbsp;1.650, terça passada R$&nbsp;1.530.">
-<div class="gx-r"><span class="gx-l"><b>11h às 12h</b></span><span class="gx-b"><i class="gh" data-peca style="--p:.474"></i><span class="gx-n">1.020</span></span><span class="gx-b"><i class="ga" data-peca style="--p:.433"></i><span class="gx-n ant">930</span></span></div>
-<div class="gx-r"><span class="gx-l"><b>12h às 13h</b></span><span class="gx-b"><i class="gh" data-peca style="--p:1"></i><span class="gx-n">2.150</span></span><span class="gx-b"><i class="ga" data-peca style="--p:.858"></i><span class="gx-n ant">1.844</span></span></div>
-<div class="gx-r"><span class="gx-l"><b>13h às 14h</b></span><span class="gx-b"><i class="gh" data-peca style="--p:.767"></i><span class="gx-n">1.650</span></span><span class="gx-b"><i class="ga" data-peca style="--p:.712"></i><span class="gx-n ant">1.530</span></span></div>
+<div class="gr"><b>Até as 14h, R$&nbsp;258 acima da terça passada</b><small>Venda por hora, em reais · Loja Centro</small>
+<div class="gx" role="img" aria-label="Venda por hora. Das 11:00 às 12:00: hoje R$&nbsp;510, terça passada R$&nbsp;465. Das 12:00 às 13:00: hoje R$&nbsp;1.075, terça passada R$&nbsp;922. Das 13:00 às 14:00: hoje R$&nbsp;825, terça passada R$&nbsp;765.">
+<div class="gx-r"><span class="gx-l"><b>11:00 às 12:00</b></span><span class="gx-b"><i class="gh" data-peca style="--p:.474"></i><span class="gx-n">510</span></span><span class="gx-b"><i class="ga" data-peca style="--p:.433"></i><span class="gx-n ant">465</span></span></div>
+<div class="gx-r"><span class="gx-l"><b>12:00 às 13:00</b></span><span class="gx-b"><i class="gh" data-peca style="--p:1"></i><span class="gx-n">1.075</span></span><span class="gx-b"><i class="ga" data-peca style="--p:.858"></i><span class="gx-n ant">922</span></span></div>
+<div class="gx-r"><span class="gx-l"><b>13:00 às 14:00</b></span><span class="gx-b"><i class="gh" data-peca style="--p:.767"></i><span class="gx-n">825</span></span><span class="gx-b"><i class="ga" data-peca style="--p:.712"></i><span class="gx-n ant">765</span></span></div>
 </div>
 <div class="lg"><span><i class="gh"></i>Hoje</span><span><i class="ga"></i>Terça, 08/12</span></div></div>
 <div class="rodp"><span class="li">Lido às 14:05 · Loja Centro</span><button class="dn" type="button" aria-expanded="false" aria-controls="dn-c3" data-alterna="dn-c3">Denunciar</button></div>
@@ -701,11 +981,11 @@ div.lg{display:flex;flex-wrap:wrap;gap:4px 12px;margin-top:8px;font-size:12px;co
 <p class="li" id="dn-ok-c3" role="status" tabindex="-1" hidden>Mandei só esta resposta ao Suporte do Regem.</p>
 <div class="bts"><button class="bt" type="button" aria-expanded="false" aria-controls="pq-c3" data-alterna="pq-c3">Por quê?</button><button class="bt" type="button" aria-pressed="false" data-troca="fal-c3 esc-c3">Escreve isso</button></div>
 <div id="pq-c3" class="pq" hidden>
-<p>O almoço no iFood subiu de <b class="mono">R$&nbsp;1.500</b> para <b class="mono">R$&nbsp;1.950</b>: R$&nbsp;450 a mais. O salão e o cardápio próprio ficaram quase iguais.</p>
-<div class="gx" role="img" aria-label="Por canal, até as 14h, terça passada e hoje: iFood de R$&nbsp;1.500 para R$&nbsp;1.950; salão e balcão de R$&nbsp;1.980 para R$&nbsp;2.010; cardápio próprio de R$&nbsp;824 para R$&nbsp;860.">
-<div class="gx-r"><span class="gx-l"><b>iFood</b><span class="gx-n">1.500 → 1.950</span></span><span class="gx-b cheia"><i class="gh" data-peca style="--p:.970"></i></span><span class="gx-b cheia"><i class="ga" data-peca style="--p:.746"></i></span></div>
-<div class="gx-r"><span class="gx-l"><b>Salão e balcão</b><span class="gx-n">1.980 → 2.010</span></span><span class="gx-b cheia"><i class="gh" data-peca style="--p:1"></i></span><span class="gx-b cheia"><i class="ga" data-peca style="--p:.985"></i></span></div>
-<div class="gx-r"><span class="gx-l"><b>Cardápio próprio</b><span class="gx-n">824 → 860</span></span><span class="gx-b cheia"><i class="gh" data-peca style="--p:.428"></i></span><span class="gx-b cheia"><i class="ga" data-peca style="--p:.410"></i></span></div>
+<p>O almoço no iFood subiu de <b class="mono">R$&nbsp;750</b> para <b class="mono">R$&nbsp;975</b>: R$&nbsp;225 a mais. O salão e o cardápio próprio ficaram quase iguais.</p>
+<div class="gx" role="img" aria-label="Por canal, até as 14h, terça passada e hoje: iFood de R$&nbsp;750 para R$&nbsp;975; salão e balcão de R$&nbsp;990 para R$&nbsp;1.005; cardápio próprio de R$&nbsp;412 para R$&nbsp;430.">
+<div class="gx-r"><span class="gx-l"><b>iFood</b><span class="gx-n">750 → 975</span></span><span class="gx-b cheia"><i class="gh" data-peca style="--p:.970"></i></span><span class="gx-b cheia"><i class="ga" data-peca style="--p:.746"></i></span></div>
+<div class="gx-r"><span class="gx-l"><b>Salão e balcão</b><span class="gx-n">990 → 1.005</span></span><span class="gx-b cheia"><i class="gh" data-peca style="--p:1"></i></span><span class="gx-b cheia"><i class="ga" data-peca style="--p:.985"></i></span></div>
+<div class="gx-r"><span class="gx-l"><b>Cardápio próprio</b><span class="gx-n">412 → 430</span></span><span class="gx-b cheia"><i class="gh" data-peca style="--p:.428"></i></span><span class="gx-b cheia"><i class="ga" data-peca style="--p:.410"></i></span></div>
 </div>
 <div class="lg"><span><i class="gh"></i>Hoje</span><span><i class="ga"></i>Terça, 08/12</span></div>
 <p class="li">De onde vem: as vendas da Loja Centro até as 14h, hoje e na terça, 08/12.</p>
@@ -719,16 +999,16 @@ div.lg{display:flex;flex-wrap:wrap;gap:4px 12px;margin-top:8px;font-size:12px;co
 
 <figure class="caso"><h2>"Escreve isso", no meio da conversa</h2>
 <div class="cel"><div class="vid">
-<div class="sb"><span>14:20</span><svg><use href="#i-sb"/></svg></div>
-<div class="top"><svg class="av"><use href="#i-mr"/></svg><div class="nm"><b>Mister</b><small>a IA do Regem</small></div><span class="sel">Loja Centro<svg class="i"><use href="#i-baixo"/></svg></span></div>
+<div class="sb"><span>14:20</span></div>
+<div class="top" data-mr><span class="sel">Loja Centro<svg class="i"><use href="#i-baixo"/></svg></span></div>
 <div class="conv">
-<div class="ms"><div class="quem"><svg class="av"><use href="#i-mr"/></svg>Mister · 14:18</div><div class="au"><span class="pl"><svg class="i"><use href="#i-play"/></svg></span><span class="wv"></span><small>0:16</small></div></div>
+<div class="ms"><div class="quem">Mister · 14:18</div><div class="au"><span class="pl"><svg class="i"><use href="#i-play"/></svg></span><span class="wv"></span><small>0:16</small></div></div>
 <div class="eu"><div class="au"><span class="pl"><svg class="i"><use href="#i-play"/></svg></span><span class="wv"></span><small>0:05</small></div><span>"Escreve isso para eu mandar ao Paulo."</span></div>
-<div class="ms"><div class="quem"><svg class="av"><use href="#i-mr"/></svg>Mister · 14:20</div>
+<div class="ms"><div class="quem">Mister · 14:20</div>
 <p>Pronto, por escrito:</p>
 <div class="esc">
 <b class="et">Para o Paulo · jantar de hoje</b>
-<ol><li>Até as 14h, a loja vendeu <b class="mono">R$&nbsp;4.820</b>, R$&nbsp;516 a mais que na terça passada.</li><li>Deve chover às 19h: o delivery tende a subir.</li><li>Deixe 20 kg de batata a mais prontos até as 18h.</li></ol>
+<ol><li>Até as 14h, a loja vendeu <b class="mono">R$&nbsp;2.410</b>, R$&nbsp;258 a mais que na terça passada.</li><li>Deve chover às 19:00: o delivery tende a subir.</li><li>Deixe 20 kg de batata a mais prontos até as 18:00.</li></ol>
 </div>
 <p class="li">Lido às 14:05 · Loja Centro</p>
 <div class="bts"><button class="bt" type="button"><svg class="i p"><use href="#i-copia"/></svg>Copiar</button><button class="bt" type="button">Ouvir de novo</button></div>
@@ -740,11 +1020,11 @@ div.lg{display:flex;flex-wrap:wrap;gap:4px 12px;margin-top:8px;font-size:12px;co
 
 <figure class="caso"><h2>O resumo da semana</h2>
 <div class="cel"><div class="vid">
-<div class="sb"><span>08:40</span><svg><use href="#i-sb"/></svg></div>
-<div class="top"><svg class="av"><use href="#i-mr"/></svg><div class="nm"><b>Mister</b><small>a IA do Regem</small></div><span class="sel">Loja Centro<svg class="i"><use href="#i-baixo"/></svg></span></div>
+<div class="sb"><span>08:40</span></div>
+<div class="top" data-mr><span class="sel">Loja Centro<svg class="i"><use href="#i-baixo"/></svg></span></div>
 <div class="conv">
 <div class="dia">Segunda, 14 de dezembro</div>
-<div class="ms"><div class="quem"><svg class="av"><use href="#i-mr"/></svg>Mister · 08:40 · resumo da semana</div>
+<div class="ms"><div class="quem">Mister · 08:40 · resumo da semana</div>
 <p class="curta">A semana vendeu <b class="mono">R$&nbsp;41.380</b>: R$&nbsp;1.900 a menos que a anterior (<b class="mono">R$&nbsp;43.280</b>).</p>
 <div class="gr"><b>A sexta à noite puxou a semana para baixo</b><small>Venda por dia, de 07 a 13/12, em reais · Loja Centro</small>
 <div class="gx dias" role="img" aria-label="Venda por dia, esta semana e a anterior: segunda 4.210 e 4.300; terça 4.630 e 4.700; quarta 4.980 e 5.050; quinta 5.400 e 5.500; sexta 6.020 e 7.420; sábado 9.870 e 9.610; domingo 6.270 e 6.700.">
@@ -765,34 +1045,101 @@ div.lg{display:flex;flex-wrap:wrap;gap:4px 12px;margin-top:8px;font-size:12px;co
 </div>
 </div>
 </div></div>
-<figcaption><b>O que acontece aqui:</b> toda segunda, a semana contra a anterior: o que puxou, a boa notícia e uma pergunta só.</figcaption></figure>
-
-<figure class="caso"><h2>Todas as lojas: presidente e C&amp;O</h2>
-<div class="cel"><div class="vid">
-<div class="sb"><span>14:06</span><svg><use href="#i-sb"/></svg></div>
-<div class="top"><svg class="av"><use href="#i-mr"/></svg><div class="nm"><b>Mister</b><small>a IA do Regem</small></div><span class="sel">Todas as lojas<svg class="i"><use href="#i-baixo"/></svg></span></div>
-<div class="conv">
-<div class="eu"><span>E as outras lojas?</span></div>
-<div class="ms"><div class="quem"><svg class="av"><use href="#i-mr"/></svg>Mister · 14:06</div>
-<p class="curta">Até as 14h, as 3 lojas venderam <b class="mono">R$&nbsp;10.340</b>, quase igual à terça passada (<b class="mono">R$&nbsp;10.394</b>). Mas a Shopping está <b class="mono">R$&nbsp;610</b> abaixo.</p>
-<div class="gr"><b>Shopping abaixo, Centro acima da terça passada</b><small>Venda até as 14h, por loja, em reais</small>
-<div class="gx" role="img" aria-label="Venda até as 14h por loja, hoje e na terça passada: Centro 4.820 e 4.304, mais 516; Shopping 3.140 e 3.750, menos 610; Jardim 2.380 e 2.340, mais 40.">
-<div class="gx-r"><span class="gx-l"><b>Centro</b><span class="gx-n">+ R$&nbsp;516</span></span><span class="gx-b"><i class="gh" data-peca style="--p:1"></i><span class="gx-n">4.820</span></span><span class="gx-b"><i class="ga" data-peca style="--p:.893"></i><span class="gx-n ant">4.304</span></span></div>
-<div class="gx-r"><span class="gx-l"><b>Shopping</b><span class="gx-n">− R$&nbsp;610</span></span><span class="gx-b"><i class="gh" data-peca style="--p:.651"></i><span class="gx-n">3.140</span></span><span class="gx-b"><i class="ga" data-peca style="--p:.778"></i><span class="gx-n ant">3.750</span></span></div>
-<div class="gx-r"><span class="gx-l"><b>Jardim</b><span class="gx-n">+ R$&nbsp;40</span></span><span class="gx-b"><i class="gh" data-peca style="--p:.494"></i><span class="gx-n">2.380</span></span><span class="gx-b"><i class="ga" data-peca style="--p:.485"></i><span class="gx-n ant">2.340</span></span></div>
-</div>
-<div class="lg"><span><i class="gh"></i>Hoje</span><span><i class="ga"></i>Terça, 08/12</span></div></div>
-<p class="li">Lido às 14:05 · as 3 lojas da Lanchonete Exemplo</p>
-<p class="prox">Quer ver o almoço da Shopping por canal?</p>
-<div class="bts"><button class="bt pri" type="button">Ver a Shopping</button><button class="bt" type="button">Ver as 3</button></div>
-</div>
-</div>
-</div></div>
-<figcaption><b>O que acontece aqui:</b> "Todas as lojas" só aparece para o presidente e o C&amp;O. O gerente vê só a loja dele.</figcaption></figure>
+<figcaption><b>O que acontece aqui:</b> toda segunda, a semana contra a anterior: o que puxou, a boa notícia e uma pergunta só. Aqui, o gráfico fica parado; na App F3, cada dia abre as horas dele, e "Ver a sexta" abre a sexta hora a hora.</figcaption></figure>
 
 </div></div></section>
 
-<!-- ═════════════ AGIR ═════════════ -->
+<!-- LOJAS E RELATÓRIOS -->
+<section role="tabpanel" id="p-relatorios" aria-labelledby="t-relatorios" tabindex="0" hidden>
+<div class="pagina">
+<div class="cab"><h1>Lojas e relatórios: todas as lojas, tocando para ver mais</h1>
+<p class="sub">"Todas as lojas" fica ao lado das lojas para quem tem acesso a mais de uma: o total e uma linha de cada loja, com a comparação na mesma base. Cada barra, linha e número que tem o próximo nível abre ao toque (a loja, o turno, o produto, a hora), com o caminho no topo para voltar. O que não abre nada não tem seta nem cara de botão.</p>
+<span class="fase">App F1 · App F3</span></div>
+<div class="casos">
+
+<figure class="caso"><h2>O seletor do topo, aberto <span class="nv2">Novo</span></h2>
+<div class="cel"><div class="vid">
+<div class="sb"><span>08:31</span></div>
+<div class="top" data-mr><button class="sel" type="button" aria-expanded="true" data-folha><span data-rot>Loja Centro</span><svg class="i"><use href="#i-baixo"/></svg></button></div>
+<div class="atl" role="group" aria-label="Atalhos das lojas" data-atl></div>
+<div class="conv"><div class="dia">Terça, 15 de dezembro</div></div>
+</div></div>
+<figcaption><b>O que acontece aqui:</b> a busca acha a loja pelo nome; as favoritas e as recentes vêm primeiro. Escolher troca a loja e fecha; toque na loja do topo para abrir de novo. O gerente de duas lojas vê só as dele, com "As 2 lojas" no lugar de "Todas as lojas"; quem tem uma loja só não vê o seletor.</figcaption></figure>
+
+<figure class="caso"><h2>Todas as lojas: o dia de ontem <span class="nv2">Novo</span></h2>
+<div class="cel"><div class="vid">
+<div class="sb"><span>08:32</span></div>
+<div class="top" data-mr><button class="sel" type="button" data-folha><span data-rot>Todas as lojas</span><svg class="i"><use href="#i-baixo"/></svg></button></div>
+<div class="rel" data-rel data-met="rs" data-caminho="" data-per="d1" data-cmp="s" data-lido="08:32"></div>
+</div></div>
+<figcaption><b>O que acontece aqui:</b> o total de ontem e uma linha de cada loja, contra a segunda passada. Toque numa loja para abrir a loja; troque o período e a comparação por toque; "Ver como tabela" mostra os mesmos números em linhas. A loja do topo abre o seletor, e o relatório passa para a loja escolhida.</figcaption></figure>
+
+<figure class="caso"><h2>Tocar numa loja: os turnos e o porquê <span class="nv2">Novo</span></h2>
+<div class="cel"><div class="vid">
+<div class="sb"><span>08:33</span></div>
+<div class="top" data-mr><button class="sel" type="button" data-folha><span data-rot>Todas as lojas</span><svg class="i"><use href="#i-baixo"/></svg></button></div>
+<div class="rel" data-rel data-met="rs" data-caminho="shopping" data-per="d1" data-cmp="s" data-pq="1" data-lido="08:33"></div>
+</div></div>
+<figcaption><b>O que acontece aqui:</b> a Shopping aberta a partir de "Todas as lojas", com o caminho no topo para voltar. O "Por quê?" separa o que veio do número de pedidos e o que veio do valor médio, e leva ao turno que mais pesou.</figcaption></figure>
+
+<figure class="caso"><h2>Tocar num turno: os produtos, em tabela <span class="nv2">Novo</span></h2>
+<div class="cel"><div class="vid">
+<div class="sb"><span>08:34</span></div>
+<div class="top" data-mr><button class="sel" type="button" data-folha><span data-rot>Todas as lojas</span><svg class="i"><use href="#i-baixo"/></svg></button></div>
+<div class="rel" data-rel data-met="rs" data-caminho="centro,jantar" data-per="d1" data-cmp="s" data-tab="1" data-lido="08:34"></div>
+</div></div>
+<figcaption><b>O que acontece aqui:</b> o jantar da Centro, por produto, já em "Ver como tabela". "Outros itens" (executivo, bebidas e porções) não abre nada, então não tem seta nem sublinhado.</figcaption></figure>
+
+<figure class="caso"><h2>Tocar num produto: as horas <span class="nv2">Novo</span></h2>
+<div class="cel"><div class="vid">
+<div class="sb"><span>08:35</span></div>
+<div class="top" data-mr><button class="sel" type="button" data-folha><span data-rot>Todas as lojas</span><svg class="i"><use href="#i-baixo"/></svg></button></div>
+<div class="rel" data-rel data-met="rs" data-caminho="centro,jantar,xbacon" data-per="d1" data-cmp="s" data-lido="08:35"></div>
+</div></div>
+<figcaption><b>O que acontece aqui:</b> o <span class="nw">X-Bacon</span> no jantar da Centro, hora a hora. É o último nível: as barras não abrem nada e não parecem botão.</figcaption></figure>
+
+<figure class="caso"><h2>"Quantos hambúrgueres vendeu nos turnos de ontem?" <span class="nv2">Novo</span></h2>
+<div class="cel"><div class="vid">
+<div class="sb"><span>08:40</span></div>
+<div class="top" data-mr><button class="sel" type="button" data-folha><span data-rot>Todas as lojas</span><svg class="i"><use href="#i-baixo"/></svg></button></div>
+<div class="conv" data-conv-un>
+<div class="eu"><div class="au"><span class="pl"><svg class="i"><use href="#i-play"/></svg></span><span class="wv"></span><small>0:05</small></div><span>"Quantos hambúrgueres vendeu nos turnos de ontem em todas as lojas?"</span></div>
+<div class="ms"><div class="quem">Mister · 08:40</div>
+<p class="curta">Ontem, as 4 lojas venderam <b class="mono">340</b> hambúrgueres: 7 a mais que na segunda, 07/12 (<b class="mono">333</b>). O jantar vendeu mais: <b class="mono">174</b> de 340.</p>
+<div class="tbw" data-mx-un></div>
+<div class="gr"><b>O jantar vendeu mais em 3 das 4 lojas; na Shopping, o almoço</b><small>Hambúrgueres de ontem, por loja e turno</small>
+<div class="gx" data-pilhas-un></div>
+<div class="lg"><span><i class="c-almoco"></i>Almoço</span><span><i class="c-jantar"></i>Jantar</span><span><i class="c-madrugada"></i>Madrugada</span></div></div>
+<p class="li">Toque numa loja ou num número para ver os produtos e as horas.</p>
+<p class="li">Lido às 08:40 · as 4 lojas da Lanchonete Exemplo</p>
+</div>
+</div>
+<div class="rel" data-rel data-met="un" data-caminho="" data-per="d1" data-cmp="s" data-lido="08:40" data-sobre hidden></div>
+<div class="comp"><div class="cx">Escreva ou segure para falar</div><span class="mic"><svg class="i"><use href="#i-mic"/></svg></span></div>
+</div></div>
+<figcaption><b>O que acontece aqui:</b> a resposta vem em tabela loja × turno, com o total de cada linha e de cada coluna, e em gráfico. Toque num número para abrir os produtos daquele turno, e num produto para ver as horas. A Shopping fecha às 22:00, então não tem madrugada.</figcaption></figure>
+
+<figure class="caso"><h2>Hoje até as 14h, em todas as lojas</h2>
+<div class="cel"><div class="vid">
+<div class="sb"><span>14:06</span></div>
+<div class="top" data-mr><button class="sel" type="button" data-folha><span data-rot>Todas as lojas</span><svg class="i"><use href="#i-baixo"/></svg></button></div>
+<div class="conv">
+<div class="eu"><span>E as outras lojas?</span></div>
+<div class="ms"><div class="quem">Mister · 14:06</div>
+<p class="curta">Até as 14h, as 4 lojas venderam <b class="mono">R$&nbsp;6.650</b>, quase igual à terça passada (<b class="mono">R$&nbsp;6.627</b>). Mas a Shopping está <b class="mono">R$&nbsp;305</b> abaixo.</p>
+<div data-graf="h:"></div>
+<p class="li">Lido às 14:05 · as 4 lojas da Lanchonete Exemplo</p>
+<p class="prox">Quer ver o que pesou na Shopping?</p>
+<div class="bts"><button class="bt pri" type="button" data-abre-cel="shopping">Ver a Shopping</button><button class="bt" type="button" data-abre-cel="">Ver as 4</button></div>
+</div>
+</div>
+<div class="rel" data-rel data-met="rs" data-per="h" data-cmp="s" data-lido="14:05" data-hoje="1" data-sobre hidden></div>
+</div></div>
+<figcaption><b>O que acontece aqui:</b> a pergunta de agora, na conversa, comparada até a mesma hora. Toque numa loja, em "Ver a Shopping" ou em "Ver as 4": o relatório abre por cima da conversa, e "Voltar à conversa" devolve. "Todas as lojas" só aparece para quem tem acesso a mais de uma loja: o presidente e o C&amp;O, e o gerente só nas lojas dele.</figcaption></figure>
+
+</div></div></section>
+
+<!-- AGIR -->
 <section role="tabpanel" id="p-agir" aria-labelledby="t-agir" tabindex="0" hidden>
 <div class="pagina">
 <div class="cab"><h1>Agir: o "Vou fazer", o PIN e o que não deu</h1>
@@ -802,11 +1149,11 @@ div.lg{display:flex;flex-wrap:wrap;gap:4px 12px;margin-top:8px;font-size:12px;co
 
 <figure class="caso"><h2>"Vou fazer", com o PIN</h2>
 <div class="cel"><div class="vid">
-<div class="sb"><span>14:10</span><svg><use href="#i-sb"/></svg></div>
-<div class="top"><svg class="av"><use href="#i-mr"/></svg><div class="nm"><b>Mister</b><small>a IA do Regem</small></div><span class="sel">Loja Centro<svg class="i"><use href="#i-baixo"/></svg></span></div>
+<div class="sb"><span>14:10</span></div>
+<div class="top" data-mr><span class="sel">Loja Centro<svg class="i"><use href="#i-baixo"/></svg></span></div>
 <div class="conv">
 <div class="eu"><span>Sobe o executivo no iFood para 34,90.</span></div>
-<div class="ms"><div class="quem"><svg class="av"><use href="#i-mr"/></svg>Mister · 14:10</div>
+<div class="ms"><div class="quem">Mister · 14:10</div>
 <b class="vft">Vou fazer</b>
 <dl class="vf">
 <div><dt>O quê</dt><dd>Mudar o preço do executivo no iFood</dd></div>
@@ -834,10 +1181,10 @@ div.lg{display:flex;flex-wrap:wrap;gap:4px 12px;margin-top:8px;font-size:12px;co
 
 <figure class="caso"><h2>O feito, conferido</h2>
 <div class="cel"><div class="vid">
-<div class="sb"><span>14:12</span><svg><use href="#i-sb"/></svg></div>
-<div class="top"><svg class="av"><use href="#i-mr"/></svg><div class="nm"><b>Mister</b><small>a IA do Regem</small></div><span class="sel">Loja Centro<svg class="i"><use href="#i-baixo"/></svg></span></div>
+<div class="sb"><span>14:12</span></div>
+<div class="top" data-mr><span class="sel">Loja Centro<svg class="i"><use href="#i-baixo"/></svg></span></div>
 <div class="conv">
-<div class="ms"><div class="quem"><svg class="av"><use href="#i-mr"/></svg>Mister · 14:12</div>
+<div class="ms"><div class="quem">Mister · 14:12</div>
 <span class="st ok"><svg class="i"><use href="#i-ok"/></svg>Feito e conferido</span>
 <p class="curta">Conferi no iFood às 14:12: o executivo já aparece a <b class="mono">R$&nbsp;34,90</b>.</p>
 <ul class="mud"><li><span>iFood</span><span class="mono"><s>R$&nbsp;32,90</s> → R$&nbsp;34,90</span></li><li><span>Cardápio próprio</span><span class="mono">R$&nbsp;32,90 · igual</span></li><li><span>Sobra por prato no iFood</span><span class="mono">cerca de R$&nbsp;4,60</span></li></ul>
@@ -850,10 +1197,10 @@ div.lg{display:flex;flex-wrap:wrap;gap:4px 12px;margin-top:8px;font-size:12px;co
 
 <figure class="caso"><h2>"Não deu": o motivo e os caminhos</h2>
 <div class="cel"><div class="vid">
-<div class="sb"><span>14:12</span><svg><use href="#i-sb"/></svg></div>
-<div class="top"><svg class="av"><use href="#i-mr"/></svg><div class="nm"><b>Mister</b><small>a IA do Regem</small></div><span class="sel">Loja Centro<svg class="i"><use href="#i-baixo"/></svg></span></div>
+<div class="sb"><span>14:12</span></div>
+<div class="top" data-mr><span class="sel">Loja Centro<svg class="i"><use href="#i-baixo"/></svg></span></div>
 <div class="conv">
-<div class="ms"><div class="quem"><svg class="av"><use href="#i-mr"/></svg>Mister · 14:12</div>
+<div class="ms"><div class="quem">Mister · 14:12</div>
 <span class="st nd"><svg class="i"><use href="#i-alerta"/></svg>Não deu</span>
 <p class="curta">O iFood não respondeu às 14:11 nem às 14:12. Nada mudou: o executivo continua a <b class="mono">R$&nbsp;32,90</b>.</p>
 <b class="et">O que dá para fazer</b>
@@ -869,11 +1216,11 @@ div.lg{display:flex;flex-wrap:wrap;gap:4px 12px;margin-top:8px;font-size:12px;co
 
 <figure class="caso"><h2>Sem acesso: pedir ao presidente</h2>
 <div class="cel"><div class="vid">
-<div class="sb"><span>15:20</span><svg><use href="#i-sb"/></svg></div>
-<div class="top"><svg class="av"><use href="#i-mr"/></svg><div class="nm"><b>Mister</b><small>a IA do Regem</small></div><span class="sel"><svg class="i"><use href="#i-cad"/></svg>Loja Centro</span></div>
+<div class="sb"><span>15:20</span></div>
+<div class="top" data-mr><span class="sel"><svg class="i"><use href="#i-cad"/></svg>Loja Centro</span></div>
 <div class="conv">
 <div class="eu"><span>Quanto a loja lucrou em novembro?</span></div>
-<div class="ms"><div class="quem"><svg class="av"><use href="#i-mr"/></svg>Mister · 15:20</div>
+<div class="ms"><div class="quem">Mister · 15:20</div>
 <p class="curta">Esse número fica com o presidente: o seu acesso não mostra o resultado em reais.</p>
 <p>Posso pedir ao Roberto para liberar para você. Enquanto isso, mostro os pedidos e o tempo de entrega de novembro.</p>
 <div class="bts"><button class="bt pri" type="button">Pedir ao presidente</button><button class="bt" type="button">Ver os pedidos</button></div>
@@ -884,11 +1231,11 @@ div.lg{display:flex;flex-wrap:wrap;gap:4px 12px;margin-top:8px;font-size:12px;co
 
 <figure class="caso"><h2>O dado que o Regem não tem</h2>
 <div class="cel"><div class="vid">
-<div class="sb"><span>15:31</span><svg><use href="#i-sb"/></svg></div>
-<div class="top"><svg class="av"><use href="#i-mr"/></svg><div class="nm"><b>Mister</b><small>a IA do Regem</small></div><span class="sel">Loja Centro<svg class="i"><use href="#i-baixo"/></svg></span></div>
+<div class="sb"><span>15:31</span></div>
+<div class="top" data-mr><span class="sel">Loja Centro<svg class="i"><use href="#i-baixo"/></svg></span></div>
 <div class="conv">
 <div class="eu"><div class="au"><span class="pl"><svg class="i"><use href="#i-play"/></svg></span><span class="wv"></span><small>0:03</small></div><span>"Quanto gastei de luz em dezembro?"</span></div>
-<div class="ms"><div class="quem"><svg class="av"><use href="#i-mr"/></svg>Mister · 15:31</div>
+<div class="ms"><div class="quem">Mister · 15:31</div>
 <p class="curta">Ainda não sei. A conta de luz de dezembro não foi lançada no Regem, e eu não chuto valor.</p>
 <b class="et">Dá para resolver assim</b>
 <ol class="opc">
@@ -902,12 +1249,12 @@ div.lg{display:flex;flex-wrap:wrap;gap:4px 12px;margin-top:8px;font-size:12px;co
 
 <figure class="caso"><h2>Sem internet</h2>
 <div class="cel"><div class="vid">
-<div class="sb"><span>16:02</span><svg><use href="#i-sb"/></svg></div>
+<div class="sb"><span>16:02</span></div>
 <div class="off"><svg class="i p"><use href="#i-sem"/></svg>Sem internet. O que está na tela chegou às 14:05.</div>
-<div class="top"><svg class="av"><use href="#i-mr"/></svg><div class="nm"><b>Mister</b><small>a IA do Regem</small></div><span class="sel">Loja Centro<svg class="i"><use href="#i-baixo"/></svg></span></div>
+<div class="top" data-mr><span class="sel">Loja Centro<svg class="i"><use href="#i-baixo"/></svg></span></div>
 <div class="conv">
-<div class="ms velho"><div class="quem"><svg class="av"><use href="#i-mr"/></svg>Mister · 14:05</div><p class="curta">Até as 14h, <b class="mono">R$&nbsp;4.820</b>.</p><p class="li">Lido às 14:05 · Loja Centro</p></div>
-<div class="ms"><div class="quem"><svg class="av"><use href="#i-mr"/></svg>Mister · 15:50</div>
+<div class="ms velho"><div class="quem">Mister · 14:05</div><p class="curta">Até as 14h, <b class="mono">R$&nbsp;2.410</b>.</p><p class="li">Lido às 14:05 · Loja Centro</p></div>
+<div class="ms"><div class="quem">Mister · 15:50</div>
 <b class="vft">Vou fazer</b><p>Contestar os 2 cancelamentos de sábado no iFood: <b class="mono">R$&nbsp;186</b>.</p>
 <div class="bts"><button class="bt pri" type="button" disabled>Confirmar</button></div><p class="li">Nenhuma ação sai sem internet.</p></div>
 <div class="eu"><span>E agora, quanto já vendeu?</span><small class="pend"><svg class="i p"><use href="#i-rel"/></svg>Sai quando a internet voltar</small></div>
@@ -918,17 +1265,122 @@ div.lg{display:flex;flex-wrap:wrap;gap:4px 12px;margin-top:8px;font-size:12px;co
 
 </div></div></section>
 
-<!-- ═════════════ AVISOS ═════════════ -->
+<!-- FOTO E VÍDEO -->
+<section role="tabpanel" id="p-midia" aria-labelledby="t-midia" tabindex="0" hidden>
+<div class="pagina">
+<div class="cab"><h1>Foto e vídeo: ver o banner, editar e mandar ao Mister</h1>
+<p class="sub">O app mostra a mídia que o Regem já mostra: os banners do cardápio, a foto do produto e a foto que o cliente mandou no atendimento. A pessoa manda foto ou vídeo ao Mister pela câmera ou pela galeria. O editor do banner publica só com o toque em "Publicar", a mesma regra da tela do Regem; a conversa nunca publica sozinha.</p>
+<span class="fase">App F3 · App F7</span>
+<p class="dica">Hoje, o banner do cardápio tem imagem e animação. Vídeo no banner só se o cardápio passar a aceitar vídeo [confirmar]; por isso, aqui o "vídeo do banner" é a animação dele.</p></div>
+<div class="casos">
+
+<figure class="caso"><h2>Os banners do cardápio <span class="nv2">Novo</span></h2>
+<div class="cel"><div class="vid">
+<div class="sb"><span>15:30</span></div>
+<div class="tt"><span class="vt"><svg class="i"><use href="#i-voltar"/></svg></span><b>Banners do cardápio</b></div>
+<div class="pd">
+<p class="c">Cardápio da Loja Centro · 3 banners</p>
+<ul class="lb">
+<li><button class="bi" type="button" data-banner="sem" aria-current="true"><span class="bn mini a-sem" aria-hidden="true"><span class="bn-f" data-arte></span><span class="bn-txt"></span></span><span><span class="chp ar">No ar</span><b>Hambúrguer da semana</b><small>14/12 a 20/12 · animado</small><small>Ao tocar, abre: <span class="nw">X-Bacon</span></small></span><svg class="i"><use href="#i-dir"/></svg></button></li>
+<li><button class="bi" type="button" data-banner="mad"><span class="bn mini a-mad" aria-hidden="true"><span class="bn-f" data-arte></span><span class="bn-txt"></span></span><span><span class="chp ar">No ar</span><b>Combo da madrugada</b><small>01/12 a 31/12 · parado</small><small>Ao tocar, abre: a categoria Combos</small></span><svg class="i"><use href="#i-dir"/></svg></button></li>
+<li><button class="bi" type="button" data-banner="qui"><span class="bn mini a-qui" aria-hidden="true"><span class="bn-f" data-arte></span><span class="bn-txt"></span></span><span><span class="chp ag">Agendado</span><b>Quinta do smash</b><small>Só na quinta, 17/12 · animado</small><small>Ao tocar, abre: Smash duplo</small></span><svg class="i"><use href="#i-dir"/></svg></button></li>
+</ul>
+<button class="bt lg" type="button" data-edita="novo"><svg class="i p"><use href="#i-mais"/></svg>Novo banner</button>
+<p class="mi">Os mesmos banners da tela do Regem, em Delivery › Configurações › Banners.</p>
+</div></div></div>
+<figcaption><b>O que acontece aqui:</b> cada banner com a miniatura, o período, o que abre ao tocar e se está no ar. Toque num banner para abrir ao lado; "Novo banner" abre o editor vazio.</figcaption></figure>
+
+<figure class="caso"><h2>O banner aberto, com a animação <span class="nv2">Novo</span></h2>
+<div class="cel"><div class="vid">
+<div class="sb"><span>15:31</span></div>
+<div class="tt"><span class="vt"><svg class="i"><use href="#i-voltar"/></svg></span><b id="m2-t" tabindex="-1" data-bn-nome>Hambúrguer da semana</b></div>
+<div class="pd">
+<div class="bn a-sem" id="bn-m2" data-bn><span class="bn-f" aria-hidden="true" data-arte></span><span class="bn-txt"><b class="bn-t" data-bn-t>Hambúrguer da semana</b><span class="bn-c" data-bn-c>X-Bacon por R$&nbsp;36</span><span class="bn-p">Peça já</span></span></div>
+<div class="prog" aria-hidden="true"><i></i></div>
+<div class="ctl"><button class="bt" type="button" data-pausa="bn-m2" aria-controls="bn-m2">Pausar</button><span class="li" data-bn-dur>Animação de 0:04, repete</span></div>
+<p class="so-rm nota2">O seu celular pediu menos movimento: a animação fica parada.</p>
+<div class="fl"><span class="et" id="m2-ver">Ver como fica</span><div class="seg" role="radiogroup" aria-labelledby="m2-ver"><button type="button" role="radio" aria-checked="true" data-formato="cel">No celular</button><button type="button" role="radio" data-formato="pc">No computador</button></div></div>
+<dl class="info"><div><dt>Período</dt><dd data-bn-per>14/12 a 20/12</dd></div><div><dt>Ao tocar, abre</dt><dd data-bn-ab>Produto: <span class="nw">X-Bacon</span></dd></div><div><dt>Onde</dt><dd>Cardápio da Loja Centro</dd></div></dl>
+<button class="bt pri lg" type="button" data-edita>Editar este banner</button>
+</div></div></div>
+<figcaption><b>O que acontece aqui:</b> a animação do banner toca no app como um vídeo curto, com "Pausar". "Ver como fica" troca o recorte do celular pelo do computador. Quem pediu menos movimento no celular vê a imagem parada.</figcaption></figure>
+
+<figure class="caso"><h2>Editar o banner no app <span class="nv2">Novo</span></h2>
+<div class="cel"><div class="vid">
+<div class="sb"><span>15:33</span></div>
+<div class="tt"><span class="vt"><svg class="i"><use href="#i-voltar"/></svg></span><b id="ed-titulo" tabindex="-1">Editar o banner</b></div>
+<div class="ed">
+<p class="nota2">Cardápio da Loja Centro. Nada muda para o cliente antes de "Publicar".</p>
+<div class="bn a-sem" id="bn-ed" data-bn><span class="bn-f" aria-hidden="true" data-arte></span><span class="bn-txt"><b class="bn-t" data-bn-t>Hambúrguer da semana</b><span class="bn-c" data-bn-c>X-Bacon por R$&nbsp;36</span><span class="bn-p">Peça já</span></span></div>
+<div class="ctl"><button class="bt" type="button" data-pausa="bn-ed" aria-controls="bn-ed">Pausar a prévia</button></div>
+<div class="cmp"><label for="ed-t">Título</label><input class="cp" id="ed-t" type="text" maxlength="40" value="Hambúrguer da semana" data-ed="t"></div>
+<div class="cmp"><label for="ed-c">Chamada</label><input class="cp" id="ed-c" type="text" maxlength="60" value="X-Bacon por R$ 36" data-ed="c"></div>
+<div class="cmp"><span class="rot2" id="ed-im">Imagem</span>
+<div class="bts" role="group" aria-labelledby="ed-im"><button class="bt" type="button" aria-expanded="false" aria-controls="ed-img" data-alterna="ed-img">Trocar a imagem</button><button class="bt" type="button" aria-expanded="false" aria-controls="ed-ia" data-alterna="ed-ia">Melhorar com IA</button></div>
+<div class="dnc" id="ed-img" hidden><div class="bts"><button class="bt" type="button" data-img="a-foto" data-img-msg="Foto tirada agora. Ainda não está no cardápio."><svg class="i p"><use href="#i-camera"/></svg>Tirar foto</button><button class="bt" type="button" data-img="a-foto" data-img-msg="Foto da galeria. Ainda não está no cardápio."><svg class="i p"><use href="#i-galeria"/></svg>Escolher da galeria</button></div><p class="nota2">A imagem sai larga, com o assunto no centro: o recorte muda entre o celular e o computador.</p></div>
+<div class="dnc" id="ed-ia" hidden><p>Faço uma imagem nova a partir desta, com o mesmo assunto.</p><p><b>Usa 1 das 20 imagens do mês: restam 14.</b> Não tem custo a mais.</p><div class="bts"><button class="bt pri" type="button" data-img="a-ia" data-img-msg="Imagem nova feita com IA. Restam 13 de 20 neste mês. Ainda não está no cardápio.">Fazer a imagem</button><button class="bt" type="button" data-alterna="ed-ia">Cancelar</button></div></div>
+<p class="msg" role="status" tabindex="-1" data-img-ok hidden></p>
+</div>
+<div class="cmp"><span class="rot2" id="ed-an">Animação</span><div class="seg" role="radiogroup" aria-labelledby="ed-an"><button type="button" role="radio" aria-checked="true" data-anim="sim">Animado</button><button type="button" role="radio" data-anim="nao">Parado</button></div><p class="nota2">A animação não gasta as imagens do mês.</p></div>
+<div class="dts"><div class="cmp"><label for="ed-de">Aparece de</label><input class="cp" id="ed-de" type="date" value="2026-12-14" data-ed="de"></div><div class="cmp"><label for="ed-ate">até</label><input class="cp" id="ed-ate" type="date" value="2026-12-20" data-ed="ate"></div></div>
+<div class="cmp"><label for="ed-ab">Ao tocar, abre</label><select class="cp" id="ed-ab"><option>Um produto</option><option>Uma categoria</option><option>Um cupom</option><option>Vagas da loja</option><option>O Clube</option><option>Página do Regem</option><option>Link externo</option><option>Nada</option></select></div>
+<div class="cmp" id="ed-it-c"></div>
+<p class="nota2" data-pub-falta hidden>Para publicar, escolha a imagem ou crie com IA.</p>
+<button class="bt pri lg" type="button" aria-expanded="false" aria-controls="ed-pub" data-alterna="ed-pub">Publicar</button>
+<div class="dnc" id="ed-pub" hidden><p data-pub-txt>Publicar no cardápio da Loja Centro? Os clientes veem o banner de 14/12 a 20/12.</p><div class="bts"><button class="bt pri" type="button" data-publica>Publicar agora</button><button class="bt" type="button" data-alterna="ed-pub">Voltar</button></div></div>
+<div class="feito" role="status" tabindex="-1" data-pub-ok hidden><svg class="i"><use href="#i-ok"/></svg><div><b>Publicado às 15:34.</b> Conferi no cardápio da Loja Centro: o banner novo já aparece.</div></div>
+</div></div></div>
+<figcaption><b>O que acontece aqui:</b> a prévia muda enquanto você escreve, e "Pausar a prévia" para a animação. O campo abaixo de "Ao tocar, abre" muda com o destino escolhido. "Melhorar com IA" mostra antes quantas imagens do mês restam; "Trocar a imagem" abre a câmera ou a galeria. "Publicar" pede a confirmação e só depois o banner vai ao cardápio, como na tela do Regem; o banner novo espera a imagem.</figcaption></figure>
+
+<figure class="caso"><h2>Mandar foto ou vídeo ao Mister <span class="nv2">Novo</span></h2>
+<div class="cel"><div class="vid">
+<div class="sb"><span>16:02</span></div>
+<div class="top" data-mr><span class="sel"><span data-rot>Loja Centro</span><svg class="i"><use href="#i-baixo"/></svg></span></div>
+<div class="conv">
+<div class="ms"><div class="quem">Mister · 15:58</div><p>O banner de quinta ainda não tem a foto do smash. Quer mandar uma?</p></div>
+<div class="eu" data-m5-env hidden><span class="foto a-foto" role="img" aria-label="Foto mandada: um smash duplo numa tábua de madeira." data-arte></span><span data-m5-txt>use esta foto no banner de quinta</span><small class="pend" role="status" tabindex="-1" hidden><svg class="i p"><use href="#i-rel"/></svg>Sai quando pegar o <span class="nw">Wi-Fi</span></small></div>
+<div class="ms" data-m5-resp tabindex="-1" hidden><div class="quem">Mister · 16:02</div><p class="curta">Pus a foto no banner "Quinta do smash" (quinta, 17/12), como rascunho.</p><p>Ainda não está no cardápio: publicar é com o seu toque, no editor.</p><div class="bts"><button class="bt pri" type="button" data-edita="qui">Abrir o editor</button></div></div>
+</div>
+<div class="anx" data-m5-prev>
+<div class="anx-c"><span class="foto a-foto" aria-hidden="true" data-arte></span><div><b data-m5-tit>1 foto da galeria</b><p class="nota2" data-m5-nota>2,1 MB · vai só para o Mister</p></div></div>
+<label class="rot2" for="m5-leg">Mensagem</label><textarea class="cp" id="m5-leg" rows="2" placeholder="Escreva, se quiser">use esta foto no banner de quinta</textarea>
+<div class="bts"><button class="bt pri" type="button" data-m5-manda>Mandar</button><button class="bt" type="button" data-m5-tira>Não mandar</button></div>
+</div>
+<div class="menu-a" id="m5-menu" hidden><button class="bt" type="button" data-m5="f"><svg class="i p"><use href="#i-camera"/></svg>Tirar foto</button><button class="bt" type="button" data-m5="v"><svg class="i p"><use href="#i-video"/></svg>Gravar vídeo</button><button class="bt" type="button" data-m5="g"><svg class="i p"><use href="#i-galeria"/></svg>Da galeria</button></div>
+<div class="comp"><button class="anexo" type="button" aria-label="Mandar foto ou vídeo" aria-expanded="false" aria-controls="m5-menu" data-alterna="m5-menu"><svg class="i"><use href="#i-anexo"/></svg></button><div class="cx">Escreva ou segure para falar</div><span class="mic"><svg class="i"><use href="#i-mic"/></svg></span></div>
+</div></div>
+<figcaption><b>O que acontece aqui:</b> a prévia aparece antes de mandar; "Não mandar" a tira, e o clipe abre de novo a câmera, o vídeo e a galeria. O Mister põe a foto no banner como rascunho e leva ao editor: a conversa não publica. Com vídeo, a prévia mostra a duração e o tamanho; com "Vídeo só no <span class="nw">Wi-Fi</span>" ligado, ele sai quando o celular pegar o <span class="nw">Wi-Fi</span>.</figcaption></figure>
+
+<figure class="caso"><h2>A foto que o cliente mandou <span class="nv2">Novo</span></h2>
+<div class="cel"><div class="vid">
+<div class="sb"><span>20:16</span></div>
+<div class="top" data-mr><span class="sel"><span data-rot>Loja Centro</span><svg class="i"><use href="#i-baixo"/></svg></span></div>
+<div class="conv">
+<div class="ms"><div class="quem">Mister · 20:15</div>
+<p class="curta">O cliente do pedido 4521 mandou uma foto no atendimento: "veio sem o bacon".</p>
+<span class="foto a-cli" role="img" aria-label="Foto do cliente: o hambúrguer na caixa aberta, sem o bacon." data-fc data-arte></span>
+<div class="bts"><button class="bt" type="button" aria-pressed="false" data-amplia><svg class="i p"><use href="#i-ampliar"/></svg>Ver maior</button></div>
+<p class="li">Recebida às 20:14 · dá para abrir até 7 dias depois</p>
+<p>O caso está com a equipe do Atendimento da Centro.</p>
+<p class="li">Lido às 20:15 · Loja Centro</p>
+</div>
+</div>
+</div></div>
+<figcaption><b>O que acontece aqui:</b> a foto abre no app só para quem pode ver o atendimento daquela loja, e o endereço dela vence em pouco tempo. "Ver maior" mostra a foto inteira.</figcaption></figure>
+
+</div></div></section>
+
+<!-- AVISOS -->
 <section role="tabpanel" id="p-avisos" aria-labelledby="t-avisos" tabindex="0" hidden>
 <div class="pagina">
-<div class="cab"><h1>Avisos: a tela bloqueada, o placar e o bom dia</h1>
-<p class="sub">O título do aviso sai sem valor em reais; o número aparece ao abrir. A IA decide o que vira aviso; o Regem garante o que não pode faltar, a permissão e o limite, contando o WhatsApp e o app juntos.</p>
-<span class="fase">App F4</span></div>
+<div class="cab"><h1>Avisos e ajustes: a tela bloqueada, o bom dia e os ajustes do app</h1>
+<p class="sub">O título do aviso sai sem valor em reais; o número aparece ao abrir. A IA decide o que vira aviso; o Regem garante o que não pode faltar, a permissão e o limite, contando o WhatsApp e o app juntos. Os ajustes de cada pessoa ficam no app e valem em todos os aparelhos dela.</p>
+<span class="fase">App F1 · App F2 · App F3 · App F4</span></div>
 <div class="casos">
 
 <figure class="caso"><h2>A tela bloqueada</h2>
 <div class="cel"><div class="vid blq">
-<div class="sb"><span>15:07</span><svg><use href="#i-sb"/></svg></div>
+<div class="sb"><span>15:07</span></div>
 <div class="relo"><svg class="i"><use href="#i-cad"/></svg><b class="hg">15:07</b><span class="dt">terça-feira, 15 de dezembro</span><span class="wl"><svg class="i p"><use href="#i-rel"/></svg>Loja Centro: venda normal · 15:05</span></div>
 <div class="nts">
 <div class="nt"><svg class="av"><use href="#i-mr"/></svg><div><span class="na">Mister · agora</span><b>Venda abaixo do normal até as 15h</b><span>Loja Shopping. Toque para ver o número e o porquê.</span></div></div>
@@ -940,7 +1392,7 @@ div.lg{display:flex;flex-wrap:wrap;gap:4px 12px;margin-top:8px;font-size:12px;co
 
 <figure class="caso"><h2>O aviso com gráfico</h2>
 <div class="cel"><div class="vid blq">
-<div class="sb"><span>15:08</span><svg><use href="#i-sb"/></svg></div>
+<div class="sb"><span>15:08</span></div>
 <div class="relo"><svg class="i"><use href="#i-cad"/></svg><b class="hg">15:08</b><span class="dt">terça-feira, 15 de dezembro</span></div>
 <div class="nts">
 <div class="nt"><svg class="av"><use href="#i-mr"/></svg><div><span class="na">Mister · agora</span><b>Venda abaixo do normal até as 15h</b><span>Loja Shopping</span>
@@ -953,10 +1405,10 @@ div.lg{display:flex;flex-wrap:wrap;gap:4px 12px;margin-top:8px;font-size:12px;co
 
 <figure class="caso"><h2>O placar do turno</h2>
 <div class="cel"><div class="vid blq">
-<div class="sb"><span>20:41</span><svg><use href="#i-sb"/></svg></div>
+<div class="sb"><span>20:41</span></div>
 <div class="relo"><svg class="i"><use href="#i-cad"/></svg><b class="hg">20:41</b><span class="dt">terça-feira, 15 de dezembro</span></div>
 <div class="viva">
-<div class="viva-c"><svg class="av"><use href="#i-mr"/></svg>Jantar · Loja Centro<span>até 23h</span></div>
+<div class="viva-c"><svg class="av"><use href="#i-mr"/></svg>Jantar · Loja Centro<span>até 23:00</span></div>
 <div class="viva-n"><div><b>7</b><span>na fila</span></div><div class="at"><b>2</b><span>atrasados</span></div><div><b>21<small> min</small></b><span>tempo médio</span></div></div>
 <span class="viva-r">Atualizado às 20:41 · venda em reais desligada</span>
 </div>
@@ -965,11 +1417,11 @@ div.lg{display:flex;flex-wrap:wrap;gap:4px 12px;margin-top:8px;font-size:12px;co
 
 <figure class="caso"><h2>O widget: o número na tela do celular</h2>
 <div class="cel"><div class="vid ini">
-<div class="sb"><span>14:20</span><svg><use href="#i-sb"/></svg></div>
+<div class="sb"><span>14:20</span></div>
 <div class="wg">
 <span class="wg-c"><svg class="av"><use href="#i-mr"/></svg>Mister · Loja Centro</span>
 <span class="wg-r">Venda de hoje</span>
-<b class="wg-v">R$&nbsp;4.910</b>
+<b class="wg-v">R$&nbsp;2.500</b>
 <span class="wg-s">normal para uma terça</span>
 <span class="wg-h"><svg class="i p"><use href="#i-rel"/></svg>atualizado às 14:20</span>
 </div>
@@ -979,13 +1431,13 @@ div.lg{display:flex;flex-wrap:wrap;gap:4px 12px;margin-top:8px;font-size:12px;co
 
 <figure class="caso"><h2>O bom dia falado</h2>
 <div class="cel"><div class="vid">
-<div class="sb"><span>07:30</span><svg><use href="#i-sb"/></svg></div>
-<div class="top"><svg class="av"><use href="#i-mr"/></svg><div class="nm"><b>Mister</b><small>a IA do Regem</small></div><span class="sel">Loja Centro<svg class="i"><use href="#i-baixo"/></svg></span></div>
+<div class="sb"><span>07:30</span></div>
+<div class="top" data-mr><span class="sel">Loja Centro<svg class="i"><use href="#i-baixo"/></svg></span></div>
 <div class="conv">
-<div class="ms"><div class="quem"><svg class="av"><use href="#i-mr"/></svg>Mister · 07:30 · bom dia</div>
+<div class="ms"><div class="quem">Mister · 07:30 · bom dia</div>
 <div class="au"><span class="pl"><svg class="i"><use href="#i-pausa"/></svg></span><span class="wv"></span><small>0:14 / 0:38</small></div>
 <div class="esc"><p>Bom dia. Ontem a loja vendeu <b class="mono">R$&nbsp;4.420</b>, dentro do normal de uma segunda.</p>
-<p class="bl bom">Hoje, duas coisas: o boleto do gás vence, R$&nbsp;1.240; e deve chover às 19h, então o delivery tende a subir.</p>
+<p class="bl bom">Hoje, duas coisas: o boleto do gás vence, R$&nbsp;1.240; e deve chover às 19:00, então o delivery tende a subir.</p>
 <p>Uma decisão: deixo pronto o pedido extra de batata?</p></div>
 <div class="bts"><button class="bt pri" type="button">Deixar pronto</button><button class="bt" type="button">Agora não</button></div>
 </div>
@@ -1002,10 +1454,10 @@ div.lg{display:flex;flex-wrap:wrap;gap:4px 12px;margin-top:8px;font-size:12px;co
 
 <figure class="caso"><h2>"Você esteve fora"</h2>
 <div class="cel"><div class="vid">
-<div class="sb"><span>09:02</span><svg><use href="#i-sb"/></svg></div>
-<div class="top"><svg class="av"><use href="#i-mr"/></svg><div class="nm"><b>Mister</b><small>a IA do Regem</small></div><span class="sel">Loja Centro<svg class="i"><use href="#i-baixo"/></svg></span></div>
+<div class="sb"><span>09:02</span></div>
+<div class="top" data-mr><span class="sel">Loja Centro<svg class="i"><use href="#i-baixo"/></svg></span></div>
 <div class="conv">
-<div class="ms"><div class="quem"><svg class="av"><use href="#i-mr"/></svg>Mister · ao abrir</div>
+<div class="ms"><div class="quem">Mister · ao abrir</div>
 <p class="curta">Você ficou fora desde sexta. Enquanto isso:</p>
 <b class="et">Espera por você · 1</b>
 <div class="cd"><b class="v">R$&nbsp;1.240,00</b><span class="c">Boleto do gás. Vence hoje.</span><div class="bts"><button class="bt pri" type="button">Ver o boleto</button></div></div>
@@ -1020,32 +1472,90 @@ div.lg{display:flex;flex-wrap:wrap;gap:4px 12px;margin-top:8px;font-size:12px;co
 </div></div>
 <figcaption><b>O que acontece aqui:</b> depois de 2 dias ou mais fora, a primeira tela é o que mudou, e não a conversa de antes.</figcaption></figure>
 
-<figure class="caso"><h2>Os ajustes do app</h2>
+<figure class="caso"><h2>Ajustes: lojas, conversa e relatórios <span class="nv2">Novo</span></h2>
 <div class="cel"><div class="vid">
-<div class="sb"><span>09:10</span><svg><use href="#i-sb"/></svg></div>
+<div class="sb"><span>09:10</span></div>
 <div class="tt"><span class="vt"><svg class="i"><use href="#i-voltar"/></svg></span><b>Ajustes</b></div>
 <div class="aj-l">
-<b class="et">Avisos no celular</b>
-<div class="aj"><span><b id="aj1">Valor em reais no aviso</b><small>Desligado: o número aparece ao abrir.</small></span><button class="sw" type="button" role="switch" aria-checked="false" aria-labelledby="aj1"></button></div>
-<div class="aj"><span><b id="aj2">Valor na tela bloqueada</b><small>Vale para o placar e para o número da tela.</small></span><button class="sw" type="button" role="switch" aria-checked="false" aria-labelledby="aj2"></button></div>
-<div class="aj"><span><b id="aj3">Juntar o que não tem pressa</b><small>Chega no resumo do celular, sem tocar.</small></span><button class="sw" type="button" role="switch" aria-checked="true" aria-labelledby="aj3"></button></div>
-<div class="aj"><span><b id="aj4">Bom dia falado</b><small>Às 07:30, de segunda a sábado.</small></span><button class="sw" type="button" role="switch" aria-checked="true" aria-labelledby="aj4"></button></div>
-<div class="aj"><span><b id="aj7">Aprender com o que eu abro</b><small>Vem desligado. Ligado, o Mister guarda o que você abre e dispensa, para acertar os próximos avisos.</small></span><button class="sw" type="button" role="switch" aria-checked="false" aria-labelledby="aj7"></button></div>
-<p class="mi">O WhatsApp e o app contam juntos no limite de avisos do dia.</p>
-<b class="et">Voz</b>
-<div class="aj col"><b id="aj5">Jeito de falar</b><div class="seg" role="group" aria-labelledby="aj5"><button type="button" aria-pressed="true">Segurar para falar</button><button type="button" aria-pressed="false">Falar sem segurar</button></div></div>
+<p class="aj-n">Os ajustes da empresa ficam no Regem na internet, com o presidente. Os daqui são seus e valem em todos os seus aparelhos.</p>
+<h3 class="et">Lojas</h3>
+<div class="aj col"><b id="aj-ab">Ao abrir o app</b><div class="seg" role="radiogroup" aria-labelledby="aj-ab"><button type="button" role="radio" aria-checked="true">A última que vi</button><button type="button" role="radio">Todas as lojas</button><button type="button" role="radio">Loja Centro</button></div></div>
+<div class="aj col"><span><b id="aj-fav">Favoritas</b><small>Vêm primeiro nos atalhos e no seletor do topo.</small></span><div class="favs" role="group" aria-labelledby="aj-fav"><button type="button" aria-pressed="true"><svg class="i"><use href="#i-estrela"/></svg>Centro</button><button type="button" aria-pressed="true"><svg class="i"><use href="#i-estrela"/></svg>Norte</button><button type="button" aria-pressed="false"><svg class="i"><use href="#i-estrela"/></svg>Shopping</button><button type="button" aria-pressed="false"><svg class="i"><use href="#i-estrela"/></svg>Jardim</button></div></div>
+<h3 class="et">Conversa e voz</h3>
+<div class="aj col"><b id="aj-cv">Como você conversa</b><div class="seg" role="radiogroup" aria-labelledby="aj-cv"><button type="button" role="radio" aria-checked="true">Voz e texto</button><button type="button" role="radio">Só voz</button></div></div>
+<div class="aj col"><b id="aj5">Jeito de falar</b><div class="seg" role="radiogroup" aria-labelledby="aj5"><button type="button" role="radio" aria-checked="true">Segurar para falar</button><button type="button" role="radio">Falar sem segurar</button></div></div>
 <div class="aj"><span><b id="aj6">Ouvir as respostas</b><small>A resposta toca sozinha.</small></span><button class="sw" type="button" role="switch" aria-checked="true" aria-labelledby="aj6"></button></div>
-<b class="et">Sua conta</b>
-<div class="aj"><span><b>Empresa</b><small>Lanchonete Exemplo</small></span><button class="bt" type="button" aria-label="Trocar de empresa">Trocar</button></div>
-<p class="c">Fica guardado o texto da conversa. O áudio, não.</p>
-<div class="aj-b"><button class="bt" type="button">Sair deste celular</button><button class="bt perigo" type="button">Excluir minha conta do app</button></div>
+<div class="aj col"><b id="aj-vel">Velocidade da voz</b><div class="seg" role="radiogroup" aria-labelledby="aj-vel"><button type="button" role="radio">Mais devagar</button><button type="button" role="radio" aria-checked="true">Normal</button><button type="button" role="radio">Mais rápida</button></div></div>
+<div class="aj col"><b id="aj-voz">A voz do Mister</b><div class="seg" role="radiogroup" aria-labelledby="aj-voz"><button type="button" role="radio" aria-checked="true" data-voz="1">Voz 1, mais grave</button><button type="button" role="radio" data-voz="2">Voz 2, mais leve</button></div><div class="bts"><button class="bt" type="button" data-ouvir><svg class="i p"><use href="#i-play"/></svg>Ouvir</button></div><p class="msg" role="status" data-ouvir-msg hidden></p></div>
+<div class="aj col"><span><b id="aj-tam">Tamanho da resposta</b><small>Curta: a conclusão numa frase e o detalhe na tela.</small></span><div class="seg" role="radiogroup" aria-labelledby="aj-tam"><button type="button" role="radio" aria-checked="true">Curta</button><button type="button" role="radio">Com detalhes</button></div></div>
+<h3 class="et">Relatórios</h3>
+<div class="aj col"><b id="aj-per">Período de sempre</b><div class="seg" role="radiogroup" aria-labelledby="aj-per"><button type="button" role="radio" aria-checked="true">Ontem</button><button type="button" role="radio">7 dias</button><button type="button" role="radio">Este mês</button></div></div>
+<div class="aj col"><span><b id="aj-cmp">Comparar com</b><small>Sempre na mesma base: segunda com segunda, até a mesma hora.</small></span><div class="seg" role="radiogroup" aria-labelledby="aj-cmp"><button type="button" role="radio" aria-checked="true">Semana passada</button><button type="button" role="radio">Mês passado</button></div></div>
 </div>
 </div></div>
-<figcaption><b>O que acontece aqui:</b> cada tipo de aviso se liga e se desliga. "Aprender com o que eu abro" vem desligado. A linha "Empresa" só aparece para quem está em mais de uma. "Excluir minha conta do app" fica aqui, como a Apple e o Google pedem.</figcaption></figure>
+<figcaption><b>O que acontece aqui:</b> a loja ao abrir, as favoritas, o jeito de conversar, a voz do Mister com "Ouvir" e o período e a comparação de sempre dos relatórios.</figcaption></figure>
+
+<figure class="caso"><h2>Ajustes: avisos, aparência e foto <span class="nv2">Novo</span></h2>
+<div class="cel"><div class="vid">
+<div class="sb"><span>09:11</span></div>
+<div class="tt"><span class="vt"><svg class="i"><use href="#i-voltar"/></svg></span><b>Ajustes</b></div>
+<div class="aj-l">
+<h3 class="et">Avisos</h3>
+<p class="mi">O que não pode faltar chega sempre, como no WhatsApp.</p>
+<p class="sub3">Por assunto</p>
+<div class="aj"><b id="aj-a1">Vendas</b><button class="sw" type="button" role="switch" aria-checked="true" aria-labelledby="aj-a1"></button></div>
+<div class="aj"><b id="aj-a2">Contas a pagar</b><button class="sw" type="button" role="switch" aria-checked="true" aria-labelledby="aj-a2"></button></div>
+<div class="aj"><b id="aj-a3">iFood e 99</b><button class="sw" type="button" role="switch" aria-checked="true" aria-labelledby="aj-a3"></button></div>
+<div class="aj"><b id="aj-a4">Equipe e ponto</b><button class="sw" type="button" role="switch" aria-checked="true" aria-labelledby="aj-a4"></button></div>
+<div class="aj"><b id="aj-a5">Estoque</b><button class="sw" type="button" role="switch" aria-checked="false" aria-labelledby="aj-a5"></button></div>
+<p class="sub3">Por loja</p>
+<div class="aj"><b id="aj-l1">Loja Centro</b><button class="sw" type="button" role="switch" aria-checked="true" aria-labelledby="aj-l1"></button></div>
+<div class="aj"><b id="aj-l2">Loja Norte</b><button class="sw" type="button" role="switch" aria-checked="true" aria-labelledby="aj-l2"></button></div>
+<div class="aj"><b id="aj-l3">Loja Shopping</b><button class="sw" type="button" role="switch" aria-checked="true" aria-labelledby="aj-l3"></button></div>
+<div class="aj"><span><b id="aj-l4">Loja Jardim</b><small>Desligada: a loja não manda aviso a você, e o resumo continua.</small></span><button class="sw" type="button" role="switch" aria-checked="false" aria-labelledby="aj-l4"></button></div>
+<p class="sub3">Horários e valores</p>
+<div class="aj"><span><b id="aj-s">Horário de silêncio</b><small>Nada toca; o que não pode faltar chega mesmo assim.</small></span><button class="sw" type="button" role="switch" aria-checked="true" aria-labelledby="aj-s"></button></div>
+<div class="hr"><label for="aj-s-de">Das</label><input type="time" id="aj-s-de" value="23:00"><label for="aj-s-ate">às</label><input type="time" id="aj-s-ate" value="07:00"></div>
+<div class="aj"><span><b id="aj4">Resumo da manhã, falado</b><small>De segunda a sábado.</small></span><button class="sw" type="button" role="switch" aria-checked="true" aria-labelledby="aj4"></button></div>
+<div class="hr"><label for="aj-bd">Chega às</label><input type="time" id="aj-bd" value="07:30"></div>
+<div class="aj"><span><b id="aj1">Valor em reais no aviso</b><small>Desligado: o número aparece ao abrir.</small></span><button class="sw" type="button" role="switch" aria-checked="false" aria-labelledby="aj1"></button></div>
+<div class="aj"><span><b id="aj2">Valor na tela bloqueada</b><small>Vem desligado. Vale para o placar e para o número da tela.</small></span><button class="sw" type="button" role="switch" aria-checked="false" aria-labelledby="aj2"></button></div>
+<div class="aj"><span><b id="aj3">Juntar o que não tem pressa</b><small>Chega no resumo do celular, sem tocar.</small></span><button class="sw" type="button" role="switch" aria-checked="true" aria-labelledby="aj3"></button></div>
+<div class="aj"><span><b id="aj7">Aprender com o que eu abro</b><small>Vem desligado. Ligado, o Mister guarda o que você abre e dispensa, para acertar os próximos avisos.</small></span><button class="sw" type="button" role="switch" aria-checked="false" aria-labelledby="aj7"></button></div>
+<p class="mi">O WhatsApp e o app contam juntos no limite de avisos do dia.</p>
+<h3 class="et">Aparência</h3>
+<div class="aj col"><b id="aj-tema">Tema</b><div class="seg" role="radiogroup" aria-labelledby="aj-tema"><button type="button" role="radio" aria-checked="true">Do celular</button><button type="button" role="radio">Claro</button><button type="button" role="radio">Escuro</button></div></div>
+<div class="aj col"><b id="aj-let">Tamanho da letra</b><div class="seg" role="radiogroup" aria-labelledby="aj-let"><button type="button" role="radio" aria-checked="true" data-letra="14.5px">Normal</button><button type="button" role="radio" data-letra="16.5px">Grande</button><button type="button" role="radio" data-letra="18.5px">Maior</button></div><p class="amostra" data-amostra>Ontem a loja vendeu R$&nbsp;4.420.</p></div>
+<h3 class="et">Foto e vídeo</h3>
+<div class="aj"><span><b id="aj-wifi">Vídeo só no <span class="nw">Wi-Fi</span></b><small>Fora do <span class="nw">Wi-Fi</span>, o vídeo espera para sair. A foto sai na hora.</small></span><button class="sw" type="button" role="switch" aria-checked="true" aria-labelledby="aj-wifi"></button></div>
+</div>
+</div></div>
+<figcaption><b>O que acontece aqui:</b> cada assunto e cada loja se ligam e se desligam; a hora do silêncio e a do resumo da manhã saem do relógio do celular. O valor na tela bloqueada e "Aprender com o que eu abro" vêm desligados.</figcaption></figure>
+
+<figure class="caso"><h2>Ajustes: conta, segurança e ajuda <span class="nv2">Novo</span></h2>
+<div class="cel"><div class="vid">
+<div class="sb"><span>09:12</span></div>
+<div class="tt"><span class="vt"><svg class="i"><use href="#i-voltar"/></svg></span><b>Ajustes</b></div>
+<div class="aj-l">
+<h3 class="et">Conta e segurança</h3>
+<div class="aj"><span><b>Empresa</b><small>Lanchonete Exemplo</small></span><button class="bt" type="button" aria-label="Trocar de empresa">Trocar</button></div>
+<div class="aj col"><b id="aj-ap">Aparelhos ligados</b>
+<ul class="disp" aria-labelledby="aj-ap"><li><b>Este celular</b><small>Galaxy A54 · agora</small><span class="nv">Este</span></li><li data-resp-box><b>Tablet do escritório</b><small>Galaxy Tab · ontem, 22:10</small><button class="bt" type="button" data-resp="Saiu às 09:12. Para voltar, o tablet pede o código.">Sair</button><small class="msg" role="status" tabindex="-1" data-resp-msg hidden></small></li></ul></div>
+<div class="aj-b"><button class="bt" type="button">Sair deste celular</button><button class="bt perigo" type="button" aria-expanded="false" aria-controls="aj-todos" data-alterna="aj-todos">Sair de todos os aparelhos</button></div>
+<div class="dnc" id="aj-todos" hidden data-resp-box><p>Sair do app em todos os seus aparelhos? Cada um pede o código de novo para entrar. O WhatsApp do Mister continua ligado.</p><div class="bts"><button class="bt perigo" type="button" data-resp="Saí dos 2 aparelhos às 09:12. Para voltar, entre com o código.">Sair de todos</button><button class="bt" type="button" data-alterna="aj-todos">Cancelar</button></div><p class="msg" role="status" tabindex="-1" data-resp-msg hidden></p></div>
+<p class="c">Fica guardado o texto da conversa. O áudio, não.</p>
+<div class="aj-b"><button class="bt perigo" type="button">Excluir minha conta do app</button></div>
+<h3 class="et">Ajuda</h3>
+<div class="aj"><span><b>Situação do Regem</b><small>Tudo funcionando · conferido às 09:10</small></span><button class="bt" type="button" aria-label="Ver a situação do Regem">Ver</button></div>
+<div class="aj"><span><b>Suporte do Regem</b><small>Fale com a equipe do Regem.</small></span><button class="bt" type="button" aria-label="Falar com o Suporte do Regem">Falar</button></div>
+<div class="aj"><span><b>Política de privacidade</b></span><button class="bt" type="button" aria-label="Abrir a política de privacidade">Abrir</button></div>
+</div>
+</div></div>
+<figcaption><b>O que acontece aqui:</b> os aparelhos ligados, sair deste ou de todos (com a confirmação) e "Excluir minha conta do app", como a Apple e o Google pedem. A linha "Empresa" só aparece para quem está em mais de uma. A ajuda leva à situação do Regem e ao Suporte do Regem.</figcaption></figure>
 
 </div></div></section>
 
-<!-- ═════════════ NA LOJA E NO CONSOLE ═════════════ -->
+<!-- NA LOJA E NO CONSOLE -->
 <section role="tabpanel" id="p-na-loja" aria-labelledby="t-na-loja" tabindex="0" hidden>
 <div class="pagina">
 <div class="cab"><h1>Na loja e no console</h1>
@@ -1128,13 +1638,39 @@ div.lg{display:flex;flex-wrap:wrap;gap:4px 12px;margin-top:8px;font-size:12px;co
 
 </div></div></section>
 
-<!-- ═════════════ NOTAS E DECISÕES ═════════════ -->
+<!-- NOTAS E DECISÕES -->
 <section role="tabpanel" id="p-notas" aria-labelledby="t-notas" tabindex="0" hidden>
 <div class="pagina notas">
 <div class="cab"><h1>Notas e decisões</h1>
-<p class="sub">As decisões do app do Mister na versão 2.1 do plano, com a recomendada primeiro, as fases, o corte entre a loja e a DMS e as regras das lojas de apps. Protótipo a aprovar.</p></div>
+<p class="sub">As decisões do app do Mister na versão 2.1 do plano, com a recomendada primeiro, as fases, o corte entre a loja e a DMS e as regras das lojas de apps. Protótipo, versão 2, a aprovar.</p></div>
 
-<h2 class="sec">As decisões</h2>
+<h2 class="sec">Depois do protótipo (15/12/2026, à tarde): as decisões da versão 2</h2>
+<p class="sub">O dono viu a versão 1 ("ela já está boa") e pediu: mais ajustes; trocar de loja com mais facilidade, também falando ("quero alternar para a loja do centro"); relatórios de todas as lojas, como o faturamento de cada uma e "quantos hambúrgueres vendeu nos turnos de ontem em todas as lojas"; relatórios com mais desenho e clicáveis; e foto e vídeo no app, como ver a animação do banner e editar esse banner.</p>
+<div class="decs">
+<article class="dec"><h3><span class="mono">D-AG-88</span>Trocar de loja</h3><p><span class="rec">A · recomendada</span>Três jeitos, o mesmo efeito: o seletor do topo (com busca, as favoritas e as recentes primeiro), os atalhos das lojas logo abaixo do topo, e pedir ao Mister por voz ou texto ("quero alternar para a loja do Centro"). Ele troca, mostra "Agora você está na Loja Centro" com "Desfazer", pergunta quando o nome serve a duas lojas e explica quando a pessoa não tem acesso. Uma tela nunca mistura duas lojas sem dizer.</p><p class="alt"><span class="bb">B</span>Só o seletor do topo.</p></article>
+<article class="dec"><h3><span class="mono">D-AG-89</span>Perguntar de outra loja sem trocar</h3><p><span class="rec">A · recomendada</span>Sim: "quanto vendeu a loja Norte ontem?" responde com o nome da loja no topo da resposta e oferece "Ir para a Loja Norte"; a mesma régua de acesso.</p><p class="alt"><span class="bb">B</span>Só a loja em uso.</p></article>
+<article class="dec"><h3><span class="mono">D-AG-90</span>O relatório de todas as lojas</h3><p><span class="rec">A · recomendada</span>"Todas as lojas" como opção ao lado das lojas, só para quem tem acesso a mais de uma (presidente e C&amp;O; o gerente, só nas lojas dele): o total e uma linha por loja, sempre com a comparação na mesma base. "Quantos hambúrgueres vendeu nos turnos de ontem em todas as lojas" responde com a tabela loja × turno e o total.</p><p class="alt"><span class="bb">B</span>Uma loja por vez.</p></article>
+<article class="dec"><h3><span class="mono">D-AG-91</span>Relatórios clicáveis</h3><p><span class="rec">A · recomendada</span>Cada barra, ponto, linha ou cartão abre o próximo nível (todas as lojas → a loja → o turno → o produto → a hora), com o caminho no topo para voltar, "Ver como tabela", o período e a comparação trocados por toque, e o "Por quê?" do Mister. O que não tem próximo nível não parece clicável.</p><p class="alt"><span class="bb">B</span>Gráficos parados.</p></article>
+<article class="dec"><h3><span class="mono">D-AG-92</span>Foto e vídeo no app</h3><p><span class="rec">A · recomendada</span>O app mostra a mídia que o Regem já mostra (os banners do cardápio, a foto do produto, a foto que o cliente mandou no atendimento), por endereço que vence. A pessoa manda foto ou vídeo pela câmera ou pela galeria para o Mister usar. O editor do banner no app (texto, imagem, animação, período, "ao tocar, abre", criar ou melhorar com IA com o preço visto antes) publica só com o toque em "Publicar", a mesma regra da tela do Regem. Vídeo no banner do cardápio só se o cardápio passar a aceitar vídeo [confirmar].</p><p class="alt"><span class="bb">B</span>O app só mostra; editar, só no Regem na internet.</p></article>
+<article class="dec"><h3><span class="mono">D-AG-93</span>Os ajustes do app</h3><p><span class="rec">A · recomendada</span>Os ajustes de cada pessoa ficam no app e valem em todos os aparelhos dela (guardados no servidor): a loja ao abrir, as favoritas, "Todas as lojas" ao abrir, a conversa (só voz ou voz e texto, segurar ou não, a velocidade e a voz do Mister, o tamanho da resposta), os relatórios (o período e a comparação de sempre), os avisos por assunto e por loja, o horário de silêncio, a hora do resumo da manhã, o valor na tela bloqueada (desligado), o tema, o tamanho da letra, a mídia (vídeo só no <span class="nw">Wi-Fi</span>), os aparelhos e sair. Os ajustes da empresa continuam no Regem na internet, com o presidente.</p><p class="alt"><span class="bb">B</span>Poucos ajustes no app.</p></article>
+</div>
+<h3 class="sec">Onde cada decisão entra</h3>
+<div class="cartao"><ul>
+<li><b>App F1:</b> trocar de loja pelo seletor, pelos atalhos e por texto, e perguntar de outra loja (<span class="nw">D-AG-88</span> e <span class="nw">D-AG-89</span>); os ajustes das lojas.</li>
+<li><b>App F2:</b> trocar de loja por voz; os ajustes da voz.</li>
+<li><b>App F3:</b> "Todas as lojas", os relatórios clicáveis e ver a mídia que o Regem mostra (<span class="nw">D-AG-90</span>, <span class="nw">D-AG-91</span> e a parte de ver da <span class="nw">D-AG-92</span>); os ajustes dos relatórios.</li>
+<li><b>App F4:</b> os ajustes dos avisos.</li>
+<li><b>App F7:</b> mandar foto e vídeo pela câmera e pela galeria, e o editor do banner no app (<span class="nw">D-AG-92</span>).</li>
+<li>Os ajustes (<span class="nw">D-AG-93</span>) entram em cada fase, junto do que cada um ajusta.</li>
+</ul></div>
+<h3 class="sec">Os números de exemplo</h3>
+<div class="cartao"><ul>
+<li>"Ontem" é a segunda, 14/12; a comparação é com a segunda, 07/12, ou com a segunda, 16/11 (o mesmo dia do mês passado, quatro semanas antes). Hoje é terça, 15/12; "hoje até as 14h" compara com a terça, 08/12, ou com a terça, 17/11, até a mesma hora.</li>
+<li>O total soma as lojas; a loja soma os turnos; o turno soma os produtos e os outros itens; o produto soma as horas. A tabela dos hambúrgueres soma as linhas e as colunas: 118 no almoço, 174 no jantar, 48 na madrugada, 340 ao todo.</li>
+<li>A Loja Centro de ontem (R$&nbsp;4.420) é a mesma do início do dia e do bom dia falado; os 7 dias e o mês dela batem com o resumo da semana.</li>
+</ul></div>
+
+<h2 class="sec">As decisões da versão 1 do protótipo</h2>
 <div class="decs">
 <article class="dec"><h3><span class="mono">D-AG-71</span>O que é o app</h3><p><span class="rec">A · recomendada</span>Uma conversa com o Mister, por texto e voz, apresentado como "a IA do Regem", com respostas em cartões, gráficos e relatórios. O cérebro é o mesmo Mister do WhatsApp: as mesmas consultas, as mesmas permissões e o mesmo PIN. O WhatsApp continua.</p><p class="alt"><span class="bb">B</span>Um app de painéis próprios, com o Mister num canto.</p></article>
 <article class="dec"><h3><span class="mono">D-AG-72</span>Como se vende</h3><p><span class="rec">A · recomendada</span>Recurso pago à parte, contratado com a DMS fora do app. O app é grátis na App Store e no Google Play e só abre para quem contratou. Dentro dele, nenhum preço, botão ou link de compra.</p><p class="alt"><span class="bb">B</span>Vender dentro do app, com a comissão das lojas, de 15% a 30%, e as regras de cada uma.</p></article>
@@ -1153,12 +1689,13 @@ div.lg{display:flex;flex-wrap:wrap;gap:4px 12px;margin-top:8px;font-size:12px;co
 <thead><tr><th scope="col">Fase</th><th scope="col">O que entrega</th><th scope="col">No protótipo</th></tr></thead>
 <tbody>
 <tr><td data-rot="Fase">App F0</td><td data-rot="O que entrega">Dentro da AG0, o que a <span class="nw">D-AG-79</span> pede: a base de segurança do acesso da AG0 (o detalhe fica no plano da DMS), as instruções do Mister para o app e a "IA e uso" em linguagem de dono.</td><td data-rot="No protótipo">Na loja e no console</td></tr>
-<tr><td data-rot="Fase">App F1</td><td data-rot="O que entrega">Android: entrar pelo telefone, escolher a empresa e a loja, a conversa por texto com cartões.</td><td data-rot="No protótipo">Entrar · Conversar · Agir</td></tr>
-<tr><td data-rot="Fase">App F2</td><td data-rot="O que entrega">A voz gravada: segurar para falar, a resposta falada curta, "escreve isso".</td><td data-rot="No protótipo">Conversar</td></tr>
-<tr><td data-rot="Fase">App F3</td><td data-rot="O que entrega">Gráficos e relatórios na tela, o "toque para ver o porquê", o resumo da semana.</td><td data-rot="No protótipo">Conversar · Agir</td></tr>
-<tr><td data-rot="Fase">App F4</td><td data-rot="O que entrega">Os avisos no celular, o bom dia falado, o placar do turno e o widget (o número na tela do celular).</td><td data-rot="No protótipo">Avisos</td></tr>
+<tr><td data-rot="Fase">App F1</td><td data-rot="O que entrega">Android: entrar pelo telefone, escolher a empresa e a loja, a conversa por texto com cartões. Na versão 2: trocar de loja pelo seletor, pelos atalhos e por texto, e perguntar de outra loja.</td><td data-rot="No protótipo">Entrar · Conversar · Lojas e relatórios · Agir</td></tr>
+<tr><td data-rot="Fase">App F2</td><td data-rot="O que entrega">A voz gravada: segurar para falar, a resposta falada curta, "escreve isso". Na versão 2: trocar de loja falando.</td><td data-rot="No protótipo">Conversar · Avisos e ajustes</td></tr>
+<tr><td data-rot="Fase">App F3</td><td data-rot="O que entrega">Gráficos e relatórios na tela, o "toque para ver o porquê", o resumo da semana. Na versão 2: "Todas as lojas", os relatórios clicáveis e ver a mídia que o Regem mostra.</td><td data-rot="No protótipo">Conversar · Lojas e relatórios · Agir · Foto e vídeo</td></tr>
+<tr><td data-rot="Fase">App F4</td><td data-rot="O que entrega">Os avisos no celular, o bom dia falado, o placar do turno e o widget (o número na tela do celular).</td><td data-rot="No protótipo">Avisos e ajustes</td></tr>
 <tr><td data-rot="Fase">App F5</td><td data-rot="O que entrega">iPhone e a publicação nas duas lojas de apps; a conta de revisão é de uma loja de demonstração.</td><td data-rot="No protótipo">Entrar · Na loja e no console</td></tr>
 <tr><td data-rot="Fase">App F6</td><td data-rot="O que entrega">O modo só voz em tempo real, depois de medir a F2.</td><td data-rot="No protótipo">Fora deste protótipo</td></tr>
+<tr><td data-rot="Fase">App F7</td><td data-rot="O que entrega">Foto e vídeo: mandar pela câmera e pela galeria, e o editor do banner no app (<span class="nw">D-AG-92</span>). Pode correr junto da F5 e da F6.</td><td data-rot="No protótipo">Foto e vídeo</td></tr>
 </tbody></table>
 
 <h2 class="sec">O que vai à loja e o que fica com a DMS</h2>
@@ -1198,6 +1735,9 @@ div.lg{display:flex;flex-wrap:wrap;gap:4px 12px;margin-top:8px;font-size:12px;co
 <li>Comparar com outras empresas e aviso pela localização do celular.</li>
 <li>Começar a gravar com o app fechado: a gravação começa sempre com o app aberto.</li>
 <li>O modo só voz em tempo real, até medir a App F2 (fica para a App F6).</li>
+<li>Publicar banner pela conversa: o Mister deixa como rascunho, e só o toque em "Publicar" no editor leva ao cardápio (<span class="nw">D-AG-92</span>).</li>
+<li>Uma tela que mistura duas lojas sem dizer: cada resposta diz a loja, e a troca diz "Agora você está na…" (<span class="nw">D-AG-88</span>).</li>
+<li>"Todas as lojas" para quem só tem uma loja (<span class="nw">D-AG-90</span>).</li>
 </ul></div>
 
 <h2 class="sec">A confirmar</h2>
@@ -1209,184 +1749,671 @@ div.lg{display:flex;flex-wrap:wrap;gap:4px 12px;margin-top:8px;font-size:12px;co
 <li>Se a Apple aceita a conta de demonstração com um número de teste e código fixo.</li>
 <li>A base legal para aprender com o que a pessoa abre no app ("o que você abre ensina"), com o advogado. Até a resposta, "Aprender com o que eu abro" vem desligado; se a decisão for nascer ligado, o aviso de "Antes de começar" continua no primeiro uso.</li>
 <li>Na empresa que ligou "Pedir o PIN para valores e dados de pessoas" no Mister: se a digital ou o rosto valem como essa sessão, pelo mesmo prazo (6, 12 ou 24 horas), ou se o app pede o PIN antes de mostrar valores em reais e dados de pessoas.</li>
+<li>Vídeo no banner do cardápio: hoje o banner tem imagem e animação; vídeo só se o cardápio passar a aceitar vídeo (<span class="nw">D-AG-92</span>).</li>
+<li>Os turnos de venda (almoço, jantar e madrugada) e o horário de cada um: o Regem separa a venda por hora; falta decidir onde cada loja diz os seus turnos, e se a madrugada conta no dia em que começou.</li>
+<li>O que o editor do banner mostra quando as imagens do mês acabam: o preço da imagem a mais ou "só no mês que vem", sempre antes de tocar em "Fazer a imagem".</li>
 </ul></div>
 </div></section>
 
 </main>
 <script>
 (function () {
-  const d = document, R = d.documentElement;
-  d.querySelectorAll('svg:not([role])').forEach((s) => s.setAttribute('aria-hidden', 'true'));
+const d = document, R = d.documentElement;
+// o que se repete em todo celular: o ícone da barra de status, o avatar das mensagens e o topo do Mister
+d.querySelectorAll('.sb').forEach((x) => x.insertAdjacentHTML('beforeend', '<svg><use href="#i-sb"/></svg>'));
+d.querySelectorAll('.quem').forEach((x) => x.insertAdjacentHTML('afterbegin', '<svg class="av"><use href="#i-mr"/></svg>'));
+d.querySelectorAll('[data-mr]').forEach((x) => x.insertAdjacentHTML('afterbegin', '<svg class="av"><use href="#i-mr"/></svg><div class="nm"><b>Mister</b><small>a IA do Regem</small></div>'));
+d.querySelectorAll('svg:not([role])').forEach((s) => s.setAttribute('aria-hidden', 'true'));
+// escolha única: a marcação traz só a marcada; aqui as outras ganham aria-checked="false" e saem do Tab
+d.querySelectorAll('[role="radio"]').forEach((r) => { const s = r.getAttribute('aria-checked') === 'true'; r.setAttribute('aria-checked', String(s)); r.tabIndex = s ? 0 : -1; });
 
-  // abas: role="tab", setas do teclado e o endereço (#entrar, #conversar, #agir, #avisos, #na-loja, #notas)
-  const abas = [...d.querySelectorAll('[role="tab"]')];
-  const nomes = abas.map((t) => t.dataset.aba);
-  const abre = (n, foco) => abas.forEach((t) => {
-    const s = t.dataset.aba === n;
-    t.setAttribute('aria-selected', String(s));
-    t.tabIndex = s ? 0 : -1;
-    d.getElementById('p-' + t.dataset.aba).hidden = !s;
-    if (s && foco) t.focus();
-  });
-  const marca = (n) => history.replaceState(null, '', '#' + n);
-  const peloHash = () => { const h = decodeURIComponent(location.hash.slice(1)); if (nomes.includes(h)) abre(h); };
-  addEventListener('hashchange', peloHash);
-  peloHash();
+// abas: role="tab", setas do teclado e o endereço (#entrar … #notas)
+const abas = [...d.querySelectorAll('[role="tab"]')];
+const nomes = abas.map((t) => t.dataset.aba);
+const abre = (n, foco) => abas.forEach((t) => {
+  const s = t.dataset.aba === n;
+  t.setAttribute('aria-selected', String(s));
+  t.tabIndex = s ? 0 : -1;
+  d.getElementById('p-' + t.dataset.aba).hidden = !s;
+  if (s && foco) t.focus();
+});
+const marca = (n) => history.replaceState(null, '', '#' + n);
+const peloHash = () => { const h = decodeURIComponent(location.hash.slice(1)); if (nomes.includes(h)) abre(h); };
+addEventListener('hashchange', peloHash);
+peloHash();
 
-  // tema das telas do celular (segue o do sistema na primeira vez): dois botões, Claro e Escuro
-  const tCla = d.getElementById('tema-claro'), tEsc = d.getElementById('tema-escuro');
-  if (!R.dataset.theme && matchMedia('(prefers-color-scheme: dark)').matches) R.dataset.theme = 'dark';
-  const pinta = () => {
-    const esc = R.dataset.theme === 'dark';
-    tEsc.setAttribute('aria-pressed', String(esc));
-    tCla.setAttribute('aria-pressed', String(!esc));
-  };
-  pinta();
-  new MutationObserver(pinta).observe(R, { attributes: true, attributeFilter: ['data-theme'] });
+// tema das telas do celular (segue o do sistema na primeira vez): dois botões, Claro e Escuro
+const tCla = d.getElementById('tema-claro'), tEsc = d.getElementById('tema-escuro');
+if (!R.dataset.theme && matchMedia('(prefers-color-scheme: dark)').matches) R.dataset.theme = 'dark';
+const pinta = () => {
+  const esc = R.dataset.theme === 'dark';
+  tEsc.setAttribute('aria-pressed', String(esc));
+  tCla.setAttribute('aria-pressed', String(!esc));
+};
+pinta();
+new MutationObserver(pinta).observe(R, { attributes: true, attributeFilter: ['data-theme'] });
 
-  // a folha da loja: diálogo que trava o resto (o Tab fica dentro) e as lojas como escolha única
-  let quem = null;
-  const marcaLoja = (op) => {
-    op.closest('[role="radiogroup"]').querySelectorAll('[role="radio"]').forEach((x) => {
-      const s = x === op;
-      x.setAttribute('aria-checked', String(s));
-      x.tabIndex = s ? 0 : -1;
+// a marcação repetida, montada uma vez: os atalhos da Lanchonete Exemplo e o desenho do banner e das fotos
+const HB = '<span class="hb"><i class="p1"></i><i class="al"></i><i class="qj"></i><i class="cn"></i><i class="bc"></i><i class="cn2"></i><i class="p2"></i></span>';
+const ARTE = '<i class="lua"></i><i class="es e1"></i><i class="es e2"></i><i class="bri b1"></i><i class="bri b2"></i><i class="bri b3"></i><i class="vap v1"></i><i class="vap v2"></i>' + HB + '<i class="bt-f"></i>';
+d.querySelectorAll('[data-arte]').forEach((x) => { x.innerHTML = x.classList.contains('foto') ? HB : ARTE; });
+// o clipe: a foto ou o vídeo (um quadro parado com a duração), na prévia e na conversa
+const VD = '<svg class="i" aria-hidden="true"><use href="#i-play"/></svg><b>0:12</b>';
+const M5 = { f: ['1 foto tirada agora', '2,4 MB · vai só para o Mister'], v: ['1 vídeo gravado agora', '0:12 · 8 MB · sai quando pegar o Wi-Fi'], g: ['1 foto da galeria', '2,1 MB · vai só para o Mister'] };
+const midia = (el, v) => { el.className = v ? 'foto vd' : 'foto a-foto'; el.innerHTML = v ? VD : HB; };
+const LEG = 'use esta foto no banner de quinta';
+// o seletor da loja em todo celular com o botão do topo (aria-expanded="true" na marcação = a folha aberta, de vitrine)
+d.querySelectorAll('button.sel[data-folha]').forEach((b, i) => {
+  const id = 'fo' + i, v = b.getAttribute('aria-expanded') === 'true';
+  b.dataset.folha = id; b.setAttribute('aria-haspopup', 'dialog'); b.setAttribute('aria-controls', id); b.setAttribute('aria-expanded', String(v));
+  b.closest('.vid').insertAdjacentHTML('beforeend', '<div class="fo" id="' + id + '"' + (v ? ' data-vitrine' : ' hidden') + '><div class="veu"></div><div class="folha" role="dialog" aria-modal="' + !v + '" aria-labelledby="' + id + 't"><div class="fh"><h3 id="' + id + 't">Ver qual loja?</h3><button class="fe" type="button" data-fecha aria-label="Fechar"><svg class="i" aria-hidden="true"><use href="#i-x"/></svg></button></div><div data-lojas="' + id + 't"></div></div></div>');
+});
+const OP =(l, s, f) => '<button class="op" type="button" role="radio" data-loja="' + l + '"><b>' + (f ? '<svg class="i" aria-hidden="true"><use href="#i-estrela"/></svg>' : '') + l + '</b><small>' + s + '</small><svg class="i" aria-hidden="true"><use href="#i-ok"/></svg></button>';
+const SEC = (s) => '<p class="et" data-sec>' + s + '</p>';
+d.querySelectorAll('[data-lojas]').forEach((x) => { x.innerHTML = '<label class="bus"><svg class="i p" aria-hidden="true"><use href="#i-lupa"/></svg><span class="sr">Buscar loja pelo nome</span><input type="search" placeholder="Buscar loja" autocomplete="off" data-busca></label><div role="radiogroup" aria-labelledby="' + x.dataset.lojas + '">'
+  + OP('Todas as lojas', 'A soma das 4 e uma linha de cada') + SEC('Favoritas') + OP('Loja Centro', 'Salão, delivery e retirada', 1) + OP('Loja Norte', 'Delivery e retirada', 1)
+  + SEC('Recentes') + OP('Loja Shopping', 'Vista ontem às 18:40') + SEC('As outras') + OP('Loja Jardim', 'Só delivery e retirada') + '</div><p class="vazio" role="status" data-vazio hidden>Nenhuma loja com esse nome.</p>'; });
+const ATL = '<button type="button" data-ir-loja="Loja Centro"><svg class="i" aria-hidden="true"><use href="#i-estrela"/></svg>Centro</button><button type="button" data-ir-loja="Loja Norte"><svg class="i" aria-hidden="true"><use href="#i-estrela"/></svg>Norte</button><button type="button" data-ir-loja="Loja Shopping">Shopping</button><button type="button" data-ir-loja="Todas as lojas">Todas as lojas</button>';
+// ── as lojas: o topo, os atalhos e o seletor mostram sempre a mesma loja (D-AG-88) ──
+const lojaDe = (vid) => { const r = vid.querySelector('.sel [data-rot]'); return r ? r.textContent : ''; };
+const pintaLoja = (vid, nome) => {
+  const r = vid.querySelector('.sel [data-rot]');
+  if (r) r.textContent = nome;
+  vid.querySelectorAll('.atl [data-ir-loja]').forEach((x) => { if (x.dataset.irLoja === nome) x.setAttribute('aria-current', 'true'); else x.removeAttribute('aria-current'); });
+  vid.querySelectorAll('.fo [role="radio"][data-loja]').forEach((x) => { const s = x.dataset.loja === nome; x.setAttribute('aria-checked', String(s)); x.tabIndex = s ? 0 : -1; });
+};
+const agoraTxt = (nome) => (nome === 'Todas as lojas' ? 'Agora você vê todas as lojas.' : 'Agora você está na ' + nome + '.');
+// toda troca: a última linha da conversa acompanha, e só vale o "Desfazer" da troca de agora (o de "tro")
+const trocaLoja = (vid, nome, tro) => {
+  pintaLoja(vid, nome);
+  vid.querySelectorAll('[data-desfaz]').forEach((x) => { x.disabled = !tro || !tro.contains(x); });
+  const l = vid.querySelector('[data-agora]');
+  if (l) l.textContent = agoraTxt(nome);
+};
+// troca pelo seletor ou pelos atalhos: a conversa diz "Agora você está na…" na última linha
+const anuncia = (vid, nome) => {
+  const c = vid.querySelector('.conv');
+  if (!c) return;
+  let l = c.querySelector('[data-agora]');
+  if (!l) { l = d.createElement('p'); l.className = 'dia'; l.dataset.agora = ''; l.setAttribute('role', 'status'); }
+  c.appendChild(l); l.textContent = agoraTxt(nome);
+};
+d.querySelectorAll('.vid').forEach((vid) => { const a = vid.querySelector('[data-atl]'); if (a) a.innerHTML = ATL; if (a || vid.querySelector('.fo')) pintaLoja(vid, lojaDe(vid)); });
+// "Pronto: agora você está na…" com "Desfazer"; "Você já está na…" se é a mesma loja
+const pintaTro = (tro) => {
+  const para = tro.dataset.est === 'para', de = tro.dataset.de, bt = tro.querySelector('[data-desfaz]');
+  bt.hidden = de === tro.dataset.para;
+  tro.querySelector('[data-msg]').innerHTML = bt.hidden ? 'Você já está na <b>' + de + '</b>.' : para ? 'Pronto: agora você está na <b>' + tro.dataset.para + '</b>.'
+    : 'Voltei para ' + (de === 'Todas as lojas' ? '<b>todas as lojas</b>' : 'a <b>' + de + '</b>') + '.';
+  bt.textContent = para ? 'Desfazer' : 'Ir para a ' + tro.dataset.para;
+};
+
+// o seletor do topo: trava o resto só quando a pessoa o abre
+let quem = null;
+const abreFolha = (b) => {
+  const f = d.getElementById(b.dataset.folha);
+  f.hidden = false; delete f.dataset.vitrine;
+  f.querySelector('.folha').setAttribute('aria-modal', 'true');
+  b.setAttribute('aria-expanded', 'true'); quem = b;
+  (f.querySelector('[role="radio"][aria-checked="true"]:not([hidden])') || f.querySelector('input, button')).focus();
+};
+const fecha = (f) => {
+  if (!f) return;
+  const dentro = f.contains(d.activeElement), dono = quem || f.closest('.vid').querySelector('[data-folha="' + f.id + '"]');
+  f.hidden = true; delete f.dataset.vitrine;
+  if (dono) { dono.setAttribute('aria-expanded', 'false'); if (quem || dentro) dono.focus(); }
+  quem = null;
+};
+const sem = (s) => s.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
+const busca = (inp) => {
+  const f = inp.closest('.folha'), q = sem(inp.value.trim());
+  const ops = [...f.querySelectorAll('[role="radio"]')];
+  ops.forEach((o) => { o.hidden = !!q && !sem(o.dataset.loja).includes(q); });
+  f.querySelectorAll('[data-sec]').forEach((s) => { s.hidden = !!q; });
+  const vis = ops.filter((o) => !o.hidden);
+  f.querySelector('[data-vazio]').hidden = vis.length > 0;
+  const alvo = vis.find((o) => o.getAttribute('aria-checked') === 'true') || vis[0];
+  ops.forEach((o) => { o.tabIndex = o === alvo ? 0 : -1; });
+};
+
+const alterna = (id) => {
+  const x = d.getElementById(id), abrir = x.hidden, dentro = x.contains(d.activeElement);
+  if (abrir && id === 'ed-pub') textoPub();
+  x.hidden = !abrir;
+  const donos = d.querySelectorAll('[aria-controls="' + id + '"][aria-expanded]');
+  donos.forEach((o) => o.setAttribute('aria-expanded', String(abrir)));
+  if (!abrir && dentro && donos[0]) donos[0].focus();
+};
+const desliga = (id) => {
+  d.getElementById('conf-' + id).hidden = true;
+  const ok = d.getElementById('ok-' + id), o = d.querySelector('[aria-controls="conf-' + id + '"][aria-expanded]');
+  ok.hidden = false;
+  if (o) { o.setAttribute('aria-expanded', 'false'); o.disabled = true; }
+  ok.focus();
+};
+// "Denunciar": depois do "Mandar", só aquela resposta vai ao Suporte do Regem
+const denuncia = (id) => {
+  d.getElementById('dn-' + id).hidden = true;
+  const o = d.querySelector('[aria-controls="dn-' + id + '"][aria-expanded]'), ok = d.getElementById('dn-ok-' + id);
+  if (o) { o.setAttribute('aria-expanded', 'false'); o.disabled = true; o.textContent = 'Denunciada'; }
+  ok.hidden = false; ok.focus();
+};
+// resposta de um botão: a frase aparece e os botões do grupo travam
+const responde = (b) => {
+  const box = b.closest('[data-resp-box]'), m = box.querySelector('[data-resp-msg]');
+  m.textContent = b.dataset.resp; m.hidden = false;
+  box.querySelectorAll('[data-resp]').forEach((x) => { x.disabled = true; });
+  m.focus();
+};
+
+// o teclado do PIN: 4 números e o "Feito"
+const pin = (p, b) => {
+  let v = p.dataset.v || '';
+  if (b.hasAttribute('data-volta')) { v = ''; p.querySelector('.feito').hidden = true; p.querySelector('.pin-k').hidden = false; }
+  else if (v.length >= 4) return;
+  else if (b.dataset.d) v += b.dataset.d;
+  else if (b.hasAttribute('data-apaga')) v = v.slice(0, -1);
+  else if (b.hasAttribute('data-limpa')) v = '';
+  p.dataset.v = v;
+  p.querySelectorAll('.dots i').forEach((i, k) => i.classList.toggle('ch', k < v.length));
+  p.querySelector('.pin-n').textContent = v.length < 4 ? v.length + ' de 4' : 'Conferindo…';
+  if (v.length === 4) setTimeout(() => {
+    p.querySelector('.pin-k').hidden = true;
+    const f = p.querySelector('.feito'); f.hidden = false; f.focus();
+  }, 700);
+  else if (b.hasAttribute('data-volta')) p.querySelector('[data-d="1"]').focus();
+};
+
+// ── os relatórios de tocar (D-AG-90 e D-AG-91): os números de exemplo saem da soma das partes ──
+const TUR = [
+  { id: 'almoco', nome: 'Almoço', faixa: 'das 11:00 às 15:00', h: [11, 12, 13, 14], p: [18, 36, 30, 16], mix: [28, 30, 18, 14, 10] },
+  { id: 'jantar', nome: 'Jantar', faixa: 'das 18:00 às 23:00', h: [18, 19, 20, 21, 22], p: [12, 26, 30, 20, 12], mix: [34, 18, 24, 16, 8] },
+  { id: 'madrugada', nome: 'Madrugada', faixa: 'das 23:00 às 02:00', h: [23, 0, 1], p: [45, 35, 20], mix: [38, 12, 26, 20, 4] },
+];
+const PRO = [['xbacon', 'X-Bacon', 36], ['xsalada', 'X-Salada', 30], ['smash', 'Smash duplo', 39], ['xtudo', 'X-Tudo', 42], ['veggie', 'Veggie', 34]];
+// ontem e as bases por turno: [faturamento], [pedidos], [hambúrgueres]; 7 dias e mês: os totais da loja; h: hoje até
+// as 14h (só o almoço), faturamento, pedidos e hambúrgueres de hoje, da terça 08/12 e da terça 17/11
+const LJ = [
+  { id: 'centro', nome: 'Centro', h: [2410, 71, 42, 2152, 66, 38, 2080, 64, 36], d1: [[1780, 2100, 540], [58, 54, 16], [31, 48, 12]], s1: [[1760, 1930, 520], [57, 51, 16], [30, 42, 12]], m1: [[1700, 1850, 500], [55, 49, 15], [29, 40, 11]], d7: [41590, 1204, 846], s7: [43190, 1236, 871], m7: [40880, 1188, 829], dm: [84780, 2452, 1731], mm: [81240, 2401, 1668] },
+  { id: 'norte', nome: 'Norte', h: [1480, 46, 30, 1430, 45, 29, 1390, 44, 28], d1: [[1320, 2140, 720], [41, 57, 21], [27, 49, 16]], s1: [[1300, 1960, 680], [40, 54, 20], [26, 45, 17]], m1: [[1200, 1790, 620], [37, 50, 21], [24, 41, 15]], d7: [36480, 1051, 812], s7: [35870, 1032, 798], m7: [33920, 990, 765], dm: [74120, 2138, 1648], mm: [70950, 2077, 1590] },
+  { id: 'shopping', nome: 'Shopping', fecha: 1, h: [1570, 52, 34, 1875, 63, 41, 1810, 61, 40], d1: [[1890, 1530, 0], [66, 46, 0], [41, 33, 0]], s1: [[1850, 1880, 0], [65, 56, 0], [40, 41, 0]], m1: [[1760, 1760, 0], [62, 54, 0], [38, 39, 0]], d7: [33150, 1088, 703], s7: [34400, 1120, 731], m7: [32760, 1074, 694], dm: [68330, 2236, 1451], mm: [69100, 2262, 1470] },
+  { id: 'jardim', nome: 'Jardim', h: [1190, 36, 25, 1170, 36, 24, 1120, 35, 23], d1: [[940, 1810, 860], [29, 51, 21], [19, 44, 20]], s1: [[900, 1740, 840], [28, 49, 21], [18, 42, 20]], m1: [[880, 1690, 820], [27, 49, 21], [17, 40, 19]], d7: [30920, 874, 731], s7: [30210, 861, 714], m7: [29640, 852, 700], dm: [62450, 1772, 1482], mm: [60880, 1746, 1437] },
+];
+// reparte um total inteiro pelos pesos (maior resto): a soma das partes é sempre o total
+const reparte = (t, w) => {
+  const s = w.reduce((a, b) => a + b, 0);
+  if (!s || !t) return w.map(() => 0);
+  const q = w.map((x) => (t * x) / s), r = q.map(Math.floor);
+  let falta = t - r.reduce((a, b) => a + b, 0);
+  q.map((x, i) => [x - r[i], i]).sort((a, b) => b[0] - a[0] || a[1] - b[1]).forEach(([, i]) => { if (falta-- > 0) r[i]++; });
+  return r;
+};
+const soma = (l, k) => l.reduce((a, x) => a + x[k], 0);
+const hh = (h) => String(h).padStart(2, '0') + ':00';
+// a árvore do período (h = hoje até as 14h, d1, d7, dm) na visão a (o período), s (semana passada) ou m (mês passado)
+const arvore = (per, v) => {
+  const hj = per === 'h';
+  const lojas = LJ.map((lj) => {
+    const ref = hj ? [0, 1, 2].map((k) => [lj.h[{ a: 0, s: 3, m: 6 }[v] + k], 0, 0]) : lj[{ a: 'd1', s: 's1', m: 'm1' }[v]];
+    const tk = { d7: { a: 'd7', s: 's7', m: 'm7' }, dm: { a: 'dm', s: 'dm', m: 'mm' } }[per];
+    const [R, O, U] = tk ? ref.map((linha, k) => reparte(lj[tk[v]][k], linha)) : ref;
+    const turnos = TUR.map((t, k) => {
+      const cedo = lj.fecha && t.id === 'jantar', n = hj ? 3 : 9;
+      const horas = (cedo ? [18, 19, 20, 21] : t.h).slice(0, n), pesos = (cedo ? [18, 30, 32, 20] : t.p).slice(0, n);
+      const un = reparte(U[k], t.mix);
+      const filhos = PRO.map(([id, nome, preco], j) => {
+        const hu = reparte(un[j], pesos);
+        return { id, nome, U: un[j], R: un[j] * preco, preco, filhos: horas.map((h, x) => ({ id: 'h' + h, nome: hh(h) + ' às ' + hh((h + 1) % 24), U: hu[x], R: hu[x] * preco })) };
+      });
+      return { id: t.id, nome: t.nome, faixa: cedo ? 'das 18:00 às 22:00' : t.faixa, fechado: lj.fecha && t.id === 'madrugada' ? 'a loja fecha às 22:00' : hj && k ? 'começa às ' + t.faixa.slice(4, 9) : '', R: R[k], O: O[k], U: U[k], outros: R[k] - soma(filhos, 'R'), filhos };
     });
-    if (quem) quem.querySelector('[data-rot]').textContent = op.dataset.loja;
-  };
-  const abreFolha = (b) => {
-    const f = d.getElementById(b.dataset.folha);
-    f.hidden = false; b.setAttribute('aria-expanded', 'true'); quem = b;
-    (f.querySelector('[role="radio"][aria-checked="true"]') || f.querySelector('button')).focus();
-  };
-  const fecha = (f) => {
-    if (!f) return;
-    f.hidden = true;
-    if (quem) { quem.setAttribute('aria-expanded', 'false'); quem.focus(); quem = null; }
-  };
-
-  const alterna = (id) => {
-    const x = d.getElementById(id), abrir = x.hidden, dentro = x.contains(d.activeElement);
-    x.hidden = !abrir;
-    const donos = d.querySelectorAll('[aria-controls="' + id + '"][aria-expanded]');
-    donos.forEach((o) => o.setAttribute('aria-expanded', String(abrir)));
-    if (!abrir && dentro && donos[0]) donos[0].focus();
-  };
-  const desliga = (id) => {
-    d.getElementById('conf-' + id).hidden = true;
-    const ok = d.getElementById('ok-' + id), o = d.querySelector('[aria-controls="conf-' + id + '"][aria-expanded]');
-    ok.hidden = false;
-    if (o) { o.setAttribute('aria-expanded', 'false'); o.disabled = true; }
-    ok.focus();
-  };
-  // "Denunciar": depois do "Mandar", só aquela resposta vai ao Suporte do Regem
-  const denuncia = (id) => {
-    d.getElementById('dn-' + id).hidden = true;
-    const o = d.querySelector('[aria-controls="dn-' + id + '"][aria-expanded]'), ok = d.getElementById('dn-ok-' + id);
-    if (o) { o.setAttribute('aria-expanded', 'false'); o.disabled = true; o.textContent = 'Denunciada'; }
-    ok.hidden = false; ok.focus();
-  };
-
-  // o teclado do PIN: 4 números e o "Feito"
-  const pin = (p, b) => {
-    let v = p.dataset.v || '';
-    if (b.hasAttribute('data-volta')) { v = ''; p.querySelector('.feito').hidden = true; p.querySelector('.pin-k').hidden = false; }
-    else if (v.length >= 4) return;
-    else if (b.dataset.d) v += b.dataset.d;
-    else if (b.hasAttribute('data-apaga')) v = v.slice(0, -1);
-    else if (b.hasAttribute('data-limpa')) v = '';
-    p.dataset.v = v;
-    p.querySelectorAll('.dots i').forEach((i, k) => i.classList.toggle('ch', k < v.length));
-    p.querySelector('.pin-n').textContent = v.length < 4 ? v.length + ' de 4' : 'Conferindo…';
-    if (v.length === 4) setTimeout(() => {
-      p.querySelector('.pin-k').hidden = true;
-      const f = p.querySelector('.feito'); f.hidden = false; f.focus();
-    }, 700);
-    else if (b.hasAttribute('data-volta')) p.querySelector('[data-d="1"]').focus();
-  };
-
-  d.addEventListener('click', (e) => {
-    if (e.target.classList && e.target.classList.contains('veu')) { fecha(e.target.closest('.fo')); return; }
-    const b = e.target.closest('button');
-    if (!b) return;
-    if (b.getAttribute('role') === 'tab') { abre(b.dataset.aba); marca(b.dataset.aba); scrollTo(0, 0); return; }
-    if (b.dataset.tema) { R.dataset.theme = b.dataset.tema; return; }
-    if (b.dataset.folha) { abreFolha(b); return; }
-    if (b.getAttribute('role') === 'radio' && b.closest('.fo')) { marcaLoja(b); fecha(b.closest('.fo')); return; }
-    if (b.hasAttribute('data-fecha')) { fecha(b.closest('.fo')); return; }
-    if (b.dataset.alterna) { alterna(b.dataset.alterna); return; }
-    if (b.dataset.troca) {
-      b.dataset.troca.split(' ').forEach((id) => { const x = d.getElementById(id); x.hidden = !x.hidden; });
-      b.setAttribute('aria-pressed', String(b.getAttribute('aria-pressed') !== 'true'));
-      return;
-    }
-    if (b.dataset.desliga) { desliga(b.dataset.desliga); return; }
-    if (b.dataset.denuncia) { denuncia(b.dataset.denuncia); return; }
-    if (b.getAttribute('role') === 'switch') { b.setAttribute('aria-checked', String(b.getAttribute('aria-checked') !== 'true')); return; }
-    if (b.closest('.seg')) { b.closest('.seg').querySelectorAll('button').forEach((x) => x.setAttribute('aria-pressed', String(x === b))); return; }
-    const p = b.closest('[data-pin]');
-    if (p) pin(p, b);
+    return { id: lj.id, nome: 'Loja ' + lj.nome, curto: lj.nome, R: soma(turnos, 'R'), O: soma(turnos, 'O'), U: soma(turnos, 'U'), filhos: turnos };
   });
-
-  // "Segure para falar": gravando enquanto o dedo, o mouse ou a tecla segura
-  const grava = (b, on) => {
-    const c = b.closest('.comp'), t = c.querySelector('.grav .mono');
-    c.classList.toggle('gravando', on);
-    b.setAttribute('aria-pressed', String(on));
-    clearInterval(b._t);
-    if (on) { let s = 0; t.textContent = '0:00'; b._t = setInterval(() => { s = Math.min(s + 1, 59); t.textContent = '0:' + String(s).padStart(2, '0'); }, 1000); }
+  return { id: 'todas', nome: 'Todas as lojas', curto: 'Todas as lojas', R: soma(lojas, 'R'), O: soma(lojas, 'O'), U: soma(lojas, 'U'), filhos: lojas };
+};
+const n0 = (n) => n.toLocaleString('pt-BR');
+const rs = (n) => 'R$ ' + n0(n);
+const rs2 = (n) => 'R$ ' + n.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+const sin = (x, f) => (x > 0 ? '+ ' + f(x) : x < 0 ? '− ' + f(-x) : 'igual');
+const PER = { h: ['Hoje', 'Hoje, terça, 15/12, até as 14h'], d1: ['Ontem', 'Ontem, segunda, 14/12'], d7: ['7 dias', 'Últimos 7 dias: 08 a 14/12'], dm: ['Este mês', 'Este mês: 01 a 14/12'] };
+const BAS = {
+  h: { s: ['Ter, 08/12', 'a terça, 08/12, até as 14h', 'Semana passada'], m: ['Ter, 17/11', 'a terça, 17/11, até as 14h', 'Mesmo dia do mês passado'] },
+  d1: { s: ['Seg, 07/12', 'a segunda, 07/12', 'Semana passada'], m: ['Seg, 16/11', 'a segunda, 16/11', 'Mesmo dia do mês passado'] },
+  d7: { s: ['01 a 07/12', 'os 7 dias antes: 01 a 07/12', 'Semana passada'], m: ['10 a 16/11', 'os mesmos 7 dias do mês passado: 10 a 16/11', 'Mês passado'] },
+  dm: { s: null, m: ['03 a 16/11', 'os mesmos dias do mês passado: 03 a 16/11', 'Mês passado'] },
+};
+const ART = { almoco: 'o almoço', jantar: 'o jantar', madrugada: 'a madrugada' };
+const COL = ['Loja', 'Turno', 'Produto', 'Hora'];
+const em = (s) => (s.startsWith('a ') ? 'na ' + s.slice(2) : s.startsWith('os ') ? 'nos ' + s.slice(3) : s);
+const juntaE = (l) => (l.length < 2 ? l.join('') : l.slice(0, -1).join(', ') + ' e ' + l[l.length - 1]);
+const achar = (raiz, cam) => cam.reduce((no, id) => (no ? no.filhos.find((f) => f.id === id) : null), raiz);
+const vm = (x) => (x.O ? Math.round((x.R / x.O) * 100) / 100 : 0);
+const hbR = (x) => (x.preco ? x.R : x.outros !== undefined ? soma(x.filhos, 'R') : x.filhos.reduce((a, f) => a + hbR(f), 0));
+const SETA = '<svg class="i vai" aria-hidden="true"><use href="#i-dir"/></svg>';
+const nw = (s) => String(s).replace(/(\S+-\S+)/g, '<span class="nw">$1</span>'); // "X-Bacon" não parte no hífen
+// a tabela loja × turno dos hambúrgueres (a conversa e o relatório usam a mesma)
+const matriz = (A) => {
+  const tot = TUR.map((t) => A.filhos.reduce((s, lj) => s + lj.filhos.find((x) => x.id === t.id).U, 0));
+  let t = '<table class="tbr mx"><caption>Hambúrgueres de ontem, por loja e turno</caption><thead><tr><th scope="col">Loja</th>'
+    + TUR.map((x) => '<th scope="col">' + x.nome + '</th>').join('') + '<th scope="col">Total</th></tr></thead><tbody>';
+  for (const lj of A.filhos) {
+    t += '<tr><th scope="row"><button type="button" data-abre-cel="' + lj.id + '" aria-label="' + lj.nome + ': ' + lj.U + ' hambúrgueres. Abrir a loja.">' + lj.curto + SETA + '</button></th>';
+    for (const tt of lj.filhos) {
+      t += '<td data-rot="' + tt.nome + '">' + (tt.fechado ? '<span aria-hidden="true">—</span><span class="sr">fechada</span>'
+        : '<button type="button" data-abre-cel="' + lj.id + ',' + tt.id + '" aria-label="' + lj.curto + ', ' + tt.nome.toLowerCase() + ': ' + tt.U + ' hambúrgueres. Abrir os produtos.">' + tt.U + '</button>') + '</td>';
+    }
+    t += '<td data-rot="Total">' + lj.U + '</td></tr>';
+  }
+  return t + '</tbody><tfoot><tr><th scope="row">Total</th>' + tot.map((v, i) => '<td data-rot="' + TUR[i].nome + '">' + v + '</td>').join('')
+    + '<td data-rot="Total">' + A.U + '</td></tr></tfoot></table>';
+};
+// o gráfico dos hambúrgueres: uma barra por loja, partida em almoço, jantar e madrugada
+const pilhas = (A) => {
+  const mx = Math.max(...A.filhos.map((l) => l.U));
+  return A.filhos.map((lj) => '<button type="button" class="gx-r rb" data-abre-cel="' + lj.id + '" aria-label="' + lj.nome + ': ' + lj.U + ' hambúrgueres; '
+    + lj.filhos.map((t) => (t.fechado ? 'madrugada fechada' : t.nome.toLowerCase() + ' ' + t.U)).join(', ') + '. Abrir a loja."><span class="gx-l"><b>' + lj.curto
+    + '</b><span class="gx-n">' + lj.U + SETA + '</span></span><span class="pil" style="--p:' + (lj.U / mx).toFixed(3) + '">'
+    + lj.filhos.filter((t) => t.U > 0).map((t) => '<i class="c-' + t.id + '" data-peca style="flex:' + t.U + '"></i>').join('') + '</span></button>').join('');
+};
+const maisVendeu = (A) => {
+  const conta = {};
+  A.filhos.forEach((lj) => { const top = lj.filhos.reduce((m, t) => (t.U > m.U ? t : m)); conta[top.id] = (conta[top.id] || 0) + 1; });
+  const [id, n] = Object.entries(conta).sort((a, b) => b[1] - a[1])[0];
+  return ART[id].charAt(0).toUpperCase() + ART[id].slice(1) + ' vendeu mais em ' + n + ' das ' + A.filhos.length + ' lojas';
+};
+// a frase de uma linha, para quem não vê o gráfico: o valor, a diferença e a base
+const frase = (l, un, bs) => { const f = un ? n0 : rs; return l.nome + ': ' + f(l.a) + (un ? ' hambúrgueres' : '') + ', ' + (l.a === l.b ? 'o mesmo que ' : f(Math.abs(l.a - l.b)) + (l.a > l.b ? ' a mais que ' : ' a menos que ')) + em(bs[1]) + ' (' + f(l.b) + ')'; };
+// as linhas de um nível: cada filho, no período e na base; no turno, "Outros itens", que não abre nada
+const linhasDe = (no, nb, niv, un) => {
+  const val = (x) => (un ? x.U : x.R);
+  const ls = no.filhos.map((f) => { const nome = niv ? f.nome : f.curto; return { id: f.id, nome, rot: nome, a: val(f), b: val(nb.filhos.find((y) => y.id === f.id)), abre: niv < 3 && !f.fechado, fechado: f.fechado, extra: niv === 2 && !un ? ' · ' + f.U + ' vendidos' : '' }; });
+  if (niv === 2 && !un) ls.push({ id: 'outros', nome: 'Outros itens: executivo, bebidas e porções', rot: 'Outros itens', a: no.outros, b: nb.outros, abre: false });
+  return ls;
+};
+// o gráfico de um nível; a barra com próximo nível é botão (no relatório, data-abre; na conversa, data-abre-cel)
+const grafico = (ls, un, niv, per, bs, at) => {
+  const sv = (x) => sin(x, un ? n0 : rs), ab = ls.filter((l) => !l.fechado);
+  const mx = Math.max(1, ...ab.map((l) => Math.max(l.a, l.b)));
+  const ds = ab.map((l) => ({ l, d: l.a - l.b })).sort((p, q) => Math.abs(q.d) - Math.abs(p.d));
+  const vis = (l, ah) => '<span class="gx-l"' + ah + '><b>' + nw(l.nome) + (l.extra || '') + '</b><span class="gx-n">' + sv(l.a - l.b) + (l.abre ? SETA : '') + '</span></span>'
+    + '<span class="gx-b"' + ah + '><i class="gh" data-peca style="--p:' + (l.a / mx).toFixed(3) + '"></i><span class="gx-n">' + n0(l.a) + '</span></span>'
+    + '<span class="gx-b"' + ah + '><i class="ga" data-peca style="--p:' + (l.b / mx).toFixed(3) + '"></i><span class="gx-n ant">' + n0(l.b) + '</span></span>';
+  const barra = (l) => (l.fechado ? '<div class="gx-r rb"><span class="gx-l"><b>' + l.nome + '</b><span class="fecha">' + l.fechado + '</span></span></div>'
+    : l.abre ? '<button type="button" class="gx-r rb" ' + at + l.id + '" aria-label="' + frase(l, un, bs) + '. Abrir ' + ['a loja', 'os produtos do turno', 'as horas'][niv] + '.">' + vis(l, '') + '</button>'
+      : '<div class="gx-r rb"><span class="sr">' + frase(l, un, bs) + '.</span>' + vis(l, ' aria-hidden="true"') + '</div>');
+  return '<div class="gr"><b>' + (ds[0] && ds[0].d ? 'O que mais mudou: ' + nw(ds[0].l.rot) + ' (' + sv(ds[0].d) + ')' : 'O mesmo que ' + em(bs[1])) + '</b><small>' + (un ? 'Hambúrgueres' : 'Faturamento')
+    + ' por ' + COL[niv].toLowerCase() + (un ? '' : ', em reais') + '</small><div class="gx lrg">' + ls.map(barra).join('') + '</div><div class="lg"><span><i class="gh"></i>' + PER[per][0] + '</span><span><i class="ga"></i>' + bs[0] + '</span></div></div>';
+};
+let seq = 0;
+const desenha = (el, foco) => {
+  if (!el.dataset.k) el.dataset.k = 'rel' + ++seq;
+  const k = el.dataset.k, un = el.dataset.met === 'un', per = el.dataset.per;
+  if (per === 'dm') el.dataset.cmp = 'm';
+  const cmp = el.dataset.cmp, bs = BAS[per][cmp];
+  const cam = el.dataset.caminho ? el.dataset.caminho.split(',') : [], niv = cam.length;
+  const A = arvore(per, 'a'), B = arvore(per, cmp), no = achar(A, cam), nb = achar(B, cam);
+  const loja = niv ? A.filhos.find((x) => x.id === cam[0]) : null, turno = niv > 1 ? loja.filhos.find((x) => x.id === cam[1]) : null;
+  const val = (x) => (un ? x.U : x.R), fv = (x) => (un ? n0(x) : rs(x));
+  const tabela = el.dataset.tab === '1', pq = el.dataset.pq === '1', vai = niv < 3, linhas = linhasDe(no, nb, niv, un);
+  const tit = niv === 0 ? (un ? 'Hambúrgueres em todas as lojas' : 'Todas as lojas') : niv === 1 ? (un ? 'Hambúrgueres na ' + no.nome : no.nome)
+    : niv === 2 ? no.nome + ' · ' + loja.nome : no.nome + ' · ' + turno.nome.toLowerCase() + ' da ' + loja.nome;
+  let h = el.hasAttribute('data-sobre') ? '<button type="button" class="volta" data-volta-conversa><svg class="i p" aria-hidden="true"><use href="#i-voltar"/></svg>Voltar à conversa</button>' : '';
+  if (niv) {
+    const nomes = ['Todas as lojas'].concat(cam.map((id, i) => { const x = achar(A, cam.slice(0, i + 1)); return i ? x.nome : x.curto; }));
+    h += '<nav class="cam" aria-label="Caminho do relatório"><ol>' + nomes.map((n, i) => '<li>' + (i < niv ? '<button type="button" data-nivel="' + i + '">' + nw(n) + '</button>' : '<span aria-current="page">' + nw(n) + '</span>') + '</li>').join('') + '</ol></nav>';
+  }
+  h += '<h3 class="rel-t" tabindex="-1">' + nw(tit) + '</h3><p class="rel-s">' + PER[per][1] + ' · contra ' + bs[1] + (niv === 2 ? ' · ' + no.faixa : '') + '</p>';
+  const rd = (at, v, rot, on, dis) => '<button type="button" role="radio" aria-checked="' + on + '" tabindex="' + (on ? 0 : -1) + '" data-' + at + '="' + v + '"' + (dis ? ' disabled' : '') + '>' + rot + '</button>';
+  h += '<div class="fil"><div class="fl"><span class="et" id="' + k + '-p">Período</span><div class="seg" role="radiogroup" aria-labelledby="' + k + '-p">'
+    + (el.dataset.hoje ? ['h', 'd1', 'd7', 'dm'] : ['d1', 'd7', 'dm']).map((p) => rd('per', p, PER[p][0], p === per)).join('') + '</div></div><div class="fl"><span class="et" id="' + k + '-c">Comparar com</span><div class="seg" role="radiogroup" aria-labelledby="' + k + '-c">'
+    + rd('cmp', 's', BAS[per].s ? BAS[per].s[2] : 'Semana passada', cmp === 's', !BAS[per].s) + rd('cmp', 'm', BAS[per].m[2], cmp === 'm') + '</div>'
+    + (per === 'dm' ? '<span class="nota2">No mês, a comparação é com os mesmos dias do mês passado.</span>' : '') + '</div></div>';
+  const card = (rot, a, b, f) => {
+    const dl = Math.round((a - b) * 100) / 100;
+    return '<div class="kp2"><span class="n">' + rot + '</span><b class="v">' + f(a) + '</b><span class="d' + (dl > 0 ? ' sobe' : dl < 0 ? ' cai' : '') + '">'
+      + (dl ? f(Math.abs(dl)) + (dl > 0 ? ' a mais' : ' a menos') : 'igual') + '</span><span class="b">' + bs[0] + ': ' + f(b) + '</span></div>';
   };
-  d.addEventListener('pointerdown', (e) => {
-    const b = e.target.closest('[data-segure]');
-    if (!b) return;
+  h += '<div class="kpi">' + (niv === 3 ? card('Unidades', no.U, nb.U, n0) + card('Em reais', no.R, nb.R, rs)
+    : un ? card('Hambúrgueres', no.U, nb.U, n0) + card('Em reais', hbR(no), hbR(nb), rs)
+      : card('Faturamento', no.R, nb.R, rs) + card('Pedidos', no.O, nb.O, n0) + card('Valor médio do pedido', vm(no), vm(nb), rs2)) + '</div>';
+  if (un && niv === 0) {
+    h += tabela ? '<div class="tbw">' + matriz(A) + '</div>'
+      : '<div class="gr"><b>' + maisVendeu(A) + '</b><small>Hambúrgueres, por loja e turno</small><div class="gx">' + pilhas(A) + '</div><div class="lg"><span><i class="c-almoco"></i>Almoço</span><span><i class="c-jantar"></i>Jantar</span><span><i class="c-madrugada"></i>Madrugada</span></div></div>';
+  } else if (tabela) {
+    h += '<div class="tbw"><table class="tbr"><caption>' + (un ? 'Hambúrgueres' : 'Em reais') + '</caption><thead><tr><th scope="col">' + COL[niv] + '</th><th scope="col">' + PER[per][0]
+      + '</th><th scope="col">' + bs[0] + '</th><th scope="col">Diferença</th></tr></thead><tbody>'
+      + linhas.map((l) => '<tr><th scope="row">' + (l.abre ? '<button type="button" data-abre="' + l.id + '" aria-label="' + frase(l, un, bs) + '. Abrir.">' + nw(l.nome) + SETA + '</button>' : nw(l.nome)) + '</th>'
+        + (l.fechado ? '<td class="fx" colspan="3">' + l.fechado + '</td>' :'<td data-rot="' + PER[per][0] + '">' + n0(l.a) + '</td><td data-rot="' + bs[0] + '">' + n0(l.b) + '</td><td data-rot="Diferença">' + sin(l.a - l.b, n0) + '</td>') + '</tr>').join('')
+      + '</tbody><tfoot><tr><th scope="row">Total</th><td data-rot="' + PER[per][0] + '">' + n0(val(no)) + '</td><td data-rot="' + bs[0] + '">' + n0(val(nb)) + '</td><td data-rot="Diferença">' + sin(val(no) - val(nb), n0) + '</td></tr></tfoot></table></div>';
+  } else h += grafico(linhas, un, niv, per, bs, 'data-abre="');
+  h += '<div class="bts"><button type="button" class="bt" aria-pressed="' + tabela + '" data-tab>Ver como tabela</button><button type="button" class="bt" aria-expanded="' + pq + '" aria-controls="' + k + '-pq" data-pq>Por quê?</button></div>';
+  {
+    let t = '';
+    if (niv === 3) {
+      const top = no.filhos.reduce((m, x) => (val(x) > val(m) ? x : m));
+      t = '<p>O pico foi das ' + top.nome + ': ' + fv(val(top)) + ' de ' + fv(val(no)) + '.</p>';
+    } else {
+      const ds = linhas.filter((l) => !l.fechado).map((l) => ({ l, d: l.a - l.b }));
+      const sob = ds.filter((x) => x.d > 0).sort((p, q) => q.d - p.d), cai = ds.filter((x) => x.d < 0).sort((p, q) => p.d - q.d);
+      const lista = (z) => juntaE(z.map((x) => nw(x.l.rot) + ' (' + (un ? sin(x.d, n0) : sin(x.d, rs)) + ')'));
+      if (sob.length) t += '<p><b>Subiu:</b> ' + lista(sob) + '.</p>';
+      if (cai.length) t += '<p><b>Caiu:</b> ' + lista(cai) + '.</p>';
+      if (!sob.length && !cai.length) t += '<p>O mesmo que ' + em(bs[1]) + '.</p>';
+      if (!un) {
+        const a = no.R / no.O, b = nb.R / nb.O, cO = (no.O - nb.O) * b, cV = (a - b) * no.O;
+        const ped = n0(no.O) + ' contra ' + n0(nb.O), med = rs2(vm(no)) + ' contra ' + rs2(vm(nb));
+        t += '<p>' + (Math.abs(cO) >= 2 * Math.abs(cV) ? 'A diferença veio do número de pedidos: ' + ped + '. O valor médio ficou perto: ' + med + '.'
+          : Math.abs(cV) >= 2 * Math.abs(cO) ? 'A diferença veio do valor médio do pedido: ' + med + '. Os pedidos ficaram perto: ' + ped + '.'
+            : 'A diferença veio dos pedidos (' + ped + ') e do valor médio (' + med + ').') + '</p>';
+      }
+      const alvo = cai.find((x) => x.l.abre) || sob.find((x) => x.l.abre);
+      if (alvo) t += '<div class="bts"><button type="button" class="bt" data-abre="' + alvo.l.id + '">Ver ' + (niv === 0 ? 'a Loja ' + alvo.l.nome : niv === 1 ? ART[alvo.l.id] : 'o ' + nw(alvo.l.nome)) + '</button></div>';
+    }
+    h += '<div class="pq" id="' + k + '-pq"' + (pq ? '' : ' hidden') + '>' + t + '<p class="li">De onde vem: ' + (un ? 'os hambúrgueres vendidos em cada loja' : 'as vendas de cada loja') + ', no Regem. A madrugada vai até as 02:00.</p></div>';
+  }
+  if (vai) h += '<p class="li">Toque ' + ['numa loja para ver os turnos', 'num turno para ver os produtos', 'num produto para ver as horas'][niv] + '.</p>';
+  h += '<p class="li">Lido às ' + el.dataset.lido + ' · ' + (niv ? loja.nome : 'as 4 lojas da Lanchonete Exemplo') + '</p>';
+  el.innerHTML = h;
+  if (foco) { const f = el.querySelector(foco); if (f) f.focus(); }
+};
+d.querySelectorAll('[data-rel]').forEach((el) => { if (!el.hidden) desenha(el); });
+const A1 = arvore('d1', 'a');
+d.querySelectorAll('[data-mx-un]').forEach((el) => { el.innerHTML = matriz(A1); });
+d.querySelectorAll('[data-pilhas-un]').forEach((el) => { el.innerHTML = pilhas(A1); });
+// os gráficos da conversa que abrem o próximo nível, com as peças do relatório ("d1:norte" = ontem, a Loja Norte)
+d.querySelectorAll('[data-graf]').forEach((el) => {
+  const [per, cam] = el.dataset.graf.split(':'), c = cam ? cam.split(',') : [];
+  el.outerHTML = grafico(linhasDe(achar(arvore(per, 'a'), c), achar(arvore(per, 's'), c), c.length, false), false, c.length, per, BAS[per].s, 'data-abre-cel="' + (cam ? cam + ',' : ''));
+});
+// o número da conversa abre o relatório por cima dela; "Voltar à conversa" devolve
+const abreSobre = (b) => {
+  const vid = b.closest('.vid'), rel = vid.querySelector('.rel[data-sobre]');
+  rel._de = b; rel.dataset.caminho = b.dataset.abreCel; rel.dataset.pq = ''; rel.dataset.tab = '';
+  vid.querySelectorAll(':scope > .conv, :scope > .comp').forEach((x) => { x.hidden = true; });
+  rel.hidden = false;
+  desenha(rel, '.rel-t');
+};
+const fechaSobre = (rel) => {
+  rel.hidden = true;
+  rel.closest('.vid').querySelectorAll(':scope > .conv, :scope > .comp').forEach((x) => { x.hidden = false; });
+  if (rel._de && rel._de.isConnected) rel._de.focus();
+};
+
+// ── foto e vídeo: os banners do cardápio, o editor e a foto na conversa (D-AG-92) ──
+const BAN = {
+  sem: { t: 'Hambúrguer da semana', c: 'X-Bacon por R$ 36', a: 'a-sem', anim: 1, per: '14/12 a 20/12', de: '2026-12-14', ate: '2026-12-20', ab: 0, it: 'X-Bacon' },
+  mad: { t: 'Combo da madrugada', c: 'Das 23:00 às 02:00', a: 'a-mad', anim: 0, per: '01/12 a 31/12', de: '2026-12-01', ate: '2026-12-31', ab: 1, it: 'Combos' },
+  qui: { t: 'Quinta do smash', c: 'Smash duplo por R$ 39', a: 'a-qui', anim: 1, per: 'Só na quinta, 17/12', de: '2026-12-17', ate: '2026-12-17', ab: 0, it: 'Smash duplo' },
+  novo: { t: '', c: '', a: 'a-novo', anim: 0, de: '2026-12-15', ate: '2026-12-21', ab: 7 },
+};
+// "Ao tocar, abre": o campo de baixo segue o destino; em "Vagas da loja" e "Nada", vira uma frase
+const DEST = [['Produto', 'X-Bacon|Smash duplo|X-Salada|X-Tudo|Veggie'], ['Categoria', 'Combos|Hambúrgueres|Porções|Bebidas'], ['Cupom', 'PRIMEIRA10|FRETEGRATIS'],
+  ['', 'Abre a página de vagas da Loja Centro, com as vagas abertas.'], ['Parte do Clube', 'Meus prêmios e o álbum|Regras do clube'],
+  ['Página', 'Avaliar o último pedido|Regras do clube'], ['Endereço', ''], ['', 'Ao tocar, o banner não abre nada.']];
+const destino = (i, v) => {
+  const [r, o] = DEST[i];
+  d.getElementById('ed-it-c').innerHTML = !r ? '<p class="nota2">' + o + '</p>' : '<label for="ed-it">' + r + '</label>' + (o ? '<select class="cp" id="ed-it">'
+    + o.split('|').map((x) => '<option' + (x === v ? ' selected' : '') + '>' + x + '</option>').join('') + '</select>' : '<input class="cp" id="ed-it" type="url" inputmode="url" placeholder="https://">');
+};
+destino(0, 'X-Bacon');
+const ARTES = ['a-sem', 'a-mad', 'a-qui', 'a-ia', 'a-foto', 'a-novo'];
+const arte = (bn, a) => { ARTES.forEach((c) => bn.classList.remove(c)); bn.classList.add(a); };
+const pintaBn = (bn, x) => {
+  arte(bn, x.a); bn.classList.toggle('quieto', !x.anim);
+  [['t', 'Sem título'], ['c', 'Sem chamada']].forEach(([k, s]) => { const e = bn.querySelector('[data-bn-' + k + ']'); e.textContent = x[k] || s; e.toggleAttribute('data-vazio', !x[k]); });
+};
+const m2 = d.getElementById('bn-m2'), ed = d.getElementById('bn-ed');
+const abreBanner = (id) => {
+  const x = BAN[id], pd = m2.closest('.vid');
+  m2.dataset.atual = id; pintaBn(m2, x); m2.classList.remove('parado');
+  pd.querySelector('[data-bn-nome]').textContent = x.t;
+  pd.querySelector('[data-bn-per]').textContent = x.per;
+  pd.querySelector('[data-bn-ab]').innerHTML = nw(DEST[x.ab][0] + ': ' + x.it);
+  pd.querySelector('[data-bn-dur]').textContent = x.anim ? 'Animação de 0:04, repete' : 'Imagem parada, sem animação';
+  const bp = pd.querySelector('[data-pausa]'); bp.hidden = !x.anim; bp.textContent = 'Pausar';
+  pd.querySelector('.prog').hidden = !x.anim; pd.querySelector('.prog').classList.remove('parado');
+  d.getElementById('m2-t').focus();
+};
+const dm = (iso) => iso.slice(8, 10) + '/' + iso.slice(5, 7);
+const textoPub = () => {
+  const de = d.getElementById('ed-de').value, ate = d.getElementById('ed-ate').value;
+  d.querySelector('[data-pub-txt]').textContent = 'Publicar no cardápio da Loja Centro? Os clientes veem o banner ' + (de === ate ? 'só em ' + dm(de) : 'de ' + dm(de) + ' a ' + dm(ate)) + '.';
+};
+const editaBanner = (id, foto) => {
+  const x = BAN[id], nv = id === 'novo', pz = d.querySelector('[data-pausa="bn-ed"]');
+  pintaBn(ed, x); ed.classList.remove('parado'); pz.hidden = !x.anim; pz.textContent = 'Pausar a prévia';
+  if (foto) arte(ed, 'a-foto');
+  d.getElementById('ed-titulo').textContent = nv ? 'Novo banner' : 'Editar o banner';
+  d.querySelector('[aria-controls="ed-img"]').textContent = nv ? 'Escolher a imagem' : 'Trocar a imagem';
+  d.querySelector('[aria-controls="ed-ia"]').textContent = nv ? 'Criar com IA' : 'Melhorar com IA';
+  d.querySelector('#ed-ia p').textContent = nv ? 'Faço uma imagem a partir do título e da chamada.' : 'Faço uma imagem nova a partir desta, com o mesmo assunto.';
+  d.getElementById('ed-t').value = x.t; d.getElementById('ed-c').value = x.c.replace(' ', ' ');
+  d.getElementById('ed-de').value = x.de; d.getElementById('ed-ate').value = x.ate;
+  d.getElementById('ed-ab').selectedIndex = x.ab; destino(x.ab, x.it);
+  d.querySelectorAll('[data-anim]').forEach((r) => { const s = (r.dataset.anim === 'sim') === !!x.anim; r.setAttribute('aria-checked', String(s)); r.tabIndex = s ? 0 : -1; });
+  const ok = d.querySelector('[data-img-ok]'); ok.hidden = !foto; ok.textContent = foto ? 'A foto que você mandou ao Mister está na prévia. Ainda não está no cardápio.' : '';
+  d.querySelector('[data-pub-ok]').hidden = true; d.getElementById('ed-pub').hidden = true;
+  // o banner novo só publica depois de ter a imagem
+  const pb = d.querySelector('[aria-controls="ed-pub"]'); pb.disabled = nv; pb.textContent = 'Publicar'; pb.setAttribute('aria-expanded', 'false');
+  d.querySelector('[data-pub-falta]').hidden = !nv;
+  d.getElementById('ed-titulo').focus();
+};
+const editaCampo = (inp) => {
+  const v = inp.value.trim(), alvo = ed.querySelector(inp.dataset.ed === 't' ? '[data-bn-t]' : '[data-bn-c]');
+  if (inp.dataset.ed === 'de' || inp.dataset.ed === 'ate') { textoPub(); return; }
+  alvo.textContent = v || (inp.dataset.ed === 't' ? 'Sem título' : 'Sem chamada');
+  alvo.toggleAttribute('data-vazio', !v);
+};
+
+d.addEventListener('input', (e) => {
+  const t = e.target;
+  if (t.matches('[data-busca]')) busca(t);
+  else if (t.matches('[data-ed]')) editaCampo(t);
+  else if (t.id === 'ed-ab') destino(t.selectedIndex);
+});
+
+d.addEventListener('click', (e) => {
+  if (e.target.classList && e.target.classList.contains('veu')) { fecha(e.target.closest('.fo')); return; }
+  const b = e.target.closest('button');
+  if (!b || b.disabled) return;
+  if (b.getAttribute('role') === 'tab') { abre(b.dataset.aba); marca(b.dataset.aba); scrollTo(0, 0); return; }
+  if (b.dataset.tema) { R.dataset.theme = b.dataset.tema; return; }
+  if (b.dataset.folha) { abreFolha(b); return; }
+  const rel = b.closest('[data-rel]');
+  if (rel) {
+    if (b.dataset.abre) { rel.dataset.caminho = (rel.dataset.caminho ? rel.dataset.caminho + ',' : '') + b.dataset.abre; rel.dataset.pq = ''; desenha(rel, '.rel-t'); return; }
+    if (b.dataset.abreCel) { rel.dataset.caminho = b.dataset.abreCel; rel.dataset.pq = ''; rel.dataset.tab = ''; desenha(rel, '.rel-t'); return; }
+    if (b.dataset.nivel !== undefined) {
+      rel.dataset.caminho = rel.dataset.caminho.split(',').slice(0, +b.dataset.nivel).join(','); rel.dataset.pq = '';
+      if (b.dataset.nivel === '0' && !rel.hasAttribute('data-sobre')) trocaLoja(rel.closest('.vid'), 'Todas as lojas'); // o topo acompanha
+      desenha(rel, '.rel-t'); return;
+    }
+    if (b.dataset.per) {
+      // o turno que não começou no período novo (hoje, o jantar): volta à loja
+      const c = rel.dataset.caminho ? rel.dataset.caminho.split(',') : [];
+      if (c.length > 1 && achar(arvore(b.dataset.per, 'a'), c.slice(0, 2)).fechado) rel.dataset.caminho = c[0];
+      rel.dataset.per = b.dataset.per; desenha(rel, '[data-per][aria-checked="true"]'); return;
+    }
+    if (b.dataset.cmp) { rel.dataset.cmp = b.dataset.cmp; desenha(rel, '[data-cmp][aria-checked="true"]'); return; }
+    if (b.hasAttribute('data-tab')) { rel.dataset.tab = rel.dataset.tab === '1' ? '' : '1'; desenha(rel, '[data-tab]'); return; }
+    if (b.hasAttribute('data-pq')) { rel.dataset.pq = rel.dataset.pq === '1' ? '' : '1'; desenha(rel, '[data-pq]'); return; }
+    if (b.hasAttribute('data-volta-conversa')) { fechaSobre(rel); return; }
+  }
+  if (b.hasAttribute('data-abre-cel')) { abreSobre(b); return; }
+  if (b.getAttribute('role') === 'radio') {
+    const fo = b.closest('.fo');
+    if (fo && b.dataset.loja) {
+      // a loja escolhida no topo: a conversa avisa, e o relatório à vista vai junto
+      const vid = b.closest('.vid'), nome = b.dataset.loja, r = [...vid.querySelectorAll('[data-rel]')].find((x) => !x.hidden);
+      if (lojaDe(vid) !== nome) {
+        trocaLoja(vid, nome); anuncia(vid, nome);
+        if (r) { const lj = LJ.find((x) => 'Loja ' + x.nome === nome); r.dataset.caminho = lj ? lj.id : ''; r.dataset.pq = ''; desenha(r); }
+      }
+      fecha(fo); return;
+    }
+    const g = b.closest('[role="radiogroup"]');
+    g.querySelectorAll('[role="radio"]').forEach((x) => { const s = x === b; x.setAttribute('aria-checked', String(s)); x.tabIndex = s ? 0 : -1; });
+    if (b.dataset.formato) m2.classList.toggle('pc', b.dataset.formato === 'pc');
+    if (b.dataset.anim) { const q = b.dataset.anim === 'nao'; ed.classList.toggle('quieto', q); d.querySelector('[data-pausa="bn-ed"]').hidden = q; }
+    if (b.dataset.letra) b.closest('.aj').querySelector('[data-amostra]').style.fontSize = b.dataset.letra;
+    return;
+  }
+  if (b.hasAttribute('data-fecha')) { fecha(b.closest('.fo')); return; }
+  if (b.dataset.irLoja) {
+    const vid = b.closest('.vid'), nome = b.dataset.irLoja, antes = lojaDe(vid), ms = b.closest('.ms'), tro = ms && ms.querySelector('[data-tro]');
+    if (tro) {
+      trocaLoja(vid, nome, tro);
+      tro.dataset.de = antes; tro.dataset.para = nome; tro.dataset.est = 'para'; pintaTro(tro); tro.hidden = false;
+      ms.querySelectorAll('.bts [data-ir-loja]').forEach((x) => { x.disabled = true; if (x === b) x.setAttribute('aria-pressed', 'true'); });
+      tro.querySelector('[data-msg]').focus();
+    } else if (antes !== nome) { trocaLoja(vid, nome); anuncia(vid, nome); }
+    return;
+  }
+  if (b.hasAttribute('data-desfaz')) {
+    const tro = b.closest('[data-tro]');
+    tro.dataset.est = tro.dataset.est === 'para' ? 'de' : 'para';
+    trocaLoja(b.closest('.vid'), tro.dataset.est === 'para' ? tro.dataset.para : tro.dataset.de, tro);
+    pintaTro(tro);
+    return;
+  }
+  if (b.dataset.resp) { responde(b); return; }
+  if (b.dataset.alterna) { alterna(b.dataset.alterna); return; }
+  if (b.dataset.troca) {
+    b.dataset.troca.split(' ').forEach((id) => { const x = d.getElementById(id); x.hidden = !x.hidden; });
+    b.setAttribute('aria-pressed', String(b.getAttribute('aria-pressed') !== 'true'));
+    return;
+  }
+  if (b.dataset.desliga) { desliga(b.dataset.desliga); return; }
+  if (b.dataset.denuncia) { denuncia(b.dataset.denuncia); return; }
+  if (b.getAttribute('role') === 'switch') { b.setAttribute('aria-checked', String(b.getAttribute('aria-checked') !== 'true')); return; }
+  if (b.closest('.favs')) { b.setAttribute('aria-pressed', String(b.getAttribute('aria-pressed') !== 'true')); return; }
+  if (b.dataset.banner) {
+    b.closest('.lb').querySelectorAll('[data-banner]').forEach((x) => { if (x === b) x.setAttribute('aria-current', 'true'); else x.removeAttribute('aria-current'); });
+    abreBanner(b.dataset.banner);
+    return;
+  }
+  if (b.dataset.pausa) {
+    const bn = d.getElementById(b.dataset.pausa), parar = !bn.classList.contains('parado'), pr = bn.parentElement.querySelector('.prog');
+    bn.classList.toggle('parado', parar); if (pr) pr.classList.toggle('parado', parar);
+    b.textContent = parar ? b.textContent.replace('Pausar', 'Tocar') : b.textContent.replace('Tocar', 'Pausar');
+    return;
+  }
+  if (b.hasAttribute('data-edita')) { editaBanner(b.dataset.edita || m2.dataset.atual || 'sem', b.dataset.edita === 'qui'); return; }
+  if (b.dataset.img) {
+    arte(ed, b.dataset.img);
+    const pb = d.querySelector('[aria-controls="ed-pub"]'); if (pb.textContent === 'Publicar') pb.disabled = false;
+    d.querySelector('[data-pub-falta]').hidden = true;
+    const dnc = b.closest('.dnc'); if (dnc) alterna(dnc.id);
+    const ok = d.querySelector('[data-img-ok]'); ok.textContent = b.dataset.imgMsg; ok.hidden = false; ok.focus();
+    return;
+  }
+  if (b.hasAttribute('data-publica')) {
+    alterna('ed-pub');
+    const pb = d.querySelector('[aria-controls="ed-pub"]'); pb.textContent = 'Publicado'; pb.disabled = true;
+    const f = d.querySelector('[data-pub-ok]'); f.hidden = false; f.focus();
+    return;
+  }
+  if (b.dataset.m5) {
+    // o clipe: a câmera, o vídeo ou a galeria abrem a prévia antes de mandar
+    const pv = b.closest('.vid').querySelector('[data-m5-prev]'), [t, n] = M5[b.dataset.m5], v = b.dataset.m5 === 'v', lg = d.getElementById('m5-leg');
+    pv.dataset.tipo = b.dataset.m5; midia(pv.querySelector('.foto'), v);
+    pv.querySelector('[data-m5-tit]').textContent = t; pv.querySelector('[data-m5-nota]').innerHTML = nw(n);
+    if (!lg.value || lg.value === LEG) lg.value = v ? '' : LEG; // a mensagem pronta é da foto do banner
+    pv.hidden = false; alterna('m5-menu'); lg.focus();
+    return;
+  }
+  if (b.hasAttribute('data-m5-manda')) {
+    // a foto vai e o Mister responde; o vídeo espera o Wi-Fi ("Vídeo só no Wi-Fi" vem ligado)
+    const vid = b.closest('.vid'), pv = vid.querySelector('[data-m5-prev]'), v = pv.dataset.tipo === 'v', env = vid.querySelector('[data-m5-env]');
+    const f = env.querySelector('.foto'), es = env.querySelector('.pend'), r = vid.querySelector('[data-m5-resp]');
+    pv.hidden = true; env.hidden = false; midia(f, v);
+    f.setAttribute('aria-label', v ? 'Vídeo mandado, de 0:12.' : 'Foto mandada: um smash duplo numa tábua de madeira.');
+    const tx = env.querySelector('[data-m5-txt]'); tx.textContent = d.getElementById('m5-leg').value.trim(); tx.hidden = !tx.textContent;
+    es.hidden = !v; r.hidden = v; (v ? es : r).focus();
+    return;
+  }
+  if (b.hasAttribute('data-m5-tira')) { const vid = b.closest('.vid'); vid.querySelector('[data-m5-prev]').hidden = true; vid.querySelector('.anexo').focus(); return; }
+  if (b.hasAttribute('data-amplia')) {
+    const on = b.getAttribute('aria-pressed') !== 'true';
+    b.setAttribute('aria-pressed', String(on)); b.closest('.ms').querySelector('[data-fc]').classList.toggle('alta', on);
+    return;
+  }
+  if (b.hasAttribute('data-ouvir')) {
+    const aj = b.closest('.aj'), v = aj.querySelector('[data-voz][aria-checked="true"]'), m = aj.querySelector('[data-ouvir-msg]');
+    m.textContent = 'Tocando a voz ' + v.dataset.voz + ': "Bom dia, Roberto. Ontem a loja vendeu R$ 4.420."'; m.hidden = false;
+    clearTimeout(m._t); m._t = setTimeout(() => { m.textContent = 'Pronto. Toque em "Ouvir" de novo para repetir.'; }, 2600);
+    return;
+  }
+  const p = b.closest('[data-pin]');
+  if (p) pin(p, b);
+});
+
+// "Segure para falar": gravando enquanto o dedo, o mouse ou a tecla segura
+const grava = (b, on) => {
+  const c = b.closest('.comp'), t = c.querySelector('.grav .mono');
+  c.classList.toggle('gravando', on);
+  b.setAttribute('aria-pressed', String(on));
+  clearInterval(b._t);
+  if (on) { let s = 0; t.textContent = '0:00'; b._t = setInterval(() => { s = Math.min(s + 1, 59); t.textContent = '0:' + String(s).padStart(2, '0'); }, 1000); }
+};
+d.addEventListener('pointerdown', (e) => {
+  const b = e.target.closest('[data-segure]');
+  if (!b) return;
+  e.preventDefault();
+  try { b.setPointerCapture(e.pointerId); } catch (_) { /* sem captura */ }
+  grava(b, true);
+});
+const solta = () => d.querySelectorAll('[data-segure][aria-pressed="true"]').forEach((b) => grava(b, false));
+d.addEventListener('pointerup', solta);
+d.addEventListener('pointercancel', solta);
+
+d.addEventListener('keydown', (e) => {
+  const t = e.target;
+  if (t.getAttribute && t.getAttribute('role') === 'tab') {
+    const i = abas.indexOf(t);
+    const k = { ArrowRight: i + 1, ArrowLeft: i - 1, Home: 0, End: abas.length - 1 }[e.key];
+    if (k === undefined) return;
     e.preventDefault();
-    try { b.setPointerCapture(e.pointerId); } catch (_) { /* sem captura */ }
-    grava(b, true);
-  });
-  const solta = () => d.querySelectorAll('[data-segure][aria-pressed="true"]').forEach((b) => grava(b, false));
-  d.addEventListener('pointerup', solta);
-  d.addEventListener('pointercancel', solta);
-
-  d.addEventListener('keydown', (e) => {
-    const t = e.target;
-    if (t.getAttribute && t.getAttribute('role') === 'tab') {
-      const i = abas.indexOf(t);
-      const k = { ArrowRight: i + 1, ArrowLeft: i - 1, Home: 0, End: abas.length - 1 }[e.key];
-      if (k === undefined) return;
+    const n = nomes[(k + abas.length) % abas.length];
+    abre(n, true); marca(n);
+    return;
+  }
+  // o seletor aberto pela pessoa (e à vista): Esc fecha e o Tab fica dentro; o de vitrine fecha com Esc
+  const fo = quem && d.getElementById(quem.dataset.folha);
+  if (fo && !fo.hidden && fo.getClientRects().length > 0) {
+    if (e.key === 'Escape') { e.preventDefault(); fecha(fo); return; }
+    if (e.key === 'Tab') {
+      const foc = [...fo.querySelectorAll('button, input')].filter((x) => x.tabIndex >= 0 && !x.disabled && x.getClientRects().length > 0);
+      const i = foc.indexOf(d.activeElement);
       e.preventDefault();
-      const n = nomes[(k + abas.length) % abas.length];
-      abre(n, true); marca(n);
+      foc[e.shiftKey ? (i <= 0 ? foc.length - 1 : i - 1) : (i + 1) % foc.length].focus();
       return;
     }
-    // a folha aberta (e à vista: a aba dela pode ter sido trocada): Esc fecha, o Tab fica dentro e as setas escolhem a loja
-    const fo = [...d.querySelectorAll('.fo:not([hidden])')].find((f) => f.getClientRects().length > 0);
-    if (fo) {
-      if (e.key === 'Escape') { e.preventDefault(); fecha(fo); return; }
-      if (e.key === 'Tab') {
-        const foc = [...fo.querySelectorAll('button')].filter((x) => x.tabIndex >= 0 && !x.disabled);
-        const i = foc.indexOf(d.activeElement);
-        e.preventDefault();
-        foc[e.shiftKey ? (i <= 0 ? foc.length - 1 : i - 1) : (i + 1) % foc.length].focus();
-        return;
-      }
-      const r = t.closest && t.closest('[role="radio"]');
-      const passo = { ArrowDown: 1, ArrowRight: 1, ArrowUp: -1, ArrowLeft: -1 }[e.key];
-      if (r && (passo || e.key === 'Home' || e.key === 'End')) {
-        e.preventDefault();
-        const ops = [...r.closest('[role="radiogroup"]').querySelectorAll('[role="radio"]')];
-        const i = ops.indexOf(r);
-        const n = e.key === 'Home' ? 0 : e.key === 'End' ? ops.length - 1 : (i + passo + ops.length) % ops.length;
-        marcaLoja(ops[n]); ops[n].focus();
-        return;
-      }
-    }
-    const m = t.closest && t.closest('[data-segure]');
-    if (m && (e.key === ' ' || e.key === 'Enter')) { e.preventDefault(); if (!e.repeat) grava(m, true); return; }
-  });
-  d.addEventListener('keyup', (e) => {
-    const m = e.target.closest && e.target.closest('[data-segure]');
-    if (m && (e.key === ' ' || e.key === 'Enter')) grava(m, false);
-  });
+  } else if (e.key === 'Escape' && t.closest) {
+    const fv = t.closest('.fo'), so = t.closest('.rel[data-sobre]');
+    if (fv) { e.preventDefault(); fecha(fv); return; }
+    if (so) { e.preventDefault(); fechaSobre(so); return; }
+  }
+  // grupos de opções (role="radiogroup"): as setas, Home e End escolhem; no seletor da loja só levam o foco,
+  // e Enter ou Espaço escolhem e fecham
+  const r = t.closest && t.closest('[role="radio"]');
+  const passo = { ArrowDown: 1, ArrowRight: 1, ArrowUp: -1, ArrowLeft: -1 }[e.key];
+  if (r && (passo || e.key === 'Home' || e.key === 'End')) {
+    e.preventDefault();
+    const ops = [...r.closest('[role="radiogroup"]').querySelectorAll('[role="radio"]')].filter((x) => !x.hidden && !x.disabled);
+    const i = ops.indexOf(r);
+    const alvo = ops[e.key === 'Home' ? 0 : e.key === 'End' ? ops.length - 1 : (i + passo + ops.length) % ops.length];
+    if (alvo.closest('.fo')) { ops.forEach((o) => { o.tabIndex = o === alvo ? 0 : -1; }); alvo.focus(); }
+    else { alvo.click(); if (alvo.isConnected) alvo.focus(); }
+    return;
+  }
+  const m = t.closest && t.closest('[data-segure]');
+  if (m && (e.key === ' ' || e.key === 'Enter')) { e.preventDefault(); if (!e.repeat) grava(m, true); return; }
+});
+d.addEventListener('keyup', (e) => {
+  const m = e.target.closest && e.target.closest('[data-segure]');
+  if (m && (e.key === ' ' || e.key === 'Enter')) grava(m, false);
+});
 })();
 </script>
 </body>
