@@ -86,6 +86,9 @@ https://www.confaz.fazenda.gov.br/legislacao/ajustes/2016/AJ_019_16
 - **Inutilização:** números não usados, até o **10º dia do mês subsequente** (cl. 16ª).
   **A partir do 11º dia, quebra de sequência sem inutilização é presumida como "documento emitido em
   contingência e não transmitido"** (cl. 11ª, §5º). Número pulado e esquecido vira presunção de omissão.
+  🔴 **No Acre, na Bahia e em São Paulo o serviço de inutilização está DESLIGADO desde 11/11/2026**
+  (NT 2023.002 v1.02, Portal Nacional da NF-e, 27/10/2026 — a mesma nota técnica acaba com a emissão
+  assíncrona em 05/04/2027): o pedido volta com erro. O Regem não oferece a ação nessas UFs (ver P19 abaixo).
 - **Contingência off-line:** transmitir até o **1º dia útil subsequente** (MOC 7.0 Anexo IV);
   **proibido** reaproveitar número já transmitido como "Normal" e **proibido** inutilizar número
   emitido em contingência (cl. 11ª, §2º). O DANFE off-line fica à disposição do Fisco até autorizar.
@@ -404,6 +407,11 @@ farmácia — `sponsorshipLiability` `OWN`/`PARTNER`), que não é o nosso ramo.
   pedido `inutNFe` **assinado** (Id de 41 dígitos: cUF+ano+CNPJ+mod+série+nNFIni+nNFFin),
   `102` = homologada, e o que fica guardado é o **procInutNFe** (pedido + protocolo), que é o
   comprovante. A tela mostra as **lacunas em faixas** e o aviso do prazo; só o presidente pede.
+- **UF sem o serviço (AC, BA e SP — NT 2023.002 v1.02, desde 11/11/2026):** `inutilizacaoDesligada(uf)`
+  (`sefaz/inutilizacao.ts`) decide. A rota recusa com **422 `INUTILIZACAO_DESLIGADA_NA_UF`** e o motivo
+  antes de conferir a faixa, montar, assinar e gravar (o registro `pendente` barraria a faixa); a lista das
+  lacunas segue mostrando os números, com `inutilizavel: false` e `motivoSemInutilizacao`, e a tela troca o
+  aviso do prazo pelo motivo e tira o botão "Inutilizar".
 - **O que conta como lacuna:** número sem documento válido. Nota `pendente` NÃO entra — enquanto
   não se sabe o que a SEFAZ fez, aquele número não se inutiliza (nem se reaproveita). Antes de
   enviar, a faixa é conferida contra o banco: se houver nota ocupando um número, recusa — a

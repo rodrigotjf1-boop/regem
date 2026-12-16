@@ -208,6 +208,43 @@ descrever('lacunas de numeração e inutilização, contra o Postgres', () => {
     ).rejects.toThrow(/j[áa] tem pedido/i);
   }, 60000);
 
+  // NO ACRE, NA BAHIA E EM SÃO PAULO a SEFAZ desligou a inutilização (NT 2023.002 v1.02, em produção desde 11/11/2026): o
+  // pedido volta com erro. O Regem recusa com 422 e o motivo ANTES de montar, assinar e gravar (o registro "pendente"
+  // barraria a faixa), e a lista das lacunas diz por quê — a tela tira o botão.
+  it('AC, BA e SP: recusa com o motivo, sem SEFAZ e sem pedido gravado, e as lacunas dizem por quê', async () => {
+    await nota(10, 'rejeitada');
+    await nota(11, 'autorizada');
+    const pedidos = async () =>
+      Number((await pool.query(`select count(*)::int as n from fiscal_inutilizacao where tenant_id = $1`, [tenant])).rows[0].n);
+    const antes = await pedidos();
+    try {
+      for (const uf of ['SP', 'BA', 'AC']) {
+        await pool.query(`update fiscal_config set uf = $2 where tenant_id = $1`, [tenant, uf]);
+        const recusa: any = await servico
+          .inutilizarFaixa(tenant, null, { serie: 51, numeroInicial: 10, numeroFinal: 10, justificativa: 'Numeracao sem nota - teste da UF' })
+          .then(
+            () => null,
+            (e: any) => e,
+          );
+        expect(recusa?.getStatus?.()).toBe(422);
+        const corpo = recusa.getResponse();
+        expect(corpo).toMatchObject({ code: 'INUTILIZACAO_DESLIGADA_NA_UF' });
+        expect(corpo.message).toMatch(/desligou a inutiliza[çc][ãa]o de n[úu]meros desde 11\/11\/2026 \(NT 2023\.002 v1\.02\)/);
+        const r: any = await servico.lacunas(tenant, unidade);
+        expect(r[0]).toMatchObject({ serie: 51, inutilizavel: false, motivoSemInutilizacao: corpo.message });
+        expect(r[0].faixas).toEqual([{ inicio: 10, fim: 10, quantidade: 1 }]); // o número continua listado
+      }
+      expect(chamarSefaz).not.toHaveBeenCalled();
+      expect(await pedidos()).toBe(antes);
+    } finally {
+      await pool.query(`update fiscal_config set uf = 'RJ' where tenant_id = $1`, [tenant]);
+    }
+    // De volta ao RJ: a ação continua oferecida.
+    const r: any = await servico.lacunas(tenant, unidade);
+    expect(r[0]).toMatchObject({ serie: 51, inutilizavel: true });
+    expect(r[0]).not.toHaveProperty('motivoSemInutilizacao');
+  }, 60000);
+
   describe('o limite de consultas da SEFAZ (rejeição 656)', () => {
     it('o botão respeita o mesmo recuo do job — clicar sem parar bloquearia a empresa inteira', async () => {
       const pend = (

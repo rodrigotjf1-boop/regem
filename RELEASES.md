@@ -17,6 +17,16 @@
 > inclusive (no 1.30.19, até o #1715) — a loja que só atualiza pelo ícone não tem nada disto. O que entrou DEPOIS do `.exe`
 > 1.30.20 vem marcado "**depois do `.exe` 1.30.20**"; o marcado "depois do `.exe` 1.30.19" está no 1.30.20.
 
+- **"NÃO É DOCUMENTO FISCAL" no papel que não é a nota, e sem "Inutilizar" no AC, na BA e em SP (16/12; ramo
+  `fix/ag0-bloco1`; sem migration) — depois do `.exe` 1.30.20; pede `.zip` (servidor e tela; o edge e o daemon não
+  mudaram).** (1) A via do cliente do balcão e do totem, a via do delivery e a comanda do entregador trocam "Este documento
+  nao tem valor fiscal" por "NÃO É DOCUMENTO FISCAL", sempre em negrito e na linha dele (o campo fica fixo nos perfis do
+  cliente; o perfil gravado pela loja não o esconde); a via sem perfil e o cupom pelo navegador também. A térmica com página de
+  código imprime o acento; sem ela, sai "NAO E DOCUMENTO FISCAL". (2) `POST /fiscal/inutilizar` recusa com 422 no Acre, na
+  Bahia e em São Paulo (NT 2023.002 v1.02, serviço desligado desde 11/11/2026), e a tela de notas tira o botão com o motivo.
+  Na mesma PR, só na nuvem: o resumo e as ideias da semana do Mister com espaço para o texto inteiro, e o relatório que não
+  sai vira aviso ao suporte da DMS.
+
 - **Os dados pessoais do colaborador e o domingo das empregadas na Escala (15/12; ramo `fix/escala-domingo-quinzenal`;
   migs 576, SÓ NUVEM, e 577, LOJA E NUVEM) — depois do `.exe` 1.30.20; pede `.zip` E `.exe` (o `sync-daemon.mjs` e o
   `sync-config.ts` mudaram: a tabela nova que desce e a só-nuvem classificadas).** A contabilidade da loja piloto mandou seguir

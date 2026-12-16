@@ -4,7 +4,7 @@ import { generateKeyPairSync } from 'node:crypto';
 import * as forge from 'node-forge';
 import { validateXML } from 'xmllint-wasm';
 import { assinarInutNFe, assinaturaValida } from '../assinatura';
-import { idInutilizacao, lerRetornoInutilizacao, montarInutNFe } from './inutilizacao';
+import { idInutilizacao, inutilizacaoDesligada, lerRetornoInutilizacao, montarInutNFe } from './inutilizacao';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -128,5 +128,23 @@ describe('a resposta da SEFAZ', () => {
     ['256', 'Uma NF-e da faixa ja esta inutilizada'],
   ])('qualquer código diferente de 102 (%s) é REJEIÇÃO — nada é dado por inutilizado', (cStat, xMotivo) => {
     expect(lerRetornoInutilizacao(ret(cStat, xMotivo), pedido)).toMatchObject({ situacao: 'rejeitada', cStat });
+  });
+});
+
+// AS UFs QUE DESLIGARAM A INUTILIZAÇÃO (NT 2023.002 v1.02, em produção desde 11/11/2026): Acre, Bahia e São Paulo.
+describe('UF sem o serviço de inutilização', () => {
+  it.each([
+    ['AC', 'do Acre'],
+    ['BA', 'da Bahia'],
+    ['SP', 'de São Paulo'],
+    [' sp ', 'de São Paulo'],
+  ])('%s: devolve o motivo, com a data e a nota técnica', (uf, nome) => {
+    expect(inutilizacaoDesligada(uf)).toBe(
+      `A SEFAZ ${nome} desligou a inutilização de números desde 11/11/2026 (NT 2023.002 v1.02): o pedido voltaria com erro.`,
+    );
+  });
+
+  it.each(['RJ', 'MG', 'PR', 'RS', '', null, undefined])('%s: a inutilização continua oferecida', (uf) => {
+    expect(inutilizacaoDesligada(uf)).toBeNull();
   });
 });

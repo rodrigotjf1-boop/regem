@@ -23,6 +23,24 @@ import { urlServicoNfce } from './webservices';
 // ⚠️ É IRREVERSÍVEL: homologada, aquela faixa nunca mais pode virar nota. Quem chama tem de
 // garantir que não há documento válido dentro dela.
 
+// AS UFs QUE DESLIGARAM O SERVIÇO. A NT 2023.002 v1.02 (Portal Nacional da NF-e, 27/10/2026) desliga
+// a inutilização de numeração no Acre, na Bahia e em São Paulo — em produção desde 11/11/2026: o
+// pedido volta com erro. Nessas UFs o Regem não oferece a ação: a tela a desliga com o motivo e a
+// API recusa antes de montar, assinar ou gravar o pedido (`inutilizacaoDesligada`).
+export const UFS_SEM_INUTILIZACAO: Readonly<Record<string, string>> = {
+  AC: 'do Acre',
+  BA: 'da Bahia',
+  SP: 'de São Paulo',
+};
+
+/** O motivo de a UF não aceitar mais a inutilização, ou `null` quando ela aceita. */
+export function inutilizacaoDesligada(uf: unknown): string | null {
+  const nome = UFS_SEM_INUTILIZACAO[String(uf ?? '').trim().toUpperCase()];
+  return nome
+    ? `A SEFAZ ${nome} desligou a inutilização de números desde 11/11/2026 (NT 2023.002 v1.02): o pedido voltaria com erro.`
+    : null;
+}
+
 export type ResultadoInutilizacao =
   | { situacao: 'homologada'; cStat: string; xMotivo: string; protocolo: string; dhRecbto: string | null; procInutNFe: string }
   | { situacao: 'rejeitada'; cStat: string; xMotivo: string };

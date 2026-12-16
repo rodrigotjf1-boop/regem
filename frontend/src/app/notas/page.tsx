@@ -275,11 +275,19 @@ export default function NotasPage() {
         {!!lacunas?.length && isGestor && (
           <Card className="p-4">
             <p className="text-sm font-medium text-muted-foreground">Numeração sem nota</p>
-            <p className="mb-3 mt-1 text-xs text-muted-foreground">
-              Número reservado que não virou nota autorizada deixa um buraco na sequência. A lei manda pedir a
-              inutilização desses números <strong>até o dia 10 do mês seguinte</strong> — depois disso, o Fisco
-              presume que foram vendas em contingência não transmitidas.
-            </p>
+            {/* A UF que desligou a inutilização (o servidor diz o motivo em `motivoSemInutilizacao`): sem o botão. */}
+            {lacunas.some((l: any) => l.inutilizavel === false) ? (
+              <p className="mb-3 mt-1 text-xs text-muted-foreground">
+                {lacunas.find((l: any) => l.motivoSemInutilizacao)?.motivoSemInutilizacao} Por isso esta loja não tem
+                mais o botão &ldquo;Inutilizar&rdquo;; os números ficam listados aqui para conferência.
+              </p>
+            ) : (
+              <p className="mb-3 mt-1 text-xs text-muted-foreground">
+                Número reservado que não virou nota autorizada deixa um buraco na sequência. A lei manda pedir a
+                inutilização desses números <strong>até o dia 10 do mês seguinte</strong> — depois disso, o Fisco
+                presume que foram vendas em contingência não transmitidas.
+              </p>
+            )}
             <div className="space-y-3">
               {lacunas.map((l: any) => (
                 <div key={l.serie} className="rounded-lg border border-border p-3">
@@ -295,7 +303,7 @@ export default function NotasPage() {
                         <span className="font-mono text-xs">
                           {f.inicio === f.fim ? f.inicio : `${f.inicio}–${f.fim}`}
                         </span>
-                        {isPresidente && (
+                        {isPresidente && l.inutilizavel !== false && (
                           <Button
                             type="button"
                             size="sm"
