@@ -3536,6 +3536,14 @@ Plano e andamento em `docs/plano-mister-marketing.md` (protótipo P49, partes "M
   - os quatro do Liame (conta desconectada, publicação que falhou, aprovação vencendo, plano acabando) abrem pela chave (a loja
     + a referência que o Liame manda) e fecham como "Resolvido" quando o Liame manda a mesma referência fechada; a referência
     fechada não reabre (caso novo = referência nova);
+  - o plano acabando (AG0, B4 e B5 do plano dos agentes da DMS, 16/12/2026; sem migration e sem mudar o formato): a mensagem
+    traz o ÚLTIMO dia do plano (o `prazo` do Liame é o instante em que ele acaba, a meia-noite seguinte; o dia é o de 12 horas
+    antes, no fuso da loja — `unidade.timezone`; a conversa do Mister recebe o mesmo último dia, sem o "28/12 00:00"), só abre a
+    partir das 9h da loja (`HORA_DO_AVISO_DO_PLANO`; o já aberto segue)
+    e, depois do prazo (o plano acabou sem o próximo), fecha calado, sem "Resolvido", e nenhum abre (nem o que o Liame mande
+    atrasado). Quando avisar é do Liame: o
+    Regem não escreve número de dias. O plano novo recusado ou que falhou volta do Liame com a referência seguinte
+    (`…:1`, `…:2`) e abre um aviso novo, uma vez;
   - o quinto é do Regem: "o Liame parou de mandar o resumo" abre com mais de 8 dias sem resumo (desde o último, ou desde a
     liberação se nenhum chegou), só pela loja com o acesso dela, e fecha quando um resumo chega;
   - de fábrica, todos ao WhatsApp do presidente; o quinto também ao suporte da DMS. O "Vai para" do grupo só aceita o presidente,

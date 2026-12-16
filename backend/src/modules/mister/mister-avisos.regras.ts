@@ -41,6 +41,13 @@ export const ANTECEDENCIAS_DO_BOLETO = [3, 1, 0] as const;
  */
 export const QUANDO_DO_PONTO = [0, 30, 60] as const;
 export const HORA_DO_RESUMO_DO_PONTO = 10;
+/**
+ * AG0, B4 (o plano dos agentes da DMS): a hora da loja a partir da qual o aviso "o plano de conteúdo acaba sem o próximo" ABRE.
+ * O Liame abre o aviso à meia-noite do primeiro dia do prazo dele; antes desta hora, o Mister espera (ninguém recebe aviso de
+ * madrugada). Até a IA escolher a hora (a AG3), é fixa; o aviso já aberto segue. Quantos dias antes do fim o aviso começa é do
+ * Liame (um lado só decide): o Regem não escreve esse número.
+ */
+export const HORA_DO_AVISO_DO_PLANO = 9;
 
 export type TipoDeAviso =
   | 'impressora'
@@ -290,7 +297,8 @@ export const TIPOS_DE_AVISO: TipoDoAviso[] = [
     tipo: 'marketing_plano_acabando',
     grupo: 'Marketing (Liame)',
     titulo: 'Plano de conteúdo acabando sem o próximo',
-    descricao: 'Faltam 3 dias para o plano acabar e não há outro pedido.',
+    // AG0, B4: sem número de dias escrito aqui — quando começa a avisar é o Liame quem decide; a hora é a do Regem.
+    descricao: `O plano de conteúdo está perto do fim e não há outro pedido. O Liame diz quando começar a avisar; a mensagem traz o último dia do plano e sai a partir das ${HORA_DO_AVISO_DO_PLANO}:00 da loja. Se o próximo plano for recusado ou não der certo, avisa de novo.`,
     padrao: regra(['presidente']),
     jaFunciona: true,
   },

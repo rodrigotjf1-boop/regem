@@ -685,6 +685,11 @@ descrever('o resumo do marketing pela porta (PC11a)', () => {
     l = await ler();
     expect(l.lojas[0].ultimoResumo).toBeInstanceOf(Date);
     expect(l.avisos.map((a) => [a.loja, a.referencia, (a.aviso as any).tipo])).toEqual([['Avisos Loja', 'conta-desconectada:instagram:2026-11-30', 'conta_desconectada']]);
+    // AG0, B4: o fuso cadastrado da loja vem junto (o último dia do plano e as 9h do aviso do plano acabando são os da loja).
+    expect(l.avisos[0].fuso).toBe('America/Sao_Paulo');
+    await q(`update unidade set timezone = 'America/Manaus' where id = $1`, [e.lojas[0]]);
+    expect((await ler()).avisos[0].fuso).toBe('America/Manaus');
+    await q(`update unidade set timezone = 'America/Sao_Paulo' where id = $1`, [e.lojas[0]]);
     // O Liame fecha pela MESMA chave: o aviso sai da leitura (a volta do Mister o fecha como resolvido).
     const fecha = avisoDoMarketing({ gerado_em: haSegundos(40) });
     fecha.aviso = { ...fecha.aviso, situacao: 'fechado', ate: haSegundos(40) };

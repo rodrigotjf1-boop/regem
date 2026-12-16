@@ -5089,6 +5089,71 @@ export function testesDoMisterComPostgres(): void {
         await q(`delete from mister_aviso_regra where tenant_id = $1`, [A]);
       }));
 
+    it('AG0 (B4 e B5): o plano acabando sai às 9h da loja com o último dia certo, uma vez; fecha calado no fim e avisa de novo quando o próximo é recusado ou falha', async () =>
+      comMarketing(async () => {
+        const tel = telefone();
+        await ligar('ana', tel);
+        numero.pedidos.length = 0;
+        // O plano termina no domingo, 27/12/2026: o Liame manda o prazo = a meia-noite que abre a segunda, 28/12 (São Paulo).
+        const PRAZO = '2026-12-28T03:00:00.000Z';
+        const plano = (referencia: string, desde: string) => avisoDoLiame(referencia, { tipo: 'plano_acabando', desde, prazo: PRAZO, conta: null });
+        // Cada volta num instante fixo: a janela de 24 h do WhatsApp aberta e o resumo em dia (o "parou" fica de fora).
+        const voltaEm = async (iso: string, ...abertosNoLiame: ReturnType<typeof plano>[]) => {
+          const agora = new Date(iso);
+          await q(`update mister_vinculo set ultima_entrada_em = $2 where colaborador_id = $1`, [pessoa.ana, new Date(agora.getTime() - 3_600_000)]);
+          avisos.marketing = { lojas: [lojaDoLiame({ ultimoResumo: new Date(agora.getTime() - 86_400_000) })], avisos: abertosNoLiame };
+          return avisos.volta([A], agora);
+        };
+        // Só as mensagens que ABREM o aviso (📅): o "✅ Resolvido" também traz o título.
+        const doPlano = () => numero.enviadas.filter((e) => e.para === tel && e.texto.startsWith('📅') && e.texto.includes('o plano de conteúdo acaba'));
+        const C = 'plano-acabando:plano-1';
+
+        // 22/12: o Liame abriu à meia-noite (00:05). Às 00:06 e às 08:59 da loja o Mister espera; às 09:00, abre e manda UMA vez.
+        expect(await voltaEm('2026-12-22T03:06:00.000Z', plano(C, '2026-12-22T03:05:00.000Z'))).toMatchObject({ abertos: 0 });
+        expect(await voltaEm('2026-12-22T11:59:00.000Z', plano(C, '2026-12-22T03:05:00.000Z'))).toMatchObject({ abertos: 0 });
+        expect(numero.enviadas).toEqual([]);
+        expect(await voltaEm('2026-12-22T12:00:00.000Z', plano(C, '2026-12-22T03:05:00.000Z'))).toMatchObject({ abertos: 1 });
+        expect(doPlano()).toHaveLength(1);
+        expect(doPlano()[0].texto).toBe(
+          '📅 Loja Centro · marketing: o plano de conteúdo acaba sem o próximo.\n\nO plano de conteúdo acaba no domingo, 27/12, e não há o próximo pedido no Liame. Depois disso, nada fica programado. Peça o próximo plano no Liame.',
+        );
+        const [aberto] = await doMarketing();
+        expect(aberto).toMatchObject({ tipo: 'marketing_plano_acabando', chave: `liame:${lojaDeA}:${C}`, dados: expect.objectContaining({ prazo: PRAZO, ultimoDia: '2026-12-27' }) });
+        // As voltas seguintes (e a madrugada do dia seguinte) não repetem e não fecham.
+        expect(await voltaEm('2026-12-22T12:01:00.000Z', plano(C, '2026-12-22T03:05:00.000Z'))).toMatchObject({ abertos: 0, resolvidos: 0, calados: 0 });
+        expect(await voltaEm('2026-12-23T03:30:00.000Z', plano(C, '2026-12-22T03:05:00.000Z'))).toMatchObject({ abertos: 0, resolvidos: 0, calados: 0 });
+        expect(doPlano()).toHaveLength(1);
+
+        // 23/12, 12:00: pediram o próximo plano — o Liame fecha o aviso; o "Resolvido" vai ao presidente.
+        expect(await voltaEm('2026-12-23T15:00:00.000Z')).toMatchObject({ resolvidos: 1 });
+        expect(numero.enviadas.at(-1)?.texto).toMatch(/^✅ Resolvido: Loja Centro · marketing: o plano de conteúdo acaba sem o próximo\./);
+        // B5 — 15:00: o próximo foi RECUSADO; o Liame avisa de novo com a referência nova. Abre outro episódio, uma vez.
+        expect(await voltaEm('2026-12-23T18:01:00.000Z', plano(`${C}:1`, '2026-12-23T18:00:00.000Z'))).toMatchObject({ abertos: 1 });
+        expect(await voltaEm('2026-12-23T18:02:00.000Z', plano(`${C}:1`, '2026-12-23T18:00:00.000Z'))).toMatchObject({ abertos: 0 });
+        expect(doPlano()).toHaveLength(2);
+        // A referência que o Liame fechou não reabre (a regra de sempre).
+        expect(await voltaEm('2026-12-23T18:03:00.000Z', plano(C, '2026-12-23T18:00:00.000Z'), plano(`${C}:1`, '2026-12-23T18:00:00.000Z'))).toMatchObject({ abertos: 0 });
+
+        // Pediram de novo (fecha o 2º) e o plano FALHOU às 02:00 do dia 25: o 3º episódio espera as 9h da loja.
+        expect(await voltaEm('2026-12-24T14:00:00.000Z')).toMatchObject({ resolvidos: 1 });
+        expect(await voltaEm('2026-12-25T05:01:00.000Z', plano(`${C}:2`, '2026-12-25T05:00:00.000Z'))).toMatchObject({ abertos: 0 });
+        expect(await voltaEm('2026-12-25T12:00:00.000Z', plano(`${C}:2`, '2026-12-25T05:00:00.000Z'))).toMatchObject({ abertos: 1 });
+        expect(doPlano()).toHaveLength(3);
+
+        // 28/12, 00:05: o plano acabou sem o próximo — o Liame fecha; o Mister fecha CALADO (nada se resolveu).
+        const antes = numero.enviadas.length;
+        expect(await voltaEm('2026-12-28T03:05:00.000Z')).toMatchObject({ resolvidos: 0, calados: 1 });
+        expect(numero.enviadas).toHaveLength(antes);
+        // O "vai acabar" que ainda chegasse atrasado, depois do fim, não abre de novo — nem às 9h.
+        expect(await voltaEm('2026-12-28T12:00:00.000Z', plano(`${C}:2`, '2026-12-25T05:00:00.000Z'))).toMatchObject({ abertos: 0 });
+        expect(numero.enviadas).toHaveLength(antes);
+        expect((await doMarketing()).map((a: any) => [a.chave, a.situacao, a.dados.fechou])).toEqual([
+          [`liame:${lojaDeA}:${C}`, 'resolvido', 'resolvido'],
+          [`liame:${lojaDeA}:${C}:1`, 'resolvido', 'resolvido'],
+          [`liame:${lojaDeA}:${C}:2`, 'resolvido', 'desligado'],
+        ]);
+      }));
+
     it('versão 4, M4c: o aviso escrito pelo Mister — só com o grupo ligado; o texto conferido no perfil da empresa; o fixo quando a IA inventa número ou falha; fora das 24 h, o modelo sem chamar a IA', async () => {
       process.env.ANTHROPIC_API_KEY = 'sk-ant-api03-da-distribuicao';
       const conversaCfg = new MisterConversaConfigService(db, auditoria);

@@ -1,6 +1,8 @@
+import { FUSO_OPERACAO } from '../../common/data';
+import { fusoValido } from '../../common/relogio-no-fuso';
 import { linkDoLiame } from '../integracao-api/marketing-resumo.regras';
-import { ehAvisoDoMarketing, type Situacao, type TipoDeAviso } from './mister-avisos.regras';
-import { DIAS_DO_RESUMO_VELHO, haQuanto, quando } from './mister-marketing';
+import { HORA_DO_AVISO_DO_PLANO, ehAvisoDoMarketing, type Situacao, type TipoDeAviso } from './mister-avisos.regras';
+import { DIAS_DO_RESUMO_VELHO, haQuanto, noDiaDoPlano, quando, ultimoDiaDoPlano } from './mister-marketing';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -18,6 +20,12 @@ import { DIAS_DO_RESUMO_VELHO, haQuanto, quando } from './mister-marketing';
 //    empresa vivas) — quem decide é a leitura. O aviso já aberto de uma loja que deixou de valer fecha CALADO (a volta).
 //  • Texto fixo (o grupo não está entre os escritos pelo Mister): cada número é o que o Liame mandou, com a data dele (V132), e o
 //    link só se for do endereço do Liame (D-PC-47).
+//  • O plano acabando (AG0, B4 do plano dos agentes da DMS): o `prazo` que o Liame manda é o INSTANTE em que o plano acaba — a
+//    meia-noite que abre o dia seguinte ao último. A mensagem diz o ÚLTIMO dia ("acaba no domingo, 27/12"), no fuso da loja; o
+//    aviso só abre a partir das 9h da loja (`HORA_DO_AVISO_DO_PLANO`) — o Liame o abre à meia-noite; e o que o Liame fecha depois
+//    do fim (o plano acabou sem o próximo) fecha calado: nada se resolveu. Quantos dias antes avisar é do Liame: nenhum número aqui.
+//    Se o próximo plano é pedido e depois recusado ou falha, o Liame manda o aviso de novo com uma referência nova (B5): um
+//    episódio novo, uma mensagem nova.
 
 /** D-PC-46: com 8 dias sem resumo, o Mister avisa — a mesma régua do "velho" do resumo da semana. */
 export const DIAS_SEM_RESUMO_DO_LIAME = DIAS_DO_RESUMO_VELHO;
@@ -58,6 +66,8 @@ export interface AvisoAbertoDoLiame {
   geradoEm: Date;
   /** O campo `aviso` do formato (`AvisoDoMarketing`), já conferido pela porta. */
   aviso: Record<string, unknown>;
+  /** O fuso cadastrado da loja (`unidade.timezone`): o dia da mensagem e a hora do aviso. Ausente ou inválido: o da operação. */
+  fuso?: string | null;
 }
 export interface MarketingParaOsAvisos {
   lojas: LojaLiberadaDoMarketing[];
@@ -86,6 +96,20 @@ const instante = (v: unknown): Date | null => {
   return Number.isNaN(d.getTime()) ? null : d;
 };
 
+const fusoDaLoja = (fuso: string | null | undefined): string => (fusoValido(fuso) ? fuso : FUSO_OPERACAO);
+
+/** B4: antes das 9h da loja, o aviso do plano acabando ainda não abre (a hora do relógio da loja, 0 a 23). */
+export function antesDaHoraDoAvisoDoPlano(agora: Date, fuso?: string | null): boolean {
+  const hora = Number(new Intl.DateTimeFormat('en-GB', { timeZone: fusoDaLoja(fuso), hour: 'numeric', hourCycle: 'h23' }).format(agora));
+  return hora < HORA_DO_AVISO_DO_PLANO;
+}
+
+/** B4: o plano já acabou (o `prazo` do aviso guardado passou)? Sem prazo legível, não. */
+function planoJaAcabou(dados: Record<string, unknown> | null | undefined, agora: Date): boolean {
+  const prazo = instante((dados as any)?.prazo);
+  return prazo !== null && prazo.getTime() <= agora.getTime();
+}
+
 const CONTA_CURTA: Record<string, string> = { instagram: 'conta do Instagram', facebook: 'conta do Facebook', meta: 'conta da Meta' };
 const PUBLICACAO: Record<string, string> = {
   foto: 'Uma foto aprovada não saiu',
@@ -113,6 +137,7 @@ export function situacaoDoAvisoDoLiame(a: AvisoAbertoDoLiame): Situacao | null {
   // os que o Liame mandou (V132) — nada é contado aqui.
   let titulo: string;
   let detalhe: string;
+  let ultimoDia: string | null = null;
   switch (tipo) {
     case 'marketing_conta_desconectada': {
       const curta = (conta && CONTA_CURTA[conta]) ?? 'conta do Instagram ou da Meta';
@@ -136,8 +161,11 @@ export function situacaoDoAvisoDoLiame(a: AvisoAbertoDoLiame): Situacao | null {
       break;
     }
     default: {
+      // B4: o ÚLTIMO dia do plano (o prazo é a meia-noite seguinte a ele), sem a hora — "acaba às 00:00 do dia 28" lia-se como
+      // "acaba no dia 28", um dia depois do certo.
+      ultimoDia = prazo ? ultimoDiaDoPlano(prazo, a.fuso) : null;
       titulo = `${a.loja} · marketing: o plano de conteúdo acaba sem o próximo`;
-      detalhe = `O plano de conteúdo acaba ${prazo ? quando(prazo) : 'nos próximos dias'} e não há o próximo pedido no Liame. Depois disso, nada fica programado. Peça o próximo plano ${noLiame}.`;
+      detalhe = `O plano de conteúdo acaba ${ultimoDia ? `${noDiaDoPlano(ultimoDia)},` : 'nos próximos dias'} e não há o próximo pedido no Liame. Depois disso, nada fica programado. Peça o próximo plano ${noLiame}.`;
     }
   }
   return {
@@ -154,6 +182,7 @@ export function situacaoDoAvisoDoLiame(a: AvisoAbertoDoLiame): Situacao | null {
       tipoDoLiame,
       desde: desde.toISOString(),
       ...(prazo ? { prazo: prazo.toISOString() } : {}),
+      ...(ultimoDia ? { ultimoDia } : {}),
       ...(conta ? { conta } : {}),
       ...(formato ? { formato } : {}),
       ...(tentativas !== null ? { tentativas } : {}),
@@ -186,12 +215,25 @@ export function situacaoDoLiameParou(l: LojaLiberadaDoMarketing, agora: Date): S
 /**
  * As situações do marketing de agora: os avisos abertos do Liame (menos as referências que o Liame já fechou — `empresa|chave`)
  * e o "parou" de cada loja liberada. As lojas que deixaram de valer não entram aqui (a volta fecha o aviso delas calado).
+ * B4: o plano acabando que ainda NÃO está aberto no Mister (`abertasNoMister`, `empresa|chave`) espera as 9h da loja; o já aberto
+ * segue — senão, de madrugada, ele sumiria daqui e a volta o fecharia com um "Resolvido" falso. Depois do fim (o prazo passou),
+ * nenhum entra: o "vai acabar" que o Liame ainda manda atrasado não abre com um dia que já passou, e o aberto a volta fecha calado.
  */
-export function situacoesDoMarketing(lido: MarketingParaOsAvisos, agora: Date, jaFechadasPeloLiame: ReadonlySet<string>): Situacao[] {
+export function situacoesDoMarketing(
+  lido: MarketingParaOsAvisos,
+  agora: Date,
+  jaFechadasPeloLiame: ReadonlySet<string>,
+  abertasNoMister: ReadonlySet<string> = new Set(),
+): Situacao[] {
   const fora: Situacao[] = [];
   for (const a of lido.avisos) {
     const s = situacaoDoAvisoDoLiame(a);
-    if (s && !jaFechadasPeloLiame.has(`${s.tenantId}|${s.chave}`)) fora.push(s);
+    if (!s || jaFechadasPeloLiame.has(`${s.tenantId}|${s.chave}`)) continue;
+    if (s.tipo === 'marketing_plano_acabando') {
+      if (planoJaAcabou(s.dados, agora)) continue;
+      if (!abertasNoMister.has(`${s.tenantId}|${s.chave}`) && antesDaHoraDoAvisoDoPlano(agora, a.fuso)) continue;
+    }
+    fora.push(s);
   }
   for (const l of lido.lojas) {
     const s = situacaoDoLiameParou(l, agora);
@@ -219,7 +261,9 @@ export interface AvisoDoMarketingAberto {
  *    nada fecha com um "Resolvido" falso;
  *  • lido: as situações de agora; o aberto de uma loja que deixou de valer (a permissão tirada, a ligação revogada, a loja ou a
  *    empresa apagada) volta sem a liberação e fecha calado; o da loja que vale e sumiu (o Liame mandou "fechado", ou o resumo
- *    chegou) fica de fora — a volta fecha com o "Resolvido".
+ *    chegou) fica de fora — a volta fecha com o "Resolvido". B4: o plano acabando aberto DEPOIS do prazo (o plano acabou sem o
+ *    próximo — o Liame fecha à meia-noite, ou ainda o manda atrasado) volta sem a liberação: fecha calado, sem um "Resolvido" falso
+ *    de madrugada — também na loja que passou do teto da leitura (o fim do plano não depende do que o Liame mandou).
  */
 export function situacoesDoMarketingNaVolta(
   abertos: readonly AvisoDoMarketingAberto[],
@@ -240,7 +284,7 @@ export function situacoesDoMarketingNaVolta(
   const doMarketing = abertos.filter((a) => ehAvisoDoMarketing(a.tipo));
   if (lido === 'desligado') return doMarketing.map((a) => comoEstava(a, false));
   if (lido === 'nao_li') return doMarketing.map((a) => comoEstava(a, (a.dados as any)?.liberado === true));
-  const fora = situacoesDoMarketing(lido, agora, jaFechadasPeloLiame);
+  const fora = situacoesDoMarketing(lido, agora, jaFechadasPeloLiame, new Set(doMarketing.map((a) => `${a.tenantId}|${a.chave}`)));
   const liberadas = new Set(lido.lojas.map((l) => `${l.tenantId}|${l.unidadeId}`));
   const comAcessoDaLoja = new Set(lido.lojas.filter((l) => l.daLoja !== false).map((l) => `${l.tenantId}|${l.unidadeId}`));
   const produzidas = new Set(fora.map((s) => `${s.tenantId}|${s.tipo}|${s.chave}`));
@@ -250,6 +294,8 @@ export function situacoesDoMarketingNaVolta(
     const k = `${a.tenantId}|${a.unidadeId ?? ''}`;
     const vale = a.tipo === 'marketing_liame_parou' ? comAcessoDaLoja.has(k) : liberadas.has(k);
     if (!vale) fora.push(comoEstava(a, false));
+    // B4: o plano acabou sem o próximo (o Liame fechou depois do fim, ou o manda atrasado): fecha calado — nada se resolveu.
+    else if (a.tipo === 'marketing_plano_acabando' && planoJaAcabou(a.dados, agora)) fora.push(comoEstava(a, false));
     // O aviso do Liame da loja que passou do teto da leitura: não se sabe se fechou — fica aberto como estava (nunca "Resolvido").
     else if (a.tipo !== 'marketing_liame_parou' && noTeto.has(k)) fora.push(comoEstava(a, true));
   }
