@@ -2,6 +2,7 @@ import { createHash } from 'crypto';
 import { ErroMcp, lerChave, montarChaveIdempotencia } from '../../dms/integracao-dms';
 import { AnaliseDaFoto, TipoDaFoto, limparDescricao } from '../../common/foto-do-cliente';
 import { ipPrivadoOuLocal } from '../../common/ssrf-guard';
+import { trocarCnpjComLetrasNoTexto } from '../../common/cnpj';
 
 // O DMS GRAPH NO REGEM (G5a do plano "DMS Graph no Hub"; mig 450) — as regras sem banco.
 //
@@ -268,10 +269,11 @@ export function tipoDoDocumento(doc: Record<string, unknown>): TipoDaFoto {
 
 /**
  * Tira o dado pessoal que o resumo ou a transcrição possam trazer: e-mail e sequência de 9 dígitos ou mais (telefone, CPF,
- * CNPJ, conta, cartão, CEP com o número). Preço, hora, data e número de pedido curto ficam.
+ * CNPJ, conta, cartão, CEP com o número), e o CNPJ com letras (AG0, C4 — os dígitos dele não chegam a 9 seguidos). Preço,
+ * hora, data e número de pedido curto ficam.
  */
 export function semDadoPessoal(texto: string): string {
-  return texto
+  return trocarCnpjComLetrasNoTexto(texto, () => '(número omitido)')
     .replace(/[^\s@]+@[^\s@]+\.[^\s@]+/g, '(e-mail omitido)')
     .replace(/\+?[0-9][0-9 .()/-]{6,}[0-9]/g, (trecho) => (trecho.replace(/[^0-9]/g, '').length >= 9 ? '(número omitido)' : trecho));
 }

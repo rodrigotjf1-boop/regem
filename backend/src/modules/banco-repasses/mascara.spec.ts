@@ -86,6 +86,9 @@ describe('máscara do extrato (V8-3)', () => {
 
   it('o CNPJ com letras sai com o rótulo', () => {
     expect(mascararDescricao('TARIFA 12.ABC.345/01DE-35')).toBe('TARIFA · CNPJ **.***.***/****-**');
+    // AG0, C4: também escrito sem a pontuação (e em minúscula), quando fecha os dígitos — o exemplo oficial da Receita.
+    expect(mascararDescricao('TARIFA 12ABC34501DE35')).toBe('TARIFA · CNPJ **.***.***/****-**');
+    expect(mascararDescricao('tarifa 12abc34501de35')).toBe('TARIFA · CNPJ **.***.***/****-**');
   });
 
   it('data não é documento; texto vazio não quebra', () => {

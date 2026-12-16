@@ -1,4 +1,5 @@
 import * as forge from 'node-forge';
+import { cnpjLimpo, FORMA_DO_CNPJ } from '../../common/cnpj';
 
 // LEITURA DO CERTIFICADO DIGITAL A1 (.pfx / PKCS#12) DA LOJA.
 //
@@ -35,6 +36,10 @@ function cnpjDoCertificado(cert: forge.pki.Certificate): string {
   const cn = String(cert.subject.getField('CN')?.value ?? '');
   const doCn = soDig(cn.split(':').pop());
   if (doCn.length === 14) return doCn;
+  // O e-CNPJ de empresa com o CNPJ com letras (IN RFB 2.229/2024): as 14 posições depois do ":", em maiúscula.
+  // Só no formato "RAZÃO SOCIAL:CNPJ" — um CN sem os dois-pontos não é lido como CNPJ alfanumérico.
+  const alfa = cn.includes(':') ? cnpjLimpo(cn.split(':').pop()) : '';
+  if (/[A-Z]/.test(alfa) && FORMA_DO_CNPJ.test(alfa)) return alfa;
   const san: any = cert.getExtension('subjectAltName');
   for (const nome of san?.altNames ?? []) {
     // otherName (tipo 0) cujo valor carrega o CNPJ em 14 dígitos
@@ -119,10 +124,12 @@ export function problemasDoCertificado(
   agora: Date = new Date(),
 ): string[] {
   const p: string[] = [];
-  const emit = soDig(cnpjEmitente);
-  if (emit.length === 14 && c.cnpj.slice(0, 8) !== emit.slice(0, 8))
+  // A raiz são as 8 primeiras posições — no CNPJ com letras também (sem a pontuação, em maiúscula).
+  const emit = cnpjLimpo(cnpjEmitente);
+  const doCert = cnpjLimpo(c.cnpj);
+  if (FORMA_DO_CNPJ.test(emit) && doCert.slice(0, 8) !== emit.slice(0, 8))
     p.push(
-      `O certificado é do CNPJ ${c.cnpj.slice(0, 8)}…, e o emitente configurado é ${emit.slice(0, 8)}… ` +
+      `O certificado é do CNPJ ${doCert.slice(0, 8)}…, e o emitente configurado é ${emit.slice(0, 8)}… ` +
         '(a SEFAZ rejeita: a raiz do CNPJ tem de ser a mesma).',
     );
   if (agora < c.validoDe) p.push('O certificado ainda não está na validade.');

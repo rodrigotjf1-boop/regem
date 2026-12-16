@@ -21,6 +21,14 @@ describe('documento do cliente no payload do canal', () => {
     expect(documentoDoCliente({ customer: { documentNumber: '11222333000181' } })).toBe('11222333000181');
   });
 
+  it('o CNPJ com letras (AG0, C4) que confere fica inteiro, em maiúscula — tirar as letras viraria outro número', () => {
+    // O exemplo oficial da Receita Federal (12.ABC.345/01DE-35).
+    expect(documentoDoCliente({ customer: { documentNumber: '12.abc.345/01de-35' } })).toBe('12ABC34501DE35');
+    expect(documentoDoCliente({ customer: { document: { value: '12ABC34501DE35' } } })).toBe('12ABC34501DE35');
+    // O que não confere não é CNPJ: os números soltos dele também não são documento.
+    expect(documentoDoCliente({ customer: { documentNumber: '12.ABC.345/01DE-36' } })).toBeUndefined();
+  });
+
   it('o que não tem tamanho de CPF nem de CNPJ é ignorado', () => {
     expect(documentoDoCliente({ customer: { documentNumber: '123' } })).toBeUndefined();
     expect(documentoDoCliente({ customer: {} })).toBeUndefined();

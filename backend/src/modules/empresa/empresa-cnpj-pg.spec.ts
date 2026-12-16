@@ -44,6 +44,27 @@ function cnpjDeTeste(): string {
 }
 const comMascara = (c: string) => `${c.slice(0, 2)}.${c.slice(2, 5)}.${c.slice(5, 8)}/${c.slice(8, 12)}-${c.slice(12)}`;
 
+/**
+ * Um CNPJ COM LETRAS inventado (AG0, C4), com os dígitos certos pela conta da Receita (cada posição vale o ASCII − 48, pesos
+ * 2 a 9 da direita para a esquerda), montado na hora.
+ */
+function cnpjComLetrasDeTeste(): string {
+  const POS = '0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ';
+  const base = 'AB' + Array.from(randomBytes(10), (b) => POS[b % POS.length]).join('');
+  const dv = (b: string) => {
+    let soma = 0;
+    let peso = 2;
+    for (let i = b.length - 1; i >= 0; i--) {
+      soma += (b.charCodeAt(i) - 48) * peso;
+      peso = peso === 9 ? 2 : peso + 1;
+    }
+    const r = soma % 11;
+    return r < 2 ? 0 : 11 - r;
+  };
+  const d1 = dv(base);
+  return `${base}${d1}${dv(base + d1)}`;
+}
+
 descrever('o CNPJ da empresa que está sem (GR-8, Postgres real)', () => {
   const pool = new Pool({ connectionString: URL_PG });
   const db = drizzle(pool, { schema }) as any;
@@ -96,6 +117,20 @@ descrever('o CNPJ da empresa que está sem (GR-8, Postgres real)', () => {
     receita = async () => ({ estado: 'indeterminado' });
     expect(await svc.informarCnpj(ana, c)).toEqual({ cnpj: c });
     expect(auditados[0].detalhe).toEqual({ cnpj: c, receita: 'indeterminado' });
+  });
+
+  it('o CNPJ com letras (AG0, C4): grava sem a pontuação e em maiúscula; a outra empresa com ele, em minúscula, recebe 409', async () => {
+    const { t, ana } = await empresa();
+    const c = cnpjComLetrasDeTeste();
+    expect(await svc.informarCnpj(ana, comMascara(c).toLowerCase())).toEqual({ cnpj: c });
+    expect((await q(`select cnpj from empresa where id = $1`, [t]))[0].cnpj).toBe(c);
+    expect(auditados).toEqual([expect.objectContaining({ tenantId: t, acao: 'informou_cnpj_da_empresa', detalhe: { cnpj: c, receita: 'existe' } })]);
+    // Uma letra a mais no dígito verificador não fecha.
+    const outra = await empresa();
+    await expect(svc.informarCnpj(outra.ana, `${c.slice(0, 13)}A`)).rejects.toMatchObject({ status: 400, message: expect.stringMatching(/dígitos não batem/) });
+    // O mesmo CNPJ escrito em minúscula é o mesmo número: o índice único recusa.
+    await expect(svc.informarCnpj(outra.ana, c.toLowerCase())).rejects.toMatchObject({ status: 409, message: CNPJ_DE_OUTRA });
+    expect((await q(`select cnpj from empresa where id = $1`, [outra.t]))[0].cnpj).toBeNull();
   });
 
   it('outra empresa já usa o número: o índice único recusa (409) e nada muda', async () => {
@@ -159,6 +194,8 @@ describe('a rota do CNPJ da empresa (RBAC no servidor, só nuvem, DTO)', () => {
     const pipe = new ValidationPipe({ whitelist: true, transform: true });
     const meta = { type: 'body', metatype: InformarCnpjDto } as any;
     expect(await pipe.transform({ cnpj: '00.000.000/0000-00', extra: 'sai' }, meta)).toEqual({ cnpj: '00.000.000/0000-00' });
+    // O CNPJ com letras chega como veio (o serviço limpa e confere) — o exemplo oficial da Receita.
+    expect(await pipe.transform({ cnpj: '12.abc.345/01de-35' }, meta)).toEqual({ cnpj: '12.abc.345/01de-35' });
     await expect(pipe.transform({}, meta)).rejects.toBeTruthy();
     await expect(pipe.transform({ cnpj: 'x'.repeat(21) }, meta)).rejects.toBeTruthy();
   });

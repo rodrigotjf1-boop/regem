@@ -1,6 +1,7 @@
 import { DOMParser, XMLSerializer } from '@xmldom/xmldom';
 import { CertificadoCliente, campo, chamarSefaz } from './soap';
 import { urlServicoNfce } from './webservices';
+import { cnpjDaNfce } from '../cnpj-na-nfce';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -67,7 +68,7 @@ export function idInutilizacao(p: {
     'ID' +
     zero(p.codigoUf, 2) +
     zero(p.ano2, 2) +
-    zero(p.cnpj, 14) +
+    zero(cnpjDaNfce(p.cnpj), 14) + // com letras, recusa com o motivo (`cnpj-na-nfce.ts`)
     zero(p.modelo ?? '65', 2) +
     zero(p.serie, 3) +
     zero(p.numeroInicial, 9) +
@@ -98,7 +99,7 @@ export function montarInutNFe(p: {
     `<infInut Id="${id}">` +
     `<tpAmb>${amb}</tpAmb><xServ>INUTILIZAR</xServ>` +
     `<cUF>${zero(p.codigoUf, 2)}</cUF><ano>${zero(p.ano2, 2)}</ano>` +
-    `<CNPJ>${soDig(p.cnpj)}</CNPJ><mod>${zero(p.modelo ?? '65', 2)}</mod>` +
+    `<CNPJ>${cnpjDaNfce(p.cnpj)}</CNPJ><mod>${zero(p.modelo ?? '65', 2)}</mod>` +
     `<serie>${Number(p.serie)}</serie>` +
     `<nNFIni>${Number(p.numeroInicial)}</nNFIni><nNFFin>${Number(p.numeroFinal)}</nNFFin>` +
     `<xJust>${just.replace(/[<>&]/g, (c) => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;' }[c] as string))}</xJust>` +

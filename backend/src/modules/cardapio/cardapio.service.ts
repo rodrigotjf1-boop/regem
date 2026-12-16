@@ -64,6 +64,7 @@ import { DRIZZLE, DrizzleDB } from '../../db/drizzle.module';
 import { FRASE_DE_CAUTELA_MAX, alergenosParaOCardapio, fraseDeCautela, selosSemContradicao } from '../../common/alergenos';
 import { lerAlergenosDoCardapio } from './alergenos-do-cardapio';
 import { documentoUtilizavel } from '../fiscal/destinatario';
+import { cnpjComLetras } from '../../common/cnpj';
 import { verificarCliente, assinarCliente } from '../cliente/cliente-token';
 import { RECUSA_DA_QUANTIDADE, quantidadeDoCardapio } from './quantidade-do-cardapio';
 import { paraCentavos, paraReais, somarCentavos } from '../../util/dinheiro';
@@ -5935,6 +5936,10 @@ export class CardapioService {
     });
     // CPF/CNPJ do cupom fiscal. Informar é opção do cliente; informar ERRADO não é — a SEFAZ
     // confere os dígitos (rejeição 237) e ele ficaria sem a nota que pediu, depois de pago.
+    // O CNPJ com letras (alfanumérico) ainda não vai na NFC-e do Regem (`fiscal/cnpj-na-nfce.ts`): recusa com o motivo, antes do
+    // pagamento — só os números dele seriam outro documento.
+    if (cnpjComLetras(dto.cpf))
+      throw new BadRequestException('A nota fiscal ainda não sai com CNPJ com letras. Informe o CPF ou deixe em branco.');
     const documentoNota = String(dto.cpf ?? '').replace(/\D/g, '') || undefined;
     if (documentoNota && !documentoUtilizavel(documentoNota))
       throw new BadRequestException('CPF ou CNPJ inválido. Confira os números ou deixe em branco.');

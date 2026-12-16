@@ -9,6 +9,7 @@
 // antes de gravar, com a frase do motivo. Nada aqui lê banco, rede ou relógio.
 
 import { pareceSegredo } from './mister-agente.regras';
+import { temCnpjComLetrasNoTexto } from '../../common/cnpj';
 
 /** As letras da memória da empresa e as de cada pessoa (os limites do Hermes: MEMORY.md 2.200, USER.md 1.375). */
 export const LIMITE_DA_EMPRESA = 2200;
@@ -63,7 +64,7 @@ export function conferirMemoria(v: unknown): { texto: string } | { erro: string 
   if (ASSUNTO_DE_CAIXA.test(texto) && (VALOR.test(texto) || QUANTIA.test(texto))) return { erro: RECUSAS_DA_MEMORIA.caixa };
   if (VALOR.test(texto)) return { erro: RECUSAS_DA_MEMORIA.valor };
   if (LINK.test(texto)) return { erro: RECUSAS_DA_MEMORIA.link };
-  if (EMAIL.test(texto) || DADO_DE_PESSOA.test(texto)) return { erro: RECUSAS_DA_MEMORIA.pessoa };
+  if (EMAIL.test(texto) || DADO_DE_PESSOA.test(texto) || temCnpjComLetrasNoTexto(texto)) return { erro: RECUSAS_DA_MEMORIA.pessoa };
   return { texto };
 }
 

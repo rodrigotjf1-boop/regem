@@ -38,6 +38,8 @@ import {
   podePerguntar,
 } from '../../common/duvida-da-nota';
 import { FUSO_SQL } from '../../common/fuso-sql';
+import { cnpjLimpo } from '../../common/cnpj';
+import { sqlCnpjLimpo } from '../../common/cnpj-sql';
 import { DRIZZLE, DrizzleDB } from '../../db/drizzle.module';
 import { AuditoriaService } from '../auditoria/auditoria.service';
 import { EstoqueService } from '../estoque/estoque.service';
@@ -1902,11 +1904,13 @@ export class MisterNotasService implements OnModuleInit {
   }
 
   private async fornecedorPeloCnpj(tenantId: string, cnpj: string | null): Promise<string | null> {
-    if (!cnpj) return null;
+    // O CNPJ sem a pontuação e em maiúscula dos dois lados — também o com letras (AG0, C4).
+    const doc = cnpjLimpo(cnpj);
+    if (!doc) return null;
     const [f] = linhas(
       await this.db.execute(sql`
         select id::text as id from fornecedor
-         where tenant_id = ${tenantId}::uuid and deleted_at is null and regexp_replace(coalesce(cnpj, ''), '\\D', '', 'g') = ${cnpj}
+         where tenant_id = ${tenantId}::uuid and deleted_at is null and ${sqlCnpjLimpo(sql`cnpj`)} = ${doc}
          order by created_at limit 1`),
     );
     return f?.id ?? null;

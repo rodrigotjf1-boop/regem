@@ -96,6 +96,8 @@ import { EscopoDoMister, MisterFerramentasService, ResultadoDaFerramenta } from 
 import { FornecedorService } from '../fornecedor/fornecedor.service';
 import { ComprasService } from '../compras/compras.service';
 import { FUSO_SQL } from '../../common/fuso-sql';
+import { cnpjComMascara } from '../../common/cnpj';
+import { sqlCnpjLimpo } from '../../common/cnpj-sql';
 import { FalhaDoEnvioDoMister, MisterNumeroService } from './mister-numero.service';
 import { MisterEntradaService, type QuemTocou } from './mister-entrada.service';
 import { dentroDaJanelaDoWhatsapp } from './mister-avisos.regras';
@@ -616,17 +618,19 @@ export class MisterAcoesService implements OnModuleInit {
       };
     }
     if (x.acao === 'cadastrar_fornecedor') {
+      // O CNPJ sem a pontuação e em maiúscula dos dois lados — também o com letras (AG0, C4).
+      const cnpjDoCadastro = sqlCnpjLimpo(sql`cnpj`);
       const achados = linhas(
         await this.db.execute(sql`
-          select nome, regexp_replace(coalesce(cnpj, ''), '\\D', '', 'g') as cnpj from fornecedor
+          select nome, ${cnpjDoCadastro} as cnpj from fornecedor
            where tenant_id = ${e.tenantId}::uuid and deleted_at is null
-             and (nome ilike ${comoTexto(x.nome)} ${x.cnpj ? sql`or regexp_replace(coalesce(cnpj, ''), '\\D', '', 'g') = ${x.cnpj}` : sql``})
+             and (nome ilike ${comoTexto(x.nome)} ${x.cnpj ? sql`or ${cnpjDoCadastro} = ${x.cnpj}` : sql``})
            limit 20`),
       );
       const mesmoCnpj = x.cnpj ? achados.find((a) => a.cnpj === x.cnpj) : null;
       if (mesmoCnpj) return { erro: `Esse CNPJ já é do fornecedor "${mesmoCnpj.nome}", em Cadastros › Fornecedores.` };
       if (achados.some((a) => semAcento(String(a.nome)) === semAcento(x.nome))) return { erro: `Já existe o fornecedor "${x.nome}" em Cadastros › Fornecedores.` };
-      const cnpj = x.cnpj ? `, CNPJ ${x.cnpj.replace(/^(\d{2})(\d{3})(\d{3})(\d{4})(\d{2})$/, '$1.$2.$3/$4-$5')}` : '';
+      const cnpj = x.cnpj ? `, CNPJ ${cnpjComMascara(x.cnpj)}` : '';
       return {
         parametros: {},
         resumo: `Cadastrar o fornecedor "${x.nome}"${cnpj}${x.contato ? `, contato ${x.contato}` : ''}${x.telefone ? ', com o telefone' : ''}. Ele aparece em Cadastros › Fornecedores.`,

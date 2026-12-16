@@ -2,6 +2,7 @@
 import { centavosDevidosNaPorta, todasPrePagas } from './valor-na-porta';
 import { instanteDoRelogio } from '../../common/relogio-no-fuso';
 import { contatoDa99 } from '../../common/telefone-da-99';
+import { cnpjComLetras, cnpjLimpo } from '../../common/cnpj';
 import { codigoDaOpcaoCW, codigoDoItemCW, codigoExplicitoCW, origemDaOpcaoCW } from '../integracoes/cardapio-web/catalogo-cw';
 // Adaptadores de canal → modelo interno. O cliente real do iFood (OAuth +
 // polling de eventos) roda no EDGE e faz POST /delivery/ingest com o pedido
@@ -99,6 +100,9 @@ export function documentoDoCliente(raw: any): string | undefined {
   const bruto =
     c.documentNumber ?? c.document?.value ?? c.document?.number ?? c.document ??
     c.cpf ?? c.taxId ?? raw?.documentNumber ?? raw?.cpf;
+  // O CNPJ com letras (alfanumérico, conferido): sem a pontuação e em maiúscula — tirar as letras viraria outro número.
+  // A NFC-e do Regem ainda não o leva (`fiscal/cnpj-na-nfce.ts`): fica no pedido, e a nota sai sem documento.
+  if (cnpjComLetras(bruto)) return cnpjLimpo(bruto);
   const d = String(bruto ?? '').replace(/\D/g, '');
   return d.length === 11 || d.length === 14 ? d : undefined;
 }

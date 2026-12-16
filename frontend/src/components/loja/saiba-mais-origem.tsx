@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useRef } from 'react';
+import { cnpjLimpo, mascaraCnpj } from '@/lib/br';
 
 // "Saiba mais" do aviso de origem (trilha C, C3a — mockup aprovado em 30/09/2026): quem cuida do
 // dado, o que é guardado, para quê, quem mais recebe, por quanto tempo e como recusar. A loja é a
@@ -9,8 +10,10 @@ import { useEffect, useRef } from 'react';
 /** CNPJ com máscara. CPF (loja de pessoa física) não aparece: é dado pessoal do dono. */
 function cnpjDaLoja(documento?: string | null): string | null {
   const d = String(documento ?? '').replace(/\D/g, '');
-  if (d.length !== 14) return null;
-  return `${d.slice(0, 2)}.${d.slice(2, 5)}.${d.slice(5, 8)}/${d.slice(8, 12)}-${d.slice(12)}`;
+  if (d.length === 14) return `${d.slice(0, 2)}.${d.slice(2, 5)}.${d.slice(5, 8)}/${d.slice(8, 12)}-${d.slice(12)}`;
+  // O CNPJ com letras (alfanumérico): com a máscara e as letras em maiúscula.
+  const c = cnpjLimpo(documento ?? '');
+  return /[A-Z]/.test(c) && /^[0-9A-Z]{12}\d{2}$/.test(c) ? mascaraCnpj(c) : null;
 }
 
 export function SaibaMaisOrigem({

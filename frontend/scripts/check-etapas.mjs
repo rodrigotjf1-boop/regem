@@ -10,10 +10,18 @@ import ts from 'typescript';
 
 const raiz = join(dirname(fileURLToPath(import.meta.url)), '..', 'src', 'components', 'loja', 'cardapio');
 const tmp = mkdtempSync(join(tmpdir(), 'check-etapas-'));
-for (const nome of ['tipos-template', 'etapas']) {
-  const js = ts.transpileModule(readFileSync(join(raiz, `${nome}.ts`), 'utf8'), {
+// O `lib/br.ts` vai junto: as etapas conferem o CNPJ com letras pela mesma função da tela (AG0, C4).
+const arquivos = [
+  ['br', join(raiz, '..', '..', '..', 'lib', 'br.ts')],
+  ['tipos-template', join(raiz, 'tipos-template.ts')],
+  ['etapas', join(raiz, 'etapas.ts')],
+];
+for (const [nome, caminho] of arquivos) {
+  const js = ts.transpileModule(readFileSync(caminho, 'utf8'), {
     compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2020 },
-  }).outputText.replace("'./tipos-template'", "'./tipos-template.mjs'");
+  })
+    .outputText.replace("'./tipos-template'", "'./tipos-template.mjs'")
+    .replace("'@/lib/br'", "'./br.mjs'");
   writeFileSync(join(tmp, `${nome}.mjs`), js);
 }
 const { etapasAtivas, falta, faltaNoPedido, rotuloAvancar, tituloEtapa, foraDaAreaDoRaio } = await import(pathToFileURL(join(tmp, 'etapas.mjs')).href);
@@ -152,6 +160,14 @@ try {
     assert.equal(falta('pagamento', est({}, { cupomFiscal: true, cpf: '123' })).campo, 'cpf');
     assert.equal(falta('pagamento', est({}, { cupomFiscal: true, cpf: '123.456.789-09' })), null);
     assert.equal(falta('pagamento', est({}, { cupomFiscal: true, cpf: '36219750000104' })), null);
+    // O CNPJ com letras que confere (AG0, C4 — o exemplo oficial da Receita): a nota ainda não sai com ele, com o motivo.
+    assert.deepEqual(falta('pagamento', est({}, { cupomFiscal: true, cpf: '12.abc.345/01de-35' })), {
+      campo: 'cpf',
+      mensagem: 'A nota ainda não sai com CNPJ com letras: informe o CPF',
+    });
+    // Letra que não forma esse CNPJ segue para a conferência dos números, como no servidor: o rótulo não atrapalha.
+    assert.equal(falta('pagamento', est({}, { cupomFiscal: true, cpf: 'CPF 123.456.789-09' })), null);
+    assert.equal(falta('pagamento', est({}, { cupomFiscal: true, cpf: '12.ABC.345/01DE-36' })).mensagem, 'Confira o CPF ou CNPJ');
   });
 
   caso('revisar (expresso) confere tudo de uma vez, na ordem entrega → dados → pagamento', () => {

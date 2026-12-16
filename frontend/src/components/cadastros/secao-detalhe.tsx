@@ -8,6 +8,7 @@ import { toast } from '@/lib/toast';
 import { EntityForm, type FieldDef } from '@/components/cadastros/entity-form';
 import { type Secao } from '@/components/cadastros/build-secoes';
 import { DadosPessoais, veDadosPessoais } from '@/components/cadastros/dados-pessoais';
+import { cnpjComMascara } from '@/lib/br';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -21,6 +22,8 @@ function toDefault(field: FieldDef, row: any): string {
   const s = String(val);
   if (field.type === 'time') return s.slice(0, 5);
   if (field.type === 'date') return s.slice(0, 10);
+  // O CNPJ é guardado sem a pontuação (e o com letras, em maiúscula): na edição, volta com a máscara.
+  if (field.type === 'cnpj') return cnpjComMascara(s);
   return s;
 }
 

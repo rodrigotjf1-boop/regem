@@ -5,17 +5,8 @@ import { useRouter } from 'next/navigation';
 import Link from 'next/link';
 import { api, estabelecerSessao } from '@/lib/api';
 import { RegemMark } from '@/components/brand/regem-mark';
-
-// Máscara progressiva de CNPJ (00.000.000/0000-00).
-function mascaraCnpj(v: string) {
-  return v
-    .replace(/\D/g, '')
-    .slice(0, 14)
-    .replace(/^(\d{2})(\d)/, '$1.$2')
-    .replace(/^(\d{2})\.(\d{3})(\d)/, '$1.$2.$3')
-    .replace(/\.(\d{3})(\d)/, '.$1/$2')
-    .replace(/(\d{4})(\d)/, '$1-$2');
-}
+// Máscara progressiva de CNPJ (00.000.000/0000-00), também a do CNPJ com letras (12.ABC.345/01DE-35).
+import { mascaraCnpj } from '@/lib/br';
 
 export default function CriarContaPage() {
   const router = useRouter();
@@ -171,7 +162,8 @@ export default function CriarContaPage() {
                 value={form.cnpj}
                 onChange={(e) => set('cnpj', mascaraCnpj(e.target.value))}
                 placeholder="00.000.000/0000-00"
-                inputMode="numeric"
+                inputMode="text"
+                autoCapitalize="characters"
                 required
                 minLength={18}
               />

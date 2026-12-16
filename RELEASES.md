@@ -17,6 +17,16 @@
 > inclusive (no 1.30.19, até o #1715) — a loja que só atualiza pelo ícone não tem nada disto. O que entrou DEPOIS do `.exe`
 > 1.30.20 vem marcado "**depois do `.exe` 1.30.20**"; o marcado "depois do `.exe` 1.30.19" está no 1.30.20.
 
+- **O CNPJ com letras (alfanumérico) aceito em todo o Regem (16/12; ramo `fix/ag0-bloco4`; sem migration) — depois do `.exe`
+  1.30.20; pede `.zip` (a API e a tela do servidor da loja; o edge e o daemon não mudaram).** A regra única em
+  `common/cnpj.ts` (a tela espelha em `lib/br.ts`): o CNPJ de 14 posições com letras nas 12 primeiras e os 2 dígitos
+  verificadores pela conta da Receita (ASCII − 48), guardado sem a pontuação e em maiúscula; o numérico continua igual. Passam
+  a aceitar o criar conta, o CNPJ da empresa, os fornecedores (e a busca), a Configuração fiscal, o certificado A1, o boleto e
+  a nota lidos pelo Mister, o cadastro de fornecedor pela conversa, os cliques do DMS Graph e do Orzuni, o documento do cliente
+  dos canais e do totem; os limpadores de dado pessoal escondem também o CNPJ com letras. **A NFC-e ainda não** (leiaute da NT
+  2026.004, vigência a confirmar — `docs/cupom-fiscal.md`, P28): o emitente com letras recusa a emissão com o motivo, e o
+  cliente com CNPJ com letras não vai na nota (o cardápio, o atendente e o painel recusam na hora, com o motivo). Sem `.exe`.
+
 - **A trava por conta nas senhas e o segundo fator obrigatório no console da distribuição (16/12; ramo `fix/ag0-bloco3`;
   mig 578, LOJA E NUVEM) — depois do `.exe` 1.30.20; pede `.zip` (a API e a tela do servidor da loja; o edge e o daemon não
   mudaram — a `senha_tentativa` não tem `tenant_id` e fica fora da varredura do sync, como a `sessao_encerrada`).** A **578**

@@ -2624,7 +2624,16 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
    */
   private async cpfNaNota(ctx: Contexto, menu: any, dito: string, o: { doPedidoFeito: boolean }) {
     const lido = documentoDoTexto(dito);
-    if (!lido.ok) return this.respostaDoCpf(ctx, textoDoDocumentoRecusado(lido.motivo), { ok: false, motivo: 'cpf', feito: 'o CPF dito não serve: pedido de novo' });
+    if (!lido.ok)
+      return this.respostaDoCpf(ctx, textoDoDocumentoRecusado(lido.motivo), {
+        ok: false,
+        motivo: 'cpf',
+        // V131: o motivo exato, para a IA não inventar outro.
+        feito:
+          lido.motivo === 'cnpj_com_letras'
+            ? 'o CNPJ dito tem letras e a nota fiscal ainda não sai com CNPJ com letras: pedido o CPF (sem acrescentar outro motivo)'
+            : 'o CPF dito não serve: pedido de novo',
+      });
     if (!o.doPedidoFeito) {
       const c = await this.carrinhoAberto(ctx);
       if (c && this.linhasDe(c).length) return this.cpfNoCarrinho(ctx, menu, c, lido.documento);
@@ -2712,6 +2721,12 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
     } catch (e: any) {
       const code = (e?.getResponse?.() as any)?.code;
       if (code === 'DOCUMENTO_INVALIDO') return this.respostaDoCpf(ctx, textoDoDocumentoRecusado('invalido'), { ok: false, motivo: 'cpf', feito: 'o CPF não confere' });
+      if (code === 'CNPJ_COM_LETRAS')
+        return this.respostaDoCpf(ctx, textoDoDocumentoRecusado('cnpj_com_letras'), {
+          ok: false,
+          motivo: 'cpf',
+          feito: 'o CNPJ dito tem letras e a nota fiscal ainda não sai com CNPJ com letras: pedido o CPF (sem acrescentar outro motivo)',
+        });
       if (code === 'CANAL_SEM_ALTERACAO' || code === 'PEDIDO_CANCELADO')
         return this.naoMuda({ motivo: 'cpf', mensagem: `A nota do ${noPedido(f.numero)} não é por aqui: ${e?.message ?? ''}`.trim(), chamaEquipe: true });
       throw e;

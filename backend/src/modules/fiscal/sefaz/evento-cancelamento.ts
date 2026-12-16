@@ -1,6 +1,7 @@
 import { DOMParser, XMLSerializer } from '@xmldom/xmldom';
 import { CertificadoCliente, campo, chamarSefaz } from './soap';
 import { urlServicoNfce } from './webservices';
+import { cnpjDaNfce } from '../cnpj-na-nfce';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -92,7 +93,7 @@ export function montarEventoCancSubst(p: {
     `<idLote>${String(Date.now()).replace(/\D/g, '').slice(-15)}</idLote>` +
     `<evento versao="1.00">` +
     `<infEvento Id="${id}">` +
-    `<cOrgao>${cOrgao}</cOrgao><tpAmb>${amb}</tpAmb><CNPJ>${soDig(p.cnpj)}</CNPJ>` +
+    `<cOrgao>${cOrgao}</cOrgao><tpAmb>${amb}</tpAmb><CNPJ>${cnpjDaNfce(p.cnpj)}</CNPJ>` +
     `<chNFe>${chave}</chNFe><dhEvento>${p.dhEvento}</dhEvento>` +
     `<tpEvento>${TP_EVENTO_CANC_SUBST}</tpEvento><nSeqEvento>${nSeq}</nSeqEvento><verEvento>1.00</verEvento>` +
     `<detEvento versao="1.00">` +
@@ -131,7 +132,7 @@ export function montarEventoCancelamento(p: {
     `<idLote>${String(Date.now()).replace(/\D/g, '').slice(-15)}</idLote>` +
     `<evento versao="1.00">` +
     `<infEvento Id="${id}">` +
-    `<cOrgao>${cOrgao}</cOrgao><tpAmb>${amb}</tpAmb><CNPJ>${soDig(p.cnpj)}</CNPJ>` +
+    `<cOrgao>${cOrgao}</cOrgao><tpAmb>${amb}</tpAmb><CNPJ>${cnpjDaNfce(p.cnpj)}</CNPJ>` +
     `<chNFe>${chave}</chNFe><dhEvento>${p.dhEvento}</dhEvento>` +
     `<tpEvento>${TP_EVENTO_CANCELAMENTO}</tpEvento><nSeqEvento>${nSeq}</nSeqEvento><verEvento>1.00</verEvento>` +
     `<detEvento versao="1.00">` +

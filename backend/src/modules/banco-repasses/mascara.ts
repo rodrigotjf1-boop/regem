@@ -1,5 +1,6 @@
 import { createHmac } from 'node:crypto';
 import { cpfValido } from '../../common/validadores-br';
+import { trocarCnpjComLetrasNoTexto } from '../../common/cnpj';
 
 // A MÁSCARA DO EXTRATO (decisão V8-3): a descrição crua NUNCA é gravada. Sai daqui a versão com CPF, CNPJ, conta, telefone,
 // e-mail e nome de pessoa trocados por iniciais ou `***`. Em TODA linha vale a lista do que PODE aparecer: palavra fora dela
@@ -183,9 +184,13 @@ const inicial = (p: string) => `${p[0]}***`;
  * `PIX RECEBIDO · F*** T*** · CPF ***.456.***-**`.
  */
 export function mascararDescricao(cru: string): string {
-  const texto = normalizarTexto(cru)
-    .slice(0, TETO_DA_DESCRICAO)
-    .replace(CNPJ_ALFANUMERICO, (m) => (/[A-Z]/.test(m) ? ` ${MARCA_CNPJ} ` : m));
+  const texto = trocarCnpjComLetrasNoTexto(
+    normalizarTexto(cru)
+      .slice(0, TETO_DA_DESCRICAO)
+      .replace(CNPJ_ALFANUMERICO, (m) => (/[A-Z]/.test(m) ? ` ${MARCA_CNPJ} ` : m)),
+    // O CNPJ com letras escrito sem a pontuação (12ABC34501DE35), quando fecha os dígitos.
+    () => ` ${MARCA_CNPJ} `,
+  );
   if (!texto.trim()) return 'SEM DESCRICAO';
   const pecas = pecasDe(texto);
 

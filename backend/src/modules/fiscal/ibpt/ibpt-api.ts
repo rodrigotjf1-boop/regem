@@ -13,6 +13,8 @@
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
+import { cnpjLimpo } from '../../../common/cnpj';
+
 export const URL_API_IBPT = 'https://apidoni.ibpt.org.br/api/v1/produtos';
 
 /** NCM que existe em todas as UFs (preparações alimentícias) — usado para testar o token. */
@@ -112,7 +114,7 @@ export async function consultarNcmIbpt(
   const ncm = c.ncm.replace(/\D/g, '');
   const q = new URLSearchParams({
     token: c.token,
-    cnpj: c.cnpj.replace(/\D/g, ''),
+    cnpj: cnpjLimpo(c.cnpj), // sem a pontuação; o CNPJ com letras vai como está (o IBPT pode ainda não aceitar)
     codigo: ncm,
     uf,
     ex: '0',

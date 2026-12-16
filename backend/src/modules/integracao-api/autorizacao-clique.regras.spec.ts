@@ -67,6 +67,13 @@ describe('autorização por clique — o pedido do aplicativo', () => {
     });
   });
 
+  it('o CNPJ com letras (o alfanumérico, AG0 C4) passa, guardado sem a pontuação e em maiúscula', () => {
+    // O exemplo oficial da Receita Federal (12.ABC.345/01DE-35), também escrito em minúscula.
+    expect(conferirPedido(pedidoCerto({ conta_cnpj: '12.abc.345/01de-35' }), LIAME, CLIENT, [VOLTA])).toMatchObject({
+      contaQuePede: { cnpj: '12ABC34501DE35' },
+    });
+  });
+
   it('o client_id, quando vem, tem de ser o do token; a marca vai junto', () => {
     expect(conferirPedido(pedidoCerto({ client_id: CLIENT, conta_marca: 'Brasa' }), LIAME, CLIENT, [VOLTA])).toMatchObject({
       contaQuePede: { marca: 'Brasa' },
@@ -87,7 +94,8 @@ describe('autorização por clique — o pedido do aplicativo', () => {
     ['desafio torto', { code_challenge: 'curto' }, 'code_challenge precisa ser o SHA-256 do verificador, em base64url (43 caracteres).'],
     ['conta sem nome', { conta_nome: ' ' }, 'conta_nome precisa ter de 1 a 120 caracteres.'],
     ['nome comprido', { conta_nome: 'n'.repeat(121) }, 'conta_nome precisa ter de 1 a 120 caracteres.'],
-    ['CNPJ torto', { conta_cnpj: '11.222.333/0001' }, 'conta_cnpj precisa ter 14 dígitos (ou ficar vazio).'],
+    ['CNPJ torto', { conta_cnpj: '11.222.333/0001' }, 'conta_cnpj precisa ter as 14 posições do CNPJ — números, ou letras e números no CNPJ alfanumérico (ou ficar vazio).'],
+    ['CNPJ com letra no dígito verificador', { conta_cnpj: '12.ABC.345/01DE-3A' }, 'conta_cnpj precisa ter as 14 posições do CNPJ — números, ou letras e números no CNPJ alfanumérico (ou ficar vazio).'],
     ['e-mail torto', { conta_email: 'paulo-sem-arroba' }, 'conta_email precisa ser um e-mail.'],
     ['marca comprida', { conta_marca: 'm'.repeat(121) }, 'conta_marca pode ter até 120 caracteres.'],
   ])('recusa %s com a frase do campo', (_nome, mudar, erro) => {
@@ -104,11 +112,15 @@ describe('autorização por clique — a mesma empresa (C-3: a raiz do CNPJ)', (
     expect(ehOutraEmpresa(null, '11222333000100')).toBe(true);
     expect(ehOutraEmpresa('11222333000100', null)).toBe(true);
     expect(ehOutraEmpresa(null, null)).toBe(true); // ninguém com CNPJ: não dá para dizer que é a mesma
-
+    // O CNPJ com letras: a raiz são as 8 primeiras posições, também com letras; maiúscula e minúscula são a mesma empresa.
+    expect(raizDoCnpj('12.ABC.345/01DE-35')).toBe('12ABC345');
+    expect(ehOutraEmpresa('12ABC34501DE35', '12.abc.345/0002-00')).toBe(false);
+    expect(ehOutraEmpresa('12ABC34501DE35', '12ABD34501DE35')).toBe(true);
   });
 
   it('o CNPJ sai com a máscara', () => {
     expect(cnpjComMascara('11222333000100')).toBe('11.222.333/0001-00');
+    expect(cnpjComMascara('12abc34501de35')).toBe('12.ABC.345/01DE-35');
     expect(cnpjComMascara(null)).toBeNull();
     expect(cnpjComMascara(' 123 ')).toBe('123');
   });
@@ -135,7 +147,13 @@ describe('autorização por clique — a senha e a configuração', () => {
     expect(lerConfigClique({ AUTORIZACAO_POR_CLIQUE: 'true', AUTORIZACAO_DMS_RAZAO_SOCIAL: 'D', AUTORIZACAO_DMS_CNPJ: '33444555000100' }).ligada).toBe(false);
     expect(lerConfigClique({ AUTORIZACAO_POR_CLIQUE: 'true', AUTORIZACAO_DMS_RAZAO_SOCIAL: 'DMS Exemplo', AUTORIZACAO_DMS_CNPJ: '123' })).toMatchObject({
       ligada: false,
-      motivo: 'AUTORIZACAO_DMS_CNPJ precisa ter 14 dígitos',
+      motivo: 'AUTORIZACAO_DMS_CNPJ precisa ter as 14 posições do CNPJ',
+    });
+    expect(lerConfigClique({ AUTORIZACAO_POR_CLIQUE: 'true', AUTORIZACAO_DMS_RAZAO_SOCIAL: 'DMS Exemplo', AUTORIZACAO_DMS_CNPJ: '12.abc.345/01de-35' })).toEqual({
+      ligada: true,
+      empresa: 'DMS Exemplo',
+      cnpj: '12ABC34501DE35',
+      motivo: null,
     });
     expect(lerConfigClique({ AUTORIZACAO_POR_CLIQUE: 'sim', AUTORIZACAO_DMS_RAZAO_SOCIAL: 'DMS Exemplo', AUTORIZACAO_DMS_CNPJ: '33444555000100' }).ligada).toBe(false);
   });

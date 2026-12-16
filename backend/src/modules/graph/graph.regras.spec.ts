@@ -265,6 +265,9 @@ describe('o DMS Graph — a foto', () => {
     expect(r!.descricao.length).toBeLessThanOrEqual(DESCRICAO_MAX);
     expect(semDadoPessoal('R$ 1.234,56 em 18/11/2026')).toBe('R$ 1.234,56 em 18/11/2026');
     expect(semDadoPessoal('CNPJ 12.345.678/0001-90')).toBe('CNPJ (número omitido)');
+    // O CNPJ com letras (AG0, C4; o exemplo oficial da Receita): os números dele não chegam a 9 seguidos.
+    expect(semDadoPessoal('CNPJ 12.ABC.345/01DE-35 na nota')).toBe('CNPJ (número omitido) na nota');
+    expect(semDadoPessoal('cnpj 12abc34501de35')).toBe('cnpj (número omitido)');
   });
 
   it('o motivo de não ter lido: o código da recusa, a franquia esgotada, a parada; nunca o conteúdo', () => {

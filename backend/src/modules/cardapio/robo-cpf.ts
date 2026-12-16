@@ -22,6 +22,8 @@ export function documentoFormatado(documento: string): string {
 export function textoDoDocumentoRecusado(motivo: Extract<DocumentoDito, { ok: false }>['motivo']): string {
   if (motivo === 'varios') return 'Vi mais de um número aqui 🤔 Qual é o CPF para a nota? Pode mandar só os 11 números?';
   if (motivo === 'sem_documento') return 'Pode mandar o CPF para a nota? Só os 11 números 🙂';
+  // O CNPJ com letras (alfanumérico): a NFC-e do Regem ainda não sai com ele (`fiscal/cnpj-na-nfce.ts`).
+  if (motivo === 'cnpj_com_letras') return 'A nota fiscal ainda não sai com CNPJ com letras 😕 Se quiser, mande o CPF para a nota (os 11 números).';
   return 'Esse CPF não confere 🤔 Pode mandar os 11 números de novo?';
 }
 

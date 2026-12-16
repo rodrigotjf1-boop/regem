@@ -70,6 +70,8 @@ import {
 } from './destinatario';
 import { FiscalTransmitter, escolherTransmissor } from './transmitter';
 import { camposFaltando, urlConsultaChave, urlConsultaQr } from './emitente';
+import { documentoComLetras, emitenteForaDaNfce } from './cnpj-na-nfce';
+import { cnpjLimpo } from '../../common/cnpj';
 import { competenciaChave, dhEmiSefaz } from './fuso-fiscal';
 import { idFiscalSerie } from '../../common/id-deterministico';
 import { ehServidorLocal } from '../../common/modo';
@@ -229,7 +231,8 @@ export class FiscalService {
       crt: dto.crt != null ? Number(dto.crt) : undefined,
       serie: dto.serie != null ? Number(dto.serie) : undefined,
       serieNuvem: dto.serieNuvem != null ? Number(dto.serieNuvem) : undefined,
-      cnpj: dto.cnpj,
+      // Sem a pontuação e em maiúscula (o CNPJ com letras também — AG0, C4); ausente mantém (V16).
+      cnpj: typeof dto.cnpj === 'string' ? cnpjLimpo(dto.cnpj) : dto.cnpj,
       razaoSocial: dto.razaoSocial,
       nomeFantasia: dto.nomeFantasia,
       ie: dto.ie,
@@ -1871,6 +1874,9 @@ export class FiscalService {
     const faltandoPre = camposFaltando(cfgPre);
     if (faltandoPre.length)
       throw new BadRequestException(`Configuração fiscal incompleta — falta: ${faltandoPre.join(', ')}.`);
+    // O CNPJ do emitente com letras: a NFC-e do Regem ainda não sai com ele (`cnpj-na-nfce.ts`).
+    const foraPre = emitenteForaDaNfce(cfgPre);
+    if (foraPre) throw new BadRequestException(`${foraPre} Nenhuma nota foi emitida.`);
     // Como esta operação se declara à SEFAZ: presencial ou entrega a domicílio, com ou sem
     // destinatário, com ou sem intermediador. Fica no PRÉ-VOO porque cada decisão errada aqui é
     // uma rejeição certa — e rejeição descoberta depois da reserva deixa buraco na numeração.
@@ -1931,6 +1937,8 @@ export class FiscalService {
       const faltando = camposFaltando(config);
       if (faltando.length)
         throw new BadRequestException(`Configuração fiscal incompleta — falta: ${faltando.join(', ')}.`);
+      const fora = emitenteForaDaNfce(config);
+      if (fora) throw new BadRequestException(`${fora} Nenhuma nota foi emitida.`);
 
       const agora = new Date();
       // Data-hora e competência no fuso da UF do emitente (ver fuso-fiscal.ts).
@@ -2125,8 +2133,10 @@ export class FiscalService {
       if (!row?.pedido) return vazio;
       const { taxaEntrega, desconto } = valoresFiscaisDoPedido(row.pedido);
       const pedido = pedidoFiscalDeJson(row.pedido, row.merchant_id);
-      // CPF guardado no cadastro do cliente: quem já pediu nota uma vez não digita de novo.
-      if (pedido && !documentoUtilizavel(pedido.documentoCliente) && row.pedido.cliente_id) {
+      // CPF guardado no cadastro do cliente: quem já pediu nota uma vez não digita de novo. O pedido com um CNPJ com
+      // letras fica com ele (a nota sai sem documento — `cnpj-na-nfce.ts`): o cliente pediu a nota para a empresa, e o
+      // CPF do cadastro seria outra pessoa na nota.
+      if (pedido && !documentoUtilizavel(pedido.documentoCliente) && !documentoComLetras(pedido.documentoCliente) && row.pedido.cliente_id) {
         const c: any = await this.db.execute(sql`
           select cpf from cliente where id = ${row.pedido.cliente_id}::uuid and tenant_id = ${tenantId}::uuid limit 1`);
         pedido.documentoCliente = (c.rows ?? c)[0]?.cpf ?? null;

@@ -7,6 +7,7 @@ import { Card } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
+import { cnpjComMascara } from '@/lib/br';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -18,8 +19,8 @@ import { Label } from '@/components/ui/label';
 
 const selectCls = 'flex h-11 w-full rounded-md border border-input bg-card px-3 text-sm';
 
-const fmtCnpj = (c?: string) =>
-  (c ?? '').replace(/^(\d{2})(\d{3})(\d{3})(\d{4})(\d{2})$/, '$1.$2.$3/$4-$5');
+// Com a máscara, também o CNPJ com letras (12.ABC.345/01DE-35).
+const fmtCnpj = (c?: string) => cnpjComMascara(c);
 const fmtData = (d?: string) => (d ? new Date(d).toLocaleDateString('pt-BR') : '—');
 
 function lerComoBase64(arquivo: File): Promise<string> {

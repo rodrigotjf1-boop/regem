@@ -143,4 +143,25 @@ descrever('fornecedor: a mesma intenção cria um só (Postgres real)', () => {
     const outra = await empresa();
     expect(await s.findAll(outra, { busca: '12345678000190' })).toEqual([]);
   });
+
+  // AG0, C4: o CNPJ com letras (alfanumérico). O exemplo oficial da Receita Federal (12.ABC.345/01DE-35).
+  it('o CNPJ com letras: guardado sem a pontuação e em maiúscula, achado pela busca com ou sem a pontuação, e o reenvio é o mesmo', async () => {
+    const t = await empresa();
+    const chave = randomUUID();
+    const a: any = await s.create(t, { nome: 'Atacado Novo', cnpj: '12.abc.345/01de-35', chave } as any);
+    await s.create(t, { nome: 'Atacado Antigo', cnpj: '98.765.432/0001-10' } as any);
+    expect((await q(`select cnpj from fornecedor where id = $1`, [a.id]))[0].cnpj).toBe('12ABC34501DE35');
+    const nomes = async (busca: string) => ((await s.findAll(t, { busca })) as any[]).map((f) => f.nome);
+    for (const busca of ['12.ABC.345/01DE-35', '12abc34501de35', 'abc.345', '12ABC'])
+      expect(await nomes(busca)).toEqual(['Atacado Novo']);
+    // A busca pelo nome e pelo CNPJ numérico seguem como antes (o numérico guardado sem a pontuação também).
+    expect(await nomes('atacado')).toEqual(['Atacado Antigo', 'Atacado Novo']);
+    expect(await nomes('98.765.432/0001-10')).toEqual(['Atacado Antigo']);
+    // O reenvio com o CNPJ em outra forma (minúscula, sem pontuação) é a mesma intenção: o mesmo cadastro.
+    const b: any = await s.create(t, { nome: 'Atacado Novo', cnpj: '12abc34501de35', chave } as any);
+    expect(b.id).toBe(a.id);
+    // Editar também guarda sem a pontuação e em maiúscula (o serviço guarda a forma; os dígitos, quem confere é o DTO — `IsCnpj`).
+    await s.update(t, a.id, { nome: 'Atacado Novo', cnpj: '12.abd.345/01de-35' } as any);
+    expect((await q(`select cnpj from fornecedor where id = $1`, [a.id]))[0].cnpj).toBe('12ABD34501DE35');
+  });
 });
