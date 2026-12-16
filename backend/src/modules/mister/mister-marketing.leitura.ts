@@ -132,7 +132,7 @@ const data = (v: unknown): Date | null => {
 export async function lerMarketingParaAvisos(db: DrizzleDB, soEmpresas?: string[]): Promise<MarketingParaOsAvisos> {
   const so = soEmpresas?.length ? sql`and t.tenant_id = any(${sql.param(soEmpresas)}::uuid[])` : sql``;
   const lib = sql`
-    select u.tenant_id, u.id as unidade_id, u.nome as loja,
+    select u.tenant_id, u.id as unidade_id, u.nome as loja, u.timezone as fuso,
            bool_or(t.unidade_id = u.id) as da_loja,
            max(t.criado_em) filter (where t.unidade_id = u.id) as liberado_em
       from integracao_token_loja t
@@ -141,7 +141,7 @@ export async function lerMarketingParaAvisos(db: DrizzleDB, soEmpresas?: string[
       join unidade u on u.tenant_id = t.tenant_id and u.deleted_at is null and (t.unidade_id is null or t.unidade_id = u.id)
      where t.cliente = ${CLIENTE_DO_LIAME} and t.revogado_em is null and (t.expira_em is null or t.expira_em > now())
        and ${ESCOPO_DO_RESUMO} = any(t.escopos) ${so}
-     group by u.tenant_id, u.id, u.nome`;
+     group by u.tenant_id, u.id, u.nome, u.timezone`;
   const lojas = linhas(
     await db.execute(sql`
       with lib as (${lib}),
@@ -160,8 +160,8 @@ export async function lerMarketingParaAvisos(db: DrizzleDB, soEmpresas?: string[
   const avisos = linhas(
     await db.execute(sql`
       with lib as (${lib})
-      select x."tenantId", x."unidadeId", x.loja, x.referencia, x."geradoEm", x.aviso, x.total
-        from (select r.tenant_id::text as "tenantId", r.unidade_id::text as "unidadeId", lib.loja, r.referencia,
+      select x."tenantId", x."unidadeId", x.loja, x.fuso, x.referencia, x."geradoEm", x.aviso, x.total
+        from (select r.tenant_id::text as "tenantId", r.unidade_id::text as "unidadeId", lib.loja, lib.fuso, r.referencia,
                      ${iso('r.gerado_em')} as "geradoEm", r.blocos -> 'aviso' as aviso,
                      count(*) over (partition by r.tenant_id, r.unidade_id)::int as total,
                      row_number() over (partition by r.tenant_id, r.unidade_id order by r.gerado_em desc, r.referencia collate "C") as n
@@ -188,6 +188,8 @@ export async function lerMarketingParaAvisos(db: DrizzleDB, soEmpresas?: string[
         referencia: String(a.referencia),
         geradoEm: data(a.geradoEm) ?? new Date(0),
         aviso: a.aviso as Record<string, unknown>,
+        // AG0, B4: o fuso da loja — o último dia do plano e as 9h do aviso são os da loja.
+        fuso: typeof a.fuso === 'string' && a.fuso ? a.fuso : null,
       })),
     // A loja com mais avisos abertos do que o teto: o que ficou de fora da leitura NÃO sumiu — a volta o mantém (nunca um
     // "Resolvido" falso, V37/V153).

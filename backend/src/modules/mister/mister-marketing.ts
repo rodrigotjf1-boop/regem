@@ -1,4 +1,5 @@
-import { FUSO_OPERACAO } from '../../common/data';
+import { FUSO_OPERACAO, dataNoFusoDaLoja } from '../../common/data';
+import { fusoValido } from '../../common/relogio-no-fuso';
 import { linkDoLiame } from '../integracao-api/marketing-resumo.regras';
 import { semValoresNoTexto } from './mister-agente.regras';
 import { LINKS_PARA_ABRIR_MAX, type LinkParaAbrir } from './mister-abrir';
@@ -108,6 +109,27 @@ function instante(v: unknown): string | null {
   const dm = d.toLocaleDateString('pt-BR', { timeZone: FUSO_OPERACAO, day: '2-digit', month: '2-digit' });
   const hm = d.toLocaleTimeString('pt-BR', { timeZone: FUSO_OPERACAO, hour: '2-digit', minute: '2-digit', hour12: false });
   return `${dm} ${hm}`;
+}
+
+/**
+ * AG0, B4 do plano dos agentes da DMS: o último dia do plano de conteúdo (AAAA-MM-DD) no fuso da loja. O `prazo` que o Liame
+ * manda no plano acabando é a meia-noite que ABRE o dia seguinte ao último (no fuso dele); escrito como instante ("28/12 00:00"),
+ * lia-se um dia depois do certo. 12 horas antes cai no meio do último dia — o mesmo dia em qualquer fuso do Brasil e em UTC.
+ * Fuso ausente ou inválido: o da operação. Aqui (e não nos avisos) para o aviso e a conversa usarem a mesma conta.
+ */
+export function ultimoDiaDoPlano(prazo: Date, fuso?: string | null): string {
+  return dataNoFusoDaLoja(new Date(prazo.getTime() - 12 * MS_HORA), fusoValido(fuso) ? fuso : FUSO_OPERACAO);
+}
+const DIA_DA_SEMANA = ['domingo', 'segunda', 'terça', 'quarta', 'quinta', 'sexta', 'sábado'];
+/** "2026-12-27" → "domingo, 27/12". */
+export function diaDoPlano(dia: string): string {
+  const [a, m, d] = dia.split('-').map(Number);
+  return `${DIA_DA_SEMANA[new Date(Date.UTC(a, m - 1, d, 12)).getUTCDay()]}, ${String(d).padStart(2, '0')}/${String(m).padStart(2, '0')}`;
+}
+/** "2026-12-27" → "no domingo, 27/12"; "2026-12-28" → "na segunda, 28/12" (como o protótipo P49: "acaba no domingo, 20/12"). */
+export function noDiaDoPlano(dia: string): string {
+  const escrito = diaDoPlano(dia);
+  return `${escrito.startsWith('domingo') || escrito.startsWith('sábado') ? 'no' : 'na'} ${escrito}`;
 }
 /** Há quanto tempo: "há 40 minutos", "há 13 horas", "há 5 dias" (a conta é do código, nunca da IA). */
 export function haQuanto(d: Date, agora: Date): string {
@@ -297,19 +319,24 @@ export function blocosParaAIa(guardado: Record<string, unknown>, comDinheiro: bo
   }
 
   if (ehObjeto(b.avisos)) {
-    fora.avisos = cortar(lista(b.avisos.itens), 10, 'Os avisos', notas).map((a) =>
-      semVazios({
+    fora.avisos = cortar(lista(b.avisos.itens), 10, 'Os avisos', notas).map((a) => {
+      // AG0, B4: no plano acabando, o prazo é a meia-noite que abre o dia seguinte ao último — vai o ÚLTIMO dia, sem a hora
+      // (o "28/12 00:00" fazia a IA dizer que o plano acaba um dia depois do certo).
+      const fim = texto(a?.tipo) === 'plano_acabando' && typeof a?.prazo === 'string' ? new Date(a.prazo) : null;
+      const ultimoDia = fim && !Number.isNaN(fim.getTime()) ? diaDoPlano(ultimoDiaDoPlano(fim)) : null;
+      return semVazios({
         tipo: texto(a?.tipo),
         situacao: texto(a?.situacao),
         desde: instante(a?.desde),
         ate: instante(a?.ate),
-        prazo: instante(a?.prazo),
+        prazo: ultimoDia ? null : instante(a?.prazo),
+        ultimoDia,
         conta: texto(a?.conta),
         formato: texto(a?.formato),
         tentativas: numero(a?.tentativas),
         quantidade: numero(a?.quantidade),
-      }),
-    );
+      });
+    });
   }
 
   return { blocos: fora, cortado, notas };
