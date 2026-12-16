@@ -143,7 +143,7 @@ export class Pedido99Service {
     // No computador, a senha de quem decide; no app (mig 353), o PIN de quem está nele.
     const quem = dto?.pin
       ? await autorizarPorPinDoUsuario(this.db, user.tenantId, user.colaboradorId, dto.pin, NIVEIS_DA_PLATAFORMA)
-      : await autorizarPorSenhaDeGestor(this.db, user.tenantId, dto?.senha, NIVEIS_DA_PLATAFORMA);
+      : await autorizarPorSenhaDeGestor(this.db, user.tenantId, dto?.senha, user.colaboradorId, NIVEIS_DA_PLATAFORMA);
     if (ehServidorLocal()) return this.responderPelaNuvem(user, c, dto, quem);
     return this.enviar(user.tenantId, c, dto, quem, user.colaboradorId ?? null, user.categoria ?? null);
   }

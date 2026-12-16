@@ -5467,7 +5467,14 @@ export class ProducaoPedidoService {
    */
   async liberarTelaDoKds(tenantId: string, equipamentoId: string, senha: unknown, quemPede: { id: string | null; perfil: string | null; nome: string | null }) {
     const k = await this.kdsDaEmpresa(tenantId, equipamentoId);
-    const liberou = await autorizarPorSenhaDeGestor(this.db, tenantId, typeof senha === 'string' ? senha : null, NIVEIS_DA_PLATAFORMA);
+    // As senhas erradas contam em quem pede (AG0, A21): a pessoa logada, ou o próprio KDS (a tela sem pessoa).
+    const liberou = await autorizarPorSenhaDeGestor(
+      this.db,
+      tenantId,
+      typeof senha === 'string' ? senha : null,
+      quemPede.id ?? `equipamento:${equipamentoId}`,
+      NIVEIS_DA_PLATAFORMA,
+    );
     await this.auditoria.registrar({
       tenantId,
       unidadeId: k.unidadeId ?? null,
@@ -6389,7 +6396,7 @@ export class ProducaoPedidoService {
     let liberou: { id: string; nome: string } | null = null;
     if (pendentes.length) {
       if (dto?.forcar !== true) throw new ConflictException(`Falta: ${nomesFaltando.join(', ') || 'uma estação'}.`);
-      liberou = await autorizarPorSenhaDeGestor(this.db, tenantId, dto?.senha);
+      liberou = await autorizarPorSenhaDeGestor(this.db, tenantId, dto?.senha, ator?.id ?? `equipamento:${equipamentoId}`);
     }
     const mover = [...esperando, ...pendentes];
     // O despacho imprime ao ficar pronto, se o ajuste dele pede — o pedido INTEIRO num ticket só: os cartões que vieram

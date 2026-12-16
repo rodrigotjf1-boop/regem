@@ -1679,7 +1679,7 @@ export class FinanceiroService {
     // o gestor, ou o caixa quando o presidente deixou o caixa livre. O presidente nunca é travado pela chave.
     let liberou: { id: string; nome: string } | null = null;
     if (dto.tipo === 'sangria' && atorPerfil !== 'presidente' && (await this.sangriaPedeSenha(tenantId, atorId))) {
-      liberou = await autorizarPorSenhaDeGestor(this.db, tenantId, dto.senhaAutorizacao);
+      liberou = await autorizarPorSenhaDeGestor(this.db, tenantId, dto.senhaAutorizacao, atorId);
     } else if (!ehGestor(atorPerfil) && !(await this.caixaLivre(tenantId))) {
       // Autorização: atendente só sangra/supre se o presidente liberou.
       throw new ForbiddenException(

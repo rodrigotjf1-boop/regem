@@ -1,6 +1,5 @@
 import { BadRequestException, ConflictException } from '@nestjs/common';
 import { sql } from 'drizzle-orm';
-import { autorizarPorSenhaDeGestor } from '../../common/autorizacao-gestor';
 import { travarVendaDaCobranca } from './reserva-da-venda';
 import { exigirSemCobrancaSemVenda } from './cobranca-sem-venda';
 
@@ -137,8 +136,12 @@ export async function planoDosPagamentosDaVenda(
     precosDosItens?: (number | null)[];
     /** O total que a TELA mostrou quando o recebimento começou (FIN-R5-01, rodada 6); sem ele (PDV antigo), só a tolerância. */
     totalCentavosDaTela?: number | null;
-    /** A senha do gestor que libera a parte recebida por fora com o TEF ligado (FIN-R5-03, rodada 9). Nunca vai a log. */
-    senhaGestor?: string | null;
+    /**
+     * Quem liberou a parte recebida por fora com o TEF ligado (FIN-R5-03, rodada 9): a senha do gestor é conferida ANTES da
+     * transação da venda (`autorizarPorSenhaDeGestor` com a trava de quem pede — AG0, A21; a errada desfeita junto com a venda não
+     * contaria). Aqui só se usa quem liberou; sem ele, 409.
+     */
+    gestorDaParteFora?: { id: string; nome: string } | null;
     /** A chave da VENDA (a `idempotencyKey` do PDV — a mesma das cobranças dela): o fechamento confere as cobranças da venda (rodada 11). */
     chaveDaVenda?: string | null;
   },
@@ -217,10 +220,10 @@ export async function planoDosPagamentosDaVenda(
     // FIN-R5-03, reteste da rodada 9: R$ 25,90 recebidos POR FORA com o TEF desligado e o gerente religou antes de a venda fechar —
     // a tela perdia a confirmação e o "Receber" seguinte cobrava R$ 25,90 de novo na maquininha (o cliente pagava R$ 71,80 por
     // R$ 45,90). A parte marcada como recebida por fora com o TEF ligado não volta à maquininha: entra só com a senha de um gestor
-    // (a mesma régua do PDV — V74); sem ela, 409 `TEF_FORA_PEDE_GESTOR` e nada gravado; senha errada, 403.
+    // (a mesma régua do PDV — V74); sem ela, 409 `TEF_FORA_PEDE_GESTOR` e nada gravado; senha errada, 403 (antes da transação).
     const pedemGestor = partesForaQuePedemGestor(o.pagamentos, eletronica, aprovacoes, o.tefAtivo);
     if (pedemGestor.length) {
-      if (!o.senhaGestor)
+      if (!o.gestorDaParteFora)
         throw new ConflictException({
           message: `A maquininha (TEF) está ligada nesta loja. ${pedemGestor
             .map((i) => `${brl(centavos[i])} em ${o.pagamentos[i].forma}`)
@@ -228,7 +231,7 @@ export async function planoDosPagamentosDaVenda(
           code: 'TEF_FORA_PEDE_GESTOR',
           details: { partes: pedemGestor },
         });
-      foraAutorizadoPor = await autorizarPorSenhaDeGestor(tx, o.tenantId, o.senhaGestor);
+      foraAutorizadoPor = o.gestorDaParteFora;
     }
   }
 

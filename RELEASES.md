@@ -17,6 +17,17 @@
 > inclusive (no 1.30.19, até o #1715) — a loja que só atualiza pelo ícone não tem nada disto. O que entrou DEPOIS do `.exe`
 > 1.30.20 vem marcado "**depois do `.exe` 1.30.20**"; o marcado "depois do `.exe` 1.30.19" está no 1.30.20.
 
+- **A trava por conta nas senhas e o segundo fator obrigatório no console da distribuição (16/12; ramo `fix/ag0-bloco3`;
+  mig 578, LOJA E NUVEM) — depois do `.exe` 1.30.20; pede `.zip` (a API e a tela do servidor da loja; o edge e o daemon não
+  mudaram — a `senha_tentativa` não tem `tenant_id` e fica fora da varredura do sync, como a `sessao_encerrada`).** A **578**
+  vai para a NUVEM ANTES do merge; na loja, chega com o `.zip` (sem a tabela, a senha é conferida como antes, com o aviso no
+  log). O login (nuvem e servidor da loja) e a conta que instala ou autoriza o servidor da loja travam a conta por 15 min
+  depois de 10 senhas erradas seguidas (a recusa genérica de sempre; a falha na auditoria); a troca da própria senha e toda
+  "senha do gestor" (cancelar, reabrir, despachar sem estações, sangria, liberar a tela do KDS, entrega sem o código, a parte
+  recebida por fora da maquininha…) travam para quem pede depois de 5 erradas em 15 min, por 15 min (423 com o prazo); o
+  console da distribuição (só nuvem, vale no deploy do merge) pede o segundo fator sempre — quem ainda não o tem cadastra na
+  própria entrada — e registra a senha e o código errados na auditoria da distribuição. Sem `.exe`.
+
 - **"NÃO É DOCUMENTO FISCAL" no papel que não é a nota, e sem "Inutilizar" no AC, na BA e em SP (16/12; ramo
   `fix/ag0-bloco1`; sem migration) — depois do `.exe` 1.30.20; pede `.zip` (servidor e tela; o edge e o daemon não
   mudaram).** (1) A via do cliente do balcão e do totem, a via do delivery e a comanda do entregador trocam "Este documento

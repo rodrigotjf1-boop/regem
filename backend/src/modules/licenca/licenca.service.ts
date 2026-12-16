@@ -6,6 +6,7 @@ import {
   Injectable,
   Logger,
   NotFoundException,
+  Optional,
   ServiceUnavailableException,
   UnauthorizedException,
 } from '@nestjs/common';
@@ -51,6 +52,8 @@ import {
 import { fusoDaLojaDoEstoque } from '../../common/dia-do-estoque';
 import { fusoValido } from '../../common/relogio-no-fuso';
 import { FUSO_OPERACAO } from '../../common/data';
+import { gastarTempoDeSenha, REGUA_DA_ENTRADA, reservarTentativa, zerarTentativas, type VezDaSenha } from '../../common/trava-da-senha';
+import { AuditoriaService } from '../auditoria/auditoria.service';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 const hash = (s: string) => createHash('sha256').update(s).digest('hex');
@@ -87,6 +90,8 @@ export class LicencaService {
     // Comandos e aviso de atualização viajam JUNTO na resposta da batida (2 requisições a
     // menos por ciclo, por loja).
     private readonly edge: EdgeService,
+    // A senha errada da instalação vai à auditoria da empresa (AG0, A21). Opcional: as specs montam o serviço sem ela.
+    @Optional() private readonly auditoria?: AuditoriaService,
   ) {}
 
   // ===== Revenda (portal) =====
@@ -733,9 +738,33 @@ export class LicencaService {
       .leftJoin(perfilAcesso, and(eq(colaborador.perfilAcessoId, perfilAcesso.id), eq(perfilAcesso.tenantId, colaborador.tenantId)))
       .where(and(eq(colaborador.email, email), isNull(colaborador.deletedAt), eq(colaborador.status, 'ativo')))
       .limit(1);
-    if (!u?.senhaHash || !(await bcrypt.compare(senha, u.senhaHash))) {
+    // AG0, A21 (mig 578): a trava da ENTRADA — o mesmo contador e a mesma régua do login da conta (10 erradas travam 15
+    // minutos), reservado antes de conferir (V98). Travada, a senha nem é conferida e a resposta é a mesma da senha errada,
+    // com o mesmo tempo de conferência (não diz se a conta existe nem se está travada). A errada vai à auditoria da empresa.
+    let vez: VezDaSenha | null = null;
+    let confere = false;
+    if (u?.senhaHash) {
+      vez = await reservarTentativa(this.db, 'entrada', u.id, REGUA_DA_ENTRADA);
+      if (vez.reservou) confere = await bcrypt.compare(String(senha ?? ''), u.senhaHash);
+    }
+    if (!vez?.reservou) await gastarTempoDeSenha(senha);
+    if (!u?.senhaHash || !confere) {
+      if (u) {
+        await this.auditoria?.registrar({
+          tenantId: u.tenantId,
+          atorId: u.id,
+          atorPerfil: (u.nivelDoPerfil ?? u.categoria ?? null) as string | null,
+          tipo: 'auth',
+          acao: 'login_falhou',
+          entidadeTipo: 'colaborador',
+          entidadeId: u.id,
+          detalhe: vez?.reservou ? { erradas: vez.erros, travou: vez.travou } : vez ? { travada: true } : undefined,
+          origem: 'instalador',
+        });
+      }
       throw new UnauthorizedException('E-mail ou senha inválidos.');
     }
+    await zerarTentativas(this.db, 'entrada', u.id);
     // Rodada 7, MIS-I-01 (ERR-661): a loja da pessoa (a mesma régua do login: a dela, ou a do setor da função).
     return {
       id: u.id,

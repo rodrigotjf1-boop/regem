@@ -266,6 +266,14 @@ descrever('o painel do Delivery e a entrega sem o código (Postgres real)', () =
       }
       expect(await situacao(p1)).toBe('despachado');
       expect(await trilha(p1)).toEqual([]);
+      // A 5ª errada trava a liberação por senha de QUEM PEDE por 15 minutos (AG0, A21 — mig 578): até a senha certa é recusada
+      // (423 com o prazo, sem conferir) e nada é gravado. O prazo passa sozinho (aqui, adiantado).
+      const travada = await erroDe(svc.confirmarEntregaSemCodigo(t, comoAtendente, p1, 'senha-da-gerente'));
+      expect(travada.getStatus()).toBe(423);
+      expect(travada.getResponse()).toMatchObject({ code: 'SENHA_TRAVADA', message: expect.stringMatching(/1[45] minutos\. Nada foi feito\./) });
+      expect(await situacao(p1)).toBe('despachado');
+      expect(await trilha(p1)).toEqual([]);
+      await q(`update senha_tentativa set travada_ate = now() - interval '1 second' where porta = 'confirmacao' and chave = $1`, [atendente]);
 
       // O atendente com a senha da gerente: entregue (a conclusão segue no Finalizar) e a auditoria diz quem liberou.
       expect(await svc.confirmarEntregaSemCodigo(t, comoAtendente, p1, 'senha-da-gerente')).toEqual({ ok: true });

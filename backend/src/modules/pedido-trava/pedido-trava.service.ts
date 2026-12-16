@@ -197,7 +197,7 @@ export class PedidoTravaService {
   async liberar(user: { tenantId: string; colaboradorId?: string | null; categoria?: string | null }, pedidoId: string, dto: { senha?: string; motivo?: string }) {
     const motivo = motivoDoLiberar(dto?.motivo);
     if (!motivo) throw new BadRequestException({ statusCode: 400, code: 'MOTIVO_OBRIGATORIO', message: 'Diga o motivo de liberar o pedido.' });
-    const autorizou = await autorizarPorSenhaDeGestor(this.db, user.tenantId, dto?.senha);
+    const autorizou = await autorizarPorSenhaDeGestor(this.db, user.tenantId, dto?.senha, user.colaboradorId);
     const [ped] = linhasDe(
       await this.db.execute(sql`select id, numero from pedido_externo where tenant_id = ${user.tenantId}::uuid and id = ${pedidoId}::uuid`),
     );
