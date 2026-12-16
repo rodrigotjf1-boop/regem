@@ -5104,7 +5104,8 @@ export function testesDoMisterComPostgres(): void {
           avisos.marketing = { lojas: [lojaDoLiame({ ultimoResumo: new Date(agora.getTime() - 86_400_000) })], avisos: abertosNoLiame };
           return avisos.volta([A], agora);
         };
-        const doPlano = () => numero.enviadas.filter((e) => e.para === tel && e.texto.includes('o plano de conteúdo acaba'));
+        // Só as mensagens que ABREM o aviso (📅): o "✅ Resolvido" também traz o título.
+        const doPlano = () => numero.enviadas.filter((e) => e.para === tel && e.texto.startsWith('📅') && e.texto.includes('o plano de conteúdo acaba'));
         const C = 'plano-acabando:plano-1';
 
         // 22/12: o Liame abriu à meia-noite (00:05). Às 00:06 e às 08:59 da loja o Mister espera; às 09:00, abre e manda UMA vez.
@@ -5142,6 +5143,9 @@ export function testesDoMisterComPostgres(): void {
         // 28/12, 00:05: o plano acabou sem o próximo — o Liame fecha; o Mister fecha CALADO (nada se resolveu).
         const antes = numero.enviadas.length;
         expect(await voltaEm('2026-12-28T03:05:00.000Z')).toMatchObject({ resolvidos: 0, calados: 1 });
+        expect(numero.enviadas).toHaveLength(antes);
+        // O "vai acabar" que ainda chegasse atrasado, depois do fim, não abre de novo — nem às 9h.
+        expect(await voltaEm('2026-12-28T12:00:00.000Z', plano(`${C}:2`, '2026-12-25T05:00:00.000Z'))).toMatchObject({ abertos: 0 });
         expect(numero.enviadas).toHaveLength(antes);
         expect((await doMarketing()).map((a: any) => [a.chave, a.situacao, a.dados.fechou])).toEqual([
           [`liame:${lojaDeA}:${C}`, 'resolvido', 'resolvido'],

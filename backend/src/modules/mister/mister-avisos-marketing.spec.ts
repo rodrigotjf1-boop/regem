@@ -301,6 +301,18 @@ describe('AG0 (B4 e B5) — o plano acabando: o último dia certo, a partir das 
     expect(situacoesDoMarketingNaVolta([aprovacao], lido(), new Date('2026-12-28T03:05:00.000Z'), new Set())).toEqual([]);
   });
 
+  it('depois do fim, o "vai acabar" que o Liame ainda manda atrasado não abre nem segue: o aberto fecha calado, também na loja do teto', () => {
+    const depois = new Date('2026-12-28T12:00:00.000Z'); // 09:00 de 28/12 em São Paulo: o plano acabou ontem
+    expect(situacoesDoMarketing(lido(plano()), depois, new Set())).toEqual([]);
+    expect(situacoesDoMarketing(lido(plano()), depois, new Set(), new Set([`${T}|${CHAVE}`]))).toEqual([]);
+    const liberado = (ss: { dados?: unknown }[]) => ss.map((s) => (s.dados as any).liberado);
+    expect(liberado(situacoesDoMarketingNaVolta([abertoNoMister()], lido(plano()), depois, new Set()))).toEqual([false]);
+    // A loja que passou do teto da leitura: o fim do plano não depende do que o Liame mandou — fecha calado também.
+    expect(liberado(situacoesDoMarketingNaVolta([abertoNoMister()], { ...lido(), lojasNoTeto: [`${T}|${U}`] }, depois, new Set()))).toEqual([false]);
+    // Um minuto antes do fim (23:59 do último dia), o aberto segue.
+    expect(liberado(situacoesDoMarketingNaVolta([abertoNoMister()], lido(plano()), new Date('2026-12-28T02:59:00.000Z'), new Set()))).toEqual([true]);
+  });
+
   it('B5: o próximo plano recusado ou que falhou volta com uma referência NOVA — abre outro episódio; a que o Liame fechou não reabre', () => {
     const tarde = new Date('2026-12-23T18:01:00.000Z');
     const fechadas = new Set([`${T}|${CHAVE}`]);

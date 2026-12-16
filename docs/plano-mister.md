@@ -3540,7 +3540,8 @@ Plano e andamento em `docs/plano-mister-marketing.md` (protótipo P49, partes "M
     traz o ÚLTIMO dia do plano (o `prazo` do Liame é o instante em que ele acaba, a meia-noite seguinte; o dia é o de 12 horas
     antes, no fuso da loja — `unidade.timezone`; a conversa do Mister recebe o mesmo último dia, sem o "28/12 00:00"), só abre a
     partir das 9h da loja (`HORA_DO_AVISO_DO_PLANO`; o já aberto segue)
-    e, fechado depois do prazo (o plano acabou sem o próximo), fecha calado, sem "Resolvido". Quando avisar é do Liame: o
+    e, depois do prazo (o plano acabou sem o próximo), fecha calado, sem "Resolvido", e nenhum abre (nem o que o Liame mande
+    atrasado). Quando avisar é do Liame: o
     Regem não escreve número de dias. O plano novo recusado ou que falhou volta do Liame com a referência seguinte
     (`…:1`, `…:2`) e abre um aviso novo, uma vez;
   - o quinto é do Regem: "o Liame parou de mandar o resumo" abre com mais de 8 dias sem resumo (desde o último, ou desde a

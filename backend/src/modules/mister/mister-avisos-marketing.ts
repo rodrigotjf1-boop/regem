@@ -216,7 +216,8 @@ export function situacaoDoLiameParou(l: LojaLiberadaDoMarketing, agora: Date): S
  * As situações do marketing de agora: os avisos abertos do Liame (menos as referências que o Liame já fechou — `empresa|chave`)
  * e o "parou" de cada loja liberada. As lojas que deixaram de valer não entram aqui (a volta fecha o aviso delas calado).
  * B4: o plano acabando que ainda NÃO está aberto no Mister (`abertasNoMister`, `empresa|chave`) espera as 9h da loja; o já aberto
- * segue — senão, de madrugada, ele sumiria daqui e a volta o fecharia com um "Resolvido" falso.
+ * segue — senão, de madrugada, ele sumiria daqui e a volta o fecharia com um "Resolvido" falso. Depois do fim (o prazo passou),
+ * nenhum entra: o "vai acabar" que o Liame ainda manda atrasado não abre com um dia que já passou, e o aberto a volta fecha calado.
  */
 export function situacoesDoMarketing(
   lido: MarketingParaOsAvisos,
@@ -228,7 +229,10 @@ export function situacoesDoMarketing(
   for (const a of lido.avisos) {
     const s = situacaoDoAvisoDoLiame(a);
     if (!s || jaFechadasPeloLiame.has(`${s.tenantId}|${s.chave}`)) continue;
-    if (s.tipo === 'marketing_plano_acabando' && !abertasNoMister.has(`${s.tenantId}|${s.chave}`) && antesDaHoraDoAvisoDoPlano(agora, a.fuso)) continue;
+    if (s.tipo === 'marketing_plano_acabando') {
+      if (planoJaAcabou(s.dados, agora)) continue;
+      if (!abertasNoMister.has(`${s.tenantId}|${s.chave}`) && antesDaHoraDoAvisoDoPlano(agora, a.fuso)) continue;
+    }
     fora.push(s);
   }
   for (const l of lido.lojas) {
@@ -257,8 +261,9 @@ export interface AvisoDoMarketingAberto {
  *    nada fecha com um "Resolvido" falso;
  *  • lido: as situações de agora; o aberto de uma loja que deixou de valer (a permissão tirada, a ligação revogada, a loja ou a
  *    empresa apagada) volta sem a liberação e fecha calado; o da loja que vale e sumiu (o Liame mandou "fechado", ou o resumo
- *    chegou) fica de fora — a volta fecha com o "Resolvido". B4: o plano acabando que sumiu DEPOIS do prazo (o plano acabou sem o
- *    próximo — o Liame fecha à meia-noite) volta sem a liberação: fecha calado, sem um "Resolvido" falso de madrugada.
+ *    chegou) fica de fora — a volta fecha com o "Resolvido". B4: o plano acabando aberto DEPOIS do prazo (o plano acabou sem o
+ *    próximo — o Liame fecha à meia-noite, ou ainda o manda atrasado) volta sem a liberação: fecha calado, sem um "Resolvido" falso
+ *    de madrugada — também na loja que passou do teto da leitura (o fim do plano não depende do que o Liame mandou).
  */
 export function situacoesDoMarketingNaVolta(
   abertos: readonly AvisoDoMarketingAberto[],
@@ -289,10 +294,10 @@ export function situacoesDoMarketingNaVolta(
     const k = `${a.tenantId}|${a.unidadeId ?? ''}`;
     const vale = a.tipo === 'marketing_liame_parou' ? comAcessoDaLoja.has(k) : liberadas.has(k);
     if (!vale) fora.push(comoEstava(a, false));
+    // B4: o plano acabou sem o próximo (o Liame fechou depois do fim, ou o manda atrasado): fecha calado — nada se resolveu.
+    else if (a.tipo === 'marketing_plano_acabando' && planoJaAcabou(a.dados, agora)) fora.push(comoEstava(a, false));
     // O aviso do Liame da loja que passou do teto da leitura: não se sabe se fechou — fica aberto como estava (nunca "Resolvido").
     else if (a.tipo !== 'marketing_liame_parou' && noTeto.has(k)) fora.push(comoEstava(a, true));
-    // B4: o plano acabou sem o próximo (o Liame fechou depois do fim): fecha calado — nada se resolveu.
-    else if (a.tipo === 'marketing_plano_acabando' && planoJaAcabou(a.dados, agora)) fora.push(comoEstava(a, false));
   }
   return fora;
 }
