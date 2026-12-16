@@ -12,10 +12,11 @@ import type { Pool } from 'pg';
 //  • no código que reserva na própria gravação, as N reservas saem juntas e o banco decide: só as que cabem passam.
 //
 // Se chegarem menos de `n` (o caminho certo pode gravar menos), o prazo solta as que esperam. Devolve o "desfazer".
+// `comecoProprio`: outra gravação para segurar (a reserva da trava das senhas é um `insert … on conflict` escrito à mão).
 
-export function juntarNaGravacao(pool: Pool, tabela: string, n: number, prazoMs = 600): () => void {
+export function juntarNaGravacao(pool: Pool, tabela: string, n: number, prazoMs = 600, comecoProprio?: RegExp): () => void {
   const original = pool.query;
-  const comeco = new RegExp(`^\\s*update\\s+"${tabela}"`, 'i');
+  const comeco = comecoProprio ?? new RegExp(`^\\s*update\\s+"${tabela}"`, 'i');
   let chegaram = 0;
   let soltar!: () => void;
   const solta = new Promise<void>((resolver) => (soltar = resolver));

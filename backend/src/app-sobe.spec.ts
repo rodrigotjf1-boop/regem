@@ -18,7 +18,13 @@ const montar = () => {
 
 /** Os nomes dos parâmetros do construtor (o JS compilado mantém os nomes: `constructor(db, numero, …)`). */
 function nomesDoConstrutor(cls: Function): string[] {
-  const m = /constructor\s*\(([^)]*)\)/.exec(Function.prototype.toString.call(cls));
+  const fonte = Function.prototype.toString.call(cls);
+  const inicio = fonte.search(/constructor\s*\(/);
+  if (inicio < 0) return [];
+  // Sem os comentários (o JS compilado os mantém na lista de parâmetros): um parêntese ou uma vírgula dentro de um
+  // comentário cortava a leitura, e o nome do @Optional saía errado — o furo falso do ERR-1794.
+  const semComentarios = fonte.slice(inicio).replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/[^\n]*/g, '');
+  const m = /constructor\s*\(([^)]*)\)/.exec(semComentarios);
   return m ? m[1].split(',').map((p) => p.replace(/=.*$/s, '').trim()).filter(Boolean) : [];
 }
 

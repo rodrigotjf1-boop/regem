@@ -1980,7 +1980,7 @@ export class DeliveryService {
     if (!String(senha ?? '').trim())
       throw new BadRequestException('Digite a senha de um gerente para confirmar a entrega sem o código.');
     try {
-      const a = await autorizarPorSenhaDeGestor(this.db, tenantId, senha, NIVEIS_QUE_LIBERAM_SEM_CODIGO);
+      const a = await autorizarPorSenhaDeGestor(this.db, tenantId, senha, quem.colaboradorId, NIVEIS_QUE_LIBERAM_SEM_CODIGO);
       return { id: a.id, nome: a.nome, como: 'senha' };
     } catch (e) {
       if (e instanceof ForbiddenException) throw new ForbiddenException(SENHA_SEM_CODIGO_INVALIDA);
@@ -3337,7 +3337,7 @@ export class DeliveryService {
           : 'Pedido cancelado não pode ser reaberto. Lance um pedido novo.',
       );
     // Autorização de gestor (mesmo portão do cancelamento).
-    const autorizou = await this.autorizarPorSenha(tenantId, senha);
+    const autorizou = await this.autorizarPorSenha(tenantId, senha, atorId);
     // Destino: concluído → em rota (entrega) ou pronto (retirada).
     const destino = ped.tipo === 'retirada' ? 'pronto' : 'despachado';
     const patch: any = { status: destino, concluidoEm: null, canceladoEm: null, motivoCancelamento: null };
@@ -3456,8 +3456,9 @@ export class DeliveryService {
 
   // Valida a senha de login de um gestor (presidente/gerente) do tenant — a regra única de `common/autorizacao-gestor`
   // (nível de acesso como no login; excluído, bloqueado ou desligado não libera). Retorna quem autorizou (auditoria).
-  private autorizarPorSenha(tenantId: string, senha?: string) {
-    return autorizarPorSenhaDeGestor(this.db, tenantId, senha);
+  // As senhas erradas contam em quem pede (AG0, A21): 5 em 15 minutos travam a liberação por senha dele por 15 minutos.
+  private autorizarPorSenha(tenantId: string, senha: string | undefined, quemPede: string | null | undefined) {
+    return autorizarPorSenhaDeGestor(this.db, tenantId, senha, quemPede);
   }
 
   // `reaproveitado` (mig 128): quando o pedido JÁ produziu (baixou insumo), diz se o
@@ -3486,7 +3487,7 @@ export class DeliveryService {
     // pagamento. Passou do prazo (89 dias, 1 de folga): a loja é avisada e o pedido não é cancelado (o dinheiro não voltaria).
     if (pagoNoPixOnline(ped) && !podeCancelarPagoNoPix(ped.criadoEm)) throw new BadRequestException(MENSAGEM_PRAZO_DO_PIX);
     // Trava: exige senha de um gestor com autoridade para cancelar (ou o gestor conferido pelo WhatsApp).
-    const autorizou = autorizadoPor ?? (await this.autorizarPorSenha(tenantId, senha));
+    const autorizou = autorizadoPor ?? (await this.autorizarPorSenha(tenantId, senha, atorId));
     // O que aconteceu com o estoque — dito ao operador pelo que foi FEITO, não pelo que se supõe.
     let estoque: 'devolvido' | 'perda' | 'perda_nenhum' | 'nada' | 'nao_iniciado' | 'perda_falhou' = 'nada';
     let perda: { itens: number; custo: number } | null = null;
@@ -3621,7 +3622,7 @@ export class DeliveryService {
       throw new ConflictException('O destino do estoque deste pedido já foi decidido no cancelamento.');
     const selecao = lerItensDaPerda(itens);
     if (!selecao) throw new BadRequestException('Mande a lista dos itens que se perderam.');
-    const autorizou = await this.autorizarPorSenha(tenantId, senha);
+    const autorizou = await this.autorizarPorSenha(tenantId, senha, atorId);
     const comandaId = ped.comandaId;
     const usouEmbalagem = !!(ped.prontoEm || ped.despachadoEm);
     await this.vendas.conferirItensDaPerda(tenantId, comandaId, selecao, usouEmbalagem ? PEDIDO_EXTERNO : SO_INGREDIENTES);
@@ -4950,7 +4951,7 @@ export class DeliveryService {
     const valor = Number(dto.devolverNoPix);
     if (!Number.isFinite(valor) || !(valor > 0)) throw new BadRequestException('Informe o valor a devolver que o diálogo mostrou.');
     if (!Array.isArray(dto.remover) || !dto.remover.length) throw new BadRequestException('Marque os itens a tirar.');
-    const autorizou = await this.autorizarPorSenha(user.tenantId, dto.senha);
+    const autorizou = await this.autorizarPorSenha(user.tenantId, dto.senha, user.colaboradorId);
     const r: any = await this.alterar(
       user,
       id,

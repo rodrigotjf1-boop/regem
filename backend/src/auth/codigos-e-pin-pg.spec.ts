@@ -40,6 +40,7 @@ descrever('códigos e PIN: o teto vale com pedidos em paralelo (Postgres real)',
   const q = async (s: string, p: any[] = []) => (await pool.query(s, p)).rows;
   const emails: string[] = [];
   const empresas: string[] = [];
+  const contas: string[] = []; // as contas da trava da senha (AG0, A21): a linha da trava sai no fim
 
   /** Um CNPJ de teste com os dígitos verificadores certos, diferente a cada chamada. */
   function cnpjDeTeste(): string {
@@ -104,6 +105,7 @@ descrever('códigos e PIN: o teto vale com pedidos em paralelo (Postgres real)',
   });
   beforeEach(() => enviados.mockClear());
   afterAll(async () => {
+    await q(`delete from senha_tentativa where chave = any($1)`, [contas]).catch(() => {});
     await q(`delete from cadastro_pendente where email = any($1)`, [emails]);
     const criadas = await q(`select tenant_id from colaborador where email = any($1)`, [emails]);
     // limpeza do que der: o registro de auditoria é só de acréscimo (a falha de PIN gravada aqui fica, como nas outras specs)
@@ -226,5 +228,87 @@ descrever('códigos e PIN: o teto vale com pedidos em paralelo (Postgres real)',
     } finally {
       comparar.mockRestore();
     }
+  });
+
+  // AG0, A21 (mig 578): a TRAVA DA CONTA — as senhas erradas contadas na conta (o limite por endereço não segura quem troca de
+  // endereço). 10 erradas seguidas travam 15 minutos; a recusa é a mesma da senha errada.
+  /** Uma conta de e-mail e senha (presidente: entra na nuvem sem o "pode_nuvem"), com a senha conhecida. */
+  async function contaDeSenha(senha: string) {
+    const t = randomUUID();
+    await q(`insert into empresa (id, nome) values ($1, $2)`, [t, `Trava teste ${t.slice(0, 6)}`]);
+    empresas.push(t);
+    const [{ id: funcao }] = await q(`insert into funcao (tenant_id, nome, categoria) values ($1, 'presidente de teste', 'presidente') returning id`, [t]);
+    const email = `trava-${randomUUID().slice(0, 8)}@exemplo.invalid`;
+    const hash = await bcrypt.hash(senha, 4);
+    const [{ id }] = await q(
+      `insert into colaborador (tenant_id, nome, funcao_id, email, senha_hash, status) values ($1, 'Conta de teste', $2, $3, $4, 'ativo') returning id`,
+      [t, funcao, email, hash],
+    );
+    contas.push(id);
+    return { t, id: id as string, email, hash };
+  }
+
+  it('login: 10 senhas erradas travam a conta 15 minutos — a certa, na trava, ouve a mesma recusa e nem é conferida; passado o prazo, entra e zera', async () => {
+    const c = await contaDeSenha('senha-certa-1');
+    for (let i = 0; i < 10; i++) {
+      await expect(auth.login({ identificador: c.email, senha: `errada-${i}` } as any)).rejects.toThrow('Credenciais inválidas');
+    }
+    const comparar = jest.spyOn(bcrypt, 'compare');
+    try {
+      await expect(auth.login({ identificador: c.email, senha: 'senha-certa-1' } as any)).rejects.toThrow('Credenciais inválidas');
+      // Uma conferência só, a de mentira (o mesmo tempo da errada) — nunca contra o resumo da conta.
+      expect(comparar).toHaveBeenCalledTimes(1);
+      expect(comparar.mock.calls[0][1]).not.toBe(c.hash);
+    } finally {
+      comparar.mockRestore();
+    }
+    // As falhas na auditoria da empresa, com a contagem (nunca a senha).
+    const falhas = await q(`select detalhe from audit_log where tenant_id = $1 and acao = 'login_falhou' order by seq`, [c.t]);
+    expect(falhas).toHaveLength(11);
+    expect(falhas[0].detalhe).toEqual({ erradas: 1, travou: false });
+    expect(falhas[9].detalhe).toEqual({ erradas: 10, travou: true });
+    expect(falhas[10].detalhe).toEqual({ travada: true });
+    expect(JSON.stringify(falhas)).not.toContain('errada-');
+    // O prazo passou: a senha certa entra e a conta zera.
+    await q(`update senha_tentativa set travada_ate = now() - interval '1 second' where porta = 'entrada' and chave = $1`, [c.id]);
+    const r: any = await auth.login({ identificador: c.email, senha: 'senha-certa-1' } as any);
+    expect(r.access_token).toBeTruthy();
+    expect(await q(`select 1 from senha_tentativa where porta = 'entrada' and chave = $1`, [c.id])).toHaveLength(0);
+  });
+
+  it('login: vinte senhas erradas ao mesmo tempo numa conta com 9 — só UMA é conferida contra a conta (V98)', async () => {
+    const c = await contaDeSenha('senha-certa-2');
+    await q(`insert into senha_tentativa (porta, chave, erros, ultimo_erro_em) values ('entrada', $1, 9, now())`, [c.id]);
+    // As vinte reservas saem juntas (sem isto, em fila, um contador que lê e depois grava passaria por sorte).
+    const desfazer = juntarNaGravacao(pool, 'senha_tentativa', 20, 3000, /^\s*insert\s+into\s+senha_tentativa/i);
+    const comparar = jest.spyOn(bcrypt, 'compare');
+    let r: string[];
+    try {
+      r = frases(await Promise.allSettled(Array.from({ length: 20 }, (_, i) => auth.login({ identificador: c.email, senha: `errada-${i}` } as any))));
+      expect(comparar.mock.calls.filter((k) => k[1] === c.hash)).toHaveLength(1);
+    } finally {
+      comparar.mockRestore();
+      desfazer();
+    }
+    expect(quantas(r, 'Credenciais inválidas')).toBe(20);
+    expect((await q(`select erros from senha_tentativa where porta = 'entrada' and chave = $1`, [c.id]))[0].erros).toBe(10);
+  });
+
+  it('troca da própria senha: 5 senhas atuais erradas em 15 minutos travam a troca (423 com o prazo, nada conferido); a certa zera', async () => {
+    const c = await contaDeSenha('senha-certa-3');
+    const user = { colaboradorId: c.id, tenantId: c.t, categoria: 'presidente' } as any;
+    for (let i = 0; i < 5; i++) {
+      await expect(auth.trocarPropriaSenha(user, { senhaAtual: `errada-${i}`, novaSenha: 'senha-nova-123' })).rejects.toThrow('Senha atual incorreta.');
+    }
+    const travada: any = await auth.trocarPropriaSenha(user, { senhaAtual: 'senha-certa-3', novaSenha: 'senha-nova-123' }).catch((e) => e);
+    expect(travada).toBeInstanceOf(HttpException);
+    expect(travada.getStatus()).toBe(423);
+    expect(travada.getResponse()).toMatchObject({ code: 'SENHA_TRAVADA' });
+    expect(travada.message).toMatch(/^Muitas senhas erradas: a confirmação com senha fica travada para você por 1[45] minutos\. Nada foi feito\.$/);
+    // A senha não mudou na trava; passado o prazo, a certa troca e zera.
+    expect(await bcrypt.compare('senha-certa-3', (await q(`select senha_hash from colaborador where id = $1`, [c.id]))[0].senha_hash)).toBe(true);
+    await q(`update senha_tentativa set travada_ate = now() - interval '1 second' where porta = 'confirmacao' and chave = $1`, [c.id]);
+    expect(await auth.trocarPropriaSenha(user, { senhaAtual: 'senha-certa-3', novaSenha: 'senha-nova-123' })).toEqual({ ok: true });
+    expect(await q(`select 1 from senha_tentativa where porta = 'confirmacao' and chave = $1`, [c.id])).toHaveLength(0);
   });
 });

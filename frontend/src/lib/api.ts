@@ -637,8 +637,10 @@ export function getDistPerfil(): string | null {
     return null;
   }
 }
-async function distReq(path: string, options: RequestInit = {}) {
-  const token = getDistToken();
+// `tokenProprio`: o token do cadastro do segundo fator no primeiro acesso (AG0, A22) — usado só nas duas chamadas do cadastro,
+// nunca guardado como a sessão do console. O erro leva o `status` (a tela separa "o tempo acabou" de "código errado").
+async function distReq(path: string, options: RequestInit = {}, tokenProprio?: string) {
+  const token = tokenProprio ?? getDistToken();
   const res = await fetch(`${apiBase()}${path}`, {
     ...options,
     headers: {
@@ -649,7 +651,7 @@ async function distReq(path: string, options: RequestInit = {}) {
   });
   if (!res.ok) {
     const body = await res.json().catch(() => ({}) as any);
-    throw new Error(body.message || `Erro ${res.status}`);
+    throw Object.assign(new Error(body.message || `Erro ${res.status}`), { status: res.status });
   }
   return res.status === 204 ? null : res.json();
 }
@@ -682,6 +684,12 @@ export const distApi = {
   mfaIniciar: () => distReq('/distribuicao/mfa/iniciar', { method: 'POST', body: '{}' }),
   mfaConfirmar: (codigo: string) =>
     distReq('/distribuicao/mfa/confirmar', { method: 'POST', body: JSON.stringify({ codigo }) }),
+  // O segundo fator é obrigatório (AG0, A22): no primeiro acesso, a senha certa devolve o token do cadastro, que só abre estas
+  // duas chamadas; o código confirmado devolve a sessão do console (`access_token`).
+  mfaIniciarNoCadastro: (tokenDoCadastro: string) =>
+    distReq('/distribuicao/mfa/iniciar', { method: 'POST', body: '{}' }, tokenDoCadastro),
+  mfaConfirmarNoCadastro: (tokenDoCadastro: string, codigo: string) =>
+    distReq('/distribuicao/mfa/confirmar', { method: 'POST', body: JSON.stringify({ codigo }) }, tokenDoCadastro),
   me: () => distReq('/distribuicao/me'),
   usuarios: () => distReq('/distribuicao/usuarios'),
   criarUsuario: (dto: any) =>

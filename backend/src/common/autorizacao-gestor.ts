@@ -2,6 +2,13 @@ import { BadRequestException, ForbiddenException } from '@nestjs/common';
 import * as bcrypt from 'bcryptjs';
 import { and, eq, inArray, isNotNull, isNull, sql } from 'drizzle-orm';
 import { colaborador, funcao, perfilAcesso } from '../db/schema';
+import {
+  chaveDeQuemPede,
+  REGUA_DA_CONFIRMACAO,
+  recusaDaConfirmacaoTravada,
+  reservarTentativa,
+  zerarTentativas,
+} from './trava-da-senha';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -31,8 +38,34 @@ export const NIVEIS_QUE_LIBERAM_SEM_CODIGO = ['presidente', 'gerente'] as const;
 export async function autorizarPorSenhaDeGestor(
   db: any,
   tenantId: string,
-  senha?: string | null,
+  senha: string | null | undefined,
+  // QUEM PEDE a liberação (AG0, A21; mig 578): o id de quem está logado (ou `sup:` da sessão de suporte), ou o aparelho
+  // (`equipamento:<id>`, o KDS sem pessoa). As senhas erradas contam nele: 5 em 15 minutos travam a liberação por senha por 15
+  // minutos para ele (423 com o prazo; a senha nem é conferida). Obrigatório: nenhuma porta da senha do gestor fica sem a trava.
+  quemPede: string | null | undefined,
   // Quem pode liberar AQUI (padrão: presidente, gerente e supervisão). A plataforma usa `NIVEIS_DA_PLATAFORMA`.
+  niveis: readonly string[] = NIVEIS_QUE_LIBERAM,
+): Promise<{ id: string; nome: string }> {
+  if (!senha) throw new BadRequestException('Informe a senha de autorização.');
+  // A vez de conferir, reservada antes (V98) e FORA de qualquer transação de quem chama — `db` é a conexão do serviço, não a
+  // `tx` (a errada desfeita junto com a operação não contaria).
+  const chave = chaveDeQuemPede(tenantId, quemPede);
+  const vez = await reservarTentativa(db, 'confirmacao', chave, REGUA_DA_CONFIRMACAO);
+  if (!vez.reservou) throw recusaDaConfirmacaoTravada(vez.travadaAte);
+  const liberou = await conferirSenhaDeGestor(db, tenantId, senha, niveis);
+  await zerarTentativas(db, 'confirmacao', chave);
+  return liberou;
+}
+
+/**
+ * Só a conferência da senha do gestor, SEM a trava de quem pede — para quem já tem a própria trava contada noutro lugar (a
+ * correção do estoque, `senha-com-tentativas.ts`, com a régua aprovada pelo dono). As outras portas usam
+ * `autorizarPorSenhaDeGestor`.
+ */
+export async function conferirSenhaDeGestor(
+  db: any,
+  tenantId: string,
+  senha: string | null | undefined,
   niveis: readonly string[] = NIVEIS_QUE_LIBERAM,
 ): Promise<{ id: string; nome: string }> {
   if (!senha) throw new BadRequestException('Informe a senha de autorização.');
