@@ -7,6 +7,7 @@ import {
   Injectable,
   Logger,
   NotFoundException,
+  UnprocessableEntityException,
 } from '@nestjs/common';
 import { Cron } from '@nestjs/schedule';
 import { and, eq, inArray, sql } from 'drizzle-orm';
@@ -87,7 +88,7 @@ import { UfSemAutorizador, qrVersaoNfce } from './sefaz/webservices';
 import { assinarNfe } from './assinatura';
 import { responsavelTecnico } from './responsavel-tecnico';
 import { SituacaoNaSefaz, consultarSituacaoNfce } from './sefaz/consulta-protocolo';
-import { inutilizarNfce, montarInutNFe } from './sefaz/inutilizacao';
+import { inutilizacaoDesligada, inutilizarNfce, montarInutNFe } from './sefaz/inutilizacao';
 import {
   PRAZO_CANCELAMENTO_MINUTOS,
   PRAZO_CANC_SUBST_HORAS,
@@ -1652,10 +1653,15 @@ export class FiscalService {
       else lista.push({ inicio: numero, fim: numero });
       porSerie.set(serieN, lista);
     }
+    // A UF que desligou a inutilização (NT 2023.002 v1.02 — `inutilizacaoDesligada`): o número continua sem nota e na
+    // lista, mas sem a ação; a tela e o Mister leem o motivo aqui.
+    const desligada = linhas.length ? inutilizacaoDesligada((await this.configRaw(tenantId, unidadeId))?.uf) : null;
     return [...porSerie.entries()].map(([s, faixas]) => ({
       serie: s,
       total: faixas.reduce((n, f) => n + (f.fim - f.inicio + 1), 0),
       faixas: faixas.map((f) => ({ ...f, quantidade: f.fim - f.inicio + 1 })),
+      inutilizavel: !desligada,
+      ...(desligada ? { motivoSemInutilizacao: desligada } : {}),
     }));
   }
 
@@ -1669,6 +1675,14 @@ export class FiscalService {
     dto: { unidadeId?: string | null; serie: number; numeroInicial: number; numeroFinal: number; justificativa: string },
   ) {
     const unidadeId = await this.resolverUnidadeEmissao(tenantId, dto.unidadeId ?? null);
+    const cfg: any = await this.configRaw(tenantId, unidadeId);
+    if (!cfg) throw new BadRequestException('Configure o fiscal desta unidade.');
+    // No Acre, na Bahia e em São Paulo a SEFAZ desligou o serviço (NT 2023.002 v1.02, desde 11/11/2026): recusa antes de
+    // conferir a faixa, montar, assinar e gravar — o registro "pendente" ainda barraria a faixa num pedido seguinte.
+    const desligada = inutilizacaoDesligada(cfg.uf);
+    if (desligada)
+      throw new UnprocessableEntityException({ statusCode: 422, code: 'INUTILIZACAO_DESLIGADA_NA_UF', message: desligada });
+
     const serie = Number(dto.serie);
     const ini = Number(dto.numeroInicial);
     const fim = Number(dto.numeroFinal);
@@ -1679,9 +1693,6 @@ export class FiscalService {
       throw new BadRequestException('Faixa inválida: informe número inicial e final, do menor para o maior.');
     if (justificativa.length < 15)
       throw new BadRequestException('A justificativa precisa de ao menos 15 caracteres (exigência da SEFAZ).');
-
-    const cfg: any = await this.configRaw(tenantId, unidadeId);
-    if (!cfg) throw new BadRequestException('Configure o fiscal desta unidade.');
 
     // 1) Nenhum número da faixa pode ter documento válido. Inutilizar por cima de nota
     //    autorizada é perda de documento fiscal, e não há como desfazer.

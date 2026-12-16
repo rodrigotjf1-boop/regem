@@ -190,6 +190,15 @@ export const CAMPOS_CATALOGO: { key: string; label: string; grupo: GrupoPerfil }
   { key: 'assinatura', label: 'Linha de assinatura', grupo: 'caixa' },
 ];
 
+/**
+ * O PAPEL QUE NÃO É A NOTA diz isso ao cliente, em maiúsculas e com destaque (Ato Conjunto RFB/CGIBS nº 12/2026, art. 20,
+ * em vigor desde 14/12/2026). É o campo `avisoFiscal` dos perfis do cliente (balcão, totem, delivery): fixo (não some) e,
+ * no papel, sempre em negrito e na linha dele (`renderCupomPerfil` — o perfil gravado pela loja não tira o destaque).
+ * Escrito com acento: a térmica com a página de código (mig 269) imprime "NÃO É"; sem ela, o `edge/escpos.mjs` tira o
+ * acento ("NAO E DOCUMENTO FISCAL") — nunca sai caractere trocado.
+ */
+export const AVISO_NAO_FISCAL = 'NÃO É DOCUMENTO FISCAL';
+
 // ── CLIENTE — via do cliente (venda de balcão) ────────────────────────────────
 const CAIXA: PerfilCupom = {
   id: 'caixa',
@@ -210,7 +219,7 @@ const CAIXA: PerfilCupom = {
     C('desconto', 'Desconto'),
     C('totalGeral', 'Total geral', { negrito: true }),
     C('pagamento', 'Forma de pagamento (troco se dinheiro)'),
-    C('avisoFiscal', 'Aviso fiscal / dados fiscais', { alinhamento: 'centro' }),
+    C('avisoFiscal', 'Aviso fiscal / dados fiscais', { negrito: true, alinhamento: 'centro', fixo: true }),
   ],
 };
 
@@ -231,7 +240,7 @@ const CLIENTE_TOTEM: PerfilCupom = {
     C('desconto', 'Desconto'),
     C('totalGeral', 'Total geral', { negrito: true }),
     C('pagamento', 'Forma de pagamento'),
-    C('avisoFiscal', 'Aviso fiscal / dados fiscais', { alinhamento: 'centro' }),
+    C('avisoFiscal', 'Aviso fiscal / dados fiscais', { negrito: true, alinhamento: 'centro', fixo: true }),
   ],
 };
 
@@ -270,7 +279,7 @@ const ENTREGADOR: PerfilCupom = {
     C('pagamento', 'Forma de pagamento'),
     C('troco', 'Troco (dinheiro: valor e quanto levar)', { negrito: true }),
     C('bandeiras', 'Bandeiras'),
-    C('avisoFiscal', 'Aviso fiscal / dados fiscais', { alinhamento: 'centro' }),
+    C('avisoFiscal', 'Aviso fiscal / dados fiscais', { negrito: true, alinhamento: 'centro', fixo: true }),
     C('qrcode', 'QR do entregador (avança p/ em rota)', { alinhamento: 'centro' }),
   ],
 };

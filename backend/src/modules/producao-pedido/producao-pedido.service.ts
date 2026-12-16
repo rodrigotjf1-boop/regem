@@ -56,7 +56,7 @@ import {
   pedidoExterno,
 } from '../../db/schema';
 import { AuditoriaService } from '../auditoria/auditoria.service';
-import { AUMENTO_MAXIMO, perfilEfetivo, subirNivelDaFonte } from '../delivery/cupom-perfis';
+import { AUMENTO_MAXIMO, AVISO_NAO_FISCAL, perfilEfetivo, subirNivelDaFonte } from '../delivery/cupom-perfis';
 import { edgeAtivo } from '../../common/edge-ativo';
 import { alvosDoDocumento, regrasDaLoja, type DocumentoImpressao } from '../../common/regras-impressao';
 import { enfileirarComandoEdge } from '../../common/edge-comando';
@@ -1626,6 +1626,8 @@ export class ProducaoPedidoService {
     if (dados.forma && on('mostrarPagamento')) l.push(`Pagamento: ${dados.forma}`);
     if (dados.atendente && on('mostrarAtendente')) l.push(`Atendente: ${textoNaVia(dados.atendente)}`);
     if (on('mostrarData')) l.push(dataHoraNoFuso());
+    // A via do cliente não é a nota: o aviso sai sempre, centralizado e em negrito (`AVISO_NAO_FISCAL`).
+    l.push(`@CB ${AVISO_NAO_FISCAL}`);
     if (typeof L.rodape === 'string' && L.rodape.trim()) {
       l.push(linha);
       l.push(L.rodape.trim());
@@ -1701,7 +1703,7 @@ export class ProducaoPedidoService {
         dados.troco
           ? [`Troco para ${money(dados.troco)}`, ...(dados.trocoLevar ? [`LEVAR TROCO: ${money(dados.trocoLevar)}`] : [])]
           : [],
-      avisoFiscal: () => (dados.fiscal ? [] : ['Este documento nao tem valor fiscal']),
+      avisoFiscal: () => (dados.fiscal ? [] : [AVISO_NAO_FISCAL]),
       // No cupom do delivery com a senha à vista, o canal já saiu embaixo dela — não repete.
       plataforma: () =>
         !dados.plataforma || (perfil.id === 'entregador' && mostra('senha') && dados.senha != null && dados.senha !== '')
@@ -1829,17 +1831,21 @@ export class ProducaoPedidoService {
         if (!linhas.length) continue;
       }
       const simples = linhas.length === 1 && !linhas[0].startsWith('@QR:');
-      if (c.agrupado && prev && simples) {
+      // O aviso de que o papel não é a nota (`AVISO_NAO_FISCAL`) tem destaque por lei: sempre em negrito e na linha dele —
+      // a linha agrupada (`@LR`) sai sem estilo, então ele não junta com o de cima nem recebe o de baixo, e o perfil
+      // gravado pela loja sem negrito não o tira.
+      const destaque = c.key === 'avisoFiscal';
+      if (c.agrupado && prev && simples && !destaque) {
         out[prev.idx] = `@LR${prev.text}|${linhas[0]}`; // junta com a linha anterior
         prev = null;
         continue;
       }
-      const flags = estilo(c.alinhamento, !!c.negrito, !!c.mini, escOf(c));
+      const flags = estilo(c.alinhamento, !!c.negrito || destaque, !!c.mini, escOf(c));
       for (const t of linhas) {
         if (t.startsWith('@QR:')) out.push(t); // QR: linha própria (o escpos centraliza)
         else out.push(flags ? `@${flags} ${t}` : t);
       }
-      prev = simples ? { idx: out.length - 1, text: linhas[0] } : null;
+      prev = simples && !destaque ? { idx: out.length - 1, text: linhas[0] } : null;
     }
     const fim = linhasDe(rodape);
     if (fim.length) {

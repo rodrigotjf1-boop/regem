@@ -32,8 +32,12 @@ import {
   Destino,
   MARCOS_DO_CERTIFICADO,
   PEDIDO_PARADO_JANELA_H,
+  RELATORIO_NAO_SAIU_DIAS,
+  RELATORIO_NAO_SAIU_H,
   SEGREDO_ABERTO_H,
+  TIPOS_DA_DISTRIBUICAO,
   ehAvisoDaDistribuicao,
+  situacaoDoRelatorioQueNaoSaiu,
   situacaoDoSegredo,
   RegraDoAviso,
   TEMPOS_DO_PEDIDO_PARADO,
@@ -87,6 +91,7 @@ import {
   TIPOS_DO_MARKETING,
   ehAvisoDoMarketing,
 } from './mister-avisos.regras';
+import { CONVITE_ENVIADO, FAZENDO_NO_TOQUE, NAO_SAIU_SEM_FALHA } from './mister-relatorios.regras';
 import {
   AvisoDoMarketingAberto,
   MarketingParaOsAvisos,
@@ -493,6 +498,41 @@ export class MisterAvisosService implements OnModuleInit {
       );
       for (const s of segredos)
         fora.push(situacaoDoSegredo({ tenantId: s.tenantId, perguntaId: s.id, quando: String(s.quando), consultas: Array.isArray(s.consultas) ? s.consultas : [] }));
+    } catch (e: any) {
+      if (!semTabela(e)) throw e;
+    }
+
+    // 3b') O relatório do Mister que não saiu por FALHA nas últimas 24 horas (aviso SÓ da distribuição → suporte da DMS): um
+    //      por relatório e período, com as pessoas juntas e o motivo da tentativa mais recente (a falha do toque no convite fica
+    //      na trilha, `falha`). Fecha quando o relatório sai pelo toque ou quando a última tentativa passa das 24 horas; o que
+    //      já fechou não reabre. As empresas pelas regras dos relatórios (poucas linhas), e cada uma pelo índice
+    //      (tenant_id, criado_em) — a volta roda a cada minuto, sem varrer a tabela inteira.
+    try {
+      const falha = sql`coalesce(nullif(r.trilha ->> 'falha', ''), r.motivo)`;
+      const naoSairam = linhas(
+        await this.db.execute(sql`
+          select r.tenant_id::text as "tenantId", r.tipo, r.referencia::text as referencia, count(*)::int as pessoas,
+                 (array_agg(${falha} order by r.concluido_em desc))[1] as motivo,
+                 to_char(max(r.concluido_em) at time zone ${FUSO_SQL}, 'DD/MM HH24:MI') as quando
+            from mister_relatorio r
+            join empresa emp on emp.id = r.tenant_id and emp.deleted_at is null
+           where r.tenant_id in (select g.tenant_id from mister_relatorio_regra g where true ${so('g.tenant_id')})
+             and r.criado_em > now() - make_interval(days => ${RELATORIO_NAO_SAIU_DIAS}::int)
+             and r.situacao = 'nao_enviado'
+             and r.concluido_em > now() - make_interval(hours => ${RELATORIO_NAO_SAIU_H}::int)
+             and (r.motivo not in (${sql.join(NAO_SAIU_SEM_FALHA.map((m) => sql`${m}`), sql`, `)})
+                  or (r.motivo in (${CONVITE_ENVIADO}, ${FAZENDO_NO_TOQUE}) and r.trilha ? 'falha'))
+             and not exists (
+                   select 1 from mister_aviso a
+                    where a.tenant_id = r.tenant_id and a.tipo = 'relatorio_nao_saiu' and a.situacao = 'resolvido'
+                      and a.chave = 'relatorio:' || r.tipo || ':' || r.referencia::text
+                      and a.aberto_em > now() - make_interval(days => ${RELATORIO_NAO_SAIU_DIAS + 1}::int))
+           group by r.tenant_id, r.tipo, r.referencia
+           order by max(r.concluido_em) desc
+           limit 200`),
+      );
+      for (const r of naoSairam)
+        fora.push(situacaoDoRelatorioQueNaoSaiu({ tenantId: r.tenantId, tipo: String(r.tipo), referencia: String(r.referencia), pessoas: Number(r.pessoas), motivo: String(r.motivo ?? ''), quando: String(r.quando) }));
     } catch (e: any) {
       if (!semTabela(e)) throw e;
     }
@@ -1425,7 +1465,8 @@ export class MisterAvisosService implements OnModuleInit {
       // Rodada 7, MIS-I-15 (ERR-661): os outros só da MESMA loja (e os da empresa inteira) e nunca os que pedem permissão
       // para ver (boleto, ponto) — quem recebe este aviso pode não ver aquela loja nem aqueles dados.
       // PC11c: os do marketing também (o gerente pode não ver o marketing — D-PC-43).
-      const sensiveis = [...Object.keys(PERMISSAO_DO_AVISO), 'ponto_do_mes', ...TIPOS_DO_MARKETING];
+      // Os SÓ DA DISTRIBUIÇÃO (o segredo tirado, o relatório que não saiu) são relato técnico da DMS: nunca no texto da loja.
+      const sensiveis = [...Object.keys(PERMISSAO_DO_AVISO), 'ponto_do_mes', ...TIPOS_DO_MARKETING, ...TIPOS_DA_DISTRIBUICAO];
       const abertos = linhas(
         await this.db.execute(sql`
           select id::text as id, titulo, to_char(aberto_em at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') as "abertoEm"

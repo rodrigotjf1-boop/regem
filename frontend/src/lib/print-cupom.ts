@@ -4,6 +4,9 @@
 // térmica e chama window.print() — funciona com qualquer impressora instalada no
 // Windows (inclusive térmica com driver). Não é ESC/POS cru: sai pelo diálogo do
 // sistema, sem corte/gaveta automáticos, mas resolve a operação online.
+// Este papel não é a nota: leva o aviso em maiúsculas e em negrito, como a via da térmica (`aviso-nao-fiscal.ts`).
+import { AVISO_NAO_FISCAL } from './aviso-nao-fiscal';
+
 const brl = (n: any) =>
   Number(n || 0).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
 
@@ -50,6 +53,7 @@ export function imprimirCupomNavegador(
     .comp { padding-left: 10px; font-size: 11px; }
     .tot { display: flex; justify-content: space-between; font-weight: bold; font-size: 13px; }
     .foot { text-align: center; font-size: 10px; margin-top: 8px; }
+    .aviso { text-align: center; font-weight: bold; font-size: 14px; margin-top: 8px; }
   </style></head>
   <body onload="window.print(); setTimeout(function(){ window.close(); }, 300);">
     <h1>${esc(opts.loja || 'REGEM')}</h1>
@@ -59,6 +63,7 @@ export function imprimirCupomNavegador(
     <div class="hr"></div>
     <div class="tot"><span>TOTAL</span><span>${brl(venda?.total)}</span></div>
     ${venda?.forma ? `<div class="sub" style="margin-top:4px">Pagamento: ${esc(venda.forma)}</div>` : ''}
+    <div class="aviso">${AVISO_NAO_FISCAL}</div>
     <div class="foot">Impresso pelo navegador (modo nuvem)</div>
   </body></html>`;
 

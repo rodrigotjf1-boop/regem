@@ -2,9 +2,13 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import {
   AVISOS_DA_DISTRIBUICAO,
+  RELATORIO_NAO_SAIU_DIAS,
+  RELATORIO_NAO_SAIU_H,
   SEGREDO_ABERTO_H,
   TIPOS_DA_DISTRIBUICAO,
   ehAvisoDaDistribuicao,
+  motivoDoRelatorioQueNaoSaiu,
+  situacaoDoRelatorioQueNaoSaiu,
   situacaoDoSegredo,
   DESTINOS,
   MARCOS_DO_CERTIFICADO,
@@ -499,7 +503,7 @@ describe('Mister — o pedido parado', () => {
 
 describe('os avisos SÓ DA DISTRIBUIÇÃO (decisão 4 do protótipo Sentinela e Mentor)', () => {
   it('o segredo tirado vai só ao suporte da DMS, com a regra fixa, e não é um tipo que a loja configura', () => {
-    expect(TIPOS_DA_DISTRIBUICAO).toEqual(['segredo_na_resposta']);
+    expect(TIPOS_DA_DISTRIBUICAO).toEqual(['segredo_na_resposta', 'relatorio_nao_saiu']);
     expect(AVISOS_DA_DISTRIBUICAO.segredo_na_resposta).toEqual({ ligado: true, destinos: ['dms'], escalaMin: null, escalaPara: [], parametro: null });
     expect(TIPOS_DE_AVISO.map((t) => t.tipo)).not.toContain('segredo_na_resposta');
     expect(ehAvisoDaDistribuicao('segredo_na_resposta')).toBe(true);
@@ -514,6 +518,35 @@ describe('os avisos SÓ DA DISTRIBUIÇÃO (decisão 4 do protótipo Sentinela e 
       dados: { consultas: ['canais_e_integracoes'] },
     });
     expect(situacaoDoSegredo({ tenantId: 't', perguntaId: 'p2', quando: '16/11 03:12', consultas: [] }).detalhe).toContain('pela frase fixa. O segredo');
+  });
+  it('o relatório do Mister que não saiu por falha vai só ao suporte da DMS — a loja não configura nem vê', () => {
+    expect(AVISOS_DA_DISTRIBUICAO.relatorio_nao_saiu).toEqual({ ligado: true, destinos: ['dms'], escalaMin: null, escalaPara: [], parametro: null });
+    expect(TIPOS_DE_AVISO.map((t) => t.tipo)).not.toContain('relatorio_nao_saiu');
+    expect(ehAvisoDaDistribuicao('relatorio_nao_saiu')).toBe(true);
+    expect(RELATORIO_NAO_SAIU_H).toBe(24);
+    expect(RELATORIO_NAO_SAIU_DIAS).toBe(8);
+  });
+  it('o aviso do relatório diz qual, de quando e por quê — um por relatório e período, nunca o texto nem quem recebe', () => {
+    const s = situacaoDoRelatorioQueNaoSaiu({ tenantId: 't', tipo: 'resumo_semana', referencia: '2026-12-07', pessoas: 2, motivo: 'cortada', quando: '14/12 08:05' });
+    expect(s).toEqual({
+      tenantId: 't', unidadeId: null, tipo: 'relatorio_nao_saiu', chave: 'relatorio:resumo_semana:2026-12-07',
+      titulo: 'Resumo da semana de 07/12 a 13/12 não saiu: o texto passou do limite de saída da IA, mesmo na nova tentativa com menos esforço',
+      detalhe: '2 pessoas ficaram sem o relatório; a última tentativa foi em 14/12 08:05 (motivo gravado: cortada). Nem o texto nem quem recebe vão neste aviso.',
+      dados: { relatorio: 'resumo_semana', referencia: '2026-12-07', motivo: 'cortada', pessoas: 2 },
+    });
+    // O título é o que o Console › Avisos mostra: sem o separador da lista.
+    expect(s.titulo).not.toContain(' · ');
+    const dia = situacaoDoRelatorioQueNaoSaiu({ tenantId: 't', tipo: 'resumo_dia', referencia: '2026-12-15', pessoas: 1, motivo: 'envio: 131047', quando: '16/12 07:00' });
+    expect(dia.titulo).toBe('Resumo do dia de 15/12 não saiu: o WhatsApp não entregou (131047)');
+    expect(dia.detalhe.startsWith('1 pessoa ficou sem o relatório')).toBe(true);
+    expect(dia.chave).toBe('relatorio:resumo_dia:2026-12-15');
+  });
+  it('o motivo gravado vira frase para o suporte; o desconhecido vai como está, curto', () => {
+    expect(motivoDoRelatorioQueNaoSaiu('nao_fechou')).toBe('a IA não fechou o texto (as voltas ou o prazo acabaram)');
+    expect(motivoDoRelatorioQueNaoSaiu('erro')).toBe('erro ao montar o relatório (o detalhe está no log da API)');
+    expect(motivoDoRelatorioQueNaoSaiu('convite: modelo pausado')).toBe('o convite pelo modelo não saiu (modelo pausado)');
+    expect(motivoDoRelatorioQueNaoSaiu('outra_coisa')).toBe('motivo "outra_coisa"');
+    expect(motivoDoRelatorioQueNaoSaiu(null)).toBe('sem motivo anotado');
   });
 });
 

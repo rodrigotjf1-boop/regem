@@ -11,6 +11,7 @@ import { Select } from '@/components/ui/select';
 import { Dialogo, Gaveta } from '@/components/ui/sobreposto';
 import { foraDeUso } from '@/components/equipamentos/equipamento';
 import { direitaVaiEmbaixo, juntarNaLinhaDeCima, type LinhaDaPrevia } from '@/lib/previa-agrupada';
+import { AVISO_NAO_FISCAL, ehAvisoNaoFiscal } from '@/lib/aviso-nao-fiscal';
 import { copiaDoPerfil } from '@/lib/copia-do-perfil';
 import {
   FiltroBusca, FiltroSelect, Filtros, ListaDados, NomeComApoio, Selo, Situacoes, TituloLista, Vazio, distintos, semAcento, texto2, type Situacao,
@@ -68,7 +69,7 @@ const CUPOM_MOCK: Record<string, string[]> = {
   totalGeral: ['TOTAL: R$ 32,00'],
   pagamento: ['Pagamento: Dinheiro', 'Troco para R$ 50,00'],
   troco: ['Troco para R$ 50,00', 'LEVAR TROCO: R$ 18,00'],
-  avisoFiscal: ['Sem valor fiscal'],
+  avisoFiscal: [AVISO_NAO_FISCAL],
   plataforma: ['iFood 4521'],
   pedidoRegem: ['PEDIDO #101'],
   cliente: ['Joao Silva'],
@@ -403,12 +404,14 @@ function EditorPerfil({
       // Junto do de cima: divide a linha com o campo anterior (esquerda | direita) — com a regra do papel (IMP-R2-15):
       // a linha agrupada sai Normal e sem negrito, e o 3º campo agrupado em sequência sai na linha dele.
       const simples = mock.length === 1 && !String(mock[0]).startsWith('@QR:');
-      if (c.agrupado && simples && juntarNaLinhaDeCima(out, mock[0], anteriorSimples)) {
+      // O aviso "NÃO É DOCUMENTO FISCAL" sai como no papel (`renderCupomPerfil`): sempre em negrito e na linha dele.
+      const aviso = ehAvisoNaoFiscal(c.key);
+      if (c.agrupado && simples && !aviso && juntarNaLinhaDeCima(out, mock[0], anteriorSimples)) {
         anteriorSimples = false;
         continue;
       }
-      for (const t of mock) out.push({ txt: t, bold: c.negrito, lvl: comAumento(nivelDe(c), aumento), align: c.alinhamento });
-      anteriorSimples = simples;
+      for (const t of mock) out.push({ txt: t, bold: c.negrito || aviso, lvl: comAumento(nivelDe(c), aumento), align: c.alinhamento });
+      anteriorSimples = simples && !aviso;
     }
     return out;
   })();
@@ -555,12 +558,12 @@ function EditorPerfil({
                             <input type="checkbox" className="h-5 w-5 accent-primary" checked={!!c.visivel} disabled={!!c.fixo} onChange={(e) => mudarCampo(i, { visivel: e.target.checked })} aria-label={`Mostrar ${nome} no cupom`} />
                             Mostrar
                           </label>
-                          <label className={MARCA}>
-                            <input type="checkbox" className="h-5 w-5 accent-primary" checked={!!c.negrito} onChange={(e) => mudarCampo(i, { negrito: e.target.checked })} aria-label={`${nome} em negrito`} />
+                          <label className={MARCA} title={ehAvisoNaoFiscal(c.key) ? 'O aviso de que não é documento fiscal sai sempre em negrito' : undefined}>
+                            <input type="checkbox" className="h-5 w-5 accent-primary" checked={!!c.negrito || ehAvisoNaoFiscal(c.key)} disabled={ehAvisoNaoFiscal(c.key)} onChange={(e) => mudarCampo(i, { negrito: e.target.checked })} aria-label={`${nome} em negrito`} />
                             Negrito
                           </label>
-                          <label className={MARCA} title="Divide a linha com o campo de cima (esquerda | direita)">
-                            <input type="checkbox" className="h-5 w-5 accent-primary" checked={!!c.agrupado} disabled={i === 0} onChange={(e) => mudarCampo(i, { agrupado: e.target.checked })} aria-label={`${nome} na mesma linha do campo de cima`} />
+                          <label className={MARCA} title={ehAvisoNaoFiscal(c.key) ? 'O aviso de que não é documento fiscal sai na linha dele' : 'Divide a linha com o campo de cima (esquerda | direita)'}>
+                            <input type="checkbox" className="h-5 w-5 accent-primary" checked={!!c.agrupado && !ehAvisoNaoFiscal(c.key)} disabled={i === 0 || ehAvisoNaoFiscal(c.key)} onChange={(e) => mudarCampo(i, { agrupado: e.target.checked })} aria-label={`${nome} na mesma linha do campo de cima`} />
                             Junto do de cima
                           </label>
                           {seletorTamanho(`Tamanho da fonte de ${nome}`, nivelDe(c), (n) => mudarCampo(i, { mini: n.mini || undefined, escala: n.escala, tamanho: undefined }))}
