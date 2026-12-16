@@ -60,6 +60,13 @@ describe('o que a IA devolve da nota', () => {
     expect(l.itens[0]).toEqual({ descricao: 'BLEND BOVINO 56G', codigo: '1001', quantidade: 40, unidade: 'KG', valorUnitarioCentavos: 3300, valorTotalCentavos: 132000 });
     expect(conferirNota(l)).toEqual([]);
   });
+  it('o emitente com CNPJ com letras (AG0, C4): sem a pontuação e em maiúscula; a chave com outro CNPJ não é dele', () => {
+    // O exemplo oficial da Receita Federal (12.ABC.345/01DE-35).
+    const l = lerLeituraDaNota(leitura({ emitenteCnpj: 'CNPJ: 12.abc.345/01de-35' }))!;
+    expect(l.emitenteCnpj).toBe('12ABC34501DE35');
+    expect(conferirNota(l)).toEqual(['chave_de_outro_emitente']);
+    expect(conferirNota({ ...l, chave: null })).toEqual([]);
+  });
   it('a chave que não confere cai (fica null); fora do formato, nada', () => {
     expect(lerLeituraDaNota(leitura({ chave: CHAVE.slice(0, 43) + ((Number(CHAVE[43]) + 1) % 10) }))!.chave).toBeNull();
     expect(lerLeituraDaNota('não consegui')).toBeNull();

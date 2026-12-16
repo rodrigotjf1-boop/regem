@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { api, getToken, getCategoria } from '@/lib/api';
 import { toast } from '@/lib/toast';
+import { cnpjComMascara, mascaraCnpj } from '@/lib/br';
 import { Shell } from '@/components/app-shell/shell';
 import { Card } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
@@ -249,7 +250,14 @@ export default function FiscalConfigPage() {
             </div>
             <div className="space-y-1">
               <Label htmlFor="fiscal-cnpj" className="text-xs">CNPJ</Label>
-              <Input id="fiscal-cnpj" value={f.cnpj ?? ''} onChange={(e) => set({ cnpj: e.target.value })} placeholder="00.000.000/0000-00" />
+              {/* O CNPJ guardado sem a pontuação volta com a máscara; o com letras (alfanumérico) também é aceito aqui. */}
+              <Input
+                id="fiscal-cnpj"
+                value={cnpjComMascara(f.cnpj)}
+                onChange={(e) => set({ cnpj: mascaraCnpj(e.target.value) })}
+                autoCapitalize="characters"
+                placeholder="00.000.000/0000-00"
+              />
             </div>
             <div className="space-y-1 sm:col-span-2">
               <Label htmlFor="fiscal-razao-social" className="text-xs">Razão social</Label>

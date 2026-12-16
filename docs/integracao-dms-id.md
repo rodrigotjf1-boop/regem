@@ -225,7 +225,8 @@ Farol segue na página de 01/10, e a página e a troca de 01/10 continuam valend
    `Authorization: Bearer <token do DMS ID>`, em formulário ou JSON: `response_type=code`, `client_id` (opcional; o
    do token), `redirect_uri` (um dos cadastrados, `INTEGRACAO_LIAME_REDIRECT_URIS`), `scope` (separado por espaço;
    pode pedir menos), `state` (16 a 200 visíveis), `code_challenge` (S256, 43) e a conta que pede: `conta_nome`,
-   `conta_cnpj` (opcional), `conta_email`, `conta_marca` (opcional). Resposta **201** `{ request_uri, expires_in: 600 }`
+   `conta_cnpj` (opcional; as 14 posições do CNPJ, com ou sem a pontuação — números, ou letras e números no CNPJ
+   alfanumérico, desde 16/12/2026), `conta_email`, `conta_marca` (opcional). Resposta **201** `{ request_uri, expires_in: 600 }`
    (`urn:ietf:params:oauth:request_uri:rgm_…`; uso único; só o resumo fica gravado).
 2. A pessoa abre `https://app.dmsregem.com/integracoes/autorizar?client_id=…&request_uri=…`. A página lê
    `GET /api/v1/integracoes/autorizacao` (sessão do Regem) e recebe uma situação: `indisponivel`, `invalido` (vencido,

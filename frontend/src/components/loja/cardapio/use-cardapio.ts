@@ -14,6 +14,7 @@ import {
   type CartItem,
 } from '@/components/loja/tipos';
 import { distanciaKm, taxaPorRaio, geocodificar } from '@/lib/geo';
+import { cnpjComLetras } from '@/lib/br';
 import { areaDoPonto, type AreaNoMapa } from '@/lib/area-entrega';
 import { secoesDoCardapio } from '@/lib/secoes-do-cardapio';
 import { capturarOrigem, desfazerRecusa, origemParaPedido, origemRecusada, recusarOrigem } from '@/components/loja/origem-clique';
@@ -1031,7 +1032,12 @@ export function useCardapio(token: string, mesa: string, search: { get(nome: str
       if (!chk.nome?.trim()) { setErroEnvio('Informe seu nome.'); return; }
       if (soNumeros(chk.telefone).length < 10) { setErroEnvio('Informe um telefone válido (com DDD).'); return; }
       // Pediu a nota, então o documento tem de estar certo: o servidor confere os dígitos e
-      // recusaria o pedido inteiro — melhor avisar aqui, antes de tentar cobrar.
+      // recusaria o pedido inteiro — melhor avisar aqui, antes de tentar cobrar. O CNPJ com letras (alfanumérico) que confere:
+      // a nota ainda não sai com ele (o servidor recusa pela mesma regra, `cnpjComLetras`, com o mesmo motivo).
+      if (chk.cupomFiscal && cnpjComLetras(String(chk.cpf ?? ''))) {
+        setErroEnvio('A nota fiscal ainda não sai com CNPJ com letras. Informe o CPF ou desmarque a opção.');
+        return;
+      }
       if (chk.cupomFiscal && ![11, 14].includes(soNumeros(chk.cpf).length)) {
         setErroEnvio('Informe um CPF (11 dígitos) ou CNPJ (14) para o cupom fiscal, ou desmarque a opção.');
         return;

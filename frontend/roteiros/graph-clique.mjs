@@ -373,6 +373,21 @@ export default async function roteiroGraphClique({ nav, base: endereco, ok, foto
     await ctx.close();
   }
   {
+    // O CNPJ com letras (alfanumérico, desde julho de 2026 — AG0, C4): o exemplo oficial da Receita, digitado em minúscula.
+    const { ctx, page, erros, S } = await abrir(1280, 900, { situacao: 'semCnpj' });
+    await abrirJanela(page);
+    const campo = page.getByLabel('CNPJ da empresa');
+    const salvar = page.locator('[role="dialog"] button:has-text("Salvar CNPJ")');
+    await campo.fill('12.abc.345/01de-35');
+    ok((await campo.inputValue()) === '12.ABC.345/01DE-35', `CNPJ com letras: a máscara põe em maiúscula (${await campo.inputValue()})`);
+    ok(await salvar.isEnabled(), 'CNPJ com letras: "Salvar CNPJ" liga');
+    await salvar.click();
+    await page.waitForTimeout(700);
+    ok(S.cnpjs.length === 1 && S.cnpjs[0].cnpj === '12ABC34501DE35', `CNPJ com letras: vai ao servidor sem a pontuação e em maiúscula (${JSON.stringify(S.cnpjs)})`);
+    ok(erros.length === 0, `CNPJ com letras: sem erro na página (${erros.join(' | ')})`);
+    await ctx.close();
+  }
+  {
     const frase = 'Outra empresa do Regem já usa este CNPJ. Confira o número; se ele é mesmo desta empresa, fale com o suporte da DMS.';
     const { ctx, page, S } = await abrir(1280, 900, { situacao: 'semCnpj', recusarCnpj: frase });
     await abrirJanela(page);

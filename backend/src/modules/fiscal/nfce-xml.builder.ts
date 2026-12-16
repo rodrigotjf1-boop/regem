@@ -7,6 +7,7 @@
 import { ratearReais } from '../../common/rateio';
 import { cnpjValido, cpfValido } from '../../common/validadores-br';
 import { CadastroFiscalIncompativel, problemasDosItens, regrasDaUf } from './regras-uf';
+import { cnpjDaNfce } from './cnpj-na-nfce';
 import {
   TabelaIbptDaNota,
   TributosDaNota,
@@ -236,7 +237,7 @@ function grupoPisCofins(tag: string, cst?: string, aliq?: number, vBC?: number):
  */
 function grupoDest(d?: NfceDestinatario | null): string {
   if (!d?.documento) return '';
-  const doc = soDig(d.documento);
+  const doc = cnpjDaNfce(d.documento); // com letras, recusa com o motivo (`cnpj-na-nfce.ts`)
   const tag = doc.length === 14 ? 'CNPJ' : 'CPF';
   // A SEFAZ confere o dígito verificador (E02-10 → 238 para o CNPJ, E03-10 → 237 para o CPF).
   // Um CPF digitado errado no caixa não pode chegar até lá: seria número de nota queimado.
@@ -273,7 +274,7 @@ function grupoTransp(vFrete: number, t?: NfceTransportador | null): string {
   // modFrete 9 = sem ocorrência de transporte; 0 = por conta do remetente (a loja cobra e contrata).
   const modFrete = vFrete > 0 ? '0' : '9';
   if (!t?.nome) return `<transp><modFrete>${modFrete}</modFrete></transp>`;
-  const doc = soDig(t.documento);
+  const doc = cnpjDaNfce(t.documento);
   const tag = doc.length === 14 ? 'CNPJ' : 'CPF';
   return (
     `<transp><modFrete>${modFrete}</modFrete><transporta>` +
@@ -470,7 +471,7 @@ export function montarNfceXml(inp: NfceInput): string {
 
   const emit =
     `<emit>` +
-    `<CNPJ>${soDig(c.cnpj)}</CNPJ>` +
+    `<CNPJ>${cnpjDaNfce(c.cnpj)}</CNPJ>` + // com letras, recusa com o motivo (`cnpj-na-nfce.ts`)
     `<xNome>${esc(c.razaoSocial || 'EMITENTE')}</xNome>` +
     (c.nomeFantasia ? `<xFant>${esc(c.nomeFantasia)}</xFant>` : '') +
     // Ordem fixada pelo leiaute 4.00: xLgr, nro, xCpl, xBairro, cMun, xMun, UF, CEP…

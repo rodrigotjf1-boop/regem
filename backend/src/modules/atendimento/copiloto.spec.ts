@@ -31,6 +31,9 @@ describe('copiloto — regras', () => {
     expect(mascarar('liga (21) 98765-4321 ou +55 21 98765 4321')).toBe('liga [número] ou [número]');
     expect(mascarar('meu email é ana.p@gmail.com')).toBe('meu email é [e-mail]');
     expect(mascarar('cpf 123.456.789-09')).toBe('cpf [documento]');
+    // O CNPJ com letras (AG0, C4 — o exemplo oficial da Receita), com e sem a pontuação.
+    expect(mascarar('cnpj 12.ABC.345/01DE-35')).toBe('cnpj [documento]');
+    expect(mascarar('cnpj 12abc34501de35 ok')).toBe('cnpj [documento] ok');
     expect(mascarar('pedido 1180 às 19h55')).toBe('pedido 1180 às 19h55');
   });
 

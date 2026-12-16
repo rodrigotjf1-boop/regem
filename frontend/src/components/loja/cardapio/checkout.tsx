@@ -558,7 +558,7 @@ function EtapaEntrega({ c }: { c: Cardapio }) {
             <label htmlFor="lp-cnpj">
               CNPJ para faturamento <em>(opcional)</em>
             </label>
-            <input id="lp-cnpj" className="c-in" inputMode="numeric" value={c.chk.cnpj ?? ''} onChange={(e) => c.setChk((s: any) => ({ ...s, cnpj: e.target.value }))} />
+            <input id="lp-cnpj" className="c-in" inputMode="text" autoCapitalize="characters" value={c.chk.cnpj ?? ''} onChange={(e) => c.setChk((s: any) => ({ ...s, cnpj: e.target.value }))} />
           </div>
         </div>
       )}

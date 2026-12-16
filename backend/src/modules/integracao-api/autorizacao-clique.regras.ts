@@ -1,6 +1,7 @@
 import { createHash, randomBytes } from 'crypto';
 import { ESCOPOS_INTEGRACAO, type EscopoIntegracao } from './escopos';
 import type { FraseDaPermissao } from './parceiros.regras';
+import { cnpjComMascara as mascaraDoCnpj, cnpjLimpo, FORMA_DO_CNPJ, raizDoCnpj as raizDoCnpjComum } from '../../common/cnpj';
 
 // A AUTORIZAÇÃO POR CLIQUE do Regem (Hub DMS, F3, parte C; Padrão DMS §3) — as peças sem banco. O contrato é o da B1
 // do RegemCast (os mesmos campos, as mesmas frases para quem programa o aplicativo e o mesmo `iss` na volta), para o
@@ -529,9 +530,12 @@ export function conferirPedido(
 
   const nome = texto(corpo.conta_nome);
   if (nome.length < 1 || nome.length > 120) return { erro: 'conta_nome precisa ter de 1 a 120 caracteres.' };
+  // O CNPJ de quem pede: numérico ou com letras (o alfanumérico — AG0, C4), sem a pontuação e com as letras em maiúscula. Só a
+  // forma, como antes (os dígitos verificadores não se conferem aqui: a tela mostra o CNPJ para o presidente decidir).
   const cnpjBruto = texto(corpo.conta_cnpj);
-  const cnpj = cnpjBruto ? cnpjBruto.replace(/[.\-/\s]/g, '') : '';
-  if (cnpj && !/^\d{14}$/.test(cnpj)) return { erro: 'conta_cnpj precisa ter 14 dígitos (ou ficar vazio).' };
+  const cnpj = cnpjBruto ? cnpjBruto.replace(/[.\-/\s]/g, '').toUpperCase() : '';
+  if (cnpj && !FORMA_DO_CNPJ.test(cnpj))
+    return { erro: 'conta_cnpj precisa ter as 14 posições do CNPJ — números, ou letras e números no CNPJ alfanumérico (ou ficar vazio).' };
   const email = texto(corpo.conta_email).toLowerCase();
   if (email.length > 200 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return { erro: 'conta_email precisa ser um e-mail.' };
   const marca = texto(corpo.conta_marca);
@@ -549,12 +553,12 @@ export function conferirPedido(
 
 // ───────────────────────────── a mesma empresa (C-3) ─────────────────────────────
 
-const soDigitos = (v: string | null | undefined) => String(v ?? '').replace(/\D/g, '');
-
-/** A raiz do CNPJ: os 8 primeiros números, iguais na matriz e nas filiais. Vazio sem CNPJ completo. */
+/**
+ * A raiz do CNPJ: as 8 primeiras posições (números, ou letras e números no CNPJ alfanumérico), iguais na matriz e nas
+ * filiais. Vazio sem CNPJ completo.
+ */
 export function raizDoCnpj(cnpj: string | null | undefined): string {
-  const d = soDigitos(cnpj);
-  return d.length === 14 ? d.slice(0, 8) : '';
+  return raizDoCnpjComum(cnpj);
 }
 
 /**
@@ -567,11 +571,10 @@ export function ehOutraEmpresa(cnpjQuePede: string | null, cnpjDaEmpresa: string
   return !a || !b || a !== b;
 }
 
-/** "11.222.333/0001-00" (o que não tem 14 dígitos sai como veio, sem os espaços das pontas). */
+/** "11.222.333/0001-00" ou "12.ABC.345/01DE-35" (o que não tem a forma do CNPJ sai como veio, sem os espaços das pontas). */
 export function cnpjComMascara(cnpj: string | null | undefined): string | null {
-  const d = soDigitos(cnpj);
-  if (d.length !== 14) return cnpj ? String(cnpj).trim() || null : null;
-  return `${d.slice(0, 2)}.${d.slice(2, 5)}.${d.slice(5, 8)}/${d.slice(8, 12)}-${d.slice(12)}`;
+  if (!FORMA_DO_CNPJ.test(cnpjLimpo(cnpj))) return cnpj ? String(cnpj).trim() || null : null;
+  return mascaraDoCnpj(cnpj);
 }
 
 // ───────────────────────────── a senha ─────────────────────────────
@@ -615,12 +618,12 @@ export type ConfigClique = { ligada: boolean; empresa: string; cnpj: string; mot
  */
 export function lerConfigClique(env: Record<string, string | undefined> = process.env): ConfigClique {
   const empresa = String(env.AUTORIZACAO_DMS_RAZAO_SOCIAL ?? '').trim();
-  const cnpj = soDigitos(env.AUTORIZACAO_DMS_CNPJ);
+  const cnpj = cnpjLimpo(env.AUTORIZACAO_DMS_CNPJ);
   if (String(env.AUTORIZACAO_POR_CLIQUE ?? '').trim() !== 'true') return { ligada: false, empresa, cnpj, motivo: null };
   if (empresa.length < 2 || empresa.length > 200) {
     return { ligada: false, empresa, cnpj, motivo: 'AUTORIZACAO_DMS_RAZAO_SOCIAL precisa ter de 2 a 200 caracteres' };
   }
-  if (cnpj.length !== 14) return { ligada: false, empresa, cnpj, motivo: 'AUTORIZACAO_DMS_CNPJ precisa ter 14 dígitos' };
+  if (!FORMA_DO_CNPJ.test(cnpj)) return { ligada: false, empresa, cnpj, motivo: 'AUTORIZACAO_DMS_CNPJ precisa ter as 14 posições do CNPJ' };
   return { ligada: true, empresa, cnpj, motivo: null };
 }
 

@@ -1,31 +1,17 @@
 import { registerDecorator, ValidationOptions } from 'class-validator';
+import { cnpjValido } from './cnpj';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 // Validadores de documentos e contatos brasileiros (Fase 6).
 // Antes, "CNPJ" aceitava qualquer texto na maioria dos cadastros — só o cadastro
 // da empresa conferia os dígitos. Aqui centralizamos para usar em qualquer DTO.
-// Todos aceitam com ou sem máscara: guardamos e comparamos só os dígitos.
+// Todos aceitam com ou sem máscara: guardamos e comparamos só os dígitos — menos o CNPJ, que desde julho de 2026 também
+// pode ter letras (o CNPJ alfanumérico): a regra dele mora em `common/cnpj.ts` (guardado sem pontuação, em maiúscula).
 
 const digitos = (v: any) => String(v ?? '').replace(/\D/g, '');
 
-// CNPJ: 14 dígitos, não todos iguais, com os 2 dígitos verificadores corretos.
-export function cnpjValido(bruto: any): boolean {
-  const c = digitos(bruto);
-  if (!/^\d{14}$/.test(c) || /^(\d)\1{13}$/.test(c)) return false;
-  const dv = (base: string) => {
-    let soma = 0;
-    let pos = base.length - 7;
-    for (const ch of base) {
-      soma += Number(ch) * pos--;
-      if (pos < 2) pos = 9;
-    }
-    const r = soma % 11;
-    return r < 2 ? 0 : 11 - r;
-  };
-  const d1 = dv(c.slice(0, 12));
-  const d2 = dv(c.slice(0, 12) + String(d1));
-  return c.slice(12) === `${d1}${d2}`;
-}
+// CNPJ: numérico ou com letras, não todas as posições iguais, com os 2 dígitos verificadores corretos (`common/cnpj.ts`).
+export { cnpjValido };
 
 // CPF: 11 dígitos, não todos iguais, com os 2 dígitos verificadores corretos.
 export function cpfValido(bruto: any): boolean {
@@ -67,7 +53,7 @@ function criar(nome: string, fn: (v: any) => boolean, msg: string) {
     });
 }
 
-export const IsCnpj = criar('isCnpj', cnpjValido, 'CNPJ inválido (confira os números).');
+export const IsCnpj = criar('isCnpj', cnpjValido, 'CNPJ inválido (confira os números e as letras).');
 export const IsCpf = criar('isCpf', cpfValido, 'CPF inválido (confira os números).');
 export const IsTelefoneBr = criar(
   'isTelefoneBr',

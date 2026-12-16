@@ -43,6 +43,21 @@ describe('o cadastro pela conversa (O3)', () => {
     expect(conferirCadastro('cadastrar_fornecedor', { nome: 'Rucas', foneDoFornecedor: '1234' })).toHaveProperty('erro');
   });
 
+  it('cadastrar fornecedor com o CNPJ com letras (AG0, C4): guardado sem a pontuação e em maiúscula; o texto que não é CNPJ fica de fora como antes', () => {
+    // O exemplo oficial da Receita Federal (12.ABC.345/01DE-35), também com o rótulo antes.
+    for (const cnpj of ['12.abc.345/01de-35', 'CNPJ: 12.ABC.345/01DE-35']) {
+      const r: any = conferirCadastro('cadastrar_fornecedor', { nome: 'Rucas', cnpj });
+      expect(r.parametros).toMatchObject({ cnpj: '12ABC34501DE35' });
+      expect(r.resumo).toBe('Cadastrar o fornecedor "Rucas", CNPJ 12.ABC.345/01DE-35.');
+    }
+    expect(conferirCadastro('cadastrar_fornecedor', { nome: 'Rucas', cnpj: '12.ABC.345/01DE-36' })).toEqual({
+      erro: 'Esse CNPJ não confere. Diga o CNPJ de novo (os 14 números, ou as letras e os números do CNPJ novo), ou cadastre sem ele.',
+    });
+    // O numérico com o rótulo segue valendo; o texto sem número nenhum é "sem CNPJ".
+    expect((conferirCadastro('cadastrar_fornecedor', { nome: 'Rucas', cnpj: 'CNPJ 11.222.333/0001-81' }) as any).parametros.cnpj).toBe('11222333000181');
+    expect((conferirCadastro('cadastrar_fornecedor', { nome: 'Rucas', cnpj: 'não sei' }) as any).parametros.cnpj).toBeNull();
+  });
+
   it('excluir pedido: diz qual', () => {
     expect(conferirCadastro('excluir_pedido_compra', { pedidoDeCompra: 'Lista do Mister · 23/11 06:12' })).toMatchObject({ parametros: { pedido: 'Lista do Mister · 23/11 06:12' } });
     expect(conferirCadastro('excluir_pedido_compra', {})).toHaveProperty('erro');

@@ -31,6 +31,8 @@ import { MINUTOS_ALERTA_TOTEM, totemDinheiroAPagar } from './totem-a-pagar.query
 import { motivoVendaDesfeita } from '../fiscal/nfce-totem';
 import { FiscalService } from '../fiscal/fiscal.service';
 import { documentoUtilizavel } from '../fiscal/destinatario';
+import { documentoComLetras, MOTIVO_NFCE_CNPJ_COM_LETRAS } from '../fiscal/cnpj-na-nfce';
+import { cnpjComLetras, cnpjLimpo } from '../../common/cnpj';
 import { type CpfNaNota, type MotivoDaEquipe, documentoEscondido, passoDaNota } from './cpf-na-nota';
 import { gravarAvisoCancelamentoTotem, resultadoDoAviso } from '../gogem/aviso-gogem';
 import { GogemAvisoService } from '../gogem/gogem-aviso.service';
@@ -76,6 +78,8 @@ import { type RespostaAoCliente, textoDaResposta } from '../../common/aviso-ao-e
 // Documento do cliente: guardamos só os dígitos, como a NFC-e exige. Formato inválido não é
 // barrado aqui — quem emite confere os dígitos verificadores e trata como ausente se não fechar.
 const soDigitos = (v: unknown) => String(v ?? '').replace(/\D/g, '');
+// O CNPJ com letras (alfanumérico, conferido) fica com as letras, sem a pontuação e em maiúscula; o resto, só os dígitos.
+const documentoGuardado = (v: unknown) => (cnpjComLetras(v) ? cnpjLimpo(v) : soDigitos(v));
 // Pedido ALTERADO (mig 362): o id da alteração vem de quem pede (a mesma alteração mandada duas vezes entra uma vez).
 const UUID_ALTERACAO = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 /**
@@ -1172,7 +1176,8 @@ export class DeliveryService {
         enderecoCidade: norm.enderecoFiscal?.cidade ?? null,
         enderecoUf: norm.enderecoFiscal?.uf ?? null,
         enderecoCep: norm.enderecoFiscal?.cep ?? null,
-        documentoCliente: soDigitos(extra?.documentoCliente ?? norm.documentoCliente) || null,
+        // O CNPJ com letras fica como veio (sem a pontuação, em maiúscula): só os números dele seriam outro documento.
+        documentoCliente: documentoGuardado(extra?.documentoCliente ?? norm.documentoCliente) || null,
         bandeira: extra?.bandeira ?? null,
         // A observação geral: a do nosso cardápio e do robô (`extra`) ou a que o canal manda no pedido (INT-R1-79).
         observacao: textoDaObservacao(extra?.observacao ?? norm.observacao),
@@ -4707,6 +4712,10 @@ export class DeliveryService {
     pedidoId: string,
     dto: { documento: string; trocarANota: boolean; origem: 'robo' | 'equipe'; atorId?: string | null },
   ): Promise<CpfNaNota> {
+    // O CNPJ com letras (alfanumérico) ainda não vai na NFC-e do Regem (`fiscal/cnpj-na-nfce.ts`): recusa com o motivo, antes de
+    // gravar — tirar as letras viraria outro documento.
+    if (documentoComLetras(dto?.documento))
+      throw new BadRequestException({ statusCode: 400, code: 'CNPJ_COM_LETRAS', message: MOTIVO_NFCE_CNPJ_COM_LETRAS });
     const documento = soDigitos(dto?.documento);
     if (!documentoUtilizavel(documento))
       throw new BadRequestException({ statusCode: 400, code: 'DOCUMENTO_INVALIDO', message: 'CPF ou CNPJ inválido: confira os números.' });

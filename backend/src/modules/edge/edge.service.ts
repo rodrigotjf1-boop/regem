@@ -51,6 +51,7 @@ import { CHAVE_DA_RESERVA, ReservaAtualizacao, novaReserva, reservaDe, reservaVa
 import { RespostaDaNuvem, Transporte, chamarANuvem, transportePadrao } from './chamada-a-nuvem';
 import { JanelaDaTelemetria, enviarTelemetria } from './envio-da-telemetria';
 import { ArquivoDeLog, LIMITE_DO_DIAGNOSTICO, montarDiagnostico } from './diagnostico-logs';
+import { trocarCnpjComLetrasNoTexto } from '../../common/cnpj';
 
 const pExecFile = promisify(execFile);
 
@@ -116,8 +117,8 @@ function lerFimDoArquivo(caminho: string, bytes: number): { texto: string; maior
 // LGPD: redige dados pessoais (e-mail/CPF/CNPJ/telefone) de textos de telemetria.
 function redigirPII(s: string | null): string | null {
   if (!s) return s;
-  return s
-    .replace(/[\w.+-]+@[\w-]+\.[\w.-]+/g, '<email>')
+  // O CNPJ com letras (alfanumérico) primeiro — as expressões de dígitos abaixo não o enxergam inteiro.
+  return trocarCnpjComLetrasNoTexto(s.replace(/[\w.+-]+@[\w-]+\.[\w.-]+/g, '<email>'), () => '<cnpj>')
     .replace(/\b\d{2}\.?\d{3}\.?\d{3}\/?\d{4}-?\d{2}\b/g, '<cnpj>')
     .replace(/\b\d{3}\.?\d{3}\.?\d{3}-?\d{2}\b/g, '<cpf>')
     .replace(/\b(?:\+?55\s?)?\(?\d{2}\)?\s?9?\d{4}-?\d{4}\b/g, '<tel>');

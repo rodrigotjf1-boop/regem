@@ -2,6 +2,8 @@ import { BadRequestException, Inject, Injectable, Logger, NotFoundException, OnM
 import { sql } from 'drizzle-orm';
 import { hojeISO, somarDias } from '../../common/data';
 import { sqlUnidade } from '../../common/filtro-unidade';
+import { cnpjLimpo } from '../../common/cnpj';
+import { sqlCnpjLimpo } from '../../common/cnpj-sql';
 import { tipoPelosBytes } from './mister-midia.regras';
 import {
   DadosDoLancamento,
@@ -1022,17 +1024,19 @@ export class MisterDocumentosService implements OnModuleInit {
     cnpj: string | null,
     nome: string | null,
   ): Promise<{ id: string; como: 'cnpj' | 'nome' | 'cnpj_diferente' } | null> {
-    const doc = String(cnpj ?? '').replace(/\D/g, '') || null;
+    // O CNPJ sem a pontuação e em maiúscula dos dois lados — também o com letras (AG0, C4; `sqlCnpjLimpo` = `cnpjLimpo`).
+    const doc = cnpjLimpo(cnpj) || null;
     const nomeLimpo = String(nome ?? '').trim().replace(/\s+/g, ' ').toLowerCase() || null;
     if (!doc && !nomeLimpo) return null;
-    // No `sql` do Drizzle a barra vai dobrada ('\\D'), senão o Postgres recebe 'D'.
+    // No `sql` do Drizzle a barra vai dobrada ('\\s'), senão o Postgres recebe 's'.
+    const cnpjDoCadastro = sqlCnpjLimpo(sql`cnpj`);
     const [f] = linhas(
       await this.db.execute(sql`
-        select id::text as id, (regexp_replace(coalesce(cnpj, ''), '\\D', '', 'g') = ${doc ?? ''}) as "peloCnpj",
-               regexp_replace(coalesce(cnpj, ''), '\\D', '', 'g') as "cnpjCadastrado"
+        select id::text as id, (${cnpjDoCadastro} = ${doc ?? ''}) as "peloCnpj",
+               ${cnpjDoCadastro} as "cnpjCadastrado"
           from fornecedor
          where tenant_id = ${tenantId}::uuid and deleted_at is null
-           and ((${doc}::text is not null and regexp_replace(coalesce(cnpj, ''), '\\D', '', 'g') = ${doc}::text)
+           and ((${doc}::text is not null and ${cnpjDoCadastro} = ${doc}::text)
              or (${nomeLimpo}::text is not null and lower(regexp_replace(trim(nome), '\\s+', ' ', 'g')) = ${nomeLimpo}::text))
          order by 2 desc, created_at
          limit 1`),

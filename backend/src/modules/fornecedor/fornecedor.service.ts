@@ -3,15 +3,24 @@ import { and, asc, eq, inArray, isNull, sql } from 'drizzle-orm';
 import { DRIZZLE, DrizzleDB } from '../../db/drizzle.module';
 import { fornecedor } from '../../db/schema';
 import { uuidDeChave } from '../../common/id-deterministico';
+import { cnpjLimpo } from '../../common/cnpj';
+import { sqlCnpjLimpo } from '../../common/cnpj-sql';
 import { CreateFornecedorDto } from './dto/create-fornecedor.dto';
 
 const chaveValida = (chave: unknown): chave is string => typeof chave === 'string' && /^[A-Za-z0-9_:-]{8,100}$/.test(chave);
 
 /**
+ * O CNPJ como vai ao banco: sem pontuação e com as letras em maiúscula (o CNPJ alfanumérico — `common/cnpj.ts`). Ausente
+ * (`undefined`) continua ausente — no `update`, não mexe na coluna (V16); vazio e `null` ficam como vieram.
+ */
+const cnpjGuardado = (v: string | null | undefined) => (v ? cnpjLimpo(v) : v);
+
+/**
  * O fornecedor já criado com a mesma chave (EST-R1-70, auditoria do Estoque R1b; V149): devolve se é a MESMA intenção — todo
  * campo que as telas mandam (nome, CNPJ, contato, telefone, e-mail, observações), com a mesma leitura (espaços nas pontas e o
- * vazio = não informado; CNPJ e telefone pelos dígitos; e-mail sem maiúsculas) —; senão 409 com o que foi gravado. Antes a chave
- * reusada com outro nome e outro contato respondia sucesso com o cadastro ANTIGO, e a tela tratava "Atacado A" como o que pediu.
+ * vazio = não informado; o CNPJ sem pontuação e em maiúscula — também o com letras —; o telefone pelos dígitos; e-mail sem
+ * maiúsculas) —; senão 409 com o que foi gravado. Antes a chave reusada com outro nome e outro contato respondia sucesso com o
+ * cadastro ANTIGO, e a tela tratava "Atacado A" como o que pediu.
  */
 function mesmoFornecedorOuConflito(ja: typeof fornecedor.$inferSelect | undefined, dto: CreateFornecedorDto) {
   if (!ja) throw new ConflictException({ code: 'FORNECEDOR_JA_CRIADO', message: 'Esta chave já foi usada. Feche e confira o cadastro antes de criar de novo.' });
@@ -20,7 +29,7 @@ function mesmoFornecedorOuConflito(ja: typeof fornecedor.$inferSelect | undefine
   const iguais =
     !ja.deletedAt &&
     texto(ja.nome) === texto(dto.nome) &&
-    digitos(ja.cnpj) === digitos(dto.cnpj) &&
+    (cnpjLimpo(ja.cnpj) || null) === (cnpjLimpo(dto.cnpj) || null) &&
     texto(ja.contato) === texto(dto.contato) &&
     digitos(ja.telefone) === digitos(dto.telefone) &&
     texto(ja.email)?.toLowerCase() === texto(dto.email)?.toLowerCase() &&
@@ -49,7 +58,7 @@ export class FornecedorService {
         ...(id ? { id } : {}),
         tenantId,
         nome: dto.nome,
-        cnpj: dto.cnpj,
+        cnpj: cnpjGuardado(dto.cnpj),
         contato: dto.contato,
         telefone: dto.telefone,
         email: dto.email,
@@ -71,14 +80,16 @@ export class FornecedorService {
     const busca = String(o.busca ?? '').trim().slice(0, 80);
     if (busca) {
       const padrao = `%${busca.replace(/[\\%_]/g, (c) => `\\${c}`)}%`;
-      // O CNPJ pelos DÍGITOS dos dois lados (EST-R1-106 da auditoria do Estoque, 06/12/2026): o cadastro "12.345.678/0001-90" não
-      // achava pela busca "12345678000190" (nem o cadastro só com dígitos pela busca formatada). Só quando a busca é um número (com
-      // ou sem pontuação de CNPJ) — "Atacado 2" segue pelo nome. A mesma leitura do reenvio (`mesmoFornecedorOuConflito`).
-      const digitos = /^[\d\s./-]+$/.test(busca) ? busca.replace(/\D/g, '') : '';
+      // O CNPJ sem a pontuação dos dois lados (EST-R1-106 da auditoria do Estoque, 06/12/2026): o cadastro "12.345.678/0001-90" não
+      // achava pela busca "12345678000190" (nem o cadastro só com dígitos pela busca formatada). Com o CNPJ alfanumérico (AG0, C4),
+      // só os dígitos não bastam: os dois lados sem pontuação e em maiúscula ("12.abc.345" acha o "12ABC34501DE35"). Só quando a
+      // busca tem número e só caracteres de CNPJ — "Atacado 2" segue achando pelo nome (o "ATACADO2" não casa com CNPJ nenhum).
+      // A mesma leitura do reenvio (`mesmoFornecedorOuConflito`).
+      const doc = /\d/.test(busca) && /^[0-9A-Za-z\s./-]+$/.test(busca) ? cnpjLimpo(busca) : '';
       conds.push(
-        digitos
+        doc
           ? sql`(${fornecedor.nome} ilike ${padrao} or coalesce(${fornecedor.cnpj}, '') ilike ${padrao}
-                 or regexp_replace(coalesce(${fornecedor.cnpj}, ''), '[^0-9]', '', 'g') like ${`%${digitos}%`})`
+                 or ${sqlCnpjLimpo(fornecedor.cnpj)} like ${`%${doc}%`})`
           : sql`(${fornecedor.nome} ilike ${padrao} or coalesce(${fornecedor.cnpj}, '') ilike ${padrao})`,
       );
     }
@@ -106,7 +117,7 @@ export class FornecedorService {
       .update(fornecedor)
       .set({
         nome: dto.nome,
-        cnpj: dto.cnpj,
+        cnpj: cnpjGuardado(dto.cnpj),
         contato: dto.contato,
         telefone: dto.telefone,
         email: dto.email,

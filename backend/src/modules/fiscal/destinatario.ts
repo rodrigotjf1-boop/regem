@@ -1,5 +1,6 @@
 import { cnpjValido, cpfValido } from '../../common/validadores-br';
 import { NfceDestinatario, NfceIntermediador, NfceTransportador } from './nfce-xml.builder';
+import { documentoComLetras, MOTIVO_NFCE_CNPJ_COM_LETRAS } from './cnpj-na-nfce';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -110,8 +111,13 @@ export class EmissaoBloqueada extends Error {}
 
 const soDig = (s: any) => String(s ?? '').replace(/\D/g, '');
 
-/** Documento utilizável: existe e os dígitos verificadores fecham. Typo não vira rejeição 237. */
+/**
+ * Documento utilizável: existe e os dígitos verificadores fecham. Typo não vira rejeição 237.
+ * O CNPJ com letras (alfanumérico) ainda não vai na NFC-e do Regem (`cnpj-na-nfce.ts`): não é utilizável — e tirar
+ * as letras nunca vira outro documento.
+ */
 export function documentoUtilizavel(bruto: any): string | null {
+  if (documentoComLetras(bruto)) return null;
   const d = soDig(bruto);
   if (d.length === 11 && cpfValido(d)) return d;
   if (d.length === 14 && cnpjValido(d)) return d;
@@ -152,7 +158,11 @@ export function decidirEmissao(p: {
   if (!documento && Number(p.valorTotal) > limite)
     throw new EmissaoBloqueada(
       `Venda de ${Number(p.valorTotal).toFixed(2)} acima do limite de ${limite.toFixed(2)} para ` +
-        'NFC-e sem identificação do consumidor: informe o CPF ou CNPJ do cliente.',
+        'NFC-e sem identificação do consumidor: ' +
+        // O cliente informou um CNPJ com letras: dizer por que ele não serve, não "informe o documento".
+        (documentoComLetras(pedido?.documentoCliente)
+          ? `${MOTIVO_NFCE_CNPJ_COM_LETRAS} Informe o CPF do cliente.`
+          : 'informe o CPF ou CNPJ do cliente.'),
     );
 
   // ── Endereço da entrega ─────────────────────────────────────────────────────────────────

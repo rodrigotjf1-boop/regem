@@ -39,6 +39,7 @@ import {
   cadastroPendente,
 } from '../db/schema';
 import { AuditoriaService } from '../modules/auditoria/auditoria.service';
+import { cnpjLimpo, cnpjValido } from '../common/cnpj';
 import { consultarCnpjReceita } from '../common/receita-cnpj';
 import { enviarCodigoVerificacao } from '../common/mailer';
 
@@ -107,33 +108,16 @@ export class AuthService {
     return (this.hashDeMentira ??= bcrypt.hash(randomBytes(24).toString('hex'), 12));
   }
 
-  // Onboarding em transação: empresa -> função Presidente -> colaborador admin.
-  // Valida CNPJ pelos dígitos verificadores (14 dígitos, não todos iguais).
-  private cnpjValido(c: string): boolean {
-    if (!/^\d{14}$/.test(c) || /^(\d)\1{13}$/.test(c)) return false;
-    const dv = (base: string) => {
-      let soma = 0;
-      let pos = base.length - 7;
-      for (const ch of base) {
-        soma += Number(ch) * pos--;
-        if (pos < 2) pos = 9;
-      }
-      const r = soma % 11;
-      return r < 2 ? 0 : 11 - r;
-    };
-    const d1 = dv(c.slice(0, 12));
-    const d2 = dv(c.slice(0, 12) + String(d1));
-    return c.slice(12) === `${d1}${d2}`;
-  }
-
   // ===== Cadastro self-service em 2 passos (verificar e-mail ANTES de criar) =====
   // Passo 1: valida tudo, gera código de 6 dígitos e guarda um CADASTRO PENDENTE
   // (sem criar conta). A conta real só nasce no passo 2 (verificarCadastro), então
   // e-mail inválido/de terceiro não cria nada nem "queima" o CNPJ (anti-burla).
+  // O CNPJ pelos dígitos verificadores, numérico ou com letras (o alfanumérico, desde julho de 2026), guardado sem
+  // pontuação e com as letras em maiúscula — a regra única em `common/cnpj.ts` (antes, uma cópia aqui só de números).
   async registrarInicio(dto: RegisterDto) {
-    const cnpj = String(dto.cnpj ?? '').replace(/\D/g, '');
-    if (!this.cnpjValido(cnpj)) {
-      throw new BadRequestException('CNPJ inválido. Confira os 14 dígitos.');
+    const cnpj = cnpjLimpo(dto.cnpj);
+    if (!cnpjValido(cnpj)) {
+      throw new BadRequestException('CNPJ inválido. Confira as 14 posições (números, ou letras e números).');
     }
     const email = String(dto.email ?? '').trim().toLowerCase();
     // Dedup contra contas REAIS (empresa.cnpj / colaborador.email são únicos).

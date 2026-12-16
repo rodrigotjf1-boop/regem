@@ -8,7 +8,7 @@ import { ClienteDmsId } from '../../dms/integracao-dms';
 import { chaveSegredosDisponivel, cifrar, decifrar } from '../../common/cifra-segredo';
 import { ehServidorLocal } from '../../common/modo';
 import { hojeISO } from '../../common/data';
-import { cnpjValido } from '../../common/validadores-br';
+import { cnpjLimpo, cnpjValido } from '../../common/cnpj';
 import {
   VALIDADE_DO_PEDIDO_MS,
   estadoValido,
@@ -226,7 +226,8 @@ export class GraphCliqueService {
     if ('erro' in conjunto) throw new BadRequestException(conjunto.erro);
     const [emp] = await this.rows(sql`select nome, cnpj from empresa where id = ${user.tenantId}::uuid and deleted_at is null`);
     if (!emp) throw new BadRequestException('Empresa não encontrada.');
-    const cnpj = String(emp.cnpj ?? '').replace(/\D/g, '');
+    // Sem pontuação e em maiúscula: o CNPJ com letras (AG0, C4) vai como está — a conta no Graph é achada por ele.
+    const cnpj = cnpjLimpo(emp.cnpj);
     if (!cnpjValido(cnpj)) {
       throw new BadRequestException('Informe o CNPJ da empresa nesta janela antes de ligar: a conta da empresa no DMS Graph nasce e é achada por ele.');
     }

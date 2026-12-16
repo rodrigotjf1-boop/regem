@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useState, type JSX } from 'react';
 import { useRouter } from 'next/navigation';
 import { clearDistToken, distApi, getDistToken, setToken } from '@/lib/api';
+import { cnpjComMascara, cnpjLimpo } from '@/lib/br';
 import { TokensIntegracao } from '@/components/distribuicao/tokens-integracao';
 import { IfoodPeloOrzuni } from '@/components/distribuicao/ifood-pelo-orzuni';
 import { PrecosNa99 } from '@/components/distribuicao/precos-na-99';
@@ -37,6 +38,11 @@ function seloIbpt(s: any) {
   return <span className={`${base} bg-rose-500/15 text-rose-300`}>{s.situacao === 'vencida' ? 'vencida' : 'sem tabela'} — cupom sai sem os tributos</span>;
 }
 function ehTeste(l: any) { return !l.cnpj; } // sem CNPJ = tenant de teste/dev
+// Busca pelo CNPJ sem a pontuação e sem caixa — o CNPJ com letras (alfanumérico) também; só com algum número na busca.
+function cnpjNaBusca(cnpj: unknown, busca: string): boolean {
+  const b = cnpjLimpo(busca);
+  return !!b && /\d/.test(b) && cnpjLimpo(String(cnpj ?? '')).includes(b);
+}
 
 // Status de licença (espelha o licenca.service): valida | a_vencer | vencida.
 function statusLic(l: any): { k: string; label: string; cor: string } {
@@ -357,7 +363,7 @@ export default function DistHome() {
 
   const filtrar = (l: any[]) => l
     .filter((x) => !ocultarTestes || !ehTeste(x))
-    .filter((x) => !busca || String(x.nome).toLowerCase().includes(busca.toLowerCase()) || String(x.cnpj ?? '').includes(busca));
+    .filter((x) => !busca || String(x.nome).toLowerCase().includes(busca.toLowerCase()) || cnpjNaBusca(x.cnpj, busca));
   const filtrarLic = (l: any[]) => filtrar(l).filter((x) => fStatus === 'todas' || statusLic(x).k === fStatus);
 
   const filtroBar = (comStatus: boolean) => (
@@ -407,7 +413,7 @@ export default function DistHome() {
                 <tbody>
                   {frota && filtrar(frota).map((l) => (
                     <tr key={l.id} className="border-t border-slate-800/70">
-                      <td className="p-3"><div className="font-medium">{l.nome}</div><div className="text-xs text-slate-500">{l.cnpj ?? '(teste)'}</div></td>
+                      <td className="p-3"><div className="font-medium">{l.nome}</div><div className="text-xs text-slate-500">{l.cnpj ? cnpjComMascara(l.cnpj) : '(teste)'}</div></td>
                       <td className="p-3"><span className={online(l.ultimoHeartbeat) ? 'text-emerald-400' : 'text-slate-500'}>● {online(l.ultimoHeartbeat) ? 'online' : 'offline'}</span></td>
                       <td className="p-3">{saudeBadges(l)}</td>
                       <td className="p-3">{infraBadges(l)}</td>
@@ -567,7 +573,7 @@ export default function DistHome() {
                     const s = statusLic(l);
                     return (
                       <tr key={l.id} className="border-t border-slate-800/70">
-                        <td className="p-3"><div className="font-medium">{l.nome}</div><div className="text-xs text-slate-500">{l.cnpj ?? '(teste)'}</div></td>
+                        <td className="p-3"><div className="font-medium">{l.nome}</div><div className="text-xs text-slate-500">{l.cnpj ? cnpjComMascara(l.cnpj) : '(teste)'}</div></td>
                         <td className="p-3">
                           {podeAgir ? (
                             <select value={l.plano} onChange={(e) => acaoLicenca(distApi.mudarPlano(l.id, e.target.value))} className="h-8 rounded border border-slate-700 bg-slate-950 px-2 text-xs">
@@ -723,7 +729,7 @@ export default function DistHome() {
               (p) =>
                 !buscaInteg ||
                 String(p.loja ?? '').toLowerCase().includes(buscaInteg.toLowerCase()) ||
-                String(p.cnpj ?? '').includes(buscaInteg),
+                cnpjNaBusca(p.cnpj, buscaInteg),
             );
           return (
           <section className="space-y-3">
@@ -757,7 +763,7 @@ export default function DistHome() {
                 <tbody>
                   {pedidosFiltrados.map((p) => (
                     <tr key={p.integracaoId} className="border-t border-slate-800/70">
-                      <td className="p-3">{p.loja}<div className="text-[11px] text-slate-500">{p.cnpj ?? ''}</div></td>
+                      <td className="p-3">{p.loja}<div className="text-[11px] text-slate-500">{cnpjComMascara(p.cnpj)}</div></td>
                       <td className="p-3 uppercase text-slate-300">{p.canal}</td>
                       <td className="p-3">
                         <button

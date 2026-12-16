@@ -12,6 +12,7 @@
 import { dvModulo11 } from '../modules/fiscal/chave';
 import { chaveUnidade, fatorParaEstoque, proporcaoFixa, unidadesDoProduto, type Conversao } from './conversao-unidade';
 import { custoForaDaFaixa } from './custo-fora-da-faixa';
+import { cnpjDoCampo } from './cnpj';
 
 const soDigitos = (s: unknown) => String(s ?? '').replace(/\D/g, '');
 
@@ -107,7 +108,7 @@ export function instrucoesDaNota(): string {
     'Regras:',
     '- especie: "cupom" para o cupom fiscal (DANFE NFC-e, "Documento Auxiliar da Nota Fiscal de Consumidor Eletrônica"); "nota" para o DANFE da NF-e.',
     '- chave: os 44 dígitos da "chave de acesso", só os números. Se não ler TODOS com certeza, null. Nunca complete dígito.',
-    '- emitente: quem emitiu a nota (o fornecedor, a loja), com o CNPJ só em números. numero: o número da nota (N.º).',
+    '- emitente: quem emitiu a nota (o fornecedor, a loja), com o CNPJ sem a pontuação (só os números; no CNPJ novo, que tem letras, as letras em maiúscula e os números, na ordem). numero: o número da nota (N.º).',
     '- dataEmissao: a data de emissão impressa. valorTotal: o "valor total" (no cupom, o "valor a pagar"), como impresso (ex.: "2.640,00").',
     '- desconto: o desconto total impresso, se houver; senão null. formaPagamento: a forma impressa no cupom (cartão de débito, de crédito, pix, dinheiro); sem ler, null.',
     '- duplicatas: as parcelas da "fatura/duplicata", se houver; sem parcelas (e no cupom), [].',
@@ -165,7 +166,9 @@ export function lerLeituraDaNota(saida: unknown): LeituraDaNota | null {
   const chave = lerChaveDaNfe(j.chave, ['55', '65']);
   const especie: 'nota' | 'cupom' = chave.ok ? (chave.modelo === '65' ? 'cupom' : 'nota') : j.especie === 'cupom' ? 'cupom' : 'nota';
   const forma = String(j.formaPagamento ?? '').trim().toLowerCase() as FormaDoCupom;
-  const cnpj = soDigitos(j.emitenteCnpj);
+  // O CNPJ numérico ou com letras (AG0, C4), sem a pontuação. A chave de acesso segue só de números (`lerChaveDaNfe`): a
+  // chave com letras do leiaute novo (NT 2026.004) não se lê aqui ainda — sem ela, a nota segue sem a conferência da chave.
+  const cnpj = cnpjDoCampo(j.emitenteCnpj);
   const itens: ItemDaNota[] = (Array.isArray(j.itens) ? j.itens : [])
     .slice(0, MAX_ITENS_DA_NOTA)
     .map((x: any) => {
@@ -188,7 +191,7 @@ export function lerLeituraDaNota(saida: unknown): LeituraDaNota | null {
   return {
     chave: chave.ok ? chave.chave : null,
     emitenteNome: texto(j.emitenteNome),
-    emitenteCnpj: cnpj.length === 14 ? cnpj : null,
+    emitenteCnpj: cnpj || null,
     numero: texto(soDigitos(j.numero).replace(/^0+(?=\d)/, ''), 12),
     valorTotalCentavos: centavos(j.valorTotal),
     duplicatas: especie === 'cupom' ? [] : duplicatas,

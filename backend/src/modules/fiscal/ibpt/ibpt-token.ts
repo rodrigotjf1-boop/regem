@@ -9,6 +9,7 @@
 // SQL em string contra o banco de verdade (V6): coberto por `ibpt-token.spec.ts`.
 import { sql } from 'drizzle-orm';
 import { cifrar, decifrar } from '../../../common/cifra-segredo';
+import { sqlCnpjLimpo } from '../../../common/cnpj-sql';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -120,7 +121,7 @@ export type LojaComTokenIbpt = {
 export async function lojasComTokenIbpt(db: any, tenantIds?: string[]): Promise<LojaComTokenIbpt[]> {
   const filtro = tenantIds?.length ? `{${tenantIds.map((t) => t.replace(/[^0-9a-f-]/gi, '')).join(',')}}` : null;
   const r = await db.execute(sql`
-    select fc.tenant_id, fc.unidade_id, upper(fc.uf) as uf, regexp_replace(fc.cnpj, '\\D', '', 'g') as cnpj,
+    select fc.tenant_id, fc.unidade_id, upper(fc.uf) as uf, ${sqlCnpjLimpo(sql`fc.cnpj`)} as cnpj,
            cr.id as credencial_id, cr.ibpt_token_cifrado
       from fiscal_config fc
       join lateral (
@@ -161,7 +162,7 @@ export async function ncmsDaEmpresa(db: any, tenantId: string): Promise<string[]
  */
 export async function emitenteDaLoja(db: any, tenantId: string, unidadeId: string | null) {
   const r = await db.execute(sql`
-    select upper(uf) as uf, regexp_replace(coalesce(cnpj, ''), '\\D', '', 'g') as cnpj from fiscal_config
+    select upper(uf) as uf, ${sqlCnpjLimpo(sql`cnpj`)} as cnpj from fiscal_config
      where tenant_id = ${tenantId} and coalesce(uf, '') <> ''
        and (${unidadeId ?? null}::uuid is null or unidade_id = ${unidadeId ?? null}::uuid or unidade_id is null)
      order by (unidade_id is not distinct from ${unidadeId ?? null}::uuid) desc, (unidade_id is null) desc, unidade_id

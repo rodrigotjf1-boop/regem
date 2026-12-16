@@ -6,6 +6,7 @@
 //    assim mesmo e era gravada como emitida. Documento fiscal não tem padrão: ou o
 //    emitente está completo, ou não se emite.
 
+import { cnpjLimpo, FORMA_DO_CNPJ } from '../../common/cnpj';
 import { regrasDaUf } from './regras-uf';
 
 const soDig = (s: unknown) => String(s ?? '').replace(/\D/g, '');
@@ -15,7 +16,8 @@ type Campo = { chave: string; rotulo: string; ok: (c: any) => boolean };
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
 const CAMPOS: Campo[] = [
-  { chave: 'cnpj', rotulo: 'CNPJ', ok: (c) => soDig(c.cnpj).length === 14 },
+  // As 14 posições (o CNPJ com letras também: quem recusa a emissão dele, com o motivo, é `emitenteForaDaNfce`).
+  { chave: 'cnpj', rotulo: 'CNPJ', ok: (c) => FORMA_DO_CNPJ.test(cnpjLimpo(c.cnpj)) },
   { chave: 'razaoSocial', rotulo: 'razão social', ok: (c) => !!String(c.razaoSocial ?? '').trim() },
   { chave: 'ie', rotulo: 'inscrição estadual', ok: (c) => !!String(c.ie ?? '').trim() },
   { chave: 'uf', rotulo: 'UF', ok: (c) => String(c.uf ?? '').trim().length === 2 },

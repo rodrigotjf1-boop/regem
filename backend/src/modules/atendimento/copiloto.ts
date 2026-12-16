@@ -1,5 +1,6 @@
 import { BadRequestException } from '@nestjs/common';
 import { horaNoFuso } from '../../common/data';
+import { trocarCnpjComLetrasNoTexto } from '../../common/cnpj';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -38,10 +39,9 @@ export function lerPedidoDeSugestao(dto: unknown): { mensagens: MensagemDoCaso[]
   return { mensagens, prontas };
 }
 
-/** O mínimo de dado ao modelo: telefone, e-mail, CPF e número longo (cartão, Pix) saem da conversa. */
+/** O mínimo de dado ao modelo: telefone, e-mail, CPF, CNPJ com letras e número longo (cartão, Pix) saem da conversa. */
 export function mascarar(texto: string): string {
-  return texto
-    .replace(/[\w.+-]+@[\w-]+\.[\w.-]+/g, '[e-mail]')
+  return trocarCnpjComLetrasNoTexto(texto.replace(/[\w.+-]+@[\w-]+\.[\w.-]+/g, '[e-mail]'), () => '[documento]')
     .replace(/\b\d{3}\.?\d{3}\.?\d{3}-?\d{2}\b/g, '[documento]')
     .replace(/\+?\(?\d[\d\s().-]{8,}\d/g, '[número]');
 }

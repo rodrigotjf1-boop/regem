@@ -1,5 +1,6 @@
 import { MODELO_DA_FOTO_DO_MISTER } from './mister-midia.regras';
 import { numerosDosResultados, valoresSemConta } from './mister-agente.regras';
+import { temCnpjComLetrasNoTexto } from '../../common/cnpj';
 
 // OS NÚMEROS DA IMAGEM DO DMS GRAPH (versão 10, fase C10a — o teste da imagem; aprovada pelo dono em 25/11/2026,
 // `docs/plano-mister.md` § "Versão 10", protótipo `mockups/regem-mister-v10.html`, "No celular" › "Mostrar em imagem").
@@ -178,6 +179,7 @@ export function pareceDadoPessoalNaImagem(t: string): boolean {
     /[^\s@]+@[^\s@]+\.[^\s@]+/.test(s) ||
     /\b\d{3}\.?\d{3}\.?\d{3}-\d{2}\b/.test(s) ||
     /\b\d{2}\.?\d{3}\.?\d{3}\/\d{4}-?\d{2}\b/.test(s) ||
+    temCnpjComLetrasNoTexto(s) || // o CNPJ com letras (alfanumérico)
     /(?:\+?55\s?)?\(?\b\d{2}\)?\s?9?\d{4}[-\s]\d{4}\b/.test(s) ||
     /\d{10,}/.test(s)
   );

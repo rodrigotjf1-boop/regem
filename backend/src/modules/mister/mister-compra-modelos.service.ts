@@ -4,6 +4,7 @@ import { DRIZZLE, DrizzleDB } from '../../db/drizzle.module';
 import { AuditoriaService } from '../auditoria/auditoria.service';
 import { MisterConversaConfigService } from './mister-conversa-config.service';
 import { chaveDoApelido, type UltimaVez } from './mister-compra-modelos';
+import { sqlCnpjLimpo } from '../../common/cnpj-sql';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -15,8 +16,8 @@ import { chaveDoApelido, type UltimaVez } from './mister-compra-modelos';
 
 const linhas = (r: any) => (r?.rows ?? r ?? []) as any[];
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-/** O fornecedor do modelo é o CNPJ como a nota leu (só dígitos). */
-const FORNECEDOR = /^\d{8,14}$/;
+/** O fornecedor do modelo é o CNPJ como a nota leu: só dígitos, ou o CNPJ com letras (AG0, C4), sem pontuação e em maiúscula. */
+const FORNECEDOR = /^(\d{8,14}|[0-9A-Z]{12}\d{2})$/;
 const MAX_FATOR = 100_000;
 export const PARADO_DIAS = 60;
 export const MAX_MODELOS = 200;
@@ -92,7 +93,7 @@ export class MisterCompraModelosService {
         select d.fornecedor_cnpj as fornecedor,
                coalesce((select f.nome from fornecedor f
                           where f.tenant_id = d.tenant_id and f.deleted_at is null
-                            and regexp_replace(coalesce(f.cnpj, ''), '[^0-9]', '', 'g') = d.fornecedor_cnpj
+                            and ${sqlCnpjLimpo(sql`f.cnpj`)} = d.fornecedor_cnpj
                           order by f.nome limit 1),
                         max(d.fornecedor_nome)) as nome,
                count(*)::int as produtos,
@@ -143,7 +144,7 @@ export class MisterCompraModelosService {
     const [f] = linhas(
       await this.db.execute(sql`
         select nome from fornecedor
-         where tenant_id = ${tenantId}::uuid and deleted_at is null and regexp_replace(coalesce(cnpj, ''), '[^0-9]', '', 'g') = ${fornecedor}
+         where tenant_id = ${tenantId}::uuid and deleted_at is null and ${sqlCnpjLimpo(sql`cnpj`)} = ${fornecedor}
          order by nome limit 1`),
     );
     return {

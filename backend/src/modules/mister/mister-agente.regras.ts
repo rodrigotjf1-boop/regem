@@ -695,7 +695,7 @@ const CAMPOS_DA_ACAO = {
       novoNome: { type: 'string', description: 'Para alterar_insumo: o nome novo.' },
       conversaoDe: { type: 'string', description: 'Para alterar_insumo: a medida da compra (caixa, fardo, pacote).' },
       conversaoQuantas: { type: 'number', description: 'Para alterar_insumo: quanto da medida do estoque vem em 1 conversaoDe (caixa com 20 → 20).' },
-      cnpj: { type: 'string', description: 'Para cadastrar_fornecedor: o CNPJ, se a pessoa disser.' },
+      cnpj: { type: 'string', description: 'Para cadastrar_fornecedor: o CNPJ, se a pessoa disser (os 14 números; o CNPJ novo também tem letras — mande as letras e os números como ditos).' },
       foneDoFornecedor: { type: 'string', description: 'Para cadastrar_fornecedor ou mudar_fornecedor: o telefone com DDD, se a pessoa disser.' },
       contato: { type: 'string', description: 'Para cadastrar_fornecedor ou mudar_fornecedor: o nome de quem atende, se a pessoa disser.' },
       pedidoDeCompra: { type: 'string', description: 'Para excluir_pedido_compra, pedido_enviado e mudar_previsao: o nome do pedido ou o fornecedor (e a hora "HH:MM" quando há dois iguais).' },

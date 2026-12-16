@@ -347,7 +347,9 @@ export class IbptService implements OnApplicationBootstrap {
     } catch (e) {
       if (e instanceof ConsultaIbptRecusada)
         throw new BadRequestException(
-          `O IBPT recusou este token para o CNPJ ${cnpj}. Confira se a empresa cadastrada no site do IBPT tem este CNPJ e copie o token de novo.`,
+          `O IBPT recusou este token para o CNPJ ${cnpj}. Confira se a empresa cadastrada no site do IBPT tem este CNPJ e copie o token de novo.` +
+            // O CNPJ com letras (alfanumérico): o IBPT pode ainda não aceitar — dizer, em vez de só "confira".
+            (/[A-Z]/.test(cnpj) ? ' Este CNPJ tem letras, e o IBPT pode ainda não aceitar o CNPJ alfanumérico.' : ''),
         );
       if (!(e instanceof IbptIndisponivel)) throw e;
       verificacao = { status: 'erro', mensagem: `Guardado sem testar: ${e.message} Confiro de novo amanhã.` };
