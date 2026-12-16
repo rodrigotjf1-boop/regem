@@ -17,6 +17,49 @@
 > inclusive (no 1.30.19, até o #1715) — a loja que só atualiza pelo ícone não tem nada disto. O que entrou DEPOIS do `.exe`
 > 1.30.20 vem marcado "**depois do `.exe` 1.30.20**"; o marcado "depois do `.exe` 1.30.19" está no 1.30.20.
 
+- **O CNPJ com letras (alfanumérico) aceito em todo o Regem (16/12; ramo `fix/ag0-bloco4`; sem migration) — depois do `.exe`
+  1.30.20; pede `.zip` (a API e a tela do servidor da loja; o edge e o daemon não mudaram).** A regra única em
+  `common/cnpj.ts` (a tela espelha em `lib/br.ts`): o CNPJ de 14 posições com letras nas 12 primeiras e os 2 dígitos
+  verificadores pela conta da Receita (ASCII − 48), guardado sem a pontuação e em maiúscula; o numérico continua igual. Passam
+  a aceitar o criar conta, o CNPJ da empresa, os fornecedores (e a busca), a Configuração fiscal, o certificado A1, o boleto e
+  a nota lidos pelo Mister, o cadastro de fornecedor pela conversa, os cliques do DMS Graph e do Orzuni, o documento do cliente
+  dos canais e do totem; os limpadores de dado pessoal escondem também o CNPJ com letras. **A NFC-e ainda não** (leiaute da NT
+  2026.004, vigência a confirmar — `docs/cupom-fiscal.md`, P28): o emitente com letras recusa a emissão com o motivo, e o
+  cliente com CNPJ com letras não vai na nota (o cardápio, o atendente e o painel recusam na hora, com o motivo). Sem `.exe`.
+
+- **A trava por conta nas senhas e o segundo fator obrigatório no console da distribuição (16/12; ramo `fix/ag0-bloco3`;
+  mig 578, LOJA E NUVEM) — depois do `.exe` 1.30.20; pede `.zip` (a API e a tela do servidor da loja; o edge e o daemon não
+  mudaram — a `senha_tentativa` não tem `tenant_id` e fica fora da varredura do sync, como a `sessao_encerrada`).** A **578**
+  vai para a NUVEM ANTES do merge; na loja, chega com o `.zip` (sem a tabela, a senha é conferida como antes, com o aviso no
+  log). O login (nuvem e servidor da loja) e a conta que instala ou autoriza o servidor da loja travam a conta por 15 min
+  depois de 10 senhas erradas seguidas (a recusa genérica de sempre; a falha na auditoria); a troca da própria senha e toda
+  "senha do gestor" (cancelar, reabrir, despachar sem estações, sangria, liberar a tela do KDS, entrega sem o código, a parte
+  recebida por fora da maquininha…) travam para quem pede depois de 5 erradas em 15 min, por 15 min (423 com o prazo); o
+  console da distribuição (só nuvem, vale no deploy do merge) pede o segundo fator sempre — quem ainda não o tem cadastra na
+  própria entrada — e registra a senha e o código errados na auditoria da distribuição. Sem `.exe`.
+
+- **"NÃO É DOCUMENTO FISCAL" no papel que não é a nota, e sem "Inutilizar" no AC, na BA e em SP (16/12; ramo
+  `fix/ag0-bloco1`; sem migration) — depois do `.exe` 1.30.20; pede `.zip` (servidor e tela; o edge e o daemon não
+  mudaram).** (1) A via do cliente do balcão e do totem, a via do delivery e a comanda do entregador trocam "Este documento
+  nao tem valor fiscal" por "NÃO É DOCUMENTO FISCAL", sempre em negrito e na linha dele (o campo fica fixo nos perfis do
+  cliente; o perfil gravado pela loja não o esconde); a via sem perfil e o cupom pelo navegador também. A térmica com página de
+  código imprime o acento; sem ela, sai "NAO E DOCUMENTO FISCAL". (2) `POST /fiscal/inutilizar` recusa com 422 no Acre, na
+  Bahia e em São Paulo (NT 2023.002 v1.02, serviço desligado desde 11/11/2026), e a tela de notas tira o botão com o motivo.
+  Na mesma PR, só na nuvem: o resumo e as ideias da semana do Mister com espaço para o texto inteiro, e o relatório que não
+  sai vira aviso ao suporte da DMS.
+
+- **Os dados pessoais do colaborador e o domingo das empregadas na Escala (15/12; ramo `fix/escala-domingo-quinzenal`;
+  migs 576, SÓ NUVEM, e 577, LOJA E NUVEM) — depois do `.exe` 1.30.20; pede `.zip` E `.exe` (o `sync-daemon.mjs` e o
+  `sync-config.ts` mudaram: a tabela nova que desce e a só-nuvem classificadas).** A contabilidade da loja piloto mandou seguir
+  o art. 386 da CLT: para as empregadas, a folga num domingo pelo menos 1 vez a cada 2 semanas. A **576** (`colaborador_dados_pessoais`:
+  CPF, sexo e nascimento; só nuvem, não sincroniza) e a **577** (`colaborador_regra_trabalho`: o sinal `domingo_quinzenal`, gravado
+  só pela nuvem, DESCE ao servidor da loja) vão para a NUVEM ANTES do merge; a 577 chega à loja com o `.zip` (o daemon antigo
+  pula a tabela que ainda não existe e não anda o cursor; com o `.zip`, o histórico desce inteiro — `TABELAS_DESDE_ZERO`).
+  As rotas `GET`/`PUT /colaboradores/:id/dados-pessoais` são `@CloudOnly` (no servidor da loja, a tela diz que se informam pelo
+  Regem na internet); a escala da loja avisa o 2º domingo da empregada assim que o sinal desce. Cadastros › Colaboradores ganha a
+  parte "Dados pessoais" (presidente e gerente) e o "Gerar escala" mostra a prévia com o sinal. No servidor da loja: o `.zip` leva
+  a tela, a API (a escala lê o sinal) e a 577; o `.exe` leva o daemon com a classificação nova (sem ela, a reinstalação TRAVA ao
+  achar a `colaborador_regra_trabalho` com dado — por desenho).
 - **A Escala com a jornada de 42 horas e 2 folgas por semana (14/12; ramo `fix/escala-42h-2-folgas`; sem migration) —
   depois do `.exe` 1.30.20; vai no `.zip` (a API e a tela do servidor da loja); a nuvem vale no deploy do merge.** A
   Emenda Constitucional 141/2026 começa em 16/12/2026: as regras da escala (`common/regras-escala.ts`, com a cópia da tela

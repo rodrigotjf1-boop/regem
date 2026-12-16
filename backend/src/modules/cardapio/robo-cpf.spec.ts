@@ -29,6 +29,10 @@ describe('o CPF na nota — os textos do atendente', () => {
     expect(textoDoDocumentoRecusado('invalido')).toBe('Esse CPF não confere 🤔 Pode mandar os 11 números de novo?');
     expect(textoDoDocumentoRecusado('sem_documento')).toContain('Só os 11 números');
     expect(textoDoDocumentoRecusado('varios')).toContain('mais de um número');
+    // O CNPJ com letras (AG0, C4): a NFC-e do Regem ainda não sai com ele — o motivo, e o CPF como saída.
+    expect(textoDoDocumentoRecusado('cnpj_com_letras')).toBe(
+      'A nota fiscal ainda não sai com CNPJ com letras 😕 Se quiser, mande o CPF para a nota (os 11 números).',
+    );
   });
 
   it('montando o pedido (o protótipo: "Anotado! CPF na nota: ***.456.789-** ✅")', () => {

@@ -3,7 +3,8 @@ import { and, eq, isNull, or, sql } from 'drizzle-orm';
 import { DRIZZLE, DrizzleDB } from '../../db/drizzle.module';
 import { empresa } from '../../db/schema';
 import { AuthUser } from '../../auth/auth-user';
-import { cnpjValido } from '../../common/validadores-br';
+import { cnpjLimpo, cnpjValido } from '../../common/cnpj';
+import { sqlCnpjLimpo } from '../../common/cnpj-sql';
 import { consultarCnpjReceita } from '../../common/receita-cnpj';
 import { AuditoriaService } from '../auditoria/auditoria.service';
 import { CreateEmpresaDto } from './dto/create-empresa.dto';
@@ -29,10 +30,11 @@ export class EmpresaService {
    * a Receita (só barra o que a Receita diz que não existe ou está baixado; fora do ar, não barra). Outra empresa com o
    * mesmo número: o índice único `empresa_cnpj_key` recusa (23505 → 409, V24). Grava só se a empresa AINDA está sem
    * CNPJ (gravação condicional: duas abas não trocam um pelo outro); trocar um CNPJ que já existe é do suporte da DMS.
-   * Fica na auditoria. Guardado só com os 14 números, como no cadastro.
+   * Fica na auditoria. Guardado sem pontuação, como no cadastro: os 14 números, ou as letras (em maiúscula) e os números do
+   * CNPJ alfanumérico (AG0, C4 — `common/cnpj.ts`).
    */
   async informarCnpj(user: AuthUser, bruto: unknown): Promise<{ cnpj: string }> {
-    const cnpj = String(bruto ?? '').replace(/\D/g, '');
+    const cnpj = cnpjLimpo(bruto);
     if (!cnpjValido(cnpj)) throw new BadRequestException('Confira o CNPJ: os dígitos não batem.');
     const atual = await this.findOne(user.tenantId);
     if (cnpjValido(atual.cnpj)) throw new ConflictException(CNPJ_JA_EXISTE);
@@ -48,7 +50,7 @@ export class EmpresaService {
           and(
             eq(empresa.id, user.tenantId),
             isNull(empresa.deletedAt),
-            or(isNull(empresa.cnpj), sql`length(regexp_replace(${empresa.cnpj}, '\\D', '', 'g')) <> 14`),
+            or(isNull(empresa.cnpj), sql`length(${sqlCnpjLimpo(empresa.cnpj)}) <> 14`),
           ),
         )
         .returning({ id: empresa.id });
@@ -73,7 +75,11 @@ export class EmpresaService {
   }
 
   async create(dto: CreateEmpresaDto) {
-    const [row] = await this.db.insert(empresa).values(dto).returning();
+    // O CNPJ guardado sem pontuação e em maiúscula (também o com letras — `common/cnpj.ts`); vazio fica como veio.
+    const [row] = await this.db
+      .insert(empresa)
+      .values({ ...dto, ...(dto.cnpj ? { cnpj: cnpjLimpo(dto.cnpj) } : {}) })
+      .returning();
     return row;
   }
 

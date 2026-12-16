@@ -2,7 +2,7 @@ import { Injectable, Logger, OnModuleInit, Optional } from '@nestjs/common';
 import { Cron, CronExpression } from '@nestjs/schedule';
 import { ehServidorLocal } from '../../common/modo';
 import { IaEmpresaService } from '../ia/ia-empresa.service';
-import { FERRAMENTA_DAS_REGRAS, FERRAMENTA_DO_QUE_FALTA, MotivoSemResposta, TETOS, TEXTOS_DO_AGENTE, blocoDaConversa, ehConsulta, filtrarSaida, fraseDoMotivo, TrocaDaMemoria, juntarPerguntas, linhasDasCitadas, semLinksNoTexto, semValoresNoTexto } from './mister-agente.regras';
+import { FERRAMENTA_DAS_REGRAS, FERRAMENTA_DO_QUE_FALTA, MotivoSemResposta, SAIDA_DO_RELATORIO, TETOS, TEXTOS_DO_AGENTE, blocoDaConversa, ehConsulta, filtrarSaida, fraseDoMotivo, TrocaDaMemoria, juntarPerguntas, linhasDasCitadas, semLinksNoTexto, semValoresNoTexto } from './mister-agente.regras';
 import { EscopoDoMister, MisterFerramentasService } from './mister-ferramentas.service';
 import { MisterFilaService, PerguntaNaFila, Trilha } from './mister-fila.service';
 import { FimDaPergunta, Vagas, cacheDeUmaHora, modeloDasAnalises, modeloDasPerguntas, responderComFerramentas } from './mister-laco';
@@ -458,6 +458,8 @@ export class MisterAgenteService implements OnModuleInit {
         modeloDaTarefa: iaForteNasTarefas && tarefaAberta && !opcoes.recurso ? modeloDasAnalises() : null,
         instrucoes,
         recurso: opcoes.recurso,
+        // ERR-1791: o relatório (texto longo) com o teto, o esforço e o prazo dele; a pergunta segue com os de sempre.
+        saida: opcoes.recurso ? SAIDA_DO_RELATORIO : undefined,
         // H1: a marca de 1 hora nas instruções só com `MISTER_CACHE_1H=1` (nasce desligada) e só nas perguntas.
         cacheLongo: cacheDeUmaHora() && !opcoes.recurso,
         conversa: blocoDaConversa({

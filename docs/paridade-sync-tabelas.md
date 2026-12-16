@@ -175,6 +175,10 @@ Pedido do dono de 22–23/10: as mudanças de configuração feitas no servidor 
 - `empresa`, `modulo_ativacao` e `fiscal_config` — no servidor da loja, a rota de gravação é `@CloudOnly` e a tela fica
   só leitura;
 - `bot_regra`, `feriado`, `cupom`, `encomenda_*`, `banner`, `pedido_logistica` e `pedido_chegada` (o "Cheguei" da retirada, mig 354; filtrada pela loja) — só a nuvem escreve nelas.
+- `colaborador_regra_trabalho` (mig 577, 15/12/2026): o sinal do domingo a cada 2 semanas das empregadas (CLT, art. 386), que a
+  nuvem deriva do sexo dos dados pessoais e grava junto — a escala do servidor da loja lê o sinal sem ter os dados. Uma linha
+  por pessoa (o `id` é o da pessoa), inteira em toda loja (cadastro, sem filtro de loja). Os dados pessoais
+  (`colaborador_dados_pessoais`, mig 576) são só-nuvem (`SO_NUVEM`) e nunca descem.
 
 ### 2.5 Fila de trabalho — referência completa
 

@@ -1,4 +1,4 @@
-import { cnpjValido } from '../../common/validadores-br';
+import { cnpjComMascara, cnpjDoCampo, cnpjValido } from '../../common/cnpj';
 import { pareceConversa } from '../../common/duvida-da-nota';
 import { normalizarUnidade } from '../estoque/unidades';
 
@@ -79,12 +79,14 @@ export function conferirCadastro(acao: ParametrosDeCadastro['acao'], en: Record<
   if (acao === 'cadastrar_fornecedor') {
     const nome = texto(en.nome);
     if (!nomeValido(nome)) return { erro: 'Diga o nome do fornecedor.' };
-    const cnpjDito = texto(en.cnpj).replace(/\D/g, '');
-    if (cnpjDito && (cnpjDito.length !== 14 || !cnpjValido(cnpjDito))) return { erro: 'Esse CNPJ não confere. Diga os 14 números de novo, ou cadastre sem ele.' };
+    // O CNPJ dito, sem a pontuação e em maiúscula — também o com letras (AG0, C4); o rótulo "CNPJ:" antes não atrapalha. O
+    // que não tem a forma do CNPJ segue lido pelos números, como antes ("não sei" = sem CNPJ; 13 números = não confere).
+    const cnpjDito = cnpjDoCampo(texto(en.cnpj)) || texto(en.cnpj).replace(/\D/g, '');
+    if (cnpjDito && !cnpjValido(cnpjDito)) return { erro: 'Esse CNPJ não confere. Diga o CNPJ de novo (os 14 números, ou as letras e os números do CNPJ novo), ou cadastre sem ele.' };
     const telefone = texto(en.foneDoFornecedor).replace(/\D/g, '');
     if (telefone && (telefone.length < 10 || telefone.length > 13)) return { erro: 'O telefone vai com o DDD (10 ou 11 números).' };
     const contato = opcional(en.contato, 60);
-    const partes = [...(cnpjDito ? [`CNPJ ${cnpjDito.replace(/^(\d{2})(\d{3})(\d{3})(\d{4})(\d{2})$/, '$1.$2.$3/$4-$5')}`] : []), ...(contato ? [`contato ${contato}`] : []), ...(telefone ? ['com o telefone'] : [])];
+    const partes = [...(cnpjDito ? [`CNPJ ${cnpjComMascara(cnpjDito)}`] : []), ...(contato ? [`contato ${contato}`] : []), ...(telefone ? ['com o telefone'] : [])];
     return {
       parametros: { acao, nome, cnpj: cnpjDito || null, telefone: telefone || null, contato },
       resumo: `Cadastrar o fornecedor "${nome}"${partes.length ? `, ${partes.join(', ')}` : ''}.`,

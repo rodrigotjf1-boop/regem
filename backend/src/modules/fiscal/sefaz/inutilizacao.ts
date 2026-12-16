@@ -1,6 +1,7 @@
 import { DOMParser, XMLSerializer } from '@xmldom/xmldom';
 import { CertificadoCliente, campo, chamarSefaz } from './soap';
 import { urlServicoNfce } from './webservices';
+import { cnpjDaNfce } from '../cnpj-na-nfce';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -22,6 +23,24 @@ import { urlServicoNfce } from './webservices';
 //
 // ⚠️ É IRREVERSÍVEL: homologada, aquela faixa nunca mais pode virar nota. Quem chama tem de
 // garantir que não há documento válido dentro dela.
+
+// AS UFs QUE DESLIGARAM O SERVIÇO. A NT 2023.002 v1.02 (Portal Nacional da NF-e, 27/10/2026) desliga
+// a inutilização de numeração no Acre, na Bahia e em São Paulo — em produção desde 11/11/2026: o
+// pedido volta com erro. Nessas UFs o Regem não oferece a ação: a tela a desliga com o motivo e a
+// API recusa antes de montar, assinar ou gravar o pedido (`inutilizacaoDesligada`).
+export const UFS_SEM_INUTILIZACAO: Readonly<Record<string, string>> = {
+  AC: 'do Acre',
+  BA: 'da Bahia',
+  SP: 'de São Paulo',
+};
+
+/** O motivo de a UF não aceitar mais a inutilização, ou `null` quando ela aceita. */
+export function inutilizacaoDesligada(uf: unknown): string | null {
+  const nome = UFS_SEM_INUTILIZACAO[String(uf ?? '').trim().toUpperCase()];
+  return nome
+    ? `A SEFAZ ${nome} desligou a inutilização de números desde 11/11/2026 (NT 2023.002 v1.02): o pedido voltaria com erro.`
+    : null;
+}
 
 export type ResultadoInutilizacao =
   | { situacao: 'homologada'; cStat: string; xMotivo: string; protocolo: string; dhRecbto: string | null; procInutNFe: string }
@@ -49,7 +68,7 @@ export function idInutilizacao(p: {
     'ID' +
     zero(p.codigoUf, 2) +
     zero(p.ano2, 2) +
-    zero(p.cnpj, 14) +
+    zero(cnpjDaNfce(p.cnpj), 14) + // com letras, recusa com o motivo (`cnpj-na-nfce.ts`)
     zero(p.modelo ?? '65', 2) +
     zero(p.serie, 3) +
     zero(p.numeroInicial, 9) +
@@ -80,7 +99,7 @@ export function montarInutNFe(p: {
     `<infInut Id="${id}">` +
     `<tpAmb>${amb}</tpAmb><xServ>INUTILIZAR</xServ>` +
     `<cUF>${zero(p.codigoUf, 2)}</cUF><ano>${zero(p.ano2, 2)}</ano>` +
-    `<CNPJ>${soDig(p.cnpj)}</CNPJ><mod>${zero(p.modelo ?? '65', 2)}</mod>` +
+    `<CNPJ>${cnpjDaNfce(p.cnpj)}</CNPJ><mod>${zero(p.modelo ?? '65', 2)}</mod>` +
     `<serie>${Number(p.serie)}</serie>` +
     `<nNFIni>${Number(p.numeroInicial)}</nNFIni><nNFFin>${Number(p.numeroFinal)}</nNFFin>` +
     `<xJust>${just.replace(/[<>&]/g, (c) => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;' }[c] as string))}</xJust>` +

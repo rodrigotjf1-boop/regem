@@ -7,6 +7,7 @@ import {
   Injectable,
   Logger,
   NotFoundException,
+  UnprocessableEntityException,
 } from '@nestjs/common';
 import { Cron } from '@nestjs/schedule';
 import { and, eq, inArray, sql } from 'drizzle-orm';
@@ -69,6 +70,8 @@ import {
 } from './destinatario';
 import { FiscalTransmitter, escolherTransmissor } from './transmitter';
 import { camposFaltando, urlConsultaChave, urlConsultaQr } from './emitente';
+import { documentoComLetras, emitenteForaDaNfce } from './cnpj-na-nfce';
+import { cnpjLimpo } from '../../common/cnpj';
 import { competenciaChave, dhEmiSefaz } from './fuso-fiscal';
 import { idFiscalSerie } from '../../common/id-deterministico';
 import { ehServidorLocal } from '../../common/modo';
@@ -87,7 +90,7 @@ import { UfSemAutorizador, qrVersaoNfce } from './sefaz/webservices';
 import { assinarNfe } from './assinatura';
 import { responsavelTecnico } from './responsavel-tecnico';
 import { SituacaoNaSefaz, consultarSituacaoNfce } from './sefaz/consulta-protocolo';
-import { inutilizarNfce, montarInutNFe } from './sefaz/inutilizacao';
+import { inutilizacaoDesligada, inutilizarNfce, montarInutNFe } from './sefaz/inutilizacao';
 import {
   PRAZO_CANCELAMENTO_MINUTOS,
   PRAZO_CANC_SUBST_HORAS,
@@ -228,7 +231,8 @@ export class FiscalService {
       crt: dto.crt != null ? Number(dto.crt) : undefined,
       serie: dto.serie != null ? Number(dto.serie) : undefined,
       serieNuvem: dto.serieNuvem != null ? Number(dto.serieNuvem) : undefined,
-      cnpj: dto.cnpj,
+      // Sem a pontuação e em maiúscula (o CNPJ com letras também — AG0, C4); ausente mantém (V16).
+      cnpj: typeof dto.cnpj === 'string' ? cnpjLimpo(dto.cnpj) : dto.cnpj,
       razaoSocial: dto.razaoSocial,
       nomeFantasia: dto.nomeFantasia,
       ie: dto.ie,
@@ -1652,10 +1656,15 @@ export class FiscalService {
       else lista.push({ inicio: numero, fim: numero });
       porSerie.set(serieN, lista);
     }
+    // A UF que desligou a inutilização (NT 2023.002 v1.02 — `inutilizacaoDesligada`): o número continua sem nota e na
+    // lista, mas sem a ação; a tela e o Mister leem o motivo aqui.
+    const desligada = linhas.length ? inutilizacaoDesligada((await this.configRaw(tenantId, unidadeId))?.uf) : null;
     return [...porSerie.entries()].map(([s, faixas]) => ({
       serie: s,
       total: faixas.reduce((n, f) => n + (f.fim - f.inicio + 1), 0),
       faixas: faixas.map((f) => ({ ...f, quantidade: f.fim - f.inicio + 1 })),
+      inutilizavel: !desligada,
+      ...(desligada ? { motivoSemInutilizacao: desligada } : {}),
     }));
   }
 
@@ -1669,6 +1678,14 @@ export class FiscalService {
     dto: { unidadeId?: string | null; serie: number; numeroInicial: number; numeroFinal: number; justificativa: string },
   ) {
     const unidadeId = await this.resolverUnidadeEmissao(tenantId, dto.unidadeId ?? null);
+    const cfg: any = await this.configRaw(tenantId, unidadeId);
+    if (!cfg) throw new BadRequestException('Configure o fiscal desta unidade.');
+    // No Acre, na Bahia e em São Paulo a SEFAZ desligou o serviço (NT 2023.002 v1.02, desde 11/11/2026): recusa antes de
+    // conferir a faixa, montar, assinar e gravar — o registro "pendente" ainda barraria a faixa num pedido seguinte.
+    const desligada = inutilizacaoDesligada(cfg.uf);
+    if (desligada)
+      throw new UnprocessableEntityException({ statusCode: 422, code: 'INUTILIZACAO_DESLIGADA_NA_UF', message: desligada });
+
     const serie = Number(dto.serie);
     const ini = Number(dto.numeroInicial);
     const fim = Number(dto.numeroFinal);
@@ -1679,9 +1696,6 @@ export class FiscalService {
       throw new BadRequestException('Faixa inválida: informe número inicial e final, do menor para o maior.');
     if (justificativa.length < 15)
       throw new BadRequestException('A justificativa precisa de ao menos 15 caracteres (exigência da SEFAZ).');
-
-    const cfg: any = await this.configRaw(tenantId, unidadeId);
-    if (!cfg) throw new BadRequestException('Configure o fiscal desta unidade.');
 
     // 1) Nenhum número da faixa pode ter documento válido. Inutilizar por cima de nota
     //    autorizada é perda de documento fiscal, e não há como desfazer.
@@ -1860,6 +1874,9 @@ export class FiscalService {
     const faltandoPre = camposFaltando(cfgPre);
     if (faltandoPre.length)
       throw new BadRequestException(`Configuração fiscal incompleta — falta: ${faltandoPre.join(', ')}.`);
+    // O CNPJ do emitente com letras: a NFC-e do Regem ainda não sai com ele (`cnpj-na-nfce.ts`).
+    const foraPre = emitenteForaDaNfce(cfgPre);
+    if (foraPre) throw new BadRequestException(`${foraPre} Nenhuma nota foi emitida.`);
     // Como esta operação se declara à SEFAZ: presencial ou entrega a domicílio, com ou sem
     // destinatário, com ou sem intermediador. Fica no PRÉ-VOO porque cada decisão errada aqui é
     // uma rejeição certa — e rejeição descoberta depois da reserva deixa buraco na numeração.
@@ -1920,6 +1937,8 @@ export class FiscalService {
       const faltando = camposFaltando(config);
       if (faltando.length)
         throw new BadRequestException(`Configuração fiscal incompleta — falta: ${faltando.join(', ')}.`);
+      const fora = emitenteForaDaNfce(config);
+      if (fora) throw new BadRequestException(`${fora} Nenhuma nota foi emitida.`);
 
       const agora = new Date();
       // Data-hora e competência no fuso da UF do emitente (ver fuso-fiscal.ts).
@@ -2114,8 +2133,10 @@ export class FiscalService {
       if (!row?.pedido) return vazio;
       const { taxaEntrega, desconto } = valoresFiscaisDoPedido(row.pedido);
       const pedido = pedidoFiscalDeJson(row.pedido, row.merchant_id);
-      // CPF guardado no cadastro do cliente: quem já pediu nota uma vez não digita de novo.
-      if (pedido && !documentoUtilizavel(pedido.documentoCliente) && row.pedido.cliente_id) {
+      // CPF guardado no cadastro do cliente: quem já pediu nota uma vez não digita de novo. O pedido com um CNPJ com
+      // letras fica com ele (a nota sai sem documento — `cnpj-na-nfce.ts`): o cliente pediu a nota para a empresa, e o
+      // CPF do cadastro seria outra pessoa na nota.
+      if (pedido && !documentoUtilizavel(pedido.documentoCliente) && !documentoComLetras(pedido.documentoCliente) && row.pedido.cliente_id) {
         const c: any = await this.db.execute(sql`
           select cpf from cliente where id = ${row.pedido.cliente_id}::uuid and tenant_id = ${tenantId}::uuid limit 1`);
         pedido.documentoCliente = (c.rows ?? c)[0]?.cpf ?? null;

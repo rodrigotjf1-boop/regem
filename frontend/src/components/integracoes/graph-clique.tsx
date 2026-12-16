@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from 'react';
 import { api } from '@/lib/api';
+import { cnpjLimpo, mascaraCnpj } from '@/lib/br';
 import { toast } from '@/lib/toast';
 import { cartaoDoRecurso, fraseDoAviso } from '@/lib/leitura-guardada';
 import { Button } from '@/components/ui/button';
@@ -108,13 +109,14 @@ function CnpjDaEmpresa({ pode, aoSalvar }: { pode: boolean; aoSalvar: () => void
   const [valor, setValor] = useState('');
   const [indo, setIndo] = useState(false);
   const [erro, setErro] = useState<string | null>(null);
-  const numeros = valor.replace(/\D/g, '');
+  // Sem a pontuação e em maiúscula: o CNPJ com letras (alfanumérico) também tem as 14 posições.
+  const cnpj = cnpjLimpo(valor);
 
   async function salvar() {
     setIndo(true);
     setErro(null);
     try {
-      await api.empresaInformarCnpj(numeros);
+      await api.empresaInformarCnpj(cnpj);
       toast.success('CNPJ da empresa salvo.');
       aoSalvar();
     } catch (e: any) {
@@ -137,19 +139,20 @@ function CnpjDaEmpresa({ pode, aoSalvar }: { pode: boolean; aoSalvar: () => void
               </label>
               <input
                 id="graph-cnpj-da-empresa"
-                inputMode="numeric"
+                inputMode="text"
+                autoCapitalize="characters"
                 autoComplete="off"
                 maxLength={18}
                 placeholder="00.000.000/0000-00"
                 value={valor}
                 onChange={(e) => {
-                  setValor(e.target.value.replace(/[^\d./-]/g, ''));
+                  setValor(mascaraCnpj(e.target.value));
                   setErro(null);
                 }}
                 className="h-11 w-full max-w-[16rem] rounded-lg border border-input bg-card px-3 font-mono text-sm"
               />
             </div>
-            <Button variant="outline" onClick={salvar} disabled={indo || numeros.length !== 14}>
+            <Button variant="outline" onClick={salvar} disabled={indo || cnpj.length !== 14}>
               {indo ? 'Salvando…' : 'Salvar CNPJ'}
             </Button>
           </div>

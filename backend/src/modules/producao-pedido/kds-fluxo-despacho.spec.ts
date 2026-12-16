@@ -6,6 +6,7 @@ import * as bcrypt from 'bcryptjs';
 import * as schema from '../../db/schema';
 import { ProducaoPedidoService } from './producao-pedido.service';
 import { EquipamentoService } from '../equipamento/equipamento.service';
+import { zerarTentativas } from '../../common/trava-da-senha';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -278,8 +279,12 @@ descrever('Cozinha em estações — fluxo entre KDS e despacho (Postgres)', () 
     await expect(svc.acaoDespacho(T, ATOR, DESP, forcar)).rejects.toThrow(/senha de autorização/);
     // Errada, de quem saiu (gerente ou supervisão), de quem está bloqueado, da execução e do gerente com perfil restrito:
     // nada libera.
-    for (const senha of ['errada', 'saiu-123', 'super-saiu-123', 'bloq-123', 'atend-123', 'rebaixado-123'])
+    for (const senha of ['errada', 'saiu-123', 'super-saiu-123', 'bloq-123', 'atend-123', 'rebaixado-123']) {
+      // Cada uma é conferida de verdade: a trava de quem pede (AG0, A21 — 5 erradas em 15 minutos travam) tem o próprio teste
+      // (`common/autorizacao-gestor-pg.spec.ts`) e aqui começa do zero a cada senha.
+      await zerarTentativas(db, 'confirmacao', ATOR.id);
       await expect(svc.acaoDespacho(T, ATOR, DESP, { ...forcar, senha })).rejects.toThrow(/Senha de gestor inválida/);
+    }
     expect(await ler(cartao(v, CHAPA))).toMatchObject({ destino: CHAPA, status: 'recebido' });
 
     expect(await svc.acaoDespacho(T, ATOR, DESP, { ...forcar, senha: 'gerente-123' })).toMatchObject({ ok: true, forcado: true, cartoes: 2 });

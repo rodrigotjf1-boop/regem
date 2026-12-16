@@ -13,6 +13,14 @@ describe('o documento escondido no texto que sai ao cliente', () => {
     expect(esconderDocumentosNoTexto('CNPJ 11222333000181')).toBe('CNPJ **.222.333/****-**');
   });
 
+  it('o CNPJ com letras (AG0, C4) também, com ou sem pontuação e em minúscula; o que não fecha os dígitos fica', () => {
+    // O exemplo oficial da Receita Federal: 12.ABC.345/01DE-35.
+    expect(esconderDocumentosNoTexto('CNPJ 12.ABC.345/01DE-35 anotado')).toBe('CNPJ **.ABC.345/****-** anotado');
+    expect(esconderDocumentosNoTexto('cnpj 12abc34501de35.')).toBe('cnpj **.ABC.345/****-**.');
+    expect(esconderDocumentosNoTexto('CNPJ 12.ABC.345/01DE-36')).toBe('CNPJ 12.ABC.345/01DE-36');
+    expect(documentoEscondido('12.abc.345/01de-35')).toBe('**.ABC.345/****-**');
+  });
+
   it('o que não fecha os dígitos, os valores, os horários e o telefone formatado ficam', () => {
     for (const t of ['CPF 123.456.789-00', 'Total: R$ 45,00 às 19:30', 'pedido nº 57', 'Ligue (21) 98765-4321', 'código 1234'])
       expect(esconderDocumentosNoTexto(t)).toBe(t);

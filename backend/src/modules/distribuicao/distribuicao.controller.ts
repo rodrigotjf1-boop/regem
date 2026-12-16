@@ -16,7 +16,7 @@ import {
 import { FilesInterceptor } from '@nestjs/platform-express';
 import { Throttle } from '@nestjs/throttler';
 import { DistribuicaoService } from './distribuicao.service';
-import { DistCtx, DistUser, DistribuicaoGuard, PerfilDist, PerfilDistGuard } from './distribuicao.guard';
+import { DistCtx, DistUser, DistribuicaoCadastroGuard, DistribuicaoGuard, PerfilDist, PerfilDistGuard } from './distribuicao.guard';
 import { CloudOnly } from '../../common/cloud-only.decorator';
 import { IbptService } from '../fiscal/ibpt/ibpt.service';
 import { IntegracaoTokenService } from '../integracao-api/integracao-token.service';
@@ -596,17 +596,19 @@ export class DistribuicaoController {
     return this.service.login(dto?.email, dto?.senha, dto?.codigo, req?.ip);
   }
 
-  // MFA (F9.5) — cadastro do 2º fator (usuário logado da distribuição).
+  // MFA (F9.5) — cadastro do 2º fator. AG0, A22: obrigatório — no primeiro acesso, pelo token do cadastro que a senha certa
+  // devolve (a única coisa que ele abre); confirmado o código, a sessão do console abre.
   @Post('mfa/iniciar')
-  @UseGuards(DistribuicaoGuard)
+  @UseGuards(DistribuicaoCadastroGuard)
   mfaIniciar(@DistUser() u: DistCtx) {
     return this.service.mfaIniciar(u);
   }
 
   @Post('mfa/confirmar')
-  @UseGuards(DistribuicaoGuard)
-  mfaConfirmar(@DistUser() u: DistCtx, @Body() dto: any) {
-    return this.service.mfaConfirmar(u, dto?.codigo);
+  @Throttle({ default: { ttl: 60000, limit: 10 } })
+  @UseGuards(DistribuicaoCadastroGuard)
+  mfaConfirmar(@DistUser() u: DistCtx, @Body() dto: any, @Req() req: any) {
+    return this.service.mfaConfirmar(u, dto?.codigo, req?.ip, req?.distCadastro === true);
   }
 
   // Cria o 1º usuário (diretoria) com a tabela vazia. Header x-bootstrap-secret =

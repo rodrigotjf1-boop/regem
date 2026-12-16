@@ -22,14 +22,18 @@ import { MisterResumoArquivoService } from './mister-resumo-arquivo.service';
 import type { TipoDoResumo } from './grafico/plano-do-resumo';
 import {
   AgoraNaOperacao,
+  CONVITE_ENVIADO,
   type ExtrasDaPergunta,
+  FAZENDO_NO_TOQUE,
   FICHAS_NO_RESUMO_MAX,
+  FORA_SEM_CONVITE,
   RECURSO_DO_RELATORIO,
   RELATORIO_INTERROMPIDO_MIN,
   RegraDoRelatorio,
   RelatorioDevido,
   TipoDeRelatorio,
   janelaDasFichas,
+  motivoDaIaNoRelatorio,
   perguntaDoRelatorio,
   regraDoRelatorioQueVale,
   relatorioDevido,
@@ -108,14 +112,9 @@ export interface ResultadoDaVoltaDosRelatorios {
   convites: number;
 }
 
-/** O motivo da linha cujo convite saiu e espera o toque; e o da que está sendo feita agora, depois do toque. */
-export const CONVITE_ENVIADO = 'convite_enviado';
-const FAZENDO_NO_TOQUE = 'fazendo_no_toque';
 /** MIS-H-08: quantas vezes o toque no convite pode tentar o resumo com IA (o que falha reabre o convite até aqui). */
 export const TOQUES_NO_CONVITE = 3;
 export const TOQUES_ESGOTADOS = 'Tentei fazer esse resumo 3 vezes e a IA não respondeu. Ele fica de fora; o próximo chega no horário de sempre.';
-/** O boletim fora das 24 horas, com a empresa sem o convite: não sai e não custa nada; a pessoa lê na tela. */
-export const FORA_SEM_CONVITE = 'fora_da_janela_sem_convite';
 
 @Injectable()
 export class MisterRelatoriosService implements OnModuleInit {
@@ -319,7 +318,7 @@ export class MisterRelatoriosService implements OnModuleInit {
       // Rodada 7, MIS-H-08 (ERR-660): a trava de emergência das perguntas para também o relatório com IA.
       if (process.env.MISTER_PERGUNTAS_DESLIGADAS === '1') return await naoSaiu('manutencao');
       const fim = await this.agente.responder(escopo, [], perguntaDoRelatorio(tipo, devido, await this.extrasDaPergunta(tipo, escopo)), { recurso: RECURSO_DO_RELATORIO[tipo] });
-      if (fim.motivo) return await naoSaiu(fim.motivo, { trilha: fim.trilha });
+      if (fim.motivo) return await naoSaiu(motivoDaIaNoRelatorio(fim), { trilha: fim.trilha });
       const saida = filtrarSaida(fim.texto, origemDaResposta(fim.resultados, { falas: [], contexto: fim.contexto }));
       // Rodada 7, MIS-E-10 (ERR-656): quem não vê valores não recebe R$ no relatório.
       if (!escopo.verValores || escopo.pinPendente) saida.texto = semValoresNoTexto(saida.texto);
@@ -402,8 +401,12 @@ export class MisterRelatoriosService implements OnModuleInit {
       ate: String(convite.ate ?? ''),
       ...(typeof convite.hora === 'string' ? { hora: convite.hora } : {}),
     };
-    const voltarAoConvite = () =>
-      this.db.execute(sql`update mister_relatorio set motivo = ${CONVITE_ENVIADO} where id = ${vez.id}::uuid and motivo = ${FAZENDO_NO_TOQUE}`);
+    // A linha volta a esperar o toque. ERR-1791: a falha (a IA, o erro) fica anotada na trilha, `falha` — nunca some calada.
+    const voltarAoConvite = (falha?: string) =>
+      this.db.execute(sql`
+        update mister_relatorio
+           set motivo = ${CONVITE_ENVIADO}${falha ? sql`, trilha = jsonb_set(coalesce(trilha, '{}'::jsonb), '{falha}', to_jsonb(${falha}::text))` : sql``}
+         where id = ${vez.id}::uuid and motivo = ${FAZENDO_NO_TOQUE}`);
     if (tipo === 'fichas_novas') {
       // Sem a IA: a lista da MESMA janela, lida de novo (a ficha apagada desde o convite não aparece).
       try {
@@ -418,7 +421,7 @@ export class MisterRelatoriosService implements OnModuleInit {
         return true;
       } catch (e: any) {
         this.logger.error(`o resumo das fichas ${vez.id} não foi feito no toque — ${e?.message ?? e}`, e?.stack);
-        await voltarAoConvite().catch(() => undefined);
+        await voltarAoConvite('erro').catch(() => undefined);
         await this.dizer(quem.telefone, TEXTOS_DO_AGENTE.passageira);
         return true;
       }
@@ -437,7 +440,7 @@ export class MisterRelatoriosService implements OnModuleInit {
         return true;
       } catch (e: any) {
         this.logger.error(`o boletim ${vez.id} não foi enviado no toque — ${e?.message ?? e}`, e?.stack);
-        await voltarAoConvite().catch(() => undefined);
+        await voltarAoConvite('erro').catch(() => undefined);
         await this.dizer(quem.telefone, TEXTOS_DO_AGENTE.passageira);
         return true;
       }
@@ -462,7 +465,7 @@ export class MisterRelatoriosService implements OnModuleInit {
         return true;
       } catch (e: any) {
         this.logger.error(`a véspera ${vez.id} não foi enviada no toque — ${e?.message ?? e}`, e?.stack);
-        await voltarAoConvite().catch(() => undefined);
+        await voltarAoConvite('erro').catch(() => undefined);
         await this.dizer(quem.telefone, TEXTOS_DO_AGENTE.passageira);
         return true;
       }
@@ -485,8 +488,9 @@ export class MisterRelatoriosService implements OnModuleInit {
       if (quem.wamid) this.numero.mostrarDigitando(quem.wamid);
       const fim = await this.agente.responder(escopo, [], perguntaDoRelatorio(tipo, devido, await this.extrasDaPergunta(tipo, escopo)), { recurso: RECURSO_DO_RELATORIO[tipo] });
       if (fim.motivo) {
-        await voltarAoConvite();
-        await this.dizer(quem.telefone, fraseDoMotivo(fim.motivo, escopo.nivel) ?? TEXTOS_DO_AGENTE.passageira);
+        await voltarAoConvite(motivoDaIaNoRelatorio(fim));
+        // ERR-1791: o texto que não fechou (o cortado também) não pede "pergunte de um jeito mais direto": ninguém perguntou.
+        await this.dizer(quem.telefone, (fim.motivo !== 'nao_fechou' && fraseDoMotivo(fim.motivo, escopo.nivel)) || TEXTOS_DO_AGENTE.passageira);
         return true;
       }
       const saida = filtrarSaida(fim.texto, origemDaResposta(fim.resultados, { falas: [], contexto: fim.contexto }));
@@ -514,7 +518,7 @@ export class MisterRelatoriosService implements OnModuleInit {
       return true;
     } catch (e: any) {
       this.logger.error(`o resumo ${vez.id} não foi feito no toque — ${e?.message ?? e}`, e?.stack);
-      await voltarAoConvite().catch(() => undefined);
+      await voltarAoConvite('erro').catch(() => undefined);
       await this.dizer(quem.telefone, TEXTOS_DO_AGENTE.passageira);
       return true;
     }

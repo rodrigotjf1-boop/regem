@@ -1,10 +1,9 @@
 import { createHash, createSign, randomInt } from 'crypto';
+import { cnpjDaNfce } from './cnpj-na-nfce';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 // Utilidades da chave de acesso NFC-e (44 dígitos) e do QR Code (NT NFC-e).
 // Determinístico e testável — não depende do certificado.
-
-const soDigitos = (s: string) => (s || '').replace(/\D/g, '');
 
 // DV por módulo 11 (pesos 2..9 da direita p/ esquerda). Resto 0/1 → DV 0.
 export function dvModulo11(chave43: string): number {
@@ -40,7 +39,8 @@ export function montarChave(p: {
     String(p.codigoUf).padStart(2, '0') +
     p.ano2 +
     p.mes2 +
-    soDigitos(p.cnpj).padStart(14, '0') +
+    // Com letras, recusa com o motivo (`cnpj-na-nfce.ts`): a chave com o CNPJ alfanumérico é a da NT 2026.004.
+    cnpjDaNfce(p.cnpj).padStart(14, '0') +
     p.modelo.padStart(2, '0') +
     String(p.serie).padStart(3, '0') +
     String(p.numero).padStart(9, '0') +

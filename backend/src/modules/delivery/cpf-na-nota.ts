@@ -1,3 +1,4 @@
+import { cnpjsComLetrasNoTexto, trocarCnpjComLetrasNoTexto } from '../../common/cnpj';
 import { documentoEscondido } from '../../common/documento-no-texto';
 import { documentoUtilizavel } from '../fiscal/destinatario';
 import { PRAZO_CANCELAMENTO_MINUTOS } from '../fiscal/sefaz/evento-cancelamento';
@@ -13,20 +14,30 @@ import type { NotaVigente } from '../fiscal/troca-da-nota';
 //  • CPF-4: depois de 30 minutos → explica e anota no cadastro (sem equipe).
 //  • CPF-5: a loja não emite pelo Regem → anota no pedido e avisa a equipe (o aviso não cala o atendente).
 
-/** O que o cliente disse, lido: o documento (só dígitos), ou por que não deu. */
-export type DocumentoDito = { ok: true; documento: string } | { ok: false; motivo: 'sem_documento' | 'invalido' | 'varios' };
+/**
+ * O que o cliente disse, lido: o documento (só dígitos), ou por que não deu. `cnpj_com_letras`: um CNPJ alfanumérico que confere
+ * — a NFC-e do Regem ainda não sai com ele (`fiscal/cnpj-na-nfce.ts`).
+ */
+export type DocumentoDito =
+  | { ok: true; documento: string }
+  | { ok: false; motivo: 'sem_documento' | 'invalido' | 'varios' | 'cnpj_com_letras' };
 
 /**
  * O CPF (11 dígitos) ou CNPJ (14) que veio no texto, com ou sem pontuação ("123.456.789-09", "12345678909", "123 456 789 09"),
  * conferido pelos dígitos verificadores (a SEFAZ rejeita o errado — 237). Dois números diferentes = não se escolhe por ele.
+ * O CNPJ com letras que confere é lido antes (os números dele, sozinhos, não são documento nenhum) e volta como
+ * `cnpj_com_letras`; o que não confere não conta como CNPJ (o "CPF12345678909" colado segue lido pelos números).
  */
 export function documentoDoTexto(texto: unknown): DocumentoDito {
   const s = typeof texto === 'string' ? texto : typeof texto === 'number' ? String(texto) : '';
+  const comLetras = new Set(cnpjsComLetrasNoTexto(s).achados.filter((a) => a.valido).map((a) => a.cnpj));
+  const semEles = comLetras.size ? trocarCnpjComLetrasNoTexto(s, () => ' ') : s;
   const achados = new Set<string>();
-  for (const trecho of s.match(/\d[\d.\-/ ]*\d/g) ?? []) {
+  for (const trecho of semEles.match(/\d[\d.\-/ ]*\d/g) ?? []) {
     const d = trecho.replace(/\D/g, '');
     if (d.length === 11 || d.length === 14) achados.add(d);
   }
+  if (comLetras.size) return comLetras.size + achados.size > 1 ? { ok: false, motivo: 'varios' } : { ok: false, motivo: 'cnpj_com_letras' };
   if (!achados.size) return { ok: false, motivo: 'sem_documento' };
   if (achados.size > 1) return { ok: false, motivo: 'varios' };
   const [documento] = [...achados];

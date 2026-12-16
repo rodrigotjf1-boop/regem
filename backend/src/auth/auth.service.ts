@@ -18,6 +18,14 @@ import { JwtService } from '@nestjs/jwt';
 import { and, eq, isNotNull, isNull, or, sql } from 'drizzle-orm';
 import { randomBytes, randomInt, randomUUID } from 'node:crypto';
 import { JanelaPorChave } from '../common/janela-por-chave';
+import {
+  REGUA_DA_CONFIRMACAO,
+  REGUA_DA_ENTRADA,
+  recusaDaConfirmacaoTravada,
+  reservarTentativa,
+  zerarTentativas,
+  type VezDaSenha,
+} from '../common/trava-da-senha';
 import { FilaCheia, UmPorVez } from '../common/um-por-vez';
 import * as bcrypt from 'bcryptjs';
 import { DRIZZLE, DrizzleDB } from '../db/drizzle.module';
@@ -31,6 +39,7 @@ import {
   cadastroPendente,
 } from '../db/schema';
 import { AuditoriaService } from '../modules/auditoria/auditoria.service';
+import { cnpjLimpo, cnpjValido } from '../common/cnpj';
 import { consultarCnpjReceita } from '../common/receita-cnpj';
 import { enviarCodigoVerificacao } from '../common/mailer';
 
@@ -99,33 +108,16 @@ export class AuthService {
     return (this.hashDeMentira ??= bcrypt.hash(randomBytes(24).toString('hex'), 12));
   }
 
-  // Onboarding em transação: empresa -> função Presidente -> colaborador admin.
-  // Valida CNPJ pelos dígitos verificadores (14 dígitos, não todos iguais).
-  private cnpjValido(c: string): boolean {
-    if (!/^\d{14}$/.test(c) || /^(\d)\1{13}$/.test(c)) return false;
-    const dv = (base: string) => {
-      let soma = 0;
-      let pos = base.length - 7;
-      for (const ch of base) {
-        soma += Number(ch) * pos--;
-        if (pos < 2) pos = 9;
-      }
-      const r = soma % 11;
-      return r < 2 ? 0 : 11 - r;
-    };
-    const d1 = dv(c.slice(0, 12));
-    const d2 = dv(c.slice(0, 12) + String(d1));
-    return c.slice(12) === `${d1}${d2}`;
-  }
-
   // ===== Cadastro self-service em 2 passos (verificar e-mail ANTES de criar) =====
   // Passo 1: valida tudo, gera código de 6 dígitos e guarda um CADASTRO PENDENTE
   // (sem criar conta). A conta real só nasce no passo 2 (verificarCadastro), então
   // e-mail inválido/de terceiro não cria nada nem "queima" o CNPJ (anti-burla).
+  // O CNPJ pelos dígitos verificadores, numérico ou com letras (o alfanumérico, desde julho de 2026), guardado sem
+  // pontuação e com as letras em maiúscula — a regra única em `common/cnpj.ts` (antes, uma cópia aqui só de números).
   async registrarInicio(dto: RegisterDto) {
-    const cnpj = String(dto.cnpj ?? '').replace(/\D/g, '');
-    if (!this.cnpjValido(cnpj)) {
-      throw new BadRequestException('CNPJ inválido. Confira os 14 dígitos.');
+    const cnpj = cnpjLimpo(dto.cnpj);
+    if (!cnpjValido(cnpj)) {
+      throw new BadRequestException('CNPJ inválido. Confira as 14 posições (números, ou letras e números).');
     }
     const email = String(dto.email ?? '').trim().toLowerCase();
     // Dedup contra contas REAIS (empresa.cnpj / colaborador.email são únicos).
@@ -409,11 +401,20 @@ export class AuthService {
     const loginWeb = row?.perfilNivel ? row.loginWeb : pad.loginWeb;
     const permissoes = (row?.permissoes as Permissoes) ?? pad.permissoes;
 
-    // A comparação roda SEMPRE (com um hash de mentira quando não há conta ou senha): sem ela, a resposta mais rápida
-    // dizia que o e-mail não tem conta.
-    const senhaConfere = await bcrypt.compare(String(dto.senha ?? ''), row?.senhaHash ?? (await this.senhaDeMentira()));
+    // A TRAVA DA CONTA (AG0, A21; mig 578): 10 senhas erradas seguidas travam a conta por 15 minutos, contadas na conta e não
+    // no endereço de quem chama. A tentativa é reservada ANTES de conferir (V98); travada, a senha nem é conferida e a
+    // resposta é a mesma da errada ("Credenciais inválidas" — não diz que a conta existe nem que está travada).
+    let vez: VezDaSenha | null = null;
+    let senhaConfere = false;
+    if (row?.senhaHash) {
+      vez = await reservarTentativa(this.db, 'entrada', row.id, REGUA_DA_ENTRADA);
+      if (vez.reservou) senhaConfere = await bcrypt.compare(String(dto.senha ?? ''), row.senhaHash);
+    }
+    // Sem a conferência de verdade (não há conta, senha ou vez), uma de mentira: a resposta leva o mesmo tempo — sem ela, a
+    // resposta mais rápida dizia que o e-mail não tem conta, ou que a conta está travada.
+    if (!vez?.reservou) await bcrypt.compare(String(dto.senha ?? ''), await this.senhaDeMentira());
     if (!row || !row.senhaHash || !senhaConfere) {
-      // Falha auditável só quando o e-mail existe (temos o tenant p/ atribuir).
+      // Falha auditável só quando o e-mail existe (temos o tenant p/ atribuir). Nunca a senha; a contagem da trava, sim.
       if (row) {
         await this.auditoria.registrar({
           tenantId: row.tenantId,
@@ -423,11 +424,14 @@ export class AuthService {
           acao: 'login_falhou',
           entidadeTipo: 'colaborador',
           entidadeId: row.id,
+          detalhe: vez?.reservou ? { erradas: vez.erros, travou: vez.travou } : vez ? { travada: true } : undefined,
           origem: 'web',
         });
       }
       throw new UnauthorizedException('Credenciais inválidas');
     }
+    // A senha certa zera a conta (e tira a trava, se a reserva desta vez a tinha posto).
+    await zerarTentativas(this.db, 'entrada', row.id);
 
     // Bloqueio de acesso e método de login (RBAC no servidor, não no front).
     if (row.status === 'bloqueado') {
@@ -697,12 +701,16 @@ export class AuthService {
       .select({ senhaHash: colaborador.senhaHash })
       .from(colaborador)
       .where(eq(colaborador.id, user.colaboradorId));
-    if (
-      !row?.senhaHash ||
-      !(await bcrypt.compare(dto.senhaAtual ?? '', row.senhaHash))
-    ) {
+    if (!row?.senhaHash) throw new UnauthorizedException('Senha atual incorreta.');
+    // A senha atual com a trava de quem está logado (AG0, A21; mig 578): 5 erradas em 15 minutos travam 15 minutos — a régua
+    // das senhas conferidas dentro da sessão, a mesma da senha do gestor. Reservada antes de conferir (V98); travada, 423 com o
+    // prazo e nada conferido.
+    const vez = await reservarTentativa(this.db, 'confirmacao', user.colaboradorId, REGUA_DA_CONFIRMACAO);
+    if (!vez.reservou) throw recusaDaConfirmacaoTravada(vez.travadaAte);
+    if (!(await bcrypt.compare(dto.senhaAtual ?? '', row.senhaHash))) {
       throw new UnauthorizedException('Senha atual incorreta.');
     }
+    await zerarTentativas(this.db, 'confirmacao', user.colaboradorId);
     const senhaHash = await bcrypt.hash(nova, 12);
     await this.db
       .update(colaborador)

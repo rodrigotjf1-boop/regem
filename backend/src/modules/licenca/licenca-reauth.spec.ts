@@ -127,7 +127,10 @@ describe('LicencaService.reautorizarConfirmar — F3a-2 (mover o edge)', () => {
     await expect(
       svc.reautorizarConfirmar({ email: 'a@b.com', senha: 'errada', fingerprint: 'fp-nova', codigo: '123456' }),
     ).rejects.toThrow();
-    expect(caps.length).toBe(0);
+    // Só a trava da senha (AG0, A21 — mig 578: a errada conta na conta, `common/trava-da-senha.ts`); nada do pedido nem do
+    // servidor da loja.
+    expect(caps.some((c) => c.op === 'execute' && /^\s*insert into senha_tentativa/.test(c.sql))).toBe(true);
+    expect(caps.filter((c) => !(c.op === 'execute' && /\bsenha_tentativa\b/.test(c.sql)))).toEqual([]);
   });
 
   it('sem pedido pendente → erro (reinicie a instalação)', async () => {

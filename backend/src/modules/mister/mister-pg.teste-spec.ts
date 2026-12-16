@@ -5089,6 +5089,71 @@ export function testesDoMisterComPostgres(): void {
         await q(`delete from mister_aviso_regra where tenant_id = $1`, [A]);
       }));
 
+    it('AG0 (B4 e B5): o plano acabando sai às 9h da loja com o último dia certo, uma vez; fecha calado no fim e avisa de novo quando o próximo é recusado ou falha', async () =>
+      comMarketing(async () => {
+        const tel = telefone();
+        await ligar('ana', tel);
+        numero.pedidos.length = 0;
+        // O plano termina no domingo, 27/12/2026: o Liame manda o prazo = a meia-noite que abre a segunda, 28/12 (São Paulo).
+        const PRAZO = '2026-12-28T03:00:00.000Z';
+        const plano = (referencia: string, desde: string) => avisoDoLiame(referencia, { tipo: 'plano_acabando', desde, prazo: PRAZO, conta: null });
+        // Cada volta num instante fixo: a janela de 24 h do WhatsApp aberta e o resumo em dia (o "parou" fica de fora).
+        const voltaEm = async (iso: string, ...abertosNoLiame: ReturnType<typeof plano>[]) => {
+          const agora = new Date(iso);
+          await q(`update mister_vinculo set ultima_entrada_em = $2 where colaborador_id = $1`, [pessoa.ana, new Date(agora.getTime() - 3_600_000)]);
+          avisos.marketing = { lojas: [lojaDoLiame({ ultimoResumo: new Date(agora.getTime() - 86_400_000) })], avisos: abertosNoLiame };
+          return avisos.volta([A], agora);
+        };
+        // Só as mensagens que ABREM o aviso (📅): o "✅ Resolvido" também traz o título.
+        const doPlano = () => numero.enviadas.filter((e) => e.para === tel && e.texto.startsWith('📅') && e.texto.includes('o plano de conteúdo acaba'));
+        const C = 'plano-acabando:plano-1';
+
+        // 22/12: o Liame abriu à meia-noite (00:05). Às 00:06 e às 08:59 da loja o Mister espera; às 09:00, abre e manda UMA vez.
+        expect(await voltaEm('2026-12-22T03:06:00.000Z', plano(C, '2026-12-22T03:05:00.000Z'))).toMatchObject({ abertos: 0 });
+        expect(await voltaEm('2026-12-22T11:59:00.000Z', plano(C, '2026-12-22T03:05:00.000Z'))).toMatchObject({ abertos: 0 });
+        expect(numero.enviadas).toEqual([]);
+        expect(await voltaEm('2026-12-22T12:00:00.000Z', plano(C, '2026-12-22T03:05:00.000Z'))).toMatchObject({ abertos: 1 });
+        expect(doPlano()).toHaveLength(1);
+        expect(doPlano()[0].texto).toBe(
+          '📅 Loja Centro · marketing: o plano de conteúdo acaba sem o próximo.\n\nO plano de conteúdo acaba no domingo, 27/12, e não há o próximo pedido no Liame. Depois disso, nada fica programado. Peça o próximo plano no Liame.',
+        );
+        const [aberto] = await doMarketing();
+        expect(aberto).toMatchObject({ tipo: 'marketing_plano_acabando', chave: `liame:${lojaDeA}:${C}`, dados: expect.objectContaining({ prazo: PRAZO, ultimoDia: '2026-12-27' }) });
+        // As voltas seguintes (e a madrugada do dia seguinte) não repetem e não fecham.
+        expect(await voltaEm('2026-12-22T12:01:00.000Z', plano(C, '2026-12-22T03:05:00.000Z'))).toMatchObject({ abertos: 0, resolvidos: 0, calados: 0 });
+        expect(await voltaEm('2026-12-23T03:30:00.000Z', plano(C, '2026-12-22T03:05:00.000Z'))).toMatchObject({ abertos: 0, resolvidos: 0, calados: 0 });
+        expect(doPlano()).toHaveLength(1);
+
+        // 23/12, 12:00: pediram o próximo plano — o Liame fecha o aviso; o "Resolvido" vai ao presidente.
+        expect(await voltaEm('2026-12-23T15:00:00.000Z')).toMatchObject({ resolvidos: 1 });
+        expect(numero.enviadas.at(-1)?.texto).toMatch(/^✅ Resolvido: Loja Centro · marketing: o plano de conteúdo acaba sem o próximo\./);
+        // B5 — 15:00: o próximo foi RECUSADO; o Liame avisa de novo com a referência nova. Abre outro episódio, uma vez.
+        expect(await voltaEm('2026-12-23T18:01:00.000Z', plano(`${C}:1`, '2026-12-23T18:00:00.000Z'))).toMatchObject({ abertos: 1 });
+        expect(await voltaEm('2026-12-23T18:02:00.000Z', plano(`${C}:1`, '2026-12-23T18:00:00.000Z'))).toMatchObject({ abertos: 0 });
+        expect(doPlano()).toHaveLength(2);
+        // A referência que o Liame fechou não reabre (a regra de sempre).
+        expect(await voltaEm('2026-12-23T18:03:00.000Z', plano(C, '2026-12-23T18:00:00.000Z'), plano(`${C}:1`, '2026-12-23T18:00:00.000Z'))).toMatchObject({ abertos: 0 });
+
+        // Pediram de novo (fecha o 2º) e o plano FALHOU às 02:00 do dia 25: o 3º episódio espera as 9h da loja.
+        expect(await voltaEm('2026-12-24T14:00:00.000Z')).toMatchObject({ resolvidos: 1 });
+        expect(await voltaEm('2026-12-25T05:01:00.000Z', plano(`${C}:2`, '2026-12-25T05:00:00.000Z'))).toMatchObject({ abertos: 0 });
+        expect(await voltaEm('2026-12-25T12:00:00.000Z', plano(`${C}:2`, '2026-12-25T05:00:00.000Z'))).toMatchObject({ abertos: 1 });
+        expect(doPlano()).toHaveLength(3);
+
+        // 28/12, 00:05: o plano acabou sem o próximo — o Liame fecha; o Mister fecha CALADO (nada se resolveu).
+        const antes = numero.enviadas.length;
+        expect(await voltaEm('2026-12-28T03:05:00.000Z')).toMatchObject({ resolvidos: 0, calados: 1 });
+        expect(numero.enviadas).toHaveLength(antes);
+        // O "vai acabar" que ainda chegasse atrasado, depois do fim, não abre de novo — nem às 9h.
+        expect(await voltaEm('2026-12-28T12:00:00.000Z', plano(`${C}:2`, '2026-12-25T05:00:00.000Z'))).toMatchObject({ abertos: 0 });
+        expect(numero.enviadas).toHaveLength(antes);
+        expect((await doMarketing()).map((a: any) => [a.chave, a.situacao, a.dados.fechou])).toEqual([
+          [`liame:${lojaDeA}:${C}`, 'resolvido', 'resolvido'],
+          [`liame:${lojaDeA}:${C}:1`, 'resolvido', 'resolvido'],
+          [`liame:${lojaDeA}:${C}:2`, 'resolvido', 'desligado'],
+        ]);
+      }));
+
     it('versão 4, M4c: o aviso escrito pelo Mister — só com o grupo ligado; o texto conferido no perfil da empresa; o fixo quando a IA inventa número ou falha; fora das 24 h, o modelo sem chamar a IA', async () => {
       process.env.ANTHROPIC_API_KEY = 'sk-ant-api03-da-distribuicao';
       const conversaCfg = new MisterConversaConfigService(db, auditoria);
@@ -5927,6 +5992,80 @@ export function testesDoMisterComPostgres(): void {
         await expect(avisosConfig.salvar(usuario('ana'), { regras: [{ tipo: 'segredo_na_resposta', ligado: false, destinos: [], escalaMin: null, escalaPara: [] }] })).rejects.toThrow();
       } finally {
         await q(`delete from mister_pergunta where id = $1`, [p.id]);
+      }
+    });
+
+    // ERR-1791: o motivo do relatório que não saiu ficava numa linha que ninguém lia. Vira aviso SÓ da distribuição.
+    it('o relatório que não saiu por falha vira aviso ao suporte da DMS: um por relatório e período, o título técnico só no Console; a loja não vê; fecha quando sai e não reabre', async () => {
+      const historico = new MisterAvisosHistoricoService(db);
+      const [regra] = await q(
+        `insert into mister_relatorio_regra (tenant_id, tipo, ligado, hora, dia_semana) values ($1, 'resumo_semana', true, '09:00', 1)
+         on conflict (tenant_id, tipo) do nothing returning tenant_id`,
+        [A],
+      );
+      const naoSaiu = (tipo: string, referencia: string, quem: string, motivo: string, concluido: string, trilha: object = {}) =>
+        q(
+          `insert into mister_relatorio (tenant_id, tipo, referencia, colaborador_id, situacao, motivo, trilha, concluido_em)
+           values ($1, $2, $3, $4, 'nao_enviado', $5, $6::jsonb, now() - $7::interval) returning id::text as id`,
+          [A, tipo, referencia, pessoa[quem], motivo, JSON.stringify(trilha), concluido],
+        ).then((r) => r[0].id as string);
+      try {
+        // O resumo da semana de 2031-01-06 não saiu para duas pessoas (o texto cortado é a tentativa mais recente).
+        await naoSaiu('resumo_semana', '2031-01-06', 'ana', 'cortada', '10 minutes');
+        await naoSaiu('resumo_semana', '2031-01-06', 'carlos', 'nao_fechou', '20 minutes');
+        // O toque no convite falhou (a falha anotada na trilha): também é falha.
+        const tocado = await naoSaiu('resumo_dia', '2031-01-07', 'ana', 'convite_enviado', '5 minutes', { convite: { referencia: '2031-01-07', ate: '2031-01-07' }, falha: 'demorou' });
+        // Não são falha: o convite esperando o toque, quem perdeu o acesso, a escolha de não convidar; nem a falha antiga (25 h).
+        await naoSaiu('resumo_dia', '2031-01-08', 'ana', 'convite_enviado', '5 minutes', { convite: { referencia: '2031-01-08', ate: '2031-01-08' } });
+        await naoSaiu('resumo_dia', '2031-01-09', 'ana', 'sem_acesso', '5 minutes');
+        await naoSaiu('resumo_dia', '2031-01-10', 'ana', 'fora_da_janela_sem_convite', '5 minutes');
+        await naoSaiu('resumo_dia', '2031-01-11', 'ana', 'erro', '25 hours');
+
+        const doRelatorio = async () =>
+          (await avisos.situacoes([A])).filter((s) => s.tipo === 'relatorio_nao_saiu').sort((x, y) => x.chave.localeCompare(y.chave));
+        const situacoes = await doRelatorio();
+        expect(situacoes.map((s) => s.chave)).toEqual(['relatorio:resumo_dia:2031-01-07', 'relatorio:resumo_semana:2031-01-06']);
+        expect(situacoes[1]).toMatchObject({
+          unidadeId: null,
+          titulo: 'Resumo da semana de 06/01 a 12/01 não saiu: o texto passou do limite de saída da IA, mesmo na nova tentativa com menos esforço',
+          dados: { relatorio: 'resumo_semana', referencia: '2031-01-06', motivo: 'cortada', pessoas: 2 },
+        });
+        expect(situacoes[1].detalhe).toMatch(/^2 pessoas ficaram sem o relatório; a última tentativa foi em \d\d\/\d\d \d\d:\d\d \(motivo gravado: cortada\)/);
+        expect(situacoes[0].titulo).toBe('Resumo do dia de 07/01 não saiu: a IA passou do prazo');
+        // O título vai inteiro ao Console (sem o " · " que a coluna da loja corta) e sem nome, telefone ou texto.
+        for (const s of situacoes) expect(`${s.titulo} ${s.detalhe}`).not.toMatch(/ · |Ana|Carlos|\d{8,}/);
+
+        avisos.incidentes = [];
+        numero.pedidos.length = 0;
+        expect(await avisos.volta([A])).toMatchObject({ abertos: 2 });
+        const abertos = await q(`select * from mister_aviso where tenant_id = $1 and tipo = 'relatorio_nao_saiu' and situacao = 'aberto' order by chave`, [A]);
+        expect(abertos.map((a: any) => [a.chave, a.entregas.map((e: any) => e.destino)])).toEqual([
+          ['relatorio:resumo_dia:2031-01-07', ['dms']],
+          ['relatorio:resumo_semana:2031-01-06', ['dms']],
+        ]);
+        // Nada sai por WhatsApp; o Console › Avisos mostra; o Histórico da loja, não.
+        expect(numero.enviadas).toEqual([]);
+        const suporte = await historico.paraOSuporte({ busca: NOME_A });
+        expect(suporte.avisos.map((x: any) => x.aviso)).toEqual(expect.arrayContaining([situacoes[1].titulo, situacoes[0].titulo]));
+        expect((await historico.historico(A, { dias: 30 })).avisos.map((x: any) => x.titulo)).not.toContain(situacoes[1].titulo);
+        // A volta seguinte não duplica (uma por relatório e período, com as duas pessoas juntas).
+        expect(await avisos.volta([A])).toMatchObject({ abertos: 0 });
+
+        // O toque fez o resumo do dia sair: fecha. Voltar a falhar no mesmo relatório não reabre (um aviso por período).
+        await q(`update mister_relatorio set situacao = 'enviado', motivo = null where id = $1`, [tocado]);
+        expect(await avisos.volta([A])).toMatchObject({ resolvidos: 1 });
+        await q(`update mister_relatorio set situacao = 'nao_enviado', motivo = 'convite_enviado', concluido_em = now() where id = $1`, [tocado]);
+        expect((await doRelatorio()).map((s) => s.chave)).toEqual(['relatorio:resumo_semana:2031-01-06']);
+        // A última tentativa passou das 24 horas: fecha sozinho.
+        await q(`update mister_relatorio set concluido_em = now() - interval '25 hours' where tenant_id = $1 and tipo = 'resumo_semana' and referencia = '2031-01-06'`, [A]);
+        expect(await avisos.volta([A])).toMatchObject({ resolvidos: 1 });
+        expect(await q(`select 1 from mister_aviso where tenant_id = $1 and tipo = 'relatorio_nao_saiu' and situacao = 'aberto'`, [A])).toEqual([]);
+        // A empresa não liga nem desliga: o tipo nem existe na configuração da loja.
+        await expect(avisosConfig.salvar(usuario('ana'), { regras: [{ tipo: 'relatorio_nao_saiu', ligado: false, destinos: [], escalaMin: null, escalaPara: [] }] })).rejects.toThrow();
+      } finally {
+        await q(`delete from mister_relatorio where tenant_id = $1 and referencia between '2031-01-06' and '2031-01-11'`, [A]);
+        await q(`delete from mister_aviso where tenant_id = $1 and tipo = 'relatorio_nao_saiu'`, [A]);
+        if (regra) await q(`delete from mister_relatorio_regra where tenant_id = $1 and tipo = 'resumo_semana'`, [A]);
       }
     });
 
@@ -8014,6 +8153,8 @@ export function testesDoMisterComPostgres(): void {
       resposta = { texto: null, motivo: 'sem_chave', trilha };
       expect(await mandar(telCarlos, 'Ver resumo', { codigoDoModelo: `mister:resumo:${convite.id}` })).toBe('tocou_modelo');
       expect((await linhasDe()).find((l: any) => l.colaborador_id === pessoa.carlos)).toMatchObject({ situacao: 'nao_enviado', motivo: 'convite_enviado' });
+      // ERR-1791: a falha do toque não some calada — fica na trilha (o aviso ao suporte da DMS lê dali).
+      expect((await q(`select trilha from mister_relatorio where id = $1`, [convite.id]))[0].trilha).toMatchObject({ falha: 'sem_chave', convite: convite.trilha.convite });
       // Agora com a IA: o resumo é feito no escopo DELE (gerente), do mesmo período, e sai.
       resposta = { texto: '**Resumo da loja**\n5 pedidos', motivo: null, trilha, resultados: [] };
       expect(await mandar(telCarlos, 'Ver resumo', { codigoDoModelo: `mister:resumo:${convite.id}` })).toBe('tocou_modelo');
@@ -8066,6 +8207,13 @@ export function testesDoMisterComPostgres(): void {
       expect(await relatorios.volta(agora, [A])).toMatchObject({ feitos: 2, enviados: 0, naoEnviados: 2 });
       expect(numero.enviadas).toEqual([]);
       expect((await linhasDe()).map((l: any) => l.motivo)).toEqual(['sem_chave', 'sem_chave']);
+
+      // ERR-1791: o texto cortado pelo limite mesmo na nova tentativa (com menos esforço) não some calado: o motivo é o dele.
+      await q(`delete from mister_relatorio where tenant_id = $1`, [A]);
+      resposta = { texto: null, motivo: 'nao_fechou', trilha: { ...trilha, cortes: 2 }, cortada: true };
+      expect(await relatorios.volta(agora, [A])).toMatchObject({ feitos: 2, enviados: 0, naoEnviados: 2 });
+      expect(numero.enviadas).toEqual([]);
+      expect((await linhasDe()).map((l: any) => l.motivo)).toEqual(['cortada', 'cortada']);
 
       // O WhatsApp recusou: o texto fica guardado com o motivo do envio.
       await q(`delete from mister_relatorio where tenant_id = $1`, [A]);

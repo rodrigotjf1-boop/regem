@@ -6,7 +6,7 @@ export class CreateEmpresaDto {
   @MinLength(2)
   nome!: string;
 
-  // Confere os dígitos verificadores (aceita com ou sem máscara).
+  // Confere os dígitos verificadores (aceita com ou sem máscara; numérico ou com letras — `common/cnpj.ts`).
   @IsOptional()
   @IsString()
   @IsCnpj()

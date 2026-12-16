@@ -4,6 +4,7 @@
 // impede de avançar. As regras são as MESMAS do checkout de uma tela (o que antes só desabilitava
 // o botão sem dizer por quê); `submitPedido()` e o servidor continuam conferindo tudo de novo.
 
+import { cnpjComLetras } from '@/lib/br';
 import { dadosNaEntrega, type TemplateChave } from './tipos-template';
 
 export type Etapa = 'sacola' | 'entrega' | 'dados' | 'pagamento' | 'revisar';
@@ -127,6 +128,9 @@ function faltaPagamento(s: EstadoFalta): Falta {
   const c = s.chk;
   if (!s.isIndustria && s.pagamentos.length > 0 && !c.forma) return { campo: 'forma', mensagem: 'Escolha como vai pagar' };
   if (c.forma === 'cartao' && s.formasCartao.length > 0 && !c.bandeira) return { campo: 'bandeira', mensagem: 'Escolha o cartão' };
+  // O CNPJ com letras (alfanumérico) que confere: a nota fiscal ainda não sai com ele — o servidor recusa pela mesma regra
+  // (`cnpjComLetras`) e com o mesmo motivo. Letra que não forma esse CNPJ segue para a conferência dos números, como lá.
+  if (c.cupomFiscal && cnpjComLetras(String(c.cpf ?? ''))) return { campo: 'cpf', mensagem: 'A nota ainda não sai com CNPJ com letras: informe o CPF' };
   if (c.cupomFiscal && ![11, 14].includes(soDigitos(c.cpf).length)) return { campo: 'cpf', mensagem: 'Confira o CPF ou CNPJ' };
   return null;
 }

@@ -226,6 +226,8 @@ export const MAPA_DO_REGEM: readonly FuncaoDoMapa[] = [
   { rota: 'GET /api/v1/clube/premio/{codigo}', marca: 'interna', frase: 'clube link: premio' },
   { rota: 'GET /api/v1/colaborador/me/prefs', marca: 'le', frase: 'prefs: ver', pessoal: true },
   { rota: 'GET /api/v1/colaboradores', marca: 'le', frase: 'colaborador: find all', pessoal: true },
+  // Mig 576: o CPF, o sexo e o nascimento — dado de pessoa: o Mister NÃO lê pela conversa (só o presidente e o gerente, na tela).
+  { rota: 'GET /api/v1/colaboradores/{id}/dados-pessoais', marca: 'le', frase: 'Os dados pessoais de um colaborador (CPF, sexo e nascimento)', pessoal: true },
   { rota: 'GET /api/v1/compras/listas', marca: 'le', frase: 'Pedidos de compra (listas de compras): os abertos, enviados e recebidos, com o fornecedor e o valor', consulta: ['inicio', 'fim', 'dias'] },
   { rota: 'GET /api/v1/compras/listas/{id}', marca: 'le', frase: 'Um pedido de compra: os itens, as quantidades, o fornecedor e a situação' },
   { rota: 'GET /api/v1/compras/listas/{id}/envio', marca: 'le', frase: 'O texto pronto de um pedido de compra para mandar ao fornecedor' },
@@ -354,6 +356,8 @@ export const MAPA_DO_REGEM: readonly FuncaoDoMapa[] = [
   { rota: 'GET /api/v1/escala', marca: 'le', frase: 'A escala de um dia: quem trabalha, em que setor e em que horário', pessoal: true },
   { rota: 'GET /api/v1/escala/faltas', marca: 'le', frase: 'Faltas do período anotadas na escala, por pessoa', pessoal: true },
   { rota: 'GET /api/v1/escala/periodo', marca: 'le', frase: 'A escala de um período: as alocações por dia', pessoal: true },
+  // Mig 577: o sinal de cada pessoa (o domingo a cada 2 semanas das empregadas) diz o sexo — dado de pessoa.
+  { rota: 'GET /api/v1/escala/regras-das-pessoas', marca: 'le', frase: 'A regra do domingo de cada pessoa que a escala confere', pessoal: true },
   { rota: 'GET /api/v1/escala/semana', marca: 'le', frase: 'A grade semanal da escala (a partir de uma segunda-feira)', pessoal: true },
   { rota: 'GET /api/v1/estoque/alertas', marca: 'le', frase: 'Alertas de estoque abertos: abaixo do mínimo (ponto de pedido) e vencendo (FEFO)' },
   { rota: 'GET /api/v1/estoque/categorias-item', marca: 'le', frase: 'Categorias dos produtos do estoque' },
@@ -1393,6 +1397,8 @@ export const MAPA_DO_REGEM: readonly FuncaoDoMapa[] = [
   { rota: 'PUT /api/v1/cardapio/encomenda/regras-sinal', marca: 'tela', frase: 'cardapio: definir regras sinal' },
   { rota: 'PUT /api/v1/cardapio/eventos', marca: 'tela', frase: 'eventos cardapio: salvar' },
   { rota: 'PUT /api/v1/catalogo/taxas', marca: 'tela', frase: 'taxas: salvar' },
+  // Mig 576: o CPF, o sexo e o nascimento só se informam pela TELA (Cadastros › Colaboradores) — nunca pela conversa do Mister.
+  { rota: 'PUT /api/v1/colaboradores/{id}/dados-pessoais', marca: 'tela', frase: 'Informar os dados pessoais de um colaborador (CPF, sexo e nascimento)' },
   { rota: 'PUT /api/v1/contadores', marca: 'pin', frase: 'desligamento: salvar' },
   { rota: 'PUT /api/v1/delivery/config', marca: 'botao', frase: 'delivery: definir config' },
   { rota: 'PUT /api/v1/delivery/entregadores-ao-vivo/telas-kds', marca: 'botao', frase: 'entregadores ao vivo: mostrar nos kds' },

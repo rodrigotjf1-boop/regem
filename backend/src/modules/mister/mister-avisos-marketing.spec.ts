@@ -1,6 +1,7 @@
 import {
   DIAS_SEM_RESUMO_DO_LIAME,
   TIPOS_DO_LIAME,
+  antesDaHoraDoAvisoDoPlano,
   chaveDoAvisoDoLiame,
   chaveDoLiameParou,
   recebeOAvisoDoMarketing,
@@ -12,7 +13,8 @@ import {
   type AvisoDoMarketingAberto,
   type LojaLiberadaDoMarketing,
 } from './mister-avisos-marketing';
-import { TIPOS_DO_MARKETING, textoDoAviso } from './mister-avisos.regras';
+import { HORA_DO_AVISO_DO_PLANO, TIPOS_DE_AVISO, TIPOS_DO_MARKETING, textoDoAviso } from './mister-avisos.regras';
+import { blocosParaAIa, noDiaDoPlano, ultimoDiaDoPlano } from './mister-marketing';
 
 // PC11c (`docs/plano-mister-marketing.md`, protótipo P49, D-PC-44 e D-PC-46): as regras puras dos cinco avisos do grupo
 // "Marketing (Liame)" — o aviso do Liame aberto e fechado pela referência, "o Liame parou de mandar o resumo" com 8 dias, o que a
@@ -205,6 +207,139 @@ describe('PC11c — o que a volta recebe: uma vez pela chave, "não li" nunca vi
   it('o aviso que não é de marketing fica fora desta parte da volta (os outros passos cuidam dele)', () => {
     const outro = { ...aberto('marketing_conta_desconectada', 'x'), tipo: 'impressora' as any };
     expect(situacoesDoMarketingNaVolta([outro], 'desligado', AGORA, new Set())).toEqual([]);
+  });
+});
+
+describe('AG0 (B4 e B5) — o plano acabando: o último dia certo, a partir das 9h da loja, calado no fim e de novo no pedido que falhou', () => {
+  // O plano termina no domingo, 27/12/2026. O Liame manda o prazo = a meia-noite que ABRE a segunda, 28/12, no fuso dele (São
+  // Paulo: 03:00Z) e abre o aviso à meia-noite do primeiro dia do prazo dele (22/12, 00:05 em São Paulo = 03:05Z).
+  const PRAZO_SP = '2026-12-28T03:00:00.000Z';
+  const CHAVE = chaveDoAvisoDoLiame(U, 'plano-acabando:p1');
+  const plano = (extra: Record<string, unknown> = {}, referencia = 'plano-acabando:p1', fuso?: string | null): AvisoAbertoDoLiame => ({
+    ...avisoDoLiame({ tipo: 'plano_acabando', situacao: 'aberto', desde: '2026-12-22T03:05:00.000Z', prazo: PRAZO_SP, conta: null, ...extra }, referencia),
+    ...(fuso !== undefined ? { fuso } : {}),
+  });
+  // O resumo chegando (o "parou" não entra nestas contas).
+  const lojaEmDia = loja({ ultimoResumo: new Date('2026-12-22T00:00:00.000Z') });
+  const lido = (...avisos: AvisoAbertoDoLiame[]) => ({ lojas: [lojaEmDia], avisos });
+  const abertoNoMister = (chave = CHAVE): AvisoDoMarketingAberto => ({
+    tenantId: T,
+    unidadeId: U,
+    tipo: 'marketing_plano_acabando',
+    chave,
+    titulo: 't',
+    detalhe: 'd',
+    dados: { liberado: true, prazo: PRAZO_SP },
+  });
+
+  it('a mensagem diz o ÚLTIMO dia do plano, sem a hora — o prazo é a meia-noite seguinte a ele', () => {
+    const s = situacaoDoAvisoDoLiame(plano());
+    expect(s!.detalhe).toBe(
+      'O plano de conteúdo acaba no domingo, 27/12, e não há o próximo pedido no Liame. Depois disso, nada fica programado. Peça o próximo plano no Liame.',
+    );
+    // Antes: "acaba segunda, 28/12, 00:00" — o dia seguinte ao certo.
+    expect(s!.detalhe).not.toContain('28/12');
+    expect(s!.detalhe).not.toMatch(/\d{2}:\d{2}/);
+    expect(s!.dados).toMatchObject({ prazo: PRAZO_SP, ultimoDia: '2026-12-27' });
+    expect(situacaoDoAvisoDoLiame(plano({ prazo: '2026-12-29T03:00:00.000Z' }))!.detalhe).toContain('acaba na segunda, 28/12, e não há');
+    expect(noDiaDoPlano('2026-12-26')).toBe('no sábado, 26/12');
+    expect(noDiaDoPlano('2026-12-25')).toBe('na sexta, 25/12');
+    expect(noDiaDoPlano('2027-01-06')).toBe('na quarta, 06/01');
+    // Sem o prazo: "nos próximos dias", nunca uma data inventada.
+    const semPrazo = situacaoDoAvisoDoLiame(plano({ prazo: null }));
+    expect(semPrazo!.detalhe).toContain('acaba nos próximos dias e não há');
+    expect(semPrazo!.dados).not.toHaveProperty('ultimoDia');
+  });
+
+  it('o mesmo último dia em qualquer fuso: a loja de Manaus ou de Noronha, o Liame com outro fuso, o servidor em UTC, o fuso inválido', () => {
+    expect(ultimoDiaDoPlano(new Date(PRAZO_SP), 'America/Sao_Paulo')).toBe('2026-12-27');
+    expect(ultimoDiaDoPlano(new Date(PRAZO_SP), 'America/Manaus')).toBe('2026-12-27');
+    expect(ultimoDiaDoPlano(new Date(PRAZO_SP), 'America/Noronha')).toBe('2026-12-27');
+    expect(ultimoDiaDoPlano(new Date(PRAZO_SP), 'UTC')).toBe('2026-12-27');
+    // O Liame com a marca em Manaus (04:00Z) ou no Acre (05:00Z), o Regem em São Paulo.
+    expect(ultimoDiaDoPlano(new Date('2026-12-28T04:00:00.000Z'), 'America/Sao_Paulo')).toBe('2026-12-27');
+    expect(ultimoDiaDoPlano(new Date('2026-12-28T05:00:00.000Z'), 'America/Sao_Paulo')).toBe('2026-12-27');
+    // O prazo à meia-noite UTC (um Liame sem o fuso da marca) também.
+    expect(ultimoDiaDoPlano(new Date('2026-12-28T00:00:00.000Z'), 'America/Sao_Paulo')).toBe('2026-12-27');
+    // Sem fuso ou com um que não existe: o da operação.
+    expect(ultimoDiaDoPlano(new Date(PRAZO_SP), null)).toBe('2026-12-27');
+    expect(ultimoDiaDoPlano(new Date(PRAZO_SP), 'Lugar/Nenhum')).toBe('2026-12-27');
+    expect(situacaoDoAvisoDoLiame(plano({}, 'plano-acabando:p1', 'America/Manaus'))!.detalhe).toContain('acaba no domingo, 27/12,');
+  });
+
+  it('só abre a partir das 9h da loja: às 00:06 e às 08:59 espera, às 09:00 abre; Manaus às 9h DELA; os outros avisos não esperam', () => {
+    expect(HORA_DO_AVISO_DO_PLANO).toBe(9);
+    expect(situacoesDoMarketing(lido(plano()), new Date('2026-12-22T03:06:00.000Z'), new Set())).toEqual([]);
+    expect(situacoesDoMarketing(lido(plano()), new Date('2026-12-22T11:59:00.000Z'), new Set())).toEqual([]);
+    expect(situacoesDoMarketing(lido(plano()), new Date('2026-12-22T12:00:00.000Z'), new Set()).map((s) => s.chave)).toEqual([CHAVE]);
+    // De noite (21:00) abre: a hora é "a partir das 9h" — o pedido recusado à noite avisa na hora.
+    expect(situacoesDoMarketing(lido(plano()), new Date('2026-12-23T00:00:00.000Z'), new Set())).toHaveLength(1);
+    // Manaus (UTC−4): às 09:30 de São Paulo ainda são 08:30 lá.
+    const manaus = plano({}, 'plano-acabando:p1', 'America/Manaus');
+    expect(antesDaHoraDoAvisoDoPlano(new Date('2026-12-22T12:30:00.000Z'), 'America/Manaus')).toBe(true);
+    expect(situacoesDoMarketing(lido(manaus), new Date('2026-12-22T12:30:00.000Z'), new Set())).toEqual([]);
+    expect(situacoesDoMarketing(lido(manaus), new Date('2026-12-22T13:00:00.000Z'), new Set())).toHaveLength(1);
+    // O fuso inválido: o da operação (São Paulo).
+    expect(antesDaHoraDoAvisoDoPlano(new Date('2026-12-22T11:59:00.000Z'), 'Lugar/Nenhum')).toBe(true);
+    expect(antesDaHoraDoAvisoDoPlano(new Date('2026-12-22T12:00:00.000Z'), 'Lugar/Nenhum')).toBe(false);
+    // A conta desconectada de madrugada não espera: só o plano acabando tem a hora.
+    const conta = avisoDoLiame({ tipo: 'conta_desconectada', situacao: 'aberto', desde: '2026-12-22T03:05:00.000Z', conta: 'instagram' }, 'conta:1');
+    expect(situacoesDoMarketing(lido(conta), new Date('2026-12-22T03:06:00.000Z'), new Set())).toHaveLength(1);
+  });
+
+  it('o já aberto no Mister segue de madrugada — sem ele, sumiria e fecharia com um "Resolvido" falso', () => {
+    const madrugada = new Date('2026-12-23T03:30:00.000Z'); // 00:30 de 23/12 em São Paulo
+    expect(situacoesDoMarketingNaVolta([abertoNoMister()], lido(plano()), madrugada, new Set()).map((s) => [s.chave, (s.dados as any).liberado])).toEqual([[CHAVE, true]]);
+  });
+
+  it('o Liame fechou ANTES do fim (pediram o próximo plano): fica de fora — "Resolvido"; DEPOIS do fim (acabou sem o próximo): fecha calado', () => {
+    expect(situacoesDoMarketingNaVolta([abertoNoMister()], lido(), new Date('2026-12-23T18:00:00.000Z'), new Set())).toEqual([]);
+    const fim = situacoesDoMarketingNaVolta([abertoNoMister()], lido(), new Date('2026-12-28T03:05:00.000Z'), new Set());
+    expect(fim.map((s) => [s.tipo, s.chave, (s.dados as any).liberado])).toEqual([['marketing_plano_acabando', CHAVE, false]]);
+    // Os outros avisos do Liame seguem a regra de sempre ("Resolvido"), com ou sem prazo vencido.
+    const aprovacao = { ...abertoNoMister(chaveDoAvisoDoLiame(U, 'aprov:1')), tipo: 'marketing_aprovacao_vencendo' as const };
+    expect(situacoesDoMarketingNaVolta([aprovacao], lido(), new Date('2026-12-28T03:05:00.000Z'), new Set())).toEqual([]);
+  });
+
+  it('depois do fim, o "vai acabar" que o Liame ainda manda atrasado não abre nem segue: o aberto fecha calado, também na loja do teto', () => {
+    const depois = new Date('2026-12-28T12:00:00.000Z'); // 09:00 de 28/12 em São Paulo: o plano acabou ontem
+    expect(situacoesDoMarketing(lido(plano()), depois, new Set())).toEqual([]);
+    expect(situacoesDoMarketing(lido(plano()), depois, new Set(), new Set([`${T}|${CHAVE}`]))).toEqual([]);
+    const liberado = (ss: { dados?: unknown }[]) => ss.map((s) => (s.dados as any).liberado);
+    expect(liberado(situacoesDoMarketingNaVolta([abertoNoMister()], lido(plano()), depois, new Set()))).toEqual([false]);
+    // A loja que passou do teto da leitura: o fim do plano não depende do que o Liame mandou — fecha calado também.
+    expect(liberado(situacoesDoMarketingNaVolta([abertoNoMister()], { ...lido(), lojasNoTeto: [`${T}|${U}`] }, depois, new Set()))).toEqual([false]);
+    // Um minuto antes do fim (23:59 do último dia), o aberto segue.
+    expect(liberado(situacoesDoMarketingNaVolta([abertoNoMister()], lido(plano()), new Date('2026-12-28T02:59:00.000Z'), new Set()))).toEqual([true]);
+  });
+
+  it('B5: o próximo plano recusado ou que falhou volta com uma referência NOVA — abre outro episódio; a que o Liame fechou não reabre', () => {
+    const tarde = new Date('2026-12-23T18:01:00.000Z');
+    const fechadas = new Set([`${T}|${CHAVE}`]);
+    const deNovo = plano({ desde: '2026-12-23T18:00:00.000Z' }, 'plano-acabando:p1:1');
+    expect(situacoesDoMarketing(lido(deNovo), tarde, fechadas).map((s) => s.chave)).toEqual([chaveDoAvisoDoLiame(U, 'plano-acabando:p1:1')]);
+    expect(situacoesDoMarketing(lido(plano()), tarde, fechadas)).toEqual([]);
+    // De madrugada, o de novo também espera as 9h.
+    expect(situacoesDoMarketing(lido(deNovo), new Date('2026-12-24T05:00:00.000Z'), fechadas)).toEqual([]);
+  });
+
+  it('o catálogo não escreve quantos dias antes (é do Liame) e diz a hora pela constante', () => {
+    const d = TIPOS_DE_AVISO.find((t) => t.tipo === 'marketing_plano_acabando')!.descricao;
+    expect(d).not.toMatch(/\d+ dias?\b/);
+    expect(d).toContain(`a partir das ${HORA_DO_AVISO_DO_PLANO}:00 da loja`);
+  });
+
+  it('na conversa do Mister (o resumo para a IA), o plano acabando vai com o último dia, sem o "28/12 00:00"; os outros avisos com o prazo', () => {
+    const avisos = (itens: unknown[]) => (blocosParaAIa({ avisos: { itens } }, true).blocos as any).avisos;
+    const [fim] = avisos([{ tipo: 'plano_acabando', situacao: 'aberto', desde: '2026-12-22T03:05:00.000Z', prazo: PRAZO_SP }]);
+    expect(fim).toEqual({ tipo: 'plano_acabando', situacao: 'aberto', desde: '22/12 00:05', ultimoDia: 'domingo, 27/12' });
+    expect(JSON.stringify(fim)).not.toContain('28/12');
+    // Sem prazo legível, nada de dia inventado.
+    expect(avisos([{ tipo: 'plano_acabando', situacao: 'aberto', desde: '2026-12-22T03:05:00.000Z', prazo: 'amanhã' }])[0]).not.toHaveProperty('ultimoDia');
+    // A aprovação vencendo segue com o instante do prazo (é uma hora de verdade).
+    expect(avisos([{ tipo: 'aprovacao_vencendo', situacao: 'aberto', desde: '2026-12-22T03:05:00.000Z', prazo: '2026-12-23T01:00:00.000Z' }])[0]).toMatchObject({
+      prazo: '22/12 22:00',
+    });
   });
 });
 

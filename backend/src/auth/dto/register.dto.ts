@@ -14,8 +14,9 @@ export class RegisterDto {
   endereco?: string;
 
   // CNPJ da empresa — âncora anti-burla do trial (1 trial por CNPJ). Aceita com
-  // ou sem máscara. @IsCnpj rejeita cedo (dígitos verificadores); o service ainda
-  // reconfere e consulta a existência na Receita (BrasilAPI).
+  // ou sem máscara, numérico ou com letras (o alfanumérico — `common/cnpj.ts`). @IsCnpj
+  // rejeita cedo (dígitos verificadores); o service ainda reconfere e consulta a
+  // existência na Receita (BrasilAPI).
   @IsString()
   @MinLength(11)
   @IsCnpj()

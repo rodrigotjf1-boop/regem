@@ -7,6 +7,7 @@ import { ClienteDmsId } from '../../dms/integracao-dms';
 import { chaveSegredosDisponivel, cifrar, decifrar } from '../../common/cifra-segredo';
 import { ifoodPeloOrzuniLigado } from '../../common/ifood-pelo-orzuni';
 import { ehServidorLocal } from '../../common/modo';
+import { cnpjLimpo } from '../../common/cnpj';
 import { PERMISSOES_ORZUNI, SEGREDO_LIGACAO, lerConfigOrzuni } from './orzuni.regras';
 import {
   FRASE_DA_PERMISSAO,
@@ -213,7 +214,8 @@ export class OrzuniCliqueService {
       code_challenge: p.desafio,
       code_challenge_method: 'S256',
       conta_nome: String(emp?.nome ?? 'Empresa').slice(0, 120),
-      conta_cnpj: emp?.cnpj ? String(emp.cnpj) : '',
+      // Sem pontuação e em maiúscula — o CNPJ com letras (AG0, C4) vai como está; sem CNPJ, vazio (o campo é opcional).
+      conta_cnpj: cnpjLimpo(emp?.cnpj),
       conta_email: email,
       conta_loja: loja.nome.slice(0, 120),
       conta_loja_id: loja.id,

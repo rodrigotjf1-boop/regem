@@ -16,6 +16,7 @@ import {
   turno,
   setor,
   colaborador,
+  colaboradorRegraTrabalho,
   funcao,
   diaEspecial,
 } from '../../db/schema';
@@ -74,15 +75,59 @@ export class EscalaService {
 
   // A pessoa tem de ser DESTA empresa e não excluída: o id vem do corpo da requisição, e a tela mostra o
   // nome de quem está na escala. Sem a conferência, o id de alguém de outra empresa entrava na escala.
-  private async pessoaDaEmpresa(tenantId: string, colaboradorId: string): Promise<{ jornadaTipo: string | null }> {
+  // Junto, o SINAL da regra de trabalho dela (mig 577): o domingo a cada 2 semanas das empregadas (CLT, art. 386), que a
+  // nuvem grava pelo sexo informado nos dados pessoais e que desce ao servidor da loja. Sem linha = falso = não informado
+  // (a regra do comércio, 3 semanas). Todo caminho que confere a pessoa passa por aqui (a alocação avulsa e a troca de
+  // pessoa pelo `violacoes`, a geração e a troca de horário). Sem `catch` (V37): a leitura que falha SOBE — calada, a escala
+  // avisaria pela regra errada.
+  private async pessoaDaEmpresa(
+    tenantId: string,
+    colaboradorId: string,
+  ): Promise<{ jornadaTipo: string | null; domingoQuinzenal: boolean }> {
     const [c] = await this.db
-      .select({ jornadaTipo: colaborador.jornadaTipo })
+      .select({
+        jornadaTipo: colaborador.jornadaTipo,
+        domingoQuinzenal: sql<boolean>`coalesce(${colaboradorRegraTrabalho.domingoQuinzenal}, false)`,
+      })
       .from(colaborador)
+      .leftJoin(
+        colaboradorRegraTrabalho,
+        and(eq(colaboradorRegraTrabalho.id, colaborador.id), eq(colaboradorRegraTrabalho.tenantId, colaborador.tenantId)),
+      )
       .where(
         and(eq(colaborador.id, colaboradorId), eq(colaborador.tenantId, tenantId), isNull(colaborador.deletedAt)),
       );
     if (!c) throw new BadRequestException('Colaborador inválido para esta empresa.');
-    return c;
+    return { jornadaTipo: c.jornadaTipo, domingoQuinzenal: c.domingoQuinzenal === true };
+  }
+
+  // O sinal de cada pessoa que a escala confere (mig 577), para a PRÉVIA do "Gerar escala" mostrar o que o servidor vai
+  // avisar (a mesma regra dos dois lados, V74): as pessoas da empresa — da loja em uso, como a lista de Cadastros ›
+  // Colaboradores, de onde o "Gerar escala" tira as pessoas —, cada uma com o `domingoQuinzenal` (sem linha = falso).
+  // Responde na nuvem e no servidor da loja (a tabela desce). Erro de leitura sobe (a tela mostra "não li").
+  async regrasDasPessoas(
+    tenantId: string,
+    unidadeId?: string | null,
+  ): Promise<{ colaboradorId: string; domingoQuinzenal: boolean }[]> {
+    const linhas = await this.db
+      .select({
+        colaboradorId: colaborador.id,
+        domingoQuinzenal: sql<boolean>`coalesce(${colaboradorRegraTrabalho.domingoQuinzenal}, false)`,
+      })
+      .from(colaborador)
+      .leftJoin(
+        colaboradorRegraTrabalho,
+        and(eq(colaboradorRegraTrabalho.id, colaborador.id), eq(colaboradorRegraTrabalho.tenantId, colaborador.tenantId)),
+      )
+      .where(
+        and(
+          eq(colaborador.tenantId, tenantId),
+          isNull(colaborador.deletedAt),
+          ...(unidadeId ? [eq(colaborador.unidadeId, unidadeId)] : []),
+        ),
+      )
+      .orderBy(asc(colaborador.id));
+    return linhas.map((l) => ({ colaboradorId: l.colaboradorId, domingoQuinzenal: l.domingoQuinzenal === true }));
   }
 
   // Os dias de trabalho da pessoa em [de, ate], com o horário EFETIVO de cada dia (a troca do dia vence o
@@ -162,7 +207,7 @@ export class EscalaService {
 
     const [de, ate] = janelaDaConferencia(data, data);
     const outras = await this.diasDaPessoa(tenantId, colaboradorId, de, ate, excluirId);
-    return validarAlocacao({ jornadaTipo: pessoa.jornadaTipo, data, turno: efetivo, outras });
+    return validarAlocacao({ jornadaTipo: pessoa.jornadaTipo, data, turno: efetivo, outras, domingoQuinzenal: pessoa.domingoQuinzenal });
   }
 
   async create(tenantId: string, dto: CreateAlocacaoDto) {
@@ -328,7 +373,8 @@ export class EscalaService {
       throw new BadRequestException('A data final deve ser maior ou igual à inicial.');
     if (diasEntre(dto.dataInicio, dto.dataFim) + 1 > MAX_DIAS_GERACAO)
       throw new BadRequestException(`O período da escala vai até ${MAX_DIAS_GERACAO} dias (cerca de 2 anos).`);
-    await this.pessoaDaEmpresa(tenantId, dto.colaboradorId);
+    // A pessoa da empresa, com o sinal do domingo a cada 2 semanas (os avisos do fim usam).
+    const pessoa = await this.pessoaDaEmpresa(tenantId, dto.colaboradorId);
     // 6x1 e 5x1 não dão as 2 folgas por semana (Emenda Constitucional 141/2026): não se geram para dias a
     // partir de 16/12/2026. A recusa diz o motivo e o que usar — a tela e o Mister mostram como veio.
     if (!tipoValeNaData(dto.jornadaTipo, dto.dataFim))
@@ -474,6 +520,7 @@ export class EscalaService {
           outras,
           de: dto.dataInicio,
           ate: dto.dataFim,
+          domingoQuinzenal: pessoa.domingoQuinzenal,
         })
       : [];
 
@@ -581,7 +628,14 @@ export class EscalaService {
       const [deJanela, ateJanela] = janelaDaConferencia(datas[0], datas[datas.length - 1]);
       const vizinhos = await this.diasDaPessoa(tenantId, colab, deJanela, ateJanela, dele.map((a) => a.id));
       const novos = dele.map((a) => ({ data: String(a.data), turno: comoFica(a) }));
-      const vs = conferirDias({ jornadaTipo: pessoa.jornadaTipo, novos, outras: vizinhos, de: datas[0], ate: datas[datas.length - 1] });
+      const vs = conferirDias({
+        jornadaTipo: pessoa.jornadaTipo,
+        novos,
+        outras: vizinhos,
+        de: datas[0],
+        ate: datas[datas.length - 1],
+        domingoQuinzenal: pessoa.domingoQuinzenal,
+      });
       const b = bloqueios(vs);
       if (b.length) throw new BadRequestException(b.map((x) => x.msg).join(' '));
       avisos.push(...vs);

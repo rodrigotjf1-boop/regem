@@ -69,6 +69,13 @@ describe('o que a IA devolve', () => {
     expect(lerLeituraDaFoto('{"tipo":"cheque"}')).toBeNull();
     expect(lerLeituraDaFoto('{quebrado')).toBeNull();
   });
+  it('o CNPJ com letras (AG0, C4): sem a pontuação, em maiúscula, também com o rótulo antes', () => {
+    // O exemplo oficial da Receita Federal (12.ABC.345/01DE-35).
+    for (const cnpj of ['12.abc.345/01de-35', 'CNPJ: 12.ABC.345/01DE-35', '12ABC34501DE35'])
+      expect(lerLeituraDaFoto(JSON.stringify({ tipo: 'boleto', cnpj }))!.cnpj).toBe('12ABC34501DE35');
+    // O numérico segue igual, também com o rótulo.
+    expect(lerLeituraDaFoto(JSON.stringify({ tipo: 'boleto', cnpj: 'CNPJ nº 12.345.678/0001-90' }))!.cnpj).toBe('12345678000190');
+  });
   it('linha curta, CNPJ incompleto e data impossível viram null', () => {
     const r = lerLeituraDaFoto('{"tipo":"conta","linhaDigitavel":"8364","cnpj":"123","vencimento":"2026-02-30","valor":"abc"}');
     expect(r).toMatchObject({ linhaDigitavel: null, cnpj: null, vencimento: null, valorCentavos: null });
@@ -151,6 +158,10 @@ describe('a decisão', () => {
     expect(pixDoBeneficiario({ nome: 'SABOR', chave: '11222333000181' }, 'DISTRIBUIDORA SABOR LTDA', '12.345.678/0001-95')).toBe(false);
     expect(pixDoBeneficiario({ nome: 'SABOR', chave: '12345678000195' }, 'DISTRIBUIDORA SABOR LTDA', '12.345.678/0001-95')).toBe(true);
     expect(pixDoBeneficiario({ nome: 'SABOR', chave: 'financeiro@sabor.com.br' }, 'DISTRIBUIDORA SABOR LTDA', '12345678000195')).toBe(true);
+    // O CNPJ com letras (AG0, C4) como chave: o mesmo CNPJ do boleto passa (maiúscula ou minúscula); outro, cai.
+    expect(pixDoBeneficiario({ nome: 'SABOR', chave: '12abc34501de35' }, 'DISTRIBUIDORA SABOR LTDA', '12.ABC.345/01DE-35')).toBe(true);
+    expect(pixDoBeneficiario({ nome: 'SABOR', chave: '12ABC34501DE35' }, 'DISTRIBUIDORA SABOR LTDA', '12.345.678/0001-95')).toBe(false);
+    expect(pixDoBeneficiario({ nome: 'SABOR', chave: '12345678000195' }, 'DISTRIBUIDORA SABOR LTDA', '12ABC34501DE35')).toBe(false);
   });
   it('nota do fornecedor e outra imagem', () => {
     expect(decidirDocumento(leitura({ tipo: 'nota' }), true, 'sozinho', HOJE)).toEqual({ acao: 'nota' });

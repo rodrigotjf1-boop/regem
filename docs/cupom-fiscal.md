@@ -86,6 +86,9 @@ https://www.confaz.fazenda.gov.br/legislacao/ajustes/2016/AJ_019_16
 - **Inutilização:** números não usados, até o **10º dia do mês subsequente** (cl. 16ª).
   **A partir do 11º dia, quebra de sequência sem inutilização é presumida como "documento emitido em
   contingência e não transmitido"** (cl. 11ª, §5º). Número pulado e esquecido vira presunção de omissão.
+  🔴 **No Acre, na Bahia e em São Paulo o serviço de inutilização está DESLIGADO desde 11/11/2026**
+  (NT 2023.002 v1.02, Portal Nacional da NF-e, 27/10/2026 — a mesma nota técnica acaba com a emissão
+  assíncrona em 05/04/2027): o pedido volta com erro. O Regem não oferece a ação nessas UFs (ver P19 abaixo).
 - **Contingência off-line:** transmitir até o **1º dia útil subsequente** (MOC 7.0 Anexo IV);
   **proibido** reaproveitar número já transmitido como "Normal" e **proibido** inutilizar número
   emitido em contingência (cl. 11ª, §2º). O DANFE off-line fica à disposição do Fisco até autorizar.
@@ -404,6 +407,11 @@ farmácia — `sponsorshipLiability` `OWN`/`PARTNER`), que não é o nosso ramo.
   pedido `inutNFe` **assinado** (Id de 41 dígitos: cUF+ano+CNPJ+mod+série+nNFIni+nNFFin),
   `102` = homologada, e o que fica guardado é o **procInutNFe** (pedido + protocolo), que é o
   comprovante. A tela mostra as **lacunas em faixas** e o aviso do prazo; só o presidente pede.
+- **UF sem o serviço (AC, BA e SP — NT 2023.002 v1.02, desde 11/11/2026):** `inutilizacaoDesligada(uf)`
+  (`sefaz/inutilizacao.ts`) decide. A rota recusa com **422 `INUTILIZACAO_DESLIGADA_NA_UF`** e o motivo
+  antes de conferir a faixa, montar, assinar e gravar (o registro `pendente` barraria a faixa); a lista das
+  lacunas segue mostrando os números, com `inutilizavel: false` e `motivoSemInutilizacao`, e a tela troca o
+  aviso do prazo pelo motivo e tira o botão "Inutilizar".
 - **O que conta como lacuna:** número sem documento válido. Nota `pendente` NÃO entra — enquanto
   não se sabe o que a SEFAZ fez, aquele número não se inutiliza (nem se reaproveita). Antes de
   enviar, a faixa é conferida contra o banco: se houver nota ocupando um número, recusa — a
@@ -538,7 +546,9 @@ farmácia — `sponsorshipLiability` `OWN`/`PARTNER`), que não é o nosso ramo.
 - **CADA ESTABELECIMENTO ESCOLHE** (mig 288, Parte 2 do bloco "Regem assume no lugar da Eclética"):
   - **Terminal que emite ou não** (`equipamento.emite_nfce`, PDV e totem). Numa troca de sistema a
     loja opera com os dois — um caixa emitindo pelo antigo, outro pelo Regem; o terminal desmarcado
-    vende com o comprovante "CUPOM NAO FISCAL" e a mesma venda nunca sai com duas notas. No
+    vende com o comprovante "CUPOM NAO FISCAL" e a mesma venda nunca sai com duas notas (o papel que
+    não é a nota leva "NÃO É DOCUMENTO FISCAL" em maiúsculas e em negrito — `AVISO_NAO_FISCAL`, Ato
+    Conjunto RFB/CGIBS nº 12/2026, art. 20). No
     fechamento de comanda vale o terminal do **caixa que recebe** (no sub-PDV de salão, o PDV
     principal). Só **presidente e gerência** alteram — as rotas exigem, não só a tela — e cada
     mudança vai para a auditoria com o antes e o depois.
@@ -714,6 +724,7 @@ por inutilização — nunca reusado.
 | P26 | **CNPJ dos intermediadores (iFood, 99Food…)** não está cadastrado (novo) | O número vai dentro de documento fiscal: tem de vir da **nota de serviço que a plataforma emite contra a loja**. Até lá, `CNPJ_INTERMEDIADOR` fica vazio e o pedido de marketplace é **recusado com o motivo**, nunca emitido como venda direta |
 | P27 | **Transportador em pedido com logística do marketplace** (novo) | Hoje declaramos a própria loja em toda entrega com `indPres=4`. Quando quem leva é a logística do canal, o transportador correto seria o do canal — depende do P26 |
 | P25 | **Benefício de bar e restaurante vence em 31/12/2026** (novo) | Acompanhar CONFAZ e DOE em nov–dez/2026 — vence no país inteiro, **na mesma data da CBS cheia** |
+| P28 | **CNPJ com letras (alfanumérico) na NFC-e** (novo, 16/12/2026 — AG0, C4). O cadastro do Regem aceita o CNPJ alfanumérico (IN RFB 2.119/2022 alterada pela IN RFB 2.229/2024; a regra em `backend/src/common/cnpj.ts`). O leiaute da nota com o CNPJ com letras no emitente, no destinatário e na chave de acesso é o da **NT 2026.004** (v1.00 de 30/04/2026, v1.01 de 08/06/2026; pacote PL_010d v1.03 de 10/07/2026) — **[confirmar]** a data em que ele vale em produção na SVRS e em cada UF, e **[confirmar]** a conta do dígito da chave de acesso com letras (não achada na pesquisa de 16/12). O Regem monta o leiaute anterior | **Até confirmar, o Regem NÃO força:** o emitente com letras recusa a emissão com o motivo (`fiscal/cnpj-na-nfce.ts`, `MOTIVO_NFCE_CNPJ_COM_LETRAS`, antes do número e dentro da reserva); chave, XML, inutilização e cancelamento recusam (`cnpjDaNfce`) em vez de tirar as letras; o cliente com CNPJ com letras não vai na nota (`documentoUtilizavel`; acima do limite de identificação, a recusa diz o motivo) e é recusado na hora onde se informa o documento para a nota (cardápio — `cardapio.service.ts`, `etapas.ts`, `use-cardapio.ts` —, atendente — `cpf_na_nota` com `cnpj_com_letras` — e painel — `CNPJ_COM_LETRAS`). Quando o leiaute novo entrar: trocar o XSD, o `<CNPJ>` do emitente, do destinatário e do transportador, a chave e o QR, e tirar essas recusas (`grep` de `MOTIVO_NFCE_CNPJ_COM_LETRAS`, `cnpjDaNfce`, `cnpj_com_letras`, `CNPJ_COM_LETRAS`, "CNPJ com letras") |
 | ~~P20~~ | ~~Cancelamento por substituição~~ — **RESOLVIDO 23/09/2026** (mig 284): evento 110112, re-consulta da nota "inexistente" dentro das 168 h, lista de duplicidades com o prazo restante e cancelamento pela tela. | — |
 | ~~P19~~ | ~~Número queimado~~ — **RESOLVIDO 22/09/2026** (migs 282/283): inutilização implementada; reaproveitamento descartado por vedação do MOC (ver §5.1). | — |
 | ~~P18~~ | ~~Nota que fica `pendente`~~ — **RESOLVIDO 22/09/2026** (mig 281): consulta pela chave, carência de 2 min para o 217, job nas duas pontas e a venda consultando antes de emitir. | — |
@@ -726,6 +737,7 @@ por inutilização — nunca reusado.
 
 | Data | O que mudou |
 |---|---|
+| 16/12/2026 | **CNPJ com letras (alfanumérico): o cadastro aceita, a NFC-e ainda recusa com o motivo** (pendência P28, AG0 C4). O emitente com letras não emite (pré-voo e reserva), os montadores recusam em vez de tirar as letras, e o destinatário com letras não vai na nota; o leiaute novo (NT 2026.004) fica para quando a vigência em produção for confirmada. Sem migration. |
 | 27/11/2026 | **Comunicado do iFood: o subsídio do iFood vira desconto na nota a partir de 01/01/2027** (§4.4, pendência B6). Registrado o comunicado, como o Regem trata hoje (o IFOOD junto com EXTERNAL e CHAIN como `marketplace`, fora do `vDesc`) e o plano: patrocinador separado no adaptador, IFOOD de carrinho e de item no `vDesc` (o de item no próprio item), vigência configurável, faturamento e repasse sem mudança, testes com os exemplos do comunicado. Implementar contra a documentação de 02/12/2026. Sem código neste registro. |
 | 28/09/2026 | **Token do IBPT do lojista — opcional** (mig 292, decisão do dono). O manual do IBPT (0.13, §3.3) diz que o token do webservice é do EMPRESÁRIO, que o entrega a quem faz o sistema. Então a Configuração fiscal ganhou a seção "Tributos aproximados no cupom": mostra a tabela em uso e, opcionalmente, recebe o token do lojista com o passo a passo do site do IBPT (conta de pessoa física → empresa com o CNPJ do estabelecimento → copiar o token). O token é testado na hora com o CNPJ do emitente (recusado = não guarda), fica cifrado em `fiscal_credencial` (só na nuvem; a tela vê os 4 últimos) e alimenta uma tabela PRÓPRIA da empresa (`ibpt_versao.tenant_id`): todo dia a nuvem consulta a API do IBPT só pelos NCMs dos produtos dela, com descrição/valor genéricos. A emissão usa a própria quando ela cobre TODOS os NCMs da nota; senão, a da Regem inteira — uma nota nunca cita duas fontes. O servidor da loja recebe a própria em `GET /fiscal/ibpt/:uf/propria` (404 apaga a cópia local). Sem token, nada muda. |
 | 26/09/2026 | **Valor aproximado dos tributos (Lei 12.741) pela tabela do IBPT** (mig 291). A nota passa a ter `vTotTrib` por item (M02) e no total (W16a, a soma dos itens — rejeição 685) e a frase no `infCpl`, que a Divisão IX do DANFE imprime ("Trib aprox R$ X Federal e R$ Y Estadual (Lei 12.741/12). Fonte: <fonte> <chave>" — citar fonte e chave é condição de uso da tabela). Cálculo: percentual da tabela vigente da UF do emitente pelo NCM, federal nacional (origem 0, 3, 4, 5) ou importados (as demais), sobre o item menos o desconto rateado, truncado (sugestão do IBPT); entrega, outras despesas e a linha da taxa de serviço (NCM 00000000) ficam fora. Os valores ficam gravados na nota e a reimpressão usa os gravados. Tabela vencida ou ausente: a nota sai sem os valores (termo do IBPT, cl. 5ª) e a venda segue. A tabela é da distribuição, sem empresa: enviada no console (aba Atualizações, o ZIP como vem do site), baixada pelo servidor da loja (`GET /fiscal/ibpt/:uf`, token de sync, a cada 6 h), com verificador diário na telemetria. Pesquisa das fontes do IBPT na base da skill `cupom-fiscal`, §5.7. Pendentes D6 e D7. |

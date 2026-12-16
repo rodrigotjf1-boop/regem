@@ -88,6 +88,13 @@ describe('leitura do certificado A1', () => {
     expect(() => lerCertificadoA1(Buffer.alloc(0), 'x')).toThrow(/vazio/);
   });
 
+  it('o e-CNPJ de empresa com o CNPJ com letras (AG0, C4): as 14 posições depois do ":", em maiúscula', () => {
+    // O exemplo oficial da Receita Federal (12.ABC.345/01DE-35).
+    const c = lerCertificadoA1(gerarPfx({ cn: 'EMPRESA DE TESTE LTDA:12abc34501de35', senha: 'x' }), 'x');
+    expect(c.titular).toBe('EMPRESA DE TESTE LTDA');
+    expect(c.cnpj).toBe('12ABC34501DE35');
+  });
+
   it('certificado sem CNPJ (não é e-CNPJ) é recusado', () => {
     expect(() => lerCertificadoA1(gerarPfx({ cn: 'FULANO DE TAL', senha: 'x' }), 'x')).toThrow(
       /e-CNPJ/,
@@ -114,6 +121,14 @@ describe('o certificado serve para este emitente?', () => {
   it('certificado de OUTRA empresa: recusa citando a regra (rejeição 213)', () => {
     const p = problemasDoCertificado(base, '99999999000100', hoje);
     expect(p.join(' ')).toMatch(/raiz do CNPJ/);
+  });
+
+  it('o CNPJ com letras (AG0, C4): a raiz são as 8 primeiras posições, com as letras', () => {
+    const comLetras = { ...base, cnpj: '12ABC34501DE35' };
+    expect(problemasDoCertificado(comLetras, '12.abc.345/01de-35', hoje)).toEqual([]);
+    expect(problemasDoCertificado(comLetras, '12.ABC.345/0002-00', hoje)).toEqual([]); // a filial, mesma raiz
+    expect(problemasDoCertificado(comLetras, '12.ABD.345/01DE-35', hoje).join(' ')).toMatch(/12ABC345…, e o emitente configurado é 12ABD345…/);
+    expect(problemasDoCertificado(base, '12.ABC.345/01DE-35', hoje).join(' ')).toMatch(/raiz do CNPJ/);
   });
 
   it('vencido ou ainda não válido: recusa', () => {

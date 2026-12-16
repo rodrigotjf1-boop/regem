@@ -2,7 +2,7 @@
 // O servidor usa backend/src/common/regras-escala.ts; a tela usa a CÓPIA frontend/src/lib/regras-escala.ts
 // só para a prévia do "Gerar escala" (o servidor é a fonte da verdade). Os dois arquivos são IGUAIS: o
 // `npm run check:escala` do frontend compara os dois e roda os mesmos casos. Mudou um, copie para o outro.
-// Fontes: CLT, arts. 59, 59-A, 66, 67 e 71; Emenda Constitucional 141/2026; Portaria MTE 2.041/2026
+// Fontes: CLT, arts. 59, 59-A, 66, 67, 71 e 386; Emenda Constitucional 141/2026; Portaria MTE 2.041/2026
 // (texto compilado em 11/12/2026), arts. 2º, 3º, 4º, 5º, 8º, 12 e 16; Lei 10.101/2000, art. 6º.
 
 export type Violacao = { regra: string; nivel: 'bloqueio' | 'aviso'; msg: string };
@@ -373,11 +373,14 @@ function conferirODia(jornadaTipo: string, data: string, turnos: TurnoInfo[]): V
 // Avisos de UMA pessoa sobre os dias de trabalho dela (`dias`: todos os que se conhecem, perto do trecho).
 // Só avisa o que TOCA o trecho [de, ate]: a semana com um dia dele, a sequência que passa por ele. Dia fora
 // do que se leu conta como folga — o que falta de leitura só pode esconder um aviso, nunca inventar um.
+// `domingoQuinzenal` (padrão falso): a pessoa tem a folga num domingo pelo menos 1 vez a cada 2 semanas (CLT, art. 386 — o
+// sinal que a nuvem grava em `colaborador_regra_trabalho` pelo sexo informado; `common/domingo-quinzenal.ts` no servidor).
 export function avisosDaPessoa(params: {
   jornadaTipo?: string | null;
   dias: DiaDeTrabalho[];
   de: string;
   ate: string;
+  domingoQuinzenal?: boolean;
 }): Violacao[] {
   const { de, ate } = params;
   if (!ehDia(de) || !ehDia(ate) || ate < de) return [];
@@ -516,15 +519,18 @@ export function avisosDaPessoa(params: {
   }
 
   // 4) Domingos: no comércio, a folga cai no domingo pelo menos 1 vez a cada 3 semanas (Lei 10.101/2000, art.
-  //    6º; Portaria MTE 2.041/2026, art. 5º, § 4º); para as mulheres, a cada 2 (art. 5º, § 3º; CLT, art. 386).
-  //    Avisa a 3ª semana seguida, antes de a pessoa passar o mês inteiro sem domingo.
+  //    6º; Portaria MTE 2.041/2026, art. 5º, § 4º): avisa a 3ª semana seguida, antes de a pessoa passar o mês inteiro sem
+  //    domingo. Para as empregadas, a cada 2 (CLT, art. 386; Portaria, art. 5º, § 3º): com `domingoQuinzenal`, avisa já o 2º
+  //    domingo seguido. Sem o sinal (o sexo não informado no cadastro), a regra do comércio — a frase lembra a das mulheres.
+  const quinzenal = params.domingoQuinzenal === true;
+  const minimoDeDomingos = quinzenal ? 2 : 3;
   const domingos: { ini: string; fim: string; n: number }[] = [];
   let dIni = '';
   let dFim = '';
   let dN = 0;
   let dToca = false;
   const fecharDomingos = () => {
-    if (dN >= 3 && dToca) domingos.push({ ini: dIni, fim: dFim, n: dN });
+    if (dN >= minimoDeDomingos && dToca) domingos.push({ ini: dIni, fim: dFim, n: dN });
   };
   for (const d of datas) {
     if (diaSemana(d) !== 0) continue;
@@ -545,16 +551,20 @@ export function avisosDaPessoa(params: {
   if (domingos.length) {
     const p = domingos[0];
     const quais =
-      p.n === 3
-        ? `${dataCurta(p.ini)}, ${dataCurta(somarDias(p.ini, 7))} e ${dataCurta(p.fim)}`
-        : `de ${dataCurta(p.ini)} a ${dataCurta(p.fim)}`;
+      p.n === 2
+        ? `${dataCurta(p.ini)} e ${dataCurta(p.fim)}`
+        : p.n === 3
+          ? `${dataCurta(p.ini)}, ${dataCurta(somarDias(p.ini, 7))} e ${dataCurta(p.fim)}`
+          : `de ${dataCurta(p.ini)} a ${dataCurta(p.fim)}`;
     const mais = domingos.length - 1;
+    const lei = quinzenal
+      ? 'Para as empregadas, a folga cai num domingo pelo menos 1 vez a cada 2 semanas (CLT, art. 386; Portaria ' +
+        '2.041/2026, art. 5º, § 3º).'
+      : 'No comércio, a folga cai num domingo pelo menos 1 vez a cada 3 semanas (para as mulheres, a cada 2).';
     v.push({
       regra: 'domingo',
       nivel: 'aviso',
-      msg:
-        `${p.n} domingos seguidos sem folga (${quais}). No comércio, a folga cai num domingo pelo menos 1 vez a ` +
-        `cada 3 semanas (para as mulheres, a cada 2).${mais ? ` E mais ${mais} ${mais === 1 ? 'vez' : 'vezes'} no período.` : ''}`,
+      msg: `${p.n} domingos seguidos sem folga (${quais}). ${lei}${mais ? ` E mais ${mais} ${mais === 1 ? 'vez' : 'vezes'} no período.` : ''}`,
     });
   }
 
@@ -590,13 +600,14 @@ export function avisosDaPessoa(params: {
 // (o tipo, o intervalo e o teto), a jornada da data de cada dia novo com os outros turnos da mesma data, o descanso
 // de 11 horas com os dias vizinhos, e a pessoa no período (avisosDaPessoa). A mesma regra repetida em vários dias
 // vira UM aviso com a contagem. Bloqueio continua bloqueio — quem chama decide se barra (a alocação avulsa, a troca
-// de pessoa e a troca de horário barram; a geração só avisa).
+// de pessoa e a troca de horário barram; a geração só avisa). `domingoQuinzenal`: o sinal da pessoa (avisosDaPessoa).
 export function conferirDias(params: {
   jornadaTipo?: string | null;
   novos: DiaDeTrabalho[];
   outras: DiaDeTrabalho[];
   de: string;
   ate: string;
+  domingoQuinzenal?: boolean;
 }): Violacao[] {
   const { de, ate } = params;
   if (!ehDia(de) || !ehDia(ate) || ate < de) return [];
@@ -642,22 +653,24 @@ export function conferirDias(params: {
     v.push(n === 1 ? x : { ...x, msg: `${x.msg} E mais ${n - 1} ${n - 1 === 1 ? 'vez' : 'vezes'} no período.` });
   }
   // 4) A pessoa no período: a semana, os repousos, os dias seguidos, os domingos, a média do mês.
-  v.push(...avisosDaPessoa({ jornadaTipo: tipo, dias: [...novos, ...outras], de, ate }));
+  v.push(...avisosDaPessoa({ jornadaTipo: tipo, dias: [...novos, ...outras], de, ate, domingoQuinzenal: params.domingoQuinzenal }));
   return v;
 }
 
 // ===== Uma alocação (criar ou trocar a pessoa) =====
 // Valida a alocação de UM colaborador num dia, com as OUTRAS alocações dele perto da data (`outras`, sem a
-// que se cria ou altera). Bloqueio = ilegal (o serviço recusa); aviso = volta na resposta.
+// que se cria ou altera). Bloqueio = ilegal (o serviço recusa); aviso = volta na resposta. `domingoQuinzenal`: o sinal da
+// pessoa (avisosDaPessoa).
 export function validarAlocacao(params: {
   jornadaTipo?: string | null;
   data: string;
   turno: TurnoInfo;
   outras: DiaDeTrabalho[];
+  domingoQuinzenal?: boolean;
 }): Violacao[] {
-  const { jornadaTipo, data, turno, outras } = params;
+  const { jornadaTipo, data, turno, outras, domingoQuinzenal } = params;
   if (!ehDia(data)) return validarDia(jornadaTipo, data, turno);
-  const v = conferirDias({ jornadaTipo, novos: [{ data, turno }], outras, de: data, ate: data });
+  const v = conferirDias({ jornadaTipo, novos: [{ data, turno }], outras, de: data, ate: data, domingoQuinzenal });
 
   // --- O padrão do tipo (aviso): 5x2 = 5 dias, 4x3 = 4 dias na semana — quando a lei não avisou já ---
   const seg = segundaDaSemana(data);
@@ -754,7 +767,8 @@ export function gerarDiasTrabalho(regra: RegraGeracao): string[] {
 
 // Avisos da geração recorrente (não barram: a escala sai e os avisos voltam na resposta): a conferência única
 // (conferirDias) dos dias que a geração GRAVOU (`dias`), com o que a pessoa JÁ tem na escala (`outras`). O que seria
-// bloqueio numa alocação avulsa volta como aviso.
+// bloqueio numa alocação avulsa volta como aviso. `domingoQuinzenal`: o sinal da pessoa (avisosDaPessoa) — o servidor lê de
+// `colaborador_regra_trabalho`; a tela, da rota `escala/regras-das-pessoas` (a mesma regra dos dois lados).
 export function avisosDaGeracao(params: {
   jornadaTipo: string;
   turno: TurnoInfo;
@@ -762,11 +776,17 @@ export function avisosDaGeracao(params: {
   outras: DiaDeTrabalho[];
   de: string;
   ate: string;
+  domingoQuinzenal?: boolean;
 }): Violacao[] {
-  const { jornadaTipo, turno, de, ate } = params;
-  return conferirDias({ jornadaTipo, novos: params.dias.map((data) => ({ data, turno })), outras: params.outras, de, ate }).map(
-    (x) => ({ ...x, nivel: 'aviso' as const }),
-  );
+  const { jornadaTipo, turno, de, ate, domingoQuinzenal } = params;
+  return conferirDias({
+    jornadaTipo,
+    novos: params.dias.map((data) => ({ data, turno })),
+    outras: params.outras,
+    de,
+    ate,
+    domingoQuinzenal,
+  }).map((x) => ({ ...x, nivel: 'aviso' as const }));
 }
 
 // Pausa (intervalo intrajornada) SUGERIDA pela CLT, centralizada no meio da

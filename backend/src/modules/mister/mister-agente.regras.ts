@@ -80,6 +80,18 @@ export const TETOS = {
   consultasNoProcesso: 4,
 } as const;
 
+/**
+ * ERR-1791: o resumo do dia, o da semana e as ideias da semana (mig 420) passam pelo laço das perguntas, mas o texto é bem
+ * maior que uma resposta da conversa. No Haiku 5.5 o raciocínio vem LIGADO por padrão (esforço `medium`) e conta no
+ * `max_tokens` junto com o texto (ERR-593): com o teto das perguntas (2.500), o relatório parava pelo limite e a linha ficava
+ * "não enviado" sem ninguém saber. Para o relatório: o teto que a documentação do modelo indica para a chamada sem streaming
+ * (16.000 — só se paga o que sai), o esforço escrito (o padrão do modelo) e, se o texto ainda for cortado, UMA nova tentativa
+ * com esforço `low` (menos raciocínio, mais espaço para o texto). Cortado de novo = falha registrada (`TEXTO_CORTADO`), que
+ * vira aviso à DMS. O prazo é maior que o da conversa (o texto é longo e, na rotina, ninguém está esperando a resposta); cada
+ * chamada recebe só o que sobrou do prazo total (V106).
+ */
+export const SAIDA_DO_RELATORIO = { maxTokens: 16_000, esforco: 'medium', esforcoNoCorte: 'low', prazoMs: 180_000, prazoDaChamadaMs: 90_000 } as const;
+
 // ───────────────────────────── o que o modelo recebe ─────────────────────────────
 
 /**
@@ -683,7 +695,7 @@ const CAMPOS_DA_ACAO = {
       novoNome: { type: 'string', description: 'Para alterar_insumo: o nome novo.' },
       conversaoDe: { type: 'string', description: 'Para alterar_insumo: a medida da compra (caixa, fardo, pacote).' },
       conversaoQuantas: { type: 'number', description: 'Para alterar_insumo: quanto da medida do estoque vem em 1 conversaoDe (caixa com 20 → 20).' },
-      cnpj: { type: 'string', description: 'Para cadastrar_fornecedor: o CNPJ, se a pessoa disser.' },
+      cnpj: { type: 'string', description: 'Para cadastrar_fornecedor: o CNPJ, se a pessoa disser (os 14 números; o CNPJ novo também tem letras — mande as letras e os números como ditos).' },
       foneDoFornecedor: { type: 'string', description: 'Para cadastrar_fornecedor ou mudar_fornecedor: o telefone com DDD, se a pessoa disser.' },
       contato: { type: 'string', description: 'Para cadastrar_fornecedor ou mudar_fornecedor: o nome de quem atende, se a pessoa disser.' },
       pedidoDeCompra: { type: 'string', description: 'Para excluir_pedido_compra, pedido_enviado e mudar_previsao: o nome do pedido ou o fornecedor (e a hora "HH:MM" quando há dois iguais).' },

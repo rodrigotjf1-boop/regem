@@ -24,6 +24,17 @@ describe('o CPF dito pelo cliente (CPF-2: conferido pelos dígitos)', () => {
     expect(documentoDoTexto('529.982.247-25 (529.982.247-25)')).toEqual({ ok: true, documento: CPF });
   });
 
+  it('o CNPJ com letras que confere (AG0, C4) volta como "cnpj_com_letras": a NFC-e ainda não sai com ele', () => {
+    // O exemplo oficial da Receita Federal (12.ABC.345/01DE-35), com e sem pontuação, em minúscula.
+    for (const t of ['cnpj 12.ABC.345/01DE-35', 'meu cnpj é 12abc34501de35, obrigado', '12.ABC.345/01DE-35 (12abc34501de35)'])
+      expect(documentoDoTexto(t)).toEqual({ ok: false, motivo: 'cnpj_com_letras' });
+    // Com um CPF junto: dois documentos, não se escolhe.
+    expect(documentoDoTexto('12.ABC.345/01DE-35 ou 529.982.247-25')).toEqual({ ok: false, motivo: 'varios' });
+    // O que não fecha os dígitos não é CNPJ: os números soltos dele não são documento.
+    expect(documentoDoTexto('12.ABC.345/01DE-36')).toEqual({ ok: false, motivo: 'sem_documento' });
+    expect(documentoDoTexto('12.ABC.345/01DE-36, o cpf é 529.982.247-25')).toEqual({ ok: true, documento: CPF });
+  });
+
   it('volta sempre escondido', () => {
     expect(documentoEscondido(CPF)).toBe('***.982.247-**');
     expect(documentoEscondido('529.982.247-25')).toBe('***.982.247-**');

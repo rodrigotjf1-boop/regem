@@ -21,6 +21,23 @@ import { segredoDaDistribuicao } from './segredo-da-distribuicao';
 import { inserirAuditoriaDaDistribuicao } from './distribuicao-auditoria';
 import { gravarTravaDaEmpresa, liberarMaquinaDaEmpresa } from '../licenca/ativacoes-da-empresa';
 import { ID_DA_EMPRESA_DE_AVALIACAO } from '../../common/avaliacao-do-atendente';
+import {
+  devolverTentativa,
+  gastarTempoDeSenha,
+  recusaDoConsoleTravado,
+  REGUA_DO_CONSOLE,
+  reservarTentativa,
+  zerarTentativas,
+  type VezDaSenha,
+} from '../../common/trava-da-senha';
+
+/**
+ * O token do CADASTRO do segundo fator (AG0, A22): a senha certa de quem ainda não tem o app autenticador cadastrado abre só
+ * isto — `mfa/iniciar` e `mfa/confirmar`, por 5 minutos (o mesmo prazo da etapa do código do RegemCast). Nenhuma outra rota
+ * do console o aceita (o `DistribuicaoGuard` só aceita `escopo: 'distribuicao'`, de quem já tem o segundo fator).
+ */
+export const ESCOPO_DO_CADASTRO_2FA = 'distribuicao_cadastro_2fa';
+export const MINUTOS_DO_CADASTRO_2FA = 5;
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -59,24 +76,71 @@ export class DistribuicaoService {
              totp_secret as "totpSecret", totp_ativo as "totpAtivo"
       from usuario_distribuicao where lower(email) = ${e} limit 1`);
     const u = (r.rows ?? r)[0];
-    if (!u || !u.ativo || !(await bcrypt.compare(String(senha ?? ''), u.senhaHash))) {
+    // AG0, A22: a trava por CONTA do console — 5 erradas (a senha ou o código do app, no mesmo contador) travam 15 minutos,
+    // a régua do console do RegemCast. A vez é reservada antes de conferir (V98). Travada, desligada ou inexistente: a mesma
+    // recusa da senha errada, com o mesmo tempo de conferência (a resposta não diz se a conta existe nem se está travada).
+    let vez: VezDaSenha | null = null;
+    let senhaConfere = false;
+    if (u?.ativo && u.senhaHash) {
+      vez = await reservarTentativa(this.db, 'console', u.id, REGUA_DO_CONSOLE);
+      if (vez.reservou) senhaConfere = await bcrypt.compare(String(senha ?? ''), u.senhaHash);
+    }
+    if (!vez?.reservou) await gastarTempoDeSenha(senha);
+    if (!u || !vez?.reservou || !senhaConfere) {
+      // A senha errada de uma conta que existe vai à auditoria da distribuição (a imutável, mig 123); e-mail inventado, não.
+      if (u) {
+        const detalhe = vez?.reservou
+          ? { motivo: 'senha', erradas: vez.erros, travou: vez.travou }
+          : vez
+            ? { motivo: 'travada', ate: vez.travadaAte ? vez.travadaAte.toISOString() : null }
+            : { motivo: 'conta_desligada' };
+        await this.auditar(u, 'login_falhou', u.id, detalhe, ip);
+      }
       throw new UnauthorizedException('Credenciais inválidas.');
     }
-    // MFA (F9.5): se o 2º fator está ativo, exige o código TOTP.
-    if (u.totpAtivo) {
-      if (!codigo) return { mfaRequerido: true };
-      if (!verificarTotp(u.totpSecret, codigo)) throw new UnauthorizedException('Código de verificação inválido.');
+    // O segundo fator é OBRIGATÓRIO (AG0, A22). Sem ele cadastrado, a senha certa não abre o console: devolve só a vez de
+    // cadastrá-lo (o token do cadastro). A senha certa não conta como errada (a vez volta), mas também não zera a conta.
+    if (!u.totpAtivo) {
+      await devolverTentativa(this.db, 'console', u.id, vez);
+      return { cadastrarSegundoFator: true, tokenDoCadastro: this.tokenDoCadastro(u.id) };
     }
+    if (!codigo) {
+      await devolverTentativa(this.db, 'console', u.id, vez);
+      return { mfaRequerido: true };
+    }
+    if (!verificarTotp(u.totpSecret, codigo)) {
+      await this.auditar(u, 'login_falhou', u.id, { motivo: 'codigo', erradas: vez.erros, travou: vez.travou }, ip);
+      throw new UnauthorizedException('Código de verificação inválido.');
+    }
+    await zerarTentativas(this.db, 'console', u.id);
+    await this.auditar(u, 'login', null, {}, ip);
+    return this.sessaoDoConsole(u);
+  }
+
+  /** A sessão do console (12 horas), só para quem passou pela senha e pelo segundo fator. */
+  private sessaoDoConsole(u: { id: string; nome: string; email: string; perfil: string }) {
     const access_token = this.jwt.sign(
       { sub: u.id, escopo: 'distribuicao', perfil: u.perfil, nome: u.nome },
       { secret: this.segredo(), expiresIn: '12h' },
     );
-    await this.auditar(u, 'login', null, {}, ip);
     return { access_token, usuario: { id: u.id, nome: u.nome, email: u.email, perfil: u.perfil } };
+  }
+
+  private tokenDoCadastro(id: string): string {
+    return this.jwt.sign({ sub: id, escopo: ESCOPO_DO_CADASTRO_2FA }, { secret: this.segredo(), expiresIn: `${MINUTOS_DO_CADASTRO_2FA}m` });
+  }
+
+  /** Quem pode usar o token do cadastro: a conta ativa que AINDA não tem o segundo fator (cadastrado, o token não vale mais). */
+  async paraCadastrarSegundoFator(id: string) {
+    const r: any = await this.db.execute(sql`
+      select id, nome, email, perfil from usuario_distribuicao
+      where id = ${id} and ativo = true and totp_ativo = false limit 1`);
+    return (r.rows ?? r)[0] ?? null;
   }
 
   // MFA (F9.5) — inicia o cadastro do 2º fator: gera um segredo (inativo até
   // confirmar) e devolve o otpauth:// para o QR + o segredo p/ digitação manual.
+  // AG0, A22: no primeiro acesso, pelo token do cadastro (a senha certa sem o segundo fator); com ele ativo, nada muda ({ ja }).
   async mfaIniciar(distUser: any) {
     const r: any = await this.db.execute(sql`
       select nome, email, totp_secret as "totpSecret", totp_ativo as "totpAtivo"
@@ -84,26 +148,54 @@ export class DistribuicaoService {
     const u = (r.rows ?? r)[0];
     if (u?.totpAtivo) return { ja: true };
     const secret = gerarSegredoBase32();
-    await this.db.execute(sql`update usuario_distribuicao set totp_secret = ${secret}, totp_ativo = false where id = ${distUser.sub}`);
+    // Só troca a chave de quem AINDA não tem o segundo fator ativo: a ativação noutra aba no meio nunca é desfeita por aqui.
+    const w: any = await this.db.execute(sql`
+      update usuario_distribuicao set totp_secret = ${secret}, totp_ativo = false
+       where id = ${distUser.sub} and totp_ativo = false returning id`);
+    if (!(w.rows ?? w)[0]) return { ja: true };
     return { ja: false, secret, uri: otpauthUri(secret, u?.email || u?.nome || distUser.sub) };
   }
 
-  // Confirma o código do app autenticador e ATIVA o MFA.
-  async mfaConfirmar(distUser: any, codigo: string) {
+  /**
+   * Confirma o código do app autenticador e ATIVA o MFA. AG0, A22: o código conta na trava do console (5 erradas, a senha ou o
+   * código, travam 15 minutos); ativa só a chave que acabou de conferir (outra aba que trocou a chave no meio → 409, nada
+   * ativado: ninguém fica com o segundo fator de uma chave que o app não tem), com a auditoria na mesma transação (V128). Pelo
+   * token do cadastro (o primeiro acesso), a sessão do console abre aqui — senha → cadastrar → código → entrou.
+   */
+  async mfaConfirmar(distUser: any, codigo: string, ip?: string, peloCadastro = false) {
     const r: any = await this.db.execute(sql`
-      select totp_secret as "totpSecret" from usuario_distribuicao where id = ${distUser.sub} limit 1`);
-    const secret = (r.rows ?? r)[0]?.totpSecret;
+      select id, nome, email, perfil, totp_secret as "totpSecret", totp_ativo as "totpAtivo"
+        from usuario_distribuicao where id = ${distUser.sub} and ativo = true limit 1`);
+    const u = (r.rows ?? r)[0];
+    if (!u) throw new UnauthorizedException();
+    const secret = u.totpSecret;
     if (!secret) throw new BadRequestException('Inicie a configuração do MFA primeiro.');
-    if (!verificarTotp(secret, codigo)) throw new BadRequestException('Código inválido — confira o app e tente de novo.');
-    await this.db.execute(sql`update usuario_distribuicao set totp_ativo = true where id = ${distUser.sub}`);
-    await this.auditar(distUser, 'mfa_ativado', distUser.sub, {}, undefined);
-    return { ok: true };
+    const vez = await reservarTentativa(this.db, 'console', u.id, REGUA_DO_CONSOLE);
+    if (!vez.reservou) throw recusaDoConsoleTravado(vez.travadaAte);
+    if (!verificarTotp(secret, codigo)) {
+      await this.auditar(u, 'mfa_codigo_errado', u.id, { erradas: vez.erros, travou: vez.travou, peloCadastro }, ip);
+      throw new BadRequestException('Código inválido — confira o app e tente de novo.');
+    }
+    await this.db.transaction(async (tx) => {
+      const at: any = await tx.execute(sql`
+        update usuario_distribuicao set totp_ativo = true
+         where id = ${u.id} and ativo = true and totp_secret = ${secret} returning id`);
+      if (!(at.rows ?? at)[0]) throw new ConflictException('A chave do app mudou enquanto você confirmava: comece o cadastro de novo.');
+      if (!u.totpAtivo) await inserirAuditoriaDaDistribuicao(tx, u, 'mfa_ativado', u.id, { peloCadastro }, ip ?? null);
+      if (peloCadastro) await inserirAuditoriaDaDistribuicao(tx, u, 'login', null, { segundoFatorCadastrado: true }, ip ?? null);
+    });
+    await zerarTentativas(this.db, 'console', u.id);
+    return peloCadastro ? { ok: true, ...this.sessaoDoConsole(u) } : { ok: true };
   }
 
+  /**
+   * Quem o `DistribuicaoGuard` deixa passar — toda rota do console. AG0, A22: só a conta ativa COM o segundo fator ativo; sem
+   * ele, nenhuma rota responde (a sessão antiga de quem não o cadastrou deixa de valer: entra de novo e cadastra).
+   */
   async porId(id: string) {
     const r: any = await this.db.execute(sql`
       select id, nome, email, perfil, ativo from usuario_distribuicao
-      where id = ${id} and ativo = true limit 1`);
+      where id = ${id} and ativo = true and totp_ativo = true limit 1`);
     return (r.rows ?? r)[0] ?? null;
   }
 

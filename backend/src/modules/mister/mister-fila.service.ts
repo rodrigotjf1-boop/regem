@@ -66,6 +66,8 @@ export interface Trilha {
    */
   ferramentas?: { nome: string; ms: number; ok: boolean; entrada?: Record<string, string | number>; chave?: string; repetida?: boolean }[];
   conferencia?: NotaDaSaida[];
+  /** ERR-1791 (só o relatório): quantas respostas pararam pelo limite de tamanho (a 1ª ganha nova tentativa com menos esforço). */
+  cortes?: number;
 }
 
 const COLUNAS = sql`q.id, q.tenant_id as "tenantId", q.colaborador_id as "colaboradorId", q.nivel, q.telefone, q.wamid, q.pergunta, q.tentativas,

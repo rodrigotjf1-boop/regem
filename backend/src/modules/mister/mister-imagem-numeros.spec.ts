@@ -63,7 +63,8 @@ describe('C10a · a origem dos números do pedido da imagem', () => {
 
 describe('C10a · dado pessoal no pedido da imagem', () => {
   it('telefone, e-mail, CPF e CNPJ continuam barrados', () => {
-    for (const t of ['ligue (21) 99999-0000', 'whatsapp 21 98888-7777', 'fale em dono@loja.com.br', 'CPF 123.456.789-09', 'CNPJ 12.345.678/0001-95', 'chave 21999990000'])
+    // Também o CNPJ com letras (AG0, C4 — o exemplo oficial da Receita), com e sem a pontuação.
+    for (const t of ['ligue (21) 99999-0000', 'whatsapp 21 98888-7777', 'fale em dono@loja.com.br', 'CPF 123.456.789-09', 'CNPJ 12.345.678/0001-95', 'chave 21999990000', 'CNPJ 12.ABC.345/01DE-35', 'cnpj 12abc34501de35'])
       expect(pareceDadoPessoalNaImagem(t)).toBe(true);
   });
   it('uma lista de valores não é telefone (a trava antiga barrava)', () => {

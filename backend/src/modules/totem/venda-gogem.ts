@@ -5,6 +5,7 @@
 // (`centavosParaReais` = Math.round(centavos)/100); aqui ela é explícita e testada,
 // porque um fator de 100 errado passaria silencioso e cobraria 100x a mais ou a menos.
 import { paraReais } from '../../util/dinheiro';
+import { cnpjComLetras, cnpjLimpo } from '../../common/cnpj';
 
 export type VendaTotemGogem = {
   idempotencyKey?: string;
@@ -112,6 +113,9 @@ export function paraVendaExternaPdv(dto: VendaTotemGogem) {
  * (`documentoUtilizavel`); este filtro só impede lixo de chegar ao pedido.
  */
 export function documentoParaNota(v: unknown): string | undefined {
+  // O CNPJ com letras (alfanumérico, conferido) fica com as letras — só os números dele seriam outro documento. A NFC-e do
+  // Regem ainda não o leva (`fiscal/cnpj-na-nfce.ts`): a nota sai sem documento, como com o documento que não confere.
+  if (cnpjComLetras(v)) return cnpjLimpo(v);
   const d = String(v ?? '').replace(/\D/g, '');
   return d.length === 11 || d.length === 14 ? d : undefined;
 }

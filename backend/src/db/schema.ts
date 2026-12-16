@@ -186,6 +186,38 @@ export const colaboradorFuncao = pgTable('colaborador_funcao', {
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
 });
 
+// Os dados pessoais do colaborador (mig 576, SÓ NUVEM — não existe no servidor da loja e não sincroniza): CPF (11 dígitos),
+// sexo ('M' | 'F'; nulo = não informado) e nascimento. Só o presidente e o gerente leem, pela rota @CloudOnly
+// `colaboradores/:id/dados-pessoais` (`dados-pessoais.service.ts`).
+export const colaboradorDadosPessoais = pgTable('colaborador_dados_pessoais', {
+  colaboradorId: uuid('colaborador_id')
+    .primaryKey()
+    .references(() => colaborador.id, { onDelete: 'cascade' }),
+  tenantId: uuid('tenant_id')
+    .notNull()
+    .references(() => empresa.id, { onDelete: 'cascade' }),
+  cpf: text('cpf'),
+  sexo: text('sexo'),
+  dataNascimento: date('data_nascimento'),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+});
+
+// A regra de trabalho de cada pessoa que a escala confere (mig 577, nuvem E loja): o SINAL derivado dos dados pessoais,
+// gravado só pela nuvem e que DESCE ao servidor da loja. O `id` é o do colaborador (o sync anda pelo `id`). Sem linha =
+// `domingoQuinzenal` falso = não informado.
+export const colaboradorRegraTrabalho = pgTable('colaborador_regra_trabalho', {
+  id: uuid('id')
+    .primaryKey()
+    .references(() => colaborador.id, { onDelete: 'cascade' }),
+  tenantId: uuid('tenant_id')
+    .notNull()
+    .references(() => empresa.id, { onDelete: 'cascade' }),
+  domingoQuinzenal: boolean('domingo_quinzenal').notNull().default(false),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+});
+
 // Perfil de acesso (RBAC configurável): o presidente edita as permissões e associa
 // ao colaborador. `nivel` casa com a categoria da hierarquia; `login_web` decide se
 // o perfil entra por e-mail+senha (execução = só PIN). `permissoes` é o pacote de toggles.

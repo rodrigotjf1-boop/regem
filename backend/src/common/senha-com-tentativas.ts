@@ -1,6 +1,6 @@
 import { BadRequestException, ForbiddenException, HttpException, HttpStatus } from '@nestjs/common';
 import { sql } from 'drizzle-orm';
-import { autorizarPorSenhaDeGestor } from './autorizacao-gestor';
+import { conferirSenhaDeGestor } from './autorizacao-gestor';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -70,7 +70,8 @@ export async function autorizarComTentativas(
     const ate = travadoAte(erros, agora);
     if (ate) return { travadoAte: ate };
     try {
-      return { liberou: await autorizarPorSenhaDeGestor(tx, tenantId, senha) };
+      // Só a conferência: esta porta tem a própria trava (acima, MV-4), não a da confirmação (AG0, A21).
+      return { liberou: await conferirSenhaDeGestor(tx, tenantId, senha) };
     } catch (e) {
       if (!(e instanceof ForbiddenException)) throw e;
       await auditoria.registrarNaTransacao(tx, {
