@@ -1,5 +1,5 @@
-import { FalhaDaIa, PedidoDeIa, RespostaDaIa } from '../ia/ia-empresa.service';
-import { FERRAMENTAS, FERRAMENTAS_QUE_NAO_SAO_CONSULTA, FERRAMENTA_DE_PROCURAR, FERRAMENTA_DO_QUE_FALTA, TETOS, podeRodarJunto } from './mister-agente.regras';
+import { ClienteDeIa, FalhaDaIa, IaEmpresaService, PedidoDeIa, RespostaDaIa } from '../ia/ia-empresa.service';
+import { FERRAMENTAS, FERRAMENTAS_QUE_NAO_SAO_CONSULTA, FERRAMENTA_DE_PROCURAR, FERRAMENTA_DO_QUE_FALTA, SAIDA_DO_RELATORIO, TETOS, podeRodarJunto } from './mister-agente.regras';
 import { PortasDoLaco, Vagas, responderComFerramentas, rodarNaOrdem } from './mister-laco';
 import type { ResultadoDaFerramenta } from './mister-ferramentas.service';
 
@@ -252,5 +252,117 @@ describe('mister — rodarNaOrdem e as vagas do processo', () => {
     const m = montar([{ ...pede(['vendas_do_periodo', 't1']), uso: grande } as any, fala('não devia chegar aqui')], () => 0);
     expect((await responderComFerramentas(m.portas, [], 'quanto vendi?')).motivo).toBe('nao_fechou');
     expect(m.pedidos).toHaveLength(1);
+  });
+});
+
+// ERR-1791: o relatório (texto longo) passava pelo teto da conversa (2.500) com o raciocínio ligado do Haiku 5.5 contando junto;
+// o texto parava no limite e a linha ficava "não enviado" calada.
+describe('mister — o texto longo do relatório (ERR-1791)', () => {
+  /** A resposta cortada pelo limite: o raciocínio e um pedaço do texto, `stop_reason: max_tokens`. */
+  const cortada = (pedaco: string): RespostaDaIa =>
+    ({
+      texto: pedaco,
+      recusou: false,
+      origem: 'empresa',
+      uso: { entrada: 1, saida: SAIDA_DO_RELATORIO.maxTokens, cacheEscrita: 0, cacheLeitura: 0 },
+      parou: 'max_tokens',
+      conteudo: [{ type: 'thinking', thinking: '', signature: 'x' }, { type: 'text', text: pedaco }],
+    }) as any;
+  const doRelatorio = (roteiro: RespostaDaIa[]) => {
+    const l = montar(roteiro, () => 0);
+    l.portas.recurso = 'mister_resumo_semana';
+    l.portas.saida = SAIDA_DO_RELATORIO;
+    return l;
+  };
+
+  it('a chamada do relatório leva o teto de 16.000, o esforço escrito e o prazo dele; a pergunta segue com os de sempre', async () => {
+    const r = doRelatorio([pede(['vendas_do_periodo', 'v']), fala('Resumo da semana inteiro.')]);
+    const fim = await responderComFerramentas(r.portas, [], 'o resumo da semana');
+    expect(fim.texto).toBe('Resumo da semana inteiro.');
+    for (const p of r.pedidos) {
+      expect(p.maxTokens).toBe(16_000);
+      expect(p.esforco).toBe('medium');
+      expect(p.prazoMs).toBeLessThanOrEqual(SAIDA_DO_RELATORIO.prazoDaChamadaMs);
+      expect(p.prazoMs).toBeGreaterThan(TETOS.prazoDaChamadaMs);
+    }
+    expect(fim.trilha.cortes).toBeUndefined();
+    // A pergunta da conversa: o teto de sempre e nenhum esforço escrito (o corpo da chamada não muda).
+    const q = montar([fala('Vendeu bem.')], () => 0);
+    await responderComFerramentas(q.portas, [], 'quanto vendi?');
+    expect(q.pedidos[0].maxTokens).toBe(TETOS.maxTokens);
+    expect('esforco' in q.pedidos[0]).toBe(false);
+    expect(q.pedidos[0].prazoMs).toBe(TETOS.prazoDaChamadaMs);
+  });
+
+  it('o texto cortado pelo limite vai de novo UMA vez, com menos esforço e a MESMA conversa (sem o pedaço cortado)', async () => {
+    const r = doRelatorio([pede(['vendas_do_periodo', 'v']), cortada('Resumo da sem'), fala('Resumo da semana inteiro.')]);
+    const fim = await responderComFerramentas(r.portas, [], 'o resumo da semana');
+    expect(fim.motivo).toBeNull();
+    expect(fim.texto).toBe('Resumo da semana inteiro.');
+    expect(r.pedidos.map((p) => p.esforco)).toEqual(['medium', 'medium', 'low']);
+    // A nova tentativa manda exatamente a conversa da tentativa cortada: o pedaço cortado não entra.
+    expect(r.pedidos[2].messages).toEqual(r.pedidos[1].messages);
+    expect(JSON.stringify(r.pedidos[2].messages)).not.toContain('Resumo da sem');
+    expect(fim.trilha.cortes).toBe(1);
+    expect(fim.trilha.chamadas).toBe(3);
+  });
+
+  it('cortado de novo: não vai pela metade nem some calado — volta `cortada`, depois de só 2 chamadas', async () => {
+    const r = doRelatorio([cortada('Resumo'), cortada('Resumo da'), fala('não devia chegar aqui')]);
+    const fim = await responderComFerramentas(r.portas, [], 'o resumo da semana');
+    expect(fim.texto).toBeNull();
+    expect(fim.motivo).toBe('nao_fechou');
+    expect(fim.motivo && 'cortada' in fim && fim.cortada).toBe(true);
+    expect(r.pedidos).toHaveLength(2);
+    expect(r.pedidos.map((p) => p.esforco)).toEqual(['medium', 'low']);
+    expect(fim.trilha.cortes).toBe(2);
+  });
+
+  it('sem prazo para a nova tentativa, a falha também volta `cortada`', async () => {
+    const agora = jest.spyOn(Date, 'now');
+    let relogio = 5_000_000;
+    agora.mockImplementation(() => relogio);
+    try {
+      const r = doRelatorio([cortada('Resumo'), fala('não devia chegar aqui')]);
+      const pedir = r.portas.pedir;
+      r.portas.pedir = async (p) => {
+        const resposta = await pedir(p);
+        relogio += SAIDA_DO_RELATORIO.prazoMs - 1_000; // sobra 1 s: menos que o mínimo de uma chamada
+        return resposta;
+      };
+      const fim = await responderComFerramentas(r.portas, [], 'o resumo da semana');
+      expect(fim.motivo && 'cortada' in fim && fim.cortada).toBe(true);
+      expect(r.pedidos).toHaveLength(1);
+    } finally {
+      agora.mockRestore();
+    }
+  });
+
+  it('a pergunta da conversa cortada segue como antes: `nao_fechou` na hora, sem nova tentativa e sem a marca', async () => {
+    const q = montar([cortada('Vendeu'), fala('não devia chegar aqui')], () => 0);
+    const fim = await responderComFerramentas(q.portas, [], 'quanto vendi?');
+    expect(fim).toEqual({ texto: null, motivo: 'nao_fechou', trilha: expect.any(Object) });
+    expect(q.pedidos).toHaveLength(1);
+  });
+
+  it('o corpo que vai à Anthropic: teto, raciocínio adaptativo e o esforço em `output_config`', async () => {
+    const corpos: any[] = [];
+    class IaQueAnota extends IaEmpresaService {
+      protected criarCliente(): ClienteDeIa {
+        return { messages: { create: async (corpo: any) => (corpos.push(corpo), { content: [{ type: 'text', text: 'ok' }], stop_reason: 'end_turn' }) } };
+      }
+    }
+    const svc = new IaQueAnota({} as any, {} as any);
+    const acesso = { provedor: 'anthropic', chave: 'sk-ant-api03-teste', origem: 'empresa' };
+    const base = { recurso: 'mister_resumo_semana', modelo: 'claude-haiku-5-5', messages: [{ role: 'user', content: 'o resumo' }] };
+    await (svc as any).chamar(acesso, { ...base, maxTokens: SAIDA_DO_RELATORIO.maxTokens, esforco: SAIDA_DO_RELATORIO.esforco, prazoMs: 1_000 });
+    await (svc as any).chamar(acesso, { ...base, maxTokens: SAIDA_DO_RELATORIO.maxTokens, esforco: SAIDA_DO_RELATORIO.esforcoNoCorte, prazoMs: 1_000 });
+    expect(corpos[0]).toMatchObject({ model: 'claude-haiku-5-5', max_tokens: 16_000, thinking: { type: 'adaptive' }, output_config: { effort: 'medium' } });
+    expect(corpos[1]).toMatchObject({ max_tokens: 16_000, thinking: { type: 'adaptive' }, output_config: { effort: 'low' } });
+    // Nada que o Haiku 5.5 recusa: sem `budget_tokens` nem amostragem.
+    for (const c of corpos) {
+      expect(c.thinking).toEqual({ type: 'adaptive' });
+      expect(c).not.toHaveProperty('temperature');
+    }
   });
 });

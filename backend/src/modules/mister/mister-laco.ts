@@ -87,9 +87,23 @@ export async function rodarNaOrdem<T>(tarefas: ReadonlyArray<() => Promise<T>>, 
   return fora;
 }
 
+/**
+ * ERR-1791: a saída de um texto LONGO (o relatório, `SAIDA_DO_RELATORIO`) — o teto, o esforço escrito e o prazo próprios, e a
+ * resposta cortada pelo limite ganha UMA nova tentativa com `esforcoNoCorte`. Sem ela (as perguntas), os tetos de sempre.
+ */
+export interface SaidaDoLaco {
+  maxTokens: number;
+  esforco: 'low' | 'medium' | 'high';
+  esforcoNoCorte: 'low' | 'medium' | 'high';
+  prazoMs: number;
+  prazoDaChamadaMs: number;
+}
+
 export interface PortasDoLaco {
   /** O modelo desta pergunta. */
   modelo: string;
+  /** ERR-1791: o texto longo (o relatório) com o teto, o esforço e o prazo dele. */
+  saida?: SaidaDoLaco;
   /**
    * Versão 7, V7e ("Análises mais profundas", V7-7): o modelo das voltas DEPOIS que `analisar_vendas` ou `indicadores_financeiros` (V7f) trouxe dados. Sem ele, a
    * pergunta inteira fica em `modelo`. Cada chamada é medida pelo modelo que ela usou de fato.
@@ -122,7 +136,8 @@ export interface PortasDoLaco {
  */
 export type FimDaPergunta =
   | { texto: string; motivo: null; trilha: Trilha; resultados: unknown[]; contexto?: string }
-  | { texto: null; motivo: MotivoSemResposta; trilha: Trilha };
+  /** `cortada` (ERR-1791, só com `saida`): a última chamada parou pelo limite de tamanho, mesmo depois da nova tentativa. */
+  | { texto: null; motivo: MotivoSemResposta; trilha: Trilha; cortada?: true };
 
 /**
  * Uma pergunta ao modelo, com as ferramentas. Devolve o texto do modelo (ainda sem o filtro de saída) e o que as
@@ -130,9 +145,15 @@ export type FimDaPergunta =
  */
 export async function responderComFerramentas(portas: PortasDoLaco, memoria: TrocaDaMemoria[], pergunta: string): Promise<FimDaPergunta> {
   let modelo = portas.modeloDaTarefa ?? portas.modelo;
-  const trilha: Required<Omit<Trilha, 'conferencia'>> = { modelo, chamadas: 0, tokensEntrada: 0, tokensSaida: 0, ferramentas: [] };
+  const trilha: Required<Omit<Trilha, 'conferencia' | 'cortes'>> & Pick<Trilha, 'cortes'> = { modelo, chamadas: 0, tokensEntrada: 0, tokensSaida: 0, ferramentas: [] };
   const resultados: unknown[] = [];
   const inicio = Date.now();
+  // ERR-1791: o texto longo tem o prazo e o esforço dele; a pergunta segue com os tetos de sempre (e sem esforço escrito).
+  const prazoMs = portas.saida?.prazoMs ?? TETOS.prazoMs;
+  const prazoDaChamadaMs = portas.saida?.prazoDaChamadaMs ?? TETOS.prazoDaChamadaMs;
+  let esforco = portas.saida?.esforco;
+  let cortadaPorUltimo = false;
+  const naoFechou = (): FimDaPergunta => ({ texto: null, motivo: 'nao_fechou', trilha, ...(cortadaPorUltimo ? { cortada: true as const } : {}) });
   // As instruções fixas levam a marca de cache (as ferramentas, que vêm antes delas, entram no mesmo trecho); o
   // bloco da conversa muda de pessoa para pessoa e fica depois da marca.
   // H1 (estudo Hermes × Mister, 11/12/2026): com `cacheLongo`, a marca das instruções vale 1 hora (gravar custa 2× a
@@ -154,19 +175,20 @@ export async function responderComFerramentas(portas: PortasDoLaco, memoria: Tro
     for (let volta = 1; volta <= TETOS.voltas; volta++) {
       // Rodada 7, MIS-H-05 (ERR-660): o que SOBROU do prazo da pergunta vai à chamada (V106); pouco demais, ou a pergunta já
       // somou o teto de tokens de entrada, não chama mais.
-      const resta = TETOS.prazoMs - (Date.now() - inicio);
-      if (resta < TETOS.prazoMinimoDaChamadaMs || trilha.tokensEntrada >= TETOS.tokensDeEntradaPorPergunta) return { texto: null, motivo: 'nao_fechou', trilha };
+      const resta = prazoMs - (Date.now() - inicio);
+      if (resta < TETOS.prazoMinimoDaChamadaMs || trilha.tokensEntrada >= TETOS.tokensDeEntradaPorPergunta) return naoFechou();
       let r: RespostaDaIa;
       try {
         r = await portas.pedir({
           // O relatório (mig 420) passa o recurso dele: cada um soma no seu no "Uso da IA".
           recurso: portas.recurso ?? RECURSO_DAS_PERGUNTAS,
           modelo,
-          maxTokens: modelo === portas.modelo ? TETOS.maxTokens : TETOS.maxTokensDaAnalise,
+          maxTokens: portas.saida ? portas.saida.maxTokens : modelo === portas.modelo ? TETOS.maxTokens : TETOS.maxTokensDaAnalise,
+          ...(esforco ? { esforco } : {}),
           system,
           tools: portas.todasAsFerramentas ? FERRAMENTAS : ferramentasDaConversa(),
           messages: comMarcaNaUltima(messages),
-          prazoMs: Math.min(TETOS.prazoDaChamadaMs, resta),
+          prazoMs: Math.min(prazoDaChamadaMs, resta),
         });
       } catch (e) {
         // V7e: o modelo maior falhou (sem acesso, limite, demora). A análise já está na conversa: o modelo de sempre responde.
@@ -178,10 +200,23 @@ export async function responderComFerramentas(portas: PortasDoLaco, memoria: Tro
       trilha.modelo = modelo; // o da última chamada: é o que escreveu a resposta
       trilha.tokensEntrada += r.uso.entrada + r.uso.cacheEscrita + r.uso.cacheLeitura;
       trilha.tokensSaida += r.uso.saida;
+      cortadaPorUltimo = false;
       if (r.recusou) return { texto: null, motivo: 'recusou', trilha };
 
       const pedidos = r.conteudo.filter((b: any) => b?.type === 'tool_use');
       if (r.parou !== 'tool_use' || !pedidos.length) {
+        if (r.parou === 'max_tokens' && portas.saida) {
+          // ERR-1791: o texto longo cortado nunca some calado. A resposta cortada não entra na conversa; a MESMA conversa vai
+          // de novo, uma vez, com menos esforço (menos raciocínio, mais espaço para o texto). Cortado de novo (ou sem volta,
+          // ou sem prazo para a nova tentativa), a falha volta marcada `cortada` para quem chamou registrar.
+          cortadaPorUltimo = true;
+          trilha.cortes = (trilha.cortes ?? 0) + 1;
+          if (trilha.cortes === 1 && volta < TETOS.voltas) {
+            esforco = portas.saida.esforcoNoCorte;
+            continue;
+          }
+          return naoFechou();
+        }
         // Resposta cortada pelo limite de tamanho não vai pela metade.
         if (r.parou === 'max_tokens' || !r.texto) return { texto: null, motivo: 'nao_fechou', trilha };
         return { texto: comAContaDasFases(comOQueDeixaDeChegar(r.texto, resultados), resultados), motivo: null, trilha, resultados, contexto: portas.conversa };
@@ -237,7 +272,7 @@ export async function responderComFerramentas(portas: PortasDoLaco, memoria: Tro
       // V7e: só a análise que trouxe dados troca o modelo. A que veio vazia, recusada ou com erro segue no modelo de sempre.
       if (portas.modeloDaAnalise && rodam.some((p: any, i: number) => FERRAMENTAS_DA_ANALISE.includes(p.name) && feitos[i]?.feito.ok && feitos[i]?.feito.dados?.semDados !== true)) modelo = portas.modeloDaAnalise;
     }
-    return { texto: null, motivo: 'nao_fechou', trilha };
+    return naoFechou();
   } catch (e: any) {
     if (e instanceof FalhaDaIa) return { texto: null, motivo: e.motivo, trilha };
     throw e;

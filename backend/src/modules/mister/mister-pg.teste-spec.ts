@@ -8014,6 +8014,8 @@ export function testesDoMisterComPostgres(): void {
       resposta = { texto: null, motivo: 'sem_chave', trilha };
       expect(await mandar(telCarlos, 'Ver resumo', { codigoDoModelo: `mister:resumo:${convite.id}` })).toBe('tocou_modelo');
       expect((await linhasDe()).find((l: any) => l.colaborador_id === pessoa.carlos)).toMatchObject({ situacao: 'nao_enviado', motivo: 'convite_enviado' });
+      // ERR-1791: a falha do toque não some calada — fica na trilha (o aviso ao suporte da DMS lê dali).
+      expect((await q(`select trilha from mister_relatorio where id = $1`, [convite.id]))[0].trilha).toMatchObject({ falha: 'sem_chave', convite: convite.trilha.convite });
       // Agora com a IA: o resumo é feito no escopo DELE (gerente), do mesmo período, e sai.
       resposta = { texto: '**Resumo da loja**\n5 pedidos', motivo: null, trilha, resultados: [] };
       expect(await mandar(telCarlos, 'Ver resumo', { codigoDoModelo: `mister:resumo:${convite.id}` })).toBe('tocou_modelo');
@@ -8066,6 +8068,13 @@ export function testesDoMisterComPostgres(): void {
       expect(await relatorios.volta(agora, [A])).toMatchObject({ feitos: 2, enviados: 0, naoEnviados: 2 });
       expect(numero.enviadas).toEqual([]);
       expect((await linhasDe()).map((l: any) => l.motivo)).toEqual(['sem_chave', 'sem_chave']);
+
+      // ERR-1791: o texto cortado pelo limite mesmo na nova tentativa (com menos esforço) não some calado: o motivo é o dele.
+      await q(`delete from mister_relatorio where tenant_id = $1`, [A]);
+      resposta = { texto: null, motivo: 'nao_fechou', trilha: { ...trilha, cortes: 2 }, cortada: true };
+      expect(await relatorios.volta(agora, [A])).toMatchObject({ feitos: 2, enviados: 0, naoEnviados: 2 });
+      expect(numero.enviadas).toEqual([]);
+      expect((await linhasDe()).map((l: any) => l.motivo)).toEqual(['cortada', 'cortada']);
 
       // O WhatsApp recusou: o texto fica guardado com o motivo do envio.
       await q(`delete from mister_relatorio where tenant_id = $1`, [A]);

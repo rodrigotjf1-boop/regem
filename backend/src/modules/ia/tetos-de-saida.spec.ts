@@ -36,11 +36,22 @@ describe('o teto de saída das chamadas de IA (ERR-593)', () => {
     const { SAIDA_MAX_TOKENS } = require('../mister/mister-sentinela');
     const { MAX_TOKENS_DA_FOTO, MAX_TOKENS_DA_LISTA_LIDA } = require('../mister/mister-midia.regras');
     const { MAX_TOKENS_DO_DOCUMENTO, MAX_TOKENS_DA_NOTA } = require('../../common/documento-por-foto');
-    const { TETOS } = require('../mister/mister-agente.regras');
+    const { TETOS, SAIDA_DO_RELATORIO } = require('../mister/mister-agente.regras');
     const { CONFERENCIA } = require('../atendente/fora-do-assunto');
-    for (const t of [SAIDA_DO_AVISO_ESCRITO, SAIDA_DO_MENTOR, SAIDA_MAX_TOKENS, MAX_TOKENS_DA_FOTO, MAX_TOKENS_DA_LISTA_LIDA, MAX_TOKENS_DO_DOCUMENTO, MAX_TOKENS_DA_NOTA, TETOS.maxTokens, TETOS.maxTokensDaAnalise, CONFERENCIA.maxTokens]) {
+    for (const t of [SAIDA_DO_AVISO_ESCRITO, SAIDA_DO_MENTOR, SAIDA_MAX_TOKENS, MAX_TOKENS_DA_FOTO, MAX_TOKENS_DA_LISTA_LIDA, MAX_TOKENS_DO_DOCUMENTO, MAX_TOKENS_DA_NOTA, TETOS.maxTokens, TETOS.maxTokensDaAnalise, CONFERENCIA.maxTokens, SAIDA_DO_RELATORIO.maxTokens]) {
       expect(t).toBeGreaterThanOrEqual(MINIMO);
     }
     expect(TETOS.maxTokensDaAnalise).toBeGreaterThan(TETOS.maxTokens);
+  });
+
+  it('o relatório do Mister tem espaço para o texto inteiro e esforço escrito (ERR-1791)', () => {
+    const { TETOS, SAIDA_DO_RELATORIO } = require('../mister/mister-agente.regras');
+    // O texto longo com o raciocínio ligado do Haiku 5.5: bem acima do teto da conversa, e a nova tentativa com MENOS esforço.
+    expect(SAIDA_DO_RELATORIO.maxTokens).toBeGreaterThanOrEqual(4 * TETOS.maxTokens);
+    expect(SAIDA_DO_RELATORIO.esforco).toBe('medium');
+    expect(SAIDA_DO_RELATORIO.esforcoNoCorte).toBe('low');
+    // A chamada cabe no prazo total, que fica longe da vez dada como interrompida (30 min).
+    expect(SAIDA_DO_RELATORIO.prazoDaChamadaMs).toBeLessThanOrEqual(SAIDA_DO_RELATORIO.prazoMs);
+    expect(SAIDA_DO_RELATORIO.prazoMs).toBeLessThan(30 * 60_000);
   });
 });
