@@ -536,7 +536,7 @@ export class DevolucaoPixService {
       const liberou =
         quem.perfil === 'presidente'
           ? { id: quem.colaboradorId, nome: null as string | null, como: 'presidente' }
-          : { ...(await autorizarPorSenhaDeGestor(this.db, quem.tenantId, a.senha, NIVEIS_QUE_LIBERAM_SEM_CODIGO)), como: 'senha' };
+          : { ...(await autorizarPorSenhaDeGestor(this.db, quem.tenantId, a.senha, quem.colaboradorId, NIVEIS_QUE_LIBERAM_SEM_CODIGO)), como: 'senha' };
       if (!(await this.marcarFeitoPeloCaso(d, null))) throw this.recusaDaSituacao((await this.doCaso(quem.tenantId, chamadoId)).devolucao?.situacao ?? 'feito');
       await this.auditar(quem, d, 'devolucao_pix_devolvida_a_mao', {
         conferidoNoBanco: false,

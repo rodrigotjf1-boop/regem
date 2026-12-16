@@ -3,7 +3,7 @@ import { Module } from '@nestjs/common';
 import { AtendenteModule } from '../atendente/atendente.module';
 import { DistribuicaoService } from './distribuicao.service';
 import { DistribuicaoController } from './distribuicao.controller';
-import { DistribuicaoGuard, PerfilDistGuard } from './distribuicao.guard';
+import { DistribuicaoCadastroGuard, DistribuicaoGuard, PerfilDistGuard } from './distribuicao.guard';
 import { IbptModule } from '../fiscal/ibpt/ibpt.module';
 import { IntegracaoApiModule } from '../integracao-api/integracao-api.module';
 import { OrzuniModule } from '../orzuni/orzuni.module';
@@ -23,6 +23,6 @@ import { VigiaCodigoModule } from '../vigia-codigo/vigia-codigo.module';
 @Module({
   imports: [IbptModule, IntegracaoApiModule, OrzuniModule, MisterModule, DependenciasModule, AtendenteModule, VigiaCodigoModule],
   controllers: [DistribuicaoController],
-  providers: [DistribuicaoService, DistribuicaoGuard, PerfilDistGuard, PrecosNa99Service, ConferirAppsService],
+  providers: [DistribuicaoService, DistribuicaoGuard, DistribuicaoCadastroGuard, PerfilDistGuard, PrecosNa99Service, ConferirAppsService],
 })
 export class DistribuicaoModule {}

@@ -33,7 +33,13 @@ licenças/leases e o financeiro das contas. Expande o `/frota` que já existe. �
   `/distribuicao`), sem relação com `tenant_id` de loja.
 - Sessão/JWT com claim `escopo: 'distribuicao'` + `perfilDist`. Guard dedicado
   (`DistribuicaoGuard`) que **nunca** aceita token de loja e vice-versa.
-- Recomendado: **MFA** + **allowlist de IP** no login da distribuição.
+- **Segundo fator OBRIGATÓRIO** (TOTP próprio, app autenticador — desde 16/12/2026, AG0 A22): a senha certa de quem ainda
+  não o cadastrou abre só o cadastro (QR Code e chave na própria entrada; um token de 5 minutos aceito só por
+  `mfa/iniciar` e `mfa/confirmar`), e o código confirmado já entra; com ele cadastrado, o código sempre. Toda rota do
+  console exige conta com o segundo fator ativo. **Trava por conta**: 5 erradas (a senha ou o código, no mesmo contador)
+  travam a entrada por 15 minutos (`common/trava-da-senha.ts`, mig 578); senha e código errados vão à
+  `distribuicao_auditoria` (`login_falhou`, `mfa_codigo_errado`).
+- Recomendado: **allowlist de IP** no login da distribuição.
 
 ## 5. Perfis + matriz de acesso
 | Perfil | Frota/health | Telemetria | Atualizações | Licenças/Leases | Financeiro | PII das lojas |
@@ -75,5 +81,5 @@ licenças/leases e o financeiro das contas. Expande o `/frota` que já existe. �
 ## 10. Decisões em aberto (confirmar antes de implementar)
 - Schema `distribuicao` no mesmo projeto Supabase **vs** projeto separado.
 - Subdomínio do console (`admin.dmsregem.com`) e se é app à parte ou rota no mesmo Next.
-- Provedor de MFA (TOTP próprio vs serviço).
+- ~~Provedor de MFA (TOTP próprio vs serviço).~~ Decidido: TOTP próprio (F9.5), obrigatório desde 16/12/2026 (§4).
 - Telemetria fica no Supabase ou migra para Sentry/GlitchTip.

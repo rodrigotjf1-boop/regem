@@ -113,6 +113,7 @@ import { vincularTefNaVenda } from '../tef/vincular-na-venda';
 import { conferirAprovacoesDaVenda, conferirCobrancasNoFechamento, planoDosPagamentosDaVenda } from '../tef/pagamentos-da-venda';
 import { exigirSemCobrancaSemVenda } from '../tef/cobranca-sem-venda';
 import { configTefEfetiva } from '../tef/config-efetiva';
+import { autorizarPorSenhaDeGestor } from '../../common/autorizacao-gestor';
 import { dataDaLoja } from '../../common/data-da-loja';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -1286,6 +1287,12 @@ export class VendasService {
       if (existente) return { comandaId: existente.id, idempotente: true };
     }
 
+    // A senha do gestor da parte recebida por fora com o TEF ligado (FIN-R5-03), conferida ANTES da transação da venda, com a
+    // trava de quem pede (AG0, A21): a errada conta mesmo com a venda recusada (403 aqui, nada gravado); a transação só usa
+    // quem liberou. A tela manda a senha só quando o diálogo pediu.
+    const senhaGestor = typeof (dto as any).senhaGestor === 'string' ? (dto as any).senhaGestor : '';
+    const gestorDaParteFora = senhaGestor ? await autorizarPorSenhaDeGestor(this.db, tenantId, senhaGestor, atorId) : null;
+
     // Encomendas de atacado a criar APÓS o commit (evita ordem órfã se a venda
     // falhar/rolar back). Preenchido no loop de itens quando há split.
     const encomendas: any[] = [];
@@ -1543,7 +1550,7 @@ export class VendasService {
           tefAtivo,
           precosDosItens,
           totalCentavosDaTela: Number.isInteger((dto as any).totalCentavosDaTela) ? (dto as any).totalCentavosDaTela : null,
-          senhaGestor: typeof (dto as any).senhaGestor === 'string' ? (dto as any).senhaGestor : null,
+          gestorDaParteFora,
           // As cobranças gravadas com a chave desta venda são conferidas no fechamento (FIN-R11-01): nenhuma aprovada fica solta.
           chaveDaVenda: dto.idempotencyKey ?? null,
         });
