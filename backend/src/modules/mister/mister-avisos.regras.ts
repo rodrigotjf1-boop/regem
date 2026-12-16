@@ -12,6 +12,7 @@ import { POLLER_ERRO_APOS_MS } from '../../common/falhas-do-poller';
 import { recebedorDoPix } from '../../common/documento-por-foto';
 import { diasParaVencer } from '../fiscal/certificado';
 import { pedidoComoNoQuadro } from './mister-agente.regras';
+import { RELATORIO_NA_TELA, TEXTO_CORTADO, diaMesDoRelatorio, ehSemanal, ehTipoDeRelatorio } from './mister-relatorios.regras';
 import { GUIA_DE_USO } from './mister-guia-de-uso';
 import { FRASE_DO_ESTIMADO } from '../whatsapp/whatsapp-gasto';
 
@@ -496,13 +497,80 @@ export interface Situacao {
 // só ao destino `dms`, com a regra fixa daqui; a loja não vê (fora do Histórico e da tela) nem configura (fora dos tipos
 // de "Avisos e relatórios"). O aviso nunca leva o segredo: só a hora e as consultas daquela resposta.
 
-export type TipoDaDistribuicao = 'segredo_na_resposta';
-export const AVISOS_DA_DISTRIBUICAO: Record<TipoDaDistribuicao, RegraDoAviso> = { segredo_na_resposta: regra(['dms']) };
+// O relatório do Mister que não saiu por FALHA (a IA, o envio, o convite, a vez interrompida, o erro) também é da
+// distribuição: o motivo ficava só na linha de `mister_relatorio`, que ninguém lia. É relato técnico — a loja não vê.
+
+export type TipoDaDistribuicao = 'segredo_na_resposta' | 'relatorio_nao_saiu';
+export const AVISOS_DA_DISTRIBUICAO: Record<TipoDaDistribuicao, RegraDoAviso> = { segredo_na_resposta: regra(['dms']), relatorio_nao_saiu: regra(['dms']) };
 export const TIPOS_DA_DISTRIBUICAO = Object.keys(AVISOS_DA_DISTRIBUICAO) as TipoDaDistribuicao[];
 export const ehAvisoDaDistribuicao = (t: unknown): t is TipoDaDistribuicao => typeof t === 'string' && t in AVISOS_DA_DISTRIBUICAO;
 
 /** O segredo tirado é um EVENTO: o aviso fica aberto por este tempo e depois fecha sozinho (a volta não o vê mais). */
 export const SEGREDO_ABERTO_H = 24;
+/**
+ * O relatório que não saiu: o aviso fica aberto enquanto a última tentativa tiver menos que isto (e fecha antes, se o toque no
+ * convite fizer o relatório sair). Só as linhas dos últimos `RELATORIO_NAO_SAIU_DIAS` dias contam (o convite pode ser tocado
+ * dias depois); o aviso que já fechou não reabre: um por relatório e período.
+ */
+export const RELATORIO_NAO_SAIU_H = 24;
+export const RELATORIO_NAO_SAIU_DIAS = 8;
+
+const MOTIVO_DO_RELATORIO: Record<string, string> = {
+  [TEXTO_CORTADO]: 'o texto passou do limite de saída da IA, mesmo na nova tentativa com menos esforço',
+  nao_fechou: 'a IA não fechou o texto (as voltas ou o prazo acabaram)',
+  demorou: 'a IA passou do prazo',
+  interrompida: 'a IA passou do prazo',
+  indisponivel: 'a IA não respondeu (passageiro)',
+  limite_por_minuto: 'a IA recusou pelo limite por minuto',
+  pedido_invalido: 'a IA recusou o pedido como inválido',
+  recusou: 'a IA se recusou a escrever',
+  sem_chave: 'a empresa não tem chave de IA',
+  chave_recusada: 'a chave de IA da empresa foi recusada',
+  sem_credito: 'a conta de IA da empresa está sem crédito',
+  teto_atingido: 'a IA chegou ao teto de gasto',
+  desligado: 'a IA estava desligada',
+  limite: 'o limite de perguntas da empresa',
+  interrompido: 'a vez foi interrompida no meio (o servidor reiniciou)',
+  fora_da_janela_e_sem_modelo: 'fora das 24 horas do WhatsApp e o modelo do convite não está aprovado na Meta',
+  envio: 'o WhatsApp não entregou',
+  erro: 'erro ao montar o relatório (o detalhe está no log da API)',
+};
+
+/** O motivo gravado na linha do relatório, dito para o suporte da DMS. */
+export function motivoDoRelatorioQueNaoSaiu(motivo: unknown): string {
+  const m = String(motivo ?? '').trim();
+  if (MOTIVO_DO_RELATORIO[m]) return MOTIVO_DO_RELATORIO[m];
+  const comDetalhe = /^(envio|convite): (.+)$/.exec(m);
+  if (comDetalhe) return `${comDetalhe[1] === 'envio' ? 'o WhatsApp não entregou' : 'o convite pelo modelo não saiu'} (${comDetalhe[2].slice(0, 80)})`;
+  return m ? `motivo "${m.slice(0, 60)}"` : 'sem motivo anotado';
+}
+
+/**
+ * O aviso de um relatório que não saiu — um por relatório e período, com todas as pessoas juntas. O título diz tudo (o
+ * Console › Avisos mostra só o título): o relatório, o período e o motivo. Nunca o texto, o nome ou o telefone de quem recebe.
+ */
+export function situacaoDoRelatorioQueNaoSaiu(r: { tenantId: string; tipo: string; referencia: string; pessoas: number; motivo: string; quando: string }): Situacao {
+  const nome = ehTipoDeRelatorio(r.tipo) ? RELATORIO_NA_TELA[r.tipo].titulo : 'Relatório do Mister';
+  const semanal = ehTipoDeRelatorio(r.tipo) && ehSemanal(r.tipo);
+  const periodo = /^\d{4}-\d{2}-\d{2}$/.test(r.referencia)
+    ? semanal
+      ? `de ${diaMesDoRelatorio(r.referencia)} a ${diaMesDoRelatorio(somarDias(r.referencia, 6))}`
+      : `de ${diaMesDoRelatorio(r.referencia)}`
+    : '';
+  const motivo = motivoDoRelatorioQueNaoSaiu(r.motivo);
+  const pessoas = Math.max(1, Math.floor(Number(r.pessoas) || 1));
+  return {
+    tenantId: r.tenantId,
+    unidadeId: null,
+    tipo: 'relatorio_nao_saiu',
+    chave: `relatorio:${r.tipo}:${r.referencia}`,
+    titulo: `${nome}${periodo ? ` ${periodo}` : ''} não saiu: ${motivo}`,
+    detalhe:
+      `${pessoas === 1 ? '1 pessoa ficou' : `${pessoas} pessoas ficaram`} sem o relatório; a última tentativa foi em ${r.quando} ` +
+      `(motivo gravado: ${String(r.motivo ?? '').slice(0, 80) || '—'}). Nem o texto nem quem recebe vão neste aviso.`,
+    dados: { relatorio: r.tipo, referencia: r.referencia, motivo: String(r.motivo ?? '').slice(0, 80), pessoas },
+  };
+}
 
 // ───────────────────────────── os avisos de SEGURANÇA (versão 6, M6a) ─────────────────────────────
 // Plano v6, S4 (aprovado em 20/11/2026; `mockups/regem-mister-v6.html`, "Segurança", conversa 4): todo telefone ligado (ou

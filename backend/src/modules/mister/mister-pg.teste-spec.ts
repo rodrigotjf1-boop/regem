@@ -5930,6 +5930,80 @@ export function testesDoMisterComPostgres(): void {
       }
     });
 
+    // ERR-1791: o motivo do relatório que não saiu ficava numa linha que ninguém lia. Vira aviso SÓ da distribuição.
+    it('o relatório que não saiu por falha vira aviso ao suporte da DMS: um por relatório e período, o título técnico só no Console; a loja não vê; fecha quando sai e não reabre', async () => {
+      const historico = new MisterAvisosHistoricoService(db);
+      const [regra] = await q(
+        `insert into mister_relatorio_regra (tenant_id, tipo, ligado, hora, dia_semana) values ($1, 'resumo_semana', true, '09:00', 1)
+         on conflict (tenant_id, tipo) do nothing returning tenant_id`,
+        [A],
+      );
+      const naoSaiu = (tipo: string, referencia: string, quem: string, motivo: string, concluido: string, trilha: object = {}) =>
+        q(
+          `insert into mister_relatorio (tenant_id, tipo, referencia, colaborador_id, situacao, motivo, trilha, concluido_em)
+           values ($1, $2, $3, $4, 'nao_enviado', $5, $6::jsonb, now() - $7::interval) returning id::text as id`,
+          [A, tipo, referencia, pessoa[quem], motivo, JSON.stringify(trilha), concluido],
+        ).then((r) => r[0].id as string);
+      try {
+        // O resumo da semana de 2031-01-06 não saiu para duas pessoas (o texto cortado é a tentativa mais recente).
+        await naoSaiu('resumo_semana', '2031-01-06', 'ana', 'cortada', '10 minutes');
+        await naoSaiu('resumo_semana', '2031-01-06', 'carlos', 'nao_fechou', '20 minutes');
+        // O toque no convite falhou (a falha anotada na trilha): também é falha.
+        const tocado = await naoSaiu('resumo_dia', '2031-01-07', 'ana', 'convite_enviado', '5 minutes', { convite: { referencia: '2031-01-07', ate: '2031-01-07' }, falha: 'demorou' });
+        // Não são falha: o convite esperando o toque, quem perdeu o acesso, a escolha de não convidar; nem a falha antiga (25 h).
+        await naoSaiu('resumo_dia', '2031-01-08', 'ana', 'convite_enviado', '5 minutes', { convite: { referencia: '2031-01-08', ate: '2031-01-08' } });
+        await naoSaiu('resumo_dia', '2031-01-09', 'ana', 'sem_acesso', '5 minutes');
+        await naoSaiu('resumo_dia', '2031-01-10', 'ana', 'fora_da_janela_sem_convite', '5 minutes');
+        await naoSaiu('resumo_dia', '2031-01-11', 'ana', 'erro', '25 hours');
+
+        const doRelatorio = async () =>
+          (await avisos.situacoes([A])).filter((s) => s.tipo === 'relatorio_nao_saiu').sort((x, y) => x.chave.localeCompare(y.chave));
+        const situacoes = await doRelatorio();
+        expect(situacoes.map((s) => s.chave)).toEqual(['relatorio:resumo_dia:2031-01-07', 'relatorio:resumo_semana:2031-01-06']);
+        expect(situacoes[1]).toMatchObject({
+          unidadeId: null,
+          titulo: 'Resumo da semana de 06/01 a 12/01 não saiu: o texto passou do limite de saída da IA, mesmo na nova tentativa com menos esforço',
+          dados: { relatorio: 'resumo_semana', referencia: '2031-01-06', motivo: 'cortada', pessoas: 2 },
+        });
+        expect(situacoes[1].detalhe).toMatch(/^2 pessoas ficaram sem o relatório; a última tentativa foi em \d\d\/\d\d \d\d:\d\d \(motivo gravado: cortada\)/);
+        expect(situacoes[0].titulo).toBe('Resumo do dia de 07/01 não saiu: a IA passou do prazo');
+        // O título vai inteiro ao Console (sem o " · " que a coluna da loja corta) e sem nome, telefone ou texto.
+        for (const s of situacoes) expect(`${s.titulo} ${s.detalhe}`).not.toMatch(/ · |Ana|Carlos|\d{8,}/);
+
+        avisos.incidentes = [];
+        numero.pedidos.length = 0;
+        expect(await avisos.volta([A])).toMatchObject({ abertos: 2 });
+        const abertos = await q(`select * from mister_aviso where tenant_id = $1 and tipo = 'relatorio_nao_saiu' and situacao = 'aberto' order by chave`, [A]);
+        expect(abertos.map((a: any) => [a.chave, a.entregas.map((e: any) => e.destino)])).toEqual([
+          ['relatorio:resumo_dia:2031-01-07', ['dms']],
+          ['relatorio:resumo_semana:2031-01-06', ['dms']],
+        ]);
+        // Nada sai por WhatsApp; o Console › Avisos mostra; o Histórico da loja, não.
+        expect(numero.enviadas).toEqual([]);
+        const suporte = await historico.paraOSuporte({ busca: NOME_A });
+        expect(suporte.avisos.map((x: any) => x.aviso)).toEqual(expect.arrayContaining([situacoes[1].titulo, situacoes[0].titulo]));
+        expect((await historico.historico(A, { dias: 30 })).avisos.map((x: any) => x.titulo)).not.toContain(situacoes[1].titulo);
+        // A volta seguinte não duplica (uma por relatório e período, com as duas pessoas juntas).
+        expect(await avisos.volta([A])).toMatchObject({ abertos: 0 });
+
+        // O toque fez o resumo do dia sair: fecha. Voltar a falhar no mesmo relatório não reabre (um aviso por período).
+        await q(`update mister_relatorio set situacao = 'enviado', motivo = null where id = $1`, [tocado]);
+        expect(await avisos.volta([A])).toMatchObject({ resolvidos: 1 });
+        await q(`update mister_relatorio set situacao = 'nao_enviado', motivo = 'convite_enviado', concluido_em = now() where id = $1`, [tocado]);
+        expect((await doRelatorio()).map((s) => s.chave)).toEqual(['relatorio:resumo_semana:2031-01-06']);
+        // A última tentativa passou das 24 horas: fecha sozinho.
+        await q(`update mister_relatorio set concluido_em = now() - interval '25 hours' where tenant_id = $1 and tipo = 'resumo_semana' and referencia = '2031-01-06'`, [A]);
+        expect(await avisos.volta([A])).toMatchObject({ resolvidos: 1 });
+        expect(await q(`select 1 from mister_aviso where tenant_id = $1 and tipo = 'relatorio_nao_saiu' and situacao = 'aberto'`, [A])).toEqual([]);
+        // A empresa não liga nem desliga: o tipo nem existe na configuração da loja.
+        await expect(avisosConfig.salvar(usuario('ana'), { regras: [{ tipo: 'relatorio_nao_saiu', ligado: false, destinos: [], escalaMin: null, escalaPara: [] }] })).rejects.toThrow();
+      } finally {
+        await q(`delete from mister_relatorio where tenant_id = $1 and referencia between '2031-01-06' and '2031-01-11'`, [A]);
+        await q(`delete from mister_aviso where tenant_id = $1 and tipo = 'relatorio_nao_saiu'`, [A]);
+        if (regra) await q(`delete from mister_relatorio_regra where tenant_id = $1 and tipo = 'resumo_semana'`, [A]);
+      }
+    });
+
     // ───────────────────────────── as propostas (F4.1, mig 428) ─────────────────────────────
 
     const notaSemResposta = (numeroDaNota: number) =>
