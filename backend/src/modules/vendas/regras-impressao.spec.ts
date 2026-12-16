@@ -187,6 +187,56 @@ descrever('onde cada documento sai (regras por documento)', () => {
     }
   });
 
+  // O PAPEL QUE NÃO É A NOTA (Ato Conjunto RFB/CGIBS nº 12/2026, art. 20): a via do cliente do balcão e a do delivery dizem
+  // "NÃO É DOCUMENTO FISCAL" em maiúsculas e em negrito — também na loja que gravou o perfil com o aviso escondido, sem
+  // negrito e junto do campo de cima. Provado pelo conteúdo do trabalho gravado (V67), em cada impressora.
+  it('a via do cliente e a do delivery gravam "NÃO É DOCUMENTO FISCAL" em negrito, mesmo com o aviso escondido no perfil da loja', async () => {
+    const l = await loja();
+    const EM_NEGRITO = /^@[CR]?B[SD0-9]* NÃO É DOCUMENTO FISCAL$/;
+    const avisosGravados = async () => {
+      const jobs = await q(`select conteudo from impressao_job where comanda_id = $1`, [l.comanda]);
+      expect(jobs.length).toBeGreaterThan(0);
+      return jobs.map((j: any) => String(j.conteudo).split('\n').filter((s: string) => /documento fiscal|valor fiscal/i.test(s)));
+    };
+    // A via do cliente do balcão, com o perfil padrão.
+    await vendas.materializarCupomCaixa(l.t, l.comanda, null, 'balcao');
+    for (const linhas of await avisosGravados()) {
+      expect(linhas).toHaveLength(1);
+      expect(linhas[0]).toMatch(EM_NEGRITO);
+    }
+    await limpar(l);
+    // O perfil gravado pela loja: o aviso escondido, sem negrito e junto do total.
+    await q(`insert into delivery_config (tenant_id, cupom_perfis) values ($1, $2::jsonb)`, [
+      l.t,
+      JSON.stringify({
+        caixa: {
+          campos: [
+            { key: 'totalGeral', visivel: true, negrito: false, alinhamento: 'esquerda' },
+            { key: 'avisoFiscal', visivel: false, negrito: false, alinhamento: 'esquerda', agrupado: true },
+          ],
+        },
+      }),
+    ]);
+    await vendas.materializarCupomCaixa(l.t, l.comanda, null, 'balcao');
+    for (const linhas of await avisosGravados()) {
+      expect(linhas).toHaveLength(1);
+      expect(linhas[0]).toMatch(EM_NEGRITO);
+    }
+    await limpar(l);
+    // A via do delivery (o pedido do canal da venda): o perfil "Cliente — delivery", padrão.
+    await q(
+      `insert into pedido_externo (tenant_id, unidade_id, canal, external_id, tipo, itens, total, status, comanda_id)
+       values ($1, $2, 'ifood', $3, 'retirada', $4::jsonb, 30, 'confirmado', $5)`,
+      [l.t, l.u, `ext-${randomUUID()}`, JSON.stringify([{ descricao: 'X-burger', quantidade: 1, precoUnitario: 30 }]), l.comanda],
+    );
+    try {
+      await vendas.materializarCupomCaixa(l.t, l.comanda, null, 'delivery');
+      for (const linhas of await avisosGravados()) expect(linhas).toEqual(['@CB NÃO É DOCUMENTO FISCAL']);
+    } finally {
+      await q(`delete from pedido_externo where tenant_id = $1`, [l.t]);
+    }
+  });
+
   // IMP-R2-05 (rodada 2, 29/11/2026): dois itens de MESMO nome (1x com Queijo A, 2x com Molho B). A edição da observação do
   // primeiro invertia a leitura sem ordem, e a via do caixa remontada dava o "Queijo A" ao 2x e o "Molho B" ao 1x.
   it('IMP-R2-05: dois itens de mesmo nome não trocam de adicional quando a observação de um muda', async () => {

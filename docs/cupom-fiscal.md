@@ -538,7 +538,9 @@ farmácia — `sponsorshipLiability` `OWN`/`PARTNER`), que não é o nosso ramo.
 - **CADA ESTABELECIMENTO ESCOLHE** (mig 288, Parte 2 do bloco "Regem assume no lugar da Eclética"):
   - **Terminal que emite ou não** (`equipamento.emite_nfce`, PDV e totem). Numa troca de sistema a
     loja opera com os dois — um caixa emitindo pelo antigo, outro pelo Regem; o terminal desmarcado
-    vende com o comprovante "CUPOM NAO FISCAL" e a mesma venda nunca sai com duas notas. No
+    vende com o comprovante "CUPOM NAO FISCAL" e a mesma venda nunca sai com duas notas (o papel que
+    não é a nota leva "NÃO É DOCUMENTO FISCAL" em maiúsculas e em negrito — `AVISO_NAO_FISCAL`, Ato
+    Conjunto RFB/CGIBS nº 12/2026, art. 20). No
     fechamento de comanda vale o terminal do **caixa que recebe** (no sub-PDV de salão, o PDV
     principal). Só **presidente e gerência** alteram — as rotas exigem, não só a tela — e cada
     mudança vai para a auditoria com o antes e o depois.
