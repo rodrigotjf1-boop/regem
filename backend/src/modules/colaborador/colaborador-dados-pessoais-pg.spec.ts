@@ -17,7 +17,8 @@ import { DadosPessoaisService } from './dados-pessoais.service';
 // OS DADOS PESSOAIS DO COLABORADOR E O DOMINGO DAS EMPREGADAS (migs 576 e 577), contra o Postgres de verdade:
 //  - quem lê e muda: o presidente (a empresa inteira) e o gerente da loja; o gerente de outra loja e a pessoa de outra empresa
 //    não acham (404); supervisão, execução e o gerente sobre outro gerente, 403 — nada gravado em nenhuma recusa;
-//  - o CPF com o dígito errado (400) e o repetido na empresa (409 com o nome; a inativa, com o caminho da recontratação);
+//  - o CPF com o dígito errado (400) e o repetido na empresa (409 com o nome; a inativa, com o caminho da recontratação) —
+//    o nome só para quem acharia a pessoa pela loja em uso: para o gerente, fora da loja dele, o 409 sai sem o nome;
 //  - o sinal da escala (`colaborador_regra_trabalho`) gravado NA MESMA TRANSAÇÃO dos dados, e a trilha da auditoria sem os
 //    dígitos nem os valores — a trilha que falha desfaz tudo;
 //  - a escala avisando no 2º domingo para a empregada e no 3º para os outros; a rota `escala/regras-das-pessoas`.
@@ -29,10 +30,13 @@ if (!URL_PG) console.warn('colaborador-dados-pessoais-pg.spec: sem TEST_PG_URL �
 jest.setTimeout(60_000);
 
 const MIG = join(__dirname, '..', '..', '..', '..', 'database', 'migrations');
-// CPFs com o dígito verificador certo (o algoritmo da Receita): 529.982.247-25, 111.444.777-35 e 123.456.789-09.
+// CPFs com o dígito verificador certo (o algoritmo da Receita): 529.982.247-25, 111.444.777-35, 123.456.789-09,
+// 987.654.321-00 e 111.222.333-96.
 const CPF_MARIA = '52998224725';
 const CPF_EX = '11144477735';
 const CPF_LIVRE = '12345678909';
+const CPF_DA_LOJA_B = '98765432100';
+const CPF_DO_PRESIDENTE = '11122233396';
 const T8 = { horaInicio: '08:00', horaFim: '17:00', pausaInicio: '12:00', pausaFim: '13:00' };
 
 descrever('os dados pessoais do colaborador e o domingo das empregadas (Postgres)', () => {
@@ -277,6 +281,36 @@ descrever('os dados pessoais do colaborador e o domingo das empregadas (Postgres
     expect((await svc.salvar(presidente(), null, pessoas.bia, { cpf: CPF_LIVRE })).cpf).toBe(CPF_LIVRE);
     const deFora = ator('presidenteDeFora', 'presidente', null, OUTRA);
     expect((await svc.salvar(deFora, null, pessoas.deFora, { cpf: CPF_MARIA })).cpf).toBe(CPF_MARIA);
+  });
+
+  it('o 409 do CPF repetido só diz o nome a quem acharia a pessoa: fora da loja do gerente, sem o nome nem a situação', async () => {
+    // A pessoa da loja B e o presidente (sem loja) com CPF, gravados pelo presidente.
+    await svc.salvar(presidente(), null, pessoas.daLojaB, { cpf: CPF_DA_LOJA_B });
+    await svc.salvar(presidente(), null, pessoas.presidente, { cpf: CPF_DO_PRESIDENTE });
+    const FORA = 'Este CPF já está no cadastro de outra pessoa da empresa, fora da sua loja. Fale com o presidente. Nada foi gravado.';
+    // O gerente da loja A digita, para a Joana (da loja dele), o CPF de quem é da loja B e o do presidente (sem loja).
+    for (const cpf of [CPF_DA_LOJA_B, CPF_DO_PRESIDENTE]) {
+      const e = await erroDe(svc.salvar(gerenteA(), lojaA, pessoas.joana, { cpf }));
+      expect(e).toBeInstanceOf(ConflictException);
+      expect(e.getResponse()).toEqual({ message: FORA, code: 'CPF_JA_CADASTRADO', details: { foraDaLoja: true } });
+      for (const nome of ['Pessoa da loja B', 'Presidente DP']) expect(JSON.stringify(e.getResponse())).not.toContain(nome);
+    }
+    // Na loja dele, o nome continua — e a inativa, com o caminho da recontratação.
+    const daLoja = await erroDe(svc.salvar(gerenteA(), lojaA, pessoas.joana, { cpf: CPF_MARIA }));
+    expect(daLoja.getResponse()).toEqual({
+      message: 'Este CPF já está no cadastro de Maria dos Dados. Nada foi gravado.',
+      code: 'CPF_JA_CADASTRADO',
+      details: { inativa: false },
+    });
+    const inativa = await erroDe(svc.salvar(gerenteA(), lojaA, pessoas.joana, { cpf: CPF_EX }));
+    expect(inativa.getResponse().message).toBe(
+      'Este CPF já está no cadastro de Ester Desligada. Para recontratar, reative o cadastro dela. Nada foi gravado.',
+    );
+    // O presidente com a loja A escolhida no seletor vê o nome de quem é da loja B: ele vê a empresa inteira.
+    const doPresidente = await erroDe(svc.salvar(presidente(), lojaA, pessoas.joana, { cpf: CPF_DA_LOJA_B }));
+    expect(doPresidente.getResponse().message).toBe('Este CPF já está no cadastro de Pessoa da loja B. Nada foi gravado.');
+    // Nenhuma recusa gravou nada.
+    expect((await gravado(pessoas.joana)).cpf).toBeNull();
   });
 
   it('tudo numa transação: a trilha da auditoria que falha desfaz os dados E o sinal da escala', async () => {
