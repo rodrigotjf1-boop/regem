@@ -10,7 +10,7 @@
 //  • os filtros indo ao servidor, a fonte só com o que tem dado, o seletor nativo de data, "Mostrar mais";
 //  • classificar e "Lembrar para os próximos" (o corpo que sai), importar em 3 passos (o passo 2 não grava);
 //  • vazio, erro com "Tentar de novo", e o gerente, que nem chama a rota.
-import { responder, tokenFalso, umaLinha } from './comum.mjs';
+import { focoChega, responder, tokenFalso, umaLinha } from './comum.mjs';
 
 const PRESIDENTE = tokenFalso({ cat: 'presidente', perfil: 'presidente', nome: 'Ana' });
 const GERENTE = tokenFalso({ cat: 'gerente', perfil: 'gerente', nome: 'Carlos' });
@@ -430,7 +430,7 @@ export default async function roteiroBancoRepasses({ nav, base, ok, foto: arquiv
     const tg = (await g.innerText()).replace(/\s+/g, ' ');
     ok(tg.includes('Saída de 18/11') && tg.includes('Como veio no extrato') && tg.includes('PIX ENVIADO · M*** C*** · CPF ***.781.***-**') && tg.includes('Nomes e documentos ficam mascarados e nunca vão para a IA.'), 'a gaveta: a saída, como veio no extrato (mascarado) e o aviso');
     ok((await g.getByLabel('Isso é o quê?').locator('option').count()) === 15, 'o "Isso é o quê?" com os 14 tipos e o "Escolher"');
-    ok((await page.evaluate(() => document.activeElement?.tagName)) === 'SELECT', 'o foco entra no "Isso é o quê?"');
+    ok(await focoChega(page, () => document.activeElement?.tagName === 'SELECT'), 'o foco entra no "Isso é o quê?"');
     await g.getByLabel('Isso é o quê?').selectOption({ label: 'Retirada do dono' });
     await g.getByLabel(/Lembrar para os próximos/).check();
     await g.getByRole('button', { name: 'Salvar', exact: true }).click();

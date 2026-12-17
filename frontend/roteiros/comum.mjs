@@ -61,6 +61,15 @@ export const responder = (route, corpo, status = 200) =>
 /** Texto numa linha só, curto (para a mensagem da conferência). */
 export const umaLinha = (t, n = 160) => String(t ?? '').replace(/\s*\n\s*/g, ' / ').slice(0, n);
 
+// O foco que a tela põe depois de montar ou de responder (num efeito, num `setTimeout`) chega um instante depois do que
+// o `waitForSelector` viu: a conferência espera a condição até o prazo e diz se ela chegou — nunca olha no mesmo
+// instante (o KDS falhou 2 de 3 rodadas assim, ERR-1799). A condição roda no navegador.
+export const focoChega = (page, condicao, prazo = 3000) =>
+  page.waitForFunction(condicao, null, { timeout: prazo }).then(
+    () => true,
+    () => false,
+  );
+
 // ── M3d: a imagem do "como faço" do Mister ──────────────────────────────────────────────────────────────────────────
 // A tela de verdade (com os dados de exemplo do roteiro — nunca dado de loja), com os lugares numerados (1, 2, 3…) num
 // contorno dourado, salva em `frontend/public/como-faco/<id>.png`: o servidor manda pelo endereço público. Só gera com

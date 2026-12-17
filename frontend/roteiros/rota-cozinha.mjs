@@ -3,7 +3,7 @@
 // (antes, depois, junto, incluir, renomear, arrastar), a recusa do despacho fora do fim, o diálogo de salvar e o corpo
 // que vai ao servidor, o simulador, a gaveta do KDS, a loja com servidor (só mostra) e as larguras com a edição, o diálogo
 // e a gaveta abertos: sem barra lateral, sem corte e toque ≥ 44 px.
-import { fotoDoComoFaco, responder, tokenFalso, umaLinha } from './comum.mjs';
+import { focoChega, fotoDoComoFaco, responder, tokenFalso, umaLinha } from './comum.mjs';
 
 const TOKEN = tokenFalso({ cat: 'presidente', perfil: 'presidente', perm: { producao_kds: { ver: true } } });
 const K = (id, nome, o = {}) => ({ id, nome, escopo: 'producao', ativo: true, proximoKdsId: null, unidadeId: 'u1', imprimeAoAvancar: false, imprimeNoStatus: 'pronto', impressoraDestinoId: null, impressora: null, produtos: 0, ...o });
@@ -140,7 +140,7 @@ export default async function roteiroRotaCozinha({ nav, base, ok, foto, larguras
   // ── editar a ordem ──
   await page.click('button:has-text("Editar a ordem")');
   await page.waitForSelector('[aria-label="Editando a ordem da rota"]');
-  ok(await page.evaluate(() => document.activeElement?.textContent?.includes('Salvar a ordem')), 'o foco vai para "Salvar a ordem"');
+  ok(await focoChega(page, () => document.activeElement?.textContent?.includes('Salvar a ordem')), 'o foco vai para "Salvar a ordem"');
   ok((await page.locator('[inert] >> text=Por onde o pedido passa?').count()) === 1, 'o simulador fica esmaecido (inert) durante a edição');
   // Chapa "Depois": divide a etapa 1 (Chapa sai da Fritadeira)
   await page.click('[aria-label="Mover Chapa para depois"]');

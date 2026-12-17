@@ -7,7 +7,7 @@
 //  • Isolada: só as rotas do link (nada de login nem de outras telas), nada guardado no aparelho (armazenamento e cookies
 //    vazios), o endereço não vai a outro site (`referrer`), fora da busca; o campo não oferece guardar o PIN (V54).
 //  • O prazo que passa com a página aberta: a página pergunta ao servidor (que diz "venceu").
-import { responder } from './comum.mjs';
+import { focoChega, responder } from './comum.mjs';
 import { esmagados } from './candidatos-conducao.mjs';
 
 const CODIGO = 'Ab3dEfGh1jKlMn0pQrStUvWxYz-_12_x';
@@ -206,7 +206,7 @@ export default async function roteiroMisterLink({ nav, base, ok, foto, larguras 
     // O aviso do campo (o Next tem o seu próprio `role="alert"`, o anunciador de rotas).
     await page.waitForSelector('#link-pin-nota[role="alert"]:has-text("Restam 4 tentativas")', { timeout: 10000 });
     ok((await campo.inputValue()) === '' && (await campo.getAttribute('aria-invalid')) === 'true', 'PIN errado: o campo limpa e fica marcado');
-    ok(await page.evaluate(() => document.activeElement?.id === 'link-pin'), 'PIN errado: o foco volta ao campo');
+    ok(await focoChega(page, () => document.activeElement?.id === 'link-pin'), 'PIN errado: o foco volta ao campo');
     ok(chamadas.autorizar.join(',') === '0000', `PIN errado: mandou o que foi digitado, uma vez (${chamadas.autorizar.join(',')})`);
     await page.locator('[data-link-do-mister]').screenshot({ path: foto('pin-errado-375.png') });
     await campo.fill('2580');
