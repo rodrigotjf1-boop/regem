@@ -14,7 +14,7 @@
 // JEITO E MEMÓRIA (versão 4): o perfil e o jeito da empresa (M4a); "O que o Mister sabe" (M4b) — a lista com as duas
 // situações, o medidor, a busca e a origem, anotar com a recusa do servidor no campo, mudar, esquecer, vazio e erro, e a
 // gaveta e o diálogo abertos em cada largura.
-import { fotoDoComoFaco, responder, tokenFalso, umaLinha } from './comum.mjs';
+import { focoChega, fotoDoComoFaco, responder, tokenFalso, umaLinha } from './comum.mjs';
 
 const PRESIDENTE = tokenFalso({ cat: 'presidente', perfil: 'presidente', perm: {} });
 const GERENTE = tokenFalso({ cat: 'gerente', perfil: 'gerente', perm: { delivery: { ver: true } } });
@@ -947,7 +947,7 @@ export default async function roteiroMister({ nav, base, ok, foto, larguras }) {
     await campoSenha.waitFor({ timeout: 15000 });
     ok(S.codigos === 0 && S.corposDoCodigo.length === 0, 'ligar: o diálogo pede a senha antes de gerar o código');
     ok(
-      (await page.evaluate(() => document.activeElement?.id)) === 'mister-codigo-senha',
+      await focoChega(page, () => document.activeElement?.id === 'mister-codigo-senha'),
       'ligar: o foco entra no campo da senha',
     );
     ok(

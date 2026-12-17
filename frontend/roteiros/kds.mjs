@@ -9,7 +9,7 @@
 //     cancelado e o pedido alterado (o aviso, NOVO/TIRAR, o "Visto" no cartão e no rodapé).
 //  5. Os avisos guardados (onda 3, mig 412): o urgente do Farol que a tela recupera ao abrir, o "Ciente" que vai ao
 //     servidor, o "Ciente" dado noutra tela e o histórico de avisos com os filtros (e "Ações" ao lado).
-import { responder, tokenFalso, umaLinha } from './comum.mjs';
+import { focoChega, responder, tokenFalso, umaLinha } from './comum.mjs';
 
 const TABLETS = [
   [1024, 600],
@@ -878,7 +878,7 @@ export default async function roteiroKds({ nav, base, ok, foto, larguras, rapido
       ok((await page.locator('.k-gaveta [aria-label="Como mostra"] button[aria-pressed="true"]').innerText()).trim() === 'Por item', 'o ⚙ mostra "Por item", como configurado');
       await page.click('button:has-text("Liberar com a senha do gerente")');
       await page.waitForSelector('#kds-liberar-senha');
-      ok(await page.evaluate(() => document.activeElement?.id === 'kds-liberar-senha'), 'o foco vai para o campo da senha');
+      ok(await focoChega(page, () => document.activeElement?.id === 'kds-liberar-senha'), 'o foco vai para o campo da senha');
       ok((await page.getAttribute('#kds-liberar-senha', 'type')) !== 'password' && (await page.getAttribute('#kds-liberar-senha', 'autocomplete')) !== null, 'o campo não é guardado pelo navegador (V54)');
       // a camada: o diálogo na frente da gaveta (o que está pintado no centro dele é ele)
       const naFrente = await page.evaluate(() => {

@@ -4,7 +4,7 @@
 // filtro que esconde, o corpo que vai ao servidor — tudo na 1ª vez, só o que mudou depois), "Deixar o aparelho escolher"
 // com confirmação, a recusa do servidor na gaveta e, em cada largura, a lista, a gaveta e o diálogo abertos: sem barra
 // lateral, sem corte, nada esmagado e toque ≥ 44 px na gaveta (pedido do dono: "uma gaveta boa, sem comprimir").
-import { responder, tokenFalso, umaLinha } from './comum.mjs';
+import { focoChega, responder, tokenFalso, umaLinha } from './comum.mjs';
 
 const PRESIDENTE = tokenFalso({ cat: 'presidente', perfil: 'presidente', perm: { producao_kds: true } });
 const GERENTE_SEM = tokenFalso({ cat: 'gerente', perfil: 'gerente', perm: { producao_kds: true } });
@@ -214,7 +214,7 @@ export default async function roteiroTelasKds({ nav, base, ok, foto, larguras })
   await page.waitForSelector('[role="alertdialog"]');
   const dl = await page.locator('[role="alertdialog"]').innerText();
   ok(/Deixar o aparelho escolher\?/.test(dl) && /sem a senha do gerente/.test(dl), `o diálogo diz o que acontece (${umaLinha(dl, 120)})`);
-  ok(await page.evaluate(() => document.activeElement?.textContent?.includes('Não, manter')), 'o foco vai para "Não, manter"');
+  ok(await focoChega(page, () => document.activeElement?.textContent?.includes('Não, manter')), 'o foco vai para "Não, manter"');
   const mDialogo = await medir(page);
   ok(mDialogo.length === 0, `1280 diálogo: ${mDialogo.slice(0, 3).join(' | ')}`);
   // Esc fecha só o diálogo (a gaveta fica — ERR-275)

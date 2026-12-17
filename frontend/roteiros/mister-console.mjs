@@ -8,7 +8,7 @@
 // que vai ao servidor (e só a resposta mais nova vale), vazio, teto e erro com "Tentar de novo"; os modelos de mensagem
 // (a situação lida, o pedido uma vez só, o aprovado e o recusado, sem número e o erro); e, em cada largura, a página e o
 // diálogo inteiros na tela, sem barra lateral — tabela no largo, cartões no estreito.
-import { responder, tokenFalso } from './comum.mjs';
+import { focoChega, responder, tokenFalso } from './comum.mjs';
 import { esmagados } from './candidatos-conducao.mjs';
 
 const DIRETORIA = tokenFalso({ escopo: 'distribuicao', perfil: 'diretoria', nome: 'Rodrigo' });
@@ -594,7 +594,7 @@ export default async function roteiroMisterConsole({ nav, base, ok, foto, largur
     const dialogo = page.locator('[role="alertdialog"]');
     await dialogo.waitFor();
     ok(/Vale para todas as empresas, na hora/.test(await dialogo.innerText()), 'desligar: o diálogo diz o alcance');
-    ok(await page.evaluate(() => document.activeElement?.textContent?.trim() === 'Cancelar'), 'desligar: o foco começa em "Cancelar"');
+    ok(await focoChega(page, () => document.activeElement?.textContent?.trim() === 'Cancelar'), 'desligar: o foco começa em "Cancelar"');
     await page.keyboard.press('Tab');
     await page.keyboard.press('Tab');
     ok(await page.evaluate(() => !!document.activeElement?.closest('[role="alertdialog"]')), 'desligar: o Tab não sai do diálogo');
