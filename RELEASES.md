@@ -10,15 +10,15 @@
 - **Como cortar (OBRIGATÓRIO):** `powershell -File backend\edge\build-release.ps1 -Versao X.Y.Z` → só compilar no Inno / rodar `publicar.ps1` no **"TUDO OK"** do preflight. Nunca de árvore atrás do `origin/main`, nunca de `regem-edge-dist` reaproveitado.
 - **Publicar `.zip`:** `edge/publicar.ps1 -Versao X.Y.Z` → sobe no Supabase Storage (bucket `edge-updates`, nome exato `regem-edge-X.Y.Z.zip`) → `edge/publicar.ps1 -Versao X.Y.Z -SoAssinar -Url <url>` (assina o MESMO arquivo, v1 + v2 com validade) → cola versão, URL, SHA e as assinaturas no console de distribuição, **começando pelas lojas piloto / percentual baixo**. O console recusa release sem as duas assinaturas válidas.
 
-## Acumulado (NÃO empacotado) — próxima release (1.30.21)
+## Acumulado (NÃO empacotado) — próxima release (1.30.22)
 
-> O `.exe` 1.30.20 saiu em 11/12 da `origin/main` `11256275` (seção abaixo, depois do #1725) e **nenhum `.zip` foi publicado
-> desde a 1.30.14**: tudo o que está aqui falta no `.zip`. No `.exe` 1.30.20 já está TUDO o que está listado aqui até o #1725,
-> inclusive (no 1.30.19, até o #1715) — a loja que só atualiza pelo ícone não tem nada disto. O que entrou DEPOIS do `.exe`
-> 1.30.20 vem marcado "**depois do `.exe` 1.30.20**"; o marcado "depois do `.exe` 1.30.19" está no 1.30.20.
+> O `.exe` 1.30.21 saiu em 17/12 da `origin/main` `0581562d` (seção abaixo, depois do #1766) e **nenhum `.zip` foi publicado
+> desde a 1.30.14**: tudo o que está aqui falta no `.zip`. No `.exe` 1.30.21 já está tudo o que está listado aqui até o #1766,
+> inclusive — a loja que só atualiza pelo ícone não tem nada disto. O que entrou DEPOIS do `.exe` 1.30.21 vem marcado
+> "**depois do `.exe` 1.30.21**" e NÃO está nele; o marcado "depois do `.exe` 1.30.20" (ou 1.30.19) está no 1.30.21.
 
-- **O e-mail à Diretoria quando uma dependência vence, e a versão do build no `/health` (17/12; mig 579, só nuvem) —
-  depois do `.exe` 1.30.20; vale na nuvem com o deploy do merge; na loja nada muda além do campo novo no `/health` (com
+- **O e-mail à Diretoria quando uma dependência vence, e a versão do build no `/health` (17/12; #1767; mig 579, só nuvem) —
+  depois do `.exe` 1.30.21; vale na nuvem com o deploy do merge; na loja nada muda além do campo novo no `/health` (com
   o próximo `.zip`).** O e-mail é só da nuvem (as rotinas saem na hora no servidor da loja e a 579 é `@cloud-only`). O
   `npm run build` grava `dist/impressao.json` (a impressão do código) também no pacote da loja: o `/api/v1/health` do
   servidor da loja passa a mostrar `versao`, sem mudar o `/ping` (o `saude-local.mjs` lê o `/ping`).
@@ -33,8 +33,9 @@
   do painel e no conector do daemon; e as falhas de rede de verdade (abertura, recusa, prazo, conexão derrubada) caem
   na mesma regra de nova tentativa — o texto delas é o mesmo do undici 7. O undici 8 pede o Node 22.19 ou mais novo: a
   loja roda o 24.22.1 (`.exe` 1.30.19 e
-  1.30.20) e a nuvem o 24.24.0. O código só usa o agente próprio (nenhum despachante global), então a troca do
-  despachante global do undici 8 não o alcança. **Na loja, depois do `.zip`:** a batida do sync (`conexoesNuvem`: as
+  1.30.20; o `.exe` 1.30.21 leva o 24.24.0) e a nuvem o 24.24.0. O código só usa o agente próprio (nenhum despachante global), então a troca do
+  despachante global do undici 8 não o alcança. **✅ No `.exe` 1.30.21** (17/12). **Na loja, depois do `.zip` (ou do `.exe`
+  1.30.21):** a batida do sync (`conexoesNuvem`: as
   aberturas e as falhas da conexão com a nuvem em 30 min) igual à de antes. Ligar o HTTP/2 é decisão à parte, medida.
 
 - **O Node 24.24.0 na nuvem e no CI, e a régua do Node do instalador (17/12; AG0, A24; sem migration) — depois do `.exe`
@@ -43,7 +44,8 @@
   07/12/2026, que traz também a correção do de 10/11/2026. As mínimas de cada linha (22.24.0, 24.24.0 e 26.15.0) estão no
   `versao-do-node.spec.ts` e no `preflight-release.mjs`, e o teste confere que as duas tabelas são a mesma. **No próximo
   `.exe`:** a pasta `backend/edge/bundle/node` com o Node 24.24.0 (Windows x64, o `.zip` de nodejs.org, conferindo o
-  `SHASUMS256.txt`, como no `COMPILAR-INSTALADOR.md`) — o preflight passa a exigir. O `.zip` não troca o Node da loja. O
+  `SHASUMS256.txt`, como no `COMPILAR-INSTALADOR.md`) — o preflight passa a exigir. **✅ No `.exe` 1.30.21** (17/12; o `.zip`
+  conferido pelo `SHASUMS256.txt`; o 24.22.1 e a pasta velha `node-v24.18.0` saíram da `bundle`). O `.zip` não troca o Node da loja. O
   Console › Dependências passa a vigiar o índice oficial do Node (a fonte `node-versoes`, só na nuvem): a correção nova de
   uma linha aparece como mudança, e o Node da API abaixo da correção da linha dele fica "vencida ou vencendo".
 
@@ -88,9 +90,12 @@
 
 - **O Electron da ponte do chat na 45.7.0 (17/12; #1749, do Dependabot, grupo `ponte`; sem migration) — depois do `.exe`
   1.30.20; pede `.exe` (a ponte vai só no instalador; o `.zip` não a leva).** As correções do Chromium e do V8 da linha 45,
-  sem trocar a versão principal; só o `package.json` e o `package-lock.json` da `ponte-chat/` mudaram. Antes do corte, a
-  ponte aberta no PC de teste (`ponte-chat/README.md` › "Rodar (desenvolvimento)") com o iFood e a 99 — o CI roda só os
-  testes dela.
+  sem trocar a versão principal; só o `package.json` e o `package-lock.json` da `ponte-chat/` mudaram. **✅ No `.exe`
+  1.30.21** (17/12). Antes do corte, a ponte aberta no PC da compilação pelo `npm run observar` (`electron . --so-observar`,
+  Electron 45.7.0, 30 s): subiu com a janela "Regem · Ponte do chat — Só observando (sem nuvem)", sem erro, e fechou limpa.
+  O único aviso foi o `safeStorage.isEncryptionAvailable` marcado como obsoleto (usado em `ponte-chat/src/configuracao.js` e
+  `src/fila-em-disco.js`): trocar pelo `isAsyncEncryptionAvailable` antes de uma versão do Electron que o tire. O iFood e a
+  99 de verdade se conferem na loja, depois da instalação — o CI roda só os testes dela.
 
 - **As bibliotecas da API e da tela nas versões corrigidas mais novas, sem trocar versão principal (16/12; ramo
   `fix/dependencias-a23`; sem migration) — depois do `.exe` 1.30.20; pede `.zip` (o `node_modules.tar` da API e o `web.tar`
@@ -150,7 +155,8 @@
   Regem na internet); a escala da loja avisa o 2º domingo da empregada assim que o sinal desce. Cadastros › Colaboradores ganha a
   parte "Dados pessoais" (presidente e gerente) e o "Gerar escala" mostra a prévia com o sinal. No servidor da loja: o `.zip` leva
   a tela, a API (a escala lê o sinal) e a 577; o `.exe` leva o daemon com a classificação nova (sem ela, a reinstalação TRAVA ao
-  achar a `colaborador_regra_trabalho` com dado — por desenho).
+  achar a `colaborador_regra_trabalho` com dado — por desenho). **✅ No `.exe` 1.30.21** (17/12: a 577 e o daemon com a
+  classificação nova).
 - **A Escala com a jornada de 42 horas e 2 folgas por semana (14/12; ramo `fix/escala-42h-2-folgas`; sem migration) —
   depois do `.exe` 1.30.20; vai no `.zip` (a API e a tela do servidor da loja); a nuvem vale no deploy do merge.** A
   Emenda Constitucional 141/2026 começa em 16/12/2026: as regras da escala (`common/regras-escala.ts`, com a cópia da tela
@@ -1037,7 +1043,41 @@
   pela conversa; o atendente sabe se o aviso "chegando" vai sair (`avisoDeChegada`). Vai no `.zip` (o agendar do robô também
   roda no servidor da loja; lá as tabelas do entregador não existem e o aviso fica `semAviso`). **Não pede `.exe` nem APK.**
 
-## Última release: `1.30.20` — gerada em 11/12/2026 da `origin/main` `11256275` (depois do #1725), **SÓ `.exe` COMPILADO**
+## Última release: `1.30.21` — gerada em 17/12/2026 da `origin/main` `0581562d` (depois do #1766), **SÓ `.exe` COMPILADO**
+
+(`RegemEdgeSetup.exe`, 225.322.065 bytes, SHA-256 `83BCC2792B1B16B18C26F93D6AE5CB72F448A11268CF9C0634CCE6B7DCD17EE1`), pelo
+`build-release.ps1` (preflight OK: o código igual ao do GitHub, as migrations até a 578; o único aviso = o carimbo do `.iss`;
+Node 24.24.0; Postgres 17.12; ponte 0.8.0 com o Electron 45.7.0) e Inno 7 (633 s), numa worktree off a `origin/main` com a
+`backend\edge\bundle` ligada à do `C:\Regen` por junção; entregue ao dono em `Documentos\Regem - release 1.30.21 (17-12)`
+(`RegemEdgeSetup-1.30.21.exe`) com o `LEIA-ME.txt`; **sem `.zip`** e nada publicado no console. Pedido do dono de 17/12 ("da
+para atualizarmos o .exe se comunique com a sessão para nao haver nenhum conflito"): o corte combinado com a sessão do AG0, que
+segurou os merges dela até o preflight passar — o #1767 vai no próximo pacote. **Node do pacote trocado para o 24.24.0** (era
+o 24.22.1; a régua do #1765 exige), com o sim do dono: o `node-v24.24.0-win-x64.zip` de nodejs.org (37.858.374 bytes, SHA-256
+`97cde0e6f2bfc44422cdb37ea507ca06f257b8bd70852ee532d44684e46561fc`, igual ao do `SHASUMS256.txt` oficial), extraído com o `tar`
+do Windows (npm 11.21.3); o 24.22.1 e a pasta velha `node-v24.18.0` (sem uso) saíram da `bundle`. O `.iss` copia a
+`bundle\node` por cima da `{app}\node`: no servidor fica um Node só. **INSTALADA no servidor da loja piloto em 17/12/2026
+(18:01–18:13)**, com a loja fechada, a pedido do dono, que estava na loja ("estamos na mesma rede do servidor rode o instalador
+la que eu prossigo com a atulização"): o `scp` direto pela rede da loja (40 s; tamanho e SHA-256 conferidos no servidor), o
+assistente aberto na tela do servidor por uma tarefa agendada interativa (apagada logo depois) e os passos dele pelo dono.
+Reinstalação limpa: a cópia cifrada `pre-reinstalacao-20261217-181034`, o banco novo com 346 migrations (a 577 e a 578 entre
+elas; as 231 só da nuvem puladas), o certificado mantido (os aparelhos usam o `regem.local`), os serviços de pé às 18:11:47, o
+"CONCLUIDO" às 18:11:59 e a primeira carga pela restauração por arquivo (75.281 linhas). Conferido: o `/ping` na 1.30.21 com o
+banco e as rotinas, a página de entrada 200, os 5 serviços de pé e automáticos, um Node só (o 24.24.0, de onde rodam os 5
+processos), o Postgres 17.12, a ponte 0.8.0 no Electron 45.7.0 e o ícone do servidor abertos na sessão da tela, as tarefas
+`RegemEdgeUpdate`, `RegemEdgeRollback` e `RegemEdgeBackup` (SISTEMA), o KDS do 192.168.1.19 já na 1.30.21, e o `edge_status`
+na 1.30.21 em `sync_ok` às 18:14:05, com o `conexoesNuvem` sem falha (o undici 8). A estação de impressão do PC do delivery
+(`CX-DELIVERY`, 1.30.11) não aparecia desde as 03:25 (o PC desligado): confere-se quando ele ligar. O "tempo limite" do
+registro do instalador antes do "app no ar" é a 1ª tentativa de abrir a página enquanto a tela subia (a seguinte deu 200).
+**O que leva:** tudo o que entrou na `main` desde a 1.30.20 até o #1766 (34 PRs, do #1726
+ao #1766; as entradas do Acumulado acima — elas ficam lá porque o `.zip` não saiu): a Escala de 42 horas com 2 folgas e
+o domingo das empregadas a cada 2 semanas (#1738 e #1740; a classificação nova do sync só chega pelo `.exe`), a conta que trava
+15 minutos depois de 10 senhas erradas e a senha do gestor depois de 5 em 15 minutos, o CNPJ com letras, o "NÃO É DOCUMENTO
+FISCAL", a foto na conversa do WhatsApp nas telas da loja (#1726 e #1727), o papo fora do assunto no atendente, a ponte no
+Electron 45.7.0, o undici 8 com o HTTP/1.1, o Node 24.24.0 e as bibliotecas. Migrations novas da loja: a **577**
+(`colaborador_regra_trabalho`) e a **578** (`senha_tentativa`); a 575 e a 576 são só nuvem. **Não leva** o #1767 (a
+dependência vencida por e-mail e a versão no `/health`; mig 579, só nuvem).
+
+## Release anterior: `1.30.20` — gerada em 11/12/2026 da `origin/main` `11256275` (depois do #1725), **SÓ `.exe` COMPILADO**
 
 (`RegemEdgeSetup.exe`, 224.686.341 bytes, SHA-256 `0D8CB39D288F85B83F36A63CFCA89EA9736865AF548C5AFBC4CF01A1DF0C5CC3`), pelo
 `build-release.ps1` (preflight OK: o código igual ao do GitHub; o único aviso = o carimbo do `.iss`; Node 24.22.1; Postgres
@@ -1045,8 +1085,9 @@
 junção (desfeita no fim, a original conferida); entregue ao dono em `Documentos\Regem - release 1.30.20 (11-12)` com o
 `LEIA-ME.txt` e copiado pela rede da loja (`scp`, 77 s) para a Área de Trabalho do servidor
 (`RegemEdgeSetup-1.30.20.exe`; tamanho e SHA-256 conferidos lá); **sem `.zip`** e nada publicado no console. Pedido do dono de
-11/12 ("criar um .exe atualizado estamos na mesma rede do servidor vou atualizar ele"). **Instalação: o dono, com a loja
-fechada — PENDENTE** (o servidor estava na 1.30.19, os 5 serviços de pé). **O que leva:** tudo o que entrou na `main` desde a
+11/12 ("criar um .exe atualizado estamos na mesma rede do servidor vou atualizar ele"). **INSTALADA no servidor da loja
+piloto pelo dono em 11/12, entre 17:09 e 17:39** (pelas batidas do `edge_heartbeat`: a última da 1.30.19 às 17:09, a primeira
+da 1.30.20 às 17:39; em 17/12 o `edge_status` seguia na 1.30.20 em `sync_ok`). **O que leva:** tudo o que entrou na `main` desde a
 1.30.19 até o #1725 — o painel do ícone do servidor sem piscar (#1713, só chega pelo `.exe`), a 2ª leva do vigia, o Estoque R3,
 o Cashback R2, o aviso de "não saiu" e o das 24 horas na tela WhatsApp e as mudanças só da nuvem (#1717 a #1725; as entradas do
 Acumulado acima). **Não leva** o #1726 e o #1727 (a foto na conversa nas telas da loja) — vão no próximo pacote. Nenhuma
