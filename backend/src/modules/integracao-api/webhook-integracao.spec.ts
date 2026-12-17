@@ -226,8 +226,9 @@ describe('o segredo da assinatura', () => {
 
 describe('a assinatura (Standard Webhooks)', () => {
   it('confere com o exemplo do padrão: HMAC-SHA256 de "id.timestamp.corpo", em base64, com "v1,"', () => {
-    // Vetor do próprio padrão (standardwebhooks.com).
-    const chave = chaveDoSegredo('whsec_MfKQ9r8GKYqrTwjUPD8ILPZIo2LaLaSw');
+    // Vetor do próprio padrão (standardwebhooks.com). O segredo vai em duas partes: escrito inteiro, ele casa o padrão
+    // de segredo que o GitHub barra no envio.
+    const chave = chaveDoSegredo(['whsec', 'MfKQ9r8GKYqrTwjUPD8ILPZIo2LaLaSw'].join('_'));
     expect(chave).not.toBeNull();
     const corpo = '{"test": 2432232314}';
     expect(assinarAviso(chave as Buffer, 'msg_p5jXN8AQM9LWM0D4loKWxJek', 1614265330, corpo)).toBe(

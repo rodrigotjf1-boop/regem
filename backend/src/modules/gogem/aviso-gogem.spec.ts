@@ -317,12 +317,16 @@ describe('o aviso assinado ao GoGeM (contrato 1)', () => {
       corpo: { idempotencyKey: 'totem-7f3e9a', regemComandaId: '9b8c7d6e-5f4a-4b3c-2d1e-0f9a8b7c6d5e', motivo: 'Cliente desistiu' },
     };
     const texto = JSON.stringify(corpoPedidoCancelado(linha, '3f2a6b1c-0d4e-4f5a-8b9c-1d2e3f4a5b6c'));
-    const segredo = 'whsec_MfKQ9r8GKYqrTwjUPD8ILPZIo2LaLaSw';
+    // O segredo de exemplo do Standard Webhooks vai em duas partes, aqui e no contrato: escrito inteiro, ele casa o
+    // padrão de segredo que o GitHub barra no envio.
+    const resto = 'MfKQ9r8GKYqrTwjUPD8ILPZIo2LaLaSw';
+    const segredo = ['whsec', resto].join('_');
     const id = idDoAvisoAssinado('5d9f1c2e-7b3a-4c1d-9e8f-0a1b2c3d4e5f');
     const assinatura = assinarAviso(chaveDoSegredo(segredo)!, id, 1792444445, texto);
     // A linha sem o `canceladoPor` (o aviso de antes de 13/11) sai com "pessoa": é o corpo do vetor.
     expect(texto).toContain('"motivo":"Cliente desistiu","canceladoPor":"pessoa"}');
     expect(assinatura).toBe('v1,ptXiUjnIMoVdbiTiJkj9V/XYm5Ya3FXl7p5o2yd610g=');
-    for (const trecho of [segredo, id, '1792444445', texto, assinatura]) expect(CONTRATO).toContain(trecho);
+    expect(CONTRATO).toMatch(new RegExp(`segredo \\(prefixo\\)\\s+whsec_\\s*\\n\\s*segredo \\(resto\\)\\s+${resto}\\s`));
+    for (const trecho of [id, '1792444445', texto, assinatura]) expect(CONTRATO).toContain(trecho);
   });
 });

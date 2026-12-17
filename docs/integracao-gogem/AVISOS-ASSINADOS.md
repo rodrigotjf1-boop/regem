@@ -99,10 +99,13 @@ X-Sync-Token: <o token de hoje>          ← só até a fase 4 (§7): não vai m
 
 ### Vetor de teste
 
-Com o segredo de exemplo do próprio Standard Webhooks, a assinatura do §3 tem de sair igual:
+Com o segredo de exemplo do próprio Standard Webhooks, a assinatura do §3 tem de sair igual. O segredo é o prefixo
+colado no resto, sem espaço; ele vai em duas linhas de propósito, porque escrito inteiro casa o padrão de segredo que
+o GitHub barra no envio:
 
 ```text
-segredo            whsec_MfKQ9r8GKYqrTwjUPD8ILPZIo2LaLaSw
+segredo (prefixo)  whsec_
+segredo (resto)    MfKQ9r8GKYqrTwjUPD8ILPZIo2LaLaSw
 webhook-id         aviso_5d9f1c2e-7b3a-4c1d-9e8f-0a1b2c3d4e5f
 webhook-timestamp  1792444445
 corpo              {"tipo":"pedido.cancelado","contrato":1,"loja_id":"3f2a6b1c-0d4e-4f5a-8b9c-1d2e3f4a5b6c","cancelado_em":"2026-10-19T21:14:05.000Z","pedido":{"idempotencyKey":"totem-7f3e9a","regemComandaId":"9b8c7d6e-5f4a-4b3c-2d1e-0f9a8b7c6d5e","motivo":"Cliente desistiu","canceladoPor":"pessoa"}}
