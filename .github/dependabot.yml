@@ -70,12 +70,10 @@ updates:
       tela:
         patterns: ['*']
         exclude-patterns:
-          - 'lucide-react'
           - 'class-variance-authority'
         update-types: ['minor', 'patch']
       tela-0x:
         patterns:
-          - 'lucide-react'
           - 'class-variance-authority'
         update-types: ['patch']
     ignore:
