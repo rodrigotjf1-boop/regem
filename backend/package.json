@@ -1,6 +1,7 @@
 {
   "name": "regem-api",
   "version": "0.0.1",
+  "private": true,
   "description": "API do Regen",
   "license": "UNLICENSED",
   "scripts": {
@@ -72,5 +73,10 @@
       "js-yaml": "4.3.2"
     },
     "lodash": "4.18.1"
+  },
+  "allowScripts": {
+    "@nestjs/core": false,
+    "@parcel/watcher": false,
+    "fsevents": false
   }
 }
