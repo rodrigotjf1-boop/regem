@@ -9,6 +9,7 @@ import {
   REGUA_DA_ENTRADA,
   REGUA_DO_CONSOLE,
   reservarTentativa,
+  travadaAteNaPorta,
   zerarTentativas,
 } from './trava-da-senha';
 import { MAX_ERROS_SENHA_AUTORIZACAO, MINUTOS_TRAVA_AUTORIZACAO } from '../modules/integracao-api/autorizacao-clique.regras';
@@ -70,11 +71,29 @@ describe('a trava por conta das senhas (sem banco)', () => {
       expect(await reservarTentativa(db, 'entrada', 'c1', REGUA_DA_ENTRADA)).toEqual({ reservou: true, erros: 0, travou: false });
       await expect(zerarTentativas(db, 'entrada', 'c1')).resolves.toBeUndefined();
       await expect(devolverTentativa(db, 'console', 'c1', { reservou: true, erros: 2, travou: false })).resolves.toBeUndefined();
+      expect(await travadaAteNaPorta(db, 'confirmacao', 'c1')).toBeNull();
     });
     it('outro erro do banco não vira "segue sem trava": sobe (500 com log)', async () => {
       const db = { execute: async () => Promise.reject(Object.assign(new Error('conexão caiu'), { code: '08006' })) };
       await expect(reservarTentativa(db, 'entrada', 'c1', REGUA_DA_ENTRADA)).rejects.toThrow('conexão caiu');
+      await expect(travadaAteNaPorta(db, 'confirmacao', 'c1')).rejects.toThrow('conexão caiu');
     });
+  });
+
+  it('o prazo para a tela: uma leitura só, pela hora do BANCO (V144), que não reserva nem muda nada', async () => {
+    const dialeto = new PgDialect();
+    const enviados: string[] = [];
+    const ate = new Date(Date.now() + 7 * 60_000);
+    const db = {
+      execute: async (q: any) => {
+        enviados.push(dialeto.sqlToQuery(q).sql);
+        return { rows: [{ travada_ate: ate.toISOString() }] };
+      },
+    };
+    expect(await travadaAteNaPorta(db, 'confirmacao', 'c1')).toEqual(ate);
+    expect(enviados).toHaveLength(1);
+    expect(enviados[0]).toMatch(/^select\s+travada_ate\s+from\s+senha_tentativa\s+where\s+porta\s*=\s*\$1\s+and\s+chave\s*=\s*\$2\s+and\s+travada_ate\s*>\s*now\(\)$/);
+    expect(await travadaAteNaPorta({ execute: async () => ({ rows: [] }) }, 'confirmacao', 'c1')).toBeNull();
   });
 
   it('a reserva é UMA instrução que soma, confere o teto e trava só a conta destravada (o texto que vai ao banco)', async () => {

@@ -17,6 +17,14 @@
 > inclusive (no 1.30.19, até o #1715) — a loja que só atualiza pelo ícone não tem nada disto. O que entrou DEPOIS do `.exe`
 > 1.30.20 vem marcado "**depois do `.exe` 1.30.20**"; o marcado "depois do `.exe` 1.30.19" está no 1.30.20.
 
+- **A senha da autorização por clique na trava comum, contada na pessoa (16/12; ramo `fix/ag0-3c-trava-clique`; sem
+  migration) — depois do `.exe` 1.30.20; SÓ NUVEM: vale no deploy do merge e não pede `.zip` (o código vai junto no próximo,
+  sem efeito na loja).** A página em que o presidente autoriza um aplicativo confere a senha pela trava comum
+  (`common/trava-da-senha.ts`, mig 578), contada na pessoa na porta da confirmação com senha (a mesma conta da troca da
+  própria senha e da senha do gestor que ela pede). A régua não muda (5 erradas em 15 min travam 15 min), nem as respostas
+  (422 com quantas faltam, 423 com o prazo) e a auditoria. A `integracao_autorizacao_trava` (mig 336) fica sem uso. Sem
+  `.exe`.
+
 - **O CNPJ com letras (alfanumérico) aceito em todo o Regem (16/12; ramo `fix/ag0-bloco4`; sem migration) — depois do `.exe`
   1.30.20; pede `.zip` (a API e a tela do servidor da loja; o edge e o daemon não mudaram).** A regra única em
   `common/cnpj.ts` (a tela espelha em `lib/br.ts`): o CNPJ de 14 posições com letras nas 12 primeiras e os 2 dígitos

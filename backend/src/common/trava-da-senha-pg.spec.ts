@@ -10,6 +10,7 @@ import {
   REGUA_DA_ENTRADA,
   REGUA_DO_CONSOLE,
   reservarTentativa,
+  travadaAteNaPorta,
   zerarTentativas,
   type VezDaSenha,
 } from './trava-da-senha';
@@ -103,6 +104,14 @@ descrever('a trava por conta das senhas (Postgres)', () => {
     for (let i = 0; i < 3; i++) await reservarTentativa(db, 'confirmacao', c, REGUA_DA_CONFIRMACAO);
     expect(await reservarTentativa(db, 'confirmacao', c, REGUA_DA_CONFIRMACAO)).toEqual({ reservou: true, erros: 5, travou: true });
     expect((await reservarTentativa(db, 'confirmacao', c, REGUA_DA_CONFIRMACAO)).reservou).toBe(false);
+    // O prazo que a TELA mostra (a página da autorização por clique) sai da mesma linha e da mesma hora do banco.
+    const ate = await travadaAteNaPorta(db, 'confirmacao', c);
+    expect(ate).toBeInstanceOf(Date);
+    expect((ate as Date).getTime() - Date.now()).toBeGreaterThan(14 * 60_000);
+    expect(await travadaAteNaPorta(db, 'entrada', c)).toBeNull();
+    expect(await travadaAteNaPorta(db, 'confirmacao', novaChave())).toBeNull();
+    await pool.query(`update senha_tentativa set travada_ate = now() - interval '1 second' where porta = 'confirmacao' and chave = $1`, [c]);
+    expect(await travadaAteNaPorta(db, 'confirmacao', c)).toBeNull();
   });
 
   it('devolver: a senha certa num passo intermediário não conta (e tira a trava que a própria vez armou); com outra vez reservada no meio, nada muda', async () => {
