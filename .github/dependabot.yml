@@ -1,10 +1,14 @@
 # Trocas de versão em grupo, uma vez por semana, e só de versão publicada há pelo menos 3 dias (AG0, A28). Cada grupo
 # vira um PR só, que passa pelo CI inteiro; mesclado, a API e a tela sobem pelo deploy de sempre.
 # No grupo entram só a versão menor e a correção; a versão principal vem num PR à parte, para ser decidida sozinha.
+# Pacote ainda no 0.x: a versão menor também pode mudar o jeito de usar. Por isso as correções deles vêm num grupo
+# próprio, e a versão menor vem sozinha, como uma principal. O xml-crypto (assina a NFC-e) e o SDK da IA (o atendente e
+# o Mister) vêm sempre sozinhos, conferidos à parte.
 # Não vêm: a versão principal do @types/node e do TypeScript (a linha do Node é a mesma nos Dockerfiles, no CI e no
-# instalador, V69, e muda por decisão, não por PR automático), nem a do NestJS e a do drizzle-orm (no 0.x, a versão
-# menor também muda o jeito de usar): as duas trocas têm plano próprio.
-# A ponte do chat (Electron) só chega à loja no próximo pacote dela (RELEASES.md), depois do teste no PC.
+# instalador, V69, e muda por decisão, não por PR automático), nem a do NestJS, do drizzle-orm (no 0.x, também a menor),
+# do Stripe (muda a versão da API da cobrança da licença), do Next e a do Tailwind com o tailwind-merge (o 3 exige o
+# Tailwind 4): cada troca dessas tem plano próprio.
+# A ponte do chat (Electron) só chega à loja no próximo .exe (RELEASES.md), depois da prova de tela da ponte.
 # Fora daqui: as imagens Docker (o Node exato anda junto nos Dockerfiles, no CI e no instalador), os roteiros de tela
 # (rodam no PC, frontend/roteiros) e os apps Flutter (testados no PC, fora do CI).
 version: 2
@@ -21,7 +25,25 @@ updates:
     groups:
       api:
         patterns: ['*']
+        exclude-patterns:
+          - '@xmldom/xmldom'
+          - 'class-transformer'
+          - 'class-validator'
+          - 'pdfkit'
+          - '@types/pdfkit'
+          - 'reflect-metadata'
+          - 'xml-crypto'
+          - '@anthropic-ai/sdk'
         update-types: ['minor', 'patch']
+      api-0x:
+        patterns:
+          - '@xmldom/xmldom'
+          - 'class-transformer'
+          - 'class-validator'
+          - 'pdfkit'
+          - '@types/pdfkit'
+          - 'reflect-metadata'
+        update-types: ['patch']
     ignore:
       - dependency-name: '@types/node'
         update-types: ['version-update:semver-major']
@@ -31,7 +53,9 @@ updates:
         update-types: ['version-update:semver-major']
       - dependency-name: 'drizzle-orm'
         update-types: ['version-update:semver-major', 'version-update:semver-minor']
-    open-pull-requests-limit: 2
+      - dependency-name: 'stripe'
+        update-types: ['version-update:semver-major']
+    open-pull-requests-limit: 5
 
   - package-ecosystem: npm
     directory: /frontend
@@ -45,13 +69,27 @@ updates:
     groups:
       tela:
         patterns: ['*']
+        exclude-patterns:
+          - 'lucide-react'
+          - 'class-variance-authority'
         update-types: ['minor', 'patch']
+      tela-0x:
+        patterns:
+          - 'lucide-react'
+          - 'class-variance-authority'
+        update-types: ['patch']
     ignore:
       - dependency-name: '@types/node'
         update-types: ['version-update:semver-major']
       - dependency-name: 'typescript'
         update-types: ['version-update:semver-major']
-    open-pull-requests-limit: 2
+      - dependency-name: 'next'
+        update-types: ['version-update:semver-major']
+      - dependency-name: 'tailwindcss'
+        update-types: ['version-update:semver-major']
+      - dependency-name: 'tailwind-merge'
+        update-types: ['version-update:semver-major']
+    open-pull-requests-limit: 5
 
   - package-ecosystem: npm
     directory: /ponte-chat
@@ -66,7 +104,7 @@ updates:
       ponte:
         patterns: ['*']
         update-types: ['minor', 'patch']
-    open-pull-requests-limit: 1
+    open-pull-requests-limit: 2
 
   - package-ecosystem: github-actions
     directory: /
