@@ -17,6 +17,12 @@
 > inclusive (no 1.30.19, até o #1715) — a loja que só atualiza pelo ícone não tem nada disto. O que entrou DEPOIS do `.exe`
 > 1.30.20 vem marcado "**depois do `.exe` 1.30.20**"; o marcado "depois do `.exe` 1.30.19" está no 1.30.20.
 
+- **O e-mail à Diretoria quando uma dependência vence, e a versão do build no `/health` (17/12; mig 579, só nuvem) —
+  depois do `.exe` 1.30.20; vale na nuvem com o deploy do merge; na loja nada muda além do campo novo no `/health` (com
+  o próximo `.zip`).** O e-mail é só da nuvem (as rotinas saem na hora no servidor da loja e a 579 é `@cloud-only`). O
+  `npm run build` grava `dist/impressao.json` (a impressão do código) também no pacote da loja: o `/api/v1/health` do
+  servidor da loja passa a mostrar `versao`, sem mudar o `/ping` (o `saude-local.mjs` lê o `/ping`).
+
 - **O undici 8 no agente do servidor da loja com a nuvem, com o HTTP/1.1 de sempre (17/12; #1759, do Dependabot, refeito
   com a opção e o teste; sem migration) — depois do `.exe` 1.30.20; pede `.zip` E `.exe` (tocou o `edge/rede-regras.mjs`
   e a dependência do daemon: o `.zip` troca o conjunto inteiro, com os scripts do edge e o `node_modules`; o `.exe` deixa
