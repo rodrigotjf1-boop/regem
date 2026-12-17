@@ -17,6 +17,25 @@
 > inclusive (no 1.30.19, até o #1715) — a loja que só atualiza pelo ícone não tem nada disto. O que entrou DEPOIS do `.exe`
 > 1.30.20 vem marcado "**depois do `.exe` 1.30.20**"; o marcado "depois do `.exe` 1.30.19" está no 1.30.20.
 
+- **Os ícones da tela no lucide-react 1.91 (17/12; #1756, do Dependabot; versão principal, 0.417 → 1.91; sem migration) —
+  depois do `.exe` 1.30.20; vale na nuvem com o deploy do merge e pede `.zip` (o `web.tar`).** A 1.0 tirou os ícones de
+  marca (a tela não usa nenhum) e passou a esconder do leitor de tela o ícone sem `aria-*`, `role` ou `title` nas props: só
+  os decorativos; nenhum ícone da tela leva `<title>` como filho. O CI passou e os 48 roteiros de tela rodaram no PC contra
+  o build do PR: tudo certo, menos duas conferências do console do atendente que liam o texto antes de a lista chegar
+  (passaram ao rodar de novo; agora esperam o texto pelo `textoChega`). Tela nova no ar às 03:30. Sem `.exe`.
+
+- **O tailwind-merge 2.6.2 (17/12; #1755, do Dependabot, grupo `tela`; sem migration) — depois do `.exe` 1.30.20; vale na
+  nuvem com o deploy do merge e pede `.zip` (o `web.tar`).** Só a correção da peça que junta as classes do Tailwind; a
+  versão principal (3) vem num plano à parte, junto com o Tailwind 4. Tela nova no ar às 02:29. Sem `.exe`.
+
+- **As bibliotecas da API: o banco, o tempo real, a assinatura da NFC-e e o mDNS da loja (17/12; #1757, do Dependabot,
+  grupo `api`; sem migration) — depois do `.exe` 1.30.20; vale na nuvem com o deploy do merge e pede `.zip` (o
+  `node_modules.tar` da API leva as versões novas; o edge e o daemon não mudaram).** `pg` 8.23.1 e os tipos dele, `socket.io`
+  4.8.4 (o tempo real), `node-forge` 1.4.5 (a assinatura da NFC-e e o certificado da loja pelo `gen-cert.mjs`),
+  `bonjour-service` 1.4.4 (o anúncio do `regem.local` na rede da loja), `@nestjs/throttler` 6.8.0 (o limite de chamadas) e
+  `stripe` 22.6.2, sem trocar versão principal. Deploy conferido: a API trocou de contêiner às 02:22, voltou com o banco e
+  o aperto de mão do tempo real respondeu. Sem `.exe`.
+
 - **As bibliotecas da tela: o desenho das áreas no mapa, o tempo real e as do build (17/12; #1750, do Dependabot, grupo
   `tela`; sem migration) — depois do `.exe` 1.30.20; vale na nuvem com o deploy do merge e pede `.zip` (o `web.tar` leva as
   versões novas; a API, o edge e o daemon não mudaram).** `@geoman-io/leaflet-geoman-free` 2.20.9 (desenhar a área de
