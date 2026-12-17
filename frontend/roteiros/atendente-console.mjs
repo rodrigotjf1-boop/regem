@@ -6,7 +6,7 @@
 //  • os filtros da gaveta (Todos, Com problema, Pioraram) e a conversa com as três notas;
 //  • os estados: sem a chave da distribuição, nenhuma rodada (a primeira mede o custo), a rodada andando, o erro com "Tentar de novo";
 //  • rodar: o POST sai uma vez e o andamento aparece.
-import { responder, tokenFalso, umaLinha } from './comum.mjs';
+import { responder, textoChega, tokenFalso, umaLinha } from './comum.mjs';
 
 const DIRETORIA = tokenFalso({ escopo: 'distribuicao', perfil: 'diretoria', nome: 'Rodrigo' });
 const TECNICO = tokenFalso({ escopo: 'distribuicao', perfil: 'tecnico', nome: 'Técnica' });
@@ -198,6 +198,9 @@ export default async function roteiroAtendenteConsole({ nav, base, ok, foto, lar
     const { ctx, page, erros } = await abrir(w, 900);
     await naAba(page);
     await page.waitForSelector('text=Uso do atendente por empresa nos últimos 7 dias', { timeout: 20000 });
+    // As rodadas e o portão vêm de outra leitura que o uso: esperar os números delas antes de medir e de ler — sem isso a
+    // medida via a aba pela metade e a leitura podia sair antes deles (ERR-1800).
+    await textoChega(page, ['47 de 53', 'Portão: a versão no ar']);
     const t = await texto(page);
     let achados = await medir(page);
     ok(achados.length === 0, `${w}px: a aba sem barra para o lado nem texto esmagado${achados.length ? ` (${umaLinha(achados.join(' | '))})` : ''}`);
@@ -251,15 +254,13 @@ export default async function roteiroAtendenteConsole({ nav, base, ok, foto, lar
   {
     const { ctx, page } = await abrir(375, 900, { lista: LISTA({ chaveDaDistribuicao: false }) });
     await naAba(page);
-    const t = await texto(page);
-    ok(t.includes('nenhuma das duas está configurada no servidor') && (await page.locator('button:has-text("Rodar a avaliação")').isDisabled()), 'sem a chave: o aviso e o botão desligado');
+    ok((await textoChega(page, ['nenhuma das duas está configurada no servidor'])) && (await page.locator('button:has-text("Rodar a avaliação")').isDisabled()), 'sem a chave: o aviso e o botão desligado');
     await ctx.close();
   }
   {
     const { ctx, page, S } = await abrir(375, 900, { lista: LISTA({ rodadas: [], portao: { situacao: 'sem_rodada', versao: '.f54', rodadaId: null, versaoAnterior: null, comparadaCom: null, pioraram: [] } }) });
     await naAba(page);
-    const t = await texto(page);
-    ok(t.includes('Nenhuma rodada ainda. A primeira mede o custo') && t.includes('a primeira rodada mede o custo'), 'nenhuma rodada: a primeira mede o custo, sem estimativa');
+    ok(await textoChega(page, ['Nenhuma rodada ainda. A primeira mede o custo', 'a primeira rodada mede o custo']), 'nenhuma rodada: a primeira mede o custo, sem estimativa');
     await page.click('button:has-text("Rodar a primeira avaliação")');
     await page.waitForSelector('text=Rodando · 12 de 53', { timeout: 10000 });
     ok(S.rodou === 1, 'rodar: o pedido sai uma vez');
