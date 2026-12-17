@@ -25,6 +25,26 @@ export const MD_DA_ANTHROPIC = `
 ${LINHA_DO_HAIKU}
 `;
 
+/**
+ * O índice das versões do Node (https://nodejs.org/dist/index.json), só os campos lidos, com as versões e as datas
+ * como estavam nele em 17/12/2026 (a ordem do índice: a mais nova primeiro).
+ */
+export const NODE_DO_INDICE = [
+  { version: 'v26.15.0', date: '2026-12-07', security: true },
+  { version: 'v26.14.0', date: '2026-11-30', security: false },
+  { version: 'v25.9.0', date: '2026-03-31', security: false },
+  { version: 'v25.8.2', date: '2026-03-24', security: true },
+  { version: 'v24.24.0', date: '2026-12-07', security: true },
+  { version: 'v24.23.0', date: '2026-11-30', security: false },
+  { version: 'v24.22.3', date: '2026-11-10', security: true },
+  { version: 'v22.24.0', date: '2026-12-07', security: true },
+  { version: 'v22.23.5', date: '2026-11-11', security: true },
+  { version: 'v20.20.2', date: '2026-03-24', security: true },
+  { version: 'v18.20.8', date: '2025-03-27', security: false },
+  { version: 'v18.20.6', date: '2025-01-21', security: true },
+];
+export const JSON_DO_NODE = JSON.stringify(NODE_DO_INDICE);
+
 /** O Haiku 5.5 deprecado (a mudança que a vigilância tem de pegar). */
 export const MD_COM_O_HAIKU_DEPRECADO = MD_DA_ANTHROPIC.replace(
   LINHA_DO_HAIKU,

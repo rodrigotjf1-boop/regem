@@ -1,7 +1,8 @@
 /**
  * A versão do Node que a nuvem roda: os dois Dockerfiles (backend e frontend) e o CI com a MESMA versão exata, nunca
- * abaixo da correção do boletim do Node de 21/10/2026 (Brotli, CVE-2026-111497, e as autoridades da eMudhra). Guarda
- * o erro que o boletim achou: as imagens em `node:20-alpine`, tag flutuante de uma linha sem suporte, e o CI no 20.
+ * abaixo da correção do último boletim de segurança do Node: o de 07/12/2026 (HTTP/2, TLS e o modelo de permissões),
+ * que inclui os de 10/11/2026 (HTTP/2, HTTP e TLS) e 21/10/2026 (Brotli e as autoridades da eMudhra). Guarda o erro
+ * que o boletim de 21/10 achou: as imagens em `node:20-alpine`, tag flutuante de uma linha sem suporte, e o CI no 20.
  * O Node embutido no instalador do servidor da loja segue o RELEASES.md (sai com o `.exe`, sob comando).
  */
 import { readFileSync } from 'node:fs';
@@ -18,8 +19,11 @@ const bases = (texto: string) =>
     .filter((l) => /^FROM\s/i.test(l))
     .map((l) => l.split(/\s+/)[1] ?? '');
 
-/** A versão corrigida mínima de cada linha (boletim de 21/10/2026). A 20 e as anteriores não têm correção. */
-const MINIMA_DA_LINHA: Record<number, [number, number]> = { 22: [23, 4], 24: [22, 1], 26: [12, 1] };
+/**
+ * A versão corrigida mínima de cada linha: a do boletim de 07/12/2026, que traz também as correções dos de 10/11 e
+ * 21/10/2026. A 20 e as anteriores não têm correção. Boletim novo do Node → subir aqui, nas imagens e no CI (ERR-291).
+ */
+const MINIMA_DA_LINHA: Record<number, [number, number]> = { 22: [24, 0], 24: [24, 0], 26: [15, 0] };
 
 function corrigida(versao: string): boolean {
   const m = /^(\d+)\.(\d+)\.(\d+)$/.exec(versao);
@@ -46,12 +50,21 @@ describe('a versão do Node da nuvem (Dockerfiles e CI)', () => {
     expect(new Set(doCi)).toEqual(new Set([daImagem]));
   });
 
-  it('a versão tem a correção do boletim de 21/10/2026 (22.23.4, 24.22.1 ou 26.12.1 em diante, na mesma linha)', () => {
+  it('a versão tem a correção do boletim de 07/12/2026 (22.24.0, 24.24.0 ou 26.15.0 em diante, na mesma linha)', () => {
     const versao = /^node:(\d+\.\d+\.\d+)-alpine$/.exec(imagens[0] ?? '')?.[1] ?? '';
     expect(corrigida(versao)).toBe(true);
-    // a régua: a linha 20 não tem correção; abaixo da mínima da linha, não vale
-    expect(['20.19.5', '22.23.3', '24.22.0', '24.18.0', '26.12.0'].filter(corrigida)).toEqual([]);
-    expect(['22.23.4', '24.22.1', '24.23.0', '26.12.1'].every(corrigida)).toBe(true);
+    // a régua: a linha 20 não tem correção; abaixo da mínima da linha, não vale — nem a do boletim anterior
+    // (24.22.3, 10/11/2026) nem a versão comum que veio depois dela (24.23.0, sem correção de segurança)
+    expect(['20.19.5', '22.23.5', '24.22.1', '24.22.3', '24.23.0', '26.13.1', '26.14.0'].filter(corrigida)).toEqual([]);
+    expect(['22.24.0', '24.24.0', '24.25.0', '26.15.0'].every(corrigida)).toBe(true);
+  });
+
+  // O .exe leva o Node da pasta bundle/node, e quem o reprova é o preflight do instalador: a tabela dele é a mesma
+  // desta régua — boletim novo sobe as duas juntas, senão o servidor da loja fica no Node afetado (ERR-291).
+  it('o preflight do instalador da loja usa a mesma régua de mínimas (o Node do .exe)', () => {
+    const achada = /const MINIMA_DA_LINHA = (\{[^}]*\});/.exec(ler('backend', 'edge', 'preflight-release.mjs'))?.[1] ?? '';
+    const doPreflight = JSON.parse(achada.replace(/(\d+)\s*:/g, '"$1":')) as Record<string, [number, number]>;
+    expect(doPreflight).toEqual(Object.fromEntries(Object.entries(MINIMA_DA_LINHA)));
   });
 
   // Avaliação de segurança de 16/11/2026: o container da tela rodava como root (o do backend já usava `USER node`).

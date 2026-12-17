@@ -37,7 +37,7 @@ export class DependenciasService {
   /** Lê uma fonte (os testes trocam). Nunca lança: falha de rede = null. */
   protected async buscar(url: string): Promise<RespostaDaFonte> {
     try {
-      const r = await buscarUrlPublica(url, { headers: { 'user-agent': 'Regem-vigilancia-de-dependencias/1.0', accept: 'text/html,text/markdown,text/plain' }, signal: AbortSignal.timeout(20_000) });
+      const r = await buscarUrlPublica(url, { headers: { 'user-agent': 'Regem-vigilancia-de-dependencias/1.0', accept: 'text/html,text/markdown,text/plain,application/json' }, signal: AbortSignal.timeout(20_000) });
       if (!r) return null;
       const texto = (await r.text()).slice(0, MAX_CORPO);
       return { status: r.status, texto };

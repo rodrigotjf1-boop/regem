@@ -1,8 +1,9 @@
 # Versão EXATA do Node, igual à do CI (.github/workflows/ci.yml): a tag flutuante deixa o construtor do deploy
-# reaproveitar a camada antiga do cache. 24.22.1 = a correção do boletim do Node de 21/10/2026 (Brotli,
-# CVE-2026-111497, e as autoridades da eMudhra); o Node 20 saiu de suporte e não recebe correção.
+# reaproveitar a camada antiga do cache. 24.24.0 = a correção do boletim do Node de 07/12/2026 (e a do de
+# 10/11/2026, a 24.22.3: HTTP/2, HTTP e TLS); antes, a 24.22.1 do boletim de 21/10/2026 (Brotli e as
+# autoridades da eMudhra). O Node 20 saiu de suporte e não recebe correção.
 # ---- build ----
-FROM node:24.22.1-alpine AS build
+FROM node:24.24.0-alpine AS build
 WORKDIR /app
 COPY package*.json ./
 RUN npm ci
@@ -21,7 +22,7 @@ ENV NEXT_PUBLIC_EDGE_INSTALLER_URL=$NEXT_PUBLIC_EDGE_INSTALLER_URL
 RUN npm run build
 
 # ---- runtime (Next.js standalone) ----
-FROM node:24.22.1-alpine
+FROM node:24.24.0-alpine
 WORKDIR /app
 ENV NODE_ENV=production
 # Necessário para o server standalone aceitar conexões do proxy do Dokploy.
