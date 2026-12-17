@@ -17,6 +17,14 @@
 > inclusive (no 1.30.19, até o #1715) — a loja que só atualiza pelo ícone não tem nada disto. O que entrou DEPOIS do `.exe`
 > 1.30.20 vem marcado "**depois do `.exe` 1.30.20**"; o marcado "depois do `.exe` 1.30.19" está no 1.30.20.
 
+- **As bibliotecas da API e da tela nas versões corrigidas mais novas, sem trocar versão principal (16/12; ramo
+  `fix/dependencias-a23`; sem migration) — depois do `.exe` 1.30.20; pede `.zip` (o `node_modules.tar` da API e o `web.tar`
+  da tela levam as versões novas; o edge e o daemon não mudaram).** O `npm audit fix` sem `--force`, só com versões
+  publicadas há pelo menos 3 dias (`--before`); os `package.json` não mudaram, só os `package-lock.json`. Na API, o que roda:
+  `ws` 8.23.2, `engine.io` 6.6.13 e `socket.io-adapter` 2.5.9 (o tempo real), `semver` 7.8.6 e `node-forge` 1.4.4 (a
+  assinatura da NFC-e e o certificado da loja); o resto é ferramenta de teste e de build (`jest` 30.5, `ts-jest` 29.4.15). Na
+  tela, o `engine.io-client` 6.6.9 (o tempo real) e o `ws` 8.23.2; o resto é de build. Sem `.exe`.
+
 - **A senha da autorização por clique na trava comum, contada na pessoa (16/12; ramo `fix/ag0-3c-trava-clique`; sem
   migration) — depois do `.exe` 1.30.20; SÓ NUVEM: vale no deploy do merge e não pede `.zip` (o código vai junto no próximo,
   sem efeito na loja).** A página em que o presidente autoriza um aplicativo confere a senha pela trava comum
