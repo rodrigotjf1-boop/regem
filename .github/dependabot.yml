@@ -1,0 +1,84 @@
+# Trocas de versão em grupo, uma vez por semana, e só de versão publicada há pelo menos 3 dias (AG0, A28). Cada grupo
+# vira um PR só, que passa pelo CI inteiro; mesclado, a API e a tela sobem pelo deploy de sempre.
+# No grupo entram só a versão menor e a correção; a versão principal vem num PR à parte, para ser decidida sozinha.
+# Não vêm: a versão principal do @types/node e do TypeScript (a linha do Node é a mesma nos Dockerfiles, no CI e no
+# instalador, V69, e muda por decisão, não por PR automático), nem a do NestJS e a do drizzle-orm (no 0.x, a versão
+# menor também muda o jeito de usar): as duas trocas têm plano próprio.
+# A ponte do chat (Electron) só chega à loja no próximo pacote dela (RELEASES.md), depois do teste no PC.
+# Fora daqui: as imagens Docker (o Node exato anda junto nos Dockerfiles, no CI e no instalador), os roteiros de tela
+# (rodam no PC, frontend/roteiros) e os apps Flutter (testados no PC, fora do CI).
+version: 2
+updates:
+  - package-ecosystem: npm
+    directory: /backend
+    schedule:
+      interval: weekly
+      day: monday
+      time: '06:00'
+      timezone: America/Sao_Paulo
+    cooldown:
+      default-days: 3
+    groups:
+      api:
+        patterns: ['*']
+        update-types: ['minor', 'patch']
+    ignore:
+      - dependency-name: '@types/node'
+        update-types: ['version-update:semver-major']
+      - dependency-name: 'typescript'
+        update-types: ['version-update:semver-major']
+      - dependency-name: '@nestjs/*'
+        update-types: ['version-update:semver-major']
+      - dependency-name: 'drizzle-orm'
+        update-types: ['version-update:semver-major', 'version-update:semver-minor']
+    open-pull-requests-limit: 2
+
+  - package-ecosystem: npm
+    directory: /frontend
+    schedule:
+      interval: weekly
+      day: monday
+      time: '06:00'
+      timezone: America/Sao_Paulo
+    cooldown:
+      default-days: 3
+    groups:
+      tela:
+        patterns: ['*']
+        update-types: ['minor', 'patch']
+    ignore:
+      - dependency-name: '@types/node'
+        update-types: ['version-update:semver-major']
+      - dependency-name: 'typescript'
+        update-types: ['version-update:semver-major']
+    open-pull-requests-limit: 2
+
+  - package-ecosystem: npm
+    directory: /ponte-chat
+    schedule:
+      interval: weekly
+      day: monday
+      time: '06:00'
+      timezone: America/Sao_Paulo
+    cooldown:
+      default-days: 3
+    groups:
+      ponte:
+        patterns: ['*']
+        update-types: ['minor', 'patch']
+    open-pull-requests-limit: 1
+
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+      time: '06:00'
+      timezone: America/Sao_Paulo
+    cooldown:
+      default-days: 3
+    groups:
+      acoes:
+        patterns: ['*']
+        update-types: ['minor', 'patch']
+    open-pull-requests-limit: 1

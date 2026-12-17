@@ -15,6 +15,11 @@ concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
+# O token do GitHub em cada job só lê o repositório, e nenhum checkout guarda a credencial no .git do executor (AG0,
+# A27: o zizmor confere). As ações vêm presas pelo commit, com a versão no comentário; o Dependabot as atualiza (A29).
+permissions:
+  contents: read
+
 jobs:
   # Até 06/12/2026 o backend era um job só, ~9,5 minutos, 8 deles nos testes (996 arquivos de spec em 3 processos).
   # Agora: o build à parte, os testes em 3 partes paralelas (cada uma com o seu Postgres) e o "build & test (backend)",
@@ -24,11 +29,13 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       # Versão EXATA, igual à dos Dockerfiles: "24" pegaria a versão que estiver guardada no executor, que pode ser
       # anterior à correção do boletim do Node de 21/10/2026 (Brotli, CVE-2026-111497).
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '24.22.1'
           cache: npm
@@ -67,9 +74,11 @@ jobs:
       matrix:
         parte: [1, 2, 3]
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '24.22.1'
           cache: npm
@@ -110,8 +119,10 @@ jobs:
       # recebe a instrução DELA; o servidor registra as duas — é ali que se vê quem estava do outro lado (ERR-377).
       - name: Log do Postgres (quando falha)
         if: failure()
+        env:
+          CONTAINER_PG: ${{ job.services.postgres.id }}
         run: |
-          docker logs "${{ job.services.postgres.id }}" > pg.log 2>&1 || true
+          docker logs "$CONTAINER_PG" > pg.log 2>&1 || true
           if grep -q 'deadlock detected' pg.log; then grep -B 2 -A 14 'deadlock detected' pg.log | head -n 300; else tail -n 80 pg.log; fi
 
   # O check obrigatório da proteção da main. Verde só com o build e as 3 partes verdes; parte vermelha, cancelada ou
@@ -136,9 +147,11 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '24.22.1'
           cache: npm
@@ -167,11 +180,55 @@ jobs:
   ponte-chat:
     name: ponte do chat (testes)
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '24.22.1'
       - name: Testes
         working-directory: ponte-chat
         run: node --test "test/*.test.js"
+
+  # Segredo nos commits novos e erro nos próprios workflows (AG0, A27), a cada envio. O gitleaks lê só o que o envio
+  # trouxe: desde o commit de antes do push; num ramo novo ou com a história reescrita, desde onde o ramo saiu da main.
+  # As duas ferramentas vêm presas: o gitleaks pela soma do arquivo, o zizmor pela impressão digital da imagem.
+  seguranca:
+    name: segredos e os workflows
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+
+      - name: Segredos nos commits novos (gitleaks 8.30.1)
+        env:
+          ANTES: ${{ github.event.before }}
+        run: |
+          curl -fsSL -o "$RUNNER_TEMP/gitleaks.tgz" https://github.com/gitleaks/gitleaks/releases/download/v8.30.1/gitleaks_8.30.1_linux_x64.tar.gz
+          echo "551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb  $RUNNER_TEMP/gitleaks.tgz" | sha256sum -c -
+          tar -xzf "$RUNNER_TEMP/gitleaks.tgz" -C "$RUNNER_TEMP" gitleaks
+          if [ -n "$ANTES" ] && [ -n "${ANTES//0/}" ] && git cat-file -e "${ANTES}^{commit}" 2>/dev/null; then
+            BASE="$ANTES"
+          else
+            BASE="$(git merge-base origin/main HEAD)"
+          fi
+          if [ "$BASE" = "$(git rev-parse HEAD)" ]; then
+            echo "Nenhum commit novo neste envio."
+            exit 0
+          fi
+          echo "Commits conferidos: $(git rev-list --count "$BASE..HEAD")"
+          "$RUNNER_TEMP/gitleaks" git --redact --verbose --no-banner --exit-code 1 --log-opts="$BASE..HEAD" .
+
+      - name: Workflows do GitHub (zizmor 1.30.1)
+        if: ${{ !cancelled() }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: >-
+          docker run --rm -e GH_TOKEN -v "$GITHUB_WORKSPACE:/repo:ro" -w /repo
+          ghcr.io/zizmorcore/zizmor@sha256:a2eb396d886c053073405c7a980f2139ba2248ec172243cfa3841e57196e8101
+          --format=github .github/workflows
