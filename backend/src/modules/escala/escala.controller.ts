@@ -17,6 +17,7 @@ import { Roles } from '../../auth/roles.decorator';
 import { CurrentUser } from '../../auth/current-user.decorator';
 import { UnidadeAtual } from '../../auth/unidade-atual.decorator';
 import { AuthUser } from '../../auth/auth-user';
+import { hojeISO } from '../../common/data';
 import { EscalaService } from './escala.service';
 import { AuditoriaService } from '../auditoria/auditoria.service';
 import { CreateAlocacaoDto } from './dto/create-alocacao.dto';
@@ -198,14 +199,15 @@ export class EscalaController {
     return this.service.findAll(user.tenantId, data, unidadeId);
   }
 
-  // Grade semanal a partir de `inicio` (YYYY-MM-DD, segunda-feira). Default: hoje.
+  // Grade semanal a partir de `inicio` (YYYY-MM-DD, segunda-feira). Sem ele (o Mister chama assim), hoje no fuso
+  // da operação — nunca o dia em UTC, que já é o dia seguinte a partir das 21h em São Paulo (V46).
   @Get('semana')
   semana(
     @CurrentUser() user: AuthUser,
     @UnidadeAtual() unidadeId: string | null,
     @Query('inicio') inicio?: string,
   ) {
-    const ini = inicio ?? new Date().toISOString().slice(0, 10);
+    const ini = inicio ?? hojeISO();
     return this.service.semana(user.tenantId, ini, unidadeId);
   }
 
