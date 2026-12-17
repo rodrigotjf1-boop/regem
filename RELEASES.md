@@ -17,6 +17,18 @@
 > inclusive (no 1.30.19, até o #1715) — a loja que só atualiza pelo ícone não tem nada disto. O que entrou DEPOIS do `.exe`
 > 1.30.20 vem marcado "**depois do `.exe` 1.30.20**"; o marcado "depois do `.exe` 1.30.19" está no 1.30.20.
 
+- **As bibliotecas da API: a assinatura da NFC-e, a validação das entradas, a senha e os cabeçalhos de segurança (17/12;
+  #1762 e #1764, do Dependabot — o #1764 junta os #1763, #1760 e #1761; sem migration) — depois do `.exe` 1.30.20; vale na
+  nuvem com o deploy do merge e pede `.zip` (o `node_modules.tar` da API leva as versões novas; o edge e o daemon não
+  mudaram).** `xml-crypto` 6.4.0 (a assinatura da NFC-e: as correções da canonização da 6.3.2 e da 6.3.3 e os avisos do que
+  a 7.0 vai recusar; o teste que refaz o digest e confere a assinatura sem a biblioteca passou), `class-validator` 0.15.1 (a
+  validação dos corpos; a única quebra declarada é no `@IsIBAN`, que a API não usa), `bcryptjs` 3.0.3 (versão principal: a
+  senha nova sai com o prefixo `$2b$`, as antigas continuam valendo, e o servidor da loja ainda sem o `.zip` confere as novas
+  — o 2.4.3 aceita `a`, `b` e `y`) e `helmet` 9.0.0 (versão principal: só passa a recusar configuração inválida e pede o Node
+  22; a API usa os padrões). O `undici` 8 (#1759) ficou de fora: liga o HTTP/2 por padrão e muda o despachante global, no
+  agente que o servidor da loja usa para falar com a nuvem — vem com plano e teste na loja. Deploy do #1762 conferido: a API
+  trocou de contêiner às 04:51 e voltou com o banco. Sem `.exe`.
+
 - **Os ícones da tela no lucide-react 1.91 (17/12; #1756, do Dependabot; versão principal, 0.417 → 1.91; sem migration) —
   depois do `.exe` 1.30.20; vale na nuvem com o deploy do merge e pede `.zip` (o `web.tar`).** A 1.0 tirou os ícones de
   marca (a tela não usa nenhum) e passou a esconder do leitor de tela o ícone sem `aria-*`, `role` ou `title` nas props: só
