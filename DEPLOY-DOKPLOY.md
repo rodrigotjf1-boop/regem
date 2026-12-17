@@ -54,6 +54,18 @@ curl -s -o /dev/null -w "%{http_code}" https://app.dmsregem.com/entrar   # 200
 curl -s https://api.dmsregem.com/api/v1/ping                             # resposta ok
 ```
 
+**A API no ar é a `main`?** (desde 17/12/2026) O Dokploy ainda não passa o commit ao build, então o `npm run build`
+grava a **impressão do código** (o SHA-256 dos arquivos que entram no build da API) e o `/health` a mostra:
+
+```bash
+curl -s https://api.dmsregem.com/api/v1/health                          # ..."versao":{"codigo":"<12 dígitos>","montadaEm":"..."}
+node backend/scripts/impressao-do-codigo.js --git origin/main            # depois de um git fetch: a mesma impressão, pelo git
+```
+
+Os dois iguais = a API no ar foi montada da `origin/main`. Diferentes = a implantação ainda não terminou (ou falhou:
+aba **Deployments**). `codigo: null` = o build não gravou o arquivo (o motivo fica no `dist/impressao.json`). Um
+push que só mexe fora de `backend/src` e dos arquivos de configuração do backend não muda a impressão.
+
 ## 6. Publicação do edge
 
 O release publicado pelo **console de distribuição** (grava `edge_release`) **vence as variáveis** do serviço

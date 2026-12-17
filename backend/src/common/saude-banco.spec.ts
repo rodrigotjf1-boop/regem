@@ -103,6 +103,9 @@ describe('GET /api/v1/health', () => {
   it('banco de pé → status "ok" com banco:true', async () => {
     const corpo = await new AppController(dbDePe()).check();
     expect(corpo).toMatchObject({ status: 'ok', banco: true, service: 'regen-api' });
+    // A versão do build (a impressão do código, gravada pelo `npm run build` em dist/impressao.json): no teste não há
+    // build — o campo vem, com null, e o /health não cai por isso.
+    expect(corpo.versao).toEqual({ codigo: null, montadaEm: null });
   });
 
   // De propósito (ver o comentário do app.controller.ts): o /health é o sinal de VIDA do
