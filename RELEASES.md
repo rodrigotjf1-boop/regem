@@ -30,6 +30,15 @@
   em vez de a rodada fechar como "a empresa de avaliação não ficou pronta". As cinco são idempotentes (gravam linhas de id
   fixo com `on conflict`, ou apagam e mudam só o que é da empresa de avaliação) e nada sai para fora antes do commit.
 
+- **O 409 do CPF repetido dos dados pessoais sem o nome de quem é de fora da loja (17/12; #1770; sem migration) — depois
+  do `.exe` 1.30.21; vale na nuvem com o deploy do merge; na loja nada muda (os dados pessoais são só da nuvem, rotas
+  `@CloudOnly`).** Achado do vigia de código (15/12): o gerente da loja A que digitava, nos dados pessoais de alguém da loja
+  dele, um CPF já cadastrado para uma pessoa da loja B recebia o nome dela (e, se inativa, "reative o cadastro dela").
+  Agora o nome e a situação só vão a quem acharia a pessoa pela régua de loja da porta: o presidente vê a empresa inteira,
+  e com a loja em uso só aparece quem é dela. Fora dela, a recusa diz "Este CPF já está no cadastro de outra pessoa da
+  empresa, fora da sua loja. Fale com o presidente." (ERR-1803; V130 com o complemento e o `docs/verificacao-rapida.md`
+  regerado).
+
 - **O undici 8 no agente do servidor da loja com a nuvem, com o HTTP/1.1 de sempre (17/12; #1759, do Dependabot, refeito
   com a opção e o teste; sem migration) — depois do `.exe` 1.30.20; pede `.zip` E `.exe` (tocou o `edge/rede-regras.mjs`
   e a dependência do daemon: o `.zip` troca o conjunto inteiro, com os scripts do edge e o `node_modules`; o `.exe` deixa
