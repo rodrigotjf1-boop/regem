@@ -19,7 +19,8 @@ import { type DadosPessoais, ehIdDeColaborador, mudancaDoPedido, oQueMudou } fro
 //  - O PUT grava numa transação só, pelo `tx` (V136): trava a linha da pessoa, grava os dados, grava o sinal
 //    `colaborador_regra_trabalho.domingo_quinzenal` (pela `domingoQuinzenalDe`, com o carimbo para descer à loja) e a trilha da
 //    auditoria com O QUE mudou — nunca os dígitos nem os valores. Tudo ou nada.
-//  - O CPF repetido na empresa (o índice único da mig 576) é 409 com o nome de quem já tem o CPF.
+//  - O CPF repetido na empresa (o índice único da mig 576) é 409. O nome de quem já tem o CPF só vai a quem acharia essa pessoa
+//    pela régua de loja do `alvo` (o presidente, a empresa inteira; com a loja em uso, só quem é dela); fora dela, sem o nome.
 // Só a nuvem tem a tabela: as rotas são `@CloudOnly` (no servidor da loja, 404 do `CloudOnlyGuard`).
 
 const linhas = (r: any): any[] => (r?.rows ?? r ?? []) as any[];
@@ -143,26 +144,39 @@ export class DadosPessoaisService {
         }),
       );
     } catch (e) {
-      if (cpfRepetido(e)) throw await this.recusaDoCpfRepetido(ator.tenantId, id, pedido.cpf ?? null);
+      if (cpfRepetido(e)) throw await this.recusaDoCpfRepetido(ator, loja, id, pedido.cpf ?? null);
       throw e;
     }
   }
 
   /**
    * O 409 do CPF que já está no cadastro de outra pessoa da empresa: o nome dela e, quando ela está inativa (excluída, bloqueada
-   * ou desligada), o caminho da recontratação. Lido DEPOIS da transação desfeita (o 23505 a abortou); a junção confere a
-   * empresa nas duas pontas (V130). O índice único garante uma pessoa só.
+   * ou desligada), o caminho da recontratação — só para quem ACHARIA essa pessoa pela régua de loja do `alvo` (V130): o
+   * presidente vê a empresa inteira; com a loja em uso, só quem é dela; sem loja em uso (o presidente em "todas", a empresa de
+   * loja única), a empresa inteira. Fora dela (outra loja ou sem loja), a recusa diz só que o CPF já é de alguém de fora da loja,
+   * sem o nome nem a situação: o gerente da loja A não fica sabendo quem da loja B tem aquele CPF (achado do vigia, 15/12/2026).
+   * Lido DEPOIS da transação desfeita (o 23505 a abortou); a junção confere a empresa nas duas pontas (V130). O índice único
+   * garante uma pessoa só.
    */
-  private async recusaDoCpfRepetido(tenantId: string, id: string, cpf: string | null): Promise<ConflictException> {
+  private async recusaDoCpfRepetido(ator: AuthUser, loja: string | null, id: string, cpf: string | null): Promise<ConflictException> {
     const r = cpf
       ? await this.db.execute(sql`
-          select c.nome,
+          select c.nome, c.unidade_id::text as loja,
                  (c.deleted_at is not null or c.status <> 'ativo' or c.desligado_em is not null) as inativa
             from colaborador_dados_pessoais d
             join colaborador c on c.id = d.colaborador_id and c.tenant_id = d.tenant_id
-           where d.tenant_id = ${tenantId}::uuid and d.cpf = ${cpf} and d.colaborador_id <> ${id}::uuid`)
+           where d.tenant_id = ${ator.tenantId}::uuid and d.cpf = ${cpf} and d.colaborador_id <> ${id}::uuid`)
       : null;
     const outra = linhas(r)[0];
+    // A mesma régua de loja do `alvo` (linha da loja em uso), mais o presidente, que vê a empresa inteira.
+    const achariaAPessoa = ator.categoria === 'presidente' || !loja || outra?.loja === loja;
+    if (outra && !achariaAPessoa) {
+      return new ConflictException({
+        message: 'Este CPF já está no cadastro de outra pessoa da empresa, fora da sua loja. Fale com o presidente. Nada foi gravado.',
+        code: 'CPF_JA_CADASTRADO',
+        details: { foraDaLoja: true },
+      });
+    }
     const nome = outra?.nome ? String(outra.nome) : 'outra pessoa';
     const inativa = outra?.inativa === true;
     return new ConflictException({
