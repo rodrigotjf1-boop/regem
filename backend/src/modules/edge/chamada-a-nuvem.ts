@@ -4,7 +4,7 @@
 // primeira falha passageira de resolução do nome (EAI_AGAIN) virava "falha, sem atualização" — e o sync-daemon, na mesma rede,
 // tentava de novo e achava a versão. Agora as chamadas do painel à nuvem seguem a MESMA política de rede do daemon
 // (`backend/edge/rede-regras.mjs`, 1.30.16 — ERR-621, V121):
-//   • um agente só, com a conexão aberta 60 s sem uso e 3 s para abrir (`opcoesDoAgente`);
+//   • um agente só, com a conexão aberta 60 s sem uso e 3 s para abrir, em HTTP/1.1 (`opcoesDoAgente`);
 //   • a falha na ABERTURA (o pedido nem saiu: prazo de abertura, recusa, rede, nome que não resolve) tenta de novo NA HORA —
 //     vale até para o envio (POST);
 //   • a leitura (GET) também tenta de novo na falha passageira e no 502/503/504 do gateway, com 0,6 s × n de pausa; o envio
@@ -31,7 +31,8 @@ function numeroEntre(valor: unknown, padrao: number, minimo: number, maximo: num
 export function opcoesDoAgente(env: Record<string, string | undefined> = {}) {
   const keepAlive = numeroEntre(env.SYNC_KEEPALIVE_MS, KEEPALIVE_PADRAO_MS, 1000, 90000);
   const abertura = numeroEntre(env.SYNC_CONEXAO_MS, ABERTURA_PADRAO_MS, 1000, 30000);
-  return { keepAliveTimeout: keepAlive, keepAliveMaxTimeout: keepAlive, connect: { timeout: abertura } };
+  // allowH2: false nos dois níveis = HTTP/1.1, como no daemon (o undici 8 oferece o HTTP/2 por padrão; ver rede-regras.mjs).
+  return { allowH2: false, keepAliveTimeout: keepAlive, keepAliveMaxTimeout: keepAlive, connect: { timeout: abertura, allowH2: false } };
 }
 
 /** A falha foi na ABERTURA da conexão (o pedido nem saiu)? — cópia de `rede-regras.mjs › ehFalhaDeAbertura`. */

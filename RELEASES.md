@@ -17,6 +17,20 @@
 > inclusive (no 1.30.19, até o #1715) — a loja que só atualiza pelo ícone não tem nada disto. O que entrou DEPOIS do `.exe`
 > 1.30.20 vem marcado "**depois do `.exe` 1.30.20**"; o marcado "depois do `.exe` 1.30.19" está no 1.30.20.
 
+- **O undici 8 no agente do servidor da loja com a nuvem, com o HTTP/1.1 de sempre (17/12; #1759, do Dependabot, refeito
+  com a opção e o teste; sem migration) — depois do `.exe` 1.30.20; pede `.zip` E `.exe` (tocou o `edge/rede-regras.mjs`
+  e a dependência do daemon: o `.zip` troca o conjunto inteiro, com os scripts do edge e o `node_modules`; o `.exe` deixa
+  a instalação nova igual).** O undici 8 passou a oferecer o HTTP/2 por padrão; o
+  agente agora diz `allowH2: false` nos dois níveis (`edge/rede-regras.mjs` e a cópia em
+  `modules/edge/chamada-a-nuvem.ts`) — o do `connect` é o que vale para o conector que o daemon monta à parte. O
+  `rede-nuvem.spec.ts` fala com um servidor TLS que aceita os dois: sem a opção sai HTTP/2; com ela, HTTP/1.1, no agente
+  do painel e no conector do daemon; e as falhas de rede de verdade (abertura, recusa, prazo, conexão derrubada) caem
+  na mesma regra de nova tentativa — o texto delas é o mesmo do undici 7. O undici 8 pede o Node 22.19 ou mais novo: a
+  loja roda o 24.22.1 (`.exe` 1.30.19 e
+  1.30.20) e a nuvem o 24.24.0. O código só usa o agente próprio (nenhum despachante global), então a troca do
+  despachante global do undici 8 não o alcança. **Na loja, depois do `.zip`:** a batida do sync (`conexoesNuvem`: as
+  aberturas e as falhas da conexão com a nuvem em 30 min) igual à de antes. Ligar o HTTP/2 é decisão à parte, medida.
+
 - **O Node 24.24.0 na nuvem e no CI, e a régua do Node do instalador (17/12; AG0, A24; sem migration) — depois do `.exe`
   1.30.20; vale na nuvem com o deploy do merge (a API e a tela trocam de imagem); o servidor da loja só com o `.exe`.** As
   quatro linhas `FROM` (`node:24.24.0-alpine`) e o CI (`'24.24.0'`) sobem para a versão do boletim de segurança do Node de
