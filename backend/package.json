@@ -34,7 +34,7 @@
     "class-validator": "^0.15.1",
     "compression": "^1.8.2",
     "drizzle-orm": "^0.33.0",
-    "helmet": "^8.2.0",
+    "helmet": "^9.0.0",
     "node-forge": "^1.4.5",
     "pdfkit": "^0.19.1",
     "pg": "^8.23.1",
