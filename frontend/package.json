@@ -80,7 +80,7 @@
     "test": "npm run check:etapas && npm run check:area && npm run check:eventos && npm run check:kds && npm run check:balcao && npm run check:atendimento && npm run check:unidades && npm run check:marcas && npm run check:conversao && npm run check:embalagem && npm run check:senhas && npm run check:tela-senhas && npm run check:painel && npm run check:vagas && npm run check:pausa && npm run check:catalogo && npm run check:rota-cozinha && npm run check:kds-alertas && npm run check:turno && npm run check:equipamentos && npm run check:hoje && npm run check:sem-nuvem && npm run check:landing && npm run check:csv && npm run check:rotulos && npm run check:valor && npm run check:dias-especiais && npm run check:agendado && npm run check:total-venda && npm run check:financeiro-telas && npm run check:integracoes && npm run check:recebimento && npm run check:impressao-telas && npm run check:estoque-telas && npm run check:servidor-local && npm run check:banco-extrato && npm run check:telefone && npm run check:forma-alterada && npm run check:devolucao-pix && npm run check:campanhas && npm run check:leituras-da-tela && npm run check:desempenho-delivery && npm run check:desempenho-telas && npm run check:preco-anunciado && npm run check:cupom-de-frete && npm run check:cupom-na-tela && npm run check:tempo-estimado && npm run check:entrega-codigo && npm run check:edicao-da-ficha && npm run check:ordem-de-producao && npm run check:movimentacoes && npm run check:periodo-da-lista && npm run check:importar-planilha && npm run check:contagem && npm run check:acerto-entregador && npm run check:recado-da-entrega && npm run check:relatorios-acesso && npm run check:relatorios-leitura && npm run check:relatorios-periodo && npm run check:servidor-tela && npm run check:endereco-na-rede && npm run check:janela-do-espelho && npm run check:cardapio-assistentes && npm run check:pedaco-velho && npm run check:janela-whatsapp && npm run check:cardapio-enviado && npm run check:foto-para-mandar && npm run check:escala && npm run check:cnpj"
   },
   "dependencies": {
-    "@geoman-io/leaflet-geoman-free": "2.18.3",
+    "@geoman-io/leaflet-geoman-free": "2.20.9",
     "class-variance-authority": "^0.7.0",
     "clsx": "^2.1.1",
     "leaflet": "^1.9.4",
@@ -89,17 +89,17 @@
     "qrcode": "^1.5.4",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
-    "socket.io-client": "^4.8.3",
+    "socket.io-client": "^4.8.4",
     "tailwind-merge": "^2.4.0"
   },
   "devDependencies": {
-    "@types/leaflet": "^1.9.22",
+    "@types/leaflet": "^1.9.23",
     "@types/node": "^20.14.0",
     "@types/qrcode": "^1.5.6",
-    "@types/react": "^19.3.0",
+    "@types/react": "^19.3.3",
     "@types/react-dom": "^19.3.0",
-    "autoprefixer": "^10.4.19",
-    "postcss": "^8.5.32",
+    "autoprefixer": "^10.7.1",
+    "postcss": "^8.5.35",
     "tailwindcss": "^3.4.7",
     "tailwindcss-animate": "^1.0.7",
     "typescript": "^5.5.4"
