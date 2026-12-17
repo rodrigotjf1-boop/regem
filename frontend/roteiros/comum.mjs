@@ -70,6 +70,24 @@ export const focoChega = (page, condicao, prazo = 3000) =>
     () => false,
   );
 
+// O texto que vem da leitura do servidor chega depois do título que a aba mostra de cara: quem só esperou o título
+// confere os trechos até o prazo, nunca no mesmo instante (o console do atendente falhou 1 de 3 rodadas assim,
+// ERR-1800). `sel` é o mesmo recorte do `texto` dos roteiros (o `main`, com os espaços juntados).
+export const textoChega = (page, trechos, sel = 'main', prazo = 5000) =>
+  page
+    .waitForFunction(
+      ([s, ts]) => {
+        const t = document.querySelector(s)?.innerText.replace(/\s+/g, ' ') ?? '';
+        return ts.every((x) => t.includes(x));
+      },
+      [sel, trechos],
+      { timeout: prazo },
+    )
+    .then(
+      () => true,
+      () => false,
+    );
+
 // ── M3d: a imagem do "como faço" do Mister ──────────────────────────────────────────────────────────────────────────
 // A tela de verdade (com os dados de exemplo do roteiro — nunca dado de loja), com os lugares numerados (1, 2, 3…) num
 // contorno dourado, salva em `frontend/public/como-faco/<id>.png`: o servidor manda pelo endereço público. Só gera com

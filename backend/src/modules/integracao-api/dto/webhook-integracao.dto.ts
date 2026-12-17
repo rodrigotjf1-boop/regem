@@ -12,7 +12,7 @@ export class RegistrarWebhookIntegracao {
   url!: string;
 
   @ApiProperty({
-    example: 'whsec_MfKQ9r8GKYqrTwjUPD8ILPZIo2LaLaSw',
+    example: 'whsec_<o segredo, em base64>',
     description: 'Segredo da assinatura no formato Standard Webhooks: "whsec_" + base64 de 24 a 64 bytes. Fica cifrado no Regem e nunca é devolvido.',
   })
   segredo!: string;
