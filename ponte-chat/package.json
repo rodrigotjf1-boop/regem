@@ -11,6 +11,6 @@
     "test": "node --test \"test/*.test.js\""
   },
   "devDependencies": {
-    "electron": "45.2.2"
+    "electron": "45.7.0"
   }
 }
