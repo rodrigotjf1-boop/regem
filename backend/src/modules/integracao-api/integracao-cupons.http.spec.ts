@@ -9,7 +9,7 @@ import { APP_GUARD, NestFactory } from '@nestjs/core';
 import { ThrottlerModule } from '@nestjs/throttler';
 import { DRIZZLE } from '../../db/drizzle.module';
 import { AuditoriaService } from '../auditoria/auditoria.service';
-import { repetirNaCorridaDeCatalogo } from '../../common/corrida-de-catalogo';
+import { apagarEsquemaDeTeste, repetirNaCorridaDeCatalogo } from '../../common/corrida-de-catalogo';
 import { CfThrottlerGuard } from '../../common/cf-throttler.guard';
 import { CloudOnlyGuard } from '../../common/cloud-only.guard';
 import { LicencaService } from '../licenca/licenca.service';
@@ -390,7 +390,7 @@ descrever('API de integração — cupons (GET /cupons, GET /cupons/usos, POST /
       await pool.query('delete from cardapio_config where tenant_id = any($1::uuid[])', [empresas]).catch(() => undefined);
       await pool.query('delete from empresa where id = any($1::uuid[])', [empresas]);
     }
-    await pool.query(`drop schema if exists ${SCHEMA} cascade`);
+    await pool.query(apagarEsquemaDeTeste(SCHEMA));
     await pool.end();
   }, 120_000);
 

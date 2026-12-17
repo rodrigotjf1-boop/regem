@@ -1,6 +1,7 @@
 import { Pool } from 'pg';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import { RedeLocalService } from './rede-local.service';
+import { apagarEsquemaDeTeste } from '../../common/corrida-de-catalogo';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -76,7 +77,7 @@ descrever('EDGE-R3-13 — a leitura do histórico do IP que falha não apaga o I
   afterAll(async () => {
     for (const [k, v] of Object.entries(antes)) if (v === undefined) delete process.env[k]; else process.env[k] = v;
     delete (globalThis as any).__ipDoServidorR3;
-    await pool.query(`drop schema if exists ${SCHEMA} cascade`);
+    await pool.query(apagarEsquemaDeTeste(SCHEMA));
     await pool.end();
   });
   beforeEach(async () => {

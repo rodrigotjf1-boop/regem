@@ -7,6 +7,7 @@ import { drizzle } from 'drizzle-orm/node-postgres';
 import { hojeISO } from '../../common/data';
 import { CalendarioDaLojaService } from './calendario-da-loja.service';
 import { somarDias } from './calendario-regra';
+import { apagarEsquemaDeTeste } from '../../common/corrida-de-catalogo';
 
 const MIG_461 = join(__dirname, '..', '..', '..', '..', 'database', 'migrations', '461_calendario_da_loja.sql');
 const semFkCompartilhada = (s: string) =>
@@ -32,7 +33,7 @@ descrever('o calendário da loja (Postgres)', () => {
   }, 60_000);
   afterAll(async () => {
     await pool.end();
-    await admin.query(`drop schema if exists ${SCHEMA} cascade`).catch(() => {});
+    await admin.query(apagarEsquemaDeTeste(SCHEMA)).catch(() => {});
     await admin.end();
   }, 60_000);
 

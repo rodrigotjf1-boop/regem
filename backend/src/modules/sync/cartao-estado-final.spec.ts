@@ -5,6 +5,7 @@ import { Pool } from 'pg';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import * as schema from '../../db/schema';
 import { SyncService } from './sync.service';
+import { apagarEsquemaDeTeste } from '../../common/corrida-de-catalogo';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -245,7 +246,7 @@ descrever('cartão do KDS em estado final — o servidor da loja recebendo da nu
   });
   afterAll(async () => {
     if (!pool) return;
-    await q(`drop schema if exists ${esquema} cascade`).catch(() => undefined);
+    await q(apagarEsquemaDeTeste(esquema)).catch(() => undefined);
     await pool.end();
   });
 
@@ -298,7 +299,7 @@ descrever('pedido de canal em estado final — o servidor da loja recebendo da n
   });
   afterAll(async () => {
     if (!pool) return;
-    await q(`drop schema if exists ${esquema} cascade`).catch(() => undefined);
+    await q(apagarEsquemaDeTeste(esquema)).catch(() => undefined);
     await pool.end();
   });
 

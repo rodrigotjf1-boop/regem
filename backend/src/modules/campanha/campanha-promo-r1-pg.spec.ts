@@ -3,6 +3,7 @@ import { Pool } from 'pg';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import * as schema from '../../db/schema';
 import { CampanhaService } from './campanha.service';
+import { apagarEsquemaDeTeste } from '../../common/corrida-de-catalogo';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -64,7 +65,7 @@ descrever('campanhas: calendário, público e resultados (PROMO-R1-16 a 19)', ()
       for (const tab of ['pedido_externo', 'cupom', 'cliente']) await admin.query(`delete from ${tab} where tenant_id = $1`, [t]).catch(() => {});
       await admin.query(`delete from empresa where id = $1`, [t]).catch(() => {});
     }
-    await admin.query(`drop schema if exists ${SCHEMA} cascade`);
+    await admin.query(apagarEsquemaDeTeste(SCHEMA));
     await admin.end();
   });
 

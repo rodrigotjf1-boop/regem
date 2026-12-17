@@ -13,6 +13,7 @@ import { EmpresaController } from '../empresa/empresa.controller';
 import { FiscalController } from '../fiscal/fiscal.controller';
 import { AuthController } from '../../auth/auth.controller';
 import { PrefsService } from '../colaborador/prefs.service';
+import { apagarEsquemaDeTeste } from '../../common/corrida-de-catalogo';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -303,7 +304,7 @@ descrever('o servidor da loja recebendo o cadastro da nuvem (pull)', () => {
   });
   afterAll(async () => {
     if (!pool) return;
-    await q(`drop schema if exists ${esquema} cascade`).catch(() => undefined);
+    await q(apagarEsquemaDeTeste(esquema)).catch(() => undefined);
     await pool.end();
   });
 

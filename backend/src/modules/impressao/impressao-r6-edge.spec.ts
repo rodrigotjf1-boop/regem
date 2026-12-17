@@ -4,6 +4,7 @@ import { randomUUID } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import { Pool } from 'pg';
 import { documentoDoTrabalho, impressoraServeAoDocumento, motivoDaImpressoraQueNaoServe } from '../producao-pedido/documento-da-impressora';
+import { apagarEsquemaDeTeste } from '../../common/corrida-de-catalogo';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -90,7 +91,7 @@ descrever('impressão no servidor da loja — rodada 6, frente E (Postgres real)
 
   afterAll(async () => {
     if (pool) {
-      await q(`drop schema if exists ${schema} cascade`);
+      await q(apagarEsquemaDeTeste(schema));
       await pool.end();
     }
   });

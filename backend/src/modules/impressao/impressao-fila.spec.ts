@@ -7,6 +7,7 @@ import { drizzle } from 'drizzle-orm/node-postgres';
 import { ProducaoPedidoService } from '../producao-pedido/producao-pedido.service';
 import { DeliveryService } from '../delivery/delivery.service';
 import { ImpressaoController } from './impressao.controller';
+import { apagarEsquemaDeTeste } from '../../common/corrida-de-catalogo';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -116,7 +117,7 @@ descrever('fila de impressão (Postgres real)', () => {
 
   afterAll(async () => {
     if (pool) {
-      await q(`drop schema if exists ${schema} cascade`);
+      await q(apagarEsquemaDeTeste(schema));
       await pool.end();
     }
   });

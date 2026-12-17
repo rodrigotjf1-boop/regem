@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { gzipSync, gunzipSync } from 'node:zlib';
 import { Client } from 'pg';
+import { apagarEsquemaDeTeste } from '../../common/corrida-de-catalogo';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -87,7 +88,7 @@ descrever('EDGE-R1-32 — os cursores depois da carga (Postgres)', () => {
     await c.query(`create table ${tabela} (id uuid primary key, created_at timestamptz, nota text)`);
   });
   afterAll(async () => {
-    await c.query(`drop schema if exists "${esquema}" cascade`).catch(() => undefined);
+    await c.query(apagarEsquemaDeTeste(esquema)).catch(() => undefined);
     await c.end();
   });
 

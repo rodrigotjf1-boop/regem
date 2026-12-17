@@ -5,7 +5,7 @@ import { Pool } from 'pg';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import { sql } from 'drizzle-orm';
 import * as schema from '../../db/schema';
-import { repetirNaCorridaDeCatalogo } from '../../common/corrida-de-catalogo';
+import { apagarEsquemaDeTeste, repetirNaCorridaDeCatalogo } from '../../common/corrida-de-catalogo';
 import { hojeISO, somarDias } from '../../common/data';
 import { aniversarioValendoEntre, semanaDe, sqlAniversarioEntre } from '../../common/aniversario';
 import { assinarCliente } from '../cliente/cliente-token';
@@ -88,7 +88,7 @@ descrever('aniversário — regra, proteção, cupom e automática (Postgres)', 
       await admin.query(`delete from cardapio_config where tenant_id = $1`, [t]).catch(() => {});
       await admin.query(`delete from empresa where id = $1`, [t]).catch(() => {});
     }
-    await admin.query(`drop schema if exists ${SCHEMA} cascade`);
+    await admin.query(apagarEsquemaDeTeste(SCHEMA));
     await admin.end();
   });
 

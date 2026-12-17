@@ -16,7 +16,7 @@ import { DRIZZLE } from '../../db/drizzle.module';
 import { AuditoriaService } from '../auditoria/auditoria.service';
 import { certificadoDeTeste } from '../../common/certificado-de-teste.teste-spec';
 import { cifrar } from '../../common/cifra-segredo';
-import { repetirNaCorridaDeCatalogo } from '../../common/corrida-de-catalogo';
+import { apagarEsquemaDeTeste, repetirNaCorridaDeCatalogo } from '../../common/corrida-de-catalogo';
 import type { OpcoesDoEnvio } from '../../common/envio-seguro';
 import { CfThrottlerGuard } from '../../common/cf-throttler.guard';
 import { CloudOnlyGuard } from '../../common/cloud-only.guard';
@@ -440,7 +440,7 @@ descrever('API de integração — o aplicativo de parceiro (Hub DMS, F4 parte F
       expect(vazou[0].n).toBe(0);
     } finally {
       if (empresas.length) await pool.query('delete from empresa where id = any($1::uuid[])', [empresas]);
-      await pool.query(`drop schema if exists ${SCHEMA} cascade`);
+      await pool.query(apagarEsquemaDeTeste(SCHEMA));
       await pool.end();
     }
   });

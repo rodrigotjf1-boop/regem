@@ -5,6 +5,7 @@ import { Pool, PoolClient } from 'pg';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import * as schema from '../../db/schema';
 import { ProducaoPedidoService } from './producao-pedido.service';
+import { apagarEsquemaDeTeste } from '../../common/corrida-de-catalogo';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -101,7 +102,7 @@ descrever('Lateral A-L1 — a falha ao ler o servidor da loja nunca abre o salva
         await base.query(`delete from ${tab} where tenant_id = $1`, [t]).catch(() => undefined);
       await base.query('delete from empresa where id = $1', [t]).catch(() => undefined);
     }
-    await base.query(`drop schema if exists ${ESQ} cascade`).catch(() => undefined);
+    await base.query(apagarEsquemaDeTeste(ESQ)).catch(() => undefined);
     await base.end();
   });
 

@@ -6,7 +6,7 @@ import { Pool } from 'pg';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import { Reflector } from '@nestjs/core';
 import { UnauthorizedException } from '@nestjs/common';
-import { repetirNaCorridaDeCatalogo } from '../../common/corrida-de-catalogo';
+import { apagarEsquemaDeTeste, repetirNaCorridaDeCatalogo } from '../../common/corrida-de-catalogo';
 import { AuditoriaService } from '../auditoria/auditoria.service';
 import { AtendimentoIntegracaoService } from './atendimento-integracao.service';
 import { AudienciasIntegracaoService } from './audiencias-integracao.service';
@@ -175,7 +175,7 @@ descrever('API de integração — canais da Central de atendimento (Liame)', ()
     if (edgeOriginal === undefined) delete process.env.EDGE_MODE;
     else process.env.EDGE_MODE = edgeOriginal;
     if (empresas.length) await pool.query('delete from empresa where id = any($1::uuid[])', [empresas]).catch(() => {});
-    await pool.query(`drop schema if exists ${SCHEMA} cascade`).catch(() => {});
+    await pool.query(apagarEsquemaDeTeste(SCHEMA)).catch(() => {});
     await pool.end();
   }, 60_000);
 

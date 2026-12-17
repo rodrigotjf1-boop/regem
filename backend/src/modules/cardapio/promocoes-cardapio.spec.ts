@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { Client, Pool } from 'pg';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import * as schema from '../../db/schema';
-import { repetirNaCorridaDeCatalogo } from '../../common/corrida-de-catalogo';
+import { apagarEsquemaDeTeste, repetirNaCorridaDeCatalogo } from '../../common/corrida-de-catalogo';
 import { registrarSaida } from '../../common/consentimento-marketing';
 import { CampanhaService } from '../campanha/campanha.service';
 import { fichaDoContrato, sqlFichasContato } from '../integracao-api/contato-integracao';
@@ -127,7 +127,7 @@ descrever('promoções pelo WhatsApp no cardápio (Postgres real)', () => {
     await pool?.end();
     if (!admin) return;
     if (empresas.length) await admin.query(`delete from empresa where id = any($1::uuid[])`, [empresas]).catch(() => {});
-    await admin.query(`drop schema if exists ${SCHEMA} cascade`);
+    await admin.query(apagarEsquemaDeTeste(SCHEMA));
     await admin.end();
   });
 

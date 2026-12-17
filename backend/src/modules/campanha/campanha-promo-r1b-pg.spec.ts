@@ -5,7 +5,7 @@ import { Pool } from 'pg';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import { sql } from 'drizzle-orm';
 import * as schema from '../../db/schema';
-import { repetirNaCorridaDeCatalogo } from '../../common/corrida-de-catalogo';
+import { apagarEsquemaDeTeste, repetirNaCorridaDeCatalogo } from '../../common/corrida-de-catalogo';
 import { dataNoFuso } from '../../common/data';
 import { inicioDoPeriodo } from '../../common/fuso-sql';
 import { noGrupoDeControle } from '../../common/grupo-de-controle';
@@ -115,7 +115,7 @@ descrever('campanhas: criação numa vez só, cupom conferido, Campeões do mês
         await admin.query(`delete from ${tab} where tenant_id = $1`, [t]).catch(() => {});
       await admin.query(`delete from empresa where id = $1`, [t]).catch(() => {});
     }
-    await admin.query(`drop schema if exists ${SCHEMA} cascade`);
+    await admin.query(apagarEsquemaDeTeste(SCHEMA));
     await admin.end();
   });
 

@@ -12,6 +12,7 @@ import { paraOCliente } from './para-o-cliente';
 import { PerfilClienteService } from './perfil-cliente.service';
 import { cartaoDoCliente, lembreteViu, montarCartao } from './cartao-do-cliente';
 import { chaveTelefone } from '../../common/telefone-chave';
+import { apagarEsquemaDeTeste } from '../../common/corrida-de-catalogo';
 
 const MIG = (n: string) => join(__dirname, '..', '..', '..', '..', 'database', 'migrations', n);
 const semFkCompartilhada = (s: string) =>
@@ -82,7 +83,7 @@ descrever('os cliques do cardápio (Postgres)', () => {
     if (paraVoceAntes === undefined) delete process.env.PERFIL_CARDAPIO_PARA_VOCE;
     else process.env.PERFIL_CARDAPIO_PARA_VOCE = paraVoceAntes;
     await pool.end();
-    await admin.query(`drop schema if exists ${SCHEMA} cascade`).catch(() => {});
+    await admin.query(apagarEsquemaDeTeste(SCHEMA)).catch(() => {});
     await admin.end();
   }, 60_000);
 

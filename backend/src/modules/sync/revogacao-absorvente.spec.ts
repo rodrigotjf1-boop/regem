@@ -6,6 +6,7 @@ import { drizzle } from 'drizzle-orm/node-postgres';
 import * as schema from '../../db/schema';
 import { SyncService } from './sync.service';
 import { EquipamentoService } from '../equipamento/equipamento.service';
+import { apagarEsquemaDeTeste } from '../../common/corrida-de-catalogo';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -156,7 +157,7 @@ descrever('revogação absorvente — o servidor da loja recebendo da nuvem (pul
   });
   afterAll(async () => {
     if (!pool) return;
-    await q(`drop schema if exists ${esquema} cascade`).catch(() => undefined);
+    await q(apagarEsquemaDeTeste(esquema)).catch(() => undefined);
     await pool.end();
   });
 

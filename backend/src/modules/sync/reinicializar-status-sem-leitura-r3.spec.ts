@@ -9,6 +9,7 @@ import { Client, Pool, PoolClient } from 'pg';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import * as schema from '../../db/schema';
 import { SyncService } from './sync.service';
+import { apagarEsquemaDeTeste } from '../../common/corrida-de-catalogo';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -94,7 +95,7 @@ descrever('EDGE-R3-09 — a falha ao ler o status do servidor nunca vira "recome
     if (pool) await pool.end();
     if (!base) return;
     for (const t of criadas) await base.query('delete from empresa where id = $1', [t]).catch(() => undefined);
-    await base.query(`drop schema if exists ${ESQ} cascade`).catch(() => undefined);
+    await base.query(apagarEsquemaDeTeste(ESQ)).catch(() => undefined);
     await base.end();
   });
 

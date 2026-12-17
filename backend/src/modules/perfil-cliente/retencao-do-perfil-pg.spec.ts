@@ -6,6 +6,7 @@ import { drizzle } from 'drizzle-orm/node-postgres';
 import { REGRAS_DO_PERFIL } from './calculo-do-perfil';
 import { PerfilClienteService } from './perfil-cliente.service';
 import { expurgarPerfisVencidos } from './retencao-do-perfil';
+import { apagarEsquemaDeTeste } from '../../common/corrida-de-catalogo';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -40,7 +41,7 @@ descrever('perfil do cliente — o prazo de 12 meses (Postgres)', () => {
   }, 60_000);
   afterAll(async () => {
     await pool.end();
-    await admin.query(`drop schema if exists ${SCHEMA} cascade`).catch(() => {});
+    await admin.query(apagarEsquemaDeTeste(SCHEMA)).catch(() => {});
     await admin.end();
   }, 60_000);
 

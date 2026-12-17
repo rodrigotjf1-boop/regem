@@ -6,6 +6,7 @@ import { drizzle } from 'drizzle-orm/node-postgres';
 import * as schema from '../../db/schema';
 import { EquipamentoService } from './equipamento.service';
 import { SyncService } from '../sync/sync.service';
+import { apagarEsquemaDeTeste } from '../../common/corrida-de-catalogo';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -185,7 +186,7 @@ descrever('reativar equipamento e o sinal real na lista (ERR-236)', () => {
           expect({ tipo, ...naLoja }).toEqual({ tipo, ativo: true, revogado_em: null });
         }
       } finally {
-        await loja.query(`drop schema if exists ${esquema} cascade`).catch(() => undefined);
+        await loja.query(apagarEsquemaDeTeste(esquema)).catch(() => undefined);
         await loja.end();
       }
     });

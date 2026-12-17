@@ -14,6 +14,7 @@ import { LicenseInterceptor } from './license.interceptor';
 import { SyncTokenGuard } from '../sync/sync-token.guard';
 import { DistribuicaoService } from '../distribuicao/distribuicao.service';
 import { gerarSegredoBase32, verificarTotp } from '../distribuicao/totp';
+import { apagarEsquemaDeTeste } from '../../common/corrida-de-catalogo';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -82,7 +83,7 @@ descrever('qual servidor_local é o desta instalação (ERR-108)', () => {
   afterAll(async () => {
     if (edgeOriginal !== undefined) process.env.EDGE_MODE = edgeOriginal;
     if (empresas.length) await pool.query('delete from empresa where id = any($1::uuid[])', [empresas]);
-    await pool.query(`drop schema if exists ${SCHEMA} cascade`);
+    await pool.query(apagarEsquemaDeTeste(SCHEMA));
     await pool.end();
   }, 120_000);
 

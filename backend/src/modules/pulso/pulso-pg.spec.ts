@@ -11,6 +11,7 @@ import { NoticiasRamoService } from '../noticias-ramo/noticias-ramo.service';
 import { lerChuvaNaVespera, lerCidadeDaLoja, lerClimaDaCidade, lerDiaDaAgenda, lerEventosDaBase } from '../mister/mister-clima-eventos.leitura';
 import { DIAS_DE_BOLETIM, lerConfigPulso, pausaEntreMunicipios } from './pulso.regras';
 import { PulsoService } from './pulso.service';
+import { apagarEsquemaDeTeste } from '../../common/corrida-de-catalogo';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -96,7 +97,7 @@ descrever('o Regem lê o Pulso (Postgres)', () => {
   }, 60_000);
   afterAll(async () => {
     await pool.end();
-    await admin.query(`drop schema if exists ${SCHEMA} cascade`).catch(() => {});
+    await admin.query(apagarEsquemaDeTeste(SCHEMA)).catch(() => {});
     await admin.end();
   }, 60_000);
 

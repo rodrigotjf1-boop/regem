@@ -9,7 +9,12 @@ import { PedirAvaliacaoProcessor } from './pedir-avaliacao.processor';
 import { TEXTO_PADRAO, lerAvaliacao, textoDaAvaliacao } from './pedir-avaliacao';
 import { WhatsappProvedorService } from './whatsapp-provedor.service';
 import { ConflictException, ForbiddenException, NotFoundException } from '@nestjs/common';
-import { comTravaDaEmpresa, migrationJaCriada, repetirNaCorridaDeCatalogo } from '../../common/corrida-de-catalogo';
+import {
+  apagarEsquemaDeTeste,
+  comTravaDaEmpresa,
+  migrationJaCriada,
+  repetirNaCorridaDeCatalogo,
+} from '../../common/corrida-de-catalogo';
 import { NotaDoPedidoService } from '../avaliacao-pedido/nota-do-pedido.service';
 import { OPCOES_DO_PESO } from '../avaliacao-pedido/nota-do-pedido';
 import { conviteDaNota, portaoDaNotaPeloWhatsapp, registrarConvite, situacaoDoFormulario } from '../avaliacao-pedido/nota-pelo-whatsapp';
@@ -124,7 +129,7 @@ descrever('"pedir avaliação" depois da entrega (Postgres)', () => {
         await admin.query(`delete from ${t} where tenant_id = any($1::uuid[])`, [empresas]).catch(() => {});
       await admin.query('delete from empresa where id = any($1::uuid[])', [empresas]).catch(() => {});
     }
-    await admin.query(`drop schema if exists ${SCHEMA} cascade`).catch(() => {});
+    await admin.query(apagarEsquemaDeTeste(SCHEMA)).catch(() => {});
     await admin.end();
   });
 

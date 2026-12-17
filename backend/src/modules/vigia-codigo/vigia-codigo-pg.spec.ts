@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { Pool } from 'pg';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import { VigiaCodigoService } from './vigia-codigo.service';
-import { comTravaDaEmpresa } from '../../common/corrida-de-catalogo';
+import { apagarEsquemaDeTeste, comTravaDaEmpresa } from '../../common/corrida-de-catalogo';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -86,7 +86,7 @@ descrever('o vigia de código no console (Postgres)', () => {
     );
   });
   afterAll(async () => {
-    await pool.query(`drop schema if exists ${SCHEMA} cascade`);
+    await pool.query(apagarEsquemaDeTeste(SCHEMA));
     for (const [id] of EMPRESAS) await q(`delete from empresa where id = $1`, [id]).catch(() => {});
     await pool.end();
   });

@@ -7,7 +7,12 @@ import { drizzle } from 'drizzle-orm/node-postgres';
 import * as schema from '../../db/schema';
 import { ROLES_KEY } from '../../auth/roles.decorator';
 import { CLOUD_ONLY as CLOUD_ONLY_KEY } from '../../common/cloud-only.decorator';
-import { comTravaDaEmpresa, migrationJaCriada, repetirNaCorridaDeCatalogo } from '../../common/corrida-de-catalogo';
+import {
+  apagarEsquemaDeTeste,
+  comTravaDaEmpresa,
+  migrationJaCriada,
+  repetirNaCorridaDeCatalogo,
+} from '../../common/corrida-de-catalogo';
 import { FUSO_OPERACAO, hojeISO, somarDias } from '../../common/data';
 import { CLOUD_ONLY_MODULES } from '../../edge-manifest';
 import { AniversarioService } from '../aniversario/aniversario.service';
@@ -259,7 +264,7 @@ descrever('clube — o prêmio surpresa pelo pedido entregue (Postgres)', () => 
       await admin.query(`delete from cupom where tenant_id = $1`, [t]).catch(() => {});
       await admin.query(`delete from cliente where tenant_id = $1`, [t]).catch(() => {});
     }
-    await admin.query(`drop schema if exists ${SCHEMA} cascade`).catch(() => {});
+    await admin.query(apagarEsquemaDeTeste(SCHEMA)).catch(() => {});
     for (const t of empresas) await admin.query(`delete from empresa where id = $1`, [t]).catch(() => {});
     await admin.end();
   });

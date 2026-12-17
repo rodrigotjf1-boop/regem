@@ -6,6 +6,7 @@ import { drizzle } from 'drizzle-orm/node-postgres';
 import * as schema from '../../db/schema';
 import { SyncService } from './sync.service';
 import { alteracaoNaoVista } from '../producao-pedido/producao-pedido.service';
+import { apagarEsquemaDeTeste } from '../../common/corrida-de-catalogo';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -149,7 +150,7 @@ descrever('KDS rodada 3 — nuvem e servidor da loja convergem (push e pull junt
     await qn('update equipamento set proximo_kds_id = null where tenant_id = $1', [T]).catch(() => undefined);
     await qn('delete from equipamento where tenant_id = $1', [T]).catch(() => undefined);
     await qn('delete from empresa where id = $1', [T]).catch(() => undefined);
-    await qn(`drop schema if exists ${esquema} cascade`).catch(() => undefined);
+    await qn(apagarEsquemaDeTeste(esquema)).catch(() => undefined);
     await loja.end();
     await nuvem.end();
   });

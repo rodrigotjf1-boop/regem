@@ -11,7 +11,7 @@ import { FilaEAvisosService } from './fila-e-avisos.service';
 import { abrirChamadoPeloRobo, posicaoNaFila } from './abrir-chamado';
 import { situacaoDaEquipe, textoDaVolta } from './horario-da-equipe';
 import { estadoDaPausa } from '../whatsapp/robo-pausa';
-import { comTravaDaEmpresa, repetirNaCorridaDeCatalogo } from '../../common/corrida-de-catalogo';
+import { apagarEsquemaDeTeste, comTravaDaEmpresa, repetirNaCorridaDeCatalogo } from '../../common/corrida-de-catalogo';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -328,7 +328,7 @@ descrever('horário da equipe (Postgres)', () => {
       }
     } finally {
       await isolado.end();
-      await q(`drop schema ${esquema} cascade`);
+      await q(apagarEsquemaDeTeste(esquema));
     }
   });
 

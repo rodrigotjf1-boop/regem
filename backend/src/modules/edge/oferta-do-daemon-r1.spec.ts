@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { Pool } from 'pg';
+import { apagarEsquemaDeTeste } from '../../common/corrida-de-catalogo';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -81,7 +82,7 @@ descrever('a oferta da atualização no daemon, numa instrução só (K-L1)', ()
     await pool.query(`create trigger recusa_notas before insert or update on sync_state for each row execute function recusa_notas()`);
   });
   afterAll(async () => {
-    await pool.query(`drop schema if exists ${SCHEMA} cascade`);
+    await pool.query(apagarEsquemaDeTeste(SCHEMA));
     await pool.end();
   });
 

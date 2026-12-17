@@ -5,7 +5,7 @@ import { Pool } from 'pg';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import * as schema from '../../db/schema';
 import { WhatsappGastoService } from './whatsapp-gasto.service';
-import { comTravaDaEmpresa, repetirNaCorridaDeCatalogo } from '../../common/corrida-de-catalogo';
+import { apagarEsquemaDeTeste, comTravaDaEmpresa, repetirNaCorridaDeCatalogo } from '../../common/corrida-de-catalogo';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -197,7 +197,7 @@ descrever('gasto do WhatsApp oficial (Postgres)', () => {
   });
 
   afterAll(async () => {
-    await admin.query(`drop schema if exists ${SCHEMA} cascade`).catch(() => {});
+    await admin.query(apagarEsquemaDeTeste(SCHEMA)).catch(() => {});
     if (empresas.length) {
       await admin.query(`delete from cardapio_config where tenant_id = any($1::uuid[])`, [empresas]).catch(() => {});
       await admin.query(`delete from empresa where id = any($1::uuid[])`, [empresas]).catch(() => {});

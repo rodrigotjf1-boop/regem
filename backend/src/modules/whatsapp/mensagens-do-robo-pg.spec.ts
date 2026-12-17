@@ -7,7 +7,7 @@ import { Pool } from 'pg';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import { BadRequestException, Logger } from '@nestjs/common';
 import * as schema from '../../db/schema';
-import { comTravaDaEmpresa, repetirNaCorridaDeCatalogo } from '../../common/corrida-de-catalogo';
+import { apagarEsquemaDeTeste, comTravaDaEmpresa, repetirNaCorridaDeCatalogo } from '../../common/corrida-de-catalogo';
 import { RoboRespostaService } from './robo-resposta.service';
 import { WhatsappService } from './whatsapp.service';
 import { FOTO_FORA_DO_PRAZO, WhatsappCloudService } from './whatsapp-cloud.service';
@@ -686,7 +686,7 @@ descrever('"Corrigir no WhatsApp": a marca da fala do robô (Postgres + Meta e E
       avisos.mockRestore();
       erros.mockRestore();
       await poolSem385.end();
-      await q(`drop schema ${vazio} cascade`);
+      await q(apagarEsquemaDeTeste(vazio));
     }
   });
 

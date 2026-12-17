@@ -3,6 +3,7 @@ import { join } from 'node:path';
 import { Pool } from 'pg';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import { EdgeService } from './edge.service';
+import { apagarEsquemaDeTeste } from '../../common/corrida-de-catalogo';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -112,7 +113,7 @@ descrever('EDGE-R2-27 — a resposta atrasada da verificação não sobrescreve 
   });
   afterAll(async () => {
     process.env = { ...ENV };
-    await pool.query(`drop schema if exists ${SCHEMA} cascade`);
+    await pool.query(apagarEsquemaDeTeste(SCHEMA));
     await pool.end();
   });
   beforeEach(async () => {
