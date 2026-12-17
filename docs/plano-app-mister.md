@@ -340,11 +340,13 @@ Como funciona:
 
 As regras são as de sempre:
 
-- Na tela bloqueada, a voz segue a regra do aviso: nada de valor em reais nem de dado sensível (D-AG-77), e nada de
+- Na tela bloqueada, a voz segue a regra do aviso: nada de dado sensível nem de valor em reais (D-AG-77), e nada de
   remetente nem de nome de pessoa (T13). Se pedirem um valor, ele responde: "Para dizer valores, desbloqueie. Quer que eu
-  mostre na tela?"
+  mostre na tela?" O valor só sai na voz se o presidente ligar "Valor na tela bloqueada", o mesmo ajuste do aviso e do
+  placar, que vem desligado (§11).
 - Nada se aprova, paga, manda ou lança pela tela bloqueada. O pedido de ação abre o app, depois do desbloqueio, no "Vou
-  fazer", com a confirmação da escada (§0A.7); a voz nunca confirma (D-AG-76).
+  fazer", com a confirmação da escada (§0A.7); a voz nunca confirma (D-AG-76). Exemplo: "lança a conta de luz" → "Isso eu
+  faço no app, com o seu PIN. Abro?"
 - Quem pega o celular bloqueado também consegue perguntar. Por isso a voz ali só diz o que um aviso diria. Além disso, o
   "Falar" da tela bloqueada se desliga em Ajustes › Conversa e voz [proposta].
 
@@ -355,9 +357,9 @@ No Android e no iPhone:
   [confirmar no aparelho].
 - **iPhone:** a Apple tem o `AudioRecordingIntent`, feito para um controle começar a gravar áudio [TF-89]. Há relatos de
   desenvolvedores de que começar uma gravação nova com o celular bloqueado falha [TF-90][TF-91], o mesmo que a pesquisa da
-  versão 2.1 achou. Por isso, no iPhone, [confirmar no aparelho]. Se falhar, o "Falar" pede o rosto ou a digital primeiro e o app abre
-  já ouvindo, e a conversa por voz segue igual. A revisão da Apple para gravar com a tela bloqueada (regra 2.5.4) já está
-  em §12 e §16.
+  versão 2.1 achou. Por isso, no iPhone, [confirmar no aparelho]. Se falhar, o "Falar" pede o rosto ou a digital
+  primeiro e o app abre já ouvindo, e a conversa por voz segue igual. A revisão da Apple para gravar com a tela bloqueada
+  (regra 2.5.4) já está em §12 e §16.
 
 Onde entra: na F4 (a tela bloqueada, com os avisos e o widget), depois do [Falar] da barra (F2). Cada pergunta custa o
 mesmo que no [Falar], com a transcrição e a resposta falada (§13). A conversa sem toque pode render mais perguntas por
