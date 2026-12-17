@@ -17,6 +17,16 @@
 > inclusive (no 1.30.19, até o #1715) — a loja que só atualiza pelo ícone não tem nada disto. O que entrou DEPOIS do `.exe`
 > 1.30.20 vem marcado "**depois do `.exe` 1.30.20**"; o marcado "depois do `.exe` 1.30.19" está no 1.30.20.
 
+- **O Node 24.24.0 na nuvem e no CI, e a régua do Node do instalador (17/12; AG0, A24; sem migration) — depois do `.exe`
+  1.30.20; vale na nuvem com o deploy do merge (a API e a tela trocam de imagem); o servidor da loja só com o `.exe`.** As
+  quatro linhas `FROM` (`node:24.24.0-alpine`) e o CI (`'24.24.0'`) sobem para a versão do boletim de segurança do Node de
+  07/12/2026, que traz também a correção do de 10/11/2026. As mínimas de cada linha (22.24.0, 24.24.0 e 26.15.0) estão no
+  `versao-do-node.spec.ts` e no `preflight-release.mjs`, e o teste confere que as duas tabelas são a mesma. **No próximo
+  `.exe`:** a pasta `backend/edge/bundle/node` com o Node 24.24.0 (Windows x64, o `.zip` de nodejs.org, conferindo o
+  `SHASUMS256.txt`, como no `COMPILAR-INSTALADOR.md`) — o preflight passa a exigir. O `.zip` não troca o Node da loja. O
+  Console › Dependências passa a vigiar o índice oficial do Node (a fonte `node-versoes`, só na nuvem): a correção nova de
+  uma linha aparece como mudança, e o Node da API abaixo da correção da linha dele fica "vencida ou vencendo".
+
 - **As bibliotecas da API: a assinatura da NFC-e, a validação das entradas, a senha e os cabeçalhos de segurança (17/12;
   #1762 e #1764, do Dependabot — o #1764 junta os #1763, #1760 e #1761; sem migration) — depois do `.exe` 1.30.20; vale na
   nuvem com o deploy do merge e pede `.zip` (o `node_modules.tar` da API leva as versões novas; o edge e o daemon não

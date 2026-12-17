@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import { Pool } from 'pg';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import { DependenciasService, RespostaDaFonte } from './dependencias.service';
-import { HTML_DA_META, MD_COM_O_HAIKU_DEPRECADO, MD_DA_ANTHROPIC } from './dependencias-amostras.teste-spec';
+import { HTML_DA_META, MD_COM_O_HAIKU_DEPRECADO, MD_DA_ANTHROPIC, NODE_DO_INDICE } from './dependencias-amostras.teste-spec';
 import { FONTES_VIGIADAS } from './dependencias-fontes';
 import { comTravaDaEmpresa } from '../../common/corrida-de-catalogo';
 
@@ -32,6 +32,17 @@ descrever('a vigilância das dependências (Postgres)', () => {
   const svc = new DependenciasDeTeste(db);
   const META = FONTES_VIGIADAS.find((f) => f.id === 'meta-graph-versoes')!;
   const ANTH = FONTES_VIGIADAS.find((f) => f.id === 'anthropic-modelos')!;
+  const NODE = FONTES_VIGIADAS.find((f) => f.id === 'node-versoes')!;
+  // O índice do Node com o Node que roda ESTE teste como a correção mais nova da linha dele (o achado compara com ele):
+  // "em dia" em qualquer máquina; o boletim novo da mesma linha o põe abaixo da correção.
+  const [MAIOR, MENOR] = process.versions.node.split('.').map(Number);
+  const indiceDoNode = (...antes: object[]) =>
+    JSON.stringify([
+      ...antes,
+      { version: `v${process.versions.node}`, date: '2026-12-07', security: true },
+      ...NODE_DO_INDICE.filter((r) => !r.version.startsWith(`v${MAIOR}.`)),
+    ]);
+  const BOLETIM_NOVO = { version: `v${MAIOR}.${MENOR + 1}.0`, date: '2027-01-12', security: true };
   const ids = FONTES_VIGIADAS.map((f) => f.id);
   const limpar = () => pool.query('delete from dependencia_leitura where fonte = any($1::text[])', [ids]);
   const item = async (id: string) => (await svc.lista()).itens.find((i: any) => i.id === id)!;
@@ -55,12 +66,18 @@ descrever('a vigilância das dependências (Postgres)', () => {
   });
 
   it('lê, guarda só a tabela, acha a validade e a situação dos modelos; a mudança vira "a conferir" com o antes e o depois', async () => {
-    svc.respostas = { [META.url]: { status: 200, texto: `<nav>menu</nav>${HTML_DA_META}` }, [ANTH.url]: { status: 200, texto: MD_DA_ANTHROPIC } };
+    svc.respostas = {
+      [META.url]: { status: 200, texto: `<nav>menu</nav>${HTML_DA_META}` },
+      [ANTH.url]: { status: 200, texto: MD_DA_ANTHROPIC },
+      [NODE.url]: { status: 200, texto: indiceDoNode() },
+    };
     const r1 = await svc.vigiar();
     expect(r1).toEqual([
       { fonte: META.id, leu: true, mudou: false, falha: null },
       { fonte: ANTH.id, leu: true, mudou: false, falha: null },
+      { fonte: NODE.id, leu: true, mudou: false, falha: null },
     ]);
+    expect(await item('node')).toMatchObject({ situacao: 'em_dia', fonte: { id: NODE.id }, achados: [expect.objectContaining({ usamos: process.versions.node, situacao: 'em_dia' })] });
     expect(await item('meta-whatsapp')).toMatchObject({ situacao: 'em_dia', achados: [expect.objectContaining({ usamos: 'v25.0', data: '2028-07-29' })], mudanca: null });
     // A v27.0 não está na tabela da Meta (ela atrasa): "a conferir", nunca "retirada".
     expect(await item('meta-instagram')).toMatchObject({ situacao: 'a_conferir' });
@@ -73,11 +90,18 @@ descrever('a vigilância das dependências (Postgres)', () => {
     svc.respostas[META.url] = { status: 200, texto: `<nav class="nova">outro menu</nav>${HTML_DA_META}<footer>x</footer>` };
     // A Anthropic deprecou o Haiku 5.5: muda, e o modelo em uso fica "vencendo".
     svc.respostas[ANTH.url] = { status: 200, texto: MD_COM_O_HAIKU_DEPRECADO };
+    // Saiu um boletim do Node na linha que a API roda: muda, e o Node em uso fica abaixo da correção — "vencida".
+    svc.respostas[NODE.url] = { status: 200, texto: indiceDoNode(BOLETIM_NOVO) };
     const r2 = await svc.vigiar();
     expect(r2.map((x) => [x.fonte, x.mudou])).toEqual([
       [META.id, false],
       [ANTH.id, true],
+      [NODE.id, true],
     ]);
+    const n = await item('node');
+    expect(n.situacao).toBe('vencida');
+    expect(n.mudanca).toMatchObject({ saiu: [`${MAIOR} | ${process.versions.node} | 2026-12-07`], entrou: [`${MAIOR} | ${MAIOR}.${MENOR + 1}.0 | 2027-01-12`] });
+    expect(n.achados[0]).toMatchObject({ situacao: 'vencendo', texto: expect.stringContaining(`${MAIOR}.${MENOR + 1}.0`) });
     const a = await item('anthropic');
     expect(a.situacao).toBe('vencida');
     expect(a.mudanca).toMatchObject({ saiu: [expect.stringContaining('claude-haiku-5-5 | Active')], entrou: [expect.stringContaining('claude-haiku-5-5 | Deprecated')] });
@@ -102,6 +126,7 @@ descrever('a vigilância das dependências (Postgres)', () => {
     expect(r).toEqual([
       { fonte: META.id, leu: false, mudou: false, falha: 'a fonte não respondeu' },
       { fonte: ANTH.id, leu: false, mudou: false, falha: 'a fonte respondeu 403' },
+      { fonte: NODE.id, leu: false, mudou: false, falha: 'a fonte não respondeu' },
     ]);
     const m = await item('meta-whatsapp');
     expect(m).toMatchObject({ situacao: 'nao_verificada', falha: 'a fonte não respondeu', conferidaEm: antes.conferidaEm });
@@ -122,6 +147,6 @@ descrever('a vigilância das dependências (Postgres)', () => {
   });
 
   it('a busca vai só às URLs do código', async () => {
-    expect(new Set(svc.buscadas)).toEqual(new Set([META.url, ANTH.url]));
+    expect(new Set(svc.buscadas)).toEqual(new Set([META.url, ANTH.url, NODE.url]));
   });
 });

@@ -184,15 +184,17 @@ if (versaoEsperada) {
   else erro(`versão pedida ${versaoEsperada} ≠ version.txt ${vTxt} / .iss ${vIss}`);
 }
 
-// ── 6) O Node que vai no .exe tem a correção do boletim do Node de 21/10/2026 ─
+// ── 6) O Node que vai no .exe tem a correção do último boletim do Node (07/12/2026) ─
 // O .exe leva o Node da pasta bundle/node (fora do git, baixada à mão de nodejs.org, COMPILAR-INSTALADOR.md) para o
 // servidor da loja e para todo PC instalado por ele; o .zip NÃO troca esse Node. Abaixo da versão corrigida da linha,
-// a loja ficaria com o Node afetado (Brotli, CVE-2026-111497; o nome do certificado quando o destino é IP, que é o
-// caso da estação → servidor por IP com `regem.local`; as autoridades da eMudhra). A 20 e as anteriores não têm correção.
+// a loja ficaria com o Node afetado: o boletim de 07/12/2026 (HTTP/2, TLS e o modelo de permissões) traz também as
+// correções dos de 10/11/2026 (HTTP/2, HTTP e TLS) e 21/10/2026 (Brotli; o nome do certificado quando o destino é IP,
+// que é o caso da estação → servidor por IP com `regem.local`; as autoridades da eMudhra). A 20 e as anteriores não
+// têm correção. Boletim novo → subir esta tabela junto com a do versao-do-node.spec.ts, que confere as duas (ERR-291).
 secao('6) Node do instalador (bundle/node/node.exe)');
-const MINIMA_DA_LINHA = { 22: [23, 4], 24: [22, 1], 26: [12, 1] };
+const MINIMA_DA_LINHA = { 22: [24, 0], 24: [24, 0], 26: [15, 0] };
 const nodeDoBundle = join(AQUI, 'bundle', 'node', 'node.exe');
-const comoBaixar = 'baixe o Node 24.22.1 (Windows x64, .zip) de nodejs.org, confira o SHASUMS256.txt e extraia em backend/edge/bundle/node';
+const comoBaixar = 'baixe o Node 24.24.0 (Windows x64, .zip) de nodejs.org, confira o SHASUMS256.txt e extraia em backend/edge/bundle/node';
 if (!existsSync(nodeDoBundle)) {
   erro(`backend/edge/bundle/node/node.exe ausente — ${comoBaixar}.`);
 } else {
@@ -200,8 +202,8 @@ if (!existsSync(nodeDoBundle)) {
     const v = execSync(`"${nodeDoBundle}" -v`).toString().trim().replace(/^v/, '');
     const [maior, menor, correcao] = v.split('.').map(Number);
     const minima = MINIMA_DA_LINHA[maior];
-    if (minima && (menor > minima[0] || (menor === minima[0] && correcao >= minima[1]))) ok(`node.exe do bundle = v${v} (com a correção de 21/10/2026)`);
-    else erro(`node.exe do bundle = v${v}, SEM a correção do boletim do Node de 21/10/2026 (mínimas: 22.23.4, 24.22.1, 26.12.1) — ${comoBaixar}.`);
+    if (minima && (menor > minima[0] || (menor === minima[0] && correcao >= minima[1]))) ok(`node.exe do bundle = v${v} (com a correção de 07/12/2026)`);
+    else erro(`node.exe do bundle = v${v}, SEM a correção do boletim do Node de 07/12/2026 (mínimas: 22.24.0, 24.24.0, 26.15.0) — ${comoBaixar}.`);
   } catch (e) {
     erro(`não consegui rodar o node.exe do bundle: ${e.message}`);
   }

@@ -34,10 +34,10 @@ jobs:
           persist-credentials: false
 
       # Versão EXATA, igual à dos Dockerfiles: "24" pegaria a versão que estiver guardada no executor, que pode ser
-      # anterior à correção do boletim do Node de 21/10/2026 (Brotli, CVE-2026-111497).
+      # anterior à correção do último boletim do Node (07/12/2026; antes, 10/11 e 21/10/2026).
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: '24.22.1'
+          node-version: '24.24.0'
           cache: npm
           cache-dependency-path: backend/package-lock.json
 
@@ -80,7 +80,7 @@ jobs:
 
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: '24.22.1'
+          node-version: '24.24.0'
           cache: npm
           cache-dependency-path: backend/package-lock.json
 
@@ -153,7 +153,7 @@ jobs:
 
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: '24.22.1'
+          node-version: '24.24.0'
           cache: npm
           cache-dependency-path: frontend/package-lock.json
 
@@ -187,7 +187,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: '24.22.1'
+          node-version: '24.24.0'
       - name: Testes
         working-directory: ponte-chat
         run: node --test "test/*.test.js"

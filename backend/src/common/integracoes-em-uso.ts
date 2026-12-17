@@ -82,6 +82,14 @@ export const INTEGRACOES_EM_USO: IntegracaoEmUso[] = [
     usamos: 'cobrança Pix e estorno',
     base: 'https://api.pagseguro.com',
   },
+  {
+    // A versão exata mora nos Dockerfiles e no CI (`versao-do-node.spec.ts`); o vigia compara o Node que a API roda
+    // com a correção de segurança mais nova da linha dele (ERR-291).
+    id: 'node',
+    nome: 'Node.js · o motor da API, da tela e do servidor da loja',
+    tipo: 'plataforma',
+    usamos: 'a API e a tela na nuvem (as imagens Docker, na mesma versão exata do CI) e o servidor da loja (o Node que o instalador leva)',
+  },
 ];
 
 /** A versão da Graph API presa no código, como o teste a acha: `graph.facebook.com/v25.0` ou `VERSAO_PADRAO = 'v27.0'`. */
