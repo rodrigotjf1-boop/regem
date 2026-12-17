@@ -5,7 +5,9 @@
 # ---- build ----
 FROM node:24.24.0-alpine AS build
 WORKDIR /app
-COPY package*.json ./
+# O .npmrc vai junto com o package.json, antes do npm ci: a imagem instala com a mesma política de peças do CI (script
+# de instalação só o revisado no "allowScripts" do package.json; nada de git nem de endereço solto) — AG0, A45.
+COPY package*.json .npmrc ./
 RUN npm ci
 COPY . .
 RUN npm run build
@@ -14,7 +16,7 @@ RUN npm run build
 FROM node:24.24.0-alpine
 WORKDIR /app
 ENV NODE_ENV=production
-COPY package*.json ./
+COPY package*.json .npmrc ./
 RUN npm ci --omit=dev
 COPY --from=build /app/dist ./dist
 # Segurança: NÃO roda como root. O usuário 'node' (uid 1000) já existe na imagem
