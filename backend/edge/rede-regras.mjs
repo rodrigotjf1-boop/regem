@@ -24,7 +24,11 @@ export function opcoesDoAgente(env = {}) {
   const keepAlive = numeroEntre(env.SYNC_KEEPALIVE_MS, KEEPALIVE_PADRAO_MS, 1000, 90000);
   const abertura = numeroEntre(env.SYNC_CONEXAO_MS, ABERTURA_PADRAO_MS, 1000, 30000);
   // keepAliveMaxTimeout = o mesmo: a dica do servidor (cabeçalho Keep-Alive) não segura a conexão além disso.
-  return { keepAliveTimeout: keepAlive, keepAliveMaxTimeout: keepAlive, connect: { timeout: abertura } };
+  // allowH2: false = HTTP/1.1, como sempre: o undici 8 passou a oferecer o HTTP/2 por padrão. Nos DOIS níveis — o do
+  // agente vale para o conector que o próprio agente monta (o painel, `chamada-a-nuvem.ts`); o do `connect` vale para o
+  // conector que o daemon monta à parte (`buildConnector(OPCOES_NUVEM.connect)`), que não lê o do agente. Ligar o HTTP/2
+  // é decisão à parte, medida na loja (o teste: `rede-nuvem.spec.ts`).
+  return { allowH2: false, keepAliveTimeout: keepAlive, keepAliveMaxTimeout: keepAlive, connect: { timeout: abertura, allowH2: false } };
 }
 
 /**
