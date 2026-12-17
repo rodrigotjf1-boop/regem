@@ -1,6 +1,7 @@
 # Plano — ponto oficial com a Secullum
 
-Versão 1 · 15/12/2026 · A APROVAR
+Versão 1 · 15/12/2026 · decisões D-AG-80 a D-AG-85 aprovadas pelo dono em 16/12/2026, com as recomendadas; as perguntas à
+Secullum esperam o envio pelo dono
 
 > Versão 2.1 do plano dos agentes da DMS (decisões D-AG-80 a D-AG-85, mesma numeração). Público: a DMS. Os termos técnicos
 > (API, NSR, AFD, AEJ, REP-P) ficam aqui de propósito; o que a loja vê está na seção 8, em linguagem de dono. Fontes lidas em

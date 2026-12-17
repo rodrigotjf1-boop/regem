@@ -1,6 +1,7 @@
 # Plano — app do Mister (Android e iPhone)
 
-Versão 3 · 15/12/2026 · A APROVAR
+Versão 3 · 15/12/2026 · protótipo APROVADO pelo dono em 16/12/2026, com o "Falar" na tela bloqueada (§0A.15); as decisões
+seguem as recomendadas, e as 5 de §0A.3 esperam o "sim" escrito
 
 > Versão 2.1 do plano dos agentes da DMS (mesma numeração das decisões). Público: a DMS; o que a loja vê vai nos textos
 > "(exemplo)". Fontes oficiais lidas em 14 e 15/12/2026 (seções 12, 13 e 0A.14). [confirmar] = sem fonte confiável; [proposta] =
@@ -321,6 +322,51 @@ Lidas em 15/12/2026. [levantamento interno] é a leitura do Regem e do motor das
 - EM-1 https://blog.superhuman.com/the-next-superhuman-ai/ · EM-5 https://sparkmailapp.com/help/set-up-focus/accept-or-block-new-senders · EM-7 https://shortwave.com/changelog · EM-18 https://www.notion.com/blog/introducing-notion-mail · EM-20 https://9to5mac.com/2026/06/25/notion-shutting-down-its-ai-powered-email-client-including-mac-and-ios-apps/ · EM-21 https://help.superhuman.com/article/478-superhuman-command · EM-34 https://www.w3.org/WAI/WCAG22/Understanding/label-in-name.html · EM-39 https://sixcolors.com/post/2024/12/ios-18-2-mail-is-a-misfire/ · EM-42 https://www.buzzstream.com/blog/ai-generated-email-summary/ · EM-47 https://0din.ai/blog/phishing-for-gemini · EM-51 https://bgr.com/2195890/gmail-ai-summaries-problem-google-gemini/ · EM-53 https://superhuman.com/plans/mail · EM-60 https://agenciagov.ebc.com.br/noticias/202607/implantacao-do-cnpj-alfanumerico-ocorrera-a-partir-de-31-de-julho · EM-63 https://www.cnnbrasil.com.br/economia/financas/nao-imprima-boletos-alerta-febraban-entenda/
 - ER-1 https://developers.google.com/workspace/gmail/api/auth/scopes · ER-5 https://www.leviathansecurity.com/programs/google-casa-cloud-application-security-assessment · ER-6 https://deepstrike.io/blog/google-casa-security-assessment-2025 · ER-9 https://developers.google.com/terms/api-services-user-data-policy · ER-10 https://developers.google.com/workspace/workspace-api-user-data-developer-policy · ER-15 https://developers.google.com/identity/protocols/oauth2/resources/granular-permissions · ER-16 https://developers.google.com/workspace/gmail/api/reference/quota · ER-24 https://learn.microsoft.com/en-us/graph/permissions-reference · ER-25 https://learn.microsoft.com/en-us/graph/api/message-permanentdelete · ER-43 https://www.planalto.gov.br/ccivil_03/_ato2015-2018/2018/lei/l13709compilado.htm · ER-49 https://www.planalto.gov.br/ccivil_03/constituicao/constituicao.htm · ER-50 https://www.anthropic.com/legal/commercial-terms · ER-52 https://developers.facebook.com/documentation/business-messaging/whatsapp/pricing · ER-54 https://developers.facebook.com/docs/whatsapp/updates-to-pricing/new-template-guidelines
 - SE-1 https://genai.owasp.org/llmrisk/llm01-prompt-injection/ · SE-3 https://genai.owasp.org/llmrisk/llm062025-excessive-agency/ · SE-7 https://genai.owasp.org/agentic-applications-2026/asi09-human-agent-trust-exploitation/ · SE-9 https://simonwillison.net/2023/Apr/25/dual-llm-pattern/ · SE-14 https://www.ncsc.gov.uk/blog-post/prompt-injection-is-not-sql-injection · SE-22 https://www.anthropic.com/engineering/claude-code-auto-mode · SE-26 https://www.nist.gov/news-events/news/2025/01/technical-blog-strengthening-ai-agent-hijacking-evaluations · SE-28 https://arxiv.org/abs/2510.09023 · SE-35 https://www.securityweek.com/zombieagent-attack-let-researchers-take-over-chatgpt/ · SE-49 https://support.google.com/mail/answer/6590 · SE-55 https://developer.android.com/identity/sign-in/biometric-auth · SE-56 https://learn.microsoft.com/en-us/entra/identity/authentication/how-to-mfa-number-match · SE-61 https://developer.apple.com/documentation/webkit/wkwebpagepreferences/allowscontentjavascript
+
+### 0A.15 O "Falar" na tela bloqueada (protótipo aprovado em 16/12/2026)
+
+O dono aprovou o protótipo 3 em 16/12/2026 com um acréscimo: o "Falar" na própria tela bloqueada, para conversar com o
+Mister sem abrir o app. No protótipo: aba "Avisos e ajustes", tela 11.1. Não há decisão nova; as contagens seguem (113 no
+total, 33 da versão 3).
+
+Como funciona:
+
+1. Abaixo dos avisos, o botão "Falar". Ao tocar, ele vira "Ouvindo…", com o nível do som e o texto entendido aparecendo
+   enquanto a pessoa fala; "Parar" encerra.
+2. O Mister responde em áudio ali mesmo, com a legenda na tela, e volta a ouvir: a conversa segue sem outro toque.
+3. Depois de 8 segundos sem fala, ele para e mostra "Toque em Falar para continuar."
+4. Pediu para mostrar algo: o celular pede o desbloqueio dele (digital, rosto ou a senha do aparelho) e o app abre direto
+   na tela da resposta. No protótipo, são os 2 pedidos atrasados de uma loja.
+
+As regras são as de sempre:
+
+- Na tela bloqueada, a voz segue a regra do aviso: nada de valor em reais nem de dado sensível (D-AG-77), e nada de
+  remetente nem de nome de pessoa (T13). Se pedirem um valor, ele responde: "Para dizer valores, desbloqueie. Quer que eu
+  mostre na tela?"
+- Nada se aprova, paga, manda ou lança pela tela bloqueada. O pedido de ação abre o app, depois do desbloqueio, no "Vou
+  fazer", com a confirmação da escada (§0A.7); a voz nunca confirma (D-AG-76).
+- Quem pega o celular bloqueado também consegue perguntar. Por isso a voz ali só diz o que um aviso diria. Além disso, o
+  "Falar" da tela bloqueada se desliga em Ajustes › Conversa e voz [proposta].
+
+No Android e no iPhone:
+
+- **Android:** desde o Android 8.1 (API 27), uma tela do app pode aparecer por cima da tela bloqueada
+  (`setShowWhenLocked`) [TF-87][TF-88]. Com ela na frente, o microfone deve funcionar como com o app aberto
+  [confirmar no aparelho].
+- **iPhone:** a Apple tem o `AudioRecordingIntent`, feito para um controle começar a gravar áudio [TF-89]. Há relatos de
+  desenvolvedores de que começar uma gravação nova com o celular bloqueado falha [TF-90][TF-91], o mesmo que a pesquisa da
+  versão 2.1 achou. Por isso, no iPhone, [confirmar no aparelho]. Se falhar, o "Falar" pede o rosto ou a digital primeiro e o app abre
+  já ouvindo, e a conversa por voz segue igual. A revisão da Apple para gravar com a tela bloqueada (regra 2.5.4) já está
+  em §12 e §16.
+
+Onde entra: na F4 (a tela bloqueada, com os avisos e o widget), depois do [Falar] da barra (F2). Cada pergunta custa o
+mesmo que no [Falar], com a transcrição e a resposta falada (§13). A conversa sem toque pode render mais perguntas por
+vez, e cada uma entra na mesma cota.
+
+Fontes (acesso em 16/12/2026): TF-87 https://developer.android.com/sdk/api_diff/27/changes/android.app.Activity · TF-88
+https://source.android.com/docs/core/display/multi_display/lock-screen · TF-89
+https://developer.apple.com/documentation/appintents/audiorecordingintent · TF-90
+https://developer.apple.com/forums/thread/836958 · TF-91 https://developer.apple.com/forums/thread/815725
 
 ## 1. O que é (D-AG-71)
 
