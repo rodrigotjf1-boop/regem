@@ -635,21 +635,44 @@ descrever('autorização por clique (Hub DMS, F3, parte C)', () => {
       expect((await q(`select count(*)::int n from integracao_pedido where numero_hash = $1 and usado_em is null`, [createHash('sha256').update(p.numero as string).digest('hex')]))[0].n).toBe(1);
       const [c] = await q(`select senha_hash from colaborador where id = $1`, [presA2.id]);
       expect(bcrypt.compareSync(SENHA, c.senha_hash)).toBe(true);
-      await q(`delete from integracao_autorizacao_trava where colaborador_id = $1`, [presA2.id]);
+      await q(`delete from senha_tentativa where porta = 'confirmacao' and chave = $1`, [presA2.id]);
     });
 
     it('a senha errada mais velha que 15 minutos não conta para a trava; a certa zera a conta', async () => {
       await q(
-        `insert into integracao_autorizacao_trava (colaborador_id, tenant_id, erros, erro_em) values ($1, $2, 4, now() - interval '16 minutes')
-         on conflict (colaborador_id) do update set erros = 4, erro_em = now() - interval '16 minutes', travada_ate = null`,
-        [presA2.id, A.tenant],
+        `insert into senha_tentativa (porta, chave, erros, ultimo_erro_em) values ('confirmacao', $1, 4, now() - interval '16 minutes')
+         on conflict (porta, chave) do update set erros = 4, ultimo_erro_em = now() - interval '16 minutes', travada_ate = null`,
+        [presA2.id],
       );
       const p = await pedir();
       const a = await autorizar(presA2, p.numero, { lojas: [A.lojas[0]], senha: 'errada' });
       expect(a.r.status).toBe(422);
       expect(a.c.message).toContain('Mais 4 senhas erradas');
       expect((await autorizar(presA2, p.numero, { lojas: [A.lojas[0]] })).r.status).toBe(200);
-      expect((await q(`select erros, travada_ate from integracao_autorizacao_trava where colaborador_id = $1`, [presA2.id]))[0]).toEqual({ erros: 0, travada_ate: null });
+      expect((await q(`select count(*)::int n from senha_tentativa where porta = 'confirmacao' and chave = $1`, [presA2.id]))[0].n).toBe(0);
+    });
+
+    it('V98: senhas ao mesmo tempo, a uma errada da trava, de endereços diferentes: só UMA é conferida; as outras a trava recusa (423) sem conferir', async () => {
+      await q(
+        `insert into senha_tentativa (porta, chave, erros, ultimo_erro_em) values ('confirmacao', $1, 4, now())
+         on conflict (porta, chave) do update set erros = 4, ultimo_erro_em = now(), travada_ate = null`,
+        [presA2.id],
+      );
+      const p = await pedir();
+      const antes = registros.length;
+      // Cada chamada sai de um endereço (o limite por IP não as segura): é a conta que tem de contar.
+      const respostas = await Promise.all(
+        Array.from({ length: 10 }, (_, i) => autorizar(presA2, p.numero, { lojas: [A.lojas[0]], senha: `errada-${i}`, ip: `10.9.3.${i + 1}` })),
+      );
+      expect(respostas.map((a) => a.r.status)).toEqual(Array(10).fill(423));
+      // Só a vez reservada conferiu a senha — e foi à auditoria como a que travou; as outras nem chegaram à senha.
+      expect(registros.slice(antes).filter((e) => e.entidadeId === presA2.id).map((e) => e.acao)).toEqual(['integracao.autorizacao_travada']);
+      const [linha] = await q(`select erros, travada_ate > now() as travada from senha_tentativa where porta = 'confirmacao' and chave = $1`, [presA2.id]);
+      expect(linha).toEqual({ erros: 5, travada: true });
+      // A página mostra a trava; a senha CERTA também não passa enquanto ela dura.
+      expect(await (await tela(presA2, p.numero)).json()).toMatchObject({ situacao: 'travada', minutos: 15 });
+      expect((await autorizar(presA2, p.numero, { lojas: [A.lojas[0]] })).r.status).toBe(423);
+      await q(`delete from senha_tentativa where porta = 'confirmacao' and chave = $1`, [presA2.id]);
     });
 
     it('pedido vencido: a página o mostra como inválido e autorizar dá 410, mesmo com a senha certa; a senha errada nele conta', async () => {
@@ -660,7 +683,7 @@ descrever('autorização por clique (Hub DMS, F3, parte C)', () => {
       expect((await (await tela(presB, p.numero)).json()).situacao).toBe('invalido');
       expect((await autorizar(presB, p.numero, { lojas: [B.lojas[0]] })).r.status).toBe(410);
       expect((await autorizar(presB, p.numero, { lojas: [B.lojas[0]], senha: 'errada' })).r.status).toBe(422);
-      await q(`delete from integracao_autorizacao_trava where colaborador_id = $1`, [presB.id]);
+      await q(`delete from senha_tentativa where porta = 'confirmacao' and chave = $1`, [presB.id]);
     });
 
     it('duas autorizações do mesmo pedido ao mesmo tempo: uma passa, a outra recebe 410', async () => {

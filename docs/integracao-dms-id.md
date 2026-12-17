@@ -238,7 +238,9 @@ Farol segue na página de 01/10, e a página e a troca de 01/10 continuam valend
 3. O presidente autoriza: `POST /api/v1/integracoes/autorizacao` com `{ clientId, requestUri, senha, lojas,
    opcionais, confirmoOutraEmpresa }`. A **senha do Regem** de quem clicou (nunca o PIN), conferida ANTES da validade
    do pedido: errada → 422 com quantas faltam; 5 erradas em 15 minutos travam a autorização por 15 minutos (423; a
-   entrada no Regem não muda). A conta de outra empresa — pela **raiz do CNPJ**, os 8 primeiros números (C-3); sem
+   entrada no Regem não muda). É a trava comum da confirmação com senha (`common/trava-da-senha.ts`, mig 578), contada
+   na pessoa e reservada antes de conferir: as erradas da troca da própria senha e da senha do gestor que ela pede contam
+   junto, e travada a senha nem é conferida. A conta de outra empresa — pela **raiz do CNPJ**, os 8 primeiros números (C-3); sem
    CNPJ conta como outra — exige a confirmação (400 sem ela). Opcional não pedida e custo sem "Ver valores em R$": 400.
    Pedido vencido ou usado: 410. Grava a prova (o texto mostrado, versão 1, com a decisão), gasta o pedido e devolve
    `{ redirect }`: o endereço cadastrado com `code`, `state` e `iss` (a origem da API do Regem). Recusar
@@ -269,7 +271,8 @@ conectados, **Detalhes** abre a gaveta do acesso, com "Ver o texto que você aut
 **A migration 336 (só nuvem, sem `drop`):** `integracao_pedido`; a prova na `integracao_autorizacao` (pedido, conta que
 pede, outra empresa, opcionais desligadas, texto e versão); `integracao_token_loja.autorizacao_id` com o índice único
 de um acesso ativo do clique por loja e aplicativo; e `integracao_autorizacao_trava` (as senhas erradas, fora do
-`colaborador`, que sincroniza com a loja).
+`colaborador`, que sincroniza com a loja; sem uso desde 16/12/2026 — a senha passou à trava comum, `senha_tentativa`
+da mig 578).
 
 ## 10. O aplicativo de parceiro (F4, parte F; PRs R1a e R1b — nasce desligado)
 

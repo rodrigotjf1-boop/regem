@@ -16,6 +16,7 @@ import { sql, SQL } from 'drizzle-orm';
 import { DRIZZLE, DrizzleDB } from '../../db/drizzle.module';
 import { gerarChave, POLITICA_LIGACAO, problemaDaParada, type AplicativoAprovado } from '../../dms/integracao-dms';
 import { conferirSenhaDoColaborador } from '../../common/senha-do-colaborador';
+import { REGUA_DA_CONFIRMACAO, reservarTentativa, travadaAteNaPorta, zerarTentativas } from '../../common/trava-da-senha';
 import type { AuthUser } from '../../auth/auth-user';
 import { AuditoriaService } from '../auditoria/auditoria.service';
 import { anotarChamada } from './chamada-integracao';
@@ -27,7 +28,6 @@ import {
   CODIGO_INVALIDO,
   CORRIDA_DA_TROCA,
   CORRIDA_DA_TROCA_DA_EMPRESA,
-  MAX_ERROS_SENHA_AUTORIZACAO,
   MINUTOS_TRAVA_AUTORIZACAO,
   PEDIDO_INVALIDO,
   SO_O_PRESIDENTE,
@@ -897,10 +897,10 @@ export class AutorizacaoCliqueService {
     const quem = await this.quemAutoriza(user);
     if (!quem?.presidente) return { situacao: 'nao_presidente', aplicativo, pessoa: { nome: quem?.nome ?? user.nome ?? null, nivel: user.categoria } };
     const pessoa = { nome: quem.nome, nivel: user.categoria };
-    const [trava] = await this.rows(sql`
-      select travada_ate from integracao_autorizacao_trava
-       where colaborador_id = ${quem.id}::uuid and travada_ate > now()`);
-    if (trava) return { situacao: 'travada', aplicativo, pessoa, minutos: minutosDaTrava(new Date(trava.travada_ate)) };
+    // A trava da confirmação com senha DESTA pessoa (a mesma que `conferirSenha` reserva): só para dizer o prazo antes de
+    // ela digitar — quem decide é a reserva, na hora de conferir.
+    const travadaAte = await travadaAteNaPorta(this.db, 'confirmacao', quem.id);
+    if (travadaAte) return { situacao: 'travada', aplicativo, pessoa, minutos: minutosDaTrava(travadaAte) };
     const dados = await this.empresaELojas(user.tenantId, a);
     const maximo = a.parceiro?.lojas ?? null;
     const emOutras = maximo !== null ? await this.lojasEmOutrasEmpresas(user.tenantId, a.cliente) : null;
@@ -917,48 +917,36 @@ export class AutorizacaoCliqueService {
   }
 
   /**
-   * A senha de quem clicou, com a trava da autorização: 5 erradas em 15 minutos travam por 15 minutos, separada da entrada
-   * no Regem. A senha é conferida mesmo com a trava (o tempo da resposta não a revela), e a conta da senha errada roda
-   * fora da transação de quem chama (sobrevive à recusa).
+   * A senha de quem clicou, pela trava comum das senhas (`common/trava-da-senha.ts`, AG0 A21): a porta da confirmação com
+   * senha, contada NA PESSOA (a mesma conta da troca da própria senha e da senha do gestor que ela pede) — 5 erradas em 15
+   * minutos travam por 15, separada da entrada no Regem. A vez é RESERVADA antes de conferir, na mesma instrução que confere
+   * o teto (V98): senhas ao mesmo tempo, a uma errada da trava, conferem UMA; travada, a senha nem é conferida. A reserva roda
+   * fora da transação de quem chama (a errada continua contada com a recusa).
    */
   private async conferirSenha(tenantId: string, quem: Autorizador, senha: unknown): Promise<void> {
-    const confere = await conferirSenhaDoColaborador(this.db, tenantId, quem.id, senha);
-    const [t] = await this.rows(sql`
-      select travada_ate, erros from integracao_autorizacao_trava where colaborador_id = ${quem.id}::uuid`);
-    if (t?.travada_ate && new Date(t.travada_ate).getTime() > Date.now()) {
-      throw new HttpException(fraseDaTrava(minutosDaTrava(new Date(t.travada_ate))), 423);
+    const vez = await reservarTentativa(this.db, 'confirmacao', quem.id, REGUA_DA_CONFIRMACAO);
+    if (!vez.reservou) {
+      throw new HttpException(fraseDaTrava(vez.travadaAte ? minutosDaTrava(vez.travadaAte) : MINUTOS_TRAVA_AUTORIZACAO), 423);
     }
+    const confere = await conferirSenhaDoColaborador(this.db, tenantId, quem.id, senha);
     if (!confere) {
-      const [n] = await this.rows(sql`
-        insert into integracao_autorizacao_trava as tr (colaborador_id, tenant_id, erros, erro_em, travada_ate)
-        values (${quem.id}::uuid, ${tenantId}::uuid, 1, now(), null)
-        on conflict (colaborador_id) do update
-           set erros = case when tr.erro_em is null or tr.erro_em < now() - make_interval(mins => ${MINUTOS_TRAVA_AUTORIZACAO})
-                            then 1 else tr.erros + 1 end,
-               erro_em = now(),
-               travada_ate = case when (case when tr.erro_em is null or tr.erro_em < now() - make_interval(mins => ${MINUTOS_TRAVA_AUTORIZACAO})
-                                             then 1 else tr.erros + 1 end) >= ${MAX_ERROS_SENHA_AUTORIZACAO}
-                                  then now() + make_interval(mins => ${MINUTOS_TRAVA_AUTORIZACAO}) else tr.travada_ate end
-        returning erros, travada_ate`);
+      // A reserva já é a errada: `vez.erros` é a conta com esta (0 só no banco antes da 578, sem a trava).
+      const erros = vez.erros || 1;
       await this.auditoria.registrar({
         tenantId,
         atorId: quem.id,
         atorPerfil: 'presidente',
         tipo: 'integracao',
-        acao: Number(n?.erros) >= MAX_ERROS_SENHA_AUTORIZACAO ? 'integracao.autorizacao_travada' : 'integracao.autorizacao_senha_errada',
+        acao: vez.travou ? 'integracao.autorizacao_travada' : 'integracao.autorizacao_senha_errada',
         origem: 'web',
         entidadeTipo: 'colaborador',
         entidadeId: quem.id,
-        detalhe: { erros: Number(n?.erros) || 1 },
+        detalhe: { erros },
       });
-      if (Number(n?.erros) >= MAX_ERROS_SENHA_AUTORIZACAO) throw new HttpException(fraseDaTrava(MINUTOS_TRAVA_AUTORIZACAO), 423);
-      throw new UnprocessableEntityException(fraseDaSenhaErrada(Number(n?.erros) || 1));
+      if (vez.travou) throw new HttpException(fraseDaTrava(MINUTOS_TRAVA_AUTORIZACAO), 423);
+      throw new UnprocessableEntityException(fraseDaSenhaErrada(erros));
     }
-    if (t && (Number(t.erros) > 0 || t.travada_ate)) {
-      await this.db.execute(sql`
-        update integracao_autorizacao_trava set erros = 0, erro_em = null, travada_ate = null
-         where colaborador_id = ${quem.id}::uuid`);
-    }
+    await zerarTentativas(this.db, 'confirmacao', quem.id);
   }
 
   private corpoDeAutorizar(dto: any) {

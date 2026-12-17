@@ -46,8 +46,9 @@ export const REGUA_DO_CONSOLE: Readonly<ReguaDaTrava> = Object.freeze({ erros: 5
 /**
  * A senha conferida DENTRO de uma sessão (a troca da própria senha; a senha do gestor que libera cancelar, reabrir, despachar
  * sem estações, a sangria…), contada em quem está pedindo: 5 erradas em 15 minutos travam 15 minutos. RegemCast:
- * `MAX_ERROS_SENHA_AUTORIZACAO = 5` + `MINUTOS_TRAVA_AUTORIZACAO = 15` — a mesma régua que o Regem já usa na autorização por
- * clique (`integracao-api/autorizacao-clique.regras.ts`) e no código do Mister (`mister-vinculo.service.ts`).
+ * `MAX_ERROS_SENHA_AUTORIZACAO = 5` + `MINUTOS_TRAVA_AUTORIZACAO = 15` — a mesma régua do código do Mister
+ * (`mister-vinculo.service.ts`). A senha da autorização por clique (`integracao-api/autorizacao-clique.service.ts`) passa por
+ * esta porta, contada na pessoa como as outras.
  */
 export const REGUA_DA_CONFIRMACAO: Readonly<ReguaDaTrava> = Object.freeze({ erros: 5, minutos: 15, janelaMin: 15 });
 
@@ -127,6 +128,22 @@ export async function zerarTentativas(db: Executor, porta: PortaDaSenha, chave: 
     await db.execute(sql`delete from senha_tentativa where porta = ${porta} and chave = ${chave}`);
   } catch (e) {
     if (!semTabela(e)) throw e;
+  }
+}
+
+/**
+ * Até quando a conta está travada nesta porta (nulo: não está). Só para a TELA dizer o prazo antes de pedir a senha (a página
+ * da autorização por clique); quem DECIDE é `reservarTentativa`, na hora de conferir. A hora comparada é a do banco (V144).
+ */
+export async function travadaAteNaPorta(db: Executor, porta: PortaDaSenha, chave: string): Promise<Date | null> {
+  try {
+    const t = linhas(
+      await db.execute(sql`select travada_ate from senha_tentativa where porta = ${porta} and chave = ${chave} and travada_ate > now()`),
+    )[0];
+    return t?.travada_ate ? new Date(t.travada_ate) : null;
+  } catch (e) {
+    if (semTabela(e)) return null;
+    throw e;
   }
 }
 
