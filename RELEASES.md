@@ -17,6 +17,20 @@
 > inclusive (no 1.30.19, até o #1715) — a loja que só atualiza pelo ícone não tem nada disto. O que entrou DEPOIS do `.exe`
 > 1.30.20 vem marcado "**depois do `.exe` 1.30.20**"; o marcado "depois do `.exe` 1.30.19" está no 1.30.20.
 
+- **As bibliotecas da tela: o desenho das áreas no mapa, o tempo real e as do build (17/12; #1750, do Dependabot, grupo
+  `tela`; sem migration) — depois do `.exe` 1.30.20; vale na nuvem com o deploy do merge e pede `.zip` (o `web.tar` leva as
+  versões novas; a API, o edge e o daemon não mudaram).** `@geoman-io/leaflet-geoman-free` 2.20.9 (desenhar a área de
+  entrega no mapa), `socket.io-client` 4.8.4 (o tempo real), `autoprefixer` 10.7.1 e `postcss` 8.5.35 (o CSS do build) e os
+  tipos (`@types/react`, `@types/leaflet`). Os 48 roteiros de tela rodaram no PC contra o build do PR: tudo certo, menos uma
+  conferência de foco do KDS que olhava antes do `setTimeout` da tela (passou ao rodar de novo; os roteiros agora esperam o
+  foco pelo `focoChega`). Sem `.exe`.
+
+- **O Electron da ponte do chat na 45.7.0 (17/12; #1749, do Dependabot, grupo `ponte`; sem migration) — depois do `.exe`
+  1.30.20; pede `.exe` (a ponte vai só no instalador; o `.zip` não a leva).** As correções do Chromium e do V8 da linha 45,
+  sem trocar a versão principal; só o `package.json` e o `package-lock.json` da `ponte-chat/` mudaram. Antes do corte, a
+  ponte aberta no PC de teste (`ponte-chat/README.md` › "Rodar (desenvolvimento)") com o iFood e a 99 — o CI roda só os
+  testes dela.
+
 - **As bibliotecas da API e da tela nas versões corrigidas mais novas, sem trocar versão principal (16/12; ramo
   `fix/dependencias-a23`; sem migration) — depois do `.exe` 1.30.20; pede `.zip` (o `node_modules.tar` da API e o `web.tar`
   da tela levam as versões novas; o edge e o daemon não mudaram).** O `npm audit fix` sem `--force`, só com versões
@@ -4266,10 +4280,10 @@ Os itens continuam no Acumulado acima porque o `.zip` não saiu. **NÃO entrou:*
   - resolver o REP-Software padrão que nasce dos dois lados.
 
   Pede desenho e migration (Portaria 671).
-- **`desktop/` (Electron ^31, sem suporte, com o Node 20 e um Chromium antigo dentro, e `rejectUnauthorized: false` em
-  `desktop/main.js:35`): NÃO é distribuído** (o instalador abre o Edge/Chrome em modo app; não há build dele nem
-  registro aqui; última mudança em 31/07, #246). Não empacotar como está: se um dia for usado, subir para um Electron
-  com suporte e tirar o `rejectUnauthorized: false`; senão, o dono decide apagar a pasta.
+- **`desktop/` apagada em 17/12 (decisão do dono):** a casca Electron antiga nunca foi distribuída (o instalador abre o
+  Edge/Chrome em modo app; não havia build dela nem registro aqui; a última mudança fora em 31/07, #246). Saíram os 4
+  arquivos; a linha `desktop/signing/` do `.gitignore` fica (o `backend/edge/gerar-ca-assinatura.mjs` ainda grava ali, fora
+  do git).
 
 ## Release anterior: `1.30.12` — gerada em 28/10/2026 da `origin/main` `b887655f`, **SÓ `.zip`** (`regem-edge-1.30.12.zip`, 32.169.780 bytes, SHA-256 `4eb8e215df975cf2b067afefab360a88f4d9a6c7f246084aeab068a687f7c9f4`); publicada no console em 29/10 04:23 (0% + a loja piloto) e **INSTALADA na loja piloto em 29/10 às 16:04**; sem `.exe`
 
