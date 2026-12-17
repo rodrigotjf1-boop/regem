@@ -6,6 +6,7 @@ import { drizzle } from 'drizzle-orm/node-postgres';
 import * as schema from '../../db/schema';
 import { uuidDeChave } from '../../common/id-deterministico';
 import { CashbackService } from './cashback.service';
+import { apagarEsquemaDeTeste } from '../../common/corrida-de-catalogo';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -171,7 +172,7 @@ descrever('o saldo vencido sai do extrato (rotina) e o saldo sem data ganha o pr
       expect(await linhas()).toEqual(depois);
     } finally {
       await c.query('reset search_path').catch(() => {});
-      await c.query(`drop schema if exists ${S} cascade`).catch(() => {});
+      await c.query(apagarEsquemaDeTeste(S)).catch(() => {});
       c.release();
     }
   });

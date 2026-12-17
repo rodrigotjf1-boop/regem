@@ -5,6 +5,7 @@ import { Pool } from 'pg';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import * as schema from '../../db/schema';
 import { SyncService } from './sync.service';
+import { apagarEsquemaDeTeste } from '../../common/corrida-de-catalogo';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -153,7 +154,7 @@ descrever('caixa fechado — o servidor da loja recebendo da nuvem (pull)', () =
   });
   afterAll(async () => {
     if (!pool) return;
-    await q(`drop schema if exists ${esquema} cascade`).catch(() => undefined);
+    await q(apagarEsquemaDeTeste(esquema)).catch(() => undefined);
     await pool.end();
   });
 
@@ -211,7 +212,7 @@ descrever('caixa fechado dos dois lados com a mesma data — o mesmo vencedor no
       await pool.end();
     }
     if (loja) {
-      await ql(`drop schema if exists ${esquema} cascade`).catch(() => undefined);
+      await ql(apagarEsquemaDeTeste(esquema)).catch(() => undefined);
       await loja.end();
     }
   });

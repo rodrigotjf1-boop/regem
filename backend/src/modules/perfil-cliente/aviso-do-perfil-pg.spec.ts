@@ -12,6 +12,7 @@ import { registrarInteracoes } from './interacoes-do-cardapio';
 import { paraOCliente } from './para-o-cliente';
 import { PerfilClienteService } from './perfil-cliente.service';
 import { gravarPrivacidade, lerPrivacidade } from './privacidade-do-cliente';
+import { apagarEsquemaDeTeste } from '../../common/corrida-de-catalogo';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -83,7 +84,7 @@ descrever('o perfil só abre depois do aviso (Postgres)', () => {
     restaurar('PERFIL_CARDAPIO_PARA_VOCE', antes.paraVoce);
     restaurar('JWT_SECRET', antes.segredo);
     await pool.end();
-    await admin.query(`drop schema if exists ${SCHEMA} cascade`).catch(() => {});
+    await admin.query(apagarEsquemaDeTeste(SCHEMA)).catch(() => {});
     await admin.end();
   }, 60_000);
 

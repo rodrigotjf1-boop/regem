@@ -6,7 +6,7 @@ import { createHmac, randomBytes, randomUUID } from 'node:crypto';
 import { Pool } from 'pg';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import { ModuleRef, Reflector } from '@nestjs/core';
-import { repetirNaCorridaDeCatalogo } from '../../common/corrida-de-catalogo';
+import { apagarEsquemaDeTeste, repetirNaCorridaDeCatalogo } from '../../common/corrida-de-catalogo';
 import { ClienteDmsId, ClienteHub, type AvisoRegistrado, type ItemDeParada } from '../../dms/integracao-dms';
 import { AuditoriaService } from '../auditoria/auditoria.service';
 import { HubDmsService } from '../integracao-api/hub-dms.service';
@@ -190,7 +190,7 @@ descrever('avisos assinados ao GoGeM — fase 2 (Postgres real + receptor)', () 
       }
       await q(`delete from public.empresa where id = $1`, [id]).catch(() => {});
     }
-    await pool.query(`drop schema if exists ${SCHEMA} cascade`).catch(() => {});
+    await pool.query(apagarEsquemaDeTeste(SCHEMA)).catch(() => {});
     await pool.end();
     await new Promise((ok) => receptor?.close(ok));
   });

@@ -4,7 +4,7 @@ import { randomUUID } from 'node:crypto';
 import { Pool } from 'pg';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import * as schema from '../../db/schema';
-import { repetirNaCorridaDeCatalogo } from '../../common/corrida-de-catalogo';
+import { apagarEsquemaDeTeste, repetirNaCorridaDeCatalogo } from '../../common/corrida-de-catalogo';
 import { hojeISO, somarDias } from '../../common/data';
 import { agoraNaOperacao, janelaDoInicioDoMes } from './relacionamento';
 import { MODELO_VOLTA_CUPOM, MODELO_VOLTA_LEMBRETE, RelacionamentoService } from './relacionamento.service';
@@ -79,7 +79,7 @@ descrever('sentimos sua falta (Postgres)', () => {
       await admin.query(`delete from cardapio_config where tenant_id = $1`, [t]).catch(() => {});
       await admin.query(`delete from empresa where id = $1`, [t]).catch(() => {});
     }
-    await admin.query(`drop schema if exists ${SCHEMA} cascade`);
+    await admin.query(apagarEsquemaDeTeste(SCHEMA));
     await admin.end();
   });
 
@@ -386,7 +386,7 @@ descrever('sentimos sua falta (Postgres)', () => {
     } finally {
       await c.query('reset search_path').catch(() => {});
       c.release();
-      await admin.query(`drop schema if exists ${vazio} cascade`);
+      await admin.query(apagarEsquemaDeTeste(vazio));
     }
   });
 

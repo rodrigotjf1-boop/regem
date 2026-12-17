@@ -6,6 +6,7 @@ import { drizzle } from 'drizzle-orm/node-postgres';
 import { hojeISO } from '../../common/data';
 import { somarDias } from './calendario-regra';
 import { calcularSensibilidadeDaEmpresa } from './sensibilidade-da-empresa';
+import { apagarEsquemaDeTeste } from '../../common/corrida-de-catalogo';
 
 const MIG = (n: string) => join(__dirname, '..', '..', '..', '..', 'database', 'migrations', n);
 const semFkCompartilhada = (s: string) =>
@@ -31,7 +32,7 @@ descrever('a sensibilidade a eventos (Postgres)', () => {
   }, 60_000);
   afterAll(async () => {
     await pool.end();
-    await admin.query(`drop schema if exists ${SCHEMA} cascade`).catch(() => {});
+    await admin.query(apagarEsquemaDeTeste(SCHEMA)).catch(() => {});
     await admin.end();
   }, 60_000);
 

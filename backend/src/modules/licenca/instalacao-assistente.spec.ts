@@ -7,6 +7,7 @@ import { drizzle } from 'drizzle-orm/node-postgres';
 import { BadRequestException, ForbiddenException, UnauthorizedException } from '@nestjs/common';
 import { LicencaService, JANELA_CODIGO_CONFERIDO_MS } from './licenca.service';
 import { EquipamentoService } from '../equipamento/equipamento.service';
+import { apagarEsquemaDeTeste } from '../../common/corrida-de-catalogo';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -77,7 +78,7 @@ descrever('código da trava no assistente do instalador (ERR-124)', () => {
   afterAll(async () => {
     if (edgeOriginal !== undefined) process.env.EDGE_MODE = edgeOriginal;
     if (empresas.length) await pool.query('delete from empresa where id = any($1::uuid[])', [empresas]);
-    await pool.query(`drop schema if exists ${SCHEMA} cascade`);
+    await pool.query(apagarEsquemaDeTeste(SCHEMA));
     await pool.end();
   }, 120_000);
 

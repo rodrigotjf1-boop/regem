@@ -6,6 +6,7 @@ import { Pool } from 'pg';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import { ProducaoPedidoService } from '../producao-pedido/producao-pedido.service';
 import { ImpressaoController } from './impressao.controller';
+import { apagarEsquemaDeTeste } from '../../common/corrida-de-catalogo';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -119,7 +120,7 @@ descrever('fila de impressão da nuvem — rodada 4 (Postgres real)', () => {
     if (edgeAntes === undefined) delete process.env.EDGE_MODE;
     else process.env.EDGE_MODE = edgeAntes;
     if (pool) {
-      await q(`drop schema if exists ${schema} cascade`);
+      await q(apagarEsquemaDeTeste(schema));
       await pool.end();
     }
   });

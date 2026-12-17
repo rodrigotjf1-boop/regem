@@ -8,6 +8,7 @@ import { registrarEvento, registrarSaida, registrarVolta, estaNaListaDeExclusao 
 import { chaveTelefone } from '../../common/telefone-chave';
 import { esquecerCliente } from '../cliente/esquecer-cliente';
 import { CampanhaService } from './campanha.service';
+import { apagarEsquemaDeTeste } from '../../common/corrida-de-catalogo';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -64,7 +65,7 @@ descrever('opt-out com o nono dígito e com histórico (ERR-134)', () => {
     if (!admin) return;
     await admin.query(`delete from cliente where tenant_id = $1`, [T]).catch(() => {});
     await admin.query(`delete from empresa where id = $1`, [T]).catch(() => {});
-    await admin.query(`drop schema if exists ${SCHEMA} cascade`);
+    await admin.query(apagarEsquemaDeTeste(SCHEMA));
     await admin.end();
   });
 

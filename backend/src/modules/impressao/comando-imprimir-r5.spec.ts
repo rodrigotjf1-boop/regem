@@ -4,6 +4,7 @@ import { randomUUID } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import { Pool } from 'pg';
 import { ehDeEtiqueta as ehDeEtiquetaNaApi, etiquetaDeTeste as etiquetaDeTesteNaApi } from '../producao-pedido/fila-impressao-regras';
+import { apagarEsquemaDeTeste } from '../../common/corrida-de-catalogo';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -103,7 +104,7 @@ descrever('comandos de impressão da nuvem no servidor da loja — rodada 5 (Pos
 
   afterAll(async () => {
     if (pool) {
-      await q(`drop schema if exists ${schema} cascade`);
+      await q(apagarEsquemaDeTeste(schema));
       await pool.end();
     }
   });

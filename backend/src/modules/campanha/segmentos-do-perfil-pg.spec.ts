@@ -11,6 +11,7 @@ import { ClienteService } from '../cliente/cliente.service';
 import { AudienciasIntegracaoService, contagemSegura } from '../integracao-api/audiencias-integracao.service';
 import type { IntegracaoCtxData } from '../integracao-api/integracao-token.guard';
 import { CampanhaService } from './campanha.service';
+import { apagarEsquemaDeTeste } from '../../common/corrida-de-catalogo';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -76,7 +77,7 @@ descrever('segmentos pelo perfil (Postgres)', () => {
     await admin.query(`delete from modulo_ativacao where tenant_id = any($1::uuid[])`, [[T, OUTRA, A]]).catch(() => {});
     await admin.query(`delete from cliente where tenant_id = any($1::uuid[])`, [[T, OUTRA, A]]).catch(() => {});
     await admin.query(`delete from empresa where id = any($1::uuid[])`, [[T, OUTRA, A]]).catch(() => {});
-    await admin.query(`drop schema if exists ${SCHEMA} cascade`);
+    await admin.query(apagarEsquemaDeTeste(SCHEMA));
     await admin.end();
   });
 

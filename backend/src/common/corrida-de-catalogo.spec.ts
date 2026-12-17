@@ -5,10 +5,12 @@ import { Client } from 'pg';
 import {
   SO_QUANDO_FALTA_A_TABELA,
   TRAVA_DA_EMPRESA,
+  apagarEsquemaDeTeste,
   comTravaDaEmpresa,
   ehCorridaDeCatalogo,
   migrationJaCriada,
   repetirNaCorridaDeCatalogo,
+  travaParaApagarEsquema,
 } from './corrida-de-catalogo';
 
 describe('corrida de catálogo nas specs (ERR-194)', () => {
@@ -143,6 +145,51 @@ describe('a trava da empresa na frente da migration (ERR-377)', () => {
   });
 });
 
+describe('o drop do schema próprio de uma spec trava as tabelas de fora primeiro (ERR-1798)', () => {
+  it('o texto trava as tabelas de fora do schema e depois apaga, numa consulta só', () => {
+    const trava = travaParaApagarEsquema('teste_x_1');
+    expect(trava).toContain("n.nspname = 'teste_x_1'");
+    expect(trava).toContain('r.relnamespace <> n.oid'); // só as de FORA do schema
+    expect(trava).toContain('order by 1'); // da mais antiga para a mais nova: a mãe antes da filha
+    expect(trava).toContain('in access exclusive mode'); // o modo que o drop pede para tirar a FK
+    expect(apagarEsquemaDeTeste('teste_x_1')).toBe(`${trava};\ndrop schema if exists teste_x_1 cascade`);
+  });
+
+  it('nome fora do padrão (maiúscula, hífen, aspas, vazio) é recusado antes de virar SQL', () => {
+    for (const ruim of ['Teste_x', 'teste-x', "teste'; drop table empresa; --", '1teste', ''])
+      expect(() => apagarEsquemaDeTeste(ruim)).toThrow(/fora do padrão/);
+  });
+
+  // Vistoria: toda spec apaga o schema dela por `apagarEsquemaDeTeste` — o `drop schema` solto (fora de comentário) reprova.
+  const apagaSchemaSolto = (linha: string) => /\bdrop\s+schema\b/i.test(linha) && !/^\s*(\/\/|\*|\/\*)/.test(linha);
+
+  it('a vistoria reconhece o drop solto, e não o comentário nem o drop pela função', () => {
+    const solto = ['await q(`drop ', 'schema if exists ${s} cascade`);'].join('');
+    const comentario = ['  // o `drop ', 'schema` do fim entrava em impasse'].join('');
+    const certo = 'await q(apagarEsquemaDeTeste(s));';
+    expect([solto, comentario, certo].map(apagaSchemaSolto)).toEqual([true, false, false]);
+  });
+
+  it('nenhuma spec apaga o schema dela sem a trava das tabelas de fora', () => {
+    const raiz = join(__dirname, '..');
+    const specs = (readdirSync(raiz, { recursive: true }) as string[])
+      .filter((f) => f.endsWith('.spec.ts') && basename(f) !== basename(__filename))
+      .map((f) => join(raiz, f));
+    expect(specs.length).toBeGreaterThan(300); // a varredura leu a pasta de verdade
+    const soltos: string[] = [];
+    let pelaFuncao = 0;
+    for (const arq of specs) {
+      const texto = readFileSync(arq, 'utf8');
+      pelaFuncao += texto.split('apagarEsquemaDeTeste(').length - 1;
+      texto.split(/\r?\n/).forEach((linha, i) => {
+        if (apagaSchemaSolto(linha)) soltos.push(`${arq.slice(raiz.length + 1).replace(/\\/g, '/')}:${i + 1}`);
+      });
+    }
+    expect(pelaFuncao).toBeGreaterThanOrEqual(80); // as specs com schema próprio foram achadas
+    expect(soltos).toEqual([]);
+  });
+});
+
 // O mecanismo no Postgres: com a trava presa por quem aplica a migration, quem apaga uma empresa em cascata para na
 // PORTA (`empresa`), sem segurar filha nenhuma — e por isso não fecha ciclo com as travas que a migration pega depois.
 // Sem a trava (o prefixo vazio), o `delete` passa direto e este teste falha. O impasse em si foi reproduzido à parte
@@ -189,6 +236,69 @@ descreverPg('a trava da empresa contra a limpeza em cascata (ERR-377, Postgres)'
       expect((await m.query('select count(*)::int as n from empresa where id = $1', [t])).rows[0].n).toBe(0);
     } finally {
       await m.query('rollback').catch(() => {});
+      await m.query('delete from empresa where id = $1', [t]).catch(() => {});
+      await m.end();
+      await d.end();
+    }
+  }, 60_000);
+
+  // O drop do schema próprio (ERR-1798): sem a trava, o drop segura a filha do schema e só DEPOIS pede a `empresa` —
+  // a ordem contrária à da cascata. Com a trava, a `empresa` é a primeira; a limpeza da outra spec espera na porta.
+  it('o drop do schema próprio trava a empresa PRIMEIRO: quem apaga a empresa espera na porta, sem segurar a filha do schema', async () => {
+    const esq = `teste_err1798_${randomUUID().replace(/-/g, '').slice(0, 12)}`;
+    const m = new Client({ connectionString: URL_PG }); // a spec que apaga o schema dela
+    const d = new Client({ connectionString: URL_PG }); // a outra spec, limpando a empresa dela
+    await m.connect();
+    await d.connect();
+    const t = randomUUID();
+    try {
+      await m.query(`create schema ${esq}`);
+      await m.query(
+        comTravaDaEmpresa(
+          `create table ${esq}.filha (id uuid primary key, tenant_id uuid not null references empresa(id) on delete cascade)`,
+        ),
+      );
+      await d.query(`insert into empresa (id, nome) values ($1, 'teste drop do schema (ERR-1798)')`, [t]);
+      await d.query(`insert into ${esq}.filha (id, tenant_id) values ($1, $2)`, [randomUUID(), t]);
+      const [{ pid }] = (await d.query('select pg_backend_pid() as pid')).rows;
+      await m.query('begin');
+      await m.query(travaParaApagarEsquema(esq));
+      // A trava pegou a de fora (a empresa) no modo do drop, e nenhuma tabela do schema.
+      const minhas = (
+        await m.query(
+          `select relation::regclass::text as tabela, mode from pg_locks
+            where pid = pg_backend_pid() and locktype = 'relation' and granted
+              and relation in ('empresa'::regclass, '${esq}.filha'::regclass)`,
+        )
+      ).rows;
+      expect(minhas).toEqual([{ tabela: 'empresa', mode: 'AccessExclusiveLock' }]);
+      const apagar = d.query('delete from empresa where id = $1', [t]);
+      let espera: { tabela: string; mode: string }[] = [];
+      for (let i = 0; i < 100 && !espera.length; i++) {
+        await new Promise((r) => setTimeout(r, 50));
+        espera = (
+          await m.query(
+            `select relation::regclass::text as tabela, mode from pg_locks
+              where pid = $1 and locktype = 'relation' and not granted`,
+            [pid],
+          )
+        ).rows;
+      }
+      expect(espera).toEqual([{ tabela: 'empresa', mode: 'RowExclusiveLock' }]);
+      const naFilha = (
+        await m.query(
+          `select count(*)::int as n from pg_locks where pid = $1 and granted and relation = '${esq}.filha'::regclass`,
+          [pid],
+        )
+      ).rows[0].n;
+      expect(naFilha).toBe(0);
+      await m.query(`drop schema if exists ${esq} cascade`);
+      await m.query('commit');
+      await apagar;
+      expect((await m.query('select count(*)::int as n from empresa where id = $1', [t])).rows[0].n).toBe(0);
+    } finally {
+      await m.query('rollback').catch(() => {});
+      await m.query(apagarEsquemaDeTeste(esq)).catch(() => {});
       await m.query('delete from empresa where id = $1', [t]).catch(() => {});
       await m.end();
       await d.end();
@@ -315,7 +425,7 @@ descreverPg('a 344 reaplicada trava a robo_carrinho duas vezes (ERR-539, Postgre
       await m.query('rollback').catch(() => {});
       await l.end();
       await m.end();
-      await admin.query(`drop schema ${schema} cascade`).catch(() => {});
+      await admin.query(apagarEsquemaDeTeste(schema)).catch(() => {});
       await admin.end();
     }
   }, 60_000);

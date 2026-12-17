@@ -9,7 +9,7 @@ import { gerarChave } from '../../dms/integracao-dms';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import { Reflector } from '@nestjs/core';
 import { UnauthorizedException } from '@nestjs/common';
-import { repetirNaCorridaDeCatalogo } from '../../common/corrida-de-catalogo';
+import { apagarEsquemaDeTeste, repetirNaCorridaDeCatalogo } from '../../common/corrida-de-catalogo';
 import { esquecerRetiradaLida } from '../../common/retirada-credencial';
 import { AuditoriaService } from '../auditoria/auditoria.service';
 import { EquipamentoService } from '../equipamento/equipamento.service';
@@ -157,7 +157,7 @@ descrever('credencial própria do GoGeM — token de integração nas rotas do t
       await q(`delete from public.unidade where tenant_id = $1`, [id]).catch(() => {});
       await q(`delete from public.empresa where id = $1`, [id]).catch(() => {});
     }
-    await pool.query(`drop schema if exists ${SCHEMA} cascade`).catch(() => {});
+    await pool.query(apagarEsquemaDeTeste(SCHEMA)).catch(() => {});
     await pool.end();
   });
 

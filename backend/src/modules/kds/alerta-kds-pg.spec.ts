@@ -7,6 +7,7 @@ import * as schema from '../../db/schema';
 import { uuidDeChave } from '../../common/id-deterministico';
 import { AlertaKdsService } from './alerta-kds.service';
 import { FarolAlertasService } from './farol-alertas.service';
+import { apagarEsquemaDeTeste } from '../../common/corrida-de-catalogo';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -74,7 +75,7 @@ descrever('avisos do KDS guardados e o Farol (Postgres)', () => {
     await q(`delete from alerta_kds where tenant_id = any($1::uuid[])`, [[T, T2]]).catch(() => undefined);
     await q(`delete from unidade where tenant_id = any($1::uuid[])`, [[T, T2]]).catch(() => undefined);
     await q(`delete from empresa where id = any($1::uuid[])`, [[T, T2]]).catch(() => undefined);
-    await q(`drop schema ${ESQ} cascade`).catch(() => undefined);
+    await q(apagarEsquemaDeTeste(ESQ)).catch(() => undefined);
     await pool.end();
   });
 

@@ -67,6 +67,36 @@ const semInstrucao = (sql: string): boolean =>
  *  instrução volta como veio: a trava sozinha ficaria fora de transação, e o Postgres a recusa. */
 export const comTravaDaEmpresa = (sql: string): string => (semInstrucao(sql) ? sql : `${TRAVA_DA_EMPRESA};\n${sql}`);
 
+// ── O `drop schema … cascade` do schema PRÓPRIO de uma spec (ERR-1798, irmão do ERR-377) ─────────────────────────────
+// As tabelas do schema de teste apontam para tabelas de FORA dele — a `empresa` compartilhada quase sempre, às vezes a
+// `unidade`, o `colaborador`. Para tirar cada FK, o drop pede a tabela de fora em AccessExclusiveLock, DEPOIS de já
+// segurar as do schema; ao mesmo tempo o `delete from empresa` da limpeza de outra spec segura a `empresa` e desce a
+// cascata até as tabelas do schema — impasse, e o Postgres derruba um dos dois (CI de 16/12: a `descarga-r3` caiu com o
+// drop da `whatsapp-gasto-pg`). Aqui as tabelas de fora são travadas PRIMEIRO, no modo que o drop vai pedir, da mais
+// antiga para a mais nova (a mãe nasce antes da filha): quem apaga espera na porta, sem segurar filha nenhuma — a mesma
+// ordem da cascata. Schema sem FK para fora não trava nada. Na nuvem não existe: só spec cria schema próprio.
+
+const NOME_DE_SCHEMA_DE_TESTE = /^[a-z_][a-z0-9_]*$/;
+
+/** A trava das tabelas de fora que o schema de teste aponta, antes do drop. Só o bloco: serve ao teste da porta. */
+export function travaParaApagarEsquema(esquema: string): string {
+  if (!NOME_DE_SCHEMA_DE_TESTE.test(esquema)) throw new Error(`nome de schema de teste fora do padrão: ${esquema}`);
+  return [
+    'do $trava_do_drop$ declare alvo regclass; begin',
+    '  for alvo in select distinct c.confrelid::regclass from pg_constraint c',
+    '      join pg_namespace n on n.oid = c.connamespace join pg_class r on r.oid = c.confrelid',
+    `     where n.nspname = '${esquema}' and c.contype = 'f' and r.relnamespace <> n.oid order by 1`,
+    "  loop execute format('lock table %s in access exclusive mode', alvo); end loop;",
+    'end $trava_do_drop$',
+  ].join('\n');
+}
+
+/** O texto que apaga o schema de teste: a trava e o drop numa consulta só, SEM parâmetros — com duas instruções o
+ *  Postgres roda o texto numa transação, e a trava vale até o fim do drop. Toda spec apaga o schema por aqui (a vistoria
+ *  da `corrida-de-catalogo.spec` reprova o `drop schema` solto). */
+export const apagarEsquemaDeTeste = (esquema: string): string =>
+  `${travaParaApagarEsquema(esquema)};\ndrop schema if exists ${esquema} cascade`;
+
 // ── A migration que trava a MESMA tabela duas vezes, reaplicada com a tabela pronta (ERR-539) ──────────────────────
 // A 344 reaplicada pula o `create table if not exists`, mas o `create index if not exists` trava a `robo_carrinho` em
 // ShareLock até o fim da transação, e o `enable row level security` pede AccessExclusiveLock por cima. Outra spec que,

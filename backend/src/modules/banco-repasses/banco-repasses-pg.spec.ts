@@ -14,7 +14,7 @@ import { RolesGuard } from '../../auth/roles.guard';
 import { ROLES_KEY } from '../../auth/roles.decorator';
 import { CLOUD_ONLY } from '../../common/cloud-only.decorator';
 import { CLOUD_ONLY_MODULES } from '../../edge-manifest';
-import { comTravaDaEmpresa, repetirNaCorridaDeCatalogo } from '../../common/corrida-de-catalogo';
+import { apagarEsquemaDeTeste, comTravaDaEmpresa, repetirNaCorridaDeCatalogo } from '../../common/corrida-de-catalogo';
 import { BancoRepassesController } from './banco-repasses.controller';
 import { BancoRepassesService, MSG_EXTRATO_TELA_ANTIGA, vinculoDaPrevia } from './banco-repasses.service';
 import { ClassificarLancamentoDto } from './dto/classificar-lancamento.dto';
@@ -145,7 +145,7 @@ descrever('Banco e repasses (Postgres)', () => {
   });
 
   afterAll(async () => {
-    await admin.query(`drop schema if exists ${SCHEMA} cascade`).catch(() => {});
+    await admin.query(apagarEsquemaDeTeste(SCHEMA)).catch(() => {});
     if (empresas.length) {
       await admin.query(`delete from comanda where tenant_id = any($1::uuid[])`, [empresas]).catch(() => {});
       await admin.query(`delete from unidade where tenant_id = any($1::uuid[])`, [empresas]).catch(() => {});

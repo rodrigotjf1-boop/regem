@@ -8,6 +8,7 @@ import { Food99Service } from '../integracoes/food99/food99.service';
 import { WhatsappController } from '../whatsapp/whatsapp.controller';
 import { WhatsappService } from '../whatsapp/whatsapp.service';
 import { DeliveryService } from './delivery.service';
+import { apagarEsquemaDeTeste } from '../../common/corrida-de-catalogo';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -65,7 +66,7 @@ descrever('separação entre empresas nas integrações (Postgres real)', () => 
     for (const t of ['pedido_externo', 'integracao', 'cardapio_config', 'colaborador'])
       await q(`delete from ${t} where tenant_id = any($1::uuid[])`, [[A, B]]).catch(() => undefined);
     await q(`delete from empresa where id = any($1::uuid[])`, [[A, B]]).catch(() => undefined);
-    await pool.query(`drop schema if exists ${SCHEMA} cascade`);
+    await pool.query(apagarEsquemaDeTeste(SCHEMA));
     await pool.end();
   });
 

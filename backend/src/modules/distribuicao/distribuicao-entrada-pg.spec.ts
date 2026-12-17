@@ -8,7 +8,7 @@ import { Pool } from 'pg';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import { DistribuicaoService } from './distribuicao.service';
 import { DistribuicaoCadastroGuard, DistribuicaoGuard } from './distribuicao.guard';
-import { comTravaDaEmpresa } from '../../common/corrida-de-catalogo';
+import { apagarEsquemaDeTeste, comTravaDaEmpresa } from '../../common/corrida-de-catalogo';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -98,7 +98,7 @@ descrever('a entrada no console da distribuição (Postgres)', () => {
   });
   afterAll(async () => {
     await pool.query(`delete from public.senha_tentativa where porta = 'console' and chave = any($1)`, [ids]).catch(() => {});
-    await pool.query(`drop schema if exists ${SCHEMA} cascade`);
+    await pool.query(apagarEsquemaDeTeste(SCHEMA));
     await pool.end();
     if (antes.lojas === undefined) delete process.env.JWT_SECRET;
     else process.env.JWT_SECRET = antes.lojas;

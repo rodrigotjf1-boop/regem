@@ -6,6 +6,7 @@ import { drizzle } from 'drizzle-orm/node-postgres';
 import { sql } from 'drizzle-orm';
 import { normalizarFormaPagamento, type TipoForma } from '../../common/formas-pagamento-normaliza';
 import { sqlCalcularPerfis, sqlFormaDoPerfil } from './calculo-do-perfil';
+import { apagarEsquemaDeTeste } from '../../common/corrida-de-catalogo';
 
 const MIG_459 = join(__dirname, '..', '..', '..', '..', 'database', 'migrations', '459_perfil_do_cliente.sql');
 const semFkCompartilhada = (s: string) =>
@@ -47,7 +48,7 @@ descrever('perfil do cliente — o cálculo (Postgres)', () => {
   }, 60_000);
   afterAll(async () => {
     await pool.end();
-    await admin.query(`drop schema if exists ${SCHEMA} cascade`).catch(() => {});
+    await admin.query(apagarEsquemaDeTeste(SCHEMA)).catch(() => {});
     await admin.end();
   }, 60_000);
 

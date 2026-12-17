@@ -5,6 +5,7 @@ import * as schema from '../../db/schema';
 import { pontoDaLoja } from '../../common/ponto-da-loja';
 import { DeliveryService } from '../delivery/delivery.service';
 import { EntregadorService } from './entregador.service';
+import { apagarEsquemaDeTeste } from '../../common/corrida-de-catalogo';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -41,7 +42,7 @@ descrever('o ponto da loja no rastreio do cliente (Postgres real)', () => {
         await q(`delete from ${tabela} where tenant_id = any($1::uuid[])`, [empresas]).catch(() => undefined);
       await q(`delete from empresa where id = any($1::uuid[])`, [empresas]).catch(() => undefined);
     }
-    await pool.query(`drop schema if exists ${SCHEMA} cascade`).catch(() => undefined);
+    await pool.query(apagarEsquemaDeTeste(SCHEMA)).catch(() => undefined);
     await pool.end();
   });
 

@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { backupDoLojista } from '../licenca/saude-do-servidor';
+import { apagarEsquemaDeTeste } from '../../common/corrida-de-catalogo';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -761,13 +762,13 @@ describe('o backup.ps1 de verdade — EDGE-R1-85, 86 e 122 (PowerShell 5.1)', ()
     const psql = (sql: string) => execFileSync(PSQL as string, ['-X', '-q', '-v', 'ON_ERROR_STOP=1', '-d', url, '-c', sql], { stdio: 'pipe', timeout: 60_000 });
     const inteiro = join(pasta, 'com-dados.dump');
     psql(
-      `drop schema if exists ${esquema} cascade; create schema ${esquema}; ` +
+      `${apagarEsquemaDeTeste(esquema)}; create schema ${esquema}; ` +
         `create table ${esquema}.linhas as select g as id, md5(g::text) || md5((g * 7)::text) as texto from generate_series(1, 4000) g`,
     );
     try {
       execFileSync(PG_DUMP as string, ['--format=custom', `--schema=${esquema}`, '--file', inteiro, url], { stdio: 'pipe', timeout: 60_000 });
     } finally {
-      psql(`drop schema if exists ${esquema} cascade`);
+      psql(apagarEsquemaDeTeste(esquema));
     }
     const b = readFileSync(inteiro);
     const metade = join(pasta, 'com-dados-metade.dump');

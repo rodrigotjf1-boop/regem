@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { Pool } from 'pg';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import * as schema from '../../db/schema';
-import { repetirNaCorridaDeCatalogo } from '../../common/corrida-de-catalogo';
+import { apagarEsquemaDeTeste, repetirNaCorridaDeCatalogo } from '../../common/corrida-de-catalogo';
 import { CampanhaService } from './campanha.service';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -79,7 +79,7 @@ descrever('a campanha pula quem recebeu oferta automática (3B)', () => {
       await admin.query(`delete from cliente where tenant_id = $1`, [t]).catch(() => {});
       await admin.query(`delete from empresa where id = $1`, [t]).catch(() => {});
     }
-    await admin.query(`drop schema if exists ${SCHEMA} cascade`);
+    await admin.query(apagarEsquemaDeTeste(SCHEMA));
     await admin.end();
   });
 

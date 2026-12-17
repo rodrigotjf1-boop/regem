@@ -6,7 +6,7 @@ import { drizzle } from 'drizzle-orm/node-postgres';
 import { BadRequestException, ServiceUnavailableException } from '@nestjs/common';
 import * as schema from '../../db/schema';
 import { cifrar } from '../../common/cifra-segredo';
-import { comTravaDaEmpresa, repetirNaCorridaDeCatalogo } from '../../common/corrida-de-catalogo';
+import { apagarEsquemaDeTeste, comTravaDaEmpresa, repetirNaCorridaDeCatalogo } from '../../common/corrida-de-catalogo';
 import { PublicarIntegracoesService } from './publicar-integracoes.service';
 import { PublicarIntegracoesLojaController } from './publicar-integracoes.controller';
 import { respostaDaPublicacao } from '../gogem/gogem-publish.service';
@@ -249,7 +249,7 @@ descrever('"Publicar nas integrações" (Postgres real)', () => {
         await publico.query(`delete from ${t} where tenant_id = any($1::uuid[])`, [empresas]).catch(() => {});
       await publico.query('delete from empresa where id = any($1::uuid[])', [empresas]).catch(() => {});
     }
-    await publico.query(`drop schema if exists ${SCHEMA} cascade`).catch(() => {});
+    await publico.query(apagarEsquemaDeTeste(SCHEMA)).catch(() => {});
     await pool.end();
     await publico.end();
   }, 120_000);

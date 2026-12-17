@@ -8,6 +8,7 @@ import * as schema from '../../db/schema';
 import { registrarEvento, type OrigemConsentimento } from '../../common/consentimento-marketing';
 import { conferirEnvioHabitual } from '../../common/segmentos-do-perfil';
 import { CampanhaService } from './campanha.service';
+import { apagarEsquemaDeTeste } from '../../common/corrida-de-catalogo';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -118,7 +119,7 @@ descrever('a campanha na hora habitual (Postgres)', () => {
     await admin.query(`delete from pedido_externo where tenant_id = any($1::uuid[])`, [[T, OUTRA]]).catch(() => {});
     await admin.query(`delete from cliente where tenant_id = any($1::uuid[])`, [[T, OUTRA]]).catch(() => {});
     await admin.query(`delete from empresa where id = any($1::uuid[])`, [[T, OUTRA]]).catch(() => {});
-    await admin.query(`drop schema if exists ${SCHEMA} cascade`);
+    await admin.query(apagarEsquemaDeTeste(SCHEMA));
     await admin.end();
   });
 

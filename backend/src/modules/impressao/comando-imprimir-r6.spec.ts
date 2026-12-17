@@ -3,6 +3,7 @@ import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import { Pool } from 'pg';
+import { apagarEsquemaDeTeste } from '../../common/corrida-de-catalogo';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -102,7 +103,7 @@ descrever('impressão no servidor da loja — rodada 6 (Postgres real)', () => {
 
   afterAll(async () => {
     if (pool) {
-      await q(`drop schema if exists ${schema} cascade`);
+      await q(apagarEsquemaDeTeste(schema));
       await pool.end();
     }
   });

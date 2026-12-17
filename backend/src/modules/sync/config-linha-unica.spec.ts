@@ -10,6 +10,7 @@ import { FinanceiroService } from '../financeiro/financeiro.service';
 import { TefService } from '../tef/tef.service';
 import { DeliveryService } from '../delivery/delivery.service';
 import { ProducaoPedidoService } from '../producao-pedido/producao-pedido.service';
+import { apagarEsquemaDeTeste } from '../../common/corrida-de-catalogo';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -202,8 +203,8 @@ descrever('configuração de linha única — Postgres', () => {
     afterAll(async () => {
       if (!cli) return;
       await cli.query('reset search_path').catch(() => undefined);
-      await cli.query(`drop schema if exists ${ESQ} cascade`).catch(() => undefined);
-      await cli.query(`drop schema if exists ${ESQ_NUVEM} cascade`).catch(() => undefined);
+      await cli.query(apagarEsquemaDeTeste(ESQ)).catch(() => undefined);
+      await cli.query(apagarEsquemaDeTeste(ESQ_NUVEM)).catch(() => undefined);
       cli.release();
     });
 

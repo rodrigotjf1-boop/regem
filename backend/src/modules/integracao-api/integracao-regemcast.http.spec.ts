@@ -9,7 +9,7 @@ import { APP_GUARD, NestFactory } from '@nestjs/core';
 import { ThrottlerModule } from '@nestjs/throttler';
 import { DRIZZLE } from '../../db/drizzle.module';
 import { AuditoriaService } from '../auditoria/auditoria.service';
-import { repetirNaCorridaDeCatalogo } from '../../common/corrida-de-catalogo';
+import { apagarEsquemaDeTeste, repetirNaCorridaDeCatalogo } from '../../common/corrida-de-catalogo';
 import { CfThrottlerGuard } from '../../common/cf-throttler.guard';
 import { CloudOnlyGuard } from '../../common/cloud-only.guard';
 import { ProdutoService } from '../produto/produto.service';
@@ -386,7 +386,7 @@ descrever('API de integração — RegemCast (token da empresa, GET /clientes e 
     if (edgeOriginal === undefined) delete process.env.EDGE_MODE;
     else process.env.EDGE_MODE = edgeOriginal;
     if (empresas.length) await pool.query('delete from empresa where id = any($1::uuid[])', [empresas]);
-    await pool.query(`drop schema if exists ${SCHEMA} cascade`);
+    await pool.query(apagarEsquemaDeTeste(SCHEMA));
     await pool.end();
   }, 120_000);
 

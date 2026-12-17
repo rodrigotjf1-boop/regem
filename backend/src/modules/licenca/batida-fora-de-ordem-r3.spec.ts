@@ -7,6 +7,7 @@ import * as schema from '../../db/schema';
 import { LicencaService } from './licenca.service';
 import { saudeDoLojista } from './saude-do-servidor';
 import { verificacoesDaSaude as verificacoesDaTela } from '../../../../frontend/src/lib/servidor-local';
+import { apagarEsquemaDeTeste } from '../../common/corrida-de-catalogo';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -141,7 +142,7 @@ descrever('EDGE-R3-11 — a batida completa atrasada não troca o erro e o disco
       await q('delete from edge_heartbeat where tenant_id = $1', [t]).catch(() => {});
       await q('delete from empresa where id = $1', [t]).catch(() => {});
     }
-    await pool.query(`drop schema if exists ${SCHEMA_DA_LOJA} cascade`).catch(() => {});
+    await pool.query(apagarEsquemaDeTeste(SCHEMA_DA_LOJA)).catch(() => {});
     await poolDaLoja.end();
     await pool.end();
   });

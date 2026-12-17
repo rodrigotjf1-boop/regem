@@ -6,6 +6,7 @@ import { Client, Pool } from 'pg';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import * as schema from '../../db/schema';
 import { SyncService } from './sync.service';
+import { apagarEsquemaDeTeste } from '../../common/corrida-de-catalogo';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -230,7 +231,7 @@ descrever('EDGE-R1-132: a coluna que chega com a reconciliação já paginada re
   });
 
   afterAll(async () => {
-    await c?.query(`drop schema if exists ${ESQUEMA} cascade`).catch(() => undefined);
+    await c?.query(apagarEsquemaDeTeste(ESQUEMA)).catch(() => undefined);
     await c?.end().catch(() => undefined);
   });
 

@@ -7,6 +7,7 @@ import * as schema from '../../db/schema';
 import { SyncService } from './sync.service';
 import { alteracaoNaoVista } from '../producao-pedido/producao-pedido.service';
 import { vistoCobreCancelado } from '../../common/visto-do-kds';
+import { apagarEsquemaDeTeste } from '../../common/corrida-de-catalogo';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -168,7 +169,7 @@ descrever('KDS rodada 4 — nuvem e servidor da loja convergem (push e pull junt
     await qn('delete from producao_pedido where tenant_id = $1', [T]).catch(() => undefined);
     await qn('delete from equipamento where tenant_id = $1', [T]).catch(() => undefined);
     await qn('delete from empresa where id = $1', [T]).catch(() => undefined);
-    await qn(`drop schema if exists ${esquema} cascade`).catch(() => undefined);
+    await qn(apagarEsquemaDeTeste(esquema)).catch(() => undefined);
     await loja.end();
     await nuvem.end();
   });

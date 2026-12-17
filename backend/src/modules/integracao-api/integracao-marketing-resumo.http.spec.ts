@@ -20,7 +20,7 @@ import { DRIZZLE } from '../../db/drizzle.module';
 import { AuditoriaService } from '../auditoria/auditoria.service';
 import { JwtAuthGuard } from '../../auth/jwt-auth.guard';
 import { RolesGuard } from '../../auth/roles.guard';
-import { repetirNaCorridaDeCatalogo } from '../../common/corrida-de-catalogo';
+import { apagarEsquemaDeTeste, repetirNaCorridaDeCatalogo } from '../../common/corrida-de-catalogo';
 import { CfThrottlerGuard } from '../../common/cf-throttler.guard';
 import { CloudOnlyGuard } from '../../common/cloud-only.guard';
 import { enviarEmail } from '../../common/mailer';
@@ -306,7 +306,7 @@ descrever('o resumo do marketing pela porta (PC11a)', () => {
       else process.env[k] = v;
     }
     if (empresas.length) await pool.query('delete from empresa where id = any($1::uuid[])', [empresas]).catch(() => {});
-    await pool.query(`drop schema if exists ${SCHEMA} cascade`).catch(() => {});
+    await pool.query(apagarEsquemaDeTeste(SCHEMA)).catch(() => {});
     await pool.end();
   }, 120_000);
 

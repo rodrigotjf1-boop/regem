@@ -5,6 +5,7 @@ import { execFileSync } from 'node:child_process';
 import { Pool } from 'pg';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import { comandosDoServidor, enfileirarComandoEdge } from './edge-comando';
+import { apagarEsquemaDeTeste } from './corrida-de-catalogo';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -54,7 +55,7 @@ descrever('edge_comando com destino (Postgres real)', () => {
   });
   afterAll(async () => {
     if (!pool) return;
-    await q(`drop schema if exists ${schema} cascade`);
+    await q(apagarEsquemaDeTeste(schema));
     await pool.end();
   });
   beforeEach(() => q(`delete from edge_comando`));

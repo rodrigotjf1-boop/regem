@@ -6,7 +6,7 @@ import { drizzle } from 'drizzle-orm/node-postgres';
 import { PgDialect } from 'drizzle-orm/pg-core';
 import { Logger } from '@nestjs/common';
 import * as schema from '../../db/schema';
-import { comTravaDaEmpresa, repetirNaCorridaDeCatalogo } from '../../common/corrida-de-catalogo';
+import { apagarEsquemaDeTeste, comTravaDaEmpresa, repetirNaCorridaDeCatalogo } from '../../common/corrida-de-catalogo';
 import { AtendimentoService } from '../atendimento/atendimento.service';
 import { AtendimentoController } from '../atendimento/atendimento.controller';
 import { FilaEAvisosService } from '../atendimento/fila-e-avisos.service';
@@ -459,7 +459,7 @@ descrever('assuntos que não são pedido (Postgres)', () => {
       }
     } finally {
       await isolado.end();
-      await q(`drop schema ${esquema} cascade`);
+      await q(apagarEsquemaDeTeste(esquema));
     }
   });
 
