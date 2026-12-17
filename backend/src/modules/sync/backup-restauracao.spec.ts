@@ -45,6 +45,20 @@ const ferramentaDaVersao = (nome: 'pg_dump' | 'pg_restore', maior: number): stri
 };
 const SO_O_TRANSACTION_TIMEOUT = /could not execute query: ERROR:\s+unrecognized configuration parameter "transaction_timeout"/;
 
+// O QUE O DUMP GUARDOU VOLTA, NOME A NOME (ERR-1806, 17/12/2026). No CI, as specs de uma parte dividem este banco e
+// várias aplicam migrations enquanto este teste roda: a contagem da origem ANTES do pg_dump deu 214 e a restauração, 215
+// (outra spec criou uma tabela entre a contagem e o dump). A conferência é contra o índice do próprio arquivo
+// (`pg_restore --list`), que nada de fora muda: cada tabela e cada visão que o dump guardou volta, e nada além delas.
+// Linha do índice: `<id>; <tableoid> <oid> <tipo> <esquema> <nome> <dono>` — "TABLE DATA" e "MATERIALIZED VIEW DATA" são
+// os dados, não o objeto, e ficam fora pelo `public` logo depois do tipo.
+const OBJETO_DO_INDICE = /^\d+;\s+\d+\s+\d+\s+(TABLE|VIEW|MATERIALIZED VIEW)\s+public\s+(\S+)(\s|$)/;
+const objetosDoIndice = (indice: string): string[] =>
+  indice
+    .split(/\r?\n/)
+    .map((linha) => OBJETO_DO_INDICE.exec(linha)?.[2])
+    .filter((nome): nome is string => Boolean(nome))
+    .sort();
+
 descrever('backup do servidor local — dump e restauração de verdade', () => {
   const ALVO = 'regem_restore_spec';
   let pasta = '';
@@ -73,12 +87,8 @@ descrever('backup do servidor local — dump e restauração de verdade', () => 
   it('o dump restaura num banco vazio e traz as tabelas de volta', async () => {
     const origem = new Client({ connectionString: URL_PG });
     await origem.connect();
-    const antes = await origem.query(
-      "select count(*)::int as n from information_schema.tables where table_schema = 'public'",
-    );
     const versao = await origem.query("select current_setting('server_version_num')::int / 10000 as maior");
     await origem.end();
-    expect(antes.rows[0].n).toBeGreaterThan(50); // o banco de teste tem as migrations aplicadas
     const maiorDoServidor = Number(versao.rows[0].maior);
     const pgDump = ferramentaDaVersao('pg_dump', maiorDoServidor);
     const pgRestore = ferramentaDaVersao('pg_restore', maiorDoServidor);
@@ -87,6 +97,13 @@ descrever('backup do servidor local — dump e restauração de verdade', () => 
     const arquivo = join(pasta, 'teste.dump');
     execFileSync(pgDump, ['--format=custom', '--file', arquivo, String(URL_PG)], { timeout: 300000 });
     expect(existsSync(arquivo)).toBe(true);
+
+    // O índice lê só o arquivo (não fala com o servidor). Saída grande: o banco tem centenas de tabelas, índices e gatilhos.
+    const noDump = objetosDoIndice(
+      execFileSync(pgRestore, ['--list', arquivo], { encoding: 'utf8', timeout: 120000, maxBuffer: 64 * 1024 * 1024 }),
+    );
+    expect(noDump.length).toBeGreaterThan(50); // o banco de teste tem as migrations aplicadas
+    expect(noDump).toEqual(expect.arrayContaining(['comanda', 'empresa']));
 
     const admin = new Client({ connectionString: urlDe('postgres') });
     await admin.connect();
@@ -108,11 +125,20 @@ descrever('backup do servidor local — dump e restauração de verdade', () => 
 
     const destino = new Client({ connectionString: urlAlvo });
     await destino.connect();
+    // Tabelas (comuns e particionadas), visões e visões materializadas do `public`; as de uma extensão ficam fora — a
+    // extensão as recria e o dump não as lista como objeto.
     const depois = await destino.query(
-      "select count(*)::int as n from information_schema.tables where table_schema = 'public'",
+      `select c.relname as nome
+         from pg_class c
+         join pg_namespace n on n.oid = c.relnamespace
+        where n.nspname = 'public'
+          and c.relkind in ('r', 'p', 'v', 'm')
+          and not exists (
+                select 1 from pg_depend d
+                 where d.classid = 'pg_class'::regclass and d.objid = c.oid and d.deptype = 'e')`,
     );
     await destino.end();
 
-    expect(depois.rows[0].n).toBe(antes.rows[0].n);
+    expect(depois.rows.map((r) => String(r.nome)).sort()).toEqual(noDump);
   }, 600000);
 });
