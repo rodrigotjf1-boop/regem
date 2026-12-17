@@ -4,6 +4,7 @@ import type { DrizzleDB } from '../../../db/drizzle.module';
 import { ID_DA_EMPRESA_DE_AVALIACAO, INSTANCIA_DA_AVALIACAO, PHONE_ID_DA_AVALIACAO } from '../../../common/avaliacao-do-atendente';
 import { uuidDeChave } from '../../../common/id-deterministico';
 import { agoraEmSaoPaulo, diaDaSemanaDe } from '../../../common/horario-da-data';
+import { repetirNoImpasse } from '../../../common/repetir-no-impasse';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -121,6 +122,12 @@ export function horariosFechadaHoje(agora: Date = new Date()): Array<{ dia: numb
 
 const linhas = (r: any): any[] => (r?.rows ?? r ?? []) as any[];
 
+// O IMPASSE (V93, ERR-1802): cada transação desta empresa é idempotente — grava linhas de id fixo com `on conflict`, ou apaga e
+// muda só o que é desta empresa — e nada sai para fora antes do commit; por isso repete quando o Postgres a derruba num impasse
+// (40P01) ou numa falha de serialização (`repetirNoImpasse`). No banco do CI as specs rodam juntas, e outra pode estar reaplicando
+// uma migration com DDL na mesma tabela (a `chat_ponte` da 366): a rodada não fecha mais como "a empresa de avaliação não ficou
+// pronta" por isso.
+
 /**
  * Cria a empresa de avaliação e o cardápio dela (idempotente: cada linha tem id fixo). Volta a semana aberta — a situação da loja
  * fechada muda o horário só enquanto conversa (`definirHorarioDaLoja`).
@@ -128,7 +135,7 @@ const linhas = (r: any): any[] => (r?.rows ?? r ?? []) as any[];
 export async function garantirEmpresaDeAvaliacao(db: DrizzleDB): Promise<void> {
   const t = ID_DA_EMPRESA_DE_AVALIACAO;
   const L = LOJA_DE_AVALIACAO;
-  await db.transaction(async (tx) => {
+  await repetirNoImpasse(() => db.transaction(async (tx) => {
     await tx.execute(sql`insert into empresa (id, nome) values (${t}::uuid, ${L.nome}) on conflict (id) do nothing`);
     await tx.execute(sql`insert into unidade (id, tenant_id, nome) values (${L.unidadeId}::uuid, ${t}::uuid, 'Loja de avaliação') on conflict (id) do nothing`);
     await tx.execute(sql`insert into colaborador (id, tenant_id, nome) values (${ID_DO_ENTREGADOR_DA_AVALIACAO}::uuid, ${t}::uuid, 'Carlos') on conflict (id) do nothing`);
@@ -176,7 +183,7 @@ export async function garantirEmpresaDeAvaliacao(db: DrizzleDB): Promise<void> {
       insert into cupom (id, tenant_id, codigo, tipo, valor, ativo, nome)
       values (${id('cupom', L.cupom)}::uuid, ${t}::uuid, ${L.cupom}, 'percentual', 10, true, 'Boas-vindas (avaliação)')
       on conflict (id) do nothing`);
-  });
+  }));
   // A descrição vai sempre (os produtos criados antes dela — o `insert … on conflict do nothing` não a põe), numa instrução só.
   const descricoes = sql.join(
     PRODUTOS_DA_LOJA.map((p) => sql`(${idDoProduto(p.chave)}::uuid, ${p.descricao})`),
@@ -221,7 +228,7 @@ const PLATAFORMAS_DA_PONTE = { ifood: { logado: true }, '99food': { logado: true
 export async function garantirChatDaAvaliacao(db: DrizzleDB): Promise<void> {
   const t = ID_DA_EMPRESA_DE_AVALIACAO;
   const u = LOJA_DE_AVALIACAO.unidadeId;
-  await db.transaction(async (tx) => {
+  await repetirNoImpasse(() => db.transaction(async (tx) => {
     await tx.execute(sql`
       insert into robo_config (tenant_id, chat_ponte_ligada, chat_robo_responde, chat_robo_modo)
       values (${t}::uuid, true, true, 'atendente')
@@ -238,7 +245,7 @@ export async function garantirChatDaAvaliacao(db: DrizzleDB): Promise<void> {
       values (${ID_DA_PONTE_DA_AVALIACAO}::uuid, ${t}::uuid, ${u}::uuid, ${JSON.stringify(PLATAFORMAS_DA_PONTE)}::jsonb, 'auto', now())
       on conflict (equipamento_id) do update
         set plataformas = excluded.plataformas, papel = 'auto', pausada_em = null, visto_em = now(), atualizado_em = now()`);
-  });
+  }));
 }
 
 /** O sinal de vida da ponte simulada (a cada vez de uma conversa do chat): sem ele, depois de 2 min ninguém "envia" pelo canal. */
@@ -363,7 +370,7 @@ export const idDaFidelidadeDaAvaliacao = (): string => id('fidelidade-plano', 'p
 export async function cadastrarVitrineEBeneficiosDaAvaliacao(db: DrizzleDB): Promise<void> {
   const t = ID_DA_EMPRESA_DE_AVALIACAO;
   const V = VITRINE_DA_AVALIACAO;
-  await db.transaction(async (tx) => {
+  await repetirNoImpasse(() => db.transaction(async (tx) => {
     await tx.execute(sql`
       update produto set preco_promocional = ${V.promocao.preco.toFixed(2)}::numeric
        where tenant_id = ${t}::uuid and id = ${idDoProduto(V.promocao.produto)}::uuid`);
@@ -396,7 +403,7 @@ export async function cadastrarVitrineEBeneficiosDaAvaliacao(db: DrizzleDB): Pro
     await tx.execute(sql`
       update cardapio_config set fidelidade_ativa = true, updated_at = now()
        where tenant_id = ${t}::uuid and id = ${id('cardapio')}::uuid`);
-  });
+  }));
 }
 
 /**
@@ -406,7 +413,7 @@ export async function cadastrarVitrineEBeneficiosDaAvaliacao(db: DrizzleDB): Pro
  */
 export async function apagarVitrineEBeneficiosDaAvaliacao(db: DrizzleDB): Promise<void> {
   const t = ID_DA_EMPRESA_DE_AVALIACAO;
-  await db.transaction(async (tx) => {
+  await repetirNoImpasse(() => db.transaction(async (tx) => {
     await tx.execute(sql`
       update cardapio_config set fidelidade_ativa = false, updated_at = now()
        where tenant_id = ${t}::uuid and id = ${id('cardapio')}::uuid`);
@@ -417,7 +424,7 @@ export async function apagarVitrineEBeneficiosDaAvaliacao(db: DrizzleDB): Promis
     await tx.execute(sql`
       update produto set preco_promocional = null
        where tenant_id = ${t}::uuid and id = ${idDoProduto(VITRINE_DA_AVALIACAO.promocao.produto)}::uuid`);
-  });
+  }));
 }
 
 /**
@@ -455,7 +462,7 @@ export async function cadastrarHistoricoDeVendasDaAvaliacao(db: DrizzleDB): Prom
           ${idDoProduto(chave)}::uuid, ${nomeDoProduto(chave)}, ${qtd}::numeric, ${precoDoProduto(chave).toFixed(2)}::numeric)`,
     ),
   );
-  await db.transaction(async (tx) => {
+  await repetirNoImpasse(() => db.transaction(async (tx) => {
     await tx.execute(sql`
       insert into comanda (id, tenant_id, unidade_id, status, total, aberta_em, fechada_em)
       values ${sql.join(comandas, sql`, `)}
@@ -464,7 +471,7 @@ export async function cadastrarHistoricoDeVendasDaAvaliacao(db: DrizzleDB): Prom
       insert into comanda_item (id, tenant_id, comanda_id, produto_id, descricao, quantidade, preco_unitario)
       values ${sql.join(itens, sql`, `)}
       on conflict (id) do nothing`);
-  });
+  }));
 }
 
 /**

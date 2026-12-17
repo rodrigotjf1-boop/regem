@@ -23,6 +23,13 @@
   `npm run build` grava `dist/impressao.json` (a impressão do código) também no pacote da loja: o `/api/v1/health` do
   servidor da loja passa a mostrar `versao`, sem mudar o `/ping` (o `saude-local.mjs` lê o `/ping`).
 
+- **A preparação da empresa de avaliação do atendente repete no impasse (17/12; #1769; sem migration) — depois do `.exe`
+  1.30.21; vale na nuvem com o deploy do merge; na loja nada muda (a avaliação é só da nuvem).** As 5 transações que
+  montam e desfazem a loja de avaliação (`empresa-de-avaliacao.ts`) passam pelo `repetirNoImpasse` (V93): quando o
+  Postgres derruba uma delas num impasse (40P01) ou numa falha de serialização (40001), ela volta inteira e é repetida,
+  em vez de a rodada fechar como "a empresa de avaliação não ficou pronta". As cinco são idempotentes (gravam linhas de id
+  fixo com `on conflict`, ou apagam e mudam só o que é da empresa de avaliação) e nada sai para fora antes do commit.
+
 - **O undici 8 no agente do servidor da loja com a nuvem, com o HTTP/1.1 de sempre (17/12; #1759, do Dependabot, refeito
   com a opção e o teste; sem migration) — depois do `.exe` 1.30.20; pede `.zip` E `.exe` (tocou o `edge/rede-regras.mjs`
   e a dependência do daemon: o `.zip` troca o conjunto inteiro, com os scripts do edge e o `node_modules`; o `.exe` deixa
