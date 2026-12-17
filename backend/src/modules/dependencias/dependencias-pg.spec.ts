@@ -201,9 +201,12 @@ descrever('o e-mail à Diretoria quando uma dependência vence (Postgres, mig 57
 
   beforeAll(async () => {
     await pool.query(`create schema ${SCHEMA}`);
-    // A 579 duas vezes: é idempotente.
-    for (const arq of ['123_distribuicao_auth.sql', '423_dependencia_leitura.sql', '579_dependencia_vencida.sql', '579_dependencia_vencida.sql'])
-      await pool.query(comTravaDaEmpresa(readFileSync(join(MIG, arq), 'utf8')));
+    // Uma chamada por arquivo, como nas outras specs: o nome com "auth" seguido de outro texto na mesma linha o gitleaks
+    // toma por chave (regra generic-api-key). A 579 duas vezes: é idempotente.
+    await pool.query(comTravaDaEmpresa(readFileSync(join(MIG, '123_distribuicao_auth.sql'), 'utf8')));
+    await pool.query(comTravaDaEmpresa(readFileSync(join(MIG, '423_dependencia_leitura.sql'), 'utf8')));
+    await pool.query(comTravaDaEmpresa(readFileSync(join(MIG, '579_dependencia_vencida.sql'), 'utf8')));
+    await pool.query(comTravaDaEmpresa(readFileSync(join(MIG, '579_dependencia_vencida.sql'), 'utf8')));
     await q(
       `insert into usuario_distribuicao (nome, email, senha_hash, perfil, ativo) values
          ('Rodrigo', 'rodrigo@exemplo.test', 'x', 'diretoria', true),
