@@ -17,6 +17,11 @@
 > inclusive — a loja que só atualiza pelo ícone não tem nada disto. O que entrou DEPOIS do `.exe` 1.30.21 vem marcado
 > "**depois do `.exe` 1.30.21**" e NÃO está nele; o marcado "depois do `.exe` 1.30.20" (ou 1.30.19) está no 1.30.21.
 
+- **O Next da tela vai da 15.5.29 para a 15.5.31, a versão de manutenção mais nova da linha 15 (18/12; sem migration) —
+  depois do `.exe` 1.30.21; vale na nuvem com o deploy do merge (`regem-web`); na loja, com o próximo `.zip` (a tela do
+  servidor da loja é montada no pacote).** Só o `next` e as peças `@next/*` mudam no lock; nenhuma peça nova com script de
+  instalação.
+
 - **A auditoria com uma corrente por quem escreve, e a cabeça da corrente da nuvem (18/12; mig 586, nos dois lados) —
   depois do `.exe` 1.30.21; vale na nuvem com o deploy do merge; na loja, com o próximo `.zip` (e o `.exe` leva a linha
   nova do daemon).** Cada registro novo do log de auditoria leva a `cadeia` de quem o escreveu: `nuvem` na API da nuvem e
