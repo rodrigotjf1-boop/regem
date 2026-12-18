@@ -919,6 +919,7 @@ export const MAPA_DO_REGEM: readonly FuncaoDoMapa[] = [
   { rota: 'POST /api/v1/contagem/listas/{id}/iniciar', marca: 'botao', frase: 'contagem: iniciar' },
   { rota: 'POST /api/v1/contratacao/acordos', marca: 'tela', frase: 'contratação: enviar o PDF da convenção ou do acordo coletivo' },
   { rota: 'POST /api/v1/contratacao/pisos', marca: 'tela', frase: 'contratação: cadastrar o piso de uma função' },
+  { rota: 'POST /api/v1/csp/relato', marca: 'interna', frase: 'seguranca da tela: relato do navegador (so contagem)' },
   // O acerto recebe o dinheiro que o entregador traz (as notas e os comprovantes na mão, a senha do gerente sem o código) e
   // imprime: só pela tela.
   { rota: 'POST /api/v1/delivery/acerto/imprimir', marca: 'tela', frase: 'acerto do entregador: imprimir o acerto' },

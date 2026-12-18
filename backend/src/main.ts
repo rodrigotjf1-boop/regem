@@ -15,6 +15,7 @@ import { verificarIntegridade } from './integridade';
 import { TelemetriaLogger } from './common/telemetria-logger';
 import { rotinasDesligadas } from './common/rotinas';
 import { TelemetriaExceptionFilter } from './common/telemetria-exception.filter';
+import { aceitarRelatosDoNavegador } from './common/corpo-do-relato';
 import { ROTAS_FORA_DO_PREFIXO } from './modules/integracao-api/ligacao.regras';
 import { setDefaultResultOrder } from 'node:dns';
 
@@ -102,6 +103,8 @@ async function bootstrap() {
   const bodyLimit = process.env.BODY_LIMIT || '10mb';
   app.useBodyParser('json', { limit: bodyLimit });
   app.useBodyParser('urlencoded', { limit: bodyLimit, extended: true });
+  // O relato da política de segurança da tela (A33, `POST /api/v1/csp/relato`): JSON com outro tipo, pequeno.
+  aceitarRelatosDoNavegador(app);
 
   // Logger que também ENVIA os erros (error/fatal) pra telemetria da nuvem no edge —
   // captura falhas de background (pollers/jobs) além do HTTP 5xx do interceptor.
