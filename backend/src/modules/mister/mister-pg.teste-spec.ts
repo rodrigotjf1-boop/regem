@@ -4873,13 +4873,19 @@ export function testesDoMisterComPostgres(): void {
       // E o da validade pendente (P1 de "Pedidos e recebimento", 25/11): no fim, ao gerente; a tela o põe em "Na loja".
       // E o do pedido atrasado (P3, 25/11): também ao gerente, em "Na loja".
       // E os cinco do grupo "Marketing (Liame)" (PC11c, D-PC-44) no fim: ao presidente; o quinto também ao suporte da DMS.
-      expect(tela.avisos).toHaveLength(22);
-      expect(tela.avisos.slice(17).map((a) => [a.tipo, a.grupo, a.regra.destinos])).toEqual([
+      // E os três da frente 1 da contratação (18/12) no fim: ao gerente, em "Pessoas e ponto".
+      expect(tela.avisos).toHaveLength(25);
+      expect(tela.avisos.slice(17, 22).map((a) => [a.tipo, a.grupo, a.regra.destinos])).toEqual([
         ['marketing_conta_desconectada', 'Marketing (Liame)', ['presidente']],
         ['marketing_publicacao_falhou', 'Marketing (Liame)', ['presidente']],
         ['marketing_aprovacao_vencendo', 'Marketing (Liame)', ['presidente']],
         ['marketing_plano_acabando', 'Marketing (Liame)', ['presidente']],
         ['marketing_liame_parou', 'Marketing (Liame)', ['presidente', 'dms']],
+      ]);
+      expect(tela.avisos.slice(22).map((a) => [a.tipo, a.grupo, a.regra.destinos, a.regra.ligado])).toEqual([
+        ['pre_entrevista_concluida', 'Pessoas e ponto', ['gerente'], true],
+        ['candidato_quer_pessoa', 'Pessoas e ponto', ['gerente'], true],
+        ['turno_em_aberto_repete', 'Pessoas e ponto', ['gerente'], true],
       ]);
       // A tela, o KDS e o Atendimento não recebem marketing (o servidor recusa; D-PC-43).
       await expect(
@@ -16320,7 +16326,9 @@ export function testesDoMisterComPostgres(): void {
           };
           const cand = await ferramentas.executar(e, 'candidatos_das_vagas', {});
           expect(cand.dados).toMatchObject({ fichas: 2, porSituacao: { nova: 1, 'em analise': 1 } });
-          expect((cand.dados.maisNovas as any[])[0]).toMatchObject({ ficha: '1042', situacao: 'nova', funcoes: 'chapeiro', tipoDeVaga: 'fixo', chegouHaDias: 0, distanciaKm: 3.4 });
+          expect((cand.dados.maisNovas as any[])[0]).toMatchObject({ ficha: '1042', situacao: 'nova', funcoes: 'chapeiro', tipoDeVaga: 'fixo', chegouHaDias: 0 });
+          // CI-14: a distância da casa não sai na ferramenta, mesmo que a lista ainda a traga.
+          expect((cand.dados.maisNovas as any[])[0]).not.toHaveProperty('distanciaKm');
           const textoCand = JSON.stringify(cand.dados);
           for (const segredo of ['Maria', 'João', '2197777', '2196666', 'Bairro Secreto']) expect(textoCand).not.toContain(segredo);
 

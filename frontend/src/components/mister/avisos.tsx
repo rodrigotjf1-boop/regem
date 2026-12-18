@@ -40,6 +40,9 @@ const DESTINOS_DO_GASTO: Destino[] = ['presidente', 'gerente', 'tela', 'dms'];
 const GRUPO_DO_MARKETING = 'Marketing (Liame)';
 const TIPOS_DO_MARKETING = ['marketing_conta_desconectada', 'marketing_publicacao_falhou', 'marketing_aprovacao_vencendo', 'marketing_plano_acabando', 'marketing_liame_parou'];
 const DESTINOS_DO_MARKETING: Destino[] = ['presidente', 'gerente', 'dms'];
+/** Frente 1 da contratação: os dois avisos com o nome do candidato vão só pelo WhatsApp do presidente e do gerente (o servidor confere e recusa os outros). */
+const TIPOS_DE_CANDIDATO = ['pre_entrevista_concluida', 'candidato_quer_pessoa'];
+const DESTINOS_DE_CANDIDATO: Destino[] = ['presidente', 'gerente'];
 /** Os dois ajustes do marketing (mig 558), guardados com os da conversa. */
 const CONV_MKT_GERENTE = 'conversa:mktGerente';
 const CONV_MKT_RESUMO = 'conversa:mktResumo';
@@ -268,7 +271,14 @@ function GavetaDoDestino({
   // O gasto do WhatsApp (G2): só os destinos de dinheiro e nada de "se ninguém resolver".
   const doGasto = TIPOS_DO_GASTO.includes(aviso.tipo);
   const doMarketing = TIPOS_DO_MARKETING.includes(aviso.tipo);
-  const opcoes = doGasto ? ORDEM.filter((d) => DESTINOS_DO_GASTO.includes(d)) : doMarketing ? ORDEM.filter((d) => DESTINOS_DO_MARKETING.includes(d)) : ORDEM;
+  const doCandidato = TIPOS_DE_CANDIDATO.includes(aviso.tipo);
+  const opcoes = doGasto
+    ? ORDEM.filter((d) => DESTINOS_DO_GASTO.includes(d))
+    : doMarketing
+      ? ORDEM.filter((d) => DESTINOS_DO_MARKETING.includes(d))
+      : doCandidato
+        ? ORDEM.filter((d) => DESTINOS_DE_CANDIDATO.includes(d))
+        : ORDEM;
   const [destinos, setDestinos] = useState<Destino[]>(regra.destinos);
   const [escalaMin, setEscalaMin] = useState<number | null>(regra.escalaMin);
   const [escalaPara, setEscalaPara] = useState<Destino[]>(regra.escalaPara);

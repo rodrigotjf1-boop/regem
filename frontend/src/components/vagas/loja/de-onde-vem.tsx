@@ -12,7 +12,12 @@ import { taxaDeFicha, type AberturasDaPagina, type OrigemDasFichas } from '@/lib
 
 export const PERIODOS = [7, 30, 90] as const;
 
-const TIPO: Record<OrigemDasFichas['tipo'], string> = { qr: 'QR ou link da loja', robo: 'link que o robô mandou', link: 'link sem marca de origem' };
+const TIPO: Record<OrigemDasFichas['tipo'], string> = {
+  qr: 'QR ou link da loja',
+  robo: 'link que o robô mandou',
+  link: 'link sem marca de origem',
+  conversa: 'respondeu as perguntas no WhatsApp, sem a página',
+};
 const pct = (t: number | null) => (t === null ? '—' : `${t}%`);
 
 function Barra({ rotulo, valor, maximo, cor }: { rotulo: string; valor: number; maximo: number; cor: 'aberturas' | 'fichas' }) {
@@ -44,6 +49,8 @@ export function DeOndeVem({
   const maximo = Math.max(0, ...(dados?.origens ?? []).map((o) => Math.max(o.aberturas, o.fichas)));
   const comNumero = (dados?.origens ?? []).filter((o) => o.aberturas > 0 || o.fichas > 0);
   const contouDepois = dados && (!dados.contandoDesde || dados.contandoDesde > dados.desde);
+  // "Viraram ficha" é da página: a ficha da pré-entrevista (frente 1) não passou por ela e não entra na conta.
+  const fichasDaPagina = (dados?.origens ?? []).filter((o) => o.tipo !== 'conversa').reduce((s, o) => s + o.fichas, 0);
 
   return (
     <Card className="space-y-3 p-4" aria-labelledby="de-onde-titulo" data-de-onde-vem>
@@ -79,7 +86,7 @@ export function DeOndeVem({
             itens={[
               { rotulo: 'Abriram a página', valor: dados.totais.aberturas },
               { rotulo: 'Enviaram a ficha', valor: dados.totais.fichas },
-              { rotulo: 'Viraram ficha', valor: pct(taxaDeFicha(dados.totais.aberturas, dados.totais.fichas)) },
+              { rotulo: 'Viraram ficha', valor: pct(taxaDeFicha(dados.totais.aberturas, fichasDaPagina)) },
             ]}
           />
           {contouDepois && (
@@ -103,12 +110,12 @@ export function DeOndeVem({
                     <span className={`block text-xs ${texto2}`}>{TIPO[o.tipo]}</span>
                   </div>
                   <div className="min-w-[12rem] flex-[2] space-y-1">
-                    <Barra rotulo="abriram" valor={o.aberturas} maximo={maximo} cor="aberturas" />
+                    {o.tipo !== 'conversa' && <Barra rotulo="abriram" valor={o.aberturas} maximo={maximo} cor="aberturas" />}
                     <Barra rotulo="fichas" valor={o.fichas} maximo={maximo} cor="fichas" />
                   </div>
                   <span className="text-right">
-                    <b className="block font-mono">{pct(taxaDeFicha(o.aberturas, o.fichas))}</b>
-                    <span className={`block text-xs ${texto2}`}>viraram ficha</span>
+                    <b className="block font-mono">{o.tipo === 'conversa' ? '—' : pct(taxaDeFicha(o.aberturas, o.fichas))}</b>
+                    <span className={`block text-xs ${texto2}`}>{o.tipo === 'conversa' ? 'sem a página' : 'viraram ficha'}</span>
                   </span>
                 </li>
               ))}

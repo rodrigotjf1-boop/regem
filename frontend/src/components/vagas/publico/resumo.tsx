@@ -14,7 +14,7 @@ const semIcone = (s: string) => {
   return i > 0 && !/[A-Za-zÀ-ú0-9]/.test(s.slice(0, i)) ? s.slice(i + 1) : s;
 };
 
-export function ResumoDaFicha({ f, p, idade, aoEditar }: { f: FichaForm; p: PaginaPublica; idade: number | null; aoEditar: (n: number) => void }) {
+export function ResumoDaFicha({ f, p, aoEditar }: { f: FichaForm; p: PaginaPublica; aoEditar: (n: number) => void }) {
   const h = p.pagina.horarios;
   const nomeFuncao = (c: string) => p.pagina.funcoes.find((x) => x.codigo === c)?.nome ?? c;
   const escala =
@@ -27,7 +27,7 @@ export function ResumoDaFicha({ f, p, idade, aoEditar }: { f: FichaForm; p: Pagi
   const experiencia = { sim: 'Já trabalhou na área', outra: 'Trabalhou em outra área', primeiro: 'Primeiro emprego' }[f.experiencia] ?? '';
   const total = reais(f.valor_ida) + reais(f.valor_volta);
   const linhas: [number, string, string, string?][] = [
-    [1, 'Você', `${f.nome}${idade !== null ? ` · ${idade} anos` : ''}`, `WhatsApp ${f.whatsapp}`],
+    [1, 'Você', `${f.nome}${f.maior_de_18 === 'sim' ? ' · 18 anos ou mais' : f.maior_de_18 === 'nao' ? ' · menos de 18 anos' : ''}`, `WhatsApp ${f.whatsapp}`],
     [2, 'A vaga', f.funcoes.map(nomeFuncao).join(', '), `Facilidade: ${f.setores.map((s) => semIcone(SETOR_ROTULO[s] ?? s)).join(', ')}`],
     [3, 'Horários', horarios.join(' · ')],
     [
@@ -45,7 +45,7 @@ export function ResumoDaFicha({ f, p, idade, aoEditar }: { f: FichaForm; p: Pagi
     [
       6,
       'Onde mora',
-      [f.bairro, f.cidade].filter(Boolean).join(', '),
+      f.bairro,
       [
         f.meio.map((m) => MEIO_ROTULO[m]).join(' + '),
         temPublico(f) && f.conducoes ? pl(Number(f.conducoes), 'condução', 'conduções') : '',

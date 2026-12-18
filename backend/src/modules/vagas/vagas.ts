@@ -2,7 +2,7 @@ import { BadRequestException } from '@nestjs/common';
 import { randomInt } from 'crypto';
 import { telefoneCadastro } from '../../common/telefone-chave';
 import { PEDE_SAIDA } from '../../common/consentimento-marketing';
-import { cepValido, telefoneValido } from '../../common/validadores-br';
+import { telefoneValido } from '../../common/validadores-br';
 import { exigirBooleano } from '../../common/exigir';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -25,10 +25,24 @@ export const TURNOS_ESTUDO = ['manha', 'tarde', 'noite', 'ead'] as const;
 export const MEIOS = ['publico', 'uber', 'pe', 'bike', 'proprio'] as const;
 export const UBER_MOTIVOS = ['sem_onibus', 'madrugada', 'rapido', 'seguranca', 'outro'] as const;
 export const COMECA = ['imediato', '15d', '30d', 'aviso'] as const;
-export const SEXOS = ['feminino', 'masculino', 'outro', 'nao_informar'] as const;
+// CI-14: o sexo saiu da ficha (a lista SEXOS também); o formulário antigo que ainda mande o campo tem ele ignorado.
 export const ORIGENS_DECLARADAS = ['qr_loja', 'instagram', 'whatsapp', 'indicacao', 'outro'] as const;
-export const SITUACOES = ['novo', 'analise', 'entrevista', 'aprovado', 'contratado', 'banco', 'reprovado'] as const;
+export const SITUACOES = ['pre_entrevista', 'novo', 'analise', 'entrevista', 'aprovado', 'contratado', 'banco', 'reprovado'] as const;
 export type Situacao = (typeof SITUACOES)[number];
+/**
+ * As situações que a mão NÃO põe pelo "mudar a situação" (V169): "Em pré-entrevista" é da conversa no WhatsApp; "Aprovado" e
+ * "Não seguiu" só saem da DECISÃO com o PIN (`decisao/`); "Contratado" só do "Contratar".
+ */
+export const SITUACOES_SO_POR_OUTRA_PORTA = ['pre_entrevista', 'aprovado', 'reprovado', 'contratado'] as const;
+/** A versão do aceite do banco de talentos na ficha da página (CI-14: caixa separada, desmarcada). */
+export const VERSAO_BANCO_FICHA = 'banco-ficha-v1';
+/** O banco de talentos guarda a ficha por 12 meses a partir do aceite. */
+export const MESES_DO_BANCO = 12;
+/**
+ * CI-14: a ficha da página não pede mais nascimento, sexo, CEP nem o endereço (só o bairro). O formulário antigo guardado no
+ * celular ainda pode mandar estes campos: são IGNORADOS (anotados no log), nunca recusados.
+ */
+export const CAMPOS_QUE_A_FICHA_NAO_PEDE = ['nascimento', 'sexo', 'cep', 'rua', 'numero', 'complemento', 'cidade'] as const;
 export const ESCALAS = ['12x36', '5x2'] as const;
 
 // As perguntas extras que a loja liga e desliga (Página de vagas › Perguntas extras). Todas nascem ligadas.
@@ -274,9 +288,8 @@ export interface CursoDaFicha {
 }
 export interface FichaLida {
   nome: string;
-  nascimento: string;
-  idade: number;
-  sexo: string | null;
+  /** "Você tem 18 anos ou mais?" (CI-14: no lugar da data de nascimento). */
+  maiorDe18: boolean;
   telefone: string;
   email: string | null;
   funcoes: string[];
@@ -294,12 +307,8 @@ export interface FichaLida {
   turnoEstudo: string | null;
   cursosSituacao: 'fazendo' | 'fez' | 'nunca';
   cursos: CursoDaFicha[];
-  cep: string;
-  rua: string | null;
-  numero: string;
-  complemento: string | null;
+  /** Só o bairro (CI-14: sem CEP, rua, número nem cidade). */
   bairro: string;
-  cidade: string;
   meios: string[];
   conducoes: number | null;
   uberMotivo: string | null;
@@ -311,9 +320,13 @@ export interface FichaLida {
   respostas: Record<string, string>;
   origemDeclarada: string | null;
   comunicacao: boolean;
+  /** Quer ficar no banco de talentos por 12 meses (caixa separada, desmarcada — CI-14). */
+  banco: boolean;
+  /** Os campos que o formulário antigo mandou e a ficha não guarda mais (o serviço anota no log). */
+  ignorados: string[];
 }
 
-const um = <T extends string>(v: unknown, lista: readonly T[], msg: string, campo: string): T => {
+const um =<T extends string>(v: unknown, lista: readonly T[], msg: string, campo: string): T => {
   const s = String(v ?? '');
   if (!(lista as readonly string[]).includes(s)) recusar(msg, campo);
   return s as T;
@@ -346,23 +359,30 @@ export function idadeEm(nascimento: string, hoje: string): number {
 
 /**
  * Lê e confere a ficha que a página pública manda. Tudo o que a tela pede é conferido de novo aqui (a tela só ajuda):
- * as funções têm de estar ABERTAS na página, a escala ativa, a idade acima da mínima, e o consentimento da guarda marcado.
- * Recusa com a primeira falta, em português, com o campo.
+ * as funções têm de estar ABERTAS na página, a escala ativa e o consentimento da guarda marcado. Recusa com a primeira
+ * falta, em português, com o campo.
+ *
+ * CI-14 (frente 1 da contratação): a ficha não pede idade, data de nascimento, sexo, CEP nem endereço — só "Você tem 18 anos
+ * ou mais?" e o bairro. A idade mínima não barra mais o envio: quem tem menos de 18 manda a ficha e a DECISÃO trava a vaga
+ * da noite (CI-17, `decisao/`). O formulário antigo guardado no celular ainda manda o nascimento: dele sai só o "18 ou mais",
+ * e a data não é guardada.
  */
 export function lerFicha(dto: unknown, pagina: PaginaDeVagas, hoje: string): FichaLida {
   if (!ehObjeto(dto)) recusar('Ficha: formato inválido.');
   const d = dto as Record<string, any>;
+  const ignorados = CAMPOS_QUE_A_FICHA_NAO_PEDE.filter((k) => d[k] !== undefined && d[k] !== null && d[k] !== '');
 
   // 1 · você
   const nome = texto(d.nome, 120);
   if (nome.split(' ').filter(Boolean).length < 2) recusar('Escreva o nome e o sobrenome.', 'nome');
-  const nascimento = String(d.nascimento ?? '');
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(nascimento) || Number.isNaN(Date.parse(`${nascimento}T12:00:00Z`)))
-    recusar('Escolha a data de nascimento.', 'nascimento');
-  const idade = idadeEm(nascimento, hoje);
-  if (idade < pagina.idadeMinima) recusar(`As vagas desta página são para quem tem ${pagina.idadeMinima} anos ou mais.`, 'nascimento');
-  if (idade > 90) recusar('Confira a data de nascimento.', 'nascimento');
-  const sexo = d.sexo ? um(d.sexo, SEXOS, 'Sexo: opção inválida.', 'sexo') : null;
+  let maiorDe18: boolean;
+  const nascimentoAntigo = String(d.nascimento ?? '');
+  if (d.maior_de_18 === undefined && /^\d{4}-\d{2}-\d{2}$/.test(nascimentoAntigo) && !Number.isNaN(Date.parse(`${nascimentoAntigo}T12:00:00Z`))) {
+    // O formulário de antes do CI-14: a resposta sai da data, que não é guardada.
+    maiorDe18 = idadeEm(nascimentoAntigo, hoje) >= 18;
+  } else {
+    maiorDe18 = simNao(d.maior_de_18, 'Responda se você tem 18 anos ou mais.', 'maior_de_18');
+  }
   // Sem o 55 ANTES de conferir: "+55 21 9…" é o mesmo número (ERR-135) e o validador só aceita 10 ou 11 dígitos.
   const telefone = telefoneCadastro(d.whatsapp);
   if (!telefoneValido(telefone)) recusar('Digite o WhatsApp com DDD. Ex.: (21) 9XXXX-XXXX.', 'whatsapp');
@@ -459,15 +479,9 @@ export function lerFicha(dto: unknown, pagina: PaginaDeVagas, hoje: string): Fic
     });
   }
 
-  // 6 · onde mora e como chega
-  const cep = String(d.cep ?? '').replace(/\D/g, '');
-  if (!cepValido(cep)) recusar('Digite o CEP com 8 números.', 'cep');
-  const numero = texto(d.numero, 10);
-  if (!numero) recusar('Coloque o número da casa.', 'numero');
+  // 6 · onde mora (só o bairro — CI-14) e como chega
   const bairro = texto(d.bairro, 80);
   if (!bairro) recusar('Coloque o bairro.', 'bairro');
-  const cidade = texto(d.cidade, 80);
-  if (!cidade) recusar('Coloque a cidade.', 'cidade');
   const meios = varios(d.meio, MEIOS, 'Conte como você viria para o trabalho.', 'meio');
   let conducoes: number | null = null;
   if (meios.includes('publico')) {
@@ -506,12 +520,14 @@ export function lerFicha(dto: unknown, pagina: PaginaDeVagas, hoje: string): Fic
   const origemDeclarada = d.origem_declarada ? um(d.origem_declarada, ORIGENS_DECLARADAS, 'Como ficou sabendo: opção inválida.', 'origem') : null;
   if (d.consentimento !== true) recusar('Para enviar, marque que concorda com a guarda dos dados.', 'consentimento');
   const comunicacao = d.comunicacao === true;
+  // O banco de talentos: caixa à parte, desmarcada — só o `true` de verdade vale (V15).
+  const banco = d.banco === true;
 
   return {
-    nome, nascimento, idade, sexo, telefone, email, funcoes, setores, tipoVaga, escala, dias, obsHorarios,
+    nome, maiorDe18, telefone, email, funcoes, setores, tipoVaga, escala, dias, obsHorarios,
     experiencia, liderou, experiencias, estuda, grauEstudo, escola, turnoEstudo, cursosSituacao, cursos,
-    cep, rua: texto(d.rua, 120) || null, numero, complemento: texto(d.complemento, 60) || null, bairro, cidade,
-    meios, conducoes, uberMotivo, uberObs, valorIda, valorVolta, trabalhando, comeca, respostas, origemDeclarada, comunicacao,
+    bairro, meios, conducoes, uberMotivo, uberObs, valorIda, valorVolta, trabalhando, comeca, respostas, origemDeclarada,
+    comunicacao, banco, ignorados,
   };
 }
 
@@ -525,6 +541,12 @@ export function lerOrigem(v: unknown): string | null {
 
 /** Os canais do robô que mandam o link da ficha (`pagina-para-o-robo.ts`: `?o=whatsapp`, `?o=direct`, `?o=messenger`). */
 export const ORIGENS_DO_ROBO: Record<string, string> = { whatsapp: 'Robô no WhatsApp', direct: 'Robô no Direct do Instagram', messenger: 'Robô no Messenger' };
+
+/**
+ * Frente 1: a ficha que nasceu na pré-entrevista pelo atendente (`portao.ts` grava `origem = 'pre_entrevista'`). Não passa
+ * pela página — linha própria, sem aberturas. O `_` não passa no `lerOrigem`: nenhum link da página consegue fingir esta.
+ */
+export const ORIGEM_DA_PRE_ENTREVISTA = 'pre_entrevista';
 
 /** Os períodos que a tela oferece (dias, contando hoje). */
 export const PERIODOS_DAS_ABERTURAS = [7, 30, 90] as const;
@@ -542,7 +564,8 @@ export function origemQueConta(v: unknown, codigosDosQr: ReadonlySet<string>): s
 export interface OrigemDasFichas {
   origem: string;
   nome: string;
-  tipo: 'qr' | 'robo' | 'link';
+  /** `conversa`: a pré-entrevista pelo atendente (sem a página; nunca tem aberturas). */
+  tipo: 'qr' | 'robo' | 'link' | 'conversa';
   aberturas: number;
   fichas: number;
 }
@@ -574,7 +597,15 @@ export function origensDasFichas(
   };
   for (const q of qrs) pegar(q.codigo);
   for (const a of aberturas) pegar(origemQueConta(a.origem, codigos)).aberturas += Number(a.n) || 0;
-  for (const f of fichas) pegar(origemQueConta(f.origem, codigos)).fichas += Number(f.n) || 0;
+  for (const f of fichas) {
+    if (f.origem === ORIGEM_DA_PRE_ENTREVISTA) {
+      const o = m.get(ORIGEM_DA_PRE_ENTREVISTA) ?? { origem: ORIGEM_DA_PRE_ENTREVISTA, nome: 'Pré-entrevista no WhatsApp', tipo: 'conversa' as const, aberturas: 0, fichas: 0 };
+      o.fichas += Number(f.n) || 0;
+      m.set(ORIGEM_DA_PRE_ENTREVISTA, o);
+      continue;
+    }
+    pegar(origemQueConta(f.origem, codigos)).fichas += Number(f.n) || 0;
+  }
   return [...m.values()]
     .filter((o) => o.tipo === 'qr' || o.aberturas > 0 || o.fichas > 0)
     .sort((a, b) => b.fichas - a.fichas || b.aberturas - a.aberturas || a.nome.localeCompare(b.nome, 'pt-BR'));
@@ -762,6 +793,58 @@ export function lerSituacao(v: unknown): Situacao {
   return um(v, SITUACOES, 'Situação inválida.', 'situacao');
 }
 
+/**
+ * A situação do "mudar a situação" (`PATCH …/situacao`): só as do funil que a mão põe — Novo, Em análise, Entrevista e
+ * Banco de talentos. As outras têm porta própria (V169): a pré-entrevista é da conversa, Aprovado e Não seguiu saem da
+ * decisão com o PIN, Contratado do "Contratar".
+ */
+export function lerSituacaoDaMao(v: unknown): Situacao {
+  const s = lerSituacao(v);
+  if ((SITUACOES_SO_POR_OUTRA_PORTA as readonly string[]).includes(s)) {
+    const porta =
+      s === 'contratado'
+        ? 'Para contratar, use "Contratar" na ficha.'
+        : s === 'pre_entrevista'
+          ? '"Em pré-entrevista" é da conversa no WhatsApp.'
+          : 'Aprovar ou encerrar é pela decisão na ficha, com o seu PIN.';
+    throw new BadRequestException({ message: porta, code: 'SITUACAO_POR_OUTRA_PORTA', campo: 'situacao' });
+  }
+  return s;
+}
+
+/** As 16 perguntas da pré-entrevista, na ordem do protótipo (aba "Pré-entrevista"). */
+export const PERGUNTAS_DA_PRE = 16;
+
+/**
+ * "Parou na Nª pergunta" da ficha em pré-entrevista: a pergunta depois da ÚLTIMA respondida, pelas colunas que cada resposta
+ * grava na hora (a pergunta pulada — "Pular" na experiência, "Não preciso" na adaptação — não grava nada, por isso vale a
+ * última, não a primeira em branco). Nenhuma respondida: a 1ª.
+ */
+export function perguntaOndeParou(c: Record<string, any>): number {
+  const pre = ehObjeto(c.pre_respostas) ? c.pre_respostas : {};
+  const tem = (v: unknown) => v !== null && v !== undefined && v !== '' && !(Array.isArray(v) && v.length === 0);
+  const respondidas = [
+    tem(c.nome),
+    tem(c.funcoes) || tem(c.vaga_id),
+    tem(c.experiencia),
+    tem(pre.experiencia),
+    tem(c.dias),
+    tem(c.turno),
+    tem(c.maior_de_18),
+    tem(c.tipo_vaga),
+    tem(c.bairro),
+    tem(c.tempo_ate_loja),
+    tem(c.conducoes),
+    tem(c.gasto_dia) || tem(pre.gasto),
+    tem(c.volta_noite),
+    tem(c.ctps_digital),
+    tem(c.conta_banco),
+    tem(c.adaptacao),
+  ];
+  const ultima = respondidas.lastIndexOf(true);
+  return Math.min(ultima + 2, PERGUNTAS_DA_PRE);
+}
+
 // ── F2: a distância até a loja (mig 397) — o mapa auto-hospedado (OSRM da VPS, de carro), sem Google ─────────────────
 /** Por que a distância não saiu (a tela explica cada um). */
 export const FALHAS_DE_DISTANCIA = ['sem_ponto_da_loja', 'endereco_nao_achado', 'mapa_fora'] as const;
@@ -819,14 +902,18 @@ export interface ContratadoDaFicha {
 /**
  * Os dados do colaborador a partir da ficha: vaga fixa (ou "tanto faz") = CLT com a escala da ficha (sem escala certa =
  * "outro", a definir); horista = vínculo e jornada horista. A função é casada pelo nome com as funções da loja.
+ *
+ * Com a DECISÃO gravada (frente 1 da contratação), ela manda: "Intermitente" = horista (o vínculo intermitente de verdade
+ * chega com a admissão, frente 2); "Vaga CLT 12x36/5x2" = CLT com a escala da vaga.
  */
 export function contratadoDaFicha(
-  c: { nome: string; telefone: string; funcoes?: string[] | null; tipo_vaga: string; escala?: string | null },
+  c: { nome: string; telefone: string; funcoes?: string[] | null; tipo_vaga: string | null; escala?: string | null; decisao?: string | null },
   funcoesDaPagina: FuncaoDaPagina[],
   funcoesDaLoja: Array<{ id: string; nome: string }>,
 ): ContratadoDaFicha {
-  const horista = c.tipo_vaga === 'horista';
-  const escala = c.escala === '12x36' || c.escala === '5x2' ? c.escala : null;
+  const pelaDecisao = c.decisao === 'clt_12x36' ? '12x36' : c.decisao === 'clt_5x2' ? '5x2' : null;
+  const horista = c.decisao === 'intermitente' || (!pelaDecisao && c.tipo_vaga === 'horista');
+  const escala = pelaDecisao ?? (c.escala === '12x36' || c.escala === '5x2' ? c.escala : null);
   const primeira = (c.funcoes ?? [])[0] ?? null;
   const funcaoDaFicha = primeira ? (funcoesDaPagina.find((f) => f.codigo === primeira)?.nome ?? primeira) : null;
   const alvo = nomeDaFuncaoParaComparar(funcaoDaFicha);
@@ -872,8 +959,11 @@ export function conducaoDaPessoa(c: {
   escala: string | null;
   dias: string[] | null;
   jornadaDoColaborador?: string | null;
+  /** O gasto por dia (ida e volta) da pré-entrevista no WhatsApp — vale quando a ficha não tem a ida e a volta separadas. */
+  gastoDia?: number | null;
 }): ConducaoDaPessoa {
-  const porDia = c.valorIda === null || c.valorVolta === null ? null : centavos(Number(c.valorIda) + Number(c.valorVolta));
+  const gasto = c.gastoDia === null || c.gastoDia === undefined || !Number.isFinite(Number(c.gastoDia)) ? null : centavos(Number(c.gastoDia));
+  const porDia = c.valorIda === null || c.valorVolta === null ? gasto : centavos(Number(c.valorIda) + Number(c.valorVolta));
   const jornada = c.jornadaDoColaborador && c.jornadaDoColaborador !== 'outro' ? c.jornadaDoColaborador : null;
   const horista = jornada ? jornada === 'horista' : c.tipoVaga === 'horista';
   const escala = jornada ?? (horista ? 'horista' : c.escala);

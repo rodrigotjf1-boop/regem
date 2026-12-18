@@ -132,6 +132,15 @@ try {
     const dias = r.gerarDiasTrabalho({ jornadaTipo: '5x2', dataInicio: '2026-12-21', dataFim: '2027-01-31', folgasSemana: [0, 6] });
     assert.deepEqual(r.avisosDaGeracao({ jornadaTipo: '5x2', turno: T8, dias, outras: [], de: '2026-12-21', ate: '2027-01-31' }), []);
   });
+  caso('a hora pelo divisor da data: 220, 210 e 200; arredonda a centavo uma vez (a vaga CLT)', () => {
+    assert.equal(r.divisorDaHora('2026-12-15'), 220);
+    assert.equal(r.divisorDaHora('2026-12-16'), 210);
+    assert.equal(r.divisorDaHora('2027-12-16'), 200);
+    assert.equal(r.horaPeloDivisor(2100, '2027-01-04'), 10);
+    assert.equal(r.horaPeloDivisor(1637.21, '2027-01-04'), 7.8);
+    assert.equal(r.horaPeloDivisor(0, '2027-01-04'), null);
+    assert.equal(r.DATA_INICIO_40H, '16/12/2027');
+  });
   caso('data vazia ou fora do formato não quebra nem gira sem fim (o campo de data apagado na tela)', () => {
     assert.deepEqual(r.avisosDaGeracao({ jornadaTipo: '5x2', turno: T8, dias: [], outras: [], de: '', ate: '' }), []);
     assert.deepEqual(r.gerarDiasTrabalho({ jornadaTipo: '5x2', dataInicio: '20261-12-14', dataFim: '20261-12-14' }), []);

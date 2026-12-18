@@ -25,6 +25,8 @@ import { MisterQrService } from '../mister/mister-qr.service';
 import { RespostasDoMarketingService } from './respostas-do-marketing.service';
 import { renovarNaEvolution } from './digitando-renovado';
 import { estaCalada } from './conversa-calada';
+import { menuNumerado } from './robo-resposta.service';
+import { mandarAsMensagens, podeSerPedidoDeExplicacao, portaoNaEntrada } from '../vagas/pre-entrevista/portao';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -325,7 +327,10 @@ export class EvolutionEntradaService {
       this.logger.warn(`"cheguei" não conferido para ${mascarar(de)} (segue como antes): ${e?.message ?? e}`);
     }
 
-    if (!cfg.roboAtivo || !cfg.ativo) return;
+    const roboLigado = !!cfg.roboAtivo && !!cfg.ativo;
+    // Com o robô desligado, só o "Pedir explicação" do retorno da decisão da vaga (o "1" do menu) pode seguir — e só ele
+    // consulta a pausa; o resto termina aqui, como antes.
+    if (!roboLigado && !podeSerPedidoDeExplicacao({ canal: 'evolution', texto: lida.texto, opcaoId: lida.opcaoId })) return;
     const antigos = (Array.isArray(cfg.roboPausados) ? (cfg.roboPausados as any[]) : []).map(soDigitos);
     let pausada = antigos.includes(de);
     if (!pausada) {
@@ -339,6 +344,11 @@ export class EvolutionEntradaService {
       this.logger.log(`sem encaminhar (conversa pausada) de=${mascarar(de)}`);
       return;
     }
+    // A PRÉ-ENTREVISTA DA VAGA (frente 1 da contratação, mig 580), como na API oficial: com a pré-entrevista ativa deste
+    // telefone, a mensagem é a resposta da pergunta da vez (o "1", o "2", o texto) — o Regem grava e manda a próxima, e o
+    // atendente não vê. Depois da pausa; falhou, segue ao robô.
+    if (await this.respostaAPreEntrevista(cfg, de, lida, !roboLigado)) return;
+    if (!roboLigado) return;
     // Do outro lado parece um robô (robo-do-outro-lado.ts, Bloco 4): o robô cala e a equipe confere. Se a conferência
     // falhar, o robô responde (o detector é melhoria) e o motivo vai para o log.
     try {
@@ -391,5 +401,31 @@ export class EvolutionEntradaService {
     // responder, o indicador volta na hora — `conversa-calada.ts`).
     if (!estaCalada(cfg.tenantId, de)) renovarNaEvolution(cfg.tenantId, de, (ms) => this.evolution.mostrarDigitando(instancia, de, ms));
     await entregarJuntando(msg);
+  }
+
+  /**
+   * A PRÉ-ENTREVISTA DA VAGA (frente 1 da contratação, mig 580 — `vagas/pre-entrevista/portao.ts`), pela conexão por QR Code:
+   * as opções vão numeradas (`menuNumerado`, o mesmo do robô). true = o Regem tratou (a resposta sai aqui, depois da gravação
+   * — V167) e o robô não recebe. O portão nunca lança; o envio que falha fica no log.
+   */
+  private async respostaAPreEntrevista(cfg: any, de: string, lida: { tipo: string; texto: string; opcaoId: string | null }, soExplicar: boolean): Promise<boolean> {
+    const r = await portaoNaEntrada(this.db, {
+      tenantId: cfg.tenantId,
+      unidadeId: cfg.unidadeId ?? null,
+      canal: 'evolution',
+      de,
+      texto: lida.texto,
+      opcaoId: lida.opcaoId,
+      tipo: lida.tipo,
+      soExplicar,
+    });
+    if (!r.tratou) return false;
+    this.logger.log(`pré-entrevista: respondida pelo Regem (sem o robô) — de=${mascarar(de)}`);
+    try {
+      await mandarAsMensagens(r.mensagens, { texto: (t) => this.evolution.enviar(cfg.tenantId, de, t), menu: (t, ops) => menuNumerado(t, ops) });
+    } catch (e: any) {
+      this.logger.warn(`pré-entrevista: a resposta não saiu para ${mascarar(de)}: ${e?.message ?? e}`);
+    }
+    return true;
   }
 }

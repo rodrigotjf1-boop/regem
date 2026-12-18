@@ -46,6 +46,8 @@ const AUTORIZACAO = [
   'components/pdv/caixa-panel.tsx',
   // Corrigir e desfazer lançamentos do estoque (frente "Movimentações do estoque", MV-3): os diálogos usam este campo.
   'components/estoque/movimentacoes/campo-senha-gestor.tsx',
+  // A decisão sobre o candidato (frente 1 da contratação, CI-13): o PIN de quem decide, no PC da loja.
+  'components/vagas/loja/campo-pin-da-decisao.tsx',
 ];
 
 let n = 0;

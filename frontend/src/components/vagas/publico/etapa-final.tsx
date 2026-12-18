@@ -1,6 +1,6 @@
 'use client';
 
-import { COMECA_ROTULO, idadeEm, ORIGEM_ROTULO } from '@/lib/vagas-ficha';
+import { COMECA_ROTULO, ORIGEM_ROTULO } from '@/lib/vagas-ficha';
 import { doMapa, Escolhas, Grupo, Marcar, Texto } from './campos';
 import { ResumoDaFicha } from './resumo';
 import type { PropsEtapa } from './tipos';
@@ -14,7 +14,7 @@ const SIM_NAO = [
 ];
 
 export function EtapaFinal(props: PropsEtapa & { aoEditar: (n: number) => void }) {
-  const { f, muda, p, erros, hoje, aoEditar } = props;
+  const { f, muda, p, erros, aoEditar } = props;
   const perg = p.pagina.perguntas;
   const comecaOpcoes = doMapa(COMECA_ROTULO).filter((o) => o.v !== 'aviso' || f.trabalhando === 'sim');
   return (
@@ -105,7 +105,7 @@ export function EtapaFinal(props: PropsEtapa & { aoEditar: (n: number) => void }
       )}
       <Grupo campo="resumo" erros={erros}>
         <span className="vg-perg">Confira sua ficha antes de enviar</span>
-        <ResumoDaFicha f={f} p={p} idade={idadeEm(f.nascimento, hoje)} aoEditar={aoEditar} />
+        <ResumoDaFicha f={f} p={p} aoEditar={aoEditar} />
       </Grupo>
       <Grupo campo="consentimento" erros={erros}>
         <div className="vg-consent">
@@ -125,6 +125,14 @@ export function EtapaFinal(props: PropsEtapa & { aoEditar: (n: number) => void }
               <p key={t.slice(0, 24)}>{t}</p>
             ))}
           </details>
+        </div>
+      </Grupo>
+      {/* CI-14: o banco de talentos é uma caixa à parte, nasce DESMARCADA e não muda nada da ficha (LGPD art. 8º). */}
+      <Grupo campo="banco" erros={erros}>
+        <div className="vg-consent">
+          <Marcar id="vg-banco" marcado={f.banco} aoMudar={(v) => muda('banco', v)}>
+            Quer ficar no banco de talentos da loja por 12 meses e receber aviso de outras vagas? <em className="vg-opc">(opcional)</em>
+          </Marcar>
         </div>
       </Grupo>
       {/* campo-isca: escondido de quem usa a tela; robô que preenche tudo é ignorado pelo servidor */}

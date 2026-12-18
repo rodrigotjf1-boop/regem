@@ -8,12 +8,15 @@ import { responder, tokenFalso } from './comum.mjs';
 
 const TOKEN = tokenFalso({ cat: 'presidente', perfil: 'presidente', perm: { candidatos: { ver: true, editar: true } } });
 
+// O formato de `CandidatoNaLista` (`lib/api-candidatos.ts`). Frente 1 da contratação (CI-14): sem idade, sexo, endereço nem
+// distância; com as pendências, a vaga CLT e o andamento da pré-entrevista.
 const ficha = (id, nome, situacao, extra = {}) => ({
-  id, protocolo: `V-${id}`, situacao, nome, idade: 24, telefone: '21999990000', bairro: 'Penha', cidade: 'Rio de Janeiro',
-  funcoes: ['chapeiro'], setores: [], tipoVaga: 'fixa', escala: '12x36', dias: [], meios: ['publico'], conducoes: 1,
+  id, protocolo: `V-${id}`, situacao, nome, telefone: '21999990000', contato: null,
+  funcoes: ['chapeiro'], setores: [], tipoVaga: 'fixa', escala: '12x36', dias: [], turno: null, meios: ['publico'], conducoes: 1,
   valorIda: 4.7, valorVolta: 4.7, experiencia: 'sim', estuda: false, turnoEstudo: null, trabalhando: false, comeca: 'imediato',
-  origem: null, origemNome: null, entrevistaEm: null, recebidoEm: '2026-11-14T15:00:00Z', loja: 'Burger da Praça', comunicacao: false,
-  experiencias: 2, temCarteira: true, jaLiderou: false, distanciaKm: 3.1, minutosCarro: 9, distanciaFalha: null, distanciaMedindo: false,
+  origem: null, origemNome: null, entrevistaEm: null, recebidoEm: '2026-11-14T15:00:00Z', unidadeId: 'u1', loja: 'Burger da Praça', comunicacao: false,
+  noBanco: false, preConcluidaEm: null, preIniciadaEm: null, pessoaPedida: false, decisao: null, vagaId: null, funcaoNome: null, vagaClt: null,
+  parouNa: null, preCompleta: false, pendencias: [], experiencias: 2, temCarteira: true, jaLiderou: false,
   ...extra,
 });
 const CANDIDATOS = [

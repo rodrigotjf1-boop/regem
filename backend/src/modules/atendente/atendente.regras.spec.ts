@@ -1151,7 +1151,7 @@ describe('o caminho de falha', () => {
 });
 
 describe('as ferramentas', () => {
-  it('as 14 do fluxo 2.9.2, cada parâmetro obrigatório (como o $fromAI do n8n)', () => {
+  it('as 14 do fluxo 2.9.2 e a da pré-entrevista (frente 1 da contratação), cada parâmetro obrigatório (como o $fromAI do n8n)', () => {
     expect(FERRAMENTAS_DO_ATENDENTE.map((f) => f.name)).toEqual([
       'consultar_loja',
       'buscar_no_cardapio',
@@ -1167,8 +1167,17 @@ describe('as ferramentas', () => {
       'registrar_pedido',
       'cancelar_pedido',
       'promocoes_da_loja',
+      'iniciar_pre_entrevista',
     ]);
     for (const f of FERRAMENTAS_DO_ATENDENTE) expect(f.input_schema.required).toEqual(Object.keys(f.input_schema.properties));
+  });
+  it('a pré-entrevista: sem parâmetros, nada do que a IA mandou entra no pedido; fora do chat do iFood e da 99', () => {
+    const f = FERRAMENTAS_DO_ATENDENTE.find((x) => x.name === 'iniciar_pre_entrevista')!;
+    expect(f.input_schema.properties).toEqual({});
+    const c = { instancia: 'inst', phoneNumberId: '', de: '5521999990000', nome: 'Ana', cardapioToken: 'tok', ficha: 'f' };
+    expect(pedidoDaFerramenta('iniciar_pre_entrevista', { telefone: '5500000000000', loja: 'outra' }, c)).toEqual({ rota: 'pre_entrevista' });
+    expect(FERRAMENTAS_DO_CHAT.map((x) => x.name)).not.toContain('iniciar_pre_entrevista');
+    expect(NOMES_DAS_FERRAMENTAS.has('iniciar_pre_entrevista')).toBe(true);
   });
   it('Q9: o chat do iFood e da 99 recebe só as dele — as quatro que servem lá e o recado; os outros canais, as 14 de sempre', () => {
     expect(FERRAMENTAS_DO_CHAT).toHaveLength(5);

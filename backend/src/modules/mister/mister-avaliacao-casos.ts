@@ -1178,7 +1178,7 @@ export function executarNaAvaliacao(nome: unknown, entrada: unknown, perfil: Per
         fichas: 14,
         porSituacao: { nova: 5, 'em analise': 4, entrevista: 2, aprovado: 1, recusado: 2 },
         maisNovas: [
-          { ficha: '1042', situacao: 'nova', funcoes: 'chapeiro', tipoDeVaga: 'fixo', chegouHaDias: 0, distanciaKm: 3.4 },
+          { ficha: '1042', situacao: 'nova', funcoes: 'chapeiro', tipoDeVaga: 'fixo', chegouHaDias: 0 },
           { ficha: '1041', situacao: 'nova', funcoes: 'atendente, caixa', tipoDeVaga: 'freelancer', chegouHaDias: 1 },
         ],
         comoLer: 'O nome, o telefone e o endereço de quem mandou a ficha não vêm aqui (dado pessoal): abra a ficha pelo número em Pessoas › Candidatos.',

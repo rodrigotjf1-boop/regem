@@ -2,15 +2,18 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { Pool } from 'pg';
+import * as bcrypt from 'bcryptjs';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import { BadRequestException, ConflictException, ForbiddenException, NotFoundException } from '@nestjs/common';
 import * as schema from '../../db/schema';
-import { comTravaDaEmpresa, repetirNaCorridaDeCatalogo } from '../../common/corrida-de-catalogo';
+import { comTravaDaEmpresa, migrationJaCriada, repetirNaCorridaDeCatalogo } from '../../common/corrida-de-catalogo';
 import { hojeISO } from '../../common/data';
+import { chaveTelefone } from '../../common/telefone-chave';
 import { ModuloService } from '../modulo/modulo.service';
 import { ColaboradorService } from '../colaborador/colaborador.service';
 import { VagasService } from './vagas.service';
 import { VagasAvisoService } from './vagas-aviso.service';
+import { DecisaoService } from './decisao/decisao.service';
 import { MisterRelatoriosService } from '../mister/mister-relatorios.service';
 import { fichaValida } from './vagas-exemplo-spec';
 import { baseDoApp, paginaParaORobo } from './pagina-para-o-robo';
@@ -42,12 +45,14 @@ descrever('vagas · página, ficha e base (Postgres)', () => {
   const gerente = (tenantId = T) => ({ tenantId, colaboradorId: randomUUID(), categoria: 'gerente', nome: 'Ana Gerente' }) as any;
 
   const q = async (texto: string, params: unknown[] = []) => (await pool.query(texto, params)).rows as any[];
-  const aplicar = (arq: string) =>
+  const aplicar = (arq: string, forcar = false) =>
     repetirNaCorridaDeCatalogo(async () => {
       const c = await pool.connect();
       try {
         await c.query('begin');
-        const r: any = await c.query(comTravaDaEmpresa(readFileSync(MIG(arq), 'utf8')));
+        // A 580 e a 581 só rodam se faltar a tabela delas (ERR-451): outra spec da cadeia pode já tê-las aplicado.
+        const r: any =
+          !forcar && (await migrationJaCriada(c, arq)) ? { pulada: true } : await c.query(comTravaDaEmpresa(readFileSync(MIG(arq), 'utf8')));
         await c.query('commit');
         return r;
       } catch (e) {
@@ -85,7 +90,17 @@ descrever('vagas · página, ficha e base (Postgres)', () => {
     ])
       await repetirNaCorridaDeCatalogo(() => pool.query(comTravaDaEmpresa(s)));
     await aplicar('438_vaga_aviso.sql');
-    const registrar = { registrar: async (e: any) => void auditoria.push(e) } as any;
+    // Frente 1 da contratação: a pré-entrevista, a decisão e o ajuste da loja (580) e a vaga CLT (581) — a lista, a ficha, a
+    // decisão e o expurgo leem as duas (ERR-273). E o que o retorno da decisão confere: a conversa do WhatsApp (215, a janela
+    // de 24 h da API oficial) e a pausa do robô (342, a equipe na conversa) — as duas também só da nuvem.
+    await aplicar('580_pre_entrevista.sql');
+    await aplicar('581_vaga_clt.sql');
+    await repetirNaCorridaDeCatalogo(() => pool.query(comTravaDaEmpresa(readFileSync(MIG('215_whatsapp_mensagem.sql'), 'utf8'))));
+    await aplicar('342_robo_pausa_e_config.sql');
+    const registrar = {
+      registrar: async (e: any) => void auditoria.push(e),
+      registrarNaTransacao: async (_tx: any, e: any) => void auditoria.push(e),
+    } as any;
     svc = new VagasService(db, registrar, new ModuloService(db, registrar), new ColaboradorService(db, registrar));
     await q(`insert into empresa (id, nome) values ($1, 'teste vagas'), ($2, 'outra empresa das vagas')`, [T, T2]);
     [{ id: lojaA }] = await q(`insert into unidade (tenant_id, nome) values ($1, 'Loja A') returning id`, [T]);
@@ -103,7 +118,11 @@ descrever('vagas · página, ficha e base (Postgres)', () => {
   afterAll(async () => {
     if (!pool) return;
     for (const t of [T, T2]) {
-      for (const tab of ['vaga_aviso', 'whatsapp_template', 'marketing_optout', 'marketing_consentimento', 'candidato', 'vaga_abertura', 'vaga_qr', 'vaga_pagina', 'modulo_ativacao', 'cardapio_config', 'unidade'])
+      for (const tab of [
+        'vaga_aviso', 'whatsapp_template', 'marketing_optout', 'marketing_consentimento', 'candidato_decisao', 'pre_entrevista',
+        'candidato', 'vaga', 'contratacao_ajuste', 'whatsapp_mensagem', 'robo_pausa', 'senha_tentativa', 'colaborador',
+        'perfil_acesso', 'vaga_abertura', 'vaga_qr', 'vaga_pagina', 'modulo_ativacao', 'cardapio_config', 'unidade',
+      ])
         await q(`delete from ${tab} where tenant_id = $1`, [t]).catch(() => {});
       await q(`delete from empresa where id = $1`, [t]).catch(() => {});
     }
@@ -179,8 +198,17 @@ descrever('vagas · página, ficha e base (Postgres)', () => {
     expect(l.funcoes).toEqual(['chapeiro', 'supervisao']);
     expect(l.meios).toEqual(['publico', 'uber']);
 
+    // CI-14: a lista não leva idade, nascimento, sexo, endereço nem distância
+    for (const k of ['idade', 'nascimento', 'sexo', 'cep', 'rua', 'numero', 'cidade', 'bairro', 'distanciaKm', 'minutosCarro']) expect(l).not.toHaveProperty(k);
+    expect([l.situacao, l.parouNa, l.preCompleta, l.contato, l.noBanco]).toEqual(['novo', null, false, null, false]);
+    expect(l.pendencias).toEqual([]); // a ficha da página não tem as respostas da pré-entrevista: nada a cobrar por elas
+
     const f: any = await svc.ficha(T, lojaA, idMaria);
-    expect(f.nascimento).toBe('2000-05-10');
+    expect(f.maiorDe18).toBe(true);
+    expect(f.bairro).toBe('Centro');
+    for (const k of ['idade', 'nascimento', 'sexo', 'endereco', 'distancia', 'cep', 'cidade']) expect(f).not.toHaveProperty(k);
+    const [gravada] = await q(`select nascimento, sexo, cep, numero, cidade, maior_de_18, banco_aceito_em from candidato where id = $1`, [idMaria]);
+    expect(gravada).toEqual({ nascimento: null, sexo: null, cep: null, numero: null, cidade: null, maior_de_18: true, banco_aceito_em: null });
     expect(f.experiencias.map((x: any) => x.tipo).sort()).toEqual(['lideranca', 'trabalho']);
     expect(f.cursos).toEqual([{ nome: 'Barista', onde: 'SENAC', situacao: 'fazendo' }]);
     expect(f.historico.map((h: any) => h.tipo)).toEqual(['recebida']);
@@ -217,13 +245,18 @@ descrever('vagas · página, ficha e base (Postgres)', () => {
     expect(await svc.lista(T, lojaA)).toHaveLength(1);
   });
 
-  it('recusa abaixo da idade e sem consentimento; o campo-isca responde e não grava', async () => {
-    await expect(svc.receberFicha(codigo, fichaValida({ whatsapp: '(21) 3333-0101', nascimento: '2012-01-01' }))).rejects.toThrow(
+  it('pede o "18 anos ou mais?" e o consentimento; a menor de 18 manda a ficha (a decisão é que trava — CI-17); o campo-isca não grava', async () => {
+    await expect(svc.receberFicha(codigo, fichaValida({ whatsapp: '(21) 3333-0101', maior_de_18: undefined }))).rejects.toThrow(
       BadRequestException,
     );
     await expect(svc.receberFicha(codigo, fichaValida({ whatsapp: '(21) 3333-0102', consentimento: false }))).rejects.toThrow(
       BadRequestException,
     );
+    // o formulário antigo (com o nascimento): só o "18 ou mais" sai dele, a data não é guardada
+    await svc.receberFicha(codigo, fichaValida({ whatsapp: '(21) 3333-0101', maior_de_18: undefined, nascimento: '2012-01-01' }));
+    const [menor] = await q(`select id, maior_de_18, nascimento from candidato where tenant_id = $1 and telefone = '2133330101'`, [T]);
+    expect([menor.maior_de_18, menor.nascimento]).toEqual([false, null]);
+    await q(`delete from candidato where id = $1`, [menor.id]);
     const isca = await svc.receberFicha(codigo, fichaValida({ whatsapp: '(21) 3333-0103', site: 'http://spam' }));
     expect(isca.protocolo).toMatch(/^[A-Z2-9]{6}$/);
     expect(await svc.lista(T, lojaA)).toHaveLength(1);
@@ -351,7 +384,8 @@ descrever('vagas · página, ficha e base (Postgres)', () => {
       const r2 = await svc.receberFicha(codigo, fichaValida({ whatsapp: '(21) 3333-0151', nome: 'Paulo Gerente Teste', funcoes: ['supervisao'], tipo: 'fixa', escala: '5x2' }));
       const [{ id: id2 }] = await q(`select id from candidato where tenant_id = $1 and protocolo = $2`, [T, r2.protocolo]);
       fichas.push(id2);
-      await svc.mudarSituacao(gerente(), lojaA, id2, { situacao: 'aprovado' });
+      // Aprovado vem da decisão com o PIN (frente 1); aqui, direto no banco — o Contratar é o que se testa.
+      await q(`update candidato set situacao = 'aprovado' where id = $1`, [id2]);
       await expect(svc.contratar(comCadastros(), lojaA, id2)).rejects.toThrow(ForbiddenException);
       expect((await q(`select situacao, colaborador_id from candidato where id = $1`, [id2]))[0]).toEqual({ situacao: 'aprovado', colaborador_id: null });
       expect((await q(`select count(*)::int as n from colaborador where tenant_id = $1 and nome = 'Paulo Gerente Teste'`, [T]))[0].n).toBe(0);
@@ -392,7 +426,8 @@ descrever('vagas · página, ficha e base (Postgres)', () => {
       const tanto = await nova({ whatsapp: '(21) 3333-0162', nome: 'Carla Tanto Teste', tipo: 'fixa', escala: 'tanto' });
       // A pé, sem valor informado — aparece, fora da soma.
       const ape = await nova({ whatsapp: '(21) 3333-0163', nome: 'Davi Ape Teste', meio: ['pe'], conducoes: null, uber_motivo: '', valor_ida: '', valor_volta: '' });
-      for (const id of [doze, horista, tanto, ape]) await svc.mudarSituacao(gerente(), lojaA, id, { situacao: 'aprovado' });
+      // Aprovado vem da decisão com o PIN (frente 1); aqui, direto no banco — a conta da condução é o que se testa.
+      await q(`update candidato set situacao = 'aprovado' where id = any($1::uuid[])`, [[doze, horista, tanto, ape]]);
       // Contratado há 10 dias, com o colaborador na 5x2 (a jornada combinada vale sobre a escala da ficha): 22 dias.
       const [{ id: col }] = await q(`insert into colaborador (tenant_id, nome, jornada_tipo, unidade_id) values ($1, 'Eva Contratada Teste', '5x2', $2) returning id`, [T, lojaA]);
       colaboradores.push(col);
@@ -479,7 +514,7 @@ descrever('vagas · página, ficha e base (Postgres)', () => {
       const linhas1 = r1!.texto.split('\n');
       expect(linhas1[0]).toBe('Bom dia, Ana! Chegaram *3 fichas novas* nas Páginas de vagas das suas lojas desde ontem às 9h:');
       expect(linhas1.filter((l) => l.startsWith('• '))).toEqual([
-        '• Bruno S. — Chapeiro de lanche · 12x36 · 4,2 km · começa já · Loja A',
+        '• Bruno S. — Chapeiro de lanche · 12x36 · começa já · Loja A',
         '• Kaua P. — Chapeiro(a) · 5x2 · Loja B',
         '• Larissa M. — Auxiliar de cozinha · horista · Loja A',
       ]);
@@ -520,6 +555,19 @@ descrever('vagas · página, ficha e base (Postgres)', () => {
         await c.query(`reset timezone`).catch(() => {});
         c.release();
       }
+
+      // Frente 1: a pré-entrevista que ainda não terminou fica de fora; a que começou antes da janela e terminou dentro
+      // dela conta pela hora em que terminou (senão não sairia em resumo nenhum); a que terminou depois fica para amanhã.
+      const emCurso = await nova('(21) 3333-0176', 'Em Curso Teste', '2026-03-10 15:00', { funcoes: ['chapeiro'] });
+      await q(`update candidato set situacao = 'pre_entrevista' where id = $1`, [emCurso]);
+      const terminou = await nova('(21) 3333-0177', 'Rita Alves', '2026-03-10 08:50', { funcoes: ['chapeiro'], tipo: 'horista', dias: ['sex'] });
+      await q(`update candidato set pre_concluida_em = ('2026-03-10 09:10'::timestamp at time zone 'America/Sao_Paulo') where id = $1`, [terminou]);
+      const depois = await nova('(21) 3333-0178', 'Fora Concluida Teste', '2026-03-11 08:00', { funcoes: ['chapeiro'] });
+      await q(`update candidato set pre_concluida_em = ('2026-03-11 09:05'::timestamp at time zone 'America/Sao_Paulo') where id = $1`, [depois]);
+      const r3 = await relatorios.fichasDaPessoa(T, 'c', 't', devido);
+      expect(r3?.total).toBe(4);
+      expect(r3!.texto.split('\n').filter((l) => l.startsWith('• '))[0]).toBe('• Rita A. — Chapeiro de lanche · horista · Loja A');
+      expect(r3!.texto).not.toMatch(/Em C\.|Fora C\./);
     } finally {
       for (const id of fichas) await q(`delete from candidato where id = $1`, [id]).catch(() => {});
       await q(`update vaga_pagina set funcoes = $3::jsonb where tenant_id = $1 and unidade_id = $2`, [T, lojaA, JSON.stringify(paginaAntes)]);
@@ -669,6 +717,26 @@ descrever('vagas · página, ficha e base (Postgres)', () => {
       expect(r30.totais.fichas).toBe(r30.origens.reduce((s: number, o: any) => s + o.fichas, 0));
       const r90: any = await svc.aberturas(T, lojaA, 90);
       expect(de(r90, 'salao')).toMatchObject({ aberturas: 125, fichas: salaoAntes + 2 });
+
+      // Frente 1 (ERR-1811): a ficha da pré-entrevista. A que ainda responde não conta; a que começou há 40 dias e terminou
+      // hoje conta nos 30 dias (pela hora em que terminou), numa linha própria, sem aberturas e fora do "link sem origem".
+      const preAntes = de(await svc.aberturas(T, lojaA, 30), 'pre_entrevista')?.fichas ?? 0;
+      const semLinkAntes = de(r30, '').fichas;
+      for (const [tel, situacao, terminou] of [['21333301830', 'pre_entrevista', false], ['21333301840', 'novo', true]] as const) {
+        const [{ id }] = await q(
+          `insert into candidato (tenant_id, unidade_id, protocolo, situacao, telefone, origem, consentimento_em, consentimento_versao, expurgo_em,
+                                  recebido_em, pre_concluida_em)
+           values ($1, $2, $3, $4, $5, 'pre_entrevista', now(), 'teste', current_date + 30,
+                   now() - interval '40 days', case when $6::boolean then now() end)
+           returning id`,
+          [T, lojaA, `PRE-${randomUUID().slice(0, 8)}`, situacao, tel, terminou],
+        );
+        fichas.push(id);
+      }
+      const comPre: any = await svc.aberturas(T, lojaA, 30);
+      expect(de(comPre, 'pre_entrevista')).toMatchObject({ nome: 'Pré-entrevista no WhatsApp', tipo: 'conversa', aberturas: 0, fichas: preAntes + 1 });
+      expect(de(comPre, '').fichas).toBe(semLinkAntes);
+      expect(comPre.totais.fichas).toBe(comPre.origens.reduce((s: number, o: any) => s + o.fichas, 0));
       // Período fora da lista vira 30; os ajustes pedem uma loja; outra empresa não vê nada desta.
       expect((await svc.aberturas(T, lojaA, '365')).dias).toBe(30);
       await expect(svc.aberturas(T, null, 30)).rejects.toThrow(BadRequestException);
@@ -990,39 +1058,63 @@ descrever('vagas · página, ficha e base (Postgres)', () => {
       expect(conferencia.filter((l: any) => l.ok !== true)).toEqual([]);
     });
 
-    it('mede depois de gravar: a lista e a ficha mostram km e minutos; o mesmo endereço no reenvio mantém, outro zera', async () => {
-      await svc.receberFicha(codigo, fichaValida({ whatsapp: '(21) 3333-0301' }));
-      const id = await idDe('(21) 3333-0301');
-      expect(await daLista(id)).toMatchObject({ distanciaKm: null, minutosCarro: null, distanciaMedindo: true, distanciaFalha: null });
-      expect(localizar).not.toHaveBeenCalled(); // o candidato não espera pela medida
+    // CI-14 (frente 1 da contratação): a ficha nova não pede o endereço — só o bairro — e a tela não mostra a distância. A
+    // rotina segue medindo só a ficha ANTIGA, que ainda tem o endereço guardado (até o expurgo dela), e nada disso sai na lista
+    // nem na ficha. O endereço antigo é posto direto no banco (o formulário não manda mais).
+    const comEnderecoAntigo = async (id: string, numero = '120') =>
+      q(
+        `update candidato set cep = '20000-000', rua = 'Rua Teste', numero = $2, cidade = 'Rio de Janeiro – RJ', distancia_em = null,
+                distancia_km = null, minutos_carro = null, distancia_falha = null, distancia_tentativas = 0, distancia_tentada_em = null
+          where id = $1`,
+        [id, numero],
+      );
+    const semDistanciaNaTela = async (id: string) => {
+      const l: any = await daLista(id);
+      for (const k of ['distanciaKm', 'minutosCarro', 'distanciaMedindo', 'distanciaFalha', 'cidade', 'cep', 'rua', 'numero']) expect(l).not.toHaveProperty(k);
+      const f: any = await svc.ficha(T, lojaA, id);
+      for (const k of ['distancia', 'endereco', 'cep', 'rua', 'numero', 'cidade', 'nascimento', 'idade', 'sexo']) expect(f).not.toHaveProperty(k);
+    };
+    const distanciaNoBanco = async (id: string) =>
+      (await q(`select distancia_km::float8 as km, minutos_carro as minutos, distancia_falha as falha, distancia_tentativas as tentativas from candidato where id = $1`, [id]))[0];
 
+    it('a ficha nova (CI-14) não tem endereço: a rotina não mede, e nem a lista nem a ficha falam de distância', async () => {
+      await svc.receberFicha(codigo, fichaValida({ whatsapp: '(21) 3333-0300' }));
+      const id = await idDe('(21) 3333-0300');
+      const [c] = await q(`select cep, rua, numero, cidade, nascimento, sexo, bairro from candidato where id = $1`, [id]);
+      expect(c).toEqual({ cep: null, rua: null, numero: null, cidade: null, nascimento: null, sexo: null, bairro: 'Centro' });
       await medirTudo();
-      expect(rota).toHaveBeenCalledWith(PONTO_DO_CANDIDATO, PONTO_DA_LOJA);
-      expect(await daLista(id)).toMatchObject({ distanciaKm: 12.3, minutosCarro: 25, distanciaMedindo: false, distanciaFalha: null });
-      expect((await svc.ficha(T, lojaA, id)).distancia).toMatchObject({ km: 12.3, minutos: 25, falha: null, medindo: false });
-      const [p] = await q(`select lat, lng from candidato where id = $1`, [id]);
-      expect([p.lat, p.lng]).toEqual([PONTO_DO_CANDIDATO.lat, PONTO_DO_CANDIDATO.lng]);
-
-      await svc.receberFicha(codigo, fichaValida({ whatsapp: '(21) 3333-0301' })); // mesmo endereço
-      expect((await svc.ficha(T, lojaA, id)).distancia).toMatchObject({ km: 12.3, medindo: false });
-      await svc.receberFicha(codigo, fichaValida({ whatsapp: '(21) 3333-0301', numero: '999' })); // outro endereço
-      expect((await svc.ficha(T, lojaA, id)).distancia).toMatchObject({ km: null, minutos: null, medindo: true });
-      await medirTudo();
-      expect((await svc.ficha(T, lojaA, id)).distancia).toMatchObject({ km: 12.3, medindo: false });
+      expect(localizar).not.toHaveBeenCalled();
+      expect(await distanciaNoBanco(id)).toMatchObject({ km: null, tentativas: 0 });
+      await semDistanciaNaTela(id);
     });
 
-    it('sem o ponto da loja: o motivo aparece, para em 3 tentativas; "Medir de novo" depois do ponto mede na hora', async () => {
+    it('a ficha antiga, com o endereço guardado, ainda é medida — só no banco; o reenvio pela ficha nova não zera a medida', async () => {
+      await svc.receberFicha(codigo, fichaValida({ whatsapp: '(21) 3333-0301' }));
+      const id = await idDe('(21) 3333-0301');
+      await comEnderecoAntigo(id);
+      await medirTudo();
+      expect(rota).toHaveBeenCalledWith(PONTO_DO_CANDIDATO, PONTO_DA_LOJA);
+      expect(await distanciaNoBanco(id)).toMatchObject({ km: 12.3, minutos: 25, falha: null });
+      const [p] = await q(`select lat, lng from candidato where id = $1`, [id]);
+      expect([p.lat, p.lng]).toEqual([PONTO_DO_CANDIDATO.lat, PONTO_DO_CANDIDATO.lng]);
+      await semDistanciaNaTela(id);
+      // o reenvio pela ficha nova não traz endereço: o guardado e a medida ficam (somem com o expurgo)
+      await svc.receberFicha(codigo, fichaValida({ whatsapp: '(21) 3333-0301', numero: '999', cep: '21000-000' }));
+      expect(await distanciaNoBanco(id)).toMatchObject({ km: 12.3 });
+      expect((await q(`select numero from candidato where id = $1`, [id]))[0].numero).toBe('120');
+    });
+
+    it('sem o ponto da loja: o motivo fica no banco, para em 3 tentativas; "Medir de novo" depois do ponto mede na hora', async () => {
       await q(`update cardapio_config set end_lat = null, end_lng = null where tenant_id = $1 and unidade_id = $2`, [T, lojaA]);
       try {
         await svc.receberFicha(codigo, fichaValida({ whatsapp: '(21) 3333-0302' }));
         const id = await idDe('(21) 3333-0302');
+        await comEnderecoAntigo(id);
         for (let i = 0; i < 4; i++) {
           await medirTudo();
           await q(`update candidato set distancia_tentada_em = now() - interval '1 hour' where id = $1`, [id]); // passa a espera
         }
-        const [t] = await q(`select distancia_tentativas from candidato where id = $1`, [id]);
-        expect(t.distancia_tentativas).toBe(3);
-        expect(await daLista(id)).toMatchObject({ distanciaKm: null, distanciaFalha: 'sem_ponto_da_loja', distanciaMedindo: false });
+        expect(await distanciaNoBanco(id)).toMatchObject({ km: null, falha: 'sem_ponto_da_loja', tentativas: 3 });
         expect(localizar).not.toHaveBeenCalled(); // sem a loja no mapa nem busca o endereço
 
         await q(`update cardapio_config set end_lat = $3, end_lng = $4 where tenant_id = $1 and unidade_id = $2`, [T, lojaA, PONTO_DA_LOJA.lat, PONTO_DA_LOJA.lng]);
@@ -1036,30 +1128,393 @@ descrever('vagas · página, ficha e base (Postgres)', () => {
     it('endereço que o mapa não acha e mapa fora: cada um com o seu motivo (o ponto achado fica)', async () => {
       localizar.mockResolvedValueOnce(null);
       await svc.receberFicha(codigo, fichaValida({ whatsapp: '(21) 3333-0303' }));
+      const id3 = await idDe('(21) 3333-0303');
+      await comEnderecoAntigo(id3);
       await medirTudo();
-      expect(await daLista(await idDe('(21) 3333-0303'))).toMatchObject({ distanciaKm: null, distanciaFalha: 'endereco_nao_achado', distanciaMedindo: true });
+      expect(await distanciaNoBanco(id3)).toMatchObject({ km: null, falha: 'endereco_nao_achado' });
 
       rota.mockResolvedValueOnce(null);
       await svc.receberFicha(codigo, fichaValida({ whatsapp: '(21) 3333-0304' }));
-      await medirTudo();
       const id = await idDe('(21) 3333-0304');
-      expect(await daLista(id)).toMatchObject({ distanciaKm: null, distanciaFalha: 'mapa_fora' });
+      await comEnderecoAntigo(id);
+      await medirTudo();
+      expect(await distanciaNoBanco(id)).toMatchObject({ km: null, falha: 'mapa_fora' });
       const [p] = await q(`select lat from candidato where id = $1`, [id]);
       expect(p.lat).toBe(PONTO_DO_CANDIDATO.lat);
     });
 
-    it('o candidato muda o endereço enquanto a rotina mede: a medida do endereço velho não grava', async () => {
+    it('o endereço muda enquanto a rotina mede: a medida do endereço velho não grava', async () => {
       await svc.receberFicha(codigo, fichaValida({ whatsapp: '(21) 3333-0305' }));
       const id = await idDe('(21) 3333-0305');
+      await comEnderecoAntigo(id);
       localizar.mockImplementationOnce(async () => {
-        await svc.receberFicha(codigo, fichaValida({ whatsapp: '(21) 3333-0305', numero: '777' })); // reenvio no meio
+        await q(`update candidato set numero = '777' where id = $1`, [id]); // mudou no meio
         return PONTO_DO_CANDIDATO;
       });
       await svc.medirPendentes(50);
-      expect((await svc.ficha(T, lojaA, id)).distancia).toMatchObject({ km: null, falha: null, medindo: true });
+      expect(await distanciaNoBanco(id)).toMatchObject({ km: null, falha: null });
+      await q(`update candidato set distancia_tentada_em = now() - interval '1 hour' where id = $1`, [id]); // passa a espera
       await medirTudo(); // a rotina mede o endereço novo
       const [c] = await q(`select numero, distancia_km::float8 as km from candidato where id = $1`, [id]);
       expect([c.numero, c.km]).toEqual(['777', 12.3]);
+    });
+  });
+
+  // ── Frente 1 da contratação (migs 580 e 581): a decisão com o PIN, o retorno ao candidato, a lista com a pré-entrevista,
+  // "Já respondi", o banco de talentos da ficha pública e o expurgo. Na MESMA spec que já aplica a cadeia só da nuvem das
+  // vagas (ERR-451): nada de outra spec reaplicando a 389. O envio do WhatsApp é de mentira (o retorno sai depois do commit).
+  describe('frente 1 · a decisão sobre o candidato', () => {
+    let decisoes: DecisaoService;
+    const cloud = { enviarTexto: jest.fn(async () => ({})), enviarOpcoes: jest.fn(async () => ({})) };
+    const evolution = { enviar: jest.fn(async () => ({})) };
+    const gente: Record<string, string> = {};
+    const vagas: Record<string, string> = {};
+    const fichas: string[] = [];
+    const PIN = { Paula: '2468', Sara: '1357', Rui: '8642' };
+    const quem = (nome: keyof typeof PIN, categoria = 'gerente') => ({ tenantId: T, colaboradorId: gente[nome], categoria, nome }) as any;
+    const erro = (p: Promise<unknown>) => p.then(() => null, (e: any) => e);
+    const status = (e: any) => (e?.getStatus ? e.getStatus() : null);
+    const corpo = (e: any) => (e?.getResponse ? e.getResponse() : null);
+    let tel = 500;
+    // Uma ficha pronta para decidir: a da página, com as respostas da pré-entrevista postas direto no banco.
+    const ficha = async (o: { situacao?: string; maior?: boolean; turno?: string; banco?: boolean; loja?: string } = {}) => {
+      tel += 1;
+      const numero = `213333${String(tel).padStart(4, '0')}`;
+      await svc.receberFicha(codigo, fichaValida({ whatsapp: numero, nome: `Carla Decisao ${tel} Teste`, banco: o.banco === true }));
+      const [{ id }] = await q(`select id from candidato where tenant_id = $1 and telefone = $2`, [T, numero]);
+      await q(`update candidato set situacao = $2, maior_de_18 = $3, turno = $4, unidade_id = $5 where id = $1`, [
+        id, o.situacao ?? 'analise', o.maior ?? true, o.turno ?? 'dia', o.loja ?? lojaA,
+      ]);
+      fichas.push(id);
+      return { id: id as string, telefone: numero };
+    };
+    const naJanela = (telefone: string) =>
+      q(`insert into whatsapp_mensagem (tenant_id, telefone, direcao, texto) values ($1, $2, 'entrada', 'oi')`, [T, `55${telefone}`]);
+    const daDecisao = async (candidato: string) =>
+      (await q(`select decisao, motivo, vaga_id, retorno, decidido_por_nome, expurgo_em::text as expurgo from candidato_decisao where candidato_id = $1 order by decidido_em`, [candidato]));
+    const zerarTravas = () => q(`delete from senha_tentativa where chave like $1`, [`%${T}%`]);
+
+    beforeAll(async () => {
+      decisoes = new DecisaoService(db, {
+        registrar: async (e: any) => void auditoria.push(e),
+        registrarNaTransacao: async (_tx: any, e: any) => void auditoria.push(e),
+      } as any, cloud as any, evolution as any);
+      for (const [nome, cat] of [['Paula', 'gerente'], ['Sara', 'supervisao'], ['Rui', 'gerente']] as const) {
+        const [{ id: f }] = await q(`insert into funcao (tenant_id, nome, categoria) values ($1, $2, $3) returning id`, [T, `F decisao ${nome}`, cat]);
+        const [{ id }] = await q(
+          `insert into colaborador (tenant_id, nome, funcao_id, unidade_id, pin_hash, status) values ($1, $2, $3, $4, $5, 'ativo') returning id`,
+          [T, `${nome} Teste`, f, lojaA, await bcrypt.hash(PIN[nome], 4)],
+        );
+        gente[nome] = id;
+      }
+      const vaga = async (loja: string, escala: '12x36' | '5x2', entrada: string, saida: string) =>
+        (await q(
+          `insert into vaga (tenant_id, unidade_id, funcao_nome, escala, dias, primeiro_dia, entrada, saida, intervalo_min, salario_mes, divisor, hora_valor)
+           values ($1, $2, $3, $4, $5::text[], $6::date, $7::time, $8::time, 60, 2100, 220, 9.55) returning id`,
+          [T, loja, escala === '5x2' ? 'Atendimento (salão)' : 'Chapeiro(a)', escala, escala === '5x2' ? ['seg', 'ter', 'qua', 'qui', 'sex'] : [],
+            escala === '12x36' ? hojeISO() : null, entrada, saida],
+        ))[0].id as string;
+      vagas.noite12 = await vaga(lojaA, '12x36', '19:00', '07:00');
+      vagas.dia5 = await vaga(lojaA, '5x2', '08:00', '16:20');
+      vagas.outraLoja = await vaga(lojaB, '12x36', '07:00', '19:00');
+      // o WhatsApp da empresa pela API oficial (a janela de 24 h conta pela conversa guardada)
+      await q(
+        `insert into cardapio_config (tenant_id, unidade_id, token, ativo, provedor, wa_cloud_phone_id) values ($1, null, $2, true, 'cloud', $3)`,
+        [T, `tok-vagas-emp-${randomUUID()}`, `phone-${randomUUID()}`],
+      );
+    });
+    beforeEach(async () => {
+      cloud.enviarTexto.mockClear();
+      cloud.enviarOpcoes.mockClear();
+      evolution.enviar.mockClear();
+      await zerarTravas();
+    });
+    afterAll(async () => {
+      await zerarTravas().catch(() => {});
+      await q(`delete from candidato_decisao where tenant_id = $1`, [T]).catch(() => {});
+      for (const id of fichas) await q(`delete from candidato where id = $1`, [id]).catch(() => {});
+      await q(`delete from vaga where tenant_id = $1`, [T]).catch(() => {});
+      await q(`delete from cardapio_config where tenant_id = $1 and unidade_id is null`, [T]).catch(() => {});
+      for (const id of Object.values(gente)) await q(`delete from colaborador where id = $1`, [id]).catch(() => {});
+      await q(`delete from funcao where tenant_id = $1 and nome like 'F decisao %'`, [T]).catch(() => {});
+    });
+
+    it('a 580 é idempotente (forçada aqui; a 581, na vaga-clt-pg)', async () => {
+      await aplicar('580_pre_entrevista.sql', true);
+    });
+
+    it('intermitente: a decisão, a ficha em Aprovado, o histórico e a auditoria numa vez; o retorno sai na janela de 24 h', async () => {
+      const f = await ficha();
+      await naJanela(f.telefone);
+      auditoria.length = 0;
+      const r: any = await decisoes.decidir(quem('Paula'), lojaA, f.id, { decisao: 'intermitente', pin: PIN.Paula });
+      expect(r).toMatchObject({ ok: true, repetida: false, decisao: { decisao: 'intermitente', motivo: null, vagaId: null, situacao: 'aprovado', decididoPorNome: 'Paula Teste', retorno: 'enviado' } });
+      const [d] = await daDecisao(f.id);
+      const [{ esperado }] = await q(`select (($1::date + interval '2 years')::date)::text as esperado`, [hojeISO()]);
+      expect(d).toEqual({ decisao: 'intermitente', motivo: null, vaga_id: null, retorno: 'enviado', decidido_por_nome: 'Paula Teste', expurgo: esperado });
+      const [c] = await q(`select situacao, decisao, decisao_id from candidato where id = $1`, [f.id]);
+      expect([c.situacao, c.decisao, c.decisao_id]).toEqual(['aprovado', 'intermitente', r.decisao.id]);
+      const ev = await q(`select tipo, de, para, texto, autor_nome from candidato_evento where candidato_id = $1 and tipo in ('decisao', 'comunicacao') order by criado_em, id`, [f.id]);
+      expect(ev.map((e) => [e.tipo, e.de, e.para, e.texto])).toEqual([
+        ['decisao', 'analise', 'aprovado', 'Decisão: seguir — Intermitente.'],
+        ['comunicacao', null, null, 'Retorno da decisão enviado pelo WhatsApp.'],
+      ]);
+      expect(auditoria.map((a) => [a.acao, a.atorId, a.detalhe.decisao, a.detalhe.para])).toEqual([['candidato.decisao', gente.Paula, 'intermitente', 'aprovado']]);
+      expect(cloud.enviarTexto).toHaveBeenCalledTimes(1);
+      const [[tenant, para, texto]] = cloud.enviarTexto.mock.calls as any[];
+      expect([tenant, para]).toEqual([T, `55${f.telefone}`]);
+      expect(texto).toContain('Boa notícia: Paula, gerente da loja, quer seguir com você no trabalho intermitente');
+      // a ficha mostra a decisão que vale, sem link (o retorno saiu)
+      const g: any = await svc.ficha(T, lojaA, f.id);
+      expect(g.decisaoVale).toBe(true);
+      expect(g.decisoes.map((x: any) => [x.decisao, x.retorno, x.link])).toEqual([['intermitente', 'enviado', null]]);
+    });
+
+    it('o duplo toque devolve a decisão gravada; outra decisão depois é 409 — não volta atrás', async () => {
+      const f = await ficha();
+      const um: any = await decisoes.decidir(quem('Paula'), lojaA, f.id, { decisao: 'nao_seguir', motivo: 'horario', pin: PIN.Paula });
+      const dois: any = await decisoes.decidir(quem('Paula'), lojaA, f.id, { decisao: 'nao_seguir', motivo: 'horario', pin: PIN.Paula });
+      expect(dois).toMatchObject({ repetida: true, decisao: { id: um.decisao.id, decisao: 'nao_seguir', motivo: 'horario' } });
+      expect(await daDecisao(f.id)).toHaveLength(1);
+      const outra = await erro(decisoes.decidir(quem('Paula'), lojaA, f.id, { decisao: 'intermitente', pin: PIN.Paula }));
+      expect(outra).toBeInstanceOf(ConflictException);
+      expect(corpo(outra).code).toBe('DECISAO_JA_GRAVADA');
+      // nem o PATCH da situação mexe na ficha decidida
+      await expect(svc.mudarSituacao(gerente(), lojaA, f.id, { situacao: 'analise' })).rejects.toThrow(ConflictException);
+      expect((await q(`select situacao from candidato where id = $1`, [f.id]))[0].situacao).toBe('reprovado');
+    });
+
+    it('não seguir: sem o banco vai a Não seguiu, com o banco fica no Banco de talentos; o retorno leva "Pedir explicação"', async () => {
+      const sem = await ficha();
+      const com = await ficha({ banco: true });
+      for (const f of [sem, com]) await naJanela(f.telefone);
+      await decisoes.decidir(quem('Paula'), lojaA, sem.id, { decisao: 'nao_seguir', motivo: 'vaga_preenchida', pin: PIN.Paula });
+      await decisoes.decidir(quem('Paula'), lojaA, com.id, { decisao: 'nao_seguir', motivo: 'vaga_preenchida', pin: PIN.Paula });
+      const sit = await q(`select id, situacao from candidato where id = any($1::uuid[])`, [[sem.id, com.id]]);
+      expect(Object.fromEntries(sit.map((s) => [s.id, s.situacao]))).toEqual({ [sem.id]: 'reprovado', [com.id]: 'banco' });
+      expect(cloud.enviarOpcoes).toHaveBeenCalledTimes(2);
+      const [, , texto, botoes] = (cloud.enviarOpcoes.mock.calls as any[])[1];
+      expect(botoes).toEqual([{ id: 'pre:explicar', titulo: 'Pedir explicação' }]);
+      expect(texto).toContain('Motivo: a vaga foi preenchida. Quem decidiu foi uma pessoa: Paula, gerente da loja.');
+      expect(texto).toContain('Você está no banco de talentos');
+    });
+
+    it('vaga CLT: só a aberta da loja da ficha e da escala escolhida; a escolhida fica na ficha', async () => {
+      const f = await ficha();
+      const semVaga = async (dto: any) => {
+        const e = await erro(decisoes.decidir(quem('Paula'), lojaA, f.id, { ...dto, pin: PIN.Paula }));
+        expect(e).toBeInstanceOf(BadRequestException);
+        return corpo(e).code;
+      };
+      expect(await semVaga({ decisao: 'clt_12x36', vagaId: vagas.outraLoja })).toBe('DECISAO_SEM_VAGA'); // outra loja
+      expect(await semVaga({ decisao: 'clt_5x2', vagaId: vagas.noite12 })).toBe('DECISAO_SEM_VAGA'); // outra escala
+      expect(await semVaga({ decisao: 'clt_5x2', vagaId: randomUUID() })).toBe('DECISAO_SEM_VAGA'); // não existe
+      expect(await semVaga({ decisao: 'clt_5x2' })).toBe('DECISAO_INVALIDA'); // sem a vaga
+      // as recusas de regra não gastam a vez do PIN
+      expect(await q(`select 1 from senha_tentativa where chave like $1`, [`%${gente.Paula}%`])).toEqual([]);
+      const r: any = await decisoes.decidir(quem('Paula'), lojaA, f.id, { decisao: 'clt_5x2', vagaId: vagas.dia5, pin: PIN.Paula });
+      expect(r.decisao).toMatchObject({ decisao: 'clt_5x2', vagaId: vagas.dia5, situacao: 'aprovado', retorno: 'fora_da_janela' });
+      expect((await q(`select vaga_id, decisao from candidato where id = $1`, [f.id]))[0]).toEqual({ vaga_id: vagas.dia5, decisao: 'clt_5x2' });
+      expect((await q(`select texto from candidato_evento where candidato_id = $1 and tipo = 'decisao'`, [f.id]))[0].texto).toBe('Decisão: seguir — Vaga CLT 5x2 (Atendimento (salão)).');
+    });
+
+    it('CI-17 nos 3 casos: a menor de 18 com o turno da noite, na página de 18 anos ou na vaga da noite — só "Não seguir" com "Impedimento legal"', async () => {
+      const travada = async (id: string, dto: any) => {
+        const e = await erro(decisoes.decidir(quem('Paula'), lojaA, id, { ...dto, pin: PIN.Paula }));
+        return e ? corpo(e).code : 'gravou';
+      };
+      await q(`update vaga_pagina set idade_minima = 16 where tenant_id = $1 and unidade_id = $2`, [T, lojaA]);
+      try {
+        const noite = await ficha({ maior: false, turno: 'noite' });
+        expect(await travada(noite.id, { decisao: 'intermitente' })).toBe('DECISAO_TRAVADA_IDADE');
+        expect(await travada(noite.id, { decisao: 'nao_seguir', motivo: 'horario' })).toBe('DECISAO_TRAVADA_IDADE');
+        const dia = await ficha({ maior: false, turno: 'dia' });
+        expect(await travada(dia.id, { decisao: 'clt_12x36', vagaId: vagas.noite12 })).toBe('DECISAO_TRAVADA_IDADE'); // a vaga da noite
+        expect(await travada(dia.id, { decisao: 'clt_5x2', vagaId: vagas.dia5 })).toBe('gravou'); // de dia, a página de 16: pode
+        await q(`update vaga_pagina set idade_minima = 18 where tenant_id = $1 and unidade_id = $2`, [T, lojaA]);
+        const pagina18 = await ficha({ maior: false, turno: 'dia' });
+        expect(await travada(pagina18.id, { decisao: 'intermitente' })).toBe('DECISAO_TRAVADA_IDADE');
+        // a tela mostra a trava (a mesma regra)
+        expect(((await svc.ficha(T, lojaA, noite.id)) as any).travaDoIntermitente).toBe(true);
+        expect(await travada(noite.id, { decisao: 'nao_seguir', motivo: 'impedimento_legal' })).toBe('gravou');
+        // 18 ou mais na mesma vaga da noite: segue
+        const maior = await ficha({ maior: true, turno: 'noite' });
+        expect(await travada(maior.id, { decisao: 'clt_12x36', vagaId: vagas.noite12 })).toBe('gravou');
+      } finally {
+        await q(`update vaga_pagina set idade_minima = 18 where tenant_id = $1 and unidade_id = $2`, [T, lojaA]);
+      }
+    });
+
+    it('o PIN: errado conta por pessoa e a 6ª vez trava com 423 (mesmo certo); supervisão não decide; outra empresa ou loja: 404', async () => {
+      const f = await ficha();
+      for (let i = 0; i < 5; i++) {
+        const e = await erro(decisoes.decidir(quem('Rui'), lojaA, f.id, { decisao: 'intermitente', pin: '0000' }));
+        expect([status(e), e?.message]).toEqual([403, 'PIN inválido.']);
+      }
+      const travado = await erro(decisoes.decidir(quem('Rui'), lojaA, f.id, { decisao: 'intermitente', pin: PIN.Rui }));
+      expect([status(travado), corpo(travado).code]).toEqual([423, 'SENHA_TRAVADA']);
+      expect(await daDecisao(f.id)).toEqual([]); // nada gravado
+      // a trava é da pessoa: a Paula decide
+      expect((await decisoes.decidir(quem('Paula'), lojaA, f.id, { decisao: 'intermitente', pin: PIN.Paula })).ok).toBe(true);
+
+      const g = await ficha();
+      // supervisão pela porta: o serviço confere o nível de novo (V96)
+      const sup = await erro(decisoes.decidir(quem('Sara', 'supervisao'), lojaA, g.id, { decisao: 'intermitente', pin: PIN.Sara }));
+      expect([status(sup), sup?.message]).toEqual([403, 'Só o presidente e o gerente decidem sobre o candidato.']);
+      // o token dizendo gerente, o cadastro dizendo supervisão: o PIN recusa
+      const supComoGerente = await erro(decisoes.decidir(quem('Sara'), lojaA, g.id, { decisao: 'intermitente', pin: PIN.Sara }));
+      expect([status(supComoGerente), supComoGerente?.message]).toEqual([403, 'Só gerente e presidente respondem. Chame o gerente.']);
+      expect(await daDecisao(g.id)).toEqual([]);
+      // outra empresa, outra loja ou id inválido: 404
+      await expect(decisoes.decidir({ ...quem('Paula'), tenantId: T2 }, null, g.id, { decisao: 'intermitente', pin: PIN.Paula })).rejects.toThrow(NotFoundException);
+      await expect(decisoes.decidir(quem('Paula'), lojaB, g.id, { decisao: 'intermitente', pin: PIN.Paula })).rejects.toThrow(NotFoundException);
+      await expect(decisoes.decidir(quem('Paula'), lojaA, 'x', { decisao: 'intermitente', pin: PIN.Paula })).rejects.toThrow(NotFoundException);
+    });
+
+    it('a pré-entrevista em andamento e a ficha já aprovada não se decidem (409); o PATCH recusa as situações de outra porta', async () => {
+      const pre = await ficha({ situacao: 'pre_entrevista' });
+      const e = await erro(decisoes.decidir(quem('Paula'), lojaA, pre.id, { decisao: 'intermitente', pin: PIN.Paula }));
+      expect([status(e), corpo(e).code, corpo(e).message]).toEqual([409, 'DECISAO_FORA_DA_SITUACAO', 'A pré-entrevista ainda não terminou: a decisão vem depois da última resposta.']);
+      const aprovada = await ficha({ situacao: 'aprovado' });
+      expect(corpo(await erro(decisoes.decidir(quem('Paula'), lojaA, aprovada.id, { decisao: 'intermitente', pin: PIN.Paula }))).code).toBe('DECISAO_FORA_DA_SITUACAO');
+      const g = await ficha();
+      for (const s of ['aprovado', 'reprovado', 'contratado', 'pre_entrevista']) {
+        const r = await erro(svc.mudarSituacao(gerente(), lojaA, g.id, { situacao: s }));
+        expect([status(r), corpo(r).code]).toEqual([400, 'SITUACAO_POR_OUTRA_PORTA']);
+      }
+      await expect(svc.mudarSituacao(gerente(), lojaA, pre.id, { situacao: 'analise' })).rejects.toThrow(ConflictException);
+      expect((await q(`select situacao from candidato where id = $1`, [g.id]))[0].situacao).toBe('analise');
+    });
+
+    it('o retorno: fora da janela vira link na ficha; com a equipe na conversa não sai; pelo QR Code só com a pré-entrevista nas 24 h; falhou, link', async () => {
+      // fora da janela (API oficial sem conversa nas 24 h)
+      const fora = await ficha();
+      const r1: any = await decisoes.decidir(quem('Paula'), lojaA, fora.id, { decisao: 'nao_seguir', motivo: 'horario', pin: PIN.Paula });
+      expect(r1.decisao.retorno).toBe('fora_da_janela');
+      const link = ((await svc.ficha(T, lojaA, fora.id)) as any).decisoes[0].link as string;
+      expect(link.startsWith(`https://wa.me/55${fora.telefone}?text=`)).toBe(true);
+      expect(decodeURIComponent(link.split('text=')[1])).toContain('é só pedir explicação por aqui.');
+
+      // alguém da equipe na conversa: a pessoa decide como dar a notícia
+      const equipe = await ficha();
+      await naJanela(equipe.telefone);
+      await q(`insert into robo_pausa (tenant_id, telefone, telefone_chave, ate, motivo) values ($1, $2, $3, now() + interval '1 hour', 'manual')`, [
+        T, `55${equipe.telefone}`, chaveTelefone(equipe.telefone),
+      ]);
+      const r2: any = await decisoes.decidir(quem('Paula'), lojaA, equipe.id, { decisao: 'intermitente', pin: PIN.Paula });
+      expect(r2.decisao.retorno).toBe('equipe_na_conversa');
+      expect(cloud.enviarTexto).not.toHaveBeenCalled();
+
+      // o envio que falha: marcado, com o link
+      const falha = await ficha();
+      await naJanela(falha.telefone);
+      cloud.enviarTexto.mockRejectedValueOnce(new Error('Meta fora'));
+      const r3: any = await decisoes.decidir(quem('Paula'), lojaA, falha.id, { decisao: 'intermitente', pin: PIN.Paula });
+      expect(r3.decisao.retorno).toBe('falhou');
+      expect(((await svc.ficha(T, lojaA, falha.id)) as any).decisoes[0].link).toMatch(/^https:\/\/wa\.me\//);
+
+      // pela conexão por QR Code: só com a pré-entrevista nas últimas 24 h (a conversa da Evolution não fica no Regem)
+      await q(`update cardapio_config set provedor = 'evolution' where tenant_id = $1 and unidade_id is null`, [T]);
+      try {
+        const semPre = await ficha();
+        expect(((await decisoes.decidir(quem('Paula'), lojaA, semPre.id, { decisao: 'intermitente', pin: PIN.Paula })) as any).decisao.retorno).toBe('fora_da_janela');
+        const comPre = await ficha();
+        await q(`insert into pre_entrevista (tenant_id, unidade_id, telefone, candidato_id, passo, canal, situacao, expurgo_em) values ($1, $2, $3, $4, 'fim', 'evolution', 'concluida', $5::date + 90)`, [
+          T, lojaA, comPre.telefone, comPre.id, hojeISO(),
+        ]);
+        const r4: any = await decisoes.decidir(quem('Paula'), lojaA, comPre.id, { decisao: 'nao_seguir', motivo: 'horario', pin: PIN.Paula });
+        expect(r4.decisao.retorno).toBe('enviado');
+        const [[, para, texto]] = evolution.enviar.mock.calls as any[];
+        expect(para).toBe(`55${comPre.telefone}`);
+        expect(texto).toContain('Pedir explicação'); // o botão vira opção numerada
+      } finally {
+        await q(`update cardapio_config set provedor = 'cloud' where tenant_id = $1 and unidade_id is null`, [T]);
+      }
+    });
+
+    it('a lista: "Em pré-entrevista" com o contato mascarado, a pergunta em que parou e as pendências; nada de idade nem endereço', async () => {
+      const [{ id }] = await q(
+        `insert into candidato (tenant_id, unidade_id, protocolo, telefone, situacao, origem, consentimento_em, consentimento_versao, expurgo_em,
+                                maior_de_18, turno, ctps_digital, volta_noite)
+         values ($1, $2, $3, '21912345678', 'pre_entrevista', 'pre_entrevista', now(), 'pre-entrevista-v1', $4::date + 90, false, 'noite', 'nao_tem', 'nao_sei')
+         returning id`,
+        [T, lojaA, `PRE${String(Date.now()).slice(-3)}`, hojeISO()],
+      );
+      fichas.push(id);
+      await q(`insert into pre_entrevista (tenant_id, unidade_id, telefone, candidato_id, passo, canal, expurgo_em) values ($1, $2, '21912345678', $3, 'tempo', 'cloud', $4::date + 90)`, [
+        T, lojaA, id, hojeISO(),
+      ]);
+      const l: any = (await svc.lista(T, lojaA)).find((x: any) => x.id === id);
+      expect(l).toMatchObject({ situacao: 'pre_entrevista', nome: null, telefone: null, contato: '(21) 9****-5678', parouNa: 10, preCompleta: false });
+      expect(l.pendencias.map((p: any) => p.codigo)).toEqual(expect.arrayContaining(['menor_noite', 'sem_ctps']));
+      for (const k of ['idade', 'nascimento', 'sexo', 'bairro', 'cep', 'cidade', 'distanciaKm', 'maiorDe18']) expect(l).not.toHaveProperty(k);
+      const f: any = await svc.ficha(T, lojaA, id);
+      expect([f.parouNa, f.contato, f.maiorDe18, f.travaDoIntermitente]).toEqual([10, '(21) 9****-5678', false, true]);
+      expect(JSON.stringify(f.pendencias)).toEqual(JSON.stringify(l.pendencias)); // a mesma regra na lista e na gaveta (V74)
+    });
+
+    it('"Já respondi": só com o pedido aberto, uma vez; o histórico e a auditoria', async () => {
+      const f = await ficha();
+      await expect(svc.pessoaRespondida(gerente(), lojaA, f.id)).rejects.toThrow(ConflictException);
+      await q(`update candidato set pessoa_pedida_em = now(), pessoa_pedida_motivo = 'explicacao' where id = $1`, [f.id]);
+      expect(((await svc.ficha(T, lojaA, f.id)) as any).pessoa.aberta).toBe(true);
+      auditoria.length = 0;
+      const r = await svc.pessoaRespondida(gerente(), lojaA, f.id);
+      expect(r.ok).toBe(true);
+      await svc.pessoaRespondida(gerente(), lojaA, f.id); // o segundo toque não grava de novo
+      expect(auditoria.map((a) => a.acao)).toEqual(['candidato.pessoa_respondida']);
+      expect((await q(`select texto from candidato_evento where candidato_id = $1 and tipo = 'pessoa'`, [f.id])).map((e) => e.texto)).toEqual(['Explicação da decisão dada pela loja']);
+      expect(((await svc.ficha(T, lojaA, f.id)) as any).pessoa.aberta).toBe(false);
+      await expect(svc.pessoaRespondida(gerente(T2), null, f.id)).rejects.toThrow(NotFoundException);
+    });
+
+    it('a conversa da ficha: sem o leitor do WhatsApp diz "não li", nunca "sem mensagens" (V37)', async () => {
+      const f = await ficha();
+      expect(await svc.conversa(T, lojaA, f.id)).toEqual({ lida: false, guardaDias: 90, mensagens: [] });
+      const leitor = { mensagens: jest.fn(async () => [
+        { id: 'm1', fromMe: false, texto: 'Oi, vi a vaga', timestamp: Math.floor(Date.now() / 1000) - 60 },
+        { id: 'm0', fromMe: true, texto: 'antiga', timestamp: Math.floor(Date.now() / 1000) - 100 * 86400 },
+      ]) };
+      const comLeitor = new VagasService(db, { registrar: async () => {} } as any, new ModuloService(db, {} as any), new ColaboradorService(db, {} as any), leitor as any);
+      const r: any = await comLeitor.conversa(T, lojaA, f.id);
+      expect(r.lida).toBe(true);
+      expect(r.mensagens.map((m: any) => [m.id, m.deLoja, m.texto])).toEqual([['m1', false, 'Oi, vi a vaga']]); // só os 90 dias
+      expect(String((leitor.mensagens.mock.calls as any[])[0][1])).toContain(`55${f.telefone}@s.whatsapp.net`);
+    });
+
+    it('a ficha pública: o banco de talentos só marcado, por 12 meses; o reenvio sem marcar tira (a última escolha vale)', async () => {
+      await svc.receberFicha(codigo, fichaValida({ whatsapp: '(21) 3333-0690', banco: true }));
+      const [c] = await q(`select id, banco_aceito_em, banco_versao, banco_cancelado_em, expurgo_em::text as expurgo from candidato where tenant_id = $1 and telefone = '2133330690'`, [T]);
+      fichas.push(c.id);
+      const [{ doze }] = await q(`select (($1::date + interval '12 months')::date)::text as doze`, [hojeISO()]);
+      expect([!!c.banco_aceito_em, c.banco_versao, c.banco_cancelado_em, c.expurgo >= doze]).toEqual([true, 'banco-ficha-v1', null, true]);
+      await svc.receberFicha(codigo, fichaValida({ whatsapp: '(21) 3333-0690' }));
+      const [d] = await q(`select banco_cancelado_em from candidato where id = $1`, [c.id]);
+      expect(d.banco_cancelado_em).not.toBeNull();
+      expect((await q(`select texto from candidato_evento where candidato_id = $1 and tipo = 'banco' order by criado_em, id`, [c.id])).map((e) => e.texto)).toEqual([
+        'Quis ficar no banco de talentos por 12 meses (ficha da página)',
+        'Saiu do banco de talentos (ficha da página reenviada sem marcar)',
+      ]);
+      // sem marcar desde o começo: nada de banco nem evento
+      await svc.receberFicha(codigo, fichaValida({ whatsapp: '(21) 3333-0691' }));
+      const [s] = await q(`select id, banco_aceito_em from candidato where tenant_id = $1 and telefone = '2133330691'`, [T]);
+      fichas.push(s.id);
+      expect(s.banco_aceito_em).toBeNull();
+      expect(await q(`select 1 from candidato_evento where candidato_id = $1 and tipo = 'banco'`, [s.id])).toEqual([]);
+    });
+
+    it('o expurgo leva também a pré-entrevista e a decisão vencidas — só das empresas pedidas', async () => {
+      const f = await ficha();
+      await q(`insert into pre_entrevista (tenant_id, unidade_id, telefone, passo, canal, situacao, expurgo_em) values ($1, $2, '21900000001', 'nome', 'cloud', 'vencida', '2020-01-01')`, [T, lojaA]);
+      await q(`insert into candidato_decisao (tenant_id, unidade_id, candidato_id, decisao, motivo, expurgo_em) values ($1, $2, $3, 'nao_seguir', 'horario', '2020-01-01')`, [T, lojaA, f.id]);
+      await q(`insert into pre_entrevista (tenant_id, unidade_id, telefone, passo, canal, situacao, expurgo_em) values ($1, $2, '21900000002', 'nome', 'cloud', 'vencida', '2020-01-01')`, [T2, lojaC]);
+      auditoria.length = 0;
+      const r = await svc.expurgar({ tenantIds: [T] });
+      expect(r).toMatchObject({ preEntrevistas: 1, decisoes: 1 });
+      expect(await q(`select 1 from pre_entrevista where tenant_id = $1 and expurgo_em < '2021-01-01'`, [T])).toEqual([]);
+      expect(await q(`select 1 from pre_entrevista where tenant_id = $1 and expurgo_em < '2021-01-01'`, [T2])).toHaveLength(1);
+      expect(auditoria.filter((a) => a.acao === 'candidato.expurgo').map((a) => [a.tenantId, a.detalhe.preEntrevistas, a.detalhe.decisoes])).toEqual([[T, 1, 1]]);
+      await q(`delete from pre_entrevista where tenant_id = $1`, [T2]);
     });
   });
 });

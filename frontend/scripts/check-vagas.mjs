@@ -32,7 +32,6 @@ const caso = (nome, fn) => {
   console.log('  ✓', nome);
 };
 
-const HOJE = '2026-11-10';
 const pagina = {
   loja: { nome: 'Loja Teste', logoRef: null, logoEmoji: null },
   cores: { principal: null, destaque: null },
@@ -49,24 +48,35 @@ const pagina = {
   termos: { guarda: '', comunicacao: { resumo: '', texto: [] } },
 };
 const ficha = (extra = {}) => ({ ...v.fichaVazia('qr_loja'), ...extra });
-const campos = (n, f) => v.errosDaEtapa(n, f, pagina, HOJE).map((e) => e.campo);
+const campos = (n, f) => v.errosDaEtapa(n, f, pagina).map((e) => e.campo);
 
 try {
   caso('as listas da tela são as do servidor', () => {
+    // CI-14 (frente 1 da contratação): o sexo e a distância saíram da ficha e da tela — as listas deles também.
     const pares = [
       ['SETORES', v.SETOR_ROTULO], ['DIAS', v.DIA_ROTULO], ['TEMPOS', v.TEMPO_ROTULO], ['VINCULOS', v.VINCULO_ROTULO],
       ['CARGOS', v.CARGO_ROTULO], ['EQUIPES', v.EQUIPE_ROTULO], ['GRAU_ATUAL', v.GRAU_ATUAL_ROTULO], ['GRAU_FINAL', v.GRAU_FINAL_ROTULO],
       ['TURNOS_ESTUDO', v.TURNO_ESTUDO_ROTULO], ['MEIOS', v.MEIO_ROTULO], ['UBER_MOTIVOS', v.UBER_ROTULO], ['COMECA', v.COMECA_ROTULO],
-      ['SEXOS', v.SEXO_ROTULO], ['ORIGENS_DECLARADAS', v.ORIGEM_ROTULO], ['SITUACOES', v.SITUACAO_ROTULO],
-      ['FALHAS_DE_DISTANCIA', v.FALHA_DISTANCIA_ROTULO],
+      ['ORIGENS_DECLARADAS', v.ORIGEM_ROTULO], ['SITUACOES', v.SITUACAO_ROTULO],
     ];
     for (const [nome, mapa] of pares) assert.deepEqual(Object.keys(mapa).sort(), listaDoServidor(nome).sort(), nome);
+    assert.equal(v.SEXO_ROTULO, undefined);
+    assert.equal(v.distanciaTexto, undefined);
   });
 
-  caso('etapa 1: nome com sobrenome, idade mínima, WhatsApp com DDD (com ou sem o 55)', () => {
-    assert.deepEqual(campos(1, ficha({ nome: 'Maria', nascimento: '2012-01-01', whatsapp: '123' })), ['nome', 'nascimento', 'whatsapp']);
-    assert.deepEqual(campos(1, ficha({ nome: 'Maria Silva', nascimento: '2000-05-10', whatsapp: '+55 21 3333-0000' })), []);
-    assert.equal(v.idadeEm('2000-11-11', HOJE), 25);
+  caso('frente 1: a ordem das situações é a do servidor, e a mão só põe as que o servidor aceita pela mão', () => {
+    assert.deepEqual(v.ORDEM_DAS_SITUACOES, listaDoServidor('SITUACOES'));
+    assert.equal(v.SITUACAO_ROTULO.pre_entrevista, 'Em pré-entrevista');
+    const soPorOutra = listaDoServidor('SITUACOES_SO_POR_OUTRA_PORTA');
+    assert.deepEqual(v.SITUACOES_DA_MAO, listaDoServidor('SITUACOES').filter((s) => !soPorOutra.includes(s)));
+  });
+
+  caso('etapa 1: nome com sobrenome, "18 anos ou mais?" respondido, WhatsApp com DDD (com ou sem o 55)', () => {
+    assert.deepEqual(campos(1, ficha({ nome: 'Maria', whatsapp: '123' })), ['nome', 'maior_de_18', 'whatsapp']);
+    assert.deepEqual(campos(1, ficha({ nome: 'Maria Silva', maior_de_18: 'sim', whatsapp: '+55 21 3333-0000' })), []);
+    // CI-17: o "Não" não barra o envio — quem decide é a loja (a vaga da noite trava na decisão).
+    assert.deepEqual(campos(1, ficha({ nome: 'Maria Silva', maior_de_18: 'nao', whatsapp: '(21) 3333-0000' })), []);
+    assert.equal(v.idadeEm, undefined);
   });
 
   caso('etapa 3: o horista pede os dias; a vaga fixa pede a escala', () => {
@@ -81,8 +91,9 @@ try {
     assert.deepEqual(campos(4, ficha({ funcoes: ['chapeiro'], experiencia: 'primeiro' })), []);
   });
 
-  caso('etapa 6: transporte público pede conduções; Uber pede o motivo; os dois pedem o valor', () => {
-    const base = { cep: '20000-000', numero: '1', bairro: 'Centro', cidade: 'Rio' };
+  caso('etapa 6: só o bairro (CI-14); transporte público pede conduções; Uber pede o motivo; os dois pedem o valor', () => {
+    const base = { bairro: 'Centro' };
+    assert.deepEqual(campos(6, ficha({ meio: ['pe'] })), ['bairro']);
     assert.deepEqual(campos(6, ficha({ ...base, meio: ['publico', 'uber'] })), ['conducoes', 'uber_motivo', 'valor']);
     assert.deepEqual(campos(6, ficha({ ...base, meio: ['pe'] })), []);
     assert.deepEqual(campos(6, ficha({ ...base, meio: ['uber'], uber_motivo: 'outro', valor_ida: '4,70', valor_volta: '18,00' })), ['uber_motivo']);
@@ -109,12 +120,17 @@ try {
     assert.equal(c.origem, 'balcao');
   });
 
-  caso('F2: a distância pelo nosso mapa vira texto (medida, medindo, cada falha)', () => {
-    assert.equal(v.distanciaTexto({ km: 12.3, minutos: 25, falha: null, medindo: false }), '≈ 12,3 km da loja · 25 min de carro');
-    assert.equal(v.distanciaTexto({ km: 1, minutos: null, falha: null, medindo: false }), '≈ 1,0 km da loja');
-    assert.equal(v.distanciaTexto({ km: null, minutos: null, falha: null, medindo: true }), 'Medindo a distância…');
-    assert.equal(v.distanciaTexto({ km: null, minutos: null, falha: 'endereco_nao_achado', medindo: true }), 'O mapa não achou este endereço — tenta de novo sozinho');
-    assert.match(v.distanciaTexto({ km: null, minutos: null, falha: 'sem_ponto_da_loja', medindo: false }), /Configurações › Loja/);
+  caso('frente 1: o corpo leva o "18 anos ou mais?" e o bairro, nunca nascimento, sexo, CEP nem endereço; o banco só marcado', () => {
+    const c = v.corpoDoEnvio(ficha({ nome: 'Maria Silva', maior_de_18: 'nao', bairro: ' Centro ', meio: ['pe'] }), null);
+    assert.equal(c.maior_de_18, false);
+    assert.equal(c.bairro, 'Centro');
+    for (const proibido of ['nascimento', 'sexo', 'cep', 'rua', 'numero', 'complemento', 'cidade']) assert.equal(proibido in c, false, proibido);
+    // a caixa do banco nasce desmarcada e é separada do consentimento da guarda
+    assert.equal(v.fichaVazia().banco, false);
+    assert.equal(c.banco, false);
+    assert.equal(v.corpoDoEnvio(ficha({ maior_de_18: 'sim', banco: true }), null).banco, true);
+    assert.equal(v.corpoDoEnvio(ficha({ maior_de_18: 'sim', banco: true }), null).maior_de_18, true);
+    assert.equal(v.corpoDoEnvio(ficha({ banco: 'sim' }), null).banco, false);
   });
 
   caso('a origem do link vira "como ficou sabendo"', () => {
@@ -125,6 +141,53 @@ try {
     assert.equal(v.origemDeclaradaDoLink('robo'), 'whatsapp');
     assert.equal(v.origemDeclaradaDoLink(null), '');
     assert.equal(v.horarioTexto({ ativa: true, inicio: '15:00', fim: '03:00' }), 'das 15h às 3h');
+  });
+
+  // Frente 1 da contratação: os nomes das respostas da pré-entrevista são os códigos que a mig 580 aceita (as `check` das
+  // colunas), e a decisão é a do servidor (`decisao/decisao.ts`). Mudou lá, este caso reprova até mudar aqui (V74).
+  caso('frente 1: as respostas da pré-entrevista e a decisão com os códigos do servidor', () => {
+    const mig = readFileSync(join(aqui, '..', '..', 'database', 'migrations', '580_pre_entrevista.sql'), 'utf8');
+    const daCheck = (coluna) => {
+      const m = mig.match(new RegExp(`check \\(${coluna} is null or ${coluna} in \\(([^)]*)\\)\\)`));
+      assert.ok(m, `a check da coluna ${coluna} não achada na mig 580`);
+      return [...m[1].matchAll(/'([^']+)'/g)].map((x) => x[1]).sort();
+    };
+    for (const coluna of ['turno', 'tempo_ate_loja', 'volta_noite', 'ctps_digital']) assert.deepEqual(Object.keys(v.RESPOSTA_DA_PRE[coluna]).sort(), daCheck(coluna), coluna);
+    assert.deepEqual(Object.keys(v.RESPOSTA_DA_PRE.tipo_vaga).sort(), ['fixa', 'horista', 'tanto']);
+    const decisao = readFileSync(join(aqui, '..', '..', 'backend', 'src', 'modules', 'vagas', 'decisao', 'decisao.ts'), 'utf8');
+    const daDecisao = (nome) => {
+      const m = decisao.match(new RegExp(`export const ${nome} = \\[([^\\]]*)\\] as const`));
+      assert.ok(m, `lista ${nome} não achada na decisão`);
+      return [...m[1].matchAll(/'([^']+)'/g)].map((x) => x[1]);
+    };
+    assert.deepEqual([...v.DECISOES], daDecisao('DECISOES'));
+    assert.deepEqual([...v.MOTIVOS_DO_NAO], daDecisao('MOTIVOS_DO_NAO'));
+    // os rótulos da tela são os do servidor, letra por letra (o retorno no WhatsApp usa os de lá)
+    for (const [cod, rot] of Object.entries(v.MOTIVO_DO_NAO_ROTULO)) assert.match(decisao, new RegExp(`${cod}: '${rot}'`), cod);
+    for (const [cod, rot] of Object.entries(v.DECISAO_ROTULO)) assert.match(decisao, new RegExp(`${cod}: '${rot}'`), cod);
+  });
+
+  caso('frente 1: dias, conduções, hora e "quando" como a ficha mostra', () => {
+    assert.equal(v.diasDaPre(['seg', 'ter', 'qua', 'qui', 'sex', 'sab', 'dom']), 'Qualquer dia');
+    assert.equal(v.diasDaPre(['dom', 'sab']), 'Sábado e domingo');
+    assert.equal(v.diasDaPre(['sex', 'sab', 'dom']), 'Sexta a domingo');
+    assert.equal(v.diasDaPre(['qua', 'seg']), 'Seg, Qua');
+    assert.equal(v.diasDaPre([]), '—');
+    assert.equal(v.conducoesDaPre(0), 'A pé ou de bicicleta');
+    assert.equal(v.conducoesDaPre(1), '1');
+    assert.equal(v.conducoesDaPre(3), '2 ou mais');
+    assert.equal(v.diasDaVaga(['ter', 'qua', 'qui', 'sex', 'sab'], '5x2'), 'ter. a sáb.');
+    assert.equal(v.diasDaVaga(['seg', 'qua', 'sex'], '5x2'), 'seg., qua., sex.');
+    assert.equal(v.diasDaVaga(null, '12x36'), 'dia sim, dia não');
+    assert.equal(v.horaCurta('03:00'), '3h');
+    assert.equal(v.horaCurta('19:30:00'), '19h30');
+    assert.equal(v.parouNaTexto(1), 'parou na 1ª pergunta');
+    // o "quando" pelo dia da loja: 01h30 em UTC de 19/01 ainda é 18/01 em São Paulo (V46)
+    assert.equal(v.quandoNaFicha('2027-01-19T01:30:00Z', '2027-01-18'), 'hoje, 22:30');
+    assert.equal(v.quandoNaFicha('2027-01-17T13:42:00Z', '2027-01-18'), 'ontem, 10:42');
+    assert.equal(v.quandoNaFicha('2027-01-10T12:15:00Z', '2027-01-18'), '10/01, 09:15');
+    assert.equal(v.quandoNaFicha('2026-12-10T12:15:00Z', '2027-01-18'), '10/12/2026, 09:15');
+    assert.equal(v.quandoNaFicha(null, '2027-01-18'), '—');
   });
 
   console.log(`check-vagas: ${n} casos OK`);

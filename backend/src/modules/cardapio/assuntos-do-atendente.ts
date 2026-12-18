@@ -30,10 +30,15 @@ export const ASSUNTOS_DO_ATENDENTE = ['fornecedor', 'vaga', 'parceria'] as const
 export type AssuntoDoAtendente = (typeof ASSUNTOS_DO_ATENDENTE)[number];
 /** O que o robô faz: `hoje` = "Como hoje: chama a equipe" (o padrão); `recado` = deixa recado para o responsável; `nao` =
  * responde que não é por aqui (sem chamar ninguém); `link` = SÓ na vaga: explica as vagas e manda o link da ficha (F3 de
- * Vagas — `vagas/pagina-para-o-robo.ts`); sem a página de vagas ligada, o robô deixa o recado. */
-export const MODOS_DO_ASSUNTO = ['hoje', 'recado', 'nao', 'link'] as const;
+ * Vagas — `vagas/pagina-para-o-robo.ts`); sem a página de vagas ligada, o robô deixa o recado; `pre` = SÓ na vaga: "Faz a
+ * pré-entrevista" (frente 1 da contratação, mig 580 — `vagas/pre-entrevista/`): no WhatsApp o atendente usa a ferramenta
+ * `iniciar_pre_entrevista` e o Regem faz as perguntas; no Direct e no Messenger, e quando a pré-entrevista não dá, vale o
+ * link (ou o recado). */
+export const MODOS_DO_ASSUNTO = ['hoje', 'recado', 'nao', 'link', 'pre'] as const;
 /** Os assuntos que aceitam o modo `link`. */
 export const ASSUNTOS_COM_LINK: readonly AssuntoDoAtendente[] = ['vaga'];
+/** Os assuntos que aceitam o modo `pre` (a pré-entrevista). */
+export const ASSUNTOS_COM_PRE: readonly AssuntoDoAtendente[] = ['vaga'];
 export type ModoDoAssunto = (typeof MODOS_DO_ASSUNTO)[number];
 /** O que o robô diz cabe nisto (uma linha só). */
 export const TEXTO_DO_ASSUNTO_MAX = 300;
@@ -91,6 +96,8 @@ export function lerAssuntosDoAtendente(dto: unknown): Partial<Record<AssuntoDoAt
         throw new BadRequestException(`${nome}: escolha "Como hoje", "Deixa recado para o responsável" ou "Responde que não é por aqui".`);
       if (valor.modo === 'link' && !ASSUNTOS_COM_LINK.includes(assunto))
         throw new BadRequestException(`${nome}: "Explica as vagas e manda o link" é só para a vaga de emprego.`);
+      if (valor.modo === 'pre' && !ASSUNTOS_COM_PRE.includes(assunto))
+        throw new BadRequestException(`${nome}: "Faz a pré-entrevista" é só para a vaga de emprego.`);
       a.modo = valor.modo;
     }
     if (valor.texto !== undefined) {
@@ -115,7 +122,10 @@ function textoDaLinha(v: unknown): string | null {
 /** Um assunto como veio do banco, com os padrões no que faltar ou vier fora da lista (o `link` fora da vaga = o padrão). */
 function assuntoDaLinha(v: unknown, assunto: AssuntoDoAtendente): AjusteDoAssunto {
   const o = ehObjeto(v) ? v : {};
-  const modo = ehModo(o.modo) && (o.modo !== 'link' || ASSUNTOS_COM_LINK.includes(assunto)) ? o.modo : AJUSTE_DO_ASSUNTO_PADRAO.modo;
+  const modo =
+    ehModo(o.modo) && (o.modo !== 'link' || ASSUNTOS_COM_LINK.includes(assunto)) && (o.modo !== 'pre' || ASSUNTOS_COM_PRE.includes(assunto))
+      ? o.modo
+      : AJUSTE_DO_ASSUNTO_PADRAO.modo;
   return { modo, texto: textoDaLinha(o.texto) };
 }
 
@@ -139,11 +149,12 @@ export function assuntosDaLinha(v: unknown): AssuntosDoAtendente {
 /**
  * O que o robô diz ao cliente no assunto: com recado, o texto da loja ou o padrão do assunto; em "não é por aqui", o texto
  * da loja ou o padrão de "não é por aqui"; em "Como hoje", nada (null — o robô segue as instruções de sempre). No `link`,
- * o texto do recado (é o que vale quando a página de vagas está desligada e o robô deixa o recado).
+ * o texto do recado (é o que vale quando a página de vagas está desligada e o robô deixa o recado). Na pré-entrevista
+ * (`pre`), também: o recado é a reserva quando a pré-entrevista não dá.
  */
 export function textoDoAssunto(assuntos: unknown, assunto: AssuntoDoAtendente): string | null {
   const a = assuntoDaLinha(ehObjeto(assuntos) ? assuntos[assunto] : undefined, assunto);
-  if (a.modo === 'recado' || a.modo === 'link') return a.texto ?? TEXTO_PADRAO_DO_RECADO[assunto];
+  if (a.modo === 'recado' || a.modo === 'link' || a.modo === 'pre') return a.texto ?? TEXTO_PADRAO_DO_RECADO[assunto];
   if (a.modo === 'nao') return a.texto ?? TEXTO_PADRAO_NAO;
   return null;
 }
@@ -155,7 +166,7 @@ export function textoDoAssunto(assuntos: unknown, assunto: AssuntoDoAtendente): 
 export function assuntoEmRecado(assuntos: unknown, tipo: unknown): AssuntoDoAtendente | null {
   if (!ehAssunto(tipo)) return null;
   const modo = assuntoDaLinha(ehObjeto(assuntos) ? assuntos[tipo] : undefined, tipo).modo;
-  return modo === 'recado' || modo === 'link' ? tipo : null;
+  return modo === 'recado' || modo === 'link' || modo === 'pre' ? tipo : null;
 }
 
 /**
@@ -192,24 +203,39 @@ export const TITULO_DOS_ASSUNTOS = 'ASSUNTOS QUE NÃO SÃO PEDIDO (escolhidos pe
  */
 export function blocoDasInstrucoes(assuntos: unknown, canal: CanalDosAssuntos, vagas: PaginaParaORobo | null = null): string {
   const a = assuntosDaLinha(assuntos);
+  // "Faz a pré-entrevista" só no WhatsApp (a ferramenta manda as perguntas com botões pelo número da loja); no Direct e no
+  // Messenger vale como "Explica as vagas e manda o link". O recado entra junto, como reserva (a ferramenta devolve ok =
+  // false com a orientação quando a pré-entrevista não dá).
+  const comPre = canal === 'whatsapp' ? ASSUNTOS_DO_ATENDENTE.filter((x) => a[x].modo === 'pre') : [];
+  const viraLink = (x: AssuntoDoAtendente) => a[x].modo === 'link' || (a[x].modo === 'pre' && canal !== 'whatsapp');
   // "Explica as vagas e manda o link" só com a página de vagas ligada; sem ela, o robô deixa o recado (como em "recado").
-  const comLink = vagas ? ASSUNTOS_DO_ATENDENTE.filter((x) => a[x].modo === 'link') : [];
-  const comRecado = ASSUNTOS_DO_ATENDENTE.filter((x) => a[x].modo === 'recado' || (a[x].modo === 'link' && !vagas));
+  const comLink = vagas ? ASSUNTOS_DO_ATENDENTE.filter(viraLink) : [];
+  const comRecado = ASSUNTOS_DO_ATENDENTE.filter((x) => a[x].modo === 'recado' || (viraLink(x) && !vagas));
   const naoEPorAqui = ASSUNTOS_DO_ATENDENTE.filter((x) => a[x].modo === 'nao');
-  if (!comRecado.length && !naoEPorAqui.length && !comLink.length) return '';
+  if (!comRecado.length && !naoEPorAqui.length && !comLink.length && !comPre.length) return '';
   const linhas: string[] = [
     TITULO_DOS_ASSUNTOS,
     '- Às vezes quem escreve não quer pedir nada: é um fornecedor, alguém procurando emprego ou uma proposta de parceria. Nos assuntos abaixo, faça o que a loja escolheu (isso vale no lugar da regra 7 de REGRAS QUE NUNCA MUDAM). Reconheça o assunto pelo que a pessoa diz; na dúvida, pergunte em uma frase o que ela precisa.',
   ];
   for (const x of ASSUNTOS_DO_ATENDENTE) {
-    if (comLink.includes(x)) linhas.push(`- ${ASSUNTO_NAS_INSTRUCOES[x]}: explique as vagas e mande o LINK DA FICHA (veja como abaixo).`);
+    if (comPre.includes(x)) linhas.push(`- ${ASSUNTO_NAS_INSTRUCOES[x]}: faça a PRÉ-ENTREVISTA pelo Regem (veja como abaixo).`);
+    else if (comLink.includes(x)) linhas.push(`- ${ASSUNTO_NAS_INSTRUCOES[x]}: explique as vagas e mande o LINK DA FICHA (veja como abaixo).`);
     else if (comRecado.includes(x)) linhas.push(`- ${ASSUNTO_NAS_INSTRUCOES[x]}: deixe um RECADO PARA O RESPONSÁVEL (tipo = ${x}; veja como abaixo).`);
     else if (a[x].modo === 'nao')
       linhas.push(
         `- ${ASSUNTO_NAS_INSTRUCOES[x]}: não é tratado por aqui. Responda com educação, exatamente: "${textoDoAssunto(a, x)}" Não chame ninguém (não use chamar_atendente) e não peça dados.`,
       );
   }
-  if (comRecado.length) {
+  if (comPre.length) {
+    linhas.push(
+      '- PRÉ-ENTREVISTA, passo a passo:',
+      '  1. Assim que reconhecer o assunto, use iniciar_pre_entrevista (sem argumentos) — não escreva nada antes.',
+      '  2. Com ok = true, o Regem JÁ MANDOU a mensagem (a abertura com os botões, ou a pergunta em que a pessoa parou): siga a orientacao que voltar. Quem faz as perguntas e grava as respostas é o Regem; não repita nem reescreva as perguntas.',
+      '  3. Com ok = false, siga a orientacao que voltar (o link da ficha ou o recado para o responsável).',
+      '  4. Nunca faça você as perguntas da pré-entrevista, nunca prometa vaga, entrevista, salário nem prazo, e nunca peça documento, número de documento, CPF, RG ou chave Pix. Se a pessoa perguntar outra coisa no meio (o salário, o horário), responda em poucas palavras só com o que a loja publicou e diga que ela pode seguir respondendo as perguntas. Se ela voltar ao assunto depois de um tempo, use iniciar_pre_entrevista de novo: o Regem retoma de onde parou.',
+    );
+  }
+  if (comRecado.length || comPre.length) {
     // No Direct e no Messenger não há telefone: o robô pergunta o melhor contato (ou "por aqui", no próprio canal).
     const aqui = canal === 'messenger' ? 'no Messenger' : 'no Direct';
     const contatoPergunta =
@@ -218,9 +244,11 @@ export function blocoDasInstrucoes(assuntos: unknown, canal: CanalDosAssuntos, v
         : 'e não peça telefone: o contato é este número do WhatsApp (se a pessoa der outro, anote)';
     const contatoLinha =
       canal === 'direct' || canal === 'messenger' ? `o contato que a pessoa deu (ou "por aqui ${aqui}")` : 'este WhatsApp (e o outro contato, se a pessoa deu)';
-    const tipos = comRecado.join(', ');
+    const tipos = [...comRecado, ...comPre].join(', ');
     linhas.push(
-      '- RECADO PARA O RESPONSÁVEL, passo a passo:',
+      comPre.length
+        ? '- RECADO PARA O RESPONSÁVEL, passo a passo (na vaga de emprego, só quando iniciar_pre_entrevista mandar):'
+        : '- RECADO PARA O RESPONSÁVEL, passo a passo:',
       `  1. Pergunte só o mínimo, UMA pergunta por vez, e só o que a pessoa ainda não disse: o nome; a empresa (fornecedor ou parceria) ou a função que ela quer (vaga); o assunto, em uma frase; ${contatoPergunta}.`,
       '  2. Nunca prometa vaga, entrevista, compra, parceria, prazo nem resposta.',
       `  3. Com as respostas, use chamar_atendente com tipo = o do assunto (${tipos}) e, no campo mensagem, o resumo em linhas curtas, exatamente assim:`,

@@ -68,6 +68,8 @@ import { ClienteModule } from './modules/cliente/cliente.module';
 import { CampanhaModule } from './modules/campanha/campanha.module';
 import { RelacionamentoModule } from './modules/relacionamento/relacionamento.module';
 import { VagasModule } from './modules/vagas/vagas.module';
+import { VagaCltModule } from './modules/vaga-clt/vaga-clt.module';
+import { ContratacaoModule } from './modules/contratacao/contratacao.module';
 import { PerfilClienteModule } from './modules/perfil-cliente/perfil-cliente.module';
 import { PulsoModule } from './modules/pulso/pulso.module';
 import { ClubeModule } from './modules/clube/clube.module';
@@ -142,6 +144,9 @@ const CLOUD_ONLY_IMPORTS = IS_EDGE
       RelacionamentoModule,
       // Vagas e candidatos (mig 389): a página pública de vagas e as fichas — tabelas só da nuvem.
       VagasModule,
+      // A vaga CLT que nasce do turno em aberto na Escala e Pessoas › Contratação › Ajustes (frente 1 da contratação, migs 580 e 581) — tabelas só da nuvem.
+      VagaCltModule,
+      ContratacaoModule,
       // O perfil do cliente (mig 459): o cálculo e a ficha — tabelas só da nuvem; nasce desligado (módulo ativável).
       PerfilClienteModule,
       PulsoModule,
