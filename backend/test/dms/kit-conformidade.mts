@@ -41,6 +41,8 @@ export const VERSOES_DO_PACOTE: Readonly<Record<string, string>> = {
   '0.10.1': 'af85d73b321cac949876b64627db2e7f2f1305a66e946eaf3fa42fc1c7946a10',
   '0.10.2': '0d150415ad8fa61cd5a50d9ff8f8705aac874a5c577e31b1aba8da4de07103ec',
   '0.11.0': '627d69ef1c2540352b42ee684db901e6df31f184c238c651f4a47fda8f31f621',
+  '0.12.0': '0e308b06752afb6269bc402ad1162d1815f2ace576375e9f72c8fc85ebc1fa56',
+  '0.12.1': 'f2e771b449d1e117405dd6b1502e803d6da1296c4afafc063aa88459bc707403',
 };
 
 type Pacote = typeof import('../pacote/integracao-dms.ts');
