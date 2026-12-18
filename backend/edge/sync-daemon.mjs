@@ -4315,6 +4315,9 @@ const SO_NUVEM = new Set([
   // rota da nuvem. Não sincroniza: o que a escala da loja precisa desce como o SINAL (`colaborador_regra_trabalho`, mig 577).
   // A loja não tem esta tabela.
   'colaborador_dados_pessoais',
+  // A cabeça da corrente da auditoria da NUVEM (mig 586): só a nuvem escreve; no servidor da loja a tabela existe e fica
+  // vazia (a loja continua a corrente dela pela última linha). Nunca sincroniza.
+  'audit_cadeia_cabeca',
 ]);
 
 // LEGADO SEM USO: tabelas criadas nas migrations de fundação (002/003) para recursos que
