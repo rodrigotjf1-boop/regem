@@ -279,4 +279,11 @@ export const ROTAS_ABERTAS: readonly GrupoDeRotasAbertas[] = [
       'POST /api/v1/vigia/voltas',
     ],
   },
+  {
+    motivo:
+      'O relato da política de segurança da tela: o navegador manda sozinho, sem login. Só conta a diretiva, a origem do que saiu e a primeira parte do caminho; limite por IP só desta rota e teto de linhas novas por dia.',
+    rotas: [
+      'POST /api/v1/csp/relato',
+    ],
+  },
 ];
