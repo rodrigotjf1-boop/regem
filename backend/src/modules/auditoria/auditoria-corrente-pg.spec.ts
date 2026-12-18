@@ -7,9 +7,7 @@ import { AuditoriaService, canonico, resumo, CADEIA_DA_NUVEM, PREFIXO_DA_LOJA } 
 
 // A CORRENTE DA AUDITORIA POR QUEM ESCREVE (mig 586, A32 — a auditoria do Regem no padrão da do hub).
 //
-// Antes, cada lado (a nuvem e o servidor de cada loja) numerava a corrente da empresa pelo maior `seq` que ele via; as linhas
-// que a loja sobe se misturavam com as da nuvem (na nuvem, 44 números repetidos em 2 empresas, o 1 aparecendo 21 vezes numa
-// delas) e a conferência acusava quebra onde só havia duas correntes; e apagar as últimas linhas não deixava rastro.
+// Cada lado (a nuvem e o servidor de cada loja) numera a SUA corrente, e a da nuvem tem a cabeça.
 // Este teste confere: a corrente da nuvem com a cabeça (o corte do fim aparece), a da loja à parte, as linhas de antes
 // conferidas elo a elo pelo resumo do anterior (duas correntes começando no 1 não são quebra; o elo removido no meio é), e
 // gravações ao mesmo tempo sem número repetido.

@@ -1,11 +1,8 @@
 -- 586 — A CORRENTE DA AUDITORIA POR QUEM ESCREVE, COM A CABEÇA NA NUVEM (A32 do plano dos agentes: a auditoria do Regem no
 -- padrão da do hub).
 --
--- Até aqui, cada lado que grava a auditoria (a nuvem e o servidor de cada loja) numerava a corrente da empresa pelo maior
--- `seq` que ELE via (mig 153). O servidor da loja começa do 1 a cada instalação e sobe as linhas para a nuvem; lá elas se
--- misturam com as da nuvem: na conferência de 18/12/2026 havia 44 números repetidos em 2 empresas (o 1 aparecia 21 vezes
--- numa delas), e a conferência da corrente acusava "quebra" onde só havia duas correntes. E apagar as últimas linhas não
--- deixava rastro: nada guardava onde a corrente parou.
+-- Até aqui, a corrente da auditoria era uma só por empresa (mig 153), numerada por quem gravava. A partir daqui, cada lado
+-- que grava (a nuvem e cada instalação do servidor da loja) tem a SUA corrente, e a da nuvem guarda onde parou.
 --
 -- audit_log.cadeia — quem escreveu a linha: 'nuvem', ou 'loja-<id da instalação>' no servidor da loja (cada instalação começa
 --   a sua). O `seq` passa a contar dentro da corrente, e o índice único (empresa, corrente, seq) impede dois elos com o mesmo
