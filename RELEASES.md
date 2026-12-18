@@ -39,6 +39,13 @@
   empresa, fora da sua loja. Fale com o presidente." (ERR-1803; V130 com o complemento e o `docs/verificacao-rapida.md`
   regerado).
 
+- **A grade semanal da escala pedida sem data começa no dia da loja (17/12; #1772; sem migration) — depois do `.exe`
+  1.30.21; vale na nuvem com o deploy do merge (conferido: o `/health` com a impressão da `main`, `a86c9ce2df12`); na loja
+  nada muda na prática (a tela sempre manda a data e o Mister é da nuvem) — entra no próximo `.zip` por ser código do
+  servidor.** O `GET escala/semana` sem `inicio` — o Mister chama assim, pelo mapa do Regem — usava o dia em UTC e, depois
+  das 21h em São Paulo, devolvia a semana a partir do dia seguinte. Agora usa o `hojeISO()`, o dia no fuso da operação
+  (ERR-1805, V46). Achado no levantamento da contratação intermitente.
+
 - **O undici 8 no agente do servidor da loja com a nuvem, com o HTTP/1.1 de sempre (17/12; #1759, do Dependabot, refeito
   com a opção e o teste; sem migration) — depois do `.exe` 1.30.20; pede `.zip` E `.exe` (tocou o `edge/rede-regras.mjs`
   e a dependência do daemon: o `.zip` troca o conjunto inteiro, com os scripts do edge e o `node_modules`; o `.exe` deixa
