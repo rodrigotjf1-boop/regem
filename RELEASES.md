@@ -17,6 +17,12 @@
 > inclusive — a loja que só atualiza pelo ícone não tem nada disto. O que entrou DEPOIS do `.exe` 1.30.21 vem marcado
 > "**depois do `.exe` 1.30.21**" e NÃO está nele; o marcado "depois do `.exe` 1.30.20" (ou 1.30.19) está no 1.30.21.
 
+- **A cópia do pacote comum do Padrão DMS vai da 0.11.0 para a 0.12.1 (18/12; sem migration) — depois do `.exe` 1.30.21;
+  vale na nuvem com o deploy do merge; na loja, com o próximo `.zip`.** A limpeza das mensagens de erro que vão ao hub passa
+  a esconder também o CNPJ com letras (o CNPJ alfanumérico, a partir de 07/2026), com e sem pontuação. O kit de
+  conformidade copiado ganha as versões publicadas até a 0.12.1 e o `docs/dms-manifesto.json` muda só o `x-dms-pacote`:
+  nenhuma rota, permissão, aviso ou ferramenta muda para quem chama a API de integração.
+
 - **Contratação, frente 1: a pré-entrevista pelo atendente do WhatsApp e a vaga CLT que nasce da Escala (18/12; migs 580 e
   581, só nuvem) — depois do `.exe` 1.30.21; vale na nuvem com o deploy do merge; PEDE `.exe`.** Tudo da frente é só da
   nuvem: as 7 tabelas novas (`pre_entrevista`, `candidato_decisao`, `contratacao_ajuste`, `vaga`, `turno_em_aberto`,

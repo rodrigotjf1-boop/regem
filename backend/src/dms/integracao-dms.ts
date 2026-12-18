@@ -10,7 +10,7 @@
 import { createHash, createHmac, createPublicKey, randomBytes, randomUUID, timingSafeEqual, verify as conferirAssinatura, type JsonWebKey, type KeyObject } from 'node:crypto';
 import { isIP } from 'node:net';
 
-export const VERSAO_PACOTE = '0.11.0';
+export const VERSAO_PACOTE = '0.12.1';
 
 const DIA_MS = 86_400_000;
 
@@ -18,7 +18,7 @@ const DIA_MS = 86_400_000;
 // 1. Produtos e classes (Padrão §1)
 // ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────
 
-export const PRODUTOS = ['regem', 'regemcast', 'liame', 'farol', 'gogem', 'regemboard', 'orzuni', 'muraljob', 'graph'] as const;
+export const PRODUTOS = ['regem', 'regemcast', 'liame', 'farol', 'gogem', 'regemboard', 'orzuni', 'muraljob', 'graph', 'pulso'] as const;
 export type Produto = (typeof PRODUTOS)[number];
 
 export function ehProduto(v: unknown): v is Produto {
@@ -1778,7 +1778,11 @@ const LIMPEZAS: ReadonlyArray<readonly [RegExp, string]> = [
   [/(\bhttps?:\/\/[^\s?#]+)[?#]\S*/gi, '$1?…'],
   [/\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/gi, '<id>'],
   [/\b\d{3}\.\d{3}\.\d{3}-\d{2}\b/g, '<documento>'],
-  [/\b\d{2}\.\d{3}\.\d{3}\/\d{4}-\d{2}\b/g, '<documento>'],
+  // CNPJ com pontuação, também o com letras (12 letras ou números e 2 dígitos: "12.ABC.345/01DE-35", a partir de 07/2026)
+  [/\b[0-9A-Z]{2}\.[0-9A-Z]{3}\.[0-9A-Z]{3}\/[0-9A-Z]{4}-\d{2}\b/gi, '<documento>'],
+  // CNPJ com letras sem pontuação: 12 maiúsculas ou números, com pelo menos uma letra e um número, e 2 dígitos; o só de
+  // números fica para a linha do "número longo"
+  [/\b(?=[0-9A-Z]{0,11}[A-Z])(?=[0-9A-Z]{0,11}\d)[0-9A-Z]{12}\d{2}\b/g, '<documento>'],
   // telefone com o DDD separado ("(21) 3456-7890", "+55 21 9…"), celular sem separador (DDD + 9 + 8 dígitos) e número
   // local com hífen; sequência de dígitos sem forma de telefone vira "número" na linha seguinte
   [/(?<!\d)(?:\+?55[\s-]?)?(?:\(\d{2}\)[\s-]?|\d{2}[\s-])9?\d{4}[\s-]?\d{4}(?!\d)/g, '<telefone>'],
