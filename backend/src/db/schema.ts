@@ -1705,6 +1705,8 @@ export const auditLog = pgTable('audit_log', {
   seq: integer('seq'),
   prevHash: text('prev_hash'),
   hash: text('hash'),
+  // Quem escreveu (mig 586): 'nuvem' ou 'loja-<id da instalação>'. O seq conta dentro da corrente; nula = linha de antes.
+  cadeia: text('cadeia'),
 });
 
 // ── Mural & Clima (migration 026) ────────────────────────────────────────────

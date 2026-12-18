@@ -1,6 +1,7 @@
 import { Inject, Injectable, Logger } from '@nestjs/common';
 import { repetirNoImpasse } from '../../common/repetir-no-impasse';
-import { createHash } from 'node:crypto';
+import { ehServidorLocal } from '../../common/modo';
+import { createHash, randomUUID } from 'node:crypto';
 import { sql } from 'drizzle-orm';
 import { DRIZZLE, DrizzleDB } from '../../db/drizzle.module';
 import { auditLog } from '../../db/schema';
@@ -14,11 +15,13 @@ function stable(v: any): string {
   if (Array.isArray(v)) return '[' + v.map(stable).join(',') + ']';
   return '{' + Object.keys(v).sort().map((k) => JSON.stringify(k) + ':' + stable(v[k])).join(',') + '}';
 }
-// Forma canônica de um registro (SEM created_at — a integridade do relógio é
-// controle separado; o seq já dá a ordem). hash = sha256(prev_hash | canônico).
-function canonico(r: {
+// Forma canônica de um registro. hash = sha256(prev_hash | canônico). As linhas de antes da mig 586 (sem corrente) não
+// levam o instante (o seq dava a ordem) e continuam com o mesmo resumo; as da corrente nova levam a corrente (`c`) e o
+// instante em ISO com milissegundos (`q`), como o hub — mudar a data de uma linha também quebra o elo.
+export function canonico(r: {
   tenantId: string; seq: number; unidadeId?: any; atorId?: any; atorPerfil?: any; atorTipo?: any;
   tipo?: any; acao?: any; entidadeTipo?: any; entidadeId?: any; detalhe?: any; origem?: any;
+  cadeia?: string | null; criadoEm?: string | null;
 }): string {
   const base: Record<string, any> = {
     t: r.tenantId, s: r.seq, u: r.unidadeId ?? null,
@@ -32,8 +35,22 @@ function canonico(r: {
   // cadeia existente permanece válida (F9.0).
   const at = r.atorTipo ?? 'usuario';
   if (at !== 'usuario') base.at = at;
+  if (r.cadeia) {
+    base.c = r.cadeia;
+    base.q = r.criadoEm ?? null;
+  }
   return stable(base);
 }
+
+export const resumo = (anterior: string, canon: string): string => createHash('sha256').update(anterior + '|' + canon).digest('hex');
+
+// A CORRENTE DE QUEM ESCREVE (mig 586, A32). Cada lado numera a SUA corrente: a nuvem escreve na 'nuvem', com a cabeça
+// (`audit_cadeia_cabeca`) presa na transação, como no hub; o servidor da loja escreve na 'loja-<id da instalação>' — a
+// instalação nova começa a dela — e continua pela última linha dela (a cabeça não existe lá: a tabela fica vazia, para não
+// prender a reinstalação). Assim as linhas que a loja sobe nunca repetem o número da nuvem.
+export const CADEIA_DA_NUVEM = 'nuvem';
+export const PREFIXO_DA_LOJA = 'loja-';
+type Elo = { cadeia: string; seq: number; hash: string };
 
 export type AuditEntry = {
   tenantId: string;
@@ -88,18 +105,50 @@ export class AuditoriaService {
     await this.db.transaction(async (tx) => this.gravarLinha(tx, e));
   }
 
-  private async gravarLinha(tx: any, e: AuditEntry) {
-    await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${e.tenantId}), 0)`);
-    const prevRes: any = await tx.execute(sql`
+  // O último elo da corrente da nuvem, pela cabeça presa (FOR UPDATE) até o fim da transação de quem grava.
+  private async eloDaNuvem(tx: any, tenantId: string): Promise<Elo> {
+    await tx.execute(sql`
+      insert into audit_cadeia_cabeca (tenant_id, cadeia, seq, hash)
+      values (${tenantId}, ${CADEIA_DA_NUVEM}, 0, '')
+      on conflict (tenant_id, cadeia) do nothing`);
+    const r: any = await tx.execute(sql`
+      select seq, hash from audit_cadeia_cabeca
+       where tenant_id = ${tenantId} and cadeia = ${CADEIA_DA_NUVEM}
+       for update`);
+    const cabeca = (r.rows ?? r)[0];
+    if (!cabeca) throw new Error('a cabeça da corrente da auditoria não existe (mig 586 aplicada?)');
+    return { cadeia: CADEIA_DA_NUVEM, seq: Number(cabeca.seq), hash: String(cabeca.hash ?? '') };
+  }
+
+  // O último elo da corrente desta instalação do servidor da loja: a trava por empresa (da transação) serializa as gravações;
+  // a corrente é a da linha 'loja-…' mais nova daqui (sem nenhuma, começa uma). O número sai pelo índice da corrente.
+  private async eloDaLoja(tx: any, tenantId: string): Promise<Elo> {
+    await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${tenantId}), 0)`);
+    const qual: any = await tx.execute(sql`
+      select cadeia from audit_log
+       where tenant_id = ${tenantId} and cadeia like ${PREFIXO_DA_LOJA + '%'}
+       order by created_at desc
+       limit 1`);
+    const cadeia: string | undefined = (qual.rows ?? qual)[0]?.cadeia;
+    if (!cadeia) return { cadeia: PREFIXO_DA_LOJA + randomUUID(), seq: 0, hash: '' };
+    const ult: any = await tx.execute(sql`
       select seq, hash from audit_log
-      where tenant_id = ${e.tenantId} and seq is not null
-      order by seq desc limit 1`);
-    const prev = (prevRes.rows ?? prevRes)[0];
-    const seq = (Number(prev?.seq) || 0) + 1;
-    const prevHash: string = prev?.hash ?? '';
-    const hash = createHash('sha256')
-      .update(prevHash + '|' + canonico({ ...e, seq }))
-      .digest('hex');
+       where tenant_id = ${tenantId} and cadeia = ${cadeia}
+       order by seq desc
+       limit 1`);
+    const u = (ult.rows ?? ult)[0];
+    return { cadeia, seq: Number(u.seq), hash: String(u.hash ?? '') };
+  }
+
+  private async gravarLinha(tx: any, e: AuditEntry) {
+    const naNuvem = !ehServidorLocal();
+    const elo = naNuvem ? await this.eloDaNuvem(tx, e.tenantId) : await this.eloDaLoja(tx, e.tenantId);
+    const seq = elo.seq + 1;
+    const prevHash = elo.hash;
+    // O instante em milissegundos (o do JavaScript) entra no resumo e é o gravado: a leitura (`to_char … MS`) e a subida da
+    // loja para a nuvem devolvem o mesmo texto.
+    const criadoEm = new Date().toISOString();
+    const hash = resumo(prevHash, canonico({ ...e, seq, cadeia: elo.cadeia, criadoEm }));
     await tx.insert(auditLog).values({
       tenantId: e.tenantId,
       unidadeId: e.unidadeId ?? undefined,
@@ -112,32 +161,83 @@ export class AuditoriaService {
       entidadeTipo: e.entidadeTipo ?? undefined,
       entidadeId: e.entidadeId ?? undefined,
       origem: e.origem ?? 'web',
+      createdAt: new Date(criadoEm),
+      cadeia: elo.cadeia,
       seq,
       prevHash,
       hash,
     });
+    if (naNuvem) {
+      await tx.execute(sql`
+        update audit_cadeia_cabeca set seq = ${seq}, hash = ${hash}, atualizada_em = now()
+         where tenant_id = ${e.tenantId} and cadeia = ${CADEIA_DA_NUVEM}`);
+    }
   }
 
-  // Verifica a cadeia de um tenant: recomputa cada hash e confere o encadeamento e a
-  // continuidade do seq. Retorna as quebras (adulteração/remoção/reordenação).
+  // Confere a auditoria de uma empresa, corrente a corrente (mig 586):
+  //  • a corrente de quem escreve ('nuvem', 'loja-…'): o seq contínuo desde o 1, cada resumo refeito e o anterior encadeado;
+  //    a corrente que tem a cabeça AQUI (a da nuvem, na nuvem) termina onde a cabeça diz — o corte do fim aparece;
+  //  • as linhas de antes da 586 (sem corrente): a nuvem e cada instalação da loja numeravam por conta própria, então a
+  //    conferência segue cada elo pelo resumo do anterior — o começo (anterior vazio) é o 1, e os outros apontam para uma
+  //    linha da empresa com o número de antes. O fim delas não tem cabeça (corte do fim não aparece nelas).
+  // Devolve as quebras (adulteração, remoção, reordenação), com a corrente quando é uma das novas.
   async verificarCadeia(tenantId: string): Promise<{ ok: boolean; total: number; quebras: any[] }> {
     const res: any = await this.db.execute(sql`
-      select seq, prev_hash as "prevHash", hash, tenant_id as "tenantId", unidade_id as "unidadeId",
+      select seq, cadeia, prev_hash as "prevHash", hash, tenant_id as "tenantId", unidade_id as "unidadeId",
              actor_id as "atorId", actor_perfil as "atorPerfil", actor_tipo as "atorTipo", tipo, acao,
-             entidade_tipo as "entidadeTipo", entidade_id as "entidadeId", detalhe, origem
-      from audit_log where tenant_id = ${tenantId} and seq is not null order by seq asc`);
-    const rows = res.rows ?? res;
+             entidade_tipo as "entidadeTipo", entidade_id as "entidadeId", detalhe, origem,
+             to_char(created_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') as "criadoEm"
+      from audit_log where tenant_id = ${tenantId} and seq is not null
+      order by cadeia nulls first, seq asc`);
+    const rows: any[] = res.rows ?? res;
+    const cab: any = await this.db.execute(sql`
+      select cadeia, seq, hash from audit_cadeia_cabeca where tenant_id = ${tenantId}`);
+    const cabecas = new Map<string, { seq: number; hash: string }>(
+      ((cab.rows ?? cab) as any[]).map((c) => [String(c.cadeia), { seq: Number(c.seq), hash: String(c.hash ?? '') }]),
+    );
     const quebras: any[] = [];
-    let prevHash = '';
-    let esperado = 1;
+    const seqPeloResumo = new Map<string, number>(rows.map((r) => [String(r.hash), Number(r.seq)]));
+
+    const porCadeia = new Map<string, any[]>();
     for (const r of rows) {
       const seq = Number(r.seq);
-      if (seq !== esperado) quebras.push({ seq, motivo: `seq fora de sequência (esperado ${esperado}) — possível remoção` });
-      esperado = seq + 1;
-      const h = createHash('sha256').update((r.prevHash ?? '') + '|' + canonico({ ...r, seq })).digest('hex');
-      if (h !== r.hash) quebras.push({ seq, motivo: 'hash não confere — registro adulterado' });
-      if ((r.prevHash ?? '') !== prevHash) quebras.push({ seq, motivo: 'prev_hash não encadeia — registro removido/reordenado' });
-      prevHash = r.hash;
+      if (!r.cadeia) {
+        if (resumo(r.prevHash ?? '', canonico({ ...r, seq, cadeia: null })) !== r.hash) {
+          quebras.push({ seq, motivo: 'hash não confere — registro adulterado' });
+        }
+        const anterior = r.prevHash ?? '';
+        const encadeia = anterior === '' ? seq === 1 : seqPeloResumo.get(anterior) === seq - 1;
+        if (!encadeia) quebras.push({ seq, motivo: 'prev_hash não encadeia — registro removido/reordenado' });
+        continue;
+      }
+      const lista = porCadeia.get(r.cadeia) ?? [];
+      lista.push(r);
+      porCadeia.set(r.cadeia, lista);
+    }
+
+    for (const [cadeia, lista] of porCadeia) {
+      let anterior = '';
+      let esperado = 1;
+      for (const r of lista) {
+        const seq = Number(r.seq);
+        if (seq !== esperado) quebras.push({ cadeia, seq, motivo: `seq fora de sequência (esperado ${esperado}) — possível remoção` });
+        esperado = seq + 1;
+        if (resumo(r.prevHash ?? '', canonico({ ...r, seq })) !== r.hash) {
+          quebras.push({ cadeia, seq, motivo: 'hash não confere — registro adulterado' });
+        }
+        if ((r.prevHash ?? '') !== anterior) quebras.push({ cadeia, seq, motivo: 'prev_hash não encadeia — registro removido/reordenado' });
+        anterior = r.hash;
+      }
+      const cabeca = cabecas.get(cadeia);
+      if (cabeca && (cabeca.seq !== esperado - 1 || cabeca.hash !== anterior)) {
+        quebras.push({ cadeia, seq: cabeca.seq, motivo: `o fim não bate com a cabeça (no ${cabeca.seq}) — elo removido no fim ou gravado por fora` });
+      }
+    }
+    // A cabeça de uma corrente sem nenhuma linha: todas foram removidas.
+    for (const [cadeia, cabeca] of cabecas) {
+      if (cabeca.seq > 0 && !porCadeia.has(cadeia)) {
+        quebras.push({ cadeia, seq: cabeca.seq, motivo: `a cabeça está no ${cabeca.seq} e a corrente não tem nenhuma linha — elos removidos` });
+      }
     }
     return { ok: quebras.length === 0, total: rows.length, quebras };
   }

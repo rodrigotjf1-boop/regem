@@ -17,6 +17,16 @@
 > inclusive — a loja que só atualiza pelo ícone não tem nada disto. O que entrou DEPOIS do `.exe` 1.30.21 vem marcado
 > "**depois do `.exe` 1.30.21**" e NÃO está nele; o marcado "depois do `.exe` 1.30.20" (ou 1.30.19) está no 1.30.21.
 
+- **A auditoria com uma corrente por quem escreve, e a cabeça da corrente da nuvem (18/12; mig 586, nos dois lados) —
+  depois do `.exe` 1.30.21; vale na nuvem com o deploy do merge; na loja, com o próximo `.zip` (e o `.exe` leva a linha
+  nova do daemon).** Cada registro novo do log de auditoria leva a `cadeia` de quem o escreveu: `nuvem` na API da nuvem e
+  `loja-<id>` em cada instalação do servidor da loja (escolhida na primeira gravação e mantida depois), com o número
+  seguido e único dentro dela (índice único `tenant_id, cadeia, seq`) e a data da gravação dentro do resumo. A corrente
+  da nuvem tem a cabeça em `audit_cadeia_cabeca` (travada na gravação; a conferência compara o fim da corrente com ela, e
+  o elo tirado do fim aparece). Os registros de antes (sem `cadeia`) seguem conferidos elo por elo como antes. A tabela
+  nova existe nos dois lados e só a nuvem grava nela: entra no `SO_NUVEM` do `backend/edge/sync-daemon.mjs` (V21) — a
+  loja com o daemon antigo não é afetada, porque do lado dela a tabela fica vazia.
+
 - **A cópia do pacote comum do Padrão DMS vai da 0.11.0 para a 0.12.1 (18/12; sem migration) — depois do `.exe` 1.30.21;
   vale na nuvem com o deploy do merge; na loja, com o próximo `.zip`.** A limpeza das mensagens de erro que vão ao hub passa
   a esconder também o CNPJ com letras (o CNPJ alfanumérico, a partir de 07/2026), com e sem pontuação. O kit de
