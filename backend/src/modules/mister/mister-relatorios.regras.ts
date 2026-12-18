@@ -299,14 +299,16 @@ export function janelaDasFichas(d: RelatorioDevido): { desde: string; ate: strin
   return { desde: `${somarDias(d.referencia, -1)} ${d.hora}:00`, ate: `${d.referencia} ${d.hora}:00` };
 }
 
-/** Uma ficha no resumo — o que vai ao WhatsApp. Telefone e endereço NUNCA (decisão 6 do protótipo). */
+/**
+ * Uma ficha no resumo — o que vai ao WhatsApp. Telefone e endereço NUNCA (decisão 6 do protótipo); a distância até a loja,
+ * a idade e o sexo também não (CI-14, frente 1 da contratação: antes da decisão, nada disso circula).
+ */
 export interface FichaNoResumo {
   nome: string;
   /** Os nomes das funções escolhidas (já traduzidos do código pela página da loja). */
   funcoes: string[];
   tipoVaga: string;
   escala: string | null;
-  distanciaKm: number | null;
   comeca: string;
   loja: string;
 }
@@ -327,12 +329,11 @@ export function vagaDaFicha(f: Pick<FichaNoResumo, 'tipoVaga' | 'escala'>): stri
   return escala ?? 'fixa';
 }
 
-/** "• Bruno S. — Chapeiro · 12x36 · 4,2 km · começa já" (com a loja no fim quando o resumo junta mais de uma). */
+/** "• Bruno S. — Chapeiro · 12x36 · começa já" (com a loja no fim quando o resumo junta mais de uma). */
 export function linhaDaFicha(f: FichaNoResumo, comLoja: boolean): string {
   const partes = [
     f.funcoes.length ? f.funcoes.join(' / ') : 'função não marcada',
     vagaDaFicha(f),
-    f.distanciaKm !== null && Number.isFinite(f.distanciaKm) ? `${String(Math.round(f.distanciaKm * 10) / 10).replace('.', ',')} km` : null,
     f.comeca === 'imediato' ? 'começa já' : null,
     comLoja ? f.loja : null,
   ].filter(Boolean);

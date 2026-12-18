@@ -14,6 +14,7 @@ import { DiaEspecialModal } from '@/components/escala/dia-especial-modal';
 import { GerarEscalaWizard } from '@/components/escala/gerar-escala-wizard';
 import { PresencaModal } from '@/components/escala/presenca-modal';
 import { FaltasModal } from '@/components/escala/faltas-modal';
+import { FaixaTurnoEmAberto } from '@/components/vaga-clt/faixa-turno-em-aberto';
 import { Shell } from '@/components/app-shell/shell';
 import { cn } from '@/lib/utils';
 import { corHierarquia, LABEL_HIERARQUIA, ORDEM_HIERARQUIA } from '@/lib/hierarquia';
@@ -352,6 +353,12 @@ export default function EscalaPage() {
         >
           <ChevronRight className="h-4 w-4" />
         </Button>
+      </div>
+
+      {/* O turno em aberto há 4 semanas seguidas vira vaga CLT (frente 1 da contratação, mig 581). Só nuvem, presidente e
+          gerente — a faixa some para os outros. */}
+      <div className="mb-4 empty:hidden">
+        <FaixaTurnoEmAberto />
       </div>
 
       {/* Legenda de hierarquia (define a cor das vagas). */}

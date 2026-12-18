@@ -57,6 +57,13 @@ import {
   situacaoDaFranquia,
   situacaoDoGasto,
   valoresQueAvisam,
+  diasPorExtenso,
+  naHoraDosAvisosDeCandidato,
+  oQueOCandidatoQuer,
+  pendenciasNoAviso,
+  situacaoDaPreEntrevistaConcluida,
+  situacaoDoCandidatoQuerPessoa,
+  situacaoDoTurnoEmAberto,
 } from './mister-avisos.regras';
 import { REGRAS_DO_VIGIA } from '../vigia/vigia.regras';
 import { diasParaVencer } from '../fiscal/certificado';
@@ -97,7 +104,17 @@ describe('Mister — os avisos: o padrão aprovado em 14/11', () => {
       'marketing_aprovacao_vencendo',
       'marketing_plano_acabando',
       'marketing_liame_parou',
+      // Frente 1 da contratação (18/12): os três de "Pessoas e ponto", ao gerente.
+      'pre_entrevista_concluida',
+      'candidato_quer_pessoa',
+      'turno_em_aberto_repete',
     ]);
+    for (const t of ['pre_entrevista_concluida', 'candidato_quer_pessoa', 'turno_em_aberto_repete'])
+      expect(TIPOS_DE_AVISO.find((x) => x.tipo === t)).toMatchObject({
+        grupo: 'Pessoas e ponto',
+        padrao: { ligado: true, destinos: ['gerente'], escalaMin: null, escalaPara: [], parametro: null },
+        jaFunciona: true,
+      });
     // D-PC-44: todos ao WhatsApp do presidente de fábrica, ligados; o quinto também ao suporte da DMS.
     for (const t of ['marketing_conta_desconectada', 'marketing_publicacao_falhou', 'marketing_aprovacao_vencendo', 'marketing_plano_acabando'])
       expect(TIPOS_DE_AVISO.find((x) => x.tipo === t)).toMatchObject({
@@ -787,5 +804,118 @@ describe('o aviso do pedido atrasado (P3 de "Pedidos e recebimento", PR-6)', () 
     expect(lerBotaoDoPedidoAtrasado(`ped:prev:${id.toUpperCase()}`)).toEqual({ acao: 'prev', listaId: id });
     expect(lerBotaoDoPedidoAtrasado(`ped:apagar:${id}`)).toBeNull();
     expect(lerBotaoDoPedidoAtrasado(`doc:pago:${id}`)).toBeNull();
+  });
+});
+
+describe('Mister — os avisos da contratação (frente 1): os textos e as travas', () => {
+  const FICHA = {
+    tenantId: '00000000-0000-4000-8000-000000000001',
+    unidadeId: '00000000-0000-4000-8000-000000000002',
+    candidatoId: '00000000-0000-4000-8000-000000000003',
+    loja: 'Centro',
+    nome: 'Carla Souza',
+    funcao: 'Atendimento (salão)',
+    tipoVaga: 'horista',
+    turno: 'noite',
+    dias: ['seg', 'ter', 'qua', 'qui', 'sex', 'sab', 'dom'],
+    experiencia: 'sim',
+    maiorDe18: true,
+    voltaNoite: 'nao_tem',
+    ctpsDigital: 'tem',
+    contaBanco: true,
+    adaptacao: null as string | null,
+  };
+
+  it('a pré-entrevista concluída: o texto do protótipo, sem telefone, endereço ou texto livre', () => {
+    const s = situacaoDaPreEntrevistaConcluida({ ...FICHA, concluidaEm: '2026-12-18T22:10:05.123456Z' });
+    expect(s).toMatchObject({ tipo: 'pre_entrevista_concluida', chave: `pre:${FICHA.candidatoId}:2026-12-18T22:10:05.123456Z`, titulo: 'Pré-entrevista concluída · loja Centro' });
+    expect(s.detalhe).toBe(
+      'Carla Souza · Atendimento (salão)\nQuer: intermitente, à noite, qualquer dia. Já trabalhou na função. Tem a Carteira de Trabalho Digital.\n⚠️ Pendência: sem ônibus na volta do turno da noite.\nA ficha está em Pessoas › Candidatos.',
+    );
+    expect(textoDoAviso({ tipo: s.tipo, titulo: s.titulo, detalhe: s.detalhe })).toMatch(/^📝 Pré-entrevista concluída · loja Centro\.\n\nCarla Souza/);
+    // A adaptação pedida (pode ser de saúde) não vai no texto: só a pendência.
+    const comAdaptacao = situacaoDaPreEntrevistaConcluida({ ...FICHA, voltaNoite: 'tem', adaptacao: 'cadeira por causa da coluna', concluidaEm: 'x' });
+    expect(comAdaptacao.detalhe).not.toMatch(/coluna|cadeira/);
+    expect(comAdaptacao.detalhe).toMatch(/⚠️ Pendência: pediu adaptação para a entrevista\./);
+    // A vaga CLT escolhida aparece com a escala; o menor à noite vem primeiro (a que trava).
+    const clt = situacaoDaPreEntrevistaConcluida({ ...FICHA, funcao: 'Auxiliar de cozinha', escalaDaVaga: '5x2', maiorDe18: false, concluidaEm: 'y' });
+    expect(clt.detalhe.split('\n')[0]).toBe('Carla Souza · Auxiliar de cozinha (vaga CLT 5x2)');
+    expect(clt.detalhe).toMatch(/⚠️ Pendências: menor de 18 anos: não pode trabalhar à noite; sem ônibus na volta do turno da noite\./);
+    // A ficha sem as respostas não inventa nada.
+    const vazia = situacaoDaPreEntrevistaConcluida({ ...FICHA, nome: null, funcao: null, tipoVaga: null, turno: null, dias: [], experiencia: null, ctpsDigital: null, voltaNoite: null, concluidaEm: 'z' });
+    expect(vazia.detalhe).toBe('Candidato sem o nome\nA ficha está em Pessoas › Candidatos.');
+    for (const x of [s, comAdaptacao, clt, vazia]) expect(`${x.titulo}\n${x.detalhe}`).not.toMatch(/\d{8,}|rua |bairro/i);
+  });
+
+  it('"o que quer" e os dias por extenso', () => {
+    expect(diasPorExtenso(['ter', 'qua', 'qui', 'sex', 'sab'])).toBe('de ter. a sáb.');
+    expect(diasPorExtenso(['sex', 'seg', 'ter', 'qua', 'qui'])).toBe('de segunda a sexta');
+    expect(diasPorExtenso(['dom', 'sab'])).toBe('no fim de semana');
+    expect(diasPorExtenso(['seg', 'qua', 'sex'])).toBe('seg., qua. e sex.');
+    expect(diasPorExtenso(['qua'])).toBe('qua.');
+    expect(diasPorExtenso([])).toBeNull();
+    expect(diasPorExtenso(['feriado'])).toBeNull();
+    expect(oQueOCandidatoQuer({ ...FICHA, tipoVaga: 'tanto', turno: 'tanto', dias: ['sab', 'dom'], experiencia: 'primeiro', ctpsDigital: 'nao_tem' })).toBe(
+      'Quer: intermitente ou vaga fixa, de dia ou à noite, no fim de semana. Ainda não trabalhou na função.',
+    );
+    expect(pendenciasNoAviso({ ...FICHA, voltaNoite: 'tem' })).toBeNull();
+  });
+
+  it('o candidato que pediu uma pessoa: dentro, fora do horário e a explicação da decisão', () => {
+    const dentro = situacaoDoCandidatoQuerPessoa({ ...FICHA, nome: 'Gustavo Pires', funcao: 'Auxiliar de cozinha', escalaDaVaga: '5x2', pedidaEm: '2026-12-18T15:00:00.000000Z', como: 'no_horario' });
+    expect(dentro).toMatchObject({
+      tipo: 'candidato_quer_pessoa',
+      chave: `pessoa:${FICHA.candidatoId}:2026-12-18T15:00:00.000000Z`,
+      titulo: 'Um candidato pediu para falar com uma pessoa · loja Centro',
+    });
+    expect(dentro.detalhe).toBe('Gustavo Pires · Auxiliar de cozinha (vaga CLT 5x2)\nA pessoa segue com o atendente enquanto espera. Este aviso não entra na fila dos pedidos.');
+    expect(textoDoAviso({ tipo: dentro.tipo, titulo: dentro.titulo, detalhe: dentro.detalhe }).startsWith('🙋 Um candidato pediu')).toBe(true);
+    const fora = situacaoDoCandidatoQuerPessoa({ ...FICHA, pedidaEm: 'a', como: 'fora_do_horario' });
+    expect(fora.titulo).toBe('Fora do horário: um candidato pediu para falar com uma pessoa · loja Centro');
+    expect(fora.detalhe).toMatch(/responde por aqui quando a equipe voltar/);
+    const explicacao = situacaoDoCandidatoQuerPessoa({ ...FICHA, pedidaEm: 'b', como: 'explicacao' });
+    expect(explicacao.titulo).toBe('Um candidato pediu a explicação da decisão · loja Centro');
+    // Sem o evento (como = null): o texto de dentro do horário.
+    expect(situacaoDoCandidatoQuerPessoa({ ...FICHA, pedidaEm: 'c', como: null }).titulo).toBe(dentro.titulo);
+  });
+
+  it('o turno em aberto que se repete: o texto do protótipo, uma chave por linha', () => {
+    const s = situacaoDoTurnoEmAberto({
+      tenantId: FICHA.tenantId,
+      unidadeId: FICHA.unidadeId,
+      turnoEmAbertoId: 'abc',
+      loja: 'Centro',
+      posto: 'Auxiliar de cozinha',
+      dias: ['ter', 'qua', 'qui', 'sex', 'sab'],
+      inicio: '10:00',
+      fim: '19:00',
+      semanas: 4,
+    });
+    expect(s).toMatchObject({ tipo: 'turno_em_aberto_repete', chave: 'turno:abc', titulo: 'Turno em aberto há 4 semanas · loja Centro' });
+    expect(s.detalhe).toBe('Auxiliar de cozinha, de ter. a sáb., das 10h às 19h. Dá para abrir uma vaga CLT pela Escala.');
+    expect(textoDoAviso({ tipo: s.tipo, titulo: s.titulo, detalhe: s.detalhe }).startsWith('📅 Turno em aberto há 4 semanas')).toBe(true);
+    expect(situacaoDoTurnoEmAberto({ tenantId: 't', unidadeId: 'u', turnoEmAbertoId: 'x', loja: 'L', posto: 'P', dias: ['seg'], inicio: '18:30', fim: '23:00', semanas: 1 }).titulo).toBe(
+      'Turno em aberto há 1 semana · loja L',
+    );
+  });
+
+  it('a hora de abrir: das 8h à meia-noite da loja (ERR-1792)', () => {
+    // 10:59 UTC = 07:59 em São Paulo; 11:00 UTC = 08:00; 02:59 UTC = 23:59.
+    expect(naHoraDosAvisosDeCandidato(new Date('2026-12-18T10:59:00Z'))).toBe(false);
+    expect(naHoraDosAvisosDeCandidato(new Date('2026-12-18T11:00:00Z'))).toBe(true);
+    expect(naHoraDosAvisosDeCandidato(new Date('2026-12-19T02:59:00Z'))).toBe(true);
+    expect(naHoraDosAvisosDeCandidato(new Date('2026-12-19T03:00:00Z'))).toBe(false);
+  });
+
+  it('os dos candidatos vão só pelo WhatsApp do presidente e do gerente; o do turno, a qualquer destino', () => {
+    for (const tipo of ['pre_entrevista_concluida', 'candidato_quer_pessoa']) {
+      expect(conferirRegras({ regras: [{ tipo, ligado: true, destinos: ['gerente', 'tela'], escalaMin: null, escalaPara: [] }] })).toEqual({
+        erro: expect.stringMatching(/vai só pelo WhatsApp do presidente ou do gerente: o aviso leva o nome do candidato\./),
+      });
+      expect(conferirRegras({ regras: [{ tipo, ligado: true, destinos: ['presidente', 'gerente'], escalaMin: 30, escalaPara: ['presidente'] }] })).not.toHaveProperty('erro');
+      // Uma regra salva de outro jeito (antes da trava) perde a tela, o KDS, o Atendimento e o suporte.
+      expect(regraQueVale(tipo as any, { ligado: true, destinos: ['tela', 'kds', 'atendimento', 'dms', 'gerente'] } as any).destinos).toEqual(['gerente']);
+    }
+    expect(conferirRegras({ regras: [{ tipo: 'turno_em_aberto_repete', ligado: true, destinos: ['tela', 'gerente'], escalaMin: null, escalaPara: [] }] })).not.toHaveProperty('erro');
   });
 });

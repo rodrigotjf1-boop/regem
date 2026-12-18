@@ -127,6 +127,13 @@ export const FERRAMENTAS_DO_ATENDENTE = [
     'As promoções da loja agora: os produtos com preço de promoção (o preço de agora e o de antes), as chamadas dos banners do cardápio, os cupons que ESTE cliente pode usar (o código, o desconto e o pedido mínimo) e os planos da fidelidade. Só quando o cliente PERGUNTAR por promoção, cupom ou desconto.',
     [['motivo', 'Em poucas palavras, o que o cliente perguntou (ex.: tem cupom?)', 'string']],
   ),
+  // Frente 1 da contratação (mig 580): a pré-entrevista da vaga pelo WhatsApp. Sem parâmetros — a conversa e a loja saem da
+  // ficha assinada (V79); o Regem manda ele mesmo a abertura com os botões (ou a pergunta em que a pessoa parou) e o portão
+  // das entradas do WhatsApp segue com as respostas, sem passar pelo atendente.
+  ferramenta(
+    'iniciar_pre_entrevista',
+    'Começa (ou retoma) a pré-entrevista de quem quer trabalhar na loja: o Regem manda ele mesmo a mensagem (a abertura com os botões, ou a pergunta em que a pessoa parou) e faz as perguntas. Use só quando as instruções do assunto vaga de emprego mandarem. ok = true: já mandou (siga a orientacao). ok = false: siga a orientacao que voltar (o link da ficha ou o recado para o responsável).',
+  ),
 ];
 
 /**
@@ -206,6 +213,7 @@ export type PedidoDaFerramenta =
   | { rota: 'atendimento'; corpo: Record<string, unknown> }
   | { rota: 'ver_pedido' | 'promocoes'; query: Record<string, string> }
   | { rota: 'recado'; query: Record<string, string>; corpo: Record<string, unknown> }
+  | { rota: 'pre_entrevista' }
   | { rota: 'itens' | 'entrega' | 'nome' | 'pagamento' | 'registrar' | 'cancelar'; query: Record<string, string>; corpo: Record<string, unknown> };
 
 /**
@@ -291,6 +299,9 @@ export function pedidoDaFerramenta(nome: unknown, entrada: unknown, c: ConversaD
         query: loja,
         corpo: { recado: texto(i.recado), querFalar: booleano(i.querFalar), pedido: texto(i.pedido) },
       };
+    case 'iniciar_pre_entrevista':
+      // Nada do que a IA escreveu entra: a conversa (telefone, número da loja) vai pela ficha, no serviço.
+      return { rota: 'pre_entrevista' };
     default:
       return null;
   }

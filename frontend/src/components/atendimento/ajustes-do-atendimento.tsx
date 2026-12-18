@@ -159,6 +159,14 @@ const AJUDA_DO_PAPO =
 const MODO_DO_LINK = { v: 'link', rotulo: 'Explica as vagas e manda o link' };
 const AJUDA_DO_LINK =
   'Com a Página de vagas ligada (Pessoas › Candidatos › Página de vagas), o robô explica as funções abertas, os salários, as escalas e os benefícios e manda o link da ficha — com a origem do canal, para você ver de onde a ficha veio. Desligada, ele deixa o recado com o texto abaixo.';
+/**
+ * Só na vaga (frente 1 da contratação, mig 580; o `'pre'` de `MODOS_DO_ASSUNTO` no servidor): no WhatsApp o atendente faz a
+ * pré-entrevista — as perguntas fixas do Regem — e grava a ficha; no Direct e no Messenger, e quando a pré-entrevista não dá
+ * (sem a Página de vagas ligada na loja), vale o link da página ou o recado com o texto abaixo.
+ */
+const MODO_DA_PRE = { v: 'pre', rotulo: 'Faz a pré-entrevista (novo)' };
+const AJUDA_DA_PRE =
+  'Quem quer trabalhar na loja. Na pré-entrevista, o atendente faz as perguntas fixas a qualquer hora, grava na ficha e avisa a gerente pelo Mister. Quem decide é uma pessoa. A ficha chega em Pessoas › Candidatos; a IA da pré-entrevista fica em Pessoas › Contratação › Ajustes, desligada, com o preço ao lado. No Direct e no Messenger, o robô manda o link da Página de vagas.';
 /** O texto do "não é por aqui" quando a loja não escreve o dela (o mesmo padrão do servidor). */
 const NAO_E_POR_AQUI = 'Obrigado pelo contato! Esse assunto não é tratado por aqui.';
 /** As chaves da tela → [assunto, campo] do grupo "assuntos" que o servidor recebe. */
@@ -512,16 +520,17 @@ export function AjustesDoAtendimento() {
           id: `assunto${chave}`,
           rotulo: nome,
           tipo: 'selecao' as const,
-          opcoes: assunto === 'vaga' ? [...MODOS_DO_ASSUNTO, MODO_DO_LINK] : MODOS_DO_ASSUNTO,
-          ajuda: assunto === 'vaga' && modo === 'link' ? AJUDA_DO_LINK : ajuda,
-          palavras: `assunto recado responsável ${nome}${assunto === 'vaga' ? ' link ficha página de vagas candidato' : ''}`,
+          opcoes: assunto === 'vaga' ? [...MODOS_DO_ASSUNTO, MODO_DO_LINK, MODO_DA_PRE] : MODOS_DO_ASSUNTO,
+          ajuda: assunto === 'vaga' && modo === 'link' ? AJUDA_DO_LINK : assunto === 'vaga' && modo === 'pre' ? AJUDA_DA_PRE : ajuda,
+          palavras: `assunto recado responsável ${nome}${assunto === 'vaga' ? ' link ficha página de vagas candidato pré-entrevista contratação' : ''}`,
         },
         ...(modo === 'hoje'
           ? []
           : [
               {
                 id: `assunto${chave}Texto`,
-                rotulo: modo === 'link' ? `${nome} · o robô diz se a página estiver desligada` : `${nome} · o robô diz`,
+                rotulo:
+                  modo === 'link' || modo === 'pre' ? `${nome} · o robô diz se a página estiver desligada` : `${nome} · o robô diz`,
                 tipo: 'texto' as const,
                 opcional: true,
                 maximo: 300,
@@ -529,7 +538,7 @@ export function AjustesDoAtendimento() {
                 ajuda:
                   modo === 'nao'
                     ? 'Sem recado: a resposta educada e o fim do assunto. Em branco, vale o texto de exemplo.'
-                    : modo === 'link'
+                    : modo === 'link' || modo === 'pre'
                       ? 'Com a Página de vagas desligada, o robô deixa o recado e diz isto. Em branco, vale o texto de exemplo.'
                       : 'O que o robô diz depois de deixar o recado. Em branco, vale o texto de exemplo.',
                 palavras: `texto mensagem robô diz ${nome}`,

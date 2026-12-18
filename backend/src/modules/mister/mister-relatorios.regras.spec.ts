@@ -117,7 +117,7 @@ describe('a pergunta que o agente recebe', () => {
 
 describe('o resumo das fichas novas (F4c das vagas)', () => {
   const ficha = (o: Record<string, unknown> = {}) => ({
-    nome: 'Bruno Silva Santos', funcoes: ['Chapeiro(a)'], tipoVaga: 'fixa', escala: '12x36' as string | null, distanciaKm: 4.2 as number | null, comeca: 'imediato', loja: 'Burger da Praça', ...o,
+    nome: 'Bruno Silva Santos', funcoes: ['Chapeiro(a)'], tipoVaga: 'fixa', escala: '12x36' as string | null, comeca: 'imediato', loja: 'Burger da Praça', ...o,
   });
 
   it('vence todo dia no horário marcado, até 3 horas depois, com o horário na janela; nasce desligado às 09:00', () => {
@@ -155,20 +155,21 @@ describe('o resumo das fichas novas (F4c das vagas)', () => {
     expect(vagaDaFicha({ tipoVaga: 'fixa', escala: 'tanto' })).toBe('12x36 ou 5x2');
     expect(vagaDaFicha({ tipoVaga: 'tanto', escala: '5x2' })).toBe('5x2 ou horista');
     expect(vagaDaFicha({ tipoVaga: 'fixa', escala: null })).toBe('fixa');
-    expect(linhaDaFicha(ficha(), false)).toBe('• Bruno S. — Chapeiro(a) · 12x36 · 4,2 km · começa já');
-    expect(linhaDaFicha(ficha({ funcoes: [], distanciaKm: null, comeca: '15d' }), true)).toBe('• Bruno S. — função não marcada · 12x36 · Burger da Praça');
-    expect(linhaDaFicha(ficha({ distanciaKm: 12 }), false)).toContain('· 12 km ·');
+    expect(linhaDaFicha(ficha(), false)).toBe('• Bruno S. — Chapeiro(a) · 12x36 · começa já');
+    expect(linhaDaFicha(ficha({ funcoes: [], comeca: '15d' }), true)).toBe('• Bruno S. — função não marcada · 12x36 · Burger da Praça');
+    // CI-14: a distância da casa não entra no resumo — nem quando a ficha antiga ainda a tem guardada.
+    expect(linhaDaFicha(ficha({ distanciaKm: 12 }) as any, false)).not.toContain('km');
   });
 
   it('a mensagem: saudação pelo horário, quantas, de qual loja, as linhas e o endereço; mais de uma loja, a loja em cada linha', () => {
     expect([saudacao('09:00'), saudacao('11:59'), saudacao('12:00'), saudacao('18:00'), saudacao('xx')]).toEqual(['Bom dia', 'Bom dia', 'Boa tarde', 'Boa noite', 'Bom dia']);
     const uma = textoDasFichasNovas({ nome: 'Ana Paula', hora: '09:00', fichas: [ficha()], total: 1, link: 'https://app.dmsregem.com/candidatos' });
     expect(uma).toBe(
-      'Bom dia, Ana! Chegou *1 ficha nova* na Página de vagas da Burger da Praça desde ontem às 9h:\n\n• Bruno S. — Chapeiro(a) · 12x36 · 4,2 km · começa já\n\nVer as fichas: https://app.dmsregem.com/candidatos',
+      'Bom dia, Ana! Chegou *1 ficha nova* na Página de vagas da Burger da Praça desde ontem às 9h:\n\n• Bruno S. — Chapeiro(a) · 12x36 · começa já\n\nVer as fichas: https://app.dmsregem.com/candidatos',
     );
     const duas = textoDasFichasNovas({ nome: 'Ana', hora: '19:30', fichas: [ficha(), ficha({ nome: 'Larissa Moura', loja: 'Loja Centro' })], total: 2, link: 'L' });
     expect(duas).toContain('Boa noite, Ana! Chegaram *2 fichas novas* nas Páginas de vagas das suas lojas desde ontem às 19h30:');
-    expect(duas).toContain('• Larissa M. — Chapeiro(a) · 12x36 · 4,2 km · começa já · Loja Centro');
+    expect(duas).toContain('• Larissa M. — Chapeiro(a) · 12x36 · começa já · Loja Centro');
   });
 
   it('acima do teto, as primeiras e "e mais N"', () => {

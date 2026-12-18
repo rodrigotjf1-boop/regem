@@ -547,12 +547,16 @@ export class MisterRelatoriosService implements OnModuleInit {
     );
     const lidas = linhas(
       await this.db.execute(sql`
-        select c.nome, c.funcoes, c.tipo_vaga as "tipoVaga", c.escala, c.distancia_km::float8 as "distanciaKm", c.comeca,
+        select c.nome, c.funcoes, c.tipo_vaga as "tipoVaga", c.escala, c.comeca,
                c.unidade_id::text as "unidadeId", count(*) over () as total
           from candidato c
          where c.tenant_id = ${tenantId}::uuid and c.unidade_id in (${ids})
-           and c.recebido_em >= ${instanteDe(janela.desde)} and c.recebido_em < ${instanteDe(janela.ate)}
-         order by c.recebido_em, c.id
+           -- A pré-entrevista que ainda não terminou não é ficha nova (pode nem ter o nome). A que terminou conta
+           -- pela hora em que terminou: começada antes da janela e concluída dentro dela, sairia de todos os resumos.
+           and c.situacao <> 'pre_entrevista'
+           and coalesce(c.pre_concluida_em, c.recebido_em) >= ${instanteDe(janela.desde)}
+           and coalesce(c.pre_concluida_em, c.recebido_em) < ${instanteDe(janela.ate)}
+         order by coalesce(c.pre_concluida_em, c.recebido_em), c.id
          limit ${FICHAS_NO_RESUMO_MAX}`),
     );
     if (!lidas.length) return null;
@@ -576,7 +580,6 @@ export class MisterRelatoriosService implements OnModuleInit {
         funcoes: ((l.funcoes ?? []) as string[]).map((c) => nomeDaFuncao(l.unidadeId, c)),
         tipoVaga: String(l.tipoVaga ?? ''),
         escala: l.escala ?? null,
-        distanciaKm: l.distanciaKm === null || l.distanciaKm === undefined ? null : Number(l.distanciaKm),
         comeca: String(l.comeca ?? ''),
         loja: nomeDaLoja.get(l.unidadeId) ?? '',
       })),

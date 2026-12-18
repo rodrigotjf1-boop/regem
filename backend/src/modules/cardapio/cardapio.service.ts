@@ -944,8 +944,9 @@ export class CardapioService {
       tenantId = cfg.tenantId;
       const assuntos = await assuntosDaEmpresa(this.db, cfg.tenantId);
       // "Explica as vagas e manda o link": a página da loja do cardápio, ligada e com o módulo ligado (senão, recado).
+      // "Faz a pré-entrevista" só roda no WhatsApp: no Direct e no Messenger, o robô manda o link da página (frente 1 da contratação).
       let vagas: PaginaParaORobo | null = null;
-      if (assuntos.vaga.modo === 'link') {
+      if (assuntos.vaga.modo === 'link' || assuntos.vaga.modo === 'pre') {
         try {
           vagas = await paginaParaORobo(this.db, cfg.tenantId, cfg.unidadeId ?? null, async (t, u) => !!(await this.modulos?.ativo(t, u, MODULO_VAGAS)));
         } catch (e: any) {

@@ -350,18 +350,21 @@ const PONTO_DA_EQUIPE = {
 };
 // Os candidatos (`/vagas/candidatos`, o formato de `components/vagas/loja/lista-candidatos.tsx`): uma ficha nova, uma com
 // entrevista amanhã e uma aprovada; e a condução dos aprovados (com a lista vazia, o indicador lia o valor de uma lista).
+// Frente 1 da contratação (CI-14): o formato de `CandidatoNaLista` (`lib/api-candidatos.ts`) — sem idade, sexo, endereço
+// nem distância; a 1ª ficha veio da pré-entrevista no WhatsApp.
 const candidato = (id, nome, situacao, extra = {}) => ({
-  id, protocolo: `48${id.slice(-1)}215`, situacao, nome, idade: 24, telefone: '21988880000', bairro: 'Centro', cidade: 'Cidade Exemplo',
-  funcoes: ['chapeiro'], setores: ['cozinha'], tipoVaga: 'fixa', escala: '5x2', dias: [], meios: ['publico'], conducoes: 1, valorIda: 5.5, valorVolta: 5.5,
+  id, protocolo: `48${id.slice(-1)}215`, situacao, nome, telefone: '21988880000', contato: null,
+  funcoes: ['chapeiro'], setores: ['cozinha'], tipoVaga: 'fixa', escala: '5x2', dias: [], turno: null, meios: ['publico'], conducoes: 1, valorIda: 5.5, valorVolta: 5.5,
   experiencia: 'sim', estuda: false, turnoEstudo: null, trabalhando: false, comeca: 'imediato', origem: 'qr_loja', origemNome: 'QR do balcão',
-  entrevistaEm: null, recebidoEm: haMin(300), loja: 'Loja Exemplo', comunicacao: true, experiencias: 2, temCarteira: true, jaLiderou: false,
-  distanciaKm: 3.2, minutosCarro: 9, distanciaFalha: null, distanciaMedindo: false, ...extra,
+  entrevistaEm: null, recebidoEm: haMin(300), unidadeId: 'u1', loja: 'Loja Exemplo', comunicacao: true, noBanco: false, preConcluidaEm: null,
+  preIniciadaEm: null, pessoaPedida: false, decisao: null, vagaId: null, funcaoNome: null, vagaClt: null, parouNa: null, preCompleta: false,
+  pendencias: [], experiencias: 2, temCarteira: true, jaLiderou: false, ...extra,
 });
 const CANDIDATOS = {
   '/vagas/candidatos': [
-    candidato('ca1', 'Ana Exemplo', 'novo'),
-    candidato('ca2', 'Bruno Exemplo', 'entrevista', { funcoes: ['atendimento'], idade: 31, experiencias: 4, entrevistaEm: haMin(-1440), conducoes: 2, valorIda: 9.1, valorVolta: 9.1, distanciaKm: 6.8, minutosCarro: 17 }),
-    candidato('ca3', 'Carla Exemplo', 'aprovado', { funcoes: ['auxiliar'], tipoVaga: 'horista', escala: null, dias: ['sex', 'sab', 'dom'], experiencia: 'primeiro', experiencias: 0, temCarteira: false, distanciaKm: 2.4, minutosCarro: 7 }),
+    candidato('ca1', 'Ana Exemplo', 'novo', { origem: 'pre_entrevista', origemNome: null, tipoVaga: 'horista', escala: null, dias: ['sex', 'sab', 'dom'], turno: 'noite', preIniciadaEm: haMin(330), preConcluidaEm: haMin(300), preCompleta: true }),
+    candidato('ca2', 'Bruno Exemplo', 'entrevista', { funcoes: ['atendimento'], experiencias: 4, entrevistaEm: haMin(-1440), conducoes: 2, valorIda: 9.1, valorVolta: 9.1 }),
+    candidato('ca3', 'Carla Exemplo', 'aprovado', { funcoes: ['auxiliar'], tipoVaga: 'horista', escala: null, dias: ['sex', 'sab', 'dom'], experiencia: 'primeiro', experiencias: 0, temCarteira: false, decisao: 'intermitente' }),
   ],
   // a aprovada é horista de sexta a domingo: 13 dias no mês, de ida e volta
   '/vagas/candidatos/conducao': {
@@ -852,8 +855,9 @@ const TELAS = [
     },
     marcas: (p) => [
       menu(p, '/candidatos'),
-      em(p, '[role="group"][aria-label="Situação"] button:has-text("Entrevista")'),
-      rotulado(p, 'Distância até a loja'),
+      // "Entrevista" e não "Em pré-entrevista" (o `has-text` acha o pedaço em qualquer lugar do texto)
+      p.locator('main [role="group"][aria-label="Situação"] button').filter({ hasText: /^\s*Entrevista/ }).first(),
+      rotulado(p, 'Vaga'),
       em(p, 'button[aria-label="Abrir ficha: Ana Exemplo"]'),
     ],
   },

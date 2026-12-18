@@ -19,6 +19,9 @@ import {
   limiteDaSemana,
   limiteDoMes,
   ehDia,
+  divisorDaHora,
+  horaPeloDivisor,
+  DATA_INICIO_40H,
   type DiaDeTrabalho,
   type TurnoInfo,
 } from './regras-escala';
@@ -485,6 +488,15 @@ describe('regras-escala (CLT e a jornada de 42 horas)', () => {
       expect(ehDia('20261-12-14')).toBe(false);
       expect(ehDia('2026-12-21T10:00:00Z')).toBe(false);
     });
+    it('ehDia: o dia que não existe no calendário não passa (o Date.parse rolava 30/02 para 02/03)', () => {
+      expect(ehDia('2027-02-30')).toBe(false);
+      expect(ehDia('2027-02-29')).toBe(false);
+      expect(ehDia('2028-02-29')).toBe(true);
+      expect(ehDia('2026-04-31')).toBe(false);
+      expect(ehDia('2026-13-01')).toBe(false);
+      expect(ehDia('2026-12-00')).toBe(false);
+      expect(ehDia('9999-12-31')).toBe(true);
+    });
     it('data vazia ou com 5 dígitos no ano: nada a avisar, nada gerado', () => {
       expect(avisosDaPessoa({ jornadaTipo: '5x2', dias: [], de: '', ate: '' })).toEqual([]);
       expect(avisosDaGeracao({ jornadaTipo: '5x2', turno: T8, dias: [], outras: [], de: '', ate: '' })).toEqual([]);
@@ -556,6 +568,30 @@ describe('regras-escala (CLT e a jornada de 42 horas)', () => {
       const p = pausaSugerida('08:00', '13:00');
       expect(pausaHoras(p.pausaInicio, p.pausaFim)).toBeCloseTo(0.25, 5);
       expect(pausaSugerida('08:00', '12:00')).toEqual({ pausaInicio: null, pausaFim: null });
+    });
+  });
+
+  describe('a hora pelo divisor da data (CI-4 da contratação)', () => {
+    it('divisorDaHora: 220 até 15/12/2026, 210 desde 16/12/2026 e 200 desde 16/12/2027', () => {
+      expect(divisorDaHora('2026-12-15')).toBe(220);
+      expect(divisorDaHora('2026-12-16')).toBe(210);
+      expect(divisorDaHora('2027-12-15')).toBe(210);
+      expect(divisorDaHora('2027-12-16')).toBe(200);
+    });
+    it('horaPeloDivisor: arredonda a centavo uma vez (os números do protótipo)', () => {
+      expect(horaPeloDivisor(2100, '2027-01-04')).toBe(10);
+      expect(horaPeloDivisor(1637.21, '2027-01-04')).toBe(7.8);
+      expect(horaPeloDivisor(1630, '2027-01-04')).toBe(7.76);
+      expect(horaPeloDivisor(2400, '2027-01-04')).toBe(11.43);
+      expect(horaPeloDivisor(2200, '2026-12-01')).toBe(10);
+      expect(horaPeloDivisor(2000, '2027-12-16')).toBe(10);
+    });
+    it('horaPeloDivisor: salário ou data que não servem → null', () => {
+      expect(horaPeloDivisor(0, '2027-01-04')).toBeNull();
+      expect(horaPeloDivisor(-10, '2027-01-04')).toBeNull();
+      expect(horaPeloDivisor(Number.NaN, '2027-01-04')).toBeNull();
+      expect(horaPeloDivisor(2100, '')).toBeNull();
+      expect(DATA_INICIO_40H).toBe('16/12/2027');
     });
   });
 });

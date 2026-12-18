@@ -90,6 +90,13 @@ import {
   valoresQueAvisam,
   TIPOS_DO_MARKETING,
   ehAvisoDoMarketing,
+  FichaDoAviso,
+  HORAS_DO_AVISO_DA_PRE_ENTREVISTA,
+  HORAS_DO_AVISO_DE_PESSOA,
+  naHoraDosAvisosDeCandidato,
+  situacaoDaPreEntrevistaConcluida,
+  situacaoDoCandidatoQuerPessoa,
+  situacaoDoTurnoEmAberto,
 } from './mister-avisos.regras';
 import { CONVITE_ENVIADO, FAZENDO_NO_TOQUE, NAO_SAIU_SEM_FALHA } from './mister-relatorios.regras';
 import {
@@ -158,11 +165,19 @@ const MODULO = 'mister';
  * gasto do WhatsApp (G2: fecham na virada do mês — não há o que resolver).
  */
 /** MIS-I-08 (ERR-661): a permissão que o gerente precisa para receber o aviso com dado sensível (o presidente recebe sempre). */
-const PERMISSAO_DO_AVISO: Partial<Record<string, 'ver_financeiro' | 'ponto_gerencial'>> = {
+const PERMISSAO_DO_AVISO: Partial<Record<string, 'ver_financeiro' | 'ponto_gerencial' | 'candidatos'>> = {
   boleto_vencendo: 'ver_financeiro',
   ponto_esquecido: 'ponto_gerencial',
+  // Frente 1 da contratação: o nome e as respostas do candidato só ao gerente que vê Pessoas › Candidatos.
+  pre_entrevista_concluida: 'candidatos',
+  candidato_quer_pessoa: 'candidatos',
 };
-const SEM_RESOLVIDO: string[] = ['boleto_vencendo', 'ponto_esquecido', 'ponto_do_mes', 'gasto_whatsapp', 'franquia_atendimento', 'telefone_ligado', 'acesso_encerrado', 'feriado_chegando'];
+const SEM_RESOLVIDO: string[] = [
+  'boleto_vencendo', 'ponto_esquecido', 'ponto_do_mes', 'gasto_whatsapp', 'franquia_atendimento', 'telefone_ligado', 'acesso_encerrado', 'feriado_chegando',
+  // A ficha que saiu de "Nova", o pedido de pessoa que a gerente respondeu (ou passou das 72 h) e o turno que virou vaga
+  // não são um problema "resolvido": fecham calados.
+  'pre_entrevista_concluida', 'candidato_quer_pessoa', 'turno_em_aberto_repete',
+];
 /** Pedido "esperando" para o aviso do servidor sem sinal: aceito ou por aceitar, das últimas 3 horas. */
 const PEDIDO_ESPERANDO_H = 3;
 
@@ -735,7 +750,136 @@ export class MisterAvisosService implements OnModuleInit {
     //     referência e "o Liame parou de mandar o resumo" (8 dias sem resumo). Só das lojas liberadas AGORA (V130); a loja que
     //     deixou de valer fecha o aviso calada. Nunca derruba a volta: sem ler, o que está aberto fica como está.
     fora.push(...(await this.marketingNasSituacoes(soEmpresas, agora)));
+    // 15) A contratação (frente 1, migs 580 e 581; protótipo `regem-contratacao-intermitente.html`): a pré-entrevista
+    //     concluída, o candidato que pediu uma pessoa e o turno da Escala que segue sem ninguém.
+    fora.push(...(await this.avisosDaContratacao(so, agora)));
     return fora;
+  }
+
+  /**
+   * Os três avisos da contratação. Abrem só das 8h à meia-noite da loja (de madrugada esperam a manhã — ERR-1792); o que já
+   * está aberto continua a qualquer hora (senão fecharia de madrugada e abriria de novo às 8h). Sem telefone, endereço, bairro
+   * ou texto livre: o nome, a função, o que a pessoa quer e as pendências pela regra da tela (`pendenciasDoCandidato`).
+   */
+  protected async avisosDaContratacao(so: (col: string) => ReturnType<typeof sql>, agora: Date): Promise<Situacao[]> {
+    const fora: Situacao[] = [];
+    const naHora = naHoraDosAvisosDeCandidato(agora);
+    // De madrugada, só os que já estão abertos continuam (lidos só então: de dia, a leitura nem roda).
+    const jaAbertos = naHora ? new Set<string>() : await this.abertosDaContratacao(so);
+    const pode = (s: Situacao) => naHora || jaAbertos.has(`${s.tenantId}|${s.chave}`);
+    // O que a ficha leva para o aviso: a função pelo código da Página de vagas (a 1ª escolhida) ou a vaga CLT escolhida.
+    const funcoes = sql`case when jsonb_typeof(vp.funcoes) = 'array' then vp.funcoes else '[]'::jsonb end`;
+    const daFicha = sql`
+      c.id::text as "candidatoId", c.tenant_id::text as "tenantId", c.unidade_id::text as "unidadeId",
+      coalesce(u.nome, emp.nome) as loja, c.nome, c.tipo_vaga as "tipoVaga", c.turno, c.dias, c.experiencia,
+      c.maior_de_18 as "maiorDe18", c.volta_noite as "voltaNoite", c.ctps_digital as "ctpsDigital", c.conta_banco as "contaBanco",
+      c.adaptacao,
+      coalesce(v.funcao_nome, (select f ->> 'nome' from jsonb_array_elements(${funcoes}) f where f ->> 'codigo' = c.funcoes[1] limit 1), c.funcoes[1]) as funcao,
+      v.escala as "escalaDaVaga"`;
+    const junta = sql`
+      join empresa emp on emp.id = c.tenant_id and emp.deleted_at is null
+      left join unidade u on u.id = c.unidade_id and u.tenant_id = c.tenant_id
+      left join vaga v on v.id = c.vaga_id and v.tenant_id = c.tenant_id
+      left join vaga_pagina vp on vp.tenant_id = c.tenant_id and vp.unidade_id = c.unidade_id`;
+    const ficha = (l: any): FichaDoAviso => ({
+      ...l,
+      unidadeId: l.unidadeId ?? null,
+      loja: String(l.loja ?? ''),
+      dias: Array.isArray(l.dias) ? l.dias.map(String) : [],
+    });
+    // a) A pré-entrevista concluída: a ficha ainda "Nova", concluída há menos de 24 h (o índice da mig 580).
+    try {
+      const concluidas = linhas(
+        await this.db.execute(sql`
+          select ${daFicha}, to_char(c.pre_concluida_em at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') as "concluidaEm"
+            from candidato c ${junta}
+           where c.pre_concluida_em is not null and c.situacao = 'novo'
+             and c.pre_concluida_em > now() - make_interval(hours => ${HORAS_DO_AVISO_DA_PRE_ENTREVISTA}::int)
+             ${so('c.tenant_id')}
+           order by c.pre_concluida_em
+           limit 500`),
+      );
+      for (const l of concluidas) {
+        const s = situacaoDaPreEntrevistaConcluida({ ...ficha(l), concluidaEm: String(l.concluidaEm) });
+        if (pode(s)) fora.push(s);
+      }
+    } catch (e: any) {
+      if (!semTabela(e)) throw e;
+    }
+    // b) O candidato que pediu uma pessoa e ninguém respondeu, há menos de 72 h (o índice da mig 580; todo pedido novo limpa
+    //    a resposta anterior — `gravarPedidoDePessoa`). Dentro ou fora do horário: o último evento "pessoa" da ficha.
+    try {
+      const pedidos = linhas(
+        await this.db.execute(sql`
+          select ${daFicha}, to_char(c.pessoa_pedida_em at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') as "pedidaEm",
+                 case when c.pessoa_pedida_motivo = 'explicacao' then 'explicacao'
+                      else (select x.para from candidato_evento x
+                             where x.candidato_id = c.id and x.tenant_id = c.tenant_id and x.tipo = 'pessoa'
+                             order by x.criado_em desc, x.id desc limit 1) end as como
+            from candidato c ${junta}
+           where c.pessoa_pedida_em is not null and c.pessoa_respondida_em is null
+             and c.pessoa_pedida_em > now() - make_interval(hours => ${HORAS_DO_AVISO_DE_PESSOA}::int)
+             ${so('c.tenant_id')}
+           order by c.pessoa_pedida_em
+           limit 500`),
+      );
+      for (const l of pedidos) {
+        const s = situacaoDoCandidatoQuerPessoa({ ...ficha(l), pedidaEm: String(l.pedidaEm), como: l.como ?? null });
+        if (pode(s)) fora.push(s);
+      }
+    } catch (e: any) {
+      if (!semTabela(e)) throw e;
+    }
+    // c) O turno em aberto que se repete (a faixa da Escala, preenchida pela rotina da vaga CLT): um aviso por linha aberta
+    //    (a tabela é só da nuvem; a `turno_em_aberto.situacao` fecha o aviso quando vira vaga, se resolve ou é dispensada).
+    try {
+      const turnos = linhas(
+        await this.db.execute(sql`
+          select x.id::text as "turnoEmAbertoId", x.tenant_id::text as "tenantId", x.unidade_id::text as "unidadeId",
+                 coalesce(u.nome, emp.nome) as loja, coalesce(f.nome, e.sigla) as posto, x.dias, x.semanas::int as semanas,
+                 to_char(t.hora_inicio, 'HH24:MI') as inicio, to_char(t.hora_fim, 'HH24:MI') as fim
+            from turno_em_aberto x
+            join empresa emp on emp.id = x.tenant_id and emp.deleted_at is null
+            join etiqueta e on e.id = x.etiqueta_id and e.tenant_id = x.tenant_id
+            join turno t on t.id = x.turno_id and t.tenant_id = x.tenant_id
+            left join funcao f on f.id = e.funcao_id and f.tenant_id = x.tenant_id
+            left join unidade u on u.id = x.unidade_id and u.tenant_id = x.tenant_id
+           where x.situacao = 'aberto' ${so('x.tenant_id')}
+           order by x.semanas desc, x.id
+           limit 500`),
+      );
+      for (const l of turnos) {
+        const s = situacaoDoTurnoEmAberto({
+          ...l,
+          loja: String(l.loja ?? ''),
+          posto: String(l.posto ?? ''),
+          dias: Array.isArray(l.dias) ? l.dias.map(String) : [],
+          semanas: Number(l.semanas) || 1,
+        });
+        if (pode(s)) fora.push(s);
+      }
+    } catch (e: any) {
+      if (!semTabela(e)) throw e;
+    }
+    return fora;
+  }
+
+  /** Os avisos da contratação abertos agora ("empresa|chave"). Trocável nos testes (a 419 é da cadeia do Mister). */
+  protected async abertosDaContratacao(so: (col: string) => ReturnType<typeof sql>): Promise<Set<string>> {
+    try {
+      return new Set(
+        linhas(
+          await this.db.execute(sql`
+            select tenant_id::text || '|' || chave as k from mister_aviso
+             where situacao = 'aberto' and tipo in ('pre_entrevista_concluida', 'candidato_quer_pessoa', 'turno_em_aberto_repete')
+               ${so('tenant_id')}
+             limit 2000`),
+        ).map((l) => String(l.k)),
+      );
+    } catch (e: any) {
+      if (!semTabela(e)) throw e;
+      return new Set();
+    }
   }
 
   /**

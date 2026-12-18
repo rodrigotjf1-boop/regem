@@ -18,11 +18,14 @@ const FUNCOES = [
   { codigo: 'chapeiro', nome: 'Chapeiro(a)', detalhe: '12x36, das 15h às 3h · 5x2, das 19h às 3h · R$ 1.900,00', dentro: 3 },
   { codigo: 'atendimento', nome: 'Atendimento', detalhe: '5x2, das 19h às 3h · R$ 1.800,00', dentro: 0 },
 ];
+// O formato de `CandidatoNaLista` (`lib/api-candidatos.ts`); CI-14: sem idade, sexo, endereço nem distância.
 const ficha = (id, nome, situacao) => ({
-  id, protocolo: `V-${id}`, situacao, nome, idade: 24, telefone: '21999990000', bairro: 'Penha', cidade: 'Rio de Janeiro', funcoes: ['chapeiro'], setores: [],
-  tipoVaga: 'fixa', escala: '12x36', dias: [], meios: ['publico'], conducoes: 1, valorIda: 4.7, valorVolta: 4.7, experiencia: 'sim', estuda: false,
+  id, protocolo: `V-${id}`, situacao, nome, telefone: '21999990000', contato: null, funcoes: ['chapeiro'], setores: [],
+  tipoVaga: 'fixa', escala: '12x36', dias: [], turno: null, meios: ['publico'], conducoes: 1, valorIda: 4.7, valorVolta: 4.7, experiencia: 'sim', estuda: false,
   turnoEstudo: null, trabalhando: false, comeca: 'imediato', origem: null, origemNome: null, entrevistaEm: null, recebidoEm: '2026-11-14T15:00:00Z',
-  loja: 'Burger da Praça', comunicacao: true, experiencias: 2, temCarteira: true, jaLiderou: false, distanciaKm: 3.1, minutosCarro: 9, distanciaFalha: null, distanciaMedindo: false,
+  unidadeId: 'u1', loja: 'Burger da Praça', comunicacao: true, noBanco: situacao === 'banco', preConcluidaEm: null, preIniciadaEm: null, pessoaPedida: false,
+  decisao: null, vagaId: null, funcaoNome: null, vagaClt: null, parouNa: null, preCompleta: false, pendencias: [],
+  experiencias: 2, temCarteira: true, jaLiderou: false,
 });
 
 const medir = (page) =>

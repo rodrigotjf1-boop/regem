@@ -1,4 +1,4 @@
-import { BadRequestException, ConflictException, ForbiddenException, Inject, Injectable, Logger, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ConflictException, ForbiddenException, Inject, Injectable, Logger, NotFoundException, Optional } from '@nestjs/common';
 import { Cron } from '@nestjs/schedule';
 import { sql, SQL } from 'drizzle-orm';
 import { DRIZZLE, DrizzleDB } from '../../db/drizzle.module';
@@ -13,14 +13,21 @@ import { FUSO_SQL, instanteDe } from '../../common/fuso-sql';
 import { sqlUnidade } from '../../common/filtro-unidade';
 import { geocode } from '../../common/geocode';
 import { pontoDaLoja as pontoDaLojaNoMapa } from '../../common/ponto-da-loja';
+import { formasDaChaveTelefone, chaveTelefone } from '../../common/telefone-chave';
+import { WhatsappProvedorService } from '../whatsapp/whatsapp-provedor.service';
+import { pendenciasDoCandidato } from './pendencias';
+import { entraNaNoite, telefoneMascarado, travadoPelaIdade } from './decisao/decisao';
+import { lerDadosDoRetorno, linkDaLinha } from './decisao/decisao.service';
 import {
   DE_DO_AVISO,
   DIAS_ENTRE_AVISOS,
   FalhaDeDistancia,
   FichaLida,
   MAX_TENTATIVAS_DE_DISTANCIA,
+  MESES_DO_BANCO,
   PERIODOS_DAS_ABERTURAS,
   PaginaDeVagas,
+  VERSAO_BANCO_FICHA,
   VERSAO_COMUNICACAO,
   VERSAO_GUARDA,
   buscasDoEndereco,
@@ -32,8 +39,9 @@ import {
   lerFicha,
   lerOrigem,
   lerPagina,
-  lerSituacao,
+  lerSituacaoDaMao,
   mensagemDoAviso,
+  perguntaOndeParou,
   motivoDeNaoAvisar,
   origemQueConta,
   origensDasFichas,
@@ -43,6 +51,7 @@ import {
   termoDaGuarda,
 } from './vagas';
 import { MODULO_VAGAS } from './pagina-para-o-robo';
+import { numeroDaPergunta } from './pre-entrevista/perguntas';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -54,14 +63,16 @@ const linhas = (r: any): any[] => r?.rows ?? r ?? [];
 const arrTexto = (lista: string[]): SQL =>
   lista.length ? sql`array[${sql.join(lista.map((x) => sql`${x}`), sql`, `)}]::text[]` : sql`'{}'::text[]`;
 
+/**
+ * "Parou na Nª pergunta": pelo passo gravado na conversa (`numeroDaPergunta`, a regra da pré-entrevista); sem a conversa
+ * (expurgada antes da ficha), pelas respostas gravadas na ficha. Nunca abaixo da 1ª.
+ */
+const parouNaPergunta = (passo: unknown, c: Record<string, any>): number =>
+  passo ? Math.max(1, numeroDaPergunta(passo)) : perguntaOndeParou(c);
+
 // O nome do módulo mora em `pagina-para-o-robo.ts` (o cardápio usa sem importar este serviço); aqui segue exportado.
 export { MODULO_VAGAS };
 
-/** No `on conflict` do reenvio: o endereço gravado é o mesmo que chegou? (a distância medida segue valendo) */
-const MESMO_ENDERECO = sql.raw(
-  '((candidato.cep, candidato.rua, candidato.numero, candidato.bairro, candidato.cidade) is not distinct from ' +
-    '(excluded.cep, excluded.rua, excluded.numero, excluded.bairro, excluded.cidade))',
-);
 /** A rotina da distância espera isto entre duas tentativas da mesma ficha, e pega no máximo este lote por volta. */
 const ESPERA_ENTRE_TENTATIVAS_MIN = 10;
 const LOTE_DA_DISTANCIA = 10;
@@ -87,6 +98,8 @@ export class VagasService {
     private readonly modulos: ModuloService,
     // F4: "Contratar" cria o colaborador pelo MESMO cadastro de Cadastros › Colaboradores (RBAC de nível e auditoria).
     private readonly colaboradores: ColaboradorService,
+    // Frente 1 da contratação: "A conversa" da ficha lê o WhatsApp da loja pela via dela (API oficial ou QR Code).
+    @Optional() private readonly provedor?: WhatsappProvedorService,
   ) {}
 
   // ── a loja como o candidato vê (a mesma do cardápio online: Configurações › Loja) ──────────────────────────────
@@ -161,6 +174,8 @@ export class VagasService {
     const { linha, pagina } = await this.paginaPorCodigo(codigo);
     const hoje = hojeISO();
     const f = lerFicha(dto, pagina, hoje);
+    // CI-14: o formulário antigo guardado no celular ainda manda o que a ficha não pede mais — ignorado, só anotado.
+    if (f.ignorados.length) this.log.log(`Ficha da página ${String(codigo).slice(0, 40)}: campos do formulário antigo ignorados (${f.ignorados.join(', ')}).`);
     const origem = lerOrigem(dto?.origem);
     for (let tentativa = 0; tentativa < 4; tentativa++) {
       try {
@@ -176,37 +191,52 @@ export class VagasService {
 
   private async gravarFicha(tenantId: string, unidadeId: string, pagina: PaginaDeVagas, f: FichaLida, origem: string | null, hoje: string) {
     return this.db.transaction(async (tx: any) => {
-      // O termo de mensagens ANTES deste envio: o histórico diz "autorizou" ou "desmarcou" só quando a escolha muda.
+      // O termo de mensagens e o banco de talentos ANTES deste envio: o histórico diz "autorizou"/"desmarcou" e "entrou"/"saiu"
+      // do banco só quando a escolha muda.
       const [antes] = linhas(await tx.execute(sql`
-        select comunicacao_aceita_em is not null and comunicacao_cancelada_em is null as ativa
+        select comunicacao_aceita_em is not null and comunicacao_cancelada_em is null as ativa,
+               banco_aceito_em is not null and banco_cancelado_em is null as banco
           from candidato where tenant_id = ${tenantId} and unidade_id = ${unidadeId} and telefone = ${f.telefone}
            for update`));
+      // CI-14: a ficha nova grava só o "18 anos ou mais?" e o bairro; o reenvio NÃO apaga o nascimento, o sexo e o endereço
+      // de uma ficha antiga (ficam até o expurgo dela) — só não pede, não mostra e não atualiza.
       const r: any = await tx.execute(sql`
         insert into candidato (
-          tenant_id, unidade_id, protocolo, nome, nascimento, sexo, telefone, email,
-          cep, rua, numero, complemento, bairro, cidade,
+          tenant_id, unidade_id, protocolo, nome, maior_de_18, telefone, email, bairro,
           meios_transporte, conducoes, uber_motivo, uber_obs, valor_ida, valor_volta,
           funcoes, setores, tipo_vaga, escala, dias, obs_horarios,
           experiencia, liderou, estuda, grau_estudo, escola, turno_estudo, cursos_situacao,
           trabalhando, comeca, respostas, origem,
           consentimento_em, consentimento_versao,
           comunicacao_aceita_em, comunicacao_versao,
+          banco_aceito_em, banco_versao,
           expurgo_em
         ) values (
-          ${tenantId}, ${unidadeId}, ${gerarProtocolo()}, ${f.nome}, ${f.nascimento}::date, ${f.sexo}, ${f.telefone}, ${f.email},
-          ${f.cep}, ${f.rua}, ${f.numero}, ${f.complemento}, ${f.bairro}, ${f.cidade},
+          ${tenantId}, ${unidadeId}, ${gerarProtocolo()}, ${f.nome}, ${f.maiorDe18}, ${f.telefone}, ${f.email}, ${f.bairro},
           ${arrTexto(f.meios)}, ${f.conducoes}, ${f.uberMotivo}, ${f.uberObs}, ${f.valorIda}, ${f.valorVolta},
           ${arrTexto(f.funcoes)}, ${arrTexto(f.setores)}, ${f.tipoVaga}, ${f.escala}, ${arrTexto(f.dias)}, ${f.obsHorarios},
           ${f.experiencia}, ${f.liderou}, ${f.estuda}, ${f.grauEstudo}, ${f.escola}, ${f.turnoEstudo}, ${f.cursosSituacao},
           ${f.trabalhando}, ${f.comeca}, ${JSON.stringify({ ...f.respostas, ...(f.origemDeclarada ? { origem_declarada: f.origemDeclarada } : {}) })}::jsonb, ${origem},
           clock_timestamp(), ${VERSAO_GUARDA},
           ${f.comunicacao ? sql`clock_timestamp()` : sql`null`}, ${f.comunicacao ? VERSAO_COMUNICACAO : null},
-          (${hoje}::date + make_interval(months => ${pagina.guardaMeses}))::date
+          ${f.banco ? sql`clock_timestamp()` : sql`null`}, ${f.banco ? VERSAO_BANCO_FICHA : null},
+          -- A guarda da página; quem quis o banco de talentos fica pelo menos 12 meses (o maior dos dois).
+          greatest((${hoje}::date + make_interval(months => ${pagina.guardaMeses}))::date,
+                   ${f.banco ? sql`(${hoje}::date + make_interval(months => ${MESES_DO_BANCO}))::date` : sql`null::date`})
         )
         on conflict (tenant_id, unidade_id, telefone) do update set
-          nome = excluded.nome, nascimento = excluded.nascimento, sexo = excluded.sexo, email = excluded.email,
-          cep = excluded.cep, rua = excluded.rua, numero = excluded.numero, complemento = excluded.complemento,
-          bairro = excluded.bairro, cidade = excluded.cidade,
+          nome = excluded.nome, maior_de_18 = excluded.maior_de_18, email = excluded.email, bairro = excluded.bairro,
+          -- O banco de talentos: a última escolha vale, como as mensagens. Marcou de novo e seguia no banco: fica o 1º aceite.
+          banco_aceito_em = case when excluded.banco_aceito_em is null then candidato.banco_aceito_em
+                                 when candidato.banco_aceito_em is not null and candidato.banco_cancelado_em is null
+                                 then candidato.banco_aceito_em
+                                 else excluded.banco_aceito_em end,
+          banco_versao = case when excluded.banco_aceito_em is not null
+                                   and (candidato.banco_aceito_em is null or candidato.banco_cancelado_em is not null)
+                              then excluded.banco_versao else candidato.banco_versao end,
+          banco_cancelado_em = case when excluded.banco_aceito_em is not null then null
+                                    when candidato.banco_aceito_em is not null then coalesce(candidato.banco_cancelado_em, clock_timestamp())
+                                    else candidato.banco_cancelado_em end,
           meios_transporte = excluded.meios_transporte, conducoes = excluded.conducoes, uber_motivo = excluded.uber_motivo,
           uber_obs = excluded.uber_obs, valor_ida = excluded.valor_ida, valor_volta = excluded.valor_volta,
           funcoes = excluded.funcoes, setores = excluded.setores, tipo_vaga = excluded.tipo_vaga, escala = excluded.escala,
@@ -226,17 +256,13 @@ export class VagasService {
           comunicacao_cancelada_em = case when excluded.comunicacao_aceita_em is not null then null
                                           when candidato.comunicacao_aceita_em is not null then coalesce(candidato.comunicacao_cancelada_em, clock_timestamp())
                                           else candidato.comunicacao_cancelada_em end,
-          expurgo_em = excluded.expurgo_em, recebido_em = clock_timestamp(), atualizado_em = clock_timestamp(),
-          -- F2: o endereço mudou no reenvio → a distância de antes não vale; zera para a rotina medir de novo.
-          lat = case when ${MESMO_ENDERECO} then candidato.lat end,
-          lng = case when ${MESMO_ENDERECO} then candidato.lng end,
-          distancia_km = case when ${MESMO_ENDERECO} then candidato.distancia_km end,
-          minutos_carro = case when ${MESMO_ENDERECO} then candidato.minutos_carro end,
-          distancia_em = case when ${MESMO_ENDERECO} then candidato.distancia_em end,
-          distancia_falha = case when ${MESMO_ENDERECO} then candidato.distancia_falha end,
-          distancia_tentada_em = case when ${MESMO_ENDERECO} then candidato.distancia_tentada_em end,
-          distancia_tentativas = case when ${MESMO_ENDERECO} then candidato.distancia_tentativas else 0 end
-        returning id, protocolo, (xmax = 0) as novo`);
+          -- A guarda: a da ficha de agora, sem encurtar a do banco de talentos que segue valendo.
+          expurgo_em = greatest(excluded.expurgo_em,
+                                case when excluded.banco_aceito_em is not null
+                                     then (${hoje}::date + make_interval(months => ${MESES_DO_BANCO}))::date end),
+          recebido_em = clock_timestamp(), atualizado_em = clock_timestamp()
+          -- CI-14: a distância até a loja não se mede mais na ficha nova (sem endereço); a de uma ficha antiga fica como está.
+        returning id, protocolo, (xmax = 0) as novo, banco_aceito_em is not null and banco_cancelado_em is null as banco`);
       const c = linhas(r)[0];
       await tx.execute(sql`delete from candidato_experiencia where candidato_id = ${c.id}`);
       await tx.execute(sql`delete from candidato_curso where candidato_id = ${c.id}`);
@@ -261,6 +287,12 @@ export class VagasService {
           insert into candidato_evento (candidato_id, tenant_id, tipo, texto)
           values (${c.id}, ${tenantId}, 'comunicacao',
                   ${f.comunicacao ? 'Autorizou receber mensagens e e-mails' : 'Cancelou o recebimento de mensagens e e-mails'})`);
+      const bancoAntes = antes?.banco === true;
+      if (c.banco !== bancoAntes)
+        await tx.execute(sql`
+          insert into candidato_evento (candidato_id, tenant_id, tipo, texto)
+          values (${c.id}, ${tenantId}, 'banco',
+                  ${c.banco ? `Quis ficar no banco de talentos por ${MESES_DO_BANCO} meses (ficha da página)` : 'Saiu do banco de talentos (ficha da página reenviada sem marcar)'})`);
       return { protocolo: c.protocolo as string, reenvio: !c.novo };
     });
   }
@@ -268,25 +300,68 @@ export class VagasService {
   // ── a lista e a ficha (tela da loja) ────────────────────────────────────────────────────────────────────────────
   /** As fichas da loja em uso (presidente na rede: todas), da mais nova à mais velha. Sem `limit`: o expurgo limita a base. */
   async lista(tenantId: string, unidade: string | null) {
+    // CI-14 (frente 1 da contratação): a lista não leva idade, nascimento, sexo, endereço, CEP nem distância — antes da
+    // decisão, nada disso chega à tela. As pendências saem prontas daqui (a mesma regra da gaveta e do Mister — V74).
     const r: any = await this.db.execute(sql`
-      select c.id, c.protocolo, c.situacao, c.nome, c.nascimento::text as nascimento,
-             date_part('year', age(${hojeISO()}::date, c.nascimento))::int as idade,
-             c.telefone, c.bairro, c.cidade, c.funcoes, c.setores, c.tipo_vaga as "tipoVaga", c.escala, c.dias,
+      with pre as materialized (
+        -- a conversa mais nova de cada ficha: quando começou e o passo em que está (a "Nª pergunta" sai dele)
+        select distinct on (p.candidato_id) p.candidato_id, p.iniciada_em, p.passo
+          from pre_entrevista p
+         where p.tenant_id = ${tenantId} and p.candidato_id is not null
+         order by p.candidato_id, p.iniciada_em desc, p.id desc
+      )
+      select c.id, c.protocolo, c.situacao, c.nome, c.telefone, c.funcoes, c.setores, c.tipo_vaga as "tipoVaga", c.escala, c.dias,
+             c.turno, c.maior_de_18 as "maiorDe18", c.volta_noite as "voltaNoite", c.ctps_digital as "ctpsDigital",
+             c.conta_banco as "contaBanco", c.adaptacao,
              c.meios_transporte as meios, c.conducoes, c.valor_ida::float8 as "valorIda", c.valor_volta::float8 as "valorVolta",
              c.experiencia, c.estuda, c.turno_estudo as "turnoEstudo", c.trabalhando, c.comeca, c.origem,
              (select q.nome from vaga_qr q where q.tenant_id = c.tenant_id and q.unidade_id = c.unidade_id and q.codigo = c.origem) as "origemNome",
-             c.distancia_km::float8 as "distanciaKm", c.minutos_carro as "minutosCarro", c.distancia_falha as "distanciaFalha",
-             (c.distancia_em is null and c.distancia_tentativas < ${MAX_TENTATIVAS_DE_DISTANCIA}) as "distanciaMedindo",
              c.entrevista_em as "entrevistaEm", c.recebido_em as "recebidoEm", c.unidade_id as "unidadeId", u.nome as loja,
              c.comunicacao_aceita_em is not null and c.comunicacao_cancelada_em is null as comunicacao,
+             c.banco_aceito_em is not null and c.banco_cancelado_em is null as "noBanco",
+             c.pre_concluida_em as "preConcluidaEm", coalesce(pre.iniciada_em, c.criado_em) as "preIniciadaEm", pre.passo as "prePasso",
+             c.pessoa_pedida_em is not null and (c.pessoa_respondida_em is null or c.pessoa_respondida_em < c.pessoa_pedida_em) as "pessoaPedida",
+             c.decisao, c.vaga_id as "vagaId", v.funcao_nome as "vagaFuncao", v.escala as "vagaEscala", v.situacao as "vagaSituacao",
+             vp.funcoes as "paginaFuncoes", c.criado_em as "criadoEm",
+             c.bairro, c.tempo_ate_loja, c.gasto_dia, c.pre_respostas,
              (select count(*)::int from candidato_experiencia x where x.candidato_id = c.id and x.tipo = 'trabalho') as experiencias,
              exists (select 1 from candidato_experiencia x where x.candidato_id = c.id and x.vinculo = 'carteira') as "temCarteira",
              exists (select 1 from candidato_experiencia x where x.candidato_id = c.id and x.tipo = 'lideranca') as "jaLiderou"
         from candidato c
-        join unidade u on u.id = c.unidade_id
+        join unidade u on u.id = c.unidade_id and u.tenant_id = c.tenant_id
+        left join vaga v on v.id = c.vaga_id and v.tenant_id = c.tenant_id
+        left join vaga_pagina vp on vp.tenant_id = c.tenant_id and vp.unidade_id = c.unidade_id
+        left join pre on pre.candidato_id = c.id
        where c.tenant_id = ${tenantId} ${sqlUnidade('c.unidade_id', unidade)}
        order by c.recebido_em desc, c.id desc`);
-    return linhas(r);
+    return linhas(r).map((l: any) => {
+      const funcoesDaPagina = paginaDaLinha(l.paginaFuncoes ? { funcoes: l.paginaFuncoes } : null).funcoes;
+      const primeira = Array.isArray(l.funcoes) ? l.funcoes[0] : null;
+      const emPre = l.situacao === 'pre_entrevista';
+      // Só o que a tela usa: a pré-entrevista em andamento sai com o contato mascarado e a pergunta em que parou.
+      const {
+        paginaFuncoes: _pf, telefone, criadoEm: _ce, bairro: _b, tempo_ate_loja: _t, gasto_dia: _g, pre_respostas: _pr,
+        maiorDe18, voltaNoite, ctpsDigital, contaBanco, adaptacao, prePasso, ...resto
+      } = l;
+      return {
+        ...resto,
+        // Sem o nome (a pré-entrevista ainda no começo), a lista mostra só o contato mascarado — o número inteiro fica na ficha.
+        telefone: l.nome ? telefone : null,
+        funcaoNome: l.vagaFuncao ?? (primeira ? (funcoesDaPagina.find((f) => f.codigo === primeira)?.nome ?? primeira) : null),
+        vagaClt: l.vagaId && l.vagaEscala ? { id: l.vagaId, funcao: l.vagaFuncao, escala: l.vagaEscala, aberta: l.vagaSituacao === 'aberta' } : null,
+        contato: l.nome ? null : telefoneMascarado(telefone),
+        parouNa: emPre
+          ? parouNaPergunta(prePasso, {
+              nome: l.nome, funcoes: l.funcoes, vaga_id: l.vagaId, experiencia: l.experiencia, pre_respostas: l.pre_respostas,
+              dias: l.dias, turno: l.turno, maior_de_18: maiorDe18, tipo_vaga: l.tipoVaga, bairro: l.bairro,
+              tempo_ate_loja: l.tempo_ate_loja, conducoes: l.conducoes, gasto_dia: l.gasto_dia, volta_noite: voltaNoite,
+              ctps_digital: ctpsDigital, conta_banco: contaBanco, adaptacao,
+            })
+          : null,
+        preCompleta: !!l.preConcluidaEm,
+        pendencias: pendenciasDoCandidato({ maiorDe18, turno: l.turno, voltaNoite, ctpsDigital, tipoVaga: l.tipoVaga, contaBanco, adaptacao }),
+      };
+    });
   }
 
   /**
@@ -298,6 +373,7 @@ export class VagasService {
     const r: any = await this.db.execute(sql`
       select c.id, c.nome, c.situacao, c.funcoes, c.tipo_vaga as "tipoVaga", c.escala, c.dias, c.meios_transporte as meios,
              c.conducoes, c.uber_motivo as "uberMotivo", c.valor_ida::float8 as "valorIda", c.valor_volta::float8 as "valorVolta",
+             c.gasto_dia::float8 as "gastoDia",
              col.jornada_tipo as "jornadaDoColaborador", ev.em as "contratadoEm", u.nome as loja
         from candidato c
         join unidade u on u.id = c.unidade_id
@@ -321,6 +397,7 @@ export class VagasService {
       uberMotivo: p.uberMotivo,
       valorIda: p.valorIda,
       valorVolta: p.valorVolta,
+      gastoDia: p.gastoDia,
       contratadoEm: p.contratadoEm,
       ...conducaoDaPessoa(p),
     }));
@@ -340,14 +417,58 @@ export class VagasService {
     return c;
   }
 
-  /** A ficha inteira (com experiências, cursos e histórico). */
+  /**
+   * A ficha inteira (com experiências, cursos e histórico). Frente 1 da contratação: as respostas da pré-entrevista, o
+   * transporte só como informação, as pendências (a mesma regra da lista), o resumo pela IA quando a loja liga, o pedido de
+   * falar com uma pessoa, a decisão (as vagas CLT abertas da loja e a trava da CI-17) e o retorno ao candidato. CI-14: nada
+   * de idade, nascimento, sexo, endereço, CEP nem distância — só o bairro, no transporte.
+   */
   async ficha(tenantId: string, unidade: string | null, id: string) {
     const c = await this.daLoja(null, tenantId, unidade, id);
-    const [exps, cursos, eventos] = await Promise.all([
+    const [exps, cursos, eventos, decs, abertas, pg, ajuste, vagaDaFicha, conversaDaPre] = await Promise.all([
       this.db.execute(sql`select tipo, empresa, funcao, cargo, equipe, tempo, vinculo, atual, descricao from candidato_experiencia where candidato_id = ${c.id} order by tipo, ordem`),
       this.db.execute(sql`select nome, onde, situacao from candidato_curso where candidato_id = ${c.id} order by ordem`),
       this.db.execute(sql`select tipo, de, para, texto, autor_nome as "autorNome", criado_em as "criadoEm" from candidato_evento where candidato_id = ${c.id} order by criado_em, id`),
+      this.db.execute(sql`
+        select d.id, d.decisao, d.motivo, d.vaga_id as "vagaId", v.funcao_nome as "vagaFuncao", d.decidido_por_nome as "decididoPorNome",
+               d.decidido_em as "decididoEm", d.retorno, d.retorno_em as "retornoEm", d.explicacao_pedida_em as "explicacaoPedidaEm",
+               d.expurgo_em::text as "expurgoEm"
+          from candidato_decisao d
+          left join vaga v on v.id = d.vaga_id and v.tenant_id = d.tenant_id
+         where d.tenant_id = ${c.tenant_id} and d.candidato_id = ${c.id}
+         order by d.decidido_em desc, d.id desc
+         limit 20`),
+      this.db.execute(sql`
+        select v.id, v.funcao_nome as funcao, v.escala, v.dias, v.primeiro_dia::text as "primeiroDia",
+               to_char(v.entrada, 'HH24:MI') as entrada, to_char(v.saida, 'HH24:MI') as saida
+          from vaga v
+         where v.tenant_id = ${c.tenant_id} and v.unidade_id = ${c.unidade_id} and v.situacao = 'aberta'
+         order by v.publicada_em desc, v.id`),
+      this.db.execute(sql`select * from vaga_pagina where tenant_id = ${c.tenant_id} and unidade_id = ${c.unidade_id}`),
+      this.db.execute(sql`select resumo_ia from contratacao_ajuste where tenant_id = ${c.tenant_id} and unidade_id = ${c.unidade_id}`),
+      c.vaga_id
+        ? this.db.execute(sql`
+            select v.id, v.funcao_nome as funcao, v.escala, v.situacao, to_char(v.entrada, 'HH24:MI') as entrada, to_char(v.saida, 'HH24:MI') as saida
+              from vaga v where v.id = ${c.vaga_id} and v.tenant_id = ${c.tenant_id}`)
+        : Promise.resolve([]),
+      // a conversa mais nova da ficha: quando começou e o passo (a "Nª pergunta")
+      this.db.execute(sql`
+        select p.passo, p.iniciada_em as "iniciadaEm" from pre_entrevista p
+         where p.tenant_id = ${c.tenant_id} and p.candidato_id = ${c.id}
+         order by p.iniciada_em desc, p.id desc limit 1`),
     ]);
+    const pre = linhas(conversaDaPre)[0] ?? null;
+    const pagina = paginaDaLinha(linhas(pg)[0]);
+    const [loja] = linhas(await this.db.execute(sql`select nome from unidade where id = ${c.unidade_id} and tenant_id = ${c.tenant_id}`));
+    const primeira = Array.isArray(c.funcoes) ? c.funcoes[0] : null;
+    const vagaClt = linhas(vagaDaFicha)[0] ?? null;
+    const resumoLigado = linhas(ajuste)[0]?.resumo_ia === true;
+    const respostasDaTrava = { maiorDe18: c.maior_de_18, turno: c.turno, idadeMinima: pagina.idadeMinima };
+    const decisoes = linhas(decs);
+    const retornos = new Map((await lerDadosDoRetorno(this.db, c.tenant_id, decisoes.map((d: any) => d.id))).map((l) => [l.id, l]));
+    // A decisão que vale: a gravada na ficha, sem outra pré-entrevista concluída depois dela (aí a ficha volta a ser decidida).
+    const atual = c.decisao_id ? (decisoes.find((d: any) => d.id === c.decisao_id) ?? null) : null;
+    const vale = !!atual && (!c.pre_concluida_em || new Date(c.pre_concluida_em).getTime() <= new Date(atual.decididoEm).getTime());
     return {
       id: c.id,
       protocolo: c.protocolo,
@@ -355,11 +476,55 @@ export class VagasService {
       // F4: o colaborador criado pelo Contratar (null antes).
       colaboradorId: c.colaborador_id ?? null,
       nome: c.nome,
-      nascimento: c.nascimento_txt,
-      sexo: c.sexo,
+      // A ficha da pré-entrevista sem o nome ainda: o contato mascarado (protótipo, a lista e a gaveta).
+      contato: c.nome ? null : telefoneMascarado(c.telefone),
       telefone: c.telefone,
       email: c.email,
-      endereco: { cep: c.cep, rua: c.rua, numero: c.numero, complemento: c.complemento, bairro: c.bairro, cidade: c.cidade },
+      unidadeId: c.unidade_id,
+      loja: loja?.nome ?? null,
+      // A vaga: a função (a da vaga CLT escolhida, ou a 1ª da ficha pelo nome da página) e o horário.
+      funcaoNome: vagaClt?.funcao ?? (primeira ? (pagina.funcoes.find((f) => f.codigo === primeira)?.nome ?? primeira) : null),
+      vagaClt: vagaClt ? { id: vagaClt.id, funcao: vagaClt.funcao, escala: vagaClt.escala, entrada: vagaClt.entrada, saida: vagaClt.saida, aberta: vagaClt.situacao === 'aberta' } : null,
+      horarioDoIntermitente: pagina.horista && pagina.horarios.horista.ativa ? { inicio: pagina.horarios.horista.inicio, fim: pagina.horarios.horista.fim } : null,
+      // As respostas da pré-entrevista (os códigos da mig 580; a tela põe os nomes).
+      maiorDe18: c.maior_de_18,
+      turno: c.turno,
+      tempoAteLoja: c.tempo_ate_loja,
+      voltaNoite: c.volta_noite,
+      gastoDia: c.gasto_dia === null || c.gasto_dia === undefined ? null : Number(c.gasto_dia),
+      ctpsDigital: c.ctps_digital,
+      contaBanco: c.conta_banco,
+      adaptacao: c.adaptacao,
+      preRespostas: c.pre_respostas ?? {},
+      preConcluidaEm: c.pre_concluida_em,
+      preIniciadaEm: pre?.iniciadaEm ?? null,
+      parouNa: c.situacao === 'pre_entrevista' ? parouNaPergunta(pre?.passo, c) : null,
+      bairro: c.bairro,
+      pendencias: pendenciasDoCandidato({
+        maiorDe18: c.maior_de_18, turno: c.turno, voltaNoite: c.volta_noite, ctpsDigital: c.ctps_digital,
+        tipoVaga: c.tipo_vaga, contaBanco: c.conta_banco, adaptacao: c.adaptacao,
+      }),
+      // O resumo pela IA: só com o ajuste da loja ligado (nasce desligado — menos de R$ 0,01 por ficha).
+      resumo: { ligado: resumoLigado, texto: resumoLigado ? (c.pre_resumo ?? null) : null, em: resumoLigado ? (c.pre_resumo_em ?? null) : null },
+      banco: { aceitoEm: c.banco_aceito_em, versao: c.banco_versao, canceladoEm: c.banco_cancelado_em },
+      pessoa: {
+        pedidaEm: c.pessoa_pedida_em,
+        motivo: c.pessoa_pedida_motivo,
+        respondidaEm: c.pessoa_respondida_em,
+        aberta: !!c.pessoa_pedida_em && (!c.pessoa_respondida_em || new Date(c.pessoa_respondida_em) < new Date(c.pessoa_pedida_em)),
+      },
+      // A decisão: a que vale (não volta atrás) e o histórico, cada uma com o retorno e o link quando ele não saiu.
+      decisaoVale: vale,
+      decisoes: decisoes.map((d: any) => {
+        const r = retornos.get(d.id);
+        return { ...d, link: r ? linkDaLinha(r) : null };
+      }),
+      vagasAbertas: linhas(abertas).map((v: any) => ({
+        ...v,
+        travada: travadoPelaIdade({ ...respostasDaTrava, vagaNaNoite: entraNaNoite(v.entrada, v.saida) }),
+      })),
+      // CI-17: o intermitente travado para a menor de 18 (a vaga da noite ou a página que pede 18 anos).
+      travaDoIntermitente: travadoPelaIdade({ ...respostasDaTrava, vagaNaNoite: false }),
       meios: c.meios_transporte,
       conducoes: c.conducoes,
       uberMotivo: c.uber_motivo,
@@ -384,7 +549,6 @@ export class VagasService {
       respostas: c.respostas ?? {},
       origem: c.origem,
       origemNome: c.origem_nome,
-      distancia: this.distanciaDaLinha(c),
       entrevistaEm: c.entrevista_em,
       comunicacao: { aceitaEm: c.comunicacao_aceita_em, canceladaEm: c.comunicacao_cancelada_em },
       recebidoEm: c.recebido_em,
@@ -402,12 +566,16 @@ export class VagasService {
   }
 
   async mudarSituacao(user: AuthUser, unidade: string | null, id: string, dto: any) {
-    const nova = lerSituacao(dto?.situacao);
-    // "Contratado" passa pelo Contratar: ele cria o colaborador (plano §11).
-    if (nova === 'contratado') throw new BadRequestException('Para contratar, use "Contratar": ele cria o colaborador em Cadastros › Colaboradores.');
+    // Só o funil que a mão põe (V169): "Contratado" passa pelo Contratar (ele cria o colaborador — plano §11); "Aprovado" e
+    // "Não seguiu", pela decisão com o PIN; "Em pré-entrevista" é da conversa.
+    const nova = lerSituacaoDaMao(dto?.situacao);
     const antes = await this.db.transaction(async (tx: any) => {
       const c = await this.daLoja(tx, user.tenantId, unidade, id, true);
       if (c.situacao === nova) return null;
+      // A ficha que já tem decisão, em pré-entrevista ou contratada não volta para o funil pela mão.
+      if (c.situacao === 'pre_entrevista') throw new ConflictException('A pré-entrevista ainda não terminou: a ficha entra no funil quando ela responder tudo.');
+      if (c.situacao === 'contratado' || c.situacao === 'aprovado' || c.situacao === 'reprovado')
+        throw new ConflictException('Esta ficha já tem a decisão gravada: a situação não muda pela mão.');
       await tx.execute(sql`update candidato set situacao = ${nova}, atualizado_em = clock_timestamp() where id = ${c.id}`);
       await this.evento(tx, c, user, 'situacao', 'Situação alterada', c.situacao, nova);
       return { c, de: c.situacao as string };
@@ -433,6 +601,11 @@ export class VagasService {
     const vez = await this.db.transaction(async (tx: any) => {
       const c = await this.daLoja(tx, user.tenantId, unidade, id, true);
       if (c.situacao === 'contratado' || c.colaborador_id) throw new ConflictException('Esta ficha já foi contratada.');
+      // A ficha da pré-entrevista ainda sem o fim (ou sem o nome) não vira colaborador.
+      if (c.situacao === 'pre_entrevista' || !String(c.nome ?? '').trim())
+        throw new ConflictException('A pré-entrevista ainda não terminou: contrate depois da última resposta e da decisão.');
+      // Quem a decisão encerrou ("Não seguir") não se contrata por aqui.
+      if (c.decisao === 'nao_seguir') throw new ConflictException('A decisão desta ficha foi "Não seguir": ela não se contrata por aqui.');
       await tx.execute(sql`update candidato set situacao = 'contratado', atualizado_em = clock_timestamp() where id = ${c.id}`);
       return c;
     });
@@ -481,7 +654,8 @@ export class VagasService {
     if (Number.isNaN(quando.getTime())) throw new BadRequestException('Escolha o dia e a hora da entrevista.');
     const r = await this.db.transaction(async (tx: any) => {
       const c = await this.daLoja(tx, user.tenantId, unidade, id, true);
-      const muda = !['entrevista', 'aprovado', 'contratado'].includes(c.situacao);
+      // A entrevista não tira a ficha da pré-entrevista nem desfaz uma decisão (V169): ali só a data é anotada.
+      const muda = !['entrevista', 'aprovado', 'contratado', 'pre_entrevista', 'reprovado'].includes(c.situacao);
       await tx.execute(sql`
         update candidato set entrevista_em = ${quando.toISOString()}::timestamptz,
                situacao = ${muda ? 'entrevista' : c.situacao}, atualizado_em = clock_timestamp()
@@ -496,6 +670,59 @@ export class VagasService {
       detalhe: { quando: quando.toISOString() }, origem: 'web',
     });
     return { ok: true, entrevistaEm: quando.toISOString() };
+  }
+
+  /**
+   * "Já respondi" (frente 1 da contratação): a pessoa da loja falou com o candidato que pediu uma pessoa (ou explicação da
+   * decisão). Grava a hora — o aviso do Mister para de cobrar. Repetir (o duplo toque) devolve a mesma resposta (V149).
+   */
+  async pessoaRespondida(user: AuthUser, unidade: string | null, id: string) {
+    const r = await this.db.transaction(async (tx: any) => {
+      const c = await this.daLoja(tx, user.tenantId, unidade, id, true);
+      if (!c.pessoa_pedida_em) throw new ConflictException('Este candidato não pediu para falar com uma pessoa.');
+      const aberta = !c.pessoa_respondida_em || new Date(c.pessoa_respondida_em) < new Date(c.pessoa_pedida_em);
+      if (!aberta) return { c, respondidaEm: c.pessoa_respondida_em, repetida: true };
+      const [u] = linhas(await tx.execute(sql`
+        update candidato set pessoa_respondida_em = clock_timestamp(), atualizado_em = clock_timestamp()
+         where id = ${c.id} and tenant_id = ${c.tenant_id}
+        returning pessoa_respondida_em`));
+      await this.evento(tx, c, user, 'pessoa', c.pessoa_pedida_motivo === 'explicacao' ? 'Explicação da decisão dada pela loja' : 'Uma pessoa da loja respondeu');
+      return { c, respondidaEm: u.pessoa_respondida_em, repetida: false };
+    });
+    if (!r.repetida)
+      await this.auditoria.registrar({
+        tenantId: user.tenantId, unidadeId: r.c.unidade_id, atorId: user.colaboradorId, atorPerfil: user.categoria,
+        tipo: 'pessoas', acao: 'candidato.pessoa_respondida', entidadeTipo: 'candidato', entidadeId: r.c.id,
+        detalhe: { motivo: r.c.pessoa_pedida_motivo }, origem: 'web',
+      });
+    return { ok: true, respondidaEm: r.respondidaEm };
+  }
+
+  /** As conversas do WhatsApp guardam 90 dias na ficha (CI-15). */
+  static readonly DIAS_DA_CONVERSA = 90;
+
+  /**
+   * "A conversa" da ficha: as mensagens do WhatsApp da loja com o telefone do candidato, dos últimos 90 dias, só para ler
+   * (responder é pelo WhatsApp da loja). Pela via da loja (API oficial ou QR Code). `lida: false` = não deu para ler agora —
+   * a tela diz isso, nunca "sem mensagens" (V37).
+   */
+  async conversa(tenantId: string, unidade: string | null, id: string) {
+    const c = await this.daLoja(null, tenantId, unidade, id);
+    const chave = chaveTelefone(c.telefone);
+    const formas = formasDaChaveTelefone(chave).filter((f) => f.startsWith('55') && f.length >= 12);
+    if (!formas.length || !this.provedor) return { lida: formas.length > 0 ? false : true, guardaDias: VagasService.DIAS_DA_CONVERSA, mensagens: [] };
+    let lista: any[];
+    try {
+      lista = await this.provedor.mensagens(tenantId, formas.map((f) => `${f}@s.whatsapp.net`).join(','));
+    } catch (e: any) {
+      this.log.warn(`conversa da ficha ${c.id}: não deu para ler o WhatsApp (${e?.message ?? e})`);
+      return { lida: false, guardaDias: VagasService.DIAS_DA_CONVERSA, mensagens: [] };
+    }
+    const desde = Date.now() / 1000 - VagasService.DIAS_DA_CONVERSA * 86400;
+    const mensagens = (Array.isArray(lista) ? lista : [])
+      .filter((m: any) => Number(m?.timestamp) >= desde)
+      .map((m: any) => ({ id: String(m.id ?? ''), deLoja: !!m.fromMe, texto: String(m.texto ?? ''), midia: m.midia ?? null, em: Number(m.timestamp) }));
+    return { lida: true, guardaDias: VagasService.DIAS_DA_CONVERSA, mensagens };
   }
 
   /** "Apagar dados" (LGPD): a ficha e tudo dela some; a auditoria guarda só que uma ficha foi apagada, por quem e quando. */
@@ -601,7 +828,7 @@ export class VagasService {
     const abertas = pagina.funcoes.filter((f) => f.aberta);
     const [banco, avisos] = await Promise.all([
       this.db.execute(sql`
-        select c.id, c.nome, c.telefone, c.funcoes, c.distancia_km::float8 as "distanciaKm",
+        select c.id, c.nome, c.telefone, c.funcoes,
                to_char(c.comunicacao_aceita_em at time zone ${FUSO_SQL}, 'YYYY-MM-DD') as "aceitaEm",
                to_char(c.comunicacao_cancelada_em at time zone ${FUSO_SQL}, 'YYYY-MM-DD') as "canceladaEm"
           from candidato c
@@ -643,7 +870,6 @@ export class VagasService {
           id: p.id,
           nome: p.nome,
           funcoes: ((p.funcoes ?? []) as string[]).map((c) => nomeDaFuncao.get(c) ?? c),
-          distanciaKm: p.distanciaKm ?? null,
           autorizouEm: p.aceitaEm,
           mensagem,
           link: `https://wa.me/55${String(p.telefone ?? '').replace(/\D/g, '')}?text=${encodeURIComponent(mensagem)}`,
@@ -721,9 +947,11 @@ export class VagasService {
         select origem, sum(aberturas)::int as n from vaga_abertura
          where tenant_id = ${tenantId} and unidade_id = ${u}::uuid and dia >= ${desde}::date and dia <= ${hoje}::date
          group by origem`),
+      // A pré-entrevista em andamento ainda não é ficha; a que terminou conta pela hora em que terminou (ERR-1811).
       this.db.execute(sql`
         select c.origem, count(*)::int as n from candidato c
-         where c.tenant_id = ${tenantId} and c.unidade_id = ${u}::uuid and c.recebido_em >= ${instanteDe(desde)}
+         where c.tenant_id = ${tenantId} and c.unidade_id = ${u}::uuid and c.situacao <> 'pre_entrevista'
+           and coalesce(c.pre_concluida_em, c.recebido_em) >= ${instanteDe(desde)}
          group by c.origem`),
       this.db.execute(sql`select to_char(min(dia), 'YYYY-MM-DD') as dia from vaga_abertura where tenant_id = ${tenantId} and unidade_id = ${u}::uuid`),
     ]);
@@ -742,7 +970,8 @@ export class VagasService {
     const u = await this.lojaDosAjustes(tenantId, unidade);
     const r: any = await this.db.execute(sql`
       select q.id, q.codigo, q.nome,
-             (select count(*)::int from candidato c where c.tenant_id = q.tenant_id and c.unidade_id = q.unidade_id and c.origem = q.codigo) as fichas
+             (select count(*)::int from candidato c where c.tenant_id = q.tenant_id and c.unidade_id = q.unidade_id and c.origem = q.codigo
+                 and c.situacao <> 'pre_entrevista') as fichas
         from vaga_qr q
        where q.tenant_id = ${tenantId} and q.unidade_id = ${u}::uuid
        order by q.criado_em, q.codigo`);
@@ -867,7 +1096,8 @@ export class VagasService {
          set distancia_tentativas = c.distancia_tentativas + 1, distancia_tentada_em = clock_timestamp()
        where c.id in (
          select x.id from candidato x
-          where x.distancia_em is null and x.distancia_tentativas < ${MAX_TENTATIVAS_DE_DISTANCIA}
+          -- CI-14: só a ficha ANTIGA, que ainda tem o endereço; a ficha nova (só o bairro) não se mede.
+          where x.distancia_em is null and x.distancia_tentativas < ${MAX_TENTATIVAS_DE_DISTANCIA} and x.cidade is not null
             ${id ? sql`and x.id = ${id}::uuid` : sql`and (x.distancia_tentada_em is null or x.distancia_tentada_em < clock_timestamp() - make_interval(mins => ${ESPERA_ENTRE_TENTATIVAS_MIN}))`}
           order by x.distancia_tentada_em nulls first, x.recebido_em
           limit ${limite}
@@ -932,28 +1162,60 @@ export class VagasService {
   }
 
   /** Apaga as fichas NÃO contratadas com o prazo vencido, em lotes (várias réplicas: `skip locked`). Idempotente. */
-  async expurgar(opts: { tenantIds?: string[] } = {}): Promise<{ apagadas: number }> {
+  async expurgar(opts: { tenantIds?: string[] } = {}): Promise<{ apagadas: number; preEntrevistas: number; decisoes: number }> {
     const hoje = hojeISO();
     const so = opts.tenantIds?.length ? sql`and tenant_id in (${sql.join(opts.tenantIds.map((t) => sql`${t}::uuid`), sql`, `)})` : sql``;
-    let apagadas = 0;
-    const porEmpresa = new Map<string, number>();
-    for (;;) {
-      const r = linhas(await this.db.execute(sql`
+    const porEmpresa = new Map<string, { apagadas: number; preEntrevistas: number; decisoes: number }>();
+    const contar = (tenantId: string, campo: 'apagadas' | 'preEntrevistas' | 'decisoes') => {
+      const e = porEmpresa.get(tenantId) ?? { apagadas: 0, preEntrevistas: 0, decisoes: 0 };
+      e[campo]++;
+      porEmpresa.set(tenantId, e);
+    };
+    // Em lotes de 500 (sem travar a tabela inteira), cada tabela com o seu prazo (CI-15): a ficha pela guarda dela; o
+    // andamento da pré-entrevista 90 dias depois da última resposta; a decisão 2 anos depois de tomada.
+    const apagarEmLotes = async (instrucao: () => SQL, campo: 'apagadas' | 'preEntrevistas' | 'decisoes') => {
+      let n = 0;
+      for (;;) {
+        const r = linhas(await this.db.execute(instrucao()));
+        if (!r.length) break;
+        n += r.length;
+        for (const l of r) contar(l.tenant_id, campo);
+        if (r.length < 500) break;
+      }
+      return n;
+    };
+    const apagadas = await apagarEmLotes(
+      () => sql`
         delete from candidato where id in (
           select id from candidato
            where expurgo_em < ${hoje}::date and situacao <> 'contratado' ${so}
            order by expurgo_em limit 500 for update skip locked)
-        returning tenant_id`));
-      if (!r.length) break;
-      apagadas += r.length;
-      for (const l of r) porEmpresa.set(l.tenant_id, (porEmpresa.get(l.tenant_id) ?? 0) + 1);
-      if (r.length < 500) break;
-    }
+        returning tenant_id`,
+      'apagadas',
+    );
+    const preEntrevistas = await apagarEmLotes(
+      () => sql`
+        delete from pre_entrevista where id in (
+          select id from pre_entrevista
+           where expurgo_em < ${hoje}::date ${so}
+           order by expurgo_em limit 500 for update skip locked)
+        returning tenant_id`,
+      'preEntrevistas',
+    );
+    const decisoes = await apagarEmLotes(
+      () => sql`
+        delete from candidato_decisao where id in (
+          select id from candidato_decisao
+           where expurgo_em < ${hoje}::date ${so}
+           order by expurgo_em limit 500 for update skip locked)
+        returning tenant_id`,
+      'decisoes',
+    );
     for (const [tenantId, n] of porEmpresa)
       await this.auditoria.registrar({
         tenantId, atorTipo: 'sistema', tipo: 'lgpd', acao: 'candidato.expurgo', origem: 'sistema',
-        entidadeTipo: 'candidato', entidadeId: null, detalhe: { apagadas: n, ate: hoje },
+        entidadeTipo: 'candidato', entidadeId: null, detalhe: { ...n, ate: hoje },
       });
-    return { apagadas };
+    return { apagadas, preEntrevistas, decisoes };
   }
 }

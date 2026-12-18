@@ -39,7 +39,7 @@ export function Formulario({ p, f, muda, hoje, enviando, erroDoEnvio, aoSair, ao
   // o erro de um item da lista (experiência, curso) sai quando a lista inteira fica certa
   useEffect(() => {
     if (!erros.length) return;
-    const agora = errosDaEtapa(etapa, f, p, hoje);
+    const agora = errosDaEtapa(etapa, f, p);
     setErros((es) => es.filter((e) => agora.some((a) => a.campo === e.campo)));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [f]);
@@ -51,7 +51,7 @@ export function Formulario({ p, f, muda, hoje, enviando, erroDoEnvio, aoSair, ao
     requestAnimationFrame(() => titulo.current?.focus({ preventScroll: true }));
   };
   const avancar = () => {
-    const es = errosDaEtapa(etapa, f, p, hoje);
+    const es = errosDaEtapa(etapa, f, p);
     if (es.length) {
       setErros(es);
       requestAnimationFrame(() => {

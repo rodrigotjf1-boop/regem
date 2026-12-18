@@ -15,6 +15,8 @@ import { pedidoComoNoQuadro } from './mister-agente.regras';
 import { RELATORIO_NA_TELA, TEXTO_CORTADO, diaMesDoRelatorio, ehSemanal, ehTipoDeRelatorio } from './mister-relatorios.regras';
 import { GUIA_DE_USO } from './mister-guia-de-uso';
 import { FRASE_DO_ESTIMADO } from '../whatsapp/whatsapp-gasto';
+import { HORAS_DO_PEDIDO_DE_PESSOA } from '../vagas/pre-entrevista/perguntas';
+import { pendenciasDoCandidato, type RespostasParaPendencias } from '../vagas/pendencias';
 
 export const DESTINOS = ['presidente', 'gerente', 'tela', 'kds', 'atendimento', 'dms'] as const;
 export type Destino = (typeof DESTINOS)[number];
@@ -48,6 +50,16 @@ export const HORA_DO_RESUMO_DO_PONTO = 10;
  * Liame (um lado só decide): o Regem não escreve esse número.
  */
 export const HORA_DO_AVISO_DO_PLANO = 9;
+/**
+ * Frente 1 da contratação (ERR-1792: aviso ao dono que nasce de madrugada espera a hora do dia): os avisos dos candidatos e do
+ * turno em aberto ABREM a partir desta hora da loja, até a meia-noite; o que já está aberto segue. A pré-entrevista feita às 2h
+ * avisa às 8h.
+ */
+export const HORA_DOS_AVISOS_DE_CANDIDATO = 8;
+/** O pedido de uma pessoa fica aberto até a resposta, por até este tempo — a MESMA regra que grava o pedido (V74). */
+export const HORAS_DO_AVISO_DE_PESSOA = HORAS_DO_PEDIDO_DE_PESSOA;
+/** A pré-entrevista concluída fica aberta enquanto a ficha está "Nova", por até este tempo. */
+export const HORAS_DO_AVISO_DA_PRE_ENTREVISTA = 24;
 
 export type TipoDeAviso =
   | 'impressora'
@@ -78,7 +90,12 @@ export type TipoDeAviso =
   | 'marketing_publicacao_falhou'
   | 'marketing_aprovacao_vencendo'
   | 'marketing_plano_acabando'
-  | 'marketing_liame_parou';
+  | 'marketing_liame_parou'
+  // Frente 1 da contratação (mig 580/581; protótipo `regem-contratacao-intermitente.html`, "Pré-entrevista" bloco 5 e "Vaga
+  // CLT"): a pré-entrevista concluída, o candidato que pediu uma pessoa e o turno da Escala que se repete sem ninguém.
+  | 'pre_entrevista_concluida'
+  | 'candidato_quer_pessoa'
+  | 'turno_em_aberto_repete';
 
 export interface RegraDoAviso {
   ligado: boolean;
@@ -310,7 +327,41 @@ export const TIPOS_DE_AVISO: TipoDoAviso[] = [
     padrao: regra(['presidente', 'dms']),
     jaFunciona: true,
   },
+  // Frente 1 da contratação (o protótipo, "Pré-entrevista" bloco 5): ao gerente da loja, sem telefone nem endereço. Os dois
+  // dos candidatos levam o nome da pessoa: só o WhatsApp do presidente e do gerente (com "Candidatos" nas permissões).
+  {
+    tipo: 'pre_entrevista_concluida',
+    grupo: 'Pessoas e ponto',
+    titulo: 'Pré-entrevista concluída',
+    descricao: `Um candidato terminou a pré-entrevista pelo WhatsApp: o nome, a função, o que ele quer e as pendências — nunca o telefone nem o endereço. Das ${HORA_DOS_AVISOS_DE_CANDIDATO}:00 à meia-noite da loja (o que chega de madrugada sai às ${HORA_DOS_AVISOS_DE_CANDIDATO}:00). A ficha fica em Pessoas › Candidatos.`,
+    padrao: regra(['gerente']),
+    jaFunciona: true,
+  },
+  {
+    tipo: 'candidato_quer_pessoa',
+    grupo: 'Pessoas e ponto',
+    titulo: 'Candidato pediu para falar com uma pessoa',
+    descricao: `Na pré-entrevista, ou depois da decisão para pedir a explicação. Fora da fila dos pedidos: quem responde é a gerente, pela ficha em Pessoas › Candidatos. Fica aberto até a resposta, por até ${HORAS_DO_AVISO_DE_PESSOA} horas.`,
+    padrao: regra(['gerente']),
+    jaFunciona: true,
+  },
+  {
+    tipo: 'turno_em_aberto_repete',
+    grupo: 'Pessoas e ponto',
+    titulo: 'Turno em aberto que se repete',
+    descricao: 'Um turno da Escala ficou sem ninguém por semanas seguidas. Dá para abrir uma vaga CLT pela Escala.',
+    padrao: regra(['gerente']),
+    jaFunciona: true,
+  },
 ];
+
+/**
+ * Frente 1 da contratação: os avisos com o nome de um candidato vão só ao WhatsApp de quem pode ver os candidatos (o presidente,
+ * e o gerente com "Candidatos" nas permissões) — nunca à tela da loja, ao KDS, ao Atendimento ou ao suporte da DMS.
+ */
+export const TIPOS_DE_CANDIDATO: TipoDeAviso[] = ['pre_entrevista_concluida', 'candidato_quer_pessoa'];
+export const DESTINOS_DE_CANDIDATO: Destino[] = ['presidente', 'gerente'];
+export const ehAvisoDeCandidato = (t: unknown): boolean => TIPOS_DE_CANDIDATO.includes(t as TipoDeAviso);
 
 /**
  * PC11c: os avisos do marketing do Liame. Vão só a quem pode ver o marketing — o WhatsApp do presidente e do gerente (este só com
@@ -378,7 +429,8 @@ export function regraQueVale(tipo: TipoDeAviso, salva: Partial<RegraDoAviso> | n
   return {
     ligado: typeof salva.ligado === 'boolean' ? salva.ligado : p.ligado,
     // PC11c: o aviso do marketing nunca vai à tela da loja, ao KDS ou ao Atendimento, nem com uma regra salva de outro jeito.
-    destinos: so(salva.destinos, ehAvisoDoMarketing(tipo) ? DESTINOS_DO_MARKETING : DESTINOS),
+    // Frente 1 da contratação: o aviso com o nome de um candidato só vai ao WhatsApp do presidente e do gerente.
+    destinos: so(salva.destinos, ehAvisoDoMarketing(tipo) ? DESTINOS_DO_MARKETING : ehAvisoDeCandidato(tipo) ? DESTINOS_DE_CANDIDATO : DESTINOS),
     escalaMin: salva.escalaMin ?? null,
     escalaPara: so(salva.escalaPara, DESTINOS_DA_ESCALA),
     parametro:
@@ -454,6 +506,11 @@ export function conferirRegras(dto: unknown): { tipo: TipoDeAviso; regra: RegraD
     if (ehAvisoDoMarketing(tipo) && destinos.some((d) => !(DESTINOS_DO_MARKETING as string[]).includes(d)))
       return {
         erro: `"${tipoDoAviso(tipo).titulo}" vai pelo WhatsApp ou para o suporte da DMS: a tela da loja, o KDS e o Atendimento não recebem aviso de marketing.`,
+      };
+    // Frente 1 da contratação: o nome do candidato só no WhatsApp de quem pode ver os candidatos.
+    if (ehAvisoDeCandidato(tipo) && destinos.some((d) => !(DESTINOS_DE_CANDIDATO as string[]).includes(d)))
+      return {
+        erro: `"${tipoDoAviso(tipo).titulo}" vai só pelo WhatsApp do presidente ou do gerente: o aviso leva o nome do candidato.`,
       };
     saida.push({
       tipo,
@@ -1189,6 +1246,150 @@ export const TEXTOS_DO_FERIADO = {
   pelaTela: 'Responda pela tela: Delivery › Configurações › Horários, em "Próximos feriados sem resposta".',
 };
 
+// ───────────────────────────── os candidatos e o turno em aberto (frente 1 da contratação) ─────────────────────────────
+// O protótipo `regem-contratacao-intermitente.html` ("Pré-entrevista", bloco 5, e "Vaga CLT"): o Mister avisa fora da fila dos
+// clientes, SEM telefone, endereço, bairro ou o texto livre da pessoa (a adaptação pedida pode ser de saúde). Fecham calados
+// (sem "Resolvido"): a ficha que mudou, o prazo que passou e o turno que virou vaga não são um problema resolvido.
+
+/** A hora da loja permite ABRIR um aviso de candidato? (Das 8h à meia-noite — ERR-1792; o aberto segue.) */
+export function naHoraDosAvisosDeCandidato(agora: Date): boolean {
+  return Number(horaNoFuso(agora).slice(0, 2)) >= HORA_DOS_AVISOS_DE_CANDIDATO;
+}
+
+const NOME_DO_DIA_CURTO: Record<string, string> = { seg: 'seg.', ter: 'ter.', qua: 'qua.', qui: 'qui.', sex: 'sex.', sab: 'sáb.', dom: 'dom.' };
+const ORDEM_DOS_DIAS = ['seg', 'ter', 'qua', 'qui', 'sex', 'sab', 'dom'];
+
+/** "qualquer dia", "de segunda a sexta", "no fim de semana", "de ter. a sáb." ou "seg., qua. e sex." */
+export function diasPorExtenso(dias: readonly string[] | null | undefined): string | null {
+  const d = ORDEM_DOS_DIAS.filter((x) => (dias ?? []).includes(x));
+  if (!d.length) return null;
+  if (d.length === 7) return 'qualquer dia';
+  const juntos = d.join(',');
+  if (juntos === 'seg,ter,qua,qui,sex') return 'de segunda a sexta';
+  if (juntos === 'sab,dom') return 'no fim de semana';
+  const seguidos = d.length >= 3 && d.every((x, i) => i === 0 || ORDEM_DOS_DIAS.indexOf(x) === ORDEM_DOS_DIAS.indexOf(d[i - 1]) + 1);
+  if (seguidos) return `de ${NOME_DO_DIA_CURTO[d[0]]} a ${NOME_DO_DIA_CURTO[d[d.length - 1]]}`;
+  const nomes = d.map((x) => NOME_DO_DIA_CURTO[x]);
+  return nomes.length === 1 ? nomes[0] : `${nomes.slice(0, -1).join(', ')} e ${nomes[nomes.length - 1]}`;
+}
+
+/** "10h", "10h30" (a hora da Escala, "10:00:00" ou "10:30"). */
+const horaDoTurno = (h: string | null | undefined): string => {
+  const m = /^(\d{1,2}):(\d{2})/.exec(String(h ?? ''));
+  if (!m) return String(h ?? '');
+  return `${Number(m[1])}h${m[2] === '00' ? '' : m[2]}`;
+};
+
+/** O que a volta lê de uma ficha de candidato para os avisos (os nomes das colunas da mig 580, em camelCase). */
+export interface FichaDoAviso extends RespostasParaPendencias {
+  tenantId: string;
+  unidadeId: string | null;
+  candidatoId: string;
+  loja: string;
+  nome: string | null;
+  /** O nome da função (da Página de vagas) ou da vaga CLT, e a escala da vaga CLT ("5x2"), se for ela. */
+  funcao: string | null;
+  escalaDaVaga?: string | null;
+  dias?: string[] | null;
+  experiencia?: string | null;
+}
+
+const quemE = (f: FichaDoAviso): string => {
+  const nome = String(f.nome ?? '').trim() || 'Candidato sem o nome';
+  const funcao = f.funcao ? `${f.funcao}${f.escalaDaVaga ? ` (vaga CLT ${f.escalaDaVaga})` : ''}` : null;
+  return funcao ? `${nome} · ${funcao}` : nome;
+};
+
+const TIPO_DE_VAGA_NO_AVISO: Record<string, string> = { horista: 'intermitente', fixa: 'só vaga fixa', tanto: 'intermitente ou vaga fixa' };
+const TURNO_NO_AVISO: Record<string, string> = { dia: 'de dia', noite: 'à noite', tanto: 'de dia ou à noite' };
+
+/** "Quer: intermitente, à noite, qualquer dia. Já trabalhou na função. Tem a Carteira de Trabalho Digital." */
+export function oQueOCandidatoQuer(f: FichaDoAviso): string | null {
+  const partes = [TIPO_DE_VAGA_NO_AVISO[String(f.tipoVaga ?? '')], TURNO_NO_AVISO[String(f.turno ?? '')], diasPorExtenso(f.dias)].filter(Boolean);
+  const frases: string[] = [];
+  if (partes.length) frases.push(`Quer: ${partes.join(', ')}.`);
+  if (f.experiencia === 'sim') frases.push('Já trabalhou na função.');
+  else if (f.experiencia === 'primeiro') frases.push('Ainda não trabalhou na função.');
+  if (f.ctpsDigital === 'tem') frases.push('Tem a Carteira de Trabalho Digital.');
+  return frases.length ? frases.join(' ') : null;
+}
+
+/** "⚠️ Pendência: sem ônibus na volta do turno da noite." — pela MESMA regra da tela (`pendenciasDoCandidato`, V74). */
+export function pendenciasNoAviso(f: RespostasParaPendencias): string | null {
+  const p = pendenciasDoCandidato(f).map((x) => `${x.rotulo.charAt(0).toLowerCase()}${x.rotulo.slice(1)}`);
+  if (!p.length) return null;
+  return `⚠️ ${p.length === 1 ? 'Pendência' : 'Pendências'}: ${p.join('; ')}.`;
+}
+
+/**
+ * A pré-entrevista concluída. A chave leva o instante da conclusão: a mesma pessoa que refaz a pré-entrevista (voltou do banco
+ * de talentos) avisa de novo. Fica aberto enquanto a ficha está "Nova", por até 24 h.
+ */
+export function situacaoDaPreEntrevistaConcluida(f: FichaDoAviso & { concluidaEm: string }): Situacao {
+  return {
+    tenantId: f.tenantId,
+    unidadeId: f.unidadeId,
+    tipo: 'pre_entrevista_concluida',
+    chave: `pre:${f.candidatoId}:${f.concluidaEm}`,
+    titulo: `Pré-entrevista concluída · loja ${f.loja}`,
+    detalhe: [quemE(f), oQueOCandidatoQuer(f), pendenciasNoAviso(f), 'A ficha está em Pessoas › Candidatos.'].filter(Boolean).join('\n'),
+    dados: { candidatoId: f.candidatoId },
+  };
+}
+
+/**
+ * O candidato que pediu uma pessoa (na pré-entrevista, dentro ou fora do horário da equipe, ou a explicação da decisão). A chave
+ * leva o instante do pedido: o pedido novo, depois de respondido o anterior, avisa de novo.
+ */
+export function situacaoDoCandidatoQuerPessoa(f: FichaDoAviso & { pedidaEm: string; como: string | null }): Situacao {
+  const explicacao = f.como === 'explicacao';
+  const fora = f.como === 'fora_do_horario';
+  const titulo = explicacao
+    ? `Um candidato pediu a explicação da decisão · loja ${f.loja}`
+    : `${fora ? 'Fora do horário: um candidato' : 'Um candidato'} pediu para falar com uma pessoa · loja ${f.loja}`;
+  const depois = explicacao
+    ? 'Responda pela ficha em Pessoas › Candidatos. Este aviso não entra na fila dos pedidos.'
+    : fora
+      ? 'O atendente disse que a gerente responde por aqui quando a equipe voltar. Responda pela ficha em Pessoas › Candidatos.'
+      : 'A pessoa segue com o atendente enquanto espera. Este aviso não entra na fila dos pedidos.';
+  return {
+    tenantId: f.tenantId,
+    unidadeId: f.unidadeId,
+    tipo: 'candidato_quer_pessoa',
+    chave: `pessoa:${f.candidatoId}:${f.pedidaEm}`,
+    titulo,
+    detalhe: `${quemE(f)}\n${depois}`,
+    dados: { candidatoId: f.candidatoId },
+  };
+}
+
+/** Um turno da Escala sem ninguém há semanas (`turno_em_aberto`, preenchido pela rotina da Escala), o que a volta lê. */
+export interface TurnoEmAbertoDoAviso {
+  tenantId: string;
+  unidadeId: string;
+  turnoEmAbertoId: string;
+  loja: string;
+  posto: string;
+  dias: string[];
+  inicio: string;
+  fim: string;
+  semanas: number;
+}
+
+/** O turno em aberto que se repete: um aviso por linha aberta (a que virou vaga, foi resolvida ou dispensada fecha calada). */
+export function situacaoDoTurnoEmAberto(t: TurnoEmAbertoDoAviso): Situacao {
+  const dias = diasPorExtenso(t.dias);
+  return {
+    tenantId: t.tenantId,
+    unidadeId: t.unidadeId,
+    tipo: 'turno_em_aberto_repete',
+    chave: `turno:${t.turnoEmAbertoId}`,
+    titulo: `Turno em aberto há ${t.semanas === 1 ? '1 semana' : `${t.semanas} semanas`} · loja ${t.loja}`,
+    detalhe: `${t.posto}${dias ? `, ${dias}` : ''}, das ${horaDoTurno(t.inicio)} às ${horaDoTurno(t.fim)}. Dá para abrir uma vaga CLT pela Escala.`,
+    dados: { turnoEmAbertoId: t.turnoEmAbertoId, semanas: t.semanas },
+  };
+}
+
 /** Os botões do aviso do pedido atrasado: "Já chegou" e "Mudar a previsão" (o protótipo, "No celular"). */
 export const PREFIXO_DO_PEDIDO_ATRASADO = 'ped:';
 export const botoesDoPedidoAtrasado = (listaId: unknown) =>
@@ -1329,6 +1530,10 @@ const EMOJI_DO_AVISO: Record<string, string> = {
   feriado_chegando: '📅',
   marketing_aprovacao_vencendo: '⏱️',
   marketing_plano_acabando: '📅',
+  // Frente 1 da contratação (o protótipo, "Pré-entrevista" bloco 5 e "Vaga CLT").
+  pre_entrevista_concluida: '📝',
+  candidato_quer_pessoa: '🙋',
+  turno_em_aberto_repete: '📅',
 };
 
 /** A mensagem do lembrete (o aviso continua aberto e chegou a outro marco, como o certificado a 7 dias). */

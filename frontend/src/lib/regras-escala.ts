@@ -66,8 +66,12 @@ export function intervaloMinimoHoras(horasDeTrabalho: number): number {
 
 // Dia válido no formato da escala. Data fora do formato (campo vazio na tela, ano de 5 dígitos) não entra
 // nas contas: as funções de período devolvem nada em vez de quebrar ou girar sem fim.
+// O dia tem de EXISTIR: o `Date.parse` sozinho aceita "2027-02-30" (vira 02/03), e o banco recusava no `::date` com 500
+// (a fabricação da etiqueta, o piso da contratação). A data lida tem de voltar igual ao texto.
 export function ehDia(iso: unknown): iso is string {
-  return typeof iso === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(iso) && !Number.isNaN(Date.parse(`${iso}T00:00:00Z`));
+  if (typeof iso !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(iso)) return false;
+  const t = Date.parse(`${iso}T00:00:00Z`);
+  return !Number.isNaN(t) && new Date(t).toISOString().slice(0, 10) === iso;
 }
 function somarDias(iso: string, n: number): string {
   const d = new Date(`${iso}T00:00:00Z`);
@@ -165,6 +169,23 @@ export function limiteDoMes(mes: string): number {
   const n = diasNoMes(mes);
   for (let d = 1; d <= n; d++) soma += regraDaSemana(`${mes}-${String(d).padStart(2, '0')}`).horasSemana;
   return soma / 7;
+}
+
+// "16/12/2027" — o dia em que a semana cai para 40 horas (para os textos, nunca a data escrita à mão).
+export const DATA_INICIO_40H = dataLonga(INICIO_40H);
+
+// ===== A hora do salário do mês, pelo divisor da data (CI-4 do plano da contratação) =====
+// O divisor é a jornada da semana × 5 (as horas da semana ÷ 6 dias × 30 dias): 220 com 44 horas (até 15/12/2026),
+// 210 com 42 horas (desde 16/12/2026) e 200 com 40 horas (desde 16/12/2027). Vale a data em que o salário vale.
+export function divisorDaHora(dataISO: string): number {
+  return regraDaSemana(dataISO).horasSemana * 5;
+}
+
+// A hora de um salário do mês pelo divisor da data, em reais, arredondada a centavo UMA vez (o salário em centavos ÷
+// o divisor): R$ 2.100,00 ÷ 210 = R$ 10,00; R$ 1.637,21 ÷ 210 = R$ 7,80. null para salário ou data que não servem.
+export function horaPeloDivisor(salarioMes: number, dataISO: string): number | null {
+  if (typeof salarioMes !== 'number' || !Number.isFinite(salarioMes) || salarioMes <= 0 || !ehDia(dataISO)) return null;
+  return Math.round(Math.round(salarioMes * 100) / divisorDaHora(dataISO)) / 100;
 }
 
 // ===== Tipos de escala =====

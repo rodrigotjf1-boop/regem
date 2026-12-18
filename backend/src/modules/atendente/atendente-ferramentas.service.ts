@@ -5,9 +5,11 @@ import { RoboConsultasController } from '../cardapio/robo-consultas.controller';
 import { RoboPedidoController } from '../cardapio/robo-pedido.controller';
 import { RoboVozController } from '../cardapio/robo-voz.controller';
 import { ClientePublicoController } from '../cliente/cliente.controller';
+import { ORIENTACAO_JA_MANDOU } from '../cardapio/robo-pedido.service';
 import { GraphFotoService } from '../graph/graph-foto.service';
 import { RoboRespostaService } from '../whatsapp/robo-resposta.service';
 import { WhatsappController } from '../whatsapp/whatsapp.controller';
+import { PreEntrevistaService } from '../vagas/pre-entrevista/pre-entrevista.service';
 import { ehChaveDoChat } from '../../common/conversa-do-robo';
 import { ConversaDaFerramenta, FERRAMENTA_DO_RECADO, FeitoDaFerramenta, NOMES_DAS_FERRAMENTAS, NOMES_DO_CHAT, pedidoDaFerramenta } from './atendente-ferramentas';
 
@@ -33,6 +35,8 @@ export class AtendenteFerramentasService implements OnApplicationBootstrap {
   private cardapioPublico!: CardapioPublicoController;
   private resposta!: RoboRespostaService;
   private graph!: GraphFotoService;
+  /** A pré-entrevista da vaga (frente 1 da contratação): à parte — sem ela, só a ferramenta dela devolve "não dá". */
+  private preEntrevista: PreEntrevistaService | null = null;
   private pronto = false;
 
   constructor(private readonly modulos: ModuleRef) {}
@@ -53,6 +57,12 @@ export class AtendenteFerramentasService implements OnApplicationBootstrap {
       // Sem as peças, o atendente do Regem não atende: a mensagem segue para o n8n (o `aceita` do motor confere `pronto`).
       this.logger.error(`as rotas do robô não foram encontradas (o atendente do Regem fica desligado): ${e?.message ?? e}`);
       this.pronto = false;
+    }
+    try {
+      this.preEntrevista = this.modulos.get(PreEntrevistaService, { strict: false });
+    } catch (e: any) {
+      this.logger.warn(`a pré-entrevista não foi encontrada (a ferramenta dela devolve "não dá"): ${e?.message ?? e}`);
+      this.preEntrevista = null;
     }
   }
 
@@ -228,6 +238,18 @@ export class AtendenteFerramentasService implements OnApplicationBootstrap {
         case 'recado':
           dados = await this.pedido.recadoDaEntrega(p.corpo, p.query, s);
           break;
+        case 'pre_entrevista': {
+          // O serviço confere a ficha da conversa (V79) e nunca lança; o que não dá volta com a orientação (o link ou o recado).
+          const r = this.preEntrevista
+            ? await this.preEntrevista.iniciar({ instancia: c.instancia, phoneNumberId: c.phoneNumberId, de: c.de, ficha: c.ficha })
+            : {
+                ok: false as const,
+                motivo: 'indisponivel',
+                orientacao: 'A pré-entrevista não está disponível agora. Deixe o RECADO PARA O RESPONSÁVEL da vaga (chamar_atendente com tipo = vaga).',
+              };
+          dados = r.ok ? { ok: true, jaMandou: r.jaMandou, orientacao: ORIENTACAO_JA_MANDOU } : r;
+          break;
+        }
       }
       return { ok: true, dados: dados ?? {} };
     } catch (e: any) {

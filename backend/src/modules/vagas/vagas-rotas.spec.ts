@@ -39,6 +39,14 @@ describe('as rotas de vagas e candidatos', () => {
     expect(Reflect.getMetadata('THROTTLER:LIMITdefault', rota('distancia'))).toBe(10);
   });
 
+  it('frente 1 da contratação: a decisão é só de presidente e gerente, com limite; "Já respondi" e a conversa, de quem vê a ficha', () => {
+    expect(Reflect.getMetadata(ROLES_KEY, rota('decisao'))).toEqual(['presidente', 'gerente']);
+    expect(Reflect.getMetadata('THROTTLER:LIMITdefault', rota('decisao'))).toBe(10);
+    for (const nome of ['pessoaRespondida', 'conversa']) expect(Reflect.getMetadata(ROLES_KEY, rota(nome))).toBeUndefined();
+    // a conversa lê o WhatsApp (a Evolution): limite por minuto
+    expect(Reflect.getMetadata('THROTTLER:LIMITdefault', rota('conversa'))).toBe(30);
+  });
+
   it('a pública: sem login e com limite por IP (o envio é o mais curto)', () => {
     expect(Reflect.getMetadata(GUARDS_METADATA, VagasPublicoController)).toBeUndefined();
     const limite = (nome: string) => Reflect.getMetadata('THROTTLER:LIMITdefault', publica(nome));

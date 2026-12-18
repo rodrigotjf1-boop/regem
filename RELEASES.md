@@ -17,6 +17,15 @@
 > inclusive — a loja que só atualiza pelo ícone não tem nada disto. O que entrou DEPOIS do `.exe` 1.30.21 vem marcado
 > "**depois do `.exe` 1.30.21**" e NÃO está nele; o marcado "depois do `.exe` 1.30.20" (ou 1.30.19) está no 1.30.21.
 
+- **Contratação, frente 1: a pré-entrevista pelo atendente do WhatsApp e a vaga CLT que nasce da Escala (18/12; migs 580 e
+  581, só nuvem) — depois do `.exe` 1.30.21; vale na nuvem com o deploy do merge; PEDE `.exe`.** Tudo da frente é só da
+  nuvem: as 7 tabelas novas (`pre_entrevista`, `candidato_decisao`, `contratacao_ajuste`, `vaga`, `turno_em_aberto`,
+  `funcao_piso`, `acordo_coletivo`) são `@cloud-only` e entram no `SO_NUVEM` do `backend/edge/sync-daemon.mjs` (V21 — por
+  isso o `.exe`: o daemon vai no instalador); os módulos `VagaCltModule` e `ContratacaoModule` ficam fora do servidor da
+  loja (`edge-manifest.ts`), e o portão da pré-entrevista sai na hora no servidor da loja. Vai no `.zip` pelo código: o
+  `ehDia` das regras da Escala confere a data pela ida e volta (30/02 passava e dava 500, ERR-1808) e o `divisorDaHora`
+  novo nas mesmas regras (220 → 210 → 200) — a tela da Escala da loja usa a mesma cópia.
+
 - **O e-mail à Diretoria quando uma dependência vence, e a versão do build no `/health` (17/12; #1767; mig 579, só nuvem) —
   depois do `.exe` 1.30.21; vale na nuvem com o deploy do merge; na loja nada muda além do campo novo no `/health` (com
   o próximo `.zip`).** O e-mail é só da nuvem (as rotinas saem na hora no servidor da loja e a 579 é `@cloud-only`). O

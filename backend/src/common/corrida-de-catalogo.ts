@@ -107,7 +107,14 @@ export const apagarEsquemaDeTeste = (esquema: string): string =>
 // column if not exists`) não fecha esse ciclo: a fila se reordena, ou o `lock_timeout` desiste e o
 // `repetirNaCorridaDeCatalogo` repete. A saída: o arquivo desta lista só roda se a tabela dele ainda não existe —
 // conferido DENTRO da transação da migration, depois da trava de `empresa` (quem cria e quem confere não correm juntos).
-export const SO_QUANDO_FALTA_A_TABELA: Readonly<Record<string, string>> = { '344_robo_carrinho.sql': 'robo_carrinho' };
+// A 580 e a 581 (frente 1 da contratação) entram pelo ERR-451: quatro specs montam a mesma cadeia das vagas, e cada
+// reaplicação pede AccessExclusiveLock no `candidato` (dez `drop not null`, a restrição da situação refeita com a varredura
+// da tabela) enquanto as outras gravam fichas. Só a primeira aplica; as outras esperam a trava de `empresa` e pulam.
+export const SO_QUANDO_FALTA_A_TABELA: Readonly<Record<string, string>> = {
+  '344_robo_carrinho.sql': 'robo_carrinho',
+  '580_pre_entrevista.sql': 'pre_entrevista',
+  '581_vaga_clt.sql': 'turno_em_aberto',
+};
 
 type Consulta = { query: (sql: string, valores?: unknown[]) => Promise<{ rows: any[] }> };
 

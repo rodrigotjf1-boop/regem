@@ -6,8 +6,14 @@
 > Esta é a versão do repositório. Ela não traz dados da loja real, e os exemplos usam uma loja inventada, a "Burger da
 > Praça". O levantamento completo, com as fontes de cada fato, as contas e as 19 perguntas à contabilidade, fica fora do
 > git, com o dono.
-> **Fase 0 (este PR):** o plano e o protótipo `mockups/regem-contratacao-intermitente.html` (versão 1, **A APROVAR**).
-> Nenhum código de frente começa antes da aprovação do protótipo.
+> **Fase 0 (#1774):** o plano e o protótipo `mockups/regem-contratacao-intermitente.html` (versão 1), **APROVADO pelo dono
+> em 18/12/2026** ("1 aprovado e seguir com recomendações").
+> **Frente 1 (fases 1 e 2, num PR só):** a pré-entrevista pelo atendente e a vaga CLT que nasce da Escala, com as
+> migrations **580** (a pré-entrevista, a decisão e os ajustes) e **581** (a vaga, o turno em aberto, o piso da função e o
+> acordo coletivo), as duas só na nuvem. As frentes 2 a 5 esperam esta no ar. O que entrou e as diferenças do protótipo
+> estão no changelog de 18/12/2026 em `docs/decisoes-design.md` §6. Ficam para a frente 2: o "Contratar" com o vínculo
+> (hoje continua como horista), a medida da distância (a rota segue no servidor, sem uso na tela) e o "Avisar o banco de
+> talentos" que hoje só lê a situação "Banco de talentos".
 
 ## 0. O pedido do dono (15/12/2026)
 

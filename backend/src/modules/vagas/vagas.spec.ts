@@ -16,6 +16,9 @@ import {
   lerOrigem,
   lerPagina,
   lerSituacao,
+  lerSituacaoDaMao,
+  perguntaOndeParou,
+  PERGUNTAS_DA_PRE,
   origemQueConta,
   origensDasFichas,
   paginaDaLinha,
@@ -134,6 +137,19 @@ describe('vagas · de onde vêm as fichas (F5a)', () => {
     // Sem nada: só os QR, zerados (o direct e o sem origem não aparecem).
     expect(origensDasFichas([{ codigo: 'salao', nome: 'Salão' }], [], [])).toEqual([{ origem: 'salao', nome: 'Salão', tipo: 'qr', aberturas: 0, fichas: 0 }]);
   });
+  it('frente 1: a ficha da pré-entrevista tem linha própria, sem aberturas — nunca cai no "link sem origem"', () => {
+    const r = origensDasFichas(
+      [{ codigo: 'salao', nome: 'Salão' }],
+      // uma abertura com o nome da origem da pré (o link não consegue mandá-la: o "_" não passa) vai para o sem origem
+      [{ origem: 'salao', n: 10 }, { origem: 'pre_entrevista', n: 3 }],
+      [{ origem: 'salao', n: 2 }, { origem: 'pre_entrevista', n: 7 }],
+    );
+    expect(r).toEqual([
+      { origem: 'pre_entrevista', nome: 'Pré-entrevista no WhatsApp', tipo: 'conversa', aberturas: 0, fichas: 7 },
+      { origem: 'salao', nome: 'Salão', tipo: 'qr', aberturas: 10, fichas: 2 },
+      { origem: '', nome: 'Link sem origem', tipo: 'link', aberturas: 3, fichas: 0 },
+    ]);
+  });
 });
 
 describe('vagas · a condução dos aprovados (F5b)', () => {
@@ -155,6 +171,11 @@ describe('vagas · a condução dos aprovados (F5b)', () => {
   it('sem o valor, ou com a escala "12x36 ou 5x2", fica fora da soma com o motivo', () => {
     expect(conducaoDaPessoa({ ...base, valorIda: null })).toMatchObject({ porDia: null, porMes: null, motivo: 'sem_valor' });
     expect(conducaoDaPessoa({ ...base, escala: 'tanto' })).toMatchObject({ porDia: 22.7, porMes: null, motivo: 'escala_a_definir' });
+  });
+  it('a pré-entrevista no WhatsApp guarda o gasto por dia (ida e volta): vale quando a ida e a volta não vieram', () => {
+    expect(conducaoDaPessoa({ ...base, valorIda: null, valorVolta: null, gastoDia: 12 })).toMatchObject({ porDia: 12, porMes: 180 });
+    expect(conducaoDaPessoa({ ...base, gastoDia: 99 })).toMatchObject({ porDia: 22.7 }); // a ida e a volta da ficha vencem
+    expect(conducaoDaPessoa({ ...base, valorIda: null, valorVolta: null, gastoDia: null })).toMatchObject({ motivo: 'sem_valor' });
   });
 });
 
@@ -178,7 +199,12 @@ describe('vagas · lerFicha', () => {
   it('lê a ficha completa do protótipo', () => {
     const f = lerFicha(fichaValida(), pagina, HOJE);
     expect(f.telefone).toBe('2133330000');
-    expect(f.idade).toBe(26);
+    expect(f.maiorDe18).toBe(true);
+    expect(f.bairro).toBe('Centro');
+    expect(f.banco).toBe(false); // a caixa do banco de talentos nasce desmarcada
+    expect(f.ignorados).toEqual([]);
+    // CI-14: nada de idade, nascimento, sexo nem endereço no que a ficha lê.
+    for (const k of ['idade', 'nascimento', 'sexo', 'cep', 'rua', 'numero', 'complemento', 'cidade']) expect(f).not.toHaveProperty(k);
     expect(f.funcoes).toEqual(['chapeiro', 'supervisao']);
     expect(f.experiencias.map((x) => x.tipo)).toEqual(['trabalho', 'lideranca']);
     expect(f.valorIda).toBe(4.7);
@@ -192,11 +218,27 @@ describe('vagas · lerFicha', () => {
     expect(lerFicha(fichaValida({ whatsapp: '+55 21 3333-0000' }), pagina, HOJE).telefone).toBe('2133330000');
   });
 
-  it('recusa abaixo da idade mínima da página', () => {
-    expect(recusa(() => lerFicha(fichaValida({ nascimento: '2010-01-01' }), pagina, HOJE))).toEqual({
-      message: 'As vagas desta página são para quem tem 18 anos ou mais.',
-      campo: 'nascimento',
+  it('"Você tem 18 anos ou mais?" é obrigatória; quem tem menos manda a ficha (a decisão é que trava — CI-17)', () => {
+    expect(recusa(() => lerFicha(fichaValida({ maior_de_18: undefined }), pagina, HOJE))).toEqual({
+      message: 'Responda se você tem 18 anos ou mais.',
+      campo: 'maior_de_18',
     });
+    expect(lerFicha(fichaValida({ maior_de_18: false }), pagina, HOJE).maiorDe18).toBe(false);
+  });
+
+  it('o formulário antigo guardado no celular: o nascimento vira só o "18 ou mais"; sexo e endereço são ignorados', () => {
+    const antiga = fichaValida({ maior_de_18: undefined, nascimento: '2010-01-01', sexo: 'feminino', cep: '20000-000', numero: '120', cidade: 'Rio de Janeiro – RJ' });
+    const f = lerFicha(antiga, pagina, HOJE);
+    expect(f.maiorDe18).toBe(false);
+    expect(f.ignorados).toEqual(['nascimento', 'sexo', 'cep', 'numero', 'cidade']);
+    expect(f).not.toHaveProperty('nascimento');
+    expect(lerFicha(fichaValida({ maior_de_18: undefined, nascimento: '2000-05-10' }), pagina, HOJE).maiorDe18).toBe(true);
+  });
+
+  it('o banco de talentos só com o "true" de verdade (V15); o bairro é obrigatório', () => {
+    expect(lerFicha(fichaValida({ banco: true }), pagina, HOJE).banco).toBe(true);
+    expect(lerFicha(fichaValida({ banco: 'sim' }), pagina, HOJE).banco).toBe(false);
+    expect(recusa(() => lerFicha(fichaValida({ bairro: '' }), pagina, HOJE))).toEqual({ message: 'Coloque o bairro.', campo: 'bairro' });
   });
 
   it('recusa função FECHADA na página (a tela não oferece, o servidor confere)', () => {
@@ -299,8 +341,38 @@ describe('vagas · pequenas regras', () => {
 
   it('situação só da lista; o termo de mensagens fala em cancelar com SAIR', () => {
     expect(lerSituacao('entrevista')).toBe('entrevista');
+    expect(lerSituacao('pre_entrevista')).toBe('pre_entrevista');
     expect(() => lerSituacao('demitido')).toThrow(BadRequestException);
     expect(termoDaComunicacao('Lanchonete Teste').texto.join(' ')).toContain('SAIR');
+  });
+
+  it('a situação pela mão: só o funil (V169) — pré-entrevista, aprovado, não seguiu e contratado têm porta própria', () => {
+    for (const s of ['novo', 'analise', 'entrevista', 'banco']) expect(lerSituacaoDaMao(s)).toBe(s);
+    const porta = (s: string) => {
+      try {
+        lerSituacaoDaMao(s);
+      } catch (e) {
+        const r: any = (e as BadRequestException).getResponse();
+        return [r.code, r.message];
+      }
+      return null;
+    };
+    expect(porta('aprovado')).toEqual(['SITUACAO_POR_OUTRA_PORTA', 'Aprovar ou encerrar é pela decisão na ficha, com o seu PIN.']);
+    expect(porta('reprovado')).toEqual(['SITUACAO_POR_OUTRA_PORTA', 'Aprovar ou encerrar é pela decisão na ficha, com o seu PIN.']);
+    expect(porta('contratado')).toEqual(['SITUACAO_POR_OUTRA_PORTA', 'Para contratar, use "Contratar" na ficha.']);
+    expect(porta('pre_entrevista')).toEqual(['SITUACAO_POR_OUTRA_PORTA', '"Em pré-entrevista" é da conversa no WhatsApp.']);
+  });
+
+  it('"parou na Nª pergunta" pelas respostas gravadas: a seguinte à última respondida (a pulada não conta)', () => {
+    expect(perguntaOndeParou({})).toBe(1);
+    expect(perguntaOndeParou({ nome: 'Carla Teste' })).toBe(2);
+    expect(perguntaOndeParou({ nome: 'Carla Teste', funcoes: ['chapeiro'], experiencia: 'sim' })).toBe(4);
+    // pulou a experiência livre e respondeu os dias: vale a última
+    expect(perguntaOndeParou({ nome: 'C', funcoes: ['x'], experiencia: 'sim', dias: ['sex'] })).toBe(6);
+    // o "não" (false) é resposta
+    expect(perguntaOndeParou({ nome: 'C', maior_de_18: false })).toBe(8);
+    expect(perguntaOndeParou({ nome: 'C', adaptacao: 'Nada.' })).toBe(16);
+    expect(PERGUNTAS_DA_PRE).toBe(16);
   });
 });
 
@@ -352,6 +424,12 @@ describe('vagas · contratar (os dados do colaborador)', () => {
     expect(contratadoDaFicha(ficha({ funcoes: [] }), pagina, loja)).toMatchObject({ funcaoId: null, funcaoDaFicha: null });
     // Código que a página não tem mais: o próprio código, sem casar.
     expect(contratadoDaFicha(ficha({ funcoes: ['pizzaiolo'] }), pagina, loja)).toMatchObject({ funcaoId: null, funcaoDaFicha: 'pizzaiolo' });
+  });
+
+  it('com a decisão gravada, ela manda: intermitente = horista; vaga CLT = CLT na escala da vaga', () => {
+    expect(contratadoDaFicha(ficha({ tipo_vaga: 'fixa', escala: '12x36', decisao: 'intermitente' }), pagina, loja)).toMatchObject({ vinculo: 'horista', jornadaTipo: 'horista' });
+    expect(contratadoDaFicha(ficha({ tipo_vaga: 'horista', escala: null, decisao: 'clt_5x2' }), pagina, loja)).toMatchObject({ vinculo: 'clt', jornadaTipo: '5x2' });
+    expect(contratadoDaFicha(ficha({ tipo_vaga: 'tanto', escala: '5x2', decisao: 'clt_12x36' }), pagina, loja)).toMatchObject({ vinculo: 'clt', jornadaTipo: '12x36' });
   });
 });
 

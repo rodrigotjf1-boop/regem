@@ -4207,6 +4207,17 @@ const SO_NUVEM = new Set([
   'vaga_abertura',
   // A fila do aviso da vaga pelo número de marketing (mig 438, @cloud-only): quem manda é a rotina da NUVEM.
   'vaga_aviso',
+  // A pré-entrevista pelo atendente (mig 580, @cloud-only): o andamento da conversa, a decisão da gerente (2 anos) e os
+  // ajustes de Pessoas › Contratação — o WhatsApp e a ficha moram na nuvem; a loja não tem estas tabelas.
+  'pre_entrevista',
+  'candidato_decisao',
+  'contratacao_ajuste',
+  // A vaga CLT que nasce da Escala (mig 581, @cloud-only): o turno em aberto que se repete, a vaga com o salário em número, o
+  // piso da função e o acordo coletivo da 12x36 com o PDF — a rotina e a tela são da nuvem; a loja não tem estas tabelas.
+  'vaga',
+  'turno_em_aberto',
+  'funcao_piso',
+  'acordo_coletivo',
   // O vigia do servidor da loja (mig 414, @cloud-only): os episódios de incidente que a NUVEM abre a partir do sinal dos
   // servidores. A rotina só roda na nuvem — a loja não tem esta tabela.
   'vigia_incidente',

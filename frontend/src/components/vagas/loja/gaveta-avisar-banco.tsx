@@ -19,7 +19,6 @@ import { viaManda, type AvisoDoBanco, type ViaNaTela } from '@/lib/vagas-ficha';
 //    ritmo das campanhas. Na oficial, só com o modelo `vaga_aberta` aprovado (o "Enviar o modelo à Meta" pede).
 // A regra é do servidor; a tela só mostra.
 
-const km = (n: number | null) => (n === null ? null : `${String(Math.round(n * 10) / 10).replace('.', ',')} km`);
 const pessoas = (n: number) => (n === 1 ? '1 pessoa' : `${n} pessoas`);
 
 /** O que o bloco "Por onde sai" diz em cada via (os textos do protótipo; sem prometer o que o servidor não faz). */
@@ -208,7 +207,7 @@ export function GavetaAvisarBanco({ funcaoInicial, aoFechar, aoMudar }: { funcao
               ) : (
                 <ul className="divide-y divide-border" aria-label="Quem recebe o aviso">
                   {dados.dentro.map((p) => {
-                    const detalhe = [p.funcoes.join(', '), km(p.distanciaKm), p.autorizouEm ? `autorizou em ${dataBr(p.autorizouEm)}` : null].filter(Boolean).join(' · ');
+                    const detalhe = [p.funcoes.join(', '), p.autorizouEm ? `autorizou em ${dataBr(p.autorizouEm)}` : null].filter(Boolean).join(' · ');
                     if (pelaFila)
                       return (
                         <li key={p.id} className="flex items-start gap-3 py-3" data-avisar-pessoa>

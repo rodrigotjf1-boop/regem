@@ -30,9 +30,9 @@ import { contaComoReclamacao, grupoDoPlacar, oQueAconteceuNoCaso } from '../aten
 // conferência do que a tela manda, a leitura tolerante do banco, os textos, a seção das instruções do robô e as regras
 // puras do RECADO PARA O RESPONSÁVEL (situação da fila, a pausa do robô no WhatsApp e no Direct, os Números).
 describe('assuntos do atendente — as escolhas e os textos', () => {
-  it('os três assuntos e os modos, na ordem da tela (o "link" só na vaga); nasce tudo em "Como hoje"', () => {
+  it('os três assuntos e os modos, na ordem da tela (o "link" e a "pre" só na vaga); nasce tudo em "Como hoje"', () => {
     expect(ASSUNTOS_DO_ATENDENTE).toEqual(['fornecedor', 'vaga', 'parceria']);
-    expect(MODOS_DO_ASSUNTO).toEqual(['hoje', 'recado', 'nao', 'link']);
+    expect(MODOS_DO_ASSUNTO).toEqual(['hoje', 'recado', 'nao', 'link', 'pre']);
     expect(TEXTO_DO_ASSUNTO_MAX).toBe(300);
     expect(assuntosPadrao()).toEqual({
       fornecedor: { modo: 'hoje', texto: null },
@@ -230,6 +230,72 @@ describe('assuntos do atendente — a vaga com o link da ficha', () => {
     expect(t).toContain('LINK DA FICHA, passo a passo');
     expect(t).toContain('RECADO PARA O RESPONSÁVEL, passo a passo');
     expect(t).toContain('tipo = o do assunto (fornecedor)');
+    expect(t).toContain('PARCERIA, INFLUENCIADOR OU IMPRENSA (divulgação, evento, permuta ou reportagem): não é tratado por aqui');
+  });
+});
+
+// Frente 1 da contratação (mig 580): "Faz a pré-entrevista" (só na vaga). No WhatsApp o atendente usa a ferramenta
+// iniciar_pre_entrevista e o Regem faz as perguntas; no Direct e no Messenger vale o link (ou o recado sem a página).
+describe('assuntos do atendente — a vaga com a pré-entrevista', () => {
+  const VAGAS = { url: 'https://app.dmsregem.com/v/burger-da-praca', resumo: 'Funções abertas: Atendimento (R$ 1.800).' };
+  const comPre = { vaga: { modo: 'pre', texto: null } };
+
+  it('a "pre" só vale para a vaga: na tela, recusa (400); no banco, fora da vaga vira "Como hoje"', () => {
+    expect(lerAssuntosDoAtendente({ vaga: { modo: 'pre' } })).toEqual({ vaga: { modo: 'pre' } });
+    expect(() => lerAssuntosDoAtendente({ fornecedor: { modo: 'pre' } })).toThrow('Fornecedor: "Faz a pré-entrevista" é só para a vaga de emprego.');
+    expect(() => lerAssuntosDoAtendente({ parceria: { modo: 'pre' } })).toThrow(BadRequestException);
+    const a = assuntosDaLinha({ vaga: { modo: 'pre' }, fornecedor: { modo: 'pre' }, parceria: { modo: 'pre' } });
+    expect(a.vaga.modo).toBe('pre');
+    expect(a.fornecedor.modo).toBe('hoje');
+    expect(a.parceria.modo).toBe('hoje');
+  });
+
+  it('no WhatsApp: a pré-entrevista pela ferramenta, com o recado de reserva (só quando a ferramenta mandar)', () => {
+    const t = blocoDasInstrucoes(comPre, 'whatsapp', VAGAS);
+    expect(t).toContain(TITULO_DOS_ASSUNTOS);
+    expect(t).toContain('VAGA DE EMPREGO (quer trabalhar na loja, pergunta se estão contratando ou quer mandar currículo): faça a PRÉ-ENTREVISTA pelo Regem (veja como abaixo).');
+    expect(t).toContain('- PRÉ-ENTREVISTA, passo a passo:');
+    expect(t).toContain('use iniciar_pre_entrevista (sem argumentos) — não escreva nada antes.');
+    expect(t).toContain('o Regem JÁ MANDOU a mensagem');
+    expect(t).toContain('Nunca faça você as perguntas da pré-entrevista');
+    expect(t).toContain('nunca peça documento, número de documento, CPF, RG ou chave Pix');
+    expect(t).toContain('- RECADO PARA O RESPONSÁVEL, passo a passo (na vaga de emprego, só quando iniciar_pre_entrevista mandar):');
+    expect(t).toContain('tipo = o do assunto (vaga)');
+    // A pré-entrevista toma o lugar do link no WhatsApp: o link vem pela orientação da ferramenta, não pelas instruções.
+    expect(t).not.toContain('LINK DA FICHA');
+    // Sem a página de vagas, a pré-entrevista continua (a ferramenta decide e devolve a orientação).
+    const semPagina = blocoDasInstrucoes(comPre, 'whatsapp', null);
+    expect(semPagina).toContain('faça a PRÉ-ENTREVISTA pelo Regem');
+    expect(semPagina).toContain('RECADO PARA O RESPONSÁVEL, passo a passo (na vaga de emprego, só quando iniciar_pre_entrevista mandar)');
+  });
+
+  it('no Direct e no Messenger: vale o link da ficha com a origem do canal; sem a página, o recado', () => {
+    for (const canal of ['direct', 'messenger'] as const) {
+      const t = blocoDasInstrucoes(comPre, canal, VAGAS);
+      expect(t).toContain('explique as vagas e mande o LINK DA FICHA');
+      expect(t).toContain(`https://app.dmsregem.com/v/burger-da-praca?o=${canal}`);
+      expect(t).not.toContain('PRÉ-ENTREVISTA');
+      expect(t).not.toContain('iniciar_pre_entrevista');
+      const semPagina = blocoDasInstrucoes(comPre, canal, null);
+      expect(semPagina).toContain('deixe um RECADO PARA O RESPONSÁVEL (tipo = vaga');
+      expect(semPagina).toContain('- RECADO PARA O RESPONSÁVEL, passo a passo:');
+      expect(semPagina).not.toContain('iniciar_pre_entrevista');
+    }
+  });
+
+  it('o texto do recado e o chamar atendente: a "pre" conta como recado (a reserva quando a pré-entrevista não dá)', () => {
+    expect(textoDoAssunto(comPre, 'vaga')).toBe(TEXTO_PADRAO_DO_RECADO.vaga);
+    expect(textoDoAssunto({ vaga: { modo: 'pre', texto: 'Deixe o seu nome que a gerente responde.' } }, 'vaga')).toBe('Deixe o seu nome que a gerente responde.');
+    expect(assuntoEmRecado(comPre, 'vaga')).toBe('vaga');
+    expect(assuntoEmRecado(comPre, 'fornecedor')).toBeNull();
+  });
+
+  it('a pré-entrevista junto com os outros assuntos: cada um no seu modo, um recado só com os dois tipos', () => {
+    const t = blocoDasInstrucoes({ ...comPre, fornecedor: { modo: 'recado' }, parceria: { modo: 'nao' } }, 'whatsapp', VAGAS);
+    expect(t).toContain('PRÉ-ENTREVISTA, passo a passo');
+    expect(t.match(/RECADO PARA O RESPONSÁVEL, passo a passo/g)).toHaveLength(1);
+    expect(t).toContain('tipo = o do assunto (fornecedor, vaga)');
+    expect(t).toContain('FORNECEDOR');
     expect(t).toContain('PARCERIA, INFLUENCIADOR OU IMPRENSA (divulgação, evento, permuta ou reportagem): não é tratado por aqui');
   });
 });

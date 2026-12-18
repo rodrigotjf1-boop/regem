@@ -13,6 +13,7 @@ import { AuthUser } from '../../auth/auth-user';
 import { UnidadeAtual } from '../../auth/unidade-atual.decorator';
 import { MODULO_VAGAS, VagasService } from './vagas.service';
 import { VagasAvisoService } from './vagas-aviso.service';
+import { DecisaoService } from './decisao/decisao.service';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -58,6 +59,7 @@ export class VagasController {
   constructor(
     private readonly vagas: VagasService,
     private readonly aviso: VagasAvisoService,
+    private readonly decisoes: DecisaoService,
   ) {}
 
   @Get('candidatos')
@@ -97,6 +99,32 @@ export class VagasController {
   @Roles('presidente', 'gerente')
   contratar(@CurrentUser() user: AuthUser, @UnidadeAtual() unidade: string | null, @Param('id') id: string) {
     return this.vagas.contratar(user, unidade, id);
+  }
+
+  // Frente 1 da contratação: a DECISÃO sobre o candidato (seguir no intermitente, numa vaga CLT aberta, ou não seguir com o
+  // motivo da lista) com o PIN da própria pessoa. Só presidente e gerente (o serviço confere o nível de novo — V96); as
+  // senhas erradas contam por pessoa (5 em 15 min travam — 423). Não volta atrás.
+  @Post('candidatos/:id/decisao')
+  @Roles('presidente', 'gerente')
+  @HttpCode(200)
+  @Throttle({ default: { limit: 10, ttl: 60_000 } })
+  decisao(@CurrentUser() user: AuthUser, @UnidadeAtual() unidade: string | null, @Param('id') id: string, @Body() dto: any) {
+    return this.decisoes.decidir(user, unidade, id, dto);
+  }
+
+  // "Já respondi": a loja falou com o candidato que pediu uma pessoa (ou a explicação da decisão).
+  @Post('candidatos/:id/pessoa-respondida')
+  @HttpCode(200)
+  pessoaRespondida(@CurrentUser() user: AuthUser, @UnidadeAtual() unidade: string | null, @Param('id') id: string) {
+    return this.vagas.pessoaRespondida(user, unidade, id);
+  }
+
+  // "A conversa" da ficha: as mensagens do WhatsApp da loja com o candidato nos últimos 90 dias, só para ler. Lê o WhatsApp
+  // (a Evolution, na conexão por QR Code): limite por minuto.
+  @Get('candidatos/:id/conversa')
+  @Throttle({ default: { limit: 30, ttl: 60_000 } })
+  conversa(@CurrentUser() user: AuthUser, @UnidadeAtual() unidade: string | null, @Param('id') id: string) {
+    return this.vagas.conversa(user.tenantId, unidade, id);
   }
 
   // F2: medir de novo a distância até a loja (mapa auto-hospedado). Chama o Nominatim e o OSRM: limite por minuto.

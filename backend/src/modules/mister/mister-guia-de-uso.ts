@@ -1429,16 +1429,21 @@ export const GUIA_DE_USO: SecaoDoGuia[] = [
     rota: '/candidatos',
     perm: 'candidatos',
     modulo: 'vagas',
-    palavras: ['candidato', 'candidatos', 'vaga', 'vagas', 'currículo', 'ficha do candidato', 'entrevista', 'contratar', 'banco de talentos', 'seleção'],
+    palavras: ['candidato', 'candidatos', 'vaga', 'vagas', 'currículo', 'ficha do candidato', 'entrevista', 'contratar', 'banco de talentos', 'seleção', 'pré-entrevista', 'decisão'],
+    // Frente 1 da contratação (CI-14): a lista não filtra mais por distância, idade nem sexo — só a busca e a "Vaga"; a
+    // decisão (intermitente, vaga CLT ou não seguir com o motivo) se grava com o PIN na ficha.
     passos: [
-      'A aba "Candidatos" lista as "Fichas recebidas". As situações (como "Novo" e "Entrevista") e os filtros, como "Distância até a loja", separam as fichas.',
-      'Clique em "Abrir ficha" na linha: abre a vaga desejada, a experiência e como a pessoa chega à loja.',
-      'Mude a situação no grupo "Situação". "📅 Marcar entrevista" agenda e "💬 Chamar no WhatsApp" abre a conversa.',
-      'Para contratar, "Contratar" e "Criar colaborador": o colaborador nasce no cadastro, para completar os documentos.',
+      'A aba "Candidatos" lista as "Fichas recebidas", da pré-entrevista no WhatsApp e da página de vagas. As situações (como "Novo" e "Entrevista"), a busca e o filtro "Vaga" separam as fichas.',
+      'Clique em "Abrir ficha" na linha: abre a vaga, as respostas, o que pede atenção e a conversa.',
+      'Na "Decisão", escolha "Intermitente", uma vaga CLT aberta ou "Não seguir" (com o motivo) e grave com o seu PIN em "Gravar a decisão". A pessoa recebe a resposta no WhatsApp.',
+      '"📅 Marcar entrevista" agenda e "💬 Chamar no WhatsApp" abre a conversa. Para contratar, "Contratar" e "Criar colaborador": o colaborador nasce no cadastro, para completar os documentos.',
     ],
-    botoes: ['Candidatos', 'Fichas recebidas', 'Novo', 'Entrevista', 'Distância até a loja', 'Abrir ficha', 'Situação', '📅 Marcar entrevista', '💬 Chamar no WhatsApp', 'Contratar', 'Criar colaborador', 'Página de vagas', 'QR codes e links'],
-    imagem: ['Pessoas › Candidatos, no menu', 'a situação "Entrevista" (as outras ficam ao lado)', 'o filtro "Distância até a loja"', 'o "Abrir ficha" na linha do candidato'],
-    notas: ['A página de vagas e os QR codes ficam nas abas "Página de vagas" e "QR codes e links".', 'Sexo e idade não são filtro (Lei 9.029/1995).'],
+    botoes: ['Candidatos', 'Fichas recebidas', 'Novo', 'Entrevista', 'Vaga', 'Abrir ficha', 'Decisão', 'Intermitente', 'Não seguir', 'Gravar a decisão', '📅 Marcar entrevista', '💬 Chamar no WhatsApp', 'Contratar', 'Criar colaborador', 'Página de vagas', 'QR codes e links'],
+    imagem: ['Pessoas › Candidatos, no menu', 'a situação "Entrevista" (as outras ficam ao lado)', 'o filtro "Vaga"', 'o "Abrir ficha" na linha do candidato'],
+    notas: [
+      'A página de vagas e os QR codes ficam nas abas "Página de vagas" e "QR codes e links".',
+      'Sexo, idade e distância não são filtro (Lei 9.029/1995); o transporte é só informação. Quem decide é o presidente ou o gerente, com o PIN.',
+    ],
     veja: ['cadastrar-colaborador'],
   },
 

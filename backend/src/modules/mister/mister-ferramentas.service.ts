@@ -4033,7 +4033,7 @@ export class MisterFerramentasService {
           ...(f.tipoVaga ? { tipoDeVaga: String(f.tipoVaga) } : {}),
           ...(f.escala ? { escala: String(f.escala) } : {}),
           chegouHaDias: f.recebidoEm ? Math.floor((minutosDesde(f.recebidoEm, agora) ?? 0) / 1440) : null,
-          ...(f.distanciaKm != null ? { distanciaKm: Number(f.distanciaKm) } : {}),
+          // CI-14 (frente 1 da contratação): a distância até a loja, a idade e o sexo não vão ao modelo — nem a lista os traz.
           ...(f.loja && !loja.atual ? { loja: String(f.loja) } : {}),
         })),
         comoLer: 'O nome, o telefone e o endereço de quem mandou a ficha não vêm aqui (dado pessoal): abra a ficha pelo número em Pessoas › Candidatos.',

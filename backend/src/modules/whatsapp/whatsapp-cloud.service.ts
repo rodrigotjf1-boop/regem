@@ -44,6 +44,7 @@ import { decidirSincronizacao, papelDoModelo, STATUS_DA_META, type PapelDoNumero
 import { JANELA_DE_ATENDIMENTO_S, janelaDaConversa } from './janela-de-atendimento';
 import { FOTO_FORA_DA_JANELA, FOTO_SEM_CONFIRMACAO, META_NAO_ACEITOU_A_FOTO, type FotoConferida } from './foto-para-mandar';
 import { chaveTelefone, formasDaChaveTelefone } from '../../common/telefone-chave';
+import { mandarAsMensagens, podeSerPedidoDeExplicacao, portaoNaEntrada } from '../vagas/pre-entrevista/portao';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 // API OFICIAL do WhatsApp (Meta Cloud API) — via paralela ao Evolution.
@@ -783,6 +784,36 @@ export class WhatsappCloudService {
   }
 
   /**
+   * A PRÉ-ENTREVISTA DA VAGA (frente 1 da contratação, mig 580 — `vagas/pre-entrevista/portao.ts`): a resposta da pergunta da
+   * vez, o "Pedir explicação" do retorno da decisão e o banco de talentos. true = o Regem tratou (a resposta sai aqui, com
+   * botões ou lista, DEPOIS da gravação — V167) e o atendente não recebe. O portão nunca lança (a falha é `tratou: false`); o
+   * envio que falha fica no log — a resposta já está gravada e a próxima mensagem segue do passo.
+   */
+  private async respostaAPreEntrevista(cfg: any, de: string, m: any, opcaoId: string | null, soExplicar = false): Promise<boolean> {
+    const r = await portaoNaEntrada(this.db, {
+      tenantId: cfg.tenantId,
+      unidadeId: cfg.unidadeId ?? null,
+      canal: 'cloud',
+      de,
+      texto: this.textoDe(m),
+      opcaoId,
+      tipo: String(m?.type ?? 'text'),
+      soExplicar,
+    });
+    if (!r.tratou) return false;
+    this.logger.log(`pré-entrevista: respondida pelo Regem (sem o atendente) — de=${mascarar(de)}`);
+    try {
+      await mandarAsMensagens(r.mensagens, {
+        texto: (t) => this.enviarTexto(cfg.tenantId, de, t),
+        opcoes: (t, ops, botao) => this.enviarOpcoes(cfg.tenantId, de, t, ops, botao),
+      });
+    } catch (e: any) {
+      this.logger.warn(`pré-entrevista: a resposta não saiu para ${mascarar(de)}: ${e?.message ?? e}`);
+    }
+    return true;
+  }
+
+  /**
    * O CONVITE PARA A NOTA (fase A2, mig 456): a mensagem do formulário no lugar do obrigado. true = saiu (fica no registro
    * dos envios do pedido); false = não convida ou não saiu (quem chama manda o obrigado de sempre). Nunca lança.
    */
@@ -1144,11 +1175,26 @@ export class WhatsappCloudService {
           // pausa antiga do vetor): o robô não responde.
           const pausada = ativo && (pausados.has(de) || (await this.conversaPausada(cfg.tenantId, de)));
           if (!ativo || pausada) {
+            // A pré-entrevista da vaga com o robô desligado: só o "Pedir explicação" do retorno da decisão (o resto é da
+            // equipe), e só com a conversa sem a equipe nela.
+            const entrada = { texto: this.textoDe(m), opcaoId: opcaoDaResposta, canal: 'cloud' as const };
+            if (
+              !ativo &&
+              podeSerPedidoDeExplicacao(entrada) &&
+              !(pausados.has(de) || (await this.conversaPausada(cfg.tenantId, de))) &&
+              (await this.respostaAPreEntrevista(cfg, de, m, opcaoDaResposta, true))
+            )
+              continue;
             this.logger.log(
               `sem encaminhar (${!ativo ? 'robô inativo' : 'conversa pausada'}) de=${mascarar(de)}`,
             );
             continue;
           }
+
+          // A PRÉ-ENTREVISTA DA VAGA (frente 1 da contratação, mig 580): com a pré-entrevista ativa deste telefone, a mensagem
+          // é a resposta da pergunta da vez — o Regem grava e manda a próxima, e o atendente não vê (nem conta no "fora do
+          // assunto"). Depois da pausa (com a equipe na conversa, o portão não responde). Falhou: segue ao atendente.
+          if (await this.respostaAPreEntrevista(cfg, de, m, opcaoDaResposta)) continue;
 
           // PORTÃO 4 — do outro lado parece um robô (robo-do-outro-lado.ts, Bloco 4): o robô cala e a equipe confere.
           const lida: { conversa?: MensagemDaConversa[] } = {};
