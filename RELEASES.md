@@ -17,6 +17,18 @@
 > inclusive — a loja que só atualiza pelo ícone não tem nada disto. O que entrou DEPOIS do `.exe` 1.30.21 vem marcado
 > "**depois do `.exe` 1.30.21**" e NÃO está nele; o marcado "depois do `.exe` 1.30.20" (ou 1.30.19) está no 1.30.21.
 
+- **Os cabeçalhos de segurança da tela e a política completa em "só relatar" (18/12; mig 587, só nuvem) — depois do `.exe`
+  1.30.21; vale na nuvem com o deploy do merge; na loja, com o próximo `.zip` (só os cabeçalhos que valem já).** Toda página,
+  nos dois lados, passa a levar `object-src 'none'` e `base-uri 'self'` na política que vale (com a moldura negada, menos no
+  cardápio), `Referrer-Policy: strict-origin-when-cross-origin`, `Permissions-Policy` (câmera, microfone e localização só para
+  a própria tela; pagamento, USB, serial, HID, bluetooth, MIDI e captura de tela para ninguém) e
+  `Cross-Origin-Opener-Policy: same-origin-allow-popups`. Só no endereço da nuvem, a política completa (de onde vêm os
+  programas, estilos, imagens, conexões e molduras) vai em `Content-Security-Policy-Report-Only`, com o relato em
+  `POST /api/v1/csp/relato` (sem login, limite por IP só da rota, 204 sempre): a nuvem guarda só a contagem por dia, diretiva,
+  origem do que saiu e primeira parte do caminho (`csp_relato`, mig 587 `@cloud-only`, teto de 300 linhas novas por dia).
+  `npm run check:cabecalhos` (no `npm test` da tela) confere as regras página a página e que todo programa de fora carregado
+  pelo código está no `script-src`.
+
 - **O Next da tela vai da 15.5.29 para a 15.5.31, a versão de manutenção mais nova da linha 15 (18/12; sem migration) —
   depois do `.exe` 1.30.21; vale na nuvem com o deploy do merge (`regem-web`); na loja, com o próximo `.zip` (a tela do
   servidor da loja é montada no pacote).** Só o `next` e as peças `@next/*` mudam no lock; nenhuma peça nova com script de
