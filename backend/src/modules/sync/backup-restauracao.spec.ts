@@ -45,6 +45,24 @@ const ferramentaDaVersao = (nome: 'pg_dump' | 'pg_restore', maior: number): stri
 };
 const SO_O_TRANSACTION_TIMEOUT = /could not execute query: ERROR:\s+unrecognized configuration parameter "transaction_timeout"/;
 
+// A CORRIDA COM AS OUTRAS SPECS DO BANCO DIVIDIDO (ERR-1812, 18/12/2026). O pg_dump lê o catálogo e só depois trava cada
+// tabela (`LOCK TABLE … IN ACCESS SHARE MODE`); no CI, outra spec da mesma parte apagou o esquema dela entre as duas
+// coisas e o pg_dump saiu com `schema "teste_impressao_r6e_…" does not exist` — sem arquivo, o teste caiu no
+// `existsSync`. Não é o backup: é o banco que muda por fora. A mesma chamada, de novo, lê o catálogo de agora. Só a recusa
+// de "sumiu no meio" se repete (até 5 vezes, com espera crescente); qualquer outra falha sobe na hora, com a saída.
+const SUMIU_NO_MEIO = /does not exist|could not open relation with OID|cache lookup failed for/;
+const dumpDoBancoDividido = async (pgDump: string, arquivo: string): Promise<void> => {
+  for (let tentativa = 1; ; tentativa++) {
+    const r = spawnSync(pgDump, ['--format=custom', '--file', arquivo, String(URL_PG)], { encoding: 'utf8', timeout: 300000 });
+    if (r.status === 0) return;
+    const erro = String(r.stderr ?? '');
+    if (r.error || tentativa >= 5 || !SUMIU_NO_MEIO.test(erro)) {
+      throw new Error(`pg_dump saiu ${r.status ?? r.signal ?? r.error?.message} na tentativa ${tentativa}: ${erro}`);
+    }
+    await new Promise((pronto) => setTimeout(pronto, 500 * tentativa));
+  }
+};
+
 // O QUE O DUMP GUARDOU VOLTA, NOME A NOME (ERR-1806, 17/12/2026). No CI, as specs de uma parte dividem este banco e
 // várias aplicam migrations enquanto este teste roda: a contagem da origem ANTES do pg_dump deu 214 e a restauração, 215
 // (outra spec criou uma tabela entre a contagem e o dump). A conferência é contra o índice do próprio arquivo
@@ -95,7 +113,7 @@ descrever('backup do servidor local — dump e restauração de verdade', () => 
     const maiorDoCliente = maiorDaVersao(execFileSync(pgRestore, ['--version'], { encoding: 'utf8', timeout: 15000 }));
 
     const arquivo = join(pasta, 'teste.dump');
-    execFileSync(pgDump, ['--format=custom', '--file', arquivo, String(URL_PG)], { timeout: 300000 });
+    await dumpDoBancoDividido(pgDump, arquivo);
     expect(existsSync(arquivo)).toBe(true);
 
     // O índice lê só o arquivo (não fala com o servidor). Saída grande: o banco tem centenas de tabelas, índices e gatilhos.
