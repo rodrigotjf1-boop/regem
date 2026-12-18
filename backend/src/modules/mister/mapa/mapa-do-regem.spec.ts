@@ -1,9 +1,8 @@
-import { INestApplication, RequestMethod } from '@nestjs/common';
-import { GUARDS_METADATA, METHOD_METADATA, PATH_METADATA } from '@nestjs/common/constants';
-import { ModulesContainer, NestFactory } from '@nestjs/core';
+import { NestFactory } from '@nestjs/core';
 import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
 import { AppModule } from '../../../app.module';
 import { JwtAuthGuard } from '../../../auth/jwt-auth.guard';
+import { rotasComGuardas } from '../../../common/rotas-com-guardas.teste-spec';
 import { MAPA_DO_REGEM, MARCAS_DO_MAPA } from './mapa-do-regem';
 import { TAREFAS_ABERTAS } from './tarefas-abertas';
 
@@ -16,39 +15,6 @@ jest.setTimeout(180_000);
 
 const COMO_RESOLVER =
   'Função da API sem marca no mapa do Mister: acrescente a linha em backend/src/modules/mister/mapa/mapa-do-regem.ts (a rota, a marca le|botao|pin|tela|interna e a frase em português de quem usa; leitura que devolve cliente, conversa, candidato, contato ou endereço leva `pessoal: true`; leitura com credencial própria — servidor da loja, totem, aparelho — é `interna`). Função que saiu: tire a linha.';
-
-const NOME_DO_METODO: Record<number, string> = {
-  [RequestMethod.GET]: 'GET',
-  [RequestMethod.POST]: 'POST',
-  [RequestMethod.PUT]: 'PUT',
-  [RequestMethod.PATCH]: 'PATCH',
-  [RequestMethod.DELETE]: 'DELETE',
-};
-
-/** Cada rota do app ("GET /api/v1/x/{id}") com os guardas da classe e do método. */
-function rotasComGuardas(app: INestApplication): Map<string, unknown[]> {
-  const fora = new Map<string, unknown[]>();
-  const juntar = (...partes: string[]) => ('/' + partes.filter(Boolean).join('/')).replace(/\/+/g, '/').replace(/\/$/, '').replace(/:(\w+)/g, '{$1}');
-  for (const mod of app.get(ModulesContainer).values()) {
-    for (const w of mod.controllers.values()) {
-      const cls = w.metatype as any;
-      if (!cls?.prototype) continue;
-      const doCtrl = Reflect.getMetadata(PATH_METADATA, cls);
-      const prefixos: string[] = Array.isArray(doCtrl) ? doCtrl : [doCtrl ?? ''];
-      const daClasse: unknown[] = Reflect.getMetadata(GUARDS_METADATA, cls) ?? [];
-      for (const nome of Object.getOwnPropertyNames(cls.prototype)) {
-        const fn = cls.prototype[nome];
-        if (typeof fn !== 'function' || nome === 'constructor') continue;
-        const caminho = Reflect.getMetadata(PATH_METADATA, fn);
-        const metodo = NOME_DO_METODO[Reflect.getMetadata(METHOD_METADATA, fn) as number];
-        if (caminho === undefined || !metodo) continue;
-        const doMetodo: unknown[] = Reflect.getMetadata(GUARDS_METADATA, fn) ?? [];
-        for (const pre of prefixos) for (const c of Array.isArray(caminho) ? caminho : [caminho]) fora.set(`${metodo} ${juntar('api/v1', pre, c)}`, [...daClasse, ...doMetodo]);
-      }
-    }
-  }
-  return fora;
-}
 
 describe('C2 · o mapa do Regem', () => {
   let rotas: string[] = [];
