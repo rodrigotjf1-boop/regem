@@ -20,4 +20,8 @@ module.exports = {
   testRegex: '.*\\.spec\\.ts$',
   transform: { '^.+\\.ts$': 'ts-jest' },
   testEnvironment: 'node',
+  // Com o --experimental-vm-modules, os módulos ESM (o pdfkit e a família dele) carregados em cada arquivo de teste não
+  // voltam à memória no fim dele: o trabalhador cresce até cair ("Jest worker ran out of memory and crashed", 5 suítes
+  // no CI). Acima do limite, o jest troca o trabalhador entre um arquivo e outro.
+  workerIdleMemoryLimit: '1GB',
 };
