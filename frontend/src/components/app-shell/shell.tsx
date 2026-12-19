@@ -83,6 +83,9 @@ type NavSub = {
   // Só gerente e presidente (a tela tem valor em R$ — o servidor confere; aqui o menu só esconde).
   soGestao?: boolean;
   modulo?: string;
+  // Sem o módulo, o item ainda aparece para a gestão (presidente e gerente): Gerenciamento de ponto, que é onde se liga e se
+  // acompanha o ponto oficial da Secullum também sem o Terminal de ponto (PS-3, protótipo `mockups/regem-ponto-secullum.html`).
+  semModuloParaGestao?: boolean;
   // Tela que só existe na nuvem: no servidor da loja o item nem aparece.
   soNuvem?: boolean;
   // Outras rotas que fazem parte desta tela (ex.: o Mapa de calor abre de dentro dos relatórios).
@@ -175,7 +178,7 @@ const NAV: NavNode[] = [
     // `candidatos` e o módulo "Vagas e candidatos" o servidor confere). Grupo sem item visível some sozinho.
     label: 'Pessoas', icon: Users,
     children: [
-      { href: '/pessoas', label: 'Gerenciamento de ponto', icon: Users, perm: 'ponto_gerencial', modulo: 'terminal_ponto' },
+      { href: '/pessoas', label: 'Gerenciamento de ponto', icon: Users, perm: 'ponto_gerencial', modulo: 'terminal_ponto', semModuloParaGestao: true },
       { href: '/candidatos', label: 'Candidatos', icon: UserPlus, perm: 'candidatos', modulo: 'vagas', soNuvem: true },
       // Contratação (frente 1, migs 580 e 581; frente 2, migs 582 a 585): as Admissões (permissão `admissoes` e o módulo
       // "Contratação", que a página confere parte a parte) e os Ajustes (a pré-entrevista, o piso da função, a convenção
@@ -444,7 +447,7 @@ export function Shell({
                 (c) =>
                   temPerm(c.perm, perms, isPres) &&
                   // módulo desligado (ou fora do plano) some do menu — o filtro existia e não era chamado
-                  temModulo(c.modulo, modulos) &&
+                  (temModulo(c.modulo, modulos) || (!!c.semModuloParaGestao && (isPres || cat === 'gerente'))) &&
                   (!c.soPres || isPres) &&
                   (!c.soGestao || isPres || cat === 'gerente') &&
                   (!c.soNuvem || process.env.NEXT_PUBLIC_EDGE !== '1'),

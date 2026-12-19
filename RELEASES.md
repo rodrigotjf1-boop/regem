@@ -31,6 +31,17 @@
   `pin_repetido` na auditoria com quem são. Ao chegar à loja, quem tiver o PIN igual ao de outra pessoa para de
   marcar o ponto até o gerente trocar o de uma delas. O login passa a comparar com todas as pessoas com PIN (~0,24 s
   cada, medido no PR). Sem `.exe`.
+
+- **O ponto oficial pela Secullum: a ligação, a leitura, as telas e o terminal do Regem (19/12; #1800; mig 588 só nuvem) —
+  depois do `.exe` 1.30.21; vale na nuvem com o deploy do merge; PEDE `.zip` + `.exe`.** O presidente liga a Secullum em
+  Pessoas › Gerenciamento de ponto (cartão "Ponto oficial"), e a nuvem lê as batidas e o cálculo dela. As tabelas novas
+  (`secullum_*` e `ponto_marcacao_recusada`) são `@cloud-only` e entram no `SO_NUVEM` do `backend/edge/sync-daemon.mjs`
+  (V21 — por isso o `.exe`). Na loja ligada, o terminal e o "Meu ponto" recusam a marcação com `PONTO_NA_SECULLUM`: a marca
+  desce à loja pela `modulo_ativacao` (`modulo = 'ponto_oficial'`), que já sincroniza, e o servidor da loja só recusa com o
+  `.zip` (o `PontoService`, o `AuthService` e o `ModuloService` novos). O fechamento do ponto, o PDF do espelho e o envio
+  ao contador do servidor da loja passam a tirar os dias das lojas da Secullum (cada dia de uma fonte só) — também no
+  `.zip`. Sem efeito em loja nenhuma até o presidente ligar a Secullum.
+
 - **Os ícones da tela e o SDK da IA (19/12; #1795 e #1796, do Dependabot; sem migration) — depois do `.exe` 1.30.21;
   vale na nuvem com o deploy do merge e pede `.zip` (o `web.tar` e a API).** O #1795 leva o lucide-react a 1.93.0 e os
   tipos do React a 19.3.4 (só a tela; versões menores, sem mudança de uso). O #1796 leva o SDK da IA

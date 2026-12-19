@@ -1,4 +1,5 @@
 import { ehServidorLocal } from '../common/modo';
+import { situacaoDoPontoParaATela } from '../common/ponto-na-secullum';
 import { SESSAO_SO_DO_PONTO } from './sessao-do-ponto';
 import {
   BadRequestException,
@@ -498,7 +499,24 @@ export class AuthService {
       .from(unidade)
       .where(eq(unidade.id, dto.unidadeId));
     if (!uni) throw new UnauthorizedException('Unidade inválida');
-    return this.pinNaFila(`loja:${dto.unidadeId}`, () => this.pinLoginNaVez(dto, uni.tenantId));
+    const sessao = await this.pinNaFila(`loja:${dto.unidadeId}`, () => this.pinLoginNaVez(dto, uni.tenantId));
+    // PS-4 (parte 2 do ponto oficial): a resposta do PIN é a leitura que o terminal JÁ faz antes de marcar (a sessão do PIN só
+    // abre a marcação e a foto) — leva a situação do ponto da LOJA DO TERMINAL (a marca "ponto oficial" desce também para o
+    // servidor da loja sem internet) e as marcações DESTA pessoa que não foram gravadas. Fora da fila do PIN da loja; nunca
+    // derruba o PIN (o que não leu volta nulo; a porta da marcação confere de novo).
+    const ponto = await situacaoDoPontoParaATela(this.db, uni.tenantId, dto.unidadeId, sessao.user?.colaboradorId, (e: any) =>
+      this.log.warn(`PIN: a situação do ponto oficial da loja não leu: ${e?.message ?? e}`),
+    );
+    return {
+      ...sessao,
+      pontoNaSecullum: ponto.pontoNaSecullum,
+      pontoNaSecullumDesde: ponto.pontoNaSecullumDesde,
+      pontoDoRegemDesligado: ponto.pontoDoRegemDesligado,
+      codigoDoPonto: ponto.codigo,
+      fraseDoPonto: ponto.frase,
+      marcacoesNaoGravadas: ponto.marcacoesNaoGravadas,
+      marcacoesNaoGravadasLidas: ponto.marcacoesNaoGravadasLidas,
+    };
   }
 
   /** Uma conferência de PIN de cada vez por loja ou aparelho (ver `PIN_FILA`); a fila cheia responde 429 na hora. */

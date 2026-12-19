@@ -3,8 +3,13 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Clock, Coffee, LogIn, LogOut } from 'lucide-react';
 import { api } from '@/lib/api';
+import { apiPontoOficial } from '@/lib/api-ponto-oficial';
+import { hojeNaLoja } from '@/lib/hoje-na-loja';
+import { bloqueioDaLoja, bloqueioDaRecusa, type BloqueioDoPonto, type MarcacaoNaoGravada } from '@/lib/ponto-oficial';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
+import { AvisoDoPontoNaLoja } from '@/components/ponto-oficial/aviso-do-ponto-na-loja';
+import { MinhasBatidasDaSecullum } from '@/components/ponto-oficial/minhas-batidas';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 const TIPOS = [
@@ -39,6 +44,11 @@ export function PontoCard({
   const [comprovante, setComprovante] = useState<any | null>(null);
   const [erro, setErro] = useState('');
   const [saving, setSaving] = useState('');
+  // O ponto oficial (PS-4): a loja em uso bate o ponto na Secullum (ou saiu dela com o ponto do Regem desligado)? Lido antes de
+  // tentar marcar; sem a leitura, os botões continuam — a porta do servidor confere de novo e a recusa 409 também liga o aviso.
+  const [bloqueio, setBloqueio] = useState<BloqueioDoPonto | null>(null);
+  const [naoGravadas, setNaoGravadas] = useState<MarcacaoNaoGravada[]>([]);
+  const [hoje, setHoje] = useState('');
 
   const carregar = useCallback(async () => {
     try {
@@ -52,6 +62,23 @@ export function PontoCard({
     carregar();
   }, [carregar]);
 
+  useEffect(() => {
+    let vivo = true;
+    setHoje(hojeNaLoja());
+    apiPontoOficial
+      .pontoNaLoja()
+      .then((p) => {
+        if (!vivo) return;
+        setBloqueio(bloqueioDaLoja(p));
+        // As não gravadas são da PRÓPRIA pessoa: na marcação por outra pessoa (`colaboradorId`), não se mostram.
+        if (!colaboradorId) setNaoGravadas(p.marcacoesNaoGravadas);
+      })
+      .catch(() => undefined);
+    return () => {
+      vivo = false;
+    };
+  }, [colaboradorId]);
+
   async function bater(tipo: string) {
     setErro('');
     setSaving(tipo);
@@ -62,7 +89,9 @@ export function PontoCard({
       setComprovante(c);
       await carregar();
     } catch (e) {
-      setErro(e instanceof Error ? e.message : 'Erro ao marcar');
+      const recusa = bloqueioDaRecusa(e);
+      if (recusa) setBloqueio(recusa);
+      else setErro(e instanceof Error ? e.message : 'Erro ao marcar');
     } finally {
       setSaving('');
     }
@@ -75,20 +104,28 @@ export function PontoCard({
         <h2 className="font-display text-sm font-bold">{titulo}</h2>
       </div>
 
-      <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
-        {TIPOS.map((t) => (
-          <Button
-            key={t.tipo}
-            variant="outline"
-            onClick={() => bater(t.tipo)}
-            disabled={!!saving}
-            className="h-auto flex-col gap-1 py-3"
-          >
-            <t.icon className="h-4 w-4" />
-            <span className="text-xs">{saving === t.tipo ? '…' : t.label}</span>
-          </Button>
-        ))}
-      </div>
+      {hoje && (bloqueio || naoGravadas.length > 0) && (
+        <div className="mb-3">
+          <AvisoDoPontoNaLoja bloqueio={bloqueio} naoGravadas={naoGravadas} hoje={hoje} />
+        </div>
+      )}
+
+      {!bloqueio && (
+        <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+          {TIPOS.map((t) => (
+            <Button
+              key={t.tipo}
+              variant="outline"
+              onClick={() => bater(t.tipo)}
+              disabled={!!saving}
+              className="h-auto flex-col gap-1 py-3"
+            >
+              <t.icon className="h-4 w-4" />
+              <span className="text-xs">{saving === t.tipo ? '…' : t.label}</span>
+            </Button>
+          ))}
+        </div>
+      )}
 
       {erro && <p className="mt-2 text-sm text-destructive">{erro}</p>}
 
@@ -107,6 +144,13 @@ export function PontoCard({
         </div>
       )}
 
+      {/* A loja da Secullum (o "Meu ponto" da própria pessoa): no lugar das marcações do Regem, as batidas dela na Secullum. */}
+      {bloqueio?.codigo === 'PONTO_NA_SECULLUM' && !colaboradorId && hoje ? (
+        <div className="mt-3 border-t border-border pt-3">
+          <p className="mb-1.5 text-xs font-medium text-muted-foreground">As suas batidas na Secullum</p>
+          <MinhasBatidasDaSecullum hoje={hoje} />
+        </div>
+      ) : (
       <div className="mt-3 border-t border-border pt-3">
         <p className="mb-1.5 text-xs font-medium text-muted-foreground">
           Marcações de hoje
@@ -131,6 +175,7 @@ export function PontoCard({
           </div>
         )}
       </div>
+      )}
     </Card>
   );
 }
