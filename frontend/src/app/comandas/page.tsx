@@ -246,7 +246,7 @@ export default function ComandasPage() {
             <div className="space-y-2 border-t border-border pt-3">
               <label className="flex items-center gap-2 text-sm">
                 <input type="checkbox" checked={taxa} onChange={(e) => setTaxa(e.target.checked)} className="h-4 w-4 accent-primary" />
-                Taxa de serviço 10%
+                Taxa de serviço 10% <span className="text-muted-foreground">(opcional)</span>
               </label>
               <div className="flex flex-wrap gap-1.5">
                 {['dinheiro', 'pix', 'cartao'].map((fmt) => (

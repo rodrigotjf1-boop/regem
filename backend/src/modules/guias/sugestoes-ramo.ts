@@ -79,6 +79,42 @@ export const SUGESTOES_POP: Record<string, SugestaoPop[]> = {
         'Repor conforme o ponto de pedido.',
       ],
     },
+    // Os dois POPs que faltavam dos quatro que a Anvisa exige de todo serviço de alimentação (RDC 216/2004, 4.11.4):
+    // o controle de pragas (4.3) e a higienização do reservatório de água (4.5.3, no máximo a cada 6 meses).
+    {
+      titulo: 'Controle integrado de vetores e pragas urbanas',
+      descricao: 'Impedir a atração, o abrigo, o acesso e a proliferação de insetos e roedores, e registrar o controle feito.',
+      alcance: 'Toda a loja: cozinha, estoque, salão, áreas externas e de lixo.',
+      responsavelExecuta: 'Responsável de turno',
+      responsavelSupervisiona: 'Gerente',
+      materiais: 'Telas milimétricas, ralos com fecho, lixeiras com tampa e pedal, lanterna, planilha de inspeção.',
+      frequencia: 'semanal',
+      passos: [
+        'Conferir telas, ralos, vedação de portas e frestas; pedir o conserto do que estiver aberto.',
+        'Manter o lixo em lixeiras tampadas e retirá-lo da área de preparo sempre que encher e ao fim do turno.',
+        'Procurar sinais de pragas (fezes, roeduras, insetos vivos ou mortos) no estoque, atrás de equipamentos e nos ralos.',
+        'Achou sinal: registrar onde e quando, avisar o gerente e reforçar a limpeza do local.',
+        'Controle químico só por empresa especializada; guardar o comprovante do serviço com os produtos usados.',
+        'Depois da aplicação, higienizar equipamentos e utensílios antes de voltar a usar.',
+      ],
+    },
+    {
+      titulo: 'Higienização do reservatório de água',
+      descricao: 'Manter a caixa-d’água limpa e a água potável, com a higienização no máximo a cada 6 meses e o registro guardado.',
+      alcance: 'Reservatórios de água da loja (caixa-d’água e cisterna).',
+      responsavelExecuta: 'Empresa especializada ou colaborador treinado',
+      responsavelSupervisiona: 'Gerente',
+      materiais: 'EPIs (luvas, botas), escova de cerdas macias, panos limpos, solução clorada própria para água, planilha de registro.',
+      frequencia: 'sob_demanda',
+      passos: [
+        'Agendar a higienização com folga para que nunca passe de 6 meses desde a última.',
+        'Fechar a entrada de água e esvaziar o reservatório, guardando um pouco para a limpeza.',
+        'Esfregar paredes e fundo com escova e pano limpos, sem sabão nem produto abrasivo; retirar a sujeira.',
+        'Desinfetar com a solução clorada indicada pelo fabricante, respeitar o tempo de contato e enxaguar.',
+        'Conferir a tampa bem fechada e sem rachaduras, e encher de novo.',
+        'Registrar a data, quem fez e o produto usado; guardar o certificado quando for empresa contratada.',
+      ],
+    },
   ],
   geral: [
     {

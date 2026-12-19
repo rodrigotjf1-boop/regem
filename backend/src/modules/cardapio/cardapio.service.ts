@@ -22,6 +22,7 @@ import {
   situacaoParaOCliente,
 } from '../pedido-repetido/pedido-repetido';
 import { exigirBooleano } from '../../common/exigir';
+import { identidadeDaLoja, type LinhaFiscal } from './identidade-da-loja';
 import {
   ANTECEDENCIAS_MIN,
   DIAS_A_FRENTE,
@@ -2992,8 +2993,10 @@ export class CardapioService {
 
     // Esta loja emite cupom fiscal? É isso que decide se o checkout pode oferecer a nota com
     // CPF — oferecer sem emitir seria prometer ao cliente um documento que nunca chega.
-    const emiteNota = this.db
-      .select({ ativo: fiscalConfig.ativo })
+    // A mesma leitura dá quem vende (a razão social e o CNPJ da ficha "Informações da loja" — `identidade-da-loja.ts`).
+    // Falhou: sem nota e a identidade só pelo documento do cardápio (leitura informativa, não decide nenhuma gravação).
+    const linhasFiscais = this.db
+      .select({ ativo: fiscalConfig.ativo, unidadeId: fiscalConfig.unidadeId, cnpj: fiscalConfig.cnpj, razaoSocial: fiscalConfig.razaoSocial })
       .from(fiscalConfig)
       .where(
         and(
@@ -3001,8 +3004,9 @@ export class CardapioService {
           cfg.unidadeId ? or(eq(fiscalConfig.unidadeId, cfg.unidadeId), isNull(fiscalConfig.unidadeId)) : isNull(fiscalConfig.unidadeId),
         ),
       )
-      .then((r) => r.some((x) => x.ativo === true))
-      .catch(() => false);
+      .catch(() => [] as LinhaFiscal[]);
+    const emiteNota = linhasFiscais.then((r) => r.some((x) => x.ativo === true));
+    const identidade = linhasFiscais.then((r) => identidadeDaLoja(r, cfg.unidadeId ?? null, cfg.documento));
 
     // Loja do cardápio (a pausa por estoque é por loja — mig 260) e o que está pausado nela.
     const lojaCardapio = lojaDoCanal(this.db, cfg.tenantId, cfg.unidadeId);
@@ -3207,7 +3211,10 @@ export class CardapioService {
         logoRef: cfg.logoRef ?? null,
         instagram: cfg.instagram ?? null,
         site: cfg.site ?? null,
-        documento: cfg.documento ?? null,
+        // Só o CNPJ (sem pontuação) — o CPF de quem é pessoa física não sai na página pública. A razão social vem junto
+        // para a ficha "Informações da loja" (Decreto 7.962/2013, art. 2º, I).
+        documento: (await identidade).cnpj,
+        razaoSocial: (await identidade).razaoSocial,
         responsavelNome: cfg.responsavelNome ?? null,
         contatoLoja: cfg.contatoLoja ?? null,
         // Endereço da loja (o robô responde "onde fica")
