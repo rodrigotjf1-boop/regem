@@ -34,24 +34,33 @@ function corrigida(versao: string): boolean {
   return menor > minima[0] || (menor === minima[0] && correcao >= minima[1]);
 }
 
+/**
+ * A imagem com a versão exata E presa pelo digest do índice multiplataforma (AG0, A29): a tag sozinha pode ser
+ * republicada com outro conteúdo; o digest não muda. O Dependabot (ecossistema docker) renova o digest da mesma tag
+ * depois de 3 dias; a versão do Node muda por decisão, junto com o CI e o instalador (V69).
+ */
+const IMAGEM_PRESA = /^node:(\d+\.\d+\.\d+)-alpine@sha256:[0-9a-f]{64}$/;
+
 describe('a versão do Node da nuvem (Dockerfiles e CI)', () => {
   const imagens = [...bases(ler('backend', 'Dockerfile')), ...bases(ler('frontend', 'Dockerfile'))];
   const doCi = [...ler('.github', 'workflows', 'ci.yml').matchAll(/node-version:\s*['"]?([^'"\s]+)['"]?/g)].map((m) => m[1] ?? '');
 
-  it('as quatro linhas FROM usam a mesma imagem, com a versão exata (nada de tag flutuante como node:20-alpine)', () => {
+  it('as quatro linhas FROM usam a mesma imagem, com a versão exata e o digest (nada de tag flutuante como node:20-alpine)', () => {
     expect(imagens).toHaveLength(4);
     expect(new Set(imagens).size).toBe(1);
-    expect(imagens[0]).toMatch(/^node:\d+\.\d+\.\d+-alpine$/);
+    expect(imagens[0]).toMatch(IMAGEM_PRESA);
+    // a régua: a tag sem o digest e a tag flutuante não valem
+    expect(['node:24.24.0-alpine', 'node:24-alpine', 'node:24.24.0-alpine@sha256:abc'].filter((i) => IMAGEM_PRESA.test(i))).toEqual([]);
   });
 
   it('o CI roda na mesma versão exata das imagens', () => {
-    const daImagem = /^node:(\d+\.\d+\.\d+)-alpine$/.exec(imagens[0] ?? '')?.[1];
+    const daImagem = IMAGEM_PRESA.exec(imagens[0] ?? '')?.[1];
     expect(doCi.length).toBeGreaterThan(0);
     expect(new Set(doCi)).toEqual(new Set([daImagem]));
   });
 
   it('a versão tem a correção do boletim de 07/12/2026 (22.24.0, 24.24.0 ou 26.15.0 em diante, na mesma linha)', () => {
-    const versao = /^node:(\d+\.\d+\.\d+)-alpine$/.exec(imagens[0] ?? '')?.[1] ?? '';
+    const versao = IMAGEM_PRESA.exec(imagens[0] ?? '')?.[1] ?? '';
     expect(corrigida(versao)).toBe(true);
     // a régua: a linha 20 não tem correção; abaixo da mínima da linha, não vale — nem a do boletim anterior
     // (24.22.3, 10/11/2026) nem a versão comum que veio depois dela (24.23.0, sem correção de segurança)

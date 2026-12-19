@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import '../api.dart';
 import '../bordas.dart';
 import '../widgets/logo_do_canal.dart';
