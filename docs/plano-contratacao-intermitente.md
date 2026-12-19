@@ -25,6 +25,8 @@
 > quem já passou pela empresa (o CPF é único na empresa, mig 576), os dependentes além dos códigos 01, 03 e 99 \[confirmar
 > com a contabilidade\], os 90 dias até apagar os arquivos da admissão encerrada \[confirmar com o jurídico\], outro país além
 > do Brasil na página do link e o termo aditivo da vaga CLT.
+> **Proposta de 19/12/2026, A APROVAR:** a assinatura pelo próprio Regem, sem a ZapSign e sem custo por documento
+> (seção 8, decisões AS-1 a AS-10, fase 4b). O protótipo é a aba "Assinatura pelo Regem" (versão 2).
 
 ## 0. O pedido do dono (15/12/2026)
 
@@ -226,7 +228,8 @@ Valem para todas as fases:
   convocar vai num envelope (um pacote de assinatura) com a declaração do vale-transporte, a ciência das regras e, à
   parte, o termo de imagem. O Regem guarda o PDF assinado, o hash e as provas. A DMS abre a conta na ZapSign e envia em
   nome de cada loja. Migration: 1, só na nuvem. Custo: a ZapSign Equipe custa R$ 69,90 por mês por 20 documentos e
-  nasce desligada; sem ela, a loja imprime, assina no papel e anexa.
+  nasce desligada; sem ela, a loja imprime, assina no papel e anexa. A assinatura pelo próprio Regem, sem custo por
+  documento, é a proposta da seção 8 (fase 4b, A APROVAR).
 - **Fase 5 · Registro no eSocial: o Regem envia a admissão (mudada pelo híbrido).** O Regem monta o S-2190 ou o S-2200,
   confere o XML contra o XSD da versão S-1.3 (o `xmllint-wasm`, hoje só nos testes), mostra o resumo a uma pessoa e
   envia, assinado pela DMS, por procuração. Ele guarda o lote, o protocolo, o recibo e a ocorrência, e a primeira
@@ -278,7 +281,7 @@ Valem para todas as fases:
 - **A troca de categoria** (111 para 101) pelo S-2206 \[confirmar no leiaute\].
 - **O ponto oficial** (REP-P, AFD e AEJ), que é de outra frente.
 - **As guias.** O FGTS Digital não tem API pública, e a DCTFWeb é da contabilidade.
-- **A assinatura própria do Regem** e o carimbo do tempo.
+- **O carimbo do tempo** de terceiro. A assinatura própria do Regem passou a ser proposta em 19/12/2026 (seção 8).
 - **A saída e o contrato parado há mais de um ano** \[confirmar\].
 - **O marco da IA** (PL 2.338/2023): se virar lei, põe o recrutamento em alto risco e a pré-entrevista terá de se ajustar
   \[confirmar\].
@@ -293,4 +296,168 @@ Valem para todas as fases:
 - **Com o sindicato:** se o contrato intermitente precisa ser depositado lá.
 - **Contas que a DMS abre:** a ZapSign (se aceita várias empresas com remetente por loja), o e-CNPJ, os modelos de
   mensagem da Meta (aviso do turno, convocação, recibo) e a API da instituição do Pix, depois da escolha.
+
+## 8. Assinatura pelo Regem (proposta de 19/12/2026, A APROVAR)
+
+> Proposta para o dono aprovar antes de qualquer código. O protótipo é a aba "Assinatura pelo Regem" de
+> `mockups/regem-contratacao-intermitente.html` (versão 2). Muda a CI-23 só no modo eletrônico padrão: a ZapSign continua
+> construída e desligada (frente 2, mig 584), e o papel continua valendo.
+
+### 8.1 O pedido
+
+Em 19/12/2026 o dono mandou dois exemplos de sistemas que assinam com prova própria: "pessoal esta criando propria
+documentação sem necessidade do docsin ou zapsing".
+
+- **Um comprovante de assinatura de holerite feito por outro sistema.** Traz a declaração aceita, o telefone do convite, o
+  CPF conferido, a abertura do documento em UTC, o IP de origem, o navegador e o aparelho, a localização e a selfie. Traz
+  também o SHA-256 do documento, da selfie e das provas, e a conferência é feita pelo RH, com login.
+- **O esboço de outra empresa para uma "assinatura com prova, sem pagar por envelope".** Traz o SHA-256, o código de 6
+  dígitos pelo WhatsApp ou pelo e-mail, a selfie na hora, a latitude e a longitude, e a linha do tempo com o IP, o aparelho
+  e cada evento. No fim sai um PDF com as provas, conferido pelo hash.
+
+### 8.2 O que achei nos exemplos
+
+1. **O IP gravado é de rede interna.** O comprovante mostra 172.16.0.1, que é da faixa privada (RFC 1918). Esse endereço é
+   o próprio servidor ou o proxy do sistema, não a pessoa, e como prova não diz nada. O Regem já lê o IP de quem chama pelo
+   cabeçalho da Cloudflare: é o `ipDe(req)` de `backend/src/modules/integracao-api/integracao-token.guard.ts`, com
+   `TRUST_CLOUDFLARE=true`. Sem essa variável, ele usa o `req.ip` com o `TRUST_PROXY` do `main.ts` \[confirmar que a
+   produção tem `TRUST_CLOUDFLARE=true` e que a origem só aceita a Cloudflare\].
+2. **Só o RH confere, e com login.** A pessoa, o advogado dela ou o juiz não conseguem conferir sozinhos.
+3. **O hash é calculado pelo próprio sistema.** Ele mostra que o arquivo mudou depois, mas quem controla o sistema pode
+   refazer o arquivo e o hash juntos. O contrapeso tem de vir de fora: um selo com certificado da ICP-Brasil, que qualquer
+   um confere, e a cópia nas mãos da pessoa já na hora.
+4. **A selfie e a localização são dados pessoais a mais.** A selfie pode ser tratada como biometria, que é dado sensível
+   (LGPD, art. 5º, II). A localização exata não ajuda a provar quem assinou.
+
+### 8.3 Por que dá para fazer no Regem
+
+- **A lei aceita a assinatura fora da ICP-Brasil quando as partes a admitem como válida** (MP 2.200-2/2001, art. 10,
+  §2º). A Lei 14.063/2020, art. 4º, divide a assinatura em simples, avançada e qualificada. A avançada dispensa o
+  certificado da ICP-Brasil, fica ligada a quem assina de forma única e mostra qualquer mudança posterior \[conferir a
+  redação do art. 4º, II\]. Fonte: <https://planalto.gov.br/ccivil_03/_Ato2019-2022/2020/Lei/L14063.htm>
+- **O STJ aceita a plataforma sem credenciamento na ICP-Brasil.** No REsp 2.159.442/PR (3ª Turma, 2024, um caso da
+  Clicksign), a falta do credenciamento não invalidou, por si só, a assinatura avançada: contaram o acordo das partes e
+  a confiabilidade do método, com vários elementos de verificação. Em 2026, a mesma Turma repetiu o entendimento para uma
+  procuração. Fontes:
+  <https://www.migalhas.com.br/quentes/416221/stj-valida-assinatura-eletronica-fora-do-sistema-icp-brasil> e
+  <https://www.conjur.com.br/2026-abr-01/procuracao-sem-icp-e-valida-se-nao-houver-duvida-sobre-autenticidade//?print=1>
+- **Na Justiça do Trabalho, o tema ainda se divide.** O TRT-GO fixou tese que aceita a assinatura sem ICP-Brasil e
+  recusa a escaneada (<https://www.rotajuridica.com.br/?p=172458>). O TST é restritivo em procuração e recurso (IN
+  30/2007, Súmula 383). Não se achou decisão do TST sobre contrato de trabalho assinado pela internet sem ICP-Brasil
+  \[confirmar com o jurídico\].
+- **Se a outra parte negar a assinatura, quem fez o documento prova que ele é autêntico** (CPC, art. 429, II
+  \[confirmar\]). Por isso a loja precisa do pacote de provas, e ele tem de ser conferível fora do Regem.
+- **A DMS não é parte no contrato.** Como a ZapSign, ela é só a plataforma entre a loja e a pessoa.
+- **O Regem já tem as peças:**
+  - o link seguro por código: `backend/src/modules/admissao/admissao-publico.controller.ts` e a tela
+    `frontend/src/app/a/[codigo]`;
+  - a câmera no navegador: `getUserMedia`, em `frontend/src/app/ponto-baixa/page.tsx`;
+  - a foto com `consentimento_lgpd` e `data_expurgo`, no padrão do ponto;
+  - o PDF do envelope: `gerarPdfDoEnvelope`, em `backend/src/modules/contrato/pdf-do-envelope.ts`, com o `pdfkit`;
+  - o `conteudo_sha256`, o `pdf_sha256` e as `provas` do envelope (`contrato.service.ts`, mig 584);
+  - o e-CNPJ da DMS cifrado: `abrirCertificadoDaDms`, em `backend/src/modules/esocial/certificado-da-dms.ts`, com o
+    `node-forge`;
+  - o WhatsApp da loja, que já leva o link.
+
+### 8.4 As decisões (cada uma com a recomendada)
+
+- **AS-1 · O modo eletrônico padrão.**
+  - (a) **Recomendada:** pelo Regem, sem custo por documento. A ZapSign fica como opção que a DMS liga para quem
+    preferir, e o papel continua.
+  - (b) A ZapSign como padrão (R$ 69,90 por mês por 20 documentos).
+  - (c) Só o papel.
+- **AS-2 · Como a pessoa prova que é ela.**
+  - (a) **Recomendada:** o CPF digitado antes de abrir os documentos e a confirmação pelo WhatsApp dela. A página mostra
+    um código de 6 dígitos e o botão "Confirmar pelo WhatsApp", que abre o WhatsApp com a mensagem pronta para o número
+    da loja; a pessoa só envia. A mensagem que chega do número dela, com o aviso da Meta, é a prova de terceiro. Ela não
+    custa nada, porque é recebida, e abre a janela de 24 h para mandar o PDF assinado sem modelo pago \[confirmar na
+    tabela de preços da Meta\].
+  - (b) O Regem manda o código pelo WhatsApp e a pessoa digita. Usa o modelo de autenticação da Meta, pago por mensagem
+    \[confirmar o preço\].
+  - (c) Só o link.
+- **AS-3 · A selfie.**
+  - (a) **Recomendada:** só no contrato de trabalho, uma vez por pessoa, ligada de fábrica e desligável pelo
+    presidente. Antes da câmera, um aviso diz para que serve, quem vê e até quando fica. A selfie é guardada só como
+    foto, sem comparação automática do rosto. A miniatura vai no PDF; a foto inteira fica no Regem. Quem não tem câmera
+    ou não quer assina no papel, sem perder nada. A base legal é a prevenção à fraude na identificação (LGPD, art. 11,
+    II, "g" \[confirmar\]). A foto fica até 5 anos depois do fim do contrato \[confirmar o prazo com o jurídico\] e sai
+    pela `data_expurgo`.
+  - (b) Em todo documento.
+  - (c) Nunca.
+- **AS-4 · O selo do PDF.**
+  - (a) **Recomendada:** o PDF final selado (PAdES) com o e-CNPJ da DMS, da ICP-Brasil, o mesmo da frente 2. Qualquer
+    mudança quebra o selo, e qualquer um confere no validador do ITI (<https://validar.iti.gov.br>) \[confirmar no
+    teste\]. A peça que monta o selo é nova e passa pela política das peças \[a escolher\]. O carimbo do tempo de
+    terceiro fica para depois (o Serpro vende a quem tem o e-CNPJ, sem preço público). A hora vem do relógio do servidor,
+    e a mensagem do WhatsApp com o PDF dá a hora vista de fora.
+  - (b) Sem selo, só o SHA-256.
+  - (c) Com o carimbo do tempo já.
+- **AS-5 · Quem confere.**
+  - (a) **Recomendada:** uma página pública, `app.dmsregem.com/v/<código>`, com o código impresso no PDF. Ela mostra
+    o mínimo: o documento, a loja, quando e por quem, com o CPF escondido. O arquivo é conferido pelo SHA-256 calculado
+    no próprio aparelho e não sai dele. A página não baixa o documento guardado. Há limite de tentativas por IP, e a
+    resposta "não achei" é a mesma para o código que não existe e para o que venceu.
+  - (b) Só o RH, com login, como no exemplo.
+- **AS-6 · Quem assina pela loja.**
+  - (a) **Recomendada:** no Regem, na gaveta do envelope, com o PIN, depois da pessoa. Assina o presidente ou quem
+    ele escolher nos ajustes.
+  - (b) Pelo mesmo link da pessoa, no WhatsApp de quem assina.
+- **AS-7 · O aceite da assinatura eletrônica.**
+  - (a) **Recomendada:** a cláusula em que a loja e a pessoa reconhecem a assinatura pelo Regem como válida (MP
+    2.200-2/2001, art. 10, §2º), numa versão 2 dos textos do contrato; hoje os textos não têm (pergunta 30 à
+    contabilidade). Antes de assinar, vem a tela "Concordo em assinar pelo celular", gravada como evento. Sem a cláusula
+    publicada, o modo "Pelo Regem" não liga.
+  - (b) Só a tela.
+- **AS-8 · O que mais usa o mesmo motor.**
+  - (a) **Recomendada:** a confirmação do recibo do dia (fase 8), sem selfie, e o termo aditivo da vaga CLT.
+  - (b) Só o contrato.
+- **AS-9 · As provas.**
+  - (a) **Recomendada:** cada passo vira uma linha que só se acrescenta: o banco recusa mudar e apagar. Cada linha leva o
+    resumo da anterior, uma corrente que mostra se alguém tirou uma linha do meio. Os passos: link aberto, CPF conferido,
+    cada documento aberto, aceite, mensagem do WhatsApp recebida, selfie, assinatura da pessoa, assinatura da loja, PDF
+    selado e cópia enviada. Cada linha guarda a hora do servidor (em UTC; a tela mostra a de Brasília junto), o IP
+    público, o aparelho e o navegador. Sem localização: a lei pede só o necessário (LGPD, art. 6º, III \[confirmar\]), e
+    a localização não prova quem assinou.
+  - (b) Com a localização, se a pessoa permitir.
+- **AS-10 · A cópia da pessoa.**
+  - (a) **Recomendada:** o PDF assinado vai ao WhatsApp dela logo depois da assinatura, na janela aberta pela
+    confirmação, e fica na página do trabalhador (frente 3).
+  - (b) Só se ela pedir.
+
+Valem também estas regras:
+
+- **Os tetos de tentativa.** Com 5 CPFs errados, o link trava; o código vale 10 minutos. O teto é reservado na mesma
+  instrução que o confere (V98).
+- **O IP privado nunca entra como o da pessoa.** Se chegar um, a prova fica marcada como "IP não confiável".
+- **O console da DMS vê só contagens,** nunca a selfie.
+
+### 8.5 Fase 4b · Assinatura pelo Regem (frente 2b)
+
+A fase não depende das respostas da contabilidade às perguntas 14 a 22 e 37. Para ligar, depende só da pergunta 30, a da
+cláusula.
+
+- **Servidor:**
+  - o modo "regem" no envelope;
+  - a página pública do link, com os passos: CPF, leitura, aceite, WhatsApp e selfie;
+  - o recebimento da mensagem de confirmação antes do atendente, que não responde a ela;
+  - a assinatura da loja com o PIN;
+  - o PDF com a página das provas e o selo;
+  - a cópia ao WhatsApp e a página `/v/<código>`.
+- **Migration:** 1, só na nuvem, a partir da 588 (conferir o número na hora). Ela traz:
+  - as provas que só se acrescentam, com o gatilho que recusa mudar e apagar;
+  - a selfie com `consentimento_lgpd` e `data_expurgo`;
+  - o código de conferência;
+  - o modo da assinatura nos ajustes.
+- **Testes:**
+  - o PDF selado aprovado no validador do ITI (à mão, uma vez) e conferido pelo próprio teste;
+  - o IP gravado nunca é privado;
+  - os tetos de tentativa, com corrida (V98);
+  - a prova não aceita `update` nem `delete`, e a corrente acusa a linha tirada;
+  - a selfie sai na data;
+  - a página `/v/` com o arquivo certo, com um byte trocado e com o código que não existe;
+  - a mensagem de outro número não confirma, e o atendente fica calado na mensagem de confirmação.
+- **Custo:** R$ 0 por documento. A mensagem recebida não é cobrada, e o PDF vai dentro da janela \[confirmar na tabela
+  da Meta\]. O selo usa o e-CNPJ da DMS, o mesmo da frente 2.
+- **Depois de aprovada:** o material da contabilidade (o passo a passo e as perguntas 22 e 30) passa a dizer "pelo
+  Regem".
 - **Com o dono:** aprovar o protótipo, escolher a instituição do Pix e decidir o PIN único (outra frente).
