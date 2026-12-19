@@ -32,6 +32,11 @@
   `admissao_documento`, `admissao_evento`, `contrato_envelope` e as `esocial_*`) são `@cloud-only` e entram no `SO_NUVEM` do
   `backend/edge/sync-daemon.mjs` (V21 — por isso o `.exe`); os módulos `AdmissaoModule`, `ContratoModule` e `EsocialModule`
   ficam fora do servidor da loja (`edge-manifest.ts`). Sem efeito na loja até o presidente ligar o módulo.
+- **A separação por empresa dentro do banco, etapa E1 (18/12; sem migration) — depois do `.exe` 1.30.21; desligada: só
+  liga com `DATABASE_URL_RLS` e a empresa em `RLS_EMPRESAS`, que nem a nuvem nem a loja têm — o `.zip` e o deploy não mudam
+  nada.** O caminho novo (`db/pool-com-empresa.ts`): o pool do papel sem bypass, uma transação curta por consulta com a
+  empresa do token, e a recusa antes de pegar conexão quando a empresa falta. As etapas seguintes em `docs/rls-multitenant.md`.
+
 - **O Electron e o Flutter vigiados no Console › Dependências (18/12; sem migration) — depois do `.exe` 1.30.21; vale na
   nuvem com o deploy do merge; o `.zip` não muda nada na loja (a vigia só roda na nuvem).** Duas fontes novas lidas todo dia:
   o índice de versões do Electron (as 3 linhas estáveis mais novas são as que recebem correção; a ponte do chat na linha 45

@@ -1,44 +1,30 @@
-import { CallHandler, ExecutionContext, Inject, Injectable, NestInterceptor } from '@nestjs/common';
-import { Observable, from, lastValueFrom } from 'rxjs';
-import { sql } from 'drizzle-orm';
-import { DRIZZLE, DrizzleDB } from '../db/drizzle.module';
-import { RLS_ENABLED, runWithTenantTx } from '../db/tenant-context';
+import { CallHandler, ExecutionContext, Injectable, NestInterceptor } from '@nestjs/common';
+import { Observable } from 'rxjs';
+import { caminhoComEmpresaPara } from '../db/tenant-context';
+import { comEmpresaNoBanco } from '../db/pool-com-empresa';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 /**
- * RLS por tenant (defesa em profundidade).
+ * A separação por empresa dentro do banco (AG0, A18, etapa E1; docs/rls-multitenant.md).
  *
- * Quando RLS_ENABLED=true e o request tem tenant no JWT, abre UMA transação para o
- * request inteiro, fixa `app.tenant` com `set_config(..., true)` (local à transação)
- * e roda o handler dentro dela — o proxy do DRIZZLE roteia todo query dessa request
- * para essa transação, então a policy RLS enxerga o tenant certo. Se o handler
- * lança, a transação faz rollback (comportamento melhor, não pior).
+ * No pedido de uma pessoa com a empresa no token (o `JwtAuthGuard` já rodou: os guardas vêm antes dos interceptadores),
+ * se a empresa está no caminho com a separação no banco (`caminhoComEmpresaPara`), o pedido inteiro roda com ela no
+ * contexto: cada consulta do Drizzle vai pelo `PoolComEmpresa`, numa transação CURTA com a empresa fixada. Nenhuma
+ * transação fica aberta pelo pedido inteiro (a chamada à IA, à Meta ou ao iFood nunca acontece com transação aberta).
  *
- * Deve ser o interceptor MAIS EXTERNO (registrado primeiro) para que a transação
- * cubra também os demais interceptors e seus queries.
- *
- * NÃO cobre (de propósito):
- *  - rotas sem tenant no JWT (cardápio público via token, webhooks): o GUC não é
- *    fixado; sob role sem bypass essas tabelas precisam ser tratadas na ativação
- *    (ver docs/rls-multitenant.md — usar `comTenant` ao resolver o tenant do token).
- *  - jobs/pollers (fora do ciclo HTTP): idem, wrap explícito por tenant na ativação.
- *
- * GATE: com RLS_ENABLED=false (default), é passthrough puro — zero efeito.
+ * Fora do caminho (as variáveis desligadas, a empresa fora da lista, o pedido sem empresa no token: cardápio público,
+ * webhooks, aparelhos, console da distribuição), passa reto — o caminho de sempre.
  */
 @Injectable()
 export class RlsInterceptor implements NestInterceptor {
-  constructor(@Inject(DRIZZLE) private readonly db: DrizzleDB) {}
-
   intercept(context: ExecutionContext, next: CallHandler): Observable<any> {
-    if (!RLS_ENABLED || context.getType() !== 'http') return next.handle();
-    const req = context.switchToHttp().getRequest();
-    const tenantId = req?.user?.tenantId;
-    if (!tenantId) return next.handle(); // público/token/sem tenant → sem GUC
-    return from(
-      (this.db as any).transaction(async (tx: any) => {
-        await tx.execute(sql`select set_config('app.tenant', ${tenantId}, true)`);
-        return runWithTenantTx(tenantId, tx, () => lastValueFrom(next.handle()));
-      }),
-    );
+    if (context.getType() !== 'http') return next.handle();
+    const tenantId = context.switchToHttp().getRequest()?.user?.tenantId;
+    if (!caminhoComEmpresaPara(tenantId)) return next.handle();
+    // A assinatura dentro do contexto: o tratador do pedido (e o que ele dispara) herda a empresa.
+    return new Observable((assinante) => {
+      const s = comEmpresaNoBanco(String(tenantId), () => next.handle().subscribe(assinante));
+      return () => s.unsubscribe();
+    });
   }
 }
