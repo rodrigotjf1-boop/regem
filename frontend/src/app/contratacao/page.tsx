@@ -5,6 +5,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { Shell } from '@/components/app-shell/shell';
 import { Admissoes } from '@/components/admissao/admissoes';
 import { AjustesDaContratacaoTela } from '@/components/contratacao/ajustes-da-contratacao';
+import { Convocacoes } from '@/components/convocacao/convocacoes';
 import { AjustesDoEsocial } from '@/components/esocial/ajustes-do-esocial';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
@@ -16,13 +17,16 @@ import { api, ApiError, getCategoria, getPermissoes } from '@/lib/api';
 import { apiContratacao, type AjustesDaContratacao } from '@/lib/api-contratacao';
 import { soAMaisNova } from '@/lib/leitura-mais-nova';
 
-// Pessoas › Contratação (frentes 1 e 2 da contratação, migs 580 a 585; protótipo `mockups/regem-contratacao-intermitente.html`).
-// As partes: **Admissões** (a lista de quem está em admissão — permissão "Admissões" e o módulo "Contratação" ligado) e
-// **Ajustes** (a pré-entrevista no WhatsApp, o piso da função, a convenção ou o acordo coletivo e o registro no eSocial —
-// permissão "Candidatos"). As partes das frentes seguintes (Convocações, Contas do dia, Pagamentos, Fechamento do mês) só
-// aparecem quando existirem. Só nuvem; presidente e gerente — o servidor confere tudo de novo, a tela só esconde.
+// Pessoas › Contratação (frentes 1 a 3 da contratação, migs 580 a 589; protótipo `mockups/regem-contratacao-intermitente.html`).
+// As partes: **Admissões** (a lista de quem está em admissão — permissão "Admissões" e o módulo "Contratação" ligado),
+// **Convocações** (frente 3: as convocações do período, o desmarcar e a mesma pessoa nos mesmos dias — a mesma régua das
+// Admissões) e **Ajustes** (a pré-entrevista no WhatsApp, o piso da função, a convenção ou o acordo coletivo e o registro no
+// eSocial — permissão "Candidatos"). As partes das frentes seguintes (Contas do dia, Pagamentos, Fechamento do mês) só
+// aparecem quando existirem. Só nuvem; presidente e gerente — o servidor confere tudo de novo, a tela só esconde. O
+// `?parte=convocacoes` abre direto na parte (o link da gaveta "Convocar" da Escala).
 
-type Parte = 'admissoes' | 'ajustes';
+type Parte = 'admissoes' | 'convocacoes' | 'ajustes';
+const PARTES_DO_ENDERECO: Parte[] = ['admissoes', 'convocacoes', 'ajustes'];
 
 type EstadoDosAjustes =
   | { tipo: 'carregando' }
@@ -77,8 +81,18 @@ function AjustesDaPagina() {
   );
 }
 
-/** A parte "Admissões": a permissão, o módulo e a lista. */
-function ParteAdmissoes({ podeAdmissoes, modulo, aoTentarDeNovo }: { podeAdmissoes: boolean; modulo: 'lendo' | 'ligado' | 'desligado' | 'erro'; aoTentarDeNovo: () => void }) {
+/** A parte "Admissões" ou "Convocações": a permissão, o módulo e a lista. */
+function ParteAdmissoes({
+  podeAdmissoes,
+  modulo,
+  aoTentarDeNovo,
+  convocacoes = false,
+}: {
+  podeAdmissoes: boolean;
+  modulo: 'lendo' | 'ligado' | 'desligado' | 'erro';
+  aoTentarDeNovo: () => void;
+  convocacoes?: boolean;
+}) {
   if (!podeAdmissoes)
     return (
       <Card className="space-y-2 p-6 text-sm">
@@ -93,7 +107,9 @@ function ParteAdmissoes({ podeAdmissoes, modulo, aoTentarDeNovo }: { podeAdmisso
   if (modulo === 'erro')
     return (
       <Card className="flex flex-wrap items-center gap-3 border-l-4 border-l-destructive p-4 text-sm" role="alert">
-        <span className="min-w-0 flex-1 basis-60">Não deu para ler as admissões. Confira a internet e tente de novo.</span>
+        <span className="min-w-0 flex-1 basis-60">
+          {convocacoes ? 'Não deu para ler as convocações.' : 'Não deu para ler as admissões.'} Confira a internet e tente de novo.
+        </span>
         <Button type="button" variant="outline" size="sm" onClick={aoTentarDeNovo}>
           Tentar de novo
         </Button>
@@ -102,7 +118,9 @@ function ParteAdmissoes({ podeAdmissoes, modulo, aoTentarDeNovo }: { podeAdmisso
   if (modulo === 'desligado')
     return (
       <Card className="space-y-2 p-6 text-sm">
-        <p className="m-0 font-semibold">A admissão pelo Regem está desligada nesta empresa.</p>
+        <p className="m-0 font-semibold">
+          {convocacoes ? 'A convocação pelo Regem está desligada nesta empresa.' : 'A admissão pelo Regem está desligada nesta empresa.'}
+        </p>
         <p className={`m-0 ${texto2}`}>
           Ela faz parte do módulo &quot;Contratação&quot;. O presidente liga em{' '}
           <Link href="/diretoria" className="font-semibold underline underline-offset-2">
@@ -112,7 +130,7 @@ function ParteAdmissoes({ podeAdmissoes, modulo, aoTentarDeNovo }: { podeAdmisso
         </p>
       </Card>
     );
-  return <Admissoes />;
+  return convocacoes ? <Convocacoes /> : <Admissoes />;
 }
 
 export default function ContratacaoPage() {
@@ -132,10 +150,12 @@ export default function ContratacaoPage() {
     );
   }, [lerModulos]);
 
-  // O perfil sai do token (no navegador, fora do primeiro desenho — V35).
+  // O perfil sai do token e a parte do endereço (no navegador, fora do primeiro desenho — V35).
   useEffect(() => {
     setCat(getCategoria());
     setPerms(getPermissoes() ?? {});
+    const doEndereco = new URLSearchParams(window.location.search).get('parte');
+    if (doEndereco && (PARTES_DO_ENDERECO as string[]).includes(doEndereco)) setParte(doEndereco as Parte);
     setPronto(true);
     if (!NO_SERVIDOR_DA_LOJA) conferirModulo();
   }, [conferirModulo]);
@@ -143,7 +163,11 @@ export default function ContratacaoPage() {
   const presidente = cat === 'presidente';
   const podeAdmissoes = presidente || !!perms.admissoes;
   const podeAjustes = presidente || !!perms.candidatos;
-  const partes: { key: Parte; label: string }[] = [{ key: 'admissoes', label: 'Admissões' }, ...(podeAjustes ? [{ key: 'ajustes' as Parte, label: 'Ajustes' }] : [])];
+  const partes: { key: Parte; label: string }[] = [
+    { key: 'admissoes', label: 'Admissões' },
+    { key: 'convocacoes', label: 'Convocações' },
+    ...(podeAjustes ? [{ key: 'ajustes' as Parte, label: 'Ajustes' }] : []),
+  ];
   const aberta: Parte = partes.some((p) => p.key === parte) ? parte : 'admissoes';
 
   return (
@@ -158,7 +182,11 @@ export default function ContratacaoPage() {
         ) : (
           <>
             {partes.length > 1 && <Partes partes={partes} ativa={aberta} aoEscolher={setParte} rotulo="Partes da Contratação" />}
-            {aberta === 'admissoes' ? <ParteAdmissoes podeAdmissoes={podeAdmissoes} modulo={modulo} aoTentarDeNovo={conferirModulo} /> : <AjustesDaPagina />}
+            {aberta === 'ajustes' ? (
+              <AjustesDaPagina />
+            ) : (
+              <ParteAdmissoes podeAdmissoes={podeAdmissoes} modulo={modulo} aoTentarDeNovo={conferirModulo} convocacoes={aberta === 'convocacoes'} />
+            )}
           </>
         )}
       </div>

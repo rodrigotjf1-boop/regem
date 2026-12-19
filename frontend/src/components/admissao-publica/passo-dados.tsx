@@ -1,7 +1,7 @@
 'use client';
 
 import { useRef, useState } from 'react';
-import { mascaraCep, mascaraCpf } from '@/lib/br';
+import { mascaraCep, mascaraCpf, mascaraPis } from '@/lib/br';
 import { buscarCep } from '@/lib/geo';
 import { CLASSE_DO_CAMPO, Campo, Erro, Marcar, Opcoes, descritoPor } from './campos';
 import { DependentesDoLink } from './dependentes';
@@ -79,6 +79,22 @@ export function PassoDados({ f, mudar, erros, hoje }: PropsDoPasso) {
           onChange={(e) => mudar({ cpf: mascaraCpf(e.target.value) })}
           aria-invalid={erros.cpf ? true : undefined}
           aria-describedby={descritoPor('ad-cpf', false, erros.cpf)}
+        />
+      </Campo>
+
+      {/* O PIS (frente 3 da contratação): opcional — o servidor o exige só quando o relógio de ponto da loja pede (REP-C da
+          Portaria 1.510) e aponta este campo na recusa. */}
+      <Campo id="ad-pis" campo="pis" rotulo="PIS (se você souber)" dica="O número do PIS, do PASEP ou do NIS, com 11 números." erro={erros.pis}>
+        <input
+          id="ad-pis"
+          className={`${CLASSE_DO_CAMPO} font-mono`}
+          inputMode="numeric"
+          autoComplete="off"
+          maxLength={14}
+          value={f.pis}
+          onChange={(e) => mudar({ pis: mascaraPis(e.target.value) })}
+          aria-invalid={erros.pis ? true : undefined}
+          aria-describedby={descritoPor('ad-pis', true, erros.pis)}
         />
       </Campo>
 

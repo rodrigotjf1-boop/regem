@@ -15,6 +15,11 @@ import { GerarEscalaWizard } from '@/components/escala/gerar-escala-wizard';
 import { PresencaModal } from '@/components/escala/presenca-modal';
 import { FaltasModal } from '@/components/escala/faltas-modal';
 import { FaixaTurnoEmAberto } from '@/components/vaga-clt/faixa-turno-em-aberto';
+import { GavetaConvocar } from '@/components/convocacao/gaveta-convocar';
+import { GavetaOferecer } from '@/components/convocacao/gaveta-oferecer';
+import { Faixa } from '@/components/convocacao/pecas';
+import { AcoesDaVaga, ContagensDaOferta, type OfertaDaVaga } from '@/components/convocacao/vaga-na-escala';
+import { NO_SERVIDOR_DA_LOJA } from '@/components/ui/so-pela-nuvem';
 import { MarcasDaPessoa, useMarcasDasPessoas, type MarcaDaPessoa } from '@/components/escala/marca-da-pessoa';
 import { Shell } from '@/components/app-shell/shell';
 import { cn } from '@/lib/utils';
@@ -34,6 +39,8 @@ type Aloc = {
   turnoNome: string | null;
   colaboradorId?: string | null;
   colaboradorNome: string | null;
+  /** O turno oferecido aos intermitentes (frente 3 da contratação, mig 588), ou nulo. */
+  oferecido?: OfertaDaVaga | null;
 };
 type Etiqueta = {
   id: string;
@@ -115,6 +122,12 @@ export default function EscalaPage() {
   const [bump, setBump] = useState(0); // força refresh de dia/mês após criar especial
   // A marca "Menor de 18" / "Em admissão" ao lado do nome (frente 2 da contratação): quem vê a Escala vê a marca.
   const marcas = useMarcasDasPessoas();
+  // O turno oferecido e a convocação (frente 3 da contratação): os botões só para o presidente e o gerente com "Admissões",
+  // com o módulo "Contratação" ligado e na NUVEM (o servidor confere tudo de novo; a tela só esconde).
+  const [podeConvocar, setPodeConvocar] = useState(false);
+  const [oferecer, setOferecer] = useState<string | null>(null);
+  const [convocar, setConvocar] = useState<{ alocacaoId: string; ofertaId: string } | null>(null);
+  const [faixaDaOferta, setFaixaDaOferta] = useState<string | null>(null);
   // Visão por dia (mobile): índice 0–6 dentro da semana.
   const [diaIdx, setDiaIdx] = useState(() => {
     const h = hoje();
@@ -171,6 +184,26 @@ export default function EscalaPage() {
     setPermE({ criar: pres || !!p.criar, editar: pres || !!p.editar, excluir: pres || !!p.excluir });
     carregar();
   }, [carregar, router]);
+
+  // Quem oferece e convoca (uma leitura: o módulo "Contratação" desta loja).
+  useEffect(() => {
+    if (NO_SERVIDOR_DA_LOJA || !getToken()) return;
+    const pres = getCategoria() === 'presidente';
+    const perms = getPermissoes() ?? {};
+    if (!pres && !(getCategoria() === 'gerente' && perms.admissoes)) return;
+    let vivo = true;
+    (api.modulosMeus() as Promise<Record<string, boolean> | null>)
+      .then((m) => {
+        if (vivo) setPodeConvocar(m?.contratacao === true);
+      })
+      .catch(() => {});
+    return () => {
+      vivo = false;
+    };
+  }, []);
+
+  /** "a vaga AT2 de sáb., 23/01" — o nome inteiro dos botões da vaga para o leitor de tela. */
+  const quemDaVaga = (v: { sigla: string; contador: number }, data: string) => `a vaga ${v.sigla}${v.contador} de ${fmtDia(data).semana}., ${fmtDia(data).dm}`;
 
   // Visão Dia: alocações + dias especiais do dia selecionado.
   useEffect(() => {
@@ -365,6 +398,20 @@ export default function EscalaPage() {
         <FaixaTurnoEmAberto />
       </div>
 
+      {/* Depois de oferecer o turno (frente 3 da contratação, A:37): a quem o aviso saiu e onde as respostas aparecem. */}
+      {faixaDaOferta && (
+        <div className="mb-4 flex flex-wrap items-start gap-2">
+          <div className="min-w-0 flex-1 basis-64">
+            <Faixa tom="ok" titulo="Turno oferecido">
+              {faixaDaOferta}
+            </Faixa>
+          </div>
+          <Button type="button" variant="outline" size="sm" onClick={() => setFaixaDaOferta(null)}>
+            Fechar o aviso
+          </Button>
+        </div>
+      )}
+
       {/* Legenda de hierarquia (define a cor das vagas). */}
       <div className="mb-3 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
         <span className="font-medium">Hierarquia:</span>
@@ -462,6 +509,9 @@ export default function EscalaPage() {
                     if (preenchido) setDetalheDia(data);
                     else setGerarModal({ data, etiquetaId });
                   }}
+                  podeConvocar={podeConvocar}
+                  aoOferecer={setOferecer}
+                  aoConvocar={(alocacaoId, ofertaId) => setConvocar({ alocacaoId, ofertaId })}
                 />
               ))}
             </tbody>
@@ -538,6 +588,15 @@ export default function EscalaPage() {
                                   <span className="ml-1.5 text-xs text-muted-foreground">
                                     {a.turnoNome}
                                   </span>
+                                )}
+                                {!a.colaboradorId && a.oferecido && <ContagensDaOferta oferta={a.oferecido} />}
+                                {!a.colaboradorId && podeConvocar && (
+                                  <AcoesDaVaga
+                                    oferta={a.oferecido}
+                                    quem={quemDaVaga(v, dias[diaIdx])}
+                                    aoOferecer={() => setOferecer(a.id)}
+                                    aoConvocar={() => a.oferecido && setConvocar({ alocacaoId: a.id, ofertaId: a.oferecido.id })}
+                                  />
                                 )}
                               </div>
                             ))
@@ -735,6 +794,24 @@ export default function EscalaPage() {
       )}
 
       {faltasOpen && <FaltasModal onClose={() => setFaltasOpen(false)} />}
+      {oferecer && (
+        <GavetaOferecer
+          alocacaoId={oferecer}
+          aoFechar={() => setOferecer(null)}
+          aoOferecido={(r) => {
+            setFaixaDaOferta(r.faixa);
+            void carregar();
+          }}
+        />
+      )}
+      {convocar && (
+        <GavetaConvocar
+          alocacaoId={convocar.alocacaoId}
+          ofertaId={convocar.ofertaId}
+          aoFechar={() => setConvocar(null)}
+          aoConvocado={() => void carregar()}
+        />
+      )}
     </Shell>
   );
 }
@@ -745,6 +822,9 @@ function FragmentSetor({
   cell,
   marcas,
   onCell,
+  podeConvocar = false,
+  aoOferecer,
+  aoConvocar,
 }: {
   grupo: Grupo;
   dias: string[];
@@ -752,6 +832,10 @@ function FragmentSetor({
   /** A marca "Menor de 18" / "Em admissão" de cada pessoa (frente 2 da contratação). */
   marcas: Map<string, MarcaDaPessoa>;
   onCell: (etiquetaId: string, data: string) => void;
+  /** Os botões do turno oferecido e da convocação (frente 3 da contratação). */
+  podeConvocar?: boolean;
+  aoOferecer?: (alocacaoId: string) => void;
+  aoConvocar?: (alocacaoId: string, ofertaId: string) => void;
 }) {
   return (
     <>
@@ -814,6 +898,16 @@ function FragmentSetor({
                           <p className="truncate text-[10px] text-muted-foreground">
                             {a.turnoNome}
                           </p>
+                        )}
+                        {!a.colaboradorId && a.oferecido && <ContagensDaOferta oferta={a.oferecido} compacta />}
+                        {!a.colaboradorId && podeConvocar && aoOferecer && aoConvocar && (
+                          <AcoesDaVaga
+                            compacta
+                            oferta={a.oferecido}
+                            quem={`a vaga ${v.sigla}${v.contador} de ${fmtDia(d).semana}., ${fmtDia(d).dm}`}
+                            aoOferecer={() => aoOferecer(a.id)}
+                            aoConvocar={() => a.oferecido && aoConvocar(a.id, a.oferecido.id)}
+                          />
                         )}
                       </div>
                     ))}

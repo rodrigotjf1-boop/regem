@@ -98,7 +98,7 @@ export type DependenteNoFormulario = {
 export type Formulario = {
   cpf: string;
   /** O PIS (frente 3 da contratação): opcional; o servidor o pede só com o relógio REP-C da Portaria 1.510 na loja. O campo
-   *  ao lado do CPF entra com as telas da frente 3; até lá fica vazio e vai `null`. */
+   *  fica ao lado do CPF (`passo-dados.tsx`); vazio, vai `null`. */
   pis: string;
   nomeCivil: string;
   nomeSocial: string;

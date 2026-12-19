@@ -24,7 +24,8 @@ const daquiA = (min) => new Date(Date.now() + min * 60000).toISOString();
 
 /** O corpo que o "Mandar tudo para a loja" tem de levar no intermitente (`corpoDoEnvio`, o formato que o servidor lê). */
 const CORPO_ESPERADO = {
-  cpf: '12345678909', nomeCivil: 'Fernanda Exemplo', nomeSocial: null, sexo: 'F', nascimento: '1999-05-10', racaCor: 3, grauInstr: '07', estadoCivil: null,
+  // O PIS (frente 3): ao lado do CPF, vai só com os 11 números (o de teste do `pis.spec` do servidor).
+  cpf: '12345678909', pis: '12345678900', nomeCivil: 'Fernanda Exemplo', nomeSocial: null, sexo: 'F', nascimento: '1999-05-10', racaCor: 3, grauInstr: '07', estadoCivil: null,
   paisNascimento: '105', paisNacionalidade: '105',
   endereco: { cep: '20000000', logradouro: 'Rua Exemplo', numero: '10', complemento: null, bairro: 'Centro', cidade: 'Rio de Janeiro', codMunicipio: '3304557', uf: 'RJ' },
   deficiencia: { fisica: true, visual: false, auditiva: false, mental: false, intelectual: false, reabilitado: false },
@@ -126,6 +127,8 @@ export default async function roteiroContratacaoLink({ nav, base, ok, foto, larg
   async function preencherDados(page, w) {
     await page.fill('#ad-cpf', '12345678909');
     ok((await page.inputValue('#ad-cpf')) === '123.456.789-09', `${w}: o CPF ganha a máscara enquanto se digita`);
+    await page.fill('#ad-pis', '12345678900');
+    ok((await page.inputValue('#ad-pis')) === '123.45678.90-0', `${w}: o PIS, ao lado do CPF, ganha a máscara da carteira (${await page.inputValue('#ad-pis')})`);
     await page.fill('#ad-nome', 'Fernanda Exemplo');
     await page.check('input[name="ad-sexo"][value="F"]');
     await page.fill('#ad-nascimento', '1999-05-10');
