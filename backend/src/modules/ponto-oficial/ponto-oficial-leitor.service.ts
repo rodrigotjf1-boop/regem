@@ -106,7 +106,9 @@ export class PontoOficialLeitorService {
   }
 
   // ONDE RODA: só na nuvem (as tabelas são só nuvem, mig 588; a guarda abaixo sai cedo no servidor da loja). Uma vez por dia,
-  // às 03:40: as cópias da Secullum das empresas que desligaram há mais de 70 dias saem (a credencial já saiu no desligar).
+  // às 03:40: as cópias da Secullum das empresas que desligaram há mais de 70 dias saem (a credencial já saiu no desligar), e
+  // as marcações do terminal recusadas no envio (PS-4, `ponto_marcacao_recusada`) com mais de 70 dias, de toda empresa — o
+  // mesmo prazo das cópias.
   @Cron('0 40 3 * * *', { timeZone: 'America/Sao_Paulo' })
   async limparDesligadas(soDaEmpresa?: string): Promise<number> {
     if (ehServidorLocal()) return 0;
@@ -119,6 +121,11 @@ export class PontoOficialLeitorService {
         const r: any = await this.db.execute(sql`delete from ${sql.raw(tabela)} where tenant_id in ${alvo}`);
         n += Number(r?.rowCount ?? 0);
       }
+      const recusadas: any = await this.db.execute(sql`
+        delete from ponto_marcacao_recusada
+         where marcado_em < now() - make_interval(days => ${DIAS_GUARDADOS}::int)
+           ${soDaEmpresa ? sql`and tenant_id = ${soDaEmpresa}::uuid` : sql``}`);
+      n += Number(recusadas?.rowCount ?? 0);
       return n;
     } catch (e: any) {
       const code = e?.code ?? e?.cause?.code;
@@ -295,6 +302,7 @@ export class PontoOficialLeitorService {
     await this.db.execute(sql`
       update secullum_ligacao
          set recusas = least(recusas + 1, ${RECUSAS_PARA_SUSPENDER}::int), estado = 'precisa_religar',
+             senha_recusada_desde = coalesce(senha_recusada_desde, now()),
              token_cifrado = null, token_vence_em = null,
              proxima_tentativa_em = now() + make_interval(mins => ${ESPERA_DEPOIS_DA_RECUSA_MIN}::int),
              proxima_leitura_em = now() + make_interval(mins => ${ESPERA_DEPOIS_DA_RECUSA_MIN}::int),
@@ -314,6 +322,7 @@ export class PontoOficialLeitorService {
       // A chave de segredos mudou (ou a linha foi mexida): só o presidente religando grava a credencial de novo.
       await this.db.execute(sql`
         update secullum_ligacao set estado = 'precisa_religar', recusas = ${RECUSAS_PARA_SUSPENDER}::int, token_cifrado = null,
+               senha_recusada_desde = coalesce(senha_recusada_desde, now()),
                token_vence_em = null, erro_tipo = 'credencial_nao_abre', erro_tecnico = 'A credencial guardada não abre com a chave deste servidor.',
                erro_em = now(), proxima_tentativa_em = null
          where tenant_id = ${v.tenantId}::uuid and vez_por = ${v.marca} and estado in ('ligado', 'precisa_religar')`);
@@ -327,7 +336,8 @@ export class PontoOficialLeitorService {
       await this.gravarNaLigacao(
         v,
         sql`token_cifrado = ${cifrarToken(v.tenantId, t.token)}, token_vence_em = ${t.venceEm.toISOString()}::timestamptz,
-            recusas = 0, estado = 'ligado', proxima_tentativa_em = null, erro_tipo = null, erro_tecnico = null, erro_em = null`,
+            recusas = 0, estado = 'ligado', proxima_tentativa_em = null, erro_tipo = null, erro_tecnico = null, erro_em = null,
+            senha_recusada_desde = null`,
       );
     } catch (e: any) {
       if (e instanceof Parar) throw e;
@@ -340,7 +350,10 @@ export class PontoOficialLeitorService {
 
   /** A ligação em "Precisa religar" com um token que ainda vale (a Secullum voltou a aceitar): volta a "Ligado". */
   private async voltouATer(v: Volta): Promise<void> {
-    await this.gravarNaLigacao(v, sql`recusas = 0, estado = 'ligado', proxima_tentativa_em = null, erro_tipo = null, erro_tecnico = null, erro_em = null`);
+    await this.gravarNaLigacao(
+      v,
+      sql`recusas = 0, estado = 'ligado', proxima_tentativa_em = null, erro_tipo = null, erro_tecnico = null, erro_em = null, senha_recusada_desde = null`,
+    );
   }
 
   /**

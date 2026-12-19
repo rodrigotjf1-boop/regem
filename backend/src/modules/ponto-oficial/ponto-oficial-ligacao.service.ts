@@ -148,7 +148,7 @@ export class PontoOficialLigacaoService {
                  funcionarios_reler = false, cursor_fonte = 0, fonte_lida_em = null, cartoes_lidos_em = null, recusas = 0,
                  proxima_tentativa_em = null, proxima_leitura_em = null, vez_por = null, vez_ate = null, ultima_noite = null,
                  erro_tipo = null, erro_tecnico = null, erro_em = null, ciente_em = null, ciente_por = null, ligado_em = null,
-                 ligado_por = null, desligado_em = null, desligado_por = null
+                 ligado_por = null, desligado_em = null, desligado_por = null, senha_recusada_desde = null
            where g.estado in ('configurando', 'desligado')
           returning 1 as ok`),
       );
@@ -458,7 +458,8 @@ export class PontoOficialLigacaoService {
              set usuario = ${email}, credencial_cifrada = ${cifrarCredencial(user.tenantId, email, senha)},
                  token_cifrado = ${cifrarToken(user.tenantId, token.token)}, token_vence_em = ${token.venceEm.toISOString()}::timestamptz,
                  bancos = ${JSON.stringify(bancos)}::jsonb, recusas = 0, estado = 'ligado', proxima_tentativa_em = null,
-                 proxima_leitura_em = now(), erro_tipo = null, erro_tecnico = null, erro_em = null, vez_por = null, vez_ate = null
+                 proxima_leitura_em = now(), erro_tipo = null, erro_tecnico = null, erro_em = null, vez_por = null, vez_ate = null,
+                 senha_recusada_desde = null
            where tenant_id = ${user.tenantId}::uuid and estado in ('ligado', 'precisa_religar') and banco_id = ${lig.bancoId}::bigint
           returning 1 as ok`),
       );
@@ -487,7 +488,7 @@ export class PontoOficialLigacaoService {
           update secullum_ligacao
              set estado = 'desligado', credencial_cifrada = null, token_cifrado = null, token_vence_em = null, vez_por = null,
                  vez_ate = null, proxima_leitura_em = null, proxima_tentativa_em = null, desligado_em = now(),
-                 desligado_por = ${user.colaboradorId}::uuid
+                 desligado_por = ${user.colaboradorId}::uuid, senha_recusada_desde = null
            where tenant_id = ${user.tenantId}::uuid and estado <> 'desligado'
           returning 1 as ok`),
       );

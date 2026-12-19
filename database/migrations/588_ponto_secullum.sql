@@ -80,6 +80,10 @@ create table if not exists secullum_ligacao (
   constraint ck_secullum_ligacao_banco check (estado not in ('ligado', 'precisa_religar') or banco_id is not null),
   constraint ck_secullum_ligacao_cursor check (cursor_fonte >= 0)
 );
+-- Parte 2 (o aviso "a senha da Secullum mudou" do Mister): quando começou o episódio da senha recusada (a 1ª recusa depois de
+-- "Ligado"); volta a nulo quando a ligação volta a "Ligado" (religar, ou a Secullum aceitar de novo) e no ligar e no desligar.
+-- O aviso abre uma vez por episódio (a chave leva este instante). `add column` para o banco que já tem a tabela (idempotente).
+alter table secullum_ligacao add column if not exists senha_recusada_desde timestamptz;
 -- A rotina: só as ligações com a próxima leitura vencida.
 create index if not exists ix_secullum_ligacao_proxima on secullum_ligacao (proxima_leitura_em)
   where estado in ('ligado', 'precisa_religar');
