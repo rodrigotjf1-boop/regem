@@ -38,6 +38,11 @@
   solta numa ida só com a empresa do token (desde a E2: o `set_config` no mesmo lote do protocolo estendido; na E1 era uma
   transação curta em três idas), e a recusa antes de pegar conexão quando a empresa falta. A E2 traz o laboratório
   (`db/laboratorio-rls.lab.spec.ts`, pulado no CI) e o relatório com o portão aprovado em `docs/rls-multitenant.md`.
+- **Peças de fora na correção publicada, dentro da mesma versão principal (19/12; sem migration) — depois do `.exe` 1.30.21;
+  vale na nuvem com o deploy do merge; na loja, com o próximo `.zip` (só o `uuid`, que roda na API).** O
+  `backend/package.json` pede, pela substituição de versão de cada pai (`overrides`), o `uuid` 11.1.1 sob o agendador do Nest
+  e, só nas ferramentas de desenvolvimento e teste, o `glob` 10.5.0, o `webpack` 5.104.1 (com as peças que ele traz), o
+  `tmp` 0.2.6 e o `picomatch` 4.0.4. Nenhuma peça com script de instalação; todas publicadas há mais de 3 dias.
 
 - **O Electron e o Flutter vigiados no Console › Dependências (18/12; sem migration) — depois do `.exe` 1.30.21; vale na
   nuvem com o deploy do merge; o `.zip` não muda nada na loja (a vigia só roda na nuvem).** Duas fontes novas lidas todo dia:
