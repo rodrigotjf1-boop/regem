@@ -19,6 +19,16 @@ import { ModuloService } from '../modulo/modulo.service';
 import { ForbiddenException } from '@nestjs/common';
 import { gerarEspelhoPontoPdf } from './espelho-pdf';
 import { WhatsappService } from '../whatsapp/whatsapp.service';
+import {
+  CODIGO_PONTO_NA_SECULLUM,
+  FRASE_INCLUIR_NA_SECULLUM,
+  exigirPontoDoRegemNaLoja,
+  periodoQueCobre,
+  periodosDaSecullum,
+  pontoNasLojas,
+  situacaoDoPontoParaATela,
+} from '../../common/ponto-na-secullum';
+import { ConflictException, Logger } from '@nestjs/common';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 const RETENCAO_FOTO_DIAS = 90; // LGPD: retenção da foto do ponto até o expurgo.
@@ -199,6 +209,37 @@ export class PontoService {
     };
   }
 
+  /**
+   * PS-4 na marcação esquecida que a GESTÃO inclui (a tela e o Mister, `incluirMarcacao`): a hora informada dentro do ponto
+   * oficial da loja — a partir de quando ela passou a bater na Secullum (a marca), ou, na nuvem, dentro de um período antigo
+   * (`secullum_loja_periodo`) — é 409 `PONTO_NA_SECULLUM`: o ajuste é na Secullum. Antes da ligação, continua valendo.
+   */
+  private async exigirInclusaoForaDaSecullum(tenantId: string, lojas: Array<string | null | undefined>, quando: Date): Promise<void> {
+    const t = quando.getTime();
+    if (!Number.isFinite(t)) return; // a hora inválida o DTO já recusa
+    const recusa = (desde: Date | null) =>
+      new ConflictException({ statusCode: 409, code: CODIGO_PONTO_NA_SECULLUM, message: FRASE_INCLUIR_NA_SECULLUM, desde: desde?.toISOString() ?? null });
+    for (const p of (await pontoNasLojas(this.db, tenantId, lojas)).values())
+      if (p.estado === 'secullum' && p.desde && t >= p.desde.getTime()) throw recusa(p.desde);
+    const periodos = await periodosDaSecullum(this.db, tenantId, lojas);
+    for (const u of lojas) {
+      const p = periodoQueCobre(periodos, u, t);
+      if (p) throw recusa(p.de);
+    }
+  }
+
+  /**
+   * O que o "Meu ponto" lê antes de tentar marcar (`GET /ponto/situacao`): se a loja em uso bate o ponto na Secullum (desde
+   * quando) ou saiu com o ponto do Regem desligado, o código e a frase da recusa, e as marcações DA PESSOA feitas no terminal
+   * sem internet depois da ligação, que não foram gravadas (7 dias). Nunca lança: o que não leu volta nulo (`pontoNaSecullum`)
+   * ou com `marcacoesNaoGravadasLidas = false`.
+   */
+  async situacao(tenantId: string, colaboradorId: string | null | undefined, unidadeId: string | null) {
+    return situacaoDoPontoParaATela(this.db, tenantId, unidadeId, colaboradorId, (e: any) =>
+      new Logger('Ponto').warn(`a situação do ponto oficial da loja não leu: ${e?.message ?? e}`),
+    );
+  }
+
   // Notifica o tempo real (gateway WebSocket ouve 'ponto.marcado' e faz o broadcast).
   private emitirMarcado(tenantId: string, comp: any, origem: string) {
     this.events.emit('ponto.marcado', {
@@ -218,6 +259,10 @@ export class PontoService {
     equipamentoId?: string,
     atual: string | null = null,
   ) {
+    // PS-4 (parte 2 do ponto oficial): na loja que bate o ponto na Secullum, o terminal e o "Meu ponto" NÃO marcam — 409
+    // `PONTO_NA_SECULLUM` (ou `PONTO_DO_REGEM_DESLIGADO`, a loja que saiu com "continua sem marcar", PS-5). Vale na nuvem e no
+    // servidor da loja sem internet (a marca desce para ele) e vem ANTES do módulo: o terminal recebe o motivo de verdade.
+    await exigirPontoDoRegemNaLoja(this.db, tenantId, [atual, dto.unidadeId]);
     // Módulo "Terminal de Ponto" ativável: se desligado para a unidade, o terminal
     // (kiosk) não marca. Marcação web/gestor não passa por aqui (origem 'web'/'ajuste').
     if (origem === 'terminal') {
@@ -261,6 +306,7 @@ export class PontoService {
     dto: IncluirMarcacaoDto,
     atual: string | null = null,
   ) {
+    await this.exigirInclusaoForaDaSecullum(tenantId, [atual, dto.unidadeId], new Date(dto.marcadoEm));
     const row = await this.gravarMarcacao(tenantId, {
       colaboradorId: dto.colaboradorId,
       tipo: dto.tipo,

@@ -4,7 +4,7 @@ import { DRIZZLE, DrizzleDB } from '../../db/drizzle.module';
 import { somarDias } from '../../common/data';
 import type { AuthUser } from '../../auth/auth-user';
 import { cpfMascarado } from '../admissao/mascaras';
-import { hojeEOntem, janelaDoTurno, linhas, lojaAberta, lojasLigadas, turnosEscalados, type LojaLigada, type TurnoEscalado } from './dados';
+import { fusoDe, hojeEOntem, janelaDoTurno, linhas, lojaAberta, lojasLigadas, turnosEscalados, type LojaLigada, type TurnoEscalado } from './dados';
 import {
   batidasDoCartao,
   fimDoMes,
@@ -51,6 +51,8 @@ const lista = (xs: Array<string | number>, tipo: 'uuid' | 'bigint' | 'text') =>
 const soDigitos = (xs: string[]) => xs.filter((x) => /^[0-9]{11}$/.test(x));
 const soUuids = (xs: string[]) => xs.filter((x) => UUID.test(x));
 const soDocs = (xs: string[]) => xs.filter((x) => /^[0-9A-Z]{11,14}$/.test(x));
+/** A tabela (ou a coluna) que o banco ainda não tem — o banco sem a 588 inteira = nada a contar. */
+const semTabela = (e: any) => ['42P01', '42703'].includes(e?.code ?? e?.cause?.code);
 
 const FRASES: Record<EstadoDaLigacao, string> = {
   nao_ligado: 'A Secullum não está ligada. O presidente liga em "Ligar a Secullum".',
@@ -126,6 +128,9 @@ export class PontoOficialConsultaService {
       ligadoEm: ctx.lig?.ligadoEm ?? null,
       lojas: ctx.lojas.map((l) => ({ unidadeId: l.unidadeId, nome: l.nome, empresaNome: l.empresaNome, tipoRelogio: l.tipoRelogio })),
       ultimaLeitura: ultima,
+      // PS-4: as marcações do terminal feitas sem internet depois da ligação, recusadas (30 dias) — a lista em
+      // `GET /ponto-oficial/marcacoes-nao-gravadas`.
+      naoGravadas: await this.contarNaoGravadas(user.tenantId, unidade),
     };
   }
 
@@ -380,5 +385,121 @@ export class PontoOficialConsultaService {
          order by p.nome, p.funcionario_id`),
     ).map((p) => ({ nome: p.nome, cpf: cpfMascarado(p.cpf), empresaNome: nomeDaEmpresa.get(p.doc) ?? null, admissao: p.admissao, demissao: p.demissao }));
     return { ...base, noRegem, soNaSecullum };
+  }
+
+  /** Quantas marcações do terminal foram recusadas (PS-4) nos últimos 30 dias, na loja em uso (sem a tabela = 0). */
+  private async contarNaoGravadas(tenantId: string, unidade: string | null): Promise<number> {
+    try {
+      const [r] = linhas(
+        await this.db.execute(sql`
+          select count(*)::int as n from ponto_marcacao_recusada
+           where tenant_id = ${tenantId}::uuid and marcado_em > now() - interval '30 days'
+             ${unidade ? sql`and unidade_id = ${unidade}::uuid` : sql``}`),
+      );
+      return Number(r?.n ?? 0);
+    } catch (e: any) {
+      if (semTabela(e)) return 0;
+      throw e;
+    }
+  }
+
+  /**
+   * PS-4 · "N marcações do terminal não foram gravadas" (Gerenciamento de ponto): as marcações do terminal do Regem feitas SEM
+   * INTERNET depois de a loja passar a bater o ponto na Secullum, recusadas quando chegaram (30 dias, as 100 mais novas), com o
+   * dia no fuso da loja e as batidas da Secullum da pessoa nesse dia ("na Secullum, a entrada dele é às 10:12"; nulo = sem a
+   * leitura, ou a pessoa sem CPF ou fora da Secullum). O CPF nunca sai. O gerente só a loja dele (`@UnidadeAtual()`).
+   */
+  async marcacoesNaoGravadas(user: QuemPede, unidade: string | null) {
+    let itens: any[];
+    try {
+      itens = linhas(
+        await this.db.execute(sql`
+          select r.id::text as id, r.colaborador_id::text as "colaboradorId", c.nome, r.unidade_id::text as "unidadeId",
+                 u.nome as loja, u.timezone as fuso, r.tipo, r.marcado_em as "marcadoEm", r.periodo_de as desde, r.origem,
+                 r.recusada_em as "recusadaEm"
+            from ponto_marcacao_recusada r
+            left join colaborador c on c.id = r.colaborador_id and c.tenant_id = r.tenant_id
+            left join unidade u on u.id = r.unidade_id and u.tenant_id = r.tenant_id
+           where r.tenant_id = ${user.tenantId}::uuid and r.marcado_em > now() - interval '30 days'
+             ${unidade ? sql`and r.unidade_id = ${unidade}::uuid` : sql``}
+           order by r.marcado_em desc, r.id
+           limit 101`),
+      );
+    } catch (e: any) {
+      if (!semTabela(e)) throw e;
+      itens = [];
+    }
+    const maisDeCem = itens.length > 100;
+    itens = itens.slice(0, 100);
+    const diaDe = (x: any) => new Date(x.marcadoEm).toLocaleDateString('en-CA', { timeZone: fusoDe(x.fuso) });
+    const ctx = await this.contexto(user.tenantId, null);
+    // As batidas da Secullum de cada pessoa no dia: o CPF do Regem → a pessoa da Secullum (o banco ligado) → as batidas.
+    const batidasDe = new Map<string, string[]>();
+    const pessoasLidas = new Set<string>();
+    if (ctx.bancoId !== null && itens.length) {
+      const colabs = soUuids([...new Set(itens.map((x) => x.colaboradorId).filter(Boolean))]);
+      const cpfDe = new Map(
+        linhas(
+          await this.db.execute(sql`
+            select colaborador_id::text as id, cpf from colaborador_dados_pessoais
+             where tenant_id = ${user.tenantId}::uuid and colaborador_id = any(${lista(colabs, 'uuid')}) and cpf is not null`),
+        ).map((l) => [String(l.id), String(l.cpf)]),
+      );
+      const cpfs = soDigitos([...new Set(cpfDe.values())]);
+      const funcDe = new Map<string, string>();
+      for (const p of cpfs.length
+        ? linhas(
+            await this.db.execute(sql`
+              select funcionario_id::text as f, cpf from secullum_pessoa
+               where tenant_id = ${user.tenantId}::uuid and banco_id = ${ctx.bancoId}::bigint and cpf = any(${lista(cpfs, 'text')})
+               order by demissao nulls first, admissao desc nulls last, funcionario_id desc`),
+          )
+        : [])
+        if (!funcDe.has(String(p.cpf))) funcDe.set(String(p.cpf), String(p.f));
+      const dias = [...new Set(itens.map(diaDe))].sort();
+      const funcs = [...new Set(funcDe.values())];
+      const marcas = funcs.length
+        ? linhas(
+            await this.db.execute(sql`
+              select funcionario_id::text as f, cpf, data::text as data, hora from secullum_marcacao
+               where tenant_id = ${user.tenantId}::uuid and banco_id = ${ctx.bancoId}::bigint
+                 and data between ${dias[0]}::date and ${dias[dias.length - 1]}::date
+                 and (funcionario_id = any(${lista(funcs, 'bigint')}) or cpf = any(${lista(cpfs, 'text')}))
+               order by data, hora, fonte_id`),
+          )
+        : [];
+      for (const [colab, cpf] of cpfDe) {
+        const f = funcDe.get(cpf);
+        if (!f) continue;
+        pessoasLidas.add(colab);
+        for (const m of marcas)
+          if (m.f === f || m.cpf === cpf) {
+            const k = `${colab}|${m.data}`;
+            batidasDe.set(k, [...new Set([...(batidasDe.get(k) ?? []), String(m.hora)])].sort());
+          }
+      }
+    }
+    return {
+      total: itens.length,
+      maisDeCem,
+      itens: itens.map((x) => {
+        const dia = diaDe(x);
+        return {
+          id: x.id,
+          colaboradorId: x.colaboradorId,
+          nome: x.nome ?? null,
+          unidadeId: x.unidadeId,
+          loja: x.loja ?? null,
+          tipo: x.tipo,
+          origem: x.origem ?? null,
+          marcadoEm: x.marcadoEm,
+          dia,
+          desde: x.desde,
+          recusadaEm: x.recusadaEm,
+          // As batidas da Secullum da pessoa no dia (HH:MM); nulo = a Secullum não ligada, ou a pessoa sem CPF ou fora dela.
+          batidasNaSecullum: pessoasLidas.has(String(x.colaboradorId)) ? (batidasDe.get(`${x.colaboradorId}|${dia}`) ?? []) : null,
+        };
+      }),
+    };
   }
 }
