@@ -99,7 +99,10 @@ export type TipoDeAviso =
   // C6 do AG0 (`mister-lembretes-do-trabalho.ts`): a caixa do fiscal do trabalho (DET) toda segunda e o repasse do consignado
   // dos empregados nos dias 10, 15 e 18 — os dois nascem DESLIGADOS, em "Pessoas e ponto".
   | 'det_semanal'
-  | 'consignado_do_mes';
+  | 'consignado_do_mes'
+  // Parte 2 do ponto oficial (protótipo `regem-ponto-secullum.html`, "No Mister", conversas 4 e 5): a senha da Secullum
+  // recusada — o ponto parou de chegar. Uma vez por episódio (da 1ª recusa até religar).
+  | 'ponto_oficial_parou';
 
 export interface RegraDoAviso {
   ligado: boolean;
@@ -220,7 +223,8 @@ export const TIPOS_DE_AVISO: TipoDoAviso[] = [
     tipo: 'ponto_esquecido',
     grupo: 'Pessoas e ponto',
     titulo: 'Ponto esquecido',
-    descricao: 'Entrada ou saída que falta depois do horário da escala. O aviso diz quem, qual turno e onde ajustar. Só nas lojas que usam o terminal de ponto.',
+    descricao:
+      'Entrada ou saída que falta depois do horário da escala. O aviso diz quem, qual turno e onde ajustar. Só nas lojas que usam o terminal de ponto ou a Secullum (aí pela batida lida da Secullum, e só com a leitura em dia).',
     padrao: regra(['gerente'], { parametro: 0 }),
     jaFunciona: true,
   },
@@ -230,7 +234,8 @@ export const TIPOS_DE_AVISO: TipoDoAviso[] = [
     tipo: 'ponto_do_mes',
     grupo: 'Pessoas e ponto',
     titulo: 'Arquivo do ponto do mês',
-    descricao: 'O espelho de ponto do mês em PDF, depois que o último turno do mês fecha. Com um toque, vai à contabilidade.',
+    descricao:
+      'O espelho de ponto do mês em PDF, depois que o último turno do mês fecha. Com um toque, vai à contabilidade. Nas lojas da Secullum, vai o resumo do mês da Secullum (as horas, sem valores) no lugar do arquivo do Regem: o arquivo oficial sai da Secullum.',
     padrao: regra(['presidente']),
     jaFunciona: true,
   },
@@ -377,7 +382,46 @@ export const TIPOS_DE_AVISO: TipoDoAviso[] = [
     padrao: regra(['presidente'], { ligado: false }),
     jaFunciona: true,
   },
+  // Parte 2 do ponto oficial (protótipo `regem-ponto-secullum.html`, "No Mister", conversas 4 e 5; PS-6 e PS-11): a Secullum
+  // recusou a senha do usuário do Regem — o ponto parou de chegar. Só o presidente religa (PS-2): nasce para ele.
+  {
+    tipo: 'ponto_oficial_parou',
+    grupo: 'Pessoas e ponto',
+    titulo: 'A senha da Secullum mudou',
+    descricao:
+      'O ponto parou de chegar ao Regem porque a Secullum recusou a senha do usuário do Regem. Avisa uma vez; quando o presidente religa a Secullum, o aviso fecha. Só nas empresas com o ponto oficial ligado.',
+    padrao: regra(['presidente']),
+    jaFunciona: true,
+  },
 ];
+
+/**
+ * O aviso "a senha da Secullum mudou" (parte 2 do ponto oficial). Uma vez por EPISÓDIO: a chave leva o começo dele (a 1ª
+ * recusa, `secullum_ligacao.senha_recusada_desde`) — as novas tentativas (e a suspensão na 3ª) não abrem outro; religar fecha;
+ * a recusa seguinte abre outro. A frase é a 5 do plano (D-AG-85); o "como religar" fica com a IA e o mapa do Regem.
+ */
+export function situacaoDaSenhaDaSecullum(l: { tenantId: string; desde: string | null }): Situacao {
+  return {
+    tenantId: l.tenantId,
+    unidadeId: null,
+    tipo: 'ponto_oficial_parou',
+    chave: `secullum-senha:${l.desde ?? 'sem-data'}`,
+    titulo: 'O ponto parou de chegar porque a senha da Secullum mudou',
+    detalhe: 'Peça a quem cuida da Secullum para religar.',
+    dados: { desde: l.desde },
+  };
+}
+
+/**
+ * O botão que só PERGUNTA: nenhum serviço registra este prefixo na entrada do Mister, então o toque segue como uma mensagem
+ * da pessoa — o título é o texto e a citação do aviso (H3) vai junto — e quem responde é a IA, com o mapa do Regem. Nada de
+ * frase fixa (o Mister é IA, não roteiro). Nunca registrar um botão com este prefixo.
+ */
+export const PREFIXO_DA_PERGUNTA = 'perg:';
+
+/** O "Como religar?" do aviso da senha da Secullum (conversa 5 do protótipo). Pela conexão por QR não vai: lá o botão vira
+ * "1." e a resposta "1" chegaria à IA sem a citação. */
+export const botoesDaSenhaDaSecullum = (): { id: string; titulo: string }[] => [{ id: `${PREFIXO_DA_PERGUNTA}religar-secullum`, titulo: 'Como religar?' }];
 
 /**
  * Frente 1 da contratação: os avisos com o nome de um candidato vão só ao WhatsApp de quem pode ver os candidatos (o presidente,

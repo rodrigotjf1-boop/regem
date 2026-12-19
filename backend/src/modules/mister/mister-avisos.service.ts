@@ -50,6 +50,8 @@ import {
   mudouDeMarco,
   situacaoDa99SemLogin,
   situacaoDaChave,
+  situacaoDaSenhaDaSecullum,
+  botoesDaSenhaDaSecullum,
   situacaoDaNotaSemResposta,
   situacaoDoCaixa,
   situacaoDoCertificadoDaLoja,
@@ -118,7 +120,20 @@ import { MisterPropostasService } from './mister-propostas.service';
 import { pessoaVale } from './mister-vinculo.service';
 import { PontoService } from '../ponto/ponto.service';
 import { marcoDoConsignado, semanaDoDet, situacaoDoConsignado, situacaoDoDet } from './mister-lembretes-do-trabalho';
-import { FechamentoDoMes, botoesDoPontoDoMes, competenciaDoAviso, contadorDoAviso, finalDoWhatsapp, naJanelaDoPontoDoMes, nomeDoMes, nomeDoPdfDoPonto, textoDoPontoDoMes } from './mister-ponto-do-mes';
+import {
+  FechamentoDoMes,
+  LojaDaSecullumNoAviso,
+  botoesDoPontoDoMes,
+  competenciaDoAviso,
+  contadorDoAviso,
+  finalDoWhatsapp,
+  naJanelaDoPontoDoMes,
+  nomeDoMes,
+  nomeDoPdfDoPonto,
+  temArquivoDoRegem,
+  textoDoPontoDoMes,
+  textoDoPontoDoMesComSecullum,
+} from './mister-ponto-do-mes';
 import { ChatSemResposta, chatsDoIfoodSemResposta } from '../ponte-chat/chat-sem-resposta';
 import { FalhaDaIa, IaEmpresaService } from '../ia/ia-empresa.service';
 import { MisterConversaConfigService } from './mister-conversa-config.service';
@@ -182,6 +197,9 @@ const SEM_RESOLVIDO: string[] = [
   'pre_entrevista_concluida', 'candidato_quer_pessoa', 'turno_em_aberto_repete',
   // C6: os lembretes do trabalho fecham pela data (não há o que "resolver" no Regem).
   'det_semanal', 'consignado_do_mes',
+  // Parte 2 do ponto oficial: a senha da Secullum fecha calada — religar mostra "Ligado" na tela, e desligar a Secullum também
+  // tira a situação (um "resolvido" ali seria falso). Uma mensagem por episódio.
+  'ponto_oficial_parou',
 ];
 /** Pedido "esperando" para o aviso do servidor sem sinal: aceito ou por aceitar, das últimas 3 horas. */
 const PEDIDO_ESPERANDO_H = 3;
@@ -268,6 +286,26 @@ export class MisterAvisosService implements OnModuleInit {
       return this.moduleRef?.get(DiasEspeciaisService, { strict: false }) ?? null;
     } catch {
       return null;
+    }
+  }
+
+  /**
+   * Parte 2 do ponto oficial: as empresas com a ligação da Secullum em "Precisa religar" (a senha recusada), uma situação por
+   * episódio (a chave leva o começo dele). O banco sem a 588 (o servidor da loja, o banco de teste da loja) = nenhuma.
+   */
+  protected async senhasDaSecullum(so: (col: string) => ReturnType<typeof sql>): Promise<Situacao[]> {
+    try {
+      return linhas(
+        await this.db.execute(sql`
+          select g.tenant_id::text as "tenantId",
+                 to_char(g.senha_recusada_desde at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') as desde
+            from secullum_ligacao g
+            join empresa emp on emp.id = g.tenant_id and emp.deleted_at is null
+           where g.estado = 'precisa_religar' ${so('g.tenant_id')}`),
+      ).map((l) => situacaoDaSenhaDaSecullum({ tenantId: String(l.tenantId), desde: l.desde ?? null }));
+    } catch (e: any) {
+      if (!semTabela(e)) throw e;
+      return [];
     }
   }
 
@@ -426,13 +464,18 @@ export class MisterAvisosService implements OnModuleInit {
     // O boleto ainda aberto (M3a parte 4): o presidente recebe o "Já paguei" no toque também.
     const doBoleto = a.situacao === 'aberto' && a.tipo === 'boleto_vencendo' && v!.nivel === 'presidente' ? botoesDoAvisoDoBoleto(a.dados?.documentoId) : [];
     // O arquivo do ponto do mês ainda aberto (M3e parte 2): o presidente recebe "Enviar ao contador" e "Ver antes", e o PDF.
-    const doPonto = a.situacao === 'aberto' && a.tipo === 'ponto_do_mes' && v!.nivel === 'presidente' ? botoesDoPontoDoMes(a.id, contadorDoAviso(a.dados)) : [];
+    const doPonto =
+      a.situacao === 'aberto' && a.tipo === 'ponto_do_mes' && v!.nivel === 'presidente' && temArquivoDoRegem(a.dados)
+        ? botoesDoPontoDoMes(a.id, contadorDoAviso(a.dados))
+        : [];
     // Versão 6, M6a: o telefone ligado ainda aberto — o presidente recebe "Não reconheço" no toque também.
     const doLigado = a.situacao === 'aberto' && a.tipo === 'telefone_ligado' && v!.nivel === 'presidente' ? botoesDoTelefoneLigado(a.dados) : [];
     // P3: o pedido atrasado ainda aberto — quem recebe ganha "Já chegou" e "Mudar a previsão".
     const doAtraso = a.situacao === 'aberto' && a.tipo === 'pedido_atrasado' ? botoesDoPedidoAtrasado(a.dados?.listaId) : [];
     const doFeriado = a.situacao === 'aberto' && a.tipo === 'feriado_chegando' ? botoesDoFeriado(a.dados?.chave) : [];
-    const botoes = doBoleto.length ? doBoleto : doPonto.length ? doPonto : doLigado.length ? doLigado : doAtraso.length ? doAtraso : doFeriado;
+    // Parte 2 do ponto oficial: o "Como religar?" só pergunta (a IA responde). O toque no modelo é só da API oficial.
+    const daSenha = a.situacao === 'aberto' && a.tipo === 'ponto_oficial_parou' ? botoesDaSenhaDaSecullum() : [];
+    const botoes = doBoleto.length ? doBoleto : doPonto.length ? doPonto : doLigado.length ? doLigado : doAtraso.length ? doAtraso : doFeriado.length ? doFeriado : daSenha;
     try {
       await this.numero.enviar(
         quem.telefone,
@@ -509,6 +552,9 @@ export class MisterAvisosService implements OnModuleInit {
     } catch (e: any) {
       if (!semTabela(e)) throw e;
     }
+
+    // 3a) Parte 2 do ponto oficial: a senha da Secullum recusada — o ponto parou de chegar (uma vez por episódio).
+    fora.push(...(await this.senhasDaSecullum(so)));
 
     // 3b) O segredo tirado da resposta do Mister nas últimas 24 horas (aviso SÓ da distribuição → suporte da DMS). Um por
     //     pergunta; fecha sozinho quando passa das 24 horas. Nunca o segredo: a hora e as consultas daquela resposta.
@@ -1073,33 +1119,87 @@ export class MisterAvisosService implements OnModuleInit {
       if (semTabela(e)) return [];
       throw e;
     }
-    return fechamentos.map((f) => {
-      const fechamento: FechamentoDoMes = {
-        tenantId: f.tenantId,
-        empresa: String(f.empresa ?? ''),
-        competencia: String(f.competencia).slice(0, 10),
-        totalColaboradores: Number(f.totalColaboradores) || 0,
-        pendencias: Array.isArray(f.pendencias) ? f.pendencias : [],
-        contador: f.contador ?? null,
-      };
-      const { titulo, detalhe } = textoDoPontoDoMes(fechamento);
-      return {
-        tenantId: f.tenantId,
+    const comSecullum = await this.empresasComSecullumNoMes(so, competencia);
+    const doRegem = new Map(fechamentos.map((f) => [String(f.tenantId), f]));
+    const fora: Situacao[] = [];
+    for (const tenantId of new Set([...doRegem.keys(), ...comSecullum.keys()])) {
+      const f = doRegem.get(tenantId);
+      const s = comSecullum.get(tenantId);
+      const fechamento: FechamentoDoMes | null = f
+        ? {
+            tenantId,
+            empresa: String(f.empresa ?? ''),
+            competencia: String(f.competencia).slice(0, 10),
+            totalColaboradores: Number(f.totalColaboradores) || 0,
+            pendencias: Array.isArray(f.pendencias) ? f.pendencias : [],
+            contador: f.contador ?? null,
+          }
+        : null;
+      const empresa = fechamento?.empresa ?? s?.empresa ?? '';
+      // PS-11: a empresa com loja na Secullum no mês leva o resumo da Secullum; sem loja do Regem no arquivo, nada de PDF nem
+      // de "Enviar ao contador" (`arquivoDoRegem: false`). Só do Regem: o aviso de sempre.
+      const { titulo, detalhe } = s
+        ? textoDoPontoDoMesComSecullum({ empresa, competencia, regem: fechamento, secullum: s.lojas })
+        : textoDoPontoDoMes(fechamento as FechamentoDoMes);
+      fora.push({
+        tenantId,
         unidadeId: null,
         tipo: 'ponto_do_mes' as const,
-        chave: `ponto-mes:${fechamento.competencia}`,
+        chave: `ponto-mes:${competencia}`,
         titulo,
         detalhe,
         // Nada de telefone nos dados (vão à tela e ao histórico): o responsável pelo id.
         // MIS-I-10 (ERR-661): com o final que o aviso mostra (o botão o leva e o envio confere).
         dados: {
-          competencia: fechamento.competencia,
-          empresa: fechamento.empresa,
-          contadorId: f.contador?.id ?? null,
-          contadorFinal: f.contador ? finalDoWhatsapp(f.contador.whatsapp) : null,
+          competencia,
+          empresa,
+          contadorId: f?.contador?.id ?? null,
+          contadorFinal: f?.contador ? finalDoWhatsapp(f.contador.whatsapp) : null,
+          ...(s ? { arquivoDoRegem: !!fechamento, lojasDaSecullum: s.lojas.length } : {}),
         },
-      };
-    });
+      });
+    }
+    return fora;
+  }
+
+  /**
+   * PS-11: as empresas que tiveram loja batendo o ponto na Secullum em algum dia do mês (os períodos), com o resumo de cada loja
+   * pela Secullum (`PontoOficialLeituraService.resumoDoMes`). A empresa que já mandou o arquivo do Regem do mês fica de fora (o
+   * aviso do mês terminou). Sem a leitura do ponto oficial (o servidor da loja) ou o banco sem a 588: nenhuma.
+   */
+  private async empresasComSecullumNoMes(
+    so: (col: string) => ReturnType<typeof sql>,
+    competencia: string,
+  ): Promise<Map<string, { empresa: string; lojas: LojaDaSecullumNoAviso[] }>> {
+    const fora = new Map<string, { empresa: string; lojas: LojaDaSecullumNoAviso[] }>();
+    const leitura = this.pontoOficial();
+    if (!leitura) return fora;
+    let empresas: any[];
+    try {
+      empresas = linhas(
+        await this.db.execute(sql`
+          select distinct p.tenant_id::text as "tenantId", emp.nome as empresa
+            from secullum_loja_periodo p
+            join empresa emp on emp.id = p.tenant_id and emp.deleted_at is null
+           where p.de < ((${competencia}::date + interval '1 month')::timestamp at time zone ${FUSO_SQL})
+             and (p.ate is null or p.ate > (${competencia}::date::timestamp at time zone ${FUSO_SQL}))
+             and not exists (select 1 from ponto_fechamento f
+                              where f.tenant_id = p.tenant_id and f.competencia = ${competencia}::date and f.status = 'enviado')
+             ${so('p.tenant_id')}`),
+      );
+    } catch (e: any) {
+      if (semTabela(e)) return fora;
+      throw e;
+    }
+    for (const e of empresas) {
+      try {
+        const lojas = await leitura.resumoDoMes(String(e.tenantId), competencia);
+        if (lojas.length) fora.set(String(e.tenantId), { empresa: String(e.empresa ?? ''), lojas });
+      } catch (err: any) {
+        this.logger.warn(`o resumo do mês da Secullum da empresa ${String(e.tenantId).slice(0, 8)} não leu: ${err?.message ?? err}`);
+      }
+    }
+    return fora;
   }
 
   /**
@@ -1834,14 +1934,17 @@ export class MisterAvisosService implements OnModuleInit {
         // O boleto perto de vencer (M3a parte 4): o presidente recebe o "Já paguei".
         const doBoleto = a.tipo === 'boleto_vencendo' && l.nivel === 'presidente' ? botoesDoAvisoDoBoleto((a.dados as any)?.documentoId) : [];
         // O arquivo do ponto do mês (M3e parte 2): o presidente recebe "Enviar ao contador" e "Ver antes", e o PDF logo depois.
-        const doPonto = a.tipo === 'ponto_do_mes' && l.nivel === 'presidente' ? botoesDoPontoDoMes(a.id, contadorDoAviso(a.dados)) : [];
+        const doPonto =
+          a.tipo === 'ponto_do_mes' && l.nivel === 'presidente' && temArquivoDoRegem(a.dados) ? botoesDoPontoDoMes(a.id, contadorDoAviso(a.dados)) : [];
         // Versão 6, M6a: o telefone ligado — o presidente recebe "Não reconheço" (desliga na hora).
         // Só o telefone ligado tem botão; o acesso encerrado (M6c) vai sem botão.
         const doLigado = ehAvisoDeSeguranca(a.tipo) && (a.tipo as string) === 'telefone_ligado' && l.nivel === 'presidente' ? botoesDoTelefoneLigado(a.dados) : [];
         // P3: o pedido atrasado — "Já chegou" e "Mudar a previsão" a quem recebe.
         const doAtraso = a.tipo === 'pedido_atrasado' ? botoesDoPedidoAtrasado((a.dados as any)?.listaId) : [];
         const doFeriado = a.tipo === 'feriado_chegando' ? botoesDoFeriado((a.dados as any)?.chave) : [];
-        const botoes = doBoleto.length ? doBoleto : doPonto.length ? doPonto : doLigado.length ? doLigado : doAtraso.length ? doAtraso : doFeriado;
+        // Parte 2 do ponto oficial: o "Como religar?" só pergunta (a IA responde); pela conexão por QR, sem o botão.
+        const daSenha = a.tipo === 'ponto_oficial_parou' && !semJanela ? botoesDaSenhaDaSecullum() : [];
+        const botoes = doBoleto.length ? doBoleto : doPonto.length ? doPonto : doLigado.length ? doLigado : doAtraso.length ? doAtraso : doFeriado.length ? doFeriado : daSenha;
         await this.numero.enviar(
           l.telefone,
           comProposta ? { texto: `${texto}\n\n${proposta.pergunta}`, botoes: proposta.botoes } : botoes.length ? { texto, botoes } : { texto },
