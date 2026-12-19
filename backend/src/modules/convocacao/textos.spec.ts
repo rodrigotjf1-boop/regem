@@ -34,6 +34,7 @@ import {
   EVENTO_LIDA,
   EVENTO_SEM_RESPOSTA,
   eventoAceita,
+  eventoAceitaJaNaEscala,
   eventoDesmarcada,
   eventoEntregue,
   eventoMandada,
@@ -330,6 +331,13 @@ describe('convocação · os textos do protótipo (fase 7)', () => {
     expect(eventoNaoAceita('pagina', true)).toBe('Não aceito, pela página. O turno volta a ficar em aberto.');
     expect(eventoNaoAceita('pagina', false)).toBe('Não aceito, pela página. O turno não estava mais em aberto na Escala.');
     expect(eventoNaoAceita('whatsapp', false)).toBe('Não aceito, pelo botão. O turno não estava mais em aberto na Escala.');
+    // A pessoa que a Escala já pôs no mesmo turno por outra vaga (depois da convocação): a vaga desta segue em aberto.
+    expect(eventoAceitaJaNaEscala('pagina', 'Igor Campos', 'M')).toBe(
+      'Aceito, pela página. O Igor já estava na Escala neste turno por outra vaga: esta segue em aberto.',
+    );
+    expect(eventoAceitaJaNaEscala('whatsapp', 'Ana Lima', 'F')).toBe(
+      'Aceito, pelo botão. A Ana já estava na Escala neste turno por outra vaga: esta segue em aberto.',
+    );
     expect(eventoEntregue('Igor Campos', 'M')).toBe('Entregue no WhatsApp do Igor');
     expect(eventoEntregue('Igor Campos', null)).toBe('Entregue no WhatsApp de Igor');
     expect(eventoMandada('', 'presidente')).toBe('Convocação mandada por alguém da loja (presidente), com a jornada');

@@ -747,7 +747,7 @@ export class ConvocacaoService {
     } catch (e: any) {
       this.log.warn(`o resultado do envio da convocação não foi gravado: ${String(e?.message ?? e).slice(0, 200)}`);
     }
-    await this.pedirModelosAMeta(tenantId, canal);
+    await this.pedirModelosAMeta(tenantId, canal, MODELO_DA_CONVOCACAO);
     return envio;
   }
 
@@ -759,12 +759,15 @@ export class ConvocacaoService {
     });
   }
 
-  /** A loja na API oficial sem os modelos da convocação: pede à Meta (na próxima, eles já podem estar aprovados). Não lança. */
-  private async pedirModelosAMeta(tenantId: string, canal: CanalDaLoja): Promise<void> {
+  /**
+   * A loja na API oficial sem os modelos da convocação: pede à Meta (na próxima, eles já podem estar aprovados). `modeloDoCanal`
+   * diz de qual modelo é a situação que o `canal` traz (o da convocação ou o do aviso); o outro é lido. Não lança.
+   */
+  private async pedirModelosAMeta(tenantId: string, canal: CanalDaLoja, modeloDoCanal: string): Promise<void> {
     if (canal.tipo !== 'cloud' || !this.cloud) return;
     for (const nome of [MODELO_DA_CONVOCACAO, MODELO_DO_AVISO_DA_CONVOCACAO]) {
       try {
-        const situacao = nome === MODELO_DA_CONVOCACAO ? canal.modelo : (await canalDoTrabalhador(this.db, tenantId, nome)).modelo;
+        const situacao = nome === modeloDoCanal ? canal.modelo : (await canalDoTrabalhador(this.db, tenantId, nome)).modelo;
         if (!situacao || situacao === 'rascunho') await this.cloud.garantirModeloUtilidade(tenantId, nome);
       } catch (e: any) {
         this.log.warn(`o modelo "${nome}" não foi pedido à Meta: ${String(e?.message ?? e).slice(0, 200)}`);
@@ -1174,7 +1177,7 @@ export class ConvocacaoService {
     } catch (e: any) {
       this.log.warn(`o resultado do aviso da convocação não foi gravado: ${String(e?.message ?? e).slice(0, 200)}`);
     }
-    await this.pedirModelosAMeta(tenantId, canal);
+    await this.pedirModelosAMeta(tenantId, canal, MODELO_DO_AVISO_DA_CONVOCACAO);
     return envio;
   }
 

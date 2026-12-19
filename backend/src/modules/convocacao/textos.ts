@@ -551,6 +551,16 @@ export function eventoAceita(origem: 'whatsapp' | 'pagina', nome: unknown, sexo:
 }
 
 /**
+ * O "Aceito" de quem a Escala já pôs no MESMO dia e turno por outra vaga, depois da convocação: a pessoa não ocupa duas vagas
+ * do mesmo turno (o índice único da Escala), e a vaga desta convocação segue em aberto [confirmar com o dono — fora do
+ * protótipo].
+ */
+export function eventoAceitaJaNaEscala(origem: 'whatsapp' | 'pagina', nome: unknown, sexo: unknown): string {
+  const por = origem === 'pagina' ? 'pela página' : 'pelo botão';
+  return `Aceito, ${por}. ${APessoa(nome, sexo)} já estava na Escala neste turno por outra vaga: esta segue em aberto.`;
+}
+
+/**
  * "Não aceito, pelo botão. O turno volta a ficar em aberto." — e, com o turno que já não está em aberto na Escala (excluído,
  * ou com outra pessoa nele), a mesma frase do aceite que não ocupou [confirmar com o dono — fora do protótipo].
  */

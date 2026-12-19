@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { Pool } from 'pg';
+import { sql } from 'drizzle-orm';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import {
   BadRequestException,
@@ -18,25 +19,57 @@ import { DRIZZLE } from '../../db/drizzle.module';
 import { comTravaDaEmpresa, migrationJaCriada, repetirNaCorridaDeCatalogo } from '../../common/corrida-de-catalogo';
 import { somarDias } from '../../common/data';
 import { dataDaLoja } from '../../common/data-da-loja';
+import { segundaDaSemana } from '../../common/regras-escala';
 import { AuditoriaService } from '../auditoria/auditoria.service';
 import { EscalaService } from '../escala/escala.service';
+import { MisterAvisosService } from '../mister/mister-avisos.service';
 import { ModuloService } from '../modulo/modulo.service';
 import { pausarConversa } from '../whatsapp/robo-pausa';
 import { WhatsappCloudService } from '../whatsapp/whatsapp-cloud.service';
-import { hashDoCodigo, novoCodigo } from './link-do-trabalhador';
+import { ConvocacaoRotinaService } from './convocacao-rotina.service';
+import { ConvocacaoService } from './convocacao.service';
+import { criarLinksDoTrabalhador, hashDoCodigo, novoCodigo } from './link-do-trabalhador';
 import { OfertaService } from './oferta.service';
 import { respostaDoTrabalhador } from './resposta-pelo-whatsapp';
+import { statusDaConvocacao } from './status-da-convocacao';
 import {
+  antecedenciaNaGaveta,
+  avisoDoCanalDaConvocacao,
+  avisoDoDesmarcar,
+  avisoDoFimDoPrazo,
+  CORPO_DO_MODELO_CONVOCACAO,
   CORPO_DO_MODELO_TURNO_DISPONIVEL,
+  corpoDaConvocacao,
   CUSTO_DO_AVISO,
   corpoDoAviso,
+  detalheDaLinha,
   diaComAno,
   diaCurto,
+  diaDoHistorico,
+  EVENTO_SEM_RESPOSTA,
+  eventoAceitaJaNaEscala,
+  FRASE_CONVOCACAO_DESMARCADA,
   FRASE_OFERTA_ENCERRADA,
+  FRASE_PRAZO_TERMINOU,
   fraseDaResposta,
+  fraseDaRespostaDaConvocacao,
   horaNoFusoDaLoja,
+  LINHA_DO_PRAZO,
+  linhaDaRepeticao,
+  listaDeDias,
+  MOTIVOS_DO_DESMARCAR,
   ninguemRecebe,
+  NOTA_DA_MENSAGEM_DA_CONVOCACAO,
   NOTA_DE_QUEM_RECEBE,
+  O_REGEM_RECUSA_A_ANTECEDENCIA,
+  perguntaDoMotivo,
+  prazoPorExtenso,
+  recusaPelaAntecedencia,
+  resumoDepoisDeConvocar,
+  textoDoAvisoDaConvocacao,
+  textoDoDesmarcar,
+  VAZIO_DAS_CONVOCACOES,
+  variaveisDaConvocacao,
 } from './textos';
 import { TrabalhadorPublicoController } from './trabalhador-publico.controller';
 import { TrabalhadorPublicoService } from './trabalhador-publico.service';
@@ -57,8 +90,15 @@ import { TrabalhadorPublicoService } from './trabalhador-publico.service';
 //
 // As tabelas da admissão, da conversa, dos modelos e da pausa são só da nuvem: esta spec aplica cada cadeia SÓ se a tabela
 // ainda não existe (no banco dividido do CI, outra spec pode já ter aplicado — ERR-451), sempre com a trava da empresa
-// (ERR-377) e repetindo na corrida de catálogo; a 588 e a 589 passam pelo `migrationJaCriada` (ERR-539). A fase 7 (a
-// convocação) acrescenta o `describe` dela aqui, com a mesma montagem.
+// (ERR-377) e repetindo na corrida de catálogo; a 588 e a 589 passam pelo `migrationJaCriada` (ERR-539).
+//
+// A fase 7, a CONVOCAÇÃO FORMAL (abas "Convocação", seções 3 a 6), vem no 2º `describe`, com a mesma montagem: quem convoca e
+// onde; a gaveta com as nove conferências (a admissão pronta — o contrato anexado, o recibo do S-2200 e o ASO —, a
+// antecedência, a mensagem que vai e quem disse que pode); o "Convocar" com a chave (a repetição devolve a 1ª), a jornada nas
+// 24 h com os botões, fora delas pelo modelo da Meta ou pelo `wa.me`; a resposta pela página e pelo botão (o turno ocupado na
+// Escala, o turno já tomado, o excluído, a pessoa que a Escala já pôs no mesmo turno — nunca 500, com a corrida forçada); a
+// rotina do prazo (o silêncio vale recusa, o aviso); o desmarcar com a multa de 50%; a repetição que pede o motivo e a revisão;
+// e a lista com as situações contadas, a busca e o histórico.
 const URL_PG = process.env.TEST_PG_URL;
 const descrever = URL_PG ? describe : describe.skip;
 if (!URL_PG) console.warn('convocacao-pg.spec: sem TEST_PG_URL — PULADO');
@@ -1256,6 +1296,1152 @@ descrever('convocação · Postgres', () => {
       const cont = await contagens(oferta18);
       expect(cont.pode + cont.nao_pode).toBe(1);
       expect(primeira === 'posso' ? cont.pode : cont.nao_pode).toBe(1);
+    });
+  });
+
+  describe('a convocação formal (fase 7)', () => {
+    let conv: ConvocacaoService;
+    let rotina: ConvocacaoRotinaService;
+    // As pessoas, as vagas, as convocações e os códigos desta parte (a ordem dos testes é a do arquivo).
+    const p7: Record<string, string> = {};
+    const v7: Record<string, string> = {};
+    const cv: Record<string, string> = {};
+    const cod: Record<string, string> = {};
+    const prazo7: Record<string, string> = {};
+    const LOJA = 'Burger da Praça · Centro';
+    const ninguem = 'Oferecer e convocar turnos é do presidente ou do gerente com a permissão "Admissões". Quem muda o perfil é o presidente.';
+    /** A jornada que a mensagem leva: o turno da noite com o intervalo, a função, a hora do contrato e o dia útil do prazo. */
+    const jornada = (n: number, diaUtil: string, hora = 3000, noite: number | null = 3600) => ({
+      loja: LOJA,
+      data: D(n),
+      inicio: '19:00',
+      fim: '03:00',
+      pausaInicio: '21:00',
+      pausaFim: '22:00',
+      funcao: 'Atendente de salão',
+      horaDiaCentavos: hora,
+      horaNoiteCentavos: noite,
+      diaUtil,
+    });
+    const turnoDe = (n: number) => ({ data: D(n), inicio: '19:00', fim: '03:00' });
+    const eventosDe = (id: string) =>
+      q(`select tipo, detalhe, quem_nome from convocacao_evento where convocacao_id = $1 order by criado_em, id`, [id]);
+    const ultimoEvento = async (id: string) => {
+      const ev = await eventosDe(id);
+      return ev[ev.length - 1];
+    };
+    const convocacaoDe = async (id: string) =>
+      (
+        await q(
+          `select situacao, envio, wamid, respondida_por, aviso_fim, motivo_repeticao, repeticao_semanas, justo_motivo,
+                  multa_base_centavos, multa_centavos, desmarcar_motivo, desmarcar_texto, turno_oferecido_id::text as oferta,
+                  hora_dia_centavos, hora_noite_centavos, funcao_nome, jsonb_array_length(conferencias)::int as conferencias
+             from convocacao where id = $1`,
+          [id],
+        )
+      )[0];
+    const pessoaNaVaga = async (alocacaoId: string): Promise<string | null> =>
+      (await q(`select colaborador_id::text as id from escala_alocacao where id = $1`, [alocacaoId]))[0]?.id ?? null;
+    const linksDe = async (colaboradorId: string) =>
+      Number((await q(`select count(*)::int as n from trabalhador_link where colaborador_id = $1`, [colaboradorId]))[0].n);
+    /** O "Aceito" / "Não aceito" pela página do trabalhador (a rota de verdade). */
+    const responderConvocacaoPagina = async (codigo: string, id: string, corpo: unknown) => {
+      const r = await fetch(`${base}/api/v1/publico/trabalhador/${encodeURIComponent(codigo)}/convocacoes/${encodeURIComponent(id)}`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify(corpo),
+      });
+      return { status: r.status, corpo: (await r.json()) as any };
+    };
+    /** Cada chamada na ordem, com a recusa de cada uma (sem promessa rejeitada solta). */
+    const recusas = async (fs: Array<() => Promise<unknown>>) => {
+      const r: any[] = [];
+      for (const f of fs) r.push(await erroDe(f()));
+      return r;
+    };
+
+    /** A admissão pronta para convocar: o ASO "apto", o contrato assinado anexado e o recibo do S-2200 (pela contabilidade). */
+    async function admissaoPronta(colaboradorId: string): Promise<void> {
+      const [{ id: admissaoId }] = await q(`select id::text as id from admissao where tenant_id = $1 and colaborador_id = $2`, [T, colaboradorId]);
+      await q(`update admissao set aso_resultado = 'apto', aso_data = $2 where id = $1`, [admissaoId, HOJE]);
+      const [{ id: documento }] = await q(
+        `insert into admissao_documento (tenant_id, admissao_id, tipo, mime, bytes, sha256, conteudo_cifrado, enviado_por)
+         values ($1, $2, 'contrato_assinado', 'application/pdf', 10, $3, 'v1:teste', 'loja') returning id::text as id`,
+        [T, admissaoId, 'a'.repeat(64)],
+      );
+      await q(
+        `insert into contrato_envelope (tenant_id, unidade_id, admissao_id, colaborador_id, tipo, modelo, versao_texto, conteudo,
+                                        conteudo_sha256, modo, situacao, documento_id, anexado_em)
+         values ($1, $2, $3, $4, 'admissao', 'intermitente', 'teste-1', '{}'::jsonb, $5, 'papel', 'anexado', $6, now())`,
+        [T, lojaA, admissaoId, colaboradorId, 'b'.repeat(64), documento],
+      );
+      await q(
+        `insert into esocial_envio (tenant_id, unidade_id, admissao_id, colaborador_id, evento, origem, ambiente, situacao, recibo,
+                                    conferido_em)
+         values ($1, $2, $3, $4, 'S-2200', 'contabilidade', 'producao', 'aceito', '1.2.0000000000000000001', now())`,
+        [T, lojaA, admissaoId, colaboradorId],
+      );
+    }
+
+    /** Uma pessoa desta parte: intermitente atendente da loja A, com o sexo na ficha, a admissão pronta (ou não) e a janela de 24 h. */
+    async function pessoa7(nome: string, n: number, sexo: 'F' | 'M', o: { janela?: boolean; pronta?: boolean } = {}): Promise<string> {
+      const id = await pessoa(nome, { tel: tel(n) });
+      await q(`insert into colaborador_dados_pessoais (colaborador_id, tenant_id, sexo) values ($1, $2, $3)`, [id, T, sexo]);
+      if (o.pronta !== false) await admissaoPronta(id);
+      if (o.janela)
+        await q(
+          `insert into whatsapp_mensagem (tenant_id, telefone, direcao, texto, criado_em) values ($1, $2, 'entrada', 'oi', now() - interval '1 hour')`,
+          [T, num(n)],
+        );
+      return id;
+    }
+
+    beforeAll(async () => {
+      conv = new ConvocacaoService(db, registrar, new ModuloService(db, registrar), escala, svc, cloud as any);
+      rotina = new ConvocacaoRotinaService(db, registrar, cloud as any);
+      p7.otavio = await pessoa7('Otávio Pronto', 21, 'M', { janela: true });
+      p7.quiteria = await pessoa7('Quitéria Sem Contrato', 27, 'F', { pronta: false });
+      p7.rafael = await pessoa7('Rafael Zap', 23, 'M', { janela: true });
+      p7.sara = await pessoa7('Sara Recusa', 24, 'F');
+      p7.tiago = await pessoa7('Tiago Prazo', 25, 'M', { janela: true });
+      p7.priscila = await pessoa7('Priscila Multa', 22, 'F', { janela: true });
+      p7.ugo = await pessoa7('Ugo Repete', 26, 'M');
+      p7.vera = await pessoa7('Vera Lista', 28, 'F');
+      p7.wagner = await pessoa7('Wagner Dobra', 30, 'M', { janela: true });
+      p7.yara = await pessoa7('Yara Corrida', 31, 'F', { janela: true });
+      // A Priscila com a hora de R$ 50,00 e a da noite de R$ 60,00 (a conta do desmarcar).
+      await q(`update admissao set hora_dia_centavos = 5000, hora_noite_centavos = 6000 where tenant_id = $1 and colaborador_id = $2`, [
+        T,
+        p7.priscila,
+      ]);
+      // As vagas da noite (a etiqueta AT 2, longe das da fase 6): as de 4 a 7 dias caem na lista desta semana e da próxima.
+      const de2 = { etiqueta: etqAT2 };
+      v7.otavio = await vaga(20, de2);
+      v7.d2 = await vaga(2, de2);
+      v7.tiago = await vaga(4, de2);
+      v7.vera = await vaga(5, de2);
+      v7.rafael = await vaga(6, de2);
+      v7.sara = await vaga(7, de2);
+      v7.ugo = await vaga(25, de2);
+      v7.pri28 = await vaga(28, de2);
+      v7.pri30 = await vaga(30, de2);
+      v7.wagner = await vaga(34, de2);
+      v7.yara = await vaga(36, de2);
+      // O Ugo já está na Escala nas duas semanas antes, no mesmo dia e de noite: a convocação do dia 25 seria a 3ª seguida.
+      await vaga(11, { etiqueta: etqAT2, pessoa: p7.ugo });
+      await vaga(18, { etiqueta: etqAT2, pessoa: p7.ugo });
+    });
+
+    it('quem convoca e onde: o perfil, a porta, a loja do topo, o turno de outra loja ou empresa, o módulo, o turno com pessoa e a pessoa fora — nada gravado', async () => {
+      const corpo = { alocacaoId: v7.otavio, colaboradorId: p7.otavio };
+      for (const quem of [supervisao(), execucao(), gerente({ candidatos: true, cadastros: true }), gerente({ admissoes: false })]) {
+        const es = await recusas([
+          () => conv.conferir(quem, lojaA, corpo),
+          () => conv.convocar(quem, lojaA, { ...corpo, chave: randomUUID() }),
+          () => conv.listar(quem, lojaA, {}),
+          () => conv.ver(quem, lojaA, randomUUID()),
+          () => conv.desmarcar(quem, lojaA, randomUUID(), { motivo: 'outro', texto: 'obra', justoMotivo: true, situacaoVista: 'aceita' }),
+          () => conv.motivo(quem, lojaA, randomUUID(), { motivo: 'cobre as férias' }),
+          () => conv.repeticoes(quem, lojaA),
+        ]);
+        for (const e of es) {
+          expect(e).toBeInstanceOf(ForbiddenException);
+          expect(e.message).toBe(ninguem);
+        }
+      }
+
+      const corpoInvalido = (e: any, message: string) => {
+        expect(e).toBeInstanceOf(BadRequestException);
+        expect(e.getResponse()).toEqual({ message, code: 'CORPO_INVALIDO' });
+      };
+      corpoInvalido(await erroDe(conv.conferir(presidente(), lojaA, { ...corpo, chave: randomUUID() })), 'Campo que a tela não manda: "chave".');
+      corpoInvalido(await erroDe(conv.conferir(presidente(), lojaA, { ...corpo, colaboradorId: 'abc' })), 'colaboradorId: a pessoa vem pelo id dela.');
+      corpoInvalido(await erroDe(conv.convocar(presidente(), lojaA, corpo)), 'chave: a chave da convocação é um uuid gerado pela tela.');
+      corpoInvalido(
+        await erroDe(conv.convocar(presidente(), lojaA, { ...corpo, chave: randomUUID(), envio: 'enviado' })),
+        'Campo que a tela não manda: "envio".',
+      );
+      corpoInvalido(
+        await erroDe(conv.convocar(presidente(), lojaA, { ...corpo, chave: randomUUID(), motivoRepeticao: '  ab ' })),
+        'motivoRepeticao: escreva o motivo (3 letras ou mais).',
+      );
+
+      // "Todas as lojas" numa empresa de duas: escolher a loja.
+      const escolha = { message: 'Escolha a loja no seletor do topo para convocar.', code: 'CONVOCACAO_ESCOLHA_A_LOJA' };
+      expect((await erroDe(conv.conferir(presidente(), null, corpo))).getResponse()).toEqual(escolha);
+      expect((await erroDe(conv.convocar(presidente(), null, { ...corpo, chave: randomUUID() }))).getResponse()).toEqual(escolha);
+      // O turno de outra loja (pelo topo), de outra empresa, excluído ou que não existe: 404.
+      const casos: Array<[string, string]> = [
+        [lojaB, v7.otavio],
+        [lojaA, a10c],
+        [lojaA, a9],
+        [lojaA, randomUUID()],
+      ];
+      for (const [loja, id] of casos) {
+        const e = await erroDe(conv.conferir(presidente(), loja, { alocacaoId: id, colaboradorId: p7.otavio }));
+        expect(e).toBeInstanceOf(NotFoundException);
+        expect(e.message).toBe('Turno não encontrado.');
+        expect(await erroDe(conv.convocar(presidente(), loja, { alocacaoId: id, colaboradorId: p7.otavio, chave: randomUUID() }))).toBeInstanceOf(
+          NotFoundException,
+        );
+      }
+      // O módulo "Contratação" desligado na loja do turno (a loja B).
+      const m = await erroDe(conv.conferir(presidente(), lojaB, { alocacaoId: a10b, colaboradorId: gente.lia }));
+      expect(m).toBeInstanceOf(ForbiddenException);
+      expect(m.message).toBe('Módulo "contratacao" está desativado para esta unidade.');
+      expect(await erroDe(conv.listar(presidente(), lojaB, {}))).toBeInstanceOf(ForbiddenException);
+      // O turno que já tem pessoa.
+      const p = await erroDe(conv.conferir(presidente(), lojaA, { alocacaoId: a14, colaboradorId: p7.otavio }));
+      expect(p).toBeInstanceOf(ConflictException);
+      expect(p.getResponse()).toEqual({ message: 'Este turno já tem pessoa.', code: 'TURNO_COM_PESSOA' });
+      // A pessoa fora: CLT, de outra função, de outra loja, bloqueada, com a admissão encerrada ou sem admissão (400); a
+      // excluída e a que não existe (404).
+      const fora = {
+        message: 'Só quem é intermitente da loja, com a função no contrato, pode ser convocado para este turno.',
+        code: 'CONVOCACAO_PESSOA_FORA',
+      };
+      for (const quem of [gente.hugo, gente.gil, gente.lia, gente.ivo, gente.fabi, gente.mia]) {
+        const e = await erroDe(conv.conferir(presidente(), lojaA, { alocacaoId: v7.otavio, colaboradorId: quem }));
+        expect(e).toBeInstanceOf(BadRequestException);
+        expect(e.getResponse()).toEqual(fora);
+        const c = await erroDe(conv.convocar(presidente(), lojaA, { alocacaoId: v7.otavio, colaboradorId: quem, chave: randomUUID() }));
+        expect(c.getResponse()).toEqual(fora);
+      }
+      for (const quem of [gente.jo, randomUUID()]) {
+        const e = await erroDe(conv.conferir(presidente(), lojaA, { alocacaoId: v7.otavio, colaboradorId: quem }));
+        expect(e).toBeInstanceOf(NotFoundException);
+        expect(e.message).toBe('Pessoa não encontrada.');
+      }
+      expect(await contar('convocacao')).toBe(0);
+      expect(auditoria).toEqual([]);
+      expect(modelosPedidos.filter((x) => x.includes('convocacao'))).toEqual([]);
+    });
+
+    it('a gaveta "Convocar": as nove conferências, a mensagem que vai com o prazo e quem disse que pode; o que trava (contrato, eSocial, ASO) e a antecedência', async () => {
+      // O turno oferecido antes, com o "Posso" do Otávio pelo botão: a gaveta mostra quem disse que pode.
+      const oferta: any = await svc.oferecer(presidente(), lojaA, { alocacaoId: v7.otavio });
+      cv.oferta20 = oferta.id;
+      const avOtavio = await avisoDe(oferta.id, p7.otavio);
+      expect(await respostaDoTrabalhador(db, { tenantId: T, telefone: num(21), toque: `of:${avOtavio.id}:p` })).toMatchObject({ tratou: true });
+
+      const g: any = await conv.conferir(gerente(), lojaA, { alocacaoId: v7.otavio, colaboradorId: p7.otavio });
+      expect(g.linhas.map((l: any) => [l.codigo, l.ok, l.frase])).toEqual([
+        ['antecedencia', true, null],
+        ['contrato', true, null],
+        ['esocial', true, null],
+        ['aso', true, null],
+        ['ferias', true, null],
+        ['idade', true, null],
+        ['piso', true, null],
+        ['escala', true, null],
+        ['repeticao', true, null],
+      ]);
+      expect(g.linhas[1].detalhe).toBe(
+        'A hora é de R$ 30,00; das 22h às 5h, a hora tem 52 min 30 s e vale 20% a mais. Com o valor da hora de dia e de noite.',
+      );
+      expect(g).toMatchObject({
+        turno: { alocacaoId: v7.otavio, unidadeId: lojaA, data: D(20), inicio: '19:00' },
+        pessoa: { id: p7.otavio, nome: 'Otávio Pronto' },
+        pode: true,
+        pedeMotivo: false,
+        mensagem: 'Tudo certo para convocar o Otávio.',
+        recusa: null,
+        perguntaDoMotivo: null,
+        notaDoMotivo: null,
+        botao: 'Convocar o Otávio',
+        antecedencia: antecedenciaNaGaveta(HOJE, D(20)),
+        // O modelo `convocacao_turno` ainda não existe na Meta: a gaveta avisa que, por ora, só sai dentro das 24 h.
+        aviso: avisoDoCanalDaConvocacao({ tipo: 'cloud', modelo: null }),
+      });
+      expect(g.prazo.diaUtil > HOJE && g.prazo.diaUtil < D(20)).toBe(true);
+      expect(g.prazo.texto).toBe(prazoPorExtenso(g.prazo.diaUtil));
+      expect(g.mensagemQueVai).toEqual({
+        texto: corpoDaConvocacao(jornada(20, g.prazo.diaUtil)),
+        botoes: ['Aceito', 'Não aceito'],
+        nota: NOTA_DA_MENSAGEM_DA_CONVOCACAO,
+      });
+      // O texto do modelo com as variáveis no lugar (A:143–147).
+      expect(g.mensagemQueVai.texto).toBe(
+        `📋 Convocação · ${LOJA}\nTurno: ${diaComAno(D(20))}, das 19h às 3h, com 1 h de intervalo (21h às 22h).\n` +
+          'Função: atendente de salão.\nHora: R$ 30,00; das 22h às 5h, a hora tem 52 min 30 s e vale 20% a mais.\n' +
+          `Responda até o fim de ${diaCurto(g.prazo.diaUtil)} (1 dia útil). Sem resposta, vale como recusa. Recusar não muda nada no ` +
+          'seu contrato.',
+      );
+      expect(g.quemDissePode).toEqual([{ colaboradorId: p7.otavio, nome: 'Otávio Pronto', texto: expect.stringMatching(/^Otávio Pronto, em /) }]);
+
+      // A admissão que não está pronta: o contrato, o eSocial e o ASO travam; a 1ª frase é a do 400.
+      const gq: any = await conv.conferir(presidente(), lojaA, { alocacaoId: v7.otavio, colaboradorId: p7.quiteria });
+      const contrato = 'Sem contrato intermitente assinado. Mande o contrato pela admissão.';
+      expect(gq.linhas.filter((l: any) => l.ok === false).map((l: any) => [l.codigo, l.frase])).toEqual([
+        ['contrato', contrato],
+        ['esocial', 'Falta o recibo do registro no eSocial. A primeira convocação espera por ele.'],
+        ['aso', "Sem o ASO 'apto' registrado, o primeiro turno não sai."],
+      ]);
+      expect(gq).toMatchObject({ pode: false, mensagem: contrato, botao: 'Convocar a Quitéria', quemDissePode: [{ colaboradorId: p7.otavio }] });
+      const eq = await erroDe(conv.convocar(presidente(), lojaA, { alocacaoId: v7.otavio, colaboradorId: p7.quiteria, chave: randomUUID() }));
+      expect(eq).toBeInstanceOf(BadRequestException);
+      expect(eq.getResponse()).toEqual({ message: contrato, code: 'CONVOCACAO_NAO_PODE', conferencia: 'contrato' });
+
+      // Menos de 3 dias corridos: o Regem recusa (a linha, a recusa da gaveta e o 400).
+      const g2: any = await conv.conferir(presidente(), lojaA, { alocacaoId: v7.d2, colaboradorId: p7.otavio });
+      const curta = 'Faltam 2 dias corridos. A convocação precisa de pelo menos 3.';
+      expect(g2.linhas[0]).toEqual({
+        codigo: 'antecedencia',
+        ok: false,
+        titulo: 'Antecedência: 2 dias corridos',
+        detalhe: 'A convocação precisa de pelo menos 3.',
+        frase: curta,
+      });
+      expect(g2).toMatchObject({
+        pode: false,
+        mensagem: O_REGEM_RECUSA_A_ANTECEDENCIA,
+        recusa: recusaPelaAntecedencia(HOJE, D(2)),
+        antecedencia: antecedenciaNaGaveta(HOJE, D(2)),
+        quemDissePode: [],
+      });
+      const e2 = await erroDe(conv.convocar(presidente(), lojaA, { alocacaoId: v7.d2, colaboradorId: p7.otavio, chave: randomUUID() }));
+      expect(e2.getResponse()).toEqual({ message: curta, code: 'CONVOCACAO_NAO_PODE', conferencia: 'antecedencia' });
+      expect(await contar('convocacao')).toBe(0);
+    });
+
+    it('convocar: grava e manda a jornada com o "Aceito" e o "Não aceito" (nas 24 h), o evento, a auditoria e o link; a mesma chave devolve a 1ª, outros dados 409', async () => {
+      const chave = randomUUID();
+      const linksAntes = await linksDe(p7.otavio);
+      const antes = saidas.length;
+      const r: any = await conv.convocar(presidente(), lojaA, { alocacaoId: v7.otavio, colaboradorId: p7.otavio, chave });
+      cv.otavio = r.id;
+      prazo7.otavio = r.prazo.diaUtil;
+      const hora = horaNoFusoDaLoja(new Date(r.convocadaEm), null);
+      expect(r).toEqual({
+        id: expect.any(String),
+        situacao: 'esperando',
+        convocadaEm: expect.any(String),
+        prazoRespostaEm: `${somarDias(r.prazo.diaUtil, 1)}T03:00:00.000Z`,
+        envio: 'enviado',
+        motivo: null,
+        waMe: null,
+        estado: `Mandada às ${hora}.`,
+        resumo: resumoDepoisDeConvocar('Otávio Pronto', 'M', hora, r.prazo.diaUtil),
+        prazo: { diaUtil: r.prazo.diaUtil, texto: prazoPorExtenso(r.prazo.diaUtil) },
+        repetida: false,
+      });
+      expect(r.resumo).toBe(
+        `O Otávio recebeu às ${hora}. Ele responde até o fim de ${diaCurto(r.prazo.diaUtil)} (1 dia útil); sem resposta, vale como ` +
+          'recusa. O Regem guarda o envio, a leitura e a resposta.',
+      );
+      expect(r.prazo.diaUtil > HOJE).toBe(true);
+
+      const novas = saidas.slice(antes);
+      expect(novas).toHaveLength(1);
+      const codigo = codigoNo(novas[0].corpo!);
+      cod.otavio = codigo;
+      expect(novas[0]).toEqual({
+        tipo: 'opcoes',
+        tenantId: T,
+        para: num(21),
+        id: expect.any(String),
+        corpo: `${corpoDaConvocacao(jornada(20, r.prazo.diaUtil))}\n\nVer meus turnos: ${ENDERECO}/t/${codigo}`,
+        opcoes: [
+          { id: `cv:${r.id}:a`, titulo: 'Aceito' },
+          { id: `cv:${r.id}:n`, titulo: 'Não aceito' },
+        ],
+        botaoLista: 'Ver opções',
+        interno: true,
+      });
+      expect(await convocacaoDe(r.id)).toMatchObject({
+        situacao: 'esperando',
+        envio: 'enviado',
+        wamid: novas[0].id,
+        respondida_por: null,
+        oferta: cv.oferta20,
+        hora_dia_centavos: 3000,
+        hora_noite_centavos: 3600,
+        funcao_nome: 'Atendente de salão',
+        repeticao_semanas: 1,
+        motivo_repeticao: null,
+        conferencias: 9,
+      });
+      expect(await eventosDe(r.id)).toEqual([
+        { tipo: 'mandada', detalhe: 'Convocação mandada por Paulo Presidente (presidente), com a jornada', quem_nome: 'Paulo Presidente' },
+      ]);
+      expect(auditoria).toEqual([
+        expect.objectContaining({
+          tenantId: T,
+          unidadeId: lojaA,
+          atorPerfil: 'presidente',
+          tipo: 'pessoas',
+          acao: 'convocacao.mandar',
+          entidadeTipo: 'convocacao',
+          entidadeId: r.id,
+          detalhe: {
+            alocacaoId: v7.otavio,
+            colaboradorId: p7.otavio,
+            data: D(20),
+            funcao: 'Atendente de salão',
+            prazo: r.prazo.diaUtil,
+            repeticaoSemanas: 1,
+            comMotivo: false,
+          },
+          origem: 'web',
+        }),
+      ]);
+      expect(JSON.stringify(auditoria)).not.toContain('99999');
+      expect(await linksDe(p7.otavio)).toBe(linksAntes + 1);
+      // A loja na API oficial sem os modelos da convocação: o Regem pede os dois à Meta.
+      expect(modelosPedidos).toEqual(expect.arrayContaining([`${T}:convocacao_turno`, `${T}:convocacao_aviso`]));
+
+      // A mesma chave (a resposta que não chegou): a 1ª, sem mandar de novo; com outros dados, 409; outra chave, 409.
+      const linksDepois = await linksDe(p7.otavio);
+      const rep: any = await conv.convocar(presidente(), lojaA, { alocacaoId: v7.otavio, colaboradorId: p7.otavio, chave: chave.toUpperCase() });
+      expect(rep).toEqual({ ...r, repetida: true });
+      expect(saidas.length - antes).toBe(1);
+      expect(await linksDe(p7.otavio)).toBe(linksDepois);
+      const outros = await erroDe(conv.convocar(presidente(), lojaA, { alocacaoId: v7.otavio, colaboradorId: p7.quiteria, chave }));
+      expect(outros).toBeInstanceOf(ConflictException);
+      expect(outros.getResponse()).toEqual({ message: 'Esta convocação já foi mandada com outros dados.', code: 'CONVOCACAO_OUTROS_DADOS' });
+      const ja = { message: 'Este turno já tem uma convocação.', code: 'CONVOCACAO_JA_FEITA' };
+      const outra = await erroDe(conv.convocar(presidente(), lojaA, { alocacaoId: v7.otavio, colaboradorId: p7.otavio, chave: randomUUID() }));
+      expect(outra).toBeInstanceOf(ConflictException);
+      expect(outra.getResponse()).toEqual(ja);
+      expect((await erroDe(conv.conferir(presidente(), lojaA, { alocacaoId: v7.otavio, colaboradorId: p7.otavio }))).getResponse()).toEqual(ja);
+      expect(await contar('convocacao')).toBe(1);
+    });
+
+    it('a página do trabalhador: a convocação com o prazo; o "Aceito" ocupa o turno na Escala; a 2ª resposta devolve a 1ª; o link de outra pessoa, 404', async () => {
+      const v = await verPagina(cod.otavio);
+      expect(v.status).toBe(200);
+      expect(v.corpo.convocacoes.find((x: any) => x.id === cv.otavio)).toEqual({
+        id: cv.otavio,
+        data: D(20),
+        dia: diaCurto(D(20)),
+        horario: '19h às 3h',
+        funcao: 'atendente de salão',
+        texto: `${diaCurto(D(20))}, 19h às 3h · atendente de salão`,
+        detalhe: 'Intervalo das 21h às 22h · hora de R$ 30,00',
+        situacao: 'esperando',
+        situacaoTexto: `Responda até o fim de ${diaCurto(prazo7.otavio)}. Sem resposta, vale como recusa.`,
+        podeResponder: true,
+      });
+
+      const aceito = fraseDaRespostaDaConvocacao('aceito', turnoDe(20));
+      expect(aceito).toBe(`Aceito registrado: ${diaCurto(D(20))}, das 19h às 3h.`);
+      expect(await responderConvocacaoPagina(cod.otavio, cv.otavio, { resposta: 'aceito' })).toEqual({
+        status: 200,
+        corpo: { estado: 'anotada', situacao: 'aceita', texto: aceito },
+      });
+      expect(await pessoaNaVaga(v7.otavio)).toBe(p7.otavio);
+      expect(await convocacaoDe(cv.otavio)).toMatchObject({ situacao: 'aceita', respondida_por: 'pagina' });
+      expect((await eventosDe(cv.otavio)).map((e: any) => [e.tipo, e.detalhe])).toEqual([
+        ['mandada', 'Convocação mandada por Paulo Presidente (presidente), com a jornada'],
+        ['aceita', 'Aceito, pela página. O turno entra na Escala com o Otávio.'],
+      ]);
+      expect(auditoria).toEqual([
+        expect.objectContaining({
+          acao: 'convocacao.responder',
+          atorId: p7.otavio,
+          atorTipo: 'colaborador',
+          entidadeId: cv.otavio,
+          detalhe: { resposta: 'aceito', data: D(20), ocupouOTurno: true },
+          origem: 'pagina',
+        }),
+      ]);
+
+      // A 2ª resposta (a página e o botão — V169): a frase da 1ª, sem mudar nada.
+      expect(await responderConvocacaoPagina(cod.otavio, cv.otavio, { resposta: 'nao_aceito' })).toEqual({
+        status: 200,
+        corpo: { estado: 'ja_respondida', situacao: 'aceita', texto: aceito },
+      });
+      expect(await respostaDoTrabalhador(db, { tenantId: T, telefone: num(21), toque: `cv:${cv.otavio}:n` })).toEqual({ tratou: true, responder: aceito });
+      expect(await pessoaNaVaga(v7.otavio)).toBe(p7.otavio);
+      const depois = (await verPagina(cod.otavio)).corpo.convocacoes.find((x: any) => x.id === cv.otavio);
+      expect(depois).toMatchObject({ situacao: 'aceita', podeResponder: false, situacaoTexto: expect.stringMatching(/^Você aceitou em /) });
+
+      // O link de outra pessoa (a Ana) não acha a convocação do Otávio: a mesma resposta do link vencido. O corpo errado, 400.
+      const [codAna] = [...(await criarLinksDoTrabalhador(db, { tenantId: T, unidadeId: lojaA, colaboradorIds: [gente.ana] })).values()];
+      expect(await responderConvocacaoPagina(codAna, cv.otavio, { resposta: 'aceito' })).toEqual({ status: 404, corpo: VENCEU });
+      expect(await responderConvocacaoPagina(cod.otavio, 'nao-e-id', { resposta: 'aceito' })).toEqual({ status: 404, corpo: VENCEU });
+      expect(await responderConvocacaoPagina(cod.otavio, cv.otavio, { resposta: 'talvez' })).toEqual({
+        status: 400,
+        corpo: { message: 'resposta: "aceito" ou "nao_aceito".', code: 'CORPO_INVALIDO' },
+      });
+    });
+
+    it('o botão do WhatsApp: só o do telefone da pessoa, na nuvem; com o turno já tomado na Escala, o "Aceito" fica anotado sem ocupar', async () => {
+      const r: any = await conv.convocar(presidente(), lojaA, { alocacaoId: v7.rafael, colaboradorId: p7.rafael, chave: randomUUID() });
+      cv.rafael = r.id;
+      expect(r).toMatchObject({ situacao: 'esperando', envio: 'enviado' });
+      const toque = `cv:${r.id}:a`;
+      // O telefone de outra pessoa, a outra empresa e o servidor da loja: não é deste toque.
+      expect(await respostaDoTrabalhador(db, { tenantId: T, telefone: num(1), toque })).toEqual({ tratou: false });
+      expect(await respostaDoTrabalhador(db, { tenantId: T2, telefone: num(23), toque })).toEqual({ tratou: false });
+      process.env.EDGE_MODE = 'true';
+      try {
+        expect(await respostaDoTrabalhador(db, { tenantId: T, telefone: num(23), toque })).toEqual({ tratou: false });
+      } finally {
+        delete process.env.EDGE_MODE;
+      }
+      expect(await convocacaoDe(r.id)).toMatchObject({ situacao: 'esperando' });
+
+      // Alguém pôs o Bruno no turno pela Escala antes da resposta.
+      await q(`update escala_alocacao set colaborador_id = $2 where id = $1`, [v7.rafael, gente.bruno]);
+      auditoria.length = 0;
+      expect(
+        await respostaDoTrabalhador(db, { tenantId: T, telefone: num(23), toque: `cv:${r.id.toUpperCase()}:A`, auditoria: registrar }),
+      ).toEqual({ tratou: true, responder: fraseDaRespostaDaConvocacao('aceito', turnoDe(6)) });
+      expect(await pessoaNaVaga(v7.rafael)).toBe(gente.bruno);
+      expect(await convocacaoDe(r.id)).toMatchObject({ situacao: 'aceita', respondida_por: 'whatsapp' });
+      expect(await ultimoEvento(r.id)).toEqual({
+        tipo: 'aceita',
+        detalhe: 'Aceito, pelo botão. O turno não estava mais em aberto na Escala.',
+        quem_nome: 'Rafael Zap',
+      });
+      expect(auditoria).toEqual([
+        expect.objectContaining({
+          acao: 'convocacao.responder',
+          atorTipo: 'colaborador',
+          origem: 'whatsapp',
+          detalhe: { resposta: 'aceito', data: D(6), ocupouOTurno: false },
+        }),
+      ]);
+    });
+
+    it('fora das 24 h com o modelo ainda na Meta: gravada, o wa.me com o link e o motivo; a repetição traz um link novo; o "Não aceito" com o turno excluído', async () => {
+      const chave = randomUUID();
+      const antes = saidas.length;
+      const r: any = await conv.convocar(presidente(), lojaA, { alocacaoId: v7.sara, colaboradorId: p7.sara, chave });
+      cv.sara = r.id;
+      const hora = horaNoFusoDaLoja(new Date(r.convocadaEm), null);
+      const motivo =
+        'O modelo da convocação ainda espera a aprovação da Meta, e Sara não falou com a loja nas últimas 24 horas. Mande pelo seu WhatsApp.';
+      expect(r).toMatchObject({
+        situacao: 'esperando',
+        envio: 'fora_da_janela',
+        motivo,
+        estado: `Gravada às ${hora}: mande pelo seu WhatsApp.`,
+        resumo: null,
+        repetida: false,
+      });
+      expect(saidas.length).toBe(antes);
+      expect(r.waMe).toMatch(/^https:\/\/wa\.me\/5521999990024\?text=/);
+      const texto = textoDoWaMe(r.waMe);
+      const codigo = codigoNo(texto);
+      expect(texto).toBe(`${corpoDaConvocacao(jornada(7, r.prazo.diaUtil))}\n\nPara responder "Aceito" ou "Não aceito", abra:\n${ENDERECO}/t/${codigo}`);
+      expect(await convocacaoDe(r.id)).toMatchObject({ situacao: 'esperando', envio: 'fora_da_janela', wamid: null });
+
+      // A repetição (a resposta que não chegou): o mesmo, com um link novo (o código não fica guardado — só o resumo).
+      const rep: any = await conv.convocar(presidente(), lojaA, { alocacaoId: v7.sara, colaboradorId: p7.sara, chave });
+      const codigo2 = codigoNo(textoDoWaMe(rep.waMe));
+      expect(codigo2).not.toBe(codigo);
+      expect(rep).toEqual({ ...r, waMe: rep.waMe, repetida: true });
+      expect(textoDoWaMe(rep.waMe)).toBe(texto.replace(codigo, codigo2));
+      expect(saidas.length).toBe(antes);
+
+      // O turno excluído da Escala depois da convocação; a Sara responde "Não aceito" pela página.
+      await q(`update escala_alocacao set deleted_at = now() where id = $1`, [v7.sara]);
+      expect(await responderConvocacaoPagina(codigo, r.id, { resposta: 'nao_aceito' })).toEqual({
+        status: 200,
+        corpo: { estado: 'anotada', situacao: 'nao_aceita', texto: 'Tudo bem, anotado. Isso não muda nada no seu contrato.' },
+      });
+      expect(await ultimoEvento(r.id)).toMatchObject({
+        tipo: 'nao_aceita',
+        detalhe: 'Não aceito, pela página. O turno não estava mais em aberto na Escala.',
+      });
+    });
+
+    it('o prazo: sem resposta em 1 dia útil vale como recusa (a rotina fecha, avisa e grava); a resposta depois, a frase do prazo; a outra empresa, intocada', async () => {
+      const r: any = await conv.convocar(presidente(), lojaA, { alocacaoId: v7.tiago, colaboradorId: p7.tiago, chave: randomUUID() });
+      cv.tiago = r.id;
+      expect(r.envio).toBe('enviado');
+      const codigoTiago = codigoNo(saidas[saidas.length - 1].corpo!);
+      // A convocação de outra empresa, também vencida (a rotina do teste fecha só a desta — V32).
+      const [{ id: xavier }] = await q(
+        `insert into colaborador (tenant_id, nome, telefone, unidade_id, vinculo, status)
+         values ($1, 'Xavier Outra', $2, $3, 'intermitente', 'ativo') returning id::text as id`,
+        [T2, tel(29), lojaC],
+      );
+      const [{ id: daOutra }] = await q(
+        `insert into convocacao (tenant_id, unidade_id, colaborador_id, chave, data, hora_inicio, hora_fim, situacao, envio, prazo_resposta_em)
+         values ($1, $2, $3, $4, $5, '19:00', '03:00', 'esperando', 'enviado', now() - interval '1 minute') returning id::text as id`,
+        [T2, lojaC, xavier, randomUUID(), D(4)],
+      );
+      // O prazo da do Tiago passa (a hora do banco).
+      await q(`update convocacao set prazo_resposta_em = now() - interval '1 minute' where id = $1`, [r.id]);
+      // Já na página, antes da rotina: "sem resposta" (a situação que vale agora).
+      expect((await verPagina(codigoTiago)).corpo.convocacoes.find((x: any) => x.id === r.id)).toMatchObject({
+        situacao: 'sem_resposta',
+        situacaoTexto: FRASE_PRAZO_TERMINOU,
+        podeResponder: false,
+      });
+      // O servidor da loja não roda a rotina.
+      process.env.EDGE_MODE = 'true';
+      try {
+        expect(await rotina.fecharOsPrazos(T)).toEqual({ fechadas: 0, avisos: [] });
+      } finally {
+        delete process.env.EDGE_MODE;
+      }
+      const antes = saidas.length;
+      auditoria.length = 0;
+      expect(await rotina.fecharOsPrazos(T)).toEqual({ fechadas: 1, avisos: [{ convocacaoId: r.id, resultado: 'enviado' }] });
+      const novas = saidas.slice(antes);
+      expect(novas).toHaveLength(1);
+      const link = `${ENDERECO}/t/${codigoNo(novas[0].conteudo.texto)}`;
+      expect(novas[0]).toMatchObject({
+        tipo: 'interno',
+        tenantId: T,
+        para: num(25),
+        conteudo: { texto: textoDoAvisoDaConvocacao(LOJA, avisoDoFimDoPrazo(D(4)), link) },
+      });
+      expect(novas[0].conteudo.texto).toBe(
+        `📋 ${LOJA} avisa:\nO prazo da convocação de ${diaCurto(D(4))} terminou sem resposta e vale como recusa. Isso não muda nada ` +
+          `no seu contrato.\nSeus turnos estão no link abaixo.\n${link}`,
+      );
+      expect(await convocacaoDe(r.id)).toMatchObject({ situacao: 'sem_resposta', respondida_por: 'prazo', aviso_fim: 'enviado' });
+      expect(await ultimoEvento(r.id)).toEqual({ tipo: 'sem_resposta', detalhe: EVENTO_SEM_RESPOSTA, quem_nome: null });
+      expect(auditoria).toEqual([
+        expect.objectContaining({
+          tenantId: T,
+          unidadeId: lojaA,
+          atorId: null,
+          atorTipo: 'sistema',
+          acao: 'convocacao.sem_resposta',
+          entidadeId: r.id,
+          detalhe: { data: D(4) },
+          origem: 'rotina',
+        }),
+      ]);
+      expect(await pessoaNaVaga(v7.tiago)).toBeNull();
+      // A outra empresa, intocada; a volta seguinte não acha nada.
+      expect((await q(`select situacao from convocacao where id = $1`, [daOutra]))[0].situacao).toBe('esperando');
+      expect(await rotina.fecharOsPrazos(T)).toEqual({ fechadas: 0, avisos: [] });
+      // A resposta depois do prazo, pela página e pelo botão: a frase do prazo, sem mudar nada.
+      expect(await responderConvocacaoPagina(codigoTiago, r.id, { resposta: 'aceito' })).toEqual({
+        status: 200,
+        corpo: { estado: 'prazo_passou', situacao: 'sem_resposta', texto: FRASE_PRAZO_TERMINOU },
+      });
+      expect(await respostaDoTrabalhador(db, { tenantId: T, telefone: num(25), toque: `cv:${r.id}:a` })).toEqual({
+        tratou: true,
+        responder: FRASE_PRAZO_TERMINOU,
+      });
+      expect(await pessoaNaVaga(v7.tiago)).toBeNull();
+      expect(await convocacaoDe(r.id)).toMatchObject({ situacao: 'sem_resposta', respondida_por: 'prazo' });
+    });
+
+    it('desmarcar o turno aceito: a conta e a multa de 50% sem justo motivo, o turno de volta em aberto, o aviso; a situação que mudou, 409; o justo motivo; o turno que começou', async () => {
+      const r: any = await conv.convocar(presidente(), lojaA, { alocacaoId: v7.pri28, colaboradorId: p7.priscila, chave: randomUUID() });
+      cv.pri28 = r.id;
+      expect(r.envio).toBe('enviado');
+      expect(await respostaDoTrabalhador(db, { tenantId: T, telefone: num(22), toque: `cv:${r.id}:a`, auditoria: registrar })).toEqual({
+        tratou: true,
+        responder: fraseDaRespostaDaConvocacao('aceito', turnoDe(28)),
+      });
+      expect(await pessoaNaVaga(v7.pri28)).toBe(p7.priscila);
+
+      // A conta do turno das 19h às 3h, com 1 h de intervalo, a R$ 50,00 a hora e R$ 60,00 a da noite: a multa é 50% dela.
+      const vista: any = await conv.ver(gerente(), lojaA, r.id);
+      expect(vista).toMatchObject({ situacao: 'aceita', podeDesmarcar: true, rotulo: expect.stringMatching(/^Aceita em /) });
+      expect(vista.desmarcar).toEqual({
+        texto: textoDoDesmarcar('Priscila Multa', 'F', D(28), '19:00', '03:00'),
+        contaCentavos: 61713,
+        baseCentavos: 61713,
+        multaCentavos: 30857,
+        baseAlternativa: { centavos: 44285, multaCentavos: 22143 },
+        motivos: Object.entries(MOTIVOS_DO_DESMARCAR).map(([id, rotulo]) => ({ id, rotulo })),
+      });
+      expect(vista.desmarcar.texto).toBe(
+        `A Priscila Multa aceitou o turno de ${diaComAno(D(28))}, das 19h às 3h. Desmarcar avisa a Priscila no WhatsApp e não volta atrás.`,
+      );
+
+      const desm = { motivo: 'movimento_menor', justoMotivo: false, situacaoVista: 'aceita' };
+      expect((await erroDe(conv.desmarcar(presidente(), lojaA, r.id, { ...desm, motivo: 'outro' }))).getResponse()).toEqual({
+        message: 'texto: escreva o motivo do desmarcar.',
+        code: 'CORPO_INVALIDO',
+      });
+      expect((await erroDe(conv.desmarcar(presidente(), lojaA, r.id, { ...desm, situacaoVista: 'esperando' }))).getResponse()).toEqual({
+        message: 'situacaoVista: só o turno aceito se desmarca ("aceita").',
+        code: 'CORPO_INVALIDO',
+      });
+      expect(await erroDe(conv.desmarcar(presidente(), lojaB, r.id, desm))).toBeInstanceOf(NotFoundException);
+
+      // Com o modelo da convocação aprovado, o aviso do desmarcar pede à Meta só o modelo dele (cada um pela situação dele).
+      await q(
+        `insert into whatsapp_template (tenant_id, nome, categoria, idioma, corpo, status) values ($1, 'convocacao_turno', 'UTILITY', 'pt_BR', $2, 'aprovado')`,
+        [T, CORPO_DO_MODELO_CONVOCACAO],
+      );
+      const pedidosAntes = modelosPedidos.length;
+      const antes = saidas.length;
+      auditoria.length = 0;
+      let d: any;
+      try {
+        d = await conv.desmarcar(presidente(), lojaA, r.id, desm);
+      } finally {
+        await q(`delete from whatsapp_template where tenant_id = $1 and nome = 'convocacao_turno'`, [T]);
+      }
+      expect(modelosPedidos.slice(pedidosAntes)).toEqual([`${T}:convocacao_aviso`]);
+      expect(d).toEqual({
+        situacao: 'desmarcada',
+        multaCentavos: 30857,
+        multaBaseCentavos: 61713,
+        aviso: 'A Priscila recebeu o aviso no WhatsApp',
+        envio: 'enviado',
+        motivo: null,
+        waMe: null,
+      });
+      const novas = saidas.slice(antes);
+      expect(novas).toHaveLength(1);
+      const codigoPri = codigoNo(novas[0].conteudo.texto);
+      const aviso = avisoDoDesmarcar({ loja: LOJA, data: D(28), inicio: '19:00', fim: '03:00', motivo: 'movimento_menor', texto: null, multaCentavos: 30857 });
+      expect(aviso).toBe(
+        `Turno desmarcado · ${LOJA}\n${diaCurto(D(28))}, das 19h às 3h. Motivo: movimento menor que o previsto. A loja paga a multa de ` +
+          '50%: R$ 308,57, em até 30 dias.',
+      );
+      expect(novas[0]).toMatchObject({ tipo: 'interno', para: num(22), conteudo: { texto: `${aviso}\n\nVer meus turnos: ${ENDERECO}/t/${codigoPri}` } });
+      expect(await convocacaoDe(r.id)).toMatchObject({
+        situacao: 'desmarcada',
+        justo_motivo: false,
+        multa_centavos: 30857,
+        multa_base_centavos: 61713,
+        desmarcar_motivo: 'movimento_menor',
+        desmarcar_texto: null,
+        aviso_fim: 'enviado',
+      });
+      expect(await pessoaNaVaga(v7.pri28)).toBeNull();
+      expect(await ultimoEvento(r.id)).toEqual({
+        tipo: 'desmarcada',
+        quem_nome: 'Paulo Presidente',
+        detalhe: 'Desmarcada por Paulo Presidente (presidente): movimento menor que o previsto. Sem justo motivo: multa de 50%, R$ 308,57, à Priscila.',
+      });
+      expect(auditoria).toEqual([
+        expect.objectContaining({
+          acao: 'convocacao.desmarcar',
+          entidadeId: r.id,
+          detalhe: { data: D(28), motivo: 'movimento_menor', justoMotivo: false, multaCentavos: 30857, multaBaseCentavos: 61713 },
+          origem: 'web',
+        }),
+      ]);
+      // De novo (a tela que não recarregou): a situação mudou.
+      const de = await erroDe(conv.desmarcar(presidente(), lojaA, r.id, desm));
+      expect(de).toBeInstanceOf(ConflictException);
+      expect(de.getResponse()).toEqual({ message: 'Esta convocação mudou: abra de novo.', code: 'CONVOCACAO_MUDOU' });
+      // A pessoa vê "desmarcada" na página e não responde mais.
+      expect((await verPagina(codigoPri)).corpo.convocacoes.find((x: any) => x.id === r.id)).toMatchObject({
+        situacao: 'desmarcada',
+        situacaoTexto: FRASE_CONVOCACAO_DESMARCADA,
+        podeResponder: false,
+      });
+      expect(await responderConvocacaoPagina(codigoPri, r.id, { resposta: 'aceito' })).toEqual({
+        status: 200,
+        corpo: { estado: 'desmarcada', situacao: 'desmarcada', texto: FRASE_CONVOCACAO_DESMARCADA },
+      });
+
+      // O dia 30, aceito: o turno que já começou (a data trocada para ontem só aqui) não desmarca, e a gaveta não oferece.
+      const r30: any = await conv.convocar(presidente(), lojaA, { alocacaoId: v7.pri30, colaboradorId: p7.priscila, chave: randomUUID() });
+      expect(await respostaDoTrabalhador(db, { tenantId: T, telefone: num(22), toque: `cv:${r30.id}:a` })).toMatchObject({ tratou: true });
+      await q(`update convocacao set data = $2 where id = $1`, [r30.id, D(-1)]);
+      try {
+        expect((await erroDe(conv.desmarcar(presidente(), lojaA, r30.id, desm))).getResponse()).toEqual({
+          message: 'O turno já começou.',
+          code: 'CONVOCACAO_TURNO_COMECOU',
+        });
+        expect(await conv.ver(presidente(), lojaA, r30.id)).toMatchObject({ podeDesmarcar: false, desmarcar: null });
+      } finally {
+        await q(`update convocacao set data = $2 where id = $1`, [r30.id, D(30)]);
+      }
+      // Com justo motivo: sem multa.
+      const dj: any = await conv.desmarcar(presidente(), lojaA, r30.id, {
+        motivo: 'outro',
+        texto: 'Obra na calçada.',
+        justoMotivo: true,
+        situacaoVista: 'aceita',
+      });
+      expect(dj).toMatchObject({ situacao: 'desmarcada', multaCentavos: null, multaBaseCentavos: null, envio: 'enviado' });
+      expect(await convocacaoDe(r30.id)).toMatchObject({
+        justo_motivo: true,
+        multa_centavos: null,
+        multa_base_centavos: null,
+        desmarcar_motivo: 'outro',
+        desmarcar_texto: 'Obra na calçada.',
+      });
+      expect((await ultimoEvento(r30.id)).detalhe).toBe('Desmarcada por Paulo Presidente (presidente): Obra na calçada. Com justo motivo, sem multa.');
+      expect(await pessoaNaVaga(v7.pri30)).toBeNull();
+    });
+
+    it('a mesma pessoa no mesmo dia da semana: a 3ª semana seguida pede o motivo (gravado); "Pede revisão" mostra a sequência; o motivo depois só onde falta', async () => {
+      const g: any = await conv.conferir(presidente(), lojaA, { alocacaoId: v7.ugo, colaboradorId: p7.ugo });
+      const linha = g.linhas.find((l: any) => l.codigo === 'repeticao');
+      expect(linha).toMatchObject({ ok: 'aviso', titulo: 'A mesma pessoa nos mesmos dias', frase: 'Não trava: pede o motivo e oferece a vaga CLT.' });
+      expect(linha.detalhe).toContain(`(${listaDeDias([D(11), D(18)])})`);
+      const pede = 'Para convocar, registre o motivo, ou ofereça a vaga CLT.';
+      expect(g).toMatchObject({
+        pode: true,
+        pedeMotivo: true,
+        mensagem: pede,
+        perguntaDoMotivo: perguntaDoMotivo('Ugo Repete', 'M', D(25)),
+        notaDoMotivo: null,
+        botao: 'Convocar o Ugo',
+      });
+      const corpo = { alocacaoId: v7.ugo, colaboradorId: p7.ugo, chave: randomUUID() };
+      expect((await erroDe(conv.convocar(presidente(), lojaA, corpo))).getResponse()).toEqual({ message: pede, code: 'CONVOCACAO_PEDE_MOTIVO' });
+      expect(await q(`select id from convocacao where escala_alocacao_id = $1`, [v7.ugo])).toEqual([]);
+
+      auditoria.length = 0;
+      const r: any = await conv.convocar(presidente(), lojaA, { ...corpo, motivoRepeticao: '  Cobre as férias da Ana  ' });
+      cv.ugo = r.id;
+      expect(r.envio).toBe('fora_da_janela');
+      expect(await convocacaoDe(r.id)).toMatchObject({ motivo_repeticao: 'Cobre as férias da Ana', repeticao_semanas: 3 });
+      expect(auditoria).toEqual([
+        expect.objectContaining({ acao: 'convocacao.mandar', detalhe: expect.objectContaining({ repeticaoSemanas: 3, comMotivo: true }) }),
+      ]);
+      // A mesma chave: com o mesmo motivo (ou sem ele), a 1ª; com outro motivo, 409.
+      expect(await conv.convocar(presidente(), lojaA, { ...corpo, motivoRepeticao: 'Cobre as férias da Ana' })).toMatchObject({ id: r.id, repetida: true });
+      expect(await conv.convocar(presidente(), lojaA, corpo)).toMatchObject({ id: r.id, repetida: true });
+      expect((await erroDe(conv.convocar(presidente(), lojaA, { ...corpo, motivoRepeticao: 'Outro motivo' }))).getResponse()).toMatchObject({
+        code: 'CONVOCACAO_OUTROS_DADOS',
+      });
+      const jaTem = await erroDe(conv.motivo(presidente(), lojaA, r.id, { motivo: 'Outro motivo' }));
+      expect(jaTem).toBeInstanceOf(ConflictException);
+      expect(jaTem.getResponse()).toEqual({ message: 'Já tem motivo.', code: 'CONVOCACAO_JA_TEM_MOTIVO' });
+
+      // O Ugo aceita pela página: a revisão mostra as três semanas seguidas, sem convocação pedindo o motivo.
+      const codigoUgo = codigoNo(textoDoWaMe(r.waMe));
+      expect((await responderConvocacaoPagina(codigoUgo, r.id, { resposta: 'aceito' })).corpo).toMatchObject({ estado: 'anotada', situacao: 'aceita' });
+      const datas = [D(11), D(18), D(25)];
+      const revisao = {
+        colaboradorId: p7.ugo,
+        nome: 'Ugo Repete',
+        funcao: 'Atendente de salão',
+        noite: true,
+        datas,
+        ...linhaDaRepeticao({ nome: 'Ugo Repete', funcao: 'Atendente de salão', datas, noite: true }),
+      };
+      expect(((await conv.repeticoes(presidente(), lojaA)) as any).linhas).toEqual([{ ...revisao, semMotivo: [] }]);
+      // A convocação da sequência sem o motivo (só neste teste) aparece em "sem motivo".
+      await q(`update convocacao set motivo_repeticao = null where id = $1`, [r.id]);
+      try {
+        expect(((await conv.repeticoes(gerente(), null)) as any).linhas).toEqual([{ ...revisao, semMotivo: [{ convocacaoId: r.id, data: D(25) }] }]);
+      } finally {
+        await q(`update convocacao set motivo_repeticao = 'Cobre as férias da Ana' where id = $1`, [r.id]);
+      }
+
+      // O motivo depois, na convocação que não tinha (a do Otávio): grava com o evento e a auditoria; de novo, 409.
+      auditoria.length = 0;
+      expect(await conv.motivo(gerente(), lojaA, cv.otavio, { motivo: '  Ele cobre a folga do Bruno  ' })).toEqual({ ok: true });
+      expect(await convocacaoDe(cv.otavio)).toMatchObject({ motivo_repeticao: 'Ele cobre a folga do Bruno' });
+      expect(await ultimoEvento(cv.otavio)).toEqual({
+        tipo: 'motivo',
+        quem_nome: 'Rita Gerente',
+        detalhe: 'Motivo da repetição, por Rita Gerente (gerente): Ele cobre a folga do Bruno',
+      });
+      expect(auditoria).toEqual([
+        expect.objectContaining({ acao: 'convocacao.motivo', atorPerfil: 'gerente', detalhe: { data: D(20), motivo: 'Ele cobre a folga do Bruno' } }),
+      ]);
+      expect((await erroDe(conv.motivo(presidente(), lojaA, cv.otavio, { motivo: 'De novo' }))).getResponse()).toMatchObject({
+        code: 'CONVOCACAO_JA_TEM_MOTIVO',
+      });
+      expect((await erroDe(conv.motivo(presidente(), lojaA, cv.otavio, { motivo: '  a ' }))).getResponse()).toEqual({
+        message: 'motivo: escreva o motivo (3 a 500 letras).',
+        code: 'CORPO_INVALIDO',
+      });
+      expect(await erroDe(conv.motivo(presidente(), lojaA, randomUUID(), { motivo: 'motivo bom' }))).toBeInstanceOf(NotFoundException);
+    });
+
+    it('o "Aceito" de quem a Escala já pôs no mesmo turno por outra vaga: anotado sem ocupar a segunda (o índice único da Escala), nunca 500 — também na corrida', async () => {
+      const aceitoEm = (n: number) => ({ estado: 'anotada', situacao: 'aceita', texto: fraseDaRespostaDaConvocacao('aceito', turnoDe(n)) });
+      // Em sequência: a Escala põe o Wagner em outra vaga do MESMO dia e turno depois da convocação; ele aceita depois.
+      const r: any = await conv.convocar(presidente(), lojaA, { alocacaoId: v7.wagner, colaboradorId: p7.wagner, chave: randomUUID() });
+      cv.wagner = r.id;
+      expect(r.envio).toBe('enviado');
+      const codigoWagner = codigoNo(saidas[saidas.length - 1].corpo!);
+      const outra = await vaga(34, { pessoa: p7.wagner });
+      auditoria.length = 0;
+      expect(await responderConvocacaoPagina(codigoWagner, r.id, { resposta: 'aceito' })).toEqual({ status: 200, corpo: aceitoEm(34) });
+      expect(await pessoaNaVaga(v7.wagner)).toBeNull();
+      expect(await pessoaNaVaga(outra)).toBe(p7.wagner);
+      expect(await ultimoEvento(r.id)).toMatchObject({
+        tipo: 'aceita',
+        detalhe: 'Aceito, pela página. O Wagner já estava na Escala neste turno por outra vaga: esta segue em aberto.',
+      });
+      expect(eventoAceitaJaNaEscala('pagina', 'Wagner Dobra', 'M')).toBe((await ultimoEvento(r.id)).detalhe);
+      expect(auditoria).toEqual([
+        expect.objectContaining({
+          acao: 'convocacao.responder',
+          detalhe: { resposta: 'aceito', data: D(34), ocupouOTurno: false, jaNaEscala: true },
+        }),
+      ]);
+
+      // Na corrida: a Escala põe a Yara na outra vaga numa transação ainda aberta; o "Aceito" espera atrás dela (o índice
+      // único) e, quando ela grava, a gravação da vaga da convocação desfaz só ela (savepoint) — a resposta segue anotada.
+      const r2: any = await conv.convocar(presidente(), lojaA, { alocacaoId: v7.yara, colaboradorId: p7.yara, chave: randomUUID() });
+      cv.yara = r2.id;
+      const codigoYara = codigoNo(saidas[saidas.length - 1].corpo!);
+      const outra2 = await vaga(36);
+      const c = await pool.connect();
+      let resposta: any;
+      try {
+        await c.query('begin');
+        await c.query(`update escala_alocacao set colaborador_id = $2 where id = $1`, [outra2, p7.yara]);
+        const [{ pid }] = (await c.query('select pg_backend_pid() as pid')).rows;
+        const pendente = responderConvocacaoPagina(codigoYara, r2.id, { resposta: 'aceito' });
+        expect(await presasAtras(pid, 1)).toBe(true);
+        await c.query('commit');
+        resposta = await pendente;
+      } finally {
+        await c.query('rollback').catch(() => {});
+        c.release();
+      }
+      expect(resposta).toEqual({ status: 200, corpo: aceitoEm(36) });
+      expect(await pessoaNaVaga(v7.yara)).toBeNull();
+      expect(await pessoaNaVaga(outra2)).toBe(p7.yara);
+      expect(await convocacaoDe(r2.id)).toMatchObject({ situacao: 'aceita', respondida_por: 'pagina' });
+      expect((await ultimoEvento(r2.id)).detalhe).toBe(eventoAceitaJaNaEscala('pagina', 'Yara Corrida', 'F'));
+    });
+
+    it('Pessoas › Contratação › Convocações: a lista do período com as situações contadas, a busca, o filtro e o vazio; o histórico com o prazo; fora das 24 h, o modelo aprovado', async () => {
+      await q(
+        `insert into whatsapp_template (tenant_id, nome, categoria, idioma, corpo, status) values ($1, 'convocacao_turno', 'UTILITY', 'pt_BR', $2, 'aprovado')`,
+        [T, CORPO_DO_MODELO_CONVOCACAO],
+      );
+      expect(((await conv.conferir(presidente(), lojaA, { alocacaoId: v7.vera, colaboradorId: p7.vera })) as any).aviso).toBeNull();
+      const pedidosAntes = modelosPedidos.length;
+      const antes = saidas.length;
+      const r: any = await conv.convocar(presidente(), lojaA, { alocacaoId: v7.vera, colaboradorId: p7.vera, chave: randomUUID() });
+      cv.vera = r.id;
+      expect(r).toMatchObject({ envio: 'enviado', waMe: null, motivo: null });
+      // Fora das 24 h, pelo modelo aprovado: as 7 variáveis, os dois botões e o final do link.
+      const novas = saidas.slice(antes);
+      expect(novas).toHaveLength(1);
+      const codigo = novas[0].conteudo?.botoes?.urlSufixo;
+      expect(codigo).toMatch(/^[A-Za-z0-9_-]{32}$/);
+      expect(novas[0]).toEqual({
+        tipo: 'interno',
+        tenantId: T,
+        para: num(28),
+        id: expect.any(String),
+        conteudo: {
+          modelo: 'convocacao_turno',
+          variaveis: variaveisDaConvocacao(jornada(5, r.prazo.diaUtil)),
+          botoes: { payloads: [`cv:${r.id}:a`, `cv:${r.id}:n`], urlSufixo: codigo },
+        },
+      });
+      expect(modelosPedidos.slice(pedidosAntes)).toEqual([`${T}:convocacao_aviso`]);
+
+      // A lista desta semana e da próxima: as quatro dos dias 4 a 7, uma em cada situação.
+      const l: any = await conv.listar(presidente(), lojaA, {});
+      const de = segundaDaSemana(HOJE);
+      expect(l.periodo).toEqual({ de, ate: somarDias(de, 13) });
+      expect(l.situacoes).toEqual([
+        { id: 'esperando', rotulo: 'Esperando resposta' },
+        { id: 'aceita', rotulo: 'Aceitas' },
+        { id: 'nao_aceita', rotulo: 'Não aceitas' },
+        { id: 'sem_resposta', rotulo: 'Sem resposta' },
+        { id: 'desmarcada', rotulo: 'Desmarcadas' },
+      ]);
+      expect(l.contagens).toEqual({ esperando: 1, aceita: 1, nao_aceita: 1, sem_resposta: 1, desmarcada: 0 });
+      expect(l.total).toBe(4);
+      expect(l.linhas.map((x: any) => [x.nome, x.data, x.situacao, x.rotulo.replace(/ em .*/, ' em …')])).toEqual([
+        ['Tiago Prazo', D(4), 'sem_resposta', 'Sem resposta: vale como recusa'],
+        ['Vera Lista', D(5), 'esperando', 'Esperando resposta'],
+        ['Rafael Zap', D(6), 'aceita', 'Aceita em …'],
+        ['Sara Recusa', D(7), 'nao_aceita', 'Não aceita'],
+      ]);
+      expect(l.linhas[1]).toEqual({
+        id: r.id,
+        alocacaoId: v7.vera,
+        unidadeId: lojaA,
+        colaboradorId: p7.vera,
+        nome: 'Vera Lista',
+        data: D(5),
+        inicio: '19:00',
+        fim: '03:00',
+        titulo: `Vera Lista · ${diaComAno(D(5))} · 19h às 3h`,
+        detalhe: detalheDaLinha({
+          funcao: 'Atendente de salão',
+          sexo: 'F',
+          situacao: 'esperando',
+          convocadaEm: new Date(r.convocadaEm),
+          respondidaEm: null,
+          desmarcadaEm: null,
+          diaUtil: r.prazo.diaUtil,
+          fuso: null,
+        }),
+        rotulo: 'Esperando resposta',
+        situacao: 'esperando',
+        envio: 'enviado',
+        motivoDoEnvio: null,
+        podeDesmarcar: false,
+        motivoRepeticao: null,
+        pedeMotivo: false,
+      });
+      expect(l.linhas[1].detalhe).toMatch(/^Atendente de salão · convocada .+ · responder até o fim de /);
+      expect(l.linhas[0].detalhe).toMatch(/ · o prazo terminou /);
+      expect(l.linhas[2]).toMatchObject({ podeDesmarcar: true });
+      expect(l.linhas[3]).toMatchObject({ envio: 'fora_da_janela', motivoDoEnvio: null });
+
+      // A busca (o nome e a função, sem diferença de maiúscula; o % é o caractere), o filtro e o vazio.
+      expect((await conv.listar(presidente(), lojaA, { busca: 'vera' })).linhas.map((x: any) => x.id)).toEqual([r.id]);
+      expect((await conv.listar(presidente(), lojaA, { busca: 'ATENDENTE DE' })).total).toBe(4);
+      expect(await conv.listar(presidente(), lojaA, { busca: 'zzz' })).toMatchObject({
+        total: 0,
+        linhas: [],
+        vazio: VAZIO_DAS_CONVOCACOES,
+        contagens: { esperando: 0, aceita: 0, nao_aceita: 0, sem_resposta: 0, desmarcada: 0 },
+      });
+      expect((await conv.listar(presidente(), lojaA, { busca: '%' })).total).toBe(0);
+      const so: any = await conv.listar(presidente(), lojaA, { situacao: 'aceita' });
+      expect(so.linhas.map((x: any) => x.nome)).toEqual(['Rafael Zap']);
+      expect(so.contagens).toEqual(l.contagens);
+      // "Todas as lojas": as lojas com o módulo ligado (a loja B não tem).
+      expect((await conv.listar(presidente(), null, {})).total).toBe(4);
+      // Este mês e o passado, pelo dia da loja; o período de fora, 400.
+      const ultimoDia = (mes: string) => new Date(Date.UTC(Number(mes.slice(0, 4)), Number(mes.slice(5, 7)), 0)).toISOString().slice(0, 10);
+      const mes = HOJE.slice(0, 7);
+      const passado = somarDias(`${mes}-01`, -1).slice(0, 7);
+      expect(((await conv.listar(presidente(), lojaA, { periodo: 'este_mes' })) as any).periodo).toEqual({ de: `${mes}-01`, ate: ultimoDia(mes) });
+      expect(((await conv.listar(presidente(), lojaA, { periodo: 'mes_passado' })) as any).periodo).toEqual({
+        de: `${passado}-01`,
+        ate: ultimoDia(passado),
+      });
+      expect((await erroDe(conv.listar(presidente(), lojaA, { periodo: 'ano' }))).getResponse()).toEqual({
+        message: 'periodo: "esta_e_proxima", "este_mes" ou "mes_passado".',
+        code: 'CORPO_INVALIDO',
+      });
+
+      // O histórico: mandada e o prazo (no dia útil, sem hora); o de uma que passou por tudo, na ordem do tempo.
+      const vv: any = await conv.ver(presidente(), lojaA, r.id);
+      expect(vv).toMatchObject({
+        id: r.id,
+        situacao: 'esperando',
+        pausaInicio: '21:00',
+        pausaFim: '22:00',
+        funcao: 'Atendente de salão',
+        convocadaPorNome: 'Paulo Presidente',
+        prazoRespostaEm: r.prazoRespostaEm,
+        diaUtil: r.prazo.diaUtil,
+        respondidaPor: null,
+        repeticaoSemanas: 1,
+        desmarcarMotivo: null,
+        justoMotivo: null,
+        multaCentavos: null,
+        desmarcar: null,
+      });
+      expect(vv.conferencias.map((x: any) => x.codigo)).toEqual(['antecedencia', 'contrato', 'esocial', 'aso', 'ferias', 'idade', 'piso', 'escala', 'repeticao']);
+      expect(vv.historico.map((h: any) => [h.tipo, h.texto, h.hora === '' ? 'sem hora' : 'com hora'])).toEqual([
+        ['mandada', 'Convocação mandada por Paulo Presidente (presidente), com a jornada', 'com hora'],
+        ['prazo', LINHA_DO_PRAZO, 'sem hora'],
+      ]);
+      expect(vv.historico[1].dia).toBe(diaDoHistorico(r.prazo.diaUtil));
+      expect(((await conv.ver(presidente(), lojaA, cv.pri28)) as any).historico.map((h: any) => h.tipo)).toEqual([
+        'mandada',
+        'aceita',
+        'desmarcada',
+        'prazo',
+      ]);
+      for (const [loja, id] of [
+        [lojaB, r.id],
+        [lojaA, randomUUID()],
+        [lojaA, 'abc'],
+      ] as Array<[string, string]>) {
+        const e = await erroDe(conv.ver(presidente(), loja, id));
+        expect(e).toBeInstanceOf(NotFoundException);
+        expect(e.message).toBe('Convocação não encontrada.');
+      }
+    });
+
+    it('o status da Meta: "Entregue" e "Lida" entram no histórico uma vez (também fora de ordem); o "failed" marca o envio; o servidor da loja não mexe', async () => {
+      const wamidDe = async (id: string) => String((await q(`select wamid from convocacao where id = $1`, [id]))[0].wamid);
+      const tipos = async (id: string) => (await eventosDe(id)).map((e: any) => e.tipo);
+      const wagner = await wamidDe(cv.wagner);
+      expect(wagner).toMatch(/^wamid\.f3\./);
+      expect(await tipos(cv.wagner)).toEqual(['mandada', 'aceita']);
+      // No servidor da loja, nada (as tabelas são só da nuvem).
+      process.env.EDGE_MODE = 'true';
+      try {
+        await statusDaConvocacao(db, wagner, 'delivered');
+      } finally {
+        delete process.env.EDGE_MODE;
+      }
+      expect(await tipos(cv.wagner)).toEqual(['mandada', 'aceita']);
+      // "Entregue" duas vezes: uma linha; depois "Lida" duas vezes: uma linha.
+      await statusDaConvocacao(db, wagner, 'delivered');
+      await statusDaConvocacao(db, wagner, 'delivered');
+      expect(await ultimoEvento(cv.wagner)).toEqual({ tipo: 'entregue', detalhe: 'Entregue no WhatsApp do Wagner', quem_nome: null });
+      await statusDaConvocacao(db, wagner, 'read');
+      await statusDaConvocacao(db, wagner, 'read');
+      expect(await tipos(cv.wagner)).toEqual(['mandada', 'aceita', 'entregue', 'lida']);
+      expect(await ultimoEvento(cv.wagner)).toEqual({ tipo: 'lida', detalhe: 'Lida', quem_nome: null });
+      expect((await q(`select entregue_em is not null as e, lida_em is not null as l, envio from convocacao where id = $1`, [cv.wagner]))[0]).toEqual({
+        e: true,
+        l: true,
+        envio: 'enviado',
+      });
+      // A "Lida" que chega antes da "Entregue" (fora de ordem): as duas linhas, na ordem; o status desconhecido e o wamid de
+      // fora não mexem em nada.
+      const yara = await wamidDe(cv.yara);
+      await statusDaConvocacao(db, yara, 'sent');
+      await statusDaConvocacao(db, `wamid.f3.${randomUUID()}`, 'read');
+      await statusDaConvocacao(db, yara, 'read');
+      await statusDaConvocacao(db, yara, 'delivered');
+      expect(await tipos(cv.yara)).toEqual(['mandada', 'aceita', 'entregue', 'lida']);
+      expect((await eventosDe(cv.yara))[2].detalhe).toBe('Entregue no WhatsApp da Yara');
+      // O "failed" depois do envio: o envio vira "falhou" (a tela mostra o `wa.me`); o que não estava "enviado" não muda.
+      await statusDaConvocacao(db, yara, 'failed');
+      expect(await convocacaoDe(cv.yara)).toMatchObject({ envio: 'falhou' });
+      await q(`update convocacao set envio = 'fora_da_janela' where id = $1`, [cv.wagner]);
+      await statusDaConvocacao(db, wagner, 'failed');
+      expect(await convocacaoDe(cv.wagner)).toMatchObject({ envio: 'fora_da_janela' });
+    });
+
+    it('o Mister: o turno oferecido que a pessoa recusou avisa a loja, com quem mais disse que pode (a consulta da fase 7 contra o Postgres)', async () => {
+      /** Os avisos da contratação sem a cadeia do Mister (a 419 mora no `mister-pg.teste-spec` — ERR-451): nenhum aberto. */
+      class AvisosDoTeste extends MisterAvisosService {
+        protected async abertosDaContratacao(): Promise<Set<string>> {
+          return new Set();
+        }
+        ler(so: (col: string) => ReturnType<typeof sql>, agora: Date) {
+          return this.avisosDaContratacao(so, agora);
+        }
+      }
+      const avisos = new AvisosDoTeste(db, {} as any, {} as any, new ModuloService(db, registrar));
+      const v38 = await vaga(38, { etiqueta: etqAT2 });
+      const oferta: any = await svc.oferecer(presidente(), lojaA, { alocacaoId: v38 });
+      // A Ana e o Otávio dizem que podem.
+      for (const [quem, n] of [
+        [gente.ana, 1],
+        [p7.otavio, 21],
+      ] as Array<[string, number]>) {
+        const av = await avisoDe(oferta.id, quem);
+        expect(await respostaDoTrabalhador(db, { tenantId: T, telefone: num(n), toque: `of:${av.id}:p` })).toMatchObject({ tratou: true });
+      }
+      const daEmpresa = (t: string) => (col: string) => sql`and ${sql.raw(col)} in (${sql`${t}::uuid`})`;
+      // Meio-dia na loja (os avisos de contratação saem das 8h em diante).
+      const agora = new Date(`${HOJE}T15:00:00.000Z`);
+      const doTurno = async (t = T) =>
+        (await avisos.ler(daEmpresa(t), agora)).filter((s: any) => s.tipo === 'turno_sem_gente' && s.dados?.ofertaId === oferta.id);
+      // Oferecido, sem convocação, longe do último dia de convocar: ainda não avisa.
+      expect(await doTurno()).toEqual([]);
+      // Convocado e esperando a resposta: não avisa.
+      const r: any = await conv.convocar(presidente(), lojaA, { alocacaoId: v38, colaboradorId: p7.otavio, chave: randomUUID() });
+      expect(await doTurno()).toEqual([]);
+      // O Otávio não aceita: o aviso diz quem recusou e quem mais disse que pode (a Ana; ele, que recusou, não).
+      expect(await respostaDoTrabalhador(db, { tenantId: T, telefone: num(21), toque: `cv:${r.id}:n` })).toMatchObject({ tratou: true });
+      const [{ em }] = await q(`select respondida_em as em from convocacao where id = $1`, [r.id]);
+      const hora = horaNoFusoDaLoja(new Date(em), null);
+      const s = await doTurno();
+      expect(s).toHaveLength(1);
+      expect(s[0]).toMatchObject({
+        tenantId: T,
+        unidadeId: lojaA,
+        tipo: 'turno_sem_gente',
+        titulo: 'Turno sem gente · loja Centro',
+        chave: `oferta:${oferta.id}:recusa:${r.id}`,
+        detalhe:
+          `${diaCurto(D(38))}, 19h às 3h · atendente de salão.\nO Otávio não aceitou a convocação (${hora}). Ana Lima também disse que ` +
+          `pode. Dá para convocar até ${diaCurto(D(35))}; depois, o turno segue em aberto na Escala.`,
+        dados: { ofertaId: oferta.id, convocacaoId: r.id, marco: 'antes' },
+      });
+      // Outra empresa no filtro: nada desta; e o turno preenchido na Escala deixa de avisar.
+      expect(await doTurno(T2)).toEqual([]);
+      await q(`update escala_alocacao set colaborador_id = $2 where id = $1`, [v38, gente.ana]);
+      expect(await doTurno()).toEqual([]);
     });
   });
 });

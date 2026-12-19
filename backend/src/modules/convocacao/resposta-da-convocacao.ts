@@ -3,6 +3,7 @@ import { repetirNoImpasse } from '../../common/repetir-no-impasse';
 import type { AuditoriaService } from '../auditoria/auditoria.service';
 import {
   eventoAceita,
+  eventoAceitaJaNaEscala,
   eventoNaoAceita,
   FRASE_CONVOCACAO_DESMARCADA,
   FRASE_PRAZO_TERMINOU,
@@ -90,18 +91,47 @@ export async function responderConvocacao(
       if (!g) return { estado: 'prazo_passou' as const, situacao: 'sem_resposta', ocupou: false, frase: FRASE_PRAZO_TERMINOU };
 
       let ocupou = false;
+      // A pessoa que a Escala já pôs no MESMO dia e turno por outra vaga (depois da convocação): o índice único da Escala
+      // (`uq_escala_alocacao_negocio`) não deixa a mesma pessoa em duas vagas do turno — a desta convocação segue em aberto.
+      let jaNaEscala = false;
       // O "Não aceito" com o turno que não está mais em aberto (excluído da Escala, ou com outra pessoa): o histórico não diz
       // que ele "volta a ficar em aberto".
       let turnoEmAberto = false;
       if (nova === 'aceita' && c.alocacao_id) {
-        const [a] = linhas(
-          await tx.execute(sql`
-            update escala_alocacao set colaborador_id = ${p.colaboradorId}::uuid, updated_at = now()
-             where id = ${c.alocacao_id}::uuid and tenant_id = ${p.tenantId}::uuid
-               and colaborador_id is null and deleted_at is null and status = 'ativa'
-            returning id`),
-        );
-        ocupou = !!a;
+        // A conferência no `where` cobre o caso de sempre (a outra vaga gravada antes); o SAVEPOINT, a corrida — a outra
+        // gravação no mesmo instante passa no `not exists` e o índice recusa (23505) depois de esperar por ela: desfaz só esta
+        // gravação e a resposta segue (ERR-1823; sem ele, a transação abortava e a pessoa recebia 500).
+        try {
+          const [a] = await tx.transaction(async (sp: any) =>
+            linhas(
+              await sp.execute(sql`
+                update escala_alocacao a set colaborador_id = ${p.colaboradorId}::uuid, updated_at = now()
+                 where a.id = ${c.alocacao_id}::uuid and a.tenant_id = ${p.tenantId}::uuid
+                   and a.colaborador_id is null and a.deleted_at is null and a.status = 'ativa'
+                   and not exists (
+                     select 1 from escala_alocacao o
+                      where o.tenant_id = a.tenant_id and o.unidade_id = a.unidade_id and o.data = a.data
+                        and o.turno_id = a.turno_id and o.colaborador_id = ${p.colaboradorId}::uuid and o.deleted_at is null)
+                returning a.id`),
+            ),
+          );
+          ocupou = !!a;
+        } catch (e: any) {
+          if ((e?.code ?? e?.cause?.code) !== '23505') throw e;
+        }
+        if (!ocupou) {
+          const [j] = linhas(
+            await tx.execute(sql`
+              select exists (
+                select 1 from escala_alocacao a
+                  join escala_alocacao o on o.tenant_id = a.tenant_id and o.unidade_id = a.unidade_id and o.data = a.data
+                                        and o.turno_id = a.turno_id and o.id <> a.id
+                 where a.id = ${c.alocacao_id}::uuid and a.tenant_id = ${p.tenantId}::uuid
+                   and a.colaborador_id is null and a.deleted_at is null and a.status = 'ativa'
+                   and o.colaborador_id = ${p.colaboradorId}::uuid and o.deleted_at is null) as ja`),
+          );
+          jaNaEscala = j?.ja === true;
+        }
       } else if (nova === 'nao_aceita' && c.alocacao_id) {
         const [a] = linhas(
           await tx.execute(sql`
@@ -114,7 +144,13 @@ export async function responderConvocacao(
       await tx.execute(sql`
         insert into convocacao_evento (tenant_id, convocacao_id, tipo, quem, quem_nome, detalhe)
         values (${p.tenantId}::uuid, ${c.id}::uuid, ${nova}, ${p.colaboradorId}::uuid, ${String(c.nome ?? '').trim() || null},
-                ${nova === 'aceita' ? eventoAceita(p.origem, c.nome, c.sexo, ocupou) : eventoNaoAceita(p.origem, turnoEmAberto)})`);
+                ${
+                  nova === 'nao_aceita'
+                    ? eventoNaoAceita(p.origem, turnoEmAberto)
+                    : jaNaEscala
+                      ? eventoAceitaJaNaEscala(p.origem, c.nome, c.sexo)
+                      : eventoAceita(p.origem, c.nome, c.sexo, ocupou)
+                })`);
       if (p.auditoria)
         await p.auditoria.registrarNaTransacao(tx, {
           tenantId: p.tenantId,
@@ -126,7 +162,12 @@ export async function responderConvocacao(
           acao: 'convocacao.responder',
           entidadeTipo: 'convocacao',
           entidadeId: String(c.id),
-          detalhe: { resposta: p.resposta, data: turno.data, ocupouOTurno: nova === 'aceita' ? ocupou : undefined },
+          detalhe: {
+            resposta: p.resposta,
+            data: turno.data,
+            ocupouOTurno: nova === 'aceita' ? ocupou : undefined,
+            ...(jaNaEscala ? { jaNaEscala: true } : {}),
+          },
           origem: p.origem,
         });
       return { estado: 'anotada' as const, situacao: nova, ocupou, frase: fraseDaRespostaDaConvocacao(p.resposta, turno) };
