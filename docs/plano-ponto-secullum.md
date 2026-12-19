@@ -6,6 +6,11 @@ Secullum esperam o envio pelo dono
 Versão 1.1 · 19/12/2026 · a decisão do dono (a Secullum com o relógio que a loja já tem, seção 0A), o Blue da Portaria 1510
 conferido pelas fontes oficiais, a PS-12 (a recomendada, para o dono aprovar) e o servidor da fase P1 no ramo (seção 14)
 
+Versão 1.2 · 19/12/2026 · o protótipo da P1 (`mockups/regem-ponto-secullum.html`) APROVADO pelo dono com as recomendadas,
+PS-1 a PS-12 (também a PS-12) — "2 aprovado"; as telas da P1 no ramo `feat/ponto-secullum-telas` (o cartão, a ligação, o
+Ponto, as Pessoas na Secullum e o Console); a parte 2 do servidor (PS-4, PS-5 e PS-11) no fim deste plano, e as telas
+dela no mesmo ramo das telas (o terminal e o "Meu ponto" com o aviso, e as marcações não gravadas na gestão)
+
 > Versão 2.1 do plano dos agentes da DMS (decisões D-AG-80 a D-AG-85, mesma numeração). Público: a DMS. Os termos técnicos
 > (API, NSR, AFD, AEJ, REP-P) ficam aqui de propósito; o que a loja vê está na seção 8, em linguagem de dono. Fontes lidas em
 > 15/12/2026, na lista do fim. [confirmar] = sem fonte confiável; [proposta] = sugestão nossa; exemplo inventado leva

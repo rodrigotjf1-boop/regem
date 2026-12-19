@@ -3,7 +3,7 @@
 # 10/11/2026, a 24.22.3: HTTP/2, HTTP e TLS); antes, a 24.22.1 do boletim de 21/10/2026 (Brotli e as
 # autoridades da eMudhra). O Node 20 saiu de suporte e não recebe correção.
 # ---- build ----
-FROM node:24.24.0-alpine AS build
+FROM node:24.24.0-alpine@sha256:deb5d6677935319519001805859a80efb24b45a7e9e291f574809f3b938eba6f AS build
 WORKDIR /app
 # O .npmrc vai junto com o package.json, antes do npm ci: a imagem instala com a mesma política de peças do CI (script
 # de instalação só o revisado no "allowScripts" do package.json; nada de git nem de endereço solto) — AG0, A45.
@@ -24,7 +24,7 @@ ENV NEXT_PUBLIC_EDGE_INSTALLER_URL=$NEXT_PUBLIC_EDGE_INSTALLER_URL
 RUN npm run build
 
 # ---- runtime (Next.js standalone) ----
-FROM node:24.24.0-alpine
+FROM node:24.24.0-alpine@sha256:deb5d6677935319519001805859a80efb24b45a7e9e291f574809f3b938eba6f
 WORKDIR /app
 ENV NODE_ENV=production
 # Necessário para o server standalone aceitar conexões do proxy do Dokploy.

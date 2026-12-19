@@ -33,6 +33,7 @@ dependencies:
   latlong2: ^0.9.1
   # Os avisos do atendimento no celular (mig 391): o mesmo pacote do app de atendimento (avisos locais, sem Firebase).
   flutter_local_notifications: ^22.3.3
+  material_ui: 1.14.0
 
 dev_dependencies:
   flutter_test:
