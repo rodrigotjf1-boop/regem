@@ -1,7 +1,8 @@
 # Separação por empresa dentro do banco (Row-Level Security)
 
-> Status: **o mecanismo da etapa E1 está no código e desligado** (AG0, A18; decisão D-AG-57: por etapas, com teste em
-> cada uma). Nada muda em produção enquanto as duas variáveis abaixo não estiverem preenchidas. Objetivo: o filtro por
+> Status: **o mecanismo das etapas E1 e E2 está no código e desligado**, e o laboratório da E2 aprovou o portão (AG0,
+> A18; decisão D-AG-57: por etapas, com teste em cada uma). Nada muda em produção enquanto as duas variáveis abaixo não
+> estiverem preenchidas. Objetivo: o filtro por
 > empresa que o código faz em toda consulta ganha uma segunda conferência, no próprio banco.
 
 ## Contexto
@@ -23,11 +24,15 @@ gruda entre comandos: a empresa só pode ser fixada **dentro de uma transação*
    empresa no contexto para o db do papel sem bypass, e todo o resto (rotinas, console da distribuição, sync do servidor
    da loja, webhooks, portas de aparelho, guardas) para o db de sempre. Nenhum serviço muda.
 4. **O pool com a empresa** [`pool-com-empresa.ts`](../backend/src/db/pool-com-empresa.ts):
-   - a consulta solta vira uma transação curta: `begin; set_config(...)` numa ida só, a consulta e o `commit`;
+   - a consulta solta vai **numa ida só** (desde a E2): o `set_config` e a consulta no mesmo lote do protocolo
+     estendido, com um `Sync` só no fim. Tudo o que vem antes do `Sync` é uma transação implícita: a empresa vale para a
+     consulta e acaba com ela, e a falha da consulta desfaz o lote inteiro. A consulta com nome preparado, com mais de
+     um comando no texto (o protocolo estendido não aceita), que abre ou fecha transação ou que lê em páginas vai pelo
+     jeito da E1: `begin; set_config(...)` numa ida, a consulta e o `commit`;
    - a transação do Drizzle (`db.transaction`) recebe o `set_config` na mesma ida do `begin` dela;
    - sem a empresa no contexto, a consulta recusa **antes** de pegar a conexão (nunca roda sem a empresa, e a recusa
      nunca deixa uma conexão emprestada);
-   - a empresa vale só até o `commit`: a próxima entrega da mesma conexão não herda a anterior.
+   - a empresa vale só até o fim do lote ou o `commit`: a próxima entrega da mesma conexão não herda a anterior.
 5. **As políticas** (mig 191, `TO regem_rls`): `tenant_isolation` nas tabelas com `tenant_id`, `app_global_read` nas
    sem. A etapa E3 as refaz com `nullif(current_setting('app.tenant', true), '')::uuid` (a conexão que volta ao pool
    fica com a variável vazia, e `''::uuid` dá erro) e com a lista das tabelas que a tela lê sem empresa.
@@ -40,7 +45,7 @@ sem bypass do próprio teste) e em [`rls.interceptor.spec.ts`](../backend/src/au
 | Etapa | O que faz | Muda a produção? |
 |---|---|---|
 | **E1** | O mecanismo acima, desligado | Não |
-| **E2** | As suítes com Postgres de dinheiro, documento e pessoa pelo caminho novo, num banco como o do CI; a latência extra medida | Não |
+| **E2** | O laboratório (abaixo): o app inteiro pelo caminho novo num banco como o do CI, as gravações de dinheiro, documento e pessoa, toda rota GET sem parâmetro e a latência medida; a consulta solta numa ida só. **Feita em 19/12/2026, portão aprovado** | Não |
 | **E3** | O papel `regem_rls`, a mig nova das políticas e as duas variáveis, só com a empresa de avaliação na lista | Só a empresa de avaliação |
 | **E4** | A loja piloto e depois todas (`RLS_EMPRESAS`) | Sim, por empresa |
 | **E5** | As rotinas e o sync por empresa, uma área por vez | Sim, por área |
@@ -60,6 +65,76 @@ As conferências da E2, antes de pôr qualquer empresa na lista:
 - **`this.db` dentro de `db.transaction`.** Fora a regra de sempre (tudo pelo `tx`), no caminho com a empresa a consulta
   solta de dentro da transação pega OUTRA conexão do mesmo pool; o tamanho do pool do papel sem bypass segue o do
   pool de sempre.
+
+## Relatório da E2 (19/12/2026)
+
+### Como foi medido
+
+O laboratório [`laboratorio-rls.lab.spec.ts`](../backend/src/db/laboratorio-rls.lab.spec.ts) (pulado no CI; roda com
+`LAB_RLS_URL` = um banco local montado como o do CI, com todas as migrations, e `LAB_RLS_SAIDA` = o arquivo do relatório):
+
+1. Cria um papel **sem bypass** só do teste (some no fim) e põe política em **todas** as tabelas, com a expressão da E3
+   (`nullif(current_setting('app.tenant', true), '')::uuid`).
+2. Sobe o app inteiro (o `AppModule`, com as rotinas desligadas e a rede de fora bloqueada) e cria duas empresas pelo
+   cadastro de verdade. A empresa A passa pelo caminho novo; a B, pelo de sempre.
+3. As duas rodam o assistente do ramo e 13 gravações de dinheiro, documento e pessoa: fornecedor, conta a pagar e o
+   pagamento, conta a receber e o recebimento, pessoa, desperdício, documento, a publicação e a ciência, checklist e
+   item, e a abertura do caixa de entregas.
+4. Chama **toda rota GET sem parâmetro** três vezes com a empresa A — sem a separação, com ela e sem de novo —, cada vez
+   com uma sessão nova. A resposta igual nas duas sem a separação e diferente com ela seria do caminho.
+5. Toda leitura feita pelo caminho novo roda de novo pelo de sempre: se o de sempre devolve mais linhas, a tela
+   dependia de linha de outra empresa. Ficam de fora só as leituras que travam ou mexem em algo (repeti-las por outra
+   conexão esperaria a primeira).
+6. Conta as idas ao banco de cada pedido e mede o tempo de cada rota nos dois caminhos (3 vezes cada, em ordem
+   alternada), sem ida simulada e com uma ida simulada em cada consulta.
+
+### O que deu
+
+| Item | Resultado |
+|---|---|
+| Rotas GET chamadas | 466 (de 581; as 115 com parâmetro ficam para as suítes de cada área) |
+| Mesma resposta nos dois caminhos | 452 |
+| Instáveis (mudam entre as duas rodadas **sem** a separação) | 14, todas da porta de integração: não são do caminho |
+| Situação diferente / erro 5xx só com a separação | 0 / 0 |
+| Leitura que dependia de linha de outra empresa | 0 |
+| Recusa do banco (permissão, política) | 0 |
+| Consulta sem a empresa dentro de um pedido com ela | 0 |
+| Assistente e as 13 gravações | 201 em todas, nos dois caminhos |
+| Leituras não repetidas (travam ou mexem em algo) | 15 |
+
+### A latência e a correção
+
+Na primeira medida, com a consulta solta da E1 (três idas), o pedido com a separação fazia +2 idas no p50 e +12 no p95,
+e com a ida simulada o p95 foi de 110 para 254 ms (+131%): **reprovado** no portão. A correção é a consulta solta numa
+ida só (item 4 de "Como funciona"). Medido de novo, em duas rodadas:
+
+| Ida simulada por consulta | p95 sem a separação | p95 com a separação | Piora no p95 |
+|---|---|---|---|
+| nenhuma | 16,5 ms | 17,5 ms | +6% |
+| 2 ms | 110,8 ms | 111,4 ms | +0,5% |
+| 5 ms | 110,6 ms | 110,3 ms | −0,3% |
+
+As idas extras por pedido ficaram em 0 no p50 e no p95. **Portão aprovado**: a piora no p95 fica abaixo de 10% e não há
+falha de permissão aberta.
+
+Limites da medida:
+
+- O relógio do Windows tem passo de ~15 ms, por isso 2 e 5 ms dão o mesmo tempo. A conclusão vale porque, nos dois
+  casos, a ida pesa mais que o resto do pedido.
+- A ida real da API ao pooler não foi medida aqui; ela só aumenta o peso de cada ida, e as idas são as mesmas.
+- A contagem do caminho de sempre perde a consulta que esperou conexão: o pg-pool a atende no contexto de quem devolveu a
+  conexão. Por isso a rota com muitas leituras em paralelo aparece com idas a mais no caminho novo (no máximo 14); as
+  consultas são as mesmas.
+
+### Medir de novo
+
+```bash
+# um banco local vazio, com todas as migrations (como o do CI), e depois:
+LAB_RLS_URL=postgres://…/regem_lab LAB_RLS_SAIDA=/caminho/relatorio.json \
+  npx jest src/db/laboratorio-rls.lab.spec.ts --runInBand --forceExit
+```
+
+O laboratório recusa um banco que não seja local nem chamado `regem_…`.
 
 ## Runbook da E3 (encenado, reversível)
 
