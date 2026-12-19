@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 // Paleta Regem (a mesma do app do entregador e da tela): dourado = ação primária, navy = tinta, base clara, verde = ok.
 const kOuro = Color(0xFFE2A340);
