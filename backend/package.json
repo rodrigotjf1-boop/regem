@@ -83,7 +83,7 @@
       "glob": "10.5.0"
     },
     "external-editor": {
-      "tmp": "0.2.6"
+      "tmp": "0.2.7"
     },
     "@angular-devkit/core": {
       "picomatch": "4.0.4"
