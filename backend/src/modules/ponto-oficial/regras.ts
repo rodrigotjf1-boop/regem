@@ -1,5 +1,6 @@
 import { instanteDoRelogio } from '../../common/relogio-no-fuso';
 import { somarDias } from '../../common/data';
+import type { TipoDoRelogio as TipoDoRelogioOuNulo } from '../../common/ponto-oficial-leitura';
 import { COLUNAS_DO_CARTAO, type CelulaDoCartao } from './secullum-cliente';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -10,7 +11,8 @@ import { COLUNAS_DO_CARTAO, type CelulaDoCartao } from './secullum-cliente';
 
 export type TipoDaBatida = 'entrada' | 'saida_intervalo' | 'volta' | 'saida';
 export type SituacaoDoCartao = 'lido' | 'incompleto' | 'sem_batida' | 'nao_lido';
-export type TipoDoRelogio = 'rep_c_1510' | 'rep_c_671' | 'rep_p' | 'rep_a';
+/** O tipo do relógio de uma loja ligada (sem o nulo do contrato em `common/ponto-oficial-leitura.ts`). */
+export type TipoDoRelogio = NonNullable<TipoDoRelogioOuNulo>;
 export const TIPOS_DE_RELOGIO: readonly TipoDoRelogio[] = ['rep_c_1510', 'rep_c_671', 'rep_p', 'rep_a'];
 
 export interface BatidaDoCartao {
