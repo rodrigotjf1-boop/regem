@@ -9,9 +9,33 @@ import {
   setToken,
 } from '@/lib/api';
 import { conferirPin, estadoDoServidor, falhaDoServidor } from './pin-do-ponto';
+import { hojeNaLoja } from '@/lib/hoje-na-loja';
+import { bloqueioDaLoja, bloqueioDaRecusa, pontoNaLoja, type BloqueioDoPonto, type MarcacaoNaoGravada } from '@/lib/ponto-oficial';
+import { AvisoNoTerminal, NaoGravadasNoTerminal } from '@/components/ponto-oficial/aviso-no-terminal';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 const CFG_KEY = 'regen_terminal';
+// O último aviso do ponto oficial que o PIN trouxe (PS-4), guardado no aparelho como o pareamento: a tela de descanso o mostra
+// também depois de recarregar a página. É um aviso de tela, não dado de negócio; vale só para a loja pareada e o próximo PIN
+// atualiza (ou apaga).
+const AVISO_KEY = 'regen_terminal_aviso';
+function lerAvisoGuardado(unidadeId: string): BloqueioDoPonto | null {
+  try {
+    const a = JSON.parse(localStorage.getItem(AVISO_KEY) ?? 'null');
+    if (!a || a.unidadeId !== unidadeId) return null;
+    return bloqueioDaLoja(pontoNaLoja({ codigo: a.codigo, frase: a.frase, pontoNaSecullumDesde: a.desde }));
+  } catch {
+    return null;
+  }
+}
+function guardarAviso(unidadeId: string, b: BloqueioDoPonto | null) {
+  try {
+    if (b) localStorage.setItem(AVISO_KEY, JSON.stringify({ unidadeId, codigo: b.codigo, frase: b.frase, desde: b.desde }));
+    else localStorage.removeItem(AVISO_KEY);
+  } catch {
+    /* sem o aparelho guardar, o aviso fica só até recarregar */
+  }
+}
 
 const PUNCH = [
   { tipo: 'entrada', label: 'ENTRADA', sub: 'Início da jornada', primary: true },
@@ -67,6 +91,13 @@ export default function TerminalPontoPage() {
   const [comp, setComp] = useState<any>(null);
   const [erro, setErro] = useState('');
   const [recentes, setRecentes] = useState<any[]>([]);
+  // O ponto oficial (PS-4): o terminal não tem leitura antes do PIN (o pareamento guarda só a loja). A resposta do PIN diz se a
+  // loja bate o ponto na Secullum (ou saiu dela com o ponto do Regem desligado) — o aviso entra no lugar dos botões — e as
+  // marcações da pessoa guardadas sem internet que não foram gravadas. A tela de descanso guarda o último aviso (só na memória
+  // da página) e mantém o PIN à mão: o próximo PIN atualiza. A recusa 409 da marcação também liga o aviso.
+  const [bloqueio, setBloqueio] = useState<BloqueioDoPonto | null>(null);
+  const [ultimoBloqueio, setUltimoBloqueio] = useState<BloqueioDoPonto | null>(null);
+  const [naoGravadas, setNaoGravadas] = useState<MarcacaoNaoGravada[]>([]);
   const [countdown, setCountdown] = useState(6);
   const cdRef = useRef<any>(null);
 
@@ -86,7 +117,11 @@ export default function TerminalPontoPage() {
   useEffect(() => {
     try {
       const raw = localStorage.getItem(CFG_KEY);
-      if (raw) setCfg(JSON.parse(raw));
+      if (raw) {
+        const c = JSON.parse(raw);
+        setCfg(c);
+        if (c?.unidadeId) setUltimoBloqueio(lerAvisoGuardado(c.unidadeId));
+      }
     } catch {
       /* ignore */
     }
@@ -134,6 +169,8 @@ export default function TerminalPontoPage() {
     setComp(null);
     setErro('');
     setComFoto(false); // consentimento é por sessão de marcação
+    setBloqueio(null);
+    setNaoGravadas([]);
   }, []);
 
   // Liga/desliga a câmera conforme o consentimento, na tela de marcação.
@@ -200,6 +237,8 @@ export default function TerminalPontoPage() {
   }
   function desparear() {
     localStorage.removeItem(CFG_KEY);
+    guardarAviso('', null);
+    setUltimoBloqueio(null);
     clearToken();
     setCfg(null);
   }
@@ -231,6 +270,15 @@ export default function TerminalPontoPage() {
       matricula: res.matricula,
       colaboradorId: res.user?.colaboradorId,
     });
+    // A loja do terminal no ponto oficial: "não leu" (os dois nulos) não muda o último aviso nem tira os botões.
+    const p = pontoNaLoja(res);
+    const b = bloqueioDaLoja(p);
+    setBloqueio(b);
+    if (p.pontoNaSecullum !== null || p.pontoDoRegemDesligado !== null) {
+      setUltimoBloqueio(b);
+      guardarAviso(cfg!.unidadeId, b);
+    }
+    setNaoGravadas(p.marcacoesNaoGravadas);
     setStep('emp');
     setPin('');
   }
@@ -267,6 +315,8 @@ export default function TerminalPontoPage() {
       const c: any = await api.marcarPonto({
         tipo,
         origem: 'terminal',
+        // A loja pareada (o contrato da parte 2, PS-4): a porta confere o ponto oficial e o módulo pela loja do terminal.
+        unidadeId: cfg!.unidadeId,
         fotoRef,
         consentimentoLgpd,
       });
@@ -290,6 +340,14 @@ export default function TerminalPontoPage() {
         });
       }, 1000);
     } catch (err) {
+      // A loja passou a bater o ponto na Secullum (ou saiu dela com o ponto desligado): o aviso no lugar dos botões.
+      const recusa = bloqueioDaRecusa(err);
+      if (recusa) {
+        setBloqueio(recusa);
+        setUltimoBloqueio(recusa);
+        guardarAviso(cfg!.unidadeId, recusa);
+        return;
+      }
       if (falhaDoServidor(err)) anotarServidor(false); // a marcação não chegou: o topo não segue "online"
       setErro(err instanceof Error ? err.message : 'Erro ao marcar');
     }
@@ -435,7 +493,12 @@ export default function TerminalPontoPage() {
           </p>
 
           {step === 'pin' && (
-            <div>
+            <div className="flex flex-col items-center">
+              {ultimoBloqueio && (
+                <div className="mb-5 w-full">
+                  <AvisoNoTerminal bloqueio={ultimoBloqueio} compacto />
+                </div>
+              )}
               <div className="mb-5 flex justify-center gap-3">
                 {[0, 1, 2, 3, 4, 5].map((i) => (
                   <span
@@ -483,7 +546,7 @@ export default function TerminalPontoPage() {
               </div>
               {erro && <p className="mt-4 text-sm text-[#FF5A4E]">{erro}</p>}
               <p className="mt-4 text-xs text-[#8FAABB]">
-                Digite seu PIN (4 a 6 dígitos)
+                {ultimoBloqueio ? 'Digite seu PIN para conferir as suas marcações guardadas' : 'Digite seu PIN (4 a 6 dígitos)'}
               </p>
             </div>
           )}
@@ -499,6 +562,17 @@ export default function TerminalPontoPage() {
                   Matrícula {colab.matricula}
                 </p>
               )}
+              {naoGravadas.length > 0 && (
+                <div className="mt-3 flex w-full justify-center">
+                  <NaoGravadasNoTerminal lista={naoGravadas} nome={colab.nome ?? null} hoje={hojeNaLoja()} />
+                </div>
+              )}
+              {bloqueio ? (
+                <div className="mt-3 flex w-full justify-center">
+                  <AvisoNoTerminal bloqueio={bloqueio} />
+                </div>
+              ) : (
+              <>
               <label className="mt-3 flex items-center gap-2 text-sm text-[#8FAABB]">
                 <input
                   type="checkbox"
@@ -550,13 +624,15 @@ export default function TerminalPontoPage() {
                   </button>
                 ))}
               </div>
+              </>
+              )}
               {erro && <p className="mt-3 text-sm text-[#FF5A4E]">{erro}</p>}
               <button
                 type="button"
                 onClick={voltarPin}
                 className="mt-4 text-sm text-[#8FAABB] underline"
               >
-                Não sou eu · voltar
+                {bloqueio ? 'Voltar' : 'Não sou eu · voltar'}
               </button>
             </div>
           )}

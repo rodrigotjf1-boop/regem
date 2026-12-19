@@ -1,4 +1,5 @@
 import { ehServidorLocal } from '../common/modo';
+import { situacaoDoPontoParaATela } from '../common/ponto-na-secullum';
 import { SESSAO_SO_DO_PONTO } from './sessao-do-ponto';
 import {
   BadRequestException,
@@ -56,6 +57,7 @@ type CadastroPayload = {
 import { RegisterDto } from './dto/register.dto';
 import { LoginDto } from './dto/login.dto';
 import { PinLoginDto } from './dto/pin-login.dto';
+import { PIN_IGUAL_AO_DE_OUTRA, quemTemOPin } from './pin-da-empresa';
 import { AuthUser } from './auth-user';
 import { PERFIS_PADRAO, perfilPadrao, podeAcessar, type Permissoes } from './permissoes';
 
@@ -490,14 +492,31 @@ export class AuthService {
   }
 
   // Login por PIN em terminal compartilhado. A unidade resolve o tenant;
-  // procura o colaborador do tenant cujo pin_hash confere.
+  // procura a pessoa do tenant cujo pin_hash confere — uma só (A17: com duas, recusa).
   async pinLogin(dto: PinLoginDto) {
     const [uni] = await this.db
       .select({ tenantId: unidade.tenantId })
       .from(unidade)
       .where(eq(unidade.id, dto.unidadeId));
     if (!uni) throw new UnauthorizedException('Unidade inválida');
-    return this.pinNaFila(`loja:${dto.unidadeId}`, () => this.pinLoginNaVez(dto, uni.tenantId));
+    const sessao = await this.pinNaFila(`loja:${dto.unidadeId}`, () => this.pinLoginNaVez(dto, uni.tenantId));
+    // PS-4 (parte 2 do ponto oficial): a resposta do PIN é a leitura que o terminal JÁ faz antes de marcar (a sessão do PIN só
+    // abre a marcação e a foto) — leva a situação do ponto da LOJA DO TERMINAL (a marca "ponto oficial" desce também para o
+    // servidor da loja sem internet) e as marcações DESTA pessoa que não foram gravadas. Fora da fila do PIN da loja; nunca
+    // derruba o PIN (o que não leu volta nulo; a porta da marcação confere de novo).
+    const ponto = await situacaoDoPontoParaATela(this.db, uni.tenantId, dto.unidadeId, sessao.user?.colaboradorId, (e: any) =>
+      this.log.warn(`PIN: a situação do ponto oficial da loja não leu: ${e?.message ?? e}`),
+    );
+    return {
+      ...sessao,
+      pontoNaSecullum: ponto.pontoNaSecullum,
+      pontoNaSecullumDesde: ponto.pontoNaSecullumDesde,
+      pontoDoRegemDesligado: ponto.pontoDoRegemDesligado,
+      codigoDoPonto: ponto.codigo,
+      fraseDoPonto: ponto.frase,
+      marcacoesNaoGravadas: ponto.marcacoesNaoGravadas,
+      marcacoesNaoGravadasLidas: ponto.marcacoesNaoGravadasLidas,
+    };
   }
 
   /** Uma conferência de PIN de cada vez por loja ou aparelho (ver `PIN_FILA`); a fila cheia responde 429 na hora. */
@@ -546,32 +565,38 @@ export class AuthService {
         ),
       );
 
-    for (const c of candidatos) {
-      if (c.pinHash && (await bcrypt.compare(dto.pin, c.pinHash))) {
-        if (c.status === 'bloqueado') {
-          throw new ForbiddenException('Acesso bloqueado. Fale com o presidente/C&O.');
-        }
-        const nivel = c.perfilNivel ?? c.funcaoCategoria ?? 'execucao';
-        const permissoes =
-          (c.permissoes as Permissoes) ?? perfilPadrao(nivel).permissoes;
-        const esc = await this.escopo(c.funcaoId);
-        // A sessão do PIN é SEMPRE a do terminal de ponto: só marca o ponto e envia a foto, na nuvem e no servidor da
-        // loja, para qualquer nível (A-03 e a segunda rodada; ver `sessao-do-ponto.ts`).
-        const base = this.assinar(
-          {
-            colaboradorId: c.id,
-            tenantId: c.tenantId,
-            categoria: nivel,
-            setorId: esc.setorId,
-            unidadeId: c.unidadeId ?? esc.unidadeId,
-            permissoes,
-            nome: c.nome,
-            funcaoNome: c.funcaoNome,
-          },
-          { so: SESSAO_SO_DO_PONTO },
-        );
-        return { ...base, nome: c.nome, matricula: c.matricula ?? null };
+    // O PIN é único por pessoa na empresa (A17, `pin-da-empresa.ts`): compara com TODAS as pessoas. Com duas, o PIN não
+    // diz de quem é a marcação (Portaria 671): recusa, e quem precisa trocar fala com o gerente.
+    const achadas = await quemTemOPin(candidatos, dto.pin);
+    if (achadas.length > 1) {
+      await this.registrarPinRepetido(uni.tenantId, dto.unidadeId, 'unidade', dto.unidadeId, achadas);
+      throw new ForbiddenException(PIN_IGUAL_AO_DE_OUTRA);
+    }
+    const c = achadas[0];
+    if (c) {
+      if (c.status === 'bloqueado') {
+        throw new ForbiddenException('Acesso bloqueado. Fale com o presidente/C&O.');
       }
+      const nivel = c.perfilNivel ?? c.funcaoCategoria ?? 'execucao';
+      const permissoes =
+        (c.permissoes as Permissoes) ?? perfilPadrao(nivel).permissoes;
+      const esc = await this.escopo(c.funcaoId);
+      // A sessão do PIN é SEMPRE a do terminal de ponto: só marca o ponto e envia a foto, na nuvem e no servidor da
+      // loja, para qualquer nível (A-03 e a segunda rodada; ver `sessao-do-ponto.ts`).
+      const base = this.assinar(
+        {
+          colaboradorId: c.id,
+          tenantId: c.tenantId,
+          categoria: nivel,
+          setorId: esc.setorId,
+          unidadeId: c.unidadeId ?? esc.unidadeId,
+          permissoes,
+          nome: c.nome,
+          funcaoNome: c.funcaoNome,
+        },
+        { so: SESSAO_SO_DO_PONTO },
+      );
+      return { ...base, nome: c.nome, matricula: c.matricula ?? null };
     }
 
     // Falha: registra na auditoria (alimenta o lockout e a trilha).
@@ -623,8 +648,13 @@ export class AuthService {
       .leftJoin(funcao, eq(colaborador.funcaoId, funcao.id))
       .leftJoin(perfilAcesso, eq(colaborador.perfilAcessoId, perfilAcesso.id))
       .where(and(eq(colaborador.tenantId, ap.tenantId), isNotNull(colaborador.pinHash), isNull(colaborador.deletedAt)));
-    for (const c of candidatos) {
-      if (!c.pinHash || !(await bcrypt.compare(String(pin), c.pinHash))) continue;
+    // O PIN é único por pessoa na empresa (A17): compara com TODAS — com duas, o PIN não diz de quem é o perfil: recusa.
+    const achadas = await quemTemOPin(candidatos, String(pin));
+    if (achadas.length > 1) {
+      await this.registrarPinRepetido(ap.tenantId, ap.unidadeId, 'equipamento', ap.id, achadas);
+      throw new ForbiddenException(PIN_IGUAL_AO_DE_OUTRA);
+    }
+    for (const c of achadas) {
       if (c.status === 'bloqueado') throw new ForbiddenException('Acesso bloqueado. Fale com o presidente.');
       // Só quem está ATIVO (o desligamento — mig 135 — também fecha esta porta: V48).
       if (c.status !== 'ativo') throw new ForbiddenException('Acesso encerrado. Fale com o presidente.');
@@ -677,6 +707,30 @@ export class AuthService {
       origem: 'terminal',
     });
     throw new UnauthorizedException('PIN inválido.');
+  }
+
+  /**
+   * Mais de uma pessoa com o PIN digitado (A17): a trilha guarda QUEM são (o id e o nome — nunca o PIN), para o gerente saber
+   * a quem trocar. Não conta como falha na trava de tentativas (`pin_falhou`): o PIN confere, só não diz de quem é — e
+   * travar o terminal da loja por isso pararia o ponto de todos.
+   */
+  private async registrarPinRepetido(
+    tenantId: string,
+    unidadeId: string | null,
+    entidadeTipo: 'unidade' | 'equipamento',
+    entidadeId: string,
+    pessoas: { id: string; nome: string | null }[],
+  ) {
+    await this.auditoria.registrar({
+      tenantId,
+      unidadeId,
+      tipo: 'auth',
+      acao: 'pin_repetido',
+      entidadeTipo,
+      entidadeId,
+      origem: 'terminal',
+      detalhe: { pessoas: pessoas.map((p) => ({ id: p.id, nome: p.nome })) },
+    });
   }
 
   // Conta as falhas de PIN recentes da unidade (janela de lockout).

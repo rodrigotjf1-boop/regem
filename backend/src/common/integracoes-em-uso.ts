@@ -110,6 +110,15 @@ export const INTEGRACOES_EM_USO: IntegracaoEmUso[] = [
     base: 'https://webservices.envio.esocial.gov.br',
   },
   {
+    // O ponto oficial pela Secullum (fase P1, mig 588): o Regem SÓ LÊ, com o usuário que a loja criou na Secullum para isso.
+    id: 'secullum',
+    nome: 'Secullum · Ponto Web (integração externa)',
+    tipo: 'plataforma',
+    usamos:
+      'o ponto oficial da loja: as batidas (FonteDados), o cartão tratado do dia (Batidas), os funcionários, as empresas e o cálculo do mês (Calcular, até 100 por hora por banco) — só leitura',
+    base: 'https://pontowebintegracaoexterna.secullum.com.br',
+  },
+  {
     // A versão exata mora nos Dockerfiles e no CI (`versao-do-node.spec.ts`); o vigia compara o Node que a API roda
     // com a correção de segurança mais nova da linha dele (ERR-291).
     id: 'node',
