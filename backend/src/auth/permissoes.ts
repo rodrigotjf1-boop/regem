@@ -67,6 +67,9 @@ export interface Permissoes {
   // Pessoas › Candidatos (mig 389/390): as fichas da página de vagas — dado pessoal (LGPD). Gerente e presidente por
   // padrão; a supervisão só se o presidente liberar no perfil; o suporte só com o acesso TOTAL.
   candidatos?: boolean;
+  // Pessoas › Contratação › Admissões (mig 582): o dossiê da admissão — CPF, documentos, exame (ASO), chave Pix. Dado
+  // pessoal e sensível: presidente e gerente por padrão; a supervisão só se o presidente liberar; o suporte só no TOTAL.
+  admissoes?: boolean;
   loja?: boolean; // Configurações → Loja (perfil do estabelecimento)
   unidades?: boolean; // Configurações → Unidades (cadastro/edição de lojas da rede)
   ponto_gerencial?: boolean; // Gerenciamento de ponto (gerencial)
@@ -125,7 +128,7 @@ export const PACOTE_SUPORTE_TOTAL: Permissoes = {
   entregador_pedidos: true, entregador_taxas: true, entregador_ganhos: true,
   entregador_tempo: true, entregador_relatorio: true, entregador_tipos: true,
   // Gestão
-  cadastros: true, fichas: true, bot: true, desligamento: true, candidatos: true, loja: true, unidades: true,
+  cadastros: true, fichas: true, bot: true, desligamento: true, candidatos: true, admissoes: true, loja: true, unidades: true,
   ponto_gerencial: true, producao_kds: true,
   // Config de impressão/KDS
   impressoras: true, kds: true, kds_abertura: true, direcionamento_impressao: true, cupom_layout: true,
@@ -244,6 +247,7 @@ export const CATALOGO_PERMISSOES: CatalogoItem[] = [
   { chave: 'bot', rotulo: 'Bot & WhatsApp', grupo: 'Gestão', tipo: 'bool' },
   { chave: 'desligamento', rotulo: 'Desligamento (RH)', grupo: 'Gestão', tipo: 'bool' },
   { chave: 'candidatos', rotulo: 'Candidatos (vagas)', grupo: 'Gestão', tipo: 'bool' },
+  { chave: 'admissoes', rotulo: 'Admissões (contratação)', grupo: 'Gestão', tipo: 'bool' },
   { chave: 'loja', rotulo: 'Loja (perfil)', grupo: 'Gestão', tipo: 'bool' },
   { chave: 'unidades', rotulo: 'Unidades (lojas da rede)', grupo: 'Gestão', tipo: 'bool' },
   { chave: 'ponto_gerencial', rotulo: 'Gerenciamento de ponto', grupo: 'Gestão', tipo: 'bool' },
@@ -302,7 +306,7 @@ export const PERFIS_PADRAO: {
         'cashback', 'meu_dia', 'manutencao', 'checklist', 'mural', 'cadastros', 'loja',
         'formas_pagamento', 'ponto_gerencial', 'producao_kds', 'servidor',
         'impressoras', 'kds', 'direcionamento_impressao', 'cupom_layout',
-        'fichas', 'bot', 'desligamento', 'guias', 'vistoria', 'desempenho', 'desperdicio', 'candidatos',
+        'fichas', 'bot', 'desligamento', 'guias', 'vistoria', 'desempenho', 'desperdicio', 'candidatos', 'admissoes',
       ]),
       ponto: CRUD_ALL,
       estoque: { ver: true, criar: true, editar: true, excluir: false },
@@ -359,4 +363,5 @@ export const perfilPadrao = (nivel: string) =>
 // categoria segue 'suporte' (sem bypass de presidente) e tudo é auditado na loja.
 // As fichas de candidato (dado pessoal de quem nem é cliente nem colaborador) ficam FORA do pacote mínimo: a gerência
 // as vê para contratar; o suporte técnico não precisa delas para ajudar a loja — só com o acesso TOTAL.
-export const PACOTE_SUPORTE: Permissoes = { ...perfilPadrao('gerente').permissoes, candidatos: false };
+// As admissões (CPF, documentos, exame, chave Pix) também ficam fora do pacote mínimo, pelo mesmo motivo.
+export const PACOTE_SUPORTE: Permissoes = { ...perfilPadrao('gerente').permissoes, candidatos: false, admissoes: false };

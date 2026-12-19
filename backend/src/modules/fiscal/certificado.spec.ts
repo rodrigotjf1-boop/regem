@@ -18,7 +18,38 @@ type Opcoes = {
   cadeiaNaFrente?: boolean; // põe o certificado da "autoridade" ANTES do da loja
 };
 
-function novoCert(cn: string, chaves: forge.pki.rsa.KeyPair, serial: string, de: Date, ate: Date) {
+type OtherName = { oid: string; valor: string; tipo?: number };
+
+// O subjectAltName da ICP-Brasil montado à mão: cada otherName é [OID, [0] { valor }] (DOC-ICP-04). O node-forge não
+// monta otherName pelo `altNames`, então a extensão vai com o `value` já em ASN.1 (ele a grava como veio).
+function sanComOtherNames(itens: OtherName[]) {
+  const a = forge.asn1;
+  return {
+    id: '2.5.29.17',
+    value: a.create(
+      a.Class.UNIVERSAL,
+      a.Type.SEQUENCE,
+      true,
+      itens.map((i) =>
+        a.create(a.Class.CONTEXT_SPECIFIC, 0, true, [
+          a.create(a.Class.UNIVERSAL, a.Type.OID, false, a.oidToDer(i.oid).getBytes()),
+          a.create(a.Class.CONTEXT_SPECIFIC, 0, true, [
+            a.create(a.Class.UNIVERSAL, i.tipo ?? a.Type.OCTETSTRING, false, i.valor),
+          ]),
+        ]),
+      ),
+    ),
+  };
+}
+
+function novoCert(
+  cn: string,
+  chaves: forge.pki.rsa.KeyPair,
+  serial: string,
+  de: Date,
+  ate: Date,
+  san?: OtherName[],
+) {
   const c = forge.pki.createCertificate();
   c.publicKey = chaves.publicKey;
   c.serialNumber = serial;
@@ -26,15 +57,16 @@ function novoCert(cn: string, chaves: forge.pki.rsa.KeyPair, serial: string, de:
   c.validity.notAfter = ate;
   c.setSubject([{ name: 'commonName', value: cn }]);
   c.setIssuer([{ name: 'commonName', value: 'AC DE TESTE' }]);
+  if (san) c.setExtensions([sanComOtherNames(san)]);
   c.sign(chaves.privateKey, forge.md.sha256.create());
   return c;
 }
 
-function gerarPfx(o: Opcoes): Buffer {
+function gerarPfx(o: Opcoes & { san?: OtherName[] }): Buffer {
   const de = o.validoDe ?? new Date(Date.now() - 86_400_000);
   const ate = o.validoAte ?? new Date(Date.now() + 365 * 86_400_000);
   const daLoja = forge.pki.rsa.generateKeyPair(1024);
-  const cert = novoCert(o.cn, daLoja, '0a1b2c', de, ate);
+  const cert = novoCert(o.cn, daLoja, '0a1b2c', de, ate, o.san);
   const certs = [cert];
   if (o.cadeiaNaFrente) {
     const daAc = forge.pki.rsa.generateKeyPair(1024);
@@ -93,6 +125,36 @@ describe('leitura do certificado A1', () => {
     const c = lerCertificadoA1(gerarPfx({ cn: 'EMPRESA DE TESTE LTDA:12abc34501de35', senha: 'x' }), 'x');
     expect(c.titular).toBe('EMPRESA DE TESTE LTDA');
     expect(c.cnpj).toBe('12ABC34501DE35');
+  });
+
+  it('o CNPJ pelo otherName 2.16.76.1.3.3 do SAN, com letras, quando o CN não traz o CNPJ (frente 2, eSocial)', () => {
+    // Antes: o node-forge entrega o otherName como lista ASN.1 e a leitura esperava texto; e o `soDig` apagava as letras.
+    const c = lerCertificadoA1(
+      gerarPfx({ cn: 'EMPRESA DE TESTE LTDA', senha: 'x', san: [{ oid: '2.16.76.1.3.3', valor: '12ABC34501DE35' }] }),
+      'x',
+    );
+    expect(c.cnpj).toBe('12ABC34501DE35');
+  });
+
+  it('o CNPJ numérico pelo SAN também vale, em PrintableString, com outros otherNames antes', () => {
+    const c = lerCertificadoA1(
+      gerarPfx({
+        cn: 'EMPRESA DE TESTE LTDA',
+        senha: 'x',
+        san: [
+          { oid: '2.16.76.1.3.2', valor: 'RESPONSAVEL DE TESTE', tipo: forge.asn1.Type.PRINTABLESTRING },
+          { oid: '2.16.76.1.3.3', valor: '12345678000195', tipo: forge.asn1.Type.PRINTABLESTRING },
+        ],
+      }),
+      'x',
+    );
+    expect(c.cnpj).toBe('12345678000195');
+  });
+
+  it('o otherName 2.16.76.1.3.4 (nascimento e CPF do responsável) nunca é lido como CNPJ', () => {
+    // 01011990 + um CPF de teste de 11 dígitos + 11 zeros: tem mais de 14 dígitos, mas não é o OID do CNPJ.
+    const san = [{ oid: '2.16.76.1.3.4', valor: '0101199052998224725000000000000' }];
+    expect(() => lerCertificadoA1(gerarPfx({ cn: 'EMPRESA DE TESTE LTDA', senha: 'x', san }), 'x')).toThrow(/e-CNPJ/);
   });
 
   it('certificado sem CNPJ (não é e-CNPJ) é recusado', () => {

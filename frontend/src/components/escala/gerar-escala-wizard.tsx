@@ -10,6 +10,7 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Dialogo } from '@/components/ui/sobreposto';
 import { JORNADAS } from '@/components/cadastros/constants';
+import { MarcasDaPessoa, textoDaMarca } from '@/components/escala/marca-da-pessoa';
 import {
   avisosDaGeracao,
   DATA_FIM_44H,
@@ -27,6 +28,8 @@ import {
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
 const selectCls = 'flex h-10 w-full rounded-md border border-input bg-card px-2 text-sm';
+/** Os sinais de cada pessoa que a escala confere (`GET /escala/regras-das-pessoas`). */
+type SinaisDaPessoa = { domingoQuinzenal: boolean; menor18: boolean; admissaoPendente: boolean };
 const DIAS = [
   { v: 1, l: 'Seg' }, { v: 2, l: 'Ter' }, { v: 3, l: 'Qua' }, { v: 4, l: 'Qui' },
   { v: 5, l: 'Sex' }, { v: 6, l: 'Sáb' }, { v: 0, l: 'Dom' },
@@ -89,7 +92,9 @@ export function GerarEscalaWizard({
   // O sinal de cada pessoa que a escala confere (mig 577): o domingo a cada 2 semanas das empregadas (CLT, art. 386). A
   // prévia usa a MESMA regra do servidor (V74). Lido ao abrir; só a leitura mais nova vale (V64). A falha guarda a última
   // leitura boa e a tela diz que não leu (V37) — sem ela, a prévia conta os domingos pela regra geral; o servidor confere ao gerar.
-  const [sinais, setSinais] = useState<{ estado: 'lendo' | 'lido' | 'falhou'; porPessoa: Map<string, boolean> }>({
+  // Frente 2 da contratação: a mesma leitura traz também "menor de 18" e "em admissão" — a marca ao lado do nome e os avisos
+  // da prévia (o turno que passa das 22h, a pessoa que ainda não pode trabalhar); o servidor recusa de novo ao gravar.
+  const [sinais, setSinais] = useState<{ estado: 'lendo' | 'lido' | 'falhou'; porPessoa: Map<string, SinaisDaPessoa> }>({
     estado: 'lendo',
     porPessoa: new Map(),
   });
@@ -102,7 +107,19 @@ export function GerarEscalaWizard({
       .then((lista) => {
         if (n !== leituraDosSinais.current) return;
         if (!Array.isArray(lista)) throw new Error('resposta fora do formato');
-        setSinais({ estado: 'lido', porPessoa: new Map(lista.map((r) => [r.colaboradorId, r.domingoQuinzenal === true])) });
+        setSinais({
+          estado: 'lido',
+          porPessoa: new Map(
+            lista.map((r) => [
+              r.colaboradorId,
+              {
+                domingoQuinzenal: r.domingoQuinzenal === true,
+                menor18: r.menor18 === true,
+                admissaoPendente: r.admissaoPendente === true,
+              },
+            ]),
+          ),
+        });
       })
       .catch(() => {
         if (n !== leituraDosSinais.current) return;
@@ -148,7 +165,10 @@ export function GerarEscalaWizard({
 
   // A prévia dos avisos da lei pelo padrão escolhido (sem o que a pessoa já tem — isso o servidor confere):
   // o teto do dia em cada regra do período, o intervalo, as horas e folgas da semana, os domingos (com o sinal da pessoa).
-  const domingoQuinzenal = sinais.porPessoa.get(colaboradorId) === true;
+  const sinaisDaPessoa = sinais.porPessoa.get(colaboradorId);
+  const domingoQuinzenal = sinaisDaPessoa?.domingoQuinzenal === true;
+  const menor18 = sinaisDaPessoa?.menor18 === true;
+  const admissaoPendente = sinaisDaPessoa?.admissaoPendente === true;
   const previa = useMemo(() => {
     if (!respeitarClt || !tipoVale || !diaValido || !ehDia(dataFim)) return [] as Violacao[];
     const dias = gerarDiasTrabalho({
@@ -157,8 +177,32 @@ export function GerarEscalaWizard({
       dataFim,
       folgasSemana: recorrente && perguntaFolga ? folgas : [],
     });
-    return avisosDaGeracao({ jornadaTipo, turno, dias, outras: [], de: dataInicio, ate: dataFim, domingoQuinzenal });
-  }, [respeitarClt, tipoVale, diaValido, jornadaTipo, dataInicio, dataFim, recorrente, perguntaFolga, folgas, turno, domingoQuinzenal]);
+    return avisosDaGeracao({
+      jornadaTipo,
+      turno,
+      dias,
+      outras: [],
+      de: dataInicio,
+      ate: dataFim,
+      domingoQuinzenal,
+      menor18,
+      admissaoPendente,
+    });
+  }, [
+    respeitarClt,
+    tipoVale,
+    diaValido,
+    jornadaTipo,
+    dataInicio,
+    dataFim,
+    recorrente,
+    perguntaFolga,
+    folgas,
+    turno,
+    domingoQuinzenal,
+    menor18,
+    admissaoPendente,
+  ]);
 
   // Filtra colaboradores pela função da vaga (etiqueta) → não mostra gente de
   // outro setor. Vaga sem função selecionada = mostra todos.
@@ -309,8 +353,13 @@ export function GerarEscalaWizard({
             <Label htmlFor="gerar-escala-colaborador-id" className="text-xs">Colaborador</Label>
             <select id="gerar-escala-colaborador-id" className={selectCls} value={colaboradorId} onChange={(e) => escolherColab(e.target.value)}>
               <option value="">— escolher —</option>
-              {colabsElegiveis.map((c) => <option key={c.id} value={c.id}>{c.nome}</option>)}
+              {colabsElegiveis.map((c) => (
+                <option key={c.id} value={c.id}>
+                  {`${c.nome}${textoDaMarca(sinais.porPessoa.get(c.id))}`}
+                </option>
+              ))}
             </select>
+            {sinaisDaPessoa && <MarcasDaPessoa marca={sinaisDaPessoa} mini />}
             {funcaoDaVaga && colabsElegiveis.length === 0 && (
               <p className="text-xs text-warn">Nenhum colaborador nesta função/setor.</p>
             )}

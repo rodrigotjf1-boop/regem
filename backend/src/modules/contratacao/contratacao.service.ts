@@ -9,19 +9,44 @@ import { exigirBooleano } from '../../common/exigir';
 import { centavosDoSalario } from '../vaga-clt/vaga-clt.service';
 import { diaQueExiste } from '../vaga-clt/conferencia-da-vaga';
 import { LIMITE_DO_ACORDO, ehPdf, nomeDoArquivo, sha256 } from './arquivo-do-acordo';
+import { configDaZapsign } from '../contrato/zapsign';
+import { lerAjusteDaAssinatura, pessoasQuePodemAssinar } from '../contrato/quem-assina';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
-// PESSOAS › CONTRATAÇÃO › AJUSTES (frente 1 da contratação; migs 580 e 581). Só NUVEM. Três grupos:
+// PESSOAS › CONTRATAÇÃO › AJUSTES (frente 1 da contratação; migs 580 e 581; a frente 2 traz a mig 584). Só NUVEM. Quatro grupos:
 //  - "Pré-entrevista no WhatsApp": o resumo da ficha pela IA e o atendente com IA, por loja (`contratacao_ajuste`), os dois
 //    nascendo desligados (custo mínimo). Ausente no corpo = mantém (V16); cada um com `exigirBooleano` (V15);
+//  - "Assinatura eletrônica" (mig 584): assinar pela internet (ZapSign; nasce desligada, só o presidente liga e desliga, e só
+//    com a conta da DMS ligada — a env `ZAPSIGN_API_TOKEN`), quem assina pela loja (um presidente ou o gerente da loja; sem
+//    escolha, o presidente mais antigo), o prazo para assinar (3, 7 ou 15 dias) e o texto das regras da loja, que vai na
+//    "ciência das regras" do envelope — a versão é o dia da última mudança do texto, gravada pelo servidor;
 //  - "Piso da função" (`funcao_piso`): o valor do mês com a vigência; a vaga usa o MAIOR vigente; excluir = `excluido_em`;
 //  - "Convenção ou acordo coletivo" (`acordo_coletivo`): o PDF assinado que libera a 12x36 (CI-7), baixado por rota do
 //    servidor, só da empresa e da loja dele.
 
 const linhas = (r: any): any[] => r?.rows ?? r ?? [];
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-const CAMPOS_DOS_AJUSTES = ['resumoIa', 'atendenteIa'];
+const CAMPOS_DOS_AJUSTES = ['resumoIa', 'atendenteIa', 'assinaturaEletronica', 'assinanteLojaId', 'assinaturaPrazoDias', 'regrasLojaTexto'];
+const PRAZOS_DA_ASSINATURA = [3, 7, 15];
+const LIMITE_DAS_REGRAS = 20_000;
+
+/** O texto das regras como se grava: as quebras de linha do Windows viram `\n`, sem espaço nas pontas; vazio = sem regras. */
+function regrasNormalizadas(v: unknown): string | null {
+  if (v === null) return null;
+  if (typeof v !== 'string') {
+    throw new BadRequestException({ message: 'O texto das regras da loja tem de ser um texto.', code: 'CONTRATACAO_REGRAS_INVALIDAS' });
+  }
+  const t = v.replace(/\r\n?/g, '\n').trim();
+  if (!t) return null;
+  if (t.length > LIMITE_DAS_REGRAS) {
+    throw new BadRequestException({
+      message: `O texto das regras passa de ${LIMITE_DAS_REGRAS.toLocaleString('pt-BR')} letras. Encurte e salve de novo.`,
+      code: 'CONTRATACAO_REGRAS_GRANDES',
+    });
+  }
+  return t;
+}
 const CAMPOS_DO_PISO = ['funcaoId', 'valorMes', 'vigenciaInicio', 'fonte'];
 const CAMPOS_DO_ACORDO = ['tipo', 'permite12x36', 'vigenciaInicio', 'vigenciaFim'];
 
@@ -72,7 +97,8 @@ export class ContratacaoService {
   }
 
   // ── Pré-entrevista no WhatsApp ───────────────────────────────────────────────────────────────────────────────────
-  async ajustes(tenantId: string, unidade: string | null) {
+  /** `categoria` = o nível de quem lê (só diz se ele pode ligar a assinatura; o servidor confere de novo ao salvar). */
+  async ajustes(tenantId: string, unidade: string | null, categoria?: string) {
     const loja = await this.lojaDosAjustes(tenantId, unidade);
     const [l] = linhas(
       await this.db.execute(sql`
@@ -87,6 +113,30 @@ export class ContratacaoService {
       // Mister › Avisos e relatórios. A guarda é fixa (CI-15).
       quemRecebe: 'Gerente da loja',
       atualizadoEm: l?.atualizado_em ?? null,
+      assinatura: await this.ajusteDaAssinatura(tenantId, loja.id, categoria),
+    };
+  }
+
+  /** O grupo "Assinatura eletrônica" (mig 584): o que está gravado, quem pode assinar e se a conta da DMS está ligada. */
+  private async ajusteDaAssinatura(tenantId: string, lojaId: string, categoria?: string) {
+    const a = await lerAjusteDaAssinatura(this.db, tenantId, lojaId);
+    const opcoes = await pessoasQuePodemAssinar(this.db, tenantId, lojaId);
+    const escolhido = a.assinanteId ? opcoes.find((p) => p.id === a.assinanteId) ?? null : null;
+    const padrao = opcoes.find((p) => p.papel === 'presidente') ?? null;
+    return {
+      eletronica: a.eletronica,
+      /** A conta da DMS na ZapSign (a env). Sem ela, "Assinar pela internet" fica travado. */
+      contaDaDms: !!configDaZapsign(),
+      /** Só o presidente liga e desliga (a tela trava para os outros; o servidor confere). */
+      podeLigar: categoria === 'presidente',
+      assinanteLojaId: a.assinanteId,
+      /** O escolhido saiu, mudou de cargo ou de loja: o envelope não se monta até escolher outro. */
+      assinanteNaoVale: !!a.assinanteId && !escolhido,
+      assinantePadrao: padrao ? { id: padrao.id, nome: padrao.nome } : null,
+      opcoesAssinante: opcoes.map((p) => ({ id: p.id, nome: p.nome, papel: p.papel })),
+      prazoDias: a.prazoDias,
+      regrasTexto: a.regrasTexto,
+      regrasVersao: a.regrasVersao,
     };
   }
 
@@ -94,17 +144,62 @@ export class ContratacaoService {
     soOsCampos(dto, CAMPOS_DOS_AJUSTES);
     const resumo = dto.resumoIa === undefined ? null : exigirBooleano(dto.resumoIa, 'resumoIa');
     const atendente = dto.atendenteIa === undefined ? null : exigirBooleano(dto.atendenteIa, 'atendenteIa');
+    const eletronica = dto.assinaturaEletronica === undefined ? null : exigirBooleano(dto.assinaturaEletronica, 'assinaturaEletronica');
+    const prazo = dto.assinaturaPrazoDias === undefined ? null : dto.assinaturaPrazoDias;
+    if (prazo !== null && !(typeof prazo === 'number' && PRAZOS_DA_ASSINATURA.includes(prazo))) {
+      throw new BadRequestException({ message: 'O prazo para assinar é de 3, 7 ou 15 dias.', code: 'CONTRATACAO_PRAZO_INVALIDO' });
+    }
+    const mudaAssinante = dto.assinanteLojaId !== undefined;
+    const assinante = !mudaAssinante || dto.assinanteLojaId === null || dto.assinanteLojaId === '' ? null : dto.assinanteLojaId;
+    if (assinante !== null && (typeof assinante !== 'string' || !UUID.test(assinante))) {
+      throw new BadRequestException({ message: 'Escolha quem assina pela loja na lista.', code: 'CONTRATACAO_ASSINANTE_INVALIDO' });
+    }
+    const regras = dto.regrasLojaTexto === undefined ? undefined : regrasNormalizadas(dto.regrasLojaTexto);
     const loja = await this.lojaDosAjustes(user.tenantId, unidade);
-    const antes = await this.ajustes(user.tenantId, loja.id);
+    const antes = await this.ajustes(user.tenantId, loja.id, user.categoria);
+    // Toda recusa antes da gravação (V86): o liga/desliga só pelo presidente e só com a conta da DMS; quem assina, da lista.
+    if (eletronica !== null && eletronica !== antes.assinatura.eletronica) {
+      if (user.categoria !== 'presidente') {
+        throw new ForbiddenException({ message: 'Só o presidente liga e desliga a assinatura pela internet.', code: 'CONTRATACAO_SO_PRESIDENTE' });
+      }
+      if (eletronica && !antes.assinatura.contaDaDms) {
+        throw new BadRequestException({ message: 'A DMS ainda não ligou a conta da assinatura.', code: 'CONTRATACAO_SEM_CONTA' });
+      }
+    }
+    if (assinante && !antes.assinatura.opcoesAssinante.some((p) => p.id === assinante)) {
+      throw new BadRequestException({
+        message: 'Quem assina pela loja é um presidente da empresa ou o gerente desta loja, ativo. Escolha na lista.',
+        code: 'CONTRATACAO_ASSINANTE_INVALIDO',
+      });
+    }
+    // A versão das regras = o dia da mudança do texto (o mesmo texto não muda a versão; sem texto, sem versão).
+    const mudaRegras = regras !== undefined && regras !== (antes.assinatura.regrasTexto ?? null);
+    const versao = mudaRegras && regras ? hojeISO() : null;
     await this.db.execute(sql`
-      insert into contratacao_ajuste (tenant_id, unidade_id, resumo_ia, atendente_ia, atualizado_por)
+      insert into contratacao_ajuste (tenant_id, unidade_id, resumo_ia, atendente_ia, assinatura_eletronica, assinante_loja_id,
+                                      assinatura_prazo_dias, regras_loja_texto, regras_loja_versao, atualizado_por)
       values (${user.tenantId}, ${loja.id}::uuid, coalesce(${resumo}::boolean, false), coalesce(${atendente}::boolean, false),
-              ${user.colaboradorId ?? null}::uuid)
+              coalesce(${eletronica}::boolean, false), ${assinante}::uuid, coalesce(${prazo}::smallint, 7),
+              ${mudaRegras ? regras : null}, ${versao}::date, ${user.colaboradorId ?? null}::uuid)
       on conflict (tenant_id, unidade_id) do update set
         resumo_ia = coalesce(${resumo}::boolean, contratacao_ajuste.resumo_ia),
         atendente_ia = coalesce(${atendente}::boolean, contratacao_ajuste.atendente_ia),
+        assinatura_eletronica = coalesce(${eletronica}::boolean, contratacao_ajuste.assinatura_eletronica),
+        assinante_loja_id = case when ${mudaAssinante}::boolean then ${assinante}::uuid else contratacao_ajuste.assinante_loja_id end,
+        assinatura_prazo_dias = coalesce(${prazo}::smallint, contratacao_ajuste.assinatura_prazo_dias),
+        regras_loja_texto = case when ${mudaRegras}::boolean then ${mudaRegras ? regras : null} else contratacao_ajuste.regras_loja_texto end,
+        regras_loja_versao = case when ${mudaRegras}::boolean then ${versao}::date else contratacao_ajuste.regras_loja_versao end,
         atualizado_por = excluded.atualizado_por, atualizado_em = clock_timestamp()`);
-    const depois = await this.ajustes(user.tenantId, loja.id);
+    const depois = await this.ajustes(user.tenantId, loja.id, user.categoria);
+    // A auditoria diz O QUE mudou na assinatura; das regras, só a versão e o tamanho (o texto fica no ajuste).
+    const daAssinatura = (s: typeof antes.assinatura) => ({
+      eletronica: s.eletronica,
+      assinanteLojaId: s.assinanteLojaId,
+      prazoDias: s.prazoDias,
+      regrasVersao: s.regrasVersao,
+      regrasLetras: s.regrasTexto ? s.regrasTexto.length : 0,
+    });
+    const mexeuNaAssinatura = eletronica !== null || mudaAssinante || prazo !== null || regras !== undefined;
     await this.auditoria.registrar({
       tenantId: user.tenantId,
       unidadeId: loja.id,
@@ -114,7 +209,11 @@ export class ContratacaoService {
       acao: 'contratacao.ajustes',
       entidadeTipo: 'contratacao_ajuste',
       entidadeId: loja.id,
-      detalhe: { antes: antes.valores, depois: depois.valores },
+      detalhe: {
+        antes: antes.valores,
+        depois: depois.valores,
+        ...(mexeuNaAssinatura ? { assinaturaAntes: daAssinatura(antes.assinatura), assinaturaDepois: daAssinatura(depois.assinatura) } : {}),
+      },
       origem: 'web',
     });
     return depois;

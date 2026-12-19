@@ -320,11 +320,14 @@ describe('a migration que só roda quando falta a tabela (ERR-539)', () => {
     };
   };
 
-  it('a 344 está na lista, ligada à robo_carrinho; a 580 e a 581, às tabelas novas delas (ERR-451)', () => {
+  it('a 344 está na lista, ligada à robo_carrinho; a 580, a 581 e as 583 a 585, às tabelas novas delas (ERR-451)', () => {
     expect(SO_QUANDO_FALTA_A_TABELA).toEqual({
       '344_robo_carrinho.sql': 'robo_carrinho',
       '580_pre_entrevista.sql': 'pre_entrevista',
       '581_vaga_clt.sql': 'turno_em_aberto',
+      '583_admissao.sql': 'admissao',
+      '584_contrato.sql': 'contrato_envelope',
+      '585_esocial.sql': 'esocial_envio',
     });
   });
 

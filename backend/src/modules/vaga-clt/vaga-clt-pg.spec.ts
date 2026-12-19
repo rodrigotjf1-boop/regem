@@ -369,6 +369,27 @@ descrever('vaga CLT · detecção, conferência e publicação (Postgres)', () =
     expect(tela.publicadas.map((v: any) => v.id)).toEqual([r1.vaga.id]);
   });
 
+  it('a vaga PREENCHIDA (o "Contratar" CLT por ela) segura a mesma sequência; a que começa depois volta como turno em aberto', async () => {
+    const [{ vaga_id: vagaId }] = await q(`select vaga_id::text as vaga_id from turno_em_aberto where etiqueta_id = $1 and situacao = 'virou_vaga'`, [
+      E.quatro,
+    ]);
+    try {
+      // Preenchida hoje: a sequência sem pessoa começou antes (a pessoa nova ainda não entrou na Escala) — nada volta.
+      await q(`update vaga set situacao = 'preenchida', fechada_em = clock_timestamp() where id = $1`, [vagaId]);
+      await svc.detectar(T, [lojaA]);
+      expect((await abertosDo(E.quatro)).map((l) => l.situacao)).toEqual(['virou_vaga']);
+      expect((await svc.turnosEmAberto(T, lojaA)).publicadas.map((v: any) => v.id)).not.toContain(vagaId);
+      // Preenchida ANTES de a sequência começar (a pessoa saiu e o turno ficou 4 semanas sem gente): volta como aberto novo.
+      await q(`update vaga set fechada_em = $2::date - interval '10 days' where id = $1`, [vagaId, somarDias(SEG, -21)]);
+      await svc.detectar(T, [lojaA]);
+      expect((await abertosDo(E.quatro)).map((l) => l.situacao)).toEqual(['virou_vaga', 'aberto']);
+    } finally {
+      // Os casos seguintes contam com a vaga aberta e o posto só com a linha que virou vaga.
+      await q(`delete from turno_em_aberto where etiqueta_id = $1 and situacao = 'aberto'`, [E.quatro]);
+      await q(`update vaga set situacao = 'aberta', fechada_em = null where id = $1`, [vagaId]);
+    }
+  });
+
   it('o turno de outra loja ou de outra empresa: 404; campo que a gaveta não manda: 400', async () => {
     const id = await idDoAberto(E.anterior);
     await expect(svc.conferir(T, lojaB, vaga5x2(id))).rejects.toThrow(NotFoundException);

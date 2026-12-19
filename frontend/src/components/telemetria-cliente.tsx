@@ -3,6 +3,14 @@ import { useEffect } from 'react';
 import { api } from '@/lib/api';
 import { ehPedacoVelho, recarregarPorPedacoVelho, sessaoDaAba } from '@/lib/pedaco-velho';
 
+// As páginas abertas por um código no caminho (a admissão `/a/`, o Mister `/m/` e `/m/r/`, o PIN `/p/`, a visualização
+// `/v/`, o entregador `/e/` e o pedido `/r/`): o código vale como credencial e nunca vai à telemetria. A consulta e o `#…`
+// também não vão. O servidor mascara de novo o que chegar (`paginaParaLog`, `backend/src/common/url-para-log.ts`).
+const CODIGO_NA_PAGINA = /^(\/(?:a|m\/r|m|p|v|e|r)\/)[^/]+/i;
+export function paginaSemCodigo(origem: string, caminho: string): string {
+  return origem + caminho.replace(CODIGO_NA_PAGINA, '$1***');
+}
+
 // Captura erros do NAVEGADOR (window.onerror + promessas rejeitadas) e envia pra
 // telemetria — assim a distribuição enxerga também os erros de tela do cliente, não
 // só os de API. Fire-and-forget, com dedup em memória (não floda se uma tela quebra).
@@ -19,7 +27,7 @@ export default function TelemetriaCliente() {
           .telemetriaCliente({
             mensagem: mensagem.slice(0, 800),
             stack: stack ? String(stack).slice(0, 4000) : undefined,
-            url: typeof location !== 'undefined' ? location.href : undefined,
+            url: typeof location !== 'undefined' ? paginaSemCodigo(location.origin, location.pathname) : undefined,
             userAgent: typeof navigator !== 'undefined' ? navigator.userAgent : undefined,
           })
           .catch(() => {});

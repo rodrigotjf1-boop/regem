@@ -23,12 +23,32 @@ export const CATEGORIAS = [
   { value: 'presidente', label: 'Presidente' },
 ];
 
+// O vínculo do cadastro (frente 2 da contratação, mig 582; protótipo `mockups/regem-contratacao-intermitente.html`, aba
+// "Admissão", linhas 2331–2341). "Diarista" sai do cadastro novo: só aparece na edição de quem já é (`vinculosDaLinha`). O
+// servidor confere de novo (criar com diarista → 400; CLT → intermitente → 409, CI-2): a tela mostra o texto dele.
 export const VINCULOS = [
   { value: 'clt', label: 'CLT' },
-  { value: 'diarista', label: 'Diarista' },
+  { value: 'intermitente', label: 'Intermitente (não serve para quem já é CLT)' },
   { value: 'horista', label: 'Horista' },
   { value: 'pj', label: 'Prestador de serviço' },
   { value: 'autonomo', label: 'Autônomo' },
+];
+
+/** As opções na edição: as de sempre e, para quem já está como diarista, o "Diarista" (fica como está). */
+export function vinculosDaLinha(row: Record<string, unknown>) {
+  return row.vinculo === 'diarista' ? [...VINCULOS, { value: 'diarista', label: 'Diarista' }] : VINCULOS;
+}
+
+export const AJUDA_DO_VINCULO = [
+  {
+    texto:
+      '"Diarista" sai do cadastro novo: para a contabilidade da loja, a empresa não pode contratar diarista. Quem já está como diarista fica como está.',
+  },
+  {
+    titulo: 'Quem já é registrado não vira intermitente (CI-2)',
+    texto:
+      'Mudar o contrato pede o acordo do empregado e não pode prejudicar ele (CLT, art. 468); a contabilidade da loja diz o mesmo. O caminho ao contrário existe: o intermitente passa a CLT por termo aditivo, no mesmo contrato (CI-9).',
+  },
 ];
 
 // Tipo de escala/jornada do colaborador (regras CLT na montagem da escala). 6x1 e 5x1 ficam na lista para o

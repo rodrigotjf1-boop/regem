@@ -114,6 +114,12 @@ export const SO_QUANDO_FALTA_A_TABELA: Readonly<Record<string, string>> = {
   '344_robo_carrinho.sql': 'robo_carrinho',
   '580_pre_entrevista.sql': 'pre_entrevista',
   '581_vaga_clt.sql': 'turno_em_aberto',
+  // Contratação, frente 2: cada uma cria a sua tabela e mexe em tabela que já existe (a 583 em
+  // `colaborador_dados_pessoais`, a 584 em `contratacao_ajuste`) — as specs da admissão, do contrato, da contratação e do
+  // eSocial reaplicam as três no banco dividido do CI.
+  '583_admissao.sql': 'admissao',
+  '584_contrato.sql': 'contrato_envelope',
+  '585_esocial.sql': 'esocial_envio',
 };
 
 type Consulta = { query: (sql: string, valores?: unknown[]) => Promise<{ rows: any[] }> };

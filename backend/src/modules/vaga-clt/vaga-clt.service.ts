@@ -203,11 +203,16 @@ export class VagaCltService {
                      min(s.n)::smallint as semanas, max(s.ini) as aberto_desde
                 from sequencias s
                where s.n >= ${SEMANAS_PARA_VAGA} and s.fim >= ${segAnterior}::date
+                 -- A vaga aberta segura o posto; a PREENCHIDA (o "Contratar" CLT por ela) segura a mesma sequência — a que
+                 -- começou antes do dia em que ela foi preenchida, enquanto a pessoa nova não entra na Escala. A sequência
+                 -- que começa DEPOIS (a pessoa saiu e o turno ficou sem gente de novo) volta como turno em aberto.
                  and not exists (
                    select 1 from turno_em_aberto x
                      join vaga v on v.id = x.vaga_id and v.tenant_id = x.tenant_id
                     where x.tenant_id = ${tenantId} and x.unidade_id = s.unidade_id and x.etiqueta_id = s.etiqueta_id
-                      and x.turno_id = s.turno_id and x.situacao = 'virou_vaga' and v.situacao = 'aberta')
+                      and x.turno_id = s.turno_id and x.situacao = 'virou_vaga'
+                      and (v.situacao = 'aberta'
+                           or (v.situacao = 'preenchida' and s.ini <= (v.fechada_em at time zone ${FUSO_SQL})::date)))
                group by s.unidade_id, s.etiqueta_id, s.turno_id
             ), gravados as (
               insert into turno_em_aberto (tenant_id, unidade_id, etiqueta_id, turno_id, dias, aberto_desde, semanas, visto_em)

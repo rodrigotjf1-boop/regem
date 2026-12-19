@@ -26,6 +26,10 @@ export const MODULOS: { chave: string; label: string; emoji: string; padrao?: bo
   // ritmo, valor, reclamações) e a ficha em Delivery › Clientes. NASCE DESLIGADO: é tratamento de dado pessoal por
   // legítimo interesse — quem decide ligar é a loja (a controladora), pelo presidente.
   { chave: 'perfil_cliente', label: 'Perfil do cliente', emoji: '🧭', padrao: false },
+  // Contratação (frente 2, mig 582): o "Contratar" com o vínculo intermitente, a admissão pelo link seguro, o contrato e o
+  // registro no eSocial. NASCE DESLIGADO: ligado, o "Contratar" da ficha segue o fluxo novo (a admissão); desligado, o de
+  // antes (o cadastro direto). O presidente liga em Visão C&O.
+  { chave: 'contratacao', label: 'Contratação', emoji: '📝', padrao: false },
 ];
 const CHAVES = new Set(MODULOS.map((m) => m.chave));
 // O estado do módulo quando ninguém escolheu nada (nem a rede, nem a loja). Chave fora da lista = ligado, como sempre foi.
@@ -46,6 +50,7 @@ const NO_PLANO: Record<string, string | null> = {
   vagas: null,
   mister: null,
   perfil_cliente: null,
+  contratacao: null,
 };
 // O plano contratado deixa este módulo de fora?
 function foraDoPlano(plano: Set<string> | null, modulo: string): boolean {

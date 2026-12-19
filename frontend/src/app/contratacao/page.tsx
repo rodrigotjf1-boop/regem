@@ -1,37 +1,40 @@
 'use client';
 
+import Link from 'next/link';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Shell } from '@/components/app-shell/shell';
+import { Admissoes } from '@/components/admissao/admissoes';
+import { AjustesDaContratacaoTela } from '@/components/contratacao/ajustes-da-contratacao';
+import { AjustesDoEsocial } from '@/components/esocial/ajustes-do-esocial';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
+import { texto2 } from '@/components/ui/lista';
+import { Partes } from '@/components/ui/partes';
 import { SkeletonList } from '@/components/ui/skeleton';
 import { NO_SERVIDOR_DA_LOJA } from '@/components/ui/so-pela-nuvem';
-import { texto2 } from '@/components/ui/lista';
-import { AjustesDaContratacaoTela } from '@/components/contratacao/ajustes-da-contratacao';
-import { ApiError } from '@/lib/api';
+import { api, ApiError, getCategoria, getPermissoes } from '@/lib/api';
 import { apiContratacao, type AjustesDaContratacao } from '@/lib/api-contratacao';
 import { soAMaisNova } from '@/lib/leitura-mais-nova';
 
-// Pessoas › Contratação (frente 1 da contratação, migs 580 e 581; protótipo `mockups/regem-contratacao-intermitente.html`).
-// Por enquanto só os Ajustes: a pré-entrevista no WhatsApp, o piso da função e a convenção ou o acordo coletivo. As outras
-// partes do protótipo (Admissões, Convocações, Contas do dia, Pagamentos, Fechamento do mês) chegam nas frentes seguintes.
-// Só nuvem; presidente e gerente com "Candidatos" — o servidor confere tudo de novo, a tela só esconde.
+// Pessoas › Contratação (frentes 1 e 2 da contratação, migs 580 a 585; protótipo `mockups/regem-contratacao-intermitente.html`).
+// As partes: **Admissões** (a lista de quem está em admissão — permissão "Admissões" e o módulo "Contratação" ligado) e
+// **Ajustes** (a pré-entrevista no WhatsApp, o piso da função, a convenção ou o acordo coletivo e o registro no eSocial —
+// permissão "Candidatos"). As partes das frentes seguintes (Convocações, Contas do dia, Pagamentos, Fechamento do mês) só
+// aparecem quando existirem. Só nuvem; presidente e gerente — o servidor confere tudo de novo, a tela só esconde.
 
-type Estado =
+type Parte = 'admissoes' | 'ajustes';
+
+type EstadoDosAjustes =
   | { tipo: 'carregando' }
   | { tipo: 'pronto'; dados: AjustesDaContratacao }
   | { tipo: 'aviso'; texto: string }
   | { tipo: 'erro'; motivo: string };
 
-export default function ContratacaoPage() {
-  const [estado, setEstado] = useState<Estado>({ tipo: 'carregando' });
+function AjustesDaPagina() {
+  const [estado, setEstado] = useState<EstadoDosAjustes>({ tipo: 'carregando' });
   const ler = useRef(soAMaisNova()).current;
 
   const carregar = useCallback(() => {
-    if (NO_SERVIDOR_DA_LOJA) {
-      setEstado({ tipo: 'aviso', texto: 'A contratação fica no Regem na nuvem. Abra esta mesma tela por lá.' });
-      return;
-    }
     setEstado({ tipo: 'carregando' });
     ler(
       () => apiContratacao.ajustes(),
@@ -49,26 +52,115 @@ export default function ContratacaoPage() {
   }, [carregar]);
 
   return (
+    <div className="space-y-4">
+      {estado.tipo === 'carregando' && <SkeletonList rows={4} />}
+      {estado.tipo === 'aviso' && (
+        <Card className="p-6 text-sm">
+          <p>{estado.texto}</p>
+        </Card>
+      )}
+      {estado.tipo === 'erro' && (
+        <Card className="space-y-3 border-l-4 border-l-destructive p-5 text-sm">
+          <p role="alert">
+            Não deu para ler os ajustes da contratação agora. Nada se perdeu.
+            {estado.motivo ? <span className={`block ${texto2}`}>{estado.motivo}</span> : null}
+          </p>
+          <Button type="button" variant="outline" size="sm" onClick={carregar}>
+            Tentar de novo
+          </Button>
+        </Card>
+      )}
+      {estado.tipo === 'pronto' && <AjustesDaContratacaoTela dados={estado.dados} aoSalvo={(dados) => setEstado({ tipo: 'pronto', dados })} />}
+      {/* O registro no eSocial (frente 2): o grupo de ajustes vem da tela do eSocial, que lê os dele. */}
+      <AjustesDoEsocial />
+    </div>
+  );
+}
+
+/** A parte "Admissões": a permissão, o módulo e a lista. */
+function ParteAdmissoes({ podeAdmissoes, modulo, aoTentarDeNovo }: { podeAdmissoes: boolean; modulo: 'lendo' | 'ligado' | 'desligado' | 'erro'; aoTentarDeNovo: () => void }) {
+  if (!podeAdmissoes)
+    return (
+      <Card className="space-y-2 p-6 text-sm">
+        <p className="m-0 font-semibold">Esta área é só do presidente e do gerente</p>
+        <p className={`m-0 ${texto2}`}>
+          Os dados da admissão (CPF, documentos, exame, chave Pix) ficam só na nuvem, e o servidor nem os manda a outros perfis: a regra vale no servidor, não só na tela. A
+          supervisão e a execução não veem o dossiê. Na Escala, a supervisão vê só a marca &quot;Menor de 18&quot;, sem a data de nascimento.
+        </p>
+      </Card>
+    );
+  if (modulo === 'lendo') return <SkeletonList rows={3} />;
+  if (modulo === 'erro')
+    return (
+      <Card className="flex flex-wrap items-center gap-3 border-l-4 border-l-destructive p-4 text-sm" role="alert">
+        <span className="min-w-0 flex-1 basis-60">Não deu para ler as admissões. Confira a internet e tente de novo.</span>
+        <Button type="button" variant="outline" size="sm" onClick={aoTentarDeNovo}>
+          Tentar de novo
+        </Button>
+      </Card>
+    );
+  if (modulo === 'desligado')
+    return (
+      <Card className="space-y-2 p-6 text-sm">
+        <p className="m-0 font-semibold">A admissão pelo Regem está desligada nesta empresa.</p>
+        <p className={`m-0 ${texto2}`}>
+          Ela faz parte do módulo &quot;Contratação&quot;. O presidente liga em{' '}
+          <Link href="/diretoria" className="font-semibold underline underline-offset-2">
+            Visão C&amp;O › Módulos do produto
+          </Link>
+          . Enquanto ele estiver desligado, o &quot;Contratar&quot; dos candidatos cria o colaborador como sempre.
+        </p>
+      </Card>
+    );
+  return <Admissoes />;
+}
+
+export default function ContratacaoPage() {
+  const [pronto, setPronto] = useState(false);
+  const [cat, setCat] = useState<string | null>(null);
+  const [perms, setPerms] = useState<Record<string, unknown>>({});
+  const [modulo, setModulo] = useState<'lendo' | 'ligado' | 'desligado' | 'erro'>('lendo');
+  const [parte, setParte] = useState<Parte>('admissoes');
+  const lerModulos = useRef(soAMaisNova()).current;
+
+  const conferirModulo = useCallback(() => {
+    setModulo('lendo');
+    void lerModulos(
+      () => api.modulosMeus() as Promise<Record<string, boolean> | null>,
+      (m) => setModulo(m?.contratacao === true ? 'ligado' : 'desligado'),
+      () => setModulo('erro'),
+    );
+  }, [lerModulos]);
+
+  // O perfil sai do token (no navegador, fora do primeiro desenho — V35).
+  useEffect(() => {
+    setCat(getCategoria());
+    setPerms(getPermissoes() ?? {});
+    setPronto(true);
+    if (!NO_SERVIDOR_DA_LOJA) conferirModulo();
+  }, [conferirModulo]);
+
+  const presidente = cat === 'presidente';
+  const podeAdmissoes = presidente || !!perms.admissoes;
+  const podeAjustes = presidente || !!perms.candidatos;
+  const partes: { key: Parte; label: string }[] = [{ key: 'admissoes', label: 'Admissões' }, ...(podeAjustes ? [{ key: 'ajustes' as Parte, label: 'Ajustes' }] : [])];
+  const aberta: Parte = partes.some((p) => p.key === parte) ? parte : 'admissoes';
+
+  return (
     <Shell eyebrow="Pessoas" title="Contratação">
       <div className="mx-auto w-full max-w-5xl space-y-4">
-        {estado.tipo === 'carregando' && <SkeletonList rows={4} />}
-        {estado.tipo === 'aviso' && (
+        {NO_SERVIDOR_DA_LOJA ? (
           <Card className="p-6 text-sm">
-            <p>{estado.texto}</p>
+            <p>A contratação fica no Regem na nuvem. Abra esta mesma tela por lá.</p>
           </Card>
+        ) : !pronto ? (
+          <SkeletonList rows={3} />
+        ) : (
+          <>
+            {partes.length > 1 && <Partes partes={partes} ativa={aberta} aoEscolher={setParte} rotulo="Partes da Contratação" />}
+            {aberta === 'admissoes' ? <ParteAdmissoes podeAdmissoes={podeAdmissoes} modulo={modulo} aoTentarDeNovo={conferirModulo} /> : <AjustesDaPagina />}
+          </>
         )}
-        {estado.tipo === 'erro' && (
-          <Card className="space-y-3 border-l-4 border-l-destructive p-5 text-sm">
-            <p role="alert">
-              Não deu para ler os ajustes da contratação agora. Nada se perdeu.
-              {estado.motivo ? <span className={`block ${texto2}`}>{estado.motivo}</span> : null}
-            </p>
-            <Button type="button" variant="outline" size="sm" onClick={carregar}>
-              Tentar de novo
-            </Button>
-          </Card>
-        )}
-        {estado.tipo === 'pronto' && <AjustesDaContratacaoTela dados={estado.dados} aoSalvo={(dados) => setEstado({ tipo: 'pronto', dados })} />}
       </div>
     </Shell>
   );

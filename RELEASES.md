@@ -17,6 +17,17 @@
 > inclusive — a loja que só atualiza pelo ícone não tem nada disto. O que entrou DEPOIS do `.exe` 1.30.21 vem marcado
 > "**depois do `.exe` 1.30.21**" e NÃO está nele; o marcado "depois do `.exe` 1.30.20" (ou 1.30.19) está no 1.30.21.
 
+- **Contratação, frente 2: a admissão, o contrato e o registro no eSocial (18/12; mig 582 nos dois lados e migs 583, 584 e
+  585 só nuvem) — depois do `.exe` 1.30.21; vale na nuvem com o deploy do merge; PEDE `.zip` + `.exe`.** A 582 acrescenta
+  o vínculo `intermitente` ao tipo `tipo_vinculo` e as marcas "menor de 18" e "admissão pendente" na
+  `colaborador_regra_trabalho`, que descem à loja: o `colaborador` sincroniza nos dois sentidos e a loja sem a 582 recusaria
+  o vínculo novo — por isso a nuvem só grava "intermitente" com TODOS os servidores de loja da empresa na 1.30.22
+  (`servidoresAtrasados`), e o módulo `contratacao` nasce desligado. A Escala da loja (as regras na tela e no servidor) passa
+  a barrar o menor de 18 entre 22h e 5h e quem ainda está em admissão — vai no `.zip`. As tabelas novas (`admissao`,
+  `admissao_documento`, `admissao_evento`, `contrato_envelope` e as `esocial_*`) são `@cloud-only` e entram no `SO_NUVEM` do
+  `backend/edge/sync-daemon.mjs` (V21 — por isso o `.exe`); os módulos `AdmissaoModule`, `ContratoModule` e `EsocialModule`
+  ficam fora do servidor da loja (`edge-manifest.ts`). Sem efeito na loja até o presidente ligar o módulo.
+
 - **Os cabeçalhos de segurança da tela e a política completa em "só relatar" (18/12; mig 587, só nuvem) — depois do `.exe`
   1.30.21; vale na nuvem com o deploy do merge; na loja, com o próximo `.zip` (só os cabeçalhos que valem já).** Toda página,
   nos dois lados, passa a levar `object-src 'none'` e `base-uri 'self'` na política que vale (com a moldura negada, menos no

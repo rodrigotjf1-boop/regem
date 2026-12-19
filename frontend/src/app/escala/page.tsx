@@ -15,6 +15,7 @@ import { GerarEscalaWizard } from '@/components/escala/gerar-escala-wizard';
 import { PresencaModal } from '@/components/escala/presenca-modal';
 import { FaltasModal } from '@/components/escala/faltas-modal';
 import { FaixaTurnoEmAberto } from '@/components/vaga-clt/faixa-turno-em-aberto';
+import { MarcasDaPessoa, useMarcasDasPessoas, type MarcaDaPessoa } from '@/components/escala/marca-da-pessoa';
 import { Shell } from '@/components/app-shell/shell';
 import { cn } from '@/lib/utils';
 import { corHierarquia, LABEL_HIERARQUIA, ORDEM_HIERARQUIA } from '@/lib/hierarquia';
@@ -31,6 +32,7 @@ type Aloc = {
   setorNome: string | null;
   setorCor: string | null;
   turnoNome: string | null;
+  colaboradorId?: string | null;
   colaboradorNome: string | null;
 };
 type Etiqueta = {
@@ -111,6 +113,8 @@ export default function EscalaPage() {
   const [presencaAloc, setPresencaAloc] = useState<any>(null); // alocação p/ marcar presença
   const [faltasOpen, setFaltasOpen] = useState(false); // relatório de faltas
   const [bump, setBump] = useState(0); // força refresh de dia/mês após criar especial
+  // A marca "Menor de 18" / "Em admissão" ao lado do nome (frente 2 da contratação): quem vê a Escala vê a marca.
+  const marcas = useMarcasDasPessoas();
   // Visão por dia (mobile): índice 0–6 dentro da semana.
   const [diaIdx, setDiaIdx] = useState(() => {
     const h = hoje();
@@ -376,6 +380,16 @@ export default function EscalaPage() {
       </div>
 
       {erro && <p className="mb-4 text-destructive">{erro}</p>}
+      {/* As marcas "Menor de 18" e "Em admissão" vêm de outra leitura: se ela falha, a grade segue e a tela diz que as marcas
+          podem faltar (nunca "ninguém tem marca" calado — V37). */}
+      {marcas.estado === 'falhou' && (
+        <p className="mb-4 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground" role="status">
+          Não deu para ler as marcas &quot;Menor de 18&quot; e &quot;Em admissão&quot;; elas podem faltar ao lado dos nomes.
+          <button type="button" className="font-semibold text-primary hover:underline" onClick={marcas.ler}>
+            Tentar de novo
+          </button>
+        </p>
+      )}
       {loading && <SkeletonList rows={5} />}
 
       {!loading && etiquetas.length === 0 && (
@@ -442,6 +456,7 @@ export default function EscalaPage() {
                   grupo={g}
                   dias={dias}
                   cell={cell}
+                  marcas={marcas.porPessoa}
                   onCell={(etiquetaId, data) => {
                     const preenchido = (cell[`${etiquetaId}|${data}`] ?? []).some((a) => a.colaboradorNome);
                     if (preenchido) setDetalheDia(data);
@@ -518,6 +533,7 @@ export default function EscalaPage() {
                                 <span className="text-sm font-semibold">
                                   {a.colaboradorNome ?? 'Vaga aberta'}
                                 </span>
+                                {a.colaboradorId && <MarcasDaPessoa marca={marcas.porPessoa.get(a.colaboradorId)} />}
                                 {a.turnoNome && (
                                   <span className="ml-1.5 text-xs text-muted-foreground">
                                     {a.turnoNome}
@@ -646,7 +662,10 @@ export default function EscalaPage() {
                     <span className="w-11 flex-none font-mono text-xs font-bold" style={{ color: corHierarquia(a.categoria) }}>
                       {a.etiquetaSigla}{a.etiquetaContador}
                     </span>
-                    <span className="min-w-0 flex-1 truncate text-sm font-semibold">{a.colaboradorNome}</span>
+                    <span className="min-w-0 flex-1">
+                      <span className="block truncate text-sm font-semibold">{a.colaboradorNome}</span>
+                      {a.colaboradorId && <MarcasDaPessoa marca={marcas.porPessoa.get(a.colaboradorId)} mini />}
+                    </span>
                     <span className="flex-none font-mono text-xs text-muted-foreground">
                       {String(a.turnoInicio ?? '').slice(0, 5)}–{String(a.turnoFim ?? '').slice(0, 5)}
                     </span>
@@ -724,11 +743,14 @@ function FragmentSetor({
   grupo,
   dias,
   cell,
+  marcas,
   onCell,
 }: {
   grupo: Grupo;
   dias: string[];
   cell: Record<string, Aloc[]>;
+  /** A marca "Menor de 18" / "Em admissão" de cada pessoa (frente 2 da contratação). */
+  marcas: Map<string, MarcaDaPessoa>;
   onCell: (etiquetaId: string, data: string) => void;
 }) {
   return (
@@ -787,6 +809,7 @@ function FragmentSetor({
                         <p className="truncate text-[11px] font-semibold">
                           {a.colaboradorNome ?? 'Vaga aberta'}
                         </p>
+                        {a.colaboradorId && <MarcasDaPessoa marca={marcas.get(a.colaboradorId)} mini />}
                         {a.turnoNome && (
                           <p className="truncate text-[10px] text-muted-foreground">
                             {a.turnoNome}

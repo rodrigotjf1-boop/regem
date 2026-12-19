@@ -61,8 +61,10 @@ export class CreateColaboradorDto {
   @IsUUID('loose', { each: true })
   funcaoIds?: string[];
 
+  // `intermitente` (mig 582, frente 2 da contratação). `diarista` continua aceito aqui só para quem já é salvar o cadastro: o
+  // serviço recusa criar ou passar a diarista (`colaborador/vinculo.ts`).
   @IsOptional()
-  @IsIn(['clt', 'horista', 'diarista', 'pj', 'autonomo'])
+  @IsIn(['clt', 'intermitente', 'horista', 'diarista', 'pj', 'autonomo'])
   vinculo?: string;
 
   // Os mesmos tipos da escala. 6x1 e 5x1 ficam aceitos para o cadastro antigo salvar — a escala não os

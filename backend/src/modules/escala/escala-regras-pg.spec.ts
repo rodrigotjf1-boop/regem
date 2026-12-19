@@ -1,10 +1,54 @@
 import { drizzle } from 'drizzle-orm/node-postgres';
 import { Pool } from 'pg';
-import { BadRequestException } from '@nestjs/common';
+import { BadRequestException, ForbiddenException } from '@nestjs/common';
+import { Reflector } from '@nestjs/core';
 import { idEscalaAlocacao } from '../../common/id-deterministico';
+import { PermissoesGuard } from '../../auth/permissoes.guard';
+import { perfilPadrao } from '../../auth/permissoes';
+import { REQUIRE_PERM } from '../../auth/require-perm.decorator';
+import { EscalaController } from './escala.controller';
 import { EscalaService } from './escala.service';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
+
+// A ROTA DAS MARCAS (`GET /escala/regras-das-pessoas`, frente 2 da contratação): quem vê a Escala vê "Menor de 18" e "Em
+// admissão" — também a supervisão, que no perfil padrão não tem `escalas.criar` (antes a rota pedia o criar e a supervisão
+// levava 403). O `domingoQuinzenal` diz o sexo da pessoa: só vai a quem gera a escala. Sem banco.
+describe('GET /escala/regras-das-pessoas: as marcas para quem vê a Escala; o domingo só para quem gera', () => {
+  const guarda = new PermissoesGuard(new Reflector());
+  const naRota = (user: any) =>
+    ({
+      getHandler: () => EscalaController.prototype.regrasDasPessoas,
+      getClass: () => EscalaController,
+      switchToHttp: () => ({ getRequest: () => ({ user }) }),
+    }) as any;
+  const quem = (nivel: string, permissoes: any = perfilPadrao(nivel).permissoes) =>
+    ({ tenantId: 'empresa-de-teste', categoria: nivel, permissoes }) as any;
+
+  it('a supervisão e a execução (escalas.ver) passam pela porta; sem o ver, 403', () => {
+    expect(Reflect.getMetadata(REQUIRE_PERM, EscalaController.prototype.regrasDasPessoas)).toEqual({ modulo: 'escalas', acao: undefined });
+    expect(guarda.canActivate(naRota(quem('supervisao')))).toBe(true);
+    expect(guarda.canActivate(naRota(quem('execucao')))).toBe(true);
+    const semVer = { ...perfilPadrao('execucao').permissoes, escalas: { ver: false, criar: false, editar: false, excluir: false } };
+    expect(() => guarda.canActivate(naRota(quem('execucao', semVer)))).toThrow(ForbiddenException);
+  });
+
+  it('o domingo a cada 2 semanas só para o presidente e quem tem escalas.criar', async () => {
+    const chamadas: unknown[] = [];
+    const servico = { regrasDasPessoas: async (...a: unknown[]) => (chamadas.push(a), []) };
+    const rota = new EscalaController(servico as any, {} as any);
+    await rota.regrasDasPessoas(quem('supervisao'), 'loja-a');
+    await rota.regrasDasPessoas(quem('execucao'), 'loja-a');
+    await rota.regrasDasPessoas(quem('gerente'), 'loja-a');
+    await rota.regrasDasPessoas(quem('presidente', undefined), null);
+    expect(chamadas).toEqual([
+      ['empresa-de-teste', 'loja-a', { comDomingo: false }],
+      ['empresa-de-teste', 'loja-a', { comDomingo: false }],
+      ['empresa-de-teste', 'loja-a', { comDomingo: true }],
+      ['empresa-de-teste', null, { comDomingo: true }],
+    ]);
+  });
+});
 
 // A ESCALA COM AS 42 HORAS E AS 2 FOLGAS (Emenda Constitucional 141/2026, a partir de 16/12/2026), contra o
 // Postgres de verdade: a leitura dos dias da pessoa é SQL escrito à mão (o horário EFETIVO do dia, com a troca
@@ -245,6 +289,11 @@ descrever('a escala com a jornada de 42 horas (Postgres)', () => {
     // A rota que a tela lê (`escala/regras-das-pessoas`), na loja: o sinal de cada pessoa, sem linha = falso.
     const sinais = new Map((await service.regrasDasPessoas(tenant, loja)).map((r) => [r.colaboradorId, r.domingoQuinzenal]));
     expect([sinais.get(bia), sinais.get(joana), sinais.has(deFora)]).toEqual([true, false, false]);
+    // Quem só vê a Escala (sem `escalas.criar`): as marcas da admissão, sem o domingo — o campo nem sai.
+    const semDomingo = await service.regrasDasPessoas(tenant, loja, { comDomingo: false });
+    expect(semDomingo.find((r) => r.colaboradorId === bia)).toEqual({ colaboradorId: bia, menor18: false, admissaoPendente: false });
+    expect(semDomingo.some((r) => 'domingoQuinzenal' in r)).toBe(false);
+    expect(semDomingo.map((r) => r.colaboradorId)).toEqual((await service.regrasDasPessoas(tenant, loja)).map((r) => r.colaboradorId));
   }, 60000);
 
   it('a troca de horário de um dia confere as 11 horas com o dia seguinte (antes, passava sem conferir)', async () => {

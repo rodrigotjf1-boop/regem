@@ -441,7 +441,11 @@ export type DadosPessoaisDoColaborador = {
 /** O que o PUT leva: só os campos que mudaram — ausente mantém, `null` apaga. */
 export type MudancaDosDadosPessoais = { cpf?: string | null; sexo?: 'M' | 'F' | null; dataNascimento?: string | null };
 /** O sinal de uma pessoa que a escala confere (mig 577). */
-export type RegraDaPessoaNaEscala = { colaboradorId: string; domingoQuinzenal: boolean };
+// `menor18` e `admissaoPendente` (mig 582, frente 2 da contratação): a marca "Menor de 18" (o turno entre 22h e 5h é barrado)
+// e a admissão pelo Regem ainda não terminada (a alocação é barrada). O servidor sem a 582 não manda: falso.
+// `domingoQuinzenal` só vem para quem gera a escala (presidente ou `escalas.criar`): ele diz o sexo da pessoa, e a supervisão
+// que só vê a Escala recebe as marcas sem ele (ausente = falso).
+export type RegraDaPessoaNaEscala = { colaboradorId: string; domingoQuinzenal?: boolean; menor18?: boolean; admissaoPendente?: boolean };
 
 // Mensagem amigável para o usuário a partir de qualquer erro capturado — centraliza o padrão
 // `e instanceof Error ? e.message : '...'` repetido pelas telas. Código novo: `toast.error(handleApiError(e))`.

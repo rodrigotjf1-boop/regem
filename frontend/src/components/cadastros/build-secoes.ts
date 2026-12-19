@@ -4,6 +4,8 @@ import { type FieldDef } from '@/components/cadastros/entity-form';
 import {
   CATEGORIAS,
   VINCULOS,
+  vinculosDaLinha,
+  AJUDA_DO_VINCULO,
   JORNADAS,
   DIAS_SEMANA,
   DIA_ABREV,
@@ -207,6 +209,9 @@ export function buildSecoes({
           label: 'Vínculo',
           type: 'select',
           options: VINCULOS,
+          // Na edição, "Diarista" só para quem já é; a nota diz por quê (CI-2).
+          optionsFromRow: vinculosDaLinha,
+          ajuda: AJUDA_DO_VINCULO,
           defaultValue: 'clt',
         },
         {

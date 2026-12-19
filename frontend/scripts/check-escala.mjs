@@ -123,6 +123,48 @@ try {
     const previaSemOSinal = r.avisosDaGeracao({ jornadaTipo: '5x2', turno: T8, dias, outras: [], de: '2026-12-21', ate: '2027-01-10' });
     assert.match(previaSemOSinal.find((x) => x.regra === 'domingo')?.msg ?? '', /No comércio, a folga cai num domingo pelo menos 1 vez a cada 3 semanas/);
   });
+  caso('o menor de 18 (CF, art. 7º, XXXIII; CLT, art. 404): 19h–3h, 21h–23h e 4h–10h barram; 10h–19h passa', () => {
+    const turnoDe = (horaInicio, horaFim) => ({ horaInicio, horaFim, pausaInicio: null, pausaFim: null });
+    const menorNoite = (t, menor18) =>
+      r.validarAlocacao({ jornadaTipo: 'horista', data: '2027-01-12', turno: t, outras: [], menor18 }).filter((x) => x.regra === 'menor_noite');
+    for (const [ini, fim] of [
+      ['19:00', '03:00'],
+      ['21:00', '23:00'],
+      ['04:00', '10:00'],
+    ]) {
+      const v = menorNoite(turnoDe(ini, fim), true);
+      assert.equal(v.length, 1, `${ini}–${fim} toca as 22h às 5h: barra`);
+      assert.equal(v[0].nivel, 'bloqueio');
+      assert.equal(v[0].msg, r.MSG_MENOR_NOITE);
+      assert.equal(menorNoite(turnoDe(ini, fim), false).length, 0, 'sem a marca, nada');
+    }
+    assert.equal(menorNoite(turnoDe('10:00', '19:00'), true).length, 0, '10h–19h não toca a noite');
+    assert.equal(menorNoite(turnoDe('05:00', '13:00'), true).length, 0, 'começar às 5h já é fora da noite');
+    assert.equal(menorNoite(turnoDe('17:00', '22:00'), true).length, 0, 'sair às 22h não entra na noite');
+    assert.equal(
+      r.MSG_MENOR_NOITE,
+      'Menor de 18: o turno passa das 22h. A lei proíbe trabalho noturno, das 22h às 5h, antes dos 18 (Constituição Federal, art. 7º, XXXIII; CLT, art. 404).',
+    );
+  });
+  caso('em admissão: qualquer turno barra; a geração devolve os dois sinais como aviso, uma frase cada', () => {
+    const v = r.validarAlocacao({ jornadaTipo: '5x2', data: '2027-01-12', turno: T8, outras: [], admissaoPendente: true });
+    assert.deepEqual(
+      v.filter((x) => x.regra === 'admissao_pendente').map((x) => [x.nivel, x.msg]),
+      [['bloqueio', 'Ainda em admissão: a lista do que falta está em Pessoas › Contratação › Admissões.']],
+    );
+    const noite = { horaInicio: '19:00', horaFim: '03:00', pausaInicio: '22:00', pausaFim: '23:00' };
+    const dias = r.gerarDiasTrabalho({ jornadaTipo: '12x36', dataInicio: '2027-01-11', dataFim: '2027-01-24' });
+    const previa = r.avisosDaGeracao({ jornadaTipo: '12x36', turno: noite, dias, outras: [], de: '2027-01-11', ate: '2027-01-24', menor18: true, admissaoPendente: true });
+    assert.deepEqual(
+      previa.filter((x) => x.regra === 'menor_noite' || x.regra === 'admissao_pendente').map((x) => [x.regra, x.nivel]),
+      [
+        ['admissao_pendente', 'aviso'],
+        ['menor_noite', 'aviso'],
+      ],
+    );
+    const semSinais = r.avisosDaGeracao({ jornadaTipo: '12x36', turno: noite, dias, outras: [], de: '2027-01-11', ate: '2027-01-24' });
+    assert.ok(!regras(semSinais).some((x) => x === 'menor_noite' || x === 'admissao_pendente'), 'sem os sinais, nada');
+  });
   caso('o "Gerar escala" passa o sinal da pessoa à prévia (a mesma regra do servidor) e lê pela rota da escala', () => {
     const tela = semComentarios(ler(join(raiz, 'src', 'components', 'escala', 'gerar-escala-wizard.tsx')));
     assert.match(tela, /domingoQuinzenal/, 'gerar-escala-wizard.tsx não passa o domingoQuinzenal ao avisosDaGeracao');

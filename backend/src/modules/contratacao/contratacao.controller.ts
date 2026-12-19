@@ -36,7 +36,7 @@ export class ContratacaoController {
 
   @Get('ajustes')
   ajustes(@CurrentUser() user: AuthUser, @UnidadeAtual() unidade: string | null) {
-    return this.contratacao.ajustes(user.tenantId, unidade);
+    return this.contratacao.ajustes(user.tenantId, unidade, user.categoria);
   }
 
   @Put('ajustes')

@@ -79,15 +79,19 @@ export class EscalaService {
   // nuvem grava pelo sexo informado nos dados pessoais e que desce ao servidor da loja. Sem linha = falso = não informado
   // (a regra do comércio, 3 semanas). Todo caminho que confere a pessoa passa por aqui (a alocação avulsa e a troca de
   // pessoa pelo `violacoes`, a geração e a troca de horário). Sem `catch` (V37): a leitura que falha SOBE — calada, a escala
-  // avisaria pela regra errada.
+  // avisaria pela regra errada. Os sinais da admissão (mig 582, frente 2 da contratação), também daqui: `menor18` (o turno
+  // que toca as 22h às 5h barra — CLT, art. 404) e `admissaoPendente` (qualquer turno barra enquanto falta o contrato, o ASO
+  // ou o recibo do eSocial). Sem linha = falso.
   private async pessoaDaEmpresa(
     tenantId: string,
     colaboradorId: string,
-  ): Promise<{ jornadaTipo: string | null; domingoQuinzenal: boolean }> {
+  ): Promise<{ jornadaTipo: string | null; domingoQuinzenal: boolean; menor18: boolean; admissaoPendente: boolean }> {
     const [c] = await this.db
       .select({
         jornadaTipo: colaborador.jornadaTipo,
         domingoQuinzenal: sql<boolean>`coalesce(${colaboradorRegraTrabalho.domingoQuinzenal}, false)`,
+        menor18: sql<boolean>`coalesce(${colaboradorRegraTrabalho.menor18}, false)`,
+        admissaoPendente: sql<boolean>`coalesce(${colaboradorRegraTrabalho.admissaoPendente}, false)`,
       })
       .from(colaborador)
       .leftJoin(
@@ -98,21 +102,35 @@ export class EscalaService {
         and(eq(colaborador.id, colaboradorId), eq(colaborador.tenantId, tenantId), isNull(colaborador.deletedAt)),
       );
     if (!c) throw new BadRequestException('Colaborador inválido para esta empresa.');
-    return { jornadaTipo: c.jornadaTipo, domingoQuinzenal: c.domingoQuinzenal === true };
+    return {
+      jornadaTipo: c.jornadaTipo,
+      domingoQuinzenal: c.domingoQuinzenal === true,
+      menor18: c.menor18 === true,
+      admissaoPendente: c.admissaoPendente === true,
+    };
   }
 
   // O sinal de cada pessoa que a escala confere (mig 577), para a PRÉVIA do "Gerar escala" mostrar o que o servidor vai
   // avisar (a mesma regra dos dois lados, V74): as pessoas da empresa — da loja em uso, como a lista de Cadastros ›
-  // Colaboradores, de onde o "Gerar escala" tira as pessoas —, cada uma com o `domingoQuinzenal` (sem linha = falso).
+  // Colaboradores, de onde o "Gerar escala" tira as pessoas —, cada uma com o `domingoQuinzenal` (sem linha = falso) e os
+  // sinais da admissão (mig 582): `menor18` e `admissaoPendente` — a Escala mostra a marca "Menor de 18" / "Em admissão".
+  // Só as marcas: a data de nascimento nunca desce nem sai daqui.
   // Responde na nuvem e no servidor da loja (a tabela desce). Erro de leitura sobe (a tela mostra "não li").
+  /**
+   * Os sinais de cada pessoa da loja que a Escala confere. `comDomingo` falso (quem só VÊ a escala, sem "criar"): o
+   * `domingoQuinzenal` nem sai — ele diz o sexo da pessoa; as marcas "Menor de 18" e "Admissão pendente" vão a todos.
+   */
   async regrasDasPessoas(
     tenantId: string,
     unidadeId?: string | null,
-  ): Promise<{ colaboradorId: string; domingoQuinzenal: boolean }[]> {
+    opcoes: { comDomingo: boolean } = { comDomingo: true },
+  ): Promise<{ colaboradorId: string; domingoQuinzenal?: boolean; menor18: boolean; admissaoPendente: boolean }[]> {
     const linhas = await this.db
       .select({
         colaboradorId: colaborador.id,
         domingoQuinzenal: sql<boolean>`coalesce(${colaboradorRegraTrabalho.domingoQuinzenal}, false)`,
+        menor18: sql<boolean>`coalesce(${colaboradorRegraTrabalho.menor18}, false)`,
+        admissaoPendente: sql<boolean>`coalesce(${colaboradorRegraTrabalho.admissaoPendente}, false)`,
       })
       .from(colaborador)
       .leftJoin(
@@ -127,7 +145,12 @@ export class EscalaService {
         ),
       )
       .orderBy(asc(colaborador.id));
-    return linhas.map((l) => ({ colaboradorId: l.colaboradorId, domingoQuinzenal: l.domingoQuinzenal === true }));
+    return linhas.map((l) => ({
+      colaboradorId: l.colaboradorId,
+      ...(opcoes.comDomingo ? { domingoQuinzenal: l.domingoQuinzenal === true } : {}),
+      menor18: l.menor18 === true,
+      admissaoPendente: l.admissaoPendente === true,
+    }));
   }
 
   // Os dias de trabalho da pessoa em [de, ate], com o horário EFETIVO de cada dia (a troca do dia vence o
@@ -207,7 +230,15 @@ export class EscalaService {
 
     const [de, ate] = janelaDaConferencia(data, data);
     const outras = await this.diasDaPessoa(tenantId, colaboradorId, de, ate, excluirId);
-    return validarAlocacao({ jornadaTipo: pessoa.jornadaTipo, data, turno: efetivo, outras, domingoQuinzenal: pessoa.domingoQuinzenal });
+    return validarAlocacao({
+      jornadaTipo: pessoa.jornadaTipo,
+      data,
+      turno: efetivo,
+      outras,
+      domingoQuinzenal: pessoa.domingoQuinzenal,
+      menor18: pessoa.menor18,
+      admissaoPendente: pessoa.admissaoPendente,
+    });
   }
 
   async create(tenantId: string, dto: CreateAlocacaoDto) {
@@ -521,6 +552,8 @@ export class EscalaService {
           de: dto.dataInicio,
           ate: dto.dataFim,
           domingoQuinzenal: pessoa.domingoQuinzenal,
+          menor18: pessoa.menor18,
+          admissaoPendente: pessoa.admissaoPendente,
         })
       : [];
 
@@ -635,6 +668,8 @@ export class EscalaService {
         de: datas[0],
         ate: datas[datas.length - 1],
         domingoQuinzenal: pessoa.domingoQuinzenal,
+        menor18: pessoa.menor18,
+        admissaoPendente: pessoa.admissaoPendente,
       });
       const b = bloqueios(vs);
       if (b.length) throw new BadRequestException(b.map((x) => x.msg).join(' '));

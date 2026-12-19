@@ -17,6 +17,7 @@ import { Roles } from '../../auth/roles.decorator';
 import { CurrentUser } from '../../auth/current-user.decorator';
 import { UnidadeAtual } from '../../auth/unidade-atual.decorator';
 import { AuthUser } from '../../auth/auth-user';
+import { pode } from '../../auth/permissoes';
 import { hojeISO } from '../../common/data';
 import { EscalaService } from './escala.service';
 import { AuditoriaService } from '../auditoria/auditoria.service';
@@ -91,14 +92,16 @@ export class EscalaController {
     return this.service.faltas(user.tenantId, de, ate, unidadeId);
   }
 
-  // O sinal de cada pessoa que a escala confere (mig 577) — `[{ colaboradorId, domingoQuinzenal }]` das pessoas da loja em uso:
-  // o "Gerar escala" mostra a prévia com a MESMA regra do servidor (o domingo a cada 2 semanas das empregadas, CLT art. 386).
-  // Só quem GERA escala (a prévia é do "Gerar escala"): o sinal diz o sexo da pessoa, então não vai a quem só lê a escala.
-  // Responde na nuvem e no servidor da loja (a tabela desce).
+  // Os sinais de cada pessoa que a escala confere (migs 577 e 582) — `[{ colaboradorId, menor18, admissaoPendente,
+  // domingoQuinzenal? }]` das pessoas da loja em uso. As marcas "Menor de 18" e "Admissão pendente" são de quem VÊ a Escala,
+  // inclusive a supervisão (protótipo da contratação, aba Admissão: "Quem vê a Escala vê a marca"). O `domingoQuinzenal` (o
+  // domingo a cada 2 semanas das empregadas, CLT art. 386 — a prévia do "Gerar escala" usa a MESMA regra do servidor) diz o
+  // sexo da pessoa: só vai a quem GERA escala; para os outros o campo nem sai. Responde na nuvem e no servidor da loja.
   @Get('regras-das-pessoas')
-  @RequirePerm('escalas', 'criar')
+  @RequirePerm('escalas')
   regrasDasPessoas(@CurrentUser() user: AuthUser, @UnidadeAtual() unidadeId: string | null) {
-    return this.service.regrasDasPessoas(user.tenantId, unidadeId);
+    const comDomingo = user.categoria === 'presidente' || pode(user.permissoes, 'escalas', 'criar');
+    return this.service.regrasDasPessoas(user.tenantId, unidadeId, { comDomingo });
   }
 
   // Marca a presença de uma alocação (presente / falta justificada / injustificada).

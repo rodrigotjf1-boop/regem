@@ -891,7 +891,7 @@ export function nomeDaFuncaoParaComparar(n: unknown): string {
 export interface ContratadoDaFicha {
   nome: string;
   telefone: string;
-  vinculo: 'clt' | 'horista';
+  vinculo: 'clt' | 'horista' | 'intermitente';
   jornadaTipo: '5x2' | '12x36' | 'horista' | 'outro';
   /** A função da loja com o mesmo nome da primeira função da ficha — ou null (escolhe-se no cadastro). */
   funcaoId: string | null;
@@ -905,11 +905,17 @@ export interface ContratadoDaFicha {
  *
  * Com a DECISÃO gravada (frente 1 da contratação), ela manda: "Intermitente" = horista (o vínculo intermitente de verdade
  * chega com a admissão, frente 2); "Vaga CLT 12x36/5x2" = CLT com a escala da vaga.
+ *
+ * Frente 2 (o "Contratar" com o módulo Contratação ligado): o VÍNCULO PEDIDO no "Contratar" manda sobre os dois —
+ * `intermitente` = vínculo `intermitente` com a jornada `horista` (o intermitente não tem escala fixa: a jornada é a de cada
+ * convocação, CLT art. 452-A — a Escala trata a jornada `horista` sem padrão de folga, que é o que ele é); `clt_12x36` e
+ * `clt_5x2` = CLT com a escala do vínculo.
  */
 export function contratadoDaFicha(
   c: { nome: string; telefone: string; funcoes?: string[] | null; tipo_vaga: string | null; escala?: string | null; decisao?: string | null },
   funcoesDaPagina: FuncaoDaPagina[],
   funcoesDaLoja: Array<{ id: string; nome: string }>,
+  vinculoPedido?: 'intermitente' | 'clt_12x36' | 'clt_5x2',
 ): ContratadoDaFicha {
   const pelaDecisao = c.decisao === 'clt_12x36' ? '12x36' : c.decisao === 'clt_5x2' ? '5x2' : null;
   const horista = c.decisao === 'intermitente' || (!pelaDecisao && c.tipo_vaga === 'horista');
@@ -918,6 +924,16 @@ export function contratadoDaFicha(
   const funcaoDaFicha = primeira ? (funcoesDaPagina.find((f) => f.codigo === primeira)?.nome ?? primeira) : null;
   const alvo = nomeDaFuncaoParaComparar(funcaoDaFicha);
   const daLoja = alvo ? funcoesDaLoja.find((f) => nomeDaFuncaoParaComparar(f.nome) === alvo) : undefined;
+  if (vinculoPedido) {
+    return {
+      nome: String(c.nome ?? '').trim(),
+      telefone: String(c.telefone ?? '').trim(),
+      vinculo: vinculoPedido === 'intermitente' ? 'intermitente' : 'clt',
+      jornadaTipo: vinculoPedido === 'intermitente' ? 'horista' : vinculoPedido === 'clt_12x36' ? '12x36' : '5x2',
+      funcaoId: daLoja?.id ?? null,
+      funcaoDaFicha,
+    };
+  }
   return {
     nome: String(c.nome ?? '').trim(),
     telefone: String(c.telefone ?? '').trim(),

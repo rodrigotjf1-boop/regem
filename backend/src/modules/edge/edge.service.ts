@@ -52,6 +52,7 @@ import { RespostaDaNuvem, Transporte, chamarANuvem, transportePadrao } from './c
 import { JanelaDaTelemetria, enviarTelemetria } from './envio-da-telemetria';
 import { ArquivoDeLog, LIMITE_DO_DIAGNOSTICO, montarDiagnostico } from './diagnostico-logs';
 import { trocarCnpjComLetrasNoTexto } from '../../common/cnpj';
+import { paginaParaLog } from '../../common/url-para-log';
 
 const pExecFile = promisify(execFile);
 
@@ -989,7 +990,8 @@ export class EdgeService implements OnApplicationBootstrap, OnModuleDestroy {
       mensagem: msg,
       stack: dto?.stack ? String(dto.stack).slice(0, 4000) : null,
       versao: dto?.versao ?? process.env.APP_VERSION ?? null,
-      contexto: { url: dto?.url ?? null, userAgent: dto?.userAgent ?? null },
+      // O endereço sem o código das páginas abertas por link (a admissão, o Mister, o pedido): `paginaParaLog`.
+      contexto: { url: paginaParaLog(dto?.url == null ? null : String(dto.url)), userAgent: dto?.userAgent ?? null },
     };
     const cloud = (process.env.CLOUD_API ?? '').replace(/\/$/, '');
     const token = process.env.SYNC_TOKEN ?? '';

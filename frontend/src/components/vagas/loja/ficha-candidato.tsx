@@ -19,6 +19,7 @@ import { vagaDoCandidato } from './lista-candidatos';
 import { ConversaDaFicha } from './conversa-da-ficha';
 import { DecisaoDoCandidato } from './decisao-do-candidato';
 import { Item, Lista, linhaDaVagaDaFicha, PendenciasDaFicha, RespostasDaPre, ResumoDaIa, Secao, veioDaPre } from './respostas-da-pre';
+import { ContratarComVinculo } from '@/components/admissao/contratar-com-vinculo';
 
 // A FICHA DO CANDIDATO (gaveta; protótipo `mockups/regem-contratacao-intermitente.html`, aba "Pré-entrevista"): a vaga, as
 // respostas da pré-entrevista, o transporte só como informação, as pendências, o resumo pela IA, a conversa e a DECISÃO com o
@@ -38,9 +39,25 @@ export function FichaCandidato({ id, nomesDasFuncoes, aoFechar, aoMudar, aoApaga
   const [apagando, setApagando] = useState(false);
   // F4: "Contratado" passa pelo diálogo de contratar (cria o colaborador em Cadastros › Colaboradores).
   const [contratando, setContratando] = useState(false);
+  // Frente 2: com o módulo "Contratação" ligado, o "Contratar" pede o vínculo e manda a pessoa para Admissões; desligado,
+  // é o de sempre (cria o colaborador em Cadastros › Colaboradores). A tela só escolhe o diálogo: o servidor decide de novo.
+  const [modulo, setModulo] = useState<'lendo' | 'ligado' | 'desligado' | 'erro'>('lendo');
   const [hoje, setHoje] = useState('');
   // V64: a ficha se relê depois de cada ação — só a resposta da leitura mais nova vale
   const ler = useRef(soAMaisNova()).current;
+  const lerModulos = useRef(soAMaisNova()).current;
+
+  const conferirModulo = useCallback(() => {
+    setModulo('lendo');
+    void lerModulos(
+      () => api.modulosMeus() as Promise<Record<string, boolean> | null>,
+      (m) => setModulo(m?.contratacao === true ? 'ligado' : 'desligado'),
+      () => setModulo('erro'),
+    );
+  }, [lerModulos]);
+  useEffect(() => {
+    conferirModulo();
+  }, [conferirModulo]);
 
   const carregar = useCallback(async () => {
     setHoje(hojeNaLoja());
@@ -413,7 +430,43 @@ export function FichaCandidato({ id, nomesDasFuncoes, aoFechar, aoMudar, aoApaga
         </Dialogo>
       )}
 
-      {contratando && (
+      {contratando && modulo === 'ligado' && (
+        <ContratarComVinculo
+          candidatoId={id}
+          nome={titulo}
+          decisao={c.decisaoVale && c.decisoes[0] && c.decisoes[0].decisao !== 'nao_seguir' ? c.decisoes[0].decisao : null}
+          aoFechar={() => setContratando(false)}
+          aoContratado={() => {
+            void carregar();
+            aoMudar();
+          }}
+        />
+      )}
+
+      {contratando && (modulo === 'lendo' || modulo === 'erro') && (
+        <Dialogo
+          titulo={`Contratar ${titulo}?`}
+          aoFechar={() => setContratando(false)}
+          rodape={
+            <Button type="button" variant="outline" onClick={() => setContratando(false)} data-foco-inicial>
+              Cancelar
+            </Button>
+          }
+        >
+          {modulo === 'lendo' ? (
+            <p className={`text-sm ${texto2}`}>Conferindo os módulos da empresa…</p>
+          ) : (
+            <p role="alert" className="flex flex-wrap items-center gap-2 text-sm">
+              Não deu para conferir agora. Confira a internet e tente de novo.
+              <Button type="button" variant="outline" size="sm" onClick={conferirModulo}>
+                Tentar de novo
+              </Button>
+            </p>
+          )}
+        </Dialogo>
+      )}
+
+      {contratando && modulo === 'desligado' && (
         <Dialogo
           titulo={`Contratar ${titulo}?`}
           aoFechar={() => setContratando(false)}

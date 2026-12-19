@@ -42,11 +42,41 @@ function cnpjDoCertificado(cert: forge.pki.Certificate): string {
   if (/[A-Z]/.test(alfa) && FORMA_DO_CNPJ.test(alfa)) return alfa;
   const san: any = cert.getExtension('subjectAltName');
   for (const nome of san?.altNames ?? []) {
-    // otherName (tipo 0) cujo valor carrega o CNPJ em 14 dígitos
-    const d = soDig(typeof nome.value === 'string' ? nome.value : '');
-    if (nome.type === 0 && d.length >= 14) return d.slice(-14);
+    const doSan = cnpjDoOtherName(nome);
+    if (doSan) return doSan;
   }
   return '';
+}
+
+// O otherName do CNPJ da pessoa jurídica na ICP-Brasil (DOC-ICP-04): o valor, em 14 posições, carrega o CNPJ.
+const OID_CNPJ_ICP_BRASIL = '2.16.76.1.3.3';
+
+// O node-forge entrega o otherName (tipo 0) como a LISTA ASN.1 que veio no certificado — [OID, [0] { valor }] —, nunca
+// como texto (ele só traduz os tipos 1, 2, 6, 7 e 8). Por isso a leitura antiga, que esperava texto, nunca achava o
+// CNPJ por aqui, e o `soDig` ainda apagava as letras do CNPJ alfanumérico. Só o OID do CNPJ conta: o 2.16.76.1.3.4
+// (os dados do responsável, com a data de nascimento e o CPF) nunca é lido como CNPJ.
+function cnpjDoOtherName(nome: any): string {
+  if (nome?.type !== 0) return '';
+  if (typeof nome.value === 'string') {
+    // Forma antiga, em texto: o CNPJ com letras inteiro, ou os 14 últimos dígitos.
+    const c = cnpjLimpo(nome.value);
+    if (FORMA_DO_CNPJ.test(c)) return c;
+    const d = soDig(nome.value);
+    return d.length >= 14 ? d.slice(-14) : '';
+  }
+  const partes: any[] = Array.isArray(nome.value) ? nome.value : [];
+  let oid = '';
+  try {
+    oid = partes[0]?.type === forge.asn1.Type.OID ? forge.asn1.derToOid(partes[0].value) : '';
+  } catch {
+    return '';
+  }
+  if (oid !== OID_CNPJ_ICP_BRASIL) return '';
+  // [0] EXPLICIT → o valor (OCTET STRING, PrintableString ou UTF8String, conforme a autoridade).
+  let valor = partes[1];
+  for (let i = 0; i < 4 && valor && Array.isArray(valor.value); i++) valor = valor.value[0];
+  const c = cnpjLimpo(typeof valor?.value === 'string' ? valor.value : '');
+  return FORMA_DO_CNPJ.test(c) ? c : '';
 }
 
 function titularDoCertificado(cert: forge.pki.Certificate): string {

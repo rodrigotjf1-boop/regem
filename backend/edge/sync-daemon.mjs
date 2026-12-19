@@ -4218,6 +4218,18 @@ const SO_NUVEM = new Set([
   'turno_em_aberto',
   'funcao_piso',
   'acordo_coletivo',
+  // A admissão, o contrato e o eSocial (migs 583 a 585, @cloud-only): o link seguro, os documentos cifrados, o envelope do
+  // contrato, os envios ao eSocial e o e-CNPJ da DMS — tudo mora na nuvem; a loja só recebe os sinais da
+  // `colaborador_regra_trabalho` (menor de 18 e admissão pendente, mig 582), que já desce.
+  'admissao',
+  'admissao_documento',
+  'admissao_evento',
+  'contrato_envelope',
+  'esocial_empresa',
+  'esocial_estabelecimento',
+  'esocial_funcao',
+  'esocial_envio',
+  'esocial_certificado_dms',
   // O vigia do servidor da loja (mig 414, @cloud-only): os episódios de incidente que a NUVEM abre a partir do sinal dos
   // servidores. A rotina só roda na nuvem — a loja não tem esta tabela.
   'vigia_incidente',

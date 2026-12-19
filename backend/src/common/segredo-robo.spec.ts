@@ -1,5 +1,5 @@
 import { CABECALHO_SEGREDO_ROBO, segredoDaChamada, segredoDoRoboOk } from './segredo-robo';
-import { urlParaLog } from './url-para-log';
+import { paginaParaLog, urlParaLog } from './url-para-log';
 
 // A senha do robô (n8n) vale para TODAS as lojas: não pode passar sem configuração, e não pode ficar
 // gravada no log quando ainda vier na URL (ERR-318).
@@ -64,5 +64,26 @@ describe('endereço no log', () => {
     expect(urlParaLog(`/api/v1/publico/mister/link/${codigo}/autorizar?x=1`)).toBe('/api/v1/publico/mister/link/***/autorizar?x=1');
     expect(urlParaLog(`/api/v1/rastreio/${codigo}/avaliacao`)).toBe('/api/v1/rastreio/***/avaliacao');
     expect(urlParaLog(`/api/v1/publico/mister/link/${codigo}?codigo=${codigo}`)).not.toContain(codigo);
+  });
+
+  it('contratação, frente 2: o link da admissão na API e as páginas da tela abertas por código saem sem o código', () => {
+    const codigo = 'Q7kP2xZ9aB3cD4eF5gH6iJ7kL8mN9oP0';
+    // a API da página da admissão (o log do 500)
+    expect(urlParaLog(`/api/v1/publico/admissao/${codigo}`)).toBe('/api/v1/publico/admissao/***');
+    expect(urlParaLog(`/api/v1/publico/admissao/${codigo}/documento`)).toBe('/api/v1/publico/admissao/***/documento');
+    // a página da tela, como a telemetria do navegador a manda
+    const app = 'https://app.dmsregem.com';
+    expect(paginaParaLog(`${app}/a/${codigo}`)).toBe(`${app}/a/***`);
+    expect(paginaParaLog(`${app}/m/${codigo}`)).toBe(`${app}/m/***`);
+    expect(paginaParaLog(`${app}/m/r/${codigo}`)).toBe(`${app}/m/r/***`);
+    for (const p of ['p', 'v', 'e', 'r']) expect(paginaParaLog(`${app}/${p}/${codigo}?x=1#topo`)).toBe(`${app}/${p}/***?x=1`);
+    expect(paginaParaLog(`/a/${codigo}`)).toBe('/a/***');
+    // o resto não muda: o cardápio é público; outras páginas não têm código; nada vira texto
+    expect(paginaParaLog(`${app}/c/loja-da-praca`)).toBe(`${app}/c/loja-da-praca`);
+    expect(paginaParaLog(`${app}/contratacao`)).toBe(`${app}/contratacao`);
+    expect(paginaParaLog(`${app}/admin/x`)).toBe(`${app}/admin/x`);
+    expect(paginaParaLog(`${app}/escala#${codigo}`)).toBe(`${app}/escala`);
+    expect(paginaParaLog(null)).toBeNull();
+    expect(paginaParaLog('')).toBeNull();
   });
 });

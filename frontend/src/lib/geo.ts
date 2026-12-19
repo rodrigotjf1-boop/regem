@@ -5,7 +5,9 @@
 
 export const MAPS_KEY = process.env.NEXT_PUBLIC_GOOGLE_MAPS_API_KEY ?? '';
 
-export type CepDados = { logradouro: string; bairro: string; cidade: string; uf: string };
+// `ibge`: o código do município (7 números) que o ViaCEP devolve — a admissão pelo link precisa dele para o eSocial (S-2200).
+// Opcional no tipo para não quebrar quem monta um `CepDados` à mão; o `buscarCep` sempre manda ('' quando não veio).
+export type CepDados = { logradouro: string; bairro: string; cidade: string; uf: string; ibge?: string };
 
 // Consulta o ViaCEP. Devolve null se o CEP for inválido/não encontrado.
 export async function buscarCep(cep: string): Promise<CepDados | null> {
@@ -20,6 +22,7 @@ export async function buscarCep(cep: string): Promise<CepDados | null> {
       bairro: j.bairro ?? '',
       cidade: j.localidade ?? '',
       uf: j.uf ?? '',
+      ibge: /^\d{7}$/.test(String(j.ibge ?? '')) ? String(j.ibge) : '',
     };
   } catch {
     return null;

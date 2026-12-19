@@ -94,11 +94,12 @@ export class VagasController {
     return this.vagas.marcarEntrevista(user, unidade, id, dto);
   }
 
-  // F4: Contratar cria o colaborador com o que a ficha tem (presidente ou gerente com "Cadastros" — o serviço confere).
+  // F4: Contratar cria o colaborador com o que a ficha tem (presidente ou gerente com "Cadastros" — o serviço confere). Com o
+  // módulo "Contratação" ligado na loja (frente 2), o corpo leva o vínculo e as horas, e o serviço exige "Admissões".
   @Post('candidatos/:id/contratar')
   @Roles('presidente', 'gerente')
-  contratar(@CurrentUser() user: AuthUser, @UnidadeAtual() unidade: string | null, @Param('id') id: string) {
-    return this.vagas.contratar(user, unidade, id);
+  contratar(@CurrentUser() user: AuthUser, @UnidadeAtual() unidade: string | null, @Param('id') id: string, @Body() dto: any) {
+    return this.vagas.contratar(user, unidade, id, dto);
   }
 
   // Frente 1 da contratação: a DECISÃO sobre o candidato (seguir no intermitente, numa vaga CLT aberta, ou não seguir com o

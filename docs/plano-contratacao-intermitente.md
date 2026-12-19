@@ -14,6 +14,17 @@
 > estão no changelog de 18/12/2026 em `docs/decisoes-design.md` §6. Ficam para a frente 2: o "Contratar" com o vínculo
 > (hoje continua como horista), a medida da distância (a rota segue no servidor, sem uso na tela) e o "Avisar o banco de
 > talentos" que hoje só lê a situação "Banco de talentos".
+> **Frente 2 (fases 3 a 5, num PR só):** a admissão, o contrato e o registro no eSocial, com as migrations **582** (o
+> vínculo "intermitente", a permissão `admissoes`, o módulo `contratacao` desligado e as marcas "menor de 18" e "admissão
+> pendente", que descem à loja), **583** (a admissão pelo link seguro de 7 dias, os dados do S-2200, os documentos cifrados,
+> a chave Pix cifrada e o ASO), **584** (o envelope do contrato, no papel ou pela ZapSign, que nasce desligada) e **585** (o
+> envio ao eSocial, desligado em cada empresa) — as três últimas só na nuvem. O "Contratar" com o vínculo só funciona com o
+> módulo ligado; o intermitente só é gravado com todos os servidores de loja da empresa na versão 1.30.22 (a loja sem a 582
+> recusaria o vínculo novo). A Escala barra o menor de 18 entre 22h e 5h e quem ainda está em admissão. O que entrou e as
+> diferenças do protótipo estão no changelog de 18/12/2026 em `docs/decisoes-design.md` §6. Ficam para depois: recontratar
+> quem já passou pela empresa (o CPF é único na empresa, mig 576), os dependentes além dos códigos 01, 03 e 99 \[confirmar
+> com a contabilidade\], os 90 dias até apagar os arquivos da admissão encerrada \[confirmar com o jurídico\], outro país além
+> do Brasil na página do link e o termo aditivo da vaga CLT.
 
 ## 0. O pedido do dono (15/12/2026)
 

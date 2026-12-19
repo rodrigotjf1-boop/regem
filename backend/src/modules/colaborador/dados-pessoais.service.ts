@@ -8,6 +8,7 @@ import { domingoQuinzenalDe } from '../../common/domingo-quinzenal';
 import { repetirNoImpasse } from '../../common/repetir-no-impasse';
 import { AuditoriaService } from '../auditoria/auditoria.service';
 import { nivelDoColaborador } from './nivel-do-colaborador';
+import { menorDe18, recalcularAdmissao } from '../admissao/comum/itens-da-admissao';
 import { type DadosPessoais, ehIdDeColaborador, mudancaDoPedido, oQueMudou } from './dados-pessoais';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -117,15 +118,29 @@ export class DadosPessoaisService {
                where colaborador_dados_pessoais.tenant_id = excluded.tenant_id`);
           }
           // O SINAL da escala, na MESMA transação: a função única (CLT, art. 386). Desce ao servidor da loja pelo carimbo
-          // (`updated_at` + o marcador da mig 577); igual ao que já está, nada muda (nem carimbo, nem descida).
+          // (`updated_at` + o marcador da mig 577); igual ao que já está, nada muda (nem carimbo, nem descida). A marca "Menor
+          // de 18" (mig 582) sai da data de nascimento pelo hoje da operação (`menorDe18`) — a data não desce, só a marca.
           const domingoQuinzenal = domingoQuinzenalDe({ sexo: depois.sexo });
+          const menor18 = menorDe18(depois.dataNascimento);
           await tx.execute(sql`
-            insert into colaborador_regra_trabalho (id, tenant_id, domingo_quinzenal)
-            values (${id}::uuid, ${ator.tenantId}::uuid, ${domingoQuinzenal})
+            insert into colaborador_regra_trabalho (id, tenant_id, domingo_quinzenal, menor_18)
+            values (${id}::uuid, ${ator.tenantId}::uuid, ${domingoQuinzenal}, ${menor18})
             on conflict (id) do update
-               set domingo_quinzenal = excluded.domingo_quinzenal, updated_at = now()
+               set domingo_quinzenal = excluded.domingo_quinzenal, menor_18 = excluded.menor_18, updated_at = now()
              where colaborador_regra_trabalho.tenant_id = excluded.tenant_id
-               and colaborador_regra_trabalho.domingo_quinzenal is distinct from excluded.domingo_quinzenal`);
+               and (colaborador_regra_trabalho.domingo_quinzenal is distinct from excluded.domingo_quinzenal
+                    or colaborador_regra_trabalho.menor_18 is distinct from excluded.menor_18)`);
+          // A admissão viva da pessoa (frente 2) refaz a conta na MESMA transação: a idade decide o bloqueio "a vaga pede 18".
+          // O banco sem a tabela (antes da mig 583) segue sem ela.
+          const temAdmissao: any = await tx.execute(sql`select to_regclass('admissao') is not null as tem`);
+          if ((temAdmissao.rows ?? temAdmissao)[0]?.tem === true) {
+            const viva: any = await tx.execute(sql`
+              select id from admissao
+               where colaborador_id = ${id}::uuid and tenant_id = ${ator.tenantId}::uuid and situacao <> 'encerrada'
+               limit 1`);
+            const admissaoId = (viva.rows ?? viva)[0]?.id;
+            if (admissaoId) await recalcularAdmissao(tx, ator.tenantId, String(admissaoId));
+          }
           if (mudou.length) {
             // A trilha imutável na MESMA transação (a mudança e a trilha entram juntas ou nenhuma): O QUE mudou, sem valores.
             await this.auditoria.registrarNaTransacao(tx, {

@@ -36,6 +36,12 @@ export type FieldDef = {
   showIf?: (values: Record<string, string>) => boolean;
   /** Deriva o valor inicial (edição) a partir da linha, quando não é `row[name]`. */
   fromRow?: (row: Record<string, unknown>) => string;
+  /**
+   * As opções do select na EDIÇÃO, pela linha (ex.: o vínculo "Diarista" só aparece para quem já é). Ausente = `options`.
+   */
+  optionsFromRow?: (row: Record<string, unknown>) => Opt[];
+  /** A nota embaixo do campo (cada parte um parágrafo; o título em negrito). O campo aponta para ela (`aria-describedby`). */
+  ajuda?: { titulo?: string; texto: string }[];
 };
 
 const NOVO = '__novo__';
@@ -191,6 +197,7 @@ export function EntityForm({
                 id={f.name}
                 value={values[f.name] ?? ''}
                 required={f.required}
+                aria-describedby={f.ajuda?.length ? `${f.name}-ajuda` : undefined}
                 onChange={(e) => {
                   const v = e.target.value;
                   if (v === NOVO) setCriando(f.name);
@@ -263,6 +270,16 @@ export function EntityForm({
             <p role="alert" className="text-xs text-destructive">
               {erroCampo[f.name]}
             </p>
+          )}
+          {!!f.ajuda?.length && (
+            <div id={`${f.name}-ajuda`} className="space-y-1 text-xs text-muted-foreground">
+              {f.ajuda.map((a, i) => (
+                <p key={i} className="m-0 break-words">
+                  {a.titulo && <b className="block text-foreground">{a.titulo}</b>}
+                  {a.texto}
+                </p>
+              ))}
+            </div>
           )}
         </div>
       ))}
