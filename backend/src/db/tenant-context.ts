@@ -1,51 +1,30 @@
-// Contexto de tenant por requisição (RLS por tenant — defesa em profundidade).
+// QUAL CAMINHO DE CONEXÃO O PEDIDO USA (AG0, A18, etapa E1). Ver docs/rls-multitenant.md.
 //
-// O pooler da Supabase roda em MODO TRANSAÇÃO: variável de sessão (`SET`) não gruda
-// entre statements. Por isso o tenant "atual" da policy RLS é fixado com
-// `set_config('app.tenant', $1, true)` (LOCAL à transação) e todo query do request
-// precisa rodar NA MESMA transação. Este módulo guarda essa transação (`tx`) num
-// AsyncLocalStorage; o proxy do DRIZZLE (drizzle.module) roteia cada query para a
-// `tx` ambiente quando existe. Sem transação ambiente → usa o pool normal.
-//
-// GATE: só liga com RLS_ENABLED=true. Desligado (default), getAmbientTx() é sempre
-// undefined → o proxy cai no pool real → caminho IDÊNTICO ao de antes (zero impacto).
-import { AsyncLocalStorage } from 'node:async_hooks';
-import { sql } from 'drizzle-orm';
+// O de sempre (o papel da API) ou o caminho com a separação por empresa dentro do banco (o papel sem bypass, pelo
+// `PoolComEmpresa`). Desligado por padrão: só vale com as DUAS variáveis —
+//  • `DATABASE_URL_RLS`: a conexão do papel sem bypass (sem ela, o caminho nem existe);
+//  • `RLS_EMPRESAS`: as empresas que passam por ele, ids separados por vírgula, ou `*` para todas.
+// Voltar uma empresa é tirá-la da lista (muda a variável, não o código). As rotinas, o console da distribuição, o sync
+// do servidor da loja, os webhooks e as portas de aparelho não passam por aqui: seguem no caminho de sempre (etapa E5).
 
-// Ligado só quando o ambiente pede explicitamente. Default = false (produção atual).
-export const RLS_ENABLED = process.env.RLS_ENABLED === 'true';
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-// A transação carrega a API do Drizzle (mesma superfície do db) — tipada como any
-// para não acoplar ao tipo interno de transação do Drizzle.
-/* eslint-disable @typescript-eslint/no-explicit-any */
-type Store = { tx: any; tenantId: string };
-
-const als = new AsyncLocalStorage<Store>();
-
-// Transação ambiente do request (com o GUC app.tenant já fixado), se houver.
-export function getAmbientTx(): any | undefined {
-  return als.getStore()?.tx;
+/** As empresas da variável `RLS_EMPRESAS` (`*` = todas). Id torto não entra (e não liga nada). */
+export function empresasDoCaminhoComEmpresa(valor: string | undefined): '*' | Set<string> {
+  const v = String(valor ?? '').trim();
+  if (v === '*') return '*';
+  return new Set(
+    v
+      .split(',')
+      .map((x) => x.trim().toLowerCase())
+      .filter((x) => UUID.test(x)),
+  );
 }
 
-// Tenant do contexto atual (útil para jobs/logs).
-export function getTenantContext(): string | undefined {
-  return als.getStore()?.tenantId;
-}
-
-// Roda `fn` com a transação/tenant no contexto (o proxy passa a rotear para `tx`).
-export function runWithTenantTx<T>(tenantId: string, tx: any, fn: () => Promise<T>): Promise<T> {
-  return als.run({ tx, tenantId }, fn);
-}
-
-// Executa `fn` sob o tenant dado FORA do ciclo HTTP autenticado — jobs/pollers e rotas
-// públicas (token → tenant). Abre uma transação, fixa o GUC app.tenant e roda `fn`
-// recebendo a própria transação (`tx`), que respeita a policy RLS. Com RLS desligado,
-// não abre transação: chama `fn(db)` direto (zero overhead). Ex.:
-//   await comTenant(this.db, tenantId, (tx) => tx.select()...);
-export async function comTenant<T>(db: any, tenantId: string, fn: (tx: any) => Promise<T>): Promise<T> {
-  if (!RLS_ENABLED) return fn(db);
-  return db.transaction(async (tx: any) => {
-    await tx.execute(sql`select set_config('app.tenant', ${tenantId}, true)`);
-    return runWithTenantTx(tenantId, tx, () => fn(tx));
-  });
+/** O pedido desta empresa passa pelo caminho com a separação no banco? */
+export function caminhoComEmpresaPara(tenantId: string | undefined | null, env: NodeJS.ProcessEnv = process.env): boolean {
+  if (!tenantId || !UUID.test(String(tenantId))) return false;
+  if (!String(env.DATABASE_URL_RLS ?? '').trim()) return false;
+  const lista = empresasDoCaminhoComEmpresa(env.RLS_EMPRESAS);
+  return lista === '*' || lista.has(String(tenantId).toLowerCase());
 }

@@ -6,8 +6,8 @@ export interface RequestStore {
   userId?: string;
 }
 
-// Contexto por requisição para CORRELAÇÃO de logs — independente do ALS de tenant/RLS
-// (db/tenant-context.ts), que só liga com RLS_ENABLED. Preenchido pelo RequestIdMiddleware
+// Contexto por requisição para CORRELAÇÃO de logs — independente do contexto da empresa no banco
+// (db/pool-com-empresa.ts), que só liga com DATABASE_URL_RLS e RLS_EMPRESAS. Preenchido pelo RequestIdMiddleware
 // no começo de cada request; o TelemetriaLogger lê daqui para carimbar o requestId.
 export const requestContext = new AsyncLocalStorage<RequestStore>();
 
