@@ -497,7 +497,7 @@ O terminal não tem leitura própria antes do PIN (o pareamento guarda só a loj
 - A falta só abre com a leitura das batidas que deu certo DEPOIS do momento que ela cobre (`leituraCobreAFalta`): "não li" nunca
   vira "esqueceu". A pessoa sem CPF ou fora da Secullum fica de fora.
 - O módulo do terminal não conta nessas lojas, e o texto diz "O ajuste é na Secullum, com o motivo.".
-- O aviso do fechamento do mês (`ponto_do_mes`) segue como estava (ver "A confirmar").
+- O aviso do fechamento do mês (`ponto_do_mes`): ver a parte 3, abaixo.
 
 **Migration 588 (só nuvem), parte 2:** `secullum_loja_periodo` (um período aberto por loja, índice único) e
 `ponto_marcacao_recusada`. As duas entram em SO_NUVEM no `sync-daemon.mjs`, e a conferência no mesmo Run passa a contar 12
@@ -531,9 +531,72 @@ tabelas e 11 índices. Nenhuma tabela nem coluna nova no servidor da loja.
 
 1. A frase da tela de descanso do terminal sem o PIN, pois o terminal não tem leitura antes dele; ver o contrato acima. Decisão
    das telas.
-2. O aviso do fechamento do mês do ponto (`ponto_do_mes`, que manda o espelho do Regem ao contador) na empresa com o ponto
-   oficial. O protótipo deixa em aberto: "o cartão do Regem some ou fica só para leitura" [confirmar com o dono].
-3. O aviso "a senha da Secullum mudou" (a frase 5) ainda não é um aviso do Mister: a frase sai na tela (`situacao`) e no console
-   [proposta: um tipo de aviso novo, com a tela de Avisos e relatórios].
-4. A marcação recusada guarda o registro, mas não a foto: a foto continua no disco da loja e sai pela retenção da LGPD de lá. A
-   retenção de `ponto_marcacao_recusada` segue a de `ponto_marcacao` (sem prazo de apagar) [confirmar].
+2. ~~O aviso do fechamento do mês do ponto na empresa com o ponto oficial~~ — feito na parte 3 (a PS-11 aprovada: o resumo
+   da Secullum no lugar do arquivo do Regem, por loja).
+3. ~~O aviso "a senha da Secullum mudou"~~ — feito na parte 3 (as conversas 4 e 5 aprovadas).
+4. A marcação recusada guarda o registro, mas não a foto: a foto continua no disco da loja e sai pela retenção da LGPD de lá.
+   A retenção de `ponto_marcacao_recusada`: 70 dias, como as cópias (parte 3).
+
+### 15.1 Parte 3 — o arquivo do mês, o aviso da senha e a limpeza das recusadas (19/12/2026)
+
+**O arquivo do ponto do mês nas lojas da Secullum (PS-11).** A decisão é por loja e por mês; a empresa pode ter as duas.
+
+- A loja com período na Secullum em algum dia do mês (`secullum_loja_periodo`, pela meia-noite de Brasília) sai do arquivo do
+  Regem daquele mês: do fechamento (`gerarFechamento` → `detectarPendenciasMes`), do espelho em PDF e do carimbo "ponto
+  enviado" do `enviarEspelhoContador`. A loja da pessoa é a do cadastro (`colaborador.unidade_id`); a pessoa sem loja fica no
+  arquivo. No servidor da loja (lá só roda o PDF; o fechamento é só da nuvem) vale a marca de agora.
+- O aviso `ponto_do_mes` da empresa com loja na Secullum no mês junta duas partes:
+  - a do Regem, quando há loja fora da Secullum: o fechamento, as pendências e o envio do arquivo do Regem à contabilidade;
+  - "Pela Secullum (o arquivo oficial do ponto destas lojas sai da Secullum):", uma linha por loja, com as horas do CÁLCULO
+    da Secullum (normais, extras e noturnas; nada em R$) das pessoas da loja que estavam na Secullum no mês, pelo CPF.
+- Só conta o cálculo do mês INTEIRO (`ate` no último dia). Nenhum: "o resumo de <mês> ainda não chegou ao Regem." — nunca
+  zero. Parte das pessoas: "k de n pessoas · … — o cálculo da outra (das outras N) ainda não chegou". A lista de pessoas da
+  Secullum que nunca chegou também é "ainda não chegou"; lida, e ninguém da loja casa pelo CPF: "ninguém da loja está na
+  Secullum pelo CPF.".
+- Sem loja do Regem no arquivo (`dados.arquivoDoRegem: false`): sem o PDF e sem "Enviar ao contador" e "Ver antes". A empresa
+  que já mandou o arquivo do Regem do mês não recebe a parte da Secullum (o aviso do mês terminou).
+- A leitura: `PontoOficialLeituraService.resumoDoMes(tenantId, competencia)`, só do banco (nenhuma chamada à Secullum).
+- No mês da troca, a loja conta como da Secullum no mês inteiro: as marcações do Regem antes da ligação não vão no arquivo do
+  Regem (continuam no AFD do REP-P do Regem) [confirmar com o dono: separar o mês da troca pelo dia da ligação].
+
+**O aviso "a senha da Secullum mudou" (conversas 4 e 5 do protótipo).**
+
+- Tipo novo no catálogo: `ponto_oficial_parou`, grupo "Pessoas e ponto", título "A senha da Secullum mudou", ligado, ao
+  presidente (só ele religa, PS-2). A tela Mister › Avisos e relatórios lê o catálogo pela API (`GET /api/v1/mister/avisos`):
+  nada muda no front.
+- Um aviso por EPISÓDIO. A 1ª recusa grava `secullum_ligacao.senha_recusada_desde`, e a chave do aviso leva esse instante: as
+  novas tentativas e a suspensão na 3ª não abrem outro. Religar, a Secullum voltar a aceitar a senha guardada, ligar e
+  desligar limpam a coluna: a situação some e o aviso fecha calado (sem "resolvido"). A recusa seguinte abre outro.
+- O texto é fixo (o grupo "Pessoas e ponto" não é escrito pela IA): "O ponto parou de chegar porque a senha da Secullum mudou.
+  Peça a quem cuida da Secullum para religar.".
+- O botão "Como religar?", só pela API oficial: o id `perg:religar-secullum` não é de nenhum serviço, então o toque segue como
+  uma mensagem da pessoa (o título e a citação do aviso) e quem responde é a IA, com o mapa do Regem — sem frase fixa. Pela
+  conexão por QR o botão não vai: lá ele vira "1." e a resposta "1" chegaria à IA sem a citação. Nenhum serviço pode
+  registrar um botão com o prefixo `perg:`.
+
+**A limpeza das recusadas.** A rotina das 03:40 (`limparDesligadas`, só nuvem) apaga de `ponto_marcacao_recusada` as
+marcações com mais de 70 dias (pela hora da marcação), o mesmo prazo das cópias, de toda empresa.
+
+**Migration 588 (ainda não aplicada na nuvem):** mais a coluna `secullum_ligacao.senha_recusada_desde`, idempotente
+(`add column if not exists`). Nenhuma tabela nova; a classificação do sync não muda.
+
+**O que muda no contrato:**
+
+- `GET /api/v1/mister/avisos` traz o tipo novo `ponto_oficial_parou`.
+- O aviso `ponto_do_mes` ganha `dados.arquivoDoRegem` e `dados.lojasDaSecullum`, só na empresa com loja na Secullum no mês.
+- O fechamento, o espelho em PDF (`GET /api/v1/ponto/fechamentos/:competencia/pdf`) e o envio ao contador deixam de fora as
+  pessoas das lojas da Secullum no mês. Nenhuma rota nova.
+
+**Para as telas:** o cartão do fechamento em Gerenciamento de ponto pode dizer que as lojas da Secullum ficam fora do arquivo
+do Regem; quando a tela de religar existir, o caminho dela entra no guia de uso do Mister (`mister-guia-de-uso.ts`, V65), para a
+IA responder o "Como religar?" com o caminho certo.
+
+**Os testes:**
+
+- `ponto-oficial-pg.spec.ts`: o episódio da senha pela recusa de verdade (abre na 1ª, o mesmo na 2ª e na 3ª, fecha ao
+  religar, outro na recusa seguinte, fecha quando a Secullum volta a aceitar, outra empresa não vê); o arquivo do mês (só a
+  Secullum sem fechamento, as duas partes, o cálculo que chega, o PDF sem as lojas da Secullum, o enviado encerra, a lista que
+  não chegou, V130); a limpeza (71 dias sai, 69 fica, outra empresa fica, não roda no servidor da loja).
+- `mister-pg.teste-spec.ts` (pela `ia-empresa-pg.spec.ts`): a volta manda UMA vez por episódio, só ao presidente, com o botão;
+  fecha calado; a recusa seguinte manda de novo; o toque em "Como religar?" entra na fila como a pergunta; o catálogo com 28.
+- `mister-avisos.regras.spec.ts` e `mister-ponto-do-mes.spec.ts`: a chave, a frase, o botão e as linhas do resumo.

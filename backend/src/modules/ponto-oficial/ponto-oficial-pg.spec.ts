@@ -30,6 +30,7 @@ import { SyncService } from '../sync/sync.service';
 import { assinarSync } from '../sync/sync-sig';
 import { MisterAvisosService } from '../mister/mister-avisos.service';
 import { ONDE_AJUSTAR_NA_SECULLUM } from '../mister/mister-avisos.regras';
+import { temArquivoDoRegem } from '../mister/mister-ponto-do-mes';
 import { ROLES_KEY } from '../../auth/roles.decorator';
 import { cnpjDeTeste, cpfDeTeste } from '../esocial/esocial-exemplo-spec';
 import { reservarChamada, TETO_DO_CALCULO_POR_HORA } from './cota';
@@ -128,6 +129,7 @@ descrever('ponto oficial pela Secullum · ligação, leitura, teto, consultas e 
   const SENHA = 'Senha-Certa-1';
   const SENHA_T2 = 'Outra-Certa-2';
   const SENHA_NOVA = 'Trocada-3';
+  const SENHA_OUTRA = 'Mudou-De-Novo-6'; // a 2ª troca (o 2º episódio do aviso da senha)
   const cpf: Record<string, string> = {};
   ['ana', 'bruno', 'carla', 'davi', 'eva', 'fabio', 'gil', 'kiko', 'pagina', 'ze', 'ivo', 'lia'].forEach((n, i) => {
     cpf[n] = cpfDeTeste(`${3 + (i % 6)}${String(Math.floor(Math.random() * 1e7)).padStart(7, '0')}${i % 10}`);
@@ -189,6 +191,9 @@ descrever('ponto oficial pela Secullum · ligação, leitura, teto, consultas e 
   const vencerTentativa = (t: string) =>
     q(`update secullum_ligacao set proxima_tentativa_em = clock_timestamp() - interval '1 second', proxima_leitura_em = clock_timestamp() - interval '1 second' where tenant_id = $1`, [t]);
   const lig = async (t: string) => (await q(`select * from secullum_ligacao where tenant_id = $1`, [t]))[0];
+  /** Parte 2: o aviso "a senha da Secullum mudou" de uma empresa, como a volta dos avisos do Mister lê (as situações). */
+  const senhaNoMister = async (t: string): Promise<any[]> =>
+    (new MisterAvisosService(db, {} as any, {} as any, {} as any) as any).senhasDaSecullum((col: string) => sql`and ${sql.raw(col)} = ${t}::uuid`);
 
   beforeAll(async () => {
     delete process.env.EDGE_MODE; // como NUVEM (V44)
@@ -694,6 +699,7 @@ descrever('ponto oficial pela Secullum · ligação, leitura, teto, consultas e 
   });
 
   it('a senha que muda: "Precisa religar" na 1ª recusa, a leitura SUSPENSA na 3ª; religar volta a ler', async () => {
+    expect(await senhaNoMister(T2)).toEqual([]);
     (fake.contas.get('rh@outra.test') as Conta).senha = SENHA_NOVA;
     for (const [tok, email] of [...fake.tokens]) if (email === 'rh@outra.test') fake.tokens.delete(tok);
     await vencerLeitura(T2);
@@ -704,6 +710,17 @@ descrever('ponto oficial pela Secullum · ligação, leitura, teto, consultas e 
       estado: 'precisa_religar',
       frase: 'O ponto parou de chegar porque a senha da Secullum mudou. Peça a quem cuida da Secullum para religar.',
     });
+    // Parte 2 — o aviso do Mister: o episódio abre na 1ª recusa, com a chave pelo começo dele (a mesma frase da tela).
+    const [ep1, ...mais] = await senhaNoMister(T2);
+    expect(mais).toEqual([]);
+    expect(ep1).toMatchObject({
+      tenantId: T2,
+      unidadeId: null,
+      tipo: 'ponto_oficial_parou',
+      titulo: 'O ponto parou de chegar porque a senha da Secullum mudou',
+      detalhe: 'Peça a quem cuida da Secullum para religar.',
+    });
+    expect(ep1.chave).toMatch(/^secullum-senha:\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{6}Z$/);
     // Antes dos 30 minutos, nada de nova tentativa.
     expect(await leitor.lerEmpresa(T2)).toBeNull();
     await vencerTentativa(T2);
@@ -711,6 +728,8 @@ descrever('ponto oficial pela Secullum · ligação, leitura, teto, consultas e 
     await vencerTentativa(T2);
     await leitor.lerEmpresa(T2);
     expect(await lig(T2)).toMatchObject({ estado: 'precisa_religar', recusas: 3 });
+    // A 2ª e a 3ª recusa (e a suspensão): o MESMO episódio — a volta dos avisos não abre outro.
+    expect((await senhaNoMister(T2)).map((s) => s.chave)).toEqual([ep1.chave]);
     await vencerTentativa(T2);
     expect(await leitor.umaVolta(T2)).toMatchObject({ empresas: 0 });
     expect((await consulta.situacao(presT2(), null)).estado).toBe('suspensa');
@@ -719,9 +738,30 @@ descrever('ponto oficial pela Secullum · ligação, leitura, teto, consultas e 
     // Religar com um usuário que não vê o banco ligado: 409, nada gravado.
     expect(await erroDe(ligacao.religar(presT2(), { email: 'outro@outra.test', senha: 'Outro-5' }))).toMatchObject({ status: 409 });
     expect((await lig(T2)).recusas).toBe(3);
+    expect((await senhaNoMister(T2)).map((s) => s.chave)).toEqual([ep1.chave]);
     expect(guardar(await ligacao.religar(presT2(), { email: 'rh@outra.test', senha: SENHA_NOVA }))).toEqual({ estado: 'ligado' });
-    expect(await lig(T2)).toMatchObject({ estado: 'ligado', recusas: 0, erro_tipo: null });
+    expect(await lig(T2)).toMatchObject({ estado: 'ligado', recusas: 0, erro_tipo: null, senha_recusada_desde: null });
+    // Religou: o episódio fechou (a situação sumiu — a volta fecha o aviso, calado).
+    expect(await senhaNoMister(T2)).toEqual([]);
     expect(await leitor.lerEmpresa(T2)).toMatchObject({ recusas: 0 });
+
+    // A recusa seguinte é OUTRO episódio (outra chave, outro aviso). E a Secullum que volta a aceitar a senha guardada (sem o
+    // presidente religar) também fecha o episódio.
+    (fake.contas.get('rh@outra.test') as Conta).senha = SENHA_OUTRA;
+    for (const [tok, email] of [...fake.tokens]) if (email === 'rh@outra.test') fake.tokens.delete(tok);
+    await vencerLeitura(T2);
+    await leitor.lerEmpresa(T2);
+    expect(await lig(T2)).toMatchObject({ estado: 'precisa_religar', recusas: 1 });
+    const [ep2] = await senhaNoMister(T2);
+    expect(ep2.chave).toMatch(/^secullum-senha:/);
+    expect(ep2.chave).not.toBe(ep1.chave);
+    // Outra empresa nunca recebe o aviso desta (V130).
+    expect(await senhaNoMister(T)).toEqual([]);
+    (fake.contas.get('rh@outra.test') as Conta).senha = SENHA_NOVA;
+    await vencerTentativa(T2);
+    await leitor.lerEmpresa(T2);
+    expect(await lig(T2)).toMatchObject({ estado: 'ligado', recusas: 0, senha_recusada_desde: null });
+    expect(await senhaNoMister(T2)).toEqual([]);
   });
 
   it('desligar: a credencial sai na hora, o contrato responde "sem relógio" e desligar de novo é 409', async () => {
@@ -764,9 +804,9 @@ descrever('ponto oficial pela Secullum · ligação, leitura, teto, consultas e 
 
   it('a senha nunca sai: nem nas respostas, nem na auditoria, nem em claro no banco', async () => {
     const tudo = JSON.stringify(respostas) + JSON.stringify(auditoria);
-    for (const s of [SENHA, SENHA_T2, SENHA_NOVA]) expect(tudo).not.toContain(s);
+    for (const s of [SENHA, SENHA_T2, SENHA_NOVA, SENHA_OUTRA]) expect(tudo).not.toContain(s);
     const linhas = await q(`select coalesce(credencial_cifrada, '') || coalesce(token_cifrado, '') as c from secullum_ligacao where tenant_id = any($1::uuid[])`, [[T, T2]]);
-    for (const l of linhas) for (const s of [SENHA, SENHA_T2, SENHA_NOVA, 'tok-']) expect(l.c).not.toContain(s);
+    for (const l of linhas) for (const s of [SENHA, SENHA_T2, SENHA_NOVA, SENHA_OUTRA, 'tok-']) expect(l.c).not.toContain(s);
     expect(auditoria.map((x) => x.acao)).toEqual(
       expect.arrayContaining(['ponto_oficial.ligar', 'ponto_oficial.lojas', 'ponto_oficial.banco', 'ponto_oficial.religar', 'ponto_oficial.desligar']),
     );
@@ -1112,5 +1152,188 @@ descrever('ponto oficial pela Secullum · ligação, leitura, teto, consultas e 
     expect(await modulos.setar(presT2(), { unidadeId: null, modulo: 'terminal_ponto', ativo: true })).toEqual({ ok: true });
     expect(await marcaDaLoja(T2, lojaT2)).toBeUndefined();
     expect(await marcar(T2, id.lia, lojaT2, 'web')).toMatchObject({ tipo: 'entrada', unidadeId: lojaT2 });
+  });
+
+  it('PS-11: o arquivo do ponto do mês — a loja da Secullum leva o resumo da Secullum (as horas, nada em R$; sem cálculo, "ainda não chegou", nunca zero) e sai do arquivo do Regem; a decisão é por loja', async () => {
+    const { ponto } = await parte2();
+    const T3 = randomUUID(); // "Mês da Secullum": a Serra e o Vale batem na Secullum em janeiro; o Rio, no ponto do Regem
+    const T4 = randomUUID(); // "Lista que não chegou": na Secullum, sem a lista de pessoas lida
+    const B4 = B1 + 3;
+    const B5 = B1 + 4;
+    const CNPJ_S = cnpjDeTeste(`${base8()}0001`);
+    const COMP = '2026-01-01';
+    const NO_DIA_2 = new Date('2026-02-02T15:00:00Z'); // 12:00 de 02/02 em Brasília: na janela do aviso de janeiro
+    await q(`insert into empresa (id, nome) values ($1, 'Mês da Secullum'), ($2, 'Lista que não chegou')`, [T3, T4]);
+    const loja = async (t: string, nome: string) =>
+      (await q(`insert into unidade (tenant_id, nome, timezone) values ($1, $2, 'America/Sao_Paulo') returning id::text as id`, [t, nome]))[0].id as string;
+    const serra = await loja(T3, 'Serra');
+    const vale = await loja(T3, 'Vale');
+    const rio = await loja(T3, 'Rio');
+    const lago = await loja(T4, 'Lago');
+    const p3: Record<string, string> = {};
+    const cpf3: Record<string, string> = {};
+    const colab3 = async (t: string, chave: string, nome: string, unidade: string | null, comCpf = true) => {
+      const [{ id: novo }] = await q(`insert into colaborador (tenant_id, nome, unidade_id) values ($1, $2, $3) returning id::text as id`, [t, nome, unidade]);
+      p3[chave] = novo;
+      if (!comCpf) return;
+      cpf3[chave] = cpfDeTeste(`${7 + (Object.keys(cpf3).length % 3)}${String(Math.floor(Math.random() * 1e7)).padStart(7, '0')}${Object.keys(cpf3).length % 10}`);
+      await q(`insert into colaborador_dados_pessoais (colaborador_id, tenant_id, cpf) values ($1, $2, $3)`, [novo, t, cpf3[chave]]);
+    };
+    await colab3(T3, 'sara', 'Sara Alves', serra); // o cálculo do mês inteiro
+    await colab3(T3, 'saulo', 'Saulo Prado', serra); // o cálculo do mês inteiro
+    await colab3(T3, 'sonia', 'Sonia Brito', serra); // o cálculo só até 20/01: ainda não chegou o do mês
+    await colab3(T3, 'saiu', 'Saiu Antes', serra); // saiu da empresa em dezembro: não conta em janeiro
+    await colab3(T3, 'semCpf', 'Sem CPF', serra, false); // sem o CPF: não se sabe quem é na Secullum
+    await colab3(T3, 'vera', 'Vera Lima', vale); // na Secullum desde 20/01, sem o cálculo
+    await colab3(T3, 'rui', 'Rui Lopes', rio); // ponto do Regem
+    await colab3(T3, 'nina', 'Nina Sem Loja', null); // sem loja: fica no arquivo do Regem
+    await colab3(T4, 'leo', 'Leo Matos', lago);
+    await q(`insert into secullum_ligacao (tenant_id, estado, banco_id, desligado_em) values ($1, 'desligado', $2, now()), ($3, 'desligado', $4, now())`, [T3, B4, T4, B5]);
+    await q(`insert into secullum_loja (tenant_id, unidade_id, usa_ponto_oficial, empresa_documento) values ($1, $2, false, $4), ($1, $3, false, $4)`, [T3, serra, vale, CNPJ_S]);
+    // Os períodos (a meia-noite de Brasília = 03:00 UTC): a Serra o mês inteiro; o Vale desde 20/01; o Rio só em fevereiro (e
+    // um período que acabou EXATAMENTE na virada para janeiro, que não conta); o Lago o mês inteiro.
+    await q(
+      `insert into secullum_loja_periodo (tenant_id, unidade_id, de, ate) values
+         ($1, $2, '2025-12-01T03:00:00Z', '2026-02-15T03:00:00Z'),
+         ($1, $3, '2026-01-20T13:00:00Z', '2026-02-15T03:00:00Z'),
+         ($1, $4, '2025-11-01T03:00:00Z', '2026-01-01T03:00:00Z'),
+         ($1, $4, '2026-02-10T13:00:00Z', null),
+         ($5, $6, '2025-12-01T03:00:00Z', null)`,
+      [T3, serra, vale, rio, T4, lago],
+    );
+    for (const [f, nome, chave, demissao] of [
+      [11, 'SARA ALVES', 'sara', null],
+      [12, 'SAULO PRADO', 'saulo', null],
+      [13, 'SONIA BRITO', 'sonia', null],
+      [14, 'SAIU ANTES', 'saiu', '2025-12-20'],
+      [21, 'VERA LIMA', 'vera', null],
+    ] as const)
+      await q(
+        `insert into secullum_pessoa (tenant_id, banco_id, funcionario_id, nome, cpf, empresa_documento, admissao, demissao) values ($1, $2, $3, $4, $5, $6, '2025-01-10', $7::date)`,
+        [T3, B4, f, nome, cpf3[chave], CNPJ_S, demissao],
+      );
+    const calculo = (f: number, ate: string, totais: string[]) =>
+      q(
+        `insert into secullum_calculo (tenant_id, banco_id, funcionario_id, competencia, ate, colunas, totais) values ($1, $2, $3, $4::date, $5::date, $6::jsonb, $7::jsonb)
+         on conflict (tenant_id, banco_id, funcionario_id, competencia) do update set ate = excluded.ate, totais = excluded.totais`,
+        [T3, B4, f, COMP, ate, JSON.stringify(['Normais', 'Not.', 'Ex50%']), JSON.stringify(totais)],
+      );
+    await calculo(11, '2026-01-31', ['176:00', '10:00', '05:30']);
+    await calculo(12, '2026-01-31', ['160:00', '00:00', '02:00']);
+    await calculo(13, '2026-01-20', ['100:00', '00:00', '00:00']);
+    // A escala de janeiro: a Sara (Serra, na Secullum) e o Rui (Rio) no dia 15; o Rui bateu só a entrada.
+    const escalar3 = async (quem: string, unidade: string, n: number) => {
+      const [{ id: setor3 }] = await q(`insert into setor (tenant_id, unidade_id, nome) values ($1, $2, $3) returning id`, [T3, unidade, `Setor ${n}`]);
+      const [{ id: funcao3 }] = await q(`insert into funcao (tenant_id, nome, categoria) values ($1, $2, 'execucao') returning id`, [T3, `Função ${n}`]);
+      const [{ id: turno3 }] = await q(
+        `insert into turno (tenant_id, unidade_id, nome, hora_inicio, hora_fim) values ($1, $2, $3, '09:00', '17:00') returning id`,
+        [T3, unidade, `Turno ${n}`],
+      );
+      const [{ id: et }] = await q(
+        `insert into etiqueta (tenant_id, unidade_id, setor_id, funcao_id, sigla, contador) values ($1, $2, $3, $4, 'MS', $5) returning id`,
+        [T3, unidade, setor3, funcao3, n],
+      );
+      await q(`insert into escala_alocacao (tenant_id, unidade_id, data, turno_id, etiqueta_id, colaborador_id) values ($1, $2, '2026-01-15', $3, $4, $5)`, [
+        T3,
+        unidade,
+        turno3,
+        et,
+        p3[quem],
+      ]);
+    };
+    await escalar3('sara', serra, 1);
+    await escalar3('rui', rio, 2);
+    await q(`insert into ponto_marcacao (tenant_id, unidade_id, colaborador_id, nsr, tipo, marcado_em) values ($1, $2, $3, $4, 'entrada', '2026-01-15T12:05:00Z')`, [
+      T3,
+      rio,
+      p3.rui,
+      Math.floor(Math.random() * 9e9) + 1e9,
+    ]);
+
+    const leituraFalsa = { get: (cls: any) => (cls === PontoOficialLeituraService ? leitura : (() => { throw new Error('sem'); })()) };
+    const avisos = new MisterAvisosService(db, {} as any, {} as any, {} as any, undefined, undefined, undefined, undefined, undefined, undefined, undefined, leituraFalsa as any);
+    const doMes = async (t: string) => (await (avisos as any).pontosDoMes((col: string) => sql`and ${sql.raw(col)} = ${t}::uuid`, NO_DIA_2)) as any[];
+    const SERRA_PARCIAL = '• Serra: 2 de 3 pessoas · 336 h normais · 7 h 30 min extras · 10 h noturnas — o cálculo da outra ainda não chegou.';
+    const VALE = '• Vale: o resumo de janeiro ainda não chegou ao Regem.';
+    const CABECA = 'Pela Secullum (o arquivo oficial do ponto destas lojas sai da Secullum):';
+
+    // 1) Sem o fechamento do Regem ainda: só o resumo da Secullum — sem arquivo do Regem (nem o PDF, nem "Enviar ao contador").
+    const [s1, ...mais1] = await doMes(T3);
+    expect(mais1).toEqual([]);
+    expect(s1).toEqual({
+      tenantId: T3,
+      unidadeId: null,
+      tipo: 'ponto_do_mes',
+      chave: 'ponto-mes:2026-01-01',
+      titulo: 'Ponto de janeiro · Mês da Secullum (1 a 31/01)',
+      detalhe: `${CABECA}\n${SERRA_PARCIAL}\n${VALE}`,
+      dados: { competencia: COMP, empresa: 'Mês da Secullum', contadorId: null, contadorFinal: null, arquivoDoRegem: false, lojasDaSecullum: 2 },
+    });
+    expect(temArquivoDoRegem(s1.dados)).toBe(false);
+    expect(s1.detalhe).not.toMatch(/R\$|\b0 h\b|\b0 min\b/); // nada em R$; o que não chegou nunca vira zero
+
+    // 2) O fechamento do Regem (a rotina do dia 1): só as pessoas das lojas fora da Secullum — o Rui, com a batida que falta; a
+    //    Sara (Serra) fica fora do arquivo do Regem. O aviso junta as duas partes, com o envio do arquivo do Regem.
+    const f = await ponto.gerarFechamento(T3, COMP);
+    expect(f).toMatchObject({ status: 'pendente', totalColaboradores: 1, totalPendencias: 1 });
+    const [{ pendencias }] = await q(`select pendencias from ponto_fechamento where tenant_id = $1 and competencia = $2::date`, [T3, COMP]);
+    expect(pendencias.map((x: any) => x.nome)).toEqual(['Rui Lopes']);
+    const [{ id: contadorId }] = await q(
+      `insert into contador (tenant_id, nome, whatsapp, cadastrado_por_id) values ($1, 'Contabilidade Serra', '5521998761234', $2) returning id::text as id`,
+      [T3, p3.rui],
+    );
+    const [s2] = await doMes(T3);
+    expect(s2.detalhe).toBe(
+      `Lojas do ponto do Regem: 1 colaborador · 1 pendente (Rui Lopes, 15/01).\n\n${CABECA}\n${SERRA_PARCIAL}\n${VALE}\n\n` +
+        'O arquivo do Regem vai à contabilidade? Contabilidade Serra (WhatsApp final 1234).',
+    );
+    expect(s2.dados).toEqual({ competencia: COMP, empresa: 'Mês da Secullum', contadorId, contadorFinal: '1234', arquivoDoRegem: true, lojasDaSecullum: 2 });
+    expect(temArquivoDoRegem(s2.dados)).toBe(true);
+    expect(s2.detalhe).not.toContain('98761234');
+
+    // 3) Chegou o cálculo do mês inteiro da Sonia: a Serra completa.
+    await calculo(13, '2026-01-31', ['100:00', '00:00', '00:00']);
+    expect((await doMes(T3))[0].detalhe).toContain('\n• Serra: 3 pessoas · 436 h normais · 7 h 30 min extras · 10 h noturnas.\n');
+
+    // 4) O espelho em PDF do Regem (o mesmo da tela e do "Enviar ao contador"): sem as pessoas da Serra e do Vale.
+    const espelho = jest.spyOn(ponto, 'espelho');
+    try {
+      const { buffer } = await ponto.gerarEspelhoMensalPdf(T3, COMP);
+      expect(buffer.subarray(0, 5).toString('latin1')).toBe('%PDF-');
+      const noPdf = new Set(espelho.mock.calls.map((c) => String(c[1])));
+      expect([...noPdf].sort()).toEqual([p3.nina, p3.rui].sort());
+    } finally {
+      espelho.mockRestore();
+    }
+
+    // 5) Mandado o arquivo do Regem do mês: o aviso do mês terminou (nem a parte da Secullum fica).
+    await q(`update ponto_fechamento set status = 'enviado' where tenant_id = $1 and competencia = $2::date`, [T3, COMP]);
+    expect(await doMes(T3)).toEqual([]);
+
+    // 6) A lista de pessoas da Secullum que nunca chegou: "ainda não chegou", nunca "ninguém".
+    expect(await leitura.resumoDoMes(T4, COMP)).toEqual([{ unidadeId: lago, nome: 'Lago', pessoas: null, comCalculo: 0, horas: null }]);
+    expect((await doMes(T4))[0].detalhe).toBe(`${CABECA}\n• Lago: o resumo de janeiro ainda não chegou ao Regem.`);
+    // 7) Outra empresa não vê nada destas (V130): a T não teve loja na Secullum em janeiro.
+    expect(await leitura.resumoDoMes(T, COMP)).toEqual([]);
+    expect(await doMes(T)).toEqual([]);
+  });
+
+  it('a limpeza diária: as marcações recusadas no envio com mais de 70 dias saem (como as cópias); as recentes e as de outra empresa ficam; no servidor da loja não roda', async () => {
+    const velha = randomUUID();
+    const recente = randomUUID();
+    const deOutra = randomUUID();
+    await q(
+      `insert into ponto_marcacao_recusada (id, tenant_id, unidade_id, colaborador_id, tipo, marcado_em, marcado_em_corrigido) values
+         ($1, $4, $5, $6, 'entrada', now() - interval '71 days', now() - interval '71 days'),
+         ($2, $4, $5, $6, 'entrada', now() - interval '69 days', now() - interval '69 days'),
+         ($3, $7, $8, $9, 'entrada', now() - interval '71 days', now() - interval '71 days')`,
+      [velha, recente, deOutra, T, lojaA, id.ana, T2, lojaT2, id.lia],
+    );
+    const ficaram = async () =>
+      (await q(`select id::text as id from ponto_marcacao_recusada where id = any($1::uuid[])`, [[velha, recente, deOutra]])).map((r) => r.id).sort();
+    expect(await comoLoja(() => leitor.limparDesligadas(T))).toBe(0);
+    expect(await ficaram()).toEqual([velha, recente, deOutra].sort());
+    expect(await leitor.limparDesligadas(T)).toBe(1);
+    expect(await ficaram()).toEqual([recente, deOutra].sort());
   });
 });

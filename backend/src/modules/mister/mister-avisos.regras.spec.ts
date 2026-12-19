@@ -49,6 +49,9 @@ import {
   ONDE_AJUSTAR_NA_SECULLUM,
   faltaNoTurno,
   leituraCobreAFalta,
+  PREFIXO_DA_PERGUNTA,
+  botoesDaSenhaDaSecullum,
+  situacaoDaSenhaDaSecullum,
   pontoNoTempoDoAviso,
   situacoesDoPonto,
   ONDE_VER_O_GASTO,
@@ -113,7 +116,15 @@ describe('Mister — os avisos: o padrão aprovado em 14/11', () => {
       // C6 do AG0 (18/12): os dois lembretes do trabalho, ao presidente, DESLIGADOS, em "Pessoas e ponto".
       'det_semanal',
       'consignado_do_mes',
+      // Parte 2 do ponto oficial (19/12): a senha da Secullum, ao presidente (só ele religa), ligado, em "Pessoas e ponto".
+      'ponto_oficial_parou',
     ]);
+    expect(TIPOS_DE_AVISO.find((x) => x.tipo === 'ponto_oficial_parou')).toMatchObject({
+      grupo: 'Pessoas e ponto',
+      titulo: 'A senha da Secullum mudou',
+      padrao: { ligado: true, destinos: ['presidente'], escalaMin: null, escalaPara: [], parametro: null },
+      jaFunciona: true,
+    });
     for (const t of ['pre_entrevista_concluida', 'candidato_quer_pessoa', 'turno_em_aberto_repete'])
       expect(TIPOS_DE_AVISO.find((x) => x.tipo === t)).toMatchObject({
         grupo: 'Pessoas e ponto',
@@ -637,6 +648,26 @@ describe('Mister — o ponto esquecido (M3e, conversa 19 da versão 3)', () => {
     // O turno a turno também diz onde ajustar (a saída que falta, depois do fim).
     const doTurno = situacoesDoPonto([turno({ naSecullum: true, lidoAte: new Date('2026-11-16T11:00:00Z') })], new Date('2026-11-16T12:00:00Z'));
     expect(doTurno).toEqual([expect.objectContaining({ chave: 'ponto:a1:saida', detalhe: ONDE_AJUSTAR_NA_SECULLUM })]);
+  });
+  it('parte 2 do ponto oficial: a senha da Secullum — um aviso por episódio (a chave leva o começo), a frase da conversa 5 e o botão que só pergunta', () => {
+    const s = situacaoDaSenhaDaSecullum({ tenantId: 't1', desde: '2026-12-19T11:17:00.000000Z' });
+    expect(s).toEqual({
+      tenantId: 't1',
+      unidadeId: null,
+      tipo: 'ponto_oficial_parou',
+      chave: 'secullum-senha:2026-12-19T11:17:00.000000Z',
+      titulo: 'O ponto parou de chegar porque a senha da Secullum mudou',
+      detalhe: 'Peça a quem cuida da Secullum para religar.',
+      dados: { desde: '2026-12-19T11:17:00.000000Z' },
+    });
+    // A mesma recusa repetida (o mesmo começo) = a mesma chave: o aviso aberto não se repete; outro episódio = outra chave.
+    expect(situacaoDaSenhaDaSecullum({ tenantId: 't1', desde: '2026-12-19T11:17:00.000000Z' }).chave).toBe(s.chave);
+    expect(situacaoDaSenhaDaSecullum({ tenantId: 't1', desde: '2026-12-20T09:00:00.000000Z' }).chave).not.toBe(s.chave);
+    // A frase do protótipo (conversa 5), sem nada de "como religar" escrito à mão: isso é da IA.
+    expect(textoDoAviso(s)).toBe('⚠️ O ponto parou de chegar porque a senha da Secullum mudou.\n\nPeça a quem cuida da Secullum para religar.');
+    expect(botoesDaSenhaDaSecullum()).toEqual([{ id: 'perg:religar-secullum', titulo: 'Como religar?' }]);
+    expect(botoesDaSenhaDaSecullum()[0].id.startsWith(PREFIXO_DA_PERGUNTA)).toBe(true);
+    expect(botoesDaSenhaDaSecullum()[0].titulo.length).toBeLessThanOrEqual(20); // o limite da Meta
   });
   it('a regra da empresa escolhe: o resumo (0) ou o turno a turno pelo tempo (30, 60)', () => {
     expect(QUANDO_DO_PONTO).toEqual([0, 30, 60]);
