@@ -9,8 +9,10 @@
 # do Stripe (muda a versão da API da cobrança da licença), do Next e a do Tailwind com o tailwind-merge (o 3 exige o
 # Tailwind 4): cada troca dessas tem plano próprio.
 # A ponte do chat (Electron) só chega à loja no próximo .exe (RELEASES.md), depois da prova de tela da ponte.
-# Fora daqui: as imagens Docker (o Node exato anda junto nos Dockerfiles, no CI e no instalador), os roteiros de tela
-# (rodam no PC, frontend/roteiros) e os apps Flutter (testados no PC, fora do CI).
+# As imagens Docker (backend e frontend) ficam presas pela versão exata e pelo digest (AG0, A29): daqui só vem o digest
+# novo da MESMA tag, depois de 3 dias. A versão do Node nunca muda por PR automático — anda junto nos Dockerfiles, no CI
+# e no instalador (V69, versao-do-node.spec.ts). O Postgres do CI também fica preso pelo digest e muda à mão.
+# Fora daqui: os roteiros de tela (rodam no PC, frontend/roteiros) e os apps Flutter (testados no PC, fora do CI).
 version: 2
 updates:
   - package-ecosystem: npm
@@ -117,4 +119,21 @@ updates:
       acoes:
         patterns: ['*']
         update-types: ['minor', 'patch']
+    open-pull-requests-limit: 1
+
+  - package-ecosystem: docker
+    directories: ['/backend', '/frontend']
+    schedule:
+      interval: weekly
+      day: monday
+      time: '06:00'
+      timezone: America/Sao_Paulo
+    cooldown:
+      default-days: 3
+    groups:
+      imagens:
+        patterns: ['*']
+    ignore:
+      - dependency-name: 'node'
+        update-types: ['version-update:semver-major', 'version-update:semver-minor', 'version-update:semver-patch']
     open-pull-requests-limit: 1

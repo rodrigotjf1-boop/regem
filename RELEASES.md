@@ -22,6 +22,12 @@
 > inclusive — a loja que só atualiza pelo ícone não tem nada disto. O que entrou DEPOIS do `.exe` 1.30.21 vem marcado
 > "**depois do `.exe` 1.30.21**" e NÃO está nele; o marcado "depois do `.exe` 1.30.20" (ou 1.30.19) está no 1.30.21.
 
+- **As imagens da nuvem presas pelo digest (19/12; sem migration; AG0, A29) — só a nuvem: vale com o deploy do merge; não
+  muda o `.zip` nem o `.exe`.** As quatro linhas `FROM` dos Dockerfiles da API e da tela passam a `node:24.24.0-alpine`
+  com o digest do índice multiplataforma, e o Postgres do CI a `postgres:16` com o digest (os dois publicados há 3 dias ou
+  mais). O `versao-do-node.spec.ts` passa a exigir o digest. O Dependabot ganha o grupo `imagens` (docker), que só renova
+  o digest da mesma tag; a versão do Node continua mudando por decisão, junto com o CI e o instalador (V69).
+
 - **Os dois apps Flutter no Flutter 3.50.3 (19/12; sem migration) — não muda o `.zip` nem o `.exe`; vale no próximo APK
   e `.aab` de cada app.** O Flutter do PC subiu de 3.44.8 para 3.50.3 (Dart 3.14.3). Desde a 3.47 o
   `package:flutter/material.dart` está obsoleto: o app de atendimento e o do entregador passam a importar o
