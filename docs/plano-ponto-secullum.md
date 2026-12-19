@@ -299,6 +299,88 @@ desfecho, sem marcar duas vezes.
 9. **Dados pessoais:** CPF, foto e localização vão à Secullum; o contrato de tratamento vem antes (pergunta 15).
 10. **Preço sem tabela pública:** sem a resposta por escrito, a loja não sabe quanto vai pagar (perguntas 1 e 2).
 
+## 14. O servidor da fase P1 (ramo `feat/ponto-secullum-p1`, 19/12/2026)
+
+Só o servidor; as telas esperam o protótipo aprovado. Segue a PS-2 e da PS-6 à PS-10 do protótipo.
+
+- **Migration 588, só nuvem:** dez tabelas `secullum_*` — a ligação, as lojas, as pessoas, as marcações, os cartões, os
+  dias lidos, as leituras, o cálculo, a fila do cálculo e as chamadas —, todas em `SO_NUVEM` no `backend/edge/sync-daemon.mjs`
+  (a mudança do daemon pede o `.exe` no próximo corte).
+- **A ligação, só do presidente (PS-2):** `POST /api/v1/ponto-oficial/ligacao` (o e-mail e a senha do usuário da Secullum;
+  com um banco só, já devolve as lojas), `ligacao/banco`, `ligacao/lojas`, `ligacao/religar` e `ligacao/desligar`, e
+  `GET ligacao/lojas`. O CNPJ de cada loja casa com a empresa da Secullum no servidor. A loja que passa a usar o ponto
+  oficial pede o "ciente" de que o terminal do Regem para de marcar nela; o bloqueio do terminal é a PS-4, na parte 2. A
+  recusa da Secullum não grava nada. A senha fica cifrada, nunca volta numa resposta e nunca vai à auditoria.
+- **A leitura (PS-6):** a rotina roda a cada minuto, e cada empresa lê na hora gravada em `proxima_leitura_em`: em 5
+  minutos com a loja aberta, em 30 com ela fechada. As batidas vêm pelo cursor, em páginas de 5.000, relendo os últimos 200
+  Ids, com uma linha por Id: a página relida não dobra nenhuma batida. Os cartões de ontem e de hoje são relidos a cada 15
+  minutos. Depois das 2 h da loja, a noite pede o cálculo do mês de cada pessoa e relê os cartões do mês. A senha recusada
+  vira "Precisa religar" na hora, com uma tentativa a cada 30 minutos, e a leitura fica suspensa na 3ª recusa.
+- **A fila do cálculo (PS-7):** o teto de 100 chamadas por hora é por banco. A vaga é reservada antes de cada chamada, com
+  uma trava por banco. Sem vaga, a fila espera sem marcar nada; a pendência que falha 8 vezes desiste, e o console conta.
+- **As consultas, do presidente e do gerente (o gerente vê só a loja dele):** `GET /api/v1/ponto-oficial/situacao`, `hoje`,
+  `mes?competencia=AAAA-MM` (com `colaboradorId`, os dias da pessoa) e `pessoas`. O CPF sai sempre mascarado (PS-9). Sem
+  leitura recente, a pessoa aparece "sem leitura", nunca "não bateu", e a falta só conta no dia que a Secullum respondeu. A
+  prévia tolera 5 minutos por batida e 10 no dia (PS-8).
+- **O console:** `GET /api/v1/distribuicao/ponto-oficial`, para a Diretoria e o Técnico. Mostra cada empresa só em contagens,
+  sem e-mail, nome nem CPF (PS-10).
+
+**O contrato para a contratação:** está em `backend/src/common/ponto-oficial-leitura.ts`. O módulo do ponto é `@Global` e
+entrega `PONTO_OFICIAL_LEITURA`. Quem roda sem o módulo usa `PONTO_SEM_RELOGIO`, que responde "sem relógio".
+
+```ts
+tipoDoRelogioDaLoja(tenantId, unidadeId): Promise<'rep_c_1510' | 'rep_c_671' | 'rep_p' | 'rep_a' | null>
+funcionarioNaSecullum(tenantId, unidadeId, cpf): Promise<{ existe: boolean; lidoEm: Date | null }>
+```
+
+O `cartaoDoDia` fica no `PontoOficialLeituraService`, fora da interface; a fase 8 da contratação o acrescenta:
+
+```ts
+cartaoDoDia(tenantId, colaboradorId, dataDoTurno): Promise<{
+  situacao: 'lido' | 'incompleto' | 'sem_batida' | 'nao_lido';
+  lidoEm: Date | null;
+  batidas: Array<{ tipo: 'entrada' | 'saida_intervalo' | 'volta' | 'saida'; instante: string }>; // ISO com o fuso da loja
+  horas: { normais: number; noturnas: number; extras: number } | null; // minutos inteiros, do cálculo da Secullum
+}>
+```
+
+- `existe` não conta quem saiu da Secullum antes de hoje.
+- `horas` é nulo sem o cálculo daquele dia, ou com o cartão mudado depois do cálculo.
+- O CPF inválido recusa com 400; o colaborador de outra empresa, com 404.
+
+**PS-12 · as horas e o pagamento saem do cartão tratado** (recomendada, para o dono aprovar). A conta do dia usa o cartão
+como a Secullum o mostra depois do ajuste do gerente; isso vale para as horas e o pagamento, também os do intermitente. As
+horas normais, noturnas e extras vêm do cálculo da Secullum para aquele dia. A batida como chegou do relógio só diz quem
+bateu e alimenta os avisos. Cada batida sai com o fuso da loja e no dia do turno: a saída depois da meia-noite fica no dia
+em que o turno começou. *A outra:* fazer a conta pela batida do relógio; sem o ajuste do gerente, a conta sai diferente da
+Secullum.
+
+**A confirmar:**
+
+1. A hora noturna do cálculo da Secullum: já vem reduzida (52 minutos e 30 segundos) ou em minutos de relógio [confirmar
+   com a Secullum].
+2. O 404 da Secullum hoje vale como recusa do pedido [confirmar].
+3. A validade do token: o manual não diz; sem o `expires_in`, o Regem supõe 1 hora [confirmar].
+4. As rotas do ponto não pedem o módulo "Terminal de Ponto" ligado [confirmar com o dono].
+5. Como a Secullum marca o dia do cartão no turno que passa da meia-noite, o ajuste de troca de dia [confirmar com a
+   Secullum].
+6. O fuso no AEJ: o AFD da 1510 não traz o fuso, e quem o põe é a Secullum (seção 0A) [confirmar com a Secullum].
+7. Se o Blue da 1510 aceita a pessoa pelo CPF ou só pelo PIS (seção 0A) [confirmar].
+
+**Os testes:**
+
+- `regras.spec.ts`: as regras puras — o tipo de cada batida, o turno da madrugada, a tolerância e as horas por grupo.
+- `ponto-oficial-pg.spec.ts`: Postgres de verdade e uma Secullum falsa local. Cobre a recusa sem gravar e a página relida
+  sem dobrar; o teto de 100 por hora na corrida e na fila; "não li" ≠ "não bateu"; duas empresas separadas; as 3 recusas e o
+  religar; o desligar; o CPF mascarado e a senha que nunca sai.
+
+**Fica para a parte 2:**
+
+- A PS-4: o terminal e o "Meu ponto" param nas lojas da Secullum.
+- A PS-5: ao desligar, o presidente escolhe o terminal.
+- As telas e a PS-11 (os avisos de ponto do Mister).
+- O `.exe` pela mudança do `sync-daemon.mjs`.
+
 ## Fontes (lidas em 15/12/2026)
 
 - **L1** Portaria MTP nº 671/2021, compilada em 08/12/2026:
