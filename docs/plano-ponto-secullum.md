@@ -3,6 +3,9 @@
 Versão 1 · 15/12/2026 · decisões D-AG-80 a D-AG-85 aprovadas pelo dono em 16/12/2026, com as recomendadas; as perguntas à
 Secullum esperam o envio pelo dono
 
+Versão 1.1 · 19/12/2026 · a decisão do dono (a Secullum com o relógio que a loja já tem, seção 0A), o Blue da Portaria 1510
+conferido pelas fontes oficiais, a PS-12 (a recomendada, para o dono aprovar) e o servidor da fase P1 no ramo (seção 14)
+
 > Versão 2.1 do plano dos agentes da DMS (decisões D-AG-80 a D-AG-85, mesma numeração). Público: a DMS. Os termos técnicos
 > (API, NSR, AFD, AEJ, REP-P) ficam aqui de propósito; o que a loja vê está na seção 8, em linguagem de dono. Fontes lidas em
 > 15/12/2026, na lista do fim. [confirmar] = sem fonte confiável; [proposta] = sugestão nossa; exemplo inventado leva
@@ -20,6 +23,32 @@ lembrou três coisas, a conferir: tem API, custa cerca de R$ 6,50 por colaborado
   o registro no atestado técnico e no comprovante (18/10/2026); o número não é público [S9] [confirmar].
 
 **Em uma frase:** a batida nasce num coletor da Secullum; o Regem lê e mostra, e o Mister conta. A lei fica com a Secullum.
+
+## 0A. A decisão do dono (19/12/2026)
+
+"Vamos de Secullum e usar o equipamento que já temos." É o "pode" da fase P1 (só o servidor; as telas esperam o protótipo
+`mockups/regem-ponto-secullum.html`).
+
+- **O relógio:** o da loja-piloto é um RW Tech com a etiqueta "REP BLUE BioProx-C" (fabricado pela Enterplak, pela foto do
+  dono). A RW Tech está na lista da Secullum: o Blue (Portaria 1510) e o Blue 671 (Portaria 671), os dois REP-C, ligados
+  por USB ou pela rede (TCP/IP, porta 1001) e lidos pelo Agente de Comunicação da Secullum num computador da loja com
+  Windows sempre ligado (Secullum, perguntas frequentes nº 39). O Regem só lê da Secullum.
+- **Hoje a loja usa o EzPoint Web.** A troca para a Secullum tem duas dúvidas com o dono: a data de corte e o histórico que
+  fica no EzPoint (o AFD, o AEJ e os espelhos dos meses antigos, pelo prazo legal).
+- **O Blue da Portaria 1510 continua valendo.** A Portaria 671, art. 96: os modelos certificados pela 1510 "poderão
+  continuar a ser fabricados, bem como utilizados pelos empregadores" [L1; o texto também está citado na FAQ da Portaria
+  671 da Senior]. Nas Perguntas e Respostas do Ministério (atualizadas em 28/04/2025) [L2]: a pergunta 10 diz que o art. 96
+  vale para a fabricação; a 11, que o REP-C antigo continua gerando o AFD no leiaute da época (art. 96, § 1º). Duas
+  condições:
+  - **o Atestado Técnico e Termo de Responsabilidade do REP-C fica com a loja** (art. 89, § 4º; L2, pergunta 7) — a loja
+    confere se tem o do relógio dela;
+  - **o fuso é da Secullum:** o AFD da 1510 não traz o fuso, e quem o põe no AEJ é o programa de tratamento (L2, pergunta
+    53) [confirmar com a Secullum].
+- **O PIS:** o AFD da 1510 grava o PIS em cada marcação [confirmar se o Blue aceita a pessoa pelo CPF], e a Secullum exige o
+  PIS do funcionário na empresa com equipamento REP-A ou REP-C, salvo o ajuste "Desativar validação e obrigatoriedade de Nº
+  PIS/PASEP" [S6]. Na loja com o relógio da 1510, o funcionário precisa do PIS na Secullum; o casamento Regem ↔ Secullum
+  continua pelo CPF. O tipo do relógio de cada loja é informado pelo presidente ao ligar (seção 14), e a contratação o lê
+  para pedir o PIS só no REP-C da 1510.
 
 ## 1. O que a Portaria 671 pede
 
@@ -103,6 +132,8 @@ virar REP-P sozinho (Jeito D) fica fora. *A outra:* o terminal do Regem manda a 
   na marcação feita sem internet e processada depois (pergunta 13), o Regem relê uma janela para trás e casa pelo id.
 - **O dia sai das marcações.** Quem bateu, os atrasos e as faltas do dia saem da leitura das marcações, e o Regem faz a
   conta contra a escala.
+- **As horas e o pagamento saem do cartão tratado** (PS-12, seção 14): o cartão do dia com o ajuste do gerente na Secullum
+  e o cálculo dela; a marcação bruta só diz quem bateu e alimenta os avisos.
 - **Os totais por pessoa e por mês** saem do cálculo da Secullum: uma pessoa e até um mês por chamada, 100 chamadas por hora
   para o banco inteiro, que pode juntar várias lojas [S5, S6]. O cálculo entra numa fila, uma pessoa por vez, no fechamento
   do mês; o resultado fica guardado, e o Mister lê a cópia. Pergunta do Mister nunca vira chamada à Secullum. Uma rede de 3
@@ -116,8 +147,8 @@ virar REP-P sozinho (Jeito D) fica fora. *A outra:* o terminal do Regem manda a 
 | No Regem | Na Secullum | Quando |
 | --- | --- | --- |
 | Empresa | Banco da Conta Secullum [confirmar se uma rede usa um banco só] | P1 |
-| Loja | Empresa (chave: o documento; marca o uso de REP-P) | P1 |
-| Colaborador | Funcionário (CPF, PIS ou número da folha), casado pelo CPF | P1 |
+| Loja | Empresa (chave: o documento; marca o uso de REP-P ou REP-C) | P1 |
+| Colaborador | Funcionário (CPF, PIS ou número da folha), casado pelo CPF; com o REP-C da 1510, o PIS na Secullum (seção 0A) | P1 |
 | Entrada, saída do intervalo, volta e saída | Colunas Entrada1 a Saida5 (até 5 pares) | P1, só leitura |
 | Espelho gerencial | `Calcular` e `Calcular/SomenteTotais` | P1, só leitura |
 | Escala e turno | Horário (número) [confirmar a gravação e a escala variável] | depois das respostas |
@@ -138,7 +169,8 @@ outra:* sem CPF, o que não serve: a Secullum identifica a pessoa por CPF ou PIS
 - **Base legal** (art. 7º): a obrigação legal do ponto ou a execução do contrato de trabalho [confirmar com o advogado].
 - **Papéis:** a loja é a controladora; a DMS e a Secullum tratam em nome dela, com contrato de tratamento com a Secullum
   (CPF, foto, localização; L1, art. 101; pergunta 15). A Política de Privacidade do Regem descreve o envio à Secullum.
-- O CPF entra por migration (a próxima livre na `origin/main`).
+- O CPF já está no cadastro: `colaborador_dados_pessoais.cpf` (migration 576, só na nuvem; 11 dígitos, dígito conferido no
+  serviço, único por empresa). O casamento com a Secullum lê essa coluna, sem coluna nova.
 
 ## 7. A credencial (D-AG-83)
 
@@ -266,6 +298,88 @@ desfecho, sem marcar duas vezes.
    servidor.
 9. **Dados pessoais:** CPF, foto e localização vão à Secullum; o contrato de tratamento vem antes (pergunta 15).
 10. **Preço sem tabela pública:** sem a resposta por escrito, a loja não sabe quanto vai pagar (perguntas 1 e 2).
+
+## 14. O servidor da fase P1 (ramo `feat/ponto-secullum-p1`, 19/12/2026)
+
+Só o servidor; as telas esperam o protótipo aprovado. Segue a PS-2 e da PS-6 à PS-10 do protótipo.
+
+- **Migration 588, só nuvem:** dez tabelas `secullum_*` — a ligação, as lojas, as pessoas, as marcações, os cartões, os
+  dias lidos, as leituras, o cálculo, a fila do cálculo e as chamadas —, todas em `SO_NUVEM` no `backend/edge/sync-daemon.mjs`
+  (a mudança do daemon pede o `.exe` no próximo corte).
+- **A ligação, só do presidente (PS-2):** `POST /api/v1/ponto-oficial/ligacao` (o e-mail e a senha do usuário da Secullum;
+  com um banco só, já devolve as lojas), `ligacao/banco`, `ligacao/lojas`, `ligacao/religar` e `ligacao/desligar`, e
+  `GET ligacao/lojas`. O CNPJ de cada loja casa com a empresa da Secullum no servidor. A loja que passa a usar o ponto
+  oficial pede o "ciente" de que o terminal do Regem para de marcar nela; o bloqueio do terminal é a PS-4, na parte 2. A
+  recusa da Secullum não grava nada. A senha fica cifrada, nunca volta numa resposta e nunca vai à auditoria.
+- **A leitura (PS-6):** a rotina roda a cada minuto, e cada empresa lê na hora gravada em `proxima_leitura_em`: em 5
+  minutos com a loja aberta, em 30 com ela fechada. As batidas vêm pelo cursor, em páginas de 5.000, relendo os últimos 200
+  Ids, com uma linha por Id: a página relida não dobra nenhuma batida. Os cartões de ontem e de hoje são relidos a cada 15
+  minutos. Depois das 2 h da loja, a noite pede o cálculo do mês de cada pessoa e relê os cartões do mês. A senha recusada
+  vira "Precisa religar" na hora, com uma tentativa a cada 30 minutos, e a leitura fica suspensa na 3ª recusa.
+- **A fila do cálculo (PS-7):** o teto de 100 chamadas por hora é por banco. A vaga é reservada antes de cada chamada, com
+  uma trava por banco. Sem vaga, a fila espera sem marcar nada; a pendência que falha 8 vezes desiste, e o console conta.
+- **As consultas, do presidente e do gerente (o gerente vê só a loja dele):** `GET /api/v1/ponto-oficial/situacao`, `hoje`,
+  `mes?competencia=AAAA-MM` (com `colaboradorId`, os dias da pessoa) e `pessoas`. O CPF sai sempre mascarado (PS-9). Sem
+  leitura recente, a pessoa aparece "sem leitura", nunca "não bateu", e a falta só conta no dia que a Secullum respondeu. A
+  prévia tolera 5 minutos por batida e 10 no dia (PS-8).
+- **O console:** `GET /api/v1/distribuicao/ponto-oficial`, para a Diretoria e o Técnico. Mostra cada empresa só em contagens,
+  sem e-mail, nome nem CPF (PS-10).
+
+**O contrato para a contratação:** está em `backend/src/common/ponto-oficial-leitura.ts`. O módulo do ponto é `@Global` e
+entrega `PONTO_OFICIAL_LEITURA`. Quem roda sem o módulo usa `PONTO_SEM_RELOGIO`, que responde "sem relógio".
+
+```ts
+tipoDoRelogioDaLoja(tenantId, unidadeId): Promise<'rep_c_1510' | 'rep_c_671' | 'rep_p' | 'rep_a' | null>
+funcionarioNaSecullum(tenantId, unidadeId, cpf): Promise<{ existe: boolean; lidoEm: Date | null }>
+```
+
+O `cartaoDoDia` fica no `PontoOficialLeituraService`, fora da interface; a fase 8 da contratação o acrescenta:
+
+```ts
+cartaoDoDia(tenantId, colaboradorId, dataDoTurno): Promise<{
+  situacao: 'lido' | 'incompleto' | 'sem_batida' | 'nao_lido';
+  lidoEm: Date | null;
+  batidas: Array<{ tipo: 'entrada' | 'saida_intervalo' | 'volta' | 'saida'; instante: string }>; // ISO com o fuso da loja
+  horas: { normais: number; noturnas: number; extras: number } | null; // minutos inteiros, do cálculo da Secullum
+}>
+```
+
+- `existe` não conta quem saiu da Secullum antes de hoje.
+- `horas` é nulo sem o cálculo daquele dia, ou com o cartão mudado depois do cálculo.
+- O CPF inválido recusa com 400; o colaborador de outra empresa, com 404.
+
+**PS-12 · as horas e o pagamento saem do cartão tratado** (recomendada, para o dono aprovar). A conta do dia usa o cartão
+como a Secullum o mostra depois do ajuste do gerente; isso vale para as horas e o pagamento, também os do intermitente. As
+horas normais, noturnas e extras vêm do cálculo da Secullum para aquele dia. A batida como chegou do relógio só diz quem
+bateu e alimenta os avisos. Cada batida sai com o fuso da loja e no dia do turno: a saída depois da meia-noite fica no dia
+em que o turno começou. *A outra:* fazer a conta pela batida do relógio; sem o ajuste do gerente, a conta sai diferente da
+Secullum.
+
+**A confirmar:**
+
+1. A hora noturna do cálculo da Secullum: já vem reduzida (52 minutos e 30 segundos) ou em minutos de relógio [confirmar
+   com a Secullum].
+2. O 404 da Secullum hoje vale como recusa do pedido [confirmar].
+3. A validade do token: o manual não diz; sem o `expires_in`, o Regem supõe 1 hora [confirmar].
+4. As rotas do ponto não pedem o módulo "Terminal de Ponto" ligado [confirmar com o dono].
+5. Como a Secullum marca o dia do cartão no turno que passa da meia-noite, o ajuste de troca de dia [confirmar com a
+   Secullum].
+6. O fuso no AEJ: o AFD da 1510 não traz o fuso, e quem o põe é a Secullum (seção 0A) [confirmar com a Secullum].
+7. Se o Blue da 1510 aceita a pessoa pelo CPF ou só pelo PIS (seção 0A) [confirmar].
+
+**Os testes:**
+
+- `regras.spec.ts`: as regras puras — o tipo de cada batida, o turno da madrugada, a tolerância e as horas por grupo.
+- `ponto-oficial-pg.spec.ts`: Postgres de verdade e uma Secullum falsa local. Cobre a recusa sem gravar e a página relida
+  sem dobrar; o teto de 100 por hora na corrida e na fila; "não li" ≠ "não bateu"; duas empresas separadas; as 3 recusas e o
+  religar; o desligar; o CPF mascarado e a senha que nunca sai.
+
+**Fica para a parte 2:**
+
+- A PS-4: o terminal e o "Meu ponto" param nas lojas da Secullum.
+- A PS-5: ao desligar, o presidente escolhe o terminal.
+- As telas e a PS-11 (os avisos de ponto do Mister).
+- O `.exe` pela mudança do `sync-daemon.mjs`.
 
 ## Fontes (lidas em 15/12/2026)
 

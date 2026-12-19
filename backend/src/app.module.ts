@@ -73,6 +73,7 @@ import { ContratacaoModule } from './modules/contratacao/contratacao.module';
 import { AdmissaoModule } from './modules/admissao/admissao.module';
 import { ContratoModule } from './modules/contrato/contrato.module';
 import { EsocialModule } from './modules/esocial/esocial.module';
+import { PontoOficialModule } from './modules/ponto-oficial/ponto-oficial.module';
 import { PerfilClienteModule } from './modules/perfil-cliente/perfil-cliente.module';
 import { PulsoModule } from './modules/pulso/pulso.module';
 import { ClubeModule } from './modules/clube/clube.module';
@@ -155,6 +156,9 @@ const CLOUD_ONLY_IMPORTS = IS_EDGE
       AdmissaoModule,
       ContratoModule,
       EsocialModule,
+      // O ponto oficial pela Secullum (fase P1 do Jeito A, mig 588): o Regem só lê a Secullum — tabelas só da nuvem. Global:
+      // a contratação lê pelo símbolo PONTO_OFICIAL_LEITURA.
+      PontoOficialModule,
       // O perfil do cliente (mig 459): o cálculo e a ficha — tabelas só da nuvem; nasce desligado (módulo ativável).
       PerfilClienteModule,
       PulsoModule,
