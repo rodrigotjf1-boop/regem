@@ -5,11 +5,31 @@ import { randomUUID } from 'node:crypto';
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { Pool } from 'pg';
+import * as bcrypt from 'bcryptjs';
+import { sql } from 'drizzle-orm';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import { Reflector } from '@nestjs/core';
+import { JwtService } from '@nestjs/jwt';
 import * as schema from '../../db/schema';
 import { comTravaDaEmpresa, migrationJaCriada, repetirNaCorridaDeCatalogo } from '../../common/corrida-de-catalogo';
-import { somarDias } from '../../common/data';
+import { dataNoFuso, somarDias } from '../../common/data';
+import {
+  CODIGO_PONTO_DO_REGEM_DESLIGADO,
+  CODIGO_PONTO_NA_SECULLUM,
+  FRASE_INCLUIR_NA_SECULLUM,
+  FRASE_PONTO_DO_REGEM_DESLIGADO,
+  FRASE_PONTO_NA_SECULLUM,
+  periodosDaSecullum,
+  pontoNaLoja,
+  situacaoDoPontoParaATela,
+} from '../../common/ponto-na-secullum';
+import { AuthService } from '../../auth/auth.service';
+import { ModuloService } from '../modulo/modulo.service';
+import { PontoService } from '../ponto/ponto.service';
+import { SyncService } from '../sync/sync.service';
+import { assinarSync } from '../sync/sync-sig';
+import { MisterAvisosService } from '../mister/mister-avisos.service';
+import { ONDE_AJUSTAR_NA_SECULLUM } from '../mister/mister-avisos.regras';
 import { ROLES_KEY } from '../../auth/roles.decorator';
 import { cnpjDeTeste, cpfDeTeste } from '../esocial/esocial-exemplo-spec';
 import { reservarChamada, TETO_DO_CALCULO_POR_HORA } from './cota';
@@ -705,13 +725,28 @@ descrever('ponto oficial pela Secullum · ligação, leitura, teto, consultas e 
   });
 
   it('desligar: a credencial sai na hora, o contrato responde "sem relógio" e desligar de novo é 409', async () => {
-    expect(guardar(await ligacao.desligar(presT2(), {}))).toEqual({ estado: 'desligado' });
+    // PS-5 "volta a marcar" (true): a loja sai do ponto oficial, o período fecha com a escolha e a marca da loja sai.
+    expect((await q(`select ativo from modulo_ativacao where tenant_id = $1 and unidade_id = $2 and modulo = 'ponto_oficial'`, [T2, lojaT2]))[0]).toEqual({
+      ativo: true,
+    });
+    expect(guardar(await ligacao.desligar(presT2(), { terminalVoltaAMarcar: true }))).toEqual({
+      estado: 'desligado',
+      terminalVoltaAMarcar: true,
+      lojas: [lojaT2],
+      terminalDesligadoNa: null,
+    });
     expect(await lig(T2)).toMatchObject({ estado: 'desligado', credencial_cifrada: null, token_cifrado: null, vez_por: null });
+    expect(await q(`select 1 from modulo_ativacao where tenant_id = $1 and modulo = 'ponto_oficial'`, [T2])).toHaveLength(0);
+    expect(await q(`select 1 from modulo_ativacao where tenant_id = $1 and modulo = 'terminal_ponto'`, [T2])).toHaveLength(0); // o módulo como estava
+    expect(await q(`select ate is not null as fechado, terminal_volta_a_marcar as volta from secullum_loja_periodo where tenant_id = $1`, [T2])).toEqual([
+      { fechado: true, volta: true },
+    ]);
+    expect((await q(`select usa_ponto_oficial as usa, ligada_em from secullum_loja where tenant_id = $1`, [T2]))[0]).toEqual({ usa: false, ligada_em: null });
     expect(await leitura.tipoDoRelogioDaLoja(T2, lojaT2)).toBeNull();
     expect(await leitura.funcionarioNaSecullum(T2, lojaT2, cpf.lia)).toEqual({ existe: false, lidoEm: null });
     expect(await leitura.cartaoDoDia(T2, id.lia, hoje)).toMatchObject({ situacao: 'nao_lido' });
     expect((await consulta.situacao(presT2(), null)).estado).toBe('desligado');
-    expect(await erroDe(ligacao.desligar(presT2(), {}))).toEqual({ status: 409, message: 'A Secullum já está desligada nesta empresa.' });
+    expect(await erroDe(ligacao.desligar(presT2(), { terminalVoltaAMarcar: true }))).toEqual({ status: 409, message: 'A Secullum já está desligada nesta empresa.' });
     expect(await erroDe(ligacao.desligar(pres(), { motivo: 'x' }))).toEqual({ status: 400, message: 'Campo não aceito: motivo.' });
   });
 
@@ -719,7 +754,8 @@ descrever('ponto oficial pela Secullum · ligação, leitura, teto, consultas e 
     const r: any = await consoleSvc.visao();
     const t = r.empresas.find((x: any) => x.tenantId === T);
     expect(t).toMatchObject({ estado: 'ligado', lojas: 1, pessoas: 8, suspensa: false, tetoPorHora: 100 });
-    expect(r.empresas.find((x: any) => x.tenantId === T2)).toMatchObject({ estado: 'desligado', lojas: 1 });
+    // Desligada, a empresa não tem loja no ponto oficial (o desligar tira as lojas — parte 2, PS-5).
+    expect(r.empresas.find((x: any) => x.tenantId === T2)).toMatchObject({ estado: 'desligado', lojas: 0 });
     const texto = JSON.stringify(r);
     expect(texto).not.toContain('@');
     expect(texto).not.toMatch(/ANA LIMA|Ana Lima/);
@@ -734,5 +770,347 @@ descrever('ponto oficial pela Secullum · ligação, leitura, teto, consultas e 
     expect(auditoria.map((x) => x.acao)).toEqual(
       expect.arrayContaining(['ponto_oficial.ligar', 'ponto_oficial.lojas', 'ponto_oficial.banco', 'ponto_oficial.religar', 'ponto_oficial.desligar']),
     );
+  });
+
+  // ─────────────── PARTE 2 (PS-4, PS-5 e PS-11; aprovadas pelo dono em 19/12/2026 com o protótipo) ───────────────
+  // A loja Centro (T) está ligada desde o teste das lojas. A marca "ponto oficial" mora em `modulo_ativacao` (desce para o
+  // servidor da loja); o período em `secullum_loja_periodo`; a marcação recusada no envio em `ponto_marcacao_recusada`.
+  const EQUIP = randomUUID(); // o REP-Software da empresa T (a marcação do Regem aponta para um equipamento)
+  const EQUIP2 = randomUUID(); // o da empresa T2
+  const SERVIDOR = randomUUID(); // o servidor da loja de T (o envio)
+  const auditoriaDosModulos: any[] = [];
+  let p2: { ponto: PontoService; modulos: ModuloService; sync: SyncService; auth: AuthService; jwt: JwtService } | null = null;
+  let desde = new Date(0); // desde quando a loja Centro bate o ponto na Secullum (deslocado 3 h para trás no 1º teste)
+  const B_ANA = randomUUID(); // a marcação da Ana feita sem internet depois da ligação (recusada no envio)
+  let lojaC = '';
+  const erroCom = async (p: Promise<unknown>) => {
+    try {
+      guardar(await p);
+      return 'passou';
+    } catch (e: any) {
+      const r = e?.getResponse?.();
+      return { status: e?.getStatus?.() ?? 'sem status', ...(r && typeof r === 'object' ? r : { message: String(r ?? e?.message) }) };
+    }
+  };
+  async function parte2() {
+    if (p2) return p2;
+    const registrar = { registrar: async (e: any) => void auditoriaDosModulos.push(e), registrarNaTransacao: async (_t: any, e: any) => void auditoriaDosModulos.push(e) } as any;
+    const modulos = new ModuloService(db, registrar);
+    const equipamentos = { resolverPadrao: async (t: string) => ({ id: t === T2 ? EQUIP2 : EQUIP }) } as any;
+    const ponto = new PontoService(db, registrar, equipamentos, { emit: () => true } as any, modulos, {} as any);
+    const jwt = new JwtService({ secret: 'segredo-de-teste-ponto', signOptions: { expiresIn: '12h' } });
+    const auth = new (AuthService as any)(db, jwt, registrar) as AuthService;
+    await q(
+      `insert into equipamento (id, tenant_id, tipo, nome, token) values ($1, $2, 'terminal_ponto', 'REP-Software teste', $3), ($4, $5, 'terminal_ponto', 'REP-Software teste', $6),
+              ($7, $2, 'servidor_local', 'Servidor da loja teste', $8)`,
+      [EQUIP, T, `tok-${EQUIP}`, EQUIP2, T2, `tok-${EQUIP2}`, SERVIDOR, `tok-${SERVIDOR}`],
+    );
+    p2 = { ponto, modulos, sync: new SyncService(db), auth, jwt };
+    return p2;
+  }
+  const marcaDaLoja = async (t: string, loja: string) =>
+    (await q(`select ativo, updated_at from modulo_ativacao where tenant_id = $1 and unidade_id = $2 and modulo = 'ponto_oficial'`, [t, loja]))[0];
+  const marcar = async (t: string, quem: string, loja: string | null, origem = 'terminal', extra: any = {}) =>
+    (await parte2()).ponto.marcar(t, quem, 'execucao', { tipo: 'entrada', ...extra } as any, origem, undefined, loja);
+  const comoLoja = async <X>(f: () => Promise<X>): Promise<X> => {
+    process.env.EDGE_MODE = 'true';
+    try {
+      return await f();
+    } finally {
+      delete process.env.EDGE_MODE;
+    }
+  };
+
+  it('PS-4: a loja da Secullum recusa a marcação (409 PONTO_NA_SECULLUM) na nuvem e no servidor da loja; a outra marca; a gestão não inclui depois', async () => {
+    const { ponto, modulos } = await parte2();
+    // A ligação gravou, na MESMA transação, a marca (que desce), o período e o `ligada_em` — o mesmo instante.
+    const m0 = await marcaDaLoja(T, lojaA);
+    expect(m0.ativo).toBe(true);
+    const [l0] = await q(`select ligada_em from secullum_loja where tenant_id = $1 and unidade_id = $2`, [T, lojaA]);
+    const [p0] = await q(`select de, ate from secullum_loja_periodo where tenant_id = $1 and unidade_id = $2`, [T, lojaA]);
+    expect(new Date(m0.updated_at).getTime()).toBe(new Date(l0.ligada_em).getTime());
+    expect(new Date(p0.de).getTime()).toBe(new Date(l0.ligada_em).getTime());
+    expect(p0.ate).toBeNull();
+    // Para os testes da parte 2: a ligação 3 horas atrás (os três juntos; o carimbo da marca como o sincronismo o mantém).
+    const c = await pool.connect();
+    try {
+      await c.query('begin');
+      await c.query(`select set_config('regem.sync', 'on', true)`);
+      await c.query(`update secullum_loja set ligada_em = ligada_em - interval '3 hours' where tenant_id = $1 and unidade_id = $2`, [T, lojaA]);
+      await c.query(`update secullum_loja_periodo set de = de - interval '3 hours' where tenant_id = $1 and unidade_id = $2 and ate is null`, [T, lojaA]);
+      await c.query(`update modulo_ativacao set updated_at = updated_at - interval '3 hours' where tenant_id = $1 and unidade_id = $2 and modulo = 'ponto_oficial'`, [T, lojaA]);
+      await c.query('commit');
+    } finally {
+      c.release();
+    }
+    desde = new Date((await marcaDaLoja(T, lojaA)).updated_at);
+    // A tela de módulos não mostra a marca, o "POST /modulos" a recusa, e o /modulos/meus diz se a loja tem o ponto oficial.
+    expect((await modulos.estado(T) as any).porUnidade[lojaA]?.ponto_oficial).toBeUndefined();
+    expect(await erroDe(modulos.setar(pres(), { unidadeId: lojaA, modulo: 'ponto_oficial', ativo: false }))).toEqual({ status: 400, message: 'Módulo inválido.' });
+    expect((await modulos.meus({ tenantId: T, unidadeId: lojaA } as any)).ponto_oficial).toBe(true);
+    expect((await modulos.meus({ tenantId: T, unidadeId: lojaB } as any)).ponto_oficial).toBe(false);
+    expect((await modulos.meus({ tenantId: T, unidadeId: null } as any)).ponto_oficial).toBe(true); // o presidente: alguma loja
+    // As portas: o terminal, o "Meu ponto" na web e no app — na nuvem e no servidor da loja (a marca desceu para ele).
+    const recusa = { status: 409, code: 'PONTO_NA_SECULLUM', message: 'O ponto desta loja é batido no relógio da Secullum.', desde: desde.toISOString() };
+    for (const naLoja of [false, true]) {
+      const rodar = <X>(f: () => Promise<X>) => (naLoja ? comoLoja(f) : f());
+      for (const origem of ['terminal', 'web', 'app']) expect(await rodar(() => erroCom(marcar(T, id.ana, lojaA, origem)))).toMatchObject(recusa);
+      // A loja do terminal no corpo também conta (a pessoa de outra loja batendo no terminal da Centro).
+      expect(await rodar(() => erroCom(marcar(T, id.joana, lojaB, 'terminal', { unidadeId: lojaA })))).toMatchObject(recusa);
+    }
+    expect(await q(`select 1 from ponto_marcacao where tenant_id = $1 and unidade_id = $2`, [T, lojaA])).toHaveLength(0);
+    // A loja Bairro (sem o ponto oficial) marca como sempre.
+    expect(await marcar(T, id.joana, lojaB, 'web')).toMatchObject({ tipo: 'entrada', unidadeId: lojaB, nsr: expect.any(Number) });
+    // A gestão incluindo a marcação esquecida: depois da ligação, 409 com a frase da gestão; antes, entra.
+    const incluir = (quando: Date) =>
+      ponto.incluirMarcacao(T, id.rafael, 'presidente', { colaboradorId: id.ana, tipo: 'entrada', marcadoEm: quando.toISOString(), justificativa: 'esqueceu de bater' } as any, lojaA);
+    expect(await erroCom(incluir(new Date(desde.getTime() + 60 * 60_000)))).toMatchObject({
+      status: 409,
+      code: CODIGO_PONTO_NA_SECULLUM,
+      message: FRASE_INCLUIR_NA_SECULLUM,
+    });
+    expect(await incluir(new Date(desde.getTime() - 2 * 3_600_000))).toMatchObject({ tipo: 'entrada', unidadeId: lojaA });
+  });
+
+  it('PS-4: a fila sem internet — a de antes da ligação entra, a de depois é recusada e guardada (a loja recebe o código), com a hora do aparelho corrigida; nada vaza para outra empresa', async () => {
+    const { sync, ponto, auth } = await parte2();
+    const linha = (o: { id: string; quem: string; em: Date; nsr: number }) => ({
+      id: o.id,
+      tenant_id: T,
+      unidade_id: lojaA,
+      equipamento_id: EQUIP,
+      colaborador_id: o.quem,
+      nsr: o.nsr,
+      tipo: 'entrada',
+      marcado_em: o.em.toISOString(),
+      origem: 'terminal',
+      registrado_por_id: o.quem,
+      hash: 'h-teste',
+      obs: null,
+      created_at: o.em.toISOString(),
+    });
+    const A = randomUUID();
+    const C = randomUUID();
+    const X = randomUUID();
+    const lotes = [
+      {
+        tabela: 'ponto_marcacao',
+        linhas: [
+          linha({ id: A, quem: id.carla, em: new Date(desde.getTime() - 3_600_000), nsr: 9001 }), // antes da ligação: entra
+          linha({ id: B_ANA, quem: id.ana, em: new Date(desde.getTime() + 3_600_000), nsr: 9002 }), // depois: recusada
+          // O relógio da loja 2 min adiantado: marcou "1 min depois" pela hora dela = 1 min ANTES pela hora daqui → entra.
+          linha({ id: C, quem: id.carla, em: new Date(desde.getTime() + 60_000), nsr: 9003 }),
+        ],
+      },
+    ];
+    const enviar = (seq: string) => {
+      const ts = new Date(Date.now() + 120_000).toISOString();
+      return sync.push({ tenantId: T, unidadeId: null, equipamentoId: SERVIDOR, token: `tok-${SERVIDOR}` } as any, lotes as any, {
+        seq,
+        ts,
+        sig: assinarSync(`tok-${SERVIDOR}`, seq, ts, lotes),
+      });
+    };
+    const r: any = await enviar('1');
+    expect(r.resultado.ponto_marcacao).toEqual({ aplicadas: 2, ignoradas: 1, recusadas: 1, codigo: 'PONTO_NA_SECULLUM' });
+    expect((await q(`select id::text from ponto_marcacao where id = any($1::uuid[]) order by nsr`, [[A, B_ANA, C]])).map((x) => x.id)).toEqual([A, C]);
+    const [rec] = await q(`select * from ponto_marcacao_recusada where id = $1`, [B_ANA]);
+    expect(rec).toMatchObject({ tenant_id: T, unidade_id: lojaA, colaborador_id: id.ana, motivo: 'ponto_na_secullum', tipo: 'entrada', nsr: '9002' });
+    expect(new Date(rec.periodo_de).getTime()).toBe(desde.getTime());
+    expect(Math.abs(rec.desvio_ms - 120_000)).toBeLessThan(10_000);
+    // O reenvio não duplica; a conferência do envio por id conta a recusada como entregue (só o id inventado falta).
+    expect((await enviar('2')).resultado.ponto_marcacao).toMatchObject({ recusadas: 1 });
+    expect((await q(`select count(*)::int as n from ponto_marcacao_recusada where id = $1`, [B_ANA]))[0].n).toBe(1);
+    expect(await sync.conferirEnvio(T, { tabela: 'ponto_marcacao', ids: [A, B_ANA, C, X] })).toEqual({ faltam: [X] });
+    // A gestão vê (Gerenciamento de ponto): a contagem e a lista, com as batidas da Secullum da pessoa no dia; o CPF não sai.
+    expect((await consulta.situacao(pres(), lojaA)).naoGravadas).toBe(1);
+    expect((await consulta.situacao(ger(), lojaB)).naoGravadas).toBe(0);
+    const lista: any = await consulta.marcacoesNaoGravadas(pres(), null);
+    const item = lista.itens.find((x: any) => x.id === B_ANA);
+    const dia = new Date(desde.getTime() + 3_600_000).toLocaleDateString('en-CA', { timeZone: FUSO });
+    expect(item).toMatchObject({ colaboradorId: id.ana, nome: 'Ana Lima', unidadeId: lojaA, loja: 'Centro', tipo: 'entrada', dia });
+    expect(item.batidasNaSecullum).toEqual(dia === hoje ? ['09:02'] : []);
+    expect(JSON.stringify(lista)).not.toContain(cpf.ana);
+    expect((await consulta.marcacoesNaoGravadas(ger(), lojaB)).itens).toEqual([]);
+    // A pessoa (o "Meu ponto"): a loja bate na Secullum e a marcação dela que não foi gravada.
+    const tela = await ponto.situacao(T, id.ana, lojaA);
+    expect(tela).toMatchObject({
+      unidadeId: lojaA,
+      pontoNaSecullum: true,
+      pontoNaSecullumDesde: desde.toISOString(),
+      pontoDoRegemDesligado: false,
+      codigo: 'PONTO_NA_SECULLUM',
+      frase: FRASE_PONTO_NA_SECULLUM,
+      marcacoesNaoGravadasLidas: true,
+    });
+    expect(tela.marcacoesNaoGravadas.map((x) => x.id)).toEqual([B_ANA]);
+    // No SERVIDOR DA LOJA, a marcação que ele gravou sem internet antes de a marca descer aparece pela mesma régua (feita depois
+    // da ligação na loja com a marca); a de antes, não. A resposta do PIN (a leitura que o terminal já faz) leva tudo.
+    const E = randomUUID();
+    await q(
+      `insert into ponto_marcacao (id, tenant_id, unidade_id, equipamento_id, colaborador_id, nsr, tipo, marcado_em, origem, registrado_por_id)
+       values ($1, $2, $3, $4, $5, 9101, 'saida', $6, 'terminal', $5)`,
+      [E, T, lojaA, EQUIP, id.ana, new Date(desde.getTime() + 2 * 3_600_000).toISOString()],
+    );
+    const naLoja = await comoLoja(() => ponto.situacao(T, id.ana, lojaA));
+    expect(naLoja).toMatchObject({ pontoNaSecullum: true, marcacoesNaoGravadasLidas: true });
+    expect(naLoja.marcacoesNaoGravadas.map((x) => x.id)).toEqual([E]);
+    await q(`update colaborador set pin_hash = $2 where id = $1`, [id.ana, await bcrypt.hash('7319', 4)]);
+    const pinNuvem: any = await auth.pinLogin({ unidadeId: lojaA, pin: '7319' } as any);
+    expect(pinNuvem).toMatchObject({
+      access_token: expect.any(String),
+      pontoNaSecullum: true,
+      pontoNaSecullumDesde: desde.toISOString(),
+      pontoDoRegemDesligado: false,
+      codigoDoPonto: 'PONTO_NA_SECULLUM',
+      fraseDoPonto: FRASE_PONTO_NA_SECULLUM,
+      marcacoesNaoGravadasLidas: true,
+    });
+    expect(pinNuvem.marcacoesNaoGravadas.map((x: any) => x.id)).toEqual([B_ANA]);
+    const pinLoja: any = await comoLoja(() => auth.pinLogin({ unidadeId: lojaA, pin: '7319' } as any));
+    expect(pinLoja).toMatchObject({ pontoNaSecullum: true, codigoDoPonto: 'PONTO_NA_SECULLUM' });
+    expect(pinLoja.marcacoesNaoGravadas.map((x: any) => x.id)).toEqual([E]);
+    // V130: a marca, o período e a recusada de T não valem nem aparecem para outra empresa.
+    expect(await pontoNaLoja(db, T2, lojaA)).toEqual({ estado: 'normal', desde: null });
+    expect(await periodosDaSecullum(db, T2, [lojaA])).toEqual([]);
+    expect(await situacaoDoPontoParaATela(db, T2, lojaA, id.ana)).toMatchObject({ pontoNaSecullum: false, marcacoesNaoGravadas: [] });
+    expect((await consulta.marcacoesNaoGravadas(presT2(), null)).itens).toEqual([]);
+    expect((await consulta.situacao(presT2(), null)).naoGravadas).toBe(0);
+  });
+
+  it('PS-11: o aviso do ponto esquecido na loja da Secullum lê a cópia — a falta abre só com a leitura que a cobre; quem não se sabe fica de fora; o ajuste é na Secullum', async () => {
+    const { modulos } = await parte2();
+    // Uma loja no fuso da operação, ligada (a marca e a loja), com a escala de hoje e de amanhã (pela data da operação).
+    [{ id: lojaC }] = await q(`insert into unidade (tenant_id, nome, timezone) values ($1, 'Praia', 'America/Sao_Paulo') returning id`, [T]);
+    await q(
+      `insert into secullum_loja (tenant_id, unidade_id, usa_ponto_oficial, empresa_documento, empresa_nome, tipo_relogio, ligada_em)
+       values ($1, $2, true, $3, 'BURGER DA PRACA CENTRO', 'rep_c_1510', now())`,
+      [T, lojaC, CNPJ_A],
+    );
+    await q(`insert into modulo_ativacao (tenant_id, unidade_id, modulo, ativo) values ($1, $2, 'ponto_oficial', true)`, [T, lojaC]);
+    const D = dataNoFuso(new Date());
+    const D1 = somarDias(D, 1);
+    const [{ id: setorC }] = await q(`insert into setor (tenant_id, unidade_id, nome) values ($1, $2, 'Cozinha C') returning id`, [T, lojaC]);
+    const [{ id: funcaoC }] = await q(`insert into funcao (tenant_id, nome, categoria) values ($1, 'Auxiliar PC', 'execucao') returning id`, [T]);
+    const [{ id: turnoC }] = await q(
+      `insert into turno (tenant_id, unidade_id, nome, hora_inicio, hora_fim) values ($1, $2, 'Manhã PC', '09:00', '17:00') returning id`,
+      [T, lojaC],
+    );
+    let n = 100;
+    const escalar = async (quem: string, data: string) => {
+      const [{ id: et }] = await q(
+        `insert into etiqueta (tenant_id, unidade_id, setor_id, funcao_id, sigla, contador) values ($1, $2, $3, $4, 'PC', $5) returning id`,
+        [T, lojaC, setorC, funcaoC, ++n],
+      );
+      await q(`insert into escala_alocacao (tenant_id, unidade_id, data, turno_id, etiqueta_id, colaborador_id) values ($1, $2, $3, $4, $5, $6)`, [
+        T,
+        lojaC,
+        data,
+        turnoC,
+        et,
+        id[quem],
+      ]);
+    };
+    await escalar('davi', D); // bateu a entrada e a saída
+    await escalar('fabio', D); // não bateu
+    await escalar('hugo', D); // sem CPF: não se sabe
+    await escalar('fabio', D1); // amanhã: a leitura ainda não cobre
+    const b = (fonte: number, func: number, c: string, data: string, hora: string) =>
+      q(
+        `insert into secullum_marcacao (tenant_id, banco_id, fonte_id, funcionario_id, cpf, equipamento_id, data, hora, tipo, origem)
+         values ($1, $2, $3, $4, $5, 1, $6, $7, 0, 1)`,
+        [T, B1, fonte, func, c, data, hora],
+      );
+    await b(990_001, 4, cpf.davi, D, '09:05');
+    await b(990_002, 4, cpf.davi, D, '17:02');
+    // A leitura das batidas que deu certo ao meio-dia (BRT) de hoje: cobre as faltas de hoje até as 12h, nunca as de amanhã.
+    await q(`insert into secullum_leitura (tenant_id, tipo, ok, registros, em) values ($1, 'fonte', true, 0, $2)`, [T, `${D}T15:00:00Z`]);
+    const leituraFalsa = { get: (cls: any) => (cls === PontoOficialLeituraService ? leitura : (() => { throw new Error('sem') })()) };
+    const avisos = new MisterAvisosService(db, {} as any, {} as any, modulos, undefined, undefined, undefined, undefined, undefined, undefined, undefined, leituraFalsa as any);
+    const daPraia = async (agora: Date) =>
+      ((await (avisos as any).pontosEsquecidos((col: string) => sql`and ${sql.raw(col)} = ${T}::uuid`, agora)) as any[]).filter((s) => s.unidadeId === lojaC);
+    // Hoje às 13h (BRT): o Fabio sem a entrada (a leitura das 12h cobre as 09h30); o Davi completo; o Hugo de fora.
+    const hojeTarde = await daPraia(new Date(`${D}T16:00:00Z`));
+    expect(hojeTarde.map((s) => s.chave).sort()).toEqual([`ponto:${(await alocacao('fabio', D))}:entrada`]);
+    expect(hojeTarde[0]).toMatchObject({
+      tipo: 'ponto_esquecido',
+      titulo: 'Praia · Fabio Reis sem a entrada do ponto (turno das 09:00)',
+      detalhe: ONDE_AJUSTAR_NA_SECULLUM,
+    });
+    // Amanhã às 13h: o turno de amanhã do Fabio NÃO abre (a última leitura é de hoje: "não li" ≠ "esqueceu"); o resumo de
+    // ontem (hoje) traz o Fabio sem a entrada — e só ele.
+    const amanha = await daPraia(new Date(`${D1}T16:00:00Z`));
+    expect(amanha.filter((s) => s.dados?.modo === 'turno')).toEqual([]);
+    const resumo = amanha.find((s) => s.dados?.modo === 'resumo');
+    expect(resumo).toMatchObject({ chave: `ponto:${lojaC}:${D}`, dados: { faltas: 1 } });
+    expect(resumo.detalhe).toBe(`• Fabio Reis, sem a entrada (turno das 09:00)\n\n${ONDE_AJUSTAR_NA_SECULLUM}`);
+  });
+
+  /** O id da alocação de uma pessoa num dia na loja Praia. */
+  async function alocacao(quem: string, data: string): Promise<string> {
+    return (await q(`select id::text from escala_alocacao where tenant_id = $1 and unidade_id = $2 and colaborador_id = $3 and data = $4`, [T, lojaC, id[quem], data]))[0].id;
+  }
+
+  it('PS-5: desligar pede a escolha do terminal — sem ela (ou fora de true/false), 400 e nada gravado', async () => {
+    expect(await erroDe(ligacao.desligar(pres(), {}))).toEqual({
+      status: 400,
+      message: 'Diga o que acontece com o terminal de ponto do Regem nas lojas que saem da Secullum: "terminalVoltaAMarcar" (true ou false). Nada foi gravado.',
+    });
+    expect(await erroDe(ligacao.desligar(pres(), { terminalVoltaAMarcar: 'talvez' }))).toEqual({ status: 400, message: 'Informe "terminalVoltaAMarcar" (true ou false).' });
+    expect((await lig(T)).estado).toBe('ligado');
+    expect((await marcaDaLoja(T, lojaA)).ativo).toBe(true);
+  });
+
+  it('PS-5: "continua sem marcar" — o ponto do Regem segue desligado (409 PONTO_DO_REGEM_DESLIGADO) até o presidente religar o Terminal de Ponto em Visão C&O › Módulos do produto', async () => {
+    const { modulos } = await parte2();
+    const r: any = guardar(await ligacao.desligar(pres(), { terminalVoltaAMarcar: false }));
+    expect(r).toMatchObject({ estado: 'desligado', terminalVoltaAMarcar: false, terminalDesligadoNa: 'lojas' });
+    expect([...r.lojas].sort()).toEqual([lojaA, lojaC].sort());
+    // A marca DESLIGADA (desce para a loja), o período fechado com a escolha, o Terminal de Ponto desligado nas duas lojas.
+    expect((await marcaDaLoja(T, lojaA)).ativo).toBe(false);
+    expect((await marcaDaLoja(T, lojaC)).ativo).toBe(false);
+    expect(await q(`select terminal_volta_a_marcar as volta from secullum_loja_periodo where tenant_id = $1 and unidade_id = $2 and ate is not null`, [T, lojaA])).toEqual([
+      { volta: false },
+    ]);
+    const estado: any = await modulos.estado(T);
+    expect(estado.porUnidade[lojaA]).toEqual({ terminal_ponto: false });
+    expect(estado.porUnidade[lojaC]).toEqual({ terminal_ponto: false });
+    expect(auditoria.concat(auditoriaDosModulos).find((a) => a.acao === 'modulo_desativado' && a.detalhe?.motivo === 'saiu_da_secullum')).toMatchObject({
+      tipo: 'modulos',
+      detalhe: { modulo: 'terminal_ponto', escopo: 'loja' },
+    });
+    const desligado = { status: 409, code: CODIGO_PONTO_DO_REGEM_DESLIGADO, message: FRASE_PONTO_DO_REGEM_DESLIGADO };
+    for (const origem of ['terminal', 'web']) expect(await erroCom(marcar(T, id.ana, lojaA, origem))).toMatchObject(desligado);
+    expect(await comoLoja(() => erroCom(marcar(T, id.ana, lojaA, 'web')))).toMatchObject(desligado);
+    expect(await situacaoDoPontoParaATela(db, T, lojaA, id.ana)).toMatchObject({ pontoNaSecullum: false, pontoDoRegemDesligado: true, codigo: CODIGO_PONTO_DO_REGEM_DESLIGADO });
+    expect((await modulos.meus({ tenantId: T, unidadeId: lojaA } as any)).ponto_oficial).toBe(false);
+    // O presidente religa o Terminal de Ponto da Centro (o caminho que já existe): a marca sai e a loja volta a marcar; a Praia,
+    // ainda desligada, continua sem marcar.
+    expect(await modulos.setar(pres(), { unidadeId: lojaA, modulo: 'terminal_ponto', ativo: true })).toEqual({ ok: true });
+    expect(await marcaDaLoja(T, lojaA)).toBeUndefined();
+    expect(auditoriaDosModulos.find((a) => a.acao === 'modulo_ativado')).toMatchObject({ detalhe: { modulo: 'terminal_ponto', pontoDoRegemReligado: [lojaA] } });
+    expect(await marcar(T, id.ana, lojaA, 'web')).toMatchObject({ tipo: 'entrada', unidadeId: lojaA });
+    expect(await erroCom(marcar(T, id.davi, lojaC, 'web'))).toMatchObject(desligado);
+  });
+
+  it('PS-5: com uma loja só, o Terminal de Ponto desligado vai na rede (a tela de módulos só mostra a rede) e religar a rede volta a marcar', async () => {
+    const { modulos } = await parte2();
+    // A T2 liga de novo (a senha nova do teste da senha): banco e loja com o "ciente" — a loja entra (a marca e o período).
+    expect(guardar(await ligacao.ligar(presT2(), { email: 'rh@outra.test', senha: SENHA_NOVA }))).toMatchObject({ passo: 'banco' });
+    guardar(await ligacao.escolherBanco(presT2(), { bancoId: B2 }));
+    guardar(await ligacao.gravarLojas(presT2(), { lojas: [{ unidadeId: lojaT2, usar: true, tipoRelogio: 'rep_p' }], ciente: true }));
+    expect((await marcaDaLoja(T2, lojaT2)).ativo).toBe(true);
+    expect(await q(`select 1 from secullum_loja_periodo where tenant_id = $1 and ate is null`, [T2])).toHaveLength(1);
+    // Uma exceção antiga da loja (de quando havia outra loja) — sairia vencendo o "ligar" da rede: sai junto.
+    await q(`insert into modulo_ativacao (tenant_id, unidade_id, modulo, ativo) values ($1, $2, 'terminal_ponto', true)`, [T2, lojaT2]);
+    const r: any = guardar(await ligacao.desligar(presT2(), { terminalVoltaAMarcar: false }));
+    expect(r).toMatchObject({ terminalVoltaAMarcar: false, lojas: [lojaT2], terminalDesligadoNa: 'rede' });
+    expect(await q(`select unidade_id, ativo from modulo_ativacao where tenant_id = $1 and modulo = 'terminal_ponto'`, [T2])).toEqual([
+      { unidade_id: null, ativo: false },
+    ]);
+    expect(await erroCom(marcar(T2, id.lia, lojaT2, 'web'))).toMatchObject({ status: 409, code: CODIGO_PONTO_DO_REGEM_DESLIGADO });
+    expect(await modulos.setar(presT2(), { unidadeId: null, modulo: 'terminal_ponto', ativo: true })).toEqual({ ok: true });
+    expect(await marcaDaLoja(T2, lojaT2)).toBeUndefined();
+    expect(await marcar(T2, id.lia, lojaT2, 'web')).toMatchObject({ tipo: 'entrada', unidadeId: lojaT2 });
   });
 });

@@ -413,3 +413,127 @@ Secullum.
 - **A3** <https://neofeed.com.br/negocios/totvs-faz-ma-de-r-380-milhoes-e-reforca-seu-curriculo-na-area-de-rh/> · **A4**
   <https://solides.com.br/produtos/controle-de-ponto-digital/> e <https://solides.com.br/modulos-gratuitos/> · **A5** <https://documenter.gw.postman.com/view/metadata/RWMCvVxN> e
   <https://www.b2bstack.com.br/compare/ponto-secullum-web-vs-pontomais>
+
+## 15. Parte 2 — PS-4, PS-5 e PS-11 (ramo `feat/ponto-secullum-p1`, 19/12/2026)
+
+O dono aprovou o protótipo com as PS-1 a PS-12 recomendadas em 19/12/2026. Esta parte é só o servidor; as telas são feitas em
+outra pasta, sobre este contrato.
+
+**A marca que desce para a loja (PS-4).** A migration 588 é toda só da nuvem, e o servidor da loja precisa saber, sem internet,
+que a loja bate o ponto na Secullum. Por isso a marca mora numa tabela que JÁ desce: a linha `modulo = 'ponto_oficial'` de
+`modulo_ativacao` (`sync-config`: 'desce'; `sync-daemon`: VOLTA_DA_NUVEM; só a nuvem escreve). Assim nenhuma tabela nova chega à
+loja e não há migration nova para ela (V1, V21, V53). Os estados:
+
+- `ativo = true`: a loja bate o ponto na Secullum desde `updated_at`, que é o mesmo instante do `ligada_em` e do período.
+- `ativo = false`: a loja saiu com "continua sem marcar" (PS-5).
+- Sem a linha: normal.
+
+A chave fica fora da lista dos módulos. A tela de módulos não a mostra (`estado()` filtra) e o `POST /modulos` a recusa com
+"Módulo inválido.". A leitura é só por `common/ponto-na-secullum.ts`; o `ativo()` dos módulos nunca a lê.
+
+**As portas (PS-4), na nuvem e no servidor da loja:**
+
+- `POST /api/v1/ponto/marcar` (terminal, web e app) confere a loja em uso e a loja do corpo (`unidadeId`, a do terminal). A
+  recusa vem antes do módulo do terminal: 409 com o corpo `{ code, message, desde }`.
+  - Loja na Secullum: `code: 'PONTO_NA_SECULLUM'`, `message: 'O ponto desta loja é batido no relógio da Secullum.'`.
+  - Loja que saiu com o ponto desligado: `code: 'PONTO_DO_REGEM_DESLIGADO'`, `message: 'O ponto do Regem está desligado nesta
+    loja desde que ela saiu da Secullum. O presidente religa o Terminal de Ponto em Visão C&O › Módulos do produto.'`.
+- `POST /api/v1/ponto/marcacao-manual` (a gestão e o Mister): a hora informada a partir da ligação é 409 `PONTO_NA_SECULLUM`, com
+  a frase "O ponto desta loja é batido no relógio da Secullum: a marcação esquecida se inclui na Secullum, com o motivo.". Na
+  nuvem, o mesmo vale dentro de um período antigo (`secullum_loja_periodo`). A hora de antes da ligação entra.
+
+**A fila sem internet (PS-4).** O servidor da loja que gravou marcações antes de a marca descer manda-as pelo envio de sempre.
+Na nuvem, o `push` de `ponto_marcacao` confere cada linha contra os períodos da loja (`secullum_loja_periodo`, mig 588):
+
+- A hora do aparelho é corrigida pela hora da nuvem: `corrigida = marcado_em − desvio`. O desvio sai da hora da assinatura do
+  envio (`ts`), só com a assinatura e a sequência conferidas, limitado a 15 minutos. Envio sem assinatura conta desvio 0.
+- Dentro de um período, a marcação NÃO entra em `ponto_marcacao`. Vai para `ponto_marcacao_recusada` (mig 588, só nuvem; sem a
+  foto; o id é o da loja), com o motivo `ponto_na_secullum`, o desvio e o início do período.
+- A loja recebe no resultado do envio `{ recusadas, codigo: 'PONTO_NA_SECULLUM' }` (aditivo; o daemon ignora o que não conhece) e
+  a nuvem registra no log.
+- O reenvio não duplica (`on conflict (id) do nothing`). A conferência do envio por id (`/sync/conferir-envio`) conta a recusada
+  como entregue, senão a descarga da reinstalação a reenviaria para sempre.
+- A marcação feita antes da ligação entra como sempre.
+
+No servidor da loja, a marcação que ele gravou nessa janela aparece como "não gravada" pela mesma régua: feita numa loja com a
+marca ligada, com a hora corrigida pelo desvio que o daemon mede (`sync_state.relogio_desvio_s`), igual ou depois do `desde`.
+
+**O que as telas leem (o contrato):**
+
+| Onde | Rota | Campos |
+|---|---|---|
+| Terminal de ponto, antes de marcar | a resposta do `POST /api/v1/auth/pin`, a leitura que ele já faz (a sessão do PIN só abre a marcação e a foto) — da loja do terminal | `pontoNaSecullum` (boolean ou null = não leu), `pontoNaSecullumDesde` (ISO ou null), `pontoDoRegemDesligado`, `codigoDoPonto`, `fraseDoPonto`, `marcacoesNaoGravadas` (as da pessoa, 7 dias: `{ id, colaboradorId, unidadeId, tipo, marcadoEm, desde }`), `marcacoesNaoGravadasLidas` |
+| "Meu ponto" | `GET /api/v1/ponto/situacao` (nova; a loja em uso) | `unidadeId`, `pontoNaSecullum`, `pontoNaSecullumDesde`, `pontoDoRegemDesligado`, `codigo`, `frase`, `marcacoesNaoGravadas`, `marcacoesNaoGravadasLidas` |
+| Menu (PS-3) | `GET /api/v1/modulos/meus` | `ponto_oficial`: a loja da pessoa bate o ponto na Secullum; para o presidente sem loja fixa, alguma loja da empresa |
+| Gerenciamento de ponto | `GET /api/v1/ponto-oficial/situacao` | `naoGravadas`: quantas foram recusadas em 30 dias, na loja em uso |
+| Gerenciamento de ponto | `GET /api/v1/ponto-oficial/marcacoes-nao-gravadas` (nova; presidente e gerente, a loja em uso) | `{ total, maisDeCem, itens: [{ id, colaboradorId, nome, unidadeId, loja, tipo, origem, marcadoEm, dia, desde, recusadaEm, batidasNaSecullum }] }` — `batidasNaSecullum` são as batidas da pessoa no dia (HH:MM); nulo = sem a Secullum ligada, ou a pessoa sem CPF ou fora dela. O CPF nunca sai |
+
+O terminal não tem leitura própria antes do PIN (o pareamento guarda só a loja). A tela de descanso pode guardar o último
+`pontoNaSecullum` que o PIN trouxe e deixar o PIN à mão: o próximo PIN atualiza.
+
+**PS-5 — ao desligar, o presidente escolhe o terminal.**
+
+- `POST /api/v1/ponto-oficial/ligacao/desligar` passa a exigir `{ terminalVoltaAMarcar: boolean }`. Sem ele, 400 "Diga o que
+  acontece com o terminal de ponto do Regem nas lojas que saem da Secullum: "terminalVoltaAMarcar" (true ou false). Nada foi
+  gravado."; com outro valor, 400 'Informe "terminalVoltaAMarcar" (true ou false).'.
+- A resposta: `{ estado: 'desligado', terminalVoltaAMarcar, lojas, terminalDesligadoNa: 'rede' | 'lojas' | null }`.
+- Desligar tira as lojas do ponto oficial (o uso, o `ligada_em` e o período). Ligar de novo pede as lojas e o "ciente" outra vez.
+- `true` (volta a marcar): a marca sai. O terminal segue o módulo Terminal de Ponto como estava.
+- `false` (continua sem marcar, o recomendado):
+  - A marca fica desligada e o Terminal de Ponto é desligado nessas lojas: por loja, ou na rede quando a empresa tem uma loja
+    só. A tela de módulos, com uma loja só, mostra só a rede; por isso a exceção da loja sai.
+  - O desligado entra na trilha dos módulos (`modulo_desativado`, motivo `saiu_da_secullum`).
+  - O caminho que já existe para religar é **Visão C&O › Módulos do produto › Terminal de Ponto** (a rede, ou "Exceções por loja"
+    com mais de uma loja). Ligar o Terminal de Ponto tira a marca das lojas em que ele ficou ligado de fato (a mesma precedência
+    do `ativo`), e a auditoria leva `pontoDoRegemReligado`.
+- `POST /api/v1/ponto-oficial/ligacao/lojas`: cada loja pode levar `terminalVoltaAMarcar`. A loja desmarcada sai com essa
+  escolha; sem ela, o recomendado (continua sem marcar).
+
+**PS-11 — o aviso de ponto esquecido do Mister nas lojas da Secullum.**
+
+- A escala dessas lojas conta as batidas da CÓPIA lida da Secullum, pelo `PontoOficialLeituraService.batidasNasJanelas`, numa
+  janela de 3 h antes a 6 h depois do turno. Nenhuma chamada à Secullum.
+- Alguma batida conta como entrada; um número par de batidas, como saída (o "saiu" da consulta de hoje).
+- A falta só abre com a leitura das batidas que deu certo DEPOIS do momento que ela cobre (`leituraCobreAFalta`): "não li" nunca
+  vira "esqueceu". A pessoa sem CPF ou fora da Secullum fica de fora.
+- O módulo do terminal não conta nessas lojas, e o texto diz "O ajuste é na Secullum, com o motivo.".
+- O aviso do fechamento do mês (`ponto_do_mes`) segue como estava (ver "A confirmar").
+
+**Migration 588 (só nuvem), parte 2:** `secullum_loja_periodo` (um período aberto por loja, índice único) e
+`ponto_marcacao_recusada`. As duas entram em SO_NUVEM no `sync-daemon.mjs`, e a conferência no mesmo Run passa a contar 12
+tabelas e 11 índices. Nenhuma tabela nem coluna nova no servidor da loja.
+
+**Pede `.zip` e `.exe`:**
+
+- O `.zip`: o servidor da loja roda o `PontoService`, o `AuthService` e o `ModuloService` novos (a trava sem internet, a resposta
+  do PIN e o `/modulos/meus`).
+- O `.exe`: o `sync-daemon.mjs` mudou (SO_NUVEM, também na parte 1).
+
+**Os testes:**
+
+- `ponto-oficial-pg.spec.ts`, Postgres e a Secullum falsa, cobre:
+  - a marca, o período e o `ligada_em` no mesmo instante;
+  - a recusa nas portas, na nuvem e com `EDGE_MODE`, para terminal, web e app, inclusive pela loja do terminal;
+  - a outra loja marca;
+  - a inclusão da gestão antes e depois;
+  - a fila: antes entra, depois é recusada e guardada, e a hora corrigida pela assinatura (o relógio da loja 2 min adiantado);
+  - o reenvio sem dobrar e a conferência por id;
+  - a lista e a contagem da gestão, com as batidas da Secullum;
+  - o "Meu ponto" e o PIN, na nuvem e no servidor da loja;
+  - V130 (outra empresa não vê nada);
+  - o aviso do ponto esquecido na loja da Secullum (abre com a leitura, não abre sem ela, fora quem não se sabe);
+  - o desligar sem a escolha (400, nada gravado);
+  - "continua sem marcar" com três lojas, até religar pela tela de módulos;
+  - com uma loja só, o desligado na rede e o religar da rede.
+- `mister-avisos.regras.spec.ts`: a régua `leituraCobreAFalta` e os textos.
+
+**A confirmar:**
+
+1. A frase da tela de descanso do terminal sem o PIN, pois o terminal não tem leitura antes dele; ver o contrato acima. Decisão
+   das telas.
+2. O aviso do fechamento do mês do ponto (`ponto_do_mes`, que manda o espelho do Regem ao contador) na empresa com o ponto
+   oficial. O protótipo deixa em aberto: "o cartão do Regem some ou fica só para leitura" [confirmar com o dono].
+3. O aviso "a senha da Secullum mudou" (a frase 5) ainda não é um aviso do Mister: a frase sai na tela (`situacao`) e no console
+   [proposta: um tipo de aviso novo, com a tela de Avisos e relatórios].
+4. A marcação recusada guarda o registro, mas não a foto: a foto continua no disco da loja e sai pela retenção da LGPD de lá. A
+   retenção de `ponto_marcacao_recusada` segue a de `ponto_marcacao` (sem prazo de apagar) [confirmar].
