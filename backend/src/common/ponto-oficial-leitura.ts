@@ -1,28 +1,26 @@
-// O PONTO OFICIAL POR UM TOKEN NEUTRO (frente 3 da contratação; `docs/plano-contratacao-intermitente.md`, seção do ponto).
-// A contratação precisa saber duas coisas do relógio de ponto da loja, que a integração com a Secullum (o "ponto oficial",
-// fase P1 do ponto, outra sessão) é quem lê:
-//   * o tipo do relógio da loja — o REP-C da Portaria 1.510 identifica a pessoa pelo PIS, então o link da admissão passa a
-//     pedir o PIS (obrigatório só aí);
-//   * se a pessoa já está cadastrada no relógio (a conferência "relógio" da convocação, fase 7).
-// Este arquivo é só o CONTRATO: quem usa recebe `@Optional() @Inject(PONTO_OFICIAL_LEITURA) p?: PontoOficialLeitura` e cai em
-// `p ?? PONTO_SEM_RELOGIO` (a loja sem ponto oficial: nada obrigatório, nada travado). A P1 do ponto liga a implementação
-// num módulo `@Global` com `{ provide: PONTO_OFICIAL_LEITURA, useExisting: PontoOficialLeituraService }` — sem mudar os nomes
-// daqui.
+// O CONTRATO DA LEITURA DO PONTO OFICIAL (fase P1, mig 588) para quem está FORA do módulo `ponto-oficial` — a contratação lê
+// por FUNÇÃO, nunca pelas tabelas `secullum_*`. O símbolo e a interface moram aqui, num arquivo neutro, para quem lê não
+// importar o módulo do ponto. O módulo `@Global` do ponto oficial (`modules/ponto-oficial/ponto-oficial.module.ts`, só na
+// nuvem) fornece `PONTO_OFICIAL_LEITURA` com o `PontoOficialLeituraService`; onde ele não existe (o servidor da loja, um
+// teste sem o módulo), quem injeta usa `@Optional()` e cai no `PONTO_SEM_RELOGIO`.
 
 export const PONTO_OFICIAL_LEITURA = Symbol('PONTO_OFICIAL_LEITURA');
 
-/** O relógio de ponto da loja: o REP-C da Portaria 1.510 (identifica pelo PIS), o REP-C da Portaria 671, o REP-P (por
- *  programa), o REP-A (alternativo, por acordo) — ou `null`, a loja sem ponto oficial. */
+/** O tipo do relógio que o presidente informou para a loja ao ligar a Secullum; `null` = a loja sem o ponto oficial ligado. */
 export type TipoDoRelogio = 'rep_c_1510' | 'rep_c_671' | 'rep_p' | 'rep_a' | null;
 
 export interface PontoOficialLeitura {
+  /** O tipo do relógio da loja (a admissão pede o PIS só no `rep_c_1510`); `null` = sem ponto oficial ligado na loja. */
   tipoDoRelogioDaLoja(tenantId: string, unidadeId: string): Promise<TipoDoRelogio>;
-  /** `lidoEm` null = "não sei" (a leitura não aconteceu ou falhou): quem usa avisa, não trava. */
+  /**
+   * Se o CPF está entre os funcionários da Secullum da empresa da loja, pela última leitura da lista (quem saiu antes de hoje
+   * não conta). `lidoEm` nulo = a lista nunca foi lida (ou a loja não tem o ponto oficial ligado).
+   */
   funcionarioNaSecullum(tenantId: string, unidadeId: string, cpf: string): Promise<{ existe: boolean; lidoEm: Date | null }>;
 }
 
-/** A implementação padrão: a loja sem ponto oficial. */
+/** Sem o módulo do ponto oficial: nenhuma loja tem relógio da Secullum e ninguém foi lido. */
 export const PONTO_SEM_RELOGIO: PontoOficialLeitura = {
-  tipoDoRelogioDaLoja: async () => null,
-  funcionarioNaSecullum: async () => ({ existe: false, lidoEm: null }), // lidoEm null = "não sei"
+  tipoDoRelogioDaLoja: () => Promise.resolve(null),
+  funcionarioNaSecullum: () => Promise.resolve({ existe: false, lidoEm: null }),
 };

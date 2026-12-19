@@ -15,6 +15,7 @@ import { AvisosNoConsole } from '@/components/distribuicao/avisos-no-console';
 import { DependenciasNoConsole } from '@/components/distribuicao/dependencias-no-console';
 import { VigiaCodigoNoConsole } from '@/components/distribuicao/vigia-codigo-no-console';
 import { EsocialNoConsole } from '@/components/esocial/esocial-no-console';
+import { PontoOficialNoConsole } from '@/components/distribuicao/ponto-oficial-no-console';
 import { discoMedido } from '@/lib/servidor-local';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -169,7 +170,7 @@ function infraBadges(l: any) {
 export default function DistHome() {
   const router = useRouter();
   const [me, setMe] = useState<any>(null);
-  const [aba, setAba] = useState<'frota' | 'telemetria' | 'licencas' | 'atualizacoes' | 'integracoes' | 'dependencias' | 'mister' | 'atendente' | 'vigia' | 'avisos' | 'esocial' | 'auditoria' | 'usuarios'>('frota');
+  const [aba, setAba] = useState<'frota' | 'telemetria' | 'licencas' | 'atualizacoes' | 'integracoes' | 'dependencias' | 'mister' | 'atendente' | 'vigia' | 'avisos' | 'esocial' | 'ponto' | 'auditoria' | 'usuarios'>('frota');
   const [pedidosInteg, setPedidosInteg] = useState<any[] | null>(null);
   // Os achados do vigia de código que pedem atenção (o número ao lado da aba; a aba atualiza ao decidir).
   const [vigiaAtencao, setVigiaAtencao] = useState(0);
@@ -360,6 +361,8 @@ export default function DistHome() {
     ...(podeTelemetria ? [{ k: 'avisos', t: 'Avisos' }] : []),
     // O envio da admissão ao eSocial (frente 2 da contratação, mig 585): só a Diretoria — o certificado da DMS assina tudo.
     ...(ehDiretoria ? [{ k: 'esocial', t: 'eSocial' }] : []),
+    // O ponto oficial pela Secullum (fase P1, mig 588; PS-10): a situação técnica de cada ligação, só contagens — Diretoria e Técnico.
+    ...(podeTelemetria ? [{ k: 'ponto', t: 'Ponto oficial' }] : []),
     ...(ehDiretoria ? [{ k: 'auditoria', t: 'Auditoria' }] : []),
     ...(ehDiretoria ? [{ k: 'usuarios', t: 'Usuários' }] : []),
   ];
@@ -854,6 +857,7 @@ export default function DistHome() {
         {aba === 'vigia' && podeTelemetria && <VigiaCodigoNoConsole ehDiretoria={ehDiretoria} aoContar={setVigiaAtencao} />}
         {aba === 'avisos' && podeTelemetria && <AvisosNoConsole />}
         {aba === 'esocial' && ehDiretoria && <EsocialNoConsole />}
+        {aba === 'ponto' && podeTelemetria && <PontoOficialNoConsole />}
 
         {aba === 'auditoria' && ehDiretoria && (
           <section className="overflow-x-auto rounded-xl border border-slate-800">

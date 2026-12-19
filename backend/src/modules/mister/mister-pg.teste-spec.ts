@@ -42,7 +42,7 @@ import { MisterAvisosConfigService } from './mister-avisos-config.service';
 import { MisterAvisosService } from './mister-avisos.service';
 import type { MarketingParaOsAvisos } from './mister-avisos-marketing';
 import { lerAjustesDoMarketing } from './mister-marketing.leitura';
-import { TEXTOS_DO_FERIADO, TEXTOS_DO_PEDIDO_ATRASADO } from './mister-avisos.regras';
+import { TEXTOS_DO_FERIADO, TEXTOS_DO_PEDIDO_ATRASADO, botoesDaSenhaDaSecullum, situacaoDaSenhaDaSecullum } from './mister-avisos.regras';
 import { DiasEspeciaisService } from '../cardapio/dias-especiais.service';
 import { AvisosNaTelaService } from './avisos-na-tela.service';
 import { MisterAvisosHistoricoService } from './mister-avisos-historico.service';
@@ -321,6 +321,12 @@ class AvisosDeTeste extends MisterAvisosService {
   protected async marketingDoLiame(so?: string[]) {
     if (this.marketing === 'falha') throw new Error('o banco caiu no meio da leitura');
     return this.marketing ?? super.marketingDoLiame(so);
+  }
+  /** Parte 2 do ponto oficial: a senha da Secullum recusada (as situações); [] = nenhuma (o banco desta suíte não tem a 588 —
+   * a leitura de verdade, com a recusa e o religar, está na `ponto-oficial-pg.spec.ts`), null = o banco. */
+  senhas: any[] | null = [];
+  protected async senhasDaSecullum(so: any) {
+    return this.senhas ?? super.senhasDaSecullum(so);
   }
 }
 
@@ -1411,6 +1417,22 @@ export function testesDoMisterComPostgres(): void {
       expect(numero.enviadas).toEqual([]);
       // O registro das mensagens continua sem texto.
       expect(Object.keys((await q(`select * from mister_mensagem where wamid = $1`, [id]))[0]).sort()).toEqual(['desfecho', 'recebida_em', 'telefone', 'tenant_id', 'wamid']);
+    });
+
+    it('parte 2 do ponto oficial: o toque no "Como religar?" (o botão que só pergunta) entra na fila como a pergunta, com o título — sem resposta fixa', async () => {
+      const tel = telefone();
+      await ligar('ana', tel);
+      numero.pedidos.length = 0;
+      const [botao] = botoesDaSenhaDaSecullum();
+      const id = wamid();
+      expect(await mandar(tel, botao.titulo, { botaoId: botao.id, wamid: id })).toBe('pergunta');
+      // Nenhum serviço pegou o botão: é a pergunta da pessoa, com o título, para a IA responder (com o mapa do Regem).
+      expect(await q(`select tenant_id, pergunta, situacao from mister_pergunta where telefone = $1`, [tel])).toEqual([
+        { tenant_id: A, pergunta: 'Como religar?', situacao: 'na_fila' },
+      ]);
+      // A entrada não respondeu nada (nem "não achei o pedido"): quem responde é o agente.
+      expect(numero.enviadas).toEqual([]);
+      expect(await q(`select desfecho from mister_mensagem where wamid = $1`, [id])).toEqual([{ desfecho: 'pergunta' }]);
     });
 
     it('mensagem sem texto (áudio, foto, reação): o Mister diz que só lê texto, uma vez a cada meia hora, e nada entra na fila', async () => {
@@ -4452,6 +4474,50 @@ export function testesDoMisterComPostgres(): void {
       }
     });
 
+    it('parte 2 do ponto oficial: a senha da Secullum — o presidente recebe UMA vez por episódio, com o "Como religar?"; religar fecha calado; a recusa seguinte abre outro', async () => {
+      const telAna = telefone();
+      const telCarlos = telefone();
+      await ligar('ana', telAna);
+      await ligar('carlos', telCarlos, A, 'gerente');
+      const EP1 = '2026-12-19T11:17:00.000000Z';
+      const EP2 = '2026-12-20T09:00:00.000000Z';
+      const AGORA = new Date('2026-12-20T15:00:00Z');
+      const daSenha = async () =>
+        (await q(`select chave, situacao from mister_aviso where tenant_id = $1 and tipo = 'ponto_oficial_parou' order by aberto_em`, [A])).map((a) => [a.chave, a.situacao]);
+      const mensagens = () => numero.enviadas.filter((m) => m.texto.includes('senha da Secullum'));
+      const FRASE = '⚠️ O ponto parou de chegar porque a senha da Secullum mudou.\n\nPeça a quem cuida da Secullum para religar.';
+      try {
+        // A 1ª recusa: abre e vai SÓ ao presidente (o padrão), com a frase da conversa 5 e o botão que só pergunta.
+        avisos.senhas = [situacaoDaSenhaDaSecullum({ tenantId: A, desde: EP1 })];
+        numero.pedidos.length = 0;
+        await avisos.volta([A], AGORA);
+        expect(await daSenha()).toEqual([[`secullum-senha:${EP1}`, 'aberto']]);
+        expect(mensagens()).toEqual([{ para: telAna, texto: FRASE, botoes: [{ id: 'perg:religar-secullum', titulo: 'Como religar?' }] }]);
+        // As novas tentativas (a 2ª e a 3ª recusa, a suspensão): o mesmo episódio — nada sai de novo.
+        numero.pedidos.length = 0;
+        await avisos.volta([A], new Date(AGORA.getTime() + 30 * 60_000));
+        await avisos.volta([A], new Date(AGORA.getTime() + 60 * 60_000));
+        expect(mensagens()).toEqual([]);
+        expect(await daSenha()).toEqual([[`secullum-senha:${EP1}`, 'aberto']]);
+        // Religou: a situação some e o aviso fecha calado (sem o "resolvido" ao presidente).
+        avisos.senhas = [];
+        await avisos.volta([A], new Date(AGORA.getTime() + 90 * 60_000));
+        expect(await daSenha()).toEqual([[`secullum-senha:${EP1}`, 'resolvido']]);
+        expect(mensagens()).toEqual([]);
+        // A recusa seguinte é outro episódio: outro aviso, de novo uma mensagem.
+        avisos.senhas = [situacaoDaSenhaDaSecullum({ tenantId: A, desde: EP2 })];
+        await avisos.volta([A], new Date(AGORA.getTime() + 120 * 60_000));
+        expect(await daSenha()).toEqual([
+          [`secullum-senha:${EP1}`, 'resolvido'],
+          [`secullum-senha:${EP2}`, 'aberto'],
+        ]);
+        expect(mensagens().map((m) => m.para)).toEqual([telAna]);
+      } finally {
+        avisos.senhas = [];
+        await q(`delete from mister_aviso where tenant_id = $1 and tipo = 'ponto_oficial_parou'`, [A]);
+      }
+    });
+
     // ───────────────────────────── o "como faço" com a imagem da tela (M3d) ─────────────────────────────
     it('o "como faço" com a imagem da tela (M3d): a imagem pelo endereço público antes do texto; quem não abre a tela, sem imagem', async () => {
       comIa();
@@ -4877,7 +4943,8 @@ export function testesDoMisterComPostgres(): void {
       // E os dois lembretes do trabalho da C6 (18/12) no fim: ao presidente, desligados, em "Pessoas e ponto".
       // E o "Turno sem gente" da frente 3 da contratação (19/12), depois do turno em aberto: ao gerente, e ao presidente se
       // ninguém resolver em 120 min.
-      expect(tela.avisos).toHaveLength(28);
+      // E o da senha da Secullum (parte 2 do ponto oficial, 19/12) no fim: ao presidente, ligado, em "Pessoas e ponto".
+      expect(tela.avisos).toHaveLength(29);
       expect(tela.avisos.slice(17, 22).map((a) => [a.tipo, a.grupo, a.regra.destinos])).toEqual([
         ['marketing_conta_desconectada', 'Marketing (Liame)', ['presidente']],
         ['marketing_publicacao_falhou', 'Marketing (Liame)', ['presidente']],
@@ -4893,6 +4960,8 @@ export function testesDoMisterComPostgres(): void {
         // C6 do AG0: os dois lembretes do trabalho, DESLIGADOS, ao presidente.
         ['det_semanal', 'Pessoas e ponto', ['presidente'], false],
         ['consignado_do_mes', 'Pessoas e ponto', ['presidente'], false],
+        // Parte 2 do ponto oficial: a senha da Secullum, LIGADO, ao presidente (só ele religa).
+        ['ponto_oficial_parou', 'Pessoas e ponto', ['presidente'], true],
       ]);
       // A tela, o KDS e o Atendimento não recebem marketing (o servidor recusa; D-PC-43).
       await expect(

@@ -123,11 +123,38 @@ export function FechamentoPontoCard({
     );
   }
 
+  // O ponto oficial pela Secullum (item 7 das lacunas, decidido pela regra das recomendadas): a loja em uso (ou todas as lojas)
+  // na Secullum o mês inteiro não tem fechamento do Regem — o oficial sai da Secullum. Na empresa mista, o fechamento do Regem
+  // segue para as outras lojas, e o cartão diz quais ficaram (no todo ou em parte) fora do arquivo do Regem.
+  const daSecullum: { nome: string; de: string; ate: string; mesInteiro: boolean }[] = Array.isArray(atual.lojasDaSecullum) ? atual.lojasDaSecullum : [];
+  if (atual.lojaAtualNaSecullum || atual.todasNaSecullum) {
+    return (
+      <Card role="note" className="flex flex-wrap items-start gap-2 border-ok/30 bg-ok/10 p-4">
+        <CheckCircle2 className="mt-0.5 h-5 w-5 flex-none text-ok" />
+        <div className="min-w-0">
+          <p className="font-display text-sm font-bold">Fechamento de ponto · {mesLabel(atual.competencia)}</p>
+          <p className="text-sm">
+            {atual.lojaAtualNaSecullum ? 'O fechamento do ponto desta loja é feito na Secullum.' : 'O fechamento do ponto das lojas é feito na Secullum.'}
+          </p>
+          <p className="text-xs text-muted-foreground">O arquivo oficial do ponto sai da Secullum; o Regem mostra a prévia lida dela em “Ponto”.</p>
+        </div>
+      </Card>
+    );
+  }
+  const foraDoArquivo = daSecullum.length
+    ? daSecullum.map((l) => (l.mesInteiro ? l.nome : `${l.nome} (desde ${l.de.slice(8, 10)}/${l.de.slice(5, 7)})`)).join('; ')
+    : '';
+
   const ok = pend === 0;
   return (
     <Card
       className={`p-4 ${ok ? 'border-ok/30 bg-ok/10' : 'border-warn/30 bg-warn/10'}`}
     >
+      {foraDoArquivo && (
+        <p className="mb-2 text-xs text-muted-foreground">
+          Fora do arquivo do Regem — o fechamento delas é feito na Secullum: <span className="text-foreground">{foraDoArquivo}</span>.
+        </p>
+      )}
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="flex items-start gap-2">
           {ok ? (

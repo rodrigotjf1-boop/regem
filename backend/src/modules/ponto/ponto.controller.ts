@@ -54,6 +54,14 @@ export class PontoController {
     );
   }
 
+  // PS-4 (parte 2 do ponto oficial): o que o "Meu ponto" lê antes de tentar marcar — se a loja em uso bate o ponto na
+  // Secullum (`pontoNaSecullum`, `pontoNaSecullumDesde`) ou saiu com o ponto do Regem desligado (`pontoDoRegemDesligado`), o
+  // código e a frase da recusa, e as marcações da PRÓPRIA pessoa que não foram gravadas. Nuvem e servidor da loja.
+  @Get('situacao')
+  situacao(@CurrentUser() user: AuthUser, @UnidadeAtual() atual: string | null) {
+    return this.service.situacao(user.tenantId, user.colaboradorId, atual);
+  }
+
   @Get('dia')
   dia(
     @CurrentUser() user: AuthUser,
@@ -130,8 +138,8 @@ export class PontoController {
   @Get('fechamentos')
   @Roles('presidente', 'gerente', 'supervisao')
   @RequirePerm('ponto_gerencial')
-  fechamentos(@CurrentUser() user: AuthUser) {
-    return this.service.listarFechamentos(user.tenantId);
+  fechamentos(@CurrentUser() user: AuthUser, @UnidadeAtual() atual: string | null) {
+    return this.service.listarFechamentos(user.tenantId, 6, atual);
   }
 
   // Gera/recalcula o fechamento do mês (sem competência = mês anterior). Idempotente.
