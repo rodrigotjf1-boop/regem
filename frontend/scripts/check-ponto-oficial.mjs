@@ -150,16 +150,25 @@ try {
   caso('o banco manda só o bancoId', () => {
     assert.deepEqual(Object.keys(P.corpoDoBanco(7)).sort(), lista(metodo('escolherBanco'), 'escolherBanco'));
   });
+  // Cada campo que a tela manda tem de estar na lista da porta (a porta pode aceitar mais: o opcional que a tela não usa).
+  const soAceitos = (manda, aceita, rotulo) => {
+    const fora = manda.filter((k) => !aceita.includes(k));
+    assert.deepEqual(fora, [], `${rotulo}: a porta recusaria ${fora.join(', ')} (aceita ${aceita.join(', ')})`);
+  };
   caso('as lojas mandam as lojas e o ciente; cada loja, o id, o usar e o tipo (nulo na desmarcada)', () => {
     const m = metodo('gravarLojas');
     const [topo, item] = [...m.matchAll(/soOsCampos\((?:dto|l), \[([^\]]*)\]\)/g)].map((x) => [...x[1].matchAll(/'([^']+)'/g)].map((y) => y[1]).sort());
     const corpo = P.corpoDasLojas([{ unidadeId: 'u1', usar: true, tipoRelogio: 'rep_c_1510' }, { unidadeId: 'u2', usar: false, tipoRelogio: 'rep_p' }], true);
     assert.deepEqual(Object.keys(corpo).sort(), topo);
-    assert.deepEqual(Object.keys(corpo.lojas[0]).sort(), item);
+    soAceitos(Object.keys(corpo.lojas[0]), item, 'cada loja');
+    for (const k of ['unidadeId', 'usar', 'tipoRelogio']) assert.ok(item.includes(k), `a porta das lojas não aceita ${k}`);
     assert.equal(corpo.lojas[1].tipoRelogio, null);
   });
-  caso('desligar manda a escolha do terminal (PS-5) — a porta da parte 2 tem de aceitar o campo', () => {
-    assert.deepEqual(Object.keys(P.corpoDoDesligar(false)).sort(), lista(metodo('desligar'), 'desligar'), 'o servidor do desligar não aceita os campos que a tela manda: mescle a parte 2 da P1 (PS-5)');
+  caso('desligar manda a escolha do terminal (PS-5), o campo que a porta da parte 2 exige', () => {
+    const m = metodo('desligar');
+    const aceita = lista(m, 'desligar');
+    assert.deepEqual(Object.keys(P.corpoDoDesligar(false)).sort(), aceita, 'o servidor do desligar não aceita os campos que a tela manda (PS-5)');
+    assert.ok(/terminalVoltaAMarcar/.test(m) && /exigirBooleano|Diga o que\s+acontece|true ou false/.test(m), 'a porta do desligar exige a escolha do terminal');
   });
 
   console.log('check:ponto-oficial — as listas iguais nos dois lados');
