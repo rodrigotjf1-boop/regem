@@ -369,6 +369,31 @@ export const escalaAlocacao = pgTable('escala_alocacao', {
   deletedAt: timestamp('deleted_at', { withTimezone: true }),
 });
 
+// O turno da Escala oferecido aos intermitentes (mig 588, frente 3 da contratação; nuvem E loja): um por linha da Escala,
+// só com as CONTAGENS ("sem resposta" = avisados − pode − nãoPode). Só a nuvem grava (a oferta e as respostas) e a tabela
+// DESCE ao servidor da loja, que mostra as contagens no turno. Os nomes e as respostas de cada um ficam só na nuvem
+// (`turno_oferecido_aviso`, mig 589).
+export const turnoOferecido = pgTable('turno_oferecido', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  tenantId: uuid('tenant_id')
+    .notNull()
+    .references(() => empresa.id, { onDelete: 'cascade' }),
+  unidadeId: uuid('unidade_id')
+    .notNull()
+    .references(() => unidade.id, { onDelete: 'cascade' }),
+  escalaAlocacaoId: uuid('escala_alocacao_id')
+    .notNull()
+    .references(() => escalaAlocacao.id, { onDelete: 'cascade' }),
+  oferecidoEm: timestamp('oferecido_em', { withTimezone: true }).notNull().defaultNow(),
+  oferecidoPor: uuid('oferecido_por'),
+  oferecidoPorNome: text('oferecido_por_nome'),
+  avisados: integer('avisados').notNull().default(0),
+  pode: integer('pode').notNull().default(0),
+  naoPode: integer('nao_pode').notNull().default(0),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+});
+
 // Regra de recorrência da escala (o "evento recorrente"). Ver migration 101.
 export const escalaRegra = pgTable('escala_regra', {
   id: uuid('id').primaryKey().defaultRandom(),

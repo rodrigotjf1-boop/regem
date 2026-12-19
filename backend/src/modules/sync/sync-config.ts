@@ -135,6 +135,11 @@ export const TABELAS_SYNC: TabelaSync[] = [
   // MESMA linha e o sincronismo concilia em vez de duplicar.
   { tabela: 'tarefa_instancia', direcao: 'ambos', cursor: 'updated_at' },
   { tabela: 'escala_alocacao', direcao: 'ambos', cursor: 'updated_at' },
+  // O turno oferecido aos intermitentes (mig 588, frente 3 da contratação): só as CONTAGENS (avisados, pode, não pode). Só a
+  // NUVEM escreve (a oferta e as respostas) → só DESCE; a Escala do servidor da loja mostra as contagens no turno. À parte de
+  // `escala_alocacao` pelo motivo da `colaborador_regra_trabalho`: a última-escrita da linha do turno apagaria a contagem.
+  // Depois de `escala_alocacao` (chave estrangeira).
+  { tabela: 'turno_oferecido', direcao: 'desce', cursor: 'updated_at' },
   { tabela: 'guia', direcao: 'ambos', cursor: 'updated_at' },
   { tabela: 'guia_passo', direcao: 'ambos', cursor: 'created_at' },
   { tabela: 'comunicado', direcao: 'ambos', cursor: 'updated_at' },
@@ -553,6 +558,8 @@ export const TABELAS_DESDE_ZERO = new Set<string>([
   // O sinal da escala de cada pessoa (mig 577): o que a nuvem gravou antes de a loja receber o `.zip` desce (uma linha por
   // pessoa com os dados pessoais salvos).
   'colaborador_regra_trabalho',
+  // O turno oferecido (mig 588): o que a nuvem ofereceu antes de a loja receber o `.zip` desce (uma linha por turno oferecido).
+  'turno_oferecido',
 ]);
 
 // RESTAURAÇÃO (nuvem → edge, SÓ sob demanda): tabelas TRANSACIONAIS que podem ter
@@ -650,6 +657,8 @@ export const LOJA_COLUNA = new Set<string>([
   // configuração continuam de fora (valem para a rede inteira).
   'nota_fiscal', 'fiscal_inutilizacao', 'fiscal_evento', 'ordem_producao', 'acerto_subpdv', 'vistoria', 'pagamento_tef', 'alerta_estoque',
   'tarefa_instancia', 'escala_alocacao',
+  // O turno oferecido (mig 588): acompanha a linha da Escala de cada loja.
+  'turno_oferecido',
   // O "Cheguei" da retirada (mig 354): cresce com os pedidos de cada loja.
   'pedido_chegada',
   // O "São dois pedidos" do pedido igual (mig 360): também cresce com os pedidos de cada loja.

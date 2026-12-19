@@ -1,9 +1,10 @@
-import { BadRequestException, ConflictException, Inject, Injectable } from '@nestjs/common';
+import { BadRequestException, ConflictException, Inject, Injectable, Logger, Optional } from '@nestjs/common';
 import { sql } from 'drizzle-orm';
 import { DRIZZLE, DrizzleDB } from '../../db/drizzle.module';
 import { cifrar, decifrar } from '../../common/cifra-segredo';
 import { hojeISO } from '../../common/data';
 import { domingoQuinzenalDe } from '../../common/domingo-quinzenal';
+import { PONTO_OFICIAL_LEITURA, PONTO_SEM_RELOGIO, type PontoOficialLeitura } from '../../common/ponto-oficial-leitura';
 import { repetirNoImpasse } from '../../common/repetir-no-impasse';
 import { AuditoriaService } from '../auditoria/auditoria.service';
 import { sha256 } from '../contratacao/arquivo-do-acordo';
@@ -76,6 +77,7 @@ function canonico(v: unknown): string {
 export function mesmoPedido(g: any, d: DadosDoLink, chaveGravada: string | null): boolean {
   const iguais: Array<[unknown, unknown]> = [
     [g.cpf, d.cpf],
+    [g.pis ?? null, d.pis],
     [g.nome_civil, d.nomeCivil],
     [g.nome_social ?? null, d.nomeSocial],
     [g.sexo, d.sexo],
@@ -112,10 +114,32 @@ export function textoDosDados(nome: string, fotos: number, comPix: boolean): str
 
 @Injectable()
 export class AdmissaoPublicoService {
+  private readonly log = new Logger('AdmissaoPublico');
+
   constructor(
     @Inject(DRIZZLE) private readonly db: DrizzleDB,
     private readonly auditoria: AuditoriaService,
+    // O ponto oficial (frente 3): o relógio REP-C da Portaria 1.510 identifica a pessoa pelo PIS — aí o link o exige. Sem a
+    // integração ligada (a P1 do ponto), a loja não tem ponto oficial e o PIS é opcional.
+    @Optional() @Inject(PONTO_OFICIAL_LEITURA) private readonly ponto?: PontoOficialLeitura,
   ) {}
+
+  /**
+   * O relógio de ponto da loja do link pede o PIS? (o REP-C da Portaria 1.510). Lido ANTES da transação — a leitura pode ir à
+   * rede do ponto oficial (V167). Sem a loja, sem a integração ou com a leitura falhando: não pede (fica opcional; a loja
+   * completa depois). O código errado ou vencido cai no "vencido" da transação, como antes.
+   */
+  private async pedeOPis(codigo: unknown): Promise<boolean> {
+    const a = await this.pelaChave(this.db, codigo, false);
+    if (!a?.unidade_id) return false;
+    try {
+      const tipo = await (this.ponto ?? PONTO_SEM_RELOGIO).tipoDoRelogioDaLoja(String(a.tenant_id), String(a.unidade_id));
+      return tipo === 'rep_c_1510';
+    } catch (e: any) {
+      this.log.warn(`o tipo do relógio da loja não foi lido (o PIS fica opcional): ${e?.message ?? e}`);
+      return false;
+    }
+  }
 
   /**
    * A admissão do código, VIVA: link no prazo (hora do banco) e não encerrada. Fora do formato ou nada achado: nulo (a resposta
@@ -231,12 +255,15 @@ export class AdmissaoPublicoService {
     // intermitente e, dentro da transação, de novo pelo vínculo da admissão.
     const hoje = hojeISO();
     if (!codigoTemFormato(codigo)) throw new ConflictException({ message: MSG_VENCIDO, code: 'LINK_VENCIDO' });
+    const pisObrigatorio = await this.pedeOPis(codigo);
     try {
       return await repetirNoImpasse(() =>
         this.db.transaction(async (tx: any) => {
           const a = await this.pelaChave(tx, codigo, true);
           if (!a) throw new ConflictException({ message: MSG_VENCIDO, code: 'LINK_VENCIDO' });
-          const d = dadosDoLink(corpo, a.vinculo, hoje);
+          // A obrigação do PIS vale só para o 1º envio: a repetição do que já chegou (o relógio virou REP-C no meio) devolve a
+          // mesma resposta, e outro pedido segue para o 409 de sempre (V149 — a chave antes da regra nova).
+          const d = dadosDoLink(corpo, a.vinculo, hoje, { pisObrigatorio: pisObrigatorio && !a.dados_recebidos_em });
           const nome = primeiroNome(d.nomeSocial ?? d.nomeCivil) ?? 'A pessoa';
           const resposta = { ok: true, situacao: 'enviado' as const, primeiroNome: nome };
           if (a.dados_recebidos_em) {
@@ -278,18 +305,18 @@ export class AdmissaoPublicoService {
           const chaveCifrada = d.pix ? cifrar(d.pix.chave) : null;
           await tx.execute(sql`
             insert into colaborador_dados_pessoais (
-              colaborador_id, tenant_id, cpf, sexo, data_nascimento, nome_civil, nome_social, raca_cor, grau_instr, estado_civil,
+              colaborador_id, tenant_id, cpf, pis, sexo, data_nascimento, nome_civil, nome_social, raca_cor, grau_instr, estado_civil,
               pais_nascimento, pais_nacionalidade, end_cep, end_logradouro, end_numero, end_complemento, end_bairro, end_cidade,
               end_cod_municipio, end_uf, deficiencia, dependentes, pix_tipo, pix_chave_cifrada, pix_consentimento_em)
             values (
-              ${a.colaborador_id}::uuid, ${a.tenant_id}::uuid, ${d.cpf}, ${d.sexo}, ${d.nascimento}::date, ${d.nomeCivil},
+              ${a.colaborador_id}::uuid, ${a.tenant_id}::uuid, ${d.cpf}, ${d.pis}, ${d.sexo}, ${d.nascimento}::date, ${d.nomeCivil},
               ${d.nomeSocial}, ${d.racaCor}, ${d.grauInstr}, ${d.estadoCivil}, ${d.paisNascimento}, ${d.paisNacionalidade},
               ${d.endereco.cep}, ${d.endereco.logradouro}, ${d.endereco.numero}, ${d.endereco.complemento}, ${d.endereco.bairro},
               ${d.endereco.cidade}, ${d.endereco.codMunicipio}, ${d.endereco.uf}, ${JSON.stringify(d.deficiencia)}::jsonb,
               ${JSON.stringify(d.dependentes)}::jsonb, ${d.pix?.tipo ?? null}, ${chaveCifrada},
               ${d.pix ? sql`clock_timestamp()` : sql`null`})
             on conflict (colaborador_id) do update
-               set cpf = excluded.cpf, sexo = excluded.sexo, data_nascimento = excluded.data_nascimento,
+               set cpf = excluded.cpf, pis = excluded.pis, sexo = excluded.sexo, data_nascimento = excluded.data_nascimento,
                    nome_civil = excluded.nome_civil, nome_social = excluded.nome_social, raca_cor = excluded.raca_cor,
                    grau_instr = excluded.grau_instr, estado_civil = excluded.estado_civil,
                    pais_nascimento = excluded.pais_nascimento, pais_nacionalidade = excluded.pais_nacionalidade,

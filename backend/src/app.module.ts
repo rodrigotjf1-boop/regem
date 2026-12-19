@@ -73,6 +73,7 @@ import { ContratacaoModule } from './modules/contratacao/contratacao.module';
 import { AdmissaoModule } from './modules/admissao/admissao.module';
 import { ContratoModule } from './modules/contrato/contrato.module';
 import { EsocialModule } from './modules/esocial/esocial.module';
+import { ConvocacaoModule } from './modules/convocacao/convocacao.module';
 import { PerfilClienteModule } from './modules/perfil-cliente/perfil-cliente.module';
 import { PulsoModule } from './modules/pulso/pulso.module';
 import { ClubeModule } from './modules/clube/clube.module';
@@ -155,6 +156,9 @@ const CLOUD_ONLY_IMPORTS = IS_EDGE
       AdmissaoModule,
       ContratoModule,
       EsocialModule,
+      // O turno oferecido aos intermitentes e a página do trabalhador (frente 3 da contratação, migs 588 e 589) — a oferta e os
+      // avisos são só da nuvem; as contagens de `turno_oferecido` descem à loja pela sincronização.
+      ConvocacaoModule,
       // O perfil do cliente (mig 459): o cálculo e a ficha — tabelas só da nuvem; nasce desligado (módulo ativável).
       PerfilClienteModule,
       PulsoModule,

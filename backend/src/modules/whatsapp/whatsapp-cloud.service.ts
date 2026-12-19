@@ -45,6 +45,9 @@ import { JANELA_DE_ATENDIMENTO_S, janelaDaConversa } from './janela-de-atendimen
 import { FOTO_FORA_DA_JANELA, FOTO_SEM_CONFIRMACAO, META_NAO_ACEITOU_A_FOTO, type FotoConferida } from './foto-para-mandar';
 import { chaveTelefone, formasDaChaveTelefone } from '../../common/telefone-chave';
 import { mandarAsMensagens, podeSerPedidoDeExplicacao, portaoNaEntrada } from '../vagas/pre-entrevista/portao';
+import { CORPO_DO_MODELO_TURNO_DISPONIVEL } from '../convocacao/textos';
+import { enderecoDaPaginaDoTrabalhador } from '../convocacao/link-do-trabalhador';
+import { pareceToqueDaOferta, respostaDoTrabalhador } from '../convocacao/resposta-pelo-whatsapp';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 // API OFICIAL do WhatsApp (Meta Cloud API) — via paralela ao Evolution.
@@ -136,12 +139,14 @@ const CATALOGO_REGEM: Array<{ nome: string; cabecalho: string; corpo: string; bo
 // O CÓDIGO DE ENTREGA NUNCA entra num modelo daqui: a Meta só aceita código de verificação em modelo de autenticação
 // (texto fixo "não compartilhe") e REPROVA o de utilidade que leve um. Ele vai só no texto da janela de 24 h
 // (`DeliveryService.codigoParaLembrar`); fora dela, o botão de rastreio abre a página que mostra o código.
-const CATALOGO_UTILIDADE: Array<{
+export const CATALOGO_UTILIDADE: Array<{
   nome: string;
   evento: string;
   cabecalho: string;
   corpo: string;
   botoes: any[];
+  /** Os valores de exemplo das variáveis do corpo, na ordem (a Meta exige para aprovar; sem eles, vai "exemplo"). */
+  exemplo?: string[];
 }> = [
   // Estágio "confirmado" = a loja aceitou e o pedido ENTROU EM PRODUÇÃO (fica no lugar
   // de um "recebido" — quando confirma, a cozinha já começou).
@@ -186,7 +191,41 @@ const CATALOGO_UTILIDADE: Array<{
       { tipo: 'quick_reply', texto: 'Sobre o pedido' },
     ],
   },
+  // O TURNO OFERECIDO aos intermitentes (contratação, frente 3, fase 6 — protótipo `regem-contratacao-intermitente.html`, aba
+  // "Convocação", A:96–99): {{1}} a loja, {{2}} o dia, {{3}} o horário, {{4}} a função. "Posso" e "Não posso" voltam com o
+  // payload `of:<id do aviso>:p|n` (o portão `respostaATrabalhador`); "Ver meus turnos" abre `/t/{{1}}` com o código do link.
+  // Não é aviso de pedido: o `evento` só põe o modelo na conta do principal (`papelDoModelo`). A categoria UTILITY e o preço
+  // ficam a confirmar com a Meta (A:89). Nome NOVO: a loja que já semeou recebe pelo `garantirModeloUtilidade` na 1ª oferta.
+  {
+    nome: 'turno_disponivel',
+    evento: 'turno_disponivel',
+    cabecalho: '',
+    corpo: CORPO_DO_MODELO_TURNO_DISPONIVEL,
+    exemplo: ['Burger da Praça · Centro', 'sáb., 23/01', '19h às 3h', 'atendente de salão'],
+    botoes: [
+      { tipo: 'quick_reply', texto: 'Posso' },
+      { tipo: 'quick_reply', texto: 'Não posso' },
+      { tipo: 'trabalhador', texto: 'Ver meus turnos' },
+    ],
+  },
 ];
+
+/**
+ * Os componentes do ENVIO de um modelo (doc da Meta, "Send template messages"): o corpo com as variáveis e, com `botoes`, um
+ * parâmetro por botão, pelo índice dele no modelo — as respostas rápidas primeiro (`payload` = o que volta no webhook, em
+ * `button.payload`), depois o link com o final da URL (`{{1}}` do botão). Sem variáveis nem botões: nenhum componente.
+ */
+export function componentesDoModelo(variaveis: string[], botoes?: { payloads: string[]; urlSufixo?: string } | null): any[] {
+  const comps: any[] = [];
+  if (variaveis.length) comps.push({ type: 'body', parameters: variaveis.map((t) => ({ type: 'text', text: t })) });
+  const payloads = botoes?.payloads ?? [];
+  payloads.forEach((payload, i) =>
+    comps.push({ type: 'button', sub_type: 'quick_reply', index: String(i), parameters: [{ type: 'payload', payload }] }),
+  );
+  if (botoes?.urlSufixo)
+    comps.push({ type: 'button', sub_type: 'url', index: String(payloads.length), parameters: [{ type: 'text', text: botoes.urlSufixo }] });
+  return comps;
+}
 
 // Injeta a identificação da loja ({loja}/{cidade}) nos textos do catálogo. {cidade} vira
 // " de <cidade>" quando há cidade; some quando não há (evita frase quebrada).
@@ -730,6 +769,31 @@ export class WhatsappCloudService {
     }
   }
 
+  // O toque no "Posso" / "Não posso" do turno oferecido (contratação, frente 3): o `button.payload` do modelo
+  // `turno_disponivel` ou o `button_reply.id` da mensagem com botões (dentro da janela). Só o toque do Regem (`of:`) e do
+  // telefone da própria pessoa do aviso (V79); o resto segue. A frase volta como mensagem INTERNA (o trabalhador não é
+  // cliente), na janela que o toque abriu. Nunca lança: a conferência que falhar deixa a mensagem seguir.
+  private async respostaATrabalhador(cfg: any, de: string, m: any): Promise<boolean> {
+    const toque = m?.button?.payload ?? m?.interactive?.button_reply?.id ?? null;
+    if (!pareceToqueDaOferta(toque)) return false;
+    try {
+      const r = await respostaDoTrabalhador(this.db, { tenantId: cfg.tenantId, telefone: de, toque });
+      if (!r.tratou) return false;
+      this.logger.log(`resposta ao turno oferecido gravada, sem robô — de=${mascarar(de)}`);
+      if (r.responder) {
+        try {
+          await this.enviarInterno(cfg.tenantId, de, { texto: r.responder });
+        } catch (e: any) {
+          this.logger.warn(`a frase da resposta ao turno oferecido não saiu para ${mascarar(de)}: ${e?.message ?? e}`);
+        }
+      }
+      return true;
+    } catch (e: any) {
+      this.logger.warn(`resposta ao turno oferecido não conferida para ${mascarar(de)} (segue o caminho de sempre): ${e?.message ?? e}`);
+      return false;
+    }
+  }
+
   // "Cheguei" na retirada (Onda 3, mig 354; chegada/chegada.service.ts). É um "cheguei" de quem tem pedido de RETIRADA
   // esperando hoje, numa loja que usa o "Cheguei"? Avisa a loja (a Retirada, o KDS e o aviso em qualquer tela) e responde
   // ao cliente. Não é, ou a conferência falhou: segue o caminho de sempre (o motivo vai para o log).
@@ -952,6 +1016,17 @@ export class WhatsappCloudService {
               /* status e informativo: nunca vale derrubar o processamento */
             }
           }
+          // O aviso do turno oferecido (contratação, frente 3) que a Meta aceitou e depois não entregou (ERR-1769): o
+          // resultado chega à tela de quem ofereceu ("o aviso não saiu: mande pelo seu WhatsApp"). Só o que estava `enviado`.
+          if (st?.id && st?.status === 'failed' && !ehServidorLocal()) {
+            try {
+              await this.db.execute(sql`
+                update turno_oferecido_aviso set envio = 'falhou'
+                 where wamid = ${String(st.id)} and envio = 'enviado'`);
+            } catch {
+              /* informativo, como o status acima */
+            }
+          }
         }
 
         // ERR-649 (rodada 7 de segurança, MIS-A-01): o número do Mister vem ANTES das lojas. Se uma loja tiver o identificador
@@ -1159,6 +1234,10 @@ export class WhatsappCloudService {
           // vai ao app do entregador e o Regem responde — não vai ao robô; o que o cliente escrever logo depois do aviso também
           // vai ao entregador, e segue ao robô.
           if (await this.respostaAPortaria(cfg, de, m)) continue;
+
+          // O "Posso" / "Não posso" do turno oferecido (contratação, frente 3, `convocacao/resposta-pelo-whatsapp.ts`): o toque
+          // do intermitente grava a resposta e o Regem responde — não vai ao robô, ligado ou não, e vale antes da pausa.
+          if (await this.respostaATrabalhador(cfg, de, m)) continue;
 
           // "Cheguei" na retirada (Onda 3, mig 354): o botão do aviso de pronto ou o cliente escrevendo — avisa a loja e
           // responde, com o robô ligado ou não. Antes do B1 (cuja resposta "chegou" é de entrega, não de retirada).
@@ -1368,11 +1447,17 @@ export class WhatsappCloudService {
   /**
    * Mensagem INTERNA da loja — o aviso ao gestor (mig 375): pelo número principal, SEM entrar na caixa de conversas (o
    * gestor não é cliente). Texto (dentro da janela de 24 h) ou o modelo aprovado com as variáveis do corpo (fora dela).
+   * `botoes` (contratação, frente 3): o payload de cada resposta rápida e o final da URL do botão de link (`componentesDoModelo`).
    */
-  async enviarInterno(tenantId: string, numero: string, conteudo: { texto: string } | { modelo: string; variaveis: string[] }) {
+  async enviarInterno(
+    tenantId: string,
+    numero: string,
+    conteudo: { texto: string } | { modelo: string; variaveis: string[]; botoes?: { payloads: string[]; urlSufixo?: string } },
+  ) {
     const para = soDigitos(numero);
     if (!para) throw new BadRequestException('Número inválido.');
     const cfg = await this.cfgDoEnvio(tenantId);
+    const componentes = 'texto' in conteudo ? [] : componentesDoModelo(conteudo.variaveis, conteudo.botoes);
     const corpo =
       'texto' in conteudo
         ? { to: para, type: 'text', text: { body: cortar(String(conteudo.texto ?? '').trim(), 4096) } }
@@ -1382,9 +1467,7 @@ export class WhatsappCloudService {
             template: {
               name: conteudo.modelo,
               language: { code: 'pt_BR' },
-              ...(conteudo.variaveis.length
-                ? { components: [{ type: 'body', parameters: conteudo.variaveis.map((t) => ({ type: 'text', text: t })) }] }
-                : {}),
+              ...(componentes.length ? { components: componentes } : {}),
             },
           };
     const r = await this.postarMensagem(cfg.waCloudPhoneId!, corpo);
@@ -2421,6 +2504,10 @@ export class WhatsappCloudService {
         if (fone) out.push({ type: 'PHONE_NUMBER', text: texto || 'Ligar', phone_number: fone });
       } else if (b?.tipo === 'copy_code') {
         out.push({ type: 'COPY_CODE', example: 'PROMO10' });
+      } else if (b?.tipo === 'trabalhador') {
+        // A página do trabalhador (contratação, frente 3): `${APP_URL}/t/{{1}}`, com o código do link no envio.
+        const base = enderecoDaPaginaDoTrabalhador();
+        out.push({ type: 'URL', text: texto || 'Ver meus turnos', url: `${base}/{{1}}`, example: [`${base}/exemplo`] });
       } else if (b?.tipo === 'optout') {
         // Texto padronizado p/ o clique cair no opt-out automático do webhook.
         out.push({ type: 'QUICK_REPLY', text: 'Sair das ofertas' });
@@ -2939,6 +3026,7 @@ export class WhatsappCloudService {
             evento: base.evento,
             cabecalho: identificarLoja(base.cabecalho, loja, cidade),
             corpo: identificarLoja(base.corpo, loja, cidade),
+            exemplo: base.exemplo ?? null,
             botoes: base.botoes.length ? base.botoes : null,
             formato: 'padrao',
             status: 'rascunho',
@@ -2951,6 +3039,50 @@ export class WhatsappCloudService {
       }
     }
     return { total: CATALOGO_UTILIDADE.length, resultados };
+  }
+
+  /**
+   * UM modelo de utilidade do catálogo (contratação, frente 3: o `turno_disponivel` na 1ª oferta da loja que já semeou antes
+   * dele existir). Cria e manda à Meta só o que falta ou ficou em rascunho; o que já foi pedido não é reenviado. Devolve o
+   * status local. Lança na falha (quem chama no caminho da tela segura).
+   */
+  async garantirModeloUtilidade(tenantId: string, nome: string): Promise<string> {
+    const base = CATALOGO_UTILIDADE.find((m) => m.nome === nome);
+    if (!base) throw new BadRequestException('Modelo de utilidade desconhecido.');
+    const [ja] = await this.db
+      .select({ id: whatsappTemplate.id, status: whatsappTemplate.status })
+      .from(whatsappTemplate)
+      .where(and(eq(whatsappTemplate.tenantId, tenantId), eq(whatsappTemplate.nome, base.nome), eq(whatsappTemplate.idioma, 'pt_BR')));
+    if (ja && ja.status !== 'rascunho') return String(ja.status);
+    let id = ja?.id;
+    if (!id) {
+      const [cfgLoja] = await this.db
+        .select({ nomePublico: cardapioConfig.nomePublico, cidade: cardapioConfig.endCidade })
+        .from(cardapioConfig)
+        .where(eq(cardapioConfig.tenantId, tenantId));
+      const [emp] = await this.db.select({ nome: empresa.nome }).from(empresa).where(eq(empresa.id, tenantId));
+      const loja = String(cfgLoja?.nomePublico || emp?.nome || 'nossa loja').trim();
+      const cidade = String(cfgLoja?.cidade || '').trim();
+      const [row] = await this.db
+        .insert(whatsappTemplate)
+        .values({
+          tenantId,
+          nome: base.nome,
+          categoria: 'UTILITY',
+          idioma: 'pt_BR',
+          evento: base.evento,
+          cabecalho: identificarLoja(base.cabecalho, loja, cidade),
+          corpo: identificarLoja(base.corpo, loja, cidade),
+          exemplo: base.exemplo ?? null,
+          botoes: base.botoes.length ? base.botoes : null,
+          formato: 'padrao',
+          status: 'rascunho',
+        })
+        .returning({ id: whatsappTemplate.id });
+      id = row.id;
+    }
+    await this.submeterTemplate(tenantId, id!);
+    return 'pendente';
   }
 
   /**

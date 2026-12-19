@@ -22,6 +22,7 @@ import { VagasService } from '../vagas/vagas.service';
 import { comTravaDaEmpresa, migrationJaCriada, repetirNaCorridaDeCatalogo } from '../../common/corrida-de-catalogo';
 import { decifrar, decifrarBytes } from '../../common/cifra-segredo';
 import { hojeISO, somarDias } from '../../common/data';
+import { PONTO_OFICIAL_LEITURA, type PontoOficialLeitura, type TipoDoRelogio } from '../../common/ponto-oficial-leitura';
 import * as servidores from '../../common/servidores-da-empresa';
 import { AdmissaoService } from './admissao.service';
 import { AdmissaoPublicoService } from './admissao-publico.service';
@@ -89,6 +90,8 @@ descrever('admissão · contratar, link seguro, gestão e rotina (Postgres)', ()
   const ANO = Number(HOJE.slice(0, 4));
   const chaveAntes = process.env.SEGREDOS_CHAVE;
   let atrasados: any[] = [];
+  /** O relógio de ponto da loja que a leitura simulada devolve (frente 3): `null` = a loja sem ponto oficial. */
+  let tipoDoRelogio: TipoDoRelogio = null;
 
   const presidente = (t = T) => ({ tenantId: t, colaboradorId: randomUUID(), categoria: 'presidente', nome: 'Paulo Presidente', permissoes: {} }) as any;
   const gerente = (permissoes: Record<string, boolean> = { candidatos: true, admissoes: true }) =>
@@ -219,6 +222,9 @@ descrever('admissão · contratar, link seguro, gestão e rotina (Postgres)', ()
       // A lista e a gaveta leem o envelope do contrato (584) e o envio ao eSocial (585) — a cadeia inteira da frente 2.
       '584_contrato.sql',
       '585_esocial.sql',
+      // Frente 3: o link grava o PIS em `colaborador_dados_pessoais` (a coluna vem da 589, que pede a 588) — ERR-273.
+      '588_turno_oferecido.sql',
+      '589_convocacao.sql',
     ])
       await aplicar(arq);
     const registrar = {
@@ -239,9 +245,19 @@ descrever('admissão · contratar, link seguro, gestão e rotina (Postgres)', ()
     // O módulo "Contratação" ligado só na loja A (e na loja da outra empresa); a loja B fica com o padrão (desligado).
     await q(`insert into modulo_ativacao (tenant_id, unidade_id, modulo, ativo) values ($1, $2, 'contratacao', true), ($3, $4, 'contratacao', true)`, [T, lojaA, T2, lojaC]);
 
+    // O ponto oficial (frente 3): a leitura do tipo do relógio da loja, simulada — o REP-C da Portaria 1.510 faz o link pedir o PIS.
+    const ponto: PontoOficialLeitura = {
+      tipoDoRelogioDaLoja: async () => tipoDoRelogio,
+      funcionarioNaSecullum: async () => ({ existe: false, lidoEm: null }),
+    };
     @Module({
       controllers: [AdmissaoPublicoController],
-      providers: [AdmissaoPublicoService, { provide: DRIZZLE, useValue: db }, { provide: AuditoriaService, useValue: registrar }],
+      providers: [
+        AdmissaoPublicoService,
+        { provide: DRIZZLE, useValue: db },
+        { provide: AuditoriaService, useValue: registrar },
+        { provide: PONTO_OFICIAL_LEITURA, useValue: ponto },
+      ],
     })
     class ModuloDoTeste {}
     app = await NestFactory.create(ModuloDoTeste, { logger: false });
@@ -582,6 +598,17 @@ descrever('admissão · contratar, link seguro, gestão e rotina (Postgres)', ()
     expect(await campo(dados(CPF_CARLA, { endereco: { ...dados(CPF_CARLA).endereco, codMunicipio: '' } }))).toBe('endereco.cep');
     expect(await campo(dados(CPF_CARLA, { dependentes: [{ tipo: '02', nome: 'Lia Teste', nascimento: '2018-03-01', cpf: null, irrf: true, salarioFamilia: false, incapaz: false }] }))).toBe('dependentes.0.tipo');
     expect(await campo(dados(CPF_CARLA, { vt: { quer: true, meios: [] } }))).toBe('vt.meios');
+    // O PIS (frente 3): o dígito errado sempre; sem ele, só com o relógio REP-C da Portaria 1.510 na loja (a leitura simulada).
+    expect(await campo(dados(CPF_CARLA, { pis: '100.00000.00-7' }))).toBe('pis');
+    tipoDoRelogio = 'rep_c_1510';
+    try {
+      expect(await mandarDados(carla.codigo, dados(CPF_CARLA))).toEqual({
+        status: 400,
+        corpo: { message: 'Informe o PIS: o relógio desta loja pede.', campo: 'pis', code: 'DADOS_INVALIDOS' },
+      });
+    } finally {
+      tipoDoRelogio = null;
+    }
     const outro = await mandarDados(carla.codigo, dados(CPF_CARLA, { pix: { tipo: 'cpf', chave: CPF_EDU, consentimento: true } }));
     expect(outro.corpo).toMatchObject({ campo: 'pix.chave', message: 'A chave tem de ser do seu CPF.' });
     // O CPF que já é de outra pessoa da empresa (o Edu): 409, sem dizer de quem.
@@ -599,12 +626,12 @@ descrever('admissão · contratar, link seguro, gestão e rotina (Postgres)', ()
     const r = await mandarDados(carla.codigo, corpo);
     expect(r).toEqual({ status: 200, corpo: { ok: true, situacao: 'enviado', primeiroNome: 'Carla' } });
     const [dp] = await q(
-      `select cpf, sexo, to_char(data_nascimento, 'YYYY-MM-DD') as nascimento, raca_cor, grau_instr, end_cep, end_cod_municipio, end_uf,
+      `select cpf, pis, sexo, to_char(data_nascimento, 'YYYY-MM-DD') as nascimento, raca_cor, grau_instr, end_cep, end_cod_municipio, end_uf,
               deficiencia, dependentes, pix_tipo, pix_chave_cifrada, pix_consentimento_em
          from colaborador_dados_pessoais where colaborador_id = $1`,
       [carla.colaborador],
     );
-    expect(dp).toMatchObject({ cpf: CPF_CARLA, sexo: 'F', nascimento: '2000-05-10', raca_cor: 3, grau_instr: '07', end_cep: '20000000', end_cod_municipio: '3304557', end_uf: 'RJ', deficiencia: {}, dependentes: [], pix_tipo: 'cpf' });
+    expect(dp).toMatchObject({ cpf: CPF_CARLA, pis: null, sexo: 'F', nascimento: '2000-05-10', raca_cor: 3, grau_instr: '07', end_cep: '20000000', end_cod_municipio: '3304557', end_uf: 'RJ', deficiencia: {}, dependentes: [], pix_tipo: 'cpf' });
     expect(dp.pix_chave_cifrada).toMatch(/^v1:/);
     expect(decifrar(dp.pix_chave_cifrada)).toBe(CPF_CARLA);
     expect(dp.pix_consentimento_em).not.toBeNull();
@@ -629,6 +656,16 @@ descrever('admissão · contratar, link seguro, gestão e rotina (Postgres)', ()
     expect(await mandarDados(carla.codigo, corpo)).toEqual({ status: 200, corpo: { ok: true, situacao: 'enviado', primeiroNome: 'Carla' } });
     const outro = await mandarDados(carla.codigo, dados(CPF_CARLA, { endereco: { ...corpo.endereco, numero: '11' } }));
     expect(outro).toMatchObject({ status: 409, corpo: { code: 'DADOS_JA_ENVIADOS' } });
+    // O relógio virou REP-C depois do envio (V149): a repetição do MESMO pedido devolve a mesma resposta, sem pedir o PIS;
+    // o pedido com o PIS a mais é outro pedido (409 — corrigir é com a loja).
+    tipoDoRelogio = 'rep_c_1510';
+    try {
+      expect(await mandarDados(carla.codigo, corpo)).toEqual({ status: 200, corpo: { ok: true, situacao: 'enviado', primeiroNome: 'Carla' } });
+      expect(await mandarDados(carla.codigo, dados(CPF_CARLA, { pis: '123.45678.90-0' }))).toMatchObject({ status: 409, corpo: { code: 'DADOS_JA_ENVIADOS' } });
+    } finally {
+      tipoDoRelogio = null;
+    }
+    expect((await q(`select pis from colaborador_dados_pessoais where colaborador_id = $1`, [carla.colaborador]))[0].pis).toBeNull();
     expect((await ver(carla.codigo)).corpo).toMatchObject({ situacao: 'enviado', documentosEnviados: ['doc_frente', 'doc_verso'] });
     expect(await mandarDoc(carla.codigo, 'doc_verso', jpeg())).toMatchObject({ status: 409, corpo: { code: 'DADOS_JA_ENVIADOS' } });
   });
@@ -751,9 +788,18 @@ descrever('admissão · contratar, link seguro, gestão e rotina (Postgres)', ()
     expect((await eventos(carla.admissao)).map((e) => e.tipo)).toContain('link_novo');
     expect((await mandarDoc(novo, 'doc_frente', jpeg())).status).toBe(200);
     expect((await mandarDoc(novo, 'doc_verso', jpeg())).status).toBe(200);
-    const r = await mandarDados(novo, dados(CPF_CARLA, { endereco: { ...dados(CPF_CARLA).endereco, numero: '11' } }));
-    expect(r.status).toBe(200);
-    expect((await q(`select end_numero from colaborador_dados_pessoais where colaborador_id = $1`, [carla.colaborador]))[0].end_numero).toBe('11');
+    // Agora com o relógio REP-C na loja (frente 3): o PIS vem com os pontos e o traço e fica gravado com os 11 dígitos.
+    tipoDoRelogio = 'rep_c_1510';
+    try {
+      const r = await mandarDados(novo, dados(CPF_CARLA, { endereco: { ...dados(CPF_CARLA).endereco, numero: '11' }, pis: '123.45678.90-0' }));
+      expect(r.status).toBe(200);
+    } finally {
+      tipoDoRelogio = null;
+    }
+    expect((await q(`select end_numero, pis from colaborador_dados_pessoais where colaborador_id = $1`, [carla.colaborador]))[0]).toEqual({
+      end_numero: '11',
+      pis: '12345678900',
+    });
     carla.codigo = novo;
   });
 

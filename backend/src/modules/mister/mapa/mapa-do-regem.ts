@@ -255,6 +255,10 @@ export const MAPA_DO_REGEM: readonly FuncaoDoMapa[] = [
   { rota: 'GET /api/v1/distribuicao/esocial/empresas/{tenantId}/admissoes', marca: 'interna', frase: 'distribuicao: as admissões de uma empresa para o teste do eSocial' },
   { rota: 'GET /api/v1/publico/admissao/{codigo}', marca: 'interna', frase: 'admissão link público: ver' },
   { rota: 'GET /api/v1/contratacao/pisos', marca: 'le', frase: 'contratação: o piso do mês de cada função e desde quando vale', pessoal: true },
+  // Contratação, frente 3 (migs 588 e 589): o turno oferecido aos intermitentes e a página do trabalhador.
+  { rota: 'GET /api/v1/turnos-oferecidos/previa', marca: 'le', frase: 'contratação: antes de oferecer um turno em aberto aos intermitentes (quem recebe, a mensagem, o prazo e o custo)', pessoal: true },
+  { rota: 'GET /api/v1/turnos-oferecidos/{id}', marca: 'le', frase: 'contratação: o turno oferecido (quantos foram avisados, quem disse que pode e quem não respondeu)', pessoal: true },
+  { rota: 'GET /api/v1/publico/trabalhador/{codigo}', marca: 'interna', frase: 'página do trabalhador (link público): ver os turnos oferecidos a ele' },
   { rota: 'GET /api/v1/dashboard', marca: 'le', frase: 'Painel: o resumo do dia (vendas, pedidos, tarefas, alertas)', consulta: ['data'] },
   { rota: 'GET /api/v1/dashboard/timeline', marca: 'le', frase: 'Linha do tempo operacional do dia: as tarefas e os marcos por hora', consulta: ['data'] },
   // Frente 2 (07/12/2026): o acerto do entregador com a loja — os nomes da equipe e o dinheiro com cada um.
@@ -956,6 +960,9 @@ export const MAPA_DO_REGEM: readonly FuncaoDoMapa[] = [
   { rota: 'POST /api/v1/distribuicao/esocial/empresas/{tenantId}/teste-restrita/consultar', marca: 'interna', frase: 'distribuicao: consultar o teste na produção restrita do eSocial' },
   { rota: 'POST /api/v1/publico/admissao/{codigo}', marca: 'interna', frase: 'admissão link público: mandar os dados' },
   { rota: 'POST /api/v1/publico/admissao/{codigo}/documento', marca: 'interna', frase: 'admissão link público: mandar a foto do documento' },
+  // Contratação, frente 3 (migs 588 e 589): oferecer manda o WhatsApp a várias pessoas — só pela tela.
+  { rota: 'POST /api/v1/turnos-oferecidos', marca: 'tela', frase: 'contratação: oferecer o turno em aberto aos intermitentes da função pelo WhatsApp' },
+  { rota: 'POST /api/v1/publico/trabalhador/{codigo}/ofertas/{id}', marca: 'interna', frase: 'página do trabalhador (link público): responder "Posso" ou "Não posso" a um turno oferecido' },
   { rota: 'POST /api/v1/csp/relato', marca: 'interna', frase: 'seguranca da tela: relato do navegador (so contagem)' },
   // O acerto recebe o dinheiro que o entregador traz (as notas e os comprovantes na mão, a senha do gerente sem o código) e
   // imprime: só pela tela.

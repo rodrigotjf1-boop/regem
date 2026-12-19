@@ -19,6 +19,7 @@ import {
   colaboradorRegraTrabalho,
   funcao,
   diaEspecial,
+  turnoOferecido,
 } from '../../db/schema';
 import { CreateAlocacaoDto } from './dto/create-alocacao.dto';
 import {
@@ -859,6 +860,15 @@ export class EscalaService {
     presencaObs: escalaAlocacao.presencaObs,
     colaboradorId: escalaAlocacao.colaboradorId,
     colaboradorNome: colaborador.nome,
+    // O turno oferecido aos intermitentes (contratação, frente 3, mig 588 — a tabela desce à loja): quando, quantos avisados e
+    // as respostas. Sem oferta, `null` (o id vem primeiro: o Drizzle anula o objeto pela 1ª coluna da junção vazia).
+    oferecido: {
+      id: turnoOferecido.id,
+      em: turnoOferecido.oferecidoEm,
+      avisados: turnoOferecido.avisados,
+      pode: turnoOferecido.pode,
+      naoPode: turnoOferecido.naoPode,
+    },
   };
 
   private joined() {
@@ -873,6 +883,11 @@ export class EscalaService {
       .leftJoin(
         colaborador,
         and(eq(escalaAlocacao.colaboradorId, colaborador.id), eq(colaborador.tenantId, escalaAlocacao.tenantId)),
+      )
+      // A oferta do turno, também com as duas pontas da empresa (V130).
+      .leftJoin(
+        turnoOferecido,
+        and(eq(turnoOferecido.escalaAlocacaoId, escalaAlocacao.id), eq(turnoOferecido.tenantId, escalaAlocacao.tenantId)),
       );
   }
 

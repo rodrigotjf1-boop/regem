@@ -86,4 +86,22 @@ describe('endereço no log', () => {
     expect(paginaParaLog(null)).toBeNull();
     expect(paginaParaLog('')).toBeNull();
   });
+
+  it('contratação, frente 3: a página do trabalhador (`/t/<código>`) e a API dela saem sem o código (ERR-1814)', () => {
+    const codigo = 'Q7kP2xZ9aB3cD4eF5gH6iJ7kL8mN9oP0';
+    const oferta = '0b6f7a52-3c1d-4e8f-9a2b-5c6d7e8f9a0b';
+    // a API da página do trabalhador (o log do 500)
+    expect(urlParaLog(`/api/v1/publico/trabalhador/${codigo}`)).toBe('/api/v1/publico/trabalhador/***');
+    expect(urlParaLog(`/api/v1/publico/trabalhador/${codigo}/ofertas/${oferta}`)).toBe(
+      `/api/v1/publico/trabalhador/***/ofertas/${oferta}`,
+    );
+    // a página da tela, como a telemetria do navegador a manda
+    const app = 'https://app.dmsregem.com';
+    expect(paginaParaLog(`${app}/t/${codigo}`)).toBe(`${app}/t/***`);
+    expect(paginaParaLog(`${app}/t/${codigo}?x=1#topo`)).toBe(`${app}/t/***?x=1`);
+    expect(paginaParaLog(`/t/${codigo}`)).toBe('/t/***');
+    // as páginas que só começam por "t" não mudam
+    expect(paginaParaLog(`${app}/tarefas`)).toBe(`${app}/tarefas`);
+    expect(paginaParaLog(`${app}/turnos/x`)).toBe(`${app}/turnos/x`);
+  });
 });
