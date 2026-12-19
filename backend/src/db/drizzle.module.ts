@@ -5,21 +5,21 @@ import { Pool } from 'pg';
 import { rootCertificates } from 'node:tls';
 import * as schema from './schema';
 import { SUPABASE_CA } from './supabase-ca';
-import { RLS_ENABLED, getAmbientTx } from './tenant-context';
+import { PoolComEmpresa, empresaNoBanco } from './pool-com-empresa';
 
 export const DRIZZLE = Symbol('DRIZZLE');
 export type DrizzleDB = NodePgDatabase<typeof schema>;
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
-// Com RLS ligado, o db injetado vira um PROXY: cada acesso a método (select/insert/
-// update/delete/execute/transaction/query…) é roteado para a transação ambiente do
-// request (que já fixou o GUC app.tenant) quando ela existe — senão para o pool real.
-// Assim NENHUM serviço precisa mudar: `this.db.select()` já roda dentro do tenant.
-// Sem transação ambiente (RLS desligado, jobs, rotas públicas) → pool real, igual antes.
-function comProxyDeTenant(realDb: DrizzleDB): DrizzleDB {
-  return new Proxy(realDb as any, {
-    get(target, prop, receiver) {
-      const ativo = getAmbientTx() ?? target;
+// A separação por empresa dentro do banco (AG0, A18, E1; docs/rls-multitenant.md). Com `DATABASE_URL_RLS`, o db
+// injetado vira um PROXY: o pedido que está no caminho com a empresa (o `RlsInterceptor` pôs a empresa no contexto)
+// usa o db do papel sem bypass (`PoolComEmpresa`, uma transação curta por consulta); todo o resto (rotinas, console,
+// sync, webhooks, aparelhos, guardas) usa o db de sempre. Assim NENHUM serviço muda: `this.db.select()` vai pelo
+// caminho certo sozinho.
+export function comCaminhoPorEmpresa(deSempre: DrizzleDB, comEmpresa: DrizzleDB): DrizzleDB {
+  return new Proxy(deSempre as any, {
+    get(target, prop) {
+      const ativo = empresaNoBanco() ? (comEmpresa as any) : target;
       const val = Reflect.get(ativo, prop, ativo);
       return typeof val === 'function' ? val.bind(ativo) : val;
     },
@@ -80,8 +80,16 @@ export function resolverSsl(connStr?: string): SslOpt {
           );
         });
         const realDb = drizzle(pool, { schema });
-        // RLS desligado (default): retorna o db normal — caminho idêntico ao de antes.
-        return RLS_ENABLED ? comProxyDeTenant(realDb) : realDb;
+        // Sem `DATABASE_URL_RLS` (o padrão, e sempre no servidor da loja): o db de sempre, caminho idêntico ao de antes.
+        const urlRls = config.get<string>('DATABASE_URL_RLS')?.trim();
+        if (!urlRls) return realDb;
+        const sslRls = resolverSsl(urlRls);
+        const poolRls = new PoolComEmpresa({ connectionString: urlRls, ...(sslRls ? { ssl: sslRls } : {}) });
+        poolRls.on('error', (err: any) => {
+          new Logger('DrizzleModule').warn(`Pool com a empresa: conexão ociosa caiu (${err?.code ?? err?.message ?? err}) — descartada; app segue no ar.`);
+        });
+        new Logger('DrizzleModule').log('Separação por empresa no banco: caminho pronto (vale para as empresas de RLS_EMPRESAS).');
+        return comCaminhoPorEmpresa(realDb, drizzle(poolRls, { schema }));
       },
     },
   ],
