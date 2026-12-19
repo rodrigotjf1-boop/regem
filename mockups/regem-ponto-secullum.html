@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Regem — Ponto oficial com a Secullum (protótipo)</title>
-<meta name="claude:search" content="Protótipo navegável de um sistema de gestão de restaurantes: o ponto oficial da loja marcado num aparelho da Secullum e lido pelo sistema. Mostra o aparelho recomendado (um tablet com o app de ponto da Secullum) e a alternativa (os relógios integrados), a ligação da conta da Secullum pelo presidente, as pessoas casadas pelo CPF, o ponto do dia com os atrasos, as faltas e as horas extras, o terminal de ponto do sistema que deixa de marcar, as conversas do administrador virtual no WhatsApp, a situação técnica no console da distribuidora e as decisões.">
+<meta name="claude:search" content="Protótipo navegável de um sistema de gestão de restaurantes: o ponto oficial da loja marcado num aparelho ligado à Secullum e lido pelo sistema. Mostra o aparelho recomendado (o relógio de ponto que a loja já tem, quando ele está na lista da Secullum, lido por um computador da loja) e a alternativa (um tablet com o app de ponto da Secullum), a ligação da conta da Secullum pelo presidente, as pessoas casadas pelo CPF, o ponto do dia com os atrasos, as faltas e as horas extras, o terminal de ponto do sistema que deixa de marcar, as conversas do administrador virtual no WhatsApp, a situação técnica no console da distribuidora e as decisões.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Archivo:wght@600;700;800&family=Figtree:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;700&display=swap" rel="stylesheet">
 <style>
@@ -126,6 +126,24 @@ main{max-width:1500px;margin:0 auto;padding:16px 16px 96px}
 .l-nums small{display:block;font-size:11px;font-weight:800;letter-spacing:.05em;text-transform:uppercase;color:var(--ink-2)}
 .l-nums b{font-family:var(--mono);font-size:13.5px;overflow-wrap:anywhere}
 @container (max-width:520px){ .linha{grid-template-columns:minmax(0,1fr)} .linha .l-acao{justify-content:flex-start} }
+/* No largo, "Ponto" e "Pessoas na Secullum" são tabela no modelo do Estoque (mockups/regem-estoque-produtos.html); no
+   estreito, os cartões de sempre. Decide pelo ESPAÇO da tela (a .tela é o contêiner), no mesmo limite do Estoque (880 px). */
+.tab-larga{background:#fff;border:1px solid var(--line);border-radius:12px;overflow:hidden;min-width:0}
+.tab-larga table{width:100%;border-collapse:collapse;font-size:14px}
+.tab-larga th{font-size:12px;letter-spacing:.06em;text-transform:uppercase;text-align:left;color:var(--ink-2);background:#F7F9FB;padding:10px;border-bottom:1px solid var(--line);vertical-align:bottom;font-weight:800}
+.tab-larga td{padding:10px;border-bottom:1px solid var(--line);vertical-align:middle;overflow-wrap:break-word}
+.tab-larga tbody tr:last-child td{border-bottom:0}
+.tab-larga tbody tr:hover{background:#FAFBFD}
+.tab-larga .chip{overflow-wrap:normal}
+.tab-larga .t-nome{display:block;font-weight:700}
+.tab-larga .t-sub{display:block;font-size:12.5px;color:var(--ink-2)}
+.tab-larga .t-num{font-family:var(--mono);font-size:13.5px;white-space:nowrap}
+.tab-larga .t-nw{white-space:nowrap}
+.tab-larga .t-bat{font-family:var(--mono);font-size:13px}
+.tab-larga .t-chips{display:flex;flex-wrap:wrap;gap:4px 6px}
+.tab-larga td.t-acao{width:1%;text-align:right;white-space:nowrap}
+.linhas.so-estreito{display:none}
+@container (max-width:880px){ .tab-larga{display:none} .linhas.so-estreito{display:grid} }
 
 /* ── diálogo no meio da cena ── */
 .dlg-fixo{position:relative;background:rgba(15,34,48,.10);border-radius:16px;padding:16px;display:flex;justify-content:center;margin:12px 0 0}
@@ -181,6 +199,7 @@ textarea.inp{min-height:80px;padding:8px 12px}
 .kvp dd{margin:0;font-weight:700;overflow-wrap:anywhere;min-width:0}
 .kvp.marcas{grid-template-columns:minmax(0,1fr) minmax(0,3fr)}
 .kvp.marcas dd{font-weight:500}
+.kvp + .dica,.kvp + .lista-pontos{margin-top:10px}
 .lista-pontos{margin:0;padding-left:20px;display:grid;gap:6px;font-size:14px}
 .lista-pontos li{min-width:0;overflow-wrap:anywhere}
 .passos{list-style:none;margin:0;padding:0;display:grid;gap:10px;counter-reset:passo}
@@ -360,6 +379,7 @@ textarea.inp{min-height:80px;padding:8px 12px}
 .fontes .id{font-family:var(--mono);font-weight:700;margin-right:6px}
 .notas{max-width:1040px;margin:0 auto}
 .notas h2{font-family:var(--display);font-size:19px;margin:24px 0 8px}
+.notas > h3{font-family:var(--display);font-size:16px;margin:18px 0 6px;overflow-wrap:anywhere}
 .notas p,.notas li{max-width:940px}
 .notas ul,.notas ol{padding-left:22px}
 .notas li{margin:0 0 6px}
@@ -408,13 +428,13 @@ textarea.inp{min-height:80px;padding:8px 12px}
 <!-- ═════════════ O QUE ACHEI ═════════════ -->
 <section class="vista" id="v-achei" data-mostra="vista:achei" aria-labelledby="t-achei">
 <h1 id="t-achei">O que achei</h1>
-<p class="intro">O ponto oficial da loja passa a ser o da Secullum: a pessoa bate o ponto num aparelho da Secullum, a Secullum guarda e calcula, e o Regem só lê, mostra e o Mister conta. É o Jeito A do plano (<code>docs/plano-ponto-secullum.md</code>), aprovado pelo dono em 16/12/2026 com as recomendadas; em 19/12/2026 o dono deu o "vamos integrar". Este protótipo mostra a fase P1 inteira, para aprovar antes do código.</p>
+<p class="intro">O ponto oficial da loja passa a ser o da Secullum: a pessoa bate o ponto num aparelho ligado à Secullum (o relógio de ponto da loja, quando ele está na lista dela, ou um tablet), a Secullum guarda e calcula, e o Regem só lê, mostra e o Mister conta. É o Jeito A do plano (<code>docs/plano-ponto-secullum.md</code>), aprovado pelo dono em 16/12/2026 com as recomendadas; em 19/12/2026 o dono deu o "vamos integrar". Este protótipo mostra a fase P1 inteira, para aprovar antes do código.</p>
 
 <div class="lado-a-lado">
   <div class="cartao">
     <h2>O Jeito A em poucas linhas</h2>
     <ol class="passos">
-      <li><div><b>A batida nasce na Secullum.</b> A pessoa bate num aparelho da Secullum (o tablet com o app ou um relógio da lista dela). Esse é o registro oficial da Portaria 671; o Regem não grava uma segunda batida.</div></li>
+      <li><div><b>A batida nasce no aparelho ligado à Secullum.</b> A pessoa bate no relógio de ponto da loja, quando ele está na lista da Secullum, ou num tablet com o app dela. Esse é o registro oficial; o Regem não grava uma segunda batida.</div></li>
       <li><div><b>O presidente liga uma vez.</b> Informa o e-mail e a senha de um usuário da Secullum criado só para o Regem. A DMS confere na hora, guarda cifrado e a senha nunca volta à tela.</div></li>
       <li><div><b>O Regem lê de tempos em tempos.</b> A Secullum não avisa quando chega uma batida; o Regem pergunta e guarda uma cópia. A conta do mês é feita pela Secullum, numa fila que respeita o limite de 100 cálculos por hora <span class="ref">[S5, S6]</span>.</div></li>
       <li><div><b>A loja vê e o Mister conta.</b> Quem bateu, os atrasos, as faltas e as horas extras, sempre com a hora da leitura. Quando a leitura não chega, a tela diz "Ainda não recebi o ponto de hoje" — nunca que a pessoa faltou.</div></li>
@@ -424,7 +444,7 @@ textarea.inp{min-height:80px;padding:8px 12px}
   <div class="cartao">
     <h2>O que muda para a loja</h2>
     <ul class="lista-pontos">
-      <li>A pessoa bate o ponto no aparelho da Secullum, não mais no terminal do Regem.</li>
+      <li>A pessoa bate o ponto no relógio da loja ligado à Secullum (ou no tablet), não mais no terminal do Regem.</li>
       <li>O presidente liga a Secullum no cartão "Ponto oficial", no alto de Pessoas › Gerenciamento de ponto <span class="prop">[proposta]</span>.</li>
       <li>O CPF de cada pessoa, no cadastro do Regem, é o que casa com a Secullum. O CPF já está no cadastro (Cadastros › Colaboradores › Dados pessoais, migration 576).</li>
       <li>A loja contrata a Secullum direto, com ela ou com uma revenda; a DMS só faz a ligação (D-AG-82). A ligação pede o plano Pro ou acima <span class="ref">[S4, S5]</span>.</li>
@@ -439,9 +459,46 @@ textarea.inp{min-height:80px;padding:8px 12px}
 
 <h2 class="sub-h">O aparelho para bater o ponto</h2>
 <div class="lado-a-lado">
-  <article class="cartao" aria-labelledby="ap-tab-t">
+  <article class="cartao" aria-labelledby="ap-rel-t">
     <span class="chip ok">Recomendado</span>
+    <h3 id="ap-rel-t">O relógio de ponto que a loja já tem, quando ele está na lista da Secullum</h3>
+    <ul class="lista-pontos">
+      <li>O relógio fica na rede da loja, e o "Agente de Comunicação" da Secullum, num computador da loja com Windows sempre ligado, busca as batidas nele e as leva ao Ponto Web <span class="ref">[F4]</span>.</li>
+      <li>Nada de aparelho novo: a pessoa continua batendo onde já bate.</li>
+      <li>A loja-piloto tem um relógio da RW Tech, com a etiqueta "REP BLUE BioProx-C", fabricado pela Enterplak (pela foto que o dono mandou em 19/12/2026). A RW Tech está na lista da Secullum <span class="ref">[F4]</span>.</li>
+    </ul>
+    <h4 class="h-peq">A RW Tech na lista da Secullum <span class="ref">[F4]</span></h4>
+    <dl class="kvp">
+      <dt>Modelos</dt><dd>iPointLine V1/V2, Blue e Blue 671</dd>
+      <dt>Tipo</dt><dd>REP-C, os três</dd>
+      <dt>Ligação</dt><dd>USB e rede (TCP/IP, porta 1001)</dd>
+      <dt>Biometrias</dt><dd>Com a manutenção das biometrias pela Secullum</dd>
+      <dt>Arquivo AFD</dt><dd>Os três salvam o AFD</dd>
+      <dt>Portaria</dt><dd>Blue: Portaria 1510 · Blue 671: Portaria 671</dd>
+    </dl>
+    <p class="dica">Qual dos dois Blue a loja-piloto tem, se o Blue da Portaria 1510 ainda vale como ponto oficial e se o relógio está na rede: as três dúvidas da loja-piloto, nas Notas <span class="conf">[confirmar]</span>.</p>
+    <h4 class="h-peq">Outros relógios da lista <span class="ref">[F4]</span></h4>
+    <p>A lista traz relógios de várias marcas; o da loja se confere pela marca e pelo modelo. Os do tipo REP-P na Portaria 671:</p>
+    <dl class="kvp marcas">
+      <dt>Control iD</dt><dd>iDFlex; iDFace e iDFace Max</dd>
+      <dt>Henry</dt><dd>Henry Face</dd>
+      <dt>Topdata</dt><dd>Inner Ponto 4 (também com leitor facial); leitoras faciais T4 e F4</dd>
+      <dt>Intelbras</dt><dd>Série SS: SS 1530/1540 MF W, SS 3430 MF BIO, SS 3530/3540 MF Face, SS 3532/3542 MF W, SS 5520/5530 MF Face, SS 5531/5532 MF W e SS 7520/7530 Face</dd>
+      <dt>Hikvision</dt><dd>DS-K1T321MFWX, DS-K1T342MFX, DS-K1T343MX e DS-K1T671M-L</dd>
+      <dt>Dixi</dt><dd>Dixi Facial</dd>
+      <dt>Evo</dt><dd>Evo-40, 45, 50, 50 AFD, 60, 80, 100 e 400; o Evo-70 vem com uma ressalva na lista <span class="conf">[confirmar]</span></dd>
+    </dl>
+    <ul class="lista-pontos">
+      <li>O caminho é o mesmo: o Agente de Comunicação num computador da loja com Windows, ligado, leva as batidas ao Ponto Web <span class="ref">[F4]</span>.</li>
+      <li>Os relógios da Dimep para a Portaria 671 não se integram ao sistema, diz a própria lista <span class="ref">[F4]</span>.</li>
+      <li>A Secullum avisa que não se responsabiliza por problemas de compatibilidade <span class="ref">[F4]</span>.</li>
+      <li>O preço de cada relógio fica com o revendedor <span class="conf">[confirmar]</span>.</li>
+    </ul>
+  </article>
+  <article class="cartao" aria-labelledby="ap-tab-t">
+    <span class="chip neu">Alternativa</span>
     <h3 id="ap-tab-t">Um tablet Android na parede, com o app Secullum Ponto Virtual</h3>
+    <p>Para a loja sem relógio da lista, ou com o relógio fora da rede.</p>
     <ul class="lista-pontos">
       <li>A Secullum o descreve como REP-P (o registrador de ponto por programa da Portaria 671) para uso coletivo: várias pessoas batem no mesmo tablet <span class="ref">[F1, F2]</span>.</li>
       <li>Funciona sem internet: guarda a batida e manda sozinho quando a conexão volta <span class="ref">[F1, F2]</span>. O ponto sem internet é dos planos Pro e Ultimate <span class="ref">[F3]</span>.</li>
@@ -459,46 +516,31 @@ textarea.inp{min-height:80px;padding:8px 12px}
     </dl>
     <p class="dica">No tablet, o app pede o e-mail e a senha da Secullum, o banco de dados do Ponto Web e o cadastro do rosto de cada pessoa <span class="ref">[F1]</span>. A marca e o modelo do tablet: a lista lida não indica <span class="conf">[confirmar com a Secullum]</span>.</p>
   </article>
-  <article class="cartao" aria-labelledby="ap-rel-t">
-    <span class="chip neu">Alternativa</span>
-    <h3 id="ap-rel-t">Um relógio de ponto REP-P da lista da Secullum</h3>
-    <p>A Secullum lista os relógios que conversam com o Ponto Web pelo Windows <span class="ref">[F4]</span>. Os do tipo REP-P na Portaria 671:</p>
-    <dl class="kvp marcas">
-      <dt>Control iD</dt><dd>iDFlex; iDFace e iDFace Max</dd>
-      <dt>Henry</dt><dd>Henry Face</dd>
-      <dt>Topdata</dt><dd>Inner Ponto 4 (também com leitor facial); leitoras faciais T4 e F4</dd>
-      <dt>Intelbras</dt><dd>Série SS: SS 1530/1540 MF W, SS 3430 MF BIO, SS 3530/3540 MF Face, SS 3532/3542 MF W, SS 5520/5530 MF Face, SS 5531/5532 MF W e SS 7520/7530 Face</dd>
-      <dt>Hikvision</dt><dd>DS-K1T321MFWX, DS-K1T342MFX, DS-K1T343MX e DS-K1T671M-L</dd>
-      <dt>Dixi</dt><dd>Dixi Facial</dd>
-      <dt>Evo</dt><dd>Evo-40, 45, 50, 50 AFD, 60, 80, 100 e 400; o Evo-70 vem com uma ressalva na lista <span class="conf">[confirmar]</span></dd>
-    </dl>
-    <ul class="lista-pontos">
-      <li>Precisam do "Agente de Comunicação" da Secullum num computador da loja com Windows, ligado, que leva as batidas ao Ponto Web <span class="ref">[F4]</span>.</li>
-      <li>Os relógios da Dimep para a Portaria 671 não se integram ao sistema, diz a própria lista <span class="ref">[F4]</span>.</li>
-      <li>A Secullum avisa que não se responsabiliza por problemas de compatibilidade <span class="ref">[F4]</span>.</li>
-      <li>O preço de cada relógio fica com o revendedor <span class="conf">[confirmar]</span>.</li>
-    </ul>
-  </article>
 </div>
 
-<h3 class="sub-h">Tablet × relógio</h3>
+<h3 class="sub-h">Relógio da lista × tablet</h3>
+<p class="dica">Pela lista de equipamentos da Secullum (F4, as perguntas frequentes nº 39, lida em 19/12/2026) e pelos documentos do Ponto Virtual (F1 a F3).</p>
 <div class="tab-caixa">
 <table class="tab">
-  <caption class="sr">Comparação entre o tablet com o Ponto Virtual e o relógio REP-P da lista da Secullum</caption>
-  <thead><tr><th scope="col">O quê</th><th scope="col">Tablet com o Ponto Virtual</th><th scope="col">Relógio REP-P da lista</th></tr></thead>
+  <caption class="sr">Comparação entre o relógio da lista da Secullum e o tablet com o Ponto Virtual</caption>
+  <thead><tr><th scope="col">O quê</th><th scope="col">Relógio da lista (o que a loja já tem)</th><th scope="col">Tablet com o Ponto Virtual</th></tr></thead>
   <tbody>
-    <tr><td class="largo" data-rotulo="O quê"><b>Computador ligado na loja</b></td><td data-rotulo="Tablet">Não precisa: o app manda direto à Secullum <span class="ref">[F1]</span></td><td data-rotulo="Relógio">Precisa: o Agente de Comunicação num computador com Windows <span class="ref">[F4]</span></td></tr>
-    <tr><td class="largo" data-rotulo="O quê"><b>Sem internet</b></td><td data-rotulo="Tablet">Guarda e manda depois, nos planos Pro e Ultimate <span class="ref">[F1, F3]</span></td><td data-rotulo="Relógio">O relógio guarda; o envio depende do computador da loja <span class="conf">[confirmar]</span></td></tr>
-    <tr><td class="largo" data-rotulo="O quê"><b>Reconhecer o rosto</b></td><td data-rotulo="Tablet">Cobrado por tablet; o primeiro grátis no Ultimate <span class="ref">[F1]</span></td><td data-rotulo="Relógio">No próprio relógio, nos modelos com rosto (os "Face" e "Facial") <span class="ref">[F4]</span></td></tr>
-    <tr><td class="largo" data-rotulo="O quê"><b>Foto a cada batida</b></td><td data-rotulo="Tablet">O app pode pedir, a partir do plano Pro <span class="ref">[F1]</span></td><td data-rotulo="Relógio">Depende do modelo <span class="conf">[confirmar]</span></td></tr>
-    <tr><td class="largo" data-rotulo="O quê"><b>O que o Regem lê</b></td><td data-rotulo="Tablet">As batidas que chegam à Secullum</td><td data-rotulo="Relógio">As batidas que chegam à Secullum — igual</td></tr>
+    <tr><td class="largo" data-rotulo="O quê"><b>Aparelho novo</b></td><td data-rotulo="Relógio">Não, quando a loja já tem um da lista</td><td data-rotulo="Tablet">Sim: um tablet com Android 5.0 ou mais novo <span class="ref">[F1]</span></td></tr>
+    <tr><td class="largo" data-rotulo="O quê"><b>Computador ligado na loja</b></td><td data-rotulo="Relógio">Precisa: o Agente de Comunicação num computador com Windows, sempre ligado <span class="ref">[F4]</span></td><td data-rotulo="Tablet">Não precisa: o app manda direto à Secullum <span class="ref">[F1]</span></td></tr>
+    <tr><td class="largo" data-rotulo="O quê"><b>Como se liga</b></td><td data-rotulo="Relógio">Pela rede da loja (TCP/IP, porta 1001) ou pelo USB, nos da RW Tech <span class="ref">[F4]</span></td><td data-rotulo="Tablet">Wi-Fi, 3G ou 4G <span class="ref">[F1]</span></td></tr>
+    <tr><td class="largo" data-rotulo="O quê"><b>Sem internet</b></td><td data-rotulo="Relógio">O relógio guarda; o envio depende do computador da loja <span class="conf">[confirmar]</span></td><td data-rotulo="Tablet">Guarda e manda depois, nos planos Pro e Ultimate <span class="ref">[F1, F3]</span></td></tr>
+    <tr><td class="largo" data-rotulo="O quê"><b>Biometria</b></td><td data-rotulo="Relógio">No próprio relógio, conforme o modelo (os "Face" e "Facial" reconhecem o rosto); nos da RW Tech, com a manutenção das biometrias pela Secullum <span class="ref">[F4]</span></td><td data-rotulo="Tablet">O rosto, cobrado por tablet; o primeiro grátis no Ultimate <span class="ref">[F1]</span></td></tr>
+    <tr><td class="largo" data-rotulo="O quê"><b>Tipo de registrador</b></td><td data-rotulo="Relógio">REP-C nos da RW Tech; REP-P nos outros listados acima. O Blue é da Portaria 1510 e o Blue 671, da 671 <span class="ref">[F4]</span></td><td data-rotulo="Tablet">REP-P de uso coletivo, como a Secullum o descreve <span class="ref">[F1, F2]</span></td></tr>
+    <tr><td class="largo" data-rotulo="O quê"><b>Arquivo AFD</b></td><td data-rotulo="Relógio">Os da RW Tech salvam o AFD <span class="ref">[F4]</span></td><td data-rotulo="Tablet">O AFD do REP-P sai do sistema da Secullum, na "Geração de Arquivos Fiscais" <span class="ref">[S9]</span></td></tr>
+    <tr><td class="largo" data-rotulo="O quê"><b>Foto a cada batida</b></td><td data-rotulo="Relógio">Depende do modelo <span class="conf">[confirmar]</span></td><td data-rotulo="Tablet">O app pode pedir, a partir do plano Pro <span class="ref">[F1]</span></td></tr>
+    <tr><td class="largo" data-rotulo="O quê"><b>O que o Regem lê</b></td><td data-rotulo="Relógio">As batidas que chegam à Secullum</td><td data-rotulo="Tablet">As batidas que chegam à Secullum — igual</td></tr>
   </tbody>
 </table>
 </div>
 
 <div class="aviso-faixa ok mt" role="note">
-  <b>Por que o tablet</b>
-  <span>Não depende de um computador ligado na loja, funciona sem internet, a Secullum o descreve como REP-P de uso coletivo e, no plano Ultimate, o rosto do primeiro tablet sai grátis. O relógio fica para quem já tem um da lista ou prefere um aparelho fixo. Para o Regem, tanto faz: ele lê o que chega à Secullum.</span>
+  <b>Por que o relógio que a loja já tem</b>
+  <span>Não pede aparelho novo e a pessoa continua batendo onde já bate. O que ele pede: o relógio na rede da loja e um computador com Windows sempre ligado, com o Agente de Comunicação. Sem isso — ou na loja sem relógio da lista —, vai o tablet: não depende de computador, funciona sem internet e, no plano Ultimate, o rosto do primeiro tablet sai grátis. Para o Regem, tanto faz: ele lê o que chega à Secullum.</span>
 </div>
 <div class="aviso-faixa ouro mt" role="note">
   <b>O teste grátis de 15 dias</b>
@@ -506,7 +548,7 @@ textarea.inp{min-height:80px;padding:8px 12px}
 </div>
 
 <h2 class="sub-h" id="fontes-t">Fontes</h2>
-<p class="dica">F1 a F5 lidas em 19/12/2026. S4 a S8 são do plano, lidas em 15/12/2026.</p>
+<p class="dica">F1 a F5 lidas em 19/12/2026. S4 a S9 são do plano, lidas em 15/12/2026. O relógio da loja-piloto é o da foto que o dono mandou em 19/12/2026.</p>
 <ul class="fontes" aria-labelledby="fontes-t">
   <li><span class="id">F1</span>Secullum — Lista de funcionalidades do Secullum Ponto Virtual (PDF), lida em 19/12/2026: <a href="https://sasecullum.blob.core.windows.net/sasecullum/Lista%20de%20Funcionalidades_SecullumPontoVirtual_B.pdf" target="_blank" rel="noopener">https://sasecullum.blob.core.windows.net/sasecullum/Lista%20de%20Funcionalidades_SecullumPontoVirtual_B.pdf</a></li>
   <li><span class="id">F2</span>Secullum — Folder institucional do Secullum Ponto Virtual (PDF), lido em 19/12/2026: <a href="https://sasecullum.blob.core.windows.net/sasecullum/Download!Folder%20Institucional_Secullum_PontoVirtual.pdf" target="_blank" rel="noopener">https://sasecullum.blob.core.windows.net/sasecullum/Download!Folder%20Institucional_Secullum_PontoVirtual.pdf</a></li>
@@ -518,6 +560,7 @@ textarea.inp{min-height:80px;padding:8px 12px}
   <li><span class="id">S6</span>Secullum — O manual da integração (PDF), do plano: <a href="https://github.com/Secullum/PontoWebIntegracaoExternaExemplo/blob/master/Integracao_Externa_Ponto_Web.pdf" target="_blank" rel="noopener">https://github.com/Secullum/PontoWebIntegracaoExternaExemplo/blob/master/Integracao_Externa_Ponto_Web.pdf</a></li>
   <li><span class="id">S7</span>Secullum — Perguntas frequentes nº 1115 (o preço não é público), do plano: <a href="https://www.secullum.com.br/pt/perguntas-frequentes/1115" target="_blank" rel="noopener">https://www.secullum.com.br/pt/perguntas-frequentes/1115</a></li>
   <li><span class="id">S8</span>Secullum — O exemplo da integração ("Manutenção › Integração com Sistemas"), do plano: <a href="https://github.com/Secullum/PontoWebIntegracaoExternaExemplo" target="_blank" rel="noopener">https://github.com/Secullum/PontoWebIntegracaoExternaExemplo</a></li>
+  <li><span class="id">S9</span>Secullum — Perguntas frequentes nº 1082 (o AFD de REP-P e o AEJ na "Geração de Arquivos Fiscais"), do plano: <a href="https://www.secullum.com.br/pt/perguntas-frequentes/1082" target="_blank" rel="noopener">https://www.secullum.com.br/pt/perguntas-frequentes/1082</a></li>
 </ul>
 </section>
 
@@ -555,7 +598,7 @@ textarea.inp{min-height:80px;padding:8px 12px}
     <div class="pi" data-mostra="lg-sit:nao|ligar|conferindo|banco|lojas|erros">
       <div class="pi-cab">
         <span class="pi-logo" aria-hidden="true">Se</span>
-        <div class="pi-tit"><b>Ponto oficial · Secullum</b><small>O ponto que a pessoa bate no aparelho da Secullum</small></div>
+        <div class="pi-tit"><b>Ponto oficial · Secullum</b><small>O ponto que a pessoa bate no relógio ou no tablet ligado à Secullum</small></div>
         <span class="chip neu">Não ligado</span>
       </div>
       <p>Ligado, o Regem lê as batidas da Secullum e mostra aqui quem bateu, os atrasos, as faltas e as horas extras. O Mister conta pelo WhatsApp.</p>
@@ -583,7 +626,7 @@ textarea.inp{min-height:80px;padding:8px 12px}
         <dt data-mostra="lg-quem:presidente">Usuário da Secullum</dt><dd data-mostra="lg-quem:presidente">ponto.regem@burgerdapraca.com.br</dd>
         <dt>Ligado por</dt><dd>Marcos Teixeira (presidente), em 19/12/2026 às 09:10</dd>
       </dl>
-      <p>Nestas lojas, o terminal de ponto do Regem não marca: a batida é a do aparelho da Secullum.</p>
+      <p>Nestas lojas, o terminal de ponto do Regem não marca: a batida é a do relógio ou do tablet ligado à Secullum.</p>
       <div class="acoes-l" data-mostra="lg-quem:presidente">
         <button type="button" class="bt-a ir" data-grupo="lg-sit" data-valor="religando">Trocar o usuário</button>
         <button type="button" class="bt-a crit ir" data-grupo="lg-sit" data-valor="desligar">Desligar</button>
@@ -623,7 +666,7 @@ textarea.inp{min-height:80px;padding:8px 12px}
           <ol class="passos">
             <li><div>Crie um usuário só para o Regem, com acesso apenas às empresas das suas lojas <span class="ref">[S6]</span>.<small>O caminho no menu da Secullum: <span class="conf">[confirmar na tela da Secullum]</span>.</small></div></li>
             <li><div>Ligue a integração em Manutenção › Integração com Sistemas <span class="ref">[S8]</span>.</div></li>
-            <li><div>Confira se o aparelho da Secullum já marca o ponto na loja.</div></li>
+            <li><div>Confira se o relógio da loja (ou o tablet) já manda as batidas à Secullum.</div></li>
           </ol>
         </div>
         <div class="g-sec">
@@ -741,7 +784,7 @@ textarea.inp{min-height:80px;padding:8px 12px}
         <p id="lg-term-t"><b>E o terminal de ponto do Regem nestas lojas?</b></p>
         <ul class="escolhas" role="group" aria-labelledby="lg-term-t">
           <li><button type="button" class="escolha" data-grupo="lg-term" data-valor="sem" data-padrao><b>Continua sem marcar</b><small>O ponto oficial segue na Secullum. Recomendado.</small></button></li>
-          <li><button type="button" class="escolha" data-grupo="lg-term" data-valor="volta"><b>Volta a marcar</b><small>Só se a loja deixou a Secullum. O terminal do Regem não é REP-P.</small></button></li>
+          <li><button type="button" class="escolha" data-grupo="lg-term" data-valor="volta"><b>Volta a marcar</b><small>Só se a loja deixou a Secullum. O terminal do Regem não é REP-P nem REP-C.</small></button></li>
         </ul>
         <div class="bts">
           <button type="button" class="bt-a ir" data-grupo="lg-sit" data-valor="ligado">Cancelar</button>
@@ -776,7 +819,7 @@ textarea.inp{min-height:80px;padding:8px 12px}
 <!-- ═════════════ PESSOAS ═════════════ -->
 <section class="vista" id="v-pessoas" data-mostra="vista:pessoas" aria-labelledby="t-pessoas">
 <h1 id="t-pessoas">Pessoas</h1>
-<p class="intro">Cada colaborador do Regem casa com um funcionário da Secullum pelo CPF; o nome pode ser diferente nos dois (Gabi Torres × GABRIELA TORRES). O CPF aparece sempre mascarado nesta tela, até para o presidente; inteiro, só em Cadastros › Colaboradores › Dados pessoais, para o presidente e o gerente <span class="prop">[proposta, PS-9]</span>. Quem não casa não tem o ponto no Regem — e continua batendo normalmente na Secullum.</p>
+<p class="intro">Cada colaborador do Regem casa com um funcionário da Secullum pelo CPF; o nome pode ser diferente nos dois (Gabi Torres × GABRIELA TORRES). O CPF aparece sempre mascarado nesta tela, até para o presidente; inteiro, só em Cadastros › Colaboradores › Dados pessoais, para o presidente e o gerente <span class="prop">[proposta, PS-9]</span>. Quem não casa não tem o ponto no Regem — e continua batendo normalmente no relógio ou no tablet ligado à Secullum. A lista segue o modelo do Estoque: tabela no largo, cartões no estreito.</p>
 
 <div class="ctls">
   <div class="ctl" role="group" aria-labelledby="pes-g-lei">
@@ -808,7 +851,14 @@ textarea.inp{min-height:80px;padding:8px 12px}
         <select id="pes-loja" data-loja-de="pes" data-mostra="pes-quem:presidente"><option value="todas">Todas as lojas</option><option value="centro">Loja Centro</option><option value="norte">Loja Norte</option></select>
         <span class="fixa" data-mostra="pes-quem:gerente">Loja Centro</span>
       </div>
-      <ul class="linhas" id="pes-lista"></ul>
+      <div class="tab-larga" id="pes-tab-caixa">
+        <table id="pes-tab">
+          <caption class="sr">Pessoas na Secullum</caption>
+          <thead><tr><th scope="col">Pessoa</th><th scope="col">CPF</th><th scope="col">Loja</th><th scope="col">Situação</th><th scope="col"><span class="sr">Ação</span></th></tr></thead>
+          <tbody id="pes-tbody"></tbody>
+        </table>
+      </div>
+      <ul class="linhas so-estreito" id="pes-lista"></ul>
       <div class="vazio" id="pes-vazio-f" hidden><b>Ninguém nesta situação</b>Mude a situação, a busca ou a loja.<div class="acoes-l"><button type="button" class="bt-a peq" data-limpar="pes">Limpar os filtros</button></div></div>
     </div>
     <div data-mostra="pes-lei:casando">
@@ -828,7 +878,7 @@ textarea.inp{min-height:80px;padding:8px 12px}
 <!-- ═════════════ PONTO DO DIA ═════════════ -->
 <section class="vista" id="v-dia" data-mostra="vista:dia" aria-labelledby="t-dia">
 <h1 id="t-dia">Ponto do dia</h1>
-<p class="intro">A lista de Pessoas › Gerenciamento de ponto com o ponto oficial ligado, no modelo das listas do Estoque: o período, as situações com a quantidade (que filtram), a busca e a loja. "Hoje" vem das batidas que o Regem leu da Secullum, comparadas à escala do Regem; o mês vem do cálculo da Secullum. Abra uma pessoa para ver as batidas (Entrada 1 a Saída 5) e os totais do mês. Aqui é sábado, 19/12/2026, 10:45; a última leitura chegou às 10:42.</p>
+<p class="intro">A lista de Pessoas › Gerenciamento de ponto com o ponto oficial ligado, no modelo das listas do Estoque — tabela no largo, cartões no estreito: o período, as situações com a quantidade (que filtram), a busca e a loja. "Hoje" vem das batidas que o Regem leu da Secullum, comparadas à escala do Regem; o mês vem do cálculo da Secullum. Abra uma pessoa para ver as batidas (Entrada 1 a Saída 5) e os totais do mês. Aqui é sábado, 19/12/2026, 10:45; a última leitura chegou às 10:42.</p>
 
 <div class="ctls">
   <div class="ctl" role="group" aria-labelledby="dia-g-lei">
@@ -895,7 +945,14 @@ textarea.inp{min-height:80px;padding:8px 12px}
         <span class="fixa" data-mostra="dia-quem:gerente">Loja Centro</span>
       </div>
       <p class="totais" id="dia-totais"></p>
-      <ul class="linhas" id="dia-lista"></ul>
+      <div class="tab-larga" id="dia-tab-caixa">
+        <table id="dia-tab">
+          <caption class="sr" id="dia-cap">Ponto de hoje</caption>
+          <thead id="dia-thead"></thead>
+          <tbody id="dia-tbody"></tbody>
+        </table>
+      </div>
+      <ul class="linhas so-estreito" id="dia-lista"></ul>
       <div class="vazio" id="dia-vazio-f" hidden><b>Ninguém nesta situação</b>Mude a situação, a busca ou a loja.<div class="acoes-l"><button type="button" class="bt-a peq" data-limpar="dia">Limpar os filtros</button></div></div>
       <p class="dica">Prévia para a gestão. O ponto oficial da loja é o da Secullum.</p>
     </div>
@@ -952,8 +1009,8 @@ textarea.inp{min-height:80px;padding:8px 12px}
     <div class="term-relogio">10:45:12</div>
     <p class="term-data">sábado, 19 de dezembro de 2026</p>
     <div class="term-aviso">
-      <b>O ponto desta loja é marcado no aparelho da Secullum</b>
-      <p>Bata o ponto no tablet da Secullum, ao lado do caixa (exemplo).</p>
+      <b>O ponto desta loja é marcado no aparelho de ponto</b>
+      <p>Bata o ponto no relógio de ponto da loja, ao lado do caixa (exemplo).</p>
       <p>Este terminal não marca o ponto nesta loja desde 19/12/2026, quando o presidente ligou o ponto oficial, para a loja não ter dois registros.</p>
     </div>
   </div>
@@ -964,7 +1021,7 @@ textarea.inp{min-height:80px;padding:8px 12px}
   <div class="tela-topo"><b>Tarefas › Meu ponto</b><small>Ana Paula Souza</small></div>
   <div class="tela-corpo">
     <div class="aviso-faixa info" role="note">
-      <b>O ponto desta loja é marcado no aparelho da Secullum</b>
+      <b>O ponto desta loja é marcado no aparelho de ponto</b>
       <span>Aqui você só confere as suas batidas.</span>
     </div>
     <div class="cartao">
@@ -973,7 +1030,7 @@ textarea.inp{min-height:80px;padding:8px 12px}
         <dt>Escala</dt><dd>10:00 às 18:00</dd>
         <dt>Entrada 1</dt><dd class="mono">10:07</dd>
       </dl>
-      <p class="dica">Lido da Secullum às 10:42 <span class="prop">[proposta]</span>. O comprovante de cada batida é o da Secullum, por e-mail <span class="ref">[F1]</span>.</p>
+      <p class="dica">Lido da Secullum às 10:42 <span class="prop">[proposta]</span>. O comprovante de cada batida é o do aparelho em que a pessoa bateu (no tablet, por e-mail <span class="ref">[F1]</span>).</p>
     </div>
   </div>
 </div>
@@ -1011,7 +1068,7 @@ textarea.inp{min-height:80px;padding:8px 12px}
       <div class="term-aviso warn">
         <b>1 marcação guardada sem internet não foi gravada</b>
         <span class="t-lin">Bruno Lima · entrada às 09:40</span>
-        <p>O ponto oficial desta loja passou a ser o da Secullum às 09:10 de hoje. Bata no aparelho da Secullum; se já bateu lá, não precisa fazer nada.</p>
+        <p>O ponto oficial desta loja passou a ser o da Secullum às 09:10 de hoje. Bata no aparelho de ponto da loja; se já bateu lá, não precisa fazer nada.</p>
       </div>
     </div>
   </div>
@@ -1162,7 +1219,7 @@ textarea.inp{min-height:80px;padding:8px 12px}
 <p class="intro">O que este protótipo cobre, as decisões já aprovadas, as novas para o dono decidir (com a recomendada primeiro), as fases e as dúvidas. [confirmar] = sem fonte confiável; [proposta] = sugestão nossa.</p>
 
 <h2>As decisões já aprovadas (16/12/2026)</h2>
-<div class="dec"><h3>D-AG-80 · o Jeito A agora</h3><p>A batida nasce num aparelho da Secullum, e o Regem só lê, mostra e o Mister conta. Com o ponto oficial ligado numa loja, o terminal do Regem não registra um segundo ponto nela. O ajuste se faz na Secullum.</p></div>
+<div class="dec"><h3>D-AG-80 · o Jeito A agora</h3><p>A batida nasce num aparelho ligado à Secullum (um relógio da lista dela, o tablet ou o app), e o Regem só lê, mostra e o Mister conta. Com o ponto oficial ligado numa loja, o terminal do Regem não registra um segundo ponto nela. O ajuste se faz na Secullum.</p></div>
 <div class="dec"><h3>D-AG-81 · as 17 perguntas à Secullum por escrito</h3><p>A carta está pronta, com o dono, e a recomendada aprovada é só ligar depois das respostas. As que este protótipo usa: a 4 (acesso sem a senha de uma pessoa e a validade), a 6 (um banco por rede), a 11 (o registro do REP-P) e a 13 (frequência de leitura, limites e se o id só cresce).</p></div>
 <div class="dec"><h3>D-AG-82 · a loja contrata direto</h3><p>Com a Secullum ou com uma revenda; a DMS só faz a ligação e não revende no começo. O preço da ligação no Regem é decisão do dono.</p></div>
 <div class="dec"><h3>D-AG-83 · um usuário só para a ligação</h3><p>A loja informa uma vez; a DMS guarda cifrado do lado da distribuição; a senha nunca volta. A loja vê só "Ligado" ou "Precisa religar".</p></div>
@@ -1224,7 +1281,14 @@ textarea.inp{min-height:80px;padding:8px 12px}
   <li>O cartão "Fechamento do ponto" do Regem nas lojas da Secullum: some ou fica só para leitura.</li>
   <li>A marca e o modelo do tablet (a lista da Secullum não indica), como o relógio manda as batidas sem internet e a ressalva do Evo-70 na lista dos relógios.</li>
   <li>O endereço da Secullum que o botão "Abrir a Secullum" abre.</li>
-  <li>A cor de ação: o app (<code>globals.css</code>) e os protótipos usam #E8A845; o CLAUDE.md e o logo, #E2A340. Este protótipo segue o app.</li>
+  <li>De quanto em quanto tempo o Agente de Comunicação busca as batidas no relógio e as leva ao Ponto Web, e o que ele pede do computador: é o que decide a hora da última batida que o Regem consegue ler (com a pergunta 13).</li>
+</ol>
+
+<h3>Da loja-piloto (o relógio RW Tech da foto)</h3>
+<ol>
+  <li>Qual dos dois modelos a loja tem: o Blue (Portaria 1510) ou o Blue 671 (Portaria 671). A etiqueta "REP BLUE BioProx-C" não diz qual (F4).</li>
+  <li>Se o Blue da Portaria 1510 ainda vale como ponto oficial com a Portaria 671 — com a contabilidade.</li>
+  <li>Se o relógio está na rede da loja, para o Agente de Comunicação ler pela rede (TCP/IP, porta 1001). Fora da rede, a recomendação passa ao tablet.</li>
 </ol>
 </div>
 </section>
@@ -1405,7 +1469,7 @@ textarea.inp{min-height:80px;padding:8px 12px}
     if (p.lig !== 'casou') { r.tags = ['semlig']; r.chips = [chip('Sem ligação com a Secullum', 'neu')]; return r; }
     var b = batidas(p, 5), velho = antigo();
     if (velho) b = lidasAte(b, ANTIGA);
-    r.bat = textoBatidas(b, true);
+    r.bat = textoBatidas(b, true); r.b = b;
     if (p.folga === 5) {
       if (b && b.length) { r.tags = ['bateram', 'semescala']; r.chips = [chip('Bateu na folga', 'info')]; }
       else { r.tags = ['folga']; r.chips = [chip('Folga hoje', 'neu')]; }
@@ -1431,7 +1495,37 @@ textarea.inp{min-height:80px;padding:8px 12px}
     if (d[1]) { r.tags.push('atraso'); r.chips.push(chip(d[1] + (d[1] > 1 ? ' atrasos' : ' atraso'), 'warn')); }
     if (d[3]) { r.tags.push('falta'); r.chips.push(chip(d[3] + (d[3] > 1 ? ' faltas' : ' falta'), 'crit')); }
     if (d[4]) r.tags.push('extra');
+    /* o selo da tabela: as contagens já têm coluna própria */
+    r.chipsT = [];
+    if (d[3]) r.chipsT.push(chip('Com falta', 'crit'));
+    if (d[1]) r.chipsT.push(chip('Com atraso', 'warn'));
+    if (!r.chipsT.length) r.chipsT.push(chip('Em dia', 'ok'));
     r.nums = d; return r;
+  }
+  /* ── a tabela do largo (o modelo do Estoque) ── */
+  var COL_HOJE = ['Pessoa', 'Loja', 'Escala', 'Batidas de hoje', 'Situação', ''];
+  var COL_MES = ['Pessoa', 'Loja', 'Horas trabalhadas', 'Atrasos', 'Faltas', 'Horas extras', 'Situação', ''];
+  function thsHtml(cols) { return '<tr>' + cols.map(function (c) { return '<th scope="col">' + (c ? esc(c) : '<span class="sr">Ação</span>') + '</th>'; }).join('') + '</tr>'; }
+  function celPessoa(nome, subs) { return '<td><span class="t-nome">' + esc(nome) + '</span>' + subs.map(function (s) { return '<span class="t-sub">' + esc(s) + '</span>'; }).join('') + '</td>'; }
+  function celVer(gav, p, rot) { return '<td class="t-acao"><button type="button" class="bt-a peq" data-abre="' + gav + '" data-pessoa="' + p.id + '" aria-label="' + esc(rot) + '">Ver</button></td>'; }
+  function celBatidas(b) {
+    if (!b || b === 'falta' || !b.length) return '—';
+    return b.map(function (x, k) { return '<span class="t-nw">' + (k % 2 ? 'Saída' : 'Entrada') + ' ' + x + '</span>'; }).join(' · ');
+  }
+  function trDia(p, per, x) {
+    var h = '<tr>' + celPessoa(p.nome, [p.funcao]) + '<td>' + LOJA[p.loja] + '</td>';
+    if (per === 'hoje') {
+      h += '<td>' + (p.folga === 5 ? 'Folga hoje' : '<span class="t-num">' + p.esc[0] + ' às ' + p.esc[1] + '</span>') + '</td>';
+      h += '<td class="t-bat">' + celBatidas(x.b) + '</td>';
+    } else if (x.nums) {
+      var d = x.nums;
+      h += '<td><span class="t-num">' + dur(d[0] * jornada(p) - d[2] + d[4]) + '</span><span class="t-sub">' + d[0] + (d[0] === 1 ? ' dia' : ' dias') + '</span></td>';
+      h += '<td><span class="t-num">' + (d[1] ? d[1] + ' · ' + d[2] + ' min' : '0') + '</span></td>';
+      h += '<td><span class="t-num">' + d[3] + '</span></td>';
+      h += '<td><span class="t-num">' + (d[4] ? dur(d[4]) : '0') + '</span></td>';
+    } else h += '<td>—</td><td>—</td><td>—</td><td>—</td>';
+    h += '<td><span class="t-chips">' + (x.chipsT || x.chips).join('') + '</span></td>';
+    return h + celVer('gav-dia', p, 'Ver o ponto de ' + p.nome) + '</tr>';
   }
   function linhaDia(p, per, x) {
     var meta = esc(p.funcao) + ' · loja ' + LOJA[p.loja] + (per === 'hoje' ? ' · escala ' + p.esc[0] + ' às ' + p.esc[1] : '');
@@ -1457,9 +1551,14 @@ textarea.inp{min-height:80px;padding:8px 12px}
     var q = sem(f.busca.trim());
     var vis = itens.filter(function (x) { return (f.sit === 'todos' || x.tags.indexOf(f.sit) !== -1) && (!q || sem(x.p.nome).indexOf(q) !== -1); });
     document.getElementById('dia-lista').innerHTML = vis.map(function (x) { return linhaDia(x.p, per, x); }).join('');
+    document.getElementById('dia-thead').innerHTML = thsHtml(per === 'hoje' ? COL_HOJE : COL_MES);
+    document.getElementById('dia-tbody').innerHTML = vis.map(function (x) { return trDia(x.p, per, x); }).join('');
+    document.getElementById('dia-tab-caixa').hidden = vis.length === 0;
     document.getElementById('dia-vazio-f').hidden = vis.length > 0;
     document.getElementById('dia-n').textContent = itens.length;
-    document.getElementById('dia-tit').textContent = per === 'hoje' ? 'Ponto de hoje' : per === 'mes' ? 'Ponto de dezembro, até ontem' : 'Ponto de novembro';
+    var titulo = per === 'hoje' ? 'Ponto de hoje' : per === 'mes' ? 'Ponto de dezembro, até ontem' : 'Ponto de novembro';
+    document.getElementById('dia-tit').textContent = titulo;
+    document.getElementById('dia-cap').textContent = titulo;
     var tot = '', semlig = cont.semlig || 0;
     if (per === 'hoje' && !antigo()) {
       var esc_ = itens.filter(function (x) { return x.escalado; }), bat = esc_.filter(function (x) { return x.bateu; });
@@ -1494,6 +1593,17 @@ textarea.inp{min-height:80px;padding:8px 12px}
       }
       return '<li class="linha"><div class="l-corpo"><span class="l-nome">' + esc(p.nome) + '</span><span class="l-meta">' + esc(meta) + '</span>' + (meta2 ? '<span class="l-meta">' + esc(meta2) + '</span>' : '') + '<span class="l-chips">' + chip(s[0], s[1]) + '</span></div><div class="l-acao"><button type="button" class="bt-a peq" data-abre="gav-pes" data-pessoa="' + p.id + '" aria-label="Ver a ligação de ' + esc(p.nome) + '">Ver</button></div></li>';
     }).join('');
+    document.getElementById('pes-tbody').innerHTML = vis.map(function (p) {
+      var s = SIT_PES[p.lig], subs;
+      if (p.lig === 'sosec') subs = ['Só na Secullum · ' + EMP_SEC[p.loja]];
+      else { subs = [p.funcao]; if (p.lig === 'casou') subs.push('Na Secullum: ' + p.sec); }
+      return '<tr>' + celPessoa(p.nome, subs) +
+        '<td>' + (p.cpf ? '<span class="t-num">' + esc(p.cpf) + '</span>' : '—<span class="t-sub">sem CPF no cadastro</span>') + '</td>' +
+        '<td>' + LOJA[p.loja] + '</td>' +
+        '<td><span class="t-chips">' + chip(s[0], s[1]) + '</span></td>' +
+        celVer('gav-pes', p, 'Ver a ligação de ' + p.nome) + '</tr>';
+    }).join('');
+    document.getElementById('pes-tab-caixa').hidden = vis.length === 0;
     document.getElementById('pes-vazio-f').hidden = vis.length > 0;
     document.getElementById('pes-n').textContent = itens.length;
   }
@@ -1569,7 +1679,7 @@ textarea.inp{min-height:80px;padding:8px 12px}
         html += sec('No Regem', kvp([['Nome', esc(p.nome)], ['Função', esc(p.funcao)], ['Loja', LOJA[p.loja]], ['CPF', p.cpf]]));
         html += sec('Na Secullum', kvp([['Nome', esc(p.sec)], ['Empresa', EMP_SEC[p.loja]], ['Casou', 'Pelo CPF, em 19/12/2026 às 09:12']]) + '<p class="dica">O nome pode ser diferente nos dois; o que casa é o CPF.</p>');
       } else if (p.lig === 'semcpf') {
-        html += '<div class="g-sec"><div class="aviso-faixa warn" role="note"><b>Falta o CPF no cadastro do Regem</b><span>Sem o CPF, o Regem não acha o Paulo na Secullum e o ponto dele não aparece aqui. Ele continua batendo normalmente no aparelho da Secullum.</span></div></div>';
+        html += '<div class="g-sec"><div class="aviso-faixa warn" role="note"><b>Falta o CPF no cadastro do Regem</b><span>Sem o CPF, o Regem não acha o Paulo na Secullum e o ponto dele não aparece aqui. Ele continua batendo normalmente no relógio ou no tablet ligado à Secullum.</span></div></div>';
         html += sec('Como resolver', '<p>Ponha o CPF em Cadastros › Colaboradores › Dados pessoais. Quem pode: o presidente e o gerente. Na próxima leitura, o Regem casa sozinho.</p><button type="button" class="bt-a" data-toast="No app, abre o cadastro do colaborador.">Abrir o cadastro</button>');
       } else if (p.lig === 'naoachado') {
         html += '<div class="g-sec"><div class="aviso-faixa warn" role="note"><b>O CPF do Regem não está na Secullum</b><span>O CPF do cadastro (' + p.cpf + ') não está em nenhuma empresa ligada da Secullum. Pode ser que a Rita ainda não foi cadastrada na Secullum, ou que o CPF esteja diferente nos dois.</span></div></div>';

@@ -116,7 +116,7 @@ virar REP-P sozinho (Jeito D) fica fora. *A outra:* o terminal do Regem manda a 
 | No Regem | Na Secullum | Quando |
 | --- | --- | --- |
 | Empresa | Banco da Conta Secullum [confirmar se uma rede usa um banco só] | P1 |
-| Loja | Empresa (chave: o documento; marca o uso de REP-P) | P1 |
+| Loja | Empresa (chave: o documento; marca o uso de REP-P ou REP-C) | P1 |
 | Colaborador | Funcionário (CPF, PIS ou número da folha), casado pelo CPF | P1 |
 | Entrada, saída do intervalo, volta e saída | Colunas Entrada1 a Saida5 (até 5 pares) | P1, só leitura |
 | Espelho gerencial | `Calcular` e `Calcular/SomenteTotais` | P1, só leitura |
