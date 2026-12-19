@@ -25,8 +25,12 @@
 > quem já passou pela empresa (o CPF é único na empresa, mig 576), os dependentes além dos códigos 01, 03 e 99 \[confirmar
 > com a contabilidade\], os 90 dias até apagar os arquivos da admissão encerrada \[confirmar com o jurídico\], outro país além
 > do Brasil na página do link e o termo aditivo da vaga CLT.
-> **Proposta de 19/12/2026, A APROVAR:** a assinatura pelo próprio Regem, sem a ZapSign e sem custo por documento
-> (seção 8, decisões AS-1 a AS-10, fase 4b). O protótipo é a aba "Assinatura pelo Regem" (versão 2).
+> **Proposta de 19/12/2026, NÃO APROVADA:** a assinatura pelo próprio Regem, sem a ZapSign e sem custo por documento
+> (seção 8). No mesmo dia, o dono manteve a ZapSign (CI-23): "vamos manter o zap singner e continuar o plano". A aba saiu
+> do protótipo, que voltou à versão 1; ela continua no histórico do #1791.
+> **Ponto oficial pela Secullum (19/12/2026):** o dono decidiu que o ponto oficial é a Secullum, lendo o relógio que a loja
+> já tem (`docs/plano-ponto-secullum.md`). Isso muda os passos 8 e 10 e as fases 7 e 8: a convocação confere se a pessoa
+> está no relógio, e as horas da conta do dia vêm do cartão do dia lido da Secullum.
 
 ## 0. O pedido do dono (15/12/2026)
 
@@ -65,10 +69,14 @@ Pix no mesmo dia, e o mês fecha com a contabilidade.
 7. **Turno oferecido.** A loja marca o turno na Escala com pelo menos 5 dias corridos de antecedência. Quem está na base
    diz em até 2 dias se pode; sobram os 3 dias corridos da convocação \[inferência\].
 8. **Quem pode.** Só entra quem tem o contrato assinado, o ASO "apto" e o registro aceito no eSocial. Ainda não se sabe
-   se basta o S-2190 completo ou se é preciso o S-2200 aceito \[confirmar com a contabilidade\].
+   se basta o S-2190 completo ou se é preciso o S-2200 aceito \[confirmar com a contabilidade\]. Na loja com o ponto
+   oficial ligado, a pessoa também precisa estar no relógio: o gerente a cadastra na Secullum (CPF e PIS) e cadastra a
+   digital no próprio relógio antes do 1º turno.
 9. **Convocação formal.** Sai com pelo menos 3 dias corridos de antecedência. A pessoa tem 1 dia útil para responder, e
    o silêncio vale como recusa.
-10. **Trabalho e ponto.** A entrada, o intervalo e a saída ficam no ponto do Regem.
+10. **Trabalho e ponto.** A entrada, o intervalo e a saída ficam no ponto. Na loja com a Secullum ligada, a pessoa bate no
+    relógio da loja, e o Regem lê o cartão do dia alguns minutos depois; ali o terminal do Regem deixa de marcar. Na loja
+    sem a Secullum, vale o ponto do Regem.
 11. **Conta e Pix no dia.** A conta soma as cinco parcelas e desconta o INSS. O gerente aprova com o PIN, o Pix cai na
     chave da própria pessoa e o recibo vai pelo WhatsApp. O vale-transporte vai no cartão, nunca no Pix.
 
@@ -148,8 +156,9 @@ Todas com a opção (a), a recomendada. CI quer dizer contratação intermitente
 - **O PIN único na empresa.** Hoje o login pelo PIN entra com a 1ª pessoa cujo PIN confere
   (`backend/src/auth/auth.service.ts`). A correção está proposta ao dono desde 12/12/2026. A conta do dia e o Pix dependem
   dela.
-- **O ponto oficial** (o REP-P, com ou sem a Secullum, em `docs/plano-ponto-secullum.md`) e **o CPF no cadastro** (o
-  #1740, migrations 576 e 577, já na nuvem) são de outras frentes. Esta frente os usa.
+- **O ponto oficial** e **o CPF no cadastro** são de outras frentes, e esta frente os usa. O ponto oficial é a Secullum
+  lendo o relógio da loja, por decisão do dono de 19/12/2026 (`docs/plano-ponto-secullum.md`). O CPF veio no #1740
+  (migrations 576 e 577, já na nuvem), e é por ele que a pessoa do Regem se liga à da Secullum.
 
 ## 4. O eSocial no modo híbrido (CI-21 e CI-22)
 
@@ -197,7 +206,7 @@ Valem para todas as fases:
 |---|---|---|---|
 | 1 · Vagas e pré-entrevista | 1 e 2 | 2 | a fase 0 |
 | 2 · Admissão | 3, 4 e 5 | 4 | a fase 0 (a base já está na nuvem: a 576, os dados pessoais, e a 577, a regra de trabalho que desce à loja) |
-| 3 · Convocação e conta do dia | 6 a 9 | 4 | a frente 2 e o PIN único |
+| 3 · Convocação e conta do dia | 6 a 9 | 4 | a frente 2 e o PIN único; a fase 8 espera também o ponto da Secullum (a P1) e a PS-12 |
 | 4 · Pix pelo Regem | 10 | 1 | a frente 3 e a instituição escolhida |
 | 5 · Entregadores | 11 | 2 | a frente 3 |
 
@@ -228,8 +237,8 @@ Valem para todas as fases:
   convocar vai num envelope (um pacote de assinatura) com a declaração do vale-transporte, a ciência das regras e, à
   parte, o termo de imagem. O Regem guarda o PDF assinado, o hash e as provas. A DMS abre a conta na ZapSign e envia em
   nome de cada loja. Migration: 1, só na nuvem. Custo: a ZapSign Equipe custa R$ 69,90 por mês por 20 documentos e
-  nasce desligada; sem ela, a loja imprime, assina no papel e anexa. A assinatura pelo próprio Regem, sem custo por
-  documento, é a proposta da seção 8 (fase 4b, A APROVAR).
+  nasce desligada; sem ela, a loja imprime, assina no papel e anexa. A assinatura pelo próprio Regem foi proposta em
+  19/12/2026 e não foi aprovada; fica a ZapSign (seção 8).
 - **Fase 5 · Registro no eSocial: o Regem envia a admissão (mudada pelo híbrido).** O Regem monta o S-2190 ou o S-2200,
   confere o XML contra o XSD da versão S-1.3 (o `xmllint-wasm`, hoje só nos testes), mostra o resumo a uma pessoa e
   envia, assinado pela DMS, por procuração. Ele guarda o lote, o protocolo, o recibo e a ocorrência, e a primeira
@@ -250,11 +259,28 @@ Valem para todas as fases:
   mandar, o Regem confere contrato, registro, ASO, férias, menor de 18, o piso pelo ÷210 e as regras da Escala.
   Desmarcar sem justo motivo calcula a multa de 50%. A recusa não vira nota. A mesma pessoa nos mesmos dias gera o
   alerta com a oferta da vaga CLT (CI-9). Migration: 1, só na nuvem.
+  - **Na loja com o ponto oficial ligado,** a convocação também confere se a pessoa está no relógio. A leitura é a
+    `funcionarioNaSecullum` do ponto oficial, pelo CPF. "Nunca lido" quer dizer "não sei", e não "não existe". O aviso
+    ao gerente pede o cadastro da pessoa na Secullum (CPF e PIS) e da digital no relógio antes do 1º turno.
+  - **O PIS entra na admissão,** com o dígito verificador conferido, na migration desta fase. É obrigatório só na loja
+    com relógio da Portaria 1510 (`tipoDoRelogioDaLoja` igual a `rep_c_1510`) e opcional nas outras, inclusive na loja
+    sem ponto oficial.
+  - As leituras saem do `PontoOficialLeituraService`, só da nuvem, combinado com a sessão do ponto em 19/12/2026. Os nomes
+    estão pedidos à construção da P1 do ponto \[conferir o arquivo quando ela sair\].
 - **Fase 8 · A conta do dia e o recibo.** São as cinco parcelas: horas, adicionais com a hora noturna reduzida, DSR,
   férias com 1/3 e 13º. O INSS sai pelo acumulado do mês. O recibo em PDF vai pelo WhatsApp, e a pessoa confirma no
   link. Até a frente 4, a loja paga pelo app do banco e lança o pagamento. Teste centavo a centavo: o dia de 8 h com a
   hora a R$ 50,00 dá bruto de R$ 557,41 e líquido de R$ 515,60; a noite das 19h às 3h dá bruto de R$ 617,13 e líquido
   de R$ 570,85; e o INSS do mês com 2, 3 e 4 convocações. Migration: 1, só na nuvem.
+  - **As horas, na loja com a Secullum,** vêm do cartão do dia (`cartaoDoDia`): as batidas tratadas, com o ajuste do
+    gerente feito na Secullum e o instante já no fuso da loja, e as horas normais, noturnas e extras do cálculo do dia.
+    Isso é a PS-12, que o dono aprova junto com o protótipo do ponto. Ainda falta saber se as horas noturnas vêm em
+    minutos de relógio ou já reduzidas \[confirmar com a sessão do ponto\].
+  - **A conta só fecha com o cartão "lido".** As situações "não lido", "incompleto" (sem a saída final) e "sem batida"
+    deixam a conta pendente, e ela nunca vira zero hora nem falta.
+  - **Ajuste depois do Pix:** se a Secullum mudar o cartão depois do pagamento, a diferença entra no fechamento do mês
+    (fase 9).
+  - **Na loja sem a Secullum,** as horas vêm do ponto do Regem.
 - **Fase 9 · O fechamento do mês.** Por pessoa: dias, horas, verbas, pagamentos, o INSS e o FGTS previstos, o lembrete
   do dia 20 e o comprovante. Segue para a contabilidade, que transmite os eventos do mês. Migration: 1, só na nuvem.
 
@@ -281,7 +307,8 @@ Valem para todas as fases:
 - **A troca de categoria** (111 para 101) pelo S-2206 \[confirmar no leiaute\].
 - **O ponto oficial** (REP-P, AFD e AEJ), que é de outra frente.
 - **As guias.** O FGTS Digital não tem API pública, e a DCTFWeb é da contabilidade.
-- **O carimbo do tempo** de terceiro. A assinatura própria do Regem passou a ser proposta em 19/12/2026 (seção 8).
+- **A assinatura própria do Regem** e o carimbo do tempo de terceiro. A assinatura própria foi proposta em 19/12/2026 e
+  não foi aprovada (seção 8).
 - **A saída e o contrato parado há mais de um ano** \[confirmar\].
 - **O marco da IA** (PL 2.338/2023): se virar lei, põe o recrutamento em alto risco e a pré-entrevista terá de se ajustar
   \[confirmar\].
@@ -297,11 +324,13 @@ Valem para todas as fases:
 - **Contas que a DMS abre:** a ZapSign (se aceita várias empresas com remetente por loja), o e-CNPJ, os modelos de
   mensagem da Meta (aviso do turno, convocação, recibo) e a API da instituição do Pix, depois da escolha.
 
-## 8. Assinatura pelo Regem (proposta de 19/12/2026, A APROVAR)
+## 8. Assinatura pelo Regem (proposta de 19/12/2026, NÃO APROVADA)
 
-> Proposta para o dono aprovar antes de qualquer código. O protótipo é a aba "Assinatura pelo Regem" de
-> `mockups/regem-contratacao-intermitente.html` (versão 2). Muda a CI-23 só no modo eletrônico padrão: a ZapSign continua
-> construída e desligada (frente 2, mig 584), e o papel continua valendo.
+> **Não aprovada em 19/12/2026.** O dono manteve a ZapSign (CI-23): "vamos manter o zap singner e continuar o plano".
+> Esta seção fica como registro da análise. A fase 4b não entra, e a aba "Assinatura pelo Regem" saiu do protótipo; ela
+> continua no histórico do #1791. Uma parte vale também para a ZapSign: a cláusula em que a loja e a pessoa aceitam a
+> assinatura eletrônica (a AS-7, base na MP 2.200-2/2001, art. 10, §2º). Ela entra numa versão 2 dos textos do contrato
+> quando a contabilidade responder à pergunta 30.
 
 ### 8.1 O pedido
 
@@ -431,7 +460,7 @@ Valem também estas regras:
 - **O IP privado nunca entra como o da pessoa.** Se chegar um, a prova fica marcada como "IP não confiável".
 - **O console da DMS vê só contagens,** nunca a selfie.
 
-### 8.5 Fase 4b · Assinatura pelo Regem (frente 2b)
+### 8.5 Fase 4b · Assinatura pelo Regem (frente 2b; não entra)
 
 A fase não depende das respostas da contabilidade às perguntas 14 a 22 e 37. Para ligar, depende só da pergunta 30, a da
 cláusula.
