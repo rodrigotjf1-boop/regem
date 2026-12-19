@@ -19,6 +19,7 @@ import { AuditoriaService } from '../auditoria/auditoria.service';
 import { AuthUser } from '../../auth/auth-user';
 import { NIVEL, podeCriarNivel, podeEditarNivel } from '../../auth/permissoes';
 import { NIL_UUID } from '../../auth/unidade-atual.decorator';
+import { conferirPinLivre, travarEConferirPinLivre, type PinsComparados } from '../../auth/pin-da-empresa';
 import { CreateColaboradorDto } from './dto/create-colaborador.dto';
 import { nivelDoColaborador } from './nivel-do-colaborador';
 import { conferirVinculo } from './vinculo';
@@ -294,7 +295,12 @@ export class ColaboradorService {
     unidadeAtual?: string | null,
     ator?: Ator,
   ) {
-    const criado = await this.criarLinha(this.db, tenantId, dto, atorCategoria, unidadeAtual);
+    // O PIN é único por pessoa na empresa (A17, `auth/pin-da-empresa.ts`): o grosso das comparações sai aqui, fora da
+    // transação; a gravação vai numa transação que trava a empresa e confere de novo só o que mudou nesse meio.
+    const pinsVistos = dto.pin ? await conferirPinLivre(this.db, tenantId, dto.pin, null) : null;
+    const criado = pinsVistos
+      ? await this.db.transaction((tx) => this.criarLinha(tx, tenantId, dto, atorCategoria, unidadeAtual, pinsVistos))
+      : await this.criarLinha(this.db, tenantId, dto, atorCategoria, unidadeAtual);
     // Auditoria: colaborador criado.
     await this.auditoria.registrar({
       tenantId,
@@ -335,14 +341,15 @@ export class ColaboradorService {
     return criado;
   }
 
-  // A gravação do colaborador novo (sem a auditoria), pela conexão `conn` — o pool no `create`, o `tx` no
-  // `criarNaTransacao`.
+  // A gravação do colaborador novo (sem a auditoria), pela conexão `conn` — o pool no `create` (o `tx` dele quando há PIN),
+  // o `tx` no `criarNaTransacao`. Com PIN, `conn` é sempre uma transação: a trava do PIN único vale até o fim dela.
   private async criarLinha(
     conn: any,
     tenantId: string,
     dto: CreateColaboradorDto,
     atorCategoria: string,
     unidadeAtual?: string | null,
+    pinsVistos?: PinsComparados,
   ) {
     // O vínculo antes de tudo (frente 2 da contratação): diarista sai do cadastro novo; o intermitente pede o servidor da
     // loja na versão que conhece o valor (`colaborador/vinculo.ts`).
@@ -417,6 +424,10 @@ export class ColaboradorService {
         throw new BadRequestException('Informe um usuário (apelido) ou e-mail para o login por senha.');
       senhaHash = await bcrypt.hash(dto.senha, 12);
     }
+
+    // A última recusa, antes da 1ª gravação (V86): o PIN de outra pessoa da empresa → 409. Com a trava da empresa até o fim
+    // da transação, dois cadastros do mesmo PIN ao mesmo tempo não passam os dois (A17).
+    if (dto.pin) await travarEConferirPinLivre(conn, tenantId, dto.pin, null, pinsVistos);
 
     const [row] = await conn
       .insert(colaborador)
@@ -563,11 +574,22 @@ export class ColaboradorService {
       }
     }
 
-    const [row] = await this.db
-      .update(colaborador)
-      .set(patch)
-      .where(and(eq(colaborador.id, id), eq(colaborador.tenantId, tenantId)))
-      .returning(publicCols);
+    // O PIN é único por pessoa na empresa (A17, `auth/pin-da-empresa.ts`) — a última recusa, antes da 1ª gravação (V86): o
+    // grosso das comparações fora da transação; a gravação do PIN numa transação que trava a empresa e confere de novo só o
+    // que mudou nesse meio (dois salvamentos do mesmo PIN ao mesmo tempo não passam os dois).
+    const pinsVistos = dto.pin ? await conferirPinLivre(this.db, tenantId, dto.pin, id) : null;
+    const gravar = (conn: any) =>
+      conn
+        .update(colaborador)
+        .set(patch)
+        .where(and(eq(colaborador.id, id), eq(colaborador.tenantId, tenantId)))
+        .returning(publicCols);
+    const [row] = pinsVistos
+      ? await this.db.transaction(async (tx) => {
+          await travarEConferirPinLivre(tx, tenantId, dto.pin!, id, pinsVistos);
+          return gravar(tx);
+        })
+      : await gravar(this.db);
 
     // Substitui os vínculos de função quando o campo é enviado.
     if (dto.funcaoIds !== undefined || dto.funcaoId !== undefined) {
