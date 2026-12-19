@@ -4874,7 +4874,8 @@ export function testesDoMisterComPostgres(): void {
       // E o do pedido atrasado (P3, 25/11): também ao gerente, em "Na loja".
       // E os cinco do grupo "Marketing (Liame)" (PC11c, D-PC-44) no fim: ao presidente; o quinto também ao suporte da DMS.
       // E os três da frente 1 da contratação (18/12) no fim: ao gerente, em "Pessoas e ponto".
-      expect(tela.avisos).toHaveLength(25);
+      // E os dois lembretes do trabalho da C6 (18/12) no fim: ao presidente, desligados, em "Pessoas e ponto".
+      expect(tela.avisos).toHaveLength(27);
       expect(tela.avisos.slice(17, 22).map((a) => [a.tipo, a.grupo, a.regra.destinos])).toEqual([
         ['marketing_conta_desconectada', 'Marketing (Liame)', ['presidente']],
         ['marketing_publicacao_falhou', 'Marketing (Liame)', ['presidente']],
@@ -4886,6 +4887,9 @@ export function testesDoMisterComPostgres(): void {
         ['pre_entrevista_concluida', 'Pessoas e ponto', ['gerente'], true],
         ['candidato_quer_pessoa', 'Pessoas e ponto', ['gerente'], true],
         ['turno_em_aberto_repete', 'Pessoas e ponto', ['gerente'], true],
+        // C6 do AG0: os dois lembretes do trabalho, DESLIGADOS, ao presidente.
+        ['det_semanal', 'Pessoas e ponto', ['presidente'], false],
+        ['consignado_do_mes', 'Pessoas e ponto', ['presidente'], false],
       ]);
       // A tela, o KDS e o Atendimento não recebem marketing (o servidor recusa; D-PC-43).
       await expect(
@@ -16609,6 +16613,55 @@ export function testesDoMisterComPostgres(): void {
           if (feriadoId) await q(`delete from dia_especial where id = $1`, [feriadoId]);
           await q(`delete from mister_aviso_regra where tenant_id = $1 and tipo = 'feriado_chegando'`, [A]);
           await q(`delete from mister_aviso where tenant_id = $1 and tipo = 'feriado_chegando'`, [A]);
+        }
+      });
+
+      // C6 do AG0 (`mister-lembretes-do-trabalho.ts`): o DET da segunda e o consignado dos dias 10, 15 e 18 — nascem desligados;
+      // ligados, abrem na janela, o dia 15 lembra (o marco) e, fora da janela, fecham SEM "Resolvido".
+      it('C6: os lembretes do trabalho — desligados nada; ligados, o DET da segunda e o consignado abrem, lembram no dia 15 e fecham calados', async () => {
+        const tel = telefone();
+        await ligar('ana', tel);
+        await modulo(A, true);
+        const SEGUNDA = new Date('2026-12-14T09:30:00-03:00');
+        const DIA_15 = new Date('2026-12-15T09:30:00-03:00');
+        const DEPOIS = new Date('2026-12-19T09:30:00-03:00');
+        const doTeste = (ss: any[]) => ss.filter((s) => s.tipo === 'det_semanal' || s.tipo === 'consignado_do_mes').map((s) => `${s.tipo}|${s.chave}`);
+        const aviso = async (tipo: string) =>
+          (await q(`select situacao, entregas from mister_aviso where tenant_id = $1 and tipo = $2 order by aberto_em desc limit 1`, [A, tipo]))[0];
+        try {
+          // Desligados (o padrão): nada, nem na janela.
+          expect(doTeste(await avisos.situacoes([A], SEGUNDA))).toEqual([]);
+          await q(
+            `insert into mister_aviso_regra (tenant_id, tipo, ligado, destinos, parametro) values ($1, 'det_semanal', true, '{presidente}', null), ($1, 'consignado_do_mes', true, '{presidente}', null)`,
+            [A],
+          );
+          // 14/12 é segunda (e dia 14: o consignado também vale, marco 10); 15/12 só o consignado; 19/12, nenhum.
+          expect(doTeste(await avisos.situacoes([A], SEGUNDA)).sort()).toEqual(['consignado_do_mes|consignado:2026-12', 'det_semanal|det:2026-12-14']);
+          expect(doTeste(await avisos.situacoes([A], DEPOIS))).toEqual([]);
+
+          const doTel = (re: RegExp) => numero.enviadas.filter((m) => m.para === tel && re.test(m.texto));
+          numero.pedidos.length = 0;
+          await avisos.volta([A], SEGUNDA);
+          expect(await aviso('consignado_do_mes')).toMatchObject({ situacao: 'aberto' });
+          expect(await aviso('det_semanal')).toMatchObject({ situacao: 'aberto' });
+          const abriu = doTel(/^📅 Consignado dos empregados/);
+          expect(abriu).toHaveLength(1);
+          expect(abriu[0].texto).toContain('o repasse vence sexta, 18/12');
+          expect(doTel(/^📬 Olhe a caixa do fiscal do trabalho \(DET\)/)).toHaveLength(1);
+          // O dia 15 é lembrete do MESMO aviso do consignado (o marco), não outro; o DET não lembra (segue aberto na terça).
+          await avisos.volta([A], DIA_15);
+          expect(doTel(/^🔔 Lembrete: Consignado dos empregados/)).toHaveLength(1);
+          expect(doTel(/Lembrete: Olhe a caixa/)).toEqual([]);
+          expect((await q(`select count(*)::int as n from mister_aviso where tenant_id = $1 and tipo = 'consignado_do_mes'`, [A]))[0].n).toBe(1);
+          expect(await aviso('det_semanal')).toMatchObject({ situacao: 'aberto' });
+          // Fora da janela: fecham calados.
+          await avisos.volta([A], DEPOIS);
+          expect((await aviso('consignado_do_mes')).situacao).not.toBe('aberto');
+          expect((await aviso('det_semanal')).situacao).not.toBe('aberto');
+          expect(doTel(/Resolvido: (Consignado|Olhe a caixa)/)).toEqual([]);
+        } finally {
+          await q(`delete from mister_aviso_regra where tenant_id = $1 and tipo in ('det_semanal', 'consignado_do_mes')`, [A]);
+          await q(`delete from mister_aviso where tenant_id = $1 and tipo in ('det_semanal', 'consignado_do_mes')`, [A]);
         }
       });
 

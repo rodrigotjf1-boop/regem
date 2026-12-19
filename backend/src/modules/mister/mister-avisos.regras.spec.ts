@@ -108,6 +108,9 @@ describe('Mister — os avisos: o padrão aprovado em 14/11', () => {
       'pre_entrevista_concluida',
       'candidato_quer_pessoa',
       'turno_em_aberto_repete',
+      // C6 do AG0 (18/12): os dois lembretes do trabalho, ao presidente, DESLIGADOS, em "Pessoas e ponto".
+      'det_semanal',
+      'consignado_do_mes',
     ]);
     for (const t of ['pre_entrevista_concluida', 'candidato_quer_pessoa', 'turno_em_aberto_repete'])
       expect(TIPOS_DE_AVISO.find((x) => x.tipo === t)).toMatchObject({

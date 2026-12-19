@@ -1140,7 +1140,7 @@ export default function PdvPage() {
               <div className="flex flex-wrap items-center gap-x-4">
                 <label className="flex min-h-9 items-center gap-2 text-sm">
                   <input type="checkbox" checked={taxa} onChange={(e) => setTaxa(e.target.checked)} className="h-4 w-4 accent-primary" />
-                  Taxa de serviço 10%
+                  Taxa de serviço 10% <span className="text-muted-foreground">(opcional)</span>
                 </label>
                 {carrinho.length > 0 && (
                   <label className="flex min-h-9 items-center gap-2 text-sm" title="Atacado: o que passar do estoque vira encomenda para a data combinada.">

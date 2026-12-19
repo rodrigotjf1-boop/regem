@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useRef, useState } from 'react';
+import { cnpjComMascara } from '@/lib/br';
 import { localizacaoAtual } from '@/lib/geo';
 import type { Cardapio } from './use-cardapio';
 import { brl, Foto, Ic, type NomeIcone } from './partes';
@@ -64,6 +65,9 @@ export function InfoLoja({ c }: { c: Cardapio }) {
   const zap = String(loja.whatsapp ?? '').replace(/\D/g, '');
   const insta = String(loja.instagram ?? '').trim().replace(/^@/, '');
   const site = String(loja.site ?? '').trim();
+  // Quem vende (Decreto 7.962/2013, art. 2º, I): a razão social e o CNPJ. O servidor só manda CNPJ — nunca o CPF do dono.
+  const razaoSocial = String(loja.razaoSocial ?? '').trim();
+  const cnpj = loja.documento ? cnpjComMascara(String(loja.documento)) : '';
   return (
     <>
       <div className="p-dim" onClick={c.voltar} />
@@ -113,6 +117,16 @@ export function InfoLoja({ c }: { c: Cardapio }) {
                   .filter(Boolean)
                   .join(' · ')}
               </small>
+            </div>
+          </div>
+        )}
+        {(razaoSocial || cnpj) && (
+          <div className="c-card">
+            <Ic n="store" />
+            <div>
+              <b>Quem vende</b>
+              {razaoSocial && <small className="blk">{razaoSocial}</small>}
+              {cnpj && <small className="blk">CNPJ {cnpj}</small>}
             </div>
           </div>
         )}

@@ -115,6 +115,7 @@ import { FalhaDoEnvioDoMister, MisterNumeroService } from './mister-numero.servi
 import { MisterPropostasService } from './mister-propostas.service';
 import { pessoaVale } from './mister-vinculo.service';
 import { PontoService } from '../ponto/ponto.service';
+import { marcoDoConsignado, semanaDoDet, situacaoDoConsignado, situacaoDoDet } from './mister-lembretes-do-trabalho';
 import { FechamentoDoMes, botoesDoPontoDoMes, competenciaDoAviso, contadorDoAviso, finalDoWhatsapp, naJanelaDoPontoDoMes, nomeDoMes, nomeDoPdfDoPonto, textoDoPontoDoMes } from './mister-ponto-do-mes';
 import { ChatSemResposta, chatsDoIfoodSemResposta } from '../ponte-chat/chat-sem-resposta';
 import { FalhaDaIa, IaEmpresaService } from '../ia/ia-empresa.service';
@@ -177,6 +178,8 @@ const SEM_RESOLVIDO: string[] = [
   // A ficha que saiu de "Nova", o pedido de pessoa que a gerente respondeu (ou passou das 72 h) e o turno que virou vaga
   // não são um problema "resolvido": fecham calados.
   'pre_entrevista_concluida', 'candidato_quer_pessoa', 'turno_em_aberto_repete',
+  // C6: os lembretes do trabalho fecham pela data (não há o que "resolver" no Regem).
+  'det_semanal', 'consignado_do_mes',
 ];
 /** Pedido "esperando" para o aviso do servidor sem sinal: aceito ou por aceitar, das últimas 3 horas. */
 const PEDIDO_ESPERANDO_H = 3;
@@ -753,6 +756,35 @@ export class MisterAvisosService implements OnModuleInit {
     // 15) A contratação (frente 1, migs 580 e 581; protótipo `regem-contratacao-intermitente.html`): a pré-entrevista
     //     concluída, o candidato que pediu uma pessoa e o turno da Escala que segue sem ninguém.
     fora.push(...(await this.avisosDaContratacao(so, agora)));
+    // 16) Os dois lembretes do trabalho (C6 do AG0): a caixa do DET toda segunda e o repasse do consignado nos dias 10, 15 e
+    //     18. Nascem DESLIGADOS — só nas empresas que ligaram; fora da janela, fecham calados.
+    fora.push(...(await this.lembretesDoTrabalho(so, agora)));
+    return fora;
+  }
+
+  /** C6: o DET da semana e o consignado do mês, só nas empresas com o tipo ligado (`mister-lembretes-do-trabalho.ts`). */
+  private async lembretesDoTrabalho(so: (col: string) => ReturnType<typeof sql>, agora: Date): Promise<Situacao[]> {
+    const semana = semanaDoDet(agora);
+    const consignado = marcoDoConsignado(agora);
+    if (!semana && !consignado) return [];
+    let ligados: any[];
+    try {
+      ligados = linhas(
+        await this.db.execute(sql`
+          select r.tenant_id::text as "tenantId", r.tipo
+            from mister_aviso_regra r
+            join empresa emp on emp.id = r.tenant_id and emp.deleted_at is null
+           where r.tipo in ('det_semanal', 'consignado_do_mes') and r.ligado ${so('r.tenant_id')}`),
+      );
+    } catch (e: any) {
+      if (semTabela(e)) return [];
+      throw e;
+    }
+    const fora: Situacao[] = [];
+    for (const { tenantId, tipo } of ligados) {
+      if (tipo === 'det_semanal' && semana) fora.push(situacaoDoDet(String(tenantId), semana));
+      if (tipo === 'consignado_do_mes' && consignado) fora.push(situacaoDoConsignado(String(tenantId), consignado));
+    }
     return fora;
   }
 
