@@ -14,6 +14,8 @@ import { PontoGestao } from '@/components/ponto/ponto-gestao';
 import { AcessoSenhaCard } from '@/components/pessoas/acesso-senha-card';
 import { DesligamentoCard } from '@/components/pessoas/desligamento-card';
 import { FechamentoPontoCard } from '@/components/pessoas/fechamento-ponto-card';
+import { PontoOficial } from '@/components/ponto-oficial/ponto-oficial';
+import { juntarNomes, temListas, type SituacaoDoPonto } from '@/lib/ponto-oficial';
 
 const AJUSTE_LABEL: Record<string, string> = {
   abono: 'Abono',
@@ -56,6 +58,11 @@ export default function PessoasPage() {
   const [fim, setFim] = useState(() => hojeSP());
   const [espelho, setEspelho] = useState<any | null>(null);
   const [gestaoOpen, setGestaoOpen] = useState(false);
+  // O ponto oficial pela Secullum (fase P1, PS-1): o cartão no alto conta a situação — com a Secullum ligada nas lojas da tela,
+  // a faixa do ponto de gestão diz onde está o ponto oficial.
+  const [pontoOficial, setPontoOficial] = useState<SituacaoDoPonto | null>(null);
+  const lojasDaSecullum =
+    pontoOficial && temListas(pontoOficial.estado) && pontoOficial.lojas.length ? juntarNomes(pontoOficial.lojas.map((l) => l.nome)) : null;
 
   const autorizado =
     cat === 'presidente' || cat === 'gerente' || cat === 'supervisao';
@@ -119,6 +126,11 @@ export default function PessoasPage() {
         </Card>
       ) : (
         <>
+          {podeGerir && (
+            <div className="mb-4">
+              <PontoOficial ehPresidente={cat === 'presidente'} aoMudarSituacao={setPontoOficial} />
+            </div>
+          )}
           <div className="mb-4">
             <FechamentoPontoCard
               onAbrirColaborador={(id, nome) => abrirEspelho(id, nome)}
@@ -130,11 +142,21 @@ export default function PessoasPage() {
               <DesligamentoCard />
             </div>
           )}
-          <div className="mb-4 rounded-lg border border-warn/30 bg-warn/10 px-4 py-2.5 text-xs text-warn">
-            ⚠️ Ponto de <strong>gestão de jornada</strong> (lógica da Portaria
-            671, registro imutável com NSR). Não substitui um REP-P homologado
-            (AFD/AEJ + certificação) — no backlog.
-          </div>
+          {lojasDaSecullum ? (
+            <div role="note" className="mb-4 rounded-lg border border-ok/40 bg-ok/10 px-4 py-2.5 text-sm text-foreground">
+              <strong className="block">
+                O ponto oficial {pontoOficial!.lojas.length > 1 ? `das lojas ${lojasDaSecullum}` : `da loja ${lojasDaSecullum}`} é o da Secullum
+              </strong>
+              A prévia lida da Secullum fica no alto, em “Ponto”. Abaixo, o ponto do terminal do Regem: o que ele marcou antes da Secullum
+              continua guardado.
+            </div>
+          ) : (
+            <div className="mb-4 rounded-lg border border-warn/30 bg-warn/10 px-4 py-2.5 text-xs text-warn">
+              ⚠️ Ponto de <strong>gestão de jornada</strong> (lógica da Portaria
+              671, registro imutável com NSR). Não substitui um REP-P homologado
+              (AFD/AEJ + certificação) — no backlog.
+            </div>
+          )}
 
           {erro && <p className="mb-4 text-destructive">{erro}</p>}
 
