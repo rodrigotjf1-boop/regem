@@ -95,7 +95,11 @@ export type TipoDeAviso =
   // CLT"): a pré-entrevista concluída, o candidato que pediu uma pessoa e o turno da Escala que se repete sem ninguém.
   | 'pre_entrevista_concluida'
   | 'candidato_quer_pessoa'
-  | 'turno_em_aberto_repete';
+  | 'turno_em_aberto_repete'
+  // C6 do AG0 (`mister-lembretes-do-trabalho.ts`): a caixa do fiscal do trabalho (DET) toda segunda e o repasse do consignado
+  // dos empregados nos dias 10, 15 e 18 — os dois nascem DESLIGADOS, em "Pessoas e ponto".
+  | 'det_semanal'
+  | 'consignado_do_mes';
 
 export interface RegraDoAviso {
   ligado: boolean;
@@ -351,6 +355,26 @@ export const TIPOS_DE_AVISO: TipoDoAviso[] = [
     titulo: 'Turno em aberto que se repete',
     descricao: 'Um turno da Escala ficou sem ninguém por semanas seguidas. Dá para abrir uma vaga CLT pela Escala.',
     padrao: regra(['gerente']),
+    jaFunciona: true,
+  },
+  // C6 do AG0 (`mister-lembretes-do-trabalho.ts`; levantamento do hub, 4.40 e 4.16): só a data, sem dado novo. Nascem
+  // DESLIGADOS (custo mínimo: fora das 24 horas vão pelo modelo pago da Meta). Texto fixo ("Pessoas e ponto" não é escrito).
+  {
+    tipo: 'det_semanal',
+    grupo: 'Pessoas e ponto',
+    titulo: 'Caixa do fiscal do trabalho (DET)',
+    descricao:
+      'Toda segunda-feira, às 9:00 da loja, lembra de olhar a caixa do Domicílio Eletrônico Trabalhista no gov.br: o que chega lá vale como lido em 15 dias, mesmo sem abrir. O Regem não abre a caixa, só lembra. Sem custo de IA. Fora das 24 horas, vai pelo modelo de utilidade da Meta, pago como os outros avisos do Mister.',
+    padrao: regra(['presidente'], { ligado: false }),
+    jaFunciona: true,
+  },
+  {
+    tipo: 'consignado_do_mes',
+    grupo: 'Pessoas e ponto',
+    titulo: 'Repasse do consignado dos empregados',
+    descricao:
+      'Nos dias 10, 15 e 18, às 9:00 da loja, lembra de conferir no Portal Emprega Brasil se algum empregado tem o empréstimo consignado: a parcela descontada na folha é paga na guia do FGTS Digital até o dia 20 (antes, se não for dia útil). Sem custo de IA. Fora das 24 horas, vai pelo modelo de utilidade da Meta, pago como os outros avisos do Mister.',
+    padrao: regra(['presidente'], { ligado: false }),
     jaFunciona: true,
   },
 ];
@@ -1534,6 +1558,9 @@ const EMOJI_DO_AVISO: Record<string, string> = {
   pre_entrevista_concluida: '📝',
   candidato_quer_pessoa: '🙋',
   turno_em_aberto_repete: '📅',
+  // C6 do AG0: os dois lembretes do trabalho.
+  det_semanal: '📬',
+  consignado_do_mes: '📅',
 };
 
 /** A mensagem do lembrete (o aviso continua aberto e chegou a outro marco, como o certificado a 7 dias). */

@@ -35,7 +35,7 @@ export const SUGESTOES_DOCUMENTO: Record<string, SugestaoDocumento[]> = {
         '',
         '• Higiene das mãos: lavar por 20s ao iniciar, após o banheiro e ao trocar de tarefa.',
         '• Evitar contaminação cruzada: separar cru de cozido; usar tábuas e utensílios distintos.',
-        '• Controle de temperatura: refrigerados ≤ 5 °C, congelados ≤ -12 °C, cocção adequada.',
+        '• Controle de temperatura: refrigerados ≤ 5 °C, congelados ≤ -18 °C (no recebimento, até -12 °C), cocção adequada.',
         '• Armazenamento: FEFO, produtos etiquetados com data e validade.',
         '• Uniforme e EPIs conforme a função.',
         '',

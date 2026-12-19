@@ -16,7 +16,8 @@ export const SUGESTOES_CHECKLIST: Record<string, SugestaoChecklist[]> = {
         },
         {
           descricao: 'Conferir temperatura de geladeiras e câmaras',
-          procedimento: 'Refrigerados ≤ 5 °C e congelados ≤ -12 °C; registrar na planilha.',
+          // Guardar congelado é a -18 °C ou menos (Anvisa, RDC 216/2004, 4.8.15); os -12 °C valem só para receber.
+          procedimento: 'Refrigerados ≤ 5 °C e congelados ≤ -18 °C; registrar na planilha.',
         },
         {
           descricao: 'Checar validades e FEFO',

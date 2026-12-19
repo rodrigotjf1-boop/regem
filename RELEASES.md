@@ -27,6 +27,14 @@
   `admissao_documento`, `admissao_evento`, `contrato_envelope` e as `esocial_*`) são `@cloud-only` e entram no `SO_NUVEM` do
   `backend/edge/sync-daemon.mjs` (V21 — por isso o `.exe`); os módulos `AdmissaoModule`, `ContratoModule` e `EsocialModule`
   ficam fora do servidor da loja (`edge-manifest.ts`). Sem efeito na loja até o presidente ligar o módulo.
+- **Consertos pequenos da C6 (18/12; sem migration) — depois do `.exe` 1.30.21; vale na nuvem com o deploy do merge; na
+  loja, com o próximo `.zip`.** O cardápio on-line mostra "Quem vende" (a razão social e o CNPJ) em "Informações da loja", e
+  a resposta pública do cardápio passa a mandar só CNPJ no `documento` (nunca CPF) com a `razaoSocial` ao lado
+  (`identidade-da-loja.ts`: a configuração fiscal da loja, a da empresa, o documento do cardápio). "(opcional)" ao lado da
+  taxa de serviço de 10% na comanda e no caixa. Os modelos de POP de controle de pragas e de higienização da caixa-d'água, e
+  −18 °C para o congelado guardado (−12 °C fica só no recebimento) nas sugestões de checklist e de documento. Dois avisos
+  novos do Mister em "Pessoas e ponto", desligados de fábrica: a caixa do fiscal do trabalho (DET) toda segunda e o repasse
+  do consignado dos empregados nos dias 10, 15 e 18 (`mister-lembretes-do-trabalho.ts`).
 
 - **Os cabeçalhos de segurança da tela e a política completa em "só relatar" (18/12; mig 587, só nuvem) — depois do `.exe`
   1.30.21; vale na nuvem com o deploy do merge; na loja, com o próximo `.zip` (só os cabeçalhos que valem já).** Toda página,
