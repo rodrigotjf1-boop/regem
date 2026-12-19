@@ -3,6 +3,14 @@
 Versão 1 · 15/12/2026 · decisões D-AG-80 a D-AG-85 aprovadas pelo dono em 16/12/2026, com as recomendadas; as perguntas à
 Secullum esperam o envio pelo dono
 
+Versão 1.1 · 19/12/2026 · a decisão do dono (a Secullum com o relógio que a loja já tem, seção 0A), o Blue da Portaria 1510
+conferido pelas fontes oficiais, a PS-12 (a recomendada, para o dono aprovar) e o servidor da fase P1 no ramo (seção 14)
+
+Versão 1.2 · 19/12/2026 · o protótipo da P1 (`mockups/regem-ponto-secullum.html`) APROVADO pelo dono com as recomendadas,
+PS-1 a PS-12 (também a PS-12) — "2 aprovado"; as telas da P1 no ramo `feat/ponto-secullum-telas` (o cartão, a ligação, o
+Ponto, as Pessoas na Secullum e o Console); a parte 2 do servidor (PS-4, PS-5 e PS-11) no fim deste plano, e as telas
+dela no mesmo ramo das telas (o terminal e o "Meu ponto" com o aviso, e as marcações não gravadas na gestão)
+
 > Versão 2.1 do plano dos agentes da DMS (decisões D-AG-80 a D-AG-85, mesma numeração). Público: a DMS. Os termos técnicos
 > (API, NSR, AFD, AEJ, REP-P) ficam aqui de propósito; o que a loja vê está na seção 8, em linguagem de dono. Fontes lidas em
 > 15/12/2026, na lista do fim. [confirmar] = sem fonte confiável; [proposta] = sugestão nossa; exemplo inventado leva
@@ -20,6 +28,32 @@ lembrou três coisas, a conferir: tem API, custa cerca de R$ 6,50 por colaborado
   o registro no atestado técnico e no comprovante (18/10/2026); o número não é público [S9] [confirmar].
 
 **Em uma frase:** a batida nasce num coletor da Secullum; o Regem lê e mostra, e o Mister conta. A lei fica com a Secullum.
+
+## 0A. A decisão do dono (19/12/2026)
+
+"Vamos de Secullum e usar o equipamento que já temos." É o "pode" da fase P1 (só o servidor; as telas esperam o protótipo
+`mockups/regem-ponto-secullum.html`).
+
+- **O relógio:** o da loja-piloto é um RW Tech com a etiqueta "REP BLUE BioProx-C" (fabricado pela Enterplak, pela foto do
+  dono). A RW Tech está na lista da Secullum: o Blue (Portaria 1510) e o Blue 671 (Portaria 671), os dois REP-C, ligados
+  por USB ou pela rede (TCP/IP, porta 1001) e lidos pelo Agente de Comunicação da Secullum num computador da loja com
+  Windows sempre ligado (Secullum, perguntas frequentes nº 39). O Regem só lê da Secullum.
+- **Hoje a loja usa o EzPoint Web.** A troca para a Secullum tem duas dúvidas com o dono: a data de corte e o histórico que
+  fica no EzPoint (o AFD, o AEJ e os espelhos dos meses antigos, pelo prazo legal).
+- **O Blue da Portaria 1510 continua valendo.** A Portaria 671, art. 96: os modelos certificados pela 1510 "poderão
+  continuar a ser fabricados, bem como utilizados pelos empregadores" [L1; o texto também está citado na FAQ da Portaria
+  671 da Senior]. Nas Perguntas e Respostas do Ministério (atualizadas em 28/04/2025) [L2]: a pergunta 10 diz que o art. 96
+  vale para a fabricação; a 11, que o REP-C antigo continua gerando o AFD no leiaute da época (art. 96, § 1º). Duas
+  condições:
+  - **o Atestado Técnico e Termo de Responsabilidade do REP-C fica com a loja** (art. 89, § 4º; L2, pergunta 7) — a loja
+    confere se tem o do relógio dela;
+  - **o fuso é da Secullum:** o AFD da 1510 não traz o fuso, e quem o põe no AEJ é o programa de tratamento (L2, pergunta
+    53) [confirmar com a Secullum].
+- **O PIS:** o AFD da 1510 grava o PIS em cada marcação [confirmar se o Blue aceita a pessoa pelo CPF], e a Secullum exige o
+  PIS do funcionário na empresa com equipamento REP-A ou REP-C, salvo o ajuste "Desativar validação e obrigatoriedade de Nº
+  PIS/PASEP" [S6]. Na loja com o relógio da 1510, o funcionário precisa do PIS na Secullum; o casamento Regem ↔ Secullum
+  continua pelo CPF. O tipo do relógio de cada loja é informado pelo presidente ao ligar (seção 14), e a contratação o lê
+  para pedir o PIS só no REP-C da 1510.
 
 ## 1. O que a Portaria 671 pede
 
@@ -103,6 +137,8 @@ virar REP-P sozinho (Jeito D) fica fora. *A outra:* o terminal do Regem manda a 
   na marcação feita sem internet e processada depois (pergunta 13), o Regem relê uma janela para trás e casa pelo id.
 - **O dia sai das marcações.** Quem bateu, os atrasos e as faltas do dia saem da leitura das marcações, e o Regem faz a
   conta contra a escala.
+- **As horas e o pagamento saem do cartão tratado** (PS-12, seção 14): o cartão do dia com o ajuste do gerente na Secullum
+  e o cálculo dela; a marcação bruta só diz quem bateu e alimenta os avisos.
 - **Os totais por pessoa e por mês** saem do cálculo da Secullum: uma pessoa e até um mês por chamada, 100 chamadas por hora
   para o banco inteiro, que pode juntar várias lojas [S5, S6]. O cálculo entra numa fila, uma pessoa por vez, no fechamento
   do mês; o resultado fica guardado, e o Mister lê a cópia. Pergunta do Mister nunca vira chamada à Secullum. Uma rede de 3
@@ -116,8 +152,8 @@ virar REP-P sozinho (Jeito D) fica fora. *A outra:* o terminal do Regem manda a 
 | No Regem | Na Secullum | Quando |
 | --- | --- | --- |
 | Empresa | Banco da Conta Secullum [confirmar se uma rede usa um banco só] | P1 |
-| Loja | Empresa (chave: o documento; marca o uso de REP-P) | P1 |
-| Colaborador | Funcionário (CPF, PIS ou número da folha), casado pelo CPF | P1 |
+| Loja | Empresa (chave: o documento; marca o uso de REP-P ou REP-C) | P1 |
+| Colaborador | Funcionário (CPF, PIS ou número da folha), casado pelo CPF; com o REP-C da 1510, o PIS na Secullum (seção 0A) | P1 |
 | Entrada, saída do intervalo, volta e saída | Colunas Entrada1 a Saida5 (até 5 pares) | P1, só leitura |
 | Espelho gerencial | `Calcular` e `Calcular/SomenteTotais` | P1, só leitura |
 | Escala e turno | Horário (número) [confirmar a gravação e a escala variável] | depois das respostas |
@@ -138,7 +174,8 @@ outra:* sem CPF, o que não serve: a Secullum identifica a pessoa por CPF ou PIS
 - **Base legal** (art. 7º): a obrigação legal do ponto ou a execução do contrato de trabalho [confirmar com o advogado].
 - **Papéis:** a loja é a controladora; a DMS e a Secullum tratam em nome dela, com contrato de tratamento com a Secullum
   (CPF, foto, localização; L1, art. 101; pergunta 15). A Política de Privacidade do Regem descreve o envio à Secullum.
-- O CPF entra por migration (a próxima livre na `origin/main`).
+- O CPF já está no cadastro: `colaborador_dados_pessoais.cpf` (migration 576, só na nuvem; 11 dígitos, dígito conferido no
+  serviço, único por empresa). O casamento com a Secullum lê essa coluna, sem coluna nova.
 
 ## 7. A credencial (D-AG-83)
 
@@ -267,6 +304,88 @@ desfecho, sem marcar duas vezes.
 9. **Dados pessoais:** CPF, foto e localização vão à Secullum; o contrato de tratamento vem antes (pergunta 15).
 10. **Preço sem tabela pública:** sem a resposta por escrito, a loja não sabe quanto vai pagar (perguntas 1 e 2).
 
+## 14. O servidor da fase P1 (ramo `feat/ponto-secullum-p1`, 19/12/2026)
+
+Só o servidor; as telas esperam o protótipo aprovado. Segue a PS-2 e da PS-6 à PS-10 do protótipo.
+
+- **Migration 588, só nuvem:** dez tabelas `secullum_*` — a ligação, as lojas, as pessoas, as marcações, os cartões, os
+  dias lidos, as leituras, o cálculo, a fila do cálculo e as chamadas —, todas em `SO_NUVEM` no `backend/edge/sync-daemon.mjs`
+  (a mudança do daemon pede o `.exe` no próximo corte).
+- **A ligação, só do presidente (PS-2):** `POST /api/v1/ponto-oficial/ligacao` (o e-mail e a senha do usuário da Secullum;
+  com um banco só, já devolve as lojas), `ligacao/banco`, `ligacao/lojas`, `ligacao/religar` e `ligacao/desligar`, e
+  `GET ligacao/lojas`. O CNPJ de cada loja casa com a empresa da Secullum no servidor. A loja que passa a usar o ponto
+  oficial pede o "ciente" de que o terminal do Regem para de marcar nela; o bloqueio do terminal é a PS-4, na parte 2. A
+  recusa da Secullum não grava nada. A senha fica cifrada, nunca volta numa resposta e nunca vai à auditoria.
+- **A leitura (PS-6):** a rotina roda a cada minuto, e cada empresa lê na hora gravada em `proxima_leitura_em`: em 5
+  minutos com a loja aberta, em 30 com ela fechada. As batidas vêm pelo cursor, em páginas de 5.000, relendo os últimos 200
+  Ids, com uma linha por Id: a página relida não dobra nenhuma batida. Os cartões de ontem e de hoje são relidos a cada 15
+  minutos. Depois das 2 h da loja, a noite pede o cálculo do mês de cada pessoa e relê os cartões do mês. A senha recusada
+  vira "Precisa religar" na hora, com uma tentativa a cada 30 minutos, e a leitura fica suspensa na 3ª recusa.
+- **A fila do cálculo (PS-7):** o teto de 100 chamadas por hora é por banco. A vaga é reservada antes de cada chamada, com
+  uma trava por banco. Sem vaga, a fila espera sem marcar nada; a pendência que falha 8 vezes desiste, e o console conta.
+- **As consultas, do presidente e do gerente (o gerente vê só a loja dele):** `GET /api/v1/ponto-oficial/situacao`, `hoje`,
+  `mes?competencia=AAAA-MM` (com `colaboradorId`, os dias da pessoa) e `pessoas`. O CPF sai sempre mascarado (PS-9). Sem
+  leitura recente, a pessoa aparece "sem leitura", nunca "não bateu", e a falta só conta no dia que a Secullum respondeu. A
+  prévia tolera 5 minutos por batida e 10 no dia (PS-8).
+- **O console:** `GET /api/v1/distribuicao/ponto-oficial`, para a Diretoria e o Técnico. Mostra cada empresa só em contagens,
+  sem e-mail, nome nem CPF (PS-10).
+
+**O contrato para a contratação:** está em `backend/src/common/ponto-oficial-leitura.ts`. O módulo do ponto é `@Global` e
+entrega `PONTO_OFICIAL_LEITURA`. Quem roda sem o módulo usa `PONTO_SEM_RELOGIO`, que responde "sem relógio".
+
+```ts
+tipoDoRelogioDaLoja(tenantId, unidadeId): Promise<'rep_c_1510' | 'rep_c_671' | 'rep_p' | 'rep_a' | null>
+funcionarioNaSecullum(tenantId, unidadeId, cpf): Promise<{ existe: boolean; lidoEm: Date | null }>
+```
+
+O `cartaoDoDia` fica no `PontoOficialLeituraService`, fora da interface; a fase 8 da contratação o acrescenta:
+
+```ts
+cartaoDoDia(tenantId, colaboradorId, dataDoTurno): Promise<{
+  situacao: 'lido' | 'incompleto' | 'sem_batida' | 'nao_lido';
+  lidoEm: Date | null;
+  batidas: Array<{ tipo: 'entrada' | 'saida_intervalo' | 'volta' | 'saida'; instante: string }>; // ISO com o fuso da loja
+  horas: { normais: number; noturnas: number; extras: number } | null; // minutos inteiros, do cálculo da Secullum
+}>
+```
+
+- `existe` não conta quem saiu da Secullum antes de hoje.
+- `horas` é nulo sem o cálculo daquele dia, ou com o cartão mudado depois do cálculo.
+- O CPF inválido recusa com 400; o colaborador de outra empresa, com 404.
+
+**PS-12 · as horas e o pagamento saem do cartão tratado** (recomendada, para o dono aprovar). A conta do dia usa o cartão
+como a Secullum o mostra depois do ajuste do gerente; isso vale para as horas e o pagamento, também os do intermitente. As
+horas normais, noturnas e extras vêm do cálculo da Secullum para aquele dia. A batida como chegou do relógio só diz quem
+bateu e alimenta os avisos. Cada batida sai com o fuso da loja e no dia do turno: a saída depois da meia-noite fica no dia
+em que o turno começou. *A outra:* fazer a conta pela batida do relógio; sem o ajuste do gerente, a conta sai diferente da
+Secullum.
+
+**A confirmar:**
+
+1. A hora noturna do cálculo da Secullum: já vem reduzida (52 minutos e 30 segundos) ou em minutos de relógio [confirmar
+   com a Secullum].
+2. O 404 da Secullum hoje vale como recusa do pedido [confirmar].
+3. A validade do token: o manual não diz; sem o `expires_in`, o Regem supõe 1 hora [confirmar].
+4. As rotas do ponto não pedem o módulo "Terminal de Ponto" ligado [confirmar com o dono].
+5. Como a Secullum marca o dia do cartão no turno que passa da meia-noite, o ajuste de troca de dia [confirmar com a
+   Secullum].
+6. O fuso no AEJ: o AFD da 1510 não traz o fuso, e quem o põe é a Secullum (seção 0A) [confirmar com a Secullum].
+7. Se o Blue da 1510 aceita a pessoa pelo CPF ou só pelo PIS (seção 0A) [confirmar].
+
+**Os testes:**
+
+- `regras.spec.ts`: as regras puras — o tipo de cada batida, o turno da madrugada, a tolerância e as horas por grupo.
+- `ponto-oficial-pg.spec.ts`: Postgres de verdade e uma Secullum falsa local. Cobre a recusa sem gravar e a página relida
+  sem dobrar; o teto de 100 por hora na corrida e na fila; "não li" ≠ "não bateu"; duas empresas separadas; as 3 recusas e o
+  religar; o desligar; o CPF mascarado e a senha que nunca sai.
+
+**Fica para a parte 2:**
+
+- A PS-4: o terminal e o "Meu ponto" param nas lojas da Secullum.
+- A PS-5: ao desligar, o presidente escolhe o terminal.
+- As telas e a PS-11 (os avisos de ponto do Mister).
+- O `.exe` pela mudança do `sync-daemon.mjs`.
+
 ## Fontes (lidas em 15/12/2026)
 
 - **L1** Portaria MTP nº 671/2021, compilada em 08/12/2026:
@@ -299,3 +418,240 @@ desfecho, sem marcar duas vezes.
 - **A3** <https://neofeed.com.br/negocios/totvs-faz-ma-de-r-380-milhoes-e-reforca-seu-curriculo-na-area-de-rh/> · **A4**
   <https://solides.com.br/produtos/controle-de-ponto-digital/> e <https://solides.com.br/modulos-gratuitos/> · **A5** <https://documenter.gw.postman.com/view/metadata/RWMCvVxN> e
   <https://www.b2bstack.com.br/compare/ponto-secullum-web-vs-pontomais>
+
+## 15. Parte 2 — PS-4, PS-5 e PS-11 (ramo `feat/ponto-secullum-p1`, 19/12/2026)
+
+O dono aprovou o protótipo com as PS-1 a PS-12 recomendadas em 19/12/2026. Esta parte é só o servidor; as telas são feitas em
+outra pasta, sobre este contrato.
+
+**A marca que desce para a loja (PS-4).** A migration 588 é toda só da nuvem, e o servidor da loja precisa saber, sem internet,
+que a loja bate o ponto na Secullum. Por isso a marca mora numa tabela que JÁ desce: a linha `modulo = 'ponto_oficial'` de
+`modulo_ativacao` (`sync-config`: 'desce'; `sync-daemon`: VOLTA_DA_NUVEM; só a nuvem escreve). Assim nenhuma tabela nova chega à
+loja e não há migration nova para ela (V1, V21, V53). Os estados:
+
+- `ativo = true`: a loja bate o ponto na Secullum desde `updated_at`, que é o mesmo instante do `ligada_em` e do período.
+- `ativo = false`: a loja saiu com "continua sem marcar" (PS-5).
+- Sem a linha: normal.
+
+A chave fica fora da lista dos módulos. A tela de módulos não a mostra (`estado()` filtra) e o `POST /modulos` a recusa com
+"Módulo inválido.". A leitura é só por `common/ponto-na-secullum.ts`; o `ativo()` dos módulos nunca a lê.
+
+**As portas (PS-4), na nuvem e no servidor da loja:**
+
+- `POST /api/v1/ponto/marcar` (terminal, web e app) confere a loja em uso e a loja do corpo (`unidadeId`, a do terminal). A
+  recusa vem antes do módulo do terminal: 409 com o corpo `{ code, message, desde }`.
+  - Loja na Secullum: `code: 'PONTO_NA_SECULLUM'`, `message: 'O ponto desta loja é batido no relógio da Secullum.'`.
+  - Loja que saiu com o ponto desligado: `code: 'PONTO_DO_REGEM_DESLIGADO'`, `message: 'O ponto do Regem está desligado nesta
+    loja desde que ela saiu da Secullum. O presidente religa o Terminal de Ponto em Visão C&O › Módulos do produto.'`.
+- `POST /api/v1/ponto/marcacao-manual` (a gestão e o Mister): a hora informada a partir da ligação é 409 `PONTO_NA_SECULLUM`, com
+  a frase "O ponto desta loja é batido no relógio da Secullum: a marcação esquecida se inclui na Secullum, com o motivo.". Na
+  nuvem, o mesmo vale dentro de um período antigo (`secullum_loja_periodo`). A hora de antes da ligação entra.
+
+**A fila sem internet (PS-4).** O servidor da loja que gravou marcações antes de a marca descer manda-as pelo envio de sempre.
+Na nuvem, o `push` de `ponto_marcacao` confere cada linha contra os períodos da loja (`secullum_loja_periodo`, mig 588):
+
+- A hora do aparelho é corrigida pela hora da nuvem: `corrigida = marcado_em − desvio`. O desvio sai da hora da assinatura do
+  envio (`ts`), só com a assinatura e a sequência conferidas, limitado a 15 minutos. Envio sem assinatura conta desvio 0.
+- Dentro de um período, a marcação NÃO entra em `ponto_marcacao`. Vai para `ponto_marcacao_recusada` (mig 588, só nuvem; sem a
+  foto; o id é o da loja), com o motivo `ponto_na_secullum`, o desvio e o início do período.
+- A loja recebe no resultado do envio `{ recusadas, codigo: 'PONTO_NA_SECULLUM' }` (aditivo; o daemon ignora o que não conhece) e
+  a nuvem registra no log.
+- O reenvio não duplica (`on conflict (id) do nothing`). A conferência do envio por id (`/sync/conferir-envio`) conta a recusada
+  como entregue, senão a descarga da reinstalação a reenviaria para sempre.
+- A marcação feita antes da ligação entra como sempre.
+
+No servidor da loja, a marcação que ele gravou nessa janela aparece como "não gravada" pela mesma régua: feita numa loja com a
+marca ligada, com a hora corrigida pelo desvio que o daemon mede (`sync_state.relogio_desvio_s`), igual ou depois do `desde`.
+
+**O que as telas leem (o contrato):**
+
+| Onde | Rota | Campos |
+|---|---|---|
+| Terminal de ponto, antes de marcar | a resposta do `POST /api/v1/auth/pin`, a leitura que ele já faz (a sessão do PIN só abre a marcação e a foto) — da loja do terminal | `pontoNaSecullum` (boolean ou null = não leu), `pontoNaSecullumDesde` (ISO ou null), `pontoDoRegemDesligado`, `codigoDoPonto`, `fraseDoPonto`, `marcacoesNaoGravadas` (as da pessoa, 7 dias: `{ id, colaboradorId, unidadeId, tipo, marcadoEm, desde }`), `marcacoesNaoGravadasLidas` |
+| "Meu ponto" | `GET /api/v1/ponto/situacao` (nova; a loja em uso) | `unidadeId`, `pontoNaSecullum`, `pontoNaSecullumDesde`, `pontoDoRegemDesligado`, `codigo`, `frase`, `marcacoesNaoGravadas`, `marcacoesNaoGravadasLidas` |
+| Menu (PS-3) | `GET /api/v1/modulos/meus` | `ponto_oficial`: a loja da pessoa bate o ponto na Secullum; para o presidente sem loja fixa, alguma loja da empresa |
+| Gerenciamento de ponto | `GET /api/v1/ponto-oficial/situacao` | `naoGravadas`: quantas foram recusadas em 30 dias, na loja em uso |
+| Gerenciamento de ponto | `GET /api/v1/ponto-oficial/marcacoes-nao-gravadas` (nova; presidente e gerente, a loja em uso) | `{ total, maisDeCem, itens: [{ id, colaboradorId, nome, unidadeId, loja, tipo, origem, marcadoEm, dia, desde, recusadaEm, batidasNaSecullum }] }` — `batidasNaSecullum` são as batidas da pessoa no dia (HH:MM); nulo = sem a Secullum ligada, ou a pessoa sem CPF ou fora dela. O CPF nunca sai |
+
+O terminal não tem leitura própria antes do PIN (o pareamento guarda só a loja). A tela de descanso pode guardar o último
+`pontoNaSecullum` que o PIN trouxe e deixar o PIN à mão: o próximo PIN atualiza.
+
+**PS-5 — ao desligar, o presidente escolhe o terminal.**
+
+- `POST /api/v1/ponto-oficial/ligacao/desligar` passa a exigir `{ terminalVoltaAMarcar: boolean }`. Sem ele, 400 "Diga o que
+  acontece com o terminal de ponto do Regem nas lojas que saem da Secullum: "terminalVoltaAMarcar" (true ou false). Nada foi
+  gravado."; com outro valor, 400 'Informe "terminalVoltaAMarcar" (true ou false).'.
+- A resposta: `{ estado: 'desligado', terminalVoltaAMarcar, lojas, terminalDesligadoNa: 'rede' | 'lojas' | null }`.
+- Desligar tira as lojas do ponto oficial (o uso, o `ligada_em` e o período). Ligar de novo pede as lojas e o "ciente" outra vez.
+- `true` (volta a marcar): a marca sai. O terminal segue o módulo Terminal de Ponto como estava.
+- `false` (continua sem marcar, o recomendado):
+  - A marca fica desligada e o Terminal de Ponto é desligado nessas lojas: por loja, ou na rede quando a empresa tem uma loja
+    só. A tela de módulos, com uma loja só, mostra só a rede; por isso a exceção da loja sai.
+  - O desligado entra na trilha dos módulos (`modulo_desativado`, motivo `saiu_da_secullum`).
+  - O caminho que já existe para religar é **Visão C&O › Módulos do produto › Terminal de Ponto** (a rede, ou "Exceções por loja"
+    com mais de uma loja). Ligar o Terminal de Ponto tira a marca das lojas em que ele ficou ligado de fato (a mesma precedência
+    do `ativo`), e a auditoria leva `pontoDoRegemReligado`.
+- `POST /api/v1/ponto-oficial/ligacao/lojas`: cada loja pode levar `terminalVoltaAMarcar`. A loja desmarcada sai com essa
+  escolha; sem ela, o recomendado (continua sem marcar).
+
+**PS-11 — o aviso de ponto esquecido do Mister nas lojas da Secullum.**
+
+- A escala dessas lojas conta as batidas da CÓPIA lida da Secullum, pelo `PontoOficialLeituraService.batidasNasJanelas`, numa
+  janela de 3 h antes a 6 h depois do turno. Nenhuma chamada à Secullum.
+- Alguma batida conta como entrada; um número par de batidas, como saída (o "saiu" da consulta de hoje).
+- A falta só abre com a leitura das batidas que deu certo DEPOIS do momento que ela cobre (`leituraCobreAFalta`): "não li" nunca
+  vira "esqueceu". A pessoa sem CPF ou fora da Secullum fica de fora.
+- O módulo do terminal não conta nessas lojas, e o texto diz "O ajuste é na Secullum, com o motivo.".
+- O aviso do fechamento do mês (`ponto_do_mes`): ver a parte 3, abaixo.
+
+**Migration 588 (só nuvem), parte 2:** `secullum_loja_periodo` (um período aberto por loja, índice único) e
+`ponto_marcacao_recusada`. As duas entram em SO_NUVEM no `sync-daemon.mjs`, e a conferência no mesmo Run passa a contar 12
+tabelas e 11 índices. Nenhuma tabela nem coluna nova no servidor da loja.
+
+**Pede `.zip` e `.exe`:**
+
+- O `.zip`: o servidor da loja roda o `PontoService`, o `AuthService` e o `ModuloService` novos (a trava sem internet, a resposta
+  do PIN e o `/modulos/meus`).
+- O `.exe`: o `sync-daemon.mjs` mudou (SO_NUVEM, também na parte 1).
+
+**Os testes:**
+
+- `ponto-oficial-pg.spec.ts`, Postgres e a Secullum falsa, cobre:
+  - a marca, o período e o `ligada_em` no mesmo instante;
+  - a recusa nas portas, na nuvem e com `EDGE_MODE`, para terminal, web e app, inclusive pela loja do terminal;
+  - a outra loja marca;
+  - a inclusão da gestão antes e depois;
+  - a fila: antes entra, depois é recusada e guardada, e a hora corrigida pela assinatura (o relógio da loja 2 min adiantado);
+  - o reenvio sem dobrar e a conferência por id;
+  - a lista e a contagem da gestão, com as batidas da Secullum;
+  - o "Meu ponto" e o PIN, na nuvem e no servidor da loja;
+  - V130 (outra empresa não vê nada);
+  - o aviso do ponto esquecido na loja da Secullum (abre com a leitura, não abre sem ela, fora quem não se sabe);
+  - o desligar sem a escolha (400, nada gravado);
+  - "continua sem marcar" com três lojas, até religar pela tela de módulos;
+  - com uma loja só, o desligado na rede e o religar da rede.
+- `mister-avisos.regras.spec.ts`: a régua `leituraCobreAFalta` e os textos.
+
+**A confirmar:**
+
+1. A frase da tela de descanso do terminal sem o PIN, pois o terminal não tem leitura antes dele; ver o contrato acima. Decisão
+   das telas.
+2. ~~O aviso do fechamento do mês do ponto na empresa com o ponto oficial~~ — feito na parte 3 (a PS-11 aprovada: o resumo
+   da Secullum no lugar do arquivo do Regem, por loja).
+3. ~~O aviso "a senha da Secullum mudou"~~ — feito na parte 3 (as conversas 4 e 5 aprovadas).
+4. A marcação recusada guarda o registro, mas não a foto: a foto continua no disco da loja e sai pela retenção da LGPD de lá.
+   A retenção de `ponto_marcacao_recusada`: 70 dias, como as cópias (parte 3).
+
+### 15.1 Parte 3 — o arquivo do mês, o aviso da senha e a limpeza das recusadas (19/12/2026)
+
+**O arquivo do ponto do mês nas lojas da Secullum (PS-11).** A decisão é por loja e por mês; a empresa pode ter as duas.
+
+- A loja com período na Secullum em algum dia do mês (`secullum_loja_periodo`, pela meia-noite de Brasília) sai do arquivo do
+  Regem daquele mês: do fechamento (`gerarFechamento` → `detectarPendenciasMes`), do espelho em PDF e do carimbo "ponto
+  enviado" do `enviarEspelhoContador`. A loja da pessoa é a do cadastro (`colaborador.unidade_id`); a pessoa sem loja fica no
+  arquivo. No servidor da loja (lá só roda o PDF; o fechamento é só da nuvem) vale a marca de agora.
+- O aviso `ponto_do_mes` da empresa com loja na Secullum no mês junta duas partes:
+  - a do Regem, quando há loja fora da Secullum: o fechamento, as pendências e o envio do arquivo do Regem à contabilidade;
+  - "Pela Secullum (o arquivo oficial do ponto destas lojas sai da Secullum):", uma linha por loja, com as horas do CÁLCULO
+    da Secullum (normais, extras e noturnas; nada em R$) das pessoas da loja que estavam na Secullum no mês, pelo CPF.
+- Só conta o cálculo do mês INTEIRO (`ate` no último dia). Nenhum: "o resumo de <mês> ainda não chegou ao Regem." — nunca
+  zero. Parte das pessoas: "k de n pessoas · … — o cálculo da outra (das outras N) ainda não chegou". A lista de pessoas da
+  Secullum que nunca chegou também é "ainda não chegou"; lida, e ninguém da loja casa pelo CPF: "ninguém da loja está na
+  Secullum pelo CPF.".
+- Sem loja do Regem no arquivo (`dados.arquivoDoRegem: false`): sem o PDF e sem "Enviar ao contador" e "Ver antes". A empresa
+  que já mandou o arquivo do Regem do mês não recebe a parte da Secullum (o aviso do mês terminou).
+- A leitura: `PontoOficialLeituraService.resumoDoMes(tenantId, competencia)`, só do banco (nenhuma chamada à Secullum).
+- No mês da troca, a loja conta como da Secullum no mês inteiro: as marcações do Regem antes da ligação não vão no arquivo do
+  Regem (continuam no AFD do REP-P do Regem) [confirmar com o dono: separar o mês da troca pelo dia da ligação].
+
+**O aviso "a senha da Secullum mudou" (conversas 4 e 5 do protótipo).**
+
+- Tipo novo no catálogo: `ponto_oficial_parou`, grupo "Pessoas e ponto", título "A senha da Secullum mudou", ligado, ao
+  presidente (só ele religa, PS-2). A tela Mister › Avisos e relatórios lê o catálogo pela API (`GET /api/v1/mister/avisos`):
+  nada muda no front.
+- Um aviso por EPISÓDIO. A 1ª recusa grava `secullum_ligacao.senha_recusada_desde`, e a chave do aviso leva esse instante: as
+  novas tentativas e a suspensão na 3ª não abrem outro. Religar, a Secullum voltar a aceitar a senha guardada, ligar e
+  desligar limpam a coluna: a situação some e o aviso fecha calado (sem "resolvido"). A recusa seguinte abre outro.
+- O texto é fixo (o grupo "Pessoas e ponto" não é escrito pela IA): "O ponto parou de chegar porque a senha da Secullum mudou.
+  Peça a quem cuida da Secullum para religar.".
+- O botão "Como religar?", só pela API oficial: o id `perg:religar-secullum` não é de nenhum serviço, então o toque segue como
+  uma mensagem da pessoa (o título e a citação do aviso) e quem responde é a IA, com o mapa do Regem — sem frase fixa. Pela
+  conexão por QR o botão não vai: lá ele vira "1." e a resposta "1" chegaria à IA sem a citação. Nenhum serviço pode
+  registrar um botão com o prefixo `perg:`.
+
+**A limpeza das recusadas.** A rotina das 03:40 (`limparDesligadas`, só nuvem) apaga de `ponto_marcacao_recusada` as
+marcações com mais de 70 dias (pela hora da marcação), o mesmo prazo das cópias, de toda empresa.
+
+**Migration 588 (ainda não aplicada na nuvem):** mais a coluna `secullum_ligacao.senha_recusada_desde`, idempotente
+(`add column if not exists`). Nenhuma tabela nova; a classificação do sync não muda.
+
+**O que muda no contrato:**
+
+- `GET /api/v1/mister/avisos` traz o tipo novo `ponto_oficial_parou`.
+- O aviso `ponto_do_mes` ganha `dados.arquivoDoRegem` e `dados.lojasDaSecullum`, só na empresa com loja na Secullum no mês.
+- O fechamento, o espelho em PDF (`GET /api/v1/ponto/fechamentos/:competencia/pdf`) e o envio ao contador deixam de fora as
+  pessoas das lojas da Secullum no mês. Nenhuma rota nova.
+
+**Para as telas:** o cartão do fechamento em Gerenciamento de ponto pode dizer que as lojas da Secullum ficam fora do arquivo
+do Regem; quando a tela de religar existir, o caminho dela entra no guia de uso do Mister (`mister-guia-de-uso.ts`, V65), para a
+IA responder o "Como religar?" com o caminho certo.
+
+**Os testes:**
+
+- `ponto-oficial-pg.spec.ts`: o episódio da senha pela recusa de verdade (abre na 1ª, o mesmo na 2ª e na 3ª, fecha ao
+  religar, outro na recusa seguinte, fecha quando a Secullum volta a aceitar, outra empresa não vê); o arquivo do mês (só a
+  Secullum sem fechamento, as duas partes, o cálculo que chega, o PDF sem as lojas da Secullum, o enviado encerra, a lista que
+  não chegou, V130); a limpeza (71 dias sai, 69 fica, outra empresa fica, não roda no servidor da loja).
+- `mister-pg.teste-spec.ts` (pela `ia-empresa-pg.spec.ts`): a volta manda UMA vez por episódio, só ao presidente, com o botão;
+  fecha calado; a recusa seguinte manda de novo; o toque em "Como religar?" entra na fila como a pergunta; o catálogo com 28.
+- `mister-avisos.regras.spec.ts` e `mister-ponto-do-mes.spec.ts`: a chave, a frase, o botão e as linhas do resumo.
+
+### 15.2 Parte 4 — as lacunas da PR (19/12/2026)
+
+O que faltava do protótipo aprovado (PS-1 a PS-12) e três decisões tomadas pela regra das recomendadas do dono. Sem migration
+nova: a 588 (ainda não aplicada na nuvem) ganhou `secullum_ligacao.pausada_em`, `pausada_por` e `pausa_motivo` (com a regra
+`ck_secullum_ligacao_pausa` — agora são 7 regras na tabela) e `secullum_pessoa.casado_em`.
+
+**Feito (servidor e telas):**
+- **"Meu ponto" na loja da Secullum** — `GET /api/v1/ponto-oficial/meu/batidas` (só nuvem; o colaborador do token, qualquer
+  nível, sem parâmetro): os 7 dias da própria pessoa, hoje primeiro, com a escala, as batidas do cartão tratado e a situação
+  (`lido`, `incompleto`, `sem_batida`, `nao_lido` — "não li" ≠ "não bateu", V37); sem ligação, o `motivo` (`sem_cpf`,
+  `fora_da_secullum`, `sem_ponto_oficial`…). A tela esconde o bloco "Marcações de hoje" do Regem e mostra "As suas batidas na
+  Secullum"; no servidor da loja, só a nota de abrir no Regem da nuvem.
+- **Console da DMS** — `GET /api/v1/distribuicao/ponto-oficial/:tenantId` (a gaveta: a ligação, a leitura, o cálculo, as
+  divergências só em contagens, a credencial, a pausa e a trilha "O que aconteceu" — da auditoria da empresa só a ação e o
+  perfil, das ações da DMS sem o nome, das leituras a primeira, a última e as falhas) e as ações `POST …/ler-agora`,
+  `…/pausar` (`{ situacaoVista, motivo }`, motivo de 1 a 300 letras), `…/retomar` e `…/tentar-de-novo` (a suspensa ganha UMA
+  tentativa: recusas 2). Cada ação leva a situação que a tela mostrou e só age se ainda é ela (409 `SITUACAO_MUDOU` com a de
+  agora); a auditoria da distribuição vai na MESMA transação (sem ela, nada muda); repetir o que já está feito devolve
+  `jaEstava` sem gravar de novo. Pausada, a rotina não lê nem apaga; a loja vê a hora da última leitura. Diretoria e Técnico.
+- **O que faltava na tela** — `situacao.ligadoPor`; as contagens de cada banco na escolha ("2 empresas · 17 funcionários",
+  três bancos por vez, até 10; a falha vira "—"); o "Casou: pelo CPF, em …" (`casadoEm`, marcado pela leitura das pessoas) e o
+  "Conferir de novo" (`POST /api/v1/ponto-oficial/pessoas/conferir`, presidente e gerente, um por minuto — 429 antes); o "há
+  X min" de quem ainda não bateu (`esperadoEm` e o `agora` do servidor, V144); no mês, `diasTrabalhados` (dias com batida no
+  cartão), `atrasoMin` (pela prévia) e `doCalculo` (as colunas "Trab.", "Atras." e "Faltas" quando a loja as configurou no
+  cálculo da Secullum; nulas quando não existem — o swagger não fixa as colunas: dependem de cada loja).
+- **Guia de uso do Mister** — a seção "Religar a Secullum" (Pessoas › Gerenciamento de ponto › cartão "Ponto oficial ·
+  Secullum" › "Religar"), com a imagem do "como faço" gerada pelo roteiro `ponto-oficial`.
+
+**Decisões pela regra das recomendadas (19/12/2026):**
+- **4 · O mês da troca, cada dia de uma fonte só.** Antes do dia da ligação da loja, o arquivo e o fechamento do Regem; do dia
+  da ligação em diante, a Secullum; o dia em que a loja sai da Secullum já volta ao Regem. Vale para as pendências, o
+  fechamento, o PDF do espelho, o envio ao contador (a loja só sai do carimbo com o mês inteiro na Secullum) e o resumo do
+  Mister (pelas linhas dos dias do `Calcular`; a linha da loja diz "(de 15/03 a 31/03; antes, no arquivo do Regem)"). A régua
+  é uma só: `diasDaSecullumNoMes` (`common/ponto-na-secullum.ts`), pelos períodos na nuvem e pela marca no servidor da loja.
+- **5 · A credencial que não abre com a chave da DMS** não culpa a senha: a tela e o aviso do Mister dizem "O ponto parou de
+  chegar da Secullum. Para voltar, religue informando de novo a senha do usuário da Secullum."; o console mostra a causa
+  (`credencial_nao_abre`).
+- **7 · O cartão do fechamento do ponto**: a loja em uso (ou todas as lojas) na Secullum o mês inteiro mostra "O fechamento do
+  ponto desta loja é feito na Secullum", sem os botões do Regem; na empresa mista, o fechamento do Regem segue e o cartão diz
+  quais lojas ficam fora do arquivo (`GET /api/v1/ponto/fechamentos` ganhou `lojasDaSecullum`, `todasNaSecullum` e
+  `lojaAtualNaSecullum`).
+
+**Pendente:**
+- **"Mudar as lojas depois de ligado"**: o servidor já aceita (`POST /ligacao/lojas`), mas o protótipo não tem o fluxo — não
+  há tela. Hoje, para mudar as lojas: desligar e ligar de novo.
+- Os itens "a confirmar com a Secullum" da seção 14 continuam (a hora noturna reduzida, a virada do dia, PIS × CPF no Blue,
+  os nomes das colunas do cálculo de cada loja) — o teste com a conta real responde.
+- O que pede: `.zip` (o servidor da loja roda o PDF e o fechamento com a régua nova) e o `.exe` que já estava pendente (o
+  `sync-daemon.mjs` da parte 2).

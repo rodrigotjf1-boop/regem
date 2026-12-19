@@ -99,7 +99,10 @@ export type TipoDeAviso =
   // C6 do AG0 (`mister-lembretes-do-trabalho.ts`): a caixa do fiscal do trabalho (DET) toda segunda e o repasse do consignado
   // dos empregados nos dias 10, 15 e 18 — os dois nascem DESLIGADOS, em "Pessoas e ponto".
   | 'det_semanal'
-  | 'consignado_do_mes';
+  | 'consignado_do_mes'
+  // Parte 2 do ponto oficial (protótipo `regem-ponto-secullum.html`, "No Mister", conversas 4 e 5): a senha da Secullum
+  // recusada — o ponto parou de chegar. Uma vez por episódio (da 1ª recusa até religar).
+  | 'ponto_oficial_parou';
 
 export interface RegraDoAviso {
   ligado: boolean;
@@ -220,7 +223,8 @@ export const TIPOS_DE_AVISO: TipoDoAviso[] = [
     tipo: 'ponto_esquecido',
     grupo: 'Pessoas e ponto',
     titulo: 'Ponto esquecido',
-    descricao: 'Entrada ou saída que falta depois do horário da escala. O aviso diz quem, qual turno e onde ajustar. Só nas lojas que usam o terminal de ponto.',
+    descricao:
+      'Entrada ou saída que falta depois do horário da escala. O aviso diz quem, qual turno e onde ajustar. Só nas lojas que usam o terminal de ponto ou a Secullum (aí pela batida lida da Secullum, e só com a leitura em dia).',
     padrao: regra(['gerente'], { parametro: 0 }),
     jaFunciona: true,
   },
@@ -230,7 +234,8 @@ export const TIPOS_DE_AVISO: TipoDoAviso[] = [
     tipo: 'ponto_do_mes',
     grupo: 'Pessoas e ponto',
     titulo: 'Arquivo do ponto do mês',
-    descricao: 'O espelho de ponto do mês em PDF, depois que o último turno do mês fecha. Com um toque, vai à contabilidade.',
+    descricao:
+      'O espelho de ponto do mês em PDF, depois que o último turno do mês fecha. Com um toque, vai à contabilidade. Nas lojas da Secullum, vai o resumo do mês da Secullum (as horas, sem valores) no lugar do arquivo do Regem: o arquivo oficial sai da Secullum.',
     padrao: regra(['presidente']),
     jaFunciona: true,
   },
@@ -377,7 +382,58 @@ export const TIPOS_DE_AVISO: TipoDoAviso[] = [
     padrao: regra(['presidente'], { ligado: false }),
     jaFunciona: true,
   },
+  // Parte 2 do ponto oficial (protótipo `regem-ponto-secullum.html`, "No Mister", conversas 4 e 5; PS-6 e PS-11): a Secullum
+  // recusou a senha do usuário do Regem — o ponto parou de chegar. Só o presidente religa (PS-2): nasce para ele.
+  {
+    tipo: 'ponto_oficial_parou',
+    grupo: 'Pessoas e ponto',
+    titulo: 'A senha da Secullum mudou',
+    descricao:
+      'O ponto parou de chegar ao Regem porque a Secullum recusou a senha do usuário do Regem. Avisa uma vez; quando o presidente religa a Secullum, o aviso fecha. Só nas empresas com o ponto oficial ligado.',
+    padrao: regra(['presidente']),
+    jaFunciona: true,
+  },
 ];
+
+/**
+ * O aviso "a senha da Secullum mudou" (parte 2 do ponto oficial). Uma vez por EPISÓDIO: a chave leva o começo dele (a 1ª
+ * recusa, `secullum_ligacao.senha_recusada_desde`) — as novas tentativas (e a suspensão na 3ª) não abrem outro; religar fecha;
+ * a recusa seguinte abre outro. A frase é a 5 do plano (D-AG-85); o "como religar" fica com a IA e o mapa do Regem.
+ */
+export function situacaoDaSenhaDaSecullum(l: { tenantId: string; desde: string | null; credencialNaoAbre?: boolean }): Situacao {
+  // A credencial guardada que não abre com a chave da DMS (a chave de segredos mudou): não foi a Secullum que recusou — a frase
+  // não culpa a senha (a mesma da tela, `FRASE_O_PONTO_PAROU_SEM_CULPAR_A_SENHA`); o que fazer é o mesmo, religar.
+  if (l.credencialNaoAbre)
+    return {
+      tenantId: l.tenantId,
+      unidadeId: null,
+      tipo: 'ponto_oficial_parou',
+      chave: `secullum-senha:${l.desde ?? 'sem-data'}`,
+      titulo: 'O ponto parou de chegar da Secullum',
+      detalhe: 'Para voltar, religue informando de novo a senha do usuário da Secullum.',
+      dados: { desde: l.desde, causa: 'credencial' },
+    };
+  return {
+    tenantId: l.tenantId,
+    unidadeId: null,
+    tipo: 'ponto_oficial_parou',
+    chave: `secullum-senha:${l.desde ?? 'sem-data'}`,
+    titulo: 'O ponto parou de chegar porque a senha da Secullum mudou',
+    detalhe: 'Peça a quem cuida da Secullum para religar.',
+    dados: { desde: l.desde },
+  };
+}
+
+/**
+ * O botão que só PERGUNTA: nenhum serviço registra este prefixo na entrada do Mister, então o toque segue como uma mensagem
+ * da pessoa — o título é o texto e a citação do aviso (H3) vai junto — e quem responde é a IA, com o mapa do Regem. Nada de
+ * frase fixa (o Mister é IA, não roteiro). Nunca registrar um botão com este prefixo.
+ */
+export const PREFIXO_DA_PERGUNTA = 'perg:';
+
+/** O "Como religar?" do aviso da senha da Secullum (conversa 5 do protótipo). Pela conexão por QR não vai: lá o botão vira
+ * "1." e a resposta "1" chegaria à IA sem a citação. */
+export const botoesDaSenhaDaSecullum = (): { id: string; titulo: string }[] => [{ id: `${PREFIXO_DA_PERGUNTA}religar-secullum`, titulo: 'Como religar?' }];
 
 /**
  * Frente 1 da contratação: os avisos com o nome de um candidato vão só ao WhatsApp de quem pode ver os candidatos (o presidente,
@@ -1457,9 +1513,29 @@ export interface TurnoDoPonto {
   fimEm: Date;
   entradas: number;
   saidas: number;
+  /**
+   * PS-11 (parte 2 do ponto oficial): a loja bate o ponto na Secullum — as batidas vêm da cópia lida da Secullum, e o ajuste é
+   * lá. Sem leitura da Secullum que cubra o momento ("não li"), o aviso NÃO abre (`lidoAte`): nunca "esqueceu" sem saber.
+   */
+  naSecullum?: boolean;
+  /** A última leitura das batidas da Secullum que deu certo (até quando a cópia está em dia); nulo = nunca leu. */
+  lidoAte?: Date | null;
 }
 
 export const ONDE_AJUSTAR_O_PONTO = 'O ajuste é em Pessoas › Gerenciamento de ponto.';
+/** PS-11: na loja com o ponto oficial, o ajuste da batida é na Secullum (o Regem só lê). */
+export const ONDE_AJUSTAR_NA_SECULLUM = 'O ajuste é na Secullum, com o motivo.';
+
+/**
+ * PS-11: a leitura da Secullum cobre o momento da falta? A entrada que falta pede a leitura DEPOIS do início (+ a folga); a
+ * saída, DEPOIS do fim (+ a folga). Sem isso a falta é "não li", não "esqueceu". A loja do Regem (sem `naSecullum`) sempre cobre.
+ */
+export function leituraCobreAFalta(t: Pick<TurnoDoPonto, 'naSecullum' | 'lidoAte' | 'inicioEm' | 'fimEm'>, falta: 'entrada' | 'saida', folgaMin: number): boolean {
+  if (!t.naSecullum) return true;
+  if (!t.lidoAte) return false;
+  const ponto = (falta === 'entrada' ? t.inicioEm : t.fimEm).getTime() + folgaMin * 60_000;
+  return t.lidoAte.getTime() >= ponto;
+}
 /** O turno a turno ("30 min" e "1 hora depois") some 12 horas depois do fim do turno. */
 export const PONTO_POR_TURNO_ATE_H = 12;
 
@@ -1489,6 +1565,7 @@ export function situacoesDoPonto(turnos: TurnoDoPonto[], agora: Date): Situacao[
   for (const t of turnos) {
     const falta = faltaNoTurno(t, agoraMs, menor);
     if (!falta || agoraMs > t.fimEm.getTime() + PONTO_POR_TURNO_ATE_H * 3_600_000) continue;
+    if (!leituraCobreAFalta(t, falta, menor)) continue; // PS-11: "não li" nunca vira "esqueceu"
     const desde = (falta === 'entrada' ? t.inicioEm : t.fimEm).getTime();
     fora.push({
       tenantId: t.tenantId,
@@ -1496,7 +1573,7 @@ export function situacoesDoPonto(turnos: TurnoDoPonto[], agora: Date): Situacao[
       tipo: 'ponto_esquecido',
       chave: `ponto:${t.alocacaoId}:${falta}`,
       titulo: `${t.loja} · ${t.nome} sem a ${NOME_DA_FALTA[falta]} do ponto (${turnoDaFalta(t, falta)})`,
-      detalhe: ONDE_AJUSTAR_O_PONTO,
+      detalhe: t.naSecullum ? ONDE_AJUSTAR_NA_SECULLUM : ONDE_AJUSTAR_O_PONTO,
       dados: { modo: 'turno', falta, atrasoMin: Math.floor((agoraMs - desde) / 60_000) },
     });
   }
@@ -1505,6 +1582,7 @@ export function situacoesDoPonto(turnos: TurnoDoPonto[], agora: Date): Situacao[
     for (const t of turnos.filter((x) => x.data === ontem).sort((a, b) => a.nome.localeCompare(b.nome))) {
       const falta = faltaNoTurno(t, agoraMs, 0);
       if (!falta) continue;
+      if (!leituraCobreAFalta(t, falta, 0)) continue; // PS-11: sem a leitura que cubra, fica de fora do resumo
       const k = `${t.tenantId}|${t.unidadeId}`;
       const l = porLoja.get(k) ?? { t, linhas: [] };
       l.linhas.push(`• ${t.nome}, sem a ${NOME_DA_FALTA[falta]} (${turnoDaFalta(t, falta)})`);
@@ -1518,7 +1596,7 @@ export function situacoesDoPonto(turnos: TurnoDoPonto[], agora: Date): Situacao[
         tipo: 'ponto_esquecido',
         chave: `ponto:${t.unidadeId}:${ontem}`,
         titulo: `${t.loja} · ponto esquecido ontem, ${dia}`,
-        detalhe: `${linhas.join('\n')}\n\n${ONDE_AJUSTAR_O_PONTO}`,
+        detalhe: `${linhas.join('\n')}\n\n${t.naSecullum ? ONDE_AJUSTAR_NA_SECULLUM : ONDE_AJUSTAR_O_PONTO}`,
         dados: { modo: 'resumo', dia: ontem, faltas: linhas.length },
       });
   }

@@ -12,6 +12,10 @@ import {
   nomeDoPdfDoPonto,
   periodoDoMes,
   textoDoPontoDoMes,
+  horasEscritas,
+  linhaDaLojaDaSecullum,
+  temArquivoDoRegem,
+  textoDoPontoDoMesComSecullum,
 } from './mister-ponto-do-mes';
 
 // M3e parte 2 — o arquivo do ponto do mês pelo Mister. As regras puras: a janela, o texto, os botões e o nome do PDF.
@@ -102,5 +106,62 @@ describe('o arquivo do ponto do mês do Mister (M3e parte 2) — as regras', () 
     // O caminho do menu que as frases mandam seguir (V65): "Pessoas › Gerenciamento de ponto".
     for (const t of [TEXTOS_DO_PONTO_DO_MES.semContador, TEXTOS_DO_PONTO_DO_MES.naoVale, TEXTOS_DO_PONTO_DO_MES.verAntes('2026-10-01')])
       expect(t).toContain('Pessoas › Gerenciamento de ponto');
+  });
+
+  // PS-11 (parte 2 do ponto oficial, 19/12/2026): nas lojas da Secullum, o resumo do mês da Secullum no lugar do arquivo do
+  // Regem — as horas do cálculo, nada em R$; sem cálculo, "ainda não chegou" (nunca zero); a decisão é por loja.
+  it('PS-11: o resumo da Secullum por loja — as horas, o parcial, o que não chegou e a loja sem ninguém ligado', () => {
+    expect(horasEscritas(18_600)).toBe('310 h');
+    expect(horasEscritas(109_230)).toBe('1.820 h 30 min');
+    expect(horasEscritas(450)).toBe('7 h 30 min');
+    expect(horasEscritas(45)).toBe('45 min');
+    const horas = { normais: 18_600, noturnas: 600, extras: 450 };
+    expect(linhaDaLojaDaSecullum({ nome: 'Centro', pessoas: 6, comCalculo: 6, horas }, '2026-01-01')).toBe(
+      '• Centro: 6 pessoas · 310 h normais · 7 h 30 min extras · 10 h noturnas.',
+    );
+    expect(linhaDaLojaDaSecullum({ nome: 'Centro', pessoas: 6, comCalculo: 2, horas }, '2026-01-01')).toBe(
+      '• Centro: 2 de 6 pessoas · 310 h normais · 7 h 30 min extras · 10 h noturnas — o cálculo das outras 4 ainda não chegou.',
+    );
+    expect(linhaDaLojaDaSecullum({ nome: 'Centro', pessoas: 2, comCalculo: 1, horas }, '2026-01-01')).toContain('— o cálculo da outra ainda não chegou.');
+    // Sem cálculo nenhum: "ainda não chegou" — nunca "0 h".
+    const semCalculo = linhaDaLojaDaSecullum({ nome: 'Centro', pessoas: 6, comCalculo: 0, horas: null }, '2026-01-01');
+    expect(semCalculo).toBe('• Centro: o resumo de janeiro ainda não chegou ao Regem.');
+    expect(semCalculo).not.toMatch(/\b0 h\b|0 min/);
+    expect(linhaDaLojaDaSecullum({ nome: 'Praia', pessoas: 0, comCalculo: 0, horas: null }, '2026-01-01')).toBe(
+      '• Praia: ninguém da loja está na Secullum pelo CPF.',
+    );
+    // A lista de pessoas da Secullum nunca chegou: "não li" nunca vira "ninguém".
+    expect(linhaDaLojaDaSecullum({ nome: 'Praia', pessoas: null, comCalculo: 0, horas: null }, '2026-01-01')).toBe(
+      '• Praia: o resumo de janeiro ainda não chegou ao Regem.',
+    );
+  });
+
+  it('PS-11: o aviso da empresa com lojas na Secullum — só da Secullum (sem arquivo do Regem) e as duas (o arquivo do Regem com o contador)', () => {
+    const secullum = [{ nome: 'Centro', pessoas: 6, comCalculo: 6, horas: { normais: 18_600, noturnas: 600, extras: 450 } }];
+    const so = textoDoPontoDoMesComSecullum({ empresa: 'Burger', competencia: '2026-01-01', regem: null, secullum });
+    expect(so).toEqual({
+      titulo: 'Ponto de janeiro · Burger (1 a 31/01)',
+      detalhe: 'Pela Secullum (o arquivo oficial do ponto destas lojas sai da Secullum):\n• Centro: 6 pessoas · 310 h normais · 7 h 30 min extras · 10 h noturnas.',
+    });
+    expect(so.detalhe).not.toMatch(/R\$|contabilidade|AFD|AEJ/);
+    const regem = {
+      tenantId: 't',
+      empresa: 'Burger',
+      competencia: '2026-01-01',
+      totalColaboradores: 3,
+      pendencias: [],
+      contador: { id: 'c', nome: 'Contabilidade Silva', whatsapp: '+55 11 98888-1234' },
+    };
+    const as2 = textoDoPontoDoMesComSecullum({ empresa: 'Burger', competencia: '2026-01-01', regem, secullum });
+    expect(as2.detalhe).toBe(
+      'Lojas do ponto do Regem: 3 colaboradores · nenhuma pendência.\n\n' +
+        'Pela Secullum (o arquivo oficial do ponto destas lojas sai da Secullum):\n• Centro: 6 pessoas · 310 h normais · 7 h 30 min extras · 10 h noturnas.\n\n' +
+        'O arquivo do Regem vai à contabilidade? Contabilidade Silva (WhatsApp final 1234).',
+    );
+    expect(as2.detalhe).not.toContain('98888');
+    // Os botões e o PDF só com o arquivo do Regem: o aviso só da Secullum não tem; o aviso antigo (sem a marca) tem.
+    expect(temArquivoDoRegem({ arquivoDoRegem: false })).toBe(false);
+    expect(temArquivoDoRegem({ arquivoDoRegem: true })).toBe(true);
+    expect(temArquivoDoRegem({})).toBe(true);
   });
 });

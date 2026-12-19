@@ -5,6 +5,7 @@ import { empresa, moduloAtivacao, unidade } from '../../db/schema';
 import { AuditoriaService } from '../auditoria/auditoria.service';
 import { AuthUser } from '../../auth/auth-user';
 import { RAMO_DA_EMPRESA_COM_BOLETIM } from '../pulso/pulso.regras';
+import { MARCA_DO_PONTO_OFICIAL } from '../../common/ponto-na-secullum';
 
 // Módulos ativáveis do produto. `padrao` = estado quando nada foi configurado (sem `padrao`, o módulo nasce LIGADO).
 export const MODULOS: { chave: string; label: string; emoji: string; padrao?: boolean }[] = [
@@ -182,6 +183,8 @@ export class ModuloService {
     const porUnidade: Record<string, Record<string, boolean>> = {};
     for (const m of MODULOS) rede[m.chave] = padraoDe(m.chave); // o padrão do módulo (ligado, menos o que nasce desligado)
     for (const l of linhas) {
+      // Só os módulos da lista: a marca do ponto oficial (`ponto_oficial`, PS-4) mora nesta tabela, mas não é módulo da tela.
+      if (!CHAVES.has(l.modulo)) continue;
       if (l.unidadeId == null) rede[l.modulo] = l.ativo;
       else {
         porUnidade[l.unidadeId] ??= {};
@@ -198,7 +201,37 @@ export class ModuloService {
     // Notícias do ramo não é módulo contratado: o item do menu só existe para o ramo que tem boletim (o servidor confere).
     const [e] = await this.db.select({ ramo: empresa.ramo }).from(empresa).where(eq(empresa.id, user.tenantId));
     out.noticias_ramo = e?.ramo === RAMO_DA_EMPRESA_COM_BOLETIM;
+    // O ponto oficial (PS-3/PS-4): a loja da pessoa bate o ponto na Secullum — o menu mostra Gerenciamento de ponto mesmo sem o
+    // Terminal de Ponto. Sem loja fixa (o presidente), alguma loja da empresa. Não é módulo: é a marca que a ligação grava.
+    const r: any = await this.db.execute(sql`
+      select exists (select 1 from modulo_ativacao
+                      where tenant_id = ${user.tenantId}::uuid and modulo = ${MARCA_DO_PONTO_OFICIAL} and ativo
+                        ${user.unidadeId ? sql`and unidade_id = ${user.unidadeId}::uuid` : sql``}) as ok`);
+    out.ponto_oficial = !!(r?.rows ?? r)?.[0]?.ok;
     return out;
+  }
+
+  /**
+   * PS-5 (parte 2 do ponto oficial): a loja que saiu da Secullum com "continua sem marcar" fica com a marca `ponto_oficial`
+   * DESLIGADA (`ativo = false`) e o Terminal de Ponto desligado; o ponto do Regem volta quando o presidente religa o Terminal de
+   * Ponto aqui (Visão C&O › Módulos do produto — o caminho que já existe). Depois de ligar, as lojas com essa marca em que o
+   * terminal ficou ligado de fato (a mesma precedência do `ativo`) perdem a marca. Devolve as lojas religadas.
+   */
+  private async religarPontoDoRegem(tenantId: string): Promise<string[]> {
+    const marcadas = (
+      await this.rows(sql`
+        select unidade_id::text as "unidadeId" from modulo_ativacao
+         where tenant_id = ${tenantId}::uuid and modulo = ${MARCA_DO_PONTO_OFICIAL} and not ativo and unidade_id is not null`)
+    ).map((l) => String(l.unidadeId));
+    if (!marcadas.length) return [];
+    const ligado = await this.ativoNasLojas(tenantId, marcadas, 'terminal_ponto');
+    const religar = marcadas.filter((u) => ligado.get(u) === true);
+    if (!religar.length) return [];
+    await this.db.execute(sql`
+      delete from modulo_ativacao
+       where tenant_id = ${tenantId}::uuid and modulo = ${MARCA_DO_PONTO_OFICIAL} and not ativo
+         and unidade_id = any(${`{${religar.join(',')}}`}::uuid[])`);
+    return religar;
   }
 
   // Liga/desliga um módulo por rede (unidadeId nulo) ou loja. Upsert + auditoria.
@@ -246,6 +279,9 @@ export class ModuloService {
         .values({ tenantId: ator.tenantId, unidadeId, modulo: dto.modulo, ativo: dto.ativo });
     }
 
+    // PS-5: religar o Terminal de Ponto tira a marca das lojas que saíram da Secullum com "continua sem marcar".
+    const religadas = dto.modulo === 'terminal_ponto' && dto.ativo ? await this.religarPontoDoRegem(ator.tenantId) : [];
+
     await this.auditoria.registrar({
       tenantId: ator.tenantId,
       atorId: ator.colaboradorId,
@@ -254,7 +290,7 @@ export class ModuloService {
       acao: dto.ativo ? 'modulo_ativado' : 'modulo_desativado',
       unidadeId: unidadeId ?? undefined,
       entidadeTipo: 'modulo',
-      detalhe: { modulo: dto.modulo, escopo: unidadeId ? 'loja' : 'rede' },
+      detalhe: { modulo: dto.modulo, escopo: unidadeId ? 'loja' : 'rede', ...(religadas.length ? { pontoDoRegemReligado: religadas } : {}) },
     });
     return { ok: true };
   }

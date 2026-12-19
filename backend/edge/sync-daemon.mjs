@@ -4330,6 +4330,24 @@ const SO_NUVEM = new Set([
   // A cabeça da corrente da auditoria da NUVEM (mig 586): só a nuvem escreve; no servidor da loja a tabela existe e fica
   // vazia (a loja continua a corrente dela pela última linha). Nunca sincroniza.
   'audit_cadeia_cabeca',
+  // O ponto oficial pela Secullum (mig 588, @cloud-only): a ligação (a credencial CIFRADA com a chave da nuvem), as lojas
+  // ligadas com o tipo do relógio, a cópia das pessoas, das batidas, dos cartões e do cálculo, a fila do cálculo e o teto
+  // de chamadas. Quem fala com a Secullum é a nuvem — a loja não tem estas tabelas.
+  'secullum_ligacao',
+  'secullum_loja',
+  'secullum_pessoa',
+  'secullum_marcacao',
+  'secullum_cartao',
+  'secullum_cartao_lido',
+  'secullum_leitura',
+  'secullum_calculo',
+  'secullum_calculo_fila',
+  'secullum_chamada',
+  // A parte 2 (PS-4 e PS-5, a mesma 588): os períodos em que cada loja teve o ponto oficial ligado e a marcação do terminal
+  // feita sem internet depois da ligação, recusada quando chegou à nuvem. Só a nuvem grava e lê; a marca que DESCE para a loja
+  // é a linha `ponto_oficial` de `modulo_ativacao` (já classificada em VOLTA_DA_NUVEM).
+  'secullum_loja_periodo',
+  'ponto_marcacao_recusada',
 ]);
 
 // LEGADO SEM USO: tabelas criadas nas migrations de fundação (002/003) para recursos que
