@@ -266,8 +266,12 @@ export default async function roteiroContratacaoConvocacoes({ nav, base, ok, fot
 
   const dlg = (page, nome) => page.getByRole('dialog', { name: nome, exact: true });
   const alerta = (page, nome) => page.getByRole('alertdialog', { name: nome, exact: true });
+  /** A grade da semana da Escala (de antes desta frente: pode rolar dentro do próprio cartão) — medida à parte. */
+  const GRADE = '[data-roteiro-grade]';
 
   async function medirAberto(page, w, rotulo, raiz, nomeDaFoto, ignorar = null) {
+    // A grade da semana se monta de novo a cada releitura da Escala: a marca volta antes de cada medida.
+    if (ignorar === GRADE) await marcarGrade(page);
     const m = await medir(page, ignorar);
     ok(m.length === 0, `${w}: ${rotulo} — nenhuma barra lateral, nada fora da janela, nenhum texto vazando ${m.slice(0, 3).join(' | ')}`);
     const e = await esmagadosPeloTexto(page, raiz);
@@ -348,7 +352,7 @@ export default async function roteiroContratacaoConvocacoes({ nav, base, ok, fot
       });
       ok(grade === semAsPecas, `${w}: "Oferecer", "Convocar" e a contagem não alargam a grade da semana (${grade} com, ${semAsPecas} sem)`);
     }
-    await medirAberto(page, w, 'Escala', 'main', 'escala', '[data-roteiro-grade]');
+    await medirAberto(page, w, 'Escala', 'main', 'escala', GRADE);
 
     // a gaveta "Oferecer aos intermitentes"
     await page.getByRole('button', { name: /^Oferecer aos intermitentes a vaga AT2/ }).first().click();
@@ -360,19 +364,19 @@ export default async function roteiroContratacaoConvocacoes({ nav, base, ok, fot
       'A mensagem', 'Turno disponível', 'Você pode? Isso ainda não é a convocação.', 'Posso', 'Não posso', 'O aviso sai para 2 pessoas.', 'Cancelar', 'Oferecer o turno',
     ], 8000);
     ok(r.ok, `${w}: a gaveta "Oferecer" com o turno, o prazo, quem recebe, a mensagem e o rodapé (falta: ${r.faltam.join(' | ')})`);
-    await medirAberto(page, w, 'gaveta "Oferecer" aberta', '[role="dialog"]', 'gaveta-oferecer');
+    await medirAberto(page, w, 'gaveta "Oferecer" aberta', '[role="dialog"]', 'gaveta-oferecer', GRADE);
     await go.getByRole('button', { name: 'Oferecer o turno', exact: true }).click();
     r = await chega(go, ['Turno oferecido', 'O aviso saiu para 1 pessoa (Ana Lima) às 10h20.', 'Mande pelo seu WhatsApp', 'Bruno Costa', 'O modelo do aviso ainda espera a aprovação da Meta', 'Mandar pelo meu WhatsApp para Bruno', 'Fechar'], 6000);
     ok(r.ok, `${w}: o resultado na gaveta, com o que não saiu e o link do WhatsApp (falta: ${r.faltam.join(' | ')})`);
     ok(S.corposOferecer.length === 1 && JSON.stringify(S.corposOferecer[0]) === JSON.stringify({ alocacaoId: 'v-sem' }), `${w}: o "Oferecer o turno" manda só o id do turno (${JSON.stringify(S.corposOferecer)})`);
     const href = await go.getByRole('link', { name: 'Mandar pelo meu WhatsApp para Bruno' }).getAttribute('href').catch(() => null);
     ok(href === WAME_BRUNO, `${w}: o link do WhatsApp é o wa.me que o servidor montou (${href})`);
-    await medirAberto(page, w, 'gaveta "Oferecer" com o resultado', '[role="dialog"]', 'gaveta-oferecida');
+    await medirAberto(page, w, 'gaveta "Oferecer" com o resultado', '[role="dialog"]', 'gaveta-oferecida', GRADE);
     await go.getByRole('button', { name: 'Fechar', exact: true }).last().click();
     await go.waitFor({ state: 'hidden', timeout: 4000 }).catch(() => null);
     r = await chega(page.locator('main'), ['Turno oferecido', 'O aviso saiu para 1 pessoa (Ana Lima) às 10h20.', 'Fechar o aviso'], 6000);
     ok(r.ok, `${w}: a faixa "Turno oferecido" na Escala (falta: ${r.faltam.join(' | ')})`);
-    await medirAberto(page, w, 'Escala com a faixa', 'main', null, '[data-roteiro-grade]');
+    await medirAberto(page, w, 'Escala com a faixa', 'main', null, GRADE);
 
     // a gaveta "Convocar": duas pessoas que podem; a Ana, tudo certo; o Otávio, a repetição pede o motivo
     await page.getByRole('button', { name: /^Convocar para a vaga AT1/ }).first().click();
@@ -388,23 +392,23 @@ export default async function roteiroContratacaoConvocacoes({ nav, base, ok, fot
     ok(S.corposConferir.length >= 1 && JSON.stringify(S.corposConferir[0]) === JSON.stringify({ alocacaoId: 'v-of', colaboradorId: 'p-ana' }), `${w}: a conferência pede o turno e a 1ª pessoa que disse que pode (${JSON.stringify(S.corposConferir[0])})`);
     const sinais = await gc.locator('.sr-only').allTextContents();
     ok(sinais.filter((x) => x === 'confere:').length === 9, `${w}: cada conferência diz o sinal em texto, não só na cor (${sinais.join(' ')})`);
-    await medirAberto(page, w, 'gaveta "Convocar" aberta', '[role="dialog"]', 'gaveta-convocar');
+    await medirAberto(page, w, 'gaveta "Convocar" aberta', '[role="dialog"]', 'gaveta-convocar', GRADE);
 
     await gc.locator('label', { hasText: 'Otávio Pronto' }).click();
-    r = await chega(gc, ['A mesma pessoa nos mesmos dias', 'Não trava', 'O motivo da repetição', 'Por que o Otávio de novo no sábado? (fica gravado)', 'Convocar o Otávio'], 6000);
+    r = await chega(gc, ['A mesma pessoa nos mesmos dias', 'Para convocar, registre o motivo, ou ofereça a vaga CLT.', 'O motivo da repetição', 'Por que o Otávio de novo no sábado? (fica gravado)', 'Convocar o Otávio'], 6000);
     ok(r.ok, `${w}: trocar para o Otávio pede o motivo da repetição (falta: ${r.faltam.join(' | ')})`);
     const botao = gc.getByRole('button', { name: 'Convocar o Otávio', exact: true });
     ok(await botao.isDisabled(), `${w}: sem o motivo, "Convocar o Otávio" fica desligado`);
     await gc.locator('#convocar-motivo-texto').fill('Reforço do verão');
     ok(await botao.isEnabled(), `${w}: com o motivo, o botão liga`);
-    await medirAberto(page, w, 'gaveta "Convocar" com o motivo', '[role="dialog"]', 'gaveta-convocar-motivo');
+    await medirAberto(page, w, 'gaveta "Convocar" com o motivo', '[role="dialog"]', 'gaveta-convocar-motivo', GRADE);
     await botao.click();
     r = await chega(gc, ['Convocação mandada', 'O Otávio recebeu às 10h40. Ele responde até o fim de qui., 28/01 (1 dia útil)', 'Mandada às 10h40.', 'Pessoas › Contratação › Convocações'], 6000);
     ok(r.ok, `${w}: o "Convocação mandada" com o resumo do servidor (falta: ${r.faltam.join(' | ')})`);
     const c = S.corposConvocar[0] ?? {};
     ok(S.corposConvocar.length === 1 && Object.keys(c).sort().join(',') === 'alocacaoId,chave,colaboradorId,motivoRepeticao' && c.alocacaoId === 'v-of' && c.colaboradorId === 'p-otavio' && UUID.test(c.chave) && c.motivoRepeticao === 'Reforço do verão',
       `${w}: o "Convocar" manda o turno, a pessoa, a chave da tentativa e o motivo (${JSON.stringify(c)})`);
-    await medirAberto(page, w, 'gaveta "Convocar" mandada', '[role="dialog"]', 'gaveta-convocada');
+    await medirAberto(page, w, 'gaveta "Convocar" mandada', '[role="dialog"]', 'gaveta-convocada', GRADE);
     await page.keyboard.press('Escape');
     await gc.waitFor({ state: 'hidden', timeout: 4000 }).catch(() => null);
     ok(!(await gc.isVisible()), `${w}: o Esc fecha a gaveta`);
@@ -418,11 +422,12 @@ export default async function roteiroContratacaoConvocacoes({ nav, base, ok, fot
     const main = page.locator('main');
     let r = await chega(main, [
       'Admissões', 'Convocações', 'Ajustes', '4 convocações no período', 'Todas', 'Esperando resposta', 'Aceitas', 'Não aceitas', 'Sem resposta', 'Desmarcadas',
-      'Buscar pessoa', 'Período', 'Ana Lima · sáb., 23/01/2027 · 19h às 3h', 'Atendente de salão · convocada qua., 20/01, 10h40 · responder até o fim de qui., 21/01',
+      'Período', 'Ana Lima · sáb., 23/01/2027 · 19h às 3h', 'Atendente de salão · convocada qua., 20/01, 10h40 · responder até o fim de qui., 21/01',
       'Aceita em 20/01, 11h03', 'Não aceita', 'Sem resposta: vale como recusa', 'Falta o motivo da repetição', 'Desmarcar', 'Ver', 'Registrar o motivo',
       'Pede revisão: a mesma pessoa nos mesmos dias', 'Igor Campos · auxiliar de cozinha', '3 sábados seguidos à noite: 02, 09 e 16/01', 'Sem o motivo',
     ], 8000);
     ok(r.ok, `${w}: a lista com as situações, as linhas, as ações e a revisão (falta: ${r.faltam.join(' | ')})`);
+    ok((await page.locator('#convocacao-busca').getAttribute('placeholder')) === 'Buscar pessoa', `${w}: a busca diz "Buscar pessoa"`);
     const contagens = await page.locator('[role="group"][aria-label="Situação"] button').allTextContents();
     ok(contagens.length === 6, `${w}: "Todas" e as 5 situações com a contagem (${contagens.join(' | ')})`);
     ok(S.pedidos.some((x) => x === 'GET /convocacoes?periodo=esta_e_proxima'), `${w}: a lista pede "esta semana e a próxima" ao servidor (${S.pedidos.filter((x) => x.includes('/convocacoes')).join(' | ')})`);
@@ -455,7 +460,7 @@ export default async function roteiroContratacaoConvocacoes({ nav, base, ok, fot
     ok(r.ok, `${w}: o "Turno desmarcado" com o aviso (falta: ${r.faltam.join(' | ')})`);
     ok(S.corposDesmarcar.length === 1 && JSON.stringify(S.corposDesmarcar[0]) === JSON.stringify({ motivo: 'movimento_menor', justoMotivo: false, situacaoVista: 'aceita' }), `${w}: o desmarcar manda o motivo, o justo motivo e a situação vista (${JSON.stringify(S.corposDesmarcar)})`);
     await medirAberto(page, w, 'turno desmarcado', '[role="dialog"]', 'desmarcado');
-    await feito.getByRole('button', { name: 'Fechar', exact: true }).click();
+    await feito.locator('footer').getByRole('button', { name: 'Fechar', exact: true }).click();
     await feito.waitFor({ state: 'hidden', timeout: 4000 }).catch(() => null);
 
     const dm = dlg(page, 'Registrar o motivo');
@@ -471,10 +476,10 @@ export default async function roteiroContratacaoConvocacoes({ nav, base, ok, fot
     ok(S.corposMotivo.length === 1 && JSON.stringify(S.corposMotivo[0]) === JSON.stringify({ id: 'cv7', motivo: 'Ele é o único da cozinha que pode à noite' }), `${w}: o motivo vai à convocação certa (${JSON.stringify(S.corposMotivo)})`);
 
     // os filtros vão ao servidor: a situação, a busca e o período
-    await page.locator('[role="group"][aria-label="Situação"] button', { hasText: 'Aceitas' }).click();
+    await page.locator('[role="group"][aria-label="Situação"]').getByRole('button', { name: /^Aceitas\b/ }).click();
     r = await chega(main, ['1 de 4 convocações no período'], 6000);
     ok(r.ok && S.pedidos.some((x) => x.includes('situacao=aceita')), `${w}: a situação vai ao servidor e filtra (${umaLinha(r.t)})`);
-    await page.locator('[role="group"][aria-label="Situação"] button', { hasText: 'Todas' }).click();
+    await page.locator('[role="group"][aria-label="Situação"]').getByRole('button', { name: /^Todas\b/ }).click();
     await page.fill('#convocacao-busca', 'sara');
     r = await chega(main, ['Sara Recusa'], 6000);
     const fimB = Date.now() + 4000;
@@ -500,7 +505,7 @@ export default async function roteiroContratacaoConvocacoes({ nav, base, ok, fot
     const r = await chega(gc, ['O Regem recusa esta convocação', 'Faltam 2 dias corridos para sáb., 30/01.', 'Antecedência: 2 dias corridos', 'O Regem recusa: menos de 3 dias corridos.', 'Fechar'], 8000);
     ok(r.ok, `recusa: a faixa da antecedência e o rodapé (falta: ${r.faltam.join(' | ')})`);
     ok((await gc.getByRole('button', { name: /^Convocar a/ }).count()) === 0 && !(await gc.locator('text=A mensagem que vai').count()), 'recusa: sem o botão de convocar e sem a mensagem que vai');
-    await medirAberto(page, w, 'gaveta com a recusa', '[role="dialog"]', 'recusa');
+    await medirAberto(page, w, 'gaveta com a recusa', '[role="dialog"]', 'recusa', GRADE);
     ok(erros.length === 0, `recusa: sem erro (${erros.join(' | ')})`);
     await ctx.close();
   }
