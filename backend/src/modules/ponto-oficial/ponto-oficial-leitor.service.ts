@@ -144,7 +144,7 @@ export class PontoOficialLeitorService {
                  (estado = 'ligado' and (proxima_leitura_em is null or proxima_leitura_em <= now()))
               or (estado = 'precisa_religar' and recusas < ${RECUSAS_PARA_SUSPENDER} and proxima_tentativa_em <= now())
                )
-           and (vez_ate is null or vez_ate < now())
+           and (vez_ate is null or vez_ate < now()) and pausada_em is null
            ${soDaEmpresa ? sql`and tenant_id = ${soDaEmpresa}::uuid` : sql``}
          order by proxima_leitura_em nulls first, tenant_id
          limit 60`),
@@ -174,7 +174,7 @@ export class PontoOficialLeitorService {
                  (estado = 'ligado' and (proxima_leitura_em is null or proxima_leitura_em <= now()))
               or (estado = 'precisa_religar' and recusas < ${RECUSAS_PARA_SUSPENDER} and proxima_tentativa_em <= now())
                )
-           and (vez_ate is null or vez_ate < now())
+           and (vez_ate is null or vez_ate < now()) and pausada_em is null
         returning estado, banco_id::text as "bancoId", credencial_cifrada as credencial, token_cifrado as token,
                   (token_vence_em > now() + interval '2 minutes') as "tokenVale", recusas, cursor_fonte::text as cursor,
                   funcionarios_lidos_em as "pessoasEm", empresas_lidas_em as "empresasEm", cartoes_lidos_em as "cartoesEm",
@@ -446,6 +446,20 @@ export class PontoOficialLeitorService {
         if (todas.length)
           await tx.execute(sql`
             delete from secullum_pessoa where tenant_id = ${v.tenantId}::uuid and banco_id = ${v.bancoId}::bigint and visto_em < ${t0}::timestamptz`);
+        // Parte 4 (a gaveta da pessoa: "Pelo CPF, em …"): o casamento pelo CPF com um colaborador do Regem — marca na primeira
+        // vez que aparece e limpa quando some (o CPF mudou de um lado). Duas instruções para o banco inteiro da empresa.
+        await tx.execute(sql`
+          update secullum_pessoa p set casado_em = clock_timestamp()
+           where p.tenant_id = ${v.tenantId}::uuid and p.banco_id = ${v.bancoId}::bigint and p.casado_em is null and p.cpf is not null
+             and exists (select 1 from colaborador_dados_pessoais dp
+                           join colaborador c on c.id = dp.colaborador_id and c.tenant_id = dp.tenant_id and c.deleted_at is null
+                          where dp.tenant_id = p.tenant_id and dp.cpf = p.cpf)`);
+        await tx.execute(sql`
+          update secullum_pessoa p set casado_em = null
+           where p.tenant_id = ${v.tenantId}::uuid and p.banco_id = ${v.bancoId}::bigint and p.casado_em is not null
+             and (p.cpf is null or not exists (select 1 from colaborador_dados_pessoais dp
+                           join colaborador c on c.id = dp.colaborador_id and c.tenant_id = dp.tenant_id and c.deleted_at is null
+                          where dp.tenant_id = p.tenant_id and dp.cpf = p.cpf))`);
         await this.gravarNaLigacao(
           v,
           sql`funcionarios_lidos_em = now(), funcionarios_reler = false, funcionarios_de_fora = ${JSON.stringify([...deFora])}::jsonb`,

@@ -12,9 +12,12 @@ import {
   minutosDe,
   previaDoDia,
   situacaoDasHoras,
+  somarOutraColuna,
   somarPorGrupo,
+  FRASE_O_PONTO_PAROU_SEM_CULPAR_A_SENHA,
   TOLERANCIA_POR_MARCACAO_MIN,
   type HorasDoDia,
+  type OutraColuna,
 } from './regras';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -71,6 +74,8 @@ interface Contexto {
   lojas: LojaLigada[];
   /** O instante do banco (V144: a comparação com o que o banco gravou é pelo relógio dele). */
   agora: Date;
+  /** "Precisa religar" porque a credencial guardada não abre com a chave da DMS (não foi a Secullum que recusou). */
+  credencialNaoAbre: boolean;
 }
 
 @Injectable()
@@ -80,13 +85,19 @@ export class PontoOficialConsultaService {
   private async contexto(tenantId: string, unidade: string | null): Promise<Contexto> {
     const [lig] = linhas(
       await this.db.execute(sql`
-        select estado, recusas, banco_id::text as "bancoId", banco_nome as "bancoNome", usuario, ligado_em as "ligadoEm",
-               funcionarios_lidos_em as "pessoasEm", now() as agora
-          from secullum_ligacao where tenant_id = ${tenantId}::uuid`),
+        select g.estado, g.recusas, g.banco_id::text as "bancoId", g.banco_nome as "bancoNome", g.usuario, g.ligado_em as "ligadoEm",
+               g.funcionarios_lidos_em as "pessoasEm", g.erro_tipo as "erroTipo", c.nome as "ligadoPorNome", now() as agora
+          from secullum_ligacao g
+          left join colaborador c on c.id = g.ligado_por and c.tenant_id = g.tenant_id
+         where g.tenant_id = ${tenantId}::uuid`),
     );
     const agora = lig ? new Date(lig.agora) : new Date(linhas(await this.db.execute(sql`select now() as agora`))[0].agora);
-    if (!lig) return { estado: 'nao_ligado', bancoId: null, lig: null, lojas: [], agora };
-    const estado: EstadoDaLigacao = lig.estado === 'precisa_religar' && Number(lig.recusas) >= 3 ? 'suspensa' : lig.estado;
+    if (!lig) return { estado: 'nao_ligado', bancoId: null, lig: null, lojas: [], agora, credencialNaoAbre: false };
+    // A credencial guardada que não abre com a chave da DMS (item 5 das lacunas): não é recusa da Secullum — "Precisa religar",
+    // com a frase que não culpa a senha (o console mostra a causa real).
+    const credencialNaoAbre = lig.estado === 'precisa_religar' && lig.erroTipo === 'credencial_nao_abre';
+    const estado: EstadoDaLigacao =
+      lig.estado === 'precisa_religar' && Number(lig.recusas) >= 3 && !credencialNaoAbre ? 'suspensa' : lig.estado;
     const viva = (lig.estado === 'ligado' || lig.estado === 'precisa_religar') && !!lig.bancoId;
     return {
       estado,
@@ -94,6 +105,7 @@ export class PontoOficialConsultaService {
       lig,
       lojas: viva ? await lojasLigadas(this.db, tenantId, unidade) : [],
       agora,
+      credencialNaoAbre,
     };
   }
 
@@ -121,11 +133,17 @@ export class PontoOficialConsultaService {
     const lojaSemPonto = ctx.bancoId !== null && !!unidade && !ctx.lojas.length;
     return {
       estado: ctx.estado,
-      frase: lojaSemPonto ? 'O ponto oficial não está ligado nesta loja.' : FRASES[ctx.estado],
+      frase: lojaSemPonto
+        ? 'O ponto oficial não está ligado nesta loja.'
+        : ctx.credencialNaoAbre
+          ? FRASE_O_PONTO_PAROU_SEM_CULPAR_A_SENHA
+          : FRASES[ctx.estado],
       banco: ctx.lig?.bancoId ? { id: Number(ctx.lig.bancoId), nome: ctx.lig.bancoNome } : null,
       // O e-mail do usuário da Secullum: só o presidente (é quem liga e religa).
       usuario: user.categoria === 'presidente' ? (ctx.lig?.usuario ?? null) : null,
       ligadoEm: ctx.lig?.ligadoEm ?? null,
+      // Quem ligou (o nome do colaborador; nulo = não se sabe — a ligação pela metade, ou a pessoa excluída).
+      ligadoPor: ctx.lig?.ligadoEm ? (ctx.lig?.ligadoPorNome ?? null) : null,
       lojas: ctx.lojas.map((l) => ({ unidadeId: l.unidadeId, nome: l.nome, empresaNome: l.empresaNome, tipoRelogio: l.tipoRelogio })),
       ultimaLeitura: ultima,
       // PS-4: as marcações do terminal feitas sem internet depois da ligação, recusadas (30 dias) — a lista em
@@ -153,7 +171,7 @@ export class PontoOficialConsultaService {
       ? linhas(
           await this.db.execute(sql`
             select funcionario_id::text as "funcionarioId", nome, cpf, tem_pis as "temPis", empresa_documento as doc,
-                   admissao::text as admissao, demissao::text as demissao
+                   admissao::text as admissao, demissao::text as demissao, casado_em as "casadoEm"
               from secullum_pessoa
              where tenant_id = ${tenantId}::uuid and banco_id = ${ctx.bancoId}::bigint and cpf = any(${lista(cpfs, 'text')})
              order by demissao nulls first, admissao desc nulls last, funcionario_id desc`),
@@ -195,6 +213,10 @@ export class PontoOficialConsultaService {
       const hoje = diaDe.get(p.unidadeId) as string;
       const meu = turnos.filter((t) => t.colaboradorId === p.colaboradorId && t.data === hoje).sort((a, b) => a.inicio.localeCompare(b.inicio));
       const escala = meu.length ? { inicio: meu[0].inicio, fim: meu[meu.length - 1].fim } : null;
+      // A entrada esperada pela escala, como instante (o "há X min" da tela conta contra o `agora` do servidor, nunca o relógio
+      // do aparelho — V144).
+      const janelaDeHoje = meu.length ? janelaDoTurno(meu[0], p.loja.fuso) : null;
+      const esperadoEm = janelaDeHoje ? janelaDeHoje.inicio.toISOString() : null;
       let situacao: SituacaoDeHoje;
       let batidas: string[] = [];
       let atrasoMin = 0;
@@ -225,13 +247,14 @@ export class PontoOficialConsultaService {
         nome: p.nome,
         unidadeId: p.unidadeId,
         escala,
+        esperadoEm,
         batidas,
         situacao,
         atrasoMin,
         saiu: batidas.length > 0 && batidas.length % 2 === 0,
       };
     });
-    return { ...base, pessoas: saida, contagens };
+    return { ...base, agora: ctx.agora.toISOString(), pessoas: saida, contagens };
   }
 
   /**
@@ -290,7 +313,19 @@ export class PontoOficialConsultaService {
     const turnos: TurnoEscalado[] = ateDia >= comp ? await turnosEscalados(this.db, user.tenantId, ctx.lojas.map((l) => l.unidadeId), comp, ateDia) : [];
     const saida = pessoas.map((p) => {
       const base1 = { colaboradorId: p.colaboradorId, nome: p.nome, unidadeId: p.unidadeId };
-      if (!p.cpf || !p.pessoa) return { ...base1, situacao: 'sem_ligacao' as const, horas: null, calculadoEm: null, atrasos: 0, faltas: 0, dias: undefined };
+      if (!p.cpf || !p.pessoa)
+        return {
+          ...base1,
+          situacao: 'sem_ligacao' as const,
+          horas: null,
+          calculadoEm: null,
+          atrasos: 0,
+          faltas: 0,
+          atrasoMin: 0,
+          diasTrabalhados: 0,
+          doCalculo: null,
+          dias: undefined,
+        };
       const calc = calculos.get(p.pessoa.funcionarioId);
       const colunas: string[] = Array.isArray(calc?.colunas) ? calc.colunas : [];
       const linhasCalc: Array<{ data: string; valores: string[] }> = Array.isArray(calc?.linhas) ? calc.linhas : [];
@@ -312,6 +347,21 @@ export class PontoOficialConsultaService {
       const meusCartoes = new Map(cartoes.filter((c) => c.id === p.pessoa.funcionarioId).map((c) => [c.data, c]));
       let atrasos = 0;
       let faltas = 0;
+      let atrasoMin = 0;
+      let diasTrabalhados = 0;
+      // As outras colunas que a loja configurou no cálculo da Secullum (trabalhadas, atrasos, faltas): nulo = a coluna não existe
+      // no cálculo desta loja (nunca um zero inventado).
+      const daColuna = (qual: OutraColuna): number | null => {
+        if (!calc) return null;
+        if (Array.isArray(calc.totais) && calc.totais.length) return somarOutraColuna(colunas, calc.totais, qual);
+        let soma: number | null = null;
+        for (const l of linhasCalc) {
+          const m = somarOutraColuna(colunas, Array.isArray(l?.valores) ? l.valores : [], qual);
+          if (m !== null) soma = (soma ?? 0) + m;
+        }
+        return soma;
+      };
+      const doCalculo = calc ? { trabalhadas: daColuna('trabalhadas'), atrasos: daColuna('atrasos'), faltas: daColuna('faltas') } : null;
       const dias: any[] = [];
       for (let d = comp; d <= ateDia; d = somarDias(d, 1)) {
         const meu = turnos.filter((t) => t.colaboradorId === p.colaboradorId && t.data === d).sort((a, b) => a.inicio.localeCompare(b.inicio));
@@ -323,8 +373,12 @@ export class PontoOficialConsultaService {
         const coberto = cobertos.has(`${doc}|${d}`);
         const situacao = cartao ? situacaoDasHoras(celulas) : coberto ? 'sem_batida' : 'nao_lido';
         const falta = !!escala && d < hoje && situacao === 'sem_batida';
-        if (previa && previa.atrasoMin > 0) atrasos++;
+        if (previa && previa.atrasoMin > 0) {
+          atrasos++;
+          atrasoMin += previa.atrasoMin;
+        }
         if (falta) faltas++;
+        if (horasDoCartao.length) diasTrabalhados++;
         if (q.colaboradorId) {
           const velho = calc && cartao?.mudouEm && new Date(calc.calculadoEm).getTime() < new Date(cartao.mudouEm).getTime();
           dias.push({
@@ -345,6 +399,11 @@ export class PontoOficialConsultaService {
         calculadoEm: calc?.calculadoEm ?? null,
         atrasos,
         faltas,
+        // Os minutos de atraso pela prévia (cartão × escala, tolerância de 5 min — PS-8) e os dias com batida no cartão tratado.
+        atrasoMin,
+        diasTrabalhados,
+        // O que o cálculo da Secullum traz além das três somas, se a loja configurou a coluna (nulo = não tem).
+        doCalculo,
         dias: q.colaboradorId ? dias : undefined,
       };
     });
@@ -367,6 +426,8 @@ export class PontoOficialConsultaService {
       cpf: cpfMascarado(p.cpf),
       situacao: !p.cpf ? 'sem_cpf' : p.pessoa ? 'casado' : 'nao_esta_na_secullum',
       naSecullum: p.pessoa ? { nome: p.pessoa.nome, admissao: p.pessoa.admissao, demissao: p.pessoa.demissao } : null,
+      // Quando o CPF casou (a leitura das pessoas marca); nulo = ainda não conferido depois desta versão.
+      casadoEm: p.pessoa?.casadoEm ?? null,
       semPis: !!p.pessoa && p.loja.tipoRelogio === 'rep_c_1510' && !p.pessoa.temPis,
     }));
     const docs = soDocs([...new Set(ctx.lojas.map((l) => l.empresaDocumento))]);

@@ -9,6 +9,7 @@ import { PontoOficialLeitorService } from './ponto-oficial-leitor.service';
 import { PontoOficialLeituraService } from './ponto-oficial-leitura.service';
 import { PontoOficialLigacaoService } from './ponto-oficial-ligacao.service';
 import { PontoOficialController } from './ponto-oficial.controller';
+import { PontoOficialMeuController } from './ponto-oficial-meu.controller';
 import { SecullumCliente } from './secullum-cliente';
 
 // O PONTO OFICIAL PELA SECULLUM (fase P1 do Jeito A, mig 588; `docs/plano-ponto-secullum.md`): o Regem SÓ LÊ a Secullum — as
@@ -23,7 +24,7 @@ import { SecullumCliente } from './secullum-cliente';
 // distribuição não exporta) — por isso os três estão nos providers daqui (V81; o `JwtService` e o `AuditoriaService` são globais).
 @Global()
 @Module({
-  controllers: [PontoOficialController, PontoOficialConsoleController],
+  controllers: [PontoOficialController, PontoOficialConsoleController, PontoOficialMeuController],
   providers: [
     SecullumCliente,
     PontoOficialLeitorService,

@@ -400,7 +400,19 @@ export const TIPOS_DE_AVISO: TipoDoAviso[] = [
  * recusa, `secullum_ligacao.senha_recusada_desde`) — as novas tentativas (e a suspensão na 3ª) não abrem outro; religar fecha;
  * a recusa seguinte abre outro. A frase é a 5 do plano (D-AG-85); o "como religar" fica com a IA e o mapa do Regem.
  */
-export function situacaoDaSenhaDaSecullum(l: { tenantId: string; desde: string | null }): Situacao {
+export function situacaoDaSenhaDaSecullum(l: { tenantId: string; desde: string | null; credencialNaoAbre?: boolean }): Situacao {
+  // A credencial guardada que não abre com a chave da DMS (a chave de segredos mudou): não foi a Secullum que recusou — a frase
+  // não culpa a senha (a mesma da tela, `FRASE_O_PONTO_PAROU_SEM_CULPAR_A_SENHA`); o que fazer é o mesmo, religar.
+  if (l.credencialNaoAbre)
+    return {
+      tenantId: l.tenantId,
+      unidadeId: null,
+      tipo: 'ponto_oficial_parou',
+      chave: `secullum-senha:${l.desde ?? 'sem-data'}`,
+      titulo: 'O ponto parou de chegar da Secullum',
+      detalhe: 'Para voltar, religue informando de novo a senha do usuário da Secullum.',
+      dados: { desde: l.desde, causa: 'credencial' },
+    };
   return {
     tenantId: l.tenantId,
     unidadeId: null,

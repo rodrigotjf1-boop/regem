@@ -30,7 +30,9 @@ import { SyncService } from '../sync/sync.service';
 import { assinarSync } from '../sync/sync-sig';
 import { MisterAvisosService } from '../mister/mister-avisos.service';
 import { ONDE_AJUSTAR_NA_SECULLUM } from '../mister/mister-avisos.regras';
-import { temArquivoDoRegem } from '../mister/mister-ponto-do-mes';
+import { linhaDaLojaDaSecullum, temArquivoDoRegem } from '../mister/mister-ponto-do-mes';
+import { PontoOficialMeuController } from './ponto-oficial-meu.controller';
+import { FRASE_O_PONTO_PAROU_SEM_CULPAR_A_SENHA } from './regras';
 import { ROLES_KEY } from '../../auth/roles.decorator';
 import { cnpjDeTeste, cpfDeTeste } from '../esocial/esocial-exemplo-spec';
 import { reservarChamada, TETO_DO_CALCULO_POR_HORA } from './cota';
@@ -1254,7 +1256,8 @@ descrever('ponto oficial pela Secullum · ligação, leitura, teto, consultas e 
     const avisos = new MisterAvisosService(db, {} as any, {} as any, {} as any, undefined, undefined, undefined, undefined, undefined, undefined, undefined, leituraFalsa as any);
     const doMes = async (t: string) => (await (avisos as any).pontosDoMes((col: string) => sql`and ${sql.raw(col)} = ${t}::uuid`, NO_DIA_2)) as any[];
     const SERRA_PARCIAL = '• Serra: 2 de 3 pessoas · 336 h normais · 7 h 30 min extras · 10 h noturnas — o cálculo da outra ainda não chegou.';
-    const VALE = '• Vale: o resumo de janeiro ainda não chegou ao Regem.';
+    // O Vale bate na Secullum só desde 20/01 (item 4 das lacunas: cada dia de uma fonte só) — a linha diz os dias dela.
+    const VALE = '• Vale (de 20/01 a 31/01; antes, no arquivo do Regem): o resumo de janeiro ainda não chegou ao Regem.';
     const CABECA = 'Pela Secullum (o arquivo oficial do ponto destas lojas sai da Secullum):';
 
     // 1) Sem o fechamento do Regem ainda: só o resumo da Secullum — sem arquivo do Regem (nem o PDF, nem "Enviar ao contador").
@@ -1295,13 +1298,14 @@ descrever('ponto oficial pela Secullum · ligação, leitura, teto, consultas e 
     await calculo(13, '2026-01-31', ['100:00', '00:00', '00:00']);
     expect((await doMes(T3))[0].detalhe).toContain('\n• Serra: 3 pessoas · 436 h normais · 7 h 30 min extras · 10 h noturnas.\n');
 
-    // 4) O espelho em PDF do Regem (o mesmo da tela e do "Enviar ao contador"): sem as pessoas da Serra e do Vale.
+    // 4) O espelho em PDF do Regem (o mesmo da tela e do "Enviar ao contador"): sem as pessoas da Serra (o mês inteiro na
+    //    Secullum); a Vera (Vale, na Secullum só desde 20/01) entra com os dias de antes (item 4 das lacunas).
     const espelho = jest.spyOn(ponto, 'espelho');
     try {
       const { buffer } = await ponto.gerarEspelhoMensalPdf(T3, COMP);
       expect(buffer.subarray(0, 5).toString('latin1')).toBe('%PDF-');
       const noPdf = new Set(espelho.mock.calls.map((c) => String(c[1])));
-      expect([...noPdf].sort()).toEqual([p3.nina, p3.rui].sort());
+      expect([...noPdf].sort()).toEqual([p3.nina, p3.rui, p3.vera].sort());
     } finally {
       espelho.mockRestore();
     }
@@ -1311,7 +1315,9 @@ descrever('ponto oficial pela Secullum · ligação, leitura, teto, consultas e 
     expect(await doMes(T3)).toEqual([]);
 
     // 6) A lista de pessoas da Secullum que nunca chegou: "ainda não chegou", nunca "ninguém".
-    expect(await leitura.resumoDoMes(T4, COMP)).toEqual([{ unidadeId: lago, nome: 'Lago', pessoas: null, comCalculo: 0, horas: null }]);
+    expect(await leitura.resumoDoMes(T4, COMP)).toEqual([
+      { unidadeId: lago, nome: 'Lago', pessoas: null, comCalculo: 0, horas: null, de: '2026-01-01', ate: '2026-01-31', mesInteiro: true },
+    ]);
     expect((await doMes(T4))[0].detalhe).toBe(`${CABECA}\n• Lago: o resumo de janeiro ainda não chegou ao Regem.`);
     // 7) Outra empresa não vê nada destas (V130): a T não teve loja na Secullum em janeiro.
     expect(await leitura.resumoDoMes(T, COMP)).toEqual([]);
@@ -1335,5 +1341,288 @@ descrever('ponto oficial pela Secullum · ligação, leitura, teto, consultas e 
     expect(await ficaram()).toEqual([velha, recente, deOutra].sort());
     expect(await leitor.limparDesligadas(T)).toBe(1);
     expect(await ficaram()).toEqual([recente, deOutra].sort());
+  });
+
+  // ── Parte 4: as lacunas da PR (o protótipo aprovado e as decisões tomadas pela regra das recomendadas, 19/12/2026) ──
+
+  it('lacunas: a escolha do banco com as contagens; quem ligou; o "casou" pelo CPF; "Conferir de novo" (um por minuto, só a gestão)', async () => {
+    // A T2 vê dois bancos: cada um com as empresas e os funcionários sem saída (o protótipo: "2 empresas · 17 funcionários").
+    const r2: any = guardar(await ligacao.ligar(presT2(), { email: 'rh@outra.test', senha: (fake.contas.get('rh@outra.test') as Conta).senha }));
+    expect(r2.passo).toBe('banco');
+    expect(r2.bancos.find((b: any) => b.id === B2)).toMatchObject({ empresas: 1, funcionarios: 1 });
+    expect(r2.bancos.find((b: any) => b.id === B3)).toMatchObject({ empresas: 0, funcionarios: 0 });
+    // A T liga de novo a loja Centro e lê.
+    guardar(await ligacao.ligar(pres(), { email: 'rh@burger.test', senha: (fake.contas.get('rh@burger.test') as Conta).senha }));
+    guardar(await ligacao.gravarLojas(pres(), { lojas: [{ unidadeId: lojaA, usar: true, tipoRelogio: 'rep_c_1510' }], ciente: true }));
+    expect(await consulta.situacao(pres(), null)).toMatchObject({ estado: 'ligado', ligadoPor: 'Rafael Mota' });
+    await vencerLeitura(T);
+    await leitor.lerEmpresa(T);
+    const p: any = await consulta.pessoas(pres(), lojaA);
+    const ana = p.noRegem.find((x: any) => x.colaboradorId === id.ana);
+    expect(ana).toMatchObject({ situacao: 'casado' });
+    expect(Number.isFinite(Date.parse(ana.casadoEm))).toBe(true);
+    expect(p.noRegem.find((x: any) => x.colaboradorId === id.hugo).casadoEm).toBeNull(); // sem CPF: não casou
+    // "Conferir de novo": logo depois da leitura, espera 1 minuto (429); depois pede — e repetir enquanto espera não muda nada.
+    expect(await erroDe(ligacao.conferirPessoas(ger()))).toEqual({
+      status: 429,
+      message: 'A lista de pessoas foi conferida agora há pouco. Espere um minuto e tente de novo.',
+    });
+    await q(`update secullum_ligacao set funcionarios_lidos_em = now() - interval '2 minutes' where tenant_id = $1`, [T]);
+    expect(await ligacao.conferirPessoas(ger())).toEqual({ pedido: true });
+    expect(await ligacao.conferirPessoas(pres())).toEqual({ pedido: true });
+    expect(await lig(T)).toMatchObject({ funcionarios_reler: true });
+    expect(await erroDe(ligacao.conferirPessoas(usuario('execucao', id.ana)))).toMatchObject({ status: 403 });
+    expect(new Reflector().getAllAndOverride(ROLES_KEY, [PontoOficialController.prototype.conferirPessoas, PontoOficialController])).toEqual([
+      'presidente',
+      'gerente',
+    ]);
+    // A leitura seguinte relê a lista e o casamento continua.
+    await vencerLeitura(T);
+    await leitor.lerEmpresa(T);
+    expect(await lig(T)).toMatchObject({ funcionarios_reler: false });
+  });
+
+  it('lacunas: o "há X min" (a hora esperada e o agora do servidor); o mês com os dias trabalhados, o atraso em minutos e as colunas que a loja não tem como nulas', async () => {
+    const h: any = await consulta.hoje(pres(), lojaA);
+    expect(new Date(h.agora).toISOString()).toBe(h.agora);
+    const comEscala = h.pessoas.filter((x: any) => x.escala);
+    expect(comEscala.length).toBeGreaterThan(0);
+    for (const x of comEscala) expect(Number.isFinite(Date.parse(x.esperadoEm))).toBe(true);
+    for (const x of h.pessoas.filter((y: any) => !y.escala)) expect(x.esperadoEm).toBeNull();
+    // A coluna "Trab." e a "Atras." que a loja configurou aparecem; a "Faltas", que ela não tem, fica nula (nunca zero).
+    await q(
+      `insert into secullum_calculo (tenant_id, banco_id, funcionario_id, competencia, ate, colunas, linhas, totais) values ($1, $2, 1, $3::date, $4::date, $5::jsonb, '[]'::jsonb, $6::jsonb)
+       on conflict (tenant_id, banco_id, funcionario_id, competencia) do update set colunas = excluded.colunas, totais = excluded.totais, linhas = excluded.linhas`,
+      [T, B1, `${hoje.slice(0, 7)}-01`, hoje, JSON.stringify(['Normais', 'Trab.', 'Atras.']), JSON.stringify(['08:00', '08:30', '00:15'])],
+    );
+    const m: any = await consulta.mes(pres(), lojaA, { competencia: hoje.slice(0, 7) });
+    const anaNoMes = m.pessoas.find((x: any) => x.colaboradorId === id.ana);
+    expect(anaNoMes.doCalculo).toEqual({ trabalhadas: 510, atrasos: 15, faltas: null });
+    for (const x of m.pessoas.filter((y: any) => y.situacao === 'ligado')) {
+      expect(Number.isInteger(x.diasTrabalhados)).toBe(true);
+      expect(Number.isInteger(x.atrasoMin)).toBe(true);
+    }
+    const semLigacao = m.pessoas.find((x: any) => x.colaboradorId === id.hugo);
+    expect(semLigacao).toMatchObject({ situacao: 'sem_ligacao', diasTrabalhados: 0, atrasoMin: 0, doCalculo: null });
+  });
+
+  it('lacunas: o "Meu ponto" na loja da Secullum — os 7 dias da própria pessoa ("não li" ≠ "sem batida"); quem não está ligado diz o motivo; só o colaborador do token', async () => {
+    const seis = somarDias(hoje, -6);
+    const cinco = somarDias(hoje, -5);
+    // O dia de 6 atrás sem leitura nenhuma; o de 5 atrás lido, sem batida.
+    await q(`delete from secullum_cartao where tenant_id = $1 and data = any($2::date[])`, [T, [seis, cinco]]);
+    await q(`delete from secullum_cartao_lido where tenant_id = $1 and data = $2::date`, [T, seis]);
+    await q(
+      `insert into secullum_cartao_lido (tenant_id, banco_id, empresa_documento, data) values ($1, $2, $3, $4::date) on conflict do nothing`,
+      [T, B1, CNPJ_A, cinco],
+    );
+    const r: any = await leitura.minhasBatidas(T, id.ana);
+    expect(r).toMatchObject({ ligado: true, motivo: null });
+    expect(r.dias.map((d: any) => d.data)).toEqual([0, 1, 2, 3, 4, 5, 6].map((n) => somarDias(hoje, -n)));
+    expect(r.dias[6]).toMatchObject({ data: seis, situacao: 'nao_lido', batidas: [], lidoEm: null });
+    expect(r.dias[5]).toMatchObject({ data: cinco, situacao: 'sem_batida', batidas: [] });
+    for (const d of r.dias) expect(['lido', 'incompleto', 'sem_batida', 'nao_lido']).toContain(d.situacao);
+    expect(await leitura.minhasBatidas(T, id.ivo)).toMatchObject({ ligado: false, motivo: 'sem_ponto_oficial', dias: [] }); // a Bairro
+    expect(await leitura.minhasBatidas(T, id.hugo)).toMatchObject({ ligado: false, motivo: 'sem_cpf', dias: [] });
+    expect(await leitura.minhasBatidas(T2, id.ana)).toMatchObject({ ligado: false, motivo: 'sem_colaborador', dias: [] }); // de outra empresa
+    expect(await leitura.minhasBatidas(T, 'nao-e-id')).toMatchObject({ ligado: false, motivo: 'sem_colaborador' });
+    // A rota: sempre o colaborador do token (não há parâmetro para pedir outra pessoa).
+    expect(await new PontoOficialMeuController(leitura).batidas(usuario('execucao', id.ana))).toEqual(r);
+  });
+
+  it('lacunas: o console — a gaveta (sem pessoa) e as ações pela situação que a tela mostrou (409), com a auditoria na transação e sem gravar de novo o que já estava; pausada, a rotina não lê', async () => {
+    const dms = { sub: randomUUID(), nome: 'Técnico da DMS', perfil: 'tecnico' };
+    const auditDms = async (acao: string) => q(`select detalhe from distribuicao_auditoria where alvo = $1 and acao = $2 order by criado_em`, [T, acao]);
+    const d: any = await consoleSvc.detalhe(T);
+    expect(d).toMatchObject({ situacao: 'lendo', acoes: ['ler_agora', 'pausar'], credencialGuardada: true });
+    expect(d.trilha.some((x: any) => /leitura das batidas/.test(x.texto))).toBe(true);
+    const texto = JSON.stringify(d);
+    expect(texto).not.toContain('rh@burger.test');
+    for (const c of Object.values(cpf)) expect(texto).not.toContain(c);
+    expect(await erroDe(consoleSvc.detalhe('nao-e-id'))).toMatchObject({ status: 400 });
+    expect(await erroDe(consoleSvc.detalhe(randomUUID()))).toMatchObject({ status: 404 });
+    // Ler agora: a próxima volta lê; repetir enquanto espera não grava de novo.
+    await q(`update secullum_ligacao set proxima_leitura_em = now() + interval '5 minutes' where tenant_id = $1`, [T]);
+    expect(await consoleSvc.agir(T, 'ler_agora', { situacaoVista: 'lendo' }, dms)).toEqual({ ok: true, jaEstava: false, situacao: 'lendo' });
+    expect(await consoleSvc.agir(T, 'ler_agora', { situacaoVista: 'lendo' }, dms)).toEqual({ ok: true, jaEstava: true, situacao: 'lendo' });
+    expect(await auditDms('ponto_oficial_ler_agora')).toHaveLength(1);
+    // Pausar: o motivo é obrigatório; campo a mais é 400; a situação vista tem de valer para a ação.
+    expect(await erroDe(consoleSvc.agir(T, 'pausar', { situacaoVista: 'lendo' }, dms))).toMatchObject({ status: 400 });
+    expect(await erroDe(consoleSvc.agir(T, 'pausar', { situacaoVista: 'lendo', motivo: 'x', outro: 1 }, dms))).toMatchObject({ status: 400 });
+    expect(await erroDe(consoleSvc.agir(T, 'pausar', { situacaoVista: 'suspensa', motivo: 'x' }, dms))).toMatchObject({ status: 409 });
+    // A auditoria na MESMA transação: se ela não grava (o id do console inválido), a pausa não acontece.
+    expect(await erroDe(consoleSvc.agir(T, 'pausar', { situacaoVista: 'lendo', motivo: 'Teste' }, { sub: 'nao-e-uuid', nome: 'x', perfil: 'tecnico' }))).not.toBe(
+      'passou',
+    );
+    expect(await lig(T)).toMatchObject({ pausada_em: null });
+    expect(await consoleSvc.agir(T, 'pausar', { situacaoVista: 'lendo', motivo: 'Suporte investigando a conta' }, dms)).toEqual({
+      ok: true,
+      jaEstava: false,
+      situacao: 'pausada',
+    });
+    expect((await auditDms('ponto_oficial_pausar')).map((a) => a.detalhe)).toEqual([{ situacaoVista: 'lendo', motivo: 'Suporte investigando a conta' }]);
+    expect(await consoleSvc.agir(T, 'pausar', { situacaoVista: 'lendo', motivo: 'De novo' }, dms)).toEqual({ ok: true, jaEstava: true, situacao: 'pausada' });
+    expect(await auditDms('ponto_oficial_pausar')).toHaveLength(1);
+    // Pausada, a rotina não lê (mesmo vencida) e nada se apaga.
+    await vencerLeitura(T);
+    const [{ n: antes }] = await q(`select count(*)::int as n from secullum_marcacao where tenant_id = $1`, [T]);
+    expect(await leitor.lerEmpresa(T)).toBeNull();
+    expect((await leitor.umaVolta(T)).empresas).toBe(0);
+    expect((await q(`select count(*)::int as n from secullum_marcacao where tenant_id = $1`, [T]))[0].n).toBe(antes);
+    expect(await consoleSvc.detalhe(T)).toMatchObject({ situacao: 'pausada', acoes: ['retomar'], pausaMotivo: 'Suporte investigando a conta' });
+    expect((await consoleSvc.visao()).empresas.find((e: any) => e.tenantId === T)).toMatchObject({ situacao: 'pausada', pausada: true, acoes: ['retomar'] });
+    expect(await erroDe(consoleSvc.agir(T, 'ler_agora', { situacaoVista: 'lendo' }, dms))).toMatchObject({ status: 409 });
+    // Retomar: a leitura volta na próxima volta.
+    expect(await consoleSvc.agir(T, 'retomar', { situacaoVista: 'pausada' }, dms)).toEqual({ ok: true, jaEstava: false, situacao: 'lendo' });
+    expect(await lig(T)).toMatchObject({ pausada_em: null, pausa_motivo: null });
+    // Tentar de novo: só na suspensa — UMA tentativa (recusas 2); a Secullum aceitando, volta a "Ligado".
+    expect(await erroDe(consoleSvc.agir(T, 'tentar_de_novo', { situacaoVista: 'lendo' }, dms))).toMatchObject({ status: 409 });
+    await q(
+      `update secullum_ligacao set estado = 'precisa_religar', recusas = 3, proxima_tentativa_em = null, token_cifrado = null, token_vence_em = null where tenant_id = $1`,
+      [T],
+    );
+    expect(await consoleSvc.detalhe(T)).toMatchObject({ situacao: 'suspensa', acoes: ['tentar_de_novo'] });
+    expect(await consoleSvc.agir(T, 'tentar_de_novo', { situacaoVista: 'suspensa' }, dms)).toEqual({ ok: true, jaEstava: false, situacao: 'precisa_religar' });
+    expect(await lig(T)).toMatchObject({ recusas: 2 });
+    await leitor.lerEmpresa(T);
+    expect(await lig(T)).toMatchObject({ estado: 'ligado', recusas: 0 });
+    // A trilha com as ações da DMS — sem o nome de quem fez.
+    const t2: any = await consoleSvc.detalhe(T);
+    expect(t2.trilha.map((x: any) => x.texto)).toEqual(
+      expect.arrayContaining([
+        'Leitura pedida pela DMS.',
+        'Leitura pausada pela DMS: Suporte investigando a conta.',
+        'Leitura retomada pela DMS.',
+        'Nova tentativa de entrar pedida pela DMS.',
+      ]),
+    );
+    expect(JSON.stringify(t2.trilha)).not.toContain('Técnico da DMS');
+  });
+
+  it('lacunas: a credencial guardada que não abre com a chave da DMS — a tela e o aviso do Mister não culpam a senha; o console mostra a causa; religar volta', async () => {
+    await q(`update secullum_ligacao set credencial_cifrada = 'nao-abre', token_cifrado = null, token_vence_em = null where tenant_id = $1`, [T]);
+    await vencerLeitura(T);
+    await leitor.lerEmpresa(T);
+    expect(await lig(T)).toMatchObject({ estado: 'precisa_religar', erro_tipo: 'credencial_nao_abre' });
+    const s: any = await consulta.situacao(pres(), null);
+    expect(s).toMatchObject({ estado: 'precisa_religar', frase: FRASE_O_PONTO_PAROU_SEM_CULPAR_A_SENHA });
+    const [aviso, ...mais] = await senhaNoMister(T);
+    expect(mais).toEqual([]);
+    expect(aviso).toMatchObject({
+      tipo: 'ponto_oficial_parou',
+      titulo: 'O ponto parou de chegar da Secullum',
+      detalhe: 'Para voltar, religue informando de novo a senha do usuário da Secullum.',
+    });
+    expect(`${aviso.titulo} ${aviso.detalhe} ${s.frase}`).not.toMatch(/senha da Secullum mudou/);
+    expect(await consoleSvc.detalhe(T)).toMatchObject({ erroTipo: 'credencial_nao_abre' });
+    guardar(await ligacao.religar(pres(), { email: 'rh@burger.test', senha: (fake.contas.get('rh@burger.test') as Conta).senha }));
+    expect(await lig(T)).toMatchObject({ estado: 'ligado' });
+  });
+
+  it('lacunas, item 4: o mês da troca com a ligação no dia 15 — antes, o arquivo do Regem; do dia 15 em diante, a Secullum (as pendências, o fechamento, o resumo do Mister e a lista dos fechamentos)', async () => {
+    const { ponto } = await parte2();
+    const T5 = randomUUID();
+    const B6 = B1 + 5;
+    const CNPJ5 = cnpjDeTeste(`${base8()}0001`);
+    const COMP2 = '2026-03-01';
+    await q(`insert into empresa (id, nome) values ($1, 'Troca no Meio')`, [T5]);
+    const loja = async (nome: string) =>
+      (await q(`insert into unidade (tenant_id, nome, timezone) values ($1, $2, 'America/Sao_Paulo') returning id::text as id`, [T5, nome]))[0].id as string;
+    const troca = await loja('Troca');
+    const fixa = await loja('Fixa');
+    const inteira = await loja('Inteira');
+    const pessoa = async (nome: string, unidade: string, c: string | null) => {
+      const [{ id: novo }] = await q(`insert into colaborador (tenant_id, nome, unidade_id) values ($1, $2, $3) returning id::text as id`, [T5, nome, unidade]);
+      if (c) await q(`insert into colaborador_dados_pessoais (colaborador_id, tenant_id, cpf) values ($1, $2, $3)`, [novo, T5, c]);
+      return novo as string;
+    };
+    const cpfTito = cpfDeTeste(`9${String(Math.floor(Math.random() * 1e7)).padStart(7, '0')}5`);
+    const tito = await pessoa('Tito Troca', troca, cpfTito);
+    const fabi = await pessoa('Fabi Fixa', fixa, null);
+    const iris = await pessoa('Iris Inteira', inteira, null);
+    // A escala: o Tito nos dias 10 (antes da troca) e 20 (depois); a Fabi (loja sem a Secullum) no dia 20; a Iris (na Secullum o
+    // mês inteiro) no dia 10. Ninguém bateu no Regem: o dia escalado sem marcação é pendência — mas só no dia que é do Regem.
+    let n = 100;
+    const escalar = async (quem: string, unidade: string, dia: string) => {
+      n++;
+      const [{ id: setor5 }] = await q(`insert into setor (tenant_id, unidade_id, nome) values ($1, $2, $3) returning id`, [T5, unidade, `Setor ${n}`]);
+      const [{ id: funcao5 }] = await q(`insert into funcao (tenant_id, nome, categoria) values ($1, $2, 'execucao') returning id`, [T5, `Função ${n}`]);
+      const [{ id: turno5 }] = await q(
+        `insert into turno (tenant_id, unidade_id, nome, hora_inicio, hora_fim) values ($1, $2, $3, '09:00', '17:00') returning id`,
+        [T5, unidade, `Turno ${n}`],
+      );
+      const [{ id: et }] = await q(
+        `insert into etiqueta (tenant_id, unidade_id, setor_id, funcao_id, sigla, contador) values ($1, $2, $3, $4, 'TR', $5) returning id`,
+        [T5, unidade, setor5, funcao5, n],
+      );
+      await q(`insert into escala_alocacao (tenant_id, unidade_id, data, turno_id, etiqueta_id, colaborador_id) values ($1, $2, $3::date, $4, $5, $6)`, [
+        T5,
+        unidade,
+        dia,
+        turno5,
+        et,
+        quem,
+      ]);
+    };
+    await escalar(tito, troca, '2026-03-10');
+    await escalar(tito, troca, '2026-03-20');
+    await escalar(fabi, fixa, '2026-03-20');
+    await escalar(iris, inteira, '2026-03-10');
+    // A ligação: a Troca desde 15/03 às 10:00 de Brasília (13:00 UTC); a Inteira desde fevereiro.
+    await q(`insert into secullum_ligacao (tenant_id, estado, banco_id, desligado_em) values ($1, 'desligado', $2, now())`, [T5, B6]);
+    await q(`insert into secullum_loja (tenant_id, unidade_id, usa_ponto_oficial, empresa_documento) values ($1, $2, false, $3)`, [T5, troca, CNPJ5]);
+    await q(
+      `insert into secullum_loja_periodo (tenant_id, unidade_id, de, ate) values ($1, $2, '2026-03-15T13:00:00Z', '2026-04-10T03:00:00Z'), ($1, $3, '2026-02-20T13:00:00Z', '2026-04-10T03:00:00Z')`,
+      [T5, troca, inteira],
+    );
+    // As pendências e o fechamento do Regem: o Tito só no dia 10 (o 20 é da Secullum); a Fabi no 20; a Iris fica de fora.
+    const pend = await ponto.detectarPendenciasMes(T5, COMP2);
+    const dias = (quem: string) => (pend.pendencias.find((x: any) => x.colaboradorId === quem)?.dias ?? []).map((d: any) => d.data);
+    expect(dias(tito)).toEqual(['2026-03-10']);
+    expect(dias(fabi)).toEqual(['2026-03-20']);
+    expect(dias(iris)).toEqual([]);
+    expect(pend.totalColaboradores).toBe(2);
+    expect(await ponto.gerarFechamento(T5, COMP2)).toMatchObject({ totalColaboradores: 2, totalPendencias: 2 });
+    // A lista dos fechamentos diz quais lojas ficaram fora do arquivo do Regem, e se a loja em uso esteve o mês inteiro.
+    const [f] = await ponto.listarFechamentos(T5, 6, troca);
+    expect(f.lojasDaSecullum).toEqual([
+      { unidadeId: inteira, nome: 'Inteira', de: '2026-03-01', ate: '2026-03-31', mesInteiro: true },
+      { unidadeId: troca, nome: 'Troca', de: '2026-03-15', ate: '2026-03-31', mesInteiro: false },
+    ]);
+    expect(f).toMatchObject({ todasNaSecullum: false, lojaAtualNaSecullum: false });
+    expect((await ponto.listarFechamentos(T5, 6, inteira))[0]).toMatchObject({ lojaAtualNaSecullum: true });
+    // O resumo da Secullum do Mister: só as linhas do dia 15 em diante (o dia 10 já está no arquivo do Regem).
+    await q(
+      `insert into secullum_pessoa (tenant_id, banco_id, funcionario_id, nome, cpf, empresa_documento, admissao) values ($1, $2, 31, 'TITO TROCA', $3, $4, '2025-01-10')`,
+      [T5, B6, cpfTito, CNPJ5],
+    );
+    await q(
+      `insert into secullum_calculo (tenant_id, banco_id, funcionario_id, competencia, ate, colunas, linhas, totais) values ($1, $2, 31, $3::date, '2026-03-31', $4::jsonb, $5::jsonb, $6::jsonb)`,
+      [
+        T5,
+        B6,
+        COMP2,
+        JSON.stringify(['Normais', 'Ex50%']),
+        JSON.stringify([
+          { data: '2026-03-10', valores: ['08:00', '01:00'] },
+          { data: '2026-03-20', valores: ['06:00', '00:30'] },
+        ]),
+        JSON.stringify(['14:00', '01:30']),
+      ],
+    );
+    const resumo = await leitura.resumoDoMes(T5, COMP2);
+    expect(resumo.find((l) => l.unidadeId === troca)).toEqual({
+      unidadeId: troca,
+      nome: 'Troca',
+      pessoas: 1,
+      comCalculo: 1,
+      horas: { normais: 360, noturnas: 0, extras: 30 },
+      de: '2026-03-15',
+      ate: '2026-03-31',
+      mesInteiro: false,
+    });
+    expect(linhaDaLojaDaSecullum(resumo.find((l) => l.unidadeId === troca) as any, COMP2)).toBe(
+      '• Troca (de 15/03 a 31/03; antes, no arquivo do Regem): 1 pessoa · 6 h normais · 30 min extras · 0 min noturnas.',
+    );
   });
 });

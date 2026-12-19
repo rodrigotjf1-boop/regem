@@ -84,6 +84,19 @@ create table if not exists secullum_ligacao (
 -- "Ligado"); volta a nulo quando a ligação volta a "Ligado" (religar, ou a Secullum aceitar de novo) e no ligar e no desligar.
 -- O aviso abre uma vez por episódio (a chave leva este instante). `add column` para o banco que já tem a tabela (idempotente).
 alter table secullum_ligacao add column if not exists senha_recusada_desde timestamptz;
+-- Parte 4 (as lacunas da PR, protótipo aba "Console da DMS"): a PAUSA da leitura pela DMS — "Pausar a leitura" com o motivo
+-- (obrigatório, fica também na auditoria da distribuição) e "Retomar a leitura". Pausada, a rotina não lê nada e não apaga
+-- nada; a loja segue vendo o último ponto lido, com a hora dele. `pausada_por` = o id do usuário do console (texto).
+alter table secullum_ligacao add column if not exists pausada_em timestamptz;
+alter table secullum_ligacao add column if not exists pausada_por text;
+alter table secullum_ligacao add column if not exists pausa_motivo text;
+do $$
+begin
+  if not exists (select 1 from pg_constraint where conname = 'ck_secullum_ligacao_pausa' and conrelid = to_regclass('secullum_ligacao')) then
+    alter table secullum_ligacao add constraint ck_secullum_ligacao_pausa
+      check ((pausada_em is null and pausa_motivo is null) or (pausada_em is not null and char_length(pausa_motivo) between 1 and 300));
+  end if;
+end $$;
 -- A rotina: só as ligações com a próxima leitura vencida.
 create index if not exists ix_secullum_ligacao_proxima on secullum_ligacao (proxima_leitura_em)
   where estado in ('ligado', 'precisa_religar');
@@ -132,6 +145,9 @@ create table if not exists secullum_pessoa (
   constraint ck_secullum_pessoa_nome check (char_length(nome) between 1 and 150)
 );
 create index if not exists ix_secullum_pessoa_cpf on secullum_pessoa (tenant_id, cpf) where cpf is not null;
+-- Parte 4: quando o CPF desta pessoa da Secullum casou com um colaborador do Regem (a gaveta da pessoa: "Pelo CPF, em …"); a
+-- leitura das pessoas marca na primeira vez que vê o casamento e limpa quando ele some. Nulo = não casou.
+alter table secullum_pessoa add column if not exists casado_em timestamptz;
 alter table secullum_pessoa enable row level security;
 comment on table secullum_pessoa is 'Ponto oficial (mig 588): os funcionários das empresas ligadas na Secullum — o CPF nunca sai inteiro, o PIS não é guardado — só nuvem';
 
@@ -318,7 +334,7 @@ begin
         to_regclass('secullum_loja_periodo'), to_regclass('ponto_marcacao_recusada')) and relrowsecurity) <> 12 then
     raise exception 'mig 588: a RLS de uma tabela nova não está ligada';
   end if;
-  if (select count(*) from pg_constraint where conrelid = to_regclass('secullum_ligacao') and contype = 'c') <> 6 then
+  if (select count(*) from pg_constraint where conrelid = to_regclass('secullum_ligacao') and contype = 'c') <> 7 then
     raise exception 'mig 588: faltam as regras de secullum_ligacao';
   end if;
   if (select count(*) from pg_indexes where schemaname = current_schema()
@@ -336,8 +352,8 @@ select 'doze tabelas do ponto oficial com RLS' as objeto,
          to_regclass('secullum_calculo'), to_regclass('secullum_calculo_fila'), to_regclass('secullum_chamada'),
          to_regclass('secullum_loja_periodo'), to_regclass('ponto_marcacao_recusada')) and relrowsecurity) = 12 as ok
 union all
-select 'regras de secullum_ligacao (6)',
-       (select count(*) from pg_constraint where conrelid = to_regclass('secullum_ligacao') and contype = 'c') = 6
+select 'regras de secullum_ligacao (7)',
+       (select count(*) from pg_constraint where conrelid = to_regclass('secullum_ligacao') and contype = 'c') = 7
 union all
 select 'uma pendência de cálculo por pessoa e mês',
        (select count(*) from pg_indexes where schemaname = current_schema() and indexname = 'uq_secullum_calculo_fila_pendente') = 1

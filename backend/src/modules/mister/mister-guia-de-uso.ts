@@ -1404,6 +1404,27 @@ export const GUIA_DE_USO: SecaoDoGuia[] = [
     veja: ['venda-balcao', 'formas-de-pagamento'],
   },
   {
+    // O ponto oficial pela Secullum (fase P1 do ponto, `docs/plano-ponto-secullum.md`): o "Como religar?" do aviso "a senha
+    // da Secullum mudou" — a IA responde por esta seção (o caminho e os rótulos conferidos na tela pela spec).
+    id: 'religar-a-secullum',
+    titulo: 'Religar a Secullum quando o ponto parou de chegar (a senha do usuário da Secullum mudou)',
+    caminho: ['Pessoas', 'Gerenciamento de ponto'],
+    rota: '/pessoas',
+    perm: 'ponto_gerencial',
+    modulo: 'terminal_ponto',
+    palavras: ['religar', 'religar a secullum', 'secullum', 'senha da secullum', 'ponto oficial', 'ponto parou', 'ponto não chega', 'relógio de ponto', 'usuário da secullum'],
+    passos: [
+      'No alto da tela, no cartão "Ponto oficial · Secullum", clique em "Religar".',
+      'Informe o e-mail e a senha NOVA do usuário que a loja criou na Secullum só para o Regem e clique em "Conferir e religar".',
+      'O Regem confere com a Secullum e volta a ler sozinho; o ponto que faltou chega na leitura seguinte.',
+    ],
+    botoes: ['Ponto oficial · Secullum', 'Religar', 'Conferir e religar'],
+    notas: [
+      'Só o presidente religa. A senha é digitada uma vez e nunca volta para a tela.',
+      'Com a Secullum ligada, o cartão aparece mesmo sem o módulo do terminal de ponto.',
+    ],
+  },
+  {
     id: 'espelho-de-ponto',
     titulo: 'Ver o espelho de ponto de um funcionário (horas e saldo) e corrigir uma marcação',
     caminho: ['Pessoas', 'Gerenciamento de ponto'],

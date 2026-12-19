@@ -298,11 +298,14 @@ export class MisterAvisosService implements OnModuleInit {
       return linhas(
         await this.db.execute(sql`
           select g.tenant_id::text as "tenantId",
-                 to_char(g.senha_recusada_desde at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') as desde
+                 to_char(g.senha_recusada_desde at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') as desde,
+                 (g.erro_tipo = 'credencial_nao_abre') as "credencialNaoAbre"
             from secullum_ligacao g
             join empresa emp on emp.id = g.tenant_id and emp.deleted_at is null
            where g.estado = 'precisa_religar' ${so('g.tenant_id')}`),
-      ).map((l) => situacaoDaSenhaDaSecullum({ tenantId: String(l.tenantId), desde: l.desde ?? null }));
+      ).map((l) =>
+        situacaoDaSenhaDaSecullum({ tenantId: String(l.tenantId), desde: l.desde ?? null, credencialNaoAbre: l.credencialNaoAbre === true }),
+      );
     } catch (e: any) {
       if (!semTabela(e)) throw e;
       return [];

@@ -22,8 +22,10 @@ import { WhatsappService } from '../whatsapp/whatsapp.service';
 import {
   CODIGO_PONTO_NA_SECULLUM,
   FRASE_INCLUIR_NA_SECULLUM,
+  diaDoRegem,
+  diasDaSecullumNoMes,
   exigirPontoDoRegemNaLoja,
-  lojasDaSecullumNoMes,
+  lojasComOMesInteiroNaSecullum,
   periodoQueCobre,
   periodosDaSecullum,
   pontoNasLojas,
@@ -115,6 +117,30 @@ function competenciaAnterior(): string {
 }
 export function competenciaMesAnterior(): string {
   return competenciaAnterior();
+}
+
+/**
+ * Os totais do espelho pelos dias que ele leva (a mesma conta para o espelho inteiro e para o espelho só com os dias do Regem no
+ * mês da troca para a Secullum — item 4 das lacunas: cada dia de uma fonte só).
+ */
+function totaisDosDias(out: Array<{ efetivoMin: number; esperadoMin: number; extraMin: number; noturnoMin: number; fatorExtraPct: number }>) {
+  const totalTrabalhadoMin = out.reduce((s, d) => s + d.efetivoMin, 0);
+  const totalEsperadoMin = out.reduce((s, d) => s + d.esperadoMin, 0);
+  const totalExtraMin = out.reduce((s, d) => s + d.extraMin, 0);
+  const totalNoturnoMin = out.reduce((s, d) => s + d.noturnoMin, 0);
+  // DSR sobre extras (estimativa §3): média diária de extra em dias úteis
+  // trabalhados × nº de domingos/feriados do período. Confira na contabilidade.
+  const diasUteisTrab = out.filter((d) => d.fatorExtraPct === 50 && d.esperadoMin > 0).length;
+  const domFerCount = out.filter((d) => d.fatorExtraPct === 100).length;
+  const dsrEstimadoMin = diasUteisTrab > 0 ? Math.round((totalExtraMin / diasUteisTrab) * domFerCount) : 0;
+  return {
+    totalTrabalhadoMin,
+    totalEsperadoMin,
+    totalExtraMin,
+    totalNoturnoMin,
+    dsrEstimadoMin,
+    saldoMin: totalTrabalhadoMin - totalEsperadoMin,
+  };
 }
 
 @Injectable()
@@ -500,31 +526,12 @@ export class PontoService {
         };
       });
 
-    const totalTrabalhadoMin = out.reduce((s, d) => s + d.efetivoMin, 0);
-    const totalEsperadoMin = out.reduce((s, d) => s + d.esperadoMin, 0);
-    const totalExtraMin = out.reduce((s, d) => s + d.extraMin, 0);
-    const totalNoturnoMin = out.reduce((s, d) => s + d.noturnoMin, 0);
-    // DSR sobre extras (estimativa §3): média diária de extra em dias úteis
-    // trabalhados × nº de domingos/feriados do período. Confira na contabilidade.
-    const diasUteisTrab = out.filter(
-      (d) => d.fatorExtraPct === 50 && d.esperadoMin > 0,
-    ).length;
-    const domFerCount = out.filter((d) => d.fatorExtraPct === 100).length;
-    const dsrEstimadoMin =
-      diasUteisTrab > 0
-        ? Math.round((totalExtraMin / diasUteisTrab) * domFerCount)
-        : 0;
     return {
       colaboradorId,
       inicio,
       fim,
       dias: out,
-      totalTrabalhadoMin,
-      totalEsperadoMin,
-      totalExtraMin,
-      totalNoturnoMin,
-      dsrEstimadoMin,
-      saldoMin: totalTrabalhadoMin - totalEsperadoMin,
+      ...totaisDosDias(out),
     };
   }
 
@@ -568,36 +575,47 @@ export class PontoService {
 
   // ---- Fechamento mensal de ponto (Épico #2 / espelho — RH) ----
 
-  // Colaboradores que tiveram ESCALA no período (a escala é a fonte da verdade).
+  // Colaboradores que tiveram ESCALA no período (a escala é a fonte da verdade) — só nos dias do Regem (item 4 das lacunas do
+  // ponto oficial: o dia da loja que é da Secullum não entra no arquivo do Regem).
   private async colaboradoresEscalados(
     tenantId: string,
     inicio: string,
     fim: string,
-    foraDoArquivo: string[] = [],
-  ): Promise<{ colaboradorId: string; nome: string }[]> {
+    diasDaSecullum: Map<string, Set<string>> = new Map(),
+  ): Promise<{ colaboradorId: string; nome: string; unidadeId: string | null }[]> {
     const r: any = await this.db.execute(sql`
-      select distinct ea.colaborador_id as "colaboradorId", c.nome
+      select distinct ea.colaborador_id::text as "colaboradorId", c.nome, c.unidade_id::text as "unidadeId", ea.data::text as data
       from escala_alocacao ea
       join colaborador c on c.id = ea.colaborador_id
       where ea.tenant_id = ${tenantId} and ea.deleted_at is null
         and c.deleted_at is null
         and ea.data between ${inicio} and ${fim}
-        ${this.semAsLojas('c.unidade_id', foraDoArquivo)}
       order by c.nome
     `);
-    return r.rows ?? r;
+    const vistos = new Map<string, { colaboradorId: string; nome: string; unidadeId: string | null }>();
+    for (const l of (r.rows ?? r) as any[])
+      if (diaDoRegem(diasDaSecullum, l.unidadeId, String(l.data)) && !vistos.has(l.colaboradorId))
+        vistos.set(l.colaboradorId, { colaboradorId: l.colaboradorId, nome: l.nome, unidadeId: l.unidadeId ?? null });
+    return [...vistos.values()].sort((a, b) => String(a.nome).localeCompare(String(b.nome)));
   }
 
   /**
-   * PS-11 (parte 2 do ponto oficial): as pessoas das lojas que bateram o ponto na Secullum no mês ficam FORA do arquivo do
-   * Regem daquele mês (o fechamento, o espelho em PDF, o envio ao contador) — o arquivo oficial delas sai da Secullum. A loja
-   * da pessoa é a do cadastro (`colaborador.unidade_id`); a pessoa sem loja fica no arquivo.
+   * PS-11 (parte 2 do ponto oficial) com o item 4 das lacunas (decidido pela regra das recomendadas, 19/12/2026): CADA DIA DE UMA
+   * FONTE SÓ. O dia da loja que é da Secullum fica FORA do arquivo do Regem (o fechamento, o espelho em PDF, o envio ao contador)
+   * — antes do dia da ligação, o Regem; do dia da ligação em diante, a Secullum. A loja da pessoa é a do cadastro
+   * (`colaborador.unidade_id`); a pessoa sem loja fica inteira no arquivo.
    */
-  private lojasForaDoArquivo(tenantId: string, competencia: string): Promise<string[]> {
-    return lojasDaSecullumNoMes(this.db, tenantId, competencia);
+  private diasDaSecullum(tenantId: string, competencia: string): Promise<Map<string, Set<string>>> {
+    return diasDaSecullumNoMes(this.db, tenantId, competencia);
   }
   private semAsLojas(coluna: string, lojas: string[]) {
     return lojas.length ? sql`and (${sql.raw(coluna)} is null or not (${sql.raw(coluna)} = any(${`{${lojas.join(',')}}`}::uuid[])))` : sql``;
+  }
+  /** O espelho só com os dias do Regem da pessoa (os totais refeitos pela mesma conta). */
+  private soOsDiasDoRegem<T extends { dias: any[] }>(esp: T, diasDaSecullum: Map<string, Set<string>>, unidadeId: string | null): T {
+    if (!unidadeId || !diasDaSecullum.has(unidadeId.toLowerCase())) return esp;
+    const dias = esp.dias.filter((d: any) => diaDoRegem(diasDaSecullum, unidadeId, String(d.data)));
+    return { ...esp, dias, ...totaisDosDias(dias) };
   }
 
   // Detecta pendências de ponto no mês por colaborador escalado. Pendência =
@@ -606,14 +624,15 @@ export class PontoService {
   async detectarPendenciasMes(tenantId: string, competencia: string) {
     const inicio = competencia;
     const fim = fimDoMes(competencia);
-    const colabs = await this.colaboradoresEscalados(tenantId, inicio, fim, await this.lojasForaDoArquivo(tenantId, competencia));
+    const diasSec = await this.diasDaSecullum(tenantId, competencia);
+    const colabs = await this.colaboradoresEscalados(tenantId, inicio, fim, diasSec);
     const pendencias: {
       colaboradorId: string;
       nome: string;
       dias: { data: string; motivo: string }[];
     }[] = [];
     for (const c of colabs) {
-      const esp = await this.espelho(tenantId, c.colaboradorId, inicio, fim, null);
+      const esp = this.soOsDiasDoRegem(await this.espelho(tenantId, c.colaboradorId, inicio, fim, null), diasSec, c.unidadeId);
       const dias: { data: string; motivo: string }[] = [];
       for (const d of esp.dias) {
         const validas = d.marcacoes.filter((m: any) => !m.desconsiderada);
@@ -680,8 +699,11 @@ export class PontoService {
     return (r.rows ?? r)[0] ?? (await lerEnviado());
   }
 
-  // Fechamentos recentes (para o alerta em Gerenciamento de ponto).
-  async listarFechamentos(tenantId: string, limit = 6) {
+  // Fechamentos recentes (para o alerta em Gerenciamento de ponto). Item 7 das lacunas do ponto oficial: cada fechamento diz quais
+  // lojas ficaram (no todo ou em parte) fora do arquivo do Regem porque o ponto delas foi na Secullum — `lojasDaSecullum`, com o
+  // primeiro e o último dia da Secullum no mês e se foi o mês inteiro —, se TODAS as lojas da empresa estiveram na Secullum o
+  // mês inteiro (`todasNaSecullum`: não há fechamento do Regem a fazer) e se a loja em uso esteve (`lojaAtualNaSecullum`).
+  async listarFechamentos(tenantId: string, limit = 6, atual: string | null = null) {
     const r: any = await this.db.execute(sql`
       select id, competencia::text as competencia, status,
         total_colaboradores as "totalColaboradores",
@@ -693,7 +715,26 @@ export class PontoService {
       order by competencia desc
       limit ${limit}
     `);
-    return r.rows ?? r;
+    const fechamentos: any[] = r.rows ?? r;
+    if (!fechamentos.length) return fechamentos;
+    const lojas: any = await this.db.execute(sql`
+      select id::text as id, nome from unidade where tenant_id = ${tenantId} and deleted_at is null order by nome, id`);
+    const nomes = new Map<string, string>(((lojas.rows ?? lojas) as any[]).map((l) => [String(l.id).toLowerCase(), String(l.nome)]));
+    for (const f of fechamentos) {
+      const comp = String(f.competencia).slice(0, 10);
+      const dias = await this.diasDaSecullum(tenantId, comp);
+      const inteiras = new Set(lojasComOMesInteiroNaSecullum(dias, comp));
+      f.lojasDaSecullum = [...dias.entries()]
+        .filter(([u]) => nomes.has(u))
+        .map(([u, s]) => {
+          const ordem = [...s].sort();
+          return { unidadeId: u, nome: nomes.get(u) as string, de: ordem[0], ate: ordem[ordem.length - 1], mesInteiro: inteiras.has(u) };
+        })
+        .sort((a, b) => a.nome.localeCompare(b.nome));
+      f.todasNaSecullum = nomes.size > 0 && [...nomes.keys()].every((u) => inteiras.has(u));
+      f.lojaAtualNaSecullum = typeof atual === 'string' && inteiras.has(atual.toLowerCase());
+    }
+    return fechamentos;
   }
 
   // Espelho de ponto mensal CONSOLIDADO (todos os colaboradores cadastrados) → PDF.
@@ -709,17 +750,19 @@ export class PontoService {
       sql`select nome from empresa where id = ${tenantId}`,
     );
     const empresaNome = (emp.rows ?? emp)[0]?.nome ?? 'Empresa';
+    const diasSec = await this.diasDaSecullum(tenantId, comp);
     const cs: any = await this.db.execute(sql`
-      select c.id, c.nome, c.matricula, f.nome as "funcao"
+      select c.id, c.nome, c.matricula, f.nome as "funcao", c.unidade_id::text as "unidadeId"
       from colaborador c
       left join funcao f on f.id = c.funcao_id
       where c.tenant_id = ${tenantId} and c.deleted_at is null
-        ${this.semAsLojas('c.unidade_id', await this.lojasForaDoArquivo(tenantId, comp))}
+        ${this.semAsLojas('c.unidade_id', lojasComOMesInteiroNaSecullum(diasSec, comp))}
       order by c.nome
     `);
     const colaboradores: any[] = [];
     for (const c of cs.rows ?? cs) {
-      const espelho = await this.espelho(tenantId, c.id, inicio, fim, null);
+      // Item 4 das lacunas: no mês da troca, o espelho do Regem leva só os dias antes da ligação da loja.
+      const espelho = this.soOsDiasDoRegem(await this.espelho(tenantId, c.id, inicio, fim, null), diasSec, c.unidadeId ?? null);
       colaboradores.push({
         nome: c.nome,
         matricula: c.matricula,
@@ -798,7 +841,7 @@ export class PontoService {
       update colaborador
         set ponto_enviado_em = now(), ponto_enviado_contador_id = ${contadorId}
       where tenant_id = ${tenantId} and deleted_at is null
-        ${this.semAsLojas('unidade_id', await this.lojasForaDoArquivo(tenantId, comp))}
+        ${this.semAsLojas('unidade_id', lojasComOMesInteiroNaSecullum(await this.diasDaSecullum(tenantId, comp), comp))}
     `);
 
     await this.auditoria.registrar({

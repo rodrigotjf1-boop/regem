@@ -130,6 +130,8 @@ export class PontoOficialLigacaoService {
       this.falha(e);
     }
     if (!bancos.length) throw new BadRequestException(`Este usuário da Secullum não vê nenhum banco do Ponto Web. ${NADA}`);
+    // Mais de um banco: a escolha mostra quantas empresas e funcionários cada um tem (o protótipo, "2 empresas · 17 funcionários").
+    if (bancos.length > 1) bancos = await this.contarNosBancos(token.token, bancos);
     const banco = bancos.length === 1 ? bancos[0] : null;
     await this.db.transaction(async (tx: any) => {
       const r = linhas(
@@ -157,6 +159,51 @@ export class PontoOficialLigacaoService {
     });
     if (!banco) return { estado: 'configurando', passo: 'banco', bancos };
     return { estado: 'configurando', passo: 'lojas', banco, lojas: await this.lojasDe(this.db, user.tenantId, empresas ?? []) };
+  }
+
+  /**
+   * As contagens de cada banco para a escolha: as empresas e os funcionários sem data de saída. Três bancos por vez, até 10; o
+   * banco que falha (ou passa do 10º) fica com as contagens nulas ("—" na tela) — contar nunca trava a ligação.
+   */
+  private async contarNosBancos(token: string, bancos: BancoDaSecullum[]): Promise<Array<BancoDaSecullum & { empresas: number | null; funcionarios: number | null }>> {
+    const saida: Array<BancoDaSecullum & { empresas: number | null; funcionarios: number | null }> = bancos.map((b) => ({ ...b, empresas: null, funcionarios: null }));
+    for (let i = 0; i < Math.min(saida.length, 10); i += 3) {
+      await Promise.all(
+        saida.slice(i, Math.min(i + 3, 10)).map(async (b) => {
+          try {
+            const [emp, pes] = await Promise.all([this.cliente.empresas(token, b.id), this.cliente.pessoas(token, b.id)]);
+            b.empresas = emp.length;
+            b.funcionarios = pes.filter((p) => !p.demissao).length;
+          } catch (e) {
+            if (!(e instanceof ErroDaSecullum)) throw e;
+          }
+        }),
+      );
+    }
+    return saida;
+  }
+
+  /**
+   * "Conferir de novo" (a gaveta da pessoa): pede a releitura da lista de pessoas da Secullum já na próxima volta da rotina (até 1
+   * minuto) — no máximo uma por minuto (contado da última lista lida). Repetir enquanto o pedido espera não muda nada. O presidente
+   * e o gerente (a rota confere). A leitura pausada pela DMS ou a ligação fora do ar: 409 com o motivo.
+   */
+  async conferirPessoas(user: QuemPede) {
+    if (user?.categoria !== 'presidente' && user?.categoria !== 'gerente') throw new ForbiddenException('Só o presidente e o gerente conferem as pessoas.');
+    const [r] = linhas(
+      await this.db.execute(sql`
+        update secullum_ligacao set funcionarios_reler = true, proxima_leitura_em = now()
+         where tenant_id = ${user.tenantId}::uuid and estado = 'ligado' and pausada_em is null
+           and (funcionarios_reler or funcionarios_lidos_em is null or funcionarios_lidos_em < now() - interval '1 minute')
+        returning 1 as ok`),
+    );
+    if (r) return { pedido: true };
+    const [g] = linhas(
+      await this.db.execute(sql`select estado, (pausada_em is not null) as pausada from secullum_ligacao where tenant_id = ${user.tenantId}::uuid`),
+    );
+    if (!g || g.estado !== 'ligado') throw new ConflictException('A Secullum não está ligada agora: a conferência volta quando a ligação voltar.');
+    if (g.pausada) throw new ConflictException('A leitura do ponto está parada agora: a conferência fica para quando ela voltar.');
+    throw new HttpException('A lista de pessoas foi conferida agora há pouco. Espere um minuto e tente de novo.', HttpStatus.TOO_MANY_REQUESTS);
   }
 
   /** "Escolher o banco" (o usuário vê mais de um): `{ bancoId }` — um dos que a Secullum listou no "Ligar". */

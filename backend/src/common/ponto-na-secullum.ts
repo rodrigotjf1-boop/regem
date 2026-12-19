@@ -251,6 +251,68 @@ export async function lojasDaSecullumNoMes(exec: any, tenantId: string, competen
   }
 }
 
+/**
+ * O mês da troca, CADA DIA DE UMA FONTE SÓ (item 4 das lacunas da PR, decidido pela regra das recomendadas em 19/12/2026): antes
+ * do dia da ligação da loja, o arquivo e o fechamento do Regem; do dia da ligação em diante, a Secullum; o dia em que a loja saiu
+ * da Secullum já volta a ser do Regem. Devolve, por loja (a chave em minúsculas), os dias do mês ("AAAA-MM-DD", no fuso da
+ * operação) que são da Secullum — a loja fora do mapa é do Regem o mês inteiro. Na NUVEM, pelos períodos
+ * (`secullum_loja_periodo`); no SERVIDOR DA LOJA (que não tem os períodos), pela marca ligada agora: do dia dela até o fim do
+ * mês. O banco sem a tabela = nenhuma. Uma consulta.
+ */
+export async function diasDaSecullumNoMes(exec: any, tenantId: string, competencia: string): Promise<Map<string, Set<string>>> {
+  const mapa = new Map<string, Set<string>>();
+  if (!UUID.test(tenantId) || !/^\d{4}-\d{2}-01$/.test(String(competencia))) return mapa;
+  const ultimo = sql`(${competencia}::date + interval '1 month' - interval '1 day')::date`;
+  try {
+    const r = ehServidorLocal()
+      ? linhas(
+          await exec.execute(sql`
+            select ma.unidade_id::text as u, d::date::text as dia
+              from modulo_ativacao ma,
+                   generate_series(greatest((ma.updated_at at time zone ${FUSO_SQL})::date, ${competencia}::date), ${ultimo}, interval '1 day') d
+             where ma.tenant_id = ${tenantId}::uuid and ma.modulo = ${MARCA_DO_PONTO_OFICIAL} and ma.ativo and ma.unidade_id is not null`),
+        )
+      : linhas(
+          await exec.execute(sql`
+            select p.unidade_id::text as u, d::date::text as dia
+              from secullum_loja_periodo p,
+                   generate_series(greatest((p.de at time zone ${FUSO_SQL})::date, ${competencia}::date),
+                                   least(coalesce((p.ate at time zone ${FUSO_SQL})::date - 1, ${ultimo}), ${ultimo}),
+                                   interval '1 day') d
+             where p.tenant_id = ${tenantId}::uuid
+               and p.de < ((${competencia}::date + interval '1 month')::timestamp at time zone ${FUSO_SQL})
+               and (p.ate is null or p.ate > (${competencia}::date::timestamp at time zone ${FUSO_SQL}))`),
+        );
+    for (const l of r) {
+      const u = String(l.u).toLowerCase();
+      if (!mapa.has(u)) mapa.set(u, new Set());
+      (mapa.get(u) as Set<string>).add(String(l.dia));
+    }
+    return mapa;
+  } catch (e: any) {
+    if (semTabela(e)) return mapa;
+    throw e;
+  }
+}
+
+/** Quantos dias tem o mês da competência ("AAAA-MM-01"). */
+export function diasNoMes(competencia: string): number {
+  const [a, m] = String(competencia).split('-').map(Number);
+  return new Date(Date.UTC(a, m, 0)).getUTCDate();
+}
+
+/** As lojas que estão na Secullum o MÊS INTEIRO (o arquivo do Regem não leva ninguém delas). */
+export function lojasComOMesInteiroNaSecullum(dias: Map<string, Set<string>>, competencia: string): string[] {
+  const n = diasNoMes(competencia);
+  return [...dias.entries()].filter(([, s]) => s.size >= n).map(([u]) => u);
+}
+
+/** O dia ("AAAA-MM-DD") da pessoa da loja é do Regem? (A pessoa sem loja é sempre do Regem.) */
+export function diaDoRegem(dias: Map<string, Set<string>>, unidadeId: string | null | undefined, dia: string): boolean {
+  if (typeof unidadeId !== 'string') return true;
+  return !dias.get(unidadeId.toLowerCase())?.has(dia);
+}
+
 /** O desvio do relógio DESTE servidor da loja contra a nuvem, medido pelo daemon (+ adiantado, − atrasado), em ms; nada = 0. */
 export async function desvioDoRelogioDaLojaMs(exec: any): Promise<number> {
   try {

@@ -5,7 +5,7 @@ import { cpfValido } from '../../common/validadores-br';
 import type { PontoOficialLeitura, TipoDoRelogio } from '../../common/ponto-oficial-leitura';
 import { somarDias } from '../../common/data';
 import { instanteDoRelogio } from '../../common/relogio-no-fuso';
-import { fusoDe, hojeEOntem, linhas } from './dados';
+import { fusoDe, hojeEOntem, linhas, turnosEscalados } from './dados';
 import {
   batidasDoCartao,
   competenciaDe,
@@ -20,6 +20,7 @@ import {
   type SituacaoDoCartao,
 } from './regras';
 import { FUSO_SQL } from '../../common/fuso-sql';
+import { diasDaSecullumNoMes, diasNoMes } from '../../common/ponto-na-secullum';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -48,6 +49,11 @@ export interface ResumoDaLojaNoMes {
   comCalculo: number;
   /** A soma das horas do cálculo das `comCalculo` pessoas, em minutos; nulo = nenhum cálculo do mês chegou. */
   horas: HorasDoDia | null;
+  /** O primeiro e o último dia da Secullum no mês ("AAAA-MM-DD"); no mês da troca, as horas contam só esses dias. */
+  de: string;
+  ate: string;
+  /** A loja esteve na Secullum o mês inteiro. */
+  mesInteiro: boolean;
 }
 
 /** As horas do mês de uma pessoa pelo cálculo: os totais, ou a soma das linhas (a mesma conta da consulta do mês). */
@@ -188,6 +194,87 @@ export class PontoOficialLeituraService implements PontoOficialLeitura {
       batidas: batidasDoCartao(horas, dataDoTurno, fuso),
       horas: await this.horas(tenantId, loja.bancoId, p.id, dataDoTurno, cartao.mudouEm ? new Date(cartao.mudouEm) : null),
     };
+  }
+
+  /**
+   * O "Meu ponto" na loja da Secullum: os últimos 7 dias da PRÓPRIA pessoa (hoje primeiro) — a escala do dia, as batidas do
+   * cartão tratado no fuso da loja e a situação de cada dia ("não li" nunca vira "sem batida", V37) —, pela cópia; nenhuma
+   * chamada à Secullum. `ligado` falso = a loja da pessoa sem o ponto oficial, a pessoa sem CPF no Regem ou fora da Secullum
+   * (`motivo` diz qual). A empresa em toda consulta; o colaborador vem do token (nunca de um parâmetro).
+   */
+  async minhasBatidas(tenantId: string, colaboradorId: string | null | undefined) {
+    exigirUuid(tenantId, 'tenantId');
+    type Motivo = 'sem_colaborador' | 'sem_loja' | 'sem_ponto_oficial' | 'sem_cpf' | 'fora_da_secullum';
+    const fora = (motivo: Motivo) => ({ ligado: false, motivo, lidoEm: null as string | null, dias: [] as any[] });
+    if (typeof colaboradorId !== 'string' || !UUID.test(colaboradorId)) return fora('sem_colaborador');
+    const [c] = linhas(
+      await this.db.execute(sql`
+        select c.unidade_id::text as "unidadeId", u.timezone as fuso, dp.cpf
+          from colaborador c
+          left join unidade u on u.id = c.unidade_id and u.tenant_id = c.tenant_id
+          left join colaborador_dados_pessoais dp on dp.colaborador_id = c.id and dp.tenant_id = c.tenant_id
+         where c.tenant_id = ${tenantId}::uuid and c.id = ${colaboradorId}::uuid and c.deleted_at is null`),
+    );
+    if (!c) return fora('sem_colaborador');
+    if (!c.unidadeId) return fora('sem_loja');
+    const [loja] = linhas(
+      await this.db.execute(sql`
+        select g.banco_id::text as "bancoId", l.empresa_documento as doc
+          from secullum_loja l
+          join secullum_ligacao g on g.tenant_id = l.tenant_id and g.estado in ('ligado', 'precisa_religar') and g.banco_id is not null
+         where l.tenant_id = ${tenantId}::uuid and l.unidade_id = ${c.unidadeId}::uuid and l.usa_ponto_oficial`),
+    );
+    if (!loja) return fora('sem_ponto_oficial');
+    if (!c.cpf) return fora('sem_cpf');
+    const [p] = linhas(
+      await this.db.execute(sql`
+        select funcionario_id::text as id, coalesce(empresa_documento, ${loja.doc}) as doc
+          from secullum_pessoa
+         where tenant_id = ${tenantId}::uuid and banco_id = ${loja.bancoId}::bigint and cpf = ${c.cpf}
+         order by (empresa_documento = ${loja.doc}) desc nulls last, demissao nulls first, admissao desc nulls last, funcionario_id desc
+         limit 1`),
+    );
+    if (!p) return fora('fora_da_secullum');
+    const fuso = fusoDe(c.fuso);
+    const { hoje } = hojeEOntem(fuso);
+    const de = somarDias(hoje, -6);
+    const cartoes = new Map(
+      linhas(
+        await this.db.execute(sql`
+          select data::text as data, horas, lido_em as "lidoEm" from secullum_cartao
+           where tenant_id = ${tenantId}::uuid and banco_id = ${loja.bancoId}::bigint and funcionario_id = ${p.id}::bigint
+             and data between ${de}::date and ${hoje}::date`),
+      ).map((x) => [String(x.data), x]),
+    );
+    const cobertos = new Map(
+      linhas(
+        await this.db.execute(sql`
+          select data::text as data, lido_em as "lidoEm" from secullum_cartao_lido
+           where tenant_id = ${tenantId}::uuid and banco_id = ${loja.bancoId}::bigint and empresa_documento = ${p.doc}
+             and data between ${de}::date and ${hoje}::date`),
+      ).map((x) => [String(x.data), x]),
+    );
+    const turnos = (await turnosEscalados(this.db, tenantId, [String(c.unidadeId)], de, hoje)).filter((t) => t.colaboradorId === colaboradorId);
+    const iso = (v: unknown) => (v ? new Date(v as any).toISOString() : null);
+    const dias: any[] = [];
+    let lidoEm: string | null = null;
+    for (let d = hoje; d >= de; d = somarDias(d, -1)) {
+      const meu = turnos.filter((t) => t.data === d).sort((a, b) => a.inicio.localeCompare(b.inicio));
+      const escala = meu.length ? { inicio: meu[0].inicio, fim: meu[meu.length - 1].fim } : null;
+      const cartao = cartoes.get(d);
+      const coberto = cobertos.get(d);
+      const horas = Array.isArray(cartao?.horas) ? cartao.horas : [];
+      const lido = iso(cartao?.lidoEm ?? coberto?.lidoEm ?? null);
+      if (lido && (!lidoEm || lido > lidoEm)) lidoEm = lido;
+      dias.push({
+        data: d,
+        escala,
+        situacao: cartao ? situacaoDasHoras(horas) : coberto ? 'sem_batida' : 'nao_lido',
+        batidas: cartao ? batidasDoCartao(horas, d, fuso) : [],
+        lidoEm: lido,
+      });
+    }
+    return { ligado: true, motivo: null, lidoEm, dias };
   }
 
   /**
@@ -332,7 +419,15 @@ export class PontoOficialLeituraService implements PontoOficialLeitura {
         : []
       ).map((c) => [String(c.f), c]),
     );
-    return lojas.map((l) => {
+    // Item 4 das lacunas: no mês da troca, só os dias da Secullum (do dia da ligação em diante) — os de antes são do arquivo do Regem.
+    const diasSec = await diasDaSecullumNoMes(this.db, tenantId, competencia);
+    const totalDeDias = diasNoMes(competencia);
+    const saida: ResumoDaLojaNoMes[] = [];
+    for (const l of lojas) {
+      const dias = diasSec.get(String(l.unidadeId).toLowerCase());
+      if (!dias || !dias.size) continue; // ligou e saiu no mesmo dia: nenhum dia da Secullum no mês
+      const ordem = [...dias].sort();
+      const mesInteiro = dias.size >= totalDeDias;
       const daLoja = colabs.filter((c) => c.unidadeId === l.unidadeId);
       let n = 0;
       let k = 0;
@@ -344,13 +439,37 @@ export class PontoOficialLeituraService implements PontoOficialLeitura {
         const calc = calculos.get(String(p.f));
         if (!calc) continue;
         k++;
-        const h = horasDoCalculo(calc);
+        let h: HorasDoDia;
+        if (mesInteiro) h = horasDoCalculo(calc);
+        else {
+          // Só as linhas dos dias da Secullum (o `Calcular` devolve uma linha por dia).
+          h = { normais: 0, noturnas: 0, extras: 0 };
+          const colunas: string[] = Array.isArray(calc.colunas) ? (calc.colunas as string[]) : [];
+          const linhasCalc = Array.isArray(calc.linhas) ? (calc.linhas as Array<{ data: string; valores: string[] }>) : [];
+          for (const d of ordem) {
+            const x = horasDoDia(colunas, linhasCalc, d);
+            if (!x) continue;
+            h.normais += x.normais;
+            h.noturnas += x.noturnas;
+            h.extras += x.extras;
+          }
+        }
         horas.normais += h.normais;
         horas.noturnas += h.noturnas;
         horas.extras += h.extras;
       }
-      return { unidadeId: String(l.unidadeId), nome: String(l.nome), pessoas: leuAsPessoas ? n : null, comCalculo: k, horas: k ? horas : null };
-    });
+      saida.push({
+        unidadeId: String(l.unidadeId),
+        nome: String(l.nome),
+        pessoas: leuAsPessoas ? n : null,
+        comCalculo: k,
+        horas: k ? horas : null,
+        de: ordem[0],
+        ate: ordem[ordem.length - 1],
+        mesInteiro,
+      });
+    }
+    return saida;
   }
 
   /** As horas do dia pelo cálculo do mês; nulo sem o cálculo, com o dia fora dele ou com o cálculo anterior à mudança do cartão. */

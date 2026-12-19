@@ -10,8 +10,12 @@ import {
   previaDoDia,
   situacaoDasHoras,
   somarPorGrupo,
+  outraColuna,
+  somarOutraColuna,
+  FRASE_O_PONTO_PAROU_SEM_CULPAR_A_SENHA,
 } from './regras';
 import { PONTO_SEM_RELOGIO } from '../../common/ponto-oficial-leitura';
+import { diaDoRegem, diasNoMes, lojasComOMesInteiroNaSecullum } from '../../common/ponto-na-secullum';
 
 // AS REGRAS PURAS DO PONTO OFICIAL (fase P1, mig 588): o cartão tratado da Secullum → as batidas com o instante no fuso da loja,
 // a situação do cartão, as horas pelo cálculo e a prévia do dia com a tolerância da CLT (PS-8). Sem banco e sem rede.
@@ -116,5 +120,33 @@ describe('ponto oficial · regras puras', () => {
   it('sem o módulo do ponto oficial, o contrato responde "sem relógio"', async () => {
     await expect(PONTO_SEM_RELOGIO.tipoDoRelogioDaLoja('t', 'u')).resolves.toBeNull();
     await expect(PONTO_SEM_RELOGIO.funcionarioNaSecullum('t', 'u', '12345678909')).resolves.toEqual({ existe: false, lidoEm: null });
+  });
+
+  it('as outras colunas do cálculo (lacunas): "Trab.", "Atras.", "Faltas" pelo nome que a loja deu; a que não existe é nula, nunca zero', () => {
+    expect(outraColuna('Trab.')).toBe('trabalhadas');
+    expect(outraColuna('Horas Trabalhadas')).toBe('trabalhadas');
+    expect(outraColuna('Atras.')).toBe('atrasos');
+    expect(outraColuna('Faltas')).toBe('faltas');
+    expect(outraColuna('Normais')).toBeNull();
+    const colunas = ['Normais', 'Trab.', 'Atras.'];
+    expect(somarOutraColuna(colunas, ['08:00', '08:30', '00:15'], 'trabalhadas')).toBe(510);
+    expect(somarOutraColuna(colunas, ['08:00', '', '00:15'], 'trabalhadas')).toBe(0); // a coluna existe, o dia sem valor
+    expect(somarOutraColuna(colunas, ['08:00', '08:30', '00:15'], 'faltas')).toBeNull();
+    expect(FRASE_O_PONTO_PAROU_SEM_CULPAR_A_SENHA).not.toMatch(/senha da Secullum mudou/);
+  });
+
+  it('o mês da troca (item 4 das lacunas): os dias da Secullum por loja — o mês inteiro, o dia do Regem e a pessoa sem loja', () => {
+    expect(diasNoMes('2026-02-01')).toBe(28);
+    expect(diasNoMes('2026-03-01')).toBe(31);
+    const marco = Array.from({ length: 31 }, (_, i) => `2026-03-${String(i + 1).padStart(2, '0')}`);
+    const dias = new Map<string, Set<string>>([
+      ['inteira', new Set(marco)],
+      ['troca', new Set(marco.slice(14))],
+    ]);
+    expect(lojasComOMesInteiroNaSecullum(dias, '2026-03-01')).toEqual(['inteira']);
+    expect(diaDoRegem(dias, 'TROCA', '2026-03-14')).toBe(true);
+    expect(diaDoRegem(dias, 'troca', '2026-03-15')).toBe(false);
+    expect(diaDoRegem(dias, 'fixa', '2026-03-20')).toBe(true);
+    expect(diaDoRegem(dias, null, '2026-03-20')).toBe(true);
   });
 });

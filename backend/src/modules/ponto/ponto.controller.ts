@@ -138,8 +138,8 @@ export class PontoController {
   @Get('fechamentos')
   @Roles('presidente', 'gerente', 'supervisao')
   @RequirePerm('ponto_gerencial')
-  fechamentos(@CurrentUser() user: AuthUser) {
-    return this.service.listarFechamentos(user.tenantId);
+  fechamentos(@CurrentUser() user: AuthUser, @UnidadeAtual() atual: string | null) {
+    return this.service.listarFechamentos(user.tenantId, 6, atual);
   }
 
   // Gera/recalcula o fechamento do mês (sem competência = mês anterior). Idempotente.

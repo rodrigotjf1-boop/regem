@@ -115,6 +115,39 @@ export function grupoDaColuna(nome: string): keyof HorasDoDia | null {
   return null;
 }
 
+/**
+ * A frase da credencial guardada que não abre com a chave da DMS (a chave de segredos mudou): não foi a Secullum que recusou, então
+ * não culpa a senha — o que fazer é o mesmo (religar). A tela (`situacao`) e o aviso do Mister usam esta mesma frase; o console
+ * mostra a causa real (`credencial_nao_abre`).
+ */
+export const FRASE_O_PONTO_PAROU_SEM_CULPAR_A_SENHA =
+  'O ponto parou de chegar da Secullum. Para voltar, religue informando de novo a senha do usuário da Secullum.';
+
+/** As outras colunas do cálculo que a loja pode ter configurado na Secullum ("Trab.", "Atras.", "Faltas" — o nome muda). */
+export type OutraColuna = 'trabalhadas' | 'atrasos' | 'faltas';
+
+export function outraColuna(nome: string): OutraColuna | null {
+  const n = semAcento(nome);
+  if (!n) return null;
+  if (n.startsWith('trab') || n === 'htrab' || n === 'horastrabalhadas' || n === 'htrabalhadas') return 'trabalhadas';
+  if (n.startsWith('atras')) return 'atrasos';
+  if (n.startsWith('falta')) return 'faltas';
+  return null;
+}
+
+/** A soma (minutos) de uma das outras colunas; nulo quando a coluna não está no cálculo da loja (nunca zero inventado). */
+export function somarOutraColuna(colunas: string[], valores: string[], qual: OutraColuna): number | null {
+  let achou = false;
+  let total = 0;
+  colunas.forEach((c, i) => {
+    if (outraColuna(c) !== qual) return;
+    achou = true;
+    const m = minutosDe(valores[i]);
+    if (m !== null) total += m;
+  });
+  return achou ? total : null;
+}
+
 /** As horas do dia (minutos inteiros) pela linha do cálculo da Secullum; nulo se o dia não está no cálculo. */
 export function horasDoDia(colunas: string[], linhas: Array<{ data: string; valores: string[] }>, data: string): HorasDoDia | null {
   const linha = linhas.find((l) => l.data === data);

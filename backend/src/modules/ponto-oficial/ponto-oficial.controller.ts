@@ -59,6 +59,14 @@ export class PontoOficialController {
     return this.consulta.pessoas(user, unidade);
   }
 
+  // "Conferir de novo" (a gaveta da pessoa): a lista de pessoas da Secullum relida na próxima volta (no máximo uma por minuto).
+  @Post('pessoas/conferir')
+  @HttpCode(200)
+  @Throttle({ default: { ttl: 60000, limit: 5 } })
+  conferirPessoas(@CurrentUser() user: AuthUser) {
+    return this.ligacao.conferirPessoas(user);
+  }
+
   // As lojas do passo 3 (o CNPJ e a empresa da Secullum que casou, o tipo do relógio). Só o presidente.
   @Get('ligacao/lojas')
   @Roles('presidente')

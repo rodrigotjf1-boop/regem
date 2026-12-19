@@ -96,6 +96,17 @@ export interface LojaDaSecullumNoAviso {
   pessoas: number | null;
   comCalculo: number;
   horas: { normais: number; noturnas: number; extras: number } | null;
+  /** O mês da troca (item 4 das lacunas: cada dia de uma fonte só): os dias da Secullum, "AAAA-MM-DD". Sem eles = o mês inteiro. */
+  de?: string;
+  ate?: string;
+  mesInteiro?: boolean;
+}
+
+/** "a partir de 15/12" (o mês da troca) — só quando a loja não esteve na Secullum o mês inteiro. */
+function trechoDaTroca(l: LojaDaSecullumNoAviso): string {
+  if (l.mesInteiro !== false || !l.de || !l.ate) return '';
+  const dm = (d: string) => `${d.slice(8, 10)}/${d.slice(5, 7)}`;
+  return ` (de ${dm(l.de)} a ${dm(l.ate)}; antes, no arquivo do Regem)`;
 }
 
 /** Minutos → "1.820 h", "7 h 30 min", "45 min". */
@@ -109,11 +120,12 @@ export function horasEscritas(min: number): string {
 
 /** Uma linha por loja: as horas do cálculo; sem cálculo nenhum, "ainda não chegou" (nunca zero). */
 export function linhaDaLojaDaSecullum(l: LojaDaSecullumNoAviso, competencia: string): string {
-  if (l.pessoas === 0) return `• ${l.nome}: ninguém da loja está na Secullum pelo CPF.`;
-  if (!l.pessoas || !l.horas || !l.comCalculo) return `• ${l.nome}: o resumo de ${nomeDoMes(competencia)} ainda não chegou ao Regem.`;
+  const nome = `${l.nome}${trechoDaTroca(l)}`;
+  if (l.pessoas === 0) return `• ${nome}: ninguém da loja está na Secullum pelo CPF.`;
+  if (!l.pessoas || !l.horas || !l.comCalculo) return `• ${nome}: o resumo de ${nomeDoMes(competencia)} ainda não chegou ao Regem.`;
   const quem = l.comCalculo === l.pessoas ? `${l.pessoas} ${l.pessoas === 1 ? 'pessoa' : 'pessoas'}` : `${l.comCalculo} de ${l.pessoas} pessoas`;
   const falta = l.comCalculo < l.pessoas ? ` — o cálculo ${l.pessoas - l.comCalculo === 1 ? 'da outra' : `das outras ${l.pessoas - l.comCalculo}`} ainda não chegou` : '';
-  return `• ${l.nome}: ${quem} · ${horasEscritas(l.horas.normais)} normais · ${horasEscritas(l.horas.extras)} extras · ${horasEscritas(l.horas.noturnas)} noturnas${falta}.`;
+  return `• ${nome}: ${quem} · ${horasEscritas(l.horas.normais)} normais · ${horasEscritas(l.horas.extras)} extras · ${horasEscritas(l.horas.noturnas)} noturnas${falta}.`;
 }
 
 /**
