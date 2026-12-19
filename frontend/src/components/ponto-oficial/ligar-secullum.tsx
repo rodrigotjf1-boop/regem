@@ -9,6 +9,7 @@ import { Select } from '@/components/ui/select';
 import { Gaveta } from '@/components/ui/sobreposto';
 import { Selo, texto2 } from '@/components/ui/lista';
 import { apiPontoOficial } from '@/lib/api-ponto-oficial';
+import { Sigla } from './sigla';
 import {
   ORIGEM_DO_CNPJ,
   ROTULO_DO_RELOGIO,
@@ -323,18 +324,27 @@ export function LigarSecullum({
                   const idTipo = `ligar-relogio-${l.unidadeId}`;
                   return (
                     <li key={l.unidadeId} className="space-y-2 rounded-md border border-input p-3">
-                      <div className="flex flex-wrap items-start justify-between gap-2">
-                        <div className="min-w-0 flex-1 space-y-1">
-                          <p className="break-words font-bold">{l.nome}</p>
+                      {/* O nome, o CNPJ e os selos usam a largura toda; a chave vai na linha dela (no celular, ao lado do texto,
+                          a chave espremia o CNPJ em 8 linhas — roteiro ponto-oficial, 320 px). */}
+                      <div className="space-y-1">
+                        <p className="break-words font-bold">{l.nome}</p>
+                        {/* Sem CNPJ, o selo abaixo já diz o que fazer. */}
+                        {l.cnpj && (
                           <p className={`break-words text-sm ${texto2}`}>
-                            {l.cnpj ? `CNPJ ${cnpjComPontos(l.cnpj)}${l.cnpjOrigem ? `, ${ORIGEM_DO_CNPJ[l.cnpjOrigem]}` : ''}` : 'Sem CNPJ no Regem'}
+                            CNPJ {cnpjComPontos(l.cnpj)}
+                            {l.cnpjOrigem ? `, ${ORIGEM_DO_CNPJ[l.cnpjOrigem]}` : ''}
                             {l.empresa ? ` · na Secullum: ${l.empresa.nome}` : ''}
                           </p>
-                          <p className="flex flex-wrap gap-1.5">
-                            {pode ? <Selo tom="ok">Mesmo CNPJ</Selo> : <Selo tom="aviso" quebrar>{motivo}</Selo>}
-                            {l.empresa?.desativada && <Selo tom="aviso">Desativada na Secullum</Selo>}
-                          </p>
-                        </div>
+                        )}
+                        <p className="flex flex-wrap gap-1.5">
+                          {pode ? <Selo tom="ok">Mesmo CNPJ</Selo> : <Selo tom="aviso" quebrar>{motivo}</Selo>}
+                          {l.empresa?.desativada && <Selo tom="aviso">Desativada na Secullum</Selo>}
+                        </p>
+                      </div>
+                      <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
+                        <span className="text-sm font-semibold" aria-hidden="true">
+                          Usar nesta loja
+                        </span>
                         <Chave
                           ligada={l.usar}
                           ocupada={!pode || indo}
@@ -364,8 +374,9 @@ export function LigarSecullum({
                 (Financeiro › Configuração).
               </p>
               <p className={`text-sm ${texto2}`}>
-                O tipo do relógio decide o que a contratação pede de quem entra: com o REP-C da Portaria 1510, o PIS da pessoa. O Blue
-                da RW Tech é REP-C da Portaria 1510, e o Blue 671, da 671; o tipo está na etiqueta e no atestado técnico do relógio.
+                O tipo do relógio decide o que a contratação pede de quem entra: com o <Sigla>REP-C</Sigla> da Portaria 1510, o PIS da
+                pessoa. O Blue da RW Tech é <Sigla>REP-C</Sigla> da Portaria 1510, e o Blue 671, da 671; o tipo está na etiqueta e no
+                atestado técnico do relógio.
               </p>
               {faltaTipo && (
                 <p className="text-sm font-bold" role="status">

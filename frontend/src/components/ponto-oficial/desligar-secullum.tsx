@@ -5,15 +5,24 @@ import { Button } from '@/components/ui/button';
 import { Dialogo } from '@/components/ui/sobreposto';
 import { texto2 } from '@/components/ui/lista';
 import { apiPontoOficial } from '@/lib/api-ponto-oficial';
+import { Sigla } from './sigla';
 
 // "DESLIGAR A SECULLUM?" (PS-5; protótipo `mockups/regem-ponto-secullum.html`, aba "Ligar a Secullum", situação "Desligar"):
 // a senha guardada sai na hora; o que já foi lido fica para consulta por 70 dias (a limpeza diária do servidor tira as cópias
 // depois disso); e o presidente escolhe o terminal de ponto do Regem nessas lojas — o padrão é continuar sem marcar.
 
-const ESCOLHAS = [
+const ESCOLHAS: { volta: boolean; titulo: string; texto: React.ReactNode }[] = [
   { volta: false, titulo: 'Continua sem marcar', texto: 'O ponto oficial segue na Secullum. Recomendado.' },
-  { volta: true, titulo: 'Volta a marcar', texto: 'Só se a loja deixou a Secullum. O terminal do Regem não é REP-P nem REP-C.' },
-] as const;
+  {
+    volta: true,
+    titulo: 'Volta a marcar',
+    texto: (
+      <>
+        Só se a loja deixou a Secullum. O terminal do Regem não é <Sigla>REP-P</Sigla> nem <Sigla>REP-C</Sigla>.
+      </>
+    ),
+  },
+];
 
 export function DesligarSecullum({ lojas, aoFechar, aoConcluir }: { lojas: string; aoFechar: () => void; aoConcluir: (mensagem: string) => void }) {
   const [volta, setVolta] = useState(false);

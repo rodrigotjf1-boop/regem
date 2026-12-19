@@ -5,6 +5,7 @@ import { Button } from '@/components/ui/button';
 import { Gaveta } from '@/components/ui/sobreposto';
 import { texto2 } from '@/components/ui/lista';
 import { diaCurto, type PessoaNoRegem, type PessoaSoNaSecullum } from '@/lib/ponto-oficial';
+import { Sigla } from './sigla';
 
 // A GAVETA DE UMA PESSOA EM "PESSOAS NA SECULLUM" (protótipo `mockups/regem-ponto-secullum.html`, aba "Pessoas", "Ver"): quem
 // casou pelo CPF (os dois cadastros lado a lado — o nome pode ser diferente, o que casa é o CPF), e o porquê de quem não casou,
@@ -77,7 +78,7 @@ export function GavetaDaPessoa({ item, aoFechar }: { item: PessoaDaLista; aoFech
             </Bloco>
             {item.p.semPis && (
               <Faixa tom="aviso" titulo="A Secullum não tem o PIS desta pessoa">
-                Com o relógio REP-C da Portaria 1510, o arquivo do relógio grava o PIS em cada batida. Peça a quem cuida da Secullum para
+                Com o relógio <Sigla>REP-C</Sigla> da Portaria 1510, o arquivo do relógio grava o PIS em cada batida. Peça a quem cuida da Secullum para
                 conferir o cadastro de {primeiro} lá.
               </Faixa>
             )}

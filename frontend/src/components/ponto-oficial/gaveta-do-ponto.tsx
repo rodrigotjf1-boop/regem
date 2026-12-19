@@ -85,7 +85,7 @@ function UmDia({ d }: { d: DiaDoCartao }) {
         ))}
       </div>
       {d.batidas.length ? (
-        <dl className="grid grid-cols-[repeat(auto-fill,minmax(min(100%,9.5rem),1fr))] gap-x-3 gap-y-1 text-sm">
+        <dl className="grid grid-cols-2 gap-x-3 gap-y-1 text-sm sm:grid-cols-4">
           {d.batidas.map((b, i) => (
             <div key={`${b.instante}-${i}`} className="min-w-0">
               <dt className={`text-xs ${texto2}`}>{ROTULO_DA_BATIDA[b.tipo]}</dt>
