@@ -22,6 +22,13 @@
 > inclusive — a loja que só atualiza pelo ícone não tem nada disto. O que entrou DEPOIS do `.exe` 1.30.21 vem marcado
 > "**depois do `.exe` 1.30.21**" e NÃO está nele; o marcado "depois do `.exe` 1.30.20" (ou 1.30.19) está no 1.30.21.
 
+- **Os ícones da tela e o SDK da IA (19/12; #1795 e #1796, do Dependabot; sem migration) — depois do `.exe` 1.30.21;
+  vale na nuvem com o deploy do merge e pede `.zip` (o `web.tar` e a API).** O #1795 leva o lucide-react a 1.93.0 e os
+  tipos do React a 19.3.4 (só a tela; versões menores, sem mudança de uso). O #1796 leva o SDK da IA
+  (`@anthropic-ai/sdk`) de 1.1.0 a 1.21.0 (a API: o atendente, o Mister e a avaliação); as notas das versões 1.2 a 1.21
+  não trazem mudança que quebre o uso do Regem, e a API não usa a parte beta do SDK. CI verde nos dois; API nova no ar
+  às 08:22. Sem `.exe`.
+
 - **As imagens da nuvem presas pelo digest (19/12; sem migration; AG0, A29) — só a nuvem: vale com o deploy do merge; não
   muda o `.zip` nem o `.exe`.** As quatro linhas `FROM` dos Dockerfiles da API e da tela passam a `node:24.24.0-alpine`
   com o digest do índice multiplataforma, e o Postgres do CI a `postgres:16` com o digest (os dois publicados há 3 dias ou
