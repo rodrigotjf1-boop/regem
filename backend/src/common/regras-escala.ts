@@ -616,12 +616,47 @@ export function avisosDaPessoa(params: {
   return v;
 }
 
+// ===== Os sinais da admissão (frente 2 da contratação, mig 582) =====
+// A nuvem grava em `colaborador_regra_trabalho` (desce à loja): `menor18` — a pessoa tem menos de 18 anos pela data de
+// nascimento que veio no link da admissão (a loja recebe só a marca, nunca a data) — e `admissaoPendente` — a admissão pelo
+// Regem ainda não terminou (falta o contrato assinado, o ASO "apto" ou o recibo do eSocial).
+export const MSG_MENOR_NOITE =
+  'Menor de 18: o turno passa das 22h. A lei proíbe trabalho noturno, das 22h às 5h, antes dos 18 ' +
+  '(Constituição Federal, art. 7º, XXXIII; CLT, art. 404).';
+export const MSG_ADMISSAO_PENDENTE = 'Ainda em admissão: a lista do que falta está em Pessoas › Contratação › Admissões.';
+
+// O turno toca a noite (22h às 5h)? Qualquer parte dele: o que passa da meia-noite, o que começa antes das 5h e o que
+// termina depois das 22h. A saída igual ou antes da entrada passa da meia-noite (as noites que um turno de até 24 h pode
+// tocar: a de antes, 0h–5h; a do dia, 22h–5h; e a do dia seguinte). Horário que não se lê: não presume (falso).
+export function turnoTocaANoite(t: Pick<TurnoInfo, 'horaInicio' | 'horaFim'>): boolean {
+  const ler = (h: string): number | null => {
+    const m = /^(\d{1,2}):(\d{2})/.exec(String(h ?? ''));
+    if (!m) return null;
+    const hh = Number(m[1]);
+    const mm = Number(m[2]);
+    return hh <= 23 && mm <= 59 ? hh * 60 + mm : null;
+  };
+  const ini = ler(t.horaInicio);
+  let fim = ler(t.horaFim);
+  if (ini === null || fim === null) return false;
+  if (fim <= ini) fim += 1440;
+  for (const [a, b] of [
+    [-120, 300],
+    [1320, 1740],
+    [2760, 3180],
+  ])
+    if (ini < b && fim > a) return true;
+  return false;
+}
+
 // ===== Os dias de uma pessoa: o que se cria ou muda (`novos`) com o que ela já tem (`outras`) =====
 // A conferência inteira, numa passada só (custo pela quantidade de dias, não pelo quadrado): cada dia novo sozinho
 // (o tipo, o intervalo e o teto), a jornada da data de cada dia novo com os outros turnos da mesma data, o descanso
 // de 11 horas com os dias vizinhos, e a pessoa no período (avisosDaPessoa). A mesma regra repetida em vários dias
 // vira UM aviso com a contagem. Bloqueio continua bloqueio — quem chama decide se barra (a alocação avulsa, a troca
 // de pessoa e a troca de horário barram; a geração só avisa). `domingoQuinzenal`: o sinal da pessoa (avisosDaPessoa).
+// `menor18` e `admissaoPendente` (os sinais da admissão, padrão falso): o menor não entra em turno que toca as 22h às 5h
+// e quem está em admissão não entra em turno nenhum — os dois barram (a geração os devolve como aviso).
 export function conferirDias(params: {
   jornadaTipo?: string | null;
   novos: DiaDeTrabalho[];
@@ -629,6 +664,8 @@ export function conferirDias(params: {
   de: string;
   ate: string;
   domingoQuinzenal?: boolean;
+  menor18?: boolean;
+  admissaoPendente?: boolean;
 }): Violacao[] {
   const { de, ate } = params;
   if (!ehDia(de) || !ehDia(ate) || ate < de) return [];
@@ -640,6 +677,13 @@ export function conferirDias(params: {
   for (const d of outras) porDia.set(d.data, [...(porDia.get(d.data) ?? []), { d, novo: false }]);
 
   const v: Violacao[] = [];
+  // 0) Os sinais da admissão: uma frase cada, por mais dias que o pedido tenha.
+  if (params.admissaoPendente === true && novos.length) {
+    v.push({ regra: 'admissao_pendente', nivel: 'bloqueio', msg: MSG_ADMISSAO_PENDENTE });
+  }
+  if (params.menor18 === true && novos.some((n) => turnoTocaANoite(n.turno))) {
+    v.push({ regra: 'menor_noite', nivel: 'bloqueio', msg: MSG_MENOR_NOITE });
+  }
   // 1) Cada dia novo sozinho. Frases iguais uma vez só (o teto muda de texto com a regra da data).
   const frases = new Set<string>();
   for (const n of novos) {
@@ -681,17 +725,28 @@ export function conferirDias(params: {
 // ===== Uma alocação (criar ou trocar a pessoa) =====
 // Valida a alocação de UM colaborador num dia, com as OUTRAS alocações dele perto da data (`outras`, sem a
 // que se cria ou altera). Bloqueio = ilegal (o serviço recusa); aviso = volta na resposta. `domingoQuinzenal`: o sinal da
-// pessoa (avisosDaPessoa).
+// pessoa (avisosDaPessoa). `menor18` e `admissaoPendente`: os sinais da admissão (conferirDias).
 export function validarAlocacao(params: {
   jornadaTipo?: string | null;
   data: string;
   turno: TurnoInfo;
   outras: DiaDeTrabalho[];
   domingoQuinzenal?: boolean;
+  menor18?: boolean;
+  admissaoPendente?: boolean;
 }): Violacao[] {
-  const { jornadaTipo, data, turno, outras, domingoQuinzenal } = params;
+  const { jornadaTipo, data, turno, outras, domingoQuinzenal, menor18, admissaoPendente } = params;
   if (!ehDia(data)) return validarDia(jornadaTipo, data, turno);
-  const v = conferirDias({ jornadaTipo, novos: [{ data, turno }], outras, de: data, ate: data, domingoQuinzenal });
+  const v = conferirDias({
+    jornadaTipo,
+    novos: [{ data, turno }],
+    outras,
+    de: data,
+    ate: data,
+    domingoQuinzenal,
+    menor18,
+    admissaoPendente,
+  });
 
   // --- O padrão do tipo (aviso): 5x2 = 5 dias, 4x3 = 4 dias na semana — quando a lei não avisou já ---
   const seg = segundaDaSemana(data);
@@ -788,8 +843,9 @@ export function gerarDiasTrabalho(regra: RegraGeracao): string[] {
 
 // Avisos da geração recorrente (não barram: a escala sai e os avisos voltam na resposta): a conferência única
 // (conferirDias) dos dias que a geração GRAVOU (`dias`), com o que a pessoa JÁ tem na escala (`outras`). O que seria
-// bloqueio numa alocação avulsa volta como aviso. `domingoQuinzenal`: o sinal da pessoa (avisosDaPessoa) — o servidor lê de
-// `colaborador_regra_trabalho`; a tela, da rota `escala/regras-das-pessoas` (a mesma regra dos dois lados).
+// bloqueio numa alocação avulsa volta como aviso. `domingoQuinzenal`, `menor18` e `admissaoPendente`: os sinais da pessoa
+// (avisosDaPessoa e conferirDias) — o servidor lê de `colaborador_regra_trabalho`; a tela, da rota `escala/regras-das-pessoas`
+// (a mesma regra dos dois lados).
 export function avisosDaGeracao(params: {
   jornadaTipo: string;
   turno: TurnoInfo;
@@ -798,8 +854,10 @@ export function avisosDaGeracao(params: {
   de: string;
   ate: string;
   domingoQuinzenal?: boolean;
+  menor18?: boolean;
+  admissaoPendente?: boolean;
 }): Violacao[] {
-  const { jornadaTipo, turno, de, ate, domingoQuinzenal } = params;
+  const { jornadaTipo, turno, de, ate, domingoQuinzenal, menor18, admissaoPendente } = params;
   return conferirDias({
     jornadaTipo,
     novos: params.dias.map((data) => ({ data, turno })),
@@ -807,6 +865,8 @@ export function avisosDaGeracao(params: {
     de,
     ate,
     domingoQuinzenal,
+    menor18,
+    admissaoPendente,
   }).map((x) => ({ ...x, nivel: 'aviso' as const }));
 }
 

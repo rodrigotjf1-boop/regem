@@ -147,7 +147,44 @@ export type AjustesDaContratacao = {
   valores: { resumoIa: boolean; atendenteIa: boolean };
   quemRecebe: string;
   atualizadoEm: string | null;
+  /** O grupo "Assinatura eletrônica" e as regras da loja (frente 2, mig 584). */
+  assinatura: AssinaturaDosAjustes;
 };
+
+/** O que o servidor diz da assinatura do contrato nesta loja (frente 2, mig 584). */
+export type AssinaturaDosAjustes = {
+  /** "Assinar pela internet" gravado (nasce desligado). */
+  eletronica: boolean;
+  /** A conta da DMS na assinatura pela internet: sem ela, a chave fica travada. */
+  contaDaDms: boolean;
+  /** Quem está na tela pode ligar e desligar (só o presidente; o servidor confere de novo). */
+  podeLigar: boolean;
+  /** Quem assina pela loja, escolhido; `null` = o padrão (o presidente). */
+  assinanteLojaId: string | null;
+  /** O escolhido saiu, mudou de cargo ou de loja: o envelope não se monta até escolher outro. */
+  assinanteNaoVale: boolean;
+  assinantePadrao: { id: string; nome: string } | null;
+  /** Os presidentes da empresa e os gerentes desta loja, ativos. */
+  opcoesAssinante: { id: string; nome: string; papel: 'presidente' | 'gerente' }[];
+  prazoDias: 3 | 7 | 15;
+  /** O texto das regras da loja (a ciência vai no envelope); `null` = sem regras. */
+  regrasTexto: string | null;
+  /** A versão das regras = o dia da última mudança do texto (AAAA-MM-DD). */
+  regrasVersao: string | null;
+};
+
+/** O que o "Salvar alterações" dos ajustes manda — só as chaves que mudaram (V16). */
+export type MudancaDosAjustes = Partial<AjustesDaContratacao['valores']> & {
+  assinaturaEletronica?: boolean;
+  /** `null` = voltar ao padrão (o presidente). */
+  assinanteLojaId?: string | null;
+  assinaturaPrazoDias?: 3 | 7 | 15;
+  /** Vazio = sem regras. Até 20.000 letras. */
+  regrasLojaTexto?: string;
+};
+
+/** O limite do texto das regras da loja (o mesmo do servidor). */
+export const LIMITE_DAS_REGRAS = 20_000;
 
 export type PisoDaFuncao = {
   id: string;
@@ -181,7 +218,7 @@ export type AcordoColetivo = {
 export const apiContratacao = {
   ajustes: (): Promise<AjustesDaContratacao> => pedir('/contratacao/ajustes'),
   /** Só o que mudou: o ausente o servidor mantém (V16). */
-  salvarAjustes: (m: Partial<AjustesDaContratacao['valores']>): Promise<AjustesDaContratacao> =>
+  salvarAjustes: (m: MudancaDosAjustes): Promise<AjustesDaContratacao> =>
     pedir('/contratacao/ajustes', { method: 'PUT', body: JSON.stringify(m) }),
   pisos: (): Promise<{ pisos: PisoDaFuncao[]; funcoes: { id: string; nome: string }[] }> => pedir('/contratacao/pisos'),
   criarPiso: (p: { funcaoId: string; valorMes: string; vigenciaInicio: string; fonte: string | null }): Promise<{ id: string; repetido: boolean }> =>

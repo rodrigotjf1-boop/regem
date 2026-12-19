@@ -22,6 +22,16 @@
 > inclusive — a loja que só atualiza pelo ícone não tem nada disto. O que entrou DEPOIS do `.exe` 1.30.21 vem marcado
 > "**depois do `.exe` 1.30.21**" e NÃO está nele; o marcado "depois do `.exe` 1.30.20" (ou 1.30.19) está no 1.30.21.
 
+- **Contratação, frente 2: a admissão, o contrato e o registro no eSocial (18/12; mig 582 nos dois lados e migs 583, 584 e
+  585 só nuvem) — depois do `.exe` 1.30.21; vale na nuvem com o deploy do merge; PEDE `.zip` + `.exe`.** A 582 acrescenta
+  o vínculo `intermitente` ao tipo `tipo_vinculo` e as marcas "menor de 18" e "admissão pendente" na
+  `colaborador_regra_trabalho`, que descem à loja: o `colaborador` sincroniza nos dois sentidos e a loja sem a 582 recusaria
+  o vínculo novo — por isso a nuvem só grava "intermitente" com TODOS os servidores de loja da empresa na 1.30.22
+  (`servidoresAtrasados`), e o módulo `contratacao` nasce desligado. A Escala da loja (as regras na tela e no servidor) passa
+  a barrar o menor de 18 entre 22h e 5h e quem ainda está em admissão — vai no `.zip`. As tabelas novas (`admissao`,
+  `admissao_documento`, `admissao_evento`, `contrato_envelope` e as `esocial_*`) são `@cloud-only` e entram no `SO_NUVEM` do
+  `backend/edge/sync-daemon.mjs` (V21 — por isso o `.exe`); os módulos `AdmissaoModule`, `ContratoModule` e `EsocialModule`
+  ficam fora do servidor da loja (`edge-manifest.ts`). Sem efeito na loja até o presidente ligar o módulo.
 - **A separação por empresa dentro do banco, etapa E1 (18/12; sem migration) — depois do `.exe` 1.30.21; desligada: só
   liga com `DATABASE_URL_RLS` e a empresa em `RLS_EMPRESAS`, que nem a nuvem nem a loja têm — o `.zip` e o deploy não mudam
   nada.** O caminho novo (`db/pool-com-empresa.ts`): o pool do papel sem bypass, uma transação curta por consulta com a
@@ -32,7 +42,6 @@
   o índice de versões do Electron (as 3 linhas estáveis mais novas são as que recebem correção; a ponte do chat na linha 45
   está em dia) e a lista de versões do Flutter (só a estável atual recebe correção). A linha que sai da correção, ou o Flutter
   do PC abaixo da estável, vira "vencida", com o episódio e o e-mail à Diretoria da vigia de sempre.
-
 - **Consertos pequenos da C6 (18/12; sem migration) — depois do `.exe` 1.30.21; vale na nuvem com o deploy do merge; na
   loja, com o próximo `.zip`.** O cardápio on-line mostra "Quem vende" (a razão social e o CNPJ) em "Informações da loja", e
   a resposta pública do cardápio passa a mandar só CNPJ no `documento` (nunca CPF) com a `razaoSocial` ao lado

@@ -74,7 +74,7 @@ export function SecaoDetalhe({
   function editFields(row: any): FieldDef[] {
     return sec.fields
       .filter((f) => !(sec.editHide ?? []).includes(f.name))
-      .map((f) => ({ ...f, defaultValue: toDefault(f, row) }));
+      .map((f) => ({ ...f, defaultValue: toDefault(f, row), ...(f.optionsFromRow ? { options: f.optionsFromRow(row) } : {}) }));
   }
 
   return (

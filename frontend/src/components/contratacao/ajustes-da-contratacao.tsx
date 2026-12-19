@@ -3,7 +3,7 @@
 import { useState } from 'react';
 import { Ajustes, alterados, type GrupoDeAjustes, type Valor, type Valores } from '@/components/ui/ajustes';
 import { texto2 } from '@/components/ui/lista';
-import { apiContratacao, type AjustesDaContratacao } from '@/lib/api-contratacao';
+import { apiContratacao, dataCurta, LIMITE_DAS_REGRAS, type AjustesDaContratacao, type MudancaDosAjustes } from '@/lib/api-contratacao';
 import { toast } from '@/lib/toast';
 import { ListaDeAcordos } from './lista-de-acordos';
 import { ListaDePisos } from './lista-de-pisos';
@@ -12,6 +12,9 @@ import { ListaDePisos } from './lista-de-pisos';
 // frente 1 do `docs/plano-contratacao-intermitente.md`; migs 580 e 581). No modelo de ajustes: a IA da pré-entrevista
 // (as duas nascem desligadas, com o preço ao lado — CI-13), quem recebe o pedido de uma pessoa e a guarda (fixos), o piso
 // de cada função e a convenção ou o acordo coletivo que a vaga CLT confere. Só o que mudou vai ao servidor (V16).
+// Frente 2 (mig 584; protótipo, aba "Contrato e assinatura", grupo "Assinatura eletrônica" nos ajustes): assinar pela
+// internet (desligado de fábrica; só o presidente liga, e só com a conta da DMS), quem assina pela loja, o prazo e o texto
+// das regras da loja, cuja ciência vai no envelope. O servidor confere tudo de novo ao salvar.
 
 function precoAoLado(texto: string, preco: string) {
   return (
@@ -22,11 +25,42 @@ function precoAoLado(texto: string, preco: string) {
   );
 }
 
+const PAPEL = { presidente: 'presidente', gerente: 'gerente' } as const;
+
+/** O retrato dos valores como a tela edita (a seleção é texto: o assinante "" = o padrão, o prazo "7"). */
+function valoresDe(d: AjustesDaContratacao): Valores {
+  return {
+    resumoIa: d.valores.resumoIa,
+    atendenteIa: d.valores.atendenteIa,
+    assinaturaEletronica: d.assinatura.eletronica,
+    assinanteLojaId: d.assinatura.assinanteLojaId ?? '',
+    assinaturaPrazoDias: String(d.assinatura.prazoDias),
+    regrasLojaTexto: d.assinatura.regrasTexto ?? '',
+    // Os dois que ficam para depois (CI-25): só mostram a chave desligada, nunca vão ao servidor.
+    identidade: false,
+    carimbo: false,
+  };
+}
+
 export function AjustesDaContratacaoTela({ dados, aoSalvo }: { dados: AjustesDaContratacao; aoSalvo: (d: AjustesDaContratacao) => void }) {
-  const salvos: Valores = { resumoIa: dados.valores.resumoIa, atendenteIa: dados.valores.atendenteIa };
+  const salvos: Valores = valoresDe(dados);
   const [valores, setValores] = useState<Valores>(salvos);
   const [salvando, setSalvando] = useState(false);
   const [erro, setErro] = useState('');
+  const a = dados.assinatura;
+  const escolhidoSumiu = !!a.assinanteLojaId && a.assinanteNaoVale;
+  const opcoesDoAssinante = [
+    { v: '', rotulo: a.assinantePadrao ? `O padrão: ${a.assinantePadrao.nome} (presidente)` : 'O padrão: o presidente' },
+    ...(escolhidoSumiu ? [{ v: a.assinanteLojaId as string, rotulo: 'Quem estava escolhido (não pode mais assinar)' }] : []),
+    ...a.opcoesAssinante.map((p) => ({ v: p.id, rotulo: `${p.nome} (${PAPEL[p.papel]})` })),
+  ];
+  const textoDasRegras = String(valores.regrasLojaTexto ?? '');
+  const erros = {
+    regrasLojaTexto:
+      textoDasRegras.length > LIMITE_DAS_REGRAS
+        ? `O texto passa de ${LIMITE_DAS_REGRAS.toLocaleString('pt-BR')} letras (está com ${textoDasRegras.length.toLocaleString('pt-BR')}). Encurte para salvar.`
+        : undefined,
+  };
 
   const grupos: GrupoDeAjustes[] = [
     {
@@ -97,21 +131,115 @@ export function AjustesDaContratacaoTela({ dados, aoSalvo }: { dados: AjustesDaC
         },
       ],
     },
+    {
+      titulo: 'Assinatura eletrônica',
+      nota: 'Desligada, o envelope sai para imprimir: as duas partes assinam no papel, e a loja anexa a cópia. Só o presidente liga e desliga.',
+      itens: [
+        {
+          id: 'assinaturaEletronica',
+          rotulo: 'Assinar pela internet',
+          tipo: 'chave',
+          ajuda: precoAoLado(
+            'Contrato, declaração e termos assinados no celular, com o código de uso único pelo WhatsApp, pela ZapSign Equipe, um serviço de assinatura eletrônica (CI-23). A conta é da DMS, a empresa que distribui o Regem: a loja não cria conta nem guarda chave de acesso (CI-24).',
+            'R$ 69,90 por mês · 20 documentos · R$ 2,50 cada documento a mais',
+          ),
+          palavras: 'assinatura eletrônica internet zapsign contrato whatsapp código preço',
+          travado: !a.podeLigar
+            ? 'Só o presidente liga e desliga.'
+            : !a.contaDaDms && !a.eletronica
+              ? 'A DMS ainda não ligou a conta da assinatura. Até lá, o envelope sai para imprimir.'
+              : undefined,
+        },
+        {
+          id: 'assinanteLojaId',
+          rotulo: 'Quem assina pela loja',
+          tipo: 'selecao',
+          opcoes: opcoesDoAssinante,
+          ajuda: escolhidoSumiu
+            ? 'Quem estava escolhido saiu, mudou de cargo ou de loja. Escolha outra pessoa: até lá, o envelope do contrato não se monta.'
+            : 'Um presidente da empresa ou o gerente desta loja. Assina depois da pessoa: no papel, à mão; pela internet, pelo botão "Assinar pela loja" da gaveta do contrato, com o código de uso único no próprio WhatsApp.',
+          palavras: 'assinante presidente gerente assinar loja',
+        },
+        {
+          id: 'assinaturaPrazoDias',
+          rotulo: 'Prazo para assinar',
+          tipo: 'selecao',
+          opcoes: [
+            { v: '3', rotulo: '3 dias' },
+            { v: '7', rotulo: '7 dias' },
+            { v: '15', rotulo: '15 dias' },
+          ],
+          ajuda: 'Depois dele, o envelope vence e pode ser mandado de novo.',
+          palavras: 'prazo dias vencer assinatura',
+        },
+        {
+          id: 'identidade',
+          rotulo: 'Conferir a identidade no 1º contrato',
+          tipo: 'chave',
+          ajuda: precoAoLado(
+            'Selfie com o documento e prova de vida, na página do provedor. Fica para o nível "tudo ligado" (CI-25). A biometria é dado sensível pela LGPD.',
+            'R$ 5,00 por pessoa',
+          ),
+          palavras: 'identidade selfie biometria prova de vida',
+          travado: 'Fica para depois.',
+        },
+        {
+          id: 'carimbo',
+          rotulo: 'Carimbo do tempo',
+          tipo: 'chave',
+          ajuda: 'A hora oficial atestada por terceiro. Fica para depois: o Serpro vende a quem tem o e-CNPJ, o certificado digital da empresa, sem preço público.',
+          palavras: 'carimbo do tempo serpro hora oficial',
+          travado: 'Fica para depois.',
+        },
+      ],
+    },
+    {
+      titulo: 'Regras da loja',
+      nota: 'O texto que a pessoa declara conhecer, no envelope do contrato (a ciência das regras). Cada mudança do texto vira uma versão nova, com a data do dia; o envelope já montado guarda a versão dele.',
+      itens: [
+        {
+          id: 'regrasLojaTexto',
+          rotulo: 'Texto das regras',
+          tipo: 'area',
+          opcional: true,
+          placeholder: 'Ex.: horário de chegada, uniforme, uso do celular no salão, refeição no turno…',
+          ajuda: a.regrasVersao
+            ? `Versão de ${dataCurta(a.regrasVersao)}. Mudar o texto cria uma versão nova com a data de hoje.`
+            : 'Sem texto, o envelope sai sem a ciência das regras.',
+          palavras: 'regras loja ciência regulamento conduta',
+        },
+      ],
+    },
   ];
 
   const salvar = async () => {
     const mudou = alterados(grupos, valores, salvos);
-    if (!mudou.length) return;
-    const corpo: Partial<AjustesDaContratacao['valores']> = {};
-    for (const k of mudou) if (k === 'resumoIa' || k === 'atendenteIa') corpo[k] = !!valores[k];
+    if (!mudou.length || erros.regrasLojaTexto) return;
+    // Só as chaves que mudaram, cada uma no formato que o servidor exige (V158): o prazo em número, o assinante "" = null.
+    const corpo: MudancaDosAjustes = {};
+    for (const k of mudou) {
+      if (k === 'resumoIa' || k === 'atendenteIa' || k === 'assinaturaEletronica') corpo[k] = !!valores[k];
+      else if (k === 'assinanteLojaId') corpo.assinanteLojaId = String(valores[k] ?? '') || null;
+      else if (k === 'assinaturaPrazoDias') corpo.assinaturaPrazoDias = Number(valores[k]) as 3 | 7 | 15;
+      else if (k === 'regrasLojaTexto') corpo.regrasLojaTexto = String(valores[k] ?? '');
+    }
+    if (!Object.keys(corpo).length) return;
     setSalvando(true);
     setErro('');
     try {
       const d = await apiContratacao.salvarAjustes(corpo);
-      setValores({ resumoIa: d.valores.resumoIa, atendenteIa: d.valores.atendenteIa });
+      setValores(valoresDe(d));
       aoSalvo(d);
-      if ('resumoIa' in corpo && d.valores.resumoIa) {
+      if ('assinaturaEletronica' in corpo) {
+        toast.success(
+          d.assinatura.eletronica
+            ? 'Assinatura pela internet ligada. O próximo envelope já sai pelo WhatsApp, com o código de uso único.'
+            : 'Assinatura pela internet desligada. O próximo envelope sai para imprimir.',
+        );
+      } else if ('resumoIa' in corpo && d.valores.resumoIa) {
         toast.success('Salvo. O resumo pela IA vale para as próximas fichas desta loja. O gasto aparece no uso de IA da empresa.');
+      } else if ('regrasLojaTexto' in corpo && d.assinatura.regrasVersao) {
+        toast.success(`Salvo. As regras da loja estão na versão de ${dataCurta(d.assinatura.regrasVersao)}: os próximos envelopes levam esta.`);
       } else {
         toast.success('Salvo.');
       }
@@ -137,6 +265,7 @@ export function AjustesDaContratacaoTela({ dados, aoSalvo }: { dados: AjustesDaC
       }}
       salvando={salvando}
       erro={erro}
+      erros={erros}
       antes={<p className={`text-sm ${texto2}`}>Loja: {dados.loja.nome}</p>}
     />
   );

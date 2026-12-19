@@ -119,6 +119,12 @@ descrever('contratação · ajustes, pisos e acordo coletivo (Postgres)', () => 
       '430_vaga_abertura.sql',
       '580_pre_entrevista.sql',
       '581_vaga_clt.sql',
+      // Os ajustes leem as colunas da assinatura (mig 584), que pedem a admissão (583) e os dados pessoais (576); a 585 fecha
+      // a cadeia da frente 2 (as três são idempotentes e reaplicadas com a trava da empresa).
+      '576_colaborador_dados_pessoais.sql',
+      '583_admissao.sql',
+      '584_contrato.sql',
+      '585_esocial.sql',
     ])
       await aplicar(arq);
     const registrar = { registrar: async (e: any) => void auditoria.push(e) } as any;

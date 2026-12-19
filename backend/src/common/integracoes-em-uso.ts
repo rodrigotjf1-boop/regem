@@ -90,6 +90,26 @@ export const INTEGRACOES_EM_USO: IntegracaoEmUso[] = [
     base: 'https://api.pagseguro.com',
   },
   {
+    // Contratação, frente 2 (mig 584): a assinatura do contrato pela internet. Nasce desligada (o presidente liga em
+    // Pessoas › Contratação › Ajustes) e só existe com a conta da DMS (env `ZAPSIGN_API_TOKEN`); sem ela, o papel.
+    id: 'zapsign',
+    nome: 'ZapSign · assinatura eletrônica',
+    tipo: 'plataforma',
+    usamos: 'o contrato da admissão e o termo de imagem assinados pela internet: criar o documento, consultar a situação e baixar o PDF assinado',
+    base: 'https://api.zapsign.com.br',
+  },
+  {
+    // Contratação, frente 2 (mig 585): o registro da admissão no eSocial no modo híbrido (CI-21) — o Regem manda só o
+    // S-2190 e o S-2200, assinados com o e-CNPJ da DMS por procuração da empresa; o resto é da contabilidade. Nasce
+    // desligado (a empresa liga com a procuração conferida e o teste na produção restrita). Leiaute S-1.3.
+    id: 'esocial',
+    nome: 'eSocial · webservices do governo',
+    tipo: 'fiscal',
+    usamos: 'o registro preliminar (S-2190) e a admissão (S-2200) por procuração: enviar o lote, consultar o protocolo e ler as ocorrências',
+    versao: 'S-1.3',
+    base: 'https://webservices.envio.esocial.gov.br',
+  },
+  {
     // A versão exata mora nos Dockerfiles e no CI (`versao-do-node.spec.ts`); o vigia compara o Node que a API roda
     // com a correção de segurança mais nova da linha dele (ERR-291).
     id: 'node',

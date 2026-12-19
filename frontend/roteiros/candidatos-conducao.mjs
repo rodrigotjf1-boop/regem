@@ -80,11 +80,22 @@ export const esmagados = (page, raiz) =>
       for (const el of r.querySelectorAll('span, dt, dd, p, button')) {
         if (el.children.length) continue;
         const palavras = (el.textContent ?? '').trim().split(/\s+/).filter(Boolean);
-        if (palavras.length < 3 || !el.getClientRects().length) continue;
-        // A altura do TEXTO: sem o respiro e a borda do próprio elemento (um parágrafo com `p-6` não tem 3 linhas a mais).
+        const caixas = [...el.getClientRects()].filter((c) => c.width > 0 && c.height > 0);
+        if (palavras.length < 3 || !caixas.length) continue;
         const cs = getComputedStyle(el);
-        const moldura = (parseFloat(cs.paddingTop) || 0) + (parseFloat(cs.paddingBottom) || 0) + (parseFloat(cs.borderTopWidth) || 0) + (parseFloat(cs.borderBottomWidth) || 0);
-        const linhas = el.getClientRects().length > 1 ? el.getClientRects().length : Math.round((el.getBoundingClientRect().height - moldura) / (parseFloat(cs.lineHeight) || 18));
+        const altura = parseFloat(cs.lineHeight) || 18;
+        let linhas;
+        if (caixas.length > 1) {
+          // Linhas pelos TOPOS distintos, nunca pela quantidade de retângulos: o Chromium devolve um retângulo por nó de
+          // texto num span inline, e "R$ 12,50 · R$ 15,00" (3 nós numa linha só) saía como 3 linhas (ERR-1816).
+          const topos = caixas.map((c) => c.top).sort((a, b) => a - b);
+          linhas = 1;
+          for (let i = 1; i < topos.length; i++) if (topos[i] - topos[i - 1] > altura / 2) linhas++;
+        } else {
+          // A altura do TEXTO: sem o respiro e a borda do próprio elemento (um parágrafo com `p-6` não tem 3 linhas a mais).
+          const moldura = (parseFloat(cs.paddingTop) || 0) + (parseFloat(cs.paddingBottom) || 0) + (parseFloat(cs.borderTopWidth) || 0) + (parseFloat(cs.borderBottomWidth) || 0);
+          linhas = Math.round((caixas[0].height - moldura) / altura);
+        }
         if (linhas >= 3 && palavras.length / linhas <= 2) achados.push(`"${palavras.join(' ').slice(0, 30)}" ${linhas} linhas`);
       }
     }

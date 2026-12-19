@@ -177,8 +177,10 @@ const NAV: NavNode[] = [
     children: [
       { href: '/pessoas', label: 'Gerenciamento de ponto', icon: Users, perm: 'ponto_gerencial', modulo: 'terminal_ponto' },
       { href: '/candidatos', label: 'Candidatos', icon: UserPlus, perm: 'candidatos', modulo: 'vagas', soNuvem: true },
-      // Contratação (frente 1 da contratação, migs 580 e 581): por enquanto só os Ajustes (a pré-entrevista, o piso da
-      // função e a convenção ou o acordo coletivo). Presidente e gerente; o servidor confere tudo de novo.
+      // Contratação (frente 1, migs 580 e 581; frente 2, migs 582 a 585): as Admissões (permissão `admissoes` e o módulo
+      // "Contratação", que a página confere parte a parte) e os Ajustes (a pré-entrevista, o piso da função, a convenção
+      // ou o acordo coletivo, a assinatura e o eSocial). A admissão nasce de um candidato, por isso o item segue a
+      // permissão e o módulo dos candidatos. Presidente e gerente; o servidor confere tudo de novo.
       { href: '/contratacao', label: 'Contratação', icon: Briefcase, perm: 'candidatos', modulo: 'vagas', soNuvem: true, soGestao: true },
     ],
   },

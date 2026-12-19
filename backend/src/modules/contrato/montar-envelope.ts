@@ -1,0 +1,175 @@
+import { createHash } from 'node:crypto';
+import { cpfValido } from '../../common/validadores-br';
+import type { VinculoDaAdmissao } from '../admissao/comum/itens-da-admissao';
+import { BaseColetiva, contratoClt12x36V1, contratoClt5x2V1, TurnoDaVaga } from './textos/clt-v1';
+import { cpfComMascara, DocumentoMontado, EnderecoDaPessoa, enderecoEmTexto, PartesDoContrato, Sexo } from './textos/comum';
+import { contratoIntermitenteV1 } from './textos/intermitente-v1';
+import { cienciaDasRegrasV1 } from './textos/regras-v1';
+import { termoDeImagemV1 } from './textos/termo-imagem-v1';
+import { declaracaoVtV1 } from './textos/vt-v1';
+
+// MONTAR O ENVELOPE (frente 2 da contratação, mig 584) — PURO: recebe os dados já lidos do banco (a admissão, os dados
+// pessoais, a loja, o ajuste) e devolve o que falta para montar ou o conteúdo montado. O conteúdo é o que se imprime e o que
+// vai ao provedor; o `conteudo_sha256` é o resumo do JSON CANÔNICO dele (as chaves em ordem), prova de que o texto não mudou
+// depois de montado. O serviço grava os dois juntos.
+//
+// O envelope de admissão: o contrato (intermitente, CLT 12x36 ou 5x2), a declaração do vale-transporte e, com o texto nos
+// Ajustes, a ciência das regras da loja. O termo de imagem e voz: envelope à parte, só se a pessoa pediu no link (CI-19).
+
+export type TipoQueMonta = 'admissao' | 'termo_imagem';
+
+export interface DadosParaMontar {
+  tipo: TipoQueMonta;
+  vinculo: VinculoDaAdmissao;
+  /** Quando foi montado (ISO) — vai no conteúdo. */
+  agora: string;
+  /** A pessoa mandou os dados pelo link (`admissao.dados_recebidos_em`). */
+  dadosRecebidos: boolean;
+  empregadora: { razaoSocial: string; cnpj: string | null; loja: string; endereco: string | null };
+  pessoa: {
+    nome: string | null;
+    primeiroNome: string | null;
+    cpf: string | null;
+    sexo: Sexo;
+    telefone: string | null;
+    endereco: EnderecoDaPessoa | null;
+  };
+  funcao: string;
+  horaDiaCentavos: number | null;
+  horaNoiteCentavos: number | null;
+  salarioMesCentavos: number | null;
+  turno: TurnoDaVaga | null;
+  /** A convenção ou o acordo coletivo vigente que permite a 12x36 (só o 12x36 precisa). */
+  base12x36: BaseColetiva | null;
+  vt: { quer: boolean | null; meios: string[] };
+  regras: { texto: string; versao: string } | null;
+  assinante: { nome: string; papel: 'presidente' | 'gerente' } | null;
+  /** Quem assina pela loja escolhido nos Ajustes que não vale mais (saiu, mudou de cargo ou de loja). */
+  assinanteNaoVale: boolean;
+  termoPedido: boolean;
+}
+
+export interface ConteudoDoEnvelope {
+  formato: 1;
+  tipo: TipoQueMonta;
+  modelo: 'intermitente' | 'clt_12x36' | 'clt_5x2' | 'termo_imagem';
+  montadoEm: string;
+  empregadora: PartesDoContrato['empregadora'];
+  pessoa: { nome: string; cpf: string; endereco: string };
+  assinaturas: { pessoa: string; loja: string };
+  documentos: DocumentoMontado[];
+}
+
+const CNPJ_FORMA = /^[0-9A-Z]{12}[0-9]{2}$/;
+
+/** "12.ABC.345/01DE-35" — a máscara do CNPJ (numérico ou com letras). */
+export function cnpjNoTexto(cnpj: string): string {
+  return `${cnpj.slice(0, 2)}.${cnpj.slice(2, 5)}.${cnpj.slice(5, 8)}/${cnpj.slice(8, 12)}-${cnpj.slice(12)}`;
+}
+
+/**
+ * O que falta para montar, em linguagem de dono (a gaveta mostra a lista; o servidor recusa com 400 e a mesma lista). Vazio
+ * = pode montar. O termo de imagem: só falta a pessoa ter pedido (o resto dos dados ele não usa, além do nome e do CPF).
+ */
+export function oQueFaltaParaMontar(d: DadosParaMontar): string[] {
+  const falta: string[] = [];
+  if (!d.dadosRecebidos) falta.push('Os dados da pessoa, pelo link da admissão');
+  if (!d.pessoa.nome?.trim()) falta.push('O nome da pessoa');
+  if (!d.pessoa.cpf || !cpfValido(d.pessoa.cpf)) falta.push('O CPF da pessoa');
+  if (d.tipo === 'termo_imagem') {
+    if (!d.termoPedido) falta.push('O pedido do termo de imagem e voz, que a pessoa marca no link');
+    return falta;
+  }
+  if (!enderecoEmTexto(d.pessoa.endereco)) falta.push('O endereço da pessoa');
+  if (!d.empregadora.cnpj || !CNPJ_FORMA.test(d.empregadora.cnpj)) falta.push('O CNPJ da empresa');
+  if (d.assinanteNaoVale) falta.push('Quem assina pela loja saiu ou mudou de cargo: escolha outra pessoa nos Ajustes');
+  else if (!d.assinante) falta.push('Quem assina pela loja (um presidente ou o gerente da loja)');
+  if (d.vinculo === 'intermitente' && !(Number(d.horaDiaCentavos) > 0 && Number(d.horaNoiteCentavos) > 0)) falta.push('O valor da hora');
+  if (d.vinculo !== 'intermitente' && !(Number(d.salarioMesCentavos) > 0)) falta.push('O salário do mês');
+  if (d.vinculo === 'clt_12x36' && !d.base12x36) falta.push('A convenção ou o acordo coletivo vigente que permite a 12x36');
+  return falta;
+}
+
+/** Monta o conteúdo. Só chame com `oQueFaltaParaMontar` vazio (lança se faltar algo — é erro de programa, não do usuário). */
+export function montarConteudo(d: DadosParaMontar): { conteudo: ConteudoDoEnvelope; versaoTexto: string } {
+  const falta = oQueFaltaParaMontar(d);
+  if (falta.length) throw new Error(`montarConteudo chamado com o que falta: ${falta.length} item(ns)`);
+  const nome = d.pessoa.nome!.trim();
+  const primeiro = (d.pessoa.primeiroNome ?? nome.split(/\s+/)[0]).trim() || nome;
+  const cpf = cpfComMascara(String(d.pessoa.cpf).replace(/\D/g, ''));
+  const enderecoPessoa = enderecoEmTexto(d.pessoa.endereco) ?? '';
+  const cnpj = d.empregadora.cnpj && CNPJ_FORMA.test(d.empregadora.cnpj) ? cnpjNoTexto(d.empregadora.cnpj) : '';
+  const empregadora = { ...d.empregadora, cnpj };
+  const assinaturaLoja = d.assinante ? `${d.assinante.nome}, pela ${d.empregadora.razaoSocial}` : `Pela ${d.empregadora.razaoSocial}`;
+
+  if (d.tipo === 'termo_imagem') {
+    const doc = termoDeImagemV1({ nome, primeiroNome: primeiro, cpf, sexo: d.pessoa.sexo, razaoSocial: d.empregadora.razaoSocial });
+    return {
+      conteudo: {
+        formato: 1,
+        tipo: 'termo_imagem',
+        modelo: 'termo_imagem',
+        montadoEm: d.agora,
+        empregadora,
+        pessoa: { nome, cpf, endereco: enderecoPessoa },
+        assinaturas: { pessoa: nome, loja: assinaturaLoja },
+        documentos: [doc],
+      },
+      versaoTexto: doc.versao,
+    };
+  }
+
+  const partes: PartesDoContrato = {
+    empregadora,
+    pessoa: { nome, cpf, endereco: enderecoPessoa, telefone: d.pessoa.telefone, sexo: d.pessoa.sexo },
+    assinante: d.assinante!,
+  };
+  const contrato =
+    d.vinculo === 'intermitente'
+      ? contratoIntermitenteV1({ partes, funcao: d.funcao, horaDiaCentavos: d.horaDiaCentavos!, horaNoiteCentavos: d.horaNoiteCentavos! })
+      : d.vinculo === 'clt_12x36'
+        ? contratoClt12x36V1({ partes, funcao: d.funcao, salarioMesCentavos: d.salarioMesCentavos!, turno: d.turno, base: d.base12x36! })
+        : contratoClt5x2V1({ partes, funcao: d.funcao, salarioMesCentavos: d.salarioMesCentavos!, turno: d.turno });
+  const documentos: DocumentoMontado[] = [
+    contrato,
+    declaracaoVtV1({ nome, primeiroNome: primeiro, cpf, endereco: enderecoPessoa, quer: d.vt.quer === true, meios: d.vt.meios }),
+  ];
+  if (d.regras?.texto?.trim()) {
+    documentos.push(cienciaDasRegrasV1({ nome, cpf, loja: d.empregadora.loja, texto: d.regras.texto, versao: d.regras.versao }));
+  }
+  return {
+    conteudo: {
+      formato: 1,
+      tipo: 'admissao',
+      modelo: d.vinculo,
+      montadoEm: d.agora,
+      empregadora,
+      pessoa: { nome, cpf, endereco: enderecoPessoa },
+      assinaturas: { pessoa: nome, loja: assinaturaLoja },
+      documentos,
+    },
+    versaoTexto: documentos.map((x) => x.versao).join('+'),
+  };
+}
+
+/** O JSON canônico: as chaves de cada objeto em ordem (o mesmo conteúdo dá sempre o mesmo texto, em qualquer máquina). */
+export function jsonCanonico(v: unknown): string {
+  if (v === null || typeof v !== 'object') return JSON.stringify(v);
+  if (Array.isArray(v)) return `[${v.map(jsonCanonico).join(',')}]`;
+  const o = v as Record<string, unknown>;
+  return `{${Object.keys(o)
+    .filter((k) => o[k] !== undefined)
+    .sort()
+    .map((k) => `${JSON.stringify(k)}:${jsonCanonico(o[k])}`)
+    .join(',')}}`;
+}
+
+export function sha256DoConteudo(c: unknown): string {
+  return createHash('sha256').update(jsonCanonico(c), 'utf8').digest('hex');
+}
+
+/** O resumo que a gaveta mostra ("No envelope"): o título e a linha de cada documento — sem CPF nem endereço. */
+export function resumoDoConteudo(c: any): { codigo: string; titulo: string; detalhe: string }[] {
+  const docs: any[] = Array.isArray(c?.documentos) ? c.documentos : [];
+  return docs.map((x) => ({ codigo: String(x.codigo), titulo: String(x.titulo), detalhe: String(x.resumo ?? '') }));
+}

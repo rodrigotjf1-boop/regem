@@ -15,6 +15,9 @@ import { geocode } from '../../common/geocode';
 import { pontoDaLoja as pontoDaLojaNoMapa } from '../../common/ponto-da-loja';
 import { formasDaChaveTelefone, chaveTelefone } from '../../common/telefone-chave';
 import { WhatsappProvedorService } from '../whatsapp/whatsapp-provedor.service';
+import { WhatsappCloudService } from '../whatsapp/whatsapp-cloud.service';
+import { WhatsappService } from '../whatsapp/whatsapp.service';
+import { contratarComVinculo, MODULO_CONTRATACAO, type DepsDoContratar } from '../admissao/contratar';
 import { pendenciasDoCandidato } from './pendencias';
 import { entraNaNoite, telefoneMascarado, travadoPelaIdade } from './decisao/decisao';
 import { lerDadosDoRetorno, linkDaLinha } from './decisao/decisao.service';
@@ -100,7 +103,21 @@ export class VagasService {
     private readonly colaboradores: ColaboradorService,
     // Frente 1 da contratação: "A conversa" da ficha lê o WhatsApp da loja pela via dela (API oficial ou QR Code).
     @Optional() private readonly provedor?: WhatsappProvedorService,
+    // Frente 2: o "Contratar" com o vínculo manda o link seguro ao WhatsApp da pessoa (o `WhatsappModule` já vem importado).
+    @Optional() private readonly cloud?: WhatsappCloudService,
+    @Optional() private readonly whatsapp?: WhatsappService,
   ) {}
+
+  /** As dependências do "Contratar" com o vínculo (as mesmas do `AdmissaoService.deps()`). */
+  private depsDaAdmissao(): DepsDoContratar {
+    return {
+      db: this.db,
+      auditoria: this.auditoria,
+      colaboradores: this.colaboradores,
+      envio: this.cloud && this.whatsapp ? { cloud: this.cloud, whatsapp: this.whatsapp } : null,
+      log: this.log,
+    };
+  }
 
   // ── a loja como o candidato vê (a mesma do cardápio online: Configurações › Loja) ──────────────────────────────
   async lojaPublica(tenantId: string, unidadeId: string) {
@@ -590,12 +607,29 @@ export class VagasService {
   }
 
   /**
+   * O "Contratar" da ficha. Com o módulo "Contratação" LIGADO na loja da ficha (frente 2): o vínculo escolhido, as
+   * conferências da prévia de novo no servidor, o colaborador e a admissão numa transação e o link seguro ao WhatsApp
+   * (`admissao/contratar.ts`; só presidente ou gerente com a permissão "Admissões"). DESLIGADO: exatamente como antes (F4,
+   * corpo vazio). O corpo com o vínculo numa loja onde o módulo acabou de ser desligado é recusado (409) — a tela estava velha
+   * e nada é contratado por um caminho que a pessoa não viu.
+   */
+  async contratar(user: AuthUser, unidade: string | null, id: string, dto?: unknown) {
+    const corpo = dto && typeof dto === 'object' && !Array.isArray(dto) ? (dto as Record<string, unknown>) : {};
+    const ficha = await this.daLoja(this.db, user.tenantId, unidade, id, false);
+    if (await this.modulos.ativo(user.tenantId, ficha.unidade_id ?? null, MODULO_CONTRATACAO))
+      return contratarComVinculo(this.depsDaAdmissao(), user, unidade, id, corpo);
+    if (Object.keys(corpo).length)
+      throw new ConflictException('A admissão pelo Regem foi desligada nesta loja: recarregue a ficha.');
+    return this.contratarSemVinculo(user, unidade, id);
+  }
+
+  /**
    * Contratar (F4): cria o colaborador com o que a ficha tem e liga a ficha a ele. Exige, além de "Candidatos", a
    * permissão de Cadastros — a MESMA de criar colaborador (V48: nenhuma porta lateral). A vez é de quem marca primeiro
    * (a ficha travada na transação); se o cadastro do colaborador recusar (o nível, por exemplo), a ficha volta à
    * situação de antes e a recusa sobe com o motivo do cadastro.
    */
-  async contratar(user: AuthUser, unidade: string | null, id: string) {
+  private async contratarSemVinculo(user: AuthUser, unidade: string | null, id: string) {
     if (user.categoria !== 'presidente' && !podeAcessar(user.permissoes, 'cadastros'))
       throw new ForbiddenException('Seu perfil de acesso não permite cadastrar colaborador (Cadastros). Quem muda o perfil é o presidente.');
     const vez = await this.db.transaction(async (tx: any) => {

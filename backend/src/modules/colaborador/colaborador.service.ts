@@ -21,9 +21,24 @@ import { NIVEL, podeCriarNivel, podeEditarNivel } from '../../auth/permissoes';
 import { NIL_UUID } from '../../auth/unidade-atual.decorator';
 import { CreateColaboradorDto } from './dto/create-colaborador.dto';
 import { nivelDoColaborador } from './nivel-do-colaborador';
+import { conferirVinculo } from './vinculo';
+
+/* eslint-disable @typescript-eslint/no-explicit-any */
 
 // Ator da operação (para auditoria) — vem do @CurrentUser do controller.
 type Ator = { colaboradorId?: string; categoria?: string };
+
+// O colaborador que o `create`/`criarNaTransacao` devolve: as colunas públicas (nunca senha_hash / pin_hash) + as funções.
+export type ColaboradorCriado = {
+  id: string;
+  nome: string;
+  unidadeId: string | null;
+  vinculo: string | null;
+  jornadaTipo: string | null;
+  funcaoId: string | null;
+  funcaoIds: string[];
+  [coluna: string]: unknown;
+};
 
 // Colunas públicas: nunca expõe senha_hash / pin_hash.
 const publicCols = {
@@ -70,8 +85,9 @@ export class ColaboradorService {
 
   // O login casa por e-mail (sem filtro de tenant), então o e-mail precisa ser
   // único no sistema. Rejeita se já usado por outro colaborador.
-  private async emailLivre(email: string, exceptId?: string) {
-    const rows = await this.db
+  // `conn` = a conexão de quem chama (o `tx` do `criarNaTransacao` — V136; nada de pool no meio da transação).
+  private async emailLivre(email: string, exceptId?: string, conn: any = this.db) {
+    const rows = await conn
       .select({ id: colaborador.id })
       .from(colaborador)
       .where(and(eq(colaborador.email, email), isNull(colaborador.deletedAt)));
@@ -85,6 +101,7 @@ export class ColaboradorService {
     tenantId: string,
     bruto?: string | null,
     exceptId?: string,
+    conn: any = this.db,
   ): Promise<string | undefined> {
     const u = String(bruto ?? '').trim().toLowerCase();
     if (!u) return undefined;
@@ -92,7 +109,7 @@ export class ColaboradorService {
       throw new BadRequestException(
         'Usuário deve ter de 3 a 32 caracteres: letras, números, ponto, hífen ou sublinhado (sem espaço nem acento).',
       );
-    const rows = await this.db
+    const rows = await conn
       .select({ id: colaborador.id })
       .from(colaborador)
       .where(
@@ -113,9 +130,10 @@ export class ColaboradorService {
     tenantId: string,
     perfilAcessoId?: string,
     funcaoId?: string,
+    conn: any = this.db,
   ): Promise<string | null> {
     if (perfilAcessoId) {
-      const [p] = await this.db
+      const [p] = await conn
         .select({ id: perfilAcesso.id })
         .from(perfilAcesso)
         .where(and(eq(perfilAcesso.id, perfilAcessoId), eq(perfilAcesso.tenantId, tenantId)));
@@ -123,12 +141,12 @@ export class ColaboradorService {
       return p.id;
     }
     if (!funcaoId) return null;
-    const [f] = await this.db
+    const [f] = await conn
       .select({ categoria: funcao.categoria })
       .from(funcao)
       .where(eq(funcao.id, funcaoId));
     if (!f) return null;
-    const [p] = await this.db
+    const [p] = await conn
       .select({ id: perfilAcesso.id })
       .from(perfilAcesso)
       .where(
@@ -236,8 +254,8 @@ export class ColaboradorService {
   // Unidade padrão do tenant (matriz) — sem isto o colaborador nasce com
   // unidade_id null e SOME da lista, que filtra por loja: parece que o cadastro
   // não foi salvo (e o usuário cadastra de novo). Mesmo padrão do delivery.
-  private async unidadePadrao(tenantId: string): Promise<string | null> {
-    const r: any = await this.db.execute(sql`
+  private async unidadePadrao(tenantId: string, conn: any = this.db): Promise<string | null> {
+    const r: any = await conn.execute(sql`
       select id from unidade
       where tenant_id = ${tenantId} and deleted_at is null
       order by (tipo = 'matriz') desc, created_at asc
@@ -251,9 +269,10 @@ export class ColaboradorService {
   private async resolverUnidade(
     tenantId: string,
     pedida?: string | null,
+    conn: any = this.db,
   ): Promise<string | null> {
     if (pedida && pedida !== NIL_UUID) {
-      const [u] = await this.db
+      const [u] = await conn
         .select({ id: unidade.id })
         .from(unidade)
         .where(
@@ -265,7 +284,7 @@ export class ColaboradorService {
         );
       if (u) return u.id;
     }
-    return this.unidadePadrao(tenantId);
+    return this.unidadePadrao(tenantId, conn);
   }
 
   async create(
@@ -275,17 +294,70 @@ export class ColaboradorService {
     unidadeAtual?: string | null,
     ator?: Ator,
   ) {
+    const criado = await this.criarLinha(this.db, tenantId, dto, atorCategoria, unidadeAtual);
+    // Auditoria: colaborador criado.
+    await this.auditoria.registrar({
+      tenantId,
+      atorId: ator?.colaboradorId,
+      atorPerfil: ator?.categoria ?? atorCategoria,
+      tipo: 'cadastro',
+      acao: 'colaborador_criado',
+      entidadeTipo: 'colaborador',
+      entidadeId: criado.id,
+      origem: 'web',
+    });
+    return criado;
+  }
+
+  // O mesmo `create`, DENTRO da transação de quem chama (o "Contratar" da admissão, frente 2 da contratação: o colaborador,
+  // a admissão e a ficha do candidato numa transação só — V118). As mesmas regras — hierarquia, perfil, loja, vínculo — e a
+  // auditoria na mesma transação (`registrarNaTransacao`). Tudo pelo `tx` (V136).
+  async criarNaTransacao(
+    tx: any,
+    tenantId: string,
+    dto: CreateColaboradorDto,
+    atorCategoria: string,
+    unidadeAtual?: string | null,
+    ator?: Ator,
+    origem = 'web',
+  ) {
+    const criado = await this.criarLinha(tx, tenantId, dto, atorCategoria, unidadeAtual);
+    await this.auditoria.registrarNaTransacao(tx, {
+      tenantId,
+      atorId: ator?.colaboradorId,
+      atorPerfil: ator?.categoria ?? atorCategoria,
+      tipo: 'cadastro',
+      acao: 'colaborador_criado',
+      entidadeTipo: 'colaborador',
+      entidadeId: criado.id,
+      origem,
+    });
+    return criado;
+  }
+
+  // A gravação do colaborador novo (sem a auditoria), pela conexão `conn` — o pool no `create`, o `tx` no
+  // `criarNaTransacao`.
+  private async criarLinha(
+    conn: any,
+    tenantId: string,
+    dto: CreateColaboradorDto,
+    atorCategoria: string,
+    unidadeAtual?: string | null,
+  ) {
+    // O vínculo antes de tudo (frente 2 da contratação): diarista sai do cadastro novo; o intermitente pede o servidor da
+    // loja na versão que conhece o valor (`colaborador/vinculo.ts`).
+    await conferirVinculo(conn, tenantId, null, dto.vinculo);
     const pinHash = dto.pin ? await bcrypt.hash(dto.pin, 12) : undefined;
     const email = dto.email?.trim().toLowerCase() || undefined;
-    if (email) await this.emailLivre(email);
+    if (email) await this.emailLivre(email, undefined, conn);
 
     // Só aceita funções deste tenant (evita vínculo cross-tenant).
     const pedidas = [
       ...new Set([...(dto.funcaoIds ?? []), dto.funcaoId].filter(Boolean)),
     ] as string[];
-    const validas = pedidas.length
+    const validas: string[] = pedidas.length
       ? (
-          await this.db
+          await conn
             .select({ id: funcao.id })
             .from(funcao)
             .where(
@@ -304,7 +376,7 @@ export class ColaboradorService {
     // RBAC de criação: o nível-alvo vem da categoria da função principal.
     let alvoCategoria = 'execucao';
     if (principal) {
-      const [f] = await this.db
+      const [f] = await conn
         .select({ categoria: funcao.categoria })
         .from(funcao)
         .where(eq(funcao.id, principal));
@@ -320,12 +392,12 @@ export class ColaboradorService {
 
     // Perfil de acesso: usa o informado ou resolve pelo nível da função principal.
     const perfilAcessoId =
-      (await this.resolverPerfil(tenantId, dto.perfilAcessoId, principal)) ??
+      (await this.resolverPerfil(tenantId, dto.perfilAcessoId, principal, conn)) ??
       undefined;
     // A hierarquia vale para o nível com que a pessoa vai ENTRAR: o do PERFIL (a função só vale sem perfil — a mesma
     // regra do login e do JwtAuthGuard). Conferir só a função deixava um gerente criar um login com o perfil do
     // presidente, ou do próprio nível, escolhendo uma função de execução (avaliação de segurança de 16/11/2026, A-01).
-    const nivelFinal = await this.categoriaDe(tenantId, perfilAcessoId ?? null, principal ?? null);
+    const nivelFinal = await this.categoriaDe(tenantId, perfilAcessoId ?? null, principal ?? null, conn);
     if (!podeCriarNivel(atorCategoria, nivelFinal)) {
       throw new ForbiddenException(
         nivelFinal === 'presidente'
@@ -338,7 +410,7 @@ export class ColaboradorService {
     // opera o PDV/delivery o turno inteiro e precisa entrar com o próprio nome,
     // senão tudo que ele faz fica registrado em quem abriu o navegador. Quem não
     // tem e-mail entra pelo `usuario` (apelido), único dentro da empresa.
-    const usuario = await this.usuarioLivre(tenantId, dto.usuario);
+    const usuario = await this.usuarioLivre(tenantId, dto.usuario, undefined, conn);
     let senhaHash: string | undefined;
     if (dto.senha) {
       if (!email && !usuario)
@@ -346,7 +418,7 @@ export class ColaboradorService {
       senhaHash = await bcrypt.hash(dto.senha, 12);
     }
 
-    const [row] = await this.db
+    const [row] = await conn
       .insert(colaborador)
       .values({
         tenantId,
@@ -355,7 +427,7 @@ export class ColaboradorService {
         fotoRef: dto.fotoRef,
         funcaoId: principal,
         usuario,
-        unidadeId: await this.resolverUnidade(tenantId, dto.unidadeId ?? unidadeAtual),
+        unidadeId: await this.resolverUnidade(tenantId, dto.unidadeId ?? unidadeAtual, conn),
         vinculo: dto.vinculo ?? 'clt',
         jornadaTipo: dto.jornadaTipo ?? 'outro',
         email,
@@ -369,7 +441,7 @@ export class ColaboradorService {
       .returning(publicCols);
 
     if (validas.length) {
-      await this.db
+      await conn
         .insert(colaboradorFuncao)
         .values(
           validas.map((funcaoId) => ({
@@ -380,18 +452,7 @@ export class ColaboradorService {
         )
         .onConflictDoNothing();
     }
-    // Auditoria: colaborador criado.
-    await this.auditoria.registrar({
-      tenantId,
-      atorId: ator?.colaboradorId,
-      atorPerfil: ator?.categoria ?? atorCategoria,
-      tipo: 'cadastro',
-      acao: 'colaborador_criado',
-      entidadeTipo: 'colaborador',
-      entidadeId: row.id,
-      origem: 'web',
-    });
-    return { ...row, funcaoIds: validas };
+    return { ...row, funcaoIds: validas } as ColaboradorCriado;
   }
 
   // Edição geral (Cadastros): dados básicos + funções (N:N) + PIN opcional.
@@ -401,6 +462,7 @@ export class ColaboradorService {
         id: colaborador.id,
         perfilAcessoId: colaborador.perfilAcessoId,
         funcaoId: colaborador.funcaoId,
+        vinculo: colaborador.vinculo,
       })
       .from(colaborador)
       .where(
@@ -426,6 +488,9 @@ export class ColaboradorService {
         'Seu perfil não pode editar um colaborador de nível igual ou superior ao seu.',
       );
     }
+    // A troca de vínculo antes de qualquer gravação (V86): diarista só para quem já é; CLT não vira intermitente (CI-2);
+    // o intermitente pede o servidor da loja atualizado (`colaborador/vinculo.ts`).
+    await conferirVinculo(this.db, tenantId, (atual.vinculo as string | null) ?? null, dto.vinculo);
 
     const pedidas = [
       ...new Set([...(dto.funcaoIds ?? []), dto.funcaoId].filter(Boolean)),
@@ -610,8 +675,9 @@ export class ColaboradorService {
     tenantId: string,
     perfilAcessoId?: string | null,
     funcaoId?: string | null,
+    conn: any = this.db,
   ): Promise<string> {
-    return nivelDoColaborador(this.db, tenantId, perfilAcessoId, funcaoId);
+    return nivelDoColaborador(conn, tenantId, perfilAcessoId, funcaoId);
   }
 
   // Reset de senha pelo gestor (recuperação sem e-mail): define e-mail (opcional)

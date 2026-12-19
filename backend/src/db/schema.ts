@@ -214,6 +214,11 @@ export const colaboradorRegraTrabalho = pgTable('colaborador_regra_trabalho', {
     .notNull()
     .references(() => empresa.id, { onDelete: 'cascade' }),
   domingoQuinzenal: boolean('domingo_quinzenal').notNull().default(false),
+  // Mig 582 (frente 2 da contratação): "Menor de 18" pela data de nascimento que veio no link da admissão (a data fica só na
+  // nuvem; a nuvem recalcula todo dia) e "admissão pendente" (falta o contrato, o ASO apto ou o recibo do eSocial). A Escala
+  // bloqueia o menor no turno entre 22h e 5h e qualquer alocação de quem tem a admissão pendente.
+  menor18: boolean('menor_18').notNull().default(false),
+  admissaoPendente: boolean('admissao_pendente').notNull().default(false),
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
 });
