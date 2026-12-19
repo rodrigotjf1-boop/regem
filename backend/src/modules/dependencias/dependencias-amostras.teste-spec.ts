@@ -45,6 +45,41 @@ export const NODE_DO_INDICE = [
 ];
 export const JSON_DO_NODE = JSON.stringify(NODE_DO_INDICE);
 
+/**
+ * O índice das versões do Electron (https://releases.electronjs.org/releases.json), só os campos lidos, com as versões
+ * e as datas como estavam nele em 18/12/2026 (a ordem do índice: a mais nova primeiro; nightly e beta no meio).
+ */
+export const ELECTRON_DO_INDICE = [
+  { version: '47.0.0-nightly.20261216', date: '2026-12-16' },
+  { version: '46.0.0-beta.6', date: '2026-12-17' },
+  { version: '45.8.2', date: '2026-12-18' },
+  { version: '44.13.3', date: '2026-12-18' },
+  { version: '43.10.1', date: '2026-12-18' },
+  { version: '45.8.1', date: '2026-12-17' },
+  { version: '45.7.0', date: '2026-12-09' },
+  { version: '42.11.18', date: '2026-10-21' },
+  { version: '42.11.17', date: '2026-10-20' },
+  { version: '41.10.7', date: '2026-08-24' },
+];
+export const JSON_DO_ELECTRON = JSON.stringify(ELECTRON_DO_INDICE);
+
+/**
+ * O índice das versões do Flutter para Windows (https://storage.googleapis.com/flutter_infra_release/releases/
+ * releases_windows.json), só os campos lidos, como estava em 18/12/2026.
+ */
+export const FLUTTER_DO_INDICE = {
+  base_url: 'https://storage.googleapis.com/flutter_infra_release/releases',
+  current_release: { beta: '4c0747575830a9ba9c3355977ccb53fabe6a6657', stable: '493b58a7f990b9f69491a0116208c713946ece77' },
+  releases: [
+    { hash: '4c0747575830a9ba9c3355977ccb53fabe6a6657', channel: 'beta', version: '3.52.0-0.1.pre', release_date: '2026-12-12T01:03:56.582665Z' },
+    { hash: '493b58a7f990b9f69491a0116208c713946ece77', channel: 'stable', version: '3.50.3', release_date: '2026-12-10T23:39:32.238176Z' },
+    { hash: '7ba05ddf9b7af365a5d690bd7c42718d74a17a75', channel: 'stable', version: '3.50.2', release_date: '2026-12-04T23:52:52.868365Z' },
+    { hash: 'c197ca5199e9ee5661e865596c9c07294dfab51c', channel: 'stable', version: '3.47.9', release_date: '2026-10-29T19:16:00.663162Z' },
+    { hash: '058e0af2c2b57e369d905a03ac9748b0ebf543c6', channel: 'stable', version: '3.44.8', release_date: '2026-07-23T23:13:30.936341Z' },
+  ],
+};
+export const JSON_DO_FLUTTER = JSON.stringify(FLUTTER_DO_INDICE);
+
 /** O Haiku 5.5 deprecado (a mudança que a vigilância tem de pegar). */
 export const MD_COM_O_HAIKU_DEPRECADO = MD_DA_ANTHROPIC.replace(
   LINHA_DO_HAIKU,

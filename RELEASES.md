@@ -9,6 +9,11 @@
 - **`.exe`** (instalador, reinstala limpo): só se tocou **`sync`/`edge`** (scripts `backend/edge/*`, `sync-config`/`sync-daemon`, deps embutidas, `.iss`) ou para manter instalação nova na versão corrente. Sai **sempre versionado** com o `AppVer` do `regem-edge.iss`.
 - **Como cortar (OBRIGATÓRIO):** `powershell -File backend\edge\build-release.ps1 -Versao X.Y.Z` → só compilar no Inno / rodar `publicar.ps1` no **"TUDO OK"** do preflight. Nunca de árvore atrás do `origin/main`, nunca de `regem-edge-dist` reaproveitado.
 - **Publicar `.zip`:** `edge/publicar.ps1 -Versao X.Y.Z` → sobe no Supabase Storage (bucket `edge-updates`, nome exato `regem-edge-X.Y.Z.zip`) → `edge/publicar.ps1 -Versao X.Y.Z -SoAssinar -Url <url>` (assina o MESMO arquivo, v1 + v2 com validade) → cola versão, URL, SHA e as assinaturas no console de distribuição, **começando pelas lojas piloto / percentual baixo**. O console recusa release sem as duas assinaturas válidas.
+- **APK e `.aab` (apps Flutter):** antes de gerar, `C:\flutter\bin\flutter --version` tem de dar a mesma versão do
+  `versaoEmUso` do Flutter em `backend/src/common/integracoes-em-uso.ts` — é o número que o Console › Dependências compara
+  com a estável do Flutter (só a estável atual recebe correção de segurança). Atualizou o Flutter do PC → o número muda no
+  mesmo PR do APK. A ponte do chat segue a mesma ideia pela linha do Electron (`linhaEmUso`), que o teste confere contra o
+  `ponte-chat/package.json`.
 
 ## Acumulado (NÃO empacotado) — próxima release (1.30.22)
 
@@ -16,6 +21,12 @@
 > desde a 1.30.14**: tudo o que está aqui falta no `.zip`. No `.exe` 1.30.21 já está tudo o que está listado aqui até o #1766,
 > inclusive — a loja que só atualiza pelo ícone não tem nada disto. O que entrou DEPOIS do `.exe` 1.30.21 vem marcado
 > "**depois do `.exe` 1.30.21**" e NÃO está nele; o marcado "depois do `.exe` 1.30.20" (ou 1.30.19) está no 1.30.21.
+
+- **O Electron e o Flutter vigiados no Console › Dependências (18/12; sem migration) — depois do `.exe` 1.30.21; vale na
+  nuvem com o deploy do merge; o `.zip` não muda nada na loja (a vigia só roda na nuvem).** Duas fontes novas lidas todo dia:
+  o índice de versões do Electron (as 3 linhas estáveis mais novas são as que recebem correção; a ponte do chat na linha 45
+  está em dia) e a lista de versões do Flutter (só a estável atual recebe correção). A linha que sai da correção, ou o Flutter
+  do PC abaixo da estável, vira "vencida", com o episódio e o e-mail à Diretoria da vigia de sempre.
 
 - **Consertos pequenos da C6 (18/12; sem migration) — depois do `.exe` 1.30.21; vale na nuvem com o deploy do merge; na
   loja, com o próximo `.zip`.** O cardápio on-line mostra "Quem vende" (a razão social e o CNPJ) em "Informações da loja", e

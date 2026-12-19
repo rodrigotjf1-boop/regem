@@ -27,6 +27,13 @@ export interface IntegracaoEmUso {
   modelos?: string[];
   /** O endereço base que o código chama — o teste confere que ele ainda aparece no código. */
   base?: string;
+  /**
+   * A linha principal em uso de um programa que a API não roda (Electron da ponte do chat). Só a linha: a correção dentro
+   * dela vem pelo Dependabot, e o teste das fontes confere a linha com o `ponte-chat/package.json`.
+   */
+  linhaEmUso?: number;
+  /** A versão exata em uso de uma ferramenta que não está no CI (o Flutter que gerou os APKs publicados). */
+  versaoEmUso?: string;
 }
 
 export const INTEGRACOES_EM_USO: IntegracaoEmUso[] = [
@@ -89,6 +96,24 @@ export const INTEGRACOES_EM_USO: IntegracaoEmUso[] = [
     nome: 'Node.js · o motor da API, da tela e do servidor da loja',
     tipo: 'plataforma',
     usamos: 'a API e a tela na nuvem (as imagens Docker, na mesma versão exata do CI) e o servidor da loja (o Node que o instalador leva)',
+  },
+  {
+    // Só as 3 linhas estáveis mais novas do Electron recebem correção (docs/tutorial/electron-timelines.md do Electron).
+    // A troca de linha chega à loja com o próximo instalador da ponte.
+    id: 'electron',
+    nome: 'Electron · a ponte do chat no PC da loja',
+    tipo: 'plataforma',
+    usamos: 'o programa da ponte do chat do iFood e da 99 (`ponte-chat/`), que roda no PC da loja',
+    linhaEmUso: 45,
+  },
+  {
+    // Só a versão estável atual do Flutter recebe correção de segurança (a política de segurança do Flutter). Os apps não
+    // estão no CI: ao gerar um APK, a versão do `flutter --version` do PC que gera vem para cá (RELEASES.md).
+    id: 'flutter',
+    nome: 'Flutter · o app de atendimento e o app do entregador',
+    tipo: 'plataforma',
+    usamos: 'os APKs e os pacotes da Play dos dois apps, gerados no PC da DMS',
+    versaoEmUso: '3.44.8',
   },
 ];
 
