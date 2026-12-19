@@ -72,3 +72,30 @@ play-imagens/
 # novo sozinho) e o DMS Graph, que é outro repositório (tem o próprio git).
 .remotion/
 dms-graph/
+
+# --- O que nunca vai ao git (AG0, A34): chaves, certificados, credenciais e cópias de banco. ---
+# Arquivo de exemplo (.env.example) e chave PÚBLICA que o projeto guarda de propósito entram como exceção nomeada.
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+*.pfx
+*.jks
+*.keystore
+key.properties
+id_rsa*
+id_ed25519*
+credentials.json
+client_secret*.json
+service-account*.json
+*.agekey
+*.dump
+*.sqlite
+*.db
+*.tfstate
+*.tfstate.*
+*.ovpn
+!/backend/edge/code-signing-ca.pem
+!/backend/edge/update-pub.pem
