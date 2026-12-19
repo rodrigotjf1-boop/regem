@@ -639,7 +639,26 @@ export default async function roteiroPontoOficial({ nav, base, ok, foto, largura
     const rdesc = await chega(tm.page, ['O ponto desta loja é marcado no aparelho de ponto', 'Digite seu PIN para conferir as suas marcações guardadas']);
     ok(rdesc.ok, `${w}: a tela de descanso guarda o aviso e mantém o PIN (falta: ${rdesc.faltam.join(' | ')})`);
     await conferirAberto(tm.page, w, 'a tela de descanso do terminal', 'main');
+    if (FOTOS.includes(w)) await tm.page.screenshot({ path: foto(`terminal-descanso-${w}.png`), fullPage: true });
     ok(tm.erros.length === 0, `${w}: o terminal sem erro na página${tm.erros.length ? ` (${umaLinha(tm.erros.join(' | '))})` : ''}`);
+    await tm.ctx.close();
+  }
+
+  // ── o terminal guarda o aviso no aparelho (o contrato recomenda): a tela de descanso o mostra depois de recarregar ──
+  {
+    const tm = await abrir(1280, '/terminal/ponto', { terminal: true });
+    await tm.page.waitForSelector('main button:has-text("OK")', { timeout: 15000 });
+    ok(!(await texto(tm.page)).includes('O ponto desta loja é marcado no aparelho de ponto'), 'terminal: sem PIN nenhum ainda, a tela de descanso não inventa o aviso');
+    for (const d of ['1', '2', '3', '4']) await tm.page.click(`main button:text-is("${d}")`);
+    await tm.page.click('main button:has-text("OK")');
+    await chega(tm.page, ['Bata o ponto no relógio de ponto da loja.']);
+    await tm.page.reload();
+    await tm.page.waitForSelector('main button:has-text("OK")', { timeout: 15000 });
+    const r = await chega(tm.page, ['O ponto desta loja é marcado no aparelho de ponto', 'Digite seu PIN para conferir as suas marcações guardadas']);
+    ok(r.ok, `terminal: depois de recarregar, a tela de descanso mostra o aviso guardado e mantém o PIN (falta: ${r.faltam.join(' | ')})`);
+    await tm.page.click('header button:has-text("Desparear")');
+    await tm.page.waitForTimeout(300);
+    ok((await tm.page.evaluate(() => localStorage.getItem('regen_terminal_aviso'))) === null, 'terminal: desparear apaga o aviso guardado');
     await tm.ctx.close();
   }
 
@@ -664,6 +683,8 @@ export default async function roteiroPontoOficial({ nav, base, ok, foto, largura
     const rt = await chega(tm.page, ['O ponto desta loja é marcado no aparelho de ponto', 'Bata o ponto no relógio de ponto da loja.']);
     ok(rt.ok && (await tm.page.locator('main button:has-text("ENTRADA")').count()) === 0, 'terminal: a recusa 409 troca os botões pelo aviso');
     ok(!(await texto(tm.page)).includes('Erro ao marcar'), 'terminal: a recusa do ponto não aparece como erro');
+    const cm = tm.S.corpos['/ponto/marcar']?.at(-1) ?? {};
+    ok(cm.unidadeId === 'u1' && cm.origem === 'terminal' && cm.tipo === 'entrada', `terminal: a marcação leva a loja pareada (${umaLinha(JSON.stringify(cm))})`);
     await tm.ctx.close();
   }
 

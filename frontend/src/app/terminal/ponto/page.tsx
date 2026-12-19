@@ -15,6 +15,27 @@ import { AvisoNoTerminal, NaoGravadasNoTerminal } from '@/components/ponto-ofici
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 const CFG_KEY = 'regen_terminal';
+// O último aviso do ponto oficial que o PIN trouxe (PS-4), guardado no aparelho como o pareamento: a tela de descanso o mostra
+// também depois de recarregar a página. É um aviso de tela, não dado de negócio; vale só para a loja pareada e o próximo PIN
+// atualiza (ou apaga).
+const AVISO_KEY = 'regen_terminal_aviso';
+function lerAvisoGuardado(unidadeId: string): BloqueioDoPonto | null {
+  try {
+    const a = JSON.parse(localStorage.getItem(AVISO_KEY) ?? 'null');
+    if (!a || a.unidadeId !== unidadeId) return null;
+    return bloqueioDaLoja(pontoNaLoja({ codigo: a.codigo, frase: a.frase, pontoNaSecullumDesde: a.desde }));
+  } catch {
+    return null;
+  }
+}
+function guardarAviso(unidadeId: string, b: BloqueioDoPonto | null) {
+  try {
+    if (b) localStorage.setItem(AVISO_KEY, JSON.stringify({ unidadeId, codigo: b.codigo, frase: b.frase, desde: b.desde }));
+    else localStorage.removeItem(AVISO_KEY);
+  } catch {
+    /* sem o aparelho guardar, o aviso fica só até recarregar */
+  }
+}
 
 const PUNCH = [
   { tipo: 'entrada', label: 'ENTRADA', sub: 'Início da jornada', primary: true },
@@ -96,7 +117,11 @@ export default function TerminalPontoPage() {
   useEffect(() => {
     try {
       const raw = localStorage.getItem(CFG_KEY);
-      if (raw) setCfg(JSON.parse(raw));
+      if (raw) {
+        const c = JSON.parse(raw);
+        setCfg(c);
+        if (c?.unidadeId) setUltimoBloqueio(lerAvisoGuardado(c.unidadeId));
+      }
     } catch {
       /* ignore */
     }
@@ -212,6 +237,8 @@ export default function TerminalPontoPage() {
   }
   function desparear() {
     localStorage.removeItem(CFG_KEY);
+    guardarAviso('', null);
+    setUltimoBloqueio(null);
     clearToken();
     setCfg(null);
   }
@@ -247,7 +274,10 @@ export default function TerminalPontoPage() {
     const p = pontoNaLoja(res);
     const b = bloqueioDaLoja(p);
     setBloqueio(b);
-    if (p.pontoNaSecullum !== null || p.pontoDoRegemDesligado !== null) setUltimoBloqueio(b);
+    if (p.pontoNaSecullum !== null || p.pontoDoRegemDesligado !== null) {
+      setUltimoBloqueio(b);
+      guardarAviso(cfg!.unidadeId, b);
+    }
     setNaoGravadas(p.marcacoesNaoGravadas);
     setStep('emp');
     setPin('');
@@ -285,6 +315,8 @@ export default function TerminalPontoPage() {
       const c: any = await api.marcarPonto({
         tipo,
         origem: 'terminal',
+        // A loja pareada (o contrato da parte 2, PS-4): a porta confere o ponto oficial e o módulo pela loja do terminal.
+        unidadeId: cfg!.unidadeId,
         fotoRef,
         consentimentoLgpd,
       });
@@ -313,6 +345,7 @@ export default function TerminalPontoPage() {
       if (recusa) {
         setBloqueio(recusa);
         setUltimoBloqueio(recusa);
+        guardarAviso(cfg!.unidadeId, recusa);
         return;
       }
       if (falhaDoServidor(err)) anotarServidor(false); // a marcação não chegou: o topo não segue "online"
