@@ -51,6 +51,40 @@ interface Conta {
   bancos: number[];
 }
 
+// Força o cruzamento (V98): segura o COMMIT de cada transação que sai do `pool.connect` até `n` chegarem (ou o prazo). Sem a
+// trava do banco na reserva, as `n` já contaram as mesmas vagas quando a primeira confirma — o defeito aparece sempre; com a
+// trava, a 2ª espera a 1ª no banco, e o prazo solta a 1ª.
+function segurarOsCommits(p: Pool, n: number, prazoMs = 1500): () => void {
+  let chegaram = 0;
+  let soltar!: () => void;
+  const solta = new Promise<void>((resolver) => (soltar = resolver));
+  const prazo = setTimeout(soltar, prazoMs);
+  const conectar = p.connect;
+  (p as any).connect = function (...args: any[]) {
+    if (typeof args[0] === 'function') return (conectar as any).apply(p, args);
+    return (conectar as any).apply(p, args).then((cliente: any) => {
+      if (!cliente.__segurado) {
+        cliente.__segurado = true;
+        const consultar = cliente.query;
+        cliente.query = async function (...qa: any[]) {
+          const texto = typeof qa[0] === 'string' ? qa[0] : String(qa[0]?.text ?? '');
+          if (/^\s*commit/i.test(texto)) {
+            if (++chegaram >= n) soltar();
+            await solta;
+          }
+          return consultar.apply(cliente, qa);
+        };
+      }
+      return cliente;
+    });
+  };
+  return () => {
+    clearTimeout(prazo);
+    soltar();
+    (p as any).connect = conectar;
+  };
+}
+
 descrever('ponto oficial pela Secullum · ligação, leitura, teto, consultas e contrato (Postgres + Secullum falsa)', () => {
   let pool: Pool;
   let db: any;
@@ -571,11 +605,13 @@ descrever('ponto oficial pela Secullum · ligação, leitura, teto, consultas e 
       [banco, T],
     );
     const pool2 = new Pool({ connectionString: URL_PG, max: 10 });
+    const desfazer = segurarOsCommits(pool2, 10);
     try {
       const db2 = drizzle(pool2, { schema });
       const r = await Promise.all(Array.from({ length: 20 }, () => reservarChamada(db2, { bancoId: banco, rota: 'Calcular', tenantId: T })));
       expect(r.filter(Boolean)).toHaveLength(5);
     } finally {
+      desfazer();
       await pool2.end();
     }
     expect((await q(`select count(*)::int as n from secullum_chamada where banco_id = $1 and em > now() - interval '1 hour'`, [banco]))[0].n).toBe(100);
