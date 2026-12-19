@@ -241,6 +241,7 @@ export const ROTAS_ABERTAS: readonly GrupoDeRotasAbertas[] = [
       'POST /api/v1/publico/despacho/{token}',
       'POST /api/v1/publico/mister/link/{codigo}/autorizar',
       'POST /api/v1/publico/mister/link/{codigo}/nao-autorizar',
+      'POST /api/v1/publico/trabalhador/{codigo}/convocacoes/{id}',
       'POST /api/v1/publico/trabalhador/{codigo}/ofertas/{id}',
       'POST /api/v1/publico/vagas/{codigo}/abertura',
       'POST /api/v1/publico/vagas/{codigo}/ficha',

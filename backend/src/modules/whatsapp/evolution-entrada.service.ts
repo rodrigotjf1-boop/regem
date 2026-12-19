@@ -27,7 +27,7 @@ import { renovarNaEvolution } from './digitando-renovado';
 import { estaCalada } from './conversa-calada';
 import { menuNumerado } from './robo-resposta.service';
 import { mandarAsMensagens, podeSerPedidoDeExplicacao, portaoNaEntrada } from '../vagas/pre-entrevista/portao';
-import { pareceToqueDaOferta, respostaDoTrabalhador } from '../convocacao/resposta-pelo-whatsapp';
+import { pareceToqueDoTrabalhador, respostaDoTrabalhador } from '../convocacao/resposta-pelo-whatsapp';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -336,22 +336,28 @@ export class EvolutionEntradaService {
       this.logger.warn(`"cheguei" não conferido para ${mascarar(de)} (segue como antes): ${e?.message ?? e}`);
     }
 
-    // O "Posso" / "Não posso" do turno oferecido (contratação, frente 3), como na API oficial (`respostaATrabalhador`): só o
-    // toque do Regem (`of:`) e do telefone da pessoa do aviso (V79); com o robô ligado ou não, antes da pausa. Pelo QR Code o
-    // aviso não sai sozinho (só o `wa.me`): o toque chega aqui de um aviso que saiu pela API oficial no mesmo número.
-    if (pareceToqueDaOferta(lida.opcaoId)) {
+    // O "Posso" / "Não posso" do turno oferecido e o "Aceito" / "Não aceito" da convocação (contratação, frente 3), como na
+    // API oficial (`respostaATrabalhador`): só o toque do Regem (`of:` e `cv:`) e do telefone da própria pessoa (V79); com o
+    // robô ligado ou não, antes da pausa. Pelo QR Code o aviso e a convocação não saem sozinhos (só o `wa.me`): o toque chega
+    // aqui de uma mensagem que saiu pela API oficial no mesmo número.
+    if (pareceToqueDoTrabalhador(lida.opcaoId)) {
       try {
-        const r = await respostaDoTrabalhador(this.db, { tenantId: cfg.tenantId, telefone: de, toque: lida.opcaoId });
+        const r = await respostaDoTrabalhador(this.db, {
+          tenantId: cfg.tenantId,
+          telefone: de,
+          toque: lida.opcaoId,
+          auditoria: this.auditoria ?? null,
+        });
         if (r.tratou) {
-          this.logger.log(`resposta ao turno oferecido gravada, sem robô — de=${mascarar(de)}`);
+          this.logger.log(`resposta do trabalhador (turno oferecido ou convocação) gravada, sem robô — de=${mascarar(de)}`);
           if (r.responder)
             await this.evolution
               .enviar(cfg.tenantId, de, r.responder)
-              .catch((e: any) => this.logger.warn(`a frase da resposta ao turno oferecido não saiu para ${mascarar(de)}: ${e?.message ?? e}`));
+              .catch((e: any) => this.logger.warn(`a frase da resposta do trabalhador não saiu para ${mascarar(de)}: ${e?.message ?? e}`));
           return;
         }
       } catch (e: any) {
-        this.logger.warn(`resposta ao turno oferecido não conferida para ${mascarar(de)} (segue como antes): ${e?.message ?? e}`);
+        this.logger.warn(`resposta do trabalhador não conferida para ${mascarar(de)} (segue como antes): ${e?.message ?? e}`);
       }
     }
 

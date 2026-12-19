@@ -7,7 +7,8 @@ import { TrabalhadorPublicoService } from './trabalhador-publico.service';
 
 // A PÁGINA DO TRABALHADOR (frente 3 da contratação; a página `/t/<código>`). Rotas PÚBLICAS, sem login: a prova é o código do
 // link que chegou no WhatsApp da pessoa (só o resumo dele fica no banco; vence em 7 dias). O limite por minuto é pelo IP real
-// (a guarda global); nada fica em cache. Só na nuvem. A fase 7 acrescenta o "Aceito" / "Não aceito" das convocações.
+// (a guarda global); nada fica em cache. Só na nuvem. O "Posso" / "Não posso" dos turnos oferecidos (fase 6) e o "Aceito" /
+// "Não aceito" das convocações (fase 7).
 @Controller('publico/trabalhador')
 @CloudOnly()
 export class TrabalhadorPublicoController {
@@ -27,5 +28,14 @@ export class TrabalhadorPublicoController {
   @Throttle({ default: { ttl: 60000, limit: 10 } })
   responder(@Param('codigo') codigo: string, @Param('id') id: string, @Body() corpo: any) {
     return this.pagina.responder(codigo, id, corpo);
+  }
+
+  // O "Aceito" / "Não aceito" de uma convocação (a mesma gravação do botão do WhatsApp).
+  @Post(':codigo/convocacoes/:id')
+  @HttpCode(200)
+  @Header('Cache-Control', 'no-store')
+  @Throttle({ default: { ttl: 60000, limit: 10 } })
+  responderConvocacao(@Param('codigo') codigo: string, @Param('id') id: string, @Body() corpo: any) {
+    return this.pagina.responderConvocacao(codigo, id, corpo);
   }
 }

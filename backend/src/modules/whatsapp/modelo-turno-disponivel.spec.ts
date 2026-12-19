@@ -188,7 +188,11 @@ describe('o modelo turno_disponivel e o envio com botões', () => {
     const portao = jest
       .spyOn(respostaPeloWhatsapp, 'respostaDoTrabalhador')
       .mockImplementation(async (_db: any, p: any) =>
-        p.toque === `of:${AVISO}:p` ? { tratou: true, responder: 'Anotado: você pode.' } : { tratou: false },
+        p.toque === `of:${AVISO}:p`
+          ? { tratou: true, responder: 'Anotado: você pode.' }
+          : p.toque === `cv:${AVISO}:a`
+            ? { tratou: true, responder: 'Anotado: você aceitou.' }
+            : { tratou: false },
       );
     const cfg = { tenantId: 't-1' };
     const de = '5521987650001';
@@ -199,11 +203,16 @@ describe('o modelo turno_disponivel e o envio com botões', () => {
     expect(
       await (svc as any).respostaATrabalhador(cfg, de, { type: 'interactive', interactive: { button_reply: { id: `of:${AVISO}:p`, title: 'Posso' } } }),
     ).toBe(true);
-    expect(portao).toHaveBeenCalledTimes(2);
-    expect(portao.mock.calls[0][1]).toEqual({ tenantId: 't-1', telefone: de, toque: `of:${AVISO}:p` });
+    // o "Aceito" da convocação (fase 7, modelo `convocacao_turno`): o mesmo portão, com o `cv:`
+    expect(await (svc as any).respostaATrabalhador(cfg, de, { type: 'button', button: { payload: `cv:${AVISO}:a`, text: 'Aceito' } })).toBe(true);
+    expect(portao).toHaveBeenCalledTimes(3);
+    // sem o serviço da auditoria (o teste monta só com o banco): a resposta segue sem ela
+    expect(portao.mock.calls[0][1]).toEqual({ tenantId: 't-1', telefone: de, toque: `of:${AVISO}:p`, auditoria: null });
+    expect(portao.mock.calls[2][1]).toEqual({ tenantId: 't-1', telefone: de, toque: `cv:${AVISO}:a`, auditoria: null });
     expect(enviados).toEqual([
       { para: de, conteudo: { texto: 'Anotado: você pode.' } },
       { para: de, conteudo: { texto: 'Anotado: você pode.' } },
+      { para: de, conteudo: { texto: 'Anotado: você aceitou.' } },
     ]);
 
     // o portão não reconheceu (outra pessoa, outro número): segue o caminho de sempre

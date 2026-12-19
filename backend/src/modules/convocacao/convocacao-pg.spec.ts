@@ -18,6 +18,7 @@ import { DRIZZLE } from '../../db/drizzle.module';
 import { comTravaDaEmpresa, migrationJaCriada, repetirNaCorridaDeCatalogo } from '../../common/corrida-de-catalogo';
 import { somarDias } from '../../common/data';
 import { dataDaLoja } from '../../common/data-da-loja';
+import { AuditoriaService } from '../auditoria/auditoria.service';
 import { EscalaService } from '../escala/escala.service';
 import { ModuloService } from '../modulo/modulo.service';
 import { pausarConversa } from '../whatsapp/robo-pausa';
@@ -165,6 +166,12 @@ descrever('convocação · Postgres', () => {
       return 'pendente';
     },
   };
+
+  /** A auditoria falsa: guarda o que seria registrado (a página do trabalhador também, pela injeção). */
+  const registrar = {
+    registrar: async (e: any) => void auditoria.push(e),
+    registrarNaTransacao: async (_tx: any, e: any) => void auditoria.push(e),
+  } as any;
 
   const presidente = (t = T) => ({ tenantId: t, colaboradorId: randomUUID(), categoria: 'presidente', nome: 'Paulo Presidente', permissoes: {} }) as any;
   const gerente = (permissoes: Record<string, boolean> = { admissoes: true }) =>
@@ -340,6 +347,9 @@ descrever('convocação · Postgres', () => {
         '583_admissao.sql',
       ])
         await aplicar(arq);
+    // O contrato e o eSocial (fase 7: a convocação confere o contrato assinado e o recibo do S-2200 da admissão).
+    await aplicar('584_contrato.sql');
+    await aplicar('585_esocial.sql');
     await aplicar('588_turno_oferecido.sql');
     await aplicar('589_convocacao.sql');
     if (!(await existe('whatsapp_mensagem')))
@@ -349,10 +359,6 @@ descrever('convocação · Postgres', () => {
         await repetirNaCorridaDeCatalogo(() => pool.query(comTravaDaEmpresa(s)));
     if (!(await existe('robo_pausa'))) await aplicar('342_robo_pausa_e_config.sql');
 
-    const registrar = {
-      registrar: async (e: any) => void auditoria.push(e),
-      registrarNaTransacao: async (_tx: any, e: any) => void auditoria.push(e),
-    } as any;
     svc = new OfertaService(db, registrar, new ModuloService(db, registrar), cloud as any);
     escala = new EscalaService(db);
 
@@ -460,7 +466,7 @@ descrever('convocação · Postgres', () => {
 
     @Module({
       controllers: [TrabalhadorPublicoController],
-      providers: [TrabalhadorPublicoService, { provide: DRIZZLE, useValue: db }],
+      providers: [TrabalhadorPublicoService, { provide: DRIZZLE, useValue: db }, { provide: AuditoriaService, useValue: registrar }],
     })
     class ModuloDoTeste {}
     app = await NestFactory.create(ModuloDoTeste, { logger: false });
@@ -478,7 +484,8 @@ descrever('convocação · Postgres', () => {
     for (const t of [T, T2]) {
       for (const tab of [
         'trabalhador_link', 'turno_oferecido_aviso', 'convocacao_evento', 'convocacao', 'turno_oferecido', 'escala_alocacao',
-        'etiqueta', 'turno', 'setor', 'admissao', 'colaborador_regra_trabalho', 'dia_especial', 'colaborador_dados_pessoais',
+        'etiqueta', 'turno', 'setor', 'esocial_envio', 'contrato_envelope', 'admissao_documento', 'admissao',
+        'colaborador_regra_trabalho', 'dia_especial', 'colaborador_dados_pessoais',
         'whatsapp_mensagem', 'whatsapp_template', 'robo_pausa', 'cardapio_config', 'colaborador', 'funcao', 'modulo_ativacao',
         'unidade',
       ])
@@ -767,6 +774,7 @@ descrever('convocação · Postgres', () => {
       expect(r.corpo).toEqual({
         loja: 'Burger da Praça · Centro',
         primeiroNome: 'Ana',
+        convocacoes: [],
         ofertas: [
           {
             id: aviso.ana,
@@ -976,7 +984,12 @@ descrever('convocação · Postgres', () => {
         texto: `${diaCurto(D(n))}, 10h às 16h · atendente de salão`,
       });
       for (const c of [c15, c16])
-        expect((await verPagina(c)).corpo).toEqual({ loja: 'Burger da Praça · Centro', primeiroNome: 'Davi', ofertas: [linha(davi15, 15), linha(davi16, 16)] });
+        expect((await verPagina(c)).corpo).toEqual({
+          loja: 'Burger da Praça · Centro',
+          primeiroNome: 'Davi',
+          convocacoes: [],
+          ofertas: [linha(davi15, 15), linha(davi16, 16)],
+        });
 
       // O 1º link venceu: não abre nem responde; o 2º responde o turno do 1º aviso.
       await q(`update trabalhador_link set vence_em = now() - interval '1 second' where codigo_hash = $1`, [hashDoCodigo(c15)]);

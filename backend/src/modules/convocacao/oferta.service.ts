@@ -14,15 +14,19 @@ import { podeAcessar } from '../../auth/permissoes';
 import { dataDaLoja } from '../../common/data-da-loja';
 import { turnoTocaANoite } from '../../common/regras-escala';
 import { repetirNoImpasse } from '../../common/repetir-no-impasse';
-import { chaveTelefone, telefoneCadastro } from '../../common/telefone-chave';
+import { telefoneCadastro } from '../../common/telefone-chave';
 import { DRIZZLE, DrizzleDB } from '../../db/drizzle.module';
 import { MODULO_CONTRATACAO } from '../admissao/contratar';
 import { linkWaMe, type ParteDaMensagem } from '../admissao/comum/mensagem-ao-trabalhador';
 import { AuditoriaService } from '../auditoria/auditoria.service';
 import { ModuloService } from '../modulo/modulo.service';
-import { sqlConversaNaJanela } from '../whatsapp/janela-da-conversa';
-import { estadoDaPausa } from '../whatsapp/robo-pausa';
 import { WhatsappCloudService } from '../whatsapp/whatsapp-cloud.service';
+import {
+  canalDoTrabalhador,
+  type CanalDaLoja,
+  conversaNaJanela as conversaNaJanelaDoTrabalhador,
+  equipeNaConversa as equipeNaConversaDoTrabalhador,
+} from './canal-do-trabalhador';
 import { AlocacaoDaOfertaDto, lerPelaPorta } from './dto/oferta.dto';
 import { criarLinksDoTrabalhador, linkDoTrabalhador, lojaParaOTrabalhador } from './link-do-trabalhador';
 import {
@@ -102,18 +106,32 @@ export interface TurnoLido {
   ofertaId: string | null;
 }
 
+/**
+ * O turno como as gavetas (oferecer e convocar) e as respostas mostram: o título "sáb., 30/01/2027 · 19h às 3h" e as linhas
+ * de "O turno".
+ */
+export function turnoDaResposta(t: TurnoLido) {
+  return {
+    alocacaoId: t.id,
+    unidadeId: t.unidadeId,
+    data: t.data,
+    dia: diaComAno(t.data),
+    horario: horarioComIntervalo({ inicio: t.inicio, fim: t.fim, pausaInicio: t.pausaInicio, pausaFim: t.pausaFim }),
+    titulo: `${diaComAno(t.data)} · ${horarioCurto(t.inicio, t.fim)}`,
+    inicio: t.inicio,
+    fim: t.fim,
+    pausaInicio: t.pausaInicio,
+    pausaFim: t.pausaFim,
+    funcao: t.funcao,
+    setor: t.setor,
+  };
+}
+
 /** Uma pessoa que recebe o aviso (o telefone só fica no servidor: vai ao envio e ao `wa.me`). */
 interface QuemRecebe {
   colaboradorId: string;
   nome: string;
   telefone: string;
-}
-
-/** Por onde o aviso sai nesta loja (a configuração do número principal, a mesma da frente 2). */
-interface CanalDaLoja {
-  tipo: 'cloud' | 'qr' | 'sem_whatsapp';
-  /** A situação do modelo `turno_disponivel` (`aprovado`, `pendente`, `rascunho`…) ou nula (não existe). */
-  modelo: string | null;
 }
 
 export interface EnvioDoAviso {
@@ -243,19 +261,7 @@ export class OfertaService {
 
   /** Por onde o aviso sai: o número principal (a configuração sem loja, como a frente 2) e a situação do modelo da Meta. */
   private async canalDaLoja(conn: any, tenantId: string): Promise<CanalDaLoja> {
-    const [cfg] = linhas(
-      await conn.execute(sql`
-        select c.provedor, coalesce(c.wa_cloud_phone_id, '') as phone_id, coalesce(c.evolution_instancia, '') as instancia,
-               (select w.status from whatsapp_template w
-                 where w.tenant_id = c.tenant_id and w.nome = ${MODELO_DO_AVISO} and w.idioma = 'pt_BR') as modelo
-          from cardapio_config c
-         where c.tenant_id = ${tenantId}::uuid and c.unidade_id is null
-         limit 1`),
-    );
-    if (!cfg) return { tipo: 'sem_whatsapp', modelo: null };
-    const modelo = cfg.modelo ? String(cfg.modelo) : null;
-    if (cfg.provedor === 'cloud') return { tipo: cfg.phone_id ? 'cloud' : 'sem_whatsapp', modelo };
-    return { tipo: cfg.instancia ? 'qr' : 'sem_whatsapp', modelo };
+    return canalDoTrabalhador(conn, tenantId, MODELO_DO_AVISO);
   }
 
   /** O aviso da gaveta ANTES de oferecer, quando a mensagem não vai sair sozinha para todos (fora do protótipo). */
@@ -313,20 +319,7 @@ export class OfertaService {
 
   /** O turno como a gaveta e a resposta mostram (o título "sáb., 30/01/2027 · 19h às 3h" e as linhas de "O turno"). */
   private turnoDaResposta(t: TurnoLido) {
-    return {
-      alocacaoId: t.id,
-      unidadeId: t.unidadeId,
-      data: t.data,
-      dia: diaComAno(t.data),
-      horario: horarioComIntervalo({ inicio: t.inicio, fim: t.fim, pausaInicio: t.pausaInicio, pausaFim: t.pausaFim }),
-      titulo: `${diaComAno(t.data)} · ${horarioCurto(t.inicio, t.fim)}`,
-      inicio: t.inicio,
-      fim: t.fim,
-      pausaInicio: t.pausaInicio,
-      pausaFim: t.pausaFim,
-      funcao: t.funcao,
-      setor: t.setor,
-    };
+    return turnoDaResposta(t);
   }
 
   // ── Oferecer ────────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -498,24 +491,12 @@ export class OfertaService {
 
   /** A equipe está na conversa com a pessoa (o robô calado): o aviso não sai pelo WhatsApp da loja. Lido sem lançar. */
   private async equipeNaConversa(tenantId: string, tel: string): Promise<boolean> {
-    try {
-      return (await estadoDaPausa(this.db, tenantId, `55${tel}`)).pausado;
-    } catch (e: any) {
-      this.log.warn(`a pausa da conversa não foi lida (segue sem ela): ${e?.code ?? e?.message ?? e}`);
-      return false;
-    }
+    return equipeNaConversaDoTrabalhador(this.db, tenantId, tel);
   }
 
   /** O número como está na conversa aberta nas últimas 24 h (a janela da Meta), ou nulo. */
   private async conversaNaJanela(tenantId: string, tel: string): Promise<string | null> {
-    const chave = chaveTelefone(tel);
-    if (!chave) return null;
-    const [j] = linhas(
-      await this.db.execute(sql`
-        select conversa.para from (select ${tenantId}::uuid as tenant_id, ${chave}::text as chave) b
-        join ${sqlConversaNaJanela(sql`b.tenant_id`, sql`b.chave`)} conversa on true`),
-    );
-    return j?.para ? String(j.para) : null;
+    return conversaNaJanelaDoTrabalhador(this.db, tenantId, tel);
   }
 
   // ── O turno oferecido (as contagens e quem disse que pode) ──────────────────────────────────────────────────────────
@@ -575,7 +556,7 @@ export class OfertaService {
 }
 
 /** Roda `f` em cada item, no máximo `n` ao mesmo tempo, devolvendo na ordem dos itens. */
-async function emPartes<T, R>(itens: T[], n: number, f: (item: T) => Promise<R>): Promise<R[]> {
+export async function emPartes<T, R>(itens: T[], n: number, f: (item: T) => Promise<R>): Promise<R[]> {
   const out: R[] = new Array(itens.length);
   let proximo = 0;
   const trabalhador = async () => {

@@ -258,7 +258,11 @@ export const MAPA_DO_REGEM: readonly FuncaoDoMapa[] = [
   // Contratação, frente 3 (migs 588 e 589): o turno oferecido aos intermitentes e a página do trabalhador.
   { rota: 'GET /api/v1/turnos-oferecidos/previa', marca: 'le', frase: 'contratação: antes de oferecer um turno em aberto aos intermitentes (quem recebe, a mensagem, o prazo e o custo)', pessoal: true },
   { rota: 'GET /api/v1/turnos-oferecidos/{id}', marca: 'le', frase: 'contratação: o turno oferecido (quantos foram avisados, quem disse que pode e quem não respondeu)', pessoal: true },
-  { rota: 'GET /api/v1/publico/trabalhador/{codigo}', marca: 'interna', frase: 'página do trabalhador (link público): ver os turnos oferecidos a ele' },
+  { rota: 'GET /api/v1/publico/trabalhador/{codigo}', marca: 'interna', frase: 'página do trabalhador (link público): ver os turnos oferecidos e as convocações dele' },
+  // Contratação, frente 3, fase 7 (mig 589): a convocação formal do intermitente.
+  { rota: 'GET /api/v1/convocacoes', marca: 'le', frase: 'contratação: as convocações de turnos aos intermitentes no período (esperando resposta, aceitas, não aceitas, sem resposta, desmarcadas)', pessoal: true },
+  { rota: 'GET /api/v1/convocacoes/repeticoes', marca: 'le', frase: 'contratação: os intermitentes convocados na mesma pessoa nos mesmos dias (3 semanas seguidas ou mais), que pedem revisão', pessoal: true },
+  { rota: 'GET /api/v1/convocacoes/{id}', marca: 'le', frase: 'contratação: uma convocação, com o histórico (mandada, entregue, lida, a resposta, o prazo) e a conta do desmarcar', pessoal: true },
   { rota: 'GET /api/v1/dashboard', marca: 'le', frase: 'Painel: o resumo do dia (vendas, pedidos, tarefas, alertas)', consulta: ['data'] },
   { rota: 'GET /api/v1/dashboard/timeline', marca: 'le', frase: 'Linha do tempo operacional do dia: as tarefas e os marcos por hora', consulta: ['data'] },
   // Frente 2 (07/12/2026): o acerto do entregador com a loja — os nomes da equipe e o dinheiro com cada um.
@@ -963,6 +967,13 @@ export const MAPA_DO_REGEM: readonly FuncaoDoMapa[] = [
   // Contratação, frente 3 (migs 588 e 589): oferecer manda o WhatsApp a várias pessoas — só pela tela.
   { rota: 'POST /api/v1/turnos-oferecidos', marca: 'tela', frase: 'contratação: oferecer o turno em aberto aos intermitentes da função pelo WhatsApp' },
   { rota: 'POST /api/v1/publico/trabalhador/{codigo}/ofertas/{id}', marca: 'interna', frase: 'página do trabalhador (link público): responder "Posso" ou "Não posso" a um turno oferecido' },
+  // A convocação formal (fase 7): convocar manda o WhatsApp com prazo de resposta e desmarcar pode gerar a multa — só pela
+  // tela, com as conferências na gaveta; o "conferir" é a prévia dela.
+  { rota: 'POST /api/v1/convocacoes/conferir', marca: 'tela', frase: 'contratação: conferir se dá para convocar uma pessoa para um turno (descanso, jornada, piso, documentos)' },
+  { rota: 'POST /api/v1/convocacoes', marca: 'tela', frase: 'contratação: convocar um intermitente para um turno pelo WhatsApp, com o prazo de resposta' },
+  { rota: 'POST /api/v1/convocacoes/{id}/desmarcar', marca: 'tela', frase: 'contratação: desmarcar uma convocação aceita (com a multa quando falta pouco)' },
+  { rota: 'POST /api/v1/convocacoes/{id}/motivo', marca: 'tela', frase: 'contratação: registrar o motivo de convocar a mesma pessoa nos mesmos dias' },
+  { rota: 'POST /api/v1/publico/trabalhador/{codigo}/convocacoes/{id}', marca: 'interna', frase: 'página do trabalhador (link público): responder "Aceito" ou "Não aceito" a uma convocação' },
   { rota: 'POST /api/v1/csp/relato', marca: 'interna', frase: 'seguranca da tela: relato do navegador (so contagem)' },
   // O acerto recebe o dinheiro que o entregador traz (as notas e os comprovantes na mão, a senha do gerente sem o código) e
   // imprime: só pela tela.

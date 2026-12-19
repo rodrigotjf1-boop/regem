@@ -45,9 +45,10 @@ import { JANELA_DE_ATENDIMENTO_S, janelaDaConversa } from './janela-de-atendimen
 import { FOTO_FORA_DA_JANELA, FOTO_SEM_CONFIRMACAO, META_NAO_ACEITOU_A_FOTO, type FotoConferida } from './foto-para-mandar';
 import { chaveTelefone, formasDaChaveTelefone } from '../../common/telefone-chave';
 import { mandarAsMensagens, podeSerPedidoDeExplicacao, portaoNaEntrada } from '../vagas/pre-entrevista/portao';
-import { CORPO_DO_MODELO_TURNO_DISPONIVEL } from '../convocacao/textos';
+import { CORPO_DO_MODELO_CONVOCACAO, CORPO_DO_MODELO_CONVOCACAO_AVISO, CORPO_DO_MODELO_TURNO_DISPONIVEL } from '../convocacao/textos';
 import { enderecoDaPaginaDoTrabalhador } from '../convocacao/link-do-trabalhador';
-import { pareceToqueDaOferta, respostaDoTrabalhador } from '../convocacao/resposta-pelo-whatsapp';
+import { pareceToqueDoTrabalhador, respostaDoTrabalhador } from '../convocacao/resposta-pelo-whatsapp';
+import { statusDaConvocacao } from '../convocacao/status-da-convocacao';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 // API OFICIAL do WhatsApp (Meta Cloud API) — via paralela ao Evolution.
@@ -207,6 +208,43 @@ export const CATALOGO_UTILIDADE: Array<{
       { tipo: 'quick_reply', texto: 'Não posso' },
       { tipo: 'trabalhador', texto: 'Ver meus turnos' },
     ],
+  },
+  // A CONVOCAÇÃO FORMAL (fase 7, A:143–147): {{1}} a loja, {{2}} o dia, {{3}} o horário com o intervalo, {{4}} a função, {{5}}
+  // a hora, {{6}} a hora da noite, {{7}} o dia útil do prazo. "Aceito" e "Não aceito" voltam com o payload
+  // `cv:<id da convocação>:a|n` (o mesmo portão `respostaATrabalhador`); "Ver meus turnos" abre `/t/{{1}}`. Nome NOVO: a loja
+  // recebe pelo `garantirModeloUtilidade` na 1ª convocação; enquanto a Meta não aprova, fora das 24 h vai o `wa.me`.
+  {
+    nome: 'convocacao_turno',
+    evento: 'convocacao_turno',
+    cabecalho: '',
+    corpo: CORPO_DO_MODELO_CONVOCACAO,
+    exemplo: [
+      'Burger da Praça · Centro',
+      'sáb., 23/01/2027',
+      '19h às 3h, com 1 h de intervalo (21h às 22h)',
+      'atendente de salão',
+      '50,00',
+      '20% a mais',
+      'qui., 21/01',
+    ],
+    botoes: [
+      { tipo: 'quick_reply', texto: 'Aceito' },
+      { tipo: 'quick_reply', texto: 'Não aceito' },
+      { tipo: 'trabalhador', texto: 'Ver meus turnos' },
+    ],
+  },
+  // O AVISO DA CONVOCAÇÃO (fase 7): o fim do prazo sem resposta (A:186) e o desmarcar (A:221–223), fora das 24 h — {{1}} a
+  // loja, {{2}} o aviso. Só o link "Ver meus turnos".
+  {
+    nome: 'convocacao_aviso',
+    evento: 'convocacao_aviso',
+    cabecalho: '',
+    corpo: CORPO_DO_MODELO_CONVOCACAO_AVISO,
+    exemplo: [
+      'Burger da Praça · Centro',
+      'O prazo da convocação de sáb., 23/01 terminou sem resposta e vale como recusa. Isso não muda nada no seu contrato.',
+    ],
+    botoes: [{ tipo: 'trabalhador', texto: 'Ver meus turnos' }],
   },
 ];
 
@@ -769,27 +807,28 @@ export class WhatsappCloudService {
     }
   }
 
-  // O toque no "Posso" / "Não posso" do turno oferecido (contratação, frente 3): o `button.payload` do modelo
-  // `turno_disponivel` ou o `button_reply.id` da mensagem com botões (dentro da janela). Só o toque do Regem (`of:`) e do
-  // telefone da própria pessoa do aviso (V79); o resto segue. A frase volta como mensagem INTERNA (o trabalhador não é
-  // cliente), na janela que o toque abriu. Nunca lança: a conferência que falhar deixa a mensagem seguir.
+  // O toque no "Posso" / "Não posso" do turno oferecido e no "Aceito" / "Não aceito" da convocação (contratação, frente 3):
+  // o `button.payload` dos modelos `turno_disponivel` e `convocacao_turno` ou o `button_reply.id` da mensagem com botões
+  // (dentro da janela). Só o toque do Regem (`of:` e `cv:`) e do telefone da própria pessoa (V79); o resto segue. A frase
+  // volta como mensagem INTERNA (o trabalhador não é cliente), na janela que o toque abriu. Nunca lança: a conferência que
+  // falhar deixa a mensagem seguir.
   private async respostaATrabalhador(cfg: any, de: string, m: any): Promise<boolean> {
     const toque = m?.button?.payload ?? m?.interactive?.button_reply?.id ?? null;
-    if (!pareceToqueDaOferta(toque)) return false;
+    if (!pareceToqueDoTrabalhador(toque)) return false;
     try {
-      const r = await respostaDoTrabalhador(this.db, { tenantId: cfg.tenantId, telefone: de, toque });
+      const r = await respostaDoTrabalhador(this.db, { tenantId: cfg.tenantId, telefone: de, toque, auditoria: this.auditoria ?? null });
       if (!r.tratou) return false;
-      this.logger.log(`resposta ao turno oferecido gravada, sem robô — de=${mascarar(de)}`);
+      this.logger.log(`resposta do trabalhador (turno oferecido ou convocação) gravada, sem robô — de=${mascarar(de)}`);
       if (r.responder) {
         try {
           await this.enviarInterno(cfg.tenantId, de, { texto: r.responder });
         } catch (e: any) {
-          this.logger.warn(`a frase da resposta ao turno oferecido não saiu para ${mascarar(de)}: ${e?.message ?? e}`);
+          this.logger.warn(`a frase da resposta do trabalhador não saiu para ${mascarar(de)}: ${e?.message ?? e}`);
         }
       }
       return true;
     } catch (e: any) {
-      this.logger.warn(`resposta ao turno oferecido não conferida para ${mascarar(de)} (segue o caminho de sempre): ${e?.message ?? e}`);
+      this.logger.warn(`resposta do trabalhador não conferida para ${mascarar(de)} (segue o caminho de sempre): ${e?.message ?? e}`);
       return false;
     }
   }
@@ -1027,6 +1066,9 @@ export class WhatsappCloudService {
               /* informativo, como o status acima */
             }
           }
+          // A convocação (fase 7): "Entregue no WhatsApp da Ana" e "Lida" no histórico; o `failed` marca o envio que não saiu
+          // (a tela mostra o `wa.me`). Só na nuvem; nunca lança (`statusDaConvocacao` engole o erro e anota).
+          if (st?.id && st?.status && !ehServidorLocal()) await statusDaConvocacao(this.db, String(st.id), String(st.status));
         }
 
         // ERR-649 (rodada 7 de segurança, MIS-A-01): o número do Mister vem ANTES das lojas. Se uma loja tiver o identificador

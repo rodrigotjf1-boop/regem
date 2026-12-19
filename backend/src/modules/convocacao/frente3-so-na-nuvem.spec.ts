@@ -1,5 +1,6 @@
 import { CLOUD_ONLY } from '../../common/cloud-only.decorator';
 import { CLOUD_ONLY_MODULES } from '../../edge-manifest';
+import { ConvocacaoController } from './convocacao.controller';
 import { OfertaController } from './oferta.controller';
 import { TrabalhadorPublicoController } from './trabalhador-publico.controller';
 
@@ -14,7 +15,7 @@ describe('contratação, frente 3: só na nuvem', () => {
   });
 
   it('todo controlador da frente leva o @CloudOnly()', () => {
-    for (const c of [OfertaController, TrabalhadorPublicoController])
+    for (const c of [OfertaController, ConvocacaoController, TrabalhadorPublicoController])
       expect([c.name, Reflect.getMetadata(CLOUD_ONLY, c)]).toEqual([c.name, true]);
   });
 });

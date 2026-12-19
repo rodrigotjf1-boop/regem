@@ -153,8 +153,9 @@ create unique index if not exists uq_convocacao_viva on convocacao (escala_aloca
   where situacao in ('enviando', 'esperando', 'aceita');
 -- A idempotência do botão "Convocar" (V149): a mesma chave devolve o que a 1ª gravou.
 create unique index if not exists uq_convocacao_chave on convocacao (tenant_id, chave);
--- A rotina do prazo (o silêncio vale recusa).
-create index if not exists ix_convocacao_prazo on convocacao (prazo_resposta_em) where situacao = 'esperando';
+-- A rotina do prazo (o silêncio vale recusa): a que espera a resposta e a que ficou em "enviando" (o envio caiu depois do
+-- commit — a pessoa responde pelo link do mesmo jeito, e o prazo vale para as duas).
+create index if not exists ix_convocacao_prazo on convocacao (prazo_resposta_em) where situacao in ('enviando', 'esperando');
 -- Pessoas › Contratação › Convocações (a lista por loja e período).
 create index if not exists ix_convocacao_lista on convocacao (tenant_id, unidade_id, data, id);
 -- A mesma pessoa nos mesmos dias, e a página do trabalhador.

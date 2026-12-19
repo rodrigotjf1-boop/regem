@@ -5,6 +5,7 @@ import { podeAcessar } from '../../auth/permissoes';
 import { hojeISO } from '../../common/data';
 import { FUSO_SQL } from '../../common/fuso-sql';
 import { sqlUnidade } from '../../common/filtro-unidade';
+import { maiorPisoNaData } from '../../common/piso-na-data';
 import { divisorDaHora } from '../../common/regras-escala';
 import { repetirNoImpasse } from '../../common/repetir-no-impasse';
 import { fraseDosAtrasados, servidoresAtrasados } from '../../common/servidores-da-empresa';
@@ -216,19 +217,9 @@ export async function contextoDoContratar(conn: any, c: any, vinculo: VinculoDaA
       jornada.funcaoDaFicha ||
       'Colaborador').slice(0, 120);
 
-  // O MAIOR piso vigente da função (da loja ou da empresa toda — V4), com a fonte dele.
-  let piso: ContextoDoContratar['piso'] = null;
-  if (funcaoId) {
-    const [p] = linhas(
-      await conn.execute(sql`
-        select valor_mes, fonte from funcao_piso
-         where tenant_id = ${tenantId}::uuid and funcao_id = ${funcaoId}::uuid and excluido_em is null
-           and (unidade_id = ${unidadeId}::uuid or unidade_id is null) and vigencia_inicio <= ${hoje}::date
-         order by valor_mes desc, vigencia_inicio desc, id
-         limit 1`),
-    );
-    if (p) piso = { centavos: centavosDoBanco(p.valor_mes) ?? 0, fonte: p.fonte ? String(p.fonte) : null };
-  }
+  // O MAIOR piso vigente da função (da loja ou da empresa toda — V4), com a fonte dele: a mesma leitura da convocação
+  // (`common/piso-na-data.ts`), na data de hoje.
+  const piso: ContextoDoContratar['piso'] = await maiorPisoNaData(conn, tenantId, unidadeId, funcaoId ?? null, hoje);
 
   // A maior hora das admissões vivas da mesma função e loja (quem foi admitido pelo Regem) — uma leitura só.
   let colega: ContextoDoContratar['colega'] = null;

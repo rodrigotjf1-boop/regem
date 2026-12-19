@@ -4875,7 +4875,9 @@ export function testesDoMisterComPostgres(): void {
       // E os cinco do grupo "Marketing (Liame)" (PC11c, D-PC-44) no fim: ao presidente; o quinto também ao suporte da DMS.
       // E os três da frente 1 da contratação (18/12) no fim: ao gerente, em "Pessoas e ponto".
       // E os dois lembretes do trabalho da C6 (18/12) no fim: ao presidente, desligados, em "Pessoas e ponto".
-      expect(tela.avisos).toHaveLength(27);
+      // E o "Turno sem gente" da frente 3 da contratação (19/12), depois do turno em aberto: ao gerente, e ao presidente se
+      // ninguém resolver em 120 min.
+      expect(tela.avisos).toHaveLength(28);
       expect(tela.avisos.slice(17, 22).map((a) => [a.tipo, a.grupo, a.regra.destinos])).toEqual([
         ['marketing_conta_desconectada', 'Marketing (Liame)', ['presidente']],
         ['marketing_publicacao_falhou', 'Marketing (Liame)', ['presidente']],
@@ -4887,6 +4889,7 @@ export function testesDoMisterComPostgres(): void {
         ['pre_entrevista_concluida', 'Pessoas e ponto', ['gerente'], true],
         ['candidato_quer_pessoa', 'Pessoas e ponto', ['gerente'], true],
         ['turno_em_aberto_repete', 'Pessoas e ponto', ['gerente'], true],
+        ['turno_sem_gente', 'Pessoas e ponto', ['gerente'], true],
         // C6 do AG0: os dois lembretes do trabalho, DESLIGADOS, ao presidente.
         ['det_semanal', 'Pessoas e ponto', ['presidente'], false],
         ['consignado_do_mes', 'Pessoas e ponto', ['presidente'], false],

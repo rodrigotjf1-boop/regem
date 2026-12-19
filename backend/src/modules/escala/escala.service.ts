@@ -34,8 +34,12 @@ import {
   diasEntre,
   MAX_DIAS_GERACAO,
   type DiaDeTrabalho,
+  type TurnoInfo,
   type Violacao,
 } from '../../common/regras-escala';
+
+/** As regras da Escala que a convocação confere (as outras têm conferência própria nela): descanso, intervalo, sobreposição. */
+export const REGRAS_PARA_CONVOCAR = ['interjornada', 'intrajornada', 'sobreposicao'];
 
 // O horário trocado só daquele dia (as colunas *_override da alocação), que vence o turno.
 type TrocaDoDia = {
@@ -83,11 +87,13 @@ export class EscalaService {
   // avisaria pela regra errada. Os sinais da admissão (mig 582, frente 2 da contratação), também daqui: `menor18` (o turno
   // que toca as 22h às 5h barra — CLT, art. 404) e `admissaoPendente` (qualquer turno barra enquanto falta o contrato, o ASO
   // ou o recibo do eSocial). Sem linha = falso.
+  // `exec` (padrão: o banco) é a conexão de quem chama — a convocação lê DENTRO da transação dela, depois de travar (V136).
   private async pessoaDaEmpresa(
     tenantId: string,
     colaboradorId: string,
+    exec: any = this.db,
   ): Promise<{ jornadaTipo: string | null; domingoQuinzenal: boolean; menor18: boolean; admissaoPendente: boolean }> {
-    const [c] = await this.db
+    const [c] = await exec
       .select({
         jornadaTipo: colaborador.jornadaTipo,
         domingoQuinzenal: sql<boolean>`coalesce(${colaboradorRegraTrabalho.domingoQuinzenal}, false)`,
@@ -164,6 +170,7 @@ export class EscalaService {
     de: string,
     ate: string,
     excluir?: string | string[],
+    exec: any = this.db,
   ): Promise<DiaDeTrabalho[]> {
     const conds = [
       eq(escalaAlocacao.tenantId, tenantId),
@@ -175,7 +182,7 @@ export class EscalaService {
     // As alocações que a conta troca (a que se altera, os dias que a troca de horário vai mudar) saem da leitura.
     const fora = (Array.isArray(excluir) ? excluir : excluir ? [excluir] : []).filter(Boolean);
     if (fora.length) conds.push(notInArray(escalaAlocacao.id, fora));
-    const linhas = await this.db
+    const linhas: any[] = await exec
       .select({
         data: escalaAlocacao.data,
         horaInicio: sql<string | null>`coalesce(${escalaAlocacao.horaInicioOverride}, ${turno.horaInicio})`,
@@ -210,9 +217,10 @@ export class EscalaService {
     turnoId: string,
     excluirId?: string,
     trocaDoDia?: TrocaDoDia,
+    exec: any = this.db,
   ): Promise<Violacao[]> {
-    const pessoa = await this.pessoaDaEmpresa(tenantId, colaboradorId);
-    const [t] = await this.db
+    const pessoa = await this.pessoaDaEmpresa(tenantId, colaboradorId, exec);
+    const [t] = await exec
       .select({
         horaInicio: turno.horaInicio,
         horaFim: turno.horaFim,
@@ -230,7 +238,7 @@ export class EscalaService {
     };
 
     const [de, ate] = janelaDaConferencia(data, data);
-    const outras = await this.diasDaPessoa(tenantId, colaboradorId, de, ate, excluirId);
+    const outras = await this.diasDaPessoa(tenantId, colaboradorId, de, ate, excluirId, exec);
     return validarAlocacao({
       jornadaTipo: pessoa.jornadaTipo,
       data,
@@ -240,6 +248,61 @@ export class EscalaService {
       menor18: pessoa.menor18,
       admissaoPendente: pessoa.admissaoPendente,
     });
+  }
+
+  /**
+   * As regras da Escala para CONVOCAR `colaboradorId` para a alocação vaga `alocacaoId` (frente 3 da contratação, fase 7):
+   * a mesma conferência da alocação avulsa (o horário EFETIVO do dia, as outras alocações da pessoa em todas as lojas da
+   * empresa, a janela da conferência), com `extras` — os turnos para os quais a pessoa já está convocada e ainda não
+   * respondeu (a alocação deles segue vaga até o "Aceito"). Devolve só os BLOQUEIOS de descanso, intervalo e turnos ao
+   * mesmo tempo — o menor de 18 e a admissão têm conferência própria —, e os turnos que a conta leu (para a frase).
+   * `exec` = a transação de quem convoca (lê depois de travar — V74, V136). Nulo: a alocação não existe (ou foi excluída).
+   */
+  async regrasParaConvocar(
+    exec: any,
+    tenantId: string,
+    colaboradorId: string,
+    alocacaoId: string,
+    extras: DiaDeTrabalho[] = [],
+  ): Promise<{ bloqueios: Violacao[]; data: string; turno: TurnoInfo; outras: DiaDeTrabalho[] } | null> {
+    const [a] = await exec
+      .select({
+        data: escalaAlocacao.data,
+        horaInicio: sql<string | null>`to_char(coalesce(${escalaAlocacao.horaInicioOverride}, ${turno.horaInicio}), 'HH24:MI')`,
+        horaFim: sql<string | null>`to_char(coalesce(${escalaAlocacao.horaFimOverride}, ${turno.horaFim}), 'HH24:MI')`,
+        pausaInicio: sql<string | null>`to_char(coalesce(${escalaAlocacao.pausaInicioOverride}, ${turno.pausaInicio}), 'HH24:MI')`,
+        pausaFim: sql<string | null>`to_char(coalesce(${escalaAlocacao.pausaFimOverride}, ${turno.pausaFim}), 'HH24:MI')`,
+      })
+      .from(escalaAlocacao)
+      .innerJoin(turno, and(eq(escalaAlocacao.turnoId, turno.id), eq(turno.tenantId, escalaAlocacao.tenantId)))
+      .where(and(eq(escalaAlocacao.id, alocacaoId), eq(escalaAlocacao.tenantId, tenantId), isNull(escalaAlocacao.deletedAt)));
+    if (!a?.horaInicio || !a?.horaFim) return null;
+    const data = String(a.data).slice(0, 10);
+    const efetivo: TurnoInfo = {
+      horaInicio: String(a.horaInicio),
+      horaFim: String(a.horaFim),
+      pausaInicio: a.pausaInicio ? String(a.pausaInicio) : null,
+      pausaFim: a.pausaFim ? String(a.pausaFim) : null,
+    };
+    const pessoa = await this.pessoaDaEmpresa(tenantId, colaboradorId, exec);
+    const [de, ate] = janelaDaConferencia(data, data);
+    const outras = [
+      ...(await this.diasDaPessoa(tenantId, colaboradorId, de, ate, alocacaoId, exec)),
+      ...extras.filter((x) => x.data >= de && x.data <= ate),
+    ];
+    const vs = validarAlocacao({
+      jornadaTipo: pessoa.jornadaTipo,
+      data,
+      turno: efetivo,
+      outras,
+      domingoQuinzenal: pessoa.domingoQuinzenal,
+    });
+    return {
+      bloqueios: vs.filter((v) => v.nivel === 'bloqueio' && REGRAS_PARA_CONVOCAR.includes(v.regra)),
+      data,
+      turno: efetivo,
+      outras,
+    };
   }
 
   async create(tenantId: string, dto: CreateAlocacaoDto) {
@@ -1019,7 +1082,7 @@ function addDays(iso: string, n: number): string {
 
 // A janela que a conferência da escala lê em volta de [de, ate]: 20 dias antes e depois (os 7 dias seguidos
 // e os 3 domingos seguidos) e os meses inteiros das pontas (a média do mês na 12x36).
-function janelaDaConferencia(de: string, ate: string): [string, string] {
+export function janelaDaConferencia(de: string, ate: string): [string, string] {
   const vinteAntes = addDays(de, -20);
   const inicioDoMes = `${de.slice(0, 7)}-01`;
   const vinteDepois = addDays(ate, 20);
