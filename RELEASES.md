@@ -22,6 +22,16 @@
 > inclusive — a loja que só atualiza pelo ícone não tem nada disto. O que entrou DEPOIS do `.exe` 1.30.21 vem marcado
 > "**depois do `.exe` 1.30.21**" e NÃO está nele; o marcado "depois do `.exe` 1.30.20" (ou 1.30.19) está no 1.30.21.
 
+- **Os dois apps Flutter no Flutter 3.50.3 (19/12; sem migration) — não muda o `.zip` nem o `.exe`; vale no próximo APK
+  e `.aab` de cada app.** O Flutter do PC subiu de 3.44.8 para 3.50.3 (Dart 3.14.3). Desde a 3.47 o
+  `package:flutter/material.dart` está obsoleto: o app de atendimento e o do entregador passam a importar o
+  `package:material_ui/material_ui.dart` (pacote `material_ui` 1.14.0, do flutter.dev; o lock também traz o
+  `cupertino_ui` 1.1.8 e as versões que o SDK novo pede, todas publicadas há 3 dias ou mais), e o `analysis_options.yaml`
+  deixa `build/` e `android/` fora da análise. Conferido no PC (os apps não estão no CI): atendimento `flutter analyze`
+  sem aviso e `flutter test` 59 de 59 (+1 pulado de propósito); entregador `flutter analyze` sem aviso e `flutter test`
+  37 de 37. **Ao gerar o próximo APK/`.aab`:** o `versaoEmUso` do Flutter em `backend/src/common/integracoes-em-uso.ts`
+  sobe para `3.50.3` no mesmo PR (regra do topo); até lá ele continua em 3.44.8, a versão dos APKs publicados.
+
 - **Contratação, frente 2: a admissão, o contrato e o registro no eSocial (18/12; mig 582 nos dois lados e migs 583, 584 e
   585 só nuvem) — depois do `.exe` 1.30.21; vale na nuvem com o deploy do merge; PEDE `.zip` + `.exe`.** A 582 acrescenta
   o vínculo `intermitente` ao tipo `tipo_vinculo` e as marcas "menor de 18" e "admissão pendente" na

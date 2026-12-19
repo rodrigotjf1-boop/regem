@@ -41,6 +41,7 @@ dependencies:
   url_launcher: ^6.3.2
   # Mandar foto ao cliente pela conversa (11/12/2026): a câmera ou o seletor de fotos do Android, já reduzindo a foto.
   image_picker: ^1.1.2
+  material_ui: 1.14.0
 
 dev_dependencies:
   flutter_test:

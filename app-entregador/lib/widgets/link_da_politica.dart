@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 /// A política de privacidade DENTRO do app. A Play exige o link nos dois lugares: no campo do Play Console e dentro do
