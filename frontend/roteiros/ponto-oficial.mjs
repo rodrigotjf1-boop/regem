@@ -863,8 +863,9 @@ export default async function roteiroPontoOficial({ nav, base, ok, foto, largura
   for (const w of [375, 1280]) {
     // O console: a gaveta com as divergências e a trilha; "Pausar a leitura" pede o motivo e manda só a situação e o motivo.
     const { ctx, page, S, erros } = await abrir(w, '/distribuicao', { token: DIRETORIA, dist: true });
-    await chega(page, ['Burger da Praça']);
-    await page.locator('main button[aria-label="Ver a ligação de Burger da Praça"]:visible').first().click();
+    await page.click('nav button:has-text("Ponto oficial")');
+    await chega(page, ['Ponto oficial · Secullum', 'Em dia'], 'main', 10000);
+    await page.locator('main button[aria-label="Ver a ligação de Burger da Praça Restaurantes e Lanchonetes Reunidas do Brasil"]:visible').first().click();
     const g = gaveta(page);
     await g.waitFor({ state: 'visible', timeout: 6000 });
     const rg = await chega(page, ['As divergências (só contagens)', 'O que aconteceu', '16 de 19 casadas pelo CPF', 'Ler agora', 'Pausar a leitura'], '[role="dialog"]');
