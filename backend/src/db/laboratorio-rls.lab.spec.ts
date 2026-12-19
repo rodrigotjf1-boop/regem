@@ -4,6 +4,7 @@ import { writeFileSync } from 'node:fs';
 import * as http from 'node:http';
 import * as net from 'node:net';
 import { Client, Pool } from 'pg';
+import { hojeISO } from '../common/data';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -436,7 +437,7 @@ descrever('laboratório da segunda barreira (A18, E2)', () => {
         return null;
       }
     };
-    const hoje = new Date().toISOString().slice(0, 10);
+    const hoje = hojeISO();
     const forn = await passo('fornecedor', 'POST', '/api/v1/fornecedores', { nome: 'Fornecedor do laboratório', chave: chave() });
     const tit = await passo('conta a pagar', 'POST', '/api/v1/financeiro/titulos', {
       tipo: 'pagar', descricao: 'Conta do laboratório', valor: 123.45, vencimento: hoje, fornecedorId: forn?.id, unidadeId: e.unidade, chave: chave(),
