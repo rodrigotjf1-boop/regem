@@ -23,6 +23,7 @@ import {
   CODIGO_PONTO_NA_SECULLUM,
   FRASE_INCLUIR_NA_SECULLUM,
   exigirPontoDoRegemNaLoja,
+  lojasDaSecullumNoMes,
   periodoQueCobre,
   periodosDaSecullum,
   pontoNasLojas,
@@ -572,6 +573,7 @@ export class PontoService {
     tenantId: string,
     inicio: string,
     fim: string,
+    foraDoArquivo: string[] = [],
   ): Promise<{ colaboradorId: string; nome: string }[]> {
     const r: any = await this.db.execute(sql`
       select distinct ea.colaborador_id as "colaboradorId", c.nome
@@ -580,9 +582,22 @@ export class PontoService {
       where ea.tenant_id = ${tenantId} and ea.deleted_at is null
         and c.deleted_at is null
         and ea.data between ${inicio} and ${fim}
+        ${this.semAsLojas('c.unidade_id', foraDoArquivo)}
       order by c.nome
     `);
     return r.rows ?? r;
+  }
+
+  /**
+   * PS-11 (parte 2 do ponto oficial): as pessoas das lojas que bateram o ponto na Secullum no mês ficam FORA do arquivo do
+   * Regem daquele mês (o fechamento, o espelho em PDF, o envio ao contador) — o arquivo oficial delas sai da Secullum. A loja
+   * da pessoa é a do cadastro (`colaborador.unidade_id`); a pessoa sem loja fica no arquivo.
+   */
+  private lojasForaDoArquivo(tenantId: string, competencia: string): Promise<string[]> {
+    return lojasDaSecullumNoMes(this.db, tenantId, competencia);
+  }
+  private semAsLojas(coluna: string, lojas: string[]) {
+    return lojas.length ? sql`and (${sql.raw(coluna)} is null or not (${sql.raw(coluna)} = any(${`{${lojas.join(',')}}`}::uuid[])))` : sql``;
   }
 
   // Detecta pendências de ponto no mês por colaborador escalado. Pendência =
@@ -591,7 +606,7 @@ export class PontoService {
   async detectarPendenciasMes(tenantId: string, competencia: string) {
     const inicio = competencia;
     const fim = fimDoMes(competencia);
-    const colabs = await this.colaboradoresEscalados(tenantId, inicio, fim);
+    const colabs = await this.colaboradoresEscalados(tenantId, inicio, fim, await this.lojasForaDoArquivo(tenantId, competencia));
     const pendencias: {
       colaboradorId: string;
       nome: string;
@@ -699,6 +714,7 @@ export class PontoService {
       from colaborador c
       left join funcao f on f.id = c.funcao_id
       where c.tenant_id = ${tenantId} and c.deleted_at is null
+        ${this.semAsLojas('c.unidade_id', await this.lojasForaDoArquivo(tenantId, comp))}
       order by c.nome
     `);
     const colaboradores: any[] = [];
@@ -777,11 +793,12 @@ export class PontoService {
             updated_at = now()
       where tenant_id = ${tenantId} and competencia = ${comp}
     `);
-    // Carimba "ponto enviado" nos colaboradores (rastro por colaborador).
+    // Carimba "ponto enviado" nos colaboradores (rastro por colaborador) — os que foram no arquivo (PS-11: sem as lojas da Secullum).
     await this.db.execute(sql`
       update colaborador
         set ponto_enviado_em = now(), ponto_enviado_contador_id = ${contadorId}
       where tenant_id = ${tenantId} and deleted_at is null
+        ${this.semAsLojas('unidade_id', await this.lojasForaDoArquivo(tenantId, comp))}
     `);
 
     await this.auditoria.registrar({

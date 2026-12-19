@@ -1,6 +1,7 @@
 import { ConflictException } from '@nestjs/common';
 import { sql } from 'drizzle-orm';
 import { ehServidorLocal } from './modo';
+import { FUSO_SQL } from './fuso-sql';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -220,6 +221,34 @@ export async function gravarMarcacoesRecusadas(exec: any, tenantId: string, recu
                 marcado_em_corrigido timestamptz, desvio_ms int, origem text, registrado_por_id uuid, hash text, periodo_de timestamptz)
     on conflict (id) do nothing`);
   return Number(r?.rowCount ?? 0);
+}
+
+/**
+ * PS-11 (o arquivo do ponto do mês): as lojas que bateram o ponto na Secullum em algum dia do mês (`competencia` =
+ * "AAAA-MM-01", o mês no fuso da operação). Na NUVEM, pelos períodos (`secullum_loja_periodo`); no SERVIDOR DA LOJA (que não
+ * tem os períodos), as lojas com a marca ligada agora. O arquivo do Regem do mês deixa as pessoas dessas lojas de fora — o
+ * oficial delas sai da Secullum. O banco sem a tabela = nenhuma.
+ */
+export async function lojasDaSecullumNoMes(exec: any, tenantId: string, competencia: string): Promise<string[]> {
+  if (!UUID.test(tenantId) || !/^\d{4}-\d{2}-01$/.test(String(competencia))) return [];
+  try {
+    if (ehServidorLocal())
+      return linhas(
+        await exec.execute(sql`
+          select unidade_id::text as u from modulo_ativacao
+           where tenant_id = ${tenantId}::uuid and modulo = ${MARCA_DO_PONTO_OFICIAL} and ativo and unidade_id is not null`),
+      ).map((l) => String(l.u).toLowerCase());
+    return linhas(
+      await exec.execute(sql`
+        select distinct unidade_id::text as u from secullum_loja_periodo
+         where tenant_id = ${tenantId}::uuid
+           and de < ((${competencia}::date + interval '1 month')::timestamp at time zone ${FUSO_SQL})
+           and (ate is null or ate > (${competencia}::date::timestamp at time zone ${FUSO_SQL}))`),
+    ).map((l) => String(l.u).toLowerCase());
+  } catch (e: any) {
+    if (semTabela(e)) return [];
+    throw e;
+  }
 }
 
 /** O desvio do relógio DESTE servidor da loja contra a nuvem, medido pelo daemon (+ adiantado, − atrasado), em ms; nada = 0. */

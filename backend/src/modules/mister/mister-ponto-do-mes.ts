@@ -85,6 +85,68 @@ export function textoDoPontoDoMes(f: FechamentoDoMes): { titulo: string; detalhe
   };
 }
 
+// ── PS-11 (parte 2 do ponto oficial, protótipo `regem-ponto-secullum.html`, aprovado em 19/12/2026): nas lojas que batem o
+// ponto na Secullum o aviso NÃO manda o arquivo do Regem — manda o resumo do mês pela Secullum (as horas do cálculo, nada em
+// R$) e lembra que o arquivo oficial sai de lá. A decisão é por loja: a empresa pode ter as duas.
+
+/** O resumo de uma loja da Secullum no aviso (o `ResumoDaLojaNoMes` do ponto oficial). */
+export interface LojaDaSecullumNoAviso {
+  nome: string;
+  /** Nulo = a lista de pessoas da Secullum nunca chegou ao Regem ("ainda não chegou", nunca "ninguém"). */
+  pessoas: number | null;
+  comCalculo: number;
+  horas: { normais: number; noturnas: number; extras: number } | null;
+}
+
+/** Minutos → "1.820 h", "7 h 30 min", "45 min". */
+export function horasEscritas(min: number): string {
+  const m = Math.max(0, Math.round(Number(min) || 0));
+  const h = Math.floor(m / 60);
+  const r = m % 60;
+  if (!h) return `${r} min`;
+  return `${h.toLocaleString('pt-BR')} h${r ? ` ${r} min` : ''}`;
+}
+
+/** Uma linha por loja: as horas do cálculo; sem cálculo nenhum, "ainda não chegou" (nunca zero). */
+export function linhaDaLojaDaSecullum(l: LojaDaSecullumNoAviso, competencia: string): string {
+  if (l.pessoas === 0) return `• ${l.nome}: ninguém da loja está na Secullum pelo CPF.`;
+  if (!l.pessoas || !l.horas || !l.comCalculo) return `• ${l.nome}: o resumo de ${nomeDoMes(competencia)} ainda não chegou ao Regem.`;
+  const quem = l.comCalculo === l.pessoas ? `${l.pessoas} ${l.pessoas === 1 ? 'pessoa' : 'pessoas'}` : `${l.comCalculo} de ${l.pessoas} pessoas`;
+  const falta = l.comCalculo < l.pessoas ? ` — o cálculo ${l.pessoas - l.comCalculo === 1 ? 'da outra' : `das outras ${l.pessoas - l.comCalculo}`} ainda não chegou` : '';
+  return `• ${l.nome}: ${quem} · ${horasEscritas(l.horas.normais)} normais · ${horasEscritas(l.horas.extras)} extras · ${horasEscritas(l.horas.noturnas)} noturnas${falta}.`;
+}
+
+/**
+ * O título e o detalhe do aviso da empresa com lojas na Secullum: a parte do Regem (as lojas fora da Secullum, com o
+ * fechamento e o envio à contabilidade) quando há, e o resumo da Secullum. Sem a parte do Regem, não há arquivo do Regem a
+ * mandar (nem o PDF, nem o "Enviar ao contador").
+ */
+export function textoDoPontoDoMesComSecullum(p: {
+  empresa: string;
+  competencia: string;
+  regem: FechamentoDoMes | null;
+  secullum: LojaDaSecullumNoAviso[];
+}): { titulo: string; detalhe: string } {
+  const mes = nomeDoMes(p.competencia);
+  const partes: string[] = [];
+  if (p.regem) {
+    const pessoas = `${p.regem.totalColaboradores} ${p.regem.totalColaboradores === 1 ? 'colaborador' : 'colaboradores'}`;
+    partes.push(`Lojas do ponto do Regem: ${pessoas} · ${linhaDasPendencias(p.regem.pendencias)}.`);
+  }
+  partes.push(
+    [`Pela Secullum (o arquivo oficial do ponto destas lojas sai da Secullum):`, ...p.secullum.map((l) => linhaDaLojaDaSecullum(l, p.competencia))].join(
+      '\n',
+    ),
+  );
+  if (p.regem)
+    partes.push(
+      p.regem.contador
+        ? `O arquivo do Regem vai à contabilidade? ${p.regem.contador.nome} (WhatsApp final ${finalDoWhatsapp(p.regem.contador.whatsapp)}).`
+        : 'Para mandar o arquivo do Regem à contabilidade com um toque, cadastre o responsável em Pessoas › Gerenciamento de ponto.',
+    );
+  return { titulo: `Ponto de ${mes} · ${p.empresa} (${periodoDoMes(p.competencia)})`, detalhe: partes.join('\n\n') };
+}
+
 export type AcaoDoPontoDoMes = 'enviar' | 'ver';
 
 /** Os botões do aviso (só o presidente): "Enviar ao contador" (com o responsável cadastrado) e "Ver antes". O protótipo diz
@@ -98,6 +160,9 @@ export const botoesDoPontoDoMes = (avisoId: string, contador: { id: string; fina
   ...(contador ? [{ id: `${PREFIXO_DO_PONTO_DO_MES}enviar:${avisoId}:${contador.id}:${contador.final}`, titulo: 'Enviar ao contador' }] : []),
   { id: `${PREFIXO_DO_PONTO_DO_MES}ver:${avisoId}`, titulo: 'Ver antes' },
 ];
+
+/** PS-11: o aviso tem o arquivo do Regem a mandar (o PDF e os botões)? Só a empresa toda na Secullum não tem (o aviso antigo, sim). */
+export const temArquivoDoRegem = (d: any): boolean => d?.arquivoDoRegem !== false;
 
 /** O contador que o aviso mostrou (o id e o final), dos dados do aviso — ou null (aviso antigo, sem o final: sem o botão). */
 export const contadorDoAviso = (d: any): { id: string; final: string } | null =>

@@ -6,7 +6,20 @@ import type { PontoOficialLeitura, TipoDoRelogio } from '../../common/ponto-ofic
 import { somarDias } from '../../common/data';
 import { instanteDoRelogio } from '../../common/relogio-no-fuso';
 import { fusoDe, hojeEOntem, linhas } from './dados';
-import { batidasDoCartao, competenciaDe, ehDia, horasDoDia, situacaoDasHoras, TIPOS_DE_RELOGIO, type BatidaDoCartao, type HorasDoDia, type SituacaoDoCartao } from './regras';
+import {
+  batidasDoCartao,
+  competenciaDe,
+  ehDia,
+  fimDoMes,
+  horasDoDia,
+  situacaoDasHoras,
+  somarPorGrupo,
+  TIPOS_DE_RELOGIO,
+  type BatidaDoCartao,
+  type HorasDoDia,
+  type SituacaoDoCartao,
+} from './regras';
+import { FUSO_SQL } from '../../common/fuso-sql';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -22,6 +35,33 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 function exigirUuid(v: unknown, campo: string): string {
   if (typeof v !== 'string' || !UUID.test(v)) throw new BadRequestException(`"${campo}" inválido.`);
   return v;
+}
+
+/** O resumo do mês de uma loja pela Secullum (PS-11). */
+export interface ResumoDaLojaNoMes {
+  unidadeId: string;
+  nome: string;
+  /** As pessoas da loja que estavam na Secullum no mês (pelo CPF); nulo = a lista de pessoas da Secullum nunca chegou ao Regem
+   * ("não li" nunca vira "ninguém"). */
+  pessoas: number | null;
+  /** Quantas delas têm o cálculo do mês inteiro lido. */
+  comCalculo: number;
+  /** A soma das horas do cálculo das `comCalculo` pessoas, em minutos; nulo = nenhum cálculo do mês chegou. */
+  horas: HorasDoDia | null;
+}
+
+/** As horas do mês de uma pessoa pelo cálculo: os totais, ou a soma das linhas (a mesma conta da consulta do mês). */
+function horasDoCalculo(calc: { colunas: unknown; linhas: unknown; totais: unknown }): HorasDoDia {
+  const colunas: string[] = Array.isArray(calc.colunas) ? (calc.colunas as string[]) : [];
+  if (Array.isArray(calc.totais) && calc.totais.length) return somarPorGrupo(colunas, calc.totais as string[]);
+  const fora: HorasDoDia = { normais: 0, noturnas: 0, extras: 0 };
+  for (const l of Array.isArray(calc.linhas) ? (calc.linhas as Array<{ valores?: string[] }>) : []) {
+    const h = somarPorGrupo(colunas, Array.isArray(l?.valores) ? l.valores : []);
+    fora.normais += h.normais;
+    fora.noturnas += h.noturnas;
+    fora.extras += h.extras;
+  }
+  return fora;
 }
 
 export interface CartaoDoDia {
@@ -229,6 +269,88 @@ export class PontoOficialLeituraService implements PontoOficialLeitura {
       porChave.set(j.chave, n);
     }
     return { lidoAte, porChave };
+  }
+
+  /**
+   * PS-11 (o arquivo do ponto do mês do Mister): o resumo do mês pela Secullum de cada loja que bateu o ponto nela em algum dia
+   * do mês — as horas do CÁLCULO da Secullum (normais, noturnas e extras, em minutos; nada em R$), das pessoas da loja que
+   * estavam na Secullum no mês (pelo CPF, a da empresa da loja primeiro). Só conta o cálculo do mês INTEIRO (`ate` no último
+   * dia): `comCalculo` diz quantas têm; `horas` nulo = nenhum cálculo do mês chegou ("ainda não chegou" — nunca zero). Só leitura.
+   */
+  async resumoDoMes(tenantId: string, competencia: string): Promise<ResumoDaLojaNoMes[]> {
+    exigirUuid(tenantId, 'tenantId');
+    if (!/^\d{4}-\d{2}-01$/.test(String(competencia))) throw new BadRequestException('"competencia" inválida (AAAA-MM-01).');
+    const fim = fimDoMes(competencia);
+    const lojas = linhas(
+      await this.db.execute(sql`
+        select distinct p.unidade_id::text as "unidadeId", u.nome, l.empresa_documento as doc
+          from secullum_loja_periodo p
+          join unidade u on u.id = p.unidade_id and u.tenant_id = p.tenant_id and u.deleted_at is null
+          left join secullum_loja l on l.tenant_id = p.tenant_id and l.unidade_id = p.unidade_id
+         where p.tenant_id = ${tenantId}::uuid
+           and p.de < ((${competencia}::date + interval '1 month')::timestamp at time zone ${FUSO_SQL})
+           and (p.ate is null or p.ate > (${competencia}::date::timestamp at time zone ${FUSO_SQL}))
+         order by u.nome, "unidadeId"`),
+    );
+    if (!lojas.length) return [];
+    const [lig] = linhas(await this.db.execute(sql`select banco_id::text as "bancoId" from secullum_ligacao where tenant_id = ${tenantId}::uuid`));
+    // A lista de pessoas da Secullum já chegou alguma vez (deste banco)? Sem ela, "ninguém da loja" seria "não li".
+    const leuAsPessoas = lig?.bancoId
+      ? linhas(
+          await this.db.execute(sql`
+            select 1 as um from secullum_pessoa where tenant_id = ${tenantId}::uuid and banco_id = ${lig.bancoId}::bigint limit 1`),
+        ).length > 0
+      : false;
+    const ids = lojas.map((l) => String(l.unidadeId));
+    const colabs = linhas(
+      await this.db.execute(sql`
+        select c.id::text as id, c.unidade_id::text as "unidadeId", dp.cpf
+          from colaborador c
+          join colaborador_dados_pessoais dp on dp.colaborador_id = c.id and dp.tenant_id = c.tenant_id and dp.cpf is not null
+         where c.tenant_id = ${tenantId}::uuid and c.deleted_at is null and c.unidade_id = any(${`{${ids.join(',')}}`}::uuid[])`),
+    );
+    const cpfs = [...new Set(colabs.map((c) => String(c.cpf)))].filter((c) => /^[0-9]{11}$/.test(c));
+    // As pessoas da Secullum que estavam na empresa no mês (admitidas até o fim, sem saída antes do começo).
+    const pessoas = lig?.bancoId && cpfs.length
+      ? linhas(
+          await this.db.execute(sql`
+            select funcionario_id::text as f, cpf, empresa_documento as doc from secullum_pessoa
+             where tenant_id = ${tenantId}::uuid and banco_id = ${lig.bancoId}::bigint and cpf = any(${`{${cpfs.join(',')}}`}::text[])
+               and (admissao is null or admissao <= ${fim}::date) and (demissao is null or demissao >= ${competencia}::date)
+             order by demissao nulls first, admissao desc nulls last, funcionario_id desc`),
+        )
+      : [];
+    const funcs = [...new Set(pessoas.map((p) => String(p.f)))];
+    const calculos = new Map(
+      (funcs.length
+        ? linhas(
+            await this.db.execute(sql`
+              select funcionario_id::text as f, colunas, linhas, totais from secullum_calculo
+               where tenant_id = ${tenantId}::uuid and banco_id = ${lig.bancoId}::bigint and competencia = ${competencia}::date
+                 and ate >= ${fim}::date and funcionario_id = any(${`{${funcs.join(',')}}`}::bigint[])`),
+          )
+        : []
+      ).map((c) => [String(c.f), c]),
+    );
+    return lojas.map((l) => {
+      const daLoja = colabs.filter((c) => c.unidadeId === l.unidadeId);
+      let n = 0;
+      let k = 0;
+      const horas: HorasDoDia = { normais: 0, noturnas: 0, extras: 0 };
+      for (const c of daLoja) {
+        const p = pessoas.find((x) => x.cpf === c.cpf && x.doc === l.doc) ?? pessoas.find((x) => x.cpf === c.cpf && !x.doc);
+        if (!p) continue;
+        n++;
+        const calc = calculos.get(String(p.f));
+        if (!calc) continue;
+        k++;
+        const h = horasDoCalculo(calc);
+        horas.normais += h.normais;
+        horas.noturnas += h.noturnas;
+        horas.extras += h.extras;
+      }
+      return { unidadeId: String(l.unidadeId), nome: String(l.nome), pessoas: leuAsPessoas ? n : null, comCalculo: k, horas: k ? horas : null };
+    });
   }
 
   /** As horas do dia pelo cálculo do mês; nulo sem o cálculo, com o dia fora dele ou com o cálculo anterior à mudança do cartão. */
