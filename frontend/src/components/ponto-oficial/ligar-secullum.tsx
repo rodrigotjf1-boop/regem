@@ -15,6 +15,7 @@ import {
   ROTULO_DO_RELOGIO,
   TIPOS_DE_RELOGIO,
   cnpjComPontos,
+  contagemDoBanco,
   lojaPodeUsar,
   type BancoDaSecullum,
   type LojaDaLigacao,
@@ -293,7 +294,10 @@ export function LigarSecullum({
                       checked={bancoId === b.id}
                       onChange={() => setBancoId(b.id)}
                     />
-                    <span className="min-w-0 break-words font-bold">{b.nome}</span>
+                    <span className="min-w-0 break-words">
+                      <span className="block font-bold">{b.nome}</span>
+                      {contagemDoBanco(b) && <span className={`block text-xs ${texto2}`}>{contagemDoBanco(b)}</span>}
+                    </span>
                   </label>
                 </li>
               ))}

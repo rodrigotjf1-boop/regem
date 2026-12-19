@@ -126,7 +126,7 @@ export function CartaoPontoOficial({
                   ['Lojas', lojas],
                   ['Atualizado', ultima ?? 'Lendo pela primeira vez'],
                   ...(ehPresidente && situacao.usuario ? ([['Usuário da Secullum', situacao.usuario]] as [string, string][]) : []),
-                  ...(situacao.ligadoEm ? ([['Ligado em', quandoFoi(situacao.ligadoEm, hoje)]] as [string, string][]) : []),
+                  ...(situacao.ligadoEm ? ([['Ligado em', `${quandoFoi(situacao.ligadoEm, hoje)}${situacao.ligadoPor ? `, por ${situacao.ligadoPor}` : ''}`]] as [string, string][]) : []),
                 ]}
               />
               <p className="text-sm">Nestas lojas, o terminal de ponto do Regem não marca: a batida é a do relógio ou do tablet ligado à Secullum.</p>

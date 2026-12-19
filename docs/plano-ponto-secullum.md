@@ -605,3 +605,53 @@ IA responder o "Como religar?" com o caminho certo.
 - `mister-pg.teste-spec.ts` (pela `ia-empresa-pg.spec.ts`): a volta manda UMA vez por episódio, só ao presidente, com o botão;
   fecha calado; a recusa seguinte manda de novo; o toque em "Como religar?" entra na fila como a pergunta; o catálogo com 28.
 - `mister-avisos.regras.spec.ts` e `mister-ponto-do-mes.spec.ts`: a chave, a frase, o botão e as linhas do resumo.
+
+### 15.2 Parte 4 — as lacunas da PR (19/12/2026)
+
+O que faltava do protótipo aprovado (PS-1 a PS-12) e três decisões tomadas pela regra das recomendadas do dono. Sem migration
+nova: a 588 (ainda não aplicada na nuvem) ganhou `secullum_ligacao.pausada_em`, `pausada_por` e `pausa_motivo` (com a regra
+`ck_secullum_ligacao_pausa` — agora são 7 regras na tabela) e `secullum_pessoa.casado_em`.
+
+**Feito (servidor e telas):**
+- **"Meu ponto" na loja da Secullum** — `GET /api/v1/ponto-oficial/meu/batidas` (só nuvem; o colaborador do token, qualquer
+  nível, sem parâmetro): os 7 dias da própria pessoa, hoje primeiro, com a escala, as batidas do cartão tratado e a situação
+  (`lido`, `incompleto`, `sem_batida`, `nao_lido` — "não li" ≠ "não bateu", V37); sem ligação, o `motivo` (`sem_cpf`,
+  `fora_da_secullum`, `sem_ponto_oficial`…). A tela esconde o bloco "Marcações de hoje" do Regem e mostra "As suas batidas na
+  Secullum"; no servidor da loja, só a nota de abrir no Regem da nuvem.
+- **Console da DMS** — `GET /api/v1/distribuicao/ponto-oficial/:tenantId` (a gaveta: a ligação, a leitura, o cálculo, as
+  divergências só em contagens, a credencial, a pausa e a trilha "O que aconteceu" — da auditoria da empresa só a ação e o
+  perfil, das ações da DMS sem o nome, das leituras a primeira, a última e as falhas) e as ações `POST …/ler-agora`,
+  `…/pausar` (`{ situacaoVista, motivo }`, motivo de 1 a 300 letras), `…/retomar` e `…/tentar-de-novo` (a suspensa ganha UMA
+  tentativa: recusas 2). Cada ação leva a situação que a tela mostrou e só age se ainda é ela (409 `SITUACAO_MUDOU` com a de
+  agora); a auditoria da distribuição vai na MESMA transação (sem ela, nada muda); repetir o que já está feito devolve
+  `jaEstava` sem gravar de novo. Pausada, a rotina não lê nem apaga; a loja vê a hora da última leitura. Diretoria e Técnico.
+- **O que faltava na tela** — `situacao.ligadoPor`; as contagens de cada banco na escolha ("2 empresas · 17 funcionários",
+  três bancos por vez, até 10; a falha vira "—"); o "Casou: pelo CPF, em …" (`casadoEm`, marcado pela leitura das pessoas) e o
+  "Conferir de novo" (`POST /api/v1/ponto-oficial/pessoas/conferir`, presidente e gerente, um por minuto — 429 antes); o "há
+  X min" de quem ainda não bateu (`esperadoEm` e o `agora` do servidor, V144); no mês, `diasTrabalhados` (dias com batida no
+  cartão), `atrasoMin` (pela prévia) e `doCalculo` (as colunas "Trab.", "Atras." e "Faltas" quando a loja as configurou no
+  cálculo da Secullum; nulas quando não existem — o swagger não fixa as colunas: dependem de cada loja).
+- **Guia de uso do Mister** — a seção "Religar a Secullum" (Pessoas › Gerenciamento de ponto › cartão "Ponto oficial ·
+  Secullum" › "Religar"), com a imagem do "como faço" gerada pelo roteiro `ponto-oficial`.
+
+**Decisões pela regra das recomendadas (19/12/2026):**
+- **4 · O mês da troca, cada dia de uma fonte só.** Antes do dia da ligação da loja, o arquivo e o fechamento do Regem; do dia
+  da ligação em diante, a Secullum; o dia em que a loja sai da Secullum já volta ao Regem. Vale para as pendências, o
+  fechamento, o PDF do espelho, o envio ao contador (a loja só sai do carimbo com o mês inteiro na Secullum) e o resumo do
+  Mister (pelas linhas dos dias do `Calcular`; a linha da loja diz "(de 15/03 a 31/03; antes, no arquivo do Regem)"). A régua
+  é uma só: `diasDaSecullumNoMes` (`common/ponto-na-secullum.ts`), pelos períodos na nuvem e pela marca no servidor da loja.
+- **5 · A credencial que não abre com a chave da DMS** não culpa a senha: a tela e o aviso do Mister dizem "O ponto parou de
+  chegar da Secullum. Para voltar, religue informando de novo a senha do usuário da Secullum."; o console mostra a causa
+  (`credencial_nao_abre`).
+- **7 · O cartão do fechamento do ponto**: a loja em uso (ou todas as lojas) na Secullum o mês inteiro mostra "O fechamento do
+  ponto desta loja é feito na Secullum", sem os botões do Regem; na empresa mista, o fechamento do Regem segue e o cartão diz
+  quais lojas ficam fora do arquivo (`GET /api/v1/ponto/fechamentos` ganhou `lojasDaSecullum`, `todasNaSecullum` e
+  `lojaAtualNaSecullum`).
+
+**Pendente:**
+- **"Mudar as lojas depois de ligado"**: o servidor já aceita (`POST /ligacao/lojas`), mas o protótipo não tem o fluxo — não
+  há tela. Hoje, para mudar as lojas: desligar e ligar de novo.
+- Os itens "a confirmar com a Secullum" da seção 14 continuam (a hora noturna reduzida, a virada do dia, PIS × CPF no Blue,
+  os nomes das colunas do cálculo de cada loja) — o teste com a conta real responde.
+- O que pede: `.zip` (o servidor da loja roda o PDF e o fechamento com a régua nova) e o `.exe` que já estava pendente (o
+  `sync-daemon.mjs` da parte 2).

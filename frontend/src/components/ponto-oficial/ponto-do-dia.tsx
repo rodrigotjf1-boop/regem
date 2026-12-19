@@ -178,7 +178,7 @@ export function PontoDoDia({
           {
             titulo: 'Situação',
             celula: (l) => {
-              const s = seloDeHoje((l as Extract<Linha, { tipo: 'hoje' }>).p, desde);
+              const s = seloDeHoje((l as Extract<Linha, { tipo: 'hoje' }>).p, desde, dadosHoje?.agora);
               return <Selo tom={s.tom} quebrar>{s.texto}</Selo>;
             },
           },

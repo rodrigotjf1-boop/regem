@@ -5,11 +5,16 @@
 // junto). Tudo só na nuvem (`@CloudOnly`). A senha da Secullum vai uma vez no corpo do "Ligar" e do "Religar" e nunca volta.
 import { ApiError, MSG_MUITAS_CHAMADAS, apiBase, clearToken, getDistToken, getJwt, getUnidadeAtual } from './api';
 import {
+  CAMINHO_DA_ACAO,
+  corpoDaAcao,
   corpoDasLojas,
   corpoDoBanco,
   corpoDoDesligar,
   corpoDoLogin,
   pontoNaLoja,
+  type AcaoDoConsole,
+  type DetalheNoConsole,
+  type MinhasBatidas,
   type LojaDaLigacao,
   type NaoGravadaDaLoja,
   type PontoNaLoja,
@@ -62,11 +67,12 @@ async function pedir(caminho: string, opcoes: RequestInit = {}): Promise<any> {
 }
 
 // O console da DMS: o token da distribuição.
-async function pedirDist(caminho: string): Promise<any> {
+async function pedirDist(caminho: string, corpo?: unknown): Promise<any> {
   const token = getDistToken();
   let res: Response;
   try {
     res = await fetch(`${apiBase()}${caminho}`, {
+      ...(corpo === undefined ? {} : { method: 'POST', body: JSON.stringify(corpo) }),
       headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) },
     });
   } catch {
@@ -97,6 +103,15 @@ export const apiPontoOficial = {
   religar: (email: string, senha: string): Promise<{ estado: string }> => post('/ponto-oficial/ligacao/religar', corpoDoLogin(email, senha)),
   desligar: (terminalVoltaAMarcar: boolean): Promise<{ estado: string }> => post('/ponto-oficial/ligacao/desligar', corpoDoDesligar(terminalVoltaAMarcar)),
   console: (): Promise<PontoNoConsole> => pedirDist('/distribuicao/ponto-oficial'),
+  /** A gaveta de uma empresa no console: os blocos, as divergências (contagens) e a trilha — sem pessoa. */
+  consoleDetalhe: (tenantId: string): Promise<DetalheNoConsole> => pedirDist(`/distribuicao/ponto-oficial/${encodeURIComponent(tenantId)}`),
+  /** Uma ação do console, com a situação que a gaveta mostrou (409 se mudou). */
+  consoleAgir: (tenantId: string, acao: AcaoDoConsole, corpo: { situacaoVista: string; motivo?: string }): Promise<{ ok: boolean; jaEstava: boolean; situacao: string }> =>
+    pedirDist(`/distribuicao/ponto-oficial/${encodeURIComponent(tenantId)}/${CAMINHO_DA_ACAO[acao]}`, corpoDaAcao(acao, corpo)),
+  /** "Conferir de novo" (presidente e gerente): a lista de pessoas da Secullum relida na próxima leitura (uma por minuto). */
+  conferirPessoas: (): Promise<{ pedido: boolean }> => post('/ponto-oficial/pessoas/conferir', {}),
+  /** O "Meu ponto" na loja da Secullum: as minhas batidas dos últimos 7 dias (só na nuvem). */
+  minhasBatidas: (): Promise<MinhasBatidas> => pedir('/ponto-oficial/meu/batidas'),
   /** Presidente e gerente, a loja em uso: as marcações do Regem que não foram gravadas (30 dias, até 100). */
   naoGravadas: (): Promise<{ total: number; maisDeCem: boolean; itens: NaoGravadaDaLoja[] }> => pedir('/ponto-oficial/marcacoes-nao-gravadas'),
   /** O "Meu ponto" antes de marcar: a loja em uso bate o ponto na Secullum? (nuvem e servidor da loja; PS-4). */

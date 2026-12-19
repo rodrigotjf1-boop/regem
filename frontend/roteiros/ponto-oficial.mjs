@@ -17,7 +17,7 @@
 //    marcação guardada sem internet que não foi gravada, a tela de descanso), a recusa 409 com os botões e a faixa da gestão
 //    com as marcações não gravadas;
 //  • o Console da DMS › Ponto oficial: só contagens (PS-10), a gaveta da ligação, 16 larguras.
-import { responder, tokenFalso, umaLinha } from './comum.mjs';
+import { fotoDoComoFaco, responder, tokenFalso, umaLinha } from './comum.mjs';
 
 const PRESIDENTE = tokenFalso({ cat: 'presidente', perfil: 'presidente', nome: 'Marcos Teixeira', perm: { ponto_gerencial: { ver: true, editar: true } } });
 const GERENTE = tokenFalso({ cat: 'gerente', perfil: 'gerente', nome: 'Elaine Prado', perm: { ponto_gerencial: { ver: true, editar: true } } });
@@ -292,6 +292,28 @@ const chega = async (page, trechos, sel = 'main', prazo = 8000) => {
   }
 };
 
+// As lacunas da PR: a gaveta do console (o detalhe, só contagens e a trilha) e as minhas batidas no "Meu ponto".
+const DETALHE = {
+  tenantId: 't-burger', empresa: 'Burger da Praça', situacao: 'lendo', estado: 'ligado', recusas: 0, bancoNome: 'BURGER DA PRAÇA',
+  ligadoEm: haMin(60 * 3), desligadoEm: null, cursor: '1204388', fonteLidaEm: haMin(3), proximaLeitura: haMin(-2), proximaTentativa: null,
+  erroTipo: null, erroTecnico: null, erroEm: null, recusadaDesde: null, credencialGuardada: true, pausadaEm: null, pausaMotivo: null,
+  lojas: 2, pessoasNaSecullum: 19, pessoasCasadas: 16, ultimaLeitura: haMin(3), falhas24h: 0, filaPendente: 0, desistiu7d: 0,
+  chamadasNaHora: 0, tetoPorHora: 100, divergencias: { semCpf: 1, cpfNaoAchado: 1, soNaSecullum: 1 },
+  trilha: [{ em: haMin(60 * 3), texto: 'Ligação começada: o usuário da Secullum foi conferido (pelo presidente).' }, { em: haMin(3), texto: 'Última leitura das batidas: 37 registros.' }],
+  acoes: ['ler_agora', 'pausar'],
+};
+const MINHAS = {
+  ligado: true,
+  motivo: null,
+  lidoEm: haMin(4),
+  dias: [0, 1, 2, 3, 4, 5, 6].map((n) => {
+    const d = new Date(Date.now() - n * 86_400_000).toLocaleDateString('en-CA', { timeZone: 'America/Sao_Paulo' });
+    return n === 6
+      ? { data: d, escala: null, situacao: 'nao_lido', batidas: [], lidoEm: null }
+      : { data: d, escala: { inicio: '10:00', fim: '18:00' }, situacao: n === 0 ? 'incompleto' : 'lido', batidas: [{ tipo: 'entrada', instante: `${d}T10:07:00-03:00` }, ...(n === 0 ? [] : [{ tipo: 'saida', instante: `${d}T18:02:00-03:00` }])], lidoEm: haMin(4) };
+  }),
+};
+
 export default async function roteiroPontoOficial({ nav, base, ok, foto, larguras }) {
   /** Abre uma tela com a API simulada. `S` guarda o que a tela pediu e o que cada rota devolve agora. */
   async function abrir(w, caminho, o = {}) {
@@ -346,6 +368,17 @@ export default async function roteiroPontoOficial({ nav, base, ok, foto, largura
       }
       if (p === '/distribuicao/me') return responder(route, { sub: 'u1', nome: 'Rodrigo', perfil: JSON.parse(Buffer.from(token.split('.')[1], 'base64url').toString()).perfil });
       if (p === '/distribuicao/ponto-oficial') return responder(route, o.console ?? CONSOLE);
+      // As lacunas da PR: a gaveta do console (o detalhe e as ações), o "Conferir de novo" e as minhas batidas.
+      if (p.startsWith('/distribuicao/ponto-oficial/') && metodo === 'GET') return responder(route, { ...DETALHE, tenantId: p.split('/').at(-1) });
+      if (p.startsWith('/distribuicao/ponto-oficial/') && metodo === 'POST') {
+        corpo();
+        return responder(route, { ok: true, jaEstava: false, situacao: p.endsWith('/pausar') ? 'pausada' : 'lendo' });
+      }
+      if (p === '/ponto-oficial/pessoas/conferir' && metodo === 'POST') {
+        corpo();
+        return responder(route, { pedido: true });
+      }
+      if (p === '/ponto-oficial/meu/batidas') return responder(route, o.minhas ?? MINHAS);
       if (p === '/ponto-oficial/situacao') {
         if (S.falharSituacao > 0) {
           S.falharSituacao--;
@@ -378,7 +411,14 @@ export default async function roteiroPontoOficial({ nav, base, ok, foto, largura
       if (p === '/ponto-oficial/ligacao' && metodo === 'POST') {
         corpo();
         if (S.ligarRecusa) return responder(route, { statusCode: 400, message: S.ligarRecusa }, 400);
-        return responder(route, { estado: 'configurando', passo: 'banco', bancos: [{ id: 7, nome: 'BURGER DA PRAÇA' }, { id: 8, nome: 'BURGER DA PRAÇA — TESTE' }] });
+        return responder(route, {
+          estado: 'configurando',
+          passo: 'banco',
+          bancos: [
+            { id: 7, nome: 'BURGER DA PRAÇA', empresas: 2, funcionarios: 17 },
+            { id: 8, nome: 'BURGER DA PRAÇA — TESTE', empresas: 1, funcionarios: 3 },
+          ],
+        });
       }
       if (p === '/ponto-oficial/ligacao/banco' && metodo === 'POST') {
         corpo();
@@ -721,6 +761,19 @@ export default async function roteiroPontoOficial({ nav, base, ok, foto, largura
     const r2 = await chega(page, ['Ligado', 'Trocar o usuário']);
     ok(r2.ok, 'depois de religar, o cartão volta a "Ligado"');
     await ctx.close();
+    // O "como faço" do Mister (o "Como religar?" do aviso da senha): 1 o item do menu, 2 o cartão, 3 o botão "Religar".
+    {
+      const cf = await abrir(1280, '/pessoas', { situacao: s });
+      await chega(cf.page, ['Precisa religar']);
+      const cartao = cf.page.locator('main [role="region"][aria-labelledby="ponto-oficial-titulo"]').first();
+      const rc = await fotoDoComoFaco(cf.page, 'religar-a-secullum', [
+        cf.page.locator('aside a[href="/pessoas"] >> visible=true').first(),
+        cartao.locator('#ponto-oficial-titulo'),
+        cartao.locator('button:text-is("Religar")').first(),
+      ]);
+      ok(rc.achou.every(Boolean), `como faço (religar-a-secullum): as marcas estão na tela (${rc.achou.join(', ')})${rc.gerou ? ' — imagem gerada' : ''}${(rc.motivos ?? []).filter(Boolean).length ? ` — ${rc.motivos.join(' | ')}` : ''}`);
+      await cf.ctx.close();
+    }
     const gG = await abrir(390, '/pessoas', { token: GERENTE, situacao: s });
     const rG = await chega(gG.page, ['Só o presidente religa.']);
     ok(rG.ok && !(await texto(gG.page)).includes('Conferir e religar'), 'gerente com a senha vencida: "Só o presidente religa", sem o botão');
@@ -804,5 +857,38 @@ export default async function roteiroPontoOficial({ nav, base, ok, foto, largura
     await fecharComEsc(page, g, () => page.locator('main').isVisible(), 'a gaveta da ligação', w);
     ok(erros.length === 0, `${w}: console sem erro na página${erros.length ? ` (${umaLinha(erros.join(' | '))})` : ''}`);
     await ctx.close();
+  }
+
+  // ── As lacunas da PR (as telas aprovadas): o console age pela situação mostrada; o "Meu ponto" mostra as minhas batidas ──
+  for (const w of [375, 1280]) {
+    // O console: a gaveta com as divergências e a trilha; "Pausar a leitura" pede o motivo e manda só a situação e o motivo.
+    const { ctx, page, S, erros } = await abrir(w, '/distribuicao', { token: DIRETORIA, dist: true });
+    await chega(page, ['Burger da Praça']);
+    await page.locator('main button[aria-label="Ver a ligação de Burger da Praça"]:visible').first().click();
+    const g = gaveta(page);
+    await g.waitFor({ state: 'visible', timeout: 6000 });
+    const rg = await chega(page, ['As divergências (só contagens)', 'O que aconteceu', '16 de 19 casadas pelo CPF', 'Ler agora', 'Pausar a leitura'], '[role="dialog"]');
+    ok(rg.ok, `${w}: a gaveta do console com as divergências, a trilha e as ações (falta: ${rg.faltam.join(' | ')})`);
+    await page.locator('[role="dialog"] button:text-is("Pausar a leitura")').first().click();
+    const dlg = page.locator('[role="dialog"]').last();
+    await dlg.locator('#pausar-motivo').waitFor({ state: 'visible', timeout: 6000 });
+    await conferirAberto(page, w, 'o diálogo de pausar', '[role="dialog"]');
+    const confirmar = dlg.locator('button:text-is("Pausar a leitura")');
+    ok(await confirmar.isDisabled(), `${w}: "Pausar a leitura" fica desligado sem o motivo`);
+    await dlg.locator('#pausar-motivo').fill('Suporte investigando a conta');
+    await confirmar.click();
+    const rp = await chega(page, ['Leitura pausada. A auditoria guardou o motivo.'], '[role="dialog"]');
+    ok(rp.ok, `${w}: a pausa confirmada na gaveta`);
+    const corpoP = Object.entries(S.corpos).find(([k]) => k.endsWith('/pausar'))?.[1]?.at(-1) ?? {};
+    ok(JSON.stringify(corpoP) === JSON.stringify({ situacaoVista: 'lendo', motivo: 'Suporte investigando a conta' }), `${w}: o pausar manda só a situação vista e o motivo (${JSON.stringify(corpoP)})`);
+    ok(erros.length === 0, `${w}: a gaveta do console sem erro${erros.length ? ` (${umaLinha(erros.join(' | '))})` : ''}`);
+    await ctx.close();
+    // O "Meu ponto" na loja da Secullum: as minhas batidas no lugar das marcações do Regem.
+    const mp = await abrir(w, '/meu-ponto', { token: GERENTE });
+    const rm = await chega(mp.page, ['As suas batidas na Secullum', 'Hoje ·', 'Escala', '10:00 às 18:00', 'Entrada', 'Ainda não lido da Secullum']);
+    ok(rm.ok, `${w}: o "Meu ponto" mostra as minhas batidas da Secullum (falta: ${rm.faltam.join(' | ')})`);
+    ok(!(await texto(mp.page)).includes('Nenhuma marcação registrada hoje'), `${w}: sem o "Nenhuma marcação registrada hoje" do Regem na loja da Secullum`);
+    await conferirAberto(mp.page, w, 'o Meu ponto com as batidas da Secullum', 'main');
+    await mp.ctx.close();
   }
 }

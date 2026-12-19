@@ -65,8 +65,11 @@ function Totais({ p }: { p: PessoaDoMes | null }) {
         ['Horas normais', p.horas ? duracao(p.horas.normais) : 'Sem o cálculo da Secullum'],
         ['Horas noturnas', p.horas ? duracao(p.horas.noturnas) : '—'],
         ['Horas extras', p.horas ? duracao(p.horas.extras) : '—'],
+        ...(p.doCalculo?.trabalhadas != null ? ([['Horas trabalhadas', duracao(p.doCalculo.trabalhadas)]] as [string, string][]) : []),
+        ...(typeof p.diasTrabalhados === 'number' ? ([['Dias trabalhados', String(p.diasTrabalhados)]] as [string, string][]) : []),
         ['Faltas', String(p.faltas)],
-        ['Atrasos', String(p.atrasos)],
+        ['Atrasos', typeof p.atrasoMin === 'number' && p.atrasoMin > 0 ? `${p.atrasos} (${duracao(p.atrasoMin)})` : String(p.atrasos)],
+        ...(p.doCalculo?.atrasos != null ? ([['Atrasos pela Secullum', duracao(p.doCalculo.atrasos)]] as [string, string][]) : []),
       ]}
     />
   );

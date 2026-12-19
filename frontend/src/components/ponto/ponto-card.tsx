@@ -9,6 +9,7 @@ import { bloqueioDaLoja, bloqueioDaRecusa, type BloqueioDoPonto, type MarcacaoNa
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 import { AvisoDoPontoNaLoja } from '@/components/ponto-oficial/aviso-do-ponto-na-loja';
+import { MinhasBatidasDaSecullum } from '@/components/ponto-oficial/minhas-batidas';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 const TIPOS = [
@@ -143,6 +144,13 @@ export function PontoCard({
         </div>
       )}
 
+      {/* A loja da Secullum (o "Meu ponto" da própria pessoa): no lugar das marcações do Regem, as batidas dela na Secullum. */}
+      {bloqueio?.codigo === 'PONTO_NA_SECULLUM' && !colaboradorId && hoje ? (
+        <div className="mt-3 border-t border-border pt-3">
+          <p className="mb-1.5 text-xs font-medium text-muted-foreground">As suas batidas na Secullum</p>
+          <MinhasBatidasDaSecullum hoje={hoje} />
+        </div>
+      ) : (
       <div className="mt-3 border-t border-border pt-3">
         <p className="mb-1.5 text-xs font-medium text-muted-foreground">
           Marcações de hoje
@@ -167,6 +175,7 @@ export function PontoCard({
           </div>
         )}
       </div>
+      )}
     </Card>
   );
 }

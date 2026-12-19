@@ -4,8 +4,39 @@ import Link from 'next/link';
 import { Button } from '@/components/ui/button';
 import { Gaveta } from '@/components/ui/sobreposto';
 import { texto2 } from '@/components/ui/lista';
-import { diaCurto, type PessoaNoRegem, type PessoaSoNaSecullum } from '@/lib/ponto-oficial';
+import { diaCurto, diaEHora, type PessoaNoRegem, type PessoaSoNaSecullum } from '@/lib/ponto-oficial';
+import { apiPontoOficial } from '@/lib/api-ponto-oficial';
+import { useState } from 'react';
 import { Sigla } from './sigla';
+
+/** "Conferir de novo": a lista de pessoas da Secullum relida na próxima leitura (até 1 minuto); no máximo uma por minuto. */
+function ConferirDeNovo() {
+  const [estado, setEstado] = useState<'parado' | 'indo' | 'pedido' | 'erro'>('parado');
+  const [msg, setMsg] = useState('');
+  async function conferir() {
+    setEstado('indo');
+    try {
+      await apiPontoOficial.conferirPessoas();
+      setEstado('pedido');
+      setMsg('Pedido. A lista de pessoas da Secullum é relida em até 1 minuto.');
+    } catch (e) {
+      setEstado('erro');
+      setMsg(e instanceof Error ? e.message : 'Não deu para pedir agora.');
+    }
+  }
+  return (
+    <div className="space-y-1">
+      <Button type="button" variant="outline" disabled={estado === 'indo' || estado === 'pedido'} onClick={() => void conferir()}>
+        {estado === 'indo' ? 'Pedindo…' : 'Conferir de novo'}
+      </Button>
+      {msg && (
+        <p role="status" className={`text-xs ${estado === 'erro' ? 'text-destructive' : texto2}`}>
+          {msg}
+        </p>
+      )}
+    </div>
+  );
+}
 
 // A GAVETA DE UMA PESSOA EM "PESSOAS NA SECULLUM" (protótipo `mockups/regem-ponto-secullum.html`, aba "Pessoas", "Ver"): quem
 // casou pelo CPF (os dois cadastros lado a lado — o nome pode ser diferente, o que casa é o CPF), e o porquê de quem não casou,
@@ -72,6 +103,7 @@ export function GavetaDaPessoa({ item, aoFechar }: { item: PessoaDaLista; aoFech
                   ['Nome', item.p.naSecullum?.nome ?? '—'],
                   ...(item.p.naSecullum?.admissao ? ([['Admissão', diaCurto(item.p.naSecullum.admissao)]] as [string, string][]) : []),
                   ...(item.p.naSecullum?.demissao ? ([['Demissão', diaCurto(item.p.naSecullum.demissao)]] as [string, string][]) : []),
+                  ['Casou', item.p.casadoEm ? `Pelo CPF, em ${diaCurto(item.p.casadoEm)} às ${diaEHora(item.p.casadoEm)?.hora ?? '—'}` : 'Pelo CPF'],
                 ]}
               />
               <p className={`text-sm ${texto2}`}>O nome pode ser diferente nos dois; o que casa é o CPF.</p>
@@ -111,9 +143,12 @@ export function GavetaDaPessoa({ item, aoFechar }: { item: PessoaDaLista; aoFech
               <ol className="list-decimal space-y-1 pl-5 text-sm">
                 <li>Confira o CPF em Cadastros › Colaboradores › Dados pessoais.</li>
                 <li>Peça a quem cuida da Secullum para conferir o cadastro lá.</li>
-                <li>O Regem confere de novo a cada leitura da lista de pessoas.</li>
+                <li>O Regem confere de novo a cada leitura; se quiser agora, use &quot;Conferir de novo&quot;.</li>
               </ol>
-              <AbrirCadastros rotulo="Abrir Cadastros" />
+              <div className="flex flex-wrap gap-2">
+                <AbrirCadastros rotulo="Abrir Cadastros" />
+                <ConferirDeNovo />
+              </div>
             </Bloco>
           </>
         )}

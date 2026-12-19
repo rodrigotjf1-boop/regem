@@ -25,6 +25,8 @@ export type SituacaoDoPonto = {
   /** Só para o presidente (é quem liga e religa); nulo para o gerente. */
   usuario: string | null;
   ligadoEm: string | null;
+  /** O nome de quem ligou (o presidente); nulo = não se sabe. */
+  ligadoPor?: string | null;
   lojas: { unidadeId: string; nome: string; empresaNome: string | null; tipoRelogio: TipoDoRelogio }[];
   ultimaLeitura: UltimaLeitura;
   /** Quantas marcações do Regem foram recusadas em 30 dias na loja em uso (PS-4; a lista em `marcacoes-nao-gravadas`). */
@@ -38,6 +40,8 @@ export type PessoaDeHoje = {
   nome: string;
   unidadeId: string;
   escala: { inicio: string; fim: string } | null;
+  /** A entrada esperada pela escala, como instante (ISO); o "há X min" conta contra o `agora` do servidor. */
+  esperadoEm?: string | null;
   /** "HH:mm", na ordem do dia. */
   batidas: string[];
   situacao: SituacaoDeHoje;
@@ -45,7 +49,25 @@ export type PessoaDeHoje = {
   saiu: boolean;
 };
 /** `GET /ponto-oficial/hoje`. */
-export type PontoDeHoje = { estado: EstadoDaLigacao; ultimaLeitura: UltimaLeitura; pessoas: PessoaDeHoje[]; contagens: Partial<Record<SituacaoDeHoje, number>> };
+export type PontoDeHoje = {
+  estado: EstadoDaLigacao;
+  ultimaLeitura: UltimaLeitura;
+  /** O instante do servidor (ISO): a base do "há X min" (nunca o relógio do aparelho). */
+  agora?: string;
+  pessoas: PessoaDeHoje[];
+  contagens: Partial<Record<SituacaoDeHoje, number>>;
+};
+
+/** "há 45 min" / "há 1 h 05 min" desde a entrada esperada, pelo relógio do servidor; nulo sem a hora esperada ou antes dela. */
+export function haQuantoTempo(esperadoEm: string | null | undefined, agora: string | null | undefined): string | null {
+  const e = esperadoEm ? Date.parse(esperadoEm) : NaN;
+  const a = agora ? Date.parse(agora) : NaN;
+  if (!Number.isFinite(e) || !Number.isFinite(a) || a <= e) return null;
+  const min = Math.floor((a - e) / 60_000);
+  if (min < 1) return null;
+  const h = Math.floor(min / 60);
+  return h ? `há ${h} h ${String(min % 60).padStart(2, '0')} min` : `há ${min} min`;
+}
 
 export type HorasDoDia = { normais: number; noturnas: number; extras: number };
 export type TipoDaBatida = 'entrada' | 'saida_intervalo' | 'volta' | 'saida';
@@ -67,6 +89,11 @@ export type PessoaDoMes = {
   calculadoEm: string | null;
   atrasos: number;
   faltas: number;
+  /** Os minutos de atraso pela prévia (cartão × escala, tolerância de 5 min) e os dias com batida no cartão tratado. */
+  atrasoMin?: number;
+  diasTrabalhados?: number;
+  /** As colunas que a loja configurou no cálculo da Secullum (nulo = a coluna não existe na loja). */
+  doCalculo?: { trabalhadas: number | null; atrasos: number | null; faltas: number | null } | null;
   dias?: DiaDoCartao[];
 };
 /** `GET /ponto-oficial/mes?competencia=AAAA-MM[&colaboradorId=]`. */
@@ -82,6 +109,8 @@ export type PessoaNoRegem = {
   situacao: SituacaoDaPessoa;
   naSecullum: { nome: string; admissao: string | null; demissao: string | null } | null;
   semPis: boolean;
+  /** Quando o CPF casou com a pessoa da Secullum (ISO); nulo = ainda não conferido. */
+  casadoEm?: string | null;
 };
 export type PessoaSoNaSecullum = { nome: string; cpf: string | null; empresaNome: string | null; admissao: string | null; demissao: string | null };
 /** `GET /ponto-oficial/pessoas`. */
@@ -97,7 +126,30 @@ export type LojaDaLigacao = {
   usa: boolean;
   tipoRelogio: TipoDoRelogio | null;
 };
-export type BancoDaSecullum = { id: number; nome: string };
+/** O banco do Ponto Web; na escolha (mais de um), as empresas e os funcionários sem saída (nulo = não deu para contar). */
+export type BancoDaSecullum = { id: number; nome: string; empresas?: number | null; funcionarios?: number | null };
+
+/** "2 empresas · 17 funcionários" (o protótipo); "—" no que não deu para contar. */
+export function contagemDoBanco(b: BancoDaSecullum): string | null {
+  if (b.empresas === undefined && b.funcionarios === undefined) return null;
+  const n = (v: number | null | undefined, um: string, varios: string) => (typeof v === 'number' ? `${v} ${v === 1 ? um : varios}` : `— ${varios}`);
+  return `${n(b.empresas, 'empresa', 'empresas')} · ${n(b.funcionarios, 'funcionário', 'funcionários')}`;
+}
+
+/** O "Meu ponto" na loja da Secullum: `GET /ponto-oficial/meu/batidas` — os 7 dias da própria pessoa, hoje primeiro. */
+export type MinhasBatidas = {
+  ligado: boolean;
+  motivo: 'sem_colaborador' | 'sem_loja' | 'sem_ponto_oficial' | 'sem_cpf' | 'fora_da_secullum' | null;
+  lidoEm: string | null;
+  dias: { data: string; escala: { inicio: string; fim: string } | null; situacao: DiaDoCartao['situacao']; batidas: DiaDoCartao['batidas']; lidoEm: string | null }[];
+};
+
+/** Por que o "Meu ponto" não mostra as batidas da Secullum (a frase para a própria pessoa). */
+export function fraseDoMotivo(m: MinhasBatidas['motivo']): string {
+  if (m === 'sem_cpf') return 'Falta o seu CPF no cadastro do Regem: peça ao gerente. Sem ele, o Regem não acha as suas batidas na Secullum.';
+  if (m === 'fora_da_secullum') return 'Você ainda não aparece na Secullum da loja. Peça ao gerente para conferir o seu cadastro lá.';
+  return 'As suas batidas da Secullum não aparecem aqui.';
+}
 /** A resposta do "Ligar" (passo 1) e do "Escolher o banco" (passo 2). */
 export type PassoDaLigacao =
   | { estado: 'configurando'; passo: 'banco'; bancos: BancoDaSecullum[] }
@@ -126,10 +178,68 @@ export type EmpresaNoConsole = {
   chamadasNaHora: number;
   suspensa: boolean;
   tetoPorHora: number;
+  /** A situação como o console vê (a mesma das ações) e o que a gaveta oferece nela. */
+  situacao?: SituacaoDaAcao;
+  pausada?: boolean;
+  acoes?: AcaoDoConsole[];
 };
 export type PontoNoConsole = {
-  totais: { empresas: number; ligadas: number; precisamReligar: number; suspensas: number; configurando: number; desligadas: number; comFalha24h: number };
+  totais: { empresas: number; ligadas: number; precisamReligar: number; suspensas: number; configurando: number; desligadas: number; comFalha24h: number; pausadas?: number };
   empresas: EmpresaNoConsole[];
+};
+
+export type SituacaoDaAcao = 'lendo' | 'pausada' | 'suspensa' | 'precisa_religar' | 'configurando' | 'desligada';
+export type AcaoDoConsole = 'ler_agora' | 'pausar' | 'retomar' | 'tentar_de_novo';
+/** O caminho de cada ação em `POST /distribuicao/ponto-oficial/:tenantId/<caminho>`. */
+export const CAMINHO_DA_ACAO: Record<AcaoDoConsole, string> = {
+  ler_agora: 'ler-agora',
+  pausar: 'pausar',
+  retomar: 'retomar',
+  tentar_de_novo: 'tentar-de-novo',
+};
+export const ROTULO_DA_ACAO: Record<AcaoDoConsole, string> = {
+  ler_agora: 'Ler agora',
+  pausar: 'Pausar a leitura',
+  retomar: 'Retomar a leitura',
+  tentar_de_novo: 'Tentar de novo agora',
+};
+/** O corpo de cada ação: só os campos que a porta aceita (V158) — o motivo só no pausar. */
+export function corpoDaAcao(acao: AcaoDoConsole, c: { situacaoVista: string; motivo?: string }): { situacaoVista: string; motivo?: string } {
+  return acao === 'pausar' ? { situacaoVista: c.situacaoVista, motivo: (c.motivo ?? '').trim() } : { situacaoVista: c.situacaoVista };
+}
+/** `GET /distribuicao/ponto-oficial/:tenantId`: a gaveta de uma empresa (só contagens e a trilha, sem pessoa). */
+export type DetalheNoConsole = {
+  tenantId: string;
+  empresa: string;
+  situacao: SituacaoDaAcao;
+  estado: string;
+  recusas: number;
+  bancoNome: string | null;
+  ligadoEm: string | null;
+  desligadoEm: string | null;
+  cursor: string | null;
+  fonteLidaEm: string | null;
+  proximaLeitura: string | null;
+  proximaTentativa: string | null;
+  erroTipo: string | null;
+  erroTecnico: string | null;
+  erroEm: string | null;
+  recusadaDesde: string | null;
+  credencialGuardada: boolean;
+  pausadaEm: string | null;
+  pausaMotivo: string | null;
+  lojas: number;
+  pessoasNaSecullum: number;
+  pessoasCasadas: number;
+  ultimaLeitura: string | null;
+  falhas24h: number;
+  filaPendente: number;
+  desistiu7d: number;
+  chamadasNaHora: number;
+  tetoPorHora: number;
+  divergencias: { semCpf: number; cpfNaoAchado: number; soNaSecullum: number };
+  trilha: { em: string; texto: string }[];
+  acoes: AcaoDoConsole[];
 };
 
 // ── o tempo, no fuso da loja ─────────────────────────────────────────────────────────────────────────────────────────
@@ -281,7 +391,7 @@ export function filtrosDeHoje(p: Pick<PessoaDeHoje, 'situacao'>): FiltroDeHoje[]
   }
 }
 /** O selo de cada pessoa hoje. `horaDaLeitura` = "08:12" (a última leitura), para o "Sem leitura desde". */
-export function seloDeHoje(p: PessoaDeHoje, horaDaLeitura: string | null): { texto: string; tom: Tom } {
+export function seloDeHoje(p: PessoaDeHoje, horaDaLeitura: string | null, agora?: string | null): { texto: string; tom: Tom } {
   const ini = p.escala ? horaCurta(p.escala.inicio) : null;
   switch (p.situacao) {
     case 'bateu':
@@ -289,7 +399,7 @@ export function seloDeHoje(p: PessoaDeHoje, horaDaLeitura: string | null): { tex
     case 'atraso':
       return { texto: `Atrasou ${duracao(p.atrasoMin)}`, tom: 'aviso' };
     case 'nao_bateu':
-      return { texto: ini ? `Ainda não bateu · escala às ${ini}` : 'Ainda não bateu', tom: 'critico' };
+      { const ha = haQuantoTempo(p.esperadoEm, agora); return { texto: ini ? `Ainda não bateu${ha ? ` (${ha})` : ''} · escala às ${ini}` : 'Ainda não bateu', tom: 'critico' }; }
     case 'entra_mais_tarde':
       return { texto: ini ? `Entra às ${ini}` : 'Entra mais tarde', tom: 'neutro' };
     case 'sem_escala':
@@ -409,8 +519,9 @@ export const SELO_DA_PESSOA: Record<SituacaoDaPessoa | 'so_na_secullum', { texto
 };
 
 // ── o console da DMS ────────────────────────────────────────────────────────────────────────────────────────────────
-export type SituacaoNoConsole = 'emdia' | 'religar' | 'suspensa' | 'configurando' | 'desligada';
-export function situacaoNoConsole(e: Pick<EmpresaNoConsole, 'estado' | 'suspensa'>): SituacaoNoConsole {
+export type SituacaoNoConsole = 'emdia' | 'pausada' | 'religar' | 'suspensa' | 'configurando' | 'desligada';
+export function situacaoNoConsole(e: Pick<EmpresaNoConsole, 'estado' | 'suspensa' | 'pausada'>): SituacaoNoConsole {
+  if (e.pausada && e.estado !== 'desligado' && e.estado !== 'configurando') return 'pausada';
   if (e.estado === 'ligado') return 'emdia';
   if (e.estado === 'precisa_religar') return e.suspensa ? 'suspensa' : 'religar';
   if (e.estado === 'configurando') return 'configurando';
@@ -418,6 +529,7 @@ export function situacaoNoConsole(e: Pick<EmpresaNoConsole, 'estado' | 'suspensa
 }
 export const SELO_NO_CONSOLE: Record<SituacaoNoConsole, { texto: string; cor: 'ok' | 'aviso' | 'critico' | 'neutro' }> = {
   emdia: { texto: 'Em dia', cor: 'ok' },
+  pausada: { texto: 'Leitura pausada pela DMS', cor: 'aviso' },
   religar: { texto: 'Precisa religar', cor: 'aviso' },
   suspensa: { texto: 'Suspensa (3 recusas)', cor: 'critico' },
   configurando: { texto: 'Ligação pela metade', cor: 'neutro' },

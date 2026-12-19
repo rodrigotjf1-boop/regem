@@ -2,11 +2,22 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Button } from '@/components/ui/button';
-import { Gaveta } from '@/components/ui/sobreposto';
+import { Dialogo, Gaveta } from '@/components/ui/sobreposto';
 import { apiPontoOficial } from '@/lib/api-ponto-oficial';
 import { hojeNaLoja } from '@/lib/hoje-na-loja';
 import { soAMaisNova } from '@/lib/leitura-mais-nova';
-import { SELO_NO_CONSOLE, quandoFoi, quandoNaFrase, situacaoNoConsole, type EmpresaNoConsole, type PontoNoConsole, type SituacaoNoConsole } from '@/lib/ponto-oficial';
+import {
+  ROTULO_DA_ACAO,
+  SELO_NO_CONSOLE,
+  quandoFoi,
+  quandoNaFrase,
+  situacaoNoConsole,
+  type AcaoDoConsole,
+  type DetalheNoConsole,
+  type EmpresaNoConsole,
+  type PontoNoConsole,
+  type SituacaoNoConsole,
+} from '@/lib/ponto-oficial';
 
 // Console da distribuição → aba "Ponto oficial" (protótipo `mockups/regem-ponto-secullum.html`, aba "Console da DMS"; PS-10):
 // cada empresa que ligou a Secullum, com a situação técnica da ligação — a última leitura boa, o erro técnico (o servidor já
@@ -24,6 +35,7 @@ const COR: Record<'ok' | 'aviso' | 'critico' | 'neutro', string> = {
 };
 const SITUACOES: { k: SituacaoNoConsole | 'falha'; rotulo: string }[] = [
   { k: 'emdia', rotulo: 'Em dia' },
+  { k: 'pausada', rotulo: 'Pausadas' },
   { k: 'religar', rotulo: 'Precisa religar' },
   { k: 'suspensa', rotulo: 'Suspensas' },
   { k: 'configurando', rotulo: 'Ligação pela metade' },
@@ -59,21 +71,94 @@ function Pares({ titulo, pares }: { titulo: string; pares: [string, string][] })
   );
 }
 
-function GavetaDaLigacao({ e, hoje, aoFechar }: { e: EmpresaNoConsole; hoje: string; aoFechar: () => void }) {
+function GavetaDaLigacao({ e, hoje, aoFechar, aoMudar }: { e: EmpresaNoConsole; hoje: string; aoFechar: () => void; aoMudar: () => void }) {
   const q = (iso: string | null) => (iso ? quandoFoi(iso, hoje) : '—');
   const desligada = e.estado === 'desligado';
+  // A gaveta lê o detalhe da empresa (os blocos, as divergências e a trilha — sem pessoa) e age pela situação que MOSTROU.
+  const [det, setDet] = useState<DetalheNoConsole | null>(null);
+  const [erroDet, setErroDet] = useState('');
+  const [agindo, setAgindo] = useState<AcaoDoConsole | null>(null);
+  const [aviso, setAviso] = useState<{ texto: string; erro: boolean } | null>(null);
+  const [pausar, setPausar] = useState(false);
+  const [motivo, setMotivo] = useState('');
+  const pedido = useRef(0);
+  const ler = useCallback(async () => {
+    const meu = ++pedido.current;
+    setErroDet('');
+    try {
+      const d = await apiPontoOficial.consoleDetalhe(e.tenantId);
+      if (meu === pedido.current) setDet(d);
+    } catch (x) {
+      if (meu === pedido.current) setErroDet(x instanceof Error ? x.message : 'Não deu para ler a ligação.');
+    }
+  }, [e.tenantId]);
+  useEffect(() => {
+    void ler();
+  }, [ler]);
+  async function agir(acao: AcaoDoConsole) {
+    if (!det) return;
+    setAgindo(acao);
+    setAviso(null);
+    try {
+      const r = await apiPontoOficial.consoleAgir(e.tenantId, acao, { situacaoVista: det.situacao, ...(acao === 'pausar' ? { motivo } : {}) });
+      setAviso({ texto: r.jaEstava ? 'Já estava assim. Nada mudou.' : TEXTO_DEPOIS[acao], erro: false });
+      setPausar(false);
+      setMotivo('');
+      aoMudar();
+    } catch (x) {
+      setAviso({ texto: x instanceof Error ? x.message : 'Não deu para fazer agora.', erro: true });
+    } finally {
+      setAgindo(null);
+      void ler();
+    }
+  }
+  const rodape = (
+    <>
+      {(det?.acoes ?? []).map((a) => (
+        <Button
+          key={a}
+          type="button"
+          variant={a === 'pausar' ? 'outline' : 'default'}
+          className={a === 'pausar' ? 'hover:border-destructive hover:bg-destructive/10' : undefined}
+          disabled={!!agindo}
+          onClick={() => (a === 'pausar' ? setPausar(true) : void agir(a))}
+        >
+          {agindo === a ? 'Pedindo…' : ROTULO_DA_ACAO[a]}
+        </Button>
+      ))}
+      <Button type="button" variant="outline" onClick={aoFechar}>
+        Fechar
+      </Button>
+    </>
+  );
   return (
-    <Gaveta titulo={e.empresa} aoFechar={aoFechar} rodape={<Button type="button" variant="outline" onClick={aoFechar}>Fechar</Button>} media fecharNoFundo>
+    <Gaveta titulo={e.empresa} aoFechar={aoFechar} rodape={rodape} media fecharNoFundo>
       <div className="space-y-4">
         <p className="text-sm text-secondary-foreground">
           {SELO_NO_CONSOLE[situacaoNoConsole(e)].texto} · {e.lojas} {e.lojas === 1 ? 'loja' : 'lojas'} · {e.pessoas} {e.pessoas === 1 ? 'pessoa' : 'pessoas'} na Secullum
         </p>
+        {aviso && (
+          <p role={aviso.erro ? 'alert' : 'status'} className={`text-sm ${aviso.erro ? 'text-destructive' : 'text-ok'}`}>
+            {aviso.texto}
+          </p>
+        )}
+        {erroDet && (
+          <div role="alert" className="flex flex-wrap items-center gap-2 text-sm text-destructive">
+            {erroDet}
+            <Button type="button" variant="outline" onClick={() => void ler()}>
+              Tentar de novo
+            </Button>
+          </div>
+        )}
+        {det?.pausadaEm && (
+          <Pares titulo="A pausa" pares={[['Pausada', q(det.pausadaEm)], ['Motivo', det.pausaMotivo ?? '—']]} />
+        )}
         <Pares
           titulo="A ligação"
           pares={[
-            ['Banco da Secullum', e.bancoId ? `nº ${e.bancoId}` : 'Ainda não escolhido'],
+            ['Banco da Secullum', det?.bancoNome ?? (e.bancoId ? `nº ${e.bancoId}` : 'Ainda não escolhido')],
             ['Lojas com o ponto oficial', String(e.lojas)],
-            ['Pessoas na Secullum', String(e.pessoas)],
+            ['Pessoas', det ? `${det.pessoasCasadas} de ${det.pessoasNaSecullum} casadas pelo CPF` : String(e.pessoas)],
             ['Ligada', q(e.ligadoEm)],
             ...(desligada ? ([['Desligada', q(e.desligadoEm)]] as [string, string][]) : []),
           ]}
@@ -114,10 +199,78 @@ function GavetaDaLigacao({ e, hoje, aoFechar }: { e: EmpresaNoConsole; hoje: str
             ]}
           />
         )}
+        {det && (
+          <Pares
+            titulo="As divergências (só contagens)"
+            pares={[
+              ['Pessoa do Regem sem CPF', String(det.divergencias.semCpf)],
+              ['CPF do Regem não achado na Secullum', String(det.divergencias.cpfNaoAchado)],
+              ['Pessoa só na Secullum', String(det.divergencias.soNaSecullum)],
+            ]}
+          />
+        )}
+        {det && (
+          <section className="space-y-2">
+            <h3 className="font-display text-base font-bold">O que aconteceu</h3>
+            {det.trilha.length ? (
+              <ul className="space-y-1.5">
+                {det.trilha.map((t, i) => (
+                  <li key={`${t.em}-${i}`} className="break-words border-l-2 border-border pl-2.5 text-sm">
+                    <span className="font-mono text-xs text-secondary-foreground">{q(t.em)}</span> · {t.texto}
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <p className="text-sm text-secondary-foreground">Nada registrado ainda.</p>
+            )}
+          </section>
+        )}
       </div>
+      {pausar && (
+        <Dialogo
+          titulo={`Pausar a leitura de ${e.empresa}?`}
+          aoFechar={() => setPausar(false)}
+          rodape={
+            <>
+              <Button type="button" variant="outline" onClick={() => setPausar(false)}>
+                Cancelar
+              </Button>
+              <Button type="button" disabled={!motivo.trim() || !!agindo} onClick={() => void agir('pausar')}>
+                {agindo === 'pausar' ? 'Pausando…' : 'Pausar a leitura'}
+              </Button>
+            </>
+          }
+        >
+          <div className="space-y-3">
+            <p className="text-sm">
+              O Regem para de ler o ponto desta empresa até alguém da DMS retomar. A loja continua vendo o último ponto lido, com a hora
+              dele. Nada se apaga.
+            </p>
+            <label htmlFor="pausar-motivo" className="block text-sm font-bold">
+              Motivo (obrigatório)
+            </label>
+            <textarea
+              id="pausar-motivo"
+              rows={3}
+              maxLength={300}
+              value={motivo}
+              onChange={(x) => setMotivo(x.target.value)}
+              className="w-full rounded-md border border-input bg-background px-3 py-2 text-sm"
+            />
+            <p className="text-xs text-secondary-foreground">Fica na auditoria da DMS.</p>
+          </div>
+        </Dialogo>
+      )}
     </Gaveta>
   );
 }
+
+const TEXTO_DEPOIS: Record<AcaoDoConsole, string> = {
+  ler_agora: 'Leitura pedida. Ela entra na fila e respeita o limite da Secullum.',
+  pausar: 'Leitura pausada. A auditoria guardou o motivo.',
+  retomar: 'Leitura retomada. A próxima volta lê.',
+  tentar_de_novo: 'Uma tentativa pedida. Se a Secullum recusar de novo, a leitura continua suspensa.',
+};
 
 export function PontoOficialNoConsole() {
   const [dados, setDados] = useState<PontoNoConsole | null>(null);
@@ -323,7 +476,7 @@ export function PontoOficialNoConsole() {
         </>
       )}
 
-      {aberta && hoje && <GavetaDaLigacao e={aberta} hoje={hoje} aoFechar={() => setAberta(null)} />}
+      {aberta && hoje && <GavetaDaLigacao e={aberta} hoje={hoje} aoFechar={() => setAberta(null)} aoMudar={() => carregar()} />}
     </section>
   );
 }

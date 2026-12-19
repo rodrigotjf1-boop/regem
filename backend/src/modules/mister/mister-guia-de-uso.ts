@@ -1419,6 +1419,7 @@ export const GUIA_DE_USO: SecaoDoGuia[] = [
       'O Regem confere com a Secullum e volta a ler sozinho; o ponto que faltou chega na leitura seguinte.',
     ],
     botoes: ['Ponto oficial · Secullum', 'Religar', 'Conferir e religar'],
+    imagem: ['o item "Gerenciamento de ponto" no menu', 'o cartão "Ponto oficial · Secullum"', 'o botão "Religar"'],
     notas: [
       'Só o presidente religa. A senha é digitada uma vez e nunca volta para a tela.',
       'Com a Secullum ligada, o cartão aparece mesmo sem o módulo do terminal de ponto.',
