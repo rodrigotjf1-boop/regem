@@ -9,7 +9,7 @@
     "start": "nest start",
     "start:dev": "nest start --watch",
     "start:prod": "node dist/main.js",
-    "test": "jest",
+    "test": "node --experimental-vm-modules --disable-warning=ExperimentalWarning node_modules/jest/bin/jest.js",
     "openapi": "node scripts/gen-openapi.js",
     "impressora:fake": "node edge/impressora-fake.mjs",
     "impressao:worker": "node edge/impressao-daemon.mjs"

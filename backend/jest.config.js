@@ -1,4 +1,19 @@
 /** Jest — testes unitários das regras de negócio (mockando o Drizzle quando preciso). */
+
+// O pdfkit 0.20+ e as peças dele (fontkit 3, @noble 2, png-js 3…) são só ESM. O jest só as carrega por `require` quando
+// o Node tem o `vm.SourceTextModule` com o `hasAsyncGraph`: Node 24.9 ou maior E a opção `--experimental-vm-modules`,
+// que o `npm test` liga. Rodado de outro jeito (`npx jest`, Node 22), toda suíte que chega ao pdfkit cairia com
+// "Must use import to load ES Module"; aqui a recusa é uma só, logo no início, e diz como rodar.
+const vm = require('node:vm');
+if (typeof vm.SourceTextModule?.prototype?.hasAsyncGraph !== 'function') {
+  throw new Error(
+    `Os testes do backend rodam pelo npm test, no Node 24.9 ou maior (este é o ${process.version}):\n` +
+      '  npm test -- src/common            (uma pasta ou um arquivo)\n' +
+      '  npm test -- --runInBand <spec>    (as opções do jest vão depois do --)\n' +
+      'O npm test liga o --experimental-vm-modules, que o jest precisa para carregar as peças só ESM do pdfkit.',
+  );
+}
+
 module.exports = {
   moduleFileExtensions: ['js', 'json', 'ts'],
   rootDir: 'src',

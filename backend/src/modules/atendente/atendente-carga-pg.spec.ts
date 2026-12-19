@@ -21,7 +21,7 @@ import { Pool } from 'pg';
 // Variáveis: CARGA_CLIENTES (60), CARGA_JANELA_S (120 — em quantos segundos os clientes chegam), CARGA_ATRASO_MS (60 por
 // sentido ≈ Boston ↔ São Paulo; 1 ≈ a API em São Paulo; 0 = sem o proxy), CARGA_SAIDA (onde gravar o relatório em JSON).
 // Banco: vazio, montado como o da NUVEM (`DATABASE_URL=<banco> node scripts/apply-all-local.mjs`, sem EDGE_MODE).
-// Ex.: TEST_PG_URL=<banco> CARGA_ATENDENTE=1 CARGA_CLIENTES=60 npx jest src/modules/atendente/atendente-carga-pg.spec.ts --runInBand --forceExit
+// Ex.: TEST_PG_URL=<banco> CARGA_ATENDENTE=1 CARGA_CLIENTES=60 npm test -- src/modules/atendente/atendente-carga-pg.spec.ts --runInBand --forceExit
 const URL_PG = process.env.TEST_PG_URL;
 const LIGADA = !!URL_PG && process.env.CARGA_ATENDENTE === '1';
 const descrever = LIGADA ? describe : describe.skip;
