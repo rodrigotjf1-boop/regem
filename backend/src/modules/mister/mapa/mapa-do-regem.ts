@@ -256,6 +256,8 @@ export const MAPA_DO_REGEM: readonly FuncaoDoMapa[] = [
   { rota: 'GET /api/v1/ponto-oficial/hoje', marca: 'le', frase: 'ponto oficial (Secullum): quem bateu, atrasou, ainda não bateu ou está de folga hoje', pessoal: true },
   { rota: 'GET /api/v1/ponto-oficial/mes', marca: 'le', frase: 'ponto oficial (Secullum): as horas do mês pelo cálculo da Secullum, os atrasos e as faltas', pessoal: true },
   { rota: 'GET /api/v1/ponto-oficial/pessoas', marca: 'tela', frase: 'ponto oficial (Secullum): quem está ligado pelo CPF (mascarado)' },
+  { rota: 'GET /api/v1/ponto-oficial/marcacoes-nao-gravadas', marca: 'le', frase: 'ponto oficial (Secullum): as marcações do terminal do Regem feitas sem internet depois da ligação, que não foram gravadas', pessoal: true },
+  { rota: 'GET /api/v1/ponto/situacao', marca: 'le', frase: 'ponto: se a loja bate o ponto na Secullum (o terminal do Regem não marca nela) e as marcações da pessoa que não foram gravadas', pessoal: true },
   { rota: 'GET /api/v1/ponto-oficial/ligacao/lojas', marca: 'tela', frase: 'ponto oficial (Secullum): as lojas com a empresa da Secullum pelo CNPJ e o tipo do relógio' },
   { rota: 'POST /api/v1/ponto-oficial/ligacao', marca: 'tela', frase: 'ponto oficial (Secullum): ligar com o usuário da Secullum (só o presidente)' },
   { rota: 'POST /api/v1/ponto-oficial/ligacao/banco', marca: 'tela', frase: 'ponto oficial (Secullum): escolher o banco do Ponto Web' },

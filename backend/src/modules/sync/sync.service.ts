@@ -36,6 +36,12 @@ import { refazerCustoDasCorrecoesQueSubiram } from '../../common/custo-refeito';
 import { travarInsumos } from '../../common/trava-do-insumo';
 import { LoteSyncDto } from './dto/push.dto';
 import { assinarSync, ehSeqDoEnvioRapido } from './sync-sig';
+import {
+  CODIGO_PONTO_NA_SECULLUM,
+  desvioDoEnvioMs,
+  gravarMarcacoesRecusadas,
+  separarMarcacoesDaSecullum,
+} from '../../common/ponto-na-secullum';
 import type { SyncCtxData } from './sync-token.guard';
 
 /** As situações com desfecho da ordem de produção — as `ENCERRADAS` do `OrdemProducaoService` (o ordem-encerrada.spec
@@ -687,13 +693,19 @@ export class SyncService {
         ? sql`(t.id is not null and t.${sql.identifier(coluna)} = date_trunc('milliseconds', t.${sql.identifier(coluna)})
                and t.${sql.identifier(coluna)} = date_trunc('milliseconds', x.v))`
         : sql`false`;
+    // PS-4 (parte 2 do ponto oficial): a marcação de ponto RECUSADA no envio (a loja bate o ponto na Secullum) foi entregue e
+    // decidida — está em `ponto_marcacao_recusada`, não em `ponto_marcacao`: não falta (o reenvio seria recusado de novo).
+    const recusadaNoEnvio =
+      tabela === 'ponto_marcacao' && (await this.colunasDe('ponto_marcacao_recusada')).has('id')
+        ? sql` and not exists (select 1 from ponto_marcacao_recusada pr where pr.tenant_id = ${tenantId} and pr.id = x.id)`
+        : sql``;
     const r: any = await this.db.execute(sql`
       select x.id::text as id, ${cortada} as cortada
         from (values ${valores}) as x(id, v)
         left join ${t} t on t.id = x.id and t.tenant_id = ${tenantId}
        where (t.id is null
               and not exists (select 1 from sync_exclusao e
-                               where e.tenant_id = ${tenantId} and e.tabela = ${tabela} and e.registro_id = x.id))${maisVelha}`);
+                               where e.tenant_id = ${tenantId} and e.tabela = ${tabela} and e.registro_id = x.id)${recusadaNoEnvio})${maisVelha}`);
     const linhasDaConferencia: any[] = r.rows ?? r;
     const faltam = linhasDaConferencia.map((x: any) => String(x.id));
     const cortadas = linhasDaConferencia.filter((x: any) => x.cortada === true).map((x: any) => String(x.id));
@@ -1260,7 +1272,9 @@ export class SyncService {
     const tenantId = ctx.tenantId;
     // `pendentes` (CAR-F-03 da revisão de 25/11/2026): os ids recusados porque o PAI ainda não chegou (23503). O servidor da loja
     // os guarda e reenvia depois — antes o cursor da tabela andava e a linha (o pagamento de um pedido dividido) nunca mais subia.
-    const resultado: Record<string, { aplicadas: number; ignoradas: number; pendentes?: string[] }> = {};
+    // `recusadas` + `codigo` (PS-4, parte 2 do ponto oficial): as marcações de ponto feitas no terminal do Regem depois de a loja
+    // passar a bater o ponto na Secullum — não entram em `ponto_marcacao`; ficam em `ponto_marcacao_recusada` com o motivo.
+    const resultado: Record<string, { aplicadas: number; ignoradas: number; pendentes?: string[]; recusadas?: number; codigo?: string }> = {};
 
     // Cada lote em sublotes com as MESMAS colunas (ERR-126): as colunas do INSERT saem da 1ª linha e, numa linha sem uma
     // delas, o valor sumia do SQL (`values ($1, , $2)`) — o lote inteiro caía com erro de sintaxe e voltava a cada ciclo.
@@ -1330,6 +1344,26 @@ export class SyncService {
           const antes = linhas.length;
           linhas = linhas.filter((l: any) => !apagadas.has(String(l.id)));
           ignoradas += antes - linhas.length;
+        }
+      }
+
+      // PS-4 (parte 2 do ponto oficial): a marcação feita no terminal do Regem SEM INTERNET depois de a loja passar a bater o
+      // ponto na Secullum — a hora do aparelho corrigida pela hora daqui (o desvio pela hora da assinatura do envio) dentro de um
+      // período da loja (`secullum_loja_periodo`) — não entra no ponto: fica em `ponto_marcacao_recusada` com o motivo (nunca
+      // some calada) e a loja recebe `recusadas` e o código. A feita antes da ligação entra como sempre.
+      let recusadasNaSecullum = 0;
+      if (lote.tabela === 'ponto_marcacao' && linhas.length) {
+        // A hora da assinatura só vale conferida (com a assinatura e a sequência); o envio sem assinatura (tolerado) = sem desvio.
+        const desvio = assin.sig && assin.seq ? desvioDoEnvioMs(assin.ts) : 0;
+        const sep = await separarMarcacoesDaSecullum(this.db, tenantId, linhas, desvio);
+        if (sep.recusadas.length) {
+          await gravarMarcacoesRecusadas(this.db, tenantId, sep.recusadas, desvio);
+          recusadasNaSecullum = sep.recusadas.length;
+          ignoradas += recusadasNaSecullum;
+          linhas = sep.aceitas;
+          this.logger.warn(
+            `push ponto_marcacao: ${recusadasNaSecullum} marcação(ões) recusada(s) — a loja bate o ponto na Secullum (${CODIGO_PONTO_NA_SECULLUM}); guardada(s) em ponto_marcacao_recusada`,
+          );
         }
       }
 
@@ -1737,10 +1771,12 @@ export class SyncService {
       // Soma: a mesma tabela pode vir em mais de um sublote (ou em dois lotes).
       const ja = resultado[lote.tabela];
       const todasPendentes = [...(ja?.pendentes ?? []), ...pendentes];
+      const todasRecusadas = (ja?.recusadas ?? 0) + recusadasNaSecullum;
       resultado[lote.tabela] = {
         aplicadas: (ja?.aplicadas ?? 0) + aplicadas,
         ignoradas: (ja?.ignoradas ?? 0) + ignoradas,
         ...(todasPendentes.length ? { pendentes: todasPendentes } : {}),
+        ...(todasRecusadas ? { recusadas: todasRecusadas, codigo: CODIGO_PONTO_NA_SECULLUM } : {}),
       };
     }
 

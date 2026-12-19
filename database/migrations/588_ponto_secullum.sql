@@ -25,6 +25,15 @@
 -- secullum_chamada — as chamadas ao Calcular da última hora de cada banco: o teto de 100 por hora (manual da Secullum) é
 --   reservado ANTES da chamada, sob a trava do banco (V98).
 --
+-- PARTE 2 (PS-4 e PS-5, aprovadas pelo dono em 19/12/2026 com o protótipo; plano § 15):
+-- secullum_loja_periodo — cada período em que uma loja teve o ponto oficial ligado (de quando ligou a quando saiu; aberto =
+--   ligada agora): a nuvem recusa a marcação do terminal do Regem que chega pelo sincronismo feita DENTRO de um período (a hora
+--   do aparelho corrigida pela hora do servidor). Um período aberto por loja (índice único).
+-- ponto_marcacao_recusada — a marcação do terminal do Regem feita sem internet DEPOIS da ligação, recusada quando chegou à
+--   nuvem: guardada inteira (sem a foto) com o motivo, nunca some calada (V37, V147). O id é o da marcação na loja: o reenvio
+--   não duplica, e a conferência do envio por id a conta como entregue. A marca "ponto oficial nesta loja" que DESCE para o
+--   servidor da loja não está aqui: é a linha `modulo = 'ponto_oficial'` de `modulo_ativacao` (já desce; a 588 é só da nuvem).
+--
 -- ⚠️ SÓ NUVEM: o servidor da loja pula o arquivo; as tabelas entram em SO_NUVEM no `sync-daemon`. Idempotente; nada que apague
 -- objeto (LIC-171).
 set local lock_timeout = '5s';
@@ -243,17 +252,66 @@ create index if not exists ix_secullum_chamada_banco on secullum_chamada (banco_
 alter table secullum_chamada enable row level security;
 comment on table secullum_chamada is 'Ponto oficial (mig 588): as chamadas ao Calcular da última hora de cada banco (o teto de 100 por hora, reservado antes) — só nuvem';
 
+-- ── Parte 2 (PS-4 e PS-5) ──
+create table if not exists secullum_loja_periodo (
+  id                       bigserial primary key,
+  tenant_id                uuid not null references empresa(id) on delete cascade,
+  unidade_id               uuid not null references unidade(id) on delete cascade,
+  de                       timestamptz not null,
+  ate                      timestamptz,
+  aberto_por               uuid,
+  fechado_por              uuid,
+  -- PS-5: a escolha do presidente quando a loja saiu (true = o terminal do Regem volta a marcar; false = continua sem marcar).
+  terminal_volta_a_marcar  boolean,
+  criado_em                timestamptz not null default clock_timestamp(),
+  constraint ck_secullum_loja_periodo_ate check (ate is null or ate >= de)
+);
+-- Um período aberto por loja: ligar de novo uma loja já ligada não abre outro.
+create unique index if not exists uq_secullum_loja_periodo_aberto on secullum_loja_periodo (tenant_id, unidade_id) where ate is null;
+-- O envio confere os períodos das lojas do lote (a empresa e a loja na frente).
+create index if not exists ix_secullum_loja_periodo_loja on secullum_loja_periodo (tenant_id, unidade_id, de);
+alter table secullum_loja_periodo enable row level security;
+comment on table secullum_loja_periodo is 'Ponto oficial (mig 588, parte 2): os períodos em que cada loja teve o ponto oficial ligado (aberto = ligada agora) — a régua da marcação recusada no envio — só nuvem';
+
+create table if not exists ponto_marcacao_recusada (
+  id                    uuid primary key,
+  tenant_id             uuid not null references empresa(id) on delete cascade,
+  unidade_id            uuid,
+  colaborador_id        uuid,
+  equipamento_id        uuid,
+  nsr                   bigint,
+  tipo                  text not null,
+  marcado_em            timestamptz not null,
+  marcado_em_corrigido  timestamptz not null,
+  desvio_ms             int not null default 0,
+  origem                text,
+  registrado_por_id     uuid,
+  hash                  text,
+  motivo                text not null default 'ponto_na_secullum',
+  periodo_de            timestamptz,
+  recusada_em           timestamptz not null default clock_timestamp(),
+  constraint ck_ponto_marcacao_recusada_motivo check (motivo in ('ponto_na_secullum')),
+  constraint ck_ponto_marcacao_recusada_tipo check (char_length(tipo) between 1 and 30)
+);
+-- A pessoa (o "Meu ponto" e o terminal) e a loja (Gerenciamento de ponto), das mais novas para as mais velhas.
+create index if not exists ix_ponto_marcacao_recusada_pessoa on ponto_marcacao_recusada (tenant_id, colaborador_id, marcado_em desc);
+create index if not exists ix_ponto_marcacao_recusada_loja on ponto_marcacao_recusada (tenant_id, unidade_id, marcado_em desc);
+alter table ponto_marcacao_recusada enable row level security;
+comment on table ponto_marcacao_recusada is 'Ponto oficial (mig 588, parte 2): a marcação do terminal do Regem feita sem internet depois da ligação, recusada quando chegou (PONTO_NA_SECULLUM) — nunca some calada — só nuvem';
+
 -- ===== Conferência (no mesmo Run): sem erro, e as linhas do fim com ok = true =====
 do $$
 begin
   if (select count(*) from unnest(array['secullum_ligacao', 'secullum_loja', 'secullum_pessoa', 'secullum_marcacao', 'secullum_cartao',
-        'secullum_cartao_lido', 'secullum_leitura', 'secullum_calculo', 'secullum_calculo_fila', 'secullum_chamada']) as t(nome)
-        where to_regclass(t.nome) is not null) <> 10 then
+        'secullum_cartao_lido', 'secullum_leitura', 'secullum_calculo', 'secullum_calculo_fila', 'secullum_chamada',
+        'secullum_loja_periodo', 'ponto_marcacao_recusada']) as t(nome)
+        where to_regclass(t.nome) is not null) <> 12 then
     raise exception 'mig 588: falta tabela nova';
   end if;
   if (select count(*) from pg_class where oid in (to_regclass('secullum_ligacao'), to_regclass('secullum_loja'), to_regclass('secullum_pessoa'),
         to_regclass('secullum_marcacao'), to_regclass('secullum_cartao'), to_regclass('secullum_cartao_lido'), to_regclass('secullum_leitura'),
-        to_regclass('secullum_calculo'), to_regclass('secullum_calculo_fila'), to_regclass('secullum_chamada')) and relrowsecurity) <> 10 then
+        to_regclass('secullum_calculo'), to_regclass('secullum_calculo_fila'), to_regclass('secullum_chamada'),
+        to_regclass('secullum_loja_periodo'), to_regclass('ponto_marcacao_recusada')) and relrowsecurity) <> 12 then
     raise exception 'mig 588: a RLS de uma tabela nova não está ligada';
   end if;
   if (select count(*) from pg_constraint where conrelid = to_regclass('secullum_ligacao') and contype = 'c') <> 6 then
@@ -261,21 +319,27 @@ begin
   end if;
   if (select count(*) from pg_indexes where schemaname = current_schema()
         and indexname in ('uq_secullum_calculo_fila_pendente', 'ix_secullum_calculo_fila_vez', 'ix_secullum_chamada_banco',
-                          'ix_secullum_marcacao_dia', 'ix_secullum_pessoa_cpf', 'ix_secullum_ligacao_proxima', 'ix_secullum_leitura_empresa')) <> 7 then
+                          'ix_secullum_marcacao_dia', 'ix_secullum_pessoa_cpf', 'ix_secullum_ligacao_proxima', 'ix_secullum_leitura_empresa',
+                          'uq_secullum_loja_periodo_aberto', 'ix_secullum_loja_periodo_loja', 'ix_ponto_marcacao_recusada_pessoa',
+                          'ix_ponto_marcacao_recusada_loja')) <> 11 then
     raise exception 'mig 588: faltam os índices do ponto oficial';
   end if;
 end $$;
 
-select 'dez tabelas do ponto oficial com RLS' as objeto,
+select 'doze tabelas do ponto oficial com RLS' as objeto,
        (select count(*) from pg_class where oid in (to_regclass('secullum_ligacao'), to_regclass('secullum_loja'), to_regclass('secullum_pessoa'),
          to_regclass('secullum_marcacao'), to_regclass('secullum_cartao'), to_regclass('secullum_cartao_lido'), to_regclass('secullum_leitura'),
-         to_regclass('secullum_calculo'), to_regclass('secullum_calculo_fila'), to_regclass('secullum_chamada')) and relrowsecurity) = 10 as ok
+         to_regclass('secullum_calculo'), to_regclass('secullum_calculo_fila'), to_regclass('secullum_chamada'),
+         to_regclass('secullum_loja_periodo'), to_regclass('ponto_marcacao_recusada')) and relrowsecurity) = 12 as ok
 union all
 select 'regras de secullum_ligacao (6)',
        (select count(*) from pg_constraint where conrelid = to_regclass('secullum_ligacao') and contype = 'c') = 6
 union all
 select 'uma pendência de cálculo por pessoa e mês',
        (select count(*) from pg_indexes where schemaname = current_schema() and indexname = 'uq_secullum_calculo_fila_pendente') = 1
+union all
+select 'um período aberto por loja (parte 2)',
+       (select count(*) from pg_indexes where schemaname = current_schema() and indexname = 'uq_secullum_loja_periodo_aberto') = 1
 union all
 select 'a ligação nasce configurando, com o cursor no zero',
        (select column_default from information_schema.columns where table_schema = current_schema()

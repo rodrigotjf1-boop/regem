@@ -4343,6 +4343,11 @@ const SO_NUVEM = new Set([
   'secullum_calculo',
   'secullum_calculo_fila',
   'secullum_chamada',
+  // A parte 2 (PS-4 e PS-5, a mesma 588): os períodos em que cada loja teve o ponto oficial ligado e a marcação do terminal
+  // feita sem internet depois da ligação, recusada quando chegou à nuvem. Só a nuvem grava e lê; a marca que DESCE para a loja
+  // é a linha `ponto_oficial` de `modulo_ativacao` (já classificada em VOLTA_DA_NUVEM).
+  'secullum_loja_periodo',
+  'ponto_marcacao_recusada',
 ]);
 
 // LEGADO SEM USO: tabelas criadas nas migrations de fundação (002/003) para recursos que

@@ -14,6 +14,7 @@ import { sql } from 'drizzle-orm';
 import { DRIZZLE, DrizzleDB } from '../../db/drizzle.module';
 import { chaveSegredosDisponivel } from '../../common/cifra-segredo';
 import { exigirBooleano } from '../../common/exigir';
+import { MARCA_DO_PONTO_OFICIAL } from '../../common/ponto-na-secullum';
 import type { AuthUser } from '../../auth/auth-user';
 import { AuditoriaService } from '../auditoria/auditoria.service';
 import { abrirCredencial, abrirToken, cifrarCredencial, cifrarToken, CredencialQueNaoAbre } from './credencial';
@@ -220,23 +221,108 @@ export class PontoOficialLigacaoService {
   }
 
   /**
-   * "Ligar o ponto oficial" (o passo 3) e a troca das lojas depois: `{ lojas: [{ unidadeId, usar, tipoRelogio }], ciente }`. O CNPJ
-   * de cada loja marcada casa com uma empresa da Secullum AQUI (a tela só mostra); a loja que passa a usar pede o `ciente` (o
-   * terminal do Regem para de marcar nela — PS-4, na parte 2). A empresa da Secullum nova na leitura relê as batidas do começo
-   * (o cursor volta a zero; a cópia é por Id, nada dobra) e para a volta em curso.
+   * PS-4: as lojas que PASSAM a bater o ponto na Secullum — abre o período de cada uma (`secullum_loja_periodo`, a régua da
+   * marcação que chega depois pelo sincronismo) e grava a marca `ponto_oficial` ligada (`modulo_ativacao`, que DESCE para o
+   * servidor da loja: o terminal e o "Meu ponto" param também sem internet). Na transação da ligação; `now()` = o `ligada_em`.
+   */
+  private async entrarNaSecullum(tx: any, user: QuemPede, lojas: string[]): Promise<void> {
+    if (!lojas.length) return;
+    const ids = sql`${`{${lojas.join(',')}}`}::uuid[]`;
+    await tx.execute(sql`
+      insert into secullum_loja_periodo (tenant_id, unidade_id, de, aberto_por)
+      select ${user.tenantId}::uuid, u, now(), ${user.colaboradorId}::uuid from unnest(${ids}) as u
+      on conflict (tenant_id, unidade_id) where ate is null do nothing`);
+    await tx.execute(sql`
+      insert into modulo_ativacao (tenant_id, unidade_id, modulo, ativo, updated_at)
+      select ${user.tenantId}::uuid, u, ${MARCA_DO_PONTO_OFICIAL}, true, now() from unnest(${ids}) as u
+      on conflict (tenant_id, unidade_id, modulo) where unidade_id is not null do update set ativo = true, updated_at = now()`);
+  }
+
+  /**
+   * PS-5: as lojas que SAEM da Secullum (desligar, ou desmarcar a loja) — fecha o período com a escolha do presidente e:
+   *  • "volta a marcar" (`true`): a marca sai; o terminal e o "Meu ponto" voltam a marcar (o terminal segue o módulo Terminal de
+   *    Ponto como estava);
+   *  • "continua sem marcar" (`false`, o recomendado): a marca fica DESLIGADA (o ponto do Regem não marca: 409
+   *    `PONTO_DO_REGEM_DESLIGADO`) e o Terminal de Ponto é desligado nessas lojas, para o presidente religar pelo caminho que já
+   *    existe — Visão C&O › Módulos do produto (`ModuloService.setar` tira a marca). Com UMA loja na empresa a tela de módulos só
+   *    mostra a rede: o desligado vai na rede (e a exceção da loja sai, senão o "ligar" da rede não valeria).
+   */
+  private async sairDaSecullum(
+    tx: any,
+    user: QuemPede,
+    lojas: Array<{ unidadeId: string; volta: boolean }>,
+  ): Promise<{ voltam: string[]; continuamSemMarcar: string[]; terminalDesligadoNa: 'rede' | 'lojas' | null }> {
+    const voltam = lojas.filter((l) => l.volta).map((l) => l.unidadeId);
+    const continuamSemMarcar = lojas.filter((l) => !l.volta).map((l) => l.unidadeId);
+    if (!lojas.length) return { voltam, continuamSemMarcar, terminalDesligadoNa: null };
+    await tx.execute(sql`
+      update secullum_loja_periodo p
+         set ate = greatest(now(), p.de), fechado_por = ${user.colaboradorId}::uuid, terminal_volta_a_marcar = x.volta
+        from jsonb_to_recordset(${JSON.stringify(lojas.map((l) => ({ u: l.unidadeId, volta: l.volta })))}::jsonb) as x(u uuid, volta boolean)
+       where p.tenant_id = ${user.tenantId}::uuid and p.unidade_id = x.u and p.ate is null`);
+    if (voltam.length)
+      await tx.execute(sql`
+        delete from modulo_ativacao
+         where tenant_id = ${user.tenantId}::uuid and modulo = ${MARCA_DO_PONTO_OFICIAL} and unidade_id = any(${`{${voltam.join(',')}}`}::uuid[])`);
+    if (!continuamSemMarcar.length) return { voltam, continuamSemMarcar, terminalDesligadoNa: null };
+    const ids = sql`${`{${continuamSemMarcar.join(',')}}`}::uuid[]`;
+    await tx.execute(sql`
+      insert into modulo_ativacao (tenant_id, unidade_id, modulo, ativo, updated_at)
+      select ${user.tenantId}::uuid, u, ${MARCA_DO_PONTO_OFICIAL}, false, now() from unnest(${ids}) as u
+      on conflict (tenant_id, unidade_id, modulo) where unidade_id is not null do update set ativo = false, updated_at = now()`);
+    const [{ n }] = linhas(
+      await tx.execute(sql`select count(*)::int as n from unidade where tenant_id = ${user.tenantId}::uuid and deleted_at is null`),
+    );
+    let terminalDesligadoNa: 'rede' | 'lojas';
+    if (Number(n) <= 1) {
+      await tx.execute(sql`
+        delete from modulo_ativacao where tenant_id = ${user.tenantId}::uuid and modulo = 'terminal_ponto' and unidade_id = any(${ids})`);
+      await tx.execute(sql`
+        insert into modulo_ativacao (tenant_id, unidade_id, modulo, ativo, updated_at)
+        values (${user.tenantId}::uuid, null, 'terminal_ponto', false, now())
+        on conflict (tenant_id, modulo) where unidade_id is null do update set ativo = false, updated_at = now()`);
+      terminalDesligadoNa = 'rede';
+    } else {
+      await tx.execute(sql`
+        insert into modulo_ativacao (tenant_id, unidade_id, modulo, ativo, updated_at)
+        select ${user.tenantId}::uuid, u, 'terminal_ponto', false, now() from unnest(${ids}) as u
+        on conflict (tenant_id, unidade_id, modulo) where unidade_id is not null do update set ativo = false, updated_at = now()`);
+      terminalDesligadoNa = 'lojas';
+    }
+    // O desligar do Terminal de Ponto entra na trilha dos módulos, como o da tela ("desativar corta o acesso na hora e audita").
+    await this.auditoria.registrarNaTransacao(tx, {
+      tenantId: user.tenantId,
+      atorId: user.colaboradorId,
+      atorPerfil: user.categoria,
+      tipo: 'modulos',
+      acao: 'modulo_desativado',
+      entidadeTipo: 'modulo',
+      origem: 'web',
+      detalhe: { modulo: 'terminal_ponto', escopo: terminalDesligadoNa === 'rede' ? 'rede' : 'loja', lojas: continuamSemMarcar, motivo: 'saiu_da_secullum' },
+    });
+    return { voltam, continuamSemMarcar, terminalDesligadoNa };
+  }
+
+  /**
+   * "Ligar o ponto oficial" (o passo 3) e a troca das lojas depois: `{ lojas: [{ unidadeId, usar, tipoRelogio,
+   * terminalVoltaAMarcar? }], ciente }`. O CNPJ de cada loja marcada casa com uma empresa da Secullum AQUI (a tela só mostra); a
+   * loja que passa a usar pede o `ciente` (o terminal do Regem para de marcar nela — PS-4). A loja DESMARCADA sai da Secullum com
+   * a escolha `terminalVoltaAMarcar` (PS-5; sem ela, o recomendado: continua sem marcar). A empresa da Secullum nova na leitura
+   * relê as batidas do começo (o cursor volta a zero; a cópia é por Id, nada dobra) e para a volta em curso.
    */
   async gravarLojas(user: QuemPede, dto: any) {
     soPresidente(user);
     const d = soOsCampos(dto, ['lojas', 'ciente']);
     if (!Array.isArray(d.lojas) || !d.lojas.length || d.lojas.length > 500) throw new BadRequestException(`Informe as lojas. ${NADA}`);
     const itens = d.lojas.map((l: any) => {
-      const x = soOsCampos(l, ['unidadeId', 'usar', 'tipoRelogio']);
+      const x = soOsCampos(l, ['unidadeId', 'usar', 'tipoRelogio', 'terminalVoltaAMarcar']);
       if (typeof x.unidadeId !== 'string' || !UUID.test(x.unidadeId)) throw new BadRequestException(`Loja inválida. ${NADA}`);
       const usar = exigirBooleano(x.usar, 'usar');
       const tipo = x.tipoRelogio === undefined || x.tipoRelogio === null ? null : x.tipoRelogio;
       if (tipo !== null && !(TIPOS_DE_RELOGIO as readonly unknown[]).includes(tipo)) throw new BadRequestException(`Tipo de relógio inválido. ${NADA}`);
       if (usar && !tipo) throw new BadRequestException(`Informe o tipo do relógio de cada loja marcada. ${NADA}`);
-      return { unidadeId: x.unidadeId.toLowerCase(), usar, tipo: tipo as TipoDoRelogio | null };
+      const volta = x.terminalVoltaAMarcar === undefined || x.terminalVoltaAMarcar === null ? false : exigirBooleano(x.terminalVoltaAMarcar, 'terminalVoltaAMarcar');
+      return { unidadeId: x.unidadeId.toLowerCase(), usar, tipo: tipo as TipoDoRelogio | null, volta };
     });
     if (new Set(itens.map((i: any) => i.unidadeId)).size !== itens.length) throw new BadRequestException(`Loja repetida. ${NADA}`);
     const ciente = d.ciente === undefined ? false : exigirBooleano(d.ciente, 'ciente');
@@ -277,6 +363,8 @@ export class PontoOficialLigacaoService {
           origem: loja.origem,
           tipo: i.tipo,
           nova: i.usar && !salvas.get(i.unidadeId)?.usa,
+          sai: !i.usar && !!salvas.get(i.unidadeId)?.usa,
+          volta: i.volta,
         });
       }
       const usaDepois = new Map<string, string | null>();
@@ -325,10 +413,18 @@ export class PontoOficialLigacaoService {
            where tenant_id = ${user.tenantId}::uuid
           returning estado`),
       );
+      // PS-4 e PS-5: a marca que desce para a loja e o período de cada loja que entra ou sai, na MESMA transação.
+      await this.entrarNaSecullum(tx, user, gravar.filter((g) => g.nova).map((g) => g.unidade_id));
+      const saida = await this.sairDaSecullum(
+        tx,
+        user,
+        gravar.filter((g) => g.sai).map((g) => ({ unidadeId: g.unidade_id, volta: g.volta })),
+      );
       await this.auditar(tx, user, 'ponto_oficial.lojas', {
         lojas: gravar.map((g) => ({ unidadeId: g.unidade_id, usa: g.usa, tipoRelogio: g.tipo })),
         ciente,
         releitura: empresaNova,
+        ...(saida.voltam.length || saida.continuamSemMarcar.length ? { sairam: saida } : {}),
       });
       return { estado: depois.estado, lojas: await this.lojasDe(tx, user.tenantId, empresas) };
     });
@@ -372,11 +468,20 @@ export class PontoOficialLigacaoService {
     return { estado: 'ligado' };
   }
 
-  /** "Desligar": a credencial e o token saem na hora; os dados já lidos ficam para consulta (saem 70 dias depois). */
+  /**
+   * "Desligar": `{ terminalVoltaAMarcar }` (PS-5, obrigatório). A credencial e o token saem na hora; os dados já lidos ficam
+   * para consulta (saem 70 dias depois). As lojas ligadas SAEM do ponto oficial (o uso, o período e a marca): ligar de novo pede
+   * as lojas e o "ciente" outra vez. A escolha do presidente decide o terminal do Regem nelas (`sairDaSecullum`).
+   */
   async desligar(user: QuemPede, dto: any) {
     soPresidente(user);
-    soOsCampos(dto, []);
-    await this.db.transaction(async (tx: any) => {
+    const d = soOsCampos(dto, ['terminalVoltaAMarcar']);
+    if (d.terminalVoltaAMarcar === undefined || d.terminalVoltaAMarcar === null)
+      throw new BadRequestException(
+        `Diga o que acontece com o terminal de ponto do Regem nas lojas que saem da Secullum: "terminalVoltaAMarcar" (true ou false). ${NADA}`,
+      );
+    const volta = exigirBooleano(d.terminalVoltaAMarcar, 'terminalVoltaAMarcar');
+    const saida = await this.db.transaction(async (tx: any) => {
       const r = linhas(
         await tx.execute(sql`
           update secullum_ligacao
@@ -390,9 +495,26 @@ export class PontoOficialLigacaoService {
       await tx.execute(sql`
         update secullum_calculo_fila set situacao = 'desistiu', ultimo_erro = 'A Secullum foi desligada.', feito_em = now()
          where tenant_id = ${user.tenantId}::uuid and situacao = 'pendente'`);
-      await this.auditar(tx, user, 'ponto_oficial.desligar', {});
+      // As lojas que saem: as que usavam o ponto oficial e as que ainda têm a marca ligada (a mesma régua, por garantia).
+      const lojas = linhas(
+        await tx.execute(sql`
+          select unidade_id::text as "unidadeId" from secullum_loja where tenant_id = ${user.tenantId}::uuid and usa_ponto_oficial
+          union
+          select unidade_id::text from modulo_ativacao
+           where tenant_id = ${user.tenantId}::uuid and modulo = ${MARCA_DO_PONTO_OFICIAL} and ativo and unidade_id is not null`),
+      ).map((l) => String(l.unidadeId).toLowerCase());
+      await tx.execute(sql`
+        update secullum_loja set usa_ponto_oficial = false, ligada_em = null, ligada_por = null
+         where tenant_id = ${user.tenantId}::uuid and usa_ponto_oficial`);
+      const s = await this.sairDaSecullum(
+        tx,
+        user,
+        lojas.map((u) => ({ unidadeId: u, volta })),
+      );
+      await this.auditar(tx, user, 'ponto_oficial.desligar', { terminalVoltaAMarcar: volta, lojas, terminalDesligadoNa: s.terminalDesligadoNa });
+      return { lojas, terminalDesligadoNa: s.terminalDesligadoNa };
     });
-    return { estado: 'desligado' };
+    return { estado: 'desligado', terminalVoltaAMarcar: volta, lojas: saida.lojas, terminalDesligadoNa: saida.terminalDesligadoNa };
   }
 
   /** O token para ler as empresas durante a ligação: o guardado, se vale; senão entra de novo com a credencial guardada. */

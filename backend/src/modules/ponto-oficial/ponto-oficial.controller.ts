@@ -46,6 +46,13 @@ export class PontoOficialController {
     return this.consulta.mes(user, unidade, query);
   }
 
+  // PS-4: as marcações do terminal do Regem feitas sem internet depois da ligação, recusadas quando chegaram (30 dias), com as
+  // batidas da Secullum da pessoa no dia. O CPF nunca sai.
+  @Get('marcacoes-nao-gravadas')
+  marcacoesNaoGravadas(@CurrentUser() user: AuthUser, @UnidadeAtual() unidade: string | null) {
+    return this.consulta.marcacoesNaoGravadas(user, unidade);
+  }
+
   // Quem está ligado: o CPF sempre mascarado.
   @Get('pessoas')
   pessoas(@CurrentUser() user: AuthUser, @UnidadeAtual() unidade: string | null) {
@@ -76,7 +83,8 @@ export class PontoOficialController {
     return this.ligacao.escolherBanco(user, dto);
   }
 
-  // `{ lojas: [{ unidadeId, usar, tipoRelogio }], ciente }`: as lojas com o ponto oficial e o tipo do relógio de cada uma.
+  // `{ lojas: [{ unidadeId, usar, tipoRelogio, terminalVoltaAMarcar? }], ciente }`: as lojas com o ponto oficial e o tipo do
+  // relógio de cada uma; a loja desmarcada sai com a escolha do terminal (PS-5; sem ela, continua sem marcar).
   @Post('ligacao/lojas')
   @HttpCode(200)
   @Roles('presidente')
@@ -93,7 +101,9 @@ export class PontoOficialController {
     return this.ligacao.religar(user, dto);
   }
 
-  // "Desligar": a credencial sai na hora; o que foi lido fica para consulta.
+  // "Desligar": `{ terminalVoltaAMarcar }` (PS-5, obrigatório) — a credencial sai na hora; o que foi lido fica para consulta; as
+  // lojas saem do ponto oficial e o terminal do Regem volta a marcar (true) ou continua sem marcar até o presidente religar o
+  // Terminal de Ponto em Visão C&O › Módulos do produto (false).
   @Post('ligacao/desligar')
   @HttpCode(200)
   @Roles('presidente')

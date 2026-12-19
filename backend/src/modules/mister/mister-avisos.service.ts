@@ -2,6 +2,8 @@ import { Inject, Injectable, Logger, OnModuleInit, Optional } from '@nestjs/comm
 import { ModuleRef } from '@nestjs/core';
 import { Cron, CronExpression } from '@nestjs/schedule';
 import { DiasEspeciaisService } from '../cardapio/dias-especiais.service';
+import { PontoOficialLeituraService } from '../ponto-oficial/ponto-oficial-leitura.service';
+import { MARCA_DO_PONTO_OFICIAL } from '../../common/ponto-na-secullum';
 import { MisterTarefasService } from './mister-tarefas.service';
 import { MisterRegrasService } from './mister-regras.service';
 import { EventEmitter2 } from '@nestjs/event-emitter';
@@ -264,6 +266,15 @@ export class MisterAvisosService implements OnModuleInit {
   private diasEspeciais(): DiasEspeciaisService | null {
     try {
       return this.moduleRef?.get(DiasEspeciaisService, { strict: false }) ?? null;
+    } catch {
+      return null;
+    }
+  }
+
+  /** PS-11: a leitura do ponto oficial (só na nuvem; pega na hora, sem ciclo entre os módulos). Sem ela, nulo. */
+  private pontoOficial(): PontoOficialLeituraService | null {
+    try {
+      return this.moduleRef?.get(PontoOficialLeituraService, { strict: false }) ?? null;
     } catch {
       return null;
     }
@@ -1111,13 +1122,18 @@ export class MisterAvisosService implements OnModuleInit {
     const linhasDosTurnos = linhas(
       await this.db.execute(sql`
         select a.id::text as "alocacaoId", a.tenant_id::text as "tenantId", a.unidade_id::text as "unidadeId", u.nome as loja, c.nome,
+               a.colaborador_id::text as "colaboradorId",
                a.data::text as data, to_char(j.ini, 'HH24:MI') as inicio, to_char(j.fim, 'HH24:MI') as fim, j.inicio_em as "inicioEm", j.fim_em as "fimEm",
                (select count(*) from ponto_marcacao m
                  where m.tenant_id = a.tenant_id and m.colaborador_id = a.colaborador_id and m.tipo = 'entrada'
                    and m.marcado_em between j.inicio_em - interval '3 hours' and j.fim_em + interval '6 hours')::int as entradas,
                (select count(*) from ponto_marcacao m
                  where m.tenant_id = a.tenant_id and m.colaborador_id = a.colaborador_id and m.tipo = 'saida'
-                   and m.marcado_em between j.inicio_em - interval '3 hours' and j.fim_em + interval '6 hours')::int as saidas
+                   and m.marcado_em between j.inicio_em - interval '3 hours' and j.fim_em + interval '6 hours')::int as saidas,
+               -- PS-11: a loja bate o ponto na Secullum (a marca da ligação): as batidas vêm da cópia da Secullum, não daqui.
+               exists (select 1 from modulo_ativacao mo
+                        where mo.tenant_id = a.tenant_id and mo.unidade_id = a.unidade_id
+                          and mo.modulo = ${MARCA_DO_PONTO_OFICIAL} and mo.ativo) as "pontoOficial"
           from escala_alocacao a
           join turno t on t.id = a.turno_id
           join colaborador c on c.id = a.colaborador_id and c.deleted_at is null
@@ -1134,16 +1150,27 @@ export class MisterAvisosService implements OnModuleInit {
          where a.status = 'ativa' and a.deleted_at is null and a.colaborador_id is not null
            and a.presenca not in ('falta_justificada', 'falta_injustificada')
            and a.data between ${somarDias(hoje, -1)}::date and ${hoje}::date
-           and exists (select 1 from ponto_marcacao m2
-                        where m2.tenant_id = a.tenant_id and m2.unidade_id = a.unidade_id and m2.marcado_em > ${agora.toISOString()}::timestamptz - interval '14 days')
+           and (exists (select 1 from ponto_marcacao m2
+                         where m2.tenant_id = a.tenant_id and m2.unidade_id = a.unidade_id and m2.marcado_em > ${agora.toISOString()}::timestamptz - interval '14 days')
+                or exists (select 1 from modulo_ativacao mo2
+                            where mo2.tenant_id = a.tenant_id and mo2.unidade_id = a.unidade_id
+                              and mo2.modulo = ${MARCA_DO_PONTO_OFICIAL} and mo2.ativo))
            ${so('a.tenant_id')}`),
     );
     if (!linhasDosTurnos.length) return [];
+    // PS-11 (parte 2 do ponto oficial): os turnos das lojas que batem o ponto na Secullum contam as batidas da CÓPIA lida da
+    // Secullum (nenhuma chamada a ela), com a régua do "hoje" da consulta: sem a leitura que cubra o momento, o aviso não abre
+    // ("não li" nunca vira "esqueceu"); a pessoa sem CPF ou fora da Secullum fica de fora (não se sabe). O módulo do terminal
+    // não conta nessas lojas: o ponto delas é o da Secullum.
+    const daSecullum = linhasDosTurnos.filter((l) => l.pontoOficial === true || l.pontoOficial === 't');
+    const turnosDaSecullum = await this.turnosPelaSecullum(daSecullum);
+    const doRegem = linhasDosTurnos.filter((l) => !(l.pontoOficial === true || l.pontoOficial === 't'));
+    if (!doRegem.length) return situacoesDoPonto(turnosDaSecullum, agora);
     // O módulo do terminal de ponto das lojas de cada EMPRESA numa leitura só (`ativoNasLojas`, a mesma precedência do `ativo`
     // — DES-R1-29, auditoria de Desempenho R2: antes, 2 a 3 consultas por loja; 2 empresas × 24 lojas = 128). Se o lote de uma
     // empresa falhar, só as lojas DELA são lidas uma a uma, como antes (a loja cuja leitura falha conta como sem o ponto).
     const lojasDaEmpresa = new Map<string, Set<string>>();
-    for (const l of linhasDosTurnos) {
+    for (const l of doRegem) {
       const lojas = lojasDaEmpresa.get(l.tenantId) ?? new Set<string>();
       lojas.add(l.unidadeId);
       lojasDaEmpresa.set(l.tenantId, lojas);
@@ -1158,12 +1185,49 @@ export class MisterAvisosService implements OnModuleInit {
         for (const u of lojas) usaPonto.set(`${tenantId}|${u}`, await this.modulos.ativo(tenantId, u, 'terminal_ponto').catch(() => false));
       }
     }
-    const turnos: TurnoDoPonto[] = [];
-    for (const l of linhasDosTurnos) {
+    const turnos: TurnoDoPonto[] = [...turnosDaSecullum];
+    for (const l of doRegem) {
       if (!usaPonto.get(`${l.tenantId}|${l.unidadeId}`)) continue;
       turnos.push({ ...l, inicioEm: new Date(l.inicioEm), fimEm: new Date(l.fimEm), entradas: Number(l.entradas), saidas: Number(l.saidas) });
     }
     return situacoesDoPonto(turnos, agora);
+  }
+
+  /**
+   * PS-11: os turnos das lojas com o ponto oficial, com as batidas da Secullum na janela do turno (3 h antes do início a 6 h
+   * depois do fim, a mesma do Regem): a partir das batidas, a entrada (alguma) e a saída (um número par) — como o "saiu" da
+   * consulta de hoje. Sem a leitura do ponto oficial (o servidor da loja, o módulo fora) ou sem saber da pessoa: fora do aviso.
+   */
+  private async turnosPelaSecullum(linhasDaSecullum: any[]): Promise<TurnoDoPonto[]> {
+    if (!linhasDaSecullum.length) return [];
+    const leitura = this.pontoOficial();
+    if (!leitura) return [];
+    const porEmpresa = new Map<string, any[]>();
+    for (const l of linhasDaSecullum) porEmpresa.set(l.tenantId, [...(porEmpresa.get(l.tenantId) ?? []), l]);
+    const fora: TurnoDoPonto[] = [];
+    for (const [tenantId, ls] of porEmpresa) {
+      try {
+        const turnos = ls.map((l) => ({ l, inicioEm: new Date(l.inicioEm), fimEm: new Date(l.fimEm) }));
+        const { lidoAte, porChave } = await leitura.batidasNasJanelas(
+          tenantId,
+          turnos.map(({ l, inicioEm, fimEm }) => ({
+            chave: String(l.alocacaoId),
+            colaboradorId: String(l.colaboradorId ?? ''),
+            unidadeId: String(l.unidadeId),
+            de: new Date(inicioEm.getTime() - 3 * 3_600_000),
+            ate: new Date(fimEm.getTime() + 6 * 3_600_000),
+          })),
+        );
+        for (const { l, inicioEm, fimEm } of turnos) {
+          const n = porChave.get(String(l.alocacaoId));
+          if (n === null || n === undefined) continue; // não se sabe desta pessoa: fora do aviso
+          fora.push({ ...l, inicioEm, fimEm, entradas: n > 0 ? 1 : 0, saidas: n > 0 && n % 2 === 0 ? 1 : 0, naSecullum: true, lidoAte });
+        }
+      } catch (e: any) {
+        this.logger.warn(`o ponto oficial da empresa ${String(tenantId).slice(0, 8)} não leu para o aviso do ponto: ${e?.message ?? e}`);
+      }
+    }
+    return fora;
   }
 
   /**

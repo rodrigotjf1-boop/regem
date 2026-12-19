@@ -3,6 +3,8 @@ import { sql } from 'drizzle-orm';
 import { DRIZZLE, DrizzleDB } from '../../db/drizzle.module';
 import { cpfValido } from '../../common/validadores-br';
 import type { PontoOficialLeitura, TipoDoRelogio } from '../../common/ponto-oficial-leitura';
+import { somarDias } from '../../common/data';
+import { instanteDoRelogio } from '../../common/relogio-no-fuso';
 import { fusoDe, hojeEOntem, linhas } from './dados';
 import { batidasDoCartao, competenciaDe, ehDia, horasDoDia, situacaoDasHoras, TIPOS_DE_RELOGIO, type BatidaDoCartao, type HorasDoDia, type SituacaoDoCartao } from './regras';
 
@@ -146,6 +148,87 @@ export class PontoOficialLeituraService implements PontoOficialLeitura {
       batidas: batidasDoCartao(horas, dataDoTurno, fuso),
       horas: await this.horas(tenantId, loja.bancoId, p.id, dataDoTurno, cartao.mudouEm ? new Date(cartao.mudouEm) : null),
     };
+  }
+
+  /**
+   * PS-11 (o aviso de ponto esquecido do Mister, nas lojas com o ponto oficial): quantas batidas da Secullum cada pessoa tem
+   * dentro de cada janela (o turno da escala, de 3 h antes a 6 h depois), pela CÓPIA lida — nenhuma chamada à Secullum. `lidoAte`
+   * = a última leitura das batidas que deu certo (o aviso só abre o que essa leitura cobre). Nulo na chave = "não sei": a
+   * pessoa sem CPF no Regem, fora da Secullum, ou a loja sem o ponto oficial ligado. A mesma escolha da pessoa da consulta: a da
+   * empresa da loja primeiro, a ativa, a admissão mais nova.
+   */
+  async batidasNasJanelas(
+    tenantId: string,
+    janelas: Array<{ chave: string; colaboradorId: string; unidadeId: string; de: Date; ate: Date }>,
+  ): Promise<{ lidoAte: Date | null; porChave: Map<string, number | null> }> {
+    exigirUuid(tenantId, 'tenantId');
+    const porChave = new Map<string, number | null>(janelas.map((j) => [j.chave, null]));
+    const validas = janelas.filter((j) => UUID.test(j.colaboradorId) && UUID.test(j.unidadeId) && j.de instanceof Date && j.ate instanceof Date);
+    if (!validas.length) return { lidoAte: null, porChave };
+    const [lig] = linhas(
+      await this.db.execute(sql`
+        select banco_id::text as "bancoId",
+               (select max(r.em) from secullum_leitura r where r.tenant_id = g.tenant_id and r.tipo = 'fonte' and r.ok) as "lidoAte"
+          from secullum_ligacao g
+         where g.tenant_id = ${tenantId}::uuid and g.estado in ('ligado', 'precisa_religar') and g.banco_id is not null`),
+    );
+    if (!lig) return { lidoAte: null, porChave };
+    const lidoAte = lig.lidoAte ? new Date(lig.lidoAte) : null;
+    const lojas = [...new Set(validas.map((j) => j.unidadeId.toLowerCase()))];
+    const daLoja = new Map(
+      linhas(
+        await this.db.execute(sql`
+          select l.unidade_id::text as "unidadeId", l.empresa_documento as doc, u.timezone as fuso
+            from secullum_loja l
+            join unidade u on u.id = l.unidade_id and u.tenant_id = l.tenant_id and u.deleted_at is null
+           where l.tenant_id = ${tenantId}::uuid and l.usa_ponto_oficial and l.unidade_id = any(${`{${lojas.join(',')}}`}::uuid[])`),
+      ).map((l) => [String(l.unidadeId).toLowerCase(), { doc: l.doc as string | null, fuso: fusoDe(l.fuso) }]),
+    );
+    const colabs = [...new Set(validas.map((j) => j.colaboradorId.toLowerCase()))];
+    const cpfDe = new Map(
+      linhas(
+        await this.db.execute(sql`
+          select colaborador_id::text as id, cpf from colaborador_dados_pessoais
+           where tenant_id = ${tenantId}::uuid and colaborador_id = any(${`{${colabs.join(',')}}`}::uuid[]) and cpf is not null`),
+      ).map((l) => [String(l.id).toLowerCase(), String(l.cpf)]),
+    );
+    const cpfs = [...new Set(cpfDe.values())].filter((c) => /^[0-9]{11}$/.test(c));
+    if (!cpfs.length) return { lidoAte, porChave };
+    const pessoas = linhas(
+      await this.db.execute(sql`
+        select funcionario_id::text as f, cpf, empresa_documento as doc from secullum_pessoa
+         where tenant_id = ${tenantId}::uuid and banco_id = ${lig.bancoId}::bigint and cpf = any(${`{${cpfs.join(',')}}`}::text[])
+         order by demissao nulls first, admissao desc nulls last, funcionario_id desc`),
+    );
+    // As datas da cópia que as janelas alcançam (um dia de folga para cada lado: o fuso da loja e o turno da madrugada).
+    const dias = validas.flatMap((j) => [j.de, j.ate]).map((d) => d.toISOString().slice(0, 10));
+    const de = somarDias(dias.sort()[0], -1);
+    const ate = somarDias(dias.sort()[dias.length - 1], 1);
+    const funcs = [...new Set(pessoas.map((p) => String(p.f)))];
+    const marcas = funcs.length
+      ? linhas(
+          await this.db.execute(sql`
+            select funcionario_id::text as f, cpf, data::text as data, hora from secullum_marcacao
+             where tenant_id = ${tenantId}::uuid and banco_id = ${lig.bancoId}::bigint
+               and data between ${de}::date and ${ate}::date
+               and (funcionario_id = any(${`{${funcs.join(',')}}`}::bigint[]) or cpf = any(${`{${cpfs.join(',')}}`}::text[]))`),
+        )
+      : [];
+    for (const j of validas) {
+      const loja = daLoja.get(j.unidadeId.toLowerCase());
+      const cpf = cpfDe.get(j.colaboradorId.toLowerCase());
+      if (!loja || !cpf) continue;
+      const pessoa = pessoas.find((p) => p.cpf === cpf && p.doc === loja.doc) ?? pessoas.find((p) => p.cpf === cpf && !p.doc) ?? null;
+      if (!pessoa) continue;
+      let n = 0;
+      for (const m of marcas) {
+        if (m.f !== pessoa.f && m.cpf !== cpf) continue;
+        const quando = instanteDoRelogio(`${m.data}T${m.hora}`, loja.fuso);
+        if (quando && quando.getTime() >= j.de.getTime() && quando.getTime() <= j.ate.getTime()) n++;
+      }
+      porChave.set(j.chave, n);
+    }
+    return { lidoAte, porChave };
   }
 
   /** As horas do dia pelo cálculo do mês; nulo sem o cálculo, com o dia fora dele ou com o cálculo anterior à mudança do cartão. */
