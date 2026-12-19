@@ -128,6 +128,43 @@ try {
     assert.equal(P.situacaoNoConsole({ estado: 'desligado', suspensa: false }), 'desligada');
   });
 
+  caso('o terminal e o "Meu ponto" (PS-4): a leitura antes, a recusa depois, e "não li" deixa marcar', () => {
+    const lido = P.pontoNaLoja({ pontoNaSecullum: true, pontoNaSecullumDesde: '2026-12-19T12:10:00Z', pontoDoRegemDesligado: false, codigoDoPonto: 'PONTO_NA_SECULLUM', fraseDoPonto: 'O ponto desta loja é batido no relógio da Secullum.', marcacoesNaoGravadas: [], marcacoesNaoGravadasLidas: true });
+    const b = P.bloqueioDaLoja(lido);
+    assert.equal(b.codigo, 'PONTO_NA_SECULLUM');
+    assert.deepEqual(P.textoDoBloqueio(b, 'terminal').linhas, [
+      'Bata o ponto no relógio de ponto da loja.',
+      'Este terminal não marca o ponto nesta loja desde 19/12/2026, quando o presidente ligou o ponto oficial, para a loja não ter dois registros.',
+    ]);
+    assert.equal(P.textoDoBloqueio(b, 'meu_ponto').titulo, 'O ponto desta loja é marcado no aparelho de ponto');
+    // O "Meu ponto" lê `codigo` e `frase`; o PIN, `codigoDoPonto` e `fraseDoPonto`.
+    assert.equal(P.bloqueioDaLoja(P.pontoNaLoja({ codigo: 'PONTO_DO_REGEM_DESLIGADO', frase: 'Desligado.' })).frase, 'Desligado.');
+    // Não leu: nada bloqueia (a porta do servidor confere de novo).
+    const naoLeu = P.pontoNaLoja({ pontoNaSecullum: null, codigo: null });
+    assert.equal(naoLeu.pontoNaSecullum, null);
+    assert.equal(P.bloqueioDaLoja(naoLeu), null);
+    assert.equal(P.pontoNaLoja({ codigo: 'OUTRA_COISA' }).codigo, null, 'código desconhecido não bloqueia');
+    // A recusa 409 com o código liga o aviso; outra recusa não.
+    assert.equal(P.bloqueioDaRecusa({ status: 409, code: 'PONTO_NA_SECULLUM', message: 'x' }).codigo, 'PONTO_NA_SECULLUM');
+    assert.equal(P.bloqueioDaRecusa({ status: 409, code: 'OUTRO' }), null);
+    assert.equal(P.bloqueioDaRecusa({ status: 403, code: 'PONTO_NA_SECULLUM' }), null);
+    assert.equal(P.bloqueioDaRecusa(null), null);
+  });
+  caso('as marcações não gravadas: a da pessoa e a que a gestão lê (sem o CPF; "da pessoa", sem gênero)', () => {
+    const t = P.textoDasNaoGravadas([{ id: 'r1', colaboradorId: 'c', unidadeId: 'u', tipo: 'entrada', marcadoEm: '2026-12-19T12:40:00Z', desde: '2026-12-19T12:10:00Z' }], HOJE);
+    assert.equal(t.titulo, '1 marcação guardada sem internet não foi gravada');
+    assert.deepEqual(t.itens, ['Entrada às 09:40']);
+    assert.equal(t.explicacao, 'O ponto oficial desta loja passou a ser o da Secullum hoje às 09:10. Bata no aparelho de ponto da loja; se já bateu lá, não precisa fazer nada.');
+    assert.equal(P.textoDasNaoGravadas([], HOJE), null);
+    const g = { id: 'r1', colaboradorId: 'c', nome: 'Bruno Lima', unidadeId: 'u', loja: 'Centro', tipo: 'entrada', origem: 'terminal', marcadoEm: '2026-12-19T12:40:00Z', dia: HOJE, desde: '2026-12-19T12:10:00Z', recusadaEm: '2026-12-19T13:00:00Z', batidasNaSecullum: ['10:12'] };
+    assert.deepEqual(P.frasesDaNaoGravada(g, HOJE), [
+      'Bruno Lima marcou a entrada às 09:40 no terminal do Regem, sem internet, depois de o ponto oficial ligar (09:10).',
+      'Na Secullum, as batidas da pessoa nesse dia: 10:12.',
+    ]);
+    assert.equal(P.frasesDaNaoGravada({ ...g, batidasNaSecullum: null }, HOJE).length, 1, 'sem a Secullum (nulo), não diz "nenhuma batida"');
+    assert.equal(P.frasesDaNaoGravada({ ...g, batidasNaSecullum: [] }, HOJE)[1], 'Na Secullum, nenhuma batida da pessoa nesse dia.');
+  });
+
   console.log('check:ponto-oficial — os corpos contra as portas do servidor (V158)');
   const servico = ler(backend, 'ponto-oficial-ligacao.service.ts');
   const metodo = (nome) => {
@@ -171,6 +208,23 @@ try {
     assert.ok(/terminalVoltaAMarcar/.test(m) && /exigirBooleano|Diga o que\s+acontece|true ou false/.test(m), 'a porta do desligar exige a escolha do terminal');
   });
 
+  caso('PS-4: os códigos da recusa e os campos que a tela lê existem no servidor (o PIN, o "Meu ponto" e a gestão)', () => {
+    const comum = ler(backend, '..', '..', 'common', 'ponto-na-secullum.ts');
+    for (const c of P.CODIGOS_DO_PONTO) assert.ok(comum.includes(`'${c}'`), `o código ${c} não está em common/ponto-na-secullum.ts`);
+    const auth = ler(backend, '..', '..', 'auth', 'auth.service.ts');
+    for (const campo of ['pontoNaSecullum', 'pontoNaSecullumDesde', 'pontoDoRegemDesligado', 'codigoDoPonto', 'fraseDoPonto', 'marcacoesNaoGravadas', 'marcacoesNaoGravadasLidas'])
+      assert.ok(new RegExp(`\\b${campo}:`).test(auth), `a resposta do PIN não tem ${campo}`);
+    const tela = comum.slice(comum.indexOf('export interface SituacaoDoPontoParaATela'), comum.indexOf('export async function situacaoDoPontoParaATela'));
+    for (const campo of ['pontoNaSecullum', 'pontoNaSecullumDesde', 'pontoDoRegemDesligado', 'codigo', 'frase', 'marcacoesNaoGravadas', 'marcacoesNaoGravadasLidas'])
+      assert.ok(new RegExp(`\\b${campo}:`).test(tela), `o GET /ponto/situacao não tem ${campo}`);
+    assert.ok(ler(backend, '..', 'ponto', 'ponto.controller.ts').includes("@Get('situacao')"), 'o GET /ponto/situacao não existe');
+    const ctrl = ler(backend, 'ponto-oficial.controller.ts');
+    assert.ok(ctrl.includes("@Get('marcacoes-nao-gravadas')"), 'o GET /ponto-oficial/marcacoes-nao-gravadas não existe');
+    const consulta = ler(backend, 'ponto-oficial-consulta.service.ts');
+    for (const campo of ['batidasNaSecullum', 'recusadaEm', 'maisDeCem']) assert.ok(consulta.includes(campo), `a lista das não gravadas não tem ${campo}`);
+    assert.ok(/naoGravadas: await this\.contarNaoGravadas/.test(consulta), 'a situação não conta as não gravadas');
+  });
+
   console.log('check:ponto-oficial — as listas iguais nos dois lados');
   caso('os tipos do relógio', () => {
     const m = ler(backend, 'regras.ts').match(/TIPOS_DE_RELOGIO: readonly TipoDoRelogio\[\] = \[([^\]]*)\]/);
@@ -200,6 +254,10 @@ try {
     assert.ok(grupo('Pessoas').includes("label: 'Gerenciamento de ponto'"));
     assert.ok(grupo('Financeiro').includes("label: 'Configuração'"));
     assert.ok(shell.includes("href: '/cadastros', label: 'Cadastros'"));
+    // O desligar com "continua sem marcar" aponta onde religar o terminal: Visão C&O › Módulos do produto › Terminal de Ponto.
+    assert.ok(shell.includes("href: '/diretoria', label: 'Visão C&O'"));
+    assert.ok(ler(src, 'app', 'diretoria', 'page.tsx').includes('Módulos do produto'));
+    assert.ok(ler(backend, '..', 'modulo', 'modulo.service.ts').includes("{ chave: 'terminal_ponto', label: 'Terminal de Ponto'"));
     assert.ok(ler(src, 'components', 'cadastros', 'build-secoes.ts').includes("titulo: 'Colaboradores'"));
     assert.ok(ler(src, 'components', 'cadastros', 'dados-pessoais.tsx').includes('Dados pessoais'));
     // PS-3: sem o módulo, o item aparece para a gestão.

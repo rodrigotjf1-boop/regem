@@ -9,7 +9,10 @@ import {
   corpoDoBanco,
   corpoDoDesligar,
   corpoDoLogin,
+  pontoNaLoja,
   type LojaDaLigacao,
+  type NaoGravadaDaLoja,
+  type PontoNaLoja,
   type PassoDaLigacao,
   type PessoasDoPonto,
   type PontoDeHoje,
@@ -94,4 +97,8 @@ export const apiPontoOficial = {
   religar: (email: string, senha: string): Promise<{ estado: string }> => post('/ponto-oficial/ligacao/religar', corpoDoLogin(email, senha)),
   desligar: (terminalVoltaAMarcar: boolean): Promise<{ estado: string }> => post('/ponto-oficial/ligacao/desligar', corpoDoDesligar(terminalVoltaAMarcar)),
   console: (): Promise<PontoNoConsole> => pedirDist('/distribuicao/ponto-oficial'),
+  /** Presidente e gerente, a loja em uso: as marcações do Regem que não foram gravadas (30 dias, até 100). */
+  naoGravadas: (): Promise<{ total: number; maisDeCem: boolean; itens: NaoGravadaDaLoja[] }> => pedir('/ponto-oficial/marcacoes-nao-gravadas'),
+  /** O "Meu ponto" antes de marcar: a loja em uso bate o ponto na Secullum? (nuvem e servidor da loja; PS-4). */
+  pontoNaLoja: async (): Promise<PontoNaLoja> => pontoNaLoja(await pedir('/ponto/situacao')),
 };

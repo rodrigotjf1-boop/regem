@@ -35,7 +35,12 @@ export function DesligarSecullum({ lojas, aoFechar, aoConcluir }: { lojas: strin
     setIndo(true);
     try {
       await apiPontoOficial.desligar(volta);
-      aoConcluir(volta ? 'Secullum desligada. O terminal do Regem volta a marcar nestas lojas.' : 'Secullum desligada. O terminal do Regem continua sem marcar.');
+      // O servidor desliga o Terminal de Ponto nessas lojas no "continua sem marcar" (PS-5); religar é pela Visão C&O.
+      aoConcluir(
+        volta
+          ? 'Secullum desligada. O terminal do Regem volta a marcar nestas lojas.'
+          : 'Secullum desligada. O terminal do Regem continua sem marcar; para religar: Visão C&O › Módulos do produto › Terminal de Ponto.',
+      );
     } catch (e) {
       setErro(e instanceof Error ? e.message : 'Não consegui desligar agora.');
       setIndo(false);

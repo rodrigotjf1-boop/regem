@@ -27,6 +27,8 @@ export type SituacaoDoPonto = {
   ligadoEm: string | null;
   lojas: { unidadeId: string; nome: string; empresaNome: string | null; tipoRelogio: TipoDoRelogio }[];
   ultimaLeitura: UltimaLeitura;
+  /** Quantas marcações do Regem foram recusadas em 30 dias na loja em uso (PS-4; a lista em `marcacoes-nao-gravadas`). */
+  naoGravadas?: number;
 };
 
 export type SituacaoDeHoje = 'bateu' | 'atraso' | 'nao_bateu' | 'entra_mais_tarde' | 'sem_escala' | 'folga' | 'sem_ligacao' | 'sem_leitura';
@@ -421,6 +423,119 @@ export const SELO_NO_CONSOLE: Record<SituacaoNoConsole, { texto: string; cor: 'o
   configurando: { texto: 'Ligação pela metade', cor: 'neutro' },
   desligada: { texto: 'Desligada', cor: 'neutro' },
 };
+
+// ── o terminal e o "Meu ponto" nas lojas da Secullum (PS-4; a parte 2 do servidor, seção 15 do plano) ───────────────
+// Antes de tentar, a tela lê a loja: o terminal pela resposta do PIN (`codigoDoPonto`, `fraseDoPonto`), o "Meu ponto" pelo
+// `GET /ponto/situacao` (`codigo`, `frase`). Depois de tentar, a recusa 409 com o código. O que não deu para ler fica nulo e
+// os botões continuam: a porta do servidor confere de novo na marcação.
+export const CODIGOS_DO_PONTO = ['PONTO_NA_SECULLUM', 'PONTO_DO_REGEM_DESLIGADO'] as const;
+export type CodigoDoPonto = (typeof CODIGOS_DO_PONTO)[number];
+export type MarcacaoNaoGravada = { id: string; colaboradorId: string | null; unidadeId: string | null; tipo: string; marcadoEm: string; desde: string | null };
+export type PontoNaLoja = {
+  pontoNaSecullum: boolean | null;
+  pontoNaSecullumDesde: string | null;
+  pontoDoRegemDesligado: boolean | null;
+  codigo: CodigoDoPonto | null;
+  frase: string | null;
+  marcacoesNaoGravadas: MarcacaoNaoGravada[];
+  /** `false` = não deu para ler as não gravadas ("não li" ≠ "nenhuma", V37). */
+  marcacoesNaoGravadasLidas: boolean;
+};
+export type BloqueioDoPonto = { codigo: CodigoDoPonto; frase: string; desde: string | null };
+
+const ehCodigoDoPonto = (c: unknown): c is CodigoDoPonto => (CODIGOS_DO_PONTO as readonly unknown[]).includes(c);
+const FRASE_DO_CODIGO: Record<CodigoDoPonto, string> = {
+  PONTO_NA_SECULLUM: 'O ponto desta loja é batido no relógio da Secullum.',
+  PONTO_DO_REGEM_DESLIGADO: 'O ponto do Regem está desligado nesta loja desde que ela saiu da Secullum.',
+};
+
+/** A resposta do `GET /ponto/situacao` — ou a do PIN, com `codigoDoPonto` e `fraseDoPonto` — num formato só. Ausente = não leu. */
+export function pontoNaLoja(r: unknown): PontoNaLoja {
+  const x = (r ?? {}) as Record<string, unknown>;
+  const codigo = x.codigo ?? x.codigoDoPonto ?? null;
+  const frase = x.frase ?? x.fraseDoPonto ?? null;
+  return {
+    pontoNaSecullum: typeof x.pontoNaSecullum === 'boolean' ? x.pontoNaSecullum : null,
+    pontoNaSecullumDesde: typeof x.pontoNaSecullumDesde === 'string' ? x.pontoNaSecullumDesde : null,
+    pontoDoRegemDesligado: typeof x.pontoDoRegemDesligado === 'boolean' ? x.pontoDoRegemDesligado : null,
+    codigo: ehCodigoDoPonto(codigo) ? codigo : null,
+    frase: typeof frase === 'string' && frase ? frase : null,
+    marcacoesNaoGravadas: Array.isArray(x.marcacoesNaoGravadas) ? (x.marcacoesNaoGravadas as MarcacaoNaoGravada[]) : [],
+    marcacoesNaoGravadasLidas: x.marcacoesNaoGravadasLidas === true,
+  };
+}
+/** Antes de tentar: o código da recusa que a marcação teria agora. Nulo = marca (ou não leu: a porta confere de novo). */
+export function bloqueioDaLoja(p: PontoNaLoja): BloqueioDoPonto | null {
+  if (!p.codigo) return null;
+  return { codigo: p.codigo, frase: p.frase ?? FRASE_DO_CODIGO[p.codigo], desde: p.codigo === 'PONTO_NA_SECULLUM' ? p.pontoNaSecullumDesde : null };
+}
+/** Depois de tentar: a recusa 409 com o código do ponto (o erro da API leva `status` e `code`). Outra recusa = nulo. */
+export function bloqueioDaRecusa(e: unknown): BloqueioDoPonto | null {
+  const x = (e ?? {}) as { status?: unknown; code?: unknown; message?: unknown };
+  if (x.status !== 409 || !ehCodigoDoPonto(x.code)) return null;
+  return { codigo: x.code, frase: typeof x.message === 'string' && x.message ? x.message : FRASE_DO_CODIGO[x.code], desde: null };
+}
+const dataCheia = (dia: string) => `${dia.slice(8, 10)}/${dia.slice(5, 7)}/${dia.slice(0, 4)}`;
+/** O aviso do terminal e do "Meu ponto" (o protótipo, aba "Terminal do Regem"). */
+export function textoDoBloqueio(b: BloqueioDoPonto, onde: 'terminal' | 'meu_ponto'): { titulo: string; linhas: string[] } {
+  if (b.codigo === 'PONTO_DO_REGEM_DESLIGADO') return { titulo: 'O ponto do Regem está desligado nesta loja', linhas: [b.frase] };
+  const titulo = 'O ponto desta loja é marcado no aparelho de ponto';
+  if (onde === 'meu_ponto') return { titulo, linhas: ['Aqui você só confere as suas marcações.'] };
+  const desde = b.desde ? diaEHora(b.desde) : null;
+  return {
+    titulo,
+    linhas: [
+      'Bata o ponto no relógio de ponto da loja.',
+      desde
+        ? `Este terminal não marca o ponto nesta loja desde ${dataCheia(desde.dia)}, quando o presidente ligou o ponto oficial, para a loja não ter dois registros.`
+        : 'Este terminal não marca o ponto nesta loja, para a loja não ter dois registros.',
+    ],
+  };
+}
+const TIPO_NA_FRASE: Record<string, string> = { entrada: 'entrada', intervalo_inicio: 'saída para o intervalo', intervalo_fim: 'volta do intervalo', saida: 'saída' };
+const comMaiuscula = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
+/** As marcações da PRÓPRIA pessoa que ficaram sem gravar (feitas sem internet depois da ligação). Nenhuma = nulo. */
+export function textoDasNaoGravadas(lista: MarcacaoNaoGravada[], hoje: string): { titulo: string; itens: string[]; explicacao: string } | null {
+  if (!lista.length) return null;
+  const titulo = lista.length === 1 ? '1 marcação guardada sem internet não foi gravada' : `${lista.length} marcações guardadas sem internet não foram gravadas`;
+  const itens = lista.map((m) => {
+    const x = diaEHora(m.marcadoEm);
+    const tipo = comMaiuscula(TIPO_NA_FRASE[m.tipo] ?? m.tipo);
+    return x ? `${tipo} às ${x.hora}${x.dia !== hoje ? ` de ${diaCurto(x.dia)}` : ''}` : tipo;
+  });
+  const desde = lista.find((m) => m.desde)?.desde;
+  const quando = desde ? quandoNaFrase(desde, hoje, true) : '';
+  return {
+    titulo,
+    itens,
+    explicacao: `O ponto oficial desta loja passou a ser o da Secullum${quando ? ` ${quando}` : ''}. Bata no aparelho de ponto da loja; se já bateu lá, não precisa fazer nada.`,
+  };
+}
+/** Uma marcação que não foi gravada, como a gestão lê (`GET /ponto-oficial/marcacoes-nao-gravadas`). O CPF nunca vem. */
+export type NaoGravadaDaLoja = {
+  id: string;
+  colaboradorId: string | null;
+  nome: string | null;
+  unidadeId: string | null;
+  loja: string | null;
+  tipo: string;
+  origem: string | null;
+  marcadoEm: string;
+  dia: string;
+  desde: string | null;
+  recusadaEm: string;
+  /** As batidas da pessoa na Secullum naquele dia (HH:MM); nulo = sem a Secullum, sem CPF ou fora dela. */
+  batidasNaSecullum: string[] | null;
+};
+const ONDE_MARCOU: Record<string, string> = { terminal: 'no terminal do Regem', web: 'no “Meu ponto”', app: 'no app do Regem' };
+/** "Bruno Lima marcou a entrada às 09:40 no terminal do Regem, sem internet, depois de o ponto oficial ligar (09:10)." */
+export function frasesDaNaoGravada(x: NaoGravadaDaLoja, hoje: string): string[] {
+  const quando = diaEHora(x.marcadoEm);
+  const ligou = desdeCurto(x.desde, hoje);
+  const primeira = `${x.nome ?? 'Uma pessoa'} marcou a ${TIPO_NA_FRASE[x.tipo] ?? x.tipo} às ${quando?.hora ?? '—'}${quando && quando.dia !== hoje ? ` de ${diaCurto(quando.dia)}` : ''} ${ONDE_MARCOU[x.origem ?? ''] ?? 'no Regem'}, sem internet, depois de o ponto oficial ligar${ligou ? ` (${ligou})` : ''}.`;
+  if (x.batidasNaSecullum === null) return [primeira];
+  return [primeira, x.batidasNaSecullum.length ? `Na Secullum, as batidas da pessoa nesse dia: ${x.batidasNaSecullum.map(horaCurta).join(', ')}.` : 'Na Secullum, nenhuma batida da pessoa nesse dia.'];
+}
 
 // ── os corpos que a tela manda (V158: só os campos que a porta aceita; o check confere contra o servidor) ─────────────
 export const corpoDoLogin = (email: string, senha: string) => ({ email: email.trim(), senha });

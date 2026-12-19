@@ -15,6 +15,7 @@ import { toast } from '@/lib/toast';
 import { CartaoPontoOficial } from './cartao-ponto-oficial';
 import { DesligarSecullum } from './desligar-secullum';
 import { LigarSecullum } from './ligar-secullum';
+import { NaoGravadasDaLoja } from './nao-gravadas-da-loja';
 import { PessoasNaSecullum } from './pessoas-na-secullum';
 import { ErroDaLista, PontoDoDia } from './ponto-do-dia';
 
@@ -104,6 +105,7 @@ export function PontoOficial({ ehPresidente, aoMudarSituacao }: { ehPresidente: 
         aoDesligar={() => setDesligar(true)}
       />
       {erro && <ErroDaLista texto={`Não consegui atualizar o ponto oficial agora (${erro}). O cartão mostra a última leitura.`} aoTentar={carregar} />}
+      {(situacao.naoGravadas ?? 0) > 0 && <NaoGravadasDaLoja quantas={situacao.naoGravadas ?? 0} hoje={hoje} versao={versao} />}
 
       {comListas && (
         <section className="space-y-4" aria-label="Ponto oficial da Secullum">
