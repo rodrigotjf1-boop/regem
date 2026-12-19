@@ -6,6 +6,7 @@ import { drizzle } from 'drizzle-orm/node-postgres';
 import { DependenciasService, RespostaDaFonte } from './dependencias.service';
 import { HTML_DA_META, MD_COM_O_HAIKU_DEPRECADO, MD_DA_ANTHROPIC, NODE_DO_INDICE } from './dependencias-amostras.teste-spec';
 import { FONTES_VIGIADAS } from './dependencias-fontes';
+import { INTEGRACOES_EM_USO } from '../../common/integracoes-em-uso';
 import { apagarEsquemaDeTeste, comTravaDaEmpresa } from '../../common/corrida-de-catalogo';
 import type { StatusIbptUf } from '../fiscal/ibpt/ibpt-tabela';
 
@@ -33,6 +34,16 @@ const indiceDoNode = (...antes: object[]) =>
     ...NODE_DO_INDICE.filter((r) => !r.version.startsWith(`v${MAIOR}.`)),
   ]);
 const BOLETIM_NOVO = { version: `v${MAIOR}.${MENOR + 1}.0`, date: '2027-01-12', security: true };
+// O Electron e o Flutter (A41) com a versão do inventário como a mais nova: "em dia" depois de cada troca de versão.
+const ELECTRON = FONTES_VIGIADAS.find((f) => f.id === 'electron-versoes')!;
+const FLUTTER = FONTES_VIGIADAS.find((f) => f.id === 'flutter-versoes')!;
+const LINHA_DO_ELECTRON = INTEGRACOES_EM_USO.find((i) => i.id === 'electron')!.linhaEmUso!;
+const indiceDoElectron = () => JSON.stringify([0, 1, 2].map((n) => ({ version: `${LINHA_DO_ELECTRON - n}.1.0`, date: '2026-12-18' })));
+const indiceDoFlutter = () =>
+  JSON.stringify({
+    current_release: { stable: 'h-em-uso' },
+    releases: [{ hash: 'h-em-uso', channel: 'stable', version: INTEGRACOES_EM_USO.find((i) => i.id === 'flutter')!.versaoEmUso, release_date: '2026-12-10T12:00:00Z' }],
+  });
 
 class DependenciasDeTeste extends DependenciasService {
   respostas: Record<string, RespostaDaFonte> = {};
@@ -74,14 +85,20 @@ descrever('a vigilância das dependências (Postgres)', () => {
       [META.url]: { status: 200, texto: `<nav>menu</nav>${HTML_DA_META}` },
       [ANTH.url]: { status: 200, texto: MD_DA_ANTHROPIC },
       [NODE.url]: { status: 200, texto: indiceDoNode() },
+      [ELECTRON.url]: { status: 200, texto: indiceDoElectron() },
+      [FLUTTER.url]: { status: 200, texto: indiceDoFlutter() },
     };
     const r1 = await svc.vigiar();
     expect(r1).toEqual([
       { fonte: META.id, leu: true, mudou: false, falha: null },
       { fonte: ANTH.id, leu: true, mudou: false, falha: null },
       { fonte: NODE.id, leu: true, mudou: false, falha: null },
+      { fonte: ELECTRON.id, leu: true, mudou: false, falha: null },
+      { fonte: FLUTTER.id, leu: true, mudou: false, falha: null },
     ]);
     expect(await item('node')).toMatchObject({ situacao: 'em_dia', fonte: { id: NODE.id }, achados: [expect.objectContaining({ usamos: process.versions.node, situacao: 'em_dia' })] });
+    expect(await item('electron')).toMatchObject({ situacao: 'em_dia', fonte: { id: ELECTRON.id }, achados: [expect.objectContaining({ usamos: `linha ${LINHA_DO_ELECTRON}`, situacao: 'em_dia' })] });
+    expect(await item('flutter')).toMatchObject({ situacao: 'em_dia', fonte: { id: FLUTTER.id }, achados: [expect.objectContaining({ situacao: 'em_dia', data: '2026-12-10' })] });
     expect(await item('meta-whatsapp')).toMatchObject({ situacao: 'em_dia', achados: [expect.objectContaining({ usamos: 'v25.0', data: '2028-07-29' })], mudanca: null });
     // A v27.0 não está na tabela da Meta (ela atrasa): "a conferir", nunca "retirada".
     expect(await item('meta-instagram')).toMatchObject({ situacao: 'a_conferir' });
@@ -96,12 +113,20 @@ descrever('a vigilância das dependências (Postgres)', () => {
     svc.respostas[ANTH.url] = { status: 200, texto: MD_COM_O_HAIKU_DEPRECADO };
     // Saiu um boletim do Node na linha que a API roda: muda, e o Node em uso fica abaixo da correção — "vencida".
     svc.respostas[NODE.url] = { status: 200, texto: indiceDoNode(BOLETIM_NOVO) };
+    // O Electron sai da correção da linha em uso (três linhas novas acima dela): muda, e a ponte do chat fica "vencida".
+    svc.respostas[ELECTRON.url] = {
+      status: 200,
+      texto: JSON.stringify([1, 2, 3].map((n) => ({ version: `${LINHA_DO_ELECTRON + n}.0.0`, date: '2027-06-01' })).concat(JSON.parse(indiceDoElectron()))),
+    };
     const r2 = await svc.vigiar();
     expect(r2.map((x) => [x.fonte, x.mudou])).toEqual([
       [META.id, false],
       [ANTH.id, true],
       [NODE.id, true],
+      [ELECTRON.id, true],
+      [FLUTTER.id, false],
     ]);
+    expect(await item('electron')).toMatchObject({ situacao: 'vencida', achados: [expect.objectContaining({ situacao: 'vencendo', texto: expect.stringContaining('saiu da correção') })] });
     const n = await item('node');
     expect(n.situacao).toBe('vencida');
     expect(n.mudanca).toMatchObject({ saiu: [`${MAIOR} | ${process.versions.node} | 2026-12-07`], entrou: [`${MAIOR} | ${MAIOR}.${MENOR + 1}.0 | 2027-01-12`] });
@@ -125,13 +150,17 @@ descrever('a vigilância das dependências (Postgres)', () => {
 
   it('fonte que não responde, recusa ou vem sem a tabela: "não verificada desde" a última leitura certa — os achados ficam', async () => {
     const antes = await item('meta-whatsapp');
-    svc.respostas = { [META.url]: null, [ANTH.url]: { status: 403, texto: 'Forbidden' } };
+    svc.respostas = { [META.url]: null, [ANTH.url]: { status: 403, texto: 'Forbidden' }, [FLUTTER.url]: { status: 200, texto: '<html>página de erro</html>' } };
     const r = await svc.vigiar();
     expect(r).toEqual([
       { fonte: META.id, leu: false, mudou: false, falha: 'a fonte não respondeu' },
       { fonte: ANTH.id, leu: false, mudou: false, falha: 'a fonte respondeu 403' },
       { fonte: NODE.id, leu: false, mudou: false, falha: 'a fonte não respondeu' },
+      { fonte: ELECTRON.id, leu: false, mudou: false, falha: 'a fonte não respondeu' },
+      { fonte: FLUTTER.id, leu: false, mudou: false, falha: 'a tabela não veio na página (o formato mudou?)' },
     ]);
+    // o Flutter que não veio fica "não verificada" — nunca "em dia" pela leitura velha
+    expect(await item('flutter')).toMatchObject({ situacao: 'nao_verificada', falha: 'a tabela não veio na página (o formato mudou?)' });
     const m = await item('meta-whatsapp');
     expect(m).toMatchObject({ situacao: 'nao_verificada', falha: 'a fonte não respondeu', conferidaEm: antes.conferidaEm });
     expect(m.achados).toEqual(antes.achados);
@@ -151,7 +180,7 @@ descrever('a vigilância das dependências (Postgres)', () => {
   });
 
   it('a busca vai só às URLs do código', async () => {
-    expect(new Set(svc.buscadas)).toEqual(new Set([META.url, ANTH.url, NODE.url]));
+    expect(new Set(svc.buscadas)).toEqual(new Set([META.url, ANTH.url, NODE.url, ELECTRON.url, FLUTTER.url]));
   });
 });
 

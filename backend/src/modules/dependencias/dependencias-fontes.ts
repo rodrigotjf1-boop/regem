@@ -10,7 +10,14 @@ import { INTEGRACOES_EM_USO } from '../../common/integracoes-em-uso';
 //  • (17/12/2026) o índice oficial das versões do Node (JSON, uma entrada por versão, com a marca `security`): o trecho
 //    é a correção de segurança mais nova de cada linha, da 20 em diante, e o achado compara o Node que a API roda com a
 //    da linha dele. Dois boletins do Node (10/11 e 07/12/2026) passaram sem ninguém ver, porque o Node não era vigiado
-//    (ERR-291, reincidência).
+//    (ERR-291, reincidência);
+//  • (18/12/2026, A41 do plano dos agentes) o índice oficial das versões do Electron (JSON, uma entrada por versão,
+//    nightly e beta juntas): só as 3 linhas estáveis mais novas recebem correção ("The latest three stable major versions
+//    are supported", docs/tutorial/electron-timelines.md do Electron). O trecho é a lista das linhas com correção — a
+//    versão nova de uma linha (toda semana) não vira "mudou"; a linha nova (a cada 8 semanas), sim;
+//  • (18/12/2026, A41) o índice oficial das versões do Flutter para Windows (o PC que gera os APKs é Windows): só a
+//    estável atual recebe correção de segurança (a política de segurança do Flutter, github.com/flutter/flutter/security).
+//    O trecho é a linha da estável atual ("3.50"); a correção dentro dela muda o achado, não o trecho.
 // O trecho vigiado é só a tabela (nunca a página inteira): mudança de visual não vira "mudou".
 
 export type FonteVigiada = {
@@ -18,7 +25,7 @@ export type FonteVigiada = {
   integracoes: string[]; // os ids do inventário (`common/integracoes-em-uso.ts`) que esta fonte cobre
   nome: string;
   url: string;
-  tipo: 'versoes_graph' | 'modelos_anthropic' | 'versoes_node';
+  tipo: 'versoes_graph' | 'modelos_anthropic' | 'versoes_node' | 'versoes_electron' | 'versoes_flutter';
 };
 
 export const FONTES_VIGIADAS: FonteVigiada[] = [
@@ -43,7 +50,24 @@ export const FONTES_VIGIADAS: FonteVigiada[] = [
     url: 'https://nodejs.org/dist/index.json',
     tipo: 'versoes_node',
   },
+  {
+    id: 'electron-versoes',
+    integracoes: ['electron'],
+    nome: 'Electron · as linhas estáveis com correção',
+    url: 'https://releases.electronjs.org/releases.json',
+    tipo: 'versoes_electron',
+  },
+  {
+    id: 'flutter-versoes',
+    integracoes: ['flutter'],
+    nome: 'Flutter · a versão estável atual',
+    url: 'https://storage.googleapis.com/flutter_infra_release/releases/releases_windows.json',
+    tipo: 'versoes_flutter',
+  },
 ];
+
+/** Quantas linhas estáveis do Electron recebem correção (as mais novas). */
+export const LINHAS_DO_ELECTRON_COM_CORRECAO = 3;
 
 /** A linha que passa este tempo sem correção enquanto outra recebe tende a estar fora de suporte (a 20 em 2026). */
 export const DIAS_SEM_CORRECAO_DA_LINHA = 180;
@@ -138,6 +162,53 @@ export function lerSegurancaDoNode(json: string): LinhaDoNode[] {
   return [...porLinha.values()].sort((a, b) => b.linha - a.linha);
 }
 
+/**
+ * A versão estável mais nova de cada linha do Electron (o índice oficial, JSON, sem o "v": "45.8.2"). Nightly, alpha e
+ * beta não contam ("46.0.0-beta.6"): a linha só passa a valer quando sai a primeira estável dela. Vazio = não veio.
+ */
+export function lerLinhasDoElectron(json: string): LinhaDoNode[] {
+  let lista: unknown;
+  try {
+    lista = JSON.parse(String(json ?? ''));
+  } catch {
+    return [];
+  }
+  if (!Array.isArray(lista)) return [];
+  const porLinha = new Map<number, LinhaDoNode>();
+  for (const r of lista as Array<Record<string, unknown>>) {
+    const m = /^(\d+)\.(\d+)\.(\d+)$/.exec(String(r?.version ?? ''));
+    if (!m) continue;
+    const versao = `${m[1]}.${m[2]}.${m[3]}`;
+    const data = /^\d{4}-\d{2}-\d{2}$/.test(String(r.date)) ? String(r.date) : null;
+    const atual = porLinha.get(Number(m[1]));
+    if (!atual || compararVersoes(versao, atual.versao) > 0) porLinha.set(Number(m[1]), { linha: Number(m[1]), versao, data });
+  }
+  return [...porLinha.values()].sort((a, b) => b.linha - a.linha);
+}
+
+export type EstavelDoFlutter = { versao: string; data: string | null };
+
+/**
+ * A versão estável atual do Flutter (o índice oficial: `current_release.stable` é o hash dela na lista `releases`).
+ * Null = não veio (página de erro, formato novo, hash que não está na lista).
+ */
+export function lerEstavelDoFlutter(json: string): EstavelDoFlutter | null {
+  let indice: { current_release?: { stable?: unknown }; releases?: unknown } | null;
+  try {
+    indice = JSON.parse(String(json ?? ''));
+  } catch {
+    return null;
+  }
+  const hash = indice?.current_release?.stable;
+  const lista = indice?.releases;
+  if (typeof hash !== 'string' || !Array.isArray(lista)) return null;
+  const r = (lista as Array<Record<string, unknown> | null>).find((x) => x?.hash === hash && x?.channel === 'stable');
+  const m = /^(\d+)\.(\d+)\.(\d+)$/.exec(String(r?.version ?? ''));
+  if (!m) return null;
+  const d = /^(\d{4}-\d{2}-\d{2})T/.exec(String(r?.release_date ?? ''));
+  return { versao: `${m[1]}.${m[2]}.${m[3]}`, data: d ? d[1] : null };
+}
+
 export const hashDoTrecho = (t: string) => createHash('sha256').update(t).digest('hex');
 
 export type Achado = { integracao: string; usamos: string; situacao: 'em_dia' | 'vencendo' | 'a_conferir'; texto: string; data: string | null };
@@ -193,6 +264,55 @@ export function achadosDoNode(linhas: LinhaDoNode[], emUso: string = process.ver
   return [{ ...base, situacao: 'em_dia', texto: `A nuvem roda o Node ${emUso}; a correção de segurança mais nova da linha ${maior} é a ${l.versao}${de}.`, data: l.data }];
 }
 
+const doInventario = (id: string) => INTEGRACOES_EM_USO.find((i) => i.id === id);
+
+/**
+ * A linha do Electron da ponte do chat contra as linhas estáveis com correção (as 3 mais novas). Fora delas, pede
+ * atenção: a troca de linha é no `ponte-chat/package.json` e chega à loja com o próximo instalador da ponte. Dentro, a
+ * versão mais nova da linha vem pelo Dependabot (a cada semana, com 3 dias de espera) — por isso não pede atenção.
+ */
+export function achadosDoElectron(linhas: LinhaDoNode[], emUso: number | null | undefined = doInventario('electron')?.linhaEmUso): Achado[] {
+  if (!emUso) return [{ integracao: 'electron', usamos: '-', situacao: 'a_conferir', texto: 'O inventário não diz a linha do Electron da ponte do chat.', data: null }];
+  const base = { integracao: 'electron', usamos: `linha ${emUso}` };
+  const comCorrecao = linhas.slice(0, LINHAS_DO_ELECTRON_COM_CORRECAO);
+  const nomes = comCorrecao.map((x) => x.linha).join(', ');
+  const l = linhas.find((x) => x.linha === emUso);
+  if (!l) return [{ ...base, situacao: 'a_conferir', texto: `A linha ${emUso} do Electron não tem versão estável no índice oficial.`, data: null }];
+  const de = l.data ? `, de ${br(l.data)}` : '';
+  if (!comCorrecao.some((x) => x.linha === emUso))
+    return [
+      {
+        ...base,
+        situacao: 'vencendo',
+        texto: `A ponte do chat usa a linha ${emUso} do Electron, que saiu da correção (só as ${LINHAS_DO_ELECTRON_COM_CORRECAO} linhas estáveis mais novas recebem: ${nomes}; a última da ${emUso} foi a ${l.versao}${de}): trocar a linha no ponte-chat/package.json; chega à loja com o próximo instalador da ponte.`,
+        data: l.data,
+      },
+    ];
+  return [{ ...base, situacao: 'em_dia', texto: `A ponte do chat usa a linha ${emUso} do Electron, com correção (as linhas com correção: ${nomes}); a mais nova dela é a ${l.versao}${de}, e o Dependabot traz a correção da linha.`, data: l.data }];
+}
+
+/**
+ * O Flutter que gerou os APKs publicados contra a estável atual: só ela recebe correção de segurança. Abaixo dela, pede
+ * atenção (o Flutter do PC que gera, os apps gerados de novo e a versão no inventário); acima, é versão de teste.
+ */
+export function achadosDoFlutter(estavel: EstavelDoFlutter, emUso: string | null | undefined = doInventario('flutter')?.versaoEmUso): Achado[] {
+  if (!emUso) return [{ integracao: 'flutter', usamos: '-', situacao: 'a_conferir', texto: 'O inventário não diz a versão do Flutter dos APKs.', data: null }];
+  const base = { integracao: 'flutter', usamos: emUso };
+  const de = estavel.data ? `, de ${br(estavel.data)}` : '';
+  const c = compararVersoes(emUso, estavel.versao);
+  if (c < 0)
+    return [
+      {
+        ...base,
+        situacao: 'vencendo',
+        texto: `Os APKs saem do Flutter ${emUso}; a estável atual é a ${estavel.versao}${de}, e só ela recebe correção de segurança: atualizar o Flutter do PC que gera os APKs, gerar os apps de novo e trocar a versão no inventário.`,
+        data: estavel.data,
+      },
+    ];
+  if (c > 0) return [{ ...base, situacao: 'a_conferir', texto: `Os APKs saem do Flutter ${emUso}, acima da estável atual (${estavel.versao}${de}): versão de teste?`, data: estavel.data }];
+  return [{ ...base, situacao: 'em_dia', texto: `Os APKs saem do Flutter ${emUso}, a estável atual${de}.`, data: estavel.data }];
+}
+
 /** O trecho vigiado de cada fonte: só a tabela, uma linha por versão/modelo (mudança de visual não muda o trecho). */
 export function trechoDaFonte(f: FonteVigiada, corpo: string): string | null {
   if (f.tipo === 'versoes_graph') {
@@ -205,6 +325,18 @@ export function trechoDaFonte(f: FonteVigiada, corpo: string): string | null {
     if (!linhas.length) return null;
     return linhas.map((l) => `${l.linha} | ${l.versao} | ${l.data ?? '-'}`).join('\n').slice(0, MAX_TRECHO);
   }
+  if (f.tipo === 'versoes_electron') {
+    const linhas = lerLinhasDoElectron(corpo);
+    if (!linhas.length) return null;
+    return linhas
+      .slice(0, LINHAS_DO_ELECTRON_COM_CORRECAO)
+      .map((l) => `${l.linha} | com correção`)
+      .join('\n');
+  }
+  if (f.tipo === 'versoes_flutter') {
+    const e = lerEstavelDoFlutter(corpo);
+    return e ? `estável | ${e.versao.split('.').slice(0, 2).join('.')}` : null;
+  }
   const linhas = lerModelosDaAnthropic(corpo);
   if (!linhas.length) return null;
   return linhas.map((l) => `${l.modelo} | ${l.situacao} | ${l.deprecadoEm ?? '-'} | ${l.aposentadoriaEm ?? l.aposentadoria}`).join('\n').slice(0, MAX_TRECHO);
@@ -214,6 +346,11 @@ export function trechoDaFonte(f: FonteVigiada, corpo: string): string | null {
 export function achadosDaFonte(f: FonteVigiada, corpo: string, hoje: string): Achado[] {
   if (f.tipo === 'versoes_graph') return achadosDasVersoes(lerVersoesDaGraph(corpo), hoje);
   if (f.tipo === 'versoes_node') return achadosDoNode(lerSegurancaDoNode(corpo));
+  if (f.tipo === 'versoes_electron') return achadosDoElectron(lerLinhasDoElectron(corpo));
+  if (f.tipo === 'versoes_flutter') {
+    const e = lerEstavelDoFlutter(corpo);
+    return e ? achadosDoFlutter(e) : [];
+  }
   return achadosDosModelos(lerModelosDaAnthropic(corpo));
 }
 
