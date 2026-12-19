@@ -13,6 +13,9 @@
 //  • a leitura atrasada ("Sem leitura desde 08:12", nunca "Ainda não bateu" — V37), precisa religar, a primeira leitura, as
 //    pessoas casando, a lista vazia e os erros com "Tentar de novo";
 //  • "Desligar" manda a escolha do terminal (PS-5);
+//  • a parte 2 (PS-4): o "Meu ponto" e o terminal numa loja da Secullum em cada largura (o aviso no lugar dos botões, a
+//    marcação guardada sem internet que não foi gravada, a tela de descanso), a recusa 409 com os botões e a faixa da gestão
+//    com as marcações não gravadas;
 //  • o Console da DMS › Ponto oficial: só contagens (PS-10), a gaveta da ligação, 16 larguras.
 import { responder, tokenFalso, umaLinha } from './comum.mjs';
 
@@ -53,8 +56,48 @@ const situacao = (estado, o = {}) => ({
   ligadoEm: ['ligado', 'precisa_religar'].includes(estado) ? haMin(95) : null,
   lojas: ['ligado', 'precisa_religar'].includes(estado) ? LOJAS : [],
   ultimaLeitura: { em: haMin(3), emDia: true },
+  // As marcações do Regem recusadas em 30 dias (PS-4, parte 2): a faixa da gestão com a lista.
+  naoGravadas: ['ligado', 'precisa_religar'].includes(estado) ? 4 : 0,
   ...o,
 });
+// PS-4 (parte 2 do servidor, seção 15 do plano): a loja na Secullum desde 50 min atrás, como o PIN e o "Meu ponto" leem.
+const DESDE = haMin(50);
+const MARCACAO_NAO_GRAVADA = { id: 'r1', colaboradorId: 'c2', unidadeId: 'u1', tipo: 'entrada', marcadoEm: haMin(20), desde: DESDE };
+const PONTO_NA_SECULLUM = {
+  unidadeId: 'u1',
+  pontoNaSecullum: true,
+  pontoNaSecullumDesde: DESDE,
+  pontoDoRegemDesligado: false,
+  codigo: 'PONTO_NA_SECULLUM',
+  frase: 'O ponto desta loja é batido no relógio da Secullum.',
+  marcacoesNaoGravadas: [MARCACAO_NAO_GRAVADA],
+  marcacoesNaoGravadasLidas: true,
+};
+const PIN_NA_SECULLUM = {
+  access_token: tokenFalso({ cat: 'execucao', perfil: 'execucao', nome: 'Bruno Lima' }),
+  nome: 'Bruno Lima',
+  matricula: '0042',
+  user: { colaboradorId: 'c2' },
+  pontoNaSecullum: true,
+  pontoNaSecullumDesde: DESDE,
+  pontoDoRegemDesligado: false,
+  codigoDoPonto: 'PONTO_NA_SECULLUM',
+  fraseDoPonto: 'O ponto desta loja é batido no relógio da Secullum.',
+  marcacoesNaoGravadas: [MARCACAO_NAO_GRAVADA],
+  marcacoesNaoGravadasLidas: true,
+};
+// O PIN de um servidor que não leu a loja (os campos nulos): os botões ficam, e a recusa 409 da marcação liga o aviso.
+const PIN_SEM_LEITURA = { ...PIN_NA_SECULLUM, pontoNaSecullum: null, pontoNaSecullumDesde: null, pontoDoRegemDesligado: null, codigoDoPonto: null, fraseDoPonto: null, marcacoesNaoGravadas: [], marcacoesNaoGravadasLidas: false };
+const NAO_GRAVADAS = {
+  total: 4,
+  maisDeCem: false,
+  itens: [
+    { id: 'r1', colaboradorId: 'c2', nome: 'Bruno Lima', unidadeId: 'u1', loja: 'Centro', tipo: 'entrada', origem: 'terminal', marcadoEm: haMin(20), dia: HOJE, desde: DESDE, recusadaEm: haMin(15), batidasNaSecullum: ['10:12'] },
+    { id: 'r2', colaboradorId: 'c3', nome: 'Carla Mendes', unidadeId: 'u1', loja: 'Centro', tipo: 'intervalo_inicio', origem: 'web', marcadoEm: haMin(30), dia: HOJE, desde: DESDE, recusadaEm: haMin(15), batidasNaSecullum: [] },
+    { id: 'r3', colaboradorId: 'c9', nome: 'Paulo Viana', unidadeId: 'u2', loja: 'Norte', tipo: 'saida', origem: 'terminal', marcadoEm: haMin(35), dia: HOJE, desde: DESDE, recusadaEm: haMin(15), batidasNaSecullum: null },
+    { id: 'r4', colaboradorId: 'c8', nome: NOME_COMPRIDO, unidadeId: 'u1', loja: 'Centro', tipo: 'intervalo_fim', origem: 'app', marcadoEm: haMin(40), dia: HOJE, desde: DESDE, recusadaEm: haMin(15), batidasNaSecullum: ['09:58', '14:00'] },
+  ],
+};
 const pessoaHoje = (id, nome, unidadeId, situacaoP, batidas, extra = {}) => ({
   colaboradorId: id,
   nome,
@@ -264,9 +307,15 @@ export default async function roteiroPontoOficial({ nav, base, ok, foto, largura
       falharSituacao: o.falharSituacao ?? 0,
       falharPessoas: o.falharPessoas ?? 0,
       ligarRecusa: o.ligarRecusa ?? null,
+      // PS-4: o que o "Meu ponto" lê antes ('falha' = 500), o PIN do terminal e a recusa 409 da marcação.
+      pontoNaLoja: o.pontoNaLoja ?? PONTO_NA_SECULLUM,
+      pin: o.pin ?? PIN_NA_SECULLUM,
+      marcarRecusa: o.marcarRecusa ?? true,
     };
     const ctx = await nav.newContext({ viewport: { width: w, height: w < 700 ? 820 : 900 }, locale: 'pt-BR', timezoneId: 'America/Sao_Paulo', hasTouch: w < 900 });
     await ctx.addInitScript(([jwt, ehDist]) => localStorage.setItem(ehDist ? 'regem_dist_token' : 'regen_token', jwt), [token, dist]);
+    // O terminal de ponto pareado com a loja Centro (o pareamento guarda só a loja).
+    if (o.terminal) await ctx.addInitScript(() => localStorage.setItem('regen_terminal', JSON.stringify({ unidadeId: 'u1', unidadeNome: 'Loja Centro' })));
     const page = await ctx.newPage();
     const erros = [];
     page.on('pageerror', (e) => erros.push(String(e?.message ?? e)));
@@ -283,6 +332,18 @@ export default async function roteiroPontoOficial({ nav, base, ok, foto, largura
         return c;
       };
       if (p === '/modulos/meus') return responder(route, S.modulos);
+      if (p === '/ping') return responder(route, { ok: true, versao: 'roteiro' });
+      if (p === '/ponto-oficial/marcacoes-nao-gravadas') return responder(route, NAO_GRAVADAS);
+      if (p === '/ponto/situacao') return S.pontoNaLoja === 'falha' ? responder(route, { statusCode: 500, message: 'Falha de exemplo' }, 500) : responder(route, S.pontoNaLoja);
+      if (p === '/auth/pin' && metodo === 'POST') {
+        corpo();
+        return responder(route, S.pin, 201);
+      }
+      if (p === '/ponto/marcar' && metodo === 'POST') {
+        corpo();
+        if (S.marcarRecusa) return responder(route, { statusCode: 409, code: 'PONTO_NA_SECULLUM', message: 'O ponto desta loja é batido no relógio da Secullum.', desde: DESDE }, 409);
+        return responder(route, { tipo: 'entrada', nsr: 7, marcadoEm: new Date().toISOString(), colaboradorNome: 'Bruno Lima', hash: 'abc' }, 201);
+      }
       if (p === '/distribuicao/me') return responder(route, { sub: 'u1', nome: 'Rodrigo', perfil: JSON.parse(Buffer.from(token.split('.')[1], 'base64url').toString()).perfil });
       if (p === '/distribuicao/ponto-oficial') return responder(route, o.console ?? CONSOLE);
       if (p === '/ponto-oficial/situacao') {
@@ -464,6 +525,25 @@ export default async function roteiroPontoOficial({ nav, base, ok, foto, largura
     ok(t.includes('O ponto oficial das lojas Centro e Norte é o da Secullum'), `${w}: a faixa do ponto de gestão diz onde está o ponto oficial`);
     if (FOTOS.includes(w)) await fotoAlta(page, `hoje-${w}`);
 
+    // as marcações do Regem que não foram gravadas (PS-4): a faixa com 3 e a gaveta com as 4
+    const rn = await chega(page, [
+      '4 marcações do Regem não foram gravadas nos últimos 30 dias',
+      'Bruno Lima marcou a entrada às',
+      'no terminal do Regem, sem internet, depois de o ponto oficial ligar',
+      'Na Secullum, as batidas da pessoa nesse dia: 10:12.',
+      'Na Secullum, nenhuma batida da pessoa nesse dia.',
+      'Se a pessoa chegou na hora que marcou, o ajuste é na Secullum, com o motivo.',
+    ]);
+    ok(rn.ok, `${w}: a faixa das marcações não gravadas (falta: ${rn.faltam.join(' | ')})`);
+    await page.locator('main button:has-text("Ver as 4")').click();
+    const gn = gaveta(page);
+    await gn.waitFor({ state: 'visible', timeout: 6000 });
+    const rgn = await chega(page, ['Marcações que não foram gravadas', NOME_COMPRIDO, 'marcou a volta do intervalo', 'Loja Norte'], '[role="dialog"]');
+    ok(rgn.ok, `${w}: a gaveta com as 4 marcações não gravadas (falta: ${rgn.faltam.join(' | ')})`);
+    await conferirAberto(page, w, 'a gaveta das marcações não gravadas', '[role="dialog"]');
+    if (FOTOS.includes(w)) await fotosDaGaveta(page, `nao-gravadas-${w}`);
+    await fecharComEsc(page, gn, () => page.locator('main').isVisible(), 'a gaveta das marcações não gravadas', w);
+
     // a gaveta da pessoa
     await page.locator('main button[aria-label="Ver: Ana Paula Souza"]:visible').first().click();
     const g = gaveta(page);
@@ -533,6 +613,58 @@ export default async function roteiroPontoOficial({ nav, base, ok, foto, largura
     if (FOTOS.includes(w)) await fotosDaGaveta(l.page, `ligar-3-${w}`);
     ok(l.erros.length === 0, `${w}: ligar sem erro na página${l.erros.length ? ` (${umaLinha(l.erros.join(' | '))})` : ''}`);
     await l.ctx.close();
+
+    // o "Meu ponto" numa loja da Secullum (PS-4): o aviso no lugar dos botões e a marcação dela que não foi gravada
+    const mp = await abrir(w, '/meu-ponto', { token: GERENTE });
+    const rmp = await chega(mp.page, ['O ponto desta loja é marcado no aparelho de ponto', 'Aqui você só confere as suas marcações.', '1 marcação guardada sem internet não foi gravada', 'Bata no aparelho de ponto da loja; se já bateu lá, não precisa fazer nada.']);
+    ok(rmp.ok, `${w}: o "Meu ponto" com o aviso e a não gravada (falta: ${rmp.faltam.join(' | ')})`);
+    ok((await mp.page.locator('main button:has-text("Entrada")').count()) === 0, `${w}: o "Meu ponto" sem os botões de marcar na loja da Secullum`);
+    await conferirAberto(mp.page, w, 'o "Meu ponto" na loja da Secullum', 'main');
+    if (FOTOS.includes(w)) await fotoAlta(mp.page, `meu-ponto-${w}`);
+    ok(mp.erros.length === 0, `${w}: o "Meu ponto" sem erro na página${mp.erros.length ? ` (${umaLinha(mp.erros.join(' | '))})` : ''}`);
+    await mp.ctx.close();
+
+    // o terminal de ponto: o PIN traz a loja na Secullum — o aviso no lugar dos botões; na volta, a tela de descanso guarda o aviso
+    const tm = await abrir(w, '/terminal/ponto', { terminal: true });
+    await tm.page.waitForSelector('main button:has-text("OK")', { timeout: 15000 });
+    for (const d of ['1', '2', '3', '4']) await tm.page.click(`main button:text-is("${d}")`);
+    await tm.page.click('main button:has-text("OK")');
+    const rtm = await chega(tm.page, ['Bruno Lima', 'O ponto desta loja é marcado no aparelho de ponto', 'Bata o ponto no relógio de ponto da loja.', 'Este terminal não marca o ponto nesta loja desde', '1 marcação guardada sem internet não foi gravada', 'Bruno Lima · Entrada às']);
+    ok(rtm.ok, `${w}: o terminal com o aviso e a não gravada depois do PIN (falta: ${rtm.faltam.join(' | ')})`);
+    ok((await tm.page.locator('main button:has-text("ENTRADA")').count()) === 0, `${w}: o terminal sem os botões de marcar na loja da Secullum`);
+    ok(JSON.stringify(Object.keys(tm.S.corpos['/auth/pin']?.at(-1) ?? {}).sort()) === '["pin","unidadeId"]', `${w}: o PIN vai com a loja do terminal`);
+    await conferirAberto(tm.page, w, 'o terminal com o aviso', 'main');
+    if (FOTOS.includes(w)) await tm.page.screenshot({ path: foto(`terminal-${w}.png`), fullPage: true });
+    await tm.page.click('main button:has-text("Voltar")');
+    const rdesc = await chega(tm.page, ['O ponto desta loja é marcado no aparelho de ponto', 'Digite seu PIN para conferir as suas marcações guardadas']);
+    ok(rdesc.ok, `${w}: a tela de descanso guarda o aviso e mantém o PIN (falta: ${rdesc.faltam.join(' | ')})`);
+    await conferirAberto(tm.page, w, 'a tela de descanso do terminal', 'main');
+    ok(tm.erros.length === 0, `${w}: o terminal sem erro na página${tm.erros.length ? ` (${umaLinha(tm.erros.join(' | '))})` : ''}`);
+    await tm.ctx.close();
+  }
+
+  // ── PS-4: sem a leitura da loja, os botões ficam; a recusa 409 da marcação liga o aviso (terminal e "Meu ponto") ──
+  {
+    const mp = await abrir(375, '/meu-ponto', { token: GERENTE, pontoNaLoja: 'falha' });
+    await mp.page.waitForSelector('main button:has-text("Entrada")', { timeout: 15000 });
+    ok(true, '"Meu ponto": a leitura da loja falhou e os botões ficam (a porta confere de novo)');
+    await mp.page.click('main button:has-text("Entrada")');
+    const r = await chega(mp.page, ['O ponto desta loja é marcado no aparelho de ponto', 'Aqui você só confere as suas marcações.']);
+    ok(r.ok && (await mp.page.locator('main button:has-text("Entrada")').count()) === 0, '"Meu ponto": a recusa 409 PONTO_NA_SECULLUM troca os botões pelo aviso');
+    ok(JSON.stringify(mp.S.corpos['/ponto/marcar']?.at(-1)) === '{"tipo":"entrada"}', '"Meu ponto": a marcação foi tentada uma vez, com o tipo');
+    await mp.ctx.close();
+
+    const tm = await abrir(1280, '/terminal/ponto', { terminal: true, pin: PIN_SEM_LEITURA });
+    await tm.page.waitForSelector('main button:has-text("OK")', { timeout: 15000 });
+    for (const d of ['1', '2', '3', '4']) await tm.page.click(`main button:text-is("${d}")`);
+    await tm.page.click('main button:has-text("OK")');
+    await tm.page.waitForSelector('main button:has-text("ENTRADA")', { timeout: 10000 });
+    ok(true, 'terminal: o PIN que não leu a loja deixa os botões');
+    await tm.page.click('main button:has-text("ENTRADA")');
+    const rt = await chega(tm.page, ['O ponto desta loja é marcado no aparelho de ponto', 'Bata o ponto no relógio de ponto da loja.']);
+    ok(rt.ok && (await tm.page.locator('main button:has-text("ENTRADA")').count()) === 0, 'terminal: a recusa 409 troca os botões pelo aviso');
+    ok(!(await texto(tm.page)).includes('Erro ao marcar'), 'terminal: a recusa do ponto não aparece como erro');
+    await tm.ctx.close();
   }
 
   // ── a leitura atrasada: "Sem leitura desde", nunca "Ainda não bateu" (V37) ──
