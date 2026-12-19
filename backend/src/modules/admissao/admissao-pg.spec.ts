@@ -222,9 +222,9 @@ descrever('admissão · contratar, link seguro, gestão e rotina (Postgres)', ()
       // A lista e a gaveta leem o envelope do contrato (584) e o envio ao eSocial (585) — a cadeia inteira da frente 2.
       '584_contrato.sql',
       '585_esocial.sql',
-      // Frente 3: o link grava o PIS em `colaborador_dados_pessoais` (a coluna vem da 589, que pede a 588) — ERR-273.
-      '588_turno_oferecido.sql',
-      '589_convocacao.sql',
+      // Frente 3: o link grava o PIS em `colaborador_dados_pessoais` (a coluna vem da 590, que pede a 589) — ERR-273.
+      '589_turno_oferecido.sql',
+      '590_convocacao.sql',
     ])
       await aplicar(arq);
     const registrar = {

@@ -76,7 +76,7 @@ import { TrabalhadorPublicoService } from './trabalhador-publico.service';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
-// A CONVOCAÇÃO (frente 3 da contratação; migs 588 e 589) contra Postgres de verdade. Esta parte é a fase 6, o TURNO OFERECIDO
+// A CONVOCAÇÃO (frente 3 da contratação; migs 589 e 590) contra Postgres de verdade. Esta parte é a fase 6, o TURNO OFERECIDO
 // aos intermitentes (protótipo `regem-contratacao-intermitente.html`, aba "Convocação", seções 1, 2 e 6): quem pode oferecer e
 // onde (o módulo na loja do turno, a outra loja, a outra empresa); a porta (só o id do turno); a gaveta com o turno, a
 // antecedência pelo dia da LOJA, o prazo, quem recebe (o intermitente da função, menos férias, o menor de 18 na noite, quem
@@ -90,7 +90,7 @@ import { TrabalhadorPublicoService } from './trabalhador-publico.service';
 //
 // As tabelas da admissão, da conversa, dos modelos e da pausa são só da nuvem: esta spec aplica cada cadeia SÓ se a tabela
 // ainda não existe (no banco dividido do CI, outra spec pode já ter aplicado — ERR-451), sempre com a trava da empresa
-// (ERR-377) e repetindo na corrida de catálogo; a 588 e a 589 passam pelo `migrationJaCriada` (ERR-539).
+// (ERR-377) e repetindo na corrida de catálogo; a 589 e a 590 passam pelo `migrationJaCriada` (ERR-539).
 //
 // A fase 7, a CONVOCAÇÃO FORMAL (abas "Convocação", seções 3 a 6), vem no 2º `describe`, com a mesma montagem: quem convoca e
 // onde; a gaveta com as nove conferências (a admissão pronta — o contrato anexado, o recibo do S-2200 e o ASO —, a
@@ -373,7 +373,7 @@ descrever('convocação · Postgres', () => {
     db = drizzle(pool, { schema });
 
     // As cadeias só da nuvem, cada uma só se falta a tabela (ERR-451): a admissão (o "quem recebe" confere a admissão viva na
-    // função), a convocação (588 desce à loja; a 589 é só da nuvem), a conversa (a janela de 24 h), os modelos da Meta e a
+    // função), a convocação (589 desce à loja; a 590 é só da nuvem), a conversa (a janela de 24 h), os modelos da Meta e a
     // pausa do robô (a equipe na conversa).
     if (!(await existe('admissao')))
       for (const arq of [
@@ -390,8 +390,8 @@ descrever('convocação · Postgres', () => {
     // O contrato e o eSocial (fase 7: a convocação confere o contrato assinado e o recibo do S-2200 da admissão).
     await aplicar('584_contrato.sql');
     await aplicar('585_esocial.sql');
-    await aplicar('588_turno_oferecido.sql');
-    await aplicar('589_convocacao.sql');
+    await aplicar('589_turno_oferecido.sql');
+    await aplicar('590_convocacao.sql');
     if (!(await existe('whatsapp_mensagem')))
       await repetirNaCorridaDeCatalogo(() => pool.query(comTravaDaEmpresa(readFileSync(MIG('215_whatsapp_mensagem.sql'), 'utf8'))));
     if (!(await existe('whatsapp_template')))

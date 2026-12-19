@@ -13,7 +13,7 @@ import {
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
-// A RESPOSTA À CONVOCAÇÃO (frente 3 da contratação, fase 7; mig 589). UMA função para as duas portas — o botão do WhatsApp
+// A RESPOSTA À CONVOCAÇÃO (frente 3 da contratação, fase 7; mig 590). UMA função para as duas portas — o botão do WhatsApp
 // (`resposta-pelo-whatsapp.ts`) e a página do trabalhador (`trabalhador-publico.service.ts`) —, V169. Quem chama já conferiu
 // QUEM responde (o telefone do WhatsApp ou o código do link): aqui a convocação só é achada com o id, a empresa e a pessoa
 // VIVA juntos, numa instrução (V79/V130) — quem saiu da loja não aceita por porta nenhuma.

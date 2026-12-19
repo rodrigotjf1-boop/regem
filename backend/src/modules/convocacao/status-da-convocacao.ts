@@ -55,7 +55,7 @@ export async function statusDaConvocacao(db: any, wamid: unknown, status: unknow
       }
     });
   } catch (e: any) {
-    // O banco sem a 589 (a migration ainda não entrou): não há convocação a marcar — sem barulho a cada status da Meta.
+    // O banco sem a 590 (a migration ainda não entrou): não há convocação a marcar — sem barulho a cada status da Meta.
     const code = e?.code ?? e?.cause?.code;
     if (code === '42P01' || code === '42703') return;
     log.warn(`o status da Meta não foi gravado na convocação: ${String(code ?? e?.message ?? e).slice(0, 200)}`);

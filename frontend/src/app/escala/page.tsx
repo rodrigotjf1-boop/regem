@@ -39,7 +39,7 @@ type Aloc = {
   turnoNome: string | null;
   colaboradorId?: string | null;
   colaboradorNome: string | null;
-  /** O turno oferecido aos intermitentes (frente 3 da contratação, mig 588), ou nulo. */
+  /** O turno oferecido aos intermitentes (frente 3 da contratação, mig 589), ou nulo. */
   oferecido?: OfertaDaVaga | null;
 };
 type Etiqueta = {

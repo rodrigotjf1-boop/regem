@@ -923,7 +923,7 @@ export class EscalaService {
     presencaObs: escalaAlocacao.presencaObs,
     colaboradorId: escalaAlocacao.colaboradorId,
     colaboradorNome: colaborador.nome,
-    // O turno oferecido aos intermitentes (contratação, frente 3, mig 588 — a tabela desce à loja): quando, quantos avisados e
+    // O turno oferecido aos intermitentes (contratação, frente 3, mig 589 — a tabela desce à loja): quando, quantos avisados e
     // as respostas. Sem oferta, `null` (o id vem primeiro: o Drizzle anula o objeto pela 1ª coluna da junção vazia).
     oferecido: {
       id: turnoOferecido.id,

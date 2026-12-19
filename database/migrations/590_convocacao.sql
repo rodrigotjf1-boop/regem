@@ -1,10 +1,10 @@
 -- @cloud-only
--- 589 — OS AVISOS DO TURNO OFERECIDO, A CONVOCAÇÃO DO INTERMITENTE, A PÁGINA DO TRABALHADOR E O PIS (frente 3, fases 6 e 7 do
+-- 590 — OS AVISOS DO TURNO OFERECIDO, A CONVOCAÇÃO DO INTERMITENTE, A PÁGINA DO TRABALHADOR E O PIS (frente 3, fases 6 e 7 do
 -- `docs/plano-contratacao-intermitente.md`; protótipo `mockups/regem-contratacao-intermitente.html`, aba "Convocação",
--- aprovado pelo dono em 18/12/2026 com as recomendadas). Tudo só na nuvem; o par que desce à loja é a 588 (`turno_oferecido`,
+-- aprovado pelo dono em 18/12/2026 com as recomendadas). Tudo só na nuvem; o par que desce à loja é a 589 (`turno_oferecido`,
 -- só as contagens).
 --
--- turno_oferecido_aviso — UMA LINHA POR PESSOA AVISADA de um turno oferecido (mig 588): quem recebeu, o que respondeu
+-- turno_oferecido_aviso — UMA LINHA POR PESSOA AVISADA de um turno oferecido (mig 589): quem recebeu, o que respondeu
 --   ("Posso" / "Não posso"; a 1ª resposta vale, a 2ª é ignorada — gravação condicional `resposta is null`), por onde
 --   (whatsapp | pagina) e o resultado do envio: reservado (a vez, gravada na transação da oferta) | enviado | fora_da_janela |
 --   equipe_na_conversa | sem_telefone | sem_modelo | falhou. Sem o telefone: ele fica no cadastro da pessoa.
@@ -31,7 +31,7 @@
 -- LGPD, art. 7º, II e V (obrigação legal e execução do contrato de trabalho). Quem lê: o presidente e o gerente com a
 -- permissão "Admissões", por rota própria e só na nuvem; a auditoria nunca leva o telefone nem o CPF.
 --
--- Só nuvem: nada daqui desce à loja (`sync-daemon`: SO_NUVEM). ⚠️ Aplicar na NUVEM ANTES do merge, DEPOIS da 588 (a chave
+-- Só nuvem: nada daqui desce à loja (`sync-daemon`: SO_NUVEM). ⚠️ Aplicar na NUVEM ANTES do merge, DEPOIS da 589 (a chave
 -- estrangeira para `turno_oferecido`). Idempotente (V9): `create … if not exists`, as regras novas em bloco com
 -- `duplicate_object`, os gatilhos por `create or replace trigger` (LIC-171) — nada que apague objeto.
 set local lock_timeout = '5s';
@@ -68,7 +68,7 @@ create or replace trigger trg_bump_updated_at before update on turno_oferecido_a
   for each row execute function bump_updated_at();
 alter table turno_oferecido_aviso enable row level security;
 comment on table turno_oferecido_aviso is
-  'Contratação (mig 589): cada pessoa avisada de um turno oferecido (mig 588), a resposta e o envio — só nuvem';
+  'Contratação (mig 590): cada pessoa avisada de um turno oferecido (mig 589), a resposta e o envio — só nuvem';
 
 -- ── trabalhador_link ─────────────────────────────────────────────────────────────────────────────────────────────────────
 create table if not exists trabalhador_link (
@@ -87,7 +87,7 @@ create unique index if not exists uq_trabalhador_link_hash on trabalhador_link (
 create index if not exists ix_trabalhador_link_vence on trabalhador_link (vence_em);
 alter table trabalhador_link enable row level security;
 comment on table trabalhador_link is
-  'Contratação (mig 589): o link da página do trabalhador (/t/<código>) — só o sha256 do código, a pessoa e a validade; só nuvem';
+  'Contratação (mig 590): o link da página do trabalhador (/t/<código>) — só o sha256 do código, a pessoa e a validade; só nuvem';
 
 -- ── convocacao ───────────────────────────────────────────────────────────────────────────────────────────────────────────
 create table if not exists convocacao (
@@ -166,7 +166,7 @@ create or replace trigger trg_bump_updated_at before update on convocacao
   for each row execute function bump_updated_at();
 alter table convocacao enable row level security;
 comment on table convocacao is
-  'Contratação (mig 589): a convocação do intermitente (CLT, art. 452-A) — a jornada mandada, o prazo de 1 dia útil, a resposta e o desmarcar com a multa; só nuvem';
+  'Contratação (mig 590): a convocação do intermitente (CLT, art. 452-A) — a jornada mandada, o prazo de 1 dia útil, a resposta e o desmarcar com a multa; só nuvem';
 
 -- ── convocacao_evento ────────────────────────────────────────────────────────────────────────────────────────────────────
 create table if not exists convocacao_evento (
@@ -184,7 +184,7 @@ create table if not exists convocacao_evento (
 );
 create index if not exists ix_convocacao_evento on convocacao_evento (convocacao_id, criado_em, id);
 alter table convocacao_evento enable row level security;
-comment on table convocacao_evento is 'Contratação (mig 589): o histórico da convocação, em ordem de tempo — só nuvem';
+comment on table convocacao_evento is 'Contratação (mig 590): o histórico da convocação, em ordem de tempo — só nuvem';
 
 -- ── o PIS (colaborador_dados_pessoais, mig 576) ──────────────────────────────────────────────────────────────────────────
 alter table colaborador_dados_pessoais add column if not exists pis text;
@@ -192,33 +192,33 @@ do $$ begin
   alter table colaborador_dados_pessoais add constraint ck_dados_pessoais_pis check (pis is null or pis ~ '^[0-9]{11}$');
 exception when duplicate_object then null; end $$;
 comment on column colaborador_dados_pessoais.pis is
-  'O NIS/PIS/PASEP da pessoa, 11 dígitos (mig 589): o link da admissão pede; obrigatório só com o relógio REP-C da Portaria 1.510';
+  'O NIS/PIS/PASEP da pessoa, 11 dígitos (mig 590): o link da admissão pede; obrigatório só com o relógio REP-C da Portaria 1.510';
 
 -- ===== Conferência (no mesmo Run): sem erro, e as linhas do fim com ok = true =====
 do $$
 begin
   if to_regclass('turno_oferecido_aviso') is null or to_regclass('trabalhador_link') is null
      or to_regclass('convocacao') is null or to_regclass('convocacao_evento') is null then
-    raise exception 'mig 589: falta tabela nova';
+    raise exception 'mig 590: falta tabela nova';
   end if;
   if (select count(*) from pg_class where oid in (to_regclass('turno_oferecido_aviso'), to_regclass('trabalhador_link'),
         to_regclass('convocacao'), to_regclass('convocacao_evento')) and relrowsecurity) <> 4 then
-    raise exception 'mig 589: a RLS de uma tabela nova não está ligada';
+    raise exception 'mig 590: a RLS de uma tabela nova não está ligada';
   end if;
   if (select count(*) from pg_indexes where schemaname = current_schema()
         and indexname in ('uq_turno_oferecido_aviso', 'ix_turno_oferecido_aviso_pessoa', 'ix_turno_oferecido_aviso_wamid',
                           'uq_trabalhador_link_hash', 'ix_trabalhador_link_vence', 'uq_convocacao_viva', 'uq_convocacao_chave',
                           'ix_convocacao_prazo', 'ix_convocacao_lista', 'ix_convocacao_pessoa', 'ix_convocacao_wamid',
                           'ix_convocacao_evento')) <> 12 then
-    raise exception 'mig 589: faltam os índices';
+    raise exception 'mig 590: faltam os índices';
   end if;
   if not exists (select 1 from information_schema.columns where table_schema = current_schema()
                    and table_name = 'colaborador_dados_pessoais' and column_name = 'pis') then
-    raise exception 'mig 589: falta a coluna pis em colaborador_dados_pessoais';
+    raise exception 'mig 590: falta a coluna pis em colaborador_dados_pessoais';
   end if;
   if not exists (select 1 from pg_constraint where conrelid = to_regclass('colaborador_dados_pessoais')
                    and conname = 'ck_dados_pessoais_pis') then
-    raise exception 'mig 589: falta a regra do PIS';
+    raise exception 'mig 590: falta a regra do PIS';
   end if;
 end $$;
 

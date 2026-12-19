@@ -1,4 +1,4 @@
-// CLIENTE DA PÁGINA DO TRABALHADOR (`/t/<código>`; frente 3 da contratação, fases 6 e 7, migs 588 e 589; protótipo
+// CLIENTE DA PÁGINA DO TRABALHADOR (`/t/<código>`; frente 3 da contratação, fases 6 e 7, migs 589 e 590; protótipo
 // `mockups/regem-contratacao-intermitente.html`, aba "Convocação", seção 6). O intermitente não tem login no Regem: ele abre o
 // link com código que chegou no WhatsApp, e a página mostra só o que é dele — as convocações e os turnos oferecidos. Fica
 // fora do `api.ts` (arquivo de todos) e repete o essencial do `pub` dele, como o `api-admissao-publica.ts`: a origem da API

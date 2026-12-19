@@ -65,7 +65,7 @@ export class ConvocacaoRotinaService {
       const r = await this.fecharOsPrazos();
       if (r.fechadas) this.log.log(`Convocações: ${r.fechadas} sem resposta no prazo (vale como recusa).`);
     } catch (e: any) {
-      // Banco sem a 589 (a migration ainda não entrou): nada a fazer, sem barulho.
+      // Banco sem a 590 (a migration ainda não entrou): nada a fazer, sem barulho.
       const code = e?.code ?? e?.cause?.code;
       if (code === '42P01' || code === '42703') return;
       this.log.error(`A rotina do prazo da convocação falhou: ${e?.code ? `[${e.code}] ` : ''}${e?.message ?? e}`, e?.stack);

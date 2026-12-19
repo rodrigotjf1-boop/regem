@@ -98,7 +98,7 @@ export type TipoDeAviso =
   | 'pre_entrevista_concluida'
   | 'candidato_quer_pessoa'
   | 'turno_em_aberto_repete'
-  // Frente 3 da contratação (mig 589; protótipo, aba "Convocação", seção 7): o turno oferecido que chega ao último dia de
+  // Frente 3 da contratação (mig 590; protótipo, aba "Convocação", seção 7): o turno oferecido que chega ao último dia de
   // convocar sem ninguém, ou que fica sem a pessoa depois da recusa.
   | 'turno_sem_gente'
   // C6 do AG0 (`mister-lembretes-do-trabalho.ts`): a caixa do fiscal do trabalho (DET) toda segunda e o repasse do consignado

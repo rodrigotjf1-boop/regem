@@ -86,7 +86,7 @@ import {
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
 // A CONVOCAÇÃO FORMAL DO INTERMITENTE (frente 3 da contratação, fase 7; protótipo `regem-contratacao-intermitente.html`, aba
-// "Convocação", seções 3 a 5; mig 589; CLT, art. 452-A). Na Escala, o turno em aberto ganha "Convocar": a gaveta mostra as
+// "Convocação", seções 3 a 5; mig 590; CLT, art. 452-A). Na Escala, o turno em aberto ganha "Convocar": a gaveta mostra as
 // conferências (`conferir` — a função pura `conferencias.ts`, a mesma que a gravação usa de novo, V74), a mensagem que vai e
 // o prazo; "Convocar a Ana" grava (`convocar`) e manda a jornada pelo WhatsApp da loja com o "Aceito" e o "Não aceito". A
 // pessoa responde pelo botão ou pela página (`resposta-da-convocacao.ts`, uma função para as duas portas — V169); sem resposta

@@ -1,4 +1,4 @@
-// CLIENTE DA API DO TURNO OFERECIDO E DA CONVOCAÇÃO (frente 3 da contratação, fases 6 e 7, migs 588 e 589; protótipo
+// CLIENTE DA API DO TURNO OFERECIDO E DA CONVOCAÇÃO (frente 3 da contratação, fases 6 e 7, migs 589 e 590; protótipo
 // `mockups/regem-contratacao-intermitente.html`, aba "Convocação"). Fica fora do `api.ts` (arquivo de todos) e repete o
 // essencial do `req` dele, como o `api-admissao.ts`: o cookie da nuvem ou o Bearer, a loja em uso no `X-Unidade-Id`, a sessão
 // expirada (401) que volta ao "Entrar", o 429 em português (ERR-514) e o erro com o `code` e os `details` do servidor.

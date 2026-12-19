@@ -10,7 +10,7 @@ import { OfertaService } from './oferta.service';
 import { TrabalhadorPublicoController } from './trabalhador-publico.controller';
 import { TrabalhadorPublicoService } from './trabalhador-publico.service';
 
-// A convocação do intermitente (frente 3 da contratação, migs 588 e 589): o turno oferecido na Escala (`turnos-oferecidos`,
+// A convocação do intermitente (frente 3 da contratação, migs 589 e 590): o turno oferecido na Escala (`turnos-oferecidos`,
 // fase 6), a convocação formal (`convocacoes`, fase 7: conferir, convocar, a lista, o histórico, o desmarcar, o motivo da
 // repetição), a rotina do prazo (o silêncio em 1 dia útil vale recusa) e a página do trabalhador (`publico/trabalhador`: o
 // "Posso" / "Não posso" e o "Aceito" / "Não aceito"). Só NUVEM: registrado em CLOUD_ONLY_IMPORTS do `app.module.ts` (o servidor

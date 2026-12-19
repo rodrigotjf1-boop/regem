@@ -55,7 +55,7 @@ import {
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
 // O TURNO OFERECIDO AOS INTERMITENTES (frente 3 da contratação, fase 6; protótipo `regem-contratacao-intermitente.html`, aba
-// "Convocação", seções 1 e 2; migs 588 e 589). Na Escala, a vaga aberta ganha "Oferecer aos intermitentes": a gaveta mostra o
+// "Convocação", seções 1 e 2; migs 589 e 590). Na Escala, a vaga aberta ganha "Oferecer aos intermitentes": a gaveta mostra o
 // turno, a antecedência, o prazo, quem recebe o aviso, a mensagem e o custo (`previa`); "Oferecer o turno" grava a oferta e
 // manda o aviso com "Posso" e "Não posso" (`oferecer`); o turno mostra as contagens e "Quem disse que pode" (`ver`). Ninguém
 // fica convocado por isso — a convocação é a fase 7.

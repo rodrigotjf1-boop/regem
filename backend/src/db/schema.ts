@@ -369,10 +369,10 @@ export const escalaAlocacao = pgTable('escala_alocacao', {
   deletedAt: timestamp('deleted_at', { withTimezone: true }),
 });
 
-// O turno da Escala oferecido aos intermitentes (mig 588, frente 3 da contratação; nuvem E loja): um por linha da Escala,
+// O turno da Escala oferecido aos intermitentes (mig 589, frente 3 da contratação; nuvem E loja): um por linha da Escala,
 // só com as CONTAGENS ("sem resposta" = avisados − pode − nãoPode). Só a nuvem grava (a oferta e as respostas) e a tabela
 // DESCE ao servidor da loja, que mostra as contagens no turno. Os nomes e as respostas de cada um ficam só na nuvem
-// (`turno_oferecido_aviso`, mig 589).
+// (`turno_oferecido_aviso`, mig 590).
 export const turnoOferecido = pgTable('turno_oferecido', {
   id: uuid('id').primaryKey().defaultRandom(),
   tenantId: uuid('tenant_id')

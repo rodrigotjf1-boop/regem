@@ -65,11 +65,11 @@
   `admissao_documento`, `admissao_evento`, `contrato_envelope` e as `esocial_*`) são `@cloud-only` e entram no `SO_NUVEM` do
   `backend/edge/sync-daemon.mjs` (V21 — por isso o `.exe`); os módulos `AdmissaoModule`, `ContratoModule` e `EsocialModule`
   ficam fora do servidor da loja (`edge-manifest.ts`). Sem efeito na loja até o presidente ligar o módulo.
-- **Contratação, frente 3: o turno oferecido aos intermitentes e a convocação (19/12; mig 588 nos dois lados e mig 589 só
-  nuvem) — depois do `.exe` 1.30.21; vale na nuvem com o deploy do merge; PEDE `.zip` + `.exe`.** A 588 cria a
+- **Contratação, frente 3: o turno oferecido aos intermitentes e a convocação (19/12; mig 589 nos dois lados e mig 590 só
+  nuvem) — depois do `.exe` 1.30.21; vale na nuvem com o deploy do merge; PEDE `.zip` + `.exe`.** A 589 cria a
   `turno_oferecido` (só as contagens: avisados, pode, não pode), que só a nuvem grava e DESCE à loja (`sync-config`:
   'desce', recomeça do zero; `sync-daemon`: `VOLTA_DA_NUVEM`): a Escala do servidor da loja mostra as contagens no turno
-  (a leitura da Escala muda — vai no `.zip`). As tabelas da 589 (`turno_oferecido_aviso`, `trabalhador_link`,
+  (a leitura da Escala muda — vai no `.zip`). As tabelas da 590 (`turno_oferecido_aviso`, `trabalhador_link`,
   `convocacao`, `convocacao_evento`) são `@cloud-only` e entram no `SO_NUVEM` do `backend/edge/sync-daemon.mjs` (V21 — por
   isso o `.exe`); o PIS entra nos dados pessoais (só nuvem). O `ConvocacaoModule` (a oferta, a convocação e a página
   `/t/<código>`) fica fora do servidor da loja (`edge-manifest.ts`). Sem efeito na loja até o presidente ligar o módulo

@@ -4,7 +4,7 @@ import { baseDoApp } from '../vagas/pagina-para-o-robo';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
-// O LINK DA PÁGINA DO TRABALHADOR (frente 3 da contratação; protótipo, aba "Convocação", seção 6; mig 589 `trabalhador_link`).
+// O LINK DA PÁGINA DO TRABALHADOR (frente 3 da contratação; protótipo, aba "Convocação", seção 6; mig 590 `trabalhador_link`).
 // O trabalhador não tem login: o código de 32 letras que chega no WhatsApp abre a página `/t/<código>` com os turnos DELE
 // (e só dele). É o mesmo código da admissão (`randomBytes(24)` em base64url; no banco só o sha256, índice único) — o protótipo
 // mostra 8 letras só para ilustrar. Vale 7 dias [confirmar com o dono]; cada aviso (e, na fase 7, cada convocação) gera um

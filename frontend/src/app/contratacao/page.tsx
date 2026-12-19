@@ -17,7 +17,7 @@ import { api, ApiError, getCategoria, getPermissoes } from '@/lib/api';
 import { apiContratacao, type AjustesDaContratacao } from '@/lib/api-contratacao';
 import { soAMaisNova } from '@/lib/leitura-mais-nova';
 
-// Pessoas › Contratação (frentes 1 a 3 da contratação, migs 580 a 589; protótipo `mockups/regem-contratacao-intermitente.html`).
+// Pessoas › Contratação (frentes 1 a 3 da contratação, migs 580 a 585, 589 e 590; protótipo `mockups/regem-contratacao-intermitente.html`).
 // As partes: **Admissões** (a lista de quem está em admissão — permissão "Admissões" e o módulo "Contratação" ligado),
 // **Convocações** (frente 3: as convocações do período, o desmarcar e a mesma pessoa nos mesmos dias — a mesma régua das
 // Admissões) e **Ajustes** (a pré-entrevista no WhatsApp, o piso da função, a convenção ou o acordo coletivo e o registro no

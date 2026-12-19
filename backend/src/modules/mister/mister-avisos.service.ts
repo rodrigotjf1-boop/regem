@@ -820,7 +820,7 @@ export class MisterAvisosService implements OnModuleInit {
     fora.push(...(await this.marketingNasSituacoes(soEmpresas, agora)));
     // 15) A contratação (frente 1, migs 580 e 581; protótipo `regem-contratacao-intermitente.html`): a pré-entrevista
     //     concluída, o candidato que pediu uma pessoa e o turno da Escala que segue sem ninguém; e o turno oferecido sem
-    //     gente (frente 3, migs 588 e 589).
+    //     gente (frente 3, migs 589 e 590).
     fora.push(...(await this.avisosDaContratacao(so, agora)));
     // 16) Os dois lembretes do trabalho (C6 do AG0): a caixa do DET toda segunda e o repasse do consignado nos dias 10, 15 e
     //     18. Nascem DESLIGADOS — só nas empresas que ligaram; fora da janela, fecham calados.
@@ -959,7 +959,7 @@ export class MisterAvisosService implements OnModuleInit {
     } catch (e: any) {
       if (!semTabela(e)) throw e;
     }
-    // d) O turno sem gente (frente 3, fase 7; migs 588 e 589): o turno oferecido, vivo e vago, sem convocação viva, até o
+    // d) O turno sem gente (frente 3, fase 7; migs 589 e 590): o turno oferecido, vivo e vago, sem convocação viva, até o
     //    último dia de convocar (3 dias corridos antes, pelo dia da LOJA — calculado aqui, no fuso gravado da loja). Só das
     //    lojas com "Contratação" ligada AGORA (V130): a linha da loja, senão a da rede, senão desligado — a régua do
     //    `ModuloService.ativo` para este módulo (nasce desligado e o plano não o limita; o nome é o `MODULO_CONTRATACAO` de

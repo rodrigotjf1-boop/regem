@@ -6,7 +6,7 @@ import { cn } from '@/lib/utils';
 // A VAGA ABERTA NA ESCALA (frente 3 da contratação, fases 6 e 7; protótipo `mockups/regem-contratacao-intermitente.html`,
 // aba "Convocação", seção 1, linhas 3753–3795): o turno sem pessoa ganha "Oferecer aos intermitentes"; o turno oferecido
 // mostra "Oferecido em seg., 18/01 · 1 pode · 0 não pode · 0 sem resposta" e, quando alguém disse que pode, "Convocar". As
-// contagens descem à loja com a Escala (a 588 desce) e aparecem para todos; os botões, só para quem oferece e convoca
+// contagens descem à loja com a Escala (a 589 desce) e aparecem para todos; os botões, só para quem oferece e convoca
 // (presidente e gerente com "Admissões", o módulo ligado) e só na NUVEM — no servidor da loja eles somem (V1, V37).
 //
 // Duas formas: a de lista (o celular), com os botões inteiros, e a compacta (a célula estreita da grade da semana), com o

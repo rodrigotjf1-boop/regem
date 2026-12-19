@@ -5,7 +5,7 @@ import { FRASE_OFERTA_ENCERRADA, fraseDaResposta, type RespostaDaOferta } from '
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
-// A RESPOSTA AO TURNO OFERECIDO (frente 3 da contratação, fase 6; mig 589). UMA função para as duas portas — o botão do
+// A RESPOSTA AO TURNO OFERECIDO (frente 3 da contratação, fase 6; mig 590). UMA função para as duas portas — o botão do
 // WhatsApp (`resposta-pelo-whatsapp.ts`) e a página do trabalhador (`trabalhador-publico.service.ts`) —, como a convocação na
 // fase 7 (V169). Quem chama já conferiu QUEM responde (o telefone do WhatsApp ou o código do link): aqui o aviso só é achado
 // com o id, a empresa e a pessoa juntos, numa instrução (V79/V130).
