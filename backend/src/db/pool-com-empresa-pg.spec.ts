@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { Pool } from 'pg';
+import { Connection, Pool } from 'pg';
 import { sql } from 'drizzle-orm';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import { PoolComEmpresa, SemEmpresaNoBanco, comEmpresaNoBanco } from './pool-com-empresa';
@@ -24,7 +24,7 @@ const ESQUEMA = `teste_rls_${SUFIXO}`;
 const SENHA = `s${SUFIXO}`; // só deste teste; o papel some no fim
 const T = `${ESQUEMA}.lancamento`;
 
-descrever('a separação por empresa dentro do banco (A18, E1)', () => {
+descrever('a separação por empresa dentro do banco (A18, E1 e E2)', () => {
   const admin = new Pool({ connectionString: URL_PG });
   let poolRls: PoolComEmpresa;
   const db = () => drizzle(poolRls) as any;
@@ -218,5 +218,95 @@ descrever('a separação por empresa dentro do banco (A18, E1)', () => {
     } finally {
       await varias.end();
     }
+  });
+
+  // ── E2: a consulta solta numa ida só ──────────────────────────────────────────────────────────────────────────────
+
+  /** As idas ao banco de `fn`, contadas no protocolo: cada `Sync` (o fim de um lote do protocolo estendido) e cada
+   * consulta simples é uma. Na E1 a consulta solta eram três (begin, a consulta, commit). */
+  const idasDe = async <R>(fn: () => Promise<R>): Promise<{ r: R; idas: number }> => {
+    const sync = jest.spyOn(Connection.prototype as any, 'sync');
+    const simples = jest.spyOn(Connection.prototype as any, 'query');
+    try {
+      const r = await fn();
+      return { r, idas: sync.mock.calls.length + simples.mock.calls.length };
+    } finally {
+      sync.mockRestore();
+      simples.mockRestore();
+    }
+  };
+  const contarDe = async (e: string) => (await admin.query(`select count(*)::int as n from ${T} where tenant_id = $1`, [e])).rows[0].n as number;
+  const conexaoSemEmpresa = async () => {
+    const cru = await semTravar<any>((Pool.prototype.connect as any).call(poolRls));
+    try {
+      const { rows } = await cru.query(`select current_setting('app.tenant', true) as e, count(*)::int as n from ${T}`);
+      expect([null, '']).toContain(rows[0].e);
+      expect(rows[0].n).toBe(0);
+    } finally {
+      cru.release();
+    }
+  };
+
+  it('a consulta solta vai numa ida só, com a empresa valendo nela e acabando com ela (E2)', async () => {
+    const nA = await contarDe(A);
+    const solta = await idasDe<any>(() =>
+      comEmpresaNoBanco(A, () => poolRls.query(`select current_setting('app.tenant', true) as e, count(*)::int as n from ${T}`)),
+    );
+    expect(solta.idas).toBe(1);
+    expect(solta.r.rows[0]).toEqual({ e: A, n: nA });
+    // a do Drizzle com parâmetro, também numa ida
+    const drz = await idasDe(() => comEmpresaNoBanco(B, () => db().execute(sql`select count(*)::int as n from ${sql.raw(T)} where valor > ${0}`)));
+    expect(drz.idas).toBe(1);
+    expect((drz.r as any).rows[0].n).toBe(await contarDe(B));
+    await conexaoSemEmpresa();
+  });
+
+  it('a que não cabe numa ida vai pela transação curta da E1: dois comandos, nome preparado e o begin cru', async () => {
+    const multi = await idasDe(() => comEmpresaNoBanco(A, () => poolRls.query(`select 1 as um; select count(*)::int as n from ${T}`)));
+    expect(multi.idas).toBe(3);
+    expect((multi.r as any)[1].rows[0].n).toBe(await contarDe(A));
+    const nomeada = await idasDe<any>(() =>
+      comEmpresaNoBanco(B, () => poolRls.query({ name: `soma_${SUFIXO}`, text: `select count(*)::int as n from ${T} where valor > $1`, values: [0] })),
+    );
+    expect(nomeada.idas).toBe(3);
+    expect(nomeada.r.rows[0].n).toBe(await contarDe(B));
+    // o begin cru não deixa a conexão devolvida no meio de uma transação
+    await comEmpresaNoBanco(A, () => poolRls.query('begin'));
+    const { rows } = await admin.query(`select state from pg_stat_activity where usename = $1`, [PAPEL]);
+    expect(rows.map((r: any) => r.state)).not.toContain('idle in transaction');
+    await conexaoSemEmpresa();
+  });
+
+  it('a consulta numa ida que falha (no banco ou ao montar os valores) devolve a conexão sem a empresa, e o pool segue', async () => {
+    await expect(comEmpresaNoBanco(A, () => poolRls.query({ text: `select 1 / $1::int`, values: [0] }))).rejects.toMatchObject({ code: '22012' });
+    await conexaoSemEmpresa(); // a mesma conexão (o erro do banco não a descarta), sem a empresa do lote que falhou
+    const valorRuim = {
+      toPostgres: () => {
+        throw new Error('valor ruim');
+      },
+    };
+    await expect(comEmpresaNoBanco(A, () => poolRls.query({ text: `select $1::text as t`, values: [valorRuim] }))).rejects.toThrow('valor ruim');
+    // com UMA conexão: se a que falhou ao montar os valores tivesse ficado emprestada, esta esperaria para sempre
+    for (let i = 0; i < 3; i++) expect((await semTravar<any>(comEmpresaNoBanco(B, () => soma(db())))).rows[0].n).toBe(await contarDe(B));
+    expect(poolRls.waitingCount).toBe(0);
+    await conexaoSemEmpresa();
+  });
+
+  it('o modo em lista, os conversores de tipo e o objeto de quem chama seguem como na consulta comum', async () => {
+    const cfg = {
+      text: `select $1::int as a, 2 as b`,
+      values: [7],
+      rowMode: 'array',
+      types: { getTypeParser: () => (v: string) => `x${v}` },
+    };
+    const r: any = await comEmpresaNoBanco(A, () => poolRls.query(cfg as any));
+    expect(r.rows).toEqual([['x7', 'x2']]);
+    expect(r.fields.map((f: any) => f.name)).toEqual(['a', 'b']);
+    expect(r.rowCount).toBe(1);
+    expect(Object.keys(cfg)).toEqual(['text', 'values', 'rowMode', 'types']); // a Query do pg não escreveu no objeto dele
+    // a gravação numa ida: o rowCount e o returning da consulta, nunca os do `set_config`
+    const g: any = await comEmpresaNoBanco(B, () => poolRls.query({ text: `update ${T} set valor = valor where tenant_id = $1 returning id`, values: [B] }));
+    expect(g.command).toBe('UPDATE');
+    expect(g.rowCount).toBe(await contarDe(B));
   });
 });

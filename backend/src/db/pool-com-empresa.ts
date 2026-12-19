@@ -3,14 +3,17 @@
 // O pool do caminho sem bypass: cada consulta roda com a empresa do pedido fixada no banco (`app.tenant`), e as
 // políticas da mig 191 (papel `regem_rls`) só deixam ver e gravar as linhas dela. O pooler da Supabase está em modo
 // transação: a variável só vale dentro de uma transação (`set_config(..., true)`). Por isso:
-//  • a consulta solta vira uma transação CURTA: `begin; set_config` numa ida só, a consulta e o `commit`;
+//  • a consulta solta vai NUMA IDA SÓ (E2): o `set_config` e a consulta no mesmo lote do protocolo estendido, com um
+//    `Sync` só no fim — o lote inteiro é uma transação implícita, a empresa vale para a consulta e acaba com ela. A
+//    consulta com nome preparado ou com mais de um comando no texto (o protocolo estendido não aceita) vai pelo jeito
+//    da E1: `begin; set_config` numa ida, a consulta e o `commit`;
 //  • a transação do Drizzle (`db.transaction`) recebe o `set_config` na mesma ida do `begin` dela.
 // Nada de transação no pedido inteiro: a chamada à IA, à Meta ou ao iFood nunca acontece com a transação aberta (V167).
 //
 // Sem a empresa no contexto, a consulta RECUSA antes de pegar a conexão — nunca roda sem a empresa e a recusa nunca
 // deixa uma conexão emprestada: a conferência mora no `connect()`, antes de o Drizzle receber a conexão.
 import { AsyncLocalStorage } from 'node:async_hooks';
-import { Pool, PoolClient } from 'pg';
+import { Pool, PoolClient, Query } from 'pg';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -65,6 +68,76 @@ function empresaOuRecusa(): string {
 // O UUID foi conferido pela expressão acima (só hexadecimal e hífen): vai no texto com segurança, e o `begin` e o
 // `set_config` saem numa ida só (protocolo simples, sem parâmetros).
 const beginComEmpresa = (empresa: string) => `begin; select set_config('app.tenant', '${empresa}', true)`;
+
+// A CONSULTA SOLTA NUMA IDA SÓ (A18, E2). O laboratório da E2 mediu o jeito da E1 (begin, consulta, commit: três idas)
+// deixando o pedido duas vezes mais lento quando a ida ao banco pesa. No protocolo estendido, tudo o que vai antes do
+// `Sync` é UMA transação implícita (a mesma conexão do pooler em modo transação): o Parse/Bind/Execute do `set_config`
+// vai antes dos da consulta, sem `Sync` no meio, e as duas respostas dele (a linha e o fim do comando) não chegam a quem
+// pediu. A empresa vale só até o `Sync`. A falha da consulta desfaz o lote inteiro — o `set_config` junto.
+const PRELUDIO = `select set_config('app.tenant', $1, true)`;
+const QueryDoPg = Query as any;
+
+class ConsultaComEmpresa extends QueryDoPg {
+  private preludioAberto = true;
+  private readonly empresaDaConsulta: string;
+
+  constructor(config: any, empresa: string, callback: (erro: any, resultado: any) => void) {
+    super(config, undefined, callback);
+    this.empresaDaConsulta = empresa;
+  }
+
+  /** Sempre o protocolo estendido: é ele que deixa dois comandos na mesma transação implícita. */
+  requiresPreparation() {
+    return true;
+  }
+
+  /** O `set_config` (sem `Describe`: a resposta dele é só a linha e o fim do comando) e depois a consulta com o `Sync`.
+   * O `submit` do pg chama isto com o envio represado: sai tudo numa escrita só. */
+  prepare(connection: any) {
+    connection.parse({ text: PRELUDIO, name: '', types: [] });
+    connection.bind({ portal: '', statement: '', values: [this.empresaDaConsulta] });
+    connection.execute({ portal: '', rows: 0 });
+    super.prepare(connection);
+  }
+
+  handleRowDescription(msg: any) {
+    if (!this.preludioAberto) super.handleRowDescription(msg);
+  }
+
+  handleDataRow(msg: any) {
+    if (!this.preludioAberto) super.handleDataRow(msg);
+  }
+
+  handleCommandComplete(msg: any, connection: any) {
+    if (this.preludioAberto) {
+      this.preludioAberto = false;
+      return;
+    }
+    super.handleCommandComplete(msg, connection);
+  }
+}
+
+// O comando que abre ou fecha transação mudaria a do lote (um `begin` deixaria a conexão devolvida no meio de uma):
+// vai pelo jeito da E1, em que ele só gera um aviso dentro da transação curta.
+const CONTROLE_DE_TRANSACAO = /^\s*(begin|start|commit|end|rollback|abort|savepoint|release|prepare\s+transaction)\b/i;
+
+/** Cabe numa ida só: texto de um comando (com parâmetros o protocolo já é o estendido; sem eles, o texto com `;` no meio
+ * pode ter vários comandos — vai pelo jeito da E1, que aceita), sem nome preparado, sem leitura em páginas, sem pedir o
+ * protocolo simples e sem abrir ou fechar transação. */
+function cabeNumaIda(cfg: any, values: any): boolean {
+  if (cfg === null || cfg === undefined) return false;
+  if (typeof cfg !== 'string') {
+    if (typeof cfg.submit === 'function' || cfg.name || cfg.rows || cfg.queryMode === 'simple' || typeof cfg.text !== 'string') return false;
+  }
+  const texto: string = typeof cfg === 'string' ? cfg : cfg.text;
+  if (CONTROLE_DE_TRANSACAO.test(texto)) return false;
+  const valores = values ?? (typeof cfg === 'string' ? undefined : cfg.values);
+  if (Array.isArray(valores) && valores.length > 0) return true;
+  return !texto.replace(/[\s;]+$/, '').includes(';');
+}
+
+/** O erro de SQL (o código de 5 posições do Postgres) deixa a conexão boa; o resto (a conexão caiu) a descarta. */
+const conexaoQuebrou = (e: any) => !(typeof e?.code === 'string' && /^[0-9A-Z]{5}$/.test(e.code));
 
 const EMPRESA = Symbol('regem.empresaDaConexao');
 const ORIGINAL = Symbol('regem.queryOriginal');
@@ -135,7 +208,8 @@ export class PoolComEmpresa extends Pool {
     return super.connect().then((client) => marcar(client, empresa));
   }
 
-  /** A consulta solta: uma transação curta com a empresa, a consulta e o `commit`. */
+  /** A consulta solta: numa ida só, com a empresa na transação implícita do lote; a que não cabe (ver `cabeNumaIda`),
+   * numa transação curta com a empresa, a consulta e o `commit`. */
   query(cfg: any, values?: any, callback?: any): any {
     if (typeof values === 'function' || typeof callback === 'function') throw new Error('PoolComEmpresa: use a forma com promessa');
     let empresa: string;
@@ -143,6 +217,36 @@ export class PoolComEmpresa extends Pool {
       empresa = empresaOuRecusa();
     } catch (e) {
       return Promise.reject(e);
+    }
+    if (cabeNumaIda(cfg, values)) {
+      return (async () => {
+        const client = (await super.connect()) as Marcado;
+        // A `Query` do pg escreve no objeto que recebe: vai uma cópia, nunca o de quem chamou.
+        const config: any = typeof cfg === 'string' ? { text: cfg } : { ...cfg };
+        if (values) config.values = values;
+        return new Promise((ok, falha) => {
+          let devolvida = false;
+          const devolver = (erro?: Error) => {
+            if (devolvida) return false;
+            devolvida = true;
+            client.release(erro);
+            return true;
+          };
+          // O pg pode chamar duas vezes (a falha no `bind` e depois o `ReadyForQuery`): vale a primeira.
+          const consulta = new ConsultaComEmpresa(config, empresa, (erro: any, resultado: any) => {
+            if (erro) {
+              if (devolver(conexaoQuebrou(erro) ? (erro instanceof Error ? erro : new Error(String(erro))) : undefined)) falha(erro);
+            } else if (devolver()) {
+              ok(resultado);
+            }
+          });
+          try {
+            c(client)(consulta);
+          } catch (e) {
+            if (devolver(e instanceof Error ? e : new Error(String(e)))) falha(e);
+          }
+        });
+      })();
     }
     return (async () => {
       const client = (await super.connect()) as Marcado;
