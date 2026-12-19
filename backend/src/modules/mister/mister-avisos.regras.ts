@@ -1457,9 +1457,29 @@ export interface TurnoDoPonto {
   fimEm: Date;
   entradas: number;
   saidas: number;
+  /**
+   * PS-11 (parte 2 do ponto oficial): a loja bate o ponto na Secullum — as batidas vêm da cópia lida da Secullum, e o ajuste é
+   * lá. Sem leitura da Secullum que cubra o momento ("não li"), o aviso NÃO abre (`lidoAte`): nunca "esqueceu" sem saber.
+   */
+  naSecullum?: boolean;
+  /** A última leitura das batidas da Secullum que deu certo (até quando a cópia está em dia); nulo = nunca leu. */
+  lidoAte?: Date | null;
 }
 
 export const ONDE_AJUSTAR_O_PONTO = 'O ajuste é em Pessoas › Gerenciamento de ponto.';
+/** PS-11: na loja com o ponto oficial, o ajuste da batida é na Secullum (o Regem só lê). */
+export const ONDE_AJUSTAR_NA_SECULLUM = 'O ajuste é na Secullum, com o motivo.';
+
+/**
+ * PS-11: a leitura da Secullum cobre o momento da falta? A entrada que falta pede a leitura DEPOIS do início (+ a folga); a
+ * saída, DEPOIS do fim (+ a folga). Sem isso a falta é "não li", não "esqueceu". A loja do Regem (sem `naSecullum`) sempre cobre.
+ */
+export function leituraCobreAFalta(t: Pick<TurnoDoPonto, 'naSecullum' | 'lidoAte' | 'inicioEm' | 'fimEm'>, falta: 'entrada' | 'saida', folgaMin: number): boolean {
+  if (!t.naSecullum) return true;
+  if (!t.lidoAte) return false;
+  const ponto = (falta === 'entrada' ? t.inicioEm : t.fimEm).getTime() + folgaMin * 60_000;
+  return t.lidoAte.getTime() >= ponto;
+}
 /** O turno a turno ("30 min" e "1 hora depois") some 12 horas depois do fim do turno. */
 export const PONTO_POR_TURNO_ATE_H = 12;
 
@@ -1489,6 +1509,7 @@ export function situacoesDoPonto(turnos: TurnoDoPonto[], agora: Date): Situacao[
   for (const t of turnos) {
     const falta = faltaNoTurno(t, agoraMs, menor);
     if (!falta || agoraMs > t.fimEm.getTime() + PONTO_POR_TURNO_ATE_H * 3_600_000) continue;
+    if (!leituraCobreAFalta(t, falta, menor)) continue; // PS-11: "não li" nunca vira "esqueceu"
     const desde = (falta === 'entrada' ? t.inicioEm : t.fimEm).getTime();
     fora.push({
       tenantId: t.tenantId,
@@ -1496,7 +1517,7 @@ export function situacoesDoPonto(turnos: TurnoDoPonto[], agora: Date): Situacao[
       tipo: 'ponto_esquecido',
       chave: `ponto:${t.alocacaoId}:${falta}`,
       titulo: `${t.loja} · ${t.nome} sem a ${NOME_DA_FALTA[falta]} do ponto (${turnoDaFalta(t, falta)})`,
-      detalhe: ONDE_AJUSTAR_O_PONTO,
+      detalhe: t.naSecullum ? ONDE_AJUSTAR_NA_SECULLUM : ONDE_AJUSTAR_O_PONTO,
       dados: { modo: 'turno', falta, atrasoMin: Math.floor((agoraMs - desde) / 60_000) },
     });
   }
@@ -1505,6 +1526,7 @@ export function situacoesDoPonto(turnos: TurnoDoPonto[], agora: Date): Situacao[
     for (const t of turnos.filter((x) => x.data === ontem).sort((a, b) => a.nome.localeCompare(b.nome))) {
       const falta = faltaNoTurno(t, agoraMs, 0);
       if (!falta) continue;
+      if (!leituraCobreAFalta(t, falta, 0)) continue; // PS-11: sem a leitura que cubra, fica de fora do resumo
       const k = `${t.tenantId}|${t.unidadeId}`;
       const l = porLoja.get(k) ?? { t, linhas: [] };
       l.linhas.push(`• ${t.nome}, sem a ${NOME_DA_FALTA[falta]} (${turnoDaFalta(t, falta)})`);
@@ -1518,7 +1540,7 @@ export function situacoesDoPonto(turnos: TurnoDoPonto[], agora: Date): Situacao[
         tipo: 'ponto_esquecido',
         chave: `ponto:${t.unidadeId}:${ontem}`,
         titulo: `${t.loja} · ponto esquecido ontem, ${dia}`,
-        detalhe: `${linhas.join('\n')}\n\n${ONDE_AJUSTAR_O_PONTO}`,
+        detalhe: `${linhas.join('\n')}\n\n${t.naSecullum ? ONDE_AJUSTAR_NA_SECULLUM : ONDE_AJUSTAR_O_PONTO}`,
         dados: { modo: 'resumo', dia: ontem, faltas: linhas.length },
       });
   }

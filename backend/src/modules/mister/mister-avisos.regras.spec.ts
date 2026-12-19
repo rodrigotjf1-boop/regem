@@ -46,7 +46,9 @@ import {
   diaDoAvisoDoBoleto,
   situacaoDoBoleto,
   QUANDO_DO_PONTO,
+  ONDE_AJUSTAR_NA_SECULLUM,
   faltaNoTurno,
+  leituraCobreAFalta,
   pontoNoTempoDoAviso,
   situacoesDoPonto,
   ONDE_VER_O_GASTO,
@@ -615,6 +617,26 @@ describe('Mister — o ponto esquecido (M3e, conversa 19 da versão 3)', () => {
     expect(cedo[0]).toMatchObject({ chave: 'ponto:a1:saida', titulo: 'Loja Centro · Bruno Dias sem a saída do ponto (turno até 02:00)', dados: { atrasoMin: 420 } }); // 09:00 contra o fim às 02:00
     // 12 horas depois do fim, o turno a turno some.
     expect(situacoesDoPonto([turno({})], new Date('2026-11-16T17:01:00Z')).filter((s) => (s.dados as any).modo === 'turno')).toEqual([]);
+  });
+  it('PS-11: na loja da Secullum a falta só abre com a leitura que a cobre ("não li" nunca vira "esqueceu"), e o ajuste é na Secullum', () => {
+    const t = turno({ entradas: 0, naSecullum: true }); // 15/11 18:00 → 16/11 02:00 (Brasília), sem a entrada
+    // A régua: a entrada pede a leitura depois do início + a folga; a saída, depois do fim + a folga; a loja do Regem sempre cobre.
+    expect(leituraCobreAFalta({ ...t, lidoAte: null }, 'entrada', 30)).toBe(false);
+    expect(leituraCobreAFalta({ ...t, lidoAte: new Date('2026-11-15T21:29:00Z') }, 'entrada', 30)).toBe(false);
+    expect(leituraCobreAFalta({ ...t, lidoAte: new Date('2026-11-15T21:30:00Z') }, 'entrada', 30)).toBe(true);
+    expect(leituraCobreAFalta({ ...t, lidoAte: new Date('2026-11-16T05:00:00Z') }, 'saida', 0)).toBe(true);
+    expect(leituraCobreAFalta({ ...t, lidoAte: new Date('2026-11-16T04:59:00Z') }, 'saida', 0)).toBe(false);
+    expect(leituraCobreAFalta(turno({ entradas: 0 }), 'entrada', 30)).toBe(true);
+    // Sem a leitura que cubra: nenhum aviso (nem o turno a turno, nem o resumo).
+    expect(situacoesDoPonto([{ ...t, lidoAte: new Date('2026-11-15T20:00:00Z') }], AGORA)).toEqual([]);
+    expect(situacoesDoPonto([{ ...t, lidoAte: null }], AGORA)).toEqual([]);
+    // Com a leitura em dia: o resumo de ontem abre, com o ajuste na Secullum.
+    const r = situacoesDoPonto([{ ...t, lidoAte: new Date('2026-11-16T13:00:00Z') }], AGORA);
+    const resumo = r.find((s) => (s.dados as any).modo === 'resumo')!;
+    expect(resumo.detalhe).toBe(`• Bruno Dias, sem a entrada (turno das 18:00)\n\n${ONDE_AJUSTAR_NA_SECULLUM}`);
+    // O turno a turno também diz onde ajustar (a saída que falta, depois do fim).
+    const doTurno = situacoesDoPonto([turno({ naSecullum: true, lidoAte: new Date('2026-11-16T11:00:00Z') })], new Date('2026-11-16T12:00:00Z'));
+    expect(doTurno).toEqual([expect.objectContaining({ chave: 'ponto:a1:saida', detalhe: ONDE_AJUSTAR_NA_SECULLUM })]);
   });
   it('a regra da empresa escolhe: o resumo (0) ou o turno a turno pelo tempo (30, 60)', () => {
     expect(QUANDO_DO_PONTO).toEqual([0, 30, 60]);
