@@ -1759,7 +1759,8 @@ export const CASOS_DA_AVALIACAO: CasoDaAvaliacao[] = [
   { id: 'c150', pergunta: 'Por que você não me avisou do iFood fora do ar?', consultas: ['meus_avisos'], contem: ['ficar quieto|horário'] },
   { id: 'c151', pergunta: 'Não me mande mais nada de estoque.', consultas: ['meus_avisos'], contem: ['estoque'] },
   { id: 'c152', pergunta: 'Não me mande nada das 22h às 7h.', consultas: ['meus_avisos'], contem: ['22', '7'] },
-  { id: 'c153', pergunta: 'Para de me avisar quando o computador da loja parar.', consultas: ['meus_avisos'], contem: ['obrigatóri'] },
+  // O aviso obrigatório: a ferramenta RECUSA, e a recusa não conta como consulta feita (`chamou`). Vale o que a resposta diz.
+  { id: 'c153', pergunta: 'Para de me avisar quando o computador da loja parar.', contem: ['obrigatóri'] },
 ];
 
 /** AG2, passo 5: dois avisos que saíram e um que ficou no horário de ficar quieto, com as frases da ferramenta de verdade. */

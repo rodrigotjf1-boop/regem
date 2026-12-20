@@ -90,14 +90,14 @@ describe('as marcas de cache do pedido do Mister', () => {
 });
 
 /**
- * O retrato do que vai em TODO pedido do Mister (medido em 11/12/2026). Tolerância de 2% para baixo e para cima: um ajuste
+ * O retrato do que vai em TODO pedido do Mister (medido em 11/12/2026; de novo em 20/12/2026, com a `meus_avisos` do AG2). Tolerância de 2% para baixo e para cima: um ajuste
  * pequeno passa; uma ferramenta nova ou um parágrafo novo pede atualizar o número aqui, no mesmo PR.
  */
 const RETRATO = {
-  letrasDasInstrucoes: 47_336,
-  letrasDasFerramentas: 105_490,
-  ferramentas: 62,
-  ferramentasDaConversa: 55,
+  letrasDasInstrucoes: 48_414,
+  letrasDasFerramentas: 107_827,
+  ferramentas: 63,
+  ferramentasDaConversa: 56,
 };
 
 describe('o retrato do pedido do Mister', () => {

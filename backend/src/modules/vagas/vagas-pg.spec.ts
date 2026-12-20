@@ -133,7 +133,7 @@ descrever('vagas · página, ficha e base (Postgres)', () => {
   });
 
   it('a 389 é idempotente e a conferência vem toda ok', async () => {
-    const r: any = await aplicar('389_vagas_e_candidatos.sql');
+    const r: any = await aplicar('389_vagas_e_candidatos.sql', true);
     const conferencia = (Array.isArray(r) ? r[r.length - 1] : r).rows;
     expect(conferencia.length).toBeGreaterThanOrEqual(6);
     expect(conferencia.filter((l: any) => l.ok !== true)).toEqual([]);

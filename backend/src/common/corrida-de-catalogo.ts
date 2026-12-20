@@ -112,6 +112,10 @@ export const apagarEsquemaDeTeste = (esquema: string): string =>
 // da tabela) enquanto as outras gravam fichas. Só a primeira aplica; as outras esperam a trava de `empresa` e pulam.
 export const SO_QUANDO_FALTA_A_TABELA: Readonly<Record<string, string>> = {
   '344_robo_carrinho.sql': 'robo_carrinho',
+  // A 389 cria seis tabelas das vagas e trava cada uma (índices e RLS); catorze specs montam a cadeia, e quem lê duas delas
+  // numa consulta só (a volta dos avisos do Mister: a ficha e os eventos dela) fechava o impasse com a reaplicação (CI de
+  // 20/12). A última tabela do arquivo é a que responde: existe, o arquivo inteiro já rodou.
+  '389_vagas_e_candidatos.sql': 'candidato_evento',
   '580_pre_entrevista.sql': 'pre_entrevista',
   '581_vaga_clt.sql': 'turno_em_aberto',
   // Contratação, frente 2: cada uma cria a sua tabela e mexe em tabela que já existe (a 583 em
