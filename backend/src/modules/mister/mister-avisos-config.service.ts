@@ -3,6 +3,7 @@ import { sql } from 'drizzle-orm';
 import { DRIZZLE, DrizzleDB } from '../../db/drizzle.module';
 import { AuthUser } from '../../auth/auth-user';
 import { AuditoriaService } from '../auditoria/auditoria.service';
+import { ehAvisoObrigatorio } from './mister-travas';
 import { NOME_DO_DESTINO, RegraDoAviso, TIPOS_DE_AVISO, TipoDeAviso, conferirRegras, ehTipoDeAviso, regraQueVale } from './mister-avisos.regras';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -23,6 +24,8 @@ export interface AvisoNaTela {
   regra: RegraDoAviso;
   /** A empresa ainda não mudou este aviso: vale o padrão. */
   padrao: boolean;
+  /** Não desliga, e os destinos do padrão não saem (a tela mostra o cadeado no lugar da chave). */
+  obrigatorio: boolean;
 }
 
 @Injectable()
@@ -108,6 +111,7 @@ export class MisterAvisosConfigService {
         jaFunciona: t.jaFunciona,
         regra: regraQueVale(t.tipo, salvas.get(t.tipo)),
         padrao: !salvas.has(t.tipo),
+        obrigatorio: ehAvisoObrigatorio(t.tipo),
       })),
     };
   }

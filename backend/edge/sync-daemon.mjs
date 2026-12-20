@@ -4262,6 +4262,11 @@ const SO_NUVEM = new Set([
   // O diário do Mister (mig 592, @cloud-only): cada decisão de mandar ou segurar uma mensagem (o teto contra enxurrada). Quem
   // manda é a nuvem — a loja não tem esta tabela.
   'mister_diario',
+  // As ordens e os sinais de cada pessoa ao Mister (mig 595, @cloud-only): o horário de ficar quieto, o "não me mande isso" e o
+  // que ela fez com o que ele mandou. Quem manda é a nuvem — a loja não tem estas tabelas.
+  'mister_preferencia',
+  'mister_calado',
+  'mister_sinal',
   // O que o Mister mandou (mig 574, @cloud-only): para a resposta que cita uma mensagem chegar à IA com o texto. Só nuvem.
   'mister_enviada',
   // O atendente virtual no Regem (mig 519, @cloud-only): a memória da conversa e a trilha de cada resposta. Quem responde

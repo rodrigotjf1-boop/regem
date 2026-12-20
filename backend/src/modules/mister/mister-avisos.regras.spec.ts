@@ -234,7 +234,7 @@ describe('Mister — os avisos: o que a tela manda salvar', () => {
     // Sem escala, o "para quem" é descartado.
     expect(conferirRegras({ regras: [{ ...ok, escalaMin: null }] })).toEqual([{ tipo: 'impressora', regra: { ligado: true, destinos: ['tela', 'kds'], escalaMin: null, escalaPara: [], parametro: null } }]);
     // Desligado pode ficar sem destino.
-    expect(conferirRegras({ regras: [{ tipo: 'certificado', ligado: false, destinos: [], escalaMin: null, escalaPara: [] }] })).not.toHaveProperty('erro');
+    expect(conferirRegras({ regras: [{ tipo: 'impressora', ligado: false, destinos: [], escalaMin: null, escalaPara: [] }] })).not.toHaveProperty('erro');
   });
   it('cada recusa tem a sua frase', () => {
     const erro = (regras: any) => (conferirRegras({ regras }) as { erro: string }).erro;

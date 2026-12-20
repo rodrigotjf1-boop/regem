@@ -3654,3 +3654,38 @@ D-AG-41 do plano dos agentes: "✅ Resolvido" não pede nada de ninguém, então
   perderia calada.
 - **Onde está:** `mister-resolvidos.ts` (a lista, o bloco e a marca), `desfecho` em `mister-avisos.service.ts` e `comResolvidos` em
   `mister-relatorios.service.ts`. Testes: `mister-resolvidos.spec.ts` e a cena "AG2, passo 2" de `mister-pg.teste-spec.ts`.
+
+### AG2, passos 1 e 2 — a tela "Para você" e quando ele pode falar (20/12/2026; mig 595, só nuvem; sem IA)
+
+O protótipo `mockups/regem-mister-para-voce.html` foi aprovado pelo dono em 20/12/2026 com as recomendadas (CP-1 a CP-9). Esta entrega
+traz a caixa do que espera por cada pessoa e as ordens dela sobre quando o Mister pode falar.
+
+- **Mister › Para você** é a primeira parte e é onde o Mister abre, para o presidente e para o gerente. Junta o que já existia
+  espalhado: os avisos, as autorizações, os documentos que ele leu e as sugestões. Cada cartão diz até quando responder, o que acontece
+  sem resposta, "um toque" × "pede o PIN" e de onde veio. Situações: Esperando você, Em andamento, Feitas, Só aqui e Sem resposta, com
+  filtro por área, loja e busca.
+- **Responder na tela ou no WhatsApp dá no mesmo.** O botão da tela é o mesmo do WhatsApp, entregue ao mesmo dono dele, com as mesmas
+  conferências (quem pode, se ainda vale, uma vez só); a resposta volta para a tela. O PIN passa pelo caminho da página do link. Quem
+  não ligou o WhatsApp ao Mister vê, dá "Ciente" e adia, mas não responde: o botão é conferido pelo número ligado.
+- **O que cada um vê é o que ele receberia:** o gerente, só a loja dele e só os avisos do nível dele, com as permissões de agora.
+- **"Agora não"** volta amanhã às 08:30, no último dia com folga ou nunca mais naquele caso. **"Não me mande isso"** cala o caso, o
+  assunto só por hoje ou a área inteira. O que foi calado continua na tela, em "Só aqui". O aviso obrigatório não tem nenhum dos dois.
+- **"Quando ele pode falar"** (em Jeito e memória, de cada pessoa; nasce desligado, com 22:00 às 07:00 sugeridos): no horário de ficar
+  quieto o Mister segura e entrega no fim, em uma mensagem só, com o que ainda está de pé. Furam o silêncio só
+  `servidor_sem_sinal` e `telefone_ligado`. O que a própria pessoa marcou com hora (lembrete, regra) sai na hora. O relatório marcado
+  para dentro dele sai no fim, com o período de sempre.
+- **A lista da semana:** segunda de manhã, só a quem está nas 24 horas do WhatsApp, "o que eu guardei esta semana", com "Fez falta".
+- **O que o Mister faz por você** (só o presidente): cada tarefa ligada e desligada na hora, quantos avisos no mês e quantos já
+  resolvidos, o que ele gastou da chave de IA da empresa e os avisos obrigatórios. Em "Avisos e relatórios", o obrigatório passou a ter o
+  cadeado no lugar da chave, e o servidor recusa desligar.
+- **No Painel,** "N esperando você", só quando há algo.
+- **Os sinais** (`mister_sinal`): ciente, aceitou, recusou, adiou, calou, voltou a querer, fez falta, tudo bem e tocou, com o assunto e o
+  código. Sem texto de conversa e sem telefone; saem depois de 180 dias. É a base do que ele vai aprender (passo 4), e nada lê isso ainda.
+- **O que difere do protótipo, por fase:** a conversa dentro da tela é a próxima entrega (o botão abre o WhatsApp); o quadro das 17 áreas
+  e "O que ele aprendeu de mim" vêm com o aprendizado; a palavra-chave secreta não existe ainda; existem 5 dos 8 avisos obrigatórios; o
+  gasto da IA sai em dólar, como em "IA e uso"; o PIN é um campo só, de 4 a 6 dígitos; e calar ou perguntar "por que me mandou isso" pela
+  conversa do WhatsApp é do passo 5.
+- **Onde está:** `mister-para-voce.ts` (regras), `mister-para-voce.service.ts` e `.controller.ts`, `mister-silencio.ts`,
+  `mister-preferencia.service.ts`, `mister-guardados.service.ts`, `mister-areas.ts`; na tela, `components/mister/para-voce*.tsx` e
+  `quando-pode-falar.tsx`. Testes: `mister-para-voce.spec.ts`, `mister-silencio.spec.ts`, a cena "Para você" de
+  `mister-pg.teste-spec.ts`, `check:para-voce` e o roteiro `mister-para-voce`.

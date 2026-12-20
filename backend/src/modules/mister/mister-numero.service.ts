@@ -1,4 +1,5 @@
 import { BadRequestException, Inject, Injectable, Logger } from '@nestjs/common';
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { sql } from 'drizzle-orm';
 import { DRIZZLE, DrizzleDB } from '../../db/drizzle.module';
 import { exigirBooleano } from '../../common/exigir';
@@ -316,10 +317,32 @@ export class MisterNumeroService {
   // ───────────────────────────── o envio ─────────────────────────────
 
   /**
+   * A pessoa respondeu pela TELA ("Para você"): o que iria para o WhatsApp DELA durante esta chamada volta para a tela, e não
+   * sai mensagem. Só o texto (o PDF e a imagem seguem indo ao WhatsApp) e só para o telefone dela — o que vai a outra pessoa
+   * (o gerente que pediu, o outro presidente) sai normalmente. Depois que a chamada termina, o que ainda vier (a tarefa demorada)
+   * volta a ir ao WhatsApp. Por chamada (AsyncLocalStorage): nada é compartilhado entre duas pessoas.
+   */
+  async comEco<T>(telefone: string, fazer: () => Promise<T>): Promise<{ valor: T; respostas: Resposta[] }> {
+    const naTela = { para: soDigitos(telefone), aberto: true, respostas: [] as Resposta[] };
+    try {
+      const valor = await this.eco.run(naTela, fazer);
+      return { valor, respostas: [...naTela.respostas] };
+    } finally {
+      naTela.aberto = false;
+    }
+  }
+  private readonly eco = new AsyncLocalStorage<{ para: string; aberto: boolean; respostas: Resposta[] }>();
+
+  /**
    * Manda uma resposta pelo número do Mister: texto, ou texto com até três botões. A chave geral é conferida AQUI — é o
    * único caminho de saída, então desligada nada sai. Devolve o id da mensagem na Meta.
    */
   async enviar(para: string, resposta: Resposta, guardar?: GuardarEnviada | null): Promise<{ wamid: string | null }> {
+    const naTela = this.eco.getStore();
+    if (naTela?.aberto && naTela.para === soDigitos(para)) {
+      naTela.respostas.push({ texto: String(resposta.texto ?? ''), ...(resposta.botoes?.length ? { botoes: resposta.botoes } : {}), ...(resposta.link ? { link: resposta.link } : {}) });
+      return { wamid: null };
+    }
     const { wamid, pelo } = await this.enviarResposta(para, resposta);
     if (guardar && wamid) await this.guardarEnviada(para, pelo === 'evolution' ? `evo:${wamid}` : wamid, guardar, guardar.texto ?? String(resposta.texto ?? ''));
     return { wamid };

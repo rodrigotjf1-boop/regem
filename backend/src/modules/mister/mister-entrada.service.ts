@@ -491,6 +491,20 @@ export class MisterEntradaService {
     return { desfecho: 'modelo_nao_achado' };
   }
 
+  /** Este id é de um botão que alguém trata? (a tela "Para você" só entrega botão conhecido) */
+  ehBotaoDaTela(botaoId: string): boolean {
+    return [...this.botoes.keys()].some((prefixo) => botaoId.startsWith(prefixo));
+  }
+
+  /**
+   * O toque dado na TELA "Para você": o mesmo dono do botão do WhatsApp, com as conferências dele. Não abre a janela de 24 horas
+   * (só a mensagem da pessoa no WhatsApp abre). Devolve false quando o dono não acha o que o botão aponta; o erro sobe para a tela.
+   */
+  async tocarPelaTela(botaoId: string, quem: QuemTocou): Promise<boolean> {
+    const dono = [...this.botoes.entries()].find(([prefixo]) => botaoId.startsWith(prefixo));
+    return dono ? dono[1](botaoId, quem) : false;
+  }
+
   /** O toque num botão da conversa: a mensagem renova a janela de 24 horas do telefone; quem trata o botão responde. */
   private async tocouBotao(tel: string, botaoId: string, tratar: TratarBotao, vinculos: Vinculo[], wamid: string | null): Promise<{ desfecho: Desfecho; tenantId?: string | null }> {
     await this.db.execute(sql`update mister_vinculo set ultima_entrada_em = now() where telefone = ${tel} and ligado_em is not null`);
