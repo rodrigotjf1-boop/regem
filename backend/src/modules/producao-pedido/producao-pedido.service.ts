@@ -87,7 +87,8 @@ import {
 } from '../pedido-repetido/pedido-repetido';
 import { NIVEIS_DA_PLATAFORMA, autorizarPorSenhaDeGestor } from '../../common/autorizacao-gestor';
 import { TIPOS_DE_AVISO, avisosDoKds, lerAvisosDoKds } from '../../common/avisos-do-kds';
-import { ROTULO_DO_CAMPO, aberturaDoKds, faltamNaAbertura, lerAberturaDoKds, mudancasDaAbertura, semCarimbo } from '../../common/abertura-do-kds';
+import { aberturaDoKds, lerAberturaDoKds, mudancasDaAbertura, semCarimbo } from '../../common/abertura-do-kds';
+import { codigoRepetido, codigosDoKds, lerCodigosDoKds, mudancasDosCodigos, type CodigosDoKds } from '../../common/codigos-do-kds';
 import { chaveDaRota, chaveDoVaiDaLoja, conferirRota, diferencasDaRota, rotaDaLoja } from '../../common/rota-kds';
 import { comVaiDaLoja, conferirProximoKds, kdsQueChegamA, lerEstacoes, proximoEfetivo, recebeDeOutroKds, type TelaDaCorrente } from '../../common/fluxo-kds';
 import {
@@ -1667,7 +1668,7 @@ export class ProducaoPedidoService {
     const linhasDe = (t: unknown) => String(t ?? '').split(/\r?\n/).map((s) => s.trim()).filter(Boolean);
     // Texto (uma ou mais linhas) de cada campo a partir dos dados. [] = não imprime.
     const CAMPO: Record<string, () => string[]> = {
-      // "SENHA 9 - DELIVERY" (16/11/2026); no cupom do delivery, o canal e o nº do pedido nele logo abaixo da senha.
+      // "9 - DELIVERY" (16/11 e 20/12/2026); no cupom do delivery, o canal e o nº do pedido nele logo abaixo da senha.
       senha: () => {
         if (dados.senha == null || dados.senha === '') return [];
         const linha = senhaNaVia(dados.senha, dados.senhaPrefixo);
@@ -3618,9 +3619,12 @@ export class ProducaoPedidoService {
         encomendaAgendado: !!(p.comandaId && encomendas.get(p.comandaId)?.agendado),
       };
     });
-    const alteradoSom = await this.somDoAlterado(tenantId, opts.unidadeId ?? null).catch(() => SOM_DO_ALTERADO_PADRAO);
+    // Sem a leitura, os códigos do teclado NÃO vão (a tela fica com os últimos que leu, nunca com os de fábrica — V37).
+    const ajustes: { alteradoSom: SomDoAlterado; codigos?: CodigosDoKds } = await this.ajustesDaTela(tenantId, opts.unidadeId ?? null).catch(
+      () => ({ alteradoSom: SOM_DO_ALTERADO_PADRAO }),
+    );
     return {
-      cores: { ...cores, alteradoSom },
+      cores: { ...cores, ...ajustes },
       pedidos: await this.comChegada(tenantId, opts.unidadeId ?? null, comRepetido),
       nuvemComServidor: await this.abertoPelaNuvemComServidor(tenantId, opts.unidadeId ?? null),
     };
@@ -3785,16 +3789,79 @@ export class ProducaoPedidoService {
 
   /** O som do KDS no pedido alterado: o da loja, senão o da empresa, senão o padrão (1 minuto) — V59. */
   async somDoAlterado(tenantId: string, unidadeId: string | null): Promise<SomDoAlterado> {
+    return (await this.ajustesDaTela(tenantId, unidadeId)).alteradoSom;
+  }
+
+  /**
+   * O que a tela do KDS recebe junto das cores, numa leitura só: o som do pedido alterado (da loja, senão da empresa) e os
+   * códigos do teclado (mig 599, SÓ os da linha da empresa — um código vale para todos os KDS dela).
+   */
+  private async ajustesDaTela(tenantId: string, unidadeId: string | null): Promise<{ alteradoSom: SomDoAlterado; codigos: CodigosDoKds }> {
     // `to_jsonb` para a leitura não quebrar num banco ainda sem a coluna (a fila do KDS não pode cair por isso).
     const r: any = await this.db.execute(sql`
-      select unidade_id is null as "daEmpresa", to_jsonb(k) ->> 'alterado_som' as som
+      select unidade_id is null as "daEmpresa", to_jsonb(k) ->> 'alterado_som' as som, to_jsonb(k) -> 'codigos' as codigos
         from kds_cor_config k
        where k.tenant_id = ${tenantId}
          and (k.unidade_id is null ${unidadeId ? sql`or k.unidade_id = ${unidadeId}` : sql``})`);
-    const validos = ((r.rows ?? r) as any[]).filter((a) => (SONS_DO_ALTERADO as readonly string[]).includes(a.som));
-    return ((unidadeId ? validos.find((a) => !a.daEmpresa)?.som : undefined) ??
+    const linhas = (r.rows ?? r) as any[];
+    const validos = linhas.filter((a) => (SONS_DO_ALTERADO as readonly string[]).includes(a.som));
+    const alteradoSom = ((unidadeId ? validos.find((a) => !a.daEmpresa)?.som : undefined) ??
       validos.find((a) => a.daEmpresa)?.som ??
       SOM_DO_ALTERADO_PADRAO) as SomDoAlterado;
+    return { alteradoSom, codigos: codigosDoKds(linhas.find((a) => a.daEmpresa)?.codigos) };
+  }
+
+  // ===== Os códigos do teclado do KDS (pedido do dono, 20/12/2026; mig 599) =====
+
+  /** Os códigos que valem hoje nesta empresa (Configurações › Produção & KDS › "Códigos do teclado"). */
+  async codigosDoTeclado(tenantId: string): Promise<{ codigos: CodigosDoKds }> {
+    return { codigos: (await this.ajustesDaTela(tenantId, null)).codigos };
+  }
+
+  /**
+   * Salva os códigos do teclado na linha da EMPRESA (nunca numa da loja: a da loja vence a da empresa inteira nas cores —
+   * ERR-450). Só a coluna deles e só as chaves que vieram, mescladas no banco com a linha travada (V16, V82); dois iguais
+   * recusam, conferidos contra os que já estavam. Audita o que mudou e avisa as telas.
+   */
+  async salvarCodigosDoTeclado(tenantId: string, ator: AtorKds | undefined, unidadeAtual: string | null, dto: unknown) {
+    const lido = lerCodigosDoKds(dto);
+    if (!lido.ok) throw new BadRequestException(lido.erro);
+    const { depois, mudou } = await this.db.transaction(async (tx: any) => {
+      await tx.execute(sql`
+        insert into kds_cor_config (id, tenant_id, unidade_id)
+        values (${idConfigDaLoja('kds_cor_config', tenantId, null)}, ${tenantId}, null)
+        on conflict do nothing`);
+      const r: any = await tx.execute(sql`
+        select to_jsonb(k) -> 'codigos' as codigos from kds_cor_config k
+         where k.tenant_id = ${tenantId} and k.unidade_id is null for update`);
+      const antes = codigosDoKds((r.rows ?? r)[0]?.codigos);
+      const depois: CodigosDoKds = { ...antes, ...lido.codigos };
+      const repetido = codigoRepetido(depois);
+      if (repetido) throw new BadRequestException(repetido);
+      const mudou = mudancasDosCodigos(antes, depois);
+      if (mudou.length)
+        await tx.execute(sql`
+          update kds_cor_config
+             set codigos = coalesce(case when jsonb_typeof(codigos) = 'object' then codigos end, '{}'::jsonb)
+                           || ${JSON.stringify(lido.codigos)}::jsonb,
+                 updated_at = now()
+           where tenant_id = ${tenantId} and unidade_id is null`);
+      return { depois, mudou };
+    });
+    if (mudou.length) {
+      await this.auditoria.registrar({
+        tenantId,
+        unidadeId: unidadeAtual,
+        atorId: ator?.id ?? null,
+        atorPerfil: ator?.perfil ?? null,
+        tipo: 'config',
+        acao: 'configurou_codigos_kds',
+        entidadeTipo: 'kds',
+        detalhe: { mudou },
+      });
+      this.events?.emit('kds.telas.mudou', { tenantId });
+    }
+    return { codigos: depois, mudou: mudou.length > 0 };
   }
 
   /** Grava o som do pedido alterado no ajuste do KDS da loja (ou da empresa), que sincroniza. Audita a mudança. */
@@ -5378,7 +5445,7 @@ export class ProducaoPedidoService {
   /**
    * Salva como ESTE KDS abre (ou `{ abertura: null }`: deixa o aparelho escolher). Grava só a coluna `abertura` da linha do
    * KDS (V82: o mapa e os avisos são de outros escritores), lida e gravada com a linha travada; o que não veio fica como
-   * estava (V16); a primeira configuração precisa de todas as opções do tipo de tela. Audita o que mudou e avisa as telas.
+   * estava (V16) — na primeira vez, sem escolha (ERR-1301: cada aparelho usa o dele). Audita o que mudou e avisa as telas.
    */
   async salvarAberturaDoKds(
     tenantId: string,
@@ -5403,8 +5470,7 @@ export class ProducaoPedidoService {
         return { antes, depois: null };
       }
       const escolhas = { ...(antes ? semCarimbo(antes) : {}), ...lido.abertura };
-      const faltam = faltamNaAbertura(k.escopo, escolhas);
-      if (faltam.length) throw new BadRequestException(`Escolha também: ${faltam.map((c) => ROTULO_DO_CAMPO[c]).join(', ')}.`);
+      if (!Object.keys(escolhas).length) throw new BadRequestException('Escolha ao menos uma opção.');
       if (antes && !mudancasDaAbertura(k.escopo, antes, escolhas).length) return { antes, depois: antes };
       // Quem salvou e quando saem do SERVIDOR (a tela nunca manda): o KDS ligado mostra "atualizada por …" e aplica pela data.
       const depois = { ...escolhas, em: new Date().toISOString(), por: nomeDoAtor || null };
@@ -6062,7 +6128,9 @@ export class ProducaoPedidoService {
     if (k.escopo !== 'despacho') throw new BadRequestException('Este KDS não é de despacho.');
     if (opts.unidadeId && k.unidadeId && k.unidadeId !== opts.unidadeId) throw new NotFoundException('KDS não encontrado.');
     const unidadeId = opts.unidadeId ?? k.unidadeId ?? null;
-    const cores = await this.getCores(tenantId, unidadeId ?? undefined);
+    // Com os códigos do teclado (mig 599), como na fila das estações: sem a leitura, não vão.
+    const codigos = await this.codigosDoTeclado(tenantId).catch(() => ({}));
+    const cores = { ...(await this.getCores(tenantId, unidadeId ?? undefined)), ...codigos };
     // Todos os KDS da empresa: o nome de cada estação (até a desligada, que ainda tem cartão) e o caminho até aqui.
     const telas = await this.db
       .select({ id: equipamento.id, nome: equipamento.nome, proximoKdsId: equipamento.proximoKdsId })

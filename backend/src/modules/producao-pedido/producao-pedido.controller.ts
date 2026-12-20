@@ -188,6 +188,23 @@ export class ProducaoPedidoController {
     return this.service.simularRotaDoProduto(user.tenantId, unidadeAtual, produtoId);
   }
 
+  // Os códigos do teclado do KDS (mig 599; pedido do dono, 20/12/2026): Configurações › Produção & KDS › "Códigos do
+  // teclado". O presidente sempre; o gerente só com a permissão "Como cada KDS abre" — o código muda a tela mesmo com as
+  // opções fixadas, então quem o define é quem pode fixá-las. A tela do KDS os recebe junto da fila.
+  @Get('kds/codigos')
+  @Roles('presidente', 'gerente')
+  @RequirePerm('kds_abertura')
+  codigosKds(@CurrentUser() user: AuthUser) {
+    return this.service.codigosDoTeclado(user.tenantId);
+  }
+
+  @Put('kds/codigos')
+  @Roles('presidente', 'gerente')
+  @RequirePerm('kds_abertura')
+  setCodigosKds(@CurrentUser() user: AuthUser, @UnidadeAtual() unidadeAtual: string | null, @Body() dto: unknown) {
+    return this.service.salvarCodigosDoTeclado(user.tenantId, ator(user), unidadeAtual, dto);
+  }
+
   @Get('kds/:id/produtos')
   @RequireModulo('kds')
   produtosKds(@CurrentUser() user: AuthUser, @Param('id') id: string) {

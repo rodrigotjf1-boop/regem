@@ -14,6 +14,7 @@ export const OPCOES_DA_ABERTURA = {
   etapa: ['todos', 'recebido', 'preparo', 'pronto', 'atrasados'],
   ver: ['pedido', 'item'],
   itensIguais: ['separados', 'somados'],
+  dividir: ['inteira', 'dividida'],
   resumo: ['aberto', 'fechado'],
   letra: ['85', '100', '125', '150'],
   tema: ['claro', 'escuro'],
@@ -29,9 +30,13 @@ export type AberturaDoKds = AberturaEscolhida & { em: string; por: string | null
 export const CAMPOS_DA_ABERTURA = Object.keys(OPCOES_DA_ABERTURA) as CampoDaAbertura[];
 const SO_DO_PREPARO: CampoDaAbertura[] = ['etapa', 'ver', 'itensIguais', 'resumo'];
 
-/** As opções que valem para o tipo de tela: o despacho e a entrega não têm por item, itens iguais, resumo nem etapa. */
+/**
+ * As opções que valem para o tipo de tela: o despacho e a entrega não têm por item, itens iguais, resumo nem etapa; a entrega
+ * (só as senhas) também não divide a tela.
+ */
 export function camposDoTipo(escopo: string | null | undefined): CampoDaAbertura[] {
-  if (escopo === 'despacho' || escopo === 'entrega') return CAMPOS_DA_ABERTURA.filter((c) => !SO_DO_PREPARO.includes(c));
+  if (escopo === 'despacho' || escopo === 'entrega')
+    return CAMPOS_DA_ABERTURA.filter((c) => !SO_DO_PREPARO.includes(c) && !(escopo === 'entrega' && c === 'dividir'));
   return [...CAMPOS_DA_ABERTURA];
 }
 
@@ -43,6 +48,7 @@ export const ROTULO_DO_CAMPO: Record<CampoDaAbertura, string> = {
   etapa: 'Etapa',
   ver: 'Como mostra',
   itensIguais: 'Itens iguais',
+  dividir: 'Dividir a tela',
   resumo: 'Resumo de itens',
   letra: 'Tamanho da letra',
   tema: 'Tema',
@@ -58,6 +64,7 @@ export const ROTULO_DO_VALOR: { [C in CampoDaAbertura]: Record<(typeof OPCOES_DA
   etapa: { todos: 'Todos', recebido: 'A iniciar', preparo: 'Em preparo', pronto: 'Pronto', atrasados: 'Atrasados' },
   ver: { pedido: 'Por pedido', item: 'Por item' },
   itensIguais: { separados: 'Separados', somados: 'Somados' },
+  dividir: { inteira: 'Tela inteira', dividida: 'Pares e ímpares' },
   resumo: { aberto: 'Aberto', fechado: 'Fechado' },
   letra: { '85': '85%', '100': '100%', '125': '125%', '150': '150%' },
   tema: { claro: 'Claro', escuro: 'Escuro' },
@@ -73,6 +80,7 @@ export const ABERTURA_PADRAO: Required<AberturaEscolhida> = {
   etapa: 'todos',
   ver: 'pedido',
   itensIguais: 'separados',
+  dividir: 'inteira',
   resumo: 'aberto',
   letra: '100',
   tema: 'claro',
@@ -104,6 +112,7 @@ export function resumoDaAbertura(escopo: string | null | undefined, a: AberturaD
   if (a.canal !== 'balcao' && a.filtroDelivery && a.filtroDelivery !== 'todos') partes.push(`Delivery: ${ROTULO_DO_VALOR.filtroDelivery[a.filtroDelivery]}`);
   if (a.canal !== 'delivery' && a.filtroBalcao && a.filtroBalcao !== 'todos') partes.push(`Balcão: ${ROTULO_DO_VALOR.filtroBalcao[a.filtroBalcao]}`);
   add('ver');
+  if (a.dividir === 'dividida') add('dividir');
   add('letra');
   add('tema');
   return partes.join(' · ');

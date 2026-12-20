@@ -1332,6 +1332,14 @@ export const api = {
       abertura: import('./abertura-do-kds').AberturaDoKds | null;
       mudou: boolean;
     }>,
+  // Os códigos do teclado do KDS (mig 599): Configurações › Produção & KDS › Ajustes do KDS. Só os que mudaram (ausente fica);
+  // vazio = desligado. Presidente; gerente só com a permissão "Como cada KDS abre" (o servidor confere).
+  kdsCodigos: () => req('/producao/kds/codigos') as Promise<{ codigos: import('./codigos-do-kds').CodigosDoKds }>,
+  salvarKdsCodigos: (codigos: Partial<import('./codigos-do-kds').CodigosDoKds>) =>
+    req('/producao/kds/codigos', { method: 'PUT', body: JSON.stringify({ codigos }) }) as Promise<{
+      codigos: import('./codigos-do-kds').CodigosDoKds;
+      mudou: boolean;
+    }>,
   // "Liberar com a senha do gerente" na tela do KDS (quem está logado): a senha de um gerente ou do presidente libera as
   // opções configuradas, só nesta tela e até fechar.
   kdsLiberarTela: (id: string, senha: string) =>
