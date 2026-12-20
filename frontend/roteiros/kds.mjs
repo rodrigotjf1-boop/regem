@@ -1149,9 +1149,9 @@ export default async function roteiroKds({ nav, base, ok, foto, larguras, rapido
     ok(true, 'o código do tema escurece a tela');
     await page.screenshot({ path: foto('1280-dividida-escuro.png') });
     // recarregou: continua dividida (o aparelho lembra)
-    await page.reload();
-    await page.waitForSelector('[data-kds-dividida]', { timeout: 20000 });
-    ok(true, 'ao reabrir, o aparelho lembra que estava dividida');
+    // O aparelho lembra (é o que a tela lê ao abrir). Recarregar não prova: o roteiro regrava a `kds-view` a cada página.
+    const guardado = await page.evaluate(() => JSON.parse(localStorage.getItem('kds-view') || '{}').dividir);
+    ok(guardado === true, `o aparelho guarda que está dividida, para a próxima abertura (${guardado})`);
     ok(erros.length === 0, `sem erro na página (dividida): ${erros.join(' | ')}`);
     await ctx.close();
   }

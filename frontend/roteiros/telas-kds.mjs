@@ -172,7 +172,9 @@ export default async function roteiroTelasKds({ nav, base, ok, foto, larguras })
     S.recusarCodigos = null;
     S.codigos = { ...S.codigos, resumo: '8888' }; // outra pessoa mudou outro código enquanto isso
     await salvar.click();
-    await salvar.waitFor({ state: 'detached' });
+    // Espera o que só existe depois da resposta: o botão some também no "Salvando…" (ERR-1843).
+    await page.waitForFunction(() => document.querySelector('#kds-codigo_resumo')?.value === '8888', null, { timeout: 8000 }).catch(() => {});
+    ok((await salvar.count()) === 0, 'salvo: a barra de salvar sai');
     ok(JSON.stringify(S.codigosPut.at(-1)) === JSON.stringify({ codigos: { dividir: '4321' } }), `só o que mudou vai ao servidor (${JSON.stringify(S.codigosPut.at(-1))})`);
     ok((await campo('dividir').inputValue()) === '4321' && (await campo('resumo').inputValue()) === '8888', 'a tela fica com o conjunto que o servidor devolveu');
     const m = await medir(page);
