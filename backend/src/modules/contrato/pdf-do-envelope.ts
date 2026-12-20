@@ -6,7 +6,8 @@ import type { ConteudoDoEnvelope } from './montar-envelope';
 
 // O PDF DO ENVELOPE (frente 2 da contratação, mig 584): o que se imprime para assinar no papel e o que vai à ZapSign. Sai SÓ
 // do conteúdo gravado no envelope (os documentos já montados), então imprimir de novo dá o mesmo texto. Cada documento numa
-// página nova, com as linhas de assinatura das duas partes; o rodapé leva o número do envelope, as versões dos textos e o
+// página nova, com o aviso de aceite (a versão 2 dos textos) logo acima das linhas de assinatura das duas partes — o aviso e
+// as assinaturas nunca se separam em páginas; no papel, cada página tem o lugar das rubricas. O rodapé leva o número do envelope, as versões dos textos e o
 // começo do resumo do conteúdo (sha256) — quem confere acha o envelope e vê que o texto é o guardado.
 
 const OURO = '#E2A340';
@@ -71,8 +72,21 @@ export function gerarPdfDoEnvelope(d: DadosDoPdf): Promise<Buffer> {
       }
       doc.moveDown(0.45);
     }
-    // As assinaturas: a pessoa e quem assina pela loja (no termo também — o protótipo traz as duas).
-    if (doc.y > doc.page.height - doc.page.margins.bottom - 130) doc.addPage();
+    // O aviso de aceite e as assinaturas: a pessoa e quem assina pela loja (no termo também — o protótipo traz as duas).
+    const interno = W - 24;
+    const alturaDoAceite = x.aceite
+      ? 34 + doc.font('Helvetica').fontSize(10.5).heightOfString(x.aceite, { width: interno, lineGap: 2 })
+      : 0;
+    if (doc.y > doc.page.height - doc.page.margins.bottom - 130 - alturaDoAceite) doc.addPage();
+    if (x.aceite) {
+      doc.moveDown(0.4);
+      const topo = doc.y;
+      doc.rect(L, topo, W, alturaDoAceite).fillAndStroke('#FBF4E7', OURO);
+      doc.fillColor(TINTA).font('Helvetica-Bold').fontSize(10.5).text('Declaração de leitura e aceite', L + 12, topo + 9, { width: interno });
+      doc.font('Helvetica').fontSize(10.5).fillColor(TINTA).text(x.aceite, L + 12, topo + 24, { width: interno, lineGap: 2 });
+      doc.x = L;
+      doc.y = topo + alturaDoAceite;
+    }
     doc.moveDown(1.2);
     if (d.modo === 'papel') {
       doc.font('Helvetica').fontSize(10).fillColor(TINTA).text('Local e data: ______________________________, ____/____/________', { width: W });
@@ -96,6 +110,9 @@ export function gerarPdfDoEnvelope(d: DadosDoPdf): Promise<Buffer> {
     const yRodape = doc.page.height - doc.page.margins.bottom + 22;
     const antes = doc.page.margins.bottom;
     doc.page.margins.bottom = 0; // escrever no rodapé sem abrir página nova
+    if (d.modo === 'papel') {
+      doc.font('Helvetica').fontSize(8).fillColor(CINZA).text('Rubricas: ______________   ______________', L, yRodape - 14, { width: W, align: 'right', lineBreak: false });
+    }
     doc
       .font('Helvetica')
       .fontSize(7.5)

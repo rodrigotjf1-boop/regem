@@ -1,12 +1,13 @@
 import { createHash } from 'node:crypto';
 import { cpfValido } from '../../common/validadores-br';
 import type { VinculoDaAdmissao } from '../admissao/comum/itens-da-admissao';
-import { BaseColetiva, contratoClt12x36V1, contratoClt5x2V1, TurnoDaVaga } from './textos/clt-v1';
+import type { BaseColetiva, TurnoDaVaga } from './textos/clt-v1';
+import { contratoClt12x36V2, contratoClt5x2V2 } from './textos/clt-v2';
 import { cpfComMascara, DocumentoMontado, EnderecoDaPessoa, enderecoEmTexto, PartesDoContrato, Sexo } from './textos/comum';
-import { contratoIntermitenteV1 } from './textos/intermitente-v1';
-import { cienciaDasRegrasV1 } from './textos/regras-v1';
-import { termoDeImagemV1 } from './textos/termo-imagem-v1';
-import { declaracaoVtV1 } from './textos/vt-v1';
+import { contratoIntermitenteV2 } from './textos/intermitente-v2';
+import { regulamentoInternoV2 } from './textos/regras-v2';
+import { termoDeImagemV2 } from './textos/termo-imagem-v2';
+import { declaracaoVtV2 } from './textos/vt-v2';
 
 // MONTAR O ENVELOPE (frente 2 da contratação, mig 584) — PURO: recebe os dados já lidos do banco (a admissão, os dados
 // pessoais, a loja, o ajuste) e devolve o que falta para montar ou o conteúdo montado. O conteúdo é o que se imprime e o que
@@ -14,7 +15,8 @@ import { declaracaoVtV1 } from './textos/vt-v1';
 // depois de montado. O serviço grava os dois juntos.
 //
 // O envelope de admissão: o contrato (intermitente, CLT 12x36 ou 5x2), a declaração do vale-transporte e, com o texto nos
-// Ajustes, a ciência das regras da loja. O termo de imagem e voz: envelope à parte, só se a pessoa pediu no link (CI-19).
+// Ajustes, o regulamento interno da loja. O termo de imagem e voz: envelope à parte, só se a pessoa pediu no link (CI-19).
+// Desde 20/12/2026 sai a versão 2 dos textos: cada documento termina com o aviso de aceite.
 
 export type TipoQueMonta = 'admissao' | 'termo_imagem';
 
@@ -42,6 +44,8 @@ export interface DadosParaMontar {
   /** A convenção ou o acordo coletivo vigente que permite a 12x36 (só o 12x36 precisa). */
   base12x36: BaseColetiva | null;
   vt: { quer: boolean | null; meios: string[] };
+  /** 30 para o entregador de moto (`periculosidadeDoTurno`, a mesma régua da convocação e da conta do dia); 0 para os outros. */
+  periculosidadePct: number;
   regras: { texto: string; versao: string } | null;
   assinante: { nome: string; papel: 'presidente' | 'gerente' } | null;
   /** Quem assina pela loja escolhido nos Ajustes que não vale mais (saiu, mudou de cargo ou de loja). */
@@ -103,7 +107,7 @@ export function montarConteudo(d: DadosParaMontar): { conteudo: ConteudoDoEnvelo
   const assinaturaLoja = d.assinante ? `${d.assinante.nome}, pela ${d.empregadora.razaoSocial}` : `Pela ${d.empregadora.razaoSocial}`;
 
   if (d.tipo === 'termo_imagem') {
-    const doc = termoDeImagemV1({ nome, primeiroNome: primeiro, cpf, sexo: d.pessoa.sexo, razaoSocial: d.empregadora.razaoSocial });
+    const doc = termoDeImagemV2({ nome, primeiroNome: primeiro, cpf, sexo: d.pessoa.sexo, razaoSocial: d.empregadora.razaoSocial, cnpj });
     return {
       conteudo: {
         formato: 1,
@@ -124,18 +128,31 @@ export function montarConteudo(d: DadosParaMontar): { conteudo: ConteudoDoEnvelo
     pessoa: { nome, cpf, endereco: enderecoPessoa, telefone: d.pessoa.telefone, sexo: d.pessoa.sexo },
     assinante: d.assinante!,
   };
-  const contrato =
-    d.vinculo === 'intermitente'
-      ? contratoIntermitenteV1({ partes, funcao: d.funcao, horaDiaCentavos: d.horaDiaCentavos!, horaNoiteCentavos: d.horaNoiteCentavos! })
-      : d.vinculo === 'clt_12x36'
-        ? contratoClt12x36V1({ partes, funcao: d.funcao, salarioMesCentavos: d.salarioMesCentavos!, turno: d.turno, base: d.base12x36! })
-        : contratoClt5x2V1({ partes, funcao: d.funcao, salarioMesCentavos: d.salarioMesCentavos!, turno: d.turno });
+  // O contrato cita o regulamento só quando ele vai no envelope (a mesma condição do documento, mais abaixo).
+  const regras = d.regras?.texto?.trim() ? d.regras : null;
+  const vtQuer = d.vt.quer === true;
+  const intermitente = d.vinculo === 'intermitente';
+  const comuns = { partes, funcao: d.funcao, regulamentoVersao: regras?.versao ?? null, vtQuer, periculosidadePct: d.periculosidadePct };
+  const contrato = intermitente
+    ? contratoIntermitenteV2({ ...comuns, horaDiaCentavos: d.horaDiaCentavos!, horaNoiteCentavos: d.horaNoiteCentavos! })
+    : d.vinculo === 'clt_12x36'
+      ? contratoClt12x36V2({ ...comuns, salarioMesCentavos: d.salarioMesCentavos!, turno: d.turno, base: d.base12x36! })
+      : contratoClt5x2V2({ ...comuns, salarioMesCentavos: d.salarioMesCentavos!, turno: d.turno });
   const documentos: DocumentoMontado[] = [
     contrato,
-    declaracaoVtV1({ nome, primeiroNome: primeiro, cpf, endereco: enderecoPessoa, quer: d.vt.quer === true, meios: d.vt.meios }),
+    declaracaoVtV2({
+      nome,
+      primeiroNome: primeiro,
+      cpf,
+      endereco: enderecoPessoa,
+      quer: vtQuer,
+      meios: d.vt.meios,
+      sexo: d.pessoa.sexo,
+      intermitente,
+    }),
   ];
-  if (d.regras?.texto?.trim()) {
-    documentos.push(cienciaDasRegrasV1({ nome, cpf, loja: d.empregadora.loja, texto: d.regras.texto, versao: d.regras.versao }));
+  if (regras) {
+    documentos.push(regulamentoInternoV2({ nome, cpf, loja: d.empregadora.loja, texto: regras.texto, versao: regras.versao, intermitente }));
   }
   return {
     conteudo: {

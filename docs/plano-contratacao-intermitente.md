@@ -248,8 +248,12 @@ Valem para todas as fases:
   desligado e o sinal do menor. A segunda, só na nuvem, os campos do S-2200 na `colaborador_dados_pessoais`, a chave Pix
   cifrada, o ASO, os documentos e o termo de imagem.
 - **Fase 4 · Contrato e assinatura.** O contrato com o valor da hora de dia e de noite e o WhatsApp como meio de
-  convocar vai num envelope (um pacote de assinatura) com a declaração do vale-transporte, a ciência das regras e, à
-  parte, o termo de imagem. O Regem guarda o PDF assinado, o hash e as provas. A DMS abre a conta na ZapSign e envia em
+  convocar vai num envelope (um pacote de assinatura) com a declaração do vale-transporte, o regulamento interno e, à
+  parte, o termo de imagem. O Regem guarda o PDF assinado, o hash e as provas. Desde 20/12/2026 os textos são a versão 2
+  (pedido do dono: "contrato bem amarrado"): o intermitente passou de 8 para 20 cláusulas (21 para quem entrega de moto),
+  o regulamento vai junto do contrato e não dentro dele, e cada documento termina com o aviso de que a pessoa leu,
+  entendeu e concorda. A redação ainda não foi revisada pela contabilidade \[confirmar\], e o contrato de experiência dos
+  CLT (até 90 dias, CLT, art. 445) espera a decisão do dono. A DMS abre a conta na ZapSign e envia em
   nome de cada loja. Migration: 1, só na nuvem. Custo: a ZapSign Equipe custa R$ 69,90 por mês por 20 documentos e
   nasce desligada; sem ela, a loja imprime, assina no papel e anexa. A assinatura pelo próprio Regem foi proposta em
   19/12/2026 e não foi aprovada; fica a ZapSign (seção 8).
