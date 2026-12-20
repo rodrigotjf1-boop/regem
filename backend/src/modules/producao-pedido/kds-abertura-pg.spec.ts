@@ -8,8 +8,8 @@ import { ProducaoPedidoService } from './producao-pedido.service';
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
 // COMO CADA KDS ABRE (pedido do dono, 02/12/2026; mig 547): a escolha fica na linha do KDS em `kds_tela_ajuste.abertura`;
-// salvar grava SÓ a coluna dela (o mapa do painel e os avisos ficam — V82), soma ao que estava (V16), a primeira precisa de
-// todas as opções do tipo, audita o que mudou e avisa as telas; a lista das telas e a fila do KDS físico devolvem a mesma
+// salvar grava SÓ a coluna dela (o mapa do painel e os avisos ficam — V82), soma ao que estava (V16), na primeira vez só o
+// que foi escolhido (ERR-1301), audita o que mudou e avisa as telas; a lista das telas e a fila do KDS físico devolvem a mesma
 // configuração (ERR-802); a tela da cozinha se libera só com a senha de um gerente ou do presidente.
 const URL_PG = process.env.TEST_PG_URL;
 const descrever = URL_PG ? describe : describe.skip;
@@ -35,6 +35,7 @@ descrever('como cada KDS abre (Postgres)', () => {
   const FRITADEIRA = randomUUID();
   const DESPACHO = randomUUID();
   const CORRIDA = randomUUID();
+  const SO_UMA = randomUUID();
   const DE_OUTRA_LOJA = randomUUID();
   const DA_OUTRA_EMPRESA = randomUUID();
   const ATOR = { id: randomUUID(), perfil: 'presidente' };
@@ -57,6 +58,7 @@ descrever('como cada KDS abre (Postgres)', () => {
     await kds(FRITADEIRA, T, U, 'Fritadeira', 'producao');
     await kds(DESPACHO, T, U, 'Despacho', 'despacho');
     await kds(CORRIDA, T, U, 'Chapa', 'producao');
+    await kds(SO_UMA, T, U, 'Montagem', 'producao');
     await kds(DE_OUTRA_LOJA, T, U2, 'Chapa da outra loja', 'producao');
     await kds(DA_OUTRA_EMPRESA, OUTRA, null, 'Cozinha da outra empresa', 'producao');
     // Quem pode liberar a tela: presidente e gerente com acesso; a supervisão e o gerente excluído não.
@@ -85,10 +87,10 @@ descrever('como cada KDS abre (Postgres)', () => {
     expect(await svc.aberturaDoAparelho(T, FRITADEIRA)).toBeNull();
   });
 
-  it('a primeira configuração pela metade recusa com o que falta, sem gravar nada', async () => {
-    await expect(svc.salvarAberturaDoKds(T, ATOR, 'Rodrigo', FRITADEIRA, { abertura: { canal: 'todos', ver: 'item' } }, U)).rejects.toMatchObject({
+  it('sem nenhuma escolha, recusa sem gravar nada', async () => {
+    await expect(svc.salvarAberturaDoKds(T, ATOR, 'Rodrigo', FRITADEIRA, { abertura: {} }, U)).rejects.toMatchObject({
       status: 400,
-      message: expect.stringContaining('Escolha também: Filtrar delivery'),
+      message: 'Escolha ao menos uma opção.',
     });
     expect(await linha(FRITADEIRA)).toBeUndefined();
     expect(auditado).toHaveLength(0);
@@ -137,6 +139,17 @@ descrever('como cada KDS abre (Postgres)', () => {
     expect(r.abertura).toMatchObject(DO_DESPACHO);
     expect(Object.keys(r.abertura as any).sort()).toEqual([...Object.keys(DO_DESPACHO), 'em', 'por'].sort());
     await expect(svc.salvarAberturaDoKds(T, ATOR, 'Rodrigo', DESPACHO, { abertura: { ver: 'item' } }, U)).rejects.toMatchObject({ status: 400 });
+  });
+
+  // ERR-1301 (a metade do servidor, 20/12/2026): a gaveta manda só o escolhido e diz "o resto, como cada aparelho escolher",
+  // mas o servidor exigia todas as opções — escolher só "Dividir a tela" num KDS novo recusava com "Escolha também: …".
+  it('a primeira configuração com uma opção só grava só ela; o resto fica com o aparelho', async () => {
+    const r = await svc.salvarAberturaDoKds(T, ATOR, 'Rodrigo', SO_UMA, { abertura: { dividir: 'dividida' } }, U);
+    expect(r).toMatchObject({ mudou: true });
+    expect(Object.keys(r.abertura as any).sort()).toEqual(['dividir', 'em', 'por']);
+    expect((await daTela(SO_UMA)).abertura).toEqual(r.abertura);
+    expect(await svc.aberturaDoAparelho(T, SO_UMA)).toEqual(r.abertura);
+    expect(auditado.at(-1)).toMatchObject({ entidadeId: SO_UMA, detalhe: { mudou: [{ campo: 'dividir', de: null, para: 'dividida' }] } });
   });
 
   it('"Deixar o aparelho escolher" apaga só a abertura; de novo não muda nada', async () => {

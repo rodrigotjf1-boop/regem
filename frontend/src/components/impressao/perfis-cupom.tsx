@@ -53,7 +53,7 @@ function nivelDe(c: any): number {
 
 // Valores fictícios por campo, só para a prévia.
 const CUPOM_MOCK: Record<string, string[]> = {
-  senha: ['SENHA 12 - DELIVERY'],
+  senha: ['12 - DELIVERY'],
   tipoFiscal: ['*** NAO FISCAL ***'],
   nomeLoja: ['REGEM'],
   dataHora: ['02/08/2026 20:15'],

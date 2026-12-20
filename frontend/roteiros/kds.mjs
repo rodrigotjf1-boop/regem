@@ -86,7 +86,7 @@ function historicoAvisos() {
 }
 
 // ── o estado do "servidor" simulado ──
-const S = { pedidos: [], filaFalha: false, nuvem: false, semSocket: false, fila: [], esperaAvancar: 700, vistos: [], pendentes: [], historicoAvisos: historicoAvisos(), cientes: [], aparelho: [], comLogin: [], aberturaK1: null, liberacoes: [] };
+const S = { pedidos: [], filaFalha: false, nuvem: false, semSocket: false, fila: [], esperaAvancar: 700, vistos: [], pendentes: [], historicoAvisos: historicoAvisos(), cientes: [], aparelho: [], comLogin: [], aberturaK1: null, liberacoes: [], codigos: null, avancos: [], despacho: null };
 const TOKEN_APARELHO = 'tk-kds-da-cozinha';
 const APARELHO_NOME = 'KDS tvbox 2';
 const APARELHO_IP = '192.168.1.24';
@@ -112,7 +112,7 @@ async function rotas(page) {
       if (S.filaFalha) return responder(route, { message: 'Serviço indisponível' }, 503);
       // A fila do aparelho diz também qual aparelho é e o IP que o servidor viu (17/11/2026 — cabeçalho do KDS).
       return responder(route, {
-        cores: { verdeAteMin: 5, amareloAteMin: 10, usaPreparo: true, usaEntregue: true },
+        cores: { verdeAteMin: 5, amareloAteMin: 10, usaPreparo: true, usaEntregue: true, ...(S.codigos ? { codigos: S.codigos } : {}) },
         pedidos: S.pedidos,
         nuvemComServidor: S.nuvem,
         ...(viaAparelho ? { aparelho: { nome: APARELHO_NOME, ip: APARELHO_IP, ...(S.aberturaK1 ? { abertura: S.aberturaK1 } : {}) } } : {}),
@@ -121,7 +121,10 @@ async function rotas(page) {
     if (caminho === '/producao/kds/telas')
       return responder(route, [
         { id: 'k1', nome: 'Cozinha', escopo: 'producao', proximoKdsId: null, ...(S.avisosK1 ? { avisos: S.avisosK1 } : {}), ...(S.aberturaK1 ? { abertura: S.aberturaK1 } : {}) },
+        ...(S.despacho ? [{ id: 'k2', nome: 'Despacho', escopo: 'despacho', proximoKdsId: null }] : []),
       ]);
+    if (caminho === '/producao/kds/k2/despacho')
+      return responder(route, { cores: { verdeAteMin: 5, amareloAteMin: 10, ...(S.codigos ? { codigos: S.codigos } : {}) }, pedidos: S.despacho ?? [] });
     // "Liberar com a senha do gerente" (mig 547): pela rota de quem está logado e pela do aparelho (o caminho já sem "aparelho/").
     if ((caminho === '/producao/kds/k1/liberar-tela' || (viaAparelho && caminho === '/producao/liberar-tela')) && req.method() === 'POST') {
       const senha = JSON.parse(req.postData() || '{}').senha;
@@ -150,6 +153,7 @@ async function rotas(page) {
     }
     let m = caminho.match(/^\/producao\/pedidos\/([^/]+)\/avancar$/);
     if (m) {
+      S.avancos.push(m[1]);
       await new Promise((r) => setTimeout(r, S.esperaAvancar));
       const p = S.pedidos.find((x) => x.id === m[1]);
       if (!p) return responder(route, { message: 'Pedido não encontrado.' }, 404);
@@ -563,7 +567,7 @@ export default async function roteiroKds({ nav, base, ok, foto, larguras, rapido
     ok((await ident('b14')) === 'B-14' && /Totem/i.test(t) && /Viagem/i.test(t), `totem: o canal e "Viagem" ("${t}")`);
     ok((await page.locator('[data-kds-cartao="b14"] .k-etqs .k-tag.cheia').first().innerText()).toUpperCase() === 'VIAGEM', 'Viagem cheia, antes do canal');
     t = await cab('d241');
-    ok((await ident('d241')) === 'D-241' && /iFood #4821/i.test(t), `iFood: a senha D e o número do iFood ("${t}")`);
+    ok((await ident('d241')) === 'D-241' && /Delivery/i.test(t) && /iFood #4821/i.test(t), `iFood: a senha D, a palavra Delivery e o número do iFood ("${t}")`);
     t = await cartao('d243');
     ok(/99Food #77102/i.test(t) && /Entregador chegou/i.test(t) && /Carlos/.test(t) && /código 5519/i.test(t), `99: o número, o entregador que chegou e o código de coleta ("${umaLinha(t)}")`);
     t = await cab('d244');
@@ -1007,4 +1011,262 @@ export default async function roteiroKds({ nav, base, ok, foto, larguras, rapido
     }
   }
   S.aberturaK1 = null;
+
+  // ── 10. a tela dividida e os códigos do teclado (pedido do dono, 20/12/2026; mig 599) ──
+  // 5555 + Enter divide (senhas pares à esquerda, ímpares à direita) e, de novo, volta à tela inteira; vale com um botão em
+  // foco, na tela travada pelo presidente, por pedido, por item e no despacho; o número trocado no servidor chega na hora.
+  const lados = (page) =>
+    page.evaluate(() =>
+      Object.fromEntries(
+        [...document.querySelectorAll('[data-kds-lado]')].map((s) => {
+          const r = s.getBoundingClientRect();
+          return [
+            s.getAttribute('data-kds-lado'),
+            {
+              ids: [...s.querySelectorAll('[data-kds-cartao]')].map((c) => c.getAttribute('data-kds-cartao')),
+              titulo: s.querySelector('h2')?.textContent?.replace(/\s+/g, ' ').trim(),
+              x: Math.round(r.left),
+              y: Math.round(r.top),
+              l: Math.round(r.width),
+            },
+          ];
+        }),
+      ),
+    );
+  const dividida = (page) => page.locator('[data-kds-dividida]').count().then((n) => n === 1);
+  const toast = async (page) => umaLinha(await page.locator('.k-toast').innerText());
+  const digitar = async (page, texto) => {
+    for (const t of texto) await page.keyboard.press(t);
+    await page.keyboard.press('Enter');
+  };
+  const PARES = ['b12', 'b14', 'd250', 'd244'];
+  const IMPARES = ['d241', 'm7', 'b15', 'd243', 'm3', 'd245'];
+  Object.assign(S, { pedidos: pedidosIniciais(), pausas: [], semSocket: false, nuvem: false, filaFalha: false, codigos: null, avancos: [], esperaAvancar: 50 });
+  {
+    const { ctx, page, erros } = await abrir({ w: 1280, h: 800 });
+    ok(!(await dividida(page)), 'de fábrica a tela abre inteira');
+    await digitar(page, '5555');
+    await page.waitForSelector('[data-kds-dividida]');
+    let l = await lados(page);
+    ok(l.par.ids.join() === PARES.join() && l.impar.ids.join() === IMPARES.join(), `5555 + Enter: pares e ímpares, cada lado na ordem da fila (${l.par.ids} | ${l.impar.ids})`);
+    ok(l.par.x < l.impar.x && Math.abs(l.par.l - l.impar.l) <= 5 && l.par.y === l.impar.y, `os pares à esquerda, metades iguais (${l.par.x}/${l.par.l} e ${l.impar.x}/${l.impar.l})`);
+    ok(/Senhas pares ?4/.test(l.par.titulo) && /Senhas ímpares ?6/.test(l.impar.titulo), `cada lado com a contagem (${l.par.titulo} · ${l.impar.titulo})`);
+    ok(/Tela dividida: pares à esquerda, ímpares à direita\./.test(await toast(page)), `o aviso diz o que ligou (${await toast(page)})`);
+    ok((await page.inputValue('#kds-senha')) === '' && S.avancos.length === 0, 'o campo esvazia e nenhum pedido anda');
+    const rolagem = await page.evaluate(() => {
+      const m = document.querySelector('.k-fila');
+      const [a, b] = document.querySelectorAll('.k-metade-rolagem');
+      b.scrollTop = 120;
+      return { fila: m.scrollHeight - m.clientHeight, a: a.scrollTop, b: b.scrollTop };
+    });
+    ok(rolagem.fila <= 1 && rolagem.a === 0 && rolagem.b > 0, `cada metade rola sozinha (${JSON.stringify(rolagem)})`);
+    await page.screenshot({ path: foto('1280-dividida-claro.png') });
+    // o botão do cartão continua andando, e o pedido fica no lado dele
+    await page.click('[data-kds-cartao="b14"] .k-avancar');
+    await page.waitForFunction(() => /Pronto/i.test(document.querySelector('[data-kds-cartao="b14"] .k-avancar')?.textContent ?? ''), null, { timeout: 8000 });
+    ok((await lados(page)).par.ids.includes('b14') && S.avancos.join() === 'b14', 'o toque no cartão avança o pedido, no lado dele');
+    // de novo: desliga
+    await digitar(page, '5555');
+    await page.waitForSelector('[data-kds-dividida]', { state: 'detached' });
+    ok(/Tela inteira de novo/.test(await toast(page)) && (await page.locator('.k-card').count()) === 10, '5555 de novo: tela inteira, com todos os pedidos');
+
+    // com um BOTÃO em foco (quem acabou de tocar nele): o Enter é do código, não do botão
+    const som = page.locator('button[aria-label^="Som dos avisos"]');
+    await som.click();
+    const mudo = await som.getAttribute('aria-pressed');
+    await som.focus();
+    await digitar(page, '5555');
+    await page.waitForSelector('[data-kds-dividida]');
+    ok((await som.getAttribute('aria-pressed')) === mudo, 'com o botão do som em foco, 5555 + Enter divide a tela e não mexe no som');
+    S.avancos = [];
+    await som.focus();
+    await digitar(page, '12');
+    await page.waitForTimeout(400);
+    ok(S.avancos.join() === 'b12' && (await som.getAttribute('aria-pressed')) === mudo, `e a senha digitada avança o pedido, não aperta o botão (${S.avancos})`);
+    await som.focus();
+    await page.keyboard.press('Enter');
+    ok((await som.getAttribute('aria-pressed')) !== mudo, 'sem número digitado, o Enter continua do botão');
+
+    // o pedido de senha igual ao código: o código vence; com a série, é o pedido
+    S.avancos = [];
+    S.pedidos = [...S.pedidos, { id: 'd5555', status: 'recebido', criadoEm: ha(1), senha: 5555, senhaPrefixo: 'D', origem: 'delivery', plataforma: 'iFood', itens: [{ id: 'i90', quantidade: 1, descricao: 'X-Burger' }] }];
+    S.fila.push(['kds:telas', { em: new Date().toISOString() }]);
+    await page.waitForSelector('[data-kds-cartao="d5555"]', { timeout: 15000 });
+    ok((await lados(page)).impar.ids.includes('d5555'), 'o D-5555 fica nos ímpares');
+    await digitar(page, '5555');
+    await page.waitForSelector('[data-kds-dividida]', { state: 'detached' });
+    ok(S.avancos.length === 0, 'com um pedido de senha 5555 na fila, o código vence e ele não anda');
+    await digitar(page, 'D-5555');
+    await page.waitForTimeout(400);
+    ok(S.avancos.join() === 'd5555' && !(await dividida(page)), `"D-5555" avança o pedido (${S.avancos})`);
+
+    // o presidente trocou os códigos: chegam na hora pelo aviso das telas
+    S.codigos = { dividir: '4321', porItem: '2222', somar: '3333', resumo: '6666', som: '7777', escuro: '8888' };
+    S.fila.push(['kds:telas', { em: new Date().toISOString() }]);
+    await page.click('button[aria-label="Configurar este KDS"]');
+    await page.waitForFunction(() => /4321/.test(document.querySelector('[data-kds-codigos]')?.textContent ?? ''), null, { timeout: 15000 });
+    const lista = umaLinha(await page.locator('[data-kds-codigos]').innerText(), 400);
+    ok(/4321 Dividir a tela em pares e ímpares/.test(lista) && /7777 Som dos avisos/.test(lista), `o ⚙ mostra os códigos de agora (${lista})`);
+    await page.locator('[data-kds-codigos]').scrollIntoViewIfNeeded();
+    await page.screenshot({ path: foto('1280-codigos-na-gaveta.png') });
+    // o ⚙ também divide, sem código
+    await page.click('[aria-label="Dividir a tela"] button:has-text("Pares e ímpares")');
+    ok(await dividida(page), 'o ⚙ divide a tela pelo toque');
+    await page.click('button[aria-label="Fechar"]');
+    await digitar(page, '5555'); // o código antigo virou uma senha qualquer — a do pedido D-5555, que já foi ao preparo
+    await page.waitForTimeout(300);
+    ok(await dividida(page), 'o código antigo não desliga mais');
+    await digitar(page, '4321');
+    await page.waitForSelector('[data-kds-dividida]', { state: 'detached' });
+    ok(true, 'o código novo desliga');
+
+    // os outros códigos: por item, somar, resumo, som e tema
+    const esperarToast = (re) => page.waitForFunction((x) => new RegExp(x).test(document.querySelector('.k-toast')?.textContent ?? ''), re, { timeout: 5000 });
+    await digitar(page, '2222');
+    await esperarToast('Mostrando por item');
+    ok((await page.locator('[aria-label="Itens a produzir"]').count()) === 1, 'o código de "por item" troca a visão');
+    await digitar(page, '4321');
+    await page.waitForSelector('[data-kds-dividida]');
+    l = await lados(page);
+    const porItem = await page.evaluate(() => [...document.querySelectorAll('[data-kds-lado]')].map((s) => s.querySelectorAll('.k-card').length));
+    ok(porItem.every((n) => n > 0) && l.par.titulo.replace(/\D/g, '') === String(porItem[0]), `por item também divide, cada lado com os itens dos seus pedidos (${porItem})`);
+    await page.screenshot({ path: foto('1280-dividida-por-item.png') });
+    await digitar(page, '6666');
+    await esperarToast('só aparece na visão por pedido');
+    ok(true, 'o resumo na visão por item diz que não aparece ali');
+    await digitar(page, '2222');
+    await esperarToast('Mostrando por pedido');
+    const resumo = await page.locator('.k-resumo').count();
+    await digitar(page, '6666');
+    await page.waitForFunction((n) => document.querySelectorAll('.k-resumo').length !== n, resumo, { timeout: 5000 });
+    ok(true, 'o código do resumo abre e fecha o painel');
+    const antesDoSom = await som.getAttribute('aria-pressed');
+    await digitar(page, '7777');
+    await page.waitForFunction((v) => document.querySelector('button[aria-label^="Som dos avisos"]')?.getAttribute('aria-pressed') !== v, antesDoSom, { timeout: 5000 });
+    ok(true, 'o código do som liga e desliga');
+    await digitar(page, '8888');
+    await page.waitForFunction(() => document.querySelector('.kds-app')?.getAttribute('data-tema') === 'escuro', null, { timeout: 5000 });
+    ok(true, 'o código do tema escurece a tela');
+    await page.screenshot({ path: foto('1280-dividida-escuro.png') });
+    // recarregou: continua dividida (o aparelho lembra)
+    await page.reload();
+    await page.waitForSelector('[data-kds-dividida]', { timeout: 20000 });
+    ok(true, 'ao reabrir, o aparelho lembra que estava dividida');
+    ok(erros.length === 0, `sem erro na página (dividida): ${erros.join(' | ')}`);
+    await ctx.close();
+  }
+
+  // a tela que o presidente configurou dividida: abre dividida; a cozinha não muda pelo ⚙, mas o código dele vale
+  Object.assign(S, { pedidos: pedidosIniciais(), codigos: null, aberturaK1: { dividir: 'dividida', uso: 'teclado', em: '2026-12-20T21:30:00.000Z', por: 'Rodrigo' } });
+  {
+    const ctx = await nav.newContext({ viewport: { width: 1280, height: 800 }, locale: 'pt-BR', timezoneId: 'America/Sao_Paulo' });
+    await ctx.addInitScript((jwt) => {
+      localStorage.setItem('regen_token', jwt);
+      localStorage.setItem('kds-equip', 'k1');
+      localStorage.setItem('kds-canal', 'todos');
+    }, tokenFalso({ perfil: 'execucao', cat: 'execucao', perm: {} }));
+    const page = await ctx.newPage();
+    const erros = [];
+    page.on('pageerror', (e) => erros.push(String(e?.message ?? e)));
+    try {
+      await rotas(page);
+      await page.goto(base + '/kds');
+      await page.waitForSelector('[data-kds-dividida]', { timeout: 20000 });
+      ok(true, 'configurada como dividida: já abre assim');
+      await page.click('button[aria-label="Configurar este KDS"]');
+      const bt = page.locator('[aria-label="Dividir a tela"] button:has-text("Tela inteira")');
+      ok((await bt.getAttribute('aria-disabled')) === 'true', 'travada: o ⚙ diz que a opção está presa');
+      await bt.click({ force: true });
+      ok((await dividida(page)) && /presidente configurou/.test(await toast(page)), 'travada: o toque explica e não muda');
+      await page.click('button[aria-label="Fechar"]');
+      // forma de uso TECLADO: o campo é o dono do foco e trata o próprio Enter — uma vez só
+      ok(await focoChega(page, () => document.activeElement?.id === 'kds-senha'), 'teclado: o campo da senha tem o foco');
+      await digitar(page, '5555');
+      await page.waitForSelector('[data-kds-dividida]', { state: 'detached' });
+      await page.waitForTimeout(200);
+      ok(!(await dividida(page)) && (await focoChega(page, () => document.activeElement?.id === 'kds-senha')), 'o código vale na tela travada, uma vez por Enter, e o foco volta ao campo');
+      ok(erros.length === 0, `sem erro na página (travada): ${erros.join(' | ')}`);
+    } finally {
+      await ctx.close();
+    }
+  }
+  S.aberturaK1 = null;
+
+  // o KDS de despacho: o número sem "Senha", a palavra Delivery, e a divisão
+  const doDespacho = (id, o) => ({ comandaId: id, situacao: 'pronto_para_despachar', criadoEm: ha(4), cartoes: [{ id: 'c-' + id }], estacoes: [{ kds: 'k1', nome: 'Cozinha', estado: 'feito' }], falta: [], itens: [{ id: 'i-' + id, quantidade: 1, descricao: 'X-Burger', complementosTexto: 'sem cebola' }], ...o });
+  const DESPACHO = [
+    doDespacho('p241', { senha: 241, senhaPrefixo: 'D', origem: 'delivery', plataforma: 'iFood', senhaPlataforma: '4821' }),
+    doDespacho('p12', { senha: 12, senhaPrefixo: 'B', origem: 'balcao', situacao: 'preparando', falta: ['Montagem'], estacoes: [{ kds: 'k1', nome: 'Cozinha', estado: 'feito' }, { kds: 'k3', nome: 'Montagem', estado: 'na_fila' }] }),
+    doDespacho('p244', { senha: 244, senhaPrefixo: 'D', origem: 'delivery', plataforma: 'Anota Aí' }),
+    doDespacho('p7', { mesa: '7', origem: 'balcao', situacao: 'cancelado' }),
+  ];
+  for (const [w, tema, escala] of [[1280, 'claro', 1], ...(rapido ? [] : larguras.filter((x) => x !== 1280).map((x, i) => [x, i % 2 ? 'claro' : 'escuro', i % 3 ? 1 : 1.5]))]) {
+    Object.assign(S, { despacho: DESPACHO, codigos: { dividir: '5555', resumo: '6666' } });
+    const h = w < 700 ? 820 : 900;
+    const ctx = await nav.newContext({ viewport: { width: w, height: h }, locale: 'pt-BR', timezoneId: 'America/Sao_Paulo', hasTouch: w < 900 });
+    await ctx.addInitScript(
+      ([jwt, tema, escala]) => {
+        localStorage.setItem('regen_token', jwt);
+        localStorage.setItem('kds-equip', 'k2');
+        localStorage.setItem('kds-canal', 'todos');
+        localStorage.setItem('kds-tema', tema);
+        localStorage.setItem('kds-view', JSON.stringify({ escala, uso: 'toque' }));
+      },
+      [TOKEN, tema, escala],
+    );
+    const page = await ctx.newPage();
+    const erros = [];
+    page.on('pageerror', (e) => erros.push(String(e?.message ?? e)));
+    try {
+      await rotas(page);
+      await page.goto(base + '/kds');
+      await page.waitForSelector('article[aria-label="Senha D-241"]', { timeout: 20000 });
+      if (w === 1280) {
+        const cab = umaLinha(await page.locator('article[aria-label="Senha D-241"] .k-cab').innerText());
+        ok(/^D-241/.test(cab) && /Delivery/i.test(cab) && /iFood #4821/i.test(cab) && !/senha/i.test(cab), `despacho: o número, "Delivery" e o canal, sem a palavra "Senha" ("${cab}")`);
+        const px = await page.evaluate(() => parseFloat(getComputedStyle(document.querySelector('article .k-ident')).fontSize));
+        ok(px >= 34, `despacho: o número em destaque (${px} px)`);
+        await digitar(page, '6666');
+        ok(/"Resumo de itens" não vale para esta tela/.test(await toast(page)), `despacho: o código que não vale diz (${await toast(page)})`);
+      }
+      await digitar(page, '5555');
+      await page.waitForSelector('[data-kds-dividida]');
+      const ls = await page.evaluate(() => Object.fromEntries([...document.querySelectorAll('[data-kds-lado]')].map((s) => [s.getAttribute('data-kds-lado'), [...s.querySelectorAll('article')].map((a) => a.getAttribute('aria-label'))])));
+      ok(ls.par.join() === 'Senha B-12,Senha D-244' && ls.impar.join() === 'Senha D-241,Mesa 7', `despacho ${w}: pares | ímpares (${ls.par} | ${ls.impar})`);
+      const m = await medir(page);
+      ok(m.achados.length === 0 && m.pequenos.length === 0, `despacho dividido ${w} ${tema} ${escala * 100}%: sem barra/corte/toque pequeno ${[...m.achados, ...m.pequenos].slice(0, 3).join(' | ')}`);
+      if ([375, 1280].includes(w)) await page.screenshot({ path: foto(`${w}-despacho-dividido-${tema}.png`) });
+      ok(erros.length === 0, `despacho ${w}: sem erro na página ${erros.join(' | ')}`);
+    } finally {
+      await ctx.close();
+    }
+  }
+  S.despacho = null;
+
+  // as larguras com a tela dividida, nos dois temas e com a letra grande: nada corta; no estreito, uma metade embaixo da outra
+  for (const [w, h] of [...larguras.map((w) => [w, w < 700 ? 820 : 900]), ...tablets]) {
+    for (const [tema, escala] of rapido ? [['escuro', 1]] : [['claro', 1], ['escuro', 1.5]]) {
+      Object.assign(S, { pedidos: [...pedidosIniciais(), pedidoTravado()], codigos: null });
+      const { ctx, page, erros } = await abrir({ w, h, tema, escala });
+      await digitar(page, '5555');
+      await page.waitForSelector('[data-kds-dividida]');
+      const m = await medir(page);
+      ok(m.achados.length === 0 && m.pequenos.length === 0, `dividida ${w}×${h} ${tema} ${escala * 100}%: sem barra/corte/toque pequeno ${[...m.achados, ...m.pequenos].slice(0, 3).join(' | ')}`);
+      const l = await lados(page);
+      ok(w < 700 ? l.par.x === l.impar.x && l.impar.y > l.par.y : l.impar.x > l.par.x && l.impar.y === l.par.y, `dividida ${w}×${h}: ${w < 700 ? 'uma metade embaixo da outra' : 'lado a lado'}`);
+      const cor = await page.evaluate(() => {
+        const lum = (c) => {
+          const [r, g, bb] = (c.match(/\d+/g) || []).slice(0, 3).map((v) => Number(v) / 255).map((v) => (v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4));
+          return 0.2126 * r + 0.7152 * g + 0.0722 * bb;
+        };
+        const t = getComputedStyle(document.querySelector('.k-metade-tit'));
+        const [a1, b1] = [lum(t.color), lum(t.backgroundColor)].sort((p, q) => q - p);
+        return (a1 + 0.05) / (b1 + 0.05);
+      });
+      ok(cor >= 4.5, `dividida ${w} ${tema}: contraste do título ${cor.toFixed(1)}:1`);
+      if ([375, 768, 1024, 1920].includes(w)) await page.screenshot({ path: foto(`${w}x${h}-dividida-${tema}-${escala * 100}.png`) });
+      ok(erros.length === 0, `dividida ${w}×${h} ${tema}: sem erro na página ${erros.join(' | ')}`);
+      await ctx.close();
+    }
+  }
 }

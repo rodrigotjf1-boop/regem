@@ -15,6 +15,7 @@ import { Gaveta } from '@/components/ui/sobreposto';
 import {
   FiltroBusca, FiltroSelect, Filtros, ListaDados, Selo, Situacoes, TituloLista, Vazio, semAcento, texto2, type Situacao,
 } from '@/components/ui/lista';
+import { CODIGOS_DO_KDS, CODIGO_MAX, ROTULO_DO_CODIGO, codigosDoKds, errosDosCodigos, type CodigoDoKds, type CodigosDoKds } from '@/lib/codigos-do-kds';
 import { destinosParaEscolher, foraDeUso } from '@/components/equipamentos/equipamento';
 import { TelasDeKds } from '@/components/producao/telas-de-kds';
 
@@ -26,12 +27,27 @@ const PERIODOS_SENHA = [
   { v: 'nunca', rotulo: 'Sem reset' },
 ];
 const CHAVES_DO_KDS = ['verdeAteMin', 'amareloAteMin', 'usaPreparo', 'usaEntregue'];
+// Os códigos do teclado (mig 599) no meio dos outros ajustes: a chave leva o prefixo.
+const chaveDoCodigo = (c: CodigoDoKds) => `codigo_${c}`;
+const AJUDA_DO_CODIGO: Record<CodigoDoKds, string> = {
+  dividir: 'Senhas pares à esquerda e ímpares à direita, para duas pessoas na mesma tela. De fábrica: 5555.',
+  porItem: 'Troca entre um cartão por pedido e um cartão por item, somado.',
+  somar: 'No cartão, itens iguais somados numa linha.',
+  resumo: 'O painel ao lado com a soma do que falta produzir.',
+  som: 'O som do pedido novo e dos avisos.',
+  escuro: 'Troca entre o tema claro e o escuro.',
+};
+/** Quem configura como as telas do KDS abrem (e os códigos delas): o presidente, e o gerente com a permissão. */
+const podeConfigurarTelas = () => {
+  const cat = getCategoria();
+  return cat === 'presidente' || (cat === 'gerente' && podePerm('kds_abertura'));
+};
 const tipoDe = (e: any) => (e.tipo === 'impressora' ? 'Impressora' : 'KDS');
 const ID_SETORES = 'setores-titulo';
 
 // Configurações → Produção & KDS (mockup `mockups/regem-configuracoes.html`). Três partes:
-//  • Ajustes do KDS — cores por tempo, etapas, reinício da senha e momento da impressão. Um só
-//    "Salvar alterações": cada grupo grava na sua rota, e só o que mudou.
+//  • Ajustes do KDS — cores por tempo, etapas, reinício da senha, momento da impressão e os códigos do teclado (mig 599; só
+//    quem configura as telas). Um só "Salvar alterações": cada grupo grava na sua rota, e só o que mudou.
 //  • Destino por setor — para onde vai a produção de cada setor (lista; edição na gaveta).
 //  • Telas de KDS (mig 547; pedido do dono, 02/12/2026) — como cada KDS cadastrado abre. Só o presidente e o gerente com a
 //    permissão "Como cada KDS abre" (o servidor confere ao salvar; aqui só se esconde a parte).
@@ -40,10 +56,7 @@ export default function ProducaoConfigPage() {
   const [parte, setParte] = useState<Parte>('ajustes');
   // Lido depois da 1ª renderização (a sessão é do navegador — V35): o servidor não sabe quem está vendo.
   const [podeTelas, setPodeTelas] = useState(false);
-  useEffect(() => {
-    const cat = getCategoria();
-    setPodeTelas(cat === 'presidente' || (cat === 'gerente' && podePerm('kds_abertura')));
-  }, []);
+  useEffect(() => setPodeTelas(podeConfigurarTelas()), []);
   const [setores, setSetores] = useState<any[] | null>(null);
   const [equipamentos, setEquipamentos] = useState<any[]>([]);
   const [destinosPorSetor, setDestinosPorSetor] = useState<Record<string, string[] | null>>({});
@@ -52,7 +65,7 @@ export default function ProducaoConfigPage() {
   const [valores, setValores] = useState<Valores>({});
   const [erroCarga, setErroCarga] = useState('');
   // Quais leituras de ajuste deram certo (cada grupo tem a sua rota, com a sua permissão).
-  const [fontes, setFontes] = useState({ cores: false, senha: false, delivery: false });
+  const [fontes, setFontes] = useState({ cores: false, senha: false, delivery: false, codigos: false });
   const [salvando, setSalvando] = useState(false);
   const [erro, setErro] = useState('');
   const [editando, setEditando] = useState<any | null>(null);
@@ -70,7 +83,7 @@ export default function ProducaoConfigPage() {
       // Os KDS e as impressoras têm rota e permissão próprias: se não vierem, a tela DIZ que não
       // vieram — não vira "nenhum equipamento cadastrado" nem "setor sem destino".
       let semEq = '';
-      const [ss, eq, cor, sc, dc] = await Promise.all([
+      const [ss, eq, cor, sc, dc, cod] = await Promise.all([
         api.setores(),
         api.equipamentos().catch((e) => {
           semEq = e instanceof Error && e.message ? e.message : 'não carregou';
@@ -79,6 +92,7 @@ export default function ProducaoConfigPage() {
         ler(api.kdsCores()),
         ler(api.senhaConfig()),
         ler(api.deliveryConfig()),
+        podeConfigurarTelas() ? ler(api.kdsCodigos()) : naoVeio,
       ]);
       const r: Valores = {};
       if (cor !== naoVeio) {
@@ -89,7 +103,11 @@ export default function ProducaoConfigPage() {
       }
       if (sc !== naoVeio) r.periodo = (sc as any)?.periodo ?? 'diario';
       if (dc !== naoVeio) r.adiarProducaoAteKds = !!(dc as any)?.adiarProducaoAteKds;
-      setFontes({ cores: cor !== naoVeio, senha: sc !== naoVeio, delivery: dc !== naoVeio });
+      if (cod !== naoVeio) {
+        const lidos = codigosDoKds((cod as any)?.codigos);
+        for (const c of CODIGOS_DO_KDS) r[chaveDoCodigo(c)] = lidos[c];
+      }
+      setFontes({ cores: cor !== naoVeio, senha: sc !== naoVeio, delivery: dc !== naoVeio, codigos: cod !== naoVeio });
       setSalvos(r);
       setValores(r);
       setEquipamentos((eq as any[]).filter((e) => e.tipo === 'kds' || e.tipo === 'impressora'));
@@ -120,6 +138,9 @@ export default function ProducaoConfigPage() {
   const verde = Number(valores.verdeAteMin);
   const amarelo = Number(valores.amareloAteMin);
   const faixasOk = Number.isFinite(verde) && Number.isFinite(amarelo) && verde >= 0 && verde < amarelo;
+  // Os códigos como estão na tela e o que está errado em cada campo (o mesmo que o servidor recusa).
+  const codigosNaTela = Object.fromEntries(CODIGOS_DO_KDS.map((c) => [c, String(valores[chaveDoCodigo(c)] ?? '')])) as CodigosDoKds;
+  const errosCodigo = fontes.codigos ? errosDosCodigos(codigosNaTela) : {};
   const todosOsGrupos: (GrupoDeAjustes & { fonte: keyof typeof fontes })[] = [
     {
       fonte: 'cores',
@@ -164,6 +185,26 @@ export default function ProducaoConfigPage() {
         },
       ],
     },
+    ...(podeTelas
+      ? [
+          {
+            fonte: 'codigos' as const,
+            titulo: 'Códigos do teclado',
+            nota: 'Na tela do KDS, digite o código no teclado numérico e aperte Enter para ligar a configuração; digite de novo para desligar. Vale em todos os KDS da empresa, também nos que abrem como você configurou. De 4 a 6 números; vazio, o código fica desligado.',
+            itens: CODIGOS_DO_KDS.map((c) => ({
+              id: chaveDoCodigo(c),
+              rotulo: ROTULO_DO_CODIGO[c],
+              ajuda: AJUDA_DO_CODIGO[c],
+              tipo: 'texto' as const,
+              entrada: 'numeric' as const,
+              maximo: CODIGO_MAX,
+              opcional: true,
+              placeholder: 'sem código',
+              palavras: 'código do teclado numérico atalho',
+            })),
+          },
+        ]
+      : []),
   ];
   const grupos: GrupoDeAjustes[] = todosOsGrupos.filter((g) => fontes[g.fonte]);
   const semLeitura = todosOsGrupos.filter((g) => !fontes[g.fonte]).map((g) => g.titulo);
@@ -181,6 +222,7 @@ export default function ProducaoConfigPage() {
     // Cada grupo tem a sua rota; grava só as que mudaram e guarda como salvo o que deu certo —
     // se uma falhar, só ela continua pendente.
     const feito: Valores = {};
+    let doServidor: Valores = {};
     const falhas: string[] = [];
     const tentar = async (nome: string, chavesDoGrupo: string[], gravar: () => Promise<unknown>) => {
       if (!chaves.some((k) => chavesDoGrupo.includes(k))) return;
@@ -196,7 +238,15 @@ export default function ProducaoConfigPage() {
     await tentar('reinício da senha', ['periodo'], () => api.setSenhaPeriodo(String(valores.periodo)));
     // Só o campo desta tela: a configuração do delivery tem dezenas de outros, de outra tela.
     await tentar('impressão da produção', ['adiarProducaoAteKds'], () => api.setDeliveryConfig({ adiarProducaoAteKds: !!valores.adiarProducaoAteKds }));
-    setSalvos((s) => ({ ...s, ...feito }));
+    // Só os códigos que mudaram; a resposta traz o conjunto que ficou (outra pessoa pode ter mudado outro código).
+    await tentar('códigos do teclado', CODIGOS_DO_KDS.map(chaveDoCodigo), async () => {
+      const mudados = CODIGOS_DO_KDS.filter((c) => chaves.includes(chaveDoCodigo(c)));
+      const r = await api.salvarKdsCodigos(Object.fromEntries(mudados.map((c) => [c, codigosNaTela[c]])));
+      const ficaram = codigosDoKds(r?.codigos);
+      doServidor = Object.fromEntries(CODIGOS_DO_KDS.map((c) => [chaveDoCodigo(c), ficaram[c]]));
+    });
+    setSalvos((s) => ({ ...s, ...feito, ...doServidor }));
+    setValores((v) => ({ ...v, ...doServidor }));
     setSalvando(false);
     if (falhas.length) {
       setErro(falhas.join('; '));
@@ -267,7 +317,9 @@ export default function ProducaoConfigPage() {
             grupos={grupos}
             valores={valores}
             salvos={salvos}
-            aoMudar={(k: string, v: Valor) => setValores((x) => ({ ...x, [k]: v }))}
+            // O código é só de números: o que não é número nem entra no campo.
+            aoMudar={(k: string, v: Valor) => setValores((x) => ({ ...x, [k]: k.startsWith('codigo_') ? String(v).replace(/\D/g, '') : v }))}
+            erros={Object.fromEntries(Object.entries(errosCodigo).map(([c, e]) => [chaveDoCodigo(c as CodigoDoKds), e]))}
             aoSalvar={() => void salvarAjustes()}
             aoDescartar={() => { setValores(salvos); setErro(''); document.getElementById('kds-titulo')?.focus(); }}
             salvando={salvando}

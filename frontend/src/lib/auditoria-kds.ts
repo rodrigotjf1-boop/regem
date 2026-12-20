@@ -1,5 +1,6 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { ROTULO_DO_CAMPO, ROTULO_DO_VALOR, type CampoDaAbertura } from './abertura-do-kds';
+import { ROTULO_DO_CODIGO, type CodigoDoKds } from './codigos-do-kds';
 
 // Ações de auditoria do KDS: o rótulo e o resumo legível de cada uma. Usado no "Histórico" da
 // tela do KDS e na tela de Auditoria.
@@ -24,6 +25,8 @@ export const ACOES_KDS: Record<string, string> = {
   // Como cada KDS abre (mig 547): a configuração em Produção & KDS › Telas de KDS e a tela liberada pela senha do gerente.
   configurou_abertura_kds: 'Mudou como o KDS abre',
   liberou_tela_kds: 'Liberou as opções da tela do KDS',
+  // Os códigos do teclado (mig 599): Produção & KDS › Ajustes do KDS.
+  configurou_codigos_kds: 'Mudou os códigos do teclado do KDS',
 };
 const AVISO: Record<string, string> = {
   loja: 'alertas da loja',
@@ -128,6 +131,10 @@ export function resumoKds(acao: string, d: any): string {
           : '',
       ]
         .filter(Boolean)
+        .join(' · ');
+    case 'configurou_codigos_kds':
+      return (Array.isArray(d.mudou) ? d.mudou : [])
+        .map((m: any) => `${ROTULO_DO_CODIGO[m?.codigo as CodigoDoKds] ?? m?.codigo}: ${m?.de || 'sem código'} → ${m?.para || 'sem código'}`)
         .join(' · ');
     case 'liberou_tela_kds':
       return [d.kds ?? 'KDS', d.liberadoPor ? `liberado por ${d.liberadoPor}` : '', d.naTelaDe ? `na tela de ${d.naTelaDe}` : '']

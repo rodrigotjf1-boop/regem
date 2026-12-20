@@ -137,7 +137,7 @@ descrever('as vias do pedido: via do delivery e via de produção completa (Post
       '@BD TOTAL: R$ 44,00', '@CB COBRAR R$ 44,00', '@B Troco para R$ 100,00', '@B LEVAR TROCO: R$ 56,00', 'Entrega: R$ 6,00', '@C Obrigado pela preferência'])
       expect(via.linhas).toContain(t);
     // Dono, 16/11/2026: a senha no alto, por extenso, e o canal com o nº do pedido nele logo abaixo (só ali).
-    expect(via.linhas[0]).toMatch(/^@CBD SENHA \d+ - DELIVERY$/);
+    expect(via.linhas[0]).toMatch(/^@CBD \d+ - DELIVERY$/);
     expect(via.linhas[1]).toBe('@CBD Regem 12');
     expect(via.linhas.filter((x: string) => /Regem 12/.test(x))).toHaveLength(1);
     expect(texto).not.toMatch(/Venda balcao/i);
@@ -154,8 +154,8 @@ descrever('as vias do pedido: via do delivery e via de produção completa (Post
     );
     // O número do PAINEL (284), não o da cozinha (outro contador); a senha pequena, a do cartão do KDS.
     expect(completa.linhas.slice(0, 2)).toEqual(['@CBD PEDIDO #284', '@CD Regem 12']);
-    expect(c).toMatch(/@CSD SENHA \d+ - DELIVERY/);
-    expect(c).not.toMatch(/@CBD SENHA/);
+    expect(c).toMatch(/@CSD \d+ - DELIVERY/);
+    expect(c).not.toMatch(/SENHA/);
     // Só o que importa: sem valores, endereço, pagamento, cabeçalho e rodapé.
     expect(c).not.toMatch(/R\$|Rua Fictícia|Dinheiro|Troco|Loja Fictícia|Obrigado/);
     expect(c).not.toContain('Molho Fictício'); // retirado do combo
@@ -182,7 +182,7 @@ descrever('as vias do pedido: via do delivery e via de produção completa (Post
     expect(prod[0].linhas.join('\n')).not.toContain('Combo Fictício'); // o combo sem setor não tem impressora
     // A via sem perfil (loja que nunca editou) diz DELIVERY no lugar de "BALCAO" e traz o canal e o nome; o número do
     // painel em destaque, o do canal logo abaixo, e a senha pequena no fim do cabeçalho (dono, 28/10/2026).
-    expect(prod[0].linhas.slice(0, 6)).toEqual(['*** PRODUCAO ***', '@CBD PEDIDO #284', '@C Regem 12', '@B DELIVERY', '@B Cliente Fictício', expect.stringMatching(/^@S SENHA \d+ - DELIVERY$/)]);
+    expect(prod[0].linhas.slice(0, 6)).toEqual(['*** PRODUCAO ***', '@CBD PEDIDO #284', '@C Regem 12', '@B DELIVERY', '@B Cliente Fictício', expect.stringMatching(/^@S \d+ - DELIVERY$/)]);
     expect(prod[0].linhas.join('\n')).not.toMatch(/>>> SENHA|DELIVERY · #/); // nem a senha grande nem o nº da cozinha
     expect(prod[0].linhas.join('\n')).not.toContain('BALCAO');
     // A impressora marcada que saiu de uso também não conta.
