@@ -22,6 +22,11 @@
 > inclusive — a loja que só atualiza pelo ícone não tem nada disto. O que entrou DEPOIS do `.exe` 1.30.21 vem marcado
 > "**depois do `.exe` 1.30.21**" e NÃO está nele; o marcado "depois do `.exe` 1.30.20" (ou 1.30.19) está no 1.30.21.
 
+- **Mister: as travas da conversa (19/12; mig 592, só nuvem) — depois do `.exe` 1.30.21; vale na nuvem com o deploy do merge e
+  pede `.zip` (a tela de avisos no servidor da loja) e `.exe` (a tabela nova classificada no `sync-daemon`).** O Mister para
+  depois de 12 mensagens por hora ou 40 em 24 horas para a mesma pessoa, diz isso uma vez e avisa o suporte da DMS. O aviso
+  obrigatório de quem respondeu PARAR AVISOS passa a aparecer na tela do Regem, só para o nível dela. Com a versão antiga, o
+  servidor da loja não mostra esse aviso restrito a ninguém; no app da nuvem ele aparece.
 - **Os PDFs do Regem na biblioteca nova, e a exportação de clientes em PDF (19/12; #1797, do Dependabot; sem migration) —
   depois do `.exe` 1.30.21; vale na nuvem com o deploy do merge e pede `.zip` (a API).** O `pdfkit` vai de 0.19.1 a 0.21.0
   (o contrato, o espelho do ponto, o cardápio, os relatórios e o boleto em PDF). Os mesmos PDFs gerados com a versão antiga

@@ -99,6 +99,7 @@ import { FUSO_SQL } from '../../common/fuso-sql';
 import { cnpjComMascara } from '../../common/cnpj';
 import { sqlCnpjLimpo } from '../../common/cnpj-sql';
 import { FalhaDoEnvioDoMister, MisterNumeroService } from './mister-numero.service';
+import { MisterTravasService } from './mister-travas.service';
 import { MisterEntradaService, type QuemTocou } from './mister-entrada.service';
 import { dentroDaJanelaDoWhatsapp } from './mister-avisos.regras';
 import { MODELO_DO_AVISO, parametrosDoAviso } from './mister-modelos';
@@ -198,6 +199,7 @@ export class MisterAcoesService implements OnModuleInit {
     @Optional() private readonly entrada?: MisterEntradaService,
     // Versão 10, C10c (mig 509): o ajuste "Imagem na conversa" de cada empresa.
     @Optional() private readonly conversa?: MisterConversaConfigService,
+    @Optional() private readonly travas?: MisterTravasService, // o teto contra enxurrada (mig 592)
   ) {}
 
   onModuleInit(): void {
@@ -1949,7 +1951,7 @@ export class MisterAcoesService implements OnModuleInit {
       PRAZO_DO_PRESIDENTE_MIN,
     );
     if (!prop) return { feita: false, texto: 'esse mesmo pedido já foi autorizado pelo presidente e está em andamento; o resultado chega aqui.' };
-    const saiu = await this.mandarPedidoAoPresidente(prop.id, pronta.acao, pronta.resumo, prop.venceEm, gerenteNome, pres);
+    const saiu = await this.mandarPedidoAoPresidente(p.tenantId, prop.id, pronta.acao, pronta.resumo, prop.venceEm, gerenteNome, pres);
     if (!saiu) {
       // O pedido não chegou: a proposta do presidente fecha (ninguém autoriza o que não recebeu).
       await this.db.execute(sql`
@@ -1965,6 +1967,7 @@ export class MisterAcoesService implements OnModuleInit {
 
   /** Manda o pedido ao presidente: dentro da janela (ou pela conexão por QR Code), o pedido inteiro; fora, o modelo do aviso. */
   private async mandarPedidoAoPresidente(
+    tenantId: string,
     id: string,
     acao: AcaoDoMister,
     resumo: string,
@@ -1973,6 +1976,16 @@ export class MisterAcoesService implements OnModuleInit {
     pres: { id: string; telefone: string; ultimaEntrada: Date | null; empresa: string },
   ): Promise<boolean> {
     if (!this.numero) return false;
+    // O teto contra enxurrada também protege o "sim": pedido atrás de pedido cansa até alguém aceitar um sem ler.
+    const vez = await this.travas?.pedirVez({
+      tenantId,
+      colaboradorId: pres.id,
+      origem: 'pedido',
+      assunto: acao,
+      ref: id,
+      aviso: { telefone: pres.telefone, ultimaEntrada: pres.ultimaEntrada, empresa: pres.empresa, presidente: true },
+    });
+    if (vez && !vez.pode) return false;
     try {
       const semJanela = await this.numero.semJanela();
       if (!semJanela && !dentroDaJanelaDoWhatsapp(pres.ultimaEntrada, Date.now())) {

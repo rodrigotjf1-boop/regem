@@ -13,7 +13,7 @@ import { MODELO_DO_AVISO, ToqueNoModelo, toqueNoModelo } from './mister-modelos'
 import { dentroDaJanelaDoWhatsapp } from './mister-avisos.regras';
 import { TEXTOS_DO_PIN_FALADO } from './mister-pin-falado';
 import { TEXTOS_DA_PROPOSTA } from './mister-procedimentos';
-import { TEXTOS_DA_MIDIA } from './mister-midia.regras';
+import { TEXTOS_DA_MIDIA, perguntaEncaminhada, temEncaminhada } from './mister-midia.regras';
 import { hashDoRemetente } from './mister-aparelho';
 import { ehAcaoDoMister } from './mister-acoes';
 import { PROCEDIMENTO_DO_PLANO } from './mister-plano';
@@ -82,6 +82,16 @@ export interface MensagemDoMister {
    * nunca o texto (o Hermes 1.0.1 lê o mesmo `context.id`, `whatsapp_cloud/adapter.py`). A encaminhada não conta.
    */
   cita?: string | null;
+  /**
+   * AG2 (teste 19): a pessoa ENCAMINHOU esta mensagem — o texto é de outra pessoa. Não é comando (PARAR AVISOS, trocar de
+   * empresa), não responde a nada que o Mister perguntou e chega à IA marcado como dado.
+   */
+  encaminhada?: boolean;
+}
+
+/** A Meta marcou a mensagem como encaminhada (`context.forwarded`, ou `frequently_forwarded` acima de cinco vezes)? */
+export function encaminhadaPelaMeta(m: any): boolean {
+  return m?.context?.forwarded === true || m?.context?.frequently_forwarded === true;
 }
 
 /** H3: o id da mensagem citada na resposta da Meta, ou null (encaminhada, sem `context`, id estranho). */
@@ -130,7 +140,7 @@ export function midiaDaMeta(m: any): MidiaDoMister | null {
   const id = String(corpo?.id ?? '').trim();
   if (!corpo || !id) return null;
   const legenda = typeof corpo?.caption === 'string' && corpo.caption.trim() ? corpo.caption.trim() : null;
-  const encaminhada = m?.context?.forwarded === true || m?.context?.frequently_forwarded === true;
+  const encaminhada = encaminhadaPelaMeta(m);
   return {
     tipo: tipo === 'image' ? 'imagem' : tipo === 'audio' ? 'audio' : 'documento',
     id,
@@ -315,6 +325,7 @@ export class MisterEntradaService {
         midia: midiaDaMeta(m),
         // H3: respondeu citando uma mensagem (o toque num botão também traz o `context`, mas o botão não vira pergunta).
         cita: citaDaMeta(m),
+        ...(encaminhadaPelaMeta(m) ? { encaminhada: true } : {}),
       };
       // Versão 6, M6b (A1.0, mig 484): só ANOTA o hash do aparelho, antes de tratar (a mensagem que liga o telefone não
       // conta, porque o vínculo ainda não existe). Falhar aqui nunca impede a resposta. ERR-648: anotado em `receber`, DEPOIS
@@ -337,7 +348,7 @@ export class MisterEntradaService {
    * última autorização aberta da pessoa (o Evolution não tem botão), a não ser que a pergunta "de qual empresa?" esteja
    * de pé — aí o número é a empresa, como sempre.
    */
-  async receberDoEvolution(instancia: string, m: { telefone: string; texto: string; wamid: string | null; deMim: boolean }, doMister = false): Promise<boolean> {
+  async receberDoEvolution(instancia: string, m: { telefone: string; texto: string; wamid: string | null; deMim: boolean; encaminhada?: boolean }, doMister = false): Promise<boolean> {
     if (!(await this.numero.daInstancia(instancia))) return false;
     // Rodada 7, MIS-A-11 (ERR-661): na instância do Mister, só o aviso com a assinatura DELE (segredo só do Mister). Com a das
     // lojas, é de quem tem a senha do robô: some aqui — nem o Mister trata, nem segue para o caminho das lojas.
@@ -351,7 +362,9 @@ export class MisterEntradaService {
     const entrada: MensagemDoMister = {
       telefone: tel,
       texto: String(m.texto ?? ''),
-      botaoId: await this.botaoPelaResposta(tel, m.texto),
+      // O "1" encaminhado não autoriza nada: é a resposta de outra pessoa a outra pergunta.
+      botaoId: m.encaminhada ? null : await this.botaoPelaResposta(tel, m.texto),
+      ...(m.encaminhada ? { encaminhada: true } : {}),
       // O id do Evolution num espaço próprio: nunca colide com o da Meta na trava de mensagem repetida.
       wamid: m.wamid ? `evo:${m.wamid}` : null,
       codigoDoModelo: null,
@@ -448,7 +461,10 @@ export class MisterEntradaService {
     const botao = e.botaoId ? [...this.botoes.entries()].find(([prefixo]) => String(e.botaoId).startsWith(prefixo)) : undefined;
     if (botao) return this.tocouBotao(tel, String(e.botaoId), botao[1], vinculos, e.wamid ?? null);
 
-    const alvo = await this.empresaDaConversa(tel, e, vinculos);
+    // O texto encaminhado entra marcado daqui em diante: não casa com comando nem com a escolha da empresa, e a IA o recebe
+    // como dado. (O código de ligar, lá em cima, vale encaminhado: ele só liga o telefone de quem o mandou.)
+    const mensagem = e.encaminhada && texto.trim() ? { ...e, texto: perguntaEncaminhada(texto) } : e;
+    const alvo = await this.empresaDaConversa(tel, mensagem, vinculos);
     if ('desfecho' in alvo) return alvo;
     return this.atender(tel, alvo.vinculo, alvo.texto, e.wamid ?? null, e.wamid ?? null, e.midia ?? null, e.cita ?? null);
   }
@@ -750,7 +766,8 @@ export class MisterEntradaService {
    * mensagem que já esperava continua.
    */
   private async perguntar(tel: string, empresas: { tenantId: string; nome: string }[], o: { guardar?: string; limpar?: boolean; naoEntendi?: boolean }): Promise<void> {
-    const guardar = o.guardar ? cortar(o.guardar.trim(), 500) || null : null;
+    // A encaminhada leva a explicação junto: o corte de 500 tomaria o lugar do texto.
+    const guardar = o.guardar ? cortar(o.guardar.trim(), temEncaminhada(o.guardar) ? 1_200 : 500) || null : null;
     const manter = !guardar && !o.limpar;
     await this.db.execute(sql`
       insert into mister_conversa (telefone, perguntada_em, pendente, pendente_em, ultima_entrada_em)

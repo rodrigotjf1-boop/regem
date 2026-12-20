@@ -41,6 +41,7 @@ import {
   ehAvisoDaDistribuicao,
   situacaoDoRelatorioQueNaoSaiu,
   situacaoDoSegredo,
+  situacaoDaEnxurrada,
   RegraDoAviso,
   TEMPOS_DO_PEDIDO_PARADO,
   Situacao,
@@ -114,9 +115,11 @@ import {
 import { AJUSTES_DO_MARKETING_PADRAO, lerAjustesDoMarketing, lerMarketingParaAvisos } from './mister-marketing.leitura';
 import { projecaoDoMes } from '../whatsapp/whatsapp-gasto';
 import { MisterEntradaService, QuemTocou } from './mister-entrada.service';
-import { MODELO_DO_AVISO, parametrosDoAviso } from './mister-modelos';
+import { MODELO_DO_AVISO, MODELO_DO_OBRIGATORIO, ModeloDoMister, parametrosDoAviso } from './mister-modelos';
 import { FalhaDoEnvioDoMister, MisterNumeroService } from './mister-numero.service';
 import { MisterPropostasService } from './mister-propostas.service';
+import { ehAvisoObrigatorio, SoNaTela } from './mister-travas';
+import { MisterTravasService } from './mister-travas.service';
 import { pessoaVale } from './mister-vinculo.service';
 import { PontoService } from '../ponto/ponto.service';
 import { marcoDoConsignado, semanaDoDet, situacaoDoConsignado, situacaoDoDet } from './mister-lembretes-do-trabalho';
@@ -225,6 +228,8 @@ export interface Entrega {
   casoId?: string;
   /** Saiu pelo modelo aprovado da Meta (fora da janela de 24 h): o texto inteiro vai quando a pessoa toca no botão. */
   via?: 'modelo';
+  /** Só na tela, no aviso obrigatório de quem pausou o WhatsApp: quem pode ver (sem isto, todos os logados na loja). */
+  so?: SoNaTela;
   /** Versão 4, M4c: o texto saiu escrito pelo Mister (a IA na chave da empresa). */
   escrito?: true;
   /** M4c: o grupo estava ligado, mas foi o texto fixo — e por quê (sem IA, falhou, número que o aviso não trouxe…). */
@@ -279,6 +284,8 @@ export class MisterAvisosService implements OnModuleInit {
     // H2b dos dias especiais: a lista dos feriados sem resposta (o serviço da tela) e a tarefa com PIN do botão — pegos na
     // hora (`strict: false`), para não fechar um ciclo entre os módulos.
     @Optional() private readonly moduleRef?: ModuleRef,
+    // O teto contra enxurrada e o diário (mig 592): cada mensagem pede a vez. Sem ele (os testes antigos), sai como antes.
+    @Optional() private readonly travas?: MisterTravasService,
   ) {}
 
   private diasEspeciais(): DiasEspeciaisService | null {
@@ -611,6 +618,24 @@ export class MisterAvisosService implements OnModuleInit {
       );
       for (const r of naoSairam)
         fora.push(situacaoDoRelatorioQueNaoSaiu({ tenantId: r.tenantId, tipo: String(r.tipo), referencia: String(r.referencia), pessoas: Number(r.pessoas), motivo: String(r.motivo ?? ''), quando: String(r.quando) }));
+    } catch (e: any) {
+      if (!semTabela(e)) throw e;
+    }
+
+    // 3b'') A enxurrada (mig 592): a empresa em que o teto segurou avisos nas últimas 24 horas (SÓ da distribuição). Um por
+    //       empresa, com as contagens; fecha sozinho quando passam 24 horas sem segurar nada.
+    try {
+      const enxurradas = linhas(
+        await this.db.execute(sql`
+          select d.tenant_id::text as "tenantId", count(*)::int as segurados, count(distinct d.colaborador_id)::int as pessoas,
+                 array_agg(distinct d.assunto) as assuntos, to_char(min(d.em) at time zone ${FUSO_SQL}, 'DD/MM HH24:MI') as desde
+            from mister_diario d
+            join empresa emp on emp.id = d.tenant_id and emp.deleted_at is null
+           where d.barrou in ('teto_hora', 'teto_dia') and d.em > now() - interval '24 hours' ${so('d.tenant_id')}
+           group by d.tenant_id`),
+      );
+      for (const e of enxurradas)
+        fora.push(situacaoDaEnxurrada({ tenantId: e.tenantId, segurados: Number(e.segurados), pessoas: Number(e.pessoas), assuntos: (e.assuntos ?? []).map(String), desde: String(e.desde) }));
     } catch (e: any) {
       if (!semTabela(e)) throw e;
     }
@@ -1776,8 +1801,11 @@ export class MisterAvisosService implements OnModuleInit {
     // está dentro das 24 horas (fora delas vai o modelo aprovado, e a IA nem é chamada).
     const pessoas = destinos.filter((d): d is 'presidente' | 'gerente' => d === 'presidente' || d === 'gerente');
     let escrito: Promise<TextoDoWhatsapp> | null = null;
-    const escrever = fase === 'abriu' || fase === 'escalou' ? () => (escrito ??= this.escrever(a, fase, agora, texto)) : null;
-    if (pessoas.length) feitas.push(...(await this.pelosWhatsapps(a, pessoas, texto, fase, em, agora, escrever)));
+    // O aviso obrigatório sai sempre com o texto do código: o fato, o prazo e o que fazer não dependem da IA.
+    const escrever = (fase === 'abriu' || fase === 'escalou') && !ehAvisoObrigatorio(a.tipo) ? () => (escrito ??= this.escrever(a, fase, agora, texto)) : null;
+    // O obrigatório de quem pausou volta com a tela e a DMS no lugar do WhatsApp: o que a regra já manda para lá não repete.
+    if (pessoas.length)
+      feitas.push(...(await this.pelosWhatsapps(a, pessoas, texto, fase, em, agora, escrever)).filter((f) => !((f.destino === 'tela' || f.destino === 'dms') && destinos.includes(f.destino))));
 
     // O lembrete é só pelo WhatsApp: o KDS, a tela e o Atendimento já mostram o aviso aberto.
     for (const d of fase === 'lembrou' ? [] : destinos) {
@@ -1849,7 +1877,11 @@ export class MisterAvisosService implements OnModuleInit {
     }
   }
 
-  /** Quem recebe pelo WhatsApp: os ligados que ainda valem e não pararam os avisos. Sem gerente ligado na loja, vai ao presidente. */
+  /**
+   * Quem recebe pelo WhatsApp: os ligados que ainda valem e não pararam os avisos. Sem gerente ligado na loja, vai ao presidente.
+   * Cada mensagem pede a vez ao teto contra enxurrada (mig 592); o aviso obrigatório passa sempre. Quem respondeu PARAR AVISOS
+   * não recebe nada aqui — e o obrigatório dele vai à tela do Regem (só para o nível dele) e ao suporte da DMS.
+   */
   private async pelosWhatsapps(
     a: AvisoAberto,
     papeis: ('presidente' | 'gerente')[],
@@ -1859,11 +1891,12 @@ export class MisterAvisosService implements OnModuleInit {
     agora: Date,
     escrever: (() => Promise<TextoDoWhatsapp>) | null = null,
   ): Promise<Entrega[]> {
-    const ligados = await this.semOsSubstituidos(
+    const todos = await this.semOsSubstituidos(
       a.tenantId,
       linhas(
         await this.db.execute(sql`
           select g.telefone, g.ultima_entrada_em as "ultimaEntrada", coalesce(p.nivel, f.categoria::text) as nivel, c.unidade_id::text as "unidadeId",
+                 g.pausado_em is not null as pausado,
                  emp.nome as empresa, p.permissoes, g.colaborador_id::text as "colaboradorId",
                  ${this.regrasQueSubstituem(a.tipo, a.tipo === 'pedido_parado' ? a.dados?.etapa : undefined)} as substituem
             from mister_vinculo g
@@ -1871,9 +1904,11 @@ export class MisterAvisosService implements OnModuleInit {
             left join funcao f on f.id = c.funcao_id
             left join perfil_acesso p on p.id = c.perfil_acesso_id
             join empresa emp on emp.id = g.tenant_id
-           where g.tenant_id = ${a.tenantId}::uuid and g.ligado_em is not null and g.telefone is not null and g.pausado_em is null and ${pessoaVale()}`),
+           where g.tenant_id = ${a.tenantId}::uuid and g.ligado_em is not null and g.telefone is not null and ${pessoaVale()}`),
       ) as Array<{ colaboradorId: string; substituem?: unknown; [k: string]: any }>,
     );
+    const ligados = todos.filter((l) => !l.pausado);
+    const obrigatorio = ehAvisoObrigatorio(a.tipo);
     // O gerente da loja do aviso (sem loja no aviso: os gerentes da empresa; gerente sem loja vale para todas).
     const daLoja = (l: any) => !a.unidadeId || !l.unidadeId || l.unidadeId === a.unidadeId;
     // Rodada 7, MIS-I-08 (ERR-661): o aviso com dado sensível só vai ao gerente que PODE ver aquilo — o boleto (valor, linha
@@ -1886,6 +1921,7 @@ export class MisterAvisosService implements OnModuleInit {
       (!permissao || l.nivel === 'presidente' || podeAcessar((l.permissoes ?? perfilPadrao(l.nivel).permissoes) as any, permissao)) &&
       recebeOAvisoDoMarketing(a.tipo, l.nivel, gerenteVeOMarketing);
     const alvo = new Map<string, { destino: Destino; l: any; motivo?: string }>();
+    const pausados = new Map<string, any>();
     for (const papel of papeis) {
       let quem = ligados.filter((l) => l.nivel === papel && (papel === 'presidente' || daLoja(l)) && podeVer(l));
       let motivo: string | undefined;
@@ -1894,14 +1930,25 @@ export class MisterAvisosService implements OnModuleInit {
         quem = ligados.filter((l) => l.nivel === 'presidente');
         motivo = barrado ? 'gerente_sem_o_marketing_foi_ao_presidente' : 'sem_gerente_ligado_foi_ao_presidente';
       }
-      if (!quem.length) alvo.set(`sem:${papel}`, { destino: papel, l: null, motivo: 'ninguem_ligado' });
+      // Quem receberia e pausou: os do papel e, quando o do gerente iria ao presidente por falta de gerente, os presidentes.
+      const pausou = todos.filter(
+        (l) => l.pausado && podeVer(l) && ((l.nivel === papel && (papel === 'presidente' || daLoja(l))) || (papel === 'gerente' && !quem.length && l.nivel === 'presidente')),
+      );
+      for (const l of pausou) if (!pausados.has(l.colaboradorId)) pausados.set(l.colaboradorId, l);
+      if (!quem.length) alvo.set(`sem:${papel}`, { destino: papel, l: null, motivo: pausou.length ? 'pausou_os_avisos' : 'ninguem_ligado' });
       for (const l of quem) if (!alvo.has(l.telefone)) alvo.set(l.telefone, { destino: papel, l, motivo });
     }
+    const daVez = (l: any) => ({ tenantId: a.tenantId, unidadeId: a.unidadeId ?? null, colaboradorId: String(l.colaboradorId), origem: 'aviso' as const, assunto: a.tipo, ref: a.id, fase, obrigatorio });
+    for (const l of pausados.values()) await this.travas?.anotarPausa(daVez(l));
     // A proposta (F4.1): nasce quando o aviso vai a quem pode autorizar — o presidente, até o perfil de permissões —, ao
     // abrir ou ao escalar (a vencida sem resposta renova). Só o presidente recebe a pergunta e os botões.
     const presidenteRecebe = [...alvo.values()].some((x) => x.l?.nivel === 'presidente');
     const proposta = presidenteRecebe && (fase === 'abriu' || fase === 'escalou') && this.propostas ? await this.propostas.propor(a) : null;
     const fora: Entrega[] = [];
+    if (obrigatorio && pausados.size) {
+      const so: SoNaTela = [...pausados.values()].some((l) => l.nivel === 'gerente') ? 'gerente' : 'presidente';
+      fora.push({ destino: 'tela', fase, em, ok: true, so, motivo: 'pausou_os_avisos' }, { destino: 'dms', fase, em, ok: true, motivo: 'pausou_os_avisos' });
+    }
     // Q1 (mig 436): pelo Evolution não há janela de 24 horas nem modelo — o texto inteiro vai sempre.
     const semJanela = await this.numero.semJanela();
     for (const { destino, l, motivo } of alvo.values()) {
@@ -1911,17 +1958,33 @@ export class MisterAvisosService implements OnModuleInit {
       }
       const final = String(l.telefone).slice(-4);
       const colaboradorId = l.colaboradorId ? String(l.colaboradorId) : undefined; // MIS-I-09
+      const vez = await this.travas?.pedirVez({
+        ...daVez(l),
+        aviso: { telefone: String(l.telefone), ultimaEntrada: l.ultimaEntrada ?? null, empresa: String(l.empresa ?? ''), presidente: l.nivel === 'presidente' },
+      });
+      if (vez && !vez.pode) {
+        fora.push({ destino, fase, em, ok: false, final, colaboradorId, motivo: 'segurado_pelo_teto' });
+        continue;
+      }
       if (!semJanela && !dentroDaJanelaDoWhatsapp(l.ultimaEntrada ? new Date(l.ultimaEntrada) : null, agora.getTime())) {
         // Fora da janela, só o modelo aprovado chega: "Aviso do Mister para <loja>: <o quê>", com o botão "Ver o que
         // fazer". O toque abre a janela e traz o texto inteiro (`mostrarPeloToque`).
         try {
-          await this.numero.enviarModelo(l.telefone, MODELO_DO_AVISO, parametrosDoAviso(a.titulo, String(l.empresa ?? '')), { tipo: 'aviso', id: a.id }, {
-            tenantId: a.tenantId,
-            unidadeId: a.unidadeId ?? null,
-            colaboradorId: colaboradorId ?? null,
-            tipo: 'aviso',
-            texto: `Aviso do Mister: ${a.titulo}`,
-          });
+          const peloModelo = (modelo: ModeloDoMister) =>
+            this.numero.enviarModelo(l.telefone, modelo, parametrosDoAviso(a.titulo, String(l.empresa ?? '')), { tipo: 'aviso', id: a.id }, {
+              tenantId: a.tenantId,
+              unidadeId: a.unidadeId ?? null,
+              colaboradorId: colaboradorId ?? null,
+              tipo: 'aviso',
+              texto: `Aviso do Mister: ${a.titulo}`,
+            });
+          // O obrigatório vai pelo modelo só dele; enquanto a Meta não o aprova (ou se ela o pausar), pelo comum.
+          if (!obrigatorio) await peloModelo(MODELO_DO_AVISO);
+          else
+            await peloModelo(MODELO_DO_OBRIGATORIO).catch((e: any) => {
+              if (e instanceof FalhaDoEnvioDoMister && e.motivo === 'modelo_nao_aprovado') return peloModelo(MODELO_DO_AVISO);
+              throw e;
+            });
           fora.push({ destino, fase, em, ok: true, final, colaboradorId, via: 'modelo', ...(motivo ? { motivo } : {}) });
         } catch (e: any) {
           const m = e instanceof FalhaDoEnvioDoMister ? e.motivo : 'erro';
@@ -2050,6 +2113,21 @@ export class MisterAvisosService implements OnModuleInit {
       if (!recebeOAvisoDoMarketing(a.tipo, String(l.nivel ?? ''), gerenteVeOMarketing)) continue;
       if (!semJanela && !dentroDaJanelaDoWhatsapp(l.ultimaEntrada ? new Date(l.ultimaEntrada) : null, agora.getTime())) {
         feitas.push({ destino: receberam.get(final)!, fase: 'resolveu', em, ok: false, final, motivo: 'fora_da_janela_de_24h' });
+        continue;
+      }
+      // O "Resolvido" é cortesia: conta no teto como qualquer outra, também no obrigatório.
+      const vez = await this.travas?.pedirVez({
+        tenantId: a.tenantId,
+        unidadeId: a.unidadeId ?? null,
+        colaboradorId: String(l.colaboradorId),
+        origem: 'aviso',
+        assunto: a.tipo,
+        ref: a.id,
+        fase: 'resolveu',
+        aviso: { telefone: String(l.telefone), ultimaEntrada: l.ultimaEntrada ?? null, empresa: '', presidente: l.nivel === 'presidente' },
+      });
+      if (vez && !vez.pode) {
+        feitas.push({ destino: receberam.get(final)!, fase: 'resolveu', em, ok: false, final, motivo: 'segurado_pelo_teto' });
         continue;
       }
       try {

@@ -11,6 +11,7 @@ import { AuditoriaService } from '../auditoria/auditoria.service';
 import { MisterEntradaService, QuemTocou } from './mister-entrada.service';
 import { EscopoDoMister, MisterFerramentasService } from './mister-ferramentas.service';
 import { MisterNumeroService } from './mister-numero.service';
+import { MisterTravasService } from './mister-travas.service';
 import {
   CALADO_DIAS,
   DIAS_OLHADOS,
@@ -89,6 +90,7 @@ export class MisterPadroesService implements OnModuleInit {
     @Optional() private readonly recados?: MisterRecadosService,
     @Optional() private readonly entrada?: MisterEntradaService,
     @Optional() private readonly auditoria?: AuditoriaService,
+    @Optional() private readonly travas?: MisterTravasService, // o teto contra enxurrada (mig 592)
   ) {}
 
   onModuleInit(): void {
@@ -384,6 +386,9 @@ export class MisterPadroesService implements OnModuleInit {
     if (!r) return false;
     const comRecado = c.tipo === 'impressora_antes_do_fechamento' && !!this.recados && (e.nivel === 'presidente' || podeAcessar(e.permissoes, 'mural'));
     try {
+      // Sem a frase do "segurei": a sugestão não é aviso, e volta amanhã.
+      const vez = await this.travas?.pedirVez({ tenantId: p.tenantId, unidadeId: c.unidadeId, colaboradorId: p.colaboradorId, origem: 'sugestao', assunto: c.tipo, ref: r.id });
+      if (vez && !vez.pode) throw new Error('segurado_pelo_teto');
       await this.numero.enviar(p.telefone, { texto: textoDaSugestao(c.dados, comRecado, e.verValores), botoes: botoesDoPadrao(c.tipo, r.id, comRecado) });
       return true;
     } catch (err: any) {

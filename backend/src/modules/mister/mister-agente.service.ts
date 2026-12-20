@@ -2,7 +2,7 @@ import { Injectable, Logger, OnModuleInit, Optional } from '@nestjs/common';
 import { Cron, CronExpression } from '@nestjs/schedule';
 import { ehServidorLocal } from '../../common/modo';
 import { IaEmpresaService } from '../ia/ia-empresa.service';
-import { FERRAMENTA_DAS_REGRAS, FERRAMENTA_DO_QUE_FALTA, MotivoSemResposta, SAIDA_DO_RELATORIO, TETOS, TEXTOS_DO_AGENTE, blocoDaConversa, ehConsulta, filtrarSaida, fraseDoMotivo, TrocaDaMemoria, juntarPerguntas, linhasDasCitadas, semLinksNoTexto, semValoresNoTexto } from './mister-agente.regras';
+import { FERRAMENTA_DAS_REGRAS, FERRAMENTA_DE_LEMBRAR, FERRAMENTA_DO_PIN_FALADO, FERRAMENTA_DO_QUE_FALTA, MotivoSemResposta, SAIDA_DO_RELATORIO, TETOS, TEXTOS_DO_AGENTE, blocoDaConversa, ehConsulta, filtrarSaida, fraseDoMotivo, TrocaDaMemoria, juntarPerguntas, linhasDasCitadas, semLinksNoTexto, semValoresNoTexto } from './mister-agente.regras';
 import { EscopoDoMister, MisterFerramentasService } from './mister-ferramentas.service';
 import { MisterFilaService, PerguntaNaFila, Trilha } from './mister-fila.service';
 import { FimDaPergunta, Vagas, cacheDeUmaHora, modeloDasAnalises, modeloDasPerguntas, responderComFerramentas } from './mister-laco';
@@ -20,7 +20,7 @@ import { imagemDoPlano } from './grafico/imagem-do-plano';
 import type { PlanoDoGrafico } from './grafico/plano-do-grafico';
 import { linhaDoLinkNaConversa } from './mister-link-publico';
 import { LINKS_PARA_ABRIR_MAX, LinkParaAbrir, linhasParaAbrir } from './mister-abrir';
-import { falaDaPessoa, linhaDaMidia, veioDeAudio } from './mister-midia.regras';
+import { falaDaPessoa, linhaDaMidia, soTextoDeFora, veioDeAudio } from './mister-midia.regras';
 import { origemDaResposta } from './mister-imagem-numeros';
 import { MisterMidiaService } from './mister-midia.service';
 import { MisterAprendizadoService } from './mister-aprendizado.service';
@@ -64,6 +64,10 @@ export function memoriaDoAcesso(memoria: TrocaDaMemoria[], escopo: { verValores:
   if (escopo.verValores) return memoria;
   return memoria.map((t) => ({ ...t, pergunta: semValoresNoTexto(t.pergunta), resposta: semValoresNoTexto(t.resposta) }));
 }
+
+/** AG2 (testes 18 e 19): as ferramentas que mudam o que o Mister sabe, avisa ou aceita da pessoa — só com ela pedindo. Ler continua. */
+const gravaOJeitoDaPessoa = (nome: unknown, en: Record<string, unknown>): boolean =>
+  nome === FERRAMENTA_DE_LEMBRAR || nome === FERRAMENTA_DO_PIN_FALADO || (nome === FERRAMENTA_DAS_REGRAS && !['buscar', 'listar', 'conferir'].includes(String(en.acao ?? '')));
 
 @Injectable()
 export class MisterAgenteService implements OnModuleInit {
@@ -423,6 +427,8 @@ export class MisterAgenteService implements OnModuleInit {
     const propostas: PropostaPendente[] = [];
     // Rodada 7 (ERR-656): a regra proposta NESTA pergunta não é ligada nesta pergunta — o "confirmar" é a resposta da pessoa.
     let regraPropostaAgora = false;
+    // AG2: ninguém falou nada nesta pergunta, só chegou texto de outra pessoa (encaminhado ou escrito numa foto).
+    const deFora = soTextoDeFora(pergunta);
     // M3c.2: o relatório que uma consulta trouxe (o mesmo pedido duas vezes conta uma).
     const anexos: AnexoDaResposta[] = [];
     // M3g: os botões da resposta (o "Desfazer" da correção), sem repetir.
@@ -489,6 +495,7 @@ export class MisterAgenteService implements OnModuleInit {
           // Rodada 7, MIS-E-14 (ERR-656): o relatório automático (ninguém conversando) só LÊ — memória, regra, lembrete, link,
           // correção de documento e cadastro ficam de fora no servidor (antes, só o pedido à IA dizia isso).
           if (opcoes.recurso && !ehConsulta(nome) && nome !== FERRAMENTA_DO_QUE_FALTA) return Promise.resolve({ ok: false, dados: { erro: TEXTOS_DO_AGENTE.soLeituraNoRelatorio } });
+          if (deFora && gravaOJeitoDaPessoa(nome, en)) return Promise.resolve({ ok: false, dados: { erro: TEXTOS_DO_AGENTE.soTextoDeFora } });
           // Rodada 7 (o extra do bloco E): a IA não propõe E confirma a regra na mesma vez — ligar é a resposta da pessoa.
           if (nome === FERRAMENTA_DAS_REGRAS) {
             if (en.acao === 'propor') regraPropostaAgora = true;

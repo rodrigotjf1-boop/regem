@@ -45,7 +45,20 @@ export const MODELO_DO_RESUMO: ModeloDoMister = {
   botao: 'Ver resumo',
 };
 
-export const MODELOS_DO_MISTER: readonly ModeloDoMister[] = [MODELO_DO_AVISO, MODELO_DO_RESUMO];
+/**
+ * O modelo só dos avisos OBRIGATÓRIOS (o servidor da loja sem sinal, o acesso à conta, o certificado, a IA parada). A Meta pausa
+ * por modelo o que é pouco lido: com um à parte, o aviso que nada cala continua saindo se o comum for pausado. Enquanto a Meta
+ * não aprovar este, o obrigatório vai pelo `mister_aviso`.
+ */
+export const MODELO_DO_OBRIGATORIO: ModeloDoMister = {
+  nome: 'mister_aviso_obrigatorio',
+  finalidade: 'Avisos obrigatórios fora das 24 horas',
+  corpo: 'Aviso importante do Mister para {{1}}: {{2}}. Toque no botão para ver o que fazer.',
+  exemplo: ['Burger da Praça', 'o certificado digital da nota vence em 22/12'],
+  botao: 'Ver o que fazer',
+};
+
+export const MODELOS_DO_MISTER: readonly ModeloDoMister[] = [MODELO_DO_AVISO, MODELO_DO_RESUMO, MODELO_DO_OBRIGATORIO];
 
 /** O corpo do pedido de aprovação (`POST /{waba}/message_templates`), no formato da documentação da Meta. */
 export function pedidoDeAprovacao(m: ModeloDoMister) {
@@ -108,7 +121,7 @@ export function parametrosDoResumo(tipo: TipoDeRelatorio, d: RelatorioDevido, em
 // ───────────────────────────── o botão ─────────────────────────────
 
 /** `vigia` (versão 4, M4d, mig 452): o lembrete ou a mudança do "fica de olho" que saiu fora das 24 horas. */
-export type ToqueNoModelo = { tipo: 'aviso' | 'resumo' | 'vigia' | 'regra' | 'pedido'; id: string };
+export type ToqueNoModelo = { tipo: 'aviso' | 'resumo' | 'vigia' | 'regra' | 'pedido' | 'trava'; id: string };
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
@@ -119,7 +132,8 @@ export const codigoDoBotao = (t: ToqueNoModelo): string => `mister:${t.tipo}:${t
 export function toqueNoModelo(codigo: unknown): ToqueNoModelo | null {
   // `regra` (versão 6, M6e, mig 472): o aviso de uma regra da pessoa que saiu fora das 24 horas.
   // `pedido` (versão 10, C6b): o pedido do gerente ao presidente que saiu fora das 24 horas (o id é o da proposta).
-  const m = /^mister:(aviso|resumo|vigia|regra|pedido):(.+)$/.exec(String(codigo ?? '').trim());
+  // `trava` (mig 592): o "segurei os próximos" do teto contra enxurrada (o id é o da linha do diário).
+  const m = /^mister:(aviso|resumo|vigia|regra|pedido|trava):(.+)$/.exec(String(codigo ?? '').trim());
   if (!m) return null;
   const id = m[2].toLowerCase();
   return UUID.test(id) ? { tipo: m[1] as ToqueNoModelo['tipo'], id } : null;

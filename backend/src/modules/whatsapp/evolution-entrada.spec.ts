@@ -1,6 +1,6 @@
 import { createHmac } from 'node:crypto';
 import { PgDialect } from 'drizzle-orm/pg-core';
-import { EvolutionEntradaService, lerMensagemEvolution, telefoneDaConversa } from './evolution-entrada.service';
+import { EvolutionEntradaService, encaminhadaPelaEvolution, lerMensagemEvolution, telefoneDaConversa } from './evolution-entrada.service';
 import { esquecerEnvios, lembrarEnvio } from './evolution-envios';
 import { enderecoDoRobo, entregarAoRobo } from './entregar-ao-robo';
 import { esquecerAndamentos } from './resposta-em-andamento';
@@ -68,6 +68,15 @@ describe('entrada pela Evolution — o que a mensagem é', () => {
     expect(
       lerMensagemEvolution({ message: { listResponseMessage: { title: 'Status', singleSelectReply: { selectedRowId: 'st' } } } }),
     ).toEqual({ tipo: 'interactive', texto: 'Status', opcaoId: 'st' });
+  });
+
+  it('encaminhada: a marca do WhatsApp no conteúdo ou no topo do aviso; sem ela, não', () => {
+    expect(encaminhadaPelaEvolution({ message: { extendedTextMessage: { text: 'oi', contextInfo: { isForwarded: true, forwardingScore: 1 } } } })).toBe(true);
+    expect(encaminhadaPelaEvolution({ message: { conversation: 'oi' }, contextInfo: { isForwarded: true } })).toBe(true);
+    expect(encaminhadaPelaEvolution({ message: { documentWithCaptionMessage: { message: { documentMessage: { caption: 'x', contextInfo: { forwardingScore: 4 } } } } } })).toBe(true);
+    // Responder citando também traz o `contextInfo`, sem a marca.
+    expect(encaminhadaPelaEvolution({ message: { extendedTextMessage: { text: 'sim', contextInfo: { stanzaId: 'abc', forwardingScore: 0 } } } })).toBe(false);
+    for (const d of [{ message: { conversation: 'oi' } }, { message: null }, {}, null]) expect(encaminhadaPelaEvolution(d)).toBe(false);
   });
 
   it('telefone: o do jid; @lid pelo número real; grupo e status ficam de fora', () => {

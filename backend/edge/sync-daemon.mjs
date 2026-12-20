@@ -4244,6 +4244,9 @@ const SO_NUVEM = new Set([
   'mister_mensagem',
   // As perguntas ao Mister (mig 418, @cloud-only): a fila e a trilha do agente de IA. Quem responde é a nuvem.
   'mister_pergunta',
+  // O diário do Mister (mig 592, @cloud-only): cada decisão de mandar ou segurar uma mensagem (o teto contra enxurrada). Quem
+  // manda é a nuvem — a loja não tem esta tabela.
+  'mister_diario',
   // O que o Mister mandou (mig 574, @cloud-only): para a resposta que cita uma mensagem chegar à IA com o texto. Só nuvem.
   'mister_enviada',
   // O atendente virtual no Regem (mig 519, @cloud-only): a memória da conversa e a trilha de cada resposta. Quem responde

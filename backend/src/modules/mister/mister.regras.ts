@@ -219,7 +219,7 @@ export const TEXTOS = {
   numeroDeOutraPessoa: (empresa: string) =>
     `Este WhatsApp já está ligado a outra pessoa na ${empresa}. Um número liga uma pessoa só: peça para ela desligar dentro do Regem, no menu Mister, em "Pessoas", e mande o código de novo.`,
   semAcesso: 'Não consegui ligar: o código é de alguém que não é mais gerente nem presidente, ou a empresa está com o Mister desligado.',
-  parou: (nome: string) => `Certo, ${nome}: este WhatsApp não recebe mais os avisos do Mister. Você ainda pode me perguntar.\n\nPara voltar, responda VOLTAR AVISOS.`,
+  parou: (nome: string) => `Certo, ${nome}: este WhatsApp não recebe mais os avisos do Mister. Você ainda pode me perguntar.\n\nO que é obrigatório (o servidor da loja sem sinal com pedido esperando, o acesso à sua conta, o certificado digital e a IA parada) passa a aparecer na tela do Regem, e segue indo a quem mais recebe os avisos e ao suporte do Regem.\n\nPara voltar, responda VOLTAR AVISOS.`,
   voltou: (nome: string) => `Pronto, ${nome}: os avisos do Mister voltaram para este WhatsApp.\n\nPara parar, responda PARAR AVISOS.`,
   seguindo: (empresa: string) => `Certo. Sigo falando da ${empresa}. Para trocar, escreva "trocar de empresa".`,
   umaEmpresaSo: (empresa: string) => `Este WhatsApp está ligado só à ${empresa}.`,

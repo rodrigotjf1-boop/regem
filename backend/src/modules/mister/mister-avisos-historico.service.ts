@@ -34,6 +34,8 @@ const MOTIVO: Record<string, string> = {
   desligado: 'o Mister está desligado nesta nuvem',
   sem_numero: 'o número do Mister não está conectado',
   modelo_nao_aprovado: 'o modelo da Meta ainda não está aprovado',
+  segurado_pelo_teto: 'segurado: muitos avisos de uma vez para a mesma pessoa',
+  pausou_os_avisos: 'a pessoa respondeu PARAR AVISOS',
   chega_na_proxima_entrega: 'ainda não chegava a este destino',
 };
 

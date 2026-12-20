@@ -19,6 +19,7 @@ import { MisterNumeroService } from './mister-numero.service';
 import { MisterQrService } from './mister-qr.service';
 import { MisterVinculoService } from './mister-vinculo.service';
 import { MisterVinculoSegurancaService } from './mister-vinculo-seguranca.service';
+import { MisterTravasService } from './mister-travas.service';
 
 // MISTER (mig 417; `docs/plano-mister.md`): o número de WhatsApp da distribuição e a entrada das mensagens.
 //  • Não importa o módulo do WhatsApp das lojas: o Mister fala com a Meta por conta própria (o mesmo acesso da
@@ -60,8 +61,11 @@ import { MisterVinculoSegurancaService } from './mister-vinculo-seguranca.servic
     MisterMemoriaService,
     // A segurança do vínculo (versão 6, M6a, mig 468): o vencimento de 60 dias, o "Não reconheço" e o console da DMS.
     MisterVinculoSegurancaService,
+    // O teto contra enxurrada e o diário (mig 592): toda mensagem que o Mister manda por conta própria pede a vez a ele.
+    MisterTravasService,
   ],
   exports: [
+    MisterTravasService,
     MisterVinculoSegurancaService,
     MisterEntradaService,
     MisterConsoleService,

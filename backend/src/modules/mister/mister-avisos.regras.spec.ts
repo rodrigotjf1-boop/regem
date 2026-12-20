@@ -536,7 +536,8 @@ describe('Mister — o pedido parado', () => {
 
 describe('os avisos SÓ DA DISTRIBUIÇÃO (decisão 4 do protótipo Sentinela e Mentor)', () => {
   it('o segredo tirado vai só ao suporte da DMS, com a regra fixa, e não é um tipo que a loja configura', () => {
-    expect(TIPOS_DA_DISTRIBUICAO).toEqual(['segredo_na_resposta', 'relatorio_nao_saiu']);
+    expect(TIPOS_DA_DISTRIBUICAO).toEqual(['segredo_na_resposta', 'relatorio_nao_saiu', 'enxurrada_de_avisos']);
+    expect(AVISOS_DA_DISTRIBUICAO.enxurrada_de_avisos.destinos).toEqual(['dms']);
     expect(AVISOS_DA_DISTRIBUICAO.segredo_na_resposta).toEqual({ ligado: true, destinos: ['dms'], escalaMin: null, escalaPara: [], parametro: null });
     expect(TIPOS_DE_AVISO.map((t) => t.tipo)).not.toContain('segredo_na_resposta');
     expect(ehAvisoDaDistribuicao('segredo_na_resposta')).toBe(true);
