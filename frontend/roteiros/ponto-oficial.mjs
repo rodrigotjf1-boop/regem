@@ -498,6 +498,18 @@ export default async function roteiroPontoOficial({ nav, base, ok, foto, largura
     await ctx.close();
   }
 
+  // ── a situação fora do formato (ERR-1828): o cartão diz que não leu e a página segue de pé ──
+  {
+    const { ctx, page, S, erros } = await abrir(1280, '/pessoas', { situacao: [] });
+    const r = await chega(page, ['Não consegui ler o ponto oficial agora.', 'Ponto de hoje']);
+    ok(r.ok, `situação fora do formato: o erro no cartão e o resto da página (falta: ${r.faltam.join(' | ')})`);
+    ok((await page.locator('text=Algo deu errado').count()) === 0 && erros.length === 0, `situação fora do formato: a página não cai${erros.length ? ` (${umaLinha(erros.join(' | '))})` : ''}`);
+    S.situacao = situacao('nao_ligado');
+    await page.locator('main button:has-text("Tentar de novo")').first().click();
+    ok((await chega(page, ['Não ligado'])).ok, 'situação fora do formato: "Tentar de novo" volta ao cartão');
+    await ctx.close();
+  }
+
   // ── ligar a Secullum: os 3 passos, os corpos e a recusa ──
   {
     const { ctx, page, S } = await abrir(1280, '/pessoas', { situacao: situacao('nao_ligado'), ligarRecusa: 'A Secullum recusou o e-mail ou a senha. Nada foi gravado.' });
