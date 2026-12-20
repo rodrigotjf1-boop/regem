@@ -263,6 +263,7 @@ export default async function roteiroMisterParaVoce({ nav, base, ok, foto, largu
         return responder(route, { ok: true }, 201);
       }
       if (p === '/mister/pin-de-aprovacao' && metodo === 'PATCH') {
+        S.corpos.push({ p, corpo });
         if (S.recusaDoPin) return responder(route, { statusCode: 400, message: S.recusaDoPin }, 400);
         S.vista = VISTA();
         return responder(route, { disponivel: true, criadoEm: emMin(0), trocadoEm: emMin(0) });
@@ -750,14 +751,25 @@ export default async function roteiroMisterParaVoce({ nav, base, ok, foto, largu
       await page.setViewportSize(antes);
       await page.locator('[aria-labelledby="t-faz"]').first().screenshot({ path: foto(`${w}-faz.png`) });
     }
-    const aberto = async (abrirPeca, titulo, nome) => {
+    const aberto = async (abrirPeca, titulo, nome, voltaPara = null) => {
       await abrirPeca();
       const d = page.locator('[role="dialog"]');
       await d.waitFor({ timeout: 6000 });
       await espera(async () => (await d.innerText()).includes(titulo));
       await conferir(page, w, nome, '[role="dialog"]');
+      // O fundo escuro cobre a tela inteira: o espaçamento da página (`space-y`) empurrava a janela 20 px para baixo.
+      const fundo = await d.evaluate((e) => {
+        const r = e.closest('.fixed').getBoundingClientRect();
+        return { topo: r.top, sobra: Math.round(innerHeight - r.bottom) };
+      });
+      ok(fundo.topo === 0 && fundo.sobra === 0, `${w}px: o fundo de ${nome} cobre a tela inteira (${JSON.stringify(fundo)})`);
       if (FOTOS.includes(w)) await page.screenshot({ path: foto(`${w}-${nome.replace(/\W+/g, '-')}.png`) });
       await page.keyboard.press('Escape');
+      // A peça aberta de dentro de outra: o primeiro Esc volta à de antes, e o segundo fecha (Esc fecha só a de cima).
+      if (voltaPara) {
+        ok(await espera(async () => (await d.count()) === 1 && (await d.innerText()).includes(voltaPara), 2000), `${w}px: o Esc em ${nome} volta para "${voltaPara}"`);
+        await page.keyboard.press('Escape');
+      }
       ok(await espera(async () => (await d.count()) === 0, 2000), `${w}px: o Esc fecha ${nome}`);
     };
     await aberto(() => doCartao(page, BOLETO).locator('button:text-is("Agora não")').click(), 'No último dia com folga', 'agora-nao');
@@ -770,7 +782,7 @@ export default async function roteiroMisterParaVoce({ nav, base, ok, foto, largu
       await doCartao(page, PIN).locator('button:has-text("Conferir e autorizar")').click();
       await page.locator('[role="dialog"] button:has-text("Criar o PIN de aprovação")').click();
       await page.waitForSelector('#pa-frase');
-    }, 'A sua frase secreta', 'pin-criar');
+    }, 'A sua frase secreta', 'pin-criar', 'Crie antes o seu PIN de aprovação');
     S.vista = VISTA();
     S.respostas = [{ texto: 'Confira estas três coisas:\n1. o computador está ligado;\n2. o cabo da internet está no lugar;\n3. a luz do roteador está acesa.', botoes: [{ id: 'x:1', titulo: 'Já conferi' }, { id: 'x:2', titulo: 'Chamar o suporte' }] }];
     await aberto(() => doCartao(page, SERVIDOR).locator('button:has-text("Como resolver")').click(), 'Chamar o suporte', 'resposta');
