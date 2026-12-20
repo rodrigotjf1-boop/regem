@@ -455,11 +455,12 @@ export default async function roteiroContratacaoContas({ nav, base, ok, foto, la
     }
     return false;
   }
-  /** Abre a conta conferida e põe o formulário na tela. */
-  async function abrirFormulario(page, arquivo = PDF) {
+  /** Abre a conta conferida e põe o formulário na tela, já preenchido. `semPreencher`: como ele nasce. */
+  async function abrirFormulario(page, arquivo = PDF, semPreencher = false) {
     await abrirLinha(page, `${DIA_DA_ANA} · 10h às 19h`);
     const g = dlg(page, DIA_DA_ANA);
     await g.getByRole('button', { name: 'Lançar o pagamento', exact: true }).click();
+    if (semPreencher) return g;
     await g.locator('#conta-pago-em').fill('2027-01-20T10:30');
     if (arquivo) await g.locator('#conta-comprovante').setInputFiles(arquivo);
     return g;
@@ -724,13 +725,15 @@ export default async function roteiroContratacaoContas({ nav, base, ok, foto, la
     S.semChave = false;
     await page.keyboard.press('Escape');
 
-    // a loja de outro fuso: o campo nasce na hora de lá (uma hora atrás), que é a que o servidor confere
-    S.fuso = 'America/Manaus';
-    await abrirFormulario(page);
-    const deManaus = await g.locator('#conta-pago-em').inputValue();
-    ok(Math.abs(Date.parse(`${deManaus}:00-04:00`) - Date.now()) < 180_000, `loja de Manaus: o campo nasce com a hora de lá (${deManaus})`);
+    // o campo "quando a loja pagou" nasce na hora da LOJA, que é a que o servidor confere: a de Manaus está uma hora atrás
+    for (const [fuso, nome, deslocamento] of [[null, 'São Paulo', '-03:00'], ['America/Manaus', 'Manaus', '-04:00']]) {
+      S.fuso = fuso;
+      await abrirFormulario(page, null, true);
+      const nasceu = await g.locator('#conta-pago-em').inputValue();
+      ok(Math.abs(Date.parse(`${nasceu}:00${deslocamento}`) - Date.now()) < 180_000, `loja de ${nome}: o campo nasce com a hora de lá (${nasceu})`);
+      await page.keyboard.press('Escape');
+    }
     S.fuso = null;
-    await page.keyboard.press('Escape');
 
     // o recibo e o comprovante descem com a sessão, com o nome pelo dia do turno
     await abrirLinha(page, 'Ana Lima · sáb., 16/01/2027 · 19h às 3h');
