@@ -1,3 +1,4 @@
+import { inflateSync } from 'node:zlib';
 import { DadosParaMontar, montarConteudo } from './montar-envelope';
 import { gerarPdfDoEnvelope } from './pdf-do-envelope';
 
@@ -37,6 +38,25 @@ const doc = (c: ReturnType<typeof montar>, codigo: string) => c.conteudo.documen
 const titulos = (c: ReturnType<typeof montar>) => doc(c, 'contrato').clausulas.map((x) => String(x.titulo).replace(/^\d+\. /, ''));
 const clausula = (c: ReturnType<typeof montar>, titulo: string) =>
   doc(c, 'contrato').clausulas.find((x) => String(x.titulo).replace(/^\d+\. /, '') === titulo)?.texto ?? null;
+
+/** O texto de cada página do PDF: o conteúdo descomprimido, com as letras que o pdfkit grava em hexadecimal. */
+function paginasDoPdf(pdf: Buffer): string[] {
+  const paginas: string[] = [];
+  const cru = pdf.toString('latin1');
+  for (const m of cru.matchAll(/stream\r?\n/g)) {
+    if (cru.slice(m.index - 3, m.index) === 'end') continue;
+    const inicio = m.index + m[0].length;
+    let aberto: string;
+    try {
+      aberto = inflateSync(pdf.subarray(inicio, cru.indexOf('endstream', inicio))).toString('latin1');
+    } catch {
+      continue;
+    }
+    const texto = [...aberto.matchAll(/<([0-9a-f]+)>/g)].map((x) => Buffer.from(x[1], 'hex').toString('latin1')).join('');
+    if (texto) paginas.push(texto);
+  }
+  return paginas;
+}
 
 describe('os textos do contrato, versão 2', () => {
   it('todo documento, dos três contratos e do termo, termina com o aviso de aceite no nome de quem assina', () => {
@@ -197,6 +217,27 @@ describe('os textos do contrato, versão 2', () => {
         }
       }
     }
+  });
+
+  it('a assinatura nunca fica em folha solta: a última cláusula vai na mesma página, seja qual for o tamanho do regulamento', async () => {
+    let trocasDePagina = 0;
+    let antes = 0;
+    for (let artigos = 12; artigos <= 60; artigos++) {
+      const texto = Array.from({ length: artigos }, (_, i) => `Art. ${i + 1} - Uma regra da loja, escrita aqui só para encher a linha do papel.`).join('\n');
+      const e = montar({ regras: { texto, versao: '2026-12-20' } });
+      const pdf = await gerarPdfDoEnvelope({ envelopeId: '0f5c2a52-0000-4000-8000-000000000000', conteudo: e.conteudo, conteudoSha256: 'a'.repeat(64), versaoTexto: e.versaoTexto, modo: 'papel' });
+      const fecho = paginasDoPdf(pdf).filter((p) => p.includes('Declaração de leitura e aceite'));
+      expect(fecho).toHaveLength(3);
+      expect(fecho[0]).toContain('Assinatura. ');
+      expect(fecho[1]).toContain('Compromisso. ');
+      expect(fecho[2]).toContain('Como este regulamento vale. ');
+      for (const p of fecho) expect(p).toContain('Rafael Mota, pela Burger da Praça');
+      const paginas = paginasDoPdf(pdf).length;
+      if (antes && paginas !== antes) trocasDePagina++;
+      antes = paginas;
+    }
+    // A faixa de tamanhos passa mesmo por viradas de página (senão o teste não provaria nada).
+    expect(trocasDePagina).toBeGreaterThan(0);
   });
 
   it('o PDF sai nos dois jeitos, com o aviso e as assinaturas na mesma página', async () => {
