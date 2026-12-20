@@ -370,14 +370,14 @@ export function conferirVagaClt(e: EntradaDaVaga, ctx: ContextoDaVaga): Conferen
             codigo: 'turno_8h',
             ok: true,
             tipo: 'regra',
-            titulo: 'Turno de até 8 h na 5x2 (CI-6)',
+            titulo: 'Turno de até 8 h na 5x2',
             detalhe: `${horasPorExtenso(trabalho)} por dia, das ${horaCurta(e.entrada)} às ${horaCurta(e.saida)}, com ${intervaloTexto} de intervalo.`,
           }
         : {
             codigo: 'turno_8h',
             ok: false,
             tipo: 'regra',
-            titulo: 'Turno de até 8 h na 5x2 (CI-6)',
+            titulo: 'Turno de até 8 h na 5x2',
             detalhe:
               `${horasPorExtenso(trabalho)} por dia. A Constituição fixa 8 h por dia, e a loja escolheu até 8 h na 5x2. ` +
               `As ${horasPorExtenso(trabalho)} só com acordo de compensação de horas.`,
@@ -393,12 +393,12 @@ export function conferirVagaClt(e: EntradaDaVaga, ctx: ContextoDaVaga): Conferen
       const novosDias = DIAS_DA_SEMANA.filter((d) => !novasFolgas.includes(d));
       itens.push(
         domingoDeFolga
-          ? { codigo: 'domingo', ok: true, tipo: 'regra', titulo: 'Domingo de folga (CI-8)', detalhe: 'A folga cai no domingo toda semana.' }
+          ? { codigo: 'domingo', ok: true, tipo: 'regra', titulo: 'Domingo de folga', detalhe: 'A folga cai no domingo toda semana.' }
           : {
               codigo: 'domingo',
               ok: false,
               tipo: 'regra',
-              titulo: 'Domingo de folga (CI-8)',
+              titulo: 'Domingo de folga',
               detalhe:
                 `Com folgas ${folgas.map((d) => COM_ARTIGO[d]).join(' e ')}, nenhum domingo é de folga. No comércio, a folga cai num ` +
                 'domingo ao menos a cada 3 semanas; para as mulheres, a cada 2.',
@@ -419,7 +419,7 @@ export function conferirVagaClt(e: EntradaDaVaga, ctx: ContextoDaVaga): Conferen
             codigo: 'acordo_12x36',
             ok: true,
             tipo: 'regra',
-            titulo: 'Convenção ou acordo coletivo da 12x36 (CI-7)',
+            titulo: 'Convenção ou acordo coletivo da 12x36',
             detalhe:
               ctx.acordo.tipo === 'acordo'
                 ? `Acordo coletivo cadastrado em ${dataLonga(ctx.acordo.enviadoEm)}, com o arquivo assinado.`
@@ -429,7 +429,7 @@ export function conferirVagaClt(e: EntradaDaVaga, ctx: ContextoDaVaga): Conferen
             codigo: 'acordo_12x36',
             ok: false,
             tipo: 'regra',
-            titulo: 'Convenção ou acordo coletivo da 12x36 (CI-7)',
+            titulo: 'Convenção ou acordo coletivo da 12x36',
             detalhe:
               'Nenhum cadastrado na loja. O Ministério do Trabalho orienta a 12x36 só com convenção ou acordo coletivo, e o ' +
               'acordo individual deixa de valer no que contraria a Emenda 141. Se a convenção da loja permite a 12x36: a ' +
@@ -486,7 +486,7 @@ export function conferirVagaClt(e: EntradaDaVaga, ctx: ContextoDaVaga): Conferen
       codigo: 'domingo',
       ok: true,
       tipo: 'regra',
-      titulo: 'Domingo de folga (CI-8)',
+      titulo: 'Domingo de folga',
       detalhe: 'Dia sim, dia não: a folga cai num domingo a cada 2 semanas.',
     });
   }
@@ -515,7 +515,7 @@ export function conferirVagaClt(e: EntradaDaVaga, ctx: ContextoDaVaga): Conferen
       codigo: 'hora_divisor',
       ok: true,
       tipo: 'regra',
-      titulo: 'A hora pelo divisor da data (CI-4)',
+      titulo: 'A hora pelo divisor da data',
       detalhe: `${conta} = ${reais(horaCentavos)} a hora.${proximo}`,
     });
 

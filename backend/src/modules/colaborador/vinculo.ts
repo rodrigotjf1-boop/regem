@@ -29,7 +29,7 @@ export const MSG_DIARISTA =
   'Diarista saiu do cadastro novo: para a contabilidade da loja, a empresa não pode contratar diarista. Escolha CLT, intermitente, horista, prestador de serviço ou autônomo.';
 
 export const MSG_CLT_NAO_VIRA_INTERMITENTE =
-  'Quem já é CLT na empresa não vira intermitente (CI-2): mudar o contrato pede o acordo do empregado e não pode prejudicar ele (CLT, art. 468). O caminho ao contrário existe: o intermitente passa a CLT por termo aditivo.';
+  'Quem já é CLT na empresa não vira intermitente: mudar o contrato pede o acordo do empregado e não pode prejudicar ele (CLT, art. 468). O caminho ao contrário existe: o intermitente passa a CLT por termo aditivo.';
 
 // ── O MEI prestador (mig 593) ──
 

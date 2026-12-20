@@ -222,7 +222,7 @@ export function ContratarComVinculo({ candidatoId, nome, decisao, aoFechar, aoCo
             );
           })}
           <p className={`m-0 text-xs ${texto2}`}>
-            Não há mais &quot;Diarista&quot;: para a contabilidade da loja, a empresa não pode contratar diarista. E quem já é CLT na empresa não vira intermitente (CI-2).
+            Não há mais &quot;Diarista&quot;: para a contabilidade da loja, a empresa não pode contratar diarista. E quem já é CLT na empresa não vira intermitente.
           </p>
         </fieldset>
 
@@ -254,7 +254,7 @@ export function ContratarComVinculo({ candidatoId, nome, decisao, aoFechar, aoCo
               </div>
             </div>
             <p className={`m-0 text-xs ${texto2}`}>
-              O contrato traz o valor da hora (CI-1). A de noite é a de dia com pelo menos 20% a mais, e cada hora da noite tem 52 min 30 s (CLT, art. 73).
+              O contrato traz o valor da hora. A de noite é a de dia com pelo menos 20% a mais, e cada hora da noite tem 52 min 30 s (CLT, art. 73).
               {dados?.horaNoiteMinimaCentavos != null ? ` Com a hora de dia de agora, a de noite é de pelo menos ${reaisDe(dados.horaNoiteMinimaCentavos)}.` : ''}
             </p>
           </div>
@@ -263,7 +263,7 @@ export function ContratarComVinculo({ candidatoId, nome, decisao, aoFechar, aoCo
         {vinculo === 'clt_12x36' && (
           <div className="rounded-md border-l-4 border-warn bg-warn/10 px-3 py-2">
             <b className="block">A 12x36 pede convenção ou acordo coletivo</b>
-            Sem uma convenção ou um acordo coletivo que preveja a 12x36, o Regem não deixa contratar nela (CI-7). A convenção ou o acordo se cadastra em
+            Sem uma convenção ou um acordo coletivo que preveja a 12x36, o Regem não deixa contratar nela. A convenção ou o acordo se cadastra em
             Pessoas › Contratação › Ajustes › Convenção ou acordo coletivo.
           </div>
         )}

@@ -458,7 +458,7 @@ export function inssDaGaveta(p: {
       { rotulo: 'INSS desta conta', valorCentavos: p.inss },
     ],
     nota:
-      'Cada conta retém o INSS do mês menos o que já foi retido (CI-3): o último Pix do mês já sai certo. ' +
+      'Cada conta retém o INSS do mês menos o que já foi retido: o último Pix do mês já sai certo. ' +
       (p.irAConfirmar ? '' : `${textoDoIr(false, p.competencia, p.brutoDoMes)} `) +
       `A tabela é a de ${p.tabela.ano}${p.daCompetencia ? '' : `; a de ${p.competencia.slice(0, 4)} fica a confirmar`}. ` +
       'Se o INSS do 13º, das férias e do 1/3 entra na conta do mês fica a confirmar com a contabilidade.',
@@ -468,7 +468,7 @@ export function inssDaGaveta(p: {
         `Com 7,5% em cada dia, o mês sai errado a partir da ${erraNa}ª convocação. O exemplo usa esta conta (${reais(p.bruto)}):`,
       tabela: acumulado,
       frase:
-        `Pelo acumulado (CI-3), o 3º turno do mês desconta ${reais(tres.inssDoMes)} − ${reais(dois.inssDoMes)} = ` +
+        `Pelo acumulado, o 3º turno do mês desconta ${reais(tres.inssDoMes)} − ${reais(dois.inssDoMes)} = ` +
         `${reais(tres.inssDoMes - dois.inssDoMes)}, e o último Pix do mês já sai certo.`,
     },
     abaixoDoMinimo: abaixoDoMinimo(p.brutoDoMes)

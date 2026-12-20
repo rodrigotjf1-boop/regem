@@ -47,9 +47,9 @@ export const AJUDA_DO_VINCULO = [
       '"Diarista" sai do cadastro novo: para a contabilidade da loja, a empresa não pode contratar diarista. Quem já está como diarista fica como está.',
   },
   {
-    titulo: 'Quem já é registrado não vira intermitente (CI-2)',
+    titulo: 'Quem já é registrado não vira intermitente',
     texto:
-      'Mudar o contrato pede o acordo do empregado e não pode prejudicar ele (CLT, art. 468); a contabilidade da loja diz o mesmo. O caminho ao contrário existe: o intermitente passa a CLT por termo aditivo, no mesmo contrato (CI-9).',
+      'Mudar o contrato pede o acordo do empregado e não pode prejudicar ele (CLT, art. 468); a contabilidade da loja diz o mesmo. O caminho ao contrário existe: o intermitente passa a CLT por termo aditivo, no mesmo contrato.',
   },
 ];
 

@@ -40,7 +40,7 @@ export function TermoAParte({
         <p className="m-0 min-w-0 flex-1 basis-60">
           <b className="block">Termo de uso de imagem e voz</b>
           <span className={texto2}>
-            {dados.termoPedido ? `${quem} pediu o termo no link. ` : ''}Vai num envelope separado: recusar não trava nada (CI-19).
+            {dados.termoPedido ? `${quem} pediu o termo no link. ` : ''}Vai num envelope separado: recusar não trava nada.
           </span>
         </p>
         {termo && (

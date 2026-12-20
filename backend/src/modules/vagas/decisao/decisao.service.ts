@@ -276,7 +276,7 @@ export class DecisaoService {
       vagaNaNoite: vaga ? entraNaNoite(vaga.entrada, vaga.saida) : false,
     });
     if (travado && !(pedido.decisao === 'nao_seguir' && pedido.motivo === 'impedimento_legal')) {
-      throw new BadRequestException({ message: `${TRAVADO_PELA_IDADE}: só "Não seguir" com "Impedimento legal" (CI-17).`, code: 'DECISAO_TRAVADA_IDADE' });
+      throw new BadRequestException({ message: `${TRAVADO_PELA_IDADE}: só "Não seguir" com "Impedimento legal".`, code: 'DECISAO_TRAVADA_IDADE' });
     }
     return false;
   }

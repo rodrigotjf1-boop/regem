@@ -82,10 +82,10 @@ const GAVETA = {
         item('dados', T.dados, 'feito', 'Recebidos pelo link em 17/12, às 19:40.'),
         item('documento', T.documento, 'falta', 'Chegaram 2 fotos. Confira se o rosto e o nome batem.'),
         item('pix', T.pix, 'falta', 'Informada. Confira no app do banco da loja, antes de confirmar qualquer Pix: o nome e os 6 dígitos visíveis do CPF têm de ser os da pessoa.'),
-        item('aso', T.aso, 'trava', 'Marque o exame numa clínica; a loja paga. Sem "apto", o 1º turno não sai (CI-20).'),
+        item('aso', T.aso, 'trava', 'Marque o exame numa clínica; a loja paga. Sem "apto", o 1º turno não sai.'),
         item('contrato', T.contrato, 'trava', 'Impresso. Falta anexar a cópia assinada.'),
         item('esocial', T.esocial, 'espera', 'Falta conferir o documento e a chave. Prazo: até a véspera do 1º turno.'),
-        item('vt', T.vt, 'falta', 'Fernanda quer o vale: ônibus. A declaração vai no envelope; o crédito sai no cartão de transporte antes de cada turno, nunca no Pix (CI-5).'),
+        item('vt', T.vt, 'falta', 'Fernanda quer o vale: ônibus. A declaração vai no envelope; o crédito sai no cartão de transporte antes de cada turno, nunca no Pix.'),
       ],
       total: 7, faltam: 6, pronta: false, bloqueio: null, proximo: 'Documento com foto', linkVencido: false,
     },
@@ -113,7 +113,7 @@ const GAVETA = {
       itens: [
         item('dados', T.dados, 'trava', 'O link venceu em 15/12 sem resposta. Nada anda sem os dados.'),
         item('documento', T.documento, 'espera', 'Vem pelo mesmo link: RG ou CNH (a carteira de motorista), frente e verso.'),
-        item('aso', T.aso, 'trava', 'Marque o exame numa clínica; a loja paga. Sem "apto", o 1º turno não sai (CI-20).'),
+        item('aso', T.aso, 'trava', 'Marque o exame numa clínica; a loja paga. Sem "apto", o 1º turno não sai.'),
         item('contrato', T.contrato, 'espera', 'Sai quando os dados chegarem: ele leva o CPF e o endereço.'),
         item('esocial', T.esocial, 'espera', 'Depois dos dados conferidos. Prazo: até a véspera do 1º turno.'),
         item('vt', T.vt, 'espera', 'Vai no envelope do contrato.'),
@@ -317,8 +317,8 @@ function previaDoServidor(corpo) {
     );
     itens.push(
       (dia ?? 0) >= pisoHora
-        ? { codigo: 'piso', ok: true, titulo: 'Acima do piso da função', detalhe: `${reais(pisoHora)} a hora: o piso convenção de exemplo, R$ 1.800,00 por mês, dividido por 220 (CI-4).` }
-        : { codigo: 'piso', ok: false, titulo: 'Abaixo do piso da função', detalhe: `A hora de dia precisa ser pelo menos ${reais(pisoHora)}: o piso convenção de exemplo, R$ 1.800,00 por mês, dividido por 220 (CI-4).` },
+        ? { codigo: 'piso', ok: true, titulo: 'Acima do piso da função', detalhe: `${reais(pisoHora)} a hora: o piso convenção de exemplo, R$ 1.800,00 por mês, dividido por 220.` }
+        : { codigo: 'piso', ok: false, titulo: 'Abaixo do piso da função', detalhe: `A hora de dia precisa ser pelo menos ${reais(pisoHora)}: o piso convenção de exemplo, R$ 1.800,00 por mês, dividido por 220.` },
     );
     itens.push({ codigo: 'colegas', ok: true, titulo: 'Não fica abaixo dos colegas da mesma função', detalhe: 'Ninguém da mesma função foi admitido pelo Regem nesta loja ainda.' });
   } else {

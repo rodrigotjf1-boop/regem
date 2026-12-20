@@ -258,7 +258,7 @@ describe('o INSS do mês (C:129–138, C:250–258)', () => {
       ['INSS desta conta', 4628],
     ]);
     expect(segunda.nota).toBe(
-      'Cada conta retém o INSS do mês menos o que já foi retido (CI-3): o último Pix do mês já sai certo. O imposto de renda na fonte é zero até ' +
+      'Cada conta retém o INSS do mês menos o que já foi retido: o último Pix do mês já sai certo. O imposto de renda na fonte é zero até ' +
         'R$ 5.000,00 no mês. A tabela é a de 2026; a de 2027 fica a confirmar. Se o INSS do 13º, das férias e do 1/3 entra na conta do mês fica a ' +
         'confirmar com a contabilidade.',
     );
@@ -276,7 +276,7 @@ describe('o INSS do mês (C:129–138, C:250–258)', () => {
       [4, 222964, 17635, 16724, 911],
     ]);
     expect(segunda.porQue.frase).toBe(
-      'Pelo acumulado (CI-3), o 3º turno do mês desconta R$ 126,19 − R$ 83,61 = R$ 42,58, e o último Pix do mês já sai certo.',
+      'Pelo acumulado, o 3º turno do mês desconta R$ 126,19 − R$ 83,61 = R$ 42,58, e o último Pix do mês já sai certo.',
     );
     expect(segunda.abaixoDoMinimo).toBe(
       'Com 2 convocações, o mês fica abaixo de R$ 1.621,00 e só conta como tempo de contribuição se a Ana complementar (Emenda Constitucional ' +

@@ -184,8 +184,8 @@ const CONTA = {
   marcacoes: [{ hora: '18h00', rotulo: 'entrada', dia: null }, { hora: '23h00', rotulo: 'saída', dia: null }], resumoDasHoras: '5 h de relógio: 4 h de dia (18h às 22h) e 1 h de noite (22h às 23h).',
   parcelas: PARCELAS, notaDasParcelas: 'O adicional entra na base antes do DSR, das férias e do 13º, pelo método da contabilidade da loja.',
   inss: {
-    linhas: [{ rotulo: 'Bruto de janeiro: a 1ª convocação do mês', valorCentavos: 48652 }, { rotulo: 'INSS desta conta', valorCentavos: 3649 }], nota: 'Cada conta retém o INSS do mês menos o que já foi retido (CI-3).',
-    porQue: { texto: 'A tabela do INSS é progressiva e fecha no mês (CLT, art. 452-A §8º).', tabela: [], frase: 'Pelo acumulado (CI-3), o último Pix do mês já sai certo.' }, ir: { aConfirmar: false, texto: 'O imposto de renda na fonte é zero até R$ 5.000,00 no mês.' }, abaixoDoMinimo: null,
+    linhas: [{ rotulo: 'Bruto de janeiro: a 1ª convocação do mês', valorCentavos: 48652 }, { rotulo: 'INSS desta conta', valorCentavos: 3649 }], nota: 'Cada conta retém o INSS do mês menos o que já foi retido.',
+    porQue: { texto: 'A tabela do INSS é progressiva e fecha no mês (CLT, art. 452-A §8º).', tabela: [], frase: 'Pelo acumulado, o último Pix do mês já sai certo.' }, ir: { aConfirmar: false, texto: 'O imposto de renda na fonte é zero até R$ 5.000,00 no mês.' }, abaixoDoMinimo: null,
   },
   vale: null, custo: { brutoMaisFgts: 'R$ 525,44', rotuloPorHora: 'Por hora de relógio (5 h)', porHora: 'R$ 105,09, 2,1 vezes a hora de R$ 50,00' },
   recibo: {
