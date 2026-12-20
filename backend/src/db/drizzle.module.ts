@@ -1,5 +1,6 @@
 import { Global, Module, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
+import './erro-original'; // antes do db: o erro do banco sai como o Postgres o mandou
 import { drizzle, NodePgDatabase } from 'drizzle-orm/node-postgres';
 import { Pool } from 'pg';
 import { rootCertificates } from 'node:tls';
