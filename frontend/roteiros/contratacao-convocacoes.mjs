@@ -270,8 +270,14 @@ export default async function roteiroContratacaoConvocacoes({ nav, base, ok, fot
   const GRADE = '[data-roteiro-grade]';
 
   async function medirAberto(page, w, rotulo, raiz, nomeDaFoto, ignorar = null) {
-    // A grade da semana se monta de novo a cada releitura da Escala: a marca volta antes de cada medida.
-    if (ignorar === GRADE) await marcarGrade(page);
+    // A grade da semana se monta de novo a cada releitura da Escala: a marca volta antes de cada medida. O "Oferecer o
+    // turno" e o "Convocação mandada" releem a Escala ao fundo (`aoConvocado` → `carregar()`), e a grade montada DEPOIS da
+    // marca saía sem ela (720 e 834 caíram assim, ao acaso, na junção de 19/12): espera a releitura acabar — nenhuma chamada
+    // por 500 ms — antes de marcar e medir.
+    if (ignorar === GRADE) {
+      await page.waitForLoadState('networkidle', { timeout: 4000 }).catch(() => {});
+      await marcarGrade(page);
+    }
     const m = await medir(page, ignorar);
     ok(m.length === 0, `${w}: ${rotulo} — nenhuma barra lateral, nada fora da janela, nenhum texto vazando ${m.slice(0, 3).join(' | ')}`);
     const e = await esmagadosPeloTexto(page, raiz);
