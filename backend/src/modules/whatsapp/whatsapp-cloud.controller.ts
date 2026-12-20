@@ -56,6 +56,7 @@ export class WhatsappCloudController {
   // Desafio de verificação. A Meta chama UMA vez, ao salvar a URL no painel, e
   // exige o hub.challenge cru no corpo — qualquer JSON em volta reprova.
   @Get('publico/whatsapp/cloud/webhook')
+  @Header('Content-Type', 'text/plain; charset=utf-8')
   @Throttle({ default: { ttl: 60000, limit: 60 } })
   verificar(
     @Query('hub.mode') mode?: string,

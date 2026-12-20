@@ -25,6 +25,10 @@
 - **A biblioteca do banco (drizzle-orm) na versão 0.45 (20/12; sem migration) — depois do `.exe` 1.30.21; vale na nuvem com o
   deploy do merge e, na loja, com o próximo `.zip`.** Nada muda para quem usa. O erro e as datas do banco chegam aos serviços como
   antes, por um arquivo só (`backend/src/db/contrato-do-banco.ts`). Sem `.exe`: o sincronismo não usa essa biblioteca.
+- **As respostas de conferência do WhatsApp, do Instagram e do Messenger saem como texto puro, e a mensagem que chega pela conexão
+  por QR vale até 4.096 letras (20/12; sem migration) — depois do `.exe` 1.30.21; vale na nuvem com o deploy do merge.** O limite é
+  o mesmo da API oficial. A conferência da entrada do cliente no cardápio também ficou mais rígida. Tudo roda na nuvem; o código
+  vai no próximo `.zip` por ser do servidor. Sem `.exe`.
 - **O texto de fora entra na IA sempre como dado, entre marcas que quem escreveu não fecha (AG4, 20/12; sem migration) — depois
   do `.exe` 1.30.21; vale na nuvem com o deploy do merge.** Sugestão de resposta da Central, marcações do Instagram, resumo da
   pré-entrevista, legenda da foto do cliente e o nome do perfil no atendente. Tudo isso roda na nuvem: na loja nada muda, e o
