@@ -3673,6 +3673,11 @@ lista de sempre (Mister › Avisos e relatórios), que **nascem desligados** e v
   das 10h às 20h; fecha calado quando a loja passa a contar.
 - **Nunca levam** valor em reais nem o nome de quem fechou.
 - **A régua foi medida** em 61 dias reais de uma loja: 4 avisos de venda, todos em dias que de fato saíram do normal.
+- **O servidor sem sinal oferece a pausa dos canais.** Sem energia ou sem internet na loja, o pedido continua entrando e ninguém o
+  vê. O aviso `servidor_sem_sinal` (que só abre com pedido esperando) ganha no WhatsApp a frase e o botão "Pausar os canais". O
+  botão é uma pergunta (`perg:`, como o "Como religar?" do ponto oficial): a IA prepara a pausa, mostra o "Vou fazer" e só age com
+  a confirmação; a pausa sai pela nuvem. Vai a quem tem o Delivery no perfil, conferido no envio e no toque. Não vai para a tela da
+  loja nem pela conexão por QR Code, que não tem botão. Regras em `mister-avisos.regras.ts` (`OFERTA_DA_PAUSA`).
 - **As outras fontes do dia** (o checklist de abertura parado, a tarefa atrasada, a ocorrência que se repete na semana) ficam para
   quando houver loja usando as tarefas e os checklists: hoje não há dado para medir a régua, e um aviso sem medida vira barulho.
 - **Onde está:** `mister-rotina-da-loja.ts` (as regras e os textos) e `mister-rotina-da-loja.leitura.ts` (as consultas, uma para

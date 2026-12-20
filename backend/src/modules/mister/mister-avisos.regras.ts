@@ -481,6 +481,15 @@ export const PREFIXO_DA_PERGUNTA = 'perg:';
 export const botoesDaSenhaDaSecullum = (): { id: string; titulo: string }[] => [{ id: `${PREFIXO_DA_PERGUNTA}religar-secullum`, titulo: 'Como religar?' }];
 
 /**
+ * A loja sem o servidor com pedido esperando (sem energia, sem internet): o pedido do iFood, da 99 e do cardápio continua entrando
+ * e ninguém o vê. A pausa dos canais sai pela nuvem, então dá para pedir dali mesmo. O botão só PERGUNTA: quem prepara a pausa é a
+ * IA, com o "Vou fazer" e a confirmação de sempre — nada pausa pelo toque neste botão. Vai só a quem pode pausar (o Delivery do
+ * perfil) e nunca na tela da loja, que não tem como responder. Pela conexão por QR não vai, pelo mesmo motivo do "Como religar?".
+ */
+export const OFERTA_DA_PAUSA = 'Se a loja está sem energia ou sem internet, posso pausar os pedidos do iFood, da 99 e do cardápio digital.';
+export const botoesDoServidorSemSinal = (): { id: string; titulo: string }[] => [{ id: `${PREFIXO_DA_PERGUNTA}pausar-os-canais`, titulo: 'Pausar os canais' }];
+
+/**
  * Frente 1 da contratação: os avisos com o nome de um candidato vão só ao WhatsApp de quem pode ver os candidatos (o presidente,
  * e o gerente com "Candidatos" nas permissões) — nunca à tela da loja, ao KDS, ao Atendimento ou ao suporte da DMS. A frente 3
  * junta o "Turno sem gente": leva o nome de quem disse que pode (o gerente com "Admissões").

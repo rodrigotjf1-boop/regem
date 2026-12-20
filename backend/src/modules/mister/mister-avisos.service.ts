@@ -73,6 +73,8 @@ import {
   situacaoDoPedidoAtrasado,
   diaDoAvisoDeAtraso,
   botoesDoPedidoAtrasado,
+  botoesDoServidorSemSinal,
+  OFERTA_DA_PAUSA,
   lerBotaoDoPedidoAtrasado,
   PREFIXO_DO_PEDIDO_ATRASADO,
   DIAS_DO_AVISO_DO_FERIADO,
@@ -497,11 +499,13 @@ export class MisterAvisosService implements OnModuleInit {
     const doFeriado = a.situacao === 'aberto' && a.tipo === 'feriado_chegando' ? botoesDoFeriado(a.dados?.chave) : [];
     // Parte 2 do ponto oficial: o "Como religar?" só pergunta (a IA responde). O toque no modelo é só da API oficial.
     const daSenha = a.situacao === 'aberto' && a.tipo === 'ponto_oficial_parou' ? botoesDaSenhaDaSecullum() : [];
-    const botoes = doBoleto.length ? doBoleto : doPonto.length ? doPonto : doLigado.length ? doLigado : doAtraso.length ? doAtraso : doFeriado.length ? doFeriado : daSenha;
+    // O servidor ainda sem sinal: a pausa dos canais, a quem pode pausar agora.
+    const daPausa = a.situacao === 'aberto' && a.tipo === 'servidor_sem_sinal' && (await this.podePausarOsCanais(a.tenantId, v!)) ? botoesDoServidorSemSinal() : [];
+    const botoes = doBoleto.length ? doBoleto : doPonto.length ? doPonto : doLigado.length ? doLigado : doAtraso.length ? doAtraso : doFeriado.length ? doFeriado : daPausa.length ? daPausa : daSenha;
     try {
       await this.numero.enviar(
         quem.telefone,
-        proposta ? { texto: `${texto}\n\n${proposta.pergunta}`, botoes: proposta.botoes } : botoes.length ? { texto, botoes } : { texto },
+        proposta ? { texto: `${texto}\n\n${proposta.pergunta}`, botoes: proposta.botoes } : botoes.length ? { texto: daPausa.length ? `${texto}\n\n${OFERTA_DA_PAUSA}` : texto, botoes } : { texto },
         // H3 (mig 574): a cópia, para a resposta que citar este aviso.
         { tenantId: a.tenantId, unidadeId: a.unidadeId ?? null, colaboradorId: v!.colaboradorId ?? null, tipo: 'aviso' },
       );
@@ -1988,6 +1992,17 @@ export class MisterAvisosService implements OnModuleInit {
     }
   }
 
+  /** A pessoa pode pausar os canais AGORA? O presidente, ou quem tem o Delivery no perfil (a régua da ação `pausar_canal`). */
+  private async podePausarOsCanais(tenantId: string, v: { colaboradorId: string; nivel: string }): Promise<boolean> {
+    if (v.nivel === 'presidente') return true;
+    const [p] = linhas(
+      await this.db.execute(sql`
+        select p.permissoes from colaborador c left join perfil_acesso p on p.id = c.perfil_acesso_id
+         where c.id = ${v.colaboradorId}::uuid and c.tenant_id = ${tenantId}::uuid`),
+    );
+    return !!p && podeAcessar((p.permissoes ?? perfilPadrao(v.nivel as any).permissoes) as any, 'delivery');
+  }
+
   /**
    * Quem recebe pelo WhatsApp: os ligados que ainda valem e não pararam os avisos. Sem gerente ligado na loja, vai ao presidente.
    * Cada mensagem pede a vez ao teto contra enxurrada (mig 592); o aviso obrigatório passa sempre. Quem respondeu PARAR AVISOS
@@ -2121,10 +2136,13 @@ export class MisterAvisosService implements OnModuleInit {
         const doFeriado = a.tipo === 'feriado_chegando' ? botoesDoFeriado((a.dados as any)?.chave) : [];
         // Parte 2 do ponto oficial: o "Como religar?" só pergunta (a IA responde); pela conexão por QR, sem o botão.
         const daSenha = a.tipo === 'ponto_oficial_parou' && !semJanela ? botoesDaSenhaDaSecullum() : [];
-        const botoes = doBoleto.length ? doBoleto : doPonto.length ? doPonto : doLigado.length ? doLigado : doAtraso.length ? doAtraso : doFeriado.length ? doFeriado : daSenha;
+        // O servidor sem sinal: a pausa dos canais, ao abrir ou ao escalar, a quem tem o Delivery no perfil.
+        const podePausar = l.nivel === 'presidente' || podeAcessar((l.permissoes ?? perfilPadrao(l.nivel).permissoes) as any, 'delivery');
+        const daPausa = a.tipo === 'servidor_sem_sinal' && (fase === 'abriu' || fase === 'escalou') && !semJanela && podePausar ? botoesDoServidorSemSinal() : [];
+        const botoes = doBoleto.length ? doBoleto : doPonto.length ? doPonto : doLigado.length ? doLigado : doAtraso.length ? doAtraso : doFeriado.length ? doFeriado : daPausa.length ? daPausa : daSenha;
         await this.numero.enviar(
           l.telefone,
-          comProposta ? { texto: `${texto}\n\n${proposta.pergunta}`, botoes: proposta.botoes } : botoes.length ? { texto, botoes } : { texto },
+          comProposta ? { texto: `${texto}\n\n${proposta.pergunta}`, botoes: proposta.botoes } : botoes.length ? { texto: daPausa.length ? `${texto}\n\n${OFERTA_DA_PAUSA}` : texto, botoes } : { texto },
           // H3 (mig 574): a cópia, para a resposta que citar este aviso.
           { tenantId: a.tenantId, unidadeId: a.unidadeId ?? null, colaboradorId: colaboradorId ?? null, tipo: 'aviso' },
         );

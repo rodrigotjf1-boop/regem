@@ -50,6 +50,8 @@ import {
   faltaNoTurno,
   leituraCobreAFalta,
   PREFIXO_DA_PERGUNTA,
+  botoesDoServidorSemSinal,
+  OFERTA_DA_PAUSA,
   botoesDaSenhaDaSecullum,
   situacaoDaSenhaDaSecullum,
   pontoNoTempoDoAviso,
@@ -689,6 +691,12 @@ describe('Mister — o ponto esquecido (M3e, conversa 19 da versão 3)', () => {
     expect(botoesDaSenhaDaSecullum()).toEqual([{ id: 'perg:religar-secullum', titulo: 'Como religar?' }]);
     expect(botoesDaSenhaDaSecullum()[0].id.startsWith(PREFIXO_DA_PERGUNTA)).toBe(true);
     expect(botoesDaSenhaDaSecullum()[0].titulo.length).toBeLessThanOrEqual(20); // o limite da Meta
+  });
+  it('o servidor sem sinal oferece a pausa dos canais por um botão que só pergunta', () => {
+    expect(botoesDoServidorSemSinal()).toEqual([{ id: 'perg:pausar-os-canais', titulo: 'Pausar os canais' }]);
+    expect(botoesDoServidorSemSinal()[0].id.startsWith(PREFIXO_DA_PERGUNTA)).toBe(true);
+    expect(botoesDoServidorSemSinal()[0].titulo.length).toBeLessThanOrEqual(20); // o limite da Meta
+    expect(OFERTA_DA_PAUSA).toMatch(/^Se a loja está sem energia/); // a condição vem antes: pausar é decisão da pessoa
   });
   it('a regra da empresa escolhe: o resumo (0) ou o turno a turno pelo tempo (30, 60)', () => {
     expect(QUANDO_DO_PONTO).toEqual([0, 30, 60]);

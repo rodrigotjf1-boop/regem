@@ -43,7 +43,7 @@ import { MisterAvisosService } from './mister-avisos.service';
 import type { MarketingParaOsAvisos } from './mister-avisos-marketing';
 import { lerAjustesDoMarketing } from './mister-marketing.leitura';
 import { marcarContados, resolvidosDaPessoa } from './mister-resolvidos';
-import { TEXTOS_DO_FERIADO, TEXTOS_DO_PEDIDO_ATRASADO, botoesDaSenhaDaSecullum, situacaoDaSenhaDaSecullum } from './mister-avisos.regras';
+import { OFERTA_DA_PAUSA, TEXTOS_DO_FERIADO, TEXTOS_DO_PEDIDO_ATRASADO, botoesDaSenhaDaSecullum, situacaoDaSenhaDaSecullum } from './mister-avisos.regras';
 import { DiasEspeciaisService } from '../cardapio/dias-especiais.service';
 import { AvisosNaTelaService } from './avisos-na-tela.service';
 import { MisterAvisosHistoricoService } from './mister-avisos-historico.service';
@@ -6032,7 +6032,10 @@ export function testesDoMisterComPostgres(): void {
         await escritor.volta([A]);
         expect(chamou).not.toHaveBeenCalled();
         expect(ia.pedidos).toEqual([]);
-        expect(numero.enviadas.map((m) => m.texto)).toEqual(['⚠️ Loja Centro · servidor sem sinal.\n\nConfira se o computador do servidor está ligado e com internet.']);
+        expect(numero.enviadas.map((m) => m.texto)).toEqual([
+          '⚠️ Loja Centro · servidor sem sinal.\n\nConfira se o computador do servidor está ligado e com internet.\n\n' +
+            'Se a loja está sem energia ou sem internet, posso pausar os pedidos do iFood, da 99 e do cardápio digital.',
+        ]);
       });
 
       it('a regra, o relatório, a sugestão e o pedido com a conta cheia não saem — e o diário só acrescenta', async () => {
@@ -6082,7 +6085,18 @@ export function testesDoMisterComPostgres(): void {
         ['gerente', true, 'sem_gerente_ligado_foi_ao_presidente'],
         ['dms', true, null],
       ]);
-      expect(numero.enviadas).toEqual([{ para: tel, texto: '⚠️ Loja Centro · servidor sem sinal.\n\nConfira se o computador do servidor está ligado e com internet.', botoes: [] }]);
+      // Com pedido esperando e a loja sem o servidor, o aviso oferece a pausa dos canais (o botão só pergunta à IA). A frase vai só
+      // no WhatsApp: o aviso gravado, que a tela da loja mostra, segue sem ela.
+      expect(numero.enviadas).toEqual([
+        {
+          para: tel,
+          texto:
+            '⚠️ Loja Centro · servidor sem sinal.\n\nConfira se o computador do servidor está ligado e com internet.\n\n' +
+            'Se a loja está sem energia ou sem internet, posso pausar os pedidos do iFood, da 99 e do cardápio digital.',
+          botoes: [{ id: 'perg:pausar-os-canais', titulo: 'Pausar os canais' }],
+        },
+      ]);
+      expect((await q(`select detalhe from mister_aviso where id = $1`, [semSinal.id]))[0].detalhe).toBe('Confira se o computador do servidor está ligado e com internet.');
       // Os pedidos acabaram, mas o servidor segue sem sinal: o aviso continua aberto (não "resolve" à toa).
       avisos.incidentes = [incidente('servidor_sem_sinal', 'srv:1', { esperando: 0, jaAberto: true })];
       expect(await avisos.volta([A])).toMatchObject({ resolvidos: 0 });
@@ -6101,6 +6115,45 @@ export function testesDoMisterComPostgres(): void {
         ]);
       } finally {
         await q(`delete from caixa_sessao where tenant_id = $1`, [A]);
+      }
+    });
+
+    it('o servidor sem sinal: a pausa dos canais só é oferecida a quem tem o Delivery no perfil, na mensagem e no toque do modelo', async () => {
+      const tel = telefone();
+      await ligar('carlos', tel, A, 'gerente');
+      await janelaAberta('carlos');
+      const antes = (await q(`select perfil_acesso_id from colaborador where id = $1`, [pessoa.carlos]))[0].perfil_acesso_id;
+      const [{ id: perfil }] = await q(
+        `insert into perfil_acesso (tenant_id, nome, nivel, permissoes) values ($1, $2, 'gerente', $3::jsonb) returning id::text as id`,
+        [A, `Pausa ${MARCA}`, JSON.stringify({ delivery: false, estoque: { ver: true } })],
+      );
+      const SEM = '⚠️ Loja Centro · servidor sem sinal.\n\nConfira se o computador do servidor está ligado e com internet.';
+      const BOTAO = [{ id: 'perg:pausar-os-canais', titulo: 'Pausar os canais' }];
+      const delivery = (pode: boolean) => q(`update perfil_acesso set permissoes = jsonb_set(permissoes, '{delivery}', to_jsonb($2::boolean)) where id = $1`, [perfil, pode]);
+      try {
+        await q(`update colaborador set perfil_acesso_id = $2 where id = $1`, [pessoa.carlos, perfil]);
+        // Sem o Delivery no perfil: o aviso chega, sem a oferta. Com ele, o episódio seguinte já vem com o botão.
+        for (const [n, pode] of [[1, false], [2, true]] as const) {
+          await delivery(pode);
+          numero.pedidos.length = 0;
+          avisos.incidentes = [incidente('servidor_sem_sinal', `srv:${n}`, { esperando: 2 })];
+          await avisos.volta([A]);
+          expect(numero.enviadas.filter((m) => m.texto.startsWith('⚠️'))).toEqual([{ para: tel, texto: pode ? `${SEM}\n\n${OFERTA_DA_PAUSA}` : SEM, botoes: pode ? BOTAO : [] }]);
+        }
+        // Fora da janela: o modelo, e no toque vale o perfil de AGORA.
+        await q(`update mister_vinculo set ultima_entrada_em = now() - interval '25 hours' where colaborador_id = $1`, [pessoa.carlos]);
+        avisos.incidentes = [incidente('servidor_sem_sinal', 'srv:3', { esperando: 1 })];
+        await avisos.volta([A]);
+        const aberto = (await avisosDe()).find((a) => a.situacao === 'aberto');
+        for (const pode of [false, true]) {
+          await delivery(pode);
+          numero.pedidos.length = 0;
+          await mandar(tel, 'Ver o que fazer', { codigoDoModelo: `mister:aviso:${aberto.id}` });
+          expect(numero.enviadas).toEqual([{ para: tel, texto: pode ? `${SEM}\n\n${OFERTA_DA_PAUSA}` : SEM, botoes: pode ? BOTAO : [] }]);
+        }
+      } finally {
+        await q(`update colaborador set perfil_acesso_id = $2 where id = $1`, [pessoa.carlos, antes]);
+        await q(`delete from perfil_acesso where id = $1`, [perfil]);
       }
     });
 
