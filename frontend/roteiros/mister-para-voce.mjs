@@ -109,6 +109,12 @@ const medir = (page) =>
       if (/^(SPAN|P|B|DD|DT|LABEL|H1|H2|H3|A|LI|BUTTON)$/.test(el.tagName) && el.children.length === 0 && el.scrollWidth > el.clientWidth + 1 && cs.overflowX === 'visible' && cs.display !== 'inline' && el.clientWidth > 0 && (el.textContent ?? '').trim())
         achados.push(`vaza "${(el.textContent ?? '').trim().slice(0, 24)}" ${el.scrollWidth}>${el.clientWidth}`);
     }
+    // Nada passa da borda do próprio balão da conversa (o botão comprido no celular).
+    for (const balao of document.querySelectorAll('[data-mensagem] > div')) {
+      const borda = balao.getBoundingClientRect().right;
+      for (const el of balao.querySelectorAll('button, a, img, p'))
+        if (el.getBoundingClientRect().right > borda + 0.5) achados.push(`passa do balão "${(el.textContent ?? '').trim().slice(0, 24)}"`);
+    }
     // Toque: botão, campo e link de ação com 40 px ou mais de altura.
     for (const el of document.querySelectorAll('main button, main input, main select, main summary, [role="dialog"] button, [role="dialog"] input')) {
       if (!el.getClientRects().length || el.closest('.faixa-abas')) continue;

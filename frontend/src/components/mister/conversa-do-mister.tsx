@@ -125,6 +125,15 @@ export function ConversaDoMister({ sobre, whatsapp, aoFechar, aoMudar, aoIrParaP
   };
 
   const podeEscrever = !!c?.ligado && c.disponivel;
+
+  // O campo só existe depois da 1ª leitura (a gaveta já abriu e pôs o foco no botão de fechar): quando ele aparece, o foco vai para
+  // lá, uma vez só — nunca no meio do que a pessoa está fazendo.
+  const jaFocou = useRef(false);
+  useEffect(() => {
+    if (!podeEscrever || jaFocou.current) return;
+    jaFocou.current = true;
+    campo.current?.focus({ preventScroll: true });
+  }, [podeEscrever]);
   const falta = LETRAS_POR_MENSAGEM - texto.trim().length;
 
   return (

@@ -30,12 +30,12 @@ export function MensagemDoMister({ mensagem: m, ocupado, aoTocar, aoPedirPin }: 
               </Button>
             ))}
             {m.pin && (
-              <Button type="button" disabled={ocupado} onClick={() => aoPedirPin(m.pin!)}>
+              <Button type="button" className="h-auto min-h-11 max-w-full whitespace-normal" disabled={ocupado} onClick={() => aoPedirPin(m.pin!)}>
                 🔒 Conferir e responder com o PIN
               </Button>
             )}
             {m.link && (
-              <a href={m.link.url} target="_blank" rel="noopener noreferrer" className={buttonVariants({ variant: 'outline' })}>
+              <a href={m.link.url} target="_blank" rel="noopener noreferrer" className={cn(buttonVariants({ variant: 'outline' }), 'h-auto min-h-11 max-w-full whitespace-normal')}>
                 {m.link.titulo}
               </a>
             )}
@@ -55,7 +55,8 @@ function Texto({ texto }: { texto: string }) {
     <p className="whitespace-pre-line break-words">
       {emPedacos(texto).map((p, i) =>
         p.tipo === 'link' ? (
-          <a key={i} href={p.v} target="_blank" rel="noopener noreferrer" className="break-all font-semibold underline underline-offset-2">
+          // O endereço comprido cabe numa linha, com reticências (inteiro no `title` e ao copiar).
+          <a key={i} href={p.v} title={p.v} target="_blank" rel="noopener noreferrer" className="inline-block max-w-full truncate align-bottom font-semibold underline underline-offset-2">
             {p.v}
           </a>
         ) : p.tipo === 'forte' ? (
@@ -118,8 +119,8 @@ function Arquivo({ arquivo, legenda }: { arquivo: NonNullable<MensagemDaConversa
           !erro && <div className="h-40 w-64 max-w-full animate-pulse rounded-md bg-muted" role="status" aria-label="Carregando o gráfico" />
         )
       ) : (
-        <Button type="button" variant="outline" className="h-auto min-h-11 max-w-full whitespace-normal" disabled={abrindo} onClick={() => void abrirPdf()}>
-          <span className="break-words">📄 {abrindo ? 'Abrindo…' : `Abrir ${arquivo.nome}`}</span>
+        <Button type="button" variant="outline" className="max-w-full" title={arquivo.nome} disabled={abrindo} onClick={() => void abrirPdf()}>
+          <span className="min-w-0 truncate">📄 {abrindo ? 'Abrindo…' : `Abrir ${arquivo.nome}`}</span>
         </Button>
       )}
       {erro && (
