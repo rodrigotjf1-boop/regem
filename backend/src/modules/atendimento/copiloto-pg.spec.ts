@@ -124,7 +124,7 @@ descrever('copiloto do atendimento (Postgres)', () => {
     expect(conteudo).toContain('Pedido 1180:');
     expect(conteudo).toContain('em rota de entrega');
     expect(conteudo).toContain('com João.');
-    expect(conteudo).toContain('Motivo: Atraso');
+    expect(conteudo).toContain('Motivo: ⟦escrito por cliente⟧ Atraso');
     expect(conteudo).toContain('liga [número]');
     expect(conteudo).not.toMatch(/98765|21999990000|Alberto/);
     expect(auditados.map((a) => a.acao)).toEqual(['copiloto_ligado', 'pediu_sugestao_copiloto']);
