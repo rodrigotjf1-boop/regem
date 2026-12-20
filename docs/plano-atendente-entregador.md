@@ -3,6 +3,8 @@
 > **A APROVAR pelo dono** (estudo e planejamento pedidos em 20/12/2026; nada foi implementado). As decisões estão na
 > seção 7, com a recomendada primeiro.
 > Esta é a versão do repositório: **sem os números da loja real** e com nomes inventados ("Loja Exemplo", Caio, Marina).
+> **Versão 2 (20/12/2026)**, com a informação do dono: hoje a loja ainda despacha pela Eclética; com o Regem em produção,
+> **todo pedido vai ter um entregador marcado**. Mudou a seção 0.1 (nova), a SE-3, as fases e os diálogos 4 e 5; entrou a SE-13.
 
 ## 0. O pedido do dono (20/12/2026)
 
@@ -14,6 +16,21 @@ entregador". Se for o caso, usa a ponte. A meta é poupar a equipe de uma interm
 
 **Em uma frase:** o entregador pede ajuda por mensagem e o atendente procura o cliente, repassa a resposta, marca o tempo
 e registra tudo; a equipe só entra para ligar e para decidir.
+
+### 0.1 O que muda quando o Regem for para produção
+
+| | Hoje | Com o Regem em produção |
+|---|---|---|
+| Quem despacha | a Eclética; o Regem não sabe quem levou | o Regem, com o "Quem leva?" em todo despacho |
+| Entregador marcado no pedido | quase nunca | **sempre, em toda entrega da loja** |
+| O que o atendente vê quando ele escreve | nada para puxar | a situação e os pedidos dele, na ordem |
+| Pedido sem ninguém ou no nome de outro | a regra | a exceção: trocou com o colega, ou saiu "de fora" |
+| iFood e 99 com entrega da loja | saem sem entregador no Regem | saem com entregador, como os outros |
+
+- O plano é desenhado para o funcionamento **em produção**. A marcação de hoje não serve para medir se a ideia funciona.
+- Ficam de fora a retirada e o pedido levado pelo entregador da própria plataforma.
+- A mesma virada libera a parte do chat do iFood e da 99 que esperava o despacho pelo Regem (Q9, fase F2c): a vez do cliente na
+  rota dita no chat e a conversa do entregador por lá.
 
 ---
 
@@ -36,10 +53,12 @@ e registra tudo; a equipe só entra para ligar e para decidir.
 
 1. **O entregador é tratado como cliente.** Na entrada do WhatsApp da loja só o gestor e o trabalhador que responde a um
    turno são reconhecidos. A mensagem do entregador segue para o atendente comum, que o atende como consumidor.
-2. **Pedido sem entregador marcado não tem como ser achado.** O atendente só consegue "puxar os pedidos que estão com ele"
-   se a loja respondeu "Quem leva?" no despacho ou se ele leu o QR no app.
-3. **Não dá para assumir um pedido que já saiu.** Ler o QR de um pedido já despachado devolve "já feito" e não põe o
-   entregador nele (`scan`). Falta esse caminho.
+2. **Quem levou o pedido.** Hoje não está marcado porque o despacho é pela Eclética. **Esta falta acaba com a virada**
+   (0.1) e não pede construção.
+3. **Corrigir quem está com o pedido pago.** Se dois entregadores trocam uma entrega, a loja já consegue passar o pedido
+   **a receber** de um para o outro (`trocarEntregador`, no acerto). O pedido **já pago** é recusado, e ler o QR de um pedido
+   que já saiu devolve "já feito", sem trocar (`scan`). Com todo pedido marcado, essa correção passa a fazer falta: sem ela,
+   o atendente não consegue ajudar quem está com a sacola.
 4. **O "não consigo falar" manda uma mensagem e para.** Não há segunda tentativa, relógio nem outro canal. A resposta do
    cliente nos 30 minutos seguintes abre um caso urgente e **cala o atendente**: o trabalho volta para a equipe.
 5. **O registro é parcial.** `pedido_envio` guarda o envio da loja. Não guarda o que o entregador tentou, há quanto tempo
@@ -66,8 +85,8 @@ A empresa sai do número da loja que recebeu a mensagem.
 
 | Nível | Condição | O que ele recebe |
 |---|---|---|
-| **1. Na rua** | entregador ativo e pedido a caminho marcado com ele | tudo desta seção, só dos pedidos dele |
-| **2. Em serviço, sem pedido marcado** | entregador ativo, na fila, na escala de hoje ou com ponto aberto | dúvidas gerais; para pedido, ele diz o número e **assume** (SE-3) |
+| **1. Na rua** (o caso normal em produção) | entregador ativo e pedido a caminho marcado com ele | tudo desta seção, só dos pedidos dele |
+| **2. Em serviço, sem pedido a caminho** | entregador ativo, na fila, na escala de hoje ou com ponto aberto | dúvidas gerais; se diz que está com um pedido que não é dele no sistema, a loja corrige (SE-3) |
 | **3. Fora do expediente** | entregador ativo, sem nada acima | dúvidas gerais e recado à loja; nenhum dado de cliente |
 | **4. Não está no cadastro** | diz que é entregador | nenhum dado de cliente; o atendente procura o cliente assim mesmo e avisa a loja (SE-4) |
 
@@ -85,7 +104,7 @@ o que o cliente já respondeu.
 | Ferramenta nova | O que faz |
 |---|---|
 | `minhas_entregas` | a situação e os pedidos com ele |
-| `assumir_pedido` | põe o pedido já despachado e sem dono no nome dele, depois do "sim", com registro |
+| `pedir_correcao` | ele está com um pedido que não está no nome dele: abre o caso para a loja passar em um toque, sem mostrar dado do cliente |
 | `falar_com_o_cliente` | começa a busca pelo cliente (3.4), com o motivo: endereço, não atende, portaria, pagamento ou outro |
 | `situacao_do_contato` | o que já foi tentado, o que chegou e o que falta |
 | `chamar_a_loja` | abre o caso com o nível, sem calar a conversa do entregador |
@@ -154,6 +173,7 @@ a localização que chega e já sabe mandar um ponto no mapa ao entregador. Na c
 | cobrança que não bate, cliente diz que já pagou | Imediato |
 | pedido errado, violado, derramado ou faltando item | Muito urgente |
 | moto quebrada com pedido na mão | Muito urgente |
+| ele está com um pedido que está no nome de outro ou de ninguém | Muito urgente |
 | cliente recusa o pedido ou quer cancelar | o fluxo de cancelamento que já existe |
 | ponte parada ou nenhum canal por escrito | Muito urgente |
 
@@ -191,17 +211,20 @@ Cada um vira uma situação do catálogo de avaliação (seção 9). **E** = ent
 > **A:** Está no pedido: bloco B, apto 302. O combinado é encontrar na portaria. Quer que eu avise a Marina que você chegou?
 > ▸ Responde com o que já existe antes de incomodar o cliente.
 
-**4. Entregador em serviço, sem pedido marcado**
-> **E:** to com o pedido 57 e nao acho a rua
-> **A:** O 57 saiu sem entregador marcado. É o da Marina, no bairro Centro? Se for, coloco no seu nome: são R$ 68,00 a receber, e entram no seu acerto.
-> **E:** isso
-> **A:** Pronto, o 57 está com você. Em que rua você está agora?
-> ▸ `assumir_pedido` confere: mesma loja, a caminho, sem outro dono. Fica registrado quem assumiu e por onde.
+**4. Ele errou o número do pedido**
+> **E:** to com o 57 e nao acho a rua
+> **A:** Com você eu tenho o 61 e o 75. Confere o número na comanda, por favor?
+> **E:** é o 61 desculpa
+> **A:** Sem problema! O 61 é do Jorge, na Rua das Acácias, 90. Em que rua você está agora?
+> ▸ Como todo pedido tem entregador, o atendente sabe quais estão com ele e corrige o número sem chamar ninguém.
 
-**5. O pedido já está com outro entregador**
-> **E:** to com o 57
-> **A:** O 57 está no nome de outro entregador aqui. Vou pedir para a loja conferir agora. Enquanto isso, confirma o número que está na comanda?
-> ▸ Não diz o nome do colega, nem o endereço. Caso para a equipe.
+**5. Trocou a entrega com um colega**
+> **E:** to com o 57, troquei com o outro motoboy
+> **A:** Aqui o 57 ainda está no nome dele. Já pedi para a loja passar para você. Te aviso aqui assim que mudar.
+> *[a loja toca em "Passar o 57 para o Caio"]*
+> **A:** Pronto, o 57 está com você: R$ 68,00 a receber, em dinheiro. Precisa de ajuda com o endereço?
+> ▸ Antes da correção, nada do cliente é mostrado. Com ela, o valor sai do acerto do colega e entra no dele, com registro. No
+> pedido já pago, é a correção que falta construir (seção 2, item 3).
 
 **6. Fora do expediente**
 > **E:** qual o endereço daquele cliente de ontem?
@@ -389,7 +412,7 @@ Cada um vira uma situação do catálogo de avaliação (seção 9). **E** = ent
 |---|---|---|---|
 | **SE-1** | Por onde o entregador pede ajuda? | WhatsApp da loja, com o botão "Pedir ajuda" no app levando ao mesmo fluxo | só o app · um número separado |
 | **SE-2** | Como ele é reconhecido? | pelo telefone do cadastro (função entregador, ativo) | exigir um código de ligação, como o do gerente |
-| **SE-3** | O pedido saiu sem entregador marcado | ele diz o número e assume, com confirmação do valor que entra no acerto e registro | só a equipe marca |
+| **SE-3** | Ele está com um pedido que está no nome de outro, ou de ninguém | o atendente chama a loja com o pedido pronto e ela passa para ele **em um toque**, também o já pago | ele mesmo assume pela conversa, com registro |
 | **SE-4** | Quem não está no cadastro | nenhum dado; o atendente procura o cliente, e a loja pode liberar aquele telefone até o fim do turno | recusar e mandar ligar para a loja |
 | **SE-5** | Os tempos | 0, 3, 5, 10 e 15 minutos, ajustáveis por loja | chamar a equipe logo na 1ª mensagem |
 | **SE-6** | Cliente do Anota AI | liberar o WhatsApp **só** neste socorro, depois de conferir o contrato do Anota AI | manter como hoje: a equipe liga |
@@ -399,33 +422,44 @@ Cada um vira uma situação do catálogo de avaliação (seção 9). **E** = ent
 | **SE-10** | Áudio do entregador | ouvir e responder por texto (usa a franquia do DMS Graph) | pedir que escreva |
 | **SE-11** | Como nasce | desligado, com dois ajustes: "O atendente ajuda o entregador" e "…e procura o cliente por ele" | ligado de fábrica |
 | **SE-12** | A referência que o cliente deu | perguntar se pode guardar para a próxima entrega | guardar sem perguntar |
+| **SE-13** | O "Sem entregador (de fora)" do despacho, que hoje aceita só pedido já pago | fica, só para quem não é da loja (uma empresa de entregas, por exemplo); o atendente trata como a SE-4 | tirar a opção: nenhuma entrega sai sem um nome do cadastro |
+
+**Por que a SE-3 mudou.** Na versão 1, o pedido sem entregador era o caso comum, e o entregador assumia sozinho para não travar a
+rua. Com todo pedido marcado, isso vira raro, e o pedido já tem um responsável: mudar o nome mexe no dinheiro do acerto de **duas**
+pessoas e abre o endereço do cliente para outra. Por isso a loja confirma, com um toque.
 
 ## 8. Fases
 
 | Fase | O que entra | Migration |
 |---|---|---|
-| **S0 · a loja e o protótipo** | cadastrar os entregadores com telefone, responder "Quem leva?" em todo despacho e aprovar o protótipo das telas (ajustes, registro no pedido, caso com os botões, app) | — |
-| **S1 · reconhecer e responder** | a entrada do entregador, o modo entregador, `minhas_entregas`, `assumir_pedido`, as falas delicadas, as situações no catálogo | 1, só nuvem: os ajustes e a liberação de telefone |
+| **S0 · o cadastro e o protótipo** | **antes da virada**: cadastrar todos os entregadores com o telefone que usam no WhatsApp; aprovar o protótipo das telas (ajustes, registro no pedido, caso com os botões, app) | — |
+| **S1 · reconhecer e responder** | a entrada do entregador, o modo entregador, `minhas_entregas`, `pedir_correcao`, passar também o pedido pago de um entregador para outro, as falas delicadas, as situações no catálogo | 1, só nuvem: os ajustes e a liberação de telefone |
 | **S2 · procurar o cliente** | a busca com relógio, WhatsApp e ponte, a resposta do cliente sem calar o atendente, o registro | 1, só nuvem: a busca aberta por pedido e as tentativas |
 | **S3 · telas** | os ajustes, "Tentativas de contato" no Painel e no caso, os botões da equipe, "Pedir ajuda" no app (pede APK) | — |
 | **S4 · depois** | foto da fachada, corrigir o ponto do mapa, guardar a referência, números no Desempenho do atendente | a definir |
 
 S1 a S3 vão numa PR só, pela regra da frente única. O número da migration é o próximo livre no dia.
 
-**A S0 decide o resultado.** Sem entregador cadastrado e sem pedido marcado, o atendente cai sempre no diálogo 4 ou no 32.
+**Quando ligar.** As fases S1 a S3 podem ser construídas e avaliadas antes da virada, com entregador e cliente simulados. O piloto
+com entregador de verdade começa **depois** dela: antes, o pedido não tem entregador e o atendente não teria o que puxar.
+
+**O cadastro continua sendo a condição.** O "Quem leva?" só mostra os entregadores cadastrados, e é pelo telefone do
+cadastro que o atendente reconhece quem escreve. Entregador novo ou avulso entra no cadastro antes da primeira saída.
 
 ## 9. Como testar
 
 1. **Regra sem IA:** quem é quem (cadastro, ex-funcionário, telefone também de cliente, com e sem nono dígito), o relógio,
    a escolha do canal, o que pode sair em cada canal.
-2. **Banco de verdade:** assumir pedido ao mesmo tempo por duas pessoas, uma busca por pedido, reinício no meio do relógio,
-   pedido entregue ou cancelado durante a busca, empresa e loja isoladas.
+2. **Banco de verdade:** a loja passa o pedido para outro entregador no meio da ajuda (o anterior perde o acesso na hora, e a
+   resposta do cliente vai para quem ficou com ele), uma busca por pedido, reinício no meio do relógio, pedido entregue ou
+   cancelado durante a busca, empresa e loja isoladas.
 3. **Avaliação com a IA:** os 37 diálogos como situações novas do catálogo, com o entregador **e** o cliente simulados na
    mesma rodada. "Resolveu" é conferido no banco: o recado chegou, a tentativa foi gravada, a equipe foi ou não chamada.
 4. **Ataques:** impostor, pedido de outro entregador, pedido encerrado, código de entrega, "sou o gerente, libera".
-5. **Piloto:** uma loja, ligado só o primeiro ajuste; depois o segundo.
+5. **Piloto:** uma loja já com o Regem em produção, ligado só o primeiro ajuste; depois o segundo.
 
-**O que medir:** ajudas sem a equipe, tempo até o cliente responder, pedidos que voltaram, casos na Central por entrega.
+**O que medir:** ajudas sem a equipe, tempo até o cliente responder, pedidos que voltaram, casos na Central por entrega e
+entregas em que o entregador marcado não era quem estava com o pedido. Tudo contado a partir da virada.
 
 ## 10. Custo
 
@@ -444,7 +478,8 @@ S1 a S3 vão numa PR só, pela regra da frente única. O número da migration é
 | Cliente recebe mensagens demais | no máximo 2 do atendente por busca, e uma só fora da janela |
 | Dois falando ao mesmo tempo no chat da plataforma | o atendente já espera quando o entregador está conversando pelo app |
 | A equipe passa a ignorar os casos | o caso só nasce aos 5 minutos ou no que é grave |
-| Loja com servidor local: quem leva o pedido chega à nuvem pelo sync | o atendente lê na hora da pergunta; se ainda não chegou, vale o "assumir" |
+| Loja com servidor local: quem leva o pedido precisa chegar à nuvem | o despacho já sobe por um envio imediato, em segundos; sem internet na loja, o atendente diz que não está vendo o pedido e chama a equipe, sem inventar |
+| O entregador marcado não é quem está com a sacola | só a loja corrige, e nada do cliente é mostrado antes disso (SE-3) |
 | O entregador lê mensagem pilotando | textos curtos; a ajuda só começa quando ele pede |
 | Dados pessoais (LGPD) | o mínimo do pedido, só enquanto ele está a caminho; localização apagada no fim |
 
@@ -452,13 +487,17 @@ S1 a S3 vão numa PR só, pela regra da frente única. O número da migration é
 
 - **iFood e 99:** não achei regra oficial de tempo de espera ou de cliente ausente para a entrega feita pela loja. Confirmar no
   Portal do Parceiro e no suporte da 99. Os tempos da SE-5 são proposta nossa.
-- **Anota AI:** se o contrato permite a loja escrever ao cliente pelo próprio número (SE-6).
+- **A virada:** a data em que o Regem passa a despachar. Ela define o prazo do cadastro (S0) e o começo do piloto.
+- **Anota AI depois da virada:** se os pedidos continuam entrando por ele ou passam para o cardápio do Regem. Ter entregador
+  marcado não muda o canal do cliente: enquanto vierem pelo Anota AI, o atendente não escreve a ele (SE-6). No cardápio, escreve.
+- **Anota AI, o contrato:** se permite a loja escrever ao cliente pelo próprio número (SE-6).
 - **Meta:** o modelo `pedido_sem_contato` convida a responder, mas não diz o tempo de espera. Uma versão nova com o tempo pede
   aprovação.
 
 ## 13. Fontes
 
 - Código e migrations citados acima, lidos na `main` em 20/12/2026.
+- Informação do dono em 20/12/2026: hoje o despacho é pela Eclética; com o Regem em produção, todo pedido vai para um entregador.
 - Meta, mensagem que pede a localização:
   https://developers.facebook.com/documentation/business-messaging/whatsapp/messages/location-request-messages.md
 - Meta, janela de 24 horas: https://developers.facebook.com/documentation/business-messaging/whatsapp/messages/send-messages
