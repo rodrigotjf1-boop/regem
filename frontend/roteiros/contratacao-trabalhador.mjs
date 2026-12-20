@@ -206,7 +206,7 @@ export default async function roteiroContratacaoTrabalhador({ nav, base, ok, fot
     ok((await page.getByRole('button', { name: `Fechar a conta do dia: ${doDia20}`, exact: true }).getAttribute('aria-expanded')) === 'true', `${w}: a conta aberta diz aria-expanded`);
     await abrirConta('ter., 19/01 · R$ 515,60 · pago em 20/01');
     const paga = page.locator('main li').filter({ hasText: 'ter., 19/01 · R$ 515,60' });
-    r = await chega(paga, ['Recibo de ter., 19/01', 'Bruto', 'R$ 557,41', '−R$ 41,81', 'Líquido, pago no Pix às 10h30', 'R$ 515,60', 'Ver as parcelas e o PDF', 'Você recebeu os R$ 515,60?', 'Confirmo que recebi', 'Tenho uma dúvida', 'Só Ana vê esta página. O "Confirmo que recebi" fica gravado com a hora.'], 6000);
+    r = await chega(paga, ['Recibo de ter., 19/01', 'Bruto', 'R$ 557,41', '−R$ 41,81', 'Líquido, pago no Pix às 10h30', 'R$ 515,60', 'Ver as parcelas e o PDF', 'Você recebeu os R$ 515,60?', 'Confirmo que recebi', 'Tenho uma dúvida', 'Só você vê esta página. O "Confirmo que recebi" fica gravado com a hora.'], 6000);
     ok(r.ok, `${w}: o recibo com o bruto, o INSS, o líquido e a pergunta (falta: ${r.faltam.join(' | ')})`);
     await medirTudo(page, w, 'as contas abertas', 'contas');
     const parcelas = paga.getByRole('button', { name: 'Ver as parcelas e o PDF', exact: true });

@@ -978,6 +978,7 @@ export class ConvocacaoService {
     const linha = this.linhaDaLista(c, agora);
     return {
       ...linha,
+      sexo: sexoDe(c.sexo),
       pausaInicio: c.pausa_inicio ?? null,
       pausaFim: c.pausa_fim ?? null,
       funcao: c.funcao_nome ?? null,

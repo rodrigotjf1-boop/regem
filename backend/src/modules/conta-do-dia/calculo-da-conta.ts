@@ -33,8 +33,12 @@ import {
 const log = new Logger('ContaDoDia');
 /** A versão da regra entra na `versao`: se a conta mudar de fórmula, a conta ainda não paga se refaz e pede conferência. */
 export const VERSAO_DA_REGRA_DA_CONTA = 1;
-/** Até quantos dias depois do turno a conta paga ainda confere as marcações [proposta]. */
-export const DIAS_RELENDO_A_PAGA = 35;
+/**
+ * Até quantos dias depois do turno a conta relê as marcações no ritmo do dia [proposta]. Depois disso a paga para de conferir, e a
+ * que não foi paga (quem faltou ao turno, a marcação que ninguém incluiu) passa a uma leitura por dia: sem isso a fila cresceria para
+ * sempre. Abrir a gaveta relê na hora, em qualquer dia.
+ */
+export const DIAS_RELENDO = 35;
 /** A diferença aceita entre as horas da noite da Secullum e as das batidas, em minutos (o arredondamento da coluna). */
 const FOLGA_DAS_NOTURNAS_MIN = 1;
 
@@ -105,7 +109,14 @@ export async function calcularConta(exec: any, leitura: LeituraDoPonto, c: Conta
   } else {
     const { fim } = instantesDoTurno(turno, c.fuso);
     if (await servidorSemContatoDesde(exec, c.tenantId, c.unidadeId, fim)) return espera('servidor_sem_contato');
-    batidas = await batidasDoRegem(exec, { tenantId: c.tenantId, unidadeId: c.unidadeId, colaboradorId: c.colaboradorId, turno, fuso: c.fuso });
+    batidas = await batidasDoRegem(exec, {
+      tenantId: c.tenantId,
+      unidadeId: c.unidadeId,
+      colaboradorId: c.colaboradorId,
+      alocacaoId: c.alocacaoId,
+      turno,
+      fuso: c.fuso,
+    });
     // O ponto do Regem desligado na loja: sem marcação nenhuma não há o que conferir. As que já existem (feitas antes de
     // desligar, ou incluídas pela gestão) valem — a loja que desligou depois não perde a conta do turno.
     if (!batidas.length && (await pontoNaLoja(exec, c.tenantId, c.unidadeId)).estado === 'desligado') return espera('ponto_desligado');
@@ -167,6 +178,10 @@ export async function calcularConta(exec: any, leitura: LeituraDoPonto, c: Conta
 const osMesmosAvisos = (a: ContaLida['avisos'], b: ContaLida['avisos']): boolean =>
   a.length === b.length && a.every((x, i) => x.codigo === b[i]?.codigo && x.texto === b[i]?.texto);
 
+/** As mesmas marcações, campo a campo. */
+const asMesmasMarcacoes = (a: BatidaLocal[], b: BatidaLocal[]): boolean =>
+  a.length === b.length && a.every((x, i) => x.tipo === b[i]?.tipo && x.local === b[i]?.local);
+
 /** Grava os valores calculados (tudo menos a situação do pagamento). */
 async function gravarValores(tx: any, c: ContaLida, k: CalculoDaConta, desfazConferencia: boolean): Promise<void> {
   const n = k.numeros;
@@ -191,13 +206,14 @@ async function gravarValores(tx: any, c: ContaLida, k: CalculoDaConta, desfazCon
  * O que a conta faz com o cálculo novo, pela situação gravada (a linha já travada). Devolve se gravou algum valor.
  *  - esperando o ponto, marcação faltando, para conferir: os valores e a situação novos;
  *  - conferida: só se as entradas mudaram — volta a "para conferir" (ou à marcação que falta) e perde a conferência;
- *  - paga ou confirmada: os valores pagos NÃO mudam; fica marcado, uma vez, que as marcações mudaram depois.
+ *  - paga ou confirmada: os valores pagos NÃO mudam; fica marcado, uma vez, que as marcações mudaram depois (compara as próprias
+ *    marcações, e não a `versao`: a regra da conta que muda de número não é marcação que mudou).
  */
 export async function gravarCalculo(tx: any, c: ContaLida, k: CalculoDaConta): Promise<boolean> {
   if (!c.id || c.tipo !== 'turno') return false;
   const espera = k.situacao === 'esperando_ponto';
   if (estaPaga(c.situacao)) {
-    if (espera || k.versao === c.versao || c.mudouDepoisDePagaEm) return false;
+    if (espera || c.mudouDepoisDePagaEm || asMesmasMarcacoes(k.marcacoes, c.marcacoes)) return false;
     await tx.execute(sql`
       update conta_do_dia set mudou_depois_de_paga_em = clock_timestamp(), bruto_refeito_centavos = ${k.numeros?.bruto ?? null}::int
        where id = ${c.id}::uuid and tenant_id = ${c.tenantId}::uuid and mudou_depois_de_paga_em is null`);
@@ -232,9 +248,10 @@ export async function marcarProximaLeitura(tx: any, tenantId: string, convocacao
     update conta_do_dia
        set proxima_leitura_em = case
              when tipo <> 'turno' then null
+             when data + ${DIAS_RELENDO}::int < ${hojeISO()}::date then
+               case when situacao not in ('paga', 'recibo_confirmado') then now() + interval '1 day' end
              when situacao = 'esperando_ponto' then now() + interval '5 minutes'
-             when situacao in ('paga', 'recibo_confirmado') then
-               case when data + ${DIAS_RELENDO_A_PAGA}::int >= ${hojeISO()}::date then now() + interval '60 minutes' end
+             when situacao in ('paga', 'recibo_confirmado') then now() + interval '60 minutes'
              else now() + interval '15 minutes' end
      where convocacao_id = ${convocacaoId}::uuid and tenant_id = ${tenantId}::uuid`);
 }

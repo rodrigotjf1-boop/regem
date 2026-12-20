@@ -259,7 +259,7 @@ export function PaginaDoTrabalhador({ codigo }: { codigo: string }) {
                 </h2>
                 <ul className="m-0 grid list-none gap-2 p-0">
                   {contas.map((c) => (
-                    <ContaNaPagina key={`conta-${c.id}`} item={c} codigo={codigo} nome={p.primeiroNome} aoMudar={reler} />
+                    <ContaNaPagina key={`conta-${c.id}`} item={c} codigo={codigo} aoMudar={reler} />
                   ))}
                 </ul>
               </section>

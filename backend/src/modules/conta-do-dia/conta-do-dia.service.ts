@@ -61,6 +61,11 @@ import { montarVista } from './vista-da-conta';
 // na lista, na gaveta e na gravação (V74).
 
 const LIMITE_DA_LISTA = 200;
+/** A entrada e a saída no mesmo minuto: não há o que pagar (o lançamento de R$ 0,00 nem cabe no banco). */
+export const CONTA_SEM_HORAS = {
+  message: 'As marcações não somam nenhum minuto de trabalho: não há o que pagar. Confira a entrada e a saída no ponto.',
+  code: 'CONTA_SEM_HORAS',
+};
 export const CONTA_MUDOU = { message: 'A conta mudou: as marcações foram refeitas. Abra de novo.', code: 'CONTA_MUDOU' };
 
 @Injectable()
@@ -356,6 +361,7 @@ export class ContaDoDiaService {
         if (c.situacao === 'conferida' && c.versao === versaoVista && c.conferidaEm) return feita(c.conferidaEm, c.conferidaPorNome);
         if (c.situacao !== 'para_conferir') throw new ConflictException({ message: 'Esta conta não está para conferir.', code: 'CONTA_FORA_DE_HORA' });
         if (c.versao !== versaoVista) throw new ConflictException(CONTA_MUDOU);
+        if ((c.brutoCentavos ?? 0) <= 0) throw new ConflictException(CONTA_SEM_HORAS);
         const nome = String(user.nome ?? '').trim() || null;
         const [g] = linhas(
           await tx.execute(sql`

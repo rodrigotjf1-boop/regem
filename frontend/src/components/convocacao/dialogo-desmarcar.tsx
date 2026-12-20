@@ -10,6 +10,7 @@ import { texto2 } from '@/components/ui/lista';
 import { Select } from '@/components/ui/select';
 import { Dialogo } from '@/components/ui/sobreposto';
 import { cn } from '@/lib/utils';
+import { deQuem } from '@/components/conta-do-dia/situacao';
 import { Faixa, MandarPeloWhatsapp } from './pecas';
 
 // "DESMARCAR O TURNO ACEITO?" (frente 3 da contratação, fase 7; protótipo `mockups/regem-contratacao-intermitente.html`, aba
@@ -82,7 +83,7 @@ export function DialogoDesmarcar({
           <Faixa tom={feito.envio === 'enviado' ? 'ok' : 'aviso'} titulo={feito.aviso}>
             O motivo, quem desmarcou e a multa, quando houver, ficam na convocação.
             {feito.contaDaMulta
-              ? ` A multa entra na conta de ${primeiro} para pagar em até 30 dias: ${reais(feito.multaCentavos)}.`
+              ? ` A multa entra na conta ${deQuem(primeiro, convocacao.sexo)} para pagar em até 30 dias: ${reais(feito.multaCentavos)}.`
               : feito.multaCentavos
                 ? ` A multa é de ${reais(feito.multaCentavos)}, a pagar em até 30 dias.`
                 : ''}

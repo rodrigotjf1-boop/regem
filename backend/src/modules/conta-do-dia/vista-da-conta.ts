@@ -1,4 +1,5 @@
 import { dataNoFusoDaLoja } from '../../common/data';
+import { fusoValido } from '../../common/dia-util';
 import { horaDaBatida, resumoDasHoras, horasDasBatidas } from '../../common/horas-das-batidas';
 import { cpfMascarado } from '../admissao/mascaras';
 import { diaComAno, diaCurto, diaEHoraNaLoja, horaNoFusoDaLoja, primeiroNomeDe } from '../convocacao/textos';
@@ -121,7 +122,7 @@ export function montarVista(d: DadosDaVista) {
   const l = paga ? d.lancamento : null;
   const pagoDia = l ? dataNoFusoDaLoja(l.pagoEm, fuso) : null;
   const pagoHora = l
-    ? new Intl.DateTimeFormat('en-GB', { timeZone: fuso ?? 'America/Sao_Paulo', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(l.pagoEm)
+    ? new Intl.DateTimeFormat('en-GB', { timeZone: fusoValido(fuso), hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(l.pagoEm)
     : null;
   const temValores = multa || c.numeros !== null;
   const recibo: LinhasDoRecibo | null = temValores
@@ -144,6 +145,8 @@ export function montarVista(d: DadosDaVista) {
     situacao: c.situacao,
     rotulo: seloDaConta({ situacao: c.situacao, duvidaAberta: c.duvidaAbertaEm !== null, nome: c.nome, sexo: c.sexo }),
     versao: c.versao ?? '',
+    // O relógio da loja: o "quando a loja pagou" nasce na hora de lá, que é a que o servidor confere (`quando-pagou.ts`).
+    fuso: fusoValido(fuso),
     // De onde vieram as marcações: a errada se corrige lá (Pessoas › Gerenciamento de ponto, ou a Secullum — V65).
     fonte: c.fonte,
     pessoa: { nome: c.nome, sexo: c.sexo, primeiroNome: primeiroNomeDe(c.nome) },

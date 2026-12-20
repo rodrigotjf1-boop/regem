@@ -14,7 +14,8 @@ import { dataDe, iso, linhas } from './conta-lida';
 // marcações cuja jornada é a do dia da convocação, fora as desconsideradas.
 //
 // Os turnos previstos são os da Escala da pessoa, como no espelho, MAIS a própria convocação — a vaga dela na Escala pode não ter a
-// pessoa (foi tirada, ou o aceite não ocupou). A marcação "da loja ou sem loja" (V4); a hora é a da parede da LOJA, no minuto, como
+// pessoa (foi tirada, ou o aceite não ocupou). A linha da Escala da PRÓPRIA convocação com o horário mudado depois do aceite ajuda a
+// achar o dia da jornada, mas nunca conta como um 2º turno do dia (ficaria com as marcações desta conta). A marcação "da loja ou sem loja" (V4); a hora é a da parede da LOJA, no minuto, como
 // o relógio mostra.
 
 const TIPOS: Record<string, TipoDaBatidaNaConta> = { entrada: 'entrada', intervalo_inicio: 'saida_intervalo', intervalo_fim: 'volta', saida: 'saida' };
@@ -32,6 +33,8 @@ export function instantesDoTurno(t: Pick<TurnoConvocado, 'data' | 'inicio' | 'fi
 interface TurnoDaConta extends TurnoPrevisto {
   inicio: string;
   fim: string;
+  /** É a linha da Escala desta convocação (com o horário de agora, que pode não ser o convocado). */
+  daConvocacao: boolean;
 }
 
 /**
@@ -40,21 +43,22 @@ interface TurnoDaConta extends TurnoPrevisto {
  */
 async function turnosPrevistos(
   exec: any,
-  p: { tenantId: string; colaboradorId: string; turno: TurnoConvocado; fuso: string | null },
+  p: { tenantId: string; colaboradorId: string; alocacaoId: string | null; turno: TurnoConvocado; fuso: string | null },
 ): Promise<TurnoDaConta[]> {
   const r = linhas(
     await exec.execute(sql`
       select to_char(ea.data, 'YYYY-MM-DD') as data, to_char(coalesce(ea.hora_inicio_override, t.hora_inicio), 'HH24:MI') as inicio,
-             to_char(coalesce(ea.hora_fim_override, t.hora_fim), 'HH24:MI') as fim
+             to_char(coalesce(ea.hora_fim_override, t.hora_fim), 'HH24:MI') as fim,
+             ea.id is not distinct from ${p.alocacaoId}::uuid as da_convocacao
         from escala_alocacao ea
         join turno t on t.id = ea.turno_id
        where ea.tenant_id = ${p.tenantId}::uuid and ea.colaborador_id = ${p.colaboradorId}::uuid and ea.deleted_at is null
          and ea.data between ${somarDias(p.turno.data, -MARGEM_DE_DIAS)}::date and ${somarDias(p.turno.data, MARGEM_DE_DIAS)}::date
        order by ea.data, 2, 3`),
-  ).map((t) => ({ data: String(t.data), inicio: String(t.inicio), fim: String(t.fim) }));
-  const daConvocacao = { data: p.turno.data, inicio: p.turno.inicio.slice(0, 5), fim: p.turno.fim.slice(0, 5) };
-  const outros = r.filter((t) => t.data !== daConvocacao.data || t.inicio !== daConvocacao.inicio || t.fim !== daConvocacao.fim);
-  return [daConvocacao, ...outros].map((t) => {
+  ).map((t) => ({ data: String(t.data), inicio: String(t.inicio), fim: String(t.fim), daConvocacao: t.da_convocacao === true }));
+  const convocado = { data: p.turno.data, inicio: p.turno.inicio.slice(0, 5), fim: p.turno.fim.slice(0, 5), daConvocacao: true };
+  const outros = r.filter((t) => t.data !== convocado.data || t.inicio !== convocado.inicio || t.fim !== convocado.fim);
+  return [convocado, ...outros].map((t) => {
     const i = instantesDoTurno(t, p.fuso);
     return { ...t, inicioEm: i.inicio, fimEm: i.fim };
   });
@@ -69,7 +73,7 @@ function distancia(ms: number, t: TurnoPrevisto): number {
 
 export async function batidasDoRegem(
   exec: any,
-  p: { tenantId: string; unidadeId: string; colaboradorId: string; turno: TurnoConvocado; fuso: string | null },
+  p: { tenantId: string; unidadeId: string; colaboradorId: string; alocacaoId: string | null; turno: TurnoConvocado; fuso: string | null },
 ): Promise<BatidaLocal[]> {
   const z = fusoValido(p.fuso);
   const de = instanteDoRelogio(`${somarDias(p.turno.data, -MARGEM_DE_DIAS)}T00:00`, z)!;
@@ -99,7 +103,7 @@ export async function batidasDoRegem(
   let doDia = marcas.filter((m) => !m.desconsiderada && TIPOS[m.tipo] && diaDe.get(m.id) === p.turno.data);
   // Dois turnos da pessoa no mesmo dia (com as 11 h de descanso no meio, a Escala deixa): cada entrada, com o que vem depois dela,
   // é do turno mais perto — senão as duas contas pagariam as marcações dos dois.
-  const noMesmoDia = turnos.filter((t) => t.data === p.turno.data);
+  const noMesmoDia = turnos.filter((t, i) => t.data === p.turno.data && (i === 0 || !t.daConvocacao));
   if (noMesmoDia.length > 1) {
     let atual: TurnoDaConta | null = null;
     doDia = doDia.filter((m) => {

@@ -65,7 +65,7 @@ function FormularioDaDuvida({ id, ocupado, aoMandar, aoVoltar }: { id: string; o
   );
 }
 
-function ContaAberta({ item, codigo, nome, aoMudar }: { item: ItemDeConta; codigo: string; nome: string | null; aoMudar: () => void }) {
+function ContaAberta({ item, codigo, aoMudar }: { item: ItemDeConta; codigo: string; aoMudar: () => void }) {
   const [c, setC] = useState<ContaDoTrabalhador | null>(null);
   const [erroDaLeitura, setErroDaLeitura] = useState<string | null>(null);
   const [erro, setErro] = useState<string | null>(null);
@@ -247,7 +247,7 @@ function ContaAberta({ item, codigo, nome, aoMudar }: { item: ItemDeConta; codig
             </p>
           )}
           <p className="m-0 break-words text-xs text-foreground/75">
-            Só {nome ?? 'você'} vê esta página. O &quot;Confirmo que recebi&quot; fica gravado com a hora.
+            Só você vê esta página. O &quot;Confirmo que recebi&quot; fica gravado com a hora.
           </p>
         </>
       )}
@@ -256,7 +256,7 @@ function ContaAberta({ item, codigo, nome, aoMudar }: { item: ItemDeConta; codig
 }
 
 /** Uma linha de "Suas contas": o resumo do servidor e "Ver a conta do dia", que abre no lugar. */
-export function ContaNaPagina({ item, codigo, nome, aoMudar }: { item: ItemDeConta; codigo: string; nome: string | null; aoMudar: () => void }) {
+export function ContaNaPagina({ item, codigo, aoMudar }: { item: ItemDeConta; codigo: string; aoMudar: () => void }) {
   const [aberta, setAberta] = useState(false);
   return (
     <li className="grid gap-2 rounded-xl border border-border bg-card p-4 text-sm">
@@ -268,7 +268,7 @@ export function ContaNaPagina({ item, codigo, nome, aoMudar }: { item: ItemDeCon
       </div>
       {aberta && (
         <div id={`conta-${item.id}`} className="border-t border-border pt-3">
-          <ContaAberta item={item} codigo={codigo} nome={nome} aoMudar={aoMudar} />
+          <ContaAberta item={item} codigo={codigo} aoMudar={aoMudar} />
         </div>
       )}
     </li>

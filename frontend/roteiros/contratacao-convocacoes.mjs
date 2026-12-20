@@ -173,7 +173,7 @@ function listaDoServidor(q, S) {
 }
 const CONVOCACAO_VISTA = {
   ...LINHAS[1],
-  pausaInicio: '21:00', pausaFim: '22:00', funcao: 'Atendente de salão', convocadaPorNome: 'Paula Nunes', prazoRespostaEm: '2027-01-22T03:00:00.000Z', diaUtil: '2027-01-21',
+  sexo: 'F', pausaInicio: '21:00', pausaFim: '22:00', funcao: 'Atendente de salão', convocadaPorNome: 'Paula Nunes', prazoRespostaEm: '2027-01-22T03:00:00.000Z', diaUtil: '2027-01-21',
   respondidaPor: 'whatsapp', conferencias: ok9(false), repeticaoSemanas: 3, desmarcarMotivo: null, desmarcarTexto: null, justoMotivo: null, multaBaseCentavos: null, multaCentavos: null,
   historico: [
     { tipo: 'mandada', em: '2027-01-20T13:40:00.000Z', dia: '20/01', hora: '10h40', texto: 'Convocação mandada por Paula Nunes (gerente), com a jornada' },
@@ -466,7 +466,7 @@ export default async function roteiroContratacaoConvocacoes({ nav, base, ok, fot
     await dd.getByRole('button', { name: 'Desmarcar e registrar a multa', exact: true }).click();
     const feito = dlg(page, 'Turno desmarcado');
     await feito.waitFor({ state: 'visible', timeout: 6000 }).catch(() => null);
-    r = await chega(feito, ['A Priscila recebeu o aviso no WhatsApp', 'O motivo, quem desmarcou e a multa, quando houver, ficam na convocação.', 'A multa entra na conta de Priscila para pagar em até 30 dias: R$ 308,57.', 'Ver em Contas do dia'], 6000);
+    r = await chega(feito, ['A Priscila recebeu o aviso no WhatsApp', 'O motivo, quem desmarcou e a multa, quando houver, ficam na convocação.', 'A multa entra na conta da Priscila para pagar em até 30 dias: R$ 308,57.', 'Ver em Contas do dia'], 6000);
     ok(r.ok, `${w}: o "Turno desmarcado" com o aviso (falta: ${r.faltam.join(' | ')})`);
     ok(S.corposDesmarcar.length === 1 && JSON.stringify(S.corposDesmarcar[0]) === JSON.stringify({ motivo: 'movimento_menor', justoMotivo: false, situacaoVista: 'aceita' }), `${w}: o desmarcar manda o motivo, o justo motivo e a situação vista (${JSON.stringify(S.corposDesmarcar)})`);
     await medirAberto(page, w, 'turno desmarcado', '[role="dialog"]', 'desmarcado');

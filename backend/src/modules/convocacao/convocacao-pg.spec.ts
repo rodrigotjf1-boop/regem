@@ -2340,6 +2340,7 @@ descrever('convocação · Postgres', () => {
         pausaInicio: '21:00',
         pausaFim: '22:00',
         funcao: 'Atendente de salão',
+        sexo: 'F',
         convocadaPorNome: 'Paulo Presidente',
         prazoRespostaEm: r.prazoRespostaEm,
         diaUtil: r.prazo.diaUtil,

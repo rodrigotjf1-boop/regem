@@ -627,6 +627,52 @@ descrever('a conta do dia · Postgres', () => {
       expect(await contaDe(noite)).toMatchObject({ situacao: 'para_conferir', min_dia: 240, min_noite: 0 });
     });
 
+    it('o horário da Escala mudado depois do aceite: a linha da convocação não vira um 2º turno do dia e não leva as marcações', async () => {
+      const p = await pessoa('Ivo Mudou', 40, { sexo: 'M' });
+      const id = await convocada(p, D(-3), '10:00', '14:00');
+      await q(
+        `update escala_alocacao set hora_inicio_override = '17:00', hora_fim_override = '21:00' where id = (select escala_alocacao_id from convocacao where id = $1)`,
+        [id],
+      );
+      await bater(p, D(-3), ['E 17:00', 'S 21:00']);
+      await rodar();
+      const c = await contaDe(id);
+      expect(c).toMatchObject({ situacao: 'para_conferir', min_dia: 240, min_noite: 0 });
+      expect(c.marcacoes.map((m: any) => m.local)).toEqual([`${D(-3)}T17:00`, `${D(-3)}T21:00`]);
+    });
+
+    it('a entrada e a saída no mesmo minuto: a conta de zero não se confere nem chega ao pagamento', async () => {
+      const p = await pessoa('Zoé Minuto', 41);
+      const id = await deDia(p, D(-3));
+      await bater(p, D(-3), ['E 10:00', 'S 10:00']);
+      await rodar();
+      expect(await contaDe(id)).toMatchObject({ situacao: 'para_conferir', min_dia: 0, min_noite: 0, bruto_centavos: 0 });
+      const v: any = await contas.ver(gerente(), lojaA, id);
+      expect(await recusa(contas.conferir(gerente(), lojaA, id, { versaoVista: v.versao }))).toEqual({
+        message: 'As marcações não somam nenhum minuto de trabalho: não há o que pagar. Confira a entrada e a saída no ponto.',
+        code: 'CONTA_SEM_HORAS',
+      });
+      expect(await contaDe(id)).toMatchObject({ situacao: 'para_conferir', conferida_em: null });
+    });
+
+    it('quem faltou ao turno: relê a cada 15 minutos por 35 dias e, depois, uma vez por dia (a fila não cresce para sempre)', async () => {
+      const p = await pessoa('Bia Faltou', 42);
+      const faltou = await deDia(p, D(-2));
+      const semHora = await deDia(p, D(-6), { hora: null });
+      await rodar();
+      expect(await contaDe(faltou)).toMatchObject({ situacao: 'marcacao_faltando', falta: { tipo: 'nenhuma' } });
+      for (const id of [faltou, semHora]) expect((await contaDe(id)).falta_s).toBeLessThanOrEqual(15 * 60);
+      for (const [dias, de, ate] of [[-35, 0, 15 * 60], [-36, 23 * 3600, 24 * 3600]]) {
+        await q(`update conta_do_dia set data = $2 where convocacao_id = any($1::uuid[])`, [[faltou, semHora], D(dias)]);
+        for (const id of [faltou, semHora]) {
+          await refazerConta(db, ponto, T, id, { daRotina: true });
+          const s = (await contaDe(id)).falta_s;
+          expect(s).toBeGreaterThan(de);
+          expect(s).toBeLessThanOrEqual(ate);
+        }
+      }
+    });
+
     it('sem marcação nenhuma: falta a marcação (nunca zero hora); sem o valor da hora, espera; o ponto que não respondeu não desfaz o que já foi lido', async () => {
       const p = await pessoa('Rê Sem Batida', 9);
       const vazia = await deDia(p, D(-2));
@@ -1419,6 +1465,28 @@ descrever('a conta do dia · Postgres', () => {
     await pagar(nona);
     expect(await contaDe(nona)).toMatchObject({ situacao: 'paga', ir_a_confirmar: true, bruto_mes_centavos: 501669 });
     expect((await eventosDe(nona)).find((e) => e.tipo === 'ir_a_confirmar')?.detalhe).toBe(previa.ir.texto);
+  });
+
+  it('a regra da conta que muda de versão não marca a conta paga: as marcações são as mesmas; e a hora do pagamento sai no relógio da loja', async () => {
+    const p = await pessoa('Rita Regra', 43);
+    const id = await paga(p, D(-2));
+    await q(`update conta_do_dia set versao = repeat('c', 64) where convocacao_id = $1`, [id]);
+    await rodar();
+    expect(await contaDe(id)).toMatchObject({ situacao: 'paga', mudou_depois_de_paga_em: null, versao: 'c'.repeat(64) });
+    expect((await eventosDe(id)).filter((e) => e.tipo === 'mudou_depois_de_paga')).toEqual([]);
+
+    const [l] = await lancamentosDe(id);
+    const [{ timezone }] = await q(`select timezone from unidade where id = $1`, [lojaA]);
+    try {
+      for (const [cadastro, fuso] of [['America/Manaus', 'America/Manaus'], ['Nada/Errado', SP]]) {
+        await q(`update unidade set timezone = $2 where id = $1`, [lojaA, cadastro]);
+        const v: any = await contas.ver(gerente(), lojaA, id);
+        expect(v.fuso).toBe(fuso);
+        expect(v.pagamento.pagoEm).toBe(l.pago_em.toLocaleString('sv-SE', { timeZone: fuso }).slice(0, 16).replace(' ', 'T'));
+      }
+    } finally {
+      await q(`update unidade set timezone = $2 where id = $1`, [lojaA, timezone]);
+    }
   });
 
   it('a marcação que muda DEPOIS do pagamento: os valores pagos ficam; a conta avisa uma vez que a diferença entra no fechamento', async () => {

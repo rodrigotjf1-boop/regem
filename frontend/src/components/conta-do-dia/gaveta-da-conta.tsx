@@ -192,7 +192,7 @@ export function GavetaDaConta({ id, aoFechar, aoMudar }: { id: string; aoFechar:
   /** O que cada botão do servidor faz aqui, e o que ele diz enquanto faz. */
   const acoes: Record<Exclude<BotaoDaConta, 'abrir_ponto'>, { fazer: (conta: ContaVista) => void; qual?: Ocupado; fazendo?: string; principal?: boolean }> = {
     conferir: { fazer: (conta) => void conferir(conta), qual: 'conferir', fazendo: 'Conferindo…', principal: true },
-    lancar: { fazer: () => setForm({ pagoEm: agoraNaLoja(), arquivo: null, erro: null }), principal: true },
+    lancar: { fazer: (conta) => setForm({ pagoEm: agoraNaLoja(new Date(), conta.fuso), arquivo: null, erro: null }), principal: true },
     reenviar: { fazer: () => void mandarDeNovo(), qual: 'mandar', fazendo: 'Mandando…' },
     baixar: { fazer: (conta) => void baixarRecibo(conta), qual: 'baixar', fazendo: 'Baixando…' },
     corrigir: { fazer: () => setCorrigindo(true) },

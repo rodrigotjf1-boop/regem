@@ -46,6 +46,8 @@ try {
   caso('o agora do campo de data e hora é o da loja, também depois das 21h (o UTC já é o dia seguinte) e à meia-noite', () => {
     assert.equal(H.agoraNaLoja(noite), '2026-11-20T23:30');
     assert.equal(H.agoraNaLoja(new Date('2026-11-21T03:05:00Z')), '2026-11-21T00:05');
+    // A loja de outro fuso (Manaus, uma hora atrás): a hora e o dia são os de lá.
+    assert.equal(H.agoraNaLoja(new Date('2026-11-21T03:05:00Z'), 'America/Manaus'), '2026-11-20T23:05');
   });
 
   // A catraca: o padrão não volta.

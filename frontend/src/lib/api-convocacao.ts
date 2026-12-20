@@ -226,6 +226,8 @@ export type ContaDoDesmarcar = {
 };
 
 export type ConvocacaoVista = LinhaDaConvocacao & {
+  /** O sexo do cadastro (o artigo da frase); nulo = não informado, e a frase sai sem artigo. */
+  sexo: 'F' | 'M' | null;
   pausaInicio: string | null;
   pausaFim: string | null;
   funcao: string | null;

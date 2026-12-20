@@ -111,7 +111,7 @@ const RECIBO_DA_NOITE = {
 };
 
 const BASE = {
-  tipo: 'turno', versao: V1, pessoa: { nome: 'Ana Lima', sexo: 'F', primeiroNome: 'Ana' },
+  tipo: 'turno', versao: V1, fuso: 'America/Sao_Paulo', pessoa: { nome: 'Ana Lima', sexo: 'F', primeiroNome: 'Ana' },
   faltaNaLista: null, falta: null, avisos: [], horaNoturna: null, conferida: null, formulario: null, pagamento: null, confirmacao: null,
   duvidas: [], mudouDepoisDePaga: null, multa: null, notaDoHistorico: null,
 };
@@ -149,7 +149,7 @@ function contaDeExemplo(id, S = {}) {
     if (etapa === 'para_conferir') return { ...DIA, ...irAgora, convocacaoId: id, situacao: etapa, rotulo: 'Para conferir', versao, fonte: S.fonte, recibo: { previa: true, linhas: reciboDoDia(false) }, historico: [], rodape: { dica: 'Conferir não paga: libera o lançamento.', botoes: [{ id: 'conferir', rotulo: 'Conferir a conta' }] } };
     if (etapa === 'conferida')
       return {
-        ...DIA, ...irAgora, convocacaoId: id, situacao: etapa, rotulo: 'Conferida', versao, recibo: { previa: true, linhas: reciboDoDia(false) }, historico: [H_CONFERIDA],
+        ...DIA, ...irAgora, convocacaoId: id, situacao: etapa, rotulo: 'Conferida', versao, ...(S.fuso ? { fuso: S.fuso } : {}), recibo: { previa: true, linhas: reciboDoDia(false) }, historico: [H_CONFERIDA],
         conferida: { titulo: 'Conta conferida', texto: 'Por Paula Nunes, em qua., 20/01, 10h15. Falta pagar o líquido de R$ 515,60.' },
         formulario: { para: 'Ana Lima', chavePix: S.semChave ? null : 'ana***@***.com, a chave da própria Ana, da admissão', chaveAviso: S.semChave ? SEM_CHAVE : S.ir ? 'A chave ainda não foi conferida na admissão.' : null, valorCentavos: 51560, valorTexto: 'R$ 515,60, o líquido' },
         rodape: { dica: 'Falta lançar o pagamento.', botoes: [{ id: 'lancar', rotulo: 'Lançar o pagamento' }] },
@@ -285,7 +285,7 @@ const CONVOCACOES = [
   convocacao('ct1', 'Ana Lima', 'trabalhada', 'Trabalhada', { data: '2027-01-19', titulo: 'Ana Lima · ter., 19/01/2027 · 10h às 19h', detalhe: 'Atendente de salão · convocada qui., 14/01 · trabalhou; a conta está em Contas do dia', verConta: true }),
 ];
 const VISTA = {
-  pausaInicio: '21:00', pausaFim: '22:00', funcao: 'Atendente de salão', convocadaPorNome: 'Paula Nunes', prazoRespostaEm: null, diaUtil: null, respondidaPor: 'whatsapp', conferencias: [], repeticaoSemanas: null,
+  sexo: 'F', pausaInicio: '21:00', pausaFim: '22:00', funcao: 'Atendente de salão', convocadaPorNome: 'Paula Nunes', prazoRespostaEm: null, diaUtil: null, respondidaPor: 'whatsapp', conferencias: [], repeticaoSemanas: null,
   desmarcarMotivo: null, desmarcarTexto: null, justoMotivo: null, multaBaseCentavos: null, multaCentavos: null, historico: [], desmarcar: null,
 };
 const DESMARCAR = {
@@ -724,6 +724,14 @@ export default async function roteiroContratacaoContas({ nav, base, ok, foto, la
     S.semChave = false;
     await page.keyboard.press('Escape');
 
+    // a loja de outro fuso: o campo nasce na hora de lá (uma hora atrás), que é a que o servidor confere
+    S.fuso = 'America/Manaus';
+    await abrirFormulario(page);
+    const deManaus = await g.locator('#conta-pago-em').inputValue();
+    ok(Math.abs(Date.parse(`${deManaus}:00-04:00`) - Date.now()) < 180_000, `loja de Manaus: o campo nasce com a hora de lá (${deManaus})`);
+    S.fuso = null;
+    await page.keyboard.press('Escape');
+
     // o recibo e o comprovante descem com a sessão, com o nome pelo dia do turno
     await abrirLinha(page, 'Ana Lima · sáb., 16/01/2027 · 19h às 3h');
     const gn = dlg(page, 'Ana Lima · sáb., 16/01/2027');
@@ -807,7 +815,7 @@ export default async function roteiroContratacaoContas({ nav, base, ok, foto, la
     await dd.getByRole('button', { name: /^Não tem justo motivo/ }).click();
     await dd.getByRole('button', { name: 'Desmarcar e registrar a multa', exact: true }).click();
     const feito = dlg(page, 'Turno desmarcado');
-    await confere(page, w, feito, 'o turno desmarcado com a conta da multa', ['A multa entra na conta de Priscila para pagar em até 30 dias', 'R$ 308,57', 'Ver em Contas do dia', 'Fechar'], 'desmarcado-com-conta');
+    await confere(page, w, feito, 'o turno desmarcado com a conta da multa', ['A multa entra na conta da Priscila para pagar em até 30 dias', 'R$ 308,57', 'Ver em Contas do dia', 'Fechar'], 'desmarcado-com-conta');
     await feito.getByRole('button', { name: 'Ver em Contas do dia', exact: true }).click();
     r = await chega(dlg(page, 'Priscila Prado · sáb., 23/01/2027'), ['A multa do turno desmarcado'], 8000);
     ok(r.ok, `convocações ${w}: "Ver em Contas do dia" abre a conta da multa`);

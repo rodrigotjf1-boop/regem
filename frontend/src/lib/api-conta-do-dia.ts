@@ -164,6 +164,8 @@ export type ContaVista = {
   /** O selo da gaveta: "Para conferir", "Paga", "Dúvida da Ana"… */
   rotulo: string;
   versao: string;
+  /** O relógio da loja ("America/Sao_Paulo"): o formulário do pagamento nasce na hora de lá. */
+  fuso: string;
   /** De onde vieram as marcações: a marcação errada se corrige lá. Ausente = o ponto do Regem. */
   fonte?: 'regem' | 'secullum' | null;
   pessoa: { nome: string; sexo: SexoDaPessoa; primeiroNome: string };
