@@ -19,6 +19,8 @@ ENV NODE_ENV=production
 COPY package*.json .npmrc ./
 RUN npm ci --omit=dev
 COPY --from=build /app/dist ./dist
+# O npm que vem na base só serve para montar: na imagem que vai para o ar ele é peça a mais, sem uso.
+RUN rm -rf /usr/local/lib/node_modules /usr/local/bin/npm /usr/local/bin/npx /usr/local/bin/corepack /usr/local/bin/yarn /usr/local/bin/yarnpkg /opt/yarn-*
 # Segurança: NÃO roda como root. O usuário 'node' (uid 1000) já existe na imagem
 # oficial; na nuvem o app só lê (mídia→Supabase, dados→Postgres, logs→stdout).
 USER node

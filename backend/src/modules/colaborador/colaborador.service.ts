@@ -24,6 +24,14 @@ import { CreateColaboradorDto } from './dto/create-colaborador.dto';
 import { nivelDoColaborador } from './nivel-do-colaborador';
 import { ehPrestador } from '../../common/prestador';
 import { conferirPrestador, conferirSemEscala, conferirVinculo } from './vinculo';
+import { exigirBooleano } from '../../common/exigir';
+import {
+  conferirSenhaDefinida,
+  conferirSenhaPropria,
+  gerarCodigoDeAcesso,
+  sqlSenhaProvisoria,
+  sqlTemSenha,
+} from '../../common/senha-provisoria';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -432,6 +440,7 @@ export class ColaboradorService {
     if (dto.senha) {
       if (!email && !usuario)
         throw new BadRequestException('Informe um usuário (apelido) ou e-mail para o login por senha.');
+      conferirSenhaDefinida(dto.senha, { nivel: nivelFinal, podeNuvem: nivelFinal === 'presidente', usuario });
       senhaHash = await bcrypt.hash(dto.senha, 12);
     }
 
@@ -454,6 +463,7 @@ export class ColaboradorService {
         email,
         pinHash,
         senhaHash,
+        senhaProvisoriaHash: senhaHash, // quem cadastra sabe a senha: só vale no primeiro acesso (mig 593)
         perfilAcessoId,
         // RBAC de modo: presidente/C&O já nasce liberado pra nuvem; os demais entram
         // só no local por padrão e o presidente libera depois (Config → Acessos).
@@ -484,6 +494,10 @@ export class ColaboradorService {
         perfilAcessoId: colaborador.perfilAcessoId,
         funcaoId: colaborador.funcaoId,
         vinculo: colaborador.vinculo,
+        usuario: colaborador.usuario,
+        email: colaborador.email,
+        podeNuvem: colaborador.podeNuvem,
+        temSenha: sqlTemSenha,
       })
       .from(colaborador)
       .where(
@@ -559,7 +573,6 @@ export class ColaboradorService {
     if (dto.usuario !== undefined) {
       patch.usuario = (await this.usuarioLivre(tenantId, dto.usuario, id)) ?? null;
     }
-    if (dto.senha) patch.senhaHash = await bcrypt.hash(dto.senha, 12);
     if (dto.pin) patch.pinHash = await bcrypt.hash(dto.pin, 12);
 
     // O perfil de acesso segue a FUNÇÃO. Sem isto, editar a função de alguém
@@ -593,6 +606,30 @@ export class ColaboradorService {
         const novo = await this.resolverPerfil(tenantId, undefined, principal);
         if (novo) patch.perfilAcessoId = novo;
       }
+    }
+
+    // Quem recebe senha precisa de por onde entrar (o usuário ou o e-mail), e a edição não tira o último de quem já tem senha.
+    const usuario = (patch.usuario !== undefined ? patch.usuario : atual.usuario) as string | null;
+    const email = (patch.email !== undefined ? patch.email : atual.email) as string | null;
+    const tiraOUltimo = atual.temSenha && !!(atual.usuario || atual.email);
+    if ((dto.senha || tiraOUltimo) && !usuario && !email) {
+      throw new BadRequestException('Informe um usuário (apelido) ou e-mail para o login por senha.');
+    }
+    if (dto.senha) {
+      // O próprio cadastro: a senha é de quem está digitando. O de outra pessoa: provisória (mig 593), com a régua do nível em
+      // que ela vai ficar depois deste salvar.
+      const propria = !!ator?.colaboradorId && ator.colaboradorId === id;
+      if (propria) conferirSenhaPropria(dto.senha.trim(), usuario);
+      else {
+        const nivel = await this.categoriaDe(
+          tenantId,
+          (patch.perfilAcessoId as string | undefined) ?? atual.perfilAcessoId,
+          principal ?? atual.funcaoId,
+        );
+        conferirSenhaDefinida(dto.senha, { nivel, podeNuvem: atual.podeNuvem, usuario });
+      }
+      patch.senhaHash = await bcrypt.hash(dto.senha, 12);
+      patch.senhaProvisoriaHash = propria ? null : patch.senhaHash;
     }
 
     // O PIN é único por pessoa na empresa (A17, `auth/pin-da-empresa.ts`) — a última recusa, antes da 1ª gravação (V86): o
@@ -695,9 +732,12 @@ export class ColaboradorService {
     return { ok: true };
   }
 
-  async findAll(tenantId: string, unidadeId?: string | null) {
+  // A situação da senha (tem, e se ainda é a provisória — mig 593) vai só para quem pode definir senha: a lista também serve à
+  // supervisão, e dizer quem não entrou ainda é apontar onde tentar a senha provisória. Os resumos nunca saem.
+  async findAll(tenantId: string, unidadeId?: string | null, nivel?: string) {
+    const comSenha = nivel === 'presidente' || nivel === 'gerente';
     const rows = await this.db
-      .select(publicCols)
+      .select({ ...publicCols, ...(comSenha ? { temSenha: sqlTemSenha, senhaProvisoria: sqlSenhaProvisoria } : {}) })
       .from(colaborador)
       .where(
         and(
@@ -741,16 +781,22 @@ export class ColaboradorService {
   async definirSenha(
     ator: AuthUser,
     id: string,
-    dto: { email?: string; senha: string },
+    dto: { email?: string; senha?: string; gerar?: boolean },
   ) {
-    const senha = (dto.senha ?? '').trim();
-    if (senha.length < 6)
+    // A senha digitada OU o código gerado pelo Regem (mig 593), nunca os dois.
+    const gerar = dto.gerar === undefined ? false : exigirBooleano(dto.gerar, 'gerar');
+    const digitada = String(dto.senha ?? '').trim();
+    if (gerar && digitada) throw new BadRequestException('Escolha: a senha digitada ou o código gerado.');
+    if (!gerar && digitada.length < 6)
       throw new BadRequestException('A senha deve ter ao menos 6 caracteres.');
     const [alvo] = await this.db
       .select({
         id: colaborador.id,
         perfilAcessoId: colaborador.perfilAcessoId,
         funcaoId: colaborador.funcaoId,
+        usuario: colaborador.usuario,
+        email: colaborador.email,
+        podeNuvem: colaborador.podeNuvem,
       })
       .from(colaborador)
       .where(
@@ -775,9 +821,20 @@ export class ColaboradorService {
       );
     }
 
+    const email = dto.email?.trim().toLowerCase() || null;
+    if (!alvo.usuario && !alvo.email && !email) {
+      throw new BadRequestException('Esta pessoa não tem por onde entrar. Antes, ponha o usuário de acesso dela em Cadastros › Colaboradores.');
+    }
+    if (email) await this.emailLivre(email, id);
+    // Para a própria pessoa, a senha é dela; para outra, é a provisória do primeiro acesso (mig 593).
+    const propria = ator.colaboradorId === id;
+    if (propria && gerar) throw new BadRequestException('Para a sua senha, use "Trocar minha senha" no menu da conta.');
+    const senha = gerar ? gerarCodigoDeAcesso() : digitada;
+    if (propria) conferirSenhaPropria(senha, alvo.usuario);
+    else conferirSenhaDefinida(senha, { nivel: alvoCategoria, podeNuvem: alvo.podeNuvem, usuario: alvo.usuario });
     const senhaHash = await bcrypt.hash(senha, 12);
-    const patch: any = { senhaHash, updatedAt: new Date() };
-    if (dto.email?.trim()) patch.email = dto.email.trim().toLowerCase();
+    const patch: any = { senhaHash, senhaProvisoriaHash: propria ? null : senhaHash, updatedAt: new Date() };
+    if (email) patch.email = email;
     const [row] = await this.db
       .update(colaborador)
       .set(patch)
@@ -792,8 +849,10 @@ export class ColaboradorService {
       acao: 'senha_redefinida',
       entidadeTipo: 'colaborador',
       entidadeId: id,
+      detalhe: { provisoria: !propria, gerada: gerar },
       origem: 'web',
     });
-    return row;
+    // O código aparece uma vez, só para quem o gerou; o banco guarda o resumo.
+    return gerar ? { ...row, codigo: senha } : row;
   }
 }

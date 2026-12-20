@@ -1,6 +1,6 @@
 import { BadRequestException } from '@nestjs/common';
 import { EntregadorService } from './entregador.service';
-import { coordenadaDoCadastro } from '../delivery/entregadores-ao-vivo';
+import { coordenadaDoCadastro } from '../../common/ponto-da-loja';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 

@@ -28,6 +28,17 @@
   ali mesmo. **E "por que você me mandou isso?" e "não me mande isso" pela conversa.** **E a IA que escolhe o que vira mensagem, em teste** (nasce desligada; só anota o que faria). A migration é só da nuvem (o servidor da loja pula) e as tabelas novas
   entram na lista só-nuvem do `sync-daemon.mjs`: **pede o `.zip` e o próximo `.exe`**. O Mister é da nuvem: na loja, a tela vai
   pelo `.zip`.
+- **Rastreio do cliente e Vagas: o ponto da loja que não serve (0,0 ou fora do mapa) vale como não configurado (20/12; sem
+  migration) — depois do `.exe` 1.30.21; vale na nuvem com o deploy do merge.** A loja com o endereço errado no mapa usa o da
+  empresa, e o mapa do rastreio e a distância do candidato deixam de apontar para o oceano. Os dois são da nuvem: na loja nada
+  muda, e o código vai no próximo `.zip` por ser do servidor. Sem `.exe`. Junto, sem efeito para a loja: a queda curta do banco
+  na confirmação das fichas vira aviso, e três testes que falhavam ao acaso.
+- **Senha provisória: a senha que o gestor define só serve para o primeiro acesso (20/12; mig 593) — depois do `.exe` 1.30.21;
+  PEDE O `.zip` em toda loja com servidor.** Quem trabalha na loja entra pelo servidor dela: até a atualização, a senha definida
+  pelo gestor continua valendo como senha comum ali, e a tela "Crie a sua senha" só aparece com o `.zip`. A migration roda na
+  atualização da loja, e a senha criada lá sobe para a nuvem. Junto: editar quem não tem usuário (ERR-1835) e a senha errada que
+  dizia "Sessão expirada" (ERR-1836). Sem `.exe` (não toca `edge/` nem o sincronismo). O app do entregador não muda: com a senha
+  provisória, ele mostra o recado para criar a senha no navegador.
 - **Atendente: "passei mal", menor com bebida e "apaguem meus dados" chamam a equipe na hora (20/12; sem migration) — depois do
   `.exe` 1.30.21; vale na nuvem com o deploy do merge.** O Regem chama a equipe antes de a IA responder, e o caso entra na fila
   no nível certo (Imediato, Muito urgente ou Pouco urgente), em todos os canais. O atendente é da nuvem: na loja nada muda, e o

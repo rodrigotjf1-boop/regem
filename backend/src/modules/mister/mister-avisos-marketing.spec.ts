@@ -2,8 +2,10 @@ import {
   DIAS_SEM_RESUMO_DO_LIAME,
   TIPOS_DO_LIAME,
   antesDaHoraDoAvisoDoPlano,
+  cedoParaOAvisoDoPlano,
   chaveDoAvisoDoLiame,
   chaveDoLiameParou,
+  ehVoltaDoPlano,
   recebeOAvisoDoMarketing,
   situacaoDoAvisoDoLiame,
   situacaoDoLiameParou,
@@ -13,7 +15,7 @@ import {
   type AvisoDoMarketingAberto,
   type LojaLiberadaDoMarketing,
 } from './mister-avisos-marketing';
-import { HORA_DO_AVISO_DO_PLANO, TIPOS_DE_AVISO, TIPOS_DO_MARKETING, textoDoAviso } from './mister-avisos.regras';
+import { DIAS_DO_AVISO_DO_PLANO, HORA_DO_AVISO_DO_PLANO, TIPOS_DE_AVISO, TIPOS_DO_MARKETING, textoDoAviso } from './mister-avisos.regras';
 import { blocosParaAIa, noDiaDoPlano, ultimoDiaDoPlano } from './mister-marketing';
 
 // PC11c (`docs/plano-mister-marketing.md`, protótipo P49, D-PC-44 e D-PC-46): as regras puras dos cinco avisos do grupo
@@ -323,9 +325,66 @@ describe('AG0 (B4 e B5) — o plano acabando: o último dia certo, a partir das 
     expect(situacoesDoMarketing(lido(deNovo), new Date('2026-12-24T05:00:00.000Z'), fechadas)).toEqual([]);
   });
 
-  it('o catálogo não escreve quantos dias antes (é do Liame) e diz a hora pela constante', () => {
+  describe('AG3 (D-AG-19) — o Liame manda 14 dias antes, com o dia de decidir; o Mister segura até 7 dias antes do fim', () => {
+    // O plano acaba no domingo, 27/12; o Liame abre o aviso em 13/12 e o dia de decidir é 22/12 (5 dias antes: a folga das peças).
+    const cedo = (extra: Record<string, unknown> = {}, referencia = 'plano-acabando:p1', fuso?: string | null) =>
+      plano({ desde: '2026-12-13T03:05:00.000Z', decidir_ate: '2026-12-22', ...extra }, referencia, fuso);
+    const as9 = (dia: string) => new Date(`${dia}T12:00:00.000Z`);
+
+    it('em 13/12 e em 19/12 espera; em 20/12 às 08:59 espera e às 09:00 abre, com os dois prazos na mensagem', () => {
+      expect(DIAS_DO_AVISO_DO_PLANO).toBe(7);
+      expect(situacoesDoMarketing(lido(cedo()), as9('2026-12-13'), new Set())).toEqual([]);
+      expect(situacoesDoMarketing(lido(cedo()), new Date('2026-12-20T02:59:00.000Z'), new Set())).toEqual([]); // 23:59 de 19/12
+      expect(situacoesDoMarketing(lido(cedo()), new Date('2026-12-20T11:59:00.000Z'), new Set())).toEqual([]);
+      const [s] = situacoesDoMarketing(lido(cedo()), as9('2026-12-20'), new Set());
+      expect(s.detalhe).toBe(
+        'O plano de conteúdo acaba no domingo, 27/12, e não há o próximo pedido no Liame. Depois disso, nada fica programado. ' +
+          'Para os posts seguintes saírem a tempo, decida até terça, 22/12. Peça o próximo plano no Liame.',
+      );
+      expect(s.dados).toMatchObject({ ultimoDia: '2026-12-27', decidirAte: '2026-12-22' });
+    });
+
+    it('o dia é o da loja: em Noronha já é 20/12 quando em São Paulo ainda é 19/12; o aviso sai às 9h de lá', () => {
+      const noronha = cedo({}, 'plano-acabando:p1', 'America/Noronha');
+      expect(cedoParaOAvisoDoPlano(noronha.aviso, new Date('2026-12-20T02:30:00.000Z'), 'America/Noronha')).toBe(false);
+      expect(cedoParaOAvisoDoPlano(noronha.aviso, new Date('2026-12-20T02:30:00.000Z'), 'America/Sao_Paulo')).toBe(true);
+      expect(situacoesDoMarketing(lido(noronha), new Date('2026-12-20T11:00:00.000Z'), new Set())).toHaveLength(1);
+    });
+
+    it('o dia de decidir que chega antes dos 7 dias manda; o que já passou não entra na mensagem; o ilegível é ignorado', () => {
+      expect(situacoesDoMarketing(lido(cedo({ decidir_ate: '2026-12-17' })), as9('2026-12-16'), new Set())).toEqual([]);
+      expect(situacoesDoMarketing(lido(cedo({ decidir_ate: '2026-12-17' })), as9('2026-12-17'), new Set())).toHaveLength(1);
+      expect(situacoesDoMarketing(lido(cedo()), as9('2026-12-22'), new Set())[0].detalhe).toContain('decida até terça, 22/12');
+      expect(situacoesDoMarketing(lido(cedo()), as9('2026-12-23'), new Set())[0].detalhe).not.toContain('decida até');
+      for (const torto of ['2026-02-30', '22/12/2026', 20261222, null]) {
+        const [s] = situacoesDoMarketing(lido(cedo({ decidir_ate: torto })), as9('2026-12-20'), new Set());
+        expect(s.detalhe).not.toContain('decida até');
+        expect(s.dados).not.toHaveProperty('decidirAte');
+      }
+    });
+
+    it('a volta do caso (o próximo pedido recusado ou que falhou) não espera os 7 dias, só as 9h; o já aberto segue', () => {
+      const volta = cedo({ desde: '2026-12-15T18:00:00.000Z' }, 'plano-acabando:p1:1');
+      expect(ehVoltaDoPlano('plano-acabando:p1:1')).toBe(true);
+      expect(ehVoltaDoPlano('plano-acabando:3f2b6c1e-8d55-4a1b-9c3e-0123456789ab')).toBe(false);
+      expect(situacoesDoMarketing(lido(volta), as9('2026-12-15'), new Set())).toHaveLength(1);
+      expect(situacoesDoMarketing(lido(volta), new Date('2026-12-16T05:00:00.000Z'), new Set())).toEqual([]);
+      expect(situacoesDoMarketing(lido(cedo()), as9('2026-12-13'), new Set(), new Set([`${T}|${CHAVE}`]))).toHaveLength(1);
+    });
+
+    it('o segurado que o Liame fecha (pediram o próximo plano antes) não vira aviso nem "Resolvido"', () => {
+      expect(situacoesDoMarketingNaVolta([], lido(), as9('2026-12-16'), new Set())).toEqual([]);
+    });
+
+    it('na conversa do Mister, o dia de decidir vai escrito ao lado do último dia', () => {
+      const bloco = blocosParaAIa({ avisos: { itens: [cedo().aviso] } }, true).blocos as any;
+      expect(bloco.avisos[0]).toMatchObject({ ultimoDia: 'domingo, 27/12', decidirAte: 'terça, 22/12' });
+    });
+  });
+
+  it('o catálogo diz os dias e a hora pelas constantes', () => {
     const d = TIPOS_DE_AVISO.find((t) => t.tipo === 'marketing_plano_acabando')!.descricao;
-    expect(d).not.toMatch(/\d+ dias?\b/);
+    expect(d.match(/\d+ dias?\b/g)).toEqual([`${DIAS_DO_AVISO_DO_PLANO} dias`]);
     expect(d).toContain(`a partir das ${HORA_DO_AVISO_DO_PLANO}:00 da loja`);
   });
 

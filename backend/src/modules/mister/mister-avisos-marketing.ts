@@ -1,8 +1,8 @@
-import { FUSO_OPERACAO } from '../../common/data';
+import { dataNoFusoDaLoja, FUSO_OPERACAO, somarDias } from '../../common/data';
 import { fusoValido } from '../../common/relogio-no-fuso';
 import { linkDoLiame } from '../integracao-api/marketing-resumo.regras';
-import { HORA_DO_AVISO_DO_PLANO, ehAvisoDoMarketing, type Situacao, type TipoDeAviso } from './mister-avisos.regras';
-import { DIAS_DO_RESUMO_VELHO, haQuanto, noDiaDoPlano, quando, ultimoDiaDoPlano } from './mister-marketing';
+import { DIAS_DO_AVISO_DO_PLANO, HORA_DO_AVISO_DO_PLANO, ehAvisoDoMarketing, type Situacao, type TipoDeAviso } from './mister-avisos.regras';
+import { DIAS_DO_RESUMO_VELHO, diaDaDecisao, diaDoPlano, haQuanto, noDiaDoPlano, quando, ultimoDiaDoPlano } from './mister-marketing';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -23,7 +23,10 @@ import { DIAS_DO_RESUMO_VELHO, haQuanto, noDiaDoPlano, quando, ultimoDiaDoPlano 
 //  • O plano acabando (AG0, B4 do plano dos agentes da DMS): o `prazo` que o Liame manda é o INSTANTE em que o plano acaba — a
 //    meia-noite que abre o dia seguinte ao último. A mensagem diz o ÚLTIMO dia ("acaba no domingo, 27/12"), no fuso da loja; o
 //    aviso só abre a partir das 9h da loja (`HORA_DO_AVISO_DO_PLANO`) — o Liame o abre à meia-noite; e o que o Liame fecha depois
-//    do fim (o plano acabou sem o próximo) fecha calado: nada se resolveu. Quantos dias antes avisar é do Liame: nenhum número aqui.
+//    do fim (o plano acabou sem o próximo) fecha calado: nada se resolveu.
+//    AG3 (D-AG-19): o Liame manda cedo (14 dias antes), com o `decidir_ate` — o dia até quando pedir o próximo sem perder a folga das
+//    peças. O Mister segura até 7 dias antes do último dia (`DIAS_DO_AVISO_DO_PLANO`); se o dia de decidir chegar antes disso, vale
+//    ele. A volta do caso (o próximo pedido foi recusado ou falhou) não espera os 7 dias: a pessoa já estava cuidando disso.
 //    Se o próximo plano é pedido e depois recusado ou falha, o Liame manda o aviso de novo com uma referência nova (B5): um
 //    episódio novo, uma mensagem nova.
 
@@ -104,6 +107,25 @@ export function antesDaHoraDoAvisoDoPlano(agora: Date, fuso?: string | null): bo
   return hora < HORA_DO_AVISO_DO_PLANO;
 }
 
+/**
+ * AG3 (D-AG-19): ainda é cedo para avisar do plano acabando? O Liame manda 14 dias antes; o Mister começa 7 dias antes do ÚLTIMO dia,
+ * ou no dia de decidir, o que vier primeiro (dias do calendário da loja). Sem prazo legível, não é cedo: avisa, como antes.
+ */
+export function cedoParaOAvisoDoPlano(aviso: Record<string, unknown> | null | undefined, agora: Date, fuso?: string | null): boolean {
+  const prazo = instante((aviso as any)?.prazo);
+  if (!prazo) return false;
+  const seteAntes = somarDias(ultimoDiaDoPlano(prazo, fuso), -DIAS_DO_AVISO_DO_PLANO);
+  const decidir = diaDaDecisao((aviso as any)?.decidir_ate);
+  const comeca = decidir && decidir < seteAntes ? decidir : seteAntes;
+  return dataNoFusoDaLoja(agora, fusoDaLoja(fuso)) < comeca;
+}
+
+/**
+ * A volta do caso (B5): o próximo plano foi pedido e depois recusado, cancelado ou falhou. O Liame manda a mesma chave com o número
+ * do episódio no fim (`plano-acabando:<id>:1`, `:2`…); o primeiro aviso vai sem número.
+ */
+export const ehVoltaDoPlano = (referencia: string): boolean => /:\d{1,6}$/.test(referencia);
+
 /** B4: o plano já acabou (o `prazo` do aviso guardado passou)? Sem prazo legível, não. */
 function planoJaAcabou(dados: Record<string, unknown> | null | undefined, agora: Date): boolean {
   const prazo = instante((dados as any)?.prazo);
@@ -119,8 +141,11 @@ const PUBLICACAO: Record<string, string> = {
   video: 'Um vídeo aprovado não saiu',
 };
 
-/** O aviso aberto do Liame → a situação do Mister (null: tipo que este Regem não conhece ou sem a data). */
-export function situacaoDoAvisoDoLiame(a: AvisoAbertoDoLiame): Situacao | null {
+/**
+ * O aviso aberto do Liame → a situação do Mister (null: tipo que este Regem não conhece ou sem a data). `agora`: com ele, o dia de
+ * decidir que já passou não entra na mensagem.
+ */
+export function situacaoDoAvisoDoLiame(a: AvisoAbertoDoLiame, agora?: Date): Situacao | null {
   const v = a.aviso ?? {};
   const tipoDoLiame = String((v as any).tipo ?? '');
   const tipo = TIPO_DO_AVISO_DO_LIAME[tipoDoLiame];
@@ -138,6 +163,7 @@ export function situacaoDoAvisoDoLiame(a: AvisoAbertoDoLiame): Situacao | null {
   let titulo: string;
   let detalhe: string;
   let ultimoDia: string | null = null;
+  let decidirAte: string | null = null;
   switch (tipo) {
     case 'marketing_conta_desconectada': {
       const curta = (conta && CONTA_CURTA[conta]) ?? 'conta do Instagram ou da Meta';
@@ -164,8 +190,11 @@ export function situacaoDoAvisoDoLiame(a: AvisoAbertoDoLiame): Situacao | null {
       // B4: o ÚLTIMO dia do plano (o prazo é a meia-noite seguinte a ele), sem a hora — "acaba às 00:00 do dia 28" lia-se como
       // "acaba no dia 28", um dia depois do certo.
       ultimoDia = prazo ? ultimoDiaDoPlano(prazo, a.fuso) : null;
+      // AG3 (D-AG-19): o segundo prazo, o de decidir — só enquanto dá tempo (o dia que o Liame mandou, nunca contado aqui).
+      decidirAte = diaDaDecisao((v as any).decidir_ate);
+      const aTempo = decidirAte && (!agora || dataNoFusoDaLoja(agora, fusoDaLoja(a.fuso)) <= decidirAte) ? ` Para os posts seguintes saírem a tempo, decida até ${diaDoPlano(decidirAte)}.` : '';
       titulo = `${a.loja} · marketing: o plano de conteúdo acaba sem o próximo`;
-      detalhe = `O plano de conteúdo acaba ${ultimoDia ? `${noDiaDoPlano(ultimoDia)},` : 'nos próximos dias'} e não há o próximo pedido no Liame. Depois disso, nada fica programado. Peça o próximo plano ${noLiame}.`;
+      detalhe = `O plano de conteúdo acaba ${ultimoDia ? `${noDiaDoPlano(ultimoDia)},` : 'nos próximos dias'} e não há o próximo pedido no Liame. Depois disso, nada fica programado.${aTempo} Peça o próximo plano ${noLiame}.`;
     }
   }
   return {
@@ -183,6 +212,7 @@ export function situacaoDoAvisoDoLiame(a: AvisoAbertoDoLiame): Situacao | null {
       desde: desde.toISOString(),
       ...(prazo ? { prazo: prazo.toISOString() } : {}),
       ...(ultimoDia ? { ultimoDia } : {}),
+      ...(decidirAte ? { decidirAte } : {}),
       ...(conta ? { conta } : {}),
       ...(formato ? { formato } : {}),
       ...(tentativas !== null ? { tentativas } : {}),
@@ -215,7 +245,8 @@ export function situacaoDoLiameParou(l: LojaLiberadaDoMarketing, agora: Date): S
 /**
  * As situações do marketing de agora: os avisos abertos do Liame (menos as referências que o Liame já fechou — `empresa|chave`)
  * e o "parou" de cada loja liberada. As lojas que deixaram de valer não entram aqui (a volta fecha o aviso delas calado).
- * B4: o plano acabando que ainda NÃO está aberto no Mister (`abertasNoMister`, `empresa|chave`) espera as 9h da loja; o já aberto
+ * B4: o plano acabando que ainda NÃO está aberto no Mister (`abertasNoMister`, `empresa|chave`) espera as 9h da loja e, na AG3, os
+ * 7 dias antes do fim; o já aberto
  * segue — senão, de madrugada, ele sumiria daqui e a volta o fecharia com um "Resolvido" falso. Depois do fim (o prazo passou),
  * nenhum entra: o "vai acabar" que o Liame ainda manda atrasado não abre com um dia que já passou, e o aberto a volta fecha calado.
  */
@@ -227,11 +258,14 @@ export function situacoesDoMarketing(
 ): Situacao[] {
   const fora: Situacao[] = [];
   for (const a of lido.avisos) {
-    const s = situacaoDoAvisoDoLiame(a);
+    const s = situacaoDoAvisoDoLiame(a, agora);
     if (!s || jaFechadasPeloLiame.has(`${s.tenantId}|${s.chave}`)) continue;
     if (s.tipo === 'marketing_plano_acabando') {
       if (planoJaAcabou(s.dados, agora)) continue;
-      if (!abertasNoMister.has(`${s.tenantId}|${s.chave}`) && antesDaHoraDoAvisoDoPlano(agora, a.fuso)) continue;
+      if (!abertasNoMister.has(`${s.tenantId}|${s.chave}`)) {
+        if (antesDaHoraDoAvisoDoPlano(agora, a.fuso)) continue;
+        if (!ehVoltaDoPlano(a.referencia) && cedoParaOAvisoDoPlano(a.aviso, agora, a.fuso)) continue;
+      }
     }
     fora.push(s);
   }

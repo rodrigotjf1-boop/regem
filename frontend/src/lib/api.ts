@@ -551,7 +551,8 @@ async function req(path: string, options: RequestInit = {}) {
     // Erro de REDE (offline, DNS, CORS) — distinto de erro de API (status 0).
     throw new ApiError({ status: 0, code: 'NETWORK', message: 'Sem conexão com o servidor. Verifique a internet.' });
   }
-  if (res.status === 401) {
+  // Na entrada, 401 é a senha errada, não uma sessão que acabou: a tela diz o motivo do servidor (ERR-1836).
+  if (res.status === 401 && path !== '/auth/login') {
     sessaoExpirou();
     throw new ApiError({ status: 401, code: 'AUTH_UNAUTHENTICATED', message: 'Sessão expirada. Entre novamente.' });
   }
@@ -913,10 +914,11 @@ export const api = {
   workspaceLocal: () => req('/publico/workspace/local'),
   // Aceita e-mail (gestão) ou usuário/apelido (quem não tem e-mail). O backend
   // decide pelo formato; `tenantId` escopa o apelido no workspace da empresa.
-  login: (identificador: string, senha: string, tenantId?: string) =>
+  // `novaSenha` só no primeiro acesso com a senha provisória (403 `SENHA_PROVISORIA`): cria a senha e entra na mesma chamada.
+  login: (identificador: string, senha: string, tenantId?: string, novaSenha?: string) =>
     req('/auth/login', {
       method: 'POST',
-      body: JSON.stringify({ identificador, senha, ...(tenantId ? { tenantId } : {}) }),
+      body: JSON.stringify({ identificador, senha, ...(tenantId ? { tenantId } : {}), ...(novaSenha ? { novaSenha } : {}) }),
     }),
   pinLogin: (unidadeId: string, pin: string) =>
     req('/auth/pin', {
@@ -3223,7 +3225,7 @@ export const api = {
   etiquetas: () => req('/etiquetas'),
   turnos: () => req('/turnos'),
   colaboradores: () => req('/colaboradores'),
-  definirSenhaColaborador: (id: string, body: { email?: string; senha: string }) =>
+  definirSenhaColaborador: (id: string, body: { email?: string; senha?: string; gerar?: boolean }) =>
     req(`/colaboradores/${id}/senha`, { method: 'POST', body: JSON.stringify(body) }),
   // Os dados pessoais (mig 576; só na nuvem, só o presidente e o gerente): CPF (só os dígitos), sexo e nascimento, e o sinal
   // da escala que vem deles. O PUT leva só os campos que mudaram (ausente mantém; null apaga).

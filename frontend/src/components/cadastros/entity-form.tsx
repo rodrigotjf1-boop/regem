@@ -40,6 +40,8 @@ export type FieldDef = {
    * As opções do select na EDIÇÃO, pela linha (ex.: o vínculo "Diarista" só aparece para quem já é). Ausente = `options`.
    */
   optionsFromRow?: (row: Record<string, unknown>) => Opt[];
+  /** Se o campo é obrigatório na EDIÇÃO, pela linha (ex.: o usuário, só de quem já entra por ele). Ausente = `required`. */
+  requiredFromRow?: (row: Record<string, unknown>) => boolean;
   /** A nota embaixo do campo (cada parte um parágrafo; o título em negrito). O campo aponta para ela (`aria-describedby`). */
   ajuda?: { titulo?: string; texto: string }[];
 };
@@ -259,6 +261,7 @@ export function EntityForm({
                 if (msg) setErroCampo((x) => ({ ...x, [f.name]: msg }));
               }}
               aria-invalid={erroCampo[f.name] ? 'true' : undefined}
+              aria-describedby={f.ajuda?.length ? `${f.name}-ajuda` : undefined}
               className={erroCampo[f.name] ? 'border-destructive' : undefined}
               placeholder={f.placeholder}
               required={f.required}
