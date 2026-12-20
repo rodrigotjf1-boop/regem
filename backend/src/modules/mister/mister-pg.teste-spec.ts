@@ -115,6 +115,8 @@ import { PRECOS_LIDOS_EM, custoEstimadoUsd } from '../ia/ia.regras';
 import { FalhaDoEnvioDoMister, MisterNumeroService } from './mister-numero.service';
 import { MisterQrService } from './mister-qr.service';
 import { assinaturaDaInstancia, assinaturaDoMister } from '../../common/segredo-robo';
+import { TEXTOS_DA_APROVACAO } from './mister-aprovacao';
+import { MisterAprovacaoService } from './mister-aprovacao.service';
 import { MisterVinculoService, TEXTOS_DA_SENHA } from './mister-vinculo.service';
 import * as regras from './mister.regras';
 import { TEXTOS, idDoBotaoDaEmpresa } from './mister.regras';
@@ -591,7 +593,7 @@ export function testesDoMisterComPostgres(): void {
         if (!(await q(`select to_regclass($1) is not null as tem`, [tabela]))[0].tem) faltando.push(...arqs);
       for (let i = 0; i < 2; i++)
         for (const arq of [...(i ? [] : faltando), '415_ia_por_empresa.sql', '417_mister_numero_e_entrada.sql', '418_mister_perguntas.sql', '419_mister_avisos.sql', '420_mister_relatorios.sql', '424_mister_avaliacao.sql', '428_mister_proposta.sql', '432_mister_melhoria_decisao.sql', '433_mister_proposta_link.sql', '372_pedido_estorno.sql', '434_mister_analise.sql', '435_mister_instrucao_troca.sql', '436_mister_numero_provedor.sql', '437_mister_numero_qr.sql', '439_mister_documento.sql', '440_mister_conversa_config.sql', '441_mister_nota.sql', '443_mister_link_publico.sql', '444_mister_recado.sql', '445_whatsapp_gasto.sql', '446_mister_aviso_valores.sql', '447_mister_jeito.sql', '448_whatsapp_gasto_fonte.sql', '449_mister_memoria.sql', '451_whatsapp_gasto_modelos_erro.sql', '452_mister_vigia.sql', '462_mister_resumo_em_arquivo.sql', '468_mister_desligamento.sql', '472_mister_regra.sql', '473_sessao_corte.sql', '475_mister_lista_compra.sql', '476_mister_sessao_pin.sql', '414_vigia_incidente.sql', '478_mister_padrao.sql', '484_mister_aparelho.sql', '490_mister_analises.sql', '491_mister_padrao_descarte.sql', '492_mister_dado_informado.sql', '493_mister_voz_com_emocao.sql', '495_mister_lista_lida.sql', '496_mister_boletim_do_ramo.sql', '498_mister_linha_amanha.sql', '499_banco_e_repasses.sql', '526_banco_retificacao.sql', '528_banco_saldo_instante_e_correcao.sql', '501_mister_ligar_pela_ia.sql', '502_mister_ia_forte_nas_tarefas.sql', '503_mister_modelos_de_compra.sql', '506_mister_respostas_escritas.sql', '507_mister_pin_falado.sql', '508_mister_aprendizado.sql', '509_mister_imagem_na_conversa.sql', '516_mister_senha_do_codigo.sql', '518_mister_documento_codigo_unico.sql', '558_mister_marketing_ajustes.sql', '123_distribuicao_auth.sql',
-          '195_campanhas.sql', '198_campanha_instancia_tipo.sql', '226_campanha_marketing.sql', '227_whatsapp_template.sql', '228_campanha_ab_cliques.sql', '477_campanha_premio_surpresa.sql', '480_campanha_hora_habitual.sql', '574_mister_cache_e_citacao.sql', '592_mister_diario.sql', '595_mister_para_voce.sql'])
+          '195_campanhas.sql', '198_campanha_instancia_tipo.sql', '226_campanha_marketing.sql', '227_whatsapp_template.sql', '228_campanha_ab_cliques.sql', '477_campanha_premio_surpresa.sql', '480_campanha_hora_habitual.sql', '574_mister_cache_e_citacao.sql', '592_mister_diario.sql', '576_colaborador_dados_pessoais.sql', '595_mister_para_voce.sql', '598_mister_pin_de_aprovacao.sql'])
           await repetirNaCorridaDeCatalogo(async () => {
             const c = await pool.connect();
             try {
@@ -6085,6 +6087,7 @@ export function testesDoMisterComPostgres(): void {
       const relatoriosPv = new MisterRelatoriosConfigService(db, auditoria);
       const paraVoce = new MisterParaVoceService(db, ferramentas, preferencia, avisosPv, avisosConfig, relatoriosPv, links, entrada, numero, auditoria, new IaEmpresaService(db));
       const guardados = new MisterGuardadosService(db, ferramentas, paraVoce, avisosPv, numero, travas, preferencia, propostas, entrada);
+      const aprovacao = new MisterAprovacaoService(db, vinculo, auditoria);
       const ana = () => usuario('ana');
       const carlos = () => usuario('carlos', A, 'gerente');
       const hm = (min: number) => horaNoFuso(new Date(Date.now() + min * 60_000));
@@ -6101,7 +6104,7 @@ export function testesDoMisterComPostgres(): void {
         try {
           await c.query('begin');
           await c.query(`set local session_replication_role = replica`);
-          for (const t of ['mister_decisao', 'mister_diario', 'mister_sinal', 'mister_calado', 'mister_preferencia']) await c.query(`delete from ${t} where tenant_id = any($1::uuid[])`, [[A, B]]);
+          for (const t of ['mister_decisao', 'mister_diario', 'mister_sinal', 'mister_calado', 'mister_preferencia', 'mister_aprovacao']) await c.query(`delete from ${t} where tenant_id = any($1::uuid[])`, [[A, B]]);
           await c.query('commit');
         } catch (e) {
           await c.query('rollback').catch(() => {});
@@ -6112,9 +6115,16 @@ export function testesDoMisterComPostgres(): void {
         await q(`delete from atendimento_chamado where tenant_id = any($1::uuid[]) and mensagem like 'Aviso do Mister:%'`, [[A, B]]);
       };
       let telAna = '';
+      // A frase secreta do PIN de aprovação é guardada cifrada: o bloco roda com uma chave dos segredos só dele.
+      const segredosDeAntes = process.env.SEGREDOS_CHAVE;
       beforeAll(() => {
+        process.env.SEGREDOS_CHAVE = Buffer.alloc(32, 5).toString('base64');
         travas.onModuleInit();
         guardados.onModuleInit();
+      });
+      afterAll(() => {
+        if (segredosDeAntes === undefined) delete process.env.SEGREDOS_CHAVE;
+        else process.env.SEGREDOS_CHAVE = segredosDeAntes;
       });
       beforeEach(async () => {
         await zerar();
@@ -6436,6 +6446,8 @@ export function testesDoMisterComPostgres(): void {
 
       it('o PIN pela tela: só o pedido desta pessoa, só o que ela viu, com a mesma conta de erros; e a trilha diz "tela"', async () => {
         await q(`update colaborador set pin_hash = $2 where id = $1`, [pessoa.ana, bcrypt.hashSync('2580', 4)]);
+        // Pela tela, só o PIN de aprovação (D-AG-63).
+        await aprovacao.salvar(ana(), { senha: SENHA_DE_TESTE, pin: '739164', frase: 'casa amarela da vó' });
         await ligar('carlos', telefone(), A, 'gerente');
         const p = (await links.gravarDaConversa(A, null, randomUUID(), 'fazer_no_regem', 'pin', { colaboradorId: pessoa.ana, nivel: 'presidente', rota: 'DELETE /api/v1/setores/{id}', frase: 'setor: remover' }, 15))!;
         await links.enviarLink(p.id, pessoa.ana, telAna, 'link');
@@ -6446,23 +6458,24 @@ export function testesDoMisterComPostgres(): void {
         // O gerente não vê nem abre o pedido dela.
         expect((await paraVoce.daTela(carlos(), {})).itens.map((i) => i.id)).not.toContain(id);
         await expect(paraVoce.verComPin(carlos(), id)).rejects.toThrow(NotFoundException);
-        await expect(paraVoce.autorizarComPin(carlos(), id, { versao: 'x', pin: '2580' })).rejects.toThrow(NotFoundException);
+        await expect(paraVoce.autorizarComPin(carlos(), id, { versao: 'x', pin: '739164' })).rejects.toThrow(NotFoundException);
         const v = await paraVoce.verComPin(ana(), id);
         expect(v).toMatchObject({ estado: 'proposta', versao: expect.stringMatching(/^[0-9a-f]{24}$/) });
         // Sem a versão do que viu (ou com outra), o PIN nem é conferido.
         auditados.length = 0;
-        await expect(paraVoce.autorizarComPin(ana(), id, { versao: 'outra', pin: '2580' })).rejects.toThrow('O pedido mudou desde que você abriu');
-        await expect(paraVoce.autorizarComPin(ana(), id, { versao: v.versao, pin: '25' })).rejects.toThrow(BadRequestException);
+        await expect(paraVoce.autorizarComPin(ana(), id, { versao: 'outra', pin: '739164' })).rejects.toThrow('O pedido mudou desde que você abriu');
+        // O PIN do dia a dia não é conferido na tela: nem conta como erro.
+        expect(await paraVoce.autorizarComPin(ana(), id, { versao: v.versao, pin: '2580' })).toMatchObject({ estado: 'proposta', erro: TEXTOS_DA_APROVACAO.digite });
         expect(auditados).toEqual([]);
         numero.pedidos.length = 0;
-        const errado = await paraVoce.autorizarComPin(ana(), id, { versao: v.versao, pin: '1111' });
+        const errado = await paraVoce.autorizarComPin(ana(), id, { versao: v.versao, pin: '111122' });
         expect(errado).toMatchObject({ estado: 'proposta', erro: TEXTOS_DO_LINK.pinErrado(4) });
         expect(auditados.map((a) => [a.acao, a.atorId, a.origem])).toEqual([['mister_proposta_pin_errado', pessoa.ana, 'tela']]);
         // O mesmo pedido mudou depois de visto (a emissão nova): a versão antiga não vale mais.
         await q(`update mister_proposta set parametros = parametros || '{"frase":"setor: remover o outro"}'::jsonb where id = $1`, [p.id]);
-        await expect(paraVoce.autorizarComPin(ana(), id, { versao: v.versao, pin: '2580' })).rejects.toThrow(ConflictException);
+        await expect(paraVoce.autorizarComPin(ana(), id, { versao: v.versao, pin: '739164' })).rejects.toThrow(ConflictException);
         const nova = await paraVoce.verComPin(ana(), id);
-        const certo = await paraVoce.autorizarComPin(ana(), id, { versao: nova.versao, pin: '2580' });
+        const certo = await paraVoce.autorizarComPin(ana(), id, { versao: nova.versao, pin: '739164' });
         expect(['fazendo', 'feito', 'naodeu']).toContain(certo.estado);
         expect(await sinais('ana')).toEqual([{ sinal: 'aceitou', onde: 'tela', assunto: 'pin', ref: p.id }]);
         await esperarFechar(p.id);
@@ -6473,6 +6486,119 @@ export function testesDoMisterComPostgres(): void {
         await links.enviarLink(p2.id, pessoa.ana, telAna, 'link');
         expect(await paraVoce.recusarComPin(ana(), `proposta:${p2.id}`)).toMatchObject({ estado: 'recusou' });
         expect((await paraVoce.daTela(ana(), {})).itens.map((i) => i.id)).not.toContain(`proposta:${p2.id}`);
+      });
+
+      it('D-AG-63: o PIN de aprovação — criar com a senha, o que é recusado, a frase só na hora de confirmar, o do dia a dia deixa de valer, a voz e o aviso aos presidentes', async () => {
+        const PIN = '739164';
+        const FRASE = 'casa amarela da vó';
+        await q(`update colaborador set pin_hash = $2 where id = $1`, [pessoa.ana, bcrypt.hashSync('2580', 4)]);
+        await q(`insert into colaborador_dados_pessoais (colaborador_id, tenant_id, data_nascimento) values ($1, $2, '1990-03-12') on conflict (colaborador_id) do update set data_nascimento = excluded.data_nascimento`, [pessoa.ana, A]);
+        const guardada = async (nome = 'ana') => (await q(`select pin_hash, frase from mister_aprovacao where colaborador_id = $1`, [pessoa[nome]]))[0] ?? null;
+        const recusa = async (dto: any, texto: string | RegExp, quem = ana()) => {
+          await expect(aprovacao.salvar(quem, dto)).rejects.toThrow(texto);
+          expect(await guardada()).toBeNull();
+        };
+        const certo = { senha: SENHA_DE_TESTE, pin: PIN, frase: FRASE };
+        expect(await aprovacao.meu(ana())).toEqual({ disponivel: true, criadoEm: null, trocadoEm: null });
+        // O formato e a frase são conferidos antes da senha (não dizem nada da pessoa); a senha, antes do que diria.
+        auditados.length = 0;
+        await recusa(null, TEXTOS_DA_APROVACAO.faltaSenha);
+        await recusa({ ...certo, pin: '73916' }, TEXTOS_DA_APROVACAO.formato);
+        await recusa({ ...certo, pin: 739164 }, TEXTOS_DA_APROVACAO.formato);
+        await recusa({ ...certo, frase: 'casa' }, TEXTOS_DA_APROVACAO.fraseCurta);
+        expect(auditados).toEqual([]);
+        await recusa({ senha: 'errada', pin: '120390', frase: FRASE }, /^Senha errada\. Restam 4 tentativas/);
+        expect(auditados.map((a) => [a.acao, a.detalhe])).toEqual([['mister_whatsapp_senha_errada', { erros: 1, para: 'pin_de_aprovacao' }]]);
+        for (const facil of ['123456', '120390']) await recusa({ ...certo, pin: facil }, TEXTOS_DA_APROVACAO.facil);
+        await q(`update colaborador set pin_hash = $2 where id = $1`, [pessoa.ana, bcrypt.hashSync(PIN, 4)]);
+        await recusa(certo, TEXTOS_DA_APROVACAO.igualAoDoDia);
+        await q(`update colaborador set pin_hash = $2 where id = $1`, [pessoa.ana, bcrypt.hashSync('2580', 4)]);
+        await recusa(certo, 'Só gerente ou presidente', usuario('edu', A, 'execucao'));
+        const segredos = process.env.SEGREDOS_CHAVE;
+        delete process.env.SEGREDOS_CHAVE;
+        try {
+          expect((await aprovacao.meu(ana())).disponivel).toBe(false);
+          await recusa(certo, TEXTOS_DA_APROVACAO.semChave);
+        } finally {
+          if (segredos !== undefined) process.env.SEGREDOS_CHAVE = segredos;
+        }
+
+        // Antes de criar: pelo link, o do dia a dia; pela tela, nenhum — e a recusa não gasta a tentativa.
+        const pedir = async () => {
+          const p = (await links.gravarDaConversa(A, null, randomUUID(), 'fazer_no_regem', 'pin', { colaboradorId: pessoa.ana, nivel: 'presidente', rota: 'DELETE /api/v1/setores/{id}', frase: 'setor: remover' }, 15))!;
+          const url = await links.enviarLink(p.id, pessoa.ana, telAna, 'link');
+          return { id: p.id, c: /\/m\/([A-Za-z0-9_-]{32})$/.exec(String(url))![1], erros: async () => (await q(`select pin_erros from mister_proposta where id = $1`, [p.id]))[0].pin_erros };
+        };
+        const p1 = await pedir();
+        const tela1 = `proposta:${p1.id}`;
+        expect((await links.verPeloLink(p1.c)).pin).toEqual({ tipo: 'dia_a_dia', frase: null });
+        const vista = await paraVoce.verComPin(ana(), tela1);
+        expect(vista.pin).toEqual({ tipo: 'criar', frase: null });
+        await expect(paraVoce.autorizarComPin(ana(), tela1, { versao: vista.versao, pin: '2580' })).rejects.toThrow(TEXTOS_DA_APROVACAO.crieAntes);
+        expect(await p1.erros()).toBe(0);
+
+        // Criou: só o resumo e a frase cifrada; a auditoria diz que criou, sem o PIN nem a frase.
+        auditados.length = 0;
+        const meu = await aprovacao.salvar(ana(), { ...certo, frase: `  ${FRASE}  ` });
+        expect(meu).toEqual({ disponivel: true, criadoEm: expect.stringMatching(/^\d{4}-/), trocadoEm: meu.criadoEm });
+        const l = await guardada();
+        expect([l.pin_hash.startsWith('$2'), l.frase.startsWith('v1:'), JSON.stringify(l).includes(PIN), JSON.stringify(l).includes('amarela')]).toEqual([true, true, false, false]);
+        expect(auditados.map((a) => [a.acao, a.atorId, a.detalhe])).toEqual([['mister_pin_aprovacao_criado', pessoa.ana, {}]]);
+        // É só dela: o gerente da mesma empresa e a presidente da outra continuam sem.
+        expect((await aprovacao.meu(carlos())).criadoEm).toBeNull();
+        expect((await aprovacao.meu(usuario('anaB', B))).criadoEm).toBeNull();
+
+        // O pedido que já estava aberto passa a mostrar a frase e a aceitar só o de aprovação.
+        expect((await links.verPeloLink(p1.c)).pin).toEqual({ tipo: 'aprovacao', frase: FRASE });
+        expect((await paraVoce.verComPin(ana(), tela1)).pin).toEqual({ tipo: 'aprovacao', frase: FRASE });
+        expect(await links.autorizarPeloLink(p1.c, '2580')).toMatchObject({ estado: 'proposta', erro: TEXTOS_DA_APROVACAO.digite });
+        expect(await p1.erros()).toBe(0);
+        expect(await links.autorizarPeloLink(p1.c, '739165')).toMatchObject({ estado: 'proposta', erro: TEXTOS_DO_LINK.pinErrado(4), pin: { tipo: 'aprovacao', frase: FRASE } });
+        // A frase não abre (a chave dos segredos é outra): a página diz que é o de aprovação, sem frase — nunca volta ao do dia a dia.
+        process.env.SEGREDOS_CHAVE = Buffer.alloc(32, 9).toString('base64');
+        try {
+          expect((await links.verPeloLink(p1.c)).pin).toEqual({ tipo: 'aprovacao', frase: null });
+        } finally {
+          if (segredos === undefined) delete process.env.SEGREDOS_CHAVE;
+          else process.env.SEGREDOS_CHAVE = segredos;
+        }
+        const feito = await links.autorizarPeloLink(p1.c, PIN);
+        expect(['fazendo', 'feito', 'naodeu']).toContain(feito.estado);
+        expect(feito.pin).toBeNull();
+        await esperarFechar(p1.id);
+
+        // A voz: o do dia a dia não é nem conferido (e não gasta); o de aprovação autoriza.
+        const p2 = await pedir();
+        const [{ h }] = await q(`select link_hash as h from mister_proposta where id = $1`, [p2.id]);
+        expect(await links.autorizarPelaVoz(A, pessoa.ana, telAna, '2580', { id: p2.id, linkHash: h })).toEqual({ r: 'outro_tamanho' });
+        expect(await p2.erros()).toBe(0);
+        expect(await links.autorizarPelaVoz(A, pessoa.ana, telAna, PIN, { id: p2.id, linkHash: h })).toMatchObject({ r: 'feito' });
+        await esperarFechar(p2.id);
+
+        // O aviso: aos presidentes, uma vez por gravação, sem o PIN nem a frase; passa pela tela também.
+        numero.pedidos.length = 0;
+        await avisosPv.volta([A]);
+        await avisosPv.volta([A]);
+        const doPin = () => numero.enviadas.filter((m) => /PIN de aprovação de Ana/.test(m.texto));
+        expect(doPin()).toHaveLength(1);
+        expect(doPin()[0].texto).toContain('PIN de aprovação de Ana criado');
+        expect(JSON.stringify(numero.enviadas)).not.toMatch(/739164|amarela/);
+        await aprovacao.salvar(ana(), { senha: SENHA_DE_TESTE, pin: '84026173', frase: 'outra frase minha' });
+        expect(auditados.at(-1)).toMatchObject({ acao: 'mister_pin_aprovacao_trocado', detalhe: {} });
+        await avisosPv.volta([A]);
+        expect(doPin().map((m) => /criado|trocado/.exec(m.texto)![0])).toEqual(['criado', 'trocado']);
+        // Trocado: o velho não vale mais. E quem perdeu o acesso não autoriza nem com o certo.
+        const p3 = await pedir();
+        expect(await links.autorizarPeloLink(p3.c, PIN)).toMatchObject({ erro: TEXTOS_DO_LINK.pinErrado(4), pin: { frase: 'outra frase minha' } });
+        await q(`update colaborador set status = 'desligado' where id = $1`, [pessoa.ana]);
+        try {
+          await expect(aprovacao.meu(ana())).rejects.toThrow('Só gerente ou presidente');
+          await expect(links.autorizarPeloLink(p3.c, '84026173')).rejects.toThrow();
+          expect((await q(`select situacao from mister_proposta where id = $1`, [p3.id]))[0].situacao).toBe('proposta');
+        } finally {
+          await q(`update colaborador set status = 'ativo' where id = $1`, [pessoa.ana]);
+          await q(`delete from colaborador_dados_pessoais where colaborador_id = $1`, [pessoa.ana]);
+        }
       });
 
       it('PARAR AVISOS: tudo continua na tela, com a faixa; "Voltar a receber" é só do próprio vínculo e fica na auditoria', async () => {

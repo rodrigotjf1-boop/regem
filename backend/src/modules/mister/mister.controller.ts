@@ -1,4 +1,5 @@
 import { Body, Controller, Delete, Get, Param, Patch, Post, Query, UseGuards } from '@nestjs/common';
+import { Throttle } from '@nestjs/throttler';
 import { JwtAuthGuard } from '../../auth/jwt-auth.guard';
 import { RolesGuard } from '../../auth/roles.guard';
 import { Roles } from '../../auth/roles.decorator';
@@ -14,6 +15,7 @@ import { MisterRelatoriosConfigService } from './mister-relatorios-config.servic
 import { MisterAvisosHistoricoService } from './mister-avisos-historico.service';
 import { MisterConversaConfigService } from './mister-conversa-config.service';
 import { MisterMemoriaService } from './mister-memoria.service';
+import { MisterAprovacaoService } from './mister-aprovacao.service';
 import { MisterVinculoService } from './mister-vinculo.service';
 
 // O WHATSAPP DE QUEM ESTÁ LOGADO no Mister e a parte "Pessoas" (mig 417). Gerente e presidente, só na nuvem e só com o
@@ -29,7 +31,28 @@ export class MisterController {
     private readonly historico: MisterAvisosHistoricoService,
     private readonly conversa: MisterConversaConfigService,
     private readonly memoria: MisterMemoriaService,
+    private readonly aprovacao: MisterAprovacaoService,
   ) {}
+
+  /** O meu PIN só para aprovar (D-AG-63, mig 598): se existe e desde quando. Nunca o PIN nem a frase. */
+  @Get('pin-de-aprovacao')
+  @CloudOnly()
+  @Roles('presidente', 'gerente')
+  @RequireModulo('mister')
+  meuPinDeAprovacao(@CurrentUser() user: AuthUser) {
+    return this.aprovacao.meu(user);
+  }
+
+  /** Cria ou troca o meu PIN de aprovação. O corpo é `{ senha, pin, frase }`: a senha de acesso de quem está logado, conferida. */
+  @Patch('pin-de-aprovacao')
+  @Throttle({ default: { ttl: 60000, limit: 10 } })
+  @CloudOnly()
+  @Roles('presidente', 'gerente')
+  @RequireModulo('mister')
+  salvarPinDeAprovacao(@CurrentUser() user: AuthUser, @Body() dto: unknown) {
+    const d = (dto ?? {}) as { senha?: unknown; pin?: unknown; frase?: unknown };
+    return this.aprovacao.salvar(user, { senha: d.senha, pin: d.pin, frase: d.frase });
+  }
 
   /** A situação do meu WhatsApp no Mister e, se eu gerei um código que ainda vale, o código. */
   @Get('whatsapp')

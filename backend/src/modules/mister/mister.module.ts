@@ -17,6 +17,7 @@ import { MisterConversaConfigService } from './mister-conversa-config.service';
 import { MisterMemoriaService } from './mister-memoria.service';
 import { MisterNumeroService } from './mister-numero.service';
 import { MisterQrService } from './mister-qr.service';
+import { MisterAprovacaoService } from './mister-aprovacao.service';
 import { MisterVinculoService } from './mister-vinculo.service';
 import { MisterVinculoSegurancaService } from './mister-vinculo-seguranca.service';
 import { MisterTravasService } from './mister-travas.service';
@@ -69,6 +70,8 @@ import { MisterTelaService } from './mister-tela.service';
     MisterPreferenciaService,
     // A conversa na tela (mig 595): o que voltou para a tela no lugar do WhatsApp.
     MisterTelaService,
+    // O PIN só para aprovar e a frase secreta (D-AG-63, mig 598): criar e trocar, com a senha de acesso da pessoa.
+    MisterAprovacaoService,
   ],
   exports: [
     MisterPreferenciaService,

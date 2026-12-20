@@ -22,6 +22,11 @@
 > inclusive — a loja que só atualiza pelo ícone não tem nada disto. O que entrou DEPOIS do `.exe` 1.30.21 vem marcado
 > "**depois do `.exe` 1.30.21**" e NÃO está nele; o marcado "depois do `.exe` 1.30.20" (ou 1.30.19) está no 1.30.21.
 
+- **Mister: o PIN só para aprovar, com a frase secreta (20/12; mig 598, só nuvem) — depois do `.exe` 1.30.21; vale na nuvem com o
+  deploy do merge.** Presidente e gerente criam em Mister › Pessoas, com a senha de acesso, um PIN de 6 a 8 números que só serve para
+  autorizar pelo Mister. Antes de pedir o PIN, a página mostra a frase secreta da pessoa. Na tela do Regem só ele autoriza; no link do
+  WhatsApp, quem ainda não criou segue com o PIN do dia a dia. A migration é só da nuvem e a tabela nova entra na lista só-nuvem do
+  `sync-daemon.mjs`: **pede o `.zip` e o próximo `.exe`**.
 - **Mister › Para você: o que espera por cada pessoa, e quando ele pode falar com ela (20/12; mig 595, só nuvem) — depois do `.exe`
   1.30.21; vale na nuvem com o deploy do merge.** O Mister abre na parte nova, com o número também no Painel; o horário de ficar quieto,
   "Agora não" e "Não me mande isso" são de cada pessoa. **E a conversa com o Mister também na tela**, a mesma do WhatsApp, respondida

@@ -70,7 +70,7 @@ describe('o aviso de segurança: telefone ligado', () => {
   });
 
   it('a regra é fixa, para os presidentes, fora da lista de ajustes da loja e sempre com o texto fixo', () => {
-    expect(TIPOS_DE_SEGURANCA).toEqual(['telefone_ligado', 'acesso_encerrado']);
+    expect(TIPOS_DE_SEGURANCA).toEqual(['telefone_ligado', 'acesso_encerrado', 'pin_de_aprovacao']);
     expect(AVISOS_DE_SEGURANCA.telefone_ligado).toMatchObject({ ligado: true, destinos: ['presidente'] });
     expect(TIPOS_DE_AVISO.some((t) => (t.tipo as string) === 'telefone_ligado')).toBe(false);
     expect(ehAvisoDeSeguranca('telefone_ligado')).toBe(true);

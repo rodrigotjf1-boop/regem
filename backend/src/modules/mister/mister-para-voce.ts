@@ -174,6 +174,7 @@ export const OBRIGATORIOS_NA_TELA: ReadonlyArray<{ texto: string; aQualquerHora:
   { texto: 'O computador do Regem na loja parou de responder', aQualquerHora: true },
   { texto: 'Um celular novo foi ligado ao Mister', aQualquerHora: true },
   { texto: 'O acesso de alguém foi encerrado', aQualquerHora: false },
+  { texto: 'Alguém criou ou trocou o PIN de aprovação', aQualquerHora: false },
   { texto: 'O certificado digital está vencendo', aQualquerHora: false },
   { texto: 'O Mister ficou sem a IA', aQualquerHora: false },
 ];

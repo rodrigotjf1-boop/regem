@@ -940,6 +940,23 @@ export const GUIA_DE_USO: SecaoDoGuia[] = [
     notas: ['Só a própria pessoa liga o seu número, entrando com o usuário dela.', 'Mandar PARAR AVISOS no WhatsApp suspende os avisos; VOLTAR AVISOS volta. Com os avisos parados, o que é obrigatório aparece na tela do Regem.'],
   },
   {
+    id: 'mister-pin-de-aprovacao',
+    titulo: 'Criar ou trocar o meu PIN de aprovação',
+    caminho: ['Mister'],
+    rota: '/mister',
+    perm: null,
+    modulo: 'mister',
+    palavras: ['pin de aprovação', 'pin do mister', 'frase secreta', 'trocar o pin de aprovação', 'esqueci o pin de aprovação'],
+    passos: [
+      'Abra a parte "Pessoas" e, em "O seu PIN de aprovação", clique em "Criar o PIN de aprovação" (ou "Trocar").',
+      'Digite a sua senha de acesso, o PIN novo (de 6 a 8 números) duas vezes e a sua frase secreta.',
+      'Clique em "Salvar o PIN". Daí em diante, é só ele que autoriza pelo Mister; a frase aparece na página antes de você digitar.',
+    ],
+    botoes: ['Pessoas', 'O seu PIN de aprovação', 'Criar o PIN de aprovação', 'Trocar', 'Salvar o PIN'],
+    imagem: ['Mister, no menu', 'o cartão "O seu PIN de aprovação"'],
+    notas: ['Se a página pedir o PIN e a sua frase não aparecer, não digite.', 'O PIN do ponto e do caixa continua o mesmo: ele só deixa de valer para autorizar pelo Mister.'],
+  },
+  {
     id: 'mister-chave-de-ia',
     titulo: 'Colocar a chave de IA do Mister',
     caminho: ['Mister'],

@@ -3758,3 +3758,35 @@ regra de sempre. É a fase de conferir a escolha antes de ela valer (passo 4).
   `mister-decisao-casos.ts`, `mister-avaliacao.service.ts` (a rodada); na tela, `escolhas-da-ia.tsx`, `jeito.tsx` e
   `avaliacao-do-mister.tsx`. Testes: `mister-decisao.spec.ts`, as cenas "a IA decide, em teste" de `mister-pg.teste-spec.ts` e os
   roteiros `mister` e `mister-console`.
+
+### AG2 — o PIN só para aprovar e a frase secreta (D-AG-63; 20/12/2026; mig 598, só nuvem)
+
+O PIN do dia a dia é digitado no ponto, na cozinha e no caixa, na frente da equipe. Agora quem autoriza pelo Mister pode ter outro, que só
+serve para isso.
+
+- **Criar e trocar** ficam em Mister › Pessoas, no cartão "O seu PIN de aprovação": a senha de acesso da pessoa, o PIN de 6 a 8 números
+  duas vezes e a frase secreta. Só presidente e gerente, cada um o seu. A senha errada conta na trava da senha, como na de ligar o
+  WhatsApp.
+- **O que é recusado:** sequência, número repetido, pedaço repetido, a data de nascimento da pessoa e o PIN do dia a dia dela. Essas
+  respostas só vêm **depois** da senha certa, para o campo não servir de teste a quem não é a pessoa.
+- **A frase secreta** precisa de duas palavras ou mais, até 60 letras, sem número que pareça senha. Aparece na página do link e na tela
+  antes do campo do PIN. Se o servidor não conseguir abrir a frase, a página diz "não digite o PIN" e o campo não existe.
+- **Onde cada PIN vale:**
+
+  | Onde | Quem já criou o de aprovação | Quem ainda não criou |
+  |---|---|---|
+  | Mister › Para você e a conversa na tela | só o de aprovação | cria dali mesmo, e a autorização continua |
+  | Link no WhatsApp | só o de aprovação | o do dia a dia, como antes |
+  | PIN falado em áudio | só o de aprovação | o do dia a dia, como antes |
+  | Ponto, KDS, PDV, Pessoas › Candidatos, app de atendimento | o do dia a dia | o do dia a dia |
+
+- **Tentativas:** as mesmas 5 por pessoa. O número com menos de 6 dígitos, de quem já criou o de aprovação, não gasta tentativa.
+- **O aviso aos presidentes** "criou (ou trocou) o PIN de aprovação" fica aberto 24 horas e é obrigatório: se não foi a pessoa, dá tempo de
+  agir. Vai também para a auditoria, sem o PIN e sem a frase.
+- **No banco** (`mister_aprovacao`): o PIN vira resumo com bcrypt e a frase fica cifrada com a chave dos segredos do servidor.
+- **Em aberto, do dono:** a data em que o link do WhatsApp deixa de aceitar o PIN do dia a dia.
+- **Divergência do protótipo:** o cartão em Pessoas e a gaveta de criar não têm desenho próprio; seguem o cartão do WhatsApp da mesma
+  parte e as gavetas do Regem.
+- **Onde está:** `mister-aprovacao.ts` (as regras), `mister-aprovacao.service.ts` (conferir, criar e trocar), `mister-propostas.service.ts`
+  (o link, a tela e a voz); na tela, `pin-de-aprovacao.tsx` e `campo-do-pin.tsx`. Testes: `mister-aprovacao.spec.ts`, a cena "D-AG-63" de
+  `mister-pg.teste-spec.ts` e os roteiros `mister`, `mister-link` e `mister-para-voce`.
