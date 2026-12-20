@@ -36,6 +36,9 @@ import { PedidoTravaModule } from '../pedido-trava/pedido-trava.module';
 import { DeliveryAcertoController } from './delivery-acerto.controller';
 import { AcertoEntregadorService } from './acerto-entregador.service';
 import { PagoEntregueProcessor } from './pago-entregue.processor';
+import { OfertaAoPrestadorController } from './oferta-ao-prestador.controller';
+import { OfertaAoPrestadorProcessor } from './oferta-ao-prestador.processor';
+import { OfertaAoPrestadorService } from './oferta-ao-prestador.service';
 
 @Module({
   imports: [
@@ -55,7 +58,8 @@ import { PagoEntregueProcessor } from './pago-entregue.processor';
   ],
   controllers: [DeliveryController, DespachoPublicoController, DeliveryLojaController,
     EntregadoresAoVivoController,
-    DeliveryAcertoController], // frente 2: o "Quem leva?", o acerto do entregador e os pedidos do dia e do turno
+    DeliveryAcertoController, // frente 2: o "Quem leva?", o acerto do entregador e os pedidos do dia e do turno
+    OfertaAoPrestadorController], // frente 5 da contratação: o pedido oferecido ao MEI prestador (mig 594)
   providers: [DeliveryService, SyncTokenGuard, CredencialDoTotemGuard, EdgePedidosProcessor,
     TotemExpiracaoProcessor, CloudFallbackProcessor, PedidoEnvioProcessor, EntregadoresAoVivoService,
     AvisoDeAtrasoProcessor, // o aviso automático de atraso (mig 347), só na nuvem
@@ -68,9 +72,12 @@ import { PagoEntregueProcessor } from './pago-entregue.processor';
     PausaDoCanalService, // a pausa dos pedidos por canal e por loja (mig 392)
     PausaNosCanaisService, // F5: a pausa levada ao iFood (pelo Orzuni) e à 99, só na nuvem
     AcertoEntregadorService, // frente 2: o acerto do entregador com a loja e os pedidos do dia e do turno (sem migration)
-    PagoEntregueProcessor], // AE-14: o pago entregue há 30 minutos finaliza sozinho, nos dois lados
+    PagoEntregueProcessor, // AE-14: o pago entregue há 30 minutos finaliza sozinho, nos dois lados
+    OfertaAoPrestadorService, // frente 5 da contratação: o pedido oferecido ao MEI prestador, nos dois lados (a loja pede à nuvem)
+    OfertaAoPrestadorProcessor], // a oferta que acabou sem resposta, só na nuvem
   // PausaDoCanalService: o grupo "Pausa dos pedidos" dos ajustes do atendimento (F2, mig 393). AcertoEntregadorService: o que cada
   // entregador tem em aberto com a loja no fechamento do pagamento dele (AE-10, `EntregadorService.fechamentoEntregadores`).
-  exports: [DeliveryService, PausaDoCanalService, AcertoEntregadorService],
+  // OfertaAoPrestadorService: o MEI no app do entregador (`entregador/oferta-no-app.controller.ts` e a fila do `EntregadorService`).
+  exports: [DeliveryService, PausaDoCanalService, AcertoEntregadorService, OfertaAoPrestadorService],
 })
 export class DeliveryModule {}

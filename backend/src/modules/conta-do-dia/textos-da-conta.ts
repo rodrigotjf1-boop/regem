@@ -259,7 +259,7 @@ export function textoDasNoturnas(daSecullumMin: number, minNoite: number, pagosM
 
 // ── As parcelas (C:105–128) ──
 
-export type CodigoDaParcela = 'horas' | 'adicional' | 'extra' | 'dsr' | 'ferias' | 'terco' | 'decimo' | 'bruto' | 'inss' | 'liquido' | 'fgts' | 'multa';
+export type CodigoDaParcela = 'horas' | 'periculosidade' | 'adicional' | 'extra' | 'dsr' | 'ferias' | 'terco' | 'decimo' | 'bruto' | 'inss' | 'liquido' | 'fgts' | 'multa';
 export interface ParcelaDaConta {
   codigo: CodigoDaParcela;
   rotulo: string;
@@ -277,6 +277,9 @@ export interface NumerosDaConta {
   horaDiaCentavos: number;
   horaNoiteCentavos: number | null;
   horas: number;
+  /** 30 para o entregador de moto; 0 para os outros. */
+  periculosidadePct: number;
+  periculosidade: number;
   adicional: number;
   extra: number;
   dsr: number;
@@ -287,11 +290,14 @@ export interface NumerosDaConta {
   fgts: number;
 }
 
-/** O valor das horas pagas da noite, sem o adicional (a base dos 20%). */
-const horasDaNoite = (n: NumerosDaConta): number => arred(n.horaDiaCentavos * 8 * n.minNoite, 420);
+/** O valor das horas pagas da noite, já com a periculosidade de quem tem (a base dos 20%: TST, SDI-1, OJ 259). */
+const horasDaNoite = (n: NumerosDaConta): number => arred(n.horaDiaCentavos * (100 + n.periculosidadePct) * 8 * n.minNoite, 420 * 100);
+/** Os 20% da noite do turno, na mesma conta do `brutoDoTurno` (o recibo usa a mesma). */
+export const vintePorCentoDaNoite = (n: NumerosDaConta): number =>
+  arred(n.horaDiaCentavos * (100 + n.periculosidadePct) * 8 * n.minNoite * ADICIONAL_NOTURNO_PCT, 420 * 100 * 100);
 /** O adicional veio da hora da noite do contrato (maior que os 20%). */
 const noiteDoContrato = (n: NumerosDaConta): boolean =>
-  n.minNoite > 0 && n.adicional > arred(n.horaDiaCentavos * 8 * n.minNoite * ADICIONAL_NOTURNO_PCT, 420 * 100);
+  n.minNoite > 0 && n.adicional > vintePorCentoDaNoite(n);
 
 /** As linhas das parcelas com a conta de cada uma, o bruto, o INSS, o líquido e o FGTS. */
 export function parcelasDaGaveta(n: NumerosDaConta, inss: number, liquido: number): ParcelaDaConta[] {
@@ -303,14 +309,16 @@ export function parcelasDaGaveta(n: NumerosDaConta, inss: number, liquido: numbe
   const asHoras = !n.minNoite
     ? `${horasPorExtenso(n.minDia / 60)} × ${hora}`
     : `(${n.minDia ? `${horasPorExtenso(n.minDia / 60)} de dia + ` : ''}${pelaNoite}) × ${hora}`;
-  const base = n.horas + n.adicional + n.extra;
-  const oQue = n.extra > 0 ? 'horas + adicionais' : 'horas + adicional';
+  const base = n.horas + n.periculosidade + n.adicional + n.extra;
+  const oQue = n.extra > 0 || n.periculosidade > 0 ? 'horas + adicionais' : 'horas + adicional';
   const extras = n.minExtraDia + n.minExtraNoite;
   const out = [p('horas', 'Horas', asHoras, n.horas)];
+  if (n.periculosidade > 0)
+    out.push(p('periculosidade', `Periculosidade (${n.periculosidadePct}%)`, `${n.periculosidadePct}% de ${reais(n.horas)}, pelo trabalho em moto`, n.periculosidade));
   if (!n.minNoite) out.push(p('adicional', 'Adicional noturno', 'nenhuma hora entre 22h e 5h', null));
   else if (noiteDoContrato(n))
     out.push(p('adicional', 'Adicional noturno', `a hora da noite do contrato, ${reais(n.horaNoiteCentavos ?? 0)}, maior que os ${ADICIONAL_NOTURNO_PCT}%`, n.adicional));
-  else out.push(p('adicional', 'Adicional noturno', `${ADICIONAL_NOTURNO_PCT}% de ${reais(horasDaNoite(n))} (as horas pagas da noite)`, n.adicional));
+  else out.push(p('adicional', 'Adicional noturno', `${ADICIONAL_NOTURNO_PCT}% de ${reais(horasDaNoite(n))} (as horas pagas da noite${n.periculosidade > 0 ? ', com a periculosidade' : ''})`, n.adicional));
   if (n.extra > 0) out.push(p('extra', 'Hora extra (50%)', `${extras < 60 ? `${extras} min` : horasPorExtenso(extras / 60)} além de 8 h no dia`, n.extra));
   out.push(
     p('dsr', 'DSR', `1/6 de ${reais(base)} (${oQue})`, n.dsr),
@@ -355,7 +363,12 @@ export const NOTA_DAS_PARCELAS =
 /** A caixa da noite (C:106–107). A frase do ponto de hoje só na loja do ponto do Regem, e só quando há diferença. */
 export function horaNoturna(n: NumerosDaConta, fonte: FonteDaConta): { titulo: string; texto: string } | null {
   if (!n.minNoite) return null;
-  const semReducao = brutoSemReducao({ horaDiaCentavos: n.horaDiaCentavos, minDia: n.minDia, minNoite: n.minNoite });
+  const semReducao = brutoSemReducao({
+    horaDiaCentavos: n.horaDiaCentavos,
+    minDia: n.minDia,
+    minNoite: n.minNoite,
+    periculosidadePct: n.periculosidadePct,
+  });
   const semExtra = n.extra === 0 && n.bruto > semReducao;
   const doPonto =
     fonte === 'regem' && semExtra
@@ -445,7 +458,7 @@ export function inssDaGaveta(p: {
       { rotulo: 'INSS desta conta', valorCentavos: p.inss },
     ],
     nota:
-      'Cada conta retém o INSS do mês menos o que já foi retido (CI-3): o último Pix do mês já sai certo. ' +
+      'Cada conta retém o INSS do mês menos o que já foi retido: o último Pix do mês já sai certo. ' +
       (p.irAConfirmar ? '' : `${textoDoIr(false, p.competencia, p.brutoDoMes)} `) +
       `A tabela é a de ${p.tabela.ano}${p.daCompetencia ? '' : `; a de ${p.competencia.slice(0, 4)} fica a confirmar`}. ` +
       'Se o INSS do 13º, das férias e do 1/3 entra na conta do mês fica a confirmar com a contabilidade.',
@@ -455,7 +468,7 @@ export function inssDaGaveta(p: {
         `Com 7,5% em cada dia, o mês sai errado a partir da ${erraNa}ª convocação. O exemplo usa esta conta (${reais(p.bruto)}):`,
       tabela: acumulado,
       frase:
-        `Pelo acumulado (CI-3), o 3º turno do mês desconta ${reais(tres.inssDoMes)} − ${reais(dois.inssDoMes)} = ` +
+        `Pelo acumulado, o 3º turno do mês desconta ${reais(tres.inssDoMes)} − ${reais(dois.inssDoMes)} = ` +
         `${reais(tres.inssDoMes - dois.inssDoMes)}, e o último Pix do mês já sai certo.`,
     },
     abaixoDoMinimo: abaixoDoMinimo(p.brutoDoMes)

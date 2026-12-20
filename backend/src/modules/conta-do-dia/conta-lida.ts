@@ -39,6 +39,8 @@ export interface ContaLida {
   funcao: string | null;
   horaDiaCentavos: number | null;
   horaNoiteCentavos: number | null;
+  /** A periculosidade do turno, gravada na convocação (30 para o entregador de moto). */
+  periculosidadePct: number;
   aceitaEm: Date | null;
   desmarcadaEm: Date | null;
   multaBaseCentavos: number | null;
@@ -97,12 +99,14 @@ export async function lerConta(exec: any, tenantId: string, convocacaoId: string
              to_char(c.hora_inicio, 'HH24:MI') as inicio, to_char(c.hora_fim, 'HH24:MI') as fim,
              to_char(c.pausa_inicio, 'HH24:MI') as pausa_inicio, to_char(c.pausa_fim, 'HH24:MI') as pausa_fim,
              c.funcao_nome, c.hora_dia_centavos as conv_hora_dia, c.hora_noite_centavos as conv_hora_noite,
+             c.periculosidade_pct as conv_periculosidade,
              ${iso('c.respondida_em')} as aceita_em, ${iso('c.desmarcada_em')} as desmarcada_em, c.multa_base_centavos,
              coalesce(nullif(btrim(dp.nome_social), ''), col.nome) as nome, dp.sexo, dp.cpf, coalesce(col.telefone, '') as telefone,
              col.unidade_id::text as loja_da_pessoa, coalesce(a.vt_quer, false) as vt_quer, u.timezone as fuso,
              cd.id::text as id, cd.tipo, cd.situacao, cd.motivo_espera, cd.fonte, cd.marcacoes, cd.falta, cd.avisos,
              cd.min_dia, cd.min_noite, cd.min_extra_dia, cd.min_extra_noite, cd.noturnas_secullum,
              cd.hora_dia_centavos, cd.hora_noite_centavos, cd.horas_centavos, cd.adicional_centavos, cd.extra_centavos,
+             cd.periculosidade_pct, cd.periculosidade_centavos,
              cd.dsr_centavos, cd.ferias_centavos, cd.terco_centavos, cd.decimo_centavos, cd.multa_centavos, cd.bruto_centavos,
              cd.fgts_centavos, cd.versao, ${iso('cd.calculada_em')} as calculada_em, ${iso('cd.conferida_em')} as conferida_em,
              cd.conferida_por_nome, cd.conferida_versao, to_char(cd.competencia_inss, 'YYYY-MM-DD') as competencia,
@@ -144,6 +148,7 @@ function contaDaLinha(x: any): ContaLida {
     funcao: texto(x.funcao_nome),
     horaDiaCentavos: numero(x.conv_hora_dia),
     horaNoiteCentavos: numero(x.conv_hora_noite),
+    periculosidadePct: Number(x.conv_periculosidade ?? 0),
     aceitaEm: dataDe(x.aceita_em),
     desmarcadaEm: dataDe(x.desmarcada_em),
     multaBaseCentavos: numero(x.multa_base_centavos),
@@ -166,6 +171,8 @@ function contaDaLinha(x: any): ContaLida {
           horaDiaCentavos: Number(x.hora_dia_centavos ?? 0),
           horaNoiteCentavos: numero(x.hora_noite_centavos),
           horas: Number(x.horas_centavos),
+          periculosidadePct: Number(x.periculosidade_pct ?? 0),
+          periculosidade: Number(x.periculosidade_centavos ?? 0),
           adicional: Number(x.adicional_centavos ?? 0),
           extra: Number(x.extra_centavos ?? 0),
           dsr: Number(x.dsr_centavos ?? 0),

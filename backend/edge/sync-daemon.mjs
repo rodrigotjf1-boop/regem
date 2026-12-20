@@ -4245,6 +4245,14 @@ const SO_NUVEM = new Set([
   'conta_do_dia_lancamento',
   'conta_do_dia_evento',
   'vale_transporte_do_turno',
+  // O entregador intermitente e o MEI prestador (mig 594, @cloud-only): com que ele entrega e o CNPJ, a pasta do motofrete cifrada, o
+  // substituto, o km das saídas, o pedido oferecido e a NFS-e. O app do entregador e as telas são da nuvem; a loja pede a ela.
+  'entregador_cadastro',
+  'entregador_substituto',
+  'entregador_documento',
+  'entregador_km',
+  'entregador_oferta',
+  'entregador_nfse',
   // O vigia do servidor da loja (mig 414, @cloud-only): os episódios de incidente que a NUVEM abre a partir do sinal dos
   // servidores. A rotina só roda na nuvem — a loja não tem esta tabela.
   'vigia_incidente',

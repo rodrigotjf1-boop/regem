@@ -12,7 +12,13 @@ import { Select } from '@/components/ui/select';
 import { Dialogo } from '@/components/ui/sobreposto';
 import { useModoDaLista } from '@/components/ui/lista';
 import { AcertoGaveta } from '@/components/delivery/acerto-gaveta';
+import { AjusteDosDocumentos } from '@/components/entregadores/ajuste-dos-documentos';
+import { GavetaDoEntregador } from '@/components/entregadores/gaveta-do-entregador';
+import { ListaDeEntregadores } from '@/components/entregadores/lista-de-entregadores';
+import { AvisoDoIntermitente, FaltaANfse } from '@/components/entregadores/pagar-no-fechamento';
+import { useEntregadores } from '@/components/entregadores/use-entregadores';
 import { brl as brlReais, fraseDoEmAberto } from '@/lib/acerto-entregador';
+import { apiEntregadores } from '@/lib/api-entregadores';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 const brl = (c: number) =>
@@ -94,6 +100,8 @@ function PerfilEntregadorRow({ ent, onSalvo }: { ent: any; onSalvo: () => void }
   });
   const [salvando, setSalvando] = useState(false);
   const m = MODELOS.find((x) => x.k === d.modelo) ?? MODELOS[0];
+  // O MEI prestador recebe só por entrega: a diária e o valor fixo são de quem tem jornada (o servidor recusa).
+  const modelos = ent.vinculo === 'mei' ? MODELOS.filter((x) => x.k === 'so_taxas') : MODELOS;
 
   const salvar = async (usarPadrao = false) => {
     setSalvando(true);
@@ -113,12 +121,12 @@ function PerfilEntregadorRow({ ent, onSalvo }: { ent: any; onSalvo: () => void }
     <div className="rounded-lg border">
       <button
         type="button"
-        className="flex w-full items-center justify-between px-3 py-2 text-left"
+        className="flex w-full flex-wrap items-center justify-between gap-x-3 gap-y-1 px-3 py-2 text-left"
         onClick={() => setAberto((v) => !v)}
         aria-expanded={aberto}
       >
-        <span className="text-sm font-medium">🛵 {ent.nome}</span>
-        <span className="flex items-center gap-2">
+        <span className="min-w-0 break-words text-sm font-medium">🛵 {ent.nome}</span>
+        <span className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
           <span
             className={
               'rounded-full px-2 py-0.5 text-xs ' +
@@ -136,12 +144,13 @@ function PerfilEntregadorRow({ ent, onSalvo }: { ent: any; onSalvo: () => void }
             <label className="flex flex-col gap-1 text-sm sm:col-span-2">
               <span className="text-muted-foreground">Como este entregador é pago</span>
               <Select value={d.modelo} onChange={(e) => setD({ ...d, modelo: e.target.value })}>
-                {MODELOS.map((x) => (
+                {modelos.map((x) => (
                   <option key={x.k} value={x.k}>
                     {x.t}
                   </option>
                 ))}
               </Select>
+              {ent.vinculo === 'mei' && <span className="text-xs text-muted-foreground">O MEI prestador recebe só por entrega, contra a NFS-e.</span>}
             </label>
             {m.campos.diaria && (
               <MoedaInput label="Diária" centavos={d.diariaCentavos} onChange={(c) => setD({ ...d, diariaCentavos: c })} />
@@ -193,6 +202,12 @@ export default function EntregadoresPage() {
   const [acertoDe, setAcertoDe] = useState<string | null>(null);
   // O aviso antes do "Finalizar e pagar" de quem ainda tem comandas em aberto (AE-10).
   const [avisoPagar, setAvisoPagar] = useState<any | null>(null);
+  // Frente 5 da contratação: a lista por vínculo, a gaveta de um entregador e o aviso antes de pagar o intermitente por aqui.
+  const entregadores = useEntregadores();
+  const [gavetaDe, setGavetaDe] = useState<string | null>(null);
+  const [versaoDaGaveta, setVersaoDaGaveta] = useState(0);
+  const [avisoIntermitente, setAvisoIntermitente] = useState<any | null>(null);
+  const [documentosTravam, setDocumentosTravam] = useState<boolean | null>(null);
   // A tabela que não cabe vira cartões: a lista nunca rola para o lado (V45).
   const { caixa, modo } = useModoDaLista('entregadores-fechamento:entregador|entregas|diaria|taxas|total|em-aberto|acao');
 
@@ -224,6 +239,26 @@ export default function EntregadoresPage() {
     carregarFech();
   }, [carregarFech]);
 
+  // O pagamento muda a nota do MEI e o que falta pagar: a lista e a gaveta aberta se releem junto.
+  const relerOsEntregadores = entregadores.reler;
+  const depoisDoPagamento = () => {
+    void carregarFech();
+    relerOsEntregadores();
+    setVersaoDaGaveta((v) => v + 1);
+  };
+
+  /** O ajuste dos documentos mora em outra porta: só vai quando mudou, e a falha dele não esconde que o modelo já foi salvo. */
+  const salvarOsDocumentos = async () => {
+    if (documentosTravam === null || documentosTravam === entregadores.dados?.documentosTravam) return;
+    try {
+      await apiEntregadores.salvarAjuste(documentosTravam);
+      setDocumentosTravam(null);
+      relerOsEntregadores();
+    } catch (e: any) {
+      toast.error(`O modelo de pagamento foi salvo. "Documento vencido ou faltando", não: ${e?.message ?? 'tente de novo.'}`);
+    }
+  };
+
   const salvarCfg = async () => {
     setSalvando(true);
     try {
@@ -241,6 +276,7 @@ export default function EntregadoresPage() {
       });
       toast.success('Modelo de pagamento salvo.');
       carregarFech();
+      await salvarOsDocumentos();
     } catch (e: any) {
       toast.error(e?.message ?? 'Erro ao salvar.');
     } finally {
@@ -253,16 +289,23 @@ export default function EntregadoresPage() {
     try {
       const r: any = await api.entregadorFechar({ colaboradorId });
       toast.success(`Entregador pago — sangria de R$ ${((r?.total ?? 0) / 100).toFixed(2)} no caixa de entregas.`);
-      carregarFech();
+      depoisDoPagamento();
     } catch (e: any) {
       toast.error(e?.message ?? 'Erro ao pagar entregador.');
+      // A nota do MEI saiu ou uma entrega entrou depois que a tela leu: ela volta a mostrar o que vale agora.
+      if (String(e?.code ?? '').startsWith('NFSE_')) depoisDoPagamento();
     } finally {
       setFechando(null);
     }
   };
 
-  // "Finalizar e pagar": com comandas em aberto, primeiro o aviso (AE-10); sem elas, paga como sempre.
-  const pedirPagar = (l: any) => {
+  // "Finalizar e pagar": do intermitente, primeiro o aviso da conta do dia; com comandas em aberto, o aviso (AE-10); sem elas,
+  // paga como sempre.
+  const pedirPagar = (l: any, jaAvisou = false) => {
+    if (l.vinculo === 'intermitente' && !jaAvisou) {
+      setAvisoIntermitente(l);
+      return;
+    }
     if (l.emAberto && Number(l.emAberto.comandas) > 0) {
       setAvisoPagar(l);
       return;
@@ -280,7 +323,19 @@ export default function EntregadoresPage() {
   const emAbertoComandas = linhas.reduce((s, l) => s + Number(l.emAberto?.comandas ?? 0), 0);
   const emAbertoIncompleto = linhas.some((l) => l.emAberto?.incompleto);
 
-  const botaoPagar = (l: any) => (
+  // O "Finalizar e pagar" da gaveta é o mesmo da linha, com os mesmos avisos.
+  const pagarPelaGaveta = () => {
+    const l = linhas.find((x) => x.colaboradorId === gavetaDe);
+    if (l) pedirPagar(l);
+    else {
+      toast.error('O fechamento ainda não foi lido. Tente de novo em alguns segundos.');
+      void carregarFech();
+    }
+  };
+
+  const botaoPagar = (l: any) => l.nfse === 'falta' && !l.pagoNoTurno && Number(l.total ?? l.totalCentavos ?? 0) > 0 ? (
+    <FaltaANfse nome={l.nome} aoAbrir={() => setGavetaDe(l.colaboradorId)} />
+  ) : (
     <Button
       size="sm"
       variant="outline"
@@ -309,6 +364,11 @@ export default function EntregadoresPage() {
             → grupo <span className="font-medium">“Entregador (app)”</span>, no perfil que o entregador usa.
           </p>
         )}
+
+        {/* Quem entrega, pelo vínculo: a pasta do motofrete, o km, os dias com entrega e a NFS-e (frente 5 da contratação). */}
+        <div className="mt-5">
+          <ListaDeEntregadores leitura={entregadores} aoAbrir={setGavetaDe} />
+        </div>
 
         {/* Config = PADRÃO da loja — só presidente/gerente (valores = financeiro). */}
         {podeConfig && cfg && (
@@ -413,6 +473,7 @@ export default function EntregadoresPage() {
                   entregador. Vale para os pedidos do cardápio e do WhatsApp com entregador da loja.
                 </span>
               </label>
+              <AjusteDosDocumentos leitura={entregadores} travam={documentosTravam} desligado={salvando} aoMudar={setDocumentosTravam} />
             </div>
             <div className="mt-4">
               <Button onClick={salvarCfg} disabled={salvando}>
@@ -552,6 +613,34 @@ export default function EntregadoresPage() {
         </Card>
       </div>
 
+      {gavetaDe && (
+        <GavetaDoEntregador
+          id={gavetaDe}
+          verFinanceiro={entregadores.dados?.verFinanceiro === true}
+          versao={versaoDaGaveta}
+          pagando={fechando === gavetaDe}
+          aoPagar={pagarPelaGaveta}
+          aoFechar={() => setGavetaDe(null)}
+          aoMudar={() => {
+            relerOsEntregadores();
+            void carregarFech();
+          }}
+        />
+      )}
+
+      {avisoIntermitente && (
+        <AvisoDoIntermitente
+          nome={avisoIntermitente.nome}
+          valor={brl(avisoIntermitente.total ?? avisoIntermitente.totalCentavos)}
+          aoFechar={() => setAvisoIntermitente(null)}
+          aoPagar={() => {
+            const l = avisoIntermitente;
+            setAvisoIntermitente(null);
+            pedirPagar(l, true);
+          }}
+        />
+      )}
+
       {/* AE-10: "Finalizar e pagar" de quem ainda tem comandas em aberto — pagar só as recebidas ou receber antes. */}
       {avisoPagar && (
         <Dialogo
@@ -577,6 +666,7 @@ export default function EntregadoresPage() {
                 onClick={() => {
                   const l = avisoPagar;
                   setAvisoPagar(null);
+                  setGavetaDe(null);
                   setAcertoDe(l.colaboradorId);
                 }}
               >

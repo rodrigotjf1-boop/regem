@@ -69,6 +69,9 @@ import { destinosDaAlteracao, gravarJuntoComOCaixa } from './destinos-da-alterac
 import { EVENTO_CANCELADOS_NA_BAIXA } from './pendencias-turno';
 // Quem entrega o pedido (só a regra pura — o arquivo não importa nada do módulo do entregador).
 import { modoEntrega } from '../entregador/modo-entrega';
+import { CODIGO_PRESTADOR_ESCOLHE, ehPrestador, msgPrestadorEscolhe } from '../../common/prestador';
+import type { SituacaoDaPasta } from '../../common/motofrete';
+import { disponivelNaTela, msgPrestadorLePeloApp } from './oferta-ao-prestador';
 // A vez do cliente na entrega (07/12/2026): o "saiu" de quem ainda não é o próximo e o registro do aviso "está indo até você".
 import { encerrarAEsperaDaVez, esperarAVez, estaNaVez } from './vez-do-cliente';
 import { telefoneE164 } from '../../common/telefone-e164';
@@ -260,6 +263,12 @@ const EVENTO_CODIGO = 'codigo_entrega';
  * cardápio online.
  */
 export type OpcoesDoAceite = { avisoNoResumo?: boolean };
+
+/** O que o "Quem leva?" mostra de cada entregador além da rota: só do MEI, se está disponível; e a pasta do motofrete. `null` = não li. */
+export interface SituacaoNoDespacho {
+  disponivel: boolean | null;
+  pasta: SituacaoDaPasta | null;
+}
 
 /**
  * A gravação do despacho confere QUEM LEVA (V141, AE-8): o entregador do pedido como foi lido — ou já o escolhido agora (o mesmo
@@ -2307,6 +2316,8 @@ export class DeliveryService {
        * presidente (pedido do dono, 07/12/2026 — `presidenteConcluiSemCodigo`). Sem `quem`, as rotinas internas seguem livres.
        */
       quem?: QuemConclui | null;
+      /** O MEI prestador escolheu este pedido (leu o QR no app dele). Só quem chama por dentro marca — ver `conferirEntregador`. */
+      oPrestadorEscolheu?: boolean;
     },
   ) {
     const ped = await this.carregar(tenantId, id);
@@ -2340,7 +2351,7 @@ export class DeliveryService {
     // que ele quer (a tela oferece "Esperar | Liberar o pedido"). Despachado e entregue seguem (já saiu).
     if (ped.status === 'confirmado' || ped.status === 'pronto') await this.travas?.exigirSemTrava(tenantId, id);
     if (novo === 'despachado') {
-      await this.conferirEntregador(tenantId, dados?.entregadorId);
+      await this.conferirEntregador(tenantId, dados?.entregadorId, { oPrestadorEscolheu: dados?.oPrestadorEscolheu === true });
       // AE-8: o pedido a receber só sai com quem leva (a mesma regra do "Despachar" e do despacho de vários).
       await this.exigirQuemLeva(tenantId, ped, dados?.entregadorId);
     }
@@ -2455,6 +2466,8 @@ export class DeliveryService {
       entregadorId?: string | null;
       entregadorNome?: string | null;
       entregadorTelefone?: string | null;
+      /** O MEI prestador aceitou a oferta deste pedido. Só quem chama por dentro marca — ver `conferirEntregador`. */
+      oPrestadorEscolheu?: boolean;
     },
   ) {
     const ped = await this.carregar(tenantId, id);
@@ -2464,7 +2477,7 @@ export class DeliveryService {
       throw new BadRequestException('Só é possível despachar um pedido em produção ou pronto.');
     // A trava do pedido enquanto o cliente altera (mig 517, TR-2): o despacho direto também espera.
     await this.travas?.exigirSemTrava(tenantId, id);
-    await this.conferirEntregador(tenantId, dados?.entregadorId);
+    await this.conferirEntregador(tenantId, dados?.entregadorId, { oPrestadorEscolheu: dados?.oPrestadorEscolheu === true });
     // AE-8: o entregador que leu o QR (a reserva da fila) leva — a escolha de outro não o troca, nesta porta também (a mesma
     // régua do despacho de vários e do KDS, V74; a rota de um pedido só segue aberta). Sem escolha, sai com quem leu.
     if (dados?.entregadorId && ped.entregadorId && String(ped.entregadorId) !== String(dados.entregadorId))
@@ -2871,7 +2884,7 @@ export class DeliveryService {
     // apresenta a ela — o a receber de cada cartão, a lista de entregadores, a conferência antes de gravar e o despacho.
     this.producao?.definirDespachante?.({
       entregasDasComandas: (t, c) => this.entregasDasComandas(t, c),
-      entregadores: (t) => this.entregadoresParaDespacho(t),
+      entregadores: (t) => this.entregadoresDoQuemLeva(t),
       conferirQuemLeva: (t, c, e) => this.conferirQuemLevaDoKds(t, c, e),
       despacharPeloKds: (t, p, e) => this.despacharPeloKds(t, p, e),
     });
@@ -6596,16 +6609,23 @@ export class DeliveryService {
 
   // Entregadores = colaboradores ativos com função cujo nome contém "entregador".
   // O entregador do pedido é desta empresa: com o id de outra, o rastreio mostrava o GPS ao vivo dele (S3-01).
-  private async conferirEntregador(tenantId: string, id?: string | null) {
+  //
+  // E o MEI PRESTADOR NÃO É MANDADO (frente 5 da contratação, CI-10): nenhuma porta da loja despacha direto com ele — 409
+  // `PRESTADOR_ESCOLHE`, a loja oferece o pedido e ele aceita ou recusa. Passam só as portas em que ELE escolheu (o aceite da
+  // oferta e o QR lido pelo app dele) e a correção de quem já levou (`trocarEntregador`): `oPrestadorEscolheu`, que nunca vem do
+  // corpo da chamada.
+  private async conferirEntregador(tenantId: string, id?: string | null, o: { oPrestadorEscolheu?: boolean } = {}) {
     if (!id) return;
     const ehUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(String(id));
     const achados = ehUuid
       ? await this.db
-          .select({ id: colaborador.id })
+          .select({ id: colaborador.id, nome: colaborador.nome, vinculo: colaborador.vinculo })
           .from(colaborador)
           .where(and(eq(colaborador.id, String(id)), eq(colaborador.tenantId, tenantId)))
       : [];
     if (!achados.length) throw new BadRequestException('Este entregador não é desta empresa.');
+    if (!o.oPrestadorEscolheu && ehPrestador(achados[0].vinculo))
+      throw new ConflictException({ code: CODIGO_PRESTADOR_ESCOLHE, message: msgPrestadorEscolhe(achados[0].nome) });
   }
 
   /**
@@ -6658,7 +6678,9 @@ export class DeliveryService {
    * com ele agora — os pedidos que saíram com ele nas últimas 12 h e ainda não foram entregues — e a hora da saída mais antiga
    * deles ("em rota com 2 pedidos (saiu 18:30)"); sem nenhum, "na loja". A conta é uma só, agrupada, e unida aos nomes (V39).
    */
-  async entregadoresParaDespacho(tenantId: string): Promise<{ id: string; nome: string; emRota: number; saiuEm: string | null }[]> {
+  async entregadoresParaDespacho(
+    tenantId: string,
+  ): Promise<{ id: string; nome: string; emRota: number; saiuEm: string | null; vinculo: string | null }[]> {
     const r: any = await this.db.execute(sql`
       with rota as (
         select p.entregador_id, count(*)::int as em_rota, min(p.despachado_em) as saiu_em
@@ -6666,7 +6688,7 @@ export class DeliveryService {
          where p.tenant_id = ${tenantId}::uuid and p.status = 'despachado' and p.entregador_id is not null
            and p.despachado_em > now() - interval '12 hours'
          group by p.entregador_id)
-      select c.id::text as id, c.nome, coalesce(r.em_rota, 0)::int as em_rota, r.saiu_em
+      select c.id::text as id, c.nome, c.vinculo::text as vinculo, coalesce(r.em_rota, 0)::int as em_rota, r.saiu_em
         from colaborador c
         join funcao f on f.id = c.funcao_id
         left join rota r on r.entregador_id = c.id
@@ -6677,7 +6699,38 @@ export class DeliveryService {
       nome: String(x.nome ?? ''),
       emRota: Number(x.em_rota) || 0,
       saiuEm: x.saiu_em ? new Date(x.saiu_em).toISOString() : null,
+      vinculo: x.vinculo ?? null,
     }));
+  }
+
+  // A disponibilidade do MEI e a pasta do motofrete moram no `OfertaAoPrestadorService` (que depende deste): ele entrega a leitura
+  // quando sobe. Sem ela (testes), ou sem resposta da nuvem no servidor da loja: `null` — a tela diz que não leu.
+  private situacaoDosPrestadores?: (
+    tenantId: string,
+    pessoas: { id: string; vinculo: string | null }[],
+  ) => Promise<Map<string, SituacaoNoDespacho> | null>;
+
+  definirSituacaoDosPrestadores(fn: NonNullable<DeliveryService['situacaoDosPrestadores']>): void {
+    this.situacaoDosPrestadores = fn;
+  }
+
+  /**
+   * O "QUEM LEVA?" DO PAINEL E DO KDS com o que muda no MEI prestador (frente 5 da contratação): o vínculo, se ele está disponível
+   * (só do MEI; `null` = não li) e a situação da pasta do motofrete. A lista nunca deixa de sair por causa disto (V37: o despacho
+   * é o que importa): a falha vira aviso no log e `null` na tela.
+   */
+  async entregadoresDoQuemLeva(tenantId: string) {
+    const pessoas = await this.entregadoresParaDespacho(tenantId);
+    let situacao: Map<string, SituacaoNoDespacho> | null = null;
+    try {
+      situacao = (await this.situacaoDosPrestadores?.(tenantId, pessoas)) ?? null;
+    } catch (e: any) {
+      this.logger.warn(`"Quem leva?": a situação dos entregadores não foi lida — ${e?.message ?? e}`);
+    }
+    return pessoas.map((p) => {
+      const s = situacao?.get(p.id);
+      return { ...p, disponivel: disponivelNaTela(p.vinculo, s?.disponivel), pasta: s?.pasta ?? null };
+    });
   }
 
   /**
@@ -6986,7 +7039,8 @@ export class DeliveryService {
     id: string,
     dados: { entregadorId: string; de: string | null },
   ): Promise<{ ok: true; jaFeito?: boolean; pedidoId: string; entregadorId: string; entregadorNome: string | null }> {
-    await this.conferirEntregador(tenantId, dados.entregadorId);
+    // A correção de quem levou vale para o MEI também: o pedido já saiu com ele.
+    await this.conferirEntregador(tenantId, dados.entregadorId, { oPrestadorEscolheu: true });
     const ped = await this.carregar(tenantId, id);
     if (ped.tipo === 'retirada' || modoEntrega(ped) === 'logistica_canal')
       throw new BadRequestException('Este pedido não é entregue pelo entregador da loja.');
@@ -7231,6 +7285,11 @@ export class DeliveryService {
       if (e) nome = e.nome;
     }
     if (!nome) throw new BadRequestException('Informe o entregador.');
+    // A página é pública: escolher o nome na lista não prova que foi ele. O MEI sai com o pedido pelo app, com o login dele.
+    await this.conferirEntregador(ped.tenantId, id).catch((e: any) => {
+      if (e?.getResponse?.()?.code !== CODIGO_PRESTADOR_ESCOLHE) throw e;
+      throw new ConflictException({ code: CODIGO_PRESTADOR_ESCOLHE, message: msgPrestadorLePeloApp(nome) });
+    });
     await this.avancar(ped.tenantId, ped.id, { entregadorId: id, entregadorNome: nome });
     return { ok: true, status: 'despachado' };
   }

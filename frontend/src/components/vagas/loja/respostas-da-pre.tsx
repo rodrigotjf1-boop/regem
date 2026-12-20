@@ -114,7 +114,7 @@ export function RespostasDaPre({ c, nomes, hoje }: { c: FichaDoCandidato; nomes:
           {c.voltaNoite && <Item rotulo={rotuloDaVolta}>{RESPOSTA_DA_PRE.volta_noite[c.voltaNoite] ?? c.voltaNoite}</Item>}
         </Lista>
         <p className={`m-0 text-xs ${texto2}`}>
-          Não é critério de corte. O vale-transporte vai no cartão de transporte antes do turno, nunca em dinheiro (CI-5). A volta de madrugada sem ônibus fica
+          Não é critério de corte. O vale-transporte vai no cartão de transporte antes do turno, nunca em dinheiro. A volta de madrugada sem ônibus fica
           a confirmar com a contabilidade.
         </p>
       </Secao>

@@ -7,6 +7,7 @@ import { Button } from '@/components/ui/button';
 import { toast } from '@/lib/toast';
 import { EntityForm, type FieldDef } from '@/components/cadastros/entity-form';
 import { type Secao } from '@/components/cadastros/build-secoes';
+import { useConfirmarMei } from '@/components/cadastros/confirmar-mei';
 import { DadosPessoais, veDadosPessoais } from '@/components/cadastros/dados-pessoais';
 import { cnpjComMascara } from '@/lib/br';
 
@@ -44,6 +45,8 @@ export function SecaoDetalhe({
   const [excluindo, setExcluindo] = useState<string | null>(null);
   // Colaboradores (mig 576): a pessoa recém-cadastrada — a parte "Dados pessoais" aparece logo depois de salvar a pessoa.
   const [recemCriado, setRecemCriado] = useState<{ id: string; nome?: string } | null>(null);
+  // Colaboradores (mig 596): o empregado que passa a MEI pede a confirmação da loja; as outras recusas ficam no formulário.
+  const { comConfirmacao, dialogo: dialogoDoMei } = useConfirmarMei();
   const rows: any[] = sec.rows ?? [];
   const label = sec.rowLabel ?? ((r: any) => r.nome ?? r.id);
   const podeEditar = !!sec.update;
@@ -94,7 +97,7 @@ export function SecaoDetalhe({
           fields={sec.fields}
           submitLabel="Adicionar"
           onSubmit={async (v) => {
-            const criado = await sec.submit(v);
+            const criado = await comConfirmacao((confirma) => sec.submit({ ...v, ...confirma }));
             await reload();
             toast.success('Cadastro salvo.');
             if (sec.dadosPessoais && criado?.id) setRecemCriado({ id: String(criado.id), nome: criado.nome ?? undefined });
@@ -148,7 +151,7 @@ export function SecaoDetalhe({
                       fields={editFields(r)}
                       submitLabel="Salvar alterações"
                       onSubmit={async (v) => {
-                        await sec.update!(r.id, v);
+                        await comConfirmacao((confirma) => sec.update!(r.id, { ...v, ...confirma }));
                         setEditId(null);
                         await reload();
                         toast.success('Alterações salvas.');
@@ -199,6 +202,7 @@ export function SecaoDetalhe({
           </ul>
         </Card>
       )}
+      {dialogoDoMei}
     </div>
   );
 }

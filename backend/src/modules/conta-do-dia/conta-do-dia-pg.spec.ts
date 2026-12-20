@@ -358,6 +358,10 @@ descrever('a conta do dia · Postgres', () => {
     for (const arq of ['584_contrato.sql', '585_esocial.sql']) await aplicar(arq);
     if (!(await existe('secullum_loja_periodo'))) await aplicar('588_ponto_secullum.sql');
     for (const arq of ['589_turno_oferecido.sql', '590_convocacao.sql', '591_conta_do_dia.sql']) await aplicar(arq);
+    // O entregador (frente 5): a convocação e a conta guardam a periculosidade; a convocação lê o cadastro e a pasta dele.
+    if (!(await existe('entregador_perfil_pagamento')))
+      for (const arq of ['202_entregador_pagamento.sql', '205_entregador_perfil_pagamento.sql', '207_entregador_fechamento_periodo.sql']) await aplicar(arq);
+    await aplicar('594_entregador_motofrete.sql');
     if (!(await existe('whatsapp_mensagem')))
       await repetirNaCorridaDeCatalogo(() => pool.query(comTravaDaEmpresa(readFileSync(MIG('215_whatsapp_mensagem.sql'), 'utf8'))));
     if (!(await existe('whatsapp_template')))
@@ -1487,6 +1491,43 @@ descrever('a conta do dia · Postgres', () => {
     } finally {
       await q(`update unidade set timezone = $2 where id = $1`, [lojaA, timezone]);
     }
+  });
+
+  it('o entregador de moto: a conta do turno das 18h às 23h com os 30% (R$ 486,52), gravada, na gaveta e no recibo da pessoa; a de antes, sem eles, é a mesma', async () => {
+    const p = await pessoa('Igor Entrega', 44, { sexo: 'M', janela: true });
+    const id = await convocada(p, D(-2), '18:00', '23:00');
+    await q(`update convocacao set periculosidade_pct = 30 where id = $1`, [id]);
+    await bater(p, D(-2), ['E 18:00', 'S 23:00']);
+    const sem = await convocada(p, D(-4), '18:00', '23:00');
+    await bater(p, D(-4), ['E 18:00', 'S 23:00']);
+    await rodar();
+    expect(await contaDe(id)).toMatchObject({
+      situacao: 'para_conferir', min_dia: 240, min_noite: 60, periculosidade_pct: 30, horas_centavos: 25714, periculosidade_centavos: 7714, adicional_centavos: 1486,
+      dsr_centavos: 5819, ferias_centavos: 3394, terco_centavos: 1131, decimo_centavos: 3394, bruto_centavos: 48652, fgts_centavos: 3892,
+    });
+    expect(await contaDe(sem)).toMatchObject({ periculosidade_pct: 0, periculosidade_centavos: 0, adicional_centavos: 1143, bruto_centavos: 37425 });
+
+    const v: any = await contas.ver(gerente(), lojaA, id);
+    expect(v.parcelas.slice(0, 3).map((x: any) => [x.codigo, x.rotulo, x.valorCentavos])).toEqual([
+      ['horas', 'Horas', 25714],
+      ['periculosidade', 'Periculosidade (30%)', 7714],
+      ['adicional', 'Adicional noturno', 1486],
+    ]);
+    expect(((await contas.ver(gerente(), lojaA, sem)) as any).parcelas.some((x: any) => x.codigo === 'periculosidade')).toBe(false);
+
+    await conferir(id);
+    await pagar(id);
+    const recibo = await http(`publico/trabalhador/${await codigoDa(p)}/contas/${id}`);
+    expect(recibo.corpo.parcelas.parcelas.slice(1, 3)).toEqual([['Periculosidade (30%)', '77,14'], ['Adicional noturno (20%)', '14,86']]);
+
+    // a convocação que muda a periculosidade depois da conta feita refaz a versão (nunca a conta velha com o valor novo)
+    await conferir(sem);
+    const antes = await contaDe(sem);
+    await q(`update convocacao set periculosidade_pct = 30 where id = $1`, [sem]);
+    await rodar();
+    const depois = await contaDe(sem);
+    expect(depois).toMatchObject({ situacao: 'para_conferir', periculosidade_pct: 30, bruto_centavos: 48652, conferida_em: null });
+    expect(depois.versao).not.toBe(antes.versao);
   });
 
   it('a marcação que muda DEPOIS do pagamento: os valores pagos ficam; a conta avisa uma vez que a diferença entra no fechamento', async () => {

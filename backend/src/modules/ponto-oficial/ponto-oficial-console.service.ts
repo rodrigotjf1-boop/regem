@@ -1,5 +1,6 @@
 import { BadRequestException, ConflictException, Inject, Injectable, NotFoundException } from '@nestjs/common';
 import { sql } from 'drizzle-orm';
+import { VINCULO_PRESTADOR } from '../../common/prestador';
 import { DRIZZLE, DrizzleDB } from '../../db/drizzle.module';
 import { inserirAuditoriaDaDistribuicao, type AutorDaDistribuicao } from '../distribuicao/distribuicao-auditoria';
 import { TETO_DO_CALCULO_POR_HORA } from './cota';
@@ -170,7 +171,8 @@ export class PontoOficialConsoleService {
           from colaborador c
           join secullum_loja l on l.tenant_id = c.tenant_id and l.unidade_id = c.unidade_id and l.usa_ponto_oficial
           left join colaborador_dados_pessoais dp on dp.colaborador_id = c.id and dp.tenant_id = c.tenant_id
-         where c.tenant_id = ${tenantId}::uuid and c.deleted_at is null and c.status <> 'desligado'`),
+         where c.tenant_id = ${tenantId}::uuid and c.deleted_at is null and c.status <> 'desligado'
+           and c.vinculo::text <> ${VINCULO_PRESTADOR}`),
     );
     const [so] = linhas(
       await this.db.execute(sql`

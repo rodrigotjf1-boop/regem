@@ -3228,6 +3228,7 @@ export const entregadorConfig = pgTable('entregador_config', {
   periodicidade: text('periodicidade').notNull().default('dia'), // dia | semana | quinzena (mig 207)
   maxPedidosEntregador: integer('max_pedidos_entregador').notNull().default(1), // lote da saída multi-parada (mig 210)
   raioChegadaM: integer('raio_chegada_m').notNull().default(70), // geofence do aviso de chegada
+  documentosTravam: boolean('documentos_travam').notNull().default(false), // documento do motofrete vencido: só avisa × trava (mig 594)
   atualizadoEm: timestamp('atualizado_em', { withTimezone: true }).notNull().defaultNow(),
 });
 

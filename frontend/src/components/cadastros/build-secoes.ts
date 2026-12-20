@@ -238,6 +238,8 @@ export function buildSecoes({
           fotoRef: v.fotoRef || undefined,
           funcaoIds: v.funcaoIds ? v.funcaoIds.split(',').filter(Boolean) : [],
           vinculo: v.vinculo,
+          // Só depois do diálogo do `MEI_FOI_EMPREGADO` (`confirmar-mei.tsx`).
+          confirmaMei: v.confirmaMei === true ? true : undefined,
           jornadaTipo: v.jornadaTipo || undefined,
           pin: v.pin || undefined,
         }),
@@ -493,6 +495,7 @@ export function buildSecoes({
           fotoRef: v.fotoRef || undefined,
           funcaoIds: v.funcaoIds ? v.funcaoIds.split(',').filter(Boolean) : [],
           vinculo: v.vinculo,
+          confirmaMei: v.confirmaMei === true ? true : undefined,
           jornadaTipo: v.jornadaTipo || undefined,
           pin: v.pin || undefined,
         }),

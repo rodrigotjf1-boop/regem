@@ -90,7 +90,7 @@ export function EncerrarAdmissao({ admissaoId, nome, aoFechar, aoEncerrada }: { 
             <p className={`m-0 text-xs ${texto2}`}>{detalhe.trim().length} de 300 letras.</p>
           </div>
         )}
-        <p className={`m-0 text-xs ${texto2}`}>Se o registro no eSocial já tiver saído, o desligamento fica com a contabilidade (CI-21).</p>
+        <p className={`m-0 text-xs ${texto2}`}>Se o registro no eSocial já tiver saído, o desligamento fica com a contabilidade.</p>
       </div>
     </Dialogo>
   );

@@ -277,7 +277,7 @@ export async function jaEhClt(conn: any, tenantId: string, telefone: string | nu
   return !!x;
 }
 
-export const MSG_CI2 = 'Quem já é CLT na empresa não vira intermitente (CI-2).';
+export const MSG_CI2 = 'Quem já é CLT na empresa não vira intermitente.';
 
 /**
  * A CONFERÊNCIA (pura): os itens com ✓/✕ que a prévia mostra e o "Contratar" exige todos ✓. Os textos são os do protótipo.
@@ -314,8 +314,8 @@ export function itensDaPrevia(ctx: ContextoDoContratar, p: PedidoDoContratar, ja
       : `o salário mínimo, ${reais(base)} por mês (nenhum piso cadastrado para a função: vale o maior da convenção da loja)`;
     itens.push(
       dia >= pisoHora
-        ? { codigo: 'piso', ok: true, titulo: 'Acima do piso da função', detalhe: `${reais(pisoHora)} a hora: ${fonte}, dividido por ${ctx.divisor} (CI-4).` }
-        : { codigo: 'piso', ok: false, titulo: 'Abaixo do piso da função', detalhe: `A hora de dia precisa ser pelo menos ${reais(pisoHora)}: ${fonte}, dividido por ${ctx.divisor} (CI-4).` },
+        ? { codigo: 'piso', ok: true, titulo: 'Acima do piso da função', detalhe: `${reais(pisoHora)} a hora: ${fonte}, dividido por ${ctx.divisor}.` }
+        : { codigo: 'piso', ok: false, titulo: 'Abaixo do piso da função', detalhe: `A hora de dia precisa ser pelo menos ${reais(pisoHora)}: ${fonte}, dividido por ${ctx.divisor}.` },
     );
     if (!ctx.colega)
       itens.push({
@@ -354,13 +354,13 @@ export function itensDaPrevia(ctx: ContextoDoContratar, p: PedidoDoContratar, ja
     if (escala === '12x36')
       itens.push(
         ctx.acordo
-          ? { codigo: 'acordo', ok: true, titulo: 'Convenção ou acordo que prevê a 12x36', detalhe: `Enviado em ${ctx.acordo.enviadoEm} (CI-7).` }
+          ? { codigo: 'acordo', ok: true, titulo: 'Convenção ou acordo que prevê a 12x36', detalhe: `Enviado em ${ctx.acordo.enviadoEm}.` }
           : {
               codigo: 'acordo',
               ok: false,
               titulo: 'A 12x36 pede convenção ou acordo coletivo',
               detalhe:
-                'Sem uma convenção ou um acordo coletivo que preveja a 12x36, o Regem não deixa contratar nela (CI-7). Qual convenção vale para a loja fica a confirmar com a contabilidade.',
+                'Sem uma convenção ou um acordo coletivo que preveja a 12x36, o Regem não deixa contratar nela. Qual convenção vale para a loja fica a confirmar com a contabilidade.',
             },
       );
     else

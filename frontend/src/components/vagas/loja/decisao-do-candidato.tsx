@@ -156,7 +156,7 @@ export function DecisaoDoCandidato({ c, aoGravar }: { c: FichaDoCandidato; aoGra
         <div className="space-y-2">
           <div className="rounded-lg border-l-4 border-destructive bg-destructive/10 px-3 py-2 text-sm" role="note">
             <b className="block">Travado: esta vaga pede 18 anos ou mais</b>
-            A vaga passa das 22h, e quem tem menos de 18 anos não pode trabalhar depois desse horário (CI-17). &quot;Intermitente&quot; nesta vaga não pode ser
+            A vaga passa das 22h, e quem tem menos de 18 anos não pode trabalhar depois desse horário. &quot;Intermitente&quot; nesta vaga não pode ser
             escolhido. Quem encerra é você.
           </div>
           <p className={`text-sm ${texto2}`}>✕ Intermitente nesta vaga travado: menor de 18 numa vaga da noite</p>
@@ -184,7 +184,7 @@ export function DecisaoDoCandidato({ c, aoGravar }: { c: FichaDoCandidato; aoGra
             <Opcao ativa={escolha === 'clt_5x2'} desligada={!v52.some((v) => !v.travada)} titulo="Vaga CLT 5x2" sub={subDaClt(v52)} aoEscolher={() => escolher('clt_5x2')} />
             <Opcao ativa={false} titulo="Não seguir" sub="com o motivo da lista" aoEscolher={() => escolher('nao_seguir')} />
           </div>
-          {!v12.length && <p className={`text-xs ${texto2}`}>Nenhuma vaga CLT 12x36 aberta na loja: ela só abre com convenção ou acordo coletivo (CI-7).</p>}
+          {!v12.length && <p className={`text-xs ${texto2}`}>Nenhuma vaga CLT 12x36 aberta na loja: ela só abre com convenção ou acordo coletivo.</p>}
           {vagasDaEscolha.filter((v) => !v.travada).length > 1 && (
             <div className="space-y-1">
               <label htmlFor="decisao-vaga" className="text-sm font-bold">
@@ -257,7 +257,7 @@ export function DecisaoDoCandidato({ c, aoGravar }: { c: FichaDoCandidato; aoGra
                 );
               })}
               <p className={`text-xs ${texto2}`}>
-                {travado ? 'Nesta vaga, o motivo é o impedimento legal (CI-17).' : 'Só estes três motivos, para todos.'}
+                {travado ? 'Nesta vaga, o motivo é o impedimento legal.' : 'Só estes três motivos, para todos.'}
               </p>
             </fieldset>
             <CampoPinDaDecisao id="decisao-pin-nao" valor={pin} aoMudar={setPin} erro={erro} />

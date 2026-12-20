@@ -82,10 +82,10 @@ const GAVETA = {
         item('dados', T.dados, 'feito', 'Recebidos pelo link em 17/12, às 19:40.'),
         item('documento', T.documento, 'falta', 'Chegaram 2 fotos. Confira se o rosto e o nome batem.'),
         item('pix', T.pix, 'falta', 'Informada. Confira no app do banco da loja, antes de confirmar qualquer Pix: o nome e os 6 dígitos visíveis do CPF têm de ser os da pessoa.'),
-        item('aso', T.aso, 'trava', 'Marque o exame numa clínica; a loja paga. Sem "apto", o 1º turno não sai (CI-20).'),
+        item('aso', T.aso, 'trava', 'Marque o exame numa clínica; a loja paga. Sem "apto", o 1º turno não sai.'),
         item('contrato', T.contrato, 'trava', 'Impresso. Falta anexar a cópia assinada.'),
         item('esocial', T.esocial, 'espera', 'Falta conferir o documento e a chave. Prazo: até a véspera do 1º turno.'),
-        item('vt', T.vt, 'falta', 'Fernanda quer o vale: ônibus. A declaração vai no envelope; o crédito sai no cartão de transporte antes de cada turno, nunca no Pix (CI-5).'),
+        item('vt', T.vt, 'falta', 'Fernanda quer o vale: ônibus. A declaração vai no envelope; o crédito sai no cartão de transporte antes de cada turno, nunca no Pix.'),
       ],
       total: 7, faltam: 6, pronta: false, bloqueio: null, proximo: 'Documento com foto', linkVencido: false,
     },
@@ -113,7 +113,7 @@ const GAVETA = {
       itens: [
         item('dados', T.dados, 'trava', 'O link venceu em 15/12 sem resposta. Nada anda sem os dados.'),
         item('documento', T.documento, 'espera', 'Vem pelo mesmo link: RG ou CNH (a carteira de motorista), frente e verso.'),
-        item('aso', T.aso, 'trava', 'Marque o exame numa clínica; a loja paga. Sem "apto", o 1º turno não sai (CI-20).'),
+        item('aso', T.aso, 'trava', 'Marque o exame numa clínica; a loja paga. Sem "apto", o 1º turno não sai.'),
         item('contrato', T.contrato, 'espera', 'Sai quando os dados chegarem: ele leva o CPF e o endereço.'),
         item('esocial', T.esocial, 'espera', 'Depois dos dados conferidos. Prazo: até a véspera do 1º turno.'),
         item('vt', T.vt, 'espera', 'Vai no envelope do contrato.'),
@@ -317,8 +317,8 @@ function previaDoServidor(corpo) {
     );
     itens.push(
       (dia ?? 0) >= pisoHora
-        ? { codigo: 'piso', ok: true, titulo: 'Acima do piso da função', detalhe: `${reais(pisoHora)} a hora: o piso convenção de exemplo, R$ 1.800,00 por mês, dividido por 220 (CI-4).` }
-        : { codigo: 'piso', ok: false, titulo: 'Abaixo do piso da função', detalhe: `A hora de dia precisa ser pelo menos ${reais(pisoHora)}: o piso convenção de exemplo, R$ 1.800,00 por mês, dividido por 220 (CI-4).` },
+        ? { codigo: 'piso', ok: true, titulo: 'Acima do piso da função', detalhe: `${reais(pisoHora)} a hora: o piso convenção de exemplo, R$ 1.800,00 por mês, dividido por 220.` }
+        : { codigo: 'piso', ok: false, titulo: 'Abaixo do piso da função', detalhe: `A hora de dia precisa ser pelo menos ${reais(pisoHora)}: o piso convenção de exemplo, R$ 1.800,00 por mês, dividido por 220.` },
     );
     itens.push({ codigo: 'colegas', ok: true, titulo: 'Não fica abaixo dos colegas da mesma função', detalhe: 'Ninguém da mesma função foi admitido pelo Regem nesta loja ainda.' });
   } else {
@@ -335,7 +335,13 @@ const ETIQUETAS = [
   { id: 'e1', sigla: 'AT', contador: 1, cor: null, setorId: 's1', setorNome: 'Salão', setorCor: '#E2A340', categoria: 'execucao', funcaoId: 'f1' },
   { id: 'e2', sigla: 'CH', contador: 1, cor: null, setorId: 's2', setorNome: 'Cozinha', setorCor: '#0E7C66', categoria: 'execucao', funcaoId: 'f2' },
 ];
-const COLABS = [{ id: 'c1', nome: 'Fernanda Exemplo' }, { id: 'c2', nome: 'Joana Exemplo da Silva Albuquerque' }, { id: 'c3', nome: 'Rafael Exemplo' }];
+const COLABS = [
+  { id: 'c1', nome: 'Fernanda Exemplo', vinculo: 'intermitente' },
+  { id: 'c2', nome: 'Joana Exemplo da Silva Albuquerque', vinculo: 'clt' },
+  { id: 'c3', nome: 'Rafael Exemplo' },
+  // o MEI prestador não tem escala (frente 5): nunca aparece na escolha do "Gerar escala"
+  { id: 'c4', nome: 'Elias Exemplo', vinculo: 'mei' },
+];
 function semanaDaEscala(inicio) {
   const linhas = [];
   for (let n = 0; n < 7; n++) {
@@ -975,6 +981,19 @@ export default async function roteiroContratacaoAdmissoes({ nav, base, ok, foto,
     ok(r.ok && !r.t.includes('Não deu para ler as marcas'), 'marcas falham: "Tentar de novo" traz as marcas');
     ok(a.erros.length === 0 && erros.length === 0 && S.recusas === 0, `marcas falham: sem erro (${a.erros.join(' | ')})`);
     await a.ctx.close();
+  }
+  // o "Gerar escala" não oferece o MEI prestador; quem tem escala continua na lista (com e sem o vínculo informado)
+  {
+    const { ctx, page, erros } = await abrir(1280, '/escala', { espera: 'main' });
+    await page.locator('button:has-text("Gerar escala") >> visible=true').first().click();
+    const opcoes = page.locator('#gerar-escala-colaborador-id option');
+    await opcoes.filter({ hasText: 'Rafael Exemplo' }).first().waitFor({ state: 'attached', timeout: 8000 });
+    const nomes = (await opcoes.allTextContents()).map((t) => umaLinha(t));
+    const tem = (nome) => nomes.some((n) => n.startsWith(nome));
+    ok(tem('Fernanda Exemplo') && tem('Joana Exemplo') && tem('Rafael Exemplo'), `gerar escala: quem tem escala está na lista (${nomes.join(' | ')})`);
+    ok(!tem('Elias Exemplo'), 'gerar escala: o MEI prestador não está na lista');
+    ok(erros.length === 0, `gerar escala: sem erro (${erros.join(' | ')})`);
+    await ctx.close();
   }
 
   // ══ 5. Os estados da lista e da página ═════════════════════════════════════════════════════════════════════════

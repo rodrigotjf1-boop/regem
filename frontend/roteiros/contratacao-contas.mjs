@@ -64,9 +64,9 @@ const POR_QUE = {
     { n: 3, brutoDoMes: 167223, inssDoMes: 12619, somaDosDias: 12543, acerto: 76 },
     { n: 4, brutoDoMes: 222964, inssDoMes: 17635, somaDosDias: 16724, acerto: 911 },
   ],
-  frase: 'Pelo acumulado (CI-3), o 3º turno do mês desconta R$ 126,19 − R$ 83,61 = R$ 42,58, e o último Pix do mês já sai certo.',
+  frase: 'Pelo acumulado, o 3º turno do mês desconta R$ 126,19 − R$ 83,61 = R$ 42,58, e o último Pix do mês já sai certo.',
 };
-const NOTA_DO_INSS = 'Cada conta retém o INSS do mês menos o que já foi retido (CI-3): o último Pix do mês já sai certo. O imposto de renda na fonte é zero até R$ 5.000,00 no mês. A tabela é a de 2026; a de 2027 fica a confirmar. Se o INSS do 13º, das férias e do 1/3 entra na conta do mês fica a confirmar com a contabilidade.';
+const NOTA_DO_INSS = 'Cada conta retém o INSS do mês menos o que já foi retido: o último Pix do mês já sai certo. O imposto de renda na fonte é zero até R$ 5.000,00 no mês. A tabela é a de 2026; a de 2027 fica a confirmar. Se o INSS do 13º, das férias e do 1/3 entra na conta do mês fica a confirmar com a contabilidade.';
 const IR_NORMAL = { aConfirmar: false, texto: 'O imposto de renda na fonte é zero até R$ 5.000,00 no mês.' };
 const IR_A_CONFIRMAR = { aConfirmar: true, texto: 'Imposto de renda: a contabilidade confirma. O bruto de janeiro, contando o 13º, as férias e o 1/3, passa de R$ 5.000,00 (R$ 5.016,69).' };
 const inss = (linhas, extra = {}) => ({

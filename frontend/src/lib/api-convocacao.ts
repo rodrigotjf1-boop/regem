@@ -133,7 +133,7 @@ export type OfertaVista = {
 };
 
 // ── A convocação (fase 7) ────────────────────────────────────────────────────────────────────────────────────────────
-export type CodigoDaConferencia = 'antecedencia' | 'contrato' | 'esocial' | 'aso' | 'ferias' | 'idade' | 'piso' | 'escala' | 'repeticao' | 'relogio';
+export type CodigoDaConferencia = 'antecedencia' | 'contrato' | 'esocial' | 'aso' | 'ferias' | 'idade' | 'piso' | 'escala' | 'repeticao' | 'relogio' | 'motofrete';
 
 /** Uma linha do "O que o Regem confere": ✓ (`true`), ✕ (`false`) ou "!" (`'aviso'`). */
 export type Conferencia = { codigo: CodigoDaConferencia; ok: true | false | 'aviso'; titulo: string; detalhe: string; frase: string | null };

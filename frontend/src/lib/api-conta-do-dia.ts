@@ -148,7 +148,7 @@ export type LinhasDoRecibo = {
 };
 
 // ── a conta aberta ──────────────────────────────────────────────────────────────────────────────────────────────────
-export type CodigoDaParcela = 'horas' | 'adicional' | 'extra' | 'dsr' | 'ferias' | 'terco' | 'decimo' | 'bruto' | 'inss' | 'liquido' | 'fgts' | 'multa';
+export type CodigoDaParcela = 'horas' | 'periculosidade' | 'adicional' | 'extra' | 'dsr' | 'ferias' | 'terco' | 'decimo' | 'bruto' | 'inss' | 'liquido' | 'fgts' | 'multa';
 export type ParcelaDaConta = { codigo: CodigoDaParcela; rotulo: string; conta: string; valorCentavos: number | null; sinal: '+' | '-' };
 /** Uma linha do INSS: o "Já retido em 16/01" vem com o valor negativo. */
 export type LinhaDoInss = { rotulo: string; valorCentavos: number };
