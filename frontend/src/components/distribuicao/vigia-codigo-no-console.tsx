@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { distApi } from '@/lib/api';
-import { type EstadoDoVigia, CARTAO, NEUTRO, PRIMARIO, mensagemDe, plural, quando, soHora } from './vigia-codigo/comum';
+import { type EstadoDoVigia, type FilaDoHub, CARTAO, NEUTRO, PRIMARIO, mensagemDe, plural, quando, soHora } from './vigia-codigo/comum';
 import { ParteAchados } from './vigia-codigo/parte-achados';
 import { oQueOlhou, ParteVoltas, testesEmTexto } from './vigia-codigo/parte-voltas';
 import { ParteChave } from './vigia-codigo/parte-chave';
@@ -12,6 +12,9 @@ import { ParteChave } from './vigia-codigo/parte-chave';
 // horas e, no fim de toda volta, entrega aqui o que viu (mig 572, `POST /vigia/voltas`). A faixa do topo nunca diz
 // "entregando" sem volta recente (VG-4): mais de 4 horas sem volta é "sem volta desde". Diretoria e Técnico; a chave, só a
 // Diretoria.
+//
+// Desde a mig 597 (a fila de achados do hub, FA-8), depois que a lista vai para o hub as decisões são lá: aqui fica o atalho, e
+// a lista só de leitura com a prova inteira, as voltas e a chave.
 
 type Parte = 'achados' | 'voltas' | 'chave';
 
@@ -81,6 +84,39 @@ function FaixaDaSituacao({ e, ehDiretoria, irPara }: { e: Extract<EstadoDoVigia,
   );
 }
 
+/** O atalho para a fila de achados do hub, ou por que ela ainda não vale. */
+function FaixaDaFila({ h }: { h: FilaDoHub }) {
+  if (!h.historiaEm) {
+    return h.erro ? (
+      <p className={`${CARTAO} text-sm text-slate-300`} role="status">
+        As decisões vão passar para a fila de achados do hub da DMS, com tudo o que já está aqui. Por enquanto, decida aqui. {h.erro}
+      </p>
+    ) : null;
+  }
+  return (
+    <div className="flex flex-wrap items-start justify-between gap-3 rounded-xl border border-sky-500/40 bg-sky-500/10 p-4">
+      <div className="min-w-0 max-w-3xl" role="status">
+        <p className="font-semibold text-sky-100">As decisões dos achados agora são na fila do hub da DMS</p>
+        <p className="mt-1 text-sm text-sky-50/90">
+          Lá estão os achados de todos os produtos, com prazo e dono. Aqui ficam a prova inteira, as voltas e a chave. O que for decidido lá aparece aqui em até 5 minutos
+          {h.lidoEm ? ` (última leitura: ${quando(h.lidoEm)})` : ''}.
+        </p>
+        {h.erro && (
+          <p className="mt-1 text-sm text-amber-100">
+            {h.erro}
+            {h.pendentes > 0 ? ` ${plural(h.pendentes, 'volta espera', 'voltas esperam')} para ir.` : ''}
+          </p>
+        )}
+      </div>
+      {h.endereco && (
+        <a href={h.endereco} target="_blank" rel="noopener noreferrer" className={PRIMARIO}>
+          Abrir a fila de achados ↗
+        </a>
+      )}
+    </div>
+  );
+}
+
 export function VigiaCodigoNoConsole({ ehDiretoria, aoContar }: { ehDiretoria: boolean; aoContar?: (atencao: number) => void }) {
   const [estado, setEstado] = useState<EstadoDoVigia | null>(null);
   const [erro, setErro] = useState('');
@@ -137,6 +173,7 @@ export function VigiaCodigoNoConsole({ ehDiretoria, aoContar }: { ehDiretoria: b
         </p>
       )}
       {vivo && <FaixaDaSituacao e={vivo} ehDiretoria={ehDiretoria} irPara={setParte} />}
+      {vivo?.hub && <FaixaDaFila h={vivo.hub} />}
 
       {vivo && (
         <>
@@ -159,7 +196,7 @@ export function VigiaCodigoNoConsole({ ehDiretoria, aoContar }: { ehDiretoria: b
               </button>
             ))}
           </div>
-          {parte === 'achados' && <ParteAchados contagens={vivo.contagens} ultimaVoltaEm={vivo.ultimaVolta?.iniciadaEm ?? null} aoMudar={() => void carregar()} />}
+          {parte === 'achados' && <ParteAchados contagens={vivo.contagens} ultimaVoltaEm={vivo.ultimaVolta?.iniciadaEm ?? null} fila={vivo.hub?.historiaEm ? vivo.hub : null} aoMudar={() => void carregar()} />}
           {parte === 'voltas' && <ParteVoltas />}
           {parte === 'chave' && <ParteChave ehDiretoria={ehDiretoria} proximaPrevista={vivo.proximaPrevista} aoMudar={() => void carregar()} />}
         </>

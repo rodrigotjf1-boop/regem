@@ -20,7 +20,12 @@ export type AchadoDaLista = {
   ultimaVoltaTipo: 'curta' | 'funda' | null;
   decididoEm: string | null;
   decisaoLink: string | null;
+  /** O código do achado na fila do hub ("A-0012"), depois que a lista foi para lá. */
+  hubCodigo?: string | null;
 };
+
+/** A fila de achados do hub (mig 597): com `historiaEm`, as decisões são lá e aqui a lista é só leitura. */
+export type FilaDoHub = { historiaEm: string | null; lidoEm: string | null; endereco: string | null; erro: string | null; pendentes: number };
 
 export type EventoDoAchado = { em: string; oque: 'chegou' | 'voltou' | 'email' | 'decisao' | 'desfez'; volta?: string; pessoas?: number; quem?: string; para?: string; link?: string; motivo?: string };
 
@@ -72,6 +77,8 @@ export type EstadoDoVigia =
       ultimaVolta: VoltaDaLista | null;
       proximaPrevista: string | null;
       contagens: Record<FiltroDeSituacao, number>;
+      /** Ausente na API de antes da mig 597: vale o de sempre (decidir aqui). */
+      hub?: FilaDoHub;
     };
 
 export const BOTAO = 'inline-flex min-h-10 items-center justify-center whitespace-nowrap rounded-lg px-3.5 text-sm font-semibold disabled:cursor-not-allowed disabled:opacity-40';

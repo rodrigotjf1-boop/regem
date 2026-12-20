@@ -22,6 +22,9 @@
 > inclusive — a loja que só atualiza pelo ícone não tem nada disto. O que entrou DEPOIS do `.exe` 1.30.21 vem marcado
 > "**depois do `.exe` 1.30.21**" e NÃO está nele; o marcado "depois do `.exe` 1.30.20" (ou 1.30.19) está no 1.30.21.
 
+- **O vigia de código entrega na fila de achados do hub da DMS (20/12; mig 597, só nuvem) — depois do `.exe` 1.30.21; vale na
+  nuvem com o deploy do merge, e começa a valer quando o hub tiver a fila dele.** É do console da distribuição: a loja não vê
+  nada disto, e o código vai no próximo `.zip` por ser do servidor. Sem `.exe`.
 - **Atendente: "passei mal", menor com bebida e "apaguem meus dados" chamam a equipe na hora (20/12; sem migration) — depois do
   `.exe` 1.30.21; vale na nuvem com o deploy do merge.** O Regem chama a equipe antes de a IA responder, e o caso entra na fila
   no nível certo (Imediato, Muito urgente ou Pouco urgente), em todos os canais. O atendente é da nuvem: na loja nada muda, e o

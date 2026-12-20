@@ -5,6 +5,7 @@ import { distApi } from '@/lib/api';
 import { GavetaDoAchado } from './gaveta-do-achado';
 import {
   type AchadoDaLista,
+  type FilaDoHub,
   type FiltroDeSituacao,
   CAMPO,
   CARTAO,
@@ -57,10 +58,13 @@ function Situacao({ a }: { a: AchadoDaLista }) {
 export function ParteAchados({
   contagens,
   ultimaVoltaEm,
+  fila,
   aoMudar,
 }: {
   contagens: Record<FiltroDeSituacao, number> | null;
   ultimaVoltaEm: string | null;
+  /** As decisões são na fila do hub: a lista daqui é só leitura. */
+  fila: FilaDoHub | null;
   aoMudar: () => void;
 }) {
   const idBusca = useId();
@@ -264,6 +268,7 @@ export function ParteAchados({
         <GavetaDoAchado
           id={aberto.id}
           tituloDaLista={aberto.titulo}
+          fila={fila}
           aoFechar={() => setAberto(null)}
           aoMudar={() => {
             void carregar();

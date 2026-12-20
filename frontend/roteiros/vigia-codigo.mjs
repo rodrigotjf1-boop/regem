@@ -7,6 +7,8 @@
 //  • a decisão "Não se aplica": o motivo de 10 letras libera o botão e o POST leva a situação vista (VG-7);
 //  • a troca da chave manda o id da atual e a nova aparece uma vez (VG-3);
 //  • as voltas em páginas ("Ver mais voltas");
+//  • a fila de achados do hub (mig 597): o atalho, a lista só de leitura e a gaveta sem decidir, nas 16 larguras; antes de a
+//    lista ir, a tela diz por que e ainda decide;
 //  • os estados: sem volta há mais de 4 h (VG-4), nunca entregou, sem a migration, o erro com "Tentar de novo".
 import { responder, tokenFalso, umaLinha } from './comum.mjs';
 
@@ -73,6 +75,7 @@ const PROVA_COMPRIDA = [
   '    ' + 'x'.repeat(220),
 ].join('\n');
 const ACHADO_ABERTO = (situacao = 'novo') => ({
+  hubCodigo: 'A-0012',
   ...ACHADO({ situacao, decididoEm: situacao === 'nao_se_aplica' ? new Date().toISOString() : null }),
   cenario: 'A loja fecha o caixa às 23:30. A consulta compara com o current_date do banco (UTC), e o acerto do dia some da lista.',
   prova: PROVA_COMPRIDA,
@@ -300,6 +303,41 @@ export default async function roteiroVigiaCodigo({ nav, base, ok, foto, larguras
     await page.click('main button:has-text("Já colei, fechar")');
     await ver(page, 'main >> text=Esperando a 1ª entrega');
     ok(!(await texto(page)).includes(CHAVE_NOVA), 'fechada, a chave nova não aparece de novo');
+    await ctx.close();
+  }
+
+  // ── a fila de achados do hub: aqui vira atalho (FA-8) ──
+  const FILA = { historiaEm: haH(30), lidoEm: haH(0.05), endereco: 'https://hub.exemplo.test/#achados', erro: null, pendentes: 0 };
+  for (const w of larguras) {
+    const { ctx, page, erros, S } = await abrir(w, 900, { estado: ESTADO({ hub: { ...FILA, erro: 'O hub não respondeu. O Regem tenta de novo em 5 minutos, e nada se perde.', pendentes: 2 } }) });
+    await naAba(page);
+    await page.waitForSelector('text=As decisões dos achados agora são na fila do hub da DMS', { timeout: 20000 });
+    await ver(page, 'main >> text=Rota nova sem a marca no mapa do Mister', 20000);
+    const t = await texto(page);
+    ok(t.includes('aparece aqui em até 5 minutos (última leitura: hoje') || t.includes('aparece aqui em até 5 minutos (última leitura: ontem'), `${w}px: o atalho diz quando leu a fila por último`);
+    ok(t.includes('nada se perde. 2 voltas esperam para ir.'), `${w}px: o hub fora do ar: diz que espera e quantas voltas faltam`);
+    const link = page.locator('main a:has-text("Abrir a fila de achados")');
+    ok((await link.getAttribute('href')) === FILA.endereco && (await link.getAttribute('rel')) === 'noopener noreferrer', `${w}px: o atalho abre a fila do hub em outra aba`);
+    semBarra(ok, w, 'o atalho para a fila do hub', await medir(page));
+    if (w === 375 || w === 1440) await page.screenshot({ path: foto(`${w}-vigia-fila-do-hub.png`), fullPage: true });
+    await page.locator('main button:visible:has-text("Abrir")').first().click();
+    await page.waitForSelector('[role="dialog"] >> text=Expected: "2026-12-09"', { timeout: 10000 });
+    await page.waitForSelector('[role="dialog"] >> text=A decisão é na fila do hub: achado A-0012.', { timeout: 10000 });
+    ok((await page.locator('[role="dialog"] button:has-text("Não se aplica"), [role="dialog"] button:has-text("Virou tarefa"), [role="dialog"] button:has-text("Desfazer")').count()) === 0, `${w}px: a gaveta mostra a prova e não decide`);
+    semBarra(ok, w, 'a gaveta com o atalho', await medir(page));
+    if (w === 375 || w === 1440) await page.screenshot({ path: foto(`${w}-vigia-achado-no-hub.png`) });
+    ok(S.decisoes.length === 0 && erros.length === 0, `${w}px: nenhuma decisão sai daqui e sem erro na página${erros.length ? ` (${umaLinha(erros.join(' | '))})` : ''}`);
+    await ctx.close();
+  }
+  {
+    const { ctx, page } = await abrir(375, 900, { estado: ESTADO({ hub: { ...FILA, historiaEm: null, lidoEm: null, endereco: null, erro: 'O hub ainda não tem a fila de achados. O Regem pergunta de novo em 30 minutos.' } }) });
+    await naAba(page);
+    await page.waitForSelector('text=Por enquanto, decida aqui. O hub ainda não tem a fila de achados.', { timeout: 10000 });
+    ok((await page.locator('main a:has-text("Abrir a fila de achados")').count()) === 0, 'antes de a lista ir: a tela diz por que, sem atalho');
+    semBarra(ok, 375, 'o aviso de antes da fila', await medir(page));
+    await page.locator('main button:visible:has-text("Abrir")').first().click();
+    await page.waitForSelector('[role="dialog"] button:has-text("Não se aplica")', { timeout: 10000 });
+    ok(true, 'antes de a lista ir, ainda se decide aqui');
     await ctx.close();
   }
 

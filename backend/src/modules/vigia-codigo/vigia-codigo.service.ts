@@ -34,6 +34,8 @@ import {
 //    tela mostrou vai junto — 409 se mudou, V141) e a chave (só a Diretoria gera; aparece uma vez);
 //  • o AVISO: e-mail à Diretoria depois do commit (V167), com dono na gravação (V129); o episódio "sem volta" (mais de 4 h)
 //    abre e fecha uma vez cada. Sem volta, nunca "em dia" (V153).
+//  • a FILA DO HUB (mig 597, `vigia-no-hub.service.ts`): depois que a lista foi para lá, decidir é só lá — aqui ficam a prova,
+//    as voltas, a chave e a memória do vigia, com o que foi decidido na fila.
 
 const linhas = (r: any) => (r?.rows ?? r ?? []) as any[];
 const semTabela = (e: any) => e?.code === '42P01' || e?.cause?.code === '42P01';
@@ -555,6 +557,8 @@ export class VigiaCodigoService {
                  (select count(*) from vigia_codigo_achado where situacao = 'corrigido')::int as corrigido,
                  (select count(*) from vigia_codigo_achado where situacao = 'nao_se_aplica')::int as nao_se_aplica,
                  (select count(*) from vigia_codigo_achado)::int as todos,
+                 s.hub_historia_em, s.hub_lido_em, s.hub_endereco, s.hub_erro,
+                 (select count(*) from vigia_codigo_volta where hub_em is null)::int as hub_pendentes,
                  now() as agora
             from vigia_codigo_sinal s where s.id = 1`),
       );
@@ -583,6 +587,14 @@ export class VigiaCodigoService {
       semVoltaEmail: r?.sem_volta_email ?? null,
       ultimaVolta: ultima ? voltaDaLista(ultima) : null,
       proximaPrevista: proxima,
+      // A fila de achados do hub: `historiaEm` preenchida = as decisões são lá. O erro é o da última tentativa.
+      hub: {
+        historiaEm: r?.hub_historia_em ? new Date(r.hub_historia_em).toISOString() : null,
+        lidoEm: r?.hub_lido_em ? new Date(r.hub_lido_em).toISOString() : null,
+        endereco: r?.hub_endereco ?? null,
+        erro: r?.hub_erro ?? null,
+        pendentes: r?.hub_historia_em ? Number(r?.hub_pendentes ?? 0) : 0,
+      },
       contagens: { atencao: r?.atencao ?? 0, tarefa: r?.tarefa ?? 0, corrigido: r?.corrigido ?? 0, nao_se_aplica: r?.nao_se_aplica ?? 0, todos: r?.todos ?? 0 },
     };
   }
@@ -608,7 +620,7 @@ export class VigiaCodigoService {
     const onde = sql.join(partes, sql` and `);
     const itens = linhas(
       await this.db.execute(sql`
-        select id, tipo, gravidade, titulo, arquivo, linha, regra, situacao, vezes, primeiro_em, ultimo_em, decidido_em, decisao_link,
+        select id, tipo, gravidade, titulo, arquivo, linha, regra, situacao, vezes, primeiro_em, ultimo_em, decidido_em, decisao_link, hub_codigo,
                (select v.tipo from vigia_codigo_volta v where v.id = a.ultima_volta_id) as ultima_volta_tipo
           from vigia_codigo_achado a
          where ${onde}
@@ -675,6 +687,15 @@ export class VigiaCodigoService {
     }
 
     return this.db.transaction(async (tx: any) => {
+      // A lista foi para a fila do hub, ou está indo agora: decidir aqui se perderia. `for share` segura a ida até o fim desta
+      // decisão (e a ida em curso a segura até decidir quem vale).
+      const [s] = linhas(
+        await tx.execute(sql`
+          select hub_historia_em is not null as foi, coalesce(hub_pego_em > now() - interval '10 minutes', false) as indo
+            from vigia_codigo_sinal where id = 1 for share`),
+      );
+      if (s?.foi) throw new ConflictException({ message: 'As decisões dos achados agora são na fila de achados do hub da DMS. O que for decidido lá aparece aqui em até 5 minutos.', noHub: true });
+      if (s?.indo) throw new ConflictException({ message: 'A lista está indo agora para a fila de achados do hub da DMS. Abra de novo em alguns minutos.', noHub: true });
       const [a] = linhas(await tx.execute(sql`select situacao, situacao_anterior from vigia_codigo_achado where id = ${id} for update`));
       if (!a) throw new NotFoundException('Achado não encontrado.');
       if (a.situacao !== de) throw new ConflictException({ message: 'O achado mudou enquanto a tela estava aberta. Abra de novo para ver como está.', atual: a.situacao });
@@ -831,6 +852,7 @@ function achadoDaLista(a: any) {
     ultimaVoltaTipo: a.ultima_volta_tipo ?? null,
     decididoEm: a.decidido_em ? new Date(a.decidido_em).toISOString() : null,
     decisaoLink: a.decisao_link ?? null,
+    hubCodigo: a.hub_codigo ?? null,
   };
 }
 
