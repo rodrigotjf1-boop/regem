@@ -1783,9 +1783,12 @@ export function mudouDeMarco(dados: unknown): boolean {
 
 /** A mensagem do desfecho, para quem recebeu o aviso pelo WhatsApp. */
 export function textoDoDesfecho(s: { titulo: string }, minutos: number): string {
-  const durou = minutos < 60 ? `${minutos} min` : `${Math.floor(minutos / 60)} h ${String(minutos % 60).padStart(2, '0')} min`;
-  return `✅ Resolvido: ${s.titulo}. Durou ${durou}.`;
+  return `✅ Resolvido: ${s.titulo}. Durou ${duracaoDoAviso(minutos)}.`;
 }
+
+/** "40 min", "2 h 05 min" (o "Resolvido" na hora e o bloco do resumo). */
+export const duracaoDoAviso = (minutos: number): string =>
+  minutos < 60 ? `${minutos} min` : `${Math.floor(minutos / 60)} h ${String(minutos % 60).padStart(2, '0')} min`;
 
 /** O "se ninguém resolver" já deve sair? */
 export function deveEscalar(a: { abertoEm: Date; escaladoEm: Date | null }, r: RegraDoAviso, agoraMs: number): boolean {
