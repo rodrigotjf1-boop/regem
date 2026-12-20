@@ -759,11 +759,12 @@ descrever('o motofrete e o MEI prestador · Postgres', () => {
       const semValores = (await http('GET', `/${p}`, 'semValores')).corpo;
       expect([semValores.nfse.aPagarCentavos, semValores.nfse.ultimaPaga.valorCentavos, semValores.kmCentavos, semValores.horaDiaCentavos]).toEqual([null, null, null, null]);
 
-      // A entrega que ficou para trás antes do último acerto não volta; a nova pede outra nota, com outro número.
+      // A antiga que só chegou depois do pagamento e a nova pedem outra nota, com outro número, da mais antiga em diante.
       await concluida(p, `${D(-5)}T20:00:00-03:00`, 99);
       await concluida(p, null, 7);
-      expect((await http('POST', `/${p}/nfse`, 'gerente', daNota({ numero: '060', valorCentavos: '700' }))).corpo).toMatchObject({ statusCode: 409, code: 'NFSE_REPETIDA' });
-      expect((await http('POST', `/${p}/nfse`, 'gerente', daNota({ numero: '61', valorCentavos: '700' }))).status).toBe(200);
+      expect((await http('POST', `/${p}/nfse`, 'gerente', daNota({ numero: '060', valorCentavos: '10600' }))).corpo).toMatchObject({ statusCode: 409, code: 'NFSE_REPETIDA' });
+      expect((await http('POST', `/${p}/nfse`, 'gerente', daNota({ numero: '61', valorCentavos: '700' }))).corpo).toMatchObject({ statusCode: 400, code: 'NFSE_VALOR', aPagarCentavos: 10600 });
+      expect((await http('POST', `/${p}/nfse`, 'gerente', daNota({ numero: '61', valorCentavos: '10600' }))).status).toBe(200);
     });
 
     it('15: duas notas com o mesmo número ao mesmo tempo: entra uma', async () => {
