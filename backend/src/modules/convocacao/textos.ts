@@ -361,6 +361,12 @@ export function valorDaNoite(horaDiaCentavos: number, horaNoiteCentavos: number 
   return reais(horaNoiteCentavos);
 }
 
+/** A hora do contrato no texto: "50,00" ou, para o entregador de moto, "50,00, mais 30% de periculosidade" (CLT, art. 193). */
+export function horaNoTexto(valor: string, periculosidadePct: number | null | undefined): string {
+  const pct = Math.max(0, Math.trunc(Number(periculosidadePct ?? 0)));
+  return pct > 0 ? `${valor}, mais ${pct}% de periculosidade` : valor;
+}
+
 /** "O prazo da resposta" na gaveta e na mensagem: "até o fim de qui., 21/01 (1 dia útil)". */
 export function prazoPorExtenso(diaUtil: string): string {
   return `até o fim de ${diaCurto(diaUtil)} (1 dia útil)`;
@@ -389,6 +395,8 @@ export interface TextoDaConvocacao {
   funcao: unknown;
   horaDiaCentavos: number;
   horaNoiteCentavos: number | null;
+  /** 30 para o entregador de moto; 0 ou ausente para os outros. */
+  periculosidadePct?: number | null;
   /** O dia útil do prazo (YYYY-MM-DD). */
   diaUtil: string;
 }
@@ -400,7 +408,7 @@ export function variaveisDaConvocacao(p: TextoDaConvocacao): string[] {
     variavel(diaComAno(p.data)),
     variavel(horarioComIntervalo({ inicio: p.inicio, fim: p.fim, pausaInicio: p.pausaInicio, pausaFim: p.pausaFim })),
     variavel(funcaoNaFrase(p.funcao)),
-    variavel(valorSemMoeda(p.horaDiaCentavos)),
+    variavel(horaNoTexto(valorSemMoeda(p.horaDiaCentavos), p.periculosidadePct)),
     variavel(valorDaNoite(p.horaDiaCentavos, p.horaNoiteCentavos)),
     variavel(diaCurto(p.diaUtil)),
   ];
@@ -770,8 +778,13 @@ export function textoDoDesmarcar(nome: unknown, sexo: unknown, data: string, ini
 // ── A página do trabalhador (A:270–277) ──
 
 /** "Intervalo das 21h às 22h · hora de R$ 50,00" (sem intervalo: só a hora — fora do protótipo). */
-export function detalheNaPagina(p: { pausaInicio: string | null; pausaFim: string | null; horaDiaCentavos: number | null }): string {
-  const hora = p.horaDiaCentavos ? `hora de ${reais(p.horaDiaCentavos)}` : '';
+export function detalheNaPagina(p: {
+  pausaInicio: string | null;
+  pausaFim: string | null;
+  horaDiaCentavos: number | null;
+  periculosidadePct?: number | null;
+}): string {
+  const hora = p.horaDiaCentavos ? `hora de ${horaNoTexto(reais(p.horaDiaCentavos), p.periculosidadePct)}` : '';
   if (p.pausaInicio && p.pausaFim) return [`Intervalo das ${horarioCurto(p.pausaInicio, p.pausaFim)}`, hora].filter(Boolean).join(' · ');
   return hora ? hora.charAt(0).toLocaleUpperCase('pt-BR') + hora.slice(1) : '';
 }

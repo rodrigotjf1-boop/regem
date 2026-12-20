@@ -165,7 +165,7 @@ export function contaDaAdmissao(f: FotoDaAdmissao, agora: Date = new Date()): Co
         if (f.asoResultado === 'apto') por(codigo, 'feito', `Exame em ${dia(f.asoData)}.`);
         else if (f.asoResultado === 'inapto')
           por(codigo, 'trava', `"Inapto" no exame de ${dia(f.asoData)}: as convocações ficam travadas.`);
-        else por(codigo, 'trava', 'Marque o exame numa clínica; a loja paga. Sem "apto", o 1º turno não sai (CI-20).');
+        else por(codigo, 'trava', 'Marque o exame numa clínica; a loja paga. Sem "apto", o 1º turno não sai.');
         break;
       case 'contrato':
         if (contratoOk)
@@ -203,7 +203,7 @@ export function contaDaAdmissao(f: FotoDaAdmissao, agora: Date = new Date()): Co
           por(
             codigo,
             'falta',
-            `${nome} quer o vale${f.vtMeios?.length ? `: ${f.vtMeios.join(', ')}` : ''}. A declaração vai no envelope; o crédito sai no cartão de transporte antes de cada turno, nunca no Pix (CI-5).`,
+            `${nome} quer o vale${f.vtMeios?.length ? `: ${f.vtMeios.join(', ')}` : ''}. A declaração vai no envelope; o crédito sai no cartão de transporte antes de cada turno, nunca no Pix.`,
           );
         else por(codigo, 'falta', `${nome} não quer o vale. A declaração vai no envelope.`);
         break;

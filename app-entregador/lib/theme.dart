@@ -7,6 +7,21 @@ const kBase = Color(0xFFEDF0F4);
 const kVerde = Color(0xFF0E7C66);
 const kTinta2 = Color(0xFF48586A); // texto secundário
 
+/// A margem dos lados de um botão que divide a linha com outro: a do Material 3 (24 dp de cada lado) não deixa lugar para o rótulo
+/// no celular estreito (a mesma regra do app de atendimento).
+const kMargemDeBotaoApertado = EdgeInsets.symmetric(horizontal: 6);
+
+/// O rótulo de um botão que divide a linha com outro: sempre numa linha só e, quando não cabe (celular estreito, letra grande), a
+/// letra encolhe — nunca quebra nem corta. Teste: `test/cartao_do_prestador_test.dart` (320, 360 e 412 dp, letra normal e 130%).
+class RotuloQueCabe extends StatelessWidget {
+  final String texto;
+  const RotuloQueCabe(this.texto, {super.key});
+
+  @override
+  Widget build(BuildContext context) =>
+      FittedBox(fit: BoxFit.scaleDown, child: Text(texto, maxLines: 1, softWrap: false));
+}
+
 // Tema claro moderno (Material 3) da marca Regem — cards arredondados, inputs preenchidos,
 // botões cheios dourados, app bar limpa. Aplicado globalmente (todas as telas herdam).
 ThemeData regemTheme() {

@@ -2,6 +2,7 @@ import { BadRequestException, Inject, Injectable, NotFoundException } from '@nes
 import { sql } from 'drizzle-orm';
 import { DRIZZLE, DrizzleDB } from '../../db/drizzle.module';
 import { somarDias } from '../../common/data';
+import { VINCULO_PRESTADOR } from '../../common/prestador';
 import type { AuthUser } from '../../auth/auth-user';
 import { cpfMascarado } from '../admissao/mascaras';
 import { fusoDe, hojeEOntem, janelaDoTurno, linhas, lojaAberta, lojasLigadas, turnosEscalados, type LojaLigada, type TurnoEscalado } from './dados';
@@ -162,7 +163,7 @@ export class PontoOficialConsultaService {
           from colaborador c
           left join colaborador_dados_pessoais dp on dp.colaborador_id = c.id and dp.tenant_id = c.tenant_id
          where c.tenant_id = ${tenantId}::uuid and c.deleted_at is null and c.unidade_id = any(${lista(soUuids(ids), 'uuid')})
-           ${opts.incluirDesligados ? sql`` : sql`and c.status <> 'desligado'`}
+           ${opts.incluirDesligados ? sql`` : sql`and c.status <> 'desligado' and c.vinculo::text <> ${VINCULO_PRESTADOR}`}
            ${opts.soColaborador ? sql`and c.id = ${opts.soColaborador}::uuid` : sql``}
          order by c.nome, c.id`),
     );

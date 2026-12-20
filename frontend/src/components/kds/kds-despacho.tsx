@@ -415,18 +415,26 @@ export const KdsDespacho = forwardRef<KdsDespachoUi, PropsDoDespacho>(function K
               {quemLeva.p.entrega?.pedeQuemLeva ? 'Toque no nome. O pedido a receber só sai com quem leva.' : 'Toque no nome.'}
             </p>
             <ul className="mt-3 grid gap-2">
+              {/* Ao MEI prestador o pedido é oferecido, e o KDS não oferece: o nome aparece desligado, com onde oferecer. */}
               {quemLeva.entregadores.map((e) => (
                 <li key={e.id}>
                   <button
                     type="button"
-                    disabled={ocupado === quemLeva.p.comandaId}
+                    disabled={e.vinculo === 'mei' || ocupado === quemLeva.p.comandaId}
                     onClick={() => void agir(quemLeva.p, 'entregue', undefined, { entregadorId: e.id })}
                     className={BOTAO_QUEM}
-                    style={{ fontFamily: 'Archivo, sans-serif', borderColor: T.border, background: T.panel, color: T.text }}
+                    style={{
+                      fontFamily: 'Archivo, sans-serif',
+                      borderColor: T.border,
+                      background: T.panel,
+                      color: e.vinculo === 'mei' ? T.muted : T.text,
+                      // O motivo tem de ser lido: o desligado do MEI é a borda tracejada e a cor, sem o texto apagado.
+                      ...(e.vinculo === 'mei' ? { borderStyle: 'dashed', opacity: 1 } : {}),
+                    }}
                   >
                     <span className="min-w-0 break-words">{e.nome}</span>
                     <small className="text-[13px] font-semibold" style={{ fontFamily: 'Figtree, sans-serif', color: T.muted }}>
-                      {entregadorNoKds(e)}
+                      {e.vinculo === 'mei' ? 'MEI prestador · ofereça pelo Painel' : entregadorNoKds(e)}
                     </small>
                   </button>
                 </li>

@@ -127,6 +127,9 @@ export const SO_QUANDO_FALTA_A_TABELA: Readonly<Record<string, string>> = {
   '590_convocacao.sql': 'convocacao',
   // A 591 cria as tabelas da conta do dia (índices, gatilhos e RLS na mesma tabela) e mais um índice na `convocacao`.
   '591_conta_do_dia.sql': 'conta_do_dia',
+  // Contratação, frente 5: a 594 cria as tabelas do entregador e mexe na `convocacao`, na `conta_do_dia` e na
+  // `entregador_config`; as specs da convocação, da conta do dia e do entregador aplicam a mesma no banco dividido do CI.
+  '594_entregador_motofrete.sql': 'entregador_cadastro',
 };
 
 type Consulta = { query: (sql: string, valores?: unknown[]) => Promise<{ rows: any[] }> };

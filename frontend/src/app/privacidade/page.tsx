@@ -181,6 +181,25 @@ const SECOES: Secao[] = [
                 <td>Terminal de ponto / app do colaborador</td>
               </tr>
               <tr>
+                <td>Contratação, quando a empresa usa esse recurso</td>
+                <td>
+                  Os dados e os documentos da admissão, a chave Pix, o resultado do exame de saúde
+                  ocupacional (apto ou inapto), o contrato, as convocações e a conta de cada turno
+                </td>
+                <td>Link de admissão enviado à pessoa e registro feito pela empresa</td>
+              </tr>
+              <tr>
+                <td>Cadastro do entregador</td>
+                <td>
+                  Com que ele entrega, os documentos do motofrete (CNH, curso, inspeção da moto) com a
+                  validade, os dias com entrega e, do entregador empregado que usa moto, a distância de
+                  cada saída, calculada pelos endereços das entregas. Do entregador MEI, também o CNPJ, as
+                  notas de serviço, os pedidos oferecidos com a resposta dele e o nome de quem ele indicar
+                  para substituí-lo
+                </td>
+                <td>Cadastro pela empresa / app do entregador</td>
+              </tr>
+              <tr>
                 <td>Cliente final</td>
                 <td>
                   Nome, telefone, endereço de entrega, histórico de pedidos, saldo de cashback e

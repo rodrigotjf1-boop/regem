@@ -12,8 +12,8 @@ export const VINCULO_ROTULO: Record<VinculoDaAdmissao, string> = {
 
 export const VINCULOS: { v: VinculoDaAdmissao; rotulo: string; texto: string }[] = [
   { v: 'intermitente', rotulo: 'Intermitente', texto: 'Trabalha quando a loja convoca e ela aceita; recebe a cada dia trabalhado.' },
-  { v: 'clt_12x36', rotulo: 'CLT 12x36', texto: '12 horas de trabalho por 36 de descanso, só com convenção ou acordo coletivo que a preveja (CI-7).' },
-  { v: 'clt_5x2', rotulo: 'CLT 5x2', texto: '5 dias de trabalho e 2 de folga, com turno de até 8 horas (CI-6).' },
+  { v: 'clt_12x36', rotulo: 'CLT 12x36', texto: '12 horas de trabalho por 36 de descanso, só com convenção ou acordo coletivo que a preveja.' },
+  { v: 'clt_5x2', rotulo: 'CLT 5x2', texto: '5 dias de trabalho e 2 de folga, com turno de até 8 horas.' },
 ];
 
 /** O símbolo de cada estado na lista do que falta (a legenda: "✓ feito … falta ! trava o 1º turno · espera outro passo"). */

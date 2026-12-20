@@ -8,6 +8,10 @@
 // O adicional noturno é de 20% (art. 73) — se o contrato tiver a hora da noite maior que isso, vale a do contrato. Sobre as
 // horas e o adicional: o DSR (1/6), as férias proporcionais (1/12), o terço delas e o 13º proporcional (1/12) — o
 // intermitente recebe tudo ao fim de cada período (art. 452-A §6º).
+//
+// A PERICULOSIDADE (frente 5: 30% do entregador de moto — CLT, art. 193 §§1º e 4º) é calculada só sobre as horas (TST, Súmula 191)
+// e entra na base do adicional noturno (TST, SDI-1, OJ 259) e da hora extra (TST, Súmula 132, I), e por elas nos reflexos. Sem ela
+// (`periculosidadePct` 0 ou ausente), toda parcela é idêntica à de antes.
 
 /** O adicional noturno (CLT, art. 73), em %. */
 export const ADICIONAL_NOTURNO_PCT = 20;
@@ -74,6 +78,8 @@ export function minutosDoTurno(t: {
 
 export interface ParcelasDoTurno {
   horas: number;
+  /** Os 30% do entregador de moto sobre as horas; 0 para quem não tem. */
+  periculosidade: number;
   adicional: number;
   dsr: number;
   ferias: number;
@@ -82,19 +88,30 @@ export interface ParcelasDoTurno {
   bruto: number;
 }
 
+const pctInteiro = (pct: number | null | undefined): number => Math.max(0, Math.trunc(Number(pct ?? 0) || 0));
+
 /**
  * O bruto do turno em centavos, parcela por parcela. `horaDiaCentavos` = a hora do contrato; `horaNoiteCentavos` (opcional)
- * = a hora da noite do contrato — se ela render mais que os 20%, vale ela.
+ * = a hora da noite do contrato — se ela render mais que os 20%, vale ela. `periculosidadePct`: 30 para o entregador de moto.
  */
-export function brutoDoTurno(p: { horaDiaCentavos: number; horaNoiteCentavos?: number | null; minDia: number; minNoite: number }): ParcelasDoTurno {
+export function brutoDoTurno(p: {
+  horaDiaCentavos: number;
+  horaNoiteCentavos?: number | null;
+  minDia: number;
+  minNoite: number;
+  periculosidadePct?: number | null;
+}): ParcelasDoTurno {
   const h = Math.max(0, Math.trunc(p.horaDiaCentavos));
+  const pct = pctInteiro(p.periculosidadePct);
   const minDia = Math.max(0, Math.trunc(p.minDia));
   const minNoite = Math.max(0, Math.trunc(p.minNoite));
   const horas = arred(h * (7 * minDia + 8 * minNoite), 420);
-  let adicional = arred(h * 8 * minNoite * ADICIONAL_NOTURNO_PCT, 420 * 100);
+  const periculosidade = arred(h * (7 * minDia + 8 * minNoite) * pct, 420 * 100);
+  // Os 20% sobre a hora já com a periculosidade (OJ 259).
+  let adicional = arred(h * (100 + pct) * 8 * minNoite * ADICIONAL_NOTURNO_PCT, 420 * 100 * 100);
   const hn = p.horaNoiteCentavos === null || p.horaNoiteCentavos === undefined ? null : Math.trunc(p.horaNoiteCentavos);
   if (hn !== null && hn > h) adicional = Math.max(adicional, arred((hn - h) * 8 * minNoite, 420));
-  return parcelasSobre(horas, adicional);
+  return parcelasSobre(horas, adicional, 0, periculosidade);
 }
 
 /**
@@ -102,18 +119,18 @@ export function brutoDoTurno(p: { horaDiaCentavos: number; horaNoiteCentavos?: n
  * 1/6, as férias e o 13º são 1/12 de tudo isso, e o terço é das férias. A multa do desmarcar (fase 7) e a conta do dia
  * (fase 8) passam por aqui — a mesma conta nas duas (V74). `extra` = o acréscimo da hora extra (só na conta do dia).
  */
-export function parcelasSobre(horas: number, adicional: number, extra = 0): ParcelasDoTurno {
-  const base = horas + adicional + extra;
+export function parcelasSobre(horas: number, adicional: number, extra = 0, periculosidade = 0): ParcelasDoTurno {
+  const base = horas + periculosidade + adicional + extra;
   const dsr = arred(base, 6);
   const ferias = arred(base + dsr, 12);
   const terco = arred(ferias, 3);
   const decimo = arred(base + dsr, 12);
-  return { horas, adicional, dsr, ferias, terco, decimo, bruto: base + dsr + ferias + terco + decimo };
+  return { horas, periculosidade, adicional, dsr, ferias, terco, decimo, bruto: base + dsr + ferias + terco + decimo };
 }
 
-/** A base da multa pelas parcelas: a conta inteira ou só as horas e o adicional. */
+/** A base da multa pelas parcelas: a conta inteira ou só as horas e os adicionais. */
 export function baseDaMulta(p: ParcelasDoTurno, base: BaseDaMulta = BASE_DA_MULTA): number {
-  return base === 'horas_e_adicional' ? p.horas + p.adicional : p.bruto;
+  return base === 'horas_e_adicional' ? p.horas + p.periculosidade + p.adicional : p.bruto;
 }
 
 /** A multa de 50% sobre a base, em centavos (a metade para cima). */
@@ -129,9 +146,16 @@ export function contaDoTurno(t: {
   pausaFim?: string | null;
   horaDiaCentavos: number;
   horaNoiteCentavos?: number | null;
+  periculosidadePct?: number | null;
 }): ParcelasDoTurno & { minDia: number; minNoite: number; baseDaMulta: number; multa: number } {
   const { dia, noite } = minutosDoTurno(t);
-  const p = brutoDoTurno({ horaDiaCentavos: t.horaDiaCentavos, horaNoiteCentavos: t.horaNoiteCentavos, minDia: dia, minNoite: noite });
+  const p = brutoDoTurno({
+    horaDiaCentavos: t.horaDiaCentavos,
+    horaNoiteCentavos: t.horaNoiteCentavos,
+    periculosidadePct: t.periculosidadePct,
+    minDia: dia,
+    minNoite: noite,
+  });
   const base = baseDaMulta(p);
   return { ...p, minDia: dia, minNoite: noite, baseDaMulta: base, multa: multa(base) };
 }
@@ -149,7 +173,7 @@ export interface ParcelasDoDia extends ParcelasDoTurno {
 /**
  * As parcelas da conta do dia, em centavos inteiros. Os minutos são de RELÓGIO, e os extras já estão dentro de `minDia` e
  * `minNoite`: a parcela `extra` é só o acréscimo de 50% deles. A extra da noite incide sobre a hora da noite já com o
- * adicional (TST, SDI-1, OJ 97) — a dos 20% ou a do contrato, a que render mais.
+ * adicional (TST, SDI-1, OJ 97) — a dos 20% ou a do contrato, a que render mais — e, para quem tem, com a periculosidade.
  */
 export function parcelasDoDia(p: {
   horaDiaCentavos: number;
@@ -158,26 +182,32 @@ export function parcelasDoDia(p: {
   minNoite: number;
   minExtraDia?: number;
   minExtraNoite?: number;
+  periculosidadePct?: number | null;
 }): ParcelasDoDia {
-  const { horas, adicional } = brutoDoTurno(p);
+  const { horas, adicional, periculosidade } = brutoDoTurno(p);
   const h = Math.max(0, Math.trunc(p.horaDiaCentavos));
   const exDia = Math.max(0, Math.trunc(p.minExtraDia ?? 0));
   const exNoite = Math.max(0, Math.trunc(p.minExtraNoite ?? 0));
-  // A hora da noite em centésimos de centavo: a dos 20% (120 × h) ou a do contrato (100 × hn), a maior.
-  const noiteCentesimos = Math.max((100 + ADICIONAL_NOTURNO_PCT) * h, 100 * Math.max(0, Math.trunc(p.horaNoiteCentavos ?? 0)));
-  const extra = arred(HORA_EXTRA_PCT * (700 * h * exDia + 8 * noiteCentesimos * exNoite), 4_200_000);
-  return { ...parcelasSobre(horas, adicional, extra), extra };
+  // A hora em décimos de milésimo de centavo, já com a periculosidade. A da noite leva também o adicional: o dos 20% sobre ela ou a
+  // diferença da hora da noite do contrato, o maior.
+  const comPericulosidade = h * (100 + pctInteiro(p.periculosidadePct));
+  const diferencaDoContrato = Math.max(0, Math.trunc(p.horaNoiteCentavos ?? 0) - h);
+  const daNoite = Math.max((100 + ADICIONAL_NOTURNO_PCT) * comPericulosidade, 100 * comPericulosidade + 10_000 * diferencaDoContrato);
+  const extra = arred(HORA_EXTRA_PCT * (700 * comPericulosidade * exDia + 8 * daNoite * exNoite), 420_000_000);
+  return { ...parcelasSobre(horas, adicional, extra, periculosidade), extra };
 }
 
 /**
  * O que o ponto de hoje pagaria, sem a hora reduzida da noite (C:107): as horas pelo relógio e os 20% sobre o relógio. Só
  * para a frase da caixa "A hora da noite tem 52 min 30 s" — nunca é o que se paga.
  */
-export function brutoSemReducao(p: { horaDiaCentavos: number; minDia: number; minNoite: number }): number {
+export function brutoSemReducao(p: { horaDiaCentavos: number; minDia: number; minNoite: number; periculosidadePct?: number | null }): number {
   const h = Math.max(0, Math.trunc(p.horaDiaCentavos));
+  const pct = pctInteiro(p.periculosidadePct);
   const horas = arred(h * (p.minDia + p.minNoite), 60);
-  const adicional = arred(h * p.minNoite * ADICIONAL_NOTURNO_PCT, 60 * 100);
-  return parcelasSobre(horas, adicional).bruto;
+  const periculosidade = arred(h * (p.minDia + p.minNoite) * pct, 60 * 100);
+  const adicional = arred(h * (100 + pct) * p.minNoite * ADICIONAL_NOTURNO_PCT, 60 * 100 * 100);
+  return parcelasSobre(horas, adicional, 0, periculosidade).bruto;
 }
 
 /** O custo (o bruto com o FGTS) por hora de relógio, em centavos (C:146, C:150). Sem minutos: zero. */

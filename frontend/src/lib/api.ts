@@ -8,6 +8,7 @@ import type { VistaDoRelatorioPublico } from './mister-relatorio';
 import type { RepasseDa99 } from './banco-repasses';
 import type { AjustesDaLoja, AjustesDoTempo, RelatorioDaSombra, TempoAgora } from './tempo-estimado';
 import type { RecadoNaLoja } from './recado-da-entrega';
+import { ofertasNoFormato, type Oferta } from './oferta-ao-prestador';
 import {
   camposDaConsulta,
   type AcertoDoEntregador,
@@ -1778,6 +1779,12 @@ export const api = {
   // que a tela viu: o pedido que mudou no meio volta com o motivo, sem derrubar os outros.
   despacharVarios: (pedidos: { id: string; de: 'confirmado' | 'pronto' }[], entregadorId: string | null) =>
     req('/delivery/despachar-varios', { method: 'POST', body: JSON.stringify({ pedidos, entregadorId }) }) as Promise<RespostaDoDespachoDeVarios>,
+  // O pedido oferecido ao MEI prestador (frente 5 da contratação): a última oferta de cada pedido (até 50), oferecer e desistir.
+  ofertasDosPedidos: (ids: string[]) =>
+    req(`/delivery/ofertas?${new URLSearchParams({ pedidos: ids.join(',') }).toString()}`).then(ofertasNoFormato),
+  oferecerPedido: (pedidoId: string, colaboradorId: string) =>
+    req('/delivery/ofertas', { method: 'POST', body: JSON.stringify({ pedidoId, colaboradorId }) }) as Promise<{ oferta: Oferta; jaFeito?: boolean }>,
+  desistirDaOferta: (id: string) => req(`/delivery/ofertas/${id}/cancelar`, { method: 'POST' }) as Promise<{ oferta: Oferta; jaFeito?: boolean }>,
   // "É do Carlos": o pedido que saiu sem entregador (ou com o errado) passa para quem levou. `de` = quem a tela mostrava (409).
   trocarEntregadorDelivery: (id: string, body: { entregadorId: string; de: string | null }) =>
     req(`/delivery/pedidos/${id}/trocar-entregador`, { method: 'POST', body: JSON.stringify(body) }) as Promise<{

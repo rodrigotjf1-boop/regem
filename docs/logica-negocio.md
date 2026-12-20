@@ -350,10 +350,14 @@ A loja paga ao fim de cada turno (CLT, art. 452-A §6º). Tudo é calculado em *
    ordem deixa a conta **incompleta**: nunca vira zero hora nem falta.
 2. **As horas.** `h` é a hora do contrato. O minuto de relógio da noite vale 8/7 do de dia, porque a hora da noite tem
    52 min 30 s (CLT, art. 73 §1º): `horas = h × (7 × minDia + 8 × minNoite) ÷ 420`.
+   - **O entregador de moto** tem a periculosidade (CLT, art. 193 §§1º e 4º): `periculosidade = 30% das horas`. O percentual é
+     gravado na convocação, como o valor da hora (`common/motofrete.ts`: a função de entregador e o veículo do cadastro; sem o
+     veículo informado, vale moto). O adicional noturno e a hora extra partem da hora já com ela (TST, SDI-1, OJ 259, e
+     Súmula 132, I) \[confirmar com a contabilidade\].
 3. **O adicional noturno.** São 20% das horas da noite. Se a hora da noite do contrato render mais, vale ela.
 4. **A hora extra.** Passou de 8 h no dia (a hora reduzida conta), entra só o acréscimo de 50%. O da noite incide sobre a
    hora já com o adicional (TST, SDI-1, OJ 97) \[a base: confirmar com a contabilidade\].
-5. **As outras parcelas,** sobre `base = horas + adicional + extra`:
+5. **As outras parcelas,** sobre `base = horas + periculosidade + adicional + extra`:
 
    | Parcela | Conta |
    |---|---|
@@ -375,6 +379,7 @@ A loja paga ao fim de cada turno (CLT, art. 452-A §6º). Tudo é calculado em *
 |---|---|---|---|
 | 8 h de dia | R$ 557,41 | R$ 41,81 | R$ 515,60 |
 | Das 19h às 3h, com 1 h de intervalo antes das 22h | R$ 617,13 | R$ 46,28 | R$ 570,85 |
+| Entregador de moto, das 18h às 23h | R$ 486,52 | R$ 36,49 | R$ 450,03 |
 
 A conta paga não muda: se as marcações mudarem depois, fica a marca, e a diferença se resolve no fechamento do mês.
 

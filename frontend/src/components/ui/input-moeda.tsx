@@ -14,6 +14,7 @@ export function InputMoeda({
   className,
   ariaLabel,
   id,
+  descritoPor,
 }: {
   value: string | number | null | undefined;
   onChange: (v: string) => void;
@@ -23,6 +24,8 @@ export function InputMoeda({
   ariaLabel?: string;
   /** Para o rótulo apontar (`<Label htmlFor>`): vai no campo de texto, não no envoltório. */
   id?: string;
+  /** O id do texto de ajuda (`aria-describedby`). */
+  descritoPor?: string;
 }) {
   const display =
     value === '' || value == null || Number.isNaN(Number(value))
@@ -44,6 +47,7 @@ export function InputMoeda({
         disabled={disabled}
         placeholder={placeholder ?? '0,00'}
         aria-label={ariaLabel}
+        aria-describedby={descritoPor}
         className="pl-8 text-right"
       />
     </div>

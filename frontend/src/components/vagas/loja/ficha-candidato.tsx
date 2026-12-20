@@ -268,7 +268,7 @@ export function FichaCandidato({ id, nomesDasFuncoes, aoFechar, aoMudar, aoApaga
                   </Item>
                 )}
               </Lista>
-              <p className={`m-0 text-xs ${texto2}`}>Não é critério de corte. O vale-transporte vai no cartão de transporte antes do turno, nunca em dinheiro (CI-5).</p>
+              <p className={`m-0 text-xs ${texto2}`}>Não é critério de corte. O vale-transporte vai no cartão de transporte antes do turno, nunca em dinheiro.</p>
             </Secao>
 
             {(r.cnh || r.feriados || r.ja_trabalhou || r.indicado_por || r.sobre) && (

@@ -16,7 +16,7 @@ import type { AcoesDoContrato } from './use-acoes-do-contrato';
 const PROVAS_QUE_FICAM_PARA_DEPOIS = [
   {
     titulo: 'Conferência de identidade no 1º contrato',
-    texto: 'Selfie com o documento e prova de vida. Desligada: fica para o nível "tudo ligado" (CI-25).',
+    texto: 'Selfie com o documento e prova de vida. Desligada: fica para o nível "tudo ligado".',
     preco: 'R$ 5,00 por pessoa',
   },
   {
@@ -187,7 +187,7 @@ export function EnvelopePelaInternet({
 
       {env.situacao === 'recusado' && (
         <FaixaDoContrato tom="info" titulo={`${quem} não quis assinar o termo de imagem e voz`}>
-          Nada travou: o contrato vale, e as convocações seguem. Nenhuma foto ou vídeo de {quem} vai ao marketing (CI-19).
+          Nada travou: o contrato vale, e as convocações seguem. Nenhuma foto ou vídeo de {quem} vai ao marketing.
         </FaixaDoContrato>
       )}
 

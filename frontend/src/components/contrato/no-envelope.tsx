@@ -84,7 +84,7 @@ export function NoEnvelope({
         </p>
       )}
       <p className={`m-0 text-xs ${texto2}`}>
-        O mesmo envelope serve ao contrato CLT 12x36 ou 5x2 (CI-9). Fora do envelope, pelo WhatsApp da loja: o aceite de cada convocação e a ciência de cada recibo.
+        O mesmo envelope serve ao contrato CLT 12x36 ou 5x2. Fora do envelope, pelo WhatsApp da loja: o aceite de cada convocação e a ciência de cada recibo.
       </p>
     </div>
   );
