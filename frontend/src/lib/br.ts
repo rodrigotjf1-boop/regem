@@ -37,6 +37,14 @@ export const mascaraCpf = (v: string) =>
     .replace(/^(\d{3})\.(\d{3})(\d)/, '$1.$2.$3')
     .replace(/\.(\d{3})(\d)/, '.$1-$2');
 
+/** O PIS (PIS, PASEP ou NIS, 11 números) como na carteira de trabalho: 123.45678.90-0. */
+export const mascaraPis = (v: string) =>
+  dig(v)
+    .slice(0, 11)
+    .replace(/^(\d{3})(\d)/, '$1.$2')
+    .replace(/^(\d{3})\.(\d{5})(\d)/, '$1.$2.$3')
+    .replace(/^(\d{3})\.(\d{5})\.(\d{2})(\d)/, '$1.$2.$3-$4');
+
 // 10 dígitos = fixo (0000-0000); 11 = celular (90000-0000).
 export const mascaraTelefone = (v: string) => {
   const d = dig(v).slice(0, 11);

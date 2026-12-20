@@ -207,6 +207,14 @@ try {
     assert.deepEqual(E.corpoDoEnvio(cheio({ vt: 'nao', vtMeios: ['trem'] }), 'clt_5x2').vt, { quer: false, meios: [] });
   });
 
+  caso('o PIS (frente 3) vai só com os 11 números, e `null` sem ele — o servidor o pede só com o relógio REP-C', () => {
+    assert.equal(E.formularioVazio().pis, '');
+    assert.equal(E.corpoDoEnvio(cheio(), 'intermitente').pis, null);
+    assert.equal(E.corpoDoEnvio(cheio({ pis: '   ' }), 'clt_5x2').pis, null);
+    assert.equal(E.corpoDoEnvio(cheio({ pis: '123.45678.90-0' }), 'intermitente').pis, '12345678900');
+    assert.ok(servidor.includes("pis(corpo.pis, opcoes.pisObrigatorio === true)"), 'o servidor lê o `pis` do corpo e só o exige com o relógio');
+  });
+
   caso('a deficiência e os dependentes no corpo: os tipos do S-2200; a descrição só no "99"', () => {
     const c = E.corpoDoEnvio(
       cheio({

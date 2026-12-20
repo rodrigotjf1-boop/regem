@@ -29,6 +29,8 @@ export const CLOUD_ONLY_MODULES = [
   'AdmissaoModule', // Pessoas › Contratação › Admissões e a página do link `/a/` (tabelas só-nuvem, mig 583; só a marca da 582 desce)
   'ContratoModule', // o envelope do contrato, no papel ou pela ZapSign na conta da DMS (tabela só-nuvem, mig 584)
   'EsocialModule', // o S-2190 e o S-2200 pelo e-CNPJ da DMS por procuração, e a aba do console (tabelas só-nuvem, mig 585)
+  'ConvocacaoModule', // o turno oferecido aos intermitentes e a página `/t/` do trabalhador (avisos e links só-nuvem, mig 590; as contagens da 589 descem)
+  'ContaDoDiaModule', // a conta do dia, o pagamento lançado, o recibo e o vale do turno do intermitente (tabelas só-nuvem, mig 591)
   'PerfilClienteModule', // o perfil do cliente: cálculo, ficha e o calendário da loja (tabelas só-nuvem, mig 459 e 461)
   'ClubeModule', // o Clube de recompra: a configuração e o catálogo de prêmios (tabelas só-nuvem, mig 471)
   'VigiaModule', // vigia do servidor da loja: episódios de incidente a partir do sinal dos servidores (tabela só-nuvem, mig 414)

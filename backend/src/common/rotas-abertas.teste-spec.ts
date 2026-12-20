@@ -217,7 +217,7 @@ export const ROTAS_ABERTAS: readonly GrupoDeRotasAbertas[] = [
   },
   {
     motivo:
-      'Página aberta por link: o token, o código ou o id no endereço é sorteado e não dá para adivinhar (acompanhar o pedido, a nota, o prêmio, a saída do entregador, o link do Mister — autorizar pede o PIN —, a vaga, a admissão, o clique da campanha), com limite por minuto.',
+      'Página aberta por link: o token, o código ou o id no endereço é sorteado e não dá para adivinhar (acompanhar o pedido, a nota, o prêmio, a saída do entregador, o link do Mister — autorizar pede o PIN —, a vaga, a admissão, a página do trabalhador, o clique da campanha), com limite por minuto.',
     rotas: [
       'GET /api/v1/clube/premio/{codigo}',
       'GET /api/v1/publico/admissao/{codigo}',
@@ -228,6 +228,9 @@ export const ROTAS_ABERTAS: readonly GrupoDeRotasAbertas[] = [
       'GET /api/v1/publico/mister/relatorio/{codigo}',
       'GET /api/v1/publico/mister/relatorio/{codigo}/pdf',
       'GET /api/v1/publico/relacionamento/r/{id}',
+      'GET /api/v1/publico/trabalhador/{codigo}',
+      'GET /api/v1/publico/trabalhador/{codigo}/contas/{id}',
+      'GET /api/v1/publico/trabalhador/{codigo}/contas/{id}/recibo',
       'GET /api/v1/publico/vagas/{codigo}',
       'GET /api/v1/rastreio/{token}',
       'GET /api/v1/rastreio/{token}/avaliacao',
@@ -240,6 +243,10 @@ export const ROTAS_ABERTAS: readonly GrupoDeRotasAbertas[] = [
       'POST /api/v1/publico/despacho/{token}',
       'POST /api/v1/publico/mister/link/{codigo}/autorizar',
       'POST /api/v1/publico/mister/link/{codigo}/nao-autorizar',
+      'POST /api/v1/publico/trabalhador/{codigo}/contas/{id}/confirmar',
+      'POST /api/v1/publico/trabalhador/{codigo}/contas/{id}/duvida',
+      'POST /api/v1/publico/trabalhador/{codigo}/convocacoes/{id}',
+      'POST /api/v1/publico/trabalhador/{codigo}/ofertas/{id}',
       'POST /api/v1/publico/vagas/{codigo}/abertura',
       'POST /api/v1/publico/vagas/{codigo}/ficha',
       'POST /api/v1/rastreio/{token}/avaliacao',

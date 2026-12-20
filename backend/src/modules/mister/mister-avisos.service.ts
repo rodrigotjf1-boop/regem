@@ -20,7 +20,7 @@ import { AlertaKdsService } from '../kds/alerta-kds.service';
 import { ModuloService } from '../modulo/modulo.service';
 import { PREPARO_DA_ENCOMENDA_MIN, linhasDoJeito, marketingNoMister } from './mister-agente.regras';
 import { FUSO_SQL } from '../../common/fuso-sql';
-import { dataNoFuso, somarDias } from '../../common/data';
+import { dataNoFuso, dataNoFusoDaLoja, somarDias } from '../../common/data';
 import { MisterAvisosConfigService } from './mister-avisos-config.service';
 import {
   AVISOS_DA_DISTRIBUICAO,
@@ -102,6 +102,7 @@ import {
   situacaoDaPreEntrevistaConcluida,
   situacaoDoCandidatoQuerPessoa,
   situacaoDoTurnoEmAberto,
+  situacaoDoTurnoSemGente,
 } from './mister-avisos.regras';
 import { CONVITE_ENVIADO, FAZENDO_NO_TOQUE, NAO_SAIU_SEM_FALHA } from './mister-relatorios.regras';
 import {
@@ -186,18 +187,22 @@ const MODULO = 'mister';
  * gasto do WhatsApp (G2: fecham na virada do mês — não há o que resolver).
  */
 /** MIS-I-08 (ERR-661): a permissão que o gerente precisa para receber o aviso com dado sensível (o presidente recebe sempre). */
-const PERMISSAO_DO_AVISO: Partial<Record<string, 'ver_financeiro' | 'ponto_gerencial' | 'candidatos'>> = {
+const PERMISSAO_DO_AVISO: Partial<Record<string, 'ver_financeiro' | 'ponto_gerencial' | 'candidatos' | 'admissoes'>> = {
   boleto_vencendo: 'ver_financeiro',
   ponto_esquecido: 'ponto_gerencial',
   // Frente 1 da contratação: o nome e as respostas do candidato só ao gerente que vê Pessoas › Candidatos.
   pre_entrevista_concluida: 'candidatos',
   candidato_quer_pessoa: 'candidatos',
+  // Frente 3: o turno sem gente leva o nome de quem disse que pode e de quem não aceitou — só ao gerente que convoca.
+  turno_sem_gente: 'admissoes',
 };
 const SEM_RESOLVIDO: string[] = [
   'boleto_vencendo', 'ponto_esquecido', 'ponto_do_mes', 'gasto_whatsapp', 'franquia_atendimento', 'telefone_ligado', 'acesso_encerrado', 'feriado_chegando',
   // A ficha que saiu de "Nova", o pedido de pessoa que a gerente respondeu (ou passou das 72 h) e o turno que virou vaga
   // não são um problema "resolvido": fecham calados.
   'pre_entrevista_concluida', 'candidato_quer_pessoa', 'turno_em_aberto_repete',
+  // Frente 3: o turno que ganhou uma convocação ou passou do último dia de convocar também fecha calado.
+  'turno_sem_gente',
   // C6: os lembretes do trabalho fecham pela data (não há o que "resolver" no Regem).
   'det_semanal', 'consignado_do_mes',
   // Parte 2 do ponto oficial: a senha da Secullum fecha calada — religar mostra "Ligado" na tela, e desligar a Secullum também
@@ -839,7 +844,8 @@ export class MisterAvisosService implements OnModuleInit {
     //     deixou de valer fecha o aviso calada. Nunca derruba a volta: sem ler, o que está aberto fica como está.
     fora.push(...(await this.marketingNasSituacoes(soEmpresas, agora)));
     // 15) A contratação (frente 1, migs 580 e 581; protótipo `regem-contratacao-intermitente.html`): a pré-entrevista
-    //     concluída, o candidato que pediu uma pessoa e o turno da Escala que segue sem ninguém.
+    //     concluída, o candidato que pediu uma pessoa e o turno da Escala que segue sem ninguém; e o turno oferecido sem
+    //     gente (frente 3, migs 589 e 590).
     fora.push(...(await this.avisosDaContratacao(so, agora)));
     // 16) Os dois lembretes do trabalho (C6 do AG0): a caixa do DET toda segunda e o repasse do consignado nos dias 10, 15 e
     //     18. Nascem DESLIGADOS — só nas empresas que ligaram; fora da janela, fecham calados.
@@ -874,7 +880,7 @@ export class MisterAvisosService implements OnModuleInit {
   }
 
   /**
-   * Os três avisos da contratação. Abrem só das 8h à meia-noite da loja (de madrugada esperam a manhã — ERR-1792); o que já
+   * Os quatro avisos da contratação. Abrem só das 8h à meia-noite da loja (de madrugada esperam a manhã — ERR-1792); o que já
    * está aberto continua a qualquer hora (senão fecharia de madrugada e abriria de novo às 8h). Sem telefone, endereço, bairro
    * ou texto livre: o nome, a função, o que a pessoa quer e as pendências pela regra da tela (`pendenciasDoCandidato`).
    */
@@ -978,6 +984,99 @@ export class MisterAvisosService implements OnModuleInit {
     } catch (e: any) {
       if (!semTabela(e)) throw e;
     }
+    // d) O turno sem gente (frente 3, fase 7; migs 589 e 590): o turno oferecido, vivo e vago, sem convocação viva, até o
+    //    último dia de convocar (3 dias corridos antes, pelo dia da LOJA — calculado aqui, no fuso gravado da loja). Só das
+    //    lojas com "Contratação" ligada AGORA (V130): a linha da loja, senão a da rede, senão desligado — a régua do
+    //    `ModuloService.ativo` para este módulo (nasce desligado e o plano não o limita; o nome é o `MODULO_CONTRATACAO` de
+    //    `admissao/contratar.ts`). Parte das lojas ligadas (poucas) e lê a Escala pelo índice da loja e da data. A última
+    //    convocação desmarcada pela própria loja não avisa. Quem disse que pode: vivo, ativo e sem ter recusado este turno.
+    try {
+      // O "hoje" da loja nunca fica dois dias atrás do da operação: o corte grosso aqui, o exato na regra.
+      const desde = somarDias(dataNoFuso(agora), 2);
+      const turnos = linhas(
+        await this.db.execute(sql`
+          with lojas as (
+            select u.id, u.tenant_id, coalesce(u.nome, emp.nome) as loja, u.timezone
+              from unidade u
+              join empresa emp on emp.id = u.tenant_id and emp.deleted_at is null
+             where u.deleted_at is null
+               and u.tenant_id in (select m.tenant_id from modulo_ativacao m where m.modulo = 'contratacao' and m.ativo)
+               and coalesce(
+                     (select m.ativo from modulo_ativacao m
+                       where m.tenant_id = u.tenant_id and m.unidade_id = u.id and m.modulo = 'contratacao'),
+                     (select m.ativo from modulo_ativacao m
+                       where m.tenant_id = u.tenant_id and m.unidade_id is null and m.modulo = 'contratacao'),
+                     false)
+               ${so('u.tenant_id')}
+          )
+          select o.id::text as "ofertaId", o.tenant_id::text as "tenantId", o.unidade_id::text as "unidadeId", l.loja,
+                 l.timezone as fuso, coalesce(f.nome, e.sigla) as funcao, to_char(a.data, 'YYYY-MM-DD') as data,
+                 to_char(coalesce(a.hora_inicio_override, t.hora_inicio), 'HH24:MI') as inicio,
+                 to_char(coalesce(a.hora_fim_override, t.hora_fim), 'HH24:MI') as fim,
+                 ult.id::text as "convocacaoId", ult.situacao as "situacaoDaUltima",
+                 to_char(ult.respondida_em at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') as "respondidaEm",
+                 coalesce(nullif(btrim(udp.nome_social), ''), uc.nome) as "nomeDaUltima", udp.sexo as "sexoDaUltima",
+                 coalesce((
+                   select json_agg(coalesce(nullif(btrim(pdp.nome_social), ''), pc.nome) order by av.respondido_em, av.id)
+                     from turno_oferecido_aviso av
+                     join colaborador pc on pc.id = av.colaborador_id and pc.tenant_id = av.tenant_id
+                                        and pc.deleted_at is null and pc.status = 'ativo'
+                     left join colaborador_dados_pessoais pdp on pdp.colaborador_id = pc.id and pdp.tenant_id = pc.tenant_id
+                    where av.turno_oferecido_id = o.id and av.tenant_id = o.tenant_id and av.resposta = 'posso'
+                      and not exists (
+                        select 1 from convocacao x
+                         where x.escala_alocacao_id = a.id and x.tenant_id = a.tenant_id
+                           and x.colaborador_id = av.colaborador_id and x.situacao in ('nao_aceita', 'sem_resposta'))
+                 ), '[]'::json) as podem
+            from lojas l
+            join escala_alocacao a on a.unidade_id = l.id and a.tenant_id = l.tenant_id and a.data >= ${desde}::date
+                                  and a.deleted_at is null and a.status = 'ativa' and a.colaborador_id is null
+            join turno_oferecido o on o.escala_alocacao_id = a.id and o.tenant_id = a.tenant_id
+            join turno t on t.id = a.turno_id and t.tenant_id = a.tenant_id
+            join etiqueta e on e.id = a.etiqueta_id and e.tenant_id = a.tenant_id
+            left join funcao f on f.id = e.funcao_id and f.tenant_id = a.tenant_id
+            left join lateral (
+              select cv.id, cv.situacao, cv.respondida_em, cv.colaborador_id
+                from convocacao cv
+               where cv.escala_alocacao_id = a.id and cv.tenant_id = a.tenant_id
+               order by cv.convocada_em desc, cv.id desc
+               limit 1) ult on true
+            left join colaborador uc on uc.id = ult.colaborador_id and uc.tenant_id = a.tenant_id
+            left join colaborador_dados_pessoais udp on udp.colaborador_id = ult.colaborador_id and udp.tenant_id = a.tenant_id
+           where ult.id is null or ult.situacao in ('nao_aceita', 'sem_resposta')
+           order by a.data, o.id
+           limit 500`),
+      );
+      for (const l of turnos) {
+        const fuso = l.fuso ? String(l.fuso) : null;
+        const s = situacaoDoTurnoSemGente({
+          tenantId: String(l.tenantId),
+          unidadeId: String(l.unidadeId),
+          ofertaId: String(l.ofertaId),
+          loja: String(l.loja ?? ''),
+          data: String(l.data),
+          inicio: String(l.inicio),
+          fim: String(l.fim),
+          funcao: String(l.funcao ?? ''),
+          hoje: dataNoFusoDaLoja(agora, fuso),
+          naHora,
+          podem: Array.isArray(l.podem) ? l.podem.map(String) : [],
+          recusa: l.convocacaoId
+            ? {
+                convocacaoId: String(l.convocacaoId),
+                situacao: l.situacaoDaUltima === 'sem_resposta' ? 'sem_resposta' : 'nao_aceita',
+                nome: String(l.nomeDaUltima ?? ''),
+                sexo: l.sexoDaUltima ?? null,
+                respondidaEm: l.respondidaEm ?? null,
+              }
+            : null,
+          fuso,
+        });
+        if (s && pode(s)) fora.push(s);
+      }
+    } catch (e: any) {
+      if (!semTabela(e)) throw e;
+    }
     return fora;
   }
 
@@ -988,7 +1087,7 @@ export class MisterAvisosService implements OnModuleInit {
         linhas(
           await this.db.execute(sql`
             select tenant_id::text || '|' || chave as k from mister_aviso
-             where situacao = 'aberto' and tipo in ('pre_entrevista_concluida', 'candidato_quer_pessoa', 'turno_em_aberto_repete')
+             where situacao = 'aberto' and tipo in ('pre_entrevista_concluida', 'candidato_quer_pessoa', 'turno_em_aberto_repete', 'turno_sem_gente')
                ${so('tenant_id')}
              limit 2000`),
         ).map((l) => String(l.k)),

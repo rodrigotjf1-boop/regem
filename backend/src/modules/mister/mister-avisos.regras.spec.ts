@@ -69,6 +69,9 @@ import {
   situacaoDaPreEntrevistaConcluida,
   situacaoDoCandidatoQuerPessoa,
   situacaoDoTurnoEmAberto,
+  situacaoDoTurnoSemGente,
+  TIPOS_DE_CANDIDATO,
+  type TurnoSemGenteDoAviso,
 } from './mister-avisos.regras';
 import { REGRAS_DO_VIGIA } from '../vigia/vigia.regras';
 import { diasParaVencer } from '../fiscal/certificado';
@@ -113,6 +116,8 @@ describe('Mister — os avisos: o padrão aprovado em 14/11', () => {
       'pre_entrevista_concluida',
       'candidato_quer_pessoa',
       'turno_em_aberto_repete',
+      // Frente 3 da contratação (19/12): o turno oferecido sem gente, ao gerente e, se ninguém resolver, ao presidente.
+      'turno_sem_gente',
       // C6 do AG0 (18/12): os dois lembretes do trabalho, ao presidente, DESLIGADOS, em "Pessoas e ponto".
       'det_semanal',
       'consignado_do_mes',
@@ -131,6 +136,18 @@ describe('Mister — os avisos: o padrão aprovado em 14/11', () => {
         padrao: { ligado: true, destinos: ['gerente'], escalaMin: null, escalaPara: [], parametro: null },
         jaFunciona: true,
       });
+    // O protótipo (aba "Convocação", seção 7, A:300): "Vai para: WhatsApp do gerente da loja · se ninguém resolver: WhatsApp do
+    // presidente" — os 120 min do "se ninguém resolver" são proposta.
+    expect(TIPOS_DE_AVISO.find((x) => x.tipo === 'turno_sem_gente')).toEqual({
+      tipo: 'turno_sem_gente',
+      grupo: 'Pessoas e ponto',
+      titulo: 'Turno sem gente',
+      descricao:
+        'O turno oferecido que chega ao último dia de convocar sem ninguém, ou que fica sem a pessoa depois da recusa. Diz o turno, ' +
+        'quem disse que pode e o que ainda dá para fazer.',
+      padrao: { ligado: true, destinos: ['gerente'], escalaMin: 120, escalaPara: ['presidente'], parametro: null },
+      jaFunciona: true,
+    });
     // D-PC-44: todos ao WhatsApp do presidente de fábrica, ligados; o quinto também ao suporte da DMS.
     for (const t of ['marketing_conta_desconectada', 'marketing_publicacao_falhou', 'marketing_aprovacao_vencendo', 'marketing_plano_acabando'])
       expect(TIPOS_DE_AVISO.find((x) => x.tipo === t)).toMatchObject({
@@ -974,5 +991,110 @@ describe('Mister — os avisos da contratação (frente 1): os textos e as trava
       expect(regraQueVale(tipo as any, { ligado: true, destinos: ['tela', 'kds', 'atendimento', 'dms', 'gerente'] } as any).destinos).toEqual(['gerente']);
     }
     expect(conferirRegras({ regras: [{ tipo: 'turno_em_aberto_repete', ligado: true, destinos: ['tela', 'gerente'], escalaMin: null, escalaPara: [] }] })).not.toHaveProperty('erro');
+  });
+});
+
+// O "Turno sem gente" (frente 3 da contratação, fase 7; protótipo, aba "Convocação", seção 7 — A:291–301): os dois textos
+// literais, as chaves, quando abre (o último dia de convocar pelo dia da LOJA) e quando não abre, e a trava dos destinos.
+describe('Mister — o turno sem gente (frente 3 da contratação)', () => {
+  const T: TurnoSemGenteDoAviso = {
+    tenantId: 't1',
+    unidadeId: 'u1',
+    ofertaId: 'of1',
+    loja: 'Centro',
+    data: '2027-01-23',
+    inicio: '19:00',
+    fim: '03:00',
+    funcao: 'Atendente de salão',
+    hoje: '2027-01-20',
+    naHora: true,
+    podem: ['Ana Lima'],
+    recusa: null,
+    fuso: 'America/Sao_Paulo',
+  };
+  const RECUSA = { convocacaoId: 'cv1', situacao: 'nao_aceita' as const, nome: 'Ana Lima', sexo: 'F', respondidaEm: '2027-01-20T14:03:00.000Z' };
+
+  it('(a) o último dia de convocar sem ninguém convocado: o texto do protótipo, literal (A:291–294)', () => {
+    const s = situacaoDoTurnoSemGente(T)!;
+    expect(s).toEqual({
+      tenantId: 't1',
+      unidadeId: 'u1',
+      tipo: 'turno_sem_gente',
+      titulo: 'Turno sem gente · loja Centro',
+      chave: 'oferta:of1',
+      detalhe:
+        'sáb., 23/01, 19h às 3h · atendente de salão · ninguém convocado.\n1 pessoa disse que pode: Ana Lima.\n' +
+        'Hoje é o último dia para convocar com 3 dias corridos.',
+      dados: { ofertaId: 'of1', marco: 'ultimo_dia' },
+    });
+    // O texto que vai ao WhatsApp: o título (com o ponto do Mister) e o detalhe — "Abrir a Escala" é pendência da tela.
+    expect(textoDoAviso({ tipo: s.tipo, titulo: s.titulo, detalhe: s.detalhe })).toBe(
+      '⚠️ Turno sem gente · loja Centro.\n\nsáb., 23/01, 19h às 3h · atendente de salão · ninguém convocado.\n' +
+        '1 pessoa disse que pode: Ana Lima.\nHoje é o último dia para convocar com 3 dias corridos.',
+    );
+    // Ninguém, duas e sete pessoas (o "e mais N" depois de cinco nomes).
+    expect(situacaoDoTurnoSemGente({ ...T, podem: [] })!.detalhe).toContain('\nNinguém disse que pode.\n');
+    expect(situacaoDoTurnoSemGente({ ...T, podem: ['Ana Lima', 'Igor Campos'] })!.detalhe).toContain(
+      '\n2 pessoas disseram que podem: Ana Lima e Igor Campos.\n',
+    );
+    const sete = ['A1', 'A2', 'A3', 'A4', 'A5', 'A6', 'A7'];
+    expect(situacaoDoTurnoSemGente({ ...T, podem: sete })!.detalhe).toContain('\n7 pessoas disseram que podem: A1, A2, A3, A4, A5 e mais 2.\n');
+  });
+
+  it('(a) só no último dia: antes dele e depois dele, nada (os 3 dias pelo dia da loja)', () => {
+    expect(situacaoDoTurnoSemGente({ ...T, hoje: '2027-01-19' })).toBeNull();
+    expect(situacaoDoTurnoSemGente({ ...T, hoje: '2027-01-21' })).toBeNull();
+    expect(situacaoDoTurnoSemGente({ ...T, hoje: '2027-01-21', recusa: RECUSA })).toBeNull();
+    // O horário da Escala com os segundos ("19:00:00") dá o mesmo texto.
+    expect(situacaoDoTurnoSemGente({ ...T, inicio: '19:00:00', fim: '03:00:00' })!.detalhe).toMatch(/^sáb\., 23\/01, 19h às 3h · /);
+  });
+
+  it('(b) a recusa: o texto do protótipo, literal (A:295–298), a chave da convocação e o marco', () => {
+    const s = situacaoDoTurnoSemGente({ ...T, podem: [], recusa: RECUSA })!;
+    expect(s).toEqual({
+      tenantId: 't1',
+      unidadeId: 'u1',
+      tipo: 'turno_sem_gente',
+      titulo: 'Turno sem gente · loja Centro',
+      chave: 'oferta:of1:recusa:cv1',
+      detalhe:
+        'sáb., 23/01, 19h às 3h · atendente de salão.\nA Ana não aceitou a convocação (11h03), e ninguém mais disse que pode. ' +
+        'Hoje é o último dia para convocar com 3 dias corridos; depois, o turno segue em aberto na Escala.',
+      dados: { ofertaId: 'of1', convocacaoId: 'cv1', marco: 'ultimo_dia' },
+    });
+    expect(textoDoAviso({ tipo: s.tipo, titulo: s.titulo, detalhe: s.detalhe }).startsWith('⚠️ Turno sem gente · loja Centro.\n\n')).toBe(true);
+    // Fora do protótipo: a recusa antes do último dia, o silêncio no prazo, quem mais disse que pode, o sexo não informado.
+    expect(situacaoDoTurnoSemGente({ ...T, hoje: '2027-01-18', podem: ['Igor Campos'], recusa: RECUSA })).toEqual({
+      tenantId: 't1',
+      unidadeId: 'u1',
+      tipo: 'turno_sem_gente',
+      titulo: 'Turno sem gente · loja Centro',
+      chave: 'oferta:of1:recusa:cv1',
+      detalhe:
+        'sáb., 23/01, 19h às 3h · atendente de salão.\nA Ana não aceitou a convocação (11h03). Igor Campos também disse que pode. ' +
+        'Dá para convocar até qua., 20/01; depois, o turno segue em aberto na Escala.',
+      dados: { ofertaId: 'of1', convocacaoId: 'cv1', marco: 'antes' },
+    });
+    expect(situacaoDoTurnoSemGente({ ...T, podem: [], recusa: { ...RECUSA, situacao: 'sem_resposta', respondidaEm: null } })!.detalhe).toContain(
+      '\nA Ana não respondeu à convocação no prazo, o que vale como recusa, e ninguém mais disse que pode. ',
+    );
+    expect(
+      situacaoDoTurnoSemGente({ ...T, podem: ['Igor Campos', 'Bia Reis'], recusa: { ...RECUSA, nome: 'Davi', sexo: null } })!.detalhe,
+    ).toContain('\nDavi não aceitou a convocação (11h03). Igor Campos e Bia Reis também disseram que podem. ');
+    // De madrugada no último dia: o aviso aberto antes segue, mas o lembrete do último dia espera as 8h.
+    expect(situacaoDoTurnoSemGente({ ...T, naHora: false, recusa: RECUSA })!.dados).toEqual({ ofertaId: 'of1', convocacaoId: 'cv1', marco: 'antes' });
+  });
+
+  it('o nome de quem disse que pode só pelo WhatsApp do presidente e do gerente (com "Admissões")', () => {
+    expect(TIPOS_DE_CANDIDATO).toContain('turno_sem_gente');
+    expect(
+      conferirRegras({ regras: [{ tipo: 'turno_sem_gente', ligado: true, destinos: ['gerente', 'tela'], escalaMin: null, escalaPara: [] }] }),
+    ).toEqual({
+      erro: '"Turno sem gente" vai só pelo WhatsApp do presidente ou do gerente: o aviso leva o nome de quem disse que pode.',
+    });
+    expect(
+      conferirRegras({ regras: [{ tipo: 'turno_sem_gente', ligado: true, destinos: ['gerente'], escalaMin: 120, escalaPara: ['presidente'] }] }),
+    ).not.toHaveProperty('erro');
+    expect(regraQueVale('turno_sem_gente', { ligado: true, destinos: ['tela', 'kds', 'gerente'] } as any).destinos).toEqual(['gerente']);
   });
 });

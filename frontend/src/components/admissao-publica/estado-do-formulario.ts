@@ -97,6 +97,9 @@ export type DependenteNoFormulario = {
 
 export type Formulario = {
   cpf: string;
+  /** O PIS (frente 3 da contratação): opcional; o servidor o pede só com o relógio REP-C da Portaria 1.510 na loja. O campo
+   *  fica ao lado do CPF (`passo-dados.tsx`); vazio, vai `null`. */
+  pis: string;
   nomeCivil: string;
   nomeSocial: string;
   sexo: '' | 'M' | 'F';
@@ -128,7 +131,7 @@ export type Formulario = {
 
 export function formularioVazio(): Formulario {
   return {
-    cpf: '', nomeCivil: '', nomeSocial: '', sexo: '', nascimento: '', racaCor: '', grauInstr: '', estadoCivil: '',
+    cpf: '', pis: '', nomeCivil: '', nomeSocial: '', sexo: '', nascimento: '', racaCor: '', grauInstr: '', estadoCivil: '',
     cep: '', ibge: '', logradouro: '', numero: '', complemento: '', bairro: '', cidade: '', uf: '',
     temDeficiencia: '', deficiencias: [], observacaoDeficiencia: '',
     temDependentes: '', dependentes: [],
@@ -278,6 +281,7 @@ export function corpoDoEnvio(f: Formulario, vinculo: VinculoDaAdmissao | null): 
   const chave = f.pixTipo === 'celular' ? celularDaChave(f.pixChave) : f.pixTipo === 'cpf' ? dig(f.pixChave) : limpo(f.pixChave);
   return {
     cpf: dig(f.cpf),
+    pis: dig(f.pis) || null,
     nomeCivil: limpo(f.nomeCivil),
     nomeSocial: opcional(f.nomeSocial),
     sexo: f.sexo as 'M' | 'F',

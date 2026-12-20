@@ -17,6 +17,8 @@ import { GUIA_DE_USO } from './mister-guia-de-uso';
 import { FRASE_DO_ESTIMADO } from '../whatsapp/whatsapp-gasto';
 import { HORAS_DO_PEDIDO_DE_PESSOA } from '../vagas/pre-entrevista/perguntas';
 import { pendenciasDoCandidato, type RespostasParaPendencias } from '../vagas/pendencias';
+import { ANTECEDENCIA_MINIMA_DIAS, APessoa, diaCurto, funcaoNaFrase, horaNoFusoDaLoja, horarioCurto } from '../convocacao/textos';
+import { listaComE } from '../contrato/textos/comum';
 
 export const DESTINOS = ['presidente', 'gerente', 'tela', 'kds', 'atendimento', 'dms'] as const;
 export type Destino = (typeof DESTINOS)[number];
@@ -96,6 +98,9 @@ export type TipoDeAviso =
   | 'pre_entrevista_concluida'
   | 'candidato_quer_pessoa'
   | 'turno_em_aberto_repete'
+  // Frente 3 da contratação (mig 590; protótipo, aba "Convocação", seção 7): o turno oferecido que chega ao último dia de
+  // convocar sem ninguém, ou que fica sem a pessoa depois da recusa.
+  | 'turno_sem_gente'
   // C6 do AG0 (`mister-lembretes-do-trabalho.ts`): a caixa do fiscal do trabalho (DET) toda segunda e o repasse do consignado
   // dos empregados nos dias 10, 15 e 18 — os dois nascem DESLIGADOS, em "Pessoas e ponto".
   | 'det_semanal'
@@ -362,6 +367,18 @@ export const TIPOS_DE_AVISO: TipoDoAviso[] = [
     padrao: regra(['gerente']),
     jaFunciona: true,
   },
+  // Frente 3 da contratação (o protótipo, aba "Convocação", seção 7): leva o nome de quem disse que pode e de quem não aceitou
+  // — só o WhatsApp do presidente e do gerente (com "Admissões" nas permissões). O "se ninguém resolver" em 120 min é proposta
+  // [confirmar com o dono]: o maior de `TEMPOS_DA_ESCALA`.
+  {
+    tipo: 'turno_sem_gente',
+    grupo: 'Pessoas e ponto',
+    titulo: 'Turno sem gente',
+    descricao:
+      'O turno oferecido que chega ao último dia de convocar sem ninguém, ou que fica sem a pessoa depois da recusa. Diz o turno, quem disse que pode e o que ainda dá para fazer.',
+    padrao: regra(['gerente'], { escalaMin: 120, escalaPara: ['presidente'] }),
+    jaFunciona: true,
+  },
   // C6 do AG0 (`mister-lembretes-do-trabalho.ts`; levantamento do hub, 4.40 e 4.16): só a data, sem dado novo. Nascem
   // DESLIGADOS (custo mínimo: fora das 24 horas vão pelo modelo pago da Meta). Texto fixo ("Pessoas e ponto" não é escrito).
   {
@@ -437,9 +454,10 @@ export const botoesDaSenhaDaSecullum = (): { id: string; titulo: string }[] => [
 
 /**
  * Frente 1 da contratação: os avisos com o nome de um candidato vão só ao WhatsApp de quem pode ver os candidatos (o presidente,
- * e o gerente com "Candidatos" nas permissões) — nunca à tela da loja, ao KDS, ao Atendimento ou ao suporte da DMS.
+ * e o gerente com "Candidatos" nas permissões) — nunca à tela da loja, ao KDS, ao Atendimento ou ao suporte da DMS. A frente 3
+ * junta o "Turno sem gente": leva o nome de quem disse que pode (o gerente com "Admissões").
  */
-export const TIPOS_DE_CANDIDATO: TipoDeAviso[] = ['pre_entrevista_concluida', 'candidato_quer_pessoa'];
+export const TIPOS_DE_CANDIDATO: TipoDeAviso[] = ['pre_entrevista_concluida', 'candidato_quer_pessoa', 'turno_sem_gente'];
 export const DESTINOS_DE_CANDIDATO: Destino[] = ['presidente', 'gerente'];
 export const ehAvisoDeCandidato = (t: unknown): boolean => TIPOS_DE_CANDIDATO.includes(t as TipoDeAviso);
 
@@ -590,7 +608,9 @@ export function conferirRegras(dto: unknown): { tipo: TipoDeAviso; regra: RegraD
     // Frente 1 da contratação: o nome do candidato só no WhatsApp de quem pode ver os candidatos.
     if (ehAvisoDeCandidato(tipo) && destinos.some((d) => !(DESTINOS_DE_CANDIDATO as string[]).includes(d)))
       return {
-        erro: `"${tipoDoAviso(tipo).titulo}" vai só pelo WhatsApp do presidente ou do gerente: o aviso leva o nome do candidato.`,
+        erro: `"${tipoDoAviso(tipo).titulo}" vai só pelo WhatsApp do presidente ou do gerente: o aviso leva o nome ${
+          tipo === 'turno_sem_gente' ? 'de quem disse que pode' : 'do candidato'
+        }.`,
       };
     saida.push({
       tipo,
@@ -1491,6 +1511,92 @@ export function situacaoDoTurnoEmAberto(t: TurnoEmAbertoDoAviso): Situacao {
     titulo: `Turno em aberto há ${t.semanas === 1 ? '1 semana' : `${t.semanas} semanas`} · loja ${t.loja}`,
     detalhe: `${t.posto}${dias ? `, ${dias}` : ''}, das ${horaDoTurno(t.inicio)} às ${horaDoTurno(t.fim)}. Dá para abrir uma vaga CLT pela Escala.`,
     dados: { turnoEmAbertoId: t.turnoEmAbertoId, semanas: t.semanas },
+  };
+}
+
+// ───────────────────────────── o turno sem gente (frente 3 da contratação, fase 7) ─────────────────────────────
+// O protótipo, aba "Convocação", seção 7: o turno oferecido aos intermitentes que chega ao último dia de convocar (3 dias corridos
+// antes, pelo dia da loja) sem ninguém, ou que fica sem a pessoa depois da recusa. Leva o nome de quem disse que pode e de quem
+// não aceitou — vai só ao WhatsApp do presidente e do gerente com "Admissões" (`TIPOS_DE_CANDIDATO`). Fecha calado: o turno que
+// ganhou uma convocação, a pessoa ou passou do último dia não é um problema "resolvido".
+
+/** O que a volta lê de um turno oferecido vivo, vago e sem convocação viva. */
+export interface TurnoSemGenteDoAviso {
+  tenantId: string;
+  unidadeId: string;
+  ofertaId: string;
+  loja: string;
+  /** O dia do turno (AAAA-MM-DD) e o horário da Escala ("19:00" ou "19:00:00"). */
+  data: string;
+  inicio: string;
+  fim: string;
+  funcao: string;
+  /** O dia de hoje NA LOJA (os 3 dias contam pelo dia da loja, nunca pelo UTC — V46). */
+  hoje: string;
+  /** Das 8h em diante: o lembrete do último dia só vira de dia (de madrugada espera a manhã — ERR-1792). */
+  naHora: boolean;
+  /** Os nomes de quem disse "posso" e segue valendo (sem quem recusou uma convocação deste turno), na ordem da resposta. */
+  podem: string[];
+  /** A última convocação deste turno, quando foi recusada ou ficou sem resposta; nula se ninguém foi convocado. */
+  recusa: { convocacaoId: string; situacao: 'nao_aceita' | 'sem_resposta'; nome: string; sexo: string | null; respondidaEm: string | null } | null;
+  /** O fuso da loja (a hora da recusa, "11h03"). */
+  fuso: string | null;
+}
+
+/** Quantos nomes o aviso mostra; o resto vira "e mais N". */
+const NOMES_NO_AVISO_DO_TURNO = 5;
+
+function nomesDoAvisoDoTurno(podem: string[]): string {
+  const xs = podem.map((x) => String(x ?? '').trim()).filter(Boolean);
+  if (xs.length <= NOMES_NO_AVISO_DO_TURNO) return listaComE(xs);
+  return `${xs.slice(0, NOMES_NO_AVISO_DO_TURNO).join(', ')} e mais ${xs.length - NOMES_NO_AVISO_DO_TURNO}`;
+}
+
+/**
+ * O aviso "Turno sem gente" (A:291–301), ou nulo quando o turno não pede aviso. Dois casos, cada um com a sua chave — a recusa
+ * que chega na mesma volta em que a convocação nasceu ainda abre o aviso dela:
+ *  (a) `oferta:<id>` — hoje é o último dia de convocar e ninguém foi convocado: quem disse que pode;
+ *  (b) `oferta:<id>:recusa:<convocação>` — a última convocação foi recusada ou ficou sem resposta, até o último dia: quem não
+ *      aceitou e quem mais disse que pode. Aberto antes do último dia, lembra uma vez nele (o `marco`), das 8h em diante.
+ */
+export function situacaoDoTurnoSemGente(t: TurnoSemGenteDoAviso): Situacao | null {
+  const ultimoDia = somarDias(t.data, -ANTECEDENCIA_MINIMA_DIAS);
+  if (t.hoje > ultimoDia) return null;
+  const ehOUltimo = t.hoje === ultimoDia;
+  const turno = `${diaCurto(t.data)}, ${horarioCurto(t.inicio, t.fim)} · ${funcaoNaFrase(t.funcao)}`;
+  const podem = t.podem.map((x) => String(x ?? '').trim()).filter(Boolean);
+  const base = { tenantId: t.tenantId, unidadeId: t.unidadeId, tipo: 'turno_sem_gente' as const, titulo: `Turno sem gente · loja ${t.loja}` };
+  if (!t.recusa) {
+    if (!ehOUltimo) return null;
+    const quem = !podem.length
+      ? 'Ninguém disse que pode.'
+      : podem.length === 1
+        ? `1 pessoa disse que pode: ${nomesDoAvisoDoTurno(podem)}.`
+        : `${podem.length} pessoas disseram que podem: ${nomesDoAvisoDoTurno(podem)}.`;
+    return {
+      ...base,
+      chave: `oferta:${t.ofertaId}`,
+      detalhe: `${turno} · ninguém convocado.\n${quem}\nHoje é o último dia para convocar com ${ANTECEDENCIA_MINIMA_DIAS} dias corridos.`,
+      dados: { ofertaId: t.ofertaId, marco: 'ultimo_dia' },
+    };
+  }
+  const r = t.recusa;
+  const hora = r.respondidaEm && !Number.isNaN(new Date(r.respondidaEm).getTime()) ? horaNoFusoDaLoja(new Date(r.respondidaEm), t.fuso) : null;
+  const quemRecusou =
+    r.situacao === 'sem_resposta'
+      ? `${APessoa(r.nome, r.sexo)} não respondeu à convocação no prazo, o que vale como recusa`
+      : `${APessoa(r.nome, r.sexo)} não aceitou a convocação${hora ? ` (${hora})` : ''}`;
+  const quemMais = !podem.length
+    ? `${quemRecusou}, e ninguém mais disse que pode.`
+    : `${quemRecusou}. ${nomesDoAvisoDoTurno(podem)} também ${podem.length === 1 ? 'disse que pode' : 'disseram que podem'}.`;
+  const depois = ehOUltimo
+    ? `Hoje é o último dia para convocar com ${ANTECEDENCIA_MINIMA_DIAS} dias corridos; depois, o turno segue em aberto na Escala.`
+    : `Dá para convocar até ${diaCurto(ultimoDia)}; depois, o turno segue em aberto na Escala.`;
+  return {
+    ...base,
+    chave: `oferta:${t.ofertaId}:recusa:${r.convocacaoId}`,
+    detalhe: `${turno}.\n${quemMais} ${depois}`,
+    dados: { ofertaId: t.ofertaId, convocacaoId: r.convocacaoId, marco: ehOUltimo && t.naHora ? 'ultimo_dia' : 'antes' },
   };
 }
 

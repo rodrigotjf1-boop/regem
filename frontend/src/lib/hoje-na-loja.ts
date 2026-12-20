@@ -10,6 +10,16 @@ export function hojeNaLoja(agora: Date = new Date()): string {
   return agora.toLocaleDateString('en-CA', { timeZone: FUSO_DA_LOJA });
 }
 
+/**
+ * O agora da loja como o campo `datetime-local` espera ("2027-01-20T10:30"), seja qual for o fuso do computador. `fuso`: o da loja,
+ * quando o servidor o manda (a loja de Manaus está uma hora atrás de São Paulo); sem ele, o da operação.
+ */
+export function agoraNaLoja(agora: Date = new Date(), fuso: string = FUSO_DA_LOJA): string {
+  // en-GB com h23: "00:05" à meia-noite (o `hour12: false` de alguns navegadores escreve "24:05").
+  const hora = agora.toLocaleTimeString('en-GB', { timeZone: fuso, hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
+  return `${agora.toLocaleDateString('en-CA', { timeZone: fuso })}T${hora}`;
+}
+
 /** O dia `n` dias antes de hoje na loja (AAAA-MM-DD); `n` negativo = depois. */
 export function diasAtrasNaLoja(n: number, agora: Date = new Date()): string {
   return new Date(Date.parse(`${hojeNaLoja(agora)}T12:00:00Z`) - n * 86_400_000).toISOString().slice(0, 10);

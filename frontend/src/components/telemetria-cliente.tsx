@@ -4,9 +4,10 @@ import { api } from '@/lib/api';
 import { ehPedacoVelho, recarregarPorPedacoVelho, sessaoDaAba } from '@/lib/pedaco-velho';
 
 // As páginas abertas por um código no caminho (a admissão `/a/`, o Mister `/m/` e `/m/r/`, o PIN `/p/`, a visualização
-// `/v/`, o entregador `/e/` e o pedido `/r/`): o código vale como credencial e nunca vai à telemetria. A consulta e o `#…`
-// também não vão. O servidor mascara de novo o que chegar (`paginaParaLog`, `backend/src/common/url-para-log.ts`).
-const CODIGO_NA_PAGINA = /^(\/(?:a|m\/r|m|p|v|e|r)\/)[^/]+/i;
+// `/v/`, o entregador `/e/`, o pedido `/r/` e a página do trabalhador `/t/`): o código vale como credencial e nunca vai à
+// telemetria. A consulta e o `#…` também não vão. O servidor mascara de novo o que chegar (`paginaParaLog`,
+// `backend/src/common/url-para-log.ts`).
+const CODIGO_NA_PAGINA = /^(\/(?:a|m\/r|m|p|v|e|r|t)\/)[^/]+/i;
 export function paginaSemCodigo(origem: string, caminho: string): string {
   return origem + caminho.replace(CODIGO_NA_PAGINA, '$1***');
 }

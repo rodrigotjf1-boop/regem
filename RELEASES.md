@@ -96,6 +96,24 @@
   `admissao_documento`, `admissao_evento`, `contrato_envelope` e as `esocial_*`) são `@cloud-only` e entram no `SO_NUVEM` do
   `backend/edge/sync-daemon.mjs` (V21 — por isso o `.exe`); os módulos `AdmissaoModule`, `ContratoModule` e `EsocialModule`
   ficam fora do servidor da loja (`edge-manifest.ts`). Sem efeito na loja até o presidente ligar o módulo.
+- **Contratação, frente 3: o turno oferecido aos intermitentes e a convocação (19/12; mig 589 nos dois lados e mig 590 só
+  nuvem) — depois do `.exe` 1.30.21; vale na nuvem com o deploy do merge; PEDE `.zip` + `.exe`.** A 589 cria a
+  `turno_oferecido` (só as contagens: avisados, pode, não pode), que só a nuvem grava e DESCE à loja (`sync-config`:
+  'desce', recomeça do zero; `sync-daemon`: `VOLTA_DA_NUVEM`): a Escala do servidor da loja mostra as contagens no turno
+  (a leitura da Escala muda — vai no `.zip`). As tabelas da 590 (`turno_oferecido_aviso`, `trabalhador_link`,
+  `convocacao`, `convocacao_evento`) são `@cloud-only` e entram no `SO_NUVEM` do `backend/edge/sync-daemon.mjs` (V21 — por
+  isso o `.exe`); o PIS entra nos dados pessoais (só nuvem). O `ConvocacaoModule` (a oferta, a convocação e a página
+  `/t/<código>`) fica fora do servidor da loja (`edge-manifest.ts`). Sem efeito na loja até o presidente ligar o módulo
+  `contratacao`.
+- **Contratação, frente 3, fase 8: a conta do dia e o recibo (19/12; mig 591, só nuvem, depois da 589 e da 590) — depois do
+  `.exe` 1.30.21; vale na nuvem com o deploy do merge; PEDE `.zip` + `.exe` (só pela lista do sync).** As tabelas da 591
+  (`conta_do_dia`, `conta_do_dia_lancamento`, `conta_do_dia_evento`, `vale_transporte_do_turno`) são `@cloud-only` e entram no
+  `SO_NUVEM` do `backend/edge/sync-daemon.mjs` (V21 — por isso o `.exe`). O `ContaDoDiaModule` (Pessoas › Contratação ›
+  Contas do dia, a rotina que faz a conta das marcações do ponto, o recibo pelo WhatsApp e "Suas contas" na página
+  `/t/<código>`) fica fora do servidor da loja (`edge-manifest.ts`). A conta de um turno na loja com servidor espera ele falar
+  com a nuvem depois do fim do turno: as marcações do ponto sobem pelo sync de sempre, sem mudança na loja. Modelo novo da
+  Meta: `recibo_do_dia` (utilidade), pedido sozinho no 1º pagamento lançado. Sem efeito na loja até o presidente ligar o
+  módulo `contratacao`.
 - **A separação por empresa dentro do banco, etapas E1 (18/12) e E2 (19/12, #1788; sem migration) — depois do `.exe`
   1.30.21; desligada: só liga com `DATABASE_URL_RLS` e a empresa em `RLS_EMPRESAS`, que nem a nuvem nem a loja têm — o
   `.zip` e o deploy não mudam nada.** O caminho novo (`db/pool-com-empresa.ts`): o pool do papel sem bypass, a consulta
