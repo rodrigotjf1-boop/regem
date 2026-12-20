@@ -22,6 +22,15 @@
 > inclusive — a loja que só atualiza pelo ícone não tem nada disto. O que entrou DEPOIS do `.exe` 1.30.21 vem marcado
 > "**depois do `.exe` 1.30.21**" e NÃO está nele; o marcado "depois do `.exe` 1.30.20" (ou 1.30.19) está no 1.30.21.
 
+- **Os PDFs do Regem na biblioteca nova, e a exportação de clientes em PDF (19/12; #1797, do Dependabot; sem migration) —
+  depois do `.exe` 1.30.21; vale na nuvem com o deploy do merge e pede `.zip` (a API).** O `pdfkit` vai de 0.19.1 a 0.21.0
+  (o contrato, o espelho do ponto, o cardápio, os relatórios e o boleto em PDF). Os mesmos PDFs gerados com a versão antiga
+  e com a nova têm o mesmo desenho. As peças novas são só ESM: o servidor da loja precisa do Node 22.12 ou mais novo, e o
+  `.zip` não troca o Node (V69) — **antes de publicar o `.zip`, conferir o Node da loja** (os `.exe` recentes levam o 24).
+  Delivery › Clientes › Exportar › PDF passa a funcionar (respondia erro), e o nome do arquivo, o "Exportado em" e o
+  "Último pedido" saem no dia da loja depois das 21h. Os testes do backend rodam por `npm test -- <pasta>`, no Node 24.9
+  ou mais novo. Sem `.exe`.
+
 - **O PIN único por pessoa na empresa (19/12; #1799, A17 do plano de agentes, D-AG-60 A; sem migration) — depois do
   `.exe` 1.30.21; vale na nuvem com o deploy do merge e pede `.zip` (a API: o servidor da loja também confere o PIN no
   ponto, no app de atendimento e na ordem de produção).** Gravar (cadastro novo e edição) o PIN de outra pessoa da
