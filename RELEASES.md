@@ -22,6 +22,12 @@
 > inclusive — a loja que só atualiza pelo ícone não tem nada disto. O que entrou DEPOIS do `.exe` 1.30.21 vem marcado
 > "**depois do `.exe` 1.30.21**" e NÃO está nele; o marcado "depois do `.exe` 1.30.20" (ou 1.30.19) está no 1.30.21.
 
+- **Senha provisória: a senha que o gestor define só serve para o primeiro acesso (20/12; mig 593) — depois do `.exe` 1.30.21;
+  PEDE O `.zip` em toda loja com servidor.** Quem trabalha na loja entra pelo servidor dela: até a atualização, a senha definida
+  pelo gestor continua valendo como senha comum ali, e a tela "Crie a sua senha" só aparece com o `.zip`. A migration roda na
+  atualização da loja, e a senha criada lá sobe para a nuvem. Junto: editar quem não tem usuário (ERR-1835) e a senha errada que
+  dizia "Sessão expirada" (ERR-1836). Sem `.exe` (não toca `edge/` nem o sincronismo). O app do entregador não muda: com a senha
+  provisória, ele mostra o recado para criar a senha no navegador.
 - **Atendente: "passei mal", menor com bebida e "apaguem meus dados" chamam a equipe na hora (20/12; sem migration) — depois do
   `.exe` 1.30.21; vale na nuvem com o deploy do merge.** O Regem chama a equipe antes de a IA responder, e o caso entra na fila
   no nível certo (Imediato, Muito urgente ou Pouco urgente), em todos os canais. O atendente é da nuvem: na loja nada muda, e o
