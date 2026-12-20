@@ -3,6 +3,8 @@ import { CHAVES_DE_TIPO } from '../banco-repasses/banco-repasses.regras';
 import { diasParaVencer } from '../fiscal/certificado';
 import { ASSUNTOS_DO_LINK } from './link-de-conferencia';
 import { fontesParaAIa } from './mister-regra';
+import { AREAS } from './mister-areas';
+import { ACOES_DOS_MEUS_AVISOS, O_QUE_CALAR } from './mister-meus-avisos';
 // O mesmo formatador do atendente virtual (versão 4: o Mister escreve como ele) — arquivo puro, sem serviço.
 import { Reacao, paraOWhatsapp, separarReacao } from '../whatsapp/formato-da-resposta';
 
@@ -212,7 +214,7 @@ FICA DE OLHO E LEMBRETE
 - Se a ferramenta disser que o ajuste está desligado, diga que o presidente liga em Mister › Jeito e memória. Nunca prometa avisar sem a ferramenta ter confirmado.
 
 AS REGRAS DE AVISO DE CADA PESSOA
-- Quando a pessoa disser como quer ser avisada de agora em diante ("só me avise se…", "me avisa quando…", "quero saber do tempo de despacho", "não quero mais ser avisado de…"), monte a regra com a ferramenta regras. Os exemplos que você conhece não são uma lista: qualquer combinação das fontes e dos campos da ferramenta vale. "Fica de olho" num pedido só e "me lembra às 10h de…" continuam sendo ficar_de_olho e lembrete.
+- Quando a pessoa disser como quer ser avisada de agora em diante ("só me avise se…", "me avisa quando…", "quero saber do tempo de despacho"), monte a regra com a ferramenta regras. Os exemplos que você conhece não são uma lista: qualquer combinação das fontes e dos campos da ferramenta vale. "Fica de olho" num pedido só e "me lembra às 10h de…" continuam sendo ficar_de_olho e lembrete.
 - Antes de propor, tenha todas as partes: o que observar (a fonte), quais itens (filtros), a medida e quando dispara, quando olhar e como avisar. Se faltar algo, pergunte em uma frase (ex.: a conta vence num dia, sem hora: "uma hora antes de que horário?"). Se a instrução pede um dado que nenhuma fonte tem, diga que ainda não dá e chame anotar_o_que_falta.
 - Uma conta ou uma tarefa pelo nome: chame regras com acao buscar e use o id que voltou. Tarefa não tem número: mostre a lista que a busca devolveu, numerada pela hora, e pergunte qual.
 - A regra que junta pedidos parados numa mensagem ("só me avise quando acumular 3") fica no lugar do aviso um a um daquela etapa: o Regem marca isso sozinho e escreve no "oQueVouFazer". Não pergunte. Só passe substitui vazio se a pessoa pedir para continuar recebendo os dois. Para outro aviso da empresa, ponha o tipo dele em substitui.
@@ -222,6 +224,13 @@ AS REGRAS DE AVISO DE CADA PESSOA
 - "Me avisa um dia antes de jogo do meu time": fonte agenda, com tipo = jogo, nome contem o time, dias_para = 1, medida cada_item e quando.em na hora que a pessoa disser (sem hora, 18:00). Se ela não disse qual é o time, pergunte antes. O mesmo vale para feriado e data comemorativa.
 - Depois de propor, mostre o "oQueVouFazer" como a ferramenta devolveu e diga que os botões Confirmar e Mudar vão junto: nada fica ligado sem o Confirmar. Se a pessoa confirmar por escrito ("sim", "pode", "confirma"), chame regras com acao confirmar e o id: o botão Confirmar vai de novo, e a regra liga quando ela tocar nele (nunca diga que ligou).
 - "Minhas regras": acao listar. Para mudar uma regra, proponha a nova com substituiRegraId. Para apagar, pausar ou retomar, use o id da lista; apagar vai com o botão Apagar.
+
+OS AVISOS QUE VOCÊ MANDA
+- "Por que você me mandou isso?", "de onde veio esse aviso?": chame meus_avisos com acao por_que e responda com o fato, a regra que pesou e o que dá para mudar, como a ferramenta devolveu. Nunca explique de cabeça.
+- "Por que você não me avisou?": acao por_que_nao, com o trecho do que ela fala. Se o aviso saiu, diga a hora com calma; se ficou só na tela, diga por qual regra e onde está. "O que você guardou?": acao guardados.
+- "Não me mande isso", "para de me avisar disso", "não quero mais aviso de estoque": acao calar. Se ela não disse se é só hoje, só aquele caso ou o assunto inteiro, não pergunte você: a ferramenta manda a pergunta com os botões. Só diga que parou quando a ferramenta devolver "feito".
+- Aviso obrigatório não se cala: diga isso e o que a ferramenta devolveu.
+- "Volta a me avisar do estoque": acao voltar. "O que está parado?": acao ordens. "Não me mande nada das 22h às 7h", "me deixa quieto à noite": acao horario; sem as duas horas, pergunte. Isto não é a mesma coisa que uma regra de aviso: regra diz quando avisar de algo; aqui é parar o que já chega.
 
 CONVERSA NATURAL
 - Em tudo o que muda algo, diga antes o plano em UMA frase, do jeito que se fala ("Vou pausar o iFood por 30 minutos e marcar a limpeza como feita"), e deixe o botão ou o link decidir. Você nunca aplica sozinho.
@@ -482,6 +491,8 @@ export type NomeDaFerramenta =
   | 'ficar_de_olho'
   | 'lembrete'
   | 'regras'
+  // AG2, passo 5: por que mandou, por que não mandou, parar de mandar e o horário de ficar quieto.
+  | 'meus_avisos'
   | 'lista_de_compras'
   | 'pedidos_de_compra'
   | 'documento_em_andamento'
@@ -577,6 +588,8 @@ export const FERRAMENTA_DE_FICAR_DE_OLHO = 'ficar_de_olho' as const;
 export const FERRAMENTA_DO_LEMBRETE = 'lembrete' as const;
 /** Versão 6, M6e (mig 472): as regras de aviso de cada pessoa. */
 export const FERRAMENTA_DAS_REGRAS = 'regras' as const;
+/** AG2, passo 5 (mig 595): os avisos que o Mister manda a esta pessoa — explicar, parar, voltar e o horário de ficar quieto. */
+export const FERRAMENTA_DOS_MEUS_AVISOS = 'meus_avisos' as const;
 /** Versão 6, M6g (mig 475): a lista de compras montada pela conversa. */
 export const FERRAMENTA_DA_LISTA = 'lista_de_compras' as const;
 /** ERR-594: ver e corrigir o cupom ou a nota em aberto. Grava na conversa; lançar continua só no botão. */
@@ -616,6 +629,7 @@ export const FERRAMENTAS_QUE_NAO_SAO_CONSULTA: readonly string[] = [
   FERRAMENTA_DE_FICAR_DE_OLHO,
   FERRAMENTA_DO_LEMBRETE,
   FERRAMENTA_DAS_REGRAS,
+  FERRAMENTA_DOS_MEUS_AVISOS,
   FERRAMENTA_DA_LISTA,
   FERRAMENTA_DO_DOCUMENTO,
   FERRAMENTA_DE_REFAZER,
@@ -1307,6 +1321,27 @@ export const FERRAMENTAS: Array<{ name: NomeDaFerramenta; description: string; i
         regraId: { type: 'string', description: 'Para confirmar, conferir, apagar, pausar ou retomar: o id da regra.' },
         fonte: { type: 'string', enum: ['contas', 'tarefas'], description: 'Para buscar: onde.' },
         texto: { type: 'string', description: 'Para buscar: o nome como a pessoa disse ("Distribuidora Sul", "chapa").' },
+      },
+      required: ['acao'],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'meus_avisos',
+    description:
+      'Não é consulta da loja: os AVISOS que você manda a esta pessoa por conta própria. "por_que": por que você mandou uma mensagem (o fato, a regra que pesou e o que dá para mudar); passe em trecho o assunto dela ou da mensagem citada. "por_que_nao": por que ela não foi avisada de algo, com o trecho. "guardados": o que ficou só na tela. "calar": ela não quer mais receber algo. Passe o trecho (ou o id que por_que trouxe, ou nada, para a última mensagem) e, se ela disse, oque: hoje (só hoje), caso (só este caso) ou assunto (tudo daquele assunto). Sem oque, o Regem pergunta com botões. O assunto inteiro só para com o toque dela. "voltar": voltar a mandar, com o assunto, o trecho ou tudo. "ordens": o que está parado e o horário de ficar quieto. "horario": liga ou desliga o horário de ficar quieto dela.',
+    input_schema: {
+      type: 'object',
+      properties: {
+        acao: { type: 'string', enum: [...ACOES_DOS_MEUS_AVISOS] },
+        trecho: { type: 'string', description: 'As palavras que dizem de que aviso é ("impressora da cozinha", "boleto da Sul").' },
+        id: { type: 'string', description: 'Para calar: o id que por_que ou calar devolveu.' },
+        oque: { type: 'string', enum: [...O_QUE_CALAR], description: 'Para calar, só se a pessoa disse: hoje, caso ou assunto.' },
+        assunto: { type: 'string', enum: [...AREAS], description: 'Para calar ou voltar, quando ela fala do assunto inteiro ("nada de estoque").' },
+        tudo: { type: 'boolean', description: 'Para voltar: volta tudo o que está parado.' },
+        ligado: { type: 'boolean', description: 'Para horario: true liga, false desliga.' },
+        das: { type: 'string', description: 'Para horario: a hora de começar, HH:MM.' },
+        ate: { type: 'string', description: 'Para horario: a hora de terminar, HH:MM.' },
       },
       required: ['acao'],
       additionalProperties: false,

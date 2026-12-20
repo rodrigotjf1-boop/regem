@@ -3696,14 +3696,37 @@ traz a caixa do que espera por cada pessoa e as ordens dela sobre quando o Miste
   - Usa a IA da empresa como a pergunta do WhatsApp, e conta no mesmo teto.
 - **O que difere do protótipo, por fase:** a conversa abre em gaveta, e não como uma parte da tela; o quadro das 17 áreas
   e "O que ele aprendeu de mim" vêm com o aprendizado; a palavra-chave secreta não existe ainda; existem 5 dos 8 avisos obrigatórios; o
-  gasto da IA sai em dólar, como em "IA e uso"; o PIN é um campo só, de 4 a 6 dígitos; e calar ou perguntar "por que me mandou isso" pela
-  conversa do WhatsApp é do passo 5.
+  gasto da IA sai em dólar, como em "IA e uso"; e o PIN é um campo só, de 4 a 6 dígitos. Calar e perguntar "por que me mandou isso" pela
+  conversa é o passo 5, logo abaixo.
 - **Onde está:** `mister-para-voce.ts` (regras), `mister-para-voce.service.ts` e `.controller.ts`, `mister-silencio.ts`,
   `mister-preferencia.service.ts`, `mister-guardados.service.ts`, `mister-areas.ts`; a conversa, em `mister-tela.ts`,
   `mister-tela.service.ts` e `mister-conversa-tela.service.ts` (a rota é `/mister/conversar`: `/mister/conversa` já era o jeito dele);
   na tela, `components/mister/para-voce*.tsx`, `conversa-*.tsx` e `quando-pode-falar.tsx`. Testes: `mister-para-voce.spec.ts`,
   `mister-silencio.spec.ts`, `mister-tela.spec.ts`, as cenas "Para você" e "a conversa na tela" de
   `mister-pg.teste-spec.ts`, `check:para-voce` e o roteiro `mister-para-voce`.
+
+### AG2, passo 5 — "por que você me mandou isso?" e "não me mande isso", pela conversa (20/12/2026; as tabelas da mig 595)
+
+O que já dava para fazer na tela "Para você" passa a valer falando com o Mister, no WhatsApp e na conversa da tela. Saiu antes do passo 4
+porque não depende dele.
+
+- **"Por que você me mandou isso?"** responde com três partes: **o fato, a regra que pesou e o que dá para mudar ali mesmo**. Quem monta é
+  o código, a partir do diário dos últimos 7 dias; a IA só escreve a frase. Vale para o aviso, a regra da pessoa, o lembrete, o relatório,
+  a sugestão e o pedido do gerente.
+- **"Por que você não me avisou?"** diz o que ficou sem ir, quando, por qual regra (o horário de ficar quieto, o que ela pediu para parar,
+  o PARAR AVISOS ou o limite contra enxurrada) e onde está na tela. Se o aviso saiu, diz a hora. O que não chegou vira o sinal "fez falta",
+  uma vez. Ao presidente, diz também para quem foi o que não vai a ele, e qual aviso está desligado.
+- **"O que você guardou?"** conta por assunto o que ficou só na tela.
+- **"Não me mande isso"** é uma pergunta só, com botões: só hoje, só este caso ou o assunto inteiro. O que a pessoa já disse não é
+  perguntado de novo. **O assunto inteiro só para com o toque em "Sim, pode parar"**, numa mensagem com o texto do código. O botão vale 24
+  horas. O aviso obrigatório não se cala, e a resposta diz o que tira ele do WhatsApp.
+- **"Volta a me avisar do estoque"**, **"o que está parado?"** e **"não me mande nada das 22h às 7h"** usam as mesmas ordens da tela.
+- **As travas:** cada um vê e muda só o seu; o aviso da loja antiga não aparece a quem mudou de loja; quem não vê valores não lê valores;
+  com a sessão com PIN vencida, nada disto responde nem muda; e texto encaminhado ou foto não para nem volta nada.
+- **A avaliação do Mister** ganhou cinco perguntas (c149 a c153). Rodar no console antes de contar com as respostas da IA nisto.
+- **Onde está:** `mister-meus-avisos.ts` (regras), `mister-meus-avisos.service.ts` (a ferramenta `meus_avisos` e os botões `calar:`) e
+  a parte "OS AVISOS QUE VOCÊ MANDA" das instruções. Testes: `mister-meus-avisos.spec.ts` e as cenas "os avisos da pessoa, pela
+  conversa" de `mister-pg.teste-spec.ts`.
 
 ### AG2, passo 3 — a IA que escolhe o que vira mensagem, em teste (20/12/2026; mig 595, só nuvem)
 

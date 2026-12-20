@@ -65,6 +65,7 @@ import { MisterConversaTelaController } from './mister-conversa-tela.controller'
 import { MisterConversaTelaService } from './mister-conversa-tela.service';
 import { MisterDecisaoService } from './mister-decisao.service';
 import { MisterGuardadosService } from './mister-guardados.service';
+import { MisterMeusAvisosService } from './mister-meus-avisos.service';
 import { MisterModule } from './mister.module';
 
 // O AGENTE DE IA DO MISTER (mig 418; `docs/plano-mister.md`, F2): responde às perguntas da fila.
@@ -171,6 +172,8 @@ import { MisterModule } from './mister.module';
     // AG2 (mig 595): a tela "Para você" e o que ficou guardado e volta (o fim do horário de ficar quieto, o "agora não", a semana).
     MisterParaVoceService,
     MisterGuardadosService,
+    // AG2, passo 5: "por que você me mandou isso?", "não me mande isso" e o horário de ficar quieto, pela conversa.
+    MisterMeusAvisosService,
     // AG2: a conversa com o Mister na tela (a mesma fila e a mesma memória do WhatsApp; a resposta volta para a tela).
     MisterConversaTelaService,
     // AG2, passo 3 (mig 595): a IA que escolhe o que vira mensagem, em teste — lê o diário, anota o que faria e não manda nada.

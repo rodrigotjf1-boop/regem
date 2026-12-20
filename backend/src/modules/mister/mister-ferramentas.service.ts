@@ -242,6 +242,8 @@ export interface EscopoDoMister {
   pinPendente?: boolean;
   /** As horas que o PIN vale nesta empresa (para o link da sessão). */
   horasDoPin?: number | null;
+  /** AG2: a pessoa está falando pela tela do Regem (o sinal do que ela fez diz por onde). */
+  naTela?: boolean;
 }
 
 /** Versão 6, M6d: as consultas que trazem dados de pessoas — esperam o PIN quando a sessão está pendente. */
@@ -610,6 +612,11 @@ export class MisterFerramentasService {
     if (nome === FERRAMENTA_DE_LEMBRAR) return this.lembrar(e, entrada);
     // Versão 4, M4d: o lembrete é da pessoa, não de uma loja.
     if (nome === 'lembrete') return this.lembrete(e, entrada);
+    // AG2, passo 5: os avisos da própria pessoa (por que mandou, parar de mandar, o horário de ficar quieto) não são de uma loja.
+    if (nome === 'meus_avisos') {
+      const en0 = (entrada && typeof entrada === 'object' && !Array.isArray(entrada) ? entrada : {}) as Record<string, unknown>;
+      return this.meusAvisos ? this.meusAvisos(e, en0) : recusa('Isto ainda não está disponível neste servidor.');
+    }
     // Versão 10, C5: o PIN falado é da pessoa, não de uma loja.
     if (nome === 'pin_falado') {
       const en0 = (entrada && typeof entrada === 'object' && !Array.isArray(entrada) ? entrada : {}) as Record<string, unknown>;
@@ -737,6 +744,8 @@ export class MisterFerramentasService {
         return this.lembrete(e, en);
       case 'regras':
         return this.regras ? this.regras(e, en) : Promise.resolve(recusa('As regras de aviso ainda não estão disponíveis neste servidor.'));
+      case 'meus_avisos':
+        return this.meusAvisos ? this.meusAvisos(e, en) : Promise.resolve(recusa('Isto ainda não está disponível neste servidor.'));
       case 'lista_de_compras':
         return this.lista ? this.lista(e, en) : Promise.resolve(recusa('A lista de compras ainda não está disponível neste servidor.'));
       case 'pedidos_de_compra':
@@ -767,6 +776,11 @@ export class MisterFerramentasService {
   private regras: ((e: EscopoDoMister, en: Record<string, unknown>) => Promise<ResultadoDaFerramenta>) | null = null;
   registrarRegras(f: (e: EscopoDoMister, en: Record<string, unknown>) => Promise<ResultadoDaFerramenta>): void {
     this.regras = f;
+  }
+  // AG2, passo 5: "por que você me mandou isso?", "não me mande isso" e o horário de ficar quieto (`mister-meus-avisos.service.ts`).
+  private meusAvisos: ((e: EscopoDoMister, en: Record<string, unknown>) => Promise<ResultadoDaFerramenta>) | null = null;
+  registrarMeusAvisos(f: (e: EscopoDoMister, en: Record<string, unknown>) => Promise<ResultadoDaFerramenta>): void {
+    this.meusAvisos = f;
   }
   // ───────────────────────────── versão 6, M6i: o "refazer" do gráfico ─────────────────────────────
   // O último gráfico de cada pessoa (o plano, já com os números) fica na memória deste processo por 30 minutos — o Regem

@@ -177,17 +177,27 @@ export class MisterParaVoceService {
     return (await this.avisosComAsRegras(e, id)).avisos;
   }
 
+  /** Destes avisos, os que a pessoa pode ver com o acesso de agora (a mesma régua da tela), e as regras da empresa. */
+  async soOsDela(e: EscopoDoMister, avisos: AvisoDoBanco[]): Promise<{ avisos: AvisoDoBanco[]; regras: Map<TipoDeAviso, RegraDoAviso> }> {
+    const [regras, marketingDoGerente] = await this.regrasEMarketing(e);
+    const daLoja = (a: AvisoDoBanco) => !a.unidadeId || e.lojas.some((l) => l.id === a.unidadeId);
+    return { avisos: avisos.filter((a) => daLoja(a) && this.ehMeu(e, a, regras, marketingDoGerente)), regras };
+  }
+
+  private regrasEMarketing(e: EscopoDoMister): Promise<[Map<TipoDeAviso, RegraDoAviso>, boolean]> {
+    return Promise.all([
+      this.config.regrasDe([e.tenantId]).then((m) => m.get(e.tenantId)!),
+      e.nivel === 'presidente' ? Promise.resolve(true) : lerAjustesDoMarketing(this.db, e.tenantId).then((a) => a.gerente, () => AJUSTES_DO_MARKETING_PADRAO.gerente),
+    ]);
+  }
+
   /** O que ficou só na tela, para a mensagem da semana. */
   async guardadosDaPessoa(e: EscopoDoMister): Promise<CartaoParaVoce[]> {
     return (await this.itens(e)).itens.filter((i) => i.situacao === 'guardado');
   }
 
   private async avisosComAsRegras(e: EscopoDoMister, id?: string): Promise<{ avisos: AvisoDoBanco[]; regras: Map<TipoDeAviso, RegraDoAviso>; lidos: number }> {
-    const [lidos, regras, marketingDoGerente] = await Promise.all([
-      this.lerAvisos(e, id),
-      this.config.regrasDe([e.tenantId]).then((m) => m.get(e.tenantId)!),
-      e.nivel === 'presidente' ? Promise.resolve(true) : lerAjustesDoMarketing(this.db, e.tenantId).then((a) => a.gerente, () => AJUSTES_DO_MARKETING_PADRAO.gerente),
-    ]);
+    const [lidos, [regras, marketingDoGerente]] = await Promise.all([this.lerAvisos(e, id), this.regrasEMarketing(e)]);
     return { avisos: lidos.filter((a) => this.ehMeu(e, a, regras, marketingDoGerente)), regras, lidos: lidos.length };
   }
 
@@ -630,7 +640,12 @@ export class MisterParaVoceService {
 
   /** O horário de ficar quieto e o que a pessoa calou: só dela (nem o presidente vê o do gerente, D-AG-42). */
   async quando(user: AuthUser) {
-    const e = await this.escopo(user);
+    const { calados, ...resto } = await this.ordensNaTela(await this.escopo(user));
+    return { ...resto, calados: calados.map(({ alvo: _alvo, assunto: _assunto, ...c }) => c) };
+  }
+
+  /** As ordens da pessoa com o nome de cada uma; `alvo` e `assunto` são para a conversa (`mister-meus-avisos.service.ts`). */
+  async ordensNaTela(e: EscopoDoMister) {
     const [o, w] = await Promise.all([this.preferencia.ordens(e), this.meuWhatsapp(e)]);
     const casos = o.calados.filter((c) => c.escopo === 'caso').map((c) => c.alvo).filter((x) => UUID.test(x));
     const titulos = new Map<string, string>(
@@ -649,6 +664,8 @@ export class MisterParaVoceService {
         texto: c.escopo === 'area' ? `Tudo de ${c.alvo}` : c.escopo === 'caso' ? (titulos.get(c.alvo) ?? 'Um aviso que já se resolveu') : nomeDoTipo(c.alvo),
         ate: c.ate ? new Date(c.ate as any).toISOString() : null,
         desde: c.criadoEm,
+        alvo: c.alvo,
+        assunto: c.escopo === 'area' ? c.alvo : c.escopo === 'tipo' ? areaDoAviso(c.alvo) : null,
       })),
     };
   }
@@ -729,7 +746,7 @@ export class MisterParaVoceService {
   }
 
   /** O instante de um horário do relógio da operação (a conta de fuso é do banco). */
-  private async instante(relogio: string): Promise<Date> {
+  async instante(relogio: string): Promise<Date> {
     const [l] = linhas(await this.db.execute(sql`select to_char(${instanteDe(relogio)} at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') as em`));
     return new Date(l.em);
   }
@@ -739,7 +756,7 @@ const diaMes = (isoOuDia: string): string => {
   const d = isoOuDia.length === 10 ? isoOuDia : dataNoFuso(new Date(isoOuDia));
   return `${d.slice(8, 10)}/${d.slice(5, 7)}`;
 };
-const diaEHora = (d: Date): string => `${diaMes(d.toISOString())}, às ${horaNoFuso(d)}`;
+export const diaEHora = (d: Date): string => `${diaMes(d.toISOString())}, às ${horaNoFuso(d)}`;
 /** O resultado gravado vira frase: maiúscula no começo e ponto no fim. */
 const frase = (t: string | null): string => {
   const s = String(t ?? '').trim();
@@ -751,4 +768,4 @@ function diaDoPrazo(a: AvisoDoBanco): string | null {
   return typeof d === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(d) ? d : null;
 }
 /** O nome do aviso como "Avisos e relatórios" mostra; a sugestão não tem um. */
-const nomeDoTipo = (tipo: string): string => (ehTipoDeAviso(tipo) ? tipoDoAviso(tipo).titulo : 'Uma sugestão do Mister');
+export const nomeDoTipo = (tipo: string): string => (ehTipoDeAviso(tipo) ? tipoDoAviso(tipo).titulo : 'Uma sugestão do Mister');

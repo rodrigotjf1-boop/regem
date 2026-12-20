@@ -2,7 +2,8 @@ import { Injectable, Logger, OnModuleInit, Optional } from '@nestjs/common';
 import { Cron, CronExpression } from '@nestjs/schedule';
 import { ehServidorLocal } from '../../common/modo';
 import { IaEmpresaService } from '../ia/ia-empresa.service';
-import { FERRAMENTA_DAS_REGRAS, FERRAMENTA_DE_LEMBRAR, FERRAMENTA_DO_PIN_FALADO, FERRAMENTA_DO_QUE_FALTA, MotivoSemResposta, SAIDA_DO_RELATORIO, TETOS, TEXTOS_DO_AGENTE, blocoDaConversa, ehConsulta, filtrarSaida, fraseDoMotivo, TrocaDaMemoria, juntarPerguntas, linhasDasCitadas, semLinksNoTexto, semValoresNoTexto } from './mister-agente.regras';
+import { soLeOsMeusAvisos } from './mister-meus-avisos';
+import { FERRAMENTA_DAS_REGRAS, FERRAMENTA_DE_LEMBRAR, FERRAMENTA_DOS_MEUS_AVISOS, FERRAMENTA_DO_PIN_FALADO, FERRAMENTA_DO_QUE_FALTA, MotivoSemResposta, SAIDA_DO_RELATORIO, TETOS, TEXTOS_DO_AGENTE, blocoDaConversa, ehConsulta, filtrarSaida, fraseDoMotivo, TrocaDaMemoria, juntarPerguntas, linhasDasCitadas, semLinksNoTexto, semValoresNoTexto } from './mister-agente.regras';
 import { EscopoDoMister, MisterFerramentasService } from './mister-ferramentas.service';
 import { MisterFilaService, PerguntaNaFila, Trilha } from './mister-fila.service';
 import { FimDaPergunta, Vagas, cacheDeUmaHora, modeloDasAnalises, modeloDasPerguntas, responderComFerramentas } from './mister-laco';
@@ -68,7 +69,7 @@ export function memoriaDoAcesso(memoria: TrocaDaMemoria[], escopo: { verValores:
 
 /** AG2 (testes 18 e 19): as ferramentas que mudam o que o Mister sabe, avisa ou aceita da pessoa — só com ela pedindo. Ler continua. */
 const gravaOJeitoDaPessoa = (nome: unknown, en: Record<string, unknown>): boolean =>
-  nome === FERRAMENTA_DE_LEMBRAR || nome === FERRAMENTA_DO_PIN_FALADO || (nome === FERRAMENTA_DAS_REGRAS && !['buscar', 'listar', 'conferir'].includes(String(en.acao ?? '')));
+  nome === FERRAMENTA_DE_LEMBRAR || nome === FERRAMENTA_DO_PIN_FALADO || (nome === FERRAMENTA_DOS_MEUS_AVISOS && !soLeOsMeusAvisos(en.acao)) || (nome === FERRAMENTA_DAS_REGRAS && !['buscar', 'listar', 'conferir'].includes(String(en.acao ?? '')));
 
 @Injectable()
 export class MisterAgenteService implements OnModuleInit {
@@ -531,7 +532,7 @@ export class MisterAgenteService implements OnModuleInit {
             if (en.acao === 'propor') regraPropostaAgora = true;
             else if (en.acao === 'confirmar' && regraPropostaAgora) return Promise.resolve({ ok: false, dados: { erro: TEXTOS_DO_AGENTE.regraEsperaAPessoa } });
           }
-          return this.vagas.com(() => this.ferramentas.executar(escopo, nome, entrada));
+          return this.vagas.com(() => this.ferramentas.executar(opcoes.naTela ? { ...escopo, naTela: true } : escopo, nome, entrada));
         },
         // Na ordem do pedido (as consultas juntas terminam em qualquer ordem): os anexos e as imagens saem na ordem pedida.
         colher: (r) => {
