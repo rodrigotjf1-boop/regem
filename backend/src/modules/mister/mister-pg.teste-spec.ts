@@ -6697,6 +6697,7 @@ export function testesDoMisterComPostgres(): void {
           await expect(naTela.tocar(ana(), { mensagem, botao: 'qualquer:coisa' })).rejects.toThrow('Botão desconhecido');
           await expect(naTela.tocar(ana(), { mensagem, botao: `prop:${umToque}:sim` })).rejects.toThrow(NotFoundException);
           await expect(naTela.tocar(carlos(), { mensagem, botao: prop })).rejects.toThrow(NotFoundException);
+          await expect(naTela.tocar(usuario('anaB', B), { mensagem, botao: prop })).rejects.toThrow(NotFoundException);
           await expect(naTela.tocar(ana(), { mensagem: 'p:1', botao: prop })).rejects.toThrow(NotFoundException);
           expect(await doBanco()).toHaveLength(2);
           await naTela.tocar(ana(), { mensagem, botao: prop });
