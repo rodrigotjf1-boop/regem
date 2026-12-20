@@ -32,6 +32,13 @@
   marcar o ponto até o gerente trocar o de uma delas. O login passa a comparar com todas as pessoas com PIN (~0,24 s
   cada, medido no PR). Sem `.exe`.
 
+- **O turno da madrugada no espelho do ponto do Regem (19/12; sem migration; ERR-1827 e ERR-1828) — depois do `.exe`
+  1.30.21; vale na nuvem com o deploy do merge; pede `.zip`, sem `.exe`.** O turno que passa da meia-noite conta inteiro no
+  dia da entrada: no espelho, no fechamento, no PDF, no envio ao contador e no "Ponto de hoje". O servidor da loja monta o
+  espelho e o PDF com o `PontoService` e a tela dele — por isso o `.zip`. Até lá, a loja com servidor mostra a conta antiga na
+  tela local; o fechamento do mês roda só na nuvem. O cartão "Ponto oficial" não derruba mais a página Pessoas com uma
+  resposta fora do formato.
+
 - **O ponto oficial pela Secullum: a ligação, a leitura, as telas e o terminal do Regem (19/12; #1800; mig 588 só nuvem) —
   depois do `.exe` 1.30.21; vale na nuvem com o deploy do merge; PEDE `.zip` + `.exe`.** O presidente liga a Secullum em
   Pessoas › Gerenciamento de ponto (cartão "Ponto oficial"), e a nuvem lê as batidas e o cálculo dela. As tabelas novas

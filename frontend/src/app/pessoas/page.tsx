@@ -424,6 +424,13 @@ export default function PessoasPage() {
                                 }`}
                               >
                                 {hora(m.hora)}
+                                {m.diaSeguinte && (
+                                  <span title="no dia seguinte">
+                                    {' '}
+                                    <span aria-hidden="true">+1</span>
+                                    <span className="sr-only">do dia seguinte</span>
+                                  </span>
+                                )}
                                 {m.origem === 'ajuste' && !m.desconsiderada && ' ✎'}
                               </span>
                             ))}
