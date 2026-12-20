@@ -122,7 +122,7 @@ export function gerarEspelhoPontoPdf(dados: EspelhoPdfDados): Promise<Buffer> {
     for (const d of dias) {
       garantirEspaco(16);
       const marc = (d.marcacoes ?? [])
-        .map((m: any) => `${horaBr(m.hora)}${TIPO_ABREV[m.tipo] ? ` ${TIPO_ABREV[m.tipo]}` : ''}${m.desconsiderada ? ' (x)' : ''}`)
+        .map((m: any) => `${horaBr(m.hora)}${m.diaSeguinte ? ' (+1)' : ''}${TIPO_ABREV[m.tipo] ? ` ${TIPO_ABREV[m.tipo]}` : ''}${m.desconsiderada ? ' (x)' : ''}`)
         .join('  ');
       const ajs = (d.ajustes ?? [])
         .map((a: any) => `[${a.tipo}${a.justificativa ? `: ${a.justificativa}` : ''}${a.atestadoRef ? ' +anexo' : ''}]`)

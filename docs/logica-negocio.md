@@ -299,6 +299,13 @@ DSR sobre extras  = (Σ extras do mês ÷ dias úteis) × (domingos + feriados) 
 intervalo mínimo  = jornada > 6h exige ≥ 1h de intervalo → sem marcação = alerta de conformidade (não bloquear)
 ```
 
+- **O dia da jornada** (19/12/2026, ERR-1827; `backend/src/modules/ponto/jornadas.ts`): o turno que passa da meia-noite é UMA
+  jornada, a do dia da entrada. A entrada é do turno da escala cuja janela a contém (de 3 h antes do início até o fim); sem
+  turno, a entrada até 2 h depois da saída continua a jornada (a pausa batida como saída e entrada); senão, é do dia do
+  calendário. O intervalo e a saída são da jornada aberta até 16 h depois da última entrada (ou a duração do turno + 3 h, se
+  maior). Vale no espelho, no fechamento (a saída da madrugada do dia 1º é do último dia do mês anterior), no PDF, no envio ao
+  contador, nas horas que o Mister lê e no "Ponto de hoje". O fator de domingo e feriado é o do dia da jornada. O previsto usa a
+  hora ajustada na escala, quando há.
 - Tudo rotulado na UI como **"prévia gerencial — confira com sua contabilidade"** (convenções coletivas alteram percentuais).
 - Banco de horas: fora do MVP; registrar decisão quando entrar.
 - Exportação AFD/AEJ (Portaria 671): próxima entrega do módulo ponto — os dados já suportam.

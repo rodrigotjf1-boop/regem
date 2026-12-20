@@ -15,6 +15,9 @@ import { MarcarPontoDto } from './dto/marcar-ponto.dto';
 import { IncluirMarcacaoDto } from './dto/incluir-marcacao.dto';
 import { CriarAjusteDto } from './dto/criar-ajuste.dto';
 import { sqlUnidade } from '../../common/filtro-unidade';
+import { dataNoFuso, somarDias } from '../../common/data';
+import { FUSO_SQL, noPeriodoDeDias } from '../../common/fuso-sql';
+import { MARGEM_DE_DIAS, jornadasDaPessoa, type TurnoPrevisto } from './jornadas';
 import { ModuloService } from '../modulo/modulo.service';
 import { ForbiddenException } from '@nestjs/common';
 import { gerarEspelhoPontoPdf } from './espelho-pdf';
@@ -415,6 +418,32 @@ export class PontoService {
     return (r.rows ?? r).map((x: any) => ({ ...x, nsr: Number(x.nsr) }));
   }
 
+  /**
+   * Os turnos da escala no período, com o começo e o fim como instantes (o fim do turno da noite no dia seguinte) — a hora
+   * ajustada na escala (`hora_inicio_override`) vence a do turno. De uma pessoa ou de todas (`colaboradorId` nulo).
+   */
+  private async turnosDaEscala(
+    tenantId: string,
+    colaboradorId: string | null,
+    inicio: string,
+    fim: string,
+  ): Promise<Array<TurnoPrevisto & { colaboradorId: string; inicio: string; fim: string }>> {
+    const r: any = await this.db.execute(sql`
+      select h.colaborador_id::text as "colaboradorId", h.data::text as "data", h.ini::text as "inicio", h.fim::text as "fim",
+        ((h.data + h.ini) at time zone ${FUSO_SQL}) as "inicioEm",
+        ((h.data + h.fim + case when h.fim <= h.ini then interval '1 day' else interval '0' end) at time zone ${FUSO_SQL}) as "fimEm"
+      from (
+        select ea.colaborador_id, ea.data, coalesce(ea.hora_inicio_override, t.hora_inicio) as ini,
+          coalesce(ea.hora_fim_override, t.hora_fim) as fim
+        from escala_alocacao ea
+        join turno t on t.id = ea.turno_id
+        where ea.tenant_id = ${tenantId} and ea.deleted_at is null and ea.data between ${inicio}::date and ${fim}::date
+          ${colaboradorId ? sql`and ea.colaborador_id = ${colaboradorId}` : sql`and ea.colaborador_id is not null`}
+      ) h
+    `);
+    return r.rows ?? r;
+  }
+
   async espelho(
     tenantId: string,
     colaboradorId: string,
@@ -422,28 +451,26 @@ export class PontoService {
     fim: string,
     atual: string | null = null,
   ) {
+    // O dia da JORNADA (`jornadas.ts`, ERR-1827): a saída da madrugada é do dia em que a pessoa entrou — também na borda do
+    // período (a saída do dia 1º é do último dia do mês anterior), por isso a leitura leva uma margem dos dois lados.
+    const de = somarDias(inicio, -MARGEM_DE_DIAS);
+    const ate = somarDias(fim, MARGEM_DE_DIAS);
+    const noPeriodo = (dia: string) => dia >= inicio && dia <= fim;
     const ms: any = await this.db.execute(sql`
       select id, tipo, nsr, origem, marcado_em as "marcadoEm",
-        (marcado_em at time zone 'America/Sao_Paulo')::date::text as "dataLocal"
+        (marcado_em at time zone ${FUSO_SQL})::date::text as "dataLocal"
       from ponto_marcacao
       where tenant_id = ${tenantId} and colaborador_id = ${colaboradorId}
-        and (marcado_em at time zone 'America/Sao_Paulo')::date
-            between ${inicio} and ${fim} ${sqlUnidade('unidade_id', atual)}
-      order by marcado_em asc
+        and ${noPeriodoDeDias(sql`marcado_em`, de, ate)} ${sqlUnidade('unidade_id', atual)}
+      order by marcado_em asc, nsr asc
     `);
-    const es: any = await this.db.execute(sql`
-      select ea.data::text as "data", t.hora_inicio as "inicio", t.hora_fim as "fim"
-      from escala_alocacao ea
-      join turno t on t.id = ea.turno_id
-      where ea.tenant_id = ${tenantId} and ea.colaborador_id = ${colaboradorId}
-        and ea.deleted_at is null and ea.data between ${inicio} and ${fim}
-    `);
+    const turnos = await this.turnosDaEscala(tenantId, colaboradorId, de, ate);
     const aj: any = await this.db.execute(sql`
       select id, data::text as "data", tipo, marcacao_id as "marcacaoId",
         minutos, justificativa, atestado_ref as "atestadoRef"
       from ponto_ajuste
       where tenant_id = ${tenantId} and colaborador_id = ${colaboradorId}
-        and data between ${inicio} and ${fim}
+        and data between ${de}::date and ${ate}::date
       order by created_at asc
     `);
     const fe: any = await this.db.execute(sql`
@@ -462,18 +489,19 @@ export class PontoService {
       string,
       { marcacoes: any[]; esperadoMin: number; ajustes: any[] }
     > = {};
-    for (const m of ms.rows ?? ms) {
-      const d = m.dataLocal; // data no fuso BRT (alinha com a escala)
-      (dias[d] ??= { marcacoes: [], esperadoMin: 0, ajustes: [] }).marcacoes.push({
-        ...m,
-        desconsiderada: desconsid.has(m.id),
-      });
+    const marcacoes: any[] = (ms.rows ?? ms).map((m: any) => ({ ...m, desconsiderada: desconsid.has(m.id) }));
+    const { diaDe } = jornadasDaPessoa(marcacoes, turnos);
+    for (const m of marcacoes) {
+      const d = diaDe.get(m.id) ?? m.dataLocal;
+      if (noPeriodo(d)) (dias[d] ??= { marcacoes: [], esperadoMin: 0, ajustes: [] }).marcacoes.push(m);
     }
-    for (const e of es.rows ?? es) {
+    for (const e of turnos) {
+      if (!noPeriodo(e.data)) continue;
       (dias[e.data] ??= { marcacoes: [], esperadoMin: 0, ajustes: [] }).esperadoMin +=
         turnoMin(String(e.inicio), String(e.fim));
     }
     for (const a of ajustes) {
+      if (!noPeriodo(a.data)) continue;
       (dias[a.data] ??= { marcacoes: [], esperadoMin: 0, ajustes: [] }).ajustes.push(
         a,
       );
@@ -515,6 +543,8 @@ export class PontoService {
             origem: m.origem,
             desconsiderada: m.desconsiderada,
             hora: new Date(m.marcadoEm).toISOString(),
+            // a marcação da madrugada do turno que começou neste dia (a tela e o PDF mostram "+1")
+            diaSeguinte: String(m.dataLocal) > data,
           })),
           ajustes: v.ajustes.map((a: any) => ({
             id: a.id,
@@ -535,25 +565,43 @@ export class PontoService {
     };
   }
 
-  async pessoas(tenantId: string, data: string, atual: string | null = null) {
+  // O ponto do dia, pela JORNADA de cada pessoa (ERR-1827): depois da meia-noite, quem entrou ontem no turno da noite e ainda
+  // não saiu continua na lista de hoje, com a jornada inteira.
+  async pessoas(tenantId: string, data: string, atual: string | null = null, agora: Date = new Date()) {
+    const de = somarDias(data, -MARGEM_DE_DIAS);
+    const ate = somarDias(data, MARGEM_DE_DIAS);
     const ms: any = await this.db.execute(sql`
-      select m.colaborador_id as "colaboradorId", c.nome, m.tipo,
-        m.marcado_em as "marcadoEm"
+      select m.id, m.colaborador_id::text as "colaboradorId", c.nome, m.tipo,
+        m.marcado_em as "marcadoEm", (m.marcado_em at time zone ${FUSO_SQL})::date::text as "dataLocal"
       from ponto_marcacao m
       join colaborador c on c.id = m.colaborador_id
       where m.tenant_id = ${tenantId}
-        and (m.marcado_em at time zone 'America/Sao_Paulo')::date = ${data} ${sqlUnidade('m.unidade_id', atual)}
-      order by m.marcado_em asc
+        and ${noPeriodoDeDias(sql`m.marcado_em`, de, ate)} ${sqlUnidade('m.unidade_id', atual)}
+      order by m.marcado_em asc, m.nsr asc
     `);
-    const by: Record<string, any> = {};
-    for (const m of ms.rows ?? ms) {
-      (by[m.colaboradorId] ??= {
-        colaboradorId: m.colaboradorId,
-        nome: m.nome,
-        marcacoes: [],
-      }).marcacoes.push(m);
+    const todas: any[] = ms.rows ?? ms;
+    if (!todas.length) return [];
+    const agrupar = <L extends { colaboradorId: string }>(linhas: L[]) => {
+      const mapa = new Map<string, L[]>();
+      for (const l of linhas) {
+        const dela = mapa.get(l.colaboradorId);
+        if (dela) dela.push(l);
+        else mapa.set(l.colaboradorId, [l]);
+      }
+      return mapa;
+    };
+    const turnosDe = agrupar(await this.turnosDaEscala(tenantId, null, de, ate));
+    const ontem = somarDias(data, -1);
+    const ehHoje = data === dataNoFuso(agora);
+    const doDia: any[] = [];
+    for (const [colaboradorId, marcacoes] of agrupar(todas)) {
+      const { diaDe, aberta } = jornadasDaPessoa(marcacoes, turnosDe.get(colaboradorId) ?? []);
+      let dela = marcacoes.filter((m) => diaDe.get(m.id) === data);
+      const viraODia = ehHoje && aberta?.dia === ontem && agora.getTime() - aberta.desde <= aberta.limite;
+      if (!dela.length && viraODia) dela = marcacoes.filter((m) => diaDe.get(m.id) === ontem);
+      if (dela.length) doDia.push({ colaboradorId, nome: dela[0].nome, marcacoes: dela });
     }
-    return Object.values(by)
+    return doDia
       .map((p: any) => {
         const last = p.marcacoes[p.marcacoes.length - 1];
         return {
