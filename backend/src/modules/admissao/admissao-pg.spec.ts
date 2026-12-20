@@ -22,7 +22,7 @@ import { VagasService } from '../vagas/vagas.service';
 import { comTravaDaEmpresa, migrationJaCriada, repetirNaCorridaDeCatalogo } from '../../common/corrida-de-catalogo';
 import { decifrar, decifrarBytes } from '../../common/cifra-segredo';
 import { hojeISO, somarDias } from '../../common/data';
-import { PONTO_OFICIAL_LEITURA, type PontoOficialLeitura, type TipoDoRelogio } from '../../common/ponto-oficial-leitura';
+import { PONTO_OFICIAL_LEITURA, PONTO_SEM_RELOGIO, type PontoOficialLeitura, type TipoDoRelogio } from '../../common/ponto-oficial-leitura';
 import * as servidores from '../../common/servidores-da-empresa';
 import { AdmissaoService } from './admissao.service';
 import { AdmissaoPublicoService } from './admissao-publico.service';
@@ -225,6 +225,7 @@ descrever('admissão · contratar, link seguro, gestão e rotina (Postgres)', ()
       // Frente 3: o link grava o PIS em `colaborador_dados_pessoais` (a coluna vem da 590, que pede a 589) — ERR-273.
       '589_turno_oferecido.sql',
       '590_convocacao.sql',
+      '591_conta_do_dia.sql',
     ])
       await aplicar(arq);
     const registrar = {
@@ -246,10 +247,7 @@ descrever('admissão · contratar, link seguro, gestão e rotina (Postgres)', ()
     await q(`insert into modulo_ativacao (tenant_id, unidade_id, modulo, ativo) values ($1, $2, 'contratacao', true), ($3, $4, 'contratacao', true)`, [T, lojaA, T2, lojaC]);
 
     // O ponto oficial (frente 3): a leitura do tipo do relógio da loja, simulada — o REP-C da Portaria 1.510 faz o link pedir o PIS.
-    const ponto: PontoOficialLeitura = {
-      tipoDoRelogioDaLoja: async () => tipoDoRelogio,
-      funcionarioNaSecullum: async () => ({ existe: false, lidoEm: null }),
-    };
+    const ponto: PontoOficialLeitura = { ...PONTO_SEM_RELOGIO, tipoDoRelogioDaLoja: async () => tipoDoRelogio };
     @Module({
       controllers: [AdmissaoPublicoController],
       providers: [

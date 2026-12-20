@@ -12,7 +12,7 @@ import { IsBoolean, IsIn, IsOptional, IsString, IsUUID, Length, MaxLength, MinLe
 // |                                                    |                                   | chave            | uuid (V149: a idempotência) |
 // |                                                    |                                   | motivoRepeticao? | texto, 3 a 500              |
 // | GET  /convocacoes (consulta)                       | Pessoas › Contratação › Convocações | periodo?        | os 3 períodos               |
-// |                                                    |                                   | situacao?        | as 5 situações              |
+// |                                                    |                                   | situacao?        | as 6 situações              |
 // |                                                    |                                   | busca?           | até 80                      |
 // | POST /convocacoes/:id/desmarcar                    | o diálogo "Desmarcar o turno"     | motivo           | os 4 motivos                |
 // |                                                    |                                   | texto?           | 1 a 300 (obrigatório no "outro") |
@@ -47,7 +47,7 @@ export class ConvocarDto {
 }
 
 export const PERIODOS_DA_LISTA = ['esta_e_proxima', 'este_mes', 'mes_passado'] as const;
-export const SITUACOES_DA_LISTA = ['esperando', 'aceita', 'nao_aceita', 'sem_resposta', 'desmarcada'] as const;
+export const SITUACOES_DA_LISTA = ['esperando', 'aceita', 'nao_aceita', 'sem_resposta', 'desmarcada', 'trabalhada'] as const;
 
 export class ListaDeConvocacoesDto {
   @IsOptional()
@@ -56,7 +56,7 @@ export class ListaDeConvocacoesDto {
 
   @IsOptional()
   @IsIn(SITUACOES_DA_LISTA as unknown as string[], {
-    message: 'situacao: "esperando", "aceita", "nao_aceita", "sem_resposta" ou "desmarcada".',
+    message: 'situacao: "esperando", "aceita", "nao_aceita", "sem_resposta", "desmarcada" ou "trabalhada".',
   })
   situacao?: (typeof SITUACOES_DA_LISTA)[number];
 

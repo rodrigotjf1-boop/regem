@@ -94,11 +94,21 @@ export function brutoDoTurno(p: { horaDiaCentavos: number; horaNoiteCentavos?: n
   let adicional = arred(h * 8 * minNoite * ADICIONAL_NOTURNO_PCT, 420 * 100);
   const hn = p.horaNoiteCentavos === null || p.horaNoiteCentavos === undefined ? null : Math.trunc(p.horaNoiteCentavos);
   if (hn !== null && hn > h) adicional = Math.max(adicional, arred((hn - h) * 8 * minNoite, 420));
-  const dsr = arred(horas + adicional, 6);
-  const ferias = arred(horas + adicional + dsr, 12);
+  return parcelasSobre(horas, adicional);
+}
+
+/**
+ * As parcelas sobre as horas e os adicionais (o método da contabilidade da loja, orientação escrita de 15/12/2026): o DSR é
+ * 1/6, as férias e o 13º são 1/12 de tudo isso, e o terço é das férias. A multa do desmarcar (fase 7) e a conta do dia
+ * (fase 8) passam por aqui — a mesma conta nas duas (V74). `extra` = o acréscimo da hora extra (só na conta do dia).
+ */
+export function parcelasSobre(horas: number, adicional: number, extra = 0): ParcelasDoTurno {
+  const base = horas + adicional + extra;
+  const dsr = arred(base, 6);
+  const ferias = arred(base + dsr, 12);
   const terco = arred(ferias, 3);
-  const decimo = arred(horas + adicional + dsr, 12);
-  return { horas, adicional, dsr, ferias, terco, decimo, bruto: horas + adicional + dsr + ferias + terco + decimo };
+  const decimo = arred(base + dsr, 12);
+  return { horas, adicional, dsr, ferias, terco, decimo, bruto: base + dsr + ferias + terco + decimo };
 }
 
 /** A base da multa pelas parcelas: a conta inteira ou só as horas e o adicional. */
@@ -124,4 +134,60 @@ export function contaDoTurno(t: {
   const p = brutoDoTurno({ horaDiaCentavos: t.horaDiaCentavos, horaNoiteCentavos: t.horaNoiteCentavos, minDia: dia, minNoite: noite });
   const base = baseDaMulta(p);
   return { ...p, minDia: dia, minNoite: noite, baseDaMulta: base, multa: multa(base) };
+}
+
+// ── A conta do dia (fase 8; protótipo, aba "Conta do dia", C:105–152) ──
+
+/** O acréscimo da hora extra (CF, art. 7º, XVI; CLT, art. 59 §1º), em % [a base dela: confirmar com a contabilidade]. */
+export const HORA_EXTRA_PCT = 50;
+
+export interface ParcelasDoDia extends ParcelasDoTurno {
+  /** Só o acréscimo de 50% dos minutos além de 8 h no dia (a hora em si já está em `horas`). */
+  extra: number;
+}
+
+/**
+ * As parcelas da conta do dia, em centavos inteiros. Os minutos são de RELÓGIO, e os extras já estão dentro de `minDia` e
+ * `minNoite`: a parcela `extra` é só o acréscimo de 50% deles. A extra da noite incide sobre a hora da noite já com o
+ * adicional (TST, SDI-1, OJ 97) — a dos 20% ou a do contrato, a que render mais.
+ */
+export function parcelasDoDia(p: {
+  horaDiaCentavos: number;
+  horaNoiteCentavos?: number | null;
+  minDia: number;
+  minNoite: number;
+  minExtraDia?: number;
+  minExtraNoite?: number;
+}): ParcelasDoDia {
+  const { horas, adicional } = brutoDoTurno(p);
+  const h = Math.max(0, Math.trunc(p.horaDiaCentavos));
+  const exDia = Math.max(0, Math.trunc(p.minExtraDia ?? 0));
+  const exNoite = Math.max(0, Math.trunc(p.minExtraNoite ?? 0));
+  // A hora da noite em centésimos de centavo: a dos 20% (120 × h) ou a do contrato (100 × hn), a maior.
+  const noiteCentesimos = Math.max((100 + ADICIONAL_NOTURNO_PCT) * h, 100 * Math.max(0, Math.trunc(p.horaNoiteCentavos ?? 0)));
+  const extra = arred(HORA_EXTRA_PCT * (700 * h * exDia + 8 * noiteCentesimos * exNoite), 4_200_000);
+  return { ...parcelasSobre(horas, adicional, extra), extra };
+}
+
+/**
+ * O que o ponto de hoje pagaria, sem a hora reduzida da noite (C:107): as horas pelo relógio e os 20% sobre o relógio. Só
+ * para a frase da caixa "A hora da noite tem 52 min 30 s" — nunca é o que se paga.
+ */
+export function brutoSemReducao(p: { horaDiaCentavos: number; minDia: number; minNoite: number }): number {
+  const h = Math.max(0, Math.trunc(p.horaDiaCentavos));
+  const horas = arred(h * (p.minDia + p.minNoite), 60);
+  const adicional = arred(h * p.minNoite * ADICIONAL_NOTURNO_PCT, 60 * 100);
+  return parcelasSobre(horas, adicional).bruto;
+}
+
+/** O custo (o bruto com o FGTS) por hora de relógio, em centavos (C:146, C:150). Sem minutos: zero. */
+export function custoPorHora(custoCentavos: number, minutosDeRelogio: number): number {
+  return minutosDeRelogio > 0 ? arred(custoCentavos * 60, minutosDeRelogio) : 0;
+}
+
+/** Quantas vezes a hora do contrato o custo por hora dá, com uma casa: "1,5". */
+export function vezesAHora(custoPorHoraCentavos: number, horaDiaCentavos: number): string {
+  if (!(horaDiaCentavos > 0)) return '0';
+  const d = arred(custoPorHoraCentavos * 10, horaDiaCentavos);
+  return d % 10 ? `${Math.floor(d / 10)},${d % 10}` : String(d / 10);
 }

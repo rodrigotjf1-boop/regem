@@ -1,7 +1,6 @@
 import {
   BadRequestException,
   ConflictException,
-  ForbiddenException,
   Inject,
   Injectable,
   Logger,
@@ -25,10 +24,10 @@ import { diasEntre, segundaDaSemana, turnoTocaANoite, type DiaDeTrabalho } from 
 import { repetirNoImpasse } from '../../common/repetir-no-impasse';
 import { telefoneCadastro } from '../../common/telefone-chave';
 import { DRIZZLE, DrizzleDB } from '../../db/drizzle.module';
-import { MODULO_CONTRATACAO } from '../admissao/contratar';
 import { contratoFeito, lerFotoDaAdmissao, menorDe18 } from '../admissao/comum/itens-da-admissao';
 import { linkWaMe, type ParteDaMensagem } from '../admissao/comum/mensagem-ao-trabalhador';
 import { AuditoriaService } from '../auditoria/auditoria.service';
+import { registrarMultaNaConta } from '../conta-do-dia/multa-na-conta';
 import { EscalaService, janelaDaConferencia } from '../escala/escala.service';
 import { ModuloService } from '../modulo/modulo.service';
 import { WhatsappCloudService } from '../whatsapp/whatsapp-cloud.service';
@@ -44,6 +43,7 @@ import {
 import { lerPelaPorta } from './dto/oferta.dto';
 import { mandarAoTrabalhador, type EnvioAoTrabalhador } from './envio-ao-trabalhador';
 import { criarLinksDoTrabalhador, linkDoTrabalhador, lojaParaOTrabalhador } from './link-do-trabalhador';
+import { exigirContratacaoNaLoja, lojasDaLeitura } from './lojas-da-leitura';
 import { exigirQuemOferece, OfertaService, turnoDaResposta, type TurnoLido } from './oferta.service';
 import { lerRepeticao, SEMANAS_DO_ALERTA } from './repeticao';
 import {
@@ -134,6 +134,18 @@ export const SITUACAO_EFETIVA = sql.raw(
     `when c.situacao = 'enviando' then 'esperando' else c.situacao end)`,
 );
 
+/**
+ * A situação como Pessoas › Contratação › Convocações mostra (fase 8, A:206 e A:227–230): a aceita cujo turno já tem marcação do
+ * ponto na conta do dia é "trabalhada". Só na lista, nas contagens, no filtro e na gaveta: a resposta, o desmarcar e a página da
+ * pessoa continuam com a `SITUACAO_EFETIVA`.
+ */
+export const SITUACAO_NA_LISTA = sql.raw(
+  `(case when c.situacao = 'aceita' and exists (select 1 from conta_do_dia cd where cd.convocacao_id = c.id and cd.tipo = 'turno' ` +
+    `and cd.situacao <> 'esperando_ponto' and jsonb_array_length(cd.marcacoes) > 0) then 'trabalhada' ` +
+    `when c.situacao in ('enviando', 'esperando') and c.prazo_resposta_em <= now() then 'sem_resposta' ` +
+    `when c.situacao = 'enviando' then 'esperando' else c.situacao end)`,
+);
+
 /** A pessoa como a convocação lê: o nome, o sexo, o telefone (só no servidor), a idade e a admissão intermitente da função. */
 interface PessoaLida {
   id: string;
@@ -211,9 +223,8 @@ export class ConvocacaoService {
   }
 
   /** O módulo "Contratação" ligado na loja da LINHA (a guarda olhou a do cabeçalho, que com "Todas" é a rede). */
-  private async exigirModulo(tenantId: string, unidadeId: string, conn: any): Promise<void> {
-    if (!(await this.modulos.ativo(tenantId, unidadeId, MODULO_CONTRATACAO, conn)))
-      throw new ForbiddenException(`Módulo "${MODULO_CONTRATACAO}" está desativado para esta unidade.`);
+  private exigirModulo(tenantId: string, unidadeId: string, conn: any): Promise<void> {
+    return exigirContratacaoNaLoja(this.modulos, tenantId, unidadeId, conn);
   }
 
   // ── As leituras da convocação ──────────────────────────────────────────────────────────────────────────────────────
@@ -777,23 +788,9 @@ export class ConvocacaoService {
 
   // ── Pessoas › Contratação › Convocações ────────────────────────────────────────────────────────────────────────────
 
-  /** As lojas que a tela lê: a do cabeçalho (com o módulo ligado), ou todas com o módulo (o presidente em "Todas"). */
-  private async lojasDaLeitura(tenantId: string, unidade: string | null): Promise<string[]> {
-    if (unidade) {
-      if (!UUID.test(unidade)) throw new NotFoundException('Loja não encontrada.');
-      await this.exigirModulo(tenantId, unidade, this.db);
-      return [unidade];
-    }
-    const ids = linhas(
-      await this.db.execute(sql`
-        select u.id::text as id from unidade u
-          join empresa e on e.id = u.tenant_id and e.deleted_at is null
-         where u.tenant_id = ${tenantId}::uuid and u.deleted_at is null
-         order by u.id`),
-    ).map((r) => String(r.id));
-    if (!ids.length) return [];
-    const ativo = await this.modulos.ativoNasLojas(tenantId, ids, MODULO_CONTRATACAO, this.db);
-    return ids.filter((id) => ativo.get(id) === true);
+  /** As lojas que a tela lê (a régua comum às telas da contratação — `lojas-da-leitura.ts`). */
+  private lojasDaLeitura(tenantId: string, unidade: string | null): Promise<string[]> {
+    return lojasDaLeitura(this.db, this.modulos, tenantId, unidade);
   }
 
   /** O período da lista pelo dia da LOJA (V46): esta semana e a próxima (de segunda a domingo), este mês, o mês passado. */
@@ -842,8 +839,9 @@ export class ConvocacaoService {
                count(*) filter (where x.sit = 'nao_aceita')::int as nao_aceita,
                count(*) filter (where x.sit = 'sem_resposta')::int as sem_resposta,
                count(*) filter (where x.sit = 'desmarcada')::int as desmarcada,
+               count(*) filter (where x.sit = 'trabalhada')::int as trabalhada,
                count(*)::int as total
-          from (select ${SITUACAO_EFETIVA} as sit
+          from (select ${SITUACAO_NA_LISTA} as sit
                   from convocacao c
                   join colaborador col on col.id = c.colaborador_id and col.tenant_id = c.tenant_id
                   left join colaborador_dados_pessoais dp on dp.colaborador_id = c.colaborador_id and dp.tenant_id = c.tenant_id
@@ -854,7 +852,7 @@ export class ConvocacaoService {
         select c.id::text as id, c.escala_alocacao_id::text as alocacao_id, c.unidade_id::text as unidade_id,
                c.colaborador_id::text as colaborador_id, coalesce(nullif(btrim(dp.nome_social), ''), col.nome) as nome, dp.sexo,
                to_char(c.data, 'YYYY-MM-DD') as data, to_char(c.hora_inicio, 'HH24:MI') as inicio,
-               to_char(c.hora_fim, 'HH24:MI') as fim, c.funcao_nome, ${SITUACAO_EFETIVA} as situacao, c.envio,
+               to_char(c.hora_fim, 'HH24:MI') as fim, c.funcao_nome, ${SITUACAO_NA_LISTA} as situacao, c.envio,
                ${iso('c.convocada_em')} as convocada_em, ${iso('c.respondida_em')} as respondida_em,
                ${iso('c.desmarcada_em')} as desmarcada_em, ${iso('c.prazo_resposta_em')} as prazo,
                c.motivo_repeticao, c.repeticao_semanas, u.timezone as fuso
@@ -863,7 +861,7 @@ export class ConvocacaoService {
           left join colaborador_dados_pessoais dp on dp.colaborador_id = c.colaborador_id and dp.tenant_id = c.tenant_id
           join unidade u on u.id = c.unidade_id and u.tenant_id = c.tenant_id
          where ${filtro}
-           ${q.situacao ? sql`and ${SITUACAO_EFETIVA} = ${q.situacao}` : sql``}
+           ${q.situacao ? sql`and ${SITUACAO_NA_LISTA} = ${q.situacao}` : sql``}
          order by c.data, c.hora_inicio, c.id
          limit ${LIMITE_DA_LISTA}`),
     );
@@ -877,6 +875,7 @@ export class ConvocacaoService {
         nao_aceita: Number(n?.nao_aceita ?? 0),
         sem_resposta: Number(n?.sem_resposta ?? 0),
         desmarcada: Number(n?.desmarcada ?? 0),
+        trabalhada: Number(n?.trabalhada ?? 0),
       },
       total: Number(n?.total ?? 0),
       linhas: r.map((x) => this.linhaDaLista(x, agora)),
@@ -920,6 +919,8 @@ export class ConvocacaoService {
       podeDesmarcar: situacao === 'aceita' && inicioDoTurno(String(x.data), String(x.inicio), fuso).getTime() > agora,
       motivoRepeticao: x.motivo_repeticao ?? null,
       pedeMotivo: semanas >= SEMANAS_DO_ALERTA && !x.motivo_repeticao,
+      // O turno trabalhado tem a conta em Contas do dia (A:230): "Ver a conta do dia".
+      verConta: situacao === 'trabalhada',
     };
   }
 
@@ -934,7 +935,7 @@ export class ConvocacaoService {
                to_char(c.data, 'YYYY-MM-DD') as data, to_char(c.hora_inicio, 'HH24:MI') as inicio,
                to_char(c.hora_fim, 'HH24:MI') as fim, to_char(c.pausa_inicio, 'HH24:MI') as pausa_inicio,
                to_char(c.pausa_fim, 'HH24:MI') as pausa_fim, c.funcao_nome, c.hora_dia_centavos, c.hora_noite_centavos,
-               ${SITUACAO_EFETIVA} as situacao, c.envio, c.conferencias, c.motivo_repeticao, c.repeticao_semanas,
+               ${SITUACAO_NA_LISTA} as situacao, c.envio, c.conferencias, c.motivo_repeticao, c.repeticao_semanas,
                ${iso('c.convocada_em')} as convocada_em, c.convocada_por_nome, ${iso('c.prazo_resposta_em')} as prazo,
                ${iso('c.respondida_em')} as respondida_em, c.respondida_por, ${iso('c.desmarcada_em')} as desmarcada_em,
                c.desmarcar_motivo, c.desmarcar_texto, c.justo_motivo, c.multa_base_centavos, c.multa_centavos,
@@ -1106,12 +1107,27 @@ export class ConvocacaoService {
           detalhe: { data: String(c.data), motivo: d.motivo, justoMotivo: d.justoMotivo, multaCentavos: multa, multaBaseCentavos: multaBase },
           origem: 'web',
         });
+        // A multa vira uma conta a pagar em até 30 dias, na MESMA transação (A:251, V118).
+        const contaDaMulta =
+          multa !== null && multa > 0
+            ? await registrarMultaNaConta(tx, {
+                tenantId: user.tenantId,
+                unidadeId: String(c.unidade_id),
+                convocacaoId: String(c.id),
+                colaboradorId: String(c.colaborador_id),
+                data: String(c.data),
+                multaCentavos: multa,
+                hoje: await dataDaLoja(tx, user.tenantId, String(c.unidade_id), this.agora()),
+                porId: user.colaboradorId ?? null,
+                porNome: String(user.nome ?? '').trim() || null,
+              })
+            : false;
         const codigos = await criarLinksDoTrabalhador(tx, {
           tenantId: user.tenantId,
           unidadeId: String(c.unidade_id),
           colaboradorIds: [String(c.colaborador_id)],
         });
-        return { c, multa, multaBase, codigo: codigos.get(String(c.colaborador_id))! };
+        return { c, multa, multaBase, contaDaMulta, codigo: codigos.get(String(c.colaborador_id))! };
       }),
     );
 
@@ -1137,6 +1153,8 @@ export class ConvocacaoService {
       situacao: 'desmarcada',
       multaCentavos: feito.multa,
       multaBaseCentavos: feito.multaBase,
+      /** A multa entrou em Contas do dia, para pagar em até 30 dias. */
+      contaDaMulta: feito.contaDaMulta,
       aviso: avisoDepoisDeDesmarcar(c.nome, c.sexo, saiu),
       envio: envio.resultado,
       motivo: motivoDoAviso(envio.resultado, String(c.nome ?? ''), envio.porque),

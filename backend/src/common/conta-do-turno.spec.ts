@@ -4,10 +4,16 @@ import {
   BASE_DA_MULTA,
   baseDaMulta,
   brutoDoTurno,
+  brutoSemReducao,
   contaDoTurno,
+  custoPorHora,
+  HORA_EXTRA_PCT,
   minutosDoTurno,
   multa,
   MULTA_PCT,
+  parcelasDoDia,
+  parcelasSobre,
+  vezesAHora,
 } from './conta-do-turno';
 
 // A CONTA DO TURNO DO INTERMITENTE (frente 3 da contratação, fase 7: a base da multa do desmarcar; a fase 8 parte das mesmas
@@ -101,5 +107,61 @@ describe('a conta do turno, centavo a centavo', () => {
     // sem intervalo, o turno de dia: só as horas e os reflexos
     const semPausa = contaDoTurno({ horaInicio: '10:00', horaFim: '19:00', horaDiaCentavos: 5000 });
     expect(semPausa).toMatchObject({ minDia: 540, minNoite: 0, horas: 45000, adicional: 0, dsr: 7500, ferias: 4375, terco: 1458, decimo: 4375, bruto: 62708 });
+  });
+});
+
+// A CONTA DO DIA (fase 8; protótipo, aba "Conta do dia", C:105–152): as parcelas pelos minutos das batidas, com a hora extra, o
+// que o ponto de hoje pagaria sem a hora reduzida e o custo por hora.
+describe('a conta do dia, centavo a centavo', () => {
+  const H = { horaDiaCentavos: 5000, horaNoiteCentavos: 6000 };
+
+  it('casos 1 e 2: sem hora extra, as mesmas parcelas da conta do turno (R$ 557,41 e R$ 617,13)', () => {
+    const dia = parcelasDoDia({ ...H, minDia: 480, minNoite: 0 });
+    expect(dia).toEqual({ horas: 40000, adicional: 0, extra: 0, dsr: 6667, ferias: 3889, terco: 1296, decimo: 3889, bruto: 55741 });
+    const noite = parcelasDoDia({ ...H, minDia: 120, minNoite: 300, minExtraDia: 0, minExtraNoite: 0 });
+    expect(noite).toEqual({ horas: 38571, adicional: 5714, extra: 0, dsr: 7381, ferias: 4306, terco: 1435, decimo: 4306, bruto: 61713 });
+    for (const [a, b] of [
+      [dia, brutoDoTurno({ ...H, minDia: 480, minNoite: 0 })],
+      [noite, brutoDoTurno({ ...H, minDia: 120, minNoite: 300 })],
+    ] as const) {
+      const { extra, ...resto } = a;
+      expect(extra).toBe(0);
+      expect(resto).toEqual(b);
+    }
+  });
+
+  it('caso 11, 30 min a mais de dia: o acréscimo de R$ 12,50 entra na base do DSR, das férias e do 13º (R$ 609,68)', () => {
+    expect(parcelasDoDia({ ...H, minDia: 510, minNoite: 0, minExtraDia: 30 })).toEqual({
+      horas: 42500, adicional: 0, extra: 1250, dsr: 7292, ferias: 4254, terco: 1418, decimo: 4254, bruto: 60968,
+    });
+    expect(HORA_EXTRA_PCT).toBe(50);
+  });
+
+  it('caso 12, 45 min a mais de noite: o acréscimo incide sobre a hora da noite com os 20% (R$ 748,51)', () => {
+    expect(parcelasDoDia({ ...H, minDia: 120, minNoite: 360, minExtraNoite: 45 })).toEqual({
+      horas: 44286, adicional: 6857, extra: 2571, dsr: 8952, ferias: 5222, terco: 1741, decimo: 5222, bruto: 74851,
+    });
+    // a hora da noite do contrato maior que os 20%: a extra também parte dela
+    expect(parcelasDoDia({ horaDiaCentavos: 5000, horaNoiteCentavos: 7000, minDia: 120, minNoite: 360, minExtraNoite: 45 }).extra).toBe(3000);
+  });
+
+  it('caso 13, o turno inteiro sem o intervalo: 60 min extras (R$ 661,92)', () => {
+    const p = parcelasDoDia({ ...H, minDia: 540, minNoite: 0, minExtraDia: 60 });
+    expect([p.extra, p.bruto]).toEqual([2500, 66192]);
+  });
+
+  it('o ponto de hoje, sem a hora reduzida: R$ 557,41 na noite de R$ 617,13 — R$ 59,72 a menos', () => {
+    expect(brutoSemReducao({ horaDiaCentavos: 5000, minDia: 120, minNoite: 300 })).toBe(55741);
+    expect(61713 - 55741).toBe(5972);
+  });
+
+  it('o custo: R$ 602,00 e R$ 666,50, por hora e quantas vezes a hora do contrato', () => {
+    expect([custoPorHora(60200, 480), vezesAHora(7525, 5000)]).toEqual([7525, '1,5']);
+    expect([custoPorHora(66650, 420), vezesAHora(9521, 5000)]).toEqual([9521, '1,9']);
+    expect([custoPorHora(100, 0), vezesAHora(10000, 5000), vezesAHora(1, 0)]).toEqual([0, '2', '0']);
+  });
+
+  it('caso 16: a multa da fase 7 parte das mesmas parcelas e não muda (R$ 308,57)', () => {
+    expect(multa(parcelasSobre(38571, 5714).bruto)).toBe(30857);
   });
 });

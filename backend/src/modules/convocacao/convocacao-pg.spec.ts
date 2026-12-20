@@ -392,6 +392,8 @@ descrever('convocação · Postgres', () => {
     await aplicar('585_esocial.sql');
     await aplicar('589_turno_oferecido.sql');
     await aplicar('590_convocacao.sql');
+    // A conta do dia (fase 8): a lista das convocações lê a "Trabalhada" dela, e o desmarcar com multa cria a conta a pagar.
+    await aplicar('591_conta_do_dia.sql');
     if (!(await existe('whatsapp_mensagem')))
       await repetirNaCorridaDeCatalogo(() => pool.query(comTravaDaEmpresa(readFileSync(MIG('215_whatsapp_mensagem.sql'), 'utf8'))));
     if (!(await existe('whatsapp_template')))
@@ -523,7 +525,7 @@ descrever('convocação · Postgres', () => {
     if (!pool) return;
     for (const t of [T, T2]) {
       for (const tab of [
-        'trabalhador_link', 'turno_oferecido_aviso', 'convocacao_evento', 'convocacao', 'turno_oferecido', 'escala_alocacao',
+        'trabalhador_link', 'turno_oferecido_aviso', 'conta_do_dia', 'convocacao_evento', 'convocacao', 'turno_oferecido', 'escala_alocacao',
         'etiqueta', 'turno', 'setor', 'esocial_envio', 'contrato_envelope', 'admissao_documento', 'admissao',
         'colaborador_regra_trabalho', 'dia_especial', 'colaborador_dados_pessoais',
         'whatsapp_mensagem', 'whatsapp_template', 'robo_pausa', 'cardapio_config', 'colaborador', 'funcao', 'modulo_ativacao',
@@ -815,6 +817,7 @@ descrever('convocação · Postgres', () => {
         loja: 'Burger da Praça · Centro',
         primeiroNome: 'Ana',
         convocacoes: [],
+        contas: [],
         ofertas: [
           {
             id: aviso.ana,
@@ -1028,6 +1031,7 @@ descrever('convocação · Postgres', () => {
           loja: 'Burger da Praça · Centro',
           primeiroNome: 'Davi',
           convocacoes: [],
+          contas: [],
           ofertas: [linha(davi15, 15), linha(davi16, 16)],
         });
 
@@ -1981,6 +1985,7 @@ descrever('convocação · Postgres', () => {
         situacao: 'desmarcada',
         multaCentavos: 30857,
         multaBaseCentavos: 61713,
+        contaDaMulta: true,
         aviso: 'A Priscila recebeu o aviso no WhatsApp',
         envio: 'enviado',
         motivo: null,
@@ -2004,6 +2009,19 @@ descrever('convocação · Postgres', () => {
         desmarcar_texto: null,
         aviso_fim: 'enviado',
       });
+      // A multa vira uma conta a pagar em 30 dias, conferida, na mesma transação (A:251, fase 8).
+      expect(
+        (
+          await q(
+            `select tipo, situacao, multa_centavos, bruto_centavos, conferida_por_nome, to_char(pagar_ate, 'YYYY-MM-DD') as pagar_ate, proxima_leitura_em
+               from conta_do_dia where convocacao_id = $1`,
+            [r.id],
+          )
+        )[0],
+      ).toEqual({
+        tipo: 'multa', situacao: 'conferida', multa_centavos: 30857, bruto_centavos: 30857, conferida_por_nome: 'Paulo Presidente', pagar_ate: D(30),
+        proxima_leitura_em: null,
+      });
       expect(await pessoaNaVaga(v7.pri28)).toBeNull();
       expect(await ultimoEvento(r.id)).toEqual({
         tipo: 'desmarcada',
@@ -2022,12 +2040,19 @@ descrever('convocação · Postgres', () => {
       const de = await erroDe(conv.desmarcar(presidente(), lojaA, r.id, desm));
       expect(de).toBeInstanceOf(ConflictException);
       expect(de.getResponse()).toEqual({ message: 'Esta convocação mudou: abra de novo.', code: 'CONVOCACAO_MUDOU' });
-      // A pessoa vê "desmarcada" na página e não responde mais.
-      expect((await verPagina(codigoPri)).corpo.convocacoes.find((x: any) => x.id === r.id)).toMatchObject({
-        situacao: 'desmarcada',
-        situacaoTexto: FRASE_CONVOCACAO_DESMARCADA,
-        podeResponder: false,
-      });
+      // Na página, a convocação desmarcada com multa sai da lista de cima e vira um item de "Suas contas" (fase 8); não dá para
+      // responder mais.
+      const depois = (await verPagina(codigoPri)).corpo;
+      expect(depois.convocacoes.find((x: any) => x.id === r.id)).toBeUndefined();
+      expect(depois.contas).toEqual([
+        {
+          id: r.id,
+          data: D(28),
+          dia: diaCurto(D(28)),
+          situacao: 'conferindo',
+          texto: `${diaCurto(D(28))} · multa do turno desmarcado · R$ 308,57 · a loja ainda vai pagar`,
+        },
+      ]);
       expect(await responderConvocacaoPagina(codigoPri, r.id, { resposta: 'aceito' })).toEqual({
         status: 200,
         corpo: { estado: 'desmarcada', situacao: 'desmarcada', texto: FRASE_CONVOCACAO_DESMARCADA },
@@ -2053,7 +2078,7 @@ descrever('convocação · Postgres', () => {
         justoMotivo: true,
         situacaoVista: 'aceita',
       });
-      expect(dj).toMatchObject({ situacao: 'desmarcada', multaCentavos: null, multaBaseCentavos: null, envio: 'enviado' });
+      expect(dj).toMatchObject({ situacao: 'desmarcada', multaCentavos: null, multaBaseCentavos: null, contaDaMulta: false, envio: 'enviado' });
       expect(await convocacaoDe(r30.id)).toMatchObject({
         justo_motivo: true,
         multa_centavos: null,
@@ -2234,8 +2259,9 @@ descrever('convocação · Postgres', () => {
         { id: 'nao_aceita', rotulo: 'Não aceitas' },
         { id: 'sem_resposta', rotulo: 'Sem resposta' },
         { id: 'desmarcada', rotulo: 'Desmarcadas' },
+        { id: 'trabalhada', rotulo: 'Trabalhadas' },
       ]);
-      expect(l.contagens).toEqual({ esperando: 1, aceita: 1, nao_aceita: 1, sem_resposta: 1, desmarcada: 0 });
+      expect(l.contagens).toEqual({ esperando: 1, aceita: 1, nao_aceita: 1, sem_resposta: 1, desmarcada: 0, trabalhada: 0 });
       expect(l.total).toBe(4);
       expect(l.linhas.map((x: any) => [x.nome, x.data, x.situacao, x.rotulo.replace(/ em .*/, ' em …')])).toEqual([
         ['Tiago Prazo', D(4), 'sem_resposta', 'Sem resposta: vale como recusa'],
@@ -2270,6 +2296,7 @@ descrever('convocação · Postgres', () => {
         podeDesmarcar: false,
         motivoRepeticao: null,
         pedeMotivo: false,
+        verConta: false,
       });
       expect(l.linhas[1].detalhe).toMatch(/^Atendente de salão · convocada .+ · responder até o fim de /);
       expect(l.linhas[0].detalhe).toMatch(/ · o prazo terminou /);
@@ -2283,7 +2310,7 @@ descrever('convocação · Postgres', () => {
         total: 0,
         linhas: [],
         vazio: VAZIO_DAS_CONVOCACOES,
-        contagens: { esperando: 0, aceita: 0, nao_aceita: 0, sem_resposta: 0, desmarcada: 0 },
+        contagens: { esperando: 0, aceita: 0, nao_aceita: 0, sem_resposta: 0, desmarcada: 0, trabalhada: 0 },
       });
       expect((await conv.listar(presidente(), lojaA, { busca: '%' })).total).toBe(0);
       const so: any = await conv.listar(presidente(), lojaA, { situacao: 'aceita' });

@@ -29,6 +29,8 @@ export interface MensagemAoTrabalhador {
   texto: string;
   /** Os botões da mensagem dentro da janela (o "Aceito" / "Não aceito"); sem eles, sai o texto. */
   opcoes?: Array<{ id: string; titulo: string }>;
+  /** Dentro da janela: um PDF com o botão de link (o recibo da conta do dia, fase 8); o `texto` vai junto, sem o endereço. */
+  documento?: { pdf: Buffer; arquivo: string; rotulo: string; url: string };
   /** Fora da janela: o modelo da Meta, as variáveis, os payloads das respostas rápidas e o final do link. */
   modelo: { nome: string; variaveis: string[]; payloads: string[]; urlSufixo: string };
   /** O que vai no `wa.me` quando a mensagem não sai pelo WhatsApp da loja. */
@@ -66,10 +68,12 @@ export async function mandarAoTrabalhador(
     else {
       const para = await conversaNaJanela(db, tenantId, tel);
       if (para) {
-        const r: any = m.opcoes?.length
-          ? // interna: o trabalhador não é cliente, a mensagem não entra na caixa de conversas
-            await cloud.enviarOpcoes(tenantId, para, m.texto, m.opcoes, 'Ver opções', true)
-          : await cloud.enviarInterno(tenantId, para, { texto: m.texto });
+        const r: any = m.documento
+          ? await cloud.enviarDocumentoComLink(tenantId, para, { ...m.documento, texto: m.texto })
+          : m.opcoes?.length
+            ? // interna: o trabalhador não é cliente, a mensagem não entra na caixa de conversas
+              await cloud.enviarOpcoes(tenantId, para, m.texto, m.opcoes, 'Ver opções', true)
+            : await cloud.enviarInterno(tenantId, para, { texto: m.texto });
         wamid = r?.id ?? null;
         resultado = 'enviado';
       } else if (canal.modelo === 'aprovado') {

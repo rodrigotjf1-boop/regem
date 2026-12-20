@@ -49,6 +49,8 @@ import { CORPO_DO_MODELO_CONVOCACAO, CORPO_DO_MODELO_CONVOCACAO_AVISO, CORPO_DO_
 import { enderecoDaPaginaDoTrabalhador } from '../convocacao/link-do-trabalhador';
 import { pareceToqueDoTrabalhador, respostaDoTrabalhador } from '../convocacao/resposta-pelo-whatsapp';
 import { statusDaConvocacao } from '../convocacao/status-da-convocacao';
+import { statusDoRecibo } from '../conta-do-dia/status-do-recibo';
+import { BOTAO_DO_MODELO_RECIBO, CORPO_DO_MODELO_RECIBO } from '../conta-do-dia/textos-da-conta';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 // API OFICIAL do WhatsApp (Meta Cloud API) — via paralela ao Evolution.
@@ -245,6 +247,18 @@ export const CATALOGO_UTILIDADE: Array<{
       'O prazo da convocação de sáb., 23/01 terminou sem resposta e vale como recusa. Isso não muda nada no seu contrato.',
     ],
     botoes: [{ tipo: 'trabalhador', texto: 'Ver meus turnos' }],
+  },
+  // O RECIBO DA CONTA DO DIA (fase 8, C:262) fora das 24 h: {{1}} a loja, {{2}} o dia do turno, {{3}} o líquido, {{4}} quando
+  // a loja pagou. Dentro das 24 h vai o PDF com o botão (`enviarDocumentoComLink`). O botão abre `/t/{{1}}`, onde a pessoa vê as
+  // parcelas, baixa o PDF e confirma. Nome NOVO: a loja recebe pelo `garantirModeloUtilidade` no 1º lançamento. A categoria
+  // UTILITY e o preço ficam a confirmar com a Meta (C:291).
+  {
+    nome: 'recibo_do_dia',
+    evento: 'recibo_do_dia',
+    cabecalho: '',
+    corpo: CORPO_DO_MODELO_RECIBO,
+    exemplo: ['Burger da Praça · Centro', 'ter., 19/01', '515,60', 'às 10h30'],
+    botoes: [{ tipo: 'trabalhador', texto: BOTAO_DO_MODELO_RECIBO }],
   },
 ];
 
@@ -1069,6 +1083,8 @@ export class WhatsappCloudService {
           // A convocação (fase 7): "Entregue no WhatsApp da Ana" e "Lida" no histórico; o `failed` marca o envio que não saiu
           // (a tela mostra o `wa.me`). Só na nuvem; nunca lança (`statusDaConvocacao` engole o erro e anota).
           if (st?.id && st?.status && !ehServidorLocal()) await statusDaConvocacao(this.db, String(st.id), String(st.status));
+          // O recibo da conta do dia (fase 8) que a Meta aceitou e depois não entregou: a tela mostra o `wa.me`. Nunca lança.
+          if (st?.id && st?.status && !ehServidorLocal()) await statusDoRecibo(this.db, String(st.id), String(st.status));
         }
 
         // ERR-649 (rodada 7 de segurança, MIS-A-01): o número do Mister vem ANTES das lojas. Se uma loja tiver o identificador
@@ -1820,25 +1836,11 @@ export class WhatsappCloudService {
     if (!para) throw new BadRequestException('Número inválido.');
     if (!pdf?.length) throw new BadRequestException('Documento vazio.');
     const cfg = await this.cfgDoEnvio(tenantId);
-    const form = new FormData();
-    form.append('messaging_product', 'whatsapp');
-    form.append('type', 'application/pdf');
-    form.append('file', new Blob([new Uint8Array(pdf)], { type: 'application/pdf' }), arquivo);
-    const up = await pedirAMeta(`${GRAPH}/${cfg.waCloudPhoneId}/media`, {
-      method: 'POST',
-      headers: { Authorization: `Bearer ${this.token()}` },
-      body: form,
-    }).catch(() => null);
-    if (!up || !up.ok) {
-      const texto = up ? await up.text().catch(() => '') : '';
-      throw new BadRequestException(`Falha ao subir o documento na Cloud API (${up?.status ?? 'sem resposta'}): ${texto.slice(0, 200)}`);
-    }
-    const midia: any = await up.json().catch(() => ({}));
-    if (!midia?.id) throw new BadRequestException('A Meta não devolveu o id do documento.');
+    const midiaId = await this.subirPdf(cfg.waCloudPhoneId!, pdf, arquivo);
     const r = await this.postarMensagem(cfg.waCloudPhoneId!, {
       to: para,
       type: 'document',
-      document: { id: String(midia.id), filename: arquivo, ...(legenda ? { caption: legenda.slice(0, 1024) } : {}) },
+      document: { id: midiaId, filename: arquivo, ...(legenda ? { caption: legenda.slice(0, 1024) } : {}) },
     });
     await this.gravar({
       tenantId,
@@ -1846,10 +1848,69 @@ export class WhatsappCloudService {
       direcao: 'saida',
       tipo: 'document',
       texto: legenda || arquivo,
-      midiaId: String(midia.id),
+      midiaId,
       wamid: r.wamid,
       status: r.status,
     });
+    return { ok: true, id: r.wamid };
+  }
+
+  /** Sobe um PDF à Meta (`/media`) e devolve o id da mídia; a recusa lança com o motivo. */
+  private async subirPdf(phoneId: string, pdf: Buffer, arquivo: string): Promise<string> {
+    const form = new FormData();
+    form.append('messaging_product', 'whatsapp');
+    form.append('type', 'application/pdf');
+    form.append('file', new Blob([new Uint8Array(pdf)], { type: 'application/pdf' }), arquivo);
+    const up = await pedirAMeta(`${GRAPH}/${phoneId}/media`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${this.token()}` },
+      body: form,
+      signal: AbortSignal.timeout(PRAZO_DE_ARQUIVO_MS),
+    }).catch(() => null);
+    if (!up || !up.ok) {
+      const texto = up ? await up.text().catch(() => '') : '';
+      throw new BadRequestException(`Falha ao subir o documento na Cloud API (${up?.status ?? 'sem resposta'}): ${texto.slice(0, 200)}`);
+    }
+    const midia: any = await up.json().catch(() => ({}));
+    if (!midia?.id) throw new BadRequestException('A Meta não devolveu o id do documento.');
+    return String(midia.id);
+  }
+
+  /**
+   * UM PDF COM O BOTÃO DE LINK (contratação, frente 3, fase 8: o recibo da conta do dia), dentro da janela de 24 h: a mensagem
+   * interativa `cta_url` com o documento no cabeçalho [o documento pelo id nesse cabeçalho: confirmar na doc da Meta]. Se a Meta
+   * RECUSAR essa forma, o mesmo PDF vai como documento, com o texto e o endereço na legenda; sem resposta, não repete (pode ter
+   * saído — V142). Mensagem interna: nunca entra na caixa de conversas, porque o endereço leva o código da página da pessoa.
+   */
+  async enviarDocumentoComLink(
+    tenantId: string,
+    numero: string,
+    d: { pdf: Buffer; arquivo: string; texto: string; rotulo: string; url: string },
+  ) {
+    const para = soDigitos(numero);
+    if (!para) throw new BadRequestException('Número inválido.');
+    if (!d.pdf?.length) throw new BadRequestException('Documento vazio.');
+    const cfg = await this.cfgDoEnvio(tenantId);
+    const id = await this.subirPdf(cfg.waCloudPhoneId!, d.pdf, d.arquivo);
+    try {
+      const r = await this.postarMensagem(cfg.waCloudPhoneId!, {
+        to: para,
+        type: 'interactive',
+        interactive: {
+          type: 'cta_url',
+          header: { type: 'document', document: { id, filename: d.arquivo } },
+          body: { text: cortar(d.texto, 1024) },
+          action: { name: 'cta_url', parameters: { display_text: cortar(d.rotulo, 20), url: d.url } },
+        },
+      });
+      return { ok: true, id: r.wamid };
+    } catch (e: any) {
+      if (/\(sem resposta\)/.test(String(e?.message ?? ''))) throw e;
+      this.logger.warn(`a Meta recusou o PDF com o botão de link (vai como documento): ${String(e?.message ?? e).slice(0, 200)}`);
+    }
+    // O endereço nunca é cortado: o texto cede o lugar (a legenda da Meta tem até 1.024 letras).
+    const caption = `${cortar(d.texto, 1023 - d.url.length)}\n${d.url}`;
+    const r = await this.postarMensagem(cfg.waCloudPhoneId!, { to: para, type: 'document', document: { id, filename: d.arquivo, caption } });
     return { ok: true, id: r.wamid };
   }
 

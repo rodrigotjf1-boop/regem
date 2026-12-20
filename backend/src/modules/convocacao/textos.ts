@@ -153,7 +153,7 @@ export const CORPO_DO_MODELO_TURNO_DISPONIVEL =
  * Texto de variável do modelo: a Meta recusa quebra de linha, tabulação e mais de 4 espaços seguidos. `max`: o corte (o
  * aviso da convocação leva o motivo escrito no "Outro", até 300 letras, numa variável só).
  */
-function variavel(s: unknown, max = 200): string {
+export function variavel(s: unknown, max = 200): string {
   return String(s ?? '').replace(/\s+/g, ' ').trim().slice(0, max) || '-';
 }
 
@@ -526,7 +526,8 @@ export const FRASE_CONVOCACAO_DESMARCADA = 'A loja desmarcou este turno. Isso n�
 
 const PERFIS: Record<string, string> = { presidente: 'presidente', gerente: 'gerente', supervisao: 'supervisão', execucao: 'execução' };
 
-function quemComPerfil(nome: unknown, perfil: unknown): string {
+/** "Paula Nunes (gerente)" — quem fez, no histórico. */
+export function quemComPerfil(nome: unknown, perfil: unknown): string {
   const n = String(nome ?? '').trim() || 'alguém da loja';
   const p = PERFIS[String(perfil ?? '')];
   return p ? `${n} (${p})` : n;
@@ -687,16 +688,17 @@ export function detalheDaAntecedenciaOk(hoje: string, data: string): string {
 
 // ── Pessoas › Contratação › Convocações (A:200–220) ──
 
-export const SITUACOES_DA_CONVOCACAO = ['esperando', 'aceita', 'nao_aceita', 'sem_resposta', 'desmarcada'] as const;
+export const SITUACOES_DA_CONVOCACAO = ['esperando', 'aceita', 'nao_aceita', 'sem_resposta', 'desmarcada', 'trabalhada'] as const;
 export type SituacaoDaLista = (typeof SITUACOES_DA_CONVOCACAO)[number];
 
-/** Os rótulos das situações (A:201–205). */
+/** Os rótulos das situações (A:201–206). */
 export const ROTULOS_DAS_SITUACOES: Record<SituacaoDaLista, string> = {
   esperando: 'Esperando resposta',
   aceita: 'Aceitas',
   nao_aceita: 'Não aceitas',
   sem_resposta: 'Sem resposta',
   desmarcada: 'Desmarcadas',
+  trabalhada: 'Trabalhadas',
 };
 
 /** O rótulo da linha (A:216): "Esperando resposta", "Aceita em 20/01, 11h03", "Não aceita", "Sem resposta: vale como recusa". */
@@ -710,6 +712,8 @@ export function rotuloDaLinha(situacao: string, respondidaEm: Date | null, fuso:
       return 'Sem resposta: vale como recusa';
     case 'desmarcada':
       return 'Desmarcada';
+    case 'trabalhada':
+      return 'Trabalhada';
     default:
       return 'Esperando resposta';
   }
@@ -718,7 +722,8 @@ export function rotuloDaLinha(situacao: string, respondidaEm: Date | null, fuso:
 /**
  * A 2ª linha (A:216–218): "Atendente de salão · convocada qua., 20/01, 10h40 · responder até o fim de qui., 21/01" e
  * "Auxiliar de cozinha · convocado ter., 19/01, 9h15 · aceitou ter., 19/01, 9h40". O "não aceitou", o prazo que terminou e o
- * desmarcar ficam fora do protótipo.
+ * desmarcar ficam fora do protótipo. O turno trabalhado (A:228, fase 8): "Atendente de salão · convocada qui., 14/01 · trabalhou; a
+ * conta está em Contas do dia".
  */
 export function detalheDaLinha(p: {
   funcao: unknown;
@@ -732,6 +737,10 @@ export function detalheDaLinha(p: {
 }): string {
   const funcao = String(p.funcao ?? '').trim() || 'Colaborador';
   const c = convocadaOuO(p.sexo);
+  if (p.situacao === 'trabalhada') {
+    const dia = diaCurto(dataNoFusoDaLoja(p.convocadaEm, p.fuso || 'America/Sao_Paulo'));
+    return `${funcao} · ${c ? `${c} ${dia}` : `convocação em ${dia}`} · trabalhou; a conta está em Contas do dia`;
+  }
   const quando = diaEHoraNaLoja(p.convocadaEm, p.fuso);
   const partes = [funcao, c ? `${c} ${quando}` : `convocação em ${quando}`];
   if (p.situacao === 'aceita' && p.respondidaEm) partes.push(`aceitou ${diaEHoraNaLoja(p.respondidaEm, p.fuso)}`);

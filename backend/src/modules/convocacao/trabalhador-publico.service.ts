@@ -1,12 +1,13 @@
-import { ConflictException, Inject, Injectable, NotFoundException, Optional } from '@nestjs/common';
+import { ConflictException, Inject, Injectable, Optional } from '@nestjs/common';
 import { sql } from 'drizzle-orm';
 import { dataDaLoja } from '../../common/data-da-loja';
 import { DRIZZLE, DrizzleDB } from '../../db/drizzle.module';
 import { AuditoriaService } from '../auditoria/auditoria.service';
+import { contasDoTrabalhador } from '../conta-do-dia/contas-do-trabalhador';
 import { diaUtilDoPrazo, SITUACAO_EFETIVA } from './convocacao.service';
 import { RespostaDaConvocacaoDto } from './dto/convocacao.dto';
 import { RespostaDaOfertaDto, lerPelaPorta } from './dto/oferta.dto';
-import { codigoTemFormato, hashDoCodigo, lojaParaOTrabalhador } from './link-do-trabalhador';
+import { codigoTemFormato, linkVencido as vencido, linkVivoPeloCodigo, lojaParaOTrabalhador } from './link-do-trabalhador';
 import { responderConvocacao } from './resposta-da-convocacao';
 import { responderOferta } from './resposta-da-oferta';
 import { detalheNaPagina, diaCurto, funcaoNaFrase, horarioCurto, situacaoNaPagina } from './textos';
@@ -17,7 +18,8 @@ import { detalheNaPagina, diaCurto, funcaoNaFrase, horarioCurto, situacaoNaPagin
 // trabalhador não tem login: a prova é o código do link que chegou no WhatsApp dele (só o sha256 fica no banco; vale 7 dias,
 // conferido pela hora do BANCO — V144). A página mostra SÓ o que é da pessoa do link (V79): as convocações (a que espera a
 // resposta, as aceitas do dia da loja em diante e as do mês) com o "Aceito" / "Não aceito", e os turnos oferecidos sem
-// resposta, do dia da loja em diante, com o "Posso" / "Não posso".
+// resposta, do dia da loja em diante, com o "Posso" / "Não posso". Na fase 8, também "Suas contas" (as dos turnos trabalhados e as
+// multas do desmarcar): a convocação que já tem conta sai da lista de cima.
 //
 // Código fora do formato (nem consulta o banco), errado, vencido, ou o aviso/a convocação de outra pessoa: a MESMA resposta,
 // 404 `{ vencido: true }` — a página mostra "Este link venceu" e ninguém descobre se o código existe.
@@ -27,19 +29,6 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 /** Quantas convocações a página mostra (a que espera vem primeiro). */
 const CONVOCACOES_NA_PAGINA = 50;
 
-/** A resposta do link errado, vencido ou de outra pessoa (a mesma para todos os casos). */
-function vencido(): NotFoundException {
-  return new NotFoundException({ message: 'Este link venceu.', vencido: true });
-}
-
-interface LinkVivo {
-  id: string;
-  tenantId: string;
-  unidadeId: string | null;
-  colaboradorId: string;
-  primeiroNome: string;
-}
-
 @Injectable()
 export class TrabalhadorPublicoService {
   constructor(
@@ -47,32 +36,9 @@ export class TrabalhadorPublicoService {
     @Optional() private readonly auditoria?: AuditoriaService,
   ) {}
 
-  /** O link do código, no prazo (a hora do banco), com a pessoa viva da mesma empresa. Nulo = a resposta de "vencido". */
-  private async peloCodigo(codigo: unknown): Promise<LinkVivo | null> {
-    if (!codigoTemFormato(codigo)) return null;
-    const [l] = linhas(
-      await this.db.execute(sql`
-        select l.id::text as id, l.tenant_id::text as tenant_id, l.unidade_id::text as unidade_id,
-               l.colaborador_id::text as colaborador_id,
-               split_part(btrim(coalesce(nullif(btrim(dp.nome_social), ''), c.nome, '')), ' ', 1) as primeiro_nome
-          from trabalhador_link l
-          join colaborador c on c.id = l.colaborador_id and c.tenant_id = l.tenant_id and c.deleted_at is null
-          left join colaborador_dados_pessoais dp on dp.colaborador_id = c.id and dp.tenant_id = c.tenant_id
-         where l.codigo_hash = ${hashDoCodigo(codigo)} and l.vence_em > now()`),
-    );
-    if (!l) return null;
-    return {
-      id: String(l.id),
-      tenantId: String(l.tenant_id),
-      unidadeId: l.unidade_id ? String(l.unidade_id) : null,
-      colaboradorId: String(l.colaborador_id),
-      primeiroNome: String(l.primeiro_nome ?? '').trim(),
-    };
-  }
-
   /** GET /publico/trabalhador/:codigo — a loja, o primeiro nome, as convocações e os turnos oferecidos ainda sem resposta. */
   async ver(codigo: unknown) {
-    const link = await this.peloCodigo(codigo);
+    const link = await linkVivoPeloCodigo(this.db, codigo);
     if (!link) throw vencido();
     // A 1ª abertura fica anotada (só a 1ª: a gravação é condicional).
     await this.db.execute(sql`
@@ -114,6 +80,7 @@ export class TrabalhadorPublicoService {
             join unidade u on u.id = c.unidade_id and u.tenant_id = c.tenant_id
            where c.tenant_id = ${link.tenantId}::uuid and c.colaborador_id = ${link.colaboradorId}::uuid
              ${link.unidadeId ? sql`and c.unidade_id = ${link.unidadeId}::uuid` : sql``}
+             and not exists (select 1 from conta_do_dia cd where cd.convocacao_id = c.id and cd.situacao <> 'esperando_ponto')
              and (c.situacao in ('enviando', 'esperando')
                   or (c.situacao = 'aceita' and c.data >= ${hoje}::date)
                   or c.data >= ${inicioDoMes}::date)
@@ -153,6 +120,8 @@ export class TrabalhadorPublicoService {
           podeResponder: situacao === 'esperando',
         };
       }),
+      // As contas dos turnos trabalhados e as multas (fase 8): a convocação com a conta em "Suas contas" sai da lista de cima.
+      contas: await contasDoTrabalhador(this.db, link, hoje),
       ofertas: ofertas.map((o) => {
         const dia = diaCurto(String(o.data));
         const horario = horarioCurto(String(o.inicio), String(o.fim));
@@ -169,7 +138,7 @@ export class TrabalhadorPublicoService {
   async responder(codigo: unknown, avisoId: unknown, corpo: unknown) {
     if (!codigoTemFormato(codigo) || typeof avisoId !== 'string' || !UUID.test(avisoId)) throw vencido();
     const { resposta } = lerPelaPorta(RespostaDaOfertaDto, corpo);
-    const link = await this.peloCodigo(codigo);
+    const link = await linkVivoPeloCodigo(this.db, codigo);
     if (!link) throw vencido();
     const r = await responderOferta(this.db, {
       tenantId: link.tenantId,
@@ -192,7 +161,7 @@ export class TrabalhadorPublicoService {
   async responderConvocacao(codigo: unknown, convocacaoId: unknown, corpo: unknown) {
     if (!codigoTemFormato(codigo) || typeof convocacaoId !== 'string' || !UUID.test(convocacaoId)) throw vencido();
     const { resposta } = lerPelaPorta(RespostaDaConvocacaoDto, corpo);
-    const link = await this.peloCodigo(codigo);
+    const link = await linkVivoPeloCodigo(this.db, codigo);
     if (!link) throw vencido();
     const r = await responderConvocacao(this.db, {
       tenantId: link.tenantId,

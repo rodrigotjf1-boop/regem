@@ -4239,6 +4239,12 @@ const SO_NUVEM = new Set([
   'trabalhador_link',
   'convocacao',
   'convocacao_evento',
+  // A conta do dia do intermitente (mig 591, @cloud-only): a conta de cada turno, o pagamento lançado com o comprovante e o recibo
+  // cifrados, o histórico e o vale-transporte do turno — a rotina, a tela e a página da pessoa são da nuvem.
+  'conta_do_dia',
+  'conta_do_dia_lancamento',
+  'conta_do_dia_evento',
+  'vale_transporte_do_turno',
   // O vigia do servidor da loja (mig 414, @cloud-only): os episódios de incidente que a NUVEM abre a partir do sinal dos
   // servidores. A rotina só roda na nuvem — a loja não tem esta tabela.
   'vigia_incidente',

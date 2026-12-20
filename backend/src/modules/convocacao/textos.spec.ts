@@ -396,7 +396,22 @@ describe('convocação · os textos do protótipo (fase 7)', () => {
       nao_aceita: 'Não aceitas',
       sem_resposta: 'Sem resposta',
       desmarcada: 'Desmarcadas',
+      trabalhada: 'Trabalhadas',
     });
+    // o turno trabalhado (A:227–230, fase 8): a conta está em Contas do dia
+    expect(rotuloDaLinha('trabalhada', new Date('2027-01-14T14:00:00Z'), SP)).toBe('Trabalhada');
+    expect(
+      detalheDaLinha({
+        funcao: 'Atendente de salão',
+        sexo: 'F',
+        situacao: 'trabalhada',
+        convocadaEm: new Date('2027-01-14T13:40:00Z'),
+        respondidaEm: new Date('2027-01-14T14:00:00Z'),
+        desmarcadaEm: null,
+        diaUtil: '2027-01-15',
+        fuso: SP,
+      }),
+    ).toBe('Atendente de salão · convocada qui., 14/01 · trabalhou; a conta está em Contas do dia');
     expect(VAZIO_DAS_CONVOCACOES).toEqual({
       titulo: 'Nenhuma convocação neste período',
       texto: 'Convoque pela Escala: no turno oferecido, toque em "Convocar".',

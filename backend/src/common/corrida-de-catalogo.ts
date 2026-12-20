@@ -125,6 +125,8 @@ export const SO_QUANDO_FALTA_A_TABELA: Readonly<Record<string, string>> = {
   // admissão reaplicam as duas no banco dividido do CI.
   '589_turno_oferecido.sql': 'turno_oferecido',
   '590_convocacao.sql': 'convocacao',
+  // A 591 cria as tabelas da conta do dia (índices, gatilhos e RLS na mesma tabela) e mais um índice na `convocacao`.
+  '591_conta_do_dia.sql': 'conta_do_dia',
 };
 
 type Consulta = { query: (sql: string, valores?: unknown[]) => Promise<{ rows: any[] }> };
