@@ -46,6 +46,23 @@ export function mapPgError(err: unknown): AppError | null {
   }
 }
 
+// As quedas que o `mapPgError` não traduz: o nome que não resolveu a tempo, a conexão cortada no meio, o Postgres que caiu.
+const QUEDAS_SEM_TRADUCAO = new Set(['EAI_AGAIN', 'ECONNRESET', 'EPIPE', '57P02', '08000']);
+
+/**
+ * O banco ficou fora do ar por um instante (rede, reinício)? É o que passa sozinho: a rotina de minuto em minuto tenta de novo
+ * na volta seguinte, e registra um AVISO — nunca um erro com a pilha, que pede alguém olhando. Olha a causa também. O nome que
+ * não existe (ENOTFOUND) fica de fora: é configuração, não passa sozinho.
+ */
+export function ehQuedaDoBanco(err: unknown): boolean {
+  for (let x: any = err, i = 0; x && i < 5; x = x.cause, i++) {
+    if (QUEDAS_SEM_TRADUCAO.has(x.code) || mapPgError(x)?.code === ErrorCodes.DATABASE_UNAVAILABLE) return true;
+    // O `pg` corta a conexão e não dá código: só a frase.
+    if (/^(Connection terminated|timeout exceeded when trying to connect)/i.test(String(x.message ?? ''))) return true;
+  }
+  return false;
+}
+
 // A falha do pg é transitória e SEGURA de repetir (serialization/deadlock)? Base do retry
 // idempotente nos blocos seguintes — nunca repetir cegamente operação não idempotente.
 export function pgRetryable(err: unknown): boolean {

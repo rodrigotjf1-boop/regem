@@ -2,6 +2,8 @@ import { Inject, Injectable, Logger } from '@nestjs/common';
 import { Cron } from '@nestjs/schedule';
 import { sql, SQL } from 'drizzle-orm';
 import { DRIZZLE, DrizzleDB } from '../../db/drizzle.module';
+import { causaDeRede } from '../../common/causa-de-rede';
+import { ehQuedaDoBanco } from '../../common/errors/pg-error';
 import { ehServidorLocal } from '../../common/modo';
 import { sqlChaveTelefone } from '../../common/telefone-chave';
 import { estadoDaPausa } from '../whatsapp/robo-pausa';
@@ -43,6 +45,11 @@ export class ConfirmacaoDaFichaService {
       // Banco sem a 427 (a migration ainda não entrou): nada a fazer, sem barulho.
       const code = e?.code ?? e?.cause?.code;
       if (code === '42703' || code === '42P01') return;
+      // O banco fora do ar por um instante: a volta do minuto seguinte tenta de novo. Aviso, sem a pilha.
+      if (ehQuedaDoBanco(e)) {
+        this.log.warn(`Confirmação das fichas: o banco não respondeu (${causaDeRede(e) ?? e?.message ?? e}); tenta de novo em 1 minuto.`);
+        return;
+      }
       this.log.error(`Confirmação das fichas falhou: ${e?.message ?? e}`, e?.stack);
     } finally {
       this.rodando = false;

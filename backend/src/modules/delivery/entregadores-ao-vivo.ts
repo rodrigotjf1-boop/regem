@@ -1,4 +1,5 @@
 import { sql } from 'drizzle-orm';
+import { coordenadaDoCadastro } from '../../common/ponto-da-loja';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -27,21 +28,6 @@ export type AoVivo = {
 };
 
 const linhas = (r: any): any[] => r?.rows ?? r ?? [];
-
-/**
- * A coordenada gravada no cadastro da loja (`cardapio_config.end_lat`/`end_lng`, `numeric` que volta em texto), ou `null` quando
- * não serve: vazia, só uma das duas, fora do mapa ou 0,0. `Number(null)` é 0 (LIC-564): sem esta conferência, a loja sem endereço
- * no mapa virava o ponto 0,0 — a cerca do "Entrar na fila" recusava todo entregador a ~5.000 km (ERR-1782). Todo leitor da
- * coordenada da loja passa por aqui.
- */
-export function coordenadaDoCadastro(lat: unknown, lng: unknown): { lat: number; lng: number } | null {
-  if (lat == null || lng == null || lat === '' || lng === '') return null;
-  const la = Number(lat);
-  const ln = Number(lng);
-  if (!Number.isFinite(la) || !Number.isFinite(ln)) return null;
-  if (Math.abs(la) > 90 || Math.abs(ln) > 180 || (la === 0 && ln === 0)) return null;
-  return { lat: la, lng: ln };
-}
 
 /** Endereço da loja (cardápio), senão o da rede. Existe nos dois lados (sincroniza). */
 export async function centroDaLoja(db: any, tenantId: string, unidadeId: string | null) {
