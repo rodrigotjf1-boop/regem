@@ -4834,6 +4834,11 @@ export function testesDoMisterComPostgres(): void {
             agrupar: false,
           },
         },
+        // AG2, passo 5: os avisos da própria pessoa.
+        c149: { acao: 'por_que', trecho: 'impressora' },
+        c150: { acao: 'por_que_nao', trecho: 'iFood fora do ar' },
+        c151: { acao: 'calar', assunto: 'Estoque' },
+        c152: { acao: 'horario', ligado: true, das: '22:00', ate: '07:00' },
         c54: { acao: 'criar_imagem', proporcao: '9:16', pedidoDaImagem: "Cartaz vertical da terça do smash. Foto de um smash duplo com batata, fundo escuro, luz quente. Texto exato: \"TERÇA DO SMASH\" e \"Smash duplo + batata · R$ 29,90\"." },
       };
       const EXTRAS: Record<string, string[]> = { c37: ['produtos_mais_vendidos'], c38: ['servidor_e_incidentes'] };

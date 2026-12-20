@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { Pool } from 'pg';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import * as schema from '../../db/schema';
-import { comTravaDaEmpresa, repetirNaCorridaDeCatalogo } from '../../common/corrida-de-catalogo';
+import { comTravaDaEmpresa, migrationJaCriada, repetirNaCorridaDeCatalogo } from '../../common/corrida-de-catalogo';
 import { hojeISO, somarDias } from '../../common/data';
 import { CashbackService } from '../cashback/cashback.service';
 import { FidelidadeService } from '../fidelidade/fidelidade.service';
@@ -233,7 +233,7 @@ descrever('o destino e o período do banner (Postgres)', () => {
       const c = await pool.connect();
       try {
         await c.query('begin');
-        await c.query(comTravaDaEmpresa(mig));
+        if (!(await migrationJaCriada(c, '389_vagas_e_candidatos.sql'))) await c.query(comTravaDaEmpresa(mig));
         await c.query('commit');
       } catch (e) {
         await c.query('rollback').catch(() => {});
