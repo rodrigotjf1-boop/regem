@@ -346,6 +346,11 @@ const espelhoDoPonto = () => ({
 });
 const PONTO_DA_EQUIPE = {
   '/ponto/pessoas': PONTO_DE_HOJE,
+  // O cartão "Ponto oficial" no alto da página (#1800): a loja de exemplo sem a Secullum ligada.
+  '/ponto-oficial/situacao': {
+    estado: 'nao_ligado', frase: 'A Secullum não está ligada. O presidente liga em "Ligar a Secullum".', banco: null, usuario: null,
+    ligadoEm: null, ligadoPor: null, lojas: [], ultimaLeitura: { em: null, emDia: false }, naoGravadas: 0,
+  },
   '/colaboradores': [{ id: 'c1', nome: 'Ana Exemplo' }, { id: 'c2', nome: 'Bruno Exemplo' }, { id: 'c3', nome: 'Carla Exemplo' }],
 };
 // Os candidatos (`/vagas/candidatos`, o formato de `components/vagas/loja/lista-candidatos.tsx`): uma ficha nova, uma com

@@ -131,7 +131,7 @@ Limites da medida:
 ```bash
 # um banco local vazio, com todas as migrations (como o do CI), e depois:
 LAB_RLS_URL=postgres://…/regem_lab LAB_RLS_SAIDA=/caminho/relatorio.json \
-  npx jest src/db/laboratorio-rls.lab.spec.ts --runInBand --forceExit
+  npm test -- src/db/laboratorio-rls.lab.spec.ts --runInBand --forceExit
 ```
 
 O laboratório recusa um banco que não seja local nem chamado `regem_…`.

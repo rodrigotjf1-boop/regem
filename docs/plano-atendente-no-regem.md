@@ -78,7 +78,7 @@ nenhuma vai à conversa (ou à loja) errada.
   a condução ao pé da letra; (2) a entrega repetida da mesma mensagem (a plataforma reenvia depois de um reinício) deixava a vez da
   conversa aberta e a mensagem seguinte do cliente esperava os 90 s do prazo — agora `semResposta` fecha a vez na hora.
 - **Para repetir depois da troca da VPS:** o banco vazio como o da nuvem (`DATABASE_URL=<banco> node scripts/apply-all-local.mjs`,
-  sem `EDGE_MODE`) e `TEST_PG_URL=<banco> CARGA_ATENDENTE=1 CARGA_CLIENTES=60 CARGA_JANELA_S=120 CARGA_ATRASO_MS=1 npx jest
+  sem `EDGE_MODE`) e `TEST_PG_URL=<banco> CARGA_ATENDENTE=1 CARGA_CLIENTES=60 CARGA_JANELA_S=120 CARGA_ATRASO_MS=1 npm test --
   src/modules/atendente/atendente-carga-pg.spec.ts --runInBand --forceExit` (o `CARGA_SAIDA` grava o relatório em JSON).
 
 ## Quando o n8n pode sair

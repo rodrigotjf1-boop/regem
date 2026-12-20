@@ -223,6 +223,7 @@ export default function EspelhoPontoPrint() {
                         >
                           {i > 0 ? ' · ' : ''}
                           {hora(m.hora)}
+                          {m.diaSeguinte ? ' (+1)' : ''}
                         </span>
                       ))}
                       {d.marcacoes.length === 0 && '—'}

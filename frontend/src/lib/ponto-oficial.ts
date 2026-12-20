@@ -329,6 +329,16 @@ export function juntarNomes(nomes: string[]): string {
   return `${nomes.slice(0, -1).join(', ')} e ${nomes[nomes.length - 1]}`;
 }
 
+/**
+ * A resposta da situação está no formato que a tela lê? O cartão fica no alto de Pessoas › Gerenciamento de ponto: uma resposta
+ * fora do formato é "não li" (o erro do cartão, com "Tentar de novo"), nunca a página inteira no chão (ERR-1828).
+ */
+export function situacaoLegivel(r: unknown): r is SituacaoDoPonto {
+  if (!r || typeof r !== 'object' || Array.isArray(r)) return false;
+  const x = r as Record<string, unknown>;
+  return typeof x.estado === 'string' && Array.isArray(x.lojas) && !!x.ultimaLeitura && typeof x.ultimaLeitura === 'object';
+}
+
 /** O "desde quando" curto: "08:12" (hoje), "ontem às 22:10" ou "18/12 às 22:10". */
 export function desdeCurto(iso: string | null | undefined, hoje: string): string | null {
   if (!iso) return null;

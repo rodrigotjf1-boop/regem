@@ -9,7 +9,7 @@
     "start": "nest start",
     "start:dev": "nest start --watch",
     "start:prod": "node dist/main.js",
-    "test": "jest",
+    "test": "node --experimental-vm-modules --disable-warning=ExperimentalWarning node_modules/jest/bin/jest.js",
     "openapi": "node scripts/gen-openapi.js",
     "impressora:fake": "node edge/impressora-fake.mjs",
     "impressao:worker": "node edge/impressao-daemon.mjs"
@@ -37,7 +37,7 @@
     "drizzle-orm": "^0.33.0",
     "helmet": "^9.0.0",
     "node-forge": "^1.4.5",
-    "pdfkit": "^0.19.1",
+    "pdfkit": "^0.21.0",
     "pg": "^8.23.1",
     "reflect-metadata": "^0.2.2",
     "rxjs": "^7.8.1",
