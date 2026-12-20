@@ -27,7 +27,18 @@ const MOTIVO_ROTULO: Record<MotivoDoDesmarcar, string> = {
 
 type Estado = { tipo: 'carregando' } | { tipo: 'pronto'; c: ConvocacaoVista } | { tipo: 'aviso'; texto: string } | { tipo: 'erro'; motivo: string };
 
-export function GavetaDaConvocacao({ id, aoFechar, aoMudar }: { id: string; aoFechar: () => void; aoMudar: () => void }) {
+export function GavetaDaConvocacao({
+  id,
+  aoFechar,
+  aoMudar,
+  aoVerConta,
+}: {
+  id: string;
+  aoFechar: () => void;
+  aoMudar: () => void;
+  /** Abre a conta do dia desta convocação (fase 8). */
+  aoVerConta: (convocacaoId: string) => void;
+}) {
   const [estado, setEstado] = useState<Estado>({ tipo: 'carregando' });
   const [desmarcando, setDesmarcando] = useState(false);
   const [motivo, setMotivo] = useState(false);
@@ -61,8 +72,13 @@ export function GavetaDaConvocacao({ id, aoFechar, aoMudar }: { id: string; aoFe
       aoFechar={aoFechar}
       voltarPara="convocacoes-titulo"
       rodape={
-        c && (c.podeDesmarcar || c.pedeMotivo) ? (
+        c && (c.podeDesmarcar || c.pedeMotivo || c.verConta) ? (
           <>
+            {c.verConta && (
+              <Button type="button" variant="outline" onClick={() => aoVerConta(c.id)}>
+                Ver a conta do dia
+              </Button>
+            )}
             {c.pedeMotivo && (
               <Button type="button" variant="outline" onClick={() => setMotivo(true)}>
                 Registrar o motivo
@@ -146,6 +162,7 @@ export function GavetaDaConvocacao({ id, aoFechar, aoMudar }: { id: string; aoFe
             mudou();
           }}
           aoDesmarcada={() => aoMudar()}
+          aoVerConta={aoVerConta}
         />
       )}
       {c && motivo && (

@@ -176,7 +176,7 @@ export type ResultadoDeConvocar = {
   repetida: boolean;
 };
 
-export type SituacaoDaConvocacao = 'esperando' | 'aceita' | 'nao_aceita' | 'sem_resposta' | 'desmarcada';
+export type SituacaoDaConvocacao = 'esperando' | 'aceita' | 'nao_aceita' | 'sem_resposta' | 'desmarcada' | 'trabalhada';
 export type PeriodoDaLista = 'esta_e_proxima' | 'este_mes' | 'mes_passado';
 
 export type LinhaDaConvocacao = {
@@ -192,7 +192,7 @@ export type LinhaDaConvocacao = {
   titulo: string;
   /** "Atendente de salão · convocada qua., 20/01, 10h40 · responder até o fim de qui., 21/01". */
   detalhe: string;
-  /** "Esperando resposta", "Aceita em 20/01, 11h03", "Não aceita", "Sem resposta: vale como recusa", "Desmarcada". */
+  /** "Esperando resposta", "Aceita em 20/01, 11h03", "Não aceita", "Sem resposta: vale como recusa", "Desmarcada", "Trabalhada". */
   rotulo: string;
   situacao: SituacaoDaConvocacao;
   envio: string;
@@ -200,6 +200,8 @@ export type LinhaDaConvocacao = {
   podeDesmarcar: boolean;
   motivoRepeticao: string | null;
   pedeMotivo: boolean;
+  /** O turno trabalhado já tem a conta do dia: a linha ganha "Ver a conta do dia" (fase 8). */
+  verConta?: boolean;
 };
 
 export type ListaDeConvocacoes = {
@@ -251,6 +253,8 @@ export type ResultadoDoDesmarcar = {
   envio: ResultadoDoEnvio;
   motivo: string | null;
   waMe: string | null;
+  /** A multa virou uma conta a pagar em Contas do dia (fase 8). */
+  contaDaMulta?: boolean;
 };
 
 export type LinhaDaRepeticao = {

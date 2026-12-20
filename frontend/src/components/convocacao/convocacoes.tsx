@@ -28,7 +28,7 @@ import { tomDaSituacao } from './situacao';
 // (a mesma pessoa nos mesmos dias), e o bloco "Pede revisão". Só a leitura mais nova pinta a tela (V64); a falha nunca vira
 // "nenhuma convocação" (V37).
 
-const SITUACOES: SituacaoDaConvocacao[] = ['esperando', 'aceita', 'nao_aceita', 'sem_resposta', 'desmarcada'];
+const SITUACOES: SituacaoDaConvocacao[] = ['esperando', 'aceita', 'nao_aceita', 'sem_resposta', 'desmarcada', 'trabalhada'];
 const PERIODOS: { v: PeriodoDaLista; rotulo: string }[] = [
   { v: 'esta_e_proxima', rotulo: 'Esta semana e a próxima' },
   { v: 'este_mes', rotulo: 'Este mês' },
@@ -40,9 +40,10 @@ const ROTULO_PADRAO: Record<SituacaoDaConvocacao, string> = {
   nao_aceita: 'Não aceitas',
   sem_resposta: 'Sem resposta',
   desmarcada: 'Desmarcadas',
+  trabalhada: 'Trabalhadas',
 };
 
-function Linha({ l, aoVer, aoDesmarcar, aoMotivo }: { l: LinhaDaConvocacao; aoVer: () => void; aoDesmarcar: () => void; aoMotivo: () => void }) {
+function Linha({ l, aoVer, aoDesmarcar, aoMotivo, aoVerConta }: { l: LinhaDaConvocacao; aoVer: () => void; aoDesmarcar: () => void; aoMotivo: () => void; aoVerConta: () => void }) {
   return (
     <li className="flex flex-wrap items-center gap-3 rounded-lg border border-border bg-card p-3">
       <div className="min-w-0 flex-1 basis-64 space-y-1 text-sm">
@@ -69,13 +70,18 @@ function Linha({ l, aoVer, aoDesmarcar, aoMotivo }: { l: LinhaDaConvocacao; aoVe
         <Button type="button" variant="outline" size="sm" onClick={aoVer} aria-label={`Ver ${l.titulo}`} id={`convocacao-ver-${l.id}`}>
           Ver
         </Button>
+        {l.verConta && (
+          <Button type="button" variant="outline" size="sm" onClick={aoVerConta} aria-label={`Ver a conta do dia de ${l.titulo}`}>
+            Ver a conta do dia
+          </Button>
+        )}
       </div>
     </li>
   );
 }
 
 /** Abre o diálogo do desmarcar depois de ler a conta do turno (a conta é do servidor). */
-function DesmarcarDaLista({ id, aoFechar, aoMudar }: { id: string; aoFechar: () => void; aoMudar: () => void }) {
+function DesmarcarDaLista({ id, aoFechar, aoMudar, aoVerConta }: { id: string; aoFechar: () => void; aoMudar: () => void; aoVerConta: (convocacaoId: string) => void }) {
   const [c, setC] = useState<ConvocacaoVista | null>(null);
   const ler = useRef(soAMaisNova()).current;
   useEffect(() => {
@@ -96,10 +102,11 @@ function DesmarcarDaLista({ id, aoFechar, aoMudar }: { id: string; aoFechar: () 
     );
   }, [ler, id, aoFechar, aoMudar]);
   if (!c) return null;
-  return <DialogoDesmarcar convocacao={c} aoFechar={aoFechar} aoDesmarcada={aoMudar} />;
+  return <DialogoDesmarcar convocacao={c} aoFechar={aoFechar} aoDesmarcada={aoMudar} aoVerConta={aoVerConta} />;
 }
 
-export function Convocacoes() {
+/** `aoVerConta`: abre a conta do dia daquela convocação, na parte "Contas do dia" (fase 8). */
+export function Convocacoes({ aoVerConta }: { aoVerConta: (convocacaoId: string) => void }) {
   const [situacao, setSituacao] = useState(-1);
   const [periodo, setPeriodo] = useState<PeriodoDaLista>('esta_e_proxima');
   const [busca, setBusca] = useState('');
@@ -186,7 +193,7 @@ export function Convocacoes() {
             {linhas.length > 0 ? (
               <ul className={`m-0 list-none space-y-2 p-0 ${estado === 'carregando' ? 'opacity-60' : ''}`} aria-busy={estado === 'carregando'}>
                 {linhas.map((l) => (
-                  <Linha key={l.id} l={l} aoVer={() => setAberta(l.id)} aoDesmarcar={() => setDesmarcar(l.id)} aoMotivo={() => setMotivo(l)} />
+                  <Linha key={l.id} l={l} aoVer={() => setAberta(l.id)} aoDesmarcar={() => setDesmarcar(l.id)} aoMotivo={() => setMotivo(l)} aoVerConta={() => aoVerConta(l.id)} />
                 ))}
               </ul>
             ) : estado === 'ok' && comFiltro ? (
@@ -208,8 +215,8 @@ export function Convocacoes() {
 
       <BlocoRepeticao versao={versao} />
 
-      {aberta && <GavetaDaConvocacao id={aberta} aoFechar={() => setAberta(null)} aoMudar={mudou} />}
-      {desmarcar && <DesmarcarDaLista id={desmarcar} aoFechar={fecharDesmarcar} aoMudar={mudou} />}
+      {aberta && <GavetaDaConvocacao id={aberta} aoFechar={() => setAberta(null)} aoMudar={mudou} aoVerConta={aoVerConta} />}
+      {desmarcar && <DesmarcarDaLista id={desmarcar} aoFechar={fecharDesmarcar} aoMudar={mudou} aoVerConta={aoVerConta} />}
       {motivo && (
         <DialogoMotivo
           convocacaoId={motivo.id}

@@ -14,14 +14,15 @@ import {
   type RespostaDaConvocacao,
   type RespostaDaOferta,
 } from '@/lib/api-trabalhador';
+import { ContaNaPagina } from './conta-na-pagina';
 
-// A PÁGINA DO TRABALHADOR (`/t/<código>`; frente 3 da contratação, fases 6 e 7; protótipo
+// A PÁGINA DO TRABALHADOR (`/t/<código>`; frente 3 da contratação, fases 6 a 8; protótipo
 // `mockups/regem-contratacao-intermitente.html`, aba "Convocação", seção 6, linhas 4129–4176). O intermitente abre o link que
 // chegou no WhatsApp: sem login, sem o menu do Regem e sem guardar nada no aparelho. Mostra só o que é dele: a convocação
-// para responder ("Aceito" / "Não aceito" — a mesma gravação do botão do WhatsApp) e os turnos oferecidos ("Posso" / "Não
-// posso", que ainda não é a convocação). A situação vem decidida do servidor (o prazo que passou já é "sem resposta"). O link
-// errado, vencido ou de outra pessoa: "Este link venceu" (o servidor não diz se o código existe). "Suas contas" do protótipo
-// chega com a conta do dia (fase 8).
+// para responder ("Aceito" / "Não aceito" — a mesma gravação do botão do WhatsApp), os turnos oferecidos ("Posso" / "Não
+// posso", que ainda não é a convocação) e as contas (o recibo, "Confirmo que recebi" e a dúvida). A situação vem decidida do
+// servidor (o prazo que passou já é "sem resposta"). O link errado, vencido ou de outra pessoa: "Este link venceu" (o servidor
+// não diz se o código existe).
 
 type Leitura = { tipo: 'carregando' } | { tipo: 'vencido' } | { tipo: 'erro'; texto: string } | { tipo: 'ok'; p: Pagina };
 
@@ -175,6 +176,7 @@ export function PaginaDoTrabalhador({ codigo }: { codigo: string }) {
   }, [ler]);
 
   const p = l.tipo === 'ok' ? l.p : null;
+  const contas = p?.contas ?? [];
   // A resposta mostra a frase no lugar dos botões; a lista se relê depois (a situação nova vem do servidor).
   const reler = () => void ler(false);
 
@@ -185,7 +187,7 @@ export function PaginaDoTrabalhador({ codigo }: { codigo: string }) {
           <RegemMark className="h-8 w-8 flex-none" />
           <div className="min-w-0">
             <p className="break-words font-display text-base font-bold">{p?.loja || 'Regem'}</p>
-            <p className="text-xs text-card/80">Seus turnos · link seguro</p>
+            <p className="text-xs text-card/80">Seus turnos e suas contas · link seguro</p>
           </div>
         </div>
       </header>
@@ -213,7 +215,7 @@ export function PaginaDoTrabalhador({ codigo }: { codigo: string }) {
             <p className="m-0 break-words">
               Por segurança, o link abre só os turnos de quem o recebeu, e por um tempo. Peça um novo à loja pelo WhatsApp.
             </p>
-            <p className="m-0 text-foreground/75">Nenhum turno aparece sem o link certo.</p>
+            <p className="m-0 text-foreground/75">Nenhum turno nem conta aparece sem o link certo.</p>
           </Estado>
         )}
 
@@ -221,7 +223,7 @@ export function PaginaDoTrabalhador({ codigo }: { codigo: string }) {
           <>
             <div className="grid gap-1">
               <h1 className="m-0 break-words font-display text-xl font-bold">{p.primeiroNome ? `Olá, ${p.primeiroNome}` : 'Seus turnos'}</h1>
-              <p className="m-0 text-sm text-foreground/75">Seus turnos nesta loja. Só você vê esta página.</p>
+              <p className="m-0 text-sm text-foreground/75">Seus turnos e suas contas nesta loja. Só você vê esta página.</p>
             </div>
 
             {p.convocacoes.length > 0 && (
@@ -250,7 +252,20 @@ export function PaginaDoTrabalhador({ codigo }: { codigo: string }) {
               </section>
             )}
 
-            {p.convocacoes.length === 0 && p.ofertas.length === 0 && (
+            {contas.length > 0 && (
+              <section className="grid gap-2" aria-labelledby="t-contas">
+                <h2 id="t-contas" className="m-0 font-display text-base font-bold">
+                  Suas contas
+                </h2>
+                <ul className="m-0 grid list-none gap-2 p-0">
+                  {contas.map((c) => (
+                    <ContaNaPagina key={`conta-${c.id}`} item={c} codigo={codigo} nome={p.primeiroNome} aoMudar={reler} />
+                  ))}
+                </ul>
+              </section>
+            )}
+
+            {p.convocacoes.length === 0 && p.ofertas.length === 0 && contas.length === 0 && (
               <Estado titulo="Nada para responder agora">
                 <p className="m-0 break-words">Quando a loja oferecer um turno ou convocar você, ele aparece aqui e chega no seu WhatsApp.</p>
               </Estado>
@@ -258,7 +273,7 @@ export function PaginaDoTrabalhador({ codigo }: { codigo: string }) {
           </>
         )}
 
-        <p className="px-1 text-center text-xs text-foreground/75">Não repasse este link: ele abre só os seus turnos. Nada fica guardado neste aparelho.</p>
+        <p className="px-1 text-center text-xs text-foreground/75">Não repasse este link: ele abre só os seus turnos e as suas contas. Nada fica guardado neste aparelho.</p>
       </main>
     </div>
   );

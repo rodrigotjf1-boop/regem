@@ -9,9 +9,16 @@ import { cn } from '@/lib/utils';
 // gaveta, a lista do que o Regem confere (✓, ✕ ou "!" com o rótulo em texto — nunca só a cor), a prévia da mensagem com os
 // botões e o link para mandar pelo WhatsApp de quem usa a tela, quando a mensagem não saiu pelo da loja.
 
+const COR_DA_FAIXA = {
+  ok: 'border-ok bg-ok/10',
+  aviso: 'border-warn bg-warn/10',
+  critico: 'border-destructive bg-destructive/10',
+  info: 'border-info bg-info/10',
+} as const;
+
 /** A faixa de estado (A:37, A:118, A:155): o título em negrito e o texto. `alerta` = o leitor de tela anuncia na hora. */
-export function Faixa({ tom, titulo, alerta = false, children }: { tom: 'ok' | 'aviso' | 'critico'; titulo: string; alerta?: boolean; children?: React.ReactNode }) {
-  const cor = tom === 'critico' ? 'border-destructive bg-destructive/10' : tom === 'ok' ? 'border-ok bg-ok/10' : 'border-warn bg-warn/10';
+export function Faixa({ tom, titulo, alerta = false, children }: { tom: keyof typeof COR_DA_FAIXA; titulo: string; alerta?: boolean; children?: React.ReactNode }) {
+  const cor = COR_DA_FAIXA[tom];
   return (
     <div className={`min-w-0 break-words rounded-md border-l-4 px-3 py-2 text-sm ${cor}`} role={alerta ? 'alert' : 'status'}>
       <b className="block">{titulo}</b>

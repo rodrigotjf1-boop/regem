@@ -21,10 +21,13 @@ export function DialogoDesmarcar({
   convocacao,
   aoFechar,
   aoDesmarcada,
+  aoVerConta,
 }: {
   convocacao: ConvocacaoVista;
   aoFechar: () => void;
   aoDesmarcada: (r: ResultadoDoDesmarcar) => void;
+  /** A conta da multa, em Contas do dia (fase 8). */
+  aoVerConta: (convocacaoId: string) => void;
 }) {
   const conta = convocacao.desmarcar;
   const [motivo, setMotivo] = useState<MotivoDoDesmarcar | ''>('');
@@ -63,15 +66,26 @@ export function DialogoDesmarcar({
         titulo="Turno desmarcado"
         aoFechar={aoFechar}
         rodape={
-          <Button type="button" onClick={aoFechar} data-foco-inicial>
-            Fechar
-          </Button>
+          <>
+            {feito.contaDaMulta && (
+              <Button type="button" variant="outline" onClick={() => aoVerConta(convocacao.id)}>
+                Ver em Contas do dia
+              </Button>
+            )}
+            <Button type="button" onClick={aoFechar} data-foco-inicial>
+              Fechar
+            </Button>
+          </>
         }
       >
         <div className="space-y-3 text-sm">
           <Faixa tom={feito.envio === 'enviado' ? 'ok' : 'aviso'} titulo={feito.aviso}>
             O motivo, quem desmarcou e a multa, quando houver, ficam na convocação.
-            {feito.multaCentavos ? ` A multa é de ${reais(feito.multaCentavos)}, a pagar em até 30 dias.` : ''}
+            {feito.contaDaMulta
+              ? ` A multa entra na conta de ${primeiro} para pagar em até 30 dias: ${reais(feito.multaCentavos)}.`
+              : feito.multaCentavos
+                ? ` A multa é de ${reais(feito.multaCentavos)}, a pagar em até 30 dias.`
+                : ''}
           </Faixa>
           {feito.envio !== 'enviado' && <MandarPeloWhatsapp motivo={feito.motivo} waMe={feito.waMe} />}
         </div>

@@ -8,7 +8,8 @@
 //    com o que não saiu e "Mandar pelo meu WhatsApp", e a faixa na Escala; a gaveta "Convocar" com as duas pessoas que
 //    podem, as nove conferências, a mensagem que vai, a troca de pessoa que pede o motivo da repetição, o botão que só liga
 //    com o motivo, o corpo exato do "Convocar o Otávio" (a chave da tentativa) e o "Convocação mandada".
-//  • A lista (16 larguras): as situações com a contagem, a busca e o período que vão ao servidor, as linhas com "Ver",
+//  • A lista (16 larguras): as situações com a contagem, a busca e o período que vão ao servidor, as linhas com "Ver"
+//    (a trabalhada, com "Ver a conta do dia"),
 //    "Desmarcar" e "Registrar o motivo", o bloco "Pede revisão"; por cima, a gaveta "Ver" (o histórico e as conferências), o
 //    diálogo "Desmarcar o turno aceito?" (a conta e a multa do servidor, o corpo exato, o "Turno desmarcado") e o
 //    "Registrar o motivo" — cada um ABERTO, medido (V45) e o Esc fechando só o de cima (ERR-275).
@@ -154,19 +155,21 @@ const LINHAS = [
   linha('cv2', 'Priscila Multa', 'aceita', 'Aceita em 20/01, 11h03', { podeDesmarcar: true, pedeMotivo: true }),
   linha('cv3', 'Igor Campos', 'nao_aceita', 'Não aceita'),
   linha('cv4', 'Sara Recusa', 'sem_resposta', 'Sem resposta: vale como recusa'),
+  linha('cv5', 'Otávio Pronto', 'trabalhada', 'Trabalhada', { detalhe: 'Atendente de salão · convocado qui., 14/01 · trabalhou; a conta está em Contas do dia', verConta: true }),
 ];
 const SITUACOES = [
   { id: 'esperando', rotulo: 'Esperando resposta' }, { id: 'aceita', rotulo: 'Aceitas' }, { id: 'nao_aceita', rotulo: 'Não aceitas' },
   { id: 'sem_resposta', rotulo: 'Sem resposta' }, { id: 'desmarcada', rotulo: 'Desmarcadas' },
+  { id: 'trabalhada', rotulo: 'Trabalhadas' },
 ];
 const VAZIO = { titulo: 'Nenhuma convocação neste período', texto: 'Convoque pela Escala: no turno oferecido, toque em "Convocar".' };
 function listaDoServidor(q, S) {
-  const contagens = { esperando: 1, aceita: 1, nao_aceita: 1, sem_resposta: 1, desmarcada: 0 };
-  if (S.listaVazia) return { periodo: { de: HOJE, ate: somarDias(HOJE, 13) }, situacoes: SITUACOES, contagens: { esperando: 0, aceita: 0, nao_aceita: 0, sem_resposta: 0, desmarcada: 0 }, total: 0, linhas: [], vazio: VAZIO, limite: 200 };
+  const contagens = { esperando: 1, aceita: 1, nao_aceita: 1, sem_resposta: 1, desmarcada: 0, trabalhada: 1 };
+  if (S.listaVazia) return { periodo: { de: HOJE, ate: somarDias(HOJE, 13) }, situacoes: SITUACOES, contagens: { esperando: 0, aceita: 0, nao_aceita: 0, sem_resposta: 0, desmarcada: 0, trabalhada: 0 }, total: 0, linhas: [], vazio: VAZIO, limite: 200 };
   const busca = (q.get('busca') ?? '').toLowerCase();
   const sit = q.get('situacao');
   const linhas = LINHAS.filter((l) => (!sit || l.situacao === sit) && (!busca || l.nome.toLowerCase().includes(busca)));
-  return { periodo: { de: HOJE, ate: somarDias(HOJE, 13) }, situacoes: SITUACOES, contagens, total: 4, linhas, vazio: VAZIO, limite: 200 };
+  return { periodo: { de: HOJE, ate: somarDias(HOJE, 13) }, situacoes: SITUACOES, contagens, total: LINHAS.length, linhas, vazio: VAZIO, limite: 200 };
 }
 const CONVOCACAO_VISTA = {
   ...LINHAS[1],
@@ -249,7 +252,7 @@ export default async function roteiroContratacaoConvocacoes({ nav, base, ok, fot
       if (p === '/convocacoes/cv2' && metodo === 'GET') return responder(route, CONVOCACAO_VISTA);
       if (p === '/convocacoes/cv2/desmarcar' && metodo === 'POST') {
         S.corposDesmarcar.push(corpo());
-        return responder(route, { situacao: 'desmarcada', multaCentavos: 30857, multaBaseCentavos: 61713, aviso: 'A Priscila recebeu o aviso no WhatsApp', envio: 'enviado', motivo: null, waMe: null });
+        return responder(route, { situacao: 'desmarcada', multaCentavos: 30857, multaBaseCentavos: 61713, aviso: 'A Priscila recebeu o aviso no WhatsApp', envio: 'enviado', motivo: null, waMe: null, contaDaMulta: true });
       }
       const mm = p.match(/^\/convocacoes\/(cv\d)\/motivo$/);
       if (mm && metodo === 'POST') {
@@ -427,7 +430,8 @@ export default async function roteiroContratacaoConvocacoes({ nav, base, ok, fot
     const { ctx, page, erros, S } = await abrir(w, '/contratacao?parte=convocacoes', { espera: '#convocacoes-titulo' });
     const main = page.locator('main');
     let r = await chega(main, [
-      'Admissões', 'Convocações', 'Ajustes', '4 convocações no período', 'Todas', 'Esperando resposta', 'Aceitas', 'Não aceitas', 'Sem resposta', 'Desmarcadas',
+      'Admissões', 'Convocações', 'Contas do dia', 'Ajustes', '5 convocações no período', 'Todas', 'Esperando resposta', 'Aceitas', 'Não aceitas', 'Sem resposta', 'Desmarcadas', 'Trabalhadas',
+      'Trabalhada', 'trabalhou; a conta está em Contas do dia', 'Ver a conta do dia',
       'Período', 'Ana Lima · sáb., 23/01/2027 · 19h às 3h', 'Atendente de salão · convocada qua., 20/01, 10h40 · responder até o fim de qui., 21/01',
       'Aceita em 20/01, 11h03', 'Não aceita', 'Sem resposta: vale como recusa', 'Falta o motivo da repetição', 'Desmarcar', 'Ver', 'Registrar o motivo',
       'Pede revisão: a mesma pessoa nos mesmos dias', 'Igor Campos · auxiliar de cozinha', '3 sábados seguidos à noite: 02, 09 e 16/01', 'Sem o motivo',
@@ -435,7 +439,7 @@ export default async function roteiroContratacaoConvocacoes({ nav, base, ok, fot
     ok(r.ok, `${w}: a lista com as situações, as linhas, as ações e a revisão (falta: ${r.faltam.join(' | ')})`);
     ok((await page.locator('#convocacao-busca').getAttribute('placeholder')) === 'Buscar pessoa', `${w}: a busca diz "Buscar pessoa"`);
     const contagens = await page.locator('[role="group"][aria-label="Situação"] button').allTextContents();
-    ok(contagens.length === 6, `${w}: "Todas" e as 5 situações com a contagem (${contagens.join(' | ')})`);
+    ok(contagens.length === 7, `${w}: "Todas" e as 6 situações com a contagem (${contagens.join(' | ')})`);
     ok(S.pedidos.some((x) => x === 'GET /convocacoes?periodo=esta_e_proxima'), `${w}: a lista pede "esta semana e a próxima" ao servidor (${S.pedidos.filter((x) => x.includes('/convocacoes')).join(' | ')})`);
     await medirAberto(page, w, 'lista', 'main', 'lista');
 
@@ -462,7 +466,7 @@ export default async function roteiroContratacaoConvocacoes({ nav, base, ok, fot
     await dd.getByRole('button', { name: 'Desmarcar e registrar a multa', exact: true }).click();
     const feito = dlg(page, 'Turno desmarcado');
     await feito.waitFor({ state: 'visible', timeout: 6000 }).catch(() => null);
-    r = await chega(feito, ['A Priscila recebeu o aviso no WhatsApp', 'O motivo, quem desmarcou e a multa, quando houver, ficam na convocação.', 'R$ 308,57'], 6000);
+    r = await chega(feito, ['A Priscila recebeu o aviso no WhatsApp', 'O motivo, quem desmarcou e a multa, quando houver, ficam na convocação.', 'A multa entra na conta de Priscila para pagar em até 30 dias: R$ 308,57.', 'Ver em Contas do dia'], 6000);
     ok(r.ok, `${w}: o "Turno desmarcado" com o aviso (falta: ${r.faltam.join(' | ')})`);
     ok(S.corposDesmarcar.length === 1 && JSON.stringify(S.corposDesmarcar[0]) === JSON.stringify({ motivo: 'movimento_menor', justoMotivo: false, situacaoVista: 'aceita' }), `${w}: o desmarcar manda o motivo, o justo motivo e a situação vista (${JSON.stringify(S.corposDesmarcar)})`);
     await medirAberto(page, w, 'turno desmarcado', '[role="dialog"]', 'desmarcado');
@@ -483,7 +487,7 @@ export default async function roteiroContratacaoConvocacoes({ nav, base, ok, fot
 
     // os filtros vão ao servidor: a situação, a busca e o período
     await page.locator('[role="group"][aria-label="Situação"]').getByRole('button', { name: /^Aceitas\b/ }).click();
-    r = await chega(main, ['1 de 4 convocações no período'], 6000);
+    r = await chega(main, ['1 de 5 convocações no período'], 6000);
     ok(r.ok && S.pedidos.some((x) => x.includes('situacao=aceita')), `${w}: a situação vai ao servidor e filtra (${umaLinha(r.t)})`);
     await page.locator('[role="group"][aria-label="Situação"]').getByRole('button', { name: /^Todas\b/ }).click();
     await page.fill('#convocacao-busca', 'sara');

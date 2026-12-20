@@ -5,6 +5,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { Shell } from '@/components/app-shell/shell';
 import { Admissoes } from '@/components/admissao/admissoes';
 import { AjustesDaContratacaoTela } from '@/components/contratacao/ajustes-da-contratacao';
+import { ContasDoDia } from '@/components/conta-do-dia/contas-do-dia';
 import { Convocacoes } from '@/components/convocacao/convocacoes';
 import { AjustesDoEsocial } from '@/components/esocial/ajustes-do-esocial';
 import { Button } from '@/components/ui/button';
@@ -17,16 +18,25 @@ import { api, ApiError, getCategoria, getPermissoes } from '@/lib/api';
 import { apiContratacao, type AjustesDaContratacao } from '@/lib/api-contratacao';
 import { soAMaisNova } from '@/lib/leitura-mais-nova';
 
-// Pessoas › Contratação (frentes 1 a 3 da contratação, migs 580 a 585, 589 e 590; protótipo `mockups/regem-contratacao-intermitente.html`).
+// Pessoas › Contratação (frentes 1 a 3 da contratação, migs 580 a 585 e 589 a 591; protótipo `mockups/regem-contratacao-intermitente.html`).
 // As partes: **Admissões** (a lista de quem está em admissão — permissão "Admissões" e o módulo "Contratação" ligado),
 // **Convocações** (frente 3: as convocações do período, o desmarcar e a mesma pessoa nos mesmos dias — a mesma régua das
-// Admissões) e **Ajustes** (a pré-entrevista no WhatsApp, o piso da função, a convenção ou o acordo coletivo e o registro no
-// eSocial — permissão "Candidatos"). As partes das frentes seguintes (Contas do dia, Pagamentos, Fechamento do mês) só
-// aparecem quando existirem. Só nuvem; presidente e gerente — o servidor confere tudo de novo, a tela só esconde. O
-// `?parte=convocacoes` abre direto na parte (o link da gaveta "Convocar" da Escala).
+// Admissões), **Contas do dia** (frente 3: a conta de cada turno trabalhado, o pagamento lançado e o recibo) e **Ajustes** (a
+// pré-entrevista no WhatsApp, o piso da função, a convenção ou o acordo coletivo e o registro no eSocial — permissão
+// "Candidatos"). As partes das frentes seguintes (Pagamentos, Fechamento do mês) só aparecem quando existirem. Só nuvem;
+// presidente e gerente — o servidor confere tudo de novo, a tela só esconde. O
+// `?parte=convocacoes` abre direto na parte (o link da gaveta "Convocar" da Escala); o `?parte=contas&conta=<convocação>`, na
+// conta aberta.
 
-type Parte = 'admissoes' | 'convocacoes' | 'ajustes';
-const PARTES_DO_ENDERECO: Parte[] = ['admissoes', 'convocacoes', 'ajustes'];
+type Parte = 'admissoes' | 'convocacoes' | 'contas' | 'ajustes';
+const PARTES_DO_ENDERECO: Parte[] = ['admissoes', 'convocacoes', 'contas', 'ajustes'];
+
+/** As frases que mudam com a parte (a permissão, o módulo e o erro são os mesmos nas três). */
+const FRASES: Record<Exclude<Parte, 'ajustes'>, { erro: string; desligada: string }> = {
+  admissoes: { erro: 'Não deu para ler as admissões.', desligada: 'A admissão pelo Regem está desligada nesta empresa.' },
+  convocacoes: { erro: 'Não deu para ler as convocações.', desligada: 'A convocação pelo Regem está desligada nesta empresa.' },
+  contas: { erro: 'Não deu para ler as contas do dia.', desligada: 'A conta do dia pelo Regem está desligada nesta empresa.' },
+};
 
 type EstadoDosAjustes =
   | { tipo: 'carregando' }
@@ -81,17 +91,19 @@ function AjustesDaPagina() {
   );
 }
 
-/** A parte "Admissões" ou "Convocações": a permissão, o módulo e a lista. */
-function ParteAdmissoes({
+/** A parte "Admissões", "Convocações" ou "Contas do dia": a permissão, o módulo e a lista. */
+function ParteComModulo({
   podeAdmissoes,
   modulo,
   aoTentarDeNovo,
-  convocacoes = false,
+  parte,
+  children,
 }: {
   podeAdmissoes: boolean;
   modulo: 'lendo' | 'ligado' | 'desligado' | 'erro';
   aoTentarDeNovo: () => void;
-  convocacoes?: boolean;
+  parte: Exclude<Parte, 'ajustes'>;
+  children: React.ReactNode;
 }) {
   if (!podeAdmissoes)
     return (
@@ -108,7 +120,7 @@ function ParteAdmissoes({
     return (
       <Card className="flex flex-wrap items-center gap-3 border-l-4 border-l-destructive p-4 text-sm" role="alert">
         <span className="min-w-0 flex-1 basis-60">
-          {convocacoes ? 'Não deu para ler as convocações.' : 'Não deu para ler as admissões.'} Confira a internet e tente de novo.
+          {FRASES[parte].erro} Confira a internet e tente de novo.
         </span>
         <Button type="button" variant="outline" size="sm" onClick={aoTentarDeNovo}>
           Tentar de novo
@@ -118,9 +130,7 @@ function ParteAdmissoes({
   if (modulo === 'desligado')
     return (
       <Card className="space-y-2 p-6 text-sm">
-        <p className="m-0 font-semibold">
-          {convocacoes ? 'A convocação pelo Regem está desligada nesta empresa.' : 'A admissão pelo Regem está desligada nesta empresa.'}
-        </p>
+        <p className="m-0 font-semibold">{FRASES[parte].desligada}</p>
         <p className={`m-0 ${texto2}`}>
           Ela faz parte do módulo &quot;Contratação&quot;. O presidente liga em{' '}
           <Link href="/diretoria" className="font-semibold underline underline-offset-2">
@@ -130,7 +140,7 @@ function ParteAdmissoes({
         </p>
       </Card>
     );
-  return convocacoes ? <Convocacoes /> : <Admissoes />;
+  return <>{children}</>;
 }
 
 export default function ContratacaoPage() {
@@ -139,6 +149,7 @@ export default function ContratacaoPage() {
   const [perms, setPerms] = useState<Record<string, unknown>>({});
   const [modulo, setModulo] = useState<'lendo' | 'ligado' | 'desligado' | 'erro'>('lendo');
   const [parte, setParte] = useState<Parte>('admissoes');
+  const [conta, setConta] = useState<string | null>(null);
   const lerModulos = useRef(soAMaisNova()).current;
 
   const conferirModulo = useCallback(() => {
@@ -154,8 +165,10 @@ export default function ContratacaoPage() {
   useEffect(() => {
     setCat(getCategoria());
     setPerms(getPermissoes() ?? {});
-    const doEndereco = new URLSearchParams(window.location.search).get('parte');
+    const endereco = new URLSearchParams(window.location.search);
+    const doEndereco = endereco.get('parte');
     if (doEndereco && (PARTES_DO_ENDERECO as string[]).includes(doEndereco)) setParte(doEndereco as Parte);
+    if (doEndereco === 'contas') setConta(endereco.get('conta'));
     setPronto(true);
     if (!NO_SERVIDOR_DA_LOJA) conferirModulo();
   }, [conferirModulo]);
@@ -166,9 +179,18 @@ export default function ContratacaoPage() {
   const partes: { key: Parte; label: string }[] = [
     { key: 'admissoes', label: 'Admissões' },
     { key: 'convocacoes', label: 'Convocações' },
+    { key: 'contas', label: 'Contas do dia' },
     ...(podeAjustes ? [{ key: 'ajustes' as Parte, label: 'Ajustes' }] : []),
   ];
   const aberta: Parte = partes.some((p) => p.key === parte) ? parte : 'admissoes';
+  const escolher = (p: Parte) => {
+    setConta(null);
+    setParte(p);
+  };
+  const verConta = (convocacaoId: string) => {
+    setConta(convocacaoId);
+    setParte('contas');
+  };
 
   return (
     <Shell eyebrow="Pessoas" title="Contratação">
@@ -181,11 +203,13 @@ export default function ContratacaoPage() {
           <SkeletonList rows={3} />
         ) : (
           <>
-            {partes.length > 1 && <Partes partes={partes} ativa={aberta} aoEscolher={setParte} rotulo="Partes da Contratação" />}
+            {partes.length > 1 && <Partes partes={partes} ativa={aberta} aoEscolher={escolher} rotulo="Partes da Contratação" />}
             {aberta === 'ajustes' ? (
               <AjustesDaPagina />
             ) : (
-              <ParteAdmissoes podeAdmissoes={podeAdmissoes} modulo={modulo} aoTentarDeNovo={conferirModulo} convocacoes={aberta === 'convocacoes'} />
+              <ParteComModulo podeAdmissoes={podeAdmissoes} modulo={modulo} aoTentarDeNovo={conferirModulo} parte={aberta}>
+                {aberta === 'contas' ? <ContasDoDia contaInicial={conta} /> : aberta === 'convocacoes' ? <Convocacoes aoVerConta={verConta} /> : <Admissoes />}
+              </ParteComModulo>
             )}
           </>
         )}

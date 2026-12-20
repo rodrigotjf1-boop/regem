@@ -43,6 +43,11 @@ try {
     assert.equal(H.diasAtrasNaLoja(-1, noite), '2026-11-21');
   });
 
+  caso('o agora do campo de data e hora é o da loja, também depois das 21h (o UTC já é o dia seguinte) e à meia-noite', () => {
+    assert.equal(H.agoraNaLoja(noite), '2026-11-20T23:30');
+    assert.equal(H.agoraNaLoja(new Date('2026-11-21T03:05:00Z')), '2026-11-21T00:05');
+  });
+
   // A catraca: o padrão não volta.
   const proibidos = [/new Date\(\)\.toISOString\(\)\.slice\(0,\s*10\)/, /new Date\(Date\.now\(\)[^)]*\)\.toISOString\(\)\.slice\(0,\s*10\)/];
   const achados = [];

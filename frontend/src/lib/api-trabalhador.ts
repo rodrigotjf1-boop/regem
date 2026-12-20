@@ -1,13 +1,15 @@
-// CLIENTE DA PÁGINA DO TRABALHADOR (`/t/<código>`; frente 3 da contratação, fases 6 e 7, migs 589 e 590; protótipo
-// `mockups/regem-contratacao-intermitente.html`, aba "Convocação", seção 6). O intermitente não tem login no Regem: ele abre o
-// link com código que chegou no WhatsApp, e a página mostra só o que é dele — as convocações e os turnos oferecidos. Fica
+// CLIENTE DA PÁGINA DO TRABALHADOR (`/t/<código>`; frente 3 da contratação, fases 6 a 8, migs 589 a 591; protótipo
+// `mockups/regem-contratacao-intermitente.html`, abas "Convocação", seção 6, e "Conta do dia", seção 3). O intermitente não tem login no Regem: ele abre o
+// link com código que chegou no WhatsApp, e a página mostra só o que é dele — as convocações, os turnos oferecidos e as contas. Fica
 // fora do `api.ts` (arquivo de todos) e repete o essencial do `pub` dele, como o `api-admissao-publica.ts`: a origem da API
 // pela MESMA função (`apiBase`, V58), sem cookie nem cabeçalho de sessão (`credentials: 'omit'` — a página não é de quem está
 // logado no Regem), sem cache e sem `Referer`, o 429 em português (ERR-514).
 //
 // O link errado, vencido, de outra pessoa ou de quem saiu: a MESMA resposta (404 `{ vencido: true }`) — a página diz "Este
 // link venceu" e ninguém descobre se o código existe. Nada fica guardado no aparelho.
+import { nomeDoAnexo } from './anexo-do-servidor';
 import { ApiError, MSG_MUITAS_CHAMADAS, apiBase } from './api';
+import type { LinhasDoRecibo } from './api-conta-do-dia';
 
 export type SituacaoNaPagina = 'esperando' | 'aceita' | 'nao_aceita' | 'sem_resposta' | 'desmarcada';
 
@@ -36,6 +38,40 @@ export type PaginaDoTrabalhador = {
   primeiroNome: string | null;
   convocacoes: ConvocacaoNaPagina[];
   ofertas: OfertaNaPagina[];
+  /** Ausente na API de antes da fase 8 (a tela e a API sobem em paralelo). */
+  contas?: ItemDeConta[];
+};
+
+/** Uma linha de "Suas contas" (fase 8). O `id` é o da convocação. */
+export type ItemDeConta = {
+  id: string;
+  /** "2027-01-19": o dia do turno. */
+  data: string;
+  /** "ter., 19/01 · R$ 515,60 · pago em 20/01" / "ter., 19/01 · a loja está conferindo". */
+  texto: string;
+};
+
+/** A conta aberta. Os valores em centavos; nulos enquanto a loja confere. */
+export type ContaDoTrabalhador = {
+  /** "ter., 19/01". */
+  dia: string;
+  situacao: 'conferindo' | 'paga' | 'confirmada';
+  /** "Conta de ter., 19/01" / "Recibo de ter., 19/01". */
+  titulo: string;
+  /** "O recibo aparece aqui quando a loja pagar." */
+  detalhe: string | null;
+  bruto: number | null;
+  inss: number | null;
+  liquido: number | null;
+  /** "pago no Pix às 10h30". */
+  pagoTexto: string | null;
+  /** As linhas do recibo, as mesmas do PDF. */
+  parcelas: LinhasDoRecibo | null;
+  /** "20/01, 10h52". */
+  confirmadaEm: string | null;
+  duvidas: { texto: string; em: string; resposta: string | null }[];
+  podeConfirmar: boolean;
+  podeDuvidar: boolean;
 };
 
 export type RespostaDaConvocacao = 'aceito' | 'nao_aceito';
@@ -57,7 +93,7 @@ export function linkVenceu(e: unknown): boolean {
   return e instanceof ApiError && e.status === 404;
 }
 
-async function pedir<T>(caminho: string, opcoes: RequestInit = {}): Promise<T> {
+async function chamar(caminho: string, opcoes: RequestInit = {}): Promise<Response> {
   let res: Response;
   try {
     res = await fetch(`${apiBase()}/publico/trabalhador/${caminho}`, {
@@ -79,8 +115,9 @@ async function pedir<T>(caminho: string, opcoes: RequestInit = {}): Promise<T> {
       code: typeof corpo?.code === 'string' ? corpo.code : undefined,
     });
   }
-  return (await res.json()) as T;
+  return res;
 }
+const pedir = async <T>(caminho: string, opcoes?: RequestInit): Promise<T> => (await chamar(caminho, opcoes)).json() as Promise<T>;
 
 const doCodigo = (codigo: string) => encodeURIComponent(codigo);
 const postar = (corpo: unknown): RequestInit => ({
@@ -89,7 +126,7 @@ const postar = (corpo: unknown): RequestInit => ({
   body: JSON.stringify(corpo),
 });
 
-/** Abre a página: a loja, o primeiro nome, as convocações e os turnos oferecidos que ainda esperam a resposta. */
+/** Abre a página: a loja, o primeiro nome, as convocações, os turnos oferecidos que esperam a resposta e as contas. */
 export function lerPaginaDoTrabalhador(codigo: string): Promise<PaginaDoTrabalhador> {
   return pedir<PaginaDoTrabalhador>(doCodigo(codigo));
 }
@@ -102,4 +139,27 @@ export function responderConvocacao(codigo: string, id: string, resposta: Respos
 /** O "Posso" / "Não posso" do turno oferecido. O turno que já não está em aberto: 409 (`OFERTA_ENCERRADA`). */
 export function responderOferta(codigo: string, avisoId: string, resposta: RespostaDaOferta): Promise<OfertaRespondida> {
   return pedir<OfertaRespondida>(`${doCodigo(codigo)}/ofertas/${encodeURIComponent(avisoId)}`, postar({ resposta }));
+}
+
+const daConta = (codigo: string, id: string) => `${doCodigo(codigo)}/contas/${encodeURIComponent(id)}`;
+
+/** Uma conta da pessoa do link. */
+export function lerContaDoTrabalhador(codigo: string, id: string): Promise<ContaDoTrabalhador> {
+  return pedir<ContaDoTrabalhador>(daConta(codigo, id));
+}
+
+/** O PDF do recibo, o mesmo que foi ao WhatsApp. */
+export async function baixarReciboDoTrabalhador(codigo: string, id: string): Promise<{ blob: Blob; nome: string | null }> {
+  const res = await chamar(`${daConta(codigo, id)}/recibo`);
+  return { blob: await res.blob(), nome: nomeDoAnexo(res.headers.get('Content-Disposition')) };
+}
+
+/** "Confirmo que recebi" (repetir devolve a hora da 1ª vez). A conta se relê depois. */
+export function confirmarRecibo(codigo: string, id: string): Promise<unknown> {
+  return pedir(`${daConta(codigo, id)}/confirmar`, postar({}));
+}
+
+/** "Tenho uma dúvida": de 3 a 500 letras; a loja responde pelo WhatsApp. */
+export function mandarDuvida(codigo: string, id: string, texto: string): Promise<unknown> {
+  return pedir(`${daConta(codigo, id)}/duvida`, postar({ texto }));
 }
