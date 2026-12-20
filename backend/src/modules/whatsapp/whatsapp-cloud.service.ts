@@ -45,6 +45,12 @@ import { JANELA_DE_ATENDIMENTO_S, janelaDaConversa } from './janela-de-atendimen
 import { FOTO_FORA_DA_JANELA, FOTO_SEM_CONFIRMACAO, META_NAO_ACEITOU_A_FOTO, type FotoConferida } from './foto-para-mandar';
 import { chaveTelefone, formasDaChaveTelefone } from '../../common/telefone-chave';
 import { mandarAsMensagens, podeSerPedidoDeExplicacao, portaoNaEntrada } from '../vagas/pre-entrevista/portao';
+import { CORPO_DO_MODELO_CONVOCACAO, CORPO_DO_MODELO_CONVOCACAO_AVISO, CORPO_DO_MODELO_TURNO_DISPONIVEL } from '../convocacao/textos';
+import { enderecoDaPaginaDoTrabalhador } from '../convocacao/link-do-trabalhador';
+import { pareceToqueDoTrabalhador, respostaDoTrabalhador } from '../convocacao/resposta-pelo-whatsapp';
+import { statusDaConvocacao } from '../convocacao/status-da-convocacao';
+import { statusDoRecibo } from '../conta-do-dia/status-do-recibo';
+import { BOTAO_DO_MODELO_RECIBO, CORPO_DO_MODELO_RECIBO } from '../conta-do-dia/textos-da-conta';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 // API OFICIAL do WhatsApp (Meta Cloud API) — via paralela ao Evolution.
@@ -136,12 +142,14 @@ const CATALOGO_REGEM: Array<{ nome: string; cabecalho: string; corpo: string; bo
 // O CÓDIGO DE ENTREGA NUNCA entra num modelo daqui: a Meta só aceita código de verificação em modelo de autenticação
 // (texto fixo "não compartilhe") e REPROVA o de utilidade que leve um. Ele vai só no texto da janela de 24 h
 // (`DeliveryService.codigoParaLembrar`); fora dela, o botão de rastreio abre a página que mostra o código.
-const CATALOGO_UTILIDADE: Array<{
+export const CATALOGO_UTILIDADE: Array<{
   nome: string;
   evento: string;
   cabecalho: string;
   corpo: string;
   botoes: any[];
+  /** Os valores de exemplo das variáveis do corpo, na ordem (a Meta exige para aprovar; sem eles, vai "exemplo"). */
+  exemplo?: string[];
 }> = [
   // Estágio "confirmado" = a loja aceitou e o pedido ENTROU EM PRODUÇÃO (fica no lugar
   // de um "recebido" — quando confirma, a cozinha já começou).
@@ -186,7 +194,90 @@ const CATALOGO_UTILIDADE: Array<{
       { tipo: 'quick_reply', texto: 'Sobre o pedido' },
     ],
   },
+  // O TURNO OFERECIDO aos intermitentes (contratação, frente 3, fase 6 — protótipo `regem-contratacao-intermitente.html`, aba
+  // "Convocação", A:96–99): {{1}} a loja, {{2}} o dia, {{3}} o horário, {{4}} a função. "Posso" e "Não posso" voltam com o
+  // payload `of:<id do aviso>:p|n` (o portão `respostaATrabalhador`); "Ver meus turnos" abre `/t/{{1}}` com o código do link.
+  // Não é aviso de pedido: o `evento` só põe o modelo na conta do principal (`papelDoModelo`). A categoria UTILITY e o preço
+  // ficam a confirmar com a Meta (A:89). Nome NOVO: a loja que já semeou recebe pelo `garantirModeloUtilidade` na 1ª oferta.
+  {
+    nome: 'turno_disponivel',
+    evento: 'turno_disponivel',
+    cabecalho: '',
+    corpo: CORPO_DO_MODELO_TURNO_DISPONIVEL,
+    exemplo: ['Burger da Praça · Centro', 'sáb., 23/01', '19h às 3h', 'atendente de salão'],
+    botoes: [
+      { tipo: 'quick_reply', texto: 'Posso' },
+      { tipo: 'quick_reply', texto: 'Não posso' },
+      { tipo: 'trabalhador', texto: 'Ver meus turnos' },
+    ],
+  },
+  // A CONVOCAÇÃO FORMAL (fase 7, A:143–147): {{1}} a loja, {{2}} o dia, {{3}} o horário com o intervalo, {{4}} a função, {{5}}
+  // a hora, {{6}} a hora da noite, {{7}} o dia útil do prazo. "Aceito" e "Não aceito" voltam com o payload
+  // `cv:<id da convocação>:a|n` (o mesmo portão `respostaATrabalhador`); "Ver meus turnos" abre `/t/{{1}}`. Nome NOVO: a loja
+  // recebe pelo `garantirModeloUtilidade` na 1ª convocação; enquanto a Meta não aprova, fora das 24 h vai o `wa.me`.
+  {
+    nome: 'convocacao_turno',
+    evento: 'convocacao_turno',
+    cabecalho: '',
+    corpo: CORPO_DO_MODELO_CONVOCACAO,
+    exemplo: [
+      'Burger da Praça · Centro',
+      'sáb., 23/01/2027',
+      '19h às 3h, com 1 h de intervalo (21h às 22h)',
+      'atendente de salão',
+      '50,00',
+      '20% a mais',
+      'qui., 21/01',
+    ],
+    botoes: [
+      { tipo: 'quick_reply', texto: 'Aceito' },
+      { tipo: 'quick_reply', texto: 'Não aceito' },
+      { tipo: 'trabalhador', texto: 'Ver meus turnos' },
+    ],
+  },
+  // O AVISO DA CONVOCAÇÃO (fase 7): o fim do prazo sem resposta (A:186) e o desmarcar (A:221–223), fora das 24 h — {{1}} a
+  // loja, {{2}} o aviso. Só o link "Ver meus turnos".
+  {
+    nome: 'convocacao_aviso',
+    evento: 'convocacao_aviso',
+    cabecalho: '',
+    corpo: CORPO_DO_MODELO_CONVOCACAO_AVISO,
+    exemplo: [
+      'Burger da Praça · Centro',
+      'O prazo da convocação de sáb., 23/01 terminou sem resposta e vale como recusa. Isso não muda nada no seu contrato.',
+    ],
+    botoes: [{ tipo: 'trabalhador', texto: 'Ver meus turnos' }],
+  },
+  // O RECIBO DA CONTA DO DIA (fase 8, C:262) fora das 24 h: {{1}} a loja, {{2}} o dia do turno, {{3}} o líquido, {{4}} quando
+  // a loja pagou. Dentro das 24 h vai o PDF com o botão (`enviarDocumentoComLink`). O botão abre `/t/{{1}}`, onde a pessoa vê as
+  // parcelas, baixa o PDF e confirma. Nome NOVO: a loja recebe pelo `garantirModeloUtilidade` no 1º lançamento. A categoria
+  // UTILITY e o preço ficam a confirmar com a Meta (C:291).
+  {
+    nome: 'recibo_do_dia',
+    evento: 'recibo_do_dia',
+    cabecalho: '',
+    corpo: CORPO_DO_MODELO_RECIBO,
+    exemplo: ['Burger da Praça · Centro', 'ter., 19/01', '515,60', 'às 10h30'],
+    botoes: [{ tipo: 'trabalhador', texto: BOTAO_DO_MODELO_RECIBO }],
+  },
 ];
+
+/**
+ * Os componentes do ENVIO de um modelo (doc da Meta, "Send template messages"): o corpo com as variáveis e, com `botoes`, um
+ * parâmetro por botão, pelo índice dele no modelo — as respostas rápidas primeiro (`payload` = o que volta no webhook, em
+ * `button.payload`), depois o link com o final da URL (`{{1}}` do botão). Sem variáveis nem botões: nenhum componente.
+ */
+export function componentesDoModelo(variaveis: string[], botoes?: { payloads: string[]; urlSufixo?: string } | null): any[] {
+  const comps: any[] = [];
+  if (variaveis.length) comps.push({ type: 'body', parameters: variaveis.map((t) => ({ type: 'text', text: t })) });
+  const payloads = botoes?.payloads ?? [];
+  payloads.forEach((payload, i) =>
+    comps.push({ type: 'button', sub_type: 'quick_reply', index: String(i), parameters: [{ type: 'payload', payload }] }),
+  );
+  if (botoes?.urlSufixo)
+    comps.push({ type: 'button', sub_type: 'url', index: String(payloads.length), parameters: [{ type: 'text', text: botoes.urlSufixo }] });
+  return comps;
+}
 
 // Injeta a identificação da loja ({loja}/{cidade}) nos textos do catálogo. {cidade} vira
 // " de <cidade>" quando há cidade; some quando não há (evita frase quebrada).
@@ -730,6 +821,32 @@ export class WhatsappCloudService {
     }
   }
 
+  // O toque no "Posso" / "Não posso" do turno oferecido e no "Aceito" / "Não aceito" da convocação (contratação, frente 3):
+  // o `button.payload` dos modelos `turno_disponivel` e `convocacao_turno` ou o `button_reply.id` da mensagem com botões
+  // (dentro da janela). Só o toque do Regem (`of:` e `cv:`) e do telefone da própria pessoa (V79); o resto segue. A frase
+  // volta como mensagem INTERNA (o trabalhador não é cliente), na janela que o toque abriu. Nunca lança: a conferência que
+  // falhar deixa a mensagem seguir.
+  private async respostaATrabalhador(cfg: any, de: string, m: any): Promise<boolean> {
+    const toque = m?.button?.payload ?? m?.interactive?.button_reply?.id ?? null;
+    if (!pareceToqueDoTrabalhador(toque)) return false;
+    try {
+      const r = await respostaDoTrabalhador(this.db, { tenantId: cfg.tenantId, telefone: de, toque, auditoria: this.auditoria ?? null });
+      if (!r.tratou) return false;
+      this.logger.log(`resposta do trabalhador (turno oferecido ou convocação) gravada, sem robô — de=${mascarar(de)}`);
+      if (r.responder) {
+        try {
+          await this.enviarInterno(cfg.tenantId, de, { texto: r.responder });
+        } catch (e: any) {
+          this.logger.warn(`a frase da resposta do trabalhador não saiu para ${mascarar(de)}: ${e?.message ?? e}`);
+        }
+      }
+      return true;
+    } catch (e: any) {
+      this.logger.warn(`resposta do trabalhador não conferida para ${mascarar(de)} (segue o caminho de sempre): ${e?.message ?? e}`);
+      return false;
+    }
+  }
+
   // "Cheguei" na retirada (Onda 3, mig 354; chegada/chegada.service.ts). É um "cheguei" de quem tem pedido de RETIRADA
   // esperando hoje, numa loja que usa o "Cheguei"? Avisa a loja (a Retirada, o KDS e o aviso em qualquer tela) e responde
   // ao cliente. Não é, ou a conferência falhou: segue o caminho de sempre (o motivo vai para o log).
@@ -952,6 +1069,22 @@ export class WhatsappCloudService {
               /* status e informativo: nunca vale derrubar o processamento */
             }
           }
+          // O aviso do turno oferecido (contratação, frente 3) que a Meta aceitou e depois não entregou (ERR-1769): o
+          // resultado chega à tela de quem ofereceu ("o aviso não saiu: mande pelo seu WhatsApp"). Só o que estava `enviado`.
+          if (st?.id && st?.status === 'failed' && !ehServidorLocal()) {
+            try {
+              await this.db.execute(sql`
+                update turno_oferecido_aviso set envio = 'falhou'
+                 where wamid = ${String(st.id)} and envio = 'enviado'`);
+            } catch {
+              /* informativo, como o status acima */
+            }
+          }
+          // A convocação (fase 7): "Entregue no WhatsApp da Ana" e "Lida" no histórico; o `failed` marca o envio que não saiu
+          // (a tela mostra o `wa.me`). Só na nuvem; nunca lança (`statusDaConvocacao` engole o erro e anota).
+          if (st?.id && st?.status && !ehServidorLocal()) await statusDaConvocacao(this.db, String(st.id), String(st.status));
+          // O recibo da conta do dia (fase 8) que a Meta aceitou e depois não entregou: a tela mostra o `wa.me`. Nunca lança.
+          if (st?.id && st?.status && !ehServidorLocal()) await statusDoRecibo(this.db, String(st.id), String(st.status));
         }
 
         // ERR-649 (rodada 7 de segurança, MIS-A-01): o número do Mister vem ANTES das lojas. Se uma loja tiver o identificador
@@ -1159,6 +1292,10 @@ export class WhatsappCloudService {
           // vai ao app do entregador e o Regem responde — não vai ao robô; o que o cliente escrever logo depois do aviso também
           // vai ao entregador, e segue ao robô.
           if (await this.respostaAPortaria(cfg, de, m)) continue;
+
+          // O "Posso" / "Não posso" do turno oferecido (contratação, frente 3, `convocacao/resposta-pelo-whatsapp.ts`): o toque
+          // do intermitente grava a resposta e o Regem responde — não vai ao robô, ligado ou não, e vale antes da pausa.
+          if (await this.respostaATrabalhador(cfg, de, m)) continue;
 
           // "Cheguei" na retirada (Onda 3, mig 354): o botão do aviso de pronto ou o cliente escrevendo — avisa a loja e
           // responde, com o robô ligado ou não. Antes do B1 (cuja resposta "chegou" é de entrega, não de retirada).
@@ -1368,11 +1505,17 @@ export class WhatsappCloudService {
   /**
    * Mensagem INTERNA da loja — o aviso ao gestor (mig 375): pelo número principal, SEM entrar na caixa de conversas (o
    * gestor não é cliente). Texto (dentro da janela de 24 h) ou o modelo aprovado com as variáveis do corpo (fora dela).
+   * `botoes` (contratação, frente 3): o payload de cada resposta rápida e o final da URL do botão de link (`componentesDoModelo`).
    */
-  async enviarInterno(tenantId: string, numero: string, conteudo: { texto: string } | { modelo: string; variaveis: string[] }) {
+  async enviarInterno(
+    tenantId: string,
+    numero: string,
+    conteudo: { texto: string } | { modelo: string; variaveis: string[]; botoes?: { payloads: string[]; urlSufixo?: string } },
+  ) {
     const para = soDigitos(numero);
     if (!para) throw new BadRequestException('Número inválido.');
     const cfg = await this.cfgDoEnvio(tenantId);
+    const componentes = 'texto' in conteudo ? [] : componentesDoModelo(conteudo.variaveis, conteudo.botoes);
     const corpo =
       'texto' in conteudo
         ? { to: para, type: 'text', text: { body: cortar(String(conteudo.texto ?? '').trim(), 4096) } }
@@ -1382,9 +1525,7 @@ export class WhatsappCloudService {
             template: {
               name: conteudo.modelo,
               language: { code: 'pt_BR' },
-              ...(conteudo.variaveis.length
-                ? { components: [{ type: 'body', parameters: conteudo.variaveis.map((t) => ({ type: 'text', text: t })) }] }
-                : {}),
+              ...(componentes.length ? { components: componentes } : {}),
             },
           };
     const r = await this.postarMensagem(cfg.waCloudPhoneId!, corpo);
@@ -1695,25 +1836,11 @@ export class WhatsappCloudService {
     if (!para) throw new BadRequestException('Número inválido.');
     if (!pdf?.length) throw new BadRequestException('Documento vazio.');
     const cfg = await this.cfgDoEnvio(tenantId);
-    const form = new FormData();
-    form.append('messaging_product', 'whatsapp');
-    form.append('type', 'application/pdf');
-    form.append('file', new Blob([new Uint8Array(pdf)], { type: 'application/pdf' }), arquivo);
-    const up = await pedirAMeta(`${GRAPH}/${cfg.waCloudPhoneId}/media`, {
-      method: 'POST',
-      headers: { Authorization: `Bearer ${this.token()}` },
-      body: form,
-    }).catch(() => null);
-    if (!up || !up.ok) {
-      const texto = up ? await up.text().catch(() => '') : '';
-      throw new BadRequestException(`Falha ao subir o documento na Cloud API (${up?.status ?? 'sem resposta'}): ${texto.slice(0, 200)}`);
-    }
-    const midia: any = await up.json().catch(() => ({}));
-    if (!midia?.id) throw new BadRequestException('A Meta não devolveu o id do documento.');
+    const midiaId = await this.subirPdf(cfg.waCloudPhoneId!, pdf, arquivo);
     const r = await this.postarMensagem(cfg.waCloudPhoneId!, {
       to: para,
       type: 'document',
-      document: { id: String(midia.id), filename: arquivo, ...(legenda ? { caption: legenda.slice(0, 1024) } : {}) },
+      document: { id: midiaId, filename: arquivo, ...(legenda ? { caption: legenda.slice(0, 1024) } : {}) },
     });
     await this.gravar({
       tenantId,
@@ -1721,10 +1848,69 @@ export class WhatsappCloudService {
       direcao: 'saida',
       tipo: 'document',
       texto: legenda || arquivo,
-      midiaId: String(midia.id),
+      midiaId,
       wamid: r.wamid,
       status: r.status,
     });
+    return { ok: true, id: r.wamid };
+  }
+
+  /** Sobe um PDF à Meta (`/media`) e devolve o id da mídia; a recusa lança com o motivo. */
+  private async subirPdf(phoneId: string, pdf: Buffer, arquivo: string): Promise<string> {
+    const form = new FormData();
+    form.append('messaging_product', 'whatsapp');
+    form.append('type', 'application/pdf');
+    form.append('file', new Blob([new Uint8Array(pdf)], { type: 'application/pdf' }), arquivo);
+    const up = await pedirAMeta(`${GRAPH}/${phoneId}/media`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${this.token()}` },
+      body: form,
+      signal: AbortSignal.timeout(PRAZO_DE_ARQUIVO_MS),
+    }).catch(() => null);
+    if (!up || !up.ok) {
+      const texto = up ? await up.text().catch(() => '') : '';
+      throw new BadRequestException(`Falha ao subir o documento na Cloud API (${up?.status ?? 'sem resposta'}): ${texto.slice(0, 200)}`);
+    }
+    const midia: any = await up.json().catch(() => ({}));
+    if (!midia?.id) throw new BadRequestException('A Meta não devolveu o id do documento.');
+    return String(midia.id);
+  }
+
+  /**
+   * UM PDF COM O BOTÃO DE LINK (contratação, frente 3, fase 8: o recibo da conta do dia), dentro da janela de 24 h: a mensagem
+   * interativa `cta_url` com o documento no cabeçalho [o documento pelo id nesse cabeçalho: confirmar na doc da Meta]. Se a Meta
+   * RECUSAR essa forma, o mesmo PDF vai como documento, com o texto e o endereço na legenda; sem resposta, não repete (pode ter
+   * saído — V142). Mensagem interna: nunca entra na caixa de conversas, porque o endereço leva o código da página da pessoa.
+   */
+  async enviarDocumentoComLink(
+    tenantId: string,
+    numero: string,
+    d: { pdf: Buffer; arquivo: string; texto: string; rotulo: string; url: string },
+  ) {
+    const para = soDigitos(numero);
+    if (!para) throw new BadRequestException('Número inválido.');
+    if (!d.pdf?.length) throw new BadRequestException('Documento vazio.');
+    const cfg = await this.cfgDoEnvio(tenantId);
+    const id = await this.subirPdf(cfg.waCloudPhoneId!, d.pdf, d.arquivo);
+    try {
+      const r = await this.postarMensagem(cfg.waCloudPhoneId!, {
+        to: para,
+        type: 'interactive',
+        interactive: {
+          type: 'cta_url',
+          header: { type: 'document', document: { id, filename: d.arquivo } },
+          body: { text: cortar(d.texto, 1024) },
+          action: { name: 'cta_url', parameters: { display_text: cortar(d.rotulo, 20), url: d.url } },
+        },
+      });
+      return { ok: true, id: r.wamid };
+    } catch (e: any) {
+      if (/\(sem resposta\)/.test(String(e?.message ?? ''))) throw e;
+      this.logger.warn(`a Meta recusou o PDF com o botão de link (vai como documento): ${String(e?.message ?? e).slice(0, 200)}`);
+    }
+    // O endereço nunca é cortado: o texto cede o lugar (a legenda da Meta tem até 1.024 letras).
+    const caption = `${cortar(d.texto, 1023 - d.url.length)}\n${d.url}`;
+    const r = await this.postarMensagem(cfg.waCloudPhoneId!, { to: para, type: 'document', document: { id, filename: d.arquivo, caption } });
     return { ok: true, id: r.wamid };
   }
 
@@ -2421,6 +2607,10 @@ export class WhatsappCloudService {
         if (fone) out.push({ type: 'PHONE_NUMBER', text: texto || 'Ligar', phone_number: fone });
       } else if (b?.tipo === 'copy_code') {
         out.push({ type: 'COPY_CODE', example: 'PROMO10' });
+      } else if (b?.tipo === 'trabalhador') {
+        // A página do trabalhador (contratação, frente 3): `${APP_URL}/t/{{1}}`, com o código do link no envio.
+        const base = enderecoDaPaginaDoTrabalhador();
+        out.push({ type: 'URL', text: texto || 'Ver meus turnos', url: `${base}/{{1}}`, example: [`${base}/exemplo`] });
       } else if (b?.tipo === 'optout') {
         // Texto padronizado p/ o clique cair no opt-out automático do webhook.
         out.push({ type: 'QUICK_REPLY', text: 'Sair das ofertas' });
@@ -2939,6 +3129,7 @@ export class WhatsappCloudService {
             evento: base.evento,
             cabecalho: identificarLoja(base.cabecalho, loja, cidade),
             corpo: identificarLoja(base.corpo, loja, cidade),
+            exemplo: base.exemplo ?? null,
             botoes: base.botoes.length ? base.botoes : null,
             formato: 'padrao',
             status: 'rascunho',
@@ -2951,6 +3142,50 @@ export class WhatsappCloudService {
       }
     }
     return { total: CATALOGO_UTILIDADE.length, resultados };
+  }
+
+  /**
+   * UM modelo de utilidade do catálogo (contratação, frente 3: o `turno_disponivel` na 1ª oferta da loja que já semeou antes
+   * dele existir). Cria e manda à Meta só o que falta ou ficou em rascunho; o que já foi pedido não é reenviado. Devolve o
+   * status local. Lança na falha (quem chama no caminho da tela segura).
+   */
+  async garantirModeloUtilidade(tenantId: string, nome: string): Promise<string> {
+    const base = CATALOGO_UTILIDADE.find((m) => m.nome === nome);
+    if (!base) throw new BadRequestException('Modelo de utilidade desconhecido.');
+    const [ja] = await this.db
+      .select({ id: whatsappTemplate.id, status: whatsappTemplate.status })
+      .from(whatsappTemplate)
+      .where(and(eq(whatsappTemplate.tenantId, tenantId), eq(whatsappTemplate.nome, base.nome), eq(whatsappTemplate.idioma, 'pt_BR')));
+    if (ja && ja.status !== 'rascunho') return String(ja.status);
+    let id = ja?.id;
+    if (!id) {
+      const [cfgLoja] = await this.db
+        .select({ nomePublico: cardapioConfig.nomePublico, cidade: cardapioConfig.endCidade })
+        .from(cardapioConfig)
+        .where(eq(cardapioConfig.tenantId, tenantId));
+      const [emp] = await this.db.select({ nome: empresa.nome }).from(empresa).where(eq(empresa.id, tenantId));
+      const loja = String(cfgLoja?.nomePublico || emp?.nome || 'nossa loja').trim();
+      const cidade = String(cfgLoja?.cidade || '').trim();
+      const [row] = await this.db
+        .insert(whatsappTemplate)
+        .values({
+          tenantId,
+          nome: base.nome,
+          categoria: 'UTILITY',
+          idioma: 'pt_BR',
+          evento: base.evento,
+          cabecalho: identificarLoja(base.cabecalho, loja, cidade),
+          corpo: identificarLoja(base.corpo, loja, cidade),
+          exemplo: base.exemplo ?? null,
+          botoes: base.botoes.length ? base.botoes : null,
+          formato: 'padrao',
+          status: 'rascunho',
+        })
+        .returning({ id: whatsappTemplate.id });
+      id = row.id;
+    }
+    await this.submeterTemplate(tenantId, id!);
+    return 'pendente';
   }
 
   /**

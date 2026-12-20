@@ -6,6 +6,7 @@ import { drizzle } from 'drizzle-orm/node-postgres';
 import { sql } from 'drizzle-orm';
 import * as schema from '../../../db/schema';
 import { comTravaDaEmpresa, migrationJaCriada, repetirNaCorridaDeCatalogo } from '../../../common/corrida-de-catalogo';
+import { juntarNaGravacao } from '../../../common/juntar-na-gravacao';
 import { chaveTelefone } from '../../../common/telefone-chave';
 import { MisterAvisosService } from '../../mister/mister-avisos.service';
 import type { Situacao } from '../../mister/mister-avisos.regras';
@@ -411,10 +412,14 @@ descrever('pré-entrevista · o portão, a ficha e os avisos (Postgres)', () => 
     await q(`update pre_entrevista set atividade_em = now() - interval '25 hours' where tenant_id = $1 and telefone = $2`, [T, chaveTelefone(outro)]);
     const velha = await iniciar(outro);
     expect(velha.ok && velha.mensagens).toHaveLength(4);
-    // Duas chamadas da ferramenta ao mesmo tempo, sem andamento: uma conversa só.
+    // Duas chamadas da ferramenta ao mesmo tempo, sem andamento: uma conversa só. O cruzamento é forçado — as duas leem "sem
+    // andamento" antes da 1ª gravar (V98): sem isso, no CI a 1ª às vezes terminava antes de a 2ª ler, e a 2ª ia para o
+    // "parada há pouco" (1 mensagem), que é o caso provado acima.
     const junto = novoTelefone();
-    const duas = await Promise.all([iniciar(junto), iniciar(junto)]);
+    const desfazer = juntarNaGravacao(pool, 'pre_entrevista', 2, 3000, /^\s*insert\s+into\s+pre_entrevista/i);
+    const duas = await Promise.all([iniciar(junto), iniciar(junto)]).finally(desfazer);
     expect(duas.map((x) => (x.ok ? x.mensagens.length : -1)).sort()).toEqual([0, 4]);
+    expect(await q(`select 1 from pre_entrevista where tenant_id = $1 and telefone = $2 and situacao = 'ativa'`, [T, chaveTelefone(junto)])).toHaveLength(1);
   });
 
   it('a ficha que já existe: com a gerente não recomeça; do banco e reprovada recomeçam na mesma; em pré-entrevista retoma da 1ª sem resposta', async () => {

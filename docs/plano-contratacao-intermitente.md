@@ -25,6 +25,13 @@
 > quem já passou pela empresa (o CPF é único na empresa, mig 576), os dependentes além dos códigos 01, 03 e 99 \[confirmar
 > com a contabilidade\], os 90 dias até apagar os arquivos da admissão encerrada \[confirmar com o jurídico\], outro país além
 > do Brasil na página do link e o termo aditivo da vaga CLT.
+> **Frente 3 (fases 6 a 8, num PR só):** o turno oferecido, a convocação formal e a conta do dia com o recibo, com as
+> migrations **589** (o turno oferecido, só as contagens, que descem à loja), **590** (os avisos, o link da página do
+> trabalhador, a convocação e o PIS) e **591** (a conta do dia, o lançamento do pagamento, o histórico e o vale do turno) — a
+> 590 e a 591 só na nuvem. A página do trabalhador é a `/t/<código>`, sem login. Até a frente 4, a loja paga pelo app do banco
+> e lança o pagamento com o comprovante. O que entrou e as diferenças do protótipo estão no changelog de 19/12/2026 em
+> `docs/decisoes-design.md` §6. **A fase 9 (o fechamento do mês) fica para um PR próprio:** ela depende de a contabilidade
+> dizer o formato que o programa de folha importa e quem gera o comprovante do INSS e do FGTS (pergunta 8).
 > **Proposta de 19/12/2026, NÃO APROVADA:** a assinatura pelo próprio Regem, sem a ZapSign e sem custo por documento
 > (seção 8). No mesmo dia, o dono manteve a ZapSign (CI-23): "vamos manter o zap singner e continuar o plano". A aba saiu
 > do protótipo, que voltou à versão 1; ela continua no histórico do #1791.
@@ -206,7 +213,7 @@ Valem para todas as fases:
 |---|---|---|---|
 | 1 · Vagas e pré-entrevista | 1 e 2 | 2 | a fase 0 |
 | 2 · Admissão | 3, 4 e 5 | 4 | a fase 0 (a base já está na nuvem: a 576, os dados pessoais, e a 577, a regra de trabalho que desce à loja) |
-| 3 · Convocação e conta do dia | 6 a 9 | 4 | a frente 2 e o PIN único; a fase 8 espera também o ponto da Secullum (a P1) e a PS-12 |
+| 3 · Convocação e conta do dia | 6 a 9 | 4 | a frente 2 e o PIN único; a fase 8 esperava também o ponto da Secullum (a P1) e a PS-12, que entraram no #1800 (19/12/2026) |
 | 4 · Pix pelo Regem | 10 | 1 | a frente 3 e a instituição escolhida |
 | 5 · Entregadores | 11 | 2 | a frente 3 |
 
@@ -265,8 +272,10 @@ Valem para todas as fases:
   - **O PIS entra na admissão,** com o dígito verificador conferido, na migration desta fase. É obrigatório só na loja
     com relógio da Portaria 1510 (`tipoDoRelogioDaLoja` igual a `rep_c_1510`) e opcional nas outras, inclusive na loja
     sem ponto oficial.
-  - As leituras saem do `PontoOficialLeituraService`, só da nuvem, combinado com a sessão do ponto em 19/12/2026. Os nomes
-    estão pedidos à construção da P1 do ponto \[conferir o arquivo quando ela sair\].
+  - As leituras saem do `PontoOficialLeituraService`, só da nuvem, pelo contrato `backend/src/common/ponto-oficial-leitura.ts`
+    (o símbolo `PONTO_OFICIAL_LEITURA`), com os nomes combinados com a sessão do ponto em 19/12/2026. O arquivo entrou com
+    a P1 do ponto no #1800. A leitura que falha (o CPF inválido também dá erro ali) vira "Não deu para conferir", que avisa
+    e não trava.
 - **Fase 8 · A conta do dia e o recibo.** São as cinco parcelas: horas, adicionais com a hora noturna reduzida, DSR,
   férias com 1/3 e 13º. O INSS sai pelo acumulado do mês. O recibo em PDF vai pelo WhatsApp, e a pessoa confirma no
   link. Até a frente 4, a loja paga pelo app do banco e lança o pagamento. Teste centavo a centavo: o dia de 8 h com a
@@ -274,13 +283,19 @@ Valem para todas as fases:
   de R$ 570,85; e o INSS do mês com 2, 3 e 4 convocações. Migration: 1, só na nuvem.
   - **As horas, na loja com a Secullum,** vêm do cartão do dia (`cartaoDoDia`): as batidas tratadas, com o ajuste do
     gerente feito na Secullum e o instante já no fuso da loja, e as horas normais, noturnas e extras do cálculo do dia.
-    Isso é a PS-12, que o dono aprova junto com o protótipo do ponto. Ainda falta saber se as horas noturnas vêm em
-    minutos de relógio ou já reduzidas \[confirmar com a sessão do ponto\].
+    Isso é a PS-12, que entrou com a P1 do ponto no #1800. As noturnas do cálculo são a soma das colunas que a loja
+    configurou na Secullum ("Not.", "Noturnas", "AdicNot"), em minutos (`grupoDaColuna` em
+    `backend/src/modules/ponto-oficial/regras.ts`). Se elas vêm em minutos de relógio ou já reduzidas depende da
+    configuração de cada loja. A recomendação é que a conta do dia faça a hora noturna reduzida pelas batidas (CLT,
+    art. 73) e use a soma da Secullum só para conferir. Ficou assim na fase 8.
   - **A conta só fecha com o cartão "lido".** As situações "não lido", "incompleto" (sem a saída final) e "sem batida"
     deixam a conta pendente, e ela nunca vira zero hora nem falta.
   - **Ajuste depois do Pix:** se a Secullum mudar o cartão depois do pagamento, a diferença entra no fechamento do mês
     (fase 9).
   - **Na loja sem a Secullum,** as horas vêm do ponto do Regem.
+  - **No mês em que a loja liga a Secullum,** cada dia vem de uma fonte só: antes do dia da ligação, o ponto do Regem; a
+    partir dele, a Secullum. É a regra da P1 do ponto (#1800), e o resumo do mês da loja conta as horas da Secullum só
+    dos dias dela.
 - **Fase 9 · O fechamento do mês.** Por pessoa: dias, horas, verbas, pagamentos, o INSS e o FGTS previstos, o lembrete
   do dia 20 e o comprovante. Segue para a contabilidade, que transmite os eventos do mês. Migration: 1, só na nuvem.
 

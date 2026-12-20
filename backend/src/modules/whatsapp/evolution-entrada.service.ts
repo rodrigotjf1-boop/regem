@@ -27,6 +27,7 @@ import { renovarNaEvolution } from './digitando-renovado';
 import { estaCalada } from './conversa-calada';
 import { menuNumerado } from './robo-resposta.service';
 import { mandarAsMensagens, podeSerPedidoDeExplicacao, portaoNaEntrada } from '../vagas/pre-entrevista/portao';
+import { pareceToqueDoTrabalhador, respostaDoTrabalhador } from '../convocacao/resposta-pelo-whatsapp';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -71,6 +72,14 @@ export function lerMensagemEvolution(data: any): { tipo: string; texto: string; 
       tipo: 'interactive',
       texto: String(m.listResponseMessage.title ?? ''),
       opcaoId: m.listResponseMessage.singleSelectReply?.selectedRowId ?? null,
+    };
+  // O toque na resposta rápida de um MODELO (o `button` da API oficial, com o `payload`): o texto do botão e o payload, como
+  // o `textoDe` lê do outro lado (ERR-331). Chega pelo QR Code só de modelo mandado antes pela API oficial no mesmo número.
+  if (m.templateButtonReplyMessage)
+    return {
+      tipo: 'button',
+      texto: String(m.templateButtonReplyMessage.selectedDisplayText ?? ''),
+      opcaoId: m.templateButtonReplyMessage.selectedId ?? null,
     };
   if (m.audioMessage) return { tipo: 'audio', texto: '', opcaoId: null };
   if (m.imageMessage) return { tipo: 'image', texto: String(m.imageMessage.caption ?? ''), opcaoId: null };
@@ -325,6 +334,31 @@ export class EvolutionEntradaService {
       }
     } catch (e: any) {
       this.logger.warn(`"cheguei" não conferido para ${mascarar(de)} (segue como antes): ${e?.message ?? e}`);
+    }
+
+    // O "Posso" / "Não posso" do turno oferecido e o "Aceito" / "Não aceito" da convocação (contratação, frente 3), como na
+    // API oficial (`respostaATrabalhador`): só o toque do Regem (`of:` e `cv:`) e do telefone da própria pessoa (V79); com o
+    // robô ligado ou não, antes da pausa. Pelo QR Code o aviso e a convocação não saem sozinhos (só o `wa.me`): o toque chega
+    // aqui de uma mensagem que saiu pela API oficial no mesmo número.
+    if (pareceToqueDoTrabalhador(lida.opcaoId)) {
+      try {
+        const r = await respostaDoTrabalhador(this.db, {
+          tenantId: cfg.tenantId,
+          telefone: de,
+          toque: lida.opcaoId,
+          auditoria: this.auditoria ?? null,
+        });
+        if (r.tratou) {
+          this.logger.log(`resposta do trabalhador (turno oferecido ou convocação) gravada, sem robô — de=${mascarar(de)}`);
+          if (r.responder)
+            await this.evolution
+              .enviar(cfg.tenantId, de, r.responder)
+              .catch((e: any) => this.logger.warn(`a frase da resposta do trabalhador não saiu para ${mascarar(de)}: ${e?.message ?? e}`));
+          return;
+        }
+      } catch (e: any) {
+        this.logger.warn(`resposta do trabalhador não conferida para ${mascarar(de)} (segue como antes): ${e?.message ?? e}`);
+      }
     }
 
     const roboLigado = !!cfg.roboAtivo && !!cfg.ativo;

@@ -120,6 +120,13 @@ export const SO_QUANDO_FALTA_A_TABELA: Readonly<Record<string, string>> = {
   '583_admissao.sql': 'admissao',
   '584_contrato.sql': 'contrato_envelope',
   '585_esocial.sql': 'esocial_envio',
+  // Contratação, frente 3: a 589 trava a `turno_oferecido` três vezes (o índice, os gatilhos e a RLS — o padrão da 344), e
+  // a 590 cria as tabelas da convocação e mexe em `colaborador_dados_pessoais` (o PIS); as specs da convocação e da
+  // admissão reaplicam as duas no banco dividido do CI.
+  '589_turno_oferecido.sql': 'turno_oferecido',
+  '590_convocacao.sql': 'convocacao',
+  // A 591 cria as tabelas da conta do dia (índices, gatilhos e RLS na mesma tabela) e mais um índice na `convocacao`.
+  '591_conta_do_dia.sql': 'conta_do_dia',
 };
 
 type Consulta = { query: (sql: string, valores?: unknown[]) => Promise<{ rows: any[] }> };

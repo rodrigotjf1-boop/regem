@@ -73,6 +73,8 @@ import { ContratacaoModule } from './modules/contratacao/contratacao.module';
 import { AdmissaoModule } from './modules/admissao/admissao.module';
 import { ContratoModule } from './modules/contrato/contrato.module';
 import { EsocialModule } from './modules/esocial/esocial.module';
+import { ConvocacaoModule } from './modules/convocacao/convocacao.module';
+import { ContaDoDiaModule } from './modules/conta-do-dia/conta-do-dia.module';
 import { PontoOficialModule } from './modules/ponto-oficial/ponto-oficial.module';
 import { PerfilClienteModule } from './modules/perfil-cliente/perfil-cliente.module';
 import { PulsoModule } from './modules/pulso/pulso.module';
@@ -156,6 +158,10 @@ const CLOUD_ONLY_IMPORTS = IS_EDGE
       AdmissaoModule,
       ContratoModule,
       EsocialModule,
+      // O turno oferecido aos intermitentes e a página do trabalhador (frente 3 da contratação, migs 589 e 590) — a oferta e os
+      // avisos são só da nuvem; as contagens de `turno_oferecido` descem à loja pela sincronização.
+      ConvocacaoModule,
+      ContaDoDiaModule,
       // O ponto oficial pela Secullum (fase P1 do Jeito A, mig 588): o Regem só lê a Secullum — tabelas só da nuvem. Global:
       // a contratação lê pelo símbolo PONTO_OFICIAL_LEITURA.
       PontoOficialModule,

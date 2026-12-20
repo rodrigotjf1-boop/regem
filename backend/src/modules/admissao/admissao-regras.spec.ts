@@ -201,6 +201,7 @@ describe('admissão · os dados do link (V158: só os campos da página, cada um
     const d = dadosDoLink(corpoValido(), 'intermitente', HOJE);
     expect(d).toEqual({
       cpf: CPF1,
+      pis: null,
       nomeCivil: 'Carla Teste de Souza',
       nomeSocial: null,
       sexo: 'F',
@@ -245,6 +246,36 @@ describe('admissão · os dados do link (V158: só os campos da página, cada um
     expect(campoDosDados(corpoValido({ nascimento: '10/05/2000' }))).toBe('nascimento');
     expect(campoDosDados(corpoValido({ nascimento: '1899-12-31' }))).toBe('nascimento');
     expect(campoDosDados(corpoValido({ nascimento: '2026-12-19' }))).toBe('nascimento');
+  });
+
+  it('o PIS (frente 3): opcional; com os pontos e o traço grava os 11 dígitos; o dígito errado ou texto que não é número, recusado', () => {
+    expect(dadosDoLink(corpoValido({ pis: '123.45678.90-0' }), 'intermitente', HOJE).pis).toBe('12345678900');
+    expect(dadosDoLink(corpoValido({ pis: ' 100 000 000 08 ' }), 'intermitente', HOJE).pis).toBe('10000000008');
+    expect(dadosDoLink(corpoValido({ pis: '' }), 'intermitente', HOJE).pis).toBeNull();
+    expect(dadosDoLink(corpoValido({ pis: null, pix: undefined }), 'clt_5x2', HOJE).pis).toBeNull();
+    expect(campoDosDados(corpoValido({ pis: '10000000007' }))).toBe('pis');
+    expect(campoDosDados(corpoValido({ pis: '11111111111' }))).toBe('pis');
+    expect(campoDosDados(corpoValido({ pis: '1234567890a0' }))).toBe('pis');
+    expect(campoDosDados(corpoValido({ pis: 12345678900 }))).toBe('pis');
+    try {
+      dadosDoLink(corpoValido({ pis: '10000000007' }), 'intermitente', HOJE);
+      throw new Error('não recusou');
+    } catch (e: any) {
+      expect(e.getResponse()).toEqual({ message: 'PIS inválido: confira os 11 números.', campo: 'pis', code: 'DADOS_INVALIDOS' });
+    }
+  });
+
+  it('o PIS obrigatório (o relógio REP-C da Portaria 1.510 na loja): sem ele, recusado com o campo; com ele, passa', () => {
+    const obrigatorio = (corpo: unknown) => campoDa(() => dadosDoLink(corpo, 'intermitente', HOJE, { pisObrigatorio: true }));
+    expect(obrigatorio(corpoValido())).toBe('pis');
+    expect(obrigatorio(corpoValido({ pis: '  ' }))).toBe('pis');
+    try {
+      dadosDoLink(corpoValido({ pis: null }), 'intermitente', HOJE, { pisObrigatorio: true });
+      throw new Error('não recusou');
+    } catch (e: any) {
+      expect(e.getResponse()).toEqual({ message: 'Informe o PIS: o relógio desta loja pede.', campo: 'pis', code: 'DADOS_INVALIDOS' });
+    }
+    expect(dadosDoLink(corpoValido({ pis: '12345678900' }), 'intermitente', HOJE, { pisObrigatorio: true }).pis).toBe('12345678900');
   });
 
   it('menos de 16 anos é recusado (CF, art. 7º, XXXIII); quem faz 16 hoje passa', () => {
@@ -556,5 +587,12 @@ describe('admissão · a página pública', () => {
     expect(mesmoPedido({ ...gravado, termo_imagem_pedido: true }, d, CPF1)).toBe(false);
     expect(mesmoPedido({ ...gravado, vt_meios: ['metrô'] }, d, CPF1)).toBe(false);
     expect(mesmoPedido({ ...gravado, dependentes: [] }, d, CPF1)).toBe(false);
+    // O PIS (frente 3): gravado sem ele e o pedido sem ele é o mesmo; o PIS a mais (ou outro PIS) não é.
+    expect(mesmoPedido({ ...gravado, pis: null }, d, CPF1)).toBe(true);
+    expect(mesmoPedido({ ...gravado, pis: '12345678900' }, d, CPF1)).toBe(false);
+    const comPis = { ...d, pis: '12345678900' };
+    expect(mesmoPedido({ ...gravado, pis: '12345678900' }, comPis, CPF1)).toBe(true);
+    expect(mesmoPedido({ ...gravado, pis: '10000000008' }, comPis, CPF1)).toBe(false);
+    expect(mesmoPedido(gravado, comPis, CPF1)).toBe(false);
   });
 });

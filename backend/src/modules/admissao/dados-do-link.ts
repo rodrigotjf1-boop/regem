@@ -1,4 +1,5 @@
 import { BadRequestException } from '@nestjs/common';
+import { pisValido } from '../../common/pis';
 import { cpfValido } from '../../common/validadores-br';
 import { NASCIMENTO_MINIMO } from '../colaborador/dados-pessoais';
 import { idadeEmAnos, type VinculoDaAdmissao } from './comum/itens-da-admissao';
@@ -58,6 +59,8 @@ export interface Dependente {
 }
 export interface DadosDoLink {
   cpf: string;
+  /** O PIS (11 dígitos) — `null` quando a pessoa não informou; obrigatório só com o relógio REP-C da Portaria 1.510. */
+  pis: string | null;
   nomeCivil: string;
   nomeSocial: string | null;
   sexo: 'M' | 'F';
@@ -119,6 +122,18 @@ function cpf(v: unknown, campo: string): string {
   const d = typeof v === 'string' ? v.replace(/\D/g, '') : '';
   if (typeof v !== 'string' || /[^0-9.\-\s]/.test(v) || d.length !== 11 || !cpfValido(d))
     throw recusa(campo, 'O CPF não confere: confira os 11 números.');
+  return d;
+}
+
+/** O PIS (frente 3): opcional, salvo com o relógio REP-C da Portaria 1.510 na loja, que identifica a pessoa por ele. Aceita
+ *  os pontos e o traço que a pessoa digita; grava só os 11 dígitos. */
+function pis(v: unknown, obrigatorio: boolean): string | null {
+  if (v === undefined || v === null || (typeof v === 'string' && !v.trim())) {
+    if (obrigatorio) throw recusa('pis', 'Informe o PIS: o relógio desta loja pede.');
+    return null;
+  }
+  const d = typeof v === 'string' ? v.replace(/\D/g, '') : '';
+  if (typeof v !== 'string' || /[^0-9.\-\s]/.test(v) || !pisValido(d)) throw recusa('pis', 'PIS inválido: confira os 11 números.');
   return d;
 }
 
@@ -246,17 +261,24 @@ function vt(v: unknown): DadosDoLink['vt'] {
 
 /**
  * Confere o corpo inteiro do "Mandar tudo para a loja" (`hoje` = `hojeISO()`). A chave Pix é obrigatória no intermitente e
- * fica de fora na CLT. Menos de 16 anos → 400 (CF, art. 7º, XXXIII). Lança 400 com o campo; devolve os dados normalizados.
+ * fica de fora na CLT. Menos de 16 anos → 400 (CF, art. 7º, XXXIII). O PIS é opcional, salvo com `pisObrigatorio` (o relógio
+ * REP-C da Portaria 1.510 na loja, pela `PontoOficialLeitura`). Lança 400 com o campo; devolve os dados normalizados.
  */
-export function dadosDoLink(corpo: unknown, vinculo: VinculoDaAdmissao, hoje: string): DadosDoLink {
+export function dadosDoLink(
+  corpo: unknown,
+  vinculo: VinculoDaAdmissao,
+  hoje: string,
+  opcoes: { pisObrigatorio?: boolean } = {},
+): DadosDoLink {
   if (!ehObjeto(corpo)) throw recusa('', 'Mande os dados do formulário.');
   soCampos(
     corpo,
-    ['cpf', 'nomeCivil', 'nomeSocial', 'sexo', 'nascimento', 'racaCor', 'grauInstr', 'estadoCivil', 'paisNascimento',
+    ['cpf', 'pis', 'nomeCivil', 'nomeSocial', 'sexo', 'nascimento', 'racaCor', 'grauInstr', 'estadoCivil', 'paisNascimento',
       'paisNacionalidade', 'endereco', 'deficiencia', 'dependentes', 'pix', 'vt', 'termoImagem'],
     '',
   );
   const cpfDaPessoa = cpf(corpo.cpf, 'cpf');
+  const pisDaPessoa = pis(corpo.pis, opcoes.pisObrigatorio === true);
   const nomeCivil = texto(corpo.nomeCivil, 'nomeCivil', 'o nome completo', 2, 70)!;
   const nomeSocial = texto(corpo.nomeSocial, 'nomeSocial', 'o nome social', 2, 70, false);
   if (corpo.sexo !== 'M' && corpo.sexo !== 'F') throw recusa('sexo', 'Escolha o sexo como está no documento.');
@@ -282,6 +304,7 @@ export function dadosDoLink(corpo: unknown, vinculo: VinculoDaAdmissao, hoje: st
   if (corpo.termoImagem !== true && corpo.termoImagem !== false) throw recusa('termoImagem', 'Responda sobre o termo de imagem e voz.');
   return {
     cpf: cpfDaPessoa,
+    pis: pisDaPessoa,
     nomeCivil,
     nomeSocial,
     sexo: corpo.sexo,

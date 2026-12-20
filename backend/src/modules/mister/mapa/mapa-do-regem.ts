@@ -275,6 +275,24 @@ export const MAPA_DO_REGEM: readonly FuncaoDoMapa[] = [
   { rota: 'GET /api/v1/distribuicao/esocial/empresas/{tenantId}/admissoes', marca: 'interna', frase: 'distribuicao: as admissões de uma empresa para o teste do eSocial' },
   { rota: 'GET /api/v1/publico/admissao/{codigo}', marca: 'interna', frase: 'admissão link público: ver' },
   { rota: 'GET /api/v1/contratacao/pisos', marca: 'le', frase: 'contratação: o piso do mês de cada função e desde quando vale', pessoal: true },
+  // Contratação, frente 3 (migs 589 e 590): o turno oferecido aos intermitentes e a página do trabalhador.
+  { rota: 'GET /api/v1/turnos-oferecidos/previa', marca: 'le', frase: 'contratação: antes de oferecer um turno em aberto aos intermitentes (quem recebe, a mensagem, o prazo e o custo)', pessoal: true },
+  { rota: 'GET /api/v1/turnos-oferecidos/{id}', marca: 'le', frase: 'contratação: o turno oferecido (quantos foram avisados, quem disse que pode e quem não respondeu)', pessoal: true },
+  { rota: 'GET /api/v1/publico/trabalhador/{codigo}', marca: 'interna', frase: 'página do trabalhador (link público): ver os turnos oferecidos, as convocações e as contas dele' },
+  // Contratação, frente 3, fase 7 (mig 590): a convocação formal do intermitente.
+  { rota: 'GET /api/v1/convocacoes', marca: 'le', frase: 'contratação: as convocações de turnos aos intermitentes no período (esperando resposta, aceitas, não aceitas, sem resposta, desmarcadas)', pessoal: true },
+  { rota: 'GET /api/v1/convocacoes/repeticoes', marca: 'le', frase: 'contratação: os intermitentes convocados na mesma pessoa nos mesmos dias (3 semanas seguidas ou mais), que pedem revisão', pessoal: true },
+  { rota: 'GET /api/v1/convocacoes/{id}', marca: 'le', frase: 'contratação: uma convocação, com o histórico (mandada, entregue, lida, a resposta, o prazo) e a conta do desmarcar', pessoal: true },
+  // Contratação, frente 3, fase 8 (mig 591): a conta do dia, o recibo e o vale do turno. O pagamento pede o comprovante e o
+  // conferir pede a conta na frente: as ações são só na tela.
+  { rota: 'GET /api/v1/contas-do-dia', marca: 'le', frase: 'contratação: as contas do dia dos intermitentes no período (esperando o ponto, marcação faltando, para conferir, conferida, paga, recibo confirmado), com o bruto e o líquido', pessoal: true, valores: true },
+  { rota: 'GET /api/v1/contas-do-dia/vales', marca: 'le', frase: 'contratação: os vales-transporte a creditar antes dos turnos aceitos', pessoal: true, valores: true },
+  { rota: 'GET /api/v1/contas-do-dia/{id}', marca: 'le', frase: 'contratação: a conta do dia de um turno (as marcações, as parcelas, o INSS do mês, o vale, o pagamento, o recibo e o histórico)', pessoal: true, valores: true },
+  { rota: 'GET /api/v1/contas-do-dia/{id}/previa-do-pagamento', marca: 'le', frase: 'contratação: o INSS e o líquido da conta do dia para a data do pagamento', pessoal: true, valores: true },
+  { rota: 'GET /api/v1/contas-do-dia/{id}/recibo', marca: 'tela', frase: 'contratação: baixar o recibo em PDF' },
+  { rota: 'GET /api/v1/contas-do-dia/{id}/comprovante', marca: 'tela', frase: 'contratação: baixar o comprovante do Pix' },
+  { rota: 'GET /api/v1/publico/trabalhador/{codigo}/contas/{id}', marca: 'interna', frase: 'página do trabalhador (link público): ver a conta do dia' },
+  { rota: 'GET /api/v1/publico/trabalhador/{codigo}/contas/{id}/recibo', marca: 'interna', frase: 'página do trabalhador (link público): baixar o recibo' },
   { rota: 'GET /api/v1/dashboard', marca: 'le', frase: 'Painel: o resumo do dia (vendas, pedidos, tarefas, alertas)', consulta: ['data'] },
   { rota: 'GET /api/v1/dashboard/timeline', marca: 'le', frase: 'Linha do tempo operacional do dia: as tarefas e os marcos por hora', consulta: ['data'] },
   // Frente 2 (07/12/2026): o acerto do entregador com a loja — os nomes da equipe e o dinheiro com cada um.
@@ -976,6 +994,25 @@ export const MAPA_DO_REGEM: readonly FuncaoDoMapa[] = [
   { rota: 'POST /api/v1/distribuicao/esocial/empresas/{tenantId}/teste-restrita/consultar', marca: 'interna', frase: 'distribuicao: consultar o teste na produção restrita do eSocial' },
   { rota: 'POST /api/v1/publico/admissao/{codigo}', marca: 'interna', frase: 'admissão link público: mandar os dados' },
   { rota: 'POST /api/v1/publico/admissao/{codigo}/documento', marca: 'interna', frase: 'admissão link público: mandar a foto do documento' },
+  // Contratação, frente 3 (migs 589 e 590): oferecer manda o WhatsApp a várias pessoas — só pela tela.
+  { rota: 'POST /api/v1/turnos-oferecidos', marca: 'tela', frase: 'contratação: oferecer o turno em aberto aos intermitentes da função pelo WhatsApp' },
+  { rota: 'POST /api/v1/publico/trabalhador/{codigo}/ofertas/{id}', marca: 'interna', frase: 'página do trabalhador (link público): responder "Posso" ou "Não posso" a um turno oferecido' },
+  // A convocação formal (fase 7): convocar manda o WhatsApp com prazo de resposta e desmarcar pode gerar a multa — só pela
+  // tela, com as conferências na gaveta; o "conferir" é a prévia dela.
+  { rota: 'POST /api/v1/convocacoes/conferir', marca: 'tela', frase: 'contratação: conferir se dá para convocar uma pessoa para um turno (descanso, jornada, piso, documentos)' },
+  { rota: 'POST /api/v1/convocacoes', marca: 'tela', frase: 'contratação: convocar um intermitente para um turno pelo WhatsApp, com o prazo de resposta' },
+  { rota: 'POST /api/v1/convocacoes/{id}/desmarcar', marca: 'tela', frase: 'contratação: desmarcar uma convocação aceita (com a multa quando falta pouco)' },
+  { rota: 'POST /api/v1/convocacoes/{id}/motivo', marca: 'tela', frase: 'contratação: registrar o motivo de convocar a mesma pessoa nos mesmos dias' },
+  { rota: 'POST /api/v1/publico/trabalhador/{codigo}/convocacoes/{id}', marca: 'interna', frase: 'página do trabalhador (link público): responder "Aceito" ou "Não aceito" a uma convocação' },
+  // A conta do dia (fase 8): conferir e lançar o pagamento pedem a conta e o comprovante na tela; o recibo e a resposta vão à pessoa.
+  { rota: 'POST /api/v1/contas-do-dia/vales/{id}', marca: 'tela', frase: 'contratação: marcar o vale-transporte do turno como creditado' },
+  { rota: 'POST /api/v1/contas-do-dia/{id}/conferir', marca: 'tela', frase: 'contratação: conferir a conta do dia' },
+  { rota: 'POST /api/v1/contas-do-dia/{id}/pagamento', marca: 'tela', frase: 'contratação: lançar o pagamento da conta do dia, com o comprovante, e mandar o recibo' },
+  { rota: 'POST /api/v1/contas-do-dia/{id}/correcao', marca: 'tela', frase: 'contratação: corrigir o lançamento do pagamento' },
+  { rota: 'POST /api/v1/contas-do-dia/{id}/recibo/reenviar', marca: 'tela', frase: 'contratação: mandar de novo o recibo' },
+  { rota: 'POST /api/v1/contas-do-dia/{id}/duvida/responder', marca: 'tela', frase: 'contratação: responder a dúvida da pessoa sobre o recibo' },
+  { rota: 'POST /api/v1/publico/trabalhador/{codigo}/contas/{id}/confirmar', marca: 'interna', frase: 'página do trabalhador (link público): confirmar o recibo' },
+  { rota: 'POST /api/v1/publico/trabalhador/{codigo}/contas/{id}/duvida', marca: 'interna', frase: 'página do trabalhador (link público): mandar uma dúvida' },
   { rota: 'POST /api/v1/csp/relato', marca: 'interna', frase: 'seguranca da tela: relato do navegador (so contagem)' },
   // O acerto recebe o dinheiro que o entregador traz (as notas e os comprovantes na mão, a senha do gerente sem o código) e
   // imprime: só pela tela.

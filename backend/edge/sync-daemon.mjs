@@ -4040,6 +4040,8 @@ const VOLTA_DA_NUVEM = new Set([
   // O sinal da escala de cada pessoa (mig 577: o domingo a cada 2 semanas das empregadas, CLT art. 386) — só a nuvem escreve
   // (o PUT dos dados pessoais), só desce.
   'colaborador_regra_trabalho',
+  // O turno oferecido aos intermitentes (mig 589): só as contagens — só a nuvem escreve (a oferta e as respostas), só desce.
+  'turno_oferecido',
 ]);
 
 // DONA É A NUVEM (regra de distribuição): licença, telemetria, campanhas, credenciais de
@@ -4230,6 +4232,19 @@ const SO_NUVEM = new Set([
   'esocial_funcao',
   'esocial_envio',
   'esocial_certificado_dms',
+  // O turno oferecido e a convocação (mig 590, @cloud-only): quem foi avisado e o que respondeu, o link da página do
+  // trabalhador, a convocação com o prazo e a multa e o histórico dela — tudo na nuvem; a loja só recebe as contagens do
+  // `turno_oferecido` (mig 589), que já desce.
+  'turno_oferecido_aviso',
+  'trabalhador_link',
+  'convocacao',
+  'convocacao_evento',
+  // A conta do dia do intermitente (mig 591, @cloud-only): a conta de cada turno, o pagamento lançado com o comprovante e o recibo
+  // cifrados, o histórico e o vale-transporte do turno — a rotina, a tela e a página da pessoa são da nuvem.
+  'conta_do_dia',
+  'conta_do_dia_lancamento',
+  'conta_do_dia_evento',
+  'vale_transporte_do_turno',
   // O vigia do servidor da loja (mig 414, @cloud-only): os episódios de incidente que a NUVEM abre a partir do sinal dos
   // servidores. A rotina só roda na nuvem — a loja não tem esta tabela.
   'vigia_incidente',

@@ -67,6 +67,8 @@ export type DependenteDoLink = {
 /** O corpo do "Mandar tudo para a loja" (`POST /publico/admissao/:codigo`) — só os campos que o servidor lê (V158). */
 export type CorpoDoLink = {
   cpf: string;
+  /** O PIS (11 números), `null` sem ele — o servidor o pede só com o relógio REP-C da Portaria 1.510 na loja. */
+  pis: string | null;
   nomeCivil: string;
   nomeSocial: string | null;
   sexo: 'M' | 'F';
