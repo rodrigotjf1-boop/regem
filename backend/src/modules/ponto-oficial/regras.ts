@@ -1,7 +1,16 @@
 import { instanteDoRelogio } from '../../common/relogio-no-fuso';
 import { somarDias } from '../../common/data';
-import type { TipoDoRelogio as TipoDoRelogioOuNulo } from '../../common/ponto-oficial-leitura';
+import type {
+  BatidaDoCartao,
+  HorasDoDia,
+  SituacaoDoCartao,
+  TipoDaBatida,
+  TipoDoRelogio as TipoDoRelogioOuNulo,
+} from '../../common/ponto-oficial-leitura';
 import { COLUNAS_DO_CARTAO, type CelulaDoCartao } from './secullum-cliente';
+
+// Os tipos do cartão moram no contrato (`common/ponto-oficial-leitura.ts`, uma definição só); daqui só se reexportam.
+export type { BatidaDoCartao, HorasDoDia, SituacaoDoCartao, TipoDaBatida };
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -9,22 +18,9 @@ import { COLUNAS_DO_CARTAO, type CelulaDoCartao } from './secullum-cliente';
 // a situação do cartão, as horas do dia pelo cálculo da Secullum e a prévia do dia com a tolerância da CLT (PS-8). Sem banco e
 // sem rede (testadas à parte em `regras.spec.ts`).
 
-export type TipoDaBatida = 'entrada' | 'saida_intervalo' | 'volta' | 'saida';
-export type SituacaoDoCartao = 'lido' | 'incompleto' | 'sem_batida' | 'nao_lido';
 /** O tipo do relógio de uma loja ligada (sem o nulo do contrato em `common/ponto-oficial-leitura.ts`). */
 export type TipoDoRelogio = NonNullable<TipoDoRelogioOuNulo>;
 export const TIPOS_DE_RELOGIO: readonly TipoDoRelogio[] = ['rep_c_1510', 'rep_c_671', 'rep_p', 'rep_a'];
-
-export interface BatidaDoCartao {
-  tipo: TipoDaBatida;
-  /** ISO 8601 com o deslocamento do fuso da loja: "2026-12-19T08:00:00-03:00". */
-  instante: string;
-}
-export interface HorasDoDia {
-  normais: number;
-  noturnas: number;
-  extras: number;
-}
 
 /** "08:48" → 528; "-01:30" → -90; "100:05" → 6005; o resto → nulo. */
 export function minutosDe(hhmm: unknown): number | null {

@@ -49,6 +49,23 @@ describe('o aplicativo monta (todas as dependências resolvem)', () => {
     }
   });
 
+  // O contrato do ponto oficial (mig 588; a fase 8 da contratação): quem está fora do módulo injeta pelo SÍMBOLO
+  // `PONTO_OFICIAL_LEITURA` — o módulo `@Global` o fornece com o mesmo `PontoOficialLeituraService`, com os quatro métodos.
+  it('o contrato do ponto oficial responde pelo símbolo, com o cartão do dia e a fonte do dia', async () => {
+    const app = await montar();
+    try {
+      const { PONTO_OFICIAL_LEITURA } = await import('./common/ponto-oficial-leitura');
+      const { PontoOficialLeituraService } = await import('./modules/ponto-oficial/ponto-oficial-leitura.service');
+      const contrato = app.get(PONTO_OFICIAL_LEITURA, { strict: false });
+      expect(contrato).toBe(app.get(PontoOficialLeituraService, { strict: false }));
+      for (const m of ['tipoDoRelogioDaLoja', 'funcionarioNaSecullum', 'cartaoDoDia', 'fonteDoDia']) {
+        expect(typeof contrato[m]).toBe('function');
+      }
+    } finally {
+      await app.close();
+    }
+  });
+
   // ERR-625: um ciclo de dependências marcadas @Optional (ferramentas → documentos → notas → ferramentas) não derruba nada —
   // o Nest fecha o ciclo injetando `undefined` num dos pontos, calado. O serviço das notas ficou sem as ferramentas, nunca
   // registrou o `documento_em_andamento`, e o Mister respondeu "o cupom pela conversa ainda não está disponível neste servidor"
