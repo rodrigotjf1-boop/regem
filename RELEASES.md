@@ -28,6 +28,14 @@
   (`kds_cor_config.codigos`) roda na atualização; a tabela já sincroniza nos dois sentidos, então o código trocado no app chega à
   loja. Junto: o Enter da senha com um botão em foco (ERR-1845) e a primeira configuração de "Como o KDS abre" com uma opção só
   (ERR-1846). Sem `.exe` (não toca `edge/` nem o sincronismo).
+- **Mister: a loja sem o servidor oferece a pausa dos canais (20/12; sem migration) — depois do `.exe` 1.30.21; vale na nuvem com
+  o deploy do merge.** O aviso "servidor sem sinal", que só sai com pedido esperando, ganha no WhatsApp o botão "Pausar os canais".
+  O toque pede ao Mister; ele mostra o que vai fazer e só pausa depois da confirmação. Vai a quem tem o Delivery no perfil. O Mister
+  é da nuvem: na loja nada muda, e o código vai no próximo `.zip` por ser do servidor. Sem `.exe`.
+- **Mister: a venda bem abaixo de um dia igual e o fechamento de caixa que se repete (AG5, 20/12; sem migration) — depois do
+  `.exe` 1.30.21; vale na nuvem com o deploy do merge.** Dois avisos novos em Mister › Avisos e relatórios, que nascem desligados
+  e vão só ao WhatsApp do presidente e do gerente. A rotina roda na nuvem; na loja muda só a tela dos avisos, que vai no próximo
+  `.zip`. Sem `.exe`.
 - **⚠️ Com data: o desconto que o iFood banca vira desconto na NFC-e em 01/01/2027 (20/12; sem migration) — depois do `.exe`
   1.30.21.** Regra do próprio iFood para os pedidos feitos a partir desse dia. Vale na nuvem com o deploy do merge; **a loja que emite
   NFC-e pelo servidor dela precisa do `.zip` antes de 01/01** — sem ele, a nota do pedido com subsídio sai pelo valor cheio. Antes da
