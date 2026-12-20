@@ -24,7 +24,8 @@
 
 - **Mister › Para você: o que espera por cada pessoa, e quando ele pode falar com ela (20/12; mig 595, só nuvem) — depois do `.exe`
   1.30.21; vale na nuvem com o deploy do merge.** O Mister abre na parte nova, com o número também no Painel; o horário de ficar quieto,
-  "Agora não" e "Não me mande isso" são de cada pessoa. A migration é só da nuvem (o servidor da loja pula) e as três tabelas novas
+  "Agora não" e "Não me mande isso" são de cada pessoa. **E a conversa com o Mister também na tela**, a mesma do WhatsApp, respondida
+  ali mesmo. A migration é só da nuvem (o servidor da loja pula) e as tabelas novas
   entram na lista só-nuvem do `sync-daemon.mjs`: **pede o `.zip` e o próximo `.exe`**. O Mister é da nuvem: na loja, a tela vai
   pelo `.zip`.
 - **Atendente: "passei mal", menor com bebida e "apaguem meus dados" chamam a equipe na hora (20/12; sem migration) — depois do

@@ -18,7 +18,7 @@ import {
   pedidoDeAprovacao,
   situacaoDoModelo,
 } from './mister-modelos';
-import { Resposta, corpoDaReacaoDoMister, soDigitos, textoParaOEvolution } from './mister.regras';
+import { Resposta, RespostaNaTela, corpoDaReacaoDoMister, soDigitos, textoParaOEvolution } from './mister.regras';
 import { corposDaConferencia } from './mister-aparelho';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -318,12 +318,13 @@ export class MisterNumeroService {
 
   /**
    * A pessoa respondeu pela TELA ("Para você"): o que iria para o WhatsApp DELA durante esta chamada volta para a tela, e não
-   * sai mensagem. Só o texto (o PDF e a imagem seguem indo ao WhatsApp) e só para o telefone dela — o que vai a outra pessoa
-   * (o gerente que pediu, o outro presidente) sai normalmente. Depois que a chamada termina, o que ainda vier (a tarefa demorada)
-   * volta a ir ao WhatsApp. Por chamada (AsyncLocalStorage): nada é compartilhado entre duas pessoas.
+   * sai mensagem. Só para o telefone dela: o que vai a outra pessoa (o gerente que pediu, o outro presidente) sai normalmente.
+   * No cartão, só o texto volta (o PDF e a imagem seguem indo ao WhatsApp); com `tudo` (a conversa na tela), os arquivos também.
+   * Depois que a chamada termina, o que ainda vier (a tarefa demorada) volta a ir ao WhatsApp. Por chamada (AsyncLocalStorage):
+   * nada é compartilhado entre duas pessoas.
    */
-  async comEco<T>(telefone: string, fazer: () => Promise<T>): Promise<{ valor: T; respostas: Resposta[] }> {
-    const naTela = { para: soDigitos(telefone), aberto: true, respostas: [] as Resposta[] };
+  async comEco<T>(telefone: string, fazer: () => Promise<T>, o: { tudo?: boolean } = {}): Promise<{ valor: T; respostas: RespostaNaTela[] }> {
+    const naTela = { para: soDigitos(telefone), aberto: true, tudo: o.tudo === true, respostas: [] as RespostaNaTela[] };
     try {
       const valor = await this.eco.run(naTela, fazer);
       return { valor, respostas: [...naTela.respostas] };
@@ -331,18 +332,28 @@ export class MisterNumeroService {
       naTela.aberto = false;
     }
   }
-  private readonly eco = new AsyncLocalStorage<{ para: string; aberto: boolean; respostas: Resposta[] }>();
+  private readonly eco = new AsyncLocalStorage<{ para: string; aberto: boolean; tudo: boolean; respostas: RespostaNaTela[] }>();
+
+  /** Esta mensagem é para quem está na tela agora? Então vai para ela, e não sai pelo número. */
+  private ficouNaTela(para: string, r: RespostaNaTela, ehArquivo = false): boolean {
+    const naTela = this.eco.getStore();
+    if (!naTela?.aberto || naTela.para !== soDigitos(para) || (ehArquivo && !naTela.tudo)) return false;
+    naTela.respostas.push(r);
+    return true;
+  }
 
   /**
    * Manda uma resposta pelo número do Mister: texto, ou texto com até três botões. A chave geral é conferida AQUI — é o
    * único caminho de saída, então desligada nada sai. Devolve o id da mensagem na Meta.
    */
   async enviar(para: string, resposta: Resposta, guardar?: GuardarEnviada | null): Promise<{ wamid: string | null }> {
-    const naTela = this.eco.getStore();
-    if (naTela?.aberto && naTela.para === soDigitos(para)) {
-      naTela.respostas.push({ texto: String(resposta.texto ?? ''), ...(resposta.botoes?.length ? { botoes: resposta.botoes } : {}), ...(resposta.link ? { link: resposta.link } : {}) });
-      return { wamid: null };
-    }
+    const daTela: Resposta = {
+      texto: String(resposta.texto ?? ''),
+      ...(resposta.botoes?.length ? { botoes: resposta.botoes } : {}),
+      ...(resposta.link ? { link: resposta.link } : {}),
+      ...(resposta.proposta ? { proposta: resposta.proposta } : {}),
+    };
+    if (this.ficouNaTela(para, daTela)) return { wamid: null };
     const { wamid, pelo } = await this.enviarResposta(para, resposta);
     if (guardar && wamid) await this.guardarEnviada(para, pelo === 'evolution' ? `evo:${wamid}` : wamid, guardar, guardar.texto ?? String(resposta.texto ?? ''));
     return { wamid };
@@ -423,6 +434,7 @@ export class MisterNumeroService {
    */
   async enviarDocumento(para: string, pdf: Buffer, arquivo: string, legenda = ''): Promise<{ wamid: string | null }> {
     if (!pdf?.length) throw new FalhaDoEnvioDoMister('meta', null, 'documento vazio');
+    if (this.ficouNaTela(para, { texto: legenda, arquivo: { dados: pdf, nome: arquivo, tipo: 'application/pdf' } }, true)) return { wamid: null };
     return this.enviarMidia(para, pdf, { tipo: 'document', mime: 'application/pdf', arquivo, legenda });
   }
 
@@ -432,6 +444,7 @@ export class MisterNumeroService {
    */
   async enviarImagem(para: string, png: Buffer, legenda = '', mime: 'image/png' | 'image/jpeg' = 'image/png'): Promise<{ wamid: string | null }> {
     if (!png?.length) throw new FalhaDoEnvioDoMister('meta', null, 'imagem vazia');
+    if (this.ficouNaTela(para, { texto: legenda, arquivo: { dados: png, nome: mime === 'image/jpeg' ? 'imagem.jpg' : 'grafico.png', tipo: mime } }, true)) return { wamid: null };
     return this.enviarMidia(para, png, { tipo: 'image', mime, arquivo: mime === 'image/jpeg' ? 'imagem.jpg' : 'grafico.png', legenda });
   }
 
@@ -441,6 +454,7 @@ export class MisterNumeroService {
    */
   async enviarImagemPorLink(para: string, url: string, legenda = ''): Promise<{ wamid: string | null }> {
     if (!/^https:\/\/[^/\s]+\/como-faco\/[a-z0-9-]+\.png$/.test(url)) throw new FalhaDoEnvioDoMister('meta', null, 'endereço de imagem fora do padrão');
+    if (this.ficouNaTela(para, { texto: legenda, endereco: url }, true)) return { wamid: null };
     const destino = soDigitos(para);
     const n = await this.ler();
     if (n.provedor === 'evolution') {

@@ -160,7 +160,7 @@ export class MisterParaVoceService {
     return String(loja);
   }
 
-  private async meuWhatsapp(e: EscopoDoMister): Promise<{ telefone: string; pausadoEm: string | null } | null> {
+  async meuWhatsapp(e: EscopoDoMister): Promise<{ telefone: string; pausadoEm: string | null } | null> {
     const [v] = linhas(
       await this.db.execute(sql`
         select telefone, ${iso('pausado_em')} as "pausadoEm" from mister_vinculo
@@ -500,7 +500,7 @@ export class MisterParaVoceService {
   // ───────────────────────────── responder ─────────────────────────────
 
   /** Quem toca pela tela: o próprio vínculo da pessoa logada, só nesta empresa. Sem o WhatsApp ligado, o Mister não a conhece. */
-  private async quem(e: EscopoDoMister): Promise<QuemTocou> {
+  async quem(e: EscopoDoMister): Promise<QuemTocou> {
     const w = await this.meuWhatsapp(e);
     if (!w) throw new ConflictException('Para responder pelo Mister, ligue o seu WhatsApp em Mister › Pessoas.');
     const [l] = linhas(await this.db.execute(sql`select unidade_id::text as "unidadeId" from colaborador where id = ${e.colaboradorId}::uuid and tenant_id = ${e.tenantId}::uuid`));

@@ -72,7 +72,7 @@ export const NIVEL_DO_BOTAO: Record<NivelDoBotao, string> = { toque: 'um toque',
 
 const soODia = (v: string) => /^\d{4}-\d{2}-\d{2}$/.test(v);
 const FUSO = 'America/Sao_Paulo';
-const horaDe = (d: Date) => d.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit', hourCycle: 'h23', timeZone: FUSO });
+export const horaDe = (d: Date) => d.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit', hourCycle: 'h23', timeZone: FUSO });
 
 /** "hoje", "amanhã" ou "qui., 21/01" (com o ano, quando não é o de agora). O dia é o da loja. */
 export function diaEscrito(dia: string, agora: Date = new Date()): string {

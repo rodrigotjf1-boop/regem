@@ -61,6 +61,8 @@ import { MisterRelatorioController } from './mister-relatorio.controller';
 import { MisterMarketingController } from './mister-marketing.controller';
 import { MisterParaVoceController } from './mister-para-voce.controller';
 import { MisterParaVoceService } from './mister-para-voce.service';
+import { MisterConversaTelaController } from './mister-conversa-tela.controller';
+import { MisterConversaTelaService } from './mister-conversa-tela.service';
 import { MisterGuardadosService } from './mister-guardados.service';
 import { MisterModule } from './mister.module';
 
@@ -168,6 +170,8 @@ import { MisterModule } from './mister.module';
     // AG2 (mig 595): a tela "Para você" e o que ficou guardado e volta (o fim do horário de ficar quieto, o "agora não", a semana).
     MisterParaVoceService,
     MisterGuardadosService,
+    // AG2: a conversa com o Mister na tela (a mesma fila e a mesma memória do WhatsApp; a resposta volta para a tela).
+    MisterConversaTelaService,
   ],
   // F4.2a (mig 433): as rotas públicas da página do link com PIN (`/m/<código>`), que respondem pelo serviço das propostas.
   // M3a parte 3: a parte "Documentos" do Mister na loja (a lista e o "Desfazer o lançamento").
@@ -175,7 +179,7 @@ import { MisterModule } from './mister.module';
   // M3c (mig 443): as rotas públicas da página do link para encaminhar (`/m/r/<código>`).
   // Versão 6, M6f: a parte "Regras" do Mister na loja (a lista, pausar, retomar e apagar).
   // Versão 9, O2: a parte "Modelos de compra" do Mister na loja.
-  controllers: [MisterLinkController, MisterDocumentosController, MisterRelatorioController, MisterMarketingController, MisterLinkPublicoController, MisterRegrasController, MisterCompraModelosController, MisterAprendizadoController, MisterParaVoceController],
+  controllers: [MisterLinkController, MisterDocumentosController, MisterRelatorioController, MisterMarketingController, MisterLinkPublicoController, MisterRegrasController, MisterCompraModelosController, MisterAprendizadoController, MisterParaVoceController, MisterConversaTelaController],
   exports: [MisterAgenteService, MisterAvisosService],
 })
 export class MisterAgenteModule {}

@@ -19,7 +19,7 @@ import { useSenhaSemSalvar } from '@/lib/use-senha-sem-salvar';
 
 type Vista = VistaDoLinkDoMister & { versao: string };
 
-export function DialogoDoPin({ cartao, aoFechar, aoMudar }: { cartao: CartaoParaVoce; aoFechar: () => void; aoMudar: () => void }) {
+export function DialogoDoPin({ cartao, aoFechar, aoMudar }: { cartao: Pick<CartaoParaVoce, 'id'>; aoFechar: () => void; aoMudar: () => void }) {
   const [v, setV] = useState<Vista | null>(null);
   const [pin, setPin] = useState('');
   const [aviso, setAviso] = useState('');

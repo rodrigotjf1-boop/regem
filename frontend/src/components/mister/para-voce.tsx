@@ -3,10 +3,11 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { MessageCircle } from 'lucide-react';
 import { api, ApiError, handleApiError } from '@/lib/api';
-import { Button, buttonVariants } from '@/components/ui/button';
+import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 import { FiltroBusca, FiltroSelect, Filtros, SituacoesContadas, texto2 } from '@/components/ui/lista';
 import { SkeletonList } from '@/components/ui/skeleton';
+import { ConversaDoMister, type AssuntoDaConversa } from '@/components/mister/conversa-do-mister';
 import { CartaoDoParaVoce, type AcaoDoCartao } from '@/components/mister/para-voce-cartao';
 import { DialogoAgoraNao, DialogoCalar, DialogoResposta, GavetaDeOndeVeio, type OQueCalar, type QuandoVolta } from '@/components/mister/para-voce-dialogos';
 import { OQueOMisterFazPorVoce } from '@/components/mister/para-voce-faz';
@@ -20,11 +21,12 @@ import { toast } from '@/lib/toast';
 // a CP-9): o que espera uma resposta de quem está logado, o que está andando, o que já foi feito, o que ficou só aqui e o que
 // venceu. É a parte em que o Mister abre, para o presidente e para o gerente (que só vê o que o acesso dele permite — quem decide
 // é o servidor). Responder aqui e no WhatsApp é a mesma coisa: o mesmo serviço, e vale a primeira resposta.
-// Ainda não está aqui: o quadro das 17 áreas (fases seguintes, sem tela vazia) e a conversa na tela (o botão abre o WhatsApp).
+// Ainda não está aqui: o quadro das 17 áreas (fases seguintes, sem tela vazia).
 
 type Aberto =
   | { tipo: 'agoraNao' | 'calar' | 'detalhe' | 'pin'; cartao: CartaoParaVoce }
   | { tipo: 'resposta'; cartao: CartaoParaVoce; respostas: RespostaDoMister[] }
+  | { tipo: 'conversa'; sobre: AssuntoDaConversa | null }
   | null;
 
 const DE_QUANTO_EM_QUANTO_MS = 60_000;
@@ -83,7 +85,7 @@ export function ParaVoce({ presidente, aoContar, aoIrParaPessoas }: { presidente
     };
   }, [ler, leitura]);
 
-  // O número do Mister, para o botão da conversa. Sem ele, o botão não aparece.
+  // O número do Mister, para o "Abrir no WhatsApp" da conversa. Sem ele, só a conversa daqui.
   useEffect(() => {
     let vivo = true;
     api
@@ -137,6 +139,7 @@ export function ParaVoce({ presidente, aoContar, aoIrParaPessoas }: { presidente
 
   const naAcao = (cartao: CartaoParaVoce, a: AcaoDoCartao) => {
     if (a.tipo === 'pin' || a.tipo === 'agoraNao' || a.tipo === 'calar' || a.tipo === 'detalhe') return setAberto({ tipo: a.tipo, cartao });
+    if (a.tipo === 'conversar') return setAberto({ tipo: 'conversa', sobre: { id: cartao.id, titulo: cartao.titulo } });
     if (a.tipo === 'tocar') return void tocar(cartao, a.botao);
     if (a.tipo === 'ciente') return void agir(cartao, () => api.post(rotaDoItem(cartao.id, 'ciente'), {}), () => toast.success('Certo. Fica em andamento até se resolver.'));
     if (a.tipo === 'deNovo') return void agir(cartao, () => api.post(rotaDoItem(cartao.id, 'de-novo'), {}), () => toast.success('Montei de novo. Confira e responda.'));
@@ -195,12 +198,10 @@ export function ParaVoce({ presidente, aoContar, aoIrParaPessoas }: { presidente
             ? 'O que o Mister viu nas suas lojas e depende de uma resposta sua. Nada muda sem o seu "sim".'
             : `O que o Mister viu ${lojas.length === 1 ? `na loja ${lojas[0].nome}` : 'na sua loja'} e depende de uma resposta sua. O que o seu acesso não permite fica com quem pode.`}
         </p>
-        {conversa && (
-          <a href={conversa} target="_blank" rel="noopener noreferrer" className={buttonVariants({ variant: 'outline' })}>
-            <MessageCircle className="h-4 w-4" aria-hidden="true" />
-            Conversar com o Mister
-          </a>
-        )}
+        <Button type="button" variant="outline" onClick={() => setAberto({ tipo: 'conversa', sobre: null })}>
+          <MessageCircle className="h-4 w-4" aria-hidden="true" />
+          Conversar com o Mister
+        </Button>
       </div>
 
       {dado?.whatsapp.pausadoEm && (
@@ -304,6 +305,18 @@ export function ParaVoce({ presidente, aoContar, aoIrParaPessoas }: { presidente
       {aberto?.tipo === 'calar' && <DialogoCalar cartao={aberto.cartao} ocupado={!!ocupado} aoEscolher={(o) => void calar(aberto.cartao, o)} aoFechar={() => setAberto(null)} />}
       {aberto?.tipo === 'detalhe' && <GavetaDeOndeVeio cartao={aberto.cartao} aoFechar={() => setAberto(null)} />}
       {aberto?.tipo === 'resposta' && <DialogoResposta respostas={aberto.respostas} ocupado={!!ocupado} aoTocar={(b) => void tocar(aberto.cartao, b)} aoFechar={() => setAberto(null)} />}
+      {aberto?.tipo === 'conversa' && (
+        <ConversaDoMister
+          sobre={aberto.sobre}
+          whatsapp={conversa}
+          aoFechar={() => {
+            setAberto(null);
+            void ler();
+          }}
+          aoMudar={() => void ler()}
+          aoIrParaPessoas={aoIrParaPessoas}
+        />
+      )}
       {aberto?.tipo === 'pin' && <DialogoDoPin cartao={aberto.cartao} aoFechar={() => setAberto(null)} aoMudar={() => void ler()} />}
     </div>
   );

@@ -21,6 +21,7 @@ import { MisterVinculoService } from './mister-vinculo.service';
 import { MisterVinculoSegurancaService } from './mister-vinculo-seguranca.service';
 import { MisterTravasService } from './mister-travas.service';
 import { MisterPreferenciaService } from './mister-preferencia.service';
+import { MisterTelaService } from './mister-tela.service';
 
 // MISTER (mig 417; `docs/plano-mister.md`): o número de WhatsApp da distribuição e a entrada das mensagens.
 //  • Não importa o módulo do WhatsApp das lojas: o Mister fala com a Meta por conta própria (o mesmo acesso da
@@ -66,9 +67,12 @@ import { MisterPreferenciaService } from './mister-preferencia.service';
     MisterTravasService,
     // As ordens de cada pessoa (mig 595): o horário de ficar quieto, o "não me mande isso" e os sinais.
     MisterPreferenciaService,
+    // A conversa na tela (mig 595): o que voltou para a tela no lugar do WhatsApp.
+    MisterTelaService,
   ],
   exports: [
     MisterPreferenciaService,
+    MisterTelaService,
     MisterTravasService,
     MisterVinculoSegurancaService,
     MisterEntradaService,

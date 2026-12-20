@@ -2938,6 +2938,16 @@ export const api = {
     if (!res.ok) throw new Error(res.status === 404 ? 'O PDF é do boleto lançado: este documento não foi lançado.' : `Erro ${res.status} ao gerar o PDF`);
     return URL.createObjectURL(await res.blob());
   },
+  // AG2: o gráfico ou o PDF de uma resposta do Mister na conversa da tela (com auth), como object URL. Quem pediu solta a URL.
+  misterArquivoDaConversaUrl: async (id: string): Promise<string> => {
+    const token = getJwt();
+    const res = await fetch(`${apiBase()}/mister/conversar/arquivo/${encodeURIComponent(id)}`, {
+      credentials: ehEdge() ? 'same-origin' : 'include',
+      headers: { ...(token ? { Authorization: `Bearer ${token}` } : {}) },
+    });
+    if (!res.ok) throw new Error(res.status === 404 ? 'Este arquivo não está mais aqui. Peça de novo ao Mister.' : 'Não consegui abrir o arquivo agora.');
+    return URL.createObjectURL(await res.blob());
+  },
   // M3c.4: o PDF do relatório por insumo do Mister (com auth), pelos mesmos parâmetros da página, como object URL.
   misterRelatorioPdfUrl: async (parametros: string): Promise<string> => {
     const token = getJwt();

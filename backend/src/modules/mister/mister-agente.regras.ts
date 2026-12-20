@@ -302,6 +302,8 @@ export interface ConversaDoMister {
   /** Gerente sem loja numa empresa de várias: nenhuma ferramenta responde. */
   semLoja: boolean;
   verValores: boolean;
+  /** AG2: a pessoa está escrevendo pela TELA do Regem, e a resposta aparece ali. */
+  naTela?: boolean;
   /** Versão 6, M6d: a sessão com PIN está pendente (valores e dados de pessoas esperam o PIN; o link vai depois). */
   pinPendente?: boolean;
   /** "quinta-feira, 13/11/2026, 20:15" — o relógio da loja, dito por quem chama. */
@@ -389,6 +391,9 @@ export function blocoDaConversa(c: ConversaDoMister): string {
           : 'o perfil desta pessoa NÃO vê valores em reais'
     }`,
     `- Agora na loja: ${c.agora}`,
+    ...(c.naTela
+      ? ['- Por onde: a pessoa está logada na TELA do Regem, não no WhatsApp. A resposta, os botões, os gráficos e os arquivos aparecem ali mesmo: não diga que mandou ou vai mandar ao WhatsApp ou ao celular dela.']
+      : []),
     // Bar e restaurante viram a meia-noite trabalhando: para quem pergunta à 1h, "hoje" ainda é a noite que começou ontem.
     ...(c.noiteDe
       ? [`- Passou da meia-noite: a noite de trabalho começou em ${c.noiteDe}. Quando a pessoa disser "hoje" ou "a noite", ou continuar um assunto de antes da meia-noite, consulte ontem e hoje e diga os dois, cada um com a sua data.`]

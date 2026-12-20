@@ -3655,7 +3655,7 @@ D-AG-41 do plano dos agentes: "✅ Resolvido" não pede nada de ninguém, então
 - **Onde está:** `mister-resolvidos.ts` (a lista, o bloco e a marca), `desfecho` em `mister-avisos.service.ts` e `comResolvidos` em
   `mister-relatorios.service.ts`. Testes: `mister-resolvidos.spec.ts` e a cena "AG2, passo 2" de `mister-pg.teste-spec.ts`.
 
-### AG2, passos 1 e 2 — a tela "Para você" e quando ele pode falar (20/12/2026; mig 595, só nuvem; sem IA)
+### AG2, passos 1 e 2 — a tela "Para você", a conversa na tela e quando ele pode falar (20/12/2026; mig 595, só nuvem)
 
 O protótipo `mockups/regem-mister-para-voce.html` foi aprovado pelo dono em 20/12/2026 com as recomendadas (CP-1 a CP-9). Esta entrega
 traz a caixa do que espera por cada pessoa e as ordens dela sobre quando o Mister pode falar.
@@ -3681,11 +3681,26 @@ traz a caixa do que espera por cada pessoa e as ordens dela sobre quando o Miste
 - **No Painel,** "N esperando você", só quando há algo.
 - **Os sinais** (`mister_sinal`): ciente, aceitou, recusou, adiou, calou, voltou a querer, fez falta, tudo bem e tocou, com o assunto e o
   código. Sem texto de conversa e sem telefone; saem depois de 180 dias. É a base do que ele vai aprender (passo 4), e nada lê isso ainda.
-- **O que difere do protótipo, por fase:** a conversa dentro da tela é a próxima entrega (o botão abre o WhatsApp); o quadro das 17 áreas
+- **A conversa na tela** ("Conversar com o Mister", e "Falar disto" em cada cartão que espera): é a **mesma conversa do WhatsApp**, com a
+  mesma fila, a mesma memória, os mesmos tetos e as mesmas conferências; muda só por onde a resposta volta. O que foi perguntado na tela
+  é respondido na tela (o texto, os botões, o gráfico, o PDF, o link) e nada vai ao celular; a do WhatsApp continua respondida lá. As
+  duas nunca vão juntas numa resposta só. A conversa dos últimos 30 dias aparece inteira, e o que passou pelo WhatsApp diz isso.
+  - Precisa do WhatsApp ligado ao Mister: é por ele que o Mister conhece a pessoa. Falar pela tela **não** abre a janela de 24 horas da
+    Meta.
+  - A ação que pede PIN abre a conferência do PIN ali mesmo, e o link com o código nunca é guardado. O botão só vale na mensagem daquela
+    pessoa. O link para encaminhar fica cifrado no banco (`SEGREDOS_CHAVE`; sem ela, ele não é guardado).
+  - A conversa segue o acesso de **agora**: quem deixou de ver valores não relê os valores, quem foi rebaixado ou mudou de loja não relê o
+    que via, e quem ligou o WhatsApp de novo começa do zero.
+  - "Falar disto" manda o assunto do cartão como a mensagem do Mister que a pessoa está respondendo (o mesmo caminho de citar no
+    WhatsApp). PARAR AVISOS e VOLTAR AVISOS valem na hora, sem IA. A pergunta interrompida pede para mandar de novo, na tela.
+  - Usa a IA da empresa como a pergunta do WhatsApp, e conta no mesmo teto.
+- **O que difere do protótipo, por fase:** a conversa abre em gaveta, e não como uma parte da tela; o quadro das 17 áreas
   e "O que ele aprendeu de mim" vêm com o aprendizado; a palavra-chave secreta não existe ainda; existem 5 dos 8 avisos obrigatórios; o
   gasto da IA sai em dólar, como em "IA e uso"; o PIN é um campo só, de 4 a 6 dígitos; e calar ou perguntar "por que me mandou isso" pela
   conversa do WhatsApp é do passo 5.
 - **Onde está:** `mister-para-voce.ts` (regras), `mister-para-voce.service.ts` e `.controller.ts`, `mister-silencio.ts`,
-  `mister-preferencia.service.ts`, `mister-guardados.service.ts`, `mister-areas.ts`; na tela, `components/mister/para-voce*.tsx` e
-  `quando-pode-falar.tsx`. Testes: `mister-para-voce.spec.ts`, `mister-silencio.spec.ts`, a cena "Para você" de
+  `mister-preferencia.service.ts`, `mister-guardados.service.ts`, `mister-areas.ts`; a conversa, em `mister-tela.ts`,
+  `mister-tela.service.ts` e `mister-conversa-tela.service.ts` (a rota é `/mister/conversar`: `/mister/conversa` já era o jeito dele);
+  na tela, `components/mister/para-voce*.tsx`, `conversa-*.tsx` e `quando-pode-falar.tsx`. Testes: `mister-para-voce.spec.ts`,
+  `mister-silencio.spec.ts`, `mister-tela.spec.ts`, as cenas "Para você" e "a conversa na tela" de
   `mister-pg.teste-spec.ts`, `check:para-voce` e o roteiro `mister-para-voce`.

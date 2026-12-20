@@ -10,8 +10,11 @@
 //  • filtros no servidor (a busca espera parar de digitar), os vazios, o erro com "Tentar de novo", a releitura que falha guardando a
 //    lista, a resposta atrasada de um filtro que não pinta o outro (V64), os avisos pausados e a pessoa sem WhatsApp ligado;
 //  • "Quando ele pode falar": ligar, mudar a hora, horas iguais, desligar e "Voltar a mandar";
+//  • a conversa com o Mister na tela: abrir, mandar com Enter (Shift+Enter quebra a linha), esperar a resposta, a falha que guarda o
+//    texto e repete com a MESMA chave (V149), os botões, o PIN na própria tela, o gráfico e o PDF com o login, as mais antigas, "Falar
+//    disto" com o assunto do cartão, a conversa vazia, o Mister fora do ar, sem WhatsApp ligado e o erro com "Tentar de novo";
 //  • o número no Painel, que só aparece com algo esperando e com o módulo ligado;
-//  • em 16 larguras: a tela, os três diálogos, a gaveta, o PIN e "Quando ele pode falar", cada um ABERTO, sem barra para o lado, nada fora
+//  • em 16 larguras: a tela, os três diálogos, a gaveta, o PIN, a conversa e "Quando ele pode falar", cada um ABERTO, sem barra para o lado, nada fora
 //    da janela, nenhum texto vazando ou esmagado (V45, ERR-1748, ERR-1822) e o Esc fechando.
 import { responder, tokenFalso, umaLinha } from './comum.mjs';
 
@@ -71,6 +74,18 @@ const VISTA = (o = {}) => ({
   estado: 'proposta', empresa: 'Burger da Praça', titulo: 'Cancelar o pedido 1034', itens: ['O pedido sai da cozinha', 'O Pix de R$ 62,80 volta para o cliente'], detalhe: 'Pix pago às 20:41', valor: 62.8, botao: 'Cancelar e devolver',
   pedidoPor: 'Pedido por Ana Souza, pela conversa.', valeAte: emMin(12), valeAteHora: '21:15', restam: 5, resultado: null, concluidaHora: null, respondida: null, erro: null, versao: 'v1', ...o,
 });
+
+// O gráfico da conversa: um PNG de 1×1, entregue só a quem manda o login.
+const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==', 'base64');
+const DITA = (n, de, texto, o = {}) => ({ id: `t:${uuid(n)}`, de, onde: 'tela', em: emMin(-200 + n).replace('Z', '000Z'), texto, ...o });
+const CONVERSA = () => [
+  DITA(101, 'pessoa', 'Como foi ontem?', { onde: 'whatsapp' }),
+  DITA(102, 'mister', 'Ontem a loja fez *61 pedidos*, 8 a mais que a sexta passada. O pico foi às 20h. Veja no Regem: https://app.exemplo.com/relatorios/vendas?de=2026-12-19&ate=2026-12-19&loja=loja-centro.', { onde: 'whatsapp' }),
+  DITA(103, 'mister', '', { arquivo: { id: uuid(103), nome: 'grafico.png', tipo: 'image/png' } }),
+  DITA(104, 'mister', 'O relatório do insumo.', { arquivo: { id: uuid(104), nome: 'relatorio-do-insumo-mucarela-fatiada-dezembro.pdf', tipo: 'application/pdf' } }),
+  DITA(105, 'mister', 'Posso mandar uma via de teste para a impressora da Cozinha?', { botoes: [{ id: 'prop:1:sim', titulo: 'Autorizar' }, { id: 'prop:1:nao', titulo: 'Não agora' }] }),
+  DITA(106, 'mister', 'Para cancelar o pedido 1034, confira e responda com o seu PIN.', { pin: PIN }),
+];
 
 /** Nenhuma barra lateral, nada fora da janela, nenhum texto vazando da própria caixa (ERR-1748), na `main` e nos painéis. */
 const medir = (page) =>
@@ -148,6 +163,7 @@ export default async function roteiroMisterParaVoce({ nav, base, ok, foto, largu
     const S = {
       gerente: o.token === GERENTE, modulo: o.modulo ?? true, cartoes: o.cartoes ?? CARTOES(), lojas: o.lojas ?? LOJAS, whatsapp: o.whatsapp ?? { ligado: true, pausadoEm: null },
       falhar: o.falhar ?? 0, atraso: {}, pedidos: [], corpos: [], faz: FAZ(), quieto: o.quieto === undefined ? null : o.quieto, calados: o.calados ?? CALADOS(), vista: VISTA(), respostas: null,
+      conversa: o.conversa ?? CONVERSA(), antigas: o.antigas ?? [], foraDoAr: !!o.foraDoAr, falharConversa: 0, falharMandar: 0, respondendo: 0, semArquivo: false, semLogin: 0,
     };
     const ctx = await nav.newContext({ viewport: { width: w, height: w < 700 ? 820 : 900 }, locale: 'pt-BR', timezoneId: 'America/Sao_Paulo', hasTouch: w < 900 });
     await ctx.addInitScript((jwt) => localStorage.setItem('regen_token', jwt), o.token ?? PRESIDENTE);
@@ -176,6 +192,37 @@ export default async function roteiroMisterParaVoce({ nav, base, ok, foto, largu
       if (p.startsWith('/mister/para-voce')) {
         S.pedidos.push(`${metodo} ${p}${url.search}`);
         if (metodo !== 'GET') S.corpos.push({ p, corpo });
+      }
+      if (p.startsWith('/mister/conversar')) {
+        S.pedidos.push(`${metodo} ${p}${url.search}`);
+        if (metodo !== 'GET') S.corpos.push({ p, corpo });
+        if (p.startsWith('/mister/conversar/arquivo/')) {
+          if (!/^Bearer /.test(req.headers().authorization ?? '')) S.semLogin += 1;
+          if (S.semArquivo) return responder(route, { statusCode: 404, message: 'Este arquivo não está mais aqui.' }, 404);
+          return p.endsWith(uuid(104)) ? route.fulfill({ status: 200, contentType: 'application/pdf', body: '%PDF-1.4' }) : route.fulfill({ status: 200, contentType: 'image/png', body: PNG });
+        }
+        const novaEm = () => new Date().toISOString().replace('Z', '000Z');
+        if (metodo === 'GET') {
+          if (S.falharConversa > 0) return (S.falharConversa -= 1), responder(route, { statusCode: 500, message: 'Erro interno' }, 500);
+          const antes = url.searchParams.get('antes');
+          if (antes) return responder(route, { nome: 'Ana', ligado: true, disponivel: true, mensagens: S.antigas, haMais: false, respondendo: false });
+          const aberta = S.respondendo > 0;
+          if (aberta) {
+            S.respondendo -= 1;
+            if (S.respondendo === 0) S.conversa.push({ ...DITA(0, 'mister', 'Hoje já são 12 pedidos.'), id: `t:${uuid(900 + S.conversa.length)}`, em: novaEm() });
+          }
+          return responder(route, { nome: 'Ana', ligado: S.whatsapp.ligado, disponivel: !S.foraDoAr, mensagens: S.whatsapp.ligado ? S.conversa : [], haMais: S.antigas.length > 0, respondendo: S.respondendo > 0 });
+        }
+        if (p === '/mister/conversar') {
+          if (S.falharMandar > 0) return (S.falharMandar -= 1), responder(route, { statusCode: 500, message: 'Erro interno' }, 500);
+          S.conversa.push({ ...DITA(0, 'pessoa', corpo.texto), id: `p:${corpo.chave}`, em: novaEm() });
+          S.respondendo = 2;
+          return responder(route, { ok: true }, 201);
+        }
+        if (p === '/mister/conversar/tocar') {
+          S.conversa.push({ ...DITA(0, 'pessoa', 'Autorizar'), id: `t:${uuid(950)}`, em: novaEm() }, { ...DITA(0, 'mister', 'Autorizado. Mandei a via de teste.'), id: `t:${uuid(951)}`, em: new Date(Date.now() + 5).toISOString().replace('Z', '000Z') });
+          return responder(route, { ok: true }, 201);
+        }
       }
       if (p === '/modulos/meus') return responder(route, { mister: S.modulo, mesas: true, kds: true });
       if (p === '/mister/pessoas') return responder(route, { disponivel: true, numeroDoMister: '5521900000000', souPresidente: true, total: 0, pessoas: [] });
@@ -279,7 +326,6 @@ export default async function roteiroMisterParaVoce({ nav, base, ok, foto, largu
     const d5 = diaSP(5);
     ok(new RegExp(`Responder até: \\S+ ${d5.slice(8)}/${d5.slice(5, 7)}`).test(bol), `o prazo em dia sai com o dia da semana e a data (${umaLinha(bol, 300)})`);
     ok(!/17 áreas/.test(t), 'o quadro das áreas não aparece (nada de tela vazia)');
-    ok((await page.locator('a:has-text("Conversar com o Mister")').getAttribute('href')) === 'https://wa.me/5521900000000', '"Conversar com o Mister" abre o WhatsApp dele');
     ok(/Neste mês o Mister gastou cerca de US\$ 1,23 da chave de IA da empresa/.test(t), 'o que o Mister custou no mês');
     await page.click('summary:has-text("Avisos obrigatórios (5): esses não desligam")');
     const det = (await page.locator('details').innerText()).replace(/\s+/g, ' ');
@@ -437,8 +483,11 @@ export default async function roteiroMisterParaVoce({ nav, base, ok, foto, largu
     ok(/Falta ligar o seu WhatsApp ao Mister\./.test(await texto(s.page)), 'sem WhatsApp ligado: a tela diz o que falta');
     ok(await doCartao(s.page, NOTA).locator('button:has-text("Lançar")').first().isDisabled(), 'sem WhatsApp: não responde por aqui');
     ok(await doCartao(s.page, BOLETO).locator('button:text-is("Ciente")').isEnabled(), 'mas dá "Ciente"');
-    ok((await s.page.locator('a:has-text("Conversar com o Mister")').count()) === 0, 'e não oferece a conversa');
-    await s.page.click('button:has-text("Ligar em Pessoas")');
+    await s.page.click('button:has-text("Conversar com o Mister")');
+    const semLigar = s.page.locator('[role="dialog"]');
+    ok(await espera(async () => /Falta ligar o seu WhatsApp ao Mister\. É por ele que o Mister conhece você/.test((await semLigar.innerText().catch(() => '')).replace(/\s+/g, ' '))), 'sem WhatsApp: a conversa diz o que falta');
+    ok((await semLigar.locator('textarea').count()) === 0, 'e não há onde escrever');
+    await semLigar.locator('button:has-text("Ligar em Pessoas")').click();
     ok(await espera(async () => (await s.page.locator('h1').first().innerText()).includes('Pessoas')), '"Ligar em Pessoas" leva à parte');
     await s.ctx.close();
   }
@@ -500,6 +549,118 @@ export default async function roteiroMisterParaVoce({ nav, base, ok, foto, largu
     }
   }
 
+  // ── 8b. A conversa com o Mister na tela ──
+  {
+    const antigas = [DITA(1, 'pessoa', 'Qual o telefone da Frios Serra Azul?'), DITA(2, 'mister', 'Está no cadastro do fornecedor.')];
+    const { ctx, page, erros, S } = await abrir(1280, '/mister', { antigas });
+    await pronta(page);
+    await page.click('button:has-text("Conversar com o Mister")');
+    const d = page.locator('[role="dialog"]');
+    await d.locator('[data-mensagem]').first().waitFor({ timeout: 8000 });
+    const t = async () => (await d.innerText()).replace(/\s+/g, ' ');
+    ok(/Conversa com o Mister/.test(await t()) && /É a mesma conversa do WhatsApp\./.test(await t()), 'a gaveta diz que é a mesma conversa do WhatsApp');
+    ok((await d.locator('a:has-text("Abrir no WhatsApp")').getAttribute('href')) === 'https://wa.me/5521900000000', 'o WhatsApp dele continua a um toque');
+    ok(await d.locator('#conversa-texto').evaluate((el) => el === document.activeElement), 'o foco já está no campo');
+    ok((await d.locator('label[for="conversa-texto"]').innerText()) === 'Escreva para o Mister', 'o campo tem rótulo ligado');
+    ok((await d.locator('b:text-is("61 pedidos")').count()) === 1, 'o negrito do WhatsApp aparece como negrito');
+    ok((await d.locator('li a[href^="https://app.exemplo.com/relatorios"]').getAttribute('href')).endsWith('loja=loja-centro'), 'o endereço no texto vira link, sem o ponto final');
+    ok(await espera(async () => (await d.locator('img[src^="blob:"]').count()) === 1) && S.semLogin === 0, 'o gráfico aparece na conversa, pedido com o login');
+    ok((await d.locator('[data-mensagem]').first().innerText()).includes('WhatsApp ·'), 'o que veio do WhatsApp diz de onde veio');
+
+    // Mandar com Enter; Shift+Enter quebra a linha. O corpo leva só o texto e a chave da tentativa.
+    await d.locator('#conversa-texto').fill('como está');
+    await page.keyboard.press('Shift+Enter');
+    await page.keyboard.type('hoje?');
+    await page.keyboard.press('Enter');
+    ok(await espera(() => ultimo(S)?.p === '/mister/conversar'), 'Enter manda');
+    ok(ultimo(S).corpo.texto === 'como está\nhoje?' && /^[0-9a-f-]{36}$/.test(ultimo(S).corpo.chave) && iguais(Object.keys(ultimo(S).corpo).sort(), ['chave', 'texto']), `o corpo: o texto e a chave (${JSON.stringify(ultimo(S).corpo)})`);
+    ok(await espera(async () => /O Mister está respondendo…/.test(await t())), 'enquanto espera, diz que está respondendo');
+    ok(await espera(async () => /Hoje já são 12 pedidos\./.test(await t()), 8000), 'a resposta chega sozinha');
+    ok(await espera(async () => !/O Mister está respondendo…/.test(await t())), 'e a espera sai');
+    ok((await d.locator('#conversa-texto').inputValue()) === '', 'o campo volta vazio');
+
+    // Falhou: o texto fica, e mandar de novo repete a mesma chave.
+    S.falharMandar = 1;
+    const antesDaFalha = S.corpos.length;
+    await d.locator('#conversa-texto').fill('e amanhã?');
+    await d.locator('button:has-text("Mandar")').click();
+    ok(await espera(() => S.corpos.length === antesDaFalha + 1) && (await espera(async () => await d.locator('button:has-text("Mandar")').isEnabled())), 'a falha devolve o botão');
+    ok((await d.locator('#conversa-texto').inputValue()) === 'e amanhã?', 'a falha guarda o texto');
+    await d.locator('button:has-text("Mandar")').click();
+    ok(await espera(() => S.corpos.length === antesDaFalha + 2) && S.corpos.at(-1).corpo.chave === S.corpos.at(-2).corpo.chave, 'mandar de novo repete a mesma chave');
+
+    // O botão e o PIN.
+    await d.locator('button:text-is("Autorizar")').click();
+    ok(await espera(() => ultimo(S).p === '/mister/conversar/tocar') && iguais(ultimo(S).corpo, { mensagem: `t:${uuid(105)}`, botao: 'prop:1:sim' }), `o toque leva a mensagem e o botão (${JSON.stringify(ultimo(S))})`);
+    ok(await espera(async () => /Autorizado\. Mandei a via de teste\./.test(await t())), 'e o resultado aparece na conversa');
+    await d.locator('button:has-text("Conferir e responder com o PIN")').click();
+    const pin = page.locator('[role="dialog"]:has-text("Digite o seu PIN do Regem")');
+    await pin.waitFor({ timeout: 6000 });
+    ok(S.pedidos.includes(`GET /mister/para-voce/itens/${PIN}/pin`), 'o PIN é conferido na própria tela, pelo pedido certo');
+    await page.keyboard.press('Escape');
+    ok(await espera(async () => (await page.locator('[role="dialog"]').count()) === 1), 'o Esc fecha só o PIN (ERR-275)');
+
+    // O PDF abre com o login; o que não está mais lá diz o que fazer.
+    const [aba] = await Promise.all([ctx.waitForEvent('page', { timeout: 8000 }).catch(() => null), d.locator('button:has-text("Abrir relatorio-do-insumo")').click()]);
+    ok(!!aba && S.semLogin === 0, 'o PDF abre noutra aba, pedido com o login');
+    await aba?.close().catch(() => undefined);
+    S.semArquivo = true;
+    await d.locator('button:has-text("Abrir relatorio-do-insumo")').click();
+    ok(await espera(async () => /Este arquivo não está mais aqui\. Peça de novo ao Mister\./.test(await t())), 'o arquivo que saiu diz o que fazer');
+
+    // As mais antigas entram na frente, e a leitura seguinte não as tira.
+    await d.locator('button:has-text("Ver mais antigas")').click();
+    ok(await espera(async () => (await d.locator('[data-mensagem]').first().innerText()).includes('Frios Serra Azul')), 'as mais antigas entram na frente');
+    ok(S.pedidos.some((x) => x.startsWith('GET /mister/conversar?antes=')), 'pedidas pela marca da primeira mensagem');
+    ok((await d.locator('button:has-text("Ver mais antigas")').count()) === 0, 'sem mais antigas, o botão sai');
+    const leituras = S.pedidos.filter((x) => x === 'GET /mister/conversar').length;
+    await d.locator('#conversa-texto').fill('obrigada');
+    await page.keyboard.press('Enter');
+    ok(await espera(() => S.pedidos.filter((x) => x === 'GET /mister/conversar').length > leituras + 1, 8000) && (await d.locator('[data-mensagem]').first().innerText()).includes('Frios Serra Azul'), 'a leitura nova guarda as antigas abertas');
+    await d.locator('#conversa-texto').fill('x'.repeat(1001));
+    ok(/Passou 1 letras do limite/.test(await t()) && (await d.locator('button:has-text("Mandar")').isDisabled()), 'passou do limite: diz quanto e não manda');
+    await page.keyboard.press('Escape');
+    ok(await espera(async () => (await d.count()) === 0), 'o Esc fecha a conversa');
+
+    // "Falar disto": o assunto do cartão vai junto, e dá para tirar.
+    await doCartao(page, PARADO).locator('button:text-is("Falar disto")').click();
+    await d.waitFor({ timeout: 6000 });
+    ok(await espera(async () => /Sobre isto: Pedido 2051 parado há 24 minutos na produção\. O que muda\?/.test(await t())), '"Falar disto" abre com o assunto do cartão');
+    await d.locator('#conversa-texto').fill('quem está com ele?');
+    await page.keyboard.press('Enter');
+    ok(await espera(() => ultimo(S).corpo?.texto === 'quem está com ele?') && ultimo(S).corpo.sobre === PARADO, `o assunto vai pelo id do cartão (${JSON.stringify(ultimo(S).corpo)})`);
+    ok(await espera(async () => !/O que muda\?/.test(await t())), 'depois de mandar, o assunto sai do campo');
+    await page.keyboard.press('Escape');
+    await espera(async () => (await d.count()) === 0);
+    await doCartao(page, BOLETO).locator('button:text-is("Falar disto")').click();
+    await d.locator('button:has-text("Falar de outra coisa")').click();
+    await d.locator('#conversa-texto').fill('outra coisa');
+    await page.keyboard.press('Enter');
+    ok(await espera(() => ultimo(S).corpo?.texto === 'outra coisa') && ultimo(S).corpo.sobre === undefined, '"Falar de outra coisa" tira o assunto');
+    ok(erros.length === 0, `conversa: sem erro na página (${umaLinha(erros.join(' | '))})`);
+    await ctx.close();
+  }
+  {
+    // Vazia, com erro e fora do ar.
+    const { ctx, page, S } = await abrir(1280, '/mister', { conversa: [] });
+    await pronta(page);
+    S.falharConversa = 1;
+    await page.click('button:has-text("Conversar com o Mister")');
+    const d = page.locator('[role="dialog"]');
+    await d.locator('button:has-text("Tentar de novo")').waitFor({ timeout: 8000 });
+    ok((await d.locator('textarea').count()) === 0, 'com erro, não há onde escrever');
+    await d.locator('button:has-text("Tentar de novo")').click();
+    ok(await espera(async () => /Pergunte o que quiser sobre a loja\./.test(await d.innerText())), '"Tentar de novo" lê; a conversa vazia convida a perguntar');
+    S.falharConversa = 1;
+    await d.locator('button:has-text("Como foi ontem?")').click();
+    ok(await espera(() => ultimo(S)?.corpo?.texto === 'Como foi ontem?'), 'a pergunta pronta é mandada como está');
+    ok(await espera(async () => /Não consegui atualizar agora\./.test(await d.innerText())), 'a leitura que falha depois avisa, e a conversa fica');
+    S.foraDoAr = true;
+    ok(await espera(async () => /O Mister está fora do ar agora\. O que já foi dito continua aqui\./.test(await d.innerText()), 20000), 'fora do ar: diz, e o que foi dito continua');
+    ok((await d.locator('textarea').count()) === 0, 'fora do ar, não há onde escrever');
+    await ctx.close();
+  }
+
   // ── 9. As 16 larguras: cada peça aberta ──
   for (const w of larguras) {
     const { ctx, page, erros, S } = await abrir(w, '/mister', { whatsapp: { ligado: true, pausadoEm: emMin(-600) } });
@@ -532,6 +693,7 @@ export default async function roteiroMisterParaVoce({ nav, base, ok, foto, largu
     await aberto(() => doCartao(page, PIN).locator('button:has-text("Conferir e autorizar")').click(), 'Digite o seu PIN do Regem', 'pin');
     S.respostas = [{ texto: 'Confira estas três coisas:\n1. o computador está ligado;\n2. o cabo da internet está no lugar;\n3. a luz do roteador está acesa.', botoes: [{ id: 'x:1', titulo: 'Já conferi' }, { id: 'x:2', titulo: 'Chamar o suporte' }] }];
     await aberto(() => doCartao(page, SERVIDOR).locator('button:has-text("Como resolver")').click(), 'Chamar o suporte', 'resposta');
+    await aberto(() => doCartao(page, PARADO).locator('button:text-is("Falar disto")').click(), 'Falar de outra coisa', 'conversa');
     await page.click('[aria-label="Partes do Mister"] button:has-text("Jeito e memória")');
     await page.waitForSelector('#pv-das', { timeout: 10000 });
     const b = page.locator('[aria-labelledby="t-hora"]').first();

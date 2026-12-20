@@ -17,10 +17,19 @@
 --   quem, quando, o assunto, o código e o tipo do sinal. NUNCA texto de conversa nem telefone. A linha não muda; apagar é
 --   livre (é dado da pessoa, e ela pode mandar apagar tudo). A limpeza do dia tira o que passou de 180 dias.
 --
+-- mister_tela — a CONVERSA com o Mister na tela do Regem (D-AG-13: a mesma do WhatsApp, para não depender só dele). A pergunta
+--   feita na tela mora na mesma fila (`mister_pergunta`, com `origem = 'tela'`); aqui fica o que voltou para a tela.
+--   • `de`: mister, ou pessoa (o botão que ela tocou, o PARAR AVISOS: o que não é pergunta).
+--   • `proposta_id`: a autorização que pede o PIN. O link com o código nunca entra aqui.
+--   • `link`: { titulo, url } com a url CIFRADA (SEGREDOS_CHAVE): o link de encaminhar abre sem login.
+--   • `arquivo`: o gráfico ou o PDF da resposta, até 5 MB. `com_valores`: quem o recebeu via valores em reais na hora.
+--   • `nivel` e `unidade_id`: os da pessoa na hora. Rebaixada ou mudada de loja, ela não relê o que já não alcança.
+--   Some em 30 dias, com o texto das perguntas.
+--
 -- mister_diario.regra — qual ordem da PESSOA segurou a mensagem, quando `barrou = 'pausa'`: nula = PARAR AVISOS (como na 592);
 --   silencio = o horário de ficar quieto; calado = o "não me mande isso".
 --
--- ⚠️ SÓ NUVEM: o servidor da loja pula o arquivo inteiro (as três tabelas ficam em SO_NUVEM no sync-daemon).
+-- ⚠️ SÓ NUVEM: o servidor da loja pula o arquivo inteiro (as quatro tabelas ficam em SO_NUVEM no sync-daemon).
 -- Idempotente; nada que apague objeto (LIC-171). RLS ligada e SEM política (como a 419). Ordem no tempo por
 -- `clock_timestamp()` (V9, ERR-379).
 set local lock_timeout = '5s';
@@ -90,30 +99,65 @@ create or replace trigger tg_mister_sinal_nao_muda
   before update on mister_sinal
   for each row execute function mister_sinal_nao_muda();
 
+alter table mister_pergunta add column if not exists origem text not null default 'whatsapp'
+  constraint ck_mister_pergunta_origem check (origem in ('whatsapp', 'tela'));
+
+create table if not exists mister_tela (
+  id              uuid primary key default gen_random_uuid(),
+  tenant_id       uuid not null references empresa(id) on delete cascade,
+  colaborador_id  uuid not null references colaborador(id) on delete cascade,
+  unidade_id      uuid,                                -- a loja da pessoa na hora (NULL = todas as lojas da empresa)
+  nivel           text not null,
+  com_valores     boolean not null default true,
+  pergunta_id     uuid references mister_pergunta(id) on delete cascade,
+  de              text not null default 'mister',
+  em              timestamptz not null default clock_timestamp(),
+  texto           text not null default '',
+  botoes          jsonb,
+  proposta_id     uuid,
+  link            jsonb,
+  arquivo         bytea,
+  arquivo_nome    text,
+  arquivo_tipo    text,
+  endereco        text,                                -- uma imagem pública do Regem (a tela do "como faço")
+  constraint ck_mister_tela_de check (de in ('mister', 'pessoa')),
+  constraint ck_mister_tela_nivel check (nivel in ('presidente', 'gerente')),
+  constraint ck_mister_tela_texto check (length(texto) <= 8000),
+  constraint ck_mister_tela_arquivo check (
+    (arquivo is null and arquivo_tipo is null)
+    or (arquivo_tipo in ('image/png', 'image/jpeg', 'application/pdf') and octet_length(arquivo) between 1 and 5242880))
+);
+create index if not exists ix_mister_tela_pessoa on mister_tela (tenant_id, colaborador_id, em desc);
+create index if not exists ix_mister_tela_pergunta on mister_tela (pergunta_id) where pergunta_id is not null;
+create index if not exists ix_mister_tela_em on mister_tela (em);
+alter table mister_tela enable row level security;
+
 alter table mister_diario add column if not exists regra text
   constraint ck_mister_diario_regra check (regra is null or (regra in ('silencio', 'calado') and barrou = 'pausa'));
 
 comment on table mister_preferencia is 'Mister (mig 595): quando ele pode falar com cada pessoa (o horário de ficar quieto); só nuvem';
 comment on table mister_calado is 'Mister (mig 595): o que a pessoa pediu para não ir ao WhatsApp dela; continua na tela; só nuvem';
+comment on table mister_tela is 'Mister (mig 595): a conversa na tela do Regem (o que voltou para a tela), 30 dias; só nuvem';
 comment on table mister_sinal is 'Mister (mig 595): o que a pessoa fez com o que ele mandou — sem texto nem telefone, 180 dias; só nuvem';
 
 -- Conferência (no mesmo Run): as tabelas (com RLS), as colunas, os índices, as restrições, o gatilho e a coluna nova.
 select 'tabela' as o_que, c.relname as nome, c.relrowsecurity::text as detalhe
   from pg_class c join pg_namespace n on n.oid = c.relnamespace
- where n.nspname = current_schema() and c.relname in ('mister_preferencia', 'mister_calado', 'mister_sinal')
+ where n.nspname = current_schema() and c.relname in ('mister_preferencia', 'mister_calado', 'mister_sinal', 'mister_tela')
 union all
 select 'colunas', table_name, count(*)::text
   from information_schema.columns
- where table_schema = current_schema() and table_name in ('mister_preferencia', 'mister_calado', 'mister_sinal')
+ where table_schema = current_schema() and table_name in ('mister_preferencia', 'mister_calado', 'mister_sinal', 'mister_tela')
  group by table_name
 union all
 select 'indice', indexname, tablename
   from pg_indexes
- where schemaname = current_schema() and tablename in ('mister_preferencia', 'mister_calado', 'mister_sinal')
+ where schemaname = current_schema() and tablename in ('mister_preferencia', 'mister_calado', 'mister_sinal', 'mister_tela')
 union all
 select 'restricao', conname, contype::text
   from pg_constraint
- where conrelid in (to_regclass('mister_preferencia'), to_regclass('mister_calado'), to_regclass('mister_sinal')) or conname = 'ck_mister_diario_regra'
+ where conrelid in (to_regclass('mister_preferencia'), to_regclass('mister_calado'), to_regclass('mister_sinal'), to_regclass('mister_tela'))
+    or conname in ('ck_mister_diario_regra', 'ck_mister_pergunta_origem')
 union all
 select 'gatilho', tgname, tgenabled::text
   from pg_trigger
@@ -121,5 +165,5 @@ select 'gatilho', tgname, tgenabled::text
 union all
 select 'coluna nova', column_name, data_type
   from information_schema.columns
- where table_schema = current_schema() and table_name = 'mister_diario' and column_name = 'regra'
+ where table_schema = current_schema() and ((table_name = 'mister_diario' and column_name = 'regra') or (table_name = 'mister_pergunta' and column_name = 'origem'))
  order by 1, 2;

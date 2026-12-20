@@ -1,6 +1,7 @@
 // Confere as contas puras de Mister › Para você (`src/lib/para-voce.ts`, protótipo `regem-mister-para-voce`): o prazo escrito no fuso da
 // loja (de noite, com o computador em UTC, o dia é o da loja — V46), "no último dia com folga" pela MESMA régua do servidor (V74), o
-// negrito do WhatsApp que não aparece na tela, quando a resposta cabe num aviso, o custo do mês e o endereço do cartão na API.
+// negrito do WhatsApp que não aparece na tela, quando a resposta cabe num aviso, o custo do mês e o endereço do cartão na API. E as da
+// conversa com o Mister (`src/lib/conversa-do-mister.ts`): a página nova e a antiga, o texto com link e negrito, o dia de cada mensagem.
 // Uso: npm run check:para-voce
 import assert from 'node:assert/strict';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -76,6 +77,38 @@ try {
   // As situações da tela são as do servidor, na mesma ordem.
   const doServidor = /SITUACOES = \[([^\]]+)\]/.exec(readFileSync(join(aqui, '..', '..', 'backend', 'src', 'modules', 'mister', 'mister-para-voce.ts'), 'utf8'))[1].match(/'([^']+)'/g).map((x) => x.slice(1, -1));
   assert.deepEqual(p.SITUACOES.map((s) => s.v), doServidor);
+  // ── A conversa com o Mister na tela ──
+  gravar(join(front, 'lib', 'conversa-do-mister.ts'), 'conversa.mjs', [["'./hoje-na-loja'", "'./hoje-na-loja.mjs'"], ["'./para-voce'", "'./para-voce.mjs'"]]);
+  const c = await import(pathToFileURL(join(tmp, 'conversa.mjs')).href);
+  const msg = (n, o = {}) => ({ id: `t:${n}`, de: 'mister', onde: 'tela', em: `2026-12-19T01:00:0${n}.000000Z`, texto: `m${n}`, ...o });
+  const pagina = (ns, o = {}) => ({ nome: 'Ana', ligado: true, disponivel: true, mensagens: ns.map((n) => msg(n)), haMais: false, respondendo: false, ...o });
+  const ids = (x) => x.mensagens.map((m) => m.id).join(' ');
+  assert.equal(ids(c.comAPaginaNova(null, pagina([3, 4]))), 't:3 t:4');
+  // A página nova manda do começo dela em diante; as antigas que a pessoa abriu ficam, e o "há mais" é o delas.
+  const juntas = c.comAPaginaNova(pagina([1, 2, 3, 4], { haMais: false }), pagina([3, 5], { haMais: true, respondendo: true }));
+  assert.equal(ids(juntas), 't:1 t:2 t:3 t:5');
+  assert.deepEqual([juntas.haMais, juntas.respondendo], [false, true]);
+  assert.equal(c.comAPaginaNova(pagina([3, 4]), pagina([3, 4], { haMais: true })).haMais, true, 'sem antigas abertas, vale o da página nova');
+  // Desligou e ligou de novo: a conversa voltou vazia, e nada de antes fica na tela.
+  assert.equal(ids(c.comAPaginaNova(pagina([1, 2]), pagina([]))), '');
+  const antiga = c.comAPaginaAntiga(pagina([3, 4], { haMais: true, respondendo: true }), pagina([1, 2, 3]));
+  assert.equal(ids(antiga), 't:1 t:2 t:3 t:4', 'nada se repete');
+  assert.deepEqual([antiga.haMais, antiga.respondendo], [false, true]);
+
+  const pedacos = (t) => c.emPedacos(t).map((x) => `${x.tipo}:${x.v}`);
+  assert.deepEqual(pedacos('Vendeu *R$ 10* (veja https://app.exemplo.com/a?b=1).'), ['texto:Vendeu ', 'forte:R$ 10', 'texto: (veja ', 'link:https://app.exemplo.com/a?b=1', 'texto:).']);
+  assert.deepEqual(pedacos('📷 _Vi:_ um freezer'), ['texto:📷 ', 'leve:Vi:', 'texto: um freezer']);
+  assert.deepEqual(pedacos('o arquivo meu_teste_novo.csv'), ['texto:o arquivo meu_teste_novo.csv'], 'o traço de baixo no meio da palavra não é itálico');
+  assert.deepEqual(pedacos('http://sem-cadeado.com e javascript:alert(1)'), ['texto:http://sem-cadeado.com e javascript:alert(1)'], 'só https vira link');
+  assert.deepEqual(pedacos('3 * 4 = 12\n*a\nb*'), ['texto:3 * 4 = 12\n*a\nb*']);
+  assert.deepEqual(pedacos(''), []);
+
+  // 01:00 UTC de 19/12 ainda é 22h de 18/12 na loja.
+  const dias = c.porDia([msg(1, { em: '2026-12-18T02:59:59.999999Z' }), msg(2, { em: '2026-12-18T03:00:00.000001Z' }), msg(3)], noite);
+  assert.deepEqual(dias.map((d) => [d.rotulo, d.mensagens.length]), [['ontem', 1], ['hoje', 2]]);
+  assert.equal(c.horaDaMensagem('2026-12-19T01:00:03.000000Z'), '22:00');
+  const teto = /pergunta: (\d+)/.exec(readFileSync(join(aqui, '..', '..', 'backend', 'src', 'modules', 'mister', 'mister-agente.regras.ts'), 'utf8'));
+  assert.equal(c.LETRAS_POR_MENSAGEM, Number(teto?.[1]), 'o limite de letras da tela é o do servidor');
   console.log('check:para-voce OK — o prazo no dia da loja, o último dia com folga, a resposta que cabe no aviso e as situações do servidor.');
 } finally {
   rmSync(tmp, { recursive: true, force: true });

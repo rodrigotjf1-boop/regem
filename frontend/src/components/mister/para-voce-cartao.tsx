@@ -16,6 +16,7 @@ export type AcaoDoCartao =
   | { tipo: 'agoraNao' }
   | { tipo: 'calar' }
   | { tipo: 'detalhe' }
+  | { tipo: 'conversar' }
   | { tipo: 'deNovo' }
   | { tipo: 'fezFalta'; sim: boolean };
 
@@ -108,6 +109,11 @@ export function CartaoDoParaVoce({ cartao: c, ocupado, semWhatsapp, aoAgir }: { 
         <button type="button" className={discreto} disabled={ocupado} onClick={() => aoAgir({ tipo: 'detalhe' })}>
           Ver de onde veio
         </button>
+        {(c.situacao === 'espera' || c.situacao === 'andamento') && (
+          <button type="button" className={discreto} disabled={ocupado} onClick={() => aoAgir({ tipo: 'conversar' })}>
+            Falar disto
+          </button>
+        )}
         {c.podeCalar && (
           <button type="button" className={discreto} disabled={ocupado} onClick={() => aoAgir({ tipo: 'calar' })}>
             Não me mande isso
