@@ -19,10 +19,13 @@ import {
   FRASE_INCLUIR_NA_SECULLUM,
   FRASE_PONTO_DO_REGEM_DESLIGADO,
   FRASE_PONTO_NA_SECULLUM,
+  diaDoRegem,
+  diasDaSecullumNoMes,
   periodosDaSecullum,
   pontoNaLoja,
   situacaoDoPontoParaATela,
 } from '../../common/ponto-na-secullum';
+import type { PontoOficialLeitura } from '../../common/ponto-oficial-leitura';
 import { AuthService } from '../../auth/auth.service';
 import { ModuloService } from '../modulo/modulo.service';
 import { PontoService } from '../ponto/ponto.service';
@@ -1624,5 +1627,58 @@ descrever('ponto oficial pela Secullum · ligação, leitura, teto, consultas e 
     expect(linhaDaLojaDaSecullum(resumo.find((l) => l.unidadeId === troca) as any, COMP2)).toBe(
       '• Troca (de 15/03 a 31/03; antes, no arquivo do Regem): 1 pessoa · 6 h normais · 30 min extras · 0 min noturnas.',
     );
+  });
+
+  // Fase 8 da contratação (a conta do dia): `fonteDoDia` pelo CONTRATO — a mesma regra do fechamento (V74), o dia da ligação já
+  // é da Secullum, o dia do "Desligar" já é do Regem, ligar de novo abre outro período, o dia no fuso da operação.
+  it('fase 8: a fonte do dia pelo contrato — o dia da ligação já é da Secullum, o do "Desligar" já é do Regem, ligar de novo volta; a mesma regra do fechamento; nada vaza', async () => {
+    const contrato: PontoOficialLeitura = leitura;
+    const T6 = randomUUID();
+    const T7 = randomUUID();
+    await q(`insert into empresa (id, nome) values ($1, 'Fonte do Dia'), ($2, 'Outra Empresa')`, [T6, T7]);
+    const loja = async (nome: string) =>
+      (await q(`insert into unidade (tenant_id, nome, timezone) values ($1, $2, 'America/Sao_Paulo') returning id::text as id`, [T6, nome]))[0].id as string;
+    const troca = await loja('Troca e Volta');
+    const nunca = await loja('Nunca Ligada');
+    const madrugada = await loja('Ligada de Madrugada');
+    // A Troca: ligada em 15/03 às 10:00 de Brasília, desligada em 20/03 às 15:00, ligada de novo em 25/03 às 10:00 (aberta).
+    // A Madrugada: ligada em 15/03 às 02:30 UTC = 14/03 às 23:30 de Brasília (o dia é o do fuso da operação).
+    await q(
+      `insert into secullum_loja_periodo (tenant_id, unidade_id, de, ate) values
+         ($1, $2, '2026-03-15T13:00:00Z', '2026-03-20T18:00:00Z'),
+         ($1, $2, '2026-03-25T13:00:00Z', null),
+         ($1, $3, '2026-03-15T02:30:00Z', null)`,
+      [T6, troca, madrugada],
+    );
+    const fonte = (u: string, dia: string, t = T6) => contrato.fonteDoDia(t, u, dia);
+    expect(await fonte(nunca, '2026-03-16')).toBe('regem');
+    expect(await fonte(troca, '2026-02-28')).toBe('regem');
+    expect(await fonte(troca, '2026-03-14')).toBe('regem');
+    expect(await fonte(troca, '2026-03-15')).toBe('secullum'); // o dia da ligação
+    expect(await fonte(troca, '2026-03-19')).toBe('secullum');
+    expect(await fonte(troca, '2026-03-20')).toBe('regem'); // o dia do "Desligar"
+    expect(await fonte(troca, '2026-03-24')).toBe('regem');
+    expect(await fonte(troca, '2026-03-25')).toBe('secullum'); // ligada de novo
+    expect(await fonte(troca, '2026-04-02')).toBe('secullum'); // o período aberto segue no mês seguinte
+    expect(await fonte(madrugada, '2026-03-13')).toBe('regem');
+    expect(await fonte(madrugada, '2026-03-14')).toBe('secullum'); // 23:30 de Brasília do dia 14
+    // A loja de outra empresa não vaza: pela empresa errada, a Troca é do Regem.
+    expect(await fonte(troca, '2026-03-16', T7)).toBe('regem');
+    // A conferência da entrada (V158): o dia por ida e volta, a loja e a empresa como uuid.
+    expect(await erroDe(fonte(troca, '2026-02-30'))).toMatchObject({ status: 400 });
+    expect(await erroDe(fonte(troca, '16/03/2026'))).toMatchObject({ status: 400 });
+    expect(await erroDe(fonte('loja-que-nao-e-uuid', '2026-03-16'))).toMatchObject({ status: 400 });
+    expect(await erroDe(contrato.fonteDoDia('empresa', troca, '2026-03-16'))).toMatchObject({ status: 400 });
+    // A MESMA regra do fechamento (V74): cada dia de março, pelo contrato e pelo `diasDaSecullumNoMes` + `diaDoRegem`.
+    const dias = await diasDaSecullumNoMes(db, T6, '2026-03-01');
+    for (let d = 1; d <= 31; d++) {
+      const dia = `2026-03-${String(d).padStart(2, '0')}`;
+      for (const u of [troca, nunca, madrugada]) {
+        expect({ u, dia, fonte: await fonte(u, dia) }).toEqual({ u, dia, fonte: diaDoRegem(dias, u, dia) ? 'regem' : 'secullum' });
+      }
+    }
+    // O cartão do dia também responde pelo contrato (a fase 8 o lê daqui): a pessoa sem a Secullum é "não lido".
+    const [{ id: semCpf }] = await q(`insert into colaborador (tenant_id, nome, unidade_id) values ($1, 'Sem CPF', $2) returning id::text as id`, [T6, troca]);
+    expect(await contrato.cartaoDoDia(T6, semCpf, '2026-03-16')).toEqual({ situacao: 'nao_lido', lidoEm: null, batidas: [], horas: null });
   });
 });

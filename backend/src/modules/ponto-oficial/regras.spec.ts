@@ -117,9 +117,16 @@ describe('ponto oficial · regras puras', () => {
     });
   });
 
-  it('sem o módulo do ponto oficial, o contrato responde "sem relógio"', async () => {
+  it('sem o módulo do ponto oficial, o contrato responde "sem relógio": ninguém lido e todo dia do ponto do Regem', async () => {
     await expect(PONTO_SEM_RELOGIO.tipoDoRelogioDaLoja('t', 'u')).resolves.toBeNull();
     await expect(PONTO_SEM_RELOGIO.funcionarioNaSecullum('t', 'u', '12345678909')).resolves.toEqual({ existe: false, lidoEm: null });
+    await expect(PONTO_SEM_RELOGIO.cartaoDoDia('t', 'c', '2026-03-16')).resolves.toEqual({
+      situacao: 'nao_lido',
+      lidoEm: null,
+      batidas: [],
+      horas: null,
+    });
+    await expect(PONTO_SEM_RELOGIO.fonteDoDia('t', 'u', '2026-03-16')).resolves.toBe('regem');
   });
 
   it('as outras colunas do cálculo (lacunas): "Trab.", "Atras.", "Faltas" pelo nome que a loja deu; a que não existe é nula, nunca zero', () => {

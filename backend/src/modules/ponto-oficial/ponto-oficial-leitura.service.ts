@@ -2,7 +2,7 @@ import { BadRequestException, Inject, Injectable, NotFoundException } from '@nes
 import { sql } from 'drizzle-orm';
 import { DRIZZLE, DrizzleDB } from '../../db/drizzle.module';
 import { cpfValido } from '../../common/validadores-br';
-import type { PontoOficialLeitura, TipoDoRelogio } from '../../common/ponto-oficial-leitura';
+import type { CartaoDoDia, FonteDoDia, PontoOficialLeitura, TipoDoRelogio } from '../../common/ponto-oficial-leitura';
 import { somarDias } from '../../common/data';
 import { instanteDoRelogio } from '../../common/relogio-no-fuso';
 import { fusoDe, hojeEOntem, linhas, turnosEscalados } from './dados';
@@ -15,18 +15,17 @@ import {
   situacaoDasHoras,
   somarPorGrupo,
   TIPOS_DE_RELOGIO,
-  type BatidaDoCartao,
   type HorasDoDia,
-  type SituacaoDoCartao,
 } from './regras';
 import { FUSO_SQL } from '../../common/fuso-sql';
-import { diasDaSecullumNoMes, diasNoMes } from '../../common/ponto-na-secullum';
+import { diaDoRegem, diasDaSecullumNoMes, diasNoMes } from '../../common/ponto-na-secullum';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
 // O QUE OUTROS MÓDULOS LEEM DO PONTO OFICIAL (fase P1, mig 588) — por FUNÇÃO, nunca pelas tabelas `secullum_*`. A contratação
-// injeta `PONTO_OFICIAL_LEITURA` (o contrato em `common/ponto-oficial-leitura.ts`); o `cartaoDoDia` fica só aqui por enquanto
-// (a fase 8 da contratação o acrescenta ao contrato). Só leitura do banco: nenhuma chamada à Secullum.
+// injeta `PONTO_OFICIAL_LEITURA` (o contrato em `common/ponto-oficial-leitura.ts`, com os tipos do cartão): o relógio da loja,
+// o funcionário na Secullum, o cartão do dia e a fonte do dia (fase 8 da contratação). Só leitura do banco: nenhuma chamada
+// à Secullum.
 //
 // Regras: a empresa em TODA consulta; a ligação viva ("Ligado" ou "Precisa religar" — os dados lidos continuam valendo
 // enquanto a senha não é religada); "não li" (`nao_lido`) nunca vira "sem batida"; o CPF nunca sai daqui.
@@ -68,15 +67,6 @@ function horasDoCalculo(calc: { colunas: unknown; linhas: unknown; totais: unkno
     fora.extras += h.extras;
   }
   return fora;
-}
-
-export interface CartaoDoDia {
-  situacao: SituacaoDoCartao;
-  /** Quando a Secullum foi lida para este dia (o cartão ou o dia coberto); nulo = nunca lido. */
-  lidoEm: Date | null;
-  batidas: BatidaDoCartao[];
-  /** As horas do dia pelo cálculo da Secullum, em minutos inteiros; nulo = sem o cálculo do mês, ou o cálculo é anterior ao cartão. */
-  horas: HorasDoDia | null;
 }
 
 @Injectable()
@@ -194,6 +184,20 @@ export class PontoOficialLeituraService implements PontoOficialLeitura {
       batidas: batidasDoCartao(horas, dataDoTurno, fuso),
       horas: await this.horas(tenantId, loja.bancoId, p.id, dataDoTurno, cartao.mudouEm ? new Date(cartao.mudouEm) : null),
     };
+  }
+
+  /**
+   * De onde vêm as batidas do `dia` na loja (fase 8 da contratação: a conta do dia). A MESMA regra do fechamento do ponto
+   * (`diasDaSecullumNoMes` + `diaDoRegem`, V74 — nunca uma segunda regra): o dia da ligação já é 'secullum'; o dia do
+   * "Desligar" já é 'regem'; ligar de novo abre outro período; o dia no fuso da operação. A consulta leva a empresa: a loja
+   * de outra empresa (ou nunca ligada) não aparece e fica 'regem' (V130). `dia` conferido pela ida e volta (V158).
+   */
+  async fonteDoDia(tenantId: string, unidadeId: string, dia: string): Promise<FonteDoDia> {
+    exigirUuid(tenantId, 'tenantId');
+    exigirUuid(unidadeId, 'unidadeId');
+    if (!ehDia(dia)) throw new BadRequestException('"dia" inválido (AAAA-MM-DD).');
+    const dias = await diasDaSecullumNoMes(this.db, tenantId, competenciaDe(dia));
+    return diaDoRegem(dias, unidadeId, dia) ? 'regem' : 'secullum';
   }
 
   /**
