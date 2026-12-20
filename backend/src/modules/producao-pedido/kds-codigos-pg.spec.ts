@@ -86,7 +86,7 @@ descrever('os códigos do teclado do KDS (Postgres)', () => {
     expect((await salvar({ som: '7777' })).codigos).toEqual({ ...CODIGOS_PADRAO, dividir: '4321', som: '7777' });
     const [empresa, loja] = await linhas();
     expect(empresa).toMatchObject({ verde_ate_min: 7, rota: { x: 1 }, codigos: { dividir: '4321', som: '7777' } });
-    expect(empresa.updated_at.getTime()).toBeGreaterThan(antes.updated_at.getTime()); // o sync leva a mudança
+    expect(new Date(empresa.updated_at).getTime()).toBeGreaterThan(new Date(antes.updated_at).getTime()); // o sync leva a mudança
     expect(loja).toMatchObject({ unidade_id: U, verde_ate_min: 3, codigos: { dividir: '9999' } });
     // A loja tem as cores dela; os códigos são os da empresa.
     expect(await daFila()).toMatchObject({ verdeAteMin: 3, codigos: { dividir: '4321', som: '7777' } });
