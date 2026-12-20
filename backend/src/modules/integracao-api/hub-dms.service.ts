@@ -195,7 +195,7 @@ export class HubDmsService implements OnModuleInit, OnApplicationShutdown {
   }
 
   /** O que os achados do Regem viraram na fila do hub. Nulo: não deu para ler. */
-  async lerAchados(vigia: string): Promise<{ endereco: string | null; achados: AchadoNoHub[] } | null> {
+  async lerAchados(vigia: string): Promise<{ endereco: string | null; avisa: boolean; achados: AchadoNoHub[] } | null> {
     return this.cliente ? this.cliente.lerAchados(vigia) : null;
   }
 

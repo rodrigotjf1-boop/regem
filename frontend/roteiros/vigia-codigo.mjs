@@ -307,7 +307,7 @@ export default async function roteiroVigiaCodigo({ nav, base, ok, foto, larguras
   }
 
   // ── a fila de achados do hub: aqui vira atalho (FA-8) ──
-  const FILA = { historiaEm: haH(30), lidoEm: haH(0.05), endereco: 'https://hub.exemplo.test/#achados', erro: null, pendentes: 0 };
+  const FILA = { historiaEm: haH(30), lidoEm: haH(0.05), endereco: 'https://hub.exemplo.test/console#achados', erro: null, pendentes: 0, avisa: true };
   for (const w of larguras) {
     const { ctx, page, erros, S } = await abrir(w, 900, { estado: ESTADO({ hub: { ...FILA, erro: 'O hub não respondeu. O Regem tenta de novo em 5 minutos, e nada se perde.', pendentes: 2 } }) });
     await naAba(page);
@@ -315,6 +315,7 @@ export default async function roteiroVigiaCodigo({ nav, base, ok, foto, larguras
     await ver(page, 'main >> text=Rota nova sem a marca no mapa do Mister', 20000);
     const t = await texto(page);
     ok(t.includes('aparece aqui em até 5 minutos (última leitura: hoje') || t.includes('aparece aqui em até 5 minutos (última leitura: ontem'), `${w}px: o atalho diz quando leu a fila por último`);
+    ok(t.includes('O e-mail dos achados críticos e altos também sai de lá.'), `${w}px: diz de onde sai o e-mail`);
     ok(t.includes('nada se perde. 2 voltas esperam para ir.'), `${w}px: o hub fora do ar: diz que espera e quantas voltas faltam`);
     const link = page.locator('main a:has-text("Abrir a fila de achados")');
     ok((await link.getAttribute('href')) === FILA.endereco && (await link.getAttribute('rel')) === 'noopener noreferrer', `${w}px: o atalho abre a fila do hub em outra aba`);

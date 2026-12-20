@@ -25,7 +25,7 @@ export type AchadoDaLista = {
 };
 
 /** A fila de achados do hub (mig 597): com `historiaEm`, as decisões são lá e aqui a lista é só leitura. */
-export type FilaDoHub = { historiaEm: string | null; lidoEm: string | null; endereco: string | null; erro: string | null; pendentes: number };
+export type FilaDoHub = { historiaEm: string | null; lidoEm: string | null; endereco: string | null; erro: string | null; pendentes: number; /** O e-mail do achado é do hub. */ avisa?: boolean };
 
 export type EventoDoAchado = { em: string; oque: 'chegou' | 'voltou' | 'email' | 'decisao' | 'desfez'; volta?: string; pessoas?: number; quem?: string; para?: string; link?: string; motivo?: string };
 

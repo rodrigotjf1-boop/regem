@@ -10,7 +10,7 @@
 import { createHash, createHmac, createPublicKey, randomBytes, randomUUID, timingSafeEqual, verify as conferirAssinatura, type JsonWebKey, type KeyObject } from 'node:crypto';
 import { isIP } from 'node:net';
 
-export const VERSAO_PACOTE = '0.14.0';
+export const VERSAO_PACOTE = '0.15.0';
 
 const DIA_MS = 86_400_000;
 
@@ -2318,8 +2318,12 @@ export class ClienteHub {
     return r === 'sem_rota' ? 'sem_fila' : r === 'descartar' ? 'recusado' : r;
   }
 
-  /** O que os achados deste produto viraram no hub, e o endereço da fila. Nulo: não deu para ler (nunca "não há nenhum"). */
-  async lerAchados(vigia: string): Promise<{ endereco: string | null; achados: AchadoNoHub[] } | null> {
+  /**
+   * O que os achados deste produto viraram no hub, e o endereço da fila. Nulo: não deu para ler (nunca "não há nenhum").
+   * `avisa` (0.15.0): o hub já avisa a DMS do que chega na fila; o vigia que manda o próprio aviso para de mandar. O hub
+   * antigo, ou sem canal, não diz: fica `false`, e o vigia segue avisando.
+   */
+  async lerAchados(vigia: string): Promise<{ endereco: string | null; avisa: boolean; achados: AchadoNoHub[] } | null> {
     let r: Response;
     try {
       r = await this.pedir('GET', `/api/v1/achados?vigia=${encodeURIComponent(vigia)}`);
@@ -2332,12 +2336,12 @@ export class ClienteHub {
       this.falhou(`o hub respondeu ${r.status} nos achados`);
       return null;
     }
-    const j = (await r.json().catch(() => null)) as { endereco?: unknown; achados?: unknown } | null;
+    const j = (await r.json().catch(() => null)) as { endereco?: unknown; avisa?: unknown; achados?: unknown } | null;
     if (!j || !Array.isArray(j.achados) || !j.achados.every(achadoNoHubValido)) {
       this.falhou('os achados vieram fora do formato');
       return null;
     }
-    return { endereco: typeof j.endereco === 'string' && /^https:\/\//.test(j.endereco) ? j.endereco : null, achados: j.achados };
+    return { endereco: typeof j.endereco === 'string' && /^https:\/\//.test(j.endereco) ? j.endereco : null, avisa: j.avisa === true, achados: j.achados };
   }
 
   /** A batida: a versão, desde quando, a chave própria e a lista lida. A lista mais nova no hub faz ler na hora. */

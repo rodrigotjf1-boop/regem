@@ -18,6 +18,8 @@ import { A_FILA_DO_HUB, AchadoGuardado, LOTE_DA_HISTORIA, VIGIA_NO_HUB, achadoPa
 //     sem achado também vai, se for recente: é o sinal de vida do vigia;
 //  3. a LEITURA: o que cada achado virou lá volta para cá, para a memória do vigia (`GET /vigia/memoria`) não repetir o que já
 //     foi decidido. Nunca mexe no achado que tem volta ainda não entregue: o daqui é mais novo.
+// O E-MAIL do achado novo é do hub quando a leitura diz `avisa` (pacote 0.15.0). A palavra dele vale 30 minutos: sem ler de novo,
+// o Regem volta a avisar; e a volta que o hub não recebeu em uma hora também (`vigia-codigo.service.ts`).
 // Nada de rede dentro de transação (V167). O hub sem a fila (404), fora do ar ou desligado: tudo espera aqui, e a aba diz.
 
 const linhas = (r: any) => (r?.rows ?? r ?? []) as any[];
@@ -31,6 +33,8 @@ const HORAS_DO_SINAL = 4;
 const MINUTOS_SEM_FILA = 30;
 /** A volta que o hub recusou pelo formato espera isto, sem segurar as outras. */
 const HORAS_DA_RECUSADA = 6;
+/** Quanto vale o "eu aviso" do hub sem ler de novo (a leitura é a cada 5 min). */
+const MINUTOS_DO_AVISA = 30;
 /** Para de mandar antes de a vez vencer (10 min). */
 const PRAZO_MS = 5 * 60_000;
 
@@ -190,7 +194,8 @@ export class VigiaNoHubService {
     const decisoes = JSON.stringify([...new Map(lido.achados.map((a) => [a.chave, decisaoDoHub(a)])).values()]);
     await this.db.transaction(async (tx: any) => {
       // A mesma trava da entrega (`entregar`): a volta que está entrando termina antes, e o "pendente" abaixo já a vê.
-      await tx.execute(sql`update vigia_codigo_sinal set hub_lido_em = clock_timestamp(), hub_endereco = ${lido.endereco} where id = 1`);
+      await tx.execute(sql`update vigia_codigo_sinal set hub_lido_em = clock_timestamp(), hub_endereco = ${lido.endereco},
+               hub_avisa_ate = ${lido.avisa ? sql`clock_timestamp() + make_interval(mins => ${MINUTOS_DO_AVISA}::int)` : sql`null`} where id = 1`);
       const veio = sql`jsonb_to_recordset(${decisoes}::jsonb) as x(chave text, codigo text, para text, link text, motivo text, em timestamptz)`;
       await tx.execute(sql`update vigia_codigo_achado a set hub_codigo = x.codigo from ${veio} where a.impressao = x.chave and a.hub_codigo is distinct from x.codigo`);
       await tx.execute(sql`

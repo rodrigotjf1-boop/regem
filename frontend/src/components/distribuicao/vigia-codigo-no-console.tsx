@@ -99,7 +99,7 @@ function FaixaDaFila({ h }: { h: FilaDoHub }) {
         <p className="font-semibold text-sky-100">As decisões dos achados agora são na fila do hub da DMS</p>
         <p className="mt-1 text-sm text-sky-50/90">
           Lá estão os achados de todos os produtos, com prazo e dono. Aqui ficam a prova inteira, as voltas e a chave. O que for decidido lá aparece aqui em até 5 minutos
-          {h.lidoEm ? ` (última leitura: ${quando(h.lidoEm)})` : ''}.
+          {h.lidoEm ? ` (última leitura: ${quando(h.lidoEm)})` : ''}.{h.avisa ? ' O e-mail dos achados críticos e altos também sai de lá.' : ''}
         </p>
         {h.erro && (
           <p className="mt-1 text-sm text-amber-100">
