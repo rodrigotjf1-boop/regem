@@ -29,7 +29,16 @@
 -- mister_diario.regra — qual ordem da PESSOA segurou a mensagem, quando `barrou = 'pausa'`: nula = PARAR AVISOS (como na 592);
 --   silencio = o horário de ficar quieto; calado = o "não me mande isso".
 --
--- ⚠️ SÓ NUVEM: o servidor da loja pula o arquivo inteiro (as quatro tabelas ficam em SO_NUVEM no sync-daemon).
+-- mister_decisao — a IA que escolhe o que vira mensagem, EM TESTE (passo 3): para cada aviso que o Mister mandou, o que ela teria
+--   feito. Nada sai diferente. Nasce desligada (`mister_conversa_config.ia_decide`); os modos `sem_risco` e `tudo` já cabem na
+--   restrição, e o servidor só aceita os dois primeiros por enquanto.
+--   • `importa`, `sem_fazer`, `espera_h`: a leitura 1 (o fato, sem a pessoa). `destino`, `quer`, `motivo`, `pesou`: a leitura 2.
+--   • `pesou`: memoria:<id> | fato | numeros | hora | partida — o que decidiu, pelo código, nunca uma explicação inventada.
+--   • `situacao`: lendo (pega em `pega_em`) | decidida | sem_ia (com a `falha`). Some com a linha do diário (180 dias).
+--
+-- mister_avaliacao.conjunto — a rodada é das perguntas (como sempre) ou da decisão (os casos inventados, por perfil).
+--
+-- ⚠️ SÓ NUVEM: o servidor da loja pula o arquivo inteiro (as cinco tabelas ficam em SO_NUVEM no sync-daemon).
 -- Idempotente; nada que apague objeto (LIC-171). RLS ligada e SEM política (como a 419). Ordem no tempo por
 -- `clock_timestamp()` (V9, ERR-379).
 set local lock_timeout = '5s';
@@ -135,6 +144,51 @@ alter table mister_tela enable row level security;
 alter table mister_diario add column if not exists regra text
   constraint ck_mister_diario_regra check (regra is null or (regra in ('silencio', 'calado') and barrou = 'pausa'));
 
+alter table mister_conversa_config add column if not exists ia_decide text not null default 'desligada'
+  constraint ck_mister_conversa_ia_decide check (ia_decide in ('desligada', 'teste', 'sem_risco', 'tudo'));
+
+alter table mister_avaliacao add column if not exists conjunto text not null default 'perguntas'
+  constraint ck_mister_avaliacao_conjunto check (conjunto in ('perguntas', 'decisao'));
+
+create table if not exists mister_decisao (
+  id              uuid primary key default gen_random_uuid(),
+  tenant_id       uuid not null references empresa(id) on delete cascade,
+  unidade_id      uuid,                                -- a loja do assunto (NULL = a empresa)
+  colaborador_id  uuid not null references colaborador(id) on delete cascade,
+  diario_id       uuid not null references mister_diario(id) on delete cascade,
+  em              timestamptz not null,                -- quando o Mister mandou: é essa hora que a IA julga
+  origem          text not null,
+  assunto         text not null,
+  ref             text not null,
+  fase            text,
+  situacao        text not null default 'lendo',
+  pega_em         timestamptz not null default clock_timestamp(),
+  tentativas      smallint not null default 1,
+  importa         smallint,
+  sem_fazer       text,
+  espera_h        smallint,
+  destino         text,
+  quer            smallint,
+  motivo          text,
+  pesou           text,
+  modelo          text,
+  versao          text,
+  falha           text,
+  decidida_em     timestamptz,
+  constraint ck_mister_decisao_situacao check (situacao in ('lendo', 'decidida', 'sem_ia')),
+  constraint ck_mister_decisao_destino check (destino is null or destino in ('agora', 'junto', 'tela', 'perguntar')),
+  constraint ck_mister_decisao_notas check ((importa is null or importa between 0 and 100) and (quer is null or quer between 0 and 100)),
+  constraint ck_mister_decisao_coerente check ((situacao = 'decidida') = (destino is not null) and (situacao = 'sem_ia') = (falha is not null))
+);
+-- Uma decisão por linha do diário: é ela que impede pagar a mesma leitura duas vezes.
+create unique index if not exists uq_mister_decisao_diario on mister_decisao (diario_id);
+create index if not exists ix_mister_decisao_pessoa on mister_decisao (tenant_id, colaborador_id, em desc);
+-- A leitura 1 do mesmo aviso, para as outras pessoas que o receberam.
+create index if not exists ix_mister_decisao_ref on mister_decisao (tenant_id, ref) where importa is not null;
+create index if not exists ix_mister_decisao_lendo on mister_decisao (pega_em) where situacao = 'lendo';
+alter table mister_decisao enable row level security;
+
+comment on table mister_decisao is 'Mister (mig 595): o que a IA faria com cada aviso, em teste; nada sai diferente; só nuvem';
 comment on table mister_preferencia is 'Mister (mig 595): quando ele pode falar com cada pessoa (o horário de ficar quieto); só nuvem';
 comment on table mister_calado is 'Mister (mig 595): o que a pessoa pediu para não ir ao WhatsApp dela; continua na tela; só nuvem';
 comment on table mister_tela is 'Mister (mig 595): a conversa na tela do Regem (o que voltou para a tela), 30 dias; só nuvem';
@@ -143,21 +197,21 @@ comment on table mister_sinal is 'Mister (mig 595): o que a pessoa fez com o que
 -- Conferência (no mesmo Run): as tabelas (com RLS), as colunas, os índices, as restrições, o gatilho e a coluna nova.
 select 'tabela' as o_que, c.relname as nome, c.relrowsecurity::text as detalhe
   from pg_class c join pg_namespace n on n.oid = c.relnamespace
- where n.nspname = current_schema() and c.relname in ('mister_preferencia', 'mister_calado', 'mister_sinal', 'mister_tela')
+ where n.nspname = current_schema() and c.relname in ('mister_preferencia', 'mister_calado', 'mister_sinal', 'mister_tela', 'mister_decisao')
 union all
 select 'colunas', table_name, count(*)::text
   from information_schema.columns
- where table_schema = current_schema() and table_name in ('mister_preferencia', 'mister_calado', 'mister_sinal', 'mister_tela')
+ where table_schema = current_schema() and table_name in ('mister_preferencia', 'mister_calado', 'mister_sinal', 'mister_tela', 'mister_decisao')
  group by table_name
 union all
 select 'indice', indexname, tablename
   from pg_indexes
- where schemaname = current_schema() and tablename in ('mister_preferencia', 'mister_calado', 'mister_sinal', 'mister_tela')
+ where schemaname = current_schema() and tablename in ('mister_preferencia', 'mister_calado', 'mister_sinal', 'mister_tela', 'mister_decisao')
 union all
 select 'restricao', conname, contype::text
   from pg_constraint
- where conrelid in (to_regclass('mister_preferencia'), to_regclass('mister_calado'), to_regclass('mister_sinal'), to_regclass('mister_tela'))
-    or conname in ('ck_mister_diario_regra', 'ck_mister_pergunta_origem')
+ where conrelid in (to_regclass('mister_preferencia'), to_regclass('mister_calado'), to_regclass('mister_sinal'), to_regclass('mister_tela'), to_regclass('mister_decisao'))
+    or conname in ('ck_mister_diario_regra', 'ck_mister_pergunta_origem', 'ck_mister_conversa_ia_decide', 'ck_mister_avaliacao_conjunto')
 union all
 select 'gatilho', tgname, tgenabled::text
   from pg_trigger
@@ -165,5 +219,6 @@ select 'gatilho', tgname, tgenabled::text
 union all
 select 'coluna nova', column_name, data_type
   from information_schema.columns
- where table_schema = current_schema() and ((table_name = 'mister_diario' and column_name = 'regra') or (table_name = 'mister_pergunta' and column_name = 'origem'))
+ where table_schema = current_schema() and ((table_name = 'mister_diario' and column_name = 'regra') or (table_name = 'mister_pergunta' and column_name = 'origem')
+        or (table_name = 'mister_conversa_config' and column_name = 'ia_decide') or (table_name = 'mister_avaliacao' and column_name = 'conjunto'))
  order by 1, 2;

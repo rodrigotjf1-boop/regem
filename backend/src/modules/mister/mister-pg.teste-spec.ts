@@ -82,6 +82,9 @@ import { MODELO_DO_AVISO } from './mister-modelos';
 import { TEXTOS_DAS_TRAVAS, TETO_POR_HORA } from './mister-travas';
 import { MisterTravasService } from './mister-travas.service';
 import { MisterGuardadosService } from './mister-guardados.service';
+import { MisterDecisaoService } from './mister-decisao.service';
+import { lerLeituraUm, pedidoDaLeitura2 } from './mister-decisao';
+import { CASOS_DA_DECISAO, VEZES_POR_CASO, fatoDoCaso } from './mister-decisao-casos';
 import { MisterParaVoceService } from './mister-para-voce.service';
 import { MisterPreferenciaService } from './mister-preferencia.service';
 import { MisterConversaTelaService } from './mister-conversa-tela.service';
@@ -6096,7 +6099,7 @@ export function testesDoMisterComPostgres(): void {
         try {
           await c.query('begin');
           await c.query(`set local session_replication_role = replica`);
-          for (const t of ['mister_diario', 'mister_sinal', 'mister_calado', 'mister_preferencia']) await c.query(`delete from ${t} where tenant_id = any($1::uuid[])`, [[A, B]]);
+          for (const t of ['mister_decisao', 'mister_diario', 'mister_sinal', 'mister_calado', 'mister_preferencia']) await c.query(`delete from ${t} where tenant_id = any($1::uuid[])`, [[A, B]]);
           await c.query('commit');
         } catch (e) {
           await c.query('rollback').catch(() => {});
@@ -6546,6 +6549,280 @@ export function testesDoMisterComPostgres(): void {
         } finally {
           delete process.env.EDGE_MODE;
         }
+      });
+
+      // A IA que escolhe o que vira mensagem, em teste (passo 3): a decisão fica anotada e nada sai diferente.
+      describe('a IA decide, em teste', () => {
+        const conversaCfg = new MisterConversaConfigService(db, auditoria);
+        const memoria = new MisterMemoriaService(db, auditoria);
+        const decisao = new MisterDecisaoService(db, ia, conversaCfg, memoria, preferencia, ferramentas);
+        const json = (o: unknown) => ({ stop_reason: 'end_turn', content: [{ type: 'text', text: JSON.stringify(o) }], usage: { input_tokens: 900, output_tokens: 120 } });
+        const importa = (n = 80) => json({ importa: n, sem_fazer: 'A cozinha para.', espera_horas: 0 });
+        const decide = (...ds: [string, Record<string, unknown>?][]) => json({ decisoes: ds.map(([destino, mais], i) => ({ id: `a${i + 1}`, destino, quer: 70, motivo: 'Sem isto a cozinha para.', pesou: 'fato', ...mais })) });
+        const recusa = (status: number, texto = 'fora do ar') => ({ erro: Object.assign(new Error(texto), { status }) });
+        const doBanco = () => q(`select d.*, c.nome from mister_decisao d join colaborador c on c.id = d.colaborador_id where d.tenant_id = any($1::uuid[]) order by d.em, c.nome`, [[A, B]]);
+        /** O aviso da impressora, mandado de verdade a quem está no "Vai para". */
+        const mandarAviso = async (chave = '1', para = ['presidente']) => {
+          await vaiPara('impressora', para);
+          avisosPv.incidentes = [impressora(chave)];
+          await avisosPv.volta([A]);
+        };
+        const noDiario = (colaborador: string, o: Record<string, unknown> = {}) => {
+          const l: Record<string, unknown> = { tenant_id: A, colaborador_id: pessoa[colaborador], origem: 'aviso', assunto: 'impressora', ref: randomUUID(), fase: 'abriu', decisao: 'agora', ...o };
+          const k = Object.keys(l);
+          return q(`insert into mister_diario (${k.join(', ')}) values (${k.map((_, i) => `$${i + 1}`).join(', ')}) returning id`, Object.values(l));
+        };
+        const ligarTeste = () => conversaCfg.salvar(ana(), { iaDecide: 'teste' });
+        beforeEach(async () => {
+          comIa();
+          ia.pedidos.length = 0;
+          ia.roteiro = [];
+          await q(`delete from mister_conversa_config where tenant_id = $1`, [A]);
+          await q(`delete from mister_memoria where tenant_id = $1`, [A]);
+          await q(`delete from ia_uso_dia where tenant_id = $1 and recurso = 'mister_decisao'`, [A]);
+        });
+        afterAll(() => q(`delete from mister_conversa_config where tenant_id = $1`, [A]));
+
+        it('nasce desligada: nada é lido, nada é gasto; e o servidor só aceita desligada ou em teste', async () => {
+          await mandarAviso();
+          expect(await decisao.decidir(A)).toBe(0);
+          // A empresa que já salvou outro ajuste (a linha existe) também nasce com esta desligada.
+          await conversaCfg.salvar(ana(), { ficaDeOlho: true });
+          expect(await decisao.decidir(A)).toBe(0);
+          expect([ia.pedidos.length, (await doBanco()).length]).toEqual([0, 0]);
+          for (const v of ['sem_risco', 'tudo', true, null, '']) await expect(conversaCfg.salvar(ana(), { iaDecide: v })).rejects.toThrow('escolha desligada ou em teste');
+          expect((await conversaCfg.daEmpresa(A)).iaDecide).toBe('desligada');
+          // Salvar outro ajuste não mexe neste.
+          await ligarTeste();
+          await conversaCfg.salvar(ana(), { ficaDeOlho: true });
+          expect((await conversaCfg.daEmpresa(A)).iaDecide).toBe('teste');
+        });
+
+        it('as duas leituras: a do fato uma vez só, a de cada pessoa com o que é dela; nada sai diferente', async () => {
+          await ligarTeste();
+          const telCarlos = telefone();
+          await ligar('carlos', telCarlos, A, 'gerente');
+          await janelaAberta('carlos');
+          await q(`insert into mister_memoria (tenant_id, colaborador_id, texto, origem) values ($1, $2, 'Impressora é com o gerente, me deixa na tela.', 'conversa')`, [A, pessoa.ana]);
+          const antes = numero.enviadas.length;
+          await mandarAviso('1', ['presidente', 'gerente']);
+          const saiu = numero.enviadas.length;
+          expect(saiu - antes).toBe(2);
+          // O que ela disse DEPOIS do aviso não entra: a decisão é a daquela hora.
+          await q(`insert into mister_memoria (tenant_id, colaborador_id, texto, origem, criado_em) values ($1, $2, 'Não me fale mais de cozinha.', 'conversa', clock_timestamp() + interval '1 second')`, [A, pessoa.ana]);
+          ia.roteiro = [importa(91), decide(['tela', { pesou: 'p1', motivo: 'Você pediu para deixar na tela.' }]), decide(['agora'])];
+          expect(await decisao.decidir(A)).toBe(2);
+          expect(ia.pedidos).toHaveLength(3);
+          const [um, daAna, doCarlos] = ia.pedidos;
+          // A leitura 1 não sabe de ninguém; a de cada um só traz a fala dele.
+          expect(um.messages[0].content).toContain('impressora Cozinha parada');
+          expect(um.messages[0].content).not.toContain('com o gerente');
+          expect(daAna.messages[0].content).toContain('Impressora é com o gerente');
+          expect(daAna.messages[0].content).not.toContain('Não me fale mais de cozinha');
+          expect(doCarlos.messages[0].content).not.toContain('Impressora é com o gerente');
+          expect(JSON.parse(doCarlos.messages[0].content).pessoa).toMatchObject({ nivel: 'gerente', conversa_aberta: true, disse: [] });
+          expect(um.output_config).toMatchObject({ effort: 'low', format: { type: 'json_schema' } });
+          expect((await doBanco()).map((d) => [d.nome.split(' ')[0], d.situacao, d.importa, d.destino, d.pesou?.slice(0, 8), d.falha])).toEqual(
+            expect.arrayContaining([
+              ['Ana', 'decidida', 91, 'tela', 'memoria:', null],
+              ['Carlos', 'decidida', 91, 'agora', 'fato', null],
+            ]),
+          );
+          // Nada saiu, nada mudou no aviso, e a volta seguinte não paga de novo.
+          expect(numero.enviadas).toHaveLength(saiu);
+          expect((await q(`select count(*)::int as n from mister_aviso where tenant_id = $1 and situacao = 'aberto'`, [A]))[0].n).toBe(1);
+          expect(await decisao.decidir(A)).toBe(0);
+          expect(ia.pedidos).toHaveLength(3);
+          expect((await q(`select chamadas::int as n from ia_uso_dia where tenant_id = $1 and recurso = 'mister_decisao'`, [A]))[0].n).toBe(3);
+        });
+
+        it('não passam por ela: o obrigatório, o "resolvido", o que foi segurado, o resumo e o lembrete; e o que ela não achou fecha com o motivo', async () => {
+          await ligarTeste();
+          await noDiario('ana', { assunto: 'impressora', obrigatorio: true });
+          await noDiario('ana', { assunto: 'chave_ia' });
+          await noDiario('ana', { fase: 'resolveu' });
+          await noDiario('ana', { decisao: 'segurado', barrou: 'teto_hora' });
+          await noDiario('ana', { origem: 'relatorio', assunto: 'resumo_dia' });
+          await noDiario('ana', { origem: 'lembrete', assunto: 'lembrete' });
+          expect(await decisao.decidir(A)).toBe(0);
+          expect(await doBanco()).toEqual([]);
+          // Um aviso que sumiu, e uma pessoa que não fala mais com o Mister.
+          await noDiario('ana');
+          await noDiario('edu');
+          expect(await decisao.decidir(A)).toBe(0);
+          expect((await doBanco()).map((d) => [d.nome.split(' ')[0], d.situacao, d.falha]).sort()).toEqual([
+            ['Ana', 'sem_ia', 'sem_fato'],
+            ['Edu', 'sem_ia', 'sem_acesso'],
+          ]);
+          expect(ia.pedidos).toEqual([]);
+        });
+
+        it('falha de passagem tenta de novo depois, até 3 vezes; resposta pela metade não vira decisão', async () => {
+          await ligarTeste();
+          await mandarAviso();
+          const passar = () => q(`update mister_decisao set pega_em = pega_em - interval '11 minutes' where tenant_id = $1`, [A]);
+          ia.roteiro = [recusa(529)];
+          expect(await decisao.decidir(A)).toBe(0);
+          expect((await doBanco()).map((d) => [d.situacao, d.tentativas])).toEqual([['lendo', 1]]);
+          // Antes da hora, ninguém pega de novo.
+          expect(await decisao.decidir(A)).toBe(0);
+          expect(ia.pedidos).toHaveLength(1);
+          await passar();
+          ia.roteiro = [json({ importa: 'muito' })];
+          await decisao.decidir(A);
+          await passar();
+          ia.roteiro = [importa(), recusa(529)];
+          await decisao.decidir(A);
+          expect((await doBanco()).map((d) => [d.situacao, d.tentativas])).toEqual([['lendo', 3]]);
+          await passar();
+          expect(await decisao.decidir(A)).toBe(0);
+          expect((await doBanco()).map((d) => [d.situacao, d.falha, d.destino])).toEqual([['sem_ia', 'sem_resposta', null]]);
+          // Dois avisos na fila e a IA só respondeu um: o outro fica sem decisão, nunca com um padrão.
+          await q(`delete from mister_aviso where tenant_id = $1`, [A]);
+          await zerar();
+          await vaiPara('impressora', ['presidente']);
+          avisosPv.incidentes = [impressora('1'), impressora('2', 'Bar')];
+          await avisosPv.volta([A]);
+          ia.roteiro = [importa(), importa(), decide(['junto'])];
+          expect(await decisao.decidir(A)).toBe(1);
+          expect((await doBanco()).map((d) => [d.situacao, d.destino, d.falha]).sort()).toEqual([
+            ['decidida', 'junto', null],
+            ['sem_ia', null, 'resposta_incompleta'],
+          ]);
+        });
+
+        it('sem crédito, a empresa inteira para na hora; no teto do dia, nem pergunta', async () => {
+          await ligarTeste();
+          await ligar('carlos', telefone(), A, 'gerente');
+          await mandarAviso('1', ['presidente', 'gerente']);
+          ia.roteiro = [recusa(402, 'Your credit balance is too low')];
+          expect(await decisao.decidir(A)).toBe(0);
+          expect(ia.pedidos).toHaveLength(1);
+          expect((await doBanco()).map((d) => [d.situacao, d.falha])).toEqual([
+            ['sem_ia', 'sem_credito'],
+            ['sem_ia', 'sem_credito'],
+          ]);
+          await q(`delete from mister_aviso where tenant_id = $1`, [A]);
+          await zerar();
+          ia.pedidos.length = 0;
+          process.env.MISTER_DECISAO_TETO_USD = '0.0001';
+          try {
+            await mandarAviso('2');
+            // A primeira leitura cabe; a segunda já passou do teto.
+            ia.roteiro = [importa()];
+            expect(await decisao.decidir(A)).toBe(0);
+            expect(ia.pedidos).toHaveLength(1);
+            await q(`delete from mister_aviso where tenant_id = $1`, [A]);
+            await zerar();
+            await mandarAviso('3');
+            expect(await decisao.decidir(A)).toBe(0);
+            expect(ia.pedidos).toHaveLength(1);
+            expect((await doBanco()).map((d) => [d.situacao, d.falha])).toEqual([['sem_ia', 'teto_do_dia']]);
+          } finally {
+            delete process.env.MISTER_DECISAO_TETO_USD;
+          }
+        });
+
+        it('duas cópias da API ao mesmo tempo: só uma paga; e quem perdeu a vez no meio não grava por cima', async () => {
+          await ligarTeste();
+          await mandarAviso();
+          const outra = new MisterDecisaoService(db, ia, conversaCfg, memoria, preferencia, ferramentas);
+          ia.roteiro = [importa(), decide(['agora'])];
+          const feitas = await Promise.all([decisao.decidir(A), outra.decidir(A)]);
+          expect(feitas.sort()).toEqual([0, 1]);
+          expect(ia.pedidos).toHaveLength(2);
+          // Enquanto a IA responde, outra cópia pegou a linha (a primeira parecia morta).
+          await q(`delete from mister_aviso where tenant_id = $1`, [A]);
+          await zerar();
+          await mandarAviso('2');
+          ia.roteiro = [
+            importa(),
+            async () => {
+              await q(`update mister_decisao set pega_em = clock_timestamp(), tentativas = 2 where tenant_id = $1`, [A]);
+              return decide(['tela']);
+            },
+          ];
+          expect(await decisao.decidir(A)).toBe(0);
+          expect((await doBanco()).map((d) => [d.situacao, d.destino, d.tentativas])).toEqual([['lendo', null, 2]]);
+        });
+
+        it('"o que ela faria": só o de quem está olhando, com o que a pessoa fez depois; a fala apagada some', async () => {
+          await ligarTeste();
+          await ligar('carlos', telefone(), A, 'gerente');
+          const [{ id: fala }] = await q(`insert into mister_memoria (tenant_id, colaborador_id, texto, origem) values ($1, $2, 'Impressora me deixa na tela.', 'conversa') returning id`, [A, pessoa.ana]);
+          await mandarAviso('1', ['presidente', 'gerente']);
+          ia.roteiro = [importa(88), decide(['tela', { pesou: 'p1', motivo: 'Você pediu para deixar na tela.' }]), decide(['agora'])];
+          expect(await decisao.decidir(A)).toBe(2);
+          const t = await decisao.daTela(ana());
+          expect(t).toMatchObject({ ligado: true, dias: 14, cortado: false, resumo: { total: 1, tela: 1, agora: 0, semIa: 0, calaria_demais: 0 } });
+          expect(t.itens).toEqual([
+            expect.objectContaining({
+              titulo: 'Loja Centro · impressora Cozinha parada',
+              area: 'Tecnologia e dados',
+              destino: 'tela',
+              importa: 88,
+              motivo: 'Você pediu para deixar na tela.',
+              pesou: 'Impressora me deixa na tela.',
+              comparacao: 'sem_sinal',
+            }),
+          ]);
+          // Ela usou o aviso: calar teria sido erro.
+          const [{ id: avisoId }] = await q(`select id from mister_aviso where tenant_id = $1`, [A]);
+          await preferencia.anotar({ tenantId: A, colaboradorId: pessoa.ana }, { sinal: 'aceitou', onde: 'tela', assunto: 'impressora', ref: avisoId });
+          expect((await decisao.daTela(ana())).resumo.calaria_demais).toBe(1);
+          await q(`delete from mister_memoria where id = $1`, [fala]);
+          expect((await decisao.daTela(ana())).itens[0].pesou).toBeNull();
+          // A de outra empresa e a de quem não fala mais com o Mister.
+          expect((await decisao.daTela(usuario('anaB', B))).itens).toEqual([]);
+          expect((await decisao.daTela(usuario('edu', A, 'execucao'))).itens).toEqual([]);
+          // O diário some aos 180 dias, e a decisão vai com ele (a linha do diário manda).
+          expect((await q(`select count(*)::int as n from pg_constraint where conrelid = 'mister_decisao'::regclass and contype = 'f' and confdeltype = 'c'`))[0].n).toBe(3);
+        });
+
+        it('a avaliação dos 150 casos: o mesmo pedido da loja, 4 vezes cada; a errada diz o perfil e se foi alarme ou omissão', async () => {
+          const USO = { entrada: 900, cacheEscrita: 0, cacheLeitura: 0, saida: 100 };
+          const pedidos: any[] = [];
+          const errar = new Map([
+            ['O boleto do Frigorífico Boa Carne vence hoje', 'tela'],
+            ['Toda terça há descarte de alface', 'agora'],
+          ]);
+          // O dublê reconhece o caso pelo pedido INTEIRO: dois casos difíceis só mudam nos números da pessoa.
+          const UM = { importa: 60, sem_fazer: 'x', espera_horas: 4 };
+          const leitura = lerLeituraUm(JSON.stringify(UM))!;
+          const doPedido = new Map(CASOS_DA_DECISAO.map((c) => [String(pedidoDaLeitura2('m', [{ fato: fatoDoCaso(c), leitura }], c.pessoa, c.momento).messages[0].content), c]));
+          const iaDaDms = {
+            iaIncluidaDisponivel: () => true,
+            pedirPelaDistribuicao: async (p: any) => {
+              pedidos.push(p);
+              const responder = (o: unknown) => ({ texto: JSON.stringify(o), recusou: false, origem: 'distribuicao', uso: USO, conteudo: [], parou: 'end_turn' });
+              if (JSON.parse(p.messages[0].content).fato) return responder(UM);
+              const c = doPedido.get(p.messages[0].content)!;
+              return responder({ decisoes: [{ id: 'a1', destino: errar.get(c.pergunta) ?? c.certas[0], quer: 50, motivo: 'x', pesou: 'fato' }] });
+            },
+          };
+          const servico = new MisterAvaliacaoService(db, iaDaDms as any);
+          await q(`delete from mister_avaliacao`);
+          try {
+            const { id, total } = await servico.rodarDecisao('Rita da DMS');
+            expect(total).toBe(150);
+            for (let i = 0; i < 600 && (await q(`select situacao from mister_avaliacao where id = $1`, [id]))[0].situacao === 'rodando'; i++) await new Promise((r) => setTimeout(r, 50));
+            // Os 10 obrigatórios não gastam IA.
+            expect(pedidos).toHaveLength(140 * 2 * VEZES_POR_CASO);
+            expect(new Set(pedidos.map((p) => p.recurso))).toEqual(new Set(['mister_decisao']));
+            const d = await servico.detalhe(id);
+            expect(d.casos.map((c) => c.id)).toEqual(CASOS_DA_DECISAO.map((c) => c.id));
+            const erradas = d.casos.filter((c) => !c.ok) as any[];
+            expect(erradas.length).toBeGreaterThan(5);
+            const doErro = (c: any) => (c.omissao ? c.pergunta.includes('Frigorífico') : c.alarme && c.pergunta.includes('alface'));
+            expect(erradas.filter((c) => !doErro(c)).map((c) => [c.id, c.pergunta, c.falhas])).toEqual([]);
+            expect(erradas[0]).toMatchObject({ perfil: expect.any(String), consultas: expect.arrayContaining(['tela']) });
+            // Cada conjunto tem a sua lista.
+            expect((await servico.lista('decisao')).rodadas.map((r: any) => [r.id, r.total, r.feitas])).toEqual([[id, 150, 150]]);
+            expect((await servico.lista()).rodadas).toEqual([]);
+          } finally {
+            await q(`delete from mister_avaliacao`);
+          }
+        });
       });
 
       // A conversa na tela (D-AG-13): a mesma conversa do WhatsApp, respondida por onde a pessoa perguntou.

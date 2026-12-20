@@ -808,9 +808,10 @@ export const distApi = {
   decidirPropostaDoSentinela: (id: string, decisao: 'tarefa' | 'descartada', tarefa: string) =>
     distReq('/distribuicao/mister/seguranca/analise/decisao', { method: 'POST', body: JSON.stringify({ id, decisao, tarefa }) }),
   // A avaliação de regressão do Mister (F5.3; mig 424): as rodadas, uma com as perguntas e rodar (gasta a chave da DMS).
-  misterAvaliacoes: () => distReq('/distribuicao/mister/avaliacoes'),
+  // `conjunto`: as perguntas (de sempre) ou a escolha do que vira mensagem (AG2, mig 595).
+  misterAvaliacoes: (conjunto: 'perguntas' | 'decisao' = 'perguntas') => distReq(`/distribuicao/mister/avaliacoes?conjunto=${conjunto}`),
   misterAvaliacao: (id: string) => distReq(`/distribuicao/mister/avaliacoes/${encodeURIComponent(id)}`),
-  rodarAvaliacaoDoMister: () => distReq('/distribuicao/mister/avaliacoes', { method: 'POST', body: '{}' }),
+  rodarAvaliacaoDoMister: (conjunto: 'perguntas' | 'decisao' = 'perguntas') => distReq('/distribuicao/mister/avaliacoes', { method: 'POST', body: JSON.stringify({ conjunto }) }),
   // A avaliação automática do atendente virtual (Q1; mig 543): as rodadas com o portão, uma com os casos e rodar (gasta a chave da DMS).
   atendenteAvaliacoes: () => distReq('/distribuicao/atendente/avaliacoes'),
   atendenteAvaliacao: (id: string) => distReq(`/distribuicao/atendente/avaliacoes/${encodeURIComponent(id)}`),

@@ -3704,3 +3704,34 @@ traz a caixa do que espera por cada pessoa e as ordens dela sobre quando o Miste
   na tela, `components/mister/para-voce*.tsx`, `conversa-*.tsx` e `quando-pode-falar.tsx`. Testes: `mister-para-voce.spec.ts`,
   `mister-silencio.spec.ts`, `mister-tela.spec.ts`, as cenas "Para você" e "a conversa na tela" de
   `mister-pg.teste-spec.ts`, `check:para-voce` e o roteiro `mister-para-voce`.
+
+### AG2, passo 3 — a IA que escolhe o que vira mensagem, em teste (20/12/2026; mig 595, só nuvem)
+
+A IA passa a ler cada aviso que o Mister mandou por conta própria e anota o que **ela** faria. **Nada sai diferente**: o aviso já foi pela
+regra de sempre. É a fase de conferir a escolha antes de ela valer (passo 4).
+
+- **O ajuste** fica em Mister › Jeito e memória, "A IA escolhe o que vira mensagem": Desligada (como nasce) ou Em teste. Só o presidente
+  muda, e o servidor só aceita esses dois valores. O gasto sai da chave de IA da empresa, com teto de US$ 0,15 por dia na empresa
+  inteira (`MISTER_DECISAO_TETO_USD`), conferido antes de cada chamada. Estimativa: perto de R$ 2 por pessoa por mês.
+- **São duas leituras.** A primeira é do fato, sem nada da pessoa: isto importa, e o que acontece se ninguém fizer nada? Vale para todos
+  que receberam o mesmo aviso e é paga uma vez só. A segunda é de cada pessoa, com o que ela disse ao Mister, o que calou, os números do
+  que fez com os avisos de antes e o que já recebeu nas últimas 24 horas: mandar na hora, juntar no resumo, deixar só na tela ou perguntar
+  se ela quer. Toda escolha vem com uma frase de motivo e o que pesou.
+- **Nunca passam por ela:** os avisos obrigatórios, o "resolvido", o que a própria pessoa marcou (lembrete, regra, relatório) e o que uma
+  trava segurou.
+- **O que entra no quadro é o daquela hora:** o que a pessoa disse ou calou depois do aviso não entra. O de uma pessoa nunca entra no
+  quadro de outra.
+- **Falha não vira palpite.** Sem resposta, resposta pela metade, chave parada ou limite do dia: a linha fica "não leu", com o motivo. A
+  falha de passagem tenta de novo em 10 minutos, até 3 vezes.
+- **O que ela faria** aparece na mesma tela, só sobre os avisos que chegaram a quem está olhando: o resumo dos últimos 14 dias, a lista em
+  gaveta e, quando a pessoa usou ou recusou o aviso, se a escolha teria acertado. Não ter respondido não conta como erro.
+- **A avaliação** (Console › Mister › Qualidade, segundo cartão): 150 avisos inventados — 15 assuntos para 6 jeitos de pessoa, 30 pares em
+  que um detalhe tira a pressa, 10 obrigatórios e 20 difíceis —, 4 vezes cada um, com a chave da DMS (perto de US$ 0,60). O caso só passa
+  com as 4 certas, e o erro sai separado em "alarme falso" e "omissão", por jeito de pessoa. As respostas certas estão em
+  `docs/mister-decisao-casos.md`: **foram escritas com a ajuda de IA e pedem a conferência do dono** antes de valerem como régua.
+- **Para ir ao passo 4:** a avaliação passando em cada jeito de pessoa e duas semanas de teste na loja-piloto.
+- **Sem protótipo próprio:** o ajuste e o cartão "O que a IA faria com os seus avisos" seguem o desenho da parte Jeito e memória.
+- **Onde está:** `mister-decisao.ts` (regras e instruções), `mister-decisao.service.ts` (a volta de 5 minutos e a tela),
+  `mister-decisao-casos.ts`, `mister-avaliacao.service.ts` (a rodada); na tela, `escolhas-da-ia.tsx`, `jeito.tsx` e
+  `avaliacao-do-mister.tsx`. Testes: `mister-decisao.spec.ts`, as cenas "a IA decide, em teste" de `mister-pg.teste-spec.ts` e os
+  roteiros `mister` e `mister-console`.

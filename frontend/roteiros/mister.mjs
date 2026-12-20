@@ -367,6 +367,23 @@ const memoriaDaTela = (itens) => {
   };
 };
 
+// AG2, passo 3 (mig 595): "o que a IA faria" — os quatro destinos, uma que ela não leu, a fala que pesou e o que a pessoa fez depois.
+const ESCOLHA = (o) => ({ id: 'e1', em: new Date(Date.now() - 3_600_000).toISOString(), titulo: 'Loja Centro · impressora Cozinha parada', area: 'Tecnologia e dados', destino: 'agora', motivo: 'Sem a impressora, a cozinha não vê o pedido.', pesou: null, importa: 90, falha: null, comparacao: 'acertou', ...o });
+const ESCOLHAS = (o = {}) => ({
+  ligado: true,
+  dias: 14,
+  cortado: false,
+  resumo: { total: 5, agora: 1, junto: 1, tela: 1, perguntar: 1, semIa: 1, mandaria_demais: 0, calaria_demais: 1 },
+  itens: [
+    ESCOLHA({}),
+    ESCOLHA({ id: 'e2', titulo: 'O boleto do Frigorífico Boa Carne e Comércio de Alimentos vence amanhã', area: 'Financeiro', destino: 'tela', motivo: 'Você pediu para falar de conta só no dia do vencimento.', pesou: 'Boleto eu quero ver só no dia em que vence, e de preferência depois das nove da manhã.', comparacao: 'calaria_demais' }),
+    ESCOLHA({ id: 'e3', titulo: 'Toda terça há descarte de alface', area: 'Estoque', destino: 'perguntar', motivo: 'Ainda não sei se isto te interessa.', comparacao: 'sem_sinal' }),
+    ESCOLHA({ id: 'e4', titulo: '2 produtos recebidos estão sem a validade', area: 'Estoque', destino: 'junto', motivo: 'Cabe no resumo da noite.', comparacao: 'sem_sinal' }),
+    ESCOLHA({ id: 'e5', titulo: 'O caixa do balcão está aberto há 24 horas', area: 'Financeiro', destino: null, motivo: null, importa: null, falha: 'teto_do_dia', comparacao: null }),
+  ],
+  ...o,
+});
+
 const medir = (page) =>
   page.evaluate(() => {
     const achados = [];
@@ -403,6 +420,8 @@ export default async function roteiroMister({ nav, base, ok, foto, larguras }) {
       avisos: o.avisos ?? AVISOS_PADRAO(), avisosFalha: !!o.avisosFalha, recusaDosAvisos: o.recusaDosAvisos ?? null, salvamentos: [],
       // a faixa dos avisos da loja (F1.4)
       daLoja: o.daLoja ?? [], semConexao: !!o.semConexao, cientes: [],
+      // "o que a IA faria" (AG2, passo 3)
+      escolhas: o.escolhas ?? ESCOLHAS(), escolhasFalha: !!o.escolhasFalha, leiturasDasEscolhas: 0,
       // o histórico (F1.4 parte B)
       historico: o.historico ?? HISTORICO(), historicoFalha: !!o.historicoFalha, diasPedidos: [],
       relatorios: o.relatorios ?? RELATORIOS_PADRAO(), salvamentosRel: [],
@@ -605,6 +624,10 @@ export default async function roteiroMister({ nav, base, ok, foto, larguras }) {
         return responder(route, { desligado: true });
       }
       // "Para você" tem o roteiro dela (mister-para-voce.mjs); aqui, nada espera.
+      if (p === '/mister/para-voce/decisoes') {
+        S.leiturasDasEscolhas += 1;
+        return S.escolhasFalha ? responder(route, { statusCode: 500, message: 'Erro interno' }, 500) : responder(route, S.escolhas);
+      }
       if (p === '/mister/para-voce/contagem') return responder(route, { espera: 0 });
       if (p === '/mister/para-voce/quando') return responder(route, { quieto: null, sugerido: { das: '22:00', as: '07:00' }, whatsapp: { ligado: true, pausadoEm: null }, calados: [] });
       if (p === '/mister/para-voce/faz') return responder(route, { tarefas: [], obrigatorios: [], iaDoMesUsd: 0 });
@@ -2207,6 +2230,26 @@ export default async function roteiroMister({ nav, base, ok, foto, larguras }) {
     await salvar();
     ok(JSON.stringify(S.salvamentosConv.at(-1)) === JSON.stringify({ ficaDeOlho: true }), `"fica de olho": ligar manda SÓ a chave (${JSON.stringify(S.salvamentosConv.at(-1))})`);
     ok((await olho.getAttribute('aria-checked')) === 'true', '"fica de olho": segue ligado depois de salvar');
+    // AG2, passo 3: "A IA escolhe o que vira mensagem" nasce desligada; em teste, manda SÓ ela e mostra o que ela faria.
+    const escolhe = page.getByLabel('A IA escolhe o que vira mensagem', { exact: true });
+    ok((await escolhe.inputValue()) === 'desligada' && (await page.locator('#t-escolhas').count()) === 0 && S.leiturasDasEscolhas === 0, 'a IA escolhe: nasce desligada, sem o cartão e sem ler nada');
+    const ajudaDaEscolha = (await page.locator('main').innerText()).replace(/\s+/g, ' ');
+    ok(/Os avisos continuam saindo como hoje, e os obrigatórios nunca passam por ela/.test(ajudaDaEscolha) && /cerca de R\$ 2 por pessoa por mês/.test(ajudaDaEscolha) && /R\$ 0,85 por dia/.test(ajudaDaEscolha), 'a IA escolhe: a ajuda diz que nada muda, o preço e quando para');
+    await escolhe.selectOption('teste');
+    await salvar();
+    ok(JSON.stringify(S.salvamentosConv.at(-1)) === JSON.stringify({ iaDecide: 'teste' }), `a IA escolhe: ligar o teste manda SÓ ela (${JSON.stringify(S.salvamentosConv.at(-1))})`);
+    const cartaoDasEscolhas = page.locator('[aria-labelledby="t-escolhas"]');
+    await cartaoDasEscolhas.locator('button:has-text("Ver o que ela faria")').waitFor({ timeout: 10000 });
+    const tc = (await cartaoDasEscolhas.innerText()).replace(/\s+/g, ' ');
+    ok(/De 5 avisos nos últimos 14 dias, ela mandaria na hora 1, juntaria no resumo 1, deixaria só na tela 1, perguntaria se você quer 1, não leu 1\./.test(tc) && /Pelo que você fez depois, ela deixaria passar 1 aviso que você usou\./.test(tc), `a IA escolhe: o resumo e o erro em frase (${tc.slice(0, 260)})`);
+    await cartaoDasEscolhas.locator('button:has-text("Ver o que ela faria")').click();
+    const ge = page.locator('[role="dialog"]');
+    await ge.locator('li').first().waitFor({ timeout: 10000 });
+    const tge = (await ge.innerText()).replace(/\s+/g, ' ');
+    ok((await ge.locator('li').count()) === 5 && /Ela deixaria só na tela\. Você pediu para falar de conta só no dia do vencimento\./.test(tge) && /Pesou o que você disse: “Boleto eu quero ver só no dia em que vence/.test(tge) && /Você usou este aviso: ela ia deixar passar\./.test(tge) && /Ela não leu este\. O limite de gasto do dia acabou\./.test(tge), `a IA escolhe: a gaveta com o motivo, o que pesou e o que a pessoa fez (${tge.slice(0, 200)})`);
+    ok(!/importa|90|memoria:/.test(tge), 'a IA escolhe: sem nota interna nem código na gaveta');
+    await page.keyboard.press('Escape');
+    await ge.waitFor({ state: 'detached' });
     ok(erros.length === 0, `jeito: sem erro (${erros.join(' | ')})`);
     await ctx.close();
     // A leitura que falha: a frase e "Tentar de novo".
@@ -2217,6 +2260,15 @@ export default async function roteiroMister({ nav, base, ok, foto, larguras }) {
     await f.page.waitForSelector('#mister-jeito-titulo', { timeout: 20000 });
     ok(true, 'jeito: "Tentar de novo" lê de novo');
     await f.ctx.close();
+    // "O que a IA faria": a leitura que falha, "Tentar de novo" e o vazio (o teste acabou de começar).
+    const emTeste = { documentosLigado: true, documentosModo: 'sozinho', perfil: 'hoje', jeito: null, avisosEscritos: [], iaDecide: 'teste' };
+    const e = await abrir(1280, 900, { caminho: '/mister?parte=jeito', conversa: emTeste, escolhasFalha: true, escolhas: ESCOLHAS({ itens: [], resumo: { total: 0, agora: 0, junto: 0, tela: 0, perguntar: 0, semIa: 0, mandaria_demais: 0, calaria_demais: 0 } }) });
+    await e.page.waitForSelector('text=Não consegui ler as escolhas agora.', { timeout: 20000 });
+    e.S.escolhasFalha = false;
+    await e.page.locator('[aria-labelledby="t-escolhas"] button:has-text("Tentar de novo")').click();
+    await e.page.waitForSelector('text=Nenhum aviso lido nos últimos 14 dias.', { timeout: 10000 });
+    ok((await e.page.locator('button:has-text("Ver o que ela faria")').count()) === 0, 'a IA escolhe: o erro com "Tentar de novo", e o vazio sem o botão da lista');
+    await e.ctx.close();
   }
   // ── Versão 4, M4b (mig 449): "O que o Mister sabe" — a lista, as duas situações, o medidor, a busca e a origem; anotar,
   //    a recusa do servidor no campo, mudar e esquecer; vazio e erro ──
@@ -2288,10 +2340,20 @@ export default async function roteiroMister({ nav, base, ok, foto, larguras }) {
     await f.ctx.close();
   }
   for (const w of larguras) {
-    const { ctx, page, erros } = await abrir(w, w < 700 ? 820 : 900, { caminho: '/mister?parte=jeito' });
+    const { ctx, page, erros } = await abrir(w, w < 700 ? 820 : 900, { caminho: '/mister?parte=jeito', conversa: { documentosLigado: true, documentosModo: 'sozinho', perfil: 'hoje', jeito: null, avisosEscritos: [], iaDecide: 'teste' } });
     await page.waitForSelector('#mister-jeito-titulo', { timeout: 20000 });
+    await page.locator('button:has-text("Ver o que ela faria")').waitFor({ timeout: 10000 });
     let m = await medir(page);
     ok(m.length === 0, `${w}px: "Jeito e memória" sem barra lateral e com toque grande (${m.join(' | ')})`);
+    // AG2, passo 3: "o que a IA faria" ABERTA nesta largura, com a fala comprida que pesou.
+    if (w === 320 || w === 375 || w === 1440) await page.locator('[aria-labelledby="t-escolhas"]').screenshot({ path: foto(`${w}-escolhas-cartao.png`) });
+    await page.locator('button:has-text("Ver o que ela faria")').click();
+    await page.locator('[role="dialog"] >> text=O caixa do balcão está aberto').waitFor({ timeout: 10000 });
+    m = await medir(page);
+    ok(m.length === 0, `${w}px: "O que a IA faria" aberta, sem barra lateral (${m.join(' | ')})`);
+    if (w === 320 || w === 375 || w === 1440) await page.screenshot({ path: foto(`${w}-escolhas.png`) });
+    await page.keyboard.press('Escape');
+    await page.locator('[role="dialog"]').waitFor({ state: 'detached' });
     // Com uma alteração (a barra de salvar aparece) e o jeito preenchido: continua sem barra lateral.
     await page.getByLabel('Perfil', { exact: true }).selectOption('objetivo');
     await page.getByLabel('Jeito da empresa', { exact: true }).fill('Fale como sócio, sem formalidade. No fim da noite, comece pelo que deu errado.');

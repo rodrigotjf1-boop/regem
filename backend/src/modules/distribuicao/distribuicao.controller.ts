@@ -27,7 +27,7 @@ import { MisterConsoleService } from '../mister/mister-console.service';
 import { MisterAvisosHistoricoService } from '../mister/mister-avisos-historico.service';
 import { DependenciasService } from '../dependencias/dependencias.service';
 import { MisterQualidadeService } from '../mister/mister-qualidade.service';
-import { MisterAvaliacaoService } from '../mister/mister-avaliacao.service';
+import { MisterAvaliacaoService, conjuntoDaAvaliacao } from '../mister/mister-avaliacao.service';
 import { MisterSegurancaService } from '../mister/mister-seguranca.service';
 import { MisterSentinelaService } from '../mister/mister-sentinela.service';
 import { MisterInstrucoesService } from '../mister/mister-instrucoes.service';
@@ -534,8 +534,8 @@ export class DistribuicaoController {
   @Get('mister/avaliacoes')
   @UseGuards(DistribuicaoGuard, PerfilDistGuard)
   @PerfilDist('diretoria')
-  avaliacoesDoMister() {
-    return this.avaliacaoDoMister.lista();
+  avaliacoesDoMister(@Query('conjunto') conjunto?: string) {
+    return this.avaliacaoDoMister.lista(conjuntoDaAvaliacao(conjunto));
   }
 
   @Get('mister/avaliacoes/:id')
@@ -549,9 +549,10 @@ export class DistribuicaoController {
   @Throttle({ default: { ttl: 60000, limit: 3 } })
   @UseGuards(DistribuicaoGuard, PerfilDistGuard)
   @PerfilDist('diretoria')
-  async rodarAvaliacaoDoMister(@DistUser() u: DistCtx) {
-    const r = await this.avaliacaoDoMister.rodar(u?.nome ?? null);
-    await this.service.auditar(u, 'rodou_avaliacao_do_mister', undefined, { avaliacao: r.id, perguntas: r.total });
+  async rodarAvaliacaoDoMister(@DistUser() u: DistCtx, @Body() dto: any) {
+    const conjunto = conjuntoDaAvaliacao(dto?.conjunto);
+    const r = conjunto === 'decisao' ? await this.avaliacaoDoMister.rodarDecisao(u?.nome ?? null) : await this.avaliacaoDoMister.rodar(u?.nome ?? null);
+    await this.service.auditar(u, 'rodou_avaliacao_do_mister', undefined, { avaliacao: r.id, perguntas: r.total, conjunto });
     return r;
   }
 

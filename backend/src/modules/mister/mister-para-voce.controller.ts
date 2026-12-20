@@ -9,6 +9,7 @@ import { RequireModulo } from '../../auth/require-modulo.decorator';
 import { CurrentUser } from '../../auth/current-user.decorator';
 import { AuthUser } from '../../auth/auth-user';
 import { CloudOnly } from '../../common/cloud-only.decorator';
+import { MisterDecisaoService } from './mister-decisao.service';
 import { MisterParaVoceService } from './mister-para-voce.service';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -20,7 +21,10 @@ import { MisterParaVoceService } from './mister-para-voce.service';
 @Controller('mister/para-voce')
 @UseGuards(JwtAuthGuard, RolesGuard, PermissoesGuard, ModuloGuard)
 export class MisterParaVoceController {
-  constructor(private readonly paraVoce: MisterParaVoceService) {}
+  constructor(
+    private readonly paraVoce: MisterParaVoceService,
+    private readonly decisao: MisterDecisaoService,
+  ) {}
 
   @Get()
   @CloudOnly()
@@ -87,6 +91,15 @@ export class MisterParaVoceController {
   @RequireModulo('mister')
   ligarOuDesligar(@CurrentUser() user: AuthUser, @Param('id') id: string, @Body() dto: any) {
     return this.paraVoce.ligarOuDesligar(user, id, dto?.ligado);
+  }
+
+  /** "O que ela faria": a IA que escolhe o que vira mensagem, em teste. Só as decisões sobre o que chegou a quem está olhando. */
+  @Get('decisoes')
+  @CloudOnly()
+  @Roles('presidente')
+  @RequireModulo('mister')
+  decisoes(@CurrentUser() user: AuthUser) {
+    return this.decisao.daTela(user);
   }
 
   // ── um cartão ──

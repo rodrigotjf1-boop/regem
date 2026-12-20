@@ -63,6 +63,7 @@ import { MisterParaVoceController } from './mister-para-voce.controller';
 import { MisterParaVoceService } from './mister-para-voce.service';
 import { MisterConversaTelaController } from './mister-conversa-tela.controller';
 import { MisterConversaTelaService } from './mister-conversa-tela.service';
+import { MisterDecisaoService } from './mister-decisao.service';
 import { MisterGuardadosService } from './mister-guardados.service';
 import { MisterModule } from './mister.module';
 
@@ -172,6 +173,8 @@ import { MisterModule } from './mister.module';
     MisterGuardadosService,
     // AG2: a conversa com o Mister na tela (a mesma fila e a mesma memória do WhatsApp; a resposta volta para a tela).
     MisterConversaTelaService,
+    // AG2, passo 3 (mig 595): a IA que escolhe o que vira mensagem, em teste — lê o diário, anota o que faria e não manda nada.
+    MisterDecisaoService,
   ],
   // F4.2a (mig 433): as rotas públicas da página do link com PIN (`/m/<código>`), que respondem pelo serviço das propostas.
   // M3a parte 3: a parte "Documentos" do Mister na loja (a lista e o "Desfazer o lançamento").

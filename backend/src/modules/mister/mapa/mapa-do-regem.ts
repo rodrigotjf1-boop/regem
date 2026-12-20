@@ -539,6 +539,7 @@ export const MAPA_DO_REGEM: readonly FuncaoDoMapa[] = [
   { rota: 'GET /api/v1/mister/modelos/apelidos', marca: 'interna', frase: 'mister compra modelos: apelidos' },
   { rota: 'GET /api/v1/mister/para-voce', marca: 'interna', frase: 'Mister › Para você: o que espera por quem está logado' },
   { rota: 'GET /api/v1/mister/para-voce/contagem', marca: 'interna', frase: 'Mister › Para você: quantos esperam' },
+  { rota: 'GET /api/v1/mister/para-voce/decisoes', marca: 'interna', frase: 'Mister › Jeito e memória: o que a IA faria, em teste' },
   { rota: 'GET /api/v1/mister/para-voce/faz', marca: 'interna', frase: 'Mister › Para você: o que ele faz pela loja' },
   { rota: 'GET /api/v1/mister/para-voce/itens/{id}', marca: 'interna', frase: 'Mister › Para você: de onde veio' },
   { rota: 'GET /api/v1/mister/para-voce/itens/{id}/pin', marca: 'interna', frase: 'Mister › Para você: conferir antes do PIN' },
