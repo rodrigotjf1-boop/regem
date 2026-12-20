@@ -166,6 +166,7 @@ describe('devolucaoDaSaida e motivoDaBase — quando é com a equipe', () => {
     ['dois Pix (EP-6)', { comAdicionalPix: true }, 'devolucao_dois_pix'],
     ['cashback (EP-3)', { descontos: lerDescontos([{ origem: 'cashback', valor: 5 }]) }, 'devolucao_beneficio'],
     ['fidelidade (EP-3)', { descontos: lerDescontos([{ origem: 'fidelidade', valor: 5 }]) }, 'devolucao_beneficio'],
+    ['o atendente passou do limite dele (Q12)', { passouDoTeto: 'já fez 2 devoluções' }, 'devolucao_teto'],
   ])('%s → equipe', (_n, o, motivo) => {
     const r = devolucaoDaSaida(base(o as Partial<BaseDaDevolucao>), '123', 3200);
     expect(r.ok).toBe(false);

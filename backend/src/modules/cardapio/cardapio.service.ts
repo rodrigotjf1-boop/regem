@@ -162,6 +162,7 @@ import { DeliveryService } from '../delivery/delivery.service';
 import { EdgeFlashSyncService } from '../sync/edge-flash-sync.service';
 import { AtendimentoService, prioridadeDe } from '../atendimento/atendimento.service';
 import { mensagemDoRobo, resumoDoRobo } from '../atendimento/resumo-do-robo';
+import { somarAFalaDelicada } from '../atendimento/sinais-do-caso';
 import { FidelidadeService } from '../fidelidade/fidelidade.service';
 import { CashbackService } from '../cashback/cashback.service';
 
@@ -668,22 +669,23 @@ export class CardapioService {
     const comFicha = { ...dto, conversa: dto?.conversa ?? (typeof ficha === 'string' ? ficha : undefined) };
     if (ehChaveDoDirect(dto?.telefone)) {
       if (!this.instagram || !idDaChave(dto?.telefone)) throw new UnauthorizedException('Conversa do Direct inválida.');
-      return this.instagram.abrirPeloRobo(cfg.tenantId, comFicha);
+      return this.comAFalaDelicada(cfg.tenantId, dto, await this.instagram.abrirPeloRobo(cfg.tenantId, comFicha));
     }
     // O robô no Messenger do Facebook (mig 386): o "telefone" é `fb:<psid>` — o caso é o do Messenger, só com a ficha do
     // Messenger desta empresa e deste cliente. NUNCA cai no caminho do telefone: tirando o `fb:`, sobram dígitos (V79).
     if (ehChaveDoMessenger(dto?.telefone)) {
       if (!this.messenger || !idDaChaveDoMessenger(dto?.telefone)) throw new UnauthorizedException('Conversa do Messenger inválida.');
-      return this.messenger.abrirPeloRobo(cfg.tenantId, comFicha);
+      return this.comAFalaDelicada(cfg.tenantId, dto, await this.messenger.abrirPeloRobo(cfg.tenantId, comFicha));
     }
     // O atendente virtual no CHAT DO iFOOD E DA 99 (F5, mig 383): o "telefone" é `chat:<id da fala>` — o caso é o de chat
     // DESSA conversa (a da empresa do token), pelo mesmo caminho dos casos do chat. NUNCA cai no caminho do telefone.
-    if (ehChaveDoChat(dto?.telefone)) return chamarAtendenteNoChat(this.db, (e, d) => this.events.emit(e, d), cfg.tenantId, dto);
+    if (ehChaveDoChat(dto?.telefone))
+      return this.comAFalaDelicada(cfg.tenantId, dto, await chamarAtendenteNoChat(this.db, (e, d) => this.events.emit(e, d), cfg.tenantId, dto));
     // Os COMENTÁRIOS dos posts do Instagram (F6, mig 384): o "telefone" é `cm:<comentário de cima>` — o caso
     // `instagram_comentario` da conversa (da empresa do token) e a resposta privada no Direct. NUNCA cai no caminho do telefone.
     if (ehChaveDoComentario(dto?.telefone)) {
       if (!this.instagram) throw new UnauthorizedException('Conversa do comentário inválida.');
-      return this.instagram.comentarios.chamarPeloRobo(cfg.tenantId, dto);
+      return this.comAFalaDelicada(cfg.tenantId, dto, await this.instagram.comentarios.chamarPeloRobo(cfg.tenantId, dto));
     }
     // O NÚMERO do caso é o da FICHA da conversa quando ela vem (16/11 — o documento do dono, "separação de acesso"): o caso
     // abre (e cala o robô) no cliente que está falando, nunca num número que a IA escreveu. Sem a ficha, o do corpo.
@@ -711,6 +713,12 @@ export class CardapioService {
       nivel: dto?.nivel,
       nivelMotivo: dto?.porque ?? dto?.nivelMotivo,
     });
+  }
+
+  /** O caso do Direct, do Messenger, do comentário e do chat ganha o sinal da fala delicada (no WhatsApp, o `abrirPeloRobo` já confere). */
+  private async comAFalaDelicada<T>(tenantId: string, dto: any, r: T): Promise<T> {
+    await somarAFalaDelicada(this.db, (e, d) => this.events.emit(e, d), tenantId, (r as any)?.id, [dto?.mensagem]);
+    return r;
   }
 
   /**

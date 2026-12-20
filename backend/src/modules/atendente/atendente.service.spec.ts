@@ -56,9 +56,11 @@ function montar(
     dados?: (nome: string) => any;
     limite?: number;
     ultimasFalas?: string[];
+    recusa?: string[];
   } = {},
 ) {
   const executadas: string[] = [];
+  const entradas: any[] = [];
   const encerradas: any[] = [];
   const digitandoDeVolta: any[] = [];
   const anotados: any[] = [];
@@ -95,8 +97,10 @@ function montar(
       chamados.push(corpo);
       return { ok: true, id: 'caso-1' };
     },
-    executar: async (nome: string) => {
+    executar: async (nome: string, entrada: any) => {
       executadas.push(nome);
+      entradas.push([nome, entrada]);
+      if (extra.recusa?.includes(nome)) return { ok: false, dados: { erro: 'recusado' } };
       return { ok: true, dados: extra.dados?.(nome) ?? { de: nome } };
     },
     // Q3: a vez que termina sem mensagem (o Regem já mandou a do passo).
@@ -143,6 +147,7 @@ function montar(
     ferramentas,
     registro,
     executadas,
+    entradas,
     encerradas,
     calados,
     digitandoDeVolta,
@@ -206,6 +211,64 @@ describe('o atendente dentro do Regem', () => {
     await w.servico.responder({ ...msg, pedido: doChat.pedido });
     expect(w.perguntas[0].system[1].text).not.toContain('O PEDIDO DESTA CONVERSA');
   });
+  it('D-AG-33: no chat do iFood e da 99, o nome, o telefone e o endereço não chegam à IA; a resposta e o recado saem inteiros', async () => {
+    const pedido = {
+      numero: '6838',
+      status: 'despachado',
+      situacao: 'saiu para entrega com o entregador da loja',
+      quemEntrega: 'loja',
+      saiuAs: '20h05',
+      previsao: '20h32',
+      respostaPronta: 'Ana, o seu pedido saiu às 20h05',
+      observacao: 'deixar na Rua das Flores, 120',
+    };
+    const doChat = {
+      provedor: 'instagram',
+      tenantId: EMPRESA,
+      instancia: 'chat:6f1c2a9e-1d2b-4c3d-8e9f-0a1b2c3d4e5f',
+      de: 'chat:6f1c2a9e-1d2b-4c3d-8e9f-0a1b2c3d4e5f',
+      nome: 'Ana',
+      tipo: 'text',
+      texto: 'aqui é a Ana, moro na rua das flores 120, avisa o entregador',
+      mensagemId: 'c1',
+      cardapioToken: 'tok',
+      conversa: null,
+      plataforma: 'ifood',
+      pedido,
+    };
+    const respostas = () => [
+      usar('recado_para_a_entrega', { recado: 'A [nome] mora na [endereço 1]', querFalar: false, pedido: '' }),
+      texto('Prontinho, [nome]! Avisei quem entrega: [endereço 1] 😊'),
+    ];
+    const memoria = [{ pergunta: 'me liga no 21 99876-5432', resposta: 'Por aqui eu resolvo, Ana!', consultas: [], hora: '20:01' }];
+    const m = montar(respostas(), {
+      memoria,
+      contexto: { ok: false, motivo: 'chat_da_plataforma', mensagem: 'Use o campo pedido da mensagem' },
+      dados: () => ({ ok: true, foiPara: 'entregador', mensagem: 'Passei: "A Ana mora na rua das flores 120"' }),
+    });
+    await m.servico.responder(doChat);
+
+    // Tudo o que foi à IA nas duas chamadas: a conversa, a memória, o pedido e o retorno da ferramenta.
+    const lido = JSON.stringify(m.perguntas);
+    expect(m.perguntas).toHaveLength(2);
+    expect(lido).not.toMatch(/\bAna\b|flores|99876/i);
+    expect(lido).toContain('moro na [endereço 1], avisa o entregador');
+    expect(lido).toContain('me liga no [telefone 1]');
+    expect(m.perguntas[0].system[1].text).toContain('O cliente se chama [nome].');
+    expect(m.perguntas[0].system[1].text).toContain('"numero":"6838"');
+    expect(m.perguntas[0].system[1].text).toContain('escreva a marca igual');
+    // O que sai do Regem leva o dado do cliente.
+    expect(m.entradas[0]).toEqual(['recado_para_a_entrega', { recado: 'A Ana mora na rua das flores 120', querFalar: false, pedido: '' }]);
+    expect(m.respondidos[0].texto).toBe('Prontinho, Ana! Avisei quem entrega: rua das flores 120 😊');
+    expect(m.guardados[0][2]).toMatchObject({ pergunta: doChat.texto, resposta: 'Prontinho, Ana! Avisei quem entrega: rua das flores 120 😊' });
+
+    // O WhatsApp da loja segue como era: o atendente monta o pedido com o endereço.
+    const w = montar([texto('Anotei!')], { memoria });
+    await w.servico.responder({ ...msg, nome: 'Ana', texto: 'moro na rua das flores 120' });
+    expect(JSON.stringify(w.perguntas)).toContain('moro na rua das flores 120');
+    expect(JSON.stringify(w.perguntas)).not.toContain('escreva a marca igual');
+  });
+
   it('Q1 (a avaliação): a IA da resposta pode vir de fora — a chave da distribuição, sem passar pela IA da empresa', async () => {
     const m = montar([]); // a IA da empresa não tem resposta nenhuma: se fosse chamada, lançaria
     const pedidas: any[] = [];
@@ -807,5 +870,102 @@ describe('o papo fora do assunto (o dono, 12/12/2026): responde, se despede na 3
     expect(m.respondidos).toEqual([]);
     expect(m.anotados).toEqual([[{ instancia, para: instancia }, LINHA_DO_TESTE_CALADO]]);
     expect(m.calados).toHaveLength(1);
+  });
+});
+
+// AG5 do plano dos agentes: alguém passou mal, menor de 18 com bebida alcoólica e os dados pessoais (`atendimento/fala-delicada.ts`).
+describe('a fala que não espera a IA: o Regem chama a equipe antes de ela responder', () => {
+  afterEach(() => {
+    esquecerAndamentos();
+    __testeDaConversaCalada.limpar();
+  });
+
+  const naFila = (nome: string) => (nome === 'chamar_atendente' ? { ok: true, id: 'caso-1', posicao: 1, comAlguem: false } : undefined);
+  const falaParaAIa = (p: any) => String(p.messages[p.messages.length - 1].content[0].text);
+  const chamadas = (m: any) => m.entradas.filter(([nome]: any[]) => nome === 'chamar_atendente').map(([, e]: any[]) => e);
+
+  it('"passei mal": a equipe é chamada com o nível Imediato mesmo que a IA não chame, e a IA responde já sabendo', async () => {
+    const m = montar([texto('Sinto muito por isso. Já chamei uma pessoa da loja. Procure atendimento médico.')], { dados: naFila });
+    const ordem: string[] = [];
+    const executar = m.ferramentas.executar;
+    m.ferramentas.executar = async (nome: string, e: any) => (ordem.push(`${nome} com ${m.perguntas.length} pedidos à IA`), executar(nome, e));
+    await m.servico.responder({ ...msg, texto: 'comi aí ontem e passei mal' });
+    expect(ordem).toEqual(['chamar_atendente com 0 pedidos à IA']);
+    expect(chamadas(m)).toEqual([expect.objectContaining({ tipo: 'humano', nivel: 1, urgente: false, mensagem: expect.stringContaining('"comi aí ontem e passei mal"') })]);
+    const dita = falaParaAIa(m.perguntas[0]);
+    expect(dita).toContain('JÁ chamou a equipe');
+    expect(dita).toContain('"posicao":1');
+    expect(dita).toContain('192 (SAMU)');
+    expect(m.respondidos).toHaveLength(1);
+    // A memória guarda a fala do cliente como veio (sem o aviso) e que a equipe foi chamada.
+    expect(m.guardados[0][2]).toMatchObject({ pergunta: 'comi aí ontem e passei mal', consultas: ['chamar_atendente'] });
+  });
+
+  it('a IA que chama de novo recebe o mesmo retorno: uma segunda chamada calaria a resposta no chat e no Direct (V83)', async () => {
+    const m = montar([usar('chamar_atendente', { tipo: 'humano', mensagem: 'x' }), texto('Sinto muito. Já chamei a equipe.')], { dados: naFila });
+    await m.servico.responder({ ...msg, texto: 'minha filha passou mal com o lanche' });
+    expect(chamadas(m)).toHaveLength(1);
+    expect(JSON.stringify(m.perguntas[1].messages)).toContain('caso-1');
+    expect(m.respondidos).toHaveLength(1);
+  });
+
+  it('com um pedido sendo montado, a chamada da equipe conta como ação: a resposta não é refeita', async () => {
+    const m = montar([texto('Sinto muito. Já chamei a equipe.')], { dados: naFila, contexto: { cliente: { conhecido: true, nome: 'Ana' }, emCurso: true } });
+    const trilha = await m.servico.responder({ ...msg, texto: 'tô com falta de ar depois do camarão' });
+    expect(m.perguntas).toHaveLength(1);
+    expect(trilha.trava).toBeNull();
+  });
+
+  it('não deu para chamar: a IA fica sabendo e chama ela mesma', async () => {
+    const m = montar([usar('chamar_atendente', { tipo: 'humano', mensagem: 'x' }), texto('Sinto muito.')], { recusa: ['chamar_atendente'] });
+    await m.servico.responder({ ...msg, texto: 'vomitei a noite toda' });
+    expect(falaParaAIa(m.perguntas[0])).toContain('use chamar_atendente AGORA');
+    expect(chamadas(m)).toHaveLength(2);
+  });
+
+  it('a IA caiu: o cliente recebe a mensagem de falha e a equipe não é chamada duas vezes', async () => {
+    const m = montar([new FalhaDaIa('indisponivel', 'lojista')], { dados: naFila });
+    await m.servico.responder({ ...msg, texto: 'passei mal com o pastel' });
+    expect(chamadas(m)).toHaveLength(1);
+    expect(m.chamados).toEqual([]);
+    expect(m.respondidos[0].texto).toContain('Já chamei alguém da equipe');
+  });
+
+  it('nunca é "papo fora do assunto": a conversa já encerrada volta a ter resposta, sem a conferência', async () => {
+    const vez = (assunto: string) => ({ pergunta: 'kkkk', resposta: 'Haha', consultas: [], hora: '20:00', assunto });
+    const m = montar([texto('Sinto muito. Já chamei a equipe.\nASSUNTO: fora')], { dados: naFila, memoria: [vez('fora'), vez('fora'), vez('encerrou')] });
+    const trilha = await m.servico.responder({ ...msg, texto: 'passei mal' });
+    expect(m.perguntas[0].system).not.toBe(SISTEMA_DA_CONFERENCIA);
+    expect(m.respondidos).toHaveLength(1);
+    expect(trilha.assunto).toBeNull();
+  });
+
+  it('o que chega ENQUANTO a IA responde também conta: se ela não chamou, o Regem chama', async () => {
+    const m = montar([texto('Temos coca sim!'), texto('Puxa, sinto muito!')], { dados: naFila });
+    await entregarSegurando(msg, async () => true);
+    await entregarSegurando({ ...msg, texto: 'ah, e ontem eu passei mal com o lanche', mensagemId: 'w2' }, async () => true);
+    await m.servico.responder(msg);
+    expect(chamadas(m)).toEqual([expect.objectContaining({ nivel: 1 })]);
+    expect(m.respondidos).toHaveLength(1);
+  });
+
+  it('menor de 18 e bebida: vale com a idade dita antes; depois, só o aviso, sem chamar de novo', async () => {
+    const antes = { pergunta: 'tenho 16 anos', resposta: 'Oi! O que vai ser?', consultas: [], hora: '20:00' };
+    const m = montar([texto('A loja não vende bebida alcoólica para menores de 18 anos.')], { dados: naFila, memoria: [antes] });
+    await m.servico.responder({ ...msg, texto: 'manda duas heineken' });
+    expect(chamadas(m)).toEqual([expect.objectContaining({ nivel: 2 })]);
+    expect(falaParaAIa(m.perguntas[0])).toContain('Não monte, não mude e não registre pedido com bebida alcoólica');
+
+    const depois = montar([texto('Certo!')], { memoria: [antes, { pergunta: 'manda duas heineken', resposta: 'Não vendemos.', consultas: [], hora: '20:01' }] });
+    await depois.servico.responder({ ...msg, texto: 'então só o x-bacon' });
+    expect(chamadas(depois)).toEqual([]);
+    expect(falaParaAIa(depois.perguntas[0])).toContain('Continua valendo');
+  });
+
+  it('a conversa comum segue igual: ninguém é chamado e nenhum aviso vai à IA', async () => {
+    const m = montar([texto('Anotei: rua 12!')]);
+    await m.servico.responder({ ...msg, texto: 'passei mal o endereço, é rua 12' });
+    expect(m.executadas).toEqual([]);
+    expect(falaParaAIa(m.perguntas[0])).toBe('passei mal o endereço, é rua 12');
   });
 });

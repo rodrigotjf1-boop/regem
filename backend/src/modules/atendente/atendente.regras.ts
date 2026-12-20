@@ -211,6 +211,9 @@ export const CAMPOS_DO_PEDIDO_DO_CHAT = [
   'doisPedidos',
 ] as const;
 
+/** Os campos que podem trazer o nome, o endereço ou o telefone do cliente. */
+const COM_TEXTO_DO_CLIENTE = new Set<string>(['respostaPronta', 'itens', 'observacao', 'motivoDoAtraso', 'motivoCancelamento']);
+
 /** O tamanho de cada campo de texto (o resto, 200 letras). */
 const LIMITE_DO_CAMPO_DO_CHAT: Partial<Record<(typeof CAMPOS_DO_PEDIDO_DO_CHAT)[number], number>> = { respostaPronta: 500, itens: 1200 };
 
@@ -224,7 +227,7 @@ const LIMITE_DO_CAMPO_DO_CHAT: Partial<Record<(typeof CAMPOS_DO_PEDIDO_DO_CHAT)[
  * campos conhecidos, cada um curto. Fora do chat = nada; no chat sem pedido = o aviso de que veio vazio (as instruções dizem
  * o que fazer).
  */
-export function pedidoDoChatParaAIa(msg: any): string {
+export function pedidoDoChatParaAIa(msg: any, cobrir: (texto: string) => string = (t) => t): string {
   if (canalDaMensagem(msg) !== 'chat') return '';
   const p = msg?.pedido;
   const situacao = p && typeof p === 'object' ? String(p.situacao ?? '').trim() : '';
@@ -235,7 +238,11 @@ export function pedidoDoChatParaAIa(msg: any): string {
     // O número e o sim/não vão como são (atrasadoMin, doisPedidos); o texto, numa linha e cortado.
     if (typeof v === 'boolean') campos[k] = v;
     else if (typeof v === 'number') campos[k] = Number.isFinite(v) ? v : null;
-    else campos[k] = v == null || String(v).trim() === '' ? null : String(v).replace(/\s+/g, ' ').trim().slice(0, LIMITE_DO_CAMPO_DO_CHAT[k] ?? 200);
+    else {
+      const texto = v == null ? '' : String(v).replace(/\s+/g, ' ').trim().slice(0, LIMITE_DO_CAMPO_DO_CHAT[k] ?? 200);
+      // O véu (D-AG-33) só onde cabe o que o cliente escreveu ou o nome dele: o número do pedido e as horas vão como são.
+      campos[k] = !texto ? null : COM_TEXTO_DO_CLIENTE.has(k) ? cobrir(texto) : texto;
+    }
   }
   return `O PEDIDO DESTA CONVERSA (o campo pedido, lido pelo Regem quando a mensagem chegou):\n${JSON.stringify(campos)}`;
 }

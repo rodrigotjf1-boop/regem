@@ -177,6 +177,8 @@ export type Sinal = { codigo: CodigoDoSinal; nivel: Nivel; texto: string; em?: s
 
 export const SINAIS = {
   reacao_alergica: { nivel: 1, texto: 'Reação alérgica relatada' },
+  // As falas que o Regem reconhece sozinho (`atendimento/fala-delicada.ts`): a equipe é chamada antes de a IA responder.
+  passou_mal: { nivel: 1, texto: 'O cliente disse que alguém passou mal' },
   cobranca_em_dobro: { nivel: 1, texto: 'Cobrança em dobro' },
   pix_nao_confirmado: { nivel: 1, texto: 'Pix pago e o pedido não confirmado' },
   entregador_na_porta: { nivel: 1, texto: 'Entregador e cliente sem se achar na porta' },
@@ -188,9 +190,11 @@ export const SINAIS = {
   cliente_irritado: { nivel: 2, texto: 'Cliente irritado' },
   item_faltando_perto: { nivel: 2, texto: 'Item faltando com o entregador ainda perto' },
   alergia_com_pedido: { nivel: 2, texto: 'Alergia citada com o pedido na cozinha' },
+  bebida_para_menor: { nivel: 2, texto: 'Menor de 18 anos e bebida alcoólica' },
   problema_depois_da_entrega: { nivel: 3, texto: 'Item faltando, errado, frio ou derramado depois da entrega' },
   mudanca_nao_feita: { nivel: 3, texto: 'Mudança que o atendente não pôde fazer' },
   cancelamento_com_preparo: { nivel: 3, texto: 'Cancelamento com o preparo começado' },
+  dados_pessoais: { nivel: 4, texto: 'Pedido sobre os dados pessoais (LGPD)' },
 } as const satisfies Record<string, { nivel: Nivel; texto: string }>;
 export type CodigoDoSinal = keyof typeof SINAIS;
 export const ehCodigoDoSinal = (v: unknown): v is CodigoDoSinal => typeof v === 'string' && Object.prototype.hasOwnProperty.call(SINAIS, v);

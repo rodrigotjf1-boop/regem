@@ -4710,7 +4710,14 @@ export class DeliveryService {
   async cpfNaNota(
     tenantId: string,
     pedidoId: string,
-    dto: { documento: string; trocarANota: boolean; origem: 'robo' | 'equipe'; atorId?: string | null },
+    dto: {
+      documento: string;
+      trocarANota: boolean;
+      /** O atendente passou do limite de trocas dele: por quê. A nota que pediria a troca fica com a equipe. */
+      passouDoTeto?: string | null;
+      origem: 'robo' | 'equipe';
+      atorId?: string | null;
+    },
   ): Promise<CpfNaNota> {
     // O CNPJ com letras (alfanumérico) ainda não vai na NFC-e do Regem (`fiscal/cnpj-na-nfce.ts`): recusa com o motivo, antes de
     // gravar — tirar as letras viraria outro documento.
@@ -4752,7 +4759,7 @@ export class DeliveryService {
     } else {
       const fiscal = this.fiscal;
       const notaDe = async (comandaId: string | null) => (comandaId ? fiscal.notaVigenteDaVenda(tenantId, comandaId) : null);
-      const opts = { trocar: dto.trocarANota === true, agora: new Date() };
+      const opts = { trocar: dto.trocarANota === true && !dto.passouDoTeto, agora: new Date() };
       let comandaId: string | null = ped.comandaId ?? null;
       let nota = await notaDe(comandaId);
       let passo = passoDaNota(nota, documento, opts);
@@ -4773,6 +4780,8 @@ export class DeliveryService {
         await gravarNoPedido();
         if (passo === 'andamento')
           r = equipe('nota_em_andamento', `A NFC-e nº ${nota!.numero} está ${nota!.status === 'contingencia' ? 'em contingência' : 'sem resposta da SEFAZ'}: confira em Fiscal › Notas antes de trocar.`);
+        else if (passo === 'desligada' && dto.trocarANota === true && dto.passouDoTeto)
+          r = equipe('troca_teto', `A nota não foi trocada (${dto.passouDoTeto}): até 30 minutos depois de emitida, cancele a NFC-e nº ${nota!.numero} em Fiscal › Notas e emita de novo.`);
         else if (passo === 'desligada')
           r = equipe('troca_desligada', `O atendente não troca a nota (ajuste desligado): até 30 minutos depois de emitida, cancele a NFC-e nº ${nota!.numero} em Fiscal › Notas e emita de novo.`);
         else {

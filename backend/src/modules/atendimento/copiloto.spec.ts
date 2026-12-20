@@ -1,4 +1,5 @@
-import { lerPedidoDeSugestao, limparSugestao, mascarar, montarPedido, MAX_SUGESTAO } from './copiloto';
+import { veuDoCliente } from '../../common/veu-do-cliente';
+import { comOVeu, lerPedidoDeSugestao, limparSugestao, mascarar, montarPedido, MAX_SUGESTAO } from './copiloto';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -25,6 +26,28 @@ describe('copiloto — regras', () => {
     expect(r.mensagens).toHaveLength(30);
     expect(r.mensagens[29]).toEqual({ de: 'cliente', texto: 'oi tudo bem' });
     expect(r.prontas).toHaveLength(10);
+  });
+
+  it('D-AG-33: no chat do iFood e da 99, o nome, o telefone e o endereço não vão ao modelo, e a sugestão volta com o nome', () => {
+    const veu = veuDoCliente('Carlos Alberto Souza');
+    const caso = contexto({
+      canal: 'ifood',
+      resumo: { motivo: 'O Carlos quer trocar para a rua do sol 8', quer: 'Trocar o endereço', jaFez: null },
+      mensagens: [
+        { de: 'cliente', texto: 'Cadê meu lanche? Meu número é (21) 98765-4321, rua do sol 8' },
+        { de: 'loja', texto: 'Oi, Carlos! Já vejo.' },
+      ],
+    });
+    const { system, conteudo } = montarPedido(comOVeu(caso, veu));
+    expect(conteudo).not.toMatch(/Carlos|Alberto|Souza|98765|rua do sol/i);
+    expect(conteudo).toContain('Cliente: [nome].');
+    expect(conteudo).toContain('Meu número é [telefone 1], [endereço 1]');
+    expect(system).toContain('escreva a marca igual');
+    expect(limparSugestao(veu.descobrir('"[nome], já estou vendo o [endereço 1]."'), 'ifood')).toBe('Carlos, já estou vendo o rua do sol 8.');
+    // No WhatsApp da loja, sem o aviso e com o primeiro nome, como era.
+    const doWhats = montarPedido(contexto());
+    expect(doWhats.system).not.toContain('escreva a marca igual');
+    expect(doWhats.conteudo).toContain('Cliente: Carlos.');
   });
 
   it('o mínimo de dado: telefone, e-mail, documento e número longo saem da conversa', () => {
