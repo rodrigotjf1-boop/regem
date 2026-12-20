@@ -40,16 +40,16 @@ const DESTINOS_DO_GASTO: Destino[] = ['presidente', 'gerente', 'tela', 'dms'];
 const GRUPO_DO_MARKETING = 'Marketing (Liame)';
 const TIPOS_DO_MARKETING = ['marketing_conta_desconectada', 'marketing_publicacao_falhou', 'marketing_aprovacao_vencendo', 'marketing_plano_acabando', 'marketing_liame_parou'];
 const DESTINOS_DO_MARKETING: Destino[] = ['presidente', 'gerente', 'dms'];
-/** Frente 1 da contratação: os dois avisos com o nome do candidato vão só pelo WhatsApp do presidente e do gerente (o servidor confere e recusa os outros). */
-const TIPOS_DE_CANDIDATO = ['pre_entrevista_concluida', 'candidato_quer_pessoa'];
-const DESTINOS_DE_CANDIDATO: Destino[] = ['presidente', 'gerente'];
 /** Os dois ajustes do marketing (mig 558), guardados com os da conversa. */
 const CONV_MKT_GERENTE = 'conversa:mktGerente';
 const CONV_MKT_RESUMO = 'conversa:mktResumo';
 /** O que o cartão do marketing diz (para a faixa do grupo): a situação e se a consulta está ligada nesta instalação. */
 type MarketingDaTela = { situacao: string; ligadoNaInstalacao: boolean };
-/** `obrigatorio` (AG2, D-AG-15): o servidor recusa desligar; a tela mostra o cadeado no lugar da chave. */
-type AvisoNaTela = { tipo: string; grupo: string; titulo: string; descricao: string; jaFunciona: boolean; regra: Regra; padrao: boolean; obrigatorio?: boolean };
+/**
+ * `destinosAceitos`: para onde o servidor deixa este aviso ir (o candidato, a venda do dia e o caixa, só o presidente e o gerente).
+ * `obrigatorio` (AG2, D-AG-15): o servidor recusa desligar; a tela mostra o cadeado no lugar da chave.
+ */
+type AvisoNaTela = { tipo: string; grupo: string; titulo: string; descricao: string; jaFunciona: boolean; destinosAceitos?: Destino[]; regra: Regra; padrao: boolean; obrigatorio?: boolean };
 type DaTela = { avisos: AvisoNaTela[]; destinos: { id: Destino; nome: string }[] };
 /**
  * `convidarFora`: no boletim do ramo e na véspera (mig 496), o convite pago para quem está fora das 24 horas.
@@ -273,14 +273,8 @@ function GavetaDoDestino({
   // O gasto do WhatsApp (G2): só os destinos de dinheiro e nada de "se ninguém resolver".
   const doGasto = TIPOS_DO_GASTO.includes(aviso.tipo);
   const doMarketing = TIPOS_DO_MARKETING.includes(aviso.tipo);
-  const doCandidato = TIPOS_DE_CANDIDATO.includes(aviso.tipo);
-  const opcoes = doGasto
-    ? ORDEM.filter((d) => DESTINOS_DO_GASTO.includes(d))
-    : doMarketing
-      ? ORDEM.filter((d) => DESTINOS_DO_MARKETING.includes(d))
-      : doCandidato
-        ? ORDEM.filter((d) => DESTINOS_DE_CANDIDATO.includes(d))
-        : ORDEM;
+  const aceitos = aviso.destinosAceitos ?? (doGasto ? DESTINOS_DO_GASTO : doMarketing ? DESTINOS_DO_MARKETING : ORDEM);
+  const opcoes = ORDEM.filter((d) => aceitos.includes(d));
   const [destinos, setDestinos] = useState<Destino[]>(regra.destinos);
   const [escalaMin, setEscalaMin] = useState<number | null>(regra.escalaMin);
   const [escalaPara, setEscalaPara] = useState<Destino[]>(regra.escalaPara);

@@ -4,6 +4,7 @@ import { instanteDoRelogio } from '../../common/relogio-no-fuso';
 import { contatoDa99 } from '../../common/telefone-da-99';
 import { cnpjComLetras, cnpjLimpo } from '../../common/cnpj';
 import { codigoDaOpcaoCW, codigoDoItemCW, codigoExplicitoCW, origemDaOpcaoCW } from '../integracoes/cardapio-web/catalogo-cw';
+import { subsidioDoIfoodVaiNaNota } from '../fiscal/subsidio-ifood';
 // Adaptadores de canal → modelo interno. O cliente real do iFood (OAuth +
 // polling de eventos) roda no EDGE e faz POST /delivery/ingest com o pedido
 // bruto; aqui só mapeamos o formato. Adicionar novos canais = novo adaptador.
@@ -190,6 +191,12 @@ export interface DescontoCanal {
   alvo?: 'CART' | 'ITEM' | 'DELIVERY_FEE' | string;
   quemBanca: 'loja' | 'marketplace' | 'indefinido';
   campanha?: string;
+  /** iFood: quem banca, como veio (`MERCHANT`, `IFOOD`, `EXTERNAL`, `CHAIN`) — `quemBanca` junta os três últimos. */
+  patrocinador?: string;
+  /** iFood: o item do desconto de item (`targetId`). */
+  alvoId?: string;
+  /** Bancado pelo app e, mesmo assim, desconto na nota da loja (`fiscal/subsidio-ifood.ts`). O repasse não muda. */
+  naNota?: true;
 }
 
 export interface PagamentoCanal {
@@ -331,6 +338,7 @@ export function adaptarIfood(raw: any): PedidoNormalizado {
   // permite conferir o repasse semanal. A regra é da própria doc do iFood:
   //   MERCHANT              → DESCONTO (sai do bolso da loja)
   //   IFOOD/EXTERNAL/CHAIN  → PAGAMENTO (o iFood repassa o valor à loja)
+  // Desde 01/01/2027, o do IFOOD no carrinho e no item é desconto NA NOTA (`naNota`); o repasse segue igual.
   // Um mesmo benefit pode ser CO-PATROCINADO, então cada patrocinador vira uma linha —
   // somar tudo junto perderia exatamente a separação que interessa.
   const descontos: DescontoCanal[] = [];
@@ -370,6 +378,9 @@ export function adaptarIfood(raw: any): PedidoNormalizado {
         alvo,
         quemBanca: quem === 'MERCHANT' ? 'loja' : quem ? 'marketplace' : 'indefinido',
         campanha,
+        ...(quem ? { patrocinador: quem } : {}),
+        ...(b?.targetId != null ? { alvoId: String(b.targetId) } : {}),
+        ...(subsidioDoIfoodVaiNaNota({ patrocinador: quem, alvo, pedidoEm: raw?.createdAt }) ? { naNota: true as const } : {}),
       });
     }
   }

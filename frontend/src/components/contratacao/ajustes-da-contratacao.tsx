@@ -194,19 +194,19 @@ export function AjustesDaContratacaoTela({ dados, aoSalvo }: { dados: AjustesDaC
       ],
     },
     {
-      titulo: 'Regras da loja',
-      nota: 'O texto que a pessoa declara conhecer, no envelope do contrato (a ciência das regras). Cada mudança do texto vira uma versão nova, com a data do dia; o envelope já montado guarda a versão dele.',
+      titulo: 'Regulamento interno',
+      nota: 'As regras da loja. O texto vai junto do contrato, e a pessoa assina que leu, entendeu e vai cumprir. Cada mudança vira uma versão nova, com a data do dia; o envelope já montado guarda a versão dele.',
       itens: [
         {
           id: 'regrasLojaTexto',
-          rotulo: 'Texto das regras',
+          rotulo: 'Texto do regulamento',
           tipo: 'area',
           opcional: true,
           placeholder: 'Ex.: horário de chegada, uniforme, uso do celular no salão, refeição no turno…',
           ajuda: a.regrasVersao
             ? `Versão de ${dataCurta(a.regrasVersao)}. Mudar o texto cria uma versão nova com a data de hoje.`
-            : 'Sem texto, o envelope sai sem a ciência das regras.',
-          palavras: 'regras loja ciência regulamento conduta',
+            : 'Sem texto, o contrato sai sem o regulamento.',
+          palavras: 'regras da loja ciência regulamento interno regimento conduta',
         },
       ],
     },
@@ -239,7 +239,7 @@ export function AjustesDaContratacaoTela({ dados, aoSalvo }: { dados: AjustesDaC
       } else if ('resumoIa' in corpo && d.valores.resumoIa) {
         toast.success('Salvo. O resumo pela IA vale para as próximas fichas desta loja. O gasto aparece no uso de IA da empresa.');
       } else if ('regrasLojaTexto' in corpo && d.assinatura.regrasVersao) {
-        toast.success(`Salvo. As regras da loja estão na versão de ${dataCurta(d.assinatura.regrasVersao)}: os próximos envelopes levam esta.`);
+        toast.success(`Salvo. O regulamento interno está na versão de ${dataCurta(d.assinatura.regrasVersao)}: os próximos envelopes levam esta.`);
       } else {
         toast.success('Salvo.');
       }

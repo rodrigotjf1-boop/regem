@@ -4,7 +4,7 @@ import { DRIZZLE, DrizzleDB } from '../../db/drizzle.module';
 import { AuthUser } from '../../auth/auth-user';
 import { AuditoriaService } from '../auditoria/auditoria.service';
 import { ehAvisoObrigatorio } from './mister-travas';
-import { NOME_DO_DESTINO, RegraDoAviso, TIPOS_DE_AVISO, TipoDeAviso, conferirRegras, ehTipoDeAviso, regraQueVale } from './mister-avisos.regras';
+import { Destino, NOME_DO_DESTINO, RegraDoAviso, TIPOS_DE_AVISO, TipoDeAviso, conferirRegras, destinosAceitos, ehTipoDeAviso, regraQueVale } from './mister-avisos.regras';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -21,6 +21,8 @@ export interface AvisoNaTela {
   titulo: string;
   descricao: string;
   jaFunciona: boolean;
+  /** Para onde este aviso pode ir: a tela oferece só estes (o servidor recusa os outros). */
+  destinosAceitos: Destino[];
   regra: RegraDoAviso;
   /** A empresa ainda não mudou este aviso: vale o padrão. */
   padrao: boolean;
@@ -109,6 +111,7 @@ export class MisterAvisosConfigService {
         titulo: t.titulo,
         descricao: t.descricao,
         jaFunciona: t.jaFunciona,
+        destinosAceitos: destinosAceitos(t.tipo),
         regra: regraQueVale(t.tipo, salvas.get(t.tipo)),
         padrao: !salvas.has(t.tipo),
         obrigatorio: ehAvisoObrigatorio(t.tipo),

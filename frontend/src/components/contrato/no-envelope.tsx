@@ -40,11 +40,11 @@ export function NoEnvelope({
       <div className="space-y-2">
         <p className="m-0">
           O Regem junta os dados da admissão no contrato, na declaração do vale-transporte
-          {dados.regrasDaLoja ? ' e na ciência das regras da loja' : ''}. Montado, o texto não muda: se algo mudar na admissão, cancele e monte de novo.
+          {dados.regrasDaLoja ? ' e no regulamento interno da loja' : ''}. Cada documento termina com o aviso de que a pessoa leu, entendeu e concorda. Montado, o texto não muda: se algo mudar na admissão, cancele e monte de novo.
         </p>
         {!dados.regrasDaLoja && (
           <p className={`m-0 text-xs ${texto2}`}>
-            Sem as regras da loja, o envelope sai sem a ciência delas. O texto das regras se escreve em Pessoas › Contratação › Ajustes.
+            A loja ainda não escreveu o regulamento interno: o envelope sai sem ele. O texto se escreve em Pessoas › Contratação › Ajustes.
           </p>
         )}
         <div className="flex flex-wrap gap-2">

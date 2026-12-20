@@ -73,6 +73,8 @@ import {
   situacaoDoPedidoAtrasado,
   diaDoAvisoDeAtraso,
   botoesDoPedidoAtrasado,
+  botoesDoServidorSemSinal,
+  OFERTA_DA_PAUSA,
   lerBotaoDoPedidoAtrasado,
   PREFIXO_DO_PEDIDO_ATRASADO,
   DIAS_DO_AVISO_DO_FERIADO,
@@ -124,6 +126,7 @@ import { MisterTravasService } from './mister-travas.service';
 import { ESPERA_O_RESUMO, temResumoLigado } from './mister-resolvidos';
 import { pessoaVale } from './mister-vinculo.service';
 import { PontoService } from '../ponto/ponto.service';
+import { lerRotinaDaLoja } from './mister-rotina-da-loja.leitura';
 import { marcoDoConsignado, semanaDoDet, situacaoDoConsignado, situacaoDoDet } from './mister-lembretes-do-trabalho';
 import {
   FechamentoDoMes,
@@ -206,6 +209,8 @@ const SEM_RESOLVIDO: string[] = [
   'turno_sem_gente',
   // C6: os lembretes do trabalho fecham pela data (não há o que "resolver" no Regem).
   'det_semanal', 'consignado_do_mes',
+  // AG5: a venda do dia fecha quando o dia vira, e o caixa pelo prazo ou pela leitura — não são um problema "resolvido".
+  'venda_abaixo', 'caixa_repete',
   // Parte 2 do ponto oficial: a senha da Secullum fecha calada — religar mostra "Ligado" na tela, e desligar a Secullum também
   // tira a situação (um "resolvido" ali seria falso). Uma mensagem por episódio.
   'ponto_oficial_parou',
@@ -482,11 +487,13 @@ export class MisterAvisosService implements OnModuleInit {
     // A proposta (F4.1): o aviso ainda aberto vai ao presidente com a pergunta e os botões (a vencida sem resposta renova).
     const proposta = a.situacao === 'aberto' && v!.nivel === 'presidente' && this.propostas ? await this.propostas.propor(a) : null;
     // Ainda aberto, com os mesmos botões do aviso (o "Como religar?" do ponto oficial também: o toque no modelo é só da API oficial).
-    const botoes = a.situacao === 'aberto' ? this.botoesDoAviso(a, String(v!.nivel ?? '')) : [];
+    // O servidor ainda sem sinal: a pausa dos canais, a quem pode pausar agora (fica fora de `botoesDoAviso`: a tela não a oferece).
+    const daPausa = a.situacao === 'aberto' && a.tipo === 'servidor_sem_sinal' && (await this.podePausarOsCanais(a.tenantId, v!)) ? botoesDoServidorSemSinal() : [];
+    const botoes = daPausa.length ? daPausa : a.situacao === 'aberto' ? this.botoesDoAviso(a, String(v!.nivel ?? '')) : [];
     try {
       await this.numero.enviar(
         quem.telefone,
-        proposta ? { texto: `${texto}\n\n${proposta.pergunta}`, botoes: proposta.botoes } : botoes.length ? { texto, botoes } : { texto },
+        proposta ? { texto: `${texto}\n\n${proposta.pergunta}`, botoes: proposta.botoes } : botoes.length ? { texto: daPausa.length ? `${texto}\n\n${OFERTA_DA_PAUSA}` : texto, botoes } : { texto },
         // H3 (mig 574): a cópia, para a resposta que citar este aviso.
         { tenantId: a.tenantId, unidadeId: a.unidadeId ?? null, colaboradorId: v!.colaboradorId ?? null, tipo: 'aviso' },
       );
@@ -867,6 +874,11 @@ export class MisterAvisosService implements OnModuleInit {
     // 16) Os dois lembretes do trabalho (C6 do AG0): a caixa do DET toda segunda e o repasse do consignado nos dias 10, 15 e
     //     18. Nascem DESLIGADOS — só nas empresas que ligaram; fora da janela, fecham calados.
     fora.push(...(await this.lembretesDoTrabalho(so, agora)));
+    // 17) A rotina da loja que saiu do normal (AG5): a venda bem abaixo de um dia igual e o fechamento de caixa que se repete.
+    //     Nascem DESLIGADOS; a leitura que falha não derruba a volta nem fecha o que está aberto.
+    fora.push(
+      ...(await lerRotinaDaLoja(this.db, so, agora, (oQue, e) => this.logger.warn(`${oQue}: não li nesta volta — ${e?.message ?? e}`))),
+    );
     return fora;
   }
 
@@ -1993,6 +2005,17 @@ export class MisterAvisosService implements OnModuleInit {
     }
   }
 
+  /** A pessoa pode pausar os canais AGORA? O presidente, ou quem tem o Delivery no perfil (a régua da ação `pausar_canal`). */
+  private async podePausarOsCanais(tenantId: string, v: { colaboradorId: string; nivel: string }): Promise<boolean> {
+    if (v.nivel === 'presidente') return true;
+    const [p] = linhas(
+      await this.db.execute(sql`
+        select p.permissoes from colaborador c left join perfil_acesso p on p.id = c.perfil_acesso_id
+         where c.id = ${v.colaboradorId}::uuid and c.tenant_id = ${tenantId}::uuid`),
+    );
+    return !!p && podeAcessar((p.permissoes ?? perfilPadrao(v.nivel as any).permissoes) as any, 'delivery');
+  }
+
   /**
    * Quem recebe pelo WhatsApp: os ligados que ainda valem e não pararam os avisos. Sem gerente ligado na loja, vai ao presidente.
    * Cada mensagem pede a vez ao teto contra enxurrada (mig 592); o aviso obrigatório passa sempre. Quem respondeu PARAR AVISOS
@@ -2114,10 +2137,13 @@ export class MisterAvisosService implements OnModuleInit {
         const texto = t.texto;
         const comProposta = proposta && l.nivel === 'presidente';
         // Parte 2 do ponto oficial: o "Como religar?" só pergunta (a IA responde); pela conexão por QR, sem o botão.
-        const botoes = a.tipo === 'ponto_oficial_parou' && semJanela ? [] : this.botoesDoAviso(a, String(l.nivel ?? ''));
+        // O servidor sem sinal: a pausa dos canais, ao abrir ou ao escalar, a quem tem o Delivery no perfil.
+        const podePausar = l.nivel === 'presidente' || podeAcessar((l.permissoes ?? perfilPadrao(l.nivel).permissoes) as any, 'delivery');
+        const daPausa = a.tipo === 'servidor_sem_sinal' && (fase === 'abriu' || fase === 'escalou') && !semJanela && podePausar ? botoesDoServidorSemSinal() : [];
+        const botoes = daPausa.length ? daPausa : a.tipo === 'ponto_oficial_parou' && semJanela ? [] : this.botoesDoAviso(a, String(l.nivel ?? ''));
         await this.numero.enviar(
           l.telefone,
-          comProposta ? { texto: `${texto}\n\n${proposta.pergunta}`, botoes: proposta.botoes } : botoes.length ? { texto, botoes } : { texto },
+          comProposta ? { texto: `${texto}\n\n${proposta.pergunta}`, botoes: proposta.botoes } : botoes.length ? { texto: daPausa.length ? `${texto}\n\n${OFERTA_DA_PAUSA}` : texto, botoes } : { texto },
           // H3 (mig 574): a cópia, para a resposta que citar este aviso.
           { tenantId: a.tenantId, unidadeId: a.unidadeId ?? null, colaboradorId: colaboradorId ?? null, tipo: 'aviso' },
         );
