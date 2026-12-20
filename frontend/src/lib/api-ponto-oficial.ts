@@ -12,6 +12,7 @@ import {
   corpoDoDesligar,
   corpoDoLogin,
   pontoNaLoja,
+  situacaoLegivel,
   type AcaoDoConsole,
   type DetalheNoConsole,
   type MinhasBatidas,
@@ -86,7 +87,11 @@ async function pedirDist(caminho: string, corpo?: unknown): Promise<any> {
 const post = (caminho: string, corpo: unknown) => pedir(caminho, { method: 'POST', body: JSON.stringify(corpo) });
 
 export const apiPontoOficial = {
-  situacao: (): Promise<SituacaoDoPonto> => pedir('/ponto-oficial/situacao'),
+  situacao: async (): Promise<SituacaoDoPonto> => {
+    const r = await pedir('/ponto-oficial/situacao');
+    if (!situacaoLegivel(r)) throw new ApiError({ status: 0, code: 'RESPOSTA_INESPERADA', message: 'O servidor respondeu num formato que esta tela não conhece.' });
+    return r;
+  },
   hoje: (): Promise<PontoDeHoje> => pedir('/ponto-oficial/hoje'),
   mes: (competencia: string, colaboradorId?: string): Promise<PontoDoMes> => {
     const q = new URLSearchParams({ competencia });
