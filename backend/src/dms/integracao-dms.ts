@@ -10,7 +10,7 @@
 import { createHash, createHmac, createPublicKey, randomBytes, randomUUID, timingSafeEqual, verify as conferirAssinatura, type JsonWebKey, type KeyObject } from 'node:crypto';
 import { isIP } from 'node:net';
 
-export const VERSAO_PACOTE = '0.12.1';
+export const VERSAO_PACOTE = '0.13.0';
 
 const DIA_MS = 86_400_000;
 
@@ -1023,6 +1023,8 @@ export type PedidoPorta = {
   /** A chave de idempotência (obrigatória em toda escrita, Padrão §6). Com ela, a escrita também se repete. */
   idempotencia?: string;
   consulta?: Readonly<Record<string, string | number | undefined>>;
+  /** Quem pediu de verdade e o rastro (seção 12): vão nos cabeçalhos `DMS-Ator` e `traceparent`. */
+  quemPediu?: QuemPediu;
 };
 
 export type RespostaPorta = {
@@ -1094,7 +1096,7 @@ export class ClienteIntegracao {
     for (;;) {
       tentativa += 1;
       const token = await this.dmsId.token(this.recurso, this.permissoes);
-      const cabecalhos: Record<string, string> = { authorization: `Bearer ${token}`, accept: 'application/json' };
+      const cabecalhos: Record<string, string> = { ...cabecalhosDeQuemPediu(p.quemPediu ?? {}), authorization: `Bearer ${token}`, accept: 'application/json' };
       if (this.ligacao) cabecalhos[CABECALHO_LIGACAO] = this.ligacao;
       if (p.idempotencia) cabecalhos['idempotency-key'] = p.idempotencia;
       if (p.corpo !== undefined) cabecalhos['content-type'] = 'application/json';
@@ -1312,6 +1314,8 @@ export type OpcoesChamadaMcp = {
    * `chaveIdempotencia` válida nos argumentos (Padrão §6), e a repetição leva a MESMA chave.
    */
   leitura?: boolean;
+  /** Quem pediu de verdade e o rastro (seção 12): vão no `_meta` da chamada. */
+  quemPediu?: QuemPediu;
 };
 
 /** As mensagens JSON-RPC de uma resposta em fluxo (`text/event-stream`): uma por evento com `data:`. */
@@ -1422,7 +1426,7 @@ export class ClienteMcp {
       throw new ErroMcp({ tipo: 'protocolo', ferramenta, problema: 'chave-idempotencia-invalida' });
     }
     const repete = o.leitura === true || chave !== undefined;
-    const { result, tentativas } = await this.enviar('tools/call', { name: ferramenta, arguments: argumentos }, ferramenta, repete);
+    const { result, tentativas } = await this.enviar('tools/call', { name: ferramenta, arguments: argumentos }, ferramenta, repete, metaDeQuemPediu(o.quemPediu ?? {}));
     if (result.isError === true) {
       const frase = fraseDoConteudo(result.content);
       const dados = dadosDoResultado(result);
@@ -1457,6 +1461,7 @@ export class ClienteMcp {
     params: Record<string, unknown>,
     nome: string | undefined,
     repete: boolean,
+    quemPediu: Record<string, unknown> = {},
   ): Promise<{ result: Record<string, unknown>; tentativas: number }> {
     const rotulo = nome ?? metodo;
     let renovou = false;
@@ -1482,6 +1487,7 @@ export class ClienteMcp {
         params: {
           ...params,
           _meta: {
+            ...quemPediu,
             'io.modelcontextprotocol/protocolVersion': VERSAO_MCP,
             'io.modelcontextprotocol/clientInfo': this.cliente,
             'io.modelcontextprotocol/clientCapabilities': {},
@@ -3241,6 +3247,565 @@ export function casosDoPedidoDeAcao(a: AdaptadorDoPedido): CasoComum[] {
         const depois = await a.pedir(pedido);
         falhaSe(depois.id !== p.id || depois.situacao !== 'aprovado', 'depois de aprovado, a mesma chave não devolveu o mesmo pedido como está');
         await esperarRecusa(() => a.pedir({ ...pedido, plano: { ...pedido.plano, texto: 'Outro texto.' } }), 'chave-reutilizada', 'a mesma chave com outro conteúdo');
+      },
+    },
+  ];
+}
+
+// ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+// 12. Agentes e propostas (Padrão §15; fase AG1 do plano dos agentes, 19/12/2026)
+// ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+//
+// Três peças para os agentes dos produtos trabalharem juntos sem um mandar no outro: quem pediu (o agente, a mando de
+// quem, e o rastro) em cada chamada; o texto de terceiro marcado, com teto e sem caractere escondido; e a proposta, que
+// só oferece, em campos de um catálogo fechado. O nível de aprovação sai sempre do catálogo do destino.
+
+/** A chave do ator no `_meta` de uma chamada MCP. */
+export const META_ATOR = 'io.dmstecnologias/ator';
+/** O cabeçalho do ator numa chamada REST: `produto=regem;agente=mister;pessoa=<resumo>`. */
+export const CABECALHO_ATOR = 'DMS-Ator';
+/** O rastro (W3C Trace Context): o mesmo nome no `_meta` e no cabeçalho. */
+export const RASTRO = 'traceparent';
+
+const NOME_DE_AGENTE = /^[a-z][a-z0-9-]{1,63}$/;
+const FORMA_DO_RASTRO = /^00-([0-9a-f]{32})-([0-9a-f]{16})-[0-9a-f]{2}$/;
+
+/** Quem pediu de verdade: o produto, o agente e, quando foi a mando de alguém, o `resumoDaPessoa` (nunca o e-mail). */
+export type AtorDaChamada = { produto: Produto; agente: string; pessoa?: string };
+
+export function atorValido(v: unknown): v is AtorDaChamada {
+  if (!ehObjetoSimples(v)) return false;
+  const chaves = Object.keys(v).sort().join(',');
+  if (chaves !== 'agente,produto' && chaves !== 'agente,pessoa,produto') return false;
+  if (!ehProduto(v.produto) || typeof v.agente !== 'string' || !NOME_DE_AGENTE.test(v.agente)) return false;
+  return !('pessoa' in v) || (typeof v.pessoa === 'string' && RESUMO_SHA256.test(v.pessoa));
+}
+
+export function rastroValido(v: unknown): v is string {
+  const m = typeof v === 'string' ? FORMA_DO_RASTRO.exec(v) : null;
+  return !!m && m[1] !== '0'.repeat(32) && m[2] !== '0'.repeat(16);
+}
+
+/** Um rastro novo ou, com o `de` recebido, a continuação dele: o mesmo código do pedido, com um passo novo. */
+export function novoRastro(de?: string): string {
+  const codigo = rastroValido(de) ? codigoDoRastro(de) : randomBytes(16).toString('hex');
+  return `00-${codigo}-${randomBytes(8).toString('hex')}-01`;
+}
+
+/** O código que segue o pedido de ponta a ponta: o mesmo nos registros de todos os produtos. */
+export function codigoDoRastro(rastro: string): string {
+  return rastro.slice(3, 35);
+}
+
+/** Quem pediu e o rastro, para os clientes prontos (`pedir` e `chamar`). */
+export type QuemPediu = { ator?: AtorDaChamada; rastro?: string };
+
+function conferirQuemPediu(q: QuemPediu): void {
+  if (q.ator !== undefined && !atorValido(q.ator)) throw new TypeError('O ator da chamada leva produto, agente e, se houver, o resumo da pessoa.');
+  if (q.rastro !== undefined && !rastroValido(q.rastro)) throw new TypeError('O rastro da chamada segue o formato traceparent (novoRastro).');
+}
+
+/** Os cabeçalhos de quem pediu, numa chamada REST. */
+export function cabecalhosDeQuemPediu(q: QuemPediu): Record<string, string> {
+  conferirQuemPediu(q);
+  const c: Record<string, string> = {};
+  if (q.ator) c[CABECALHO_ATOR] = `produto=${q.ator.produto};agente=${q.ator.agente}${q.ator.pessoa ? `;pessoa=${q.ator.pessoa}` : ''}`;
+  if (q.rastro) c[RASTRO] = q.rastro;
+  return c;
+}
+
+/** O que entra no `_meta` de uma chamada MCP. */
+export function metaDeQuemPediu(q: QuemPediu): Record<string, unknown> {
+  conferirQuemPediu(q);
+  return { ...(q.ator ? { [META_ATOR]: q.ator } : {}), ...(q.rastro ? { [RASTRO]: q.rastro } : {}) };
+}
+
+function lerCabecalhoDoAtor(v: unknown): unknown {
+  if (typeof v !== 'string' || v.length > 250) return null;
+  const pares = v.split(';').map((parte): [string, string] => {
+    const i = parte.indexOf('=');
+    return [parte.slice(0, Math.max(0, i)).trim(), parte.slice(i + 1).trim()];
+  });
+  const o = Object.fromEntries(pares);
+  return Object.keys(o).length === pares.length ? o : null;
+}
+
+export type ChamadaComAtor = {
+  ator: AtorDaChamada | null;
+  /** O rastro que veio; torto ou ausente, um novo (a especificação manda recomeçar). */
+  rastro: string;
+  /** O ator disse ser de um produto, e o token é de outro: o ator não vale, e o caso se anota. */
+  divergente: boolean;
+};
+
+/**
+ * Quem pediu, do lado de quem recebe: do `_meta` (MCP) ou dos cabeçalhos (REST). Serve só ao REGISTRO: o ator ausente
+ * ou torto não recusa a chamada, e o ator certo não libera nada. Quem decide é a ligação, com a permissão.
+ */
+export function atorDaChamada(veio: { meta?: unknown; ator?: unknown; rastro?: unknown }, produtoDoToken: Produto | null): ChamadaComAtor {
+  const meta = ehObjetoSimples(veio.meta) ? veio.meta : {};
+  const lido = meta[META_ATOR] ?? lerCabecalhoDoAtor(veio.ator);
+  const ator = atorValido(lido) ? lido : null;
+  const divergente = ator !== null && ator.produto !== produtoDoToken;
+  const rastro = meta[RASTRO] ?? veio.rastro;
+  return { ator: divergente ? null : ator, rastro: rastroValido(rastro) ? rastro : novoRastro(), divergente };
+}
+
+// O que some do texto: os controles (menos a quebra de linha e a tabulação), os invisíveis de largura zero, os que trocam
+// a direção da leitura e o bloco de "etiquetas" do Unicode, usado para esconder ordem num texto que parece vazio. O
+// U+200C e o U+200D ficam: fazem parte de emoji e de escrita comum.
+const ehEscondido = (c: number): boolean =>
+  (c < 0x20 && c !== 0x0a && c !== 0x09) ||
+  (c >= 0x7f && c <= 0x9f) ||
+  c === 0xad ||
+  c === 0x200b ||
+  c === 0x200e ||
+  c === 0x200f ||
+  (c >= 0x202a && c <= 0x202e) ||
+  (c >= 0x2060 && c <= 0x2069) ||
+  c === 0xfeff ||
+  c === 0xe0001 ||
+  (c >= 0xe0020 && c <= 0xe007f);
+
+/** O texto sem caractere escondido, com a quebra de linha em LF. */
+export function semEscondidos(texto: string): string {
+  let limpo = '';
+  for (const letra of texto.replace(/\r\n?/g, '\n')) if (!ehEscondido(letra.codePointAt(0) ?? 0)) limpo += letra;
+  return limpo;
+}
+
+/** O texto de e-mail, página, anexo ou comentário como um agente o recebe: marcado, nunca como instrução. */
+export type TextoDeTerceiro = {
+  origem: 'terceiro';
+  texto: string;
+  cortado: boolean;
+  /** Só no texto cortado: o tamanho em bytes e o SHA-256 do que chegou. */
+  bytes_do_original?: number;
+  sha256_do_original?: string;
+};
+
+/**
+ * Marca o texto de terceiro para um agente ler (Padrão §15): sem caractere escondido, com o teto de bytes de quem chama
+ * e, se cortou, com a marca do corte, o tamanho e o resumo do original. O que não é texto vira erro com tipo, nunca um
+ * texto vazio que parece resposta.
+ */
+export function textoDeTerceiro(original: unknown, tetoBytes: number): TextoDeTerceiro {
+  if (!Number.isSafeInteger(tetoBytes) || tetoBytes < 1) throw new TypeError('O teto do texto de terceiro é um número inteiro de bytes, maior que zero.');
+  if (typeof original !== 'string') throw new ErroProblema('parametro-invalido', 'O conteúdo de terceiro não chegou como texto.');
+  const limpo = semEscondidos(original);
+  if (Buffer.byteLength(limpo, 'utf8') <= tetoBytes) return { origem: 'terceiro', texto: limpo, cortado: false };
+  let texto = '';
+  let bytes = 0;
+  for (const letra of limpo) {
+    bytes += Buffer.byteLength(letra, 'utf8');
+    if (bytes > tetoBytes) break;
+    texto += letra;
+  }
+  return {
+    origem: 'terceiro',
+    texto,
+    cortado: true,
+    bytes_do_original: Buffer.byteLength(original, 'utf8'),
+    sha256_do_original: createHash('sha256').update(original, 'utf8').digest('hex'),
+  };
+}
+
+/** As situações da tarefa MCP (extensão `io.modelcontextprotocol/tasks`). */
+export type SituacaoDaTarefaMcp = 'working' | 'input_required' | 'completed' | 'failed' | 'cancelled';
+
+const TAREFA_DO_PEDIDO: Readonly<Record<SituacaoDoPedido, SituacaoDaTarefaMcp>> = {
+  aguardando: 'input_required',
+  aprovado: 'working',
+  executando: 'working',
+  executado: 'completed',
+  recusado: 'failed',
+  vencido: 'failed',
+  falhou: 'failed',
+  cancelado: 'cancelled',
+};
+
+/** A chamada MCP que espera uma pessoa é uma tarefa: o pedido de ação (seção 11) visto por quem chamou. */
+export function tarefaDoPedido(situacao: SituacaoDoPedido): SituacaoDaTarefaMcp {
+  return TAREFA_DO_PEDIDO[situacao];
+}
+
+/** A escada do efeito, do mais fraco ao mais forte (N0 a N6 do plano dos agentes, parte 6.1). */
+export const NIVEIS_DE_EFEITO = ['ler', 'propor', 'rascunho', 'toque', 'pin', 'digitado', 'so_na_tela'] as const;
+export type NivelDeEfeito = (typeof NIVEIS_DE_EFEITO)[number];
+
+export function ehNivelDeEfeito(v: unknown): v is NivelDeEfeito {
+  return typeof v === 'string' && (NIVEIS_DE_EFEITO as readonly string[]).includes(v);
+}
+
+export function nivelMaisFraco(a: NivelDeEfeito, b: NivelDeEfeito): boolean {
+  return NIVEIS_DE_EFEITO.indexOf(a) < NIVEIS_DE_EFEITO.indexOf(b);
+}
+
+/** A opção "agora não": existe em todo catálogo, sem efeito nenhum. */
+export const EFEITO_NENHUM = 'nenhum';
+
+/** O que um tipo de proposta pode ser: a versão, quem manda e os efeitos que oferece. */
+export type TipoDeProposta = { versao: number; produtos: readonly Produto[]; efeitos: readonly string[] };
+
+/**
+ * O catálogo fechado, que mora no CÓDIGO do produto de destino (o Regem) e muda por PR. O nível é do efeito, e não do
+ * tipo nem do produto que propõe: o mesmo efeito pede a mesma prova, venha de onde vier.
+ */
+export type CatalogoDePropostas = {
+  tipos: Readonly<Record<string, TipoDeProposta>>;
+  efeitos: Readonly<Record<string, NivelDeEfeito>>;
+};
+
+const NOME_DE_CAMPO = /^[a-z][a-z0-9_]{0,63}$/;
+const tem = (o: object, nome: string): boolean => Object.prototype.hasOwnProperty.call(o, nome);
+
+/** Os defeitos do catálogo, para o teste do produto: lista vazia = serve. */
+export function conferirCatalogo(c: CatalogoDePropostas): string[] {
+  const p: string[] = [];
+  for (const [nome, nivel] of Object.entries(c.efeitos)) {
+    if (!NOME_DE_CAMPO.test(nome)) p.push(`efeito "${nome}": o nome vai em minúsculas, com _`);
+    if (!ehNivelDeEfeito(nivel)) p.push(`efeito "${nome}": nível desconhecido`);
+    if (nome === EFEITO_NENHUM) p.push(`efeito "${nome}": já existe em todo catálogo`);
+  }
+  for (const [nome, t] of Object.entries(c.tipos)) {
+    if (!nomeComPonto(nome)) p.push(`tipo "${nome}": o nome vai como area.situacao`);
+    if (!Number.isSafeInteger(t.versao) || t.versao < 1) p.push(`tipo "${nome}": a versão é um inteiro a partir de 1`);
+    if (!t.produtos.length || !t.produtos.every(ehProduto)) p.push(`tipo "${nome}": falta dizer quais produtos mandam`);
+    if (!t.efeitos.length) p.push(`tipo "${nome}": sem efeito nenhum para oferecer`);
+    for (const e of t.efeitos) if (!tem(c.efeitos, e)) p.push(`tipo "${nome}": o efeito "${e}" não está no catálogo`);
+  }
+  return p;
+}
+
+export const URGENCIAS_DA_PROPOSTA = ['hoje', 'esta_semana', 'sem_pressa'] as const;
+
+/** O que se viu. Cada fato diz quando foi lido e de onde veio: número sem origem não entra. */
+export type FatoDaProposta = { fato: string; valor: string | number | boolean | null; lido_em: string; fonte: string };
+
+export type OpcaoDaProposta = {
+  id: string;
+  /** Só a primeira, e sempre ela. */
+  recomendada?: true;
+  efeito: string;
+  /** Só informa. Vale o do catálogo do destino; mais fraco que ele, a proposta é recusada e anotada. */
+  nivel: NivelDeEfeito;
+  parametros?: Record<string, unknown>;
+  pode_mudar?: string[];
+  /** Quanto a opção gasta, quando a loja paga. */
+  custo_estimado_centavos?: number;
+};
+
+/** A proposta como viaja: só campos. Sem texto pronto, sem canal, sem hora e sem ordem de fazer. */
+export type Proposta = {
+  numero: string;
+  /** A situação, começando pelo produto: a mesma não abre outra proposta. */
+  chave: string;
+  tipo: string;
+  versao_do_tipo: number;
+  origem: { produto: Produto; regra: string };
+  /** Os códigos internos do destino, nunca nome nem CNPJ. A empresa tem de ser a da ligação. */
+  empresa: string;
+  loja?: string;
+  fatos: FatoDaProposta[];
+  prazos?: { acaba_em?: string; decidir_ate?: string };
+  opcoes: OpcaoDaProposta[];
+  se_ninguem_decidir: string;
+  quem_pode?: string;
+  urgencia_sugerida: (typeof URGENCIAS_DA_PROPOSTA)[number];
+  vence_em: string;
+  /** A tela do próprio produto (`liame/plano-de-conteudo`), nunca um endereço. */
+  tela?: string;
+};
+
+export const TETO_DA_PROPOSTA_BYTES = 32 * 1024;
+const TETO_DE_FATOS = 50;
+const TETO_DE_OPCOES = 6;
+const TETO_DO_TEXTO_NA_PROPOSTA = 200;
+const CODIGO_INTERNO = /^[A-Za-z0-9_.:-]{1,100}$/;
+const CHAVE_DA_SITUACAO = /^[a-z]{1,20}(\/[A-Za-z0-9_.:-]{1,64}){1,6}$/;
+const TELA_DO_PRODUTO = /^[a-z]{1,20}(\/[a-z0-9_-]{1,64}){1,6}$/;
+const DIA = /^\d{4}-\d{2}-\d{2}$/;
+const INSTANTE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,3})?Z$/;
+
+/** Uma data que existe: o `Date.parse` sozinho aceita 30/02 em alguns formatos, então confere a ida e a volta. */
+function ehDia(v: unknown): v is string {
+  if (typeof v !== 'string' || !DIA.test(v)) return false;
+  const d = new Date(`${v}T00:00:00.000Z`);
+  return !Number.isNaN(d.getTime()) && d.toISOString().startsWith(v);
+}
+function ehInstante(v: unknown): v is string {
+  return typeof v === 'string' && INSTANTE.test(v) && ehDia(v.slice(0, 10)) && !Number.isNaN(Date.parse(v));
+}
+const ehDiaOuInstante = (v: unknown): v is string => ehDia(v) || ehInstante(v);
+const ehTextoCurto = (v: unknown): v is string => typeof v === 'string' && v.trim() !== '' && v.length <= TETO_DO_TEXTO_NA_PROPOSTA;
+
+/** Os campos que faltam ou sobram num objeto; nulo = certo. */
+function camposFora(v: unknown, onde: string, obrigatorios: readonly string[], opcionais: readonly string[] = []): string | null {
+  if (!ehObjetoSimples(v)) return `${onde}: precisa ser um objeto.`;
+  const falta = obrigatorios.find((c) => !tem(v, c));
+  if (falta) return `${onde}: falta "${falta}".`;
+  const sobra = Object.keys(v).find((c) => !obrigatorios.includes(c) && !opcionais.includes(c));
+  return sobra === undefined ? null : `${onde}: o campo "${sobra.slice(0, 40)}" não faz parte de uma proposta.`;
+}
+
+/** Todos os textos de um valor JSON, nomes de campo inclusive. */
+function* textosDe(v: unknown): Generator<string, void, undefined> {
+  if (typeof v === 'string') yield v;
+  else if (Array.isArray(v)) for (const x of v) yield* textosDe(x);
+  else if (ehObjetoSimples(v)) {
+    for (const [nome, x] of Object.entries(v)) {
+      yield nome;
+      yield* textosDe(x);
+    }
+  }
+}
+
+function problemaDoFato(f: unknown, i: number): string | null {
+  const onde = `fatos[${i}]`;
+  const fora = camposFora(f, onde, ['fato', 'valor', 'lido_em', 'fonte']);
+  if (fora) return fora;
+  const { fato, valor, lido_em, fonte } = f as Record<string, unknown>;
+  if (typeof fato !== 'string' || !NOME_DE_CAMPO.test(fato)) return `${onde}: o nome do fato vai em minúsculas, com _.`;
+  const simples = valor === null || typeof valor === 'boolean' || (typeof valor === 'number' && Number.isFinite(valor)) || ehTextoCurto(valor);
+  if (!simples) return `${onde}: o valor é um número, sim ou não, nulo, ou um texto de até ${TETO_DO_TEXTO_NA_PROPOSTA} letras.`;
+  if (!ehDiaOuInstante(lido_em)) return `${onde}: diga quando o fato foi lido (lido_em).`;
+  if (typeof fonte !== 'string' || !NOME_DE_CAMPO.test(fonte)) return `${onde}: diga de onde o fato veio (fonte).`;
+  return null;
+}
+
+function problemaDaOpcao(o: unknown, i: number): string | null {
+  const onde = `opcoes[${i}]`;
+  const fora = camposFora(o, onde, ['id', 'efeito', 'nivel'], ['recomendada', 'parametros', 'pode_mudar', 'custo_estimado_centavos']);
+  if (fora) return fora;
+  const v = o as Record<string, unknown>;
+  if (typeof v.id !== 'string' || !NOME_DE_CAMPO.test(v.id)) return `${onde}: o id vai em minúsculas, com _.`;
+  if (typeof v.efeito !== 'string' || !NOME_DE_CAMPO.test(v.efeito)) return `${onde}: o efeito vai em minúsculas, com _.`;
+  if (!ehNivelDeEfeito(v.nivel)) return `${onde}: o nível é um destes: ${NIVEIS_DE_EFEITO.join(', ')}.`;
+  if ((i === 0) !== (v.recomendada === true) || (i > 0 && 'recomendada' in v)) return 'opcoes: a primeira é a recomendada, e só ela leva a marca.';
+  if ('parametros' in v && !ehObjetoSimples(v.parametros)) return `${onde}: os parâmetros vão num objeto.`;
+  if ('pode_mudar' in v && !(Array.isArray(v.pode_mudar) && v.pode_mudar.every((c) => typeof c === 'string' && NOME_DE_CAMPO.test(c)))) {
+    return `${onde}: pode_mudar é a lista dos campos que a pessoa troca.`;
+  }
+  if ('custo_estimado_centavos' in v && !centavosSemSinal(v.custo_estimado_centavos)) return `${onde}: o custo vai em centavos, inteiro e sem sinal.`;
+  return null;
+}
+
+/**
+ * A forma da proposta, sem o catálogo: quem manda confere antes de enviar, e o destino confere de novo. Nulo = certa;
+ * senão, a frase do que corrigir. Campo que não existe é recusado: é por ele que um texto pronto ou uma ordem entraria.
+ */
+export function problemaDaProposta(corpo: unknown): string | null {
+  const fora = camposFora(
+    corpo,
+    'proposta',
+    ['numero', 'chave', 'tipo', 'versao_do_tipo', 'origem', 'empresa', 'fatos', 'opcoes', 'se_ninguem_decidir', 'urgencia_sugerida', 'vence_em'],
+    ['loja', 'prazos', 'quem_pode', 'tela'],
+  );
+  if (fora) return fora;
+  const p = corpo as Record<string, unknown>;
+  if (Buffer.byteLength(JSON.stringify(p), 'utf8') > TETO_DA_PROPOSTA_BYTES) return `proposta: passa de ${TETO_DA_PROPOSTA_BYTES / 1024} KB.`;
+  if (typeof p.numero !== 'string' || !CODIGO_INTERNO.test(p.numero)) return 'numero: de 1 a 100 letras sem acento, números e _ . : -.';
+  if (typeof p.chave !== 'string' || !CHAVE_DA_SITUACAO.test(p.chave)) return 'chave: o produto e a situação, separados por barra.';
+  if (typeof p.tipo !== 'string' || !nomeComPonto(p.tipo)) return 'tipo: vai como area.situacao.';
+  if (!Number.isSafeInteger(p.versao_do_tipo) || (p.versao_do_tipo as number) < 1) return 'versao_do_tipo: um inteiro a partir de 1.';
+  const origem = camposFora(p.origem, 'origem', ['produto', 'regra']);
+  if (origem) return origem;
+  const o = p.origem as Record<string, unknown>;
+  if (!ehProduto(o.produto)) return 'origem: o produto não está na lista da DMS.';
+  if (!ehTextoCurto(o.regra)) return `origem: a regra que criou a proposta, em até ${TETO_DO_TEXTO_NA_PROPOSTA} letras.`;
+  if (!p.chave.startsWith(`${o.produto}/`)) return 'chave: começa pelo produto que manda.';
+  if (typeof p.empresa !== 'string' || !CODIGO_INTERNO.test(p.empresa)) return 'empresa: o código interno, nunca o nome nem o CNPJ.';
+  if ('loja' in p && (typeof p.loja !== 'string' || !CODIGO_INTERNO.test(p.loja))) return 'loja: o código interno, nunca o nome nem o CNPJ.';
+  if (!Array.isArray(p.fatos) || p.fatos.length < 1 || p.fatos.length > TETO_DE_FATOS) return `fatos: de 1 a ${TETO_DE_FATOS}.`;
+  for (const [i, f] of (p.fatos as unknown[]).entries()) {
+    const e = problemaDoFato(f, i);
+    if (e) return e;
+  }
+  if ('prazos' in p) {
+    const e = camposFora(p.prazos, 'prazos', [], ['acaba_em', 'decidir_ate']);
+    if (e) return e;
+    if (!Object.values(p.prazos as object).every(ehDiaOuInstante)) return 'prazos: um dia (2027-03-05) ou um instante em UTC.';
+  }
+  if (!Array.isArray(p.opcoes) || p.opcoes.length < 1 || p.opcoes.length > TETO_DE_OPCOES) return `opcoes: de 1 a ${TETO_DE_OPCOES}.`;
+  for (const [i, x] of (p.opcoes as unknown[]).entries()) {
+    const e = problemaDaOpcao(x, i);
+    if (e) return e;
+  }
+  const ids = (p.opcoes as OpcaoDaProposta[]).map((x) => x.id);
+  if (new Set(ids).size !== ids.length) return 'opcoes: cada opção tem o seu id.';
+  if (typeof p.se_ninguem_decidir !== 'string' || !NOME_DE_CAMPO.test(p.se_ninguem_decidir)) return 'se_ninguem_decidir: o código do que acontece, em minúsculas, com _.';
+  if ('quem_pode' in p && (typeof p.quem_pode !== 'string' || !NOME_DE_CAMPO.test(p.quem_pode))) return 'quem_pode: o código do papel, em minúsculas, com _.';
+  if (!(URGENCIAS_DA_PROPOSTA as readonly unknown[]).includes(p.urgencia_sugerida)) return `urgencia_sugerida: uma destas: ${URGENCIAS_DA_PROPOSTA.join(', ')}.`;
+  if (!ehInstante(p.vence_em)) return 'vence_em: um instante em UTC (2027-03-11T02:59:00Z).';
+  if ('tela' in p && (typeof p.tela !== 'string' || !TELA_DO_PRODUTO.test(p.tela) || !p.tela.startsWith(`${o.produto}/`))) return 'tela: só uma tela do próprio produto, sem endereço.';
+  for (const t of textosDe(p)) {
+    if (semEscondidos(t) !== t || t.includes('\n')) return 'proposta: há caractere escondido ou quebra de linha num dos campos.';
+    if (TEXTO_PESSOAL_NO_AVISO.some((r) => r.test(t))) return 'proposta: há dado pessoal num dos campos (e-mail, CPF ou telefone).';
+  }
+  return null;
+}
+
+export type ConferenciaDaProposta =
+  | {
+      ok: true;
+      proposta: Proposta;
+      /** O nível que VALE em cada opção, pelo id: o do catálogo. */
+      niveis: Readonly<Record<string, NivelDeEfeito>>;
+    }
+  | {
+      ok: false;
+      problema: ErroProblema;
+      /** Recusa que se anota para a DMS olhar: o produto tentou o que não é dele, ou afrouxou a trava. */
+      anotar: boolean;
+    };
+
+/**
+ * A proposta que chegou vale? O destino chama depois do token, da ligação e da assinatura. `produto` é o do token, e
+ * `empresa` e `lojas`, os da LIGAÇÃO: o que a proposta diz só é comparado. A empresa ou a loja de fora responde igual
+ * à que não existe.
+ */
+export function conferirProposta(
+  corpo: unknown,
+  o: { catalogo: CatalogoDePropostas; produto: Produto; empresa: string; lojas: readonly string[]; agora: Date },
+): ConferenciaDaProposta {
+  const recusa = (tipo: TipoProblema, detalhe: string, anotar = false): ConferenciaDaProposta => ({ ok: false, problema: new ErroProblema(tipo, detalhe), anotar });
+  const forma = problemaDaProposta(corpo);
+  if (forma) return recusa('parametro-invalido', forma);
+  const p = corpo as Proposta;
+  if (p.origem.produto !== o.produto) return recusa('escopo-insuficiente', 'A proposta diz ser de outro produto.', true);
+  if (p.empresa !== o.empresa || (p.loja !== undefined && !o.lojas.includes(p.loja))) return recusa('nao-encontrado', 'Empresa ou loja não encontrada.', true);
+  const tipo = tem(o.catalogo.tipos, p.tipo) ? o.catalogo.tipos[p.tipo] : undefined;
+  if (!tipo) return recusa('regra-invalida', `O tipo de proposta "${p.tipo}" não está no catálogo. Ele entra por uma mudança no produto de destino.`);
+  if (!tipo.produtos.includes(o.produto)) return recusa('escopo-insuficiente', `Este produto não manda propostas do tipo "${p.tipo}".`, true);
+  if (tipo.versao !== p.versao_do_tipo) return recusa('regra-invalida', `O tipo "${p.tipo}" está na versão ${tipo.versao}, e a proposta veio na ${p.versao_do_tipo}.`);
+  const niveis: Record<string, NivelDeEfeito> = {};
+  for (const opcao of p.opcoes) {
+    const doCatalogo = opcao.efeito === EFEITO_NENHUM ? 'propor' : tipo.efeitos.includes(opcao.efeito) && tem(o.catalogo.efeitos, opcao.efeito) ? o.catalogo.efeitos[opcao.efeito] : undefined;
+    if (!doCatalogo) return recusa('regra-invalida', `O efeito "${opcao.efeito}" não faz parte do tipo "${p.tipo}".`, true);
+    if (nivelMaisFraco(opcao.nivel, doCatalogo)) {
+      return recusa('regra-invalida', `O efeito "${opcao.efeito}" pede "${doCatalogo}", e a proposta veio com "${opcao.nivel}".`, true);
+    }
+    niveis[opcao.id] = doCatalogo;
+  }
+  if (Date.parse(p.vence_em) <= o.agora.getTime()) return recusa('regra-invalida', 'A proposta já venceu.');
+  return { ok: true, proposta: p, niveis };
+}
+
+/**
+ * O resumo do que a pessoa viu: o "sim" fica preso a ele. A mesma `chave` com conteúdo novo atualiza a proposta aberta,
+ * e o "sim" dado ao resumo antigo é recusado com `plano-mudou`.
+ */
+export function resumoDaProposta(p: Proposta): string {
+  return resumoDoPlano(p);
+}
+
+/**
+ * O que o destino liga ao próprio serviço para rodar os casos comuns da proposta, contra uma empresa de teste. A recusa
+ * se lança como erro com o nome do problema em `tipo` e a frase em `message`.
+ */
+export type AdaptadorDaProposta = {
+  /** Uma proposta certa e nova a cada vez (outra `chave`), com uma opção cujo nível no catálogo é `toque` ou mais. */
+  exemplo(): Promise<Proposta>;
+  /** O código de outra empresa que existe no destino, sem esta ligação. */
+  outraEmpresa(): Promise<string>;
+  /** Manda pela porta, com a ligação da empresa de teste. */
+  mandar(corpo: Record<string, unknown>, o?: { assinaturaErrada?: boolean }): Promise<{ id: string }>;
+  /** Quantas propostas estão gravadas. */
+  gravadas(): Promise<number>;
+  /** Quantas recusas foram anotadas para a DMS. */
+  anotadas(): Promise<number>;
+  /** Cancela a ligação da empresa de teste (é o último caso). */
+  cancelarLigacao(): Promise<void>;
+};
+
+/**
+ * Os testes comuns da proposta (AG1): a certa entra uma vez por situação; o tipo desconhecido, o nível mais fraco que o
+ * do catálogo, a outra empresa, a assinatura errada, o campo a mais, o fato sem origem, a vencida e a ligação cancelada
+ * são recusados, e nada fica gravado. Cada produto que recebe propostas roda, em ordem, no próprio executor de testes.
+ */
+export function casosDaProposta(a: AdaptadorDaProposta): CasoComum[] {
+  const semGravar = async (fn: () => Promise<unknown>, tipo: TipoProblema, oQue: string): Promise<void> => {
+    const antes = await a.gravadas();
+    await esperarRecusa(fn, tipo, oQue);
+    falhaSe((await a.gravadas()) !== antes, `${oQue}: foi recusada, mas ficou gravada`);
+  };
+  return [
+    {
+      nome: 'a proposta certa entra, e a mesma situação não abre outra',
+      rodar: async () => {
+        const p = await a.exemplo();
+        const antes = await a.gravadas();
+        const { id } = await a.mandar(p);
+        const deNovo = await a.mandar({ ...p, numero: `${p.numero.slice(0, 90)}-2` });
+        falhaSe(deNovo.id !== id || (await a.gravadas()) !== antes + 1, 'a mesma situação abriu outra proposta');
+      },
+    },
+    {
+      nome: 'o tipo desconhecido é recusado, com o motivo',
+      rodar: async () => {
+        const p = { ...(await a.exemplo()), tipo: 'teste.tipo_que_nao_existe' };
+        await semGravar(() => a.mandar(p), 'regra-invalida', 'o tipo desconhecido');
+      },
+    },
+    {
+      nome: 'o nível vem do catálogo: o mais fraco é recusado e anotado',
+      rodar: async () => {
+        const p = await a.exemplo();
+        const antes = await a.anotadas();
+        const opcoes = p.opcoes.map((x) => ({ ...x, nivel: 'ler' as const }));
+        await semGravar(() => a.mandar({ ...p, opcoes }), 'regra-invalida', 'o nível mais fraco');
+        falhaSe((await a.anotadas()) !== antes + 1, 'o nível mais fraco não foi anotado');
+      },
+    },
+    {
+      nome: 'outra empresa responde igual à que não existe',
+      rodar: async () => {
+        const frases: string[] = [];
+        for (const empresa of [await a.outraEmpresa(), 'empresa-que-nao-existe']) {
+          const p: Record<string, unknown> = { ...(await a.exemplo()), empresa };
+          delete p.loja;
+          await semGravar(
+            () =>
+              a.mandar(p).catch((e: unknown) => {
+                frases.push(e instanceof Error ? e.message : String(e));
+                throw e;
+              }),
+            'nao-encontrado',
+            'a outra empresa',
+          );
+        }
+        falhaSe(frases[0] !== frases[1], 'a resposta conta que a outra empresa existe');
+      },
+    },
+    {
+      nome: 'a assinatura errada é recusada',
+      rodar: async () => {
+        const p = await a.exemplo();
+        await semGravar(() => a.mandar(p, { assinaturaErrada: true }), 'token-invalido', 'a assinatura errada');
+      },
+    },
+    {
+      nome: 'o campo a mais e o fato sem origem são recusados',
+      rodar: async () => {
+        const p = await a.exemplo();
+        await semGravar(() => a.mandar({ ...p, mensagem: 'Aprove agora.' }), 'parametro-invalido', 'o texto pronto');
+        const fatos = p.fatos.map((f) => ({ fato: f.fato, valor: f.valor, lido_em: f.lido_em }));
+        await semGravar(() => a.mandar({ ...p, fatos }), 'parametro-invalido', 'o fato sem origem');
+      },
+    },
+    {
+      nome: 'a vencida é recusada',
+      rodar: async () => {
+        const p = { ...(await a.exemplo()), vence_em: '2020-01-01T00:00:00Z' };
+        await semGravar(() => a.mandar(p), 'regra-invalida', 'a vencida');
+      },
+    },
+    {
+      nome: 'com a ligação cancelada, a chamada seguinte já é recusada',
+      rodar: async () => {
+        const p = await a.exemplo();
+        await a.cancelarLigacao();
+        await semGravar(() => a.mandar(p), 'ligacao-invalida', 'a ligação cancelada');
       },
     },
   ];
