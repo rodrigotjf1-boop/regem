@@ -22,6 +22,16 @@
 > inclusive — a loja que só atualiza pelo ícone não tem nada disto. O que entrou DEPOIS do `.exe` 1.30.21 vem marcado
 > "**depois do `.exe` 1.30.21**" e NÃO está nele; o marcado "depois do `.exe` 1.30.20" (ou 1.30.19) está no 1.30.21.
 
+- **O PIN único por pessoa na empresa (19/12; #1799, A17 do plano de agentes, D-AG-60 A; sem migration) — depois do
+  `.exe` 1.30.21; vale na nuvem com o deploy do merge e pede `.zip` (a API: o servidor da loja também confere o PIN no
+  ponto, no app de atendimento e na ordem de produção).** Gravar (cadastro novo e edição) o PIN de outra pessoa da
+  empresa dá 409 "Este PIN já é de outra pessoa da empresa. Escolha outro.", conferido na transação que grava com a
+  trava da empresa; o ponto, o app de atendimento e a assinatura da ordem de produção comparam com todas as pessoas e,
+  com mais de uma, recusam (403 "Este PIN é igual ao de outra pessoa. Peça ao gerente para trocar o seu.") e anotam
+  `pin_repetido` na auditoria com quem são. Ao chegar à loja, quem tiver o PIN igual ao de outra pessoa para de
+  marcar o ponto até o gerente trocar o de uma delas. O login passa a comparar com todas as pessoas com PIN (~0,24 s
+  cada, medido no PR). Sem `.exe`.
+
 - **O ponto oficial pela Secullum: a ligação, a leitura, as telas e o terminal do Regem (19/12; #1800; mig 588 só nuvem) —
   depois do `.exe` 1.30.21; vale na nuvem com o deploy do merge; PEDE `.zip` + `.exe`.** O presidente liga a Secullum em
   Pessoas › Gerenciamento de ponto (cartão "Ponto oficial"), e a nuvem lê as batidas e o cálculo dela. As tabelas novas

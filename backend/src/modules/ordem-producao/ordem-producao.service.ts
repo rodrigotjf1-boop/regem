@@ -10,7 +10,7 @@ import {
 } from '@nestjs/common';
 import { EventEmitter2 } from '@nestjs/event-emitter';
 import { and, desc, eq, gte, inArray, isNotNull, isNull, lte, notInArray, or, sql } from 'drizzle-orm';
-import * as bcrypt from 'bcryptjs';
+import { PIN_IGUAL_AO_DE_OUTRA, quemTemOPin } from '../../auth/pin-da-empresa';
 import { DRIZZLE, DrizzleDB } from '../../db/drizzle.module';
 import { uuidDeChave } from '../../common/id-deterministico';
 import {
@@ -510,9 +510,10 @@ export class OrdemProducaoService {
           isNull(colaborador.deletedAt),
         ),
       );
-    for (const c of gente) {
-      if (c.pinHash && (await bcrypt.compare(String(pin), c.pinHash))) return c.id;
-    }
+    // O PIN é único por pessoa na empresa (A17): compara com TODAS — com duas, o PIN não diz de quem é a assinatura: recusa.
+    const achadas = await quemTemOPin(gente, String(pin));
+    if (achadas.length > 1) throw new ForbiddenException(PIN_IGUAL_AO_DE_OUTRA);
+    if (achadas[0]) return achadas[0].id;
     throw new ForbiddenException('PIN inválido.');
   }
 
