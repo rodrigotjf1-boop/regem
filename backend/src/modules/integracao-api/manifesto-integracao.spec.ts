@@ -4,7 +4,6 @@ import { join } from 'path';
 import { RequestMethod } from '@nestjs/common';
 import { METHOD_METADATA, PATH_METADATA, ROUTE_ARGS_METADATA } from '@nestjs/common/constants';
 import { RouteParamtypes } from '@nestjs/common/enums/route-paramtypes.enum';
-import { DECORATORS } from '@nestjs/swagger/dist/constants';
 import { lerJanelaDeDias } from './bairros-integracao';
 import { lerLimite } from './cursor-integracao';
 import { CAMINHO_MANIFESTO, conferirManifesto, problemasDoGatilho, VERSAO_PACOTE } from '../../dms/integracao-dms';
@@ -21,6 +20,9 @@ import { EVENTO_DO_RECURSO, EVENTO_DO_RETRATO } from './webhook-integracao';
 
 const ARQUIVO = join(__dirname, '..', '..', '..', '..', 'docs', 'dms-manifesto.json');
 const textoDoManifesto = () => `${JSON.stringify(manifestoDaPorta(), null, 2)}\n`;
+
+/** Onde o `@ApiQuery` guarda os parâmetros documentados (a constante do Swagger é interna e muda de lugar entre versões). */
+const PARAMETROS_DO_SWAGGER = 'swagger/apiParameters';
 
 /** As rotas do controller da porta, lidas dos decoradores do Nest: `MÉTODO /api/v1/integracao/... permissão`. */
 function rotasDoController(): string[] {
@@ -57,7 +59,7 @@ function consultaDoController(): string[] {
     if (caminho === undefined || metodo === undefined) continue;
     const completo = `/api/v1/${prefixo}/${caminho}`.replace(/\/+$/, '').replace(/:([A-Za-z0-9_]+)/g, '{$1}');
     const args = (Reflect.getMetadata(ROUTE_ARGS_METADATA, IntegracaoApiController, nome) ?? {}) as Record<string, { data?: unknown }>;
-    const docs = ((Reflect.getMetadata(DECORATORS.API_PARAMETERS, fn) ?? []) as Array<{ name?: string; in?: string; required?: boolean }>).filter((d) => d.in === 'query');
+    const docs = ((Reflect.getMetadata(PARAMETROS_DO_SWAGGER, fn) ?? []) as Array<{ name?: string; in?: string; required?: boolean }>).filter((d) => d.in === 'query');
     for (const [chave, a] of Object.entries(args)) {
       if (!chave.startsWith(`${RouteParamtypes.QUERY}:`)) continue;
       if (typeof a.data !== 'string') throw new Error(`a rota ${nome} lê a consulta inteira: o manifesto precisa do nome de cada parâmetro`);
