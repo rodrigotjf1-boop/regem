@@ -43,7 +43,7 @@ import { MisterAvisosService } from './mister-avisos.service';
 import type { MarketingParaOsAvisos } from './mister-avisos-marketing';
 import { lerAjustesDoMarketing } from './mister-marketing.leitura';
 import { marcarContados, resolvidosDaPessoa } from './mister-resolvidos';
-import { TEXTOS_DO_FERIADO, TEXTOS_DO_PEDIDO_ATRASADO, botoesDaSenhaDaSecullum, situacaoDaSenhaDaSecullum } from './mister-avisos.regras';
+import { OFERTA_DA_PAUSA, TEXTOS_DO_FERIADO, TEXTOS_DO_PEDIDO_ATRASADO, botoesDaSenhaDaSecullum, situacaoDaSenhaDaSecullum } from './mister-avisos.regras';
 import { DiasEspeciaisService } from '../cardapio/dias-especiais.service';
 import { AvisosNaTelaService } from './avisos-na-tela.service';
 import { MisterAvisosHistoricoService } from './mister-avisos-historico.service';
@@ -5008,7 +5008,8 @@ export function testesDoMisterComPostgres(): void {
       // E o "Turno sem gente" da frente 3 da contratação (19/12), depois do turno em aberto: ao gerente, e ao presidente se
       // ninguém resolver em 120 min.
       // E o da senha da Secullum (parte 2 do ponto oficial, 19/12) no fim: ao presidente, ligado, em "Pessoas e ponto".
-      expect(tela.avisos).toHaveLength(29);
+      // E os dois da rotina da loja (AG5, 20/12) no fim: ao presidente, desligados.
+      expect(tela.avisos).toHaveLength(31);
       expect(tela.avisos.slice(17, 22).map((a) => [a.tipo, a.grupo, a.regra.destinos])).toEqual([
         ['marketing_conta_desconectada', 'Marketing (Liame)', ['presidente']],
         ['marketing_publicacao_falhou', 'Marketing (Liame)', ['presidente']],
@@ -5026,6 +5027,9 @@ export function testesDoMisterComPostgres(): void {
         ['consignado_do_mes', 'Pessoas e ponto', ['presidente'], false],
         // Parte 2 do ponto oficial: a senha da Secullum, LIGADO, ao presidente (só ele religa).
         ['ponto_oficial_parou', 'Pessoas e ponto', ['presidente'], true],
+        // AG5: a venda bem abaixo do normal e o caixa que se repete, DESLIGADOS, ao presidente.
+        ['venda_abaixo', 'Na loja', ['presidente'], false],
+        ['caixa_repete', 'Documentos e dinheiro', ['presidente'], false],
       ]);
       // A tela, o KDS e o Atendimento não recebem marketing (o servidor recusa; D-PC-43).
       await expect(
@@ -6046,7 +6050,10 @@ export function testesDoMisterComPostgres(): void {
         await escritor.volta([A]);
         expect(chamou).not.toHaveBeenCalled();
         expect(ia.pedidos).toEqual([]);
-        expect(numero.enviadas.map((m) => m.texto)).toEqual(['⚠️ Loja Centro · servidor sem sinal.\n\nConfira se o computador do servidor está ligado e com internet.']);
+        expect(numero.enviadas.map((m) => m.texto)).toEqual([
+          '⚠️ Loja Centro · servidor sem sinal.\n\nConfira se o computador do servidor está ligado e com internet.\n\n' +
+            'Se a loja está sem energia ou sem internet, posso pausar os pedidos do iFood, da 99 e do cardápio digital.',
+        ]);
       });
 
       it('a regra, o relatório, a sugestão e o pedido com a conta cheia não saem — e o diário só acrescenta', async () => {
@@ -7381,7 +7388,18 @@ export function testesDoMisterComPostgres(): void {
         ['gerente', true, 'sem_gerente_ligado_foi_ao_presidente'],
         ['dms', true, null],
       ]);
-      expect(numero.enviadas).toEqual([{ para: tel, texto: '⚠️ Loja Centro · servidor sem sinal.\n\nConfira se o computador do servidor está ligado e com internet.', botoes: [] }]);
+      // Com pedido esperando e a loja sem o servidor, o aviso oferece a pausa dos canais (o botão só pergunta à IA). A frase vai só
+      // no WhatsApp: o aviso gravado, que a tela da loja mostra, segue sem ela.
+      expect(numero.enviadas).toEqual([
+        {
+          para: tel,
+          texto:
+            '⚠️ Loja Centro · servidor sem sinal.\n\nConfira se o computador do servidor está ligado e com internet.\n\n' +
+            'Se a loja está sem energia ou sem internet, posso pausar os pedidos do iFood, da 99 e do cardápio digital.',
+          botoes: [{ id: 'perg:pausar-os-canais', titulo: 'Pausar os canais' }],
+        },
+      ]);
+      expect((await q(`select detalhe from mister_aviso where id = $1`, [semSinal.id]))[0].detalhe).toBe('Confira se o computador do servidor está ligado e com internet.');
       // Os pedidos acabaram, mas o servidor segue sem sinal: o aviso continua aberto (não "resolve" à toa).
       avisos.incidentes = [incidente('servidor_sem_sinal', 'srv:1', { esperando: 0, jaAberto: true })];
       expect(await avisos.volta([A])).toMatchObject({ resolvidos: 0 });
@@ -7400,6 +7418,45 @@ export function testesDoMisterComPostgres(): void {
         ]);
       } finally {
         await q(`delete from caixa_sessao where tenant_id = $1`, [A]);
+      }
+    });
+
+    it('o servidor sem sinal: a pausa dos canais só é oferecida a quem tem o Delivery no perfil, na mensagem e no toque do modelo', async () => {
+      const tel = telefone();
+      await ligar('carlos', tel, A, 'gerente');
+      await janelaAberta('carlos');
+      const antes = (await q(`select perfil_acesso_id from colaborador where id = $1`, [pessoa.carlos]))[0].perfil_acesso_id;
+      const [{ id: perfil }] = await q(
+        `insert into perfil_acesso (tenant_id, nome, nivel, permissoes) values ($1, $2, 'gerente', $3::jsonb) returning id::text as id`,
+        [A, `Pausa ${MARCA}`, JSON.stringify({ delivery: false, estoque: { ver: true } })],
+      );
+      const SEM = '⚠️ Loja Centro · servidor sem sinal.\n\nConfira se o computador do servidor está ligado e com internet.';
+      const BOTAO = [{ id: 'perg:pausar-os-canais', titulo: 'Pausar os canais' }];
+      const delivery = (pode: boolean) => q(`update perfil_acesso set permissoes = jsonb_set(permissoes, '{delivery}', to_jsonb($2::boolean)) where id = $1`, [perfil, pode]);
+      try {
+        await q(`update colaborador set perfil_acesso_id = $2 where id = $1`, [pessoa.carlos, perfil]);
+        // Sem o Delivery no perfil: o aviso chega, sem a oferta. Com ele, o episódio seguinte já vem com o botão.
+        for (const [n, pode] of [[1, false], [2, true]] as const) {
+          await delivery(pode);
+          numero.pedidos.length = 0;
+          avisos.incidentes = [incidente('servidor_sem_sinal', `srv:${n}`, { esperando: 2 })];
+          await avisos.volta([A]);
+          expect(numero.enviadas.filter((m) => m.texto.startsWith('⚠️'))).toEqual([{ para: tel, texto: pode ? `${SEM}\n\n${OFERTA_DA_PAUSA}` : SEM, botoes: pode ? BOTAO : [] }]);
+        }
+        // Fora da janela: o modelo, e no toque vale o perfil de AGORA.
+        await q(`update mister_vinculo set ultima_entrada_em = now() - interval '25 hours' where colaborador_id = $1`, [pessoa.carlos]);
+        avisos.incidentes = [incidente('servidor_sem_sinal', 'srv:3', { esperando: 1 })];
+        await avisos.volta([A]);
+        const aberto = (await avisosDe()).find((a) => a.situacao === 'aberto');
+        for (const pode of [false, true]) {
+          await delivery(pode);
+          numero.pedidos.length = 0;
+          await mandar(tel, 'Ver o que fazer', { codigoDoModelo: `mister:aviso:${aberto.id}` });
+          expect(numero.enviadas).toEqual([{ para: tel, texto: pode ? `${SEM}\n\n${OFERTA_DA_PAUSA}` : SEM, botoes: pode ? BOTAO : [] }]);
+        }
+      } finally {
+        await q(`update colaborador set perfil_acesso_id = $2 where id = $1`, [pessoa.carlos, antes]);
+        await q(`delete from perfil_acesso where id = $1`, [perfil]);
       }
     });
 
@@ -18486,6 +18543,123 @@ export function testesDoMisterComPostgres(): void {
         } finally {
           await q(`delete from mister_aviso_regra where tenant_id = $1 and tipo in ('det_semanal', 'consignado_do_mes')`, [A]);
           await q(`delete from mister_aviso where tenant_id = $1 and tipo in ('det_semanal', 'consignado_do_mes')`, [A]);
+        }
+      });
+
+      // AG5 (`mister-rotina-da-loja.ts`): a venda bem abaixo de um dia igual e o caixa que se repete. Nascem desligados; a conta sai
+      // dos pedidos e dos fechamentos gravados, com o servidor sem sinal segurando a comparação.
+      it('AG5: a rotina da loja — a venda abaixo abre uma vez no dia e fecha calada; o caixa sem contagem abre, some quando a loja conta e não volta em 30 dias', async () => {
+        const tel = telefone();
+        await ligar('ana', tel);
+        await modulo(A, true);
+        const loja = (await q(`insert into unidade (tenant_id, nome) values ($1, 'Loja da rotina') returning id`, [A]))[0].id as string;
+        // Quinta, 10/12/2026 (nem feriado nem véspera). 20:02: os primeiros minutos da meia hora.
+        const QUINTA = new Date('2026-12-10T20:02:00-03:00');
+        const FORA_DA_HORA = new Date('2026-12-10T20:17:00-03:00');
+        const VIROU = new Date('2026-12-11T06:02:00-03:00');
+        const pedido = (quando: string, n: number, status = 'concluido') =>
+          q(
+            `insert into pedido_externo (tenant_id, unidade_id, canal, external_id, status, criado_em)
+             select $1, $2, 'cardapio', 'rotina-' || gen_random_uuid(), $3, $4::timestamptz from generate_series(1, $5)`,
+            [A, loja, status, quando, n],
+          );
+        const daLoja = (ss: any[]) => ss.filter((s) => s.unidadeId === loja && ['venda_abaixo', 'caixa_repete'].includes(s.tipo));
+        const doTel = (re: RegExp) => numero.enviadas.filter((m) => m.para === tel && re.test(m.texto));
+        const fechar = (quando: string, informado: object, esperado: object) =>
+          q(
+            `insert into caixa_sessao (tenant_id, unidade_id, origem, status, aberta_em, fechada_em, valores_informados, esperado_por_forma)
+             values ($1, $2, 'delivery', 'fechada', $3::timestamptz - interval '6 hours', $3::timestamptz, $4::jsonb, $5::jsonb)`,
+            [A, loja, quando, JSON.stringify(informado), JSON.stringify(esperado)],
+          );
+        try {
+          // As seis quintas de antes: 20 vendas até as 19:30 — e 40 depois das 20:02, que não entram na comparação.
+          for (const d of ['2026-12-03', '2026-11-26', '2026-11-19', '2026-11-12', '2026-11-05', '2026-10-29']) {
+            await pedido(`${d}T19:30:00-03:00`, 20);
+            await pedido(`${d}T20:30:00-03:00`, 40);
+          }
+          await pedido('2026-12-10T19:00:00-03:00', 4);
+          await pedido('2026-12-10T19:10:00-03:00', 9, 'cancelado');
+          // Desligados (o padrão): nada.
+          expect(daLoja(await avisos.situacoes([A], QUINTA))).toEqual([]);
+          await q(
+            `insert into mister_aviso_regra (tenant_id, tipo, ligado, destinos, parametro) values ($1, 'venda_abaixo', true, '{presidente}', null), ($1, 'caixa_repete', true, '{presidente}', null)`,
+            [A],
+          );
+          // Fora dos minutos de leitura, nada abre.
+          expect(daLoja(await avisos.situacoes([A], FORA_DA_HORA))).toEqual([]);
+          // O servidor da loja sem sinal agora: espera.
+          await q(`insert into vigia_incidente (tenant_id, unidade_id, regra, chave, gravidade, publico, primeira_em) values ($1, $2, 'servidor_sem_sinal', 'srv:rotina', 'critico', 'ambos', '2026-12-10T17:26:00-03:00')`, [A, loja]);
+          expect(daLoja(await avisos.situacoes([A], QUINTA))).toEqual([]);
+          // Voltou às 19:15 (há 47 min): compara, e a falta de sinal explica.
+          await q(`update vigia_incidente set situacao = 'recuperado', fechado_em = '2026-12-10T19:15:00-03:00' where tenant_id = $1 and chave = 'srv:rotina'`, [A]);
+          const [s] = daLoja(await avisos.situacoes([A], QUINTA));
+          expect(s).toMatchObject({ tipo: 'venda_abaixo', chave: `venda:${loja}:2026-12-10`, dados: { dia: '2026-12-10', hora: '20:02', hoje: 4, normal: 20 } });
+          expect(s.titulo).toMatch(/enda bem abaixo do normal, 4 vendas até 20:02$/);
+          expect(s.detalhe).toBe('Numa quinta, até essa hora, o normal são 20 (o meio das últimas 6 semanas). O servidor da loja ficou sem sinal das 17:26 às 19:15.');
+          // O dia especial de hoje (fechada): não é um dia igual.
+          await q(`insert into horario_especial (tenant_id, unidade_id, data, nome, funcionamento) values ($1, $2, '2026-12-10', 'Reforma', 'fechada')`, [A, loja]);
+          expect(daLoja(await avisos.situacoes([A], QUINTA))).toEqual([]);
+          await q(`delete from horario_especial where tenant_id = $1 and unidade_id = $2`, [A, loja]);
+
+          numero.pedidos.length = 0;
+          await avisos.volta([A], QUINTA);
+          expect(doTel(/^📉 .*enda bem abaixo do normal, 4 vendas até 20:02/)).toHaveLength(1);
+          // A loja recuperou no mesmo dia: o aviso segue o mesmo, sem outra mensagem; o dia virou: fecha calado.
+          await pedido('2026-12-10T20:10:00-03:00', 60);
+          await avisos.volta([A], new Date('2026-12-10T21:01:00-03:00'));
+          await avisos.volta([A], VIROU);
+          expect(doTel(/enda bem abaixo/)).toHaveLength(1);
+          expect(await q(`select situacao from mister_aviso where tenant_id = $1 and tipo = 'venda_abaixo' and unidade_id = $2`, [A, loja])).toEqual([{ situacao: 'resolvido' }]);
+
+          // O caixa: dois fechamentos sem contar não bastam; o terceiro avisa (só das 10h às 20h).
+          await fechar('2026-12-08T23:50:00-03:00', { dinheiro: 0, pix: 0 }, { dinheiro: 120, pix: 300 });
+          await fechar('2026-12-09T23:50:00-03:00', {}, { dinheiro: 80 });
+          const MEIO_DIA = new Date('2026-12-11T12:01:00-03:00');
+          expect(daLoja(await avisos.situacoes([A], MEIO_DIA))).toEqual([]);
+          await fechar('2026-12-10T23:50:00-03:00', { dinheiro: 0 }, { dinheiro: 95.5 });
+          expect(daLoja(await avisos.situacoes([A], new Date('2026-12-11T09:01:00-03:00')))).toEqual([]);
+          await avisos.volta([A], MEIO_DIA);
+          const caixa = doTel(/caixa de entregas está fechando sem contagem/);
+          expect(caixa).toHaveLength(1);
+          expect(caixa[0].texto).toContain('Dos últimos 3 fechamentos, 3 ficaram sem o valor contado.');
+          expect(caixa[0].texto).not.toMatch(/R\$|95/);
+          // Fora da hora de ler, continua aberto; a loja passou a contar: fecha calado e não volta dentro dos 30 dias.
+          const aberto = () => q(`select situacao from mister_aviso where tenant_id = $1 and tipo = 'caixa_repete' and unidade_id = $2`, [A, loja]);
+          await avisos.volta([A], new Date('2026-12-11T22:17:00-03:00'));
+          expect(await aberto()).toEqual([{ situacao: 'aberto' }]);
+          for (const d of ['2026-12-11', '2026-12-12', '2026-12-13']) await fechar(`${d}T23:50:00-03:00`, { dinheiro: 100 }, { dinheiro: 100 });
+          await avisos.volta([A], new Date('2026-12-14T12:01:00-03:00'));
+          expect(await aberto()).toEqual([{ situacao: 'resolvido' }]);
+          for (const d of ['2026-12-14', '2026-12-15', '2026-12-16']) await fechar(`${d}T23:50:00-03:00`, { dinheiro: 0 }, { dinheiro: 100 });
+          await avisos.volta([A], new Date('2026-12-17T12:01:00-03:00'));
+          expect(await aberto()).toEqual([{ situacao: 'resolvido' }]);
+          expect(doTel(/Resolvido: .*(caixa|enda bem)/)).toEqual([]);
+
+          // A empresa de uma loja só: o turno que ficou sem a loja marcada é dela — o mesmo caixa, não outro.
+          const emp = (await q(`insert into empresa (nome) values ('Rotina de uma loja') returning id`))[0].id as string;
+          try {
+            const unica = (await q(`insert into unidade (tenant_id, nome) values ($1, 'Única') returning id`, [emp]))[0].id as string;
+            await q(`insert into mister_aviso_regra (tenant_id, tipo, ligado, destinos, parametro) values ($1, 'caixa_repete', true, '{presidente}', null)`, [emp]);
+            for (const [d, u] of [['2026-12-08', null], ['2026-12-09', unica], ['2026-12-10', null]])
+              await q(
+                `insert into caixa_sessao (tenant_id, unidade_id, origem, status, aberta_em, fechada_em, valores_informados, esperado_por_forma)
+                 values ($1, $2, 'delivery', 'fechada', $3::timestamptz - interval '6 hours', $3::timestamptz, '{"dinheiro": 0}', '{"dinheiro": 100}')`,
+                [emp, u, `${d}T23:50:00-03:00`],
+              );
+            expect(await avisos.situacoes([emp], MEIO_DIA)).toEqual([
+              expect.objectContaining({ tipo: 'caixa_repete', unidadeId: unica, titulo: 'O caixa de entregas está fechando sem contagem', dados: expect.objectContaining({ vezes: 3, de: 3 }) }),
+            ]);
+          } finally {
+            await q(`delete from empresa where id = $1`, [emp]);
+          }
+        } finally {
+          await q(`delete from mister_aviso_regra where tenant_id = $1 and tipo in ('venda_abaixo', 'caixa_repete')`, [A]);
+          await q(`delete from mister_aviso where tenant_id = $1 and tipo in ('venda_abaixo', 'caixa_repete')`, [A]);
+          await q(`delete from vigia_incidente where tenant_id = $1 and chave = 'srv:rotina'`, [A]);
+          await q(`delete from horario_especial where tenant_id = $1 and unidade_id = $2`, [A, loja]);
+          await q(`delete from caixa_sessao where tenant_id = $1 and unidade_id = $2`, [A, loja]);
+          await q(`delete from pedido_externo where tenant_id = $1 and unidade_id = $2`, [A, loja]);
+          await q(`delete from unidade where id = $1`, [loja]);
         }
       });
 

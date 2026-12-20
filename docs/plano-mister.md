@@ -3790,3 +3790,31 @@ serve para isso.
 - **Onde está:** `mister-aprovacao.ts` (as regras), `mister-aprovacao.service.ts` (conferir, criar e trocar), `mister-propostas.service.ts`
   (o link, a tela e a voz); na tela, `pin-de-aprovacao.tsx` e `campo-do-pin.tsx`. Testes: `mister-aprovacao.spec.ts`, a cena "D-AG-63" de
   `mister-pg.teste-spec.ts` e os roteiros `mister`, `mister-link` e `mister-para-voce`.
+### AG5 — a rotina da loja que saiu do normal (20/12/2026; sem migration, sem tela nova e sem IA; só na nuvem)
+
+As duas primeiras "fontes do dia" do plano do ecossistema de agentes: o que a loja já grava e ninguém olhava. São dois avisos da
+lista de sempre (Mister › Avisos e relatórios), que **nascem desligados** e vão **só ao WhatsApp do presidente e do gerente da loja**
+— o servidor recusa a tela, o KDS, o Atendimento e o suporte da DMS.
+
+- **Venda bem abaixo do normal** (`venda_abaixo`, "Na loja"). A cada meia hora, das 8h à meia-noite, conta as vendas de hoje (a
+  venda que conta na conta oficial, com o dia virando às 6h) e compara com o mesmo dia da semana, até a mesma hora, nas últimas 6
+  semanas. O normal é o meio delas e pede 4 semanas com venda e 15 vendas ou mais. Avisa uma vez no dia, na metade ou menos, e fecha
+  calado quando o dia vira. Não compara em feriado nacional, na véspera do Natal e do Ano-Novo, em dia especial da loja (fechada ou
+  outro horário), nem com o servidor da loja sem sinal ou o envio falhando — e espera 30 minutos depois que ele volta, porque as
+  vendas ainda estão subindo. Quando o servidor ficou 20 minutos ou mais sem sinal, o aviso diz de que hora a que hora.
+- **Fechamento de caixa que se repete** (`caixa_repete`, "Documentos e dinheiro"). Por caixa (o de entregas e cada terminal do PDV),
+  nos fechamentos dos últimos 30 dias: sem o valor contado em 3 dos últimos 5, ou com diferença acima do limite da loja em 4 dos
+  últimos 10 contados. A forma que ficou sem contar num caixa contado não vira diferença. Uma vez a cada 30 dias por caixa e motivo,
+  das 10h às 20h; fecha calado quando a loja passa a contar.
+- **Nunca levam** valor em reais nem o nome de quem fechou.
+- **A régua foi medida** em 61 dias reais de uma loja: 4 avisos de venda, todos em dias que de fato saíram do normal.
+- **O servidor sem sinal oferece a pausa dos canais.** Sem energia ou sem internet na loja, o pedido continua entrando e ninguém o
+  vê. O aviso `servidor_sem_sinal` (que só abre com pedido esperando) ganha no WhatsApp a frase e o botão "Pausar os canais". O
+  botão é uma pergunta (`perg:`, como o "Como religar?" do ponto oficial): a IA prepara a pausa, mostra o "Vou fazer" e só age com
+  a confirmação; a pausa sai pela nuvem. Vai a quem tem o Delivery no perfil, conferido no envio e no toque. Não vai para a tela da
+  loja nem pela conexão por QR Code, que não tem botão. Regras em `mister-avisos.regras.ts` (`OFERTA_DA_PAUSA`).
+- **As outras fontes do dia** (o checklist de abertura parado, a tarefa atrasada, a ocorrência que se repete na semana) ficam para
+  quando houver loja usando as tarefas e os checklists: hoje não há dado para medir a régua, e um aviso sem medida vira barulho.
+- **Onde está:** `mister-rotina-da-loja.ts` (as regras e os textos) e `mister-rotina-da-loja.leitura.ts` (as consultas, uma para
+  todas as lojas). Testes: `mister-rotina-da-loja.spec.ts` e a cena "AG5" de `mister-pg.teste-spec.ts`. A tela dos avisos passou a
+  receber do servidor para onde cada aviso pode ir (`destinosAceitos`) — o "Turno sem gente" oferecia destinos que o servidor recusa.

@@ -29,6 +29,9 @@ const DO_AVISO: Record<string, Area> = {
   impressora: 'Tecnologia e dados',
   pedido_parado: 'Delivery e aplicativos',
   caixa_24h: 'Vendas e cardápio',
+  // AG5 (#1822): vão também ao gerente, que não vê a área do Financeiro.
+  caixa_repete: 'Vendas e cardápio',
+  venda_abaixo: 'Vendas e cardápio',
   canal_desconectado: 'Delivery e aplicativos',
   servidor_sem_sinal: 'Tecnologia e dados',
   servidor_tecnico: 'Tecnologia e dados',
