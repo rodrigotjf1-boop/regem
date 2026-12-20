@@ -3,6 +3,7 @@ import {
   Controller,
   Delete,
   Get,
+  Header,
   HttpCode,
   Logger,
   Param,
@@ -40,6 +41,7 @@ export class MessengerPublicoController {
 
   // O desafio: a Meta chama ao salvar o endereço no painel e exige o hub.challenge cru no corpo.
   @Get('publico/messenger/webhook')
+  @Header('Content-Type', 'text/plain; charset=utf-8')
   @Throttle({ default: { ttl: 60000, limit: 60 } })
   verificar(@Query('hub.mode') mode?: string, @Query('hub.verify_token') token?: string, @Query('hub.challenge') challenge?: string): string {
     const esperado = String(process.env.FACEBOOK_VERIFY_TOKEN ?? '').trim();
