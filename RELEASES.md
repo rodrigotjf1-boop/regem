@@ -22,6 +22,10 @@
 > inclusive — a loja que só atualiza pelo ícone não tem nada disto. O que entrou DEPOIS do `.exe` 1.30.21 vem marcado
 > "**depois do `.exe` 1.30.21**" e NÃO está nele; o marcado "depois do `.exe` 1.30.20" (ou 1.30.19) está no 1.30.21.
 
+- **Mister: a venda bem abaixo de um dia igual e o fechamento de caixa que se repete (AG5, 20/12; sem migration) — depois do
+  `.exe` 1.30.21; vale na nuvem com o deploy do merge.** Dois avisos novos em Mister › Avisos e relatórios, que nascem desligados
+  e vão só ao WhatsApp do presidente e do gerente. A rotina roda na nuvem; na loja muda só a tela dos avisos, que vai no próximo
+  `.zip`. Sem `.exe`.
 - **O texto de fora entra na IA sempre como dado, entre marcas que quem escreveu não fecha (AG4, 20/12; sem migration) — depois
   do `.exe` 1.30.21; vale na nuvem com o deploy do merge.** Sugestão de resposta da Central, marcações do Instagram, resumo da
   pré-entrevista, legenda da foto do cliente e o nome do perfil no atendente. Tudo isso roda na nuvem: na loja nada muda, e o

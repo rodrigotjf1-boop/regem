@@ -123,6 +123,9 @@ describe('Mister — os avisos: o padrão aprovado em 14/11', () => {
       'consignado_do_mes',
       // Parte 2 do ponto oficial (19/12): a senha da Secullum, ao presidente (só ele religa), ligado, em "Pessoas e ponto".
       'ponto_oficial_parou',
+      // AG5 (20/12): a rotina da loja que saiu do normal, ao presidente, DESLIGADOS.
+      'venda_abaixo',
+      'caixa_repete',
     ]);
     expect(TIPOS_DE_AVISO.find((x) => x.tipo === 'ponto_oficial_parou')).toMatchObject({
       grupo: 'Pessoas e ponto',

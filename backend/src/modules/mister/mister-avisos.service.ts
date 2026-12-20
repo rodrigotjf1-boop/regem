@@ -124,6 +124,7 @@ import { MisterTravasService } from './mister-travas.service';
 import { ESPERA_O_RESUMO, temResumoLigado } from './mister-resolvidos';
 import { pessoaVale } from './mister-vinculo.service';
 import { PontoService } from '../ponto/ponto.service';
+import { lerRotinaDaLoja } from './mister-rotina-da-loja.leitura';
 import { marcoDoConsignado, semanaDoDet, situacaoDoConsignado, situacaoDoDet } from './mister-lembretes-do-trabalho';
 import {
   FechamentoDoMes,
@@ -206,6 +207,8 @@ const SEM_RESOLVIDO: string[] = [
   'turno_sem_gente',
   // C6: os lembretes do trabalho fecham pela data (não há o que "resolver" no Regem).
   'det_semanal', 'consignado_do_mes',
+  // AG5: a venda do dia fecha quando o dia vira, e o caixa pelo prazo ou pela leitura — não são um problema "resolvido".
+  'venda_abaixo', 'caixa_repete',
   // Parte 2 do ponto oficial: a senha da Secullum fecha calada — religar mostra "Ligado" na tela, e desligar a Secullum também
   // tira a situação (um "resolvido" ali seria falso). Uma mensagem por episódio.
   'ponto_oficial_parou',
@@ -854,6 +857,11 @@ export class MisterAvisosService implements OnModuleInit {
     // 16) Os dois lembretes do trabalho (C6 do AG0): a caixa do DET toda segunda e o repasse do consignado nos dias 10, 15 e
     //     18. Nascem DESLIGADOS — só nas empresas que ligaram; fora da janela, fecham calados.
     fora.push(...(await this.lembretesDoTrabalho(so, agora)));
+    // 17) A rotina da loja que saiu do normal (AG5): a venda bem abaixo de um dia igual e o fechamento de caixa que se repete.
+    //     Nascem DESLIGADOS; a leitura que falha não derruba a volta nem fecha o que está aberto.
+    fora.push(
+      ...(await lerRotinaDaLoja(this.db, so, agora, (oQue, e) => this.logger.warn(`${oQue}: não li nesta volta — ${e?.message ?? e}`))),
+    );
     return fora;
   }
 
