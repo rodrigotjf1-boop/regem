@@ -12,6 +12,7 @@ import { MisterEntradaService, QuemTocou } from './mister-entrada.service';
 import { acharPeloTrecho } from './mister-memoria';
 import { MODELO_DO_AVISO } from './mister-modelos';
 import { FalhaDoEnvioDoMister, MisterNumeroService } from './mister-numero.service';
+import { MisterTravasService } from './mister-travas.service';
 import { pessoaVale } from './mister-vinculo.service';
 import { PausaDoCanalService } from '../delivery/pausa-do-canal.service';
 import {
@@ -97,6 +98,7 @@ export class MisterVigiaService implements OnModuleInit {
     @Optional() private readonly entrada?: MisterEntradaService,
     // M4d parte 2: o canal pausado é lido pela MESMA regra do "Pausar" do Delivery. Sem ele, o canal não é olhado.
     @Optional() private readonly pausa?: PausaDoCanalService,
+    @Optional() private readonly travas?: MisterTravasService, // o diário (mig 592): conta, mas nunca segura
   ) {}
 
   private escopoDe: EscopoDoVigia | null = null;
@@ -426,6 +428,7 @@ export class MisterVigiaService implements OnModuleInit {
            where g.tenant_id = ${v.tenantId}::uuid and g.colaborador_id = ${v.colaboradorId}::uuid
              and g.ligado_em is not null and g.telefone is not null and g.pausado_em is null and ${pessoaVale()}`),
       );
+      if (l) await this.travas?.pedirVez({ tenantId: v.tenantId, colaboradorId: v.colaboradorId, origem: 'lembrete', assunto: 'lembrete', ref: v.id, nuncaSegura: true });
       if (!l) resultado = 'sem o WhatsApp ligado';
       else if ((await this.numero.semJanela()) || dentroDaJanelaDoWhatsapp(l.ultimaEntrada ? new Date(l.ultimaEntrada) : null, agora.getTime())) {
         await this.numero.enviar(String(l.telefone), { texto });

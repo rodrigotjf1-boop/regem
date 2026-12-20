@@ -226,7 +226,7 @@ export class MisterMidiaService implements OnModuleInit {
         return 'tratada';
       }
       const notaDaLista = await this.notaDaLista(quem, arquivo.buffer, mime, visto, midia.legenda);
-      return { pergunta: perguntaComFoto(visto, midia.legenda, via, notaDaLista), documento: visto.financeiro };
+      return { pergunta: perguntaComFoto(visto, midia.legenda, via, notaDaLista, midia.encaminhada === true), documento: visto.financeiro };
     } catch (e: any) {
       const motivo = e instanceof FalhaDaIa ? `IA: ${e.motivo}` : String(e?.code ?? e?.name ?? e?.message ?? e).slice(0, 120);
       this.logger.warn(`foto do Mister não lida (${motivo})`);
@@ -297,7 +297,7 @@ export class MisterMidiaService implements OnModuleInit {
       }
       // O tom fica só na memória, pela mensagem: a pergunta que vai à fila e à IA é a transcrição, sem ele (V7-5).
       if (lerTom && ouvido.tom && wamid) this.tons.guardar(quem.tenantId, wamid, ouvido.tom);
-      return { pergunta: perguntaComAudio(ouvido.transcricao), documento: false };
+      return { pergunta: perguntaComAudio(ouvido.transcricao, midia.encaminhada === true), documento: false };
     } catch (e: any) {
       this.logger.warn(`áudio do Mister não ouvido (${String(e?.code ?? e?.name ?? e?.message ?? e).slice(0, 120)})`);
       await this.falar(quem.telefone, TEXTOS_DA_MIDIA.naoOuviu);

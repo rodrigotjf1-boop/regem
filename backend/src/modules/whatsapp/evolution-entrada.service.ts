@@ -98,6 +98,15 @@ export function lerMensagemEvolution(data: any): { tipo: string; texto: string; 
   return { tipo: String(data?.messageType ?? 'desconhecido'), texto: '', opcaoId: null };
 }
 
+/**
+ * A mensagem veio encaminhada? O WhatsApp marca no `contextInfo` do conteúdo (`isForwarded`, com `forwardingScore`), e a
+ * Evolution o repete no topo do aviso. Sem a marca: não veio.
+ */
+export function encaminhadaPelaEvolution(data: any): boolean {
+  const m = data?.message?.documentWithCaptionMessage?.message ?? data?.message ?? {};
+  return [data?.contextInfo, ...Object.values(m).map((c: any) => c?.contextInfo)].some((c: any) => c?.isForwarded === true || Number(c?.forwardingScore) > 0);
+}
+
 /** O telefone do cliente: o do jid; conversa por @lid usa o `remoteJidAlt` (o número real). Grupo/status = ''. */
 export function telefoneDaConversa(key: any): string {
   const jid = String(key?.remoteJid ?? '');
@@ -213,7 +222,7 @@ export class EvolutionEntradaService {
 
     // Q1 (mig 436): a instância do Mister (com o Evolution em uso) é tratada pelo Mister e NUNCA segue para o caminho das
     // lojas — como o número do Mister na API oficial (`receberDaMeta`).
-    if (this.mister && (await this.mister.receberDoEvolution(instancia, { telefone: de, texto: lerMensagemEvolution(data).texto, wamid: id, deMim: !!key.fromMe }, doMister))) return;
+    if (this.mister && (await this.mister.receberDoEvolution(instancia, { telefone: de, texto: lerMensagemEvolution(data).texto, wamid: id, deMim: !!key.fromMe, encaminhada: encaminhadaPelaEvolution(data) }, doMister))) return;
 
     const [cfg] = await this.db.select().from(cardapioConfig).where(eq(cardapioConfig.evolutionInstancia, instancia));
     if (!cfg) {

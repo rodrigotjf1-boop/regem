@@ -166,6 +166,8 @@ describe('Mister — os textos só prometem o que existe', () => {
   it('as perguntas estão no ar e o texto de quem ligou diz isso; relatório e autorização ainda não existem e nenhum texto os promete', () => {
     expect(TEXTOS.ligado('Ana', 'X')).toContain('Pode me perguntar sobre a loja');
     expect(TEXTOS.parou('Ana')).toContain('Você ainda pode me perguntar');
+    // AG2: o obrigatório não some com o PARAR AVISOS — muda de lugar, e o texto diz para onde.
+    expect(TEXTOS.parou('Ana')).toContain('passa a aparecer na tela do Regem');
     // Quem não está ligado não é convidado a perguntar: só a ligar o WhatsApp.
     expect(TEXTOS.desconhecido).not.toMatch(/pergunt/i);
     const todos = [TEXTOS.desconhecido, TEXTOS.ligado('Ana', 'X'), TEXTOS.parou('Ana'), TEXTOS.voltou('Ana'), TEXTOS.seguindo('X')];

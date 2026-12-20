@@ -3597,3 +3597,40 @@ licença MIT, comparado ao Mister). Uma PR só para as três.
   - pela Evolution o envio guarda a cópia (`evo:`), mas a citação recebida fica para depois ([confirmar] o formato).
 - **O que fica de fora:** tirar "Agora na loja" do bloco da conversa para cacheá-lo entre perguntas (só com a medida do H1 na
   produção mostrando que vale); a citação pela Evolution.
+
+### AG2, passo 1 — as travas da conversa (19/12/2026; mig 592, só nuvem; sem tela nova e sem IA)
+
+O primeiro passo da fase AG2 do ecossistema de agentes: antes de o Mister passar a falar mais por conta própria, as travas que o
+código cumpre e a IA não muda. Cada uma responde "pode?"; nenhuma responde "interessa?" (isso é da IA, com o perfil da pessoa).
+
+- **O teto contra enxurrada (D-AG-40):** 12 mensagens por hora e 40 em 24 horas por pessoa, só das que o Mister manda por conta
+  própria. São seis caminhos, e todos pedem a vez ao `MisterTravasService.pedirVez`: o aviso, a regra da pessoa, o lembrete, o
+  relatório, a sugestão e o pedido do gerente ao presidente. A resposta a uma pergunta ou a um toque não conta.
+  - A vez é reservada na mesma transação que confere a conta, com a trava da pessoa: duas rotinas juntas não passam do teto.
+  - Passou: a pessoa recebe **uma** mensagem dizendo que os próximos foram segurados (uma por 24 horas) e o suporte da DMS recebe
+    o aviso `enxurrada_de_avisos`, um por empresa, só com as contagens e os assuntos.
+  - O que foi segurado continua aberto no Regem, com o motivo na trilha ("segurado: muitos avisos de uma vez para a mesma
+    pessoa"). Não sai depois, aos poucos.
+  - O lembrete que a própria pessoa marcou conta, mas nunca é segurado.
+  - Sem a tabela, ou com o banco recusando a conta, a mensagem **sai**: a trava não pode ser o motivo de um aviso não chegar.
+- **O aviso obrigatório (D-AG-15):** `servidor_sem_sinal` (com pedido esperando), `telefone_ligado`, `acesso_encerrado`,
+  `certificado` e `chave_ia`. Não conta no teto, não é segurado por ele, e o texto é sempre o do código (a IA não escreve).
+  Fora das 24 horas da Meta vai pelo modelo `mister_aviso_obrigatorio`, só dele: a Meta pausa por modelo o que é pouco lido.
+  Enquanto ela não o aprova, vai pelo `mister_aviso`. **Pedir a aprovação:** Console › Mister › modelos de mensagem.
+- **PARAR AVISOS vale até para o obrigatório:** nada vai ao WhatsApp da pessoa. O obrigatório dela vai à tela do Regem — só o
+  nível dela para cima o vê (`so` na entrega; a régua é `veNaTela`) —, aos outros que recebem e ao suporte da DMS. No servidor da
+  loja, a nuvem manda esses avisos à parte (`restritos`): o de versão antiga só lê `avisos` e não os mostra a ninguém.
+- **O diário (`mister_diario`, mig 592, D-AG-43):** uma linha por decisão de mandar ou segurar — quem, quando, a origem, o assunto,
+  o código e o que barrou; nunca o texto nem o telefone. Só acrescenta (o gatilho recusa mudar e recusa apagar antes de 180 dias).
+- **A mensagem encaminhada é de outra pessoa (testes 9, 18 e 19 do plano dos agentes):** o texto, o áudio e a legenda que a pessoa
+  encaminha chegam à IA marcados (`⟦encaminhada⟧`), numa linha só e com a explicação junto. Não são comando (PARAR AVISOS, trocar
+  de empresa), não respondem a nada que o Mister perguntou (o "1" encaminhado não autoriza) e não são fala dela para a origem dos
+  números. Se só chegou texto de fora — encaminhado, ou uma foto sem nada escrito —, o servidor recusa anotar lembrança, mudar regra
+  de aviso e mexer no PIN falado, e a IA pergunta se a pessoa quer. O código de ligar o telefone vale encaminhado: só liga o aparelho
+  de quem o mandou. A marca vem da Meta (`context.forwarded`) e da Evolution (`contextInfo.isForwarded`).
+- **O que fica para os próximos passos da AG2:** os sinais (o que a pessoa faz com cada aviso, que alimentam o perfil), o horário de ficar quieto, o cadeado dos obrigatórios na tela e o lembrar de novo
+  até o "Ciente" (esperam o protótipo `mockups/regem-mister-para-voce.html`); o teto de 10 por dia de cada produto (com a caixa de
+  propostas); a nota parada, o acesso suspeito e o prazo da lei como obrigatórios (as leituras ainda não existem).
+- **Testes:** `mister-encaminhada.spec.ts` (a marca que não se fecha, o lote lido linha a linha), `mister-travas.spec.ts` (a conta, a lista, os textos, o "sem o banco, sai") e, em `mister-pg.teste-spec.ts`, cem avisos
+  de uma vez com um obrigatório no meio, 30 pedidos ao mesmo tempo, o dia espalhado, o modelo, o PARAR AVISOS nos dois lados (a
+  nuvem e o servidor da loja), a IA fora do ar e o diário que só acrescenta.

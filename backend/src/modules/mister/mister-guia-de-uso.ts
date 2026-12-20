@@ -937,7 +937,7 @@ export const GUIA_DE_USO: SecaoDoGuia[] = [
     ],
     botoes: ['Pessoas', 'Ligar o meu WhatsApp', 'Gerar outro código', 'Desligar'],
     imagem: ['Mister, no menu', 'o botão "Ligar o meu WhatsApp", na sua linha'],
-    notas: ['Só a própria pessoa liga o seu número, entrando com o usuário dela.', 'Mandar PARAR AVISOS no WhatsApp suspende os avisos; VOLTAR AVISOS volta.'],
+    notas: ['Só a própria pessoa liga o seu número, entrando com o usuário dela.', 'Mandar PARAR AVISOS no WhatsApp suspende os avisos; VOLTAR AVISOS volta. Com os avisos parados, o que é obrigatório aparece na tela do Regem.'],
   },
   {
     id: 'mister-chave-de-ia',
