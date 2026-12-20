@@ -1,5 +1,6 @@
 import { ehServidorLocal } from '../../common/modo';
 import { inicioDoPeriodo } from '../../common/fuso-sql';
+import { dataHoraNoFuso, FUSO_OPERACAO, hojeISO } from '../../common/data';
 import {
   BadRequestException,
   ConflictException,
@@ -55,7 +56,7 @@ import { AuditoriaService } from '../auditoria/auditoria.service';
 import { ehChaveDeTeste, ehChaveDoChat, ehChaveDoComentario, ehChaveDoDirect, ehChaveDoMessenger } from '../../common/conversa-do-robo';
 import { LINHA_DO_LINK, gravarUmaVezPorFala, testeDaChave } from '../atendimento/teste-do-atendente';
 import { AuthUser } from '../../auth/auth-user';
-import PDFDocument from 'pdfkit';
+import PDFDocument = require('pdfkit');
 import { lerPedidoDePrivacidade } from '../perfil-cliente/escolhas-do-cliente';
 import { conferirSegmentoDoPerfil, sqlSegmentoDoPerfil } from '../../common/segmentos-do-perfil';
 import { gravarPrivacidade, lerPrivacidade } from '../perfil-cliente/privacidade-do-cliente';
@@ -836,7 +837,7 @@ export class ClienteService {
       nome: c.nome || 'Cliente',
       telefone: c.telefone || '',
       pedidos: Number(c.total_pedidos) || 0,
-      ultimo: c.ultimo_pedido_em ? new Date(c.ultimo_pedido_em).toLocaleDateString('pt-BR') : '',
+      ultimo: c.ultimo_pedido_em ? new Date(c.ultimo_pedido_em).toLocaleDateString('pt-BR', { timeZone: FUSO_OPERACAO }) : '',
       ticket: Number(c.total_pedidos) > 0 ? Number(c.total_gasto) / Number(c.total_pedidos) : 0,
       total: Number(c.total_gasto) || 0,
       canais: Array.isArray(c.canais) ? c.canais.join(', ') : '',
@@ -879,7 +880,7 @@ export class ClienteService {
         .fontSize(8)
         .fillColor('#666')
         .text(
-          `Exportado em ${new Date().toLocaleString('pt-BR')} · ${linhas.length} cliente(s) · uso interno (LGPD)`,
+          `Exportado em ${dataHoraNoFuso()} · ${linhas.length} cliente(s) · uso interno (LGPD)`,
         );
       doc.moveDown(0.4).fillColor('#000').fontSize(8);
       linhas.forEach((l) => {
@@ -930,7 +931,7 @@ export class ClienteService {
       origem: 'web',
     });
     const linhas = this.linhasExport(rows);
-    const stamp = new Date().toISOString().slice(0, 10);
+    const stamp = hojeISO();
     if (formato === 'csv')
       return {
         filename: `clientes-${stamp}.csv`,

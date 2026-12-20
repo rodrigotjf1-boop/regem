@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { inflateRawSync } from 'node:zlib';
+import { inflateRawSync, inflateSync } from 'node:zlib';
 import { HttpException } from '@nestjs/common';
 import { Pool } from 'pg';
 import { drizzle } from 'drizzle-orm/node-postgres';
@@ -21,6 +21,14 @@ import { juntarNaGravacao } from '../../common/juntar-na-gravacao';
 const sha = (codigo: string) => createHash('sha256').update(codigo).digest('hex');
 const frases = (rs: PromiseSettledResult<unknown>[]) => rs.map((r) => (r.status === 'fulfilled' ? 'ok' : String((r.reason as Error)?.message)));
 const quantas = (lista: string[], frase: string) => lista.filter((f) => f === frase).length;
+
+/** O texto escrito nas páginas de um PDF do pdfkit (letra padrão: o texto sai em hexadecimal, dentro de um trecho comprimido). */
+function textoDoPdf(pdf: Buffer): string {
+  return [...pdf.toString('latin1').matchAll(/stream\r?\n([\s\S]*?)\r?\nendstream/g)]
+    .map((m) => inflateSync(Buffer.from(m[1], 'latin1')).toString('latin1'))
+    .flatMap((s) => [...s.matchAll(/<([0-9a-f]+)>/g)].map((h) => Buffer.from(h[1], 'hex').toString('latin1')))
+    .join('');
+}
 
 /** O texto de um arquivo de dentro do .xlsx (um ZIP): lê o diretório central e descomprime a entrada. */
 function arquivoDoXlsx(zip: Buffer, nome: string): string {
@@ -95,6 +103,44 @@ describe('exportação de clientes: o nome não vira fórmula (B-03)', () => {
     const csv = await s.exportar({ tenantId: 't', colaboradorId: 'c', categoria: 'presidente' }, { formato: 'csv' });
     expect(Buffer.from(csv.base64, 'base64').toString('utf8')).toContain(`'=1+1;21999990001;1;`);
     expect(auditados.map((a) => a.acao)).toEqual(['clientes.exportar', 'clientes.exportar']);
+  });
+
+  // ERR-1829: `import PDFDocument from 'pdfkit'` compilava e virava `undefined` — o PDF da base respondia erro.
+  it('a exportação "pdf" devolve um PDF de verdade, com todos os clientes, também quando passa de uma página', async () => {
+    const s = new ClienteService({} as any, {} as any, { registrar: async () => undefined } as any) as any;
+    s.crmClientes = async () =>
+      Array.from({ length: 120 }, (_, i) => ({ nome: `Cliente ${i + 1}`, telefone: `2199999${1000 + i}`, total_pedidos: 2, total_gasto: '51', canais: ['cardapio'] }));
+    const r = await s.exportar({ tenantId: 't', colaboradorId: 'c', categoria: 'presidente' }, { formato: 'pdf' });
+    expect(r.filename).toMatch(/^clientes-\d{4}-\d{2}-\d{2}\.pdf$/);
+    expect(r.mime).toBe('application/pdf');
+    const pdf = Buffer.from(r.base64, 'base64');
+    expect(pdf.subarray(0, 5).toString('latin1')).toBe('%PDF-');
+    expect((pdf.toString('latin1').match(/\/Type \/Page\b/g) ?? []).length).toBeGreaterThan(1);
+    const texto = textoDoPdf(pdf);
+    expect(texto).toContain('Base de clientes');
+    expect(texto).toContain('120 cliente(s)');
+    for (const i of [1, 60, 120]) expect(texto).toContain(`Cliente ${i}  ·  2199999${999 + i}  ·  2 ped.`);
+  });
+
+  it('depois das 21h, o nome do arquivo, o "Exportado em" e o último pedido saem no dia da loja (a nuvem está em UTC)', async () => {
+    jest.useFakeTimers({
+      doNotFake: ['nextTick', 'setImmediate', 'clearImmediate', 'setInterval', 'clearInterval', 'setTimeout', 'clearTimeout', 'queueMicrotask', 'hrtime', 'performance'],
+      now: new Date('2026-12-20T00:30:00Z'), // 21h30 de 19/12 em São Paulo
+    });
+    try {
+      const s = new ClienteService({} as any, {} as any, { registrar: async () => undefined } as any) as any;
+      s.crmClientes = async () => [{ nome: 'Ana', telefone: '21999990001', total_pedidos: 1, total_gasto: '10', canais: [], ultimo_pedido_em: '2026-12-19T01:00:00Z' }];
+      const quem = { tenantId: 't', colaboradorId: 'c', categoria: 'presidente' };
+      const pdf = await s.exportar(quem, { formato: 'pdf' });
+      expect(pdf.filename).toBe('clientes-2026-12-19.pdf');
+      const texto = textoDoPdf(Buffer.from(pdf.base64, 'base64'));
+      expect(texto).toContain('Exportado em 19/12/2026, 21:30:00');
+      expect(texto).toContain('18/12/2026'); // o pedido das 22h de 18/12
+      const csv = await s.exportar(quem, { formato: 'csv' });
+      expect(Buffer.from(csv.base64, 'base64').toString('utf8')).toContain('18/12/2026');
+    } finally {
+      jest.useRealTimers();
+    }
   });
 });
 
