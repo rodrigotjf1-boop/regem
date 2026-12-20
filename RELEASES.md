@@ -22,6 +22,14 @@
 > inclusive — a loja que só atualiza pelo ícone não tem nada disto. O que entrou DEPOIS do `.exe` 1.30.21 vem marcado
 > "**depois do `.exe` 1.30.21**" e NÃO está nele; o marcado "depois do `.exe` 1.30.20" (ou 1.30.19) está no 1.30.21.
 
+- **Mister: a loja sem o servidor oferece a pausa dos canais (20/12; sem migration) — depois do `.exe` 1.30.21; vale na nuvem com
+  o deploy do merge.** O aviso "servidor sem sinal", que só sai com pedido esperando, ganha no WhatsApp o botão "Pausar os canais".
+  O toque pede ao Mister; ele mostra o que vai fazer e só pausa depois da confirmação. Vai a quem tem o Delivery no perfil. O Mister
+  é da nuvem: na loja nada muda, e o código vai no próximo `.zip` por ser do servidor. Sem `.exe`.
+- **Mister: a venda bem abaixo de um dia igual e o fechamento de caixa que se repete (AG5, 20/12; sem migration) — depois do
+  `.exe` 1.30.21; vale na nuvem com o deploy do merge.** Dois avisos novos em Mister › Avisos e relatórios, que nascem desligados
+  e vão só ao WhatsApp do presidente e do gerente. A rotina roda na nuvem; na loja muda só a tela dos avisos, que vai no próximo
+  `.zip`. Sem `.exe`.
 - **⚠️ Com data: o desconto que o iFood banca vira desconto na NFC-e em 01/01/2027 (20/12; sem migration) — depois do `.exe`
   1.30.21.** Regra do próprio iFood para os pedidos feitos a partir desse dia. Vale na nuvem com o deploy do merge; **a loja que emite
   NFC-e pelo servidor dela precisa do `.zip` antes de 01/01** — sem ele, a nota do pedido com subsídio sai pelo valor cheio. Antes da

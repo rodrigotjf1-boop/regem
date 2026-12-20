@@ -2123,6 +2123,41 @@ export default async function roteiroMister({ nav, base, ok, foto, larguras }) {
     ok(erros.length === 0, `marketing (avisos): sem erro (${erros.join(' | ')})`);
     await ctx.close();
   }
+  // AG5: para onde o aviso pode ir vem do servidor (`destinosAceitos`) — a venda do dia e o caixa, só o presidente e o gerente.
+  {
+    const avisos = AVISOS_PADRAO();
+    avisos.avisos.push({
+      tipo: 'venda_abaixo',
+      grupo: 'Na loja',
+      titulo: 'Venda bem abaixo do normal',
+      descricao: 'Compara as vendas de hoje com o mesmo dia da semana, até a mesma hora.',
+      jaFunciona: true,
+      padrao: true,
+      destinosAceitos: ['presidente', 'gerente'],
+      regra: regraAv(['presidente'], { ligado: false }),
+    });
+    const { ctx, page, erros, S } = await abrir(1280, 900, { caminho: '/mister?parte=avisos', avisos });
+    await page.waitForSelector('#mister-avisos-titulo', { timeout: 20000 });
+    await page.click('button[role="switch"][aria-label="Aviso Venda bem abaixo do normal"]');
+    await page.click('button[aria-label="Mudar para onde vai: Venda bem abaixo do normal"]');
+    const gaveta = page.locator('[role="dialog"]');
+    await gaveta.waitFor({ timeout: 10000 });
+    const g = await gaveta.innerText();
+    ok(
+      /WhatsApp do presidente/.test(g) && /WhatsApp do gerente da loja/.test(g) && !/Tela do Regem na loja/.test(g) && !/KDS da cozinha/.test(g) && !/Caso no Atendimento/.test(g) && !/Suporte da DMS/.test(g),
+      'rotina da loja: o "Vai para" só com o presidente e o gerente',
+    );
+    await gaveta.getByLabel('WhatsApp do gerente da loja').first().check();
+    await gaveta.getByRole('button', { name: 'Aplicar' }).click();
+    await Promise.all([page.waitForResponse((r) => r.url().endsWith('/mister/avisos') && r.request().method() !== 'GET'), page.click('button:has-text("Salvar alterações")')]);
+    ok(
+      JSON.stringify(S.salvamentos.at(-1)) ===
+        JSON.stringify({ regras: [{ tipo: 'venda_abaixo', ligado: true, destinos: ['presidente', 'gerente'], escalaMin: null, escalaPara: [], parametro: null }] }),
+      `rotina da loja: ligar e mandar também ao gerente salva só este aviso (${JSON.stringify(S.salvamentos.at(-1))})`,
+    );
+    ok(erros.length === 0, `rotina da loja (avisos): sem erro (${erros.join(' | ')})`);
+    await ctx.close();
+  }
   // As duas faixas do grupo (os avisos ficam valendo), UMA por vez: desligado na instalação vence — a permissão do Liame
   // nem conta enquanto o Regem não lê o marketing.
   {
