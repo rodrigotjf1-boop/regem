@@ -118,7 +118,7 @@ describe('a leitura da foto do cliente (serviço)', () => {
     expect(p.system).toContain('atendente da Mister Burguer');
     expect(p.messages[0].content[0]).toMatchObject({ type: 'image', source: { type: 'base64', media_type: 'image/jpeg' } });
     expect(p.messages[0].content[0].source.data).toBe(Buffer.alloc(2048, 7).toString('base64'));
-    expect(p.messages[0].content[1]).toEqual({ type: 'text', text: 'Legenda que o cliente escreveu junto: "não consigo finalizar"' });
+    expect(p.messages[0].content[1]).toEqual({ type: 'text', text: 'Legenda que o cliente mandou junto: ⟦escrito por cliente⟧ não consigo finalizar ⟦fim⟧' });
   });
 
   it('o prazo é TOTAL (G5a, LIC-035): a IA que passa dele não segura a foto — segue sem descrição, no prazo, e nada se guarda', async () => {

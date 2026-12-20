@@ -91,7 +91,9 @@ export class CreateColaboradorDto {
   unidadeId?: string;
 
   // Apelido de login (mig 141) — para quem não tem e-mail. Único na empresa.
-  @IsOptional()
+  // Como o e-mail: o formulário manda `''` de quem não tem usuário (a pessoa que veio do "Contratar"), e o `@IsOptional()` só
+  // pula null e undefined — a edição de qualquer outro campo parava aqui (ERR-1835). `''` passa e o serviço trata como sem usuário.
+  @ValidateIf((o) => o.usuario !== undefined && o.usuario !== null && o.usuario !== '')
   @IsString()
   @Matches(/^[A-Za-z0-9._-]{3,32}$/, {
     message: 'Usuário: 3 a 32 caracteres, sem espaço nem acento (letras, números, . _ -)',

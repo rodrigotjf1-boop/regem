@@ -131,6 +131,12 @@ export function noDiaDoPlano(dia: string): string {
   const escrito = diaDoPlano(dia);
   return `${escrito.startsWith('domingo') || escrito.startsWith('sábado') ? 'no' : 'na'} ${escrito}`;
 }
+/** AG3: o dia até quando decidir, como o Liame mandou (AAAA-MM-DD que existe no calendário); fora disso, nulo — nunca inventado. */
+export function diaDaDecisao(v: unknown): string | null {
+  if (typeof v !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(v)) return null;
+  const d = new Date(`${v}T12:00:00Z`);
+  return !Number.isNaN(d.getTime()) && d.toISOString().slice(0, 10) === v ? v : null;
+}
 /** Há quanto tempo: "há 40 minutos", "há 13 horas", "há 5 dias" (a conta é do código, nunca da IA). */
 export function haQuanto(d: Date, agora: Date): string {
   const ms = Math.max(0, agora.getTime() - d.getTime());
@@ -324,6 +330,8 @@ export function blocosParaAIa(guardado: Record<string, unknown>, comDinheiro: bo
       // (o "28/12 00:00" fazia a IA dizer que o plano acaba um dia depois do certo).
       const fim = texto(a?.tipo) === 'plano_acabando' && typeof a?.prazo === 'string' ? new Date(a.prazo) : null;
       const ultimoDia = fim && !Number.isNaN(fim.getTime()) ? diaDoPlano(ultimoDiaDoPlano(fim)) : null;
+      // AG3 (D-AG-19): até quando decidir para as peças saírem a tempo — o dia que o Liame mandou.
+      const decidirAte = texto(a?.tipo) === 'plano_acabando' ? diaDaDecisao(a?.decidir_ate) : null;
       return semVazios({
         tipo: texto(a?.tipo),
         situacao: texto(a?.situacao),
@@ -331,6 +339,7 @@ export function blocosParaAIa(guardado: Record<string, unknown>, comDinheiro: bo
         ate: instante(a?.ate),
         prazo: ultimoDia ? null : instante(a?.prazo),
         ultimoDia,
+        decidirAte: decidirAte ? diaDoPlano(decidirAte) : null,
         conta: texto(a?.conta),
         formato: texto(a?.formato),
         tentativas: numero(a?.tentativas),

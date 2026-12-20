@@ -34,6 +34,8 @@ ENV PORT=3000
 # (avaliação de segurança de 16/11/2026). A pasta e os arquivos são dele, para o Next gravar o que precisar em
 # `.next/cache`; a porta 3000 não pede privilégio.
 RUN chown node:node /app
+# O npm que vem na base só serve para montar: na imagem que vai para o ar ele é peça a mais, sem uso.
+RUN rm -rf /usr/local/lib/node_modules /usr/local/bin/npm /usr/local/bin/npx /usr/local/bin/corepack /usr/local/bin/yarn /usr/local/bin/yarnpkg /opt/yarn-*
 USER node
 COPY --chown=node:node --from=build /app/.next/standalone ./
 COPY --chown=node:node --from=build /app/.next/static ./.next/static

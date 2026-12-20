@@ -29,6 +29,21 @@
   nuvem com o deploy do merge, e começa a valer quando o hub tiver a fila dele.** Dependências, incidentes do servidor da loja, o
   auditor dos agentes de IA e as provas do Mister e do atendente entregam de hora em hora o que está aberto. É da distribuição: a
   loja não vê nada disto, e o código vai no próximo `.zip` por ser do servidor. Sem `.exe`.
+- **O texto de fora entra na IA sempre como dado, entre marcas que quem escreveu não fecha (AG4, 20/12; sem migration) — depois
+  do `.exe` 1.30.21; vale na nuvem com o deploy do merge.** Sugestão de resposta da Central, marcações do Instagram, resumo da
+  pré-entrevista, legenda da foto do cliente e o nome do perfil no atendente. Tudo isso roda na nuvem: na loja nada muda, e o
+  código vai no próximo `.zip` por ser do servidor. Sem `.exe`.
+- **Rastreio do cliente e Vagas: o ponto da loja que não serve (0,0 ou fora do mapa) vale como não configurado (20/12; sem
+  migration) — depois do `.exe` 1.30.21; vale na nuvem com o deploy do merge.** A loja com o endereço errado no mapa usa o da
+  empresa, e o mapa do rastreio e a distância do candidato deixam de apontar para o oceano. Os dois são da nuvem: na loja nada
+  muda, e o código vai no próximo `.zip` por ser do servidor. Sem `.exe`. Junto, sem efeito para a loja: a queda curta do banco
+  na confirmação das fichas vira aviso, e três testes que falhavam ao acaso.
+- **Senha provisória: a senha que o gestor define só serve para o primeiro acesso (20/12; mig 593) — depois do `.exe` 1.30.21;
+  PEDE O `.zip` em toda loja com servidor.** Quem trabalha na loja entra pelo servidor dela: até a atualização, a senha definida
+  pelo gestor continua valendo como senha comum ali, e a tela "Crie a sua senha" só aparece com o `.zip`. A migration roda na
+  atualização da loja, e a senha criada lá sobe para a nuvem. Junto: editar quem não tem usuário (ERR-1835) e a senha errada que
+  dizia "Sessão expirada" (ERR-1836). Sem `.exe` (não toca `edge/` nem o sincronismo). O app do entregador não muda: com a senha
+  provisória, ele mostra o recado para criar a senha no navegador.
 - **Atendente: "passei mal", menor com bebida e "apaguem meus dados" chamam a equipe na hora (20/12; sem migration) — depois do
   `.exe` 1.30.21; vale na nuvem com o deploy do merge.** O Regem chama a equipe antes de a IA responder, e o caso entra na fila
   no nível certo (Imediato, Muito urgente ou Pouco urgente), em todos os canais. O atendente é da nuvem: na loja nada muda, e o

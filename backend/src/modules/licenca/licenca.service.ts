@@ -38,6 +38,7 @@ import { precisaReautorizar, gerarCodigoReauth, hashCodigoReauth } from './reaut
 import { escolherServidorDaLoja, ligarServidorAMaquina } from './servidor-da-loja';
 import { verificarTotp, gerarSegredoBase32, otpauthUri } from '../distribuicao/totp';
 import { enviarCodigoVerificacao } from '../../common/mailer';
+import { ehProvisoria, recusaDaProvisoriaParaLiberar } from '../../common/senha-provisoria';
 import { PLANOS } from './planos';
 import { saudeDoLojista } from './saude-do-servidor';
 import { batidaDePresenca, cicloDaBatida, MEDICAO_GUARDADA_VALE_MS, ultimoSyncDaBatida } from './batida-do-servidor';
@@ -727,6 +728,7 @@ export class LicencaService {
         nome: colaborador.nome,
         tenantId: colaborador.tenantId,
         senhaHash: colaborador.senhaHash,
+        senhaProvisoriaHash: colaborador.senhaProvisoriaHash,
         categoria: funcao.categoria,
         nivelDoPerfil: perfilAcesso.nivel,
         unidadeId: colaborador.unidadeId,
@@ -765,6 +767,8 @@ export class LicencaService {
       throw new UnauthorizedException('E-mail ou senha inválidos.');
     }
     await zerarTentativas(this.db, 'entrada', u.id);
+    // A senha provisória (mig 593) não instala nem move servidor: só serve para o primeiro acesso.
+    if (ehProvisoria(u)) throw recusaDaProvisoriaParaLiberar();
     // Rodada 7, MIS-I-01 (ERR-661): a loja da pessoa (a mesma régua do login: a dela, ou a do setor da função).
     return {
       id: u.id,

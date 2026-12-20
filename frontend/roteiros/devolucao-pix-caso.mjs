@@ -257,11 +257,15 @@ export default async function roteiroDevolucaoPixCaso({ nav, base, ok, foto: arq
     await senha.fill('senha-do-gerente');
     await dlg.getByRole('button', { name: 'Marcar como devolvida' }).click();
     await bloco.locator('text=A devolução está feita').waitFor({ timeout: 10000 });
+    // O bloco muda com a resposta; o diálogo sai no desenho seguinte. Contar no mesmo instante pegava o diálogo saindo.
+    const fechou = await dlg.waitFor({ state: 'detached', timeout: 5000 }).then(() => true, () => false);
     t = limpo(await bloco.innerText());
     ok(
-      JSON.stringify(envios[3] ?? {}) === JSON.stringify({ acao: 'ja_devolvi', outroMeio: true, senha: 'senha-do-gerente' }) && (await dialogos(page)) === antes,
-      `${w}px · com a senha certa, o corpo com a senha e o diálogo fecha (${umaLinha(JSON.stringify(envios[3] ?? {}))})`,
+      JSON.stringify(envios[3] ?? {}) === JSON.stringify({ acao: 'ja_devolvi', outroMeio: true, senha: 'senha-do-gerente' }),
+      `${w}px · com a senha certa, o corpo leva a senha (${umaLinha(JSON.stringify(envios[3] ?? {}))})`,
     );
+    const abertos = await dialogos(page);
+    ok(fechou && abertos === antes, `${w}px · com a senha certa, o diálogo fecha (${abertos} aberto(s), eram ${antes})`);
     ok(
       t.includes('Feita') &&
         t.includes('Avise o cliente pela conversa e resolva o caso') &&
