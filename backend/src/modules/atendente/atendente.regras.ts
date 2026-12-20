@@ -1,6 +1,7 @@
 import { ehChaveDeTeste, ehChaveDoChat, ehChaveDoComentario, ehChaveDoDirect, ehChaveDoMessenger } from '../../common/conversa-do-robo';
 import { PRECOS_POR_MILHAO } from '../ia/ia.regras';
 import { esconderDocumentosNoTexto } from '../../common/documento-no-texto';
+import { semMarcas } from '../../common/texto-de-fora';
 import { ehConfirmacaoDoResumo } from '../cardapio/robo-resumo';
 import { partirAReacao } from '../whatsapp/formato-da-resposta';
 import type { MarcaDoAssunto } from './fora-do-assunto';
@@ -168,7 +169,8 @@ export function perguntaDoAudio(ouvido: { transcricao?: unknown; tom?: unknown; 
 export function resumoDoCliente(c: any): string {
   if (!c || typeof c !== 'object') return '';
   const linhas: string[] = [];
-  const nome = String(c.cliente?.nome || '').trim().split(/\s+/)[0] || '';
+  // O nome é o que a pessoa pôs no perfil dela: uma palavra, curta e sem sinais que não se veem.
+  const nome = semMarcas(String(c.cliente?.nome || '').trim().split(/\s+/)[0], 30);
   if (c.cliente && c.cliente.conhecido) linhas.push(`- Cliente conhecido${nome ? `: ${nome}` : ''}.`);
   else if (c.cliente) linhas.push('- Cliente novo (ainda sem cadastro na loja).');
   if (c.pedidoFeito && c.pedidoFeito.numero) {

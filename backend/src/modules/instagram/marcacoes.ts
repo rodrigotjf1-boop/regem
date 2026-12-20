@@ -1,4 +1,5 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
+import { AVISO_DO_TEXTO_DE_FORA, comoDado } from '../../common/texto-de-fora';
 import { travaDoComentario } from './comentarios';
 
 // AS MARCAÇÕES DO INSTAGRAM (mig 387 — protótipo `mockups/regem-central-atendimento.html` versão 18). Pedido do dono
@@ -100,6 +101,7 @@ export function instrucoesDaAnalise(o: { loja: string | null; tipo: TipoDaMarcac
     '"viu": até 2 frases sobre o que aparece — o produto, a embalagem, o lugar e o clima. NUNCA descreva nem identifique pessoas (rosto, corpo, idade, roupa, quem é): fale só que há pessoas, se houver.',
     '"clima": "negativo" quando parece reclamação (comida amassada, fria, estragada, faltando, atraso, embalagem ruim, texto bravo ou irônico); "positivo" quando elogia ou mostra o produto com gosto; "neutro" no resto.',
     `"resposta": em português do Brasil, 1 ou 2 frases, até ${MAX_SUGESTAO} letras, agradecendo a marcação e falando do que aparece (o lanche, o lugar). Sem link, sem telefone, sem e-mail e sem @ de ninguém; no máximo 1 emoji; não invente preço, promoção, prazo nem brinde. Se o clima for "negativo", "resposta" = "" (a equipe responde).`,
+    AVISO_DO_TEXTO_DE_FORA,
     o.jeito ? o.jeito : '',
   ]
     .filter(Boolean)
@@ -108,8 +110,10 @@ export function instrucoesDaAnalise(o: { loja: string | null; tipo: TipoDaMarcac
 
 /** O texto do pedido (junto da imagem): quem marcou e o que estava escrito (a legenda ou o comentário). */
 export function textoDaAnalise(o: { usuario: string | null; texto: string | null }): string {
-  const t = String(o.texto ?? '').replace(/\s+/g, ' ').trim().slice(0, 1000);
-  return [`Quem marcou: ${o.usuario ? `@${String(o.usuario).replace(/^@/, '')}` : 'não informado'}.`, t ? `O que estava escrito: "${t}"` : 'Nada escrito.'].join('\n');
+  const t = comoDado('quem marcou', o.texto);
+  // O nome de usuário do Instagram só tem letra sem acento, número, ponto e sublinhado (até 30).
+  const quem = String(o.usuario ?? '').replace(/[^A-Za-z0-9._]/g, '').slice(0, 30);
+  return [`Quem marcou: ${quem ? `@${quem}` : 'não informado'}.`, t ? `O que estava escrito: ${t}` : 'Nada escrito.'].join('\n');
 }
 
 export type AnaliseDaMarcacao = { viu: string | null; clima: ClimaDaMarcacao; resposta: string | null };
