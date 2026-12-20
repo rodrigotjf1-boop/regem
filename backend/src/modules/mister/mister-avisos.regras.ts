@@ -48,10 +48,15 @@ export const HORA_DO_RESUMO_DO_PONTO = 10;
 /**
  * AG0, B4 (o plano dos agentes da DMS): a hora da loja a partir da qual o aviso "o plano de conteúdo acaba sem o próximo" ABRE.
  * O Liame abre o aviso à meia-noite do primeiro dia do prazo dele; antes desta hora, o Mister espera (ninguém recebe aviso de
- * madrugada). Até a IA escolher a hora (a AG3), é fixa; o aviso já aberto segue. Quantos dias antes do fim o aviso começa é do
- * Liame (um lado só decide): o Regem não escreve esse número.
+ * madrugada). Até a IA escolher a hora (a AG3), é fixa; o aviso já aberto segue.
  */
 export const HORA_DO_AVISO_DO_PLANO = 9;
+/**
+ * AG3 (D-AG-19): o Liame manda o plano acabando cedo (14 dias antes), com o dia até quando decidir; o Mister começa a avisar a
+ * partir de tantos dias antes do ÚLTIMO dia do plano. É o ponto de partida até a IA escolher a hora de cada pessoa. O dia de
+ * decidir é do Liame: o Regem não o calcula.
+ */
+export const DIAS_DO_AVISO_DO_PLANO = 7;
 /**
  * Frente 1 da contratação (ERR-1792: aviso ao dono que nasce de madrugada espera a hora do dia): os avisos dos candidatos e do
  * turno em aberto ABREM a partir desta hora da loja, até a meia-noite; o que já está aberto segue. A pré-entrevista feita às 2h
@@ -328,8 +333,8 @@ export const TIPOS_DE_AVISO: TipoDoAviso[] = [
     tipo: 'marketing_plano_acabando',
     grupo: 'Marketing (Liame)',
     titulo: 'Plano de conteúdo acabando sem o próximo',
-    // AG0, B4: sem número de dias escrito aqui — quando começa a avisar é o Liame quem decide; a hora é a do Regem.
-    descricao: `O plano de conteúdo está perto do fim e não há outro pedido. O Liame diz quando começar a avisar; a mensagem traz o último dia do plano e sai a partir das ${HORA_DO_AVISO_DO_PLANO}:00 da loja. Se o próximo plano for recusado ou não der certo, avisa de novo.`,
+    // AG3 (D-AG-19): os dias e a hora saem das constantes — a tela nunca diz um número que o aviso não segue.
+    descricao: `O plano de conteúdo está perto do fim e não há outro pedido. O aviso começa ${DIAS_DO_AVISO_DO_PLANO} dias antes do fim, a partir das ${HORA_DO_AVISO_DO_PLANO}:00 da loja; a mensagem traz o último dia do plano e até quando decidir para os posts saírem a tempo. Se o próximo plano for recusado ou não der certo, avisa de novo.`,
     padrao: regra(['presidente']),
     jaFunciona: true,
   },

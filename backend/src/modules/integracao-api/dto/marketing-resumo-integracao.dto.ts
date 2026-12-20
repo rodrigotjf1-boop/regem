@@ -329,6 +329,14 @@ export class AvisoDoMarketing {
   @IsOptional()
   @IsInstanteIso()
   prazo?: string | null;
+  @ApiPropertyOptional({
+    type: String,
+    nullable: true,
+    description: 'Só no plano_acabando: o último dia (AAAA-MM-DD) para pedir o próximo plano sem perder a folga das fotos e dos vídeos.',
+  })
+  @IsOptional()
+  @IsDataIso()
+  decidir_ate?: string | null;
   @ApiPropertyOptional({ enum: CONTAS_DO_AVISO, nullable: true, description: 'A conta desconectada.' })
   @IsOptional()
   @IsIn([...CONTAS_DO_AVISO])

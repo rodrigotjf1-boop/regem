@@ -491,6 +491,24 @@ descrever('o resumo do marketing pela porta (PC11a)', () => {
     expect(l.blocos.aviso).toMatchObject({ tipo: 'conta_desconectada', situacao: 'fechado' });
   });
 
+  it('AG3 (D-AG-19): o plano acabando aceita o dia de decidir e o guarda; dia que não existe, 422; sem o campo, como antes', async () => {
+    const plano = (decidir_ate: unknown, referencia: string) => {
+      const x = avisoDoMarketing({ referencia, gerado_em: haSegundos(60) });
+      x.aviso = { tipo: 'plano_acabando', situacao: 'aberto', desde: haSegundos(60), prazo: '2026-12-28T03:00:00Z', decidir_ate };
+      if (decidir_ate === undefined) delete x.aviso.decidir_ate;
+      return x;
+    };
+    expect((await enviar(ligacaoB, plano('2026-12-22', 'plano-acabando:p1'))).c.situacao).toBe('gravado');
+    expect((await enviar(ligacaoB, plano(undefined, 'plano-acabando:p2'))).c.situacao).toBe('gravado');
+    const guardado = (await linhas(B)).find((x: any) => x.referencia === 'plano-acabando:p1');
+    expect(guardado.blocos.aviso).toMatchObject({ tipo: 'plano_acabando', decidir_ate: '2026-12-22' });
+    for (const torto of ['2026-02-30', '22/12/2026', '2026-12-22T03:00:00Z', 20261222]) {
+      const r = await enviar(ligacaoB, plano(torto, 'plano-acabando:p3'));
+      expect([torto, r.status, r.c.type]).toEqual([torto, 422, `${BASE_TIPO_PROBLEMA}formato-invalido`]);
+    }
+    expect((await linhas(B)).filter((x: any) => x.referencia === 'plano-acabando:p3')).toEqual([]);
+  });
+
   // ───────────────────────────── a régua de acesso (V75) ─────────────────────────────
 
   it('a régua das outras portas: loja apagada, empresa apagada, ligação revogada e acesso noutra empresa → 401; permissão tirada → 403', async () => {
