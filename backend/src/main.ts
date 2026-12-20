@@ -96,6 +96,8 @@ async function bootstrap() {
   // forjável pelo cliente.
   const trustProxy = Number(process.env.TRUST_PROXY ?? 1);
   app.set('trust proxy', Number.isFinite(trustProxy) ? trustProxy : 1);
+  // O leitor da consulta (`?a[b]=1`) que o Express 4 usava; o padrão do 5 é o simples.
+  app.set('query parser', 'extended');
 
   // Limite de corpo: o default do Express é 100kb, o que estourava 413 no /sync/push
   // quando o edge acumulava muitas linhas. Sobe para SYNC ep. (o edge já fatia em
