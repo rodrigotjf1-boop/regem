@@ -64,7 +64,7 @@ export class CreateColaboradorDto {
   funcaoIds?: string[];
 
   // `intermitente` (mig 582, frente 2 da contratação). `diarista` continua aceito aqui só para quem já é salvar o cadastro: o
-  // serviço recusa criar ou passar a diarista (`colaborador/vinculo.ts`). `mei` = o entregador prestador (mig 593).
+  // serviço recusa criar ou passar a diarista (`colaborador/vinculo.ts`). `mei` = o entregador prestador (mig 596).
   @IsOptional()
   @IsIn(VINCULOS_DO_CADASTRO)
   vinculo?: string;

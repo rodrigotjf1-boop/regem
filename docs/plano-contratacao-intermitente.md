@@ -34,7 +34,7 @@
 > dizer o formato que o programa de folha importa e quem gera o comprovante do INSS e do FGTS (pergunta 8).
 > **Frente 5 (fase 11, num PR só):** o entregador intermitente, com os 30% de periculosidade na convocação e na conta do
 > dia, e o MEI no modo prestador: fora da Escala e do ponto, o pedido é oferecido e ele escolhe, o pagamento é por entrega e
-> só sai com a NFS-e. As migrations são a **593** (o vínculo "mei", que desce à loja) e a **594** (o cadastro do entregador, o
+> só sai com a NFS-e. As migrations são a **596** (o vínculo "mei", que desce à loja) e a **594** (o cadastro do entregador, o
 > substituto, a pasta do motofrete, o km de cada saída, a oferta do pedido e a nota de serviço, só na nuvem). Ela foi
 > construída antes da frente 4 e da fase 9, que esperam respostas de fora. O que entrou e as diferenças do protótipo estão no
 > changelog de 20/12/2026 em `docs/decisoes-design.md` §6. Ficam com a contabilidade: a confirmação dos 30%, quando o km é

@@ -1,4 +1,4 @@
-// O PEDIDO OFERECIDO AO MEI PRESTADOR (frente 5 da contratação, fase 11; CI-10; migs 593 e 594). Protótipo
+// O PEDIDO OFERECIDO AO MEI PRESTADOR (frente 5 da contratação, fase 11; CI-10; migs 594 e 596). Protótipo
 // `mockups/regem-contratacao-intermitente.html`, aba "Entregadores", passos 1 a 3: ele fica disponível de onde estiver, a loja
 // oferece o pedido no "Quem leva?", e ele aceita ou recusa no app. O aceite fica gravado e o pedido sai pelo MESMO `despachar` do
 // Painel, com as travas dele. Recusar não tem efeito nenhum: nada aqui conta recusa, nem a guarda fora da própria oferta.

@@ -30,7 +30,7 @@ import { MAPA_SEM_RESPOSTA, SEM_PONTO_DA_LOJA } from './saidas-do-entregador';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
-// O MOTOFRETE E O MEI PRESTADOR (contratação, frente 5, fase 11; migs 593 e 594) contra Postgres de verdade: o vínculo `mei`, a Escala
+// O MOTOFRETE E O MEI PRESTADOR (contratação, frente 5, fase 11; migs 594 e 596) contra Postgres de verdade: o vínculo `mei`, a Escala
 // que recusa o prestador em cada porta, a pasta com o arquivo cifrado, o substituto, a NFS-e que libera o pagamento (com dois
 // pagamentos ao mesmo tempo — V72), o km medido pelo mapa (um mapa falso, em HTTP) e o isolamento entre lojas e empresas. As rotas
 // passam pelo controlador de verdade, com os guardas de perfil e de permissão; só a leitura do token é do teste.

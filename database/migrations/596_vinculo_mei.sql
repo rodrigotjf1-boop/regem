@@ -1,4 +1,4 @@
--- 593 — O VÍNCULO "MEI" DO ENTREGADOR PRESTADOR (frente 5, fase 11 do `docs/plano-contratacao-intermitente.md`; protótipo
+-- 596 — O VÍNCULO "MEI" DO ENTREGADOR PRESTADOR (frente 5, fase 11 do `docs/plano-contratacao-intermitente.md`; protótipo
 -- `mockups/regem-contratacao-intermitente.html`, aba "Entregadores", aprovado pelo dono em 18/12/2026 com as recomendadas;
 -- CI-10: intermitente para quem a loja chama, MEI só no reforço que escolhe as corridas).
 --

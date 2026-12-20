@@ -4,7 +4,7 @@ import { ehPrestador, HORAS_DISPONIVEL } from '../../common/prestador';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
-// A SITUAÇÃO DOS ENTREGADORES EM LOTE (frente 5 da contratação, fase 11; migs 593 e 594). Uma leitura só para todos (V39), a mesma
+// A SITUAÇÃO DOS ENTREGADORES EM LOTE (frente 5 da contratação, fase 11; migs 594 e 596). Uma leitura só para todos (V39), a mesma
 // na lista de Delivery › Entregadores, no "Quem leva?", na oferta ao MEI e na convocação (V74): o vínculo, com que ele entrega, a
 // disponibilidade e a pasta do motofrete — dele e do substituto.
 //

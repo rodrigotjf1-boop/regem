@@ -15,12 +15,12 @@ import { fraseDosAtrasados, servidoresAtrasados } from '../../common/servidores-
 //    diarista fica como está (salvar de novo com o mesmo valor passa);
 //  - quem já é CLT não vira intermitente (CI-2): mudar o contrato pede o acordo do empregado e não pode prejudicar ele (CLT,
 //    art. 468). O caminho ao contrário existe: o intermitente passa a CLT por termo aditivo (CI-9);
-//  - `mei` é o entregador prestador (mig 593, frente 5, CI-10): só com função de entregador, com os servidores das lojas na
+//  - `mei` é o entregador prestador (mig 596, frente 5, CI-10): só com função de entregador, com os servidores das lojas na
 //    mesma versão, fora da Escala, e quem já foi empregado só com a confirmação da loja (`conferirPrestador`).
 // Todo caminho que grava o vínculo passa por aqui: o criar e o editar de Cadastros › Colaboradores e o "Contratar" da
 // admissão (que cria o colaborador pelo `criarNaTransacao`).
 
-/** A versão do servidor da loja que traz as migs 582 e 593 (os valores `intermitente` e `mei` do enum `tipo_vinculo`). */
+/** A versão do servidor da loja que traz as migs 582 e 596 (os valores `intermitente` e `mei` do enum `tipo_vinculo`). */
 export const VERSAO_MINIMA_INTERMITENTE = '1.30.22';
 
 export const VINCULOS_DO_CADASTRO = ['clt', 'intermitente', 'horista', 'diarista', 'pj', 'autonomo', 'mei'] as const;
@@ -31,7 +31,7 @@ export const MSG_DIARISTA =
 export const MSG_CLT_NAO_VIRA_INTERMITENTE =
   'Quem já é CLT na empresa não vira intermitente: mudar o contrato pede o acordo do empregado e não pode prejudicar ele (CLT, art. 468). O caminho ao contrário existe: o intermitente passa a CLT por termo aditivo.';
 
-// ── O MEI prestador (mig 593) ──
+// ── O MEI prestador (mig 596) ──
 
 export const MSG_MEI_SO_ENTREGADOR =
   'O vínculo MEI é do entregador prestador. Para outra função, use Prestador de serviço.';

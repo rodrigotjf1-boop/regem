@@ -88,7 +88,7 @@ export class EscalaService {
   // avisaria pela regra errada. Os sinais da admissão (mig 582, frente 2 da contratação), também daqui: `menor18` (o turno
   // que toca as 22h às 5h barra — CLT, art. 404) e `admissaoPendente` (qualquer turno barra enquanto falta o contrato, o ASO
   // ou o recibo do eSocial). Sem linha = falso.
-  // O MEI prestador (mig 593, frente 5 da contratação) é recusado AQUI, o ponto por onde toda porta da Escala passa (criar,
+  // O MEI prestador (mig 596, frente 5 da contratação) é recusado AQUI, o ponto por onde toda porta da Escala passa (criar,
   // gerar, trocar, editar o horário, convocar): ele escolhe os pedidos que leva. Vale também no servidor da loja.
   // `exec` (padrão: o banco) é a conexão de quem chama — a convocação lê DENTRO da transação dela, depois de travar (V136).
   private async pessoaDaEmpresa(
@@ -153,7 +153,7 @@ export class EscalaService {
         and(
           eq(colaborador.tenantId, tenantId),
           isNull(colaborador.deletedAt),
-          // O MEI prestador não entra na lista da Escala (mig 593). Como texto: o banco que ainda não tem o valor no tipo
+          // O MEI prestador não entra na lista da Escala (mig 596). Como texto: o banco que ainda não tem o valor no tipo
           // recusaria a comparação pelo enum.
           sql`${colaborador.vinculo}::text is distinct from ${VINCULO_PRESTADOR}`,
           ...(unidadeId ? [eq(colaborador.unidadeId, unidadeId)] : []),

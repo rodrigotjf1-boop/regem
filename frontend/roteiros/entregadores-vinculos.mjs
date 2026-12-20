@@ -1,4 +1,4 @@
-// Roteiro das telas do ENTREGADOR INTERMITENTE E DO MEI PRESTADOR (frente 5 da contratação, fase 11, migs 593 e 594; o protótipo
+// Roteiro das telas do ENTREGADOR INTERMITENTE E DO MEI PRESTADOR (frente 5 da contratação, fase 11, migs 594 e 596; o protótipo
 // aprovado em `mockups/regem-contratacao-intermitente.html`, aba "Entregadores"), com a API simulada nos textos da loja do
 // protótipo ("Burger da Praça · Centro"; Diego é o intermitente, Elias é o MEI). Confere, em cada largura e com cada peça ABERTA
 // (V45 e V145; ERR-432, ERR-1822):

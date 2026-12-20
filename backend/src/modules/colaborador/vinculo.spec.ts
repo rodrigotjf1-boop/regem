@@ -54,7 +54,7 @@ describe('colaborador · o vínculo do cadastro', () => {
     await expect(conferirVinculo(conn, 't', 'clt', 'intermitente')).rejects.toThrow(MSG_CLT_NAO_VIRA_INTERMITENTE);
   });
 
-  // O MEI prestador (frente 5, mig 593): o valor do enum só desce à loja que já tem a migration dele.
+  // O MEI prestador (frente 5, mig 596): o valor do enum só desce à loja que já tem a migration dele.
   it('o MEI confere os mesmos servidores, com a frase dele; quem já é MEI salva de novo sem conferir', async () => {
     const atrasado = { id: 'e1', nome: 'Servidor do balcão', versao: null, vistoEm: null, pronto: false };
     const espia = jest.spyOn(servidores, 'servidoresAtrasados').mockResolvedValue([atrasado]);

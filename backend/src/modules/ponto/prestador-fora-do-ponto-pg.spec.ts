@@ -6,7 +6,7 @@ import { PontoService } from './ponto.service';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
-// O MEI PRESTADOR NÃO MARCA PONTO (contratação, frente 5, CI-10), contra o Postgres real (a mig 593 desce à loja). Prova-se:
+// O MEI PRESTADOR NÃO MARCA PONTO (contratação, frente 5, CI-10), contra o Postgres real (a mig 596 desce à loja). Prova-se:
 //   • o terminal e o "Meu ponto" recusam com o código da PESSOA, sem gravar e sem mexer no equipamento;
 //   • a marcação que a gestão inclui também, a não ser a do tempo em que ela era empregada;
 //   • os outros vínculos marcam como antes.

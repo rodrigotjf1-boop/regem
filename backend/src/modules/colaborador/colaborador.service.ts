@@ -381,7 +381,7 @@ export class ColaboradorService {
       ? dto.funcaoId
       : validas[0];
 
-    // O MEI é só do entregador (mig 593): confere pela função principal, a mesma que o "Quem leva?" olha.
+    // O MEI é só do entregador (mig 596): confere pela função principal, a mesma que o "Quem leva?" olha.
     await conferirPrestador(conn, tenantId, {
       pessoaId: null,
       antes: null,
@@ -533,7 +533,7 @@ export class ColaboradorService {
     const principal =
       dto.funcaoId && validas.includes(dto.funcaoId) ? dto.funcaoId : validas[0];
 
-    // O MEI prestador (mig 593), com o vínculo e a função que vão VALER: trocar a função de quem é MEI para outra é a mesma
+    // O MEI prestador (mig 596), com o vínculo e a função que vão VALER: trocar a função de quem é MEI para outra é a mesma
     // recusa, e quem era empregado só passa com a confirmação — que fica na auditoria.
     const { confirmouMei } = await conferirPrestador(this.db, tenantId, {
       pessoaId: id,

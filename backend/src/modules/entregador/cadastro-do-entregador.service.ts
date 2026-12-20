@@ -32,7 +32,7 @@ import { documentosTravam, situacaoDosEntregadores, type SituacaoDoEntregador } 
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
-// DELIVERY › ENTREGADORES (frente 5 da contratação, fase 11; migs 593 e 594; protótipo `mockups/regem-contratacao-intermitente.html`,
+// DELIVERY › ENTREGADORES (frente 5 da contratação, fase 11; migs 594 e 596; protótipo `mockups/regem-contratacao-intermitente.html`,
 // aba "Entregadores"): a lista de quem entrega, com o vínculo, a pasta do motofrete, o último turno e a nota do MEI, e a gaveta de
 // cada um. Só NUVEM. A conta a pagar, a situação da pasta e a periculosidade vêm das mesmas funções do fechamento, do despacho e da
 // convocação (V74): aqui nada é recalculado.

@@ -1,7 +1,7 @@
 -- @cloud-only
 -- 594 — O ENTREGADOR INTERMITENTE E O MEI PRESTADOR (frente 5, fase 11 do `docs/plano-contratacao-intermitente.md`; protótipo
 -- `mockups/regem-contratacao-intermitente.html`, aba "Entregadores", aprovado pelo dono em 18/12/2026 com as recomendadas; CI-10 e
--- CI-11). Tudo só na nuvem (como o resto do app do entregador), depois da 590, da 591 e da 593.
+-- CI-11). Tudo só na nuvem (como o resto do app do entregador), depois da 590 e da 591.
 --
 -- entregador_cadastro — o que o cadastro do colaborador não tem: com que ele entrega (a periculosidade de 30% é de quem trabalha de
 --   moto — CLT, art. 193 §4º), o valor por km do ressarcimento (contrato à parte, CI-11), o CNPJ do MEI e se ele está disponível
@@ -27,7 +27,7 @@
 -- convocacao ganha a periculosidade do turno, gravada na convocação como o valor da hora; conta_do_dia, a parcela dela.
 --
 -- LGPD, art. 7º, II e V (obrigação legal e execução do contrato). Quem lê os documentos: o presidente e o gerente.
--- Só nuvem: nada daqui desce à loja (`sync-daemon`: SO_NUVEM). ⚠️ Aplicar na NUVEM ANTES do merge, DEPOIS da 593.
+-- Só nuvem: nada daqui desce à loja (`sync-daemon`: SO_NUVEM). ⚠️ Aplicar na NUVEM ANTES do merge.
 -- Idempotente (V9): `create … if not exists` e os gatilhos por `create or replace trigger` (LIC-171) — nada que apague objeto.
 set local lock_timeout = '5s';
 

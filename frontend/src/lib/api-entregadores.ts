@@ -1,4 +1,4 @@
-// CLIENTE DA API DOS ENTREGADORES E DO MOTOFRETE (frente 5 da contratação, fase 11, migs 593 e 594; protótipo
+// CLIENTE DA API DOS ENTREGADORES E DO MOTOFRETE (frente 5 da contratação, fase 11, migs 594 e 596; protótipo
 // `mockups/regem-contratacao-intermitente.html`, aba "Entregadores"). Fica fora do `api.ts` (arquivo de todos) e repete o
 // essencial do `req` dele, como o `api-conta-do-dia.ts`: o cookie da nuvem ou o Bearer, a loja em uso no `X-Unidade-Id`, a
 // sessão expirada (401) que volta ao "Entrar", o 429 em português (ERR-514) e o erro com o `code` e o corpo do servidor.

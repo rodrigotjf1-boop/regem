@@ -45,7 +45,7 @@ export function SecaoDetalhe({
   const [excluindo, setExcluindo] = useState<string | null>(null);
   // Colaboradores (mig 576): a pessoa recém-cadastrada — a parte "Dados pessoais" aparece logo depois de salvar a pessoa.
   const [recemCriado, setRecemCriado] = useState<{ id: string; nome?: string } | null>(null);
-  // Colaboradores (mig 593): o empregado que passa a MEI pede a confirmação da loja; as outras recusas ficam no formulário.
+  // Colaboradores (mig 596): o empregado que passa a MEI pede a confirmação da loja; as outras recusas ficam no formulário.
   const { comConfirmacao, dialogo: dialogoDoMei } = useConfirmarMei();
   const rows: any[] = sec.rows ?? [];
   const label = sec.rowLabel ?? ((r: any) => r.nome ?? r.id);

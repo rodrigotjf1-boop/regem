@@ -5,7 +5,7 @@ import { Button } from '@/components/ui/button';
 import { Dialogo } from '@/components/ui/sobreposto';
 import { ApiError } from '@/lib/api';
 
-// QUEM ERA EMPREGADO E PASSA A MEI (mig 593, frente 5 da contratação): o servidor recusa com `MEI_FOI_EMPREGADO` até a loja
+// QUEM ERA EMPREGADO E PASSA A MEI (mig 596, frente 5 da contratação): o servidor recusa com `MEI_FOI_EMPREGADO` até a loja
 // confirmar que a pessoa não trabalhou nela com carteira assinada nos últimos 18 meses (Lei 6.019, art. 5º-C). Só essa recusa
 // tem confirmação; as outras — o turno na Escala (`MEI_COM_ESCALA`), a função que não é de entregador, a admissão aberta —
 // não têm saída aqui: a frase do servidor fica no formulário, sem "confirmar mesmo assim".
