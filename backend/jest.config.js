@@ -22,6 +22,7 @@ module.exports = {
   testEnvironment: 'node',
   // Com o --experimental-vm-modules, os módulos ESM (o pdfkit e a família dele) carregados em cada arquivo de teste não
   // voltam à memória no fim dele: o trabalhador cresce até cair ("Jest worker ran out of memory and crashed", 5 suítes
-  // no CI). Acima do limite, o jest troca o trabalhador entre um arquivo e outro.
-  workerIdleMemoryLimit: '1GB',
+  // no CI, perto dos ~4 GB do V8). Acima do limite, o jest troca o trabalhador entre um arquivo e outro. Com 1 GB ele
+  // trocava quase a cada arquivo (o trabalhador já passa disso no começo) e cada parte do CI foi de ~5 a ~30 minutos.
+  workerIdleMemoryLimit: '2560MB',
 };
