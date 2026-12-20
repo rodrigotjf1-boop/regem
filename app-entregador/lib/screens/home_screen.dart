@@ -6,10 +6,12 @@ import '../acerto.dart';
 import '../api.dart';
 import '../bordas.dart';
 import '../location.dart';
+import '../oferta.dart';
 import '../outbox.dart';
 import '../theme.dart';
 import '../widgets/regem_mark.dart';
 import '../widgets/cartao_do_acerto.dart';
+import '../widgets/cartao_do_prestador.dart';
 import '../widgets/link_da_politica.dart';
 import '../widgets/logo_do_canal.dart';
 import '../chat_visto.dart';
@@ -44,7 +46,11 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   bool _compartilhaContato = false; // opt-in: mandar meu contato no aviso ao cliente
   Map<String, dynamic>? _fila; // estado do botão da fila (máquina de estados — Frente 2)
   bool _filaBusy = false; // ação da fila em andamento (evita duplo toque)
-  Timer? _filaTimer; // poll do estado da fila (posição/pronto)
+  Timer? _filaTimer; // poll do estado da fila (posição/pronto) — do MEI prestador, o dos pedidos oferecidos
+  // O MEI prestador (frente 5 da contratação) não entra na fila: fica disponível de onde estiver e aceita ou recusa o pedido que a
+  // loja oferece. Ficar disponível não lê nem manda a posição.
+  late final PainelDoPrestador _prestador = PainelDoPrestador(aoOferecer: _pedidoOferecido);
+  bool get _ehPrestador => _perfil?['prestador'] == true || _fila?['botao'] == 'prestador';
   bool _alertaProntoArmado = false; // já alertei p/ o pronto atual (não repete a cada poll)
   String? _erro;
   bool _carregando = true;
@@ -76,7 +82,10 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     // Os avisos do atendimento (mig 391): a cada 20 s — com o app aberto ou em segundo plano (a localização da entrega
     // mantém o app vivo); aviso novo toca a notificação do celular.
     Notificacoes.iniciar().then((_) => _carregarAvisos());
-    _avisosTimer = Timer.periodic(const Duration(seconds: 20), (_) => _carregarAvisos());
+    _avisosTimer = Timer.periodic(const Duration(seconds: 20), (_) {
+      _carregarAvisos();
+      if (_emSegundoPlano && _ehPrestador) _prestador.ler(); // na tela, quem lê é a volta de 8 s
+    });
     _connSub = Connectivity().onConnectivityChanged.listen((r) {
       final on = r.any((x) => x != ConnectivityResult.none);
       if (mounted) setState(() => _online = on);
@@ -91,6 +100,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     _filaTimer?.cancel();
     _avisosTimer?.cancel();
     _pedidosTimer?.cancel();
+    _prestador.dispose();
     super.dispose();
   }
 
@@ -358,9 +368,22 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
 
   // ===== Fila (Frente 2) — máquina de estados do botão =====
   Future<void> _carregarFila() async {
+    if (_ehPrestador) {
+      await _prestador.ler();
+      if (!mounted || !_prestador.naoEhPrestador) return;
+      // A loja mudou o vínculo com o app aberto: a fila volta a valer.
+      setState(() {
+        _perfil = _perfil == null ? null : {..._perfil!, 'prestador': false};
+        _fila = null;
+      });
+    }
     try {
       final f = await Api.estadoFila();
       if (mounted) setState(() => _fila = f);
+      if (f['botao'] == 'prestador') {
+        await _prestador.ler();
+        return;
+      }
       // Frente 2d — alerta ao 1º da fila quando surge pedido pronto p/ puxar. Só quando a
       // condição VIRA verdadeira (não repete a cada poll); rearma quando ela sai (novo pronto
       // volta a alertar). Cobre o caso "entregador distraído" com o app aberto; o push em 2º
@@ -389,6 +412,18 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       backgroundColor: kVerde,
       duration: const Duration(seconds: 6),
     ));
+  }
+
+  /// A loja ofereceu um pedido: som, vibração e a notificação do celular (uma vez por oferta). Vale com o app aberto ou em segundo
+  /// plano; com ele fechado não há aviso, e o cartão diz isso.
+  void _pedidoOferecido(Map<String, dynamic> oferta) {
+    SystemSound.play(SystemSoundType.alert);
+    HapticFeedback.heavyImpact();
+    Notificacoes.mostrar(
+      tituloDaOferta(oferta),
+      '${ondeRetirar(oferta)} · responda em ${tempoQueFalta(_prestador.faltam(oferta))}',
+      canal: CanalDeAviso.pedidoOferecido,
+    );
   }
 
   void _snack(String msg, {bool erro = false}) {
@@ -539,6 +574,8 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         );
       case 'em_entrega':
         return const SizedBox.shrink(); // o roteiro da saída é mostrado abaixo
+      case 'prestador':
+        return const SizedBox.shrink(); // o MEI tem o próprio cartão, no alto
       default: // entrar_fila
         return primary('Entrar na fila', Icons.login_rounded, _entrarFila);
     }
@@ -707,7 +744,10 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
             ),
           ),
         if (_perfil != null) ...[
-          Text('Olá, ${_perfil!['nome'] ?? 'entregador'}',
+          Text(
+              _ehPrestador
+                  ? '${_perfil!['nome'] ?? 'Entregador'} · MEI prestador'
+                  : 'Olá, ${_perfil!['nome'] ?? 'entregador'}',
               style: Theme.of(context).textTheme.titleMedium),
           if (_perfil!['ehEntregador'] != true)
             Padding(
@@ -717,6 +757,14 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                 style: TextStyle(color: Colors.orange.shade800),
               ),
             ),
+          const SizedBox(height: 12),
+        ],
+        // O MEI prestador: no alto, porque o pedido oferecido tem prazo — também com uma entrega em andamento.
+        if (_perfil?['ehEntregador'] == true && _ehPrestador) ...[
+          CartaoDoPrestador(
+            painel: _prestador,
+            aoAceitar: () => _carregar(quieto: true),
+          ),
           const SizedBox(height: 12),
         ],
         // AE-12 — "A acertar com a loja", acima de "Meus ganhos" (o protótipo): aparece depois da primeira leitura (ou da falha dela).
@@ -796,14 +844,16 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
           const SizedBox(height: 8),
           ..._roteiro.asMap().entries.map((e) => _paradaCard(e.value, e.key)),
         ] else ...[
-          if (_perfil?['ehEntregador'] == true) _botaoFila(),
+          if (_perfil?['ehEntregador'] == true && !_ehPrestador) _botaoFila(),
           const SizedBox(height: 12),
           if (_pedidos.isEmpty)
-            const Padding(
-              padding: EdgeInsets.symmetric(vertical: 24),
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: 24),
               child: Center(
                 child: Text(
-                  'Nenhum pedido em rota.\nEntre na fila e puxe ou escaneie os cupons.',
+                  _ehPrestador
+                      ? 'Nenhum pedido em rota.\nAceite um pedido oferecido ou escaneie o cupom.'
+                      : 'Nenhum pedido em rota.\nEntre na fila e puxe ou escaneie os cupons.',
                   textAlign: TextAlign.center,
                 ),
               ),

@@ -40,10 +40,11 @@ export class DeliveryAcertoController {
 
   // ── "Quem leva?" (AE-8, AE-9) ─────────────────────────────────────────────────────────────────────────────────────────────
 
-  /** Os entregadores com o que está em rota com cada um agora ("em rota com 2 (saiu 18:30)" / "na loja"). */
+  /** Os entregadores com o que está em rota com cada um agora ("em rota com 2 (saiu 18:30)" / "na loja") e, do MEI prestador, se
+   *  ele está disponível — o pedido é oferecido a ele (`oferta-ao-prestador.controller.ts`). */
   @Get('entregadores-para-despacho')
   entregadoresParaDespacho(@CurrentUser() user: AuthUser) {
-    return this.delivery.entregadoresParaDespacho(user.tenantId);
+    return this.delivery.entregadoresDoQuemLeva(user.tenantId);
   }
 
   /** O que cada pedido do "Quem leva?" tem a receber na porta (a mesma conta do KDS) e se pode sair sem entregador. */

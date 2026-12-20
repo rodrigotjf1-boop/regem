@@ -9,6 +9,7 @@ import { and, asc, eq, gte, inArray, isNotNull, isNull, lte, ne, notInArray, sql
 import { ehServidorLocal } from '../../common/modo';
 import { DRIZZLE, DrizzleDB } from '../../db/drizzle.module';
 import { idEscalaAlocacao } from '../../common/id-deterministico';
+import { ehPrestador, MSG_PRESTADOR_FORA_DA_ESCALA, VINCULO_PRESTADOR } from '../../common/prestador';
 import {
   escalaAlocacao,
   escalaRegra,
@@ -87,6 +88,8 @@ export class EscalaService {
   // avisaria pela regra errada. Os sinais da admissão (mig 582, frente 2 da contratação), também daqui: `menor18` (o turno
   // que toca as 22h às 5h barra — CLT, art. 404) e `admissaoPendente` (qualquer turno barra enquanto falta o contrato, o ASO
   // ou o recibo do eSocial). Sem linha = falso.
+  // O MEI prestador (mig 593, frente 5 da contratação) é recusado AQUI, o ponto por onde toda porta da Escala passa (criar,
+  // gerar, trocar, editar o horário, convocar): ele escolhe os pedidos que leva. Vale também no servidor da loja.
   // `exec` (padrão: o banco) é a conexão de quem chama — a convocação lê DENTRO da transação dela, depois de travar (V136).
   private async pessoaDaEmpresa(
     tenantId: string,
@@ -96,6 +99,7 @@ export class EscalaService {
     const [c] = await exec
       .select({
         jornadaTipo: colaborador.jornadaTipo,
+        vinculo: colaborador.vinculo,
         domingoQuinzenal: sql<boolean>`coalesce(${colaboradorRegraTrabalho.domingoQuinzenal}, false)`,
         menor18: sql<boolean>`coalesce(${colaboradorRegraTrabalho.menor18}, false)`,
         admissaoPendente: sql<boolean>`coalesce(${colaboradorRegraTrabalho.admissaoPendente}, false)`,
@@ -109,6 +113,7 @@ export class EscalaService {
         and(eq(colaborador.id, colaboradorId), eq(colaborador.tenantId, tenantId), isNull(colaborador.deletedAt)),
       );
     if (!c) throw new BadRequestException('Colaborador inválido para esta empresa.');
+    if (ehPrestador(c.vinculo)) throw new BadRequestException(MSG_PRESTADOR_FORA_DA_ESCALA);
     return {
       jornadaTipo: c.jornadaTipo,
       domingoQuinzenal: c.domingoQuinzenal === true,
@@ -148,6 +153,9 @@ export class EscalaService {
         and(
           eq(colaborador.tenantId, tenantId),
           isNull(colaborador.deletedAt),
+          // O MEI prestador não entra na lista da Escala (mig 593). Como texto: o banco que ainda não tem o valor no tipo
+          // recusaria a comparação pelo enum.
+          sql`${colaborador.vinculo}::text is distinct from ${VINCULO_PRESTADOR}`,
           ...(unidadeId ? [eq(colaborador.unidadeId, unidadeId)] : []),
         ),
       )

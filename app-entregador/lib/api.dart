@@ -400,6 +400,61 @@ class Api {
     throw Exception(_erro(r));
   }
 
+  // ===== O MEI prestador (frente 5 da contratação): disponível, o pedido oferecido e quem vai no lugar dele =====
+  /// A tela do MEI: `{ prestador, disponivel, loja, substituto: {id, nome} | null, ofertas: [{id, pedidoId, numero, retirar,
+  /// enderecos, bairro, situacao: aberta|aceita|recusada|vencida|cancelada, venceEm, faltamSegundos, respondidaEm, substituto,
+  /// motivo}] }`. Os outros entregadores recebem `prestador: false`.
+  static Future<Map<String, dynamic>> ofertas() async {
+    final r = await http.get(Uri.parse('$base/entregador/ofertas'), headers: _headers).timeout(_prazo);
+    if (r.statusCode >= 200 && r.statusCode < 300) {
+      return jsonDecode(r.body) as Map<String, dynamic>;
+    }
+    throw ApiErro(r.statusCode, _erro(r));
+  }
+
+  /// Liga ou desliga "Disponível para pedidos", de onde estiver: não manda a posição. Devolve como ficou.
+  static Future<bool> ficarDisponivel(bool disponivel) async {
+    final r = await http
+        .post(Uri.parse('$base/entregador/disponivel'), headers: _headers, body: jsonEncode({'disponivel': disponivel}))
+        .timeout(_prazo);
+    if (r.statusCode >= 200 && r.statusCode < 300) {
+      return (jsonDecode(r.body) as Map<String, dynamic>)['disponivel'] == true;
+    }
+    throw ApiErro(r.statusCode, _erro(r));
+  }
+
+  /// "Aceitar" e "Recusar" o pedido oferecido. Reenviar a mesma resposta devolve o que já foi gravado. Devolve a oferta como ficou
+  /// (o aceite que a loja não pôde cumprir volta `cancelada`, com o motivo).
+  static Future<Map<String, dynamic>> responderOferta(String id, {required bool aceita, String? substitutoId}) async {
+    final r = await http
+        .post(
+          Uri.parse('$base/entregador/ofertas/$id/responder'),
+          headers: _headers,
+          body: jsonEncode({'aceita': aceita, if (substitutoId != null) 'substitutoId': substitutoId}),
+        )
+        .timeout(const Duration(seconds: 25));
+    if (r.statusCode >= 200 && r.statusCode < 300) {
+      return Map<String, dynamic>.from((jsonDecode(r.body) as Map)['oferta'] as Map);
+    }
+    throw ApiErro(r.statusCode, _erro(r));
+  }
+
+  /// Quem vai no meu lugar: só o nome (os documentos a loja confere). Devolve `{id, nome}`.
+  static Future<Map<String, dynamic>> indicarSubstituto(String nome) async {
+    final r = await http
+        .put(Uri.parse('$base/entregador/substituto'), headers: _headers, body: jsonEncode({'nome': nome}))
+        .timeout(_prazo);
+    if (r.statusCode >= 200 && r.statusCode < 300) {
+      return Map<String, dynamic>.from((jsonDecode(r.body) as Map)['substituto'] as Map);
+    }
+    throw ApiErro(r.statusCode, _erro(r));
+  }
+
+  static Future<void> tirarSubstituto() async {
+    final r = await http.delete(Uri.parse('$base/entregador/substituto'), headers: _headers).timeout(_prazo);
+    if (r.statusCode < 200 || r.statusCode >= 300) throw ApiErro(r.statusCode, _erro(r));
+  }
+
   static String _erro(http.Response r, {bool login = false}) {
     if (r.statusCode == 401 && !login) {
       if (_token != null) sessaoVencida.value = true;

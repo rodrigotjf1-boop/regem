@@ -1,4 +1,5 @@
 import { BadRequestException } from '@nestjs/common';
+import type { SituacaoDaPasta } from '../../common/motofrete';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -44,6 +45,12 @@ export interface EntregadorNoDespacho {
   nome: string;
   emRota: number;
   saiuEm: string | null;
+  /** O vínculo do cadastro. O MEI prestador aparece desligado no KDS: o pedido é oferecido a ele pelo Painel (409 se vier). */
+  vinculo: string | null;
+  /** Só do MEI: está disponível para pedido oferecido (`null` = não é MEI, ou o servidor da loja não falou com a nuvem). */
+  disponivel: boolean | null;
+  /** A pasta do motofrete (`null` = não li). */
+  pasta: SituacaoDaPasta | null;
 }
 
 /** O que aconteceu com o pedido do canal depois que o KDS entregou os cartões. */

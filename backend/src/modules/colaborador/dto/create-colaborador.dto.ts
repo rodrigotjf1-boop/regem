@@ -1,6 +1,7 @@
 import {
   ArrayUnique,
   IsArray,
+  IsBoolean,
   IsEmail,
   IsIn,
   IsOptional,
@@ -11,6 +12,7 @@ import {
   ValidateIf,
 } from 'class-validator';
 import { TIPOS_DE_ESCALA } from '../../../common/regras-escala';
+import { VINCULOS_DO_CADASTRO } from '../vinculo';
 
 export class CreateColaboradorDto {
   @IsString()
@@ -62,10 +64,16 @@ export class CreateColaboradorDto {
   funcaoIds?: string[];
 
   // `intermitente` (mig 582, frente 2 da contratação). `diarista` continua aceito aqui só para quem já é salvar o cadastro: o
-  // serviço recusa criar ou passar a diarista (`colaborador/vinculo.ts`).
+  // serviço recusa criar ou passar a diarista (`colaborador/vinculo.ts`). `mei` = o entregador prestador (mig 593).
   @IsOptional()
-  @IsIn(['clt', 'intermitente', 'horista', 'diarista', 'pj', 'autonomo'])
+  @IsIn(VINCULOS_DO_CADASTRO)
   vinculo?: string;
+
+  // A loja confirma que quem era empregado não trabalhou com carteira assinada nela nos últimos 18 meses (o 409
+  // `MEI_FOI_EMPREGADO`). Só `true` de verdade vale (V15), e a confirmação fica na auditoria.
+  @IsOptional()
+  @IsBoolean()
+  confirmaMei?: boolean;
 
   // Os mesmos tipos da escala. 6x1 e 5x1 ficam aceitos para o cadastro antigo salvar — a escala não os
   // gera a partir de 16/12/2026 (regras-escala, tipoValeNaData).
