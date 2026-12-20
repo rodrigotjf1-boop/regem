@@ -1002,6 +1002,8 @@ export default async function roteiroContratacaoAdmissoes({ nav, base, ok, foto,
     const { ctx, page, erros, S } = await abrir(375, '/contratacao', { espera: '#admissoes-titulo' });
     await chega(page.locator('main'), ['Fernanda Exemplo']);
     await page.locator('[role="group"][aria-label="Situação"] button', { hasText: 'Link vencido' }).click();
+    // A Joana já está na lista de antes do clique: quem espera só por ela confere a lista velha. Espera a Fernanda sair.
+    await page.locator('main').getByText('Fernanda Exemplo').first().waitFor({ state: 'detached', timeout: 6000 }).catch(() => null);
     let r = await chega(page.locator('main'), ['Joana Exemplo da Silva Albuquerque']);
     ok(r.ok && !r.t.includes('Fernanda Exemplo') && S.pedidos.some((x) => x.includes('situacao=vencido')), `filtros: "Link vencido" pede ao servidor e mostra só a Joana (${S.pedidos.filter((x) => x.includes('/admissoes?')).join(' | ')})`);
     await page.locator('[role="group"][aria-label="Situação"] button', { hasText: 'Todas' }).click();

@@ -22,6 +22,11 @@
 > inclusive — a loja que só atualiza pelo ícone não tem nada disto. O que entrou DEPOIS do `.exe` 1.30.21 vem marcado
 > "**depois do `.exe` 1.30.21**" e NÃO está nele; o marcado "depois do `.exe` 1.30.20" (ou 1.30.19) está no 1.30.21.
 
+- **Rastreio do cliente e Vagas: o ponto da loja que não serve (0,0 ou fora do mapa) vale como não configurado (20/12; sem
+  migration) — depois do `.exe` 1.30.21; vale na nuvem com o deploy do merge.** A loja com o endereço errado no mapa usa o da
+  empresa, e o mapa do rastreio e a distância do candidato deixam de apontar para o oceano. Os dois são da nuvem: na loja nada
+  muda, e o código vai no próximo `.zip` por ser do servidor. Sem `.exe`. Junto, sem efeito para a loja: a queda curta do banco
+  na confirmação das fichas vira aviso, e três testes que falhavam ao acaso.
 - **Senha provisória: a senha que o gestor define só serve para o primeiro acesso (20/12; mig 593) — depois do `.exe` 1.30.21;
   PEDE O `.zip` em toda loja com servidor.** Quem trabalha na loja entra pelo servidor dela: até a atualização, a senha definida
   pelo gestor continua valendo como senha comum ali, e a tela "Crie a sua senha" só aparece com o `.zip`. A migration roda na
