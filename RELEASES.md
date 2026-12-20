@@ -15,12 +15,12 @@
   mesmo PR do APK. A ponte do chat segue a mesma ideia pela linha do Electron (`linhaEmUso`), que o teste confere contra o
   `ponte-chat/package.json`.
 
-## Acumulado (NÃO empacotado) — próxima release (1.30.22)
+## Acumulado (NÃO empacotado) — próxima release (1.30.23)
 
-> O `.exe` 1.30.21 saiu em 17/12 da `origin/main` `0581562d` (seção abaixo, depois do #1766) e **nenhum `.zip` foi publicado
-> desde a 1.30.14**: tudo o que está aqui falta no `.zip`. No `.exe` 1.30.21 já está tudo o que está listado aqui até o #1766,
-> inclusive — a loja que só atualiza pelo ícone não tem nada disto. O que entrou DEPOIS do `.exe` 1.30.21 vem marcado
-> "**depois do `.exe` 1.30.21**" e NÃO está nele; o marcado "depois do `.exe` 1.30.20" (ou 1.30.19) está no 1.30.21.
+> O `.exe` 1.30.22 saiu em 20/12 da `origin/main` `2dfa01b19` (seção abaixo, depois do #1824) e **nenhum `.zip` foi
+> publicado desde a 1.30.14**: tudo o que está aqui falta no `.zip`. No `.exe` 1.30.22 já está TUDO o que está listado aqui,
+> inclusive o marcado "depois do `.exe` 1.30.21" — a loja que só atualiza pelo ícone não tem nada disto. O que entrar depois do
+> #1824 vai marcado "**depois do `.exe` 1.30.22**".
 
 - **KDS: a tela dividida em pares e ímpares, os códigos do teclado (5555) e o cabeçalho do delivery sem "Senha" (20/12; mig 599,
   nos dois lados) — depois do `.exe` 1.30.21; vale na nuvem com o deploy do merge; PEDE O `.zip` em toda loja com servidor.** As
@@ -1302,6 +1302,24 @@
   `mexer_no_pedido` (o horário como o Regem ofereceu); a sobra do menu e as opções sem sentido saem; a recusa do link vale
   pela conversa; o atendente sabe se o aviso "chegando" vai sair (`avisoDeChegada`). Vai no `.zip` (o agendar do robô também
   roda no servidor da loja; lá as tabelas do entregador não existem e o aviso fica `semAviso`). **Não pede `.exe` nem APK.**
+
+## Última release: `1.30.22` — gerada em 20/12/2026 da `origin/main` `2dfa01b19` (depois do #1824), **SÓ `.exe` COMPILADO**
+
+(`RegemEdgeSetup.exe`, 224.657.945 bytes, SHA-256 `86CF12A6E45511A8731EC481CF777668CAB72AFE25F80C5FE71FF347F39BF220`), pelo `build-release.ps1` (preflight OK: o código
+igual ao do GitHub; Node 24.24.0; Postgres 17.12; a ponte com o Electron da linha 45) e Inno 7 (598 s), numa worktree off a
+`origin/main` com a `backend\edge\bundle` ligada à do `C:\Regen` por junção; entregue ao dono em
+`Documentos\Regem - release 1.30.22 (20-12)` (`RegemEdgeSetup-1.30.22.exe`) com o `LEIA-ME.txt`; **sem `.zip`** e nada publicado
+no console. Pedido do dono de 20/12 ("ao final vamos criar um .exe para atualizar o servidor"), depois do KDS dividido (#1824). O
+corte combinado com as outras sessões: a da contratação não tinha nada pendente; a dos agentes mesclou o #1822 antes e segurou os
+merges até o pacote sair — os #1811, #1812 e #1815 (migs 595, 597 e 598, só nuvem) esperam o clique do dono e vão no próximo.
+**O que leva:** tudo o que entrou na `main` desde a 1.30.21 até o #1824 — as entradas "depois do `.exe` 1.30.21" do Acumulado
+acima (elas ficam lá porque o `.zip` não saiu): a contratação (frentes 1, 2, 3 e 5, e os textos do contrato v2), o ponto oficial
+pela Secullum e o turno da noite no dia da entrada, o PIN único por pessoa (quem repete não marca o ponto até o gerente trocar), a
+senha provisória, o desconto do iFood na NFC-e a partir de 01/01/2027, as travas e os avisos do Mister, a auditoria com uma
+corrente por escritor, e o KDS dividido com os códigos do teclado e o delivery sem "Senha". **Migrations que rodam na loja:** 582,
+586, 589, 593, 596 e 599 (as outras, da 579 à 594, são só da nuvem). As tabelas só da nuvem das frentes da contratação, do ponto
+oficial e do Mister estão no `SO_NUVEM` do `sync-daemon.mjs` — por isso o `.exe`. **Instalação na loja piloto:** a fazer, com a
+loja fechada.
 
 ## Última release: `1.30.21` — gerada em 17/12/2026 da `origin/main` `0581562d` (depois do #1766), **SÓ `.exe` COMPILADO**
 
