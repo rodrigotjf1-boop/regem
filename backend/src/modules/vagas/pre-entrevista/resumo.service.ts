@@ -4,6 +4,7 @@ import { Interval } from '@nestjs/schedule';
 import { sql } from 'drizzle-orm';
 import { DRIZZLE, DrizzleDB } from '../../../db/drizzle.module';
 import { ehServidorLocal } from '../../../common/modo';
+import { AVISO_DO_TEXTO_DE_FORA, comoDado, semMarcas, tirarMarcas } from '../../../common/texto-de-fora';
 import { IaEmpresaService } from '../../ia/ia-empresa.service';
 import { modeloDoAtendente } from '../../atendente/atendente.regras';
 import { paginaDaLinha } from '../vagas';
@@ -32,6 +33,7 @@ export const INSTRUCAO_DO_RESUMO = [
   'Use SÓ o que está nas respostas: não invente, não avalie, não recomende contratar ou não, não dê nota.',
   'NUNCA registre dado sensível, mesmo que apareça nas respostas: saúde, doença, deficiência, gravidez, filhos, religião, origem, raça, cor, sexo, estado civil, opinião política, sindicato, antecedentes ou número de documento.',
   'Na adaptação para a entrevista, diga só que a pessoa pediu uma adaptação e que está na ficha — sem o motivo.',
+  AVISO_DO_TEXTO_DE_FORA,
 ].join(' ');
 
 const TEXTO_DO_VALOR: Record<string, Record<string, string>> = {
@@ -49,17 +51,17 @@ export function respostasParaOResumo(c: any, nomesDasFuncoes: Record<string, str
   const pre = c.pre_respostas && typeof c.pre_respostas === 'object' ? c.pre_respostas : {};
   const funcoes = (c.funcoes ?? []).map((f: string) => nomesDasFuncoes[f] ?? f).join(', ');
   const linhasDoTexto = [
-    `Primeiro nome: ${primeiroNome(c.nome) || '(não disse)'}`,
+    `Primeiro nome: ${semMarcas(primeiroNome(c.nome), 40) || '(não disse)'}`,
     funcoes ? `Função: ${funcoes}` : null,
     v('experiencia') ? `Experiência: ${v('experiencia')}` : null,
-    pre.experiencia ? `O que contou da experiência: ${String(pre.experiencia).slice(0, 600)}` : null,
-    (c.dias ?? []).length ? `Dias: ${(c.dias ?? []).join(', ')}` : pre.dias ? `Dias: ${String(pre.dias).slice(0, 200)}` : null,
+    pre.experiencia ? `O que contou da experiência: ${comoDado('candidato', pre.experiencia, 600)}` : null,
+    (c.dias ?? []).length ? `Dias: ${(c.dias ?? []).join(', ')}` : pre.dias ? `Dias: ${comoDado('candidato', pre.dias, 200)}` : null,
     v('turno') ? `Turno: ${v('turno')}` : null,
     c.maior_de_18 === true ? '18 anos ou mais: sim' : c.maior_de_18 === false ? '18 anos ou mais: não' : null,
     v('tipo_vaga') ? `Tipo de vaga: ${v('tipo_vaga')}` : null,
     v('tempo_ate_loja') ? `Tempo até a loja: ${v('tempo_ate_loja')}` : null,
     c.conducoes === 0 ? 'Conduções: vai a pé ou de bicicleta' : c.conducoes ? `Conduções: ${c.conducoes === 1 ? '1' : '2 ou mais'}` : null,
-    pre.gasto ? `Gasto por dia com a condução: ${String(pre.gasto).slice(0, 100)}` : null,
+    pre.gasto ? `Gasto por dia com a condução: ${comoDado('candidato', pre.gasto, 100)}` : null,
     v('volta_noite') ? `Volta do turno: ${v('volta_noite')}` : null,
     v('ctps_digital') ? `Carteira de Trabalho Digital: ${v('ctps_digital')}` : null,
     c.conta_banco === true ? 'Conta em banco no nome: tem' : c.conta_banco === false ? 'Conta em banco no nome: não tem' : null,
@@ -146,7 +148,7 @@ export class PreEntrevistaResumoService {
         this.log.warn(`resumo da pré-entrevista cortado pelo teto (empresa ${String(c.tenant_id).slice(0, 8)}, ERR-593) — tenta de novo depois.`);
         return false;
       }
-      const resumo = String(r?.texto ?? '').trim().slice(0, 1200);
+      const resumo = tirarMarcas(String(r?.texto ?? '')).trim().slice(0, 1200);
       if (!resumo) return false;
       // Só grava se a ficha ainda está como estava (concluída e sem resumo): a pré-entrevista refeita no meio não ganha o
       // resumo da antiga.

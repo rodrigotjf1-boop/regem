@@ -139,6 +139,11 @@ descrever('contrato da admissão · envelope, papel, ZapSign e ajustes (Postgres
   const CPF_CARLA = cpfComDigitos('390533447');
   const CPF_BRUNO = cpfComDigitos('471288532');
   const CPF_DIEGO = cpfComDigitos('628401375');
+  const CPF_DO_ENTREGADOR: Record<string, string> = {
+    moto: cpfComDigitos('512340981'),
+    nulo: cpfComDigitos('512340982'),
+    bicicleta: cpfComDigitos('512340983'),
+  };
   const CNPJ = cnpjComDigitos('112223330001');
   const TEL_CARLA = '11987654321';
   const TEL_BRUNO = '11976543210';
@@ -183,8 +188,15 @@ descrever('contrato da admissão · envelope, papel, ZapSign e ajustes (Postgres
       '583_admissao.sql',
       '584_contrato.sql',
       '585_esocial.sql',
+      // O veículo do cadastro do entregador (mig 594: os 30% de quem entrega de moto, no contrato) e o que ela altera.
+      '589_turno_oferecido.sql',
+      '590_convocacao.sql',
+      '591_conta_do_dia.sql',
     ])
       await aplicar(arq);
+    if (!(await q(`select to_regclass('entregador_perfil_pagamento') is not null as tem`))[0].tem)
+      for (const arq of ['202_entregador_pagamento.sql', '205_entregador_perfil_pagamento.sql', '207_entregador_fechamento_periodo.sql']) await aplicar(arq);
+    await aplicar('594_entregador_motofrete.sql');
 
     // A ZapSign falsa.
     servidor = http.createServer((req, res) => {
@@ -370,6 +382,7 @@ descrever('contrato da admissão · envelope, papel, ZapSign e ajustes (Postgres
         'pre_entrevista',
         'cardapio_config',
         'contratacao_ajuste',
+        'entregador_cadastro',
         'fiscal_config',
         'colaborador',
         'funcao',
@@ -446,7 +459,8 @@ descrever('contrato da admissão · envelope, papel, ZapSign e ajustes (Postgres
     expect(e.conteudo.empregadora.cnpj.replace(/\D/g, '')).toBe(CNPJ);
     expect(e.conteudo.assinaturas.loja).toBe('Rafael Mota, pela Burger da Praça Alimentos Ltda');
     expect(e.conteudo_sha256).toBe(sha256DoConteudo(e.conteudo));
-    expect(e.versao_texto).toBe('intermitente-v1+vt-v1');
+    expect(e.versao_texto).toBe('intermitente-v2+vt-v2');
+    expect(e.conteudo.documentos.every((x: any) => /li est[ea] .* concordo com todos os termos/.test(x.aceite))).toBe(true);
     expect(e.assinante_loja_id).toBe(presidente);
     // Dado sensível nunca na resposta, no histórico nem na auditoria (V-LGPD).
     const fora = JSON.stringify([r, await svc.daAdmissao(usuario(), lojaA, admCarla), await eventos(admCarla), auditoria]);
@@ -605,7 +619,7 @@ descrever('contrato da admissão · envelope, papel, ZapSign e ajustes (Postgres
     expect(enviados).toHaveLength(1);
     expect(enviados[0].para).toBe(`55${TEL_BRUNO}`);
     expect(enviados[0].texto).toMatch(
-      /^Bruno, seu contrato com a Burger da Praça está pronto para assinar: o contrato, a declaração do vale-transporte e a ciência das regras da loja\. Assine até \d{2}\/\d{2}\.\nhttps:\/\/app\.zapsign\.com\.br\//,
+      /^Bruno, seu contrato com a Burger da Praça está pronto para assinar: o contrato, a declaração do vale-transporte e o regulamento interno da loja\. Assine até \d{2}\/\d{2}\.\nLeia tudo antes: assinar é declarar que leu, entendeu e concorda com todos os termos\. Se tiver dúvida, fale com a loja antes de assinar\.\nhttps:\/\/app\.zapsign\.com\.br\//,
     );
     expect(enviados[0].texto).not.toContain(CPF_BRUNO);
     expect(e.provas.envioAoTrabalhador).toBe('enviado');
@@ -681,7 +695,7 @@ descrever('contrato da admissão · envelope, papel, ZapSign e ajustes (Postgres
     await vencerConsulta(envDiego);
     await svc.rodarConsultas(T);
     expect(enviados.map((x) => x.texto)).toEqual([
-      expect.stringMatching(/^Diego, falta assinar o seu contrato com a Burger da Praça\. O link vale até \d{2}\/\d{2}\.\nhttps:\/\/app\.zapsign\.com\.br\//),
+      expect.stringMatching(/^Diego, falta assinar o seu contrato com a Burger da Praça\. O link vale até \d{2}\/\d{2}\.\nLeia tudo antes: .*concorda com todos os termos\..*\nhttps:\/\/app\.zapsign\.com\.br\//),
     ]);
     expect((await envelope(envDiego)).lembrete_em).not.toBe(null);
     await vencerConsulta(envDiego);
@@ -790,6 +804,33 @@ descrever('contrato da admissão · envelope, papel, ZapSign e ajustes (Postgres
     const c = await svc.cancelar(usuario(), lojaA, admBruno, e0.id);
     expect(c.envelope.situacao).toBe('cancelado');
     expect((await svc.montar(usuario(), lojaA, admBruno, { tipo: 'termo_imagem' })).repetido).toBe(false);
+  });
+
+  it('o entregador: de moto (ou sem o veículo informado) o contrato traz os 30%; de bicicleta, não', async () => {
+    const entregador = async (veiculo: string | null) => {
+      const [{ id: colab }] = await q(
+        `insert into colaborador (tenant_id, nome, unidade_id, telefone) values ($1, 'Igor Reis', $2, '11922221111') returning id`,
+        [T, lojaA],
+      );
+      await q(
+        `insert into colaborador_dados_pessoais (colaborador_id, tenant_id, cpf, sexo, nome_civil, end_logradouro, end_numero, end_bairro,
+                                                 end_cidade, end_uf, end_cep)
+         values ($1, $2, $3, 'M', 'Igor Reis', 'Rua das Flores', '121', 'Jardim', 'Campinas', 'SP', '13020000')`,
+        [colab, T, CPF_DO_ENTREGADOR[veiculo ?? 'nulo']],
+      );
+      if (veiculo) await q(`insert into entregador_cadastro (tenant_id, colaborador_id, veiculo) values ($1, $2, $3)`, [T, colab, veiculo]);
+      const [{ id: adm }] = await q(
+        `insert into admissao (tenant_id, unidade_id, colaborador_id, vinculo, funcao_nome, hora_dia_centavos, hora_noite_centavos,
+                               vt_quer, termo_imagem_pedido, dados_recebidos_em)
+         values ($1, $2, $3, 'intermitente', 'Entregador', 1250, 1500, false, false, now()) returning id`,
+        [T, lojaA, colab],
+      );
+      const r = await svc.montar(usuario(), lojaA, adm, { tipo: 'admissao' });
+      return JSON.stringify((await envelope(r.envelope.id)).conteudo.documentos[0]);
+    };
+    expect(await entregador('moto')).toContain('mais 30% sobre o valor das horas');
+    expect(await entregador(null)).toContain('mais 30% sobre o valor das horas');
+    expect(await entregador('bicicleta')).not.toContain('Periculosidade');
   });
 
   it('encerrar a admissão: o documento na ZapSign fecha depois do commit; a falha fica gravada e a rotina fecha depois; o rascunho não chama', async () => {

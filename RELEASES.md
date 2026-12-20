@@ -28,6 +28,14 @@
   (`kds_cor_config.codigos`) roda na atualização; a tabela já sincroniza nos dois sentidos, então o código trocado no app chega à
   loja. Junto: o Enter da senha com um botão em foco (ERR-1845) e a primeira configuração de "Como o KDS abre" com uma opção só
   (ERR-1846). Sem `.exe` (não toca `edge/` nem o sincronismo).
+- **As respostas de conferência do WhatsApp, do Instagram e do Messenger saem como texto puro, e a mensagem que chega pela conexão
+  por QR vale até 4.096 letras (20/12; sem migration) — depois do `.exe` 1.30.21; vale na nuvem com o deploy do merge.** O limite é
+  o mesmo da API oficial. A conferência da entrada do cliente no cardápio também ficou mais rígida. Tudo roda na nuvem; o código
+  vai no próximo `.zip` por ser do servidor. Sem `.exe`.
+- **O texto de fora entra na IA sempre como dado, entre marcas que quem escreveu não fecha (AG4, 20/12; sem migration) — depois
+  do `.exe` 1.30.21; vale na nuvem com o deploy do merge.** Sugestão de resposta da Central, marcações do Instagram, resumo da
+  pré-entrevista, legenda da foto do cliente e o nome do perfil no atendente. Tudo isso roda na nuvem: na loja nada muda, e o
+  código vai no próximo `.zip` por ser do servidor. Sem `.exe`.
 - **Rastreio do cliente e Vagas: o ponto da loja que não serve (0,0 ou fora do mapa) vale como não configurado (20/12; sem
   migration) — depois do `.exe` 1.30.21; vale na nuvem com o deploy do merge.** A loja com o endereço errado no mapa usa o da
   empresa, e o mapa do rastreio e a distância do candidato deixam de apontar para o oceano. Os dois são da nuvem: na loja nada
@@ -129,6 +137,9 @@
   `admissao_documento`, `admissao_evento`, `contrato_envelope` e as `esocial_*`) são `@cloud-only` e entram no `SO_NUVEM` do
   `backend/edge/sync-daemon.mjs` (V21 — por isso o `.exe`); os módulos `AdmissaoModule`, `ContratoModule` e `EsocialModule`
   ficam fora do servidor da loja (`edge-manifest.ts`). Sem efeito na loja até o presidente ligar o módulo.
+- **Contratação: os textos do contrato, versão 2 (20/12; sem migration) — NÃO pede `.zip`, `.exe` nem APK.** O contrato
+  mais completo, o regulamento interno no mesmo envelope e o aviso de aceite em cada documento. O contrato se monta e se
+  imprime só na nuvem; vale com o deploy do merge. Envelope já montado guarda o texto dele (em 20/12 não havia nenhum).
 - **Contratação, frente 5: o entregador intermitente e o MEI prestador (20/12; mig 596 nos dois lados e mig 594 só nuvem) —
   depois do `.exe` 1.30.21; vale na nuvem com o deploy do merge; PEDE `.zip` + `.exe` e o `.aab` novo do entregador.** A 596 põe
   o valor `mei` no vínculo (desce à loja); como o intermitente, o MEI só é gravado com todos os servidores de loja da empresa na
@@ -137,8 +148,8 @@
   o `.exe`). No servidor da loja mudam a Escala, o ponto (o MEI fica fora dos dois) e o despacho (o pedido é oferecido ao MEI pela
   nuvem; sem internet, a tela diz). **No app do entregador:** "Disponível para pedidos", o pedido oferecido com "Aceitar" e
   "Recusar", e o substituto (versão 0.1.0+24). O app antigo continua funcionando para quem não é MEI; o MEI precisa do novo. Na
-  "Segurança dos dados" da Play entra o nome de quem o MEI indica. Sem efeito em loja nenhuma até alguém ser cadastrado como MEI ou
-  intermitente. **Vale já no deploy, para todos:** o relatório por entregador sai em ordem alfabética, com "Dias com entrega", e o
+  "Segurança dos dados" da Play entra o nome de quem o MEI indica. Sem efeito até alguém ser cadastrado como MEI ou intermitente,
+  menos o km: no app novo ele é medido também para o entregador CLT e o horista. **Vale já no deploy, para todos:** o relatório por entregador sai em ordem alfabética, com "Dias com entrega", e o
   perfil de pagamento só se grava para pessoa da própria empresa (ERR-1837).
 - **Contratação, frente 3: o turno oferecido aos intermitentes e a convocação (19/12; mig 589 nos dois lados e mig 590 só
   nuvem) — depois do `.exe` 1.30.21; vale na nuvem com o deploy do merge; PEDE `.zip` + `.exe`.** A 589 cria a

@@ -35,13 +35,13 @@ const LIMITE_DAS_REGRAS = 20_000;
 function regrasNormalizadas(v: unknown): string | null {
   if (v === null) return null;
   if (typeof v !== 'string') {
-    throw new BadRequestException({ message: 'O texto das regras da loja tem de ser um texto.', code: 'CONTRATACAO_REGRAS_INVALIDAS' });
+    throw new BadRequestException({ message: 'O regulamento interno tem de ser um texto.', code: 'CONTRATACAO_REGRAS_INVALIDAS' });
   }
   const t = v.replace(/\r\n?/g, '\n').trim();
   if (!t) return null;
   if (t.length > LIMITE_DAS_REGRAS) {
     throw new BadRequestException({
-      message: `O texto das regras passa de ${LIMITE_DAS_REGRAS.toLocaleString('pt-BR')} letras. Encurte e salve de novo.`,
+      message: `O regulamento interno passa de ${LIMITE_DAS_REGRAS.toLocaleString('pt-BR')} letras. Encurte e salve de novo.`,
       code: 'CONTRATACAO_REGRAS_GRANDES',
     });
   }

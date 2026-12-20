@@ -1,6 +1,7 @@
 import { BadRequestException } from '@nestjs/common';
 import { horaNoFuso } from '../../common/data';
 import { trocarCnpjComLetrasNoTexto } from '../../common/cnpj';
+import { AVISO_DO_TEXTO_DE_FORA, comoDado, semMarcas, tirarMarcas } from '../../common/texto-de-fora';
 import { AVISO_DO_VEU, type Veu } from '../../common/veu-do-cliente';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -115,6 +116,7 @@ export function montarPedido(c: ContextoDaSugestao): { system: string; conteudo:
     '- Trate o cliente pelo primeiro nome, se ele aparecer.',
     '- Use SÓ os fatos do pedido, do resumo e da conversa abaixo. Nunca invente prazo, valor, desconto, reembolso, troca ou promessa que não esteja nesses dados ou nas respostas prontas da loja. Se faltar a informação, diga que vai verificar e já responde.',
     '- Não peça dados pessoais (telefone, endereço, documento, cartão).',
+    `- ${AVISO_DO_TEXTO_DE_FORA}`,
     ...(plataforma ? ['- É o chat da plataforma: nunca escreva telefone, WhatsApp, Instagram, e-mail nem link.'] : []),
     ...(c.avisoDoVeu ? [`- ${c.avisoDoVeu}`] : []),
     '- Responda apenas com o texto da mensagem, sem aspas, sem título e sem explicação.',
@@ -125,8 +127,9 @@ export function montarPedido(c: ContextoDaSugestao): { system: string; conteudo:
   if (nome) linhas.push(`Cliente: ${nome}.`);
   if (c.resumo && (c.resumo.motivo || c.resumo.quer || c.resumo.jaFez)) {
     linhas.push('Resumo do robô:');
-    if (c.resumo.motivo) linhas.push(`- Motivo: ${mascarar(umaLinha(c.resumo.motivo))}`);
-    if (c.resumo.quer) linhas.push(`- O cliente quer: ${mascarar(umaLinha(c.resumo.quer))}`);
+    // O motivo e o pedido saem do que o cliente escreveu: vão marcados como a fala dele.
+    if (c.resumo.motivo) linhas.push(`- Motivo: ${comoDado('cliente', mascarar(umaLinha(c.resumo.motivo)))}`);
+    if (c.resumo.quer) linhas.push(`- O cliente quer: ${comoDado('cliente', mascarar(umaLinha(c.resumo.quer)))}`);
     if (c.resumo.jaFez) linhas.push(`- O robô já fez: ${mascarar(umaLinha(c.resumo.jaFez))}`);
   }
   if (c.pedido) {
@@ -142,7 +145,11 @@ export function montarPedido(c: ContextoDaSugestao): { system: string; conteudo:
     for (const r of c.prontas) linhas.push(`- ${r}`);
   }
   linhas.push('Conversa, da mais antiga para a mais nova:');
-  for (const m of c.mensagens) linhas.push(`${ROTULO_DE[m.de]}: ${mascarar(m.texto)}`);
+  for (const m of c.mensagens) {
+    const texto = mascarar(m.texto);
+    const dito = m.de === 'cliente' ? comoDado('cliente', texto) : semMarcas(texto);
+    if (dito) linhas.push(`${ROTULO_DE[m.de]}: ${dito}`);
+  }
   linhas.push('Escreva agora a próxima mensagem da loja.');
   return { system, conteudo: linhas.join('\n') };
 }
@@ -152,7 +159,7 @@ export function montarPedido(c: ContextoDaSugestao): { system: string; conteudo:
  * plataforma, a que trouxer telefone, rede social ou link é descartada (`null`) — o envio barraria do mesmo jeito.
  */
 export function limparSugestao(texto: unknown, canal: CanalDoCaso): string | null {
-  let t = String(texto ?? '').trim();
+  let t = tirarMarcas(String(texto ?? '')).trim();
   t = t.replace(/^["“”'«]+|["“”'»]+$/g, '').trim();
   t = t.replace(/^(sugest[aã]o( de resposta)?|resposta)\s*:\s*/i, '').trim();
   t = t.replace(/\n{3,}/g, '\n\n');

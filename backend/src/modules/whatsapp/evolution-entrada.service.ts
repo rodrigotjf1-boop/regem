@@ -52,8 +52,16 @@ const VOLTAR = PEDE_VOLTA;
 const soDigitos = (v: unknown) => String(v ?? '').split('@')[0].split(':')[0].replace(/\D/g, '');
 const mascarar = (t: string) => (t.length > 4 ? `***${t.slice(-4)}` : '***');
 
+/** O maior texto que o robô lê: o limite da API oficial. Pela conexão por QR o WhatsApp deixa passar até 65 mil letras. */
+export const TEXTO_DA_MENSAGEM_MAX = 4096;
+
 /** O que a mensagem da Evolution é, para o robô: tipo, texto (legenda, voto da enquete, opção tocada) e a opção. */
 export function lerMensagemEvolution(data: any): { tipo: string; texto: string; opcaoId: string | null; arquivoNome?: string | null } {
+  const lida = conteudoDaEvolution(data);
+  return lida.texto.length > TEXTO_DA_MENSAGEM_MAX ? { ...lida, texto: lida.texto.slice(0, TEXTO_DA_MENSAGEM_MAX) } : lida;
+}
+
+function conteudoDaEvolution(data: any): { tipo: string; texto: string; opcaoId: string | null; arquivoNome?: string | null } {
   // O documento com legenda vem embrulhado (`documentWithCaptionMessage`): lê o de dentro.
   const m = data?.message?.documentWithCaptionMessage?.message ?? data?.message ?? {};
   const voto = m?.pollUpdateMessage?.vote?.selectedOptions ?? data?.pollUpdates?.[0]?.vote?.selectedOptions;

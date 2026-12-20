@@ -6,8 +6,10 @@ import type { ConteudoDoEnvelope } from './montar-envelope';
 
 // O PDF DO ENVELOPE (frente 2 da contratação, mig 584): o que se imprime para assinar no papel e o que vai à ZapSign. Sai SÓ
 // do conteúdo gravado no envelope (os documentos já montados), então imprimir de novo dá o mesmo texto. Cada documento numa
-// página nova, com as linhas de assinatura das duas partes; o rodapé leva o número do envelope, as versões dos textos e o
-// começo do resumo do conteúdo (sha256) — quem confere acha o envelope e vê que o texto é o guardado.
+// página nova, com o aviso de aceite (a versão 2 dos textos) logo acima das linhas de assinatura das duas partes — o aviso, as
+// assinaturas e a última cláusula ficam na mesma página; no papel, cada página tem o lugar das rubricas. O rodapé leva o número
+// do envelope, as versões dos textos e o começo do resumo do conteúdo (sha256) — quem confere acha o envelope e vê que o texto
+// é o guardado.
 
 const OURO = '#E2A340';
 const TINTA = '#0F2230';
@@ -62,7 +64,20 @@ export function gerarPdfDoEnvelope(d: DadosDoPdf): Promise<Buffer> {
       doc.font('Helvetica').fontSize(10.5).fillColor(TINTA).text(x.abertura, { width: W, align: 'justify', lineGap: 2 });
       doc.moveDown(0.6);
     }
-    for (const cl of x.clausulas) {
+    // O fecho: o aviso de aceite, o local e a data e as assinaturas. Ele nunca se parte, e nunca fica sozinho numa página: sem
+    // lugar para os dois, a última cláusula vai junto com ele (assinatura em folha solta não diz o que foi assinado).
+    const interno = W - 24;
+    const alturaDoAceite = x.aceite
+      ? 34 + doc.font('Helvetica').fontSize(10.5).heightOfString(x.aceite, { width: interno, lineGap: 2 })
+      : 0;
+    const fimDaPagina = doc.page.height - doc.page.margins.bottom;
+    const fecho = 130 + alturaDoAceite;
+    for (const [n, cl] of x.clausulas.entries()) {
+      if (n > 0 && n === x.clausulas.length - 1) {
+        const inteira = cl.titulo ? `${cl.titulo}. ${cl.texto}` : cl.texto;
+        const altura = doc.font('Helvetica-Bold').fontSize(10.5).heightOfString(inteira, { width: W, lineGap: 2 }) + 8;
+        if (doc.y + altura > fimDaPagina - fecho && doc.page.margins.top + altura <= fimDaPagina - fecho) doc.addPage();
+      }
       if (cl.titulo) {
         doc.font('Helvetica-Bold').fontSize(10.5).fillColor(TINTA).text(`${cl.titulo}. `, { continued: true, width: W, lineGap: 2 });
         doc.font('Helvetica').text(cl.texto, { width: W, align: 'justify', lineGap: 2 });
@@ -71,8 +86,17 @@ export function gerarPdfDoEnvelope(d: DadosDoPdf): Promise<Buffer> {
       }
       doc.moveDown(0.45);
     }
-    // As assinaturas: a pessoa e quem assina pela loja (no termo também — o protótipo traz as duas).
-    if (doc.y > doc.page.height - doc.page.margins.bottom - 130) doc.addPage();
+    // O aviso de aceite e as assinaturas: a pessoa e quem assina pela loja (no termo também — o protótipo traz as duas).
+    if (doc.y > fimDaPagina - fecho) doc.addPage();
+    if (x.aceite) {
+      doc.moveDown(0.4);
+      const topo = doc.y;
+      doc.rect(L, topo, W, alturaDoAceite).fillAndStroke('#FBF4E7', OURO);
+      doc.fillColor(TINTA).font('Helvetica-Bold').fontSize(10.5).text('Declaração de leitura e aceite', L + 12, topo + 9, { width: interno });
+      doc.font('Helvetica').fontSize(10.5).fillColor(TINTA).text(x.aceite, L + 12, topo + 24, { width: interno, lineGap: 2 });
+      doc.x = L;
+      doc.y = topo + alturaDoAceite;
+    }
     doc.moveDown(1.2);
     if (d.modo === 'papel') {
       doc.font('Helvetica').fontSize(10).fillColor(TINTA).text('Local e data: ______________________________, ____/____/________', { width: W });
@@ -96,6 +120,9 @@ export function gerarPdfDoEnvelope(d: DadosDoPdf): Promise<Buffer> {
     const yRodape = doc.page.height - doc.page.margins.bottom + 22;
     const antes = doc.page.margins.bottom;
     doc.page.margins.bottom = 0; // escrever no rodapé sem abrir página nova
+    if (d.modo === 'papel') {
+      doc.font('Helvetica').fontSize(8).fillColor(CINZA).text('Rubricas: ______________   ______________', L, yRodape - 14, { width: W, align: 'right', lineBreak: false });
+    }
     doc
       .font('Helvetica')
       .fontSize(7.5)
