@@ -36,7 +36,7 @@ import { ClienteService } from '../cliente/cliente.service';
 import { PedidoTravaService, pedidoSemTravaSql } from '../pedido-trava/pedido-trava.service';
 import { CODIGO_PEDIDO_EM_ALTERACAO } from '../pedido-trava/pedido-trava';
 import { geocode, montarEndereco } from '../../common/geocode';
-import { pontoDaLoja } from '../../common/ponto-da-loja';
+import { coordenadaDoCadastro, pontoDaLoja } from '../../common/ponto-da-loja';
 import { calcularCobranca } from './cobranca';
 import { hojeISO } from '../../common/data';
 import { sqlUnidade } from '../../common/filtro-unidade';
@@ -50,7 +50,7 @@ import {
   modoEntrega,
   nomeDoCanal,
 } from './modo-entrega';
-import { centroDaLoja, consultarAoVivo, coordenadaDoCadastro } from '../delivery/entregadores-ao-vivo';
+import { centroDaLoja, consultarAoVivo } from '../delivery/entregadores-ao-vivo';
 import { consultarFila } from '../delivery/fila-entregadores';
 import { PREFIXO_DA_RESPOSTA } from '../whatsapp/resposta-ao-sem-contato';
 import { posicaoDaPlataforma } from './posicao-da-plataforma';

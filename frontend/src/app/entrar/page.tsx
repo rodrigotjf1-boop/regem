@@ -5,6 +5,7 @@ import { useRouter } from 'next/navigation';
 import Link from 'next/link';
 import {
   api,
+  ApiError,
   estabelecerSessao,
   getToken,
   getCategoria,
@@ -14,6 +15,7 @@ import {
   type Workspace,
 } from '@/lib/api';
 import { voltaAutorizacao, quemEsperaAutorizacao } from '@/lib/volta-autorizacao';
+import { CriarSenha } from '@/components/entrada/criar-senha';
 
 // Aviso do topo do login: a autorização de aplicativo que espera este login (trilha C, C1b —
 // tem prioridade: é o que a pessoa veio fazer) ou a sessão que expirou.
@@ -207,6 +209,9 @@ export default function LoginPage() {
   const [emailErr, setEmailErr] = useState(false);
   const [erro, setErro] = useState('');
   const [loading, setLoading] = useState(false);
+  // O primeiro acesso com a senha provisória (mig 593): o servidor conferiu a provisória e pediu a senha nova.
+  const [criandoSenha, setCriandoSenha] = useState(false);
+  const [erroDaNova, setErroDaNova] = useState('');
   const [pi, setPi] = useState(0);
   const [fade, setFade] = useState(false);
   const [expirada, setExpirada] = useState(false);
@@ -327,18 +332,39 @@ export default function LoginPage() {
     const ok = v.includes('@') ? /.+@.+\..+/.test(v) : /^[A-Za-z0-9._-]{3,32}$/.test(v);
     setEmailErr(!ok);
     if (!ok) return;
+    await entrar();
+  }
+
+  function voltarDaNovaSenha(motivo = '') {
+    setCriandoSenha(false);
+    setErroDaNova('');
+    setSenha('');
+    setErro(motivo);
+  }
+
+  async function entrar(novaSenha?: string) {
     setErro('');
+    setErroDaNova('');
     setLoading(true);
     try {
       // Com workspace aberto, o apelido é procurado só nesta empresa — é o que
       // permite um "joao" em cada loja sem colidir.
-      const r = await api.login(email, senha, ws?.tenantId);
+      const r = await api.login(email, senha, ws?.tenantId, novaSenha);
       await estabelecerSessao(r.access_token, lembrar);
       // Landing por perfil (só gestor tem dashboard). replace: não volta ao login.
       // Quem veio autorizar um aplicativo (o Liame) volta para a autorização.
       router.replace(voltaAutorizacao() ?? rotaInicial(getCategoria()));
     } catch (err) {
-      setErro(err instanceof Error ? err.message : 'Usuário ou senha incorretos.');
+      const motivo = err instanceof Error ? err.message : 'Usuário ou senha incorretos.';
+      const code = err instanceof ApiError ? err.code : undefined;
+      const status = err instanceof ApiError ? err.status : 0;
+      if (code === 'SENHA_PROVISORIA') setCriandoSenha(true);
+      // Com a senha nova em mãos: recusa DELA (400) ou falha de passagem fica no passo; a provisória que deixou de valer (já
+      // trocada, travada, acesso bloqueado) volta para a entrada com o motivo.
+      else if (novaSenha && (status === 400 || status === 0 || status === 429 || status >= 500)) setErroDaNova(motivo);
+      // 401 aqui: a provisória conferia há pouco e não confere mais — quase sempre a senha nova foi criada e a resposta se perdeu.
+      else if (novaSenha) voltarDaNovaSenha(status === 401 ? 'A senha provisória não vale mais. Se você já criou a sua, entre com ela.' : motivo);
+      else setErro(status === 401 && motivo === 'Credenciais inválidas' ? 'Usuário ou senha incorretos. Tente novamente.' : motivo);
     } finally {
       setLoading(false);
     }
@@ -407,7 +433,7 @@ export default function LoginPage() {
             </div>
             <div className="lock-glass" />
           </div>
-          <div className="lock-card" role="dialog" aria-modal="true" aria-label="Entrar no Regem">
+          <div className="lock-card" role="dialog" aria-modal="true" aria-label={criandoSenha ? 'Criar a sua senha' : 'Entrar no Regem'}>
             <div className="lock-logo">
               {ws?.logo ? (
                 // eslint-disable-next-line @next/next/no-img-element
@@ -420,13 +446,13 @@ export default function LoginPage() {
             {/* Com uma única unidade, mostra o nome fixo aqui. Com mais de uma, o nome
                 não aparece — a escolha é feita no seletor abaixo (evita redundância). */}
             {unidades.length <= 1 && ws?.unidadeNome && <span className="lock-uni">{ws.unidadeNome}</span>}
-            <p className="lock-welcome">Seja bem-vindo 👋 entre com o seu acesso</p>
+            {!criandoSenha && <p className="lock-welcome">Seja bem-vindo 👋 entre com o seu acesso</p>}
 
             <AvisoDeEntrada autorizando={autorizando} expirada={expirada} />
 
             {/* Escolha da unidade — listview que só aparece quando a rede tem mais de
                 uma. Fechado por padrão: clica pra abrir a lista das unidades. */}
-            {unidades.length > 1 && (
+            {!criandoSenha && unidades.length > 1 && (
               <div className="lock-unidades">
                 <span className="lock-uni-lab">Em qual unidade este computador está?</span>
                 <div className="lock-uni-select">
@@ -465,6 +491,14 @@ export default function LoginPage() {
               </div>
             )}
 
+            {criandoSenha ? (
+              <CriarSenha
+                enviando={loading}
+                erro={erroDaNova}
+                onCriar={(nova) => void entrar(nova)}
+                onVoltar={() => voltarDaNovaSenha()}
+              />
+            ) : (
             <form onSubmit={onSubmit} noValidate>
               <div className={`field${emailErr ? ' err' : ''}`}>
                 <label htmlFor="email">Usuário</label>
@@ -528,6 +562,7 @@ export default function LoginPage() {
                 </button>
               )}
             </form>
+            )}
           </div>
         </div>
       </div>

@@ -145,6 +145,8 @@ export const colaborador = pgTable('colaborador', {
   // sem precisar de e-mail. O e-mail segue valendo para quem já usa.
   usuario: text('usuario'),
   senhaHash: text('senha_hash'),
+  // Igual a `senhaHash` enquanto a senha é provisória (mig 593, `common/senha-provisoria.ts`). Segredo: nunca sai da API.
+  senhaProvisoriaHash: text('senha_provisoria_hash'),
   status: text('status').notNull().default('ativo'), // ativo | bloqueado
   perfilAcessoId: uuid('perfil_acesso_id'), // perfil de acesso (RBAC configurável)
   appHabilitado: boolean('app_habilitado').notNull().default(false), // libera o PIN do app do colaborador

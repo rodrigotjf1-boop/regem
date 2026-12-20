@@ -182,13 +182,22 @@ export function buildSecoes({
           label: 'Usuário de acesso (apelido, sem espaço)',
           type: 'text',
           required: true,
+          // Na edição, só de quem já tem: a pessoa que veio do "Contratar" nasce sem usuário, e exigir aqui barrava a edição de
+          // qualquer outro campo dela (ERR-1835). Quem recebe senha sem ter usuário nem e-mail, o servidor recusa.
+          requiredFromRow: (c) => !!c.usuario,
           placeholder: 'ex.: maria.balcao',
         },
         {
           name: 'senha',
-          label: 'Senha de acesso (mín. 6)',
+          label: 'Senha provisória (mín. 6)',
           type: 'password',
           placeholder: '••••••',
+          ajuda: [
+            {
+              texto:
+                'Vale só para o primeiro acesso: o Regem pede que a pessoa crie a senha dela. Uma senha simples, como 123456, só para quem não é da gestão; para gerente e supervisão, gere um código em Pessoas › Gerenciamento de ponto › Acesso & senha.',
+            },
+          ],
         },
         // E-mail é só CONTATO — quem entra é o usuário acima. Continua servindo
         // para login de quem já usava, mas nunca é obrigatório.

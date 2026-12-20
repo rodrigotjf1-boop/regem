@@ -17,6 +17,12 @@ export class LoginDto {
   @MinLength(1)
   senha!: string;
 
+  // O primeiro acesso com a senha provisória (mig 593): a senha que a pessoa está criando, na mesma chamada que confere a
+  // provisória. Sem ela, quem tem senha provisória recebe 403 `SENHA_PROVISORIA` e nenhuma sessão é aberta.
+  @IsOptional()
+  @IsString()
+  novaSenha?: string;
+
   // Escopo do workspace: com ele o usuário é procurado só nesta empresa — é o
   // que permite um "joao" em cada loja sem colidir.
   @IsOptional()

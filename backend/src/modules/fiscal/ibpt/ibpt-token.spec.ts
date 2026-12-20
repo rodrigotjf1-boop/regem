@@ -89,11 +89,12 @@ descrever('token do IBPT do lojista (Postgres com todas as migrations)', () => {
     (await q(`select v.*, (select count(*) from ibpt_aliquota a where a.versao_id = v.id)::int as n
                 from ibpt_versao v where tenant_id = $1 order by vigencia_inicio`, [tenant])).rows;
 
-  // O disparo depois de salvar o token corre em segundo plano: espera ele terminar.
+  // O disparo depois de salvar o token corre em segundo plano: espera ele TERMINAR. "Ninguém trabalhando" também é verdade
+  // antes de ele começar — e a sonda do salvar já deixa a tabela própria com uma linha. Pronta = cobre os NCMs da loja.
   async function esperarTabelaPropria(tenant: string) {
     for (let i = 0; i < 100; i++) {
       const s: any = await svc.situacaoDaLoja(tenant, null);
-      if (s.emUso === 'propria' && (svc as any).atualizandoPropria.size === 0) return s;
+      if (s.emUso === 'propria' && s.ncmsSemPropria === 0 && (svc as any).atualizandoPropria.size === 0) return s;
       await new Promise((ok) => setTimeout(ok, 100));
     }
     throw new Error('a tabela própria não ficou pronta');

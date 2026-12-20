@@ -1,6 +1,6 @@
 import { AppError } from './app-error';
 import { ErrorCodes } from './error-codes';
-import { mapPgError, pgRetryable } from './pg-error';
+import { ehQuedaDoBanco, mapPgError, pgRetryable } from './pg-error';
 import { TelemetriaExceptionFilter } from '../telemetria-exception.filter';
 import { NotFoundException } from '@nestjs/common';
 
@@ -43,6 +43,16 @@ describe('mapPgError', () => {
     expect(e.code).toBe(ErrorCodes.DATABASE_UNAVAILABLE);
     expect(e.retryable).toBe(true);
     expect(e.message).toBe('Banco de dados temporariamente indisponível.'); // não vaza o texto do pg
+  });
+
+  it('queda do banco: pela rede, pelo reinício, pela frase do pg e pela causa; erro de consulta e nome que não existe não são', () => {
+    for (const code of ['EAI_AGAIN', 'ECONNRESET', 'EPIPE', 'ECONNREFUSED', 'ETIMEDOUT', '57P01', '57P02', '57P03', '08006'])
+      expect([code, ehQuedaDoBanco(Object.assign(new Error('x'), { code }))]).toEqual([code, true]);
+    expect(ehQuedaDoBanco(new Error('Connection terminated unexpectedly'))).toBe(true);
+    expect(ehQuedaDoBanco(new Error('timeout exceeded when trying to connect'))).toBe(true);
+    expect(ehQuedaDoBanco(Object.assign(new Error('a consulta falhou'), { cause: { code: 'ECONNRESET' } }))).toBe(true);
+    for (const e of [Object.assign(new Error('x'), { code: '42703' }), Object.assign(new Error('x'), { code: 'ENOTFOUND' }), new Error('qualquer'), null, undefined])
+      expect(ehQuedaDoBanco(e)).toBe(false);
   });
 
   it('código desconhecido e erro não-pg → null (vira 500 mascarado no filtro)', () => {

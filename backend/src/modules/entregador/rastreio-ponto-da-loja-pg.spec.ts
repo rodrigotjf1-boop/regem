@@ -85,6 +85,20 @@ descrever('o ponto da loja no rastreio do cliente (Postgres real)', () => {
     expect(await pontoDaLoja(db, c, centro)).toBeNull();
   });
 
+  it('o ponto 0,0 ou fora do mapa conta como não configurado: a loja cai no da empresa, e a empresa, em nulo (ERR-1782)', async () => {
+    const a = await empresa();
+    const zerada = await loja(a);
+    const foraDoMapa = await loja(a);
+    await config(a, null, { lat: -22.8, lng: -47.0 });
+    await config(a, zerada, { lat: 0, lng: 0 });
+    await config(a, foraDoMapa, { lat: -122.8, lng: -47.0 });
+    expect(await pontoDaLoja(db, a, zerada)).toEqual({ lat: -22.8, lng: -47.0 });
+    expect(await pontoDaLoja(db, a, foraDoMapa)).toEqual({ lat: -22.8, lng: -47.0 });
+    const b = await empresa();
+    await config(b, null, { lat: 0, lng: 0 });
+    expect(await pontoDaLoja(db, b, null)).toBeNull();
+  });
+
   it('o rastreio do cliente leva a loja do pedido (e nulo na empresa sem o ponto) — sem a posição do entregador antes de sair', async () => {
     const a = await empresa();
     const centro = await loja(a);

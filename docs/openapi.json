@@ -33796,6 +33796,11 @@
             "nullable": true,
             "description": "O prazo (a aprovação que vence, o fim do plano)."
           },
+          "decidir_ate": {
+            "type": "string",
+            "nullable": true,
+            "description": "Só no plano_acabando: o último dia (AAAA-MM-DD) para pedir o próximo plano sem perder a folga das fotos e dos vídeos."
+          },
           "conta": {
             "type": "string",
             "nullable": true,

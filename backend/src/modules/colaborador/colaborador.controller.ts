@@ -48,7 +48,7 @@ export class ColaboradorController {
     @CurrentUser() user: AuthUser,
     @UnidadeAtual() unidadeId: string | null,
   ) {
-    return this.service.findAll(user.tenantId, unidadeId);
+    return this.service.findAll(user.tenantId, unidadeId, user.categoria);
   }
 
   @Patch(':id')
@@ -76,7 +76,7 @@ export class ColaboradorController {
   definirSenha(
     @CurrentUser() user: AuthUser,
     @Param('id') id: string,
-    @Body() dto: { email?: string; senha: string },
+    @Body() dto: { email?: string; senha?: string; gerar?: boolean },
   ) {
     return this.service.definirSenha(user, id, dto);
   }

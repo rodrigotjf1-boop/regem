@@ -9,6 +9,7 @@ import {
   reservarTentativa,
   zerarTentativas,
 } from './trava-da-senha';
+import { ehProvisoria, recusaDaProvisoriaParaLiberar } from './senha-provisoria';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -74,6 +75,7 @@ export async function conferirSenhaDeGestor(
       id: colaborador.id,
       nome: colaborador.nome,
       senhaHash: colaborador.senhaHash,
+      senhaProvisoriaHash: colaborador.senhaProvisoriaHash,
       nivel: perfilAcesso.nivel,
       categoria: funcao.categoria,
     })
@@ -90,11 +92,17 @@ export async function conferirSenhaDeGestor(
         inArray(sql`coalesce(${perfilAcesso.nivel}, ${funcao.categoria}::text)`, [...niveis]),
       ),
     );
+  // A senha provisória (mig 593) não libera nada: quem a definiu também a sabe, e a auditoria diria que foi o dono dela.
+  let provisoria = false;
   for (const c of candidatos) {
     const nivel = c.nivel ?? c.categoria;
     if (!niveis.includes(nivel)) continue;
-    if (c.senhaHash && (await bcrypt.compare(senha, c.senhaHash))) return { id: c.id, nome: c.nome };
+    if (c.senhaHash && (await bcrypt.compare(senha, c.senhaHash))) {
+      if (!ehProvisoria(c)) return { id: c.id, nome: c.nome };
+      provisoria = true;
+    }
   }
+  if (provisoria) throw recusaDaProvisoriaParaLiberar();
   throw new ForbiddenException('Senha de gestor inválida.');
 }
 
