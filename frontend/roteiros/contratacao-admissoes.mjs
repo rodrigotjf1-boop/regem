@@ -158,12 +158,12 @@ const GAVETA = {
 
 // ── o contrato (`GavetaDoContrato`, `lib/api-contrato.ts`) ───────────────────────────────────────────────────────────
 const envelope = (id, situacao, extra = {}) => ({
-  id, tipo: 'admissao', modelo: 'intermitente-v1', modo: 'papel', situacao, versaoTexto: '2026-12-01', conteudoSha256: 'e3b0c442'.padEnd(64, '0'),
+  id, tipo: 'admissao', modelo: 'intermitente', modo: 'papel', situacao, versaoTexto: '2026-12-01', conteudoSha256: 'e3b0c442'.padEnd(64, '0'),
   criadoEm: agoraMenos(21 * 60),
   resumo: [
     { codigo: 'contrato', titulo: 'Contrato de trabalho intermitente', detalhe: 'Atendimento (salão) · hora de dia R$ 12,50 · hora de noite R$ 15,00 · convocar e responder pelo WhatsApp' },
     { codigo: 'vt', titulo: 'Declaração do vale-transporte', detalhe: 'Quer o vale: ônibus.' },
-    { codigo: 'regras', titulo: 'Ciência das regras da loja', detalhe: 'As regras da loja na versão de 01/12/2026.' },
+    { codigo: 'regras', titulo: 'Regulamento interno da loja', detalhe: 'O regulamento da loja Centro, versão de 01/12/2026, com o compromisso de cumprir.' },
   ],
   assinante: { id: 'p1', nome: 'Rafael Exemplo' }, impressoEm: agoraMenos(20 * 60), impressoPorNome: 'Rafael Exemplo', anexadoEm: null, anexadoPorNome: null,
   enviadoEm: null, venceEm: null, lembreteEm: null, assinadoPessoaEm: null, assinadoLojaEm: null, assinadoEm: null, recusadoEm: null, abertoPelaPessoaEm: null,
@@ -665,7 +665,7 @@ export default async function roteiroContratacaoAdmissoes({ nav, base, ok, foto,
     ok(await gc.isVisible(), `${w}: "Abrir o contrato" abre a gaveta do contrato por cima`);
     r = await chega(gc, [
       'Impresso · falta anexar', 'No envelope (assina tudo de uma vez)', 'Contrato de trabalho intermitente', 'Declaração do vale-transporte',
-      'Ciência das regras da loja', 'À parte, opcional', 'Termo de uso de imagem e voz', 'Fernanda pediu o termo no link.', 'Montar o termo',
+      'Regulamento interno da loja', 'À parte, opcional', 'Termo de uso de imagem e voz', 'Fernanda pediu o termo no link.', 'Montar o termo',
       'Quem assina', 'Rafael Exemplo, presidente', 'Assinar no papel', 'A assinatura pela internet está desligada', 'R$ 69,90 por mês · 20 documentos se ligada',
       'Anexar o papel assinado', 'Imprimir de novo', 'Cancelar o envelope', 'Voltar à admissão',
     ]);
@@ -742,7 +742,7 @@ export default async function roteiroContratacaoAdmissoes({ nav, base, ok, foto,
     await page.waitForSelector('#esocial-ajustes-titulo', { timeout: 8000 }).catch(() => null);
     r = await chega(main, [
       'Pré-entrevista no WhatsApp', 'Piso da função', 'Convenção ou acordo coletivo', 'Assinatura eletrônica', 'Assinar pela internet',
-      'R$ 69,90 por mês · 20 documentos', 'Quem assina pela loja', 'Prazo para assinar', 'Regras da loja', 'Envio da admissão ligado',
+      'R$ 69,90 por mês · 20 documentos', 'Quem assina pela loja', 'Prazo para assinar', 'Regulamento interno', 'Texto do regulamento', 'Envio da admissão ligado',
       'Enviar a admissão ao eSocial pelo Regem', 'Os 3 itens do envio', 'A procuração no e-CAC para a DMS', 'Os dados que só a contabilidade tem',
       'O teste na produção restrita', 'Conferir antes de enviar', 'Sempre · não dá para desligar',
     ], 8000);

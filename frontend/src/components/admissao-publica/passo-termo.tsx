@@ -15,7 +15,7 @@ export function PassoTermo({ f, mudar, erros }: { f: Formulario; mudar: (p: Part
         {[
           'Dizer não muda nada no contrato, nas convocações e no pagamento.',
           'Não há pagamento pelo uso.',
-          'Vale por 12 meses ou enquanto durar o contrato.',
+          'Vale por 12 meses e acaba antes se o contrato terminar.',
           'Você pode desistir quando quiser; as publicações saem em até 15 dias úteis.',
         ].map((t) => (
           <li key={t} className="flex gap-2">

@@ -22,6 +22,11 @@ export interface DocumentoMontado {
   /** O parágrafo de abertura (as partes), ou nulo. */
   abertura: string | null;
   clausulas: Clausula[];
+  /**
+   * O aviso de aceite, impresso logo acima das assinaturas: quem assina leu, entendeu e concorda com todos os termos (pedido
+   * do dono de 20/12/2026). Ausente nos textos da versão 1.
+   */
+  aceite?: string;
   /** A linha que a gaveta mostra no "No envelope" — SEM o CPF nem o endereço. */
   resumo: string;
 }
