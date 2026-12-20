@@ -28,6 +28,10 @@
   (`kds_cor_config.codigos`) roda na atualização; a tabela já sincroniza nos dois sentidos, então o código trocado no app chega à
   loja. Junto: o Enter da senha com um botão em foco (ERR-1845) e a primeira configuração de "Como o KDS abre" com uma opção só
   (ERR-1846). Sem `.exe` (não toca `edge/` nem o sincronismo).
+- **⚠️ Com data: o desconto que o iFood banca vira desconto na NFC-e em 01/01/2027 (20/12; sem migration) — depois do `.exe`
+  1.30.21.** Regra do próprio iFood para os pedidos feitos a partir desse dia. Vale na nuvem com o deploy do merge; **a loja que emite
+  NFC-e pelo servidor dela precisa do `.zip` antes de 01/01** — sem ele, a nota do pedido com subsídio sai pelo valor cheio. Antes da
+  data nada muda; faturamento e repasse nunca mudam. Sem `.exe`.
 - **As respostas de conferência do WhatsApp, do Instagram e do Messenger saem como texto puro, e a mensagem que chega pela conexão
   por QR vale até 4.096 letras (20/12; sem migration) — depois do `.exe` 1.30.21; vale na nuvem com o deploy do merge.** O limite é
   o mesmo da API oficial. A conferência da entrada do cliente no cardápio também ficou mais rígida. Tudo roda na nuvem; o código

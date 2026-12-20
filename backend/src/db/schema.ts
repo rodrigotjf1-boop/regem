@@ -2729,7 +2729,7 @@ export const pedidoExterno = pgTable('pedido_externo', {
   valorBruto: numeric('valor_bruto'), // itens a preço cheio, antes de desconto
   descontoLoja: numeric('desconto_loja').notNull().default('0'), // sai do bolso da loja
   descontoMarketplace: numeric('desconto_marketplace').notNull().default('0'), // volta no repasse
-  // [{origem,rotulo,valor,alvo,quemBanca,campanha?}] — detalhe p/ relatório por programa
+  // [{origem,rotulo,valor,alvo,quemBanca,campanha?,patrocinador?,alvoId?,naNota?}] — detalhe p/ relatório por programa
   descontos: jsonb('descontos'),
   // [{codigo,rotulo,valor,prepago,troco,bandeira}] — abre pagamento dividido e troco por método
   pagamentos: jsonb('pagamentos'),
