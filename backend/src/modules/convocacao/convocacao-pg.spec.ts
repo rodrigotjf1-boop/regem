@@ -150,6 +150,7 @@ descrever('convocação · Postgres', () => {
   let etqAT2 = '';
   let etqCH = '';
   let etqCX = '';
+  let etqEN = '';
   let etqATb = '';
   let etqATc = '';
   let tNoite = '';
@@ -325,10 +326,11 @@ descrever('convocação · Postgres', () => {
       );
     return String(id);
   }
-  const funcoes: Record<'atendente' | 'chapeiro' | 'caixa', { id: string; nome: string }> = {
+  const funcoes: Record<'atendente' | 'chapeiro' | 'caixa' | 'entregador', { id: string; nome: string }> = {
     atendente: { id: '', nome: 'Atendente de salão' },
     chapeiro: { id: '', nome: 'Chapeiro' },
     caixa: { id: '', nome: 'Caixa' },
+    entregador: { id: '', nome: 'Entregador' },
   };
 
   /** O modelo `turno_disponivel` aprovado pela Meta (o estado normal da loja nos testes). */
@@ -394,6 +396,10 @@ descrever('convocação · Postgres', () => {
     await aplicar('590_convocacao.sql');
     // A conta do dia (fase 8): a lista das convocações lê a "Trabalhada" dela, e o desmarcar com multa cria a conta a pagar.
     await aplicar('591_conta_do_dia.sql');
+    // O entregador (frente 5): a convocação lê o veículo, a pasta do motofrete e o ajuste que trava.
+    if (!(await existe('entregador_perfil_pagamento')))
+      for (const arq of ['202_entregador_pagamento.sql', '205_entregador_perfil_pagamento.sql', '207_entregador_fechamento_periodo.sql']) await aplicar(arq);
+    await aplicar('594_entregador_motofrete.sql');
     if (!(await existe('whatsapp_mensagem')))
       await repetirNaCorridaDeCatalogo(() => pool.query(comTravaDaEmpresa(readFileSync(MIG('215_whatsapp_mensagem.sql'), 'utf8'))));
     if (!(await existe('whatsapp_template')))
@@ -432,6 +438,7 @@ descrever('convocação · Postgres', () => {
     etqAT2 = await etiqueta(T, lojaA, setorA, funcoes.atendente.id, 'AT', 2);
     etqCH = await etiqueta(T, lojaA, setorA, funcoes.chapeiro.id, 'CH', 1);
     etqCX = await etiqueta(T, lojaA, setorA, funcoes.caixa.id, 'CX', 1);
+    etqEN = await etiqueta(T, lojaA, setorA, funcoes.entregador.id, 'EN', 1);
     etqATb = await etiqueta(T, lojaB, setorB, funcoes.atendente.id, 'AT', 1);
     etqATc = await etiqueta(T2, lojaC, setorC, funcaoT2, 'AT', 1);
     const turno = async (t: string, loja: string, nome: string, ini: string, fim: string, pIni: string | null, pFim: string | null) =>
@@ -527,7 +534,7 @@ descrever('convocação · Postgres', () => {
       for (const tab of [
         'trabalhador_link', 'turno_oferecido_aviso', 'conta_do_dia', 'convocacao_evento', 'convocacao', 'turno_oferecido', 'escala_alocacao',
         'etiqueta', 'turno', 'setor', 'esocial_envio', 'contrato_envelope', 'admissao_documento', 'admissao',
-        'colaborador_regra_trabalho', 'dia_especial', 'colaborador_dados_pessoais',
+        'entregador_documento', 'entregador_cadastro', 'entregador_config', 'colaborador_regra_trabalho', 'dia_especial', 'colaborador_dados_pessoais',
         'whatsapp_mensagem', 'whatsapp_template', 'robo_pausa', 'cardapio_config', 'colaborador', 'funcao', 'modulo_ativacao',
         'unidade',
       ])
@@ -2470,6 +2477,105 @@ descrever('convocação · Postgres', () => {
       expect(await doTurno(T2)).toEqual([]);
       await q(`update escala_alocacao set colaborador_id = $2 where id = $1`, [v38, gente.ana]);
       expect(await doTurno()).toEqual([]);
+    });
+
+    describe('o entregador (frente 5)', () => {
+      const ent: Record<string, string> = {};
+      /** Um entregador pronto para convocar: a admissão na função, com a hora de R$ 50,00 (e R$ 60,00 a da noite). */
+      async function entregador(nome: string, n: number): Promise<string> {
+        const id = await pessoa(nome, { tel: tel(n), funcao: funcoes.entregador });
+        await q(`insert into colaborador_dados_pessoais (colaborador_id, tenant_id, sexo) values ($1, $2, 'M')`, [id, T]);
+        await admissaoPronta(id);
+        await q(`update admissao set hora_dia_centavos = 5000, hora_noite_centavos = 6000 where tenant_id = $1 and colaborador_id = $2`, [T, id]);
+        await q(`insert into whatsapp_mensagem (tenant_id, telefone, direcao, texto, criado_em) values ($1, $2, 'entrada', 'oi', now() - interval '1 hour')`, [T, num(n)]);
+        return id;
+      }
+      const documento = (id: string, item: string, venceEm: string | null) =>
+        q(
+          `insert into entregador_documento (tenant_id, colaborador_id, item, vence_em) values ($1, $2, $3, $4)
+           on conflict (colaborador_id, item) where substituto_id is null do update set vence_em = excluded.vence_em`,
+          [T, id, item, venceEm],
+        );
+      const travar = (sim: boolean) =>
+        q(
+          `insert into entregador_config (tenant_id, documentos_travam) values ($1, $2) on conflict (tenant_id) do update set documentos_travam = excluded.documentos_travam`,
+          [T, sim],
+        );
+      const motofrete = (g: any) => g.linhas.find((l: any) => l.codigo === 'motofrete');
+      const pctDe = async (id: string) => (await q(`select periculosidade_pct from convocacao where id = $1`, [id]))[0].periculosidade_pct;
+
+      beforeAll(async () => {
+        ent.igor = await entregador('Igor Moto', 41);
+        ent.beto = await entregador('Beto Bicicleta', 42);
+        ent.v44 = await vaga(44, { etiqueta: etqEN });
+        ent.v45 = await vaga(45, { etiqueta: etqEN });
+        ent.v46 = await vaga(46, { etiqueta: etqEN });
+      });
+
+      it('a pasta do motofrete no dia do turno: sem nada, avisa; com tudo valendo, em dia; a que vence antes do turno avisa; com o ajuste ligado, trava', async () => {
+        const corpo = { alocacaoId: ent.v44, colaboradorId: ent.igor };
+        const vazia: any = await conv.conferir(presidente(), lojaA, corpo);
+        expect(vazia.pode).toBe(true);
+        expect(motofrete(vazia)).toMatchObject({ ok: 'aviso', titulo: 'Pasta do motofrete incompleta', frase: null });
+        expect(motofrete(vazia).detalhe).toContain('Falta conferir a idade (21 anos ou mais), a CNH da moto, o curso especializado, o colete com faixas refletivas, os itens da moto e a inspeção da moto.');
+
+        for (const item of ['idade', 'curso', 'colete', 'moto']) await documento(ent.igor, item, null);
+        await documento(ent.igor, 'cnh', D(400));
+        await documento(ent.igor, 'inspecao', D(44));
+        // No dia do vencimento ainda vale; o turno de um dia depois já não.
+        expect(motofrete(await conv.conferir(presidente(), lojaA, corpo))).toMatchObject({ ok: true, titulo: 'Pasta do motofrete em dia' });
+        const depois = { alocacaoId: ent.v45, colaboradorId: ent.igor };
+        const vence: any = await conv.conferir(presidente(), lojaA, depois);
+        expect(vence.pode).toBe(true);
+        expect(motofrete(vence)).toMatchObject({ ok: 'aviso', titulo: 'Pasta do motofrete vencida' });
+        expect(motofrete(vence).detalhe).toContain('No dia do turno estará com a inspeção da moto vencida.');
+
+        await travar(true);
+        const trava: any = await conv.conferir(presidente(), lojaA, depois);
+        const frase = 'No dia do turno estará com a inspeção da moto vencida. Confira a pasta em Delivery › Entregadores.';
+        expect(trava.pode).toBe(false);
+        expect(motofrete(trava)).toMatchObject({ ok: false, frase });
+        const e = await erroDe(conv.convocar(presidente(), lojaA, { ...depois, chave: randomUUID() }));
+        expect(e.getResponse()).toEqual({ message: frase, code: 'CONVOCACAO_NAO_PODE', conferencia: 'motofrete' });
+        expect(await q(`select id from convocacao where colaborador_id = $1`, [ent.igor])).toEqual([]);
+        // O ajuste não trava quem está em dia, e a loja de outra função nem tem a linha.
+        expect(motofrete(await conv.conferir(presidente(), lojaA, corpo))).toMatchObject({ ok: true });
+        await travar(false);
+      });
+
+      it('de moto, a mensagem e a página dizem os 30% e a convocação os grava; mudar o veículo depois não muda o combinado; a multa conta com eles', async () => {
+        const antes = saidas.length;
+        const r: any = await conv.convocar(presidente(), lojaA, { alocacaoId: ent.v44, colaboradorId: ent.igor, chave: randomUUID() });
+        expect(r.envio).toBe('enviado');
+        expect(await pctDe(r.id)).toBe(30);
+        const corpo = saidas[antes].corpo!;
+        expect(corpo.replace(/\u00a0/g, ' ')).toContain('Hora: R$ 50,00, mais 30% de periculosidade; das 22h às 5h');
+        const v = await verPagina(codigoNo(corpo));
+        expect(v.corpo.convocacoes.find((x: any) => x.id === r.id).detalhe.replace(/\u00a0/g, ' ')).toBe('Intervalo das 21h às 22h · hora de R$ 50,00, mais 30% de periculosidade');
+
+        await q(`insert into entregador_cadastro (tenant_id, colaborador_id, veiculo) values ($1, $2, 'bicicleta')`, [T, ent.igor]);
+        expect(await respostaDoTrabalhador(db, { tenantId: T, telefone: num(41), toque: `cv:${r.id}:a`, auditoria: registrar })).toMatchObject({ tratou: true });
+        // 2 h de dia e 5 h da noite (a hora de 52 min 30 s) a R$ 50,00: horas 385,71; 30% = 115,71; 20% da noite com os 30% = 74,29;
+        // DSR 95,95; férias 55,97; o terço 18,66; 13º 55,97. Bruto R$ 802,26; a multa é a metade.
+        const vista: any = await conv.ver(gerente(), lojaA, r.id);
+        expect(vista.desmarcar).toMatchObject({ contaCentavos: 80226, multaCentavos: 40113, baseAlternativa: { centavos: 57571, multaCentavos: 28786 } });
+        const d: any = await conv.desmarcar(presidente(), lojaA, r.id, { motivo: 'movimento_menor', justoMotivo: false, situacaoVista: 'aceita' });
+        expect(d).toMatchObject({ situacao: 'desmarcada', multaCentavos: 40113 });
+        expect((await q(`select multa_base_centavos, multa_centavos from convocacao where id = $1`, [r.id]))[0]).toEqual({ multa_base_centavos: 80226, multa_centavos: 40113 });
+      });
+
+      it('de bicicleta: sem os 30%, sem a pasta do motofrete, e o texto é o de sempre', async () => {
+        await q(`insert into entregador_cadastro (tenant_id, colaborador_id, veiculo) values ($1, $2, 'bicicleta')`, [T, ent.beto]);
+        await travar(true);
+        const corpo = { alocacaoId: ent.v46, colaboradorId: ent.beto };
+        const g: any = await conv.conferir(presidente(), lojaA, corpo);
+        expect(g.pode).toBe(true);
+        expect(motofrete(g)).toBeUndefined();
+        const r: any = await conv.convocar(presidente(), lojaA, { ...corpo, chave: randomUUID() });
+        expect(await pctDe(r.id)).toBe(0);
+        expect(g.mensagemQueVai.texto).not.toContain('periculosidade');
+        await travar(false);
+      });
     });
   });
 });

@@ -71,7 +71,7 @@ export class TrabalhadorPublicoService {
         select x.* from (
           select c.id::text as id, to_char(c.data, 'YYYY-MM-DD') as data, to_char(c.hora_inicio, 'HH24:MI') as inicio,
                  to_char(c.hora_fim, 'HH24:MI') as fim, to_char(c.pausa_inicio, 'HH24:MI') as pausa_inicio,
-                 to_char(c.pausa_fim, 'HH24:MI') as pausa_fim, c.funcao_nome, c.hora_dia_centavos,
+                 to_char(c.pausa_fim, 'HH24:MI') as pausa_fim, c.funcao_nome, c.hora_dia_centavos, c.periculosidade_pct,
                  ${SITUACAO_EFETIVA} as situacao,
                  to_char(c.prazo_resposta_em at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') as prazo,
                  to_char(c.respondida_em at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') as respondida_em,
@@ -109,6 +109,7 @@ export class TrabalhadorPublicoService {
             pausaInicio: c.pausa_inicio ? String(c.pausa_inicio) : null,
             pausaFim: c.pausa_fim ? String(c.pausa_fim) : null,
             horaDiaCentavos: c.hora_dia_centavos == null ? null : Number(c.hora_dia_centavos),
+            periculosidadePct: Number(c.periculosidade_pct ?? 0),
           }),
           situacao,
           situacaoTexto: situacaoNaPagina(

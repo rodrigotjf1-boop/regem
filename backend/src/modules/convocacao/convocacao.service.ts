@@ -9,10 +9,11 @@ import {
 } from '@nestjs/common';
 import { sql } from 'drizzle-orm';
 import { AuthUser } from '../../auth/auth-user';
-import { contaDoTurno, multa as multaDaBase } from '../../common/conta-do-turno';
+import { baseDaMulta, contaDoTurno, multa as multaDaBase } from '../../common/conta-do-turno';
 import { dataNoFusoDaLoja, somarDias } from '../../common/data';
 import { dataDaLoja } from '../../common/data-da-loja';
 import { feriadosDaLoja, fusoValido, meiaNoiteNoFuso, prazoDaResposta } from '../../common/dia-util';
+import { pastaDoMotofrete, periculosidadeDoTurno } from '../../common/motofrete';
 import { maiorPisoNaData } from '../../common/piso-na-data';
 import {
   PONTO_OFICIAL_LEITURA,
@@ -28,6 +29,7 @@ import { contratoFeito, lerFotoDaAdmissao, menorDe18 } from '../admissao/comum/i
 import { linkWaMe, type ParteDaMensagem } from '../admissao/comum/mensagem-ao-trabalhador';
 import { AuditoriaService } from '../auditoria/auditoria.service';
 import { registrarMultaNaConta } from '../conta-do-dia/multa-na-conta';
+import { documentosTravam, situacaoDosEntregadores } from '../entregador/situacao-dos-entregadores';
 import { EscalaService, janelaDaConferencia } from '../escala/escala.service';
 import { ModuloService } from '../modulo/modulo.service';
 import { WhatsappCloudService } from '../whatsapp/whatsapp-cloud.service';
@@ -158,6 +160,8 @@ interface PessoaLida {
   admissaoId: string;
   horaDiaCentavos: number;
   horaNoiteCentavos: number | null;
+  /** 30 para o entregador de moto NA FUNÇÃO deste turno; 0 para os outros. Fica gravada na convocação, como a hora. */
+  periculosidadePct: number;
 }
 
 type Relogio = EntradaDasConferencias['relogio'];
@@ -241,8 +245,9 @@ export class ConvocacaoService {
                coalesce(c.telefone, '') as telefone, coalesce(dp.cpf, '') as cpf,
                to_char(dp.data_nascimento, 'YYYY-MM-DD') as nascimento, c.status, c.vinculo,
                c.unidade_id::text as unidade_id, coalesce(rt.menor_18, false) as menor_18,
-               ad.id::text as admissao_id, ad.hora_dia_centavos, ad.hora_noite_centavos
+               ad.id::text as admissao_id, ad.hora_dia_centavos, ad.hora_noite_centavos, ec.veiculo
           from colaborador c
+          left join entregador_cadastro ec on ec.colaborador_id = c.id and ec.tenant_id = c.tenant_id
           left join colaborador_dados_pessoais dp on dp.colaborador_id = c.id and dp.tenant_id = c.tenant_id
           left join colaborador_regra_trabalho rt on rt.id = c.id and rt.tenant_id = c.tenant_id
           left join lateral (
@@ -277,6 +282,7 @@ export class ConvocacaoService {
       admissaoId: String(p.admissao_id),
       horaDiaCentavos: Number(p.hora_dia_centavos),
       horaNoiteCentavos: p.hora_noite_centavos === null || p.hora_noite_centavos === undefined ? null : Number(p.hora_noite_centavos),
+      periculosidadePct: periculosidadeDoTurno(t.funcao, p.veiculo),
     };
   }
 
@@ -378,6 +384,13 @@ export class ConvocacaoService {
     const menor18 = p.nascimento ? menorDe18(p.nascimento, t.data) : foto?.menor18 === true || p.menor18;
     const feriados = await feriadosDaLoja(conn, tenantId, t.unidadeId, hoje, somarDias(hoje, DIAS_DE_FERIADO_LIDOS));
     const prazo = prazoDaResposta(hoje, feriados, t.fuso);
+    // O turno do entregador de moto: a pasta do motofrete NO DIA DO TURNO (a validade que vence antes dele já conta).
+    const motofrete = p.periculosidadePct
+      ? {
+          pasta: (await situacaoDosEntregadores(conn, tenantId, [p.id], t.data)).get(p.id)?.pasta ?? pastaDoMotofrete([], t.data, null),
+          travam: await documentosTravam(conn, tenantId),
+        }
+      : null;
     const resultado = conferirConvocacao({
       hoje,
       prazoDaResposta: prazo.diaUtil,
@@ -389,6 +402,7 @@ export class ConvocacaoService {
         asoApto: foto?.asoResultado === 'apto',
         horaDiaCentavos: p.horaDiaCentavos,
         horaNoiteCentavos: p.horaNoiteCentavos,
+        periculosidadePct: p.periculosidadePct,
       },
       menor18,
       ferias: f?.ferias === true,
@@ -396,6 +410,7 @@ export class ConvocacaoService {
       escala: { bloqueios: regras.bloqueios, turnos },
       repeticao,
       relogio,
+      motofrete,
     });
     return { resultado, prazo, repeticaoSemanas: repeticao.n };
   }
@@ -473,6 +488,7 @@ export class ConvocacaoService {
       funcao: t.funcao,
       horaDiaCentavos: p.horaDiaCentavos,
       horaNoiteCentavos: p.horaNoiteCentavos,
+      periculosidadePct: p.periculosidadePct,
       diaUtil,
     };
   }
@@ -488,7 +504,7 @@ export class ConvocacaoService {
                ${iso('c.convocada_em')} as convocada_em, ${iso('c.prazo_resposta_em')} as prazo,
                to_char(c.data, 'YYYY-MM-DD') as data, to_char(c.hora_inicio, 'HH24:MI') as inicio,
                to_char(c.hora_fim, 'HH24:MI') as fim, to_char(c.pausa_inicio, 'HH24:MI') as pausa_inicio,
-               to_char(c.pausa_fim, 'HH24:MI') as pausa_fim, c.funcao_nome, c.hora_dia_centavos, c.hora_noite_centavos,
+               to_char(c.pausa_fim, 'HH24:MI') as pausa_fim, c.funcao_nome, c.hora_dia_centavos, c.hora_noite_centavos, c.periculosidade_pct,
                coalesce(nullif(btrim(dp.nome_social), ''), col.nome) as nome, dp.sexo, coalesce(col.telefone, '') as telefone,
                u.timezone as fuso
           from convocacao c
@@ -572,13 +588,13 @@ export class ConvocacaoService {
             await tx.execute(sql`
               insert into convocacao (
                 tenant_id, unidade_id, escala_alocacao_id, turno_oferecido_id, colaborador_id, admissao_id, chave,
-                data, hora_inicio, hora_fim, pausa_inicio, pausa_fim, funcao_nome, hora_dia_centavos, hora_noite_centavos,
+                data, hora_inicio, hora_fim, pausa_inicio, pausa_fim, funcao_nome, hora_dia_centavos, hora_noite_centavos, periculosidade_pct,
                 convocada_por, convocada_por_nome, prazo_resposta_em, conferencias, motivo_repeticao, repeticao_semanas)
               values (
                 ${user.tenantId}::uuid, ${t.unidadeId}::uuid, ${t.id}::uuid, ${t.ofertaId}::uuid, ${p.id}::uuid,
                 ${p.admissaoId}::uuid, ${chave}::uuid, ${t.data}::date, ${t.inicio}::time, ${t.fim}::time,
                 ${t.pausaInicio}::time, ${t.pausaFim}::time, ${t.funcao || null}, ${p.horaDiaCentavos}::int,
-                ${p.horaNoiteCentavos}::int, ${user.colaboradorId ?? null}::uuid, ${String(user.nome ?? '').trim() || null},
+                ${p.horaNoiteCentavos}::int, ${p.periculosidadePct}::smallint, ${user.colaboradorId ?? null}::uuid, ${String(user.nome ?? '').trim() || null},
                 ${prazo.instante.toISOString()}::timestamptz, ${JSON.stringify(resultado.linhas)}::jsonb,
                 ${motivo}, ${repeticaoSemanas}::int)
               returning id::text as id, ${iso('convocada_em')} as convocada_em`),
@@ -688,6 +704,7 @@ export class ConvocacaoService {
           funcao: c.funcao_nome,
           horaDiaCentavos: Number(c.hora_dia_centavos ?? 0),
           horaNoiteCentavos: c.hora_noite_centavos === null || c.hora_noite_centavos === undefined ? null : Number(c.hora_noite_centavos),
+          periculosidadePct: Number(c.periculosidade_pct ?? 0),
           diaUtil,
         };
         waMe = this.mensagemDaConvocacao(String(c.id), String(c.telefone ?? ''), codigos.get(String(c.colaborador_id))!, texto).waMe;
@@ -934,7 +951,7 @@ export class ConvocacaoService {
                c.colaborador_id::text as colaborador_id, coalesce(nullif(btrim(dp.nome_social), ''), col.nome) as nome, dp.sexo,
                to_char(c.data, 'YYYY-MM-DD') as data, to_char(c.hora_inicio, 'HH24:MI') as inicio,
                to_char(c.hora_fim, 'HH24:MI') as fim, to_char(c.pausa_inicio, 'HH24:MI') as pausa_inicio,
-               to_char(c.pausa_fim, 'HH24:MI') as pausa_fim, c.funcao_nome, c.hora_dia_centavos, c.hora_noite_centavos,
+               to_char(c.pausa_fim, 'HH24:MI') as pausa_fim, c.funcao_nome, c.hora_dia_centavos, c.hora_noite_centavos, c.periculosidade_pct,
                ${SITUACAO_NA_LISTA} as situacao, c.envio, c.conferencias, c.motivo_repeticao, c.repeticao_semanas,
                ${iso('c.convocada_em')} as convocada_em, c.convocada_por_nome, ${iso('c.prazo_resposta_em')} as prazo,
                ${iso('c.respondida_em')} as respondida_em, c.respondida_por, ${iso('c.desmarcada_em')} as desmarcada_em,
@@ -1007,8 +1024,9 @@ export class ConvocacaoService {
       pausaFim: c.pausa_fim ?? null,
       horaDiaCentavos: Number(c.hora_dia_centavos ?? 0),
       horaNoiteCentavos: c.hora_noite_centavos === null || c.hora_noite_centavos === undefined ? null : Number(c.hora_noite_centavos),
+      periculosidadePct: Number(c.periculosidade_pct ?? 0),
     });
-    const outraBase = conta.horas + conta.adicional;
+    const outraBase = baseDaMulta(conta, 'horas_e_adicional');
     return {
       texto: textoDoDesmarcar(c.nome, c.sexo, String(c.data), String(c.inicio), String(c.fim)),
       contaCentavos: conta.bruto,
@@ -1042,7 +1060,7 @@ export class ConvocacaoService {
                    c.colaborador_id::text as colaborador_id, c.situacao, to_char(c.data, 'YYYY-MM-DD') as data,
                    to_char(c.hora_inicio, 'HH24:MI') as inicio, to_char(c.hora_fim, 'HH24:MI') as fim,
                    to_char(c.pausa_inicio, 'HH24:MI') as pausa_inicio, to_char(c.pausa_fim, 'HH24:MI') as pausa_fim,
-                   c.hora_dia_centavos, c.hora_noite_centavos, u.timezone as fuso,
+                   c.hora_dia_centavos, c.hora_noite_centavos, c.periculosidade_pct, u.timezone as fuso,
                    coalesce(nullif(btrim(dp.nome_social), ''), col.nome) as nome, dp.sexo, coalesce(col.telefone, '') as telefone
               from convocacao c
               join colaborador col on col.id = c.colaborador_id and col.tenant_id = c.tenant_id

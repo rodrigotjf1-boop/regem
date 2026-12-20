@@ -68,6 +68,8 @@ function versaoDaConta(c: ContaLida, fonte: FonteDaConta | null, marcacoes: Bati
       fim: c.fim,
       pausaInicio: c.pausaInicio,
       pausaFim: c.pausaFim,
+      // Só quando há: a conta sem periculosidade guarda a mesma versão de antes (a conferida não se refaz à toa).
+      ...(c.periculosidadePct > 0 ? { periculosidade: c.periculosidadePct } : {}),
     }),
   );
 }
@@ -138,7 +140,12 @@ export async function calcularConta(exec: any, leitura: LeituraDoPonto, c: Conta
       versao,
     };
 
-  const p = parcelasDoDia({ horaDiaCentavos: c.horaDiaCentavos, horaNoiteCentavos: c.horaNoiteCentavos, ...h });
+  const p = parcelasDoDia({
+    horaDiaCentavos: c.horaDiaCentavos,
+    horaNoiteCentavos: c.horaNoiteCentavos,
+    periculosidadePct: c.periculosidadePct,
+    ...h,
+  });
   const avisos = h.avisos.map((a) => ({
     codigo: a.codigo as string,
     texto: textoDoAviso(a, { turno, fonte, primeiraEntrada: h.pares[0].de, ultimaSaida: h.pares[h.pares.length - 1].ate }),
@@ -160,6 +167,8 @@ export async function calcularConta(exec: any, leitura: LeituraDoPonto, c: Conta
       horaDiaCentavos: c.horaDiaCentavos,
       horaNoiteCentavos: c.horaNoiteCentavos,
       horas: p.horas,
+      periculosidadePct: c.periculosidadePct,
+      periculosidade: p.periculosidade,
       adicional: p.adicional,
       extra: p.extra,
       dsr: p.dsr,
@@ -193,6 +202,7 @@ async function gravarValores(tx: any, c: ContaLida, k: CalculoDaConta, desfazCon
            min_dia = ${n?.minDia ?? null}::int, min_noite = ${n?.minNoite ?? null}::int,
            min_extra_dia = ${n?.minExtraDia ?? null}::int, min_extra_noite = ${n?.minExtraNoite ?? null}::int,
            hora_dia_centavos = ${n?.horaDiaCentavos ?? null}::int, hora_noite_centavos = ${n?.horaNoiteCentavos ?? null}::int,
+           periculosidade_pct = ${n?.periculosidadePct ?? null}::smallint, periculosidade_centavos = ${n?.periculosidade ?? null}::int,
            horas_centavos = ${n?.horas ?? null}::int, adicional_centavos = ${n?.adicional ?? null}::int,
            extra_centavos = ${n?.extra ?? null}::int, dsr_centavos = ${n?.dsr ?? null}::int,
            ferias_centavos = ${n?.ferias ?? null}::int, terco_centavos = ${n?.terco ?? null}::int,

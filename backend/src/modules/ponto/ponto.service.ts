@@ -35,6 +35,7 @@ import {
   situacaoDoPontoParaATela,
 } from '../../common/ponto-na-secullum';
 import { ConflictException, Logger } from '@nestjs/common';
+import { CODIGO_PRESTADOR_FORA_DO_PONTO, ehPrestador, MSG_PRESTADOR_FORA_DO_PONTO } from '../../common/prestador';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 const RETENCAO_FOTO_DIAS = 90; // LGPD: retenção da foto do ponto até o expurgo.
@@ -157,6 +158,29 @@ export class PontoService {
     private readonly whatsapp: WhatsappService,
   ) {}
 
+  /**
+   * O MEI prestador não marca ponto (contratação, CI-10): marcação é de quem tem jornada. Fica na porta única (o terminal, o "Meu
+   * ponto", a marcação incluída pela gestão e o Mister passam por aqui) e antes de mexer no equipamento.
+   *
+   * A marcação ESQUECIDA do tempo de empregado continua entrando: o vínculo lido é o de hoje, e quem era CLT e virou MEI ainda pode
+   * ter o ponto antigo corrigido. Vale até um dia depois da última marcação que a própria pessoa bateu — o Regem não guarda a data em
+   * que o vínculo mudou [proposta]. Quem nunca bateu ponto não tem o que corrigir.
+   */
+  private async exigirQuemMarcaPonto(tenantId: string, d: { colaboradorId: string; marcadoEm: Date; origem: string }): Promise<void> {
+    const r: any = await this.db.execute(sql`
+      select vinculo::text as vinculo from colaborador where tenant_id = ${tenantId}::uuid and id = ${d.colaboradorId}::uuid`);
+    if (!ehPrestador((r.rows ?? r)[0]?.vinculo)) return;
+    if (d.origem === 'ajuste') {
+      const antes: any = await this.db.execute(sql`
+        select exists (
+          select 1 from ponto_marcacao m
+           where m.tenant_id = ${tenantId}::uuid and m.colaborador_id = ${d.colaboradorId}::uuid and m.origem <> 'ajuste'
+             and m.marcado_em >= ${d.marcadoEm.toISOString()}::timestamptz - interval '1 day') as sim`);
+      if ((antes.rows ?? antes)[0]?.sim === true) return;
+    }
+    throw new ConflictException({ statusCode: 409, code: CODIGO_PRESTADOR_FORA_DO_PONTO, message: MSG_PRESTADOR_FORA_DO_PONTO });
+  }
+
   // Grava uma marcação com NSR sequencial POR EQUIPAMENTO (Portaria 671).
   // Sem equipamentoId (marcação web/gestor) resolve o REP-Software padrão da unidade.
   // Retry no choque de índice único (concorrência no NSR).
@@ -175,6 +199,7 @@ export class PontoService {
       consentimentoLgpd?: boolean;
     },
   ) {
+    await this.exigirQuemMarcaPonto(tenantId, dados);
     const equipamentoId =
       dados.equipamentoId ??
       (await this.equipamentos.resolverPadrao(tenantId, dados.unidadeId)).id;

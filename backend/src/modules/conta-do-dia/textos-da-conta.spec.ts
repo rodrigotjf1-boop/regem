@@ -60,9 +60,12 @@ import {
 const SP = 'America/Sao_Paulo';
 /** Um instante pela parede de São Paulo. */
 const em = (local: string) => new Date(`${local}:00-03:00`);
-const numeros = (minDia: number, minNoite: number, exDia = 0, exNoite = 0, horaNoite: number | null = 6000): NumerosDaConta => {
-  const p = parcelasDoDia({ horaDiaCentavos: 5000, horaNoiteCentavos: horaNoite, minDia, minNoite, minExtraDia: exDia, minExtraNoite: exNoite });
-  return { minDia, minNoite, minExtraDia: exDia, minExtraNoite: exNoite, horaDiaCentavos: 5000, horaNoiteCentavos: horaNoite, ...p, fgts: fgts(p.bruto) };
+const numeros = (minDia: number, minNoite: number, exDia = 0, exNoite = 0, horaNoite: number | null = 6000, pct = 0): NumerosDaConta => {
+  const p = parcelasDoDia({ horaDiaCentavos: 5000, horaNoiteCentavos: horaNoite, minDia, minNoite, minExtraDia: exDia, minExtraNoite: exNoite, periculosidadePct: pct });
+  return {
+    minDia, minNoite, minExtraDia: exDia, minExtraNoite: exNoite, horaDiaCentavos: 5000, horaNoiteCentavos: horaNoite, periculosidadePct: pct, ...p,
+    fgts: fgts(p.bruto),
+  };
 };
 const DIA = numeros(480, 0);
 const NOITE = numeros(120, 300);
@@ -457,3 +460,45 @@ describe('o WhatsApp e a página da pessoa (C:262, A:282–285)', () => {
     expect(JA_MANDOU_AS_DUVIDAS).toBe('Você já mandou 3 dúvidas sobre esta conta. A loja responde pelo WhatsApp.');
   });
 });
+
+// O ENTREGADOR DE MOTO (frente 5; protótipo, aba "Entregadores", "A conta de sáb., 23/01 (18h às 23h)").
+describe('a conta com a periculosidade', () => {
+  it('a linha dos 30% logo depois das horas, e as outras partem dela', () => {
+    const n = numeros(240, 60, 0, 0, 6000, 30);
+    const l = parcelasDaGaveta(n, 3649, 45003).map((p) => [p.codigo, p.rotulo, p.valorCentavos]);
+    expect(l).toEqual([
+      ['horas', 'Horas', 25714],
+      ['periculosidade', 'Periculosidade (30%)', 7714],
+      ['adicional', 'Adicional noturno', 1486],
+      ['dsr', 'DSR', 5819],
+      ['ferias', 'Férias', 3394],
+      ['terco', '1/3 de férias', 1131],
+      ['decimo', '13º', 3394],
+      ['bruto', 'Bruto', 48652],
+      ['inss', 'INSS', 3649],
+      ['liquido', 'Líquido', 45003],
+      ['fgts', 'FGTS', 3892],
+    ]);
+    const contas = Object.fromEntries(parcelasDaGaveta(n, 3649, 45003).map((p) => [p.codigo, semEspacoDuro(p.conta)]));
+    expect(contas.periculosidade).toBe('30% de R$ 257,14, pelo trabalho em moto');
+    expect(contas.adicional).toBe('20% de R$ 74,29 (as horas pagas da noite, com a periculosidade)');
+    expect(contas.dsr).toBe('1/6 de R$ 349,14 (horas + adicionais)');
+    // o custo do turno: R$ 525,44
+    expect(semEspacoDuro(custoDaConta(n).brutoMaisFgts)).toBe('R$ 525,44');
+  });
+
+  it('a hora da noite do contrato igual aos 20% continua sendo "20%", com ou sem a periculosidade', () => {
+    for (const pct of [0, 30])
+      expect(parcelasDaGaveta(numeros(120, 300, 0, 0, 6000, pct), 0, 0).find((p) => p.codigo === 'adicional')?.conta).toMatch(/^20% de /);
+    expect(parcelasDaGaveta(numeros(120, 300, 0, 0, 7000, 30), 0, 0).find((p) => p.codigo === 'adicional')?.conta).toMatch(/^a hora da noite do contrato/);
+  });
+
+  it('sem periculosidade, nenhuma linha a mais', () => {
+    expect(parcelasDaGaveta(NOITE, 0, 0).some((p) => p.codigo === 'periculosidade')).toBe(false);
+  });
+});
+
+/** O "R$" do formatador vem com espaço que não quebra. */
+function semEspacoDuro(s: string): string {
+  return s.replace(/\u00a0/g, ' ');
+}

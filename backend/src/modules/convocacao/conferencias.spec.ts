@@ -1,5 +1,12 @@
 import { dataNoFusoDaLoja } from '../../common/data';
-import { conferirConvocacao, detalheDoDescanso, ultimoDiaParaConvocar, type EntradaDasConferencias } from './conferencias';
+import { ITENS_DA_PASTA, pastaDoMotofrete, type DocumentoDaPasta } from '../../common/motofrete';
+import {
+  conferenciaDoMotofrete,
+  conferirConvocacao,
+  detalheDoDescanso,
+  ultimoDiaParaConvocar,
+  type EntradaDasConferencias,
+} from './conferencias';
 import { FRASE_PRAZO_NO_DIA_DO_TURNO, O_REGEM_RECUSA_A_ANTECEDENCIA } from './textos';
 
 // AS CONFERÊNCIAS DA CONVOCAÇÃO (frente 3 da contratação, fase 7; protótipo `regem-contratacao-intermitente.html`, aba
@@ -298,5 +305,60 @@ describe('as conferências da convocação · a gaveta (A:129–141)', () => {
     });
     // A loja sem relógio: nenhuma linha.
     expect(rel(null).linhas.map((l) => l.codigo)).not.toContain('relogio');
+  });
+});
+
+// A PASTA DO MOTOFRETE (frente 5): só no turno do entregador de moto, pela validade NO DIA DO TURNO.
+describe('a pasta do motofrete na convocação', () => {
+  const itens = (inspecao: string | null): DocumentoDaPasta[] =>
+    ITENS_DA_PASTA.map((item) => ({ item, venceEm: item === 'cnh' ? '2030-03-14' : item === 'inspecao' ? inspecao : null }));
+  const pasta = (docs: DocumentoDaPasta[], dia: string) => pastaDoMotofrete(docs, dia, 'moto');
+
+  it('em dia no turno: ✓', () => {
+    expect(conferenciaDoMotofrete({ pasta: pasta(itens('2027-06-10'), '2027-01-23'), travam: true })).toMatchObject({
+      codigo: 'motofrete', ok: true, titulo: 'Pasta do motofrete em dia', frase: null,
+    });
+  });
+
+  it('a inspeção que vence ANTES do turno já conta: avisa, ou trava com o ajuste', () => {
+    const p = pasta(itens('2027-01-22'), '2027-01-23');
+    const avisa = conferenciaDoMotofrete({ pasta: p, travam: false });
+    expect(avisa).toMatchObject({ ok: 'aviso', titulo: 'Pasta do motofrete vencida', frase: null });
+    expect(avisa.detalhe).toBe(
+      'No dia do turno estará com a inspeção da moto vencida. Confira a pasta em Delivery › Entregadores. Aceitar moto fora da regra é ' +
+        'infração (Lei 12.009, art. 7º).',
+    );
+    const trava = conferenciaDoMotofrete({ pasta: p, travam: true });
+    expect(trava.ok).toBe(false);
+    expect(trava.frase).toBe('No dia do turno estará com a inspeção da moto vencida. Confira a pasta em Delivery › Entregadores.');
+    // no próprio dia do vencimento ainda vale
+    expect(conferenciaDoMotofrete({ pasta: pasta(itens('2027-01-23'), '2027-01-23'), travam: true }).ok).toBe(true);
+  });
+
+  it('a pasta vazia diz tudo o que falta, com "e" no fim', () => {
+    expect(conferenciaDoMotofrete({ pasta: pasta([], '2027-01-23'), travam: false })).toMatchObject({
+      ok: 'aviso',
+      titulo: 'Pasta do motofrete incompleta',
+      detalhe: expect.stringContaining(
+        'Falta conferir a idade (21 anos ou mais), a CNH da moto, o curso especializado, o colete com faixas refletivas, os itens da moto e a ' +
+          'inspeção da moto.',
+      ),
+    });
+  });
+});
+
+describe('o turno do entregador de moto', () => {
+  it('a hora do contrato diz os 30%, e a pasta entra por último na gaveta', () => {
+    const pasta = pastaDoMotofrete([], '2027-01-23', null);
+    const base = entrada();
+    const r = conferirConvocacao({ ...base, admissao: { ...base.admissao, periculosidadePct: 30 }, motofrete: { pasta, travam: false } });
+    expect(r.linhas.find((l) => l.codigo === 'contrato')?.detalhe).toMatch(/^A hora é de R\$\s50,00, mais 30% de periculosidade; das 22h às 5h/);
+    expect(r.linhas[r.linhas.length - 1]).toMatchObject({ codigo: 'motofrete', ok: 'aviso' });
+    expect(r).toMatchObject({ pode: true, pedeMotivo: false, fraseQueTrava: null });
+    // com o ajuste ligado, trava com a frase da pasta
+    const t = conferirConvocacao({ ...base, motofrete: { pasta, travam: true } });
+    expect(t.pode).toBe(false);
+    expect(t.fraseQueTrava).toMatch(/^Falta conferir a idade/);
+    expect(t.mensagem).toBe(t.fraseQueTrava);
   });
 });
