@@ -125,7 +125,7 @@ export interface NfceInput {
   cartao?: { tpIntegra?: 1 | 2; cnpjCredenciadora?: string | null; bandeira?: string | null; autorizacao?: string | null } | null;
   // Valores do PEDIDO (não do item). O builder rateia entre os itens; ver a nota
   // sobre as regras W14/W16 em `montarNfceXml`.
-  desconto?: number; // desconto bancado pela LOJA (o do marketplace não é desconto na nota)
+  desconto?: number; // o desconto que vai na NOTA (`valoresFiscaisDoPedido` decide o que entra)
   frete?: number; // taxa de entrega QUANDO é da loja (receita dela, compõe a operação)
   /**
    * Outras despesas acessórias (W15/I17a). É por aqui que a taxa de entrega entra quando a nota

@@ -238,33 +238,25 @@ Developer Portal sai em **02/12/2026**; o iFood avisou que **o cronograma de tra
 reforma pode trazer novas mudanças na Merchant API. Status das datas: `OFICIAL` (comunicado do canal), cronograma de
 transição `NÃO CONFIRMADO`.
 
-**Como o Regem faz hoje** (a regra atual da documentação do iFood):
-- `delivery/adapters.ts` (`adaptarIfood`) grava cada patrocínio de cada benefício em `pedido_externo.descontos` (jsonb), com
-  `quemBanca`: `loja` (MERCHANT), `marketplace` (**IFOOD, EXTERNAL e CHAIN juntos**) ou `indefinido`; `alvo` = o `target`.
-  O payload inteiro fica em `pedido_externo.raw` (mig 039) — dá para recalcular pedidos antigos.
-- `fiscal/destinatario.ts` (`valoresFiscaisDoPedido`): o desconto da nota = só o bancado pela **loja**, fora o de
-  `DELIVERY_FEE`. O bancado pelo marketplace não entra (a base fica cheia, porque a loja recebe no repasse).
-- `nfce-xml.builder.ts`: `vNF = vProd − vDesc + vFrete + vOutro`, com **um** `detPag` no valor da nota. Hoje o subsídio
-  do iFood entra embutido nesse pagamento.
-- `common/faturamento.ts` (`descontoLojaProduto`) segue a mesma regra no faturamento gerencial; `desconto_marketplace`
-  "volta no repasse".
-
-**O que muda no Regem (plano — implementar contra a documentação de 02/12, regra V20):**
-1. **Adaptador:** guardar em cada linha de `descontos` o patrocinador como veio (`IFOOD`, `MERCHANT`, `EXTERNAL`, `CHAIN`) e o
-   `targetId` — hoje IFOOD, EXTERNAL e CHAIN viram o mesmo `marketplace` e a regra nova precisa separá-los. Jsonb, sem
-   migration; `quemBanca` continua como está (o faturamento e o repasse dependem dele).
-2. **Nota:** desconto fiscal = o da loja (como hoje) **+ o do IFOOD em `CART`, `ITEM` ou `PROGRESSIVE_DISCOUNT_ITEM`**, nos
-   pedidos da vigência em diante. `ITEM` vai no `vDesc` **do item** do `targetId` (o desconto de item não se rateia — importa
-   para a segregação do regime de bar e restaurante, §4.2); `CART` se rateia como hoje. `EXTERNAL`, `CHAIN` e `DELIVERY_FEE`
-   nunca. O `detPag` acompanha o `vNF` novo (o cliente pagou o líquido).
-3. **Vigência como dado, não literal:** data de início configurável na distribuição (padrão 01/01/2027 00:00 de Brasília,
-   pela data do pedido), porque o cronograma de transição ainda não saiu.
-4. **Faturamento gerencial e conferência do repasse: não mudam** — o dinheiro que entra é o mesmo. O total da nota do pedido
-   do iFood fica menor que o faturamento pelo valor do subsídio; o relatório que compara os dois explica a diferença.
-5. **Testes** com os exemplos do comunicado (CART R$ 10,00 IFOOD; ITEM R$ 4,99 IFOOD + MERCHANT R$ 0,00; DELIVERY_FEE;
-   EXTERNAL e CHAIN) e um pedido de cada lado da data de vigência.
+**Como o Regem faz** (desde 20/12/2026; sem migration):
+1. **O tradutor do pedido decide, uma vez só.** `delivery/adapters.ts` (`adaptarIfood`) grava cada patrocínio de cada benefício em
+   `pedido_externo.descontos` (jsonb) com `quemBanca` (`loja`, `marketplace` ou `indefinido`, como sempre), o `patrocinador` como
+   veio (`MERCHANT`, `IFOOD`, `EXTERNAL`, `CHAIN`), o item (`alvoId`) e, no subsídio do iFood que é desconto da nota, `naNota`.
+   A regra está em `fiscal/subsidio-ifood.ts`: patrocinador `IFOOD`, alvo `CART`, `ITEM` ou `PROGRESSIVE_DISCOUNT_ITEM`, pedido
+   feito a partir da data.
+2. **A nota lê a marca.** `fiscal/destinatario.ts` (`valoresFiscaisDoPedido`): o desconto da nota = o bancado pela loja + o marcado
+   `naNota`, sempre fora o de `DELIVERY_FEE`. O `vNF` e o `detPag` acompanham: são o que o cliente pagou.
+3. **A data é um ajuste da distribuição.** `IFOOD_SUBSIDIO_NA_NOTA_DESDE` (padrão: 01/01/2027, meia-noite de Brasília), pela data do
+   pedido. Se o iFood mudar o calendário, muda-se na nuvem, e a marca viaja com o pedido: o servidor da loja só a lê.
+4. **Faturamento gerencial e repasse não mudam.** Seguem por `quemBanca`; o dinheiro que entra é o mesmo. A nota do pedido do iFood
+   fica menor que o faturamento pelo valor do subsídio.
+5. **O desconto de item ainda é rateado.** O de `ITEM` entra no desconto da nota e é rateado entre as linhas, como o da loja sempre
+   foi. O item certo já fica gravado (`alvoId`); pôr o desconto só nele anda junto com a separação do regime de bar e restaurante
+   (§4.2), que é onde a diferença aparece.
 6. **Contador da loja:** confirmar o tratamento contábil do subsídio que o iFood paga no repasse (deixa de estar dentro da
    venda da nota). Não é decisão do sistema.
+
+Testes: `fiscal/subsidio-ifood.spec.ts`, com os exemplos do comunicado e um pedido de cada lado da data.
 
 **Na reforma:** o `vDesc` sai da base do IBS/CBS em todos os anos (base da skill `cupom-fiscal`, ref. 09 §4) — o subsídio do
 iFood como desconto **reduz a base** da nota. O Simples entra no IBS/CBS em 2027 (§4, calendário). Fora deste comunicado:
@@ -672,7 +664,7 @@ por inutilização — nunca reusado.
 | **B3** | **Transportador na logística do marketplace** (P27) — hoje declaramos a própria loja em toda entrega com `indPres=4` | Depende do B1 |
 | **B4** | **Lista completa das séries já em uso** no estabelecimento | Da Eclética (ou do portal da SEFAZ). É o que destrava o A2 |
 | **B5** | **Quem documenta qual venda: Regem ou Eclética** | Da loja. Hoje a Eclética já emite NFC-e para este CNPJ. Se a mesma venda passar pelos dois sistemas, saem **duas notas para uma venda** — receita em dobro no Simples. Antes de ligar a emissão automática em produção, cada canal (balcão, totem, delivery próprio, marketplace) precisa ter **um** emissor definido. **O interruptor existe desde 24/09/2026**: Configuração fiscal → Terminais que emitem NFC-e |
-| **B6** | **Subsídio do iFood como desconto na nota a partir de 01/01/2027** (§4.4) — separar o patrocinador no adaptador, levar o IFOOD de `CART`/`ITEM`/`PROGRESSIVE_DISCOUNT_ITEM` ao `vDesc` (o de item no próprio item), vigência configurável, testes com os exemplos do comunicado | Do iFood: a documentação de Restaurantes (02/12/2026) e o **cronograma de transição** (ainda não comunicado). Do contador da loja: o tratamento contábil do subsídio pago no repasse |
+| **B6** | **Subsídio do iFood como desconto na nota a partir de 01/01/2027** (§4.4) — **feito em 20/12/2026** (o IFOOD de `CART`/`ITEM`/`PROGRESSIVE_DISCOUNT_ITEM` vai ao `vDesc`, com a data como ajuste). Falta o desconto de item no próprio item, junto com a separação do regime de bar e restaurante (§4.2) | Do iFood: a documentação de Restaurantes (02/12/2026) e o **cronograma de transição** (ainda não comunicado). Do contador da loja: o tratamento contábil do subsídio pago no repasse |
 
 ### C. Pronto, mas ainda não nas lojas
 
@@ -737,6 +729,7 @@ por inutilização — nunca reusado.
 
 | Data | O que mudou |
 |---|---|
+| 20/12/2026 | **O subsídio do iFood vira desconto na nota nos pedidos feitos a partir de 01/01/2027** (§4.4, pendência B6). O tradutor do pedido marca a linha (`naNota`) e a nota a soma ao `vDesc`; indústria, rede e taxa de entrega continuam fora, e o faturamento e o repasse não mudam. A data é um ajuste da distribuição (`IFOOD_SUBSIDIO_NA_NOTA_DESDE`). Feito pelo comunicado oficial; a página de Restaurantes do portal do iFood ainda precisa ser conferida por uma pessoa. Sem migration. |
 | 16/12/2026 | **CNPJ com letras (alfanumérico): o cadastro aceita, a NFC-e ainda recusa com o motivo** (pendência P28, AG0 C4). O emitente com letras não emite (pré-voo e reserva), os montadores recusam em vez de tirar as letras, e o destinatário com letras não vai na nota; o leiaute novo (NT 2026.004) fica para quando a vigência em produção for confirmada. Sem migration. |
 | 27/11/2026 | **Comunicado do iFood: o subsídio do iFood vira desconto na nota a partir de 01/01/2027** (§4.4, pendência B6). Registrado o comunicado, como o Regem trata hoje (o IFOOD junto com EXTERNAL e CHAIN como `marketplace`, fora do `vDesc`) e o plano: patrocinador separado no adaptador, IFOOD de carrinho e de item no `vDesc` (o de item no próprio item), vigência configurável, faturamento e repasse sem mudança, testes com os exemplos do comunicado. Implementar contra a documentação de 02/12/2026. Sem código neste registro. |
 | 28/09/2026 | **Token do IBPT do lojista — opcional** (mig 292, decisão do dono). O manual do IBPT (0.13, §3.3) diz que o token do webservice é do EMPRESÁRIO, que o entrega a quem faz o sistema. Então a Configuração fiscal ganhou a seção "Tributos aproximados no cupom": mostra a tabela em uso e, opcionalmente, recebe o token do lojista com o passo a passo do site do IBPT (conta de pessoa física → empresa com o CNPJ do estabelecimento → copiar o token). O token é testado na hora com o CNPJ do emitente (recusado = não guarda), fica cifrado em `fiscal_credencial` (só na nuvem; a tela vê os 4 últimos) e alimenta uma tabela PRÓPRIA da empresa (`ibpt_versao.tenant_id`): todo dia a nuvem consulta a API do IBPT só pelos NCMs dos produtos dela, com descrição/valor genéricos. A emissão usa a própria quando ela cobre TODOS os NCMs da nota; senão, a da Regem inteira — uma nota nunca cita duas fontes. O servidor da loja recebe a própria em `GET /fiscal/ibpt/:uf/propria` (404 apaga a cópia local). Sem token, nada muda. |
