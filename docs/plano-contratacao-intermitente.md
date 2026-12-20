@@ -25,6 +25,13 @@
 > quem já passou pela empresa (o CPF é único na empresa, mig 576), os dependentes além dos códigos 01, 03 e 99 \[confirmar
 > com a contabilidade\], os 90 dias até apagar os arquivos da admissão encerrada \[confirmar com o jurídico\], outro país além
 > do Brasil na página do link e o termo aditivo da vaga CLT.
+> **Frente 3 (fases 6 a 8, num PR só):** o turno oferecido, a convocação formal e a conta do dia com o recibo, com as
+> migrations **589** (o turno oferecido, só as contagens, que descem à loja), **590** (os avisos, o link da página do
+> trabalhador, a convocação e o PIS) e **591** (a conta do dia, o lançamento do pagamento, o histórico e o vale do turno) — a
+> 590 e a 591 só na nuvem. A página do trabalhador é a `/t/<código>`, sem login. Até a frente 4, a loja paga pelo app do banco
+> e lança o pagamento com o comprovante. O que entrou e as diferenças do protótipo estão no changelog de 19/12/2026 em
+> `docs/decisoes-design.md` §6. **A fase 9 (o fechamento do mês) fica para um PR próprio:** ela depende de a contabilidade
+> dizer o formato que o programa de folha importa e quem gera o comprovante do INSS e do FGTS (pergunta 8).
 > **Proposta de 19/12/2026, NÃO APROVADA:** a assinatura pelo próprio Regem, sem a ZapSign e sem custo por documento
 > (seção 8). No mesmo dia, o dono manteve a ZapSign (CI-23): "vamos manter o zap singner e continuar o plano". A aba saiu
 > do protótipo, que voltou à versão 1; ela continua no histórico do #1791.
@@ -280,7 +287,7 @@ Valem para todas as fases:
     configurou na Secullum ("Not.", "Noturnas", "AdicNot"), em minutos (`grupoDaColuna` em
     `backend/src/modules/ponto-oficial/regras.ts`). Se elas vêm em minutos de relógio ou já reduzidas depende da
     configuração de cada loja. A recomendação é que a conta do dia faça a hora noturna reduzida pelas batidas (CLT,
-    art. 73) e use a soma da Secullum só para conferir \[confirmar ao construir a fase 8\].
+    art. 73) e use a soma da Secullum só para conferir. Ficou assim na fase 8.
   - **A conta só fecha com o cartão "lido".** As situações "não lido", "incompleto" (sem a saída final) e "sem batida"
     deixam a conta pendente, e ela nunca vira zero hora nem falta.
   - **Ajuste depois do Pix:** se a Secullum mudar o cartão depois do pagamento, a diferença entra no fechamento do mês

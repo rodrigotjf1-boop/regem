@@ -340,6 +340,44 @@ empregadas; § 4º: o comércio), 8º e 16; Lei 10.101/2000, art. 6º; CLT, arts
 aos domingos, será organizada uma escala de revezamento quinzenal, que favoreça o repouso dominical"). Decisões:
 `decisoes-design.md` §6, 14/12/2026 e 15/12/2026 (o domingo das empregadas, a pedido da contabilidade da loja piloto).
 
+### 3.2 A conta do dia do intermitente — `backend/src/common/conta-do-turno.ts`, `horas-das-batidas.ts` e `inss-do-mes.ts`
+
+A loja paga ao fim de cada turno (CLT, art. 452-A §6º). Tudo é calculado em **centavos inteiros**, com a metade para cima
+(`arred`), e as marcações vêm de **uma fonte só por dia**: o ponto do Regem ou o cartão da Secullum (`fonteDoDia`).
+
+1. **Os minutos.** As batidas se pareiam na ordem do tempo, e o turno que passa da meia-noite é um turno só. A noite é das
+   22h às 5h. Até 5 min em cada ponta e 10 no dia, vale o horário convocado (CLT, art. 58 §1º). Batida que falta ou fora de
+   ordem deixa a conta **incompleta**: nunca vira zero hora nem falta.
+2. **As horas.** `h` é a hora do contrato. O minuto de relógio da noite vale 8/7 do de dia, porque a hora da noite tem
+   52 min 30 s (CLT, art. 73 §1º): `horas = h × (7 × minDia + 8 × minNoite) ÷ 420`.
+3. **O adicional noturno.** São 20% das horas da noite. Se a hora da noite do contrato render mais, vale ela.
+4. **A hora extra.** Passou de 8 h no dia (a hora reduzida conta), entra só o acréscimo de 50%. O da noite incide sobre a
+   hora já com o adicional (TST, SDI-1, OJ 97) \[a base: confirmar com a contabilidade\].
+5. **As outras parcelas,** sobre `base = horas + adicional + extra`:
+
+   | Parcela | Conta |
+   |---|---|
+   | DSR | `base ÷ 6` |
+   | Férias | `(base + DSR) ÷ 12` |
+   | 1/3 de férias | `férias ÷ 3` |
+   | 13º | `(base + DSR) ÷ 12` |
+   | **Bruto** | a soma de tudo |
+
+6. **O INSS (CI-3).** A tabela é progressiva e fecha no mês: `INSS da conta = INSS(bruto do mês até ela) − o já retido no mês`.
+   O mês é o do **pagamento**, e a soma é da pessoa na empresa inteira \[confirmar com a contabilidade\]. As faixas se somam
+   em centavos × pontos-base e se arredondam uma vez, no fim. O valor fica congelado no lançamento.
+7. **O líquido** é `bruto − INSS`. O FGTS (8% do bruto) a loja paga à parte, e o imposto de renda só avisa acima de
+   R$ 5.000,00 no mês \[confirmar com a contabilidade\]. O vale-transporte nunca entra no Pix.
+8. **Desmarcar sem justo motivo** custa 50% da conta inteira do turno (CLT, art. 452-A §4º), em até 30 dias. A multa não leva
+   INSS nem imposto de renda \[confirmar com a contabilidade\].
+
+| Exemplo (hora de R$ 50,00, 1º pagamento do mês, tabela de 2026) | Bruto | INSS | Líquido |
+|---|---|---|---|
+| 8 h de dia | R$ 557,41 | R$ 41,81 | R$ 515,60 |
+| Das 19h às 3h, com 1 h de intervalo antes das 22h | R$ 617,13 | R$ 46,28 | R$ 570,85 |
+
+A conta paga não muda: se as marcações mudarem depois, fica a marca, e a diferença se resolve no fechamento do mês.
+
 ---
 
 ## 4. Integrações (mapa e prioridade)
