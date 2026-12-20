@@ -60,6 +60,10 @@ describe('entrada pela Evolution — o que a mensagem é', () => {
   it('texto, legenda, áudio, voto da enquete e opção tocada', () => {
     expect(lerMensagemEvolution({ message: { conversation: 'oi' } })).toEqual({ tipo: 'text', texto: 'oi', opcaoId: null });
     expect(lerMensagemEvolution({ message: { extendedTextMessage: { text: 'link' } } }).texto).toBe('link');
+    // O texto gigante vale até o limite da API oficial (4.096 letras), em qualquer tipo de mensagem.
+    expect(lerMensagemEvolution({ message: { conversation: 'a'.repeat(60_000) } }).texto).toHaveLength(4096);
+    expect(lerMensagemEvolution({ message: { imageMessage: { caption: 'b'.repeat(60_000) } } }).texto).toHaveLength(4096);
+    expect(lerMensagemEvolution({ message: { conversation: 'c'.repeat(4096) } }).texto).toHaveLength(4096);
     expect(lerMensagemEvolution({ message: { audioMessage: {} } })).toEqual({ tipo: 'audio', texto: '', opcaoId: null });
     expect(lerMensagemEvolution({ message: { imageMessage: { caption: 'esse' } } })).toMatchObject({ tipo: 'image', texto: 'esse' });
     expect(

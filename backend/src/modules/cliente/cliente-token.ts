@@ -1,4 +1,4 @@
-import { createHmac } from 'node:crypto';
+import { createHmac, timingSafeEqual } from 'node:crypto';
 
 // Token assinado do cliente do cardápio ("link mágico"): identifica o cliente
 // sem senha. HMAC-SHA256 sobre { cli, tenant } com o segredo do app. Guardado no
@@ -28,12 +28,16 @@ export function assinarCliente(clienteId: string, tenantId: string): string {
   return `${payload}.${assinatura(payload)}`;
 }
 
+// Aceita só texto: na consulta da URL o mesmo parâmetro repetido chega como lista, e isso é "sem sessão", nunca erro 500.
 export function verificarCliente(
-  token?: string | null,
+  token?: unknown,
 ): { cli: string; tenant: string } | null {
-  if (!token || !token.includes('.')) return null;
+  if (typeof token !== 'string' || !token.includes('.')) return null;
   const [payload, sig] = token.split('.');
-  if (!payload || !sig || assinatura(payload) !== sig) return null;
+  if (!payload || !sig) return null;
+  const esperada = Buffer.from(assinatura(payload), 'utf8');
+  const recebida = Buffer.from(sig, 'utf8');
+  if (recebida.length !== esperada.length || !timingSafeEqual(recebida, esperada)) return null;
   try {
     const d = JSON.parse(unb64u(payload));
     if (!d?.cli || !d?.tenant) return null;
