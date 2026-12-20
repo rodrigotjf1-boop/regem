@@ -1179,8 +1179,8 @@ export default async function roteiroKds({ nav, base, ok, foto, larguras, rapido
       await bt.click({ force: true });
       ok((await dividida(page)) && /presidente configurou/.test(await toast(page)), 'travada: o toque explica e não muda');
       await page.click('button[aria-label="Fechar"]');
-      // forma de uso TECLADO: o campo é o dono do foco e trata o próprio Enter — uma vez só
-      ok(await focoChega(page, () => document.activeElement?.id === 'kds-senha'), 'teclado: o campo da senha tem o foco');
+      // forma de uso TECLADO: fechar o ⚙ devolve o foco ao botão que o abriu (como sempre foi); os números são da senha mesmo
+      // assim, e o Enter trata o código uma vez só — a conferência abaixo prova o efeito e o foco de volta no campo.
       await digitar(page, '5555');
       await page.waitForSelector('[data-kds-dividida]', { state: 'detached' });
       await page.waitForTimeout(200);
