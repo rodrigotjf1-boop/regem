@@ -505,6 +505,7 @@ p.pre-chips{margin:8px 0 0}
 .contrato-papel > p{margin:0 0 10px}
 .contrato-clausulas{margin:0;padding-left:22px;display:grid;gap:8px}
 .contrato-clausulas li{min-width:0}
+.contrato-aceite{display:grid;gap:4px;margin-top:16px;padding:10px 12px;border:1px solid #E2A340;border-radius:6px;background:#FBF4E7;min-width:0;overflow-wrap:anywhere}
 .contrato-assina{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,160px),1fr));gap:18px;margin-top:22px}
 .contrato-assina span{border-top:1px solid var(--ink-2);padding-top:6px;font-size:12.5px;color:var(--ink-2);min-width:0;overflow-wrap:anywhere}
 .contrato-conf{display:inline-block;font-size:11.5px;font-weight:800;color:var(--warn);background:var(--warn-bg);border-radius:6px;padding:0 6px}
@@ -1072,7 +1073,7 @@ span.notas-conf,.aviso-faixa span.notas-conf{font-weight:700;color:var(--warn)}
     <li class="fluxo-passo fluxo-faz-pessoa fluxo-faz-gerente">
       <div class="fluxo-corpo">
         <h4><span class="fluxo-n">5</span>Contrato por escrito</h4>
-        <p>O contrato traz o valor da hora, de dia e de noite, e o WhatsApp como meio de convocar e responder. Vão junto a declaração do vale-transporte e a ciência das regras; o termo de imagem e voz é opcional e à parte. A assinatura eletrônica nasce desligada, com o preço, numa conta da DMS (a empresa que distribui o Regem). Sem ela, a loja imprime, a pessoa assina no papel e a loja anexa.</p>
+        <p>O contrato traz o valor da hora, de dia e de noite, e o WhatsApp como meio de convocar e responder. Vão junto a declaração do vale-transporte e o regulamento interno; o termo de imagem e voz é opcional e à parte. A assinatura eletrônica nasce desligada, com o preço, numa conta da DMS (a empresa que distribui o Regem). Sem ela, a loja imprime, a pessoa assina no papel e a loja anexa.</p>
         <p class="fluxo-voce" data-mostra="fluxo-papel:pessoa"><b>A pessoa:</b> assina pelo link que chega no WhatsApp.</p>
         <p class="fluxo-voce" data-mostra="fluxo-papel:gerente"><b>Gerente:</b> confere o valor da hora, e quem assina pela loja assina.</p>
       </div>
@@ -2483,7 +2484,7 @@ span.notas-conf,.aviso-faixa span.notas-conf{font-weight:700;color:var(--warn)}
                   <span class="ic trava" data-mostra="admissao-carla:meio" aria-hidden="true">!</span>
                   <span class="t">Contrato assinado
                     <small data-mostra="admissao-carla:inicio|vencido">Sai quando os dados chegarem: ele leva o CPF e o endereço dela.</small>
-                    <small data-mostra="admissao-carla:meio">O envelope está pronto: o contrato, a declaração do vale-transporte e a ciência das regras; o termo de imagem e voz vai à parte.</small>
+                    <small data-mostra="admissao-carla:meio">O envelope está pronto: o contrato, a declaração do vale-transporte e o regulamento interno; o termo de imagem e voz vai à parte.</small>
                   </span>
                   <span class="admissao-acao" data-mostra="admissao-carla:meio"><button type="button" class="bt-l" data-grupo="vista" data-valor="contrato">Abrir o envelope (aba Contrato e assinatura)</button></span>
                 </li>
@@ -2611,7 +2612,7 @@ span.notas-conf,.aviso-faixa span.notas-conf{font-weight:700;color:var(--warn)}
                 <li><span class="ic ok" aria-hidden="true">✓</span><span class="t">Registro no eSocial, com o recibo<small>Aceito em 13/01; o recibo está guardado (aba eSocial).</small></span></li>
                 <li><span class="ic ok" aria-hidden="true">✓</span><span class="t">Declaração do vale-transporte<small>Assinada em 12/01, com o contrato.</small></span></li>
               </ul>
-              <p class="dica">Fora da lista: o termo de imagem e voz, assinado em 12/01, vale por 12 meses.</p>
+              <p class="dica">Fora da lista: o termo de imagem e voz, assinado em 12/01, vale por 12 meses e acaba antes se o contrato terminar.</p>
             </div>
           </section>
         </div>
@@ -2719,7 +2720,7 @@ span.notas-conf,.aviso-faixa span.notas-conf{font-weight:700;color:var(--warn)}
               <ul class="admissao-lista-curta">
                 <li>Dizer não muda nada no contrato, nas convocações e no pagamento.</li>
                 <li>Não há pagamento pelo uso.</li>
-                <li>Vale por 12 meses ou enquanto durar o contrato.</li>
+                <li>Vale por 12 meses e acaba antes se o contrato terminar.</li>
                 <li>Você pode desistir quando quiser; as publicações saem em até 15 dias úteis.</li>
               </ul>
               <div class="admissao-radios" role="radiogroup" aria-label="Termo de uso de imagem e voz">
@@ -2931,7 +2932,7 @@ span.notas-conf,.aviso-faixa span.notas-conf{font-weight:700;color:var(--warn)}
 <!-- ═════════════ CONTRATO E ASSINATURA ═════════════ -->
 <section class="vista" id="v-contrato" data-mostra="vista:contrato" aria-labelledby="t-contrato">
 <h1 id="t-contrato">Contrato e assinatura</h1>
-<p class="intro">O contrato do intermitente é escrito e assinado pela loja e pela pessoa (CLT, a Consolidação das Leis do Trabalho, art. 452-A). O Regem monta um <b>envelope</b>, o pacote de uma assinatura: o contrato com o valor da hora de dia e de noite e o WhatsApp como meio de convocar e de responder, a declaração do vale-transporte e a ciência das regras da loja. O <b>termo de imagem e voz</b> vai à parte e é opcional. A <b>assinatura pela internet</b> nasce <b>desligada</b>, com o preço ao lado: sem ela, a loja imprime, as duas partes assinam no papel e a loja anexa a cópia. Os códigos CI-n são as decisões aprovadas pelo dono em 17/12/2026.</p>
+<p class="intro">O contrato do intermitente é escrito e assinado pela loja e pela pessoa (CLT, a Consolidação das Leis do Trabalho, art. 452-A). O Regem monta um <b>envelope</b>, o pacote de uma assinatura: o contrato com o valor da hora de dia e de noite e o WhatsApp como meio de convocar e de responder, a declaração do vale-transporte e o regulamento interno da loja. Cada documento termina com o aviso de aceite: quem assina declara que leu, entendeu e concorda com todos os termos. O <b>termo de imagem e voz</b> vai à parte e é opcional. A <b>assinatura pela internet</b> nasce <b>desligada</b>, com o preço ao lado: sem ela, a loja imprime, as duas partes assinam no papel e a loja anexa a cópia. Os códigos CI-n são as decisões aprovadas pelo dono em 17/12/2026.</p>
 
 <div class="ctls">
   <div class="ctl" role="group" aria-labelledby="contrato-g-cena"><span id="contrato-g-cena">Cena</span>
@@ -2963,6 +2964,8 @@ span.notas-conf,.aviso-faixa span.notas-conf{font-weight:700;color:var(--warn)}
   </div>
   <div class="ctl" role="group" aria-labelledby="contrato-g-tipo" data-mostra="contrato-cena:texto"><span id="contrato-g-tipo">Documento</span>
     <button type="button" data-grupo="contrato-tipo" data-valor="intermitente" data-padrao>Contrato intermitente</button>
+    <button type="button" data-grupo="contrato-tipo" data-valor="vt">Vale-transporte</button>
+    <button type="button" data-grupo="contrato-tipo" data-valor="regulamento">Regulamento interno</button>
     <button type="button" data-grupo="contrato-tipo" data-valor="clt12">CLT 12x36</button>
     <button type="button" data-grupo="contrato-tipo" data-valor="clt52">CLT 5x2</button>
     <button type="button" data-grupo="contrato-tipo" data-valor="aditivo">Termo aditivo (para CLT)</button>
@@ -3016,7 +3019,7 @@ span.notas-conf,.aviso-faixa span.notas-conf{font-weight:700;color:var(--warn)}
           <ul class="falta contrato-docs">
             <li><span class="ic neu" aria-hidden="true">1</span><span class="t">Contrato de trabalho intermitente<small>Atendente de salão · hora de dia R$ 50,00 · hora de noite R$ 60,00 · convocar e responder pelo WhatsApp</small></span><span class="contrato-acao"><button type="button" class="bt-l" data-grupo="contrato-cena" data-valor="texto">Ler o contrato</button></span></li>
             <li><span class="ic neu" aria-hidden="true">2</span><span class="t">Declaração do vale-transporte<small>O endereço e os meios que a Carla informou no link: ida e volta de ônibus. Vale a declaração eletrônica (Decreto 10.854/2021, art. 112).</small></span></li>
-            <li><span class="ic neu" aria-hidden="true">3</span><span class="t">Ciência das regras da loja<small>As regras da loja Centro, versão de 10/01/2027.</small></span></li>
+            <li><span class="ic neu" aria-hidden="true">3</span><span class="t">Regulamento interno da loja<small>O regulamento da loja Centro, versão de 10/01/2027, com o compromisso de cumprir.</small></span></li>
           </ul>
           <p class="dica">O mesmo envelope serve ao contrato CLT 12x36 ou 5x2 e ao termo aditivo de quem passa de intermitente a CLT (CI-9). Fora do envelope, pelo WhatsApp da loja: o aceite de cada convocação e a ciência de cada recibo.</p>
         </div>
@@ -3145,14 +3148,52 @@ span.notas-conf,.aviso-faixa span.notas-conf{font-weight:700;color:var(--warn)}
         <p>Entre a <b>Burger da Praça</b>, CNPJ <span class="num">**.***.***/0001-**</span>, loja Centro, a empregadora, e <b>Carla Souza</b>, CPF <span class="num">***.456.789-**</span>, com o domicílio informado na admissão, a empregada:</p>
         <ol class="contrato-clausulas">
           <li><b>Função e local.</b> Atendente de salão, na loja Centro.</li>
+          <li><b>Como é este contrato.</b> É um contrato de trabalho intermitente, sem data para acabar (CLT, arts. 443, §3º, e 452-A): há trabalho quando a loja convoca e a empregada aceita. Não há número mínimo de convocações. A loja registra o contrato na Carteira de Trabalho Digital antes do primeiro dia de trabalho.</li>
           <li><b>Valor da hora.</b> R$ 50,00 a hora de dia e R$ 60,00 a hora de noite, das 22h às 5h. A hora da noite conta 52 min 30 s e já leva o adicional de 20% (CLT, art. 73). O valor nunca fica abaixo do valor-hora do salário mínimo nem do que ganham os colegas da mesma função, em contrato intermitente ou não (CLT, art. 452-A).</li>
-          <li><b>Convocação e resposta.</b> A loja convoca pelo WhatsApp, com pelo menos 3 dias corridos de antecedência e a jornada. A empregada responde pelo WhatsApp em até 1 dia útil; o silêncio vale recusa. Recusar não quebra o contrato (art. 452-A, §§1º a 3º; Portaria 671, art. 35).</li>
-          <li><b>Falta ou desmarque.</b> Aceita a convocação, a parte que descumprir sem justo motivo paga à outra, em até 30 dias, multa de 50% do que seria devido (§4º).</li>
-          <li><b>Tempo sem convocação.</b> Não é tempo à disposição da loja, e a empregada pode trabalhar para outros (§5º). Nada é pago por "ficar disponível".</li>
-          <li><b>Pagamento.</b> Ao fim de cada período trabalhado, por Pix na chave do CPF dela <span class="contrato-conf">a confirmar</span>, com as cinco parcelas: a remuneração, as férias proporcionais com 1/3, o 13º proporcional, o DSR (descanso semanal remunerado) e os adicionais, e um recibo com cada uma (§§6º e 7º).</li>
-          <li><b>INSS e FGTS.</b> A loja recolhe a contribuição ao INSS (a Previdência) e o FGTS (o fundo de garantia) sobre o que pagou no mês e entrega o comprovante (§8º).</li>
-          <li><b>Férias.</b> A cada 12 meses, um mês sem convocação nos 12 seguintes (§9º), que pode ser dividido em até 3 períodos (Portaria 671, art. 31).</li>
+          <li><b>Convocação e resposta.</b> A loja convoca pelo WhatsApp, com pelo menos 3 dias corridos de antecedência, e diz a loja, o dia, o horário, a função e o valor da hora. A empregada responde pelo WhatsApp em até 1 dia útil; o silêncio vale recusa. Recusar é um direito: não quebra o contrato, não é falta e não traz punição (CLT, art. 452-A, §§1º a 3º; Portaria 671/2021, art. 35). Se o turno for trabalhado, os dois prazos contam como cumpridos (Portaria 671/2021, art. 34). Quem troca de número avisa a loja.</li>
+          <li><b>Falta ou desmarque.</b> Aceita a convocação, a parte que descumprir sem justo motivo paga à outra, em até 30 dias, multa de 50% do que seria devido, que pode ser compensada no mesmo prazo (CLT, art. 452-A, §4º). Antes de cobrar, a loja ouve o motivo; a doença com atestado e as faltas que a lei permite são justo motivo (CLT, art. 473).</li>
+          <li><b>Tempo sem convocação.</b> Não é tempo à disposição da loja e não é pago. Nele, a empregada pode trabalhar para outros (CLT, art. 452-A, §5º; Portaria 671/2021, art. 36).</li>
+          <li><b>Ponto, intervalo e hora extra.</b> As horas pagas são as marcadas no ponto da loja: a entrada, o intervalo e a saída, na hora em que acontecem, cada pessoa com a própria marcação. O turno respeita o limite de horas da lei, o intervalo de descanso (CLT, art. 71) e 11 horas entre um turno e outro (CLT, art. 66). A hora extra, pedida ou autorizada pela loja, vale pelo menos 50% a mais (CLT, art. 59, §1º).</li>
+          <li><b>Pagamento.</b> Ao fim de cada período trabalhado, por Pix na chave do CPF dela <span class="contrato-conf">a confirmar</span>, com as cinco parcelas: a remuneração, as férias proporcionais com 1/3, o 13º proporcional, o DSR (descanso semanal remunerado) e os adicionais, e um recibo com cada uma (CLT, art. 452-A, §§6º e 7º). Se a convocação passar de um mês, o pagamento é por mês, até o 5º dia útil do mês seguinte (Portaria 671/2021, art. 32).</li>
+          <li><b>INSS e FGTS.</b> A loja recolhe a contribuição ao INSS (a Previdência) e o FGTS (o fundo de garantia) sobre o que pagou no mês e entrega o comprovante (CLT, art. 452-A, §8º).</li>
+          <li><b>Férias.</b> A cada 12 meses, um mês sem convocação nos 12 seguintes (CLT, art. 452-A, §9º), que pode ser dividido em até 3 períodos, se as partes combinarem antes (Portaria 671/2021, art. 31).</li>
+          <li><b>Vale-transporte.</b> A empregada pediu o vale na declaração que acompanha este contrato. A loja credita, antes do trabalho, a ida e a volta dos dias de convocação aceita, nunca em dinheiro (Decreto 10.854/2021, arts. 110 e 112).</li>
+          <li><b>Descontos.</b> Do pagamento só saem os descontos da lei, os da convenção coletiva e os autorizados por escrito. As partes combinam aqui que o dano que a empregada causar com culpa (descuido, negligência ou imprudência) pode ser descontado; o causado de propósito também (CLT, art. 462, §1º). Antes de descontar, a loja mostra o que houve e o valor, e ouve a explicação. O desgaste normal e o prejuízo do próprio negócio não se descontam (CLT, art. 2º).</li>
+          <li><b>Uniforme e equipamentos.</b> A loja entrega de graça o uniforme que exigir e o equipamento de proteção (CLT, art. 166). A empregada usa, cuida e devolve no fim do contrato o que for da loja (CLT, art. 158). A lavagem comum do uniforme fica com quem usa (CLT, art. 456-A, parágrafo único).</li>
+          <li><b>Regulamento interno.</b> A empregada recebe com este contrato o regulamento interno da loja, versão de 10/01/2027, e se compromete a cumprir. Se ele mudar, a loja entrega a versão nova para nova ciência; a mudança que tire vantagem não vale para quem já trabalha (CLT, art. 468; TST, Súmula 51, I).</li>
+          <li><b>Sigilo.</b> Durante o contrato e depois dele, a empregada guarda segredo sobre receitas, fichas técnicas, preços de compra, senhas e dados de clientes e de colegas, e só os usa no trabalho (CLT, art. 482, alínea "g").</li>
+          <li><b>Dados pessoais.</b> A loja usa os dados da admissão para cumprir este contrato e a lei: registro, ponto, pagamento, INSS, FGTS e saúde no trabalho (LGPD, arts. 7º, II e V, e 11, II, "a"). Eles vão só aos órgãos públicos, à contabilidade e aos sistemas que a loja usa para isso. A empregada pode pedir para ver e corrigir os seus (LGPD, art. 18).</li>
+          <li><b>Imagem e voz.</b> Este contrato não autoriza o uso da imagem nem da voz em propaganda (Constituição Federal, art. 5º, X). A autorização, para quem quiser dar, é um termo à parte: não assinar não muda nada no trabalho.</li>
+          <li><b>Fim do contrato.</b> Qualquer das partes pode encerrar, com aviso por escrito. As verbas e o aviso prévio são calculados pela média do que foi pago durante o contrato (Portaria 671/2021, art. 37) e pagos em até 10 dias do fim (CLT, art. 477, §6º).</li>
+          <li><b>Outras regras.</b> O que não está aqui segue a CLT e a convenção coletiva da categoria. Este contrato só muda por escrito, com a assinatura das duas partes, e sem prejuízo para quem trabalha (CLT, art. 468).</li>
+          <li><b>Assinatura.</b> As duas partes aceitam a assinatura eletrônica deste contrato e dos documentos que o acompanham, confirmada pelo código que chega ao celular de quem assina, como prova de quem assinou e do que foi assinado (MP 2.200-2/2001, art. 10, §2º). No papel, são duas vias iguais, uma para cada parte.</li>
         </ol>
+        <div class="contrato-aceite"><b>Declaração de leitura e aceite</b><span>Eu, Carla Souza, li este contrato inteiro, pude tirar as minhas dúvidas antes de assinar, entendi e concordo com todos os termos. Assino por vontade própria e recebo uma cópia.</span></div>
+        <div class="contrato-assina"><span>Carla Souza</span><span>Rafael Mota, pela Burger da Praça</span></div>
+      </article>
+
+      <article class="contrato-papel" aria-labelledby="contrato-doc-vt-t" data-mostra="contrato-tipo:vt">
+        <h3 id="contrato-doc-vt-t">Declaração do vale-transporte</h3>
+        <p><b>Carla Souza</b>, CPF <span class="num">***.456.789-**</span>, com o domicílio informado na admissão, declara:</p>
+        <ol class="contrato-clausulas">
+          <li><b>Precisa do vale.</b> Pede o vale-transporte para ir de casa ao trabalho e voltar: ida e volta de ônibus.</li>
+          <li><b>Como recebe.</b> No cartão de transporte, antes do trabalho, só para os dias de convocação aceita, nunca em dinheiro (Decreto 10.854/2021, art. 110).</li>
+          <li><b>Desconto.</b> Autoriza a loja a descontar a parte que a lei deixa com quem usa: até 6% do salário básico do período trabalhado, sem os adicionais, na proporção dos vales recebidos e nunca mais que o valor deles (Decreto 10.854/2021, arts. 114 e 115).</li>
+          <li><b>Compromisso.</b> Usa o vale só para ir de casa ao trabalho e voltar, e informa à loja qualquer mudança do endereço ou dos meios. A declaração falsa ou o uso indevido do vale é falta grave, e a empregada sabe disso (Decreto 10.854/2021, art. 112).</li>
+        </ol>
+        <p class="dica">Quem não precisa assina a mesma folha dizendo que a loja ofereceu e que não quer agora; pode pedir depois. O desconto de até 6% está autorizado aqui, e o Regem ainda não o calcula (a confirmar com a contabilidade).</p>
+        <div class="contrato-aceite"><b>Declaração de leitura e aceite</b><span>Eu, Carla Souza, li esta declaração inteira, pude tirar as minhas dúvidas antes de assinar, entendi e concordo com todos os termos. O que informei é verdade. Assino por vontade própria e recebo uma cópia.</span></div>
+        <div class="contrato-assina"><span>Carla Souza</span><span>Rafael Mota, pela Burger da Praça</span></div>
+      </article>
+
+      <article class="contrato-papel" aria-labelledby="contrato-doc-reg-t" data-mostra="contrato-tipo:regulamento">
+        <h3 id="contrato-doc-reg-t">Regulamento interno da loja</h3>
+        <p><b>Carla Souza</b>, CPF <span class="num">***.456.789-**</span>, recebeu o regulamento interno da loja Centro, versão de 10/01/2027, escrito abaixo, e se compromete a cumprir:</p>
+        <p class="dica">Aqui entra o texto que a loja escreveu em Ajustes › Regulamento interno, parágrafo por parágrafo. No fim, o Regem acrescenta:</p>
+        <ol class="contrato-clausulas">
+          <li><b>Como este regulamento vale.</b> Faz parte do contrato de trabalho e não tira nenhum direito da lei, da convenção coletiva nem do contrato. Se mudar, a loja entrega a versão nova para nova ciência; a mudança que tire vantagem não vale para quem já trabalha (CLT, art. 468; TST, Súmula 51, I). Recusar uma convocação nunca é falta nem traz punição (CLT, art. 452-A, §3º).</li>
+        </ol>
+        <div class="contrato-aceite"><b>Declaração de leitura e aceite</b><span>Eu, Carla Souza, li este regulamento inteiro, pude tirar as minhas dúvidas antes de assinar, entendi e concordo com todos os termos. Vou cumprir o que está nele. Assino por vontade própria e recebo uma cópia.</span></div>
         <div class="contrato-assina"><span>Carla Souza</span><span>Rafael Mota, pela Burger da Praça</span></div>
       </article>
 
@@ -3160,10 +3201,24 @@ span.notas-conf,.aviso-faixa span.notas-conf{font-weight:700;color:var(--warn)}
         <h3 id="contrato-doc-c12-t">Contrato de trabalho · CLT 12x36</h3>
         <p>O mesmo envelope, com o contrato CLT no lugar do intermitente. Os dados vêm da vaga CLT aberta pela Escala (aba Vaga CLT).</p>
         <ol class="contrato-clausulas">
-          <li><b>Jornada.</b> 12 horas de trabalho por 36 de descanso, só com convenção ou acordo coletivo que a preveja (CI-7).</li>
-          <li><b>Salário.</b> O salário do mês, em número, da vaga CLT.</li>
-          <li><b>O acordo da 12x36.</b> A CLT ainda fala em acordo individual escrito (art. 59-A), mas o Ministério do Trabalho e Emprego diz que os acordos individuais de 12x36 deixam de valer <span class="contrato-conf">a confirmar</span>. Com a CI-7, o envelope leva a base coletiva, não um acordo individual (inferência).</li>
+          <li><b>Função e local.</b> Atendente de salão, na loja Centro.</li>
+          <li><b>Como é este contrato.</b> É um contrato de trabalho sem data para acabar (CLT, art. 443). A loja registra o contrato na Carteira de Trabalho Digital antes do primeiro dia de trabalho.</li>
+          <li><b>Jornada.</b> 12 horas de trabalho por 36 de descanso, como prevê a convenção coletiva de trabalho vigente desde 01/06/2026 (CLT, art. 59-A).</li>
+          <li><b>Salário.</b> O salário do mês, em número, da vaga CLT, pago até o 5º dia útil do mês seguinte (CLT, art. 459, §1º).</li>
+          <li><b>Ponto, noite e hora extra.</b> As horas são as marcadas no ponto da loja: a entrada, o intervalo e a saída, na hora em que acontecem, cada pessoa com a própria marcação. O trabalho das 22h às 5h tem a hora de 52 min 30 s e o adicional de 20% (CLT, art. 73). A hora extra, pedida ou autorizada pela loja, vale pelo menos 50% a mais (CLT, art. 59, §1º).</li>
+          <li><b>Vale-transporte.</b> A empregada pediu o vale na declaração que acompanha este contrato. A loja credita, antes do trabalho, a ida e a volta dos dias de trabalho, nunca em dinheiro (Decreto 10.854/2021, arts. 110 e 112).</li>
+          <li><b>Descontos.</b> Do pagamento só saem os descontos da lei, os da convenção coletiva e os autorizados por escrito. As partes combinam aqui que o dano que a empregada causar com culpa (descuido, negligência ou imprudência) pode ser descontado; o causado de propósito também (CLT, art. 462, §1º). Antes de descontar, a loja mostra o que houve e o valor, e ouve a explicação. O desgaste normal e o prejuízo do próprio negócio não se descontam (CLT, art. 2º).</li>
+          <li><b>Uniforme e equipamentos.</b> A loja entrega de graça o uniforme que exigir e o equipamento de proteção (CLT, art. 166). A empregada usa, cuida e devolve no fim do contrato o que for da loja (CLT, art. 158). A lavagem comum do uniforme fica com quem usa (CLT, art. 456-A, parágrafo único).</li>
+          <li><b>Regulamento interno.</b> A empregada recebe com este contrato o regulamento interno da loja, versão de 10/01/2027, e se compromete a cumprir. Se ele mudar, a loja entrega a versão nova para nova ciência; a mudança que tire vantagem não vale para quem já trabalha (CLT, art. 468; TST, Súmula 51, I).</li>
+          <li><b>Sigilo.</b> Durante o contrato e depois dele, a empregada guarda segredo sobre receitas, fichas técnicas, preços de compra, senhas e dados de clientes e de colegas, e só os usa no trabalho (CLT, art. 482, alínea "g").</li>
+          <li><b>Dados pessoais.</b> A loja usa os dados da admissão para cumprir este contrato e a lei: registro, ponto, pagamento, INSS, FGTS e saúde no trabalho (LGPD, arts. 7º, II e V, e 11, II, "a"). Eles vão só aos órgãos públicos, à contabilidade e aos sistemas que a loja usa para isso. A empregada pode pedir para ver e corrigir os seus (LGPD, art. 18).</li>
+          <li><b>Imagem e voz.</b> Este contrato não autoriza o uso da imagem nem da voz em propaganda (Constituição Federal, art. 5º, X). A autorização, para quem quiser dar, é um termo à parte: não assinar não muda nada no trabalho.</li>
+          <li><b>Fim do contrato.</b> Qualquer das partes pode encerrar, por escrito e com o aviso prévio da lei (CLT, art. 487). As verbas são pagas em até 10 dias do fim (CLT, art. 477, §6º).</li>
+          <li><b>Outras regras.</b> O que não está aqui segue a CLT e a convenção coletiva da categoria. Este contrato só muda por escrito, com a assinatura das duas partes, e sem prejuízo para quem trabalha (CLT, art. 468).</li>
+          <li><b>Assinatura.</b> As duas partes aceitam a assinatura eletrônica deste contrato e dos documentos que o acompanham, confirmada pelo código que chega ao celular de quem assina, como prova de quem assinou e do que foi assinado (MP 2.200-2/2001, art. 10, §2º). No papel, são duas vias iguais, uma para cada parte.</li>
         </ol>
+        <p class="dica">A CLT ainda fala em acordo individual escrito para a 12x36 (art. 59-A), mas o Ministério do Trabalho e Emprego diz que os acordos individuais deixam de valer <span class="contrato-conf">a confirmar</span>. Com a CI-7, o envelope leva a base coletiva, não um acordo individual (inferência).</p>
+        <div class="contrato-aceite"><b>Declaração de leitura e aceite</b><span>Eu, (o nome da pessoa), li este contrato inteiro, pude tirar as minhas dúvidas antes de assinar, entendi e concordo com todos os termos. Assino por vontade própria e recebo uma cópia.</span></div>
         <div class="contrato-assina"><span>A pessoa</span><span>Quem assina pela loja</span></div>
       </article>
 
@@ -3171,10 +3226,25 @@ span.notas-conf,.aviso-faixa span.notas-conf{font-weight:700;color:var(--warn)}
         <h3 id="contrato-doc-c52-t">Contrato de trabalho · CLT 5x2</h3>
         <p>O mesmo envelope, com o contrato CLT no lugar do intermitente. Os dados vêm da vaga CLT aberta pela Escala (aba Vaga CLT).</p>
         <ol class="contrato-clausulas">
-          <li><b>Jornada.</b> 5 dias de trabalho e 2 de folga, com turno de até 8 horas, sem acordo de compensação (CI-6).</li>
-          <li><b>Domingos.</b> Folga no domingo a cada 3 semanas para os homens e a cada 2 para as mulheres (CI-8).</li>
-          <li><b>Salário.</b> O salário do mês, em número, da vaga CLT.</li>
+          <li><b>Função e local.</b> Atendente de salão, na loja Centro.</li>
+          <li><b>Como é este contrato.</b> É um contrato de trabalho sem data para acabar (CLT, art. 443). A loja registra o contrato na Carteira de Trabalho Digital antes do primeiro dia de trabalho.</li>
+          <li><b>Jornada.</b> 5 dias de trabalho e 2 de folga, com turno de até 8 horas, sem acordo de compensação.</li>
+          <li><b>Domingos.</b> Folga no domingo a cada 3 semanas para os homens e a cada 2 para as mulheres (CLT, art. 386; Lei 10.101/2000, art. 6º, parágrafo único).</li>
+          <li><b>Salário.</b> O salário do mês, em número, da vaga CLT, pago até o 5º dia útil do mês seguinte (CLT, art. 459, §1º).</li>
+          <li><b>Ponto, noite e hora extra.</b> As horas são as marcadas no ponto da loja: a entrada, o intervalo e a saída, na hora em que acontecem, cada pessoa com a própria marcação. O trabalho das 22h às 5h tem a hora de 52 min 30 s e o adicional de 20% (CLT, art. 73). A hora extra, pedida ou autorizada pela loja, vale pelo menos 50% a mais (CLT, art. 59, §1º).</li>
+          <li><b>Vale-transporte.</b> A empregada pediu o vale na declaração que acompanha este contrato. A loja credita, antes do trabalho, a ida e a volta dos dias de trabalho, nunca em dinheiro (Decreto 10.854/2021, arts. 110 e 112).</li>
+          <li><b>Descontos.</b> Do pagamento só saem os descontos da lei, os da convenção coletiva e os autorizados por escrito. As partes combinam aqui que o dano que a empregada causar com culpa (descuido, negligência ou imprudência) pode ser descontado; o causado de propósito também (CLT, art. 462, §1º). Antes de descontar, a loja mostra o que houve e o valor, e ouve a explicação. O desgaste normal e o prejuízo do próprio negócio não se descontam (CLT, art. 2º).</li>
+          <li><b>Uniforme e equipamentos.</b> A loja entrega de graça o uniforme que exigir e o equipamento de proteção (CLT, art. 166). A empregada usa, cuida e devolve no fim do contrato o que for da loja (CLT, art. 158). A lavagem comum do uniforme fica com quem usa (CLT, art. 456-A, parágrafo único).</li>
+          <li><b>Regulamento interno.</b> A empregada recebe com este contrato o regulamento interno da loja, versão de 10/01/2027, e se compromete a cumprir. Se ele mudar, a loja entrega a versão nova para nova ciência; a mudança que tire vantagem não vale para quem já trabalha (CLT, art. 468; TST, Súmula 51, I).</li>
+          <li><b>Sigilo.</b> Durante o contrato e depois dele, a empregada guarda segredo sobre receitas, fichas técnicas, preços de compra, senhas e dados de clientes e de colegas, e só os usa no trabalho (CLT, art. 482, alínea "g").</li>
+          <li><b>Dados pessoais.</b> A loja usa os dados da admissão para cumprir este contrato e a lei: registro, ponto, pagamento, INSS, FGTS e saúde no trabalho (LGPD, arts. 7º, II e V, e 11, II, "a"). Eles vão só aos órgãos públicos, à contabilidade e aos sistemas que a loja usa para isso. A empregada pode pedir para ver e corrigir os seus (LGPD, art. 18).</li>
+          <li><b>Imagem e voz.</b> Este contrato não autoriza o uso da imagem nem da voz em propaganda (Constituição Federal, art. 5º, X). A autorização, para quem quiser dar, é um termo à parte: não assinar não muda nada no trabalho.</li>
+          <li><b>Fim do contrato.</b> Qualquer das partes pode encerrar, por escrito e com o aviso prévio da lei (CLT, art. 487). As verbas são pagas em até 10 dias do fim (CLT, art. 477, §6º).</li>
+          <li><b>Outras regras.</b> O que não está aqui segue a CLT e a convenção coletiva da categoria. Este contrato só muda por escrito, com a assinatura das duas partes, e sem prejuízo para quem trabalha (CLT, art. 468).</li>
+          <li><b>Assinatura.</b> As duas partes aceitam a assinatura eletrônica deste contrato e dos documentos que o acompanham, confirmada pelo código que chega ao celular de quem assina, como prova de quem assinou e do que foi assinado (MP 2.200-2/2001, art. 10, §2º). No papel, são duas vias iguais, uma para cada parte.</li>
         </ol>
+        <p class="dica">Sem período de experiência: o contrato nasce sem data para acabar. A experiência de até 90 dias (CLT, art. 445, parágrafo único) pede a data do fim também no eSocial e fica para decisão do dono com a contabilidade.</p>
+        <div class="contrato-aceite"><b>Declaração de leitura e aceite</b><span>Eu, (o nome da pessoa), li este contrato inteiro, pude tirar as minhas dúvidas antes de assinar, entendi e concordo com todos os termos. Assino por vontade própria e recebo uma cópia.</span></div>
         <div class="contrato-assina"><span>A pessoa</span><span>Quem assina pela loja</span></div>
       </article>
 
@@ -3192,14 +3262,16 @@ span.notas-conf,.aviso-faixa span.notas-conf{font-weight:700;color:var(--warn)}
 
       <article class="contrato-papel" aria-labelledby="contrato-doc-termo-t" data-mostra="contrato-tipo:termo">
         <h3 id="contrato-doc-termo-t">Termo de uso de imagem e voz (opcional)</h3>
-        <p><b>Carla Souza</b> autoriza a <b>Burger da Praça</b> a usar fotos e vídeos em que ela aparece, com a voz, no marketing da loja.</p>
+        <p><b>Carla Souza</b>, CPF <span class="num">***.456.789-**</span>, autoriza a Burger da Praça, CNPJ <span class="num">**.***.***/0001-**</span>, a usar a sua imagem (as fotos e os vídeos em que ela aparece) e a sua voz, nestas condições:</p>
         <ol class="contrato-clausulas">
-          <li><b>Voluntário.</b> Assinar é escolha dela; recusar não traz punição nem muda o contrato.</li>
-          <li><b>Sem pagamento.</b> O uso não é pago.</li>
-          <li><b>Prazo.</b> Vale por 12 meses ou enquanto durar o contrato.</li>
-          <li><b>Desistir.</b> A Carla pode desistir quando quiser; as publicações saem em até 15 dias úteis depois da saída ou da desistência.</li>
+          <li><b>Para quê.</b> Para divulgar a loja: uso institucional, promocional e interno. É proibido qualquer uso que atinja a honra, a reputação ou a dignidade de quem aparece (Constituição Federal, art. 5º, X).</li>
+          <li><b>Onde.</b> No site, no cardápio digital, nas redes sociais oficiais da loja, em campanhas digitais, folhetos e materiais internos, no Brasil e fora dele.</li>
+          <li><b>Voluntário e sem pagamento.</b> Assinar é escolha dela, e o uso não é pago. Não assinar, ou desistir depois, não traz punição nem muda o contrato, as convocações ou o pagamento.</li>
+          <li><b>Prazo e desistência.</b> Vale por 12 meses a partir da assinatura e acaba antes se o contrato de trabalho terminar. Carla pode desistir quando quiser, avisando a loja pelo WhatsApp ou por escrito. Nos dois casos, a loja não publica mais nada novo e tira do ar, em até 15 dias úteis, o que publicou. Ficam de fora os impressos já feitos e os registros históricos.</li>
+          <li><b>Dados pessoais.</b> A imagem e a voz são dados pessoais, usados só para o que está neste termo, com este consentimento (LGPD, arts. 7º, I, e 8º, §5º). Para ver, corrigir ou retirar, basta pedir à loja (LGPD, art. 18).</li>
         </ol>
-        <p class="dica">Pelo modelo da contabilidade da loja (orientação escrita de 15/12/2026); 12 meses e 15 dias úteis são os exemplos do modelo. Sem o termo, nenhuma foto de colaborador vai ao marketing (Constituição Federal, art. 5º, X); é consentimento, que se pode retirar (LGPD, a Lei Geral de Proteção de Dados, arts. 7º, I, e 8º, §5º).</p>
+        <p class="dica">As cinco cláusulas do modelo da contabilidade da loja (orientação escrita de 15/12/2026); 12 meses e 15 dias úteis são os exemplos do modelo. Sem o termo, nenhuma foto de colaborador vai ao marketing; é consentimento, que se pode retirar (LGPD, a Lei Geral de Proteção de Dados).</p>
+        <div class="contrato-aceite"><b>Declaração de leitura e aceite</b><span>Eu, Carla Souza, li este termo inteiro, pude tirar as minhas dúvidas antes de assinar, entendi e concordo com todos os termos. Autorizo porque quero, sem obrigação, e recebo uma cópia.</span></div>
         <div class="contrato-assina"><span>Carla Souza</span><span>Rafael Mota, pela Burger da Praça</span></div>
       </article>
     </div>
@@ -3213,7 +3285,7 @@ span.notas-conf,.aviso-faixa span.notas-conf{font-weight:700;color:var(--warn)}
         <dt>Versão do texto</dt><dd>guardada com o contrato</dd>
       </dl>
       <p class="contrato-espaco">A loja só confere o valor da hora e quem assina por ela (inferência). O CPF é o cadastro de pessoa física; o CNPJ, o da empresa.</p>
-      <p>As cláusulas seguem a lei citada em cada uma; a redação é exemplo deste protótipo.</p>
+      <p>As cláusulas seguem a lei citada em cada uma. Desde 20/12/2026 são a versão 2 do texto, a mesma que o Regem imprime. A cláusula da periculosidade (30%) entra no contrato de quem entrega de moto. Antes do primeiro uso, a contabilidade confere a redação.</p>
     </div>
   </div>
 </div>
@@ -3227,7 +3299,7 @@ span.notas-conf,.aviso-faixa span.notas-conf{font-weight:700;color:var(--warn)}
       <div class="vidro">
         <div class="wa-topo"><span class="av" aria-hidden="true">B</span><div class="contrato-wa-nome"><b>Burger da Praça</b><small>atendimento</small></div></div>
         <div class="bolhas">
-          <div class="bolha dele">Carla, seu contrato com a Burger da Praça está pronto para assinar: o contrato, a declaração do vale-transporte e a ciência das regras da loja. Assine até 27/01.<span class="hora">15:32</span><div class="botoes-wa"><span>Abrir para assinar</span></div></div>
+          <div class="bolha dele">Carla, seu contrato com a Burger da Praça está pronto para assinar: o contrato, a declaração do vale-transporte e o regulamento interno da loja. Assine até 27/01.<br>Leia tudo antes: assinar é declarar que leu, entendeu e concorda com todos os termos. Se tiver dúvida, fale com a loja antes de assinar.<span class="hora">15:32</span><div class="botoes-wa"><span>Abrir para assinar</span></div></div>
           <div class="bolha dele" data-mostra="contrato-fone:termo|assinado">À parte, o termo de uso de imagem e voz que você pediu. É opcional: dizer não muda nada.<span class="hora">15:33</span><div class="botoes-wa"><span>Abrir o termo</span></div></div>
           <div class="bolha dele" data-mostra="contrato-fone:assinado">Pronto! O contrato foi assinado por você e pela loja. Guarde o PDF assinado:<span class="contrato-anexo">PDF · Contrato e documentos · Carla Souza</span><span class="hora">16:03</span></div>
         </div>
@@ -3244,7 +3316,7 @@ span.notas-conf,.aviso-faixa span.notas-conf{font-weight:700;color:var(--warn)}
             <ul class="falta contrato-docs">
               <li><span class="ic ok" aria-hidden="true">✓</span><span class="t">Contrato de trabalho intermitente<small>Lido</small></span></li>
               <li><span class="ic ok" aria-hidden="true">✓</span><span class="t">Declaração do vale-transporte<small>Lida</small></span></li>
-              <li><span class="ic neu" aria-hidden="true">·</span><span class="t">Ciência das regras da loja<small>Toque para ler</small></span></li>
+              <li><span class="ic neu" aria-hidden="true">·</span><span class="t">Regulamento interno da loja<small>Toque para ler</small></span></li>
             </ul>
             <div>
               <label class="campo" for="contrato-f-codigo">Código que chegou no seu WhatsApp</label>
@@ -3266,7 +3338,7 @@ span.notas-conf,.aviso-faixa span.notas-conf{font-weight:700;color:var(--warn)}
 
 <!-- ═════ 4. AJUSTES ═════ -->
 <div data-mostra="contrato-cena:ajustes">
-  <h2 class="sub-h">O grupo "Assinatura eletrônica" nos ajustes</h2>
+  <h2 class="sub-h">Os grupos "Assinatura eletrônica" e "Regulamento interno" nos ajustes</h2>
   <div class="tela">
     <div class="tela-topo"><b>Pessoas › Contratação</b><small>Burger da Praça · Centro · Rafael (presidente)</small></div>
     <div class="tela-abas"><span>Admissões</span><span>Convocações</span><span>Contas do dia</span><span>Pagamentos</span><span>Fechamento do mês</span><span class="at">Ajustes</span></div>
@@ -3329,6 +3401,20 @@ span.notas-conf,.aviso-faixa span.notas-conf{font-weight:700;color:var(--warn)}
         </div>
       </section>
 
+      <section class="aj-grupo" aria-labelledby="contrato-aj-reg-t">
+        <h3 id="contrato-aj-reg-t">Regulamento interno</h3>
+        <div class="aj-linha">
+          <div class="aj-txt">
+            <label class="contrato-rot" for="contrato-aj-reg">Texto do regulamento</label>
+            <small>Vai junto do contrato, como documento próprio do envelope, e a pessoa assina que leu e vai cumprir. O contrato cita a versão. Mudou o texto, nasce uma versão nova para nova ciência; a mudança que tira vantagem não vale para quem já trabalha (CLT, art. 468; TST, Súmula 51, I). Sem texto, o envelope sai sem ele.</small>
+            <small>Versão de 10/01/2027.</small>
+          </div>
+          <div class="aj-ctl">
+            <textarea class="inp" id="contrato-aj-reg" rows="5" placeholder="Cole aqui o regulamento da loja"></textarea>
+          </div>
+        </div>
+      </section>
+
       <p class="dica" data-mostra="contrato-aj:desligada">Desligada, o envelope sai para imprimir: as duas partes assinam no papel, e a loja anexa a cópia. Só o presidente liga e desliga.</p>
       <div class="barra-salvar" data-mostra="contrato-aj:alterada" role="status">
         <span>1 alteração ainda não salva</span>
@@ -3348,6 +3434,8 @@ span.notas-conf,.aviso-faixa span.notas-conf{font-weight:700;color:var(--warn)}
     <li>O contrato escrito: as partes, o valor da hora (a da noite maior) e o local e o prazo do pagamento (Portaria 671, art. 30); locais, turnos e as formas de convocar e de responder são opcionais (art. 35). Seção 02.</li>
     <li>A convocação, a recusa, a multa de 50%, a inatividade, as cinco parcelas, o INSS e o FGTS e as férias (CLT, art. 452-A, §§1º a 9º); a noite das 22h às 5h, com a hora de 52 min 30 s e o adicional de 20% (art. 73). Seções 02 e 03.</li>
     <li>A assinatura eletrônica vale sem ICP-Brasil (MP 2.200-2/2001, art. 10, §2º; Lei 14.063/2020; STJ, REsp 2.159.442/PR e notícia de 03/12/2024); a escaneada não (TRT-18, Tema 51). A declaração do vale-transporte vale por meio eletrônico (Decreto 10.854/2021, art. 112). Seção 09.</li>
+    <li>O regulamento interno vai junto do contrato, e não dentro dele: dentro, cada mudança pediria o acordo das duas partes (CLT, art. 468); à parte, a loja muda o texto e colhe nova ciência, e a vantagem tirada não atinge quem já trabalha (TST, Súmula 51, I).</li>
+    <li>O dano só se desconta do pagamento com a cláusula escrita e a culpa de quem causou; de propósito, sempre (CLT, art. 462, §1º). O uniforme exigido e o equipamento de proteção são da loja (CLT, arts. 166 e 456-A).</li>
     <li>O termo de imagem: consentimento revogável (LGPD, arts. 7º, I, e 8º, §5º; Constituição Federal, art. 5º, X); a biometria é dado sensível (LGPD, art. 5º, II). Seções 07 e 09.</li>
   </ul>
   <h3>A confirmar e inferências</h3>
@@ -6676,7 +6764,7 @@ span.notas-conf,.aviso-faixa span.notas-conf{font-weight:700;color:var(--warn)}
       <article class="pr">
         <h4>Fase 4 · Contrato e assinatura</h4>
         <ul>
-          <li><b>Entrega:</b> o contrato escrito, com o valor da hora de dia e de noite e o WhatsApp como meio de convocar e de responder, num envelope com a declaração do vale-transporte, a ciência das regras e, à parte, o termo de imagem. O link de assinatura vai pelo WhatsApp; o Regem guarda o PDF assinado, o hash (a impressão digital do arquivo) e as provas. O mesmo kit serve ao contrato CLT e ao termo aditivo (CI-9).</li>
+          <li><b>Entrega:</b> o contrato escrito, com o valor da hora de dia e de noite e o WhatsApp como meio de convocar e de responder, num envelope com a declaração do vale-transporte, o regulamento interno e, à parte, o termo de imagem, cada um com o aviso de aceite. O link de assinatura vai pelo WhatsApp; o Regem guarda o PDF assinado, o hash (a impressão digital do arquivo) e as provas. O mesmo kit serve ao contrato CLT e ao termo aditivo (CI-9).</li>
           <li><b>Integração:</b> a DMS abre a conta no provedor e envia em nome de cada loja; a loja não cria conta e só confere o valor da hora e quem assina por ela <span class="notas-conf">[inferência]</span>.</li>
           <li><b>Telas:</b> a lista do que falta (fase 3), com a situação de cada documento; o grupo "Assinatura eletrônica" em Pessoas › Contratação › Ajustes.</li>
           <li><b>Depende de:</b> CI-1, CI-19, CI-23 e CI-24; se o provedor aceita várias empresas numa conta <span class="notas-conf">[confirmar com o provedor]</span>; se o contrato vai ao sindicato pela CCT <span class="notas-conf">[confirmar com o sindicato]</span>.</li>

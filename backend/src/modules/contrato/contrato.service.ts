@@ -21,6 +21,7 @@ import { dataNoFuso, hojeISO } from '../../common/data';
 import { cifrar, decifrarBytes } from '../../common/cifra-segredo';
 import { cnpjLimpo, cnpjValido } from '../../common/cnpj';
 import { telefoneCadastro } from '../../common/telefone-chave';
+import { periculosidadeDoTurno } from '../../common/motofrete';
 import { recalcularAdmissao, registrarEventoDaAdmissao, VinculoDaAdmissao } from '../admissao/comum/itens-da-admissao';
 import {
   canalDoTrabalhador,
@@ -46,7 +47,7 @@ import {
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
 // O CONTRATO E A ASSINATURA DA ADMISSÃO (frente 2 da contratação, fase 4; mig 584; protótipo, aba "Contrato e assinatura").
-// Só NUVEM. O Regem monta o ENVELOPE (o contrato, a declaração do vale-transporte e a ciência das regras; o termo de imagem e
+// Só NUVEM. O Regem monta o ENVELOPE (o contrato, a declaração do vale-transporte e o regulamento interno; o termo de imagem e
 // voz à parte, só se a pessoa pediu), e ele segue por um de dois caminhos:
 //   papel (o padrão): pronto → impresso → anexado (a loja anexa a foto ou o PDF do papel assinado, cifrado);
 //   eletrônico (o ajuste ligado E a conta da DMS na ZapSign): rascunho → enviado → assinado | recusado (só o termo) | vencido.
@@ -91,6 +92,10 @@ export function esperaDepoisDaFalha(falhasSeguidas: number): number {
   return 60;
 }
 
+/** Vai em toda mensagem que leva o link de assinar (pedido do dono de 20/12/2026); o mesmo aviso fecha cada documento. */
+export const AVISO_DE_ACEITE =
+  'Leia tudo antes: assinar é declarar que leu, entendeu e concorda com todos os termos. Se tiver dúvida, fale com a loja antes de assinar.';
+
 /** O lembrete automático: uma vez, na metade do prazo, se a pessoa ainda não assinou. */
 export function horaDoLembrete(enviadoEm: Date, venceEm: Date): Date {
   return new Date(enviadoEm.getTime() + (venceEm.getTime() - enviadoEm.getTime()) / 2);
@@ -118,6 +123,8 @@ interface AdmissaoLida {
   telefone: string | null;
   endereco: EnderecoDaPessoa;
   lojaNome: string | null;
+  /** O veículo do cadastro do entregador (mig 594), ou nulo — a régua dos 30% é a `periculosidadeDoTurno`. */
+  veiculo: string | null;
 }
 
 interface Contexto {
@@ -157,11 +164,12 @@ export class ContratoService {
                c.nome as colaborador_nome, c.telefone,
                dp.nome_civil, dp.nome_social, dp.cpf, dp.sexo,
                dp.end_logradouro, dp.end_numero, dp.end_complemento, dp.end_bairro, dp.end_cidade, dp.end_uf, dp.end_cep,
-               u.nome as loja_nome
+               u.nome as loja_nome, ec.veiculo
           from admissao a
           join colaborador c on c.id = a.colaborador_id and c.tenant_id = a.tenant_id
           left join colaborador_dados_pessoais dp on dp.colaborador_id = a.colaborador_id and dp.tenant_id = a.tenant_id
           left join unidade u on u.id = a.unidade_id and u.tenant_id = a.tenant_id
+          left join entregador_cadastro ec on ec.colaborador_id = a.colaborador_id and ec.tenant_id = a.tenant_id
          where a.id = ${admissaoId}::uuid and a.tenant_id = ${tenantId}::uuid
            ${unidade ? sql`and a.unidade_id = ${unidade}::uuid` : sql``}
          ${travar ? sql`for update of a` : sql``}`),
@@ -199,6 +207,7 @@ export class ContratoService {
         cep: x.end_cep ?? null,
       },
       lojaNome: x.loja_nome ?? null,
+      veiculo: x.veiculo ?? null,
     };
   }
 
@@ -304,6 +313,7 @@ export class ContratoService {
       turno,
       base12x36,
       vt: { quer: a.vtQuer, meios: a.vtMeios },
+      periculosidadePct: periculosidadeDoTurno(a.funcaoNome, a.veiculo),
       regras: ajuste.regrasTexto && ajuste.regrasVersao ? { texto: ajuste.regrasTexto, versao: ajuste.regrasVersao } : null,
       assinante: quem.pessoa ? { nome: quem.pessoa.nome, papel: quem.pessoa.papel } : null,
       assinanteNaoVale: quem.naoVale,
@@ -945,18 +955,22 @@ export class ContratoService {
     if (tipo === 'termo_imagem') {
       return [
         {
-          texto: `À parte, o termo de uso de imagem e voz que você pediu. É opcional: dizer não muda nada. Assine até ${diaMes(venceEm)}.`,
+          texto:
+            `À parte, o termo de uso de imagem e voz que você pediu. É opcional: dizer não muda nada. Assine até ${diaMes(venceEm)}.\n` +
+            AVISO_DE_ACEITE,
           link: { url: link, rotulo: 'Abrir o termo' },
         },
       ];
     }
     const docs: any[] = Array.isArray(conteudo?.documentos) ? conteudo.documentos : [];
     const nomes = docs.map((d) =>
-      d.codigo === 'contrato' ? 'o contrato' : d.codigo === 'vt' ? 'a declaração do vale-transporte' : 'a ciência das regras da loja',
+      d.codigo === 'contrato' ? 'o contrato' : d.codigo === 'vt' ? 'a declaração do vale-transporte' : 'o regulamento interno da loja',
     );
     return [
       {
-        texto: `${primeiro}, seu contrato com a ${empresa} está pronto para assinar: ${listaComE(nomes)}. Assine até ${diaMes(venceEm)}.`,
+        texto:
+          `${primeiro}, seu contrato com a ${empresa} está pronto para assinar: ${listaComE(nomes)}. Assine até ${diaMes(venceEm)}.\n` +
+          AVISO_DE_ACEITE,
         link: { url: link, rotulo: 'Abrir para assinar' },
       },
     ];
@@ -967,7 +981,7 @@ export class ContratoService {
     const oQue = tipo === 'termo_imagem' ? 'o termo de uso de imagem e voz' : 'o seu contrato';
     return [
       {
-        texto: `${primeiro}, falta assinar ${oQue} com a ${empresa}. O link vale até ${diaMes(venceEm)}.`,
+        texto: `${primeiro}, falta assinar ${oQue} com a ${empresa}. O link vale até ${diaMes(venceEm)}.\n${AVISO_DE_ACEITE}`,
         link: { url: link, rotulo: 'Abrir para assinar' },
       },
     ];
