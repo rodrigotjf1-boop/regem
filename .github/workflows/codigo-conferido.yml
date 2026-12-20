@@ -1,0 +1,59 @@
+name: Código conferido
+
+# Toda semana o CodeQL, do próprio GitHub, lê o código inteiro e segue o caminho do dado: o que entra de fora e chega a um
+# lugar perigoso sem conferência. O detalhe fica só na aba Security (pede permissão de escrita para ver). Este registro é
+# público: aqui aparece só se a leitura terminou. (Plano dos agentes, AG4.)
+on:
+  schedule:
+    - cron: '41 8 * * 1' # segunda, 05:41 no horário de Brasília
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - '.github/workflows/codigo-conferido.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: codigo-conferido-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  codigo:
+    name: código conferido (${{ matrix.linguagem }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      security-events: write # grava o detalhe na aba Security
+    strategy:
+      fail-fast: false
+      matrix:
+        linguagem: [javascript-typescript, actions]
+    steps:
+      # O harden-runner anota cada conexão que o executor abre (só anota, não barra).
+      - uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+        with:
+          egress-policy: audit
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: github/codeql-action/init@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
+        with:
+          languages: ${{ matrix.linguagem }}
+          build-mode: none
+          config: |
+            paths-ignore:
+              - 'mockups/**'
+              - 'prototipos/**'
+              - 'docs/**'
+              - '**/roteiros/**'
+              - '**/*.spec.ts'
+              - '**/*.test.ts'
+              - '**/*.teste-spec.ts'
+      # No PR, qualquer pessoa vê as anotações: ali a leitura só prova que roda. Na volta da semana, o resultado sobe.
+      - uses: github/codeql-action/analyze@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
+        with:
+          category: /codigo:${{ matrix.linguagem }}
+          upload: ${{ github.event_name == 'pull_request' && 'never' || 'always' }}
