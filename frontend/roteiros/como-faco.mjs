@@ -551,6 +551,14 @@ const TELAS = [
     respostas: {
       '/entregador/pagamento/config': { modelo: 'diaria_taxas', diariaCentavos: 5000, taxaEntregaCentavos: 500, taxaFixaCentavos: 0, raioChegadaM: 70, baseTaxa: 'real', periodicidade: 'dia', maxPedidosEntregador: 1 },
       '/entregador/pagamento/perfis': { entregadores: [] },
+      // a lista por vínculo (frente 5 da contratação), que fica acima do cartão
+      '/entregador/motofrete': { hoje: '2026-12-20', documentosTravam: false, podeEditar: true, verFinanceiro: true, entregadores: [] },
+    },
+    // a página rola até o cartão (a lista de entregadores fica em cima): o seletor e o "Salvar configurações" cabem juntos
+    passo: async (p) => {
+      await em(p, 'h2:has-text("Modelo de pagamento")').waitFor({ timeout: 8000 }).catch(() => {});
+      await em(p, 'h2:has-text("Modelo de pagamento")').evaluate((el) => el.parentElement.scrollIntoView({ block: 'start' }));
+      await p.waitForTimeout(300);
     },
     // o <label> envolve o texto e o seletor (o nome inclui as opções): a busca pelo rótulo não é exata
     marcas: (p) => [menu(p, '/delivery/entregadores'), p.locator('main').getByLabel('Como o entregador é pago').first(), botao(p, 'Salvar configurações')],

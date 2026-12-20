@@ -22,7 +22,8 @@ import { NIL_UUID } from '../../auth/unidade-atual.decorator';
 import { conferirPinLivre, travarEConferirPinLivre, type PinsComparados } from '../../auth/pin-da-empresa';
 import { CreateColaboradorDto } from './dto/create-colaborador.dto';
 import { nivelDoColaborador } from './nivel-do-colaborador';
-import { conferirVinculo } from './vinculo';
+import { ehPrestador } from '../../common/prestador';
+import { conferirPrestador, conferirSemEscala, conferirVinculo } from './vinculo';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -380,6 +381,15 @@ export class ColaboradorService {
       ? dto.funcaoId
       : validas[0];
 
+    // O MEI é só do entregador (mig 596): confere pela função principal, a mesma que o "Quem leva?" olha.
+    await conferirPrestador(conn, tenantId, {
+      pessoaId: null,
+      antes: null,
+      depois: dto.vinculo,
+      funcaoAntes: null,
+      funcaoDepois: principal ?? null,
+    });
+
     // RBAC de criação: o nível-alvo vem da categoria da função principal.
     let alvoCategoria = 'execucao';
     if (principal) {
@@ -523,6 +533,17 @@ export class ColaboradorService {
     const principal =
       dto.funcaoId && validas.includes(dto.funcaoId) ? dto.funcaoId : validas[0];
 
+    // O MEI prestador (mig 596), com o vínculo e a função que vão VALER: trocar a função de quem é MEI para outra é a mesma
+    // recusa, e quem era empregado só passa com a confirmação — que fica na auditoria.
+    const { confirmouMei } = await conferirPrestador(this.db, tenantId, {
+      pessoaId: id,
+      antes: (atual.vinculo as string | null) ?? null,
+      depois: dto.vinculo ?? (atual.vinculo as string | null),
+      funcaoAntes: atual.funcaoId ?? null,
+      funcaoDepois: principal ?? atual.funcaoId ?? null,
+      confirmaMei: dto.confirmaMei,
+    });
+
     const patch: Record<string, unknown> = { updatedAt: new Date() };
     if (dto.nome !== undefined) patch.nome = dto.nome;
     if (dto.telefone !== undefined) patch.telefone = dto.telefone?.trim() || null;
@@ -584,12 +605,17 @@ export class ColaboradorService {
         .set(patch)
         .where(and(eq(colaborador.id, id), eq(colaborador.tenantId, tenantId)))
         .returning(publicCols);
-    const [row] = pinsVistos
-      ? await this.db.transaction(async (tx) => {
-          await travarEConferirPinLivre(tx, tenantId, dto.pin!, id, pinsVistos);
-          return gravar(tx);
-        })
-      : await gravar(this.db);
+    // Quem passa a MEI: a Escala conferida de novo na transação da gravação, com a pessoa travada — o turno marcado nesse meio
+    // não fica na Escala de quem não tem jornada.
+    const viraMei = ehPrestador(dto.vinculo) && !ehPrestador(atual.vinculo as string | null);
+    const [row] =
+      pinsVistos || viraMei
+        ? await this.db.transaction(async (tx) => {
+            if (pinsVistos) await travarEConferirPinLivre(tx, tenantId, dto.pin!, id, pinsVistos);
+            if (viraMei) await conferirSemEscala(tx, tenantId, id, true);
+            return gravar(tx);
+          })
+        : await gravar(this.db);
 
     // Substitui os vínculos de função quando o campo é enviado.
     if (dto.funcaoIds !== undefined || dto.funcaoId !== undefined) {
@@ -614,6 +640,14 @@ export class ColaboradorService {
       acao: 'colaborador_editado',
       entidadeTipo: 'colaborador',
       entidadeId: id,
+      ...(dto.vinculo !== undefined && dto.vinculo !== atual.vinculo
+        ? {
+            detalhe: {
+              vinculo: { de: atual.vinculo ?? null, para: dto.vinculo },
+              ...(confirmouMei ? { confirmouSemCarteiraEm18Meses: true } : {}),
+            },
+          }
+        : {}),
       origem: 'web',
     });
     return { ...row, funcaoIds: validas };

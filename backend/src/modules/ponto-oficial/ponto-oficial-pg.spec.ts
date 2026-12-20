@@ -615,6 +615,21 @@ descrever('ponto oficial pela Secullum · ligação, leitura, teto, consultas e 
     }
   });
 
+  it('o MEI prestador não marca ponto: fora da lista de pessoas e do dia, sem virar "CPF não achado"; volta se virar empregado', async () => {
+    const [{ id: elias }] = await q(`insert into colaborador (tenant_id, nome, unidade_id, vinculo) values ($1, 'Elias Prestador', $2, 'mei') returning id::text as id`, [T, lojaA]);
+    try {
+      const naLista = async () => [
+        ((await consulta.pessoas(pres(), null)) as any).noRegem.some((x: any) => x.colaboradorId === elias),
+        ((await consulta.hoje(pres(), null)) as any).pessoas.some((x: any) => x.colaboradorId === elias),
+      ];
+      expect(await naLista()).toEqual([false, false]);
+      await q(`update colaborador set vinculo = 'clt' where id = $1`, [elias]);
+      expect((await naLista())[0]).toBe(true);
+    } finally {
+      await q(`delete from colaborador where id = $1`, [elias]);
+    }
+  });
+
   it('o gerente só vê a loja dele (a Bairro, sem o ponto oficial)', async () => {
     const s: any = guardar(await consulta.situacao(ger(), lojaB));
     expect(s).toMatchObject({ estado: 'ligado', frase: 'O ponto oficial não está ligado nesta loja.', usuario: null, lojas: [] });

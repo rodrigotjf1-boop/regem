@@ -250,7 +250,7 @@ await caso('L2: com "Ver valores em R$": o indicador e a coluna de ganhos, com o
     const d = await desenharEntregas(true, true, modo);
     assert.ok(d.rotulos.includes('Ganhos no período'));
     assert.match(d.texto, /R\$\s24,00/);
-    if (modo === 1) assert.deepEqual(d.titulos, ['Entregador', 'Entregas', 'Dias', 'Tempo médio', 'Ganhos', 'Bairros']);
+    if (modo === 1) assert.deepEqual(d.titulos, ['Entregador', 'Entregas', 'Dias com entrega', 'Tempo médio', 'Ganhos', 'Bairros']);
   }
   // O token diz que vê, mas o servidor (a régua) diz que não: vale o servidor.
   const d = await desenharEntregas(true, false, 1);

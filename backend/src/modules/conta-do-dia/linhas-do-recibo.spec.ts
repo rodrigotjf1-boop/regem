@@ -13,7 +13,7 @@ function conta(minDia: number, minNoite: number, o: Partial<ContaDoRecibo> = {})
   return {
     tipo: 'turno', loja: 'Burger da Praça · Centro', cnpj: null, nome: 'Ana Lima', sexo: 'F', cpfMascarado: '***.527.093-**', funcao: 'Atendente de salão',
     data: '2027-01-19', inicio: '10:00', fim: '19:00', pausaInicio: '14:00', pausaFim: '15:00',
-    numeros: { minDia, minNoite, minExtraDia: 0, minExtraNoite: 0, horaDiaCentavos: 5000, horaNoiteCentavos: 6000, ...p, fgts: fgts(p.bruto) },
+    numeros: { minDia, minNoite, minExtraDia: 0, minExtraNoite: 0, horaDiaCentavos: 5000, horaNoiteCentavos: 6000, periculosidadePct: 0, ...p, fgts: fgts(p.bruto) },
     multaCentavos: null, inssCentavos: 4181, liquidoCentavos: 51560, fuso: SP, ...o,
   };
 }
@@ -97,5 +97,20 @@ describe('as linhas do recibo', () => {
     expect(pdf.subarray(0, 5).toString('latin1')).toBe('%PDF-');
     expect(pdf.length).toBeGreaterThan(1500);
     expect(pdf.toString('latin1').match(/\/Type \/Page\b/g)).toHaveLength(1);
+  });
+});
+
+// O entregador de moto (frente 5): o recibo discrimina os 30% (CLT, art. 452-A §6º, V, e §7º).
+describe('o recibo com a periculosidade', () => {
+  it('a linha própria, logo depois das horas, e o adicional noturno continua "20%"', () => {
+    const c = conta(240, 60);
+    const p = parcelasDoDia({ horaDiaCentavos: 5000, horaNoiteCentavos: 6000, minDia: 240, minNoite: 60, periculosidadePct: 30 });
+    c.numeros = { ...c.numeros!, ...p, periculosidadePct: 30 };
+    const l = linhasDoRecibo(c, null, null).parcelas;
+    expect(l.map(([r]) => r).slice(1, 4)).toEqual(['Periculosidade (30%)', 'Adicional noturno (20%)', 'DSR']);
+    expect(l.slice(1, 3).map(([, v]) => v)).toEqual(['77,14', '14,86']);
+    expect(l.find(([r]) => r === 'Bruto')).toEqual(['Bruto', '486,52']);
+    // sem ela, a linha não existe
+    expect(linhasDoRecibo(conta(240, 60), null, null).parcelas.some(([r]) => /Periculosidade/.test(r))).toBe(false);
   });
 });

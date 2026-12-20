@@ -1,10 +1,10 @@
-import { ADICIONAL_NOTURNO_PCT, arred } from '../../common/conta-do-turno';
+import { ADICIONAL_NOTURNO_PCT } from '../../common/conta-do-turno';
 import { dataNoFusoDaLoja } from '../../common/data';
 import { duracaoPaga } from '../../common/horas-das-batidas';
 import { aPessoa, dataEHoraNaLoja, diaComAno, horaNoFusoDaLoja } from '../convocacao/textos';
 import { formatarDocumento } from '../fiscal/destinatario';
 import { horasPorExtenso, reais } from '../vaga-clt/conferencia-da-vaga';
-import { horarioDaConta, pelaPessoa, type NumerosDaConta, type TipoDaConta } from './textos-da-conta';
+import { horarioDaConta, pelaPessoa, vintePorCentoDaNoite, type NumerosDaConta, type TipoDaConta } from './textos-da-conta';
 
 // AS LINHAS DO RECIBO (frente 3 da contratação, fase 8; protótipo, aba "Conta do dia", C:212–249). Função PURA e UMA só para os
 // três lugares (V74): o PDF que vai à pessoa, a parte "Recibo" da gaveta e a página dela. O recibo discrimina cada parcela (CLT,
@@ -72,7 +72,8 @@ export function linhasDoRecibo(c: ContaDoRecibo, pagamento: PagamentoDoRecibo | 
   } else if (n) {
     const quanto = n.minNoite ? `${duracaoPaga(n.minDia, n.minNoite)} pagos` : horasPorExtenso(n.minDia / 60);
     parcelas.push([`Horas (${quanto} × ${reais(n.horaDiaCentavos)})`, valor(n.horas)]);
-    const vinte = arred(n.horaDiaCentavos * 8 * n.minNoite * ADICIONAL_NOTURNO_PCT, 420 * 100);
+    if (n.periculosidade > 0) parcelas.push([`Periculosidade (${n.periculosidadePct}%)`, valor(n.periculosidade)]);
+    const vinte = vintePorCentoDaNoite(n);
     if (!n.minNoite) parcelas.push(['Adicional noturno', '—']);
     else parcelas.push([n.adicional > vinte ? 'Adicional noturno (a hora do contrato)' : `Adicional noturno (${ADICIONAL_NOTURNO_PCT}%)`, valor(n.adicional)]);
     if (n.extra > 0) parcelas.push(['Hora extra (50%)', valor(n.extra)]);

@@ -31,6 +31,7 @@ import { pedidoExterno } from '../../db/schema';
 import { AuthUser } from '../../auth/auth-user';
 import { DeliveryService } from '../delivery/delivery.service';
 import { AcertoEntregadorService } from '../delivery/acerto-entregador.service';
+import { OfertaAoPrestadorService } from '../delivery/oferta-ao-prestador.service';
 import { ClienteService } from '../cliente/cliente.service';
 import { PedidoTravaService, pedidoSemTravaSql } from '../pedido-trava/pedido-trava.service';
 import { CODIGO_PEDIDO_EM_ALTERACAO } from '../pedido-trava/pedido-trava';
@@ -57,6 +58,27 @@ import { METROS_PARA_CONSULTAR_A_ROTA, METROS_POR_MINUTO, ehEnderecoDePredio, le
 import { AvisosDoChatService } from '../ponte-chat/avisos-do-chat.service';
 import { ligacaoDoPedido } from './ligacao';
 import { ChatDoEntregadorService } from './chat-do-entregador.service';
+import {
+  CODIGO_PRESTADOR_ESCOLHE,
+  ehPrestador,
+  MODELO_DO_PRESTADOR,
+  MSG_PRESTADOR_SO_POR_ENTREGA,
+  msgPrestadorEscolhe,
+} from '../../common/prestador';
+import {
+  conferirNota,
+  entregasSemAcerto,
+  entregasUmaAUma,
+  inicioDoAberto,
+  ligarNotaAoPagamento,
+  notaDoPagamento,
+  notasEmEspera,
+  perfilQueVale,
+  quantasANotaCobre,
+  semNfse,
+  type Janela,
+  type PerfilDePagamento,
+} from './pagamento-do-prestador';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -80,7 +102,20 @@ export class EntregadorService implements OnModuleInit {
     // O que cada entregador tem em aberto com a loja, no fechamento do pagamento (AE-10). Opcional como as de cima: sem ele, o
     // fechamento sai sem a coluna (`emAberto: null` — a tela diz que não leu).
     @Optional() private readonly acerto?: AcertoEntregadorService,
+    // O MEI prestador (frente 5 da contratação): fica disponível e aceita a oferta, não entra na fila. Opcional como as de cima.
+    @Optional() private readonly ofertas?: OfertaAoPrestadorService,
   ) {}
+
+  /** O entregador do token é MEI prestador? A fila, o "Procurar pedido" e a "próxima saída" não valem para ele (CI-10). */
+  private async ehPrestadorNoApp(user: AuthUser): Promise<boolean> {
+    return !!(await this.ofertas?.prestadorDoApp(user));
+  }
+
+  /** O MEI não puxa pedido da fila: a loja oferece e ele escolhe, ou ele lê o QR do cupom. */
+  private async recusarFilaAoPrestador(user: AuthUser): Promise<void> {
+    if (await this.ehPrestadorNoApp(user))
+      throw new BadRequestException({ code: CODIGO_PRESTADOR_ESCOLHE, message: msgPrestadorEscolhe(user.nome) });
+  }
 
   /** A recusa do `avancar` pela trava do pedido (mig 517)? O pedido fica fora da saída (não vai ao roteiro). */
   private static recusouPelaTrava(e: unknown): boolean {
@@ -220,13 +255,15 @@ export class EntregadorService implements OnModuleInit {
   }
 
   // ===== E0 =====
-  perfil(user: AuthUser) {
+  async perfil(user: AuthUser) {
     const funcao = user.funcaoNome ?? '';
     const p: any = user.permissoes ?? {};
     return {
       nome: user.nome ?? null,
       funcao,
       ehEntregador: this.ehEntregador(user),
+      // O MEI prestador: o app mostra "Disponível para pedidos" e as ofertas, no lugar da fila.
+      prestador: await this.ehPrestadorNoApp(user),
       permissoes: {
         pedidos: !!p.entregador_pedidos,
         taxas: !!p.entregador_taxas,
@@ -302,6 +339,7 @@ export class EntregadorService implements OnModuleInit {
       // Só despacha o pedido PRONTO (07/12/2026): sem a etapa, o segundo toque no mesmo QR (ou outro entregador ao mesmo
       // tempo) relia o pedido já em rota e o CONCLUÍA — sem o código do cliente. Com ela, o já despachado volta como está.
       de: 'pronto',
+      oPrestadorEscolheu: true, // ele mesmo leu o QR, com o login dele: o MEI também sai por aqui
     });
     const [atual] = await this.db.select().from(pedidoExterno).where(eq(pedidoExterno.id, ped.id));
     return { ok: true, pedido: this.resumo(atual ?? ped, ctx) };
@@ -359,7 +397,7 @@ export class EntregadorService implements OnModuleInit {
   async entregas(user: AuthUser) {
     if (!this.ehEntregador(user)) throw new ForbiddenException('Apenas entregadores.');
     const cfg = await this.perfilDeEntregador(user.tenantId, user.colaboradorId);
-    const { inicio, fim } = this.periodoDe(cfg.periodicidade ?? 'dia');
+    const { inicio, fim } = await this.janelaDe(this.db, user.tenantId, user.colaboradorId, cfg, false);
     const r: any = await this.db.execute(sql`
       select p.id, p.numero, p.display_id, p.canal, p.cliente_nome, p.endereco_bairro, p.status, p.unidade_id,
              coalesce(p.entregue_em, p.concluido_em) as entregue_em, p.despachado_em,
@@ -570,6 +608,11 @@ export class EntregadorService implements OnModuleInit {
 
   async entrarFila(user: AuthUser, lat: number, lng: number) {
     if (!this.ehEntregador(user)) throw new ForbiddenException('Apenas entregadores.');
+    // O app antigo do MEI: "Entrar na fila" = ficar disponível, de onde estiver (a cerca da loja vale só na retirada).
+    if (await this.ehPrestadorNoApp(user)) {
+      await this.ofertas!.ficarDisponivel(user, true);
+      return this.estadoFila(user);
+    }
     const unidadeId = await this.unidadeDoEntregador(user.colaboradorId);
     const loja = await this.coordsDaLoja(user.tenantId, unidadeId);
     const la = Number(lat), ln = Number(lng);
@@ -598,6 +641,10 @@ export class EntregadorService implements OnModuleInit {
 
   async sairFila(user: AuthUser) {
     if (!this.ehEntregador(user)) throw new ForbiddenException('Apenas entregadores.');
+    if (await this.ehPrestadorNoApp(user)) {
+      await this.ofertas!.ficarDisponivel(user, false);
+      return { ok: true };
+    }
     await this.db.execute(sql`delete from entregador_fila where colaborador_id = ${user.colaboradorId}`);
     // Solta o carrinho (reservas ainda não despachadas) ao sair da fila — não prende pedidos.
     await this.db.execute(sql`
@@ -607,9 +654,14 @@ export class EntregadorService implements OnModuleInit {
     return { ok: true };
   }
 
-  // Estado do BOTÃO do app (máquina de estados): entrar_fila | na_fila | procurar | iniciar | em_entrega.
+  // Estado do BOTÃO do app (máquina de estados): entrar_fila | na_fila | procurar | iniciar | em_entrega — e `prestador` no MEI, que
+  // não tem fila nem posição: só se está disponível. As ofertas dele vêm em `GET /entregador/ofertas`.
   async estadoFila(user: AuthUser) {
     if (!this.ehEntregador(user)) return { botao: 'entrar_fila', naFila: false } as any;
+    if (await this.ehPrestadorNoApp(user)) {
+      const disponivel = await this.ofertas!.disponivel(user.tenantId, user.colaboradorId);
+      return { botao: 'prestador', naFila: false, disponivel, status: null, posicao: null, reservados: 0, temSaida: false, prontosDisponiveis: 0 };
+    }
     const unidadeId = await this.unidadeDoEntregador(user.colaboradorId);
     const max = Math.max(1, Number((await this.configPagamento(user.tenantId)).maxPedidosEntregador) || 1);
     const ativa = await this.saidaAtiva(user.tenantId, user.colaboradorId);
@@ -639,6 +691,7 @@ export class EntregadorService implements OnModuleInit {
         and entregador_id is null and reservado_em is null and saida_id is null
         and ${SEM_LOGISTICA_DO_CANAL}
         and ${pedidoSemTravaSql()}
+        ${(await this.ofertas?.foraDasOfertas(user.tenantId)) ?? sql``}
         ${unidadeId ? sql`and (unidade_id = ${unidadeId} or unidade_id is null)` : sql``}`);
     const prontosDisponiveis = Number((pr2.rows ?? pr2)[0]?.n ?? 0);
     let botao: string;
@@ -653,6 +706,7 @@ export class EntregadorService implements OnModuleInit {
   // (entregador_id + reservado_em, status ainda 'pronto') — batch. Reserva atômica (skip locked).
   async procurarPedidos(user: AuthUser) {
     if (!this.ehEntregador(user)) throw new ForbiddenException('Apenas entregadores.');
+    await this.recusarFilaAoPrestador(user);
     const est: any = await this.estadoFila(user);
     if (est.botao !== 'procurar' && est.botao !== 'iniciar')
       throw new BadRequestException('Aguarde a sua vez na fila.');
@@ -668,6 +722,7 @@ export class EntregadorService implements OnModuleInit {
             and entregador_id is null and reservado_em is null and saida_id is null
             and ${SEM_LOGISTICA_DO_CANAL}
             and ${pedidoSemTravaSql()}
+            ${(await this.ofertas?.foraDasOfertas(user.tenantId)) ?? sql``}
             ${unidadeId ? sql`and (unidade_id = ${unidadeId} or unidade_id is null)` : sql``}
           order by criado_em asc limit ${faltam}
           for update skip locked)`);
@@ -713,6 +768,7 @@ export class EntregadorService implements OnModuleInit {
           entregadorNome: user.nome ?? 'Entregador',
           skipRastreio: true,
           de: 'pronto', // o reservado que já saiu por outro caminho não conclui aqui sem o código (07/12/2026)
+          oPrestadorEscolheu: true, // a reserva é dele: quem virou MEI com ela aberta ainda sai com o que escolheu
         });
       } catch (e) {
         // O cliente começou a alterar no meio (mig 517): o pedido fica fora desta saída e volta à fila.
@@ -748,8 +804,8 @@ export class EntregadorService implements OnModuleInit {
   // pedido (`sqlUnidade`, V48 — o pedido sem loja, em empresa de várias lojas, conta só no total; na de uma loja o
   // `@UnidadeAtual()` já dá `null`); `null` = o total das lojas (o presidente que pediu "Somar todas as lojas").
   // `verFin` = "Ver valores em R$" (L2 da auditoria de Relatórios R1): sem ela, os ganhos vêm NULOS (por entregador e no
-  // total) e `verFinanceiro: false` — RBAC no servidor; as contagens e o tempo seguem iguais. A ordem é pelas entregas,
-  // nunca pelo valor.
+  // total) e `verFinanceiro: false` — RBAC no servidor; as contagens e o tempo seguem iguais. A ordem é ALFABÉTICA (frente 5 da
+  // contratação, CI-10): "Dias com entrega" é só a contagem e as datas, sem ranking — nem pelas entregas, nem pelo valor.
   async relatorioEntregadores(
     tenantId: string,
     inicio: string,
@@ -774,7 +830,8 @@ export class EntregadorService implements OnModuleInit {
       select entregador_id,
              count(*)::int entregas,
              coalesce(round(sum(coalesce(taxa_entrega, 0)) * 100), 0)::bigint taxas_centavos,
-             count(distinct ${noFuso('concluido_em')}::date)::int dias
+             count(distinct ${noFuso('concluido_em')}::date)::int dias,
+             array_agg(distinct to_char(${noFuso('concluido_em')}, 'YYYY-MM-DD')) datas
       from pedido_externo
       where tenant_id = ${tenantId} and entregador_id is not null and status = 'concluido'
         and ${concluidaNoPeriodo}
@@ -827,12 +884,6 @@ export class EntregadorService implements OnModuleInit {
       group by s.colaborador_id`,
     );
 
-    // 4) perfis próprios (p/ ganhos) + padrão da loja.
-    const padrao = await this.configPagamento(tenantId);
-    const q4: any = await this.db.execute(sql`
-      select colaborador_id, modelo, diaria_centavos, taxa_entrega_centavos, taxa_fixa_centavos, base_taxa
-      from entregador_perfil_pagamento where tenant_id = ${tenantId}`);
-
     const mapEnt = new Map<string, any>();
     for (const r of q1.rows ?? q1) mapEnt.set(String(r.entregador_id), r);
     const mapBairro = new Map<string, { bairro: string; n: number }[]>();
@@ -843,10 +894,10 @@ export class EntregadorService implements OnModuleInit {
     }
     const mapCiclo = new Map<string, any>();
     for (const r of q3.rows ?? q3) mapCiclo.set(String(r.colaborador_id), r);
-    const mapPerfil = new Map<string, any>();
-    for (const r of q4.rows ?? q4) mapPerfil.set(String(r.colaborador_id), r);
 
     const ents = (await this.delivery.listarEntregadores(tenantId)) as any[];
+    // Os perfis próprios (para os ganhos) e o vínculo de cada um; sem perfil, o padrão da loja — do MEI, só por entrega.
+    const perfis = await this.perfisDe(this.db, tenantId, ents.map((e) => String(e.id)));
     const linhas = ents
       .map((e) => {
         const id = String(e.id);
@@ -858,16 +909,7 @@ export class EntregadorService implements OnModuleInit {
         const durSeg = Number(cic?.dur_seg ?? 0);
         const paradas = Number(cic?.paradas ?? 0);
         const tempoMedioSeg = paradas > 0 ? Math.round(durSeg / paradas) : null;
-        const p = mapPerfil.get(id);
-        const cfg = p
-          ? {
-              modelo: p.modelo,
-              diariaCentavos: Number(p.diaria_centavos),
-              taxaEntregaCentavos: Number(p.taxa_entrega_centavos),
-              taxaFixaCentavos: Number(p.taxa_fixa_centavos),
-              baseTaxa: p.base_taxa ?? 'real',
-            }
-          : padrao;
+        const cfg = perfis.get(id)!;
         const base = this.calcular(cfg, entregas, taxasReais);
         // A diária é POR DIA: multiplica pelos dias com entrega no período (não 1× no período
         // todo). Modelos sem diária → só as taxas já calculadas.
@@ -877,8 +919,11 @@ export class EntregadorService implements OnModuleInit {
         return {
           colaboradorId: id,
           nome: e.nome,
+          vinculo: cfg.vinculo,
           entregas,
           dias,
+          // Os mesmos dias contados acima, um a um ("09/01, 16/01 e 23/01").
+          datas: ((ag?.datas ?? []) as string[]).slice().sort(),
           ganhosCentavos: verFin ? ganhosCentavos : null,
           tempoMedioSeg,
           ciclos: Number(cic?.ciclos ?? 0),
@@ -886,7 +931,7 @@ export class EntregadorService implements OnModuleInit {
         };
       })
       .filter((l) => l.entregas > 0 || l.ciclos > 0)
-      .sort((a, b) => b.entregas - a.entregas);
+      .sort((a, b) => String(a.nome).localeCompare(String(b.nome), 'pt-BR') || (a.colaboradorId < b.colaboradorId ? -1 : 1));
 
     const totEntregas = linhas.reduce((s, l) => s + l.entregas, 0);
     const totGanhos = linhas.reduce((s, l) => s + (l.ganhosCentavos ?? 0), 0);
@@ -1147,9 +1192,9 @@ export class EntregadorService implements OnModuleInit {
   private readonly BASES = ['real', 'fixa'];
   private readonly PERIODOS = ['dia', 'semana', 'quinzena'];
 
-  // Config de pagamento da loja (default se ainda não configurou).
-  async configPagamento(tenantId: string) {
-    const r: any = await this.db.execute(
+  // Config de pagamento da loja (default se ainda não configurou). `exec` = a transação de quem chama de dentro de uma.
+  async configPagamento(tenantId: string, exec: any = this.db) {
+    const r: any = await exec.execute(
       sql`select modelo, diaria_centavos, taxa_entrega_centavos, taxa_fixa_centavos, raio_chegada_m, base_taxa, periodicidade, max_pedidos_entregador,
                  aviso_portaria_min
           from entregador_config where tenant_id = ${tenantId}`,
@@ -1279,67 +1324,146 @@ export class EntregadorService implements OnModuleInit {
     return { inicio: iso(now), fim: iso(now) }; // 'dia'
   }
 
-  // Agrega as entregas CONCLUÍDAS e não acertadas de um entregador num período (nº e
-  // soma da taxa_entrega real em centavos). Base do cálculo de ganhos e do fechamento.
-  private async agregarPeriodo(
+  /**
+   * A janela do pagamento de cada um: a da periodicidade dele; do MEI prestador, desde a entrega mais antiga ainda sem acerto
+   * (`inicioDoAberto` — a nota dele vem depois da entrega). UMA regra para o fechamento, o pagamento, os ganhos do app, a gaveta e
+   * a NFS-e (V74). Só consulta o banco se houver MEI.
+   */
+  private async janelasDe(
+    exec: any,
+    tenantId: string,
+    pessoas: { id: string; vinculo?: string | null; periodicidade?: string }[],
+    soConferidas: boolean,
+  ): Promise<Map<string, Janela>> {
+    const meis = pessoas.filter((p) => ehPrestador(p.vinculo)).map((p) => p.id);
+    const desde = await inicioDoAberto(exec, tenantId, meis, soConferidas);
+    return new Map(
+      pessoas.map((p) => {
+        const j = this.periodoDe(p.periodicidade ?? 'dia');
+        const aberto = desde.get(p.id);
+        return [p.id, aberto && aberto < j.inicio ? { inicio: aberto, fim: j.fim } : j];
+      }),
+    );
+  }
+
+  private async janelaDe(
+    exec: any,
     tenantId: string,
     colaboradorId: string,
-    inicio: string,
-    fim: string,
-  ): Promise<{ entregas: number; taxasReaisCentavos: number }> {
-    const r: any = await this.db.execute(sql`
-      select count(*)::int as entregas,
-             coalesce(round(sum(coalesce(taxa_entrega, 0)) * 100), 0)::bigint as taxas_centavos
-      from pedido_externo
-      where tenant_id = ${tenantId}
-        and entregador_id = ${colaboradorId}
-        and status = 'concluido'
-        and entregador_fechamento_id is null
-        and (concluido_em at time zone 'America/Sao_Paulo')::date between ${inicio}::date and ${fim}::date`);
-    const row = (r.rows ?? r)[0] ?? {};
-    return { entregas: Number(row.entregas ?? 0), taxasReaisCentavos: Number(row.taxas_centavos ?? 0) };
+    cfg: { vinculo?: string | null; periodicidade?: string },
+    soConferidas: boolean,
+  ): Promise<Janela> {
+    const j = await this.janelasDe(exec, tenantId, [{ id: colaboradorId, vinculo: cfg.vinculo, periodicidade: cfg.periodicidade }], soConferidas);
+    return j.get(colaboradorId)!;
   }
 
-  // Perfil de pagamento EFETIVO de um entregador: o próprio (se configurado),
-  // senão o padrão da loja (entregadorConfig).
+  /**
+   * O que cada um tem a receber AGORA: as entregas concluídas e sem acerto da janela dele, pelo perfil que vale. Do MEI com a nota
+   * anexada, só as que ela cobre, com o período delas (`comNota`); as feitas depois esperam a próxima nota (`depois`). A mesma conta
+   * no cartão do fechamento, na lista e na gaveta do motofrete e na nota que entra (V74) — `pagarEntregador` paga as mesmas
+   * entregas, com a pessoa travada. Uma leitura para todos. `exec` = o banco ou a transação.
+   */
+  async pagamentoEmAberto(exec: any, tenantId: string, ids: string[]) {
+    const perfis = await this.perfisDe(exec, tenantId, ids);
+    const notas = await notasEmEspera(exec, tenantId, [...perfis].filter(([, cfg]) => ehPrestador(cfg.vinculo)).map(([id]) => id));
+    const janelas = await this.janelasDe(
+      exec,
+      tenantId,
+      [...perfis].map(([id, cfg]) => ({ id, vinculo: cfg.vinculo, periodicidade: cfg.periodicidade })),
+      true,
+    );
+    const somas = await entregasSemAcerto(exec, tenantId, [...janelas].map(([id, j]) => ({ id, ...j, cobertas: notas.get(id) })));
+    return new Map(
+      [...perfis].map(([id, cfg]) => {
+        const { daNota, resto } = somas.get(id) ?? {};
+        const comNota = notas.has(id);
+        const vale = comNota ? daNota : resto;
+        const { entregas, taxasReaisCentavos } = vale ?? { entregas: 0, taxasReaisCentavos: 0 };
+        const periodo: Janela = comNota && daNota ? { inicio: daNota.inicio, fim: daNota.fim } : janelas.get(id)!;
+        const depois = comNota && resto ? { entregas: resto.entregas, centavos: this.calcular(cfg, resto.entregas, resto.taxasReaisCentavos).total } : null;
+        return [id, { cfg, periodo, entregas, taxasReaisCentavos, ...this.calcular(cfg, entregas, taxasReaisCentavos), comNota, depois }] as const;
+      }),
+    );
+  }
+
+  /**
+   * As entregas que uma nota deste valor cobre, da mais antiga em diante (`quantasANotaCobre`), para o MEI que ainda não tem nota à
+   * espera; vazio = nenhuma conta dá o valor. `emAbertoCentavos` = tudo o que ele tem a receber agora.
+   */
+  async entregasDaNota(tx: any, tenantId: string, colaboradorId: string, valorCentavos: number) {
+    const { cfg, periodo, total } = (await this.pagamentoEmAberto(tx, tenantId, [colaboradorId])).get(colaboradorId)!;
+    const entregas = await entregasUmaAUma(tx, tenantId, { id: colaboradorId, ...periodo });
+    const cobre = quantasANotaCobre(entregas.map((e) => e.taxaCentavos), valorCentavos, (n, taxas) => this.calcular(cfg, n, taxas).total);
+    return { pedidos: entregas.slice(0, cobre).map((e) => e.id), emAbertoCentavos: total };
+  }
+
+  /**
+   * O perfil de pagamento GRAVADO de cada um — o próprio ou, sem ele, o padrão da loja — com o vínculo. Quem decide o que paga é
+   * `perfisDe` (do MEI, só por entrega); este é para quem relê o vínculo com a pessoa travada.
+   */
+  private async perfisGravados(exec: any, tenantId: string, ids: string[]) {
+    const unicos = [...new Set(ids.map(String))];
+    const mapa = new Map<string, PerfilDePagamento & { vinculo: string | null }>();
+    if (!unicos.length) return mapa;
+    const r: any = await exec.execute(sql`
+      select c.id::text as id, c.vinculo::text as vinculo, p.modelo, p.diaria_centavos, p.taxa_entrega_centavos, p.taxa_fixa_centavos,
+             p.base_taxa, p.periodicidade
+        from colaborador c
+        left join entregador_perfil_pagamento p on p.colaborador_id = c.id and p.tenant_id = c.tenant_id
+       where c.tenant_id = ${tenantId}::uuid and c.id in (${sql.join(unicos.map((i) => sql`${i}::uuid`), sql`, `)})`);
+    const lidos = new Map<string, any>((r.rows ?? r).map((x: any) => [String(x.id), x]));
+    const padrao = unicos.every((id) => lidos.get(id)?.modelo) ? null : await this.configPagamento(tenantId, exec);
+    for (const id of unicos) {
+      const p = lidos.get(id);
+      const vinculo: string | null = p?.vinculo ?? null;
+      mapa.set(
+        id,
+        p?.modelo
+          ? {
+              modelo: p.modelo,
+              diariaCentavos: Number(p.diaria_centavos),
+              taxaEntregaCentavos: Number(p.taxa_entrega_centavos),
+              taxaFixaCentavos: Number(p.taxa_fixa_centavos),
+              baseTaxa: p.base_taxa ?? 'real',
+              periodicidade: p.periodicidade ?? 'dia',
+              vinculo,
+            }
+          : { ...padrao!, vinculo },
+      );
+    }
+    return mapa;
+  }
+
+  /** O perfil EFETIVO de cada um: o gravado (ou o padrão da loja) e, do MEI prestador, só por entrega. */
+  private async perfisDe(exec: any, tenantId: string, ids: string[]) {
+    const gravados = await this.perfisGravados(exec, tenantId, ids);
+    return new Map([...gravados].map(([id, cfg]) => [id, perfilQueVale(cfg, cfg.vinculo)]));
+  }
+
   private async perfilDeEntregador(tenantId: string, colaboradorId: string) {
-    const r: any = await this.db.execute(sql`
-      select modelo, diaria_centavos, taxa_entrega_centavos, taxa_fixa_centavos, base_taxa, periodicidade
-      from entregador_perfil_pagamento
-      where tenant_id = ${tenantId} and colaborador_id = ${colaboradorId}`);
-    const p = (r.rows ?? r)[0];
-    if (!p) return await this.configPagamento(tenantId);
-    return {
-      modelo: p.modelo,
-      diariaCentavos: Number(p.diaria_centavos),
-      taxaEntregaCentavos: Number(p.taxa_entrega_centavos),
-      taxaFixaCentavos: Number(p.taxa_fixa_centavos),
-      baseTaxa: p.base_taxa ?? 'real',
-      periodicidade: p.periodicidade ?? 'dia',
-    };
+    return (await this.perfisDe(this.db, tenantId, [colaboradorId])).get(String(colaboradorId))!;
   }
 
-  // Gestor: lista entregadores + perfil de pagamento (próprio ou herdado do padrão).
+  // Gestor: lista entregadores + perfil de pagamento (próprio ou herdado do padrão; do MEI, só por entrega) e o vínculo.
   async listarPerfisPagamento(tenantId: string) {
-    const ents = await this.delivery.listarEntregadores(tenantId);
+    const ents = (await this.delivery.listarEntregadores(tenantId)) as any[];
     const padrao = await this.configPagamento(tenantId);
-    const r: any = await this.db.execute(sql`
-      select colaborador_id, modelo, diaria_centavos, taxa_entrega_centavos, taxa_fixa_centavos
-      from entregador_perfil_pagamento where tenant_id = ${tenantId}`);
-    const map = new Map<string, any>();
-    for (const p of r.rows ?? r) map.set(String(p.colaborador_id), p);
+    const perfis = await this.perfisDe(this.db, tenantId, ents.map((e) => String(e.id)));
+    const r: any = await this.db.execute(sql`select colaborador_id from entregador_perfil_pagamento where tenant_id = ${tenantId}`);
+    const proprios = new Set<string>((r.rows ?? r).map((p: any) => String(p.colaborador_id)));
     return {
       padrao,
-      entregadores: (ents as any[]).map((e) => {
-        const p = map.get(String(e.id));
+      entregadores: ents.map((e) => {
+        const p = perfis.get(String(e.id))!;
         return {
           colaboradorId: e.id,
           nome: e.nome,
-          proprio: !!p,
-          modelo: p?.modelo ?? padrao.modelo,
-          diariaCentavos: Number(p?.diaria_centavos ?? padrao.diariaCentavos),
-          taxaEntregaCentavos: Number(p?.taxa_entrega_centavos ?? padrao.taxaEntregaCentavos),
-          taxaFixaCentavos: Number(p?.taxa_fixa_centavos ?? padrao.taxaFixaCentavos),
+          vinculo: p.vinculo,
+          proprio: proprios.has(String(e.id)),
+          modelo: p.modelo,
+          diariaCentavos: p.diariaCentavos,
+          taxaEntregaCentavos: p.taxaEntregaCentavos,
+          taxaFixaCentavos: p.taxaFixaCentavos,
         };
       }),
     };
@@ -1364,7 +1488,18 @@ export class EntregadorService implements OnModuleInit {
       );
       return { ok: true, proprio: false };
     }
+    // A pessoa é desta empresa: a chave da tabela é só a pessoa, e o `on conflict` regravava o perfil do entregador de OUTRA empresa.
+    const pessoa: any = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(colaboradorId)
+      ? await this.db.execute(sql`
+          select vinculo::text as vinculo from colaborador where id = ${colaboradorId} and tenant_id = ${tenantId} and deleted_at is null`)
+      : [];
+    const quem = (pessoa.rows ?? pessoa)[0];
+    if (!quem) throw new NotFoundException('Entregador não encontrado.');
     const modelo = this.MODELOS.includes(String(dto?.modelo)) ? String(dto.modelo) : 'diaria_taxas';
+    if (ehPrestador(quem.vinculo)) {
+      if (modelo !== MODELO_DO_PRESTADOR) throw new BadRequestException(MSG_PRESTADOR_SO_POR_ENTREGA);
+      dto = { ...dto, diariaCentavos: 0, taxaFixaCentavos: 0 };
+    }
     const cent = (v: any) => Math.max(0, Math.round(Number(v) || 0));
     await this.db.execute(sql`
       insert into entregador_perfil_pagamento
@@ -1397,7 +1532,7 @@ export class EntregadorService implements OnModuleInit {
       });
     // Entregas concluídas no dia, por entregador (fuso America/Sao_Paulo).
     const r: any = await this.db.execute(sql`
-      select p.entregador_id as colaborador_id, c.nome,
+      select p.entregador_id as colaborador_id, c.nome, c.vinculo::text as vinculo,
              count(*)::int as entregas
       from pedido_externo p
       join colaborador c on c.id = p.entregador_id
@@ -1405,7 +1540,7 @@ export class EntregadorService implements OnModuleInit {
         and p.entregador_id is not null
         and p.status = 'concluido'
         and (p.concluido_em at time zone 'America/Sao_Paulo')::date = ${dia}::date
-      group by p.entregador_id, c.nome
+      group by p.entregador_id, c.nome, c.vinculo
       order by c.nome`);
     const linhas = (r.rows ?? r) as any[];
     // Fechamentos já feitos nesse dia.
@@ -1418,7 +1553,7 @@ export class EntregadorService implements OnModuleInit {
       data: dia,
       modelo: padrao.modelo,
       entregadores: linhas.map((l) => {
-        const cfg = perfis.get(String(l.colaborador_id)) ?? padrao;
+        const cfg = perfilQueVale(perfis.get(String(l.colaborador_id)) ?? padrao, l.vinculo);
         const v = this.calcular(cfg, Number(l.entregas));
         return {
           colaboradorId: l.colaborador_id,
@@ -1439,6 +1574,8 @@ export class EntregadorService implements OnModuleInit {
     if (!dia) throw new BadRequestException('Data inválida (use YYYY-MM-DD).');
     if (!colaboradorId) throw new BadRequestException('Entregador não informado.');
     const cfg = await this.perfilDeEntregador(tenantId, colaboradorId);
+    // O MEI prestador tem uma porta só de pagamento, a que confere a nota de serviço (V169).
+    if (ehPrestador(cfg.vinculo)) return this.pagarEntregador(tenantId, atorId, colaboradorId);
     const r: any = await this.db.execute(sql`
       select count(*)::int as entregas from pedido_externo
       where tenant_id = ${tenantId} and entregador_id = ${colaboradorId}
@@ -1467,7 +1604,7 @@ export class EntregadorService implements OnModuleInit {
   async ganhos(user: AuthUser) {
     if (!this.ehEntregador(user)) throw new ForbiddenException('Apenas entregadores.');
     const cfg = await this.perfilDeEntregador(user.tenantId, user.colaboradorId);
-    const { inicio, fim } = this.periodoDe(cfg.periodicidade ?? 'dia');
+    const { inicio, fim } = await this.janelaDe(this.db, user.tenantId, user.colaboradorId, cfg, false);
     const r: any = await this.db.execute(sql`
       select
         count(*) filter (where status in ('entregue', 'concluido'))::int as entregas,
@@ -1538,27 +1675,32 @@ export class EntregadorService implements OnModuleInit {
         })
       : null;
     const linhas: any[] = [];
+    const contas = await this.pagamentoEmAberto(this.db, tenantId, (ents as any[]).map((e) => String(e.id)));
     for (const e of ents as any[]) {
-      const cfg = await this.perfilDeEntregador(tenantId, e.id);
-      const { inicio, fim } = this.periodoDe(cfg.periodicidade ?? 'dia');
-      const { entregas, taxasReaisCentavos } = await this.agregarPeriodo(tenantId, e.id, inicio, fim);
-      const v = this.calcular(cfg, entregas, taxasReaisCentavos);
+      const { cfg, periodo, entregas, taxasReaisCentavos, diaria, taxas, total, comNota } = contas.get(String(e.id))!;
+      const v = { diaria, taxas, total };
       const pagoCentavos = pagos.get(String(e.id)) ?? 0;
       // As comandas em aberto entram no período em que forem recebidas (hoje): o pagamento delas é a MESMA conta, com cada uma como
-      // uma entrega concluída e a taxa dela (`pagarEntregador` soma assim depois do recebimento).
+      // uma entrega concluída e a taxa dela (`pagarEntregador` soma assim depois do recebimento). Com a nota do MEI anexada, o
+      // pagamento é só do que ela cobre: receber a comanda não muda o valor.
       const ab = abertas?.porEntregador.get(String(e.id)) ?? null;
-      const depois = ab && ab.comandas > 0 ? this.calcular(cfg, entregas + ab.comandas, taxasReaisCentavos + ab.taxasCentavos) : null;
+      const depois = ab && ab.comandas > 0 && !comNota ? this.calcular(cfg, entregas + ab.comandas, taxasReaisCentavos + ab.taxasCentavos) : null;
       linhas.push({
         colaboradorId: e.id,
         nome: e.nome,
+        vinculo: cfg.vinculo,
+        // Do MEI: sem a nota anexada, o pagamento não sai (a tela trava o "Finalizar e pagar").
+        nfse: !ehPrestador(cfg.vinculo) ? 'nao_se_aplica' : comNota ? 'anexada' : 'falta',
         modelo: cfg.modelo,
         baseTaxa: cfg.baseTaxa ?? 'real',
         periodicidade: cfg.periodicidade ?? 'dia',
-        periodo: { inicio, fim },
+        periodo,
         entregas,
         ...v,
         turnoAberto: !!sessaoId, // sem caixa de entregas aberto não há como pagar (sangria)
-        pagoNoTurno: pagoCentavos > 0, // já pago neste turno → botão "Pago" (disable até novo turno)
+        // já pago neste turno → botão "Pago" (disable até novo turno). O MEI com mais a receber segue aberto: a nota seguinte paga as
+        // entregas que ela cobre, sem diária para repetir, e a nota é a trava de cada pagamento.
+        pagoNoTurno: pagoCentavos > 0 && !(ehPrestador(cfg.vinculo) && total > 0),
         pagoCentavos,
         emAberto: abertas
           ? {
@@ -1582,28 +1724,36 @@ export class EntregadorService implements OnModuleInit {
   // Tudo numa transação, com a trava DESTE entregador antes de ler os pedidos: dois cliques juntos (ou dois gestores) liam
   // os mesmos pedidos e pagavam em dobro, e uma falha no meio deixava o fechamento sem a sangria. Outro entregador não espera.
   async pagarEntregador(tenantId: string, atorId: string | null, colaboradorId: string) {
-    const cfg = await this.perfilDeEntregador(tenantId, colaboradorId);
-    const { inicio, fim } = this.periodoDe(cfg.periodicidade ?? 'dia');
+    const gravado = (await this.perfisGravados(this.db, tenantId, [colaboradorId])).get(String(colaboradorId))!;
     return this.db.transaction(async (tx: any) => {
       // `for no key update`: segura o pagamento concorrente sem travar quem só referencia a pessoa (ponto, escala, pedidos).
       const nomeRow: any = await tx.execute(
-        sql`select nome from colaborador where id = ${colaboradorId} and tenant_id = ${tenantId} for no key update`,
+        sql`select nome, vinculo::text as vinculo from colaborador where id = ${colaboradorId} and tenant_id = ${tenantId} for no key update`,
       );
       const nomeEnt = (nomeRow.rows ?? nomeRow)[0]?.nome ?? 'Entregador';
-      // Pedidos a acertar (guarda os ids p/ marcar exatamente estes).
-      const sel: any = await tx.execute(sql`
-        select id, unidade_id, coalesce(taxa_entrega, 0) as taxa
-        from pedido_externo
-        where tenant_id = ${tenantId} and entregador_id = ${colaboradorId}
-          and status = 'concluido' and entregador_fechamento_id is null
-          and (concluido_em at time zone 'America/Sao_Paulo')::date between ${inicio}::date and ${fim}::date`);
-      const pedidos = sel.rows ?? sel;
-      const entregas = pedidos.length;
-      const taxasReaisCentavos = Math.round(
-        pedidos.reduce((s: number, p: any) => s + Number(p.taxa || 0), 0) * 100,
+      // O vínculo relido com a pessoa travada: do MEI prestador, só por entrega, e só com a nota de serviço.
+      const vinculo: string | null = (nomeRow.rows ?? nomeRow)[0]?.vinculo ?? null;
+      const cfg = perfilQueVale(gravado, vinculo);
+      const nadaAPagar = () => new BadRequestException('Nada a pagar para este entregador no período.');
+      // Do MEI, a nota de serviço, travada até o fim: sem ela, nada sai do caixa.
+      const nota = ehPrestador(vinculo) ? await notaDoPagamento(tx, tenantId, colaboradorId) : null;
+      if (ehPrestador(vinculo) && !nota) {
+        const aberto = (await this.pagamentoEmAberto(tx, tenantId, [colaboradorId])).get(String(colaboradorId));
+        throw (aberto?.total ?? 0) > 0 ? semNfse() : nadaAPagar();
+      }
+      // Pedidos a acertar (guarda os ids p/ marcar exatamente estes): os da janela; com a nota, exatamente os que ela cobre.
+      const janela = nota ? null : await this.janelaDe(tx, tenantId, colaboradorId, { vinculo, periodicidade: cfg.periodicidade }, true);
+      const pedidos = await entregasUmaAUma(
+        tx,
+        tenantId,
+        { id: colaboradorId, inicio: janela?.inicio ?? null, fim: janela?.fim ?? null, cobertas: nota?.pedidos },
+        !!nota,
       );
-      const v = this.calcular(cfg, entregas, taxasReaisCentavos);
-      if (v.total <= 0) throw new BadRequestException('Nada a pagar para este entregador no período.');
+      const entregas = pedidos.length;
+      const v = this.calcular(cfg, entregas, pedidos.reduce((s, p) => s + p.taxaCentavos, 0));
+      if (nota) conferirNota(nota, entregas, v.total);
+      if (v.total <= 0) throw nadaAPagar();
+      const { inicio, fim } = janela ?? { inicio: pedidos[0].dia, fim: pedidos[entregas - 1].dia };
 
       // Caixa de entregas aberto (a sangria sai daqui). `for share`: ele não fecha no meio do pagamento.
       const cx: any = await tx.execute(sql`
@@ -1615,7 +1765,7 @@ export class EntregadorService implements OnModuleInit {
         throw new BadRequestException('Abra o caixa de entregas para registrar o pagamento (sangria).');
       // A loja do lançamento: a da sessão. O caixa de entregas nasce SEM loja (é um por empresa, `abrirSessao`): aí vale a loja dos
       // pedidos pagos, se forem todos de uma só. De lojas diferentes (ou sem loja) fica sem loja: não se atribui por palpite.
-      const lojasDosPedidos = [...new Set(pedidos.map((p: any) => p.unidade_id).filter(Boolean))] as string[];
+      const lojasDosPedidos = [...new Set(pedidos.map((p) => p.unidadeId).filter(Boolean))] as string[];
       const lojaDoLancamento: string | null = sessao.unidade_id ?? (lojasDosPedidos.length === 1 ? lojasDosPedidos[0] : null);
 
       const rotulos: Record<string, string> = {
@@ -1636,6 +1786,7 @@ export class EntregadorService implements OnModuleInit {
            ${v.total}, ${inicio}::date, ${fim}::date, ${cfg.baseTaxa ?? 'real'}, ${atorId})
         returning id`);
       const fechamentoId = (fech.rows ?? fech)[0].id;
+      if (nota) await ligarNotaAoPagamento(tx, tenantId, nota.id, fechamentoId);
 
       // 2) Sangria no caixa de entregas (saída em dinheiro).
       const lc: any = await tx.execute(sql`
@@ -1650,7 +1801,7 @@ export class EntregadorService implements OnModuleInit {
       // `id = any(${ids}::uuid[])` no template sql serializava o array errado (o ::uuid[] recebia
       // o UUID cru, sem chaves) → "malformed array literal". Set-based, 1 query. Só os ainda sem acerto: se algum
       // mudou no meio, nada do pagamento fica.
-      const ids = pedidos.map((p: any) => p.id as string);
+      const ids = pedidos.map((p) => p.id);
       const marcados = await tx
         .update(pedidoExterno)
         .set({ entregadorFechamentoId: fechamentoId })
@@ -1664,6 +1815,19 @@ export class EntregadorService implements OnModuleInit {
   // ===== E6 — MULTI-PARADA (saída/roteiro) + rastreio =====
   private basePublica(): string {
     return (process.env.CARDAPIO_PUBLIC_URL || process.env.APP_URL || 'https://app.dmsregem.com').replace(/\/$/, '');
+  }
+
+  /**
+   * As coordenadas de uma entrega JÁ FEITA, para medir o km da saída (`km-das-saidas.service`): a mesma fonte do rastreio. Sem rua e
+   * sem endereço escrito, só a posição guardada e a da plataforma — o geocodificador receberia "Brasil" e devolveria o centro do
+   * país, e a saída ganharia milhares de quilômetros.
+   */
+  async coordenadaDaEntrega(tenantId: string, p: any): Promise<{ lat: number; lng: number } | null> {
+    if (String(p.endereco_rua ?? '').trim() || String(p.endereco ?? '').trim()) return this.coordDoPedido(tenantId, p);
+    const r: any = await this.db.execute(sql`
+      select lat, lng from entregador_chegada where pedido_id = ${p.id} and tenant_id = ${tenantId} and lat is not null and lng is not null`);
+    const c = (r.rows ?? r)[0];
+    return c ? { lat: Number(c.lat), lng: Number(c.lng) } : posicaoDaPlataforma(p.canal, p.raw);
   }
 
   // Coord do pedido: cache (entregador_chegada) senão geocode (Nominatim) + cacheia.
@@ -1937,6 +2101,7 @@ export class EntregadorService implements OnModuleInit {
   // rua (o despacho pelo painel logo antes): aí a parada 1 também espera a vez (`vez-do-cliente.ts`).
   async proximaSaida(user: AuthUser) {
     if (!this.ehEntregador(user)) throw new ForbiddenException('Apenas entregadores.');
+    await this.recusarFilaAoPrestador(user);
     const ativa = await this.saidaAtiva(user.tenantId, user.colaboradorId);
     if (ativa.saida) return ativa;
     const max = Math.max(1, Number((await this.configPagamento(user.tenantId)).maxPedidosEntregador) || 1);
@@ -1945,6 +2110,7 @@ export class EntregadorService implements OnModuleInit {
       where tenant_id = ${user.tenantId} and status = 'pronto' and tipo <> 'retirada' and saida_id is null
         and ${SEM_LOGISTICA_DO_CANAL}
         and ${pedidoSemTravaSql()}
+        ${(await this.ofertas?.foraDasOfertas(user.tenantId)) ?? sql``}
       order by criado_em asc limit ${max}`);
     const prontos = pr.rows ?? pr;
     if (!prontos.length) return { saida: null, paradas: [] as any[] };

@@ -30,6 +30,8 @@ export const VINCULOS = [
   { value: 'clt', label: 'CLT' },
   { value: 'intermitente', label: 'Intermitente (não serve para quem já é CLT)' },
   { value: 'horista', label: 'Horista' },
+  // Frente 5 da contratação (mig 596): o entregador que escolhe os pedidos. O servidor recusa o MEI em outra função.
+  { value: 'mei', label: 'MEI (prestador, só entregador)' },
   { value: 'pj', label: 'Prestador de serviço' },
   { value: 'autonomo', label: 'Autônomo' },
 ];
@@ -45,9 +47,9 @@ export const AJUDA_DO_VINCULO = [
       '"Diarista" sai do cadastro novo: para a contabilidade da loja, a empresa não pode contratar diarista. Quem já está como diarista fica como está.',
   },
   {
-    titulo: 'Quem já é registrado não vira intermitente (CI-2)',
+    titulo: 'Quem já é registrado não vira intermitente',
     texto:
-      'Mudar o contrato pede o acordo do empregado e não pode prejudicar ele (CLT, art. 468); a contabilidade da loja diz o mesmo. O caminho ao contrário existe: o intermitente passa a CLT por termo aditivo, no mesmo contrato (CI-9).',
+      'Mudar o contrato pede o acordo do empregado e não pode prejudicar ele (CLT, art. 468); a contabilidade da loja diz o mesmo. O caminho ao contrário existe: o intermitente passa a CLT por termo aditivo, no mesmo contrato.',
   },
 ];
 

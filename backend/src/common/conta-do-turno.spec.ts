@@ -37,7 +37,7 @@ describe('a conta do turno, centavo a centavo', () => {
     expect(c).toEqual({
       minDia: 480,
       minNoite: 0,
-      horas: 40000,
+      horas: 40000, periculosidade: 0,
       adicional: 0,
       dsr: 6667,
       ferias: 3889,
@@ -62,7 +62,7 @@ describe('a conta do turno, centavo a centavo', () => {
     expect(c).toEqual({
       minDia: 120,
       minNoite: 300,
-      horas: 38571,
+      horas: 38571, periculosidade: 0,
       adicional: 5714,
       dsr: 7381,
       ferias: 4306,
@@ -117,9 +117,9 @@ describe('a conta do dia, centavo a centavo', () => {
 
   it('casos 1 e 2: sem hora extra, as mesmas parcelas da conta do turno (R$ 557,41 e R$ 617,13)', () => {
     const dia = parcelasDoDia({ ...H, minDia: 480, minNoite: 0 });
-    expect(dia).toEqual({ horas: 40000, adicional: 0, extra: 0, dsr: 6667, ferias: 3889, terco: 1296, decimo: 3889, bruto: 55741 });
+    expect(dia).toEqual({ horas: 40000, periculosidade: 0, adicional: 0, extra: 0, dsr: 6667, ferias: 3889, terco: 1296, decimo: 3889, bruto: 55741 });
     const noite = parcelasDoDia({ ...H, minDia: 120, minNoite: 300, minExtraDia: 0, minExtraNoite: 0 });
-    expect(noite).toEqual({ horas: 38571, adicional: 5714, extra: 0, dsr: 7381, ferias: 4306, terco: 1435, decimo: 4306, bruto: 61713 });
+    expect(noite).toEqual({ horas: 38571, periculosidade: 0, adicional: 5714, extra: 0, dsr: 7381, ferias: 4306, terco: 1435, decimo: 4306, bruto: 61713 });
     for (const [a, b] of [
       [dia, brutoDoTurno({ ...H, minDia: 480, minNoite: 0 })],
       [noite, brutoDoTurno({ ...H, minDia: 120, minNoite: 300 })],
@@ -132,14 +132,14 @@ describe('a conta do dia, centavo a centavo', () => {
 
   it('caso 11, 30 min a mais de dia: o acréscimo de R$ 12,50 entra na base do DSR, das férias e do 13º (R$ 609,68)', () => {
     expect(parcelasDoDia({ ...H, minDia: 510, minNoite: 0, minExtraDia: 30 })).toEqual({
-      horas: 42500, adicional: 0, extra: 1250, dsr: 7292, ferias: 4254, terco: 1418, decimo: 4254, bruto: 60968,
+      horas: 42500, periculosidade: 0, adicional: 0, extra: 1250, dsr: 7292, ferias: 4254, terco: 1418, decimo: 4254, bruto: 60968,
     });
     expect(HORA_EXTRA_PCT).toBe(50);
   });
 
   it('caso 12, 45 min a mais de noite: o acréscimo incide sobre a hora da noite com os 20% (R$ 748,51)', () => {
     expect(parcelasDoDia({ ...H, minDia: 120, minNoite: 360, minExtraNoite: 45 })).toEqual({
-      horas: 44286, adicional: 6857, extra: 2571, dsr: 8952, ferias: 5222, terco: 1741, decimo: 5222, bruto: 74851,
+      horas: 44286, periculosidade: 0, adicional: 6857, extra: 2571, dsr: 8952, ferias: 5222, terco: 1741, decimo: 5222, bruto: 74851,
     });
     // a hora da noite do contrato maior que os 20%: a extra também parte dela
     expect(parcelasDoDia({ horaDiaCentavos: 5000, horaNoiteCentavos: 7000, minDia: 120, minNoite: 360, minExtraNoite: 45 }).extra).toBe(3000);
@@ -163,5 +163,47 @@ describe('a conta do dia, centavo a centavo', () => {
 
   it('caso 16: a multa da fase 7 parte das mesmas parcelas e não muda (R$ 308,57)', () => {
     expect(multa(parcelasSobre(38571, 5714).bruto)).toBe(30857);
+  });
+});
+
+// A PERICULOSIDADE DO ENTREGADOR DE MOTO (frente 5; protótipo, aba "Entregadores", "A conta de sáb., 23/01" e "Um sábado das 18h às
+// 23h a R$ 50,00 por hora"): 30% só sobre as horas, na base do adicional noturno (OJ 259), da hora extra (Súmula 132) e dos reflexos.
+describe('a conta do entregador de moto, centavo a centavo', () => {
+  const SABADO = { horaInicio: '18:00', horaFim: '23:00', horaDiaCentavos: 5000 };
+
+  it('o sábado do protótipo: R$ 486,52 de bruto, com R$ 77,14 de periculosidade', () => {
+    expect(contaDoTurno({ ...SABADO, periculosidadePct: 30 })).toEqual({
+      minDia: 240, minNoite: 60, horas: 25714, periculosidade: 7714, adicional: 1486, dsr: 5819, ferias: 3394, terco: 1131,
+      decimo: 3394, bruto: 48652, baseDaMulta: 48652, multa: 24326,
+    });
+    // férias + 1/3 = R$ 45,25, como na tela
+    expect(3394 + 1131).toBe(4525);
+  });
+
+  it('a mesma noite sem a periculosidade: R$ 374,25 (a coluna do protótipo)', () => {
+    for (const pct of [undefined, null, 0]) {
+      expect(contaDoTurno({ ...SABADO, periculosidadePct: pct })).toMatchObject({ periculosidade: 0, adicional: 1143, bruto: 37425 });
+    }
+  });
+
+  it('a hora extra parte da hora com a periculosidade, de dia e de noite', () => {
+    // de dia: 30 min × (50,00 + 15,00) × 50% = 16,25
+    expect(parcelasDoDia({ horaDiaCentavos: 5000, minDia: 510, minNoite: 0, minExtraDia: 30, periculosidadePct: 30 })).toMatchObject({
+      horas: 42500, periculosidade: 12750, extra: 1625,
+    });
+    // de noite, com a hora da noite do contrato em R$ 70,00: 60 min × 8/7 × (50,00 + 15,00 + 20,00) × 50% = 48,57
+    expect(
+      parcelasDoDia({ horaDiaCentavos: 5000, horaNoiteCentavos: 7000, minDia: 0, minNoite: 420, minExtraNoite: 60, periculosidadePct: 30 }),
+    ).toMatchObject({ horas: 40000, periculosidade: 12000, adicional: 16000, extra: 4857 });
+  });
+
+  it('a base da multa só das horas leva os dois adicionais; a parcela entra no bruto uma vez', () => {
+    const p = brutoDoTurno({ horaDiaCentavos: 5000, minDia: 240, minNoite: 60, periculosidadePct: 30 });
+    expect(baseDaMulta(p, 'horas_e_adicional')).toBe(25714 + 7714 + 1486);
+    expect(p.horas + p.periculosidade + p.adicional + p.dsr + p.ferias + p.terco + p.decimo).toBe(p.bruto);
+    // sem a hora reduzida (a frase da gaveta): horas 250,00, periculosidade 75,00, adicional 13,00
+    expect(brutoSemReducao({ horaDiaCentavos: 5000, minDia: 240, minNoite: 60, periculosidadePct: 30 })).toBe(
+      parcelasSobre(25000, 1300, 0, 7500).bruto,
+    );
   });
 });

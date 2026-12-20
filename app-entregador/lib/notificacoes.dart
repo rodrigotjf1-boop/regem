@@ -1,5 +1,16 @@
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 
+/// Os canais de aviso do Android: a pessoa pode calar um sem calar o outro.
+enum CanalDeAviso {
+  atendimento('avisos_atendimento', 'Avisos do atendimento',
+      'O cliente perguntando pelo pedido, reclamando da demora ou um recado do atendimento'),
+  pedidoOferecido('pedidos_oferecidos', 'Pedidos oferecidos',
+      'A loja ofereceu um pedido a você (MEI prestador): aceite ou recuse no app');
+
+  final String id, nome, descricao;
+  const CanalDeAviso(this.id, this.nome, this.descricao);
+}
+
 /// OS AVISOS DO ATENDIMENTO NO CELULAR (mig 391, 10/11/2026): o cliente perguntando pelo pedido, reclamando da demora, o
 /// atendimento encaminhando um problema. Avisos LOCAIS (o mesmo pacote do app de atendimento): o app pede os avisos a
 /// cada volta enquanto está aberto ou em segundo plano — durante a entrega o serviço de localização mantém o app vivo,
@@ -21,18 +32,18 @@ class Notificacoes {
     }
   }
 
-  static Future<void> mostrar(String titulo, String texto) async {
+  static Future<void> mostrar(String titulo, String texto, {CanalDeAviso canal = CanalDeAviso.atendimento}) async {
     if (!_pronto) return;
-    const android = AndroidNotificationDetails(
-      'avisos_atendimento',
-      'Avisos do atendimento',
-      channelDescription: 'O cliente perguntando pelo pedido, reclamando da demora ou um recado do atendimento',
+    final android = AndroidNotificationDetails(
+      canal.id,
+      canal.nome,
+      channelDescription: canal.descricao,
       importance: Importance.max,
       priority: Priority.high,
       category: AndroidNotificationCategory.message,
     );
     try {
-      await _plugin.show(id: ++_id, title: titulo, body: texto, notificationDetails: const NotificationDetails(android: android));
+      await _plugin.show(id: ++_id, title: titulo, body: texto, notificationDetails: NotificationDetails(android: android));
     } catch (_) {/* a notificação não pode derrubar a lista */}
   }
 }

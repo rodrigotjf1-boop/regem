@@ -275,13 +275,15 @@ export default async function roteiroContratacaoConvocacoes({ nav, base, ok, fot
   async function medirAberto(page, w, rotulo, raiz, nomeDaFoto, ignorar = null) {
     // A grade da semana se monta de novo a cada releitura da Escala: a marca volta antes de cada medida. O "Oferecer o
     // turno" e o "Convocação mandada" releem a Escala ao fundo (`aoConvocado` → `carregar()`), e a grade montada DEPOIS da
-    // marca saía sem ela (720 e 834 caíram assim, ao acaso, na junção de 19/12): espera a releitura acabar — nenhuma chamada
-    // por 500 ms — antes de marcar e medir.
-    if (ignorar === GRADE) {
-      await page.waitForLoadState('networkidle', { timeout: 4000 }).catch(() => {});
-      await marcarGrade(page);
+    // marca saía sem ela (720, 768 e 834 caíram assim, ao acaso, em 19 e 20/12; o `waitForLoadState('networkidle')` não
+    // segura, porque volta na hora depois da 1ª carga). A medida só vale com a grade AINDA marcada no fim; senão, marca e mede de novo.
+    let m = [];
+    for (let vez = 0; vez < 8; vez++) {
+      if (ignorar === GRADE) await marcarGrade(page);
+      m = await medir(page, ignorar);
+      if (ignorar !== GRADE || !m.length || (await gradeMarcada(page))) break;
+      await page.waitForTimeout(150);
     }
-    const m = await medir(page, ignorar);
     ok(m.length === 0, `${w}: ${rotulo} — nenhuma barra lateral, nada fora da janela, nenhum texto vazando ${m.slice(0, 3).join(' | ')}`);
     const e = await esmagadosPeloTexto(page, raiz);
     ok(e.length === 0, `${w}: ${rotulo} — nenhum texto esmagado ${e.slice(0, 3).join(' | ')}`);
@@ -324,6 +326,7 @@ export default async function roteiroContratacaoConvocacoes({ nav, base, ok, fot
       }
       return res;
     });
+  const gradeMarcada = (page) => page.evaluate(() => !!document.querySelector('main table')?.parentElement?.hasAttribute('data-roteiro-grade'));
   const marcarGrade = (page) =>
     page.evaluate(() => {
       const t = document.querySelector('main table');

@@ -302,14 +302,14 @@ export function GavetaDaAdmissao({ id, aoFechar, aoMudar, aoEncerrada }: { id: s
 
         {conta.bloqueio === 'idade' && (
           <Faixa tom="critico" titulo="A vaga pede 18 anos ou mais">
-            Pela data de nascimento que veio no link, {quem} tem menos de 18 anos, e vaga noturna ou com bebida exige 18 anos (CI-17). A admissão não pode seguir nesta
+            Pela data de nascimento que veio no link, {quem} tem menos de 18 anos, e vaga noturna ou com bebida exige 18 anos. A admissão não pode seguir nesta
             vaga.
           </Faixa>
         )}
         {d.menor18 && conta.bloqueio !== 'idade' && (
           <Faixa tom="aviso" titulo="Menor de 18">
             Pela data de nascimento que veio no link, {quem} tem menos de 18 anos. A loja recebe só a marca &quot;Menor de 18&quot;, sem a data. A Escala não deixa pôr {quem} em
-            turno que passa das 22h, e vaga noturna ou com bebida exige 18 anos (CI-17).{' '}
+            turno que passa das 22h, e vaga noturna ou com bebida exige 18 anos.{' '}
             <Link href="/escala" className="font-semibold underline underline-offset-2">
               Ver a marca na Escala
             </Link>
@@ -376,11 +376,11 @@ export function GavetaDaAdmissao({ id, aoFechar, aoMudar, aoEncerrada }: { id: s
           <p className={`m-0 text-xs ${texto2}`}>✓ feito … falta ! trava o 1º turno · espera outro passo</p>
           {d.termoImagemPedido === true && (
             <p className={`m-0 ${texto2}`}>
-              Fora da lista, porque não trava nada: o termo de imagem e voz. {quem} pediu o termo no link; ele vai à parte, e recusar não muda nada (CI-19).
+              Fora da lista, porque não trava nada: o termo de imagem e voz. {quem} pediu o termo no link; ele vai à parte, e recusar não muda nada.
             </p>
           )}
           {d.termoImagemPedido === false && (
-            <p className={`m-0 ${texto2}`}>Fora da lista: {quem} não quis assinar o termo de imagem e voz. Nada travou, e nenhuma foto vai ao marketing (CI-19).</p>
+            <p className={`m-0 ${texto2}`}>Fora da lista: {quem} não quis assinar o termo de imagem e voz. Nada travou, e nenhuma foto vai ao marketing.</p>
           )}
         </section>
 

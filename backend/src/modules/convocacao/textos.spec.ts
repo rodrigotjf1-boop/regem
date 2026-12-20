@@ -530,3 +530,18 @@ describe('convocação · os textos do protótipo (fase 7)', () => {
     );
   });
 });
+
+// O ENTREGADOR DE MOTO (frente 5): a hora com os 30% na variável do modelo (o corpo aprovado pela Meta não muda) e na página dele.
+describe('a hora com a periculosidade', () => {
+  const CONV: TextoDaConvocacao = {
+    loja: 'Burger da Praça · Centro', data: '2027-01-23', inicio: '18:00', fim: '23:00', pausaInicio: null, pausaFim: null, funcao: 'Entregador',
+    horaDiaCentavos: 5000, horaNoiteCentavos: null, diaUtil: '2027-01-21',
+  };
+  it('na mensagem e na página; sem ela, o texto é o de antes', () => {
+    expect(variaveisDaConvocacao({ ...CONV, periculosidadePct: 30 })[4]).toBe('50,00, mais 30% de periculosidade');
+    for (const pct of [undefined, null, 0]) expect(variaveisDaConvocacao({ ...CONV, periculosidadePct: pct })).toEqual(variaveisDaConvocacao(CONV));
+    const pagina = { pausaInicio: null, pausaFim: null, horaDiaCentavos: 5000 };
+    expect(detalheNaPagina({ ...pagina, periculosidadePct: 30 })).toMatch(/^Hora de R\$\s50,00, mais 30% de periculosidade$/);
+    expect(detalheNaPagina(pagina)).toMatch(/^Hora de R\$\s50,00$/);
+  });
+});

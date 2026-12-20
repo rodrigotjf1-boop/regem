@@ -1,5 +1,6 @@
 import { diasEntre, turnoTocaANoite, type DiaDeTrabalho, type TurnoInfo, type Violacao } from '../../common/regras-escala';
 import { somarDias } from '../../common/data';
+import type { ItemConferido, pastaDoMotofrete } from '../../common/motofrete';
 import { horaMinimaNaData, type PisoNaData } from '../../common/piso-na-data';
 import type { TipoDoRelogio } from '../../common/ponto-oficial-leitura';
 import { horaCurta, horasPorExtenso, reais } from '../vaga-clt/conferencia-da-vaga';
@@ -13,6 +14,7 @@ import {
   detalheDaAntecedenciaOk,
   diaCurto,
   FRASE_PRAZO_NO_DIA_DO_TURNO,
+  horaNoTexto,
   motivoNaoDestrava,
   naoPodeSerConvocado,
   O_REGEM_RECUSA_A_ANTECEDENCIA,
@@ -39,7 +41,8 @@ export type CodigoDaConferencia =
   | 'piso'
   | 'escala'
   | 'repeticao'
-  | 'relogio';
+  | 'relogio'
+  | 'motofrete';
 
 export interface Conferencia {
   codigo: CodigoDaConferencia;
@@ -71,6 +74,8 @@ export interface EntradaDasConferencias {
     asoApto: boolean;
     horaDiaCentavos: number | null;
     horaNoiteCentavos: number | null;
+    /** 30 para o entregador de moto; 0 ou ausente para os outros. */
+    periculosidadePct?: number | null;
   };
   /** A pessoa tem menos de 18 anos NO DIA DO TURNO (pela data de nascimento; sem ela, o sinal da admissão). */
   menor18: boolean;
@@ -82,6 +87,8 @@ export interface EntradaDasConferencias {
   repeticao: Repeticao;
   /** O relógio de ponto da loja (só com o ponto oficial ligado; `null` = a loja sem relógio — nada a conferir). */
   relogio: { tipo: TipoDoRelogio; existe: boolean; lidoEm: Date | null; semCpf: boolean } | null;
+  /** A pasta do entregador de moto no dia do turno; nula ou ausente para os outros turnos (nada a conferir). */
+  motofrete?: { pasta: ReturnType<typeof pastaDoMotofrete>; travam: boolean } | null;
 }
 
 export interface ResultadoDasConferencias {
@@ -103,6 +110,50 @@ export interface ResultadoDasConferencias {
   /** A frase da 1ª linha que trava (a mensagem do 400). */
   fraseQueTrava: string | null;
 }
+
+/** Os itens da pasta do motofrete no meio da frase. */
+const NO_MOTOFRETE: Record<ItemConferido['item'], { nome: string; vencido: string }> = {
+  idade: { nome: 'a idade (21 anos ou mais)', vencido: '' },
+  cnh: { nome: 'a CNH da moto', vencido: 'a CNH vencida' },
+  curso: { nome: 'o curso especializado', vencido: 'o curso vencido' },
+  colete: { nome: 'o colete com faixas refletivas', vencido: 'o colete vencido' },
+  moto: { nome: 'os itens da moto', vencido: 'os itens da moto vencidos' },
+  inspecao: { nome: 'a inspeção da moto', vencido: 'a inspeção da moto vencida' },
+};
+
+/**
+ * A pasta do motofrete NO DIA DO TURNO (frente 5; Lei 12.009/2009, art. 2º): o que falta e o que estará vencido. Só avisa, ou trava
+ * se a loja ligou "Travar a convocação e a oferta de pedido" [proposta — os textos não estão no protótipo].
+ */
+export function conferenciaDoMotofrete(m: NonNullable<EntradaDasConferencias['motofrete']>): Conferencia {
+  if (!m.pasta.impede)
+    return {
+      codigo: 'motofrete',
+      ok: true,
+      titulo: 'Pasta do motofrete em dia',
+      detalhe: 'No dia do turno, todos os documentos conferidos pela loja estarão valendo (Lei 12.009, art. 2º).',
+      frase: null,
+    };
+  const vencidos = m.pasta.itens.filter((i) => i.situacao === 'vencido').map((i) => NO_MOTOFRETE[i.item].vencido);
+  const faltam = m.pasta.itens.filter((i) => i.situacao === 'falta').map((i) => NO_MOTOFRETE[i.item].nome);
+  const oQue = [
+    vencidos.length ? `No dia do turno estará com ${listaComE(vencidos)}.` : '',
+    faltam.length ? `Falta conferir ${listaComE(faltam)}.` : '',
+  ]
+    .filter(Boolean)
+    .join(' ');
+  const frase = `${oQue} Confira a pasta em Delivery › Entregadores.`;
+  return {
+    codigo: 'motofrete',
+    ok: m.travam ? false : 'aviso',
+    titulo: vencidos.length ? 'Pasta do motofrete vencida' : 'Pasta do motofrete incompleta',
+    detalhe: `${frase} Aceitar moto fora da regra é infração (Lei 12.009, art. 7º).`,
+    frase: m.travam ? frase : null,
+  };
+}
+
+const listaComE = (itens: string[]): string =>
+  itens.length < 2 ? (itens[0] ?? '') : `${itens.slice(0, -1).join(', ')} e ${itens[itens.length - 1]}`;
 
 /** A frase que trava pela regra da Escala (A:169–171) e o título da linha ✕ (A:139). */
 const ESCALA: Record<string, { frase: string; titulo: string; curto: string }> = {
@@ -249,7 +300,7 @@ export function conferirConvocacao(e: EntradaDasConferencias): ResultadoDasConfe
       ok: true,
       titulo: 'Contrato intermitente assinado',
       detalhe: h
-        ? `A hora é de ${reais(h)}; das 22h às 5h, a hora tem 52 min 30 s e vale ${valorDaNoite(h, e.admissao.horaNoiteCentavos)}. ` +
+        ? `A hora é de ${horaNoTexto(reais(h), e.admissao.periculosidadePct)}; das 22h às 5h, a hora tem 52 min 30 s e vale ${valorDaNoite(h, e.admissao.horaNoiteCentavos)}. ` +
           'Com o valor da hora de dia e de noite.'
         : 'Com o valor da hora de dia e de noite.',
       frase: null,
@@ -388,6 +439,9 @@ export function conferirConvocacao(e: EntradaDasConferencias): ResultadoDasConfe
       linhas.push({ codigo: 'relogio', ok: false, titulo: 'Sem cadastro no relógio de ponto', detalhe: frase, frase });
     }
   }
+
+  // 11) A pasta do motofrete, só no turno do entregador de moto.
+  if (e.motofrete) linhas.push(conferenciaDoMotofrete(e.motofrete));
 
   const trava = linhas.find((l) => l.ok === false) ?? null;
   const pode = !trava;
