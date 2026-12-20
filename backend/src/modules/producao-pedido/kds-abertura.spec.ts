@@ -9,11 +9,11 @@ import {
   CAMPOS_DA_ABERTURA,
   aberturaDoKds,
   camposDoTipo,
-  faltamNaAbertura,
   lerAberturaDoKds,
   mudancasDaAbertura,
   semCarimbo,
 } from '../../common/abertura-do-kds';
+import { CODIGOS_PADRAO } from '../../common/codigos-do-kds';
 import { ProducaoAparelhoController } from './producao-aparelho.controller';
 import { ProducaoPedidoController } from './producao-pedido.controller';
 import { ACOES_KDS } from './kds-auditoria';
@@ -30,14 +30,13 @@ const COMPLETA_PREPARO = {
 };
 
 describe('a regra pura de como cada KDS abre', () => {
-  it('as onze opções no preparo; o despacho e a entrega sem etapa, por item, itens iguais e resumo', () => {
-    expect(CAMPOS_DA_ABERTURA).toHaveLength(11);
+  it('as doze opções no preparo; o despacho e a entrega sem etapa, por item, itens iguais e resumo; a entrega não divide a tela', () => {
+    expect(CAMPOS_DA_ABERTURA).toHaveLength(12);
     expect(camposDoTipo('producao')).toEqual(CAMPOS_DA_ABERTURA);
     expect(camposDoTipo('avisos')).toEqual(CAMPOS_DA_ABERTURA);
     expect(camposDoTipo(null)).toEqual(CAMPOS_DA_ABERTURA);
-    for (const t of ['despacho', 'entrega']) {
-      expect(camposDoTipo(t)).toEqual(['canal', 'filtroDelivery', 'filtroBalcao', 'letra', 'tema', 'uso', 'som']);
-    }
+    expect(camposDoTipo('despacho')).toEqual(['canal', 'filtroDelivery', 'filtroBalcao', 'dividir', 'letra', 'tema', 'uso', 'som']);
+    expect(camposDoTipo('entrega')).toEqual(['canal', 'filtroDelivery', 'filtroBalcao', 'letra', 'tema', 'uso', 'som']);
   });
 
   it('lê da tela só campo e valor conhecidos, do tipo do KDS; o resto recusa com o motivo', () => {
@@ -59,6 +58,11 @@ describe('a regra pura de como cada KDS abre', () => {
     expect(recusa({ abertura: { som: true } })).toMatch(/Som dos avisos/); // nada de `!!` (V15)
     expect(recusa({ abertura: { ver: 'item' } }, 'despacho')).toMatch(/"Como mostra" não vale para o KDS de despacho/);
     expect(recusa({ abertura: { etapa: 'todos' } }, 'entrega')).toMatch(/não vale para o KDS de entrega/);
+    // Dividir a tela (dono, 20/12/2026): no preparo e no despacho; a entrega só mostra as senhas.
+    for (const t of ['producao', 'despacho'])
+      expect(lerAberturaDoKds({ abertura: { dividir: 'dividida' } }, t)).toEqual({ ok: true, abertura: { dividir: 'dividida' } });
+    expect(recusa({ abertura: { dividir: 'dividida' } }, 'entrega')).toMatch(/"Dividir a tela" não vale para o KDS de entrega/);
+    expect(recusa({ abertura: { dividir: true } })).toMatch(/Valor inválido em "Dividir a tela"/);
   });
 
   it('o gravado vira o que a tela recebe: só o do tipo, só valor conhecido; nada (ou torto) = o aparelho escolhe', () => {
@@ -75,13 +79,12 @@ describe('a regra pura de como cada KDS abre', () => {
     expect(aberturaDoKds('producao', [COMPLETA_PREPARO])).toBeNull();
   });
 
-  it('o que falta, o que mudou e as escolhas sem o carimbo', () => {
-    expect(faltamNaAbertura('entrega', { canal: 'todos', tema: 'claro' })).toEqual(['filtroDelivery', 'filtroBalcao', 'letra', 'uso', 'som']);
-    expect(faltamNaAbertura('producao', COMPLETA_PREPARO as any)).toEqual([]);
+  it('o que mudou e as escolhas sem o carimbo', () => {
     expect(mudancasDaAbertura('producao', COMPLETA_PREPARO as any, { ...COMPLETA_PREPARO, ver: 'pedido' } as any)).toEqual([
       { campo: 'ver', de: 'item', para: 'pedido' },
     ]);
-    expect(mudancasDaAbertura('producao', COMPLETA_PREPARO as any, null)).toHaveLength(11);
+    expect(mudancasDaAbertura('producao', COMPLETA_PREPARO as any, null)).toHaveLength(11); // as onze escolhidas; dividir, sem escolha
+    expect(mudancasDaAbertura('producao', null, { dividir: 'dividida' })).toEqual([{ campo: 'dividir', de: null, para: 'dividida' }]);
     expect(semCarimbo({ ...(COMPLETA_PREPARO as any), em: 'x', por: 'y' })).toEqual(COMPLETA_PREPARO);
   });
 });
@@ -122,6 +125,31 @@ describe('quem configura e quem libera a tela', () => {
     expect(() => passa('setAberturaKds', { categoria: 'execucao', permissoes: { kds_abertura: true } })).toThrow('Permissão insuficiente');
   });
 
+  // Os códigos do teclado (mig 599): mudam a tela mesmo com as opções fixadas — quem os define é quem pode fixá-las.
+  it('os códigos do teclado: ler e trocar é do presidente; o gerente só com a chave; supervisão e execução nunca', () => {
+    for (const r of ['codigosKds', 'setCodigosKds']) {
+      expect(Reflect.getMetadata(ROLES_KEY, rota(r))).toEqual(['presidente', 'gerente']);
+      expect(Reflect.getMetadata(REQUIRE_PERM, rota(r))).toEqual({ modulo: 'kds_abertura' });
+      expect(passa(r, { categoria: 'presidente', permissoes: {} })).toBe(true);
+      expect(passa(r, { categoria: 'gerente', permissoes: { ...perfilPadrao('gerente').permissoes, kds_abertura: true } })).toBe(true);
+      expect(() => passa(r, { categoria: 'gerente', permissoes: perfilPadrao('gerente').permissoes })).toThrow(/não permite/);
+      expect(() => passa(r, { categoria: 'supervisao', permissoes: { kds_abertura: true } })).toThrow('Permissão insuficiente');
+      expect(() => passa(r, { categoria: 'execucao', permissoes: { kds_abertura: true } })).toThrow('Permissão insuficiente');
+    }
+  });
+
+  it('a fila do KDS físico leva os códigos do teclado junto das cores (ERR-802: em toda porta)', async () => {
+    const cores = { verdeAteMin: 5, amareloAteMin: 10, alteradoSom: '1min', codigos: CODIGOS_PADRAO };
+    const service = {
+      filaKds: async () => ({ pedidos: [], cores }),
+      aberturaDoAparelho: async () => null,
+      avisosDoAparelho: async () => null,
+    } as any;
+    const kds = { tenantId: 'T', unidadeId: 'U', equipamentoId: 'e1a2b3c4-0000-4000-8000-00000000c4a9', nome: 'Chapa' } as any;
+    const r: any = await new ProducaoAparelhoController(service, {} as any).fila(kds, undefined, { ip: '10.0.0.2' });
+    expect(r.cores).toEqual(cores);
+  });
+
   it('liberar a tela: quem está no KDS chama (a senha é que decide), com o limite do login; o físico pelo token', async () => {
     expect(Reflect.getMetadata(ROLES_KEY, rota('liberarTelaKds'))).toBeUndefined();
     expect(Reflect.getMetadata(REQUIRE_PERM, rota('liberarTelaKds'))).toBeUndefined();
@@ -152,6 +180,6 @@ describe('quem configura e quem libera a tela', () => {
   });
 
   it('as duas ações entram no histórico do KDS', () => {
-    expect(ACOES_KDS).toEqual(expect.arrayContaining(['configurou_abertura_kds', 'liberou_tela_kds']));
+    expect(ACOES_KDS).toEqual(expect.arrayContaining(['configurou_abertura_kds', 'liberou_tela_kds', 'configurou_codigos_kds']));
   });
 });

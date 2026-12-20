@@ -22,6 +22,12 @@
 > inclusive — a loja que só atualiza pelo ícone não tem nada disto. O que entrou DEPOIS do `.exe` 1.30.21 vem marcado
 > "**depois do `.exe` 1.30.21**" e NÃO está nele; o marcado "depois do `.exe` 1.30.20" (ou 1.30.19) está no 1.30.21.
 
+- **KDS: a tela dividida em pares e ímpares, os códigos do teclado (5555) e o cabeçalho do delivery sem "Senha" (20/12; mig 599,
+  nos dois lados) — depois do `.exe` 1.30.21; vale na nuvem com o deploy do merge; PEDE O `.zip` em toda loja com servidor.** As
+  telas do KDS da loja abrem pelo servidor dela, e é ele que imprime a via: até a atualização, nada muda ali. A migration
+  (`kds_cor_config.codigos`) roda na atualização; a tabela já sincroniza nos dois sentidos, então o código trocado no app chega à
+  loja. Junto: o Enter da senha com um botão em foco (ERR-1845) e a primeira configuração de "Como o KDS abre" com uma opção só
+  (ERR-1846). Sem `.exe` (não toca `edge/` nem o sincronismo).
 - **Mister: a loja sem o servidor oferece a pausa dos canais (20/12; sem migration) — depois do `.exe` 1.30.21; vale na nuvem com
   o deploy do merge.** O aviso "servidor sem sinal", que só sai com pedido esperando, ganha no WhatsApp o botão "Pausar os canais".
   O toque pede ao Mister; ele mostra o que vai fazer e só pausa depois da confirmação. Vai a quem tem o Delivery no perfil. O Mister

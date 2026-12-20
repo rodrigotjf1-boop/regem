@@ -34,6 +34,7 @@ const AJUDA: Partial<Record<CampoDaAbertura, string>> = {
   etapa: 'A etapa que fica escolhida no topo da tela.',
   ver: 'Um cartão por pedido, ou um cartão por item, somado.',
   itensIguais: 'No cartão, itens iguais um embaixo do outro ou somados numa linha.',
+  dividir: 'Para duas pessoas na mesma tela: as senhas pares à esquerda e as ímpares à direita. O código do teclado também liga e desliga.',
   resumo: 'O painel ao lado com a soma do que falta produzir (só na visão por pedido).',
   letra: 'O botão de avançar fica com 48 px no mínimo em qualquer tamanho.',
   uso: 'Teclado: o campo da senha fica sempre pronto e o Enter avança o pedido. Toque: os pedidos avançam pelo botão do cartão.',
@@ -50,7 +51,7 @@ const BLOCOS: { titulo: string; nota: string; campos: { c: CampoDaAbertura; larg
   {
     titulo: 'Como mostra os pedidos',
     nota: 'Como os cartões aparecem.',
-    campos: [{ c: 'ver' }, { c: 'itensIguais' }, { c: 'resumo' }],
+    campos: [{ c: 'ver' }, { c: 'itensIguais' }, { c: 'resumo' }, { c: 'dividir' }],
   },
   {
     titulo: 'Aparência e uso',
