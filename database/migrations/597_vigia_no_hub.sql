@@ -10,6 +10,9 @@
 -- vigia_codigo_volta  — quando a volta foi entregue ao hub (a pendente fica nula até o "ok") e, se o hub a recusou, até quando
 --                       ela espera sem segurar as outras. `hub_avisa`: o e-mail dos achados desta volta é do hub.
 -- vigia_codigo_achado — o código do achado na fila do hub ("A-0012").
+-- vigia_entrega_hub   — (fase 4) os outros vigias do Regem que entregam lá: dependências, incidentes da loja, o auditor dos
+--                       agentes e as provas. Uma linha por vigia: o resumo do que foi entregue por último, quando, a última
+--                       falha e a vez de quem está mandando. Não guarda achado: cada volta é o retrato do que está aberto agora.
 --
 -- ⚠️ SÓ NUVEM: o servidor da loja pula o arquivo inteiro. É dado da DISTRIBUIÇÃO (sem `tenant_id`). Idempotente; nada que
 -- apague objeto (LIC-171). Antes dela, tudo segue como estava: as decisões continuam no console do Regem.
@@ -39,9 +42,27 @@ create index if not exists ix_vigia_codigo_volta_sem_hub on vigia_codigo_volta (
 comment on column vigia_codigo_sinal.hub_historia_em is 'Quando a lista do vigia foi para a fila de achados do hub (mig 597). Depois dela, decidir é lá';
 comment on column vigia_codigo_volta.hub_em is 'Quando esta volta foi entregue à fila de achados do hub (mig 597); nula = pendente';
 
+create table if not exists vigia_entrega_hub (
+  vigia        text primary key,
+  marca        text,                    -- o resumo da última volta entregue (igual = não há novidade)
+  entregue_em  timestamptz,             -- quando o hub disse "ok"
+  erro         text,                    -- a última falha, em palavras (nula = a última foi bem)
+  erro_em      timestamptz,
+  tentar_em    timestamptz,             -- antes disto, não tenta (o hub sem a fila, o formato recusado)
+  pego_em      timestamptz,             -- a vez de quem está mandando (a vencida, 10 min, é pega de novo)
+  constraint ck_vigia_entrega_hub_vigia check (vigia ~ '^[a-z][a-z_]{2,39}$')
+);
+alter table vigia_entrega_hub enable row level security;
+comment on table vigia_entrega_hub is 'Os vigias do Regem na fila de achados do hub (mig 597): a última entrega de cada um; da distribuição, sem loja; só nuvem';
+
 -- Conferência no mesmo Run (LIC-171).
 do $$
 begin
+  if (select count(*) from information_schema.columns
+       where table_schema = current_schema() and table_name = 'vigia_entrega_hub'
+         and column_name in ('vigia', 'marca', 'entregue_em', 'erro', 'erro_em', 'tentar_em', 'pego_em')) <> 7 then
+    raise exception 'mig 597: vigia_entrega_hub incompleta';
+  end if;
   if (select count(*) from information_schema.columns
        where table_schema = current_schema()
          and ((table_name = 'vigia_codigo_sinal' and column_name in ('hub_historia_em', 'hub_lido_em', 'hub_endereco', 'hub_erro', 'hub_erro_em', 'hub_tentar_em', 'hub_pego_em', 'hub_avisa_ate'))

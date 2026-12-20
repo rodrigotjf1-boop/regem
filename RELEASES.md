@@ -25,6 +25,10 @@
 - **O vigia de código entrega na fila de achados do hub da DMS (20/12; mig 597, só nuvem) — depois do `.exe` 1.30.21; vale na
   nuvem com o deploy do merge, e começa a valer quando o hub tiver a fila dele.** É do console da distribuição: a loja não vê
   nada disto, e o código vai no próximo `.zip` por ser do servidor. Sem `.exe`.
+- **Os outros vigias do Regem na fila de achados do hub (20/12; a mesma mig 597, só nuvem) — depois do `.exe` 1.30.21; vale na
+  nuvem com o deploy do merge, e começa a valer quando o hub tiver a fila dele.** Dependências, incidentes do servidor da loja, o
+  auditor dos agentes de IA e as provas do Mister e do atendente entregam de hora em hora o que está aberto. É da distribuição: a
+  loja não vê nada disto, e o código vai no próximo `.zip` por ser do servidor. Sem `.exe`.
 - **Atendente: "passei mal", menor com bebida e "apaguem meus dados" chamam a equipe na hora (20/12; sem migration) — depois do
   `.exe` 1.30.21; vale na nuvem com o deploy do merge.** O Regem chama a equipe antes de a IA responder, e o caso entra na fila
   no nível certo (Imediato, Muito urgente ou Pouco urgente), em todos os canais. O atendente é da nuvem: na loja nada muda, e o
