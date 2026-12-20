@@ -7,6 +7,7 @@ import { Card } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { useModoDaLista } from '@/components/ui/lista';
+import { diasPorExtenso, nomeDoVinculo } from '@/components/entregadores/textos';
 import { useEscopoDeLoja } from '@/components/relatorios/escopo';
 import { useLeitura } from '@/components/relatorios/leitura';
 import { AvisoDeAtualizacao, ErroDeLeitura } from '@/components/relatorios/pecas';
@@ -43,6 +44,23 @@ const PRESETS: { id: Preset; label: string }[] = [
   { id: 'mes', label: 'Mês' },
   { id: 'custom', label: 'Personalizado' },
 ];
+
+/** O vínculo debaixo do nome (o servidor antigo não manda: nada aparece). */
+function Vinculo({ l }: { l: any }) {
+  const v = nomeDoVinculo(l.vinculo);
+  return v ? <span className="block text-xs font-normal text-muted-foreground">{v}</span> : null;
+}
+
+/** Os dias um a um, no cartão: "09/01, 16/01 e 23/01". */
+function QuaisDias({ l }: { l: any }) {
+  if (!l.datas?.length) return null;
+  return (
+    <div className="min-w-0 basis-full">
+      <dt className="font-semibold text-muted-foreground">Quais</dt>
+      <dd className="m-0 break-words">{diasPorExtenso(l.datas)}</dd>
+    </div>
+  );
+}
 
 export function RelatorioPorEntregador() {
   const [preset, setPreset] = useState<Preset>('hoje');
@@ -186,7 +204,9 @@ export function RelatorioPorEntregador() {
         )}
       </div>
 
-      {/* Tabela por entregador */}
+      {/* Tabela por entregador: "Dias com entrega" é só a contagem e as datas (frente 5 da contratação, CI-10) — a ordem vem
+          alfabética do servidor, nunca pelas entregas nem pelo valor. */}
+      {linhas.length > 0 && <p className="m-0 text-xs text-muted-foreground">Em ordem alfabética: sem ranking.</p>}
       <Card className="p-0">
         <div ref={caixa} className="overflow-x-auto">
           {modo === 2 ? (
@@ -200,13 +220,17 @@ export function RelatorioPorEntregador() {
                 return (
                   <li key={l.colaboradorId} className="space-y-2 px-4 py-3 text-sm">
                     <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
-                      <span className="min-w-0 break-words font-medium">{l.nome ?? '—'}</span>
+                      <span className="min-w-0 break-words font-medium">
+                        {l.nome ?? '—'}
+                        <Vinculo l={l} />
+                      </span>
                       {veValores && <span className="font-mono font-semibold">{brlC(l.ganhosCentavos)}</span>}
                     </div>
-                    <dl className="grid grid-cols-3 gap-2 text-xs">
+                    <dl className="m-0 flex flex-wrap gap-x-5 gap-y-2 text-xs">
                       <div><dt className="font-semibold text-muted-foreground">Entregas</dt><dd className="m-0 font-mono">{l.entregas}</dd></div>
-                      <div><dt className="font-semibold text-muted-foreground">Dias</dt><dd className="m-0 font-mono">{l.dias}</dd></div>
+                      <div><dt className="font-semibold text-muted-foreground">Dias com entrega</dt><dd className="m-0 font-mono">{l.dias}</dd></div>
                       <div><dt className="font-semibold text-muted-foreground">Tempo médio</dt><dd className="m-0 font-mono">{dur(l.tempoMedioSeg)}</dd></div>
+                      <QuaisDias l={l} />
                     </dl>
                     {bairros.length > 0 && (
                       <div className="space-y-1.5">
@@ -240,7 +264,7 @@ export function RelatorioPorEntregador() {
                 <tr className="border-b border-border text-left text-xs uppercase tracking-wide text-muted-foreground">
                   <th className="px-4 py-2 font-semibold">Entregador</th>
                   <th className="px-4 py-2 text-right font-semibold">Entregas</th>
-                  <th className="px-4 py-2 text-right font-semibold">Dias</th>
+                  <th className="px-4 py-2 text-right font-semibold">Dias com entrega</th>
                   <th className="px-4 py-2 text-right font-semibold">Tempo médio</th>
                   {veValores && <th className="px-4 py-2 text-right font-semibold">Ganhos</th>}
                   <th className="px-4 py-2 text-right font-semibold">Bairros</th>
@@ -260,9 +284,15 @@ export function RelatorioPorEntregador() {
                   return (
                     <Fragment key={l.colaboradorId}>
                       <tr className="border-b border-border/60">
-                        <td className="px-4 py-2.5 font-medium">{l.nome ?? '—'}</td>
+                        <td className="px-4 py-2.5 font-medium">
+                          {l.nome ?? '—'}
+                          <Vinculo l={l} />
+                        </td>
                         <td className="px-4 py-2.5 text-right font-mono">{l.entregas}</td>
-                        <td className="px-4 py-2.5 text-right font-mono text-muted-foreground">{l.dias}</td>
+                        <td className="px-4 py-2.5 text-right">
+                          <span className="font-mono">{l.dias}</span>
+                          {l.datas?.length > 0 && <span className="block text-xs text-muted-foreground">{diasPorExtenso(l.datas)}</span>}
+                        </td>
                         <td className="px-4 py-2.5 text-right font-mono">{dur(l.tempoMedioSeg)}</td>
                         {veValores && <td className="px-4 py-2.5 text-right font-mono font-semibold">{brlC(l.ganhosCentavos)}</td>}
                         <td className="px-4 py-2.5 text-right">

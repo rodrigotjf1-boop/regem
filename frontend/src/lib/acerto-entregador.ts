@@ -19,6 +19,12 @@ export interface EntregadorParaDespacho {
   nome: string;
   emRota: number;
   saiuEm: string | null;
+  /** O vínculo do cadastro (ausente = servidor de antes da frente 5 da contratação). Ao MEI o pedido é oferecido, não mandado. */
+  vinculo?: string | null;
+  /** Só do MEI: está disponível para pedido oferecido (nulo = não deu para ler). */
+  disponivel?: boolean | null;
+  /** A situação da pasta do motofrete (nulo = não deu para ler). */
+  pasta?: string | null;
 }
 
 /** Uma forma do pedido no "Quem leva?" do Painel: a venda nela e, no dinheiro, a nota do cliente e o troco a levar. */

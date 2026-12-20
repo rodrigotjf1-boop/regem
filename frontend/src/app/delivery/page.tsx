@@ -40,7 +40,9 @@ import { centavosAReceber } from '@/lib/valor-na-porta';
 import { aguardaAgendado, horaDe, rotuloDoAgendado } from '@/lib/agendado-aguarda';
 import { textoDoTelefone } from '@/lib/telefone-do-pedido';
 import { QuemLevaDialogo } from '@/components/delivery/quem-leva-dialogo';
+import { OfertaNoPedido } from '@/components/delivery/oferta-ao-mei';
 import { RecadoDaEntrega } from '@/components/delivery/recado-da-entrega';
+import { useOfertasNoPainel } from '@/components/delivery/use-ofertas';
 import {
   recadosDepoisDaLeitura,
   recadosDosPedidos,
@@ -48,6 +50,7 @@ import {
   recadosPorPedido,
   type RecadoNaLoja,
 } from '@/lib/recado-da-entrega';
+import { ofertaNoPedido, type Oferta } from '@/lib/oferta-ao-prestador';
 import { entregaDaPlataforma, jaTemQuemLeva, numeroDoPedido, type RespostaDoDespachoDeVarios } from '@/lib/acerto-entregador';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -196,6 +199,8 @@ export default function DeliveryPage() {
   const [recadosNaoLidos, setRecadosNaoLidos] = useState(false);
   const [marcandoRecado, setMarcandoRecado] = useState<string | null>(null);
   const recadosDoPedido = useMemo(() => recadosPorPedido(recados), [recados]);
+  // O pedido oferecido ao MEI prestador (frente 5 da contratação): a oferta de cada pendente, relida com o quadro.
+  const { porPedido: ofertasDoPedido, avisarQueTemMei } = useOfertasNoPainel(pedidos);
   const [roboAtivo, setRoboAtivo] = useState(false);
   const [cardapioAtivo, setCardapioAtivo] = useState(false);
   const [lojaCfg, setLojaCfg] = useState<any>(null);
@@ -1016,6 +1021,7 @@ export default function DeliveryPage() {
                 cor="var(--warn)"
                 variante="pendentes"
                 lista={pendentes}
+                ofertas={ofertasDoPedido}
                 selId={sel?.id}
                 agora={agora}
                 cfg={cfg}
@@ -1082,6 +1088,10 @@ export default function DeliveryPage() {
           pedidos={quemLeva}
           recados={recadosDosPedidos(recados, quemLeva.map((p: any) => String(p.id)))}
           aoFechar={() => setQuemLeva(null)}
+          aoMudar={() => {
+            avisarQueTemMei();
+            void reload();
+          }}
           aoTerminar={(r, nome) => {
             // Só o fim do próprio diálogo o fecha: a resposta de um despacho "sem perguntar" (o iFood da mesma seleção) não.
             const doDialogo = quemLeva;
@@ -1260,8 +1270,10 @@ const W_ENDERECO = 'w-[280px]';
 const W_ENDERECO_COMPACTO = 'w-[110px]'; // a tabela compacta (ERR-430): o bairro; o endereço inteiro fica no title e na prévia
 function ListaPedidos({
   titulo, cor, variante, lista, selId, agora, cfg, corPorCanal, onSelecionar, className,
-  marcados, onToggle, onToggleTodos, recados, onVisto, marcandoRecado,
+  marcados, onToggle, onToggleTodos, recados, onVisto, marcandoRecado, ofertas,
 }: {
+  /** O pedido oferecido ao MEI prestador, só nos pendentes: "Oferecido a Elias", ou a recusa, que pede outra pessoa. */
+  ofertas?: Map<string, Oferta>;
   /** Os recados do cliente à entrega de cada pedido (F2b da Q9): o bloco debaixo da linha, com o "Visto". */
   recados: Map<string, RecadoNaLoja[]>;
   onVisto: (id: string) => void;
@@ -1499,6 +1511,7 @@ function ListaPedidos({
                       ) : (
                         <div className="text-xs">{entregador(p)}</div>
                       )}
+                      <OfertaNoPedido oferta={ofertas?.get(p.id)} />
                       {(recados.get(p.id) ?? []).map((r) => (
                         <RecadoDaEntrega key={`rec-${r.id}`} recado={r} aoVisto={onVisto} marcando={marcandoRecado === r.id} />
                       ))}
@@ -1537,6 +1550,8 @@ function ListaPedidos({
               {ordenada.map((p) => {
                 const l = linha(p);
                 const recs = recados.get(p.id) ?? [];
+                const oferta = ofertas?.get(p.id);
+                const comOferta = !!ofertaNoPedido(oferta);
                 return (
                   <Fragment key={p.id}>
                   <tr
@@ -1544,7 +1559,7 @@ function ListaPedidos({
                     tabIndex={0}
                     onKeyDown={(e) => { if (e.key === 'Enter') onSelecionar(p); }}
                     aria-selected={l.selecionado}
-                    className={`cursor-pointer transition-colors ${recs.length ? '' : 'border-b border-border/60'} ${fundoDaLinha(l)}`}
+                    className={`cursor-pointer transition-colors ${recs.length || comOferta ? '' : 'border-b border-border/60'} ${fundoDaLinha(l)}`}
                   >
                     <td className="w-8 px-2" onClick={(e) => e.stopPropagation()}>
                       <input type="checkbox" className="h-4 w-4 accent-primary align-middle" checked={l.marcado} onChange={() => onToggle(p.id)} aria-label={`Selecionar pedido ${p.numero ?? ''}`} />
@@ -1571,6 +1586,13 @@ function ListaPedidos({
                     <td className="whitespace-nowrap px-3 py-2">{variante === 'andamento' ? entregador(p) : statusDoPendente(p, l)}</td>
                     {variante === 'andamento' && <td className="whitespace-nowrap px-3 py-2">{status(l)}</td>}
                   </tr>
+                  {comOferta && (
+                    <tr className={`${recs.length ? '' : 'border-b border-border/60'} ${fundoDaLinha(l)}`} data-oferta-do-pedido={p.id}>
+                      <td colSpan={nCols} className="px-3 pb-2 pt-0">
+                        <OfertaNoPedido oferta={oferta} />
+                      </td>
+                    </tr>
+                  )}
                   {/* O recado do cliente à entrega (F2b): debaixo da linha do pedido, na largura da tabela — o texto quebra. */}
                   {recs.length > 0 && (
                     <tr className={`border-b border-border/60 ${fundoDaLinha(l)}`} data-recados-do-pedido={p.id}>

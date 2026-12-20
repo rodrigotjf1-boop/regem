@@ -30,6 +30,8 @@ export const VINCULOS = [
   { value: 'clt', label: 'CLT' },
   { value: 'intermitente', label: 'Intermitente (não serve para quem já é CLT)' },
   { value: 'horista', label: 'Horista' },
+  // Frente 5 da contratação (mig 593): o entregador que escolhe os pedidos. O servidor recusa o MEI em outra função.
+  { value: 'mei', label: 'MEI (prestador, só entregador)' },
   { value: 'pj', label: 'Prestador de serviço' },
   { value: 'autonomo', label: 'Autônomo' },
 ];
