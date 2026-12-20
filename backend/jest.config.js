@@ -20,8 +20,8 @@ module.exports = {
   testRegex: '.*\\.spec\\.ts$',
   transform: { '^.+\\.ts$': 'ts-jest' },
   testEnvironment: 'node',
-  // O erro do banco como o Postgres o mandou (o mesmo import do `drizzle.module.ts`): as specs montam o próprio `drizzle(…)`.
-  setupFiles: ['<rootDir>/db/erro-original.ts'],
+  // O erro e as datas como o Postgres os mandou (o mesmo import do `drizzle.module.ts`): as specs montam o próprio `drizzle(…)`.
+  setupFiles: ['<rootDir>/db/contrato-do-banco.ts'],
   // Com o --experimental-vm-modules, os módulos ESM (o pdfkit e a família dele) carregados em cada arquivo de teste não
   // voltam à memória no fim dele: o trabalhador cresce até cair ("Jest worker ran out of memory and crashed", 5 suítes
   // no CI, perto dos ~4 GB do V8). Acima do limite, o jest troca o trabalhador entre um arquivo e outro. Com 1 GB ele
