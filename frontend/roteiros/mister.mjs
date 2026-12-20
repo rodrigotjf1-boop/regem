@@ -2138,7 +2138,7 @@ export default async function roteiroMister({ nav, base, ok, foto, larguras }) {
     });
     const { ctx, page, erros, S } = await abrir(1280, 900, { caminho: '/mister?parte=avisos', avisos });
     await page.waitForSelector('#mister-avisos-titulo', { timeout: 20000 });
-    await page.click('button[role="switch"][aria-label="Venda bem abaixo do normal"]');
+    await page.click('button[role="switch"][aria-label="Aviso Venda bem abaixo do normal"]');
     await page.click('button[aria-label="Mudar para onde vai: Venda bem abaixo do normal"]');
     const gaveta = page.locator('[role="dialog"]');
     await gaveta.waitFor({ timeout: 10000 });
