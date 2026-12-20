@@ -335,7 +335,13 @@ const ETIQUETAS = [
   { id: 'e1', sigla: 'AT', contador: 1, cor: null, setorId: 's1', setorNome: 'Salão', setorCor: '#E2A340', categoria: 'execucao', funcaoId: 'f1' },
   { id: 'e2', sigla: 'CH', contador: 1, cor: null, setorId: 's2', setorNome: 'Cozinha', setorCor: '#0E7C66', categoria: 'execucao', funcaoId: 'f2' },
 ];
-const COLABS = [{ id: 'c1', nome: 'Fernanda Exemplo' }, { id: 'c2', nome: 'Joana Exemplo da Silva Albuquerque' }, { id: 'c3', nome: 'Rafael Exemplo' }];
+const COLABS = [
+  { id: 'c1', nome: 'Fernanda Exemplo', vinculo: 'intermitente' },
+  { id: 'c2', nome: 'Joana Exemplo da Silva Albuquerque', vinculo: 'clt' },
+  { id: 'c3', nome: 'Rafael Exemplo' },
+  // o MEI prestador não tem escala (frente 5): nunca aparece na escolha do "Gerar escala"
+  { id: 'c4', nome: 'Elias Exemplo', vinculo: 'mei' },
+];
 function semanaDaEscala(inicio) {
   const linhas = [];
   for (let n = 0; n < 7; n++) {
@@ -975,6 +981,19 @@ export default async function roteiroContratacaoAdmissoes({ nav, base, ok, foto,
     ok(r.ok && !r.t.includes('Não deu para ler as marcas'), 'marcas falham: "Tentar de novo" traz as marcas');
     ok(a.erros.length === 0 && erros.length === 0 && S.recusas === 0, `marcas falham: sem erro (${a.erros.join(' | ')})`);
     await a.ctx.close();
+  }
+  // o "Gerar escala" não oferece o MEI prestador; quem tem escala continua na lista (com e sem o vínculo informado)
+  {
+    const { ctx, page, erros } = await abrir(1280, '/escala', { espera: 'main' });
+    await page.locator('button:has-text("Gerar escala") >> visible=true').first().click();
+    const opcoes = page.locator('#gerar-escala-colaborador-id option');
+    await opcoes.filter({ hasText: 'Rafael Exemplo' }).first().waitFor({ state: 'attached', timeout: 8000 });
+    const nomes = (await opcoes.allTextContents()).map((t) => umaLinha(t));
+    const tem = (nome) => nomes.some((n) => n.startsWith(nome));
+    ok(tem('Fernanda Exemplo') && tem('Joana Exemplo') && tem('Rafael Exemplo'), `gerar escala: quem tem escala está na lista (${nomes.join(' | ')})`);
+    ok(!tem('Elias Exemplo'), 'gerar escala: o MEI prestador não está na lista');
+    ok(erros.length === 0, `gerar escala: sem erro (${erros.join(' | ')})`);
+    await ctx.close();
   }
 
   // ══ 5. Os estados da lista e da página ═════════════════════════════════════════════════════════════════════════

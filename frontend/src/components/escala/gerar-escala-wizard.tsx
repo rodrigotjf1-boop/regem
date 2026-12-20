@@ -212,10 +212,13 @@ export function GerarEscalaWizard({
   );
   // Edição a partir do card do dia: lista TODOS os escalados daquele dia (sem filtro
   // por função). Caso contrário (nova alocação), filtra pela função da vaga.
+  // O MEI prestador não tem escala (frente 5 da contratação; o servidor recusa): sai só da escolha — a grade do mês continua
+  // com os turnos de antes de a pessoa virar MEI.
   const colabsElegiveis = useMemo(() => {
+    const comEscala = colabs.filter((c) => c.vinculo !== 'mei');
     if (colaboradoresDoDia && colaboradoresDoDia.length)
-      return colabs.filter((c) => colaboradoresDoDia.includes(c.id));
-    return funcaoDaVaga ? colabs.filter((c) => (c.funcaoIds ?? []).includes(funcaoDaVaga)) : colabs;
+      return comEscala.filter((c) => colaboradoresDoDia.includes(c.id));
+    return funcaoDaVaga ? comEscala.filter((c) => (c.funcaoIds ?? []).includes(funcaoDaVaga)) : comEscala;
   }, [colabs, funcaoDaVaga, colaboradoresDoDia]);
   function escolherEtiqueta(id: string) {
     setEtiquetaId(id);
