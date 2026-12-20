@@ -8,7 +8,7 @@ import { BadRequestException, ConflictException, ForbiddenException } from '@nes
 import { eq, sql } from 'drizzle-orm';
 import { AtendimentoService } from './atendimento.service';
 import { abrirChamadoPeloRobo, clienteRespondeu, posicaoDeUmCaso, posicaoNaFila } from './abrir-chamado';
-import { conferirMensagensSeguidas, sinaisConferidosPeloRegem } from './sinais-do-caso';
+import { conferirMensagensSeguidas, sinaisConferidosPeloRegem, somarAFalaDelicada } from './sinais-do-caso';
 import { impacienteNaEntrada } from './impaciente';
 import { compararNaFila } from './fila';
 import { comTravaDaEmpresa, repetirNaCorridaDeCatalogo } from '../../common/corrida-de-catalogo';
@@ -516,6 +516,42 @@ descrever('fila da central de atendimento (Postgres)', () => {
     expect((await sinaisConferidosPeloRegem(db, T, { comEndereco: true, textos: [] })).map((s) => s.codigo)).toEqual(['endereco_na_rua']);
     // pedido que não existe / de outra empresa: nada (e nunca rejeita)
     expect(await sinaisConferidosPeloRegem(db, randomUUID(), { pedidoId: naCozinha, textos: ['alergia'] })).toEqual([]);
+  });
+
+  it('AG5 — a fala delicada sobe o nível pelo que o Regem lê, sem pedido e sem a IA propor; nos outros canais, depois de aberto', async () => {
+    const abrir = (telefone: string, mensagem: string) => svc.abrirPeloRobo(T, lojaA, { tipo: 'humano', telefone, nivel: 4, mensagem } as any);
+    const ids = [
+      ((await abrir('21966661111', 'Motivo: passou mal depois de comer o X-Tudo')) as any).id,
+      ((await abrir('21966662222', 'Motivo: cliente menor de idade pediu cerveja')) as any).id,
+      ((await abrir('21966663333', 'Motivo: quer apagar os dados dele da loja')) as any).id,
+      ((await abrir('21966664444', 'Motivo: passou mal o endereço, quer corrigir')) as any).id,
+    ];
+    const ler = async (id: string) => (await q(`select nivel, sinais from atendimento_chamado where id = $1`, [id]))[0] as any;
+    expect((await Promise.all(ids.map(ler))).map((x) => [x.nivel, (x.sinais ?? []).map((s: any) => s.codigo)])).toEqual([
+      [1, ['passou_mal']],
+      [2, ['bebida_para_menor']],
+      [4, ['dados_pessoais']],
+      [4, []],
+    ]);
+    // O cliente com o caso aberto que conta depois que passou mal: soma ao mesmo caso e sobe.
+    const somado: any = await abrir('21966664444', 'Motivo: agora disse que a filha passou mal');
+    expect(somado.id).toBe(ids[3]);
+    expect((await ler(ids[3])).nivel).toBe(1);
+
+    // Direct, Messenger, comentário e chat: o caso já nasceu pelo caminho deles; o sinal soma e a tela toca de novo.
+    const direto = await chamado({ tipo: 'instagram', canal: 'instagram' });
+    const avisos: string[] = [];
+    const emitir = (ev: string) => avisos.push(ev);
+    await somarAFalaDelicada(db, emitir, T, direto, ['Motivo: quer trocar a bebida']);
+    expect(avisos).toEqual([]);
+    await somarAFalaDelicada(db, emitir, T, direto, ['Motivo: passou mal com o lanche']);
+    expect(await ler(direto)).toMatchObject({ nivel: 1, sinais: [expect.objectContaining({ codigo: 'passou_mal' })] });
+    await somarAFalaDelicada(db, emitir, T, direto, ['Motivo: passou mal com o lanche']); // repetir não toca de novo
+    expect(avisos).toEqual(['atendimento.novo']);
+    // De outra empresa, ou sem caso: nada, e nunca rejeita.
+    await somarAFalaDelicada(db, emitir, randomUUID(), direto, ['passou mal']);
+    await somarAFalaDelicada(db, emitir, T, undefined, ['passou mal']);
+    expect(avisos).toHaveLength(1);
   });
 
   it('Q7 — o impaciente pela régua da TR-12 com os ajustes DA LOJA; o áudio só na loja que ligou (salvo na linha da empresa)', async () => {

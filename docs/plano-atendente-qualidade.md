@@ -1098,6 +1098,83 @@ indicar um." Depois da análise: "nao precisa montar prototipo dessa vez pode ap
 - **Custo:** a conferência leve só roda depois da despedida, com poucas centenas de palavras de entrada e uma de saída — bem
   menos que a resposta inteira (as instruções, o cardápio e as ferramentas), que é o que o papo gastava a cada mensagem.
 
+### Q11 — A fala que não espera a IA (20/12/2026; AG5 do plano dos agentes) — sem migration e sem tela
+
+Do plano dos agentes: "reconhece 'passei mal', alergia, 'quero apagar meus dados' e bebida para menor, e chama uma pessoa na
+hora". Até aqui, chamar dependia de a IA lembrar: a tabela dos níveis punha a reação alérgica no Imediato, mas "passou mal", os
+dados pessoais e o menor não estavam entre os casos de chamar direto.
+
+- **O que o Regem reconhece** (`atendimento/fala-delicada.ts`, puro): **saúde** (passou mal, intoxicação, vômito, diarreia, falta
+  de ar, inchaço, foi parar no hospital), **menor com bebida alcoólica** (a idade e a bebida na mesma mensagem ou em duas da mesma
+  conversa) e **dados pessoais** (apagar ou saber os dados, LGPD).
+- **Precisão antes de alcance:** "passei mal o endereço", "passando mal de fome", "ninguém passou mal", "tem 10 anos que sou
+  cliente" não contam. A fala que escapa segue com a IA, como sempre; a que entra por engano tiraria o robô da conversa.
+- **A ordem:** a equipe é chamada ANTES de a IA responder, pela mesma ferramenta de sempre (a fila, o horário da equipe, o aviso ao
+  gerente, a conversa de teste). A IA escreve a resposta já sabendo que a equipe foi chamada e o que não pode dizer: conselho de
+  saúde, se foi ou não a comida, reembolso, que já apagou os dados. Na saúde, manda procurar atendimento médico (192, SAMU).
+- **O nível:** sinais novos na triagem — passou mal (Imediato), menor e bebida (Muito urgente), dados pessoais (Pouco urgente). Valem
+  também quando foi a própria IA que chamou, pelo resumo do caso; e no Direct, Messenger, comentário e chat do iFood e da 99.
+- **Os cantos:** a fala que chega enquanto a IA responde também conta; nunca é "papo fora do assunto"; a IA que falha não chama a
+  equipe duas vezes; a IA que chama de novo recebe o mesmo retorno (uma segunda chamada calaria a resposta no chat e no Direct, V83).
+- **A alergia perguntada não muda:** "tem lactose?" o atendente responde pelos alérgenos cadastrados e pergunta se a pessoa quer a
+  equipe (a regra do dono de 16/11). Só a reação já acontecendo chama na hora.
+- **As fontes:** vender, servir ou entregar bebida alcoólica a menor de 18 anos é crime (ECA, Lei 8.069/1990, art. 243, com a redação
+  da Lei 13.106/2015); ver e apagar os próprios dados é direito do titular (LGPD, Lei 13.709/2018, art. 18).
+- **Medida:** das 835 mensagens guardadas em 90 dias, a única com palavras destas é a da avaliação automática (D8): nenhum cliente
+  seria tirado do atendente por engano. Três situações novas no catálogo da
+  avaliação (D11, E7 e E8) medem na próxima rodada.
+- **O que NÃO entra:** apagar os dados continua sendo da loja; o Regem não apaga nada pela conversa.
+
+### Q12 — O teto do que o atendente faz sozinho com dinheiro e nota (20/12/2026; AG5 do plano dos agentes) — sem migration e sem tela
+
+Do plano dos agentes: "teto de devoluções por dia e por cliente, e limite por dia na troca de nota. Passou do limite, o caso vai
+para a equipe". O atendente já podia cancelar o pedido pago no Pix, tirar item devolvendo o valor e trocar a nota para pôr o CPF
+quantas vezes o cliente pedisse.
+
+- **Os números** (`cardapio/teto-do-atendente.ts`), em 24 horas corridas: **2 devoluções no Pix para o mesmo cliente e 10 na
+  loja**; **2 trocas de nota para o mesmo cliente e 10 na loja**. São folgados para o uso de hoje: de 06/11 a 07/12 a loja-piloto
+  teve 1 devolução de item e 5 de pedido. Mudar é trocar um número no código.
+- **O que conta:** o que o atendente FEZ, lido do próprio pedido e da nota — o cancelamento a pedido do cliente pago no Pix, o item
+  tirado com a devolução e a nota cancelada para sair com o CPF. O que a equipe faz não conta e não tem teto; o pedido que se paga
+  na entrega cancela como sempre, porque não devolve nada.
+- **Passou do limite:** no cancelamento, a cozinha segura o pedido e o caso vai urgente para a equipe, como no ajuste desligado; no
+  item, o atendente oferece a equipe; na nota, o CPF fica anotado e a equipe recebe o aviso. O caso do cancelamento e o da nota dizem
+  o porquê com a conta; o cliente não ouve falar de limite.
+- **Uma regra só:** o teto entra na base da devolução, e por isso o que o atendente vê, o que confere e o que faz respondem a mesma
+  coisa. A conta que não se lê também vai para a equipe.
+- **O que fica de fora:** o pedido agendado, que o cliente também cancela sozinho pela página do pedido, dentro do prazo dele; e a
+  loja com servidor ligado, onde a troca da nota já é com a equipe.
+
+### Q13 — O véu do cliente no chat do iFood e da 99 (20/12/2026; D-AG-33 do plano dos agentes) — sem migration e sem tela
+
+Da decisão D-AG-33: "no chat do iFood, o texto vai à IA sem nome, telefone nem endereço, até o iFood responder. A ponte fica como
+está, sem ampliar". Vale também para a 99, que usa o mesmo caminho.
+
+- **Como funciona** (`common/veu-do-cliente.ts`, puro): o nome, o telefone, o e-mail, o documento e o endereço viram uma marca antes
+  de ir à IA — "[nome]", "[endereço 1]" — e voltam a ser o que eram no que ela escreve. O cliente continua sendo tratado pelo nome e
+  o recado "moro na rua tal, nº tal" chega inteiro a quem entrega.
+- **Onde vale:** em tudo o que o atendente virtual manda à IA nesse chat — a mensagem, a conversa guardada, o pedido e o retorno das
+  ferramentas — e na sugestão de resposta do copiloto da Central, nos casos do iFood e da 99. O WhatsApp, o Direct e o Messenger
+  seguem como eram: lá o atendente precisa do endereço para montar o pedido.
+- **O que o Regem guarda não muda:** a conversa, o caso e o recado continuam com o texto do cliente.
+- **O limite:** o endereço é reconhecido pelas palavras ("rua", "avenida", "apto 302", o CEP) com o número ou o nome logo depois. Uma
+  referência solta, como "perto da padaria", segue como texto.
+
+### O que a AG5 ainda pede ao atendente (conferido em 20/12/2026)
+
+As duas partes têm tela, então começam por protótipo, e as duas esperam o primeiro uso de verdade:
+
+- **A bebida alcoólica que fecha no cardápio online (D-AG-36).** Nenhum produto cadastrado hoje é bebida alcoólica. Começa quando a
+  primeira loja cadastrar uma: precisa da marca no produto, que ainda não existe.
+- **O CPF digitado numa página do Regem (D-AG-46).** Foram 2 notas emitidas em 90 dias. Começa junto do cadastro fiscal das lojas. Até
+  lá vale a regra de hoje: o atendente só trata do CPF quando o cliente pede, e o número sai sempre escondido.
+
+A terceira não tem tela e também espera o primeiro uso:
+
+- **Uma voz só: o aviso da Central ao gestor pelo número do Mister, e não pelo da loja.** Nenhum gestor ligou o "Gerente no
+  WhatsApp" até hoje, e nenhum aviso saiu por ele em 30 dias: quem já fala com o gestor é o Mister. Quando um gestor ligar, o
+  aviso dele passa para o Mister junto com os botões de decidir (`atendimento/gestor-whatsapp.service.ts`).
+
 ## Decisões (a recomendada primeiro)
 
 | Nº | Decisão | Recomendada | Por quê |

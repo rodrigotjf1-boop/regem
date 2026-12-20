@@ -1,6 +1,7 @@
 import { BadRequestException } from '@nestjs/common';
 import { horaNoFuso } from '../../common/data';
 import { trocarCnpjComLetrasNoTexto } from '../../common/cnpj';
+import { AVISO_DO_VEU, type Veu } from '../../common/veu-do-cliente';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -86,7 +87,20 @@ export type ContextoDaSugestao = {
   pedido: DadosDoPedido;
   mensagens: MensagemDoCaso[];
   prontas: string[];
+  /** O que a IA precisa saber das marcas do véu (`common/veu-do-cliente.ts`), no chat do iFood e da 99. */
+  avisoDoVeu?: string | null;
 };
+
+/** O caso com o nome, o telefone e o endereço do cliente cobertos (D-AG-33, Q13): no chat do iFood e da 99 eles não vão à IA. */
+export function comOVeu(c: ContextoDaSugestao, veu: Veu): ContextoDaSugestao {
+  return {
+    ...c,
+    cliente: veu.nome,
+    resumo: c.resumo ? veu.cobrirTudo({ motivo: c.resumo.motivo, quer: c.resumo.quer, jaFez: c.resumo.jaFez }) : null,
+    mensagens: c.mensagens.map((m) => ({ ...m, texto: veu.cobrir(m.texto) })),
+    avisoDoVeu: AVISO_DO_VEU,
+  };
+}
 
 const primeiroNome = (n: string | null) => (umaLinha(n).split(' ')[0] || '').slice(0, 40);
 const hora = (d: Date | string | null) => (d ? horaNoFuso(new Date(d)) : null);
@@ -102,6 +116,7 @@ export function montarPedido(c: ContextoDaSugestao): { system: string; conteudo:
     '- Use SÓ os fatos do pedido, do resumo e da conversa abaixo. Nunca invente prazo, valor, desconto, reembolso, troca ou promessa que não esteja nesses dados ou nas respostas prontas da loja. Se faltar a informação, diga que vai verificar e já responde.',
     '- Não peça dados pessoais (telefone, endereço, documento, cartão).',
     ...(plataforma ? ['- É o chat da plataforma: nunca escreva telefone, WhatsApp, Instagram, e-mail nem link.'] : []),
+    ...(c.avisoDoVeu ? [`- ${c.avisoDoVeu}`] : []),
     '- Responda apenas com o texto da mensagem, sem aspas, sem título e sem explicação.',
   ].join('\n');
   const linhas: string[] = [];

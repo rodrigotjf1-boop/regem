@@ -13,9 +13,10 @@ import { sql } from 'drizzle-orm';
 import { DRIZZLE, DrizzleDB } from '../../db/drizzle.module';
 import { AuthUser } from '../../auth/auth-user';
 import { ehServidorLocal } from '../../common/modo';
+import { veuDoCliente } from '../../common/veu-do-cliente';
 import { AuditoriaService } from '../auditoria/auditoria.service';
 import { FalhaDaIa, IaEmpresaService } from '../ia/ia-empresa.service';
-import { DadosDoPedido, VEZES_POR_CASO, lerPedidoDeSugestao, limparSugestao, montarPedido } from './copiloto';
+import { type ContextoDaSugestao, DadosDoPedido, VEZES_POR_CASO, comOVeu, lerPedidoDeSugestao, limparSugestao, montarPedido } from './copiloto';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -148,7 +149,8 @@ export class CopilotoService {
          where e.id = ${user.tenantId}::uuid
          order by cc.unidade_id nulls first limit 1`),
     );
-    const { system, conteudo } = montarPedido({
+    const veu = c.canal === 'ifood' || c.canal === '99food' ? veuDoCliente(c.cliente) : null;
+    const caso: ContextoDaSugestao = {
       loja: String(loja?.nome ?? 'loja'),
       canal: c.canal,
       tipoDoCaso: ROTULO_DO_TIPO[c.tipo] ?? 'atendimento',
@@ -157,9 +159,10 @@ export class CopilotoService {
       pedido: await this.pedido(user.tenantId, c.pedidoId),
       mensagens: daTela.mensagens,
       prontas: daTela.prontas,
-    });
+    };
+    const { system, conteudo } = montarPedido(veu ? comOVeu(caso, veu) : caso);
     const bruto = await this.chamarModelo(system, conteudo, user.tenantId);
-    const texto = limparSugestao(bruto, c.canal);
+    const texto = limparSugestao(veu ? veu.descobrir(bruto) : bruto, c.canal);
     await this.auditoria?.registrar({
       tenantId: user.tenantId,
       unidadeId: c.unidadeId ?? null,

@@ -121,6 +121,8 @@ export type BaseDaDevolucao = {
   comAdicionalPix: boolean;
   /** A loja tem o servidor numa versão que ainda não aplica a devolução. */
   lojaSemVersao: boolean;
+  /** O atendente passou do limite dele (`cardapio/teto-do-atendente.ts`): por quê, para a equipe. Só o atendente preenche. */
+  passouDoTeto?: string | null;
   descontos: DescontosDoPedido;
   /** O desconto do cupom que ainda não ficou com a loja (centavos). */
   descontoRestanteCent: number;
@@ -149,6 +151,8 @@ export function motivoDaBase(b: BaseDaDevolucao | null | undefined, numero: stri
       'devolucao_beneficio',
       `O ${pedido} usou ${b.descontos.beneficios.includes('cashback') ? 'cashback' : 'o resgate da fidelidade'}: para tirar um item e devolver o valor certo, alguém da equipe confere a conta com você.`,
     );
+  // O cliente não lê o limite: para ele, quem devolve é a equipe.
+  if (b.passouDoTeto) return equipe('devolucao_teto', `O ${pedido} já foi pago no Pix: para tirar um item e devolver o valor, alguém da equipe ajuda.`);
   return null;
 }
 

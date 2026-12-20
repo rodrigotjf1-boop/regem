@@ -10,6 +10,7 @@ import { CashbackService } from '../cashback/cashback.service';
 import { DeliveryService } from '../delivery/delivery.service';
 import { FidelidadeService } from '../fidelidade/fidelidade.service';
 import { FiscalService } from '../fiscal/fiscal.service';
+import { JUSTIFICATIVA_DO_CPF } from '../fiscal/troca-da-nota';
 import { ProducaoPedidoService } from '../producao-pedido/producao-pedido.service';
 import { VendasService } from '../vendas/vendas.service';
 import { AtendimentoService, consultaDosAvisosDoEndereco } from '../atendimento/atendimento.service';
@@ -24,6 +25,7 @@ import { vistoCobreAlteracao } from '../../common/visto-do-kds';
 import { estadoDaPausa, pausarConversa } from '../whatsapp/robo-pausa';
 import { DevolucaoPixService, idDoCasoDaDevolucao, lerAcaoDoCaso } from './devolucao-pix.service';
 import { EstornoPixService } from './estorno-pix.service';
+import { TETO_NAO_LIDO } from './teto-do-atendente';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -1944,6 +1946,40 @@ descrever('o robô muda o pedido já feito (Postgres)', () => {
       expect(caso.mensagem).toContain('ajuste desligado');
     });
 
+    it('o teto do atendente (Q12): a 3ª troca do mesmo cliente em 24 h é com a equipe; a troca feita pela equipe e a de ontem não contam', async () => {
+      const l = await loja();
+      const trocada = (o: { horas?: number; por?: string | null; numero: string; comandaId: string }) =>
+        q(
+          `insert into nota_fiscal (tenant_id, unidade_id, comanda_id, serie, numero, status, emitida_em, cancelada_em, cancelada_por_id, justificativa_cancelamento)
+           values ($1,$2,$3,90,$4,'cancelada', now(), now() - ($5 || ' hours')::interval, $6, $7)`,
+          [l.t, l.u, o.comandaId, 100 + Number(o.numero), String(o.horas ?? 1), o.por ?? null, JUSTIFICATIVA_DO_CPF],
+        );
+      // Os pedidos antes de a loja emitir (o aceite emitiria de verdade); o último é o da conversa.
+      const antes: Record<string, string> = {};
+      for (const numero of ['41', '42', '43', '44']) antes[numero] = (await pedidoAceito(l, { numero })).comandaId;
+      await trocada({ numero: '41', comandaId: antes['41'] });
+      await trocada({ numero: '42', comandaId: antes['42'], por: l.gestor });
+      await trocada({ numero: '43', comandaId: antes['43'], horas: 25 });
+      const p = await pedidoAceito(l);
+      await emite(l);
+      await notaSemCpf(l, p.comandaId, 10);
+      const c = await l.ctx();
+      const teto = () => (roboDoCpf as any).passouDoTeto(c, 'trocasDeNota', { unidadeId: l.u, clienteId: null });
+      expect(await teto()).toBeNull(); // uma só conta
+      await trocada({ numero: '44', comandaId: antes['44'] });
+      expect(await teto()).toContain('2 trocas de nota para este cliente');
+
+      const r: any = await roboDoCpf.mexerNosItens(c, { acao: 'cpf_na_nota', observacao: FORMATADO });
+      expect(r.feito).toContain('troca_teto');
+      expect(trocas).toHaveLength(0);
+      expect(ultimo().texto).toBe(`Anotei o CPF ${ESCONDIDO} no pedido nº 57. A troca da nota fica com a equipe da loja: já avisei 👍`);
+      expect(await docDoPedido(p.id)).toBe(CPF);
+      const [caso] = await casosDa(l);
+      expect(caso).toMatchObject({ nivel: 5, detalhe: { naoCala: true } });
+      expect(caso.mensagem).toContain('2 trocas de nota para este cliente em 24 horas');
+      expect(caso.mensagem).toContain('cancele a NFC-e nº 4511');
+    });
+
     it('a loja com o servidor ligado: nada se grava na cópia do pedido daqui (a do servidor a sobrescreveria) — a equipe troca', async () => {
       const l = await loja();
       const p = await pedidoAceito(l);
@@ -2259,6 +2295,102 @@ descrever('o robô muda o pedido já feito (Postgres)', () => {
     }
     const valoresDe = async (id: string) =>
       (await q(`select total::float8 as total, valor_pago_cliente::float8 as pago, pagamentos from pedido_externo where id = $1`, [id]))[0];
+
+    // Q12 (AG5): "teto de devoluções por dia e por cliente… passou do limite, o caso vai para a equipe". Conta o que o atendente
+    // FEZ: o cancelamento a pedido do cliente pago no Pix e o item tirado com a devolução. Nunca o que a equipe fez.
+    describe('o teto do atendente (Q12)', () => {
+      const roboTeto = new RoboPedidoService(db, cardapio, whats, oficial, deliveryComTrava, atendimentoDeVerdade, undefined, travas, devolucoes);
+      const situacao = async (id: string) => (await q(`select status from pedido_externo where id = $1`, [id]))[0].status;
+      const teto = (c: any, l: Loja) => (roboTeto as any).passouDoTeto(c, 'devolucoes', { unidadeId: l.u, clienteId: null });
+      /** Um pedido pago no Pix que já foi cancelado — pelo atendente, a pedido do cliente, se nada for dito. */
+      const cancelado = async (l: Loja, o: { horas?: number; motivo?: string; telefone?: string; naEntrega?: boolean } = {}) => {
+        const p = await pedidoPagoNoPix(l, { cupom: 0 });
+        await q(
+          `update pedido_externo set status = 'cancelado', cancelado_em = now() - ($2 || ' hours')::interval, motivo_cancelamento = $3,
+                  cliente_telefone = coalesce($4, cliente_telefone), cliente_id = case when $4::text is null then cliente_id end, pago = not $5::boolean
+            where id = $1`,
+          [p.id, String(o.horas ?? 1), o.motivo ?? 'Cancelado pelo cliente (WhatsApp): imprevisto', o.telefone ?? null, !!o.naEntrega],
+        );
+        return p;
+      };
+
+      it('o 3º cancelamento pago no Pix do mesmo cliente em 24 h: nada se devolve — a cozinha segura e o caso urgente diz por quê', async () => {
+        const l = await loja();
+        await cancelado(l);
+        await cancelado(l, { horas: 25 }); // ontem
+        await cancelado(l, { motivo: 'Faltou ingrediente' }); // a equipe cancelou
+        await cancelado(l, { naEntrega: true }); // não havia dinheiro para devolver
+        const c = await l.ctx();
+        expect(await teto(c, l)).toBeNull(); // só o primeiro conta
+        await cancelado(l);
+        expect(await teto(c, l)).toContain('2 devoluções no Pix para este cliente em 24 horas');
+
+        const p = await pedidoPagoNoPix(l, { cupom: 0 });
+        const r: any = await roboTeto.mexerNosItens(c, { acao: 'cancelar_pedido_feito', observacao: 'Sim, cancelar: desisti' });
+        expect(r).toMatchObject({ ok: true, pausado: true, chamouEquipe: true });
+        expect(r.cancelado).toBeUndefined();
+        // O cliente não ouve falar do limite.
+        expect(JSON.stringify(r)).not.toMatch(/limite|devoluç/i);
+        expect(await situacao(p.id)).toBe('confirmado');
+        const [caso] = await q(`select tipo, prioridade, mensagem from atendimento_chamado where pedido_id = $1`, [p.id]);
+        expect(caso).toMatchObject({ tipo: 'cancelamento', prioridade: 'urgente' });
+        expect(caso.mensagem).toContain('o atendente já fez 2 devoluções no Pix para este cliente em 24 horas');
+        expect(caso.mensagem).toContain('desisti');
+      });
+
+      it('o pedido que se paga na entrega cancela como sempre, mesmo com o teto cheio', async () => {
+        const l = await loja();
+        await cancelado(l);
+        await cancelado(l);
+        const p = await pedidoAceito(l);
+        const c = await l.ctx();
+        const r: any = await roboTeto.mexerNosItens(c, { acao: 'cancelar_pedido_feito', observacao: 'Sim, cancelar' });
+        expect(r).toMatchObject({ ok: true, cancelado: true, pixDevolvido: null });
+        expect(await situacao(p.id)).toBe('cancelado');
+      });
+
+      it('o limite da loja soma clientes diferentes; a outra empresa não entra na conta', async () => {
+        const l = await loja();
+        const outra = await loja();
+        for (let i = 0; i < 9; i++) await cancelado(l, { telefone: umCelular().slice(2) });
+        await cancelado(outra);
+        await cancelado(outra);
+        const c = await l.ctx();
+        expect(await teto(c, l)).toBeNull();
+        await cancelado(l, { telefone: umCelular().slice(2) });
+        expect(await teto(c, l)).toContain('10 devoluções no Pix na loja em 24 horas');
+      });
+
+      it('o item tirado com a devolução conta; no limite, o ver_pedido e o pedido de tirar respondem os dois que é com a equipe', async () => {
+        const l = await loja();
+        await ligar(l);
+        await cancelado(l);
+        const p = await pedidoPagoNoPix(l);
+        const c = await l.ctx();
+        await roboTeto.mexerNosItens(c, { acao: 'pedido_tirar', produto: 'x-bacon', quantidade: 1 });
+        const feito: any = await roboTeto.mexerNosItens(c, { acao: 'confirmar_mudanca' });
+        expect(feito.ok).toBe(true);
+        expect(pedidosAoBanco).toHaveLength(1);
+        expect(await teto(c, l)).toContain('2 devoluções no Pix para este cliente');
+
+        const v: any = await roboTeto.ver(c);
+        expect(v.pedidoFeito).toMatchObject({ podeMudar: false, motivo: 'devolucao_teto' });
+        const r: any = await roboTeto.mexerNosItens(c, { acao: 'pedido_tirar', produto: 'x-bacon', quantidade: 1 });
+        expect(r).toMatchObject({ ok: false, motivo: 'devolucao_teto', chamaEquipe: true });
+        expect(pedidosAoBanco).toHaveLength(1);
+        expect(await alteracoes(p.id)).toHaveLength(1);
+        // A equipe não tem teto: a prévia dela segue valendo.
+        const [xb] = await q(`select id from comanda_item where comanda_id = $1 and descricao like 'X-Bacon%'`, [p.comandaId]);
+        expect(await delivery.previaDaDevolucaoPelaEquipe(l.t, p.id, [xb.id])).toMatchObject({ aplica: true, ok: true });
+      });
+
+      it('a conta que não se lê: com a equipe, nunca "pode"', async () => {
+        const l = await loja();
+        const c = await l.ctx();
+        const semBanco = new RoboPedidoService({ execute: async () => Promise.reject(new Error('fora do ar')) } as any, cardapio, whats, oficial);
+        expect(await (semBanco as any).passouDoTeto(c, 'devolucoes', {})).toBe(TETO_NAO_LIDO);
+      });
+    });
 
     it('o atendente tira 1 dos 2 X-Bacon do pedido com cupom: confere R$ 28,80, tira, a fila nasce na gravação e o banco devolve só R$ 28,80, uma vez', async () => {
       const l = await loja();
