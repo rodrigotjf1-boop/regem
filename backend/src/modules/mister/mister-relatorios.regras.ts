@@ -95,12 +95,14 @@ export const FAZENDO_NO_TOQUE = 'fazendo_no_toque';
 export const FORA_SEM_CONVITE = 'fora_da_janela_sem_convite';
 /** ERR-1791: o texto da IA parou pelo limite de tamanho mesmo depois da nova tentativa com menos esforço. */
 export const TEXTO_CORTADO = 'cortada';
+/** O teto contra enxurrada segurou (mig 592): o suporte da DMS já tem o aviso da enxurrada, um só por empresa. */
+export const SEGURADO_PELO_TETO = 'segurado_pelo_teto';
 /**
  * Os motivos de "não enviado" que NÃO são falha: o convite que espera o toque (sem falha anotada na trilha), a vez do toque em
  * andamento, a empresa que escolheu não convidar, quem perdeu o acesso, a trava de manutenção e o dia sem nada a dizer. Todo o
  * resto (a IA, o envio, o convite que não saiu, a vez interrompida, o erro) é falha e vira aviso ao suporte da DMS.
  */
-export const NAO_SAIU_SEM_FALHA: readonly string[] = [CONVITE_ENVIADO, FAZENDO_NO_TOQUE, FORA_SEM_CONVITE, 'sem_acesso', 'manutencao', 'sem_fichas', 'sem_boletim', 'sem_aviso'];
+export const NAO_SAIU_SEM_FALHA: readonly string[] = [CONVITE_ENVIADO, FAZENDO_NO_TOQUE, FORA_SEM_CONVITE, 'sem_acesso', 'manutencao', 'sem_fichas', 'sem_boletim', 'sem_aviso', SEGURADO_PELO_TETO];
 /** O motivo que a linha grava quando a IA não escreveu o relatório: o texto cortado tem o dele (ERR-1791). */
 export const motivoDaIaNoRelatorio = (fim: { motivo: string; cortada?: true }): string => (fim.cortada ? TEXTO_CORTADO : fim.motivo);
 /** O resumo marcado antes das 6 h é da noite que passou (a mesma virada do "noite de" das perguntas). */

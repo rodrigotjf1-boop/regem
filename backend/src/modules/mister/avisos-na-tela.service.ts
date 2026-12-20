@@ -4,6 +4,7 @@ import { DRIZZLE, DrizzleDB } from '../../db/drizzle.module';
 import { ehServidorLocal } from '../../common/modo';
 import { sqlUnidadeOuRede } from '../../common/filtro-unidade';
 import { Destino, NOME_DO_DESTINO, TIPOS_DE_AVISO } from './mister-avisos.regras';
+import { SoNaTela, veNaTela } from './mister-travas';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -39,6 +40,8 @@ export interface AvisoAbertoDaLoja {
   cientes: string[];
   /** Os outros destinos que receberam (KDS, WhatsApp do gerente…), pelo nome que a tela mostra. */
   tambem: string[];
+  /** O aviso obrigatório de quem respondeu PARAR AVISOS: só este nível para cima o vê. Sem isto, todos os logados na loja. */
+  so?: SoNaTela;
 }
 
 /** O aviso como a tela recebe: sem a lista de quem deu ciente — só se ESTA pessoa deu. */
@@ -75,6 +78,13 @@ export function avisoParaATela(a: AvisoAbertoDaLoja, colaboradorId: string): Avi
   };
 }
 
+/** Quem vê o aviso na tela: se alguma entrega à tela é comum, todos; senão, o nível mais baixo das restritas. */
+export function soDaTela(entregas: unknown): SoNaTela | undefined {
+  const sos = (Array.isArray(entregas) ? entregas : []).filter((e: any) => e?.destino === 'tela').map((e: any) => e?.so);
+  if (!sos.length || sos.some((s) => !s)) return undefined;
+  return sos.includes('gerente') ? 'gerente' : 'presidente';
+}
+
 /** Os outros destinos que receberam o aviso (o que a gaveta diz: "também foi para…"). */
 export function outrosDestinos(entregas: unknown): string[] {
   const vistos = new Set<string>();
@@ -94,8 +104,18 @@ export function daLojaDaSessao(a: { unidadeId: string | null }, unidadeDaSessao:
   return !unidadeDaSessao || !a.unidadeId || a.unidadeId === unidadeDaSessao;
 }
 
+/**
+ * Quem vê o aviso na tela. A entrega comum é de todos os logados na loja. A do aviso obrigatório de quem respondeu PARAR AVISOS
+ * leva `so` ('presidente' ou 'gerente'): o certificado, o acesso encerrado e a IA parada não são assunto do caixa nem da
+ * cozinha. É a mesma régua do `veNaTela`, no `where` (antes do limite da lista).
+ */
+function sqlVeNaTela(nivel: string | null) {
+  const so = nivel === 'presidente' ? sql`true` : nivel === 'gerente' ? sql`(e ->> 'so' is null or e ->> 'so' = 'gerente')` : sql`e ->> 'so' is null`;
+  return sql`exists (select 1 from jsonb_array_elements(a.entregas) e where e ->> 'destino' = 'tela' and ${so})`;
+}
+
 /** Os avisos abertos da loja com o destino "tela" (só na nuvem: a tabela é de lá). */
-export async function lerAvisosAbertosDaLoja(db: any, tenantId: string, unidadeId: string | null): Promise<AvisoAbertoDaLoja[]> {
+export async function lerAvisosAbertosDaLoja(db: any, tenantId: string, unidadeId: string | null, nivel: string | null = null): Promise<AvisoAbertoDaLoja[]> {
   const iso = (c: string) => sql.raw(`to_char(${c} at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"')`);
   const lidos = linhas(
     await db.execute(sql`
@@ -103,7 +123,7 @@ export async function lerAvisosAbertosDaLoja(db: any, tenantId: string, unidadeI
              a.unidade_id::text as "unidadeId", coalesce(a.dados -> 'cientes', '[]'::jsonb) as cientes, a.entregas
         from mister_aviso a
        where a.tenant_id = ${tenantId}::uuid and a.situacao = 'aberto'
-         and a.entregas @> '[{"destino":"tela"}]'::jsonb
+         and a.entregas @> '[{"destino":"tela"}]'::jsonb and ${sqlVeNaTela(nivel)}
          -- Rodada 7, MIS-I-08 (ERR-661): o boleto e o ponto não vão à tela (qualquer perfil logado vê a tela da loja).
          and a.tipo not in ('boleto_vencendo', 'ponto_esquecido', 'ponto_do_mes')
          ${sqlUnidadeOuRede('a.unidade_id', unidadeId)}
@@ -120,6 +140,7 @@ export async function lerAvisosAbertosDaLoja(db: any, tenantId: string, unidadeI
     unidadeId: l.unidadeId ?? null,
     cientes: (Array.isArray(l.cientes) ? l.cientes : []).map(String),
     tambem: outrosDestinos(l.entregas),
+    ...((so) => (so ? { so } : {}))(soDaTela(l.entregas)),
   }));
 }
 
@@ -127,9 +148,9 @@ export async function lerAvisosAbertosDaLoja(db: any, tenantId: string, unidadeI
  * "Ciente" de uma pessoa num aviso aberto desta loja (só na nuvem). A gravação acrescenta a pessoa só se ela ainda não
  * está na lista — duas pessoas ao mesmo tempo, as duas entram (o UPDATE trava a linha). Devolve se o aviso existe aqui.
  */
-export async function marcarCiente(db: any, tenantId: string, unidadeId: string | null, colaboradorId: string, avisoId: string): Promise<boolean> {
+export async function marcarCiente(db: any, tenantId: string, unidadeId: string | null, colaboradorId: string, avisoId: string, nivel: string | null = null): Promise<boolean> {
   const onde = sql`a.id = ${avisoId}::uuid and a.tenant_id = ${tenantId}::uuid and a.situacao = 'aberto'
-    and a.entregas @> '[{"destino":"tela"}]'::jsonb ${sqlUnidadeOuRede('a.unidade_id', unidadeId)}`;
+    and a.entregas @> '[{"destino":"tela"}]'::jsonb and ${sqlVeNaTela(nivel)} ${sqlUnidadeOuRede('a.unidade_id', unidadeId)}`;
   const feito = linhas(
     await db.execute(sql`
       update mister_aviso a
@@ -151,26 +172,26 @@ export class AvisosNaTelaService {
   constructor(@Inject(DRIZZLE) private readonly db: DrizzleDB) {}
 
   /** Os avisos abertos da loja para a tela de quem pediu. */
-  async daLoja(tenantId: string, unidadeId: string | null, colaboradorId: string): Promise<AvisosDaLoja> {
+  async daLoja(tenantId: string, unidadeId: string | null, colaboradorId: string, nivel: string | null = null): Promise<AvisosDaLoja> {
     if (!ehServidorLocal()) {
-      const lidos = await this.lerNaNuvemSemTabela(() => lerAvisosAbertosDaLoja(this.db, tenantId, unidadeId));
+      const lidos = await this.lerNaNuvemSemTabela(() => lerAvisosAbertosDaLoja(this.db, tenantId, unidadeId, nivel));
       return { avisos: lidos.map((a) => avisoParaATela(a, colaboradorId)) };
     }
     const lidos = await this.daNuvemComCache(tenantId, unidadeId);
     if (!lidos) return { avisos: [], semConexao: true };
-    return { avisos: lidos.filter((a) => daLojaDaSessao(a, unidadeId)).map((a) => avisoParaATela(a, colaboradorId)) };
+    return { avisos: lidos.filter((a) => daLojaDaSessao(a, unidadeId) && veNaTela(a.so, nivel)).map((a) => avisoParaATela(a, colaboradorId)) };
   }
 
   /** "Ciente" de quem está logado. */
-  async ciente(tenantId: string, unidadeId: string | null, colaboradorId: string, avisoId: string): Promise<{ ok: true }> {
+  async ciente(tenantId: string, unidadeId: string | null, colaboradorId: string, avisoId: string, nivel: string | null = null): Promise<{ ok: true }> {
     if (!UUID.test(String(avisoId ?? ''))) throw new BadRequestException('Aviso inválido.');
     if (!ehServidorLocal()) {
-      if (!(await marcarCiente(this.db, tenantId, unidadeId, colaboradorId, avisoId))) throw new NotFoundException('Esse aviso não está mais aberto nesta loja.');
+      if (!(await marcarCiente(this.db, tenantId, unidadeId, colaboradorId, avisoId, nivel))) throw new NotFoundException('Esse aviso não está mais aberto nesta loja.');
       return { ok: true };
     }
     // MIS-I-02 (ERR-661): no servidor da loja, só o aviso que a SESSÃO vê (a loja dela ou da rede) recebe o "Ciente".
     const daSessao = await this.daNuvemComCache(tenantId, unidadeId);
-    if (daSessao && !daSessao.some((a) => a.id === avisoId && daLojaDaSessao(a, unidadeId))) throw new NotFoundException('Esse aviso não está mais aberto nesta loja.');
+    if (daSessao && !daSessao.some((a) => a.id === avisoId && daLojaDaSessao(a, unidadeId) && veNaTela(a.so, nivel))) throw new NotFoundException('Esse aviso não está mais aberto nesta loja.');
     const r = await this.naNuvem(`/mister/avisos/${avisoId}/ciente/loja`, { method: 'POST', body: JSON.stringify({ colaboradorId }) });
     this.cache.delete(`${tenantId}|${unidadeId ?? ''}`);
     if ('motivo' in r) {
@@ -182,9 +203,13 @@ export class AvisosNaTelaService {
 
   // ───────────────────────────── o servidor da loja pedindo à nuvem ─────────────────────────────
 
-  /** A rota da nuvem que o servidor da loja chama (token do sincronismo): os avisos COM a lista de quem deu ciente. */
-  async paraOServidorDaLoja(tenantId: string, unidadeId: string | null): Promise<{ tenantId: string; avisos: AvisoAbertoDaLoja[] }> {
-    return { tenantId, avisos: await this.lerNaNuvemSemTabela(() => lerAvisosAbertosDaLoja(this.db, tenantId, unidadeId)) };
+  /**
+   * A rota da nuvem que o servidor da loja chama (token do sincronismo): os avisos COM a lista de quem deu ciente. Os que só o
+   * presidente ou o gerente vê vão À PARTE, em `restritos`: o servidor de versão antiga só lê `avisos`, e os mostraria a todos.
+   */
+  async paraOServidorDaLoja(tenantId: string, unidadeId: string | null): Promise<{ tenantId: string; avisos: AvisoAbertoDaLoja[]; restritos: AvisoAbertoDaLoja[] }> {
+    const todos = await this.lerNaNuvemSemTabela(() => lerAvisosAbertosDaLoja(this.db, tenantId, unidadeId, 'presidente'));
+    return { tenantId, avisos: todos.filter((a) => !a.so), restritos: todos.filter((a) => a.so) };
   }
 
   /**
@@ -196,14 +221,15 @@ export class AvisosNaTelaService {
     if (!UUID.test(String(avisoId ?? '')) || !UUID.test(colab)) throw new BadRequestException('Aviso ou pessoa inválida.');
     const [pessoa] = linhas(
       await this.db.execute(sql`
-        select coalesce(c.unidade_id, s.unidade_id)::text as loja
+        select coalesce(c.unidade_id, s.unidade_id)::text as loja, coalesce(p.nivel, f.categoria::text) as nivel
           from colaborador c left join funcao f on f.id = c.funcao_id left join setor s on s.id = f.setor_id
+          left join perfil_acesso p on p.id = c.perfil_acesso_id
          where c.id = ${colab}::uuid and c.tenant_id = ${tenantId}::uuid and c.deleted_at is null`),
     );
     if (!pessoa) throw new BadRequestException('Essa pessoa não é desta empresa.');
     // Rodada 7, MIS-I-13 (ERR-661): o servidor de uma loja não dá "Ciente" em nome de quem é de outra loja.
     if (unidadeId && pessoa.loja && pessoa.loja !== unidadeId) throw new BadRequestException('Essa pessoa não é desta loja.');
-    if (!(await marcarCiente(this.db, tenantId, unidadeId, colab, avisoId))) throw new NotFoundException('Esse aviso não está mais aberto nesta loja.');
+    if (!(await marcarCiente(this.db, tenantId, unidadeId, colab, avisoId, pessoa.nivel ?? null))) throw new NotFoundException('Esse aviso não está mais aberto nesta loja.');
     return { ok: true };
   }
 
@@ -223,7 +249,10 @@ export class AvisosNaTelaService {
     const c = this.cache.get(chave);
     if (c && c.ate > agora) return c.dados;
     const dados = this.naNuvem('/mister/avisos/loja').then((r) => {
-      if ('j' in r && r.j?.tenantId === tenantId && Array.isArray(r.j?.avisos)) return r.j.avisos as AvisoAbertoDaLoja[];
+      if ('j' in r && r.j?.tenantId === tenantId && Array.isArray(r.j?.avisos)) {
+        const restritos = (Array.isArray(r.j.restritos) ? r.j.restritos : []).filter((a: any) => a?.so);
+        return ([...r.j.avisos, ...restritos] as AvisoAbertoDaLoja[]).sort((a, b) => String(b.escaladoEm ?? b.abertoEm).localeCompare(String(a.escaladoEm ?? a.abertoEm)));
+      }
       this.logger.warn(`avisos da loja sem a nuvem (${'motivo' in r ? r.motivo : 'a nuvem respondeu por outra empresa ou sem a lista'}) — a tela não mostra a faixa.`);
       return null;
     });

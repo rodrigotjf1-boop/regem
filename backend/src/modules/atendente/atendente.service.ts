@@ -66,6 +66,8 @@ import { FimDoLaco, TrilhaDoLaco, responderNoLaco } from './atendente-laco';
 import { AtendenteRespostasService, TENTATIVAS_DA_RESPOSTA, conversaDoRegistro } from './atendente-respostas.service';
 import { AtendenteMemoriaService } from './atendente-memoria.service';
 import { esperarOPiso } from './piso-da-resposta';
+import { DICA_DO_MENOR_ANTES, chamadoDaFala, dicaDaFala, falaDelicada, menorNaConversa } from '../atendimento/fala-delicada';
+import { AVISO_DO_VEU, veuDoCliente } from '../../common/veu-do-cliente';
 import {
   CONFERENCIA,
   INSTRUCAO_DO_ASSUNTO,
@@ -236,11 +238,14 @@ export class AtendenteService implements OnApplicationBootstrap, OnModuleDestroy
     }
   }
 
-  /** O caminho de falha (os nós "Falha: chama a equipe" e "Mensagem de falha"): UMA chamada ao `responder`. Nunca lança. */
-  private async caminhoDeFalha(msg: any): Promise<void> {
+  /**
+   * O caminho de falha (os nós "Falha: chama a equipe" e "Mensagem de falha"): UMA chamada ao `responder`. Nunca lança.
+   * `jaChamou`: a equipe já foi chamada nesta resposta (a fala delicada) — vale o retorno dela, sem chamar de novo (V83).
+   */
+  private async caminhoDeFalha(msg: any, jaChamou?: { ok: boolean; dados?: any } | null): Promise<void> {
     try {
       const c = this.conversa(msg);
-      const chamado = await this.ferramentas.chamarAEquipe(c, chamadoDaFalha(msg)).catch((e: any) => (this.logger.warn(`o chamado do caminho de falha não abriu: ${e?.message ?? e}`), null));
+      const chamado = jaChamou?.ok ? jaChamou.dados : await this.ferramentas.chamarAEquipe(c, chamadoDaFalha(msg)).catch((e: any) => (this.logger.warn(`o chamado do caminho de falha não abriu: ${e?.message ?? e}`), null));
       await this.ferramentas.responder(mensagemDeFalha(chamado, msg) as any);
     } catch (e: any) {
       this.logger.error(`o caminho de falha não saiu: ${e?.message ?? e}`);
@@ -330,18 +335,28 @@ export class AtendenteService implements OnApplicationBootstrap, OnModuleDestroy
     // A3: o texto da resposta que morreu num reinício vai antes (o cliente não repete); na retomada, o aviso de não refazer nada.
     const pergunta = [...(opcoes.antes ?? []), lida.pergunta].join('\n');
 
+    // O VÉU (D-AG-33, Q13): no chat do iFood e da 99, o nome, o telefone e o endereço do cliente não vão à IA — ela lê a marca
+    // ("[endereço 1]") e o Regem põe o dado de volta no que ela escreve (a resposta, o recado a quem entrega, o resumo do caso).
+    const veu = canalDaMensagem(msg) === 'chat' ? veuDoCliente(msg?.nome) : null;
+    const cobrir = (t: string) => (veu ? veu.cobrir(t) : t);
+
     // 2. A memória da conversa.
     const conversa = chaveDaMemoria(msg, contexto);
     const vezes = await this.memoria.ler(tenantId, conversa);
-    const memoria = mensagensDaMemoria(vezes);
+    const memoria = mensagensDaMemoria(vezes).map((m) => ({ ...m, content: cobrir(m.content) }));
     const pedirAIa = opcoes.pedir ?? ((p: PedidoDeIa) => this.ia.pedir(tenantId, p));
 
     // O PAPO FORA DO ASSUNTO (o dono, 12/12/2026 — `fora-do-assunto.ts`): conta só no WhatsApp, Direct e Messenger, em texto,
     // figurinha, reação ou áudio ouvido, e sem nada da loja em aberto (pedido sendo montado, pedido feito, contexto não lido).
     // Depois da despedida, a mensagem nova passa pela conferência leve: segue fora do assunto, o atendente fica calado.
     const canal = canalDaMensagem(msg);
+    // A FALA QUE NÃO ESPERA A IA (AG5 do plano dos agentes, `atendimento/fala-delicada.ts`): alguém passou mal, menor de 18 com
+    // bebida alcoólica, os dados pessoais. Ela nunca é "papo fora do assunto" e a equipe é chamada antes de a IA responder.
+    const falasDeAntes = vezes.map((v) => v.pergunta);
+    const delicada = falaDelicada(pergunta, { antes: falasDeAntes });
     const contaOPapo =
       limiteDoPapo > 0 &&
+      !delicada &&
       papoPodeContar({
         canal,
         tipo: msg?.tipo,
@@ -376,6 +391,10 @@ export class AtendenteService implements OnApplicationBootstrap, OnModuleDestroy
       const ids = idsDaMensagem(msg);
       this.ferramentas.voltarODigitando(tenantId, { instancia: msg.instancia, phoneNumberId: msg.phoneNumberId, para: msg.de, mensagemId: ids[ids.length - 1] });
     }
+    // A equipe na hora, pela MESMA ferramenta da IA (a fila, o horário da equipe, o aviso ao gerente): o `executar` nunca lança, e
+    // o aviso diz à IA se deu certo — ela escreve a resposta já sabendo (a regra do dono: a IA conversa, o código garante).
+    const chamado = delicada ? await this.ferramentas.executar('chamar_atendente', chamadoDaFala(delicada, pergunta), c) : null;
+    const dicaDelicada = delicada ? dicaDaFala(delicada, chamado) : menorNaConversa(falasDeAntes) ? DICA_DO_MENOR_ANTES : '';
     // O número sozinho depois de um menu vai à IA com a opção que ele escolhe (B10 da avaliação, 02/12/2026).
     const dicaDoNumero = veioDeAudio ? '' : dicaDoNumeroDoMenu(lida.pergunta, vezes[vezes.length - 1]);
     // A opção que o número escolhe (a 10ª rodada, 03/12/2026): o horário vai como o Regem ofereceu (B11), o "Ver cardápio" pede o
@@ -387,12 +406,12 @@ export class AtendenteService implements OnApplicationBootstrap, OnModuleDestroy
     const dicaDoSim = veioDeAudio || dicaDaMudanca ? '' : dicaDoSimDoMenu(lida.pergunta, vezes[vezes.length - 1]);
     // O papo fora do assunto: as anteriores seguidas chegaram a limite − 1 — se esta também for, a despedida (verdadeira).
     const dicaDoPapo = momento.fase === 'despedir' ? dicaDaDespedida(momento.seguidas) : '';
-    const dicas = [dicaDoNumero, dicaDaMudanca, dicaDoSim, dicaDoPapo].filter(Boolean).join('\n');
+    const dicas = [dicaDoNumero, dicaDaMudanca, dicaDoSim, dicaDoPapo, dicaDelicada].filter(Boolean).join('\n');
     // B3 da 21ª rodada (ERR-1406): o "2" sozinho que escolhe "Quero pedir por aqui" vai à IA como a opção (com a dica) — com o número
     // à vista, ela o leu como quantidade ("dois Trios"). A memória e os filtros seguem com o que o cliente mandou.
     const opcaoDoNumero = veioDeAudio ? null : perguntaDoNumeroDoMenu(lida.pergunta, vezes[vezes.length - 1]);
     const perguntaDaIa = opcaoDoNumero ? [...(opcoes.antes ?? []), opcaoDoNumero].join('\n') : pergunta;
-    const comDica = dicas ? `${perguntaDaIa}\n${dicas}` : perguntaDaIa;
+    const comDica = cobrir(dicas ? `${perguntaDaIa}\n${dicas}` : perguntaDaIa);
     const perguntaParaAIa = opcoes.retomada ? comDica + AVISO_DA_RETOMADA : comDica;
 
     // 3. O laço, com a trava do 2.9.2. A5: o esforço pelo momento — médio com um pedido sendo montado, baixo no resto.
@@ -407,14 +426,21 @@ export class AtendenteService implements OnApplicationBootstrap, OnModuleDestroy
     // não sabia a situação e passava à equipe o "já saiu?".
     const daConversa = [
       situacaoDeAgora,
-      sistemaDaConversa({ nome: msg?.nome, veioDeAudio, resumo: resumoDoCliente(contexto), impaciente: msg?.impaciente, pedidoDoChat: pedidoDoChatParaAIa(msg) }),
+      sistemaDaConversa({
+        nome: veu ? veu.nome : msg?.nome,
+        veioDeAudio,
+        resumo: cobrir(resumoDoCliente(contexto)),
+        impaciente: msg?.impaciente,
+        pedidoDoChat: pedidoDoChatParaAIa(msg, cobrir),
+      }),
+      veu ? AVISO_DO_VEU : '',
     ]
       .filter(Boolean)
       .join('\n\n');
     // A2 (medido em 29/11: 5 de 7 respostas começavam por ele, 2,5 a 5,3 s cada): o ver_pedido devolve exatamente o contexto lido
     // no começo desta resposta (a mesma consulta) enquanto nada mudou o pedido. Depois de uma ação (mexer, definir, registrar,
     // cancelar) ou de o cliente escrever no meio, ele consulta de novo.
-    let contextoVale = contexto != null;
+    let contextoVale = contexto != null && !chamado;
     // Q3 (o jeito, 02/12/2026): o que o Regem JÁ MANDOU ao cliente nesta resposta (o resumo, o registro, a conferência ou o
     // feito da mudança, o Pix) — a resposta da IA perde o que só repete isso, e pode não sair nada.
     const mandados: string[] = [];
@@ -425,28 +451,38 @@ export class AtendenteService implements OnApplicationBootstrap, OnModuleDestroy
     let linkDeAcompanharDaVez: string | null = null;
     // C16 da 22ª rodada (ERR-1444): o aviso "chegando" do mesmo pedido — `semAviso` = nada garante o aviso.
     let semAvisoDaVez = false;
+    const executarAFerramenta = async (nome: string, entrada: unknown) => {
+      if (nome === 'ver_pedido' && contextoVale) return { ok: true, dados: structuredClone(contexto) };
+      // A equipe já foi chamada nesta resposta: a IA recebe o mesmo retorno. Uma segunda chamada acharia a conversa "já com a
+      // equipe" e o chat do iFood, o da 99 e o Direct calariam a resposta que ainda vai sair (V83).
+      if (nome === 'chamar_atendente' && chamado?.ok) return chamado;
+      if (!SO_LEEM.has(nome)) contextoVale = false;
+      // O horário: como o Regem ofereceu, quando escolhido pelo número (B11 da 10ª rodada), e com o período que o cliente disse (B11 da 14ª).
+      const daVez = nome === 'mexer_no_pedido' ? horarioComOPeriodoDoCliente(horarioDaOpcaoEscolhida(entrada, escolhida), lida.pergunta) : entrada;
+      const feito = await this.ferramentas.executar(nome, daVez, c);
+      const mandado = textoQueOSistemaMandou(feito?.dados);
+      if (mandado) mandados.push(mandado);
+      const dados: any = feito?.ok ? feito.dados : null;
+      if (nome === 'link_personalizado' && typeof dados?.url === 'string') linkDaVez = dados.url;
+      else if (nome === 'consultar_loja' && typeof dados?.linkCardapio === 'string') linkDaVez = linkDaVez ?? dados.linkCardapio;
+      else if (nome === 'pedidos_do_cliente' && Array.isArray(dados)) {
+        const doAcompanhar = dados.map((p: any) => p?.acompanhar).find((a: any) => typeof a?.linkAcompanhar === 'string' && !!a.linkAcompanhar);
+        if (doAcompanhar) {
+          linkDeAcompanharDaVez = doAcompanhar.linkAcompanhar;
+          semAvisoDaVez = doAcompanhar.avisoDeChegada?.situacao === 'semAviso';
+        }
+      }
+      return feito;
+    };
     const portas = {
       pedir: pedirAIa,
-      executar: async (nome: string, entrada: unknown) => {
-        if (nome === 'ver_pedido' && contextoVale) return { ok: true, dados: structuredClone(contexto) };
-        if (!SO_LEEM.has(nome)) contextoVale = false;
-        // O horário: como o Regem ofereceu, quando escolhido pelo número (B11 da 10ª rodada), e com o período que o cliente disse (B11 da 14ª).
-        const daVez = nome === 'mexer_no_pedido' ? horarioComOPeriodoDoCliente(horarioDaOpcaoEscolhida(entrada, escolhida), lida.pergunta) : entrada;
-        const feito = await this.ferramentas.executar(nome, daVez, c);
-        const mandado = textoQueOSistemaMandou(feito?.dados);
-        if (mandado) mandados.push(mandado);
-        const dados: any = feito?.ok ? feito.dados : null;
-        if (nome === 'link_personalizado' && typeof dados?.url === 'string') linkDaVez = dados.url;
-        else if (nome === 'consultar_loja' && typeof dados?.linkCardapio === 'string') linkDaVez = linkDaVez ?? dados.linkCardapio;
-        else if (nome === 'pedidos_do_cliente' && Array.isArray(dados)) {
-          const doAcompanhar = dados.map((p: any) => p?.acompanhar).find((a: any) => typeof a?.linkAcompanhar === 'string' && !!a.linkAcompanhar);
-          if (doAcompanhar) {
-            linkDeAcompanharDaVez = doAcompanhar.linkAcompanhar;
-            semAvisoDaVez = doAcompanhar.avisoDeChegada?.situacao === 'semAviso';
+      // Com o véu: a ferramenta recebe o dado do cliente (o recado sai inteiro) e a IA lê o retorno com as marcas.
+      executar: veu
+        ? async (nome: string, entrada: unknown) => {
+            const feito = await executarAFerramenta(nome, veu.descobrir(entrada));
+            return { ...feito, dados: veu.cobrirTudo(feito.dados) };
           }
-        }
-        return feito;
-      },
+        : executarAFerramenta,
       modelo,
       esforco,
       recurso: RECURSO_DO_ATENDENTE,
@@ -467,15 +503,18 @@ export class AtendenteService implements OnApplicationBootstrap, OnModuleDestroy
     // C7 e C10 da 20ª rodada (ERR-1402): a fala de bastidor ("Sua resposta pode ficar vazia.", "Empty response since…") sai já
     // aqui — antes do "Confere a resposta", para a resposta que era só isso contar como vazia.
     // O papo fora do assunto: a linha `ASSUNTO: fora` sai antes de tudo (o cliente nunca a vê; sozinha, a resposta é vazia).
-    const textoDe = (r: FimDoLaco) => (r.motivo === null ? tirarFalaDeBastidor(separarOAssunto(r.texto).texto) : '');
+    const textoDe = (r: FimDoLaco) => {
+      const texto = r.motivo === null ? tirarFalaDeBastidor(separarOAssunto(r.texto).texto) : '';
+      return veu ? veu.descobrir(texto) : texto;
+    };
     let r: FimDoLaco = await responderNoLaco(portas, fixas, daConversa, memoria, perguntaParaAIa);
     let trilhaDoLaco = r.trilha;
-    let consultas = [...r.consultas];
+    let consultas = [...(chamado?.ok ? ['chamar_atendente'] : []), ...r.consultas];
     const chegaram = { textos: [...r.chegaram.textos], ids: [...r.chegaram.ids] };
     let trava: string | null = null;
     let falha: string | null = r.motivo === 'falha_da_ia' || r.motivo === 'nao_fechou' || r.motivo === 'sem_prazo' ? r.motivo : null;
     if (!falha) {
-      const conf = conferirResposta({ texto: textoDe(r), usouFerramenta: r.usouFerramenta, emCurso, tentativa: 0, oSistemaMandou: mandados.length > 0 });
+      const conf = conferirResposta({ texto: textoDe(r), usouFerramenta: r.usouFerramenta || !!chamado?.ok, emCurso, tentativa: 0, oSistemaMandou: mandados.length > 0 });
       if (conf.tentarDeNovo) {
         trava = conf.motivo;
         // A 2ª tentativa leva também o que chegou no meio da 1ª (já tirado da fila: senão, se perderia).
@@ -492,6 +531,14 @@ export class AtendenteService implements OnApplicationBootstrap, OnModuleDestroy
       } else if (conf.vazia) {
         falha = 'vazia';
       }
+    }
+
+    // O que o cliente escreveu ENQUANTO a IA respondia também conta: ela leu, mas se não chamou a equipe, o Regem chama.
+    const noMeio = chamado ? null : falaDelicada(chegaram.textos.join('\n'), { antes: [...falasDeAntes, pergunta] });
+    let jaChamou = chamado;
+    if (noMeio && !consultas.includes('chamar_atendente')) {
+      jaChamou = await this.ferramentas.executar('chamar_atendente', chamadoDaFala(noMeio, chegaram.textos.join('\n')), c);
+      if (jaChamou.ok) consultas.push('chamar_atendente');
     }
 
     // O papo fora do assunto: a marca da IA nesta vez (a da resposta que saiu). Na vez da despedida, a conversa fica encerrada.
@@ -562,7 +609,7 @@ export class AtendenteService implements OnApplicationBootstrap, OnModuleDestroy
     const t4 = Date.now();
     try {
       if (falha) {
-        await this.caminhoDeFalha(msgDaResposta);
+        await this.caminhoDeFalha(msgDaResposta, jaChamou);
       } else if (soOPasso) {
         // Nada de novo para dizer: o cliente já recebeu a mensagem do passo. Só encerra a vez (o "digitando" e o que chegou).
         await this.ferramentas.encerrarSemTexto({ instancia: msg.instancia, phoneNumberId: msg.phoneNumberId, para: msg.de });

@@ -48,6 +48,25 @@ describe('o chamado do robô leva o resumo', () => {
     expect(abertos[0].d.resumo).toBeNull();
   });
 
+  it('no Direct, no Messenger e no comentário, a fala delicada soma o sinal ao caso aberto (no WhatsApp, o próprio abrir confere)', async () => {
+    const somados: unknown[] = [];
+    const id = '7f6f1c9e-0b1d-4a53-9a55-1d6a3f0c2b11';
+    // A consulta do caso (o `somarAFalaDelicada`): sem linha, nada muda — aqui só importa QUEM é consultado.
+    svc.db = { execute: async (s: any) => (somados.push(JSON.stringify(s)), { rows: [] }) };
+    svc.events = { emit: () => undefined };
+    const abriu = async () => ({ ok: true, id, posicao: 1, comAlguem: false });
+    svc.instagram = { abrirPeloRobo: abriu, comentarios: { chamarPeloRobo: abriu } };
+    svc.messenger = { abrirPeloRobo: abriu };
+    for (const telefone of ['ig:17841400000000001', 'fb:24000000000000001', 'cm:17900000000000001']) {
+      somados.length = 0;
+      const r = await svc.abrirAtendimento('tok', { tipo: 'humano', telefone, mensagem: 'Motivo: passou mal com o lanche' }, 'senha-do-robo');
+      expect([telefone, r]).toEqual([telefone, { ok: true, id, posicao: 1, comAlguem: false }]);
+      expect([telefone, somados.length, String(somados[0]).includes(id)]).toEqual([telefone, 1, true]);
+      await svc.abrirAtendimento('tok', { tipo: 'humano', telefone, mensagem: 'Motivo: quer o cardápio' }, 'senha-do-robo');
+      expect([telefone, somados.length]).toEqual([telefone, 1]);
+    }
+  });
+
   it('sem a senha do robô: recusa, nada abre (ERR-320)', async () => {
     await expect(svc.abrirAtendimento('tok', { mensagem: 'Motivo: x' }, 'errada')).rejects.toThrow('Não autorizado.');
     expect(abertos).toEqual([]);

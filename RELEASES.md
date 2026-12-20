@@ -22,6 +22,27 @@
 > inclusive — a loja que só atualiza pelo ícone não tem nada disto. O que entrou DEPOIS do `.exe` 1.30.21 vem marcado
 > "**depois do `.exe` 1.30.21**" e NÃO está nele; o marcado "depois do `.exe` 1.30.20" (ou 1.30.19) está no 1.30.21.
 
+- **Atendente: "passei mal", menor com bebida e "apaguem meus dados" chamam a equipe na hora (20/12; sem migration) — depois do
+  `.exe` 1.30.21; vale na nuvem com o deploy do merge.** O Regem chama a equipe antes de a IA responder, e o caso entra na fila
+  no nível certo (Imediato, Muito urgente ou Pouco urgente), em todos os canais. O atendente é da nuvem: na loja nada muda, e o
+  código vai no próximo `.zip` por ser do servidor. Sem `.exe`.
+- **Atendente: no chat do iFood e da 99, a IA não recebe nome, telefone nem endereço do cliente (20/12; sem migration) — depois do
+  `.exe` 1.30.21; vale na nuvem com o deploy do merge.** O Regem troca por marcas e põe o dado de volta na resposta, no recado a
+  quem entrega e no resumo do caso. O atendente e o copiloto são da nuvem: na loja nada muda, e o código vai no próximo `.zip` por
+  ser do servidor. Sem `.exe`; a ponte do chat não muda.
+- **Atendente: o teto de devoluções no Pix e de trocas de nota (20/12; sem migration) — depois do `.exe` 1.30.21; vale na nuvem
+  com o deploy do merge.** Em 24 horas, o atendente faz sozinho 2 devoluções para o mesmo cliente e 10 na loja, e o mesmo na troca
+  da nota com o CPF; a próxima vai para a equipe. O que a equipe faz não tem teto. O atendente é da nuvem: na loja nada muda, e o
+  código vai no próximo `.zip` por ser do servidor. Sem `.exe`.
+- **Mister: o "Resolvido" no resumo (20/12; sem migration) — depois do `.exe` 1.30.21; vale na nuvem com o deploy do merge.** Com
+  o resumo do dia ou o da semana ligado, o aviso que se resolve não vira mensagem: entra numa linha do próximo resumo da
+  pessoa. O obrigatório continua na hora, e a empresa sem resumo ligado segue como estava. O Mister é da nuvem: na loja nada
+  muda, e o código vai no próximo `.zip` por ser do servidor. Sem `.exe`.
+- **Mister: as travas da conversa (19/12; mig 592, só nuvem) — depois do `.exe` 1.30.21; vale na nuvem com o deploy do merge e
+  pede `.zip` (a tela de avisos no servidor da loja) e `.exe` (a tabela nova classificada no `sync-daemon`).** O Mister para
+  depois de 12 mensagens por hora ou 40 em 24 horas para a mesma pessoa, diz isso uma vez e avisa o suporte da DMS. O aviso
+  obrigatório de quem respondeu PARAR AVISOS passa a aparecer na tela do Regem, só para o nível dela. Com a versão antiga, o
+  servidor da loja não mostra esse aviso restrito a ninguém; no app da nuvem ele aparece.
 - **Os PDFs do Regem na biblioteca nova, e a exportação de clientes em PDF (19/12; #1797, do Dependabot; sem migration) —
   depois do `.exe` 1.30.21; vale na nuvem com o deploy do merge e pede `.zip` (a API).** O `pdfkit` vai de 0.19.1 a 0.21.0
   (o contrato, o espelho do ponto, o cardápio, os relatórios e o boleto em PDF). Os mesmos PDFs gerados com a versão antiga

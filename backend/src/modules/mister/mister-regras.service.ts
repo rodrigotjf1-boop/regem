@@ -16,6 +16,7 @@ import { MisterEntradaService, QuemTocou } from './mister-entrada.service';
 import { EscopoDoMister, MisterFerramentasService, ResultadoDaFerramenta } from './mister-ferramentas.service';
 import { MODELO_DO_AVISO } from './mister-modelos';
 import { FalhaDoEnvioDoMister, MisterNumeroService } from './mister-numero.service';
+import { MisterTravasService } from './mister-travas.service';
 import {
   AVISOS_QUE_NAO_SE_CALAM,
   Agora,
@@ -136,6 +137,7 @@ export class MisterRegrasService implements OnModuleInit {
     @Optional() private readonly numero?: MisterNumeroService,
     @Optional() private readonly entrada?: MisterEntradaService,
     @Optional() private readonly auditoria?: AuditoriaService,
+    @Optional() private readonly travas?: MisterTravasService, // o teto contra enxurrada (mig 592)
   ) {}
 
   onModuleInit(): void {
@@ -892,7 +894,7 @@ export class MisterRegrasService implements OnModuleInit {
     try {
       const [l] = linhas(
         await this.db.execute(sql`
-          select g.telefone, g.ultima_entrada_em as "ultimaEntrada", emp.nome as empresa
+          select g.telefone, g.ultima_entrada_em as "ultimaEntrada", emp.nome as empresa, coalesce(p.nivel, f.categoria::text) as nivel
             from mister_vinculo g
             join colaborador c on c.id = g.colaborador_id and c.tenant_id = g.tenant_id
             left join funcao f on f.id = c.funcao_id
@@ -901,7 +903,20 @@ export class MisterRegrasService implements OnModuleInit {
            where g.tenant_id = ${x.tenantId}::uuid and g.colaborador_id = ${x.colaboradorId}::uuid
              and g.ligado_em is not null and g.telefone is not null and g.pausado_em is null and ${pessoaVale()}`),
       );
+      const vez =
+        l && this.numero
+          ? await this.travas?.pedirVez({
+              tenantId: x.tenantId,
+              unidadeId: x.escopo?.presa ?? null,
+              colaboradorId: x.colaboradorId,
+              origem: 'regra',
+              assunto: 'regra',
+              ref: x.id,
+              aviso: { telefone: String(l.telefone), ultimaEntrada: l.ultimaEntrada ?? null, empresa: String(l.empresa ?? ''), presidente: l.nivel === 'presidente' },
+            })
+          : undefined;
       if (!l || !this.numero) resultado = 'sem o WhatsApp ligado';
+      else if (vez && !vez.pode) resultado = 'segurado: muitos avisos de uma vez';
       else if ((await this.numero.semJanela()) || dentroDaJanelaDoWhatsapp(l.ultimaEntrada ? new Date(l.ultimaEntrada) : null, agora.getTime())) {
         await this.numero.enviar(String(l.telefone), { texto }, guardar);
         resultado = 'enviado';

@@ -8,6 +8,7 @@ import type { MensagemDaConversa } from '../whatsapp/robo-do-outro-lado';
 import { recadoAtivoSql } from './horario-da-equipe';
 import { paraOResponsavelSql } from '../cardapio/assuntos-do-atendente';
 import { ajustesDaTriagemDaLoja } from './triagem-da-loja';
+import { SINAL_DA_FALA, falaDelicadaNoCaso } from './fala-delicada';
 import { TRIAGEM_PADRAO, baseDoCaso, comAHora, lerSinais, nivelDaSoma, sinal, type AjustesDaTriagem, type Nivel, type Sinal } from '../../common/triagem';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -159,8 +160,9 @@ export function sinaisDoPedido(
 }
 
 /**
- * Os sinais que o Regem confere ao ABRIR (ou somar) um caso pelo robô: o endereço com o pedido na rua e o pedido ligado (o
- * atraso, a alergia citada com ele na cozinha). Nunca rejeita: o que não deu para ler fica de fora (a IA ainda propõe).
+ * Os sinais que o Regem confere ao ABRIR (ou somar) um caso pelo robô: a fala delicada (alguém passou mal, menor com bebida
+ * alcoólica, os dados pessoais — não depende de pedido), o endereço com o pedido na rua e o pedido ligado (o atraso, a alergia
+ * citada com ele na cozinha). Nunca rejeita: o que não deu para ler fica de fora (a IA ainda propõe).
  */
 export async function sinaisConferidosPeloRegem(
   db: any,
@@ -168,7 +170,8 @@ export async function sinaisConferidosPeloRegem(
   o: { pedidoId?: string | null; comEndereco?: boolean; textos: readonly (string | null | undefined)[]; agora?: Date },
 ): Promise<Sinal[]> {
   const agora = o.agora ?? new Date();
-  const r: Sinal[] = o.comEndereco ? [sinal('endereco_na_rua')] : [];
+  const fala = falaDelicadaNoCaso(o.textos);
+  const r: Sinal[] = [...(fala ? [sinal(SINAL_DA_FALA[fala])] : []), ...(o.comEndereco ? [sinal('endereco_na_rua')] : [])];
   const id = String(o.pedidoId ?? '');
   if (!/^[0-9a-f-]{36}$/i.test(id)) return r;
   try {
@@ -266,6 +269,28 @@ export async function somarSinaisAoCaso(db: any, emitir: Emitir, tenantId: strin
   if (subido != null) emitir('atendimento.novo', { tenantId, chamado: { ...caso, sinais: juntos, nivel: subido } });
   else emitir('atendimento.mudou', { tenantId, id: caso.id, motivo: 'sinais' });
   return subido != null;
+}
+
+/**
+ * A fala delicada no caso dos OUTROS canais (Direct, Messenger, comentário, chat do iFood e da 99): eles abrem o caso pelo
+ * caminho deles, sem a triagem do WhatsApp — o sinal entra aqui, depois de aberto, e o nível sobe pela mesma regra da soma.
+ * Nunca rejeita: o caso já está na fila.
+ */
+export async function somarAFalaDelicada(db: any, emitir: Emitir, tenantId: string, chamadoId: unknown, textos: readonly (string | null | undefined)[]): Promise<void> {
+  const fala = falaDelicadaNoCaso(textos);
+  const id = String(chamadoId ?? '');
+  if (!fala || !/^[0-9a-f-]{36}$/i.test(id)) return;
+  try {
+    const q: any = await db.execute(sql`
+      select id::text as id, tenant_id as "tenantId", unidade_id as "unidadeId", tipo, canal, cliente, mensagem, prioridade, status,
+             nivel, nivel_manual as "nivelManual", sinais, criado_em as "criadoEm"
+        from atendimento_chamado
+       where tenant_id = ${tenantId}::uuid and id = ${id}::uuid and status = 'aberto'`);
+    const caso = ((q?.rows ?? q) ?? [])[0];
+    if (caso) await somarSinaisAoCaso(db, emitir, tenantId, caso, [sinal(SINAL_DA_FALA[fala])]);
+  } catch (e: any) {
+    logger.warn(`a fala delicada não somou ao caso (ele segue na fila): ${String(e?.code ?? e?.message ?? e).slice(0, 160)}`);
+  }
 }
 
 /**

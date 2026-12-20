@@ -665,8 +665,15 @@ export interface Situacao {
 // O relatório do Mister que não saiu por FALHA (a IA, o envio, o convite, a vez interrompida, o erro) também é da
 // distribuição: o motivo ficava só na linha de `mister_relatorio`, que ninguém lia. É relato técnico — a loja não vê.
 
-export type TipoDaDistribuicao = 'segredo_na_resposta' | 'relatorio_nao_saiu';
-export const AVISOS_DA_DISTRIBUICAO: Record<TipoDaDistribuicao, RegraDoAviso> = { segredo_na_resposta: regra(['dms']), relatorio_nao_saiu: regra(['dms']) };
+// O teto contra enxurrada (mig 592): alguém de uma empresa passou de 12 avisos numa hora ou de 40 em 24 horas. É sinal de
+// defeito ou de ataque, e quem resolve é a DMS.
+
+export type TipoDaDistribuicao = 'segredo_na_resposta' | 'relatorio_nao_saiu' | 'enxurrada_de_avisos';
+export const AVISOS_DA_DISTRIBUICAO: Record<TipoDaDistribuicao, RegraDoAviso> = {
+  segredo_na_resposta: regra(['dms']),
+  relatorio_nao_saiu: regra(['dms']),
+  enxurrada_de_avisos: regra(['dms']),
+};
 export const TIPOS_DA_DISTRIBUICAO = Object.keys(AVISOS_DA_DISTRIBUICAO) as TipoDaDistribuicao[];
 export const ehAvisoDaDistribuicao = (t: unknown): t is TipoDaDistribuicao => typeof t === 'string' && t in AVISOS_DA_DISTRIBUICAO;
 
@@ -734,6 +741,23 @@ export function situacaoDoRelatorioQueNaoSaiu(r: { tenantId: string; tipo: strin
       `${pessoas === 1 ? '1 pessoa ficou' : `${pessoas} pessoas ficaram`} sem o relatório; a última tentativa foi em ${r.quando} ` +
       `(motivo gravado: ${String(r.motivo ?? '').slice(0, 80) || '—'}). Nem o texto nem quem recebe vão neste aviso.`,
     dados: { relatorio: r.tipo, referencia: r.referencia, motivo: String(r.motivo ?? '').slice(0, 80), pessoas },
+  };
+}
+
+/** A enxurrada de uma empresa nas últimas 24 horas: um aviso por empresa, só com as contagens e os assuntos. */
+export function situacaoDaEnxurrada(e: { tenantId: string; segurados: number; pessoas: number; assuntos: string[]; desde: string }): Situacao {
+  const segurados = Math.max(1, Math.floor(Number(e.segurados) || 1));
+  const pessoas = Math.max(1, Math.floor(Number(e.pessoas) || 1));
+  return {
+    tenantId: e.tenantId,
+    unidadeId: null,
+    tipo: 'enxurrada_de_avisos',
+    chave: 'enxurrada',
+    titulo: `Enxurrada de avisos do Mister: ${segurados} ${segurados === 1 ? 'segurado' : 'segurados'} para ${pessoas} ${pessoas === 1 ? 'pessoa' : 'pessoas'}`,
+    detalhe:
+      `Desde ${e.desde}, o teto de mensagens segurou avisos desta empresa${e.assuntos.length ? ` (${e.assuntos.slice(0, 6).join(', ')})` : ''}. ` +
+      'Os obrigatórios saíram. Procure o que está repetindo: uma regra, um aparelho que liga e desliga, ou uma tentativa de ataque.',
+    dados: { segurados, pessoas, assuntos: e.assuntos.slice(0, 6) },
   };
 }
 
@@ -1759,9 +1783,12 @@ export function mudouDeMarco(dados: unknown): boolean {
 
 /** A mensagem do desfecho, para quem recebeu o aviso pelo WhatsApp. */
 export function textoDoDesfecho(s: { titulo: string }, minutos: number): string {
-  const durou = minutos < 60 ? `${minutos} min` : `${Math.floor(minutos / 60)} h ${String(minutos % 60).padStart(2, '0')} min`;
-  return `✅ Resolvido: ${s.titulo}. Durou ${durou}.`;
+  return `✅ Resolvido: ${s.titulo}. Durou ${duracaoDoAviso(minutos)}.`;
 }
+
+/** "40 min", "2 h 05 min" (o "Resolvido" na hora e o bloco do resumo). */
+export const duracaoDoAviso = (minutos: number): string =>
+  minutos < 60 ? `${minutos} min` : `${Math.floor(minutos / 60)} h ${String(minutos % 60).padStart(2, '0')} min`;
 
 /** O "se ninguém resolver" já deve sair? */
 export function deveEscalar(a: { abertoEm: Date; escaladoEm: Date | null }, r: RegraDoAviso, agoraMs: number): boolean {

@@ -1,5 +1,6 @@
 import {
   MODELO_DO_AVISO,
+  MODELO_DO_OBRIGATORIO,
   MODELO_DO_RESUMO,
   MODELOS_DO_MISTER,
   PARAMETRO_MAX,
@@ -20,8 +21,8 @@ import {
 const ID = '0b9f6c2e-3a1d-4c5e-9f00-12ab34cd56ef';
 
 describe('Mister — os modelos de mensagem da Meta', () => {
-  it('os dois modelos: utilidade, dois parâmetros, sem começar nem terminar em parâmetro, botão curto', () => {
-    expect(MODELOS_DO_MISTER.map((m) => m.nome)).toEqual(['mister_aviso', 'mister_resumo_pronto']);
+  it('os três modelos: utilidade, dois parâmetros, sem começar nem terminar em parâmetro, botão curto', () => {
+    expect(MODELOS_DO_MISTER.map((m) => m.nome)).toEqual(['mister_aviso', 'mister_resumo_pronto', 'mister_aviso_obrigatorio']);
     for (const m of MODELOS_DO_MISTER) {
       // A Meta recusa corpo que começa ou termina com parâmetro, e parâmetros lado a lado.
       expect(m.corpo.match(/\{\{\d\}\}/g)).toEqual(['{{1}}', '{{2}}']);
@@ -49,6 +50,8 @@ describe('Mister — os modelos de mensagem da Meta', () => {
         { type: 'BUTTONS', buttons: [{ type: 'QUICK_REPLY', text: 'Ver o que fazer' }] },
       ],
     });
+    // O dos obrigatórios (AG2): o mesmo formato, com o nome dele — a Meta pausa por modelo.
+    expect(pedidoDeAprovacao(MODELO_DO_OBRIGATORIO)).toMatchObject({ name: 'mister_aviso_obrigatorio', category: 'UTILITY', components: [{ example: { body_text: [['Burger da Praça', 'o certificado digital da nota vence em 22/12']] } }, {}] });
     expect(pedidoDeAprovacao(MODELO_DO_RESUMO).components[1]).toEqual({ type: 'BUTTONS', buttons: [{ type: 'QUICK_REPLY', text: 'Ver resumo' }] });
   });
 

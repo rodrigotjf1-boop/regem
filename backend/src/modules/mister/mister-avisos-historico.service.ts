@@ -34,7 +34,10 @@ const MOTIVO: Record<string, string> = {
   desligado: 'o Mister está desligado nesta nuvem',
   sem_numero: 'o número do Mister não está conectado',
   modelo_nao_aprovado: 'o modelo da Meta ainda não está aprovado',
+  segurado_pelo_teto: 'segurado: muitos avisos de uma vez para a mesma pessoa',
+  pausou_os_avisos: 'a pessoa respondeu PARAR AVISOS',
   chega_na_proxima_entrega: 'ainda não chegava a este destino',
+  vai_no_resumo: 'fica para o próximo resumo da pessoa',
 };
 
 export interface PassoDaTrilha {
@@ -60,7 +63,14 @@ export function trilhaDoAviso(entregas: unknown): PassoDaTrilha[] {
     em: String(e?.em ?? ''),
     destino: nomeNaTrilha(e ?? {}),
     ok: e?.ok === true,
-    nota: e?.via === 'modelo' ? 'pelo modelo da Meta, fora das 24 horas' : e?.motivo ? (MOTIVO[String(e.motivo)] ?? String(e.motivo)) : null,
+    nota:
+      e?.via === 'modelo'
+        ? 'pelo modelo da Meta, fora das 24 horas'
+        : e?.via === 'resumo'
+          ? 'numa linha do resumo'
+          : e?.motivo
+            ? (MOTIVO[String(e.motivo)] ?? String(e.motivo))
+            : null,
   }));
 }
 

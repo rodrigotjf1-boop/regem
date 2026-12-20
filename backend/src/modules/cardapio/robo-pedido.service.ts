@@ -186,6 +186,7 @@ import {
   textoDaDevolucaoPedida,
 } from '../pedido-alterado/devolucao-pix';
 import { devolveItemNoPix, lerBaseDaDevolucao } from '../pedido-alterado/devolucao-pix-base';
+import { TETO_NAO_LIDO, type OQueTemTeto, devolucoesDoAtendente, motivoDoTeto, trocasDeNotaDoAtendente } from './teto-do-atendente';
 import { textoDoPix } from './adicional-pix';
 import { AdicionalPixService } from './adicional-pix.service';
 import { type CpfNaNota, documentoDoTexto, documentoEscondido } from '../delivery/cpf-na-nota';
@@ -1037,7 +1038,10 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
         },
       );
     }
-    if (caminho === 'cancela' && this.delivery) {
+    // O teto (Q12): cancelar o pedido pago no Pix devolve dinheiro — passou do limite do atendente, a cozinha segura e a equipe
+    // decide, pelo mesmo caminho do ajuste desligado. O pedido que se paga na entrega não devolve nada e não conta.
+    const teto = caminho === 'cancela' && f.p.pagoNoPix ? await this.passouDoTeto(ctx, 'devolucoes', f.ped) : null;
+    if (caminho === 'cancela' && !teto && this.delivery) {
       const r = await this.delivery.cancelarSistema(tenantId, f.p.id, motivoDoCancelamentoPeloCliente(motivoDoCliente), {
         soNasSituacoes: SITUACOES_QUE_O_CLIENTE_CANCELA,
       });
@@ -1062,7 +1066,22 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
       if (depois === 'rota') return this.cancelarEmRota(ctx, f, cli, '');
       if (depois === 'encerrado') return recusa('encerrado', `O pedido nº ${numero} acabou de ser entregue: não há o que cancelar por aqui.`);
     }
+    if (teto) return this.pausarParaCancelar(ctx, f, cli, motivoDoCliente, teto);
     return this.pausarParaCancelar(ctx, f, cli, motivoDoCliente, caminho === 'cancela' ? 'ficou pronto enquanto o cliente confirmava' : f.ped.status === 'pronto' ? 'já estava pronto' : 'o ajuste "O cliente cancela pelo atendente" está desligado');
+  }
+
+  /**
+   * O atendente passou do limite do que faz sozinho em 24 horas (`teto-do-atendente.ts`)? Devolve o porquê, que só a equipe lê.
+   * A conta que não se lê também vai para a equipe: dinheiro e nota não seguem sem a conferência.
+   */
+  private async passouDoTeto(ctx: Contexto, oQue: OQueTemTeto, ped: { unidadeId?: string | null; clienteId?: string | null }): Promise<string | null> {
+    const deQuem = { tenantId: ctx.cfg.tenantId, unidadeId: ped.unidadeId ?? null, chave: ctx.conversa.chave, clienteId: ped.clienteId ?? null };
+    try {
+      return motivoDoTeto(oQue, await (oQue === 'devolucoes' ? devolucoesDoAtendente(this.db, deQuem) : trocasDeNotaDoAtendente(this.db, deQuem)));
+    } catch (e: any) {
+      this.logger.warn(`teto do atendente (${oQue}): a conta não foi lida (${e?.message ?? e})`);
+      return TETO_NAO_LIDO;
+    }
   }
 
   /**
@@ -1452,7 +1471,7 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
     ]);
     // Mig 557: a base da devolução parcial do Pix — só no pedido pago no Pix online (o resto nem lê). A leitura que falha deixa
     // a base vazia: tirar e trocar no pedido pago seguem com a equipe, como antes.
-    const devolucao = pagoAntes(ped) && pagoNoPixOnline(ped) ? await this.baseDaDevolucao(ped, comNota) : null;
+    const devolucao = pagoAntes(ped) && pagoNoPixOnline(ped) ? await this.baseDaDevolucao(ctx, ped, comNota) : null;
     const p: PedidoFeito = {
       id: ped.id,
       devolucao,
@@ -1498,7 +1517,7 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
    * A base da devolução parcial do Pix (mig 557) deste pedido: o ajuste da loja, quem aplicaria a alteração (o servidor da loja
    * precisa da versão que devolve) e o que o pedido e a loja dizem (`lerBaseDaDevolucao`). Falhou: null (a equipe, como antes).
    */
-  private async baseDaDevolucao(ped: any, comNota: boolean): Promise<BaseDaDevolucao | null> {
+  private async baseDaDevolucao(ctx: Contexto, ped: any, comNota: boolean): Promise<BaseDaDevolucao | null> {
     if (!this.delivery || !this.devolucoes) return null;
     try {
       const [ligado, quem] = await Promise.all([
@@ -1507,7 +1526,12 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
       ]);
       // Desligado (EP-10, o padrão): nada a ler — tudo segue como antes da devolução.
       if (!ligado) return null;
-      return await lerBaseDaDevolucao(this.db, ped, { ligado, temNota: comNota, lojaSemVersao: quem === 'servidor_antigo' });
+      // O teto entra na base: o ver_pedido, a conferência e o "Tirar e devolver" respondem todos a mesma coisa (V74).
+      const [base, passouDoTeto] = await Promise.all([
+        lerBaseDaDevolucao(this.db, ped, { ligado, temNota: comNota, lojaSemVersao: quem === 'servidor_antigo' }),
+        this.passouDoTeto(ctx, 'devolucoes', ped),
+      ]);
+      return { ...base, passouDoTeto };
     } catch (e: any) {
       this.logger.warn(`pedido ${ped.id}: a base da devolução do Pix não foi lida (${e?.message ?? e})`);
       return null;
@@ -2679,10 +2703,19 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
    * O pedido do cliente para a nota: o mais recente do cardápio nas últimas 12 h que não foi cancelado — também o já entregue (o
    * prazo da troca é o da nota, 30 min, não o da entrega). O número é o que o cliente recebeu (a senha do cardápio).
    */
-  private async pedidoDaNota(ctx: Contexto, cli: ClienteDaConversa): Promise<{ id: string; numero: string | null; unidadeId: string | null } | null> {
+  private async pedidoDaNota(
+    ctx: Contexto,
+    cli: ClienteDaConversa,
+  ): Promise<{ id: string; numero: string | null; unidadeId: string | null; clienteId: string | null } | null> {
     const peloTelefone = sql`${sqlChaveTelefone(sql`${pedidoExterno.clienteTelefone}`)} = ${ctx.conversa.chave}`;
     const [ped] = await this.db
-      .select({ id: pedidoExterno.id, displayId: pedidoExterno.displayId, numero: pedidoExterno.numero, unidadeId: pedidoExterno.unidadeId })
+      .select({
+        id: pedidoExterno.id,
+        displayId: pedidoExterno.displayId,
+        numero: pedidoExterno.numero,
+        unidadeId: pedidoExterno.unidadeId,
+        clienteId: pedidoExterno.clienteId,
+      })
       .from(pedidoExterno)
       .where(
         and(
@@ -2697,7 +2730,12 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
       .orderBy(desc(pedidoExterno.criadoEm))
       .limit(1);
     if (!ped) return null;
-    return { id: ped.id, numero: String(ped.displayId ?? ped.numero ?? '').replace(/^#/, '').trim() || null, unidadeId: ped.unidadeId ?? null };
+    return {
+      id: ped.id,
+      numero: String(ped.displayId ?? ped.numero ?? '').replace(/^#/, '').trim() || null,
+      unidadeId: ped.unidadeId ?? null,
+      clienteId: ped.clienteId ?? null,
+    };
   }
 
   /** O CPF no pedido já feito: grava, troca a nota quando dá (CPF-3), explica o prazo (CPF-4) ou avisa a equipe (CPF-5). */
@@ -2713,9 +2751,11 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
       );
     let r: CpfNaNota;
     try {
+      const trocarANota = await this.trocaNotaCpfLigada(ctx.cfg.tenantId);
       r = await this.delivery.cpfNaNota(ctx.cfg.tenantId, f.id, {
         documento,
-        trocarANota: await this.trocaNotaCpfLigada(ctx.cfg.tenantId),
+        trocarANota,
+        passouDoTeto: trocarANota ? await this.passouDoTeto(ctx, 'trocasDeNota', f) : null,
         origem: 'robo',
       });
     } catch (e: any) {

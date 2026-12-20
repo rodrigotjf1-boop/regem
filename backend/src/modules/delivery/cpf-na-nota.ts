@@ -82,6 +82,8 @@ export type MotivoDaEquipe =
   /** A loja tem o servidor ligado e emite pelo Regem: a troca da nota é no servidor dela (a fase seguinte). */
   | 'servidor'
   | 'troca_desligada'
+  /** O atendente passou do limite de trocas dele (`cardapio/teto-do-atendente.ts`). */
+  | 'troca_teto'
   | 'nota_em_andamento'
   | 'sefaz_recusou'
   | 'sefaz_sem_resposta'

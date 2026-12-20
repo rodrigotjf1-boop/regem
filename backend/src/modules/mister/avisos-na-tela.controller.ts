@@ -23,14 +23,14 @@ export class AvisosNaTelaController {
   @UseGuards(JwtAuthGuard, ModuloGuard)
   @RequireModulo('mister')
   abertos(@CurrentUser() user: AuthUser, @UnidadeAtual() unidadeId: string | null) {
-    return this.avisos.daLoja(user.tenantId, unidadeId ?? null, user.colaboradorId);
+    return this.avisos.daLoja(user.tenantId, unidadeId ?? null, user.colaboradorId, user.categoria);
   }
 
   @Post(':id/ciente')
   @UseGuards(JwtAuthGuard, ModuloGuard)
   @RequireModulo('mister')
   ciente(@CurrentUser() user: AuthUser, @UnidadeAtual() unidadeId: string | null, @Param('id') id: string) {
-    return this.avisos.ciente(user.tenantId, unidadeId ?? null, user.colaboradorId, id);
+    return this.avisos.ciente(user.tenantId, unidadeId ?? null, user.colaboradorId, id, user.categoria);
   }
 
   @Get('loja')
