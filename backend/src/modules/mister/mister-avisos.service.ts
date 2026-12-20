@@ -121,6 +121,7 @@ import { FalhaDoEnvioDoMister, MisterNumeroService } from './mister-numero.servi
 import { MisterPropostasService } from './mister-propostas.service';
 import { ehAvisoObrigatorio, SoNaTela } from './mister-travas';
 import { MisterTravasService } from './mister-travas.service';
+import { ESPERA_O_RESUMO, temResumoLigado } from './mister-resolvidos';
 import { pessoaVale } from './mister-vinculo.service';
 import { PontoService } from '../ponto/ponto.service';
 import { marcoDoConsignado, semanaDoDet, situacaoDoConsignado, situacaoDoDet } from './mister-lembretes-do-trabalho';
@@ -231,8 +232,11 @@ export interface Entrega {
   colaboradorId?: string;
   /** O caso aberto no Atendimento (para fechar junto). */
   casoId?: string;
-  /** Saiu pelo modelo aprovado da Meta (fora da janela de 24 h): o texto inteiro vai quando a pessoa toca no botão. */
-  via?: 'modelo';
+  /**
+   * `modelo`: saiu pelo modelo aprovado da Meta (fora da janela de 24 h): o texto inteiro vai quando a pessoa toca no botão.
+   * `resumo`: o "Resolvido" que esperou e saiu no resumo da pessoa (AG2, passo 2 — `mister-resolvidos.ts`).
+   */
+  via?: 'modelo' | 'resumo';
   /** Só na tela, no aviso obrigatório de quem pausou o WhatsApp: quem pode ver (sem isto, todos os logados na loja). */
   so?: SoNaTela;
   /** Versão 4, M4c: o texto saiu escrito pelo Mister (a IA na chave da empresa). */
@@ -2177,7 +2181,11 @@ export class MisterAvisosService implements OnModuleInit {
     }
   }
 
-  /** O desfecho para quem recebeu pelo WhatsApp (de novo dentro da janela; fora dela, fica anotado). */
+  /**
+   * O desfecho para quem recebeu pelo WhatsApp (de novo dentro da janela; fora dela, fica anotado). Com um resumo ligado na
+   * empresa, o "Resolvido" não é mensagem: espera o próximo resumo da pessoa (AG2, passo 2; D-AG-41). Na hora, só o do aviso
+   * obrigatório — e o de quem não tem resumo nenhum ligado, que de outro jeito não saberia.
+   */
   private async desfecho(a: AvisoAberto, agora: Date): Promise<number> {
     // Quem recebeu pelo WhatsApp (o final do telefone → por qual destino recebeu).
     const entregues = (a.entregas ?? []).filter((e) => e.ok && e.final && (e.destino === 'presidente' || e.destino === 'gerente'));
@@ -2205,11 +2213,23 @@ export class MisterAvisosService implements OnModuleInit {
     const semJanela = await this.numero.semJanela(); // Q1: pelo Evolution, o desfecho vai sempre
     // PC11c (V130): o "Resolvido" do marketing segue o ajuste do gerente de AGORA, como a entrega.
     const gerenteVeOMarketing = ehAvisoDoMarketing(a.tipo) ? (await lerAjustesDoMarketing(this.db, a.tenantId).catch(() => AJUSTES_DO_MARKETING_PADRAO)).gerente : true;
+    // A leitura que falha não cala ninguém: sai a mensagem, como antes.
+    const esperaOResumo =
+      !ehAvisoObrigatorio(a.tipo) &&
+      (await temResumoLigado(this.db, a.tenantId).catch((e: any) => {
+        this.logger.warn(`aviso ${a.id}: não li se há resumo ligado; o "Resolvido" sai agora — ${e?.message ?? e}`);
+        return false;
+      }));
     for (const l of ligados) {
       const final = String(l.telefone).slice(-4);
       if (!receberam.has(final)) continue;
       if (porPessoa.size && !porPessoa.has(String(l.colaboradorId))) continue;
       if (!recebeOAvisoDoMarketing(a.tipo, String(l.nivel ?? ''), gerenteVeOMarketing)) continue;
+      // Antes da janela de 24 h: no resumo ele cabe também fora dela (o resumo tem o convite pelo modelo).
+      if (esperaOResumo) {
+        feitas.push({ destino: receberam.get(final)!, fase: 'resolveu', em, ok: false, final, colaboradorId: String(l.colaboradorId), motivo: ESPERA_O_RESUMO });
+        continue;
+      }
       if (!semJanela && !dentroDaJanelaDoWhatsapp(l.ultimaEntrada ? new Date(l.ultimaEntrada) : null, agora.getTime())) {
         feitas.push({ destino: receberam.get(final)!, fase: 'resolveu', em, ok: false, final, motivo: 'fora_da_janela_de_24h' });
         continue;

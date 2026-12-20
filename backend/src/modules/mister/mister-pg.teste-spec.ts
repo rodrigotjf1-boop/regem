@@ -42,6 +42,7 @@ import { MisterAvisosConfigService } from './mister-avisos-config.service';
 import { MisterAvisosService } from './mister-avisos.service';
 import type { MarketingParaOsAvisos } from './mister-avisos-marketing';
 import { lerAjustesDoMarketing } from './mister-marketing.leitura';
+import { marcarContados, resolvidosDaPessoa } from './mister-resolvidos';
 import { TEXTOS_DO_FERIADO, TEXTOS_DO_PEDIDO_ATRASADO, botoesDaSenhaDaSecullum, situacaoDaSenhaDaSecullum } from './mister-avisos.regras';
 import { DiasEspeciaisService } from '../cardapio/dias-especiais.service';
 import { AvisosNaTelaService } from './avisos-na-tela.service';
@@ -8666,6 +8667,104 @@ export function testesDoMisterComPostgres(): void {
       );
       expect(await relatorios.volta(agora, [A])).toMatchObject({ devidos: 0 });
       expect(await linhasDe()).toEqual([expect.objectContaining({ situacao: 'nao_enviado', motivo: 'interrompido' })]);
+    });
+
+    it('AG2, passo 2 (D-AG-41): com um resumo ligado, o "Resolvido" espera o próximo resumo de cada pessoa; o obrigatório sai na hora', async () => {
+      const relatoriosConfig = new MisterRelatoriosConfigService(db, auditoria);
+      const trilha = { modelo: 'claude-haiku-5-5', chamadas: 1, tokensEntrada: 10, tokensSaida: 5, ferramentas: [] };
+      const agenteDeTeste = { responder: async () => ({ texto: '*Resumo do dia*\n12 pedidos', motivo: null, trilha, resultados: [] }) } as any;
+      const relatorios = new MisterRelatoriosService(db, relatoriosConfig, agenteDeTeste, ferramentas, numero, entrada);
+      relatorios.onModuleInit();
+      const telAna = telefone();
+      const telCarlos = telefone();
+      await ligar('ana', telAna);
+      await ligar('carlos', telCarlos, A, 'gerente');
+      await janelaAberta('ana');
+      await janelaAberta('carlos');
+      const agora = new Date();
+      await relatoriosConfig.salvar(usuario('ana'), { relatorios: [{ tipo: 'resumo_dia', ligado: true, hora: horaNoFuso(new Date(agora.getTime() - 10 * 60_000)) }] });
+      await avisosConfig.salvar(usuario('ana'), {
+        regras: [
+          { tipo: 'impressora', ligado: true, destinos: ['presidente', 'gerente'], escalaMin: null, escalaPara: [] },
+          { tipo: 'servidor_sem_sinal', ligado: true, destinos: ['presidente'], escalaMin: null, escalaPara: [] },
+        ],
+      });
+      avisos.incidentes = [incidente('impressora_parada', 'srv:1:impressora:9'), incidente('servidor_sem_sinal', 'srv:1', { esperando: 2 })];
+      expect(await avisos.volta([A])).toMatchObject({ abertos: 2 });
+      await q(`update mister_aviso set aberto_em = now() - interval '6 minutes 10 seconds' where tenant_id = $1`, [A]);
+      // O Carlos saiu da janela de 24 h no meio: antes, o "Resolvido" dele se perdia; agora espera o resumo como o da Ana.
+      await q(`update mister_vinculo set ultima_entrada_em = now() - interval '25 hours' where colaborador_id = $1`, [pessoa.carlos]);
+
+      // Resolveu: só o obrigatório vira mensagem.
+      numero.pedidos.length = 0;
+      avisos.incidentes = [];
+      expect(await avisos.volta([A])).toMatchObject({ resolvidos: 2 });
+      expect(numero.enviadas).toEqual([{ para: telAna, texto: expect.stringMatching(/^✅ Resolvido: .*servidor sem sinal.*\. Durou 6 min\.$/), botoes: [] }]);
+      const passosDaImpressora = async () =>
+        (await avisosDe())
+          .find((a) => a.tipo === 'impressora')!
+          .entregas.filter((e: any) => e.fase === 'resolveu')
+          .map((e: any) => [e.colaboradorId === pessoa.ana ? 'ana' : 'carlos', e.ok, e.via ?? e.motivo, e.final])
+          .sort((a: any[], b: any[]) => a.join().localeCompare(b.join()));
+      const esperando = [
+        ['ana', false, 'vai_no_resumo', telAna.slice(-4)],
+        ['carlos', false, 'vai_no_resumo', telCarlos.slice(-4)],
+      ];
+      expect(await passosDaImpressora()).toEqual(esperando);
+
+      // O resumo que NÃO saiu não conta nada: os dois seguem esperando (o Carlos só recebeu o convite).
+      const bloco = '\n\n✅ *Resolvido desde o último resumo*\n• Loja Centro · impressora Cozinha parada (durou 6 min)';
+      numero.responder = (p) => (p.corpo?.to === telAna ? { status: 400, corpo: { error: { code: 100, message: 'recusada' } } } : undefined);
+      try {
+        expect(await relatorios.volta(agora, [A])).toMatchObject({ feitos: 2, enviados: 0, naoEnviados: 1, convites: 1 });
+      } finally {
+        numero.responder = () => undefined;
+      }
+      expect(await passosDaImpressora()).toEqual(esperando);
+
+      // O da Ana sai, com a linha — e só o dela conta.
+      await q(`delete from mister_relatorio where tenant_id = $1 and colaborador_id = $2`, [A, pessoa.ana]);
+      numero.pedidos.length = 0;
+      expect(await relatorios.volta(agora, [A])).toMatchObject({ feitos: 1, enviados: 1 });
+      expect(numero.enviadas).toEqual([{ para: telAna, texto: `*Resumo do dia*\n12 pedidos${bloco}`, botoes: [] }]);
+      expect(await passosDaImpressora()).toEqual([esperando[0], ['ana', true, 'resumo', telAna.slice(-4)], esperando[1]]);
+
+      // O Carlos toca no convite: o resumo dele leva a mesma linha.
+      const [convite] = await q(`select id::text as id from mister_relatorio where tenant_id = $1 and colaborador_id = $2`, [A, pessoa.carlos]);
+      numero.pedidos.length = 0;
+      expect(await mandar(telCarlos, 'Ver resumo', { codigoDoModelo: `mister:resumo:${convite.id}` })).toBe('tocou_modelo');
+      expect(numero.enviadas).toEqual([{ para: telCarlos, texto: `*Resumo do dia*\n12 pedidos${bloco}`, botoes: [] }]);
+      const contados = [esperando[0], ['ana', true, 'resumo', telAna.slice(-4)], esperando[1], ['carlos', true, 'resumo', telCarlos.slice(-4)]];
+      expect(await passosDaImpressora()).toEqual(contados);
+
+      // O próximo resumo não repete, e marcar de novo não soma passo nenhum.
+      await q(`delete from mister_relatorio where tenant_id = $1`, [A]);
+      numero.pedidos.length = 0;
+      expect(await relatorios.volta(agora, [A])).toMatchObject({ feitos: 2, enviados: 2 });
+      expect(numero.enviadas.map((m) => m.texto)).toEqual(['*Resumo do dia*\n12 pedidos', '*Resumo do dia*\n12 pedidos']);
+      const [daImpressora] = (await avisosDe()).filter((a) => a.tipo === 'impressora');
+      expect(await marcarContados(db, { tenantId: A, colaboradorId: pessoa.ana }, [daImpressora.id])).toBe(0);
+      expect(await passosDaImpressora()).toEqual(contados);
+
+      // A régua é a de agora (V130): a loja que a pessoa deixou de ver, outra empresa e o que passou de 8 dias ficam de fora.
+      await q(`update mister_aviso set entregas = (select jsonb_agg(e) from jsonb_array_elements(entregas) e where not (e ? 'via')) where id = $1`, [daImpressora.id]);
+      const quem = { tenantId: A, colaboradorId: pessoa.carlos, nivel: 'gerente', lojas: [{ id: lojaDeA }] };
+      expect(await resolvidosDaPessoa(db, quem)).toEqual([{ id: daImpressora.id, tipo: 'impressora', titulo: 'Loja Centro · impressora Cozinha parada', minutos: 6 }]);
+      expect(await resolvidosDaPessoa(db, { ...quem, lojas: [{ id: randomUUID() }] })).toEqual([]);
+      expect(await resolvidosDaPessoa(db, { ...quem, lojas: [] })).toEqual([]);
+      expect(await resolvidosDaPessoa(db, { ...quem, tenantId: B })).toEqual([]);
+      await q(`update mister_aviso set resolvido_em = now() - interval '9 days', aberto_em = now() - interval '10 days' where id = $1`, [daImpressora.id]);
+      expect(await resolvidosDaPessoa(db, quem)).toEqual([]);
+
+      // Sem resumo nenhum ligado, o "Resolvido" sai na hora, como antes (senão ninguém saberia).
+      await relatoriosConfig.salvar(usuario('ana'), { relatorios: [{ tipo: 'resumo_dia', ligado: false, hora: '22:00' }] });
+      avisos.incidentes = [incidente('impressora_parada', 'srv:1:impressora:9')];
+      expect(await avisos.volta([A])).toMatchObject({ abertos: 1 });
+      numero.pedidos.length = 0;
+      avisos.incidentes = [];
+      expect(await avisos.volta([A])).toMatchObject({ resolvidos: 1 });
+      expect(numero.enviadas.map((m) => m.para).sort()).toEqual([telAna, telCarlos].sort());
+      expect(numero.enviadas.every((m) => m.texto === '✅ Resolvido: Loja Centro · impressora Cozinha parada. Durou 1 min.')).toBe(true);
     });
 
     // F4c das vagas: o resumo das fichas novas. A leitura das fichas (o banco das vagas, a permissão, as lojas) é testada na

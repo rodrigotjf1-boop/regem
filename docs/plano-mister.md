@@ -3634,3 +3634,23 @@ código cumpre e a IA não muda. Cada uma responde "pode?"; nenhuma responde "in
 - **Testes:** `mister-encaminhada.spec.ts` (a marca que não se fecha, o lote lido linha a linha), `mister-travas.spec.ts` (a conta, a lista, os textos, o "sem o banco, sai") e, em `mister-pg.teste-spec.ts`, cem avisos
   de uma vez com um obrigatório no meio, 30 pedidos ao mesmo tempo, o dia espalhado, o modelo, o PARAR AVISOS nos dois lados (a
   nuvem e o servidor da loja), a IA fora do ar e o diário que só acrescenta.
+
+### AG2, passo 2 — o "Resolvido" vira uma linha no resumo (20/12/2026; sem migration, sem tela e sem IA)
+
+D-AG-41 do plano dos agentes: "✅ Resolvido" não pede nada de ninguém, então não é mensagem. Só o aviso obrigatório avisa na hora.
+
+- **Com o resumo do dia ou o da semana ligado na empresa:** o aviso que fecha não manda mensagem. A trilha dele ganha, por pessoa
+  que o recebeu, o passo "fica para o próximo resumo da pessoa" (`motivo: vai_no_resumo`). Não gasta o teto da conversa e vale
+  também para quem está fora das 24 horas da Meta — antes, o "Resolvido" dessa pessoa se perdia.
+- **O próximo resumo da pessoa, o que sair primeiro,** leva no fim o bloco "✅ Resolvido desde o último resumo": até cinco linhas com
+  quanto durou, "e mais N", e o mesmo aviso que voltou numa linha só ("3 vezes, 1 h 17 min ao todo"). O texto é do Regem, do
+  registro; a IA não o escreve. Vale na rotina e no toque em "Ver resumo", e vem antes da linha "Amanhã".
+- **Só conta depois de sair.** O resumo recusado pelo WhatsApp, ou que ficou só no convite, deixa tudo esperando o seguinte. Depois de
+  enviado, a trilha ganha "numa linha do resumo", uma vez por pessoa.
+- **A régua é a de agora:** só as lojas que a pessoa ainda vê, o marketing do Liame só a quem ainda o recebe, sem valores em reais para
+  quem não os vê, e só o que fechou nos últimos 8 dias.
+- **Continua saindo na hora:** o aviso obrigatório (`servidor_sem_sinal`, `telefone_ligado`, `acesso_encerrado`, `certificado`,
+  `chave_ia`) e, **na empresa sem nenhum dos dois resumos ligados**, todos — os resumos nascem desligados, e sem eles a notícia se
+  perderia calada.
+- **Onde está:** `mister-resolvidos.ts` (a lista, o bloco e a marca), `desfecho` em `mister-avisos.service.ts` e `comResolvidos` em
+  `mister-relatorios.service.ts`. Testes: `mister-resolvidos.spec.ts` e a cena "AG2, passo 2" de `mister-pg.teste-spec.ts`.

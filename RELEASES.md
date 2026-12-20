@@ -22,6 +22,10 @@
 > inclusive — a loja que só atualiza pelo ícone não tem nada disto. O que entrou DEPOIS do `.exe` 1.30.21 vem marcado
 > "**depois do `.exe` 1.30.21**" e NÃO está nele; o marcado "depois do `.exe` 1.30.20" (ou 1.30.19) está no 1.30.21.
 
+- **Mister: o "Resolvido" no resumo (20/12; sem migration) — depois do `.exe` 1.30.21; vale na nuvem com o deploy do merge.** Com
+  o resumo do dia ou o da semana ligado, o aviso que se resolve não vira mensagem: entra numa linha do próximo resumo da
+  pessoa. O obrigatório continua na hora, e a empresa sem resumo ligado segue como estava. O Mister é da nuvem: na loja nada
+  muda, e o código vai no próximo `.zip` por ser do servidor. Sem `.exe`.
 - **Mister: as travas da conversa (19/12; mig 592, só nuvem) — depois do `.exe` 1.30.21; vale na nuvem com o deploy do merge e
   pede `.zip` (a tela de avisos no servidor da loja) e `.exe` (a tabela nova classificada no `sync-daemon`).** O Mister para
   depois de 12 mensagens por hora ou 40 em 24 horas para a mesma pessoa, diz isso uma vez e avisa o suporte da DMS. O aviso

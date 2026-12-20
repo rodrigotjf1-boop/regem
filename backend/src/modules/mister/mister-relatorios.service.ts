@@ -18,6 +18,7 @@ import { MisterFerramentasService } from './mister-ferramentas.service';
 import { MODELO_DO_RESUMO, parametrosDoResumo } from './mister-modelos';
 import { FalhaDoEnvioDoMister, MisterNumeroService } from './mister-numero.service';
 import { MisterTravasService } from './mister-travas.service';
+import { blocoDosResolvidos, marcarContados, resolvidosDaPessoa } from './mister-resolvidos';
 import { MisterRelatoriosConfigService } from './mister-relatorios-config.service';
 import { MisterResumoArquivoService } from './mister-resumo-arquivo.service';
 import type { TipoDoResumo } from './grafico/plano-do-resumo';
@@ -79,6 +80,8 @@ import { pessoaVale } from './mister-vinculo.service';
 //    marcado até hoje nesse horário). Sem ficha, não sai nada nem fica linha — "só nos dias em que chegou ficha". O texto
 //    leva o primeiro nome e a inicial, a função, a escala e a distância: telefone e endereço ficam no Regem. Fora das 24
 //    horas, o mesmo convite dos resumos; no toque, a lista é lida de novo para a mesma janela.
+//  • O QUE SE RESOLVEU (AG2, passo 2): o resumo do dia e o da semana levam, no fim, os avisos que fecharam desde o último —
+//    texto do Regem, do registro, sem a IA. Só conta como lido depois de o resumo sair (`mister-resolvidos.ts`).
 //  • BOLETIM DO RAMO (fase N2 das Notícias do ramo): sem a IA, da cópia do Pulso. Vai ao presidente e ao gerente com a
 //    permissão, só nos dias com destaque ou novidade. Fora das 24 horas o padrão é não gastar: a linha fica "não enviado /
 //    fora das 24 horas" e a pessoa lê na tela. O convite pago só sai se a empresa escolheu (`convidarFora`, mig 496).
@@ -330,8 +333,9 @@ export class MisterRelatoriosService implements OnModuleInit {
       const saida = filtrarSaida(fim.texto, origemDaResposta(fim.resultados, { falas: [], contexto: fim.contexto }));
       // Rodada 7, MIS-E-10 (ERR-656): quem não vê valores não recebe R$ no relatório.
       if (!escopo.verValores || escopo.pinPendente) saida.texto = semValoresNoTexto(saida.texto);
-      const textoFinal = tipo === 'resumo_dia' && regra.linhaAmanha ? await this.comLinhaDeAmanha(escopo, devido.referencia, saida.texto) : saida.texto;
-      const trilha: Record<string, unknown> = { ...fim.trilha, conferencia: saida.notas };
+      const resolvidos = await this.comResolvidos(escopo, tipo, saida.texto);
+      const textoFinal = tipo === 'resumo_dia' && regra.linhaAmanha ? await this.comLinhaDeAmanha(escopo, devido.referencia, resolvidos.texto) : resolvidos.texto;
+      const trilha: Record<string, unknown> = { ...fim.trilha, conferencia: saida.notas, ...(resolvidos.ids.length ? { resolvidos: resolvidos.ids.length } : {}) };
       try {
         // Versão 5, M5e: o texto e o que vai junto ("Como mandar o resumo"); sem o serviço, só o texto, como antes.
         // As ideias da semana (C8) vão só por escrito: não têm PDF nem gráficos.
@@ -347,6 +351,7 @@ export class MisterRelatoriosService implements OnModuleInit {
       } catch (e: any) {
         return await naoSaiu(e instanceof FalhaDoEnvioDoMister ? `envio: ${e.motivo}` : 'envio', { texto: textoFinal, trilha });
       }
+      await this.contouOsResolvidos(escopo, resolvidos.ids);
       await this.concluir(vez.id, 'enviado', null, { texto: textoFinal, trilha });
       return true;
     } catch (e: any) {
@@ -506,8 +511,9 @@ export class MisterRelatoriosService implements OnModuleInit {
       // A linha "Amanhã" só vale se o resumo sai antes do dia seguinte ter passado.
       const regraAgora = regraDoRelatorioQueVale(tipo, (await this.config.salvas(vez.tenantId)).get(tipo));
       const aindaVale = tipo === 'resumo_dia' && regraAgora.linhaAmanha && hojeISO() <= somarDias(devido.referencia, 1);
-      const textoFinal = aindaVale ? await this.comLinhaDeAmanha(escopo, devido.referencia, saida.texto) : saida.texto;
-      const trilha: Record<string, unknown> = { ...(vez.trilha ?? {}), ...fim.trilha, conferencia: saida.notas };
+      const resolvidos = await this.comResolvidos(escopo, tipo, saida.texto);
+      const textoFinal = aindaVale ? await this.comLinhaDeAmanha(escopo, devido.referencia, resolvidos.texto) : resolvidos.texto;
+      const trilha: Record<string, unknown> = { ...(vez.trilha ?? {}), ...fim.trilha, conferencia: saida.notas, ...(resolvidos.ids.length ? { resolvidos: resolvidos.ids.length } : {}) };
       // Versão 5, M5e: o texto e o que vai junto, como na rotina.
       let saiu: boolean;
       if (this.arquivo && temArquivoDoResumo(tipo)) {
@@ -518,6 +524,7 @@ export class MisterRelatoriosService implements OnModuleInit {
             () => false,
           );
       } else saiu = await this.dizer(quem.telefone, textoFinal);
+      if (saiu) await this.contouOsResolvidos(escopo, resolvidos.ids);
       await this.db.execute(sql`
         update mister_relatorio
            set situacao = ${saiu ? 'enviado' : 'nao_enviado'}, motivo = ${saiu ? null : 'envio'}, texto = ${textoFinal},
@@ -653,6 +660,31 @@ export class MisterRelatoriosService implements OnModuleInit {
       this.logger.warn(`a linha "Amanhã" do resumo não foi lida — ${e?.message ?? e}`);
       return texto;
     }
+  }
+
+  /**
+   * AG2, passo 2 (D-AG-41): o texto do resumo com o que se resolveu desde o último, e os avisos que entraram nele. Só o resumo do
+   * dia e o da semana. Quem não vê valores não os vê aqui também. A leitura que falha não segura o resumo: o bloco fica para o
+   * próximo (nada foi marcado).
+   */
+  private async comResolvidos(escopo: EscopoDoMister, tipo: TipoDeRelatorio, texto: string): Promise<{ texto: string; ids: string[] }> {
+    if (tipo !== 'resumo_dia' && tipo !== 'resumo_semana') return { texto, ids: [] };
+    try {
+      const itens = await resolvidosDaPessoa(this.db, escopo);
+      const bloco = blocoDosResolvidos(itens);
+      if (!bloco) return { texto, ids: [] };
+      const visto = !escopo.verValores || escopo.pinPendente ? semValoresNoTexto(bloco) : bloco;
+      return { texto: `${texto}\n\n${visto}`, ids: itens.map((i) => i.id) };
+    } catch (e: any) {
+      this.logger.warn(`o que se resolveu não entrou no resumo — ${e?.message ?? e}`);
+      return { texto, ids: [] };
+    }
+  }
+
+  /** O resumo saiu: estes avisos não voltam no próximo. A falha aqui só repete a linha uma vez — nunca desfaz o envio. */
+  private async contouOsResolvidos(escopo: EscopoDoMister, ids: string[]): Promise<void> {
+    if (!ids.length) return;
+    await marcarContados(this.db, escopo, ids).catch((e: any) => this.logger.warn(`os avisos contados no resumo não foram marcados — ${e?.message ?? e}`));
   }
 
   /** Os botões do aviso: "Deixa assim" só responde; "Conferir o estoque" pergunta ao agente uma vez, com as consultas de sempre. */
