@@ -144,6 +144,11 @@
   nova existe nos dois lados e só a nuvem grava nela: entra no `SO_NUVEM` do `backend/edge/sync-daemon.mjs` (V21) — a
   loja com o daemon antigo não é afetada, porque do lado dela a tabela fica vazia.
 
+- **A cópia do pacote comum do Padrão DMS vai da 0.12.1 para a 0.13.0 (19/12; sem migration) — depois do `.exe` 1.30.21;
+  vale na nuvem com o deploy do merge; na loja, com o próximo `.zip`.** Só acrescenta as peças dos agentes (quem pediu e o
+  rastro nas chamadas entre produtos, o texto de terceiro marcado e a proposta com catálogo fechado), que nada usa ainda. O
+  `docs/dms-manifesto.json` muda só o `x-dms-pacote`.
+
 - **A cópia do pacote comum do Padrão DMS vai da 0.11.0 para a 0.12.1 (18/12; sem migration) — depois do `.exe` 1.30.21;
   vale na nuvem com o deploy do merge; na loja, com o próximo `.zip`.** A limpeza das mensagens de erro que vão ao hub passa
   a esconder também o CNPJ com letras (o CNPJ alfanumérico, a partir de 07/2026), com e sem pontuação. O kit de
