@@ -298,7 +298,9 @@ descrever('códigos e PIN: o teto vale com pedidos em paralelo (Postgres real)',
     const c = await contaDeSenha('senha-certa-3');
     const user = { colaboradorId: c.id, tenantId: c.t, categoria: 'presidente' } as any;
     for (let i = 0; i < 5; i++) {
-      await expect(auth.trocarPropriaSenha(user, { senhaAtual: `errada-${i}`, novaSenha: 'senha-nova-123' })).rejects.toThrow('Senha atual incorreta.');
+      const e: any = await auth.trocarPropriaSenha(user, { senhaAtual: `errada-${i}`, novaSenha: 'senha-nova-123' }).catch((x) => x);
+      expect(e.message).toBe('Senha atual incorreta.');
+      expect(e.getStatus()).toBe(403); // nunca 401: a tela trata 401 como sessão vencida (ERR-1836)
     }
     const travada: any = await auth.trocarPropriaSenha(user, { senhaAtual: 'senha-certa-3', novaSenha: 'senha-nova-123' }).catch((e) => e);
     expect(travada).toBeInstanceOf(HttpException);

@@ -58,6 +58,14 @@ import { RegisterDto } from './dto/register.dto';
 import { LoginDto } from './dto/login.dto';
 import { PinLoginDto } from './dto/pin-login.dto';
 import { PIN_IGUAL_AO_DE_OUTRA, quemTemOPin } from './pin-da-empresa';
+import {
+  aceitaSenhaFacil,
+  CODIGO_SENHA_JA_CRIADA,
+  conferirSenhaPropria,
+  ehProvisoria,
+  recusaDaProvisoria,
+  senhaFacil,
+} from '../common/senha-provisoria';
 import { AuthUser } from './auth-user';
 import { PERFIS_PADRAO, perfilPadrao, podeAcessar, type Permissoes } from './permissoes';
 
@@ -374,7 +382,9 @@ export class AuthService {
         tenantId: colaborador.tenantId,
         funcaoId: colaborador.funcaoId,
         unidadeId: colaborador.unidadeId,
+        usuario: colaborador.usuario,
         senhaHash: colaborador.senhaHash,
+        senhaProvisoriaHash: colaborador.senhaProvisoriaHash,
         status: colaborador.status,
         podeNuvem: colaborador.podeNuvem,
         funcaoCategoria: funcao.categoria,
@@ -465,6 +475,17 @@ export class AuthService {
       );
     }
 
+    // A senha provisória (mig 593) não abre sessão: a pessoa cria a sua nesta mesma chamada. Depois das recusas acima, para
+    // quem não pode entrar por aqui não criar senha.
+    if (ehProvisoria(row)) {
+      await this.criarSenhaNoPrimeiroAcesso({ ...row, senhaHash: row.senhaHash }, nivel, dto);
+    } else if (dto.novaSenha !== undefined) {
+      throw new ConflictException({
+        code: CODIGO_SENHA_JA_CRIADA,
+        message: 'Esta senha já não é provisória. Entre com ela; para trocar, use "Trocar minha senha" no menu da conta.',
+      });
+    }
+
     const esc = await this.escopo(row.funcaoId);
     await this.auditoria.registrar({
       tenantId: row.tenantId,
@@ -488,6 +509,49 @@ export class AuthService {
       permissoes,
       nome: row.nome,
       funcaoNome: row.funcaoNome,
+    });
+  }
+
+  /**
+   * O primeiro acesso com a senha provisória (mig 593, `common/senha-provisoria.ts`): sem a senha nova, 403 com o código que a
+   * tela de entrada usa para pedi-la; com ela, grava e o login segue. A provisória já foi conferida por quem chama.
+   */
+  private async criarSenhaNoPrimeiroAcesso(
+    row: { id: string; tenantId: string; usuario: string | null; senhaHash: string; podeNuvem: boolean | null },
+    nivel: string,
+    dto: LoginDto,
+  ) {
+    // A senha que todo mundo sabe só abre a porta de quem é de execução, no servidor da loja — também se a pessoa foi
+    // promovida ou liberada para a internet depois de recebê-la.
+    const alvo = { nivel, podeNuvem: row.podeNuvem || !ehServidorLocal() };
+    if (!aceitaSenhaFacil(alvo) && senhaFacil(dto.senha, row.usuario)) {
+      throw new ForbiddenException('Esta senha provisória não vale para o seu acesso. Peça ao presidente ou ao gerente um código novo.');
+    }
+    const nova = String(dto.novaSenha ?? '').trim();
+    if (!nova) throw recusaDaProvisoria();
+    conferirSenhaPropria(nova, row.usuario);
+    if (nova === String(dto.senha ?? '').trim()) {
+      throw new BadRequestException('Crie uma senha diferente da provisória.');
+    }
+    // Só grava por cima da provisória que foi conferida: dois envios juntos, ou o gestor definindo outra neste instante, não
+    // se sobrescrevem.
+    const gravadas = await this.db
+      .update(colaborador)
+      .set({ senhaHash: await bcrypt.hash(nova, 12), senhaProvisoriaHash: null, updatedAt: new Date() })
+      .where(and(eq(colaborador.id, row.id), eq(colaborador.senhaHash, row.senhaHash), eq(colaborador.senhaProvisoriaHash, row.senhaHash)))
+      .returning({ id: colaborador.id });
+    if (!gravadas.length) {
+      throw new ConflictException({ code: CODIGO_SENHA_JA_CRIADA, message: 'A sua senha acabou de ser trocada. Entre com a senha nova.' });
+    }
+    await this.auditoria.registrar({
+      tenantId: row.tenantId,
+      atorId: row.id,
+      atorPerfil: nivel,
+      tipo: 'auth',
+      acao: 'senha_criada_no_primeiro_acesso',
+      entidadeTipo: 'colaborador',
+      entidadeId: row.id,
+      origem: 'web',
     });
   }
 
@@ -748,27 +812,30 @@ export class AuthService {
     user: AuthUser,
     dto: { senhaAtual: string; novaSenha: string },
   ) {
-    const nova = (dto.novaSenha ?? '').trim();
-    if (nova.length < 6)
-      throw new UnauthorizedException('A nova senha deve ter ao menos 6 caracteres.');
+    // As recusas daqui nunca são 401: a pessoa está logada, e a tela trata 401 como sessão vencida — errar a senha atual
+    // jogava para a tela de entrada, dizendo "Sua sessão expirou" (ERR-1836).
+    const nova = String(dto.novaSenha ?? '').trim();
+    if (nova.length < 6) throw new BadRequestException('A nova senha deve ter ao menos 6 caracteres.');
     const [row] = await this.db
-      .select({ senhaHash: colaborador.senhaHash })
+      .select({ senhaHash: colaborador.senhaHash, usuario: colaborador.usuario })
       .from(colaborador)
       .where(eq(colaborador.id, user.colaboradorId));
-    if (!row?.senhaHash) throw new UnauthorizedException('Senha atual incorreta.');
+    if (!row?.senhaHash) throw new ForbiddenException('Senha atual incorreta.');
+    conferirSenhaPropria(nova, row.usuario);
     // A senha atual com a trava de quem está logado (AG0, A21; mig 578): 5 erradas em 15 minutos travam 15 minutos — a régua
     // das senhas conferidas dentro da sessão, a mesma da senha do gestor. Reservada antes de conferir (V98); travada, 423 com o
     // prazo e nada conferido.
     const vez = await reservarTentativa(this.db, 'confirmacao', user.colaboradorId, REGUA_DA_CONFIRMACAO);
     if (!vez.reservou) throw recusaDaConfirmacaoTravada(vez.travadaAte);
     if (!(await bcrypt.compare(dto.senhaAtual ?? '', row.senhaHash))) {
-      throw new UnauthorizedException('Senha atual incorreta.');
+      throw new ForbiddenException('Senha atual incorreta.');
     }
     await zerarTentativas(this.db, 'confirmacao', user.colaboradorId);
+    if (nova === String(dto.senhaAtual ?? '').trim()) throw new BadRequestException('A nova senha é igual à atual. Escolha outra.');
     const senhaHash = await bcrypt.hash(nova, 12);
     await this.db
       .update(colaborador)
-      .set({ senhaHash, updatedAt: new Date() })
+      .set({ senhaHash, senhaProvisoriaHash: null, updatedAt: new Date() })
       .where(eq(colaborador.id, user.colaboradorId));
     await this.auditoria.registrar({
       tenantId: user.tenantId,
