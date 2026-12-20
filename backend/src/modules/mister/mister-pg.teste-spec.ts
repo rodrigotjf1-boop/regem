@@ -6628,7 +6628,7 @@ export function testesDoMisterComPostgres(): void {
           const leitor = { tenantId: A, colaboradorId: pessoa.ana, nivel: 'presidente', presa: null as string | null, verValores: true };
           const textos = async (o: Partial<typeof leitor>) => (await tela.conversa({ ...leitor, ...o }, null)).mensagens.map((m) => m.texto);
           expect(await textos({})).toEqual(['como foi ontem?', 'Ontem foi um dia calmo.', 'Vendas: R$ 1.234,00 na semana.']);
-          expect(await textos({ nivel: 'gerente', presa: lojaDeA })).toEqual([]);
+          expect(await textos({ nivel: 'gerente' })).toEqual([]);
           expect(await textos({ presa: lojaDeA })).toEqual([]);
           expect(await textos({ tenantId: B })).toEqual([]);
           // Sem ver valores: o texto volta com o valor oculto, e o gráfico nem aparece nem abre.
