@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import { Logger } from '@nestjs/common';
 import { sql } from 'drizzle-orm';
 import { dataNoFuso, horaNoFuso, somarDias, FUSO_OPERACAO } from './data';
+import { aberturaDeAgora, aberturasDoDia, agoraEmSaoPaulo, type Abertura } from './horario-da-data';
 
 // A PAUSA DOS PEDIDOS POR CANAL (mig 392; pedido do dono de 10/11/2026, protótipo `mockups/regem-pausa.html`).
 //
@@ -251,13 +252,81 @@ export const TEMPOS_DA_99 = [10, 20, 30] as const;
 export const PAUSE_TIME_FIM_DO_DIA = 4;
 
 /**
- * Até quando pausar a 99: 10, 20 ou 30 min, ou até o fim do dia (23:59 no relógio da loja — a 99 só volta no próximo
- * horário de funcionamento). A 99 não aceita outro tempo, por isso a 99 tem a linha própria no diálogo (protótipo).
+ * O FIM DO DIA DA 99 = a hora em que a loja FECHA pelo horário da semana (ERR-1849, 20/12/2026). Antes era 23:59 no relógio:
+ * a loja que entrega das 19:00 às 00:30 pausou a 99 "até o fim do dia" por falta de luz às 19:33, o Regem reabriu às 23:59 —
+ * no meio do horário dela, com a luz ainda caindo e o iFood e o cardápio pausados até 01:30 — e o pedido da 99 das 00:03 foi
+ * cancelado. Pela doc 1949 da 99, o `pause_time` 4 volta sozinho "quando o próximo horário de funcionamento começa"; reabrir
+ * no meio do horário desfaz a pausa que a pessoa pediu.
+ *
+ * O horário é o da SEMANA (`cardapio_config.horarios`, a entrega), sem os dias especiais: é o horário que a 99 segue — no
+ * dia especial "fechada" o dia não tem abertura, mas a 99 abre no horário de sempre, e a pausa tem de cobri-lo. A abertura de
+ * AGORA (a de ontem que virou a meia-noite também); com a loja fechada agora, a próxima que começa hoje. Sem horário da
+ * semana cadastrado, ou sem abertura hoje: 23:59, como antes.
  */
-export function ateDa99(tempo: { minutos?: unknown; fimDoDia?: unknown } | null | undefined, agora: Date = new Date()):
-  { ok: true; ate: Date } | { ok: false; erro: string } {
+export function fimDoDiaDa99(agora: Date = new Date(), semana?: readonly any[] | null): Date {
+  const fecha = fechaDaAberturaDeAgora(agora, semana);
+  if (fecha) return fecha;
+  const dias = Array.isArray(semana) && semana.length ? semana : null;
+  if (dias && aberturaDeAgora(dias, [], agora) === null) {
+    // Fechada agora: o fim da próxima abertura que começa hoje (a pausa antes de abrir cobre o horário de hoje).
+    const { dia, hhmm } = agoraEmSaoPaulo(agora);
+    const hoje = aberturasDoDia(dias, [], dia);
+    const proxima = hoje === 'dia_inteiro' ? null : hoje.filter((a) => a.abre > hhmm).sort((a, b) => (a.abre < b.abre ? -1 : 1))[0];
+    if (proxima) return instanteNoFuso(viraAMeiaNoite(proxima) ? somarDias(dia, 1) : dia, proxima.fecha);
+  }
+  return instanteNoFuso(dataNoFuso(agora), '23:59');
+}
+
+const viraAMeiaNoite = (a: Abertura) => a.fecha <= a.abre;
+
+/**
+ * O horário de ENTREGA da semana da loja (`cardapio_config.horarios`: a linha da loja, senão a da empresa — a herança do
+ * aviso da pausa), para o fim do dia da 99 (ERR-1849). Vazio = sem horário cadastrado (vale 23:59). `to_jsonb` para um
+ * servidor de loja antigo não cair.
+ */
+export async function horarioDaSemanaDaLoja(
+  db: { execute: (q: any) => Promise<any> },
+  tenantId: string,
+  unidadeId: string | null | undefined,
+): Promise<any[]> {
+  const r: any = await db.execute(sql`
+    select to_jsonb(c) -> 'horarios' as horarios
+      from cardapio_config c
+     where c.tenant_id = ${tenantId}::uuid
+       and (${unidadeId ?? null}::uuid is not null and c.unidade_id = ${unidadeId ?? null}::uuid or c.unidade_id is null)
+     order by (c.unidade_id is null), c.id
+     limit 1`);
+  const h = (r.rows ?? r)[0]?.horarios;
+  return Array.isArray(h) ? h : [];
+}
+
+/**
+ * A hora em que a abertura de AGORA fecha, pelo horário da SEMANA (sem os dias especiais — `fimDoDiaDa99`); null com a loja
+ * fechada agora, aberta o dia inteiro ou sem horário cadastrado. A de hoje que vira a meia-noite fecha amanhã; a de ontem
+ * que virou (agora antes do fecha) fecha hoje.
+ */
+export function fechaDaAberturaDeAgora(agora: Date = new Date(), semana?: readonly any[] | null): Date | null {
+  const dias = Array.isArray(semana) && semana.length ? semana : null;
+  if (!dias) return null;
+  const atual = aberturaDeAgora(dias, [], agora);
+  if (!atual || atual === 'dia_inteiro') return null;
+  const { dia, hhmm } = agoraEmSaoPaulo(agora);
+  const fechaAmanha = viraAMeiaNoite(atual) && hhmm >= atual.abre;
+  return instanteNoFuso(fechaAmanha ? somarDias(dia, 1) : dia, atual.fecha);
+}
+
+/**
+ * Até quando pausar a 99: 10, 20 ou 30 min, ou até o fim do dia (a hora em que a loja fecha pelo horário da semana —
+ * `fimDoDiaDa99`; a 99 só volta no próximo horário de funcionamento). A 99 não aceita outro tempo, por isso a 99 tem a linha
+ * própria no diálogo (protótipo). `semana` = o horário de entrega da loja (sem ele, o fim do dia é 23:59).
+ */
+export function ateDa99(
+  tempo: { minutos?: unknown; fimDoDia?: unknown } | null | undefined,
+  agora: Date = new Date(),
+  semana?: readonly any[] | null,
+): { ok: true; ate: Date } | { ok: false; erro: string } {
   if (tempo?.fimDoDia === true) {
-    const ate = instanteNoFuso(dataNoFuso(agora), '23:59');
+    const ate = fimDoDiaDa99(agora, semana);
     if (ate.getTime() - agora.getTime() < 60_000) return { ok: false, erro: 'Já é o fim do dia: escolha 10, 20 ou 30 min para a 99.' };
     return { ok: true, ate };
   }
@@ -477,6 +546,9 @@ export const VINCULO_DA_99_MUDOU_NA_REABERTURA =
  * sistema, limite de chamadas, token). Loja fechada no app da 99 (56101) não muda pela API: só abrindo lá. Fora do horário
  * (58001) é recusa só ao PAUSAR — ao reabrir, a rotina trata como reaberta (`ERRNO_FORA_DO_HORARIO_DA_99`).
  */
+export const PAUSA_ESPERA_A_99_ABRIR =
+  'A 99 está fora do horário de funcionamento agora (código 58001): o Regem pausa a 99 assim que ela abrir.';
+
 export function recusaDa99(errno: number, errmsg?: string | null): { repetir: boolean; erro: string } {
   switch (errno) {
     case -1:
@@ -493,8 +565,11 @@ export function recusaDa99(errno: number, errmsg?: string | null): { repetir: bo
     case 90041:
     case 11053:
       return { repetir: false, erro: 'A 99 não achou esta loja — confira a integração em Delivery › Integrações.' };
+    // ERR-1849: fora do horário da 99 a pausa não entra AGORA, mas o pedido vale — a rotina tenta de novo a cada minuto
+    // enquanto a pausa vale, e ela entra quando a 99 abrir (a pausa do dia especial "fechada" sai 1 hora antes de abrir;
+    // antes, a recusa ficava de vez e a 99 abria no feriado). Ao reabrir, 58001 é desfecho (`ERRNO_FORA_DO_HORARIO_DA_99`).
     case ERRNO_FORA_DO_HORARIO_DA_99:
-      return { repetir: false, erro: 'A 99 não aceitou: a loja está fora do horário de funcionamento na 99 agora (código 58001).' };
+      return { repetir: true, erro: PAUSA_ESPERA_A_99_ABRIR };
     default:
       return { repetir: false, erro: `A 99 recusou (código ${errno})${errmsg ? `: ${String(errmsg).slice(0, 120)}` : ''}.` };
   }
@@ -558,7 +633,18 @@ export type PausaVigente = {
   pausadoPorNome: string | null;
   /** Só no iFood e na 99 (F5): a pausa no canal — pedida, pausada lá, ou o erro. */
   externo?: ExternoDaPausa;
+  /**
+   * Só na 99: a pausa é "até o fim do dia" (a modalidade gravada, mig 540; a linha antiga, pelo fim de 23:59:00). O fim
+   * agora é a hora em que a loja fecha (ERR-1849) — a tela e o KDS não reconhecem mais pela hora.
+   */
+  fimDoDia?: boolean;
 };
+
+/** A pausa da 99 da linha é "até o fim do dia"? A modalidade gravada; sem ela (a linha antiga), o fim de 23:59:00. */
+export function ehPausaDoFimDoDiaDa99(row: any): boolean {
+  const m = modalidadeDaLinha99(row);
+  return m ? m === 'fim_do_dia' : row?.ate != null && ehFimDoDiaDa99(new Date(row.ate));
+}
 
 const iso =(v: unknown): string | null => (v == null ? null : new Date(v as any).toISOString());
 
@@ -585,6 +671,7 @@ export function pausaDaLinha(row: any, agora: Date = new Date()): PausaVigente |
     pausadoEm: iso(row.pausadoEm ?? row.pausado_em),
     pausadoPorNome: row.pausadoPorNome ?? row.pausado_por_nome ?? null,
     ...(row.canal === 'ifood' || row.canal === 'food99' ? { externo: externoDaLinha(row) } : {}),
+    ...(row.canal === 'food99' ? { fimDoDia: ehPausaDoFimDoDiaDa99(row) } : {}),
   };
 }
 

@@ -14,6 +14,15 @@ import {
   calcularTributosAprox,
   fraseTributosAprox,
 } from './tributos-aproximados';
+import {
+  ATIVIDADES_SN,
+  CCLASSTRIB_ACEITOS,
+  IbsCbsDaNota,
+  cstDoCClassTrib,
+  deInteiro,
+  paraInteiro,
+  valorDoItem,
+} from './ibscbs-simples';
 
 const esc = (s: any) =>
   String(s ?? '')
@@ -60,6 +69,11 @@ export interface NfceItem {
   aliqPis?: number;
   cstCofins?: string;
   aliqCofins?: number;
+  /**
+   * Classificação tributária do IBS/CBS (`cClassTrib`, 6 dígitos) — a do produto ou a sugestão pela família
+   * (`ibscbs-simples.ts`). Só vai ao XML quando a nota leva o grupo (`NfceInput.ibscbsSimples`).
+   */
+  cClassTrib?: string;
 }
 
 /**
@@ -125,7 +139,7 @@ export interface NfceInput {
   cartao?: { tpIntegra?: 1 | 2; cnpjCredenciadora?: string | null; bandeira?: string | null; autorizacao?: string | null } | null;
   // Valores do PEDIDO (não do item). O builder rateia entre os itens; ver a nota
   // sobre as regras W14/W16 em `montarNfceXml`.
-  desconto?: number; // desconto bancado pela LOJA (o do marketplace não é desconto na nota)
+  desconto?: number; // o desconto que vai na NOTA (`valoresFiscaisDoPedido` decide o que entra)
   frete?: number; // taxa de entrega QUANDO é da loja (receita dela, compõe a operação)
   /**
    * Outras despesas acessórias (W15/I17a). É por aqui que a taxa de entrega entra quando a nota
@@ -168,6 +182,12 @@ export interface NfceInput {
    * valor informativo nunca bloqueia venda.
    */
   ibpt?: TabelaIbptDaNota | null;
+  /**
+   * IBS e CBS da loja do SIMPLES (CRT 1, sem o regime regular — NT 2026.005, tabela 2.3): a atividade (`cAtivSN`) e os
+   * percentuais da competência. Quem decide se a nota leva o grupo é `decidirIbsCbsSimples` (a data, o ambiente, o cadastro);
+   * aqui só se monta. `null`/ausente = a nota sai sem o grupo, como sempre saiu.
+   */
+  ibscbsSimples?: IbsCbsDaNota | null;
 }
 
 /**
@@ -288,7 +308,73 @@ function grupoTransp(vFrete: number, t?: NfceTransportador | null): string {
   );
 }
 
-function detItem(it: NfceItem, i: number, crt: number): string {
+/** O grupo do IBS/CBS do Simples de UM item, já calculado (valores em centavos). */
+type IbsCbsDoItem = {
+  cAtivSN: string;
+  cClassTrib: string;
+  pIBSSN: string;
+  pCBSSN: string;
+  vIBSSN: bigint;
+  vCBSSN: bigint;
+  /** `vItem` (VB01): vProd − vDesc + vFrete + vSeg + vOutro, com os valores IMPRESSOS da linha. */
+  vItem: bigint;
+};
+
+/**
+ * O IBS e a CBS do Simples de cada item e do total. A base de cada item é o valor que a linha IMPRIME (vProd − vDesc + vFrete +
+ * vSeg + vOutro, cada um com 2 casas — o mesmo texto do XML), e o total é a SOMA dos itens arredondados (W59h/i/j: o total
+ * diferente da soma é rejeição 1275–1284). `null` quando a nota não leva o grupo.
+ */
+function ibscbsDaNota(
+  inp: NfceInput,
+  crt: number,
+  linhas: { vProd: number; vDesc: number; vFrete: number; vOutro: number }[],
+): { porItem: IbsCbsDoItem[]; vIBSSN: bigint; vCBSSN: bigint; vNFTot: bigint } | null {
+  const g = inp.ibscbsSimples;
+  if (!g || crt !== 1) return null; // só a loja do Simples (CRT 1) — o MEI e o regime normal não levam este grupo
+  if (!(ATIVIDADES_SN as readonly string[]).includes(String(g.cAtivSN)))
+    throw new CadastroFiscalIncompativel(`Atividade do Simples (cAtivSN) invalida: ${g.cAtivSN}.`);
+  // Os percentuais vêm da foto da competência; conferidos aqui contra o formato do leiaute (TDec_0302_04RTC) — paraInteiro
+  // recusa mais de 4 casas.
+  paraInteiro(g.pIBSSN, 4);
+  paraInteiro(g.pCBSSN, 4);
+  const semClasse: string[] = [];
+  const porItem = inp.itens.map((it, i) => {
+    const c = String(it.cClassTrib ?? '');
+    if (!(CCLASSTRIB_ACEITOS as readonly string[]).includes(c)) semClasse.push(it.descricao);
+    const l = linhas[i];
+    const vItem =
+      paraInteiro(n2(l.vProd), 2) - paraInteiro(n2(l.vDesc), 2) + paraInteiro(n2(l.vFrete), 2) + paraInteiro(n2(l.vOutro), 2);
+    // O fator do `tpRBSN` 1 (receita da atividade inteira) é 1: a base é o próprio valor do item.
+    return {
+      cAtivSN: g.cAtivSN, cClassTrib: c, pIBSSN: g.pIBSSN, pCBSSN: g.pCBSSN,
+      vIBSSN: valorDoItem(vItem, g.pIBSSN), vCBSSN: valorDoItem(vItem, g.pCBSSN), vItem,
+    };
+  });
+  if (semClasse.length)
+    throw new CadastroFiscalIncompativel(
+      `Produto sem a classificacao do IBS/CBS (cClassTrib): ${semClasse.slice(0, 3).join(', ')}.`,
+    );
+  return {
+    porItem,
+    vIBSSN: porItem.reduce((s, x) => s + x.vIBSSN, 0n),
+    vCBSSN: porItem.reduce((s, x) => s + x.vCBSSN, 0n),
+    vNFTot: porItem.reduce((s, x) => s + x.vItem, 0n),
+  };
+}
+
+/** `<IBSCBS>` do item da loja do Simples (TTribNFe: CST, cClassTrib, gTribSN — sem o gIBSCBS do regime regular). */
+function grupoIbsCbsSimples(g: IbsCbsDoItem): string {
+  return (
+    `<IBSCBS><CST>${cstDoCClassTrib(g.cClassTrib)}</CST><cClassTrib>${g.cClassTrib}</cClassTrib>` +
+    `<gTribSN>` +
+    `<gIBSSN><pIBSSN>${g.pIBSSN}</pIBSSN><vIBSSN>${deInteiro(g.vIBSSN, 2)}</vIBSSN></gIBSSN>` +
+    `<gCBSSN><pCBSSN>${g.pCBSSN}</pCBSSN><vCBSSN>${deInteiro(g.vCBSSN, 2)}</vCBSSN></gCBSSN>` +
+    `</gTribSN></IBSCBS>`
+  );
+}
+
+function detItem(it: NfceItem, i: number, crt: number, ibscbs?: IbsCbsDoItem | null): string {
   const vProd = Number(it.quantidade) * Number(it.precoUnitario);
   const vDesc = Number(it.vDesc) || 0;
   const vFrete = Number(it.vFrete) || 0;
@@ -333,6 +419,8 @@ function detItem(it: NfceItem, i: number, crt: number): string {
     (vDesc > 0 ? `<vDesc>${n2(vDesc)}</vDesc>` : '') +
     (vOutro > 0 ? `<vOutro>${n2(vOutro)}</vOutro>` : '') +
     `<indTot>1</indTot>` +
+    // I17d (NT 2026.005): a atividade do Simples, depois do indTot (e do indBemMovelUsado, que a NFC-e não usa).
+    (ibscbs ? `<cAtivSN>${ibscbs.cAtivSN}</cAtivSN>` : '') +
     `</prod>` +
     `<imposto>` +
     // M02 — primeiro filho do <imposto> (leiaute 4.00). Só sai quando a nota tem tabela do IBPT.
@@ -340,7 +428,11 @@ function detItem(it: NfceItem, i: number, crt: number): string {
     icms +
     grupoPisCofins('PIS', it.cstPis, it.aliqPis, vBC) +
     grupoPisCofins('COFINS', it.cstCofins, it.aliqCofins, vBC) +
+    // UB12 — o grupo do IBS/CBS vem depois do COFINS (e do COFINSST, ICMSUFDest e IS, que a NFC-e do Regem não leva).
+    (ibscbs ? grupoIbsCbsSimples(ibscbs) : '') +
     `</imposto>` +
+    // VB01 — o valor total do item, depois do imposto (e do impostoDevol, infAdProd e obsItem, que não saem aqui).
+    (ibscbs ? `<vItem>${deInteiro(ibscbs.vItem, 2)}</vItem>` : '') +
     `</det>`
   );
 }
@@ -414,6 +506,17 @@ export function montarNfceXml(inp: NfceInput): string {
   if (inp.intermediador && !xmlIntermed)
     throw new Error('Pedido de marketplace sem CNPJ do intermediador ou sem a identificacao da loja no app.');
 
+  // IBS e CBS do Simples (CRT 1): por item, sobre o valor que a linha imprime, e o total = a soma dos itens.
+  const ibscbs = ibscbsDaNota(
+    inp,
+    crt,
+    inp.itens.map((it, i) => ({
+      vProd: Number(it.quantidade) * Number(it.precoUnitario),
+      vDesc: descPorItem[i] || 0,
+      vFrete: fretePorItem[i] || 0,
+      vOutro: outroPorItem[i] || 0,
+    })),
+  );
   const dets = inp.itens
     .map((it, i) =>
       detItem(
@@ -427,11 +530,19 @@ export function montarNfceXml(inp: NfceInput): string {
         },
         i,
         crt,
+        ibscbs ? ibscbs.porItem[i] : null,
       ),
     )
     .join('');
   // vNF = produtos − desconto + frete (os demais componentes são 0 neste layout).
   const vNF = vProd - vDescTotal + vFreteTotal + vOutroTotal;
+  // O `vNFTot` (W60) é a soma dos `vItem` (W60-10 → 1094) e o pagamento tem de fechar com ele sem troco (YA03 → 865/866). No
+  // Simples o IBS/CBS está DENTRO do preço, então ele é o próprio vNF — se a soma dos itens impressos não fecha com o vNF (item
+  // de quantidade fracionada cujo vProd arredondado por linha não soma o total), a nota não sai: seria rejeitada de todo jeito.
+  if (ibscbs && ibscbs.vNFTot !== paraInteiro(n2(vNF), 2))
+    throw new CadastroFiscalIncompativel(
+      `A soma dos itens (${deInteiro(ibscbs.vNFTot, 2)}) nao fecha com o total da nota (${n2(vNF)}).`,
+    );
   const tPag = TPAG[String(inp.forma || 'dinheiro')] || '99';
 
   const ide =
@@ -511,7 +622,18 @@ export function montarNfceXml(inp: NfceInput): string {
     `<vNF>${n2(vNF)}</vNF>` +
     // W16a — último do ICMSTot. É a SOMA dos itens (rejeição 685 se não for), por construção.
     (tributos ? `<vTotTrib>${n2(tributos.resumo.total)}</vTotTrib>` : '') +
-    `</ICMSTot></total>`;
+    `</ICMSTot>` +
+    // W34 (IBSCBSTot) — depois do ICMSTot (e do ISSQNtot, retTrib e ISTot, que a NFC-e do Regem não leva). Sai quando algum
+    // item tem o grupo (W34-10/20 → 1118/1119). O `vBCIBSCBS` é a soma das bases do `gIBSCBS` — que a loja do Simples não
+    // informa — e o esquema 010i ainda o pede: vai 0.00 (a NT 2025.002 v1.61 o torna facultativo — "a confirmar" na SEFAZ).
+    // O `gTribSN` do total é a soma do `gTribSN` dos itens (W59h/i/j → 1275–1284).
+    (ibscbs
+      ? `<IBSCBSTot><vBCIBSCBS>0.00</vBCIBSCBS>` +
+        `<gTribSN><vIBSSN>${deInteiro(ibscbs.vIBSSN, 2)}</vIBSSN><vCBSSN>${deInteiro(ibscbs.vCBSSN, 2)}</vCBSSN></gTribSN>` +
+        `</IBSCBSTot>` +
+        `<vNFTot>${deInteiro(ibscbs.vNFTot, 2)}</vNFTot>`
+      : '') +
+    `</total>`;
 
   // vPag TEM de fechar com o vNF (regra YA09) — com desconto/frete na nota, pagar o
   // valor dos produtos deixaria a nota inconsistente.

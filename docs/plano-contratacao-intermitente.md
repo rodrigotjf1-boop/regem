@@ -252,8 +252,29 @@ Valem para todas as fases:
   parte, o termo de imagem. O Regem guarda o PDF assinado, o hash e as provas. Desde 20/12/2026 os textos são a versão 2
   (pedido do dono: "contrato bem amarrado"): o intermitente passou de 8 para 20 cláusulas (21 para quem entrega de moto),
   o regulamento vai junto do contrato e não dentro dele, e cada documento termina com o aviso de que a pessoa leu,
-  entendeu e concorda. A redação ainda não foi revisada pela contabilidade \[confirmar\], e o contrato de experiência dos
-  CLT (até 90 dias, CLT, art. 445) espera a decisão do dono. A DMS abre a conta na ZapSign e envia em
+  entendeu e concorda. Desde 20/12/2026 à noite os textos são a versão 3 (pedido do dono: "sempre começam com contrato
+  de experiência… cláusula sem brecha… leis trabalhistas, sindicatos locais e decisões judiciais"):
+  - **O CLT (12x36 e 5x2) começa com a experiência de 45 + 45 dias**, com as datas escritas no contrato (CLT, arts. 443
+    §2º "c", 445 parágrafo único e 451; TST, Súmula 188). A prorrogação é automática e uma vez só. O contrato não tem a
+    cláusula do art. 481, e o S-2200 vai com `clauAssec` N. A data de início é obrigatória e não pode ter passado. Ela
+    vem de "Registro no eSocial, com o recibo". Com o contrato montado, a data não muda: antes de assinar, cancela-se o
+    envelope; depois de assinado, só por termo aditivo. O S-2190 e o S-2200 levam `tpContr` 2 e o `dtTerm` do 1º prazo
+    (S-1.3), lidos do contrato montado (V74).
+  - **Ficam sem experiência:** o intermitente, que é modalidade própria (arts. 443 e 452-A; não há fonte que aceite
+    intermitente por prazo), e quem já foi admitido na empresa (pelo cadastro ou pelo CPF): experiência repetida para a
+    mesma função a Justiça lê como fraude (TST, 3ª Turma, RR-10038-71.2018.5.15.0075; CLT, art. 452).
+  - **O vale-transporte** é pago no cartão. Em dinheiro, só se a convenção da loja permitir (Decreto 10.854/2021, art.
+    110). O desconto é de até 6% (art. 114), proporcional aos dias (art. 115). Declarar falso é falta grave (art. 112 §3º).
+  - **O termo de imagem e voz** ficou com 6 cláusulas. Ele proíbe editar mudando o sentido, criar ou imitar a pessoa com
+    IA e vender ou ceder a imagem. Vale 12 meses. Se a pessoa desistir, a loja tira tudo em 15 dias úteis, menos os
+    impressos já distribuídos e o arquivo interno.
+  - **O menor de 18 anos** assina só no papel, com o responsável legal ao lado (CC, arts. 4º I e 1.634 VII; CLT, art.
+    439). O envelope sai com a linha do responsável e o aceite dele. O Regem recusa a assinatura pela internet e o termo
+    de imagem do menor.
+  - **Também entraram:** uniforme e saúde e segurança (arts. 166, 168, 158 e 456-A), sigilo, o local de trabalho
+    (art. 469; Súmula 29) e a cláusula de que, se uma parte for anulada, o resto continua (CC, art. 184).
+
+  A redação ainda não foi revisada pela contabilidade \[confirmar\]. As pendências da versão 3 estão na seção 7. A DMS abre a conta na ZapSign e envia em
   nome de cada loja. Migration: 1, só na nuvem. Custo: a ZapSign Equipe custa R$ 69,90 por mês por 20 documentos e
   nasce desligada; sem ela, a loja imprime, assina no papel e anexa. A assinatura pelo próprio Regem foi proposta em
   19/12/2026 e não foi aprovada; fica a ZapSign (seção 8).
@@ -349,6 +370,20 @@ Valem para todas as fases:
 - **Com o sindicato:** se o contrato intermitente precisa ser depositado lá.
 - **Contas que a DMS abre:** a ZapSign (se aceita várias empresas com remetente por loja), o e-CNPJ, os modelos de
   mensagem da Meta (aviso do turno, convocação, recibo) e a API da instituição do Pix, depois da escolha.
+- **Da versão 3 dos textos (20/12/2026). O dono pediu para não esquecer:**
+  1. **A conta do vale-transporte não é feita pelo Regem.** O contrato e a declaração dizem como é. Mas quem calcula o
+     crédito dos dias trabalhados (no intermitente, os dias convocados) e o desconto de até 6% do salário (Decreto
+     10.854/2021, arts. 114 e 115) é a contabilidade, na folha. Pede plano e protótipo próprios, depois da resposta da
+     contabilidade (perguntas C9 e seguintes).
+  2. **O aviso do fim da experiência.** O Regem não avisa antes do 45º e do 90º dia. Também não manda à contabilidade o
+     S-2206 da prorrogação ou da passagem para sem prazo. Pede protótipo. Até lá, a data está no contrato, no resumo do
+     eSocial e no arquivo da contabilidade.
+  3. **O responsável do menor assinando pela internet** (segundo assinante na ZapSign). Pede protótipo. Até lá, o menor
+     assina no papel.
+  4. **O termo de imagem e voz do menor.** O Regem não colhe a autorização do responsável. Até lá, o termo do menor não
+     sai.
+  5. **Qual convenção vale para cada loja** (cada sindicato tem a sua regra de vale-transporte, uniforme e multa). A
+     contabilidade responde.
 
 ## 8. Assinatura pelo Regem (proposta de 19/12/2026, NÃO APROVADA)
 

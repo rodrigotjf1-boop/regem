@@ -86,6 +86,8 @@ export interface PedidoDeIa {
    * `output_config.effort` (o que o nó do Claude no n8n mandava: adaptativo + baixo). Sem ele, a chamada fica como sempre foi.
    */
   esforco?: 'low' | 'medium' | 'high';
+  /** O formato fechado da resposta (JSON Schema): o provedor só devolve o que cabe nele. Quem chama ainda confere os valores. */
+  formato?: Record<string, unknown>;
 }
 
 /** As opções do pedido ao SDK: o prazo de cada tentativa E o sinal que encerra tudo (tentativas e espera) no prazo. */
@@ -247,7 +249,10 @@ export class IaEmpresaService {
         max_tokens: p.maxTokens,
         ...(p.system?.length ? { system: p.system } : {}),
         ...(p.tools?.length ? { tools: p.tools } : {}),
-        ...(p.esforco ? { thinking: { type: 'adaptive' }, output_config: { effort: p.esforco } } : {}),
+        ...(p.esforco ? { thinking: { type: 'adaptive' } } : {}),
+        ...(p.esforco || p.formato
+          ? { output_config: { ...(p.esforco ? { effort: p.esforco } : {}), ...(p.formato ? { format: { type: 'json_schema', schema: p.formato } } : {}) } }
+          : {}),
         messages: p.messages,
       },
       opcoesComPrazoTotal(p.prazoMs ?? PRAZO_PADRAO_MS),

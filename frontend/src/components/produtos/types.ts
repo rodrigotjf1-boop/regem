@@ -75,6 +75,7 @@ export const vazio = () => ({
   aliqPis: '',
   cstCofins: '',
   aliqCofins: '',
+  ibscbsCClassTrib: '', // IBS/CBS: vazio = a sugestão pela família (mig 601)
   variacoes: [] as Variacao[],
   combo: [] as Combo[],
 });

@@ -13,6 +13,7 @@ import { comTravaDaEmpresa, migrationJaCriada, repetirNaCorridaDeCatalogo } from
 import { hojeISO, somarDias } from '../../common/data';
 import { ROLES_KEY } from '../../auth/roles.decorator';
 import { DistribuicaoGuard, PerfilDistGuard } from '../distribuicao/distribuicao.guard';
+import { montarConteudo, sha256DoConteudo } from '../contrato/montar-envelope';
 import { EsocialService } from './esocial.service';
 import { EsocialEnvioService } from './esocial-envio.service';
 import { EsocialConsoleService } from './esocial-console.service';
@@ -373,6 +374,109 @@ descrever('registro no eSocial · envio, consulta, recibo, ajustes e Console (Po
       expect((await eventos(adm.Bruno)).map((e) => e.texto)).toContain('Informada a matrícula e a data de início para o eSocial');
       const aud = auditoria.filter((a) => a.acao === 'dados_informados').pop();
       expect(aud.detalhe).toEqual({ campos: ['matricula', 'dataInicio'] });
+    });
+
+    it('o CLT da versão 3: o prazo pela regra e, montado o contrato, pelo envelope; a data mudada → 409; o envelope antigo = sem data', async () => {
+      const g = usuario('gerente', randomUUID());
+      const colab = await pessoa(T, lojaA, fAux, 'Lara Teste', '123123124');
+      const inicio = somarDias(hojeISO(), 7);
+      const [{ id: admLara }] = await q(
+        `insert into admissao (tenant_id, unidade_id, colaborador_id, vinculo, funcao_id, funcao_nome, salario_mes_centavos, matricula,
+                               data_inicio, dados_recebidos_em, documento_conferencia, documento_conferido_em)
+         values ($1, $2, $3, 'clt_5x2', $4, 'Auxiliar de cozinha', 180000, 'CLT-0001', $5::date, now(), 'ok', now()) returning id`,
+        [T, lojaA, colab, fAux, inicio],
+      );
+      const br = (iso: string) => `${iso.slice(8, 10)}/${iso.slice(5, 7)}/${iso.slice(0, 4)}`;
+      const ler = () => svc.daAdmissao(pres(), String(admLara), null);
+      const prazo = async () => (await ler()).resumo.find((x) => x.rotulo === 'Prazo do contrato')?.valor;
+      const comExperiencia = (de: string) => `Experiência até ${br(somarDias(de, 44))}, prorrogável até ${br(somarDias(de, 89))}`;
+
+      // 1. Sem contrato montado: a regra (a 1ª admissão na empresa começa com a experiência).
+      expect(await prazo()).toBe(comExperiencia(inicio));
+      // 2. O contrato montado pelo escritor de verdade (ERR-1815): o eSocial lê a experiência DELE.
+      const { conteudo, versaoTexto } = montarConteudo({
+        tipo: 'admissao',
+        vinculo: 'clt_5x2',
+        agora: new Date().toISOString(),
+        hoje: hojeISO(),
+        dataInicio: inicio,
+        menor18: false,
+        jaAdmitidaAntes: false,
+        dadosRecebidos: true,
+        empregadora: { razaoSocial: 'Burger da Praça Alimentos Ltda', cnpj: '11222333000181', loja: 'Centro', endereco: null },
+        pessoa: {
+          nome: 'Lara Teste',
+          primeiroNome: 'Lara',
+          cpf: cpfs['Lara Teste'],
+          sexo: 'F',
+          telefone: null,
+          endereco: { logradouro: 'Rua do Teste', numero: '120', complemento: null, bairro: 'Centro', cidade: 'Rio de Janeiro', uf: 'RJ', cep: '20040002' },
+        },
+        funcao: 'Auxiliar de cozinha',
+        horaDiaCentavos: null,
+        horaNoiteCentavos: null,
+        salarioMesCentavos: 180000,
+        turno: null,
+        base12x36: null,
+        vt: { quer: false, meios: [] },
+        periculosidadePct: 0,
+        regras: null,
+        assinante: { nome: 'Rafael Mota', papel: 'presidente' },
+        assinanteNaoVale: false,
+        termoPedido: false,
+      });
+      expect(conteudo.experiencia).toEqual(expect.objectContaining({ inicio }));
+      const [{ id: env }] = await q(
+        `insert into contrato_envelope (tenant_id, admissao_id, colaborador_id, tipo, modelo, versao_texto, conteudo, conteudo_sha256, modo, situacao)
+         values ($1, $2, $3, 'admissao', 'clt_5x2', $4, $5::jsonb, $6, 'papel', 'pronto') returning id`,
+        [T, admLara, colab, versaoTexto, JSON.stringify(conteudo), sha256DoConteudo(conteudo)],
+      );
+      expect(await prazo()).toBe(comExperiencia(inicio));
+      expect((await ler()).oQueFaltaPorEvento['S-2190']).toEqual([]);
+      // 3. Com o contrato montado, a data de início não muda (o contrato diria outra coisa): 409 com o caminho; a mesma data passa.
+      expect(await codigoDe(svc.gravarDados(g, String(admLara), null, { dataInicio: somarDias(inicio, 1) }))).toMatchObject({
+        status: 409,
+        code: 'ESOCIAL_CONTRATO_COM_OUTRA_DATA',
+        message: `O contrato montado conta a experiência de ${br(inicio)}. Em "Contrato assinado", toque "Abrir o contrato" e "Cancelar o envelope"; mude a data depois, e o contrato novo sai com ela.`,
+      });
+      expect(await svc.gravarDados(g, String(admLara), null, { dataInicio: inicio })).toMatchObject({ dataInicio: inicio });
+      // Assinado no papel (anexado): só por termo aditivo.
+      await q(`update contrato_envelope set situacao = 'impresso' where id = $1`, [env]);
+      const [{ id: doc }] = await q(
+        `insert into admissao_documento (tenant_id, admissao_id, tipo, mime, bytes, sha256, conteudo_cifrado, enviado_por)
+         values ($1, $2, 'contrato_assinado', 'application/pdf', 10, $3, 'v1:teste', 'loja') returning id`,
+        [T, admLara, 'c'.repeat(64)],
+      );
+      await q(`update contrato_envelope set situacao = 'anexado', documento_id = $2, anexado_em = now() where id = $1`, [env, doc]);
+      const assinado: any = await codigoDe(svc.gravarDados(g, String(admLara), null, { dataInicio: somarDias(inicio, 2) }));
+      expect(assinado).toMatchObject({ status: 409, code: 'ESOCIAL_CONTRATO_COM_OUTRA_DATA' });
+      expect(assinado.message).toContain('só muda por termo aditivo');
+      // 4. A data mexida por fora (no banco): o eSocial não sai com o contrato dizendo outra coisa (V74).
+      await q(`update admissao set data_inicio = $2::date where id = $1`, [admLara, somarDias(inicio, 3)]);
+      expect((await ler()).oQueFaltaPorEvento['S-2190']).toEqual([
+        `o contrato com a mesma data de início (o montado conta a experiência de ${br(inicio)}: cancele o envelope e monte de novo, ou volte a data)`,
+      ]);
+      await q(`update admissao set data_inicio = $2::date where id = $1`, [admLara, inicio]);
+      // 5. A chave com outra forma: não se lê, e o eSocial pede o contrato de novo (nunca chuta um prazo).
+      await q(`update contrato_envelope set conteudo = jsonb_set(conteudo, '{experiencia}', '{"inicio":"amanhã"}'::jsonb) where id = $1`, [env]);
+      expect((await ler()).oQueFaltaPorEvento['S-2190']).toEqual([
+        'o contrato montado de novo (as datas da experiência dele não se leem: cancele o envelope e monte outro)',
+      ]);
+      // 6. O envelope da versão 2 (sem a chave): o contrato assinado não tem experiência → "Sem data para acabar" (tpContr 1).
+      await q(`update contrato_envelope set conteudo = conteudo - 'experiencia' where id = $1`, [env]);
+      expect(await prazo()).toBe('Sem data para acabar');
+      expect((await ler()).oQueFaltaPorEvento['S-2190']).toEqual([]);
+      // 7. Cancelado: volta à regra.
+      await q(`update contrato_envelope set situacao = 'cancelado' where id = $1`, [env]);
+      expect(await prazo()).toBe(comExperiencia(inicio));
+      // 8. Já admitida antes nesta empresa (outra admissão que chegou a "pronta"): sem experiência.
+      await q(
+        `insert into admissao (tenant_id, unidade_id, colaborador_id, vinculo, funcao_nome, hora_dia_centavos, hora_noite_centavos, situacao,
+                               pronta_em, encerrada_em, encerramento_motivo)
+         values ($1, $2, $3, 'intermitente', 'Auxiliar de cozinha', 1250, 1500, 'encerrada', now() - interval '90 days', now() - interval '30 days', 'desistiu')`,
+        [T, lojaA, colab],
+      );
+      expect(await prazo()).toBe('Sem data para acabar');
     });
 
     it('enviar pede o evento e a caixa "Conferi" (400), sem chamar o eSocial', async () => {

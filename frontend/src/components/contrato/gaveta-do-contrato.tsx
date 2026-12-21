@@ -177,7 +177,12 @@ function GavetaComOsDados({
           <h3 id="contrato-assinar-titulo" className="m-0 font-display text-base font-bold">
             {modo === 'papel' ? 'Assinar no papel' : 'Assinatura pela internet'}
           </h3>
-          {modo === 'papel' && !dados.assinaturaEletronica && (
+          {modo === 'papel' && dados.menor18 && (
+            <FaixaDoContrato tom="info" titulo="Menor de 18 anos: assina no papel">
+              {quem} assina junto com o responsável legal, que escreve o nome e o CPF ao lado da assinatura. O envelope já sai com a linha dele.
+            </FaixaDoContrato>
+          )}
+          {modo === 'papel' && !dados.assinaturaEletronica && !dados.menor18 && (
             <FaixaDoContrato
               tom="info"
               titulo={dados.ajusteLigado ? 'A assinatura pela internet está ligada, mas ainda não vale' : 'A assinatura pela internet está desligada'}

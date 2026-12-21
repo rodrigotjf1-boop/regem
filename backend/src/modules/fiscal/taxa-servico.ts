@@ -75,6 +75,9 @@ export function linhaTaxaServico(p: {
     unidadeTrib: 'UN',
     quantidade: 1,
     precoUnitario: valor,
+    // IBS/CBS do Simples: a taxa acompanha a refeição servida (200047, o regime de bares e restaurantes) — "a confirmar" com o
+    // contador (`docs/cupom-fiscal.md`). Só vai ao XML quando a nota leva o grupo do Simples.
+    cClassTrib: '200047',
   };
 
   if (modo === 'item_tributado') {

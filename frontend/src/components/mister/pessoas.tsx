@@ -14,6 +14,7 @@ import { SkeletonList } from '@/components/ui/skeleton';
 import { Dialogo } from '@/components/ui/sobreposto';
 import { Input } from '@/components/ui/input';
 import { useSenhaSemSalvar } from '@/lib/use-senha-sem-salvar';
+import { CartaoDoPinDeAprovacao } from './pin-de-aprovacao';
 
 // MISTER › PESSOAS (protótipo `mockups/regem-mister.html`, aprovado em 13/11/2026; rotas da mig 417).
 // Quem fala com o Mister: presidente e gerentes. Cada um liga o PRÓPRIO WhatsApp, pelo celular dele — o código sai aqui
@@ -281,6 +282,7 @@ export function PessoasDoMister() {
           </>
         )}
       </Card>
+      <CartaoDoPinDeAprovacao />
       <p className={`max-w-3xl text-xs ${texto2}`}>
         Sempre vale: o Mister só reconhece o número ligado, de quem ainda é gerente ou presidente · quem sai da empresa deixa de ser reconhecido na hora · um número liga uma pessoa só · PARAR
         AVISOS no WhatsApp para os avisos, VOLTAR AVISOS religa.

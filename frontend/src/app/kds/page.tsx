@@ -5,6 +5,7 @@ import Link from 'next/link';
 import './kds-tela.css';
 import { api, getCategoria, getToken, podePerm, type AparelhoDoKds } from '@/lib/api';
 import { lerAbertura, type AberturaDoKds, type AberturaEscolhida } from '@/lib/abertura-do-kds';
+import { CODIGOS_DO_KDS, ROTULO_DO_CODIGO, codigosDoKds, configDoCodigo, type CodigoDoKds } from '@/lib/codigos-do-kds';
 import { useAberturaDoKds } from '@/components/kds/use-abertura-do-kds';
 import { KdsLiberarTela } from '@/components/kds/kds-liberar-tela';
 import { rotuloSenha, senhaDoCampo } from '@/lib/senha';
@@ -14,6 +15,7 @@ import { HistoricoKds } from '@/components/kds/historico-kds';
 import { HistoricoAvisosKds } from '@/components/kds/historico-avisos-kds';
 import { KdsCartaoPedido } from '@/components/kds/kds-cartao-pedido';
 import { KdsCartaoItem } from '@/components/kds/kds-cartao-item';
+import { KdsLados } from '@/components/kds/kds-lados';
 import { KdsResumoItens } from '@/components/kds/kds-resumo-itens';
 import { KdsProdutosGaveta } from '@/components/kds/kds-produtos-gaveta';
 import { KdsDespacho, type KdsDespachoUi, type QuemLevaNoKds, type ResultadoNoDespacho } from '@/components/kds/kds-despacho';
@@ -66,6 +68,7 @@ import {
   pedidoDoDespachoNaTela,
   contarEtapas,
   decidirTecla,
+  dividirEmLados,
   escolherAlertaDoRodape,
   filtrarEtapa,
   formaDeUso,
@@ -145,8 +148,9 @@ type ViewCfg = {
   escala: number; // tamanho da letra (0.85 .. 1.5)
   agregar: boolean; // agregar itens iguais (soma quantidade) vs. mostrar separados
   uso: '' | FormaUso; // forma de uso; '' = adivinha pelo aparelho (tela de toque → toque)
+  dividir: boolean; // a tela em duas metades: senhas pares à esquerda, ímpares à direita (dono, 20/12/2026)
 };
-const VIEW_PADRAO: ViewCfg = { escala: 1, agregar: false, uso: '' };
+const VIEW_PADRAO: ViewCfg = { escala: 1, agregar: false, uso: '', dividir: false };
 const TAMANHOS = [0.85, 1, 1.25, 1.5] as const;
 // Lê o que estava guardado (ou veio num atalho) e descarta o que não existe mais — as cores escolhidas à mão saíram com a
 // tela neutra, e a "cor no cartão inteiro" saiu com a versão 2 ("KDS com muita cor").
@@ -156,6 +160,7 @@ function normalizarView(v: any): ViewCfg {
     escala: esc >= 0.85 && esc <= 1.5 ? esc : 1,
     agregar: v?.agregar === true,
     uso: v?.uso === 'toque' || v?.uso === 'teclado' ? v.uso : '',
+    dividir: v?.dividir === true,
   };
 }
 
@@ -230,7 +235,8 @@ export default function KdsPage() {
   // sobrava um cartão "fantasma" (medido na tela de verdade, 21/10/2026).
   const [pedidosDespacho, setPedidosDespacho] = useState<any[]>([]);
   const [dialogoDespacho, setDialogoDespacho] = useState(false); // "… assim mesmo (gestor)" aberto: o teclado é dele
-  const [cores, setCores] = useState<{ verdeAteMin: number; amareloAteMin: number; usaPreparo?: boolean; usaEntregue?: boolean }>({
+  // `codigos`: os códigos do teclado (mig 599) vêm junto das cores, em toda leitura da fila.
+  const [cores, setCores] = useState<{ verdeAteMin: number; amareloAteMin: number; usaPreparo?: boolean; usaEntregue?: boolean; codigos?: unknown }>({
     verdeAteMin: 5,
     amareloAteMin: 10,
   });
@@ -750,7 +756,8 @@ export default function KdsPage() {
       if (despacho) setPedidosDespacho(lista);
       else setPedidos(lista);
       setEscopoLido(escopo);
-      if (r.cores) setCores(r.cores);
+      // Sem os códigos do teclado nesta resposta (a leitura deles falhou), ficam os últimos que vieram — V37.
+      if (r.cores) setCores((antes) => ({ ...r.cores, codigos: r.cores.codigos ?? antes.codigos }));
       setNuvemComServidor(r?.nuvemComServidor === true);
       if (aparelho) {
         const a = r?.aparelho;
@@ -967,6 +974,7 @@ export default function KdsPage() {
     if (a.itensIguais) v.agregar = a.itensIguais === 'somados';
     if (a.letra) v.escala = Number(a.letra) / 100;
     if (a.uso) v.uso = a.uso;
+    if (a.dividir) v.dividir = a.dividir === 'dividida';
     if (Object.keys(v).length) setViewCfg(v);
     if (a.resumo) abrirResumo(a.resumo === 'aberto');
     if (a.tema) escolherTema(a.tema === 'claro');
@@ -1168,11 +1176,11 @@ export default function KdsPage() {
     });
 
     // O painel do Delivery mandou o mapa para KDS (ou tirou), ou mudaram os avisos de uma tela, ou como ela abre (mig 547):
-    // relê a lista das telas — a deste aparelho diz o que mostrar e o que recebe. O KDS físico não lê a lista: a fila dele
-    // traz como a tela abre, então relê a fila.
+    // relê a lista das telas — a deste aparelho diz o que mostrar e o que recebe. E a fila: no KDS físico é ela que traz como
+    // a tela abre, e em todos ela traz os códigos do teclado (mig 599), que também avisam por aqui quando mudam.
     socket.on('kds:telas', () => {
       relerTelas();
-      if (!getToken() && deviceToken) void carregarFila();
+      if (getToken() || deviceToken) void carregarFila();
     });
     // Pausaram, reabriram ou estenderam um canal: a faixa relê na hora.
     socket.on('kds:pausa', () => relerPausasRef.current());
@@ -1409,7 +1417,16 @@ export default function KdsPage() {
   // Etapas: os contadores valem para a fila inteira; o filtro escolhe o que aparece.
   const contagem = contarEtapas(pedidosOrigem, nowMs, cores);
   const pedidosVisiveis = filtrarEtapa(pedidosOrigem, etapaSel, nowMs, cores);
-  const grupos = ver === 'item' ? agruparPorItem(pedidosVisiveis, nowMs) : [];
+  // A tela dividida (pares à esquerda, ímpares à direita): vale na visão por pedido, por item e no despacho; nunca na entrega
+  // (só as senhas) nem no mapa.
+  const dividir = view.dividir && !modoEntrega && !mostrarMapa;
+  const [pares, impares] = dividir && !modoDespacho ? dividirEmLados(pedidosVisiveis) : [[], []];
+  const grupos = ver === 'item' && !dividir ? agruparPorItem(pedidosVisiveis, nowMs) : [];
+  const gruposPares = ver === 'item' ? agruparPorItem(pares, nowMs) : [];
+  const gruposImpares = ver === 'item' ? agruparPorItem(impares, nowMs) : [];
+  const nadaAMostrar = ver === 'item' ? grupos.length + gruposPares.length + gruposImpares.length === 0 : pedidosVisiveis.length === 0;
+  const telaDividida =
+    dividir && (modoDespacho ? pedidosOrigem.length > 0 : temSessao !== null && fila.situacao !== 'carregando' && !nadaAMostrar);
   // O resumo ao lado só existe na visão por pedido (na visão por item seria a mesma soma duas vezes).
   const resumoVisivel = resumoAberto && ver === 'pedido' && !modoEntrega && !modoDespacho && !mostrarMapa;
   const itensResumo = resumoVisivel ? somarItens(pedidosOrigem, nowMs) : [];
@@ -1445,11 +1462,58 @@ export default function KdsPage() {
   podeAndarRef.current = (p: any) =>
     despachoRef.current ? !!acoesDoDespacho(p).principal?.liberada : proximaAcaoNaEstacao(p.status, proximoDoCartao(p), cores) != null;
 
+  // OS CÓDIGOS DO TECLADO (pedido do dono, 20/12/2026; mig 599): o código + Enter LIGA a configuração; de novo, DESLIGA. O
+  // presidente escolhe os números em Configurações › Produção & KDS; por isso o código vale também na tela com as opções
+  // fixadas por ele (o toque no ⚙ continua pedindo a senha do gerente). Em refs: o Enter chega pelo ouvinte do teclado, que
+  // não acompanha cada desenho da tela.
+  const codigos = codigosDoKds(cores.codigos);
+  const codigosRef = useRef(codigos);
+  codigosRef.current = codigos;
+  const ligarPeloCodigoRef = useRef<(c: CodigoDoKds) => void>(() => undefined);
+  ligarPeloCodigoRef.current = (c) => {
+    const soNoPreparo = c === 'porItem' || c === 'somar' || c === 'resumo';
+    if ((modoEntrega && (soNoPreparo || c === 'dividir')) || (modoDespacho && soNoPreparo)) {
+      mostrarToque(`"${ROTULO_DO_CODIGO[c]}" não vale para esta tela.`, true);
+      return;
+    }
+    if (c === 'dividir') {
+      setViewCfg({ dividir: !view.dividir });
+      mostrarToque(view.dividir ? 'Tela inteira de novo.' : 'Tela dividida: pares à esquerda, ímpares à direita.');
+    } else if (c === 'porItem') {
+      escolherVer(ver === 'item' ? 'pedido' : 'item');
+      mostrarToque(ver === 'item' ? 'Mostrando por pedido.' : 'Mostrando por item.');
+    } else if (c === 'somar') {
+      setViewCfg({ agregar: !view.agregar });
+      mostrarToque(view.agregar ? 'Itens iguais separados.' : 'Itens iguais somados.');
+    } else if (c === 'resumo') {
+      if (ver === 'item') return mostrarToque('O resumo de itens só aparece na visão por pedido.', true);
+      abrirResumo(!resumoAberto);
+      mostrarToque(resumoAberto ? 'Resumo de itens fechado.' : 'Resumo de itens aberto.');
+    } else if (c === 'som') {
+      setMudo(!mudo);
+      mostrarToque(mudo ? 'Som ligado.' : 'Som desligado.');
+    } else {
+      escolherTema(!claro);
+      mostrarToque(claro ? 'Tema escuro.' : 'Tema claro.');
+    }
+  };
+
   // Fase F — teclado numérico FÍSICO do equipamento: Enter avança o card daquela senha.
   // Vale para a fila INTEIRA do aparelho, não só para o que os filtros da tela mostram.
   function avancarPorSenha() {
     const s = senhaDigitadaRef.current.trim();
     if (!s) return;
+    // O código vence a senha igual: digitar 5555 nunca avança um pedido (o 5555, se houver, anda com a série — "D-5555" — ou no
+    // botão do cartão). O campo esvazia já, para um segundo Enter não desfazer o que o primeiro ligou.
+    const config = configDoCodigo(codigosRef.current, s);
+    if (config) {
+      senhaDigitadaRef.current = '';
+      setSenhaDigitada('');
+      limparErroSenha();
+      ligarPeloCodigoRef.current(config);
+      if (usoRef.current === 'teclado') senhaRef.current?.focus({ preventScroll: true });
+      return;
+    }
     // Digitar só o número encontra as duas origens; digitar D12 ou D-12 separa o delivery
     // do balcão (mig 275 — cada origem tem a própria sequência). Entre os cartões da senha, o que ainda anda; sem vivo, o
     // CANCELADO sai da tela com o Enter (16/11/2026 — ficava 30 min preso, sem botão e sem senha). `lib/kds-fila.ts`.
@@ -1498,6 +1562,35 @@ export default function KdsPage() {
     void avancar(alvo, alvo.status);
     if (usoRef.current === 'teclado') senhaRef.current?.focus({ preventScroll: true });
   }
+
+  // Os cartões da fila: a tela inteira desenha uma grade; a dividida, uma em cada metade.
+  const grade = (daGrade: any[], gruposDaGrade: typeof grupos) => (
+    <div className="k-grade">
+      {ver === 'item'
+        ? gruposDaGrade.map((g) => <KdsCartaoItem key={g.descricao} g={g} limites={cores} />)
+        : daGrade.map((p) => (
+            <KdsCartaoPedido
+              key={p.id}
+              p={p}
+              agoraMs={nowMs}
+              limites={cores}
+              agregar={view.agregar}
+              realce={!itemAtivo ? 'nenhum' : pedidoTemItem(p, itemAtivo) ? 'destaque' : 'apagado'}
+              itemEmDestaque={itemAtivo}
+              onAvancar={avancar}
+              etapas={cores}
+              ocupado={avancando.has(p.id)}
+              proximoNome={proximoDoCartao(p)}
+              veioDe={veioDoCartao(p)}
+              onVisto={(id) =>
+                void visto(id).then((r) => {
+                  if (!r.ok) mostrarToque(`${identPedido(p)}: não confirmei o Visto — ${r.motivo}. Tente de novo.`, true);
+                })
+              }
+            />
+          ))}
+    </div>
+  );
 
   function abrirGaveta(aba: 'tela' | 'historico') {
     setListaAberta(false);
@@ -1595,7 +1688,7 @@ export default function KdsPage() {
       // Com painel aberto o teclado é do painel; no mapa não há card a avançar.
       if (painelAberto || pedirTelaCheia || mostrarMapa || temSessao !== true) return;
       const t = e.target as HTMLElement | null;
-      const d = decidirTecla(uso, e.key, { tag: t?.tagName ?? '', ehCampoSenha: t === senhaRef.current });
+      const d = decidirTecla(uso, e.key, { tag: t?.tagName ?? '', ehCampoSenha: t === senhaRef.current }, !!senhaDigitadaRef.current);
       if (d.acao === 'ignorar') return;
       if (d.tomar) e.preventDefault();
       if (d.acao === 'digito' || d.acao === 'serie') {
@@ -1604,7 +1697,8 @@ export default function KdsPage() {
         setSenhaDigitada((v) => senhaDoCampo(v + e.key));
       } else if (d.acao === 'enter') avancarPorSenha();
       else setSenhaDigitada((v) => v.slice(0, -1));
-      if (d.tomar) senhaRef.current?.focus({ preventScroll: true });
+      // No toque nada puxa o foco para o campo (na TV com Android abriria o teclado da tela).
+      if (d.tomar && uso === 'teclado') senhaRef.current?.focus({ preventScroll: true });
     }
     window.addEventListener('keydown', onKey, true);
     return () => window.removeEventListener('keydown', onKey, true);
@@ -1975,7 +2069,7 @@ export default function KdsPage() {
       </div>
 
       <div className={`k-meio${resumoVisivel ? ' com-resumo' : ''}`}>
-        <main className="k-fila" aria-label={mostrarMapa ? 'Mapa dos entregadores' : ver === 'item' ? 'Itens a produzir' : 'Pedidos em produção'}>
+        <main className={`k-fila${telaDividida ? ' dividida' : ''}`} aria-label={mostrarMapa ? 'Mapa dos entregadores' : ver === 'item' ? 'Itens a produzir' : 'Pedidos em produção'}>
           {mostrarMapa ? (
             <KdsMapaEntregadores T={T} escuro={!claro} esc={esc} onDesligado={mapaDesligado} />
           ) : modoDespacho ? (
@@ -1986,6 +2080,7 @@ export default function KdsPage() {
               agoraMs={nowMs}
               T={T}
               esc={esc}
+              dividida={telaDividida}
               carregando={temSessao === null || fila.situacao === 'carregando'}
               onAcao={acaoDespacho}
               onDialogo={setDialogoDespacho}
@@ -2006,7 +2101,7 @@ export default function KdsPage() {
                 Carregando os pedidos…
               </span>
             </div>
-          ) : (ver === 'item' ? grupos.length === 0 : pedidosVisiveis.length === 0) ? (
+          ) : nadaAMostrar ? (
             /* "Nenhum pedido" só depois de uma leitura que deu certo: a que falhou não é fila vazia (V37). */
             /* KDS-R4-07: o erro é o DESTE escopo (estação, canal, setor) — o da estação anterior não vale aqui. */
             (fila.situacao === 'erro' || !filaLida) && falhaDaFila ? (
@@ -2030,32 +2125,14 @@ export default function KdsPage() {
                 Os pedidos novos aparecem aqui na hora, com som.
               </div>
             )
+          ) : telaDividida ? (
+            <KdsLados
+              par={{ quantos: ver === 'item' ? gruposPares.length : pares.length, corpo: grade(pares, gruposPares) }}
+              impar={{ quantos: ver === 'item' ? gruposImpares.length : impares.length, corpo: grade(impares, gruposImpares) }}
+              unidade={ver === 'item' ? ['item', 'itens'] : undefined}
+            />
           ) : (
-            <div className="k-grade">
-              {ver === 'item'
-                ? grupos.map((g) => <KdsCartaoItem key={g.descricao} g={g} limites={cores} />)
-                : pedidosVisiveis.map((p) => (
-                    <KdsCartaoPedido
-                      key={p.id}
-                      p={p}
-                      agoraMs={nowMs}
-                      limites={cores}
-                      agregar={view.agregar}
-                      realce={!itemAtivo ? 'nenhum' : pedidoTemItem(p, itemAtivo) ? 'destaque' : 'apagado'}
-                      itemEmDestaque={itemAtivo}
-                      onAvancar={avancar}
-                      etapas={cores}
-                      ocupado={avancando.has(p.id)}
-                      proximoNome={proximoDoCartao(p)}
-                      veioDe={veioDoCartao(p)}
-                      onVisto={(id) =>
-                        void visto(id).then((r) => {
-                          if (!r.ok) mostrarToque(`${identPedido(p)}: não confirmei o Visto — ${r.motivo}. Tente de novo.`, true);
-                        })
-                      }
-                    />
-                  ))}
-            </div>
+            grade(pedidosVisiveis, grupos)
           )}
         </main>
         {resumoVisivel && <KdsResumoItens itens={itensResumo} escolhido={itemAtivo} onEscolher={setItemSel} onFechar={() => abrirResumo(false)} />}
@@ -2341,6 +2418,22 @@ export default function KdsPage() {
                       </div>
                     </div>
                   )}
+                  {!modoEntrega && (
+                    <div className="k-grupo">
+                      <b>Dividir a tela</b>
+                      <div className="k-seg2" role="group" aria-label="Dividir a tela">
+                        {([
+                          [false, 'Tela inteira'],
+                          [true, 'Pares e ímpares'],
+                        ] as const).map(([v, rotulo]) => (
+                          <button key={rotulo} type="button" aria-pressed={view.dividir === v} aria-disabled={travado || undefined} onClick={() => livre(() => setViewCfg({ dividir: v }))}>
+                            {rotulo}
+                          </button>
+                        ))}
+                      </div>
+                      <p className="k-nota">Para duas pessoas na mesma tela: as senhas pares à esquerda e as ímpares à direita.</p>
+                    </div>
+                  )}
                   <div className="k-grupo">
                     <b>Tamanho da letra</b>
                     <div className="k-seg2" role="group" aria-label="Tamanho da letra">
@@ -2438,6 +2531,24 @@ export default function KdsPage() {
                       </div>
                     </div>
                   ))}
+                  {/* Os códigos do teclado (mig 599): o que cada número liga e desliga, e onde se troca. */}
+                  <div className="k-grupo">
+                    <b>Códigos do teclado</b>
+                    {CODIGOS_DO_KDS.some((c) => codigos[c]) ? (
+                      <ul className="k-codigos" data-kds-codigos>
+                        {CODIGOS_DO_KDS.filter((c) => codigos[c]).map((c) => (
+                          <li key={c}>
+                            <kbd>{codigos[c]}</kbd> {ROTULO_DO_CODIGO[c]}
+                          </li>
+                        ))}
+                      </ul>
+                    ) : (
+                      <p className="k-nota">Nenhum código ligado.</p>
+                    )}
+                    <p className="k-nota">
+                      Digite o código e aperte Enter para ligar; de novo, para desligar. O presidente troca os números em Configurações › Produção & KDS.
+                    </p>
+                  </div>
                   <div className="k-grupo">
                     <b>Atalho</b>
                     <button type="button" className="k-bt" onClick={criarAtalho}>

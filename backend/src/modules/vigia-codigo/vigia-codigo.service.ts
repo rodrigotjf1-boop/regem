@@ -34,6 +34,8 @@ import {
 //    tela mostrou vai junto — 409 se mudou, V141) e a chave (só a Diretoria gera; aparece uma vez);
 //  • o AVISO: e-mail à Diretoria depois do commit (V167), com dono na gravação (V129); o episódio "sem volta" (mais de 4 h)
 //    abre e fecha uma vez cada. Sem volta, nunca "em dia" (V153).
+//  • a FILA DO HUB (mig 597, `vigia-no-hub.service.ts`): depois que a lista foi para lá, decidir é só lá — aqui ficam a prova,
+//    as voltas, a chave e a memória do vigia, com o que foi decidido na fila.
 
 const linhas = (r: any) => (r?.rows ?? r ?? []) as any[];
 const semTabela = (e: any) => e?.code === '42P01' || e?.cause?.code === '42P01';
@@ -127,7 +129,7 @@ export class VigiaCodigoService {
       const [viva] = linhas(await tx.execute(sql`select id from vigia_codigo_chave where id = ${chaveId} and revogada_em is null for share`));
       if (!viva) throw new UnauthorizedException('Chave do vigia ausente ou inválida.');
       // Uma entrega por vez (e a rotina "sem volta" espera esta terminar).
-      const [sinal] = linhas(await tx.execute(sql`select sem_volta_desde, sem_volta_email, sem_volta_avisado_em from vigia_codigo_sinal where id = 1 for update`));
+      const [sinal] = linhas(await tx.execute(sql`select sem_volta_desde, sem_volta_email, sem_volta_avisado_em, hub_avisa_ate > now() as hub_avisa from vigia_codigo_sinal where id = 1 for update`));
 
       const [nova] = linhas(
         await tx.execute(sql`
@@ -162,10 +164,13 @@ export class VigiaCodigoService {
           aviso.push({ id: r1.id, titulo: a.titulo, gravidade: a.gravidade, arquivo: a.arquivo, motivo: r1.como, corrigidoEm: r1.corrigidoEm });
         }
       }
-      const email = aviso.length ? 'pendente' : 'nao_precisa';
+      // O hub avisa a DMS do que chega na fila dele (mig 597): dois e-mails do mesmo achado, não. Se ele não receber a volta em
+      // uma hora, a rotina manda o daqui.
+      const peloHub = aviso.length > 0 && sinal?.hub_avisa === true;
+      const email = aviso.length && !peloHub ? 'pendente' : 'nao_precisa';
       await tx.execute(sql`
         update vigia_codigo_volta set achados_novos = ${novos}, achados_repetidos = ${repetidos}, achados_voltaram = ${voltaram},
-               aviso = ${JSON.stringify(aviso)}::jsonb, email_situacao = ${email}
+               aviso = ${JSON.stringify(aviso)}::jsonb, email_situacao = ${email}, hub_avisa = ${peloHub}
          where id = ${voltaId}`);
       await tx.execute(sql`update vigia_codigo_chave set ultima_entrega_em = clock_timestamp() where id = ${chaveId}`);
 
@@ -184,7 +189,7 @@ export class VigiaCodigoService {
     // Depois do commit (V167): o e-mail nunca segura a transação, e a falha dele não desfaz a entrega (a rotina tenta de novo).
     let email = r.email;
     try {
-      if (!r.repetida && r.aviso.length) email = await this.enviarAvisoDaVolta(r.voltaId);
+      if (!r.repetida && r.email === 'pendente') email = await this.enviarAvisoDaVolta(r.voltaId);
       if (!r.repetida && r.fechou?.avisado) await this.avisarQueVoltou(r.fechou.desde, r.quando, r.novos);
     } catch (e: any) {
       this.logger.warn(`vigia de código: o aviso da volta ${r.voltaId} falhou depois de gravada: ${String(e?.message ?? e).slice(0, 200)}`);
@@ -509,8 +514,14 @@ export class VigiaCodigoService {
     return resultado;
   }
 
-  /** As voltas cujo e-mail ficou pendente ou falhou nas últimas 24 h ganham outra tentativa (até 3). */
+  /**
+   * As voltas cujo e-mail ficou pendente ou falhou nas últimas 24 h ganham outra tentativa (até 3). Antes, o aviso que seria do
+   * hub e cuja volta ele não recebeu em uma hora (fora do ar, ou recusou o formato) volta a ser daqui: achado grave não fica mudo.
+   */
   async tentarDeNovoOsAvisos(): Promise<number> {
+    await this.db.execute(sql`
+      update vigia_codigo_volta set hub_avisa = false, email_situacao = 'pendente'
+       where hub_avisa and hub_em is null and recebida_em < now() - interval '1 hour' and recebida_em > now() - interval '24 hours'`);
     const ids = linhas(
       await this.db.execute(sql`
         select id from vigia_codigo_volta
@@ -546,7 +557,7 @@ export class VigiaCodigoService {
         await this.db.execute(sql`
           select (select row_to_json(u) from (
                     select id, tipo, iniciada_em, recebida_em, sem_commits, commits, testes, achados_novos, achados_repetidos,
-                           achados_voltaram, jsonb_array_length(falhas_do_vigia) as falhas, email_situacao
+                           achados_voltaram, jsonb_array_length(falhas_do_vigia) as falhas, email_situacao, hub_avisa
                       from vigia_codigo_volta order by recebida_em desc, id desc limit 1) u) as ultima,
                  exists (select 1 from vigia_codigo_chave where revogada_em is null) as tem_chave,
                  s.sem_volta_desde, s.sem_volta_aberto_em, s.sem_volta_email, s.sem_volta_avisado_em,
@@ -555,6 +566,8 @@ export class VigiaCodigoService {
                  (select count(*) from vigia_codigo_achado where situacao = 'corrigido')::int as corrigido,
                  (select count(*) from vigia_codigo_achado where situacao = 'nao_se_aplica')::int as nao_se_aplica,
                  (select count(*) from vigia_codigo_achado)::int as todos,
+                 s.hub_historia_em, s.hub_lido_em, s.hub_endereco, s.hub_erro, s.hub_avisa_ate > now() as hub_avisa,
+                 (select count(*) from vigia_codigo_volta where hub_em is null)::int as hub_pendentes,
                  now() as agora
             from vigia_codigo_sinal s where s.id = 1`),
       );
@@ -583,6 +596,15 @@ export class VigiaCodigoService {
       semVoltaEmail: r?.sem_volta_email ?? null,
       ultimaVolta: ultima ? voltaDaLista(ultima) : null,
       proximaPrevista: proxima,
+      // A fila de achados do hub: `historiaEm` preenchida = as decisões são lá. O erro é o da última tentativa.
+      hub: {
+        historiaEm: r?.hub_historia_em ? new Date(r.hub_historia_em).toISOString() : null,
+        lidoEm: r?.hub_lido_em ? new Date(r.hub_lido_em).toISOString() : null,
+        endereco: r?.hub_endereco ?? null,
+        erro: r?.hub_erro ?? null,
+        avisa: r?.hub_avisa === true,
+        pendentes: r?.hub_historia_em ? Number(r?.hub_pendentes ?? 0) : 0,
+      },
       contagens: { atencao: r?.atencao ?? 0, tarefa: r?.tarefa ?? 0, corrigido: r?.corrigido ?? 0, nao_se_aplica: r?.nao_se_aplica ?? 0, todos: r?.todos ?? 0 },
     };
   }
@@ -608,7 +630,7 @@ export class VigiaCodigoService {
     const onde = sql.join(partes, sql` and `);
     const itens = linhas(
       await this.db.execute(sql`
-        select id, tipo, gravidade, titulo, arquivo, linha, regra, situacao, vezes, primeiro_em, ultimo_em, decidido_em, decisao_link,
+        select id, tipo, gravidade, titulo, arquivo, linha, regra, situacao, vezes, primeiro_em, ultimo_em, decidido_em, decisao_link, hub_codigo,
                (select v.tipo from vigia_codigo_volta v where v.id = a.ultima_volta_id) as ultima_volta_tipo
           from vigia_codigo_achado a
          where ${onde}
@@ -675,6 +697,15 @@ export class VigiaCodigoService {
     }
 
     return this.db.transaction(async (tx: any) => {
+      // A lista foi para a fila do hub, ou está indo agora: decidir aqui se perderia. `for share` segura a ida até o fim desta
+      // decisão (e a ida em curso a segura até decidir quem vale).
+      const [s] = linhas(
+        await tx.execute(sql`
+          select hub_historia_em is not null as foi, coalesce(hub_pego_em > now() - interval '10 minutes', false) as indo
+            from vigia_codigo_sinal where id = 1 for share`),
+      );
+      if (s?.foi) throw new ConflictException({ message: 'As decisões dos achados agora são na fila de achados do hub da DMS. O que for decidido lá aparece aqui em até 5 minutos.', noHub: true });
+      if (s?.indo) throw new ConflictException({ message: 'A lista está indo agora para a fila de achados do hub da DMS. Abra de novo em alguns minutos.', noHub: true });
       const [a] = linhas(await tx.execute(sql`select situacao, situacao_anterior from vigia_codigo_achado where id = ${id} for update`));
       if (!a) throw new NotFoundException('Achado não encontrado.');
       if (a.situacao !== de) throw new ConflictException({ message: 'O achado mudou enquanto a tela estava aberta. Abra de novo para ver como está.', atual: a.situacao });
@@ -712,7 +743,7 @@ export class VigiaCodigoService {
     const r = linhas(
       await this.db.execute(sql`
         select id, tipo, iniciada_em, recebida_em, sem_commits, commits, testes, achados_novos, achados_repetidos, achados_voltaram,
-               jsonb_array_length(falhas_do_vigia) as falhas, email_situacao,
+               jsonb_array_length(falhas_do_vigia) as falhas, email_situacao, hub_avisa,
                to_char(recebida_em at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') as recebida_txt
           from vigia_codigo_volta
          where ${cursor ? sql`(recebida_em, id) < (${cursor.t}::timestamptz, ${cursor.id}::uuid)` : sql`true`}
@@ -810,7 +841,7 @@ function voltaDaLista(v: any) {
     achadosRepetidos: Number(v.achados_repetidos ?? 0),
     achadosVoltaram: Number(v.achados_voltaram ?? 0),
     falhas: Number(v.falhas ?? 0),
-    email: v.email_situacao ?? 'nao_precisa',
+    email: v.hub_avisa ? 'pelo_hub' : (v.email_situacao ?? 'nao_precisa'),
   };
 }
 
@@ -831,6 +862,7 @@ function achadoDaLista(a: any) {
     ultimaVoltaTipo: a.ultima_volta_tipo ?? null,
     decididoEm: a.decidido_em ? new Date(a.decidido_em).toISOString() : null,
     decisaoLink: a.decisao_link ?? null,
+    hubCodigo: a.hub_codigo ?? null,
   };
 }
 

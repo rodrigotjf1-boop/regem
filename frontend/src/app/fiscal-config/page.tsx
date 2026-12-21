@@ -13,6 +13,8 @@ import { Label } from '@/components/ui/label';
 import { CredencialFiscal } from '@/components/fiscal/credencial-fiscal';
 import { TerminaisFiscais } from '@/components/fiscal/terminais-fiscais';
 import { TributosAproximados } from '@/components/fiscal/tributos-aproximados';
+import { IbsCbsSimples } from '@/components/fiscal/ibscbs-simples';
+import { lerValorDigitado } from '@/lib/valor-digitado';
 import { NO_SERVIDOR_DA_LOJA, SoPelaNuvem } from '@/components/ui/so-pela-nuvem';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -34,7 +36,13 @@ export default function FiscalConfigPage() {
         api.fiscalConfig(),
         api.caixaConfig().catch(() => ({ caixaLivre: false })),
       ]);
-      setF(fc);
+      // A RBT12 do PGDAS-D volta do banco como "480000.00"; no campo, como a pessoa escreve ("480.000,00").
+      const rbt12 = (fc as any)?.ibscbsRbt12Pgdas;
+      setF({
+        ...fc,
+        ibscbsRbt12PgdasTexto:
+          rbt12 != null && rbt12 !== '' ? Number(rbt12).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : '',
+      });
       setCaixaLivre(!!(cc as any).caixaLivre);
     } catch (e) {
       setErro(e instanceof Error ? e.message : 'Erro ao carregar');
@@ -63,9 +71,24 @@ export default function FiscalConfigPage() {
   const set = (patch: any) => setF((s: any) => ({ ...s, ...patch }));
 
   async function salvar() {
+    // RBT12 do PGDAS-D (IBS/CBS do Simples): o texto como a pessoa escreve; o que não é valor para aqui, com o motivo.
+    const rbt12 = lerValorDigitado(f.ibscbsRbt12PgdasTexto);
+    if (rbt12 !== null && (!Number.isFinite(rbt12) || rbt12 <= 0)) {
+      toast.error('A RBT12 do PGDAS-D tem de ser um valor em reais maior que zero (ex.: 480.000,00).');
+      return;
+    }
     setSalvando(true);
     try {
       await api.setFiscalConfig({
+        ...(f.regime === 'simples'
+          ? {
+              ibscbsRegime: f.ibscbsRegime || 'sn_sem_regular',
+              ibscbsAtivSn: f.ibscbsAtivSn || '01',
+              // Os dois juntos: vazio nos dois apaga; um sem o outro o servidor recusa com o motivo.
+              ibscbsRbt12Pgdas: rbt12 === null ? null : rbt12.toFixed(2),
+              ibscbsRbt12PgdasComp: String(f.ibscbsRbt12PgdasComp ?? '').trim() || null,
+            }
+          : {}),
         ativo: f.ativo,
         ambiente: f.ambiente,
         regime: f.regime,
@@ -158,6 +181,7 @@ export default function FiscalConfigPage() {
                 <option value="normal">Regime Normal</option>
               </select>
             </div>
+            {f.regime === 'simples' && <IbsCbsSimples f={f} set={set} />}
             {/* Séries distintas por ponto de emissão: o balcão numera na série da loja e o
                 delivery na da nuvem, então uma queda de internet não faz os dois emitirem
                 notas com o mesmo número. As duas têm de ser diferentes, e nunca 0. */}

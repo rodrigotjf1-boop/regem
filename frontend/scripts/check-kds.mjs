@@ -51,6 +51,9 @@ const avisosServidor = await import(pathToFileURL(join(tmp, 'avisos-servidor.mjs
 for (const [arq, saida] of [
   [join(raiz, '..', '..', '..', 'backend', 'src', 'common', 'abertura-do-kds.ts'), 'abertura-servidor.mjs'],
   [join(raiz, 'abertura-do-kds.ts'), 'abertura-tela.mjs'],
+  // Os códigos do teclado (mig 599): a regra do servidor e a cópia da tela.
+  [join(raiz, '..', '..', '..', 'backend', 'src', 'common', 'codigos-do-kds.ts'), 'codigos-servidor.mjs'],
+  [join(raiz, 'codigos-do-kds.ts'), 'codigos-tela.mjs'],
 ])
   writeFileSync(
     join(tmp, saida),
@@ -58,6 +61,8 @@ for (const [arq, saida] of [
   );
 const aberturaServidor = await import(pathToFileURL(join(tmp, 'abertura-servidor.mjs')).href);
 const aberturaTela = await import(pathToFileURL(join(tmp, 'abertura-tela.mjs')).href);
+const codigosServidor = await import(pathToFileURL(join(tmp, 'codigos-servidor.mjs')).href);
+const codigosTela = await import(pathToFileURL(join(tmp, 'codigos-tela.mjs')).href);
 
 let n = 0;
 const caso = (nome, fn) => {
@@ -204,7 +209,9 @@ try {
     assert.deepEqual(k.etiquetasDoLugar({ senha: 111, mesa: 7, origem: 'salao' }), [{ texto: 'Mesa 7' }]);
     assert.deepEqual(k.etiquetasDoLugar({ mesa: 7, origem: 'salao' }), [], 'sem senha a mesa já é o número grande');
     assert.deepEqual(k.etiquetasDoLugar({ origem: 'balcao' }), [], 'sem senha nem número o número grande já diz "Balcão"');
-    assert.deepEqual(k.etiquetasDoLugar({ senha: 241, origem: 'delivery', plataforma: 'iFood', senhaPlataforma: '4821' }), [{ texto: 'iFood #4821' }]);
+    // Dono, 20/12/2026: "só o número da senha em destaque, com a palavra delivery" — a palavra vem antes do canal.
+    assert.deepEqual(k.etiquetasDoLugar({ senha: 241, origem: 'delivery', plataforma: 'iFood', senhaPlataforma: '4821' }), [{ texto: 'Delivery' }, { texto: 'iFood #4821' }]);
+    assert.deepEqual(k.etiquetasDoLugar({ senha: 242, origem: 'delivery' }), [{ texto: 'Delivery' }]);
     assert.deepEqual(k.etiquetasDoLugar({ senha: 14, consumo: 'viagem', origem: 'balcao', plataforma: 'Totem' }), [
       { texto: 'Viagem', cheia: true },
       { texto: 'Totem' },
@@ -270,6 +277,54 @@ try {
     assert.equal(k.decidirTecla('toque', '7', select).acao, 'ignorar');
     assert.deepEqual(k.decidirTecla('toque', '7', fora), { acao: 'digito', tomar: false }, 'número solto ainda cai na senha, como sempre foi');
     assert.deepEqual(k.decidirTecla('toque', 'Enter', fora), { acao: 'enter', tomar: false });
+  });
+
+  // 20/12/2026: quem tocava num botão e depois digitava a senha (ou o código) apertava o BOTÃO com o Enter.
+  caso('toque, com número já digitado: o Enter é da senha, mesmo com um botão em foco', () => {
+    assert.deepEqual(k.decidirTecla('toque', 'Enter', botao, true), { acao: 'enter', tomar: true }, 'toma a tecla: o botão não é apertado');
+    assert.deepEqual(k.decidirTecla('toque', 'Enter', fora, true), { acao: 'enter', tomar: false });
+    assert.equal(k.decidirTecla('toque', 'Enter', select, true).acao, 'ignorar', 'o seletor aberto continua dele');
+    assert.equal(k.decidirTecla('toque', 'Enter', outroCampo, true).acao, 'ignorar');
+    assert.equal(k.decidirTecla('toque', ' ', botao, true).acao, 'ignorar', 'Espaço continua acionando o botão');
+  });
+
+  // A tela dividida (dono, 20/12/2026): o lado sai do número GRANDE do cartão.
+  caso('pares à esquerda, ímpares à direita: pela senha; sem ela, pela mesa ou pelo número; nenhum pedido some', () => {
+    assert.equal(k.ladoDaSenha({ senha: 12 }), 'par');
+    assert.equal(k.ladoDaSenha({ senha: '241', senhaPrefixo: 'D' }), 'impar');
+    assert.equal(k.ladoDaSenha({ senha: 10 }), 'par');
+    assert.equal(k.ladoDaSenha({ senha: 12, mesa: '7' }), 'par', 'com senha, o número grande é ela');
+    assert.equal(k.ladoDaSenha({ mesa: '7' }), 'impar');
+    assert.equal(k.ladoDaSenha({ mesa: 'Varanda 4' }), 'par');
+    assert.equal(k.ladoDaSenha({ mesa: 'Varanda', numero: 3 }), 'par', 'mesa sem número: com os pares, como o cartão mostra');
+    assert.equal(k.ladoDaSenha({ numero: 99 }), 'impar');
+    assert.equal(k.ladoDaSenha({}), 'par');
+    const lista = [12, 241, 14, 15, 250].map((senha) => ({ senha }));
+    const [pares, impares] = k.dividirEmLados(lista);
+    assert.deepEqual([pares.map((p) => p.senha), impares.map((p) => p.senha)], [[12, 14, 250], [241, 15]], 'cada lado na ordem da fila');
+    assert.deepEqual(k.dividirEmLados(undefined), [[], []]);
+  });
+
+  caso('códigos do teclado: os MESMOS códigos, padrões e textos do servidor (backend/src/common/codigos-do-kds.ts)', () => {
+    assert.deepEqual([...codigosTela.CODIGOS_DO_KDS], [...codigosServidor.CODIGOS_DO_KDS]);
+    assert.deepEqual(codigosTela.CODIGOS_PADRAO, codigosServidor.CODIGOS_PADRAO);
+    assert.deepEqual(codigosTela.ROTULO_DO_CODIGO, codigosServidor.ROTULO_DO_CODIGO);
+    assert.deepEqual([codigosTela.CODIGO_MIN, codigosTela.CODIGO_MAX], [codigosServidor.CODIGO_MIN, codigosServidor.CODIGO_MAX]);
+    for (const s of [undefined, null, {}, [], 'x', { dividir: '' }, { dividir: 5555, som: '7777' }, { som: '12', escuro: '123456', xyz: '1' }])
+      assert.deepEqual(codigosTela.codigosDoKds(s), codigosServidor.codigosDoKds(s), JSON.stringify(s));
+    // O que o formulário marca é o que o servidor recusa, caso a caso.
+    const padrao = codigosTela.CODIGOS_PADRAO;
+    for (const mudado of [{}, { som: '123' }, { som: '1234567' }, { som: '12a4' }, { som: '5555' }, { dividir: '', som: '5555' }, { somar: '6666', escuro: '6666' }]) {
+      const c = { ...padrao, ...mudado };
+      const doServidor = !codigosServidor.lerCodigosDoKds({ codigos: c }).ok || codigosServidor.codigoRepetido(c) !== null;
+      assert.equal(Object.keys(codigosTela.errosDosCodigos(c)).length > 0, doServidor, JSON.stringify(mudado));
+    }
+    // Só o número inteiro é código: pedaço e número com a série continuam senha.
+    assert.equal(codigosTela.configDoCodigo(padrao, '5555'), 'dividir');
+    assert.equal(codigosTela.configDoCodigo(padrao, ' 5555 '), 'dividir');
+    for (const s of ['555', '55555', 'D-5555', 'D5555', '', undefined]) assert.equal(codigosTela.configDoCodigo(padrao, s), null, String(s));
+    assert.equal(codigosTela.configDoCodigo({ ...padrao, dividir: '' }, '5555'), null, 'código desligado');
+    assert.equal(codigosTela.configDoCodigo({ ...padrao, som: '7777' }, '7777'), 'som');
   });
 
   caso('nos dois modos: o campo da senha e os outros campos tratam a própria tecla', () => {
@@ -493,6 +548,7 @@ try {
       { canal: 'todos', ver: 'item', letra: '125', em: '2026-12-02T20:00:00.000Z', por: 'Ana' },
       { canal: 'ifood', letra: 125, som: true },
       { etapa: 'atrasados', resumo: 'fechado', xyz: 1 },
+      { dividir: 'dividida' }, { dividir: true },
       [true], null, undefined, 'x',
     ];
     for (const s of salvos)

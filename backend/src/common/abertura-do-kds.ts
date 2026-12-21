@@ -7,8 +7,9 @@
 // • O que cada tipo de tela tem: o despacho e a entrega não têm "por pedido / por item", "itens iguais", o resumo nem o
 //   filtro de etapa (o despacho sempre soma os itens; a entrega mostra só as senhas) — a gaveta não oferece, e o servidor
 //   recusa o que não vale para o tipo do KDS (V158).
-// • Salvar soma ao que estava (campo ausente fica como está — V16), lido e gravado com a linha travada (V82); a primeira
-//   configuração precisa ter TODAS as opções do tipo (a tela abre com tudo escolhido, nunca pela metade).
+// • Salvar soma ao que estava (campo ausente fica como está — V16), lido e gravado com a linha travada (V82). Grava SÓ o
+//   escolhido, também na primeira vez (ERR-1301): na opção sem escolha, vale o que o aparelho guardou — é o que a gaveta diz
+//   ("o resto, como cada aparelho escolher"). Antes o servidor exigia todas, e a 1ª configuração com uma opção só recusava.
 // • `null` = "Deixar o aparelho escolher": a tela volta a abrir como hoje (as escolhas guardadas no próprio aparelho).
 // A tela (`frontend/src/lib/abertura-do-kds.ts`) tem as MESMAS opções; o check:kds compara as duas.
 
@@ -19,6 +20,7 @@ export const OPCOES_DA_ABERTURA = {
   etapa: ['todos', 'recebido', 'preparo', 'pronto', 'atrasados'],
   ver: ['pedido', 'item'],
   itensIguais: ['separados', 'somados'],
+  dividir: ['inteira', 'dividida'],
   resumo: ['aberto', 'fechado'],
   letra: ['85', '100', '125', '150'],
   tema: ['claro', 'escuro'],
@@ -34,9 +36,13 @@ export type AberturaDoKds = AberturaEscolhida & { em: string; por: string | null
 export const CAMPOS_DA_ABERTURA = Object.keys(OPCOES_DA_ABERTURA) as CampoDaAbertura[];
 const SO_DO_PREPARO: CampoDaAbertura[] = ['etapa', 'ver', 'itensIguais', 'resumo'];
 
-/** As opções que valem para o tipo de tela (`escopo` do KDS): despacho e entrega sem as quatro do preparo. */
+/**
+ * As opções que valem para o tipo de tela (`escopo` do KDS): despacho e entrega sem as quatro do preparo; a entrega (só as
+ * senhas) também não divide a tela.
+ */
 export function camposDoTipo(escopo: string | null | undefined): CampoDaAbertura[] {
-  if (escopo === 'despacho' || escopo === 'entrega') return CAMPOS_DA_ABERTURA.filter((c) => !SO_DO_PREPARO.includes(c));
+  if (escopo === 'despacho' || escopo === 'entrega')
+    return CAMPOS_DA_ABERTURA.filter((c) => !SO_DO_PREPARO.includes(c) && !(escopo === 'entrega' && c === 'dividir'));
   return [...CAMPOS_DA_ABERTURA];
 }
 
@@ -89,6 +95,7 @@ export const ROTULO_DO_CAMPO: Record<CampoDaAbertura, string> = {
   etapa: 'Etapa',
   ver: 'Como mostra',
   itensIguais: 'Itens iguais',
+  dividir: 'Dividir a tela',
   resumo: 'Resumo de itens',
   letra: 'Tamanho da letra',
   tema: 'Tema',
@@ -100,11 +107,6 @@ export const ROTULO_DO_CAMPO: Record<CampoDaAbertura, string> = {
 export function semCarimbo(a: AberturaDoKds): AberturaEscolhida {
   const { em: _em, por: _por, ...escolhas } = a;
   return escolhas;
-}
-
-/** As opções do tipo que ainda faltam escolher (a primeira configuração precisa de todas). */
-export function faltamNaAbertura(escopo: string | null | undefined, a: AberturaEscolhida): CampoDaAbertura[] {
-  return camposDoTipo(escopo).filter((c) => a[c] === undefined);
 }
 
 /** O que mudou entre duas configurações (para a auditoria): campo, de e para. */

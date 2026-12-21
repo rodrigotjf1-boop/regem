@@ -19,14 +19,41 @@ const dia = (p: Partial<DiaEspecialDoHorario>): DiaEspecialDoHorario =>
 const resumo = (j: any) => `${j.canal} ${j.de.toISOString()} → ${j.ate.toISOString()} ${j.ateHora ?? 'fim do dia'}`;
 
 describe('a pausa do iFood e da 99 no dia especial (H3)', () => {
-  it('dia fechado (sexta, 18–00): o iFood de 1 h antes de abrir até a meia-noite; a 99 até o fim do dia', () => {
+  it('dia fechado (sexta, 18–00): o iFood de 1 h antes de abrir até a meia-noite; a 99 até a loja fechar (00:00, não 23:59)', () => {
     const p = pausasDoDiaEspecial(dia({}), SEMANA, '2026-12-25');
     expect(p.map(resumo)).toEqual([
       'ifood 2026-12-25T20:00:00.000Z → 2026-12-26T03:00:00.000Z 00:00',
-      'food99 2026-12-25T20:00:00.000Z → 2026-12-26T02:59:00.000Z fim do dia',
+      'food99 2026-12-25T20:00:00.000Z → 2026-12-26T03:00:00.000Z fim do dia',
     ]);
     expect(p.map((j) => j.chave)).toEqual(['e1:2026-12-25:ifood:18:00', 'e1:2026-12-25:food99']);
     expect(p[0].motivoTexto).toBe('Fechado hoje: Natal');
+  });
+
+  it('ERR-1849: a loja que fecha DEPOIS da meia-noite (19:00–00:30, a loja-piloto): a 99 até as 00:30 do dia seguinte', () => {
+    // Antes a 99 ia só até as 23:59 e reabria — a loja "fechada" na véspera de Natal ficava com a 99 aberta até as 00:30.
+    const piloto = [0, 1, 2, 3, 4, 5, 6].map((d) => ({ dia: d, abre: '19:00', fecha: '00:30', ativo: true }));
+    const p = pausasDoDiaEspecial(dia({ data: '2026-12-24', nome: 'Fechados, Feliz Natal !!!' }), piloto, '2026-12-24');
+    expect(p.map(resumo)).toEqual([
+      'ifood 2026-12-24T21:00:00.000Z → 2026-12-25T03:30:00.000Z 00:30',
+      'food99 2026-12-24T21:00:00.000Z → 2026-12-25T03:30:00.000Z fim do dia',
+    ]);
+    // às 23:59 e às 00:15 a pausa da 99 ainda vale (é a janela da rotina); às 00:29:30 já é o fim
+    expect(pausasDeAgora(p, new Date('2026-12-25T02:59:00Z')).map((j) => j.canal)).toEqual(['ifood', 'food99']);
+    expect(pausasDeAgora(p, new Date('2026-12-25T03:15:00Z')).map((j) => j.canal)).toEqual(['ifood', 'food99']);
+    expect(pausasDeAgora(p, new Date('2026-12-25T03:29:30Z'))).toEqual([]);
+  });
+
+  it('ERR-1849: a loja com almoço e jantar no dia fechado — uma pausa da 99 por abertura (a 99 volta sozinha no jantar)', () => {
+    const dois = [5].map((d) => [
+      { dia: d, abre: '11:00', fecha: '15:00', ativo: true },
+      { dia: d, abre: '18:00', fecha: '23:00', ativo: true },
+    ]).flat();
+    const p = pausasDoDiaEspecial(dia({}), dois, '2026-12-25');
+    expect(p.filter((j) => j.canal === 'food99').map(resumo)).toEqual([
+      'food99 2026-12-25T13:00:00.000Z → 2026-12-25T18:00:00.000Z fim do dia',
+      'food99 2026-12-25T20:00:00.000Z → 2026-12-26T02:00:00.000Z fim do dia',
+    ]);
+    expect(p.filter((j) => j.canal === 'food99').map((j) => j.chave)).toEqual(['e1:2026-12-25:food99:11:00', 'e1:2026-12-25:food99:18:00']);
   });
 
   it('outro horário (quinta, das 18 às 21; o normal é até 23): só o iFood, das 21 às 23; a 99 não', () => {
@@ -62,7 +89,9 @@ describe('a pausa do iFood e da 99 no dia especial (H3)', () => {
     const p = pausasDoDiaEspecial(dia({}), SEMANA, '2026-12-25');
     expect(pausasDeAgora(p, new Date('2026-12-25T19:59:00Z'))).toEqual([]); // 16:59 em São Paulo
     expect(pausasDeAgora(p, new Date('2026-12-25T20:00:00Z')).map((j) => j.canal)).toEqual(['ifood', 'food99']);
-    expect(pausasDeAgora(p, new Date('2026-12-26T02:58:30Z')).map((j) => j.canal)).toEqual(['ifood']); // a 99 já no fim do dia
+    // ERR-1849: a 99 vai até a loja fechar (00:00), como o iFood — antes saía às 23:59
+    expect(pausasDeAgora(p, new Date('2026-12-26T02:58:30Z')).map((j) => j.canal)).toEqual(['ifood', 'food99']);
+    expect(pausasDeAgora(p, new Date('2026-12-26T02:59:30Z'))).toEqual([]);
     expect(pausasDeAgora(p, new Date('2026-12-26T03:00:00Z'))).toEqual([]);
   });
 });

@@ -39,14 +39,14 @@
 | Conexão com a SEFAZ: SOAP 1.2, certificado de cliente, raiz ICP-Brasil, consulta de status | Existe — `sefaz/` (etapa C1) |
 | **Transmissão real à SEFAZ** (`NFeAutorizacao4`, lote síncrono) | Existe — `sefaz/autorizacao.ts` (etapa C2) |
 | NFC-e de teste em homologação (1 item de R$ 1,00, sem venda) | Existe — rota só-nuvem + botão na tela (etapa C2) |
-| Validação do XML contra o **XSD oficial** dentro da suíte | Existe — `nfce-xsd.spec.ts`. ⚠️ **Usamos o `PL_009_V4`; o vigente é o `PL_010f_v1.04` (31/08/2026)** — e ele traz só o leiaute: web services e eventos vêm em pacotes separados (não existe pacote "tudo em um") |
+| Validação do XML contra o **XSD oficial** dentro da suíte | Existe — `nfce-xsd.spec.ts`, com o pacote **`PL_010i` v1.02** desde 21/12/2026 (traz os campos da reforma e os do Simples; carrega também o `DFeTiposBasicos_v1.00.xsd`). O pacote traz só o leiaute: web services e eventos vêm em pacotes separados (não existe pacote "tudo em um") |
 | **NFC-e AUTORIZADA pela SEFAZ** (homologação, SVRS/RJ) | ✅ 22/09/2026 — nº 2, série 51, protocolo `333260002547395`, cStat 100 |
 | Consulta da situação pela chave (`NFeConsultaProtocolo4`) + resolução da nota `pendente` | Existe — `sefaz/consulta-protocolo.ts`, rota, botão e job (P18) |
 | **Inutilização** de numeração (`NFeInutilizacao4`) + relatório de lacunas | Existe — `sefaz/inutilizacao.ts`, migs 282/283 (P19) |
 | Reaproveitamento de número | **NÃO EXISTE — e não vai existir**: o MOC veda (ver §5.1) |
 | Cancelamento por substituição (evento 110112, 168 h) | Existe — `sefaz/evento-cancelamento.ts`, mig 284 (P20) |
 | Contingência off-line `tpEmis=9` (fila + efetivação) | NÃO EXISTE — **mas o bloqueio caiu: o RJ PERMITE** (P21 resolvida, §7) |
-| Grupos IBS/CBS/IS (reforma) | NÃO EXISTE |
+| Grupos IBS/CBS/IS (reforma) | **Só o do Simples sem o regime regular (CRT 1)** — 21/12/2026, mig 601: `cAtivSN` em cada item, `IBSCBS` com `gTribSN`, `vItem`, `IBSCBSTot` e `vNFTot` (§6, "IBS e CBS na nota do Simples"). Obrigatório em produção a partir de 01/03/2027. O regime normal (CRT 3), o Simples com o regime regular, o CRT 2 e o IS: NÃO EXISTEM |
 | **Valor aproximado dos tributos (Lei 12.741)** — `vTotTrib` por item e no total, frase no `infCpl`/DANFE, pela tabela do IBPT | Existe — `tributos-aproximados.ts`, `ibpt/` (mig 291). A tabela é enviada no console da distribuição (aba Atualizações) e o servidor da loja baixa a da UF dele. Sem tabela vigente a nota sai sem os valores. **Opcional (mig 292):** o lojista informa o token dele do IBPT na Configuração fiscal e a empresa ganha tabela PRÓPRIA, atualizada todo dia pela API (`ibpt-api.ts`, `ibpt-token.ts`) |
 
 **O emissor já fala com a SEFAZ de verdade**: monta, assina, transmite e só grava "autorizada" com
@@ -61,7 +61,7 @@ estão **feitos**. O modo simulado continua recusado em produção (§5).
 | 2 | **Tratamento da denegação está errado** | não existe mais denegação por emitente irregular na NFC-e: virou **rejeição 781**, que **não consome número**. Hoje avançamos o contador à toa — ver §6 |
 | 3 | **Limite de identificação do consumidor** | usamos o default nacional; **no RJ é R$ 2.000** e nenhuma UF usa R$ 10.000 — ver §2 |
 | 4 | **Entrega do certificado ao servidor LOCAL** | recifrado com a chave dele |
-| 5 | **Grupos IBS/CBS** | ver §4 |
+| 5 | **Grupos IBS/CBS** | ver §4. O do Simples sem o regime regular existe desde 21/12/2026 (§6); os demais regimes, não |
 
 ---
 
@@ -166,11 +166,11 @@ Decreto 12.955/2026 (RCBS); Resolução CGIBS nº 6/2026 (RIBS).
 |---|---|---|
 | ~~03/08/2026~~ 🔴 **SEM DATA** | Grupo `IBSCBS` obrigatório em todo item — **a NT 2025.002 v1.51 RISCOU as datas** (03/08/2026 para CRT 3 e 04/01/2027 para Simples/MEI). Texto vigente da RV **UB12-10**: *"Implementação futura"*. A obrigação **legal** existe desde 01/01/2026; a **técnica**, não. Quase toda consultoria ainda publica as datas antigas | — |
 | **05/10/2026** ⚠️ **em 12 dias** | **`cStat 120`** ("autorizado com alerta", **só NFC-e**) entra em produção, com a RV `5E17-65`. Alertas no grupo **PR13** (`cMsg`/`xMsg`, até 5) — e **rejeição também devolve os alertas já coletados** | todos |
-| **31/12/2026** 🔴 | **Vence o benefício de bar e restaurante no país inteiro**: Convênios ICMS **91/2012** e **09/1993** prorrogados só até lá (Conv. ICMS 21/26). No **mesmo dia** vencem **SC** (carga 3,2% → volta a 12%) e **SP** (regime de 4%) | **o nosso ramo-âncora** |
+| ~~31/12/2026~~ **31/12/2028** | **O benefício de bar e restaurante foi prorrogado**: os Convênios ICMS **91/2012** e **09/1993** valem até 31/12/2028 (Conv. ICMS 131/2026, cláusula primeira, itens CXXVII e XXI; ratificado pelo Ato Declaratório CONFAZ 29/2026). O **9/93 não vale em SP** (cláusula terceira). ⚠️ O convênio só autoriza: cada estado precisa prorrogar na norma dele, e o regime de 4% de **SP** e a carga de 3,2% de **SC** ainda estão com 31/12/2026 até sair o ato do estado | **o nosso ramo-âncora** (regime normal; no Simples o ICMS vai no DAS) |
 | **03/08/2026** | `xMun`, endereço e CPF/CNPJ obrigatórios em **operação não presencial** (Ajuste 9/26) | todos |
 | **01 a 30/09/2026** | Janela de opção do **Simples** pelo regime regular de IBS/CBS (efeitos 01/01/2027, cancelável até 30/11) | clientes do Simples |
 | **05/10/2026 HML · 03/11/2026 PROD** | NT 2026.006 — grupo **`YC gPgtoVinc`** + evento **110300** (split payment). **Não está no pacote de schemas atual** → nova troca de XSD | todos |
-| **01/01/2027** | Grupo IBS/CBS obrigatório para **Simples/MEI** (rejeição a partir de **04/01/2027**) | **CRT 1/2/4 — a maioria dos bares e restaurantes** |
+| **01/03/2027** | Grupo IBS/CBS obrigatório na **NF-e e na NFC-e do Simples** (era 01/01/2027; mudou no Ato Conjunto RFB/CGIBS nº 7/2026, que deu nova redação ao nº 4/2026, art. 1º, § 1º). É a data da obrigação **legal**: a rejeição automática (1115) segue "implementação futura" em produção (NT 2025.002-RTC v1.61, 09/12/2026). O MEI não informa os campos (NT 2026.005, item 2.3). **O Regem emite o do CRT 1 sem o regime regular desde 21/12/2026** (§6): em produção, a partir de 01/03/2027 (no fuso da UF), a nota do CRT 1 sem o grupo completo é recusada antes do número; em homologação, o grupo vai sempre que dá. CRT 2 e Simples com o regime regular: ainda não | **CRT 1/2 — a maioria dos bares e restaurantes** |
 | **01/01/2027** | **CBS cheia**; **PIS e COFINS extintos**; IPI a zero; **Imposto Seletivo** começa. `pIBSUF` e `pIBSMun` passam a **0,05%** cada | todos |
 | **02/12/2026 · 01/01/2027** | **iFood: o subsídio do iFood no carrinho e no item vira DESCONTO na nota** (comunicado aos parceiros recebido em 27/11/2026; a documentação de Detalhes do Pedido para Restaurantes é atualizada em 02/12/2026; vale a partir de 01/01/2027, com o cronograma de transição ainda a ser comunicado) → **§4.4** | pedidos do iFood |
 | **2029-2032** | ICMS e ISS reduzidos a 9/10, 8/10, 7/10 e 6/10; IBS sobe na mesma medida | todos |
@@ -238,33 +238,25 @@ Developer Portal sai em **02/12/2026**; o iFood avisou que **o cronograma de tra
 reforma pode trazer novas mudanças na Merchant API. Status das datas: `OFICIAL` (comunicado do canal), cronograma de
 transição `NÃO CONFIRMADO`.
 
-**Como o Regem faz hoje** (a regra atual da documentação do iFood):
-- `delivery/adapters.ts` (`adaptarIfood`) grava cada patrocínio de cada benefício em `pedido_externo.descontos` (jsonb), com
-  `quemBanca`: `loja` (MERCHANT), `marketplace` (**IFOOD, EXTERNAL e CHAIN juntos**) ou `indefinido`; `alvo` = o `target`.
-  O payload inteiro fica em `pedido_externo.raw` (mig 039) — dá para recalcular pedidos antigos.
-- `fiscal/destinatario.ts` (`valoresFiscaisDoPedido`): o desconto da nota = só o bancado pela **loja**, fora o de
-  `DELIVERY_FEE`. O bancado pelo marketplace não entra (a base fica cheia, porque a loja recebe no repasse).
-- `nfce-xml.builder.ts`: `vNF = vProd − vDesc + vFrete + vOutro`, com **um** `detPag` no valor da nota. Hoje o subsídio
-  do iFood entra embutido nesse pagamento.
-- `common/faturamento.ts` (`descontoLojaProduto`) segue a mesma regra no faturamento gerencial; `desconto_marketplace`
-  "volta no repasse".
-
-**O que muda no Regem (plano — implementar contra a documentação de 02/12, regra V20):**
-1. **Adaptador:** guardar em cada linha de `descontos` o patrocinador como veio (`IFOOD`, `MERCHANT`, `EXTERNAL`, `CHAIN`) e o
-   `targetId` — hoje IFOOD, EXTERNAL e CHAIN viram o mesmo `marketplace` e a regra nova precisa separá-los. Jsonb, sem
-   migration; `quemBanca` continua como está (o faturamento e o repasse dependem dele).
-2. **Nota:** desconto fiscal = o da loja (como hoje) **+ o do IFOOD em `CART`, `ITEM` ou `PROGRESSIVE_DISCOUNT_ITEM`**, nos
-   pedidos da vigência em diante. `ITEM` vai no `vDesc` **do item** do `targetId` (o desconto de item não se rateia — importa
-   para a segregação do regime de bar e restaurante, §4.2); `CART` se rateia como hoje. `EXTERNAL`, `CHAIN` e `DELIVERY_FEE`
-   nunca. O `detPag` acompanha o `vNF` novo (o cliente pagou o líquido).
-3. **Vigência como dado, não literal:** data de início configurável na distribuição (padrão 01/01/2027 00:00 de Brasília,
-   pela data do pedido), porque o cronograma de transição ainda não saiu.
-4. **Faturamento gerencial e conferência do repasse: não mudam** — o dinheiro que entra é o mesmo. O total da nota do pedido
-   do iFood fica menor que o faturamento pelo valor do subsídio; o relatório que compara os dois explica a diferença.
-5. **Testes** com os exemplos do comunicado (CART R$ 10,00 IFOOD; ITEM R$ 4,99 IFOOD + MERCHANT R$ 0,00; DELIVERY_FEE;
-   EXTERNAL e CHAIN) e um pedido de cada lado da data de vigência.
+**Como o Regem faz** (desde 20/12/2026; sem migration):
+1. **O tradutor do pedido decide, uma vez só.** `delivery/adapters.ts` (`adaptarIfood`) grava cada patrocínio de cada benefício em
+   `pedido_externo.descontos` (jsonb) com `quemBanca` (`loja`, `marketplace` ou `indefinido`, como sempre), o `patrocinador` como
+   veio (`MERCHANT`, `IFOOD`, `EXTERNAL`, `CHAIN`), o item (`alvoId`) e, no subsídio do iFood que é desconto da nota, `naNota`.
+   A regra está em `fiscal/subsidio-ifood.ts`: patrocinador `IFOOD`, alvo `CART`, `ITEM` ou `PROGRESSIVE_DISCOUNT_ITEM`, pedido
+   feito a partir da data.
+2. **A nota lê a marca.** `fiscal/destinatario.ts` (`valoresFiscaisDoPedido`): o desconto da nota = o bancado pela loja + o marcado
+   `naNota`, sempre fora o de `DELIVERY_FEE`. O `vNF` e o `detPag` acompanham: são o que o cliente pagou.
+3. **A data é um ajuste da distribuição.** `IFOOD_SUBSIDIO_NA_NOTA_DESDE` (padrão: 01/01/2027, meia-noite de Brasília), pela data do
+   pedido. Se o iFood mudar o calendário, muda-se na nuvem, e a marca viaja com o pedido: o servidor da loja só a lê.
+4. **Faturamento gerencial e repasse não mudam.** Seguem por `quemBanca`; o dinheiro que entra é o mesmo. A nota do pedido do iFood
+   fica menor que o faturamento pelo valor do subsídio.
+5. **O desconto de item ainda é rateado.** O de `ITEM` entra no desconto da nota e é rateado entre as linhas, como o da loja sempre
+   foi. O item certo já fica gravado (`alvoId`); pôr o desconto só nele anda junto com a separação do regime de bar e restaurante
+   (§4.2), que é onde a diferença aparece.
 6. **Contador da loja:** confirmar o tratamento contábil do subsídio que o iFood paga no repasse (deixa de estar dentro da
    venda da nota). Não é decisão do sistema.
+
+Testes: `fiscal/subsidio-ifood.spec.ts`, com os exemplos do comunicado e um pedido de cada lado da data.
 
 **Na reforma:** o `vDesc` sai da base do IBS/CBS em todos os anos (base da skill `cupom-fiscal`, ref. 09 §4) — o subsídio do
 iFood como desconto **reduz a base** da nota. O Simples entra no IBS/CBS em 2027 (§4, calendário). Fora deste comunicado:
@@ -364,8 +356,8 @@ farmácia — `sponsorshipLiability` `OWN`/`PARTNER`), que não é o nosso ramo.
   produção começaria no número seguinte ao último teste, e os números dos testes seriam, para o Fisco,
   buraco na sequência de produção. A reserva recusa e manda usar outra série (ERR-085).
 - **O XML é validado contra o SCHEMA OFICIAL nos testes** (`nfce-xsd.spec.ts`, XSDs do pacote
-  **PL_009_V4** em `backend/src/modules/fiscal/xsd/`, sem edição — 🔴 **o vigente é o `PL_010f_v1.04`,
-  de 31/08/2026; atualizar**): venda simples, nota com frete,
+  **PL_010i** v1.02 em `backend/src/modules/fiscal/xsd/`, sem edição — era o `PL_009_V4` até 21/12/2026): venda simples,
+  a do Simples com o IBS e a CBS (`gTribSN`), nota com frete,
   desconto, complemento e responsável técnico, e a de homologação. Motivo: a primeira nota
   transmitida foi rejeitada com **225 — Falha no Schema XML** apontando `enderEmit/cPais`, e o
   elemento apontado não era o errado — era o que apareceu **no lugar** do que faltava. Cada
@@ -608,6 +600,46 @@ farmácia — `sponsorshipLiability` `OWN`/`PARTNER`), que não é o nosso ramo.
 - **`csc_token` em texto puro foi esvaziado** na mig 279: desde a mig 278 a `fiscal_config` desce
   para as lojas, e o segredo seria copiado para cada uma.
 
+### IBS e CBS na nota do Simples (21/12/2026, mig 601 — plano IB-1 a IB-5)
+
+Só a loja do **Simples sem o regime regular (CRT 1)**. Fontes: **NT 2026.005 v1.01**, item 2.3 e tabela 2.3 (o que o
+Simples sem o regime regular informa: sem `tpRegimeIBSCBS`, `cAtivSN` em cada item, sem `gIBSCBS`, o grupo `gTribSN` com
+`gIBSSN`/`gCBSSN`, o total pela soma; rejeições 1275 a 1284); **NT 2025.002-RTC v1.61** (09/12/2026: `vItem`, `vNFTot`
+= soma dos `vItem`, regra W60-10 → 1094, e o pagamento conferido contra o `vNFTot`, YA03/YA09 → 865/866); pacote de esquemas
+**`PL_010i` v1.02** (a ordem e o tipo de cada campo); **LC 123/2006, art. 18 e Anexo I** (alíquota efetiva pela RBT12) com a
+partilha de 2027–2028 da **LC 214/2025**.
+
+- **O que vai no XML** (`nfce-xml.builder.ts`): `cAtivSN` depois do `indTot` (I17d; hoje só `01` — revenda ou venda de
+  mercadoria do Anexo I); `IBSCBS` depois do `COFINS` (UB12) com o `CST` tirado dos três primeiros dígitos do `cClassTrib` e o
+  `gTribSN` (`pIBSSN`/`vIBSSN`, `pCBSSN`/`vCBSSN`); `vItem` depois do `</imposto>` (= `vProd − vDesc + vFrete + vOutro` do
+  item, em centavos, com o frete e o desconto já rateados pelo maior resto); no total, `IBSCBSTot` com `vBCIBSCBS` 0,00 e o
+  `gTribSN` com a soma dos itens, e o `vNFTot`. O valor do item é `base × p / 100` com 8 casas e arredondamento **meio para o
+  par** (HALF_EVEN), 2 casas na nota. Se o `vNFTot` não bate com o `vNF`, a montagem recusa antes do número (o pagamento é
+  conferido contra ele). MEI (CRT 4) e regime normal (CRT 3) não levam nada disso.
+- **`cClassTrib` do produto** (`produto.ibscbs_cclass_trib`): em branco = **sugestão pela família** (`ibscbs-classificacao.ts`,
+  a mesma regra no servidor e na tela — `npm run check:ibscbs` compara), nesta ordem: bebida alcoólica (NCM 2203 a 2208) →
+  **000001** (CST 000); com ficha técnica (preparado na casa) → **200047** (CST 200); revenda (ligado a item de estoque, CSOSN
+  500 ou NCM do capítulo 22) → **000001**; o resto → **200047**. A loja escolhe outro no cadastro do produto (Fiscal). A taxa de serviço tributada sai como 200047. A redução de 40%
+  do regime de bar e restaurante **não entra** na conta do Simples (a alíquota é a do Anexo I).
+- **Configuração fiscal** (`fiscal_config`, só no Simples): o regime do IBS e da CBS (`sn_sem_regular` de fábrica;
+  `sn_com_regular` existe na lista, mas não emite), a atividade (`01`) e a **RBT12 do PGDAS-D com a competência** (AAAA-MM),
+  informadas juntas ou nenhuma.
+- **A alíquota** (`aliquota-simples.ts`): RBT12 → faixa do Anexo I de 2027–2028 → efetiva = (RBT12 × nominal − parcela a
+  deduzir) / RBT12 → `pCBSSN` = 15,33% da efetiva e `pIBSSN` = 0,17% (faixas 1 a 5), 4 casas, HALF_EVEN. A 6ª faixa (acima de
+  R$ 3,6 milhões) e acima de R$ 4,8 milhões **recusam** (a partilha é outra). A RBT12 vem do **PGDAS-D informado** quando é da
+  mesma competência; senão, das **vendas do Regem** (a "venda que conta", gorjeta fora) de todas as lojas com a mesma raiz de
+  CNPJ, nos 12 meses antes do mês da emissão, no fuso da UF. Sem venda antes da janela ou com mês vazio na janela, **não
+  adivinha**: pede a RBT12 do PGDAS-D.
+- **Como a alíquota chega ao servidor da loja:** a nuvem calcula (`AliquotaSimplesService`, a cada 10 min, `@Cron('40 */10 * *
+  * *')`, e ao salvar a Configuração fiscal) e grava a "foto" em `fiscal_config.ibscbs_aliquota` (competência, origem, RBT12,
+  faixa, efetiva, `pIBSSN`, `pCBSSN` ou o motivo). A `fiscal_config` desce para a loja pelo sync; a coluna nova entra sozinha
+  pela reconciliação do edge (`sync-reconciliacao.mjs`), sem mudar o daemon. A loja só usa a foto da **competência da
+  emissão**; no primeiro dia do mês a conta é refeita de hora em hora (venda atrasada da virada).
+- **Quando vale** (`decidirIbsCbsSimples`): em **produção**, a partir de **01/03/2027 no fuso da UF**, a nota do CRT 1 sem
+  o grupo completo é **recusada antes do número** com o que falta (regime, atividade, alíquota da competência, `cClassTrib` dos
+  itens); antes da data, nada muda. Em **homologação**, o grupo vai sempre que está completo e, faltando algo, a nota sai sem
+  ele.
+
 ---
 
 ### 5.1 D9 — número não se reaproveita (decisão revista em 22/09/2026)
@@ -672,7 +704,8 @@ por inutilização — nunca reusado.
 | **B3** | **Transportador na logística do marketplace** (P27) — hoje declaramos a própria loja em toda entrega com `indPres=4` | Depende do B1 |
 | **B4** | **Lista completa das séries já em uso** no estabelecimento | Da Eclética (ou do portal da SEFAZ). É o que destrava o A2 |
 | **B5** | **Quem documenta qual venda: Regem ou Eclética** | Da loja. Hoje a Eclética já emite NFC-e para este CNPJ. Se a mesma venda passar pelos dois sistemas, saem **duas notas para uma venda** — receita em dobro no Simples. Antes de ligar a emissão automática em produção, cada canal (balcão, totem, delivery próprio, marketplace) precisa ter **um** emissor definido. **O interruptor existe desde 24/09/2026**: Configuração fiscal → Terminais que emitem NFC-e |
-| **B6** | **Subsídio do iFood como desconto na nota a partir de 01/01/2027** (§4.4) — separar o patrocinador no adaptador, levar o IFOOD de `CART`/`ITEM`/`PROGRESSIVE_DISCOUNT_ITEM` ao `vDesc` (o de item no próprio item), vigência configurável, testes com os exemplos do comunicado | Do iFood: a documentação de Restaurantes (02/12/2026) e o **cronograma de transição** (ainda não comunicado). Do contador da loja: o tratamento contábil do subsídio pago no repasse |
+| **B6** | **Subsídio do iFood como desconto na nota a partir de 01/01/2027** (§4.4) — **feito em 20/12/2026** (o IFOOD de `CART`/`ITEM`/`PROGRESSIVE_DISCOUNT_ITEM` vai ao `vDesc`, com a data como ajuste). Falta o desconto de item no próprio item, junto com a separação do regime de bar e restaurante (§4.2) | Do iFood: a documentação de Restaurantes (02/12/2026) e o **cronograma de transição** (ainda não comunicado). Do contador da loja: o tratamento contábil do subsídio pago no repasse |
+| **B7** | **IBS e CBS do Simples (21/12/2026): a RBT12 do PGDAS-D todo mês** enquanto o Regem não tiver as vendas dos 12 meses antes da competência — sem ela, a partir de 01/03/2027 a nota de produção do CRT 1 é recusada com o motivo. Também: **o contador confere o `cClassTrib`** sugerido de cada produto (Cadastros › Produtos › Fiscal) e a atividade `01` | Do lojista e do contador (Configuração fiscal › "IBS e CBS do Simples") |
 
 ### C. Pronto, mas ainda não nas lojas
 
@@ -692,6 +725,7 @@ por inutilização — nunca reusado.
 | **D5** | O **302** está no `DENEGADO` do `autorizacao.ts` e da consulta, mas no MOC on-line vigente ele é **rejeição** do destinatário ("Rej.", regra 5E17-43, só modelo 55, NT 2019.001). Sem efeito na NFC-e (a regra não é do modelo 65) — corrigir junto com a próxima mexida na classificação. |
 | **D6** | **Aviso de versão nova do IBPT pela API deles** (Lei 12.741). O verificador de hoje olha só a vigência da tabela enviada; a API do IBPT devolve a versão vigente em cada consulta e daria o aviso no dia 20, sem dado de cliente (uma consulta genérica por UF). Precisa do token da empresa Regem no site do IBPT. **Em parte resolvido (28/09):** loja que informa o token dela recebe a versão nova pela API todo dia (mig 292); para as demais, o dono decidiu seguir com o envio mensal da tabela da DMS. |
 | **D7** | **Exceção da TIPI (`ex`) no cadastro do produto** (Lei 12.741). O cálculo usa a linha do NCM sem exceção; o caso comum em restaurante é o pão francês (NCM 1905.90.90, ex 01, carga menor). Precisa de campo no produto e de o contador informar. |
+| **D8** | **IBS e CBS do Simples — o que ficou de fora em 21/12/2026:** o CRT 2; o Simples com o regime regular (`sn_com_regular`, que leva o grupo do regime normal); `cAtivSN` 02, 03, 04 e 90 (a lista aceita só o 01 e recusa o resto); a empresa com menos de 12 meses de atividade (a lei proporcionaliza; o Regem recusa e pede a RBT12 do PGDAS-D); o item pesado em que a soma dos `vProd` de 2 casas não bate com o total (a montagem recusa antes do número); a tabela do Anexo I depois de 2028 (a partir da competência 2029-01 a foto sai com o motivo). |
 
 ---
 
@@ -723,8 +757,9 @@ por inutilização — nunca reusado.
 | ~~P24~~ | ~~Limite de identificação por UF não é configuração~~ — **RESOLVIDO 23/09/2026** (mig 285): tabela por UF em `fiscal/destinatario.ts` + `fiscal_config.limite_identificacao` por loja; UF fora da tabela cai no piso mais restritivo conhecido | — |
 | P26 | **CNPJ dos intermediadores (iFood, 99Food…)** não está cadastrado (novo) | O número vai dentro de documento fiscal: tem de vir da **nota de serviço que a plataforma emite contra a loja**. Até lá, `CNPJ_INTERMEDIADOR` fica vazio e o pedido de marketplace é **recusado com o motivo**, nunca emitido como venda direta |
 | P27 | **Transportador em pedido com logística do marketplace** (novo) | Hoje declaramos a própria loja em toda entrega com `indPres=4`. Quando quem leva é a logística do canal, o transportador correto seria o do canal — depende do P26 |
-| P25 | **Benefício de bar e restaurante vence em 31/12/2026** (novo) | Acompanhar CONFAZ e DOE em nov–dez/2026 — vence no país inteiro, **na mesma data da CBS cheia** |
+| P25 | **Benefício de bar e restaurante: a prorrogação de cada estado** | Nacional resolvido em 20/12/2026: até 31/12/2028 (Conv. ICMS 131/2026). Falta conferir o ato do estado de cada loja do regime normal, a começar por SP e SC |
 | P28 | **CNPJ com letras (alfanumérico) na NFC-e** (novo, 16/12/2026 — AG0, C4). O cadastro do Regem aceita o CNPJ alfanumérico (IN RFB 2.119/2022 alterada pela IN RFB 2.229/2024; a regra em `backend/src/common/cnpj.ts`). O leiaute da nota com o CNPJ com letras no emitente, no destinatário e na chave de acesso é o da **NT 2026.004** (v1.00 de 30/04/2026, v1.01 de 08/06/2026; pacote PL_010d v1.03 de 10/07/2026) — **[confirmar]** a data em que ele vale em produção na SVRS e em cada UF, e **[confirmar]** a conta do dígito da chave de acesso com letras (não achada na pesquisa de 16/12). O Regem monta o leiaute anterior | **Até confirmar, o Regem NÃO força:** o emitente com letras recusa a emissão com o motivo (`fiscal/cnpj-na-nfce.ts`, `MOTIVO_NFCE_CNPJ_COM_LETRAS`, antes do número e dentro da reserva); chave, XML, inutilização e cancelamento recusam (`cnpjDaNfce`) em vez de tirar as letras; o cliente com CNPJ com letras não vai na nota (`documentoUtilizavel`; acima do limite de identificação, a recusa diz o motivo) e é recusado na hora onde se informa o documento para a nota (cardápio — `cardapio.service.ts`, `etapas.ts`, `use-cardapio.ts` —, atendente — `cpf_na_nota` com `cnpj_com_letras` — e painel — `CNPJ_COM_LETRAS`). Quando o leiaute novo entrar: trocar o XSD, o `<CNPJ>` do emitente, do destinatário e do transportador, a chave e o QR, e tirar essas recusas (`grep` de `MOTIVO_NFCE_CNPJ_COM_LETRAS`, `cnpjDaNfce`, `cnpj_com_letras`, `CNPJ_COM_LETRAS`, "CNPJ com letras") |
+| P29 | **IBS e CBS na nota do Simples — o que falta confirmar** (novo, 21/12/2026). (a) O `vBCIBSCBS` do `IBSCBSTot` vai **0,00** (o campo é obrigatório no esquema e a NT 2026.005 não dá a base para o Simples sem o regime regular) **[confirmar]**; (b) `pIBSSN` e `pCBSSN` com **4 casas, meio para o par**, a partir da efetiva exata **[confirmar]** com a calculadora da RFB; (c) a partilha de 2027–2028 do Anexo I (CBS 15,33% e IBS 0,17% da efetiva nas faixas 1 a 5) como recebida — **[confirmar no DOU]**; (d) a taxa de serviço tributada como **200047** e a regra da sugestão de `cClassTrib` — **[confirmar com o contador]**; (e) se a homologação da SVRS/RJ já aceita `vItem`, `vNFTot` e `gTribSN` hoje (a NT 2025.002 v1.61 põe o `vNFTot` obrigatório em homologação em 29/03/2027 e em produção em 26/04/2027) **[confirmar na 1ª nota de homologação]**; (f) a virada da competência e a janela da RBT12 no fuso da UF **[confirmar com o contador]**; (g) o que muda na partilha quando a atividade é a 02 **[confirmar]** | Até confirmar: o grupo sai como está no §6 ("IBS e CBS na nota do Simples") e só é obrigatório em produção a partir de 01/03/2027. Mudou algum → `ibscbs-simples.ts` (tabela e arredondamento), `nfce-xml.builder.ts` (o total) e os testes `ibscbs-simples.spec.ts` e `nfce-xsd.spec.ts` |
 | ~~P20~~ | ~~Cancelamento por substituição~~ — **RESOLVIDO 23/09/2026** (mig 284): evento 110112, re-consulta da nota "inexistente" dentro das 168 h, lista de duplicidades com o prazo restante e cancelamento pela tela. | — |
 | ~~P19~~ | ~~Número queimado~~ — **RESOLVIDO 22/09/2026** (migs 282/283): inutilização implementada; reaproveitamento descartado por vedação do MOC (ver §5.1). | — |
 | ~~P18~~ | ~~Nota que fica `pendente`~~ — **RESOLVIDO 22/09/2026** (mig 281): consulta pela chave, carência de 2 min para o 217, job nas duas pontas e a venda consultando antes de emitir. | — |
@@ -737,6 +772,9 @@ por inutilização — nunca reusado.
 
 | Data | O que mudou |
 |---|---|
+| 21/12/2026 | **IBS e CBS na NFC-e do Simples sem o regime regular (CRT 1)** — fases 1 a 4 do plano IB-1 a IB-5 (§6, "IBS e CBS na nota do Simples"; mig 601). Esquemas no `PL_010i` v1.02; `cAtivSN`, `IBSCBS`/`gTribSN`, `vItem`, `IBSCBSTot` e `vNFTot` no XML; o `cClassTrib` do produto (sugestão pela família, ajustável); regime, atividade e RBT12 do PGDAS-D na Configuração fiscal; a alíquota do Anexo I calculada na nuvem pela RBT12 (PGDAS-D da competência ou as vendas do Regem) e descida à loja na `fiscal_config`; em produção, a partir de 01/03/2027 no fuso da UF, a nota do CRT 1 sem o grupo completo é recusada antes do número. Fontes: NT 2026.005 v1.01 (item e tabela 2.3), NT 2025.002-RTC v1.61, pacote PL_010i v1.02, LC 123/2006 (art. 18 e Anexo I) com a LC 214/2025. O que falta confirmar: P29; o que ficou de fora: D8; da loja: B7. |
+| 20/12/2026 | **O subsídio do iFood vira desconto na nota nos pedidos feitos a partir de 01/01/2027** (§4.4, pendência B6). O tradutor do pedido marca a linha (`naNota`) e a nota a soma ao `vDesc`; indústria, rede e taxa de entrega continuam fora, e o faturamento e o repasse não mudam. A data é um ajuste da distribuição (`IFOOD_SUBSIDIO_NA_NOTA_DESDE`). Feito pelo comunicado oficial; a página de Restaurantes do portal do iFood ainda precisa ser conferida por uma pessoa. Sem migration. |
+| 20/12/2026 | **Duas datas do calendário corrigidas** (§4). O IBS e a CBS na nota do Simples são obrigação legal a partir de **01/03/2027**, sem data para a rejeição automática. O benefício de ICMS de bar e restaurante foi prorrogado até **31/12/2028** pelo Conv. ICMS 131/2026; falta o ato de cada estado (P25). |
 | 16/12/2026 | **CNPJ com letras (alfanumérico): o cadastro aceita, a NFC-e ainda recusa com o motivo** (pendência P28, AG0 C4). O emitente com letras não emite (pré-voo e reserva), os montadores recusam em vez de tirar as letras, e o destinatário com letras não vai na nota; o leiaute novo (NT 2026.004) fica para quando a vigência em produção for confirmada. Sem migration. |
 | 27/11/2026 | **Comunicado do iFood: o subsídio do iFood vira desconto na nota a partir de 01/01/2027** (§4.4, pendência B6). Registrado o comunicado, como o Regem trata hoje (o IFOOD junto com EXTERNAL e CHAIN como `marketplace`, fora do `vDesc`) e o plano: patrocinador separado no adaptador, IFOOD de carrinho e de item no `vDesc` (o de item no próprio item), vigência configurável, faturamento e repasse sem mudança, testes com os exemplos do comunicado. Implementar contra a documentação de 02/12/2026. Sem código neste registro. |
 | 28/09/2026 | **Token do IBPT do lojista — opcional** (mig 292, decisão do dono). O manual do IBPT (0.13, §3.3) diz que o token do webservice é do EMPRESÁRIO, que o entrega a quem faz o sistema. Então a Configuração fiscal ganhou a seção "Tributos aproximados no cupom": mostra a tabela em uso e, opcionalmente, recebe o token do lojista com o passo a passo do site do IBPT (conta de pessoa física → empresa com o CNPJ do estabelecimento → copiar o token). O token é testado na hora com o CNPJ do emitente (recusado = não guarda), fica cifrado em `fiscal_credencial` (só na nuvem; a tela vê os 4 últimos) e alimenta uma tabela PRÓPRIA da empresa (`ibpt_versao.tenant_id`): todo dia a nuvem consulta a API do IBPT só pelos NCMs dos produtos dela, com descrição/valor genéricos. A emissão usa a própria quando ela cobre TODOS os NCMs da nota; senão, a da Regem inteira — uma nota nunca cita duas fontes. O servidor da loja recebe a própria em `GET /fiscal/ibpt/:uf/propria` (404 apaga a cópia local). Sem token, nada muda. |

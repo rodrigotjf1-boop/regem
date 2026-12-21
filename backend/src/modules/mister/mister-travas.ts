@@ -20,9 +20,18 @@ export const DIARIO_GUARDA_DIAS = 180;
 
 export type OrigemDoEnvio = 'aviso' | 'regra' | 'lembrete' | 'relatorio' | 'sugestao' | 'pedido';
 export type Barrou = 'teto_hora' | 'teto_dia' | 'pausa';
+/** Por que a vez não veio: o teto, ou uma ordem da própria pessoa (o horário de ficar quieto, o "não me mande isso"). */
+export type PorQueSegurou = Exclude<Barrou, 'pausa'> | 'silencio' | 'calado';
+/** O motivo como fica na trilha do aviso (`mister_aviso.entregas`). */
+export const MOTIVO_NA_TRILHA: Record<PorQueSegurou, string> = {
+  teto_hora: 'segurado_pelo_teto',
+  teto_dia: 'segurado_pelo_teto',
+  silencio: 'horario_de_silencio',
+  calado: 'a_pessoa_calou',
+};
 
 /** Os avisos obrigatórios que já existem, pelo tipo. Os que faltam (nota parada, acesso suspeito, prazo da lei) entram aqui. */
-export const AVISOS_OBRIGATORIOS = ['servidor_sem_sinal', 'telefone_ligado', 'acesso_encerrado', 'certificado', 'chave_ia'] as const;
+export const AVISOS_OBRIGATORIOS = ['servidor_sem_sinal', 'telefone_ligado', 'acesso_encerrado', 'pin_de_aprovacao', 'certificado', 'chave_ia'] as const;
 export const ehAvisoObrigatorio = (tipo: unknown): boolean => (AVISOS_OBRIGATORIOS as readonly string[]).includes(String(tipo));
 
 /** Quantas já saíram para a pessoa (sem as obrigatórias) → o que barra a próxima, ou null quando ela pode sair. */

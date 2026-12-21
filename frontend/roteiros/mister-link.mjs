@@ -2,6 +2,8 @@
 // aprovado em 16/11/2026; mig 433). A API simulada, com o estado decidido "no servidor" (como o de verdade).
 //  • Cada estado (pede o PIN, fazendo, feito, não deu, não autorizou, venceu, bloqueado, não vale, falha) em cada largura:
 //    nenhuma barra lateral, nada fora da janela, nenhum texto esmagado, os botões com altura de toque; foto de cada um.
+//  • O PIN de aprovação (D-AG-63): a frase secreta antes do campo, de 6 a 8 números; sem a frase, o campo não abre. Quem ainda não
+//    criou usa o do dia a dia, como antes.
 //  • O PIN: só dígitos, até 6; "Autorizar" só com 4 ou mais; o errado diz quantas restam, limpa e volta ao campo; o certo
 //    mostra "Fazendo agora…" e a página acompanha até "Feito"; cinco errados bloqueiam; "Não autorizar" fecha sem PIN.
 //  • Isolada: só as rotas do link (nada de login nem de outras telas), nada guardado no aparelho (armazenamento e cookies
@@ -90,7 +92,7 @@ export default async function roteiroMisterLink({ nav, base, ok, foto, larguras 
    * Abre a página com o "servidor" simulado. `estado` = o que a leitura devolve primeiro; `pinCerto` = o PIN que confere;
    * `falhas` = quantas leituras respondem 503 antes; `ver404` = o link não vale.
    */
-  async function abrir(w, { estado = 'proposta', falhas = 0, ver404 = false, autorizar429 = false, vencida = false } = {}) {
+  async function abrir(w, { qual = null, estado = 'proposta', falhas = 0, ver404 = false, autorizar429 = false, vencida = false } = {}) {
     const ctx = await nav.newContext({ viewport: { width: w, height: w < 700 ? 820 : 900 }, locale: 'pt-BR', timezoneId: 'America/Sao_Paulo', hasTouch: w < 900 });
     const page = await ctx.newPage();
     const erros = [];
@@ -98,6 +100,7 @@ export default async function roteiroMisterLink({ nav, base, ok, foto, larguras 
     const chamadas = { ver: 0, autorizar: [], nao: 0 };
     const agora = Date.now();
     let v = { ...vistaBase(agora), ...(estado === 'proposta' ? {} : ESTADOS[estado]) };
+    if (qual) v = { ...v, pin: qual };
     if (vencida) v = { ...v, valeAte: new Date(agora - 1000).toISOString() };
     let falhar = falhas;
     let fazendoLeituras = 0;
@@ -199,7 +202,7 @@ export default async function roteiroMisterLink({ nav, base, ok, foto, larguras 
     await campo.fill('a1b2c');
     ok((await campo.inputValue()) === '12' && (await autorizar.isDisabled()), `PIN: só os dígitos ficam (${await campo.inputValue()}); com 2, ainda desligado`);
     await campo.fill('12345678');
-    ok((await campo.inputValue()) === '123456', 'PIN: no máximo 6 dígitos');
+    ok((await campo.inputValue()) === '123456', 'PIN do dia a dia: no máximo 6 dígitos');
     await campo.fill('0000');
     ok(await autorizar.isEnabled(), 'PIN: com 4 dígitos, "Autorizar" liga');
     await autorizar.click();
@@ -221,6 +224,39 @@ export default async function roteiroMisterLink({ nav, base, ok, foto, larguras 
     ok((await page.locator('meta[name="referrer"]').getAttribute('content')) === 'no-referrer', 'o endereço com o código não vai a outro site (referrer)');
     ok(/noindex/.test((await page.locator('meta[name="robots"]').getAttribute('content')) ?? ''), 'fora da busca');
     ok(erros.length === 0, `PIN: sem erro (${erros.join(' | ')})`);
+    await ctx.close();
+  }
+
+  // ── D-AG-63: com o PIN de aprovação, a frase secreta antes do campo, de 6 a 8 números; sem a frase, o campo não abre ──
+  for (const w of [320, 375, 768, 1440]) {
+    const frase = 'o cachorro caramelo da rua de baixo mora no meu quintal';
+    const { ctx, page, erros, chamadas } = await abrir(w, { qual: { tipo: 'aprovacao', frase } });
+    const t = await textoDe(page);
+    ok(t.indexOf(frase) > 0 && t.indexOf(frase) < t.indexOf('Digite o seu PIN de aprovação'), `PIN de aprovação ${w}: a frase secreta vem antes do campo (${t.slice(-420, -200)})`);
+    const m = await medir(page);
+    ok(m.length === 0, `PIN de aprovação ${w}: sem barra lateral, nada fora ${m.slice(0, 3).join(' | ')}`);
+    const e = await esmagados(page, '[data-link-do-mister]');
+    ok(e.length === 0, `PIN de aprovação ${w}: nenhum texto esmagado ${e.slice(0, 3).join(' | ')}`);
+    if ([375, 1440].includes(w)) await page.locator('[data-link-do-mister]').screenshot({ path: foto(`pin-de-aprovacao-${w}.png`) });
+    const autorizar = page.locator('button:has-text("Autorizar o cancelamento")');
+    await page.fill('#link-pin', '2580');
+    ok(await autorizar.isDisabled(), `PIN de aprovação ${w}: o PIN do dia a dia, de 4, não anda`);
+    await page.fill('#link-pin', '1234567890');
+    ok((await page.inputValue('#link-pin')) === '12345678' && (await autorizar.isEnabled()), `PIN de aprovação ${w}: no máximo 8, e o botão liga`);
+    await autorizar.click();
+    await page.waitForSelector('#link-pin-nota[role="alert"]', { timeout: 10000 });
+    ok(chamadas.autorizar.join(',') === '12345678', `PIN de aprovação ${w}: vai o que foi digitado (${chamadas.autorizar.length} chamada)`);
+    ok(erros.length === 0, `PIN de aprovação ${w}: sem erro (${erros.join(' | ')})`);
+    await ctx.close();
+  }
+  {
+    const { ctx, page, erros } = await abrir(375, { qual: { tipo: 'aprovacao', frase: null } });
+    const t = await textoDe(page);
+    ok(/A sua frase secreta não apareceu\. Não digite o PIN\./.test(t) && !(await page.locator('#link-pin').count()), 'sem a frase: "não digite", e o campo não abre');
+    ok(await page.locator('button:has-text("Autorizar o cancelamento")').isDisabled(), 'sem a frase: o botão não anda');
+    ok((await medir(page)).length === 0, 'sem a frase: sem barra lateral');
+    await page.locator('[data-link-do-mister]').screenshot({ path: foto('sem-frase-375.png') });
+    ok(erros.length === 0, `sem a frase: sem erro (${erros.join(' | ')})`);
     await ctx.close();
   }
 

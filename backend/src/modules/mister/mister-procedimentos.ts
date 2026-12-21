@@ -61,6 +61,8 @@ export const PROCEDIMENTOS: Record<ProcedimentoDoMister, Procedimento> = {
 };
 
 /** Versão 6, M6d: o texto da conversa que leva o link do PIN da sessão (a mensagem vai com o link, nunca com botões). */
+/** As propostas que só abrem a própria sessão da pessoa: na tela "Para você" interessam enquanto esperam, e não depois. */
+export const PROCEDIMENTO_DE_SESSAO: readonly string[] = ['abrir_sessao', 'ligar_pin_falado'];
 export const TEXTOS_DA_SESSAO = {
   link: (horas: number, ate: string) =>
     `Para ver valores em reais e dados de pessoas (e autorizar pelos botões), confirme com o seu PIN no Regem — vale por ${horas} horas. O link vale até ${ate}.`,

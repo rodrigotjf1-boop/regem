@@ -71,7 +71,9 @@ export function gerarPdfDoEnvelope(d: DadosDoPdf): Promise<Buffer> {
       ? 34 + doc.font('Helvetica').fontSize(10.5).heightOfString(x.aceite, { width: interno, lineGap: 2 })
       : 0;
     const fimDaPagina = doc.page.height - doc.page.margins.bottom;
-    const fecho = 130 + alturaDoAceite;
+    // A linha do responsável legal (quem tem menos de 18 anos, versão 3): mais uma, embaixo da da pessoa.
+    const responsavel = typeof c.assinaturas.responsavel === 'string' && c.assinaturas.responsavel.trim() ? c.assinaturas.responsavel.trim() : null;
+    const fecho = 130 + alturaDoAceite + (responsavel ? 46 : 0);
     for (const [n, cl] of x.clausulas.entries()) {
       if (n > 0 && n === x.clausulas.length - 1) {
         const inteira = cl.titulo ? `${cl.titulo}. ${cl.texto}` : cl.texto;
@@ -111,6 +113,12 @@ export function gerarPdfDoEnvelope(d: DadosDoPdf): Promise<Buffer> {
     doc.moveTo(L + meia + 24, y).lineTo(L + W, y).stroke();
     doc.font('Helvetica').fontSize(9.5).fillColor(TINTA).text(c.assinaturas.pessoa, L, y + 4, { width: meia });
     doc.text(c.assinaturas.loja, L + meia + 24, y + 4, { width: meia });
+    if (responsavel) {
+      const y2 = y + 46;
+      doc.moveTo(L, y2).lineTo(L + meia, y2).strokeColor(CINZA).lineWidth(0.6).stroke();
+      doc.font('Helvetica').fontSize(9.5).fillColor(TINTA).text(responsavel, L, y2 + 4, { width: meia });
+      doc.x = L;
+    }
   });
 
   // O rodapé de cada página: o envelope, as versões e o começo do resumo do conteúdo.

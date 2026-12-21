@@ -1,4 +1,4 @@
-import { BadRequestException, Inject, Injectable, Logger, NotFoundException, OnModuleInit, Optional } from '@nestjs/common';
+import { BadRequestException, ConflictException, Inject, Injectable, Logger, NotFoundException, OnModuleInit, Optional } from '@nestjs/common';
 import { Cron } from '@nestjs/schedule';
 import { createHash, randomBytes } from 'crypto';
 import { sql } from 'drizzle-orm';
@@ -6,7 +6,7 @@ import { DRIZZLE, DrizzleDB } from '../../db/drizzle.module';
 import { ehServidorLocal } from '../../common/modo';
 import { horaNoFuso } from '../../common/data';
 import { enfileirarComandoEdge } from '../../common/edge-comando';
-import { PIN_INVALIDO, autorizarPorPinDoUsuario } from '../../common/autorizacao-gestor';
+import { PIN_INVALIDO } from '../../common/autorizacao-gestor';
 import { uuidDeChave } from '../../common/id-deterministico';
 import { pagoNoPixOnline } from '../../common/prazo-estorno-pix';
 import { AuditoriaService } from '../auditoria/auditoria.service';
@@ -50,6 +50,8 @@ import {
   TEXTOS_DA_SESSAO,
 } from './mister-procedimentos';
 import { estadoDaSessao } from './mister-sessao';
+import { PinDaPagina, TEXTOS_DA_APROVACAO, ehPinDeAprovacao } from './mister-aprovacao';
+import { conferirPinDoMister, pinDaPagina } from './mister-aprovacao.service';
 import { PIN_ERRADOS_NO_DIA, oQueFoiAutorizado } from './mister-pin-falado';
 import { apresentacaoDaConta, apresentacaoDoCupom } from './mister-acoes-loja';
 import { apresentacaoDaClassificacao } from './mister-acoes-banco';
@@ -58,9 +60,9 @@ import { apresentacaoDoEntregador } from './mister-acoes-entregador';
 import { apresentacaoDoPonto } from './mister-acoes-ponto';
 import { apresentacaoDaPromocao } from './mister-acoes-cardapio';
 import { apresentacaoDaCampanha } from './mister-acoes-campanha';
-import { ACOES_DE_PIN, TEXTOS_DAS_ACOES, apresentacaoDaBaixa, apresentacaoDoHorario, apresentacaoDoPreco, ehAcaoDoMister, ehDadoInformado } from './mister-acoes';
-import { PROCEDIMENTO_DO_PLANO, RESULTADO_DO_PLANO_TROCADO, TEXTOS_DO_PLANO } from './mister-plano';
-import { PROCEDIMENTO_DO_PEDIDO, TEXTOS_DO_PEDIDO, quemPediu, resumoGuardado } from './mister-pedido';
+import { ACOES_DE_PIN, BOTOES_DA_IMAGEM, BOTOES_DO_DADO, TEXTOS_DAS_ACOES, apresentacaoDaBaixa, apresentacaoDoHorario, apresentacaoDoPreco, ehAcaoDoMister, ehDadoInformado } from './mister-acoes';
+import { PROCEDIMENTO_DO_PLANO, RESULTADO_DO_PLANO_TROCADO, TEXTOS_DO_PLANO, botoesDoPlano, textoDoPlano } from './mister-plano';
+import { BOTOES_DO_PEDIDO, PROCEDIMENTO_DO_PEDIDO, TEXTOS_DO_PEDIDO, quemPediu, resumoGuardado } from './mister-pedido';
 import { PROCEDIMENTO_DA_TAREFA, apresentacaoDaTarefa } from './mister-tarefas';
 import { TEXTOS_DO_PIN_FALADO, pinFaladoLigado } from './mister-pin-falado';
 import { IaEmpresaService } from '../ia/ia-empresa.service';
@@ -84,6 +86,24 @@ export interface PropostaPendente {
   nivel: 'botao' | 'pin';
   pergunta: string;
   botoes: { id: string; titulo: string }[];
+}
+
+/** Uma proposta como a tela "Para você" a mostra a quem pode responder (ou já respondeu). */
+export interface PropostaDaPessoa {
+  id: string;
+  avisoId: string;
+  unidadeId: string | null;
+  procedimento: string;
+  nivel: 'botao' | 'pin';
+  situacao: string;
+  parametros: any;
+  /** O que vai ser feito, em texto: a primeira linha é o título. */
+  titulo: string;
+  botoes: { id: string; titulo: string }[];
+  criadaEm: string;
+  venceEm: string;
+  concluidaEm: string | null;
+  resultado: string | null;
 }
 
 /** O pedido que a proposta de cancelamento quer cancelar, como o banco o tem agora (F4.2b). */
@@ -111,6 +131,8 @@ export interface VistaDoLink {
   valeAteHora: string;
   /** As tentativas de PIN que ainda restam neste link. */
   restam: number;
+  /** Só enquanto espera: qual PIN vale aqui e, no de aprovação, a frase secreta da pessoa (D-AG-63). */
+  pin: PinDaPagina | null;
   resultado: string | null;
   /** A hora em que a proposta terminou (feita, não deu, recusada, bloqueada). */
   concluidaHora: string | null;
@@ -949,7 +971,7 @@ export class MisterPropostasService implements OnModuleInit {
     // Versão 10, C5: quem ligou o PIN falado lê que pode mandar um áudio com o PIN (a página continua valendo).
     const comVoz = pinFaladoLigado() && (await this.pinFaladoDe(p.tenantId, colaboradorId));
     try {
-      await this.numero.enviar(telefone, { texto: comVoz ? `${texto}\n\n${TEXTOS_DO_PIN_FALADO.noLink}` : texto, link: { titulo: TEXTOS_DO_LINK.botao, url } });
+      await this.numero.enviar(telefone, { texto: comVoz ? `${texto}\n\n${TEXTOS_DO_PIN_FALADO.noLink}` : texto, link: { titulo: TEXTOS_DO_LINK.botao, url }, proposta: propostaId });
     } catch (e: any) {
       this.logger.warn(`o link da proposta ${propostaId} não saiu — ${e instanceof FalhaDoEnvioDoMister ? e.motivo : (e?.message ?? e)}`);
     }
@@ -961,8 +983,12 @@ export class MisterPropostasService implements OnModuleInit {
    * ativo, o telefone dele ainda ligado ao Mister e o módulo ligado na loja da proposta. Código que não é de link, que não
    * existe (ou foi trocado por um novo envio) ou acesso que não vale: 404 com a mesma frase — a página não diz qual.
    */
-  private async linhaDoLink(codigo: unknown): Promise<any> {
-    if (!ehCodigoDoLink(codigo)) throw new NotFoundException(TEXTOS_DO_LINK.naoVale);
+  private linhaDoLink(codigo: unknown): Promise<any> {
+    if (!ehCodigoDoLink(codigo)) return Promise.reject(new NotFoundException(TEXTOS_DO_LINK.naoVale));
+    return this.linhaPeloHash(resumoDoCodigo(codigo as string));
+  }
+
+  private async linhaPeloHash(hash: string): Promise<any> {
     let p: any;
     try {
       [p] = linhas(
@@ -981,7 +1007,7 @@ export class MisterPropostasService implements OnModuleInit {
             join mister_vinculo v on v.tenant_id = mp.tenant_id and v.colaborador_id = mp.link_para and v.ligado_em is not null and v.telefone is not null
                  -- ERR-642 (rodada 7, MIS-A-10): o link vale para a ligação em que saiu — desligou e ligou de novo, o antigo não vale.
                  and mp.link_criado_em >= v.ligado_em
-           where mp.link_hash = ${resumoDoCodigo(codigo)} and mp.nivel = 'pin'
+           where mp.link_hash = ${hash} and mp.nivel = 'pin'
              and ${pessoaVale()}
              -- M6d e M6j: a sessão com PIN e as ações de PIN são da própria pessoa (o gerente também); o resto, só o presidente.
              and (coalesce(p.nivel, f.categoria::text) = 'presidente'
@@ -1027,7 +1053,7 @@ export class MisterPropostasService implements OnModuleInit {
     return apresentacao;
   }
 
-  private async vistaDoLink(p: any, erro: string | null = null): Promise<VistaDoLink> {
+  private async vistaDoLink(p: any, por: 'link' | 'tela', erro: string | null = null): Promise<VistaDoLink> {
     const nome = primeiroNome(p.paraNome);
     const estado = estadoDoLink(p);
     // Rodada 7, MIS-D-02 (ERR-655): o pedido (o que vai ser feito, o valor, o pedido do cliente relido do banco) só sai ENQUANTO
@@ -1042,6 +1068,7 @@ export class MisterPropostasService implements OnModuleInit {
         detalhe: null,
         valor: null,
         botao: '',
+        pin: null,
         pedidoPor: '',
         valeAte: new Date(p.venceEm).toISOString(),
         valeAteHora: horaNoFuso(new Date(p.venceEm)),
@@ -1057,6 +1084,7 @@ export class MisterPropostasService implements OnModuleInit {
       estado,
       empresa: String(p.empresa ?? ''),
       ...apresentacao,
+      pin: await pinDaPagina(this.db, p.tenantId, p.linkPara, por),
       pedidoPor: `Pedido pelo Mister às ${horaNoFuso(new Date(p.criadaEm))}, para ${nome}${p.procedimento === 'abrir_sessao' || p.procedimento === PROCEDIMENTO_DA_TAREFA || ehAcaoDoMister(p.procedimento) ? '' : ' (presidente)'}.`,
       valeAte: new Date(p.venceEm).toISOString(),
       valeAteHora: horaNoFuso(new Date(p.venceEm)),
@@ -1077,7 +1105,7 @@ export class MisterPropostasService implements OnModuleInit {
       );
       if (primeira) await this.auditar(p.tenantId, p.linkPara, 'mister_proposta_link_aberto', p.id, { procedimento: p.procedimento }, 'link', p.paraNivel);
     }
-    return this.vistaDoLink(p);
+    return this.vistaDoLink(p, 'link');
   }
 
   /**
@@ -1087,13 +1115,22 @@ export class MisterPropostasService implements OnModuleInit {
    * O PIN nunca vai para a auditoria nem para log.
    */
   async autorizarPeloLink(codigo: unknown, pin: unknown): Promise<VistaDoLink> {
-    const p = await this.linhaDoLink(codigo);
-    if (!ehPinValido(pin)) throw new BadRequestException(TEXTOS_DO_LINK.pinFormato);
+    if (!ehCodigoDoLink(codigo)) throw new NotFoundException(TEXTOS_DO_LINK.naoVale);
+    return this.autorizarPeloHash(resumoDoCodigo(codigo as string), pin, 'link');
+  }
+
+  private async autorizarPeloHash(hashDoLink: string, pin: unknown, por: 'link' | 'tela'): Promise<VistaDoLink> {
     // A proposta de preço pode ser trocada por um pedido novo: o resumo do código na gravação garante que este PIN vale só
-    // para o que ESTE link mostrou.
-    const hashDoLink = resumoDoCodigo(String(codigo));
+    // para o que ESTA emissão mostrou (na página do link ou na tela).
+    const p = await this.linhaPeloHash(hashDoLink);
+    // D-AG-63: quem criou o PIN de aprovação só passa com ele. O do dia a dia digitado aqui (a página aberta antes de a pessoa
+    // criar o dela) volta com a frase na tela e sem gastar a tentativa: o formato já diz que é outro número.
+    const qual = await pinDaPagina(this.db, p.tenantId, p.linkPara, por);
+    if (qual.tipo === 'criar') throw new ConflictException(TEXTOS_DA_APROVACAO.crieAntes);
+    if (qual.tipo === 'aprovacao' && !ehPinDeAprovacao(pin)) return this.vistaDoLink(p, por, TEXTOS_DA_APROVACAO.digite);
+    if (qual.tipo === 'dia_a_dia' && !ehPinValido(pin)) throw new BadRequestException(TEXTOS_DO_LINK.pinFormato);
     // MIS-D-04 (ERR-655): o teto da pessoa no dia vale antes do de cada emissão.
-    if (await this.pinTravadoNoDia(p.tenantId, p.linkPara)) return this.vistaDoLink(p, TEXTOS_DO_LINK.travadoNoDia);
+    if (await this.pinTravadoNoDia(p.tenantId, p.linkPara)) return this.vistaDoLink(p, por, TEXTOS_DO_LINK.travadoNoDia);
     const [reservada] = linhas(
       await this.db.execute(sql`
         update mister_proposta set pin_erros = pin_erros + 1
@@ -1101,10 +1138,10 @@ export class MisterPropostasService implements OnModuleInit {
         returning pin_erros as "pinErros"`),
     );
     // Vencida, já respondida ou bloqueada: a página mostra o estado.
-    if (!reservada) return this.vistaDoLink(await this.linhaDoLink(codigo));
+    if (!reservada) return this.vistaDoLink(await this.linhaPeloHash(hashDoLink), por);
     try {
       // M6d e M6j: a sessão e as ações de PIN são da própria pessoa — o gerente também confirma as dele.
-      await autorizarPorPinDoUsuario(this.db, p.tenantId, p.linkPara, pin, PROCEDIMENTOS_DO_GERENTE.includes(p.procedimento) ? ['presidente', 'gerente'] : ['presidente']);
+      await conferirPinDoMister(this.db, p.tenantId, p.linkPara, pin as string, PROCEDIMENTOS_DO_GERENTE.includes(p.procedimento) ? ['presidente', 'gerente'] : ['presidente'], por);
     } catch (e: any) {
       if (e?.message !== PIN_INVALIDO) {
         // Não foi o PIN (o acesso mudou entre a leitura e a conferência): a tentativa volta — só para ESTA emissão (MIS-D-04) —
@@ -1113,8 +1150,8 @@ export class MisterPropostasService implements OnModuleInit {
         throw new NotFoundException(TEXTOS_DO_LINK.naoVale);
       }
       const restam = tentativasQueRestam(reservada.pinErros);
-      await this.auditar(p.tenantId, p.linkPara, 'mister_proposta_pin_errado', p.id, { restam }, 'link', p.paraNivel);
-      if (restam > 0) return this.vistaDoLink(await this.linhaDoLink(codigo), TEXTOS_DO_LINK.pinErrado(restam));
+      await this.auditar(p.tenantId, p.linkPara, 'mister_proposta_pin_errado', p.id, { restam }, por, p.paraNivel);
+      if (restam > 0) return this.vistaDoLink(await this.linhaPeloHash(hashDoLink), por, TEXTOS_DO_LINK.pinErrado(restam));
       const [bloqueou] = linhas(
         await this.db.execute(sql`
           update mister_proposta
@@ -1123,12 +1160,12 @@ export class MisterPropostasService implements OnModuleInit {
           returning id`),
       );
       if (bloqueou) {
-        await this.auditar(p.tenantId, p.linkPara, 'mister_proposta_bloqueada', p.id, { procedimento: p.procedimento }, 'link', p.paraNivel);
+        await this.auditar(p.tenantId, p.linkPara, 'mister_proposta_bloqueada', p.id, { procedimento: p.procedimento }, por, p.paraNivel);
         await this.falar(p.telefone, TEXTOS_DO_LINK.bloqueada);
         this.planoAndou(p.parametros?.planoId);
         await this.avisarQuemPediu(p.tenantId, p.parametros, (nome) => TEXTOS_DO_PEDIDO.presidenteRecusou(nome, resumoGuardado(p.parametros)), p.linkPara);
       }
-      return this.vistaDoLink(await this.linhaDoLink(codigo));
+      return this.vistaDoLink(await this.linhaPeloHash(hashDoLink), por);
     }
     const final = String(p.telefone ?? '').slice(-4);
     const [mudou] = linhas(
@@ -1140,35 +1177,130 @@ export class MisterPropostasService implements OnModuleInit {
         returning id`),
     );
     if (mudou) {
-      await this.auditar(p.tenantId, p.linkPara, 'mister_proposta_autorizada', p.id, { procedimento: p.procedimento, final }, 'link', p.paraNivel);
+      await this.auditar(p.tenantId, p.linkPara, 'mister_proposta_autorizada', p.id, { procedimento: p.procedimento, final }, por, p.paraNivel);
       await this.falar(p.telefone, TEXTOS_DO_LINK.autorizada);
       void this.executar(p.id).catch((e) => this.logger.error(`a proposta ${p.id} não executou — ${e?.message ?? e}`));
     }
-    return this.vistaDoLink(await this.linhaDoLink(codigo));
+    return this.vistaDoLink(await this.linhaPeloHash(hashDoLink), por);
   }
 
   /** "Não autorizar": fecha a proposta (o link não serve mais) e avisa na conversa. Não pede o PIN: não faz nada. */
   async naoAutorizarPeloLink(codigo: unknown): Promise<VistaDoLink> {
-    const p = await this.linhaDoLink(codigo);
+    if (!ehCodigoDoLink(codigo)) throw new NotFoundException(TEXTOS_DO_LINK.naoVale);
+    return this.naoAutorizarPeloHash(resumoDoCodigo(codigo as string), 'link');
+  }
+
+  private async naoAutorizarPeloHash(hashDoLink: string, por: 'link' | 'tela'): Promise<VistaDoLink> {
+    const p = await this.linhaPeloHash(hashDoLink);
     const final = String(p.telefone ?? '').slice(-4);
     const [mudou] = linhas(
       await this.db.execute(sql`
         update mister_proposta
            set situacao = 'recusada', respondida_em = now(), autorizada_por = link_para, telefone_final = ${final},
-               concluida_em = now(), resultado = 'não autorizada pela página do link (sem PIN)'
-         where id = ${p.id}::uuid and link_hash = ${resumoDoCodigo(String(codigo))} and situacao = 'proposta' and vence_em > now() and bloqueada_em is null
+               concluida_em = now(), resultado = ${por === 'tela' ? 'não autorizada pela tela do Regem' : 'não autorizada pela página do link (sem PIN)'}
+         where id = ${p.id}::uuid and link_hash = ${hashDoLink} and situacao = 'proposta' and vence_em > now() and bloqueada_em is null
         returning id`),
     );
     if (mudou) {
       // Rodada 7, MIS-D-03 (ERR-655): "Não autorizar" não pede o PIN (o protótipo aprovado: só "Autorizar" depende dele) — quem
       // tem o link recusa. A trilha diz isso (`semPin`), em vez de atribuir a recusa à pessoa como se ela tivesse se identificado,
       // e a mensagem dela traz o "se não foi você".
-      await this.auditar(p.tenantId, p.linkPara, 'mister_proposta_recusada', p.id, { procedimento: p.procedimento, final, semPin: true }, 'link', p.paraNivel);
-      await this.falar(p.telefone, TEXTOS_DO_LINK.recusadaSemPin);
+      await this.auditar(p.tenantId, p.linkPara, 'mister_proposta_recusada', p.id, { procedimento: p.procedimento, final, semPin: true }, por, p.paraNivel);
+      // Pela tela, a pessoa está logada e vê o desfecho ali: o "se não foi você" é só do link.
+      await this.falar(p.telefone, por === 'tela' ? TEXTOS_DA_PROPOSTA.recusadaAcao : TEXTOS_DO_LINK.recusadaSemPin);
       this.planoAndou(p.parametros?.planoId);
       await this.avisarQuemPediu(p.tenantId, p.parametros, (nome) => TEXTOS_DO_PEDIDO.presidenteRecusou(nome, resumoGuardado(p.parametros)), p.linkPara);
     }
-    return this.vistaDoLink(await this.linhaDoLink(codigo));
+    return this.vistaDoLink(await this.linhaPeloHash(hashDoLink), por);
+  }
+
+  // ───────────────────────────── a mesma proposta de PIN, pela tela "Para você" (AG2) ─────────────────────────────
+
+  /**
+   * A emissão da proposta de PIN mandada a ESTA pessoa (quem está logado na tela), e a versão do que ela mostra. A tela nunca
+   * recebe o resumo do código do link; devolve a `versao`, e autorizar confere a mesma: o PIN vale só para o que foi mostrado.
+   */
+  private async emissaoDaPessoa(propostaId: string, tenantId: string, colaboradorId: string): Promise<{ hash: string; versao: string }> {
+    const [p] = linhas(
+      await this.db.execute(sql`
+        select link_hash as hash, procedimento, parametros::text as parametros from mister_proposta
+         where id = ${propostaId}::uuid and tenant_id = ${tenantId}::uuid and link_para = ${colaboradorId}::uuid and nivel = 'pin' and link_hash is not null`),
+    );
+    if (!p) throw new NotFoundException('Este pedido não está mais esperando por você.');
+    return { hash: p.hash, versao: createHash('sha256').update(`${p.hash}|${p.procedimento}|${p.parametros}`).digest('hex').slice(0, 24) };
+  }
+
+  async verPelaTela(propostaId: string, tenantId: string, colaboradorId: string): Promise<VistaDoLink & { versao: string }> {
+    const { hash, versao } = await this.emissaoDaPessoa(propostaId, tenantId, colaboradorId);
+    return { ...(await this.vistaDoLink(await this.linhaPeloHash(hash), 'tela')), versao };
+  }
+
+  async autorizarPelaTela(propostaId: string, tenantId: string, colaboradorId: string, versaoVista: unknown, pin: unknown): Promise<VistaDoLink & { versao: string }> {
+    const { hash, versao } = await this.emissaoDaPessoa(propostaId, tenantId, colaboradorId);
+    if (versaoVista !== versao) throw new ConflictException('O pedido mudou desde que você abriu. Confira de novo antes de confirmar.');
+    return { ...(await this.autorizarPeloHash(hash, pin, 'tela')), versao };
+  }
+
+  async naoAutorizarPelaTela(propostaId: string, tenantId: string, colaboradorId: string): Promise<VistaDoLink & { versao: string }> {
+    const { hash, versao } = await this.emissaoDaPessoa(propostaId, tenantId, colaboradorId);
+    return { ...(await this.naoAutorizarPeloHash(hash, 'tela')), versao };
+  }
+
+  /**
+   * As propostas que ESTA pessoa responde (ou respondeu), para a tela "Para você" — a mesma régua do `responder`: a ação, o
+   * plano, a tarefa e o "pedir ao presidente" são de quem pediu; a de PIN, de quem recebeu o link; as que nascem de aviso, do
+   * presidente. O passo de botão de um plano não aparece (o plano já diz), nem a que um pedido mais novo substituiu.
+   */
+  async daPessoa(q: { tenantId: string; colaboradorId: string; nivel: string; lojas: string[]; dias: number; limite: number }): Promise<PropostaDaPessoa[]> {
+    const deAviso = Object.values(PROCEDIMENTOS).filter((x) => x.tipoDoAviso).map((x) => x.id);
+    const lojas = q.lojas.length ? sql`or unidade_id in (${sql.join(q.lojas.map((l) => sql`${l}::uuid`), sql`, `)})` : sql``;
+    const instante = (c: string) => sql.raw(`to_char(${c} at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"')`);
+    let achadas: any[];
+    try {
+      achadas = linhas(
+        await this.db.execute(sql`
+          select id::text as id, tenant_id::text as "tenantId", aviso_id::text as "avisoId", unidade_id::text as "unidadeId", procedimento, nivel, situacao, parametros, resultado,
+                 ${instante('criada_em')} as "criadaEm", ${instante('vence_em')} as "venceEm", ${instante('concluida_em')} as "concluidaEm"
+            from mister_proposta
+           where tenant_id = ${q.tenantId}::uuid and (unidade_id is null ${lojas})
+             and criada_em > clock_timestamp() - make_interval(days => ${q.dias}::int)
+             and case when nivel = 'pin' then link_para = ${q.colaboradorId}::uuid
+                      when procedimento in (${sql.join(deAviso.map((x) => sql`${x}`), sql`, `)}) then ${q.nivel === 'presidente'}
+                      else parametros ->> 'colaboradorId' = ${q.colaboradorId} end
+             and (parametros ->> 'planoId' is null or (nivel = 'pin' and situacao = 'proposta'))
+             and situacao <> 'recusada' and resultado is distinct from 'substituída por um pedido novo'
+             -- A pergunta de um aviso que já se resolveu não espera mais ninguém (nem conta como "sem resposta").
+             and not (situacao in ('proposta', 'vencida') and procedimento in (${sql.join(deAviso.map((x) => sql`${x}`), sql`, `)})
+                      and not exists (select 1 from mister_aviso a where a.id = aviso_id and a.tenant_id = ${q.tenantId}::uuid and a.situacao = 'aberto'))
+           order by criada_em desc, id limit ${q.limite}`),
+      );
+    } catch (e: any) {
+      if (semTabela(e)) return [];
+      throw e;
+    }
+    return Promise.all(achadas.map(async (p) => ({ ...p, titulo: await this.textoNaTela(p), botoes: this.botoesNaTela(p) })));
+  }
+
+  /** O que vai ser feito, como a mensagem disse: o resumo que a pessoa viu ou a apresentação da página do PIN. */
+  private async textoNaTela(p: any): Promise<string> {
+    if (p.nivel === 'pin') {
+      const a = await this.apresentacaoDe(p);
+      return [a.titulo, ...a.itens, a.detalhe].filter(Boolean).join('\n');
+    }
+    const par = p.parametros ?? {};
+    if (p.procedimento === PROCEDIMENTO_DO_PLANO) return textoDoPlano(Array.isArray(par.passos) ? par.passos : []);
+    if (p.procedimento === PROCEDIMENTO_DO_PEDIDO) return `Pedir ao presidente: ${resumoGuardado(par)}`;
+    const resumo = par.resumoDaAcao ?? par.resumo;
+    if (typeof resumo === 'string' && resumo.trim()) return resumo.trim();
+    return p.procedimento in PROCEDIMENTOS ? perguntaDaProposta(p.procedimento) : 'Um pedido feito pela conversa.';
+  }
+
+  private botoesNaTela(p: any): { id: string; titulo: string }[] {
+    if (p.nivel === 'pin') return [];
+    if (p.procedimento === PROCEDIMENTO_DO_PLANO) return botoesDoPlano(p.id, Array.isArray(p.parametros?.passos) ? p.parametros.passos.length : 0);
+    if (p.procedimento === PROCEDIMENTO_DO_PEDIDO) return botoesDaProposta(p.id, BOTOES_DO_PEDIDO);
+    if (p.procedimento === 'criar_imagem') return botoesDaProposta(p.id, BOTOES_DA_IMAGEM);
+    return ehDadoInformado(p.procedimento) ? botoesDaProposta(p.id, BOTOES_DO_DADO) : botoesDaProposta(p.id);
   }
 
   // ───────────────────────────── C5: o PIN falado (mig 507) ─────────────────────────────
@@ -1254,7 +1386,7 @@ export class MisterPropostasService implements OnModuleInit {
     telefone: string,
     pin: string,
     alvo: { id: string; linkHash: string },
-  ): Promise<{ r: 'sem_proposta' | 'feito' | 'errado' | 'bloqueado' | 'travado_no_dia'; restam?: number; oQue?: string }> {
+  ): Promise<{ r: 'sem_proposta' | 'feito' | 'errado' | 'bloqueado' | 'travado_no_dia' | 'outro_tamanho'; restam?: number; oQue?: string }> {
     // MIS-D-11 (ERR-655): a proposta e a emissão do link são as escolhidas ANTES da transcrição (`pinsEsperando`); renovada ou
     // trocada no meio, o áudio não vale para a nova. Toda gravação abaixo leva o `link_hash` dela.
     const [p] = linhas(
@@ -1269,6 +1401,9 @@ export class MisterPropostasService implements OnModuleInit {
     );
     if (!p) return { r: 'sem_proposta' };
     if (await this.pinTravadoNoDia(tenantId, colaboradorId)) return { r: 'travado_no_dia' };
+    // D-AG-63: o áudio com números demais ou de menos para o PIN desta pessoa não é um PIN errado: não gasta a tentativa.
+    const qual = await pinDaPagina(this.db, tenantId, colaboradorId, 'voz');
+    if (qual.tipo === 'aprovacao' ? !ehPinDeAprovacao(pin) : !ehPinValido(pin)) return { r: 'outro_tamanho' };
     const [nivel] = linhas(
       await this.db.execute(sql`
         select coalesce(pa.nivel, f.categoria::text) as nivel from colaborador c
@@ -1283,7 +1418,7 @@ export class MisterPropostasService implements OnModuleInit {
     );
     if (!reservada) return { r: 'sem_proposta' };
     try {
-      await autorizarPorPinDoUsuario(this.db, tenantId, colaboradorId, pin, PROCEDIMENTOS_DO_GERENTE.includes(p.procedimento) ? ['presidente', 'gerente'] : ['presidente']);
+      await conferirPinDoMister(this.db, tenantId, colaboradorId, pin, PROCEDIMENTOS_DO_GERENTE.includes(p.procedimento) ? ['presidente', 'gerente'] : ['presidente'], 'voz');
     } catch (e: any) {
       if (e?.message !== PIN_INVALIDO) {
         // A tentativa volta só para a emissão que a reservou (MIS-D-04).
@@ -1365,7 +1500,7 @@ export class MisterPropostasService implements OnModuleInit {
     propostaId: string,
     detalhe: Record<string, unknown>,
     // F4.2a: 'link' = pela página `/m/<código>` com o PIN.
-    origem: 'whatsapp' | 'link' = 'whatsapp',
+    origem: 'whatsapp' | 'link' | 'tela' = 'whatsapp',
     // M6j: o perfil de quem autorizou (o gerente nas ações dele); as outras propostas são do presidente.
     atorPerfil: string = 'presidente',
   ): Promise<void> {

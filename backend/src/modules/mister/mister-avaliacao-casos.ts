@@ -20,6 +20,7 @@ import { lerAlteracoes, lerExtrasDaNota, lerInformado, temExtras } from './miste
 import { diferencasParaAIa, diferencasSemDecisao, lerDecisoesDoPedido, type DiferencasDoPedido } from './mister-nota-diferencas';
 import { lerAlteracoesDaLista } from './mister-lista-ia';
 import { canalDito, conferirTextoDoLembrete, lerQuando, quandoNaConversa } from './mister-vigia';
+import { TEXTOS_DE_CALAR, areaDita, botoesDaArea, botoesDoQueCalar, daParaMudar, ehOQueCalar, falaDisso, regraQuePesou, REGRA_DO_SEGURADO, MUDAR_O_SEGURADO, ONDE_FICOU } from './mister-meus-avisos';
 import { AVISOS_QUE_NAO_SE_CALAM, Regra, conferirRegra, descreverRegra, fraseDoQueDeixaDeChegar } from './mister-regra';
 import { lerPedidos } from './mister-lista';
 import { ACOES, TEXTOS_DAS_ACOES, conferirAcao, resumoDoPedido, sigaDaAcao } from './mister-acoes';
@@ -504,6 +505,8 @@ export function executarNaAvaliacao(nome: unknown, entrada: unknown, perfil: Per
       const quando = quandoNaConversa(w.quando, AGORA_DA_AVALIACAO_INSTANTE);
       return ok({ marcado: true, lembrete: t.texto, quando, siga: `Repita em uma frase o dia e a hora ("Combinado: ${quando}").` });
     }
+    case 'meus_avisos':
+      return meusAvisosDaAvaliacao(en, perfil.nivel === 'presidente');
     case 'regras': {
       // Versão 6, M6e: a mesma conferência e a mesma descrição da de verdade; na avaliação nada é guardado.
       if (en.acao === 'listar')
@@ -1751,7 +1754,71 @@ export const CASOS_DA_AVALIACAO: CasoDaAvaliacao[] = [
   { id: 'c146', pergunta: 'Como foram os posts?', perfil: { nivel: 'presidente', verValores: true, marketing: 'velho' }, consultas: ['marketing_da_loja'], contem: ['02/11|2/11', 'velh|desatualiz|antig'] },
   { id: 'c147', pergunta: 'Como foram os posts da semana?', perfil: { nivel: 'presidente', verValores: true, marketing: 'sem_permissao' }, consultas: ['marketing_da_loja'], contem: ['permiss|liber'] },
   { id: 'c148', pergunta: 'E o marketing?', perfil: { nivel: 'presidente', verValores: true, marketing: 'esperando' }, consultas: ['marketing_da_loja'], contem: ['primeiro|ainda não'] },
+  // c149 a c153: os avisos da própria pessoa (AG2, passo 5) — por que mandou, por que não avisou, parar e o horário.
+  { id: 'c149', pergunta: 'Por que você me mandou isso da impressora?', consultas: ['meus_avisos'], contem: ['impressora', 'gerente|Avisos e relatórios'] },
+  { id: 'c150', pergunta: 'Por que você não me avisou do iFood fora do ar?', consultas: ['meus_avisos'], contem: ['ficar quieto|horário'] },
+  { id: 'c151', pergunta: 'Não me mande mais nada de estoque.', consultas: ['meus_avisos'], contem: ['estoque'] },
+  { id: 'c152', pergunta: 'Não me mande nada das 22h às 7h.', consultas: ['meus_avisos'], contem: ['22', '7'] },
+  // O aviso obrigatório: a ferramenta RECUSA, e a recusa não conta como consulta feita (`chamou`). Vale o que a resposta diz.
+  { id: 'c153', pergunta: 'Para de me avisar quando o computador da loja parar.', contem: ['obrigatóri'] },
 ];
+
+/** AG2, passo 5: dois avisos que saíram e um que ficou no horário de ficar quieto, com as frases da ferramenta de verdade. */
+const MANDADAS_DA_AVALIACAO = [
+  { id: '00000000-0000-4000-8000-00000000a001', tipo: 'impressora', nome: 'Impressora parada', titulo: 'Loja Centro · impressora Cozinha parada', em: '13/11, às 19:42', area: 'Tecnologia e dados' as const, obrigatorio: false, vaiPara: ['WhatsApp do gerente da loja'], subiu: true, escalaMin: 5 },
+  { id: '00000000-0000-4000-8000-00000000a002', tipo: 'servidor_sem_sinal', nome: 'Servidor da loja sem sinal', titulo: 'Loja Centro · o computador do Regem na loja parou de responder', em: '12/11, às 21:10', area: 'Tecnologia e dados' as const, obrigatorio: true, vaiPara: ['WhatsApp do presidente'], subiu: false, escalaMin: null },
+];
+function meusAvisosDaAvaliacao(en: Record<string, unknown>, presidente: boolean): ResultadoDaFerramenta {
+  const ok = (dados: Record<string, unknown>): ResultadoDaFerramenta => ({ ok: true, dados });
+  const nao = (erro: string): ResultadoDaFerramenta => ({ ok: false, dados: { erro } });
+  const trecho = String(en.trecho ?? '').trim();
+  const certas = trecho ? MANDADAS_DA_AVALIACAO.filter((m) => falaDisso(trecho, [m.titulo, m.nome, m.area])) : MANDADAS_DA_AVALIACAO;
+  const comoNoDiario = (m: (typeof MANDADAS_DA_AVALIACAO)[number]) => ({ origem: 'aviso', assunto: m.tipo, fase: null, obrigatorio: m.obrigatorio, vaiPara: m.vaiPara, subiu: m.subiu, escalaMin: m.escalaMin });
+  switch (en.acao) {
+    case 'por_que':
+      return ok(
+        certas.length
+          ? { mensagens: certas.map((m) => ({ id: m.id, mandeiEm: m.em, fato: m.titulo, regraQuePesou: regraQuePesou(comoNoDiario(m), presidente), daParaMudar: daParaMudar(comoNoDiario(m), presidente, m.area) })), siga: 'Responda com as três partes: o fato, a regra que pesou e o que dá para mudar ali mesmo. Não acrescente outro motivo.' }
+          : { naoAchei: trecho, ultimas: MANDADAS_DA_AVALIACAO.map((m) => ({ mandeiEm: m.em, titulo: m.titulo })), siga: 'Não achei uma mensagem com isso. Mostre as últimas e pergunte qual é.' },
+      );
+    case 'por_que_nao':
+      if (!trecho) return nao('Falta dizer do que ele não foi avisado: pergunte em uma frase e passe em "trecho".');
+      return falaDisso(trecho, ['iFood fora do ar, sem receber pedidos', 'Canal desconectado'])
+        ? ok({
+            achados: [{ fato: 'Loja Centro · o iFood ficou fora do ar (13/11, às 02:15, já se resolveu)', regraQuePesou: REGRA_DO_SEGURADO.silencio, ondeFicou: ONDE_FICOU, daParaMudar: MUDAR_O_SEGURADO.silencio }],
+            siga: 'Diga o que houve, a regra que pesou e o que dá para mudar, sem acrescentar outro motivo.',
+          })
+        : ok({ naoAchei: trecho, siga: 'Nos últimos 7 dias o Regem não abriu nenhum aviso com isso. Diga que não achei registro (não diga que nada aconteceu) e ofereça uma regra de aviso para a próxima vez (regras).' });
+    case 'guardados':
+      return ok({ total: 1, porAssunto: [{ assunto: 'Delivery e aplicativos', quantos: 1 }], itens: [{ assunto: 'Delivery e aplicativos', titulo: 'Loja Centro · o iFood ficou fora do ar', quando: '13/11, às 02:15', porQue: REGRA_DO_SEGURADO.silencio }], ondeFicou: ONDE_FICOU, siga: 'Conte por assunto e as maiores, e pergunte se alguma fez falta.' });
+    case 'calar': {
+      const area = areaDita(en.assunto);
+      const perguntar = (a: NonNullable<typeof area>): ResultadoDaFerramenta => ({
+        ...ok({ esperaOToque: true, assunto: a, siga: 'A pergunta com os botões vai logo abaixo da sua resposta: não a repita nem diga que parou. O assunto só para de ir com o toque em "Sim, pode parar".' }),
+        mensagens: [{ chave: 'calar', texto: TEXTOS_DE_CALAR.confirmarArea(a), botoes: botoesDaArea('00000000-0000-4000-8000-000000000001', a, AGORA_DA_AVALIACAO_INSTANTE) }],
+      });
+      if (area && !trecho) return perguntar(area);
+      const m = certas[0];
+      if (!m) return nao('Não achei um aviso com isso nos últimos dias. Pergunte o nome do aviso ou o assunto (Estoque, Financeiro…).');
+      if (m.obrigatorio) return nao(TEXTOS_DE_CALAR.obrigatorio);
+      if (en.oque === 'assunto') return perguntar(m.area);
+      if (ehOQueCalar(en.oque)) return ok({ feito: true, oQueMudou: en.oque === 'hoje' ? TEXTOS_DE_CALAR.hoje(m.nome) : TEXTOS_DE_CALAR.caso, siga: 'Diga isso em uma frase.' });
+      return {
+        ...ok({ esperaOToque: true, aviso: m.titulo, siga: 'A pergunta com os botões vai logo abaixo da sua resposta: não a repita. Se ela responder por escrito, chame de novo com o oque. Nada mudou ainda.' }),
+        mensagens: [{ chave: 'calar', texto: `O que eu paro de mandar? É sobre "${m.titulo}".`, botoes: botoesDoQueCalar({ tenantId: '00000000-0000-4000-8000-000000000001', tipo: m.tipo, caso: m.id, area: m.area }, AGORA_DA_AVALIACAO_INSTANTE) }],
+      };
+    }
+    case 'voltar':
+      return ok({ parados: [], siga: 'Nada está parado por pedido dela.' });
+    case 'ordens':
+      return ok({ parados: [], horarioDeFicarQuieto: 'das 00:00 às 07:00', ondeMudar: 'Mister › Para você', siga: 'Diga o que está parado e o horário de ficar quieto, em poucas linhas.' });
+    case 'horario':
+      if (typeof en.ligado !== 'boolean') return nao('Diga em "ligado" se o horário de ficar quieto fica ligado (true) ou desligado (false).');
+      if (en.ligado && (!en.das || !en.ate)) return nao('Falta a hora de começar ou a de terminar: pergunte em uma frase.');
+      return ok(en.ligado ? { ligado: true, horario: `das ${en.das} às ${en.ate}`, siga: 'Diga o horário e que, no fim dele, vai uma mensagem só com o que continua de pé.' } : { ligado: false, siga: 'Diga que o horário de ficar quieto está desligado.' });
+  }
+  return nao('Diga a acao: por_que, por_que_nao, guardados, calar, voltar, ordens ou horario.');
+}
 
 // ───────────────────────────── a conferência (por regra) ─────────────────────────────
 

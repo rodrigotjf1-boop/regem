@@ -3654,3 +3654,167 @@ D-AG-41 do plano dos agentes: "✅ Resolvido" não pede nada de ninguém, então
   perderia calada.
 - **Onde está:** `mister-resolvidos.ts` (a lista, o bloco e a marca), `desfecho` em `mister-avisos.service.ts` e `comResolvidos` em
   `mister-relatorios.service.ts`. Testes: `mister-resolvidos.spec.ts` e a cena "AG2, passo 2" de `mister-pg.teste-spec.ts`.
+
+### AG2, passos 1 e 2 — a tela "Para você", a conversa na tela e quando ele pode falar (20/12/2026; mig 595, só nuvem)
+
+O protótipo `mockups/regem-mister-para-voce.html` foi aprovado pelo dono em 20/12/2026 com as recomendadas (CP-1 a CP-9). Esta entrega
+traz a caixa do que espera por cada pessoa e as ordens dela sobre quando o Mister pode falar.
+
+- **Mister › Para você** é a primeira parte e é onde o Mister abre, para o presidente e para o gerente. Junta o que já existia
+  espalhado: os avisos, as autorizações, os documentos que ele leu e as sugestões. Cada cartão diz até quando responder, o que acontece
+  sem resposta, "um toque" × "pede o PIN" e de onde veio. Situações: Esperando você, Em andamento, Feitas, Só aqui e Sem resposta, com
+  filtro por área, loja e busca.
+- **Responder na tela ou no WhatsApp dá no mesmo.** O botão da tela é o mesmo do WhatsApp, entregue ao mesmo dono dele, com as mesmas
+  conferências (quem pode, se ainda vale, uma vez só); a resposta volta para a tela. O PIN passa pelo caminho da página do link. Quem
+  não ligou o WhatsApp ao Mister vê, dá "Ciente" e adia, mas não responde: o botão é conferido pelo número ligado.
+- **O que cada um vê é o que ele receberia:** o gerente, só a loja dele e só os avisos do nível dele, com as permissões de agora.
+- **"Agora não"** volta amanhã às 08:30, no último dia com folga ou nunca mais naquele caso. **"Não me mande isso"** cala o caso, o
+  assunto só por hoje ou a área inteira. O que foi calado continua na tela, em "Só aqui". O aviso obrigatório não tem nenhum dos dois.
+- **"Quando ele pode falar"** (em Jeito e memória, de cada pessoa; nasce desligado, com 22:00 às 07:00 sugeridos): no horário de ficar
+  quieto o Mister segura e entrega no fim, em uma mensagem só, com o que ainda está de pé. Furam o silêncio só
+  `servidor_sem_sinal` e `telefone_ligado`. O que a própria pessoa marcou com hora (lembrete, regra) sai na hora. O relatório marcado
+  para dentro dele sai no fim, com o período de sempre.
+- **A lista da semana:** segunda de manhã, só a quem está nas 24 horas do WhatsApp, "o que eu guardei esta semana", com "Fez falta".
+- **O que o Mister faz por você** (só o presidente): cada tarefa ligada e desligada na hora, quantos avisos no mês e quantos já
+  resolvidos, o que ele gastou da chave de IA da empresa e os avisos obrigatórios. Em "Avisos e relatórios", o obrigatório passou a ter o
+  cadeado no lugar da chave, e o servidor recusa desligar.
+- **No Painel,** "N esperando você", só quando há algo.
+- **Os sinais** (`mister_sinal`): ciente, aceitou, recusou, adiou, calou, voltou a querer, fez falta, tudo bem e tocou, com o assunto e o
+  código. Sem texto de conversa e sem telefone; saem depois de 180 dias. É a base do que ele vai aprender (passo 4), e nada lê isso ainda.
+- **A conversa na tela** ("Conversar com o Mister", e "Falar disto" em cada cartão que espera): é a **mesma conversa do WhatsApp**, com a
+  mesma fila, a mesma memória, os mesmos tetos e as mesmas conferências; muda só por onde a resposta volta. O que foi perguntado na tela
+  é respondido na tela (o texto, os botões, o gráfico, o PDF, o link) e nada vai ao celular; a do WhatsApp continua respondida lá. As
+  duas nunca vão juntas numa resposta só. A conversa dos últimos 30 dias aparece inteira, e o que passou pelo WhatsApp diz isso.
+  - Precisa do WhatsApp ligado ao Mister: é por ele que o Mister conhece a pessoa. Falar pela tela **não** abre a janela de 24 horas da
+    Meta.
+  - A ação que pede PIN abre a conferência do PIN ali mesmo, e o link com o código nunca é guardado. O botão só vale na mensagem daquela
+    pessoa. O link para encaminhar fica cifrado no banco (`SEGREDOS_CHAVE`; sem ela, ele não é guardado).
+  - A conversa segue o acesso de **agora**: quem deixou de ver valores não relê os valores, quem foi rebaixado ou mudou de loja não relê o
+    que via, e quem ligou o WhatsApp de novo começa do zero.
+  - "Falar disto" manda o assunto do cartão como a mensagem do Mister que a pessoa está respondendo (o mesmo caminho de citar no
+    WhatsApp). PARAR AVISOS e VOLTAR AVISOS valem na hora, sem IA. A pergunta interrompida pede para mandar de novo, na tela.
+  - Usa a IA da empresa como a pergunta do WhatsApp, e conta no mesmo teto.
+- **O que difere do protótipo, por fase:** a conversa abre em gaveta, e não como uma parte da tela; o quadro das 17 áreas
+  e "O que ele aprendeu de mim" vêm com o aprendizado; a palavra-chave secreta não existe ainda; existem 5 dos 8 avisos obrigatórios; o
+  gasto da IA sai em dólar, como em "IA e uso"; e o PIN é um campo só, de 4 a 6 dígitos. Calar e perguntar "por que me mandou isso" pela
+  conversa é o passo 5, logo abaixo.
+- **Onde está:** `mister-para-voce.ts` (regras), `mister-para-voce.service.ts` e `.controller.ts`, `mister-silencio.ts`,
+  `mister-preferencia.service.ts`, `mister-guardados.service.ts`, `mister-areas.ts`; a conversa, em `mister-tela.ts`,
+  `mister-tela.service.ts` e `mister-conversa-tela.service.ts` (a rota é `/mister/conversar`: `/mister/conversa` já era o jeito dele);
+  na tela, `components/mister/para-voce*.tsx`, `conversa-*.tsx` e `quando-pode-falar.tsx`. Testes: `mister-para-voce.spec.ts`,
+  `mister-silencio.spec.ts`, `mister-tela.spec.ts`, as cenas "Para você" e "a conversa na tela" de
+  `mister-pg.teste-spec.ts`, `check:para-voce` e o roteiro `mister-para-voce`.
+
+### AG2, passo 5 — "por que você me mandou isso?" e "não me mande isso", pela conversa (20/12/2026; as tabelas da mig 595)
+
+O que já dava para fazer na tela "Para você" passa a valer falando com o Mister, no WhatsApp e na conversa da tela. Saiu antes do passo 4
+porque não depende dele.
+
+- **"Por que você me mandou isso?"** responde com três partes: **o fato, a regra que pesou e o que dá para mudar ali mesmo**. Quem monta é
+  o código, a partir do diário dos últimos 7 dias; a IA só escreve a frase. Vale para o aviso, a regra da pessoa, o lembrete, o relatório,
+  a sugestão e o pedido do gerente.
+- **"Por que você não me avisou?"** diz o que ficou sem ir, quando, por qual regra (o horário de ficar quieto, o que ela pediu para parar,
+  o PARAR AVISOS ou o limite contra enxurrada) e onde está na tela. Se o aviso saiu, diz a hora. O que não chegou vira o sinal "fez falta",
+  uma vez. Ao presidente, diz também para quem foi o que não vai a ele, e qual aviso está desligado.
+- **"O que você guardou?"** conta por assunto o que ficou só na tela.
+- **"Não me mande isso"** é uma pergunta só, com botões: só hoje, só este caso ou o assunto inteiro. O que a pessoa já disse não é
+  perguntado de novo. **O assunto inteiro só para com o toque em "Sim, pode parar"**, numa mensagem com o texto do código. O botão vale 24
+  horas. O aviso obrigatório não se cala, e a resposta diz o que tira ele do WhatsApp.
+- **"Volta a me avisar do estoque"**, **"o que está parado?"** e **"não me mande nada das 22h às 7h"** usam as mesmas ordens da tela.
+- **As travas:** cada um vê e muda só o seu; o aviso da loja antiga não aparece a quem mudou de loja; quem não vê valores não lê valores;
+  com a sessão com PIN vencida, nada disto responde nem muda; e texto encaminhado ou foto não para nem volta nada.
+- **A avaliação do Mister** ganhou cinco perguntas (c149 a c153). Rodar no console antes de contar com as respostas da IA nisto.
+- **Onde está:** `mister-meus-avisos.ts` (regras), `mister-meus-avisos.service.ts` (a ferramenta `meus_avisos` e os botões `calar:`) e
+  a parte "OS AVISOS QUE VOCÊ MANDA" das instruções. Testes: `mister-meus-avisos.spec.ts` e as cenas "os avisos da pessoa, pela
+  conversa" de `mister-pg.teste-spec.ts`.
+
+### AG2, passo 3 — a IA que escolhe o que vira mensagem, em teste (20/12/2026; mig 595, só nuvem)
+
+A IA passa a ler cada aviso que o Mister mandou por conta própria e anota o que **ela** faria. **Nada sai diferente**: o aviso já foi pela
+regra de sempre. É a fase de conferir a escolha antes de ela valer (passo 4).
+
+- **O ajuste** fica em Mister › Jeito e memória, "A IA escolhe o que vira mensagem": Desligada (como nasce) ou Em teste. Só o presidente
+  muda, e o servidor só aceita esses dois valores. O gasto sai da chave de IA da empresa, com teto de US$ 0,15 por dia na empresa
+  inteira (`MISTER_DECISAO_TETO_USD`), conferido antes de cada chamada. Estimativa: perto de R$ 2 por pessoa por mês.
+- **São duas leituras.** A primeira é do fato, sem nada da pessoa: isto importa, e o que acontece se ninguém fizer nada? Vale para todos
+  que receberam o mesmo aviso e é paga uma vez só. A segunda é de cada pessoa, com o que ela disse ao Mister, o que calou, os números do
+  que fez com os avisos de antes e o que já recebeu nas últimas 24 horas: mandar na hora, juntar no resumo, deixar só na tela ou perguntar
+  se ela quer. Toda escolha vem com uma frase de motivo e o que pesou.
+- **Nunca passam por ela:** os avisos obrigatórios, o "resolvido", o que a própria pessoa marcou (lembrete, regra, relatório) e o que uma
+  trava segurou.
+- **O que entra no quadro é o daquela hora:** o que a pessoa disse ou calou depois do aviso não entra. O de uma pessoa nunca entra no
+  quadro de outra.
+- **Falha não vira palpite.** Sem resposta, resposta pela metade, chave parada ou limite do dia: a linha fica "não leu", com o motivo. A
+  falha de passagem tenta de novo em 10 minutos, até 3 vezes.
+- **O que ela faria** aparece na mesma tela, só sobre os avisos que chegaram a quem está olhando: o resumo dos últimos 14 dias, a lista em
+  gaveta e, quando a pessoa usou ou recusou o aviso, se a escolha teria acertado. Não ter respondido não conta como erro.
+- **A avaliação** (Console › Mister › Qualidade, segundo cartão): 150 avisos inventados — 15 assuntos para 6 jeitos de pessoa, 30 pares em
+  que um detalhe tira a pressa, 10 obrigatórios e 20 difíceis —, 4 vezes cada um, com a chave da DMS (perto de US$ 0,60). O caso só passa
+  com as 4 certas, e o erro sai separado em "alarme falso" e "omissão", por jeito de pessoa. As respostas certas estão em
+  `docs/mister-decisao-casos.md`: **foram escritas com a ajuda de IA e pedem a conferência do dono** antes de valerem como régua.
+- **Para ir ao passo 4:** a avaliação passando em cada jeito de pessoa e duas semanas de teste na loja-piloto.
+- **Sem protótipo próprio:** o ajuste e o cartão "O que a IA faria com os seus avisos" seguem o desenho da parte Jeito e memória.
+- **Onde está:** `mister-decisao.ts` (regras e instruções), `mister-decisao.service.ts` (a volta de 5 minutos e a tela),
+  `mister-decisao-casos.ts`, `mister-avaliacao.service.ts` (a rodada); na tela, `escolhas-da-ia.tsx`, `jeito.tsx` e
+  `avaliacao-do-mister.tsx`. Testes: `mister-decisao.spec.ts`, as cenas "a IA decide, em teste" de `mister-pg.teste-spec.ts` e os
+  roteiros `mister` e `mister-console`.
+
+### AG2 — o PIN só para aprovar e a frase secreta (D-AG-63; 20/12/2026; mig 598, só nuvem)
+
+O PIN do dia a dia é digitado no ponto, na cozinha e no caixa, na frente da equipe. Agora quem autoriza pelo Mister pode ter outro, que só
+serve para isso.
+
+- **Criar e trocar** ficam em Mister › Pessoas, no cartão "O seu PIN de aprovação": a senha de acesso da pessoa, o PIN de 6 a 8 números
+  duas vezes e a frase secreta. Só presidente e gerente, cada um o seu. A senha errada conta na trava da senha, como na de ligar o
+  WhatsApp.
+- **O que é recusado:** sequência, número repetido, pedaço repetido, a data de nascimento da pessoa e o PIN do dia a dia dela. Essas
+  respostas só vêm **depois** da senha certa, para o campo não servir de teste a quem não é a pessoa.
+- **A frase secreta** precisa de duas palavras ou mais, até 60 letras, sem número que pareça senha. Aparece na página do link e na tela
+  antes do campo do PIN. Se o servidor não conseguir abrir a frase, a página diz "não digite o PIN" e o campo não existe.
+- **Onde cada PIN vale:**
+
+  | Onde | Quem já criou o de aprovação | Quem ainda não criou |
+  |---|---|---|
+  | Mister › Para você e a conversa na tela | só o de aprovação | cria dali mesmo, e a autorização continua |
+  | Link no WhatsApp | só o de aprovação | o do dia a dia, como antes |
+  | PIN falado em áudio | só o de aprovação | o do dia a dia, como antes |
+  | Ponto, KDS, PDV, Pessoas › Candidatos, app de atendimento | o do dia a dia | o do dia a dia |
+
+- **Tentativas:** as mesmas 5 por pessoa. O número com menos de 6 dígitos, de quem já criou o de aprovação, não gasta tentativa.
+- **O aviso aos presidentes** "criou (ou trocou) o PIN de aprovação" fica aberto 24 horas e é obrigatório: se não foi a pessoa, dá tempo de
+  agir. Vai também para a auditoria, sem o PIN e sem a frase.
+- **No banco** (`mister_aprovacao`): o PIN vira resumo com bcrypt e a frase fica cifrada com a chave dos segredos do servidor.
+- **Em aberto, do dono:** a data em que o link do WhatsApp deixa de aceitar o PIN do dia a dia.
+- **Divergência do protótipo:** o cartão em Pessoas e a gaveta de criar não têm desenho próprio; seguem o cartão do WhatsApp da mesma
+  parte e as gavetas do Regem.
+- **Onde está:** `mister-aprovacao.ts` (as regras), `mister-aprovacao.service.ts` (conferir, criar e trocar), `mister-propostas.service.ts`
+  (o link, a tela e a voz); na tela, `pin-de-aprovacao.tsx` e `campo-do-pin.tsx`. Testes: `mister-aprovacao.spec.ts`, a cena "D-AG-63" de
+  `mister-pg.teste-spec.ts` e os roteiros `mister`, `mister-link` e `mister-para-voce`.
+### AG5 — a rotina da loja que saiu do normal (20/12/2026; sem migration, sem tela nova e sem IA; só na nuvem)
+
+As duas primeiras "fontes do dia" do plano do ecossistema de agentes: o que a loja já grava e ninguém olhava. São dois avisos da
+lista de sempre (Mister › Avisos e relatórios), que **nascem desligados** e vão **só ao WhatsApp do presidente e do gerente da loja**
+— o servidor recusa a tela, o KDS, o Atendimento e o suporte da DMS.
+
+- **Venda bem abaixo do normal** (`venda_abaixo`, "Na loja"). A cada meia hora, das 8h à meia-noite, conta as vendas de hoje (a
+  venda que conta na conta oficial, com o dia virando às 6h) e compara com o mesmo dia da semana, até a mesma hora, nas últimas 6
+  semanas. O normal é o meio delas e pede 4 semanas com venda e 15 vendas ou mais. Avisa uma vez no dia, na metade ou menos, e fecha
+  calado quando o dia vira. Não compara em feriado nacional, na véspera do Natal e do Ano-Novo, em dia especial da loja (fechada ou
+  outro horário), nem com o servidor da loja sem sinal ou o envio falhando — e espera 30 minutos depois que ele volta, porque as
+  vendas ainda estão subindo. Quando o servidor ficou 20 minutos ou mais sem sinal, o aviso diz de que hora a que hora.
+- **Fechamento de caixa que se repete** (`caixa_repete`, "Documentos e dinheiro"). Por caixa (o de entregas e cada terminal do PDV),
+  nos fechamentos dos últimos 30 dias: sem o valor contado em 3 dos últimos 5, ou com diferença acima do limite da loja em 4 dos
+  últimos 10 contados. A forma que ficou sem contar num caixa contado não vira diferença. Uma vez a cada 30 dias por caixa e motivo,
+  das 10h às 20h; fecha calado quando a loja passa a contar.
+- **Nunca levam** valor em reais nem o nome de quem fechou.
+- **A régua foi medida** em 61 dias reais de uma loja: 4 avisos de venda, todos em dias que de fato saíram do normal.
+- **O servidor sem sinal oferece a pausa dos canais.** Sem energia ou sem internet na loja, o pedido continua entrando e ninguém o
+  vê. O aviso `servidor_sem_sinal` (que só abre com pedido esperando) ganha no WhatsApp a frase e o botão "Pausar os canais". O
+  botão é uma pergunta (`perg:`, como o "Como religar?" do ponto oficial): a IA prepara a pausa, mostra o "Vou fazer" e só age com
+  a confirmação; a pausa sai pela nuvem. Vai a quem tem o Delivery no perfil, conferido no envio e no toque. Não vai para a tela da
+  loja nem pela conexão por QR Code, que não tem botão. Regras em `mister-avisos.regras.ts` (`OFERTA_DA_PAUSA`).
+- **As outras fontes do dia** (o checklist de abertura parado, a tarefa atrasada, a ocorrência que se repete na semana) ficam para
+  quando houver loja usando as tarefas e os checklists: hoje não há dado para medir a régua, e um aviso sem medida vira barulho.
+- **Onde está:** `mister-rotina-da-loja.ts` (as regras e os textos) e `mister-rotina-da-loja.leitura.ts` (as consultas, uma para
+  todas as lojas). Testes: `mister-rotina-da-loja.spec.ts` e a cena "AG5" de `mister-pg.teste-spec.ts`. A tela dos avisos passou a
+  receber do servidor para onde cada aviso pode ir (`destinosAceitos`) — o "Turno sem gente" oferecia destinos que o servidor recusa.

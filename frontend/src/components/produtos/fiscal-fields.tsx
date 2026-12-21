@@ -2,6 +2,8 @@
 
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
+import { selectCls } from '@/components/produtos/types';
+import { CCLASSTRIB_ACEITOS, ROTULO_CCLASSTRIB, sugestaoCClassTrib } from '@/lib/ibscbs-classificacao';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -12,6 +14,8 @@ export function FiscalFields({
   f: any;
   set: (patch: any) => void;
 }) {
+  // IBS/CBS (mig 601): vazio = "Automático", a sugestão pela família — a mesma conta do servidor (`check:ibscbs`).
+  const sugerida = sugestaoCClassTrib({ ncm: f.ncm, csosn: f.csosn, fichaId: f.fichaId, itemId: f.itemId });
   return (
     <details className="rounded-lg border border-border p-3">
       <summary className="cursor-pointer text-xs font-semibold text-muted-foreground">
@@ -57,6 +61,25 @@ export function FiscalFields({
         <div className="space-y-1">
           <Label htmlFor="produto-aliq-cofins" className="text-xs">Alíq. COFINS %</Label>
           <Input id="produto-aliq-cofins" type="number" value={f.aliqCofins} onChange={(e) => set({ aliqCofins: e.target.value })} placeholder="0" />
+        </div>
+        <div className="col-span-2 space-y-1 sm:col-span-3">
+          <Label htmlFor="produto-ibscbs-cclass" className="text-xs">Classificação do IBS/CBS (cClassTrib)</Label>
+          <select
+            id="produto-ibscbs-cclass"
+            className={`${selectCls} w-full`}
+            value={f.ibscbsCClassTrib ?? ''}
+            onChange={(e) => set({ ibscbsCClassTrib: e.target.value })}
+            aria-describedby="produto-ibscbs-cclass-ajuda"
+          >
+            <option value="">Automático — {ROTULO_CCLASSTRIB[sugerida]}</option>
+            {CCLASSTRIB_ACEITOS.map((c) => (
+              <option key={c} value={c}>{ROTULO_CCLASSTRIB[c]}</option>
+            ))}
+          </select>
+          <p id="produto-ibscbs-cclass-ajuda" className="text-[11px] text-muted-foreground">
+            Vai na NFC-e da loja do Simples a partir de 01/03/2027. O automático segue a família: com ficha técnica, preparado na
+            loja; bebida alcoólica, revenda ou com ST, tributação integral. Confira com o contador.
+          </p>
         </div>
       </div>
       <p className="mt-2 text-[11px] text-muted-foreground">NCM é obrigatório para emitir NFC-e.</p>

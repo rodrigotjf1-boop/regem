@@ -383,7 +383,8 @@ export function senhaDoCartao(p: any): string {
 
 /**
  * As etiquetas de ONDE o pedido vai, à esquerda da senha: VIAGEM (cheia), MESA N (quando a senha já é o número grande),
- * BALCÃO (balcão sem mesa e sem canal) e o canal com o número dele ("iFood #4821", "Totem").
+ * BALCÃO (balcão sem mesa e sem canal), DELIVERY (pedido do dono, 20/12/2026: "só o número da senha em destaque, com a
+ * palavra delivery") e o canal com o número dele ("iFood #4821", "Totem").
  */
 export function etiquetasDoLugar(p: any): { texto: string; cheia?: boolean }[] {
   const t: { texto: string; cheia?: boolean }[] = [];
@@ -391,8 +392,29 @@ export function etiquetasDoLugar(p: any): { texto: string; cheia?: boolean }[] {
   else if (p?.mesa && p?.senha) t.push({ texto: `Mesa ${p.mesa}` });
   // "Balcão" só quando o número grande já é a senha ou o número — sem eles o próprio número grande diz "Balcão".
   else if (p?.origem === 'balcao' && !p?.mesa && !p?.plataforma && (p?.senha || p?.numero)) t.push({ texto: 'Balcão' });
+  if (p?.origem === 'delivery') t.push({ texto: 'Delivery' });
   if (p?.plataforma) t.push({ texto: `${p.plataforma}${p.senhaPlataforma ? ` #${p.senhaPlataforma}` : ''}` });
   return t;
+}
+
+// ── A tela dividida em pares e ímpares (pedido do dono, 20/12/2026) ──────────────────────────────────────────────────────
+
+/**
+ * De que lado da tela dividida o cartão fica: pelo número GRANDE que ele mostra (`senhaDoCartao`: a senha; sem ela, a mesa;
+ * sem ela, o número do pedido). Sem número nenhum ("Balcão", "Mesa Varanda") fica à esquerda, com os pares — nenhum pedido
+ * some da tela.
+ */
+export function ladoDaSenha(p: any): 'par' | 'impar' {
+  const digitos = String(p?.senha || p?.mesa || p?.numero || '').replace(/\D/g, '');
+  return digitos && Number(digitos.slice(-1)) % 2 === 1 ? 'impar' : 'par';
+}
+
+/** A fila em duas, na mesma ordem: [pares, ímpares]. */
+export function dividirEmLados<T>(lista: T[]): [T[], T[]] {
+  const pares: T[] = [];
+  const impares: T[] = [];
+  for (const p of lista ?? []) (ladoDaSenha(p) === 'par' ? pares : impares).push(p);
+  return [pares, impares];
 }
 
 /**
@@ -727,13 +749,15 @@ export function pedidoTemItem(p: any, descricao: string): boolean {
 // ── Forma de uso: toque × teclado ──────────────────────────────────────────────────────────
 // TECLADO: o campo da senha é o dono do foco. Número digitado em qualquer lugar vai para ele;
 // Enter fora do campo NUNCA aciona o botão que estava em foco — com número avança o pedido, sem
-// número só leva o foco para o campo. TOQUE: nada depende do foco (Enter num botão é do botão).
+// número só leva o foco para o campo. TOQUE: nada depende do foco (Enter num botão é do botão) — menos com um número já
+// digitado (`temSenha`): aí o Enter é da senha. Antes, quem tocava num botão e depois digitava a senha apertava o BOTÃO com o
+// Enter: trocava o canal ou avançava outro pedido (visto em 20/12/2026, com os códigos do teclado).
 export type FormaUso = 'toque' | 'teclado';
 // 'serie': a letra da origem (B, D…) ou o hífen — KDS-R2-01: sem ela, "D-17" no teclado físico virava "17" e o Enter
 // avançava o B-17 do balcão. A tela junta a tecla ao que já foi digitado por `senhaDoCampo` (lib/senha).
 export type TeclaDoKds = { acao: 'ignorar' | 'digito' | 'serie' | 'enter' | 'apagar'; tomar: boolean };
 
-export function decidirTecla(uso: FormaUso, tecla: string, alvo: { tag: string; ehCampoSenha: boolean }): TeclaDoKds {
+export function decidirTecla(uso: FormaUso, tecla: string, alvo: { tag: string; ehCampoSenha: boolean }, temSenha = false): TeclaDoKds {
   const nada: TeclaDoKds = { acao: 'ignorar', tomar: false };
   if (alvo.ehCampoSenha) return nada; // o próprio campo trata
   const acao = /^[0-9]$/.test(tecla)
@@ -750,7 +774,7 @@ export function decidirTecla(uso: FormaUso, tecla: string, alvo: { tag: string; 
   if (tag === 'INPUT' || tag === 'TEXTAREA') return nada; // outro campo de texto: é dele
   if (uso === 'teclado') return { acao, tomar: true }; // toma a tecla (preventDefault) e foca o campo
   if (tag === 'SELECT') return nada;
-  if (tag === 'BUTTON' && acao === 'enter') return nada;
+  if (tag === 'BUTTON' && acao === 'enter') return temSenha ? { acao, tomar: true } : nada;
   return { acao, tomar: false };
 }
 

@@ -256,6 +256,12 @@ export interface DadosDoRegistro {
   cnpjSindicato: string | null;
   jornada: JornadaDaVaga | null;
   pessoa: PessoaDoRegistro;
+  /**
+   * O último dia do 1º prazo da experiência (AAAA-MM-DD; `contrato/experiencia.ts`), ou nulo = contrato sem prazo. Com ele, o
+   * S-2190 e o S-2200 vão com `tpContr` 2 e o `dtTerm`; o S-2200 também com `clauAssec` "N" (o contrato não tem a cláusula do
+   * art. 481 da CLT). A prorrogação vai depois pelo S-2206, com a contabilidade (CI-21).
+   */
+  fimDaExperiencia: string | null;
 }
 
 const ideEvento = (ambiente: Ambiente) =>
@@ -289,7 +295,8 @@ export function montarS2190(d: DadosDoRegistro, id: string): string {
         el('CBOCargo', d.cbo),
         el('vrSalFx', valorDoEsocial(d.valorCentavos)),
         el('undSalFixo', unidadeDoSalario(d.vinculo)),
-        el('tpContr', '1'),
+        el('tpContr', d.fimDaExperiencia ? '2' : '1'),
+        el('dtTerm', d.fimDaExperiencia),
       ]),
     ]) +
     '</evtAdmPrelim></eSocial>'
@@ -408,7 +415,12 @@ export function montarS2200(d: DadosDoRegistro, id: string): string {
         el('CBOCargo', d.cbo),
         el('codCateg', categoriaDoVinculo(d.vinculo)),
         el('remuneracao', [el('vrSalFx', valorDoEsocial(d.valorCentavos)), el('undSalFixo', unidadeDoSalario(d.vinculo))]),
-        el('duracao', [el('tpContr', '1')]),
+        el(
+          'duracao',
+          d.fimDaExperiencia
+            ? [el('tpContr', '2'), el('dtTerm', d.fimDaExperiencia), el('clauAssec', 'N')]
+            : [el('tpContr', '1')],
+        ),
         el('localTrabalho', [el('localTrabGeral', [el('tpInsc', '1'), el('nrInsc', cnpjLimpo(d.cnpjDaLoja))])]),
         el('horContratual', [
           el('qtdHrsSem', hor.qtdHrsSem),

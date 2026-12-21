@@ -48,6 +48,9 @@ const AUTORIZACAO = [
   'components/estoque/movimentacoes/campo-senha-gestor.tsx',
   // A decisão sobre o candidato (frente 1 da contratação, CI-13): o PIN de quem decide, no PC da loja.
   'components/vagas/loja/campo-pin-da-decisao.tsx',
+  // O PIN de quem autoriza pelo Mister (na página do link e na tela) e o PIN de aprovação novo, com a senha de acesso (D-AG-63).
+  'components/mister/campo-do-pin.tsx',
+  'components/mister/pin-de-aprovacao.tsx',
 ];
 
 let n = 0;
