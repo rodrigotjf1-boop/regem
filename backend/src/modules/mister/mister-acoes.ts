@@ -572,6 +572,12 @@ export function conferirAcao(acao: unknown, en: Record<string, unknown>, agora: 
     const fimDoDia = en.fimDoDia === true;
     const voltas: string[] = [];
     for (const c of lista) {
+      // A 99 "até o fim do dia" vai até a hora em que a loja dela FECHA (ERR-1849): quem calcula é a pausa de sempre, com o
+      // horário da loja, na hora de fazer — o resumo não promete uma hora.
+      if (c === 'food99' && fimDoDia) {
+        voltas.push(`${nomesDosCanais([c])} quando a loja fechar hoje`);
+        continue;
+      }
       const r = c === 'food99' ? ateDa99({ minutos, fimDoDia }, agora) : ateDoCardapio(minutos !== null ? { minutos } : { ate }, agora);
       if (!r.ok) return { erro: `${NOME_DO_CANAL[c]}: ${r.erro} Os tempos: ${TEMPOS_TEXTO}.` };
       voltas.push(`${nomesDosCanais([c])} ${voltaDaPausa(r.ate, agora).texto}`);

@@ -28,6 +28,9 @@ import {
   externoDaLinha,
   pauseTimeDa99,
   ehFimDoDiaDa99,
+  ehPausaDoFimDoDiaDa99,
+  fechaDaAberturaDeAgora,
+  fimDoDiaDa99,
   PAUSE_TIME_FIM_DO_DIA,
   recusaDa99,
   modalidadeDaLinha99,
@@ -232,6 +235,58 @@ describe('a 99: os tempos que ela aceita (doc 1949)', () => {
     expect(ateDa99({ fimDoDia: true }, new Date('2026-11-11T02:58:30Z'))).toEqual({ ok: false, erro: 'Já é o fim do dia: escolha 10, 20 ou 30 min para a 99.' });
   });
 
+  describe('ERR-1849: o fim do dia da 99 é a hora em que a loja FECHA pelo horário da semana', () => {
+    // A loja-piloto: todo dia 19:00–00:30. Horas em São Paulo (UTC−3). 20/12/2026 é domingo.
+    const piloto = [0, 1, 2, 3, 4, 5, 6].map((d) => ({ dia: d, abre: '19:00', fecha: '00:30', ativo: true }));
+    const sp = (iso: string) => new Date(`${iso}-03:00`);
+
+    it('o caso de 19/12: pausada às 19:33 "até o fim do dia" vai até as 00:30 do dia seguinte, não 23:59', () => {
+      expect(ateDa99({ fimDoDia: true }, sp('2026-12-19T19:33:00'), piloto)).toEqual({ ok: true, ate: sp('2026-12-20T00:30:00') });
+      // sem o horário (o caminho antigo) seria 23:59 — o Regem reabriu a 99 às 23:59 e entrou o pedido das 00:03
+      expect(ateDa99({ fimDoDia: true }, sp('2026-12-19T19:33:00'))).toEqual({ ok: true, ate: sp('2026-12-19T23:59:00') });
+    });
+
+    it('depois da meia-noite, na abertura de ontem que virou: até as 00:30 de hoje; às 00:29:30 já é o fim', () => {
+      expect(ateDa99({ fimDoDia: true }, sp('2026-12-20T00:10:00'), piloto)).toEqual({ ok: true, ate: sp('2026-12-20T00:30:00') });
+      expect(ateDa99({ fimDoDia: true }, sp('2026-12-20T00:29:30'), piloto)).toEqual({
+        ok: false,
+        erro: 'Já é o fim do dia: escolha 10, 20 ou 30 min para a 99.',
+      });
+      // às 23:59 a loja ainda está aberta: antes, "Já é o fim do dia"; agora, até as 00:30
+      expect(ateDa99({ fimDoDia: true }, sp('2026-12-19T23:59:30'), piloto)).toEqual({ ok: true, ate: sp('2026-12-20T00:30:00') });
+    });
+
+    it('antes de abrir (fechada agora): o fim da abertura que começa hoje', () => {
+      expect(fimDoDiaDa99(sp('2026-12-24T18:00:00'), piloto)).toEqual(sp('2026-12-25T00:30:00'));
+      expect(fechaDaAberturaDeAgora(sp('2026-12-24T18:00:00'), piloto)).toBeNull();
+      // almoço e jantar: às 16:00 (entre os dois), o fim do jantar; no almoço, o fim do almoço
+      const dois = [{ dia: 4, abre: '11:00', fecha: '15:00' }, { dia: 4, abre: '18:00', fecha: '23:00' }];
+      expect(fimDoDiaDa99(sp('2026-12-24T16:00:00'), dois)).toEqual(sp('2026-12-24T23:00:00'));
+      expect(fimDoDiaDa99(sp('2026-12-24T12:00:00'), dois)).toEqual(sp('2026-12-24T15:00:00'));
+    });
+
+    it('sem horário da semana, dia sem abertura ou depois da última: 23:59, como antes', () => {
+      expect(fimDoDiaDa99(sp('2026-12-24T20:00:00'), [])).toEqual(sp('2026-12-24T23:59:00'));
+      expect(fimDoDiaDa99(sp('2026-12-24T20:00:00'), null)).toEqual(sp('2026-12-24T23:59:00'));
+      const soSexta = [{ dia: 5, abre: '18:00', fecha: '23:00' }];
+      expect(fimDoDiaDa99(sp('2026-12-24T20:00:00'), soSexta)).toEqual(sp('2026-12-24T23:59:00')); // quinta: sem abertura
+      expect(fimDoDiaDa99(sp('2026-12-25T23:30:00'), soSexta)).toEqual(sp('2026-12-25T23:59:00')); // já fechou
+    });
+
+    it('a pausa vigente diz que é "até o fim do dia" pela modalidade gravada — o fim não é mais 23:59', () => {
+      const ate = sp('2026-12-20T00:30:00');
+      const linha = { canal: 'food99', ate, modalidade: 'fim_do_dia', modalidade_ate: ate, motivo: 'energia' };
+      expect(ehPausaDoFimDoDiaDa99(linha)).toBe(true);
+      expect(pausaDaLinha(linha, sp('2026-12-19T20:00:00'))?.fimDoDia).toBe(true);
+      expect(ehPausaDoFimDoDiaDa99({ ...linha, modalidade: 'duracao' })).toBe(false);
+      // a linha antiga, sem a modalidade: o fim de 23:59:00 em ponto
+      expect(ehPausaDoFimDoDiaDa99({ ate: sp('2026-12-19T23:59:00') })).toBe(true);
+      expect(ehPausaDoFimDoDiaDa99({ ate })).toBe(false);
+      // o cardápio e o iFood não ganham a marca
+      expect(pausaDaLinha({ ...linha, canal: 'ifood' }, sp('2026-12-19T20:00:00'))).not.toHaveProperty('fimDoDia');
+    });
+  });
+
   it('o pause_time do que falta: o tempo mais perto de 10/20/30; mais de 35 min só pode ser o fim do dia', () => {
     const daqui = (min: number) => new Date(agora.getTime() + min * 60_000);
     expect([10, 9.7, 15, 16, 20, 25, 26, 30, 35, 36, 170].map((m) => pauseTimeDa99(daqui(m), agora))).toEqual([1, 1, 1, 2, 2, 2, 3, 3, 3, 4, 4]);
@@ -328,10 +383,11 @@ describe('a 99: os tempos que ela aceita (doc 1949)', () => {
     for (const e of [-1, 10001, 10005, 10100, 10102, 11044]) expect(recusaDa99(e).repetir).toBe(true);
     expect(recusaDa99(56101)).toEqual({ repetir: false, erro: 'A 99 não aceitou: a loja está FECHADA no app da 99 — abra a loja lá e pause de novo.' });
     expect(recusaDa99(-2).erro).toBe('A 99 não está conectada a esta empresa (Delivery › Integrações).');
-    // 58001 (doc 1949, "Illegal business hours"): fora do horário de funcionamento na 99 — a recusa ao PAUSAR, em português.
+    // 58001 (doc 1949, "Illegal business hours"): fora do horário de funcionamento na 99. ERR-1849: ao PAUSAR, a rotina
+    // tenta de novo — a pausa entra quando a 99 abrir (a do dia especial sai 1 hora antes da abertura).
     expect(recusaDa99(58001, 'Illegal business hours')).toEqual({
-      repetir: false,
-      erro: 'A 99 não aceitou: a loja está fora do horário de funcionamento na 99 agora (código 58001).',
+      repetir: true,
+      erro: 'A 99 está fora do horário de funcionamento agora (código 58001): o Regem pausa a 99 assim que ela abrir.',
     });
     // código fora da lista tratada: o código e a mensagem da 99
     expect(recusaDa99(11037, 'Service not yet available in this area')).toEqual({

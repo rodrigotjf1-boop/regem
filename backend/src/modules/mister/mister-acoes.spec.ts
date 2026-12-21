@@ -93,7 +93,9 @@ describe('Mister · ações — a conferência (os limites da tela)', () => {
     const c = conferirAcao('pausar_canal', { canais: ['cardapio'], motivo: 'fechando', ate: '22:00' }, AGORA);
     expect('resumo' in c && c.resumo).toBe('Pausar o cardápio digital (motivo: Perto de fechar). Volta: o cardápio digital às 22:00.');
     const fim = conferirAcao('pausar_canal', { canais: ['99'], motivo: 'energia', fimDoDia: true }, AGORA);
-    expect('resumo' in fim && fim.resumo).toContain('a 99 às 23:59');
+    // ERR-1849: o fim do dia da 99 é a hora em que a loja fecha — o resumo não promete 23:59
+    expect('resumo' in fim && fim.resumo).toContain('a 99 quando a loja fechar hoje');
+    expect('resumo' in fim && fim.resumo).not.toContain('23:59');
   });
 
   it('sem motivo, sem canal ou com canal desconhecido: a pergunta volta à pessoa', () => {
