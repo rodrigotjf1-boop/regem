@@ -9,7 +9,7 @@ export type NivelDoBotao = 'toque' | 'pin' | 'conversa';
 
 export type CartaoParaVoce = {
   id: string;
-  fonte: 'aviso' | 'proposta' | 'documento' | 'sugestao';
+  fonte: 'aviso' | 'proposta' | 'documento' | 'sugestao' | 'recado';
   situacao: SituacaoDoCartao;
   tipo: string;
   area: string | null;
