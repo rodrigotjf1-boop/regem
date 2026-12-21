@@ -139,12 +139,17 @@ try {
     );
   });
 
-  caso('F5: a 99 "até o fim do dia" não estende (mais de 35 min); o resto estende; a prévia do fim do dia é 23:59', () => {
+  caso('F5: a 99 "até o fim do dia" não estende (mais de 35 min); o resto estende; a prévia do fim do dia é a do servidor (sem ela, 23:59)', () => {
     assert.equal(p.daPraEstender('food99', 30 * 60), true);
     assert.equal(p.daPraEstender('food99', 36 * 60), false);
     assert.equal(p.daPraEstender('ifood', 5 * 3600), true);
     const fim = p.fimDaPrevia({ fimDoDia: true }, new Date(2026, 10, 10, 21, 10));
     assert.equal(`${fim.getHours()}:${fim.getMinutes()}`, '23:59');
+    // ERR-1849: o servidor manda a hora em que a loja fecha (00:30 do dia seguinte) — a prévia mostra essa, não 23:59
+    const doServidor = new Date(2026, 10, 11, 0, 30).toISOString();
+    assert.equal(p.fimDaPrevia({ fimDoDia: true }, new Date(2026, 10, 10, 21, 10), doServidor).toISOString(), doServidor);
+    assert.equal(p.fimDaPrevia({ fimDoDia: true }, new Date(2026, 10, 10, 21, 10), 'lixo').getHours(), 23);
+    assert.equal(p.fimDaPrevia({ minutos: 10 }, new Date(2026, 10, 10, 21, 10), doServidor).getMinutes(), 20);
   });
 
   caso('"Todos os canais": marca todos (ou desmarca, se já estão); um a um também chega a "todos"; o botão diz "todos"', () => {

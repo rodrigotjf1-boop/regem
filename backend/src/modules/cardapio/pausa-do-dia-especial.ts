@@ -73,16 +73,21 @@ export function pausasDoDiaEspecial(e: DiaEspecialDoHorario, semana: readonly an
   };
   if (e.funcionamento === 'fechada') {
     for (const j of janelas) ifood(j.abre, j.fecha, `Fechado hoje: ${nome}`, true);
-    const primeira = Math.max(janelas[0].abre - ANTECEDENCIA_DA_PAUSA_MIN, 0);
-    out.push({
-      canal: 'food99',
-      de: instante(dia, primeira),
-      ate: instanteNoFuso(dia, '23:59'),
-      desde: hora(janelas[0].abre),
-      ateHora: null,
-      chave: `${e.id}:${dia}:food99`,
-      motivoTexto: `Fechado hoje: ${nome}`.slice(0, 80),
-    });
+    // A 99 "até o fim do dia" vai até a hora em que a abertura FECHA (ERR-1849; a mesma conta de `fimDoDiaDa99`, que a pausa
+    // faz) — antes era 23:59, e a loja que fecha às 00:30 ficava com a 99 aberta das 23:59 às 00:30 no dia fechado. Uma
+    // pausa por abertura: a 99 volta sozinha no começo da abertura seguinte (doc 1949), então o almoço não cobre o jantar.
+    // Sem horário da semana (o dia inteiro): até 23:59, como antes.
+    for (const j of janelas) {
+      out.push({
+        canal: 'food99',
+        de: instante(dia, Math.max(j.abre - ANTECEDENCIA_DA_PAUSA_MIN, 0)),
+        ate: normal === 'dia_inteiro' ? instanteNoFuso(dia, '23:59') : instante(dia, j.fecha),
+        desde: hora(j.abre),
+        ateHora: null,
+        chave: janelas.length > 1 ? `${e.id}:${dia}:food99:${hora(j.abre)}` : `${e.id}:${dia}:food99`,
+        motivoTexto: `Fechado hoje: ${nome}`.slice(0, 80),
+      });
+    }
     return out;
   }
   // Outro horário: as horas da semana fora do horário do dia especial.

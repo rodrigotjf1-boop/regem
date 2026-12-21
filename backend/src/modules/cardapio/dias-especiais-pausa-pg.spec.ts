@@ -80,7 +80,8 @@ descrever('a pausa sozinha do iFood e da 99 no dia especial (Postgres)', () => {
       ['food99', 'pausado'],
     ]);
     expect(await pausaDe(t, 'ifood')).toEqual({ ate: '23:00', motivo: 'outro', motivo_texto: 'Fechado hoje: Natal de teste', pausado_por_nome: 'Regem (dia especial)' });
-    expect(await pausaDe(t, 'food99')).toMatchObject({ ate: '23:59', motivo_texto: 'Fechado hoje: Natal de teste' });
+    // ERR-1849: a 99 "até o fim do dia" vai até a hora em que a loja FECHA (23:00 nesta semana), não 23:59
+    expect(await pausaDe(t, 'food99')).toMatchObject({ ate: '23:00', motivo_texto: 'Fechado hoje: Natal de teste' });
     // A auditoria de cada decisão.
     expect((await q(`select detalhe ->> 'resultado' as r from audit_log where tenant_id = $1 and acao = 'dia_especial_pausou_canal' order by seq`, [t])).map((x) => x.r)).toEqual(['pausado', 'pausado']);
     // Outra volta: já feito.
