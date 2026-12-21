@@ -49,6 +49,19 @@ export type CorpoDaRegra = {
   lojaId?: unknown;
 };
 
+/** A linha da tabela no formato da conferência e da montagem. */
+export function paraAConferencia(r: any): RegraNaConferencia {
+  return {
+    id: String(r.id),
+    tipo: r.tipo,
+    params: r.params ?? {},
+    forca: r.forca,
+    valeDe: r.vale_de ?? null,
+    valeAte: r.vale_ate ?? null,
+    situacao: r.situacao,
+  };
+}
+
 const CAMPOS_DO_CORPO = new Set(['tipo', 'params', 'forca', 'valeDe', 'valeAte', 'frase', 'origem', 'situacao', 'versao']);
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -96,26 +109,31 @@ export class EscalaRegrasDaLojaService {
     });
   }
 
-  /** As pessoas, as funções e os turnos que uma regra desta loja pode citar, com os nomes. */
-  private async cadastroDaLoja(tenantId: string, lojaId: string): Promise<{ ids: IdsDaLoja; nomes: NomesDaLoja }> {
-    const [pessoas, funcoes, turnos] = await Promise.all([
-      this.db.execute(sql`
+  /** As pessoas, as funções e os turnos que uma regra desta loja pode citar, com os nomes. `exec`: a conexão de quem chama. */
+  async cadastroDaLoja(tenantId: string, lojaId: string, exec: any = this.db): Promise<{ ids: IdsDaLoja; nomes: NomesDaLoja }> {
+    const consultas = [
+      sql`
         select c.id, c.nome from colaborador c
          where c.tenant_id = ${tenantId} and c.deleted_at is null and c.desligado_em is null
            and (c.unidade_id = ${lojaId} or c.unidade_id is null
                 or exists (select 1 from escala_alocacao a
                             where a.tenant_id = c.tenant_id and a.colaborador_id = c.id and a.unidade_id = ${lojaId}
                               and a.deleted_at is null))
-         order by c.nome collate "C", c.id`),
-      this.db.execute(sql`
+         order by c.nome collate "C", c.id`,
+      sql`
         select f.id, f.nome from funcao f
          where f.tenant_id = ${tenantId} and f.deleted_at is null
-         order by f.nome collate "C", f.id`),
-      this.db.execute(sql`
+         order by f.nome collate "C", f.id`,
+      sql`
         select t.id, t.nome, t.hora_inicio::text as hora_inicio, t.hora_fim::text as hora_fim from turno t
          where t.tenant_id = ${tenantId} and t.unidade_id = ${lojaId} and t.deleted_at is null
-         order by t.hora_inicio, t.nome collate "C", t.id`),
-    ]);
+         order by t.hora_inicio, t.nome collate "C", t.id`,
+    ];
+    // Na transação de quem chama há uma conexão só: uma consulta de cada vez (V136).
+    const [pessoas, funcoes, turnos] =
+      exec === this.db
+        ? await Promise.all(consultas.map((c) => exec.execute(c)))
+        : [await exec.execute(consultas[0]), await exec.execute(consultas[1]), await exec.execute(consultas[2])];
     const nomes: NomesDaLoja = { pessoas: new Map(), funcoes: new Map(), turnos: new Map() };
     for (const p of linhas(pessoas)) nomes.pessoas.set(String(p.id), String(p.nome));
     for (const f of linhas(funcoes)) nomes.funcoes.set(String(f.id), String(f.nome));
@@ -135,7 +153,7 @@ export class EscalaRegrasDaLojaService {
    * O nome de quem uma regra cita e já não está no cadastro da loja (saiu, foi excluído): só para o texto — a pessoa continua fora
    * do que se pode escolher, e a regra que a cita não se dispara mais (ela não tem turno).
    */
-  private async nomearQuemSaiu(tenantId: string, regras: any[], nomes: NomesDaLoja, exec: any = this.db): Promise<void> {
+  async nomearQuemSaiu(tenantId: string, regras: any[], nomes: NomesDaLoja, exec: any = this.db): Promise<void> {
     const citados = new Set<string>();
     for (const r of regras) {
       const p = (r.params ?? {}) as { pessoas?: unknown; colaboradorId?: unknown };
@@ -153,9 +171,9 @@ export class EscalaRegrasDaLojaService {
   }
 
   /** As regras vivas da loja, da mais antiga para a mais nova. */
-  private async regrasVivas(tenantId: string, lojaId: string): Promise<any[]> {
+  async regrasVivas(tenantId: string, lojaId: string, exec: any = this.db): Promise<any[]> {
     return linhas(
-      await this.db.execute(sql`
+      await exec.execute(sql`
         select r.id, r.tipo, r.params, r.forca, r.vale_de::text as vale_de, r.vale_ate::text as vale_ate, r.frase, r.origem,
                r.situacao, r.criado_por_nome, r.mudado_por_nome, r.criado_em, r.updated_at, ${VERSAO} as versao
           from escala_regra_loja r
@@ -163,6 +181,49 @@ export class EscalaRegrasDaLojaService {
          order by r.criado_em, r.id
          limit ${MAX_REGRAS_POR_LOJA + 50}`),
     );
+  }
+
+  /** Os dias especiais "fechada" da loja (ou da empresa inteira) dentro da faixa, dia a dia. */
+  async diasFechados(tenantId: string, lojaId: string, de: string, ate: string, exec: any = this.db): Promise<Set<string>> {
+    const fech = linhas(
+      await exec.execute(sql`
+        select h.data::text as data, coalesce(h.data_fim, h.data)::text as data_fim
+          from horario_especial h
+         where h.tenant_id = ${tenantId} and h.deleted_at is null and h.funcionamento = 'fechada' and h.conjunto = 'todos'
+           and (h.unidade_id = ${lojaId} or h.unidade_id is null)
+           and h.data <= ${ate}::date and coalesce(h.data_fim, h.data) >= ${de}::date`),
+    );
+    const fechados = new Set<string>();
+    for (const f of fech) {
+      let d = String(f.data) < de ? de : String(f.data);
+      const fim = String(f.data_fim) > ate ? ate : String(f.data_fim);
+      for (let i = 0; i < 200 && d <= fim; i++, d = somarDias(d, 1)) fechados.add(d);
+    }
+    return fechados;
+  }
+
+  /**
+   * As férias do calendário da Escala (o "dia especial" de uma pessoa) que tocam a faixa, como o fato "de férias": a conferência e a
+   * montagem tratam igual as férias lançadas ali e as ditas numa regra. O id começa com `ferias:` (não é uma regra da loja).
+   */
+  async feriasDoCalendario(tenantId: string, de: string, ate: string, exec: any = this.db): Promise<RegraNaConferencia[]> {
+    const r = linhas(
+      await exec.execute(sql`
+        select d.id::text as id, d.colaborador_id::text as colaborador_id, d.data::text as data, coalesce(d.data_fim, d.data)::text as data_fim
+          from dia_especial d
+         where d.tenant_id = ${tenantId} and d.deleted_at is null and d.tipo = 'ferias' and d.colaborador_id is not null
+           and d.data <= ${ate}::date and coalesce(d.data_fim, d.data) >= ${de}::date
+         order by d.data, d.id`),
+    );
+    return r.map((f) => ({
+      id: `ferias:${f.id}`,
+      tipo: 'fato' as const,
+      params: { colaboradorId: String(f.colaborador_id), de: String(f.data), ate: f.data_fim === f.data ? null : String(f.data_fim), oQue: 'ferias' as const },
+      forca: 'obrigatoria' as const,
+      valeDe: null,
+      valeAte: null,
+      situacao: 'valendo' as const,
+    }));
   }
 
   private paraATela(r: any, nomes: NomesDaLoja) {
@@ -464,7 +525,7 @@ export class EscalaRegrasDaLojaService {
     const janelaDe = somarDias(de, -42);
     const janelaAte = somarDias(ate, 21);
 
-    const [cadastro, regrasLidas, aloc, fech] = await Promise.all([
+    const [cadastro, regrasLidas, aloc, fechados, ferias] = await Promise.all([
       this.cadastroDaLoja(tenantId, loja.id),
       this.regrasVivas(tenantId, loja.id),
       // Os dias de quem tem turno NESTA loja no período — em todas as lojas da empresa, na janela inteira.
@@ -487,13 +548,8 @@ export class EscalaRegrasDaLojaService {
          where a.tenant_id = ${tenantId} and a.deleted_at is null
            and a.data between ${janelaDe}::date and ${janelaAte}::date
          order by a.colaborador_id, a.data, a.id`),
-      // Os dias especiais "fechada" da loja (ou da empresa inteira) que tocam a janela.
-      this.db.execute(sql`
-        select h.data::text as data, coalesce(h.data_fim, h.data)::text as data_fim
-          from horario_especial h
-         where h.tenant_id = ${tenantId} and h.deleted_at is null and h.funcionamento = 'fechada' and h.conjunto = 'todos'
-           and (h.unidade_id = ${loja.id} or h.unidade_id is null)
-           and h.data <= ${janelaAte}::date and coalesce(h.data_fim, h.data) >= ${janelaDe}::date`),
+      this.diasFechados(tenantId, loja.id, janelaDe, janelaAte),
+      this.feriasDoCalendario(tenantId, janelaDe, janelaAte),
     ]);
 
     await this.nomearQuemSaiu(tenantId, regrasLidas, cadastro.nomes);
@@ -511,12 +567,6 @@ export class EscalaRegrasDaLojaService {
         pausaInicio: a.pausa_inicio ?? null,
         pausaFim: a.pausa_fim ?? null,
       }));
-    const fechados = new Set<string>();
-    for (const f of linhas(fech)) {
-      let d = String(f.data) < janelaDe ? janelaDe : String(f.data);
-      const fim = String(f.data_fim) > janelaAte ? janelaAte : String(f.data_fim);
-      for (let i = 0; i < 200 && d <= fim; i++, d = somarDias(d, 1)) fechados.add(d);
-    }
 
     // As pessoas do período: as do cadastro da loja e as que vêm de outra loja (o nome também).
     const pessoasDoPeriodo = [...new Set(dias.filter((d) => d.daLoja && d.data >= de && d.data <= ate).map((d) => d.colaboradorId))];
@@ -577,22 +627,20 @@ export class EscalaRegrasDaLojaService {
 
     // As regras da loja (só os tipos desta versão; a de uma versão mais nova fica de fora, contada).
     const conhecidas = regrasLidas.filter((r) => (TIPOS_DE_REGRA_DA_LOJA as readonly string[]).includes(String(r.tipo)));
-    const regras: RegraNaConferencia[] = conhecidas.map((r) => ({
-      id: String(r.id),
-      tipo: r.tipo,
-      params: r.params ?? {},
-      forca: r.forca,
-      valeDe: r.vale_de ?? null,
-      valeAte: r.vale_ate ?? null,
-      situacao: r.situacao,
-    }));
-    const resultados = conferirRegrasDaLoja({ de, ate, janelaDe, janelaAte, dias, regras, nomes: cadastro.nomes, fechados });
-    const porId = new Map(conhecidas.map((r) => [String(r.id), r]));
+    const regras: RegraNaConferencia[] = [...conhecidas.map(paraAConferencia), ...ferias];
+    // As férias do calendário só aparecem quando alguém está na escala nelas (não são uma regra que a loja escreveu).
+    const resultados = conferirRegrasDaLoja({ de, ate, janelaDe, janelaAte, dias, regras, nomes: cadastro.nomes, fechados }).filter(
+      (x) => !x.regraId.startsWith('ferias:') || !x.cumprida,
+    );
+    const porId = new Map<string, { params?: any; frase?: string | null }>([
+      ...ferias.map((r) => [r.id, r] as const),
+      ...conhecidas.map((r) => [String(r.id), r] as const),
+    ]);
     const regrasDaLoja = resultados.map((x) => {
       const r = porId.get(x.regraId);
       return {
         ...x,
-        nomeDoTipo: NOMES_DOS_TIPOS[x.tipo],
+        nomeDoTipo: x.regraId.startsWith('ferias:') ? 'Férias' : NOMES_DOS_TIPOS[x.tipo],
         resumo: resumoDaRegra(x.tipo, r?.params ?? {}, cadastro.nomes),
         frase: r?.frase ?? null,
       };

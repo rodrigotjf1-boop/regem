@@ -1,0 +1,402 @@
+import 'reflect-metadata';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { randomUUID } from 'node:crypto';
+import * as bcrypt from 'bcryptjs';
+import { Pool } from 'pg';
+import { drizzle } from 'drizzle-orm/node-postgres';
+import * as schema from '../../db/schema';
+import { hojeISO, somarDias } from '../../common/data';
+import { comTravaDaEmpresa, migrationJaCriada, repetirNaCorridaDeCatalogo } from '../../common/corrida-de-catalogo';
+import { segundaDaSemana } from '../../common/regras-escala';
+import { CLOUD_ONLY } from '../../common/cloud-only.decorator';
+import { ROLES_KEY } from '../../auth/roles.decorator';
+import { EscalaMontagemController } from './escala-montagem.controller';
+import { EscalaMontagemService } from './escala-montagem.service';
+import { EscalaRegrasDaLojaService } from './escala-regras-da-loja.service';
+
+/* eslint-disable @typescript-eslint/no-explicit-any */
+
+// Montar e publicar a escala (fase E2; mig 606, só nuvem) contra Postgres de verdade, com o montador na linha à parte: quem entra e
+// quem não, uma montagem por vez na loja, a repetição do pedido, a prévia que não grava nada, publicar com o PIN de aprovação (o
+// errado, o teto, a repetição, duas pessoas ao mesmo tempo), a escala ou as regras que mudaram no meio, o que não cabe e as férias.
+const URL_PG = process.env.TEST_PG_URL;
+const descrever = URL_PG ? describe : describe.skip;
+if (!URL_PG) console.warn('escala-montagem-pg.spec: sem TEST_PG_URL — PULADO');
+jest.setTimeout(180_000);
+const MIG = (arq: string) => join(__dirname, '../../../../database/migrations', arq);
+
+// O período é sempre no futuro (a montagem começa de amanhã em diante): duas semanas inteiras, a partir de uma segunda.
+const SEG = segundaDaSemana(somarDias(hojeISO(), 45));
+const d = (n: number) => somarDias(SEG, n);
+const DE = d(0);
+const ATE = d(13);
+const PIN = '730951';
+
+describe('rotas de montar a escala', () => {
+  it('só na nuvem e só para o presidente e o gerente', () => {
+    expect(Reflect.getMetadata(CLOUD_ONLY, EscalaMontagemController)).toBe(true);
+    expect(Reflect.getMetadata(ROLES_KEY, EscalaMontagemController)).toEqual(['presidente', 'gerente']);
+  });
+});
+
+descrever('montar e publicar a escala · Postgres', () => {
+  let pool: Pool;
+  let db: any;
+  let svc: EscalaMontagemService;
+  let regras: EscalaRegrasDaLojaService;
+  const auditoria: any[] = [];
+  const T = randomUUID();
+  const T2 = randomUUID();
+  let loja = '';
+  let lojaB = '';
+  let lojaFora = '';
+  let noite = '';
+  let noiteB = '';
+  const funcoes: Record<string, string> = {};
+  const etiquetas: Record<string, string> = {};
+  const gente: Record<string, string> = {};
+  const antes = process.env.EDGE_MODE;
+
+  const q = async (texto: string, params: unknown[] = []) => (await pool.query(texto, params)).rows as any[];
+  const aplicar = (arq: string) =>
+    repetirNaCorridaDeCatalogo(async () => {
+      const c = await pool.connect();
+      try {
+        await c.query('begin');
+        if (!(await migrationJaCriada(c, arq))) await c.query(comTravaDaEmpresa(readFileSync(MIG(arq), 'utf8')));
+        await c.query('commit');
+      } catch (e) {
+        await c.query('rollback').catch(() => {});
+        throw e;
+      } finally {
+        c.release();
+      }
+    });
+  const registrar = {
+    // O PIN errado conta pela auditoria (o teto do dia): grava a linha de verdade.
+    registrar: async (e: any) => {
+      auditoria.push(e);
+      await q(`insert into audit_log (tenant_id, actor_id, tipo, acao, detalhe) values ($1, $2, $3, $4, $5)`, [e.tenantId, e.atorId, e.tipo, e.acao, JSON.stringify(e.detalhe ?? {})]);
+    },
+    registrarNaTransacao: async (_tx: any, e: any) => void auditoria.push(e),
+  } as any;
+  const paulo = () => ({ tenantId: T, colaboradorId: gente.paulo, categoria: 'presidente', nome: 'Paulo' }) as any;
+  const gerson = () => ({ tenantId: T, colaboradorId: gente.gerson, categoria: 'gerente', nome: 'Gerson' }) as any;
+  const helena = () => ({ tenantId: T, colaboradorId: gente.helena, categoria: 'gerente', nome: 'Helena' }) as any;
+  const EQUIPE = () => [gente.marta, gente.lia, gente.rosa, gente.dora];
+  const pedido = (extra: Record<string, unknown> = {}) => ({ de: DE, ate: ATE, pessoas: EQUIPE(), chave: randomUUID(), ...extra });
+  const esperar = async (id: string) => {
+    for (let i = 0; i < 300; i++) {
+      const v = await svc.ver(T, loja, id);
+      if (v.situacao !== 'montando') return v;
+      await new Promise((ok) => setTimeout(ok, 200));
+    }
+    throw new Error('a montagem não terminou');
+  };
+  const montar = async (extra: Record<string, unknown> = {}) => esperar((await svc.montar(paulo(), loja, pedido(extra))).id);
+  const vivas = () =>
+    q(
+      `select id::text as id, colaborador_id::text as c, data::text as d, etiqueta_id::text as e, to_char(pausa_inicio_override, 'HH24:MI') as pi, updated_at
+         from escala_alocacao where tenant_id = $1 and unidade_id = $2 and deleted_at is null and data between $3 and $4 order by data, colaborador_id`,
+      [T, loja, DE, ATE],
+    );
+  const alocar = (pessoa: string | null, n: number, posto: string, l = loja, t = noite) =>
+    q(`insert into escala_alocacao (tenant_id, unidade_id, data, turno_id, etiqueta_id, colaborador_id) values ($1, $2, $3, $4, $5, $6) returning id::text as id`, [
+      T,
+      l,
+      d(n),
+      t,
+      etiquetas[posto],
+      pessoa ? gente[pessoa] : null,
+    ]).then((r) => r[0].id as string);
+  const criarRegra = (tipo: string, params: unknown, extra: Record<string, unknown> = {}) => regras.criar(paulo(), loja, { tipo, params, ...extra } as any);
+  const codigo = (code: string) => ({ response: expect.objectContaining({ code }) });
+
+  beforeAll(async () => {
+    delete process.env.EDGE_MODE; // como nuvem (V44)
+    pool = new Pool({ connectionString: URL_PG, application_name: `escala-montagem-pg-${process.pid}` });
+    db = drizzle(pool, { schema });
+    for (const m of ['576_colaborador_dados_pessoais.sql', '598_mister_pin_de_aprovacao.sql', '604_escala_regra_loja.sql', '606_escala_montagem.sql']) await aplicar(m);
+    regras = new EscalaRegrasDaLojaService(db, registrar);
+    svc = new EscalaMontagemService(db, regras, registrar);
+
+    await q(`insert into empresa (id, nome) values ($1, 'teste montar escala'), ($2, 'outra empresa da montagem')`, [T, T2]);
+    [{ id: loja }] = await q(`insert into unidade (tenant_id, nome) values ($1, 'Centro') returning id::text as id`, [T]);
+    [{ id: lojaB }] = await q(`insert into unidade (tenant_id, nome) values ($1, 'Praia') returning id::text as id`, [T]);
+    [{ id: lojaFora }] = await q(`insert into unidade (tenant_id, nome) values ($1, 'Fora') returning id::text as id`, [T2]);
+    for (const [k, nome, cat] of [['gerente', 'Gerente', 'gerente'], ['atendente', 'Atendente', 'execucao'], ['auxiliar', 'Auxiliar', 'execucao'], ['dono', 'Dono', 'presidente']])
+      [{ id: funcoes[k] }] = await q(`insert into funcao (tenant_id, nome, categoria) values ($1, $2, $3) returning id::text as id`, [T, nome, cat]);
+    for (const [l, id] of [['', loja], ['B', lojaB]] as const) {
+      const [{ id: setor }] = await q(`insert into setor (tenant_id, unidade_id, nome) values ($1, $2, 'Salão') returning id::text as id`, [T, id]);
+      const [{ id: turno }] = await q(
+        `insert into turno (tenant_id, unidade_id, nome, hora_inicio, hora_fim, pausa_inicio, pausa_fim) values ($1, $2, 'Noite', '19:00', '03:40', '22:00', '23:00') returning id::text as id`,
+        [T, id],
+      );
+      if (l) noiteB = turno;
+      else noite = turno;
+      for (const [k, f, n] of [['GE1', 'gerente', 1], ['AT1', 'atendente', 1], ['AT2', 'atendente', 2], ['AU1', 'auxiliar', 1], ['AU2', 'auxiliar', 2]] as const)
+        [{ id: etiquetas[k + l] }] = await q(
+          `insert into etiqueta (tenant_id, unidade_id, setor_id, funcao_id, sigla, contador) values ($1, $2, $3, $4, $5, $6) returning id::text as id`,
+          [T, id, setor, funcoes[f], k.slice(0, 2), n],
+        );
+    }
+    for (const [k, vinculo, status, funcao] of [
+      ['paulo', 'clt', 'ativo', 'dono'],
+      ['gerson', 'clt', 'ativo', 'gerente'],
+      ['marta', 'clt', 'ativo', 'gerente'],
+      ['lia', 'clt', 'ativo', 'atendente'],
+      ['rosa', 'clt', 'ativo', 'auxiliar'],
+      ['dora', 'clt', 'ativo', 'auxiliar'],
+      ['bia', 'clt', 'bloqueado', 'auxiliar'],
+      ['ivo', 'intermitente', 'ativo', 'atendente'],
+    ])
+      [{ id: gente[k] }] = await q(
+        `insert into colaborador (tenant_id, nome, unidade_id, vinculo, status, funcao_id, jornada_tipo) values ($1, $2, $3, $4::tipo_vinculo, $5, $6, '5x2') returning id::text as id`,
+        [T, k[0].toUpperCase() + k.slice(1), loja, vinculo, status, funcoes[funcao]],
+      );
+    // A Helena é gerente da outra loja (e está no teto de PIN errado do dia).
+    [{ id: gente.helena }] = await q(
+      `insert into colaborador (tenant_id, nome, unidade_id, vinculo, status, funcao_id) values ($1, 'Helena', $2, 'clt', 'ativo', $3) returning id::text as id`,
+      [T, lojaB, funcoes.gerente],
+    );
+    // A semana de antes do período: cada uma no posto e no turno de sempre (é daí que sai a vaga dela).
+    for (const [p, posto] of [['marta', 'GE1'], ['lia', 'AT1'], ['rosa', 'AU1'], ['dora', 'AU2']] as const) for (const n of [-7, -6, -5, -4, -3]) await alocar(p, n, posto);
+    // O Paulo e a Helena têm o PIN de aprovação; o Gerson, não.
+    for (const p of ['paulo', 'helena'])
+      await q(`insert into mister_aprovacao (tenant_id, colaborador_id, pin_hash, frase) values ($1, $2, $3, 'v1:teste')`, [T, gente[p], await bcrypt.hash(PIN, 4)]);
+
+    await criarRegra('minimo_do_dia', { funcaoIds: [funcoes.gerente, funcoes.atendente], quantidade: 1, dias: [0, 1, 2, 3, 4, 5, 6], nome: 'Frente' });
+    await criarRegra('nunca_juntas', { pessoas: [gente.rosa, gente.dora] });
+  });
+
+  afterAll(async () => {
+    if (antes === undefined) delete process.env.EDGE_MODE;
+    else process.env.EDGE_MODE = antes;
+    if (!pool) return;
+    for (const t of [T, T2])
+      for (const tab of ['escala_montagem', 'escala_regra_loja', 'escala_alocacao', 'dia_especial', 'horario_especial', 'mister_aprovacao', 'etiqueta', 'turno', 'setor', 'colaborador', 'funcao', 'unidade'])
+        await pool.query(`delete from ${tab} where tenant_id = $1`, [t]).catch(() => {});
+    await pool.query(`delete from empresa where id = any($1::uuid[])`, [[T, T2]]).catch(() => {});
+    await pool.end();
+  });
+
+  it('antes de montar: quem entra, quem não e por quê, as regras que valem', async () => {
+    const p = await svc.preparo(T, loja);
+    expect(p.amanha).toBe(somarDias(hojeISO(), 1));
+    expect(p.pessoas.map((x) => [x.nome, x.funcao])).toEqual([['Dora', 'Auxiliar'], ['Lia', 'Atendente'], ['Marta', 'Gerente'], ['Rosa', 'Auxiliar']]);
+    expect(Object.fromEntries(p.fora.map((x) => [x.nome, x.motivo.split(':')[0]]))).toEqual({
+      Bia: 'Cadastro bloqueado.',
+      Ivo: 'Intermitente',
+      Gerson: 'Ainda sem função e turno na escala desta loja',
+      Paulo: 'Ainda sem função e turno na escala desta loja',
+    });
+    expect(p.regras.map((r) => r.nomeDoTipo)).toEqual(['Mínimo do dia', 'Nunca juntas']);
+    expect(p.ultima).toBeNull();
+    await expect(svc.preparo(T, null)).rejects.toMatchObject(codigo('ESCOLHA_A_LOJA'));
+    await expect(svc.preparo(T, lojaFora)).rejects.toMatchObject(codigo('LOJA_NAO_ENCONTRADA'));
+  });
+
+  it('o pedido: o período, as pessoas e a chave são conferidos antes de qualquer coisa', async () => {
+    const recusa = (extra: Record<string, unknown>, code: string) => expect(svc.montar(paulo(), loja, pedido(extra))).rejects.toMatchObject(codigo(code));
+    await recusa({ de: '2027-02-30' }, 'PERIODO_INVALIDO');
+    await recusa({ de: ATE, ate: DE }, 'PERIODO_INVALIDO');
+    await recusa({ ate: d(120) }, 'PERIODO_LONGO');
+    await recusa({ de: hojeISO() }, 'PERIODO_PASSADO');
+    await recusa({ pessoas: [] }, 'SEM_PESSOAS');
+    await recusa({ pessoas: ['x'] }, 'PESSOA_INVALIDA');
+    await recusa({ chave: undefined }, 'SEM_CHAVE');
+    await recusa({ outro: 1 }, 'PEDIDO_INVALIDO');
+    await recusa({ lojaId: lojaB }, 'LOJA_MUDOU');
+    await expect(svc.montar(paulo(), loja, pedido({ pessoas: [gente.ivo, gente.lia] }))).rejects.toMatchObject({
+      response: { code: 'PESSOAS_MUDARAM', pessoas: [{ id: gente.ivo, nome: 'Ivo', motivo: expect.stringMatching(/^Intermitente/) }] },
+    });
+    expect(await q(`select 1 from escala_montagem where tenant_id = $1`, [T])).toHaveLength(0);
+  });
+
+  it('montar: uma por vez na loja; a repetição devolve a mesma; a prévia mostra e nada é gravado na escala', async () => {
+    const p = pedido();
+    const [a, b] = await Promise.allSettled([svc.montar(paulo(), loja, p), svc.montar(gerson(), loja, pedido())]);
+    const [foi] = [a, b].filter((x): x is PromiseFulfilledResult<any> => x.status === 'fulfilled');
+    const [nao] = [a, b].filter((x): x is PromiseRejectedResult => x.status === 'rejected');
+    expect(foi.value).toMatchObject({ situacao: 'montando', repetido: false });
+    expect(nao.reason.response).toMatchObject({ code: 'JA_MONTANDO', montagemId: foi.value.id, message: expect.stringMatching(/está montando a escala desta loja agora/) });
+
+    const v = await esperar(foi.value.id);
+    expect(v).toMatchObject({ situacao: 'pronta', mudou: null, de: DE, ate: ATE, naoCabe: null });
+    const previa = v.previa as NonNullable<typeof v.previa>;
+    expect(previa.pessoas.map((x) => x.nome)).toEqual(['Lia', 'Dora', 'Rosa', 'Marta']);
+    expect(previa.semGente).toEqual([]);
+    expect(previa.regras.every((r) => r.cumprida)).toBe(true);
+    // 5x2 em duas semanas: 10 turnos de cada uma, todos novos.
+    for (const id of EQUIPE()) expect(previa.turnos.filter((t) => t.p === id)).toHaveLength(10);
+    expect(previa.mudancas).toHaveLength(40);
+    expect(await vivas()).toHaveLength(0);
+
+    // A mesma chave: a mesma montagem. Com outro período: recusada.
+    if (a.status === 'fulfilled') {
+      expect(await svc.montar(paulo(), loja, p)).toEqual({ id: foi.value.id, situacao: 'pronta', repetido: true });
+      await expect(svc.montar(paulo(), loja, { ...p, ate: d(6) })).rejects.toMatchObject(codigo('CHAVE_USADA'));
+    }
+    await expect(svc.ver(T, lojaB, v.id)).rejects.toMatchObject(codigo('MONTAGEM_NAO_ENCONTRADA'));
+    await expect(svc.ver(T2, lojaFora, v.id)).rejects.toMatchObject(codigo('MONTAGEM_NAO_ENCONTRADA'));
+    expect((await svc.preparo(T, loja)).ultima).toMatchObject({ id: v.id, situacao: 'pronta' });
+  });
+
+  it('publicar: sem o PIN não grava; o errado gasta a tentativa e trava no quinto', async () => {
+    const v = await montar();
+    expect((await svc.pinParaPublicar(gerson(), loja, v.id)).tipo).toBe('criar');
+    expect((await svc.pinParaPublicar(paulo(), loja, v.id)).tipo).toBe('aprovacao');
+    await expect(svc.publicar(gerson(), loja, v.id, { pin: PIN })).rejects.toMatchObject(codigo('SEM_PIN'));
+    await expect(svc.publicar(paulo(), loja, v.id, { pin: '1234' })).rejects.toMatchObject(codigo('PIN_FORMATO'));
+    await expect(svc.publicar(paulo(), loja, v.id, { pin: PIN, outro: 1 })).rejects.toMatchObject(codigo('PEDIDO_INVALIDO'));
+    expect((await q(`select pin_erros from escala_montagem where id = $1`, [v.id]))[0].pin_erros).toBe(0);
+
+    // Cinco de uma vez: cada uma reserva a sua tentativa; a sexta, com o PIN certo, já não passa.
+    const erros = await Promise.allSettled(Array.from({ length: 5 }, () => svc.publicar(paulo(), loja, v.id, { pin: '111222' })));
+    const codigos = erros.map((e) => (e.status === 'rejected' ? e.reason.response.code : 'passou')).sort();
+    expect(codigos).toEqual(['PIN_BLOQUEADO', 'PIN_ERRADO', 'PIN_ERRADO', 'PIN_ERRADO', 'PIN_ERRADO']);
+    await expect(svc.publicar(paulo(), loja, v.id, { pin: PIN })).rejects.toMatchObject(codigo('PIN_BLOQUEADO'));
+    expect(auditoria.filter((e) => e.acao === 'escala_publicar_pin_errado')).toHaveLength(5);
+    expect(JSON.stringify(auditoria)).not.toContain('111222');
+    expect(await vivas()).toHaveLength(0);
+
+    // O teto do dia (10, somando os da tela "Para você"): trava a pessoa mesmo com o PIN certo, em qualquer montagem.
+    await q(
+      `insert into audit_log (tenant_id, actor_id, tipo, acao) select $1, $2, 'escala', case when n <= 5 then 'escala_publicar_pin_errado' else 'mister_proposta_pin_errado' end from generate_series(1, 10) n`,
+      [T, gente.helena],
+    );
+    const w = await montar();
+    await expect(svc.publicar(helena(), loja, w.id, { pin: PIN })).rejects.toMatchObject(codigo('PIN_TRAVADO'));
+    expect((await q(`select pin_erros from escala_montagem where id = $1`, [w.id]))[0].pin_erros).toBe(0);
+  });
+
+  it('publicar: a escala entra inteira, de uma vez; a repetição e a segunda pessoa recebem o que a primeira gravou', async () => {
+    const v = await montar();
+    const [a, b] = await Promise.all([svc.publicar(paulo(), loja, v.id, { pin: PIN }), svc.publicar(paulo(), loja, v.id, { pin: PIN })]);
+    expect([a.repetido, b.repetido].sort()).toEqual([false, true]);
+    expect(a).toMatchObject({ turnos: 40, novos: 40, mantidos: 0, tirados: 0, vagas: 0 });
+    expect(a.quemPrecisaSaber.map((x) => [x.nome, x.dias.length])).toEqual([['Dora', 10], ['Lia', 10], ['Marta', 10], ['Rosa', 10]]);
+    const gravadas = await vivas();
+    const naPrevia = (v.previa as any).turnos.filter((t: any) => t.fixo === null).map((t: any) => `${t.p}|${t.d}`).sort();
+    expect(gravadas.map((g) => `${g.c}|${g.d}`).sort()).toEqual(naPrevia);
+    // Cada uma no posto dela.
+    expect(new Set(gravadas.filter((g) => g.c === gente.dora).map((g) => g.e))).toEqual(new Set([etiquetas.AU2]));
+    expect((await svc.publicar(paulo(), loja, v.id, { pin: 'qualquer' })).repetido).toBe(true);
+    expect(auditoria.filter((e) => e.acao === 'publicou_escala_montada')).toEqual([expect.objectContaining({ entidadeId: v.id, unidadeId: loja, atorId: gente.paulo })]);
+    const c = await regras.conferir(T, loja, DE, ATE);
+    expect(c.resumo).toMatchObject({ bloqueios: 0, avisosDaLei: 0, regrasNaoCumpridas: 0 });
+    expect((await svc.ver(T, loja, v.id))).toMatchObject({ situacao: 'publicada', publicadaPorNome: 'Paulo', mudou: null });
+  });
+
+  it('montar de novo por cima da publicada: o igual fica com o id, e as férias tiram os turnos e dizem o porquê', async () => {
+    const antesDe = await vivas();
+    // As férias da Lia pelo calendário da Escala, na segunda semana.
+    await q(`insert into dia_especial (tenant_id, colaborador_id, data, data_fim, tipo, nome) values ($1, $2, $3, $4, 'ferias', 'Férias')`, [T, gente.lia, d(7), d(13)]);
+    const c = await regras.conferir(T, loja, DE, ATE);
+    expect(c.regras.find((r) => r.nomeDoTipo === 'Férias')).toMatchObject({ cumprida: false, total: antesDe.filter((a) => a.c === gente.lia && a.d >= d(7)).length });
+
+    const v = await montar();
+    const previa = v.previa as any;
+    expect(previa.ausencias).toHaveLength(7);
+    expect(previa.turnos.filter((t: any) => t.p === gente.lia && t.d >= d(7))).toHaveLength(0);
+    // Sozinha na frente, a Marta não cobre os 7 dias: os 2 da folga dela ficam sem gente, com o motivo.
+    expect(previa.semGente).toHaveLength(2);
+    expect(previa.semGente[0]).toMatchObject({ pede: 1, tem: 0, porque: expect.arrayContaining([{ nome: 'Lia', motivo: 'está de férias ou afastada' }]) });
+
+    const r = await svc.publicar(paulo(), loja, v.id, { pin: PIN, criarVagas: true });
+    expect(r).toMatchObject({ vagas: 2, vagasSemPosto: 0 });
+    expect(r.mantidos).toBeGreaterThan(0);
+    const depois = await vivas();
+    const ids = new Set(depois.map((x) => x.id));
+    expect(antesDe.filter((x) => ids.has(x.id)).length).toBeGreaterThanOrEqual(r.mantidos);
+    const vagas = depois.filter((x) => x.c === null);
+    expect(vagas.map((x) => x.d)).toEqual(previa.semGente.map((s: any) => s.data));
+    await q(`delete from dia_especial where tenant_id = $1`, [T]);
+  });
+
+  it('a escala ou as regras mudaram depois da montagem: a tela avisa e publicar recusa, sem gravar nada', async () => {
+    const v = await montar();
+    const [vaga] = (await vivas()).filter((x) => x.c === null);
+    const antesDe = await vivas();
+    await q(`update escala_alocacao set colaborador_id = $2 where id = $1`, [vaga.id, gente.ivo]);
+    expect(await svc.ver(T, loja, v.id)).toMatchObject({ mudou: 'escala', textoDoMudou: expect.stringMatching(/mudou depois desta montagem/) });
+    await expect(svc.publicar(paulo(), loja, v.id, { pin: PIN })).rejects.toMatchObject(codigo('ESCALA_MUDOU'));
+    await q(`update escala_alocacao set colaborador_id = null where id = $1`, [vaga.id]);
+    expect((await svc.ver(T, loja, v.id)).mudou).toBeNull();
+
+    const r = await criarRegra('folga_dias_proibidos', { pessoas: 'todas', dias: [6] });
+    expect((await svc.ver(T, loja, v.id)).mudou).toBe('regras');
+    await expect(svc.publicar(paulo(), loja, v.id, { pin: PIN })).rejects.toMatchObject(codigo('REGRAS_MUDARAM'));
+    await regras.excluir(paulo(), loja, r.id, r.versao);
+    expect((await vivas()).map((x) => [x.id, x.c, x.d])).toEqual(antesDe.map((x) => [x.id, x.c, x.d]));
+  });
+
+  it('o turno com presença marcada e o de quem não entrou ficam; o id vivo com outra pessoa não é sobrescrito', async () => {
+    // A Rosa fica de fora desta montagem; a Dora já tem a presença marcada num dia do período.
+    const doPeriodo = await vivas();
+    const daRosa = doPeriodo.filter((x) => x.c === gente.rosa);
+    const [marcada, trocada] = doPeriodo.filter((x) => x.c === gente.dora);
+    await q(`update escala_alocacao set presenca = 'presente' where id = $1`, [marcada.id]);
+    // A troca de pessoa pela tela mantém o id: a linha com o id da Dora está com a Marta de um dia em que ela não trabalha... aqui, vaga.
+    await q(`update escala_alocacao set colaborador_id = $2 where id = $1`, [trocada.id, gente.gerson]);
+    const v = await montar({ pessoas: [gente.marta, gente.lia, gente.dora] });
+    const fixos = (v.previa as any).turnos.filter((t: any) => t.fixo !== null);
+    expect(fixos.filter((t: any) => t.fixo === 'presenca').map((t: any) => t.d)).toEqual([marcada.d]);
+    expect(fixos.filter((t: any) => t.p === gente.rosa)).toHaveLength(daRosa.length);
+    const r = await svc.publicar(paulo(), loja, v.id, { pin: PIN });
+    expect(r.vagas).toBe(0);
+    const depois = await vivas();
+    expect(depois.filter((x) => x.c === gente.rosa).map((x) => x.id)).toEqual(daRosa.map((x) => x.id));
+    expect(depois.find((x) => x.id === trocada.id)).toMatchObject({ c: gente.gerson });
+    expect(depois.find((x) => x.id === marcada.id)).toMatchObject({ c: gente.dora });
+    const c = await regras.conferir(T, loja, DE, ATE);
+    expect(c.lei.filter((l) => l.nome === 'Dora')).toEqual([]);
+  });
+
+  it('não cabe: diz as regras que travam juntas e nada é publicado', async () => {
+    const r = await criarRegra('nunca_juntas', { pessoas: EQUIPE() });
+    const v = await montar();
+    expect(v.situacao).toBe('nao_cabe');
+    const n = v.naoCabe as NonNullable<typeof v.naoCabe>;
+    expect(n.conflito.map((x) => x.regraId)).toContain(r.id);
+    expect(n.conflito.find((x) => x.regraId === r.id)).toMatchObject({ solta: true, podeSerPreferencia: true, versao: r.versao });
+    expect(n.lei).toContain('as 2 folgas por semana');
+    await expect(svc.publicar(paulo(), loja, v.id, { pin: PIN })).rejects.toMatchObject(codigo('NAO_PRONTA'));
+    // A saída: a mesma regra como preferência, e a montagem cabe.
+    const p = await regras.mudar(paulo(), loja, r.id, { versao: r.versao, forca: 'preferencia' });
+    expect((await montar()).situacao).toBe('pronta');
+    await regras.excluir(paulo(), loja, r.id, p.versao);
+  });
+
+  it('a montagem que ficou presa (a API reiniciou) aparece como erro e não segura a loja', async () => {
+    const [{ id }] = await q(
+      `insert into escala_montagem (tenant_id, unidade_id, chave, de, ate, pessoas, criado_em) values ($1, $2, $3, $4, $5, $6, clock_timestamp() - interval '5 minutes') returning id::text as id`,
+      [T, loja, randomUUID(), DE, ATE, [gente.lia]],
+    );
+    expect(await svc.ver(T, loja, id)).toMatchObject({ situacao: 'erro', motivo: 'sem_tempo', texto: expect.stringMatching(/Nada foi gravado/) });
+    expect((await montar()).situacao).toBe('pronta');
+    expect((await q(`select situacao from escala_montagem where id = $1`, [id]))[0].situacao).toBe('erro');
+  });
+
+  it('a pronta de ontem não publica; as antigas não publicadas saem na próxima', async () => {
+    const v = await montar();
+    await q(`update escala_montagem set criado_em = criado_em - interval '25 hours' where id = $1`, [v.id]);
+    expect((await svc.ver(T, loja, v.id)).mudou).toBe('venceu');
+    await expect(svc.publicar(paulo(), loja, v.id, { pin: PIN })).rejects.toMatchObject(codigo('MONTAGEM_VENCEU'));
+    await q(`update escala_montagem set criado_em = criado_em - interval '8 days' where tenant_id = $1`, [T]);
+    await montar();
+    const restam = await q(`select situacao from escala_montagem where tenant_id = $1`, [T]);
+    expect(restam.filter((x) => x.situacao !== 'publicada')).toHaveLength(1);
+    expect(restam.filter((x) => x.situacao === 'publicada').length).toBeGreaterThan(1);
+  });
+
+  it('os turnos da pessoa em outra loja contam na lei e aparecem marcados', async () => {
+    // A Marta já trabalha segunda a quinta da 1ª semana na outra loja: sobra 1 dia (5x2).
+    for (const n of [0, 1, 2, 3]) await alocar('marta', n, 'GE1B', lojaB, noiteB);
+    const v = await montar();
+    const dela = (v.previa as any).turnos.filter((t: any) => t.p === gente.marta && t.d <= d(6));
+    expect(dela.filter((t: any) => t.fixo === 'outra_loja')).toHaveLength(4);
+    expect(dela.filter((t: any) => t.fixo === null)).toHaveLength(1);
+  });
+});

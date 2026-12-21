@@ -51,8 +51,8 @@ import {
 } from './mister-procedimentos';
 import { estadoDaSessao } from './mister-sessao';
 import { PinDaPagina, TEXTOS_DA_APROVACAO, ehPinDeAprovacao } from './mister-aprovacao';
-import { conferirPinDoMister, pinDaPagina } from './mister-aprovacao.service';
-import { PIN_ERRADOS_NO_DIA, oQueFoiAutorizado } from './mister-pin-falado';
+import { conferirPinDoMister, pinDaPagina, pinTravadoNoDia } from './mister-aprovacao.service';
+import { oQueFoiAutorizado } from './mister-pin-falado';
 import { apresentacaoDaConta, apresentacaoDoCupom } from './mister-acoes-loja';
 import { apresentacaoDaClassificacao } from './mister-acoes-banco';
 import { apresentacaoDoCaixa } from './mister-acoes-caixa';
@@ -1348,19 +1348,9 @@ export class MisterPropostasService implements OnModuleInit {
     ).map((l) => ({ id: String(l.id), linkHash: String(l.linkHash) }));
   }
 
-  /**
-   * Rodada 7, MIS-D-04 (ERR-655): o teto de PIN errado POR PESSOA, entre emissões e canais (página e voz). O de 5 é por emissão
-   * do link e cada link novo começa do zero — quem tinha o celular destravado tocava de novo e ganhava mais 5. A conta é a da
-   * auditoria (cada PIN errado já fica lá, com quem errou), nas últimas 24 horas.
-   */
-  private async pinTravadoNoDia(tenantId: string, colaboradorId: string): Promise<boolean> {
-    const [l] = linhas(
-      await this.db.execute(sql`
-        select count(*)::int as n from audit_log
-         where tenant_id = ${tenantId}::uuid and created_at > now() - interval '24 hours'
-           and actor_id = ${colaboradorId}::uuid and acao = 'mister_proposta_pin_errado'`),
-    );
-    return Number(l?.n ?? 0) >= PIN_ERRADOS_NO_DIA;
+  /** MIS-D-04 (ERR-655): o teto de PIN errado da pessoa no dia, entre emissões e canais — a conta é uma só com a da escala. */
+  private pinTravadoNoDia(tenantId: string, colaboradorId: string): Promise<boolean> {
+    return pinTravadoNoDia(this.db, tenantId, colaboradorId);
   }
 
   /** Desliga o PIN falado da pessoa (ela mesma, pela conversa, ou o presidente, em Mister › Pessoas). Devolve se estava ligado. */

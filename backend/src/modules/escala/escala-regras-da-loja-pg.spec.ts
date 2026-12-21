@@ -140,7 +140,7 @@ descrever('regras da escala da loja · Postgres', () => {
     else process.env.EDGE_MODE = antes;
     if (!pool) return;
     for (const t of [T, T2])
-      for (const tab of ['escala_regra_loja', 'escala_alocacao', 'horario_especial', 'etiqueta', 'turno', 'setor', 'colaborador_dados_pessoais', 'colaborador', 'funcao', 'unidade'])
+      for (const tab of ['escala_regra_loja', 'escala_alocacao', 'dia_especial', 'horario_especial', 'etiqueta', 'turno', 'setor', 'colaborador_dados_pessoais', 'colaborador', 'funcao', 'unidade'])
         await pool.query(`delete from ${tab} where tenant_id = $1`, [t]).catch(() => {});
     await pool.query(`delete from empresa where id = any($1::uuid[])`, [[T, T2]]).catch(() => {});
     await pool.end();
@@ -231,6 +231,21 @@ descrever('regras da escala da loja · Postgres', () => {
     expect(r.fechados).toEqual([dia(9)]);
     expect(r.regras.find((x) => x.tipo === 'nunca_juntas')).toMatchObject({ cumprida: true, total: 0 });
     await q(`delete from horario_especial where tenant_id = $1`, [T]);
+  });
+
+  it('conferir: as férias do calendário da Escala não contam como folga, e o turno dentro delas aparece', async () => {
+    await q(`insert into dia_especial (tenant_id, colaborador_id, data, data_fim, tipo, nome) values ($1, $2, $3, $4, 'ferias', 'Férias')`, [T, gente.rosa, dia(8), dia(14)]);
+    const r = await svc.conferir(T, lojaA, dia(8), dia(14));
+    const ferias = r.regras.find((x) => x.nomeDoTipo === 'Férias')!;
+    expect(ferias).toMatchObject({ cumprida: false, total: 5 });
+    expect(ferias.ocorrencias[0]).toMatchObject({ data: dia(8), pessoas: [gente.rosa] });
+    // De férias a semana toda, ela não "folga junto" com ninguém nem deve os 5 dias da 5x2.
+    expect(r.regras.find((x) => x.tipo === 'nunca_juntas')).toMatchObject({ cumprida: true });
+    expect(r.regras.find((x) => x.tipo === 'tipo_escala')!.ocorrencias.map((o) => o.msg)).toEqual(['Lia: na semana de 08/02, 6 dias de trabalho; a 5x2 pede 5.']);
+    // Sem turno dentro das férias, elas não viram linha na lista.
+    await q(`update dia_especial set data = $2, data_fim = $3 where tenant_id = $1`, [T, dia(12), dia(12)]);
+    expect((await svc.conferir(T, lojaA, dia(8), dia(14))).regras.map((x) => x.nomeDoTipo)).not.toContain('Férias');
+    await q(`delete from dia_especial where tenant_id = $1`, [T]);
   });
 
   it('quem saiu da loja: a regra que cita a pessoa continua na lista com o nome, pausa sem recusa e não aceita pôr de novo', async () => {

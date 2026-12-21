@@ -85,7 +85,7 @@ const TIPOS_DE_FATO = ['trabalhou', 'folgou', 'ferias', 'afastamento'] as const;
 type TipoDeFato = (typeof TIPOS_DE_FATO)[number];
 const PREFERENCIAS = ['folgar_em', 'evitar_domingos_de_folga_seguidos'] as const;
 /** Os tipos de escala que o "tipo de escala" confere semana a semana (ou dia sim, dia não na 12x36). */
-const DIAS_DE_TRABALHO_DO_TIPO: Record<string, number> = { '5x2': 5, '6x1': 6, '4x3': 4 };
+export const DIAS_DE_TRABALHO_DO_TIPO: Record<string, number> = { '5x2': 5, '6x1': 6, '4x3': 4 };
 
 // ===== Os campos de cada tipo =====
 
@@ -417,26 +417,26 @@ export type ResultadoDaRegra = {
   ocorrencias: OcorrenciaDaRegra[];
 };
 
-function diaDaSemana(iso: string): number {
+export function diaDaSemana(iso: string): number {
   return new Date(`${iso}T12:00:00Z`).getUTCDay();
 }
-function diaComNome(iso: string): string {
+export function diaComNome(iso: string): string {
   return `${NOMES_DOS_DIAS[diaDaSemana(iso)]} ${dataCurta(iso)}`;
 }
-function minutos(h: string | null | undefined): number | null {
+export function minutos(h: string | null | undefined): number | null {
   const m = /^(\d{1,2}):(\d{2})/.exec(String(h ?? ''));
   if (!m) return null;
   const hh = Number(m[1]);
   const mm = Number(m[2]);
   return hh <= 23 && mm <= 59 ? hh * 60 + mm : null;
 }
-function horaDosMinutos(min: number): string {
+export function horaDosMinutos(min: number): string {
   const m = ((min % 1440) + 1440) % 1440;
   return `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`;
 }
 
 /** Os dias de [de, ate] (por contagem, com trava — ERR-1785). */
-function diasDe(de: string, ate: string): string[] {
+export function diasDe(de: string, ate: string): string[] {
   const out: string[] = [];
   let d = de;
   for (let i = 0; i <= MAX_DIAS_DA_CONFERENCIA + 120 && d <= ate; i++, d = somarDias(d, 1)) out.push(d);

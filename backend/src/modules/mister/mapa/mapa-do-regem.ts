@@ -429,6 +429,9 @@ export const MAPA_DO_REGEM: readonly FuncaoDoMapa[] = [
   { rota: 'GET /api/v1/escala/faltas', marca: 'le', frase: 'Faltas do período anotadas na escala, por pessoa', pessoal: true },
   { rota: 'GET /api/v1/escala/periodo', marca: 'le', frase: 'A escala de um período: as alocações por dia', pessoal: true },
   // Mig 577: o sinal de cada pessoa (o domingo a cada 2 semanas das empregadas) diz o sexo — dado de pessoa.
+  { rota: 'GET /api/v1/escala/montagens/{id}', marca: 'le', frase: 'A escala montada pelo Regem para um período: a grade, os turnos sem gente, o que muda e o que não coube', pessoal: true },
+  { rota: 'GET /api/v1/escala/montagens/{id}/pin', marca: 'interna', frase: 'Montar escala: qual PIN o diálogo de publicar pede' },
+  { rota: 'GET /api/v1/escala/montar', marca: 'le', frase: 'Quem entra na montagem da escala da loja (e quem não, com o motivo), as regras que valem e a última montagem', pessoal: true },
   { rota: 'GET /api/v1/escala/regras-da-loja', marca: 'le', frase: 'As regras da escala da loja (quem nunca folga junto, o mínimo de cada dia, os dias sem folga, os domingos, as preferências) e as da lei', pessoal: true },
   { rota: 'GET /api/v1/escala/regras-das-pessoas', marca: 'le', frase: 'As marcas de cada pessoa que a escala confere (menor de 18, em admissão); o domingo a cada 2 semanas só para quem gera a escala', pessoal: true },
   { rota: 'GET /api/v1/escala/semana', marca: 'le', frase: 'A grade semanal da escala (a partir de uma segunda-feira)', pessoal: true },
@@ -1195,6 +1198,8 @@ export const MAPA_DO_REGEM: readonly FuncaoDoMapa[] = [
   { rota: 'POST /api/v1/equipamento/parear', marca: 'interna', frase: 'equipamento: parear' },
   { rota: 'POST /api/v1/escala', marca: 'botao', frase: 'escala: criar' },
   { rota: 'POST /api/v1/escala/gerar', marca: 'pin', frase: 'escala: gerar' },
+  { rota: 'POST /api/v1/escala/montagens/{id}/publicar', marca: 'tela', frase: 'escala: publicar a escala montada (com o PIN de aprovação, em Escalas › Montar escala)' },
+  { rota: 'POST /api/v1/escala/montar', marca: 'tela', frase: 'escala: montar a escala de um período (em Escalas › Montar escala)' },
   { rota: 'POST /api/v1/escala/regras-da-loja', marca: 'botao', frase: 'escala: criar uma regra da escala da loja' },
   { rota: 'POST /api/v1/estoque/alertas/{id}/resolver', marca: 'botao', frase: 'estoque: resolver alerta' },
   { rota: 'POST /api/v1/estoque/categorias-item', marca: 'botao', frase: 'estoque: criar categoria' },
