@@ -22,6 +22,10 @@
 > inclusive o marcado "depois do `.exe` 1.30.21" — a loja que só atualiza pelo ícone não tem nada disto. O que entrar depois do
 > #1824 vai marcado "**depois do `.exe` 1.30.22**".
 
+- **A API na linha 11 do NestJS, com o Express 5 (21/12; sem migration) — depois do `.exe` 1.30.22; vale na nuvem com o deploy
+  do merge e, na loja, com o próximo `.zip`.** Nada muda para quem usa. O pedido sem corpo continua chegando às rotas como `{}`
+  (`backend/src/common/corpo-vazio.middleware.ts`) e a consulta com colchetes (`?a[b]=1`) continua sendo lida. Sem `.exe`.
+
 - **O próximo plano de conteúdo pedido pelo Mister (P55; 21/12; mig 603, só nuvem) — depois do `.exe` 1.30.22; vale na nuvem
   com o deploy do merge; PEDE `.exe`.** O presidente toca em "Pedir um igual" no aviso do plano acabando (no WhatsApp ou em
   "Para você") e o Liame monta o próximo plano; o Mister conta só a quem pediu. A permissão nova `marketing.plano.atender`
