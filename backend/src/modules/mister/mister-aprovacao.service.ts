@@ -1,0 +1,184 @@
+import { BadRequestException, ConflictException, ForbiddenException, Inject, Injectable, Logger, Optional, ServiceUnavailableException } from '@nestjs/common';
+import * as bcrypt from 'bcryptjs';
+import { sql } from 'drizzle-orm';
+import { AuthUser } from '../../auth/auth-user';
+import { PIN_INVALIDO, autorizarPorPinDoUsuario, pessoaQueAutoriza } from '../../common/autorizacao-gestor';
+import { chaveSegredosDisponivel, cifrar, decifrar } from '../../common/cifra-segredo';
+import { DRIZZLE, DrizzleDB } from '../../db/drizzle.module';
+import { AuditoriaService } from '../auditoria/auditoria.service';
+import { PinDaPagina, TEXTOS_DA_APROVACAO, ehPinDeAprovacao, fraseArrumada, pinFacil, problemaDaFrase } from './mister-aprovacao';
+import { MisterVinculoService, pessoaVale } from './mister-vinculo.service';
+
+/* eslint-disable @typescript-eslint/no-explicit-any */
+
+// O PIN DE APROVAÇÃO (D-AG-63; mig 598; as regras em `mister-aprovacao.ts`): criar, trocar e conferir.
+//  • Só a própria pessoa cria e troca, com a senha de acesso dela: a tela aberta não prova quem está na frente.
+//  • O PIN fica só como resumo e a frase, cifrada. Nenhum dos dois vai à auditoria, ao log nem à IA.
+//  • A conferência é uma só (`conferirPinDoMister`) para a página do link, a tela e a voz.
+
+const linhas = (r: any) => (r?.rows ?? r ?? []) as any[];
+const semTabela = (e: any) => [e?.code, e?.cause?.code].includes('42P01');
+const logger = new Logger('MisterAprovacao');
+
+/** Por onde a pessoa confirma. Na tela, o PIN do dia a dia não vale. */
+export type PorOndeConfirma = 'link' | 'tela' | 'voz';
+
+/** A linha desta pessoa; null = ainda não criou (ou a tabela ainda não existe no banco). */
+async function ler(db: any, tenantId: string, colaboradorId: string): Promise<{ pinHash: string; frase: string } | null> {
+  try {
+    const [l] = linhas(
+      await db.execute(sql`
+        select pin_hash as "pinHash", frase from mister_aprovacao
+         where tenant_id = ${tenantId}::uuid and colaborador_id = ${colaboradorId}::uuid`),
+    );
+    return l ?? null;
+  } catch (e: any) {
+    if (semTabela(e)) return null;
+    throw e;
+  }
+}
+
+/** Qual PIN esta pessoa digita aqui, com a frase dela. */
+export async function pinDaPagina(db: any, tenantId: string, colaboradorId: string, por: PorOndeConfirma): Promise<PinDaPagina> {
+  const a = await ler(db, tenantId, colaboradorId);
+  if (!a) return { tipo: por === 'tela' ? 'criar' : 'dia_a_dia', frase: null };
+  try {
+    return { tipo: 'aprovacao', frase: decifrar(a.frase) };
+  } catch (e: any) {
+    // A chave dos segredos mudou ou a linha foi alterada: a página diz para não digitar (a frase não apareceu).
+    logger.error(`a frase secreta de uma pessoa não abriu — ${e?.message ?? e}`);
+    return { tipo: 'aprovacao', frase: null };
+  }
+}
+
+/**
+ * Confere o PIN de quem autoriza pelo Mister. Quem criou o de aprovação só passa com ele: o do dia a dia deixa de valer aqui. Quem
+ * não criou passa com o do dia a dia pelo link e pela voz; pela tela, não. O PIN errado sai sempre como `PIN_INVALIDO` (é ele que
+ * gasta a tentativa); qualquer outra recusa é do acesso da pessoa.
+ */
+export async function conferirPinDoMister(
+  db: any,
+  tenantId: string,
+  colaboradorId: string,
+  pin: string,
+  niveis: readonly string[],
+  por: PorOndeConfirma,
+): Promise<{ id: string; nome: string }> {
+  const a = await ler(db, tenantId, colaboradorId);
+  if (!a) {
+    if (por === 'tela') throw new ForbiddenException(TEXTOS_DA_APROVACAO.crieAntes);
+    return autorizarPorPinDoUsuario(db, tenantId, colaboradorId, pin, niveis);
+  }
+  const quem = await pessoaQueAutoriza(db, tenantId, colaboradorId, niveis);
+  if (!ehPinDeAprovacao(pin) || !(await bcrypt.compare(pin, a.pinHash))) throw new ForbiddenException(PIN_INVALIDO);
+  return { id: quem.id, nome: quem.nome };
+}
+
+export interface MeuPinDeAprovacao {
+  /** A distribuição está pronta para guardar (a chave dos segredos e a tabela existem). */
+  disponivel: boolean;
+  criadoEm: string | null;
+  trocadoEm: string | null;
+}
+
+@Injectable()
+export class MisterAprovacaoService {
+  constructor(
+    @Inject(DRIZZLE) private readonly db: DrizzleDB,
+    private readonly vinculo: MisterVinculoService,
+    @Optional() private readonly auditoria?: AuditoriaService,
+  ) {}
+
+  /** A pessoa logada, como o banco a tem AGORA (o token pode ser de antes de um rebaixamento). */
+  private async eu(user: AuthUser): Promise<{ nivel: string; pinHash: string | null }> {
+    const [l] = linhas(
+      await this.db.execute(sql`
+        select coalesce(p.nivel, f.categoria::text) as nivel, c.pin_hash as "pinHash"
+          from colaborador c
+          join empresa emp on emp.id = c.tenant_id
+          left join funcao f on f.id = c.funcao_id
+          left join perfil_acesso p on p.id = c.perfil_acesso_id
+         where c.id = ${user.colaboradorId}::uuid and c.tenant_id = ${user.tenantId}::uuid and ${pessoaVale()}`),
+    );
+    if (!l) throw new ForbiddenException(TEXTOS_DA_APROVACAO.soGestor);
+    return l;
+  }
+
+  /** A data de nascimento, quando a empresa a guardou (mig 576): só para recusar o PIN que é ela. Não sai daqui. */
+  private async nascimento(user: AuthUser): Promise<string | null> {
+    try {
+      const [l] = linhas(
+        await this.db.execute(sql`
+          select to_char(data_nascimento, 'YYYY-MM-DD') as dia from colaborador_dados_pessoais
+           where tenant_id = ${user.tenantId}::uuid and colaborador_id = ${user.colaboradorId}::uuid`),
+      );
+      return l?.dia ?? null;
+    } catch (e: any) {
+      if (semTabela(e)) return null;
+      throw e;
+    }
+  }
+
+  /** O PIN de aprovação de quem está logado: se existe e desde quando. Nunca o PIN nem a frase. */
+  async meu(user: AuthUser): Promise<MeuPinDeAprovacao> {
+    await this.eu(user);
+    try {
+      const [l] = linhas(
+        await this.db.execute(sql`
+          select to_char(criado_em at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') as "criadoEm",
+                 to_char(trocado_em at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') as "trocadoEm"
+            from mister_aprovacao where tenant_id = ${user.tenantId}::uuid and colaborador_id = ${user.colaboradorId}::uuid`),
+      );
+      return { disponivel: chaveSegredosDisponivel(), criadoEm: l?.criadoEm ?? null, trocadoEm: l?.trocadoEm ?? null };
+    } catch (e: any) {
+      if (semTabela(e)) return { disponivel: false, criadoEm: null, trocadoEm: null };
+      throw e;
+    }
+  }
+
+  /**
+   * Cria ou troca o PIN e a frase de quem está logado. Primeiro o que não conta nada a quem digitou (o formato e a frase), depois a
+   * senha, e só com ela certa as conferências que diriam algo da pessoa (o PIN do dia a dia e a data de nascimento).
+   */
+  async salvar(user: AuthUser, dto: { senha?: unknown; pin?: unknown; frase?: unknown } | null | undefined): Promise<MeuPinDeAprovacao> {
+    const eu = await this.eu(user);
+    if (typeof dto?.senha !== 'string' || !dto.senha) throw new BadRequestException(TEXTOS_DA_APROVACAO.faltaSenha);
+    const pin = dto.pin;
+    if (!ehPinDeAprovacao(pin)) throw new BadRequestException(TEXTOS_DA_APROVACAO.formato);
+    const frase = fraseArrumada(dto.frase);
+    const problema = problemaDaFrase(frase);
+    if (problema) throw new BadRequestException(problema);
+    if (!chaveSegredosDisponivel()) throw new ServiceUnavailableException(TEXTOS_DA_APROVACAO.semChave);
+    await this.vinculo.conferirSenha(user, dto.senha, 'pin_de_aprovacao');
+    if (pinFacil(pin, await this.nascimento(user))) throw new BadRequestException(TEXTOS_DA_APROVACAO.facil);
+    if (eu.pinHash && (await bcrypt.compare(pin, eu.pinHash))) throw new ConflictException(TEXTOS_DA_APROVACAO.igualAoDoDia);
+    const pinHash = await bcrypt.hash(pin, 12);
+    let criou = false;
+    try {
+      const [l] = linhas(
+        await this.db.execute(sql`
+          insert into mister_aprovacao as a (tenant_id, colaborador_id, pin_hash, frase)
+          values (${user.tenantId}::uuid, ${user.colaboradorId}::uuid, ${pinHash}, ${cifrar(frase)})
+          on conflict (tenant_id, colaborador_id) do update
+            set pin_hash = excluded.pin_hash, frase = excluded.frase, trocado_em = now()
+          returning (xmax = 0) as criou`),
+      );
+      criou = l?.criou === true;
+    } catch (e: any) {
+      if (semTabela(e)) throw new ServiceUnavailableException(TEXTOS_DA_APROVACAO.aindaNao);
+      throw e;
+    }
+    await this.auditoria?.registrar({
+      tenantId: user.tenantId,
+      atorId: user.colaboradorId,
+      atorPerfil: eu.nivel,
+      tipo: 'auth',
+      acao: criou ? 'mister_pin_aprovacao_criado' : 'mister_pin_aprovacao_trocado',
+      entidadeTipo: 'colaborador',
+      entidadeId: user.colaboradorId,
+      origem: 'app',
+      detalhe: {},
+    });
+    return this.meu(user);
+  }
+}

@@ -74,6 +74,8 @@ export type EstadoDasPausas = {
   mensagemModelo?: string;
   /** F5: os tempos que a 99 aceita (o outro é "até o fim do dia"). */
   temposDa99?: number[];
+  /** ERR-1849: até quando a 99 ficaria pausada "até o fim do dia" se pausada agora (a hora em que a loja fecha). */
+  fimDoDia99?: string | null;
 };
 
 /**
@@ -244,10 +246,17 @@ export function voltaDaPrevia(ate: Date, agora: Date): VoltaDaPausa {
 
 /**
  * O fim da pausa escolhido no diálogo, para a prévia: N minutos, a próxima vez que o relógio marcar HH:MM, ou o fim do
- * dia (a 99).
+ * dia (a 99). O fim do dia da 99 é a hora em que a loja FECHA (ERR-1849) — o servidor manda (`fimDoDia99` do estado, a
+ * mesma conta da pausa); sem ele (servidor antigo), 23:59.
  */
-export function fimDaPrevia(tempo: { minutos?: number; ate?: string; fimDoDia?: boolean }, agora: Date): Date | null {
+export function fimDaPrevia(
+  tempo: { minutos?: number; ate?: string; fimDoDia?: boolean },
+  agora: Date,
+  fimDoDia99?: string | null,
+): Date | null {
   if (tempo.fimDoDia) {
+    const doServidor = fimDoDia99 ? new Date(fimDoDia99) : null;
+    if (doServidor && Number.isFinite(doServidor.getTime())) return doServidor;
     const d = new Date(agora);
     d.setHours(23, 59, 0, 0);
     return d;

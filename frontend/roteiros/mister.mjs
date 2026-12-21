@@ -421,6 +421,8 @@ export default async function roteiroMister({ nav, base, ok, foto, larguras }) {
       // a faixa dos avisos da loja (F1.4)
       daLoja: o.daLoja ?? [], semConexao: !!o.semConexao, cientes: [],
       // "o que a IA faria" (AG2, passo 3)
+      // o PIN de aprovação de quem está logado (D-AG-63)
+      pinMeu: o.pinMeu ?? { disponivel: true, criadoEm: null, trocadoEm: null }, pinFalha: !!o.pinFalha, corposDoPin: [],
       escolhas: o.escolhas ?? ESCOLHAS(), escolhasFalha: !!o.escolhasFalha, leiturasDasEscolhas: 0,
       // o histórico (F1.4 parte B)
       historico: o.historico ?? HISTORICO(), historicoFalha: !!o.historicoFalha, diasPedidos: [],
@@ -595,6 +597,13 @@ export default async function roteiroMister({ nav, base, ok, foto, larguras }) {
           if (a) Object.assign(a, { padrao: false, regra: { ligado: r.ligado, destinos: r.destinos, escalaMin: r.escalaMin, escalaPara: r.escalaPara, parametro: r.parametro, ...(r.valores ? { valores: r.valores } : {}) } });
         }
         return responder(route, S.avisos);
+      }
+      if (p === '/mister/pin-de-aprovacao') {
+        if (metodo === 'PATCH') {
+          S.corposDoPin.push(JSON.parse(route.request().postData() || '{}'));
+          S.pinMeu = { disponivel: true, criadoEm: S.pinMeu.criadoEm ?? '2026-12-20T15:00:00Z', trocadoEm: '2026-12-21T15:00:00Z' };
+        } else if (S.pinFalha) return responder(route, { statusCode: 500, message: 'Erro interno' }, 500);
+        return responder(route, S.pinMeu);
       }
       if (p === '/mister/pessoas' && metodo === 'GET') {
         if (S.pessoasFalha) return responder(route, { statusCode: 500, message: 'Erro interno' }, 500);
@@ -943,6 +952,7 @@ export default async function roteiroMister({ nav, base, ok, foto, larguras }) {
     const conferir = (id, r) => ok(r.achou.every(Boolean), `como faço (${id}): as marcas estão na tela (${r.achou.join(', ')})${r.gerou ? ' — imagem gerada' : ''}${(r.motivos ?? []).filter(Boolean).length ? ` — ${(r.motivos ?? []).join(' | ')}` : ''}`);
     // Só duas marcas: o gerente também liga o próprio WhatsApp e, para ele, não há a faixa de partes (abre já em Pessoas).
     conferir('mister-ligar-whatsapp', await fotoDoComoFaco(page, 'mister-ligar-whatsapp', [menu, ligar]));
+    conferir('mister-pin-de-aprovacao', await fotoDoComoFaco(page, 'mister-pin-de-aprovacao', [menu, page.locator('#t-abrir-pin')]));
     await parte('IA e uso').click();
     await page.waitForSelector('text=Chave de IA');
     conferir('mister-chave-de-ia', await fotoDoComoFaco(page, 'mister-chave-de-ia', [
@@ -959,6 +969,42 @@ export default async function roteiroMister({ nav, base, ok, foto, larguras }) {
       menu, parte('Avisos e relatórios'), page.locator('#mister-avisos-busca'), grupoDosRelatorios,
     ]));
     await ctx.close();
+  }
+
+  // ── PESSOAS: o PIN só para aprovar (D-AG-63) — sem, criar, criado (nunca a frase), trocar, indisponível e o erro ──
+  {
+    const { ctx, page, erros, S } = await abrir(1280, 900, { caminho: '/mister?parte=pessoas' });
+    const cartao = page.locator('[data-pin-de-aprovacao]');
+    const t = async () => (await cartao.innerText()).replace(/\s+/g, ' ');
+    await page.waitForSelector('[data-pin-de-aprovacao="sem"]', { timeout: 20000 });
+    ok(/Você ainda não criou\. Sem ele, dá para autorizar pelo link que chega no seu WhatsApp, com o PIN do dia a dia; por esta tela, não\./.test(await t()), `sem o PIN: diz o que muda (${umaLinha(await t(), 300)})`);
+    await page.click('#t-abrir-pin');
+    await page.waitForSelector('#pa-senha');
+    ok(await focoChega(page, () => document.activeElement?.id === 'pa-senha'), 'a gaveta abre no campo da senha');
+    const frase = 'a minha avó fazia pastel de vento';
+    for (const [id, v] of [['pa-senha', 'senha-da-ana'], ['pa-pin', '739154'], ['pa-de-novo', '739154'], ['pa-frase', frase]]) await page.fill(`#${id}`, v);
+    await page.click('button:has-text("Salvar o PIN")');
+    await page.waitForSelector('[data-pin-de-aprovacao="criado"]', { timeout: 10000 });
+    ok(S.corposDoPin.length === 1 && JSON.stringify(S.corposDoPin[0]) === JSON.stringify({ senha: 'senha-da-ana', pin: '739154', frase }), 'criar: a senha, o PIN e a frase, uma vez');
+    ok(/Criado em 20\/12\/2026\. Trocado em 21\/12\/2026\. Só ele autoriza pelo Mister\./.test(await t()) && !(await page.locator('main').innerText()).includes(frase), `criado: as datas, nunca a frase (${umaLinha(await t(), 300)})`);
+    ok((await page.locator('#t-abrir-pin').innerText()).trim() === 'Trocar', 'criado: o botão vira "Trocar"');
+    await page.click('#t-abrir-pin');
+    await page.waitForSelector('#pa-senha');
+    ok((await page.inputValue('#pa-pin')) === '' && (await page.inputValue('#pa-frase')) === '', 'trocar: abre em branco (o PIN e a frase de antes não voltam)');
+    await page.keyboard.press('Escape');
+    ok(erros.length === 0, `PIN de aprovação: sem erro (${erros.join(' | ')})`);
+    await ctx.close();
+    const b = await abrir(1280, 900, { caminho: '/mister?parte=pessoas', pinMeu: { disponivel: false, criadoEm: null, trocadoEm: null } });
+    await b.page.waitForSelector('text=O PIN de aprovação ainda não está disponível', { timeout: 20000 });
+    ok((await b.page.locator('#t-abrir-pin').count()) === 0, 'indisponível: a frase, sem o botão');
+    await b.ctx.close();
+    const c = await abrir(1280, 900, { caminho: '/mister?parte=pessoas', pinFalha: true });
+    await c.page.waitForSelector('[data-pin-de-aprovacao="erro"] button:has-text("Tentar de novo")', { timeout: 20000 });
+    c.S.pinFalha = false;
+    await c.page.click('[data-pin-de-aprovacao="erro"] button:has-text("Tentar de novo")');
+    await c.page.waitForSelector('[data-pin-de-aprovacao="sem"]', { timeout: 10000 });
+    ok(true, 'erro ao ler o PIN de aprovação: o cartão avisa e "Tentar de novo" lê de novo');
+    await c.ctx.close();
   }
 
   // Gerar o código pede a senha de quem está logado (rodada 7 do Mister, MIS-A-06, ERR-651 — o PC da loja é compartilhado):
@@ -1202,6 +1248,14 @@ export default async function roteiroMister({ nav, base, ok, foto, larguras }) {
     let m = await medir(a.page);
     ok(m.length === 0, `${w}px: Pessoas — sem barra lateral e com toque grande (${m.join(' | ')})`);
     if (w === 375 || w === 1440) await a.page.screenshot({ path: foto(`${w}-pessoas.png`), fullPage: true });
+    await a.page.waitForSelector('[data-pin-de-aprovacao="sem"]');
+    await a.page.click('#t-abrir-pin');
+    await a.page.waitForSelector('#pa-frase');
+    m = await medir(a.page);
+    ok(m.length === 0, `${w}px: a gaveta do PIN de aprovação inteira na tela (${m.join(' | ')})`);
+    if (w === 375 || w === 1440) await a.page.screenshot({ path: foto(`${w}-pin-de-aprovacao.png`) });
+    await a.page.keyboard.press('Escape');
+    await a.page.locator('#pa-frase').waitFor({ state: 'detached' });
     await a.page.locator('button:has-text("Desligar") >> visible=true').first().click();
     await a.page.waitForSelector('[role="alertdialog"]');
     m = await medir(a.page);

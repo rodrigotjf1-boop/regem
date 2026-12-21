@@ -6,7 +6,8 @@
 //    mande isso", o instante e o dia escritos no fuso da loja;
 //  • cada ação com o CORPO que sai: o toque (resposta curta = aviso rápido; comprida = diálogo, com o botão da continuação), Ciente,
 //    "Agora não" (o "último dia" só com folga), "Não me mande isso" ("Só este caso" não existe na sugestão), "Fez falta", "Montar de
-//    novo", e o PIN (errado, certo, fazendo → feito), com o campo que o navegador não guarda;
+//    novo", e o PIN de aprovação (errado, certo, fazendo → feito), com o campo que o navegador não guarda e a frase secreta antes dele;
+//  • quem não criou o PIN de aprovação (D-AG-63): cria dali mesmo, com a senha, e a autorização continua; sem a frase, o campo não abre;
 //  • filtros no servidor (a busca espera parar de digitar), os vazios, o erro com "Tentar de novo", a releitura que falha guardando a
 //    lista, a resposta atrasada de um filtro que não pinta o outro (V64), os avisos pausados e a pessoa sem WhatsApp ligado;
 //  • "Quando ele pode falar": ligar, mudar a hora, horas iguais, desligar e "Voltar a mandar";
@@ -70,7 +71,9 @@ const CALADOS = () => [
   { id: uuid(70), escopo: 'area', motivo: 'nao_mande', texto: 'Tudo de Marketing', ate: null, desde: emMin(-60 * 24 * 12) },
   { id: uuid(71), escopo: 'caso', motivo: 'agora_nao', texto: 'O boleto da Gráfica Modelo vence na terça', ate: emMin(60 * 20), desde: emMin(-60) },
 ];
+const FRASE = 'café com pão de queijo';
 const VISTA = (o = {}) => ({
+  pin: { tipo: 'aprovacao', frase: FRASE }, // D-AG-63: nesta tela só vale o PIN de aprovação, com a frase secreta antes
   estado: 'proposta', empresa: 'Burger da Praça', titulo: 'Cancelar o pedido 1034', itens: ['O pedido sai da cozinha', 'O Pix de R$ 62,80 volta para o cliente'], detalhe: 'Pix pago às 20:41', valor: 62.8, botao: 'Cancelar e devolver',
   pedidoPor: 'Pedido por Ana Souza, pela conversa.', valeAte: emMin(12), valeAteHora: '21:15', restam: 5, resultado: null, concluidaHora: null, respondida: null, erro: null, versao: 'v1', ...o,
 });
@@ -259,6 +262,12 @@ export default async function roteiroMisterParaVoce({ nav, base, ok, foto, largu
         S.whatsapp = { ligado: true, pausadoEm: null };
         return responder(route, { ok: true }, 201);
       }
+      if (p === '/mister/pin-de-aprovacao' && metodo === 'PATCH') {
+        S.corpos.push({ p, corpo });
+        if (S.recusaDoPin) return responder(route, { statusCode: 400, message: S.recusaDoPin }, 400);
+        S.vista = VISTA();
+        return responder(route, { disponivel: true, criadoEm: emMin(0), trocadoEm: emMin(0) });
+      }
       if (p === '/mister/para-voce/faz') return S.gerente ? responder(route, { statusCode: 403, message: 'Sem acesso' }, 403) : responder(route, S.faz);
       const faz = /^\/mister\/para-voce\/faz\/(.+)$/.exec(p);
       if (faz) {
@@ -288,7 +297,7 @@ export default async function roteiroMisterParaVoce({ nav, base, ok, foto, largu
         }
         if (acao === 'pin/nao') return (S.vista = VISTA({ estado: 'recusou', respondida: { hora: '21:05', nome: 'Ana', final: null } })), vai('feita'), responder(route, S.vista, 201);
         if (acao === 'pin') {
-          if (corpo.pin !== '4821') return responder(route, VISTA({ restam: 4, erro: 'PIN errado. Faltam 4 tentativas.' }), 201);
+          if (corpo.pin !== '482135') return responder(route, VISTA({ restam: 4, erro: 'PIN errado. Faltam 4 tentativas.' }), 201);
           S.vista = VISTA({ estado: 'fazendo', respondida: { hora: '21:05', nome: 'Ana', final: null } });
           vai('feita');
           return responder(route, S.vista, 201);
@@ -404,16 +413,21 @@ export default async function roteiroMisterParaVoce({ nav, base, ok, foto, largu
     const t = (await page.locator('[role="dialog"]').innerText()).replace(/\s+/g, ' ');
     ok(/Confirme com o seu PIN/.test(t) && /Cancelar o pedido 1034/.test(t) && /O Pix de R\$ 62,80 volta para o cliente/.test(t) && /Vale até 21:15/.test(t), `o diálogo mostra o que vai acontecer antes do PIN (${umaLinha(t, 300)})`);
     const campo = await page.locator('#pv-pin').evaluate((e) => ({ tipo: e.type, auto: e.autocomplete, foco: document.activeElement === e }));
+    ok(new RegExp(`A sua frase secreta ${FRASE} Se esta não for a sua frase, não digite o PIN\\. Digite o seu PIN de aprovação`).test(t), `a frase secreta aparece antes do campo (${umaLinha(t, 400)})`);
+    ok(/o do ponto e do caixa não vale aqui/.test(t), 'a nota diz que o PIN do ponto e do caixa não vale');
     ok(campo.tipo === 'text' && campo.foco, `o PIN não é campo de senha (o navegador não oferece guardar) e já tem o foco (${JSON.stringify(campo)})`);
     const confirmar = page.locator('[role="dialog"] button:has-text("Cancelar e devolver")');
     ok(await confirmar.isDisabled(), 'sem o PIN inteiro, o botão não anda');
     await page.fill('#pv-pin', '99a9 9');
-    ok((await page.inputValue('#pv-pin')) === '9999', 'só entram os dígitos');
+    ok((await page.inputValue('#pv-pin')) === '9999' && (await confirmar.isDisabled()), 'só entram os dígitos; com 4, o do dia a dia, o botão não anda');
+    await page.fill('#pv-pin', '1234567890');
+    ok((await page.inputValue('#pv-pin')) === '12345678', 'no máximo 8 dígitos');
+    await page.fill('#pv-pin', '999999');
     await confirmar.click();
     ok(await espera(async () => /PIN errado\. Faltam 4 tentativas\./.test(await page.locator('[role="dialog"]').innerText())), 'PIN errado: quantas tentativas faltam');
-    ok(iguais(ultimo(S), { p: `/mister/para-voce/itens/${PIN}/pin`, corpo: { versao: 'v1', pin: '9999' } }), `vão a versão que a pessoa viu e o PIN (${JSON.stringify(ultimo(S))})`);
+    ok(iguais(ultimo(S), { p: `/mister/para-voce/itens/${PIN}/pin`, corpo: { versao: 'v1', pin: '999999' } }), `vão a versão que a pessoa viu e o PIN (${JSON.stringify(ultimo(S))})`);
     ok((await page.inputValue('#pv-pin')) === '', 'o PIN digitado some do campo');
-    await page.fill('#pv-pin', '4821');
+    await page.fill('#pv-pin', '482135');
     await page.keyboard.press('Enter');
     ok(await espera(async () => (await page.locator('[data-estado-do-pin]').getAttribute('data-estado-do-pin')) === 'fazendo'), 'certo: fazendo agora');
     ok(await espera(async () => /Feito às 21:06/.test(await page.locator('[role="dialog"]').innerText()), 8000), 'a tela acompanha até o feito, com o resultado');
@@ -421,6 +435,60 @@ export default async function roteiroMisterParaVoce({ nav, base, ok, foto, largu
     await page.keyboard.press('Escape');
     ok(await espera(async () => (await doCartao(page, PIN).count()) === 0), 'autorizado: sai de "Esperando você"');
     ok(erros.length === 0, `sem erro na página (${umaLinha(erros.join(' | '))})`);
+    await ctx.close();
+  }
+
+  // ── 3b. Sem o PIN de aprovação: cria dali mesmo, e a autorização continua (D-AG-63) ──
+  {
+    const { ctx, page, erros, S } = await abrir(1280, '/mister');
+    S.vista = VISTA({ pin: { tipo: 'criar', frase: null } });
+    await pronta(page);
+    await doCartao(page, PIN).locator('button:has-text("Conferir e autorizar")').click();
+    const d = page.locator('[role="dialog"]');
+    ok(await espera(async () => /Crie antes o seu PIN de aprovação/.test(await d.innerText())), 'sem o PIN de aprovação: o diálogo pede para criar antes');
+    ok((await page.locator('#pv-pin').count()) === 0 && (await d.locator('button:has-text("Cancelar e devolver")').count()) === 0, 'sem ele, não há campo do PIN nem o botão que autoriza');
+    ok((await d.locator('button:has-text("Não autorizar")').count()) === 1, '"Não autorizar" continua, sem PIN');
+    const pedidosAntes = S.corpos.length;
+    await d.locator('button:has-text("Criar o PIN de aprovação")').click();
+    await page.waitForSelector('#pa-senha', { timeout: 6000 });
+    const campos = await page.evaluate(() => ['pa-senha', 'pa-pin', 'pa-de-novo'].map((id) => { const e = document.getElementById(id); return e.type + (getComputedStyle(e).webkitTextSecurity ?? ''); }));
+    ok(campos.every((c) => /^text/.test(c) && /disc/.test(c)), `senha e PIN com máscara, sem o navegador oferecer guardar (V54: ${campos.join(', ')})`);
+    const salvar = d.locator('button:has-text("Salvar o PIN")');
+    const alerta = d.locator('form [role="alert"]');
+    const preencher = async (senha, pin, deNovo, frase) => {
+      await page.fill('#pa-senha', senha);
+      await page.fill('#pa-pin', pin);
+      await page.fill('#pa-de-novo', deNovo);
+      await page.fill('#pa-frase', frase);
+      await salvar.click();
+    };
+    for (const [nome, ...v] of [
+      ['PIN curto', 'senha-da-ana', '4821', '4821', FRASE],
+      ['os dois diferentes', 'senha-da-ana', '482135', '482136', FRASE],
+      ['sem a frase', 'senha-da-ana', '482135', '482135', ''],
+      ['sem a senha', '', '482135', '482135', FRASE],
+    ]) {
+      await preencher(...v);
+      ok(await espera(async () => (await alerta.count()) === 1), `criar o PIN, ${nome}: a tela diz o que falta (${umaLinha(await alerta.innerText().catch(() => '?'))})`);
+    }
+    ok(S.corpos.length === pedidosAntes, 'nada disso chegou ao servidor');
+    S.recusaDoPin = 'Este PIN é fácil de adivinhar. Escolha outro.';
+    await preencher('senha-da-ana', '123456', '123456', FRASE);
+    ok(await espera(async () => /Este PIN é fácil de adivinhar\. Escolha outro\./.test(await d.innerText())), 'a recusa do servidor aparece na gaveta');
+    ok((await page.inputValue('#pa-senha')) === '', 'recusado: a senha some do campo');
+    S.recusaDoPin = null;
+    await preencher('senha-da-ana', '482135', '482135', `  ${FRASE} `);
+    ok(await espera(async () => (await page.locator('#pv-pin').count()) === 1), 'criado: volta para a autorização, agora com o campo do PIN');
+    ok(iguais(ultimo(S), { p: '/mister/pin-de-aprovacao', corpo: { senha: 'senha-da-ana', pin: '482135', frase: FRASE } }), `vão a senha, o PIN e a frase arrumada (${Object.keys(ultimo(S).corpo).join(', ')})`);
+    ok(await espera(async () => (await page.evaluate(() => document.activeElement?.id)) === 'pv-pin'), 'e o foco já está no PIN');
+    ok(new RegExp(FRASE).test(await d.innerText()), 'com a frase secreta à vista');
+    // O servidor não conseguiu ler a frase: o campo não abre (a página sem a frase não é de confiança).
+    await page.keyboard.press('Escape');
+    S.vista = VISTA({ pin: { tipo: 'aprovacao', frase: null } });
+    await doCartao(page, PIN).locator('button:has-text("Conferir e autorizar")').click();
+    await page.waitForSelector('[data-sem-frase]', { timeout: 6000 });
+    ok((await page.locator('#pv-pin').count()) === 0 && (await d.locator('button:has-text("Cancelar e devolver")').isDisabled()), 'sem a frase: "não digite", sem o campo e sem o botão');
+    ok(erros.length === 0, `criar o PIN: sem erro na página (${umaLinha(erros.join(' | '))})`);
     await ctx.close();
   }
 
@@ -600,7 +668,7 @@ export default async function roteiroMisterParaVoce({ nav, base, ok, foto, largu
     ok(await espera(() => ultimo(S).p === '/mister/conversar/tocar') && iguais(ultimo(S).corpo, { mensagem: `t:${uuid(105)}`, botao: 'prop:1:sim' }), `o toque leva a mensagem e o botão (${JSON.stringify(ultimo(S))})`);
     ok(await espera(async () => /Autorizado\. Mandei a via de teste\./.test(await t())), 'e o resultado aparece na conversa');
     await d.locator('button:has-text("Conferir e responder com o PIN")').click();
-    const pin = page.locator('[role="dialog"]:has-text("Digite o seu PIN do Regem")');
+    const pin = page.locator('[role="dialog"]:has-text("Digite o seu PIN de aprovação")');
     await pin.waitFor({ timeout: 6000 });
     ok(S.pedidos.includes(`GET /mister/para-voce/itens/${PIN}/pin`), 'o PIN é conferido na própria tela, pelo pedido certo');
     await page.keyboard.press('Escape');
@@ -683,20 +751,39 @@ export default async function roteiroMisterParaVoce({ nav, base, ok, foto, largu
       await page.setViewportSize(antes);
       await page.locator('[aria-labelledby="t-faz"]').first().screenshot({ path: foto(`${w}-faz.png`) });
     }
-    const aberto = async (abrirPeca, titulo, nome) => {
+    const aberto = async (abrirPeca, titulo, nome, voltaPara = null) => {
       await abrirPeca();
       const d = page.locator('[role="dialog"]');
       await d.waitFor({ timeout: 6000 });
       await espera(async () => (await d.innerText()).includes(titulo));
       await conferir(page, w, nome, '[role="dialog"]');
+      // O fundo escuro cobre a tela inteira: o espaçamento da página (`space-y`) empurrava a janela 20 px para baixo.
+      const fundo = await d.evaluate((e) => {
+        const r = e.closest('.fixed').getBoundingClientRect();
+        return { topo: r.top, sobra: Math.round(innerHeight - r.bottom) };
+      });
+      ok(fundo.topo === 0 && fundo.sobra === 0, `${w}px: o fundo de ${nome} cobre a tela inteira (${JSON.stringify(fundo)})`);
       if (FOTOS.includes(w)) await page.screenshot({ path: foto(`${w}-${nome.replace(/\W+/g, '-')}.png`) });
       await page.keyboard.press('Escape');
+      // A peça aberta de dentro de outra: o primeiro Esc volta à de antes, e o segundo fecha (Esc fecha só a de cima).
+      if (voltaPara) {
+        ok(await espera(async () => (await d.count()) === 1 && (await d.innerText()).includes(voltaPara), 2000), `${w}px: o Esc em ${nome} volta para "${voltaPara}"`);
+        await page.keyboard.press('Escape');
+      }
       ok(await espera(async () => (await d.count()) === 0, 2000), `${w}px: o Esc fecha ${nome}`);
     };
     await aberto(() => doCartao(page, BOLETO).locator('button:text-is("Agora não")').click(), 'No último dia com folga', 'agora-nao');
     await aberto(() => doCartao(page, BOLETO).locator('button:text-is("Não me mande isso")').click(), 'Só este caso', 'calar');
     await aberto(() => doCartao(page, SERVIDOR).locator('button:text-is("Ver de onde veio")').click(), 'O caminho', 'de-onde-veio');
-    await aberto(() => doCartao(page, PIN).locator('button:has-text("Conferir e autorizar")').click(), 'Digite o seu PIN do Regem', 'pin');
+    await aberto(() => doCartao(page, PIN).locator('button:has-text("Conferir e autorizar")').click(), 'Digite o seu PIN de aprovação', 'pin');
+    S.vista = VISTA({ pin: { tipo: 'criar', frase: null } });
+    await aberto(() => doCartao(page, PIN).locator('button:has-text("Conferir e autorizar")').click(), 'Crie antes o seu PIN de aprovação', 'pin-crie-antes');
+    await aberto(async () => {
+      await doCartao(page, PIN).locator('button:has-text("Conferir e autorizar")').click();
+      await page.locator('[role="dialog"] button:has-text("Criar o PIN de aprovação")').click();
+      await page.waitForSelector('#pa-frase');
+    }, 'A sua frase secreta', 'pin-criar', 'Crie antes o seu PIN de aprovação');
+    S.vista = VISTA();
     S.respostas = [{ texto: 'Confira estas três coisas:\n1. o computador está ligado;\n2. o cabo da internet está no lugar;\n3. a luz do roteador está acesa.', botoes: [{ id: 'x:1', titulo: 'Já conferi' }, { id: 'x:2', titulo: 'Chamar o suporte' }] }];
     await aberto(() => doCartao(page, SERVIDOR).locator('button:has-text("Como resolver")').click(), 'Chamar o suporte', 'resposta');
     await aberto(() => doCartao(page, PARADO).locator('button:text-is("Falar disto")').click(), 'Falar de outra coisa', 'conversa');

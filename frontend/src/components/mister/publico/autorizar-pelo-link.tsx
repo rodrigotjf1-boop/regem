@@ -3,15 +3,16 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { RegemMark } from '@/components/brand/regem-mark';
 import { api } from '@/lib/api';
-import { ESPERANDO, comMaiuscula, faltam, linhaDaResposta, pinCompleto, reais, soDigitosDoPin, type VistaDoLinkDoMister } from '@/lib/mister-link';
-import { useSenhaSemSalvar } from '@/lib/use-senha-sem-salvar';
+import { CampoDoPin } from '@/components/mister/campo-do-pin';
+import { ESPERANDO, comMaiuscula, faltam, linhaDaResposta, pinCompleto, podeDigitarOPin, reais, type VistaDoLinkDoMister } from '@/lib/mister-link';
 import { lerComAbaVisivel } from '@/lib/leitura-com-aba-visivel';
 
 // A PÁGINA DO LINK COM PIN DO MISTER (F4.2a, mig 433; protótipo `mockups/regem-mister-pin.html`, aprovado em 16/11/2026).
 // O que mexe com dinheiro, cancelamento ou configuração: o Mister manda o link, a página mostra o que vai acontecer e pede
 // o PIN de quem recebeu. Isolada (sem o menu do Regem), sem login e sem guardar nada no aparelho. O estado vem decidido
 // do servidor; o PIN é conferido lá (a página nunca sabe o PIN certo).
-// Diferença do protótipo: o PIN do Regem tem de 4 a 6 dígitos, então é UM campo (com a máscara de pontos) no lugar dos
+// Quem criou o PIN de aprovação (D-AG-63) vê antes a frase secreta dela e digita só ele.
+// Diferença do protótipo: o PIN do Regem tem de 4 a 6 dígitos (o de aprovação, de 6 a 8), então é UM campo (com a máscara de pontos) no lugar dos
 // 4 quadrinhos — os quadrinhos diriam o tamanho do PIN e não caberiam o de 6.
 
 type Leitura = { tipo: 'carregando' } | { tipo: 'naoVale' } | { tipo: 'erro'; texto: string } | { tipo: 'ok'; v: VistaDoLinkDoMister };
@@ -27,7 +28,6 @@ export function AutorizarPeloLink({ codigo }: { codigo: string }) {
   const [agora, setAgora] = useState<number | null>(null);
   const vez = useRef(0);
   const pinRef = useRef<HTMLInputElement>(null);
-  const campoPin = useSenhaSemSalvar();
 
   // Só a resposta da leitura mais nova vale (V64): o acompanhamento e o toque podem se cruzar.
   const ler = useCallback(async () => {
@@ -54,6 +54,7 @@ export function AutorizarPeloLink({ codigo }: { codigo: string }) {
 
   const v = l.tipo === 'ok' ? l.v : null;
   const estado = v?.estado ?? null;
+  const completo = podeDigitarOPin(v?.pin) && pinCompleto(pin, v?.pin?.tipo);
   const restante = v && agora != null ? faltam(v.valeAte, agora) : 'aguardando';
 
   // Enquanto o Regem executa, a página acompanha a cada 3 s — só com ela VISÍVEL: oculta, para; na volta, lê na hora e segue
@@ -69,7 +70,7 @@ export function AutorizarPeloLink({ codigo }: { codigo: string }) {
   }, [estado, restante, ler]);
 
   const responder = async (qual: 'autorizar' | 'nao') => {
-    if (enviando || (qual === 'autorizar' && !pinCompleto(pin))) return;
+    if (enviando || (qual === 'autorizar' && !completo)) return;
     setEnviando(qual);
     setAviso(null);
     const n = ++vez.current;
@@ -164,41 +165,14 @@ export function AutorizarPeloLink({ codigo }: { codigo: string }) {
             </p>
 
             <section className="rounded-xl border border-border bg-card p-4">
-              <label htmlFor="link-pin" className="block font-display font-semibold">
-                Digite o seu PIN do Regem
-              </label>
-              <input
-                id="link-pin"
-                ref={pinRef}
-                {...campoPin}
-                inputMode="numeric"
-                pattern="[0-9]*"
-                maxLength={6}
-                value={pin}
-                onChange={(e) => setPin(soDigitosDoPin(e.target.value))}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter') void responder('autorizar');
-                }}
-                aria-describedby="link-pin-nota"
-                aria-invalid={aviso ? true : undefined}
-                className="mt-2 min-h-12 w-full max-w-56 rounded-lg border border-input bg-background px-3 text-center font-mono text-2xl tracking-[0.35em]"
-              />
-              {aviso ? (
-                <p id="link-pin-nota" className="mt-2 break-words text-sm font-semibold text-destructive" role="alert">
-                  {aviso}
-                </p>
-              ) : (
-                <p id="link-pin-nota" className="mt-2 text-sm text-foreground/75">
-                  O mesmo PIN que você usa para entrar no Regem e no PDV.
-                </p>
-              )}
+              <CampoDoPin id="link-pin" qual={v.pin} valor={pin} aoMudar={setPin} aoConfirmar={() => void responder('autorizar')} aviso={aviso} campo={pinRef} />
             </section>
 
             <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
               <button
                 type="button"
                 className="min-h-12 rounded-lg bg-primary px-4 font-semibold text-primary-foreground disabled:opacity-60"
-                disabled={!pinCompleto(pin) || !!enviando}
+                disabled={!completo || !!enviando}
                 onClick={() => void responder('autorizar')}
               >
                 {enviando === 'autorizar' ? 'Conferindo o PIN…' : v.botao}

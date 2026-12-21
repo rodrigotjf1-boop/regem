@@ -119,7 +119,7 @@ export function DialogoPausa({
   const previa = useMemo(() => {
     const agora = new Date();
     // A prévia mostra a volta do cardápio digital (ou do iFood); só com a 99 escolhida, a da 99.
-    const fim = fimDaPrevia(comTempoLivre || !canais.has('food99') ? tempo : tempo99, agora);
+    const fim = fimDaPrevia(comTempoLivre || !canais.has('food99') ? tempo : tempo99, agora, estado.fimDoDia99);
     const frase = fraseDaPrevia(estado.motivos.find((m) => m.motivo === motivo)?.frase, outro);
     return fim ? { frase, volta: voltaDaPrevia(fim, agora) } : null;
     // eslint-disable-next-line react-hooks/exhaustive-deps

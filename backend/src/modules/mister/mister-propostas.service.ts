@@ -6,7 +6,7 @@ import { DRIZZLE, DrizzleDB } from '../../db/drizzle.module';
 import { ehServidorLocal } from '../../common/modo';
 import { horaNoFuso } from '../../common/data';
 import { enfileirarComandoEdge } from '../../common/edge-comando';
-import { PIN_INVALIDO, autorizarPorPinDoUsuario } from '../../common/autorizacao-gestor';
+import { PIN_INVALIDO } from '../../common/autorizacao-gestor';
 import { uuidDeChave } from '../../common/id-deterministico';
 import { pagoNoPixOnline } from '../../common/prazo-estorno-pix';
 import { AuditoriaService } from '../auditoria/auditoria.service';
@@ -50,6 +50,8 @@ import {
   TEXTOS_DA_SESSAO,
 } from './mister-procedimentos';
 import { estadoDaSessao } from './mister-sessao';
+import { PinDaPagina, TEXTOS_DA_APROVACAO, ehPinDeAprovacao } from './mister-aprovacao';
+import { conferirPinDoMister, pinDaPagina } from './mister-aprovacao.service';
 import { PIN_ERRADOS_NO_DIA, oQueFoiAutorizado } from './mister-pin-falado';
 import { apresentacaoDaConta, apresentacaoDoCupom } from './mister-acoes-loja';
 import { apresentacaoDaClassificacao } from './mister-acoes-banco';
@@ -129,6 +131,8 @@ export interface VistaDoLink {
   valeAteHora: string;
   /** As tentativas de PIN que ainda restam neste link. */
   restam: number;
+  /** Só enquanto espera: qual PIN vale aqui e, no de aprovação, a frase secreta da pessoa (D-AG-63). */
+  pin: PinDaPagina | null;
   resultado: string | null;
   /** A hora em que a proposta terminou (feita, não deu, recusada, bloqueada). */
   concluidaHora: string | null;
@@ -1049,7 +1053,7 @@ export class MisterPropostasService implements OnModuleInit {
     return apresentacao;
   }
 
-  private async vistaDoLink(p: any, erro: string | null = null): Promise<VistaDoLink> {
+  private async vistaDoLink(p: any, por: 'link' | 'tela', erro: string | null = null): Promise<VistaDoLink> {
     const nome = primeiroNome(p.paraNome);
     const estado = estadoDoLink(p);
     // Rodada 7, MIS-D-02 (ERR-655): o pedido (o que vai ser feito, o valor, o pedido do cliente relido do banco) só sai ENQUANTO
@@ -1064,6 +1068,7 @@ export class MisterPropostasService implements OnModuleInit {
         detalhe: null,
         valor: null,
         botao: '',
+        pin: null,
         pedidoPor: '',
         valeAte: new Date(p.venceEm).toISOString(),
         valeAteHora: horaNoFuso(new Date(p.venceEm)),
@@ -1079,6 +1084,7 @@ export class MisterPropostasService implements OnModuleInit {
       estado,
       empresa: String(p.empresa ?? ''),
       ...apresentacao,
+      pin: await pinDaPagina(this.db, p.tenantId, p.linkPara, por),
       pedidoPor: `Pedido pelo Mister às ${horaNoFuso(new Date(p.criadaEm))}, para ${nome}${p.procedimento === 'abrir_sessao' || p.procedimento === PROCEDIMENTO_DA_TAREFA || ehAcaoDoMister(p.procedimento) ? '' : ' (presidente)'}.`,
       valeAte: new Date(p.venceEm).toISOString(),
       valeAteHora: horaNoFuso(new Date(p.venceEm)),
@@ -1099,7 +1105,7 @@ export class MisterPropostasService implements OnModuleInit {
       );
       if (primeira) await this.auditar(p.tenantId, p.linkPara, 'mister_proposta_link_aberto', p.id, { procedimento: p.procedimento }, 'link', p.paraNivel);
     }
-    return this.vistaDoLink(p);
+    return this.vistaDoLink(p, 'link');
   }
 
   /**
@@ -1117,9 +1123,14 @@ export class MisterPropostasService implements OnModuleInit {
     // A proposta de preço pode ser trocada por um pedido novo: o resumo do código na gravação garante que este PIN vale só
     // para o que ESTA emissão mostrou (na página do link ou na tela).
     const p = await this.linhaPeloHash(hashDoLink);
-    if (!ehPinValido(pin)) throw new BadRequestException(TEXTOS_DO_LINK.pinFormato);
+    // D-AG-63: quem criou o PIN de aprovação só passa com ele. O do dia a dia digitado aqui (a página aberta antes de a pessoa
+    // criar o dela) volta com a frase na tela e sem gastar a tentativa: o formato já diz que é outro número.
+    const qual = await pinDaPagina(this.db, p.tenantId, p.linkPara, por);
+    if (qual.tipo === 'criar') throw new ConflictException(TEXTOS_DA_APROVACAO.crieAntes);
+    if (qual.tipo === 'aprovacao' && !ehPinDeAprovacao(pin)) return this.vistaDoLink(p, por, TEXTOS_DA_APROVACAO.digite);
+    if (qual.tipo === 'dia_a_dia' && !ehPinValido(pin)) throw new BadRequestException(TEXTOS_DO_LINK.pinFormato);
     // MIS-D-04 (ERR-655): o teto da pessoa no dia vale antes do de cada emissão.
-    if (await this.pinTravadoNoDia(p.tenantId, p.linkPara)) return this.vistaDoLink(p, TEXTOS_DO_LINK.travadoNoDia);
+    if (await this.pinTravadoNoDia(p.tenantId, p.linkPara)) return this.vistaDoLink(p, por, TEXTOS_DO_LINK.travadoNoDia);
     const [reservada] = linhas(
       await this.db.execute(sql`
         update mister_proposta set pin_erros = pin_erros + 1
@@ -1127,10 +1138,10 @@ export class MisterPropostasService implements OnModuleInit {
         returning pin_erros as "pinErros"`),
     );
     // Vencida, já respondida ou bloqueada: a página mostra o estado.
-    if (!reservada) return this.vistaDoLink(await this.linhaPeloHash(hashDoLink));
+    if (!reservada) return this.vistaDoLink(await this.linhaPeloHash(hashDoLink), por);
     try {
       // M6d e M6j: a sessão e as ações de PIN são da própria pessoa — o gerente também confirma as dele.
-      await autorizarPorPinDoUsuario(this.db, p.tenantId, p.linkPara, pin, PROCEDIMENTOS_DO_GERENTE.includes(p.procedimento) ? ['presidente', 'gerente'] : ['presidente']);
+      await conferirPinDoMister(this.db, p.tenantId, p.linkPara, pin as string, PROCEDIMENTOS_DO_GERENTE.includes(p.procedimento) ? ['presidente', 'gerente'] : ['presidente'], por);
     } catch (e: any) {
       if (e?.message !== PIN_INVALIDO) {
         // Não foi o PIN (o acesso mudou entre a leitura e a conferência): a tentativa volta — só para ESTA emissão (MIS-D-04) —
@@ -1140,7 +1151,7 @@ export class MisterPropostasService implements OnModuleInit {
       }
       const restam = tentativasQueRestam(reservada.pinErros);
       await this.auditar(p.tenantId, p.linkPara, 'mister_proposta_pin_errado', p.id, { restam }, por, p.paraNivel);
-      if (restam > 0) return this.vistaDoLink(await this.linhaPeloHash(hashDoLink), TEXTOS_DO_LINK.pinErrado(restam));
+      if (restam > 0) return this.vistaDoLink(await this.linhaPeloHash(hashDoLink), por, TEXTOS_DO_LINK.pinErrado(restam));
       const [bloqueou] = linhas(
         await this.db.execute(sql`
           update mister_proposta
@@ -1154,7 +1165,7 @@ export class MisterPropostasService implements OnModuleInit {
         this.planoAndou(p.parametros?.planoId);
         await this.avisarQuemPediu(p.tenantId, p.parametros, (nome) => TEXTOS_DO_PEDIDO.presidenteRecusou(nome, resumoGuardado(p.parametros)), p.linkPara);
       }
-      return this.vistaDoLink(await this.linhaPeloHash(hashDoLink));
+      return this.vistaDoLink(await this.linhaPeloHash(hashDoLink), por);
     }
     const final = String(p.telefone ?? '').slice(-4);
     const [mudou] = linhas(
@@ -1170,7 +1181,7 @@ export class MisterPropostasService implements OnModuleInit {
       await this.falar(p.telefone, TEXTOS_DO_LINK.autorizada);
       void this.executar(p.id).catch((e) => this.logger.error(`a proposta ${p.id} não executou — ${e?.message ?? e}`));
     }
-    return this.vistaDoLink(await this.linhaPeloHash(hashDoLink));
+    return this.vistaDoLink(await this.linhaPeloHash(hashDoLink), por);
   }
 
   /** "Não autorizar": fecha a proposta (o link não serve mais) e avisa na conversa. Não pede o PIN: não faz nada. */
@@ -1200,7 +1211,7 @@ export class MisterPropostasService implements OnModuleInit {
       this.planoAndou(p.parametros?.planoId);
       await this.avisarQuemPediu(p.tenantId, p.parametros, (nome) => TEXTOS_DO_PEDIDO.presidenteRecusou(nome, resumoGuardado(p.parametros)), p.linkPara);
     }
-    return this.vistaDoLink(await this.linhaPeloHash(hashDoLink));
+    return this.vistaDoLink(await this.linhaPeloHash(hashDoLink), por);
   }
 
   // ───────────────────────────── a mesma proposta de PIN, pela tela "Para você" (AG2) ─────────────────────────────
@@ -1221,7 +1232,7 @@ export class MisterPropostasService implements OnModuleInit {
 
   async verPelaTela(propostaId: string, tenantId: string, colaboradorId: string): Promise<VistaDoLink & { versao: string }> {
     const { hash, versao } = await this.emissaoDaPessoa(propostaId, tenantId, colaboradorId);
-    return { ...(await this.vistaDoLink(await this.linhaPeloHash(hash))), versao };
+    return { ...(await this.vistaDoLink(await this.linhaPeloHash(hash), 'tela')), versao };
   }
 
   async autorizarPelaTela(propostaId: string, tenantId: string, colaboradorId: string, versaoVista: unknown, pin: unknown): Promise<VistaDoLink & { versao: string }> {
@@ -1375,7 +1386,7 @@ export class MisterPropostasService implements OnModuleInit {
     telefone: string,
     pin: string,
     alvo: { id: string; linkHash: string },
-  ): Promise<{ r: 'sem_proposta' | 'feito' | 'errado' | 'bloqueado' | 'travado_no_dia'; restam?: number; oQue?: string }> {
+  ): Promise<{ r: 'sem_proposta' | 'feito' | 'errado' | 'bloqueado' | 'travado_no_dia' | 'outro_tamanho'; restam?: number; oQue?: string }> {
     // MIS-D-11 (ERR-655): a proposta e a emissão do link são as escolhidas ANTES da transcrição (`pinsEsperando`); renovada ou
     // trocada no meio, o áudio não vale para a nova. Toda gravação abaixo leva o `link_hash` dela.
     const [p] = linhas(
@@ -1390,6 +1401,9 @@ export class MisterPropostasService implements OnModuleInit {
     );
     if (!p) return { r: 'sem_proposta' };
     if (await this.pinTravadoNoDia(tenantId, colaboradorId)) return { r: 'travado_no_dia' };
+    // D-AG-63: o áudio com números demais ou de menos para o PIN desta pessoa não é um PIN errado: não gasta a tentativa.
+    const qual = await pinDaPagina(this.db, tenantId, colaboradorId, 'voz');
+    if (qual.tipo === 'aprovacao' ? !ehPinDeAprovacao(pin) : !ehPinValido(pin)) return { r: 'outro_tamanho' };
     const [nivel] = linhas(
       await this.db.execute(sql`
         select coalesce(pa.nivel, f.categoria::text) as nivel from colaborador c
@@ -1404,7 +1418,7 @@ export class MisterPropostasService implements OnModuleInit {
     );
     if (!reservada) return { r: 'sem_proposta' };
     try {
-      await autorizarPorPinDoUsuario(this.db, tenantId, colaboradorId, pin, PROCEDIMENTOS_DO_GERENTE.includes(p.procedimento) ? ['presidente', 'gerente'] : ['presidente']);
+      await conferirPinDoMister(this.db, tenantId, colaboradorId, pin, PROCEDIMENTOS_DO_GERENTE.includes(p.procedimento) ? ['presidente', 'gerente'] : ['presidente'], 'voz');
     } catch (e: any) {
       if (e?.message !== PIN_INVALIDO) {
         // A tentativa volta só para a emissão que a reservou (MIS-D-04).
