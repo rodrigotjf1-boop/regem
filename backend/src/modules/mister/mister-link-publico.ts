@@ -32,6 +32,9 @@ export const venceEm = (agora: Date): Date => new Date(agora.getTime() + VALIDAD
 /** A linha que o Regem escreve no fim da resposta do Mister (o link nunca passa pela IA). */
 export const linhaDoLinkNaConversa = (url: string, vence: Date): string => `Link para encaminhar (só leitura, vale até ${diaMesDe(vence)}): ${url}`;
 
+/** O mesmo, na conversa da tela: o endereço vai num botão, fora do texto (que fica guardado). */
+export const textoDoLinkNaTela = (vence: Date): string => `Link para encaminhar (só leitura, vale até ${diaMesDe(vence)}).`;
+
 export const TEXTOS_DO_LINK_PUBLICO = {
   /** A mesma frase para código torto, vencido, cancelado ou de quem perdeu o acesso: a página não diz qual. */
   naoVale: 'Este link não vale mais. Peça outro a quem mandou.',

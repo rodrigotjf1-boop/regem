@@ -18,6 +18,8 @@ import { focoChega, fotoDoComoFaco, responder, tokenFalso, umaLinha } from './co
 
 const PRESIDENTE = tokenFalso({ cat: 'presidente', perfil: 'presidente', perm: {} });
 const GERENTE = tokenFalso({ cat: 'gerente', perfil: 'gerente', perm: { delivery: { ver: true } } });
+/** Os nomes da faixa, sem o número de "Para você" (ele chega depois). */
+const nomesDasPartes = async (page) => (await page.locator('[aria-label="Partes do Mister"] button').allInnerTexts()).map((x) => x.replace(/\s+\d+\s*$/, '').trim());
 const CHAVE = `sk-ant-api03-${'k'.repeat(60)}ZZ99`;
 
 const SEM_CHAVE = { provedoresAceitos: ['anthropic'], origem: 'incluida', chave: null };
@@ -97,11 +99,11 @@ const AVISOS_PADRAO = () => ({
     { tipo: 'pedido_parado', grupo: 'Na loja', titulo: 'Pedido parado', descricao: 'Um pedido sem andar além do tempo escolhido.', jaFunciona: false, padrao: true, regra: regraAv(['kds', 'tela', 'gerente'], { ligado: false, parametro: 20 }) },
     { tipo: 'caixa_24h', grupo: 'Na loja', titulo: 'Caixa aberto há mais de 24 horas', descricao: 'O Regem já pede o fechamento na tela do caixa; aqui o gerente fica sabendo.', jaFunciona: true, padrao: true, regra: regraAv(['gerente']) },
     { tipo: 'canal_desconectado', grupo: 'Na loja', titulo: 'iFood ou 99 desconectado', descricao: 'A loja parou de receber pedidos de um canal.', jaFunciona: false, padrao: true, regra: regraAv(['gerente', 'tela']) },
-    { tipo: 'servidor_sem_sinal', grupo: 'Servidor da loja', titulo: 'Servidor da loja sem sinal', descricao: 'Só quando há pedido esperando.', jaFunciona: true, padrao: true, regra: regraAv(['gerente', 'dms']) },
+    { tipo: 'servidor_sem_sinal', grupo: 'Servidor da loja', titulo: 'Servidor da loja sem sinal', descricao: 'Só quando há pedido esperando.', jaFunciona: true, padrao: true, obrigatorio: true, regra: regraAv(['gerente', 'dms']) },
     { tipo: 'servidor_tecnico', grupo: 'Servidor da loja', titulo: 'Serviço parado, disco cheio ou cópia de segurança atrasada', descricao: 'Problemas técnicos do servidor: o suporte da DMS resolve.', jaFunciona: true, padrao: true, regra: regraAv(['dms'], { escalaMin: 120, escalaPara: ['gerente'] }) },
     { tipo: 'nota_sem_resposta', grupo: 'Fiscal', titulo: 'Nota fiscal sem resposta', descricao: 'Nota que ficou pendente depois de todas as tentativas.', jaFunciona: false, padrao: true, regra: regraAv(['atendimento', 'presidente']) },
-    { tipo: 'certificado', grupo: 'Fiscal', titulo: 'Certificado digital perto de vencer', descricao: 'A 60, 30, 15, 7 e 1 dia do vencimento.', jaFunciona: false, padrao: true, regra: regraAv(['presidente']) },
-    { tipo: 'chave_ia', grupo: 'O próprio Mister', titulo: 'A chave de IA parou', descricao: 'Sem crédito, no teto de gasto ou recusada.', jaFunciona: true, padrao: true, regra: regraAv(['presidente']) },
+    { tipo: 'certificado', grupo: 'Fiscal', titulo: 'Certificado digital perto de vencer', descricao: 'A 60, 30, 15, 7 e 1 dia do vencimento.', jaFunciona: false, padrao: true, obrigatorio: true, regra: regraAv(['presidente']) },
+    { tipo: 'chave_ia', grupo: 'O próprio Mister', titulo: 'A chave de IA parou', descricao: 'Sem crédito, no teto de gasto ou recusada.', jaFunciona: true, padrao: true, obrigatorio: true, regra: regraAv(['presidente']) },
     // M3a parte 4: o boleto lançado por foto perto de vencer (a antecedência no `parametro`: 3, 1 ou 0 dia).
     { tipo: 'boleto_vencendo', grupo: 'Documentos e dinheiro', titulo: 'Boleto perto de vencer', descricao: 'Os boletos lançados por foto no Mister. Vai com a linha digitável; "Já paguei" dá baixa na conta e tira o boleto da lista. Às 9h da loja.', jaFunciona: true, padrao: true, regra: regraAv(['presidente'], { parametro: 3 }) },
     // G2 do gasto do WhatsApp oficial (18/11/2026): no fim da lista; a tela os põe em "Documentos e dinheiro".
@@ -365,6 +367,23 @@ const memoriaDaTela = (itens) => {
   };
 };
 
+// AG2, passo 3 (mig 595): "o que a IA faria" — os quatro destinos, uma que ela não leu, a fala que pesou e o que a pessoa fez depois.
+const ESCOLHA = (o) => ({ id: 'e1', em: new Date(Date.now() - 3_600_000).toISOString(), titulo: 'Loja Centro · impressora Cozinha parada', area: 'Tecnologia e dados', destino: 'agora', motivo: 'Sem a impressora, a cozinha não vê o pedido.', pesou: null, importa: 90, falha: null, comparacao: 'acertou', ...o });
+const ESCOLHAS = (o = {}) => ({
+  ligado: true,
+  dias: 14,
+  cortado: false,
+  resumo: { total: 5, agora: 1, junto: 1, tela: 1, perguntar: 1, semIa: 1, mandaria_demais: 0, calaria_demais: 1 },
+  itens: [
+    ESCOLHA({}),
+    ESCOLHA({ id: 'e2', titulo: 'O boleto do Frigorífico Boa Carne e Comércio de Alimentos vence amanhã', area: 'Financeiro', destino: 'tela', motivo: 'Você pediu para falar de conta só no dia do vencimento.', pesou: 'Boleto eu quero ver só no dia em que vence, e de preferência depois das nove da manhã.', comparacao: 'calaria_demais' }),
+    ESCOLHA({ id: 'e3', titulo: 'Toda terça há descarte de alface', area: 'Estoque', destino: 'perguntar', motivo: 'Ainda não sei se isto te interessa.', comparacao: 'sem_sinal' }),
+    ESCOLHA({ id: 'e4', titulo: '2 produtos recebidos estão sem a validade', area: 'Estoque', destino: 'junto', motivo: 'Cabe no resumo da noite.', comparacao: 'sem_sinal' }),
+    ESCOLHA({ id: 'e5', titulo: 'O caixa do balcão está aberto há 24 horas', area: 'Financeiro', destino: null, motivo: null, importa: null, falha: 'teto_do_dia', comparacao: null }),
+  ],
+  ...o,
+});
+
 const medir = (page) =>
   page.evaluate(() => {
     const achados = [];
@@ -401,6 +420,10 @@ export default async function roteiroMister({ nav, base, ok, foto, larguras }) {
       avisos: o.avisos ?? AVISOS_PADRAO(), avisosFalha: !!o.avisosFalha, recusaDosAvisos: o.recusaDosAvisos ?? null, salvamentos: [],
       // a faixa dos avisos da loja (F1.4)
       daLoja: o.daLoja ?? [], semConexao: !!o.semConexao, cientes: [],
+      // "o que a IA faria" (AG2, passo 3)
+      // o PIN de aprovação de quem está logado (D-AG-63)
+      pinMeu: o.pinMeu ?? { disponivel: true, criadoEm: null, trocadoEm: null }, pinFalha: !!o.pinFalha, corposDoPin: [],
+      escolhas: o.escolhas ?? ESCOLHAS(), escolhasFalha: !!o.escolhasFalha, leiturasDasEscolhas: 0,
       // o histórico (F1.4 parte B)
       historico: o.historico ?? HISTORICO(), historicoFalha: !!o.historicoFalha, diasPedidos: [],
       relatorios: o.relatorios ?? RELATORIOS_PADRAO(), salvamentosRel: [],
@@ -575,6 +598,13 @@ export default async function roteiroMister({ nav, base, ok, foto, larguras }) {
         }
         return responder(route, S.avisos);
       }
+      if (p === '/mister/pin-de-aprovacao') {
+        if (metodo === 'PATCH') {
+          S.corposDoPin.push(JSON.parse(route.request().postData() || '{}'));
+          S.pinMeu = { disponivel: true, criadoEm: S.pinMeu.criadoEm ?? '2026-12-20T15:00:00Z', trocadoEm: '2026-12-21T15:00:00Z' };
+        } else if (S.pinFalha) return responder(route, { statusCode: 500, message: 'Erro interno' }, 500);
+        return responder(route, S.pinMeu);
+      }
       if (p === '/mister/pessoas' && metodo === 'GET') {
         if (S.pessoasFalha) return responder(route, { statusCode: 500, message: 'Erro interno' }, 500);
         return responder(route, { disponivel: S.disponivel, numeroDoMister: S.disponivel ? '5521900000000' : null, souPresidente: S.souPresidente, total: S.pessoas.length, pessoas: S.pessoas });
@@ -602,6 +632,15 @@ export default async function roteiroMister({ nav, base, ok, foto, larguras }) {
         S.pessoas = S.pessoas.map((x) => (x.colaboradorId === paraDesligar[1] ? { ...x, ligado: false, final: null, ligadoEm: null, pausado: false } : x));
         return responder(route, { desligado: true });
       }
+      // "Para você" tem o roteiro dela (mister-para-voce.mjs); aqui, nada espera.
+      if (p === '/mister/para-voce/decisoes') {
+        S.leiturasDasEscolhas += 1;
+        return S.escolhasFalha ? responder(route, { statusCode: 500, message: 'Erro interno' }, 500) : responder(route, S.escolhas);
+      }
+      if (p === '/mister/para-voce/contagem') return responder(route, { espera: 0 });
+      if (p === '/mister/para-voce/quando') return responder(route, { quieto: null, sugerido: { das: '22:00', as: '07:00' }, whatsapp: { ligado: true, pausadoEm: null }, calados: [] });
+      if (p === '/mister/para-voce/faz') return responder(route, { tarefas: [], obrigatorios: [], iaDoMesUsd: 0 });
+      if (p === '/mister/para-voce') return responder(route, { nivel: 'presidente', nome: 'Ana', lidoEm: new Date().toISOString(), lojas: [], whatsapp: { ligado: true, pausadoEm: null }, contagens: { espera: 0, andamento: 0, feita: 0, guardado: 0, vencida: 0 }, areas: [], itens: [], cortado: false });
       if (p === '/modulos/meus') return responder(route, { mister: S.modulo, mesas: true, kds: true });
       // Visão C&O: a lista de módulos e o liga/desliga
       if (p === '/diretoria/multiunidade') return responder(route, { unidades: [], rede: null });
@@ -822,12 +861,15 @@ export default async function roteiroMister({ nav, base, ok, foto, larguras }) {
     await ctx.close();
   }
 
-  // ── gerente: entra, só na parte "Pessoas", com a própria linha; nada da IA ──
+  // ── gerente: em "Pessoas", só a própria linha; nada da IA ──
   {
     const soEle = [gerente({ colaboradorId: 'c2', nome: 'Carlos Lima', loja: 'Loja Centro', voce: true })];
     const { ctx, page, erros, S } = await abrir(1280, 900, { token: GERENTE, caminho: '/mister?parte=ia', pessoas: soEle, souPresidente: false });
+    // O link da parte que não é dele abre "Para você" (CP-1).
+    await page.waitForSelector('#t-espera', { timeout: 20000 });
+    await page.click('[aria-label="Partes do Mister"] button:has-text("Pessoas")');
     await page.waitForSelector('text=Quem fala com o Mister', { timeout: 20000 });
-    ok((await page.locator('[aria-label="Partes do Mister"] button').allInnerTexts()).join('|') === 'Pessoas|Regras', 'gerente: só as partes "Pessoas" e "Regras" (não há "IA e uso" para ele, nem pelo link)');
+    ok((await nomesDasPartes(page)).join('|') === 'Para você|Pessoas|Regras|Jeito e memória', 'gerente: só as quatro partes dele (não há "IA e uso" para ele, nem pelo link)');
     ok(/Ligue o seu WhatsApp pelo seu celular/.test(await page.locator('main').innerText()), 'gerente: o texto é o dele (ligar o próprio WhatsApp)');
     const linhasDele = await page.locator('main table tbody tr').allInnerTexts();
     ok(linhasDele.length === 1 && /Carlos Lima \(você\)/.test(linhasDele[0].replace(/\s+/g, ' ')) && /gerente · Loja Centro/.test(linhasDele[0]), `gerente: só a própria linha (${linhasDele.length})`);
@@ -856,8 +898,8 @@ export default async function roteiroMister({ nav, base, ok, foto, larguras }) {
     await page.waitForSelector('text=Quem fala com o Mister', { timeout: 20000 });
     const partes = page.locator('[aria-label="Partes do Mister"] button');
     ok(
-      (await partes.allInnerTexts()).join('|') === 'Resumo|Pessoas|Regras|IA e uso|Avisos e relatórios|Documentos|Modelos de compra|O que aprendi|Histórico|Jeito e memória' && (await partes.nth(1).getAttribute('aria-pressed')) === 'true',
-      `presidente: as partes "Resumo", "Pessoas", "Regras", "IA e uso", "Avisos e relatórios", "Documentos", "Modelos de compra", "O que aprendi" (C7), "Histórico" e "Jeito e memória", com o link abrindo em Pessoas (${(await partes.allInnerTexts()).join(', ')})`,
+      (await nomesDasPartes(page)).join('|') === 'Para você|Resumo|Pessoas|Regras|Jeito e memória|IA e uso|Avisos e relatórios|Documentos|Modelos de compra|O que aprendi|Histórico' && (await partes.nth(2).getAttribute('aria-pressed')) === 'true',
+      `presidente: as onze partes, na ordem do protótipo do "Para você", com o link abrindo em Pessoas (${(await partes.allInnerTexts()).join(', ')})`,
     );
     ok(S.pedidos.length === 0, 'em Pessoas, a parte da IA não é lida');
     ok(/O número do Mister é \+55 21 90000-0000/.test(await page.locator('main').innerText()), 'o número do Mister, formatado, para salvar nos contatos');
@@ -910,6 +952,7 @@ export default async function roteiroMister({ nav, base, ok, foto, larguras }) {
     const conferir = (id, r) => ok(r.achou.every(Boolean), `como faço (${id}): as marcas estão na tela (${r.achou.join(', ')})${r.gerou ? ' — imagem gerada' : ''}${(r.motivos ?? []).filter(Boolean).length ? ` — ${(r.motivos ?? []).join(' | ')}` : ''}`);
     // Só duas marcas: o gerente também liga o próprio WhatsApp e, para ele, não há a faixa de partes (abre já em Pessoas).
     conferir('mister-ligar-whatsapp', await fotoDoComoFaco(page, 'mister-ligar-whatsapp', [menu, ligar]));
+    conferir('mister-pin-de-aprovacao', await fotoDoComoFaco(page, 'mister-pin-de-aprovacao', [menu, page.locator('#t-abrir-pin')]));
     await parte('IA e uso').click();
     await page.waitForSelector('text=Chave de IA');
     conferir('mister-chave-de-ia', await fotoDoComoFaco(page, 'mister-chave-de-ia', [
@@ -926,6 +969,42 @@ export default async function roteiroMister({ nav, base, ok, foto, larguras }) {
       menu, parte('Avisos e relatórios'), page.locator('#mister-avisos-busca'), grupoDosRelatorios,
     ]));
     await ctx.close();
+  }
+
+  // ── PESSOAS: o PIN só para aprovar (D-AG-63) — sem, criar, criado (nunca a frase), trocar, indisponível e o erro ──
+  {
+    const { ctx, page, erros, S } = await abrir(1280, 900, { caminho: '/mister?parte=pessoas' });
+    const cartao = page.locator('[data-pin-de-aprovacao]');
+    const t = async () => (await cartao.innerText()).replace(/\s+/g, ' ');
+    await page.waitForSelector('[data-pin-de-aprovacao="sem"]', { timeout: 20000 });
+    ok(/Você ainda não criou\. Sem ele, dá para autorizar pelo link que chega no seu WhatsApp, com o PIN do dia a dia; por esta tela, não\./.test(await t()), `sem o PIN: diz o que muda (${umaLinha(await t(), 300)})`);
+    await page.click('#t-abrir-pin');
+    await page.waitForSelector('#pa-senha');
+    ok(await focoChega(page, () => document.activeElement?.id === 'pa-senha'), 'a gaveta abre no campo da senha');
+    const frase = 'a minha avó fazia pastel de vento';
+    for (const [id, v] of [['pa-senha', 'senha-da-ana'], ['pa-pin', '739154'], ['pa-de-novo', '739154'], ['pa-frase', frase]]) await page.fill(`#${id}`, v);
+    await page.click('button:has-text("Salvar o PIN")');
+    await page.waitForSelector('[data-pin-de-aprovacao="criado"]', { timeout: 10000 });
+    ok(S.corposDoPin.length === 1 && JSON.stringify(S.corposDoPin[0]) === JSON.stringify({ senha: 'senha-da-ana', pin: '739154', frase }), 'criar: a senha, o PIN e a frase, uma vez');
+    ok(/Criado em 20\/12\/2026\. Trocado em 21\/12\/2026\. Só ele autoriza pelo Mister\./.test(await t()) && !(await page.locator('main').innerText()).includes(frase), `criado: as datas, nunca a frase (${umaLinha(await t(), 300)})`);
+    ok((await page.locator('#t-abrir-pin').innerText()).trim() === 'Trocar', 'criado: o botão vira "Trocar"');
+    await page.click('#t-abrir-pin');
+    await page.waitForSelector('#pa-senha');
+    ok((await page.inputValue('#pa-pin')) === '' && (await page.inputValue('#pa-frase')) === '', 'trocar: abre em branco (o PIN e a frase de antes não voltam)');
+    await page.keyboard.press('Escape');
+    ok(erros.length === 0, `PIN de aprovação: sem erro (${erros.join(' | ')})`);
+    await ctx.close();
+    const b = await abrir(1280, 900, { caminho: '/mister?parte=pessoas', pinMeu: { disponivel: false, criadoEm: null, trocadoEm: null } });
+    await b.page.waitForSelector('text=O PIN de aprovação ainda não está disponível', { timeout: 20000 });
+    ok((await b.page.locator('#t-abrir-pin').count()) === 0, 'indisponível: a frase, sem o botão');
+    await b.ctx.close();
+    const c = await abrir(1280, 900, { caminho: '/mister?parte=pessoas', pinFalha: true });
+    await c.page.waitForSelector('[data-pin-de-aprovacao="erro"] button:has-text("Tentar de novo")', { timeout: 20000 });
+    c.S.pinFalha = false;
+    await c.page.click('[data-pin-de-aprovacao="erro"] button:has-text("Tentar de novo")');
+    await c.page.waitForSelector('[data-pin-de-aprovacao="sem"]', { timeout: 10000 });
+    ok(true, 'erro ao ler o PIN de aprovação: o cartão avisa e "Tentar de novo" lê de novo');
+    await c.ctx.close();
   }
 
   // Gerar o código pede a senha de quem está logado (rodada 7 do Mister, MIS-A-06, ERR-651 — o PC da loja é compartilhado):
@@ -1169,6 +1248,14 @@ export default async function roteiroMister({ nav, base, ok, foto, larguras }) {
     let m = await medir(a.page);
     ok(m.length === 0, `${w}px: Pessoas — sem barra lateral e com toque grande (${m.join(' | ')})`);
     if (w === 375 || w === 1440) await a.page.screenshot({ path: foto(`${w}-pessoas.png`), fullPage: true });
+    await a.page.waitForSelector('[data-pin-de-aprovacao="sem"]');
+    await a.page.click('#t-abrir-pin');
+    await a.page.waitForSelector('#pa-frase');
+    m = await medir(a.page);
+    ok(m.length === 0, `${w}px: a gaveta do PIN de aprovação inteira na tela (${m.join(' | ')})`);
+    if (w === 375 || w === 1440) await a.page.screenshot({ path: foto(`${w}-pin-de-aprovacao.png`) });
+    await a.page.keyboard.press('Escape');
+    await a.page.locator('#pa-frase').waitFor({ state: 'detached' });
     await a.page.locator('button:has-text("Desligar") >> visible=true').first().click();
     await a.page.waitForSelector('[role="alertdialog"]');
     m = await medir(a.page);
@@ -1227,6 +1314,8 @@ export default async function roteiroMister({ nav, base, ok, foto, larguras }) {
     ok(t0.includes('falou com o Mister nas') && t0.includes('últimas 24 horas'), 'relatórios: a nota diz quem recebe pelo WhatsApp (a janela de 24 horas)');
     ok(/Último: em 09\/11 às 09:05 foi o convite pelo WhatsApp \(fora das 24 horas\)\. O resumo sai quando a pessoa tocar em "Ver resumo"\./.test(t0), 'relatórios: o convite pelo modelo, fora das 24 horas, esperando o toque');
     ok(t0.includes('convite pelo modelo de mensagem aprovado pela Meta'), 'relatórios: a nota diz que fora das 24 horas vai o convite pelo modelo');
+    ok((t0.match(/🔒 Aviso obrigatório: não desliga/g) ?? []).length === 3 && (await page.locator('button[role="switch"][aria-label*="Servidor da loja sem sinal"]').count()) === 0, 'avisos: os três obrigatórios com o cadeado no lugar da chave');
+    ok((await page.locator('button[aria-label="Mudar para onde vai: Servidor da loja sem sinal"]').count()) === 1, 'avisos: o obrigatório ainda escolhe para onde vai');
     // Desligar o caixa e salvar: a barra conta e o servidor recebe só o tipo que mudou, inteiro.
     await page.click('button[role="switch"][aria-label*="Caixa aberto há mais de 24 horas"]');
     await page.waitForSelector('text=1 alteração ainda não salva');
@@ -1252,7 +1341,7 @@ export default async function roteiroMister({ nav, base, ok, foto, larguras }) {
     ok(/Vai para:[\s\S]*Tela do Regem na loja[\s\S]*KDS da cozinha/.test(await page.locator('main').innerText()), 'avisos: a linha mostra o KDS depois de salvar');
     // A recusa do servidor aparece com a frase dele.
     S.recusaDosAvisos = 'Escolha quem fica sabendo se ninguém resolver.';
-    await page.click('button[role="switch"][aria-label*="A chave de IA parou"]');
+    await page.click('button[role="switch"][aria-label*="Serviço parado, disco cheio"]');
     await Promise.all([page.waitForResponse((r) => r.url().endsWith('/mister/avisos') && r.request().method() === 'PATCH'), page.click('button:has-text("Salvar alterações")')]);
     await page.waitForSelector('text=Escolha quem fica sabendo se ninguém resolver.');
     ok(true, 'avisos: a recusa do servidor aparece com a frase dele');
@@ -1982,11 +2071,11 @@ export default async function roteiroMister({ nav, base, ok, foto, larguras }) {
 
   // ── RESUMO (a entrada do presidente, versão 1 do protótipo): as três etapas, o que o Mister faz, os últimos avisos ──
   {
-    const { ctx, page, erros } = await abrir(1280, 900, { caminho: '/mister' });
+    const { ctx, page, erros } = await abrir(1280, 900, { caminho: '/mister?parte=resumo' });
     await page.waitForSelector('#mister-etapas', { timeout: 20000 });
     await page.locator('text=Últimos avisos >> visible=true').waitFor();
     const t = await page.locator('main').innerText();
-    ok((await page.locator('[aria-label="Partes do Mister"] button').first().getAttribute('aria-pressed')) === 'true', 'resumo: o presidente entra pelo Resumo');
+    ok((await page.locator('[aria-label="Partes do Mister"] button').nth(1).getAttribute('aria-pressed')) === 'true', 'resumo: o link abre o Resumo, a segunda parte (o Mister abre em "Para você")');
     ok(/Para o Mister funcionar/.test(t) && /2 de 3 etapas concluídas\./.test(t), `resumo: as três etapas, com quantas estão feitas (${(t.match(/\d de 3 etapas concluídas\./) ?? [''])[0]})`);
     ok(/Módulo ligado/.test(t) && /A IA incluída no seu plano: funcionando\./.test(t) && /Ligue pelo seu celular/.test(t), 'resumo: o módulo, a IA incluída no plano e o WhatsApp que falta ligar');
     ok(/O que o Mister faz por esta empresa/.test(t) && /Relatórios com gráfico e por insumo/.test(t) && /Ponto e escala[\s\S]*o arquivo do ponto do mês/.test(t) && /Áudio[\s\S]*em breve/.test(t), 'resumo: o que o Mister faz, com o ponto e escala e o áudio em breve');
@@ -2005,7 +2094,7 @@ export default async function roteiroMister({ nav, base, ok, foto, larguras }) {
     [{ disponivelDocs: false }, 'em breve'],
     [{ conversa: { documentosLigado: false, documentosModo: 'sozinho' } }, 'desligado'],
   ]) {
-    const { ctx, page, erros } = await abrir(1280, 900, { caminho: '/mister', ...o });
+    const { ctx, page, erros } = await abrir(1280, 900, { caminho: '/mister?parte=resumo', ...o });
     await page.waitForSelector('#mister-etapas', { timeout: 20000 });
     await page.locator('text=Boletos e notas por foto >> visible=true').waitFor();
     await page.waitForFunction((r) => new RegExp(`Boletos e notas por foto\\s*Mande a foto: ele lê, lança e avisa do vencimento\\.\\s*${r}`).test(document.querySelector('main')?.innerText ?? ''), rotulo, { timeout: 10000 }).catch(() => {});
@@ -2027,7 +2116,7 @@ export default async function roteiroMister({ nav, base, ok, foto, larguras }) {
   {
     // A chave da empresa sem crédito: a faixa "IA parada" e o "Resolver" que abre IA e uso.
     const parada = { provedoresAceitos: ['anthropic'], origem: 'propria', chave: { provedor: 'anthropic', final: 'A1b2', situacao: 'sem_credito', conferidaEm: null, salvaEm: null } };
-    const { ctx, page } = await abrir(1280, 900, { caminho: '/mister', estado: parada });
+    const { ctx, page } = await abrir(1280, 900, { caminho: '/mister?parte=resumo', estado: parada });
     await page.waitForSelector('#mister-etapas', { timeout: 20000 });
     await page.locator('text=IA parada. >> visible=true').waitFor();
     const t = await page.locator('main').innerText();
@@ -2038,7 +2127,7 @@ export default async function roteiroMister({ nav, base, ok, foto, larguras }) {
     ok(true, 'resumo: "Resolver" abre IA e uso');
     await ctx.close();
     // Os avisos que não deu para ler: a frase e "Tentar de novo" (as etapas seguem).
-    const f = await abrir(1280, 900, { caminho: '/mister', historicoFalha: true });
+    const f = await abrir(1280, 900, { caminho: '/mister?parte=resumo', historicoFalha: true });
     await f.page.waitForSelector('text=Não consegui ler os avisos agora.', { timeout: 20000 });
     ok((await f.page.locator('text=2 de 3 etapas concluídas.').count()) === 1, 'resumo: o erro dos avisos não derruba as etapas');
     f.S.historicoFalha = false;
@@ -2049,7 +2138,7 @@ export default async function roteiroMister({ nav, base, ok, foto, larguras }) {
   }
   // ── PC11c (P49, "Mister na loja"): o cartão "Marketing (Liame)" no Resumo — recebendo, não liberado, erro e "Tentar de novo" ──
   {
-    const { ctx, page, erros } = await abrir(1280, 900, { caminho: '/mister' });
+    const { ctx, page, erros } = await abrir(1280, 900, { caminho: '/mister?parte=resumo' });
     const cartao = page.locator('[data-cartao-do-marketing="recebendo"]');
     await cartao.waitFor({ timeout: 20000 });
     const t = await cartao.innerText();
@@ -2067,7 +2156,7 @@ export default async function roteiroMister({ nav, base, ok, foto, larguras }) {
     await ctx.close();
   }
   {
-    const { ctx, page, erros } = await abrir(1280, 900, { caminho: '/mister', marketing: MARKETING_SEM_PERMISSAO() });
+    const { ctx, page, erros } = await abrir(1280, 900, { caminho: '/mister?parte=resumo', marketing: MARKETING_SEM_PERMISSAO() });
     const cartao = page.locator('[data-cartao-do-marketing="sem_permissao"]');
     await cartao.waitFor({ timeout: 20000 });
     const t = await cartao.innerText();
@@ -2078,7 +2167,7 @@ export default async function roteiroMister({ nav, base, ok, foto, larguras }) {
     await ctx.close();
   }
   {
-    const f = await abrir(1280, 900, { caminho: '/mister', marketingFalha: true });
+    const f = await abrir(1280, 900, { caminho: '/mister?parte=resumo', marketingFalha: true });
     const cartao = f.page.locator('[data-cartao-do-marketing="erro"]');
     await cartao.waitFor({ timeout: 20000 });
     ok(/Não consegui carregar o marketing agora\./.test(await cartao.innerText()), 'marketing com erro: a frase, nunca "sem o Liame"');
@@ -2123,6 +2212,41 @@ export default async function roteiroMister({ nav, base, ok, foto, larguras }) {
     ok(erros.length === 0, `marketing (avisos): sem erro (${erros.join(' | ')})`);
     await ctx.close();
   }
+  // AG5: para onde o aviso pode ir vem do servidor (`destinosAceitos`) — a venda do dia e o caixa, só o presidente e o gerente.
+  {
+    const avisos = AVISOS_PADRAO();
+    avisos.avisos.push({
+      tipo: 'venda_abaixo',
+      grupo: 'Na loja',
+      titulo: 'Venda bem abaixo do normal',
+      descricao: 'Compara as vendas de hoje com o mesmo dia da semana, até a mesma hora.',
+      jaFunciona: true,
+      padrao: true,
+      destinosAceitos: ['presidente', 'gerente'],
+      regra: regraAv(['presidente'], { ligado: false }),
+    });
+    const { ctx, page, erros, S } = await abrir(1280, 900, { caminho: '/mister?parte=avisos', avisos });
+    await page.waitForSelector('#mister-avisos-titulo', { timeout: 20000 });
+    await page.click('button[role="switch"][aria-label="Aviso Venda bem abaixo do normal"]');
+    await page.click('button[aria-label="Mudar para onde vai: Venda bem abaixo do normal"]');
+    const gaveta = page.locator('[role="dialog"]');
+    await gaveta.waitFor({ timeout: 10000 });
+    const g = await gaveta.innerText();
+    ok(
+      /WhatsApp do presidente/.test(g) && /WhatsApp do gerente da loja/.test(g) && !/Tela do Regem na loja/.test(g) && !/KDS da cozinha/.test(g) && !/Caso no Atendimento/.test(g) && !/Suporte da DMS/.test(g),
+      'rotina da loja: o "Vai para" só com o presidente e o gerente',
+    );
+    await gaveta.getByLabel('WhatsApp do gerente da loja').first().check();
+    await gaveta.getByRole('button', { name: 'Aplicar' }).click();
+    await Promise.all([page.waitForResponse((r) => r.url().endsWith('/mister/avisos') && r.request().method() !== 'GET'), page.click('button:has-text("Salvar alterações")')]);
+    ok(
+      JSON.stringify(S.salvamentos.at(-1)) ===
+        JSON.stringify({ regras: [{ tipo: 'venda_abaixo', ligado: true, destinos: ['presidente', 'gerente'], escalaMin: null, escalaPara: [], parametro: null }] }),
+      `rotina da loja: ligar e mandar também ao gerente salva só este aviso (${JSON.stringify(S.salvamentos.at(-1))})`,
+    );
+    ok(erros.length === 0, `rotina da loja (avisos): sem erro (${erros.join(' | ')})`);
+    await ctx.close();
+  }
   // As duas faixas do grupo (os avisos ficam valendo), UMA por vez: desligado na instalação vence — a permissão do Liame
   // nem conta enquanto o Regem não lê o marketing.
   {
@@ -2152,7 +2276,7 @@ export default async function roteiroMister({ nav, base, ok, foto, larguras }) {
     const { ctx, page, erros, S } = await abrir(1280, 900, { caminho: '/mister?parte=jeito' });
     await page.waitForSelector('#mister-jeito-titulo', { timeout: 20000 });
     const partes = await page.locator('[aria-label="Partes do Mister"] button').allInnerTexts();
-    ok(/Jeito e memória/.test(partes.at(-1) ?? ''), `jeito: a parte nova é a última das partes (${partes.join(' · ')})`);
+    ok(partes.indexOf('Jeito e memória') === 4, `jeito: a parte vem depois de Regras, como no protótipo do "Para você" (${partes.join(' · ')})`);
     const t = await page.locator('main').innerText();
     ok(/O jeito do Mister/.test(t) && /As regras não mudam com o perfil/.test(t) && /os mesmos perfis do atendente virtual/.test(t), 'jeito: o título, o aviso das regras e a ajuda do perfil');
     const perfil = page.getByLabel('Perfil', { exact: true });
@@ -2195,6 +2319,26 @@ export default async function roteiroMister({ nav, base, ok, foto, larguras }) {
     await salvar();
     ok(JSON.stringify(S.salvamentosConv.at(-1)) === JSON.stringify({ ficaDeOlho: true }), `"fica de olho": ligar manda SÓ a chave (${JSON.stringify(S.salvamentosConv.at(-1))})`);
     ok((await olho.getAttribute('aria-checked')) === 'true', '"fica de olho": segue ligado depois de salvar');
+    // AG2, passo 3: "A IA escolhe o que vira mensagem" nasce desligada; em teste, manda SÓ ela e mostra o que ela faria.
+    const escolhe = page.getByLabel('A IA escolhe o que vira mensagem', { exact: true });
+    ok((await escolhe.inputValue()) === 'desligada' && (await page.locator('#t-escolhas').count()) === 0 && S.leiturasDasEscolhas === 0, 'a IA escolhe: nasce desligada, sem o cartão e sem ler nada');
+    const ajudaDaEscolha = (await page.locator('main').innerText()).replace(/\s+/g, ' ');
+    ok(/Os avisos continuam saindo como hoje, e os obrigatórios nunca passam por ela/.test(ajudaDaEscolha) && /cerca de R\$ 2 por pessoa por mês/.test(ajudaDaEscolha) && /R\$ 0,85 por dia/.test(ajudaDaEscolha), 'a IA escolhe: a ajuda diz que nada muda, o preço e quando para');
+    await escolhe.selectOption('teste');
+    await salvar();
+    ok(JSON.stringify(S.salvamentosConv.at(-1)) === JSON.stringify({ iaDecide: 'teste' }), `a IA escolhe: ligar o teste manda SÓ ela (${JSON.stringify(S.salvamentosConv.at(-1))})`);
+    const cartaoDasEscolhas = page.locator('[aria-labelledby="t-escolhas"]');
+    await cartaoDasEscolhas.locator('button:has-text("Ver o que ela faria")').waitFor({ timeout: 10000 });
+    const tc = (await cartaoDasEscolhas.innerText()).replace(/\s+/g, ' ');
+    ok(/De 5 avisos nos últimos 14 dias, ela mandaria na hora 1, juntaria no resumo 1, deixaria só na tela 1, perguntaria se você quer 1, não leu 1\./.test(tc) && /Pelo que você fez depois, ela deixaria passar 1 aviso que você usou\./.test(tc), `a IA escolhe: o resumo e o erro em frase (${tc.slice(0, 260)})`);
+    await cartaoDasEscolhas.locator('button:has-text("Ver o que ela faria")').click();
+    const ge = page.locator('[role="dialog"]');
+    await ge.locator('li').first().waitFor({ timeout: 10000 });
+    const tge = (await ge.innerText()).replace(/\s+/g, ' ');
+    ok((await ge.locator('li').count()) === 5 && /Ela deixaria só na tela\. Você pediu para falar de conta só no dia do vencimento\./.test(tge) && /Pesou o que você disse: “Boleto eu quero ver só no dia em que vence/.test(tge) && /Você usou este aviso: ela ia deixar passar\./.test(tge) && /Ela não leu este\. O limite de gasto do dia acabou\./.test(tge), `a IA escolhe: a gaveta com o motivo, o que pesou e o que a pessoa fez (${tge.slice(0, 200)})`);
+    ok(!/importa|90|memoria:/.test(tge), 'a IA escolhe: sem nota interna nem código na gaveta');
+    await page.keyboard.press('Escape');
+    await ge.waitFor({ state: 'detached' });
     ok(erros.length === 0, `jeito: sem erro (${erros.join(' | ')})`);
     await ctx.close();
     // A leitura que falha: a frase e "Tentar de novo".
@@ -2205,6 +2349,15 @@ export default async function roteiroMister({ nav, base, ok, foto, larguras }) {
     await f.page.waitForSelector('#mister-jeito-titulo', { timeout: 20000 });
     ok(true, 'jeito: "Tentar de novo" lê de novo');
     await f.ctx.close();
+    // "O que a IA faria": a leitura que falha, "Tentar de novo" e o vazio (o teste acabou de começar).
+    const emTeste = { documentosLigado: true, documentosModo: 'sozinho', perfil: 'hoje', jeito: null, avisosEscritos: [], iaDecide: 'teste' };
+    const e = await abrir(1280, 900, { caminho: '/mister?parte=jeito', conversa: emTeste, escolhasFalha: true, escolhas: ESCOLHAS({ itens: [], resumo: { total: 0, agora: 0, junto: 0, tela: 0, perguntar: 0, semIa: 0, mandaria_demais: 0, calaria_demais: 0 } }) });
+    await e.page.waitForSelector('text=Não consegui ler as escolhas agora.', { timeout: 20000 });
+    e.S.escolhasFalha = false;
+    await e.page.locator('[aria-labelledby="t-escolhas"] button:has-text("Tentar de novo")').click();
+    await e.page.waitForSelector('text=Nenhum aviso lido nos últimos 14 dias.', { timeout: 10000 });
+    ok((await e.page.locator('button:has-text("Ver o que ela faria")').count()) === 0, 'a IA escolhe: o erro com "Tentar de novo", e o vazio sem o botão da lista');
+    await e.ctx.close();
   }
   // ── Versão 4, M4b (mig 449): "O que o Mister sabe" — a lista, as duas situações, o medidor, a busca e a origem; anotar,
   //    a recusa do servidor no campo, mudar e esquecer; vazio e erro ──
@@ -2276,10 +2429,20 @@ export default async function roteiroMister({ nav, base, ok, foto, larguras }) {
     await f.ctx.close();
   }
   for (const w of larguras) {
-    const { ctx, page, erros } = await abrir(w, w < 700 ? 820 : 900, { caminho: '/mister?parte=jeito' });
+    const { ctx, page, erros } = await abrir(w, w < 700 ? 820 : 900, { caminho: '/mister?parte=jeito', conversa: { documentosLigado: true, documentosModo: 'sozinho', perfil: 'hoje', jeito: null, avisosEscritos: [], iaDecide: 'teste' } });
     await page.waitForSelector('#mister-jeito-titulo', { timeout: 20000 });
+    await page.locator('button:has-text("Ver o que ela faria")').waitFor({ timeout: 10000 });
     let m = await medir(page);
     ok(m.length === 0, `${w}px: "Jeito e memória" sem barra lateral e com toque grande (${m.join(' | ')})`);
+    // AG2, passo 3: "o que a IA faria" ABERTA nesta largura, com a fala comprida que pesou.
+    if (w === 320 || w === 375 || w === 1440) await page.locator('[aria-labelledby="t-escolhas"]').screenshot({ path: foto(`${w}-escolhas-cartao.png`) });
+    await page.locator('button:has-text("Ver o que ela faria")').click();
+    await page.locator('[role="dialog"] >> text=O caixa do balcão está aberto').waitFor({ timeout: 10000 });
+    m = await medir(page);
+    ok(m.length === 0, `${w}px: "O que a IA faria" aberta, sem barra lateral (${m.join(' | ')})`);
+    if (w === 320 || w === 375 || w === 1440) await page.screenshot({ path: foto(`${w}-escolhas.png`) });
+    await page.keyboard.press('Escape');
+    await page.locator('[role="dialog"]').waitFor({ state: 'detached' });
     // Com uma alteração (a barra de salvar aparece) e o jeito preenchido: continua sem barra lateral.
     await page.getByLabel('Perfil', { exact: true }).selectOption('objetivo');
     await page.getByLabel('Jeito da empresa', { exact: true }).fill('Fale como sócio, sem formalidade. No fim da noite, comece pelo que deu errado.');
@@ -2328,7 +2491,7 @@ export default async function roteiroMister({ nav, base, ok, foto, larguras }) {
   }
 
   for (const w of larguras) {
-    const { ctx, page, erros } = await abrir(w, w < 700 ? 820 : 900, { caminho: '/mister' });
+    const { ctx, page, erros } = await abrir(w, w < 700 ? 820 : 900, { caminho: '/mister?parte=resumo' });
     await page.waitForSelector('#mister-etapas', { timeout: 20000 });
     await page.locator('text=Últimos avisos >> visible=true').waitFor();
     // PC11c: o cartão "Marketing (Liame)" (recebendo, com os números) ENTRA na medida — espera ele chegar antes de medir (V45).

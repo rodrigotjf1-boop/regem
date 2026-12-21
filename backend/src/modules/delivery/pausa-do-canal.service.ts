@@ -13,6 +13,7 @@ import {
   ateDoCardapio,
   ateEstendido,
   ateEstendidoDa99,
+  horarioDaSemanaDaLoja,
   modalidadeDaLinha99,
   modalidadeDoTempo99,
   type ModalidadeDa99,
@@ -192,7 +193,8 @@ export class PausaDoCanalService {
     // `to_jsonb` nas colunas da F5: um servidor de loja ainda sem a 392 inteira não derruba o painel.
     const r: any = await this.db.execute(sql`
       select canal, unidade_id, ate, motivo, motivo_texto, pausado_em, pausado_por_nome,
-             to_jsonb(p) ->> 'externo_situacao' as externo_situacao, to_jsonb(p) ->> 'externo_erro' as externo_erro
+             to_jsonb(p) ->> 'externo_situacao' as externo_situacao, to_jsonb(p) ->> 'externo_erro' as externo_erro,
+             to_jsonb(p) ->> 'modalidade' as modalidade, (to_jsonb(p) ->> 'modalidade_ate')::timestamptz as modalidade_ate
         from pausa_canal p
        where tenant_id = ${tenantId}::uuid and ate > ${agora.toISOString()}::timestamptz
        order by ate desc`);
@@ -245,6 +247,9 @@ export class PausaDoCanalService {
       temposDoCardapio: [...TEMPOS_DO_CARDAPIO],
       // F5: a 99 só aceita estes tempos (ou "até o fim do dia").
       temposDa99: [...TEMPOS_DA_99],
+      // ERR-1849: até quando a 99 ficaria pausada "até o fim do dia" se a pessoa pausasse agora (a hora em que a loja da 99
+      // fecha) — a prévia do diálogo mostra esta, a mesma conta de `pausar`. Nula: a 99 não está ligada, ou já é o fim do dia.
+      fimDoDia99: await this.fimDoDia99Agora(tenantId, externos, agora),
       /** Precisa escolher a loja no topo antes de pausar (empresa com mais de um cardápio de loja). */
       escolherLoja: loja.unidadeId === undefined,
       // F2 (mig 393): quando o painel avisa antes de reabrir e com que som; os botões de estender.
@@ -275,6 +280,22 @@ export class PausaDoCanalService {
     return (r.rows ?? r)[0] ?? null;
   }
 
+  /**
+   * O horário de ENTREGA da semana da loja (`cardapio_config.horarios`: a da loja, senão a da empresa — a mesma herança do
+   * aviso), para o "até o fim do dia" da 99 (`fimDoDiaDa99`, ERR-1849). Vazio = sem horário cadastrado (vale 23:59).
+   * `to_jsonb` para um servidor de loja antigo não cair.
+   */
+  horarioDaSemana(tenantId: string, unidadeId: string | null | undefined): Promise<any[]> {
+    return horarioDaSemanaDaLoja(this.db, tenantId, unidadeId);
+  }
+
+  /** O fim da 99 "até o fim do dia" se pausada agora (ISO) — `estado` → a prévia do diálogo. Nulo sem a 99 ou no fim do dia. */
+  private async fimDoDia99Agora(tenantId: string, externos: CanaisExternos, agora: Date): Promise<string | null> {
+    if (!externos.food99.disponivel) return null;
+    const t = ateDa99({ fimDoDia: true }, agora, await this.horarioDaSemana(tenantId, externos.food99.unidadeId));
+    return t.ok ? t.ate.toISOString() : null;
+  }
+
   /** O aviso antes de reabrir da loja (o padrão: 5 min, bipe). */
   async avisoDaLoja(tenantId: string, unidadeId: string | null | undefined): Promise<AvisoDaPausa> {
     return avisoDaLinha(await this.linhaDoAviso(tenantId, unidadeId));
@@ -297,8 +318,9 @@ export class PausaDoCanalService {
           canal: c.canal,
           nome: c.nome,
           ate: c.pausa!.ate,
-          // A 99 "até o fim do dia" (e o cardápio pausado até 23:59): a faixa diz isso em vez de contar as horas.
-          fimDoDia: c.pausa!.volta.hora === '23:59' && !c.pausa!.volta.amanha,
+          // A 99 "até o fim do dia" (pela escolha gravada — o fim agora é a hora em que a loja fecha, ERR-1849) e o cardápio
+          // pausado até 23:59: a faixa diz isso em vez de contar as horas.
+          fimDoDia: c.canal === 'food99' ? c.pausa!.fimDoDia === true : c.pausa!.volta.hora === '23:59' && !c.pausa!.volta.amanha,
           motivo: c.pausa!.rotulo ?? null,
         })),
       avisoMinutos: e.aviso.minutos,
@@ -336,11 +358,11 @@ export class PausaDoCanalService {
       if (!t.ok) throw new BadRequestException(t.erro);
       ate = t.ate;
     }
-    let ate99: Date | null = null;
-    if (escolhidos.includes('food99')) {
+    // A 99: os minutos se conferem já; o "até o fim do dia" é a hora em que a loja DA 99 fecha (ERR-1849) — depende da loja
+    // ligada à 99, lida abaixo com os canais.
+    if (escolhidos.includes('food99') && dto?.tempo99?.fimDoDia !== true) {
       const t = ateDa99(dto?.tempo99, agora);
       if (!t.ok) throw new BadRequestException(t.erro);
-      ate99 = t.ate;
     }
     const externos = escolhidos.some(ehExterno) ? await this.canaisExternosDaLoja(user.tenantId, unidadeAtual) : undefined;
     // A 99 guarda a MODALIDADE escolhida com o fim (mig 540; INT-R1-22): é ela que diz à rotina "10 min" × "até o fim do
@@ -368,6 +390,13 @@ export class PausaDoCanalService {
         throw new ServiceUnavailableException(e.motivo ?? (canal === 'ifood' ? NAO_LI_O_IFOOD : NAO_LI_A_99));
       if (!e.disponivel)
         throw new BadRequestException(e.motivo ?? (canal === 'ifood' ? 'O iFood desta loja não está ligado para pausar pelo Regem.' : 'A 99 desta loja não está ligada para pausar pelo Regem.'));
+      let ate99: Date | null = null;
+      if (canal === 'food99') {
+        const semana = dto?.tempo99?.fimDoDia === true ? await this.horarioDaSemana(user.tenantId, e.unidadeId) : null;
+        const t = ateDa99(dto?.tempo99, agora, semana);
+        if (!t.ok) throw new BadRequestException(t.erro);
+        ate99 = t.ate;
+      }
       alvos.push(
         canal === 'food99'
           ? {

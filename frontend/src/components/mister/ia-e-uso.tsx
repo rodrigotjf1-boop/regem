@@ -60,6 +60,8 @@ const RECURSO: Record<string, string> = {
   mister_imagem_conferida: 'Mister · conferência das imagens',
   // O "feito" e o "não deu" das ações escritos pela IA (versão 10, C9; `RECURSO_DA_RESPOSTA_ESCRITA`).
   mister_resposta_escrita: 'Mister · respostas escritas',
+  // A IA que escolhe o que vira mensagem, em teste (AG2, passo 3, mig 595; `RECURSO_DA_DECISAO` do servidor).
+  mister_decisao: 'Mister · escolha do que vira mensagem (em teste)',
   // A pré-entrevista no WhatsApp (frente 1 da contratação, mig 580; os dois nascem desligados em Pessoas › Contratação ›
   // Ajustes): o resumo da ficha (menos de R$ 0,01 por ficha) e o atendente que entende a resposta livre (R$ 0,07 a R$ 0,12
   // por pré-entrevista). O nome do recurso vem de `vagas/pre-entrevista/resumo.service.ts` e `portao.ts`.

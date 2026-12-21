@@ -143,6 +143,27 @@ export class EsocialService {
           code: 'ESOCIAL_JA_ENVIADO',
           message: 'O registro já foi enviado ao eSocial: a matrícula e a data de início só mudam por uma correção, com a contabilidade.',
         });
+      // O contrato CLT montado (versão 3) escreve as datas da experiência a partir da data de início: mudar a data deixaria o
+      // contrato dizendo outra coisa. Antes de assinar, cancela-se o envelope; assinado, só por termo aditivo.
+      if (mudar.dataInicio) {
+        const [env] = linhas(
+          await tx.execute(sql`
+            select situacao, conteudo -> 'experiencia' ->> 'inicio' as inicio from contrato_envelope
+             where admissao_id = ${d.admissaoId}::uuid and tenant_id = ${user.tenantId}::uuid and tipo = 'admissao'
+               and situacao not in ('cancelado', 'vencido')
+             limit 1`),
+        );
+        if (env?.inicio && env.inicio !== mudar.dataInicio) {
+          const dia = `${String(env.inicio).slice(8, 10)}/${String(env.inicio).slice(5, 7)}/${String(env.inicio).slice(0, 4)}`;
+          throw new ConflictException({
+            code: 'ESOCIAL_CONTRATO_COM_OUTRA_DATA',
+            message:
+              env.situacao === 'assinado' || env.situacao === 'anexado'
+                ? `O contrato assinado conta a experiência de ${dia}: a data de início só muda por termo aditivo, com a contabilidade.`
+                : `O contrato montado conta a experiência de ${dia}. Em "Contrato assinado", toque "Abrir o contrato" e "Cancelar o envelope"; mude a data depois, e o contrato novo sai com ela.`,
+          });
+        }
+      }
       if (mudar.matricula) {
         const repetida = linhas(
           await tx.execute(sql`

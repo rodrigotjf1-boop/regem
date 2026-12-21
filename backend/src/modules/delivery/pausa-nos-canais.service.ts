@@ -14,9 +14,12 @@ import {
   VINCULO_DA_99_MUDOU_NA_PAUSA,
   VINCULO_DA_99_MUDOU_NA_REABERTURA,
   descricaoNoIfood,
+  ehPausaDoFimDoDiaDa99,
   ehPausaDoRegemNoIfood,
+  fechaDaAberturaDeAgora,
   fimDaPausaNa99,
   fimDaSerie,
+  horarioDaSemanaDaLoja,
   lojaDa99NaMarca,
   lojaDaIntencao,
   lojaDaMarcaDa99,
@@ -225,6 +228,15 @@ export class PausaNosCanaisService {
   private async reconciliar(l: Linha, relogio: () => Date): Promise<void> {
     const agora = relogio(); // a hora DESTA linha, não a do início do lote (INT-R1-62)
     const vigente = !!l.ate && new Date(l.ate).getTime() > agora.getTime();
+    // ERR-1849: a 99 "até o fim do dia" que acabou com a loja AINDA aberta (a pausa feita por um servidor de loja sem esta
+    // versão termina às 23:59) não reabre no meio do horário: o fim vai para a hora em que a loja fecha.
+    if (l.canal === 'food99' && !vigente && l.externo_situacao === 'aplicada' && l.ate && ehPausaDoFimDoDiaDa99(l)) {
+      const adiada = await this.adiarAteALojaFechar(l, agora).catch((e: any) => {
+        this.log.warn(`pausa ${l.id} (food99): não deu para conferir o horário da loja — ${e?.message ?? e}`);
+        return false;
+      });
+      if (adiada) return;
+    }
     let f: Feito;
     try {
       f = l.canal === 'food99' ? await this.na99(l, vigente, agora, relogio) : await this.noIfood(l, vigente, agora);
@@ -282,6 +294,9 @@ export class PausaNosCanaisService {
       if (r.mudou) return { situacao: null, erro: null };
       if (r.ok) return { situacao: 'aplicada', externoId: marcaDa99(pauseTime, r.loja99), erro: null };
       const x = recusaDa99(r.errno, r.errmsg);
+      // ERR-1849: fora do horário da 99 (58001) a pausa não ficou lá — volta a marca de antes — e a rotina tenta de novo a
+      // cada minuto: entra quando a 99 abrir (a do dia especial sai 1 hora antes da abertura).
+      if (r.errno === ERRNO_FORA_DO_HORARIO_DA_99) return { situacao: null, externoId: l.externo_id ?? null, erro: x.erro };
       // INT-R1-72: sem resposta que conclua (a rede, o sistema ou o limite da 99), a marca da tentativa FICA — a pausa pode
       // ter ficado lá. A recusa de vez diz que não ficou: volta a marca de antes (a tentativa anterior, ou nada).
       if (x.repetir) return { situacao: null, erro: x.erro };
@@ -451,6 +466,42 @@ export class PausaNosCanaisService {
            and externo_situacao is not distinct from ${l.externo_situacao}
           then ${f.situacao} else null end
        where id = ${l.id}::uuid and tenant_id = ${l.tenant_id}::uuid`);
+  }
+
+  /**
+   * ERR-1849: a pausa da 99 "até o fim do dia" acabou e a loja ainda está aberta pelo horário da semana — o fim passa para a
+   * hora em que ela fecha (a modalidade junto, amarrada ao fim novo — mig 540), na mesma gravação condicional de `gravar`
+   * (a pausa mudou no meio: nada muda e a volta seguinte decide). A pausa continua `aplicada` na 99: nada vai à 99 agora.
+   * true = adiou; false = a loja não está aberta agora (ou fecha em menos de 1 min) — segue a reabertura de sempre.
+   */
+  private async adiarAteALojaFechar(l: Linha, agora: Date): Promise<boolean> {
+    const fecha = fechaDaAberturaDeAgora(agora, await horarioDaSemanaDaLoja(this.db, l.tenant_id, l.unidade_id));
+    if (!fecha || fecha.getTime() - agora.getTime() < 60_000) return false;
+    const r: any = await this.db.execute(sql`
+      update pausa_canal set ate = ${fecha.toISOString()}::timestamptz, modalidade = 'fim_do_dia',
+                             modalidade_ate = ${fecha.toISOString()}::timestamptz
+       where id = ${l.id}::uuid and tenant_id = ${l.tenant_id}::uuid
+         and date_trunc('milliseconds', ate) is not distinct from ${isoOuNulo(l.ate)}::timestamptz
+         and date_trunc('milliseconds', pausado_em) is not distinct from ${isoOuNulo(l.pausado_em)}::timestamptz
+         and externo_situacao is not distinct from ${l.externo_situacao}
+      returning id`);
+    // A pausa mudou no meio (estendeu, reabriu, pausou de novo): nada sai agora — a volta seguinte decide pela linha nova.
+    if (!((r.rows ?? r) as any[]).length) return true;
+    this.log.log(`pausa ${l.id} (food99): a loja ainda está aberta — a 99 fica pausada até ${fecha.toISOString()}`);
+    await this.auditoria
+      ?.registrar({
+        tenantId: l.tenant_id,
+        unidadeId: l.unidade_id,
+        atorId: null,
+        atorPerfil: 'sistema',
+        tipo: 'delivery',
+        acao: 'adiou_a_reabertura_no_canal',
+        entidadeTipo: 'pausa_canal',
+        entidadeId: l.id,
+        detalhe: { canal: 'food99', de: isoOuNulo(l.ate), para: fecha.toISOString(), motivo: 'loja_aberta' },
+      })
+      .catch((e: any) => this.log.warn(`auditoria da pausa ${l.id}: ${e?.message ?? e}`));
+    return true;
   }
 
   /**

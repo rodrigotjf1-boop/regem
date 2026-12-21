@@ -40,6 +40,15 @@ export function RegistroNaTela(p: Props) {
           <p className="m-0">
             O envio pelo Regem está desligado: a contabilidade envia a admissão de {nome}. Quando ela mandar o recibo, lance o número aqui.
           </p>
+          {/* A data de início também monta o contrato CLT (a experiência conta dela, versão 3 dos textos): o mesmo diálogo dos
+              outros estados, enquanto nada foi aceito (depois, o servidor recusa com ESOCIAL_JA_ENVIADO). */}
+          {!aceitos.length && (
+            <div className="flex flex-wrap gap-2">
+              <Button type="button" variant="outline" size="sm" className="h-auto min-h-11 whitespace-normal py-2" disabled={p.ocupado} onClick={p.aoInformarDados}>
+                {d.dataInicio ? 'Mudar a matrícula ou a data de início' : 'Informar a data de início'}
+              </Button>
+            </div>
+          )}
           <ReciboAMao nome={nome} aceitos={aceitos} ocupado={p.ocupado} aoLancar={p.aoLancarRecibo} aoBaixar={p.aoBaixar} />
         </div>
       );
@@ -53,12 +62,21 @@ export function RegistroNaTela(p: Props) {
               Com a matrícula, o registro preliminar já pode ir, e a admissão vai depois. Se ele sozinho libera a 1ª convocação fica a confirmar com a contabilidade.
             </p>
           )}
-          {estado.evento === 'S-2190' && (
+          {(estado.evento === 'S-2190' || (d.matricula && d.dataInicio)) && (
             <div className="flex flex-wrap gap-2">
               {/* Rótulo comprido: quebra a linha no estreito (em 320 px ele passava 12 px da janela, roteiro contratacao-admissoes). */}
-              <Button type="button" size="sm" className="h-auto min-h-11 whitespace-normal py-2" disabled={p.ocupado} onClick={() => p.aoConferir('S-2190')}>
-                Conferir e enviar o registro preliminar
-              </Button>
+              {estado.evento === 'S-2190' && (
+                <Button type="button" size="sm" className="h-auto min-h-11 whitespace-normal py-2" disabled={p.ocupado} onClick={() => p.aoConferir('S-2190')}>
+                  Conferir e enviar o registro preliminar
+                </Button>
+              )}
+              {/* Com as duas já informadas, a lista não tem o botão: mudar a data de início (o contrato CLT conta a experiência
+                  dela) fica aqui, como no "Pronto". */}
+              {d.matricula && d.dataInicio && (
+                <Button type="button" variant="ghost" size="sm" className="h-auto min-h-11 whitespace-normal py-2" disabled={p.ocupado} onClick={p.aoInformarDados}>
+                  Mudar a matrícula ou a data de início
+                </Button>
+              )}
             </div>
           )}
         </div>

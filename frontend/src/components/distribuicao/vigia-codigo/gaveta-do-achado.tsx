@@ -6,6 +6,7 @@ import { Gaveta } from '@/components/ui/sobreposto';
 import {
   type AchadoAberto,
   type EventoDoAchado,
+  type FilaDoHub,
   type SituacaoDoAchado,
   Bloco,
   CAMPO,
@@ -27,7 +28,7 @@ import {
 // Um achado do vigia (VG-7): onde, o que acontece, a prova, a correção sugerida, as voltas que o viram, o histórico e a
 // decisão — "Virou tarefa" (link opcional), "Corrigido" (link opcional), "Não se aplica" (motivo obrigatório) e
 // "Desfazer a decisão". A decisão leva a situação que a gaveta mostrou: se mudou no meio, o servidor recusa (409) e a
-// gaveta relê.
+// gaveta relê. Com a lista na fila do hub (mig 597), a gaveta só mostra: no lugar dos botões, o código de lá e o atalho.
 
 type Decisao = 'tarefa' | 'corrigido' | 'nao_se_aplica';
 const ATENCAO: SituacaoDoAchado[] = ['novo', 'voltou'];
@@ -43,7 +44,7 @@ function textoDoEvento(e: EventoDoAchado, voltas: AchadoAberto['voltas']): strin
   return `${para} por ${e.quem ?? 'alguém'}${e.motivo ? `: ${e.motivo}` : ''}`;
 }
 
-export function GavetaDoAchado({ id, tituloDaLista, aoFechar, aoMudar }: { id: string; tituloDaLista: string; aoFechar: () => void; aoMudar: () => void }) {
+export function GavetaDoAchado({ id, tituloDaLista, fila, aoFechar, aoMudar }: { id: string; tituloDaLista: string; fila: FilaDoHub | null; aoFechar: () => void; aoMudar: () => void }) {
   const idLink = useId();
   const idMotivo = useId();
   const idDicaMotivo = useId();
@@ -111,6 +112,16 @@ export function GavetaDoAchado({ id, tituloDaLista, aoFechar, aoMudar }: { id: s
   const linkOk = !link.trim() || /^https:\/\/\S+$/.test(link.trim());
   const primeiraNaNuvem = a?.voltas.find((v) => v.linkDaSessao)?.linkDaSessao ?? null;
 
+  const atalho = a && fila && (
+    <>
+      <span className="text-xs text-slate-300">A decisão é na fila do hub{a.hubCodigo ? `: achado ${a.hubCodigo}` : ''}.</span>
+      {fila.endereco && (
+        <a href={fila.endereco} target="_blank" rel="noopener noreferrer" className={NEUTRO}>
+          Abrir a fila de achados ↗
+        </a>
+      )}
+    </>
+  );
   const rodape = a && !escolha && (
     <>
       {!atencao && (
@@ -127,7 +138,7 @@ export function GavetaDoAchado({ id, tituloDaLista, aoFechar, aoMudar }: { id: s
   );
 
   return (
-    <Gaveta titulo={a?.titulo ?? tituloDaLista} aoFechar={aoFechar} rodape={rodape || undefined}>
+    <Gaveta titulo={a?.titulo ?? tituloDaLista} aoFechar={aoFechar} rodape={(fila ? atalho : rodape) || undefined}>
       <div className="space-y-4 text-sm">
         {!a && !erroLeitura && <p className="text-slate-400">Abrindo o achado…</p>}
         {erroLeitura && (
@@ -209,7 +220,7 @@ export function GavetaDoAchado({ id, tituloDaLista, aoFechar, aoMudar }: { id: s
                 <p className="text-slate-400">Sem histórico.</p>
               )}
             </Bloco>
-            {escolha && (
+            {escolha && !fila && (
               <div className="space-y-3 rounded-xl border border-slate-700 p-3">
                 <p className="font-semibold text-slate-100">{ROTULO_DA_SITUACAO[escolha]}</p>
                 {escolha !== 'nao_se_aplica' ? (

@@ -2,12 +2,13 @@ import { createHash } from 'node:crypto';
 import { cpfValido } from '../../common/validadores-br';
 import type { VinculoDaAdmissao } from '../admissao/comum/itens-da-admissao';
 import type { BaseColetiva, TurnoDaVaga } from './textos/clt-v1';
-import { contratoClt12x36V2, contratoClt5x2V2 } from './textos/clt-v2';
-import { cpfComMascara, DocumentoMontado, EnderecoDaPessoa, enderecoEmTexto, PartesDoContrato, Sexo } from './textos/comum';
-import { contratoIntermitenteV2 } from './textos/intermitente-v2';
-import { regulamentoInternoV2 } from './textos/regras-v2';
-import { termoDeImagemV2 } from './textos/termo-imagem-v2';
-import { declaracaoVtV2 } from './textos/vt-v2';
+import { comecaComExperiencia, Experiencia, prazosDaExperiencia } from './experiencia';
+import { contratoClt12x36V3, contratoClt5x2V3 } from './textos/clt-v3';
+import { cpfComMascara, dataBr, DocumentoMontado, EnderecoDaPessoa, enderecoEmTexto, PartesDoContrato, Sexo } from './textos/comum';
+import { contratoIntermitenteV3 } from './textos/intermitente-v3';
+import { regulamentoInternoV3 } from './textos/regras-v3';
+import { termoDeImagemV3 } from './textos/termo-imagem-v3';
+import { declaracaoVtV3 } from './textos/vt-v3';
 
 // MONTAR O ENVELOPE (frente 2 da contratação, mig 584) — PURO: recebe os dados já lidos do banco (a admissão, os dados
 // pessoais, a loja, o ajuste) e devolve o que falta para montar ou o conteúdo montado. O conteúdo é o que se imprime e o que
@@ -16,7 +17,11 @@ import { declaracaoVtV2 } from './textos/vt-v2';
 //
 // O envelope de admissão: o contrato (intermitente, CLT 12x36 ou 5x2), a declaração do vale-transporte e, com o texto nos
 // Ajustes, o regulamento interno da loja. O termo de imagem e voz: envelope à parte, só se a pessoa pediu no link (CI-19).
-// Desde 20/12/2026 sai a versão 2 dos textos: cada documento termina com o aviso de aceite.
+// Desde 20/12/2026 sai a versão 2 dos textos: cada documento termina com o aviso de aceite. E, no mesmo dia, a versão 3 (pedido
+// do dono: "o padrão sempre começa com contrato de experiência" e "cláusula sem brecha"): o CLT começa com a experiência de 45 +
+// 45 dias, com as datas escritas a partir do 1º dia de trabalho (`experiencia.ts`), que por isso tem de estar informado e não
+// pode ter passado; quem tem menos de 18 anos assina no papel, com o responsável legal (a terceira linha de assinatura), e não
+// assina o termo de imagem e voz pelo Regem (a autorização é do responsável, e o Regem ainda não a colhe).
 
 export type TipoQueMonta = 'admissao' | 'termo_imagem';
 
@@ -25,6 +30,14 @@ export interface DadosParaMontar {
   vinculo: VinculoDaAdmissao;
   /** Quando foi montado (ISO) — vai no conteúdo. */
   agora: string;
+  /** O dia de hoje no fuso da operação (`hojeISO()`, AAAA-MM-DD): a data de início do CLT não pode ter passado. */
+  hoje: string;
+  /** O 1º dia de trabalho (`admissao.data_inicio`, AAAA-MM-DD), ou nulo se ninguém informou. */
+  dataInicio: string | null;
+  /** Menos de 18 anos (`admissao.menor_18`, pela data de nascimento do link). */
+  menor18: boolean;
+  /** Já foi admitida nesta empresa (`SQL_JA_ADMITIDA_ANTES`): o CLT começa sem experiência. */
+  jaAdmitidaAntes: boolean;
   /** A pessoa mandou os dados pelo link (`admissao.dados_recebidos_em`). */
   dadosRecebidos: boolean;
   empregadora: { razaoSocial: string; cnpj: string | null; loja: string; endereco: string | null };
@@ -60,7 +73,13 @@ export interface ConteudoDoEnvelope {
   montadoEm: string;
   empregadora: PartesDoContrato['empregadora'];
   pessoa: { nome: string; cpf: string; endereco: string };
-  assinaturas: { pessoa: string; loja: string };
+  /** `responsavel`: a terceira linha, de quem tem menos de 18 anos (versão 3 em diante). */
+  assinaturas: { pessoa: string; loja: string; responsavel?: string };
+  /**
+   * As datas da experiência do contrato (versão 3 em diante, só no envelope de admissão; nulo = sem experiência). O eSocial lê
+   * daqui (`experienciaQueVale`): o envelope sem a chave (versões 1 e 2) é contrato sem prazo.
+   */
+  experiencia?: Experiencia | null;
   documentos: DocumentoMontado[];
 }
 
@@ -82,7 +101,23 @@ export function oQueFaltaParaMontar(d: DadosParaMontar): string[] {
   if (!d.pessoa.cpf || !cpfValido(d.pessoa.cpf)) falta.push('O CPF da pessoa');
   if (d.tipo === 'termo_imagem') {
     if (!d.termoPedido) falta.push('O pedido do termo de imagem e voz, que a pessoa marca no link');
+    if (d.menor18) {
+      falta.push(
+        'Quem tem menos de 18 anos não assina o termo de imagem e voz pelo Regem: a autorização é do responsável legal (Código Civil, art. 1.634, VII), e o Regem ainda não colhe essa assinatura',
+      );
+    }
     return falta;
+  }
+  // O CLT começa com a experiência, que conta do 1º dia de trabalho: sem ele, ou com ele já passado, não há o que escrever (a
+  // experiência é assinada até o 1º dia — feita depois, a Justiça a lê como contrato sem prazo). O caminho do botão: V65.
+  if (comecaComExperiencia(d.vinculo, d.jaAdmitidaAntes)) {
+    if (!d.dataInicio) {
+      falta.push('O 1º dia de trabalho, de onde conta a experiência: em "Registro no eSocial, com o recibo", toque "Informar a data de início"');
+    } else if (d.dataInicio < d.hoje) {
+      falta.push(
+        `O 1º dia de trabalho (${dataBr(d.dataInicio)}) já passou, e a experiência se assina até ele: se a pessoa ainda não começou, em "Registro no eSocial, com o recibo", toque "Mudar a matrícula ou a data de início"; se já começou, fale com a contabilidade antes de montar`,
+      );
+    }
   }
   if (!enderecoEmTexto(d.pessoa.endereco)) falta.push('O endereço da pessoa');
   if (!d.empregadora.cnpj || !CNPJ_FORMA.test(d.empregadora.cnpj)) falta.push('O CNPJ da empresa');
@@ -107,7 +142,7 @@ export function montarConteudo(d: DadosParaMontar): { conteudo: ConteudoDoEnvelo
   const assinaturaLoja = d.assinante ? `${d.assinante.nome}, pela ${d.empregadora.razaoSocial}` : `Pela ${d.empregadora.razaoSocial}`;
 
   if (d.tipo === 'termo_imagem') {
-    const doc = termoDeImagemV2({ nome, primeiroNome: primeiro, cpf, sexo: d.pessoa.sexo, razaoSocial: d.empregadora.razaoSocial, cnpj });
+    const doc = termoDeImagemV3({ nome, primeiroNome: primeiro, cpf, sexo: d.pessoa.sexo, razaoSocial: d.empregadora.razaoSocial, cnpj });
     return {
       conteudo: {
         formato: 1,
@@ -132,15 +167,17 @@ export function montarConteudo(d: DadosParaMontar): { conteudo: ConteudoDoEnvelo
   const regras = d.regras?.texto?.trim() ? d.regras : null;
   const vtQuer = d.vt.quer === true;
   const intermitente = d.vinculo === 'intermitente';
-  const comuns = { partes, funcao: d.funcao, regulamentoVersao: regras?.versao ?? null, vtQuer, periculosidadePct: d.periculosidadePct };
+  const menor18 = d.menor18 === true;
+  const experiencia = comecaComExperiencia(d.vinculo, d.jaAdmitidaAntes) ? prazosDaExperiencia(d.dataInicio!) : null;
+  const comuns = { partes, funcao: d.funcao, regulamentoVersao: regras?.versao ?? null, vtQuer, periculosidadePct: d.periculosidadePct, menor18 };
   const contrato = intermitente
-    ? contratoIntermitenteV2({ ...comuns, horaDiaCentavos: d.horaDiaCentavos!, horaNoiteCentavos: d.horaNoiteCentavos! })
+    ? contratoIntermitenteV3({ ...comuns, horaDiaCentavos: d.horaDiaCentavos!, horaNoiteCentavos: d.horaNoiteCentavos! })
     : d.vinculo === 'clt_12x36'
-      ? contratoClt12x36V2({ ...comuns, salarioMesCentavos: d.salarioMesCentavos!, turno: d.turno, base: d.base12x36! })
-      : contratoClt5x2V2({ ...comuns, salarioMesCentavos: d.salarioMesCentavos!, turno: d.turno });
+      ? contratoClt12x36V3({ ...comuns, experiencia, salarioMesCentavos: d.salarioMesCentavos!, turno: d.turno, base: d.base12x36! })
+      : contratoClt5x2V3({ ...comuns, experiencia, salarioMesCentavos: d.salarioMesCentavos!, turno: d.turno });
   const documentos: DocumentoMontado[] = [
     contrato,
-    declaracaoVtV2({
+    declaracaoVtV3({
       nome,
       primeiroNome: primeiro,
       cpf,
@@ -149,10 +186,13 @@ export function montarConteudo(d: DadosParaMontar): { conteudo: ConteudoDoEnvelo
       meios: d.vt.meios,
       sexo: d.pessoa.sexo,
       intermitente,
+      menor18,
     }),
   ];
   if (regras) {
-    documentos.push(regulamentoInternoV2({ nome, cpf, loja: d.empregadora.loja, texto: regras.texto, versao: regras.versao, intermitente }));
+    documentos.push(
+      regulamentoInternoV3({ nome, cpf, loja: d.empregadora.loja, texto: regras.texto, versao: regras.versao, intermitente, menor18 }),
+    );
   }
   return {
     conteudo: {
@@ -162,7 +202,10 @@ export function montarConteudo(d: DadosParaMontar): { conteudo: ConteudoDoEnvelo
       montadoEm: d.agora,
       empregadora,
       pessoa: { nome, cpf, endereco: enderecoPessoa },
-      assinaturas: { pessoa: nome, loja: assinaturaLoja },
+      assinaturas: menor18
+        ? { pessoa: nome, loja: assinaturaLoja, responsavel: `Responsável legal de ${nome} (nome e CPF)` }
+        : { pessoa: nome, loja: assinaturaLoja },
+      experiencia,
       documentos,
     },
     versaoTexto: documentos.map((x) => x.versao).join('+'),

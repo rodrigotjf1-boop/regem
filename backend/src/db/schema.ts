@@ -2195,6 +2195,9 @@ export const kdsCorConfig = pgTable('kds_cor_config', {
   alteradoSom: text('alterado_som'),
   // A Rota da cozinha (mig 410), só na linha da EMPRESA: {"<loja>": [{nome, kds:[ids]}]}; sem a chave = pela ordem do "vai para".
   rota: jsonb('rota'),
+  // Os códigos do teclado do KDS (mig 599), só na linha da EMPRESA: {dividir, porItem, …}; ausente = o padrão
+  // (`common/codigos-do-kds.ts`), vazio = desligado.
+  codigos: jsonb('codigos'),
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
 });
@@ -2726,7 +2729,7 @@ export const pedidoExterno = pgTable('pedido_externo', {
   valorBruto: numeric('valor_bruto'), // itens a preço cheio, antes de desconto
   descontoLoja: numeric('desconto_loja').notNull().default('0'), // sai do bolso da loja
   descontoMarketplace: numeric('desconto_marketplace').notNull().default('0'), // volta no repasse
-  // [{origem,rotulo,valor,alvo,quemBanca,campanha?}] — detalhe p/ relatório por programa
+  // [{origem,rotulo,valor,alvo,quemBanca,campanha?,patrocinador?,alvoId?,naNota?}] — detalhe p/ relatório por programa
   descontos: jsonb('descontos'),
   // [{codigo,rotulo,valor,prepago,troco,bandeira}] — abre pagamento dividido e troco por método
   pagamentos: jsonb('pagamentos'),

@@ -7,6 +7,7 @@
 // Cada aviso vai para quem resolve: o que a equipe resolve aparece na tela da loja e no KDS; o que pede o gestor vai pelo
 // WhatsApp do Mister; o técnico vai ao suporte da DMS. Tudo também fica na trilha do aviso.
 
+import { ehAvisoObrigatorio } from './mister-travas';
 import { FUSO_OPERACAO, dataNoFuso, horaNoFuso, somarDias } from '../../common/data';
 import { POLLER_ERRO_APOS_MS } from '../../common/falhas-do-poller';
 import { recebedorDoPix } from '../../common/documento-por-foto';
@@ -110,6 +111,9 @@ export type TipoDeAviso =
   // dos empregados nos dias 10, 15 e 18 — os dois nascem DESLIGADOS, em "Pessoas e ponto".
   | 'det_semanal'
   | 'consignado_do_mes'
+  // AG5 (as fontes do dia): a rotina da loja que saiu do normal — a venda bem abaixo e o caixa que se repete.
+  | 'venda_abaixo'
+  | 'caixa_repete'
   // Parte 2 do ponto oficial (protótipo `regem-ponto-secullum.html`, "No Mister", conversas 4 e 5): a senha da Secullum
   // recusada — o ponto parou de chegar. Uma vez por episódio (da 1ª recusa até religar).
   | 'ponto_oficial_parou';
@@ -415,6 +419,26 @@ export const TIPOS_DE_AVISO: TipoDoAviso[] = [
     padrao: regra(['presidente']),
     jaFunciona: true,
   },
+  // AG5 do plano do ecossistema de agentes: as duas fontes do dia que a loja já grava (`mister-rotina-da-loja.ts`). Nascem
+  // DESLIGADAS e vão só ao WhatsApp do presidente e do gerente da loja (`DESTINOS_DA_ROTINA`).
+  {
+    tipo: 'venda_abaixo',
+    grupo: 'Na loja',
+    titulo: 'Venda bem abaixo do normal',
+    descricao:
+      'A cada meia hora, das 8:00 à meia-noite, compara quantas vendas a loja fez hoje com o mesmo dia da semana, até a mesma hora, nas últimas 6 semanas. Avisa uma vez no dia, quando está na metade ou menos. Não compara em feriado nacional, em dia especial da loja nem com o servidor da loja sem sinal. Diz quantas vendas, nunca o valor em reais. Fora das 24 horas, vai pelo modelo de utilidade da Meta, pago como os outros avisos do Mister.',
+    padrao: regra(['presidente'], { ligado: false }),
+    jaFunciona: true,
+  },
+  {
+    tipo: 'caixa_repete',
+    grupo: 'Documentos e dinheiro',
+    titulo: 'Fechamento de caixa que se repete',
+    descricao:
+      'Avisa quando um caixa fecha sem o valor contado em 3 dos últimos 5 fechamentos, ou com diferença acima do limite da loja em 4 dos últimos 10. Uma vez a cada 30 dias por caixa, das 10:00 às 20:00. Não diz valor em reais nem quem fechou. Sem custo de IA. Fora das 24 horas, vai pelo modelo de utilidade da Meta, pago como os outros avisos do Mister.',
+    padrao: regra(['presidente'], { ligado: false }),
+    jaFunciona: true,
+  },
 ];
 
 /**
@@ -458,6 +482,15 @@ export const PREFIXO_DA_PERGUNTA = 'perg:';
 export const botoesDaSenhaDaSecullum = (): { id: string; titulo: string }[] => [{ id: `${PREFIXO_DA_PERGUNTA}religar-secullum`, titulo: 'Como religar?' }];
 
 /**
+ * A loja sem o servidor com pedido esperando (sem energia, sem internet): o pedido do iFood, da 99 e do cardápio continua entrando
+ * e ninguém o vê. A pausa dos canais sai pela nuvem, então dá para pedir dali mesmo. O botão só PERGUNTA: quem prepara a pausa é a
+ * IA, com o "Vou fazer" e a confirmação de sempre — nada pausa pelo toque neste botão. Vai só a quem pode pausar (o Delivery do
+ * perfil) e nunca na tela da loja, que não tem como responder. Pela conexão por QR não vai, pelo mesmo motivo do "Como religar?".
+ */
+export const OFERTA_DA_PAUSA = 'Se a loja está sem energia ou sem internet, posso pausar os pedidos do iFood, da 99 e do cardápio digital.';
+export const botoesDoServidorSemSinal = (): { id: string; titulo: string }[] => [{ id: `${PREFIXO_DA_PERGUNTA}pausar-os-canais`, titulo: 'Pausar os canais' }];
+
+/**
  * Frente 1 da contratação: os avisos com o nome de um candidato vão só ao WhatsApp de quem pode ver os candidatos (o presidente,
  * e o gerente com "Candidatos" nas permissões) — nunca à tela da loja, ao KDS, ao Atendimento ou ao suporte da DMS. A frente 3
  * junta o "Turno sem gente": leva o nome de quem disse que pode (o gerente com "Admissões").
@@ -480,6 +513,11 @@ export const TIPOS_DO_MARKETING: TipoDeAviso[] = [
 ];
 export const DESTINOS_DO_MARKETING: Destino[] = ['presidente', 'gerente', 'dms'];
 export const ehAvisoDoMarketing = (t: unknown): boolean => TIPOS_DO_MARKETING.includes(t as TipoDeAviso);
+
+/** AG5: de quanto a loja vende e de como ela fecha o caixa — só o WhatsApp do presidente e do gerente da loja. */
+export const TIPOS_DA_ROTINA: TipoDeAviso[] = ['venda_abaixo', 'caixa_repete'];
+export const DESTINOS_DA_ROTINA: Destino[] = ['presidente', 'gerente'];
+export const ehAvisoDaRotina = (t: unknown): boolean => TIPOS_DA_ROTINA.includes(t as TipoDeAviso);
 
 /** Os avisos de dinheiro do WhatsApp oficial: sem KDS nem caso no Atendimento, e sem "se ninguém resolver". */
 export const TIPOS_DO_GASTO: TipoDeAviso[] = ['gasto_whatsapp', 'franquia_atendimento'];
@@ -515,11 +553,30 @@ export function emReais(n: number, moeda?: string | null): string {
   return !moeda || moeda === 'BRL' ? `R$ ${v}` : `${moeda} ${v}`;
 }
 
+/** Para onde este aviso pode ir. A tela mostra só estes; o servidor recusa os outros. */
+export function destinosAceitos(tipo: TipoDeAviso): Destino[] {
+  if (TIPOS_DO_GASTO.includes(tipo)) return [...DESTINOS_DO_GASTO];
+  if (ehAvisoDoMarketing(tipo)) return [...DESTINOS_DO_MARKETING];
+  if (ehAvisoDeCandidato(tipo)) return [...DESTINOS_DE_CANDIDATO];
+  if (ehAvisoDaRotina(tipo)) return [...DESTINOS_DA_ROTINA];
+  return [...DESTINOS];
+}
+
 export const ehTipoDeAviso = (t: unknown): t is TipoDeAviso => TIPOS_DE_AVISO.some((x) => x.tipo === t);
 export const tipoDoAviso = (t: TipoDeAviso): TipoDoAviso => TIPOS_DE_AVISO.find((x) => x.tipo === t)!;
 
-/** A regra que vale: a salva pela empresa, ou o padrão. Destino desconhecido (de uma versão futura) fica de fora. */
+/**
+ * A regra que vale: a salva pela empresa, ou o padrão. Destino desconhecido (de uma versão futura) fica de fora. O aviso
+ * OBRIGATÓRIO (`mister-travas.ts`) vale sempre ligado e com os destinos do padrão, também se a empresa o salvou desligado antes.
+ */
 export function regraQueVale(tipo: TipoDeAviso, salva: Partial<RegraDoAviso> | null | undefined): RegraDoAviso {
+  const r = regraSalvaOuPadrao(tipo, salva);
+  if (!ehAvisoObrigatorio(tipo)) return r;
+  const doPadrao = tipoDoAviso(tipo).padrao.destinos;
+  return { ...r, ligado: true, destinos: [...doPadrao, ...r.destinos.filter((d) => !doPadrao.includes(d))] };
+}
+
+function regraSalvaOuPadrao(tipo: TipoDeAviso, salva: Partial<RegraDoAviso> | null | undefined): RegraDoAviso {
   const p = tipoDoAviso(tipo).padrao;
   // O gasto do WhatsApp: os valores salvos que ainda valem (um valor estragado no banco não derruba a regra).
   const valores = (): { valores?: number[] } => {
@@ -533,7 +590,8 @@ export function regraQueVale(tipo: TipoDeAviso, salva: Partial<RegraDoAviso> | n
     ligado: typeof salva.ligado === 'boolean' ? salva.ligado : p.ligado,
     // PC11c: o aviso do marketing nunca vai à tela da loja, ao KDS ou ao Atendimento, nem com uma regra salva de outro jeito.
     // Frente 1 da contratação: o aviso com o nome de um candidato só vai ao WhatsApp do presidente e do gerente.
-    destinos: so(salva.destinos, ehAvisoDoMarketing(tipo) ? DESTINOS_DO_MARKETING : ehAvisoDeCandidato(tipo) ? DESTINOS_DE_CANDIDATO : DESTINOS),
+    // AG5: a venda do dia e o fechamento do caixa, também.
+    destinos: so(salva.destinos, destinosAceitos(tipo)),
     escalaMin: salva.escalaMin ?? null,
     escalaPara: so(salva.escalaPara, DESTINOS_DA_ESCALA),
     parametro:
@@ -571,6 +629,11 @@ export function conferirRegras(dto: unknown): { tipo: TipoDeAviso; regra: RegraD
     if (typeof r.ligado !== 'boolean') return { erro: `Diga se o aviso "${tipoDoAviso(tipo).titulo}" fica ligado ou desligado.` };
     const destinos: string[] | null = Array.isArray(r.destinos) ? [...new Set<string>(r.destinos.map(String))] : null;
     if (!destinos || destinos.some((d) => !(DESTINOS as readonly string[]).includes(d))) return { erro: 'Destino desconhecido.' };
+    if (ehAvisoObrigatorio(tipo)) {
+      if (!r.ligado) return { erro: `"${tipoDoAviso(tipo).titulo}" é um aviso obrigatório e não desliga.` };
+      const falta = tipoDoAviso(tipo).padrao.destinos.find((d) => !destinos.includes(d));
+      if (falta) return { erro: `"${tipoDoAviso(tipo).titulo}" é um aviso obrigatório: ${NOME_DO_DESTINO[falta]} não sai da lista. Dá para acrescentar outros.` };
+    }
     if (r.ligado && !destinos.length) return { erro: `Escolha pelo menos um destino para "${tipoDoAviso(tipo).titulo}", ou desligue o aviso.` };
     const escalaMin = r.escalaMin === null || r.escalaMin === undefined || r.escalaMin === '' ? null : Number(r.escalaMin);
     if (escalaMin !== null && !(TEMPOS_DA_ESCALA as readonly number[]).includes(escalaMin)) return { erro: 'Tempo de "se ninguém resolver" inválido.' };
@@ -617,6 +680,9 @@ export function conferirRegras(dto: unknown): { tipo: TipoDeAviso; regra: RegraD
           tipo === 'turno_sem_gente' ? 'de quem disse que pode' : 'do candidato'
         }.`,
       };
+    // AG5: de quanto a loja vende e como fecha o caixa não vão para a tela do salão.
+    if (ehAvisoDaRotina(tipo) && destinos.some((d) => !(DESTINOS_DA_ROTINA as string[]).includes(d)))
+      return { erro: `"${tipoDoAviso(tipo).titulo}" vai só pelo WhatsApp do presidente ou do gerente da loja.` };
     saida.push({
       tipo,
       regra: { ligado: r.ligado, destinos: destinos as Destino[], escalaMin, escalaPara: escalaMin === null ? [] : (escalaPara as Destino[]), parametro, ...(valores ? { valores } : {}) },
@@ -775,10 +841,12 @@ export function situacaoDaEnxurrada(e: { tenantId: string; segurados: number; pe
 // Versão 6, M6c (mig 473): `acesso_encerrado` — o "Perdi o celular" (as sessões do Regem de uma pessoa encerradas em todos
 // os aparelhos, pela própria pessoa, por um presidente ou pelo suporte da DMS) e o WhatsApp desligado pelo suporte da DMS
 // (o "Os presidentes da empresa são avisados na tela" do console, `mockups/regem-mister-v6.html`). Também um EVENTO de 24 h.
-export type TipoDeSeguranca = 'telefone_ligado' | 'acesso_encerrado';
+// D-AG-63 (mig 598): `pin_de_aprovacao` — alguém criou ou trocou o PIN que autoriza pelo Mister. Também um EVENTO de 24 h.
+export type TipoDeSeguranca = 'telefone_ligado' | 'acesso_encerrado' | 'pin_de_aprovacao';
 export const AVISOS_DE_SEGURANCA: Record<TipoDeSeguranca, RegraDoAviso> = {
   telefone_ligado: regra(['presidente']),
   acesso_encerrado: regra(['presidente']),
+  pin_de_aprovacao: regra(['presidente']),
 };
 export const TIPOS_DE_SEGURANCA = Object.keys(AVISOS_DE_SEGURANCA) as TipoDeSeguranca[];
 export const ehAvisoDeSeguranca = (t: unknown): t is TipoDeSeguranca => typeof t === 'string' && t in AVISOS_DE_SEGURANCA;
@@ -821,6 +889,34 @@ export function botoesDoTelefoneLigado(dados: unknown): { id: string; titulo: st
   const d = (dados ?? {}) as { colaboradorId?: unknown; ligadoEm?: unknown };
   if (typeof d.colaboradorId !== 'string' || typeof d.ligadoEm !== 'string') return [];
   return [{ id: `${PREFIXO_NAO_RECONHECO}${d.colaboradorId}:${d.ligadoEm}`, titulo: 'Não reconheço' }];
+}
+
+export const PIN_DE_APROVACAO_ABERTO_H = 24;
+
+/** O aviso do PIN de aprovação criado ou trocado (um por gravação). Nunca leva o PIN nem a frase secreta. */
+export function situacaoDoPinDeAprovacao(v: {
+  tenantId: string;
+  colaboradorId: string;
+  nome: string;
+  nivel: string;
+  loja: string | null;
+  trocou: boolean;
+  /** O instante da gravação, em ISO UTC com milissegundos — é a chave do aviso. */
+  em: string;
+  /** "14:22", no relógio da loja. */
+  hora: string;
+}): Situacao {
+  const nome = String(v.nome ?? '').trim().split(/\s+/)[0] || 'alguém';
+  const quem = `${nome} (${v.nivel === 'presidente' ? 'presidente' : 'gerente'}${v.loja ? ` · ${v.loja}` : ''})`;
+  return {
+    tenantId: v.tenantId,
+    unidadeId: null,
+    tipo: 'pin_de_aprovacao',
+    chave: `pin:${v.colaboradorId}:${v.em}`,
+    titulo: `PIN de aprovação de ${nome} ${v.trocou ? 'trocado' : 'criado'}`,
+    detalhe: `Às ${v.hora}, ${quem} ${v.trocou ? 'trocou' : 'criou'} o PIN que autoriza pelo Mister, com a senha de acesso. Se não foi essa pessoa, troque a senha dela e faça o PIN de novo em Mister › Pessoas.`,
+    dados: { colaboradorId: v.colaboradorId, em: v.em },
+  };
 }
 
 export const ACESSO_ENCERRADO_ABERTO_H = 24;
@@ -1774,6 +1870,8 @@ const EMOJI_DO_AVISO: Record<string, string> = {
   // C6 do AG0: os dois lembretes do trabalho.
   det_semanal: '📬',
   consignado_do_mes: '📅',
+  // AG5: a venda bem abaixo do normal.
+  venda_abaixo: '📉',
 };
 
 /** A mensagem do lembrete (o aviso continua aberto e chegou a outro marco, como o certificado a 7 dias). */

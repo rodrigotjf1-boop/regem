@@ -240,9 +240,11 @@ const num = (v: any) => {
  *
  *  • taxa de entrega → só quando a LOJA é dona do valor. Com a logística do marketplace, a
  *    entrega é serviço DELE cobrado do cliente: não é operação da loja e não entra na nota dela.
- *  • desconto → só o bancado pela LOJA. O bancado pelo marketplace não é desconto fiscal (a loja
- *    recebe o valor cheio no repasse, então a base é cheia). Desconto de FRETE também fica fora:
- *    a taxa já chega líquida dele, e abater de novo criaria nota menor do que o cliente pagou.
+ *  • desconto → o bancado pela LOJA e, do marketplace, só o que vem marcado `naNota`: o subsídio do
+ *    iFood no carrinho e no item, que passa a ser desconto da nota em 01/01/2027 (`subsidio-ifood.ts`).
+ *    O resto do marketplace não é desconto fiscal (a loja recebe o valor cheio no repasse, então a
+ *    base é cheia). Desconto de FRETE também fica fora: a taxa já chega líquida dele, e abater de
+ *    novo criaria nota menor do que o cliente pagou.
  *
  * Recebe o pedido como JSON (`to_jsonb`) de propósito: numa loja com o edge desatualizado as
  * colunas novas simplesmente não vêm, e ler o que existe é melhor do que a consulta inteira
@@ -258,7 +260,7 @@ export function valoresFiscaisDoPedido(p: any | null): { taxaEntrega: number; de
         ? p.descontos
             .filter(
               (d: any) =>
-                String(d?.quemBanca ?? 'indefinido') !== 'marketplace' &&
+                (String(d?.quemBanca ?? 'indefinido') !== 'marketplace' || d?.naNota === true) &&
                 String(d?.alvo ?? '') !== 'DELIVERY_FEE',
             )
             .reduce((s: number, d: any) => s + num(d?.valor), 0)

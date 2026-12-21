@@ -46,7 +46,7 @@ describe('Mister — o teto contra enxurrada', () => {
 
 describe('Mister — os avisos obrigatórios', () => {
   it('a lista é curta e fixa, e cada item é um tipo de aviso que existe', () => {
-    expect([...AVISOS_OBRIGATORIOS].sort()).toEqual(['acesso_encerrado', 'certificado', 'chave_ia', 'servidor_sem_sinal', 'telefone_ligado']);
+    expect([...AVISOS_OBRIGATORIOS].sort()).toEqual(['acesso_encerrado', 'certificado', 'chave_ia', 'pin_de_aprovacao', 'servidor_sem_sinal', 'telefone_ligado']);
     const existem = [...TIPOS_DE_AVISO.map((t) => t.tipo as string), ...Object.keys(AVISOS_DE_SEGURANCA)];
     for (const t of AVISOS_OBRIGATORIOS) expect(existem).toContain(t);
     expect(ehAvisoObrigatorio('impressora')).toBe(false);

@@ -98,7 +98,9 @@ export class MisterPinFaladoService implements OnModuleInit {
               ? TEXTOS_DO_PIN_FALADO.bloqueado
               : r.r === 'travado_no_dia'
                 ? TEXTOS_DO_PIN_FALADO.travadoNoDia
-                : TEXTOS_DO_PIN_FALADO.semPedido,
+                : r.r === 'outro_tamanho'
+                  ? TEXTOS_DO_PIN_FALADO.naoEntendi
+                  : TEXTOS_DO_PIN_FALADO.semPedido,
       );
     } catch (e: any) {
       this.logger.error(`o PIN falado não foi conferido — ${String(e?.message ?? e).slice(0, 200)}`);

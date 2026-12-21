@@ -318,6 +318,49 @@ descrever('a pausa no iFood e na 99 (Postgres + canais de mentira)', () => {
     expect((await canalNoEstado(t, 'food99')).reabertura).toBeUndefined();
   });
 
+  it('ERR-1849: a 99 "até o fim do dia" vai até a loja fechar (00:30) — e a pausa antiga de 23:59 não reabre com a loja aberta', async () => {
+    // O caso de 19/12/2026: a loja entrega das 19:00 às 00:30; pausou a 99 até o fim do dia às 19:33 por falta de luz e o
+    // Regem reabriu às 23:59 — no meio do horário — e entrou o pedido das 00:03. Horas em São Paulo (UTC−3).
+    const sp = (iso: string) => new Date(`${iso}-03:00`);
+    const piloto = [0, 1, 2, 3, 4, 5, 6].map((d) => ({ dia: d, abre: '19:00', fecha: '00:30', ativo: true }));
+    const { t, gestor } = await loja({ com99: true });
+    await q(`update cardapio_config set horarios = $2::jsonb where tenant_id = $1`, [t, JSON.stringify(piloto)]);
+    corpos99 = [];
+    const clique = sp('2026-12-19T19:33:00');
+    const est = await pausas.pausar(gestor, null, { canais: ['food99'], motivo: 'pedidos', tempo99: { fimDoDia: true } }, clique);
+    const p = est.canais.find((c) => c.canal === 'food99')!.pausa!;
+    expect(p.ate).toBe(sp('2026-12-20T00:30:00').toISOString());
+    expect(p.fimDoDia).toBe(true);
+    // a prévia do diálogo recebe a mesma conta
+    expect((await pausas.estado(t, null, sp('2026-12-19T20:00:00'))).fimDoDia99).toBe(sp('2026-12-20T00:30:00').toISOString());
+    await nosCanais.processar({ tenantIds: [t], agora: clique });
+    expect(corpos99).toEqual([{ auth_token: 'tk99-da-loja', store_status: 3, pause_reason_code: 1005, pause_time: 4 }]);
+    // às 23:59 nada sai: a pausa ainda vale
+    await nosCanais.processar({ tenantIds: [t], agora: sp('2026-12-19T23:59:30') });
+    expect(corpos99).toHaveLength(1);
+
+    // A pausa feita por um servidor de loja SEM esta versão termina às 23:59 (a regra antiga): a nuvem não reabre com a loja
+    // aberta — o fim passa para as 00:30, nada vai à 99, e a auditoria diz.
+    await q(`update pausa_canal set ate = $2, modalidade_ate = $2 where tenant_id = $1 and canal = 'food99'`, [t, sp('2026-12-19T23:59:00')]);
+    await nosCanais.processar({ tenantIds: [t], agora: sp('2026-12-19T23:59:30') });
+    expect(corpos99).toHaveLength(1);
+    const adiada = await linha(t, 'food99');
+    expect(new Date(adiada.ate).toISOString()).toBe(sp('2026-12-20T00:30:00').toISOString());
+    expect(adiada.externo_situacao).toBe('aplicada');
+    expect(registros.filter((r) => r.tenantId === t && r.acao === 'adiou_a_reabertura_no_canal').map((r) => r.detalhe)).toEqual([
+      { canal: 'food99', de: sp('2026-12-19T23:59:00').toISOString(), para: sp('2026-12-20T00:30:00').toISOString(), motivo: 'loja_aberta' },
+    ]);
+    const noPainel = (await pausas.estado(t, null, sp('2026-12-20T00:10:00'))).canais.find((c) => c.canal === 'food99')!.pausa!;
+    expect(noPainel.fimDoDia).toBe(true); // a modalidade foi junto com o fim novo
+    // 00:10: ainda pausada; 00:30:30, a loja fechou: aí reabre (a 99 volta sozinha no próximo horário)
+    await nosCanais.processar({ tenantIds: [t], agora: sp('2026-12-20T00:10:00') });
+    expect(corpos99).toHaveLength(1);
+    await nosCanais.processar({ tenantIds: [t], agora: sp('2026-12-20T00:30:30') });
+    expect(corpos99).toHaveLength(2);
+    expect(corpos99[1]).toMatchObject({ store_status: 1 });
+    expect((await linha(t, 'food99')).externo_situacao).toBe('reaberta');
+  });
+
   it('ERR-1255: a pausa acaba FORA do horário da loja na 99 (58001 ao reabrir) — reaberta, sem "Continua pausado no canal"; ao pausar, a recusa em português', async () => {
     // O caso de 03/12/2026: a pausa de 30 min (00:25) acabou às 00:55, com a loja já fora do horário na 99; a 99 respondeu
     // 58001 ("Illegal business hours") ao store_status 1 e o painel ficou com a faixa vermelha até a manhã. Pela doc 1949 a
@@ -362,14 +405,20 @@ descrever('a pausa no iFood e na 99 (Postgres + canais de mentira)', () => {
     expect(await linha(t, 'food99')).toMatchObject({ externo_situacao: 'reaberta', externo_id: null, externo_erro: null });
     expect((await canalNoEstado(t, 'food99')).reabertura).toEqual({ situacao: 'reaberta', erro: null });
 
-    // (4) ao PAUSAR fora do horário a 99 também recusa: aí é erro na pausa, com a frase em português
+    // (4) ao PAUSAR fora do horário a 99 também recusa. ERR-1849: não é erro de vez — a pausa fica "pausando" com a frase
+    // e a rotina tenta de novo; quando a 99 abre, ela entra (a pausa do dia especial sai 1 hora antes da abertura).
     resposta99 = () => ({ errno: 58001, errmsg: 'Horário de funcionamento inválido' });
     await pausas.pausar(gestor, null, { canais: ['food99'], motivo: 'pedidos', tempo99: { minutos: 10 } });
     await rodar(t);
     expect((await canalNoEstado(t, 'food99')).pausa!.externo).toEqual({
-      situacao: 'erro',
-      erro: 'A 99 não aceitou: a loja está fora do horário de funcionamento na 99 agora (código 58001).',
+      situacao: 'pausando',
+      erro: 'A 99 está fora do horário de funcionamento agora (código 58001): o Regem pausa a 99 assim que ela abrir.',
     });
+    expect(await linha(t, 'food99')).toMatchObject({ externo_situacao: null, externo_id: null }); // nada ficou na 99
+    // a 99 abriu: a volta seguinte (passada a espera de 1 min) pausa
+    resposta99 = () => ({ errno: 0, errmsg: 'ok', data: {} });
+    await rodarDepois(t, 2);
+    expect((await canalNoEstado(t, 'food99')).pausa!.externo).toEqual({ situacao: 'aplicada', erro: null });
   });
 
   it('a 99: estender usa o tempo dela mais perto do fim pedido e leva de novo; até o fim do dia não estende', async () => {

@@ -35,4 +35,6 @@ export const ACOES_KDS = [
   // tela da cozinha liberada pela senha de um gerente ou do presidente para mudar até fechar.
   'configurou_abertura_kds',
   'liberou_tela_kds',
+  // Os códigos do teclado do KDS (mig 599).
+  'configurou_codigos_kds',
 ] as const;

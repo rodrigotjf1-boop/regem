@@ -15,16 +15,58 @@
   mesmo PR do APK. A ponte do chat segue a mesma ideia pela linha do Electron (`linhaEmUso`), que o teste confere contra o
   `ponte-chat/package.json`.
 
-## Acumulado (NÃO empacotado) — próxima release (1.30.22)
+## Acumulado (NÃO empacotado) — próxima release (1.30.23)
 
-> O `.exe` 1.30.21 saiu em 17/12 da `origin/main` `0581562d` (seção abaixo, depois do #1766) e **nenhum `.zip` foi publicado
-> desde a 1.30.14**: tudo o que está aqui falta no `.zip`. No `.exe` 1.30.21 já está tudo o que está listado aqui até o #1766,
-> inclusive — a loja que só atualiza pelo ícone não tem nada disto. O que entrou DEPOIS do `.exe` 1.30.21 vem marcado
-> "**depois do `.exe` 1.30.21**" e NÃO está nele; o marcado "depois do `.exe` 1.30.20" (ou 1.30.19) está no 1.30.21.
+> O `.exe` 1.30.22 saiu em 20/12 da `origin/main` `2dfa01b19` (seção abaixo, depois do #1824) e **nenhum `.zip` foi
+> publicado desde a 1.30.14**: tudo o que está aqui falta no `.zip`. No `.exe` 1.30.22 já está TUDO o que está listado aqui,
+> inclusive o marcado "depois do `.exe` 1.30.21" — a loja que só atualiza pelo ícone não tem nada disto. O que entrar depois do
+> #1824 vai marcado "**depois do `.exe` 1.30.22**".
 
-- **A biblioteca do banco (drizzle-orm) na versão 0.45 (20/12; sem migration) — depois do `.exe` 1.30.21; vale na nuvem com o
+- **A biblioteca do banco (drizzle-orm) na versão 0.45 (20/12; sem migration) — depois do `.exe` 1.30.22; vale na nuvem com o
   deploy do merge e, na loja, com o próximo `.zip`.** Nada muda para quem usa. O erro e as datas do banco chegam aos serviços como
   antes, por um arquivo só (`backend/src/db/contrato-do-banco.ts`). Sem `.exe`: o sincronismo não usa essa biblioteca.
+- **A pausa da 99 "até o fim do dia" vai até a loja fechar, não até 23:59 (20/12; ERR-1849; sem migration) — depois do `.exe`
+  1.30.22; a garantia da nuvem vale com o deploy do merge.** Em 19/12 o Regem reabriu a 99 às 23:59 com a loja aberta até 00:30. O
+  "⏸ Pausar", o Mister e a pausa do dia especial passam a usar a hora em que a loja fecha pelo horário da semana; a nuvem adia a
+  reabertura da pausa "até o fim do dia" enquanto a loja está aberta (cobre a pausa feita pelo servidor da loja antigo); a recusa
+  "fora do horário" da 99 ao pausar tenta de novo a cada minuto. **Pede o `.zip`** (a pausa feita no servidor da loja usa o código
+  dele). Sem `.exe`.
+- **Mister: o PIN só para aprovar, com a frase secreta (20/12; mig 598, só nuvem) — depois do `.exe` 1.30.22; vale na nuvem com o
+  deploy do merge.** Presidente e gerente criam em Mister › Pessoas, com a senha de acesso, um PIN de 6 a 8 números que só serve para
+  autorizar pelo Mister. Antes de pedir o PIN, a página mostra a frase secreta da pessoa. Na tela do Regem só ele autoriza; no link do
+  WhatsApp, quem ainda não criou segue com o PIN do dia a dia. A migration é só da nuvem e a tabela nova entra na lista só-nuvem do
+  `sync-daemon.mjs`: **pede o `.zip` e o próximo `.exe`**.
+- **O vigia de código entrega na fila de achados do hub da DMS (20/12; mig 597, só nuvem) — depois do `.exe` 1.30.22; vale na
+  nuvem com o deploy do merge, e começa a valer quando o hub tiver a fila dele.** É do console da distribuição: a loja não vê
+  nada disto, e o código vai no próximo `.zip` por ser do servidor. Sem `.exe`.
+- **Os outros vigias do Regem na fila de achados do hub (20/12; a mesma mig 597, só nuvem) — depois do `.exe` 1.30.22; vale na
+  nuvem com o deploy do merge, e começa a valer quando o hub tiver a fila dele.** Dependências, incidentes do servidor da loja, o
+  auditor dos agentes de IA e as provas do Mister e do atendente entregam de hora em hora o que está aberto. É da distribuição: a
+  loja não vê nada disto, e o código vai no próximo `.zip` por ser do servidor. Sem `.exe`.
+- **Mister › Para você: o que espera por cada pessoa, e quando ele pode falar com ela (20/12; mig 595, só nuvem) — depois do `.exe`
+  1.30.22; vale na nuvem com o deploy do merge.** O Mister abre na parte nova, com o número também no Painel; o horário de ficar quieto,
+  "Agora não" e "Não me mande isso" são de cada pessoa. **E a conversa com o Mister também na tela**, a mesma do WhatsApp, respondida
+  ali mesmo. **E "por que você me mandou isso?" e "não me mande isso" pela conversa.** **E a IA que escolhe o que vira mensagem, em teste** (nasce desligada; só anota o que faria). A migration é só da nuvem (o servidor da loja pula) e as tabelas novas
+  entram na lista só-nuvem do `sync-daemon.mjs`: **pede o `.zip` e o próximo `.exe`**. O Mister é da nuvem: na loja, a tela vai
+  pelo `.zip`.
+- **KDS: a tela dividida em pares e ímpares, os códigos do teclado (5555) e o cabeçalho do delivery sem "Senha" (20/12; mig 599,
+  nos dois lados) — depois do `.exe` 1.30.21; vale na nuvem com o deploy do merge; PEDE O `.zip` em toda loja com servidor.** As
+  telas do KDS da loja abrem pelo servidor dela, e é ele que imprime a via: até a atualização, nada muda ali. A migration
+  (`kds_cor_config.codigos`) roda na atualização; a tabela já sincroniza nos dois sentidos, então o código trocado no app chega à
+  loja. Junto: o Enter da senha com um botão em foco (ERR-1845) e a primeira configuração de "Como o KDS abre" com uma opção só
+  (ERR-1846). Sem `.exe` (não toca `edge/` nem o sincronismo).
+- **Mister: a loja sem o servidor oferece a pausa dos canais (20/12; sem migration) — depois do `.exe` 1.30.21; vale na nuvem com
+  o deploy do merge.** O aviso "servidor sem sinal", que só sai com pedido esperando, ganha no WhatsApp o botão "Pausar os canais".
+  O toque pede ao Mister; ele mostra o que vai fazer e só pausa depois da confirmação. Vai a quem tem o Delivery no perfil. O Mister
+  é da nuvem: na loja nada muda, e o código vai no próximo `.zip` por ser do servidor. Sem `.exe`.
+- **Mister: a venda bem abaixo de um dia igual e o fechamento de caixa que se repete (AG5, 20/12; sem migration) — depois do
+  `.exe` 1.30.21; vale na nuvem com o deploy do merge.** Dois avisos novos em Mister › Avisos e relatórios, que nascem desligados
+  e vão só ao WhatsApp do presidente e do gerente. A rotina roda na nuvem; na loja muda só a tela dos avisos, que vai no próximo
+  `.zip`. Sem `.exe`.
+- **⚠️ Com data: o desconto que o iFood banca vira desconto na NFC-e em 01/01/2027 (20/12; sem migration) — depois do `.exe`
+  1.30.21.** Regra do próprio iFood para os pedidos feitos a partir desse dia. Vale na nuvem com o deploy do merge; **a loja que emite
+  NFC-e pelo servidor dela precisa do `.zip` antes de 01/01** — sem ele, a nota do pedido com subsídio sai pelo valor cheio. Antes da
+  data nada muda; faturamento e repasse nunca mudam. Sem `.exe`.
 - **As respostas de conferência do WhatsApp, do Instagram e do Messenger saem como texto puro, e a mensagem que chega pela conexão
   por QR vale até 4.096 letras (20/12; sem migration) — depois do `.exe` 1.30.21; vale na nuvem com o deploy do merge.** O limite é
   o mesmo da API oficial. A conferência da entrada do cliente no cardápio também ficou mais rígida. Tudo roda na nuvem; o código
@@ -137,6 +179,11 @@
 - **Contratação: os textos do contrato, versão 2 (20/12; sem migration) — NÃO pede `.zip`, `.exe` nem APK.** O contrato
   mais completo, o regulamento interno no mesmo envelope e o aviso de aceite em cada documento. O contrato se monta e se
   imprime só na nuvem; vale com o deploy do merge. Envelope já montado guarda o texto dele (em 20/12 não havia nenhum).
+- **Contratação: os textos do contrato, versão 3 (20/12; sem migration) — NÃO pede `.zip`, `.exe` nem APK.** O CLT começa com a
+  experiência de 45 + 45 dias (as datas no contrato e no S-2190/S-2200), o menor de 18 assina no papel com o responsável, e o vale,
+  o termo de imagem e voz e as cláusulas comuns sem brecha. Tudo do `ContratoModule` e do `EsocialModule`, que não sobem no
+  servidor da loja (`edge-manifest.ts`); as duas telas mudadas (o Registro no eSocial e a gaveta do contrato) só funcionam na
+  nuvem. Vale com o deploy do merge.
 - **Contratação, frente 5: o entregador intermitente e o MEI prestador (20/12; mig 596 nos dois lados e mig 594 só nuvem) —
   depois do `.exe` 1.30.21; vale na nuvem com o deploy do merge; PEDE `.zip` + `.exe` e o `.aab` novo do entregador.** A 596 põe
   o valor `mei` no vínculo (desce à loja); como o intermitente, o MEI só é gravado com todos os servidores de loja da empresa na
@@ -1287,6 +1334,30 @@
   `mexer_no_pedido` (o horário como o Regem ofereceu); a sobra do menu e as opções sem sentido saem; a recusa do link vale
   pela conversa; o atendente sabe se o aviso "chegando" vai sair (`avisoDeChegada`). Vai no `.zip` (o agendar do robô também
   roda no servidor da loja; lá as tabelas do entregador não existem e o aviso fica `semAviso`). **Não pede `.exe` nem APK.**
+
+## Última release: `1.30.22` — gerada em 20/12/2026 da `origin/main` `2dfa01b19` (depois do #1824), **SÓ `.exe` COMPILADO**
+
+(`RegemEdgeSetup.exe`, 224.657.945 bytes, SHA-256 `86CF12A6E45511A8731EC481CF777668CAB72AFE25F80C5FE71FF347F39BF220`), pelo `build-release.ps1` (preflight OK: o código
+igual ao do GitHub; Node 24.24.0; Postgres 17.12; a ponte com o Electron da linha 45) e Inno 7 (598 s), numa worktree off a
+`origin/main` com a `backend\edge\bundle` ligada à do `C:\Regen` por junção; entregue ao dono em
+`Documentos\Regem - release 1.30.22 (20-12)` (`RegemEdgeSetup-1.30.22.exe`) com o `LEIA-ME.txt`; **sem `.zip`** e nada publicado
+no console. Pedido do dono de 20/12 ("ao final vamos criar um .exe para atualizar o servidor"), depois do KDS dividido (#1824). O
+corte combinado com as outras sessões: a da contratação não tinha nada pendente; a dos agentes mesclou o #1822 antes e segurou os
+merges até o pacote sair — os #1811, #1812 e #1815 (migs 595, 597 e 598, só nuvem) esperam o clique do dono e vão no próximo.
+**O que leva:** tudo o que entrou na `main` desde a 1.30.21 até o #1824 — as entradas "depois do `.exe` 1.30.21" do Acumulado
+acima (elas ficam lá porque o `.zip` não saiu): a contratação (frentes 1, 2, 3 e 5, e os textos do contrato v2), o ponto oficial
+pela Secullum e o turno da noite no dia da entrada, o PIN único por pessoa (quem repete não marca o ponto até o gerente trocar), a
+senha provisória, o desconto do iFood na NFC-e a partir de 01/01/2027, as travas e os avisos do Mister, a auditoria com uma
+corrente por escritor, e o KDS dividido com os códigos do teclado e o delivery sem "Senha". **Migrations que rodam na loja:** 582,
+586, 589, 593, 596 e 599 (as outras, da 579 à 594, são só da nuvem). As tabelas só da nuvem das frentes da contratação, do ponto
+oficial e do Mister estão no `SO_NUVEM` do `sync-daemon.mjs` — por isso o `.exe`. **✅ INSTALADA na loja piloto em 20/12
+20:19–20:22**, com a loja aberta, por escolha do dono. O dono seguiu os passos pela Área de Trabalho Remota: ligada só para o PC i7, e
+desfeita no fim (a proteção de conta sem senha religada, a regra apagada, os serviços parados em Manual). O `.exe` foi copiado pelo
+`scp -J farol-loja`, com o SHA conferido no servidor, e o assistente foi aberto por tarefa agendada interativa, apagada em seguida.
+Resultado: `INSTALOU-OK`, as 6 migrations da loja OK, os 5 serviços no ar, `/ping` 1.30.22 e `edge_status` 1.30.22 `sync_ok`,
+1ª carga com 75.268 linhas. Node 24.24.0, ponte 0.8.0, as 3 tarefas prontas. A ponte do chat estava fechada desde as 20:13 (antes do
+instalador; provavelmente a janela foi fechada no acesso remoto) e foi reaberta às 20:57 na sessão da tela, com a 99 e o iFood
+com login feito. Antes disso, o servidor ficou fora do ar das 18:34 às 20:02: desligado, causa não apurada.
 
 ## Última release: `1.30.21` — gerada em 17/12/2026 da `origin/main` `0581562d` (depois do #1766), **SÓ `.exe` COMPILADO**
 

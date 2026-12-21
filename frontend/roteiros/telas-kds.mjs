@@ -4,6 +4,8 @@
 // filtro que esconde, o corpo que vai ao servidor — tudo na 1ª vez, só o que mudou depois), "Deixar o aparelho escolher"
 // com confirmação, a recusa do servidor na gaveta e, em cada largura, a lista, a gaveta e o diálogo abertos: sem barra
 // lateral, sem corte, nada esmagado e toque ≥ 44 px na gaveta (pedido do dono: "uma gaveta boa, sem comprimir").
+// E os "Códigos do teclado" nos Ajustes do KDS (dono, 20/12/2026; mig 599): quem vê, o 5555 de fábrica, o erro em cada campo,
+// só o que mudou vai ao servidor e a recusa aparece.
 import { focoChega, responder, tokenFalso, umaLinha } from './comum.mjs';
 
 const PRESIDENTE = tokenFalso({ cat: 'presidente', perfil: 'presidente', perm: { producao_kds: true } });
@@ -62,11 +64,13 @@ const medir = (page) =>
   });
 
 export default async function roteiroTelasKds({ nav, base, ok, foto, larguras }) {
-  const S = { telas: telasIniciais(), salvos: [], recusar: null };
+  const CODIGOS = { dividir: '5555', porItem: '', somar: '', resumo: '', som: '7777', escuro: '' };
+  const S = { telas: telasIniciais(), salvos: [], recusar: null, codigos: { ...CODIGOS }, codigosPut: [], codigosGet: 0, recusarCodigos: null };
   async function abrir(w, h, token = PRESIDENTE) {
     S.telas = telasIniciais();
     S.salvos = [];
     S.recusar = null;
+    Object.assign(S, { codigos: { ...CODIGOS }, codigosPut: [], codigosGet: 0, recusarCodigos: null });
     const ctx = await nav.newContext({ viewport: { width: w, height: h }, locale: 'pt-BR', hasTouch: w < 900 });
     await ctx.addInitScript((jwt) => localStorage.setItem('regen_token', jwt), token);
     const page = await ctx.newPage();
@@ -87,6 +91,17 @@ export default async function roteiroTelasKds({ nav, base, ok, foto, larguras })
         const nova = corpo.abertura === null ? null : { ...(t?.abertura ?? {}), ...corpo.abertura, em: '2026-12-02T22:00:00.000Z', por: 'Rodrigo' };
         S.telas = S.telas.map((x) => (x.id === m[1] ? { ...x, abertura: nova } : x));
         return responder(route, { id: m[1], abertura: nova, mudou: true });
+      }
+      if (p === '/producao/kds/codigos') {
+        if (req.method() !== 'PUT') {
+          S.codigosGet++;
+          return responder(route, { codigos: S.codigos });
+        }
+        const corpo = JSON.parse(req.postData() || '{}');
+        S.codigosPut.push(corpo);
+        if (S.recusarCodigos) return responder(route, { statusCode: 400, message: S.recusarCodigos }, 400);
+        S.codigos = { ...S.codigos, ...corpo.codigos };
+        return responder(route, { codigos: S.codigos, mudou: true });
       }
       if (p === '/unidades') return responder(route, [{ id: 'u1', nome: 'Centro' }, { id: 'u2', nome: 'Bairro Novo' }]);
       if (p === '/setores') return responder(route, [{ id: 's1', nome: 'Cozinha' }]);
@@ -113,12 +128,58 @@ export default async function roteiroTelasKds({ nav, base, ok, foto, larguras })
     const { ctx, page } = await abrir(1280, 900, GERENTE_SEM);
     await page.waitForTimeout(300);
     ok((await parteTelas(page).count()) === 0, 'gerente SEM a permissão "Como cada KDS abre": a parte "Telas de KDS" não aparece');
+    ok((await page.locator('text=Códigos do teclado').count()) === 0 && S.codigosGet === 0, 'gerente SEM a permissão: os códigos do teclado não aparecem nem são pedidos');
     await ctx.close();
   }
   {
     const { ctx, page } = await abrir(1280, 900, GERENTE_COM);
     await page.waitForSelector('main button:has-text("Telas de KDS")', { timeout: 8000 });
     ok((await parteTelas(page).count()) > 0, 'gerente COM a permissão: a parte aparece');
+    await page.waitForSelector('#kds-codigo_dividir');
+    ok(true, 'gerente COM a permissão: os códigos do teclado aparecem');
+    await ctx.close();
+  }
+
+  // ── os códigos do teclado (Ajustes do KDS) ──
+  {
+    const { ctx, page, erros } = await abrir(1280, 900);
+    const campo = (c) => page.locator(`#kds-codigo_${c}`);
+    const salvar = page.locator('button:has-text("Salvar alterações")');
+    await campo('dividir').waitFor();
+    ok((await campo('dividir').inputValue()) === '5555' && (await campo('som').inputValue()) === '7777' && (await campo('porItem').inputValue()) === '', 'os códigos de agora, com o 5555 de dividir a tela');
+    const grupo = umaLinha(await page.locator('main').innerText(), 6000);
+    ok(/Códigos do teclado/.test(grupo) && /aperte Enter para ligar a configuração; digite de novo para desligar/.test(grupo), 'o grupo explica como usar');
+    for (const r of ['Dividir a tela em pares e ímpares', 'Mostrar por item', 'Somar os itens iguais', 'Resumo de itens', 'Som dos avisos', 'Tema escuro'])
+      ok((await page.locator(`main label:text-is("${r}")`).count()) === 1, `o código de "${r}"`);
+    ok((await salvar.count()) === 0, 'sem alteração, sem a barra de salvar');
+    // o que não é número nem entra; curto e repetido dizem o motivo no campo e desligam o "Salvar"
+    await campo('dividir').fill('');
+    await campo('dividir').pressSequentially('1a2');
+    ok((await campo('dividir').inputValue()) === '12', 'letra não entra no campo');
+    ok(/Use de 4 a 6 números/.test(await page.locator('#kds-codigo_dividir-erro').innerText()) && (await salvar.isDisabled()), 'curto demais: o motivo no campo e "Salvar" desligado');
+    await campo('dividir').fill('4321');
+    ok((await page.locator('#kds-codigo_dividir-erro').count()) === 0 && (await salvar.isEnabled()), 'com 4 números, pode salvar');
+    await campo('escuro').fill('4321');
+    ok(/já está em "Dividir a tela em pares e ímpares"/.test(await page.locator('#kds-codigo_escuro-erro').innerText()) && (await salvar.isDisabled()), 'repetido: diz onde já está');
+    await campo('escuro').fill('');
+    await page.locator('#kds-codigo_dividir').scrollIntoViewIfNeeded();
+    await page.screenshot({ path: foto('1280-codigos.png') });
+    // a recusa do servidor aparece e a mudança continua pendente
+    S.recusarCodigos = 'O código 4321 está em dois lugares.';
+    await salvar.click();
+    await page.waitForSelector('text=O código 4321 está em dois lugares.');
+    ok((await campo('dividir').inputValue()) === '4321' && (await salvar.isEnabled()), 'recusado: o motivo aparece e o que foi digitado fica');
+    S.recusarCodigos = null;
+    S.codigos = { ...S.codigos, resumo: '8888' }; // outra pessoa mudou outro código enquanto isso
+    await salvar.click();
+    // Espera o que só existe depois da resposta: o botão some também no "Salvando…" (ERR-1843).
+    await page.waitForFunction(() => document.querySelector('#kds-codigo_resumo')?.value === '8888', null, { timeout: 8000 }).catch(() => {});
+    ok((await salvar.count()) === 0, 'salvo: a barra de salvar sai');
+    ok(JSON.stringify(S.codigosPut.at(-1)) === JSON.stringify({ codigos: { dividir: '4321' } }), `só o que mudou vai ao servidor (${JSON.stringify(S.codigosPut.at(-1))})`);
+    ok((await campo('dividir').inputValue()) === '4321' && (await campo('resumo').inputValue()) === '8888', 'a tela fica com o conjunto que o servidor devolveu');
+    const m = await medir(page);
+    ok(m.length === 0, `1280 códigos: ${m.slice(0, 3).join(' | ')}`);
+    ok(erros.length === 0, `sem erro na página (códigos): ${erros.join(' | ')}`);
     await ctx.close();
   }
 
@@ -144,10 +205,10 @@ export default async function roteiroTelasKds({ nav, base, ok, foto, larguras })
   let g = await gaveta(page).innerText();
   ok(/O que entra na tela/.test(g) && /Como mostra os pedidos/.test(g) && /Aparência e uso/.test(g), 'a gaveta em três blocos');
   ok(/Ainda não configurado/.test(g) && /Hoje cada aparelho que abre este KDS usa o que foi escolhido nele/.test(g), 'sem configuração: diz que o aparelho escolhe');
-  for (const r of ['Canal', 'Filtrar delivery', 'Filtrar balcão / salão', 'Etapa', 'Como mostra', 'Itens iguais', 'Resumo de itens', 'Tamanho da letra', 'Tema', 'Forma de uso', 'Som dos avisos'])
+  for (const r of ['Canal', 'Filtrar delivery', 'Filtrar balcão / salão', 'Etapa', 'Como mostra', 'Itens iguais', 'Resumo de itens', 'Dividir a tela', 'Tamanho da letra', 'Tema', 'Forma de uso', 'Som dos avisos'])
     ok((await gaveta(page).locator(`legend:text-is("${r}")`).count()) === 1, `preparo: a opção "${r}"`);
   ok((await gaveta(page).locator('input[type="radio"]:checked').count()) === 0, 'nenhuma opção marcada: o padrão da tela NÃO entra sozinho');
-  ok((g.match(/Sem escolha aqui: cada aparelho usa o que estiver nele\./g) ?? []).length === 11, 'cada opção sem marca diz que o aparelho escolhe');
+  ok((g.match(/Sem escolha aqui: cada aparelho usa o que estiver nele\./g) ?? []).length === 12, 'cada opção sem marca diz que o aparelho escolhe');
   ok(/Abre assim: como cada aparelho escolher/.test(g), `o resumo sem escolha (${umaLinha(g.match(/Abre assim:[^\n]*/)?.[0])})`);
   ok(!/Com estes filtros a tela não mostra/.test(g), 'sem canal escolhido, nenhum aviso de filtro');
   ok(await gaveta(page).locator('button:has-text("Salvar como este KDS abre")').isDisabled(), 'sem escolha, "Salvar" desligado');
@@ -196,7 +257,10 @@ export default async function roteiroTelasKds({ nav, base, ok, foto, larguras })
   await page.waitForSelector('text=Como o KDS Despacho do balcão com nome bem comprido abre');
   for (const r of ['Etapa', 'Como mostra', 'Itens iguais', 'Resumo de itens'])
     ok((await gaveta(page).locator(`legend:text-is("${r}")`).count()) === 0, `despacho: sem "${r}"`);
-  ok((await gaveta(page).locator('text=Como mostra os pedidos').count()) === 0, 'despacho: o bloco "Como mostra os pedidos" some');
+  ok(
+    (await gaveta(page).locator('section[aria-label="Como mostra os pedidos"] legend').allInnerTexts()).join('|') === 'Dividir a tela',
+    'despacho: o bloco "Como mostra os pedidos" só com "Dividir a tela"',
+  );
   // a recusa do servidor fica na gaveta
   await gaveta(page).locator('label:has-text("Escuro")').click();
   S.recusar = 'A opção "Como mostra" não vale para o KDS de despacho.';
@@ -231,6 +295,15 @@ export default async function roteiroTelasKds({ nav, base, ok, foto, larguras })
   // ── cada largura: a lista, a gaveta (preparo, com o aviso) e o diálogo ──
   for (const w of larguras) {
     ({ ctx, page, erros } = await abrir(w, w < 700 ? 820 : 900));
+    // os Ajustes com os códigos do teclado e um erro no campo, antes da parte das telas
+    await page.locator('#kds-codigo_dividir').fill('12');
+    const ajustes = await medir(page);
+    if ([375, 768].includes(w)) {
+      await page.locator('#kds-codigo_dividir').scrollIntoViewIfNeeded();
+      await page.screenshot({ path: foto(`${w}-codigos.png`) });
+    }
+    ok(ajustes.length === 0, `${w}: ajustes com os códigos sem barra lateral nem corte ${ajustes.slice(0, 4).join(' | ')}`);
+    await page.locator('#kds-codigo_dividir').fill('5555');
     await abrirParte(page);
     const a = await medir(page);
     await page.click('button[aria-label="Configurar: Fritadeira"]');

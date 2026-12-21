@@ -35,6 +35,15 @@ export const TEXTOS_DA_SENHA = {
       : `Senha errada. Foram ${SENHA_ERROS_MAX} tentativas: gerar o código fica travado por ${SENHA_TRAVA_MIN} minutos.`,
   travada: (min: number) => `Foram ${SENHA_ERROS_MAX} senhas erradas. Espere ${min} ${min === 1 ? 'minuto' : 'minutos'} para gerar o código de novo.`,
 } as const;
+/** D-AG-63: a mesma conferência, com a mesma conta de erros, ao criar ou trocar o PIN de aprovação. */
+export const TEXTOS_DA_SENHA_DO_PIN = {
+  falta: 'Digite a sua senha de acesso ao Regem.',
+  errada: (restam: number) =>
+    restam > 0
+      ? `Senha errada. ${restam === 1 ? 'Resta 1 tentativa' : `Restam ${restam} tentativas`} antes de travar por ${SENHA_TRAVA_MIN} minutos.`
+      : `Senha errada. Foram ${SENHA_ERROS_MAX} tentativas: isto fica travado por ${SENHA_TRAVA_MIN} minutos.`,
+  travada: (min: number) => `Foram ${SENHA_ERROS_MAX} senhas erradas. Espere ${min} ${min === 1 ? 'minuto' : 'minutos'} e tente de novo.`,
+} as const;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 /** Teto de linhas da parte "Pessoas" (gerentes e presidentes de uma empresa). */
 export const PESSOAS_NA_LISTA = 200;
@@ -166,8 +175,9 @@ export class MisterVinculoService {
    * instrução que confere o teto (V98): várias de uma vez não passam das 5 por janela de 15 minutos; a 6ª trava por 15 minutos
    * (só o código do Mister: a entrada no Regem segue). A certa zera a conta. Nunca 401 (a tela leria como sessão vencida).
    */
-  private async conferirSenha(user: AuthUser, senha: unknown): Promise<void> {
-    if (typeof senha !== 'string' || !senha) throw new BadRequestException(TEXTOS_DA_SENHA.falta);
+  async conferirSenha(user: AuthUser, senha: unknown, para: 'codigo' | 'pin_de_aprovacao' = 'codigo'): Promise<void> {
+    const textos = para === 'codigo' ? TEXTOS_DA_SENHA : TEXTOS_DA_SENHA_DO_PIN;
+    if (typeof senha !== 'string' || !senha) throw new BadRequestException(textos.falta);
     const [t] = linhas(
       await this.db.execute(sql`
         insert into mister_vinculo as v (tenant_id, colaborador_id, senha_erros, senha_erro_em)
@@ -188,12 +198,12 @@ export class MisterVinculoService {
     );
     const travadaAte = t?.travadaAte ? new Date(t.travadaAte) : null;
     if (travadaAte && travadaAte.getTime() > Date.now()) {
-      throw new HttpException(TEXTOS_DA_SENHA.travada(Math.max(1, Math.ceil((travadaAte.getTime() - Date.now()) / 60_000))), 423);
+      throw new HttpException(textos.travada(Math.max(1, Math.ceil((travadaAte.getTime() - Date.now()) / 60_000))), 423);
     }
     if (!(await conferirSenhaDoColaborador(this.db, user.tenantId, user.colaboradorId, senha))) {
       const erros = Number(t?.erros) || 1;
-      await this.auditar(user, 'mister_whatsapp_senha_errada', { erros });
-      throw new UnprocessableEntityException(TEXTOS_DA_SENHA.errada(SENHA_ERROS_MAX - erros));
+      await this.auditar(user, 'mister_whatsapp_senha_errada', { erros, ...(para === 'codigo' ? {} : { para }) });
+      throw new UnprocessableEntityException(textos.errada(SENHA_ERROS_MAX - erros));
     }
     await this.db.execute(sql`
       update mister_vinculo set senha_erros = 0, senha_erro_em = null, senha_travada_ate = null
