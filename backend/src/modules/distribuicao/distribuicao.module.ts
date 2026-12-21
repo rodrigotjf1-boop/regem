@@ -11,6 +11,7 @@ import { PrecosNa99Service } from './precos-na-99.service';
 import { ConferirAppsService } from './conferir-apps.service';
 import { MisterModule } from '../mister/mister.module';
 import { VigiaCodigoModule } from '../vigia-codigo/vigia-codigo.module';
+import { VencimentoRegrasModule } from '../vencimento-regras/vencimento-regras.module';
 
 // Console da distribuição — realm de auth próprio (JwtModule é global via AuthModule).
 // `IbptModule`: a tabela do IBPT (Lei 12.741) é enviada por aqui, na aba Atualizações.
@@ -20,8 +21,9 @@ import { VigiaCodigoModule } from '../vigia-codigo/vigia-codigo.module';
 // `ConferirAppsService`: o direito "Conferir com os apps" (aba Integrações; mig 405).
 // `MisterModule`: o número do Mister, a chave geral e as empresas com o módulo (aba Mister; mig 417).
 // `VigiaCodigoModule`: os achados, as voltas e a chave do vigia de código (aba Vigia de código; mig 572).
+// `VencimentoRegrasModule`: o prazo, a folga e a norma de cada papel por lugar (aba Regras por cidade; mig 605).
 @Module({
-  imports: [IbptModule, IntegracaoApiModule, OrzuniModule, MisterModule, DependenciasModule, AtendenteModule, VigiaCodigoModule],
+  imports: [IbptModule, IntegracaoApiModule, OrzuniModule, MisterModule, DependenciasModule, AtendenteModule, VigiaCodigoModule, VencimentoRegrasModule],
   controllers: [DistribuicaoController],
   providers: [DistribuicaoService, DistribuicaoGuard, DistribuicaoCadastroGuard, PerfilDistGuard, PrecosNa99Service, ConferirAppsService],
 })

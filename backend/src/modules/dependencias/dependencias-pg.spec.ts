@@ -80,6 +80,26 @@ descrever('a vigilância das dependências (Postgres)', () => {
     expect(l.itens.find((i: any) => i.id === 'ibpt')).toMatchObject({ nome: 'IBPT · tabela por estado', fonte: null });
   });
 
+  it('as regras por cidade dos Vencimentos (mig 605): "a conferir" depois de 180 dias, nunca "vencida" (não vai ao e-mail)', async () => {
+    const regra = (situacao: string, papel: string) => ({ papel, onde: 'Brasil', norma: 'Norma de teste', situacao, conferidaEm: '2026-05-20', valeAte: '2026-12-16' });
+    const com = async (regras: any) => (await new DependenciasDeTeste(db, { paraAsDependencias: async () => regras } as any).lista()).itens.find((i: any) => i.id === 'vencimentos-regras');
+    expect(await com([regra('conferir_de_novo', 'Alvará'), regra('conferida', 'Extintores')])).toMatchObject({
+      nome: 'Vencimentos · regras por cidade',
+      tipo: 'norma',
+      situacao: 'a_conferir',
+      fonte: null,
+      achados: [
+        { usamos: 'Alvará · Brasil', situacao: 'a_conferir', texto: 'Alvará · Brasil: Norma de teste. Conferida em 20/05/2026; vale para as lojas até 16/12/2026.', data: '2026-12-16' },
+        { usamos: 'Extintores · Brasil', situacao: 'em_dia' },
+      ],
+    });
+    expect(await com([regra('conferida', 'Extintores')])).toMatchObject({ situacao: 'em_dia' });
+    // Sem regra conferida, ou sem a tabela: a linha não aparece.
+    expect(await com([])).toBeUndefined();
+    expect(await com(null)).toBeUndefined();
+    expect(await item('vencimentos-regras')).toBeUndefined();
+  });
+
   it('lê, guarda só a tabela, acha a validade e a situação dos modelos; a mudança vira "a conferir" com o antes e o depois', async () => {
     svc.respostas = {
       [META.url]: { status: 200, texto: `<nav>menu</nav>${HTML_DA_META}` },
