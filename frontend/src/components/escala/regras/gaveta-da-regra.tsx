@@ -65,7 +65,7 @@ export function GavetaDaRegra({
         ? await api.escalaMudarRegra(regra.id, { ...corpo, versao: regra.versao })
         : await api.escalaCriarRegra({ ...corpo, tipo, lojaId: dados.loja.id });
       toast.success(
-        regra ? 'Regra salva. A escala publicada não muda; a próxima conferência já usa.' : 'Regra guardada. A próxima conferência já usa.',
+        regra ? 'Regra salva. A escala publicada não muda; a próxima montagem e a conferência já usam.' : 'Regra guardada. A próxima montagem e a conferência já usam.',
       );
       aoSalvar(salva);
     } catch (e) {

@@ -90,7 +90,7 @@ export function RegrasDaEscalaDaLoja({ gerente }: { gerente: boolean }) {
     try {
       const pausar = r.situacao === 'valendo';
       await api.escalaMudarRegra(r.id, { versao: r.versao, situacao: pausar ? 'pausada' : 'valendo' });
-      toast.success(pausar ? 'Regra pausada: a conferência deixa de usar. A escala publicada não muda.' : 'A regra voltou a valer na conferência.');
+      toast.success(pausar ? 'Regra pausada: a montagem e a conferência deixam de usar. A escala publicada não muda.' : 'A regra voltou a valer.');
     } catch (e) {
       toast.error(mensagem(e, 'Não deu para mudar a regra agora.'));
     } finally {
@@ -151,7 +151,7 @@ export function RegrasDaEscalaDaLoja({ gerente }: { gerente: boolean }) {
         </Button>
       </TituloLista>
       <p className={`max-w-3xl text-sm ${texto2}`}>
-        O que vale sempre que a escala desta loja for conferida. Cada regra guarda o que foi dito e o que o Regem entendeu. As da lei já vêm prontas e não se
+        O que vale sempre que a escala desta loja for montada ou conferida. Cada regra guarda o que foi dito e o que o Regem entendeu. As da lei já vêm prontas e não se
         desligam.
       </p>
       {gerente && (
@@ -303,7 +303,7 @@ export function RegrasDaEscalaDaLoja({ gerente }: { gerente: boolean }) {
           }
         >
           <p className="break-words text-sm font-semibold">{excluindo.frase ? `"${excluindo.frase}"` : `${excluindo.nomeDoTipo} · ${excluindo.resumo ?? ''}`}</p>
-          <p className={`mt-2 text-sm ${texto2}`}>A escala publicada não muda. A conferência deixa de usar a regra. Fica no histórico.</p>
+          <p className={`mt-2 text-sm ${texto2}`}>A escala publicada não muda. A montagem e a conferência deixam de usar a regra. Fica no histórico.</p>
         </Dialogo>
       )}
     </section>

@@ -209,7 +209,7 @@ descrever('montar e publicar a escala · Postgres', () => {
     await recusa({ outro: 1 }, 'PEDIDO_INVALIDO');
     await recusa({ lojaId: lojaB }, 'LOJA_MUDOU');
     await expect(svc.montar(paulo(), loja, pedido({ pessoas: [gente.ivo, gente.lia] }))).rejects.toMatchObject({
-      response: { code: 'PESSOAS_MUDARAM', pessoas: [{ id: gente.ivo, nome: 'Ivo', motivo: expect.stringMatching(/^Intermitente/) }] },
+      response: { code: 'PESSOAS_MUDARAM', details: { pessoas: [{ id: gente.ivo, nome: 'Ivo', motivo: expect.stringMatching(/^Intermitente/) }] } },
     });
     expect(await q(`select 1 from escala_montagem where tenant_id = $1`, [T])).toHaveLength(0);
   });
@@ -220,7 +220,7 @@ descrever('montar e publicar a escala · Postgres', () => {
     const [foi] = [a, b].filter((x): x is PromiseFulfilledResult<any> => x.status === 'fulfilled');
     const [nao] = [a, b].filter((x): x is PromiseRejectedResult => x.status === 'rejected');
     expect(foi.value).toMatchObject({ situacao: 'montando', repetido: false });
-    expect(nao.reason.response).toMatchObject({ code: 'JA_MONTANDO', montagemId: foi.value.id, message: expect.stringMatching(/está montando a escala desta loja agora/) });
+    expect(nao.reason.response).toMatchObject({ code: 'JA_MONTANDO', details: { montagemId: foi.value.id }, message: expect.stringMatching(/está montando a escala desta loja agora/) });
 
     const v = await esperar(foi.value.id);
     expect(v).toMatchObject({ situacao: 'pronta', mudou: null, de: DE, ate: ATE, naoCabe: null });

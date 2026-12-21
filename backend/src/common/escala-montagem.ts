@@ -50,7 +50,7 @@ export type PreviaDaMontagem = {
   /** Os dias em que a pessoa está de férias ou afastada (só do período). */
   ausencias: { p: string; d: string; oQue: 'ferias' | 'afastamento' }[];
   fechados: string[];
-  minimos: { regraId: string; resumo: string; funcaoIds: string[]; dias: number[]; quantidade: number; valeDe: string | null; valeAte: string | null }[];
+  minimos: { regraId: string; nome: string; resumo: string; funcaoIds: string[]; dias: number[]; quantidade: number; valeDe: string | null; valeAte: string | null }[];
   semGente: { regraId: string; data: string; pede: number; tem: number; porque: { nome: string; motivo: string }[] }[];
   regras: {
     regraId: string;
@@ -64,6 +64,8 @@ export type PreviaDaMontagem = {
     total: number;
     ocorrencias: { data: string | null; msg: string }[];
   }[];
+  /** Alguém que entrou já tinha turno nesta loja no período (a escala muda, em vez de nascer). */
+  haviaEscala: boolean;
   mudancas: MudancaDaEscala[];
   horasPorSemana: { p: string; maior: number }[];
   deAntes: { p: string; avisos: string[] }[];
@@ -239,8 +241,8 @@ export function previaDaMontagem(l: LidoParaAPrevia, r: Extract<ResultadoDoMonta
     minimos: l.regras
       .filter((x) => x.tipo === 'minimo_do_dia' && x.situacao === 'valendo')
       .map((x) => {
-        const p = x.params as { funcaoIds: string[]; dias: number[]; quantidade: number };
-        return { regraId: x.id, resumo: resumoDaRegra(x.tipo, x.params as never, nomes), funcaoIds: p.funcaoIds, dias: p.dias, quantidade: p.quantidade, valeDe: x.valeDe, valeAte: x.valeAte };
+        const p = x.params as { funcaoIds: string[]; dias: number[]; quantidade: number; nome?: string | null };
+        return { regraId: x.id, nome: p.nome || p.funcaoIds.map((f) => nomes.funcoes.get(f) ?? '(fora do cadastro)').join(' ou '), resumo: resumoDaRegra(x.tipo, x.params as never, nomes), funcaoIds: p.funcaoIds, dias: p.dias, quantidade: p.quantidade, valeDe: x.valeDe, valeAte: x.valeAte };
       }),
     semGente: r.semGente.map((s) => ({
       regraId: s.regraId,
@@ -259,6 +261,7 @@ export function previaDaMontagem(l: LidoParaAPrevia, r: Extract<ResultadoDoMonta
         total: x.total,
         ocorrencias: x.ocorrencias.map((o) => ({ data: o.data, msg: o.msg })),
       })),
+    haviaEscala: l.antes.length > 0,
     mudancas: mudancas(l.antes, r.turnos, l.horarios),
     horasPorSemana: r.horasPorSemana.map((h) => ({ p: h.colaboradorId, maior: h.maior })),
     deAntes: r.deAntes.map((d) => ({ p: d.colaboradorId, avisos: d.violacoes.map((v) => v.msg) })),

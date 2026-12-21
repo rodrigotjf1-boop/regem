@@ -273,11 +273,11 @@ export default async function roteiroEscalaRegras({ nav, base, ok, foto, largura
 
     // pausar e voltar a valer levam a versão que a tela mostra
     await naLista(page).getByRole('button', { name: /^Pausar: Marta Exemplo e Rosa/ }).click();
-    ok((await chega(page.locator('body'), ['Regra pausada: a conferência deixa de usar.'])).ok, 'pausar avisa o que muda');
+    ok((await chega(page.locator('body'), ['Regra pausada: a montagem e a conferência deixam de usar.'])).ok, 'pausar avisa o que muda');
     ok(S.patches[0]?.id === 'r1' && S.patches[0]?.versao === '1000' && S.patches[0]?.situacao === 'pausada' && !('params' in S.patches[0]), `pausar manda só a situação e a versão (${JSON.stringify(S.patches[0])})`);
     await page.getByRole('button', { name: /^Pausadas/ }).click();
     await naLista(page).getByRole('button', { name: /^Voltar a valer: Marta Exemplo/ }).click();
-    await chega(page.locator('body'), ['A regra voltou a valer na conferência.']);
+    await chega(page.locator('body'), ['A regra voltou a valer.']);
     ok(S.patches[1]?.versao === '1001' && S.patches[1]?.situacao === 'valendo', `voltar a valer com a versão nova (${JSON.stringify(S.patches[1])})`);
 
     // outra pessoa mudou no meio: a gaveta fica aberta, e "Abrir a de agora" traz a versão nova

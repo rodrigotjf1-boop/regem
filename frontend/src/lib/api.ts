@@ -3,12 +3,13 @@ import { VERSAO_DA_TELA } from './versao-da-tela';
 import type { CanalConferido, FotosDaLoja, RespostaDaConferencia, TipoConferido } from './conferencia-apps';
 import type { RespostaDasTaxas } from './calculadora-preco';
 import type { AberturasDaPagina, AvisoDoBanco, ConducaoDosAprovados } from './vagas-ficha';
-import type { VistaDoLinkDoMister } from './mister-link';
+import type { PinDaPagina, VistaDoLinkDoMister } from './mister-link';
 import type { VistaDoRelatorioPublico } from './mister-relatorio';
 import type { RepasseDa99 } from './banco-repasses';
 import type { AjustesDaLoja, AjustesDoTempo, RelatorioDaSombra, TempoAgora } from './tempo-estimado';
 import type { RecadoNaLoja } from './recado-da-entrega';
 import type { Conferencia, RegraDaEscala, RegrasDaEscala } from './regras-da-escala';
+import type { Montagem, PreparoDaMontagem, Publicacao } from './escala-montagem';
 import { ofertasNoFormato, type Oferta } from './oferta-ao-prestador';
 import {
   camposDaConsulta,
@@ -3324,6 +3325,14 @@ export const api = {
   escalaExcluirRegra: (id: string, versao: string) =>
     req(`/escala/regras-da-loja/${id}?versao=${encodeURIComponent(versao)}`, { method: 'DELETE' }) as Promise<{ ok: boolean; id: string }>,
   escalaConferir: (de: string, ate: string) => req(`/escala/conferir?de=${de}&ate=${ate}`) as Promise<Conferencia>,
+  // Montar a escala (fase E2, mig 606): `chave` repete o mesmo pedido sem montar duas vezes; a montagem se acompanha pelo id.
+  escalaPreparoDaMontagem: () => req('/escala/montar') as Promise<PreparoDaMontagem>,
+  escalaMontar: (body: { lojaId: string; de: string; ate: string; pessoas: string[]; chave: string }) =>
+    req('/escala/montar', { method: 'POST', body: JSON.stringify(body) }) as Promise<{ id: string; situacao: string; repetido: boolean }>,
+  escalaMontagem: (id: string) => req(`/escala/montagens/${encodeURIComponent(id)}`) as Promise<Montagem>,
+  escalaPinDaMontagem: (id: string) => req(`/escala/montagens/${encodeURIComponent(id)}/pin`) as Promise<PinDaPagina>,
+  escalaPublicarMontagem: (id: string, body: { pin: string; criarVagas: boolean }) =>
+    req(`/escala/montagens/${encodeURIComponent(id)}/publicar`, { method: 'POST', body: JSON.stringify(body) }) as Promise<Publicacao>,
   editarHorarioAlocacao: (id: string, body: Record<string, unknown>) =>
     req(`/escala/${id}/horario`, { method: 'PATCH', body: JSON.stringify(body) }),
   marcarPresenca: (id: string, body: Record<string, unknown>) =>

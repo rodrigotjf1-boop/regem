@@ -151,7 +151,7 @@ const NAV: NavNode[] = [
       { href: '/manutencao', label: 'Pedidos de manutenção', icon: Wrench, perm: 'manutencao' },
     ],
   },
-  { href: '/escala', label: 'Escalas', icon: CalendarDays, perm: 'escalas', tambem: ['/escala/regras'] },
+  { href: '/escala', label: 'Escalas', icon: CalendarDays, perm: 'escalas', tambem: ['/escala/regras', '/escala/montar'] },
   { href: '/operacao', label: 'Estoque', icon: Boxes, perm: 'estoque', tambem: ['/fichas'] },
   // Permissão própria (não `estoque`): ligada na gestão; na execução, só quando o presidente
   // libera no perfil — mesma regra das rotas do ponto de baixa e do registro de desperdício.

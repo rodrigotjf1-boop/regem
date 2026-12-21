@@ -2,6 +2,7 @@
 
 > Versão 1, **APROVADA pelo dono em 21/12/2026 com as opções recomendadas** (EC-1 a EC-11). Protótipo:
 > `mockups/regem-escala-pela-conversa.html`. **Fase E1 entregue** (mig 604): ver "5. A conferência do período".
+> **Fase E2 entregue** (mig 606): ver "4. O montador" e "6.1 Como ficou na E2".
 > Pedido do dono (21/12/2026), depois de conferir à mão a escala de dezembro a fevereiro da loja-piloto:
 > "as regras que ditei aqui, seria possível com uso de uma IA o usuário criaria as instruções como eu criei
 > aqui, e o Regem criaria a escala de acordo com as regras determinadas via conversa, como se fosse um prompt,
@@ -89,7 +90,24 @@ preferência. Na dúvida, a IA **pergunta** antes de montar (EC-4). Preferência
   V74) e pela conferência das regras da loja; qualquer aviso da lei = defeito do modelo → não mostra, registra e
   devolve erro.
 - **Onde roda:** na nuvem (`@CloudOnly`), numa linha de execução à parte (`worker_threads`), prazo total de 20 s
-  (V106); uma montagem por loja por vez, reservada por gravação condicional (V151). [medir com 30 pessoas × 31 dias]
+  (V106); uma montagem por loja por vez, reservada por gravação condicional (V151). O caso de 30 pessoas × 31 dias é um
+  dos testes e tem de caber no prazo.
+
+**Como ficou na E2 (21/12/2026):**
+
+- O pacote `highs` numa linha de execução à parte, no máximo duas ao mesmo tempo no processo; quem espera a vez por mais de
+  40 s recebe "o tempo acabou". Sem o otimizador terminar de provar, a melhor escala achada vale (ela cumpre a lei) e a prévia
+  diz que o tempo acabou antes de testar tudo.
+- O **posto** (a sigla da Escala) entra como limite: por função e turno, não trabalha mais gente do que os postos livres do dia.
+  Cada uma fica no posto dela; duas com o mesmo posto de sempre vão para postos diferentes da função no dia em que as duas
+  trabalham, e sem posto livre falta gente, com esse motivo.
+- A **pausa** anda dentro do turno para cumprir "no máximo N em pausa", sem mudar a duração.
+- O que já está publicado e a montagem não refaz (a pessoa que não entrou, o turno em outra loja, a presença já marcada) entra
+  fixo e conta na lei e no mínimo do dia.
+- **"Não cabe"**: as regras da loja que travam juntas (tira uma de cada vez e fica só com as que fazem falta), qual delas,
+  sozinha, resolve, e a parte da lei que entra na conta.
+- Um aviso da lei que a montagem tenha criado é defeito do modelo: vira erro ("a conferência da lei não aceitou o resultado"),
+  nunca uma prévia. O aviso que já vinha da escala de antes aparece à parte.
 
 ## 5. A conferência do período (sem montar)
 
@@ -127,6 +145,25 @@ conferido pela regra do comércio (a cada 3 semanas).
 5. **No Mister (E5):** a mesma conversa e o mesmo motor; a prévia pelo link; publicar com o PIN; "quem cobre hoje?"
    consulta quem pode sem quebrar a lei e oferece o turno aos intermitentes.
 
+### 6.1 Como ficou na E2 (21/12/2026)
+
+- **Escalas › "Montar escala"** (`/escala/montar`; o botão na Escala da semana): o formulário — o período (o mês que vem já
+  escolhido), quem entra, quem não entra e por quê, as regras da loja com "Mudar" e "＋ Nova regra", as 8 da lei. A conversa com
+  IA entra no mesmo lugar na E4. O pedido vai com uma chave: a rede caiu, o mesmo pedido não monta duas vezes.
+- A montagem fica no servidor e no endereço da tela: sair, voltar ou recarregar não perde a prévia. Só se guarda a última
+  de cada loja que ainda serve; a pronta vale 24 horas e a não publicada sai depois de 7 dias.
+- **Publicar** pede o PIN de aprovação (mig 598), com a frase secreta antes do campo: 5 erros por montagem e 10 por dia somados
+  aos do Mister. Tudo numa transação: o turno que ficou igual não é regravado, o que tem presença marcada não sai, e a
+  escala ou a regra que mudou no meio recusa (`ESCALA_MUDOU`, `REGRAS_MUDARAM`) sem gravar nada.
+- **Turno sem gente** pode ficar como **vaga** na Escala ao publicar (a escolha vem marcada): é nela que o "Oferecer o turno" da
+  frente 3 da Contratação chama os intermitentes. A oferta direto da prévia fica para a E3.
+- **"Quem precisa saber"**: a lista de cada pessoa, com o antes e o depois, pronta para copiar. O Regem ainda não avisa cada
+  uma, e não há tela em que o colaborador veja a própria escala: a EC-9 (o aviso no app) continua em aberto.
+- **Diferenças do protótipo:** o "Oferecer aos intermitentes" da prévia virou a escolha das vagas no diálogo de publicar (o
+  turno oferecido precisa de um lugar na Escala, e na prévia ele ainda não existe); a faixa "a escala mudou" não diz quem mudou
+  nem a que horas; o "veem no app do colaborador" saiu, porque essa tela não existe; "Não montou" e "Não cabe" ficam na mesma
+  tela, com o mesmo período e as mesmas pessoas ao voltar.
+
 ## 7. Dados (migrations, todas só na nuvem)
 
 - **E1** (mig **604**): `escala_regra_loja` (`id`, `tenant_id`, `unidade_id`, `tipo`, `params`
@@ -134,9 +171,10 @@ conferido pela regra do comércio (a cada 3 semanas).
   `criado_em default clock_timestamp()`, `updated_at`, `deleted_at`). `-- @cloud-only`; classificar `SO_NUVEM` no
   `sync-daemon.mjs` (V21). A montagem e a conferência rodam na nuvem; a loja recebe só as alocações publicadas, pelo
   caminho que já existe.
-- **E2:** `escala_montagem` (`id`, `tenant_id`, `unidade_id`, `de`, `ate`, `regras` jsonb — o retrato das regras
-  usadas —, `versao_lida` da escala, `resultado` jsonb, `situacao` `montando|pronta|nao_cabe|erro|publicada|
-  descartada`, `reservada_por`, `chave`, carimbos). Vale 24 h; a publicada fica como histórico.
+- **E2** (mig **606**; a 605 é de outra frente): `escala_montagem` (o período, `pessoas`, a `chave` do pedido, `situacao`
+  `montando|pronta|nao_cabe|erro|publicada`, `lido_escala` e `lido_regras` — o resumo do que foi lido, para o publicar conferir
+  —, `resultado` e `publicacao` jsonb, `pin_erros`, carimbos). Índice único parcial: uma montando por loja. Vale 24 h; a
+  publicada fica como histórico.
 - Nenhuma mudança em `escala_alocacao`/`escala_regra`. As regras por pessoa (`escala_regra`) continuam do "Gerar
   escala"; o montador as lê como `tipo_escala`/dias de folga quando a loja não disse outra coisa.
 
@@ -146,10 +184,12 @@ conferido pela regra do comércio (a cada 3 semanas).
 |---|---|---|
 | `GET /escala/regras-da-loja` | presidente; gerente da loja dele | `le` |
 | `POST/PATCH/DELETE /escala/regras-da-loja[/:id]` | idem | `botao` |
-| `POST /escala/conferir` (período) | idem | `le` |
-| `POST /escala/montar` → montagem | idem | `botao` |
+| `GET /escala/conferir` (período) | idem | `le` |
+| `GET /escala/montar` (o que a montagem vai usar) | idem, com "criar" na escala | `le` |
+| `POST /escala/montar` → montagem | idem | `tela` (a conversa do Mister é a E5) |
 | `GET /escala/montagens/:id` | idem | `le` |
-| `POST /escala/montagens/:id/publicar` | idem, com o PIN de aprovação | `pin` |
+| `GET /escala/montagens/:id/pin` (qual PIN a tela pede) | idem | `interna` |
+| `POST /escala/montagens/:id/publicar` | idem, com o PIN de aprovação | `tela` |
 | `POST /escala/entender` (frase → regras, E4) | idem; módulo de IA ligado | `botao` |
 
 RBAC no servidor: o gerente só a loja dele (`@UnidadeAtual()` + a régua das outras rotas da escala); supervisão e

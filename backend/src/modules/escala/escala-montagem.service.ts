@@ -59,7 +59,7 @@ export const TEXTOS_DA_MONTAGEM = {
   sem_pessoas: 'Nenhuma das pessoas escolhidas pode ser escalada neste período. Nada foi gravado; a escala continua como está.',
   defeito: 'Não deu para montar agora: a conferência da lei não aceitou o resultado. Nada foi gravado; a escala continua como está.',
   erro: 'Não deu para montar agora. Nada foi gravado; a escala continua como está.',
-  escalaMudou: 'A escala deste período mudou depois desta montagem. Monte de novo para não desfazer o que mudou.',
+  escalaMudou: 'A escala deste período mudou depois desta montagem, e publicar agora desfaria o que mudou. Monte de novo.',
   regrasMudaram: 'As regras da loja, os dias fechados ou o cadastro de alguém mudaram depois desta montagem. Monte de novo.',
   venceu: 'Esta montagem é de outro dia. Monte de novo antes de publicar.',
   bloqueada: `Foram ${PIN_TENTATIVAS} PIN errados nesta montagem. Monte de novo para tentar outra vez.`,
@@ -100,7 +100,7 @@ type Resultado = {
 function recusar(message: string, code: string): never {
   throw new BadRequestException({ message, code });
 }
-const conflito = (message: string, code: string, mais: Record<string, unknown> = {}) => new ConflictException({ message, code, ...mais });
+const conflito = (message: string, code: string, details?: Record<string, unknown>) => new ConflictException({ message, code, ...(details ? { details } : {}) });
 
 /**
  * MONTAR A ESCALA (fase E2 de `docs/plano-escala-pela-conversa.md`): a leitura do período, o montador numa linha à parte, a prévia
@@ -644,7 +644,7 @@ export class EscalaMontagemService {
       throw new ForbiddenException({
         message: restam ? `PIN incorreto. ${restam === 1 ? 'Resta 1 tentativa' : `Restam ${restam} tentativas`} nesta montagem.` : TEXTOS_DA_MONTAGEM.bloqueada,
         code: restam ? 'PIN_ERRADO' : 'PIN_BLOQUEADO',
-        restam,
+        details: { restam },
       });
     }
     await devolver();

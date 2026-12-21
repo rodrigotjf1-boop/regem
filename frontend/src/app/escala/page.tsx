@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useRouter } from 'next/navigation';
-import { CalendarPlus, CalendarRange, ChevronLeft, ChevronRight, ClipboardCheck, FileWarning, ListChecks, Plus, Trash2 } from 'lucide-react';
+import { CalendarPlus, CalendarRange, ChevronLeft, ChevronRight, ClipboardCheck, FileWarning, ListChecks, Plus, Trash2, WandSparkles } from 'lucide-react';
 import { api, getToken, getCategoria, getPermissoes } from '@/lib/api';
 import { toast } from '@/lib/toast';
 import { Button } from '@/components/ui/button';
@@ -359,6 +359,11 @@ export default function EscalaPage() {
           {['presidente', 'gerente'].includes(cat ?? '') && (
             <Button size="sm" variant="outline" onClick={() => setFaltasOpen(true)} title="Relatório de faltas">
               <FileWarning className="h-4 w-4" /> Faltas
+            </Button>
+          )}
+          {podeConferir && permE.criar && (
+            <Button size="sm" variant="outline" onClick={() => router.push('/escala/montar')} title="Montar um período inteiro pelas regras da loja e pela lei">
+              <WandSparkles className="h-4 w-4" aria-hidden="true" /> Montar escala
             </Button>
           )}
           {podeConferir && (
