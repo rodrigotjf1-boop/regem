@@ -14,14 +14,16 @@ function conta(minDia: number, minNoite: number, o: Partial<ContaDoRecibo> = {})
     tipo: 'turno', loja: 'Burger da Praça · Centro', cnpj: null, nome: 'Ana Lima', sexo: 'F', cpfMascarado: '***.527.093-**', funcao: 'Atendente de salão',
     data: '2027-01-19', inicio: '10:00', fim: '19:00', pausaInicio: '14:00', pausaFim: '15:00',
     numeros: { minDia, minNoite, minExtraDia: 0, minExtraNoite: 0, horaDiaCentavos: 5000, horaNoiteCentavos: 6000, periculosidadePct: 0, ...p, fgts: fgts(p.bruto) },
-    multaCentavos: null, inssCentavos: 4181, liquidoCentavos: 51560, fuso: SP, ...o,
+    multaCentavos: null, inssCentavos: 4181, liquidoCentavos: 51560, fuso: SP, vale: null, ...o,
   };
 }
 const RODAPE = 'O recibo discrimina cada parcela (CLT, art. 452-A §7º). No mês, a Ana recebe o comprovante do INSS e do FGTS recolhidos (§8º).';
 
 describe('as linhas do recibo', () => {
   it('o recibo de 19/01 (o dia de 8 h), pago e confirmado, linha a linha', () => {
-    expect(linhasDoRecibo(conta(480, 0), { pagoEm: em('2027-01-20T10:30'), chavePixMascarada: 'ana***@***.com' }, em('2027-01-20T10:52'))).toEqual({
+    // O vale de R$ 10,00 creditado: os 6% das horas (R$ 24,00) passam dele, e ele sai inteiro (mig 600).
+    const comVale = conta(480, 0, { vale: { valeCentavos: 1000, percentual: 6, descontoCentavos: 1000 }, liquidoCentavos: 50560 });
+    expect(linhasDoRecibo(comVale, { pagoEm: em('2027-01-20T10:30'), chavePixMascarada: 'ana***@***.com' }, em('2027-01-20T10:52'))).toEqual({
       titulo: 'Recibo da conta do dia',
       previa: null,
       campos: [
@@ -39,8 +41,8 @@ describe('as linhas do recibo', () => {
         ['13º', '38,89'],
         ['Bruto', '557,41'],
         ['INSS', '−41,81'],
-        ['Vale-transporte (até 6%)', 'a confirmar'],
-        ['Líquido, no Pix', '515,60'],
+        ['Vale-transporte (6% das horas, até o vale de R$ 10,00)', '−10,00'],
+        ['Líquido, no Pix', '505,60'],
       ],
       fgts: 'FGTS de R$ 44,59 (8% do bruto), pago pela loja na guia do mês: só informação.',
       pago: 'Pago por Pix em qua., 20/01/2027, às 10h30, à chave ana***@***.com.',
@@ -62,7 +64,7 @@ describe('as linhas do recibo', () => {
       ['13º', '43,06'],
       ['Bruto', '617,13'],
       ['INSS', '−46,28'],
-      ['Vale-transporte (até 6%)', 'a confirmar'],
+      ['Vale-transporte', '—'],
       ['Líquido, no Pix', '570,85'],
     ]);
     expect(r.fgts).toBe('FGTS de R$ 49,37 (8% do bruto), pago pela loja na guia do mês: só informação.');

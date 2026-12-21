@@ -40,6 +40,8 @@ export interface ContaDoRecibo {
   inssCentavos: number;
   liquidoCentavos: number;
   fuso: string | null;
+  /** O desconto do vale-transporte (mig 600); nulo na multa. */
+  vale: { valeCentavos: number | null; percentual: number; descontoCentavos: number } | null;
 }
 
 export interface PagamentoDoRecibo {
@@ -84,7 +86,9 @@ export function linhasDoRecibo(c: ContaDoRecibo, pagamento: PagamentoDoRecibo | 
       ['13º', valor(n.decimo)],
       ['Bruto', valor(n.bruto)],
       ['INSS', menos(c.inssCentavos)],
-      ['Vale-transporte (até 6%)', 'a confirmar'],
+      c.vale && c.vale.descontoCentavos > 0
+        ? [`Vale-transporte (${c.vale.percentual}% das horas, até o vale de ${reais(c.vale.valeCentavos ?? 0)})`, menos(c.vale.descontoCentavos)]
+        : ['Vale-transporte', '—'],
       ['Líquido, no Pix', valor(c.liquidoCentavos)],
     );
   }

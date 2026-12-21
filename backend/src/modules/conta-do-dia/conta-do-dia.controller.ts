@@ -14,6 +14,7 @@ import { MODULO_CONTRATACAO } from '../admissao/contratar';
 import { ENVIO_DO_COMPROVANTE, type ArquivoRecebido } from './arquivo-do-comprovante';
 import { ContaDoDiaService } from './conta-do-dia.service';
 import { PagamentoDaContaService } from './pagamento-da-conta.service';
+import { ValeDoMesService } from './vale-do-mes.service';
 import { ValeDoTurnoService } from './vale-do-turno.service';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -27,7 +28,7 @@ export function comoAnexo(res: any, a: { arquivo: string; mime: string; bytes: B
 // Pessoas › Contratação › Contas do dia (frente 3 da contratação, fase 8). Só NUVEM. Só o presidente e o gerente com a permissão
 // "Admissões", com o módulo "Contratação" ligado; o serviço confere o nível, a loja da linha e o módulo de novo (V96/V86). O `:id`
 // é o da CONVOCAÇÃO. A consulta, o corpo e o formulário chegam crus e são conferidos pela classe da porta (V100/V158). As rotas
-// `vales` vêm antes de `:id`, para não virar um id.
+// `vales` e `vale-do-mes` vêm antes de `:id`, para não virar um id.
 @Controller('contas-do-dia')
 @CloudOnly()
 @UseGuards(JwtAuthGuard, RolesGuard, PermissoesGuard, ModuloGuard)
@@ -39,6 +40,7 @@ export class ContaDoDiaController {
     private readonly contas: ContaDoDiaService,
     private readonly pagamentos: PagamentoDaContaService,
     private readonly valesDoTurno: ValeDoTurnoService,
+    private readonly valeDoMes: ValeDoMesService,
   ) {}
 
   // A lista: as situações com a contagem, a busca e o período (pelo dia da loja).
@@ -60,6 +62,20 @@ export class ContaDoDiaController {
   @HttpCode(200)
   creditarVale(@CurrentUser() user: AuthUser, @UnidadeAtual() unidade: string | null, @Param('id') id: string, @Body() corpo: any) {
     return this.valesDoTurno.creditar(user, unidade, id, corpo);
+  }
+
+  // Pessoas › Contratação › Vale-transporte: o vale do mês de quem é CLT (mig 600).
+  @Get('vale-do-mes')
+  @Header('Cache-Control', 'no-store')
+  valeDoMesDaLoja(@CurrentUser() user: AuthUser, @UnidadeAtual() unidade: string | null, @Query() consulta: any) {
+    return this.valeDoMes.listar(user, unidade, consulta ?? {});
+  }
+
+  // "Informar o valor do dia" (a ida e a volta de um dia; null volta à ficha da pessoa).
+  @Post('vale-do-mes/:admissaoId')
+  @HttpCode(200)
+  informarValorDoDia(@CurrentUser() user: AuthUser, @UnidadeAtual() unidade: string | null, @Param('admissaoId') id: string, @Body() corpo: any) {
+    return this.valeDoMes.informarValorDoDia(user, unidade, id, corpo);
   }
 
   // A conta na gaveta (a ainda não paga se refaz pelas marcações de agora).

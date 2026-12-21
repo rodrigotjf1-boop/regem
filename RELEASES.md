@@ -181,6 +181,11 @@
   o termo de imagem e voz e as cláusulas comuns sem brecha. Tudo do `ContratoModule` e do `EsocialModule`, que não sobem no
   servidor da loja (`edge-manifest.ts`); as duas telas mudadas (o Registro no eSocial e a gaveta do contrato) só funcionam na
   nuvem. Vale com o deploy do merge.
+- **Contratação: a conta do vale-transporte (21/12; mig 600, só nuvem) — NÃO pede `.zip`, `.exe` nem APK.** A conta do dia do
+  intermitente desconta o vale do turno (até 6% das horas, nunca mais que o vale) e a parte nova Pessoas › Contratação ›
+  Vale-transporte faz a conta do mês do CLT (crédito, desconto e o que a loja paga). As colunas novas ficam em tabelas que já são
+  `@cloud-only` e estão no `SO_NUVEM` (`contratacao_ajuste`, `admissao`, `conta_do_dia`), e o `ContaDoDiaModule` não sobe no
+  servidor da loja (`edge-manifest.ts`). Vale com o deploy do merge.
 - **Contratação, frente 5: o entregador intermitente e o MEI prestador (20/12; mig 596 nos dois lados e mig 594 só nuvem) —
   depois do `.exe` 1.30.21; vale na nuvem com o deploy do merge; PEDE `.zip` + `.exe` e o `.aab` novo do entregador.** A 596 põe
   o valor `mei` no vínculo (desce à loja); como o intermitente, o MEI só é gravado com todos os servidores de loja da empresa na

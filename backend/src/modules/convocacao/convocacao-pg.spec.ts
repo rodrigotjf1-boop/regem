@@ -400,6 +400,7 @@ descrever('convocação · Postgres', () => {
     if (!(await existe('entregador_perfil_pagamento')))
       for (const arq of ['202_entregador_pagamento.sql', '205_entregador_perfil_pagamento.sql', '207_entregador_fechamento_periodo.sql']) await aplicar(arq);
     await aplicar('594_entregador_motofrete.sql');
+    await aplicar('600_vale_transporte_calculo.sql'); // o vale do turno e o % da loja na leitura da conta (mig 600)
     if (!(await existe('whatsapp_mensagem')))
       await repetirNaCorridaDeCatalogo(() => pool.query(comTravaDaEmpresa(readFileSync(MIG('215_whatsapp_mensagem.sql'), 'utf8'))));
     if (!(await existe('whatsapp_template')))

@@ -7,6 +7,7 @@ import { ContaDoDiaService } from './conta-do-dia.service';
 import { ContaDoTrabalhadorController } from './conta-do-trabalhador.controller';
 import { ContaDoTrabalhadorService } from './conta-do-trabalhador.service';
 import { PagamentoDaContaService } from './pagamento-da-conta.service';
+import { ValeDoMesService } from './vale-do-mes.service';
 import { ValeDoTurnoService } from './vale-do-turno.service';
 
 // A conta do dia e o recibo do intermitente (frente 3 da contratação, fase 8, mig 591): a rotina que faz a conta das marcações do
@@ -17,6 +18,6 @@ import { ValeDoTurnoService } from './vale-do-turno.service';
 @Module({
   imports: [ModuloModule, WhatsappModule],
   controllers: [ContaDoDiaController, ContaDoTrabalhadorController],
-  providers: [ContaDoDiaService, PagamentoDaContaService, ValeDoTurnoService, ContaDoTrabalhadorService, ContaDoDiaRotinaService],
+  providers: [ContaDoDiaService, PagamentoDaContaService, ValeDoTurnoService, ValeDoMesService, ContaDoTrabalhadorService, ContaDoDiaRotinaService],
 })
 export class ContaDoDiaModule {}

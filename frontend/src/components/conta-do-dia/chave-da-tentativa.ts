@@ -1,4 +1,5 @@
 import { ApiError, getColaboradorDaSessao, getUnidadeAtual } from '@/lib/api';
+import { MUDOU_A_PREVIA } from '@/lib/api-conta-do-dia';
 import { chaveDaIntencao, donoDaIntencao, liberarIntencao, respostaDecidiu, sessaoDoNavegador } from '@/lib/intencao-pendente';
 import { uuid } from '@/lib/uuid';
 
@@ -23,7 +24,7 @@ export async function lancarComChave<T>(
     liberarIntencao(armazem, tipo, chave);
     return r;
   } catch (e) {
-    if (respostaDecidiu(e) && !(e instanceof ApiError && e.code === 'CONTA_INSS_MUDOU')) liberarIntencao(armazem, tipo, chave);
+    if (respostaDecidiu(e) && !(e instanceof ApiError && MUDOU_A_PREVIA.includes(String(e.code)))) liberarIntencao(armazem, tipo, chave);
     throw e;
   }
 }

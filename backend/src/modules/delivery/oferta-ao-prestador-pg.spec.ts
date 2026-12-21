@@ -100,6 +100,7 @@ descrever('o pedido oferecido ao MEI prestador (Postgres real)', () => {
     if (!(await existe('entregador_saida'))) await aplicar('210_entregador_saida_rastreio.sql');
     if (!(await temColuna('entregador_config', 'aviso_portaria_min'))) await aplicar('527_aviso_portaria.sql');
     await aplicar('594_entregador_motofrete.sql');
+    await aplicar('600_vale_transporte_calculo.sql'); // o vale do turno e o % da loja na leitura da conta (mig 600)
     // Tabela só-nuvem ausente no banco do CI (montado como servidor local).
     await q(`create table if not exists edge_heartbeat (id uuid primary key default gen_random_uuid(),
              ativacao_id uuid, tenant_id uuid, unidade_id uuid, versao text, estado text, ultimo_sync timestamptz,
