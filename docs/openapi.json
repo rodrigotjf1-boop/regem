@@ -25602,6 +25602,120 @@
         ]
       }
     },
+    "/api/v1/integracao/marketing/pedidos-de-plano": {
+      "get": {
+        "operationId": "IntegracaoApiController_pedidosDePlanoAbertos",
+        "summary": "Os pedidos de plano abertos da loja (aguardando a busca ou buscados, no prazo). Lê, não marca.",
+        "description": "Só com a permissão marketing.plano.atender, opcional e desligada na autorização da loja: sem ela, 403 permissao-retirada (a loja não liberou ou tirou — pare de buscar). Leva só os campos do pedido (o período, quantas postagens de cada formato, o objetivo, o produto em destaque e o nome de quem pediu); nunca a conversa com o Mister.",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ListaDePedidosDePlano"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Integração (token por loja)"
+        ],
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/integracao/marketing/pedidos-de-plano/{id}": {
+      "get": {
+        "operationId": "IntegracaoApiController_buscarPedidoDePlano",
+        "summary": "Busca um pedido de plano pelo número. A primeira busca marca \"buscado\" e dá mais 1 hora para responder.",
+        "description": "O número (id) é único: o Liame cria UM plano por número (buscar ou chegar o aviso duas vezes dá o mesmo plano). Pedido de outra loja ou que não existe: 404 pedido-nao-encontrado. Passou do prazo (1 hora para buscar; buscado, mais 1 hora para responder): 410 pedido-vencido — não monte o plano. Já respondido: volta como está.",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "description": "O número do pedido (o id do aviso marketing.plano.pedido ou da lista).",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PedidoDePlano"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Integração (token por loja)"
+        ],
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/integracao/marketing/pedidos-de-plano/{id}/resposta": {
+      "post": {
+        "operationId": "IntegracaoApiController_responderPedidoDePlano",
+        "summary": "Responde um pedido de plano: pronto, nao_deu (com o motivo da lista) ou ja_havia. Uma resposta por pedido.",
+        "description": "pronto leva o plano (início, fim, postagens, custo em US$, fotos faltando, o dia de decidir e o link do Liame); nao_deu leva o motivo de uma lista fechada (o Regem escreve a frase ao presidente); ja_havia pode levar quem pediu o plano que já espera aprovação e quando. Campo fora do formato é RECUSADO (422 formato-invalido), nunca descartado. A mesma resposta de novo: a mesma resposta, com Idempotent-Replayed: true; outra resposta: 409 resposta-em-conflito; depois do prazo: 409 pedido-vencido (nada gravado).",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "description": "O número do pedido.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ResponderPedidoDePlano"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PedidoDePlanoRespondido"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Integração (token por loja)"
+        ],
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
     "/api/v1/integracao/cupons/{id}/desativar": {
       "post": {
         "operationId": "IntegracaoApiController_desativarCupom",
@@ -26113,7 +26227,7 @@
     "/api/v1/aplicativos-conectados/{id}/parar-de-receber": {
       "post": {
         "operationId": "AutorizacaoLojaController_pararDeReceber",
-        "summary": "Tira uma permissão opcional de um acesso (hoje, o resumo do marketing); as outras ficam. Auditado.",
+        "summary": "Tira uma permissão opcional de um acesso (o resumo do marketing ou os pedidos de plano pelo Mister); as outras ficam. Auditado.",
         "parameters": [
           {
             "name": "id",
@@ -26137,7 +26251,8 @@
                   "permissao": {
                     "type": "string",
                     "enum": [
-                      "marketing.resumo.enviar"
+                      "marketing.resumo.enviar",
+                      "marketing.plano.atender"
                     ]
                   }
                 }
@@ -34057,6 +34172,263 @@
           "gerado_em",
           "recebido_em",
           "situacao"
+        ]
+      },
+      "QuemPediuOPlano": {
+        "type": "object",
+        "properties": {
+          "nome": {
+            "type": "string",
+            "description": "O nome de quem pediu (um presidente da empresa), até 60 letras."
+          }
+        },
+        "required": [
+          "nome"
+        ]
+      },
+      "PeriodoDoPedido": {
+        "type": "object",
+        "properties": {
+          "inicio": {
+            "type": "string",
+            "description": "O primeiro dia do plano pedido (AAAA-MM-DD)."
+          },
+          "fim": {
+            "type": "string",
+            "description": "O último dia do plano pedido (AAAA-MM-DD)."
+          }
+        },
+        "required": [
+          "inicio",
+          "fim"
+        ]
+      },
+      "FormatoDoPedido": {
+        "type": "object",
+        "properties": {
+          "formato": {
+            "type": "string",
+            "enum": [
+              "foto",
+              "carrossel",
+              "reels",
+              "stories",
+              "video"
+            ],
+            "description": "O formato da postagem."
+          },
+          "quantidade": {
+            "type": "number",
+            "minimum": 1,
+            "maximum": 100,
+            "description": "Quantas postagens desse formato no período."
+          }
+        },
+        "required": [
+          "formato",
+          "quantidade"
+        ]
+      },
+      "PedidoDePlano": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "O número do pedido: o Liame cria UM plano por número (chegar duas vezes dá o mesmo plano)."
+          },
+          "loja_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "A loja do pedido (a do acesso)."
+          },
+          "situacao": {
+            "type": "string",
+            "enum": [
+              "aguardando",
+              "buscado",
+              "pronto",
+              "nao_deu",
+              "ja_havia",
+              "vencido"
+            ],
+            "description": "aguardando a busca, buscado, pronto, nao_deu, ja_havia ou vencido."
+          },
+          "pedido_em": {
+            "type": "string",
+            "description": "Quando o pedido foi feito (instante ISO 8601)."
+          },
+          "vence_em": {
+            "type": "string",
+            "description": "Até quando o pedido vale: 1 hora para buscar; buscado, mais 1 hora para responder. Vencido, o Regem recusa a resposta e o plano não deve ser feito."
+          },
+          "buscado_em": {
+            "type": "string",
+            "nullable": true,
+            "description": "Quando foi buscado pelo número pela primeira vez."
+          },
+          "pedido_por": {
+            "$ref": "#/components/schemas/QuemPediuOPlano"
+          },
+          "periodo": {
+            "$ref": "#/components/schemas/PeriodoDoPedido"
+          },
+          "formatos": {
+            "description": "Quantas postagens de cada formato.",
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/FormatoDoPedido"
+            }
+          },
+          "objetivo": {
+            "type": "string",
+            "nullable": true,
+            "description": "O objetivo do plano atual (a mesma chave do resumo do marketing)."
+          },
+          "produto_destaque": {
+            "type": "string",
+            "nullable": true,
+            "description": "O produto em destaque no plano atual (até 80 letras)."
+          }
+        },
+        "required": [
+          "id",
+          "loja_id",
+          "situacao",
+          "pedido_em",
+          "vence_em",
+          "pedido_por",
+          "periodo",
+          "formatos"
+        ]
+      },
+      "ListaDePedidosDePlano": {
+        "type": "object",
+        "properties": {
+          "pedidos": {
+            "description": "Os pedidos ainda abertos desta loja (no máximo um). A lista não marca nada.",
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PedidoDePlano"
+            }
+          }
+        },
+        "required": [
+          "pedidos"
+        ]
+      },
+      "PlanoDaResposta": {
+        "type": "object",
+        "properties": {
+          "inicio": {
+            "type": "string",
+            "description": "O primeiro dia do plano (AAAA-MM-DD)."
+          },
+          "fim": {
+            "type": "string",
+            "description": "O último dia do plano (AAAA-MM-DD)."
+          },
+          "postagens": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1000,
+            "description": "Quantas postagens o plano tem."
+          },
+          "custo_usd": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1000,
+            "description": "O custo de IA do plano, em dólar (até 2 casas). O Mister repete sem converter."
+          },
+          "fotos_faltando": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1000,
+            "description": "Quantas fotos faltam para o plano sair."
+          },
+          "decidir_ate": {
+            "type": "string",
+            "description": "O dia de decidir (AAAA-MM-DD): o Mister lembra UMA vez nesse dia, se o plano ainda esperar a aprovação."
+          },
+          "link": {
+            "type": "string",
+            "description": "A tela do plano no Liame. Só do endereço do Liame (https)."
+          }
+        }
+      },
+      "ResponderPedidoDePlano": {
+        "type": "object",
+        "properties": {
+          "situacao": {
+            "type": "string",
+            "enum": [
+              "pronto",
+              "nao_deu",
+              "ja_havia"
+            ],
+            "description": "pronto (o plano espera a aprovação no Liame), nao_deu (com o motivo) ou ja_havia (já havia um plano)."
+          },
+          "motivo": {
+            "type": "string",
+            "enum": [
+              "montagem_falhou",
+              "limite_do_mes",
+              "limite_de_custo",
+              "formato_desligado",
+              "conta_desconectada",
+              "funcao_desligada",
+              "outro"
+            ],
+            "description": "Só no nao_deu, e obrigatório nele. Uma chave da lista: o Regem escreve a frase."
+          },
+          "plano": {
+            "description": "O plano: obrigatório no pronto; no ja_havia, o que já havia.",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/PlanoDaResposta"
+              }
+            ]
+          },
+          "quem_pediu": {
+            "type": "string",
+            "description": "Só no ja_havia: o primeiro nome de quem pediu o plano que já havia (até 60 letras)."
+          },
+          "pedido_em": {
+            "type": "string",
+            "description": "Só no ja_havia: quando o plano que já havia foi pedido (instante ISO 8601 com fuso)."
+          }
+        },
+        "required": [
+          "situacao"
+        ]
+      },
+      "PedidoDePlanoRespondido": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "situacao": {
+            "type": "string",
+            "enum": [
+              "aguardando",
+              "buscado",
+              "pronto",
+              "nao_deu",
+              "ja_havia",
+              "vencido"
+            ]
+          },
+          "respondido_em": {
+            "type": "string",
+            "description": "Quando o Regem gravou a resposta (instante ISO 8601)."
+          }
+        },
+        "required": [
+          "id",
+          "situacao",
+          "respondido_em"
         ]
       },
       "ImportarExtratoDto": {

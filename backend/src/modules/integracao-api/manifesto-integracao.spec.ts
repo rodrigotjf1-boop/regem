@@ -88,7 +88,7 @@ describe('manifesto da porta de integração (Padrão §13)', () => {
   it('cada rota do controller está no manifesto, com o método, o caminho e a permissão do código: nenhuma a mais, nenhuma a menos', () => {
     const doManifesto = ROTAS_DA_PORTA.map((r) => `${r.metodo} ${r.caminho} ${r.permissao ?? '-'}`).sort();
     expect(doManifesto).toEqual(rotasDoController());
-    expect(doManifesto.length).toBe(19); // + os canais da Central (mig 398) + os pedidos por bairro (Liame, D-RG-8) + os públicos do perfil (mig 483) + o resumo do marketing (mig 541)
+    expect(doManifesto.length).toBe(22); // + os canais da Central (mig 398) + os pedidos por bairro (Liame, D-RG-8) + os públicos do perfil (mig 483) + o resumo do marketing (mig 541) + as 3 do pedido de plano (mig 603, P55)
   });
 
   it('cada parâmetro de consulta que o controller lê está no manifesto, com a obrigatoriedade do @ApiQuery: nenhum a mais, nenhum a menos (INT-R1-90)', () => {
@@ -171,11 +171,12 @@ describe('manifesto da porta de integração (Padrão §13)', () => {
     expect(m['x-dms-permissoes']['clientes.telefone.ler'].frase).toMatch(/^O telefone de quem fez o pedido/);
   });
 
-  it('os avisos: os seis tipos das tabelas do aviso, com o exemplo de corpoDoAviso, só com o gatilho', () => {
+  it('os avisos: os tipos das tabelas do aviso e o do pedido de plano (P55), cada um com o exemplo do código, só com o gatilho', () => {
     const m = manifestoDaPorta() as any;
     const tipos = (m['x-dms-avisos'] as Array<{ tipo: string; permissao: string; exemplo: Record<string, unknown> }>).map((a) => `${a.tipo} ${a.permissao}`).sort();
-    const daTabela = [...Object.values(EVENTO_DO_RECURSO), ...Object.values(EVENTO_DO_RETRATO)].map((e) => `${e.tipo} ${e.escopo}`).sort();
-    expect(tipos).toEqual(daTabela);
+    const daTabela = [...Object.values(EVENTO_DO_RECURSO), ...Object.values(EVENTO_DO_RETRATO)].map((e) => `${e.tipo} ${e.escopo}`);
+    // O pedido de plano não é novidade de um recurso: tem a sua própria fila (`marketing_pedido_plano`), fora das tabelas.
+    expect(tipos).toEqual([...daTabela, 'marketing.plano.pedido marketing.plano.atender'].sort());
     for (const a of m['x-dms-avisos']) expect(problemasDoGatilho(a.exemplo, a.tipo)).toEqual([]);
   });
 

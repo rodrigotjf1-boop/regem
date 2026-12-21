@@ -4292,6 +4292,9 @@ const SO_NUVEM = new Set([
   // O resumo do marketing que o Liame grava pela porta de integração (mig 541, PC11a, @cloud-only): quem recebe e quem o
   // Mister lê é a nuvem — a loja não tem esta tabela.
   'marketing_resumo',
+  // O pedido do próximo plano de conteúdo feito ao Mister (mig 603, P55, @cloud-only): quem guarda, avisa o Liame, recebe a
+  // resposta e conta a quem pediu é a nuvem — a loja não tem esta tabela.
+  'marketing_pedido_plano',
   // Os avisos do Mister (mig 419, @cloud-only): para onde vai cada tipo e os episódios com a trilha. Quem avisa é a nuvem.
   'mister_aviso_regra',
   'mister_aviso',

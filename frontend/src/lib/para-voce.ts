@@ -9,7 +9,8 @@ export type NivelDoBotao = 'toque' | 'pin' | 'conversa';
 
 export type CartaoParaVoce = {
   id: string;
-  fonte: 'aviso' | 'proposta' | 'documento' | 'sugestao';
+  // 'plano': o pedido do próximo plano ao Liame (P55, mig 603), só do presidente que pediu.
+  fonte: 'aviso' | 'proposta' | 'documento' | 'sugestao' | 'plano';
   situacao: SituacaoDoCartao;
   tipo: string;
   area: string | null;
@@ -29,6 +30,8 @@ export type CartaoParaVoce = {
   podeCalar: boolean;
   podeRefazer: boolean;
   perguntaSeFezFalta: boolean;
+  /** Um link para fora (o plano pronto: "Abrir no Liame"); só o endereço que o servidor conferiu. */
+  link?: { titulo: string; url: string };
 };
 
 export type ParaVoceLido = {

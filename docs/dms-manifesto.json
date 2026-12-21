@@ -1249,6 +1249,195 @@
           }
         }
       }
+    },
+    "/api/v1/integracao/marketing/pedidos-de-plano": {
+      "get": {
+        "operationId": "get_api_v1_integracao_marketing_pedidos_de_plano",
+        "summary": "Os pedidos de plano da loja ainda abertos e no prazo (feitos ao Mister pelo presidente), do mais antigo ao mais novo, até 20. Só os campos do pedido; nunca a conversa. Sem a permissão: 403 permissao-retirada.",
+        "x-dms-permissao": "marketing.plano.atender",
+        "responses": {
+          "200": {
+            "description": "Sucesso",
+            "content": {
+              "application/json": {
+                "example": {
+                  "pedidos": [
+                    {
+                      "id": "1f0c2a3b-0000-4000-8000-000000000013",
+                      "loja_id": "1f0c2a3b-0000-4000-8000-000000000001",
+                      "situacao": "aguardando",
+                      "pedido_em": "2026-12-21T12:00:00.000Z",
+                      "vence_em": "2026-12-21T13:00:00.000Z",
+                      "buscado_em": null,
+                      "pedido_por": {
+                        "nome": "Ana"
+                      },
+                      "periodo": {
+                        "inicio": "2027-01-11",
+                        "fim": "2027-02-10"
+                      },
+                      "formatos": [
+                        {
+                          "formato": "reels",
+                          "quantidade": 4
+                        },
+                        {
+                          "formato": "carrossel",
+                          "quantidade": 4
+                        },
+                        {
+                          "formato": "stories",
+                          "quantidade": 4
+                        }
+                      ],
+                      "objetivo": "engajamento",
+                      "produto_destaque": "Hambúrguer da casa"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Erro no formato do Padrão (§7)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problema"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/integracao/marketing/pedidos-de-plano/{id}": {
+      "get": {
+        "operationId": "get_api_v1_integracao_marketing_pedidos_de_plano_id",
+        "summary": "Busca um pedido de plano pelo número e marca \"buscado\" (a partir daí, 1 hora para responder). O número é único: chegar duas vezes = o mesmo plano. Não achado, 404 pedido-nao-encontrado; passou do prazo, 410 pedido-vencido (não monte o plano); já respondido, volta como está.",
+        "x-dms-permissao": "marketing.plano.atender",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Sucesso",
+            "content": {
+              "application/json": {
+                "example": {
+                  "id": "1f0c2a3b-0000-4000-8000-000000000013",
+                  "loja_id": "1f0c2a3b-0000-4000-8000-000000000001",
+                  "situacao": "buscado",
+                  "pedido_em": "2026-12-21T12:00:00.000Z",
+                  "vence_em": "2026-12-21T13:00:00.000Z",
+                  "buscado_em": "2026-12-21T12:01:30.000Z",
+                  "pedido_por": {
+                    "nome": "Ana"
+                  },
+                  "periodo": {
+                    "inicio": "2027-01-11",
+                    "fim": "2027-02-10"
+                  },
+                  "formatos": [
+                    {
+                      "formato": "reels",
+                      "quantidade": 4
+                    },
+                    {
+                      "formato": "carrossel",
+                      "quantidade": 4
+                    },
+                    {
+                      "formato": "stories",
+                      "quantidade": 4
+                    }
+                  ],
+                  "objetivo": "engajamento",
+                  "produto_destaque": "Hambúrguer da casa"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Erro no formato do Padrão (§7)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problema"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/integracao/marketing/pedidos-de-plano/{id}/resposta": {
+      "post": {
+        "operationId": "post_api_v1_integracao_marketing_pedidos_de_plano_id_resposta",
+        "summary": "Responde o pedido: pronto (com o plano: início, fim, postagens, custo, fotos faltando, o dia de decidir e o link do Liame), nao_deu (com o motivo, de uma lista fechada) ou ja_havia (com quem pediu e quando). A mesma resposta de novo devolve a gravada (Idempotent-Replayed: true); outra, 409 resposta-em-conflito; passou do prazo, 409 pedido-vencido; campo fora do formato, 422 formato-invalido; mais de 8 KB, 413 corpo-grande.",
+        "x-dms-permissao": "marketing.plano.atender",
+        "x-dms-escrita": "substituicao",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "example": {
+                "situacao": "pronto",
+                "plano": {
+                  "inicio": "2027-01-11",
+                  "fim": "2027-02-10",
+                  "postagens": 12,
+                  "custo_usd": 1.4,
+                  "fotos_faltando": 2,
+                  "decidir_ate": "2027-01-08",
+                  "link": "https://app.agencialiame.com/agenda?semana=2027-01-11"
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Sucesso",
+            "content": {
+              "application/json": {
+                "example": {
+                  "id": "1f0c2a3b-0000-4000-8000-000000000013",
+                  "situacao": "pronto",
+                  "respondido_em": "2026-12-21T12:20:00.000Z"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Erro no formato do Padrão (§7)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problema"
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
@@ -1417,6 +1606,13 @@
         "dms"
       ],
       "sensivel": false
+    },
+    "marketing.plano.atender": {
+      "frase": "O Liame lê o período, os formatos e o nome de quem pediu, e diz ao Mister se deu certo. Não lê a sua conversa.",
+      "classes": [
+        "dms"
+      ],
+      "sensivel": false
     }
   },
   "x-dms-limite": [
@@ -1499,6 +1695,16 @@
       "descricao": "Um produto ou adicional esgotou ou voltou na loja: leia /catalogo com ?versao=.",
       "exemplo": {
         "tipo": "disponibilidade.alterada",
+        "loja_id": "1f0c2a3b-0000-4000-8000-000000000001"
+      }
+    },
+    {
+      "tipo": "marketing.plano.pedido",
+      "permissao": "marketing.plano.atender",
+      "descricao": "Há um pedido de plano para buscar: leia /marketing/pedidos-de-plano/{id} em até 1 hora.",
+      "exemplo": {
+        "tipo": "marketing.plano.pedido",
+        "id": "1f0c2a3b-0000-4000-8000-000000000013",
         "loja_id": "1f0c2a3b-0000-4000-8000-000000000001"
       }
     }

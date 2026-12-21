@@ -40,6 +40,8 @@ import { MisterEntradaService, QuemTocou } from './mister-entrada.service';
 import { EscopoDoMister, MisterFerramentasService } from './mister-ferramentas.service';
 import { AJUSTES_DO_MARKETING_PADRAO, lerAjustesDoMarketing } from './mister-marketing.leitura';
 import { MisterNumeroService } from './mister-numero.service';
+import { cartaoDoPedido } from './mister-pedido-plano';
+import { lerPedidosDaPessoa } from './mister-pedido-plano.service';
 import { botoesDoPadrao, textoDaSugestao } from './mister-padroes';
 import { MisterPreferenciaService, OrdensDaPessoa } from './mister-preferencia.service';
 import { PROCEDIMENTOS, PROCEDIMENTO_DE_SESSAO, propostaDoAviso } from './mister-procedimentos';
@@ -204,12 +206,14 @@ export class MisterParaVoceService {
 
   private async itens(e: EscopoDoMister): Promise<{ itens: CartaoParaVoce[]; cortado: boolean }> {
     const agora = new Date();
-    const [ordens, { avisos, regras, lidos }, propostas, documentos, sugestoes] = await Promise.all([
+    const [ordens, { avisos, regras, lidos }, propostas, documentos, sugestoes, pedidosDePlano] = await Promise.all([
       this.preferencia.ordens(e),
       this.avisosComAsRegras(e),
       this.propostas.daPessoa({ tenantId: e.tenantId, colaboradorId: e.colaboradorId, nivel: e.nivel, lojas: e.lojas.map((l) => l.id), dias: DIAS, limite: POR_FONTE }),
       e.nivel === 'presidente' ? this.lerDocumentos(e) : Promise.resolve([]),
       this.lerSugestoes(e),
+      // P55 (mig 603): os pedidos de plano que ESTA pessoa fez (D-PC-102: o desfecho é só de quem pediu; só o presidente pede).
+      e.nivel === 'presidente' ? lerPedidosDaPessoa(this.db, e.tenantId, e.colaboradorId, e.lojas.map((l) => l.id)) : Promise.resolve([]),
     ]);
     const loja = (id: string | null) => (id && e.lojas.length > 1 ? (e.lojas.find((l) => l.id === id)?.nome ?? null) : null);
     const doAviso = new Map<string, PropostaDaPessoa>();
@@ -234,6 +238,7 @@ export class MisterParaVoceService {
       const c = this.cartaoDaSugestao(e, s);
       if (c) saida.push({ ...c, loja: loja(s.unidadeId ?? null) });
     }
+    for (const p of pedidosDePlano) saida.push({ ...cartaoDoPedido(p, agora, horaNoFuso), loja: loja(p.unidadeId) });
     return { itens: saida, cortado: lidos >= POR_FONTE || propostas.length >= POR_FONTE || documentos.length >= POR_FONTE };
   }
 
@@ -478,7 +483,7 @@ export class MisterParaVoceService {
   // ───────────────────────────── o cartão pedido pela tela ─────────────────────────────
 
   private lerId(id: string): { fonte: FonteDoCartao; uuid: string } {
-    const m = /^(aviso|proposta|documento|sugestao):(.+)$/.exec(String(id ?? ''));
+    const m = /^(aviso|proposta|documento|sugestao|plano):(.+)$/.exec(String(id ?? ''));
     if (!m || !UUID.test(m[2])) throw new NotFoundException('Não achei isso.');
     return { fonte: m[1] as FonteDoCartao, uuid: m[2].toLowerCase() };
   }
@@ -497,8 +502,14 @@ export class MisterParaVoceService {
     const c = await this.cartao(e, id);
     const { fonte, uuid } = this.lerId(id);
     if (fonte !== 'aviso') {
-      const origem = { proposta: 'Nasceu de um pedido feito pela conversa com o Mister.', documento: 'Nasceu de uma foto que você mandou ao Mister.', sugestao: 'O Mister percebeu que isto se repete, e sugere uma vez.' }[fonte];
-      return { cartao: c, porQue: origem, caminho: [{ quando: c.desde, texto: fonte === 'documento' ? 'A foto chegou' : fonte === 'sugestao' ? 'O Mister sugeriu a você' : 'O pedido foi montado' }] };
+      const origem = {
+        proposta: 'Nasceu de um pedido feito pela conversa com o Mister.',
+        documento: 'Nasceu de uma foto que você mandou ao Mister.',
+        sugestao: 'O Mister percebeu que isto se repete, e sugere uma vez.',
+        plano: 'Você pediu o próximo plano ao Mister; o Liame monta e responde. Só você recebe a resposta.',
+      }[fonte];
+      const texto = fonte === 'documento' ? 'A foto chegou' : fonte === 'sugestao' ? 'O Mister sugeriu a você' : fonte === 'plano' ? 'Você pediu o plano' : 'O pedido foi montado';
+      return { cartao: c, porQue: origem, caminho: [{ quando: c.desde, texto }] };
     }
     const [a] = await this.lerAvisos(e, uuid);
     const regra = ehTipoDeAviso(c.tipo) ? (await this.config.regrasDe([e.tenantId])).get(e.tenantId)!.get(c.tipo) : undefined;

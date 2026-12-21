@@ -20,7 +20,7 @@ import { DialogoRevogar } from '@/components/integracoes/dialogo-revogar';
 import { GavetaDoAcesso } from '@/components/integracoes/gaveta-do-acesso';
 import { SeloApp } from '@/components/integracoes/selo-app';
 import {
-  PARAR_DE_RECEBER, TEXTO_APP, type Acesso, type Aplicativo, autorizadoPor, comoMudar, comoSaiu, fraseAoRevogar, haQuanto, resumoDoAcesso,
+  PARAR_DE_RECEBER, TEXTO_APP, type Acesso, type Aplicativo, autorizacaoEmPartes, comoMudar, fraseAoRevogar, haQuanto, resumoDoAcesso, saidaEmPartes,
 } from '@/components/integracoes/textos';
 import { Dialogo } from '@/components/ui/sobreposto';
 
@@ -48,6 +48,16 @@ const SITUACOES: Situacao<Linha>[] = [
   { rotulo: 'Revogados', filtro: (l) => !l.acesso.ativo },
 ];
 const ID_TITULO = 'aplicativos-titulo';
+
+/** Quem fez em cima e a data embaixo, sem partir: numa frase só, a coluna estreita quebrava em 3 linhas (V45, ERR-1822). */
+function QuemEQuando({ quem, quando }: { quem: string; quando: string }) {
+  return (
+    <>
+      {quem}
+      {quando && <span className={`block whitespace-nowrap text-xs ${texto2}`}>{quando}</span>}
+    </>
+  );
+}
 
 // Configurações → Aplicativos conectados (trilha C, C1b; mockup `mockups/regem-configuracoes.html`, que
 // levou a tela de 01/10/2026 ao modelo de lista): as ferramentas que leem dados das lojas com a
@@ -158,7 +168,7 @@ export default function AplicativosConectadosPage() {
       setParando(null);
       await carregar([acesso.id]);
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : 'Não foi possível parar de receber. Tente de novo.');
+      toast.error(e instanceof Error ? e.message : 'Não foi possível parar agora. Tente de novo.');
     } finally {
       setTirando(false);
     }
@@ -259,8 +269,11 @@ export default function AplicativosConectadosPage() {
                       return <>{r.recebe}{r.nota && <span className={`block text-xs ${texto2}`}>{r.nota}</span>}</>;
                     },
                   },
-                  { titulo: 'Autorizado por', celula: (l) => autorizadoPor(l.acesso) },
-                  { titulo: 'Último acesso', celula: (l) => (l.acesso.ativo ? haQuanto(l.acesso.ultimoUsoEm, agora) : comoSaiu(l.acesso, l.app.rotulo)) },
+                  {
+                    titulo: 'Autorizado por',
+                    celula: (l) => <QuemEQuando {...autorizacaoEmPartes(l.acesso)} />,
+                  },
+                  { titulo: 'Último acesso', celula: (l) => (l.acesso.ativo ? haQuanto(l.acesso.ultimoUsoEm, agora) : <QuemEQuando {...saidaEmPartes(l.acesso, l.app.rotulo)} />) },
                   {
                     titulo: 'Situação',
                     // O acesso de parceiro parado há 90 dias está ativo, mas não lê nada até a loja autorizar de novo.
@@ -327,7 +340,7 @@ export default function AplicativosConectadosPage() {
                 Cancelar
               </Button>
               <Button type="button" variant="destructive" onClick={() => void pararDeReceber()} disabled={tirando}>
-                {tirando ? 'Parando…' : 'Parar de receber'}
+                {tirando ? 'Parando…' : PARAR_DE_RECEBER[parando.permissao].confirmar}
               </Button>
             </>
           }

@@ -13,9 +13,10 @@ import { cnpjComMascara as mascaraDoCnpj, cnpjLimpo, FORMA_DO_CNPJ, raizDoCnpj a
 /**
  * Sobe a cada mudança de uma frase que o presidente lê: a prova guarda a versão do texto que ele viu. A 2 (PC11a, mig 541,
  * D-PC-40): o grupo "O que o Liame envia ao seu Regem" e "Falar pelo Mister" em "O que o Liame não pode". A versão é só da
- * prova de cada autorização NOVA: a ligação que já existe não depende dela (não cai, não pede autorização de novo).
+ * prova de cada autorização NOVA: a ligação que já existe não depende dela (não cai, não pede autorização de novo). A 3 (P55,
+ * mig 603, D-PC-97 a D-PC-102): "Buscar os pedidos de plano que você faz ao Mister" no mesmo grupo do que o Liame envia.
  */
-export const VERSAO_DO_TEXTO = 2;
+export const VERSAO_DO_TEXTO = 3;
 /**
  * A versão do texto do APLICATIVO DE PARCEIRO (F4, parte F, R1b): outro texto (a empresa conferida, a confirmação
  * sempre, a janela de leitura), com a numeração própria. A prova diz de que classe é (`classe: 'parceiro'`).
@@ -143,6 +144,15 @@ export const PERMISSAO_NA_TELA: Partial<
     curta: 'o resumo',
     noAssunto: 'mandar o resumo do marketing',
   },
+  // Liame (mig 603, P55, D-PC-97 a D-PC-102): o Liame busca o pedido de plano que o presidente faz ao Mister e diz ao Mister se
+  // deu certo — no mesmo grupo do que ele envia (`gravam`), desligada de fábrica. A frase é a do protótipo P55.
+  'marketing.plano.atender': {
+    rotulo: 'Buscar os pedidos de plano que você faz ao Mister',
+    frase: 'O Liame lê o período, os formatos e o nome de quem pediu, e diz ao Mister se deu certo. Não lê a sua conversa.',
+    naFrase: 'buscar os pedidos de plano que você faz ao Mister',
+    curta: 'os pedidos de plano',
+    noAssunto: 'buscar os pedidos de plano feitos ao Mister',
+  },
   // Farol (F6 do hub, 15/11/2026): as fichas e a fila da cozinha, com as frases que o parceiro já lê
   // (`FRASES_DO_PARCEIRO`, aprovadas em 10/10/2026). Nenhuma leva preço, custo ou cliente.
   'fichas.ler': { rotulo: 'Fichas técnicas', frase: 'Os ingredientes de cada ficha, com quantidade e unidade. Sem custo.', naFrase: 'as fichas técnicas', curta: 'as fichas' },
@@ -269,12 +279,14 @@ export const APLICATIVOS_DO_CLIQUE: Record<string, AplicativoDoClique> = {
     faz: 'mede quais anúncios viraram pedido no caixa',
     inicio: 'https://app.agencialiame.com',
     necessarias: ['pedidos.ler', 'clientes.anonimizacao.ler', 'cupons.ler', 'cupons.uso.ler', 'atendimento.canais.ler'],
-    opcionais: ['custos.ler', 'cupons.criar', 'clientes.telefone.ler', 'clientes.audiencias.ler', 'marketing.resumo.enviar'],
+    opcionais: ['custos.ler', 'cupons.criar', 'clientes.telefone.ler', 'clientes.audiencias.ler', 'marketing.resumo.enviar', 'marketing.plano.atender'],
     dadoPessoal: ['clientes.telefone.ler'],
     financeiras: ['custos.ler'],
-    // PC11a (D-PC-41): o resumo do marketing é gravado no Regem, num grupo próprio da tela.
+    // PC11a (D-PC-41): o resumo do marketing é gravado no Regem, num grupo próprio da tela. P55 (mig 603): a resposta ao pedido
+    // de plano também é gravada no Regem (o "ficou pronto", o "não deu"), no mesmo grupo.
     gravam: {
       'marketing.resumo.enviar': 'O Liame só guarda este resumo para o Mister ler; não muda nada da loja.',
+      'marketing.plano.atender': 'Só um presidente pede, pelo Mister. O plano novo espera a sua aprovação no Liame, como sempre.',
     },
     oQueVai: {
       'marketing.resumo.enviar': {
@@ -283,6 +295,13 @@ export const APLICATIVOS_DO_CLIQUE: Record<string, AplicativoDoClique> = {
           'links e cupons do plano; a verba e o retorno das campanhas; a meta do plano; as fotos que faltam; as datas que vêm ' +
           'aí; as sugestões com o número de cada uma; os avisos (conta desconectada, post que falhou, aprovação vencendo).',
         nuncaVai: 'nome ou telefone de cliente, texto de comentário ou de Direct, senha ou chave de acesso.',
+      },
+      // P55 (D-PC-98): só campos — nunca a conversa com o Mister.
+      'marketing.plano.atender': {
+        vai:
+          'o pedido: o período, quantas postagens de cada formato, o objetivo, o produto em destaque e o nome de quem pediu. ' +
+          'O Liame responde ao Mister se o plano ficou pronto, se não deu (e por quê) ou se já havia um plano.',
+        nuncaVai: 'a sua conversa com o Mister, nome ou telefone de cliente, senha ou chave de acesso.',
       },
     },
     motivos: {
@@ -296,6 +315,7 @@ export const APLICATIVOS_DO_CLIQUE: Record<string, AplicativoDoClique> = {
       'atendimento.canais.ler': 'Para o Liame não responder o Direct nem o Messenger que a Central do Regem já atende.',
       'clientes.audiencias.ler': 'Para planejar cada campanha e anúncio pelo tamanho do público, sem saber quem são os clientes.',
       'marketing.resumo.enviar': 'Para o Mister responder como vai o marketing e avisar o que pede atenção, sem você abrir o Liame.',
+      'marketing.plano.atender': 'Para você pedir o próximo plano ao Mister, no WhatsApp ou em "Para você", sem abrir o Liame.',
     },
     semElas: {
       'custos.ler': 'Desligado: a margem fica desconhecida, nunca zero. O resto funciona.',
@@ -303,6 +323,7 @@ export const APLICATIVOS_DO_CLIQUE: Record<string, AplicativoDoClique> = {
       'clientes.telefone.ler': 'Desligado: o Liame não liga a conversa ao pedido. O resto funciona.',
       'clientes.audiencias.ler': 'Desligado: o Liame não vê o tamanho dos públicos do perfil. O resto funciona.',
       'marketing.resumo.enviar': 'Desligado: o Mister não fala do marketing. O resto funciona.',
+      'marketing.plano.atender': 'Desligado: o próximo plano se pede no Liame. O resto funciona.',
     },
     naoPode: [
       {

@@ -316,7 +316,7 @@ descrever('o resumo do marketing pela porta (PC11a)', () => {
     const e = await empresa('Nova', ['Nova Loja']);
     const { tela, permissoes } = await clique(e, { escopo: COM_O_RESUMO, opcionais: [] });
     expect(tela.modo).toBe('nova');
-    expect(tela.versao).toBe(2);
+    expect(tela.versao).toBe(3);
     expect(tela.envia.map((p: any) => [p.id, p.opcional, p.grava])).toEqual([
       ['marketing.resumo.enviar', true, 'O Liame só guarda este resumo para o Mister ler; não muda nada da loja.'],
     ]);
@@ -324,7 +324,7 @@ descrever('o resumo do marketing pela porta (PC11a)', () => {
     expect(tela.naoPode.map((n: any) => n.rotulo)).toContain('Falar pelo Mister');
     expect(permissoes).toEqual(['pedidos.ler', 'cupons.ler']);
     const [prova] = await q(`select texto_versao, opcionais_desligados, texto->'envia' as envia from integracao_autorizacao where tenant_id = $1`, [e.tenant]);
-    expect(prova.texto_versao).toBe(2);
+    expect(prova.texto_versao).toBe(3);
     expect(prova.opcionais_desligados).toEqual(['marketing.resumo.enviar']);
     expect(prova.envia.map((p: any) => [p.id, p.ligada])).toEqual([['marketing.resumo.enviar', false]]);
   });
