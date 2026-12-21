@@ -364,20 +364,33 @@ export function comoMudar(a: Pick<Aplicativo, 'cliente' | 'rotulo' | 'abrangenci
 
 /** Quem autorizou e quando; o que veio pelo console aparece como da distribuição. */
 export function autorizadoPor(a: Acesso): string {
-  return a.via === 'distribuicao' ? `Distribuição DMS, em ${dia(a.criadoEm)}` : `${a.autorizadoPor}, em ${diaEHora(a.criadoEm)}`;
+  const { quem, quando } = autorizacaoEmPartes(a);
+  return `${quem}, ${quando}`;
+}
+
+/** O mesmo, em duas partes: a coluna da lista põe o nome em cima e a data embaixo, sem partir a data (V45, ERR-1822). */
+export function autorizacaoEmPartes(a: Acesso): { quem: string; quando: string } {
+  return a.via === 'distribuicao' ? { quem: 'Distribuição DMS', quando: `em ${dia(a.criadoEm)}` } : { quem: a.autorizadoPor, quando: `em ${diaEHora(a.criadoEm)}` };
 }
 
 /** A coluna "Último acesso" de uma linha revogada: o que aconteceu com ela. */
 export function comoSaiu(a: Acesso, rotuloDoApp: string): string {
-  const quando = a.revogadoEm ? dia(a.revogadoEm) : '';
+  const { quem, quando } = saidaEmPartes(a, rotuloDoApp);
+  return quando ? `${quem}, ${quando}` : quem;
+}
+
+/** O mesmo, em duas partes, para a coluna da lista (a "troca" é uma frase só: a data faz parte dela). */
+export function saidaEmPartes(a: Acesso, rotuloDoApp: string): { quem: string; quando: string } {
+  const data = a.revogadoEm ? dia(a.revogadoEm) : '';
+  const quando = `em ${data}`;
   switch (a.revogadoPor?.tipo) {
     case 'troca':
-      return `Trocado pela autorização de ${quando}`;
+      return { quem: `Trocado pela autorização de ${data}`, quando: '' };
     case 'loja':
-      return `Revogado por ${a.revogadoPor.nome ?? 'um presidente'}, em ${quando}`;
+      return { quem: `Revogado por ${a.revogadoPor.nome ?? 'um presidente'}`, quando };
     case 'aplicativo':
-      return `Desconectado pelo ${rotuloDoApp}, em ${quando}`;
+      return { quem: `Desconectado pelo ${rotuloDoApp}`, quando };
     default:
-      return `Revogado pela distribuição DMS, em ${quando}`;
+      return { quem: 'Revogado pela distribuição DMS', quando };
   }
 }

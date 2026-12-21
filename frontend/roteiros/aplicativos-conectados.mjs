@@ -28,6 +28,8 @@ const ACESSOS = () => [
   acesso(2, 'Loja Vila Nova', ['pedidos.ler', PEDIDOS]),
   acesso(3, 'Loja Jardim', ['pedidos.ler']),
   acesso(4, 'Loja Antiga', ['pedidos.ler', PEDIDOS], { ativo: false, revogadoEm: haMin(60 * 24), revogadoPor: { tipo: 'loja', nome: 'Ana Souza' } }),
+  // o nome comprido e a revogação pela distribuição: o texto mais largo das duas colunas
+  acesso(5, 'Loja do Shopping', ['pedidos.ler'], { ativo: false, autorizadoPor: 'Maria Fernanda Albuquerque', revogadoEm: haMin(60 * 24), revogadoPor: { tipo: 'distribuicao', nome: null } }),
 ];
 
 const PAINEIS = '[role="dialog"], [role="alertdialog"]';
@@ -108,7 +110,7 @@ export default async function roteiroAplicativosConectados({ nav, base, ok, foto
       const p = decodeURIComponent(new URL(req.url()).pathname.replace(/^.*\/api\/v1/, ''));
       const corpo = req.postData() ? JSON.parse(req.postData()) : null;
       if (p === '/aplicativos-conectados')
-        return responder(route, { aplicativos: [{ cliente: 'liame', rotulo: 'Liame', descricao: 'Marketing da loja: conteúdo, postagens e campanhas', abrangencia: 'loja', ativos: S.acessos.filter((a) => a.ativo).length, acessos: S.acessos }] });
+        return responder(route, { aplicativos: [{ cliente: 'liame', rotulo: 'Liame', descricao: 'Marketing e tráfego pago · lê as vendas para medir os anúncios', abrangencia: 'loja', ativos: S.acessos.filter((a) => a.ativo).length, acessos: S.acessos }] });
       const parar = /^\/aplicativos-conectados\/([^/]+)\/parar-de-receber$/.exec(p);
       if (parar) {
         S.corpos.push({ id: parar[1], corpo });
@@ -146,6 +148,8 @@ export default async function roteiroAplicativosConectados({ nav, base, ok, foto
     const { ctx, page, erros, S } = await abrir(1280);
     const lista = await escrito(page.locator('main'));
     ok(/Pedidos Sem criar cupom · envia o resumo do marketing · atende os pedidos de plano/.test(lista), `a lista diz o que o Liame envia e que atende os pedidos (${umaLinha(lista, 500)})`);
+    ok(/Ana Souza em \d\d\/\d\d\/\d{4} às \d\d:\d\d/.test(lista), 'a lista diz quem autorizou e, na linha de baixo, quando');
+    ok(/Revogado por Ana Souza em \d\d\/\d\d\/\d{4}/.test(lista) && /Revogado pela distribuição DMS em \d\d\/\d\d\/\d{4}/.test(lista), 'a lista diz quem revogou e, na linha de baixo, quando');
     await detalhes(page, 'Loja Centro');
     const g = await escrito(gaveta(page));
     ok(/Envia ao Regem/i.test(g) && /Resumo do marketing para o Mister recebendo/.test(g), 'a gaveta mostra o resumo do marketing em "Envia ao Regem"');
@@ -194,6 +198,7 @@ export default async function roteiroAplicativosConectados({ nav, base, ok, foto
     await detalhes(page, 'Loja Antiga');
     const r = await escrito(gaveta(page));
     ok(/Nada: o acesso foi revogado\./.test(r) && !/Envia ao Regem/i.test(r) && !/Parar os pedidos/.test(r), 'acesso revogado: nada a parar');
+    ok(/Revogado por Ana Souza, em \d\d\/\d\d\/\d{4}/.test(r), 'na gaveta, a frase inteira de quem revogou');
     ok(erros.length === 0, `sem erro na página (${umaLinha(erros.join(' | '))})`);
     await ctx.close();
   }
