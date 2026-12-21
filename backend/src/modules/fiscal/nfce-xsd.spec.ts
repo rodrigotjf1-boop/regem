@@ -9,7 +9,9 @@ import { linhaTaxaServico } from './taxa-servico';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
-// O XML DA NFC-e CONTRA O SCHEMA OFICIAL (XSD do leiaute 4.00, pacote PL_009_V4).
+// O XML DA NFC-e CONTRA O SCHEMA OFICIAL (XSD do leiaute 4.00, pacote 010i v1.02 de 07/12/2026 —
+// NT 2025.002 v1.60 e NT 2026.011; traz os campos da reforma: o grupo IBSCBS e os do Simples da
+// NT 2026.005, `cAtivSN` e `tpRegimeIBSCBS`. Até o 010i o repositório tinha o PL_009_V4).
 //
 // Por que este teste existe: a SEFAZ rejeitou uma nota real com **225 — Falha no Schema XML**
 // apontando `enderEmit/cPais`. O elemento apontado não era o errado: era o que apareceu no
@@ -29,7 +31,12 @@ async function validar(xml: string) {
   const r = await validateXML({
     xml: [{ fileName: 'nfe.xml', contents: xml }],
     schema: [arquivo('nfe_v4.00.xsd')],
-    preload: ['leiauteNFe_v4.00.xsd', 'tiposBasico_v4.00.xsd', 'xmldsig-core-schema_v1.01.xsd'].map(arquivo),
+    preload: [
+      'leiauteNFe_v4.00.xsd',
+      'tiposBasico_v4.00.xsd',
+      'DFeTiposBasicos_v1.00.xsd',
+      'xmldsig-core-schema_v1.01.xsd',
+    ].map(arquivo),
   });
   return { valido: r.valid, erros: (r.errors ?? []).map((e: any) => e.message).join(' | ') };
 }
@@ -225,6 +232,54 @@ describe('o XML que emitimos passa no schema oficial da NF-e 4.00', () => {
     expect(semTabela).not.toContain('vTotTrib');
     expect(semTabela).not.toContain('Trib aprox');
     expect(await validar(semTabela)).toEqual({ valido: true, erros: '' });
+  }, 120000);
+
+  // IBS/CBS da loja do Simples (CRT 1, sem o regime regular — NT 2026.005, tabela 2.3): `cAtivSN` no prod, o `IBSCBS` com o
+  // `gTribSN` depois do COFINS, o `vItem` depois do imposto e, no total, o `IBSCBSTot` com o `gTribSN` e o `vNFTot`.
+  it('com o IBS e a CBS do Simples (gTribSN), frete e desconto rateados — é válida e o total é a soma dos itens', async () => {
+    const inp = entrada({
+      indPres: 4,
+      dest: DESTINO,
+      transportador: TRANSPORTADOR,
+      frete: 7.5,
+      desconto: 3,
+      itens: [
+        { codigo: 'A', descricao: 'X-Salada', ncm: '21069090', cfop: '5102', origem: '0', csosn: '102', unidadeTrib: 'UN', quantidade: 2, precoUnitario: 25.9, cClassTrib: '200047' },
+        { codigo: 'B', descricao: 'Cerveja long neck', ncm: '22030000', cfop: '5405', origem: '0', csosn: '500', unidadeTrib: 'UN', quantidade: 1, precoUnitario: 12, cClassTrib: '000001' },
+      ],
+      ibscbsSimples: { cAtivSN: '01', pIBSSN: '0.0068', pCBSSN: '0.6132' },
+    });
+    const xml = assinada(inp);
+    expect(await validar(xml)).toEqual({ valido: true, erros: '' });
+    expect(xml).toContain('<indTot>1</indTot><cAtivSN>01</cAtivSN></prod>');
+    expect(xml).toContain('<IBSCBS><CST>200</CST><cClassTrib>200047</cClassTrib><gTribSN>');
+    expect(xml).toContain('<IBSCBS><CST>000</CST><cClassTrib>000001</cClassTrib><gTribSN>');
+    expect(xml).not.toContain('gIBSCBS');
+    expect(xml).not.toContain('tpRegimeIBSCBS');
+    const soma = (re: RegExp) => [...xml.matchAll(re)].reduce((s, m) => s + Math.round(Number(m[1]) * 100), 0);
+    const ibsItens = soma(/<gIBSSN><pIBSSN>[\d.]+<\/pIBSSN><vIBSSN>([\d.]+)<\/vIBSSN>/g);
+    const cbsItens = soma(/<gCBSSN><pCBSSN>[\d.]+<\/pCBSSN><vCBSSN>([\d.]+)<\/vCBSSN>/g);
+    const tot = /<IBSCBSTot><vBCIBSCBS>0\.00<\/vBCIBSCBS><gTribSN><vIBSSN>([\d.]+)<\/vIBSSN><vCBSSN>([\d.]+)<\/vCBSSN><\/gTribSN><\/IBSCBSTot><vNFTot>([\d.]+)<\/vNFTot><\/total>/.exec(xml)!;
+    expect(Math.round(Number(tot[1]) * 100)).toBe(ibsItens);
+    expect(Math.round(Number(tot[2]) * 100)).toBe(cbsItens);
+    // O vNFTot é a soma dos vItem e é o próprio vNF (no Simples o tributo está dentro do preço).
+    const vNF = /<vNF>([\d.]+)<\/vNF>/.exec(xml)![1];
+    expect(tot[3]).toBe(vNF);
+    expect(soma(/<\/imposto><vItem>([\d.]+)<\/vItem><\/det>/g)).toBe(Math.round(Number(vNF) * 100));
+  }, 120000);
+
+  it('MEI (CRT 4) e regime normal (CRT 3) não levam o grupo, nem com os percentuais na entrada', async () => {
+    for (const crt of [4, 3]) {
+      const xml = assinada(
+        entrada(
+          { itens: [{ codigo: 'A', descricao: 'X-Salada', ncm: '21069090', cfop: '5102', origem: '0', csosn: '102', cstIcms: '41', unidadeTrib: 'UN', quantidade: 1, precoUnitario: 10, cClassTrib: '200047' }], ibscbsSimples: { cAtivSN: '01', pIBSSN: '0.0068', pCBSSN: '0.6132' } },
+          { ...CONFIG, crt },
+        ),
+      );
+      expect(xml).not.toContain('IBSCBS');
+      expect(xml).not.toContain('cAtivSN');
+      expect(xml).not.toContain('vNFTot');
+    }
   }, 120000);
 
   it('a nota de HOMOLOGAÇÃO (com a frase obrigatória no 1º item) é válida', async () => {
