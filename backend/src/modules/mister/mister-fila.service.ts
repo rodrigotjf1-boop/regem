@@ -7,6 +7,7 @@ import { hojeISO } from '../../common/data';
 import { RECURSO_DO_DOCUMENTO } from '../../common/documento-por-foto';
 import { CITADAS_NO_BLOCO, MotivoSemResposta, NivelDoMister, NotaDaSaida, TETOS, TEXTOS_DO_AGENTE, TrocaDaMemoria, tetoDaPergunta } from './mister-agente.regras';
 import { RECURSO_DA_FOTO_DO_MISTER } from './mister-midia.regras';
+import { esconderSegredoDito, SEGREDO_ESCONDIDO, soUmNumeroDePin } from './mister-segredo-dito';
 import type { PorOnde } from './mister-tela';
 import { soDigitos } from './mister.regras';
 
@@ -112,7 +113,18 @@ export class MisterFilaService {
 
   /** Põe a pergunta na fila. Devolve `false` quando a mesma mensagem já tinha entrado. */
   async enfileirar(dono: DonoDaPergunta, texto: string, chave: string | null, wamid: string | null, cita: string | null = null, origem: PorOnde = 'whatsapp'): Promise<boolean> {
-    const pergunta = String(texto ?? '').trim().slice(0, tetoDaPergunta(texto));
+    // ERR-1853: o PIN ou a senha que a pessoa escreveu sai AQUI, antes de gravar: não fica no banco, não vai à IA (nem como
+    // memória das próximas perguntas) e não volta na resposta. Antes do corte, para o corte não deixar meio número.
+    const semSegredo = esconderSegredoDito(texto);
+    const pergunta = semSegredo.trim().slice(0, tetoDaPergunta(semSegredo));
+    // Só um número: é o PIN digitado no lugar errado quando há um pedido esperando o PIN desta pessoa; sem isso, segue (pode ser
+    // o número de um pedido). Conferido na MESMA instrução que grava.
+    const gravada = soUmNumeroDePin(pergunta)
+      ? sql`case when exists (select 1 from mister_proposta mp
+                   where mp.tenant_id = ${dono.tenantId}::uuid and mp.link_para = ${dono.colaboradorId}::uuid and mp.nivel = 'pin'
+                     and mp.situacao = 'proposta' and mp.vence_em > now())
+                 then ${SEGREDO_ESCONDIDO}::text else ${pergunta}::text end`
+      : sql`${pergunta}`;
     // H3: o id citado é o da Meta (`wamid.…`) — o estranho ou longo não entra (nunca vira texto na conversa: só a chave da busca).
     const citada = typeof cita === 'string' && /^[\w.=:+/-]{1,200}$/.test(cita.trim()) ? cita.trim() : null;
     // MIS-H-03: o teto de pendências da pessoa conferido na MESMA instrução que insere (V98).
@@ -120,7 +132,7 @@ export class MisterFilaService {
       await this.db.execute(sql`
         insert into mister_pergunta (tenant_id, colaborador_id, unidade_id, nivel, telefone, chave, wamid, pergunta, cita, origem)
         select ${dono.tenantId}::uuid, ${dono.colaboradorId}::uuid, ${dono.unidadeId}::uuid, ${dono.nivel}, ${dono.telefone},
-               ${chave || randomUUID()}, ${wamid}, ${pergunta}, ${citada}, ${origem}
+               ${chave || randomUUID()}, ${wamid}, ${gravada}, ${citada}, ${origem}
          where (select count(*) from mister_pergunta p
                  where p.tenant_id = ${dono.tenantId}::uuid and p.colaborador_id = ${dono.colaboradorId}::uuid
                    and p.situacao in ('na_fila', 'respondendo')) < ${PENDENTES_POR_PESSOA}

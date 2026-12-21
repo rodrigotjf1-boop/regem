@@ -8677,6 +8677,48 @@ export function testesDoMisterComPostgres(): void {
       }
     });
 
+    it('ERR-1853: o PIN escrito na conversa não é gravado, nem vai à memória; só o número é PIN quando há pedido esperando', async () => {
+      const tel = telefone();
+      await ligar('ana', tel);
+      await modulo(A, true);
+      const dono = { tenantId: A, colaboradorId: pessoa.ana, unidadeId: lojaDeA, nivel: 'presidente' as const, telefone: tel };
+      const links = new MisterPropostasService(db, numero, entrada, fiscalDeMentira as any, auditoria, modulos);
+      const chaves: string[] = [];
+      const gravar = async (texto: string, origem: 'whatsapp' | 'tela' = 'whatsapp') => {
+        const chave = `e1853-${randomUUID()}`;
+        chaves.push(chave);
+        expect(await fila.enfileirar(dono, texto, chave, null, null, origem)).toBe(true);
+        return (await q(`select pergunta from mister_pergunta where chave = $1`, [chave]))[0].pergunta as string;
+      };
+      const semPedido = () => q(`update mister_proposta set situacao = 'vencida' where tenant_id = $1 and link_para = $2 and situacao = 'proposta'`, [A, pessoa.ana]);
+      try {
+        await semPedido();
+        // A frase com o PIN, pelo WhatsApp, pela tela e na transcrição do áudio.
+        expect(await gravar('meu pin é 2580, usa ele daqui pra frente')).toBe('meu pin é ••••, usa ele daqui pra frente');
+        expect(await gravar('minha senha é Loja@2026', 'tela')).toBe('minha senha é ••••');
+        expect(await gravar('⟦áudio⟧ meu pin é 2580 e quero a venda de hoje')).toBe('⟦áudio⟧ meu pin é •••• e quero a venda de hoje');
+        // A memória das próximas perguntas sai da linha gravada: sem o número.
+        await q(`update mister_pergunta set situacao = 'respondida', resposta = 'ok', respondida_em = now() where chave = any($1::text[])`, [chaves]);
+        const lembradas = (await fila.memoria(A, pessoa.ana)).map((m) => m.pergunta).join('\n');
+        expect(lembradas).toContain('••••');
+        expect(lembradas).not.toMatch(/2580|2026/);
+        // Só o número, sem pedido esperando o PIN: pode ser o número de um pedido, e fica.
+        expect(await gravar('4821')).toBe('4821');
+        // Com o link do PIN esperando esta pessoa: é o PIN no lugar errado.
+        const p = (await links.gravarDaConversa(A, null, randomUUID(), 'fazer_no_regem', 'pin', { colaboradorId: pessoa.ana, nivel: 'presidente', rota: 'DELETE /api/v1/setores/{id}', frase: 'x' }, 15))!;
+        await links.enviarLink(p.id, pessoa.ana, tel, 'link');
+        expect(await gravar('2580')).toBe('••••');
+        expect(await gravar('2 5 8 0')).toBe('••••');
+        expect(await gravar('quanto vendi hoje?')).toBe('quanto vendi hoje?');
+        // Vencido o pedido, volta a ser um número qualquer.
+        await q(`update mister_proposta set vence_em = now() - interval '1 minute' where id = $1`, [p.id]);
+        expect(await gravar('4821')).toBe('4821');
+      } finally {
+        await semPedido();
+        await q(`delete from mister_pergunta where chave = any($1::text[])`, [chaves]);
+      }
+    });
+
     it('ERR-655 (rodada 7, MIS-D-11/D-12/D-13): o áudio do PIN é preso à proposta de antes da transcrição; com duas, nenhuma; só nota de voz; e nunca volta ao caminho comum', async () => {
       const tel = telefone();
       await ligar('ana', tel);
