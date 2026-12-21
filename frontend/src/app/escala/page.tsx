@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useRouter } from 'next/navigation';
-import { CalendarPlus, CalendarRange, ChevronLeft, ChevronRight, FileWarning, Plus, Trash2 } from 'lucide-react';
+import { CalendarPlus, CalendarRange, ChevronLeft, ChevronRight, ClipboardCheck, FileWarning, ListChecks, Plus, Trash2 } from 'lucide-react';
 import { api, getToken, getCategoria, getPermissoes } from '@/lib/api';
 import { toast } from '@/lib/toast';
 import { Button } from '@/components/ui/button';
@@ -19,11 +19,14 @@ import { GavetaConvocar } from '@/components/convocacao/gaveta-convocar';
 import { GavetaOferecer } from '@/components/convocacao/gaveta-oferecer';
 import { Faixa } from '@/components/convocacao/pecas';
 import { AcoesDaVaga, ContagensDaOferta, type OfertaDaVaga } from '@/components/convocacao/vaga-na-escala';
+import { ConferenciaDaMudanca, type MudancaNaEscala } from '@/components/escala/regras/conferencia-da-mudanca';
+import { GavetaConferir } from '@/components/escala/regras/gaveta-conferir';
 import { NO_SERVIDOR_DA_LOJA } from '@/components/ui/so-pela-nuvem';
 import { MarcasDaPessoa, useMarcasDasPessoas, type MarcaDaPessoa } from '@/components/escala/marca-da-pessoa';
 import { Shell } from '@/components/app-shell/shell';
 import { cn } from '@/lib/utils';
 import { corHierarquia, LABEL_HIERARQUIA, ORDEM_HIERARQUIA } from '@/lib/hierarquia';
+import type { Conferencia } from '@/lib/regras-da-escala';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 type Aloc = {
@@ -128,6 +131,10 @@ export default function EscalaPage() {
   const [oferecer, setOferecer] = useState<string | null>(null);
   const [convocar, setConvocar] = useState<{ alocacaoId: string; ofertaId: string } | null>(null);
   const [faixaDaOferta, setFaixaDaOferta] = useState<string | null>(null);
+  // As regras da escala e a conferência (fase E1, mig 604): presidente e gerente, só na nuvem — o servidor confere de novo.
+  const podeConferir = !NO_SERVIDOR_DA_LOJA && ['presidente', 'gerente'].includes(cat ?? '');
+  const [conferir, setConferir] = useState<{ de: string; ate: string; c: Conferencia | null } | null>(null);
+  const [mudanca, setMudanca] = useState<MudancaNaEscala | null>(null);
   // Visão por dia (mobile): índice 0–6 dentro da semana.
   const [diaIdx, setDiaIdx] = useState(() => {
     const h = hoje();
@@ -295,11 +302,26 @@ export default function EscalaPage() {
     [especiais],
   );
 
+  /** O período que a tela mostra: a semana, a semana do dia escolhido ou o mês. */
+  function periodoDaTela(): { de: string; ate: string } {
+    if (view === 'mes') {
+      const [ano, mes] = mesCursor.split('-').map(Number);
+      return { de: `${mesCursor}-01`, ate: iso(new Date(Date.UTC(ano, mes, 0))) };
+    }
+    const de = view === 'dia' ? mondayOf(diaSel) : inicio;
+    return { de, ate: addDays(de, 6) };
+  }
+  /** Mudou à mão: confere na hora o período da tela, para todas as pessoas (EC-11). */
+  function conferirAMudanca() {
+    if (podeConferir) setMudanca((m) => ({ vez: (m?.vez ?? 0) + 1, ...periodoDaTela() }));
+  }
+
   async function removerAloc(id: string) {
     if (!confirm('Remover esta alocação?')) return;
     try {
       await api.removerAlocacao(id);
       toast.success('Alocação removida.');
+      conferirAMudanca();
       await carregar();
     } catch (e) {
       toast.error(e instanceof Error ? e.message : 'Erro ao remover');
@@ -313,7 +335,7 @@ export default function EscalaPage() {
       eyebrow="Gestão de pessoas · escala"
       title="Escala da semana"
       actions={
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           {permE.criar && (
             <Button
               size="sm"
@@ -339,6 +361,16 @@ export default function EscalaPage() {
               <FileWarning className="h-4 w-4" /> Faltas
             </Button>
           )}
+          {podeConferir && (
+            <Button size="sm" variant="outline" onClick={() => setConferir({ ...periodoDaTela(), c: null })} title="Conferir a lei e as regras da loja no período">
+              <ClipboardCheck className="h-4 w-4" aria-hidden="true" /> Conferir
+            </Button>
+          )}
+          {podeConferir && (
+            <Button size="sm" variant="outline" onClick={() => router.push('/escala/regras')}>
+              <ListChecks className="h-4 w-4" aria-hidden="true" /> Regras da escala
+            </Button>
+          )}
         </div>
       }
     >
@@ -360,6 +392,17 @@ export default function EscalaPage() {
           </button>
         ))}
       </div>
+
+      {/* A mudança à mão conferida na hora (EC-11), em qualquer visão. */}
+      {mudanca && podeConferir && (
+        <div className="mb-4 empty:hidden">
+          <ConferenciaDaMudanca
+            mudanca={mudanca}
+            aoVer={(c) => setConferir({ de: c.de, ate: c.ate, c })}
+            aoFechar={() => setMudanca(null)}
+          />
+        </div>
+      )}
 
       {view === 'semana' && (
         <>
@@ -692,6 +735,7 @@ export default function EscalaPage() {
           onClose={() => setGerarModal(null)}
           onGenerated={() => {
             setGerarModal(null);
+            conferirAMudanca();
             setBump((b) => b + 1);
             carregar();
           }}
@@ -794,6 +838,7 @@ export default function EscalaPage() {
       )}
 
       {faltasOpen && <FaltasModal onClose={() => setFaltasOpen(false)} />}
+      {conferir && <GavetaConferir de={conferir.de} ate={conferir.ate} inicial={conferir.c} aoFechar={() => setConferir(null)} />}
       {oferecer && (
         <GavetaOferecer
           alocacaoId={oferecer}

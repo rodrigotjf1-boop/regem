@@ -4245,6 +4245,9 @@ const SO_NUVEM = new Set([
   'conta_do_dia_lancamento',
   'conta_do_dia_evento',
   'vale_transporte_do_turno',
+  // As regras da escala de cada loja (mig 604, @cloud-only; fase E1 da escala montada pela conversa): a conferência e a montagem
+  // rodam na nuvem; a loja recebe só as alocações publicadas, pelo caminho de sempre.
+  'escala_regra_loja',
   // O entregador intermitente e o MEI prestador (mig 594, @cloud-only): com que ele entrega e o CNPJ, a pasta do motofrete cifrada, o
   // substituto, o km das saídas, o pedido oferecido e a NFS-e. O app do entregador e as telas são da nuvem; a loja pede a ela.
   'entregador_cadastro',

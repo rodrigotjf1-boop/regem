@@ -1,6 +1,7 @@
 # Plano — escala montada pela conversa
 
-> Versão 1, **A APROVAR** (21/12/2026). Protótipo: `mockups/regem-escala-pela-conversa.html`.
+> Versão 1, **APROVADA pelo dono em 21/12/2026 com as opções recomendadas** (EC-1 a EC-11). Protótipo:
+> `mockups/regem-escala-pela-conversa.html`. **Fase E1 entregue** (mig 604): ver "5. A conferência do período".
 > Pedido do dono (21/12/2026), depois de conferir à mão a escala de dezembro a fevereiro da loja-piloto:
 > "as regras que ditei aqui, seria possível com uso de uma IA o usuário criaria as instruções como eu criei
 > aqui, e o Regem criaria a escala de acordo com as regras determinadas via conversa, como se fosse um prompt,
@@ -72,7 +73,7 @@ preferência. Na dúvida, a IA **pergunta** antes de montar (EC-4). Preferência
 
 - **Motor:** HiGHS (código aberto, Universidade de Edimburgo), pelo pacote npm `highs` (WebAssembly, sem binário
   nativo, sem serviço à parte). Alternativas medidas na E2 se o tempo não bastar: `highs-solver` (ligação nativa).
-  [confirmar a licença do pacote npm antes da E2]
+  Licença conferida em 21/12/2026: MIT, sem dependências nem script de instalação, 4,6 MB (1.16.1).
 - **Variáveis:** `x[p,d]` ∈ {0,1} — a pessoa `p` trabalha no dia `d` (o turno vem da vaga/função dela; troca de turno
   fica para depois). Dias passados e `fato` entram fixos.
 - **Restrições:** a lei (folgas e horas por semana pela `regraDaSemana`, dias seguidos, domingo por pessoa), as
@@ -97,6 +98,19 @@ regras da loja, e devolve os avisos por pessoa e por dia, mais "Resolver pelo Re
 mudança"). É a E1 — já entrega valor sem IA e sem o montador. Inclui o aviso do cadastro: sem o sexo, o domingo é
 conferido pela regra do comércio (a cada 3 semanas).
 
+**Como ficou na E1 (21/12/2026):**
+
+- **A régua** é uma só: `backend/src/common/regras-da-loja.ts` (pura) lê e valida os 12 tipos de regra, escreve "O Regem
+  entendeu" e confere o período; a lei continua no `common/regras-escala.ts`. O montador (E2) e a conversa (E4) usam a mesma.
+- **"Conferir"** (`GET /escala/conferir?de&ate`, até 100 dias) lê as pessoas em TODAS as lojas da empresa (a lei é da pessoa; a
+  regra é da loja), com uma margem de 6 semanas antes e 3 depois, para o rodízio do domingo e os dias seguidos não começarem
+  do zero na borda do período. O dia especial "fechada" não conta como folga nem como falta de gente.
+- **A mudança à mão** (EC-11): depois de "Gerar escala" e de remover uma alocação, a tela confere o período que mostra e diz o
+  que há AGORA, sem afirmar que a mudança foi a causa. "Resolver pelo Regem" e "Desfazer a troca" vêm com o montador (E2/E3).
+- **"O que foi dito"** é a frase da pessoa, guardada ao lado do que o Regem entendeu; na E1 ela é opcional e digitada.
+- Mudar, pausar e excluir levam a versão lida (409 `REGRA_MUDOU` com a de agora); criar leva a loja que a tela mostrou
+  (409 `LOJA_MUDOU`); até 200 regras por loja; tudo na auditoria. Presidente e gerente (o gerente, só a loja dele).
+
 ## 6. Fluxos
 
 1. **Montar o período (tela):** Escalas › "Montar escala" — a conversa (E4) ou o formulário, o período, as pessoas
@@ -115,7 +129,7 @@ conferido pela regra do comércio (a cada 3 semanas).
 
 ## 7. Dados (migrations, todas só na nuvem)
 
-- **E1** (a próxima livre — hoje a 600): `escala_regra_loja` (`id`, `tenant_id`, `unidade_id`, `tipo`, `params`
+- **E1** (mig **604**): `escala_regra_loja` (`id`, `tenant_id`, `unidade_id`, `tipo`, `params`
   jsonb validado por tipo no serviço, `forca`, `vale_de`, `vale_ate`, `frase`, `origem`, `situacao`, `criado_por`,
   `criado_em default clock_timestamp()`, `updated_at`, `deleted_at`). `-- @cloud-only`; classificar `SO_NUVEM` no
   `sync-daemon.mjs` (V21). A montagem e a conferência rodam na nuvem; a loja recebe só as alocações publicadas, pelo
@@ -158,7 +172,7 @@ execução não veem as regras da loja.
 | Fase | O que entrega | Migration | Depende |
 |---|---|---|---|
 | **E1 · Regras e conferência** | "Regras da escala" (formulário, sem IA), "Conferir" o período, a troca à mão conferindo todas as pessoas | 1 (regras) | — |
-| **E2 · O montador** | Montar o período, a prévia, os furos com as saídas, o "não cabe", publicar com o PIN | 1 (montagem) | E1, licença do `highs` |
+| **E2 · O montador** | Montar o período, a prévia, os furos com as saídas, o "não cabe", publicar com o PIN | 1 (montagem) | E1 |
 | **E3 · O dia a dia** | O fato vira trava, a menor mudança, "quem precisa saber", furo → oferecer o turno | — | E2, frente 3 da Contratação |
 | **E4 · A conversa** | A IA na tela, "Entendi assim", as perguntas | — | E1 |
 | **E5 · No Mister** | A conversa no WhatsApp e no app, a prévia pelo link | — | E2, E4 |

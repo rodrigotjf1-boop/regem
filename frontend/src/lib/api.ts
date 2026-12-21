@@ -8,6 +8,7 @@ import type { VistaDoRelatorioPublico } from './mister-relatorio';
 import type { RepasseDa99 } from './banco-repasses';
 import type { AjustesDaLoja, AjustesDoTempo, RelatorioDaSombra, TempoAgora } from './tempo-estimado';
 import type { RecadoNaLoja } from './recado-da-entrega';
+import type { Conferencia, RegraDaEscala, RegrasDaEscala } from './regras-da-escala';
 import { ofertasNoFormato, type Oferta } from './oferta-ao-prestador';
 import {
   camposDaConsulta,
@@ -3313,6 +3314,16 @@ export const api = {
     req('/escala/gerar', { method: 'POST', body: JSON.stringify(body) }),
   // O sinal de cada pessoa da loja em uso que a escala confere (mig 577): a prévia do "Gerar escala" usa a mesma regra do servidor.
   escalaRegrasDasPessoas: () => req('/escala/regras-das-pessoas') as Promise<RegraDaPessoaNaEscala[]>,
+  // As regras da escala da loja e a conferência do período (mig 604, só nuvem; presidente e gerente). O mudar e o excluir levam a
+  // versão que a tela mostrou: se outra pessoa mudou no meio, o servidor responde 409.
+  escalaRegrasDaLoja: () => req('/escala/regras-da-loja') as Promise<RegrasDaEscala>,
+  escalaCriarRegra: (body: Record<string, unknown>) =>
+    req('/escala/regras-da-loja', { method: 'POST', body: JSON.stringify(body) }) as Promise<RegraDaEscala>,
+  escalaMudarRegra: (id: string, body: Record<string, unknown>) =>
+    req(`/escala/regras-da-loja/${id}`, { method: 'PATCH', body: JSON.stringify(body) }) as Promise<RegraDaEscala>,
+  escalaExcluirRegra: (id: string, versao: string) =>
+    req(`/escala/regras-da-loja/${id}?versao=${encodeURIComponent(versao)}`, { method: 'DELETE' }) as Promise<{ ok: boolean; id: string }>,
+  escalaConferir: (de: string, ate: string) => req(`/escala/conferir?de=${de}&ate=${ate}`) as Promise<Conferencia>,
   editarHorarioAlocacao: (id: string, body: Record<string, unknown>) =>
     req(`/escala/${id}/horario`, { method: 'PATCH', body: JSON.stringify(body) }),
   marcarPresenca: (id: string, body: Record<string, unknown>) =>
