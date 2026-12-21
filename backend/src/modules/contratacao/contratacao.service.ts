@@ -4,6 +4,7 @@ import { DRIZZLE, DrizzleDB } from '../../db/drizzle.module';
 import { AuthUser } from '../../auth/auth-user';
 import { AuditoriaService } from '../auditoria/auditoria.service';
 import { hojeISO } from '../../common/data';
+import { PERCENTUAL_DO_VALE_DA_LEI } from '../../common/vale-transporte';
 import { FUSO_SQL } from '../../common/fuso-sql';
 import { exigirBooleano } from '../../common/exigir';
 import { centavosDoSalario } from '../vaga-clt/vaga-clt.service';
@@ -27,7 +28,27 @@ import { lerAjusteDaAssinatura, pessoasQuePodemAssinar } from '../contrato/quem-
 
 const linhas = (r: any): any[] => r?.rows ?? r ?? [];
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-const CAMPOS_DOS_AJUSTES = ['resumoIa', 'atendenteIa', 'assinaturaEletronica', 'assinanteLojaId', 'assinaturaPrazoDias', 'regrasLojaTexto'];
+const CAMPOS_DOS_AJUSTES = [
+  'resumoIa',
+  'atendenteIa',
+  'assinaturaEletronica',
+  'assinanteLojaId',
+  'assinaturaPrazoDias',
+  'regrasLojaTexto',
+  'valeDescontoPct',
+];
+
+/** O desconto do vale-transporte (mig 600): inteiro de 0 a 6; ausente mantém (V16). */
+function pctDoVale(v: unknown): number | null {
+  if (v === undefined) return null;
+  if (typeof v !== 'number' || !Number.isInteger(v) || v < 0 || v > PERCENTUAL_DO_VALE_DA_LEI) {
+    throw new BadRequestException({
+      message: `O desconto do vale-transporte vai de 0% a ${PERCENTUAL_DO_VALE_DA_LEI}% do salário básico, em número inteiro.`,
+      code: 'CONTRATACAO_VALE_PCT_INVALIDO',
+    });
+  }
+  return v;
+}
 const PRAZOS_DA_ASSINATURA = [3, 7, 15];
 const LIMITE_DAS_REGRAS = 20_000;
 
@@ -102,13 +123,18 @@ export class ContratacaoService {
     const loja = await this.lojaDosAjustes(tenantId, unidade);
     const [l] = linhas(
       await this.db.execute(sql`
-        select resumo_ia, atendente_ia,
+        select resumo_ia, atendente_ia, vale_desconto_pct,
                to_char(atualizado_em at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') as atualizado_em
           from contratacao_ajuste where tenant_id = ${tenantId} and unidade_id = ${loja.id}::uuid`),
     );
     return {
       loja,
-      valores: { resumoIa: l?.resumo_ia === true, atendenteIa: l?.atendente_ia === true },
+      valores: {
+        resumoIa: l?.resumo_ia === true,
+        atendenteIa: l?.atendente_ia === true,
+        // Sem a linha da loja, os 6% da lei (o padrão da coluna, mig 600).
+        valeDescontoPct: l ? Number(l.vale_desconto_pct) : PERCENTUAL_DO_VALE_DA_LEI,
+      },
       // Informação (não se muda aqui): o pedido de uma pessoa vai pelo Mister ao gerente da loja; o destino se muda em
       // Mister › Avisos e relatórios. A guarda é fixa (CI-15).
       quemRecebe: 'Gerente da loja',
@@ -155,6 +181,7 @@ export class ContratacaoService {
       throw new BadRequestException({ message: 'Escolha quem assina pela loja na lista.', code: 'CONTRATACAO_ASSINANTE_INVALIDO' });
     }
     const regras = dto.regrasLojaTexto === undefined ? undefined : regrasNormalizadas(dto.regrasLojaTexto);
+    const valePct = pctDoVale(dto.valeDescontoPct);
     const loja = await this.lojaDosAjustes(user.tenantId, unidade);
     const antes = await this.ajustes(user.tenantId, loja.id, user.categoria);
     // Toda recusa antes da gravação (V86): o liga/desliga só pelo presidente e só com a conta da DMS; quem assina, da lista.
@@ -177,11 +204,13 @@ export class ContratacaoService {
     const versao = mudaRegras && regras ? hojeISO() : null;
     await this.db.execute(sql`
       insert into contratacao_ajuste (tenant_id, unidade_id, resumo_ia, atendente_ia, assinatura_eletronica, assinante_loja_id,
-                                      assinatura_prazo_dias, regras_loja_texto, regras_loja_versao, atualizado_por)
+                                      assinatura_prazo_dias, regras_loja_texto, regras_loja_versao, vale_desconto_pct, atualizado_por)
       values (${user.tenantId}, ${loja.id}::uuid, coalesce(${resumo}::boolean, false), coalesce(${atendente}::boolean, false),
               coalesce(${eletronica}::boolean, false), ${assinante}::uuid, coalesce(${prazo}::smallint, 7),
-              ${mudaRegras ? regras : null}, ${versao}::date, ${user.colaboradorId ?? null}::uuid)
+              ${mudaRegras ? regras : null}, ${versao}::date, coalesce(${valePct}::smallint, ${PERCENTUAL_DO_VALE_DA_LEI}::smallint),
+              ${user.colaboradorId ?? null}::uuid)
       on conflict (tenant_id, unidade_id) do update set
+        vale_desconto_pct = coalesce(${valePct}::smallint, contratacao_ajuste.vale_desconto_pct),
         resumo_ia = coalesce(${resumo}::boolean, contratacao_ajuste.resumo_ia),
         atendente_ia = coalesce(${atendente}::boolean, contratacao_ajuste.atendente_ia),
         assinatura_eletronica = coalesce(${eletronica}::boolean, contratacao_ajuste.assinatura_eletronica),

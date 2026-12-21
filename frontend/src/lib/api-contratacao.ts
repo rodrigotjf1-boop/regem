@@ -144,7 +144,8 @@ export const apiVagaClt = {
 // ── Pessoas › Contratação › Ajustes ─────────────────────────────────────────────────────────────────────────────────
 export type AjustesDaContratacao = {
   loja: { id: string; nome: string };
-  valores: { resumoIa: boolean; atendenteIa: boolean };
+  /** `valeDescontoPct`: o desconto do vale-transporte, de 0 a 6% do salário básico (mig 600; 6 = o da lei). */
+  valores: { resumoIa: boolean; atendenteIa: boolean; valeDescontoPct: number };
   quemRecebe: string;
   atualizadoEm: string | null;
   /** O grupo "Assinatura eletrônica" e as regras da loja (frente 2, mig 584). */

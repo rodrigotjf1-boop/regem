@@ -28,6 +28,11 @@
   (opcional e desligada), as rotas da porta e as rotinas são só da nuvem; nasce desligado pela marca `MISTER_PEDIDO_DE_PLANO=1`. A
   tabela nova (`marketing_pedido_plano`) é `@cloud-only` e entra no `SO_NUVEM` do `backend/edge/sync-daemon.mjs` (V21 — por
   isso o `.exe`). Nada roda no servidor da loja.
+
+- **Mister: o PIN ou a senha escritos na conversa não ficam guardados (21/12; sem migration) — depois do `.exe` 1.30.22; vale na
+  nuvem com o deploy do merge e não muda nada na loja.** O número vira "••••" antes de a pergunta ser gravada: não fica no banco,
+  não vai à IA nem à memória, e não volta na resposta. O Mister avisa que o PIN só se digita na página do Regem.
+
 - **O IBS e a CBS na NFC-e do Simples (21/12; mig 601, das duas pontas) — depois do `.exe` 1.30.22; vale na nuvem com o deploy
   do merge e, na loja, com o próximo `.zip`.** A loja do Simples (CRT 1, sem o regime regular) passa a mandar na nota o IBS e a
   CBS de cada item (o grupo do Simples, com a alíquota do Anexo I pela RBT12), a atividade e o total; em produção, a partir de
@@ -198,6 +203,11 @@
   o termo de imagem e voz e as cláusulas comuns sem brecha. Tudo do `ContratoModule` e do `EsocialModule`, que não sobem no
   servidor da loja (`edge-manifest.ts`); as duas telas mudadas (o Registro no eSocial e a gaveta do contrato) só funcionam na
   nuvem. Vale com o deploy do merge.
+- **Contratação: a conta do vale-transporte (21/12; mig 600, só nuvem) — NÃO pede `.zip`, `.exe` nem APK.** A conta do dia do
+  intermitente desconta o vale do turno (até 6% das horas, nunca mais que o vale) e a parte nova Pessoas › Contratação ›
+  Vale-transporte faz a conta do mês do CLT (crédito, desconto e o que a loja paga). As colunas novas ficam em tabelas que já são
+  `@cloud-only` e estão no `SO_NUVEM` (`contratacao_ajuste`, `admissao`, `conta_do_dia`), e o `ContaDoDiaModule` não sobe no
+  servidor da loja (`edge-manifest.ts`). Vale com o deploy do merge.
 - **Contratação, frente 5: o entregador intermitente e o MEI prestador (20/12; mig 596 nos dois lados e mig 594 só nuvem) —
   depois do `.exe` 1.30.21; vale na nuvem com o deploy do merge; PEDE `.zip` + `.exe` e o `.aab` novo do entregador.** A 596 põe
   o valor `mei` no vínculo (desce à loja); como o intermitente, o MEI só é gravado com todos os servidores de loja da empresa na

@@ -259,7 +259,37 @@ export function textoDasNoturnas(daSecullumMin: number, minNoite: number, pagosM
 
 // ── As parcelas (C:105–128) ──
 
-export type CodigoDaParcela = 'horas' | 'periculosidade' | 'adicional' | 'extra' | 'dsr' | 'ferias' | 'terco' | 'decimo' | 'bruto' | 'inss' | 'liquido' | 'fgts' | 'multa';
+export type CodigoDaParcela =
+  | 'horas'
+  | 'periculosidade'
+  | 'adicional'
+  | 'extra'
+  | 'dsr'
+  | 'ferias'
+  | 'terco'
+  | 'decimo'
+  | 'bruto'
+  | 'inss'
+  | 'vale'
+  | 'liquido'
+  | 'fgts'
+  | 'multa';
+
+/** O desconto do vale que a gaveta, a nota e o recibo mostram (o `ValeDaConta` de `vale-da-conta.ts`). */
+export interface DescontoDoValeNaConta {
+  valeCentavos: number | null;
+  percentual: number;
+  baseCentavos: number;
+  descontoCentavos: number;
+  congelado: boolean;
+}
+
+/** A conta curta da linha do vale: "6% de R$ 400,00 (as horas), até o vale de R$ 10,00". */
+export function contaDoDesconto(v: DescontoDoValeNaConta): string {
+  if (!v.valeCentavos) return v.congelado ? 'nenhum vale creditado até o pagamento' : 'nenhum vale creditado para este turno';
+  if (!v.percentual) return 'a loja não desconta o vale (0% nos ajustes da contratação)';
+  return `${v.percentual}% de ${reais(v.baseCentavos)} (as horas, sem os adicionais), até o vale de ${reais(v.valeCentavos)}`;
+}
 export interface ParcelaDaConta {
   codigo: CodigoDaParcela;
   rotulo: string;
@@ -300,7 +330,7 @@ const noiteDoContrato = (n: NumerosDaConta): boolean =>
   n.minNoite > 0 && n.adicional > vintePorCentoDaNoite(n);
 
 /** As linhas das parcelas com a conta de cada uma, o bruto, o INSS, o líquido e o FGTS. */
-export function parcelasDaGaveta(n: NumerosDaConta, inss: number, liquido: number): ParcelaDaConta[] {
+export function parcelasDaGaveta(n: NumerosDaConta, inss: number, liquido: number, vale?: DescontoDoValeNaConta | null): ParcelaDaConta[] {
   const p = (codigo: CodigoDaParcela, rotulo: string, conta: string, valorCentavos: number | null, sinal: '+' | '-' = '+'): ParcelaDaConta => ({
     codigo, rotulo, conta, valorCentavos, sinal,
   });
@@ -327,6 +357,7 @@ export function parcelasDaGaveta(n: NumerosDaConta, inss: number, liquido: numbe
     p('decimo', '13º', `1/12 de ${reais(base + n.dsr)}`, n.decimo),
     p('bruto', 'Bruto', 'a soma das parcelas', n.bruto),
     p('inss', 'INSS', 'pelo acumulado do mês (abaixo)', inss, '-'),
+    ...(vale ? [p('vale', 'Vale-transporte', contaDoDesconto(vale), vale.descontoCentavos > 0 ? vale.descontoCentavos : null, '-')] : []),
     p('liquido', 'Líquido', 'o que vai no Pix', liquido),
     p('fgts', 'FGTS', '8% do bruto, pago pela loja na guia do mês; fora do Pix', n.fgts),
   );
@@ -496,13 +527,16 @@ export function estimativaDoVale(p: {
   gastoDia: number | null;
   meios: string[];
   fim: string;
+  /** A ida e a volta de um dia, informada pela loja na admissão (mig 600): vence a ficha do candidato. */
+  valorDiaCentavos?: number | null;
 }): { valorCentavos: number | null; descricao: string } {
   const soIda = voltaDeMadrugada(p.fim);
   const meios = listaComE(p.meios);
   const descricao = `${soIda ? 'a ida' : 'ida e volta'}${meios ? ` de ${meios}` : ''}`;
   const centavos = (v: number | null) => (v !== null && Number.isFinite(v) && v > 0 ? Math.round(v * 100) : 0);
-  let ida = centavos(p.valorIda);
-  let volta = centavos(p.valorVolta);
+  const daLoja = p.valorDiaCentavos && p.valorDiaCentavos > 0 ? Math.trunc(p.valorDiaCentavos) : 0;
+  let ida = daLoja ? arred(daLoja, 2) : centavos(p.valorIda);
+  let volta = daLoja ? daLoja - ida : centavos(p.valorVolta);
   if (!ida && !volta) {
     const dia = centavos(p.gastoDia);
     ida = arred(dia, 2);
@@ -531,6 +565,21 @@ export function textoDoValeCreditado(p: { nome: unknown; data: string; valorCent
   );
 }
 
+/**
+ * A frase do desconto do vale (mig 600): quanto sai do salário e por quê, pela regra do Decreto 10.854/2021 (arts. 114 a 117).
+ * Sem desconto, o motivo.
+ */
+export function textoDoDesconto(v: DescontoDoValeNaConta): string {
+  if (!v.valeCentavos) return 'Sem vale creditado, sem desconto.';
+  if (!v.percentual) return 'Sem desconto: o percentual do vale está em 0% nos ajustes da contratação (pela convenção da loja).';
+  const doPct = Math.floor((v.baseCentavos * v.percentual) / 100);
+  return doPct >= v.valeCentavos
+    ? `Desconto de ${reais(v.descontoCentavos)}, o vale inteiro: ${v.percentual}% das horas (${reais(v.baseCentavos)}, sem os adicionais) dão ` +
+        `${reais(doPct)}, mais que o vale, e o desconto nunca passa do vale (Decreto 10.854/2021, arts. 114 e 116).`
+    : `Desconto de ${reais(v.descontoCentavos)}: ${v.percentual}% das horas (${reais(v.baseCentavos)}, sem os adicionais). A loja paga o resto ` +
+        `do vale, ${reais(v.valeCentavos - v.descontoCentavos)} (Decreto 10.854/2021, arts. 114 e 117).`;
+}
+
 /** O bloco do vale na conta (C:139–142). Sem vale marcado e sem pedido de vale: [proposta]. */
 export function valeNaConta(p: {
   vtQuer: boolean;
@@ -540,8 +589,8 @@ export function valeNaConta(p: {
   inicioDoTurno: Date | null;
   fim: string;
   fuso: string | null;
-  brutoCentavos: number | null;
-  horaDiaCentavos: number | null;
+  /** O desconto do vale (o vivo antes do pagamento, o congelado depois). */
+  desconto: DescontoDoValeNaConta;
 }): { texto: string; nota: string } {
   const v = p.vale;
   let texto: string;
@@ -556,13 +605,12 @@ export function valeNaConta(p: {
           'regra própria. Fica a confirmar com a contabilidade.'
         : '');
   } else texto = p.vtQuer ? 'O vale do turno não foi marcado como creditado.' : `${APessoa(p.nome, p.sexo)} não pediu o vale-transporte na admissão.`;
-  const passaDoVale = v && p.brutoCentavos !== null && p.horaDiaCentavos && arred(p.brutoCentavos * 6, 100) >= v.valorCentavos;
   return {
     texto,
     nota:
-      'Nunca no Pix: o decreto do vale proíbe trocá-lo por dinheiro, e o vale pago em dinheiro entra no FGTS (STJ, Tema 1.334). O ' +
-      'desconto de até 6% fica fora desta conta até a contabilidade dizer se vale por turno ou pelo mês.' +
-      (passaDoVale ? ` Com a hora de ${reais(p.horaDiaCentavos!)}, os 6% passam do vale do dia, que sairia inteiro do salário.` : ''),
+      'Nunca no Pix: o decreto do vale proíbe trocá-lo por dinheiro, e o vale pago em dinheiro entra no FGTS (STJ, Tema 1.334). ' +
+      // O desconto vai por turno: o intermitente recebe no fim de cada período de trabalho (CLT, art. 452-A §6º).
+      `${textoDoDesconto(p.desconto)} O desconto é por turno, porque o intermitente recebe no fim de cada convocação (CLT, art. 452-A §6º).`,
   };
 }
 
