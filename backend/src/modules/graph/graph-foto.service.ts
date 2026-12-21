@@ -6,6 +6,7 @@ import { decifrar } from '../../common/cifra-segredo';
 import { ehServidorLocal } from '../../common/modo';
 import { AnaliseDaFoto } from '../../common/foto-do-cliente';
 import { AuditoriaService } from '../auditoria/auditoria.service';
+import { contandoRecusas } from '../agentes/agentes.contexto';
 import { versaoNoAr } from '../integracao-api/hub.regras';
 import {
   FERRAMENTA,
@@ -102,7 +103,7 @@ export class GraphFotoService {
       dmsId: this.dmsId.cliente,
       ligacao: segredo,
       cliente: { nome: 'regem', versao: versaoNoAr() },
-      buscar: this.buscar,
+      buscar: contandoRecusas(this.buscar),
       // Uma tentativa só, no prazo que sobrou: a repetição é a IA da empresa (G-4), não o Graph de novo.
       tentativas: 1,
       tempoLimiteMs: prazoMs,

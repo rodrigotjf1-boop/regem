@@ -38,6 +38,7 @@ import { FichasModule } from './modules/fichas/fichas.module';
 import { DiretoriaModule } from './modules/diretoria/diretoria.module';
 import { GuiasModule } from './modules/guias/guias.module';
 import { AuditoriaModule } from './modules/auditoria/auditoria.module';
+import { AgentesModule } from './modules/agentes/agentes.module';
 import { MidiaModule } from './modules/midia/midia.module';
 import { PicoModule } from './modules/pico/pico.module';
 import { FornecedorModule } from './modules/fornecedor/fornecedor.module';
@@ -224,6 +225,7 @@ const CLOUD_ONLY_IMPORTS = IS_EDGE
     FichasModule,
     GuiasModule,
     AuditoriaModule,
+    AgentesModule, // as contas dos agentes de IA (o Mister, o leitor de fotos e o atendente): um serviço para todo o app
     MidiaModule,
     PicoModule,
     FornecedorModule,

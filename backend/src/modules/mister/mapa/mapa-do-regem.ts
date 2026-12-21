@@ -131,6 +131,7 @@ export const MAPA_DO_REGEM: readonly FuncaoDoMapa[] = [
   { rota: 'DELETE /api/v1/whatsapp/desconectar', marca: 'tela', frase: 'whatsapp: desconectar' },
   { rota: 'DELETE /api/v1/whatsapp/marketing/desconectar', marca: 'tela', frase: 'whatsapp: desconectar marketing' },
   { rota: 'DELETE /api/v1/whatsapp/numeros/{papel}', marca: 'tela', frase: 'whatsapp: remover numero' },
+  { rota: 'GET /api/v1/agentes/parados', marca: 'interna', frase: 'agentes: a faixa que diz se o Mister ou o atendente virtual está parado' },
   { rota: 'GET /api/v1/aplicativos-conectados', marca: 'interna', frase: 'autorizacao loja: Ferramentas que leem dados da empresa: acessos ativos e os últimos revogados.' },
   { rota: 'GET /api/v1/atendimento', marca: 'le', frase: 'atendimento: listar', pessoal: true },
   { rota: 'GET /api/v1/atendimento/{id}/chat', marca: 'le', frase: 'atendimento: chat do caso', pessoal: true },
