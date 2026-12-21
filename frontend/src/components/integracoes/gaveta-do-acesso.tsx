@@ -7,7 +7,7 @@ import { Selo } from '@/components/ui/lista';
 import { Gaveta } from '@/components/ui/sobreposto';
 import { SeloApp } from './selo-app';
 import { DialogoTextoGuardado } from './texto-guardado';
-import { ESCOPO_DO_RESUMO_DO_MARKETING, PARAR_DE_RECEBER, TEXTO_ESCOPO, autorizadoPor, comoSaiu, diaEHora, haQuanto, type Acesso, type Aplicativo } from './textos';
+import { ESCOPO_DO_RESUMO_DO_MARKETING, ESCOPO_DOS_PEDIDOS_DE_PLANO, PARAR_DE_RECEBER, TEXTO_ESCOPO, autorizadoPor, comoSaiu, diaEHora, haQuanto, type Acesso, type Aplicativo } from './textos';
 
 function Bloco({ titulo, children }: { titulo: string; children: React.ReactNode }) {
   return (
@@ -59,9 +59,11 @@ export function GavetaDoAcesso({
   const [verTexto, setVerTexto] = useState(false);
   const aut = acesso.autorizacao ?? null;
   const texto = aut?.texto ?? null;
-  // O resumo do marketing é o que o Liame ENVIA ao Regem: sai do "Recebe" e vai para o bloco "Envia ao Regem" (P49).
+  // O resumo do marketing é o que o Liame ENVIA ao Regem: sai do "Recebe" e vai para o bloco "Envia ao Regem" (P49). Os
+  // pedidos de plano pelo Mister (P55) também: o Liame os busca e responde ao Mister.
   const enviaOResumo = acesso.ativo && acesso.escopos.includes(ESCOPO_DO_RESUMO_DO_MARKETING);
-  const itens = recebe(app, acesso).filter((i) => i.id !== ESCOPO_DO_RESUMO_DO_MARKETING);
+  const atendeOsPedidos = acesso.ativo && acesso.escopos.includes(ESCOPO_DOS_PEDIDOS_DE_PLANO);
+  const itens = recebe(app, acesso).filter((i) => i.id !== ESCOPO_DO_RESUMO_DO_MARKETING && i.id !== ESCOPO_DOS_PEDIDOS_DE_PLANO);
   const resumo = acesso.envia?.resumo ?? null;
   const naoRecebe = texto
     ? [...texto.opcionais, ...texto.dadosDosClientes].filter((o) => !acesso.escopos.includes(o.id)).map((o) => o.rotulo.toLowerCase())
@@ -154,37 +156,63 @@ export function GavetaDoAcesso({
           )}
         </Bloco>
 
-        {enviaOResumo && (
+        {(enviaOResumo || atendeOsPedidos) && (
           <Bloco titulo="Envia ao Regem">
-            <p className="flex flex-wrap items-center gap-2" data-envia-o-resumo>
-              <b className="font-semibold">{TEXTO_ESCOPO[ESCOPO_DO_RESUMO_DO_MARKETING]?.rotulo ?? 'Resumo do marketing para o Mister'}</b>
-              {!resumo || !resumo.lido ? (
-                <Selo tom="neutro">não li agora</Selo>
-              ) : resumo.dia || resumo.semana ? (
-                <Selo tom="ok">recebendo</Selo>
-              ) : (
-                <Selo tom="info">esperando o primeiro resumo</Selo>
-              )}
-            </p>
-            <p className="mt-1 text-[13px] text-secondary-foreground" data-ultimo-resumo>
-              {!resumo || !resumo.lido
-                ? 'Não consegui ler agora quando chegou o último resumo.'
-                : resumo.dia || resumo.semana
-                  ? `Último resumo: ${resumo.dia ? `${diaEHora(resumo.dia)} (a atualização do dia)` : 'a atualização do dia ainda não chegou'} · o da semana: ${resumo.semana ? diaEHora(resumo.semana) : 'ainda não chegou'}.`
-                  : 'Nenhum resumo chegou ainda.'}
-            </p>
-            <p className="mt-1 text-[13px] text-secondary-foreground">O {app.rotulo} só guarda o resumo para o Mister ler; não muda nada da loja.</p>
-            {aoPararDeReceber && (
-              <p className="mt-2">
-                <Button
-                  type="button"
-                  variant="outline"
-                  className="border-destructive/40 font-bold text-destructive hover:bg-destructive/10"
-                  onClick={() => aoPararDeReceber(ESCOPO_DO_RESUMO_DO_MARKETING)}
-                >
-                  {PARAR_DE_RECEBER[ESCOPO_DO_RESUMO_DO_MARKETING].botao}
-                </Button>
-              </p>
+            {enviaOResumo && (
+              <div>
+                <p className="flex flex-wrap items-center gap-2" data-envia-o-resumo>
+                  <b className="font-semibold">{TEXTO_ESCOPO[ESCOPO_DO_RESUMO_DO_MARKETING]?.rotulo ?? 'Resumo do marketing para o Mister'}</b>
+                  {!resumo || !resumo.lido ? (
+                    <Selo tom="neutro">não li agora</Selo>
+                  ) : resumo.dia || resumo.semana ? (
+                    <Selo tom="ok">recebendo</Selo>
+                  ) : (
+                    <Selo tom="info">esperando o primeiro resumo</Selo>
+                  )}
+                </p>
+                <p className="mt-1 text-[13px] text-secondary-foreground" data-ultimo-resumo>
+                  {!resumo || !resumo.lido
+                    ? 'Não consegui ler agora quando chegou o último resumo.'
+                    : resumo.dia || resumo.semana
+                      ? `Último resumo: ${resumo.dia ? `${diaEHora(resumo.dia)} (a atualização do dia)` : 'a atualização do dia ainda não chegou'} · o da semana: ${resumo.semana ? diaEHora(resumo.semana) : 'ainda não chegou'}.`
+                      : 'Nenhum resumo chegou ainda.'}
+                </p>
+                <p className="mt-1 text-[13px] text-secondary-foreground">O {app.rotulo} só guarda o resumo para o Mister ler; não muda nada da loja.</p>
+                {aoPararDeReceber && (
+                  <p className="mt-2">
+                    <Button
+                      type="button"
+                      variant="outline"
+                      className="border-destructive/40 font-bold text-destructive hover:bg-destructive/10"
+                      onClick={() => aoPararDeReceber(ESCOPO_DO_RESUMO_DO_MARKETING)}
+                    >
+                      {PARAR_DE_RECEBER[ESCOPO_DO_RESUMO_DO_MARKETING].botao}
+                    </Button>
+                  </p>
+                )}
+              </div>
+            )}
+            {atendeOsPedidos && (
+              <div className={enviaOResumo ? 'mt-4 border-t border-border pt-3' : undefined} data-atende-os-pedidos>
+                <p>
+                  <b className="font-semibold">Pedidos de plano pelo Mister</b>
+                </p>
+                <p className="mt-1 text-[13px] text-secondary-foreground">
+                  {TEXTO_ESCOPO[ESCOPO_DOS_PEDIDOS_DE_PLANO]?.texto ?? 'O Liame busca o pedido de plano que você faz ao Mister e diz se deu certo.'}
+                </p>
+                {aoPararDeReceber && (
+                  <p className="mt-2">
+                    <Button
+                      type="button"
+                      variant="outline"
+                      className="border-destructive/40 font-bold text-destructive hover:bg-destructive/10"
+                      onClick={() => aoPararDeReceber(ESCOPO_DOS_PEDIDOS_DE_PLANO)}
+                    >
+                      {PARAR_DE_RECEBER[ESCOPO_DOS_PEDIDOS_DE_PLANO].botao}
+                    </Button>
+                  </p>
+                )}
+              </div>
             )}
           </Bloco>
         )}

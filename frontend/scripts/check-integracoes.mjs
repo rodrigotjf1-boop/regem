@@ -57,6 +57,17 @@ try {
     assert.equal(T.resumoDoAcesso(['pedidos.ler'], 'liame').nota, 'Sem criar cupom');
   });
 
+  // ── P55 (mig 602): os pedidos de plano pelo Mister também são do bloco "Envia ao Regem" e se tiram sem revogar ──
+  caso('os pedidos de plano pelo Mister entram na nota, nunca no "Recebe"', () => {
+    assert.equal(T.resumoDoAcesso(['pedidos.ler', 'marketing.plano.atender'], 'liame').nota, 'Sem criar cupom · atende os pedidos de plano');
+    assert.equal(
+      T.resumoDoAcesso(['pedidos.ler', 'marketing.resumo.enviar', 'marketing.plano.atender'], 'liame').nota,
+      'Sem criar cupom · envia o resumo do marketing · atende os pedidos de plano',
+    );
+    assert.equal(T.resumoDoAcesso(['pedidos.ler', 'marketing.plano.atender'], 'liame').recebe, 'Pedidos');
+    assert.equal(T.TEXTO_ESCOPO['marketing.plano.atender'].rotulo, 'Buscar os pedidos de plano que você faz ao Mister');
+  });
+
   caso('"Parar de receber": a lista da tela é a mesma do servidor e o corpo leva só a permissão', () => {
     const servico = readFileSync(join(aqui, '..', '..', 'backend', 'src', 'modules', 'integracao-api', 'autorizacao-loja.service.ts'), 'utf8');
     const m = /export const PERMISSOES_QUE_A_LOJA_TIRA = \[([^\]]*)\] as const;/.exec(servico);
