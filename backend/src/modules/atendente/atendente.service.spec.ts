@@ -10,6 +10,8 @@ import { pisoDaResposta, trocarDormirDoPiso } from './piso-da-resposta';
 import { chaveDoTeste } from '../../common/conversa-do-robo';
 import { INSTRUCAO_DO_ASSUNTO, LINHA_DO_TESTE_CALADO, SISTEMA_DA_CONFERENCIA } from './fora-do-assunto';
 import { __testeDaConversaCalada, estaCalada, marcarCalada } from '../whatsapp/conversa-calada';
+import { AGENTE_ATENDENTE } from '../agentes/agentes.regras';
+import { AgentesService } from '../agentes/agentes.service';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -636,6 +638,155 @@ describe('A3: o que chega no meio, a resposta que morreu e a retomada', () => {
     expect(m.chamados).toHaveLength(1);
     expect(m.respondidos[1].texto).toContain('Já chamei alguém da equipe');
     expect(m.registro.terminados).toContainEqual(['p2', 'falhou']);
+  });
+});
+
+// Os agentes do hub, fase 3: com o atendente parado, a conversa é da equipe (um caso, pela porta do "chamar atendente", que soma
+// o que vier depois) e o cliente não lê nada sobre isso.
+describe('o atendente parado', () => {
+  afterEach(() => esquecerAndamentos());
+  const LOJA = '11111111-1111-4111-8111-111111111111';
+  /** As contas de verdade (sem banco: a loja da conta é a empresa), com a parada como o hub a manda. */
+  const comContas = (m: ReturnType<typeof montar>) => {
+    const contas = new AgentesService({ execute: async () => ({ rows: [{ empresa: 'Teste', id: LOJA, nome: 'Loja' }] }) } as any);
+    (m.servico as any).agentes = contas;
+    let versao = 0;
+    const parar = (itens: any[] = [{ alvo: AGENTE_ATENDENTE }]) => contas.doHub()!.aoLerLista({ versao: ++versao, itens: itens.map((i) => ({ nivel: 'agente', produto: 'regem', ...i })) } as any);
+    return { contas, parar };
+  };
+
+  it('antes de começar: nem a IA nem o áudio, um caso para a equipe com o que o cliente escreveu, e nenhuma mensagem ao cliente', async () => {
+    const m = montar([]);
+    const { parar } = comContas(m);
+    parar();
+    const trilha = await m.servico.atenderComRegistro(msg);
+    expect(m.perguntas).toEqual([]);
+    expect(m.respondidos).toEqual([]);
+    expect(m.guardados).toEqual([]);
+    expect(m.chamados).toHaveLength(1);
+    expect(m.chamados[0]).toMatchObject({ tipo: 'outro', urgente: false, telefone: msg.de, cliente: 'Ana' });
+    expect(m.chamados[0].mensagem).toBe('Motivo: o atendente virtual está parado, e esta conversa é com a equipe\nQuer: tem coca?\nJá fiz: nada, o atendente não respondeu');
+    // A vez se encerra (o "digitando" para) e o registro fecha sem contar como resposta.
+    expect(m.encerradas).toHaveLength(1);
+    expect(m.registro.terminados).toEqual([['r1', 'calada']]);
+    expect(trilha).toMatchObject({ parado: 'caso', falha: null, chamadas: 0 });
+  });
+
+  it('a fala que não espera entra com a urgência dela, não como um caso comum', async () => {
+    const m = montar([], { dados: () => ({ ok: true, id: 'caso-2' }) });
+    comContas(m).parar();
+    await m.servico.responder({ ...msg, texto: 'passei mal com o lanche' });
+    expect(m.entradas).toEqual([['chamar_atendente', expect.objectContaining({ nivel: 1 })]]);
+    expect(m.chamados).toEqual([]);
+    expect(m.respondidos).toEqual([]);
+  });
+
+  it('o caso que não abriu não some: a resposta registrada fica em aberto e a rotina tenta de novo', async () => {
+    const m = montar([]);
+    comContas(m).parar();
+    let vezes = 0;
+    m.ferramentas.chamarAEquipe = async (_c: any, corpo: any) => {
+      if (vezes++ === 0) throw new Error('banco fora');
+      m.chamados.push(corpo);
+      return { ok: true, id: 'caso-1' };
+    };
+    expect(await m.servico.atenderComRegistro(msg)).toMatchObject({ parado: 'sem_caso' });
+    expect(m.registro.terminados).toEqual([]);
+    m.registro.paradas.push({ id: 'r1', pegaEm: 'x', tentativas: 2, msg, antes: [] });
+    await m.servico.retomarAsParadas();
+    expect(m.chamados).toHaveLength(1);
+    expect(m.registro.terminados).toEqual([['r1', 'calada']]);
+    expect(m.respondidos).toEqual([]);
+  });
+
+  it('parou no meio, sem nada feito: a próxima ferramenta não roda, a resposta não sai e a conversa é da equipe', async () => {
+    const m = montar([r([{ type: 'tool_use', id: 't1', name: 'mexer_no_pedido', input: {} }, { type: 'tool_use', id: 't2', name: 'mexer_no_pedido', input: { x: 1 } }], 'tool_use'), texto('Pronto!')], {
+      dados: () => {
+        throw new Error('trocado abaixo');
+      },
+    });
+    const { parar } = comContas(m);
+    // A 1ª ferramenta é recusada pela rota (nada feito), e a parada chega enquanto ela roda.
+    const rodadas: string[] = [];
+    m.ferramentas.executar = async (nome: string) => {
+      rodadas.push(nome);
+      parar();
+      return { ok: false, dados: { erro: 'recusado' } };
+    };
+    const trilha = await m.servico.responder(msg);
+    expect(rodadas).toEqual(['mexer_no_pedido']);
+    expect(m.perguntas).toHaveLength(1);
+    expect(m.respondidos).toEqual([]);
+    expect(m.chamados).toHaveLength(1);
+    expect(trilha.parado).toBe('caso');
+  });
+
+  it('parou enquanto a IA escrevia, com o pedido do cliente já gravado: a resposta que diz o que foi feito sai', async () => {
+    const m = montar([usar('registrar_pedido', { a: 1 }), texto('Pedido registrado! São R$ 30.')]);
+    const { parar } = comContas(m);
+    const pedir = (m.servico as any).ia.pedir;
+    let n = 0;
+    (m.servico as any).ia.pedir = async (...a: any[]) => {
+      const resp = await pedir(...a);
+      if (++n === 2) parar();
+      return resp;
+    };
+    const trilha = await m.servico.responder(msg);
+    expect(m.executadas).toEqual(['registrar_pedido']);
+    expect(m.respondidos).toHaveLength(1);
+    expect(m.respondidos[0].texto).toBe('Pedido registrado! São R$ 30.');
+    expect(m.chamados).toEqual([]);
+    expect(trilha.parado).toBeUndefined();
+  });
+
+  it('parou depois de o pedido ser gravado e antes de a IA responder: o caso diz o que já foi feito', async () => {
+    const m = montar([usar('registrar_pedido', { a: 1 }), texto('nunca chega')]);
+    const { parar } = comContas(m);
+    m.ferramentas.executar = async (nome: string) => {
+      m.executadas.push(nome);
+      parar();
+      return { ok: true, dados: { ok: true } };
+    };
+    await m.servico.responder(msg);
+    expect(m.perguntas).toHaveLength(1);
+    expect(m.respondidos).toEqual([]);
+    expect(m.chamados[0].mensagem).toContain('Já fiz: registrar_pedido; confira o pedido antes de continuar');
+  });
+
+  it('a porta da IA que diz "parado" não vira falha técnica: a conversa vai para a equipe, sem a mensagem de falha', async () => {
+    const m = montar([new FalhaDaIa('agente_parado', null)]);
+    comContas(m);
+    const trilha = await m.servico.responder(msg);
+    expect(m.respondidos).toEqual([]);
+    expect(m.chamados).toHaveLength(1);
+    expect(trilha).toMatchObject({ falha: null, parado: 'caso' });
+  });
+
+  it('cada ferramenta entra na conta com a conversa: vinte clientes pedindo a mesma coisa não param o atendente; um laço, sim', async () => {
+    const uma = async (de: string, contas: AgentesService) => {
+      const m = montar([usar('buscar_no_cardapio', { busca: 'coca' }), texto('Temos sim!')]);
+      (m.servico as any).agentes = contas;
+      await m.servico.responder({ ...msg, de });
+      return m;
+    };
+    const { contas } = comContas(montar([]));
+    for (let i = 0; i < 25; i++) await uma(`55219999900${10 + i}`, contas);
+    expect((await uma('5521999990099', contas)).respondidos).toHaveLength(1);
+    expect(contas.doHub()!.relatorio().numeros[0]).toMatchObject({ agente: 'atendente', loja: LOJA, chamadas: 26, repetidas: 0 });
+    // Agora a MESMA conversa, vinte vezes: na seguinte, a conversa vai para a equipe.
+    for (let i = 0; i < 20; i++) await uma(msg.de, contas);
+    const depois = await uma(msg.de, contas);
+    expect(depois.respondidos).toEqual([]);
+    expect(depois.chamados).toHaveLength(1);
+  });
+
+  it('a avaliação (a chave da distribuição) não conta e a parada não a toca', async () => {
+    const m = montar([]);
+    const { contas, parar } = comContas(m);
+    parar();
+    await m.servico.responder(msg, { pedir: async () => texto('Oi!') });
+    expect(m.respondidos).toHaveLength(1);
+    expect(contas.doHub()!.relatorio().numeros).toEqual([]);
   });
 });
 

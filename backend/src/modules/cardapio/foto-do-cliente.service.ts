@@ -12,6 +12,8 @@ import {
   perguntaDaFoto,
 } from '../../common/foto-do-cliente';
 import { DRIZZLE, DrizzleDB } from '../../db/drizzle.module';
+import { AGENTE_ATENDENTE } from '../agentes/agentes.regras';
+import { AgentesService } from '../agentes/agentes.service';
 import { FalhaDaIa, IaEmpresaService } from '../ia/ia-empresa.service';
 import { RoboRespostaService } from '../whatsapp/robo-resposta.service';
 import { GraphFotoService } from '../graph/graph-foto.service';
@@ -69,6 +71,8 @@ export class FotoDoClienteService {
     @Optional() @Inject(DRIZZLE) private readonly db?: DrizzleDB,
     // O DMS Graph (G5a). Opcional: os testes da foto vivem sem ele, e sem ele tudo segue como antes.
     @Optional() private readonly graph?: GraphFotoService,
+    // As contas dos agentes (fase 3). Opcional, como o Graph.
+    @Optional() private readonly agentes?: AgentesService,
   ) {}
 
   /** A distribuição liberou a leitura nesta nuvem? (A loja ainda tem de ligar — `lojaLeFotos`.) */
@@ -87,6 +91,9 @@ export class FotoDoClienteService {
     if (!tenantId || !this.db) return null;
     try {
       if (!(await lojaLeFotos(this.db, tenantId))) return null;
+      // Os agentes (fase 3): a foto do cliente é do atendente. Parado, nem baixa: a conversa vai para a equipe, com a foto nela.
+      const onde = { tenantId, unidadeId: (await this.agentes?.lojaDoCardapio(tenantId, msg?.cardapioToken)) ?? null };
+      if (await this.agentes?.parado(AGENTE_ATENDENTE, onde)) return null;
       // As duas vias: o DMS Graph (a ligação viva da empresa) e a IA da empresa. Nenhuma: nem baixa a foto.
       const ligacaoDoGraph = (await this.graph?.ligacaoParaFoto(tenantId)) ?? null;
       const temIa = await this.ia.temAcesso(tenantId);
@@ -113,7 +120,9 @@ export class FotoDoClienteService {
       const fim = Date.now() + this.prazos.totalMs;
       let analise: AnaliseDaFoto | null = null;
       if (ligacaoDoGraph && this.graph) {
-        analise = await this.graph.ler(tenantId, ligacaoDoGraph, { buffer, mime, mensagemId: msg?.mensagemId }, Math.min(this.prazos.graphMs, fim - Date.now()));
+        const graph = this.graph;
+        const ler = () => graph.ler(tenantId, ligacaoDoGraph, { buffer, mime, mensagemId: msg?.mensagemId }, Math.min(this.prazos.graphMs, fim - Date.now()));
+        analise = await (this.agentes ? this.agentes.emNome(AGENTE_ATENDENTE, onde, ler) : ler());
       }
       if (!analise) {
         if (!temIa) return null;
@@ -127,6 +136,7 @@ export class FotoDoClienteService {
         const r = await dentroDoPrazo(
           this.ia.pedir(tenantId, {
             recurso: RECURSO_DA_FOTO,
+            unidadeId: onde.unidadeId,
             modelo: this.modelo(),
             maxTokens: 2000,
             system: instrucoesDaFoto(msg?.loja?.nome ?? null),
