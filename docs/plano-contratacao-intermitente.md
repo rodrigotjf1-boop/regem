@@ -371,10 +371,26 @@ Valem para todas as fases:
 - **Contas que a DMS abre:** a ZapSign (se aceita várias empresas com remetente por loja), o e-CNPJ, os modelos de
   mensagem da Meta (aviso do turno, convocação, recibo) e a API da instituição do Pix, depois da escolha.
 - **Da versão 3 dos textos (20/12/2026). O dono pediu para não esquecer:**
-  1. **A conta do vale-transporte não é feita pelo Regem.** O contrato e a declaração dizem como é. Mas quem calcula o
-     crédito dos dias trabalhados (no intermitente, os dias convocados) e o desconto de até 6% do salário (Decreto
-     10.854/2021, arts. 114 e 115) é a contabilidade, na folha. Pede plano e protótipo próprios, depois da resposta da
-     contabilidade (perguntas C9 e seguintes).
+  1. ~~A conta do vale-transporte não é feita pelo Regem.~~ **Feita em 21/12/2026 (mig 600, só nuvem), a pedido do dono
+     ("adicione o cálculo de vale-transporte logo"), sem esperar a contabilidade.** O que entrou:
+     - **No intermitente**, a conta do dia desconta o vale do turno: até 6% das horas (sem os adicionais, o DSR, as
+       férias e o 13º — Decreto 10.854/2021, arts. 114, I, e 117, I), nunca mais que o vale do dia (art. 116). O período
+       é a convocação (CLT, art. 452-A, §6º). O recibo e a página do trabalhador mostram a linha. A conta paga antes da
+       mig 600 fica com o desconto 0.
+     - **No CLT 12x36 e 5x2**, a parte nova Pessoas › Contratação › Vale-transporte faz a conta do mês: o crédito = os
+       dias na Escala do mês, menos as faltas injustificadas do mês anterior (o vale daqueles dias ficou no cartão), × o
+       valor do dia; o desconto = o percentual × o salário dos dias de contrato no mês (CLT, art. 64), nunca mais que o
+       crédito. A loja informa o valor do dia de cada pessoa (vence o da ficha) e a contabilidade lança o desconto na
+       folha. Quem não entrou pela admissão do Regem fica fora (a v1 lê só a admissão).
+     - **O percentual** vai nos Ajustes da Contratação, de 0% a 6% (6% de fábrica, o da lei). A lei autoriza o desconto, não
+       obriga (art. 114, parágrafo único): a loja pode descontar menos, e deve se a convenção mandar.
+     - O vale continua só no cartão, nunca no Pix (art. 110).
+     As perguntas C10 a C14 da versão 3 foram respondidas pela lei, sem PDF novo à contabilidade (o dono, 21/12/2026:
+     "não dá para ficar toda vez atualizando pdf com mais perguntas"). A C10 (vale em dinheiro): o art. 110 proíbe (a única
+     exceção dele é o empregador doméstico); se a convenção da loja disser outra coisa, entra na C9. A C11 (quem faz a conta): o Regem. A C12 (a prorrogação no eSocial): o S-2206 com a data nova do fim,
+     da contabilidade no híbrido. A C13 (quem volta à empresa): CLT, arts. 445 e 452. A C14 (o menor): Código Civil,
+     arts. 4º e 1.634, e CLT, art. 439. Só a C9 (qual convenção vale em cada loja) fica para a conversa com a
+     contabilidade.
   2. **O aviso do fim da experiência.** O Regem não avisa antes do 45º e do 90º dia. Também não manda à contabilidade o
      S-2206 da prorrogação ou da passagem para sem prazo. Pede protótipo. Até lá, a data está no contrato, no resumo do
      eSocial e no arquivo da contabilidade.

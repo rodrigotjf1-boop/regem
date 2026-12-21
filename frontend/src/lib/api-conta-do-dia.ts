@@ -124,6 +124,49 @@ export type ValeCreditado = {
   texto: string;
 };
 export type ValesDosTurnos = { aCreditar: ValeACreditar[]; creditados: ValeCreditado[] };
+
+// ── o vale-transporte do mês de quem é CLT (mig 600) ────────────────────────────────────────────────────────────────
+// A conta vem pronta do servidor (V74): crédito = (dias da Escala − faltas do mês anterior) × valor do dia; desconto = até o
+// percentual do salário básico (proporcional a quem começou no mês), nunca mais que o crédito; a parte da loja é o resto.
+export type OrigemDoValorDoDia = 'loja' | 'ficha' | null;
+export type LinhaDoValeDoMes = {
+  admissaoId: string;
+  nome: string;
+  sexo: SexoDaPessoa;
+  /** O nome da loja só em "Todas as lojas"; numa loja, `null`. */
+  loja: string | null;
+  vinculo: string;
+  diasEscalados: number;
+  faltasAntes: number;
+  diasACreditar: number;
+  valorDiaCentavos: number | null;
+  /** Nulo = falta o valor do dia (sem ele, não há conta). */
+  creditoCentavos: number | null;
+  baseCentavos: number;
+  percentual: number;
+  descontoCentavos: number | null;
+  lojaCentavos: number | null;
+  valorDiaOrigem: OrigemDoValorDoDia;
+  /** O que a loja informou (vence a ficha); `null` = segue a ficha. */
+  valorDiaDaLojaCentavos: number | null;
+  salarioMesCentavos: number;
+  diasDeContrato: number;
+  contaDoCredito: string;
+  contaDoDesconto: string;
+  origem: string;
+  faltaOValor: boolean;
+};
+export type ValeDoMesLista = {
+  mes: string;
+  titulo: string;
+  anterior: string;
+  seguinte: string;
+  linhas: LinhaDoValeDoMes[];
+  totais: { pessoas: number; creditoCentavos: number; descontoCentavos: number; lojaCentavos: number; semValor: number } | null;
+  cortada: boolean;
+  nota: string;
+};
+export type ValorDoDiaInformado = { valorDiaCentavos: number | null; repetido: boolean };
 export type ValeMarcado = {
   creditadoEm: string;
   creditadoPorNome: string | null;
@@ -228,6 +271,8 @@ export type PreviaDoPagamento = {
   ir: { aConfirmar: boolean; texto: string };
   tabela: { ano: number; daCompetencia: boolean };
   abaixoDoMinimo: boolean;
+  /** O desconto do vale-transporte do turno, já fora do líquido (mig 600). */
+  vale: { valeCentavos: number | null; percentual: number; baseCentavos: number; descontoCentavos: number };
 };
 
 export type EnvioDoRecibo = { envio: ResultadoDoEnvio | 'reservado'; motivo: string | null; waMe: string | null; enviadoEm: string | null };
@@ -261,6 +306,11 @@ export const apiContaDoDia = {
   vales: () => pedir<ValesDosTurnos>('/vales'),
   /** Sem o valor, vale a estimativa do servidor. */
   creditarVale: (id: string, valorCentavos?: number) => pedir<ValeMarcado>(`/vales${daConta(id)}`, json(valorCentavos === undefined ? {} : { valorCentavos })),
+  /** Sem o mês, o servidor devolve o que vem (o vale se credita antes). */
+  valeDoMes: (mes?: string) => pedir<ValeDoMesLista>(`/vale-do-mes${consulta({ mes })}`),
+  /** `null` = voltar ao valor da ficha. O `id` aqui é o da ADMISSÃO. */
+  informarValorDoDia: (admissaoId: string, valorDiaCentavos: number | null) =>
+    pedir<ValorDoDiaInformado>(`/vale-do-mes${daConta(admissaoId)}`, json({ valorDiaCentavos })),
   conferir: (id: string, versaoVista: string) =>
     pedir<{ situacao: 'conferida'; conferidaEm: string; conferidaPorNome: string | null }>(`${daConta(id)}/conferir`, json({ versaoVista })),
   previa: (id: string, pagoEm: string) => pedir<PreviaDoPagamento>(`${daConta(id)}/previa-do-pagamento${consulta({ pagoEm })}`),
@@ -288,9 +338,12 @@ export const apiContaDoDia = {
     pedir<{ envio: ResultadoDoEnvio | 'reservado'; motivo: string | null; waMe: string | null }>(`${daConta(id)}/duvida/responder`, json({ duvidaVistaId, texto })),
 };
 
-/** A prévia nova que o 409 `CONTA_INSS_MUDOU` traz no corpo. */
+/** Os 409 que trazem a prévia nova no corpo: outra conta do mês (o INSS) ou o vale do turno mudou (mig 600). */
+export const MUDOU_A_PREVIA = ['CONTA_INSS_MUDOU', 'CONTA_VALE_MUDOU'];
+
+/** A prévia nova que o 409 `CONTA_INSS_MUDOU` ou `CONTA_VALE_MUDOU` traz no corpo. */
 export function previaDoErro(e: unknown): PreviaDoPagamento | null {
-  if (!(e instanceof ApiError) || e.code !== 'CONTA_INSS_MUDOU') return null;
+  if (!(e instanceof ApiError) || !MUDOU_A_PREVIA.includes(String(e.code))) return null;
   const p = (e.details as { previa?: PreviaDoPagamento } | null)?.previa;
   return p && typeof p.liquidoCentavos === 'number' && p.marcaDoMes ? p : null;
 }

@@ -197,6 +197,7 @@ descrever('contrato da admissão · envelope, papel, ZapSign e ajustes (Postgres
     if (!(await q(`select to_regclass('entregador_perfil_pagamento') is not null as tem`))[0].tem)
       for (const arq of ['202_entregador_pagamento.sql', '205_entregador_perfil_pagamento.sql', '207_entregador_fechamento_periodo.sql']) await aplicar(arq);
     await aplicar('594_entregador_motofrete.sql');
+    await aplicar('600_vale_transporte_calculo.sql'); // o vale do turno e o % da loja na leitura da conta (mig 600)
 
     // A ZapSign falsa.
     servidor = http.createServer((req, res) => {
