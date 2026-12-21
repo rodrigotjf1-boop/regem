@@ -8,7 +8,9 @@ import { cpfComMascara, dataBr, DocumentoMontado, EnderecoDaPessoa, enderecoEmTe
 import { contratoIntermitenteV3 } from './textos/intermitente-v3';
 import { regulamentoInternoV3 } from './textos/regras-v3';
 import { termoDeImagemV3 } from './textos/termo-imagem-v3';
+import { termoDoUniformeV1 } from './textos/uniforme-v1';
 import { declaracaoVtV3 } from './textos/vt-v3';
+import type { Uniforme } from './uniforme';
 
 // MONTAR O ENVELOPE (frente 2 da contratação, mig 584) — PURO: recebe os dados já lidos do banco (a admissão, os dados
 // pessoais, a loja, o ajuste) e devolve o que falta para montar ou o conteúdo montado. O conteúdo é o que se imprime e o que
@@ -16,7 +18,7 @@ import { declaracaoVtV3 } from './textos/vt-v3';
 // depois de montado. O serviço grava os dois juntos.
 //
 // O envelope de admissão: o contrato (intermitente, CLT 12x36 ou 5x2), a declaração do vale-transporte e, com o texto nos
-// Ajustes, o regulamento interno da loja. O termo de imagem e voz: envelope à parte, só se a pessoa pediu no link (CI-19).
+// Ajustes, o regulamento interno da loja; e, com o uniforme nos Ajustes (mig 607), o termo dele. O termo de imagem e voz: envelope à parte, só se a pessoa pediu no link (CI-19).
 // Desde 20/12/2026 sai a versão 2 dos textos: cada documento termina com o aviso de aceite. E, no mesmo dia, a versão 3 (pedido
 // do dono: "o padrão sempre começa com contrato de experiência" e "cláusula sem brecha"): o CLT começa com a experiência de 45 +
 // 45 dias, com as datas escritas a partir do 1º dia de trabalho (`experiencia.ts`), que por isso tem de estar informado e não
@@ -60,6 +62,8 @@ export interface DadosParaMontar {
   /** 30 para o entregador de moto (`periculosidadeDoTurno`, a mesma régua da convocação e da conta do dia); 0 para os outros. */
   periculosidadePct: number;
   regras: { texto: string; versao: string } | null;
+  /** O uniforme dos Ajustes (mig 607), ou nulo: sem ele, o envelope sai sem o termo do uniforme. */
+  uniforme: Uniforme | null;
   assinante: { nome: string; papel: 'presidente' | 'gerente' } | null;
   /** Quem assina pela loja escolhido nos Ajustes que não vale mais (saiu, mudou de cargo ou de loja). */
   assinanteNaoVale: boolean;
@@ -192,6 +196,22 @@ export function montarConteudo(d: DadosParaMontar): { conteudo: ConteudoDoEnvelo
   if (regras) {
     documentos.push(
       regulamentoInternoV3({ nome, cpf, loja: d.empregadora.loja, texto: regras.texto, versao: regras.versao, intermitente, menor18 }),
+    );
+  }
+  if (d.uniforme) {
+    documentos.push(
+      termoDoUniformeV1({
+        nome,
+        primeiroNome: primeiro,
+        cpf,
+        sexo: d.pessoa.sexo,
+        razaoSocial: d.empregadora.razaoSocial,
+        cnpj,
+        loja: d.empregadora.loja,
+        uniforme: d.uniforme,
+        intermitente,
+        menor18,
+      }),
     );
   }
   return {

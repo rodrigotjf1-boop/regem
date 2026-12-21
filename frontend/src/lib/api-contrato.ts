@@ -116,6 +116,8 @@ export type GavetaDoContrato = {
   faltaParaMontar: string[];
   faltaParaOTermo: string[];
   regrasDaLoja: { versao: string } | null;
+  /** A loja escreveu o uniforme nos Ajustes (mig 607): o envelope leva o termo dele. */
+  uniformeDaLoja?: boolean;
   /** Os envelopes da admissão, os mais novos primeiro (os cancelados e vencidos também, para o histórico). */
   envelopes: EnvelopeDoContrato[];
 };
@@ -136,6 +138,8 @@ export const apiContrato = {
     pedir(base(admissaoId), { method: 'POST', body: JSON.stringify(modo ? { tipo, modo } : { tipo }) }),
   /** O PDF do envelope (para ler e imprimir). */
   pdf: (admissaoId: string, envId: string): Promise<Blob> => pedir(doEnvelope(admissaoId, envId, 'pdf'), {}, true),
+  /** A ficha de entregas do uniforme, em branco, para imprimir (a do papel já sai no envelope). */
+  fichaDoUniforme: (admissaoId: string, envId: string): Promise<Blob> => pedir(doEnvelope(admissaoId, envId, 'ficha-do-uniforme'), {}, true),
   /** A cópia guardada: o papel assinado que a loja anexou ou o PDF assinado pela internet. */
   arquivo: (admissaoId: string, envId: string): Promise<Blob> => pedir(doEnvelope(admissaoId, envId, 'arquivo'), {}, true),
   impresso: (admissaoId: string, envId: string): Promise<{ envelope: EnvelopeDoContrato }> =>

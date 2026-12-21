@@ -421,6 +421,7 @@ descrever('registro no eSocial · envio, consulta, recibo, ajustes e Console (Po
         vt: { quer: false, meios: [] },
         periculosidadePct: 0,
         regras: null,
+        uniforme: null,
         assinante: { nome: 'Rafael Mota', papel: 'presidente' },
         assinanteNaoVale: false,
         termoPedido: false,
