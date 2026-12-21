@@ -70,6 +70,7 @@ import { RelacionamentoModule } from './modules/relacionamento/relacionamento.mo
 import { VagasModule } from './modules/vagas/vagas.module';
 import { VagaCltModule } from './modules/vaga-clt/vaga-clt.module';
 import { ContratacaoModule } from './modules/contratacao/contratacao.module';
+import { VencimentosModule } from './modules/vencimentos/vencimentos.module';
 import { AdmissaoModule } from './modules/admissao/admissao.module';
 import { ContratoModule } from './modules/contrato/contrato.module';
 import { EsocialModule } from './modules/esocial/esocial.module';
@@ -154,6 +155,8 @@ const CLOUD_ONLY_IMPORTS = IS_EDGE
       // A vaga CLT que nasce do turno em aberto na Escala e Pessoas › Contratação › Ajustes (frente 1 da contratação, migs 580 e 581) — tabelas só da nuvem.
       VagaCltModule,
       ContratacaoModule,
+      // Vencimentos e cofre de documentos (fase V1, mig 602): os papéis da loja com o último dia seguro — tabelas só da nuvem.
+      VencimentosModule,
       // A admissão, o contrato e o registro no eSocial (frente 2 da contratação, migs 582 a 585) — tabelas só da nuvem.
       AdmissaoModule,
       ContratoModule,

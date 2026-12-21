@@ -34,6 +34,12 @@
   alíquota e ela desce à loja na `fiscal_config`; as colunas novas da `produto` e da `fiscal_config` entram no servidor da loja pela
   reconciliação do sync (sem mudar o daemon). **Pede o `.zip`** (a nota do servidor da loja é montada pelo código dele) **antes de
   01/03/2027**. Sem `.exe`. A migration é das duas pontas: na nuvem ANTES do merge; na loja, entra com o `.zip`.
+- **Vencimentos, fase V1: os papéis da loja com o vencimento e o último dia seguro (21/12; mig 602, só nuvem) — depois do `.exe`
+  1.30.22; vale na nuvem com o deploy do merge.** Item novo do menu "Vencimentos" (presidente e gerente): a lista dos papéis com
+  as duas datas, guardar com a foto ou o PDF, "Estou resolvendo", "Já renovei" com o comprovante, o pedido de manutenção e "O que
+  esta loja precisa ter"; o aviso do último dia seguro pelo Mister. As tabelas são só da nuvem (o servidor da loja pula a
+  migration e a tela diz que precisa de internet) e entram na lista só-nuvem do `sync-daemon.mjs`: **pede o `.zip` (o código do
+  servidor) e o próximo `.exe`** (o daemon do sincronismo mudou).
 - **A biblioteca do banco (drizzle-orm) na versão 0.45 (20/12; sem migration) — depois do `.exe` 1.30.22; vale na nuvem com o
   deploy do merge e, na loja, com o próximo `.zip`.** Nada muda para quem usa. O erro e as datas do banco chegam aos serviços como
   antes, por um arquivo só (`backend/src/db/contrato-do-banco.ts`). Sem `.exe`: o sincronismo não usa essa biblioteca.
