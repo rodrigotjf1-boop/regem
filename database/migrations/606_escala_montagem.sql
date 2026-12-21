@@ -17,6 +17,10 @@
 --   • `pin_erros`: o teto de PIN errado desta montagem, reservado na mesma instrução que confere (V98). O PIN nunca é gravado.
 --   As não publicadas saem na montagem seguinte da mesma loja, depois de 7 dias (a rotina é a própria criação).
 --
+-- escala_conversa — a conversa com a IA (fase E4, EC-10), por loja: `ligada` (nasce desligada; só o presidente liga, com o preço ao
+-- lado) e as `mensagens` usadas no `dia` da loja — o teto do dia é reservado antes de chamar a IA (V98, V129). O texto da
+-- conversa NÃO é gravado: fica a frase de cada regra que a pessoa aceitou, na `escala_regra_loja`.
+--
 -- ⚠️ SÓ NUVEM: o servidor da loja pula o arquivo inteiro (a tabela fica em SO_NUVEM no sync-daemon) e recebe só as alocações
 -- publicadas, pelo caminho de sempre. Idempotente; nada que apague objeto (LIC-171). RLS ligada e SEM política (como a 604): só a
 -- API lê.
@@ -56,23 +60,37 @@ create unique index if not exists uq_escala_montagem_montando on escala_montagem
 -- A última da loja e a limpeza das antigas.
 create index if not exists ix_escala_montagem_loja on escala_montagem (tenant_id, unidade_id, criado_em desc);
 
+create table if not exists escala_conversa (
+  unidade_id        uuid primary key references unidade(id) on delete cascade,
+  tenant_id         uuid not null references empresa(id) on delete cascade,
+  ligada            boolean not null default false,
+  mudada_por        uuid,
+  mudada_por_nome   text,
+  mudada_em         timestamptz,
+  dia               date,
+  mensagens         integer not null default 0,
+  updated_at        timestamptz not null default clock_timestamp()
+);
+alter table escala_conversa enable row level security;
+
 do $$
 begin
-  if to_regclass(format('%I.escala_montagem', current_schema())) is null then
-    raise exception '606: a tabela da montagem da escala não entrou';
+  if to_regclass(format('%I.escala_montagem', current_schema())) is null
+     or to_regclass(format('%I.escala_conversa', current_schema())) is null then
+    raise exception '606: as tabelas da montagem e da conversa da escala não entraram';
   end if;
 end $$;
 
--- Conferência (no mesmo Run): a tabela (com RLS), as colunas e os índices.
+-- Conferência (no mesmo Run): as tabelas (com RLS), as colunas e os índices.
 select 'tabela' as o_que, c.relname as nome, c.relrowsecurity::text as detalhe
   from pg_class c join pg_namespace n on n.oid = c.relnamespace
- where n.nspname = current_schema() and c.relname = 'escala_montagem'
+ where n.nspname = current_schema() and c.relname in ('escala_montagem', 'escala_conversa')
 union all
-select 'coluna', column_name, data_type
+select 'coluna', table_name || '.' || column_name, data_type
   from information_schema.columns
- where table_schema = current_schema() and table_name = 'escala_montagem'
+ where table_schema = current_schema() and table_name in ('escala_montagem', 'escala_conversa')
 union all
 select 'indice', indexname, tablename
   from pg_indexes
- where schemaname = current_schema() and tablename = 'escala_montagem'
+ where schemaname = current_schema() and tablename in ('escala_montagem', 'escala_conversa')
  order by 1, 2;

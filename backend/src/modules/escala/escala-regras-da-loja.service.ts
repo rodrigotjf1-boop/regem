@@ -1,4 +1,4 @@
-import { BadRequestException, ConflictException, Inject, Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ConflictException, ForbiddenException, Inject, Injectable, NotFoundException } from '@nestjs/common';
 import { sql } from 'drizzle-orm';
 import { isDeepStrictEqual } from 'node:util';
 import { DRIZZLE, DrizzleDB } from '../../db/drizzle.module';
@@ -27,8 +27,10 @@ import {
   type RegraNaConferencia,
   type TipoDeRegraDaLoja,
 } from '../../common/regras-da-loja';
+import { MAX_REGRAS_DE_UMA_VEZ, mesmaRegra } from '../../common/conversa-da-escala';
 import { AuditoriaService } from '../auditoria/auditoria.service';
 import type { AuthUser } from '../../auth/auth-user';
+import { pode } from '../../auth/permissoes';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -345,41 +347,131 @@ export class EscalaRegrasDaLojaService {
     const { ids, nomes } = await this.cadastroDaLoja(tenantId, loja.id);
     const r = this.lerCorpo(campos, ids);
     const criada = await this.db.transaction(async (tx: any) => {
-      await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${`escala_regra_loja|${tenantId}|${loja.id}`}, 0))`);
-      const n = linhas(
-        await tx.execute(sql`
-          select count(*)::int as n from escala_regra_loja
-           where tenant_id = ${tenantId} and unidade_id = ${loja.id} and deleted_at is null`),
-      )[0];
-      if (Number(n?.n ?? 0) >= MAX_REGRAS_POR_LOJA)
-        throw new ConflictException({
-          message: `Esta loja já tem ${MAX_REGRAS_POR_LOJA} regras. Exclua as que não valem mais antes de criar outra.`,
-          code: 'LIMITE_DE_REGRAS',
-        });
-      const ins = linhas(
-        await tx.execute(sql`
-          insert into escala_regra_loja
-            (tenant_id, unidade_id, tipo, params, forca, vale_de, vale_ate, frase, origem, situacao,
-             criado_por, criado_por_nome, mudado_por, mudado_por_nome)
-          values (${tenantId}, ${loja.id}, ${r.tipo}, ${JSON.stringify(r.params)}::jsonb, ${r.forca}, ${r.valeDe}::date,
-                  ${r.valeAte}::date, ${r.frase}, ${r.origem}, ${r.situacao}, ${user.colaboradorId ?? null}, ${user.nome ?? null},
-                  ${user.colaboradorId ?? null}, ${user.nome ?? null})
-          returning id`),
-      )[0];
-      await this.auditoria.registrarNaTransacao(tx, {
-        tenantId,
-        atorId: user.colaboradorId,
-        atorPerfil: user.categoria,
-        tipo: 'escala',
-        acao: 'criou_regra_da_loja',
-        unidadeId: loja.id,
-        entidadeTipo: 'escala_regra_loja',
-        entidadeId: String(ins.id),
-        detalhe: { tipo: r.tipo, forca: r.forca, situacao: r.situacao, origem: r.origem, valeDe: r.valeDe, valeAte: r.valeAte },
-      });
-      return String(ins.id);
+      await this.reservarVagas(tx, tenantId, loja.id, 1);
+      return this.inserir(tx, user, loja.id, r);
     });
     return this.umaRegra(tenantId, loja.id, criada, nomes);
+  }
+
+  /** Trava as regras da loja e confere o teto na mesma vez que grava (V98). Devolve quantas ela já tem. */
+  private async reservarVagas(tx: any, tenantId: string, lojaId: string, novas: number): Promise<void> {
+    await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${`escala_regra_loja|${tenantId}|${lojaId}`}, 0))`);
+    const n = linhas(
+      await tx.execute(sql`
+        select count(*)::int as n from escala_regra_loja
+         where tenant_id = ${tenantId} and unidade_id = ${lojaId} and deleted_at is null`),
+    )[0];
+    if (Number(n?.n ?? 0) + novas > MAX_REGRAS_POR_LOJA)
+      throw new ConflictException({
+        message: `Esta loja já tem ${Number(n?.n ?? 0)} regras, e o limite é ${MAX_REGRAS_POR_LOJA}. Exclua as que não valem mais antes de criar outra.`,
+        code: 'LIMITE_DE_REGRAS',
+      });
+  }
+
+  /** A gravação de uma regra já conferida, com a auditoria, na transação de quem chama. */
+  private async inserir(tx: any, user: AuthUser, lojaId: string, r: ReturnType<EscalaRegrasDaLojaService['lerCorpo']>): Promise<string> {
+    const ins = linhas(
+      await tx.execute(sql`
+        insert into escala_regra_loja
+          (tenant_id, unidade_id, tipo, params, forca, vale_de, vale_ate, frase, origem, situacao,
+           criado_por, criado_por_nome, mudado_por, mudado_por_nome)
+        values (${user.tenantId}, ${lojaId}, ${r.tipo}, ${JSON.stringify(r.params)}::jsonb, ${r.forca}, ${r.valeDe}::date,
+                ${r.valeAte}::date, ${r.frase}, ${r.origem}, ${r.situacao}, ${user.colaboradorId ?? null}, ${user.nome ?? null},
+                ${user.colaboradorId ?? null}, ${user.nome ?? null})
+        returning id`),
+    )[0];
+    await this.auditoria.registrarNaTransacao(tx, {
+      tenantId: user.tenantId,
+      atorId: user.colaboradorId,
+      atorPerfil: user.categoria,
+      tipo: 'escala',
+      acao: 'criou_regra_da_loja',
+      unidadeId: lojaId,
+      entidadeTipo: 'escala_regra_loja',
+      entidadeId: String(ins.id),
+      detalhe: { tipo: r.tipo, forca: r.forca, situacao: r.situacao, origem: r.origem, valeDe: r.valeDe, valeAte: r.valeAte },
+    });
+    return String(ins.id);
+  }
+
+  /**
+   * O "Está certo" da conversa (fase E4): as regras conferidas nos cartões e as que deixam de valer, de uma vez — ou tudo, ou nada.
+   * A regra igual a uma que já vale não entra de novo: repetir o toque (a resposta se perdeu) não duplica (V149). Deixar de valer é
+   * pausar, com a versão que a conversa leu (V141): nada é apagado.
+   */
+  async guardarConjunto(user: AuthUser, unidadeId: string | null | undefined, corpo: unknown) {
+    const tenantId = user.tenantId;
+    if (!corpo || typeof corpo !== 'object' || Array.isArray(corpo)) recusar('Mande as regras.');
+    const sobra = Object.keys(corpo).filter((k) => !['lojaId', 'regras', 'pausar'].includes(k));
+    if (sobra.length) recusar(`Campo que esta rota não tem: ${sobra.join(', ')}.`);
+    const { lojaId, regras = [], pausar = [] } = corpo as { lojaId?: unknown; regras?: unknown; pausar?: unknown };
+    if (!Array.isArray(regras) || !Array.isArray(pausar)) recusar('Mande as regras numa lista.');
+    if (!regras.length && !pausar.length) recusar('Nenhuma regra para guardar.');
+    if (regras.length > MAX_REGRAS_DE_UMA_VEZ || pausar.length > MAX_REGRAS_DE_UMA_VEZ) recusar(`Guarde até ${MAX_REGRAS_DE_UMA_VEZ} regras de cada vez.`);
+    // Pausar é mudar uma regra: a mesma permissão do PATCH (a rota só exige a de criar).
+    if (pausar.length && user.categoria !== 'presidente' && !pode(user.permissoes, 'escalas', 'editar'))
+      throw new ForbiddenException('Seu perfil de acesso cria regras, mas não muda as que já valem.');
+    const loja = await this.lojaDasRegras(tenantId, unidadeId);
+    if (lojaId !== loja.id)
+      throw new ConflictException({
+        message: `A loja escolhida mudou para ${loja.nome} em outra aba. Abra as regras de novo antes de salvar.`,
+        code: 'LOJA_MUDOU',
+      });
+    const saem = pausar.map((x: any) => {
+      if (!x || typeof x !== 'object' || Object.keys(x).some((k) => k !== 'id' && k !== 'versao')) recusar('Mande a regra e a versão dela.');
+      return { id: this.exigirId(x.id), versao: this.exigirVersao(x) };
+    });
+    const { ids, nomes } = await this.cadastroDaLoja(tenantId, loja.id);
+    const novas = regras.map((x: any) => {
+      if (!x || typeof x !== 'object' || Array.isArray(x) || 'versao' in x || 'situacao' in x) recusar('Regra inválida na lista.');
+      if (x.origem !== 'conversa' && x.origem !== 'sugestao') recusar('Estas regras vêm da conversa.');
+      return this.lerCorpo(x, ids);
+    });
+    const feito = await this.db.transaction(async (tx: any) => {
+      await this.reservarVagas(tx, tenantId, loja.id, 0);
+      const vivas = await this.regrasVivas(tenantId, loja.id, tx);
+      const porId = new Map(vivas.map((r) => [String(r.id), r]));
+      const pausadas: string[] = [];
+      for (const s of saem) {
+        const atual = porId.get(s.id);
+        // Já pausada (a repetição do mesmo toque) ou já excluída: não vale mais, que é o que se pediu.
+        if (!atual || atual.situacao !== 'valendo') continue;
+        if (String(atual.versao) !== s.versao)
+          throw new ConflictException({
+            message: 'Outra pessoa mudou uma destas regras durante a conversa. Confira como ela está agora e peça de novo.',
+            code: 'REGRA_MUDOU',
+          });
+        await tx.execute(sql`
+          update escala_regra_loja
+             set situacao = 'pausada', mudado_por = ${user.colaboradorId ?? null}, mudado_por_nome = ${user.nome ?? null}, updated_at = clock_timestamp()
+           where id = ${s.id} and tenant_id = ${tenantId}`);
+        await this.auditoria.registrarNaTransacao(tx, {
+          tenantId,
+          atorId: user.colaboradorId,
+          atorPerfil: user.categoria,
+          tipo: 'escala',
+          acao: 'pausou_regra_da_loja',
+          unidadeId: loja.id,
+          entidadeTipo: 'escala_regra_loja',
+          entidadeId: s.id,
+          detalhe: { tipo: atual.tipo, antes: { situacao: 'valendo' }, depois: { situacao: 'pausada' }, pelaConversa: true },
+        });
+        pausadas.push(s.id);
+      }
+      const valendo = vivas
+        .filter((r) => r.situacao === 'valendo' && !pausadas.includes(String(r.id)))
+        .map((r) => ({ tipo: String(r.tipo), params: r.params, forca: String(r.forca), valeDe: r.vale_de ?? null, valeAte: r.vale_ate ?? null }));
+      const entram: typeof novas = [];
+      for (const n of novas) if (![...valendo, ...entram].some((v) => mesmaRegra(v, n))) entram.push(n);
+      if (entram.length) await this.reservarVagas(tx, tenantId, loja.id, entram.length);
+      let criadas = 0;
+      for (const n of entram) {
+        await this.inserir(tx, user, loja.id, n);
+        criadas++;
+      }
+      return { criadas, jaValiam: novas.length - criadas, pausadas: pausadas.length };
+    });
+    return { loja, ...feito };
   }
 
   private async umaRegra(tenantId: string, lojaId: string, id: string, nomes: NomesDaLoja) {

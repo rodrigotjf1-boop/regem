@@ -36,6 +36,13 @@ export class EscalaRegrasDaLojaController {
     return this.service.criar(user, unidadeId, corpo);
   }
 
+  /** O "Está certo" da conversa: as regras conferidas nos cartões, de uma vez. */
+  @Post('regras-da-loja/conjunto')
+  @RequirePerm('escalas', 'criar')
+  guardarConjunto(@CurrentUser() user: AuthUser, @UnidadeAtual() unidadeId: string | null, @Body() corpo: unknown) {
+    return this.service.guardarConjunto(user, unidadeId, corpo);
+  }
+
   @Patch('regras-da-loja/:id')
   @RequirePerm('escalas', 'editar')
   mudar(

@@ -4250,6 +4250,8 @@ const SO_NUVEM = new Set([
   'escala_regra_loja',
   // Cada "Montar a escala" (mig 606, @cloud-only; fase E2): o pedido, a prévia e o que foi publicado. O montador roda na nuvem.
   'escala_montagem',
+  // A conversa com a IA (mig 606, @cloud-only; fase E4): o liga/desliga de cada loja e as mensagens usadas no dia.
+  'escala_conversa',
   // O entregador intermitente e o MEI prestador (mig 594, @cloud-only): com que ele entrega e o CNPJ, a pasta do motofrete cifrada, o
   // substituto, o km das saídas, o pedido oferecido e a NFS-e. O app do entregador e as telas são da nuvem; a loja pede a ela.
   'entregador_cadastro',

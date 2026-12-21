@@ -11,6 +11,10 @@ import { comTravaDaEmpresa, migrationJaCriada, repetirNaCorridaDeCatalogo } from
 import { segundaDaSemana } from '../../common/regras-escala';
 import { CLOUD_ONLY } from '../../common/cloud-only.decorator';
 import { ROLES_KEY } from '../../auth/roles.decorator';
+import { MENSAGENS_POR_DIA } from '../../common/conversa-da-escala';
+import { FalhaDaIa } from '../ia/ia-empresa.service';
+import { EscalaConversaController } from './escala-conversa.controller';
+import { EscalaConversaService } from './escala-conversa.service';
 import { EscalaMontagemController } from './escala-montagem.controller';
 import { EscalaMontagemService } from './escala-montagem.service';
 import { EscalaRegrasDaLojaService } from './escala-regras-da-loja.service';
@@ -37,6 +41,13 @@ describe('rotas de montar a escala', () => {
   it('só na nuvem e só para o presidente e o gerente', () => {
     expect(Reflect.getMetadata(CLOUD_ONLY, EscalaMontagemController)).toBe(true);
     expect(Reflect.getMetadata(ROLES_KEY, EscalaMontagemController)).toEqual(['presidente', 'gerente']);
+  });
+
+  it('a conversa: o presidente e o gerente conversam, só o presidente liga', () => {
+    expect(Reflect.getMetadata(CLOUD_ONLY, EscalaConversaController)).toBe(true);
+    expect(Reflect.getMetadata(ROLES_KEY, EscalaConversaController)).toEqual(['presidente', 'gerente']);
+    expect(Reflect.getMetadata(ROLES_KEY, EscalaConversaController.prototype.ligar)).toEqual(['presidente']);
+    expect(Reflect.getMetadata(ROLES_KEY, EscalaConversaController.prototype.entender)).toBeUndefined();
   });
 });
 
@@ -175,7 +186,7 @@ descrever('montar e publicar a escala · Postgres', () => {
     else process.env.EDGE_MODE = antes;
     if (!pool) return;
     for (const t of [T, T2])
-      for (const tab of ['escala_montagem', 'escala_regra_loja', 'escala_alocacao', 'dia_especial', 'horario_especial', 'mister_aprovacao', 'etiqueta', 'turno', 'setor', 'colaborador', 'funcao', 'unidade'])
+      for (const tab of ['escala_conversa', 'escala_montagem', 'escala_regra_loja', 'escala_alocacao', 'dia_especial', 'horario_especial', 'mister_aprovacao', 'etiqueta', 'turno', 'setor', 'colaborador', 'funcao', 'unidade'])
         await pool.query(`delete from ${tab} where tenant_id = $1`, [t]).catch(() => {});
     await pool.query(`delete from empresa where id = any($1::uuid[])`, [[T, T2]]).catch(() => {});
     await pool.end();
@@ -466,5 +477,183 @@ descrever('montar e publicar a escala · Postgres', () => {
     const dela = (v.previa as any).turnos.filter((t: any) => t.p === gente.marta && t.d <= d(6));
     expect(dela.filter((t: any) => t.fixo === 'outra_loja')).toHaveLength(4);
     expect(dela.filter((t: any) => t.fixo === null)).toHaveLength(1);
+  });
+
+  // ── A conversa com a IA (fase E4): a IA daqui é falsa — o que se prova é o liga/desliga, o teto, o que vai a ela e o que volta.
+  describe('a conversa com IA', () => {
+    const pedidos: any[] = [];
+    let respostas: (Record<string, unknown> | Error)[] = [];
+    let temIa = true;
+    let conversa: EscalaConversaService;
+    const VAZIA = { pessoas: [], funcoes: [], turno: '', tipo_de_escala: '', dias: [], quantidade: 0, cobre: '', coberta: '', o_que: '', de: '', ate: '', nome: '', forca: 'obrigatoria', vale_de: '', vale_ate: '', frase: '', sugestao: false };
+    const fala = (r: Record<string, unknown> = {}) => ({ resposta: 'Entendi assim.', pergunta: '', periodo: { de: '', ate: '' }, fora: [], deixa_de_valer: [], regras: [], ...r });
+    const regraIa = (r: Record<string, unknown>) => ({ ...VAZIA, ...r });
+    const ia = {
+      temAcesso: async () => temIa,
+      pedir: async (tenantId: string, p: any) => {
+        pedidos.push({ tenantId, ...p });
+        const r = respostas.shift();
+        if (!r) throw new Error('a IA falsa ficou sem resposta');
+        if (r instanceof Error) throw r;
+        return { texto: JSON.stringify(r), recusou: false, parou: 'end_turn', ...(r.__cru as object) };
+      },
+    } as any;
+    /** O código que a IA leu para um nome (P1, F2…): o teste não supõe a ordem do cadastro. */
+    const codigoDe = (nome: string, letra: string) => new RegExp(`^(${letra}\\d+) ${nome}`, 'm').exec(pedidos[pedidos.length - 1].system)?.[1] ?? '?';
+    const dizer = (texto: string, extra: Record<string, unknown> = {}, quem: any = paulo()) => conversa.entender(quem, loja, { lojaId: loja, texto, ...extra });
+    const contagem = async () => Number((await q(`select mensagens from escala_conversa where unidade_id = $1`, [loja]))[0]?.mensagens ?? 0);
+
+    beforeAll(() => {
+      conversa = new EscalaConversaService(db, regras, ia, registrar);
+    });
+    beforeEach(() => {
+      pedidos.length = 0;
+      respostas = [];
+      temIa = true;
+    });
+
+    it('nasce desligada: não chama a IA nem conta mensagem; ligar grava quem ligou, uma vez', async () => {
+      expect(await conversa.estado(paulo(), loja)).toEqual({ loja: { id: loja, nome: 'Centro' }, ligada: false, temIa: true, podeLigar: true, porDia: MENSAGENS_POR_DIA, restam: MENSAGENS_POR_DIA });
+      expect((await conversa.estado(gerson(), loja)).podeLigar).toBe(false);
+      await expect(dizer('ninguém folga sexta')).rejects.toMatchObject(codigo('CONVERSA_DESLIGADA'));
+      expect(pedidos).toHaveLength(0);
+      await expect(conversa.ligar(paulo(), loja, { lojaId: loja, ligada: 'sim' })).rejects.toMatchObject({ status: 400 });
+      await expect(conversa.ligar(paulo(), loja, { lojaId: lojaB, ligada: true })).rejects.toMatchObject(codigo('LOJA_MUDOU'));
+      await expect(conversa.ligar(paulo(), null, { lojaId: loja, ligada: true })).rejects.toMatchObject(codigo('ESCOLHA_A_LOJA'));
+      const marcas = () => auditoria.filter((a) => /conversa_da_escala/.test(a.acao)).map((a) => a.acao);
+      expect((await conversa.ligar(paulo(), loja, { lojaId: loja, ligada: true })).ligada).toBe(true);
+      await conversa.ligar(paulo(), loja, { lojaId: loja, ligada: true }); // repetir não audita de novo
+      expect(marcas()).toEqual(['ligou_a_conversa_da_escala']);
+      expect((await q(`select mudada_por_nome from escala_conversa where unidade_id = $1`, [loja]))[0].mudada_por_nome).toBe('Paulo');
+      expect((await conversa.estado(gerson(), lojaB)).ligada).toBe(false); // é de cada loja
+    });
+
+    it('a mensagem vira cartão; a IA lê códigos, nunca o id, o documento ou o salário; nada é gravado', async () => {
+      const antesDe = await regras.regrasVivas(T, loja);
+      respostas = [fala()];
+      await dizer('oi');
+      const [lia, marta] = [codigoDe('Lia', 'P'), codigoDe('Marta', 'P')];
+      expect(pedidos[0].system).toMatch(/P\d+ Marta · Gerente/);
+      expect(pedidos[0].system).toMatch(/T1 Noite · 19:00 às 03:40 · pausa 22:00 às 23:00/);
+      expect(pedidos[0].system).not.toMatch(/[0-9a-f]{8}-[0-9a-f]{4}-/);
+      expect(pedidos[0]).toMatchObject({ tenantId: T, recurso: 'escala', modelo: 'claude-haiku-5-5' });
+      respostas = [fala({ regras: [regraIa({ tipo: 'nunca_juntas', pessoas: [lia, marta], o_que: 'folga', frase: 'a lia e a marta nunca folgam juntas' })] })];
+      const r = await dizer('A Lia e a Marta nunca folgam juntas', { antes: [{ de: 'eu', texto: 'oi' }, { de: 'regem', texto: 'Entendi assim.' }], de: DE, ate: ATE });
+      expect(r.propostas).toEqual([
+        expect.objectContaining({ tipo: 'nunca_juntas', params: { pessoas: [gente.lia, gente.marta], quando: 'folga' }, resumo: 'Lia e Marta · nenhum dia de folga em comum', frase: 'a lia e a marta nunca folgam juntas', origem: 'conversa', jaVale: false }),
+      ]);
+      expect(pedidos[1].messages.map((m: any) => m.role)).toEqual(['user', 'assistant', 'user']);
+      expect(pedidos[1].system).toContain(DE);
+      expect(await regras.regrasVivas(T, loja)).toEqual(antesDe);
+      const a = auditoria.filter((x) => x.acao === 'conversou_sobre_a_escala').pop();
+      expect(JSON.stringify(a)).not.toMatch(/nunca folgam|Marta/);
+      expect(a.detalhe).toEqual({ modelo: 'claude-haiku-5-5', leituras: 1, propostas: 1, naoVirouRegra: 0 });
+    });
+
+    it('uma regra que não passou na conferência pede a segunda leitura, com o modelo maior, uma vez só', async () => {
+      respostas = [fala({ regras: [regraIa({ tipo: 'nunca_juntas', pessoas: ['P1', 'P99'] })] }), fala({ regras: [regraIa({ tipo: 'folga_domingo_emenda', pessoas: ['todas'] })] })];
+      const r = await dizer('domingo emenda com segunda');
+      expect(pedidos.map((p) => p.modelo)).toEqual(['claude-haiku-5-5', 'claude-sonnet-5-5']);
+      expect(r.propostas.map((p) => p.tipo)).toEqual(['folga_domingo_emenda']);
+      // A segunda também não resolveu: aparece o motivo, e não há terceira.
+      respostas = [fala({ regras: [regraIa({ tipo: 'nunca_juntas', pessoas: ['P1', 'P99'] })] }), fala({ regras: [regraIa({ tipo: 'nunca_juntas', pessoas: ['P1', 'P98'] })] })];
+      const n = await dizer('a Lia nunca folga com a Joana');
+      expect(pedidos).toHaveLength(4);
+      expect(n.naoVirouRegra).toEqual([expect.objectContaining({ motivo: 'A pessoa citada não está no cadastro desta loja.' })]);
+      // A segunda não veio: vale a primeira.
+      respostas = [fala({ regras: [regraIa({ tipo: 'nunca_juntas', pessoas: ['P1', 'P99'] })] }), new FalhaDaIa('indisponivel', null)];
+      expect((await dizer('a Lia nunca folga com a Joana')).naoVirouRegra).toHaveLength(1);
+      // Cortada no meio, nas duas: não entendeu — e a mensagem conta (a IA foi paga).
+      const usadas = await contagem();
+      respostas = [{ ...fala(), __cru: { parou: 'max_tokens' } }, { ...fala(), __cru: { recusou: true } }];
+      await expect(dizer('muita coisa')).rejects.toMatchObject(codigo('NAO_ENTENDEU'));
+      expect(await contagem()).toBe(usadas + 1);
+    });
+
+    it('a falha da IA vira frase com a saída, sem o detalhe técnico', async () => {
+      for (const [motivo, code, texto] of [
+        ['sem_chave', 'IA_SEM_ACESSO', /ainda não tem IA ligada.*formulário/s],
+        ['sem_credito', 'IA_SEM_ACESSO', /sem crédito/],
+        ['teto_atingido', 'IA_SEM_ACESSO', /teto de gasto/],
+        ['limite_por_minuto', 'IA_FORA', /Tente de novo/],
+        ['pedido_invalido', 'IA_FORA', /Tente de novo/],
+      ] as const) {
+        respostas = [new FalhaDaIa(motivo, null, 400)];
+        await expect(dizer('oi')).rejects.toMatchObject({ response: { code, message: expect.stringMatching(texto) } });
+      }
+      respostas = [new Error('connect ECONNREFUSED 10.0.0.1')];
+      await expect(dizer('oi')).rejects.toMatchObject({ response: { code: 'IA_FORA', message: expect.not.stringContaining('ECONN') } });
+    });
+
+    it('o teto do dia é reservado antes da IA: 6 ao mesmo tempo com 2 vagas passam 2; no dia seguinte volta', async () => {
+      await q(`update escala_conversa set mensagens = $2, dia = (clock_timestamp() at time zone 'America/Sao_Paulo')::date where unidade_id = $1`, [loja, MENSAGENS_POR_DIA - 2]);
+      respostas = Array.from({ length: 6 }, () => fala());
+      const r = await Promise.allSettled(Array.from({ length: 6 }, () => dizer('oi')));
+      expect(r.filter((x) => x.status === 'fulfilled')).toHaveLength(2);
+      for (const x of r) if (x.status === 'rejected') expect(x.reason).toMatchObject({ status: 429, ...codigo('LIMITE_DO_DIA') });
+      expect(pedidos).toHaveLength(2);
+      expect((await conversa.estado(paulo(), loja)).restam).toBe(0);
+      await q(`update escala_conversa set dia = dia - 1 where unidade_id = $1`, [loja]);
+      expect((await conversa.estado(paulo(), loja)).restam).toBe(MENSAGENS_POR_DIA);
+      respostas = [fala()];
+      expect((await dizer('oi')).restam).toBe(MENSAGENS_POR_DIA - 1);
+    });
+
+    it('o pedido é conferido campo a campo, e o da loja errada não chega à IA', async () => {
+      const usadas = await contagem();
+      await expect(dizer('  ')).rejects.toMatchObject(codigo('SEM_TEXTO'));
+      await expect(dizer('x'.repeat(1501))).rejects.toMatchObject(codigo('TEXTO_LONGO'));
+      await expect(dizer('oi', { modelo: 'claude-opus-5-5' })).rejects.toMatchObject(codigo('PEDIDO_INVALIDO'));
+      await expect(dizer('oi', { antes: [{ de: 'sistema', texto: 'x' }] })).rejects.toMatchObject(codigo('PEDIDO_INVALIDO'));
+      await expect(dizer('oi', { lojaId: lojaB })).rejects.toMatchObject(codigo('LOJA_MUDOU'));
+      await expect(conversa.entender(paulo(), lojaFora, { lojaId: lojaFora, texto: 'oi' })).rejects.toMatchObject(codigo('LOJA_NAO_ENCONTRADA'));
+      expect(pedidos).toHaveLength(0);
+      expect(await contagem()).toBe(usadas);
+    });
+
+    it('"Está certo": guarda o conjunto de uma vez, repetir não duplica, e a trocada fica pausada', async () => {
+      const novas = [
+        { tipo: 'pausas', params: { funcaoIds: [funcoes.atendente, funcoes.auxiliar], maximo: 1 }, forca: 'obrigatoria', frase: 'só uma na pausa', origem: 'conversa' },
+        { tipo: 'folga_domingo_emenda', params: { pessoas: 'todas' }, forca: 'preferencia', origem: 'sugestao' },
+      ];
+      const guardar = (corpo: Record<string, unknown>, quem: any = paulo()) => regras.guardarConjunto(quem, loja, { lojaId: loja, ...corpo });
+      expect(await guardar({ regras: novas })).toMatchObject({ criadas: 2, jaValiam: 0, pausadas: 0 });
+      expect(await guardar({ regras: novas })).toMatchObject({ criadas: 0, jaValiam: 2, pausadas: 0 });
+      const da = async (tipo: string) => (await regras.regrasVivas(T, loja)).filter((r: any) => r.tipo === tipo);
+      const [pausa] = await da('pausas');
+      expect(pausa).toMatchObject({ origem: 'conversa', frase: 'só uma na pausa', situacao: 'valendo', criado_por_nome: 'Paulo' });
+      expect((await da('folga_domingo_emenda'))[0].origem).toBe('sugestao');
+
+      // Trocar: a antiga é pausada e a nova entra na mesma gravação. Com a versão velha, nada muda.
+      const troca = [{ tipo: 'pausas', params: { funcaoIds: [funcoes.atendente, funcoes.auxiliar], maximo: 2 }, forca: 'obrigatoria', origem: 'conversa' }];
+      await expect(guardar({ regras: troca, pausar: [{ id: pausa.id, versao: '1' }] })).rejects.toMatchObject(codigo('REGRA_MUDOU'));
+      expect(await da('pausas')).toHaveLength(1);
+      expect(await guardar({ regras: troca, pausar: [{ id: pausa.id, versao: String(pausa.versao) }] })).toMatchObject({ criadas: 1, pausadas: 1 });
+      expect(await guardar({ regras: troca, pausar: [{ id: pausa.id, versao: String(pausa.versao) }] })).toMatchObject({ criadas: 0, jaValiam: 1, pausadas: 0 });
+      expect((await da('pausas')).map((r: any) => [r.params.maximo, r.situacao])).toEqual([[1, 'pausada'], [2, 'valendo']]);
+
+      // Uma ruim, nenhuma entra; e só o que a conversa manda.
+      const total = (await regras.regrasVivas(T, loja)).length;
+      await expect(guardar({ regras: [{ ...troca[0], params: { ...troca[0].params, maximo: 3 } }, { tipo: 'pausas', params: { funcaoIds: [randomUUID()], maximo: 1 }, origem: 'conversa' }] })).rejects.toMatchObject({ status: 400 });
+      await expect(guardar({ regras: [{ ...troca[0], origem: 'formulario' }] })).rejects.toMatchObject({ status: 400 });
+      await expect(guardar({ regras: [] })).rejects.toMatchObject({ status: 400 });
+      await expect(regras.guardarConjunto(paulo(), loja, { lojaId: lojaB, regras: troca })).rejects.toMatchObject(codigo('LOJA_MUDOU'));
+      // Quem cria mas não edita não pausa o que já vale.
+      await expect(guardar({ regras: novas, pausar: [{ id: pausa.id, versao: '1' }] }, { ...gerson(), permissoes: { escalas: ['ver', 'criar'] } })).rejects.toMatchObject({ status: 403 });
+      expect(await regras.regrasVivas(T, loja)).toHaveLength(total);
+    });
+
+    it('dois "Está certo" ao mesmo tempo guardam uma vez', async () => {
+      const corpo = { lojaId: loja, regras: [{ tipo: 'folga_dias_proibidos', params: { pessoas: 'todas', dias: [2] }, forca: 'preferencia', origem: 'conversa' }] };
+      const r = await Promise.all([regras.guardarConjunto(paulo(), loja, corpo), regras.guardarConjunto(paulo(), loja, corpo), regras.guardarConjunto(paulo(), loja, corpo)]);
+      expect(r.map((x) => x.criadas).sort()).toEqual([0, 0, 1]);
+    });
+
+    it('sem IA na empresa a tela sabe antes; desligar corta na hora', async () => {
+      temIa = false;
+      expect(await conversa.estado(paulo(), loja)).toMatchObject({ ligada: true, temIa: false });
+      await conversa.ligar(paulo(), loja, { lojaId: loja, ligada: false });
+      await expect(dizer('oi')).rejects.toMatchObject(codigo('CONVERSA_DESLIGADA'));
+    });
   });
 });
