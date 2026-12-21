@@ -861,6 +861,19 @@ export const distApi = {
   // `atual` = o id da chave que a tela mostrou (null = "sem chave"); outra no lugar dela = 409.
   gerarChaveDoVigia: (atual: string | null) =>
     distReq('/distribuicao/vigia-codigo/chave', { method: 'POST', body: JSON.stringify({ atual }) }),
+  // Regras por cidade dos Vencimentos (mig 605; protótipo `mockups/regem-vencimentos.html`): o prazo, a folga sugerida e a
+  // norma de cada papel, por lugar. Mudar e conferir levam a `versao` que a tela leu: outra pessoa mudou no meio = 409.
+  regrasPorCidade: (f: { situacao: string; busca: string }) => {
+    const q = new URLSearchParams({ situacao: f.situacao });
+    if (f.busca.trim()) q.set('busca', f.busca.trim());
+    return distReq(`/distribuicao/regras-por-cidade?${q.toString()}`);
+  },
+  regraPorCidade: (id: string) => distReq(`/distribuicao/regras-por-cidade/${encodeURIComponent(id)}`),
+  criarRegra: (corpo: Record<string, unknown>) => distReq('/distribuicao/regras-por-cidade', { method: 'POST', body: JSON.stringify(corpo) }),
+  mudarRegra: (id: string, corpo: Record<string, unknown> & { versao: number }) =>
+    distReq(`/distribuicao/regras-por-cidade/${encodeURIComponent(id)}`, { method: 'POST', body: JSON.stringify(corpo) }),
+  conferirRegra: (id: string, versao: number) =>
+    distReq(`/distribuicao/regras-por-cidade/${encodeURIComponent(id)}/conferir`, { method: 'POST', body: JSON.stringify({ versao }) }),
 };
 
 // Upload multipart: NÃO define Content-Type (o browser injeta o boundary).
