@@ -33,9 +33,11 @@
   nuvem, a V21): nada muda no sincronismo da loja, e a loja que ainda não atualizou não perde nada.
 - **Montar a escala de um período (21/12; mig 606, só nuvem) — depois do `.exe` 1.30.22; vale na nuvem com o deploy do merge.**
   Escalas › "Montar escala": o Regem monta o período com a lei e as regras da loja, mostra a prévia (os turnos sem gente com o
-  motivo, o que muda, os domingos) e publica com o PIN de aprovação; quando não cabe, diz o que trava e as saídas. Só pela
+  motivo, o que muda, os domingos) e publica com o PIN de aprovação; quando não cabe, diz o que trava e as saídas. Com escala
+  no período, muda só o necessário. A conversa com IA (desligada em cada loja; o presidente liga, com o preço ao lado) escreve
+  as regras a partir da frase, e nada vale sem o "Está certo". Só pela
   nuvem: a escala publicada desce à loja pelo caminho de sempre. **Pede o `.exe`** pela mesma razão da linha de cima (a
-  `escala_montagem` classificada como só da nuvem). O pacote da API cresce uns 4,6 MB com o otimizador (`highs`, MIT), que o
+  `escala_montagem` e a `escala_conversa` classificadas como só da nuvem). O pacote da API cresce uns 4,6 MB com o otimizador (`highs`, MIT), que o
   servidor da loja não usa.
 - **O IBS e a CBS na NFC-e do Simples (21/12; mig 601, das duas pontas) — depois do `.exe` 1.30.22; vale na nuvem com o deploy
   do merge e, na loja, com o próximo `.zip`.** A loja do Simples (CRT 1, sem o regime regular) passa a mandar na nota o IBS e a

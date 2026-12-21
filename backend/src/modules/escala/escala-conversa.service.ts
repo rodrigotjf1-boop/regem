@@ -1,4 +1,4 @@
-import { BadGatewayException, BadRequestException, ConflictException, ForbiddenException, HttpException, HttpStatus, Inject, Injectable, Logger, ServiceUnavailableException } from '@nestjs/common';
+import { BadGatewayException, BadRequestException, ConflictException, ForbiddenException, HttpException, Inject, Injectable, Logger, ServiceUnavailableException } from '@nestjs/common';
 import { sql } from 'drizzle-orm';
 import { DRIZZLE, DrizzleDB } from '../../db/drizzle.module';
 import type { AuthUser } from '../../auth/auth-user';
@@ -14,6 +14,7 @@ import {
   jsonDaResposta,
   lerConversa,
   MAX_FALAS,
+  MAX_LETRAS_DA_FALA,
   MAX_LETRAS_DA_MENSAGEM,
   mensagensDaConversa,
   MENSAGENS_POR_DIA,
@@ -126,7 +127,7 @@ export class EscalaConversaService {
     if (!Array.isArray(lidas)) recusar('A conversa de antes vem numa lista.', 'PEDIDO_INVALIDO');
     const antes = lidas.slice(-MAX_FALAS).map((f: any): FalaDaConversa => {
       if (!f || (f.de !== 'eu' && f.de !== 'regem') || typeof f.texto !== 'string') recusar('A conversa de antes veio fora do formato.', 'PEDIDO_INVALIDO');
-      return { de: f.de, texto: f.texto.slice(0, MAX_LETRAS_DA_MENSAGEM) };
+      return { de: f.de, texto: f.texto.slice(0, MAX_LETRAS_DA_FALA) };
     });
     // O período da tela só ajuda a IA a entender ("na segunda semana"); incompleto, vai sem ele.
     const periodo = ehDia(c.de) && ehDia(c.ate) && (c.ate as string) >= (c.de as string) ? { de: c.de as string, ate: c.ate as string } : null;
@@ -170,7 +171,8 @@ export class EscalaConversaService {
     if (vez) return Number(vez.mensagens);
     const [l] = linhas(await this.db.execute(sql`select ligada from escala_conversa where unidade_id = ${loja.id}::uuid and tenant_id = ${tenantId}::uuid`));
     if (l?.ligada !== true) throw new ForbiddenException({ message: 'A conversa com IA está desligada nesta loja. As regras entram pelo formulário.', code: 'CONVERSA_DESLIGADA' });
-    throw new HttpException({ message: `A loja já usou as ${MENSAGENS_POR_DIA} mensagens de hoje. Amanhã a conversa volta; até lá, as regras entram pelo formulário.`, code: 'LIMITE_DO_DIA' }, HttpStatus.TOO_MANY_REQUESTS);
+    // 409, não 429: a tela troca todo 429 pelo aviso geral de "muitas chamadas", e o motivo se perderia.
+    throw new ConflictException({ message: `A loja já usou as ${MENSAGENS_POR_DIA} mensagens de hoje. Amanhã a conversa volta; até lá, as regras entram pelo formulário.`, code: 'LIMITE_DO_DIA' });
   }
 
   /** O cadastro que a IA lê: nomes, funções, turnos e as regras que valem. Nada de documento, salário, sexo ou telefone. */

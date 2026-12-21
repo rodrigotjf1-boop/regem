@@ -14,6 +14,7 @@ import { Faixa } from '@/components/convocacao/pecas';
 import { texto2 } from '@/components/ui/lista';
 import { periodo } from '@/lib/regras-da-escala';
 import { quantosDias, type ModoDaMontagem, type Montagem, type RegraQueTrava } from '@/lib/escala-montagem';
+import type { ItemDaConversa } from '@/lib/conversa-da-escala';
 import { FormularioDaMontagem, type PedidoDaTela } from './formulario';
 import { NaoCabeNaEscala } from './nao-cabe';
 import { PreviaDaEscala } from './previa';
@@ -39,6 +40,8 @@ export function MontarEscala() {
   const [inicial, setInicial] = useState<Omit<PedidoDaTela, 'lojaId'> | null>(null);
   const [pedindo, setPedindo] = useState(false);
   const [erroDoPedido, setErroDoPedido] = useState<ErroDoPedido | null>(null);
+  // A conversa mora aqui: ir à prévia e voltar não a perde. Ela é de uma loja, e só da memória desta tela.
+  const [conversa, setConversa] = useState<{ lojaId: string; itens: ItemDaConversa[] }>({ lojaId: '', itens: [] });
   const leitura = useRef(soAMaisNova()).current;
   const tentativa = useRef<{ assinatura: string; chave: string } | null>(null);
   const topo = useRef<HTMLDivElement>(null);
@@ -138,7 +141,19 @@ export function MontarEscala() {
   };
 
   if (busca === null) return <SkeletonList rows={4} />;
-  if (!id) return <FormularioDaMontagem inicial={inicial} busca={busca} montando={pedindo} erro={erroDoPedido} aoMontar={(p) => void montar(p)} aoAbrir={mostrar} />;
+  if (!id)
+    return (
+      <FormularioDaMontagem
+        inicial={inicial}
+        busca={busca}
+        montando={pedindo}
+        erro={erroDoPedido}
+        conversa={conversa}
+        aoConversar={(lojaId, f) => setConversa((c) => ({ lojaId, itens: f(c.lojaId === lojaId ? c.itens : []) }))}
+        aoMontar={(p) => void montar(p)}
+        aoAbrir={mostrar}
+      />
+    );
   if (!m)
     return erro ? (
       <div role="alert" className="flex flex-wrap items-center gap-3 rounded-lg border border-destructive/40 bg-destructive/5 p-4 text-sm">

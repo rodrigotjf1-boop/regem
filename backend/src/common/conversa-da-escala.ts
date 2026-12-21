@@ -8,7 +8,8 @@
 //  • A IA vê códigos curtos (P1, F2, T1, R3), nunca o id do banco: um código que não existe não vira regra (V130).
 //  • Todos os campos do formato são obrigatórios, com o vazio quando não valem (V134): "não disse" é o vazio, nunca um palpite.
 //  • A frase guardada ao lado da regra tem de estar no que a pessoa escreveu; se não estiver, fica sem frase.
-//  • A resposta nunca diz que algo já foi guardado, montado ou publicado (V110): se disser, o Regem troca o texto.
+//  • A resposta nunca diz que algo já foi guardado, montado ou publicado (V110): se disser, o Regem troca o texto. Os códigos
+//    curtos também não aparecem para a pessoa: o de quem está no cadastro vira o nome, o de cartão e de regra sai.
 import { isDeepStrictEqual } from 'node:util';
 import { somarDias } from './data';
 import { ehDia, segundaDaSemana } from './regras-escala';
@@ -31,6 +32,8 @@ import { semMarcas } from './texto-de-fora';
 
 /** O tamanho de uma mensagem da pessoa. */
 export const MAX_LETRAS_DA_MENSAGEM = 1_500;
+/** O tamanho de uma fala de antes: a do Regem leva os cartões dela, com o código de cada um. */
+export const MAX_LETRAS_DA_FALA = 3_000;
 /** Quantas falas de antes vão junto (as últimas), para a conversa seguir o assunto. */
 export const MAX_FALAS = 12;
 /** Mensagens por dia em cada loja: o teto do gasto, reservado antes de chamar a IA (V98, V129). */
@@ -72,6 +75,7 @@ export const INSTRUCOES_DA_CONVERSA = [
   '- Não invente nome, função, turno, data nem regra. Use só os códigos do cadastro (P, F, T, R). Se a pessoa citar alguém ou um horário que não está no cadastro, não crie a regra: diga o que falta em "pergunta".',
   '- Não escreva regra que a lei já garante (a lista "A LEI JÁ VALE"). Se a pessoa disser uma delas, diga em "resposta" que já vale. Se ela pedir algo contra a lei, não crie a regra e diga qual ponto da lei impede.',
   '- Não repita regra que já vale na loja (a lista "REGRAS QUE JÁ VALEM"). Se a frase nova troca uma delas, ponha o código da antiga em "deixa_de_valer" e escreva a nova em "regras".',
+  '- Nas suas falas de antes, cada cartão tem um código C. O que diz "ainda não guardado" espera a pessoa: não o escreva de novo. Se ela corrigir um cartão desses, ponha o código dele em "deixa_de_valer" e escreva a regra certa em "regras"; se ela desistir dele, só o código.',
   '',
   'OS TIPOS DE REGRA (use só estes; os campos que não são do tipo ficam vazios: "" ou [] ou 0)',
   '- horario: as funções trabalham num turno do cadastro. Campos: funcoes, turno.',
@@ -97,6 +101,7 @@ export const INSTRUCOES_DA_CONVERSA = [
   '- periodo: quando ela disser o período a montar ("monta fevereiro"), o primeiro e o último dia. Senão, os dois vazios.',
   '- fora: os códigos de quem ela pediu para não entrar nesta montagem. Férias e afastamento não vão aqui: são "fato".',
   '- pergunta: UMA pergunta curta quando falta algo para a regra ficar certa. Senão, vazio. As regras que você entendeu vão mesmo assim.',
+  '- resposta e pergunta: use os nomes, nunca os códigos (P, F, T, R, C), que a pessoa não vê.',
   '- resposta: uma ou duas frases curtas, em português do Brasil, sem repetir as regras uma a uma (os cartões já mostram). Se ela perguntou algo que não é regra da escala, diga que aqui você só cuida das regras da escala.',
 ].join('\n');
 
@@ -234,6 +239,8 @@ export type LeituraDaConversa = {
   propostas: PropostaDeRegra[];
   /** As regras que deixam de valer (o "Está certo" pausa; nada é apagado), com a versão lida. */
   deixamDeValer: { id: string; versao: string; nomeDoTipo: string; resumo: string }[];
+  /** Os cartões da conversa, ainda não guardados, que a pessoa corrigiu ou dispensou (os códigos C, que são da tela). */
+  cartoesQueSaem: string[];
   /** O que a IA escreveu e o Regem não aceitou, com o motivo. */
   naoVirouRegra: { frase: string | null; motivo: string }[];
 };
@@ -282,8 +289,16 @@ function fraseDaPessoa(frase: unknown, falas: string[]): string | null {
 // O que a IA não pode afirmar: ela só escreve o cartão.
 const PROMESSA = /(^|[^a-záéíóúâêôãõç])(guardei|salvei|gravei|publiquei|montei|criei|apliquei|ativei|pausei|exclu[ií]|apaguei|avisei|registrei|anotei|est[aá] (salv[ao]|guardad[ao]|publicad[ao]|valendo))(?![a-záéíóúâêôãõç])/i;
 
-function limparResposta(v: unknown, temCartao: boolean): string {
-  const t = semMarcas(String(v ?? '').replace(/\*+/g, ''), 600);
+/** Os códigos que só a IA vê: P, F e T viram o nome; C e R (o cartão, a regra) saem da frase. */
+function semCodigos(t: string, nomes: Map<string, string>): string {
+  return t
+    .replace(/(?<![A-Za-zÀ-ú0-9])([PFT]\d{1,3})(?![A-Za-zÀ-ú0-9])/g, (x) => nomes.get(x) ?? x)
+    .replace(/\s*\((?:[CR]\d{1,3}(?:,\s*|\s+e\s+)?)+\)/g, '')
+    .replace(/\s+[CR]\d{1,3}(?![A-Za-zÀ-ú0-9])/g, '');
+}
+
+function limparResposta(v: unknown, temCartao: boolean, nomes: Map<string, string>): string {
+  const t = semMarcas(semCodigos(String(v ?? '').replace(/\*+/g, ''), nomes), 600);
   if (!t || PROMESSA.test(t)) return temCartao ? 'Entendi assim. Confira antes de valer.' : 'Ainda não mudei nada. Diga a regra do seu jeito.';
   return t;
 }
@@ -378,7 +393,10 @@ export function lerConversa(bruto: Record<string, unknown>, c: CadastroDaConvers
 
   // O que deixa de valer: só código que existe, com a versão lida agora.
   const tirar = new Set<number>();
+  const cartoesQueSaem = new Set<string>();
   for (const x of listaDe(bruto.deixa_de_valer)) {
+    const cartao = semNada(x).toUpperCase();
+    if (/^C\d{1,3}$/.test(cartao)) cartoesQueSaem.add(cartao);
     const n = /^R(\d{1,3})$/i.exec(semNada(x));
     const i = n ? Number(n[1]) - 1 : -1;
     if (c.regras[i]) tirar.add(i);
@@ -451,14 +469,16 @@ export function lerConversa(bruto: Record<string, unknown>, c: CadastroDaConvers
   // A regra que "deixa de valer" e volta igual não muda nada.
   const deixamDeValer = [...tirar].map((i) => c.regras[i]).filter((r) => !propostas.some((x) => mesmaRegra(r, x)));
   const ficaram = propostas.map((x) => (c.regras.some((r) => mesmaRegra(r, x)) ? { ...x, jaVale: true } : x));
-  const temCartao = ficaram.length > 0 || deixamDeValer.length > 0 || !!periodo || semEstas.length > 0;
+  const nomeDoCodigo = new Map([...c.pessoas.map((x, i) => [`P${i + 1}`, x.nome] as const), ...c.funcoes.map((x, i) => [`F${i + 1}`, x.nome] as const), ...c.turnos.map((x, i) => [`T${i + 1}`, x.nome] as const)]);
+  const temCartao = ficaram.length > 0 || deixamDeValer.length > 0 || cartoesQueSaem.size > 0 || !!periodo || semEstas.length > 0;
   return {
-    resposta: limparResposta(bruto.resposta, temCartao),
-    pergunta: semMarcas(String(bruto.pergunta ?? '').replace(/\*+/g, ''), 400) || null,
+    resposta: limparResposta(bruto.resposta, temCartao, nomeDoCodigo),
+    pergunta: semMarcas(semCodigos(String(bruto.pergunta ?? '').replace(/\*+/g, ''), nomeDoCodigo), 400) || null,
     periodo,
     semEstas,
     propostas: ficaram,
     deixamDeValer: deixamDeValer.map((r) => ({ id: r.id, versao: r.versao, nomeDoTipo: NOMES_DOS_TIPOS[r.tipo], resumo: r.resumo })),
+    cartoesQueSaem: [...cartoesQueSaem],
     naoVirouRegra,
   };
 }

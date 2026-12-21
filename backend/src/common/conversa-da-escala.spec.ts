@@ -54,6 +54,14 @@ const regra = (r: Record<string, unknown>) => ({ ...VAZIA, ...r });
 const resposta = (r: Record<string, unknown> = {}) => ({ resposta: 'Entendi assim.', pergunta: '', periodo: { de: '', ate: '' }, fora: [], deixa_de_valer: [], regras: [], ...r }) as Record<string, unknown>;
 const ler = (r: Record<string, unknown>, falas: string[] = [], c = cadastro()) => lerConversa(resposta(r), c, falas);
 
+describe('os códigos não chegam à pessoa', () => {
+  it('quem está no cadastro aparece pelo nome; o código do cartão e da regra sai da frase', () => {
+    const l = ler({ resposta: 'Confirme o cartão C1 na tela. A P1 e a P2 já não folgam juntas (R1).', pergunta: 'A F3 cobre a F4 no T1?' });
+    expect(l.resposta).toBe('Confirme o cartão na tela. A Marta Exemplo e a Rosa Exemplo já não folgam juntas.');
+    expect(l.pergunta).toBe('A Chapeira cobre a Auxiliar de cozinha no Noite?');
+  });
+});
+
 describe('o que vai para a IA', () => {
   it('os códigos no lugar dos ids, e nada além do que a regra usa', () => {
     const t = contextoDaConversa(cadastro());
@@ -222,6 +230,12 @@ describe('o que o Regem aceita da resposta', () => {
     const igual = ler({ deixa_de_valer: ['R2'], regras: [regra({ tipo: 'folga_dias_proibidos', pessoas: ['todas'], dias: ['sex', 'sab'] })] });
     expect(igual.deixamDeValer).toEqual([]);
     expect(igual.propostas[0].jaVale).toBe(true);
+  });
+
+  it('corrigir um cartão que ainda não foi guardado: o código dele volta para a tela, sem mexer nas regras da loja', () => {
+    const r = ler({ deixa_de_valer: ['c2', 'C2', 'C1000', 'R1', 'Cx'], regras: [regra({ tipo: 'nunca_juntas', pessoas: ['P1', 'P3'] })] });
+    expect(r.cartoesQueSaem).toEqual(['C2']);
+    expect(r.deixamDeValer.map((x) => x.id)).toEqual([R1]);
   });
 
   it('o período: começa de amanhã em diante, cabe em 100 dias e diz quando não ficou claro', () => {

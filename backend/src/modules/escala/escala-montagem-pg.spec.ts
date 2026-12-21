@@ -590,7 +590,7 @@ descrever('montar e publicar a escala · Postgres', () => {
       respostas = Array.from({ length: 6 }, () => fala());
       const r = await Promise.allSettled(Array.from({ length: 6 }, () => dizer('oi')));
       expect(r.filter((x) => x.status === 'fulfilled')).toHaveLength(2);
-      for (const x of r) if (x.status === 'rejected') expect(x.reason).toMatchObject({ status: 429, ...codigo('LIMITE_DO_DIA') });
+      for (const x of r) if (x.status === 'rejected') expect(x.reason).toMatchObject({ status: 409, ...codigo('LIMITE_DO_DIA') });
       expect(pedidos).toHaveLength(2);
       expect((await conversa.estado(paulo(), loja)).restam).toBe(0);
       await q(`update escala_conversa set dia = dia - 1 where unidade_id = $1`, [loja]);

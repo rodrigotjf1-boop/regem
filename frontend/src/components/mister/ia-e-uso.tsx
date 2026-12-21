@@ -67,6 +67,8 @@ const RECURSO: Record<string, string> = {
   // por pré-entrevista). O nome do recurso vem de `vagas/pre-entrevista/resumo.service.ts` e `portao.ts`.
   pre_entrevista_resumo: 'Pré-entrevista · resumo da ficha',
   pre_entrevista_ia: 'Pré-entrevista · atendente com IA',
+  // A conversa de "Montar escala" (fase E4, mig 606; nasce desligada; o nome vem do `RECURSO_DA_CONVERSA` do servidor).
+  escala: 'Escala · conversa das regras',
 };
 const MODELO: Record<string, string> = {
   'claude-haiku-5-5': 'Claude Haiku 5.5',

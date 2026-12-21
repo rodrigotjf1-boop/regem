@@ -49,7 +49,7 @@ export function GradeDaSemana({ previa, indice, semana, rotulo }: { previa: Prev
           <tbody>
             {previa.pessoas.map((q) => (
               <tr key={q.id}>
-                <th scope="row" className="min-w-32 max-w-48 border-b border-border px-2 py-2 text-left align-top font-semibold">
+                <th scope="row" className="min-w-40 max-w-48 border-b border-border px-2 py-2 text-left align-top font-semibold">
                   <span className="block break-words">{q.nome}</span>
                   <span className={`block break-words text-xs font-normal ${texto2}`}>
                     {q.funcao}

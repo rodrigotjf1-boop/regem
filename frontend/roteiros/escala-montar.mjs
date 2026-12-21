@@ -10,6 +10,9 @@
 //  • o PIN errado, o PIN que ainda não existe, a resposta que se perdeu depois de gravar, as vagas marcadas e desmarcadas;
 //  • a publicada com "Copiar a lista", o recarregar que não perde a montagem, a montagem que não existe mais, o erro do montador,
 //    "Todas as lojas", o gerente e a supervisão;
+//  • a conversa com IA (fase E4): desligada, a faixa com o preço e o diálogo de ligar; ligada, os cartões de "Entendi assim" ao lado
+//    do formulário em cada largura, o período e quem fica de fora já preenchidos, o "Está certo" só com o marcado, a correção que
+//    tira o cartão antigo, a falha que não perde o texto, o limite do dia, a empresa sem IA e o gerente;
 //  • a escala que já existe (fase E3, EC-7): o período que vem no endereço, o que fazer com ela (o padrão muda só o necessário), nada
 //    precisa mudar, a menor mudança com o que cai em cima da hora, "Ver a troca que cumpre" a preferência, voltar à menor mudança e
 //    oferecer dali mesmo o turno que ficou sem gente.
@@ -87,6 +90,24 @@ const regrasDaLoja = (S) => ({
   tipos: [['nunca_juntas', 'Nunca juntas'], ['minimo_do_dia', 'Mínimo do dia'], ['preferencia', 'Preferência', 'preferencia']].map(([tipo, nome, fixa]) => ({ tipo, nome, forca: fixa ?? 'obrigatoria', forcaFixa: !!fixa })),
   limite: 200,
   opcoes: { pessoas: PESSOAS.map(({ id, nome }) => ({ id, nome })), funcoes: [{ id: 'f1', nome: 'Atendente de salão' }, { id: 'f2', nome: 'Gerente' }], turnos: [{ id: 't1', nome: 'Noite', horaInicio: '19:00', horaFim: '03:40' }] },
+});
+
+// ── a conversa com IA (fase E4) ─────────────────────────────────────────────────────────────────────────────────────
+const estadoDaConversa = (S) => ({ loja: LOJA, porDia: 60, ...S.conversa });
+const proposta = (tipo, nomeDoTipo, resumo, params, extra = {}) => ({ tipo, nomeDoTipo, params, resumo, forca: 'obrigatoria', forcaFixa: false, valeDe: null, valeAte: null, frase: null, origem: 'conversa', jaVale: false, ...extra });
+/** Uma leitura com um cartão de cada jeito: a obrigatória, a preferência com prazo e nome comprido, a sugestão, a que já vale. */
+const LEITURA = () => ({
+  periodo: { de: DE, ate: ATE },
+  semEstas: [{ id: 'c3', nome: 'Lia Exemplo' }],
+  propostas: [
+    proposta('folga_dias_proibidos', 'Folga: dias sem folga', 'Sem folga nos dias: sexta e sábado · todas as pessoas', { pessoas: 'todas', dias: [5, 6] }, { frase: 'ninguém folga sexta e sábado' }),
+    proposta('nunca_juntas', 'Nunca juntas', `Rosa Exemplo e ${NOME_COMPRIDO} · nenhum dia de folga em comum`, { pessoas: ['c2', 'c4'], quando: 'folga' }, { forca: 'preferencia', valeDe: '2027-01-01', valeAte: '2027-02-28' }),
+    proposta('pausas', 'Pausas', `Cozinha: no máximo 1 em pausa ao mesmo tempo (${FUNCAO_COMPRIDA})`, { funcaoIds: ['f3'], maximo: 1 }, { origem: 'sugestao' }),
+    proposta('nunca_juntas', 'Nunca juntas', 'Marta Exemplo e Rosa Exemplo · nenhum dia de folga em comum', { pessoas: ['c1', 'c2'], quando: 'folga' }, { jaVale: true }),
+  ],
+  deixamDeValer: [{ id: 'r2', versao: '1000', nomeDoTipo: 'Mínimo do dia', resumo: 'Frente: pelo menos 2 por dia, todos os dias (Atendente de salão, Gerente)' }],
+  naoVirouRegra: [{ frase: 'a Joana entra mais cedo', motivo: 'A pessoa citada não está no cadastro desta loja.' }],
+  pergunta: 'A Marta também conta para o mínimo da frente?',
 });
 
 // ── a prévia que o servidor devolve ─────────────────────────────────────────────────────────────────────────────────
@@ -175,7 +196,7 @@ export default async function roteiroEscalaMontar({ nav, base, ok, foto, largura
     const page = await ctx.newPage();
     const erros = [];
     // `falhaMontar`: 'rede' (sem resposta) ou { status, corpo }; `falhaPublicar`: uma fila de respostas, a primeira sai primeiro.
-    const S = { regras: REGRAS(), ultima: null, escaladoAte: DIAS[14], contratacao: false, oferecidos: [], montagens: {}, posts: [], patches: [], publicadas: [], recusas: 0, falhaMontar: [], falhaPublicar: [], pin: { tipo: 'aprovacao', frase: 'o gato azul da padaria' }, todasAsLojas: false, falhaPreparo: false, ...inicial };
+    const S = { conversa: { ligada: false, temIa: true, podeLigar: token === PRESIDENTE, restam: 60 }, ligadas: [], mensagens: [], leituras: [], conjuntos: [], regras: REGRAS(), ultima: null, escaladoAte: DIAS[14], contratacao: false, oferecidos: [], montagens: {}, posts: [], patches: [], publicadas: [], recusas: 0, falhaMontar: [], falhaPublicar: [], pin: { tipo: 'aprovacao', frase: 'o gato azul da padaria' }, todasAsLojas: false, falhaPreparo: false, ...inicial };
     page.on('pageerror', (e) => erros.push(String(e?.message ?? e)));
     page.on('response', (r) => {
       if ([401, 429].includes(r.status())) S.recusas++;
@@ -207,6 +228,25 @@ export default async function roteiroEscalaMontar({ nav, base, ok, foto, largura
         return responder(route, { id, situacao: 'montando', repetido: false }, 202);
       }
       if (p === '/escala/regras-da-loja' && metodo === 'GET') return responder(route, regrasDaLoja(S));
+      if (p === '/escala/conversa' && metodo === 'GET') return responder(route, estadoDaConversa(S));
+      if (p === '/escala/conversa' && metodo === 'PATCH') {
+        S.ligadas.push(corpo());
+        S.conversa = { ...S.conversa, ligada: corpo().ligada };
+        return responder(route, estadoDaConversa(S));
+      }
+      if (p === '/escala/entender' && metodo === 'POST') {
+        S.mensagens.push(corpo());
+        const l = S.leituras.shift() ?? {};
+        if (l.erro) return responder(route, l.erro.corpo, l.erro.status);
+        S.conversa = { ...S.conversa, restam: S.conversa.restam - 1 };
+        return responder(route, { resposta: 'Entendi assim. Confira antes de valer.', pergunta: null, periodo: null, semEstas: [], propostas: [], deixamDeValer: [], cartoesQueSaem: [], naoVirouRegra: [], restam: S.conversa.restam, ...l });
+      }
+      if (p === '/escala/regras-da-loja/conjunto' && metodo === 'POST') {
+        const c = corpo();
+        S.conjuntos.push(c);
+        S.regras = [...S.regras.filter((x) => !c.pausar.some((y) => y.id === x.id)), ...c.regras.map((x, n) => ({ id: `g${S.conjuntos.length}${n}`, nomeDoTipo: 'Regra da conversa', resumo: `Resumo do servidor (${x.tipo})`, forca: x.forca, valeDe: x.valeDe, valeAte: x.valeAte }))];
+        return responder(route, { loja: LOJA, criadas: c.regras.length, jaValiam: 0, pausadas: c.pausar.length }, 201);
+      }
       const r = p.match(/^\/escala\/regras-da-loja\/([^/]+)$/);
       if (r && metodo === 'PATCH') {
         const c = corpo();
@@ -326,6 +366,99 @@ export default async function roteiroEscalaMontar({ nav, base, ok, foto, largura
     await main(page).getByRole('button', { name: 'Ver os outros 3' }).click();
     await medirTela(page, w, 'a publicada', 'main', 'publicada');
     semErros(erros, S, `${w}: não cabe e publicada`);
+    await ctx.close();
+  }
+
+  // ══ 1b. A conversa com IA (fase E4) ═════════════════════════════════════════════════════════════════════════════════
+  const conversa = (page) => page.getByRole('log', { name: 'Conversa da escala' });
+  const caixa = (page) => page.getByLabel('Escreva para o Regem');
+  const mandar = async (page, texto) => {
+    await caixa(page).fill(texto);
+    await page.getByRole('button', { name: 'Enviar', exact: true }).click();
+  };
+  const LIGADA = { conversa: { ligada: true, temIa: true, podeLigar: true, restam: 60 } };
+  for (const w of larguras) {
+    const { ctx, page, erros, S } = await abrir(w, '/escala/montar', { S: { ...LIGADA, leituras: [LEITURA()] } });
+    await chega(main(page), ['Conversa', 'IA da empresa', 'elas só valem depois do seu "Está certo"', 'O que vai ser montado'], 12000);
+    await medirTela(page, w, 'a conversa vazia', 'main', 'conversa-vazia');
+    await mandar(page, 'Monta fevereiro. Ninguém folga sexta e sábado, a Lia fica de fora e a Joana entra mais cedo.');
+    let r = await chega(conversa(page), ['Você', 'Monta fevereiro.', 'Entendi assim.', 'Período', 'já preenchido em "O que vai ser montado"', 'Fica fora desta montagem', 'sexta e sábado', 'preferência', 'vale de 01/01/2027 a 28/02/2027', 'sugestão do Regem', 'já vale', 'Deixa de valer', 'Não virou regra', 'A pessoa citada não está no cadastro desta loja.', 'A Marta também conta para o mínimo da frente?', 'Do meu jeito'], 8000);
+    ok(r.ok, `${w}: "Entendi assim" com um cartão de cada jeito (falta: ${r.faltam.join(' | ')})`);
+    r = await chega(main(page), ['Quem entra (3 de 4)', '4 regras da conversa ainda esperam o seu "Está certo"']);
+    ok(r.ok, `${w}: quem fica de fora já desmarcada, e o formulário diz o que espera (falta: ${r.faltam.join(' | ')})`);
+    await medirTela(page, w, 'a conversa com os cartões', 'main', 'conversa');
+    await conversa(page).getByRole('button', { name: 'Está certo, guardar as 3 regras' }).click();
+    r = await chega(conversa(page), ['✓ 3 regras guardadas e 1 pausada. A próxima montagem já usa.', 'Deixou de valer']);
+    ok(r.ok && S.conjuntos.length === 1, `${w}: "Está certo" guarda de uma vez (falta: ${r.faltam.join(' | ')})`);
+    ok((await chega(main(page), ['Regras desta montagem 5'])).ok && !/ainda esperam? o seu/.test(await main(page).innerText()), `${w}: a lista ao lado é relida, e nada mais espera`);
+    await medirTela(page, w, 'a conversa guardada', 'main', 'conversa-guardada');
+    semErros(erros, S, `${w}: a conversa`);
+    await ctx.close();
+  }
+  {
+    // desligada: o preço ao lado, o diálogo diz o que a IA lê, e ligar põe a conversa ao lado do formulário
+    const { ctx, page, erros, S } = await abrir(375);
+    let r = await chega(main(page), ['a conversa com IA está desligada nesta loja.', 'cerca de R$ 0,01', 'até uns R$ 0,20', 'Sem a conversa, as regras entram pelo formulário'], 12000);
+    ok(r.ok && (await caixa(page).count()) === 0, `desligada: a faixa com o preço, e nenhuma caixa de conversa (falta: ${r.faltam.join(' | ')})`);
+    await page.getByRole('button', { name: 'Ligar a conversa' }).click();
+    const d = page.getByRole('dialog', { name: 'Ligar a conversa na loja Centro?' });
+    r = await chega(d, ['Quanto custa:', 'até 60 mensagens por dia', 'Nunca documento, salário ou telefone.', 'Você desliga quando quiser.']);
+    ok(r.ok, `o diálogo diz o preço, o limite e o que a IA lê (falta: ${r.faltam.join(' | ')})`);
+    await medirTela(page, 375, 'ligar a conversa', '[role="dialog"]', 'ligar-conversa');
+    await d.getByRole('button', { name: 'Agora não' }).click();
+    ok(S.ligadas.length === 0, '"Agora não" não liga');
+    await page.getByRole('button', { name: 'Ligar a conversa' }).click();
+    await d.getByRole('button', { name: 'Ligar', exact: true }).click();
+    await caixa(page).waitFor({ timeout: 6000 });
+    ok(JSON.stringify(S.ligadas) === JSON.stringify([{ lojaId: 'u1', ligada: true }]), `ligar leva a loja que a tela mostrou (${JSON.stringify(S.ligadas)})`);
+    await page.getByRole('button', { name: 'Desligar', exact: true }).click();
+    ok((await chega(main(page), ['a conversa com IA está desligada nesta loja.'])).ok && S.ligadas[1]?.ligada === false, '"Desligar" volta ao formulário');
+    semErros(erros, S, 'ligar e desligar');
+    await ctx.close();
+  }
+  {
+    // o que sai: a mensagem com o período da tela e as falas de antes; a correção tira o cartão antigo; só o marcado é guardado
+    const umCartao = (nome, id) => proposta('nunca_juntas', 'Nunca juntas', `Marta Exemplo e ${nome} · nenhum dia de folga em comum`, { pessoas: ['c1', id], quando: 'folga' }, { frase: 'a Marta e a Lia' });
+    const { ctx, page, erros, S } = await abrir(1280, '/escala/montar', { S: { ...LIGADA, conversa: { ...LIGADA.conversa, restam: 12 } } });
+    await chega(main(page), ['Quem entra (4 de 4)'], 12000);
+    ok(await page.getByRole('button', { name: 'Enviar', exact: true }).isDisabled(), 'sem texto o "Enviar" não abre');
+    S.leituras = [{ erro: { status: 503, corpo: { message: 'A IA não respondeu agora. Tente de novo em instantes, ou use o formulário.', code: 'IA_FORA' } } }, { propostas: [umCartao('Rosa Exemplo', 'c2')] }, { propostas: [umCartao('Lia Exemplo', 'c3'), proposta('folga_domingo_emenda', 'Folga: domingo emenda com a segunda', 'Quem folga no domingo folga também na segunda · todas as pessoas', { pessoas: 'todas' })], cartoesQueSaem: ['C1'] }];
+    await mandar(page, 'a Marta e a Lia nunca folgam juntas');
+    ok((await chega(main(page).getByRole('alert'), ['A IA não respondeu agora.'])).ok && (await caixa(page).inputValue()) === 'a Marta e a Lia nunca folgam juntas' && (await conversa(page).count()) === 0, 'a falha: o motivo, e o texto continua na caixa');
+    await caixa(page).press('Control+Enter');
+    await chega(conversa(page), ['Marta Exemplo e Rosa Exemplo']);
+    ok((await caixa(page).inputValue()) === '' && JSON.stringify(S.mensagens[1]) === JSON.stringify({ lojaId: 'u1', texto: 'a Marta e a Lia nunca folgam juntas', antes: [], de: DE, ate: ATE }), `a mensagem com a loja e o período da tela (${JSON.stringify(S.mensagens[1])})`);
+    await conversa(page).getByRole('button', { name: 'Do meu jeito' }).click();
+    ok(await caixa(page).evaluate((e) => e === document.activeElement), '"Do meu jeito" leva à caixa');
+    await mandar(page, 'não, é a Lia. E domingo emenda com segunda');
+    await chega(conversa(page), ['Marta Exemplo e Lia Exemplo', 'não entrou']);
+    ok(JSON.stringify(S.mensagens[2]?.antes) === JSON.stringify([{ de: 'eu', texto: 'a Marta e a Lia nunca folgam juntas' }, { de: 'regem', texto: 'Entendi assim. Confira antes de valer.\nCartões:\nC1 Nunca juntas: Marta Exemplo e Rosa Exemplo · nenhum dia de folga em comum (ainda não guardado)' }]), `a IA lê os cartões de antes com o código (${JSON.stringify(S.mensagens[2]?.antes)})`);
+    ok((await conversa(page).getByRole('button', { name: /Está certo/ }).count()) === 1, 'o cartão corrigido não se guarda mais');
+    await conversa(page).getByRole('checkbox', { name: /domingo emenda/ }).uncheck();
+    // ir à prévia e voltar não perde a conversa
+    await page.getByRole('button', { name: 'Montar a escala' }).click();
+    await chega(main(page), ['Montando a escala…']);
+    S.montagens.m1 = pronta('m1');
+    await page.getByRole('button', { name: 'Voltar e mudar' }).click({ timeout: 9000 });
+    ok((await chega(conversa(page), ['Marta Exemplo e Lia Exemplo'], 8000)).ok && !(await conversa(page).getByRole('checkbox', { name: /domingo emenda/ }).isChecked()), 'da prévia de volta: a conversa e as marcas continuam');
+    await conversa(page).getByRole('button', { name: 'Está certo, guardar a regra' }).click();
+    await chega(conversa(page), ['1 regra guardada.']);
+    ok(JSON.stringify(S.conjuntos) === JSON.stringify([{ lojaId: 'u1', regras: [{ tipo: 'nunca_juntas', params: { pessoas: ['c1', 'c3'], quando: 'folga' }, forca: 'obrigatoria', valeDe: null, valeAte: null, frase: 'a Marta e a Lia', origem: 'conversa' }], pausar: [] }]), `só o marcado é guardado, com a frase da pessoa (${JSON.stringify(S.conjuntos)})`);
+    ok((await chega(main(page), ['Restam 10 mensagens hoje.'])).ok, 'perto do fim do dia, a tela diz quantas restam');
+    S.leituras = [{ erro: { status: 409, corpo: { message: 'A loja já usou as 60 mensagens de hoje. Amanhã a conversa volta; até lá, as regras entram pelo formulário.', code: 'LIMITE_DO_DIA' } } }];
+    await mandar(page, 'mais uma');
+    ok((await chega(main(page), ['A loja já usou as 60 mensagens de hoje.', 'As mensagens de hoje acabaram'])).ok && (await page.getByRole('button', { name: 'Enviar', exact: true }).isDisabled()), 'o limite do dia: o motivo, e o formulário continua');
+    semErros(erros, S, 'o que a conversa manda');
+    await ctx.close();
+  }
+  for (const [rotulo, token, estado, trechos, botao, link] of [
+    ['a empresa sem IA', PRESIDENTE, { ligada: true, temIa: false, podeLigar: true, restam: 60 }, ['A conversa com IA precisa da IA da empresa ligada.', 'Cadastre a chave em Mister › IA e uso.'], 0, 1],
+    ['o gerente com a conversa desligada', GERENTE, { ligada: false, temIa: true, podeLigar: false, restam: 60 }, ['a conversa com IA está desligada nesta loja.', 'Quem liga é o presidente.'], 0, 0],
+  ]) {
+    const { ctx, page, erros, S } = await abrir(1280, '/escala/montar', { token, S: { conversa: estado } });
+    const r = await chega(main(page), [...trechos, 'O que vai ser montado'], 12000);
+    ok(r.ok && (await page.getByRole('button', { name: 'Ligar a conversa' }).count()) === botao && (await page.getByRole('link', { name: 'Abrir IA e uso' }).count()) === link && (await caixa(page).count()) === 0, `${rotulo}: o motivo e o formulário (falta: ${r.faltam.join(' | ')})`);
+    semErros(erros, S, rotulo);
     await ctx.close();
   }
 

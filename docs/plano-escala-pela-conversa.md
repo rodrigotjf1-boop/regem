@@ -3,6 +3,7 @@
 > Versão 1, **APROVADA pelo dono em 21/12/2026 com as opções recomendadas** (EC-1 a EC-11). Protótipo:
 > `mockups/regem-escala-pela-conversa.html`. **Fase E1 entregue** (mig 604): ver "5. A conferência do período".
 > **Fase E2 entregue** (mig 606): ver "4. O montador" e "6.1 Como ficou na E2".
+> **Fase E3 entregue** (sem migration nova): ver "6.2 Como ficou na E3".
 > Pedido do dono (21/12/2026), depois de conferir à mão a escala de dezembro a fevereiro da loja-piloto:
 > "as regras que ditei aqui, seria possível com uso de uma IA o usuário criaria as instruções como eu criei
 > aqui, e o Regem criaria a escala de acordo com as regras determinadas via conversa, como se fosse um prompt,
@@ -164,6 +165,32 @@ conferido pela regra do comércio (a cada 3 semanas).
   nem a que horas; o "veem no app do colaborador" saiu, porque essa tela não existe; "Não montou" e "Não cabe" ficam na mesma
   tela, com o mesmo período e as mesmas pessoas ao voltar.
 
+### 6.2 Como ficou na E3 (21/12/2026)
+
+- **A escala que já existe** no período pergunta o que fazer com ela, em três modos (`modo`, gravado na montagem):
+  - **Mudar só o necessário** (`menor_mudanca`, o padrão e o recomendado): só muda o que a lei, uma regra obrigatória ou um
+    turno sem gente pede. A preferência que não cabe nisso fica sem cumprir, e a prévia diz qual.
+  - **Cumprir também as preferências** (`preferencias`): aceita mexer em mais gente para cumprir a preferência.
+  - **Refazer do zero** (`do_zero`): ignora a escala de antes, menos o que já passou e o que tem presença marcada.
+- **Os pesos** (EC-7), por dia que muda: na menor mudança, 300 (longe) e 1.000 (nos próximos 7 dias), contra 200 de uma
+  preferência e 20.000 de um turno sem gente. Nas preferências, 10, 30 e 500. A mudança dos próximos 7 dias aparece com
+  "em cima da hora". A semana que já estava montada mantém o número de dias de cada pessoa, e o dia mantido fica como estava
+  (o posto, a função, o horário mudado à mão, a pausa).
+- **O que aconteceu** ("a Rosa folgou domingo") é a regra `fato`: ela vale para o passado (o rodízio do domingo e os dias
+  seguidos contam a partir dela) e trava o dia no futuro. Ao anotar, a tela diz "Anotado. A escala não mudou." e oferece "Ver o
+  que muda" (de amanhã até o fim da escala) ou "Deixar como está".
+- **A prévia** abre com a conta da mudança: "A menor mudança que resolve: 2 pessoas mudam, em 11 dias". Com preferência sem
+  cumprir, mostra os dois caminhos lado a lado ("Só a menor mudança" e "Cumprir a preferência") e "Ver a troca que cumpre" monta
+  outra prévia. Sem nada para mudar: "Nada precisa mudar", e no lugar de "Publicar" há "Deixar como está".
+- **"Resolver pelo Regem"**, no "Conferir" e na faixa da mudança à mão, abre o "Montar escala" com o período conferido (o que já
+  passou vira amanhã).
+- **O turno sem gente**, publicado como vaga, ganha "Oferecer o turno" na própria tela da publicação: é a gaveta da frente 3 da
+  Contratação, para quem convoca.
+- **Diferenças do protótipo:** "Resolver pelo Regem" abre o formulário já preenchido, em vez de montar sozinho (a pessoa vê quem
+  entra e as regras antes); "Desfazer a troca" ficou fora (a troca à mão se desfaz na Escala); a preferência aparece pelo resumo
+  da regra, sem os nomes de quem mudaria, porque só outra montagem sabe quem são; "no app do colaborador" saiu, porque essa tela
+  não existe.
+
 ## 7. Dados (migrations, todas só na nuvem)
 
 - **E1** (mig **604**): `escala_regra_loja` (`id`, `tenant_id`, `unidade_id`, `tipo`, `params`
@@ -171,7 +198,7 @@ conferido pela regra do comércio (a cada 3 semanas).
   `criado_em default clock_timestamp()`, `updated_at`, `deleted_at`). `-- @cloud-only`; classificar `SO_NUVEM` no
   `sync-daemon.mjs` (V21). A montagem e a conferência rodam na nuvem; a loja recebe só as alocações publicadas, pelo
   caminho que já existe.
-- **E2** (mig **606**; a 605 é de outra frente): `escala_montagem` (o período, `pessoas`, a `chave` do pedido, `situacao`
+- **E2** (mig **606**; a 605 é de outra frente): `escala_montagem` (o período, `pessoas`, o `modo` da E3, a `chave` do pedido, `situacao`
   `montando|pronta|nao_cabe|erro|publicada`, `lido_escala` e `lido_regras` — o resumo do que foi lido, para o publicar conferir
   —, `resultado` e `publicacao` jsonb, `pin_erros`, carimbos). Índice único parcial: uma montando por loja. Vale 24 h; a
   publicada fica como histórico.
@@ -190,22 +217,41 @@ conferido pela regra do comércio (a cada 3 semanas).
 | `GET /escala/montagens/:id` | idem | `le` |
 | `GET /escala/montagens/:id/pin` (qual PIN a tela pede) | idem | `interna` |
 | `POST /escala/montagens/:id/publicar` | idem, com o PIN de aprovação | `tela` |
-| `POST /escala/entender` (frase → regras, E4) | idem; módulo de IA ligado | `botao` |
+| `GET /escala/conversa` (ligada? quantas restam hoje?) | idem | `interna` |
+| `PATCH /escala/conversa` (ligar e desligar) | presidente | `tela` |
+| `POST /escala/entender` (frase → regras; não grava regra) | idem, com a conversa ligada | `interna` |
+| `POST /escala/regras-da-loja/conjunto` (o "Está certo") | idem, com "criar"; pausar pede "editar" | `botao` |
 
 RBAC no servidor: o gerente só a loja dele (`@UnidadeAtual()` + a régua das outras rotas da escala); supervisão e
 execução não veem as regras da loja.
 
 ## 9. A conversa com IA (E4)
 
-- Pela chave de IA da empresa (`IaEmpresaService`), recurso novo `escala`, teto do dia em US$ (V129), nasce
-  **desligado** com o preço ao lado (EC-10).
-- A IA recebe: as pessoas da loja (nome, função, tipo de escala — sem CPF, sem salário), os tipos de regra com o
-  esquema, as regras que já valem e a frase. Devolve pela ferramenta `propor_regras` (JSON validado no servidor) e
-  perguntas; a frase que não vira regra vira pergunta, nunca regra inventada (V131).
-- "Montar" e "publicar" nunca na mesma vez da IA que propôs (V126); publicar é sempre o botão com o PIN.
-- Custo pela tabela de `ia.regras.ts` (Sonnet 5.5: US$ 2 / 10 por milhão de entrada/saída; Haiku 5.5: 0,10 / 0,50):
-  cerca de 6 mil de entrada e 1,5 mil de saída por mensagem ≈ US$ 0,03 no Sonnet, US$ 0,002 no Haiku; uma montagem
-  com 8 mensagens ≈ US$ 0,25. [medir na E4]
+- Pela chave de IA da empresa (`IaEmpresaService`), recurso novo `escala`; nasce **desligada** em cada loja, com o preço
+  ao lado (EC-10), e só o presidente liga (`escala_conversa`, na mig 606).
+- **O gasto:** 60 mensagens por dia em cada loja, reservadas no banco antes de chamar a IA (V98, V129). É por mensagem, e não
+  em dólar, porque a pessoa entende o limite. Acabou: 409 `LIMITE_DO_DIA`, e o formulário continua.
+- **A IA recebe** as pessoas da loja (nome e função), as funções, os turnos, as regras que já valem, a lei, o calendário das
+  semanas e a frase — sem documento, salário, sexo ou telefone. Tudo em códigos curtos (P1, F2, T1, R3): um código que não
+  existe não vira regra.
+- **Ela devolve** um JSON de formato fechado, com todos os campos sempre (V134): a resposta, uma pergunta, o período, quem fica
+  de fora, o que deixa de valer e as regras. O Regem confere cada regra com a mesma função do formulário; a que não passa
+  aparece em "Não virou regra", com o motivo. A frase só fica ao lado da regra se a pessoa a escreveu, e o afastamento fica sem
+  frase (motivo de saúde). Se a resposta disser que já guardou ou publicou, o Regem troca o texto.
+- **Corrigir no meio da conversa:** cada cartão tem um código (C1, C2…) que a tela manda de volta com as falas. "Não, é a Lia"
+  tira o C1 e traz o cartão certo; o antigo aparece como "não entrou".
+- **"Está certo"** guarda as regras marcadas e pausa as que deixam de valer, tudo ou nada, com a versão lida (409
+  `REGRA_MUDOU`). A que já vale igual não entra de novo.
+- **O modelo:** o Haiku 5.5 lê primeiro; o Sonnet 5.5 relê uma vez, só quando o formato quebrou ou alguma regra não passou. O
+  prazo total é de 50 segundos.
+- **A conversa não fica no servidor:** ela vive na tela (ir à prévia e voltar não perde; recarregar, sim). A auditoria guarda o
+  modelo e as contagens, nunca o texto.
+- "Montar" e "publicar" nunca saem da IA (V126): são os botões da tela, e publicar pede o PIN.
+- **O preço mostrado:** cerca de R$ 0,01 por mensagem e, com as duas leituras, até uns R$ 0,20 (6 mil de entrada e até 8 mil de
+  saída, pela tabela de `ia.regras.ts`, com o dólar a R$ 5,50). [medir com o uso]
+- **Na "Nova regra"** (Regras da escala), a mesma leitura: "Escreva como você fala", e o formulário continua embaixo.
+- **Diferenças do protótipo:** a conversa ligada fica ao lado do formulário (embaixo no estreito, primeiro a conversa); os
+  cartões têm uma marca cada um, para guardar só parte; a regra corrigida continua à vista, como "não entrou".
 
 ## 10. Fases
 
@@ -214,7 +260,7 @@ execução não veem as regras da loja.
 | **E1 · Regras e conferência** | "Regras da escala" (formulário, sem IA), "Conferir" o período, a troca à mão conferindo todas as pessoas | 1 (regras) | — |
 | **E2 · O montador** | Montar o período, a prévia, os furos com as saídas, o "não cabe", publicar com o PIN | 1 (montagem) | E1 |
 | **E3 · O dia a dia** | O fato vira trava, a menor mudança, "quem precisa saber", furo → oferecer o turno | — | E2, frente 3 da Contratação |
-| **E4 · A conversa** | A IA na tela, "Entendi assim", as perguntas | — | E1 |
+| **E4 · A conversa** | A IA na tela, "Entendi assim", as perguntas | na 606 | E1 |
 | **E5 · No Mister** | A conversa no WhatsApp e no app, a prévia pelo link | — | E2, E4 |
 | Depois | Mandar a escala publicada à Secullum; preferências pelo app do colaborador | — | Secullum ligada |
 

@@ -296,10 +296,10 @@ export function RegrasDaEscalaDaLoja({ gerente, podeMontar }: { gerente: boolean
           dados={dados}
           regra={gaveta.regra}
           aoFechar={() => setGaveta(null)}
-          aoSalvar={(r) => {
+          aoSalvar={(r, fato) => {
             setGaveta(null);
-            setParte(parteDa(r));
-            setAnotado(podeMontar && r.tipo === 'fato' && r.situacao === 'valendo' ? (r.resumo ?? null) : null);
+            setParte(r ? parteDa(r) : 'valendo');
+            setAnotado(!podeMontar ? null : r ? (r.tipo === 'fato' && r.situacao === 'valendo' ? (r.resumo ?? null) : null) : (fato ?? null));
             limpar();
             void carregar();
           }}

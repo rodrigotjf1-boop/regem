@@ -77,6 +77,9 @@ const regrasIniciais = () => [
   regra('r5', 'folga_dias_proibidos', { pessoas: 'todas', dias: [5, 6] }, 'Sem folga na sexta e no sábado, para todas as pessoas', null, { situacao: 'pausada' }),
 ];
 
+/** A conversa com IA (fase E4): desligada, a gaveta "Nova regra" é só o formulário; ligada, começa por "Escreva como você fala". */
+const estadoDaConversa = (S) => ({ loja: LOJA, porDia: 60, ...S.conversa });
+
 const conferencia = (de, ate, S) => ({
   loja: LOJA, de, ate,
   pessoas: Object.fromEntries(OPCOES.pessoas.map((p) => [p.id, p.nome])),
@@ -109,7 +112,7 @@ export default async function roteiroEscalaRegras({ nav, base, ok, foto, largura
     await ctx.addInitScript((jwt) => localStorage.setItem('regen_token', jwt), token);
     const page = await ctx.newPage();
     const erros = [];
-    const S = { regras: regrasIniciais(), posts: [], patches: [], deletes: [], conferidas: [], removidas: [], recusas: 0, falhaLista: false, todasAsLojas: false, mudouNoMeio: false, falhaConferir: false, tudoCerto: false, ...inicial };
+    const S = { conversa: { ligada: false, temIa: true, podeLigar: true, restam: 60 }, ligadas: [], mensagens: [], leituras: [], conjuntos: [], regras: regrasIniciais(), posts: [], patches: [], deletes: [], conferidas: [], removidas: [], recusas: 0, falhaLista: false, todasAsLojas: false, mudouNoMeio: false, falhaConferir: false, tudoCerto: false, ...inicial };
     page.on('pageerror', (e) => erros.push(String(e?.message ?? e)));
     page.on('dialog', (d) => void d.accept());
     page.on('response', (r) => {
@@ -134,6 +137,25 @@ export default async function roteiroEscalaRegras({ nav, base, ok, foto, largura
         const nova = regra(`n${S.posts.length}`, c.tipo, c.params, 'Resumo escrito pelo servidor', c.frase ?? null, { forca: c.forca ?? TIPOS.find((t) => t.tipo === c.tipo)?.forca });
         S.regras = [...S.regras, nova];
         return responder(route, nova, 201);
+      }
+      if (p === '/escala/conversa' && metodo === 'GET') return responder(route, estadoDaConversa(S));
+      if (p === '/escala/conversa' && metodo === 'PATCH') {
+        S.ligadas.push(corpo());
+        S.conversa = { ...S.conversa, ligada: corpo().ligada };
+        return responder(route, estadoDaConversa(S));
+      }
+      if (p === '/escala/entender' && metodo === 'POST') {
+        S.mensagens.push(corpo());
+        const l = S.leituras.shift() ?? {};
+        if (l.erro) return responder(route, l.erro.corpo, l.erro.status);
+        S.conversa = { ...S.conversa, restam: S.conversa.restam - 1 };
+        return responder(route, { resposta: 'Entendi assim. Confira antes de valer.', pergunta: null, periodo: null, semEstas: [], propostas: [], deixamDeValer: [], cartoesQueSaem: [], naoVirouRegra: [], restam: S.conversa.restam, ...l });
+      }
+      if (p === '/escala/regras-da-loja/conjunto' && metodo === 'POST') {
+        const c = corpo();
+        S.conjuntos.push(c);
+        S.regras = [...S.regras, ...c.regras.map((x, n) => regra(`g${S.conjuntos.length}${n}`, x.tipo, x.params, 'Resumo escrito pelo servidor', x.frase ?? null, { forca: x.forca, origem: x.origem }))];
+        return responder(route, { loja: LOJA, criadas: c.regras.length, jaValiam: 0, pausadas: c.pausar.length }, 201);
       }
       const m = p.match(/^\/escala\/regras-da-loja\/([^/]+)$/);
       if (m && metodo === 'PATCH') {
@@ -356,6 +378,36 @@ export default async function roteiroEscalaRegras({ nav, base, ok, foto, largura
     const s = await abrir(1280, '/escala/regras', { token: SUPERVISAO });
     ok((await chega(s.page.locator('main'), ['As regras da escala são do presidente e do gerente da loja.'])).ok && (await s.page.getByRole('button', { name: '＋ Nova regra' }).count()) === 0, 'a supervisão não vê a lista nem os botões');
     await s.ctx.close();
+  }
+
+  // ══ 3b. "Nova regra" pela conversa (fase E4) ════════════════════════════════════════════════════════════════════════
+  for (const w of larguras) {
+    const fato = { tipo: 'fato', nomeDoTipo: 'Fato', params: { colaboradorId: 'c4', de: '2026-12-20', ate: null, oQue: 'folgou' }, resumo: `${NOME_COMPRIDO} folgou em 20/12/2026`, forca: 'obrigatoria', forcaFixa: true, valeDe: null, valeAte: null, frase: 'folgou no dia 20', origem: 'conversa', jaVale: false };
+    const { ctx, page, erros, S } = await abrir(w, '/escala/regras', { S: { conversa: { ligada: true, temIa: true, podeLigar: true, restam: 60 }, leituras: [{ propostas: [fato] }] } });
+    await page.getByRole('button', { name: '＋ Nova regra' }).first().click();
+    const n = gaveta(page, 'Nova regra');
+    let r = await chega(n, ['Escreva como você fala', 'Ver o que o Regem entendeu', 'Ou escolha o tipo', 'Tipo da regra', 'Guardar a regra'], 8000);
+    ok(r.ok, `${w}: com a conversa ligada, "Nova regra" começa por escrever, e o formulário continua (falta: ${r.faltam.join(' | ')})`);
+    await medirTela(page, w, 'a nova regra com a conversa', '[role="dialog"]', 'conversa');
+    await n.getByLabel('Escreva como você fala').fill('ela folgou no dia 20');
+    await n.getByRole('button', { name: 'Ver o que o Regem entendeu' }).click();
+    r = await chega(n, ['Entendi assim.', `${NOME_COMPRIDO} folgou em 20/12/2026`, 'Está certo, guardar a regra', 'Preencher pelo formulário']);
+    ok(r.ok && (await n.getByRole('button', { name: 'Guardar a regra', exact: true }).count()) === 0 && !(await n.getByLabel('Tipo da regra').isVisible()), `${w}: o cartão no lugar do formulário, com um botão de guardar só (falta: ${r.faltam.join(' | ')})`);
+    await medirTela(page, w, 'o que o Regem entendeu', '[role="dialog"]', 'entendeu');
+    if (w === 1280) {
+      await n.getByRole('button', { name: 'Preencher pelo formulário' }).click();
+      ok(await n.getByLabel('Tipo da regra').isVisible(), '"Preencher pelo formulário" traz os tipos de volta');
+      S.leituras = [{ propostas: [fato] }];
+      await n.getByLabel('Escreva como você fala').fill('ela folgou no dia 20');
+      await n.getByRole('button', { name: 'Ver o que o Regem entendeu' }).click();
+    }
+    await n.getByRole('button', { name: 'Está certo, guardar a regra' }).click();
+    await n.waitFor({ state: 'hidden', timeout: 5000 }).catch(() => null);
+    ok(JSON.stringify(S.conjuntos) === JSON.stringify([{ lojaId: 'u1', regras: [{ tipo: 'fato', params: fato.params, forca: 'obrigatoria', valeDe: null, valeAte: null, frase: 'folgou no dia 20', origem: 'conversa' }], pausar: [] }]), `${w}: guarda a regra do cartão (${JSON.stringify(S.conjuntos)})`);
+    r = await chega(naLista(page), ['Anotado. A escala não mudou.', `${NOME_COMPRIDO} folgou em 20/12/2026.`, 'folgou no dia 20']);
+    ok(r.ok, `${w}: a lista relida e o "Ver o que muda" (falta: ${r.faltam.join(' | ')})`);
+    semErros(erros, S, `${w}: nova regra pela conversa`);
+    await ctx.close();
   }
 
   // ══ 4. Na Escala: "Conferir" e a mudança conferida na hora ══════════════════════════════════════════════════════════

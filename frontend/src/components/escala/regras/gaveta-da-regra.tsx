@@ -7,13 +7,17 @@ import { Button } from '@/components/ui/button';
 import { Label } from '@/components/ui/label';
 import { Select } from '@/components/ui/select';
 import { Gaveta } from '@/components/ui/sobreposto';
+import { SkeletonList } from '@/components/ui/skeleton';
 import { texto2 } from '@/components/ui/lista';
 import { CampoData, CamposDaRegra, faltaNaRegra, paramsIniciais } from './campos-da-regra';
+import { ConversaDaEscala } from '@/components/escala/conversa/conversa-da-escala';
+import { useEstadoDaConversa } from '@/components/escala/conversa/usar-conversa';
+import { textoDoGuardado, type ItemDaConversa } from '@/lib/conversa-da-escala';
 import { origemDaRegra, type Forca, type RegraDaEscala, type RegrasDaEscala, type TipoDeRegra } from '@/lib/regras-da-escala';
 
-// A gaveta "Nova regra" / "Regra da escala" (fase E1; protótipo `mockups/regem-escala-pela-conversa.html`). Na E1 a regra nasce
-// pelo formulário; "Escreva como você fala" chega com a conversa (E4). Mudar leva a versão que a tela mostrou (409 = outra
-// pessoa mudou no meio) e criar leva a loja que a tela mostrou (o seletor de loja é um só para todas as abas — ERR-1018).
+// A gaveta "Nova regra" / "Regra da escala" (protótipo `mockups/regem-escala-pela-conversa.html`). Com a conversa ligada na loja, a
+// regra nova começa por "Escreva como você fala" (fase E4); sem ela, pelo formulário (E1). Mudar leva a versão que a tela mostrou
+// (409 = outra pessoa mudou no meio) e criar leva a loja que a tela mostrou (o seletor de loja é um só para as abas — ERR-1018).
 
 const LIMITE_DA_FRASE = 400;
 
@@ -28,7 +32,8 @@ export function GavetaDaRegra({
   /** Nula = regra nova. */
   regra: RegraDaEscala | null;
   aoFechar: () => void;
-  aoSalvar: (r: RegraDaEscala) => void;
+  /** A regra do formulário, ou nula quando vieram da conversa (`fato`: o que aconteceu, se uma delas é isso). */
+  aoSalvar: (r: RegraDaEscala | null, fato?: string | null) => void;
   /** Outra pessoa mudou a regra: lê de novo e abre a de agora. */
   aoAbrirAtual: (id: string) => void;
 }) {
@@ -41,6 +46,13 @@ export function GavetaDaRegra({
   const [frase, setFrase] = useState(regra?.frase ?? '');
   const [salvando, setSalvando] = useState(false);
   const [erro, setErro] = useState<{ texto: string; mudou: boolean } | null>(null);
+  const conversa = useEstadoDaConversa(!regra);
+  const [itens, setItens] = useState<ItemDaConversa[]>([]);
+  const pelaConversa = !regra && conversa.ligada;
+  // Com a conversa andando, o formulário sai da frente: um botão de guardar só.
+  const soConversa = pelaConversa && itens.length > 0;
+  // Antes de saber se a conversa está ligada, a gaveta espera: o formulário não muda de lugar depois de aparecer.
+  const esperando = !regra && !conversa.pronta;
 
   const doTipo = dados.tipos.find((t) => t.tipo === tipo);
   // O dia fechado e o fato já têm as próprias datas; o "vale de/até" é das outras.
@@ -88,13 +100,43 @@ export function GavetaDaRegra({
           <Button type="button" variant="outline" onClick={aoFechar} disabled={salvando}>
             Cancelar
           </Button>
-          <Button type="button" onClick={() => void salvar()} disabled={salvando}>
-            {salvando ? 'Salvando…' : regra ? 'Salvar' : 'Guardar a regra'}
-          </Button>
+          {!soConversa && (
+            <Button type="button" onClick={() => void salvar()} disabled={salvando || esperando}>
+              {salvando ? 'Salvando…' : regra ? 'Salvar' : 'Guardar a regra'}
+            </Button>
+          )}
         </>
       }
     >
+      {pelaConversa && conversa.estado && (
+        <div className="mb-5 space-y-3">
+          <ConversaDaEscala
+            lojaId={dados.loja.id}
+            itens={itens}
+            aoMudar={setItens}
+            restam={conversa.estado.restam}
+            aoRestar={conversa.aoRestar}
+            rotulo="Escreva como você fala"
+            exemplo="Ex.: a Marta e a Rosa nunca podem folgar no mesmo dia"
+            enviar={itens.length ? 'Enviar' : 'Ver o que o Regem entendeu'}
+            aoGuardar={(g, fala) => {
+              toast.success(textoDoGuardado(g));
+              aoSalvar(null, fala.cartoes.find((c) => c.tipo === 'fato' && c.marcado && c.situacao === 'esperando')?.resumo ?? null);
+            }}
+            aoFecharPorta={conversa.ler}
+          />
+          {soConversa ? (
+            <Button type="button" size="sm" variant="ghost" className="h-auto min-h-11 whitespace-normal" onClick={() => setItens([])}>
+              Preencher pelo formulário
+            </Button>
+          ) : (
+            <p className="font-display text-sm font-bold">Ou escolha o tipo</p>
+          )}
+        </div>
+      )}
+      {esperando && <SkeletonList rows={3} />}
       <form
+        hidden={soConversa || esperando}
         className="space-y-5"
         onSubmit={(e) => {
           e.preventDefault();

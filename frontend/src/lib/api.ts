@@ -10,6 +10,7 @@ import type { AjustesDaLoja, AjustesDoTempo, RelatorioDaSombra, TempoAgora } fro
 import type { RecadoNaLoja } from './recado-da-entrega';
 import type { Conferencia, RegraDaEscala, RegrasDaEscala } from './regras-da-escala';
 import type { ModoDaMontagem, Montagem, PreparoDaMontagem, Publicacao } from './escala-montagem';
+import type { EstadoDaConversa, FalaDaConversa, LeituraDaConversa } from './conversa-da-escala';
 import { ofertasNoFormato, type Oferta } from './oferta-ao-prestador';
 import {
   camposDaConsulta,
@@ -3324,6 +3325,14 @@ export const api = {
     req(`/escala/regras-da-loja/${id}`, { method: 'PATCH', body: JSON.stringify(body) }) as Promise<RegraDaEscala>,
   escalaExcluirRegra: (id: string, versao: string) =>
     req(`/escala/regras-da-loja/${id}?versao=${encodeURIComponent(versao)}`, { method: 'DELETE' }) as Promise<{ ok: boolean; id: string }>,
+  // O "Está certo" da conversa (fase E4): as regras dos cartões marcados e as que elas trocam (pausadas), numa gravação só.
+  escalaGuardarRegras: (body: { lojaId: string; regras: Record<string, unknown>[]; pausar: { id: string; versao: string }[] }) =>
+    req('/escala/regras-da-loja/conjunto', { method: 'POST', body: JSON.stringify(body) }) as Promise<{ criadas: number; jaValiam: number; pausadas: number }>,
+  // A conversa com IA (mig 606): o estado nesta loja, ligar ou desligar (só o presidente) e ler uma mensagem (nada é gravado).
+  escalaConversa: () => req('/escala/conversa') as Promise<EstadoDaConversa>,
+  escalaLigarConversa: (body: { lojaId: string; ligada: boolean }) => req('/escala/conversa', { method: 'PATCH', body: JSON.stringify(body) }) as Promise<EstadoDaConversa>,
+  escalaEntender: (body: { lojaId: string; texto: string; antes: FalaDaConversa[]; de?: string; ate?: string }) =>
+    req('/escala/entender', { method: 'POST', body: JSON.stringify(body) }) as Promise<LeituraDaConversa & { restam: number }>,
   escalaConferir: (de: string, ate: string) => req(`/escala/conferir?de=${de}&ate=${ate}`) as Promise<Conferencia>,
   // Montar a escala (fase E2, mig 606): `chave` repete o mesmo pedido sem montar duas vezes; a montagem se acompanha pelo id.
   escalaPreparoDaMontagem: () => req('/escala/montar') as Promise<PreparoDaMontagem>,
