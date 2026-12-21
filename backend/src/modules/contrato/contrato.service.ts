@@ -32,7 +32,7 @@ import {
 import { sha256DosBytes, tipoPelosBytes, LIMITE_DO_ARQUIVO_ASSINADO } from './arquivo-assinado';
 import { SQL_JA_ADMITIDA_ANTES } from './experiencia';
 import { DadosParaMontar, montarConteudo, oQueFaltaParaMontar, resumoDoConteudo, sha256DoConteudo, TipoQueMonta } from './montar-envelope';
-import { gerarPdfDoEnvelope, nomeDoPdfDoEnvelope } from './pdf-do-envelope';
+import { gerarPdfDaFicha, gerarPdfDoEnvelope, nomeDoPdfDoEnvelope } from './pdf-do-envelope';
 import { lerAjusteDaAssinatura, pessoasQuePodemAssinar, quemAssinaPelaLoja } from './quem-assina';
 import { EnderecoDaPessoa, listaComE, Sexo } from './textos/comum';
 import {
@@ -48,7 +48,7 @@ import {
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
 // O CONTRATO E A ASSINATURA DA ADMISSÃO (frente 2 da contratação, fase 4; mig 584; protótipo, aba "Contrato e assinatura").
-// Só NUVEM. O Regem monta o ENVELOPE (o contrato, a declaração do vale-transporte e o regulamento interno; o termo de imagem e
+// Só NUVEM. O Regem monta o ENVELOPE (o contrato, a declaração do vale-transporte, o regulamento interno e o termo do uniforme; o termo de imagem e
 // voz à parte, só se a pessoa pediu), e ele segue por um de dois caminhos:
 //   papel (o padrão): pronto → impresso → anexado (a loja anexa a foto ou o PDF do papel assinado, cifrado);
 //   eletrônico (o ajuste ligado E a conta da DMS na ZapSign): rascunho → enviado → assinado | recusado (só o termo) | vencido.
@@ -269,7 +269,7 @@ export class ContratoService {
   private async contexto(conn: any, tenantId: string, a: AdmissaoLida): Promise<Contexto> {
     const ajuste = a.unidadeId
       ? await lerAjusteDaAssinatura(conn, tenantId, a.unidadeId)
-      : { eletronica: false, assinanteId: null, prazoDias: 7 as const, regrasTexto: null, regrasVersao: null };
+      : { eletronica: false, assinanteId: null, prazoDias: 7 as const, regrasTexto: null, regrasVersao: null, uniforme: null };
     const quem = a.unidadeId ? await quemAssinaPelaLoja(conn, tenantId, a.unidadeId, ajuste.assinanteId) : { pessoa: null, naoVale: false };
     const emp = await this.lerEmpregadora(conn, tenantId, a.unidadeId);
     const hoje = hojeISO();
@@ -330,6 +330,7 @@ export class ContratoService {
       vt: { quer: a.vtQuer, meios: a.vtMeios },
       periculosidadePct: periculosidadeDoTurno(a.funcaoNome, a.veiculo),
       regras: ajuste.regrasTexto && ajuste.regrasVersao ? { texto: ajuste.regrasTexto, versao: ajuste.regrasVersao } : null,
+      uniforme: ajuste.uniforme,
       assinante: quem.pessoa ? { nome: quem.pessoa.nome, papel: quem.pessoa.papel } : null,
       assinanteNaoVale: quem.naoVale,
       termoPedido: a.termoPedido,
@@ -460,6 +461,7 @@ export class ContratoService {
       faltaParaMontar: ctx.falta('admissao'),
       faltaParaOTermo: ctx.falta('termo_imagem'),
       regrasDaLoja: ctx.ajuste.regrasVersao ? { versao: ctx.ajuste.regrasVersao } : null,
+      uniformeDaLoja: !!ctx.ajuste.uniforme,
       envelopes,
     };
   }
@@ -604,6 +606,24 @@ export class ContratoService {
     if (!e) throw new NotFoundException('Envelope não encontrado.');
     const bytes = await gerarPdfDoEnvelope({ envelopeId: e.id, conteudo: e.conteudo, conteudoSha256: e.conteudo_sha256, versaoTexto: e.versao_texto, modo: e.modo });
     return { bytes, nome: nomeDoPdfDoEnvelope(e.tipo, a.nome ?? a.primeiroNome) };
+  }
+
+  /**
+   * GET …/:envId/ficha-do-uniforme — só a ficha de entregas do termo do uniforme (mig 607), do conteúdo gravado: a que vai no
+   * envelope de papel, para quem assina pela internet e para quando a primeira encher. Só lê: nada muda no envelope.
+   */
+  async fichaDoUniforme(user: AuthUser, unidade: string | null, admissaoId: string, envId: string): Promise<{ bytes: Buffer; nome: string }> {
+    const a = await this.lerAdmissao(this.db, user.tenantId, unidade, admissaoId);
+    if (!UUID.test(String(envId ?? ''))) throw new NotFoundException('Envelope não encontrado.');
+    const [e] = linhas(
+      await this.db.execute(sql`
+        select id::text as id, conteudo, conteudo_sha256, versao_texto from contrato_envelope
+         where id = ${envId}::uuid and admissao_id = ${a.id}::uuid and tenant_id = ${user.tenantId}::uuid`),
+    );
+    if (!e) throw new NotFoundException('Envelope não encontrado.');
+    const bytes = await gerarPdfDaFicha({ envelopeId: e.id, conteudo: e.conteudo, conteudoSha256: e.conteudo_sha256, versaoTexto: e.versao_texto });
+    if (!bytes) throw new NotFoundException('Este envelope não tem o termo do uniforme.');
+    return { bytes, nome: nomeDoPdfDoEnvelope('ficha_uniforme', a.nome ?? a.primeiroNome) };
   }
 
   /** GET …/:envId/arquivo — a cópia assinada (o papel anexado ou o PDF do provedor), decifrada só agora. Auditado. */
@@ -994,9 +1014,8 @@ export class ContratoService {
       ];
     }
     const docs: any[] = Array.isArray(conteudo?.documentos) ? conteudo.documentos : [];
-    const nomes = docs.map((d) =>
-      d.codigo === 'contrato' ? 'o contrato' : d.codigo === 'vt' ? 'a declaração do vale-transporte' : 'o regulamento interno da loja',
-    );
+    const NOME: Record<string, string> = { contrato: 'o contrato', vt: 'a declaração do vale-transporte', uniforme: 'o termo do uniforme' };
+    const nomes = docs.map((d) => NOME[d.codigo] ?? 'o regulamento interno da loja');
     return [
       {
         texto:

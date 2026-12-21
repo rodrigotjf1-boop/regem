@@ -1,6 +1,7 @@
 import { ehServidorLocal } from './common/modo';
 import { MiddlewareConsumer, Module, NestModule } from '@nestjs/common';
 import { APP_GUARD, APP_INTERCEPTOR } from '@nestjs/core';
+import { CorpoVazioMiddleware } from './common/corpo-vazio.middleware';
 import { RequestIdMiddleware } from './common/request-id.middleware';
 import { CloudOnlyGuard } from './common/cloud-only.guard';
 import { LicenseInterceptor } from './modules/licenca/license.interceptor';
@@ -305,8 +306,8 @@ const CLOUD_ONLY_IMPORTS = IS_EDGE
 })
 export class AppModule implements NestModule {
   // Request/Correlation ID em toda rota (aceita X-Request-ID ou gera) — o mais cedo possível
-  // no pipeline, para logs e envelope de erro correlacionarem.
+  // no pipeline, para logs e envelope de erro correlacionarem. O pedido sem corpo chega como `{}`.
   configure(consumer: MiddlewareConsumer) {
-    consumer.apply(RequestIdMiddleware).forRoutes('*');
+    consumer.apply(RequestIdMiddleware, CorpoVazioMiddleware).forRoutes('{*splat}');
   }
 }

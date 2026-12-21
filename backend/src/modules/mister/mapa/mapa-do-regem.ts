@@ -252,6 +252,7 @@ export const MAPA_DO_REGEM: readonly FuncaoDoMapa[] = [
   { rota: 'GET /api/v1/admissoes/{id}/documentos/{docId}', marca: 'tela', frase: 'contratação: abrir a foto do documento ou o ASO da admissão' },
   { rota: 'GET /api/v1/admissoes/{id}/contrato', marca: 'le', frase: 'contratação: o contrato da admissão (os envelopes, a situação de cada um e o que falta para montar)', pessoal: true },
   { rota: 'GET /api/v1/admissoes/{id}/contrato/{envId}/pdf', marca: 'tela', frase: 'contratação: o PDF do envelope para ler e imprimir' },
+  { rota: 'GET /api/v1/admissoes/{id}/contrato/{envId}/ficha-do-uniforme', marca: 'tela', frase: 'contratação: a ficha de entregas do uniforme para imprimir' },
   { rota: 'GET /api/v1/admissoes/{id}/contrato/{envId}/arquivo', marca: 'tela', frase: 'contratação: baixar a cópia assinada do contrato' },
   { rota: 'GET /api/v1/admissoes/{id}/esocial', marca: 'le', frase: 'eSocial: o registro de uma admissão (o que falta, o resumo com o CPF mascarado e os envios)', pessoal: true },
   { rota: 'GET /api/v1/admissoes/{id}/esocial/para-a-contabilidade', marca: 'tela', frase: 'eSocial: baixar os dados da admissão para a contabilidade (com o CPF inteiro)' },

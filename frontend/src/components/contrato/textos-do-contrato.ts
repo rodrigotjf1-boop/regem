@@ -62,7 +62,7 @@ export function motivoDoEnvioDoContrato(resultado: ResultadoDoEnvio, nome: strin
 }
 
 /** O nome do arquivo como o servidor dá ("contrato-carla-souza.pdf"; o cabeçalho do nome não passa pela outra origem). */
-export function nomeDoArquivo(tipo: TipoDoEnvelope, nome: string, sufixo: string, ext: string): string {
+export function nomeDoArquivo(tipo: TipoDoEnvelope | 'ficha_uniforme', nome: string, sufixo: string, ext: string): string {
   const base = String(nome ?? '')
     .normalize('NFD')
     .replace(/[̀-ͯ]/g, '')
@@ -70,7 +70,8 @@ export function nomeDoArquivo(tipo: TipoDoEnvelope, nome: string, sufixo: string
     .replace(/[^a-z0-9]+/g, '-')
     .replace(/^-+|-+$/g, '')
     .slice(0, 50);
-  return `${tipo === 'termo_imagem' ? 'termo-de-imagem' : 'contrato'}${base ? `-${base}` : ''}${sufixo}.${ext}`;
+  const comeco = tipo === 'termo_imagem' ? 'termo-de-imagem' : tipo === 'ficha_uniforme' ? 'ficha-do-uniforme' : 'contrato';
+  return `${comeco}${base ? `-${base}` : ''}${sufixo}.${ext}`;
 }
 
 /** A extensão pelo tipo do arquivo que voltou (a cópia anexada pode ser foto ou PDF). */
