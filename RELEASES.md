@@ -22,6 +22,11 @@
 > inclusive o marcado "depois do `.exe` 1.30.21" — a loja que só atualiza pelo ícone não tem nada disto. O que entrar depois do
 > #1824 vai marcado "**depois do `.exe` 1.30.22**".
 
+- **O corpo grande demais volta 413, não 500 (21/12; sem migration) — depois do `.exe` 1.30.22; vale na nuvem com o deploy
+  do merge e, na loja, com o próximo `.zip`.** O pedido com o corpo acima do limite (ou com uma codificação que a API não lê)
+  respondia "erro interno"; agora responde 413 (ou 415) com a mensagem em português. O servidor da loja já tratava o 413 como
+  "linha recusada" e a tirava do reenvio — com o 500, mandava a mesma linha de novo a cada ciclo. Sem `.exe`.
+
 - **A API na linha 11 do NestJS, com o Express 5 (21/12; sem migration) — depois do `.exe` 1.30.22; vale na nuvem com o deploy
   do merge e, na loja, com o próximo `.zip`.** Nada muda para quem usa. O pedido sem corpo continua chegando às rotas como `{}`
   (`backend/src/common/corpo-vazio.middleware.ts`) e a consulta com colchetes (`?a[b]=1`) continua sendo lida. Sem `.exe`.
