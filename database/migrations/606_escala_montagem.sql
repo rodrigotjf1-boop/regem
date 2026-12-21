@@ -7,6 +7,8 @@
 -- quem publicou. Nada vai para a escala antes de publicar com o PIN de aprovação.
 --   • `situacao`: montando | pronta | nao_cabe | erro | publicada. Uma montagem por vez em cada loja (índice único parcial): a
 --     segunda pessoa que pedir recebe 409 com quem está montando.
+--   • `modo` (fase E3, EC-7): menor_mudanca (a escala que existe fica, e só muda o que precisa) | preferencias (muda também para
+--     cumprir as preferências da loja) | do_zero (não olha a escala que existe).
 --   • `chave`: a intenção de quem pediu (a tela gera); a repetição devolve a mesma montagem (V149).
 --   • `lido_escala` e `lido_regras`: o resumo (sha256) do que a montagem leu — os turnos e as vagas do período; as regras, os dias
 --     fechados, as férias e os sinais do cadastro. Publicar confere os dois de novo: mudou → 409, monta outra vez (V141).
@@ -28,6 +30,7 @@ create table if not exists escala_montagem (
   de                  date not null,
   ate                 date not null,
   pessoas             uuid[] not null,
+  modo                text not null default 'menor_mudanca',
   situacao            text not null default 'montando',
   motivo              text,
   lido_escala         text,

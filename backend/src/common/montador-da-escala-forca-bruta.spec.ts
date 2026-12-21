@@ -2,7 +2,7 @@
 // possíveis pela régua das telas e compara. O montador não pode achar escala onde não existe, dizer "não cabe" onde cabe, nem
 // deixar mais turnos sem gente que o mínimo possível: é a prova de que o modelo diz o mesmo que `conferirDias` e
 // `conferirRegrasDaLoja` (V74).
-import { diasDaMontagem, montarEscala, type EntradaDoMontador, type PessoaDaMontagem, type TurnoDoMontador } from './montador-da-escala';
+import { diasDaMontagem, montarEscala, type EntradaDoMontador, type PessoaDaMontagem, type TurnoAtual, type TurnoDoMontador } from './montador-da-escala';
 import { conferirDias, type DiaDeTrabalho } from './regras-escala';
 import { conferirRegrasDaLoja, diasDe, type DiaNaConferencia, type RegraNaConferencia } from './regras-da-loja';
 import { somarDias } from './data';
@@ -151,11 +151,25 @@ function forcaBruta(e: EntradaDoMontador): { faltas: number } | null {
   return melhor === null ? null : { faltas: melhor };
 }
 
-describe('o montador diz o mesmo que a força bruta', () => {
-  const sementes = Array.from({ length: 40 }, (_, i) => i + 1);
+/** Uma escala qualquer já lançada no período (às vezes errada): pesa na escolha, nunca no que cabe. */
+function comEscala(e: EntradaDoMontador, semente: number): EntradaDoMontador {
+  const s = sorteio(semente * 7919);
+  const atual: TurnoAtual[] = [];
+  for (const p of e.pessoas)
+    for (const data of diasDe(e.de, e.ate))
+      if (s.chance(0.6) && !e.fixos.some((f) => f.colaboradorId === p.id && f.data === data))
+        atual.push({ colaboradorId: p.id, data, etiquetaId: p.etiquetaId, funcaoId: p.funcaoId, turnoId: p.turnoId, ...(TURNOS.get(p.turnoId) as TurnoDoMontador) });
+  return { ...e, atual, modo: s.um(['menor_mudanca', 'menor_mudanca', 'preferencias']), perto: somarDias(e.de, s.ate(8) - 1) };
+}
+
+describe.each([
+  ['montando do zero', 40, 1],
+  ['por cima da escala que já existe', 40, 0],
+] as const)('o montador diz o mesmo que a força bruta, %s', (_nome, quantas, doZero) => {
+  const sementes = Array.from({ length: quantas }, (_, i) => i + 1);
   const contas = { pronta: 0, nao_cabe: 0, comFaltas: 0 };
   it.each(sementes)('sorteio %i', async (semente) => {
-    const e = cenario(semente);
+    const e = doZero ? cenario(semente) : comEscala(cenario(semente), semente);
     const r = await montarEscala(e);
     const fb = forcaBruta(e);
     if (r.situacao === 'nao_cabe') {

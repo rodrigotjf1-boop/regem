@@ -54,6 +54,18 @@ export type PessoaDaMontagem = {
   admissaoPendente: boolean;
 };
 
+/**
+ * O que fazer com a escala que já existe no período (EC-7):
+ *  • `menor_mudanca`: fica como está; só muda o que a lei, uma regra obrigatória ou um turno sem gente pede.
+ *  • `preferencias`: o mesmo, mudando também para cumprir as preferências da loja.
+ *  • `do_zero`: não olha a escala que existe.
+ */
+export const MODOS_DA_MONTAGEM = ['menor_mudanca', 'preferencias', 'do_zero'] as const;
+export type ModoDaMontagem = (typeof MODOS_DA_MONTAGEM)[number];
+
+/** Um turno que já está na escala, de quem entra na montagem: o posto, a função e o horário DAQUELE dia. */
+export type TurnoAtual = TurnoDoMontador & { colaboradorId: string; data: string; etiquetaId: string; funcaoId: string | null; turnoId: string };
+
 export type EntradaDoMontador = {
   /** O período da montagem. */
   de: string;
@@ -74,6 +86,12 @@ export type EntradaDoMontador = {
    * pessoa por dia e turno (o índice da escala). Sem isto, cada pessoa fica no posto dela.
    */
   postos?: { daFuncao: Map<string, string[]>; ocupados: Set<string> };
+  /** Sem ele, do zero. */
+  modo?: ModoDaMontagem;
+  /** Os turnos que a montagem refaz (os do período, desta loja, de quem entra). */
+  atual?: TurnoAtual[];
+  /** O último dia "em cima da hora": até ele, mudar custa mais. */
+  perto?: string;
   prazoMs: number;
 };
 
@@ -85,9 +103,12 @@ export type TurnoMontado = {
   etiquetaId: string;
   funcaoId: string;
   turnoId: string;
-  /** Só quando a pausa foi revezada: as horas dela neste dia (senão, vale a do turno). */
+  /** Só quando a pausa deste dia não é a do turno (foi revezada, ou já era assim): as horas dela. */
   pausaInicio: string | null;
   pausaFim: string | null;
+  /** Só quando o dia já tinha um horário próprio na escala. */
+  horaInicio?: string | null;
+  horaFim?: string | null;
 };
 
 export type TurnoSemGente = {
@@ -145,6 +166,16 @@ const PESO_PREFERENCIA = 200;
 const PESO_DIA_DE_QUEM_NAO_TEM_TIPO = 10;
 const PESO_DOMINGO = 4; // o domingo a mais de quem mais trabalha aos domingos
 const PESO_FOLGAS_JUNTAS = 1; // folgas demais no mesmo dia
+/**
+ * Cada dia que muda na escala que já existe (a pessoa passa a trabalhar ou a folgar). Na menor mudança ele custa mais que uma
+ * preferência e menos que um dia a menos na semana; em cima da hora, mais que os dois — só o turno sem gente vale a troca. Quando a
+ * loja pede as preferências, cumprir uma vale até 50 dias mudados (16 em cima da hora), e o dia a menos na semana segue mais caro.
+ */
+const PESO_DA_MUDANCA: Record<ModoDaMontagem, { longe: number; perto: number; preferencia: number }> = {
+  menor_mudanca: { longe: 300, perto: 1000, preferencia: PESO_PREFERENCIA },
+  preferencias: { longe: 10, perto: 30, preferencia: 500 },
+  do_zero: { longe: 0, perto: 0, preferencia: PESO_PREFERENCIA },
+};
 
 const MAX_VOLTAS_DAS_PAUSAS = 8;
 const MAX_MOTIVOS = 60; // turnos sem gente com o motivo escrito
@@ -174,9 +205,25 @@ type Preparo = {
   livre: Set<string>;
   ausente: Set<string>;
   limites: Map<string, { primeiro: string; ultimo: string }>;
-  turnoDe: (p: PessoaDaMontagem, d: string) => { id: string; t: TurnoDoMontador };
+  /** Onde a pessoa trabalha se trabalhar no dia: a vaga que ela já tem naquele dia ou, sem ela, a de sempre. */
+  vagaDe: (p: PessoaDaMontagem, d: string) => VagaDoDia;
+  modo: ModoDaMontagem;
+  /** `${pessoa}|${dia}` → o turno que ela já tem na escala. Vazio quando a montagem é do zero. */
+  atualDe: Map<string, TurnoAtual>;
+  /** `${pessoa}|${dia}`: a escala já diz se a pessoa trabalha ou folga (sem turno nela, é folga). */
+  escalado: Set<string>;
 };
+type VagaDoDia = { id: string; t: TurnoDoMontador; funcaoId: string; etiquetaId: string };
 
+/**
+ * De que dias fora do período se sabe se a pessoa folgou: do primeiro turno dela na faixa lida até o último. Os dias logo antes do
+ * período contam mesmo sem turno depois — ela segue na escala, porque entra nesta montagem (a folga do domingo segura a segunda).
+ */
+function naEscalaDeFora(p: Preparo, id: string, d: string): boolean {
+  const l = p.limites.get(id);
+  if (!l || d < l.primeiro) return false;
+  return d <= l.ultimo || (d < p.e.de && p.pessoas.some((q) => q.id === id));
+}
 const chave = (p: string, d: string) => `${p}|${d}`;
 const valeEm = (r: RegraNaConferencia, d: string) => (!r.valeDe || d >= r.valeDe) && (!r.valeAte || d <= r.valeAte);
 const cita = (escopo: Escopo, pessoa: string) => escopo === 'todas' || escopo.includes(pessoa);
@@ -209,17 +256,40 @@ function preparar(e: EntradaDoMontador): Preparo {
     }
   }
 
-  // O turno de cada pessoa no dia: o da regra "horário" da função dela (a primeira que vale no dia), senão o da vaga.
+  // A escala que já existe: o turno de cada pessoa no dia e os dias de que ela já fala. Uma semana sem nenhum turno da pessoa, ou
+  // depois do último dia escalado da loja, ainda não foi montada para ela.
+  const modo: ModoDaMontagem = e.modo ?? 'do_zero';
+  const atualDe = new Map<string, TurnoAtual>();
+  const escalado = new Set<string>();
+  if (modo !== 'do_zero') {
+    for (const a of e.atual ?? []) if (e.turnos.has(a.turnoId) && !atualDe.has(chave(a.colaboradorId, a.data))) atualDe.set(chave(a.colaboradorId, a.data), a);
+    const deTodos = [...e.fixos, ...(e.atual ?? [])];
+    const semanasDe = new Set(deTodos.map((x) => chave(x.colaboradorId, segundaDaSemana(x.data))));
+    const daLoja = [...e.fixos.filter((f) => f.daLoja), ...(e.atual ?? [])].map((x) => x.data).sort();
+    for (const q of e.pessoas)
+      for (const d of dias)
+        if (d >= daLoja[0] && d <= daLoja[daLoja.length - 1] && semanasDe.has(chave(q.id, segundaDaSemana(d)))) escalado.add(chave(q.id, d));
+  }
+
+  // O turno de cada pessoa no dia: o da regra "horário" da função dela (a primeira que vale no dia), senão o da vaga. A vaga que ela já
+  // tem naquele dia vence a de sempre (a troca feita à mão fica), com o horário que o dia tem.
   const horarios = regras.filter((r) => r.tipo === 'horario');
-  const turnoDe: Preparo['turnoDe'] = (p, d) => {
+  const vagaDe: Preparo['vagaDe'] = (p, d) => {
+    const a = atualDe.get(chave(p.id, d));
+    const jaTem = a?.funcaoId && (!e.postos || e.postos.daFuncao.get(a.funcaoId)?.includes(a.etiquetaId)) ? a : null;
+    const funcaoId = jaTem?.funcaoId ?? p.funcaoId;
+    const etiquetaId = jaTem?.etiquetaId ?? p.etiquetaId;
     for (const r of horarios) {
       const x = r.params as { funcaoIds: string[]; turnoId: string };
       const t = e.turnos.get(x.turnoId);
-      if (t && valeEm(r, d) && x.funcaoIds.includes(p.funcaoId)) return { id: x.turnoId, t };
+      if (!t || !valeEm(r, d) || !x.funcaoIds.includes(funcaoId)) continue;
+      if (jaTem && jaTem.horaInicio === t.horaInicio && jaTem.horaFim === t.horaFim) break;
+      return { id: x.turnoId, t, funcaoId, etiquetaId };
     }
+    if (jaTem) return { id: jaTem.turnoId, t: jaTem, funcaoId, etiquetaId };
     const t = e.turnos.get(p.turnoId);
     if (!t) throw new Error(`Turno ${p.turnoId} fora da entrada do montador.`);
-    return { id: p.turnoId, t };
+    return { id: p.turnoId, t, funcaoId, etiquetaId };
   };
 
   const fora: ForaDaMontagem[] = [];
@@ -241,8 +311,8 @@ function preparar(e: EntradaDoMontador): Preparo {
       const k = chave(p.id, d);
       if (fechados.has(d) || ausente.has(k) || fixosDe.has(k)) continue;
       candidatos++;
-      const { id, t } = turnoDe(p, d);
-      const kk = `${id}|${regraDaSemana(d).horasSemana}`;
+      const { t } = vagaDe(p, d);
+      const kk = `${t.horaInicio}|${t.horaFim}|${t.pausaInicio}|${t.pausaFim}|${regraDaSemana(d).horasSemana}`;
       let nao = visto.get(kk);
       if (!nao) {
         nao = conferirDias({
@@ -272,7 +342,7 @@ function preparar(e: EntradaDoMontador): Preparo {
     }
     pessoas.push({ ...p, tipo });
   }
-  return { e, dias, regras, fechados, pessoas, fora, tipoDiferente, fixosDe, fixosDoDia, livre, ausente, limites, turnoDe };
+  return { e, dias, regras, fechados, pessoas, fora, tipoDiferente, fixosDe, fixosDoDia, livre, ausente, limites, vagaDe, modo, atualDe, escalado };
 }
 
 // ===== O modelo =====
@@ -291,9 +361,15 @@ function modelar(p: Preparo, ignorar: Set<string>, cortes: Corte[], soCabe: bool
   const peso = (x: number) => (soCabe ? 0 : x);
   const x = new Map<string, number>();
   const semTipo = (q: { tipo: string | null }) => !q.tipo || (folgasSemanais(q.tipo) === null && q.tipo !== '12x36');
+  /** O que custa mexer no dia: manter o turno que já existe desconta o peso; pôr um onde a pessoa folga, soma. */
+  const mudar = (id: string, d: string): number => {
+    if (!p.escalado.has(chave(id, d))) return 0;
+    const w = PESO_DA_MUDANCA[p.modo][e.perto && d <= e.perto ? 'perto' : 'longe'];
+    return p.atualDe.has(chave(id, d)) ? -w : w;
+  };
   for (const q of p.pessoas)
     for (const d of dias)
-      if (livre.has(chave(q.id, d))) x.set(chave(q.id, d), m.variavel(peso(semTipo(q) ? PESO_DIA_DE_QUEM_NAO_TEM_TIPO : 0), 0, 1, true));
+      if (livre.has(chave(q.id, d))) x.set(chave(q.id, d), m.variavel(peso((semTipo(q) ? PESO_DIA_DE_QUEM_NAO_TEM_TIPO : 0) + mudar(q.id, d)), 0, 1, true));
 
   /** 1 = trabalha no dia (em qualquer loja): fixo, a escolher ou zero. */
   const trabalha = (id: string, d: string): Soma => {
@@ -305,7 +381,7 @@ function modelar(p: Preparo, ignorar: Set<string>, cortes: Corte[], soCabe: bool
     const f = fixosDe.get(chave(q.id, d));
     if (f) return soma(f.reduce((s, t) => s + horasTrabalhadas(t), 0));
     const v = x.get(chave(q.id, d));
-    return v === undefined ? soma() : { c: 0, t: [[v, horasTrabalhadas(p.turnoDe(q, d).t)]] };
+    return v === undefined ? soma() : { c: 0, t: [[v, horasTrabalhadas(p.vagaDe(q, d).t)]] };
   };
 
   // ----- A lei. Se o que já está fixo passa do limite, o resto fica em zero: a lei nunca torna o modelo impossível. -----
@@ -358,9 +434,9 @@ function modelar(p: Preparo, ignorar: Set<string>, cortes: Corte[], soCabe: bool
       for (const q of p.pessoas) {
         const v = x.get(chave(q.id, d));
         if (v === undefined) continue;
-        const turnoId = p.turnoDe(q, d).id;
-        const k = `${q.funcaoId}|${turnoId}`;
-        const g = grupos.get(k) ?? { funcaoId: q.funcaoId, turnoId, s: soma() };
+        const { id: turnoId, funcaoId } = p.vagaDe(q, d);
+        const k = `${funcaoId}|${turnoId}`;
+        const g = grupos.get(k) ?? { funcaoId, turnoId, s: soma() };
         g.s.t.push([v, 1]);
         grupos.set(k, g);
       }
@@ -371,11 +447,12 @@ function modelar(p: Preparo, ignorar: Set<string>, cortes: Corte[], soCabe: bool
     }
 
   // ----- As regras da loja: a obrigatória é linha dura; a preferência ganha uma sobra que custa. -----
+  const pesoDaPreferencia = PESO_DA_MUDANCA[p.modo].preferencia;
   const regra = (r: RegraNaConferencia, s: Soma, min: number, max: number) => {
     if (ignorar.has(r.id) || !s.t.length) return;
     if (r.forca === 'preferencia') {
-      if (min > -Infinity) mais(s, { c: 0, t: [[m.variavel(peso(PESO_PREFERENCIA), 0, Infinity, false), 1]] });
-      if (max < Infinity) mais(s, { c: 0, t: [[m.variavel(peso(PESO_PREFERENCIA), 0, Infinity, false), -1]] });
+      if (min > -Infinity) mais(s, { c: 0, t: [[m.variavel(peso(pesoDaPreferencia), 0, Infinity, false), 1]] });
+      if (max < Infinity) mais(s, { c: 0, t: [[m.variavel(peso(pesoDaPreferencia), 0, Infinity, false), -1]] });
     }
     m.linha(s, min, max);
   };
@@ -383,10 +460,7 @@ function modelar(p: Preparo, ignorar: Set<string>, cortes: Corte[], soCabe: bool
   /** 1 = folga de verdade no dia (a régua de `conferirRegrasDaLoja`): a loja abre, a pessoa está na escala e não de férias. */
   const folga = (id: string, d: string): Soma => {
     if (fechados.has(d) || ausente.has(chave(id, d))) return soma();
-    if (!(d >= e.de && d <= e.ate && entra(id))) {
-      const l = p.limites.get(id);
-      if (!l || d < l.primeiro || d > l.ultimo) return soma();
-    }
+    if (!(d >= e.de && d <= e.ate && entra(id)) && !naEscalaDeFora(p, id, d)) return soma();
     return mais(soma(1), trabalha(id, d), -1);
   };
   const pessoasDo = (escopo: Escopo) => p.pessoas.filter((q) => cita(escopo, q.id));
@@ -401,7 +475,7 @@ function modelar(p: Preparo, ignorar: Set<string>, cortes: Corte[], soCabe: bool
       s.c++;
     }
     for (const q of p.pessoas) {
-      if (!funcaoIds.includes(q.funcaoId) || semEstes?.has(q.id)) continue;
+      if (semEstes?.has(q.id) || !funcaoIds.includes(p.vagaDe(q, d).funcaoId)) continue;
       const v = x.get(chave(q.id, d));
       if (v !== undefined) s.t.push([v, 1]);
     }
@@ -485,7 +559,7 @@ function modelar(p: Preparo, ignorar: Set<string>, cortes: Corte[], soCabe: bool
             s.t.push([extra, 1]);
           }
           // O turno sem gente: em vez de quebrar a lei ou outra regra, falta alguém — e isso custa mais que tudo.
-          s.t.push([m.variavel(peso(r.forca === 'obrigatoria' ? PESO_SEM_GENTE : PESO_PREFERENCIA), 0, q.quantidade, false), 1]);
+          s.t.push([m.variavel(peso(r.forca === 'obrigatoria' ? PESO_SEM_GENTE : pesoDaPreferencia), 0, q.quantidade, false), 1]);
           m.linha(s, q.quantidade, Infinity);
         }
         break;
@@ -531,6 +605,10 @@ function modelar(p: Preparo, ignorar: Set<string>, cortes: Corte[], soCabe: bool
   if (soCabe) return { m, x };
 
   // ----- O que se quer além de caber -----
+  /** Trabalha no dia, pela escala que já existe (e o dia ainda pode ser trabalhado). */
+  const jaTrabalha = (id: string, d: string) => fixosDe.has(chave(id, d)) || (p.atualDe.has(chave(id, d)) && livre.has(chave(id, d)));
+  /** A escala já fala do dia: o que está fixo, o que veio de antes ou o que já foi montado. */
+  const jaDecidido = (id: string, d: string) => d < e.de || d > e.ate || fixosDe.has(chave(id, d)) || p.escalado.has(chave(id, d));
   for (const q of p.pessoas) {
     if (semTipo(q)) continue;
     if (q.tipo === '12x36') {
@@ -540,6 +618,8 @@ function modelar(p: Preparo, ignorar: Set<string>, cortes: Corte[], soCabe: bool
         if ([d, b].some((z) => fechados.has(z) || ausente.has(chave(q.id, z)))) continue;
         const s = mais(trabalha(q.id, d), trabalha(q.id, b));
         if (!s.t.length || s.c || (d < e.de && !p.limites.has(q.id))) continue;
+        // As duas folgas já estavam na escala: não é a montagem que as cria.
+        if (p.escalado.has(chave(q.id, b)) && [d, b].every((z) => jaDecidido(q.id, z) && !jaTrabalha(q.id, z))) continue;
         s.t.push([m.variavel(PESO_DIA_A_MENOS, 0, 1, false), 1]);
         m.linha(s, 1, Infinity);
       }
@@ -547,12 +627,13 @@ function modelar(p: Preparo, ignorar: Set<string>, cortes: Corte[], soCabe: bool
     }
     for (let seg = segundaDaSemana(e.de); seg <= e.ate; seg = somarDias(seg, 7)) {
       // Os dias da semana de que se sabe algo: os do período e os que a pessoa já tinha na escala.
-      const l = p.limites.get(q.id);
-      const sei = Array.from({ length: 7 }, (_, i) => somarDias(seg, i)).filter((d) => (d >= e.de && d <= e.ate) || (!!l && d >= l.primeiro && d <= l.ultimo));
+      const sei = Array.from({ length: 7 }, (_, i) => somarDias(seg, i)).filter((d) => (d >= e.de && d <= e.ate) || naEscalaDeFora(p, q.id, d));
       const abertos = sei.filter((d) => !fechados.has(d) && !ausente.has(chave(q.id, d)));
       const doTipo = 7 - (folgasSemanais(q.tipo as string) as number);
       // Semana inteira: os dias do tipo (o dia fechado conta como folga). Semana pela metade: a parte dela.
-      const alvo = sei.length === 7 && !sei.some((d) => ausente.has(chave(q.id, d))) ? Math.min(doTipo, abertos.length) : Math.floor((abertos.length * doTipo) / 7);
+      let alvo = sei.length === 7 && !sei.some((d) => ausente.has(chave(q.id, d))) ? Math.min(doTipo, abertos.length) : Math.floor((abertos.length * doTipo) / 7);
+      // A semana que já está montada fica com os dias que tem: a folga a mais que a loja deu não volta a ser trabalho.
+      if (abertos.some((d) => p.escalado.has(chave(q.id, d))) && abertos.every((d) => jaDecidido(q.id, d))) alvo = Math.min(alvo, abertos.filter((d) => jaTrabalha(q.id, d)).length);
       const s = sei.reduce((z, d) => mais(z, trabalha(q.id, d)), soma());
       if (!s.t.length || alvo <= s.c) continue;
       s.t.push([m.variavel(PESO_DIA_A_MENOS, 0, alvo, false), 1]);
@@ -584,7 +665,10 @@ function postosLivres(p: Preparo, funcaoId: string, d: string, turnoId: string):
   const postos = p.e.postos;
   return postos ? (postos.daFuncao.get(funcaoId) ?? []).filter((id) => !postos.ocupados.has(`${id}|${d}|${turnoId}`)) : [];
 }
-/** O posto de cada turno: o da própria pessoa quando está livre; senão, outro livre da função (o modelo já garantiu que há). */
+/**
+ * O posto de cada turno: o da própria pessoa quando está livre; senão, outro livre da função (o modelo já garantiu que há). Quem já
+ * estava no posto naquele dia escolhe antes de quem chega.
+ */
 function porNosPostos(p: Preparo, turnos: TurnoMontado[]): void {
   if (!p.e.postos) return;
   const grupos = new Map<string, TurnoMontado[]>();
@@ -594,7 +678,8 @@ function porNosPostos(p: Preparo, turnos: TurnoMontado[]): void {
   }
   for (const g of grupos.values()) {
     const livres = new Set(postosLivres(p, g[0].funcaoId, g[0].data, g[0].turnoId));
-    const semPosto = g.filter((t) => !livres.delete(t.etiquetaId));
+    const jaEstava = (t: TurnoMontado) => (p.atualDe.has(chave(t.colaboradorId, t.data)) ? 0 : 1);
+    const semPosto = [...g].sort((a, b) => jaEstava(a) - jaEstava(b)).filter((t) => !livres.delete(t.etiquetaId));
     for (const t of semPosto) {
       const [outro] = livres;
       livres.delete(outro);
@@ -625,7 +710,7 @@ function semanasInteiras(p: Preparo, r: RegraNaConferencia): string[][] {
   return out;
 }
 function turnosNoDia(p: Preparo, q: PessoaDaMontagem, d: string): TurnoInfo[] {
-  return p.fixosDe.get(chave(q.id, d)) ?? [p.turnoDe(q, d).t];
+  return p.fixosDe.get(chave(q.id, d)) ?? [p.vagaDe(q, d).t];
 }
 /** As horas entre o fim do último turno de um dia e o começo do primeiro, `dias` dias depois. */
 function descansoEntre(a: TurnoInfo[], b: TurnoInfo[], dias: number): number {
@@ -671,15 +756,15 @@ function revezarPausas(p: Preparo, turnos: TurnoMontado[], ignorar: Set<string>)
     }
     // Quem tem pausa mais cedo primeiro; no empate, a ordem do cadastro (a mesma pessoa pega o mesmo lugar todo dia que dá).
     const fila = doDia
-      .map((t) => ({ t, q: pessoa.get(t.colaboradorId) as PessoaDaMontagem, z: lerPausa(p.turnoDe(pessoa.get(t.colaboradorId) as PessoaDaMontagem, d).t) }))
+      .map((t) => ({ t, q: pessoa.get(t.colaboradorId) as PessoaDaMontagem, z: lerPausa(p.vagaDe(pessoa.get(t.colaboradorId) as PessoaDaMontagem, d).t) }))
       .filter((y): y is typeof y & { z: NonNullable<typeof y.z> } => y.z !== null)
       .sort((a, b) => a.z.ini - b.z.ini || a.q.nome.localeCompare(b.q.nome, 'pt-BR') || (a.q.id < b.q.id ? -1 : 1));
-    for (const { t, q, z } of fila) {
+    for (const { t, z } of fila) {
       const dura = z.fim - z.ini;
       const cabe = (ini: number) =>
         hoje.every((r) => {
           const { funcaoIds, maximo } = r.params as { funcaoIds: string[]; maximo: number };
-          if (!funcaoIds.includes(q.funcaoId)) return true;
+          if (!funcaoIds.includes(t.funcaoId)) return true;
           // O pior instante dentro da pausa: o começo dela ou o de outra que começa no meio.
           const grupo = marcadas.filter((o) => funcaoIds.includes(o.funcaoId) && o.ini < ini + dura && o.fim > ini);
           return [ini, ...grupo.map((o) => o.ini).filter((i) => i > ini)].every((i) => grupo.filter((o) => o.ini <= i && o.fim > i).length + 1 <= maximo);
@@ -689,15 +774,16 @@ function revezarPausas(p: Preparo, turnos: TurnoMontado[], ignorar: Set<string>)
       if (ini === null) {
         for (const r of hoje) {
           const { funcaoIds } = r.params as { funcaoIds: string[] };
-          if (!funcaoIds.includes(q.funcaoId) || r.forca !== 'obrigatoria' || cortes.some((c) => c.dia === d && c.dono === r.id)) continue;
+          if (!funcaoIds.includes(t.funcaoId) || r.forca !== 'obrigatoria' || cortes.some((c) => c.dia === d && c.dono === r.id)) continue;
           const n = fixosNoDia(p, d).filter((f) => f.daLoja && f.funcaoId && funcaoIds.includes(f.funcaoId)).length + doDia.filter((o) => funcaoIds.includes(o.funcaoId)).length;
           cortes.push({ dia: d, funcaoIds, maximo: n - 1, dono: r.id });
         }
         ini = z.ini;
       }
-      marcadas.push({ ini, fim: ini + dura, funcaoId: q.funcaoId });
-      t.pausaInicio = ini === z.ini ? null : horaDosMinutos(ini);
-      t.pausaFim = ini === z.ini ? null : horaDosMinutos(ini + dura);
+      marcadas.push({ ini, fim: ini + dura, funcaoId: t.funcaoId });
+      if (ini === z.ini) continue;
+      t.pausaInicio = horaDosMinutos(ini);
+      t.pausaFim = horaDosMinutos(ini + dura);
     }
   }
   return cortes;
@@ -726,8 +812,7 @@ export async function montarEscala(e: EntradaDoMontador): Promise<ResultadoDoMon
     for (const q of p.pessoas)
       for (const d of p.dias) {
         const v = x.get(chave(q.id, d));
-        if (v !== undefined && s.valores[v] > 0.5)
-          turnos.push({ colaboradorId: q.id, data: d, etiquetaId: q.etiquetaId, funcaoId: q.funcaoId, turnoId: p.turnoDe(q, d).id, pausaInicio: null, pausaFim: null });
+        if (v !== undefined && s.valores[v] > 0.5) turnos.push(turnoMontado(p, q, d));
       }
     const novos = revezarPausas(p, turnos, nada);
     if (!novos.length || volta >= MAX_VOLTAS_DAS_PAUSAS) break;
@@ -737,22 +822,33 @@ export async function montarEscala(e: EntradaDoMontador): Promise<ResultadoDoMon
   return conferirMontagem(p, turnos, provada);
 }
 
+/** O turno da pessoa no dia, só com o que ele tem de diferente do turno do cadastro. */
+function turnoMontado(p: Preparo, q: PessoaDaMontagem, d: string): TurnoMontado {
+  const v = p.vagaDe(q, d);
+  const h = p.e.turnos.get(v.id) as TurnoDoMontador;
+  const outraPausa = v.t.pausaInicio !== h.pausaInicio || v.t.pausaFim !== h.pausaFim;
+  const outraHora = v.t.horaInicio !== h.horaInicio || v.t.horaFim !== h.horaFim;
+  return {
+    colaboradorId: q.id,
+    data: d,
+    etiquetaId: v.etiquetaId,
+    funcaoId: v.funcaoId,
+    turnoId: v.id,
+    pausaInicio: outraPausa ? v.t.pausaInicio : null,
+    pausaFim: outraPausa ? v.t.pausaFim : null,
+    ...(outraHora ? { horaInicio: v.t.horaInicio, horaFim: v.t.horaFim } : {}),
+  };
+}
+
+/** O horário de verdade de um turno montado: o do cadastro, com o que o dia tem de próprio. */
+export function horarioDoTurno(t: TurnoMontado, horarios: Map<string, TurnoDoMontador>): TurnoDoMontador {
+  const h = horarios.get(t.turnoId) as TurnoDoMontador;
+  return { horaInicio: t.horaInicio ?? h.horaInicio, horaFim: t.horaFim ?? h.horaFim, pausaInicio: t.pausaInicio ?? h.pausaInicio, pausaFim: t.pausaFim ?? h.pausaFim };
+}
+
 /** Os dias da montagem no formato da conferência. */
 export function diasDaMontagem(turnos: TurnoMontado[], horarios: Map<string, TurnoDoMontador>): DiaNaConferencia[] {
-  return turnos.map((t) => {
-    const h = horarios.get(t.turnoId) as TurnoDoMontador;
-    return {
-      colaboradorId: t.colaboradorId,
-      data: t.data,
-      daLoja: true,
-      funcaoId: t.funcaoId,
-      turnoId: t.turnoId,
-      horaInicio: h.horaInicio,
-      horaFim: h.horaFim,
-      pausaInicio: t.pausaInicio ?? h.pausaInicio,
-      pausaFim: t.pausaFim ?? h.pausaFim,
-    };
-  });
+  return turnos.map((t) => ({ colaboradorId: t.colaboradorId, data: t.data, daLoja: true, funcaoId: t.funcaoId, turnoId: t.turnoId, ...horarioDoTurno(t, horarios) }));
 }
 
 const paraALei = (d: DiaNaConferencia): DiaDeTrabalho => ({
@@ -828,7 +924,8 @@ function turnosSemGente(p: Preparo, novos: DiaNaConferencia[], resultado: Result
       const porque: TurnoSemGente['porque'] = [];
       if (out.length < MAX_MOTIVOS)
         for (const z of p.pessoas) {
-          if (!q.funcaoIds.includes(z.funcaoId) && !cobrem.includes(z.funcaoId)) continue;
+          const { funcaoId } = p.vagaDe(z, d);
+          if (!q.funcaoIds.includes(funcaoId) && !cobrem.includes(funcaoId)) continue;
           if (trabalham.has(chave(z.id, d))) continue;
           porque.push({ colaboradorId: z.id, motivo: porqueNaoCobre(p, z, d, todos, conferir) });
         }
@@ -869,8 +966,8 @@ function porqueNaoCobre(
   const { e } = p;
   if (p.ausente.has(chave(q.id, d))) return 'está de férias ou afastada';
   if (!p.livre.has(chave(q.id, d))) return 'não pode trabalhar neste dia pelo tipo de escala ou pelo turno';
-  const { id, t } = p.turnoDe(q, d);
-  const novo: DiaNaConferencia = { colaboradorId: q.id, data: d, daLoja: true, funcaoId: q.funcaoId, turnoId: id, ...t };
+  const { id, t, funcaoId } = p.vagaDe(q, d);
+  const novo: DiaNaConferencia = { colaboradorId: q.id, data: d, daLoja: true, funcaoId, turnoId: id, horaInicio: t.horaInicio, horaFim: t.horaFim, pausaInicio: t.pausaInicio, pausaFim: t.pausaFim };
   const dela = todos.filter((x) => x.colaboradorId === q.id).map(paraALei);
   const sinais = { jornadaTipo: q.tipo, de: d, ate: d, domingoQuinzenal: q.domingoQuinzenal, menor18: q.menor18, admissaoPendente: q.admissaoPendente };
   const v = conferirDias({ ...sinais, novos: [paraALei(novo)], outras: dela });
@@ -880,7 +977,7 @@ function porqueNaoCobre(
   const antes = new Map(conferir(todos, de, ate).map((r) => [r.regraId, r.total]));
   const depois = conferir([...todos, novo], de, ate).find((r) => r.total > (antes.get(r.regraId) ?? 0));
   if (depois) return `uma regra da loja: ${depois.ocorrencias.find((o) => o.pessoas.includes(q.id))?.msg ?? depois.ocorrencias[0]?.msg ?? ''}`.trim();
-  if (e.postos && postosLivres(p, q.funcaoId, d, id).length <= todos.filter((x) => x.data === d && x.turnoId === id && p.pessoas.some((z) => z.id === x.colaboradorId && z.funcaoId === q.funcaoId)).length)
+  if (e.postos && postosLivres(p, funcaoId, d, id).length <= todos.filter((x) => x.data === d && x.turnoId === id && x.funcaoId === funcaoId && p.pessoas.some((z) => z.id === x.colaboradorId)).length)
     return 'a função não tem outro posto livre neste turno';
   if (q.tipo === '12x36') return 'a 12x36 é dia sim, dia não';
   if (q.tipo === '4x3') return 'já trabalha os 4 dias da semana da 4x3';

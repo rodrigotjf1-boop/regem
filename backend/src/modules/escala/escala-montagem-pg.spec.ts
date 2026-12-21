@@ -193,6 +193,8 @@ descrever('montar e publicar a escala · Postgres', () => {
     });
     expect(p.regras.map((r) => r.nomeDoTipo)).toEqual(['Mínimo do dia', 'Nunca juntas']);
     expect(p.ultima).toBeNull();
+    // Até onde a escala da loja vai de amanhã em diante (é o período do "refazer").
+    expect(p.escaladoAte).toBe(d(-3));
     await expect(svc.preparo(T, null)).rejects.toMatchObject(codigo('ESCOLHA_A_LOJA'));
     await expect(svc.preparo(T, lojaFora)).rejects.toMatchObject(codigo('LOJA_NAO_ENCONTRADA'));
   });
@@ -206,6 +208,7 @@ descrever('montar e publicar a escala · Postgres', () => {
     await recusa({ pessoas: [] }, 'SEM_PESSOAS');
     await recusa({ pessoas: ['x'] }, 'PESSOA_INVALIDA');
     await recusa({ chave: undefined }, 'SEM_CHAVE');
+    await recusa({ modo: 'outro' }, 'MODO_INVALIDO');
     await recusa({ outro: 1 }, 'PEDIDO_INVALIDO');
     await recusa({ lojaId: lojaB }, 'LOJA_MUDOU');
     await expect(svc.montar(paulo(), loja, pedido({ pessoas: [gente.ivo, gente.lia] }))).rejects.toMatchObject({
@@ -223,7 +226,7 @@ descrever('montar e publicar a escala · Postgres', () => {
     expect(nao.reason.response).toMatchObject({ code: 'JA_MONTANDO', details: { montagemId: foi.value.id }, message: expect.stringMatching(/está montando a escala desta loja agora/) });
 
     const v = await esperar(foi.value.id);
-    expect(v).toMatchObject({ situacao: 'pronta', mudou: null, de: DE, ate: ATE, naoCabe: null });
+    expect(v).toMatchObject({ situacao: 'pronta', mudou: null, de: DE, ate: ATE, naoCabe: null, modo: 'menor_mudanca' });
     const previa = v.previa as NonNullable<typeof v.previa>;
     expect(previa.pessoas.map((x) => x.nome)).toEqual(['Lia', 'Dora', 'Rosa', 'Marta']);
     expect(previa.semGente).toEqual([]);
@@ -237,6 +240,7 @@ descrever('montar e publicar a escala · Postgres', () => {
     if (a.status === 'fulfilled') {
       expect(await svc.montar(paulo(), loja, p)).toEqual({ id: foi.value.id, situacao: 'pronta', repetido: true });
       await expect(svc.montar(paulo(), loja, { ...p, ate: d(6) })).rejects.toMatchObject(codigo('CHAVE_USADA'));
+      await expect(svc.montar(paulo(), loja, { ...p, modo: 'do_zero' })).rejects.toMatchObject(codigo('CHAVE_USADA'));
     }
     await expect(svc.ver(T, lojaB, v.id)).rejects.toMatchObject(codigo('MONTAGEM_NAO_ENCONTRADA'));
     await expect(svc.ver(T2, lojaFora, v.id)).rejects.toMatchObject(codigo('MONTAGEM_NAO_ENCONTRADA'));
@@ -289,6 +293,62 @@ descrever('montar e publicar a escala · Postgres', () => {
     expect((await svc.ver(T, loja, v.id))).toMatchObject({ situacao: 'publicada', publicadaPorNome: 'Paulo', mudou: null });
   });
 
+  it('montar de novo sem nada para resolver não muda nada; a troca feita à mão fica; do zero refaz tudo', async () => {
+    const igual = await montar();
+    expect((igual.previa as any)).toMatchObject({ mudancas: [], haviaEscala: true, modo: 'menor_mudanca', perto: somarDias(hojeISO(), 7) });
+    expect(await svc.publicar(paulo(), loja, igual.id, { pin: PIN })).toMatchObject({ novos: 0, tirados: 0, mantidos: 40, vagasAbertas: [], quemPrecisaSaber: [] });
+
+    // À mão: a Rosa e a Dora trocam uma folga da mesma semana. As regras seguem cumpridas, e a montagem não desfaz a troca.
+    const linhas = await vivas();
+    const trabalhaEm = (g: string) => new Map(linhas.filter((x) => x.c === g).map((x) => [x.d as string, x.id as string]));
+    const rosa = trabalhaEm(gente.rosa);
+    const dora = trabalhaEm(gente.dora);
+    // A Rosa folga em x e a Dora em y: a Rosa passa a trabalhar em x no lugar de y; a Dora, em y no lugar de x.
+    const trocar = async (x: string, y: string, volta: boolean) => {
+      await q(`update escala_alocacao set data = $2 where id = $1`, [rosa.get(y), volta ? y : x]);
+      await q(`update escala_alocacao set data = $2 where id = $1`, [dora.get(x), volta ? x : y]);
+    };
+    const dias14 = Array.from({ length: 14 }, (_, i) => d(i));
+    const pares = dias14
+      .filter((x) => !rosa.has(x) && dora.has(x))
+      .flatMap((x) => dias14.filter((y) => !dora.has(y) && rosa.has(y) && x < d(7) === y < d(7)).map((y) => [x, y] as const));
+    let trocou: readonly [string, string] | null = null;
+    for (const [x, y] of pares) {
+      await trocar(x, y, false);
+      const c = (await regras.conferir(T, loja, DE, ATE)).resumo;
+      if (!c.bloqueios && !c.avisosDaLei && !c.regrasNaoCumpridas) {
+        trocou = [x, y];
+        break;
+      }
+      await trocar(x, y, true);
+    }
+    expect(trocou).not.toBeNull();
+    expect(((await montar()).previa as any).mudancas).toEqual([]);
+    if (trocou) await trocar(trocou[0], trocou[1], true);
+
+    // O horário mudado num dia só também fica.
+    const alvo = linhas.find((x) => x.c === gente.rosa);
+    await q(`update escala_alocacao set hora_inicio_override = '18:30' where id = $1`, [alvo.id]);
+    const v = await montar();
+    expect((v.previa as any).turnos.find((t: any) => t.p === gente.rosa && t.d === alvo.d)).toMatchObject({ hi: '18:30', hf: '03:40' });
+    expect((v.previa as any).mudancas).toEqual([]);
+    await q(`update escala_alocacao set hora_inicio_override = null where id = $1`, [alvo.id]);
+
+    const zero = await montar({ modo: 'do_zero' });
+    expect(zero).toMatchObject({ situacao: 'pronta', modo: 'do_zero' });
+  });
+
+  it('a folga que já aconteceu fora da escala: a conferência a respeita e a montagem segue sem devolver o dia', async () => {
+    // Ontem, a Lia não veio (o turno dela segue lançado na Escala): "folgou" é fato, não regra quebrada.
+    const ontem = somarDias(hojeISO(), -1);
+    const [{ id: lancado }] = await q(`insert into escala_alocacao (tenant_id, unidade_id, data, turno_id, etiqueta_id, colaborador_id) values ($1, $2, $3, $4, $5, $6) returning id::text as id`, [T, loja, ontem, noite, etiquetas.AT1, gente.lia]);
+    const r = await criarRegra('fato', { colaboradorId: gente.lia, de: ontem, ate: null, oQue: 'folgou' });
+    const c = await regras.conferir(T, loja, ontem, somarDias(ontem, 6));
+    expect(c.regras.find((x) => x.regraId === r.id)?.cumprida ?? true).toBe(true);
+    await regras.excluir(paulo(), loja, r.id, r.versao);
+    await q(`delete from escala_alocacao where id = $1`, [lancado]);
+  });
+
   it('montar de novo por cima da publicada: o igual fica com o id, e as férias tiram os turnos e dizem o porquê', async () => {
     const antesDe = await vivas();
     // As férias da Lia pelo calendário da Escala, na segunda semana.
@@ -312,6 +372,14 @@ descrever('montar e publicar a escala · Postgres', () => {
     expect(antesDe.filter((x) => ids.has(x.id)).length).toBeGreaterThanOrEqual(r.mantidos);
     const vagas = depois.filter((x) => x.c === null);
     expect(vagas.map((x) => x.d)).toEqual(previa.semGente.map((s: any) => s.data));
+    // As vagas voltam com o id do turno na Escala: é ele que o "Oferecer o turno" usa.
+    expect(r.vagasAbertas.map((x) => x.id).sort()).toEqual(vagas.map((x) => x.id).sort());
+    expect(r.vagasAbertas[0]).toMatchObject({ d: previa.semGente[0].data, funcao: expect.stringMatching(/Gerente|Atendente/), horario: '19:00–03:40' });
+    // Montar de novo com as vagas já abertas: não nasce outra, e as mesmas voltam para oferecer.
+    const outra = await montar();
+    const r2 = await svc.publicar(paulo(), loja, outra.id, { pin: PIN, criarVagas: true });
+    expect(r2.vagas).toBe(0);
+    expect(r2.vagasAbertas.map((x) => x.id).sort()).toEqual(vagas.map((x) => x.id).sort());
     await q(`delete from dia_especial where tenant_id = $1`, [T]);
   });
 

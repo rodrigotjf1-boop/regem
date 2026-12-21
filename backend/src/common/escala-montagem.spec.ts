@@ -66,6 +66,14 @@ describe('o plano do que se grava', () => {
     expect(p.por.map((t) => [t.data, t.pausaInicio])).toEqual([['2027-02-02', '23:00'], ['2027-02-03', null]]);
   });
 
+  it('o turno com o horário do dia (cobrindo outro horário) fica com o horário dele, igual ou novo', () => {
+    const cedo = { horaInicio: '18:00', horaFim: '02:40', pausaInicio: '21:00', pausaFim: '22:00' };
+    const p = plano({ antes: [linha('fica', 'lia', '2027-02-01', cedo)], turnos: [turno('lia', '2027-02-01', cedo), turno('lia', '2027-02-02', cedo)] });
+    expect(p).toMatchObject({ manter: ['fica'], tirar: [], por: [{ data: '2027-02-02', ...cedo }] });
+    expect(mudancas([linha('fica', 'lia', '2027-02-01', cedo)], [turno('lia', '2027-02-01', cedo)], HORARIOS)).toEqual([]);
+    expect(mudancas([linha('x', 'lia', '2027-02-01')], [turno('lia', '2027-02-01', cedo)], HORARIOS)).toEqual([{ p: 'lia', d: '2027-02-01', antes: '19:00–03:40 (pausa 22:00)', depois: '18:00–02:40 (pausa 21:00)' }]);
+  });
+
   it('a vaga sem gente sai quando a montagem ocupa o posto dela; a outra fica', () => {
     const p = plano({ vagos: [linha('v1', null, '2027-02-01'), linha('v2', null, '2027-02-02')], turnos: [turno('lia', '2027-02-01')] });
     expect(p.tirar).toEqual(['v1']);
@@ -84,7 +92,10 @@ describe('o plano do que se grava', () => {
 
   it('a vaga que já existia conta, a mesma vaga serve a duas regras e a falta de posto é dita', () => {
     const semGente = [{ regraId: 'frente', data: '2027-02-01', pede: 2, tem: 1 }];
-    expect(plano({ turnos: [turno('lia', '2027-02-01')], vagos: [linha('v', null, '2027-02-01', { etiquetaId: 'AT2' })], semGente, criarVagas: true }).vagas).toEqual([]);
+    // A que já existia volta na lista do que dá para oferecer; a de outro dia, não.
+    const comVaga = plano({ turnos: [turno('lia', '2027-02-01')], vagos: [linha('v', null, '2027-02-01', { etiquetaId: 'AT2' }), linha('w', null, '2027-02-05')], semGente, criarVagas: true });
+    expect(comVaga.vagas).toEqual([]);
+    expect(comVaga.vagasDeAntes.map((v) => v.id)).toEqual(['v']);
     expect(plano({ turnos: [turno('lia', '2027-02-01')], semGente: [...semGente, ...semGente], criarVagas: true }).vagas).toHaveLength(1);
     expect(plano({ turnos: [turno('lia', '2027-02-01')], semGente: [{ regraId: 'frente', data: '2027-02-01', pede: 5, tem: 1 }], criarVagas: true })).toMatchObject({ vagas: [{ etiquetaId: 'GE1' }, { etiquetaId: 'AT2' }], vagasSemPosto: 2 });
   });

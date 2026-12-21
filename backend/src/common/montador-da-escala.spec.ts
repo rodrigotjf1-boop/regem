@@ -1,123 +1,11 @@
 // O montador da escala (E2): o caso real de 21/12/2026 com nomes inventados, os turnos sem gente, o "não cabe", as pausas
 // revezadas, os dias fixos e o tamanho grande. Todo resultado passa pela régua das telas (conferirDias, conferirRegrasDaLoja).
-import { diasDaMontagem, montarEscala, type EntradaDoMontador, type PessoaDaMontagem, type ResultadoDoMontador, type TurnoDoMontador } from './montador-da-escala';
-import { conferirDias, type DiaDeTrabalho } from './regras-escala';
-import { conferirRegrasDaLoja, diaDaSemana, diasDe, type DiaNaConferencia, type NomesDaLoja, type RegraNaConferencia } from './regras-da-loja';
+import { diasDaMontagem, montarEscala, type EntradaDoMontador, type PessoaDaMontagem, type TurnoDoMontador } from './montador-da-escala';
+import { avisosDaLei, COZINHA, doDia, entrada, EQUIPE, F, fixo, NOITE, pessoa, pronta, regra, REGRAS, TODOS_OS_DIAS, trabalha, type Pronta } from './montador-da-escala.teste-spec';
+import { conferirRegrasDaLoja, diaDaSemana, diasDe } from './regras-da-loja';
 import { somarDias } from './data';
 
 jest.setTimeout(60_000);
-
-const F = { gerente: 'f-gerente', atendente: 'f-atendente', supervisora: 'f-supervisora', chapeira: 'f-chapeira', auxiliar: 'f-auxiliar' };
-const NOITE: TurnoDoMontador = { horaInicio: '19:00', horaFim: '03:40', pausaInicio: '22:00', pausaFim: '23:00' };
-
-const pessoa = (id: string, funcaoId: string, extra: Partial<PessoaDaMontagem> = {}): PessoaDaMontagem => ({
-  id,
-  nome: id,
-  jornadaTipo: '5x2',
-  etiquetaId: `posto-${id}`,
-  funcaoId,
-  turnoId: 't-noite',
-  domingoQuinzenal: true,
-  menor18: false,
-  admissaoPendente: false,
-  ...extra,
-});
-const EQUIPE = [
-  pessoa('Marta', F.gerente),
-  pessoa('Lia', F.atendente),
-  pessoa('Rosa', F.supervisora),
-  pessoa('Clara', F.chapeira),
-  pessoa('Bia', F.chapeira),
-  pessoa('Dora', F.chapeira),
-  pessoa('Edna', F.auxiliar),
-];
-const COZINHA = [F.supervisora, F.chapeira, F.auxiliar];
-const TODOS_OS_DIAS = [0, 1, 2, 3, 4, 5, 6];
-
-let n = 0;
-const regra = (tipo: string, params: unknown, extra: Partial<RegraNaConferencia> = {}): RegraNaConferencia => ({
-  id: `r${++n}-${tipo}`,
-  tipo: tipo as RegraNaConferencia['tipo'],
-  params: params as RegraNaConferencia['params'],
-  forca: tipo === 'preferencia' ? 'preferencia' : 'obrigatoria',
-  valeDe: null,
-  valeAte: null,
-  situacao: 'valendo',
-  ...extra,
-});
-
-/** As sete regras ditadas em 21/12/2026. */
-const REGRAS = () => [
-  regra('tipo_escala', { pessoas: 'todas', tipo: '5x2' }),
-  regra('folga_dias_proibidos', { pessoas: 'todas', dias: [5, 6] }),
-  regra('folga_domingo_emenda', { pessoas: 'todas' }),
-  regra('nunca_juntas', { pessoas: ['Marta', 'Rosa'], quando: 'folga' }),
-  regra('minimo_do_dia', { funcaoIds: [F.gerente, F.atendente], quantidade: 1, dias: TODOS_OS_DIAS, nome: 'Frente' }),
-  regra('minimo_do_dia', { funcaoIds: COZINHA, quantidade: 2, dias: TODOS_OS_DIAS, nome: 'Cozinha' }),
-  regra('dia_fechado', { de: '2026-12-24', ate: null }),
-  regra('dia_fechado', { de: '2026-12-31', ate: null }),
-];
-
-function nomes(pessoas: PessoaDaMontagem[], turnos: Map<string, TurnoDoMontador>): NomesDaLoja {
-  return {
-    pessoas: new Map(pessoas.map((p) => [p.id, p.nome])),
-    funcoes: new Map(Object.entries(F).map(([k, v]) => [v, k])),
-    turnos: new Map([...turnos].map(([id, t]) => [id, { nome: id, horaInicio: t.horaInicio, horaFim: t.horaFim }])),
-  };
-}
-function entrada(de: string, ate: string, extra: Partial<EntradaDoMontador> = {}): EntradaDoMontador {
-  const pessoas = extra.pessoas ?? EQUIPE;
-  const turnos = extra.turnos ?? new Map([['t-noite', NOITE]]);
-  return {
-    de,
-    ate,
-    janelaDe: somarDias(de, -42),
-    janelaAte: somarDias(ate, 21),
-    pessoas,
-    turnos,
-    fixos: [],
-    regras: REGRAS(),
-    nomes: nomes(pessoas, turnos),
-    fechados: new Set(),
-    prazoMs: 20_000,
-    ...extra,
-  };
-}
-const fixo = (colaboradorId: string, data: string, funcaoId: string, extra: Partial<DiaNaConferencia> = {}): DiaNaConferencia => ({
-  colaboradorId,
-  data,
-  daLoja: true,
-  funcaoId,
-  turnoId: 't-noite',
-  ...NOITE,
-  ...extra,
-});
-
-type Pronta = Extract<ResultadoDoMontador, { situacao: 'pronta' }>;
-function pronta(r: ResultadoDoMontador): Pronta {
-  if (r.situacao !== 'pronta') throw new Error(`Esperava pronta, veio ${JSON.stringify(r)}`);
-  return r;
-}
-const doDia = (r: Pronta, d: string) => r.turnos.filter((t) => t.data === d).map((t) => t.colaboradorId);
-const trabalha = (r: Pronta, p: string, d: string) => r.turnos.some((t) => t.colaboradorId === p && t.data === d);
-
-/** A régua das telas, refeita aqui por fora do montador. */
-function avisosDaLei(e: EntradaDoMontador, r: Pronta): string[] {
-  const dias = diasDaMontagem(r.turnos, e.turnos);
-  const lei = (d: DiaNaConferencia): DiaDeTrabalho => ({ data: d.data, turno: d });
-  return e.pessoas.flatMap((p) =>
-    conferirDias({
-      jornadaTipo: p.jornadaTipo,
-      novos: dias.filter((d) => d.colaboradorId === p.id).map(lei),
-      outras: e.fixos.filter((d) => d.colaboradorId === p.id).map(lei),
-      de: e.de,
-      ate: e.ate,
-      domingoQuinzenal: p.domingoQuinzenal,
-      menor18: p.menor18,
-      admissaoPendente: p.admissaoPendente,
-    }).map((v) => `${p.id}: ${v.msg}`),
-  );
-}
 
 describe('o caso de 21/12/2026: 7 pessoas, de 21/12 a 28/02, com as regras ditadas', () => {
   let e: EntradaDoMontador;
@@ -171,13 +59,21 @@ describe('o que já está fixo', () => {
   });
 
   it('a folga de domingo de antes do período segura a segunda-feira (a emenda atravessa a borda)', async () => {
-    const fixos = ['2027-02-02', '2027-02-03', '2027-02-05', '2027-02-06', '2027-02-09'].map((d) => fixo('Clara', d, F.chapeira));
     // O período começa na segunda 08/02; a Clara folgou no domingo 07.
-    const r = pronta(await montarEscala(entrada('2027-02-08', '2027-02-14', { fixos: fixos.slice(0, 4) })));
-    // Sem turno depois do domingo, a folga dele não está entre dois turnos: só vale quando a escala segue.
+    const fixos = ['2027-02-02', '2027-02-03', '2027-02-05', '2027-02-06'].map((d) => fixo('Clara', d, F.chapeira));
+    const r = pronta(await montarEscala(entrada('2027-02-08', '2027-02-14', { fixos })));
     expect(r.semGente).toEqual([]);
-    const comSequencia = pronta(await montarEscala(entrada('2027-02-08', '2027-02-14', { fixos: [...fixos.slice(0, 4), fixo('Clara', '2027-02-16', F.chapeira)] })));
-    expect(trabalha(comSequencia, 'Clara', '2027-02-08')).toBe(false);
+    expect(trabalha(r, 'Clara', '2027-02-08')).toBe(false);
+    // Quem nunca esteve na escala não "folgou" no domingo: começa quando for preciso.
+    const nova = pronta(await montarEscala(entrada('2027-02-08', '2027-02-14', { regras: [...REGRAS(), regra('fato', { colaboradorId: 'Clara', de: '2027-02-08', ate: null, oQue: 'trabalhou' })] })));
+    expect(trabalha(nova, 'Clara', '2027-02-08')).toBe(true);
+  });
+
+  it('o período que começa no meio da semana conta as folgas que a pessoa já teve nela', async () => {
+    // A Bia trabalhou até o domingo 31/01 e folgou na segunda e na terça: de quarta a domingo, os 5 dias.
+    const fixos = ['2027-01-27', '2027-01-28', '2027-01-29', '2027-01-30'].map((d) => fixo('Bia', d, F.chapeira));
+    const r = pronta(await montarEscala(entrada('2027-02-03', '2027-02-07', { fixos, regras: [] })));
+    expect(r.turnos.filter((t) => t.colaboradorId === 'Bia')).toHaveLength(5);
   });
 
   it('o turno em outra loja ocupa a pessoa, e o intermitente já marcado conta no mínimo do dia', async () => {

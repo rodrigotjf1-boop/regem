@@ -3,8 +3,10 @@ import { sql } from 'drizzle-orm';
 import { isDeepStrictEqual } from 'node:util';
 import { DRIZZLE, DrizzleDB } from '../../db/drizzle.module';
 import { somarDias } from '../../common/data';
+import { dataDaLoja } from '../../common/data-da-loja';
 import { conferirDias, ehDia, type DiaDeTrabalho, type Violacao } from '../../common/regras-escala';
 import {
+  comOsFatos,
   conferirRegrasDaLoja,
   forcaDoTipo,
   lerRegraDaLoja,
@@ -521,6 +523,7 @@ export class EscalaRegrasDaLojaService {
     if (somarDias(de, MAX_DIAS_DA_CONFERENCIA - 1) < ate)
       recusar(`Confira até ${MAX_DIAS_DA_CONFERENCIA} dias de cada vez.`, 'PERIODO_LONGO');
     const loja = await this.lojaDasRegras(tenantId, unidadeId);
+    const hoje = await dataDaLoja(this.db, tenantId, loja.id);
     // Em volta do período: seis domingos antes (o rodízio de até 6 semanas) e três semanas depois (a semana que fecha o período).
     const janelaDe = somarDias(de, -42);
     const janelaAte = somarDias(ate, 21);
@@ -554,7 +557,7 @@ export class EscalaRegrasDaLojaService {
 
     await this.nomearQuemSaiu(tenantId, regrasLidas, cadastro.nomes);
 
-    const dias: DiaNaConferencia[] = linhas(aloc)
+    const naEscala: DiaNaConferencia[] = linhas(aloc)
       .filter((a) => a.hora_inicio && a.hora_fim)
       .map((a) => ({
         colaboradorId: String(a.colaborador_id),
@@ -569,7 +572,7 @@ export class EscalaRegrasDaLojaService {
       }));
 
     // As pessoas do período: as do cadastro da loja e as que vêm de outra loja (o nome também).
-    const pessoasDoPeriodo = [...new Set(dias.filter((d) => d.daLoja && d.data >= de && d.data <= ate).map((d) => d.colaboradorId))];
+    const pessoasDoPeriodo = [...new Set(naEscala.filter((d) => d.daLoja && d.data >= de && d.data <= ate).map((d) => d.colaboradorId))];
     const faltamNomes = pessoasDoPeriodo.filter((p) => !cadastro.nomes.pessoas.has(p));
     const [extras, sinais] = await Promise.all([
       faltamNomes.length
@@ -590,6 +593,12 @@ export class EscalaRegrasDaLojaService {
     ]);
     for (const p of linhas(extras)) cadastro.nomes.pessoas.set(String(p.id), String(p.nome));
     const nomeDe = (id: string) => cadastro.nomes.pessoas.get(id) ?? 'Pessoa sem nome';
+
+    // As regras da loja (só os tipos desta versão; a de uma versão mais nova fica de fora, contada).
+    const conhecidas = regrasLidas.filter((r) => (TIPOS_DE_REGRA_DA_LOJA as readonly string[]).includes(String(r.tipo)));
+    const regras: RegraNaConferencia[] = [...conhecidas.map(paraAConferencia), ...ferias];
+    // O que já aconteceu vence a escala escrita ("a Rosa folgou ontem"): na lei e nas regras.
+    const dias = comOsFatos(naEscala, regras, hoje);
 
     // A lei, pessoa a pessoa: os dias do período são os "novos" e os de fora (antes e depois) o contexto.
     const porPessoa = new Map<string, { novos: DiaDeTrabalho[]; outras: DiaDeTrabalho[] }>();
@@ -625,11 +634,8 @@ export class EscalaRegrasDaLojaService {
     lei.sort((a, b) => a.nome.localeCompare(b.nome, 'pt-BR') || a.colaboradorId.localeCompare(b.colaboradorId));
     semSexo.sort((a, b) => a.nome.localeCompare(b.nome, 'pt-BR') || a.id.localeCompare(b.id));
 
-    // As regras da loja (só os tipos desta versão; a de uma versão mais nova fica de fora, contada).
-    const conhecidas = regrasLidas.filter((r) => (TIPOS_DE_REGRA_DA_LOJA as readonly string[]).includes(String(r.tipo)));
-    const regras: RegraNaConferencia[] = [...conhecidas.map(paraAConferencia), ...ferias];
     // As férias do calendário só aparecem quando alguém está na escala nelas (não são uma regra que a loja escreveu).
-    const resultados = conferirRegrasDaLoja({ de, ate, janelaDe, janelaAte, dias, regras, nomes: cadastro.nomes, fechados }).filter(
+    const resultados = conferirRegrasDaLoja({ de, ate, janelaDe, janelaAte, dias, regras, nomes: cadastro.nomes, fechados, hoje }).filter(
       (x) => !x.regraId.startsWith('ferias:') || !x.cumprida,
     );
     const porId = new Map<string, { params?: any; frase?: string | null }>([

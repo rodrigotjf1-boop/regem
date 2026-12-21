@@ -19,10 +19,11 @@ import {
   type RegraLida,
 } from '../../common/escala-montagem';
 import { idEscalaAlocacao } from '../../common/id-deterministico';
-import type { EntradaDoMontador, PessoaDaMontagem, TurnoDoMontador, TurnoMontado } from '../../common/montador-da-escala';
+import { MODOS_DA_MONTAGEM, type EntradaDoMontador, type ModoDaMontagem, type PessoaDaMontagem, type TurnoDoMontador, type TurnoMontado } from '../../common/montador-da-escala';
 import { montarNaOutraLinha, PRAZO_DA_MONTAGEM_MS } from '../../common/montador-na-outra-linha';
 import { ehDia } from '../../common/regras-escala';
 import {
+  comOsFatos,
   forcaDoTipo,
   MAX_DIAS_DA_CONFERENCIA,
   NOMES_DOS_TIPOS,
@@ -52,6 +53,8 @@ const MONTANDO_VENCE_S = 90;
 const PRONTA_VENCE_H = 24;
 const GUARDAR_DIAS = 7;
 const PIN_TENTATIVAS = 5;
+/** "Em cima da hora" (EC-7): os próximos 7 dias só mudam se não houver outro jeito. */
+const DIAS_EM_CIMA_DA_HORA = 7;
 const MAX_PESSOAS = 60;
 
 export const TEXTOS_DA_MONTAGEM = {
@@ -204,7 +207,13 @@ export class EscalaMontagemService {
    * Tudo o que a montagem lê, do banco ou da transação do publicar (em sequência: a transação tem uma conexão só — V136). Com
    * `travar`, as linhas da escala lidas ficam presas até o fim da transação.
    */
-  private async ler(tenantId: string, loja: { id: string; nome: string }, de: string, ate: string, pessoasIds: string[], exec: any, travar = false): Promise<Lido> {
+  private async ler(
+    tenantId: string,
+    loja: { id: string; nome: string },
+    { de, ate, pessoas: pessoasIds, modo }: { de: string; ate: string; pessoas: string[]; modo: ModoDaMontagem },
+    exec: any,
+    travar = false,
+  ): Promise<Lido> {
     const janelaDe = somarDias(de, -42);
     const janelaAte = somarDias(ate, 21);
     const hoje = await dataDaLoja(exec, tenantId, loja.id);
@@ -279,19 +288,15 @@ export class EscalaMontagemService {
     const vagos = lidas.filter((l) => l.colaboradorId === null && !l.oferecida);
     const saem = new Set([...antes, ...vagos].map((l) => l.id));
     const ocupados = new Set(lidas.filter((l) => doPeriodo(l) && !saem.has(l.id)).map((l) => `${l.etiquetaId}|${l.data}|${l.turnoId}`));
-    const fixos: DiaNaConferencia[] = lidas
-      .filter((l) => l.colaboradorId !== null && !saem.has(l.id))
-      .map((l) => ({
-        colaboradorId: l.colaboradorId as string,
-        data: l.data,
-        daLoja: l.daLoja,
-        funcaoId: l.funcaoId,
-        turnoId: l.turnoId,
-        horaInicio: l.horaInicio,
-        horaFim: l.horaFim,
-        pausaInicio: l.pausaInicio,
-        pausaFim: l.pausaFim,
-      }));
+    const horarioDaLinha = (l: LinhaDaEscala) => ({ horaInicio: l.horaInicio, horaFim: l.horaFim, pausaInicio: l.pausaInicio, pausaFim: l.pausaFim });
+    // O que já aconteceu vence a escala escrita: "a Rosa folgou ontem" conta como folga daqui para a frente.
+    const fixos: DiaNaConferencia[] = comOsFatos(
+      lidas
+        .filter((l) => l.colaboradorId !== null && !saem.has(l.id))
+        .map((l) => ({ colaboradorId: l.colaboradorId as string, data: l.data, daLoja: l.daLoja, funcaoId: l.funcaoId, turnoId: l.turnoId, ...horarioDaLinha(l) })),
+      regras,
+      hoje,
+    );
     const pessoas = gente.filter((g) => entram.has(g.id) && !g.motivo);
     const paraOMontador: PessoaDaMontagem[] = pessoas.map((p) => ({
       id: p.id,
@@ -336,6 +341,9 @@ export class EscalaMontagemService {
         nomes,
         fechados,
         postos: { daFuncao: postos, ocupados },
+        modo,
+        atual: antes.map((l) => ({ colaboradorId: l.colaboradorId as string, data: l.data, etiquetaId: l.etiquetaId, funcaoId: l.funcaoId, turnoId: l.turnoId, ...horarioDaLinha(l) })),
+        perto: somarDias(hoje, DIAS_EM_CIMA_DA_HORA),
         prazoMs: PRAZO_DA_MONTAGEM_MS,
       },
       lidoEscala: resumoDaEscala(lidas, de, ate),
@@ -367,9 +375,17 @@ export class EscalaMontagemService {
          where m.tenant_id = ${tenantId}::uuid and m.unidade_id = ${loja.id}::uuid
          order by m.criado_em desc, m.id limit 1`),
     );
+    // Até que dia alguém já está escalado: a montagem que passa por esses dias mexe numa escala que existe.
+    const [escalada] = linhas(
+      await this.db.execute(sql`
+        select max(a.data)::text as ate from escala_alocacao a
+         where a.tenant_id = ${tenantId}::uuid and a.unidade_id = ${loja.id}::uuid and a.deleted_at is null
+           and a.colaborador_id is not null and a.data > ${hoje}::date`),
+    );
     return {
       loja,
       amanha: somarDias(hoje, 1),
+      escaladoAte: (escalada?.ate as string | null) ?? null,
       maxDias: MAX_DIAS_DA_CONFERENCIA,
       pessoas: gente.filter((g) => !g.motivo).map((g) => ({ id: g.id, nome: g.nome, funcao: g.funcao, jornadaTipo: g.jornadaTipo })),
       fora: gente.filter((g) => g.motivo).map((g) => ({ id: g.id, nome: g.nome, motivo: g.motivo as string })),
@@ -389,20 +405,21 @@ export class EscalaMontagemService {
     };
   }
 
-  private lerPedido(corpo: any): { de: string; ate: string; pessoas: string[]; chave: string; lojaId?: string } {
+  private lerPedido(corpo: any): { de: string; ate: string; pessoas: string[]; modo: ModoDaMontagem; chave: string; lojaId?: string } {
     if (!corpo || typeof corpo !== 'object' || Array.isArray(corpo)) recusar('Mande o período e as pessoas.', 'PEDIDO_INVALIDO');
-    const sobra = Object.keys(corpo).filter((k) => !['de', 'ate', 'pessoas', 'chave', 'lojaId'].includes(k));
+    const sobra = Object.keys(corpo).filter((k) => !['de', 'ate', 'pessoas', 'modo', 'chave', 'lojaId'].includes(k));
     if (sobra.length) recusar(`Campo que esta rota não tem: ${sobra.join(', ')}.`, 'PEDIDO_INVALIDO');
-    const { de, ate, pessoas, chave, lojaId } = corpo;
+    const { de, ate, pessoas, modo = 'menor_mudanca', chave, lojaId } = corpo;
     if (!ehDia(de) || !ehDia(ate)) recusar('Escolha o período: o primeiro e o último dia.', 'PERIODO_INVALIDO');
     if (ate < de) recusar('O último dia vem antes do primeiro.', 'PERIODO_INVALIDO');
     if (somarDias(de, MAX_DIAS_DA_CONFERENCIA - 1) < ate) recusar(`Monte até ${MAX_DIAS_DA_CONFERENCIA} dias de cada vez.`, 'PERIODO_LONGO');
     if (!Array.isArray(pessoas) || !pessoas.length) recusar('Escolha quem entra na montagem.', 'SEM_PESSOAS');
     if (pessoas.length > MAX_PESSOAS) recusar(`Uma montagem vai até ${MAX_PESSOAS} pessoas.`, 'PESSOAS_DEMAIS');
     if (!pessoas.every((p: unknown) => typeof p === 'string' && UUID.test(p))) recusar('Pessoa inválida na lista.', 'PESSOA_INVALIDA');
+    if (!(MODOS_DA_MONTAGEM as readonly unknown[]).includes(modo)) recusar('Escolha o que fazer com a escala que já existe.', 'MODO_INVALIDO');
     if (typeof chave !== 'string' || !/^[A-Za-z0-9-]{8,64}$/.test(chave)) recusar('Mande a chave do pedido.', 'SEM_CHAVE');
     if (lojaId !== undefined && typeof lojaId !== 'string') recusar('Loja inválida.', 'PEDIDO_INVALIDO');
-    return { de, ate, pessoas: [...new Set((pessoas as string[]).map((p) => p.toLowerCase()))].sort(), chave, lojaId };
+    return { de, ate, pessoas: [...new Set((pessoas as string[]).map((p) => p.toLowerCase()))].sort(), modo, chave, lojaId };
   }
 
   /** POST /escala/montar — lê o período, abre a montagem e deixa o montador rodando; a tela acompanha pelo id. */
@@ -417,11 +434,11 @@ export class EscalaMontagemService {
     const mesma = async () => {
       const [m] = linhas(
         await this.db.execute(sql`
-          select m.id::text as id, m.unidade_id::text as unidade_id, m.de::text as de, m.ate::text as ate, m.pessoas::text[] as pessoas, m.situacao
+          select m.id::text as id, m.unidade_id::text as unidade_id, m.de::text as de, m.ate::text as ate, m.pessoas::text[] as pessoas, m.modo, m.situacao
             from escala_montagem m where m.tenant_id = ${tenantId}::uuid and m.chave = ${p.chave}`),
       );
       if (!m) return null;
-      if (m.unidade_id !== loja.id || m.de !== p.de || m.ate !== p.ate || [...(m.pessoas as string[])].sort().join() !== p.pessoas.join())
+      if (m.unidade_id !== loja.id || m.de !== p.de || m.ate !== p.ate || m.modo !== p.modo || [...(m.pessoas as string[])].sort().join() !== p.pessoas.join())
         throw conflito('Este pedido já foi usado para outra montagem. Tente de novo.', 'CHAVE_USADA');
       return { id: String(m.id), situacao: String(m.situacao), repetido: true };
     };
@@ -431,7 +448,7 @@ export class EscalaMontagemService {
     const hoje = await dataDaLoja(this.db, tenantId, loja.id);
     if (p.de <= hoje) recusar('A montagem começa de amanhã em diante: o dia de hoje e os que passaram não mudam por aqui.', 'PERIODO_PASSADO');
 
-    const lido = await this.ler(tenantId, loja, p.de, p.ate, p.pessoas, this.db);
+    const lido = await this.ler(tenantId, loja, p, this.db);
     const gente = new Map(lido.gente.map((g) => [g.id, g]));
     const naoEntram = p.pessoas.filter((id) => !gente.has(id) || gente.get(id)?.motivo);
     if (naoEntram.length)
@@ -453,8 +470,8 @@ export class EscalaMontagemService {
              and criado_em < clock_timestamp() - make_interval(days => ${GUARDAR_DIAS})`);
         const [n] = linhas(
           await tx.execute(sql`
-            insert into escala_montagem (tenant_id, unidade_id, chave, de, ate, pessoas, lido_escala, lido_regras, criado_por, criado_por_nome)
-            values (${tenantId}::uuid, ${loja.id}::uuid, ${p.chave}, ${p.de}::date, ${p.ate}::date, ${lista(p.pessoas)}::uuid[],
+            insert into escala_montagem (tenant_id, unidade_id, chave, de, ate, pessoas, modo, lido_escala, lido_regras, criado_por, criado_por_nome)
+            values (${tenantId}::uuid, ${loja.id}::uuid, ${p.chave}, ${p.de}::date, ${p.ate}::date, ${lista(p.pessoas)}::uuid[], ${p.modo},
                     ${lido.lidoEscala}, ${lido.lidoRegras}, ${user.colaboradorId ?? null}, ${user.nome ?? null})
             returning id::text as id`),
         );
@@ -504,6 +521,8 @@ export class EscalaMontagemService {
                 naMontagem: new Set(lido.entrada.pessoas.map((p) => p.id)),
                 horarios: lido.horarios,
                 fechados: [...lido.fechados, ...diasDasRegrasFechadas(lido.regras)],
+                modo: lido.entrada.modo as ModoDaMontagem,
+                perto: lido.entrada.perto as string,
               },
               r,
             ),
@@ -548,7 +567,7 @@ export class EscalaMontagemService {
     const [m] = UUID.test(id)
       ? linhas(
           await exec.execute(sql`
-            select m.id::text as id, m.de::text as de, m.ate::text as ate, m.pessoas::text[] as pessoas, m.motivo, m.lido_escala, m.lido_regras, m.resultado,
+            select m.id::text as id, m.de::text as de, m.ate::text as ate, m.pessoas::text[] as pessoas, m.modo, m.motivo, m.lido_escala, m.lido_regras, m.resultado,
                    m.publicacao, m.publicada_em, m.publicada_por_nome, m.criado_por_nome, m.criado_em, m.montada_em, m.pin_erros,
                    case when m.situacao = 'montando' and m.criado_em < clock_timestamp() - make_interval(secs => ${MONTANDO_VENCE_S}) then 'erro' else m.situacao end as situacao,
                    (m.criado_em < clock_timestamp() - make_interval(hours => ${PRONTA_VENCE_H})) as vencida
@@ -571,7 +590,7 @@ export class EscalaMontagemService {
       const hoje = await dataDaLoja(this.db, tenantId, loja.id);
       if (m.vencida === true || m.de <= hoje) mudou = 'venceu';
       else {
-        const agora = await this.ler(tenantId, loja, m.de, m.ate, m.pessoas, this.db);
+        const agora = await this.ler(tenantId, loja, m, this.db);
         mudou = agora.lidoEscala !== m.lido_escala ? 'escala' : agora.lidoRegras !== m.lido_regras ? 'regras' : null;
       }
     }
@@ -582,6 +601,7 @@ export class EscalaMontagemService {
       de: m.de as string,
       ate: m.ate as string,
       pessoas: m.pessoas as string[],
+      modo: m.modo as ModoDaMontagem,
       situacao: m.situacao as 'montando' | 'pronta' | 'nao_cabe' | 'erro' | 'publicada',
       criadoPorNome: m.criado_por_nome ?? null,
       criadoEm: m.criado_em,
@@ -684,7 +704,7 @@ export class EscalaMontagemService {
     if (m.situacao !== 'pronta') throw conflito('Esta montagem não está pronta para publicar.', 'NAO_PRONTA');
     const hoje = await dataDaLoja(tx, tenantId, loja.id);
     if (m.vencida === true || m.de <= hoje) throw conflito(TEXTOS_DA_MONTAGEM.venceu, 'MONTAGEM_VENCEU');
-    const agora = await this.ler(tenantId, loja, m.de, m.ate, m.pessoas, tx, true);
+    const agora = await this.ler(tenantId, loja, m, tx, true);
     if (agora.lidoEscala !== m.lido_escala) throw conflito(TEXTOS_DA_MONTAGEM.escalaMudou, 'ESCALA_MUDOU');
     if (agora.lidoRegras !== m.lido_regras) throw conflito(TEXTOS_DA_MONTAGEM.regrasMudaram, 'REGRAS_MUDARAM');
 
@@ -711,21 +731,23 @@ export class EscalaMontagemService {
     const vivos = ids.length
       ? new Set(linhas(await tx.execute(sql`select id::text as id from escala_alocacao where id = any(${lista(ids)}::uuid[]) and deleted_at is null`)).map((x) => String(x.id)))
       : new Set<string>();
+    const vagasNovas = plano.vagas.map((v) => ({ id: randomUUID() as string, ...v }));
     const gravar = [
-      ...plano.por.map((t, i) => ({ id: vivos.has(ids[i]) ? randomUUID() : ids[i], d: t.data, t: t.turnoId, e: t.etiquetaId, c: t.colaboradorId as string | null, pi: t.pausaInicio, pf: t.pausaFim })),
-      ...plano.vagas.map((v) => ({ id: randomUUID(), d: v.data, t: v.turnoId, e: v.etiquetaId, c: null as string | null, pi: null as string | null, pf: null as string | null })),
+      ...plano.por.map((t, i) => ({ id: vivos.has(ids[i]) ? randomUUID() : ids[i], d: t.data, t: t.turnoId, e: t.etiquetaId, c: t.colaboradorId as string | null, hi: t.horaInicio, hf: t.horaFim, pi: t.pausaInicio, pf: t.pausaFim })),
+      ...vagasNovas.map((v) => ({ id: v.id, d: v.data, t: v.turnoId, e: v.etiquetaId, c: null as string | null, hi: null as string | null, hf: null as string | null, pi: null as string | null, pf: null as string | null })),
     ];
     if (gravar.length) {
       const entrou = linhas(
         await tx.execute(sql`
-          insert into escala_alocacao as a (id, tenant_id, unidade_id, data, turno_id, etiqueta_id, colaborador_id, tipo, pausa_inicio_override, pausa_fim_override)
-          select x.id, ${tenantId}::uuid, ${loja.id}::uuid, x.d, x.t, x.e, x.c, 'titular', x.pi, x.pf
-            from jsonb_to_recordset(${JSON.stringify(gravar)}::jsonb) as x(id uuid, d date, t uuid, e uuid, c uuid, pi time, pf time)
+          insert into escala_alocacao as a
+                 (id, tenant_id, unidade_id, data, turno_id, etiqueta_id, colaborador_id, tipo, hora_inicio_override, hora_fim_override, pausa_inicio_override, pausa_fim_override)
+          select x.id, ${tenantId}::uuid, ${loja.id}::uuid, x.d, x.t, x.e, x.c, 'titular', x.hi, x.hf, x.pi, x.pf
+            from jsonb_to_recordset(${JSON.stringify(gravar)}::jsonb) as x(id uuid, d date, t uuid, e uuid, c uuid, hi time, hf time, pi time, pf time)
            order by x.id
           on conflict (id) do update
              set deleted_at = null, status = 'ativa', tipo = 'titular', observacao = null, regra_id = null,
                  etiqueta_id = excluded.etiqueta_id, colaborador_id = excluded.colaborador_id,
-                 hora_inicio_override = null, hora_fim_override = null,
+                 hora_inicio_override = excluded.hora_inicio_override, hora_fim_override = excluded.hora_fim_override,
                  pausa_inicio_override = excluded.pausa_inicio_override, pausa_fim_override = excluded.pausa_fim_override,
                  presenca = 'prevista', comprovante_ref = null, presenca_obs = null, presenca_em = null, updated_at = now()
            where a.tenant_id = excluded.tenant_id and a.deleted_at is not null
@@ -745,6 +767,12 @@ export class EscalaMontagemService {
       tirados: plano.tirar.length,
       vagas: plano.vagas.length,
       vagasSemPosto: plano.vagasSemPosto,
+      vagasAbertas: [...plano.vagasDeAntes, ...vagasNovas]
+        .map((v) => {
+          const h = agora.horarios.get(v.turnoId);
+          return { id: v.id, d: v.data, funcao: agora.nomes.funcoes.get(v.funcaoId as string) ?? '', horario: h ? `${h.horaInicio}–${h.horaFim}` : '' };
+        })
+        .sort((a, b) => (a.d < b.d ? -1 : a.d > b.d ? 1 : a.id < b.id ? -1 : 1)),
       quemPrecisaSaber: quemPrecisaSaber(mudancas, agora.nomes),
     };
     await tx.execute(sql`
@@ -761,7 +789,7 @@ export class EscalaMontagemService {
       unidadeId: loja.id,
       entidadeTipo: 'escala_montagem',
       entidadeId: id,
-      detalhe: { de: m.de, ate: m.ate, pessoas: (m.pessoas as string[]).length, turnos: publicacao.turnos, novos: publicacao.novos, tirados: publicacao.tirados, vagas: publicacao.vagas, semGente: (r.semGente ?? []).length },
+      detalhe: { de: m.de, ate: m.ate, modo: m.modo, pessoas: (m.pessoas as string[]).length, turnos: publicacao.turnos, novos: publicacao.novos, tirados: publicacao.tirados, vagas: publicacao.vagas, semGente: (r.semGente ?? []).length },
     });
     return { ...publicacao, repetido: false };
   }
@@ -777,6 +805,8 @@ export type Publicacao = {
   tirados: number;
   vagas: number;
   vagasSemPosto: number;
+  /** As vagas dos turnos sem gente, para oferecer o turno dali mesmo. */
+  vagasAbertas: { id: string; d: string; funcao: string; horario: string }[];
   quemPrecisaSaber: { p: string; nome: string; dias: { d: string; antes: string | null; depois: string | null }[] }[];
 };
 

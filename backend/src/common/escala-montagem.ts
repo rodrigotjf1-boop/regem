@@ -4,7 +4,7 @@
 import { createHash } from 'node:crypto';
 import type { NomesDaLoja, RegraNaConferencia } from './regras-da-loja';
 import { NOMES_DOS_TIPOS, REGRAS_DA_LEI, resumoDaRegra } from './regras-da-loja';
-import type { ParteDaLei, ResultadoDoMontador, TurnoDoMontador, TurnoMontado } from './montador-da-escala';
+import { horarioDoTurno, type ModoDaMontagem, type ParteDaLei, type ResultadoDoMontador, type TurnoDoMontador, type TurnoMontado } from './montador-da-escala';
 
 /** Uma linha viva da escala como a montagem lê (com o horário efetivo do dia). */
 export type LinhaDaEscala = {
@@ -64,6 +64,10 @@ export type PreviaDaMontagem = {
     total: number;
     ocorrencias: { data: string | null; msg: string }[];
   }[];
+  /** O que a montagem fez com a escala que já existia. */
+  modo: ModoDaMontagem;
+  /** O último dia "em cima da hora": a mudança até ele a tela marca (EC-7). */
+  perto: string;
   /** Alguém que entrou já tinha turno nesta loja no período (a escala muda, em vez de nascer). */
   haviaEscala: boolean;
   mudancas: MudancaDaEscala[];
@@ -131,8 +135,8 @@ export function mudancas(antes: LinhaDaEscala[], turnos: TurnoMontado[], horario
   const por = (m: Map<string, string[]>, k: string, v: string) => m.set(k, [...(m.get(k) ?? []), v].sort());
   for (const a of antes) if (a.colaboradorId) por(de, `${a.colaboradorId}|${a.data}`, faixa(a.horaInicio, a.horaFim, a.pausaInicio));
   for (const t of turnos) {
-    const h = horarios.get(t.turnoId) as TurnoDoMontador;
-    por(para, `${t.colaboradorId}|${t.data}`, faixa(h.horaInicio, h.horaFim, t.pausaInicio ?? h.pausaInicio));
+    const h = horarioDoTurno(t, horarios);
+    por(para, `${t.colaboradorId}|${t.data}`, faixa(h.horaInicio, h.horaFim, h.pausaInicio));
   }
   const out: MudancaDaEscala[] = [];
   for (const k of new Set([...de.keys(), ...para.keys()])) {
@@ -157,6 +161,8 @@ export type LidoParaAPrevia = {
   naMontagem: Set<string>;
   horarios: Map<string, TurnoDoMontador>;
   fechados: string[];
+  modo: ModoDaMontagem;
+  perto: string;
 };
 
 const nomeDaPessoa = (n: NomesDaLoja, id: string) => n.pessoas.get(id) ?? 'Pessoa sem nome';
@@ -183,7 +189,7 @@ export function previaDaMontagem(l: LidoParaAPrevia, r: Extract<ResultadoDoMonta
     });
   }
   for (const t of r.turnos) {
-    const h = l.horarios.get(t.turnoId) as TurnoDoMontador;
+    const h = horarioDoTurno(t, l.horarios);
     turnos.push({
       p: t.colaboradorId,
       d: t.data,
@@ -191,8 +197,8 @@ export function previaDaMontagem(l: LidoParaAPrevia, r: Extract<ResultadoDoMonta
       f: t.funcaoId,
       hi: hora(h.horaInicio) as string,
       hf: hora(h.horaFim) as string,
-      pi: hora(t.pausaInicio ?? h.pausaInicio),
-      pf: hora(t.pausaFim ?? h.pausaFim),
+      pi: hora(h.pausaInicio),
+      pf: hora(h.pausaFim),
       fixo: null,
     });
   }
@@ -261,6 +267,8 @@ export function previaDaMontagem(l: LidoParaAPrevia, r: Extract<ResultadoDoMonta
         total: x.total,
         ocorrencias: x.ocorrencias.map((o) => ({ data: o.data, msg: o.msg })),
       })),
+    modo: l.modo,
+    perto: l.perto,
     haviaEscala: l.antes.length > 0,
     mudancas: mudancas(l.antes, r.turnos, l.horarios),
     horasPorSemana: r.horasPorSemana.map((h) => ({ p: h.colaboradorId, maior: h.maior })),
@@ -312,9 +320,10 @@ function diaSeguinte(d: string): string {
 
 // ===== O que se grava ao publicar =====
 
-export type NovoTurno = { data: string; turnoId: string; etiquetaId: string; colaboradorId: string; pausaInicio: string | null; pausaFim: string | null };
+export type NovoTurno = { data: string; turnoId: string; etiquetaId: string; colaboradorId: string; horaInicio: string | null; horaFim: string | null; pausaInicio: string | null; pausaFim: string | null };
 export type VagaNova = { data: string; turnoId: string; etiquetaId: string; funcaoId: string };
-export type PlanoDaPublicacao = { manter: string[]; tirar: string[]; por: NovoTurno[]; vagas: VagaNova[]; vagasSemPosto: number };
+/** `vagasDeAntes`: as vagas que já estavam na Escala e servem a um turno sem gente (a tela oferece as duas). */
+export type PlanoDaPublicacao = { manter: string[]; tirar: string[]; por: NovoTurno[]; vagas: VagaNova[]; vagasDeAntes: LinhaDaEscala[]; vagasSemPosto: number };
 
 /**
  * O plano do que se grava: o turno igual (a mesma pessoa, o mesmo dia, o mesmo posto, turno e pausa) fica como está, com o id dele;
@@ -333,14 +342,13 @@ export function planoDaPublicacao(
   const tirar: string[] = [];
   for (const a of l.antes) {
     const t = novos.get(chave(a));
-    const h = l.horarios.get(a.turnoId);
+    const h = t && l.horarios.has(t.turnoId) ? horarioDoTurno(t, l.horarios) : null;
     const igual =
-      !!t &&
       !!h &&
       hora(a.horaInicio) === hora(h.horaInicio) &&
       hora(a.horaFim) === hora(h.horaFim) &&
-      hora(a.pausaInicio) === hora(t.pausaInicio ?? h.pausaInicio) &&
-      hora(a.pausaFim) === hora(t.pausaFim ?? h.pausaFim);
+      hora(a.pausaInicio) === hora(h.pausaInicio) &&
+      hora(a.pausaFim) === hora(h.pausaFim);
     if (igual) {
       manter.push(a.id);
       novos.delete(chave(a));
@@ -359,6 +367,7 @@ export function planoDaPublicacao(
   }
 
   const vagas: VagaNova[] = [];
+  const vagasDeAntes = new Set<LinhaDaEscala>();
   let vagasSemPosto = 0;
   if (criarVagas) {
     // O turno da vaga: o que a função mais usa na montagem (na falta, o que a loja mais usa).
@@ -372,7 +381,9 @@ export function planoDaPublicacao(
     const maisUsado = (f: string) => [...(usos.get(f) ?? usos.get('*') ?? new Map<string, number>())].sort((a, b) => b[1] - a[1] || (a[0] < b[0] ? -1 : 1))[0]?.[0];
     for (const s of r.semGente) {
       const funcoes = funcoesDaRegra.get(s.regraId) ?? [];
-      const jaVagas = [...vagosQueFicam.filter((v) => v.data === s.data && v.funcaoId && funcoes.includes(v.funcaoId)), ...vagas.filter((v) => v.data === s.data && funcoes.includes(v.funcaoId))].length;
+      const deAntes = vagosQueFicam.filter((v) => v.data === s.data && v.funcaoId && funcoes.includes(v.funcaoId));
+      for (const v of deAntes) vagasDeAntes.add(v);
+      const jaVagas = deAntes.length + vagas.filter((v) => v.data === s.data && funcoes.includes(v.funcaoId)).length;
       for (let falta = s.pede - s.tem - jaVagas; falta > 0; falta--) {
         let achou: VagaNova | null = null;
         for (const f of funcoes) {
@@ -395,8 +406,9 @@ export function planoDaPublicacao(
   return {
     manter,
     tirar,
-    por: [...novos.values()].map((t) => ({ data: t.data, turnoId: t.turnoId, etiquetaId: t.etiquetaId, colaboradorId: t.colaboradorId, pausaInicio: t.pausaInicio, pausaFim: t.pausaFim })),
+    por: [...novos.values()].map((t) => ({ data: t.data, turnoId: t.turnoId, etiquetaId: t.etiquetaId, colaboradorId: t.colaboradorId, horaInicio: t.horaInicio ?? null, horaFim: t.horaFim ?? null, pausaInicio: t.pausaInicio, pausaFim: t.pausaFim })),
     vagas,
+    vagasDeAntes: [...vagasDeAntes],
     vagasSemPosto,
   };
 }

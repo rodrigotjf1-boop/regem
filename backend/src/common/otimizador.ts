@@ -110,7 +110,8 @@ export async function resolver(m: Modelo, prazoMs: number): Promise<Solucao> {
     });
     modelo.run();
     const st = modelo.getModelStatus();
-    // As variáveis têm limite e o custo nunca é negativo: "sem limite ou impossível" aqui é impossível.
+    // Só a variável de sim ou não tem custo negativo (manter o dia que já está na escala), e ela para no 1: "sem limite ou
+    // impossível" aqui é impossível.
     if (st === modelStatus.infeasible || st === modelStatus.unboundedOrInfeasible) return { situacao: 'impossivel' };
     const col = modelo.getSolution().colValue;
     const provada = st === modelStatus.optimal;

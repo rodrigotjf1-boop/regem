@@ -402,6 +402,8 @@ export type EntradaDaConferencia = {
   nomes: NomesDaLoja;
   /** Os dias em que a loja não abre (os dias especiais "fechada" da loja), além das regras `dia_fechado`. */
   fechados: Set<string>;
+  /** O dia de hoje na loja. Até ele, "folgou" e "trabalhou" já aconteceram: vencem a escala escrita (`comOsFatos`), não a contradizem. */
+  hoje?: string;
 };
 
 export type OcorrenciaDaRegra = { data: string | null; pessoas: string[]; msg: string };
@@ -440,6 +442,44 @@ export function diasDe(de: string, ate: string): string[] {
   const out: string[] = [];
   let d = de;
   for (let i = 0; i <= MAX_DIAS_DA_CONFERENCIA + 120 && d <= ate; i++, d = somarDias(d, 1)) out.push(d);
+  return out;
+}
+
+/**
+ * O que já aconteceu vence a escala escrita: até `hoje`, "a Rosa folgou" tira o turno dela daquele dia e "a Rosa trabalhou" põe o
+ * turno que ela mais faz nesta loja (sem nenhum na faixa lida, não há o que pôr). A escala guardada não muda; muda a conta das folgas,
+ * dos domingos e dos dias seguidos daqui para a frente. O combinado para depois de hoje continua sendo uma regra a cumprir.
+ */
+export function comOsFatos(dias: DiaNaConferencia[], regras: RegraNaConferencia[], hoje: string): DiaNaConferencia[] {
+  const folgou = new Set<string>();
+  const trabalhou: { p: string; d: string }[] = [];
+  for (const r of regras) {
+    const p = r.params as { colaboradorId: string; de: string; ate: string | null; oQue: TipoDeFato };
+    if (r.tipo !== 'fato' || r.situacao !== 'valendo' || (p.oQue !== 'folgou' && p.oQue !== 'trabalhou')) continue;
+    for (const d of diasDe(p.de, p.ate ?? p.de)) {
+      if (d > hoje) break;
+      if (p.oQue === 'folgou') folgou.add(`${p.colaboradorId}|${d}`);
+      else trabalhou.push({ p: p.colaboradorId, d });
+    }
+  }
+  if (!folgou.size && !trabalhou.length) return dias;
+  const out = dias.filter((d) => !folgou.has(`${d.colaboradorId}|${d.data}`));
+  const tem = new Set(out.map((d) => `${d.colaboradorId}|${d.data}`));
+  for (const { p, d } of trabalhou) {
+    if (tem.has(`${p}|${d}`)) continue;
+    const usos = new Map<string, { n: number; dia: DiaNaConferencia }>();
+    for (const z of dias) {
+      if (z.colaboradorId !== p || !z.daLoja) continue;
+      const k = `${z.turnoId}|${z.funcaoId}|${z.horaInicio}|${z.horaFim}`;
+      const u = usos.get(k);
+      if (u) u.n++;
+      else usos.set(k, { n: 1, dia: z });
+    }
+    const [maisFaz] = [...usos.values()].sort((a, b) => b.n - a.n);
+    if (!maisFaz) continue;
+    out.push({ ...maisFaz.dia, data: d });
+    tem.add(`${p}|${d}`);
+  }
   return out;
 }
 
@@ -680,6 +720,7 @@ export function conferirRegrasDaLoja(e: EntradaDaConferencia): ResultadoDaRegra[
         const pessoa = p.colaboradorId as string;
         for (const d of diasDe(p.de, p.ate ?? p.de)) {
           if (d < ini || d > fim) continue;
+          if (e.hoje && d <= e.hoje && (p.oQue === 'trabalhou' || p.oQue === 'folgou')) continue; // já aconteceu: está na conta
           if (p.oQue === 'trabalhou') {
             if (!trabalha(pessoa, d)) anotar(d, [pessoa], `A escala não tem ${nome(pessoa)} em ${dataCurta(d)}, mas trabalhou.`);
           } else if (trabalha(pessoa, d)) {
