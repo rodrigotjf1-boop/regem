@@ -1,5 +1,5 @@
 import { AREAS, areaDoAviso, ehArea } from './mister-areas';
-import { TIPOS_DE_AVISO, regraQueVale, conferirRegras } from './mister-avisos.regras';
+import { TIPOS_DE_AVISO, regraQueVale, conferirRegras, destinosAceitos } from './mister-avisos.regras';
 import { Calado, duracaoDoQuieto, esperaDoRelatorio, estaCalado, estaQuieto, FURAM_O_SILENCIO, lerQuieto, minutosDesdeOFim, ordemQueSegura } from './mister-silencio';
 import { AVISOS_OBRIGATORIOS, ehAvisoObrigatorio } from './mister-travas';
 
@@ -90,7 +90,10 @@ describe('o cadeado do aviso obrigatório', () => {
     for (const t of daLista) {
       const r = regraQueVale(t.tipo, { ligado: false, destinos: ['tela'] });
       expect([t.tipo, r.ligado]).toEqual([t.tipo, true]);
-      expect(r.destinos).toEqual(expect.arrayContaining([...t.padrao.destinos, 'tela']));
+      // A tela fica só onde o tipo a aceita (o do vencimento vai só ao WhatsApp do presidente e do gerente — VD-2).
+      const aTelaVale = destinosAceitos(t.tipo).includes('tela');
+      expect(r.destinos).toEqual(expect.arrayContaining([...t.padrao.destinos, ...(aTelaVale ? ['tela'] : [])]));
+      if (!aTelaVale) expect(r.destinos).not.toContain('tela');
       expect(new Set(r.destinos).size).toBe(r.destinos.length);
     }
   });

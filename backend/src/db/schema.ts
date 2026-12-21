@@ -4274,3 +4274,60 @@ export const whatsappGastoLeitura = pgTable(
   },
   (t) => ({ pk: primaryKey({ columns: [t.tenantId, t.wabaId] }) }),
 );
+
+// ===== Vencimentos e cofre de documentos (mig 602, @cloud-only; protótipo `mockups/regem-vencimentos.html`, 21/12/2026) =====
+// Os papéis da loja com as duas datas (a do papel e o último dia seguro = vence_em - folga_dias) e a trilha de cada um.
+// O arquivo (bytea, até 10 MB) só pelo SQL do serviço (`modules/vencimentos`): aqui não há tipo de bytea.
+export const vencimentoPapel = pgTable('vencimento_papel', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  tenantId: uuid('tenant_id')
+    .notNull()
+    .references(() => empresa.id, { onDelete: 'cascade' }),
+  unidadeId: uuid('unidade_id')
+    .notNull()
+    .references(() => unidade.id, { onDelete: 'cascade' }),
+  tipo: text('tipo').notNull(),
+  categoria: text('categoria').notNull(),
+  nome: text('nome').notNull(),
+  numero: text('numero'),
+  orgao: text('orgao'),
+  observacao: text('observacao'),
+  colaboradorId: uuid('colaborador_id'),
+  venceEm: date('vence_em'),
+  folgaDias: integer('folga_dias').notNull().default(0),
+  quemCuidaId: uuid('quem_cuida_id'),
+  quemAbre: text('quem_abre').notNull().default('loja'),
+  situacao: text('situacao').notNull().default('guardado'),
+  andamentoDesde: timestamp('andamento_desde', { withTimezone: true }),
+  andamentoPor: uuid('andamento_por'),
+  andamentoPorNome: text('andamento_por_nome'),
+  arquivoNome: text('arquivo_nome'),
+  arquivoMime: text('arquivo_mime'),
+  arquivoBytes: integer('arquivo_bytes'),
+  arquivoSha256: text('arquivo_sha256'),
+  manutencaoId: uuid('manutencao_id'),
+  substituiId: uuid('substitui_id'),
+  substituidoEm: timestamp('substituido_em', { withTimezone: true }),
+  criadoPor: uuid('criado_por'),
+  criadoPorNome: text('criado_por_nome'),
+  criadoEm: timestamp('criado_em', { withTimezone: true }).notNull().defaultNow(),
+  atualizadoEm: timestamp('atualizado_em', { withTimezone: true }).notNull().defaultNow(),
+  apagadoEm: timestamp('apagado_em', { withTimezone: true }),
+  apagadoPor: uuid('apagado_por'),
+});
+
+export const vencimentoEvento = pgTable('vencimento_evento', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  tenantId: uuid('tenant_id')
+    .notNull()
+    .references(() => empresa.id, { onDelete: 'cascade' }),
+  papelId: uuid('papel_id')
+    .notNull()
+    .references(() => vencimentoPapel.id, { onDelete: 'cascade' }),
+  acao: text('acao').notNull(),
+  quemId: uuid('quem_id'),
+  quemNome: text('quem_nome'),
+  perfil: text('perfil'),
+  detalhe: jsonb('detalhe').notNull().default({}),
+  criadoEm: timestamp('criado_em', { withTimezone: true }).notNull().defaultNow(),
+});

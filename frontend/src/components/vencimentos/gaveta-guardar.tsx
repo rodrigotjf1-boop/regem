@@ -1,0 +1,391 @@
+'use client';
+
+import { useId, useMemo, useState } from 'react';
+import { Button } from '@/components/ui/button';
+import { Gaveta } from '@/components/ui/sobreposto';
+import { Input } from '@/components/ui/input';
+import { Label } from '@/components/ui/label';
+import { Select } from '@/components/ui/select';
+import { texto2 } from '@/components/ui/lista';
+import { toast } from '@/lib/toast';
+import { apiVencimentos, type CamposDoPapel, type OpcoesDeVencimentos, type PapelDetalhe } from '@/lib/api-vencimentos';
+import { ACEITA_O_ARQUIVO, dataCheia, mensagemDoErro, tamanhoDoArquivo, ultimoDiaSeguro } from './partes';
+
+// VENCIMENTOS — "Guardar um papel" e "Editar" (a mesma gaveta; protótipo `mockups/regem-vencimentos.html`, aba "Guardar um
+// papel"). Na V1 os campos são digitados: a leitura da foto pela IA é a V2. A foto ou o PDF é opcional ("Não tenho o papel
+// aqui": só a data); o último dia seguro aparece enquanto se digita (o vencimento menos a folga que a DMS sugere — a loja
+// muda a dela, VD-5). O papel de saúde (exame, atestado) só guarda a pessoa e a data — o arquivo nunca entra (VD-9). Na
+// edição vai só o que mudou (o ausente mantém, V16). Nada é guardado antes de salvar.
+
+/** O que já chega escolhido (a loja do filtro; a loja e o tipo de um "Faltando"). */
+export type Preenchido = { unidadeId?: string; tipo?: string };
+
+const LIMITE = 10 * 1024 * 1024;
+
+type Feito = { id: string; nome: string; venceEm: string | null; avisoEm: string | null };
+
+export function GavetaGuardar({
+  opcoes,
+  editar,
+  preenchido,
+  aoFechar,
+  aoGuardar,
+  aoVerNaLista,
+}: {
+  opcoes: OpcoesDeVencimentos;
+  editar?: PapelDetalhe;
+  preenchido?: Preenchido;
+  aoFechar: () => void;
+  aoGuardar: () => void;
+  aoVerNaLista: (id: string) => void;
+}) {
+  const presidente = opcoes.nivel === 'presidente';
+  const lojaInicial = editar?.unidadeId ?? preenchido?.unidadeId ?? (opcoes.lojas.length === 1 ? opcoes.lojas[0].id : '');
+  const [unidadeId, setUnidadeId] = useState(lojaInicial);
+  const [tipo, setTipo] = useState(editar?.tipo ?? preenchido?.tipo ?? '');
+  const [nome, setNome] = useState(editar && editar.categoria !== 'saude' ? editar.nome : '');
+  const [numero, setNumero] = useState(editar?.numero ?? '');
+  const [orgao, setOrgao] = useState(editar?.orgao ?? '');
+  const [venceEm, setVenceEm] = useState(editar?.venceEm ?? '');
+  const tipoEscolhido = opcoes.tipos.find((t) => t.tipo === tipo) ?? null;
+  const [folga, setFolga] = useState(editar ? String(editar.folgaDias) : tipoEscolhido ? String(tipoEscolhido.folga) : '');
+  const [quemCuidaId, setQuemCuidaId] = useState(editar?.quemCuidaId ?? '');
+  const [quemAbre, setQuemAbre] = useState<'loja' | 'presidente'>(editar?.quemAbre ?? 'loja');
+  const [colaboradorId, setColaboradorId] = useState(editar?.colaboradorId ?? '');
+  const [observacao, setObservacao] = useState(editar?.observacao ?? '');
+  const [arquivo, setArquivo] = useState<File | null>(null);
+  const [enviando, setEnviando] = useState(false);
+  const [feito, setFeito] = useState<Feito | null>(null);
+  const ids = {
+    loja: useId(),
+    tipo: useId(),
+    nome: useId(),
+    numero: useId(),
+    orgao: useId(),
+    vence: useId(),
+    folga: useId(),
+    quem: useId(),
+    abre: useId(),
+    pessoa: useId(),
+    obs: useId(),
+    arquivo: useId(),
+  };
+
+  const saude = tipoEscolhido?.categoria === 'saude';
+  const reservado = !!tipoEscolhido?.soPresidente;
+  const pessoas = useMemo(() => opcoes.pessoas.filter((p) => !p.unidadeId || !unidadeId || p.unidadeId === unidadeId), [opcoes.pessoas, unidadeId]);
+  const folgaN = /^\d{1,3}$/.test(folga.trim()) ? Number(folga.trim()) : null;
+  const folgaRuim = folga.trim() !== '' && (folgaN === null || folgaN > 365);
+  const seguro = venceEm && folgaN !== null && !folgaRuim ? ultimoDiaSeguro(venceEm, folgaN) : null;
+  const grande = !!arquivo && arquivo.size > LIMITE;
+  const lojaNome = opcoes.lojas.find((l) => l.id === unidadeId)?.nome ?? editar?.loja ?? '';
+
+  const escolherTipo = (v: string) => {
+    setTipo(v);
+    const t = opcoes.tipos.find((x) => x.tipo === v);
+    // A folga acompanha o tipo enquanto a pessoa não mexeu nela.
+    if (t && (!folga || opcoes.tipos.some((x) => String(x.folga) === folga))) setFolga(String(t.folga));
+    if (t?.soPresidente) setQuemAbre('presidente');
+    if (t?.categoria === 'saude') setArquivo(null);
+  };
+
+  const falta = (() => {
+    if (!editar && !unidadeId) return 'Escolha a loja do papel.';
+    if (!tipoEscolhido) return 'Escolha que papel é.';
+    if (folgaRuim) return 'Quantos dias antes: um número de 0 a 365.';
+    if (grande) return 'O arquivo passa de 10 MB.';
+    if (saude && !colaboradorId) return 'Escolha de quem é o papel de saúde.';
+    if (saude && !venceEm) return 'Escolha a data em que o papel de saúde vence.';
+    if (!editar && !saude && !venceEm && !arquivo) return 'Anote a data do papel ou escolha a foto.';
+    return null;
+  })();
+
+  /** Os campos que vão: no novo, os preenchidos; na edição, só os que mudaram (o vazio apaga). */
+  const campos = (): CamposDoPapel => {
+    const c: CamposDoPapel = {};
+    const por = <K extends keyof CamposDoPapel>(k: K, v: string, antes: string | null | undefined) => {
+      if (editar) {
+        if ((antes ?? '') !== v) c[k] = v as CamposDoPapel[K];
+      } else if (v) c[k] = v as CamposDoPapel[K];
+    };
+    if (!editar) {
+      c.unidadeId = unidadeId;
+      c.tipo = tipo;
+    }
+    if (saude) {
+      por('colaboradorId', colaboradorId, editar?.colaboradorId);
+      por('venceEm', venceEm, editar?.venceEm);
+    } else {
+      por('nome', nome.trim(), editar ? editar.nome : '');
+      por('numero', numero.trim(), editar?.numero);
+      por('orgao', orgao.trim(), editar?.orgao);
+      por('venceEm', venceEm, editar?.venceEm);
+      por('observacao', observacao.trim(), editar?.observacao);
+      if (presidente && !reservado) por('quemAbre', quemAbre, editar?.quemAbre ?? 'loja');
+    }
+    por('folgaDias', folga.trim(), editar ? String(editar.folgaDias) : '');
+    por('quemCuidaId', quemCuidaId, editar?.quemCuidaId);
+    return c;
+  };
+
+  const salvar = async () => {
+    if (falta) return;
+    setEnviando(true);
+    try {
+      const arq = saude ? null : arquivo;
+      if (editar) {
+        const r = await apiVencimentos.editar(editar.id, campos(), arq);
+        toast.success(r.mudou.length ? 'Papel salvo.' : 'Nada mudou.');
+        aoGuardar();
+        aoVerNaLista(editar.id);
+      } else {
+        const r = await apiVencimentos.guardar(campos(), arq);
+        aoGuardar();
+        setFeito({ id: r.id, nome: r.nome, venceEm: r.venceEm, avisoEm: r.avisoEm });
+      }
+    } catch (e) {
+      toast.error(mensagemDoErro(e, 'Não deu para guardar o papel agora. Tente de novo.'));
+    } finally {
+      setEnviando(false);
+    }
+  };
+
+  const recomecar = () => {
+    setFeito(null);
+    setTipo('');
+    setNome('');
+    setNumero('');
+    setOrgao('');
+    setVenceEm('');
+    setFolga('');
+    setQuemCuidaId('');
+    setQuemAbre('loja');
+    setColaboradorId('');
+    setObservacao('');
+    setArquivo(null);
+  };
+
+  if (feito) {
+    return (
+      <Gaveta
+        titulo="Guardar um papel"
+        aoFechar={aoFechar}
+        rodape={
+          <>
+            <Button type="button" variant="outline" onClick={recomecar}>
+              Guardar outro
+            </Button>
+            <Button type="button" onClick={() => aoVerNaLista(feito.id)}>
+              Ver o papel
+            </Button>
+          </>
+        }
+      >
+        <div className="rounded-md border-l-4 border-ok bg-ok/10 p-3 text-sm" role="status">
+          <b className="block">{saude ? 'Data guardada. Nenhum papel foi salvo.' : `${feito.nome}: guardado`}</b>
+          {feito.venceEm ? (
+            <span className="block">
+              Vence em {dataCheia(feito.venceEm)}.{feito.avisoEm ? ` Se ninguém resolver, o aviso sai em ${dataCheia(feito.avisoEm)}.` : ''}
+            </span>
+          ) : (
+            <span className="block">Sem data de vencimento: fica guardado, sem aviso.</span>
+          )}
+        </div>
+      </Gaveta>
+    );
+  }
+
+  return (
+    <Gaveta
+      titulo={editar ? `Editar: ${editar.nome}` : 'Guardar um papel'}
+      aoFechar={aoFechar}
+      media
+      rodape={
+        <>
+          <span className={`mr-auto self-center text-sm ${texto2}`}>{falta ?? 'Nada é guardado antes de você salvar.'}</span>
+          <Button type="button" variant="outline" onClick={aoFechar}>
+            Cancelar
+          </Button>
+          <Button type="button" disabled={!!falta || enviando} onClick={salvar}>
+            {enviando ? 'Guardando…' : saude && !editar ? 'Guardar só a data' : editar ? 'Salvar' : 'Guardar'}
+          </Button>
+        </>
+      }
+    >
+      <div className="space-y-5">
+        <section className="space-y-2">
+          <h3 className="font-display text-base font-bold">{editar ? 'O papel' : 'Que papel é e de que loja'}</h3>
+          {editar ? (
+            <p className="text-sm">
+              {editar.categoriaNome} · {editar.loja}
+            </p>
+          ) : (
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              {opcoes.lojas.length > 1 && (
+                <div className="space-y-1">
+                  <Label htmlFor={ids.loja}>Loja</Label>
+                  <Select id={ids.loja} value={unidadeId} onChange={(e) => setUnidadeId(e.target.value)}>
+                    <option value="">Escolha a loja</option>
+                    {opcoes.lojas.map((l) => (
+                      <option key={l.id} value={l.id}>
+                        {l.nome}
+                      </option>
+                    ))}
+                  </Select>
+                </div>
+              )}
+              <div className="space-y-1">
+                <Label htmlFor={ids.tipo}>Que papel é</Label>
+                <Select id={ids.tipo} value={tipo} onChange={(e) => escolherTipo(e.target.value)}>
+                  <option value="">Escolha o papel</option>
+                  {opcoes.categorias.map((c) => (
+                    <optgroup key={c.id} label={c.nome}>
+                      {opcoes.tipos
+                        .filter((t) => t.categoria === c.id)
+                        .map((t) => (
+                          <option key={t.tipo} value={t.tipo}>
+                            {t.nome}
+                          </option>
+                        ))}
+                    </optgroup>
+                  ))}
+                </Select>
+              </div>
+            </div>
+          )}
+        </section>
+
+        {saude ? (
+          <section className="space-y-3">
+            <div className="rounded-md border-l-4 border-info bg-info/10 p-3 text-sm" role="status">
+              <b className="block">Papel de saúde não fica no Regem</b>
+              <span className="block">Exame e atestado não são guardados, nem a foto. Anote só de quem é e a data em que vence.</span>
+            </div>
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <div className="space-y-1">
+                <Label htmlFor={ids.pessoa}>De quem é</Label>
+                <Select id={ids.pessoa} value={colaboradorId} onChange={(e) => setColaboradorId(e.target.value)}>
+                  <option value="">Escolha a pessoa</option>
+                  {pessoas.map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {p.nome}
+                    </option>
+                  ))}
+                </Select>
+              </div>
+              <div className="space-y-1">
+                <Label htmlFor={ids.vence}>Vence em</Label>
+                <Input id={ids.vence} type="date" value={venceEm} onChange={(e) => setVenceEm(e.target.value)} />
+              </div>
+            </div>
+            <p className={`text-sm ${texto2}`}>Na lista, aparece só "Papel de saúde" e a data, sem dizer qual exame.</p>
+          </section>
+        ) : (
+          tipoEscolhido && (
+            <>
+              <section className="space-y-2">
+                <h3 className="font-display text-base font-bold">A foto ou o PDF</h3>
+                <Label htmlFor={ids.arquivo}>{editar?.arquivo ? 'Trocar o arquivo (opcional)' : 'O papel (opcional)'}</Label>
+                <Input id={ids.arquivo} type="file" accept={ACEITA_O_ARQUIVO} onChange={(e) => setArquivo(e.target.files?.[0] ?? null)} />
+                <p className={`text-xs ${grande ? 'font-bold text-foreground' : texto2}`} role={grande ? 'alert' : undefined}>
+                  {grande
+                    ? 'O arquivo passa de 10 MB. Tire a foto de novo ou mande um PDF menor.'
+                    : arquivo
+                      ? `${arquivo.name} · ${tamanhoDoArquivo(arquivo.size)}`
+                      : editar?.arquivo
+                        ? `Guardado: ${editar.arquivo.nome}. Sem arquivo novo, ele continua.`
+                        : 'Foto (JPG, PNG, WebP) ou PDF, até 10 MB. Não tem o papel aqui? Anote só a data e guarde a foto depois.'}
+                </p>
+              </section>
+
+              <section className="space-y-3">
+                <h3 className="font-display text-base font-bold">O que está escrito no papel</h3>
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                  <div className="space-y-1 sm:col-span-2">
+                    <Label htmlFor={ids.nome}>Nome do papel</Label>
+                    <Input id={ids.nome} value={nome} maxLength={120} placeholder={tipoEscolhido.nome} onChange={(e) => setNome(e.target.value)} />
+                  </div>
+                  <div className="space-y-1">
+                    <Label htmlFor={ids.numero}>Número</Label>
+                    <Input id={ids.numero} value={numero} maxLength={80} onChange={(e) => setNumero(e.target.value)} />
+                  </div>
+                  <div className="space-y-1">
+                    <Label htmlFor={ids.orgao}>Órgão ou empresa</Label>
+                    <Input id={ids.orgao} value={orgao} maxLength={120} onChange={(e) => setOrgao(e.target.value)} />
+                  </div>
+                  <div className="space-y-1">
+                    <Label htmlFor={ids.vence}>Vence em</Label>
+                    <Input id={ids.vence} type="date" value={venceEm} onChange={(e) => setVenceEm(e.target.value)} />
+                  </div>
+                </div>
+                <p className={`text-sm ${texto2}`}>Sem data de vencimento (papel sem validade), deixe em branco: fica guardado, sem aviso.</p>
+              </section>
+            </>
+          )
+        )}
+
+        {tipoEscolhido && (
+          <section className="space-y-2">
+            <h3 className="font-display text-base font-bold">O último dia seguro</h3>
+            {seguro ? (
+              <p className="text-sm">
+                <b className="font-mono">{dataCheia(seguro)}</b>, {folgaN} {folgaN === 1 ? 'dia' : 'dias'} antes.
+                {folgaN === tipoEscolhido.folga ? ' É a folga que a DMS sugere para este papel.' : ` A DMS sugere ${tipoEscolhido.folga}.`}
+              </p>
+            ) : (
+              <p className={`text-sm ${texto2}`}>É o vencimento menos o tempo de resolver. Aparece aqui quando houver a data.</p>
+            )}
+            <div className="max-w-48 space-y-1">
+              <Label htmlFor={ids.folga}>Quantos dias antes</Label>
+              <Input id={ids.folga} type="number" inputMode="numeric" min={0} max={365} step={1} value={folga} onChange={(e) => setFolga(e.target.value)} />
+            </div>
+          </section>
+        )}
+
+        {tipoEscolhido && (
+          <section className="space-y-3">
+            <h3 className="font-display text-base font-bold">{saude ? 'Quem cuida' : 'Quem cuida e quem abre'}</h3>
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <div className="space-y-1">
+                <Label htmlFor={ids.quem}>Quem cuida</Label>
+                <Select id={ids.quem} value={quemCuidaId} onChange={(e) => setQuemCuidaId(e.target.value)}>
+                  <option value="">Ninguém escolhido</option>
+                  {pessoas.map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {p.nome}
+                    </option>
+                  ))}
+                </Select>
+              </div>
+              {!saude && presidente && (
+                <div className="space-y-1">
+                  <Label htmlFor={ids.abre}>Quem abre o arquivo</Label>
+                  <Select id={ids.abre} value={reservado ? 'presidente' : quemAbre} disabled={reservado} onChange={(e) => setQuemAbre(e.target.value === 'presidente' ? 'presidente' : 'loja')}>
+                    <option value="loja">{lojaNome ? `Presidente, C&O e o gerente da ${lojaNome}` : 'Presidente, C&O e o gerente da loja'}</option>
+                    <option value="presidente">Só presidente e C&O</option>
+                  </Select>
+                </div>
+              )}
+            </div>
+            {!saude && presidente && (
+              <p className={`text-sm ${texto2}`}>Contrato, seguro, auto de infração e papel de sócio já nascem em "Só presidente e C&O".</p>
+            )}
+            {!saude && (
+              <div className="space-y-1">
+                <Label htmlFor={ids.obs}>Observação</Label>
+                <textarea
+                  id={ids.obs}
+                  value={observacao}
+                  maxLength={1000}
+                  rows={3}
+                  onChange={(e) => setObservacao(e.target.value)}
+                  className="w-full rounded-md border border-input bg-card px-3 py-2 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                />
+              </div>
+            )}
+          </section>
+        )}
+      </div>
+    </Gaveta>
+  );
+}

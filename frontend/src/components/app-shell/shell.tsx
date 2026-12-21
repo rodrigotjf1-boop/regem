@@ -11,6 +11,7 @@ import {
   Briefcase,
   Building2,
   ScanLine,
+  CalendarClock,
   CalendarDays,
   ChevronDown,
   ClipboardList,
@@ -157,6 +158,10 @@ const NAV: NavNode[] = [
   // libera no perfil — mesma regra das rotas do ponto de baixa e do registro de desperdício.
   { href: '/ponto-baixa', label: 'Ponto de baixa (QR)', icon: ScanLine, perm: 'desperdicio' },
   { href: '/docs', label: 'Checklist & registros', icon: ClipboardList, perm: 'checklist' },
+  // Os papéis da loja e os prazos (fase V1, VD-1; protótipo `mockups/regem-vencimentos.html`, mig 602): só presidente e
+  // gerente (o servidor confere e não devolve ao gerente contrato, seguro, auto de infração nem papel de sócio — VD-2). Só
+  // nuvem (VD-8): no servidor da loja o item fica, e a tela diz que precisa de internet.
+  { href: '/vencimentos', label: 'Vencimentos', icon: CalendarClock, soGestao: true },
   { href: '/mural', label: 'Mural & clima', icon: Megaphone, perm: 'mural' },
   {
     label: 'Financeiro', icon: Wallet,
