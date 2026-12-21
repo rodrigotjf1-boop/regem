@@ -184,6 +184,109 @@ descrever('venda do totem com adicional (Postgres real)', () => {
     await expect(vender(l, [{ codigoPdv: 'AD1', quantidade: 1 }, { codigoPdv: 'LT1', quantidade: 1 }], 23)).rejects.toThrow('AD1');
   });
 
+  // ── o combo cuja batata e bebida têm o código do produto avulso (ERR-1866) ─────────────────
+  // A loja real (21/12/2026): o combo tem "Acompanhamento" (escolha única: a batata maior, + R$ 5, com o
+  // código do produto avulso da batata, R$ 16; ou a normal) e "Bebida" (escolha única: cada uma com o
+  // código do refrigerante avulso, R$ 7). A linha virava o produto avulso e a venda paga era recusada.
+  async function lojaDoCombo() {
+    const l = await loja();
+    const t = l.t;
+    const categoria = (await q(`select id from categoria_produto where tenant_id = $1 limit 1`, [t]))[0].id as string;
+    const produto = async (codigo: string, nome: string, preco: number) =>
+      (await q(
+        `insert into produto (tenant_id, codigo, nome, categoria_id, preco_venda, vai_para_producao, controla_estoque)
+         values ($1,$2,$3,$4,$5,false,false) returning id`,
+        [t, codigo, nome, categoria, preco],
+      ))[0].id as string;
+    const combo1 = await produto('CB1', 'Combo um de teste', 28);
+    const combo2 = await produto('CB2', 'Combo dois de teste', 30);
+    await produto('BT1', 'Batata avulsa de teste', 16);
+    await produto('RF1', 'Refrigerante um de teste', 7);
+    await produto('RF2', 'Refrigerante dois de teste', 7);
+    const opBatata: any = await produtos.criarOpcaoCatalogo(t, { nome: 'Batata maior de teste', codigoPdv: 'BT1' });
+    const opNormal: any = await produtos.criarOpcaoCatalogo(t, { nome: 'Batata normal de teste', codigoPdv: 'NM1' });
+    const opRefri1: any = await produtos.criarOpcaoCatalogo(t, { nome: 'Refrigerante um de teste', codigoPdv: 'RF1' });
+    const opRefri2: any = await produtos.criarOpcaoCatalogo(t, { nome: 'Refrigerante dois de teste', codigoPdv: 'RF2' });
+    const acomp: any = await produtos.criarComplemento(t, { nome: 'Acompanhamento de teste', regra: 'uma', obrigatorio: true, itens: [{ opcaoId: opBatata.id, preco: 5 }, { opcaoId: opNormal.id, preco: 0 }] });
+    const bebida: any = await produtos.criarComplemento(t, { nome: 'Bebida de teste', regra: 'uma', obrigatorio: true, itens: [{ opcaoId: opRefri1.id, preco: 0 }, { opcaoId: opRefri2.id, preco: 0 }] });
+    for (const c of [combo1, combo2]) await produtos.setProdutoComplementos(t, c, [acomp.id, bebida.id]);
+    // Um suco com o refrigerante como escolha OPCIONAL (cabe 1): é onde a quantidade decide.
+    const suco2 = await produto('SU2', 'Suco dois de teste', 8);
+    const extra: any = await produtos.criarComplemento(t, { nome: 'Extra de teste', regra: 'uma', itens: [{ opcaoId: opRefri1.id, preco: 0 }] });
+    await produtos.setProdutoComplementos(t, suco2, [extra.id]);
+    return l;
+  }
+
+  it('o pedido de 21/12: três combos com a batata e a bebida de código de produto entram como escolhas (R$ 103, não R$ 157)', async () => {
+    const l = await lojaDoCombo();
+    const linhas = ['CB1', 'BT1', 'RF1', 'CB2', 'BT1', 'RF1', 'CB2', 'BT1', 'RF2'].map((codigoPdv) => ({ codigoPdv, quantidade: 1 }));
+    const r = await vender(l, linhas, 103);
+    expect(r.total).toBe(103); // (28 + 5) + (30 + 5) + (30 + 5)
+    const itens = await itensDaVenda(r.comandaId);
+    expect(itens.map((i: any) => [i.descricao, i.preco, i.quantidade])).toEqual([
+      ['Combo dois de teste', 35, 1],
+      ['Combo dois de teste', 35, 1],
+      ['Combo um de teste', 33, 1],
+    ]);
+    for (const it of itens) expect(await escolhasDoItem(it.id)).toHaveLength(2);
+    const combo1 = itens.find((i: any) => i.descricao === 'Combo um de teste');
+    expect((await escolhasDoItem(combo1.id)).map((e: any) => [e.nome, e.precoDelta])).toEqual([
+      ['Batata maior de teste', 5],
+      ['Refrigerante um de teste', 0],
+    ]);
+  });
+
+  it('dois combos de quantidade 2 com as escolhas: cada escolha conta por unidade do item', async () => {
+    const l = await lojaDoCombo();
+    const r = await vender(l, [
+      { codigoPdv: 'CB1', quantidade: 2 }, { codigoPdv: 'BT1', quantidade: 2 }, { codigoPdv: 'RF2', quantidade: 2 },
+    ], 66);
+    expect((await itensDaVenda(r.comandaId)).map((i: any) => [i.descricao, i.preco, i.quantidade])).toEqual([['Combo um de teste', 33, 2]]);
+  });
+
+  it('depois do combo com o grupo cheio, o mesmo código é o produto avulso', async () => {
+    const l = await lojaDoCombo();
+    // o combo já escolheu a batata maior: a batata que vem depois é a avulsa (R$ 16)
+    const r = await vender(l, [
+      { codigoPdv: 'CB1', quantidade: 1 }, { codigoPdv: 'BT1', quantidade: 1 }, { codigoPdv: 'RF1', quantidade: 1 },
+      { codigoPdv: 'BT1', quantidade: 1 },
+    ], 33 + 16);
+    expect((await itensDaVenda(r.comandaId)).map((i: any) => [i.descricao, i.preco, i.quantidade])).toEqual([
+      ['Batata avulsa de teste', 16, 1],
+      ['Combo um de teste', 33, 1],
+    ]);
+    // com a batata normal no combo, o grupo também está cheio
+    const r2 = await vender(l, [
+      { codigoPdv: 'CB1', quantidade: 1 }, { codigoPdv: 'NM1', quantidade: 1 }, { codigoPdv: 'RF1', quantidade: 1 },
+      { codigoPdv: 'BT1', quantidade: 1 },
+    ], 28 + 16);
+    expect((await itensDaVenda(r2.comandaId)).map((i: any) => [i.descricao, i.preco])).toEqual([
+      ['Batata avulsa de teste', 16],
+      ['Combo um de teste', 28],
+    ]);
+  });
+
+  it('com outra quantidade, o código é o produto avulso mesmo com vaga no grupo', async () => {
+    const l = await lojaDoCombo();
+    // o suco aceita 1 refrigerante como escolha, mas o totem manda a escolha com a quantidade do item (1):
+    // 2 refrigerantes são 2 avulsos
+    const r = await vender(l, [{ codigoPdv: 'SU2', quantidade: 1 }, { codigoPdv: 'RF1', quantidade: 2 }], 8 + 14);
+    expect((await itensDaVenda(r.comandaId)).map((i: any) => [i.descricao, i.preco, i.quantidade])).toEqual([
+      ['Refrigerante um de teste', 7, 2],
+      ['Suco dois de teste', 8, 1],
+    ]);
+  });
+
+  it('o pedido retido no cartão com o combo nasce com o total das escolhas', async () => {
+    const l = await lojaDoCombo();
+    const ped: any = await delivery.criarPedidoTotemRetido(l.t, { unidadeId: l.u }, {
+      idempotencyKey: randomUUID(), formaPagamento: 'cartao',
+      itens: ['CB1', 'BT1', 'RF1', 'BT1'].map((codigoPdv) => ({ codigoPdv, quantidade: 1 })),
+    });
+    expect(Number(ped.total)).toBe(33 + 16);
+    expect(ped.itens).toHaveLength(2);
+  });
+
   // ── pedido retido (cartão/PIX aguardando, ou dinheiro a cobrar no balcão) ───────────────────
   it('pedido retido no cartão: nasce com o total dos adicionais e, aprovado o pagamento, vira a venda com eles', async () => {
     const l = await loja();
