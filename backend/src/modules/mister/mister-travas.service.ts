@@ -11,6 +11,8 @@ import { Barrou, DIARIO_GUARDA_DIAS, HORAS_DO_EPISODIO, OrigemDoEnvio, PorQueSeg
 import { MisterPreferenciaService } from './mister-preferencia.service';
 import { FIM_DO_SILENCIO, OrdemDaPessoa, ordemQueSegura } from './mister-silencio';
 import { horaNoFuso } from '../../common/data';
+import { AgentesService, OndeAge } from '../agentes/agentes.service';
+import { AGENTE_MISTER } from '../agentes/agentes.regras';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -22,6 +24,8 @@ import { horaNoFuso } from '../../common/data';
 //    passam da conta. A linha vale mesmo se o envio falhar depois — o teto existe para o defeito, e defeito também falha.
 //  • Antes do teto vêm as ordens da PESSOA (mig 595): o horário de ficar quieto e o "não me mande isso". O que elas seguram não
 //    conta no teto e não gera o "segurei os próximos": ela já sabe, foi ela quem pediu. O fim do silêncio é do serviço dos guardados.
+//  • Antes de tudo, o Mister PARADO (fase 3 dos agentes): só o obrigatório sai — nem o lembrete, que é "nunca segurado", passa.
+//    O que não saiu fica em Mister › Para você e não sai atrasado quando ele volta.
 //  • Sem a tabela (a migration ainda não entrou) ou com o banco recusando a conta, a mensagem SAI: a trava protege do excesso,
 //    e nunca pode ser o motivo de um aviso não chegar. Fica no log.
 
@@ -58,14 +62,25 @@ export class MisterTravasService implements OnModuleInit {
     private readonly numero: MisterNumeroService,
     @Optional() private readonly entrada?: MisterEntradaService,
     @Optional() private readonly preferencia?: MisterPreferenciaService,
+    // A parada do Mister (fase 3 dos agentes). Sem ele (os testes antigos), nunca parado.
+    @Optional() private readonly agentes?: AgentesService,
   ) {}
 
   onModuleInit(): void {
     this.entrada?.registrarToque('trava', (id, quem) => this.mostrarPeloToque(id, quem));
   }
 
+  /** O Mister está parado para esta loja? (quem manda mensagem por conta própria pergunta antes de montar o que vai com ela) */
+  async misterParado(onde: OndeAge): Promise<boolean> {
+    return !!this.agentes && (await this.agentes.parado(AGENTE_MISTER, onde));
+  }
+
   /** Pede a vez de mandar uma mensagem a uma pessoa. Nunca lança. */
   async pedirVez(p: PedidoDaVez, agora: Date = new Date()): Promise<Vez> {
+    if (!p.obrigatorio && (await this.misterParado(p))) {
+      await this.anotarPausa(p);
+      return { pode: false, motivo: 'parado' };
+    }
     const ordem = await this.ordemDaPessoa(p, agora);
     if (ordem) {
       await this.anotarPausa(p, ordem);
@@ -125,8 +140,9 @@ export class MisterTravasService implements OnModuleInit {
   }
 
   /**
-   * Anota que a pessoa não recebeu por ordem dela: PARAR AVISOS (sem `ordem`), o horário de ficar quieto ou o "não me mande
-   * isso". Nunca lança (o diário não segura o aviso dos outros).
+   * Anota que a pessoa não recebeu: por ordem dela — PARAR AVISOS (sem `ordem`), o horário de ficar quieto ou o "não me mande
+   * isso" — ou com o Mister parado (também sem `ordem`; a trilha do aviso diz qual dos dois). Nunca lança (o diário não segura
+   * o aviso dos outros).
    */
   async anotarPausa(p: Omit<PedidoDaVez, 'aviso' | 'nuncaSegura' | 'horaMarcada'>, ordem: OrdemDaPessoa | null = null): Promise<void> {
     try {
@@ -177,6 +193,7 @@ export class MisterTravasService implements OnModuleInit {
     const v = l && quem.vinculos.find((x) => x.tenantId === l.tenantId && x.colaboradorId === l.colaboradorId);
     if (!v) return false;
     if (l.assunto === FIM_DO_SILENCIO) return this.guardados ? this.guardados({ tenantId: l.tenantId, colaboradorId: l.colaboradorId, em: new Date(l.em) }, quem.telefone) : false;
+    if (await this.misterParado(v)) return true; // parado, só o obrigatório sai: o toque fica sem resposta
     await this.numero
       .enviar(quem.telefone, { texto: TEXTOS_DAS_TRAVAS.segurei(v.nivel === 'presidente') })
       .catch((e: any) => this.logger.warn(`o "segurei os próximos" não saiu no toque — ${e?.motivo ?? e?.message ?? e}`));

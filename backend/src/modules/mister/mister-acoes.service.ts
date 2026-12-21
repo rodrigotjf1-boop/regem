@@ -2410,7 +2410,7 @@ export class MisterAcoesService implements OnModuleInit {
    * não paga de novo. Só é "feito" com a imagem ENTREGUE na conversa de quem pediu.
    */
   private async gerarImagem(
-    p: { id: string; tenantId: string; autorizadaPor: string | null },
+    p: { id: string; tenantId: string; unidadeId?: string | null; autorizadaPor: string | null },
     a: { pedido: string; proporcao: ProporcaoDaImagem; numeros?: unknown; nivel?: unknown },
   ): Promise<{ feita: boolean; texto: string }> {
     if (!imagemLigada() || !this.imagens || !this.numero) return { feita: false, texto: 'a criação de imagem não está ligada. Nada foi gerado.' };
@@ -2433,7 +2433,7 @@ export class MisterAcoesService implements OnModuleInit {
     const numeros = Array.isArray(a.numeros) ? a.numeros.filter((n): n is string => typeof n === 'string') : [];
     let conferencia = '';
     if (numeros.length) {
-      const c = await this.conferirImagem(p.tenantId, r.bytes, r.mimeType, a.pedido);
+      const c = await this.conferirImagem(p, r.bytes, r.mimeType, a.pedido);
       await this.auditoria
         ?.registrar({
           tenantId: p.tenantId,
@@ -2452,7 +2452,7 @@ export class MisterAcoesService implements OnModuleInit {
     } else {
       // Rodada 7, MIS-E-13 (ERR-656): sem número no pedido, a imagem também é conferida — valor que ninguém pediu sai com o aviso
       // (antes, ia sem conferência nenhuma). Não segura a imagem: o pedido não tinha número a errar.
-      const c = await this.conferirImagem(p.tenantId, r.bytes, r.mimeType, a.pedido);
+      const c = await this.conferirImagem(p, r.bytes, r.mimeType, a.pedido);
       conferencia = !c ? TEXTO_DA_IMAGEM_SEM_CONFERENCIA : c.sobraram.length ? textoDaImagemComNumerosAMais(c.sobraram) : '';
     }
     try {
@@ -2469,12 +2469,13 @@ export class MisterAcoesService implements OnModuleInit {
    * C10a: a IA da empresa (a mesma que lê as fotos) transcreve os números da imagem gerada, e o código compara com o pedido.
    * Null = não conferiu (sem a IA, prazo, recusa, fora do formato): a imagem vai com o aviso de conferir. Nunca lança.
    */
-  private async conferirImagem(tenantId: string, bytes: Buffer, mime: string, pedido: string): Promise<ConferenciaDaImagem | null> {
+  private async conferirImagem({ tenantId, unidadeId }: { tenantId: string; unidadeId?: string | null }, bytes: Buffer, mime: string, pedido: string): Promise<ConferenciaDaImagem | null> {
     if (!this.ia) return null;
     try {
       if (!(await this.ia.temAcesso(tenantId))) return null;
       const r = await this.ia.pedir(tenantId, {
         recurso: RECURSO_DA_CONFERENCIA_DA_IMAGEM,
+        unidadeId,
         modelo: MODELO_DA_CONFERENCIA_DA_IMAGEM,
         maxTokens: MAX_TOKENS_DA_CONFERENCIA,
         system: instrucoesDaConferencia(),

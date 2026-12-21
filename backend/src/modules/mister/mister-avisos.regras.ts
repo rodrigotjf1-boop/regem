@@ -808,6 +808,7 @@ const MOTIVO_DO_RELATORIO: Record<string, string> = {
   sem_credito: 'a conta de IA da empresa está sem crédito',
   teto_atingido: 'a IA chegou ao teto de gasto',
   desligado: 'a IA estava desligada',
+  agente_parado: 'o Mister estava parado (Agentes, no hub)',
   limite: 'o limite de perguntas da empresa',
   interrompido: 'a vez foi interrompida no meio (o servidor reiniciou)',
   fora_da_janela_e_sem_modelo: 'fora das 24 horas do WhatsApp e o modelo do convite não está aprovado na Meta',

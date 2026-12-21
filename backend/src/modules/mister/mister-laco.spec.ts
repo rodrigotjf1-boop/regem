@@ -338,6 +338,37 @@ describe('mister — o texto longo do relatório (ERR-1791)', () => {
     }
   });
 
+  // Os agentes do hub (fase 3): o laço pergunta antes de cada volta e de cada ferramenta, e conta o que rodou.
+  it('com o Mister parado antes de começar, a IA nem é chamada; parado entre duas ferramentas, a segunda não roda', async () => {
+    const l = montar([fala('não devia chegar aqui')]);
+    expect(await responderComFerramentas({ ...l.portas, podeAgir: async () => false }, [], 'oi')).toEqual({ texto: null, motivo: 'agente_parado', trilha: expect.any(Object) });
+    expect(l.pedidos).toEqual([]);
+
+    // Uma ação na vez: uma ferramenta de cada vez, e a parada chega durante a primeira — que termina.
+    let parado = false;
+    const m = montar([pede(['propor_procedimento', 'a'], ['resumo_do_dia', 'b']), fala('não devia chegar aqui')]);
+    const executar = m.portas.executar;
+    const fim = await responderComFerramentas(
+      { ...m.portas, podeAgir: async () => !parado, executar: async (n, i) => { const feito = await executar(n, i); parado = true; return feito; } },
+      [],
+      'resolve a impressora',
+    );
+    expect(fim).toMatchObject({ texto: null, motivo: 'agente_parado' });
+    expect(m.comecou).toEqual(['propor_procedimento']);
+    expect(m.pedidos).toHaveLength(1);
+  });
+
+  it('a conta das chamadas leva cada ferramenta com o resultado dela, também a repetida que a guarda segurou', async () => {
+    const contadas: string[][] = [];
+    const igual = { marca: 'x' };
+    const l = montar([pede(['resumo_do_dia', 'a', igual]), pede(['resumo_do_dia', 'b', igual]), pede(['resumo_do_dia', 'c', igual]), pede(['resumo_do_dia', 'd', igual]), fala('Pronto.')], () => 0);
+    await responderComFerramentas({ ...l.portas, podeAgir: async () => true, contarChamada: async (nome, _e, resultado) => void contadas.push([nome, resultado]) }, [], 'e o dia?');
+    const resultado = JSON.stringify({ de: 'resumo_do_dia', marca: 'x' });
+    expect(contadas).toEqual(Array(4).fill(['resumo_do_dia', resultado]));
+    // A guarda do laço segurou parte delas: para a conta, são a mesma chamada, sem nada novo.
+    expect(l.comecou.length).toBeLessThan(4);
+  });
+
   it('a pergunta da conversa cortada segue como antes: `nao_fechou` na hora, sem nova tentativa e sem a marca', async () => {
     const q = montar([cortada('Vendeu'), fala('não devia chegar aqui')], () => 0);
     const fim = await responderComFerramentas(q.portas, [], 'quanto vendi?');

@@ -11,6 +11,7 @@ import {
   oQueSegurou,
   ordenar,
   partesDoTexto,
+  segurouPara,
   situacaoDaProposta,
   situacaoDoAviso,
   textoDaSemana,
@@ -66,6 +67,21 @@ describe('a situação do aviso para a pessoa', () => {
     expect(oQueSegurou({ barrou: 'pausa', regra: 'calado' })).toBe('calado');
     expect(oQueSegurou({ barrou: null })).toBeNull();
     expect(oQueSegurou(null)).toBeNull();
+  });
+
+  it('o Mister parado se distingue da pausa que a pessoa fez pela trilha do aviso — a dela, a última, sem contar a do "resolveu"', () => {
+    const trilha = [
+      { colaboradorId: 'ana', fase: 'abriu', motivo: 'segurado_pelo_teto' },
+      { colaboradorId: 'ana', fase: 'escalou', motivo: 'mister_parado' },
+      { colaboradorId: 'ana', fase: 'resolveu', motivo: 'enviado' },
+      { colaboradorId: 'bia', fase: 'abriu', motivo: 'pausou' },
+    ];
+    expect(segurouPara({ barrou: 'pausa', entregas: trilha }, 'ana')).toBe('parado');
+    expect(segurouPara({ barrou: 'pausa', entregas: trilha }, 'bia')).toBe('pausa');
+    expect(segurouPara({ barrou: 'pausa', regra: 'silencio', entregas: trilha }, 'ana')).toBe('silencio');
+    expect(segurouPara({ barrou: null, entregas: trilha }, 'ana')).toBeNull();
+    // Aberto e não lido, ele espera por ela na tela.
+    expect(situacaoDoAviso(aviso({ chegou: false, segurou: 'parado' }), [], agora)).toBe('espera');
   });
 });
 

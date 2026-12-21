@@ -16,7 +16,7 @@ import { AvisoDoBanco, MisterParaVoceService } from './mister-para-voce.service'
 import { MisterPreferenciaService, Pessoa } from './mister-preferencia.service';
 import { MisterPropostasService } from './mister-propostas.service';
 import { GUARDADA_NO_SILENCIO, Quieto, duracaoDoQuieto, estaQuieto, lerQuieto, minutosDesdeOFim } from './mister-silencio';
-import { ehAvisoObrigatorio, MOTIVO_NA_TRILHA } from './mister-travas';
+import { ehAvisoObrigatorio, GUARDADO_COM_O_MISTER_PARADO, MOTIVO_NA_TRILHA } from './mister-travas';
 import { MisterTravasService } from './mister-travas.service';
 import { pessoaVale } from './mister-vinculo.service';
 
@@ -164,15 +164,17 @@ export class MisterGuardadosService implements OnModuleInit {
   private async montar(p: Ligado, q: Quieto, desde: Date, ate: Date): Promise<{ e: EscopoDoMister; texto: string; avisos: AvisoDoBanco[] } | null> {
     const e = await this.ferramentas.escopo(p.tenantId, p.colaboradorId, p.telefone);
     if (!e) return null;
+    // Com o Mister parado, só os obrigatórios saem; o resto segue em Mister › Para você (as regras viram um recado lá).
+    const parado = await this.travas.misterParado({ tenantId: p.tenantId, unidadeId: e.presa });
     const seguradas = linhas(
       await this.db.execute(sql`
         select distinct ref from mister_diario
          where tenant_id = ${p.tenantId}::uuid and colaborador_id = ${p.colaboradorId}::uuid and origem = 'aviso' and regra = 'silencio'
            and fase is distinct from 'resolveu' and ref is not null and em >= ${desde.toISOString()}::timestamptz and em <= ${ate.toISOString()}::timestamptz`),
     ).map((l) => String(l.ref));
-    const avisos = seguradas.length ? (await this.paraVoce.avisosDaPessoa(e)).filter((a) => a.aberto && seguradas.includes(a.id)) : [];
+    const avisos = seguradas.length ? (await this.paraVoce.avisosDaPessoa(e)).filter((a) => a.aberto && seguradas.includes(a.id) && (!parado || ehAvisoObrigatorio(a.tipo))) : [];
     avisos.sort((a, b) => Date.parse(a.abertoEm) - Date.parse(b.abertoEm) || (a.id < b.id ? -1 : 1));
-    const regras = await this.regrasGuardadas(p, desde, ate);
+    const regras = parado ? await this.regrasParaATela(p, desde, ate) : await this.regrasGuardadas(p, desde, ate);
     const texto = textoDoFimDoSilencio(
       avisos.map((a): GuardadoNaNoite => {
         const obrigatorio = ehAvisoObrigatorio(a.tipo);
@@ -200,6 +202,19 @@ export class MisterGuardadosService implements OnModuleInit {
       if (semTabela(e)) return [];
       throw e;
     }
+  }
+
+  /** Com o Mister parado, as regras que esperaram o silêncio não vão na mensagem: passam a aparecer em Mister › Para você. */
+  private async regrasParaATela(p: Pessoa, desde: Date, ate: Date): Promise<GuardadoNaNoite[]> {
+    await this.db
+      .execute(sql`
+        update mister_regra_envio set resultado = ${GUARDADO_COM_O_MISTER_PARADO}
+         where tenant_id = ${p.tenantId}::uuid and colaborador_id = ${p.colaboradorId}::uuid and resultado = ${GUARDADA_NO_SILENCIO}
+           and criado_em >= ${desde.toISOString()}::timestamptz and criado_em <= ${ate.toISOString()}::timestamptz`)
+      .catch((e: any) => {
+        if (!semTabela(e)) throw e;
+      });
+    return [];
   }
 
   /** Dentro das 24 horas, o texto inteiro; fora, o modelo da Meta — e o texto vem no toque. */
@@ -240,6 +255,7 @@ export class MisterGuardadosService implements OnModuleInit {
     const q = (await this.preferencia.ordens(pessoa)).quieto;
     const desde = new Date(l.em.getTime() - ((q ? duracaoDoQuieto(q) : 24 * 60) + FIM_VALE_MIN) * 60_000);
     const m = await this.montar({ ...pessoa, telefone, ultimaEntrada: new Date() }, q ?? { das: '—', as: '—' }, desde, l.em);
+    if (!m && (await this.travas.misterParado(pessoa))) return true; // parado e sem obrigatório: o toque fica sem resposta
     await this.numero
       .enviar(telefone, { texto: m?.texto ?? `O que eu tinha guardado já se resolveu. Está tudo em ${enderecoDaTela()}` }, { tenantId: l.tenantId, unidadeId: null, colaboradorId: l.colaboradorId, tipo: 'aviso' })
       .catch((e: any) => this.logger.warn(`o que estava guardado não saiu no toque — ${e?.motivo ?? e?.message ?? e}`));

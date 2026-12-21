@@ -1,6 +1,6 @@
 import { AREAS, Area, areaDoAviso, areaDoProcedimento } from './mister-areas';
 import { Calado, estaCalado } from './mister-silencio';
-import { ehAvisoObrigatorio } from './mister-travas';
+import { MOTIVO_NA_TRILHA, ehAvisoObrigatorio } from './mister-travas';
 
 // "PARA VOCÊ" (AG2, passos 1 e 2; `mockups/regem-mister-para-voce.html`): o que espera uma resposta da pessoa, num lugar só. Regras
 // puras: em que situação cada coisa fica, o que se lê no cartão e em que ordem. Quem lê o banco e quem faz é
@@ -10,7 +10,8 @@ export const SITUACOES = ['espera', 'andamento', 'feita', 'guardado', 'vencida']
 export type SituacaoDoCartao = (typeof SITUACOES)[number];
 export const ehSituacao = (v: unknown): v is SituacaoDoCartao => (SITUACOES as readonly string[]).includes(String(v));
 
-export type FonteDoCartao = 'aviso' | 'proposta' | 'documento' | 'sugestao';
+/** 'recado' = a regra ou o lembrete da pessoa que não foi ao WhatsApp porque o Mister estava parado (só para ler). */
+export type FonteDoCartao = 'aviso' | 'proposta' | 'documento' | 'sugestao' | 'recado';
 /** 'toque' faz na hora; 'pin' pede o PIN; 'conversa' continua no WhatsApp. */
 export type NivelDoBotao = 'toque' | 'pin' | 'conversa';
 
@@ -45,12 +46,24 @@ export interface CartaoParaVoce {
 }
 
 /** O que segurou o aviso desta pessoa, do diário (`mister_diario`): a última vez que conta. */
-export type OQueSegurou = 'teto' | 'silencio' | 'calado' | 'pausa' | null;
+export type OQueSegurou = 'teto' | 'silencio' | 'calado' | 'pausa' | 'parado' | null;
 
-export function oQueSegurou(l: { barrou?: unknown; regra?: unknown } | null | undefined): OQueSegurou {
+/**
+ * `motivoNaTrilha`: o da última entrega desta pessoa na trilha do aviso. O diário guarda a pausa dela e o Mister parado do mesmo
+ * jeito (as duas sem `regra`): é a trilha que diz qual foi.
+ */
+export function oQueSegurou(l: { barrou?: unknown; regra?: unknown } | null | undefined, motivoNaTrilha?: string | null): OQueSegurou {
   if (!l?.barrou) return null;
-  if (l.barrou === 'pausa') return l.regra === 'silencio' ? 'silencio' : l.regra === 'calado' ? 'calado' : 'pausa';
+  if (l.barrou === 'pausa') {
+    if (l.regra === 'silencio' || l.regra === 'calado') return l.regra;
+    return motivoNaTrilha === MOTIVO_NA_TRILHA.parado ? 'parado' : 'pausa';
+  }
   return 'teto';
+}
+
+/** O que segurou o WhatsApp DESTA pessoa neste aviso, com a trilha dele (a última entrega dela, sem contar a do "resolveu"). */
+export function segurouPara(a: { barrou?: unknown; regra?: unknown; entregas: readonly { colaboradorId?: string | null; fase?: string; motivo?: string }[] }, colaboradorId: string): OQueSegurou {
+  return oQueSegurou(a, a.entregas.filter((x) => x.colaboradorId === colaboradorId && x.fase !== 'resolveu').at(-1)?.motivo);
 }
 
 export const NOTA_DO_SEGURADO: Record<Exclude<OQueSegurou, null>, string> = {
@@ -58,6 +71,7 @@ export const NOTA_DO_SEGURADO: Record<Exclude<OQueSegurou, null>, string> = {
   silencio: 'Aconteceu no seu horário de ficar quieto.',
   calado: 'Ficou só aqui porque você pediu para não mandar isso.',
   pausa: 'Ficou só aqui porque você pausou os avisos no WhatsApp.',
+  parado: 'Ficou só aqui porque o Mister estava parado.',
 };
 
 export interface AvisoLido {

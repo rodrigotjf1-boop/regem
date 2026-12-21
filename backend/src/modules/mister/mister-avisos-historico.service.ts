@@ -38,6 +38,7 @@ const MOTIVO: Record<string, string> = {
   pausou_os_avisos: 'a pessoa respondeu PARAR AVISOS',
   horario_de_silencio: 'guardado: era o horário de ficar quieto da pessoa',
   a_pessoa_calou: 'só na tela: a pessoa pediu para não receber isto no WhatsApp',
+  mister_parado: 'só na tela: o Mister estava parado',
   chega_na_proxima_entrega: 'ainda não chegava a este destino',
   vai_no_resumo: 'fica para o próximo resumo da pessoa',
 };

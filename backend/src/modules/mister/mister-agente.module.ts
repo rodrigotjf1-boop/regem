@@ -25,6 +25,7 @@ import { MisterAnexosService } from './mister-anexos.service';
 import { MisterAvisosService } from './mister-avisos.service';
 import { MisterDocumentosController } from './mister-documentos.controller';
 import { MisterDocumentosService } from './mister-documentos.service';
+import { MisterFotosParadasService } from './mister-fotos-paradas.service';
 import { MisterNotasService } from './mister-notas.service';
 import { MisterFerramentasService } from './mister-ferramentas.service';
 import { MisterTelasService } from './mister-telas.service';
@@ -143,6 +144,8 @@ import { MisterModule } from './mister.module';
     MisterPropostasService,
     MisterDocumentosService,
     MisterNotasService,
+    // Fase 3 dos agentes: o leitor de fotos parado — a frase uma vez por parada, e o aviso de que voltou.
+    MisterFotosParadasService,
     // M3c.2: o PDF do relatório por insumo (o toque em "PDF" e o "manda em PDF").
     MisterAnexosService,
     // M3c (mig 443): o link para encaminhar a quem não tem usuário (a foto do relatório, só leitura, 7 dias).
