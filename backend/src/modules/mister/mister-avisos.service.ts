@@ -127,6 +127,7 @@ import { ehAvisoObrigatorio, MOTIVO_NA_TRILHA, SoNaTela } from './mister-travas'
 import { MisterTravasService } from './mister-travas.service';
 import { ESPERA_O_RESUMO, temResumoLigado } from './mister-resolvidos';
 import { pessoaVale } from './mister-vinculo.service';
+import { botoesDoPlanoAcabando } from './mister-pedido-plano';
 import { PontoService } from '../ponto/ponto.service';
 import { lerRotinaDaLoja } from './mister-rotina-da-loja.leitura';
 import { marcoDoConsignado, semanaDoDet, situacaoDoConsignado, situacaoDoDet } from './mister-lembretes-do-trabalho';
@@ -529,6 +530,9 @@ export class MisterAvisosService implements OnModuleInit {
         return botoesDoFeriado(a.dados?.chave);
       case 'ponto_oficial_parou':
         return botoesDaSenhaDaSecullum();
+      // P55 (mig 602): "Pedir um igual" — só o presidente e só com a marca `MISTER_PEDIDO_DE_PLANO` (o toque confere o resto).
+      case 'marketing_plano_acabando':
+        return botoesDoPlanoAcabando(a.id, nivel);
       default:
         return [];
     }
