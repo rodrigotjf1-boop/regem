@@ -1,0 +1,740 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Regem · Escala montada pela conversa (protótipo)</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Archivo:wght@600;700;800&family=Figtree:wght@400;500;600;700&family=JetBrains+Mono:wght@500;700&display=swap" rel="stylesheet">
+<style>
+/* REGEM · ESCALA MONTADA PELA CONVERSA — versão 1, A APROVAR (pedido do dono de 21/12/2026: "o usuário criaria as instruções
+   como eu criei aqui, e o Regem criaria a escala de acordo com as regras determinadas via conversa, como se fosse um prompt,
+   para definir escalas por períodos e facilitar a organização do presidente"). Plano técnico em docs/plano-escala-pela-conversa.md.
+   1. O que achei · 2. Montar pela conversa (Escalas › "Montar escala") · 3. Regras da escala · 4. Prévia e publicar ·
+   5. Mudou alguma coisa · 6. No Mister · 7. Notas e decisões (EC-1 a EC-11, fases, custos e fontes).
+   Os botões "Situação do protótipo" trocam os estados para a aprovação; não existem no app. Pessoas, loja e números
+   inventados (a escala de exemplo segue as regras ditas pelo dono). Tokens do Regem (.app-light). */
+:root{
+  --bg:#F1F4F8; --card:#FFFFFF; --ink:#132536; --ink-2:#43586C; --line:#DEE5EC; --line-2:#C8D2DC;
+  --gold:#E8A845; --on-gold:#281B06; --gold-ink:#7A5209; --gold-bg:#FFF9EC; --navy:#0F2230;
+  --ok:#0F6647; --ok-bg:#E3F4EC; --crit:#B93232; --crit-bg:#FBE9E9; --warn:#9A4B1C; --warn-bg:#FCEDE4; --info:#2C6699; --info-bg:#E6F0F8;
+  --neutro:#43586C; --neutro-bg:#EAEFF4; --foco:#3A7FB8;
+  --c-wa:#0B6E3A; --wa-fundo:#EDE6DB; --wa-dele:#FFFFFF; --wa-meu:#D9F5CF;
+  --proto:#0B1822; --proto-txt:#C9D5DF; --proto-txt2:#8FA3B4; --proto-linha:#2A3B4A; --d-azul:#7CC0F5;
+  --folga:#EAEFF4; --fechada:#F4E6CC;
+  --radius:12px; --display:"Archivo","Segoe UI",system-ui,sans-serif; --body:"Figtree","Segoe UI",system-ui,sans-serif; --mono:"JetBrains Mono",ui-monospace,Consolas,monospace;
+}
+*{box-sizing:border-box}
+html,body{margin:0}
+body{font:15px/1.5 var(--body);background:var(--bg);color:var(--ink);overflow-x:hidden}
+[hidden]{display:none!important}
+h1,h2,h3,h4{font-family:var(--display);margin:0;text-wrap:balance;overflow-wrap:anywhere}
+h1{font-size:26px;line-height:1.15} h2{font-size:18px} h3{font-size:16px} h4{font-size:14px}
+p{margin:0 0 10px;overflow-wrap:anywhere} p:last-child{margin-bottom:0}
+li{overflow-wrap:anywhere}
+button,input,select,textarea{font:inherit;color:inherit}
+:focus-visible{outline:3px solid var(--foco);outline-offset:2px;border-radius:6px}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+.mono{font-family:var(--mono);font-variant-numeric:tabular-nums}
+.sub{color:var(--ink-2)} .peq{font-size:13.5px}
+@media (prefers-reduced-motion: reduce){*{transition:none!important;animation:none!important}}
+
+/* faixa do protótipo */
+.proto{background:var(--proto);color:var(--proto-txt);padding:10px 16px;display:flex;flex-wrap:wrap;gap:8px 16px;align-items:center}
+.proto .titulo{font-family:var(--display);font-weight:700;color:#fff}
+.abas{display:flex;flex-wrap:wrap;gap:6px}
+.aba{background:transparent;border:1px solid var(--proto-linha);color:var(--proto-txt);padding:6px 12px;border-radius:999px;cursor:pointer;min-height:36px}
+.aba[aria-pressed="true"]{background:var(--gold);border-color:var(--gold);color:var(--on-gold);font-weight:700}
+.proto .nota{font-size:12.5px;color:var(--proto-txt2);flex:1 1 220px;min-width:0}
+.proto :focus-visible{outline-color:var(--d-azul)}
+.vista{display:none} .vista.ativa{display:block}
+
+/* casca do app da loja */
+.app{display:grid;grid-template-columns:240px minmax(0,1fr);min-height:80vh}
+.lado{background:var(--navy);color:#C9D5DF;padding:16px 12px}
+.lado .marca{font:800 18px var(--display);color:#fff;margin:2px 8px 14px}
+.lado ul{list-style:none;margin:0;padding:0;display:grid;gap:2px}
+.lado li{padding:8px 10px;border-radius:8px}
+.lado li.atual{background:rgba(232,168,69,.18);color:#fff;box-shadow:inset 3px 0 0 var(--gold);font-weight:600}
+.principal{min-width:0;container-type:inline-size;container-name:principal}
+.topo{background:#fff;border-bottom:1px solid var(--line);padding:10px 20px;display:flex;flex-wrap:wrap;gap:6px 16px;align-items:center;justify-content:space-between}
+.conteudo{padding:20px;max-width:1180px}
+.cab{margin-bottom:14px} .cab .sub{max-width:72ch;margin-top:4px}
+.cab.linha{display:flex;flex-wrap:wrap;gap:10px 16px;justify-content:space-between;align-items:flex-start}
+.cab.linha > div:first-child{flex:1 1 320px;min-width:0}
+.acoes-topo{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.partes{display:flex;flex-wrap:wrap;gap:6px;margin:0 0 16px;padding:0 0 12px;border-bottom:1px solid var(--line)}
+.parte{background:#fff;border:1px solid var(--line-2);padding:8px 14px;border-radius:999px;min-height:40px;font-weight:600;color:var(--ink-2);cursor:pointer}
+.parte[aria-pressed="true"]{background:var(--navy);border-color:var(--navy);color:#fff}
+.cartao{background:var(--card);border:1px solid var(--line);border-radius:var(--radius);padding:18px;margin-bottom:14px;min-width:0}
+.cartao > h2{margin-bottom:4px}
+.cartao > .sub{margin-bottom:10px}
+.selo{display:inline-block;font-size:12.5px;font-weight:700;padding:2px 9px;border-radius:999px;white-space:nowrap}
+.selo.ok{background:var(--ok-bg);color:var(--ok)} .selo.warn{background:var(--warn-bg);color:var(--warn)} .selo.info{background:var(--info-bg);color:var(--info)} .selo.neutro{background:var(--neutro-bg);color:var(--neutro)} .selo.crit{background:var(--crit-bg);color:var(--crit)} .selo.gold{background:var(--gold-bg);color:var(--gold-ink)}
+.btn{background:#fff;border:1px solid var(--line-2);padding:8px 14px;border-radius:10px;cursor:pointer;min-height:40px;font-weight:600;color:var(--ink)}
+.btn.pri{background:var(--gold);border-color:var(--gold);color:var(--on-gold)}
+.btn.perigo{color:var(--crit);border-color:#E3B5B5}
+.btn-peq{min-height:34px;padding:4px 10px;font-size:13.5px}
+.btn:disabled{opacity:.55;cursor:not-allowed}
+.ctls{border:1px dashed #9AA9B6;background:#fff;border-radius:10px;padding:8px 12px;margin:0 0 14px;display:flex;flex-wrap:wrap;gap:6px 10px;align-items:center;font-size:13px;color:var(--gold-ink)}
+.ctl{background:#fff;border:1px solid var(--line-2);padding:4px 10px;border-radius:999px;cursor:pointer;min-height:32px}
+.ctl[aria-pressed="true"]{background:var(--navy);border-color:var(--navy);color:#fff}
+.faixa{border-radius:10px;padding:10px 14px;margin-bottom:14px;font-size:14px;display:flex;flex-wrap:wrap;gap:8px 14px;align-items:center;justify-content:space-between}
+.faixa > span{flex:1 1 260px;min-width:0}
+.faixa.warn{background:var(--warn-bg);color:#6E3410;border-left:3px solid var(--warn)}
+.faixa.info{background:var(--info-bg);color:#1E4A70;border-left:3px solid var(--info)}
+.faixa.ok{background:var(--ok-bg);color:#0B4A33;border-left:3px solid var(--ok)}
+.faixa.crit{background:var(--crit-bg);color:#7D1F1F;border-left:3px solid var(--crit)}
+.regra-lei{border-left:3px solid var(--info);background:var(--info-bg);border-radius:8px;padding:8px 12px;font-size:13.5px;margin-bottom:12px}
+.vazio{border:1px dashed var(--line-2);border-radius:10px;padding:22px 14px;text-align:center;color:var(--ink-2)}
+.carregando .linha-falsa{height:58px;border-radius:10px;background:linear-gradient(90deg,#EEF2F6,#F8FAFC,#EEF2F6);margin-bottom:10px}
+.lista-simples{margin:6px 0 0;padding-left:20px} .lista-simples li{margin-bottom:6px}
+
+/* montar: conversa ao lado das regras */
+.montar{display:grid;grid-template-columns:minmax(0,1.05fr) minmax(0,1fr);gap:14px;align-items:start}
+.conversa{background:#fff;border:1px solid var(--line);border-radius:var(--radius);display:flex;flex-direction:column;min-width:0}
+.conversa .c-cab{padding:12px 14px;border-bottom:1px solid var(--line);display:flex;flex-wrap:wrap;gap:6px 10px;align-items:center;justify-content:space-between}
+.conversa .c-corpo{padding:14px;display:grid;gap:10px;min-width:0}
+.msg{max-width:92%;padding:9px 12px;border-radius:12px;font-size:14.5px;min-width:0}
+.msg.eu{justify-self:end;background:var(--navy);color:#fff;border-top-right-radius:3px}
+.msg.regem{justify-self:start;background:var(--neutro-bg);border-top-left-radius:3px}
+.msg .quem{display:block;font:700 12px var(--display);letter-spacing:.03em;opacity:.8;margin-bottom:2px}
+.entendi{display:grid;gap:6px;margin-top:8px}
+.rc{background:#fff;border:1px solid var(--line);border-radius:10px;padding:8px 10px;display:grid;gap:2px;min-width:0}
+.rc .tipo{font:700 11.5px var(--display);text-transform:uppercase;letter-spacing:.05em;color:var(--ink-2)}
+.rc .txt{font-weight:600;overflow-wrap:anywhere}
+.rc .meta{font-size:12.5px;color:var(--ink-2);display:flex;flex-wrap:wrap;gap:4px 10px}
+.msg .botoes{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
+.c-escrever{border-top:1px solid var(--line);padding:10px 12px;display:flex;flex-wrap:wrap;gap:8px;align-items:flex-end}
+.c-escrever textarea{flex:1 1 220px;min-width:0;min-height:44px;border:1px solid var(--line-2);border-radius:10px;padding:9px 12px;resize:vertical}
+.lado-direito{display:grid;gap:14px;min-width:0}
+.mini-regras{display:grid;gap:6px}
+.periodo{display:flex;flex-wrap:wrap;gap:8px 12px;align-items:flex-end}
+.periodo label{display:grid;gap:2px;font-size:13px;font-weight:600;min-width:0}
+.periodo input{border:1px solid var(--line-2);border-radius:10px;padding:8px 10px;min-height:42px;background:#fff;min-width:0;max-width:100%}
+.pessoas{display:flex;flex-wrap:wrap;gap:6px}
+.chip{display:inline-flex;align-items:center;gap:6px;border:1px solid var(--line-2);border-radius:999px;padding:3px 10px;font-size:13.5px;background:#fff;min-height:32px}
+.chip .ponto{width:9px;height:9px;border-radius:50%;flex:none}
+
+/* lista de regras (modelo do Estoque) */
+.situacoes{display:flex;flex-wrap:wrap;gap:6px;margin:4px 0 10px}
+.sit{background:#fff;border:1px solid var(--line-2);color:var(--ink-2);padding:6px 12px;border-radius:999px;cursor:pointer;min-height:38px;font-weight:600}
+.sit b{font-family:var(--mono);margin-left:4px}
+.sit[aria-pressed="true"]{background:var(--gold);border-color:var(--gold);color:var(--on-gold)}
+.filtros{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-bottom:12px}
+.filtros input,.filtros select{border:1px solid var(--line-2);border-radius:10px;padding:8px 12px;min-height:42px;background:#fff;min-width:0;flex:1 1 200px;max-width:340px}
+.itens{list-style:none;margin:0;padding:0;display:grid;gap:10px}
+.item{border:1px solid var(--line);border-radius:10px;padding:12px;display:grid;grid-template-columns:minmax(0,1fr) auto;gap:6px 14px;align-items:center;min-width:0;background:#fff}
+.item.lei{background:#F7FAFD}
+.item .texto{font-weight:600;overflow-wrap:anywhere}
+.item .entendeu{font-size:13.5px;color:var(--ink-2)}
+.item .meta{font-size:12.5px;color:var(--ink-2);display:flex;flex-wrap:wrap;gap:4px 12px;align-items:center}
+.item .acoes{display:flex;flex-wrap:wrap;gap:6px;justify-content:flex-end}
+
+/* prévia */
+.resumo{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,140px),1fr));gap:10px;margin-bottom:14px}
+.kpi{background:#fff;border:1px solid var(--line);border-radius:12px;padding:12px;min-width:0}
+.kpi .n{font:700 22px var(--mono)}
+.kpi .r{font-size:13px;color:var(--ink-2)}
+.semanas{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:10px}
+.grade{display:grid;grid-template-columns:minmax(120px,1.3fr) repeat(7,minmax(0,1fr));border:1px solid var(--line);border-radius:12px;overflow:hidden;background:#fff}
+.grade > div{padding:7px 6px;border-top:1px solid var(--line);font-size:13px;min-width:0;text-align:center}
+.grade > .gh{border-top:0;background:#F7F9FB;font:700 12px var(--display);color:var(--ink-2)}
+.grade > .gp{text-align:left;font-weight:600;overflow-wrap:anywhere}
+.grade > .gp small{display:block;font-weight:500;color:var(--ink-2);font-size:12px}
+.grade .t{background:#fff}
+.grade .f{background:var(--folga);color:var(--ink-2);font-weight:700}
+.grade .x{background:var(--fechada);color:var(--gold-ink);font-weight:700}
+.grade .muda{box-shadow:inset 0 0 0 2px var(--gold);font-weight:800}
+.grade .furo{background:var(--crit-bg);color:var(--crit);font-weight:800}
+.grade-cartoes{display:none;gap:8px}
+.gc{background:#fff;border:1px solid var(--line);border-radius:10px;padding:10px 12px;min-width:0}
+.gc .nome{font-weight:700} .gc .funcao{font-size:12.5px;color:var(--ink-2)}
+.gc .dias{display:flex;flex-wrap:wrap;gap:4px;margin-top:6px}
+.gc .d{font-size:12.5px;border-radius:6px;padding:2px 6px;background:var(--neutro-bg)}
+.gc .d.f{background:#D9E1E8;font-weight:700} .gc .d.muda{outline:2px solid var(--gold)}
+.legenda{display:flex;flex-wrap:wrap;gap:6px 14px;font-size:12.5px;color:var(--ink-2);margin:8px 0 0}
+.legenda span{display:inline-flex;align-items:center;gap:6px}
+.legenda i{display:inline-block;width:14px;height:14px;border-radius:4px;border:1px solid var(--line-2)}
+.cob{display:grid;gap:6px}
+.cob-dia{display:grid;grid-template-columns:minmax(84px,auto) minmax(0,1fr);gap:4px 12px;align-items:center;border:1px solid var(--line);border-radius:10px;padding:8px 10px;background:#fff;min-width:0}
+.cob-dia.ruim{border-color:#E3B5B5;background:#FFF8F8}
+.cob-dia .dd{font:700 13px var(--mono)}
+.cob-dia .partes-dia{display:flex;flex-wrap:wrap;gap:4px 12px;font-size:13px;min-width:0}
+.muda-lista{display:grid;gap:8px}
+.muda-item{border:1px solid var(--line);border-radius:10px;padding:10px 12px;background:#fff;display:grid;gap:4px;min-width:0}
+.antes-depois{display:flex;flex-wrap:wrap;gap:4px 10px;font-size:13.5px}
+.antes-depois s{color:var(--ink-2)}
+.opcoes{display:grid;gap:10px}
+.opcao{border:1px solid var(--line);border-radius:12px;padding:14px;background:#fff;display:grid;gap:8px;min-width:0}
+.opcao.rec{border-color:#9FD3BA;box-shadow:inset 4px 0 0 var(--ok)}
+.opcao .linha-op{display:flex;flex-wrap:wrap;gap:6px 10px;align-items:center}
+
+/* gaveta e diálogo */
+.fundo{position:fixed;inset:0;background:rgba(15,34,48,.45);z-index:40;display:none}
+.fundo.aberto{display:block}
+.gaveta{position:fixed;top:0;right:0;bottom:0;width:min(540px,100%);background:#fff;z-index:41;display:none;flex-direction:column;box-shadow:-8px 0 24px rgba(15,34,48,.18)}
+.gaveta.aberto{display:flex}
+.pn-cab{display:flex;justify-content:space-between;gap:12px;align-items:center;padding:14px 18px;border-bottom:1px solid var(--line)}
+.pn-corpo{padding:18px;overflow:auto;flex:1;min-height:0}
+.pn-rodape{padding:12px 18px;border-top:1px solid var(--line);display:flex;flex-wrap:wrap;gap:8px}
+.fechar{background:transparent;border:0;font-size:18px;cursor:pointer;min-width:40px;min-height:40px;border-radius:8px}
+.campo{display:grid;gap:4px;margin-bottom:12px;min-width:0}
+.campo label,.campo .rot{font-weight:600;font-size:14px}
+.campo select,.campo textarea,.campo input{border:1px solid var(--line-2);border-radius:10px;padding:9px 12px;min-height:42px;background:#fff;width:100%;min-width:0}
+.campo textarea{min-height:84px;resize:vertical}
+.campo .ajuda{font-size:13.5px;color:var(--ink-2)}
+.campo .erro{font-size:13.5px;color:var(--crit);font-weight:600}
+.radios{display:grid;gap:6px}
+.radios label{display:flex;gap:8px;align-items:flex-start;font-weight:500;min-height:32px}
+.radios input{margin-top:4px}
+.dialogo{position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);width:min(460px,calc(100% - 32px));max-height:calc(100% - 32px);overflow:auto;background:#fff;border-radius:14px;z-index:42;display:none;padding:18px;box-shadow:0 12px 32px rgba(15,34,48,.25)}
+.dialogo.aberto{display:block}
+.dialogo .acoes{display:flex;flex-wrap:wrap;gap:8px;justify-content:flex-end;margin-top:14px}
+.pin{display:flex;gap:8px;margin:6px 0}
+.pin input{width:48px;height:52px;text-align:center;font:700 22px var(--mono);border:1px solid var(--line-2);border-radius:10px;min-width:0}
+.historico{list-style:none;margin:0;padding:0;display:grid;gap:8px}
+.historico li{border-left:3px solid var(--line-2);padding-left:10px;font-size:13.5px}
+.toast{position:fixed;left:50%;bottom:18px;transform:translateX(-50%);background:var(--navy);color:#fff;padding:10px 14px;border-radius:10px;max-width:min(92vw,520px);z-index:60}
+
+/* celular */
+.celulares{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,290px),1fr));gap:22px 18px;align-items:start;padding:20px;max-width:1240px}
+.cel-bloco{min-width:0}
+.cel-bloco > h3{margin-bottom:4px} .cel-bloco > p{font-size:13.5px;color:var(--ink-2)}
+.cel{border:8px solid #1B2A36;border-radius:28px;background:var(--wa-fundo);overflow:hidden;max-width:360px}
+.cel-topo{background:var(--c-wa);color:#fff;padding:10px 14px;display:flex;gap:10px;align-items:center}
+.cel-topo .foto{width:34px;height:34px;border-radius:50%;background:#fff;color:var(--c-wa);display:grid;place-items:center;font:800 15px var(--display);flex:none}
+.cel-topo b{display:block;line-height:1.2} .cel-topo span{font-size:12.5px;opacity:.9}
+.cel-corpo{padding:10px;display:grid;gap:6px}
+.bolha{max-width:88%;padding:7px 10px;border-radius:10px;font-size:14px;line-height:1.4;box-shadow:0 1px 1px rgba(0,0,0,.12);overflow-wrap:anywhere}
+.bolha.dele{background:var(--wa-dele);justify-self:start;border-top-left-radius:2px}
+.bolha.meu{background:var(--wa-meu);justify-self:end;border-top-right-radius:2px}
+.bolha .hora{display:block;text-align:right;font-size:11px;color:#5E6E7A;margin-top:2px}
+.bolha .bt{display:block;margin-top:6px;border-top:1px solid #E3E8EC;padding-top:6px;color:#0A7CC1;font-weight:600;text-align:center}
+.dia{justify-self:center;background:#E1F2FB;color:#38505E;font-size:11.5px;border-radius:6px;padding:2px 8px}
+
+/* notas */
+.notas{padding:20px;max-width:1040px}
+.notas .cartao ul,.notas .cartao ol{margin:6px 0 0;padding-left:20px} .notas .cartao li{margin-bottom:6px}
+.decisao{border-top:1px solid var(--line);padding:12px 0} .decisao:first-of-type{border-top:0}
+.decisao h3{margin-bottom:4px}
+.rec{display:inline-block;margin-left:4px;padding:0 8px;border-radius:999px;font-size:12px;font-weight:700;background:var(--ok-bg);color:var(--ok)}
+.fases{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,240px),1fr));gap:12px}
+.fase{background:#fff;border:1px solid var(--line);border-radius:12px;padding:12px;min-width:0}
+.fase h4{margin-bottom:4px}
+.tabela{display:grid;gap:0;border:1px solid var(--line);border-radius:10px;overflow:hidden}
+.tabela > div{display:grid;grid-template-columns:minmax(0,1.1fr) minmax(0,1.3fr) minmax(0,1.2fr) minmax(0,.9fr);gap:10px;padding:8px 12px;border-top:1px solid var(--line);font-size:13.5px}
+.tabela > div:first-child{border-top:0;background:#F7F9FB;font:700 12.5px var(--display);color:var(--ink-2)}
+.tabela > div > span{min-width:0;overflow-wrap:anywhere}
+.comparar{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,260px),1fr));gap:12px}
+.comparar .bloco{border:1px solid var(--line);border-radius:12px;padding:12px;background:#fff;min-width:0}
+
+@container principal (max-width: 900px){
+  .montar{grid-template-columns:minmax(0,1fr)}
+}
+@container principal (max-width: 640px){
+  .grade{display:none}
+  .grade-cartoes{display:grid}
+  .item{grid-template-columns:minmax(0,1fr)}
+  .item .acoes{justify-content:flex-start}
+}
+@container notas (max-width: 620px){
+  .tabela > div{grid-template-columns:minmax(0,1fr)}
+  .tabela > div:first-child{display:none}
+  .tabela > div > span:first-child{font-weight:700}
+}
+@media (max-width:860px){
+  .app{grid-template-columns:minmax(0,1fr)}
+  .lado{display:none}
+  .conteudo{padding:14px}
+  .celulares,.notas{padding:14px}
+}
+.notas{container-type:inline-size;container-name:notas}
+</style>
+</head>
+<body>
+<header class="proto" aria-label="Protótipo">
+  <span class="titulo">Escala montada pela conversa · protótipo v1 · A APROVAR</span>
+  <nav class="abas" aria-label="Partes do protótipo">
+    <button type="button" class="aba" data-aba="achei" aria-pressed="true">O que achei</button>
+    <button type="button" class="aba" data-aba="montar" aria-pressed="false">Montar pela conversa</button>
+    <button type="button" class="aba" data-aba="regras" aria-pressed="false">Regras da escala</button>
+    <button type="button" class="aba" data-aba="previa" aria-pressed="false">Prévia e publicar</button>
+    <button type="button" class="aba" data-aba="mudou" aria-pressed="false">Mudou alguma coisa</button>
+    <button type="button" class="aba" data-aba="mister" aria-pressed="false">No Mister</button>
+    <button type="button" class="aba" data-aba="notas" aria-pressed="false">Notas e decisões</button>
+  </nav>
+  <span class="nota">Pessoas, loja e números inventados. A escala de exemplo segue as regras que você ditou na conversa de 20 e 21/12.</span>
+</header>
+
+<!-- 1 · O QUE ACHEI -->
+<section class="vista ativa" id="v-achei" aria-label="O que achei">
+  <div class="notas" id="achei"></div>
+</section>
+
+<!-- 2 · MONTAR PELA CONVERSA -->
+<section class="vista" id="v-montar" aria-label="Montar pela conversa">
+  <div class="app">
+    <nav class="lado" aria-label="Menu do Regem"><div class="marca">Regem</div><ul><li>Painel</li><li>Meu dia</li><li class="atual">Escalas</li><li>Pessoas</li><li>Estoque</li><li>Delivery</li><li>Mister</li></ul></nav>
+    <div class="principal">
+      <div class="topo"><span class="peq sub">Loja Centro · você: presidente</span><span class="peq sub">Escalas › Montar escala</span></div>
+      <div class="conteudo">
+        <div class="ctls" role="group" aria-label="Situação do protótipo">Situação do protótipo:
+          <button type="button" class="ctl" data-m="conversa" aria-pressed="true">Conversa em andamento</button>
+          <button type="button" class="ctl" data-m="duvida" aria-pressed="false">A IA pergunta</button>
+          <button type="button" class="ctl" data-m="semia" aria-pressed="false">Conversa desligada (sem IA)</button>
+          <button type="button" class="ctl" data-m="montando" aria-pressed="false">Montando</button>
+        </div>
+        <div class="cab linha">
+          <div><h1>Montar escala</h1><p class="sub">Diga como a escala tem que ser, do seu jeito. O Regem mostra o que entendeu como regras, você confere, e ele monta o período inteiro conferindo a lei. Nada vai para a escala antes de você publicar.</p></div>
+          <div class="acoes-topo"><button type="button" class="btn" data-toast="Volta para a Escala da semana sem mudar nada.">Voltar à escala</button></div>
+        </div>
+        <div id="montar"></div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- 3 · REGRAS DA ESCALA -->
+<section class="vista" id="v-regras" aria-label="Regras da escala">
+  <div class="app">
+    <nav class="lado" aria-label="Menu do Regem"><div class="marca">Regem</div><ul><li>Painel</li><li>Meu dia</li><li class="atual">Escalas</li><li>Pessoas</li><li>Estoque</li><li>Delivery</li><li>Mister</li></ul></nav>
+    <div class="principal">
+      <div class="topo"><span class="peq sub">Loja Centro · você: <span id="r-perfil">presidente</span></span><span class="peq sub">Escalas › Regras da escala</span></div>
+      <div class="conteudo">
+        <div class="ctls" role="group" aria-label="Situação do protótipo">Situação do protótipo:
+          <button type="button" class="ctl" data-r="lista" aria-pressed="true">Com regras</button>
+          <button type="button" class="ctl" data-r="vazio" aria-pressed="false">Nenhuma regra ainda</button>
+          <button type="button" class="ctl" data-r="carregando" aria-pressed="false">Carregando</button>
+          <button type="button" class="ctl" data-r="erro" aria-pressed="false">Não leu</button>
+          <button type="button" class="ctl" data-rp="gerente" aria-pressed="false">Ver como gerente</button>
+        </div>
+        <div class="cab linha">
+          <div><h1>Regras da escala <span class="mono sub" id="r-conta"></span></h1><p class="sub">O que vale sempre que a escala desta loja for montada ou conferida. Cada regra guarda a frase de quem disse e o que o Regem entendeu. As da lei já vêm prontas e não se desligam.</p></div>
+          <div class="acoes-topo"><button type="button" class="btn pri" id="r-nova">＋ Nova regra</button></div>
+        </div>
+        <div id="regras"></div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- 4 · PRÉVIA E PUBLICAR -->
+<section class="vista" id="v-previa" aria-label="Prévia e publicar">
+  <div class="app">
+    <nav class="lado" aria-label="Menu do Regem"><div class="marca">Regem</div><ul><li>Painel</li><li>Meu dia</li><li class="atual">Escalas</li><li>Pessoas</li><li>Estoque</li><li>Delivery</li><li>Mister</li></ul></nav>
+    <div class="principal">
+      <div class="topo"><span class="peq sub">Loja Centro · você: presidente</span><span class="peq sub">Escalas › Montar escala › Prévia</span></div>
+      <div class="conteudo">
+        <div class="ctls" role="group" aria-label="Situação do protótipo">Situação do protótipo:
+          <button type="button" class="ctl" data-p="pronta" aria-pressed="true">Pronta</button>
+          <button type="button" class="ctl" data-p="furos" aria-pressed="false">Com turnos sem gente</button>
+          <button type="button" class="ctl" data-p="impossivel" aria-pressed="false">Não cabe</button>
+          <button type="button" class="ctl" data-p="mudou" aria-pressed="false">Alguém mexeu na escala</button>
+          <button type="button" class="ctl" data-p="erro" aria-pressed="false">Não montou</button>
+        </div>
+        <div id="previa"></div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- 5 · MUDOU ALGUMA COISA -->
+<section class="vista" id="v-mudou" aria-label="Mudou alguma coisa">
+  <div class="app">
+    <nav class="lado" aria-label="Menu do Regem"><div class="marca">Regem</div><ul><li>Painel</li><li>Meu dia</li><li class="atual">Escalas</li><li>Pessoas</li><li>Estoque</li><li>Delivery</li><li>Mister</li></ul></nav>
+    <div class="principal">
+      <div class="topo"><span class="peq sub">Loja Centro · segunda, 08/02 · você: presidente</span><span class="peq sub">Escalas › Escala da semana</span></div>
+      <div class="conteudo">
+        <div class="ctls" role="group" aria-label="Situação do protótipo">Situação do protótipo:
+          <button type="button" class="ctl" data-u="fato" aria-pressed="true">Alguém folgou fora da escala</button>
+          <button type="button" class="ctl" data-u="ferias" aria-pressed="false">Férias no meio do mês</button>
+          <button type="button" class="ctl" data-u="mao" aria-pressed="false">Mudança feita à mão</button>
+        </div>
+        <div id="mudou"></div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- 6 · NO MISTER -->
+<section class="vista" id="v-mister" aria-label="No Mister">
+  <div class="celulares" id="celulares"></div>
+</section>
+
+<!-- 7 · NOTAS E DECISÕES -->
+<section class="vista" id="v-notas" aria-label="Notas e decisões">
+  <div class="notas" id="notas"></div>
+</section>
+
+<div class="fundo" id="fundo"></div>
+<aside class="gaveta" id="gaveta" role="dialog" aria-modal="true" aria-labelledby="g-titulo">
+  <div class="pn-cab"><h2 id="g-titulo">—</h2><button type="button" class="fechar" id="g-fechar" aria-label="Fechar">✕</button></div>
+  <div class="pn-corpo" id="g-corpo"></div>
+  <div class="pn-rodape" id="g-rodape"></div>
+</aside>
+<div class="dialogo" id="dialogo" role="dialog" aria-modal="true" aria-labelledby="d-titulo">
+  <h2 id="d-titulo">—</h2><div id="d-corpo"></div>
+</div>
+<div class="toast" id="toast" role="status" hidden></div>
+
+<script>
+(() => {
+  const $ = (s, r = document) => r.querySelector(s);
+  const $$ = (s, r = document) => [...r.querySelectorAll(s)];
+  const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
+  let tId;
+  const avisar = (t) => { const el = $('#toast'); el.textContent = t; el.hidden = false; clearTimeout(tId); tId = setTimeout(() => (el.hidden = true), 3600); };
+
+  // ── a equipe de exemplo (inventada) e a escala de fevereiro de 2027 que segue as regras ditadas ──
+  const P = [
+    { id: 'marta', nome: 'Marta', funcao: 'Gerente', area: 'frente', cor: '#2C6699' },
+    { id: 'lia', nome: 'Lia', funcao: 'Atendente', area: 'frente', cor: '#5B7FA6' },
+    { id: 'rosa', nome: 'Rosa', funcao: 'Supervisora de cozinha', area: 'cozinha', cor: '#0F6647' },
+    { id: 'clara', nome: 'Clara', funcao: 'Chapeira', area: 'cozinha', cor: '#7A5209' },
+    { id: 'bia', nome: 'Bia', funcao: 'Chapeira', area: 'cozinha', cor: '#9A4B1C' },
+    { id: 'dora', nome: 'Dora', funcao: 'Chapeira', area: 'cozinha', cor: '#6B4FA0' },
+    { id: 'edna', nome: 'Edna', funcao: 'Auxiliar de cozinha', area: 'cozinha', cor: '#43586C' },
+  ];
+  const FOLGAS = {
+    marta: [2, 7, 8, 11, 16, 21, 22, 25], clara: [2, 7, 8, 11, 16, 21, 22, 25], bia: [2, 7, 8, 10, 16, 21, 22, 24],
+    rosa: [1, 4, 9, 14, 15, 18, 23, 28], lia: [1, 4, 10, 14, 15, 18, 24, 28], dora: [1, 3, 9, 14, 15, 17, 23, 28], edna: [1, 3, 9, 14, 15, 17, 23, 28],
+  };
+  const DS = ['seg', 'ter', 'qua', 'qui', 'sex', 'sáb', 'dom'];
+  const dd = (n) => String(n).padStart(2, '0');
+  const diaSem = (n) => DS[(n - 1) % 7]; // 01/02/2027 é segunda
+  const trabalha = (id, n, folgas = FOLGAS) => !folgas[id].includes(n);
+  const nome = (id) => P.find((p) => p.id === id).nome;
+
+  // ── 1 · O QUE ACHEI ──
+  $('#achei').innerHTML = `
+    <section class="cartao"><h2>O pedido</h2>
+      <p>Você ditou as regras da escala numa conversa — 5x2 das 19:00 às 03:40, folga de domingo emendada com a segunda, ninguém folga sexta e sábado, gerente e supervisora nunca de folga juntas, a véspera de Natal e de Ano-Novo fechadas, a chapeira cobrindo a auxiliar — e perguntou se o presidente poderia fazer o mesmo pelo Regem: dizer as regras como um pedido e receber a escala do período pronta.</p>
+      <p><b>Dá, e o Regem já tem metade do caminho.</b> A outra metade é o que mostrou o próprio caso de 21/12: com sete regras ao mesmo tempo, a troca que parecia simples (a supervisora folgou um domingo fora da escala) pedia mexer em quatro pessoas, e isso só apareceu na terceira rodada de conferência.</p></section>
+    <section class="cartao"><h2>O que já existe e é aproveitado</h2><ul>
+      <li><b>A conferência da lei</b>, a mesma das telas: 2 folgas por semana desde 16/12/2026, até 42 horas, 11 horas entre um turno e outro, a folga de 24 horas de verdade, no máximo 6 dias seguidos, o domingo de folga a cada 2 semanas para as mulheres (a cada 3 para os demais), o menor de 18 fora da noite.</li>
+      <li><b>O "Gerar escala"</b>, pessoa por pessoa, com as folgas da semana — continua para quem prefere.</li>
+      <li><b>Feriados e dias especiais</b> (a loja fechada vira folga de todas), <b>o turno oferecido aos intermitentes</b> e <b>a vaga CLT do turno que fica em aberto</b>, da Contratação.</li>
+      <li><b>O Mister</b>: já lê a escala, já sabe pedir o "Gerar escala" e já tem o PIN de aprovação.</li></ul></section>
+    <section class="cartao"><h2>O que falta</h2><ul>
+      <li><b>Regras da loja, não só de cada pessoa</b>: "fulana e beltrana nunca folgam juntas", "pelo menos 1 na frente e 2 na cozinha", "domingo emenda com segunda".</li>
+      <li><b>Um montador</b>, que monte todas as pessoas juntas para o período inteiro, em vez de uma por vez.</li>
+      <li><b>A conversa</b> que transforma o que o presidente diz nessas regras.</li>
+      <li><b>A conferência de verdade da escala gravada</b>: hoje a lei só é conferida quando se cria; uma mudança à mão no meio do mês não confere as outras pessoas nem as regras da loja. Foi o que fiz à mão em 21/12 — vira um botão.</li></ul></section>
+    <section class="cartao"><h2>Quem monta a grade: o Regem, não a IA</h2>
+      <p>A IA é boa para entender o que você quer dizer. Para encaixar sete pessoas em 28 dias respeitando a lei e as suas regras, ela erra do mesmo jeito que a gente erra no olho: a grade parece certa e quebra uma regra que cruza com outra. Por isso o desenho é:</p>
+      <ol class="lista-simples"><li><b>A IA entende</b> e escreve as regras numa lista que você confere ("Entendi assim").</li><li><b>O montador do Regem monta</b>: testa as combinações e acha uma escala que cumpre tudo — ou mostra exatamente o que não cabe.</li><li><b>O Regem confere</b> pela mesma conta da lei das telas, antes de mostrar.</li><li><b>Você publica</b> com o PIN de aprovação.</li></ol>
+      <p class="peq sub">O montador é um otimizador de código aberto (HiGHS) que roda dentro do próprio Regem — não paga nada, não manda dado para fora e responde em segundos para uma loja.</p></section>
+    <section class="cartao"><h2>Como o mercado faz</h2><div class="comparar">
+      <div class="bloco"><h3>Lá fora</h3><p class="peq">Os sistemas de escala para restaurante (7shifts, Fourth, Connecteam) montam a escala sozinhos a partir da disponibilidade, da função e da previsão de movimento, com regras ajustáveis por loja. Todos deixam a publicação com o gerente: o automático propõe, a pessoa decide.</p></div>
+      <div class="bloco"><h3>No Brasil</h3><p class="peq">Na busca de 21/12 não apareceu sistema de restaurante que monte a escala pela lei brasileira (2 folgas, domingo das mulheres, 42 horas). Um texto do setor lembra o ponto que importa: a IA sozinha "não conhece as regras trabalhistas", é preciso conferir antes de divulgar. É o que o Regem já faz.</p></div>
+      <div class="bloco"><h3>O que pegamos</h3><p class="peq">Regras por loja; o automático propõe e o presidente publica; o turno que sobra vai aos intermitentes. O que é nosso: a conversa, a lei brasileira conferida em todo caminho e a mudança do dia a dia com o menor número de trocas.</p></div></div>
+      <p class="peq sub" style="margin-top:10px">Fontes no fim de "Notas e decisões".</p></section>`;
+
+  // ── 2 · MONTAR PELA CONVERSA ──
+  const RC = (tipo, txt, meta) => `<div class="rc"><span class="tipo">${tipo}</span><span class="txt">${txt}</span>${meta ? `<span class="meta">${meta}</span>` : ''}</div>`;
+  const REGRAS_MONTAGEM = [
+    ['Horário', '19:00 às 03:40, 1 hora de pausa depois das 22:00', 'todas · obrigatória'],
+    ['Tipo de escala', '5x2', 'todas · obrigatória'],
+    ['Folga', 'Domingo de folga emenda com a segunda', 'todas · obrigatória'],
+    ['Folga', 'Ninguém folga na sexta nem no sábado', 'todas · obrigatória'],
+    ['Nunca juntas', 'Marta e Rosa nunca folgam no mesmo dia', 'obrigatória'],
+    ['Mínimo do dia', 'Todo dia: 1 na frente e 2 na cozinha', 'obrigatória'],
+    ['Quem cobre', 'A chapeira pode cobrir a auxiliar', 'cozinha'],
+    ['Pausas', 'No máximo 2 da cozinha em pausa ao mesmo tempo', 'sugerida pelo Regem · você aceitou'],
+  ];
+  const montarHtml = (m) => {
+    const conversa = m === 'semia'
+      ? `<div class="faixa info"><span><b>A conversa com IA está desligada nesta loja.</b> As regras entram pelo formulário, com os tipos prontos, e o montador funciona igual. Ligar a conversa: Mister › IA e uso — custa centavos de dólar por conversa.</span><button type="button" class="btn btn-peq" data-toast="Abre Mister › IA e uso.">Ver o preço</button></div>
+         <div class="cartao"><h2>Nova regra</h2><div class="campo"><label for="f-tipo">Tipo</label><select id="f-tipo"><option>Nunca juntas</option><option>Mínimo do dia</option><option>Folga: dias em que ninguém folga</option><option>Folga: domingo emenda com a segunda</option><option>Quem cobre quem</option><option>Pausas</option><option>Fato (o que já aconteceu ou foi combinado)</option><option>Preferência de uma pessoa</option></select></div>
+         <div class="campo"><span class="rot" id="f-pes-r">Quem</span><div class="pessoas" role="group" aria-labelledby="f-pes-r">${P.map((p) => `<label class="chip"><input type="checkbox" ${['marta', 'rosa'].includes(p.id) ? 'checked' : ''}> ${p.nome}</label>`).join('')}</div></div>
+         <div class="campo"><span class="rot" id="f-forca-r">Vale como</span><div class="radios" role="radiogroup" aria-labelledby="f-forca-r"><label><input type="radio" name="f-forca" checked> Obrigatória — o montador nunca quebra</label><label><input type="radio" name="f-forca"> Preferência — cumpre quando der e diz quando não deu</label></div></div>
+         <button type="button" class="btn pri" data-toast="Regra acrescentada à lista desta montagem.">Acrescentar</button></div>`
+      : `<div class="conversa"><div class="c-cab"><h2>Conversa</h2><span class="selo info">IA da empresa</span></div><div class="c-corpo">
+          <div class="msg eu"><span class="quem">Você</span>Monta a escala de fevereiro. Todas 5x2, das 19h às 3h40, 1 hora de pausa depois das 22h. A loja fecha o atendimento às 3h.</div>
+          <div class="msg regem"><span class="quem">Regem</span>Entendi assim:<div class="entendi">${RC('Período', '01/02 a 28/02', '7 pessoas da Loja Centro')}${RC('Horário', '19:00 às 03:40, 1 hora de pausa depois das 22:00', 'todas')}${RC('Tipo de escala', '5x2', 'todas')}</div></div>
+          <div class="msg eu"><span class="quem">Você</span>Domingo de folga sempre emendado com a segunda, ninguém folga sexta e sábado. Marta e Rosa nunca folgam juntas. Todo dia tem que ter alguém na frente e pelo menos duas na cozinha. A chapeira cobre a auxiliar.</div>
+          <div class="msg regem"><span class="quem">Regem</span>Mais cinco regras:<div class="entendi">${RC('Folga', 'Domingo de folga emenda com a segunda', 'obrigatória')}${RC('Folga', 'Ninguém folga na sexta nem no sábado', 'obrigatória')}${RC('Nunca juntas', 'Marta e Rosa', 'obrigatória')}${RC('Mínimo do dia', '1 na frente (Marta ou Lia) e 2 na cozinha', 'obrigatória')}${RC('Quem cobre', 'Chapeira pode cobrir a auxiliar', 'cozinha')}</div></div>
+          ${m === 'duvida' ? `<div class="msg regem"><span class="quem">Regem</span>Uma dúvida antes de montar: com a pausa depois das 22h, a cozinha pode ficar vazia se todas pararem juntas. Quer que eu reveze?<div class="entendi">${RC('Pausas', 'No máximo 2 da cozinha em pausa ao mesmo tempo', 'sugestão')}</div><div class="botoes"><button type="button" class="btn btn-peq pri" data-toast="Regra das pausas aceita.">Sim, assim</button><button type="button" class="btn btn-peq" data-toast="Diga do seu jeito na conversa.">Do meu jeito</button></div></div>` : `<div class="msg regem"><span class="quem">Regem</span>A lei já vale sem você dizer — 2 folgas por semana, até 42 horas, domingo de folga a cada 2 semanas para as mulheres. Revezei as pausas para a cozinha não ficar vazia (você aceitou). Pode montar.</div>`}
+        </div><form class="c-escrever" data-toast="Na versão de verdade, a IA responde aqui."><label for="c-txt" class="sr">Escreva para o Regem</label><textarea id="c-txt" placeholder="Ex.: a Bia entra de férias de 08 a 21"></textarea><button class="btn pri" type="submit">Enviar</button></form></div>`;
+    const direita = `<div class="lado-direito">
+      <section class="cartao"><h2>O que vai ser montado</h2>
+        <div class="periodo"><label for="p-de">De<input id="p-de" type="date" value="2027-02-01"></label><label for="p-ate">Até<input id="p-ate" type="date" value="2027-02-28"></label></div>
+        <p class="peq sub" style="margin-top:8px">7 pessoas: ${P.map((p) => p.nome).join(', ')}. As de férias ou afastadas no período ficam de fora sozinhas.</p></section>
+      <section class="cartao"><h2>Regras desta montagem <span class="mono sub">${REGRAS_MONTAGEM.length}</span></h2><p class="sub peq">As que ficarem marcadas viram regras da loja e valem nas próximas montagens.</p>
+        <div class="mini-regras">${REGRAS_MONTAGEM.map(([t, x, mt]) => `<div class="rc"><span class="tipo">${t}</span><span class="txt">${x}</span><span class="meta">${mt}</span></div>`).join('')}</div>
+        <p class="peq" style="margin-top:10px"><span class="selo info">Da lei</span> 8 regras fixas, sempre ligadas.</p></section>
+      ${m === 'montando'
+        ? `<div class="faixa info" role="status"><span><b>Montando…</b> testando as combinações de 7 pessoas em 28 dias. Leva alguns segundos.</span></div>`
+        : `<button type="button" class="btn pri" id="ir-previa">Montar a escala</button>`}
+    </div>`;
+    return `<div class="montar">${conversa}${direita}</div>`;
+  };
+  let mEstado = 'conversa';
+  const desenharMontar = () => {
+    $('#montar').innerHTML = montarHtml(mEstado);
+    $('#ir-previa')?.addEventListener('click', () => $('.aba[data-aba="previa"]').click());
+    $$('[data-toast]', $('#montar')).forEach((b) => b.addEventListener(b.tagName === 'FORM' ? 'submit' : 'click', (e) => { e.preventDefault(); avisar(b.dataset.toast); }));
+  };
+  $$('[data-m]').forEach((b) => b.addEventListener('click', () => { mEstado = b.dataset.m; $$('[data-m]').forEach((x) => x.setAttribute('aria-pressed', String(x === b))); desenharMontar(); }));
+
+  // ── 3 · REGRAS DA ESCALA ──
+  const REGRAS = [
+    { id: 1, sit: 'valendo', tipo: 'Nunca juntas', frase: '"A Marta e a Rosa nunca podem folgar no mesmo dia."', entendeu: 'Marta e Rosa · nenhum dia de folga em comum', forca: 'obrigatória', origem: 'conversa de 21/12, você', gerente: true },
+    { id: 2, sit: 'valendo', tipo: 'Folga', frase: '"Domingo de folga sempre emendado com a segunda."', entendeu: 'Quem folga no domingo folga também na segunda seguinte · todas', forca: 'obrigatória', origem: 'conversa de 21/12, você', gerente: true },
+    { id: 3, sit: 'valendo', tipo: 'Folga', frase: '"Ninguém folga sexta e sábado."', entendeu: 'Sexta e sábado sem folga · todas', forca: 'obrigatória', origem: 'conversa de 21/12, você', gerente: true },
+    { id: 4, sit: 'valendo', tipo: 'Mínimo do dia', frase: '"Todo dia tem que ter alguém na frente e pelo menos duas na cozinha."', entendeu: 'Frente ≥ 1 (Gerente, Atendente) · Cozinha ≥ 2 (Supervisora, Chapeira, Auxiliar) · todos os dias', forca: 'obrigatória', origem: 'conversa de 21/12, você', gerente: true },
+    { id: 5, sit: 'valendo', tipo: 'Quem cobre', frase: '"A chapeira serve de auxiliar quando tiver mais de uma."', entendeu: 'Chapeira conta como auxiliar de cozinha · quando houver 2 chapeiras ou mais no dia', forca: 'obrigatória', origem: 'conversa de 20/12, você', gerente: true },
+    { id: 6, sit: 'valendo', tipo: 'Dia fechado', frase: '"Nas vésperas a loja não abre, usa como folga."', entendeu: '24/12 e 31/12 fechados · folga de todas, no lugar da folga do meio da semana', forca: 'obrigatória', origem: 'conversa de 20/12, você · usa os dias especiais', gerente: true },
+    { id: 7, sit: 'valendo', tipo: 'Pausas', frase: 'Sugerida pelo Regem, aceita por você.', entendeu: 'No máximo 2 da cozinha em pausa ao mesmo tempo', forca: 'obrigatória', origem: 'montagem de fevereiro', gerente: true },
+    { id: 8, sit: 'pref', tipo: 'Preferência', frase: '"Não quero a Rosa folgando dois domingos seguidos."', entendeu: 'Rosa · evitar 2 domingos de folga seguidos', forca: 'preferência', origem: 'conversa de 21/12, você', gerente: true },
+    { id: 9, sit: 'pref', tipo: 'Preferência', frase: '"A Bia prefere folgar na quarta."', entendeu: 'Bia · folga do meio da semana de preferência na quarta', forca: 'preferência', origem: 'gerente Marta, 03/02', gerente: true },
+    { id: 10, sit: 'pausada', tipo: 'Mínimo do dia', frase: '"Domingo, duas na frente."', entendeu: 'Domingo · Frente ≥ 2', forca: 'obrigatória', origem: 'você, 05/02 · pausada: 4 turnos sem gente por mês', gerente: true },
+  ];
+  const LEI = ['2 folgas por semana (desde 16/12/2026)', 'Até 42 horas por semana', '11 horas entre um turno e outro, e a folga de 24 horas de verdade', 'No máximo 6 dias seguidos de trabalho', 'Domingo de folga a cada 2 semanas para as mulheres, a cada 3 para os demais', 'Menor de 18 fora do horário das 22h às 5h', 'Pausa de 1 a 2 horas em turno de mais de 6 horas', 'Teto de horas do dia'];
+  let rEstado = 'lista', rSit = 'valendo', rPerfil = 'presidente', rBusca = '';
+  const SITS = [['valendo', 'Valendo'], ['pref', 'Preferências'], ['lei', 'Da lei'], ['pausada', 'Pausadas']];
+  const desenharRegras = () => {
+    $('#r-perfil').textContent = rPerfil;
+    const alvo = $('#regras');
+    if (rEstado === 'carregando') { $('#r-conta').textContent = ''; alvo.innerHTML = `<div class="carregando" aria-busy="true"><div class="linha-falsa"></div><div class="linha-falsa"></div><div class="linha-falsa"></div></div>`; return; }
+    if (rEstado === 'erro') { $('#r-conta').textContent = ''; alvo.innerHTML = `<div class="faixa crit" role="alert"><span><b>Não deu para ler as regras agora.</b> A escala continua como está; montar e conferir esperam a leitura.</span><button type="button" class="btn btn-peq" data-toast="Lendo de novo…">Tentar de novo</button></div>`; return; }
+    if (rEstado === 'vazio') { $('#r-conta').textContent = '· 0'; alvo.innerHTML = `<div class="regra-lei">As 8 regras da lei já valem, mesmo sem nenhuma regra da loja.</div><div class="vazio"><p><b>Nenhuma regra desta loja ainda.</b></p><p class="peq">Diga como a escala tem que ser em "Montar escala", ou acrescente uma regra aqui.</p><div style="display:flex;flex-wrap:wrap;gap:8px;justify-content:center;margin-top:10px"><button type="button" class="btn pri" data-toast="Abre Montar escala.">Montar escala</button><button type="button" class="btn" id="r-nova-2">＋ Nova regra</button></div></div>`; $('#r-nova-2').addEventListener('click', abrirRegraNova); return; }
+    const conta = { valendo: REGRAS.filter((r) => r.sit === 'valendo').length, pref: REGRAS.filter((r) => r.sit === 'pref').length, lei: LEI.length, pausada: REGRAS.filter((r) => r.sit === 'pausada').length };
+    $('#r-conta').textContent = `· ${REGRAS.length}`;
+    const lista = rSit === 'lei'
+      ? LEI.filter((t) => t.toLowerCase().includes(rBusca)).map((t) => `<li class="item lei"><div><div class="texto">${t}</div><div class="meta"><span class="selo info">🔒 Da lei</span><span>Não se desliga. Quando não cabe, o Regem deixa o turno sem gente e diz o motivo.</span></div></div></li>`).join('')
+      : REGRAS.filter((r) => r.sit === rSit && (r.frase + r.entendeu + r.tipo).toLowerCase().includes(rBusca)).map((r) => `<li class="item"><div><div class="texto">${esc(r.frase)}</div><div class="entendeu">O Regem entendeu: <b>${r.tipo}</b> · ${r.entendeu}</div><div class="meta"><span class="selo ${r.forca === 'obrigatória' ? 'neutro' : 'gold'}">${r.forca}</span><span>${r.origem}</span></div></div><div class="acoes"><button type="button" class="btn btn-peq" data-reg="${r.id}">Mudar</button>${r.sit === 'pausada' ? `<button type="button" class="btn btn-peq" data-toast="Regra voltou a valer. A próxima montagem a usa.">Voltar a valer</button>` : `<button type="button" class="btn btn-peq" data-toast="Regra pausada. A escala publicada não muda.">Pausar</button>`}<button type="button" class="btn btn-peq perigo" data-exc="${r.id}">Excluir</button></div></li>`).join('');
+    alvo.innerHTML = `${rPerfil === 'gerente' ? `<div class="faixa info"><span>Você vê as regras da sua loja. Mudanças suas valem para a sua loja; o presidente vê quem mudou.</span></div>` : ''}
+      <div class="situacoes" role="group" aria-label="Situações">${SITS.map(([k, t]) => `<button type="button" class="sit" data-sit="${k}" aria-pressed="${k === rSit}">${t}<b>${conta[k]}</b></button>`).join('')}</div>
+      <div class="filtros"><label for="r-busca" class="sr">Buscar regra</label><input id="r-busca" type="search" placeholder="Buscar regra ou pessoa" value="${esc(rBusca)}"><label for="r-tipo" class="sr">Tipo</label><select id="r-tipo"><option>Todos os tipos</option><option>Nunca juntas</option><option>Mínimo do dia</option><option>Folga</option><option>Quem cobre</option><option>Pausas</option><option>Preferência</option><option>Fato</option></select></div>
+      ${lista ? `<ul class="itens">${lista}</ul>` : `<div class="vazio">Nenhuma regra com essa busca.</div>`}`;
+    $$('.sit', alvo).forEach((b) => b.addEventListener('click', () => { rSit = b.dataset.sit; desenharRegras(); }));
+    $('#r-busca').addEventListener('input', (e) => { rBusca = e.target.value.toLowerCase(); const pos = e.target.selectionStart; desenharRegras(); const i = $('#r-busca'); i.focus(); i.setSelectionRange(pos, pos); });
+    $$('[data-reg]', alvo).forEach((b) => b.addEventListener('click', () => abrirRegra(REGRAS.find((r) => r.id === Number(b.dataset.reg)))));
+    $$('[data-exc]', alvo).forEach((b) => b.addEventListener('click', () => abrirDialogo('Excluir esta regra?', `<p>${esc(REGRAS.find((r) => r.id === Number(b.dataset.exc)).frase)}</p><p class="peq sub">A escala já publicada não muda. A próxima montagem e a conferência deixam de usar a regra. Fica no histórico.</p><div class="acoes"><button type="button" class="btn" data-fd>Cancelar</button><button type="button" class="btn perigo" data-fd data-toast-d="Regra excluída.">Excluir</button></div>`)));
+    $$('[data-toast]', alvo).forEach((b) => b.addEventListener('click', () => avisar(b.dataset.toast)));
+  };
+  const abrirRegra = (r) => abrirGaveta('Regra da escala', `
+    <div class="campo"><span class="rot">O que foi dito</span><p>${esc(r.frase)}</p><span class="ajuda">${r.origem}</span></div>
+    <div class="campo"><label for="g-tipo">Tipo</label><select id="g-tipo"><option>${r.tipo}</option><option>Nunca juntas</option><option>Mínimo do dia</option><option>Folga</option><option>Quem cobre</option><option>Pausas</option><option>Preferência</option><option>Fato</option></select></div>
+    <div class="campo"><span class="rot" id="g-pes-r">Quem</span><div class="pessoas" role="group" aria-labelledby="g-pes-r">${P.map((p) => `<label class="chip"><input type="checkbox" ${r.entendeu.includes(p.nome) || r.entendeu.includes('todas') ? 'checked' : ''}> ${p.nome}</label>`).join('')}</div></div>
+    <div class="campo"><span class="rot" id="g-forca-r">Vale como</span><div class="radios" role="radiogroup" aria-labelledby="g-forca-r"><label><input type="radio" name="g-forca" ${r.forca === 'obrigatória' ? 'checked' : ''}> Obrigatória — o montador nunca quebra; se não couber, o turno fica sem gente e aparece o motivo</label><label><input type="radio" name="g-forca" ${r.forca === 'preferência' ? 'checked' : ''}> Preferência — cumpre quando der e diz quando não deu</label></div></div>
+    <div class="campo"><span class="rot">Vale de / até</span><div class="periodo"><label for="g-de">De<input id="g-de" type="date" value="2027-01-01"></label><label for="g-ate">Até (vazio = sempre)<input id="g-ate" type="date"></label></div></div>
+    <div class="campo"><span class="rot">Histórico</span><ul class="historico"><li>21/12 05:52 · criada pela conversa (você)</li><li>21/12 06:30 · usada na conferência da escala de janeiro</li><li>03/02 · usada na montagem de fevereiro</li></ul></div>`,
+    [['Salvar', 'pri', () => { fecharGaveta(); avisar('Regra salva. A escala publicada não muda; a próxima conferência já usa.'); }], ['Cancelar', '', fecharGaveta]]);
+  const abrirRegraNova = () => abrirGaveta('Nova regra', `
+    <div class="campo"><label for="n-frase">Escreva como você fala</label><textarea id="n-frase" placeholder="Ex.: a Dora não pode trabalhar mais de 4 noites seguidas"></textarea><span class="ajuda">O Regem mostra o que entendeu antes de guardar. Com a conversa desligada, escolha o tipo abaixo.</span></div>
+    <div class="campo"><label for="n-tipo">Ou escolha o tipo</label><select id="n-tipo"><option>Nunca juntas</option><option>Mínimo do dia</option><option>Folga: dias sem folga</option><option>Folga: domingo emenda com a segunda</option><option>Quem cobre quem</option><option>Pausas</option><option>Fato (o que já aconteceu ou foi combinado)</option><option>Preferência de uma pessoa</option></select></div>`,
+    [['Ver o que o Regem entendeu', 'pri', () => avisar('Na versão de verdade, aparece "Entendi assim" com a regra pronta para conferir.')], ['Cancelar', '', fecharGaveta]]);
+  $('#r-nova').addEventListener('click', abrirRegraNova);
+  $$('[data-r]').forEach((b) => b.addEventListener('click', () => { rEstado = b.dataset.r; $$('[data-r]').forEach((x) => x.setAttribute('aria-pressed', String(x === b))); desenharRegras(); }));
+  $('[data-rp]').addEventListener('click', (e) => { rPerfil = rPerfil === 'gerente' ? 'presidente' : 'gerente'; e.currentTarget.setAttribute('aria-pressed', String(rPerfil === 'gerente')); desenharRegras(); });
+
+  // ── 4 · PRÉVIA E PUBLICAR ──
+  let pEstado = 'pronta', pSemana = 0, pParte = 'grade';
+  const semanaDias = (s) => Array.from({ length: 7 }, (_, i) => s * 7 + i + 1);
+  const gradeHtml = (folgas, marcaMuda = {}, furos = []) => {
+    const ss = `<div class="semanas" role="group" aria-label="Semana">${[0, 1, 2, 3].map((s) => `<button type="button" class="parte" data-sem="${s}" aria-pressed="${s === pSemana}">${dd(s * 7 + 1)}/02 a ${dd(s * 7 + 7)}/02</button>`).join('')}</div>`;
+    const dias = semanaDias(pSemana);
+    const cab = `<div class="gh gp">Pessoa</div>${dias.map((n) => `<div class="gh">${diaSem(n)}<br><span class="mono">${dd(n)}</span></div>`).join('')}`;
+    const linhas = P.map((p) => `<div class="gp">${p.nome}<small>${p.funcao}</small></div>${dias.map((n) => { const t = trabalha(p.id, n, folgas); const m = (marcaMuda[p.id] || []).includes(n); return `<div class="${t ? 't' : 'f'}${m ? ' muda' : ''}" aria-label="${p.nome}, ${diaSem(n)} ${dd(n)}: ${t ? 'trabalha' : 'folga'}${m ? ', muda' : ''}">${t ? '19–03:40' : 'Folga'}</div>`; }).join('')}`).join('');
+    const furoLinha = furos.length ? `<div class="gp" style="color:var(--crit)">Sem gente<small>turno a cobrir</small></div>${dias.map((n) => furos.includes(n) ? `<div class="furo">1 na frente</div>` : '<div></div>').join('')}` : '';
+    const cartoes = P.map((p) => `<div class="gc"><div class="nome">${p.nome}</div><div class="funcao">${p.funcao}</div><div class="dias">${dias.map((n) => { const t = trabalha(p.id, n, folgas); const m = (marcaMuda[p.id] || []).includes(n); return `<span class="d${t ? '' : ' f'}${m ? ' muda' : ''}">${diaSem(n)} ${dd(n)}: ${t ? 'trabalha' : 'folga'}</span>`; }).join('')}</div></div>`).join('') + (furos.length ? `<div class="gc" style="border-color:#E3B5B5"><div class="nome" style="color:var(--crit)">Turnos sem gente</div><div class="dias">${dias.filter((n) => furos.includes(n)).map((n) => `<span class="d" style="background:var(--crit-bg)">${diaSem(n)} ${dd(n)}: falta 1 na frente</span>`).join('') || '<span class="peq sub">nenhum nesta semana</span>'}</div></div>` : '');
+    return `${ss}<div class="grade" role="table" aria-label="Escala da semana">${cab}${linhas}${furoLinha}</div><div class="grade-cartoes">${cartoes}</div>
+      <div class="legenda"><span><i style="background:#fff"></i> trabalha 19:00–03:40</span><span><i style="background:var(--folga)"></i> folga</span>${Object.keys(marcaMuda).length ? '<span><i style="box-shadow:inset 0 0 0 2px var(--gold)"></i> muda</span>' : ''}${furos.length ? '<span><i style="background:var(--crit-bg)"></i> turno sem gente</span>' : ''}</div>`;
+  };
+  const coberturaHtml = (folgas, furos = []) => `<div class="cob">${Array.from({ length: 28 }, (_, i) => i + 1).map((n) => {
+      const vivos = P.filter((p) => trabalha(p.id, n, folgas));
+      const frente = vivos.filter((p) => p.area === 'frente').map((p) => p.nome);
+      const coz = vivos.filter((p) => p.area === 'cozinha').map((p) => p.nome);
+      const lider = vivos.some((p) => ['marta', 'rosa'].includes(p.id));
+      const furo = furos.includes(n);
+      return `<div class="cob-dia${furo ? ' ruim' : ''}"><span class="dd">${diaSem(n)} ${dd(n)}</span><span class="partes-dia"><span>Frente: <b>${frente.join(', ')}</b>${furo ? ' <span class="selo crit">falta 1</span>' : ''}</span><span>Cozinha: <b>${coz.join(', ')}</b></span><span>${lider ? 'Gerente ou supervisora ✓' : '<span class="selo crit">sem gerente nem supervisora</span>'}</span></span></div>`;
+    }).join('')}</div>`;
+  const DOMINGOS = [7, 14, 21, 28];
+  const previaHtml = () => {
+    if (pEstado === 'erro') return `<div class="faixa crit" role="alert"><span><b>Não deu para montar agora</b> (o servidor demorou mais de 20 segundos). Nada foi gravado; a escala continua como está.</span><button type="button" class="btn btn-peq" data-toast="Montando de novo…">Tentar de novo</button></div>`;
+    if (pEstado === 'impossivel') return `<div class="cab"><h1>Não cabe do jeito que está</h1><p class="sub">Nenhuma escala de fevereiro cumpre todas as regras obrigatórias juntas. Nada foi gravado.</p></div>
+      <section class="cartao"><h2>O que trava</h2><p>A regra <b>"Marta, Rosa e Lia: nenhuma folga junto com outra"</b> não cabe com a lei do domingo: as três precisam de um domingo de folga a cada 2 semanas. Em cada 2 domingos elas precisam de 3 folgas, e só cabem 2 sem folgarem juntas.</p>
+        <p class="peq sub">A lei não se desliga. As saídas mexem na sua regra ou trazem alguém de fora.</p></section>
+      <section class="cartao"><h2>Saídas</h2><div class="opcoes">
+        <div class="opcao rec"><div class="linha-op"><span class="selo ok">Recomendada</span><b>Deixar a Lia folgar junto no domingo</b></div><p class="peq">A regra fica "Marta e Rosa nunca juntas" (como antes) e a Lia folga no domingo com uma delas. A frente fica com a outra.</p><div><button type="button" class="btn btn-peq pri" data-toast="Regra ajustada. Montando de novo…">Ajustar e montar</button></div></div>
+        <div class="opcao"><div class="linha-op"><b>Manter a regra e cobrir com intermitente</b></div><p class="peq">2 domingos sem uma das três por mês, cobertos por quem está no banco de intermitentes (Pessoas › Contratação).</p><div><button type="button" class="btn btn-peq" data-toast="Montando com 2 turnos para oferecer…">Montar assim</button></div></div></div></section>`;
+    const furos = pEstado === 'furos' ? DOMINGOS : [];
+    const muda = pEstado === 'mudou' ? { lia: [9, 10] } : {};
+    const nRegras = pEstado === 'furos' ? 9 : 8;
+    const kpis = `<div class="resumo">
+      <div class="kpi"><div class="n">140</div><div class="r">turnos de 7 pessoas, 01/02 a 28/02</div></div>
+      <div class="kpi"><div class="n">0</div><div class="r">avisos da lei</div></div>
+      <div class="kpi"><div class="n">${pEstado === 'furos' ? '8 de 9' : '8 de 8'}</div><div class="r">regras suas cumpridas${pEstado === 'furos' ? ' (falta "domingo, duas na frente")' : ''}</div></div>
+      <div class="kpi"><div class="n">${furos.length}</div><div class="r">turnos sem gente</div></div>
+      <div class="kpi"><div class="n">38h20</div><div class="r">por semana, cada pessoa (limite 42h)</div></div></div>`;
+    const faixas = pEstado === 'furos'
+      ? `<div class="faixa warn"><span><b>4 turnos sem gente:</b> os domingos 07, 14, 21 e 28 ficam com 1 na frente, e a regra pede 2. Ninguém da loja cobre sem quebrar a lei — a Marta e a Lia já trabalham ou estão na folga obrigatória.</span><span style="display:flex;flex-wrap:wrap;gap:8px"><button type="button" class="btn btn-peq pri" data-toast="Os 4 turnos vão para Escalas › Turnos oferecidos, ao publicar.">Oferecer aos intermitentes</button><button type="button" class="btn btn-peq" data-toast="A regra vira preferência. Montando de novo…">Virar preferência</button></span></div>`
+      : pEstado === 'mudou'
+        ? `<div class="faixa warn" role="alert"><span><b>A escala de fevereiro mudou depois desta montagem</b> — a Marta trocou a folga da Lia de quarta 10 para terça 09, às 14:02. Publicar agora desfaria a troca dela.</span><span style="display:flex;flex-wrap:wrap;gap:8px"><button type="button" class="btn btn-peq pri" data-toast="Montando de novo, com a troca da Marta como fato…">Montar de novo com a troca</button><button type="button" class="btn btn-peq" data-toast="Abre a escala publicada.">Ver a troca</button></span></div>`
+        : `<div class="faixa ok"><span><b>Tudo cabe.</b> A lei e as 8 regras da loja cumpridas; todo dia tem alguém na frente, duas ou mais na cozinha e a gerente ou a supervisora.</span></div>`;
+    const partes = `<div class="partes" role="group" aria-label="Parte da prévia">${[['grade', 'Grade'], ['cobertura', 'Cobertura do dia'], ['muda', 'O que muda'], ['domingos', 'Domingos']].map(([k, t]) => `<button type="button" class="parte" data-pp="${k}" aria-pressed="${k === pParte}">${t}</button>`).join('')}</div>`;
+    let corpo = '';
+    if (pParte === 'grade') corpo = gradeHtml(FOLGAS, muda, furos);
+    if (pParte === 'cobertura') corpo = coberturaHtml(FOLGAS, furos);
+    if (pParte === 'muda') corpo = `<div class="muda-lista"><div class="muda-item"><b>Nada publicado ainda em fevereiro.</b><span class="peq sub">Ao publicar, as 7 pessoas veem a escala no app do colaborador. A lista "quem precisa saber" aparece quando uma escala publicada muda.</span></div></div>`;
+    if (pParte === 'domingos') corpo = `<div class="muda-lista">${DOMINGOS.map((n) => `<div class="muda-item"><b>Domingo ${dd(n)}/02</b><span class="peq">Folga: ${P.filter((p) => !trabalha(p.id, n)).map((p) => p.nome).join(', ')} · Trabalham: ${P.filter((p) => trabalha(p.id, n)).map((p) => p.nome).join(', ')}</span></div>`).join('')}<p class="peq sub">Cada uma folga um domingo a cada 2 semanas, sempre emendado com a segunda. Marta e Rosa se alternam.</p></div>`;
+    return `<div class="cab linha"><div><h1>Prévia · fevereiro de 2027</h1><p class="sub">Montada às 09:14 com as ${nRegras} regras da loja e as 8 da lei. Nada está gravado ainda.</p></div>
+      <div class="acoes-topo"><button type="button" class="btn" data-toast="Volta à conversa com as regras como estão.">Voltar e mudar regras</button><button type="button" class="btn pri" id="publicar" ${pEstado === 'mudou' ? 'disabled' : ''}>Publicar</button></div></div>
+      ${faixas}${kpis}${partes}<div class="cartao">${corpo}</div>`;
+  };
+  const desenharPrevia = () => {
+    const alvo = $('#previa');
+    alvo.innerHTML = previaHtml();
+    $$('[data-sem]', alvo).forEach((b) => b.addEventListener('click', () => { pSemana = Number(b.dataset.sem); desenharPrevia(); $(`[data-sem="${pSemana}"]`).focus(); }));
+    $$('[data-pp]', alvo).forEach((b) => b.addEventListener('click', () => { pParte = b.dataset.pp; desenharPrevia(); $(`[data-pp="${pParte}"]`).focus(); }));
+    $$('[data-toast]', alvo).forEach((b) => b.addEventListener('click', () => avisar(b.dataset.toast)));
+    $('#publicar')?.addEventListener('click', () => abrirDialogo('Publicar a escala de fevereiro?', `
+      <p>140 turnos de 7 pessoas, de 01/02 a 28/02. Cada uma vê a escala no app do colaborador.${pEstado === 'furos' ? ' Os 4 turnos sem gente vão para os intermitentes.' : ''}</p>
+      <p class="peq sub">As regras marcadas ficam guardadas para as próximas montagens. Dá para mudar depois, dia a dia ou montando de novo.</p>
+      <div class="campo"><span class="rot" id="pin-r">PIN de aprovação</span><div class="pin" role="group" aria-labelledby="pin-r">${[1, 2, 3, 4].map((i) => `<input inputmode="numeric" maxlength="1" aria-label="Dígito ${i}" autocomplete="off">`).join('')}</div><span class="ajuda">O mesmo PIN que você usa para autorizar pelo Mister.</span></div>
+      <div class="acoes"><button type="button" class="btn" data-fd>Cancelar</button><button type="button" class="btn pri" data-fd data-toast-d="Escala de fevereiro publicada. 7 pessoas veem no app.">Publicar</button></div>`));
+  };
+  $$('[data-p]').forEach((b) => b.addEventListener('click', () => { pEstado = b.dataset.p; $$('[data-p]').forEach((x) => x.setAttribute('aria-pressed', String(x === b))); desenharPrevia(); }));
+
+  // ── 5 · MUDOU ALGUMA COISA ──
+  let uEstado = 'fato';
+  const mudouHtml = () => {
+    if (uEstado === 'ferias') {
+      const furos = [16, 21, 22, 25];
+      return `<div class="cab"><h1>Férias da Lia: 15/02 a 28/02</h1><p class="sub">Você disse no Mister: "a Lia sai de férias dia 15, volta 01/03". O Regem anotou como fato e refez só a segunda metade do mês.</p></div>
+        <div class="faixa warn"><span><b>4 turnos na frente ficam sem gente:</b> ${furos.map((n) => `${diaSem(n)} ${dd(n)}`).join(', ')} — são as folgas da Marta, que a lei não deixa tirar. Na cozinha e nos outros dias, nada muda.</span><span style="display:flex;flex-wrap:wrap;gap:8px"><button type="button" class="btn btn-peq pri" data-toast="Os 4 turnos vão para Turnos oferecidos ao publicar.">Oferecer aos intermitentes</button><button type="button" class="btn btn-peq" data-toast="Abre a lista de quem do banco já trabalhou de atendente.">Ver quem poderia</button></span></div>
+        <section class="cartao"><h2>O que muda</h2><div class="muda-lista"><div class="muda-item"><b>Lia</b><span class="antes-depois">15/02 a 28/02: <s>10 turnos</s> → férias</span></div><div class="muda-item"><b>Ninguém mais muda</b><span class="peq sub">A Marta já trabalha todos os dias em que pode. Mexer na cozinha não resolve a frente.</span></div></div></section>
+        <div class="acoes-topo"><button type="button" class="btn pri" data-toast="Pede o PIN de aprovação e publica.">Publicar a mudança</button><button type="button" class="btn" data-toast="Nada muda.">Deixar como está</button></div>`;
+    }
+    if (uEstado === 'mao') {
+      return `<div class="cab"><h1>Escala da semana</h1><p class="sub">Você trocou à mão a folga da Marta de quinta 11 para quarta 10. O Regem conferiu na hora — a lei e as regras da loja, para todas as pessoas, não só para a Marta.</p></div>
+        <div class="faixa warn" role="alert"><span><b>A troca quebra 1 regra:</b> na quarta 10 folgam a Marta e a Lia — ninguém na frente ("todo dia, 1 na frente").</span><span style="display:flex;flex-wrap:wrap;gap:8px"><button type="button" class="btn btn-peq pri" data-toast="O Regem procura a menor mudança que resolve…">Resolver pelo Regem</button><button type="button" class="btn btn-peq" data-toast="A troca fica. O dia aparece como turno sem gente.">Manter assim</button><button type="button" class="btn btn-peq" data-toast="Troca desfeita.">Desfazer a troca</button></span></div>
+        <section class="cartao"><h2>Conferir a escala</h2><p>O botão <b>"Conferir"</b> fica na Escala da semana: confere o período inteiro, de todas as pessoas, pelas regras da lei e da loja — o que hoje se faz contando na mão.</p>
+          <div class="muda-lista"><div class="muda-item"><b>Lei</b><span class="peq">Nenhum aviso: horas, 2 folgas, dias seguidos, descanso e domingos.</span></div><div class="muda-item"><b>Regras da loja</b><span class="peq">8 de 9 cumpridas. Falta: frente na quarta 10.</span></div><div class="muda-item"><b>O cadastro</b><span class="peq">Sem o sexo de 3 pessoas em Cadastros › Colaboradores › Dados pessoais, o domingo delas é conferido pela regra do comércio (a cada 3 semanas).</span></div></div></section>`;
+    }
+    const antes = { rosa: [14, 15], marta: [16, 21, 22], lia: [], bia: [] };
+    return `<div class="cab"><h1>A Rosa folgou no domingo 07</h1><p class="sub">Ela estava na escala e não veio (você disse no Mister às 08:10: "a Rosa folgou ontem, trocou com a irmã"). O Regem anotou como fato e mostra o que fazer daqui para a frente.</p></div>
+      <div class="faixa info"><span><b>Já aconteceu:</b> no domingo 07 a Marta e a Rosa folgaram juntas. Fica no histórico; não há o que fazer.</span></div>
+      <section class="cartao"><h2>Daqui para a frente</h2><p class="sub">Com o domingo 07, a Rosa fica com 3 domingos seguidos de folga (31/01, 07 e 14). A lei permite. A sua preferência "não quero a Rosa folgando dois domingos seguidos" pede outra coisa — e mexe em mais gente.</p>
+        <div class="opcoes">
+          <div class="opcao rec"><div class="linha-op"><span class="selo ok">Recomendada</span><b>Deixar como está</b><span class="selo neutro">0 mudança</span></div><p class="peq">A Rosa folga também no domingo 14, como já estava. Tudo segue dentro da lei e das regras obrigatórias. A preferência fica não cumprida nesta vez, e isso aparece no histórico.</p><div><button type="button" class="btn btn-peq pri" data-toast="Nada muda. O fato fica anotado.">Deixar como está</button></div></div>
+          <div class="opcao"><div class="linha-op"><b>Cumprir a sua preferência</b><span class="selo warn">4 pessoas · 26 dias até 28/02</span></div><p class="peq">Para a Rosa trabalhar no domingo 14 sem passar dois domingos seguidos sem folga, ela e a Marta trocam os domingos até o fim do mês; a Lia e a Bia trocam também, senão um domingo fica sem ninguém na frente. 2 dias desta semana mudam em cima da hora.</p><div style="display:flex;flex-wrap:wrap;gap:8px"><button type="button" class="btn btn-peq" id="ver-op2">Ver a troca</button><button type="button" class="btn btn-peq" data-toast="Pede o PIN de aprovação e publica.">Publicar esta</button></div></div>
+        </div></section>
+      <section class="cartao" id="op2" hidden><h2>A troca, pessoa por pessoa</h2><div class="muda-lista">
+        <div class="muda-item"><b>Rosa</b><span class="antes-depois">dom 14: <s>folga</s> → trabalha · seg 15: <s>folga</s> → trabalha · dom 21: trabalha → <b>folga</b> · seg 22: trabalha → <b>folga</b> …</span></div>
+        <div class="muda-item"><b>Marta</b><span class="antes-depois">dom 14: trabalha → <b>folga</b> · dom 21: <s>folga</s> → trabalha …</span></div>
+        <div class="muda-item"><b>Lia e Bia</b><span class="antes-depois">trocam as folgas de 14/02 a 28/02 (Lia passa a folgar com a Rosa; Bia com a Marta)</span></div></div>
+        <h3 style="margin-top:12px">Quem precisa saber</h3><p class="peq">Rosa, Marta, Lia e Bia — a lista sai pronta para você avisar. Pelo app do colaborador elas já veem a escala nova; o aviso pelo WhatsApp é um ajuste que nasce desligado.</p></section>`;
+  };
+  const desenharMudou = () => {
+    const alvo = $('#mudou');
+    alvo.innerHTML = mudouHtml();
+    $$('[data-toast]', alvo).forEach((b) => b.addEventListener('click', () => avisar(b.dataset.toast)));
+    $('#ver-op2')?.addEventListener('click', (e) => { const s = $('#op2'); s.hidden = !s.hidden; e.currentTarget.setAttribute('aria-expanded', String(!s.hidden)); });
+  };
+  $$('[data-u]').forEach((b) => b.addEventListener('click', () => { uEstado = b.dataset.u; $$('[data-u]').forEach((x) => x.setAttribute('aria-pressed', String(x === b))); desenharMudou(); }));
+
+  // ── 6 · NO MISTER ──
+  const B = (q, t, h, extra = '') => `<div class="bolha ${q}">${t}${extra}<span class="hora">${h}</span></div>`;
+  const CONV = [
+    ['Montar o mês pela conversa', 'O mesmo motor da tela. A prévia abre pelo link; publicar pede o PIN.', [
+      B('meu', 'monta a escala de março igual fevereiro, mas a Bia entra de férias de 08 a 21', '09:02'),
+      B('dele', 'Montei março com as 9 regras da loja e as férias da Bia. Tudo dentro da lei. Na cozinha, 2 dias ficam com 2 pessoas só (09 e 16), que é o seu mínimo. Nenhum turno sem gente.', '09:02', '<span class="bt">Ver a prévia</span>'),
+      B('meu', 'publica', '09:05'),
+      B('dele', 'Para publicar, confirme com o seu PIN de aprovação.', '09:05', '<span class="bt">Abrir para confirmar</span>')]],
+    ['Faltou alguém hoje', 'Quem pode cobrir sem quebrar a lei, e o banco de intermitentes.', [
+      B('meu', 'a Lia faltou hoje, quem cobre?', '17:40'),
+      B('dele', 'Hoje (quinta 11) a Lia era a única na frente — a Marta está de folga. Chamar a Marta tiraria uma das 2 folgas da semana dela, e mudar a folga dela de dia quebra uma regra sua (sexta e sábado sem folga; no domingo 14 a Rosa já folga).<br><br>Dá para oferecer o turno de hoje, 19:00 às 03:40, a 3 intermitentes que já fizeram atendimento.', '17:40', '<span class="bt">Oferecer o turno</span>'),
+      B('meu', 'oferece', '17:41'),
+      B('dele', 'Oferecido a 3 pessoas. Aviso aqui quem aceitar.', '17:41')]],
+    ['Alguém folgou fora da escala', 'O fato vira trava; o Regem mostra a menor mudança e o que custa a sua preferência.', [
+      B('meu', 'a Rosa folgou ontem, trocou com a irmã', '08:10'),
+      B('dele', 'Anotei: Rosa folgou domingo 07. Ela fica com 3 domingos seguidos de folga (31/01, 07 e 14) — a lei permite e nada precisa mudar.<br><br>Se quiser cumprir a sua preferência de ela não folgar domingos seguidos, mexe em 4 pessoas até 28/02.', '08:10', '<span class="bt">Ver as duas opções</span>'),
+      B('meu', 'deixa como está', '08:12'),
+      B('dele', 'Ficou como está. O domingo 07 está anotado no histórico.', '08:12')]],
+    ['Perguntar da escala', 'Só lê. Responde pelo que está publicado.', [
+      B('meu', 'quem folga no domingo?', '11:20'),
+      B('dele', 'Domingo 14 folgam a Rosa, a Lia, a Dora e a Edna (e na segunda 15 também). Trabalham a Marta, a Clara e a Bia.', '11:20')]],
+    ['Quanto falta de gente', 'Os turnos sem gente do mês e as saídas.', [
+      B('meu', 'quanta gente falta em março?', '15:00'),
+      B('dele', 'Com a regra "domingo, duas na frente" ligada, faltam 4 turnos de atendente (os domingos). O mesmo turno ficou em aberto 4 semanas seguidas — dá para abrir uma vaga CLT de fim de semana.', '15:00', '<span class="bt">Ver a vaga sugerida</span>')]],
+    ['Gerente', 'Só a loja dele. Publicar pede o PIN dele.', [
+      B('meu', 'monta a escala da semana que vem', '10:00'),
+      B('dele', 'Montei a da Loja Centro, de 15 a 21/02, com as regras da loja. Uma mudança em relação à publicada: a Bia troca a folga de terça para quarta (a preferência dela).', '10:00', '<span class="bt">Ver a prévia</span>')]],
+  ];
+  $('#celulares').innerHTML = CONV.map(([t, s, b]) => `<article class="cel-bloco"><h3>${t}</h3><p>${s}</p><div class="cel"><div class="cel-topo"><span class="foto">M</span><div><b>Mister</b><span>online</span></div></div><div class="cel-corpo">${b.join('')}</div></div></article>`).join('') + `<p class="peq sub" style="grid-column:1/-1">O texto é exemplo: quem escreve é a IA, do jeito de cada pessoa. O que é fixo é o que ela pode fazer — montar, mostrar a prévia, oferecer turno — e o PIN para publicar.</p>`;
+
+  // ── 7 · NOTAS E DECISÕES ──
+  const DEC = [
+    ['EC-1 · Quem monta a grade', ['O montador do Regem: um otimizador que testa as combinações e acha a escala que cumpre tudo (HiGHS, código aberto, roda dentro do Regem, sem custo).', 'A IA escreve a grade e o Regem confere depois.', 'Continuar pessoa por pessoa, como o "Gerar escala" de hoje.'], 'A IA escreve uma grade que parece certa e erra nas regras que se cruzam — o caso de 21/12. O otimizador não erra a conta e diz por que não cabe.'],
+    ['EC-2 · Onde fica', ['Escalas › "Montar escala" (a conversa ao lado da prévia) e a mesma conversa no Mister.', 'Só no Mister.', 'Só na tela.'], 'Montar o mês pede ver a grade; ajustar no dia a dia cabe no WhatsApp. O motor é um só.'],
+    ['EC-3 · As regras ficam guardadas', ['Sim: "Regras da escala" da loja, com a frase de quem disse e o que o Regem entendeu, valendo nas próximas montagens e na conferência.', 'Cada montagem começa do zero.'], 'Você não precisa ditar tudo de novo todo mês; e a conferência da mudança à mão usa as mesmas regras.'],
+    ['EC-4 · Obrigatória × preferência', ['"Sempre", "nunca", "todo dia" = obrigatória; "de preferência", "se der" = preferência. Na dúvida, a IA pergunta.', 'Tudo obrigatório.'], 'Preferência que vira obrigatória trava a escala à toa.'],
+    ['EC-5 · A lei', ['Sempre obrigatória, não se desliga. A exceção que só vale com acordo coletivo (1 folga na semana, hora a mais compensada) só entra quando a loja informa o acordo.', 'Deixar quebrar com aviso, como o "Gerar escala" de hoje.'], 'Um montador que quebra a lei "com aviso" ensina a publicar errado.'],
+    ['EC-6 · Quando não cabe', ['O turno fica sem gente, com o motivo e as saídas: oferecer aos intermitentes, virar preferência, abrir vaga CLT. Nunca quebra regra obrigatória calado.', 'Quebrar a preferência mais fraca e avisar.'], 'Turno sem gente é informação: é o que você queria ver ("vejo o que vou precisar de intermitentes").'],
+    ['EC-7 · Mudança depois de publicada', ['O que aconteceu vira fato (trava) e o Regem refaz a partir de amanhã com o menor número de mudanças. Os próximos 7 dias só mudam se não houver outro jeito, marcados "em cima da hora".', 'Refazer o período inteiro.'], 'Mudar a folga de quem já se programou é o custo que importa.'],
+    ['EC-8 · Publicar', ['Com o PIN de aprovação (o mesmo do Mister), por quem já pode gerar escala hoje: o presidente, e o gerente só na loja dele.', 'Sem PIN.'], 'O computador da loja é de todos; publicar muda a vida de várias pessoas.'],
+    ['EC-9 · Avisar as pessoas', ['A lista "quem precisa saber" para a loja avisar; o app do colaborador mostra a escala nova. O aviso pelo WhatsApp é um ajuste que nasce desligado, com o preço.', 'Aviso pelo WhatsApp ligado.'], 'Custo mínimo de início: mensagem da Meta custa por envio.'],
+    ['EC-10 · A conversa com IA', ['Nasce desligada, com o preço ao lado. Sem ela, as regras entram pelo formulário (tipos prontos) e o montador funciona igual.', 'Ligada para quem já tem o Mister.'], 'O que monta a escala é grátis; a IA só traduz a frase.'],
+    ['EC-11 · Mudança à mão na grade', ['Continua. O Regem confere na hora — a lei e as regras da loja, para todas as pessoas — e oferece "Resolver pelo Regem" com a menor mudança.', 'Mudança só pela conversa ou pelo montador.'], 'Quem está acostumado com a grade não perde nada; ganha a conferência que hoje se faz à mão.'],
+  ];
+  const fontes = [
+    ['7shifts — Auto Scheduler', 'https://7shifts.com/auto-scheduler'],
+    ['Fourth — Automated restaurant scheduler', 'https://www.fourth.com/solution/workforce-management-software/automated-restaurant-scheduler'],
+    ['Connecteam — AI employee scheduling', 'https://connecteam.com/e-ai-employee-scheduling/'],
+    ['Capterra — AI employee scheduling for restaurants', 'https://www.capterra.com/resources/ai-employee-scheduling-software-for-restaurants/'],
+    ['learnaifast — Como usar IA no restaurante (escala)', 'https://learnaifast.io/pt/blog/como-usar-ia-no-restaurante-fornecedores-escala-e-posts'],
+    ['highs (npm) — o HiGHS em WebAssembly', 'https://npmjs.com/package/highs'],
+  ];
+  $('#notas').innerHTML = `<section class="cartao"><h2>O que este protótipo mostra</h2><ul>
+      <li><b>Montar pela conversa:</b> você diz as regras; o Regem mostra "Entendi assim" em cartões, pergunta o que ficou em dúvida e monta. Com a conversa desligada, o mesmo pelo formulário.</li>
+      <li><b>Regras da escala:</b> a lista da loja no modelo do Estoque (situações, busca, gaveta de mudar, excluir em diálogo) e as 8 da lei com cadeado.</li>
+      <li><b>Prévia e publicar:</b> a grade por semana (vira cartões no celular), a cobertura de cada dia, os domingos, os turnos sem gente com as saídas, o "não cabe" com o motivo e o PIN para publicar.</li>
+      <li><b>Mudou alguma coisa:</b> a folga fora da escala (o caso de 21/12), as férias no meio do mês e a mudança à mão com a conferência na hora.</li>
+      <li><b>No Mister:</b> seis conversas.</li></ul></section>
+    <section class="cartao"><h2>Decisões para você</h2><p class="sub">A primeira opção é a recomendada.</p>${DEC.map(([t, o, w]) => `<div class="decisao"><h3>${t}</h3><ol type="A">${o.map((x, i) => `<li>${x}${i ? '' : '<span class="rec">recomendada</span>'}</li>`).join('')}</ol><p class="peq sub">${w}</p></div>`).join('')}</section>
+    <section class="cartao"><h2>Quando cada parte chega</h2><div class="fases">
+      <div class="fase"><h4>E1 · Regras e conferência</h4><p class="peq">"Regras da escala" (sem IA, pelo formulário) e o botão "Conferir": a lei e as regras da loja para todas as pessoas, no período inteiro. A troca à mão passa a conferir na hora. 1 migration, só na nuvem.</p></div>
+      <div class="fase"><h4>E2 · O montador</h4><p class="peq">Montar o período, a prévia (grade, cobertura, domingos), os turnos sem gente com as saídas, o "não cabe" com o motivo, publicar com o PIN. 1 migration, só na nuvem (a montagem guardada).</p></div>
+      <div class="fase"><h4>E3 · O dia a dia</h4><p class="peq">O fato vira trava; refazer com a menor mudança; "quem precisa saber"; o turno sem gente vai aos intermitentes (Contratação).</p></div>
+      <div class="fase"><h4>E4 · A conversa</h4><p class="peq">A IA na tela: "Entendi assim", as perguntas, as preferências. Nasce desligada, com o preço.</p></div>
+      <div class="fase"><h4>E5 · No Mister</h4><p class="peq">A mesma conversa no WhatsApp e no app do Mister, a prévia pelo link, o PIN.</p></div>
+      <div class="fase"><h4>Depois</h4><p class="peq">Mandar a escala publicada para a Secullum (o ponto oficial); as preferências de cada pessoa pelo app do colaborador.</p></div></div></section>
+    <section class="cartao"><h2>Quanto custa</h2><div class="tabela"><div><span>Parte</span><span>Como começa</span><span>O que se perde sem ela</span><span>Se ligar</span></div>
+      <div><span>Montador (HiGHS)</span><span>Grátis, dentro do Regem</span><span>—</span><span>—</span></div>
+      <div><span>Conferir e regras pelo formulário</span><span>Grátis</span><span>—</span><span>—</span></div>
+      <div><span>Conversa com IA</span><span>Desligada</span><span>Dizer as regras do seu jeito; as regras entram pelos tipos prontos</span><span>Cerca de US$ 0,03 por mensagem no modelo maior, US$ 0,002 no menor (pela tabela de preço da IA do Regem: 6 mil palavras-código de entrada, 1,5 mil de saída). Uma montagem com 8 mensagens: cerca de US$ 0,25.</span></div>
+      <div><span>Aviso às pessoas pelo WhatsApp</span><span>Desligado</span><span>O aviso automático; a lista sai pronta e o app do colaborador mostra</span><span>O preço da mensagem de utilidade da Meta, por pessoa avisada</span></div></div></section>
+    <section class="cartao"><h2>O que fica para confirmar</h2><ul>
+      <li>O tempo do montador numa loja grande (30 pessoas, 31 dias) — medir na E2; o teto é 20 segundos, numa linha de execução à parte para não segurar o resto do Regem. [confirmar]</li>
+      <li>A licença do pacote "highs" do npm (o HiGHS em si é de código aberto). [confirmar antes da E2]</li>
+      <li>O sexo no cadastro: sem ele, o domingo de folga é conferido pela regra do comércio (a cada 3 semanas), não pela das mulheres (a cada 2).</li></ul></section>
+    <section class="cartao"><h2>Fontes (busca de 21/12/2026)</h2><ul>${fontes.map(([t, u]) => `<li><a href="${u}" target="_blank" rel="noopener">${t}</a></li>`).join('')}</ul></section>`;
+
+  // ── gaveta, diálogo e teclado ──
+  const pilha = [];
+  const abrirGaveta = (t, corpo, acoes) => { pilha.push(document.activeElement); $('#g-titulo').textContent = t; $('#g-corpo').innerHTML = corpo; $('#g-rodape').replaceChildren(...acoes.map(([r, c, f]) => { const b = document.createElement('button'); b.type = 'button'; b.className = `btn ${c}`; b.textContent = r; b.addEventListener('click', f); return b; })); $('#fundo').classList.add('aberto'); $('#gaveta').classList.add('aberto'); $('#g-fechar').focus(); };
+  const fecharGaveta = () => { $('#gaveta').classList.remove('aberto'); if (!$('#dialogo').classList.contains('aberto')) $('#fundo').classList.remove('aberto'); pilha.pop()?.focus?.(); };
+  const abrirDialogo = (t, corpo) => { pilha.push(document.activeElement); $('#d-titulo').textContent = t; $('#d-corpo').innerHTML = corpo; $('#fundo').classList.add('aberto'); $('#dialogo').classList.add('aberto'); $$('[data-fd]', $('#dialogo')).forEach((b) => b.addEventListener('click', () => { fecharDialogo(); if (b.dataset.toastD) avisar(b.dataset.toastD); })); ($('input', $('#dialogo')) || $('button', $('#dialogo'))).focus(); };
+  const fecharDialogo = () => { $('#dialogo').classList.remove('aberto'); if (!$('#gaveta').classList.contains('aberto')) $('#fundo').classList.remove('aberto'); pilha.pop()?.focus?.(); };
+  $('#g-fechar').addEventListener('click', fecharGaveta);
+  $('#fundo').addEventListener('click', () => ($('#dialogo').classList.contains('aberto') ? fecharDialogo() : fecharGaveta()));
+  document.addEventListener('keydown', (e) => {
+    const aberto = $('#dialogo').classList.contains('aberto') ? $('#dialogo') : $('#gaveta').classList.contains('aberto') ? $('#gaveta') : null;
+    if (!aberto) return;
+    if (e.key === 'Escape') return aberto.id === 'dialogo' ? fecharDialogo() : fecharGaveta();
+    if (e.key === 'Tab') { const f = $$('button, input, select, textarea', aberto).filter((x) => !x.disabled && x.offsetParent); if (!f.length) return; if (e.shiftKey && document.activeElement === f[0]) { e.preventDefault(); f.at(-1).focus(); } else if (!e.shiftKey && document.activeElement === f.at(-1)) { e.preventDefault(); f[0].focus(); } }
+  });
+
+  // ── abas do protótipo ──
+  $$('.aba').forEach((b) => b.addEventListener('click', () => { $$('.aba').forEach((x) => x.setAttribute('aria-pressed', String(x === b))); $$('.vista').forEach((v) => v.classList.toggle('ativa', v.id === `v-${b.dataset.aba}`)); window.scrollTo(0, 0); }));
+  $$('header [data-toast], .cab [data-toast]').forEach((b) => b.addEventListener('click', () => avisar(b.dataset.toast)));
+  desenharMontar(); desenharRegras(); desenharPrevia(); desenharMudou();
+})();
+</script>
+</body>
+</html>
