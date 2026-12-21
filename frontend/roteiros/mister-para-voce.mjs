@@ -14,6 +14,8 @@
 //  • a conversa com o Mister na tela: abrir, mandar com Enter (Shift+Enter quebra a linha), esperar a resposta, a falha que guarda o
 //    texto e repete com a MESMA chave (V149), os botões, o PIN na própria tela, o gráfico e o PDF com o login, as mais antigas, "Falar
 //    disto" com o assunto do cartão, a conversa vazia, o Mister fora do ar, sem WhatsApp ligado e o erro com "Tentar de novo";
+//  • o pedido de plano ao Liame (P55, mig 603): montando, pronto com "Abrir no Liame" (só o endereço https, fora do Regem), não deu,
+//    vencido e "já havia", com o toque que sai em cada botão;
 //  • o número no Painel, que só aparece com algo esperando e com o módulo ligado;
 //  • em 16 larguras: a tela, os três diálogos, a gaveta, o PIN, a conversa e "Quando ele pode falar", cada um ABERTO, sem barra para o lado, nada fora
 //    da janela, nenhum texto vazando ou esmagado (V45, ERR-1748, ERR-1822) e o Esc fechando.
@@ -51,6 +53,21 @@ const CARTOES = () => [
   cartao(8, 'proposta', { situacao: 'feita', tipo: 'imprimir_teste', area: 'Tecnologia e dados', titulo: 'Imprimir um teste na Cozinha', porque: 'A folha de teste saiu. Respondido às 10:12 de 19/12.' }),
   cartao(9, 'aviso', { situacao: 'guardado', tipo: 'canal_desconectado', area: 'Delivery e aplicativos', titulo: 'A 99 ficou 40 minutos fora do ar', nota: 'Aconteceu no seu horário de ficar quieto.', perguntaSeFezFalta: true }),
   cartao(10, 'proposta', { situacao: 'vencida', tipo: 'criar_cupom', area: 'Marketing', titulo: 'Criar o cupom VOLTA10', nota: 'Venceu sem resposta, e nada foi feito. Se ainda fizer sentido, peça de novo pela conversa.' }),
+];
+// O pedido do próximo plano de conteúdo (P55, mig 603), como `cartaoDoPedido` (backend, `mister-pedido-plano.ts`) monta cada situação.
+const LINK_DO_PLANO = 'https://liame.exemplo.test/planos/novo-plano-de-conteudo-de-fevereiro';
+const PLANO_PRONTO = `plano:${uuid(21)}`;
+const PLANO_NAO_DEU = `plano:${uuid(22)}`;
+const PLANO_VENCIDO = `plano:${uuid(23)}`;
+const PLANO_MONTANDO = `plano:${uuid(24)}`;
+const PLANO_JA_HAVIA = `plano:${uuid(25)}`;
+const doPlano = (n, o) => cartao(n, 'plano', { tipo: 'marketing_pedido_plano', area: 'Marketing', ...o });
+const PLANOS = () => [
+  doPlano(21, { titulo: 'O plano novo está pronto para aprovar', porque: '12 postagens, de 01/02 a 28/02. Faltam 2 fotos. A aprovação é no Liame.', ate: diaSP(3), semResposta: 'nada é publicado sem a sua aprovação', botoes: [{ id: `pla:nao:${uuid(21)}`, titulo: 'Agora não', nivel: 'toque' }], link: { titulo: 'Abrir no Liame', url: LINK_DO_PLANO } }),
+  doPlano(22, { unidadeId: 'l2', loja: 'Loja Vila Nova', titulo: 'O plano novo não ficou pronto', porque: 'O limite de pedidos do mês no Liame acabou. Nada mudou nas postagens de hoje.', semResposta: 'o plano de agora acaba sem o próximo', botoes: [{ id: `pla:n:${uuid(22)}`, titulo: 'Pedir de novo', nivel: 'toque' }, { id: `pla:nao:${uuid(22)}`, titulo: 'Deixar para lá', nivel: 'toque' }] }),
+  doPlano(23, { titulo: 'O pedido do plano venceu', porque: 'O Liame não respondeu a tempo, e o Mister cancelou o pedido para o plano não sair fora de hora.', semResposta: 'o plano de agora acaba sem o próximo', botoes: [{ id: `pla:n:${uuid(23)}`, titulo: 'Pedir de novo', nivel: 'toque' }, { id: `pla:nao:${uuid(23)}`, titulo: 'Deixar para lá', nivel: 'toque' }] }),
+  doPlano(24, { situacao: 'andamento', titulo: 'Plano de postagens: o Liame está montando', porque: 'Você pediu às 14:20, de 01/02 a 28/02. O Mister avisa quando ficar pronto.' }),
+  doPlano(25, { situacao: 'feita', titulo: 'Já havia um plano esperando aprovação', porque: 'O Mister não pediu outro. A aprovação é no Liame.', link: { titulo: 'Abrir no Liame', url: 'http://liame.exemplo.test/sem-cadeado' } }),
 ];
 const FAZ = () => ({
   tarefas: [
@@ -735,13 +752,61 @@ export default async function roteiroMisterParaVoce({ nav, base, ok, foto, largu
     await ctx.close();
   }
 
+  // ── 8b. O pedido do próximo plano de conteúdo (P55): cada situação, o link do Liame e o toque de cada botão ──
+  {
+    const { ctx, page, erros, S } = await abrir(1280, '/mister?parte=para-voce', { cartoes: PLANOS() });
+    await pronta(page);
+    const de = async (id) => (await doCartao(page, id).innerText()).replace(/\s+/g, ' ');
+    const situacao = (nome) => page.locator(`[role="group"][aria-label="Situação"] button:has-text("${nome}")`).click();
+    const d3 = diaSP(3);
+    const pr = await de(PLANO_PRONTO);
+    ok(/Marketing/.test(pr) && /12 postagens, de 01\/02 a 28\/02\. Faltam 2 fotos\. A aprovação é no Liame\./.test(pr), `plano pronto: o que veio e onde se aprova (${umaLinha(pr, 300)})`);
+    ok(new RegExp(`Responder até: \\S+ ${d3.slice(8)}/${d3.slice(5, 7)}`).test(pr) && /Se ninguém responder: nada é publicado sem a sua aprovação/.test(pr), 'plano pronto: até quando decidir e que nada sai sem a aprovação');
+    const abre = doCartao(page, PLANO_PRONTO).locator('a:has-text("Abrir no Liame")');
+    ok((await abre.getAttribute('href')) === LINK_DO_PLANO && (await abre.getAttribute('target')) === '_blank' && /noopener/.test((await abre.getAttribute('rel')) ?? ''), 'plano pronto: "Abrir no Liame" leva ao endereço que o servidor mandou, em outra aba');
+    ok(!/pede o PIN|Aprovar/.test(pr), 'plano pronto: o Regem não aprova o plano daqui');
+    const nd = await de(PLANO_NAO_DEU);
+    ok(/Nada mudou nas postagens de hoje\./.test(nd) && /Pedir de novo um toque/.test(nd) && /Deixar para lá um toque/.test(nd), `não ficou pronto: o motivo e os dois botões (${umaLinha(nd, 300)})`);
+    ok(/O Liame não respondeu a tempo/.test(await de(PLANO_VENCIDO)), 'vencido: diz que o Liame não respondeu a tempo');
+    // O que sai para o servidor em cada toque.
+    S.respostas = [{ texto: 'Pedi ao Liame. Eu aviso quando ficar pronto.' }];
+    await doCartao(page, PLANO_NAO_DEU).locator('button:has-text("Pedir de novo")').click();
+    ok(await aviso(page, 'Pedi ao Liame. Eu aviso quando ficar pronto.'), '"Pedir de novo": a resposta do Mister em aviso rápido');
+    ok(iguais(ultimo(S), { p: `/mister/para-voce/itens/${PLANO_NAO_DEU}/tocar`, corpo: { botao: `pla:n:${uuid(22)}` } }), `"Pedir de novo" manda o botão do pedido (${JSON.stringify(ultimo(S))})`);
+    await doCartao(page, PLANO_PRONTO).locator('button:has-text("Agora não")').click();
+    ok(await espera(() => iguais(ultimo(S), { p: `/mister/para-voce/itens/${PLANO_PRONTO}/tocar`, corpo: { botao: `pla:nao:${uuid(21)}` } })), `"Agora não" do plano é um toque, sem perguntar quando voltar (${JSON.stringify(ultimo(S))})`);
+    ok(await espera(async () => (await doCartao(page, PLANO_PRONTO).count()) === 0), 'respondido: o plano sai de "Esperando você"');
+    await situacao('Em andamento');
+    ok(await espera(async () => (await doCartao(page, PLANO_MONTANDO).count()) === 1), 'o pedido que o Liame está montando fica em "Em andamento"');
+    const mo = await de(PLANO_MONTANDO);
+    ok(/Você pediu às 14:20, de 01\/02 a 28\/02\. O Mister avisa quando ficar pronto\./.test(mo) && !/um toque/.test(mo) && !/Abrir no Liame/.test(mo), `montando: diz o que foi pedido, sem botão nem link (${umaLinha(mo, 300)})`);
+    await situacao('Feitas');
+    ok(await espera(async () => (await doCartao(page, PLANO_JA_HAVIA).count()) === 1), 'o "já havia um plano" fica em "Feitas"');
+    ok(!/Abrir no Liame/.test(await de(PLANO_JA_HAVIA)), 'endereço sem https não vira link');
+    ok(erros.length === 0, `sem erro na página (${umaLinha(erros.join(' | '))})`);
+    await ctx.close();
+  }
+  // Sem o WhatsApp ligado, o botão do cartão espera, e o link do Liame continua valendo.
+  {
+    const { ctx, page } = await abrir(1280, '/mister?parte=para-voce', { cartoes: PLANOS(), whatsapp: { ligado: false, pausadoEm: null } });
+    await pronta(page);
+    ok(await doCartao(page, PLANO_NAO_DEU).locator('button:has-text("Pedir de novo")').isDisabled(), 'sem WhatsApp ligado: "Pedir de novo" espera');
+    ok((await doCartao(page, PLANO_PRONTO).locator('a:has-text("Abrir no Liame")').count()) === 1, 'sem WhatsApp ligado: "Abrir no Liame" continua');
+    await ctx.close();
+  }
+
   // ── 9. As 16 larguras: cada peça aberta ──
   for (const w of larguras) {
-    const { ctx, page, erros, S } = await abrir(w, '/mister', { whatsapp: { ligado: true, pausadoEm: emMin(-600) } });
+    const { ctx, page, erros, S } = await abrir(w, '/mister', { whatsapp: { ligado: true, pausadoEm: emMin(-600) }, cartoes: [...CARTOES(), ...PLANOS()] });
     await pronta(page);
     await page.waitForSelector('#t-faz ~ *, [aria-labelledby="t-faz"] li', { timeout: 10000 });
     await page.click('summary');
     await conferir(page, w, '"Para você"', 'main');
+    // O link do plano também é toque de celular (a medida acima olha botão e campo).
+    const doLiame = await doCartao(page, PLANO_PRONTO).locator('a:has-text("Abrir no Liame")').boundingBox();
+    ok(!!doLiame && doLiame.height >= 39.5, `${w}px: "Abrir no Liame" com 40 px ou mais (${Math.round(doLiame?.height ?? 0)})`);
+    if (FOTOS.includes(w)) await doCartao(page, PLANO_PRONTO).screenshot({ path: foto(`${w}-plano-pronto.png`) });
+    if (FOTOS.includes(w)) await doCartao(page, PLANO_NAO_DEU).screenshot({ path: foto(`${w}-plano-nao-deu.png`) });
     if (FOTOS.includes(w)) {
       // a lista é mais alta que a janela: a foto inteira pede a janela da altura dela (o topo da tela rola por dentro)
       const antes = page.viewportSize();

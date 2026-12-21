@@ -22,6 +22,13 @@
 > inclusive o marcado "depois do `.exe` 1.30.21" — a loja que só atualiza pelo ícone não tem nada disto. O que entrar depois do
 > #1824 vai marcado "**depois do `.exe` 1.30.22**".
 
+- **O próximo plano de conteúdo pedido pelo Mister (P55; 21/12; mig 603, só nuvem) — depois do `.exe` 1.30.22; vale na nuvem
+  com o deploy do merge; PEDE `.exe`.** O presidente toca em "Pedir um igual" no aviso do plano acabando (no WhatsApp ou em
+  "Para você") e o Liame monta o próximo plano; o Mister conta só a quem pediu. A permissão nova `marketing.plano.atender`
+  (opcional e desligada), as rotas da porta e as rotinas são só da nuvem; nasce desligado pela marca `MISTER_PEDIDO_DE_PLANO=1`. A
+  tabela nova (`marketing_pedido_plano`) é `@cloud-only` e entra no `SO_NUVEM` do `backend/edge/sync-daemon.mjs` (V21 — por
+  isso o `.exe`). Nada roda no servidor da loja.
+
 - **Mister: o PIN ou a senha escritos na conversa não ficam guardados (21/12; sem migration) — depois do `.exe` 1.30.22; vale na
   nuvem com o deploy do merge e não muda nada na loja.** O número vira "••••" antes de a pergunta ser gravada: não fica no banco,
   não vai à IA nem à memória, e não volta na resposta. O Mister avisa que o PIN só se digita na página do Regem.
