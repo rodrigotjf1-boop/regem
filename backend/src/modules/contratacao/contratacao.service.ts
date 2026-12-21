@@ -12,6 +12,7 @@ import { diaQueExiste } from '../vaga-clt/conferencia-da-vaga';
 import { LIMITE_DO_ACORDO, ehPdf, nomeDoArquivo, sha256 } from './arquivo-do-acordo';
 import { configDaZapsign } from '../contrato/zapsign';
 import { lerAjusteDaAssinatura, pessoasQuePodemAssinar } from '../contrato/quem-assina';
+import { uniformeDoCorpo, uniformeGuardado } from '../contrato/uniforme';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -22,6 +23,8 @@ import { lerAjusteDaAssinatura, pessoasQuePodemAssinar } from '../contrato/quem-
 //    com a conta da DMS ligada — a env `ZAPSIGN_API_TOKEN`), quem assina pela loja (um presidente ou o gerente da loja; sem
 //    escolha, o presidente mais antigo), o prazo para assinar (3, 7 ou 15 dias) e o texto das regras da loja, que vai na
 //    "ciência das regras" do envelope — a versão é o dia da última mudança do texto, gravada pelo servidor;
+//  - "Uniforme" (mig 607): as peças da loja, o prazo de uso, os descartáveis e a roupa própria, que vão no termo do uniforme do
+//    envelope (`contrato/uniforme.ts` confere). Vem e se grava INTEIRO; nulo ou sem peça = sem o termo;
 //  - "Piso da função" (`funcao_piso`): o valor do mês com a vigência; a vaga usa o MAIOR vigente; excluir = `excluido_em`;
 //  - "Convenção ou acordo coletivo" (`acordo_coletivo`): o PDF assinado que libera a 12x36 (CI-7), baixado por rota do
 //    servidor, só da empresa e da loja dele.
@@ -36,6 +39,7 @@ const CAMPOS_DOS_AJUSTES = [
   'assinaturaPrazoDias',
   'regrasLojaTexto',
   'valeDescontoPct',
+  'uniforme',
 ];
 
 /** O desconto do vale-transporte (mig 600): inteiro de 0 a 6; ausente mantém (V16). */
@@ -123,7 +127,7 @@ export class ContratacaoService {
     const loja = await this.lojaDosAjustes(tenantId, unidade);
     const [l] = linhas(
       await this.db.execute(sql`
-        select resumo_ia, atendente_ia, vale_desconto_pct,
+        select resumo_ia, atendente_ia, vale_desconto_pct, uniforme,
                to_char(atualizado_em at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') as atualizado_em
           from contratacao_ajuste where tenant_id = ${tenantId} and unidade_id = ${loja.id}::uuid`),
     );
@@ -140,6 +144,8 @@ export class ContratacaoService {
       quemRecebe: 'Gerente da loja',
       atualizadoEm: l?.atualizado_em ?? null,
       assinatura: await this.ajusteDaAssinatura(tenantId, loja.id, categoria),
+      // O uniforme da loja (mig 607), inteiro; nulo = a loja não escreveu, e o envelope sai sem o termo.
+      uniforme: uniformeGuardado(l?.uniforme),
     };
   }
 
@@ -182,6 +188,7 @@ export class ContratacaoService {
     }
     const regras = dto.regrasLojaTexto === undefined ? undefined : regrasNormalizadas(dto.regrasLojaTexto);
     const valePct = pctDoVale(dto.valeDescontoPct);
+    const uniforme = uniformeDoCorpo(dto.uniforme);
     const loja = await this.lojaDosAjustes(user.tenantId, unidade);
     const antes = await this.ajustes(user.tenantId, loja.id, user.categoria);
     // Toda recusa antes da gravação (V86): o liga/desliga só pelo presidente e só com a conta da DMS; quem assina, da lista.
@@ -202,13 +209,15 @@ export class ContratacaoService {
     // A versão das regras = o dia da mudança do texto (o mesmo texto não muda a versão; sem texto, sem versão).
     const mudaRegras = regras !== undefined && regras !== (antes.assinatura.regrasTexto ?? null);
     const versao = mudaRegras && regras ? hojeISO() : null;
+    const mudaUniforme = uniforme !== undefined;
+    const uniformeJson = uniforme ? JSON.stringify(uniforme) : null;
     await this.db.execute(sql`
       insert into contratacao_ajuste (tenant_id, unidade_id, resumo_ia, atendente_ia, assinatura_eletronica, assinante_loja_id,
-                                      assinatura_prazo_dias, regras_loja_texto, regras_loja_versao, vale_desconto_pct, atualizado_por)
+                                      assinatura_prazo_dias, regras_loja_texto, regras_loja_versao, vale_desconto_pct, uniforme, atualizado_por)
       values (${user.tenantId}, ${loja.id}::uuid, coalesce(${resumo}::boolean, false), coalesce(${atendente}::boolean, false),
               coalesce(${eletronica}::boolean, false), ${assinante}::uuid, coalesce(${prazo}::smallint, 7),
               ${mudaRegras ? regras : null}, ${versao}::date, coalesce(${valePct}::smallint, ${PERCENTUAL_DO_VALE_DA_LEI}::smallint),
-              ${user.colaboradorId ?? null}::uuid)
+              ${uniformeJson}::jsonb, ${user.colaboradorId ?? null}::uuid)
       on conflict (tenant_id, unidade_id) do update set
         vale_desconto_pct = coalesce(${valePct}::smallint, contratacao_ajuste.vale_desconto_pct),
         resumo_ia = coalesce(${resumo}::boolean, contratacao_ajuste.resumo_ia),
@@ -218,6 +227,7 @@ export class ContratacaoService {
         assinatura_prazo_dias = coalesce(${prazo}::smallint, contratacao_ajuste.assinatura_prazo_dias),
         regras_loja_texto = case when ${mudaRegras}::boolean then ${mudaRegras ? regras : null} else contratacao_ajuste.regras_loja_texto end,
         regras_loja_versao = case when ${mudaRegras}::boolean then ${versao}::date else contratacao_ajuste.regras_loja_versao end,
+        uniforme = case when ${mudaUniforme}::boolean then ${uniformeJson}::jsonb else contratacao_ajuste.uniforme end,
         atualizado_por = excluded.atualizado_por, atualizado_em = clock_timestamp()`);
     const depois = await this.ajustes(user.tenantId, loja.id, user.categoria);
     // A auditoria diz O QUE mudou na assinatura; das regras, só a versão e o tamanho (o texto fica no ajuste).
@@ -242,6 +252,7 @@ export class ContratacaoService {
         antes: antes.valores,
         depois: depois.valores,
         ...(mexeuNaAssinatura ? { assinaturaAntes: daAssinatura(antes.assinatura), assinaturaDepois: daAssinatura(depois.assinatura) } : {}),
+        ...(mudaUniforme ? { uniformeAntes: antes.uniforme, uniformeDepois: depois.uniforme } : {}),
       },
       origem: 'web',
     });

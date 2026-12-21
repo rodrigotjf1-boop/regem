@@ -1,7 +1,8 @@
 import { inflateSync } from 'node:zlib';
 import { comecaComExperiencia, experienciaGuardada, experienciaQueVale, prazosDaExperiencia } from './experiencia';
 import { DadosParaMontar, montarConteudo, oQueFaltaParaMontar } from './montar-envelope';
-import { gerarPdfDoEnvelope } from './pdf-do-envelope';
+import { gerarPdfDaFicha, gerarPdfDoEnvelope, nomeDoPdfDoEnvelope } from './pdf-do-envelope';
+import type { Uniforme } from './uniforme';
 
 // OS TEXTOS DA VERSÃO 3 (pedidos do dono de 20/12/2026): o contrato amarrado, o vale-transporte quando necessário, a imagem
 // fora do contrato, o regulamento interno junto dele e o aviso de aceite em todo documento (versão 2); e o CLT que começa com a
@@ -35,9 +36,21 @@ const BASE: DadosParaMontar = {
   vt: { quer: true, meios: ['ônibus'] },
   periculosidadePct: 0,
   regras: { texto: 'Chegar 10 minutos antes do turno.\n\nUsar a touca e o avental na cozinha.', versao: '2026-12-20' },
+  uniforme: null,
   assinante: { nome: 'Rafael Mota', papel: 'presidente' },
   assinanteNaoVale: false,
   termoPedido: true,
+};
+
+/** O uniforme do dono (21/12/2026): duas blusas e uma touca da loja, a touca descartável por turno e a roupa comum da pessoa. */
+const UNIFORME: Uniforme = {
+  pecas: [
+    { nome: 'Blusa personalizada', quantidade: 2, valorCentavos: 4500 },
+    { nome: 'Touca personalizada', quantidade: 1, valorCentavos: 2000 },
+  ],
+  prazoMeses: 6,
+  descartaveis: 'touca descartável',
+  roupaPropria: 'calça comprida, de preferência preta, e tênis fechado',
 };
 
 const montar = (muda: Partial<DadosParaMontar> = {}) => montarConteudo({ ...BASE, ...muda });
@@ -402,5 +415,136 @@ describe('os textos do contrato, versão 3', () => {
         expect(paginas).toBeLessThanOrEqual(6);
       }
     }
+  });
+});
+
+describe('o termo do uniforme, versão 1 (mig 607)', () => {
+  const termo = (c: ReturnType<typeof montar>) => doc(c, 'uniforme');
+  const parte = (c: ReturnType<typeof montar>, titulo: string) =>
+    termo(c).clausulas.find((x) => String(x.titulo).replace(/^\d+\. /, '') === titulo)?.texto ?? null;
+  const titulosDoTermo = (c: ReturnType<typeof montar>) => termo(c).clausulas.map((x) => String(x.titulo).replace(/^\d+\. /, ''));
+
+  it('entra por último no envelope da admissão só quando a loja escreveu o uniforme, e nunca no termo de imagem', () => {
+    for (const vinculo of ['intermitente', 'clt_12x36', 'clt_5x2'] as const) {
+      const c = montar({ vinculo, uniforme: UNIFORME });
+      expect(c.conteudo.documentos.map((x) => x.codigo)).toEqual(['contrato', 'vt', 'regras', 'uniforme']);
+      // A coluna `versao_texto` aceita até 40 letras (mig 584), com os quatro documentos.
+      expect(c.versaoTexto).toMatch(/-v3\+vt-v3\+regras-v3\+unif-v1$/);
+      expect(c.versaoTexto.length).toBeLessThanOrEqual(40);
+      expect(termo(montar({ vinculo }))).toBeUndefined();
+    }
+    expect(montar({ tipo: 'termo_imagem', uniforme: UNIFORME }).conteudo.documentos.map((x) => x.codigo)).toEqual(['termo_imagem']);
+  });
+
+  it('diz as peças com o valor, que são de graça, e não diz que a pessoa já recebeu: isso é da ficha', () => {
+    const c = montar({ uniforme: UNIFORME });
+    expect(titulosDoTermo(c)).toEqual([
+      'Peças da loja',
+      'Ficha de entregas',
+      'O que a loja também dá',
+      'Roupa própria',
+      'Uso e limpeza',
+      'Desgaste e troca',
+      'Dano e perda',
+      'Conta do desconto',
+      'Devolução',
+      'Como este termo vale',
+    ]);
+    expect(termo(c).abertura).toContain('Burger da Praça Alimentos Ltda, CNPJ 11.222.333/0001-81, loja Centro, e Carla Souza, CPF 390.533.447-05');
+    expect(parte(c, 'Peças da loja')).toContain('Blusa personalizada, 2 (R$ 45,00 cada); Touca personalizada, 1 (R$ 20,00)');
+    expect(parte(c, 'Peças da loja')).toContain('nada é cobrado nem fica como depósito na entrega (TST, Precedente Normativo 115)');
+    expect(parte(c, 'Ficha de entregas')).toContain('Só responde pelas peças que assinou');
+    expect(JSON.stringify(termo(c))).not.toMatch(/recebi\b|já recebeu/i);
+    expect(termo(c).ficha).toEqual({ pecas: [{ nome: 'Blusa personalizada', quantidade: 2 }, { nome: 'Touca personalizada', quantidade: 1 }] });
+    expect(termo(c).aceite).toMatch(/^Eu, Carla Souza, li este termo inteiro, pude tirar as minhas dúvidas antes de assinar, entendi e concordo com todos os termos\. /);
+    expect(termo(c).aceite).toMatch(/recebo uma cópia\.$/);
+  });
+
+  it('a roupa própria é a comum, sem marca, modelo nem compra; em branco, o termo não fala dela', () => {
+    const c = montar({ uniforme: UNIFORME });
+    expect(parte(c, 'Roupa própria')).toContain('a empregada usa a roupa comum que já tem: calça comprida, de preferência preta, e tênis fechado. A loja não exige marca, modelo nem compra de peça nova');
+    expect(parte(c, 'Roupa própria')).toContain('passa a ser uniforme, e a loja a dá de graça');
+    expect(parte(c, 'O que a loja também dá')).toMatch(/^A cada turno, de graça e sem precisar devolver: touca descartável\. O equipamento de proteção/);
+    const sem = montar({ uniforme: { ...UNIFORME, roupaPropria: null, descartaveis: null } });
+    expect(titulosDoTermo(sem)).not.toContain('Roupa própria');
+    expect(termo(sem).clausulas.map((x) => parseInt(String(x.titulo), 10))).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9]);
+    expect(parte(sem, 'O que a loja também dá')).toMatch(/^O equipamento de proteção/);
+  });
+
+  it('o desgaste não se desconta; o dano só com culpa ou de propósito; a conta do exemplo é a do servidor', () => {
+    const c = montar({ uniforme: UNIFORME });
+    expect(parte(c, 'Desgaste e troca')).toContain('prazo de uso de 6 meses, contados da entrega anotada na ficha');
+    expect(parte(c, 'Desgaste e troca')).toContain('O desgaste nunca se desconta');
+    expect(parte(c, 'Dano e perda')).toContain('por culpa (descuido, negligência ou imprudência)');
+    expect(parte(c, 'Dano e perda')).toContain('CLT, art. 462, §1º');
+    expect(parte(c, 'Dano e perda')).toContain('nem o furto ou o roubo sem culpa');
+    expect(parte(c, 'Conta do desconto')).toContain('tira 1/6 do valor');
+    expect(parte(c, 'Conta do desconto')).toContain('a perda por descuido de uma peça de R$ 45,00 (Blusa personalizada) no 3º mês de uso desconta até R$ 22,50');
+    expect(parte(c, 'Uso e limpeza')).toContain('essa troca é feita dentro do horário de trabalho (CLT, art. 4º, §2º, VIII)');
+    expect(parte(c, 'Devolução')).toContain('mês de remuneração (CLT, art. 477, §5º)');
+    // O prazo de cada loja entra na conta inteira.
+    const doze = montar({ uniforme: { ...UNIFORME, prazoMeses: 12 } });
+    expect(parte(doze, 'Conta do desconto')).toContain('tira 1/12 do valor');
+    expect(parte(doze, 'Conta do desconto')).toContain('no 6º mês de uso desconta até R$ 22,50. Passados os 12 meses');
+  });
+
+  it('entre as convocações a peça fica com a pessoa: só no intermitente; o CLT não fala de convocação', () => {
+    expect(parte(montar({ uniforme: UNIFORME }), 'Devolução')).toMatch(/^Entre uma convocação e outra, as peças ficam com a empregada, lavadas e guardadas\. No fim/);
+    for (const vinculo of ['clt_12x36', 'clt_5x2'] as const) expect(JSON.stringify(termo(montar({ vinculo, uniforme: UNIFORME })))).not.toMatch(/convocação/);
+  });
+
+  it('o gênero não informado sai neutro, sem "undefined" nem espaço dobrado; o menor assina com o responsável legal', () => {
+    for (const sexo of ['F', 'M', null] as const) {
+      for (const menor18 of [false, true]) {
+        for (const intermitente of [true, false]) {
+          for (const u of [UNIFORME, { ...UNIFORME, roupaPropria: null, descartaveis: null }]) {
+            const e = montar({ vinculo: intermitente ? 'intermitente' : 'clt_5x2', menor18, uniforme: u, pessoa: { ...BASE.pessoa, sexo } });
+            const t = JSON.stringify(termo(e));
+            expect(t).not.toMatch(/undefined|null,null|NaN| {2}|\.\.|\( /);
+            expect(t).not.toMatch(/\b(por|de|em|a) [ao] (empregad|pessoa empregada)/);
+            expect(t.includes('Eu, responsável legal de Carla Souza, também li tudo')).toBe(menor18);
+          }
+        }
+      }
+    }
+  });
+
+  it('no papel, a ficha vem na página seguinte às assinaturas, inteira; pela internet ela não vai, e sozinha sai em uma página, sem o CPF', async () => {
+    const uma = (nome: string, quantidade = 1) => ({ nome, quantidade, valorCentavos: 1000 });
+    const cheio: Uniforme = { ...UNIFORME, pecas: Array.from({ length: 10 }, (_, i) => uma(`Peça personalizada da loja, modelo ${i} `.trim())) };
+    for (const u of [UNIFORME, cheio]) {
+      for (const menor18 of [false, true]) {
+        const e = montar({ uniforme: u, menor18 });
+        const papel = paginasDoPdf(await pdfDe(e));
+        // Uma página de ficha, a última, logo depois da folha com o aceite e as assinaturas do termo.
+        expect(papel.map((p, i) => (p.includes('Ficha do uniforme') ? i : -1)).filter((i) => i >= 0)).toEqual([papel.length - 1]);
+        const fecho = papel.at(-2)!;
+        expect(fecho).toContain('Vou cuidar das peças que receber');
+        expect(fecho).toContain('Como este termo vale');
+        expect(fecho).toContain('Rafael Mota, pela Burger da Praça');
+        const ficha = papel.at(-1)!;
+        for (const p of u.pecas) expect(ficha).toContain(p.nome.slice(0, 20));
+        expect(ficha).toContain('Dano ou perda');
+        expect(ficha).toContain('Rubricas');
+        // O termo inteiro (texto, aceite e assinaturas) cabe em até 2 páginas.
+        const doTermo = papel.filter((p) => p.includes('unif-v1')).length;
+        expect(doTermo).toBe(papel.length);
+        const inicio = papel.findIndex((p) => p.includes('Termo de entrega e responsabilidade do uniforme'));
+        expect(papel.length - 1 - inicio).toBeLessThanOrEqual(2);
+
+        const internet = paginasDoPdf(await pdfDe(e, 'eletronico'));
+        expect(internet).toHaveLength(papel.length - 1);
+        expect(internet.join('')).not.toContain('Ficha do uniforme');
+      }
+      const so = await gerarPdfDaFicha({ envelopeId: '0f5c2a52-0000-4000-8000-000000000000', conteudo: montar({ uniforme: u }).conteudo, conteudoSha256: 'a'.repeat(64), versaoTexto: 'x' });
+      const paginas = paginasDoPdf(so!);
+      expect(paginas).toHaveLength(1);
+      expect(paginas[0]).toContain('Carla Souza, loja Centro');
+      expect(paginas[0]).not.toMatch(/39053344705|390\.533/);
+      expect(paginas[0]).not.toContain('Rubricas');
+    }
+    const sem = montar();
+    expect(await gerarPdfDaFicha({ envelopeId: 'x'.repeat(8), conteudo: sem.conteudo, conteudoSha256: 'a'.repeat(64), versaoTexto: 'x' })).toBeNull();
+    expect(nomeDoPdfDoEnvelope('ficha_uniforme', 'Carla Souza')).toBe('ficha-do-uniforme-carla-souza.pdf');
   });
 });

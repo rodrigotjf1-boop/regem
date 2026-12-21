@@ -80,6 +80,16 @@ function cnpjComDigitos(base12: string): string {
 }
 
 const TOKEN = `zs-teste-${randomUUID()}`;
+/** O uniforme da loja A (mig 607), que entra nos Ajustes e vai no termo do envelope. */
+const UNIFORME = {
+  pecas: [
+    { nome: 'Blusa personalizada', quantidade: 2, valorCentavos: 4500 },
+    { nome: 'Touca personalizada', quantidade: 1, valorCentavos: 2000 },
+  ],
+  prazoMeses: 6,
+  descartaveis: 'touca descartável',
+  roupaPropria: 'calça comprida, de preferência preta, e tênis fechado',
+};
 const PDF_ASSINADO = Buffer.from('%PDF-1.4\n% o PDF assinado de teste\n%%EOF\n');
 
 /** A ZapSign falsa: guarda os documentos criados e responde como a documentação oficial. */
@@ -198,6 +208,7 @@ descrever('contrato da admissão · envelope, papel, ZapSign e ajustes (Postgres
       for (const arq of ['202_entregador_pagamento.sql', '205_entregador_perfil_pagamento.sql', '207_entregador_fechamento_periodo.sql']) await aplicar(arq);
     await aplicar('594_entregador_motofrete.sql');
     await aplicar('600_vale_transporte_calculo.sql'); // o vale do turno e o % da loja na leitura da conta (mig 600)
+    await aplicar('607_uniforme_da_loja.sql'); // o uniforme dos ajustes, que o envelope lê
 
     // A ZapSign falsa.
     servidor = http.createServer((req, res) => {
@@ -588,8 +599,13 @@ descrever('contrato da admissão · envelope, papel, ZapSign e ajustes (Postgres
       expect.objectContaining({ regrasTexto: null, regrasVersao: null }),
     );
     await ajustesSvc.salvarAjustes(ger, lojaA, { regrasLojaTexto: regras });
+    // O uniforme (mig 607), que o envelope da internet leva logo abaixo.
+    expect((await svc.daAdmissao(ger, lojaA, admBruno)).uniformeDaLoja).toBe(false);
+    await ajustesSvc.salvarAjustes(ger, lojaA, { uniforme: UNIFORME });
+    expect((await svc.daAdmissao(ger, lojaA, admBruno)).uniformeDaLoja).toBe(true);
     // A outra loja não herda (o ajuste é por loja).
     expect((await ajustesSvc.ajustes(T, lojaB)).assinatura.eletronica).toBe(false);
+    expect((await ajustesSvc.ajustes(T, lojaB)).uniforme).toBeNull();
   });
 
   let envBruno = '';
@@ -597,7 +613,7 @@ descrever('contrato da admissão · envelope, papel, ZapSign e ajustes (Postgres
     const r = await svc.montar(usuario(), lojaA, admBruno, { tipo: 'admissao' });
     expect(r.envelope).toEqual(expect.objectContaining({ modo: 'eletronico', situacao: 'rascunho' }));
     envBruno = r.envelope.id;
-    expect((await envelope(envBruno)).conteudo.documentos.map((d: any) => d.codigo)).toEqual(['contrato', 'vt', 'regras']);
+    expect((await envelope(envBruno)).conteudo.documentos.map((d: any) => d.codigo)).toEqual(['contrato', 'vt', 'regras', 'uniforme']);
     const antes = zap.chamadas.length;
     const env = await svc.enviar(usuario('gerente', gerenteA), lojaA, admBruno, envBruno);
     expect(env.envio).toBe('enviado');
@@ -621,7 +637,7 @@ descrever('contrato da admissão · envelope, papel, ZapSign e ajustes (Postgres
     expect(enviados).toHaveLength(1);
     expect(enviados[0].para).toBe(`55${TEL_BRUNO}`);
     expect(enviados[0].texto).toMatch(
-      /^Bruno, seu contrato com a Burger da Praça está pronto para assinar: o contrato, a declaração do vale-transporte e o regulamento interno da loja\. Assine até \d{2}\/\d{2}\.\nLeia tudo antes: assinar é declarar que leu, entendeu e concorda com todos os termos\. Se tiver dúvida, fale com a loja antes de assinar\.\nhttps:\/\/app\.zapsign\.com\.br\//,
+      /^Bruno, seu contrato com a Burger da Praça está pronto para assinar: o contrato, a declaração do vale-transporte, o regulamento interno da loja e o termo do uniforme\. Assine até \d{2}\/\d{2}\.\nLeia tudo antes: assinar é declarar que leu, entendeu e concorda com todos os termos\. Se tiver dúvida, fale com a loja antes de assinar\.\nhttps:\/\/app\.zapsign\.com\.br\//,
     );
     expect(enviados[0].texto).not.toContain(CPF_BRUNO);
     expect(e.provas.envioAoTrabalhador).toBe('enviado');
@@ -636,6 +652,21 @@ descrever('contrato da admissão · envelope, papel, ZapSign e ajustes (Postgres
     const n = zap.chamadas.length;
     expect((await svc.enviar(usuario(), lojaA, admBruno, envBruno)).repetido).toBe(true);
     expect(zap.chamadas.length).toBe(n);
+  });
+
+  it('a ficha do uniforme: sai do envelope que tem o termo; no que não tem, em outra loja ou em outra empresa é 404; e nada muda no envelope', async () => {
+    const antes = await envelope(envBruno);
+    const f = await svc.fichaDoUniforme(usuario('gerente', gerenteA), lojaA, admBruno, envBruno);
+    expect(f.bytes.subarray(0, 5).toString('latin1')).toBe('%PDF-');
+    expect(f.nome).toBe('ficha-do-uniforme-bruno-lima.pdf');
+    expect(await envelope(envBruno)).toEqual(antes);
+    // O envelope da Carla foi montado antes de a loja escrever o uniforme: segue sem o termo.
+    await expect(svc.fichaDoUniforme(usuario(), lojaA, admCarla, envCarla)).rejects.toThrow('Este envelope não tem o termo do uniforme.');
+    // O envelope de outra admissão, a outra loja, a outra empresa e o id que não é id: 404.
+    await expect(svc.fichaDoUniforme(usuario(), lojaA, admCarla, envBruno)).rejects.toThrow(NotFoundException);
+    await expect(svc.fichaDoUniforme(usuario(), lojaB, admBruno, envBruno)).rejects.toThrow(NotFoundException);
+    await expect(svc.fichaDoUniforme(usuario('presidente', randomUUID(), T2), null, admBruno, envBruno)).rejects.toThrow(NotFoundException);
+    await expect(svc.fichaDoUniforme(usuario(), lojaA, admBruno, 'nao-e-um-id')).rejects.toThrow(NotFoundException);
   });
 
   it('a rotina: pendente segue; a falha grava o motivo e espera; a pessoa assinou; o lembrete na metade, uma vez', async () => {
@@ -876,7 +907,7 @@ descrever('contrato da admissão · envelope, papel, ZapSign e ajustes (Postgres
     await q(`update admissao set data_inicio = $2::date where id = $1`, [admElisa, daqui(10)]);
     const r = await svc.montar(usuario(), lojaA, admElisa, { tipo: 'admissao' });
     const e = await envelope(r.envelope.id);
-    expect(e.versao_texto).toBe('clt-5x2-v3+vt-v3+regras-v3');
+    expect(e.versao_texto).toBe('clt-5x2-v3+vt-v3+regras-v3+unif-v1');
     expect(e.conteudo.experiencia).toEqual({ inicio: daqui(10), fimPrimeiro: daqui(54), fimProrrogado: daqui(99) });
     const [d1, m1, a1] = [daqui(54).slice(8, 10), daqui(54).slice(5, 7), daqui(54).slice(0, 4)];
     expect(JSON.stringify(e.conteudo.documentos[0])).toContain(`a ${d1}/${m1}/${a1} (CLT, arts. 443`);
