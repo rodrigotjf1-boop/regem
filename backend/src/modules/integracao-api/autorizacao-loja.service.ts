@@ -49,6 +49,7 @@ import { PERMISSAO_NA_TELA } from './autorizacao-clique.regras';
 import { ehClienteDeParceiro, FRASES_DO_PARCEIRO } from './parceiros.regras';
 import { ProblemaException } from './problema';
 import { ESCOPO_DO_RESUMO } from './marketing-resumo.regras';
+import { ESCOPO_DO_PEDIDO_DE_PLANO } from './marketing-pedido-plano.regras';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -60,7 +61,7 @@ const REVOGADOS_NA_TELA = 5;
  * própria na rota de entrada (`RECUSA_PROPRIA_DO_ESCOPO`) — o aplicativo sabe que a loja tirou, não que a credencial entortou.
  * A próxima opcional entra aqui e lá (o teste confere as duas listas).
  */
-export const PERMISSOES_QUE_A_LOJA_TIRA = ['marketing.resumo.enviar'] as const;
+export const PERMISSOES_QUE_A_LOJA_TIRA = ['marketing.resumo.enviar', 'marketing.plano.atender'] as const;
 
 type PedidoValido = { cliente: ClienteAutorizacao; redirectUri: string; state: string; desafio: string };
 
@@ -474,8 +475,17 @@ export class AutorizacaoLojaService {
         historico: historicos.get(l.id) ?? [],
         // PC11c (P49, "Envia ao Regem"): o acesso ativo com o resumo do marketing liberado — o último de cada tipo (null = ainda
         // não chegou; `lido: false` = não deu para ler agora, nunca "nenhum").
-        ...(ativo && ((l.escopos ?? []) as string[]).includes(ESCOPO_DO_RESUMO)
-          ? { envia: { resumo: enviados ? (enviados.get(`${l.lojaId ?? ''}|${l.cliente}`) ?? { lido: true, dia: null, semana: null }) : { lido: false, dia: null, semana: null } } }
+        // P55 (mig 603): o acesso ativo com os pedidos de plano pelo Mister liberados — a linha "Pedidos de plano pelo Mister"
+        // do mesmo bloco, com o "Parar de receber" dela.
+        ...(ativo && ((l.escopos ?? []) as string[]).some((e) => e === ESCOPO_DO_RESUMO || e === ESCOPO_DO_PEDIDO_DE_PLANO)
+          ? {
+              envia: {
+                ...(((l.escopos ?? []) as string[]).includes(ESCOPO_DO_RESUMO)
+                  ? { resumo: enviados ? (enviados.get(`${l.lojaId ?? ''}|${l.cliente}`) ?? { lido: true, dia: null, semana: null }) : { lido: false, dia: null, semana: null } }
+                  : {}),
+                ...(((l.escopos ?? []) as string[]).includes(ESCOPO_DO_PEDIDO_DE_PLANO) ? { pedidosDePlano: true } : {}),
+              },
+            }
           : {}),
       });
     }
@@ -636,7 +646,7 @@ export class AutorizacaoLojaService {
 
   /**
    * `POST /aplicativos-conectados/:id/parar-de-receber` (PC11c, D-PC-48): tira UMA permissão opcional do acesso, sem desligá-lo —
-   * as outras ficam e o aplicativo segue lendo. Hoje só o resumo do marketing (`PERMISSOES_QUE_A_LOJA_TIRA`). Uma gravação
+   * as outras ficam e o aplicativo segue lendo. O resumo do marketing e os pedidos de plano (`PERMISSOES_QUE_A_LOJA_TIRA`). Uma gravação
    * condicional (V98): só tira se o acesso está vivo, tem a permissão e fica com outra. A rota de entrada recusa com o código
    * próprio (`permissao-retirada`) na chamada seguinte — o guard lê o acesso a cada chamada, sem cache. Auditado.
    *  • já sem a permissão → `jaRetirada` (idempotente); o acesso revogado → 409; a única permissão do acesso → 409 ("Revogar");

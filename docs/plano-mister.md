@@ -3818,6 +3818,19 @@ lista de sempre (Mister › Avisos e relatórios), que **nascem desligados** e v
 - **Onde está:** `mister-rotina-da-loja.ts` (as regras e os textos) e `mister-rotina-da-loja.leitura.ts` (as consultas, uma para
   todas as lojas). Testes: `mister-rotina-da-loja.spec.ts` e a cena "AG5" de `mister-pg.teste-spec.ts`. A tela dos avisos passou a
   receber do servidor para onde cada aviso pode ir (`destinosAceitos`) — o "Turno sem gente" oferecia destinos que o servidor recusa.
+
+### P55 — o próximo plano de conteúdo pedido pelo Mister (21/12/2026; mig 603, só nuvem; nasce DESLIGADO, `MISTER_PEDIDO_DE_PLANO=1`)
+
+- **O que é:** o botão "Pedir um igual" no aviso do plano acabando (WhatsApp e "Para você") pede ao Liame o próximo plano;
+  o Mister conta só a quem pediu e lembra uma vez no dia de decidir. Só o presidente. D-PC-97 a D-PC-102, o caminho, a porta e
+  como ligar: `docs/plano-mister-marketing.md` § 7.
+- **Onde está:** `mister-pedido-plano.ts` (os botões, as frases e o cartão de "Para você") e `mister-pedido-plano.service.ts`
+  (pedir, os botões `pla:`, o desfecho, o "Lembrar amanhã" e o lembrete do dia de decidir); a porta em
+  `integracao-api/marketing-pedido-plano-integracao.service.ts` e as regras sem banco em `marketing-pedido-plano.regras.ts`.
+  Testes: `mister-pedido-plano.spec.ts`, `marketing-pedido-plano.regras.spec.ts` e `integracao-pedido-plano.http.spec.ts`
+  (Postgres e HTTP de verdade, o clique de ponta a ponta e o aviso assinado).
+- **Fase seguinte:** a conversa livre ("igual, mas com mais vídeo"), o formato desligado e o teto de custo antes de pedir.
+
 ### Os agentes contam e param (21/12/2026; sem migration; só na nuvem)
 
 A fase 3 dos "Agentes" do hub da DMS (`prototipos/agentes.html` do hub, AU-1 a AU-8): o Mister, o leitor de fotos do Mister e o

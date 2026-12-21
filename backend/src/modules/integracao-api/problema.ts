@@ -52,6 +52,11 @@ export type TipoProblema =
   | 'formato-nao-suportado'
   | 'corpo-grande'
   | 'resumo-em-conflito'
+  // O pedido de plano pelo Mister (mig 603, P55): o número de outra loja ou que não existe (404); passou do prazo — 410 na
+  // busca, 409 na resposta (D-PC-100); outra resposta para um pedido já respondido (409).
+  | 'pedido-nao-encontrado'
+  | 'pedido-vencido'
+  | 'resposta-em-conflito'
   | 'erro-interno';
 
 const TITULO: Record<TipoProblema, string> = {
@@ -78,6 +83,9 @@ const TITULO: Record<TipoProblema, string> = {
   'formato-nao-suportado': 'Formato não suportado',
   'corpo-grande': 'Corpo grande demais',
   'resumo-em-conflito': 'Resumo em conflito',
+  'pedido-nao-encontrado': 'Pedido não encontrado',
+  'pedido-vencido': 'Pedido vencido',
+  'resposta-em-conflito': 'Resposta em conflito',
   'erro-interno': 'Erro interno',
 };
 

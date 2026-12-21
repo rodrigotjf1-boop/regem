@@ -10,8 +10,11 @@ export const SITUACOES = ['espera', 'andamento', 'feita', 'guardado', 'vencida']
 export type SituacaoDoCartao = (typeof SITUACOES)[number];
 export const ehSituacao = (v: unknown): v is SituacaoDoCartao => (SITUACOES as readonly string[]).includes(String(v));
 
-/** 'recado' = a regra ou o lembrete da pessoa que não foi ao WhatsApp porque o Mister estava parado (só para ler). */
-export type FonteDoCartao = 'aviso' | 'proposta' | 'documento' | 'sugestao' | 'recado';
+/**
+ * 'recado' = a regra ou o lembrete da pessoa que não foi ao WhatsApp porque o Mister estava parado (só para ler).
+ * 'plano' = o pedido do próximo plano de conteúdo feito ao Mister (P55, mig 603) — só quem pediu vê (D-PC-102).
+ */
+export type FonteDoCartao = 'aviso' | 'proposta' | 'documento' | 'sugestao' | 'recado' | 'plano';
 /** 'toque' faz na hora; 'pin' pede o PIN; 'conversa' continua no WhatsApp. */
 export type NivelDoBotao = 'toque' | 'pin' | 'conversa';
 
@@ -34,6 +37,8 @@ export interface CartaoParaVoce {
   /** Por que não foi ao WhatsApp (ou quando ele volta a falar disto). */
   nota: string | null;
   botoes: { id: string; titulo: string; nivel: NivelDoBotao }[];
+  /** P55: um link para fora ("Abrir no Liame"), só do endereço do Liame. */
+  link?: { titulo: string; url: string };
   /** "Ciente": tira da espera sem responder nada. */
   podeCiente: boolean;
   podeAgoraNao: boolean;

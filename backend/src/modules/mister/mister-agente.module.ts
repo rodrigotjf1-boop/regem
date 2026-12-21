@@ -62,6 +62,7 @@ import { MisterRelatorioController } from './mister-relatorio.controller';
 import { MisterMarketingController } from './mister-marketing.controller';
 import { MisterParaVoceController } from './mister-para-voce.controller';
 import { MisterParaVoceService } from './mister-para-voce.service';
+import { MisterPedidoPlanoService } from './mister-pedido-plano.service';
 import { MisterConversaTelaController } from './mister-conversa-tela.controller';
 import { MisterConversaTelaService } from './mister-conversa-tela.service';
 import { MisterDecisaoService } from './mister-decisao.service';
@@ -181,6 +182,8 @@ import { MisterModule } from './mister.module';
     MisterConversaTelaService,
     // AG2, passo 3 (mig 595): a IA que escolhe o que vira mensagem, em teste — lê o diário, anota o que faria e não manda nada.
     MisterDecisaoService,
+    // P55 (mig 603): o pedido do próximo plano de conteúdo ao Liame pelo Mister — o botão, o desfecho a quem pediu e os lembretes.
+    MisterPedidoPlanoService,
   ],
   // F4.2a (mig 433): as rotas públicas da página do link com PIN (`/m/<código>`), que respondem pelo serviço das propostas.
   // M3a parte 3: a parte "Documentos" do Mister na loja (a lista e o "Desfazer o lançamento").
