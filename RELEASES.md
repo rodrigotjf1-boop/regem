@@ -1324,8 +1324,14 @@ pela Secullum e o turno da noite no dia da entrada, o PIN único por pessoa (que
 senha provisória, o desconto do iFood na NFC-e a partir de 01/01/2027, as travas e os avisos do Mister, a auditoria com uma
 corrente por escritor, e o KDS dividido com os códigos do teclado e o delivery sem "Senha". **Migrations que rodam na loja:** 582,
 586, 589, 593, 596 e 599 (as outras, da 579 à 594, são só da nuvem). As tabelas só da nuvem das frentes da contratação, do ponto
-oficial e do Mister estão no `SO_NUVEM` do `sync-daemon.mjs` — por isso o `.exe`. **Instalação na loja piloto:** a fazer, com a
-loja fechada.
+oficial e do Mister estão no `SO_NUVEM` do `sync-daemon.mjs` — por isso o `.exe`. **✅ INSTALADA na loja piloto em 20/12
+20:19–20:22**, com a loja aberta, por escolha do dono. O dono seguiu os passos pela Área de Trabalho Remota: ligada só para o PC i7, e
+desfeita no fim (a proteção de conta sem senha religada, a regra apagada, os serviços parados em Manual). O `.exe` foi copiado pelo
+`scp -J farol-loja`, com o SHA conferido no servidor, e o assistente foi aberto por tarefa agendada interativa, apagada em seguida.
+Resultado: `INSTALOU-OK`, as 6 migrations da loja OK, os 5 serviços no ar, `/ping` 1.30.22 e `edge_status` 1.30.22 `sync_ok`,
+1ª carga com 75.268 linhas. Node 24.24.0, ponte 0.8.0, as 3 tarefas prontas. A ponte do chat estava fechada desde as 20:13 (antes do
+instalador; provavelmente a janela foi fechada no acesso remoto) e foi reaberta às 20:57 na sessão da tela, com a 99 e o iFood
+com login feito. Antes disso, o servidor ficou fora do ar das 18:34 às 20:02: desligado, causa não apurada.
 
 ## Última release: `1.30.21` — gerada em 17/12/2026 da `origin/main` `0581562d` (depois do #1766), **SÓ `.exe` COMPILADO**
 
