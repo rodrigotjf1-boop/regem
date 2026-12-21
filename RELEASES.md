@@ -22,6 +22,13 @@
 > inclusive o marcado "depois do `.exe` 1.30.21" — a loja que só atualiza pelo ícone não tem nada disto. O que entrar depois do
 > #1824 vai marcado "**depois do `.exe` 1.30.22**".
 
+- **O vigia de código entrega na fila de achados do hub da DMS (20/12; mig 597, só nuvem) — depois do `.exe` 1.30.22; vale na
+  nuvem com o deploy do merge, e começa a valer quando o hub tiver a fila dele.** É do console da distribuição: a loja não vê
+  nada disto, e o código vai no próximo `.zip` por ser do servidor. Sem `.exe`.
+- **Os outros vigias do Regem na fila de achados do hub (20/12; a mesma mig 597, só nuvem) — depois do `.exe` 1.30.22; vale na
+  nuvem com o deploy do merge, e começa a valer quando o hub tiver a fila dele.** Dependências, incidentes do servidor da loja, o
+  auditor dos agentes de IA e as provas do Mister e do atendente entregam de hora em hora o que está aberto. É da distribuição: a
+  loja não vê nada disto, e o código vai no próximo `.zip` por ser do servidor. Sem `.exe`.
 - **Mister › Para você: o que espera por cada pessoa, e quando ele pode falar com ela (20/12; mig 595, só nuvem) — depois do `.exe`
   1.30.22; vale na nuvem com o deploy do merge.** O Mister abre na parte nova, com o número também no Painel; o horário de ficar quieto,
   "Agora não" e "Não me mande isso" são de cada pessoa. **E a conversa com o Mister também na tela**, a mesma do WhatsApp, respondida

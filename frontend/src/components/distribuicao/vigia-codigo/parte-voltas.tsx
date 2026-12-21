@@ -44,6 +44,7 @@ function achadosEmTexto(v: VoltaDaLista): string | null {
 }
 const EMAIL: Record<string, string> = {
   nao_precisa: 'Sem e-mail: nada novo crítico ou alto, nem corrigido que voltou.',
+  pelo_hub: 'O aviso à DMS sai pela fila de achados do hub.',
   pendente: 'O e-mail à Diretoria ainda vai sair.',
   enviando: 'O e-mail à Diretoria está saindo.',
   enviado: 'E-mail à Diretoria enviado',

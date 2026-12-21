@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { Pool } from 'pg';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import { VigiaCodigoService } from './vigia-codigo.service';
+import { type HubDoVigia, VigiaNoHubService } from './vigia-no-hub.service';
 import { apagarEsquemaDeTeste, comTravaDaEmpresa } from '../../common/corrida-de-catalogo';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -29,6 +30,43 @@ class VigiaDeTeste extends VigiaCodigoService {
     if (this.falhar) return false;
     this.enviados.push({ para, assunto, texto });
     return true;
+  }
+}
+
+/** A fila de achados do hub, de mentira: guarda o que chegou e responde o que o teste mandar. Nada de rede. */
+class HubDeMentira {
+  ligado = true;
+  historias: any[] = [];
+  voltas: any[] = [];
+  respostas: string[] = [];
+  noHub: any[] | null = [];
+  avisa = false;
+  durante: (() => Promise<void>) | null = null;
+  private responder() {
+    return this.respostas.shift() ?? 'ok';
+  }
+  async trazerHistoria(h: any) {
+    this.historias.push(JSON.parse(JSON.stringify(h)));
+    const d = this.durante;
+    this.durante = null;
+    if (d) await d();
+    return this.responder();
+  }
+  async entregarVolta(v: any) {
+    this.voltas.push(JSON.parse(JSON.stringify(v)));
+    return this.responder();
+  }
+  async lerAchados() {
+    const d = this.durante;
+    this.durante = null;
+    if (d) await d();
+    return this.noHub && { endereco: 'https://hub.exemplo.test/console#achados', avisa: this.avisa, achados: this.noHub };
+  }
+}
+class NoHubDeTeste extends VigiaNoHubService {
+  falso = new HubDeMentira();
+  protected hub(): HubDoVigia | null {
+    return this.falso as unknown as HubDoVigia;
   }
 }
 
@@ -71,6 +109,9 @@ descrever('o vigia de código no console (Postgres)', () => {
     await pool.query(comTravaDaEmpresa(readFileSync(join(MIG, '572_vigia_de_codigo.sql'), 'utf8')));
     // A migration é idempotente: de novo, sem erro.
     await pool.query(comTravaDaEmpresa(readFileSync(join(MIG, '572_vigia_de_codigo.sql'), 'utf8')));
+    // A ligação com a fila do hub (mig 597), também duas vezes.
+    await pool.query(comTravaDaEmpresa(readFileSync(join(MIG, '597_vigia_no_hub.sql'), 'utf8')));
+    await pool.query(comTravaDaEmpresa(readFileSync(join(MIG, '597_vigia_no_hub.sql'), 'utf8')));
     // A telemetria (só nuvem, migs 122 e 166 — a que cria antes da que altera) para os erros da produção; a `empresa` é a
     // do banco de loja (`public`), com as duas de teste apagadas no fim.
     await pool.query(comTravaDaEmpresa(readFileSync(join(MIG, '122_telemetria_evento.sql'), 'utf8')));
@@ -404,5 +445,245 @@ descrever('o vigia de código no console (Postgres)', () => {
     const antes = await q(`select count(*)::int c, sum(ocorrencias)::int o, max(ultimo_em) m, bool_or(resolvido) r from telemetria_evento`);
     await svc.erros(chave);
     expect(await q(`select count(*)::int c, sum(ocorrencias)::int o, max(ultimo_em) m, bool_or(resolvido) r from telemetria_evento`)).toEqual(antes);
+  });
+
+  // ─────────────────── a fila de achados do hub (mig 597; AG4, fase 2) ───────────────────
+  describe('a fila de achados do hub', () => {
+    const no = new NoHubDeTeste(db);
+    const achadoDe = async (titulo: string) => (await q(`select * from vigia_codigo_achado where titulo = $1`, [titulo]))[0];
+    const sinal = async () => (await q(`select * from vigia_codigo_sinal where id = 1`))[0];
+    const pendentes = async () => Number((await q(`select count(*)::int c from vigia_codigo_volta where hub_em is null`))[0].c);
+    const daFila = (chaveDoAchado: string, o: object = {}) => ({ chave: chaveDoAchado, codigo: 'A-0009', situacao: 'decidir', desfecho: null, motivo: null, tarefa: null, vale_ate: null, visto_em: '2026-12-20T12:00:00Z', fechado_em: null, ...o });
+    const N = (titulo: string, o: object = {}) => ({ ...MEDIO, titulo, arquivo: 'backend/src/fila.ts', ...o });
+
+    beforeEach(async () => {
+      no.falso = new HubDeMentira();
+      await q(`update vigia_codigo_sinal set hub_tentar_em = null, hub_pego_em = null where id = 1`);
+    });
+
+    it('com o hub desligado nada muda: as decisões continuam aqui', async () => {
+      await svc.entregar(chave, volta([N('Fila: aberto'), N('Fila: tarefa'), N('Fila: corrigido'), N('Fila: não se aplica'), N('Fila: grave', { tipo: 'prova', gravidade: 'critica', cenario: 'PASSO-A-PASSO', prova: 'A-PROVA-INTEIRA', correcao: 'CORRECAO' })]));
+      no.falso.ligado = false;
+      expect(await no.sincronizar()).toBe('desligado');
+      expect(await svc.estado()).toMatchObject({ hub: { historiaEm: null, erro: null, pendentes: 0 } });
+      await svc.decidir((await achadoDe('Fila: tarefa')).id, { decisao: 'tarefa', de: 'novo', link: 'https://github.com/x/y/pull/7' }, DIRETORIA);
+      await svc.decidir((await achadoDe('Fila: corrigido')).id, { decisao: 'corrigido', de: 'novo' }, DIRETORIA);
+      await svc.decidir((await achadoDe('Fila: não se aplica')).id, { decisao: 'nao_se_aplica', de: 'novo', motivo: 'Só roda no computador' }, DIRETORIA);
+    });
+
+    it('o hub sem a fila (404): nada se perde, a próxima pergunta é em 30 minutos e aqui ainda se decide', async () => {
+      no.falso.respostas = ['sem_fila'];
+      expect(await no.sincronizar()).toBe('sem_fila');
+      expect(await svc.estado()).toMatchObject({ hub: { historiaEm: null, erro: expect.stringContaining('30 minutos') } });
+      expect(await no.sincronizar()).toBe('ocupado');
+      const [{ min }] = await q(`select round(extract(epoch from hub_tentar_em - now()) / 60)::int as min from vigia_codigo_sinal`);
+      expect(min).toBe(30);
+      const a = await achadoDe('Fila: aberto');
+      await svc.decidir(a.id, { decisao: 'tarefa', de: 'novo' }, DIRETORIA);
+      await svc.decidir(a.id, { decisao: 'desfazer', de: 'tarefa' }, DIRETORIA);
+    });
+
+    it('a história vai inteira, com o decidido e sem a prova; quem decide no meio espera, e a volta que chega no meio vai depois', async () => {
+      const aberto = await achadoDe('Fila: aberto');
+      let noMeio: any = null;
+      no.falso.durante = async () => {
+        noMeio = await svc.decidir(aberto.id, { decisao: 'tarefa', de: 'novo' }, DIRETORIA).catch((e) => e);
+        await svc.entregar(chave, volta([N('Fila: chegou no meio')]));
+      };
+      const total = Number((await q(`select count(*)::int c from vigia_codigo_achado`))[0].c);
+      expect(await no.sincronizar()).toBe('ok');
+      expect(noMeio).toMatchObject({ status: 409, response: { noHub: true } });
+
+      expect(no.falso.historias).toHaveLength(1);
+      const { vigia, achados } = no.falso.historias[0];
+      expect(vigia).toBe('codigo');
+      expect(achados).toHaveLength(total);
+      const deTitulo = (x: string) => achados.find((a: any) => a.titulo === x);
+      expect(deTitulo('Fila: aberto')).toMatchObject({ chave: aberto.impressao, gravidade: 'suspeita', regra: 'regra_v98', vezes: 1 });
+      expect(deTitulo('Fila: aberto').decisao).toBeUndefined();
+      expect(deTitulo('Fila: tarefa').decisao).toMatchObject({ tarefa: 'https://github.com/x/y/pull/7', em: expect.stringMatching(/^\d{4}-.+Z$/) });
+      expect(deTitulo('Fila: corrigido').decisao).toMatchObject({ desfecho: 'corrigido' });
+      expect(deTitulo('Fila: não se aplica').decisao).toMatchObject({ desfecho: 'nao_se_aplica', motivo: 'Só roda no computador' });
+      // A prova nunca vai; do grave e provado, nem o cenário nem a correção; e nunca o nome de quem decidiu.
+      const tudo = JSON.stringify([no.falso.historias, no.falso.voltas]);
+      for (const segredo of ['A-PROVA-INTEIRA', 'PASSO-A-PASSO', 'CORRECAO', 'Tests: 1 failed', 'Rodrigo', 'Relatório do Vigia']) expect(tudo).not.toContain(segredo);
+
+      // Só a volta que chegou no meio foi como volta: as outras foram na história.
+      expect(no.falso.voltas.map((v) => v.achados.map((a: any) => a.titulo))).toEqual([['Fila: chegou no meio']]);
+      expect(no.falso.voltas[0]).not.toHaveProperty('regras_conferidas');
+      expect(await pendentes()).toBe(0);
+      expect(await svc.estado()).toMatchObject({ hub: { historiaEm: expect.any(String), lidoEm: expect.any(String), endereco: 'https://hub.exemplo.test/console#achados', erro: null, avisa: false, pendentes: 0 } });
+    });
+
+    it('depois da história, decidir é só lá (409), e a história não vai de novo', async () => {
+      const a = await achadoDe('Fila: aberto');
+      await expect(svc.decidir(a.id, { decisao: 'tarefa', de: 'novo' }, DIRETORIA)).rejects.toMatchObject({ status: 409, response: { noHub: true } });
+      expect(await achadoDe('Fila: aberto')).toMatchObject({ situacao: 'novo' });
+      expect(await no.sincronizar()).toBe('ok');
+      expect([no.falso.historias, no.falso.voltas]).toEqual([[], []]);
+    });
+
+    it('cada volta vai uma vez, na ordem; com o hub fora, espera no banco; a vazia é sinal de vida só se for recente', async () => {
+      await svc.entregar(chave, volta([N('Fila: volta 1')]));
+      await svc.entregar(chave, volta([N('Fila: volta 2')]));
+      await svc.entregar(chave, volta());
+      no.falso.respostas = ['ok', 'depois'];
+      expect(await no.sincronizar()).toBe('depois');
+      expect(await pendentes()).toBe(2);
+      expect(await svc.estado()).toMatchObject({ hub: { erro: expect.stringContaining('nada se perde'), pendentes: 2 } });
+      no.falso = new HubDeMentira();
+      expect(await no.sincronizar()).toBe('ok');
+      expect(no.falso.voltas.map((v) => v.achados.map((a: any) => a.titulo))).toEqual([['Fila: volta 2'], []]);
+      expect(await svc.estado()).toMatchObject({ hub: { erro: null, pendentes: 0 } });
+
+      const velha = await svc.entregar(chave, volta());
+      await q(`update vigia_codigo_volta set recebida_em = now() - interval '5 hours' where id = $1`, [velha.voltaId]);
+      no.falso = new HubDeMentira();
+      expect(await no.sincronizar()).toBe('ok');
+      expect(no.falso.voltas).toEqual([]);
+      expect(await pendentes()).toBe(0);
+    });
+
+    it('a volta que o hub recusa pelo formato espera sem segurar as outras, e a tela diz', async () => {
+      const ruim = await svc.entregar(chave, volta([N('Fila: recusada')]));
+      await svc.entregar(chave, volta([N('Fila: depois da recusada')]));
+      no.falso.respostas = ['recusado'];
+      expect(await no.sincronizar()).toBe('recusado');
+      expect(no.falso.voltas).toHaveLength(2);
+      expect(await svc.estado()).toMatchObject({ hub: { erro: expect.stringContaining('recusou'), pendentes: 1 } });
+      no.falso = new HubDeMentira();
+      expect(await no.sincronizar()).toBe('ok');
+      expect(no.falso.voltas).toEqual([]);
+      await q(`update vigia_codigo_volta set hub_pular_ate = now() - interval '1 minute' where id = $1`, [ruim.voltaId]);
+      expect(await no.sincronizar()).toBe('ok');
+      expect(no.falso.voltas).toHaveLength(1);
+      expect(await pendentes()).toBe(0);
+    });
+
+    it('duas rotinas ao mesmo tempo: uma manda, a outra sai', async () => {
+      await svc.entregar(chave, volta([N('Fila: uma vez só')]));
+      const outra = new NoHubDeTeste(db);
+      outra.falso = no.falso;
+      expect((await Promise.all([no.sincronizar(), outra.sincronizar()])).sort()).toEqual(['ocupado', 'ok']);
+      expect(no.falso.voltas).toHaveLength(1);
+    });
+
+    it('o que foi decidido lá volta para cá e para a memória do vigia; sem mudança, nada se regrava', async () => {
+      const ids: Record<string, any> = {};
+      for (const x of ['aberto', 'tarefa', 'corrigido', 'não se aplica', 'grave', 'volta 1']) ids[x] = await achadoDe(`Fila: ${x}`);
+      no.falso.noHub = [
+        daFila(ids['aberto'].impressao, { codigo: 'A-0001', situacao: 'tarefa', tarefa: 'https://github.com/x/y/pull/8' }),
+        daFila(ids['tarefa'].impressao, { codigo: 'A-0002', situacao: 'fechado', desfecho: 'corrigido', motivo: 'O vigia conferiu de novo e não achou mais.', fechado_em: '2026-12-20T15:00:00Z' }),
+        daFila(ids['corrigido'].impressao, { codigo: 'A-0003' }),
+        daFila(ids['não se aplica'].impressao, { codigo: 'A-0004' }),
+        daFila(ids['grave'].impressao, { codigo: 'A-0005', situacao: 'fechado', desfecho: 'alarme_falso', motivo: 'O vigia leu um exemplo da documentação.', fechado_em: '2026-12-20T15:00:00Z' }),
+        daFila(ids['volta 1'].impressao, { codigo: 'A-0006' }),
+        daFila('f'.repeat(64), { codigo: 'A-0007' }),
+      ];
+      expect(await no.sincronizar()).toBe('ok');
+      expect(await achadoDe('Fila: aberto')).toMatchObject({ hub_codigo: 'A-0001', situacao: 'tarefa', decisao_link: 'https://github.com/x/y/pull/8', decidido_por: 'Fila de achados do hub' });
+      expect(await achadoDe('Fila: tarefa')).toMatchObject({ situacao: 'corrigido', decisao_link: null, decisao_motivo: 'O vigia conferiu de novo e não achou mais.' });
+      expect(new Date((await achadoDe('Fila: tarefa')).decidido_em).toISOString()).toBe('2026-12-20T15:00:00.000Z');
+      // Reaberto lá: o corrigido daqui "voltou"; o "não se aplica" volta a ser novo. Sem decisão pendurada.
+      expect(await achadoDe('Fila: corrigido')).toMatchObject({ situacao: 'voltou', decidido_em: null, decidido_por: null });
+      expect(await achadoDe('Fila: não se aplica')).toMatchObject({ situacao: 'novo', decisao_motivo: null });
+      expect(await achadoDe('Fila: grave')).toMatchObject({ situacao: 'nao_se_aplica', decisao_motivo: 'O vigia leu um exemplo da documentação.' });
+      const vista = await svc.achado(ids['tarefa'].id);
+      expect(vista).toMatchObject({ hubCodigo: 'A-0002', decididoPor: 'Fila de achados do hub' });
+      expect(vista.historico[vista.historico.length - 1]).toMatchObject({ oque: 'decisao', para: 'corrigido', quem: 'Fila de achados do hub' });
+
+      const m = await svc.memoria(chave);
+      const naMemoria = (x: string) => m.achados.find((a: any) => a.titulo === x);
+      expect(naMemoria('Fila: aberto')).toMatchObject({ situacao: 'tarefa' });
+      expect(naMemoria('Fila: grave')).toMatchObject({ situacao: 'nao_se_aplica', motivo: 'O vigia leu um exemplo da documentação.' });
+
+      const antes = await q(`select id, atualizado_em, jsonb_array_length(historico) h from vigia_codigo_achado order by id`);
+      expect(await no.sincronizar()).toBe('ok');
+      expect(await q(`select id, atualizado_em, jsonb_array_length(historico) h from vigia_codigo_achado order by id`)).toEqual(antes);
+    });
+
+    it('o hub que não respondeu à leitura não apaga nada; o achado com volta ainda não entregue fica como está aqui', async () => {
+      const antes = await q(`select id, situacao from vigia_codigo_achado order by id`);
+      no.falso.noHub = null;
+      expect(await no.sincronizar()).toBe('nao_leu');
+      expect(await q(`select id, situacao from vigia_codigo_achado order by id`)).toEqual(antes);
+      expect(await svc.estado()).toMatchObject({ hub: { erro: expect.stringContaining('não consegui ler') } });
+
+      // O vigia vê de novo o que estava corrigido enquanto a leitura corre: aqui "voltou"; a resposta velha do hub não desfaz.
+      const t1 = await achadoDe('Fila: tarefa');
+      no.falso.noHub = [daFila(t1.impressao, { codigo: 'A-0002', situacao: 'fechado', desfecho: 'corrigido', motivo: 'ok', fechado_em: '2026-12-20T15:00:00Z' })];
+      no.falso.durante = async () => void (await svc.entregar(chave, volta([N('Fila: tarefa')])));
+      expect(await no.sincronizar()).toBe('ok');
+      expect(await achadoDe('Fila: tarefa')).toMatchObject({ situacao: 'voltou' });
+      expect(await pendentes()).toBe(1);
+    });
+
+    describe('quem manda o e-mail do achado', () => {
+      const grave = (titulo: string) => volta([{ ...CRITICO, titulo, arquivo: 'backend/src/avisa.ts' }]);
+      const mandados = () => svc.enviados.filter((e) => e.assunto.includes('achado') || e.texto.includes('Avisa:'));
+      const daVolta = async (id: string) => (await q(`select email_situacao, hub_avisa from vigia_codigo_volta where id = $1`, [id]))[0];
+      beforeEach(() => void (svc.enviados.length = 0));
+
+      it('o hub que não diz que avisa (o antigo, ou sem canal): o Regem segue mandando', async () => {
+        expect(await no.sincronizar()).toBe('ok');
+        const v = await svc.entregar(chave, grave('Avisa: ainda daqui'));
+        expect(v.email).toBe('enviado');
+        expect(mandados()).toHaveLength(2);
+        expect(await daVolta(v.voltaId)).toEqual({ email_situacao: 'enviado', hub_avisa: false });
+      });
+
+      it('o hub avisa: o Regem não manda outro, e a tela diz de onde sai', async () => {
+        no.falso.avisa = true;
+        expect(await no.sincronizar()).toBe('ok');
+        expect(await svc.estado()).toMatchObject({ hub: { avisa: true } });
+        const v = await svc.entregar(chave, grave('Avisa: pelo hub'));
+        expect(mandados()).toEqual([]);
+        expect(await daVolta(v.voltaId)).toEqual({ email_situacao: 'nao_precisa', hub_avisa: true });
+        expect(await svc.volta(v.voltaId)).toMatchObject({ email: 'pelo_hub' });
+        expect((await svc.voltas()).itens[0]).toMatchObject({ id: v.voltaId, email: 'pelo_hub' });
+        // Entregue lá: o Regem não volta atrás, mesmo depois de uma hora.
+        expect(await no.sincronizar()).toBe('ok');
+        await q(`update vigia_codigo_volta set recebida_em = now() - interval '2 hours' where id = $1`, [v.voltaId]);
+        await svc.tentarDeNovoOsAvisos();
+        expect(mandados()).toEqual([]);
+      });
+
+      it('a volta que o hub não recebeu em uma hora: o Regem manda o e-mail dele', async () => {
+        const v = await svc.entregar(chave, grave('Avisa: o hub caiu'));
+        expect(mandados()).toEqual([]);
+        await q(`update vigia_codigo_volta set recebida_em = now() - interval '50 minutes' where id = $1`, [v.voltaId]);
+        await svc.tentarDeNovoOsAvisos();
+        expect(mandados()).toEqual([]);
+        await q(`update vigia_codigo_volta set recebida_em = now() - interval '61 minutes' where id = $1`, [v.voltaId]);
+        await svc.tentarDeNovoOsAvisos();
+        expect(mandados()).toHaveLength(2);
+        expect(await daVolta(v.voltaId)).toEqual({ email_situacao: 'enviado', hub_avisa: false });
+      });
+
+      it('a palavra do hub vale 30 minutos, e a leitura que diz não derruba na hora', async () => {
+        await q(`update vigia_codigo_sinal set hub_avisa_ate = hub_avisa_ate - interval '31 minutes' where id = 1`);
+        expect(await svc.estado()).toMatchObject({ hub: { avisa: false } });
+        await svc.entregar(chave, grave('Avisa: a palavra venceu'));
+        expect(mandados()).toHaveLength(2);
+        no.falso.avisa = true;
+        await no.sincronizar();
+        expect(await svc.estado()).toMatchObject({ hub: { avisa: true } });
+        no.falso.avisa = false;
+        await no.sincronizar();
+        expect(await svc.estado()).toMatchObject({ hub: { avisa: false } });
+      });
+    });
+
+    it('a falha no meio solta a vez e fica no aviso; a vez vencida é pega de novo', async () => {
+      no.falso.durante = async () => {
+        throw new Error('caiu');
+      };
+      expect(await no.sincronizar()).toBe('falhou');
+      expect(await sinal()).toMatchObject({ hub_pego_em: null, hub_erro: expect.stringContaining('log da API') });
+      await q(`update vigia_codigo_sinal set hub_pego_em = now() - interval '9 minutes' where id = 1`);
+      expect(await no.sincronizar()).toBe('ocupado');
+      await q(`update vigia_codigo_sinal set hub_pego_em = now() - interval '11 minutes' where id = 1`);
+      expect(await no.sincronizar()).toBe('ok');
+    });
   });
 });

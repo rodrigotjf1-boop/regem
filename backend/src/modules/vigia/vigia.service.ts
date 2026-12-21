@@ -50,6 +50,8 @@ type AchadoDoServidor = Achado & { tenantId: string; unidadeId: string | null; e
 @Injectable()
 export class VigiaService {
   private readonly logger = new Logger('Vigia');
+  /** Quando a última volta inteira terminou, neste processo: sem ela, a tabela parada não diz que está tudo bem (V153). */
+  ultimaVoltaEm: Date | null = null;
 
   constructor(@Inject(DRIZZLE) private readonly db: DrizzleDB) {}
 
@@ -167,6 +169,7 @@ export class VigiaService {
         returning i.id`),
     ).length;
 
+    this.ultimaVoltaEm = new Date();
     const r = { servidores: servidores.length, abertos, vistos, recuperados, encerrados, comErro };
     if (abertos || recuperados || encerrados)
       this.logger.log(`vigia: ${abertos} episódio(s) aberto(s), ${recuperados} recuperado(s), ${encerrados} encerrado(s) em ${servidores.length} servidor(es)`);

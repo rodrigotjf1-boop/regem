@@ -5,6 +5,8 @@ import { ehServidorLocal } from '../../common/modo';
 import {
   ClienteDmsId,
   ClienteHub,
+  type AchadoComHistoria,
+  type AchadoNoHub,
   type AplicativoAprovado,
   type AvisoRegistrado,
   type ChamadaAtendida,
@@ -12,6 +14,8 @@ import {
   type ErroDoProduto,
   type ItemDeParada,
   type ListaDeAprovados,
+  type ResultadoDaEntrega,
+  type VoltaDoVigia,
 } from '../../dms/integracao-dms';
 import { aceitaIntegracoes, lerConfigHub, semCredencialDoRegem, versaoNoAr } from './hub.regras';
 import { lerParceirosLigados, parceirosQueValem } from './parceiros.regras';
@@ -175,6 +179,24 @@ export class HubDmsService implements OnModuleInit, OnApplicationShutdown {
   erro(erro: ErroDoProduto): void {
     if (!this.cliente) return;
     this.cliente.erro({ ...erro, tipo: semCredencialDoRegem(erro.tipo), mensagem: semCredencialDoRegem(erro.mensagem) });
+  }
+
+  // A fila de achados (AG4; pacote 0.14.0). Nada disto passa pela fila da memória: quem chama (`VigiaNoHubService`) guarda o
+  // que falta no banco até o 'ok'. Desligado: 'depois' e nulo, nunca "foi".
+
+  /** Entrega a volta de um vigia à fila de achados do hub. */
+  async entregarVolta(v: VoltaDoVigia): Promise<ResultadoDaEntrega> {
+    return this.cliente ? this.cliente.entregarVolta(v) : 'depois';
+  }
+
+  /** A lista que o vigia já tinha aqui, uma vez só (no hub, só acrescenta). */
+  async trazerHistoria(h: { vigia: string; achados: AchadoComHistoria[] }): Promise<ResultadoDaEntrega> {
+    return this.cliente ? this.cliente.trazerHistoria(h) : 'depois';
+  }
+
+  /** O que os achados do Regem viraram na fila do hub. Nulo: não deu para ler. */
+  async lerAchados(vigia: string): Promise<{ endereco: string | null; avisa: boolean; achados: AchadoNoHub[] } | null> {
+    return this.cliente ? this.cliente.lerAchados(vigia) : null;
   }
 
   /**
