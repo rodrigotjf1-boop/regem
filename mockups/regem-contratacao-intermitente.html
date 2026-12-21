@@ -153,9 +153,9 @@ textarea.inp{min-height:80px;padding:8px 12px}
 .cartao h2,.cartao h3{font-family:var(--display);font-size:16px;margin:0 0 6px;overflow-wrap:anywhere}
 .cartao > p{margin:0 0 10px;font-size:13.5px;color:var(--ink-2)}
 .conta{display:block;font-family:var(--mono);font-size:12.5px;background:#F4F6F8;border-radius:8px;padding:8px 10px;margin:6px 0 0;color:#1B2B38}
-.conta .pd{display:flex;justify-content:space-between;gap:8px}
-.conta .pd span:first-child{min-width:0;overflow-wrap:anywhere}
-.conta .pd span:last-child{white-space:nowrap}
+.conta .pd{display:flex;flex-wrap:wrap;justify-content:space-between;gap:0 8px}
+.conta .pd span:first-child{flex:1 1 12em;min-width:0;overflow-wrap:anywhere}
+.conta .pd span:last-child{white-space:nowrap;margin-left:auto}
 .conta .tot{border-top:1px dashed #9AA8B4;margin-top:3px;padding-top:3px;font-weight:700}
 .kv{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:6px 12px;margin:0;font-size:14px}
 .kv dt{color:var(--ink-2);min-width:0;overflow-wrap:anywhere}
@@ -4254,7 +4254,7 @@ span.notas-conf,.aviso-faixa span.notas-conf{font-weight:700;color:var(--warn)}
           </div>
           <div class="convocacao-pag-sec">
             <h4>Suas contas</h4>
-            <p class="convocacao-p">ter., 19/01 · <b>R$ 515,60</b> · pago em 20/01<br>sáb., 16/01 · <b>R$ 570,85</b> · recibo confirmado</p>
+            <p class="convocacao-p">ter., 19/01 · <b>R$ 505,60</b> · pago em 20/01<br>sáb., 16/01 · <b>R$ 565,85</b> · recibo confirmado</p>
             <button type="button" class="bt-l" data-grupo="vista" data-valor="conta">Ver a conta do dia</button>
           </div>
           <p class="dica">Não repasse este link: ele abre só os seus turnos e as suas contas.</p>
@@ -4391,7 +4391,7 @@ span.notas-conf,.aviso-faixa span.notas-conf{font-weight:700;color:var(--warn)}
       <li class="linha">
         <div class="l-corpo">
           <span class="l-nome">Ana Lima · ter., 19/01/2027 · 10h às 19h</span>
-          <span class="l-meta">Atendente de salão · dia de 8 h · bruto R$ 557,41 · líquido R$ 515,60</span>
+          <span class="l-meta">Atendente de salão · dia de 8 h · bruto R$ 557,41 · líquido R$ 505,60</span>
           <span class="conta-chips">
             <span class="chip warn" data-mostra="conta-etapa:conferir">Para conferir</span>
             <span class="chip" data-mostra="conta-etapa:conferida|lancar|confirmar">Conferida · falta pagar</span>
@@ -4405,7 +4405,7 @@ span.notas-conf,.aviso-faixa span.notas-conf{font-weight:700;color:var(--warn)}
       <li class="linha">
         <div class="l-corpo">
           <span class="l-nome">Ana Lima · sáb., 16/01/2027 · 19h às 3h</span>
-          <span class="l-meta">Atendente de salão · noite · bruto R$ 617,13 · líquido R$ 570,85 · paga dom., 17/01</span>
+          <span class="l-meta">Atendente de salão · noite · bruto R$ 617,13 · líquido R$ 565,85 · paga dom., 17/01</span>
           <span class="conta-chips"><span class="chip ok">Recibo confirmado</span></span>
         </div>
         <div class="l-acao"><button type="button" class="bt-a peq" data-grupo="conta-dia" data-valor="noite">Abrir</button></div>
@@ -4499,7 +4499,8 @@ span.notas-conf,.aviso-faixa span.notas-conf{font-weight:700;color:var(--warn)}
         <li><span class="conta-nm"><b>13º</b><small>1/12 de R$ 466,67</small></span><span class="conta-v">R$ 38,89</span></li>
         <li class="conta-tot"><span class="conta-nm"><b>Bruto</b><small>a soma das parcelas</small></span><span class="conta-v">R$ 557,41</span></li>
         <li><span class="conta-nm"><b>INSS</b><small>pelo acumulado do mês (abaixo)</small></span><span class="conta-v">−R$ 41,81</span></li>
-        <li class="conta-liq"><span class="conta-nm"><b>Líquido</b><small>o que vai no Pix</small></span><span class="conta-v">R$ 515,60</span></li>
+        <li><span class="conta-nm"><b>Vale-transporte</b><small>6% de R$ 400,00 (as horas, sem os adicionais), até o vale de R$ 10,00</small></span><span class="conta-v">−R$ 10,00</span></li>
+        <li class="conta-liq"><span class="conta-nm"><b>Líquido</b><small>o que vai no Pix</small></span><span class="conta-v">R$ 505,60</span></li>
         <li class="conta-info"><span class="conta-nm"><b>FGTS</b><small>8% do bruto, pago pela loja na guia do mês; fora do Pix</small></span><span class="conta-v">R$ 44,59</span></li>
       </ul>
       <ul class="conta-parcelas" data-mostra="conta-dia:noite">
@@ -4511,7 +4512,8 @@ span.notas-conf,.aviso-faixa span.notas-conf{font-weight:700;color:var(--warn)}
         <li><span class="conta-nm"><b>13º</b><small>1/12 de R$ 516,66</small></span><span class="conta-v">R$ 43,06</span></li>
         <li class="conta-tot"><span class="conta-nm"><b>Bruto</b><small>a soma das parcelas</small></span><span class="conta-v">R$ 617,13</span></li>
         <li><span class="conta-nm"><b>INSS</b><small>pelo acumulado do mês (abaixo)</small></span><span class="conta-v">−R$ 46,28</span></li>
-        <li class="conta-liq"><span class="conta-nm"><b>Líquido</b><small>o que vai no Pix</small></span><span class="conta-v">R$ 570,85</span></li>
+        <li><span class="conta-nm"><b>Vale-transporte</b><small>6% de R$ 385,71 (as horas, sem os adicionais), até o vale de R$ 5,00</small></span><span class="conta-v">−R$ 5,00</span></li>
+        <li class="conta-liq"><span class="conta-nm"><b>Líquido</b><small>o que vai no Pix</small></span><span class="conta-v">R$ 565,85</span></li>
         <li class="conta-info"><span class="conta-nm"><b>FGTS</b><small>8% do bruto, pago pela loja na guia do mês; fora do Pix</small></span><span class="conta-v">R$ 49,37</span></li>
       </ul>
       <p class="dica">O adicional entra na base antes do DSR, das férias e do 13º, pelo método da contabilidade da loja (orientação escrita de 15/12/2026).</p>
@@ -4538,7 +4540,7 @@ span.notas-conf,.aviso-faixa span.notas-conf{font-weight:700;color:var(--warn)}
       <h3>Vale-transporte</h3>
       <p class="conta-p" data-mostra="conta-dia:dia">R$ 10,00 no cartão de transporte da Ana (ida e volta de ônibus), creditado em seg., 18/01, antes do turno.</p>
       <p class="conta-p" data-mostra="conta-dia:noite">R$ 5,00 no cartão de transporte da Ana (a ida de ônibus), creditado em sex., 15/01. A volta às 3h, onde não há ônibus: a van da loja dispensa o vale, e o aplicativo reembolsado não tem regra própria. Fica a confirmar com a contabilidade.</p>
-      <p class="dica">Nunca no Pix: o decreto do vale proíbe trocá-lo por dinheiro, e o vale pago em dinheiro entra no FGTS (STJ, Tema 1.334). O desconto de até 6% fica fora desta conta até a contabilidade dizer se vale por turno ou pelo mês. Com a hora de R$ 50,00, os 6% passam do vale do dia, que sairia inteiro do salário.</p>
+      <p class="dica">Nunca no Pix: o decreto do vale proíbe trocá-lo por dinheiro, e o vale pago em dinheiro entra no FGTS (STJ, Tema 1.334). <span data-mostra="conta-dia:dia">Desconto de R$ 10,00, o vale inteiro: 6% das horas (R$ 400,00, sem os adicionais) dão R$ 24,00, mais que o vale, e o desconto nunca passa do vale (Decreto 10.854/2021, arts. 114 e 116).</span><span data-mostra="conta-dia:noite">Desconto de R$ 5,00, o vale inteiro: 6% das horas (R$ 385,71, sem os adicionais) dão R$ 23,14, mais que o vale, e o desconto nunca passa do vale (Decreto 10.854/2021, arts. 114 e 116).</span> O desconto é por turno, porque o intermitente recebe no fim de cada convocação (CLT, art. 452-A §6º). O percentual muda nos Ajustes: a lei autoriza até 6%, não obriga, e a loja pode descontar menos.</p>
     </div>
 
     <div class="g-sec" data-mostra="conta-dia:dia|noite">
@@ -4562,7 +4564,7 @@ span.notas-conf,.aviso-faixa span.notas-conf{font-weight:700;color:var(--warn)}
     <div class="g-sec" data-mostra="conta-dia:dia conta-etapa:conferida">
       <div class="aviso-faixa ok" role="status">
         <b>Conta conferida</b>
-        <span>Por Paula Nunes, em qua., 20/01, 10h15. Falta pagar o líquido de R$ 515,60.</span>
+        <span>Por Paula Nunes, em qua., 20/01, 10h15. Falta pagar o líquido de R$ 505,60.</span>
       </div>
     </div>
 
@@ -4572,7 +4574,7 @@ span.notas-conf,.aviso-faixa span.notas-conf{font-weight:700;color:var(--warn)}
       <dl class="conta-dados">
         <dt>Para</dt><dd>Ana Lima</dd>
         <dt>Chave Pix</dt><dd>ana***@***.com, a chave da própria Ana, da admissão</dd>
-        <dt>Valor</dt><dd>R$ 515,60, o líquido</dd>
+        <dt>Valor</dt><dd>R$ 505,60, o líquido</dd>
       </dl>
       <label class="campo" for="conta-lanc-quando">Quando a loja pagou</label>
       <input class="inp" id="conta-lanc-quando" type="datetime-local" value="2027-01-20T10:30">
@@ -4584,7 +4586,7 @@ span.notas-conf,.aviso-faixa span.notas-conf{font-weight:700;color:var(--warn)}
     <div class="g-sec" data-mostra="conta-dia:dia conta-etapa:paga|confirmado|duvida">
       <div class="aviso-faixa ok" role="status" data-mostra="conta-etapa:paga">
         <b>Pagamento lançado e recibo mandado</b>
-        <span>R$ 515,60 no Pix, pago às 10h30. O recibo foi ao WhatsApp da Ana às 10h31, com o link para ela confirmar.</span>
+        <span>R$ 505,60 no Pix, pago às 10h30. O recibo foi ao WhatsApp da Ana às 10h31, com o link para ela confirmar.</span>
       </div>
       <div class="aviso-faixa ok" role="status" data-mostra="conta-etapa:confirmado">
         <b>A Ana confirmou o recibo</b>
@@ -4599,7 +4601,7 @@ span.notas-conf,.aviso-faixa span.notas-conf{font-weight:700;color:var(--warn)}
       <h3>Histórico</h3>
       <ul class="historico">
         <li><span class="q">20/01 10h15</span><span>Conta conferida por Paula Nunes (gerente)</span></li>
-        <li><span class="q">20/01 10h31</span><span>Pagamento lançado: R$ 515,60 no Pix, pago às 10h30, com o comprovante</span></li>
+        <li><span class="q">20/01 10h31</span><span>Pagamento lançado: R$ 505,60 no Pix, pago às 10h30, com o comprovante</span></li>
         <li><span class="q">20/01 10h31</span><span>Recibo em PDF mandado no WhatsApp da Ana</span></li>
         <li data-mostra="conta-etapa:confirmado"><span class="q">20/01 10h52</span><span>A Ana confirmou o recibo, pelo link</span></li>
         <li data-mostra="conta-etapa:duvida"><span class="q">20/01 10h52</span><span>A Ana mandou uma dúvida, pelo link</span></li>
@@ -4611,7 +4613,7 @@ span.notas-conf,.aviso-faixa span.notas-conf{font-weight:700;color:var(--warn)}
       <h3>Histórico</h3>
       <ul class="historico">
         <li><span class="q">17/01 9h50</span><span>Conta conferida por Paula Nunes (gerente)</span></li>
-        <li><span class="q">17/01 10h06</span><span>Pagamento lançado: R$ 570,85 no Pix, pago às 10h05, com o comprovante</span></li>
+        <li><span class="q">17/01 10h06</span><span>Pagamento lançado: R$ 565,85 no Pix, pago às 10h05, com o comprovante</span></li>
         <li><span class="q">17/01 10h06</span><span>Recibo em PDF mandado no WhatsApp da Ana</span></li>
         <li><span class="q">17/01 11h20</span><span>A Ana confirmou o recibo, pelo link</span></li>
       </ul>
@@ -4641,7 +4643,7 @@ span.notas-conf,.aviso-faixa span.notas-conf{font-weight:700;color:var(--warn)}
 
 <div class="dlg-fixo conta-dlg" data-mostra="conta-dia:dia conta-etapa:confirmar">
   <div class="dlg" role="dialog" aria-labelledby="conta-dlg-t">
-    <h3 id="conta-dlg-t">Lançar o pagamento de R$ 515,60?</h3>
+    <h3 id="conta-dlg-t">Lançar o pagamento de R$ 505,60?</h3>
     <p>Pago à Ana Lima no Pix, à chave ana***@***.com, em qua., 20/01, às 10h30, com o comprovante. O recibo vai agora ao WhatsApp dela, com o link para confirmar, e não volta atrás.</p>
     <p class="dica">Lançamento errado se corrige com outro lançamento, que fica no histórico; nada se apaga (proposta).</p>
     <div class="bts">
@@ -4674,8 +4676,8 @@ span.notas-conf,.aviso-faixa span.notas-conf{font-weight:700;color:var(--warn)}
         <span class="pd"><span>13º</span><span>38,89</span></span>
         <span class="pd tot"><span>Bruto</span><span>557,41</span></span>
         <span class="pd"><span>INSS</span><span>−41,81</span></span>
-        <span class="pd"><span>Vale-transporte (até 6%)</span><span>a confirmar</span></span>
-        <span class="pd tot"><span>Líquido, no Pix</span><span>515,60</span></span>
+        <span class="pd"><span>Vale-transporte (6% das horas, até o vale de R$ 10,00)</span><span>−10,00</span></span>
+        <span class="pd tot"><span>Líquido, no Pix</span><span>505,60</span></span>
       </span>
       <span class="conta" data-mostra="conta-dia:noite">
         <span class="pd"><span>Horas (7 h 42 min 51 s pagos × R$ 50,00)</span><span>385,71</span></span>
@@ -4686,8 +4688,8 @@ span.notas-conf,.aviso-faixa span.notas-conf{font-weight:700;color:var(--warn)}
         <span class="pd"><span>13º</span><span>43,06</span></span>
         <span class="pd tot"><span>Bruto</span><span>617,13</span></span>
         <span class="pd"><span>INSS</span><span>−46,28</span></span>
-        <span class="pd"><span>Vale-transporte (até 6%)</span><span>a confirmar</span></span>
-        <span class="pd tot"><span>Líquido, no Pix</span><span>570,85</span></span>
+        <span class="pd"><span>Vale-transporte (6% das horas, até o vale de R$ 5,00)</span><span>−5,00</span></span>
+        <span class="pd tot"><span>Líquido, no Pix</span><span>565,85</span></span>
       </span>
       <p class="conta-p conta-rec-info" data-mostra="conta-dia:dia">FGTS de R$ 44,59 (8% do bruto), pago pela loja na guia do mês: só informação.</p>
       <p class="conta-p conta-rec-info" data-mostra="conta-dia:noite">FGTS de R$ 49,37 (8% do bruto), pago pela loja na guia do mês: só informação.</p>
@@ -4723,9 +4725,9 @@ span.notas-conf,.aviso-faixa span.notas-conf{font-weight:700;color:var(--warn)}
         <div class="bolhas">
           <span class="sistema" data-mostra="conta-dia:dia conta-etapa:conferir|conferida|lancar|confirmar">Nenhuma mensagem nova: o recibo sai quando a loja lançar o pagamento.</span>
           <span class="sistema" data-mostra="conta-dia:dia conta-etapa:paga|confirmado|duvida">qua., 20/01/2027</span>
-          <div class="bolha dele" data-mostra="conta-dia:dia conta-etapa:paga|confirmado|duvida"><span class="conta-anexo"><span aria-hidden="true">📄</span><span>recibo-19-01-2027.pdf</span></span>Recibo do turno de ter., 19/01: líquido de R$ 515,60, pago no Pix às 10h30. Confira as parcelas e confirme pelo link.<span class="botoes-wa"><span>Ver e confirmar o recibo</span></span><span class="hora">10h31</span></div>
+          <div class="bolha dele" data-mostra="conta-dia:dia conta-etapa:paga|confirmado|duvida"><span class="conta-anexo"><span aria-hidden="true">📄</span><span>recibo-19-01-2027.pdf</span></span>Recibo do turno de ter., 19/01: líquido de R$ 505,60, pago no Pix às 10h30. Confira as parcelas e confirme pelo link.<span class="botoes-wa"><span>Ver e confirmar o recibo</span></span><span class="hora">10h31</span></div>
           <span class="sistema" data-mostra="conta-dia:noite">dom., 17/01/2027</span>
-          <div class="bolha dele" data-mostra="conta-dia:noite"><span class="conta-anexo"><span aria-hidden="true">📄</span><span>recibo-16-01-2027.pdf</span></span>Recibo do turno de sáb., 16/01: líquido de R$ 570,85, pago no Pix às 10h05. Confira as parcelas e confirme pelo link.<span class="botoes-wa"><span>Ver e confirmar o recibo</span></span><span class="hora">10h06</span></div>
+          <div class="bolha dele" data-mostra="conta-dia:noite"><span class="conta-anexo"><span aria-hidden="true">📄</span><span>recibo-16-01-2027.pdf</span></span>Recibo do turno de sáb., 16/01: líquido de R$ 565,85, pago no Pix às 10h05. Confira as parcelas e confirme pelo link.<span class="botoes-wa"><span>Ver e confirmar o recibo</span></span><span class="hora">10h06</span></div>
         </div>
       </div>
       <p class="leg">O WhatsApp da Ana Lima: o recibo</p>
@@ -4745,11 +4747,11 @@ span.notas-conf,.aviso-faixa span.notas-conf{font-weight:700;color:var(--warn)}
             <span class="conta">
               <span class="pd"><span>Bruto</span><span>R$ 557,41</span></span>
               <span class="pd"><span>INSS</span><span>−R$ 41,81</span></span>
-              <span class="pd tot"><span>Líquido, pago no Pix às 10h30</span><span>R$ 515,60</span></span>
+              <span class="pd tot"><span>Líquido, pago no Pix às 10h30</span><span>R$ 505,60</span></span>
             </span>
             <button type="button" class="bt-l">Ver as parcelas e o PDF</button>
             <div class="conta-pag" data-mostra="conta-etapa:paga">
-              <p class="conta-p" id="conta-pag-g">Você recebeu os R$ 515,60?</p>
+              <p class="conta-p" id="conta-pag-g">Você recebeu os R$ 505,60?</p>
               <div class="acoes-l" role="group" aria-labelledby="conta-pag-g">
                 <button type="button" class="bt-a pri peq" data-grupo="conta-etapa" data-valor="confirmado">Confirmo que recebi</button>
                 <button type="button" class="bt-a peq" data-grupo="conta-etapa" data-valor="duvida">Tenho uma dúvida</button>
@@ -4767,7 +4769,7 @@ span.notas-conf,.aviso-faixa span.notas-conf{font-weight:700;color:var(--warn)}
             <span class="conta">
               <span class="pd"><span>Bruto</span><span>R$ 617,13</span></span>
               <span class="pd"><span>INSS</span><span>−R$ 46,28</span></span>
-              <span class="pd tot"><span>Líquido, pago no Pix às 10h05</span><span>R$ 570,85</span></span>
+              <span class="pd tot"><span>Líquido, pago no Pix às 10h05</span><span>R$ 565,85</span></span>
             </span>
             <button type="button" class="bt-l">Ver as parcelas e o PDF</button>
             <span class="chip ok">Você confirmou em 17/01, 11h20</span>
@@ -4907,13 +4909,13 @@ span.notas-conf,.aviso-faixa span.notas-conf{font-weight:700;color:var(--warn)}
           <div class="l-acao"><span class="chip ok">Lançado</span></div>
         </li>
         <li class="linha" data-mostra="pix-soff:todos|lancado">
-          <div class="l-corpo"><span class="l-nome">Ana Lima · <span class="num">R$ 515,60</span></span>
+          <div class="l-corpo"><span class="l-nome">Ana Lima · <span class="num">R$ 505,60</span></span>
             <span class="l-meta">Atendente de salão · ter., 19/01/2027, 10h às 19h</span>
             <span class="l-meta">Lançado pela Paula · a Ana confirmou o recibo no link</span></div>
           <div class="l-acao"><span class="chip ok">Lançado</span></div>
         </li>
         <li class="linha" data-mostra="pix-soff:todos|lancado">
-          <div class="l-corpo"><span class="l-nome">Ana Lima · <span class="num">R$ 570,85</span></span>
+          <div class="l-corpo"><span class="l-nome">Ana Lima · <span class="num">R$ 565,85</span></span>
             <span class="l-meta">Atendente de salão · sáb., 16/01/2027, 19h às 3h</span>
             <span class="l-meta">Lançado pela Paula · a Ana confirmou o recibo no link</span></div>
           <div class="l-acao"><span class="chip ok">Lançado</span></div>
@@ -4995,13 +4997,13 @@ span.notas-conf,.aviso-faixa span.notas-conf{font-weight:700;color:var(--warn)}
               <div class="l-acao"><span class="chip warn">A confirmar</span><button type="button" class="bt-a peq" data-grupo="pix-gav" data-valor="diego">Ver</button></div>
             </li>
             <li class="linha" data-mostra="pix-sit:todos|pago">
-              <div class="l-corpo"><span class="l-nome">Ana Lima · <span class="num">R$ 515,60</span></span>
+              <div class="l-corpo"><span class="l-nome">Ana Lima · <span class="num">R$ 505,60</span></span>
                 <span class="l-meta">Atendente de salão · ter., 19/01/2027, 10h às 19h</span>
                 <span class="l-meta">Pago qua., 20/01, às 10h19 · a Ana confirmou o recebimento no link</span></div>
               <div class="l-acao"><span class="chip ok">Pago</span><button type="button" class="bt-a peq" data-grupo="pix-gav" data-valor="ana19">Ver</button></div>
             </li>
             <li class="linha" data-mostra="pix-sit:todos|pago">
-              <div class="l-corpo"><span class="l-nome">Ana Lima · <span class="num">R$ 570,85</span></span>
+              <div class="l-corpo"><span class="l-nome">Ana Lima · <span class="num">R$ 565,85</span></span>
                 <span class="l-meta">Atendente de salão · sáb., 16/01/2027, 19h às 3h</span>
                 <span class="l-meta">Aprovado pelo Rafael e pago dom., 17/01, às 3h26 · a Ana confirmou o recebimento no link</span></div>
               <div class="l-acao"><span class="chip ok">Pago</span><button type="button" class="bt-a peq" data-grupo="pix-gav" data-valor="ana16">Ver</button></div>
@@ -5208,7 +5210,8 @@ span.notas-conf,.aviso-faixa span.notas-conf{font-weight:700;color:var(--warn)}
               <span class="conta">
                 <span class="pd"><span>Bruto do dia</span><span>R$ 557,41</span></span>
                 <span class="pd"><span>INSS retido pelo acumulado do mês</span><span>− R$ 41,81</span></span>
-                <span class="pd tot"><span>Líquido no Pix</span><span>R$ 515,60</span></span>
+                <span class="pd"><span>Vale-transporte (6% das horas, até o vale)</span><span>− R$ 10,00</span></span>
+                <span class="pd tot"><span>Líquido no Pix</span><span>R$ 505,60</span></span>
               </span>
               <p class="dica">O INSS deste Pix é o do mês, R$ 88,09 sobre R$ 1.174,54, menos o já retido no turno de 16/01, R$ 46,28.</p>
               <div class="acoes-l"><button type="button" class="bt-l" data-grupo="vista" data-valor="conta" data-estado="conta-lista:com conta-dia:dia conta-etapa:conferida" data-ancora="conta-g-t">Ver a conta do dia, parcela por parcela</button></div>
@@ -5258,7 +5261,8 @@ span.notas-conf,.aviso-faixa span.notas-conf{font-weight:700;color:var(--warn)}
               <span class="conta">
                 <span class="pd"><span>Bruto do dia (as cinco parcelas)</span><span>R$ 617,13</span></span>
                 <span class="pd"><span>INSS retido (1º pagamento do mês)</span><span>− R$ 46,28</span></span>
-                <span class="pd tot"><span>Líquido no Pix</span><span>R$ 570,85</span></span>
+                <span class="pd"><span>Vale-transporte (6% das horas, até o vale)</span><span>− R$ 5,00</span></span>
+                <span class="pd tot"><span>Líquido no Pix</span><span>R$ 565,85</span></span>
               </span>
             </div>
             <div class="g-sec"><h3>Para onde foi</h3>
@@ -5619,8 +5623,8 @@ span.notas-conf,.aviso-faixa span.notas-conf{font-weight:700;color:var(--warn)}
         <div class="g-sec">
           <h3>Os pagamentos</h3>
           <ul class="historico">
-            <li><span class="q">17/01</span><span>Pix de R$&nbsp;570,85 · INSS retido R$&nbsp;46,28 · pago no app do banco e lançado por Paula</span></li>
-            <li><span class="q">20/01</span><span>Pix de R$&nbsp;515,60 · INSS retido R$&nbsp;41,81 · lançado por Paula</span></li>
+            <li><span class="q">17/01</span><span>Pix de R$&nbsp;565,85 · INSS retido R$&nbsp;46,28 · vale R$&nbsp;5,00 · pago no app do banco e lançado por Paula</span></li>
+            <li><span class="q">20/01</span><span>Pix de R$&nbsp;505,60 · INSS retido R$&nbsp;41,81 · vale R$&nbsp;10,00 · lançado por Paula</span></li>
             <li data-mostra="mes-cena:pronto|confirmar|mandado"><span class="q">24/01</span><span>Pix de R$&nbsp;568,28 · INSS retido R$&nbsp;48,85 · lançado por Paula</span></li>
           </ul>
           <dl class="kv mes-kv">
@@ -6104,6 +6108,49 @@ span.notas-conf,.aviso-faixa span.notas-conf{font-weight:700;color:var(--warn)}
     <p class="leg" id="vagaclt-fb-leg">A proposta no WhatsApp do Bruno, com o link para ver e responder</p>
   </div>
 </div>
+
+<h2 class="sub-h">Pessoas › Contratação › Vale-transporte: o vale do mês de quem é CLT</h2>
+<section class="tela" aria-labelledby="vagaclt-vt-t">
+  <div class="cartao">
+    <h3 id="vagaclt-vt-t">Vale-transporte de fevereiro de 2027</h3>
+    <p class="vagaclt-p">2 pessoas com o vale · Mês <b>fevereiro de 2027</b> (o seletor nativo do mês) · Mês anterior · Mês seguinte</p>
+    <span class="conta">
+      <span class="pd"><span>Crédito nos cartões</span><span>R$ 154,00</span></span>
+      <span class="pd"><span>Desconto nas folhas</span><span>R$ 114,00</span></span>
+      <span class="pd tot"><span>A loja paga</span><span>R$ 40,00</span></span>
+      <span class="pd"><span>Sem o valor do dia (fora das somas até a loja informar)</span><span>1</span></span>
+    </span>
+    <ul class="linhas">
+      <li class="linha">
+        <div class="l-corpo">
+          <span class="l-nome">Bruno Teixeira <span class="chip warn">Falta o valor do dia</span></span>
+          <span class="l-meta">CLT 5x2 · começa em 16/02</span>
+          <span class="l-meta"><b>Crédito:</b> 7 dias na Escala de fevereiro; falta o valor do dia</span>
+          <span class="l-meta"><b>Desconto na folha:</b> sai com o crédito</span>
+        </div>
+        <div class="l-acao"><button type="button" class="bt-a peq">Informar o valor do dia</button></div>
+      </li>
+      <li class="linha">
+        <div class="l-corpo">
+          <span class="l-nome">Joana Ribeiro</span>
+          <span class="l-meta">CLT 12x36</span>
+          <span class="l-meta"><b>Crédito:</b> 15 dias na Escala de fevereiro, menos 1 falta de janeiro: 14 dias × R$ 11,00 = R$ 154,00</span>
+          <span class="l-meta"><b>Desconto na folha:</b> 6% de R$ 1.900,00 (o salário) = R$ 114,00 · a loja paga R$ 40,00</span>
+          <span class="l-meta">Valor do dia: R$ 11,00, pelo que a pessoa disse na ficha.</span>
+        </div>
+        <div class="l-acao"><button type="button" class="bt-a peq">Informar o valor do dia</button></div>
+      </li>
+    </ul>
+    <p class="dica">O crédito vai no cartão de transporte antes do mês e só para o caminho de casa ao trabalho (Lei 7.418/1985, art. 1º), nunca em dinheiro (Decreto 10.854/2021, art. 110). As faltas do mês anterior saem do crédito: o vale daqueles dias ficou no cartão. O desconto vai na folha do mês, que a contabilidade fecha: até 6% do salário básico, sem os adicionais, e nunca mais que o vale (arts. 114, 116 e 117); quem começou no mês desconta pelo salário dos dias dele (CLT, art. 64).</p>
+  </div>
+  <div class="cartao">
+    <h3>Valor do dia do vale-transporte (diálogo)</h3>
+    <p class="vagaclt-p">Bruno Teixeira · CLT 5x2</p>
+    <p class="vagaclt-p"><b>Quanto custa o dia (ida e volta)</b> · R$ 8,00</p>
+    <p class="dica">O que a passagem custa no caminho de casa ao trabalho, ida e volta, pelos meios que a pessoa declarou. O valor da loja vence o que a pessoa disse na ficha. Vale para este e os próximos meses. Botões: Voltar · Usar o da ficha (quando a loja já informou) · Gravar o valor.</p>
+    <p class="dica">Nos Ajustes da Contratação, o grupo "Vale-transporte": o desconto de 0% a 6% do salário básico, 6% de fábrica (o da lei). A lei autoriza o desconto, não obriga (Decreto 10.854/2021, art. 114, parágrafo único): a loja pode descontar menos, e deve se a convenção ou o acordo coletivo mandar.</p>
+  </div>
+</section>
 
 <section class="notas vagaclt-notas" aria-labelledby="vagaclt-notas-t">
   <h2 id="vagaclt-notas-t">Notas desta aba</h2>
@@ -6830,7 +6877,7 @@ span.notas-conf,.aviso-faixa span.notas-conf{font-weight:700;color:var(--warn)}
           <li><b>Telas:</b> o espelho do ponto, com a hora noturna reduzida, que hoje não aplica; Pessoas › Contratação › Contas do dia; o recibo.</li>
           <li><b>Depende de:</b> CI-3 e CI-5; o PIN único; o ponto oficial, em aberto em outra frente (se a conta começar antes, usa as marcações do ponto de hoje <span class="notas-conf">[inferência]</span>); da contabilidade, o intervalo da noite e o INSS do 13º e das férias.</li>
           <li><b>Custo:</b> o recibo dentro da janela de 24 horas vai como mensagem livre, nas 1.000 grátis do número <span class="notas-conf">[inferência]</span>; fora dela, um modelo de cerca de R$ 0,04 <span class="notas-conf">[confirmar o valor em reais]</span>.</li>
-          <li><b>Prova:</b> a conta reproduz, centavo a centavo, os exemplos do relatório: o dia de 8 h a R$ 50,00 a hora, bruto R$ 557,41 e líquido R$ 515,60; a noite das 19h às 3h, bruto R$ 617,13 e líquido R$ 570,85.</li>
+          <li><b>Prova:</b> a conta reproduz, centavo a centavo, os exemplos do relatório: o dia de 8 h a R$ 50,00 a hora, bruto R$ 557,41 e líquido R$ 505,60 (o INSS de R$ 41,81 e o vale de R$ 10,00 fora); a noite das 19h às 3h, bruto R$ 617,13 e líquido R$ 565,85 (o INSS de R$ 46,28 e o vale de R$ 5,00 fora).</li>
         </ul>
         <span class="mig">1 migration, só na nuvem: as parcelas de cada convocação, o INSS retido, o líquido, o pagamento lançado, o recibo e a confirmação</span>
         <div class="acoes-l"><button type="button" class="bt-l" data-grupo="vista" data-valor="conta">Ver em Conta do dia</button></div>
@@ -6912,7 +6959,7 @@ span.notas-conf,.aviso-faixa span.notas-conf{font-weight:700;color:var(--warn)}
       <li><b>Pix no fim do turno.</b> O Pix na conta do próprio empregado, com recibo discriminado assinado eletronicamente, atende? E o Pix de madrugada ou no sábado conta como o depósito em conta? <span class="chip neu">trava a fase 10</span></li>
       <li><b>O entregador de hoje.</b> Quem recebe a diária pela sangria do caixa tem carteira assinada? A diária e as taxas vão ao recibo e à folha? A periculosidade vale para ele? <span class="chip neu">trava a fase 11</span></li>
       <li><b>A contagem da convocação.</b> Como se contam os 3 dias corridos de antecedência, e o sábado é dia útil para a resposta? <span class="chip neu">trava a fase 7</span></li>
-      <li><b>O vale-transporte.</b> O desconto de até 6% vale por turno convocado ou pelo mês? Na volta das 3h, sem ônibus, como ficam a van da loja e o aplicativo reembolsado? <span class="chip neu">trava a fase 8</span></li>
+      <li><b>O vale-transporte.</b> Respondido pela lei em 21/12/2026: no intermitente, o desconto é por turno, porque o período é a convocação (CLT, art. 452-A §6º; Decreto 10.854/2021, art. 115); no CLT, pelo mês. Até 6% do salário básico, sem os adicionais, nunca mais que o vale (arts. 114, 116 e 117); a lei autoriza o desconto, não obriga, e a loja pode descontar menos no ajuste. Fica a confirmar só a volta das 3h, sem ônibus: a van da loja e o aplicativo reembolsado. <span class="chip neu">pesa na fase 8</span></li>
       <li><b>O pagamento "imediato".</b> Até quantas horas depois do fim do turno o pagamento ainda é "imediato"? <span class="chip neu">pesa na fase 10</span></li>
       <li><b>A passagem para a CLT.</b> No termo aditivo, como ficam a categoria no eSocial, da 111 para a 101, e a data de admissão? <span class="chip neu">pesa na fase 7</span></li>
       <li><b>O contrato.</b> Vocês revisam o modelo do contrato intermitente e dos termos antes da primeira assinatura? <span class="chip neu">pesa na fase 4</span></li>

@@ -4383,6 +4383,10 @@ const SO_NUVEM = new Set([
   // é a linha `ponto_oficial` de `modulo_ativacao` (já classificada em VOLTA_DA_NUVEM).
   'secullum_loja_periodo',
   'ponto_marcacao_recusada',
+  // Vencimentos e cofre de documentos (fase V1, mig 602): os papéis da loja com o último dia seguro e a trilha de cada um.
+  // Só a nuvem grava e lê (VD-8): no servidor da loja a tela diz que precisa de internet.
+  'vencimento_papel',
+  'vencimento_evento',
 ]);
 
 // LEGADO SEM USO: tabelas criadas nas migrations de fundação (002/003) para recursos que

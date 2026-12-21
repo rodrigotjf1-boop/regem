@@ -72,6 +72,6 @@ import { RegistroDaIntegracao } from './registro-da-integracao.middleware';
 })
 export class IntegracaoApiModule implements NestModule {
   configure(consumer: MiddlewareConsumer): void {
-    consumer.apply(RegistroDaIntegracao).forRoutes({ path: 'integracao/*', method: RequestMethod.ALL });
+    consumer.apply(RegistroDaIntegracao).forRoutes({ path: 'integracao/*resto', method: RequestMethod.ALL });
   }
 }

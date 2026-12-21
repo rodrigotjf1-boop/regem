@@ -15,6 +15,7 @@ import { ListaDePisos } from './lista-de-pisos';
 // Frente 2 (mig 584; protótipo, aba "Contrato e assinatura", grupo "Assinatura eletrônica" nos ajustes): assinar pela
 // internet (desligado de fábrica; só o presidente liga, e só com a conta da DMS), quem assina pela loja, o prazo e o texto
 // das regras da loja, cuja ciência vai no envelope. O servidor confere tudo de novo ao salvar.
+// O desconto do vale-transporte (mig 600): de 0 a 6% do salário básico, 6 de fábrica (o da lei), por loja.
 
 function precoAoLado(texto: string, preco: string) {
   return (
@@ -36,6 +37,7 @@ function valoresDe(d: AjustesDaContratacao): Valores {
     assinanteLojaId: d.assinatura.assinanteLojaId ?? '',
     assinaturaPrazoDias: String(d.assinatura.prazoDias),
     regrasLojaTexto: d.assinatura.regrasTexto ?? '',
+    valeDescontoPct: String(d.valores.valeDescontoPct ?? 6),
     // Os dois que ficam para depois (CI-25): só mostram a chave desligada, nunca vão ao servidor.
     identidade: false,
     carimbo: false,
@@ -194,6 +196,21 @@ export function AjustesDaContratacaoTela({ dados, aoSalvo }: { dados: AjustesDaC
       ],
     },
     {
+      titulo: 'Vale-transporte',
+      nota:
+        'Pela lei, quem usa o vale paga até 6% do salário básico, sem os adicionais, e a loja paga o resto (Decreto 10.854/2021, art. 114). A lei autoriza o desconto, não obriga: a loja pode descontar menos, e deve se a convenção ou o acordo coletivo mandar. Vale para as contas do dia do intermitente e para o vale do mês do CLT.',
+      itens: [
+        {
+          id: 'valeDescontoPct',
+          rotulo: 'Desconto do vale-transporte',
+          tipo: 'selecao',
+          opcoes: [6, 5, 4, 3, 2, 1, 0].map((p) => ({ v: String(p), rotulo: p === 6 ? '6% do salário básico (o da lei)' : p === 0 ? '0% (a loja não desconta)' : `${p}% do salário básico` })),
+          ajuda: 'Mude se a loja quiser descontar menos, ou se a convenção ou o acordo coletivo mandar. A conta do dia já paga fica como foi paga.',
+          palavras: 'vale transporte desconto 6% convenção salário folha',
+        },
+      ],
+    },
+    {
       titulo: 'Regulamento interno',
       nota: 'As regras da loja. O texto vai junto do contrato, e a pessoa assina que leu, entendeu e vai cumprir. Cada mudança vira uma versão nova, com a data do dia; o envelope já montado guarda a versão dele.',
       itens: [
@@ -222,6 +239,7 @@ export function AjustesDaContratacaoTela({ dados, aoSalvo }: { dados: AjustesDaC
       else if (k === 'assinanteLojaId') corpo.assinanteLojaId = String(valores[k] ?? '') || null;
       else if (k === 'assinaturaPrazoDias') corpo.assinaturaPrazoDias = Number(valores[k]) as 3 | 7 | 15;
       else if (k === 'regrasLojaTexto') corpo.regrasLojaTexto = String(valores[k] ?? '');
+      else if (k === 'valeDescontoPct') corpo.valeDescontoPct = Number(valores[k]);
     }
     if (!Object.keys(corpo).length) return;
     setSalvando(true);
@@ -238,6 +256,8 @@ export function AjustesDaContratacaoTela({ dados, aoSalvo }: { dados: AjustesDaC
         );
       } else if ('resumoIa' in corpo && d.valores.resumoIa) {
         toast.success('Salvo. O resumo pela IA vale para as próximas fichas desta loja. O gasto aparece no uso de IA da empresa.');
+      } else if ('valeDescontoPct' in corpo) {
+        toast.success(`Salvo. O desconto do vale-transporte nesta loja é de ${d.valores.valeDescontoPct}% do salário básico, nas próximas contas.`);
       } else if ('regrasLojaTexto' in corpo && d.assinatura.regrasVersao) {
         toast.success(`Salvo. O regulamento interno está na versão de ${dataCurta(d.assinatura.regrasVersao)}: os próximos envelopes levam esta.`);
       } else {

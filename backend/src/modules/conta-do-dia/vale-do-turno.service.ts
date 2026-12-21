@@ -34,6 +34,7 @@ const estimar = (x: any) =>
     gastoDia: reaisDe(x.gasto_dia),
     meios: Array.isArray(x.vt_meios) ? x.vt_meios.map(String) : [],
     fim: String(x.fim),
+    valorDiaCentavos: x.vt_valor_dia_centavos === null || x.vt_valor_dia_centavos === undefined ? null : Number(x.vt_valor_dia_centavos),
   });
 
 /** A convocação com o pedido de vale da admissão e o que a ficha diz da condução. */
@@ -42,7 +43,7 @@ const COLUNAS = sql`
   coalesce(nullif(btrim(dp.nome_social), ''), col.nome) as nome, dp.sexo, to_char(c.data, 'YYYY-MM-DD') as data,
   to_char(c.hora_inicio, 'HH24:MI') as inicio, to_char(c.hora_fim, 'HH24:MI') as fim, u.timezone as fuso,
   coalesce(a.vt_quer, false) as vt_quer, a.vt_meios, cand.valor_ida::float8 as valor_ida, cand.valor_volta::float8 as valor_volta,
-  cand.gasto_dia::float8 as gasto_dia`;
+  cand.gasto_dia::float8 as gasto_dia, a.vt_valor_dia_centavos`;
 const TABELAS = sql`
   convocacao c
   join unidade u on u.id = c.unidade_id and u.tenant_id = c.tenant_id

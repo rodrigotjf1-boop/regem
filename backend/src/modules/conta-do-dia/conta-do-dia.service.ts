@@ -8,6 +8,7 @@ import { inssDaConta, tabelaDoInss } from '../../common/inss-do-mes';
 import { PONTO_OFICIAL_LEITURA, PONTO_SEM_RELOGIO, type PontoOficialLeitura } from '../../common/ponto-oficial-leitura';
 import { segundaDaSemana } from '../../common/regras-escala';
 import { repetirNoImpasse } from '../../common/repetir-no-impasse';
+import { descontoDoVale, PERCENTUAL_DO_VALE_DA_LEI } from '../../common/vale-transporte';
 import { DRIZZLE, DrizzleDB } from '../../db/drizzle.module';
 import { AuditoriaService } from '../auditoria/auditoria.service';
 import { lerPelaPorta } from '../convocacao/dto/oferta.dto';
@@ -146,9 +147,13 @@ export class ContaDoDiaService {
                ${iso('c.respondida_em')} as aceita_em, u.timezone as fuso, coalesce(cd.tipo, 'turno') as tipo, ${situacao} as situacao,
                cd.motivo_espera, cd.falta, cd.min_dia, cd.min_noite, cd.bruto_centavos, cd.multa_centavos, cd.liquido_centavos,
                to_char(cd.pagar_ate, 'YYYY-MM-DD') as pagar_ate, (cd.duvida_aberta_em is not null) as duvida,
-               l.envio, ${iso('l.pago_em')} as pago_em
+               l.envio, ${iso('l.pago_em')} as pago_em,
+               cd.horas_centavos, vt.valor_centavos as vale_do_turno,
+               coalesce(aj.vale_desconto_pct, ${PERCENTUAL_DO_VALE_DA_LEI}::smallint) as vale_pct_da_loja
           from ${tabelas}
           join unidade u on u.id = c.unidade_id and u.tenant_id = c.tenant_id
+          left join vale_transporte_do_turno vt on vt.convocacao_id = c.id and vt.tenant_id = c.tenant_id
+          left join contratacao_ajuste aj on aj.tenant_id = c.tenant_id and aj.unidade_id = c.unidade_id
           left join lateral (
             select ${sqlEnvioDoRecibo('x')} as envio, x.pago_em from conta_do_dia_lancamento x
              where x.conta_id = cd.id order by x.lancado_em desc, x.id desc limit 1) l on true
@@ -210,7 +215,18 @@ export class ContaDoDiaService {
     const agora = this.agora();
     const faltam = r
       .filter((x) => x.tipo === 'turno' && x.bruto_centavos !== null && !estaPaga(x.situacao))
-      .map((x) => ({ id: String(x.convocacao_id), pessoa: String(x.colaborador_id), bruto: Number(x.bruto_centavos), mes: competenciaDoDia(dataNoFusoDaLoja(agora, x.fuso)) }));
+      .map((x) => ({
+        id: String(x.convocacao_id),
+        pessoa: String(x.colaborador_id),
+        bruto: Number(x.bruto_centavos),
+        mes: competenciaDoDia(dataNoFusoDaLoja(agora, x.fuso)),
+        // O mesmo desconto da gaveta e do lançamento (`vale-da-conta.ts`, V74).
+        vale: descontoDoVale({
+          baseCentavos: x.horas_centavos === null ? null : Number(x.horas_centavos),
+          valeCentavos: x.vale_do_turno === null ? null : Number(x.vale_do_turno),
+          percentual: Number(x.vale_pct_da_loja),
+        }),
+      }));
     if (!faltam.length) return out;
     const pessoas = [...new Set(faltam.map((f) => f.pessoa))];
     const meses = [...new Set(faltam.map((f) => f.mes))];
@@ -229,7 +245,7 @@ export class ContaDoDiaService {
     for (const f of faltam) {
       const a = antes.get(`${f.pessoa}|${f.mes}`);
       const { inss } = inssDaConta({ brutoAntes: Number(a?.bruto ?? 0), retidoAntes: Number(a?.inss ?? 0), bruto: f.bruto, tabela: tabelaDoInss(f.mes).tabela });
-      out.set(f.id, f.bruto - inss);
+      out.set(f.id, f.bruto - inss - f.vale);
     }
     return out;
   }

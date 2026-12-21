@@ -128,6 +128,9 @@ describe('Mister — os avisos: o padrão aprovado em 14/11', () => {
       // AG5 (20/12): a rotina da loja que saiu do normal, ao presidente, DESLIGADOS.
       'venda_abaixo',
       'caixa_repete',
+      // Vencimentos V1 (21/12): o último dia seguro — o da lei é obrigatório; ao presidente e ao gerente.
+      'vencimento_da_lei',
+      'vencimento_dia_seguro',
     ]);
     expect(TIPOS_DE_AVISO.find((x) => x.tipo === 'ponto_oficial_parou')).toMatchObject({
       grupo: 'Pessoas e ponto',
