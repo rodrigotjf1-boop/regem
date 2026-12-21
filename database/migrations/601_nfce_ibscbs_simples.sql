@@ -12,7 +12,7 @@
 --  • `fiscal_config.ibscbs_rbt12_pgdas` + `ibscbs_rbt12_pgdas_comp` — a receita dos 12 meses (RBT12) que o PGDAS-D da loja
 --    mostrou para uma competência (AAAA-MM). Vale só para AQUELA competência e vence a que o Regem calcula pelas vendas.
 --  • `fiscal_config.ibscbs_aliquota` — a FOTO da alíquota da competência (a RBT12 usada, a origem, a faixa, a efetiva, o pIBSSN e
---    o pCBSSN, ou o motivo de não haver), escrita SÓ pela nuvem: pela rotina do começo do mês e ao salvar a configuração. A
+--    o pCBSSN, ou o motivo de não haver), escrita SÓ pela nuvem: pela rotina a cada 10 minutos e ao salvar a configuração. A
 --    configuração fiscal DESCE ao servidor da loja pelo sync — é assim que a loja sem internet emite com a alíquota do mês.
 --
 -- NÃO é @cloud-only: o `produto` sincroniza nos dois sentidos e a `fiscal_config` desce à loja. O servidor de loja ainda sem
