@@ -26,11 +26,11 @@ import {
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
-// O PEDIDO DE PLANO pelo Mister (P55, mig 602) — as regras sem banco: o "pedir um igual", a lista de formatos, as conferências
+// O PEDIDO DE PLANO pelo Mister (P55, mig 603) — as regras sem banco: o "pedir um igual", a lista de formatos, as conferências
 // da resposta, o instante do lembrete do dia de decidir, o aviso só gatilho e o que a permissão nova NÃO liga (V51). Dados
 // fictícios.
 
-const MIGRATION = readFileSync(join(__dirname, '../../../../database/migrations/602_marketing_pedido_plano.sql'), 'utf8');
+const MIGRATION = readFileSync(join(__dirname, '../../../../database/migrations/603_marketing_pedido_plano.sql'), 'utf8');
 const LINK = 'https://app.agencialiame.com/planos/123';
 
 const blocos = (plano: any, vendas?: any) => ({ plano, ...(vendas ? { vendas } : {}) });

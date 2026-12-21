@@ -9,7 +9,7 @@ export type NivelDoBotao = 'toque' | 'pin' | 'conversa';
 
 export type CartaoParaVoce = {
   id: string;
-  // 'plano': o pedido do próximo plano ao Liame (P55, mig 602), só do presidente que pediu.
+  // 'plano': o pedido do próximo plano ao Liame (P55, mig 603), só do presidente que pediu.
   fonte: 'aviso' | 'proposta' | 'documento' | 'sugestao' | 'plano';
   situacao: SituacaoDoCartao;
   tipo: string;

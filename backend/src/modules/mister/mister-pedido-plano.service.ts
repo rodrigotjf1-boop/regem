@@ -36,12 +36,12 @@ import { MisterTravasService } from './mister-travas.service';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
-// O PEDIDO DE PLANO pelo Mister, do lado do Mister (P55, mig 602; D-PC-97 a D-PC-102). Nasce DESLIGADO pela marca
+// O PEDIDO DE PLANO pelo Mister, do lado do Mister (P55, mig 603; D-PC-97 a D-PC-102). Nasce DESLIGADO pela marca
 // `MISTER_PEDIDO_DE_PLANO=1` (como `MISTER_MARKETING`): sem ela, o botão não aparece e a rotina não fala.
 //   • "Pedir um igual" no aviso do plano acabando (AG3), no WhatsApp e em "Para você" — o MESMO botão (`pla:i:<aviso>`). Só o
 //     presidente (D-PC-97), com a régua de AGORA (V130): a pessoa ainda presidente e ativa, a loja e a empresa vivas, o acesso
 //     DA LOJA do Liame vivo com a permissão `marketing.plano.atender`. O pedido leva só os campos (D-PC-98), montados do resumo
-//     mais novo (`pedidoIgual`): nunca a conversa. Um aberto por loja (o índice único da 602): o 23505 vira "já há um pedido";
+//     mais novo (`pedidoIgual`): nunca a conversa. Um aberto por loja (o índice único da 603): o 23505 vira "já há um pedido";
 //   • o desfecho (pronto, não deu, já havia, vencido) vai SÓ a quem pediu (D-PC-102), conferido antes de dizer (a régua de
 //     agora — no pronto e no já havia, o acesso do Liame ainda vivo; a pessoa ainda presidente). Fora da janela de 24 horas, na
 //     pausa ou segurado pelo teto: fica só em "Para você" (o cartão `plano:<id>`);
@@ -75,7 +75,7 @@ export interface PedirPlano {
   campos?: PedidoIgual | null;
 }
 
-/** Os pedidos de plano de UMA pessoa (só os dela: D-PC-102), para "Para você". Sem a 602: vazio (quem chama segue sem eles). */
+/** Os pedidos de plano de UMA pessoa (só os dela: D-PC-102), para "Para você". Sem a 603: vazio (quem chama segue sem eles). */
 export async function lerPedidosDaPessoa(db: DrizzleDB, tenantId: string, colaboradorId: string, lojas: string[]): Promise<PedidoDaPessoa[]> {
   if (!lojas.length) return [];
   try {

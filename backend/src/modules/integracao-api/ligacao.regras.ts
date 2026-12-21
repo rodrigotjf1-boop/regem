@@ -184,7 +184,7 @@ export const RECUSA_PROPRIA_DO_ESCOPO: Readonly<Partial<Record<string, { codigo:
       'A loja não liberou ou tirou o envio do resumo do marketing (marketing.resumo.enviar): nada foi gravado. Pare de ' +
       'enviar e mostre isso no Liame; o envio volta quando a loja liberar de novo, pelo clique.',
   },
-  // P55 (mig 602): os pedidos de plano pelo Mister — opcional, e a loja tira em "Parar de receber" como o resumo.
+  // P55 (mig 603): os pedidos de plano pelo Mister — opcional, e a loja tira em "Parar de receber" como o resumo.
   'marketing.plano.atender': {
     codigo: 'permissao-retirada',
     frase:

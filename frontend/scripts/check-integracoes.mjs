@@ -57,7 +57,7 @@ try {
     assert.equal(T.resumoDoAcesso(['pedidos.ler'], 'liame').nota, 'Sem criar cupom');
   });
 
-  // ── P55 (mig 602): os pedidos de plano pelo Mister também são do bloco "Envia ao Regem" e se tiram sem revogar ──
+  // ── P55 (mig 603): os pedidos de plano pelo Mister também são do bloco "Envia ao Regem" e se tiram sem revogar ──
   caso('os pedidos de plano pelo Mister entram na nota, nunca no "Recebe"', () => {
     assert.equal(T.resumoDoAcesso(['pedidos.ler', 'marketing.plano.atender'], 'liame').nota, 'Sem criar cupom · atende os pedidos de plano');
     assert.equal(

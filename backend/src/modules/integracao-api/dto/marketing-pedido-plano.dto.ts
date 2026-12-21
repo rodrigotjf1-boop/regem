@@ -4,7 +4,7 @@ import { IsIn, IsInt, IsNumber, IsObject, IsOptional, Max, Min, ValidateNested }
 import { FORMATOS_DO_PEDIDO, MOTIVOS, RESPOSTAS_DO_LIAME, SITUACOES_DO_PEDIDO } from '../marketing-pedido-plano.regras';
 import { IsDataIso, IsInstanteIso, IsLinkDoLiame, IsTextoSeguro } from './marketing-resumo-integracao.dto';
 
-// O FORMATO do pedido de plano pelo Mister (P55, mig 602, escopo `marketing.plano.atender`). TODO campo tem decorador (V100) e a
+// O FORMATO do pedido de plano pelo Mister (P55, mig 603, escopo `marketing.plano.atender`). TODO campo tem decorador (V100) e a
 // rota da resposta confere com o campo desconhecido RECUSADO (422), nunca descartado.
 
 /* eslint-disable @typescript-eslint/no-explicit-any */

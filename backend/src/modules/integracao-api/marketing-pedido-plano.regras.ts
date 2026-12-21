@@ -4,7 +4,7 @@ import { dataValida, instanteNormalizado, linkDoLiame } from './marketing-resumo
 import { textoCanonico } from './venda-integracao';
 
 // O PEDIDO DE PLANO pelo Mister (P55 do plano de conteúdo do Liame, aprovado pelo dono em 21/12/2026 com as recomendadas,
-// D-PC-97 a D-PC-102; mig 602) — as regras sem banco. O caminho:
+// D-PC-97 a D-PC-102; mig 603) — as regras sem banco. O caminho:
 //   1. o presidente toca em "Pedir um igual" (no WhatsApp ou em "Para você") no aviso do plano acabando;
 //   2. o Regem guarda o pedido (`marketing_pedido_plano`) e manda ao Liame um aviso assinado: "há um pedido para buscar";
 //   3. o Liame busca o pedido na porta do Regem, com a permissão `marketing.plano.atender`, e cria o plano — cada pedido tem um
@@ -55,7 +55,7 @@ export const MAX_POR_FORMATO = 100;
 
 export const SITUACOES_DO_PEDIDO = ['aguardando', 'buscado', 'pronto', 'nao_deu', 'ja_havia', 'vencido'] as const;
 export type SituacaoDoPedido = (typeof SITUACOES_DO_PEDIDO)[number];
-/** As situações em que o pedido ainda espera o Liame (um só por loja: o índice único parcial da 602). */
+/** As situações em que o pedido ainda espera o Liame (um só por loja: o índice único parcial da 603). */
 export const SITUACOES_ABERTAS: readonly SituacaoDoPedido[] = ['aguardando', 'buscado'];
 /** O que o Liame responde. */
 export const RESPOSTAS_DO_LIAME = ['pronto', 'nao_deu', 'ja_havia'] as const;

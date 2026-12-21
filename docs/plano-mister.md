@@ -3819,7 +3819,7 @@ lista de sempre (Mister › Avisos e relatórios), que **nascem desligados** e v
   todas as lojas). Testes: `mister-rotina-da-loja.spec.ts` e a cena "AG5" de `mister-pg.teste-spec.ts`. A tela dos avisos passou a
   receber do servidor para onde cada aviso pode ir (`destinosAceitos`) — o "Turno sem gente" oferecia destinos que o servidor recusa.
 
-### P55 — o próximo plano de conteúdo pedido pelo Mister (21/12/2026; mig 602, só nuvem; nasce DESLIGADO, `MISTER_PEDIDO_DE_PLANO=1`)
+### P55 — o próximo plano de conteúdo pedido pelo Mister (21/12/2026; mig 603, só nuvem; nasce DESLIGADO, `MISTER_PEDIDO_DE_PLANO=1`)
 
 - **O que é:** o botão "Pedir um igual" no aviso do plano acabando (WhatsApp e "Para você") pede ao Liame o próximo plano;
   o Mister conta só a quem pediu e lembra uma vez no dia de decidir. Só o presidente. D-PC-97 a D-PC-102, o caminho, a porta e

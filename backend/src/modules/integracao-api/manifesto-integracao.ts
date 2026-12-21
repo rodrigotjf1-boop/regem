@@ -48,7 +48,7 @@ export const ESCOPOS_DA_PORTA = [
   'clientes.audiencias.ler',
   // Liame (mig 541, PC11a): o resumo do marketing que o Liame grava para o Mister (`POST /integracao/marketing/resumo`).
   'marketing.resumo.enviar',
-  // Liame (mig 602, P55): o pedido de plano feito ao Mister (`GET /integracao/marketing/pedidos-de-plano` e a resposta).
+  // Liame (mig 603, P55): o pedido de plano feito ao Mister (`GET /integracao/marketing/pedidos-de-plano` e a resposta).
   'marketing.plano.atender',
 ] as const satisfies readonly EscopoIntegracao[];
 
@@ -544,7 +544,7 @@ export const ROTAS_DA_PORTA: readonly RotaDaPorta[] = [
       situacao: 'gravado',
     },
   },
-  // P55 (mig 602): o pedido do próximo plano, feito pelo presidente ao Mister. O aviso `marketing.plano.pedido` diz "há um
+  // P55 (mig 603): o pedido do próximo plano, feito pelo presidente ao Mister. O aviso `marketing.plano.pedido` diz "há um
   // pedido para buscar"; a lista é a rede de segurança (o Liame lê de tempos em tempos, mesmo sem o aviso).
   {
     metodo: 'GET',

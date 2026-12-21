@@ -145,7 +145,7 @@ export class AutorizacaoLojaController {
   }
 
   // PC11c (D-PC-48, protótipo P49 "Autorização no Regem"): tira UMA permissão opcional de um acesso sem desligá-lo — o resumo
-  // do marketing (`marketing.resumo.enviar`) e, desde a P55 (mig 602), os pedidos de plano pelo Mister
+  // do marketing (`marketing.resumo.enviar`) e, desde a P55 (mig 603), os pedidos de plano pelo Mister
   // (`marketing.plano.atender`); as outras do acesso ficam. A rota de entrada passa a responder `permissao-retirada` na
   // chamada seguinte.
   @Post('aplicativos-conectados/:id/parar-de-receber')

@@ -4,7 +4,7 @@ import { HORA_DOS_LEMBRETES, MOTIVOS_DO_NAO_DEU, type FormatoPedido } from '../i
 import { diaDoPlano } from './mister-marketing';
 import type { CartaoParaVoce, NivelDoBotao, SituacaoDoCartao } from './mister-para-voce';
 
-// O PEDIDO DE PLANO pelo Mister (P55, mig 602; `docs/plano-mister-marketing.md` § P55) — as regras sem banco: a marca que liga,
+// O PEDIDO DE PLANO pelo Mister (P55, mig 603; `docs/plano-mister-marketing.md` § P55) — as regras sem banco: a marca que liga,
 // os botões, as frases da conversa e o cartão de "Para você". Quem lê e grava é `mister-pedido-plano.service.ts`.
 //
 // FASE SEGUINTE (não entra agora, por decisão do plano): a conversa livre — "igual, mas com mais vídeo e só até 28/02" → os

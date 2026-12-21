@@ -22,7 +22,7 @@
 > inclusive o marcado "depois do `.exe` 1.30.21" — a loja que só atualiza pelo ícone não tem nada disto. O que entrar depois do
 > #1824 vai marcado "**depois do `.exe` 1.30.22**".
 
-- **O próximo plano de conteúdo pedido pelo Mister (P55; 21/12; mig 602, só nuvem) — depois do `.exe` 1.30.22; vale na nuvem
+- **O próximo plano de conteúdo pedido pelo Mister (P55; 21/12; mig 603, só nuvem) — depois do `.exe` 1.30.22; vale na nuvem
   com o deploy do merge; PEDE `.exe`.** O presidente toca em "Pedir um igual" no aviso do plano acabando (no WhatsApp ou em
   "Para você") e o Liame monta o próximo plano; o Mister conta só a quem pediu. A permissão nova `marketing.plano.atender`
   (opcional e desligada), as rotas da porta e as rotinas são só da nuvem; nasce desligado pela marca `MISTER_PEDIDO_DE_PLANO=1`. A

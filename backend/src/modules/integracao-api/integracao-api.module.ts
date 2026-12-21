@@ -63,7 +63,7 @@ import { RegistroDaIntegracao } from './registro-da-integracao.middleware';
     AudienciasIntegracaoService,
     // Liame (mig 541, PC11a): o resumo do marketing que o Liame grava para o Mister, e a rotina da guarda (13 meses).
     MarketingResumoIntegracaoService,
-    // Liame (mig 602, P55): o pedido de plano pelo Mister — o aviso ao Liame, a busca, a resposta, o prazo e a guarda.
+    // Liame (mig 603, P55): o pedido de plano pelo Mister — o aviso ao Liame, a busca, a resposta, o prazo e a guarda.
     MarketingPedidoPlanoIntegracaoService,
     // Hub DMS (F3, mig 329): o DMS ID e a troca automática do `rgm_it_` pela ligação.
     DmsIdService,

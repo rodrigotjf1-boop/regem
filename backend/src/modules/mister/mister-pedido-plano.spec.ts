@@ -16,7 +16,7 @@ import { HORA_DOS_LEMBRETES } from '../integracao-api/marketing-pedido-plano.reg
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
-// O PEDIDO DE PLANO do lado do Mister (P55, mig 602) — sem banco: a marca que liga, os botões (ida e volta), as frases e o cartão
+// O PEDIDO DE PLANO do lado do Mister (P55, mig 603) — sem banco: a marca que liga, os botões (ida e volta), as frases e o cartão
 // de "Para você" em cada situação. Dados fictícios.
 
 const AVISO = '1f0c2a3b-0000-4000-8000-0000000000aa';

@@ -99,9 +99,9 @@ describe('escopos', () => {
     ]);
   });
 
-  it('a lista do código é a do `check` das duas tabelas na migration 602 (escopo fora dela nem é gravado)', () => {
+  it('a lista do código é a do `check` das duas tabelas na migration 603 (escopo fora dela nem é gravado)', () => {
     const mig = readFileSync(
-      join(__dirname, '..', '..', '..', '..', 'database', 'migrations', '602_marketing_pedido_plano.sql'),
+      join(__dirname, '..', '..', '..', '..', 'database', 'migrations', '603_marketing_pedido_plano.sql'),
       'utf8',
     );
     const listas = [...mig.matchAll(/escopos <@ array\[([^\]]+)\]::text\[\]/g)].map((m) =>

@@ -421,7 +421,7 @@ export class IntegracaoApiController {
     return r.corpo;
   }
 
-  // ───────────────────────────── o pedido de plano pelo Mister (Liame — mig 602, P55) ─────────────────────────────
+  // ───────────────────────────── o pedido de plano pelo Mister (Liame — mig 603, P55) ─────────────────────────────
 
   // O presidente pede o próximo plano ao Mister; o Regem guarda o pedido e avisa o Liame (aviso assinado
   // "marketing.plano.pedido"). O Liame lista ou busca pelo número, monta UM plano por número e responde.

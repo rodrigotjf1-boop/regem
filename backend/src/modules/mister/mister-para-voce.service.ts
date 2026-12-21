@@ -211,7 +211,7 @@ export class MisterParaVoceService {
       this.propostas.daPessoa({ tenantId: e.tenantId, colaboradorId: e.colaboradorId, nivel: e.nivel, lojas: e.lojas.map((l) => l.id), dias: DIAS, limite: POR_FONTE }),
       e.nivel === 'presidente' ? this.lerDocumentos(e) : Promise.resolve([]),
       this.lerSugestoes(e),
-      // P55 (mig 602): os pedidos de plano que ESTA pessoa fez (D-PC-102: o desfecho é só de quem pediu; só o presidente pede).
+      // P55 (mig 603): os pedidos de plano que ESTA pessoa fez (D-PC-102: o desfecho é só de quem pediu; só o presidente pede).
       e.nivel === 'presidente' ? lerPedidosDaPessoa(this.db, e.tenantId, e.colaboradorId, e.lojas.map((l) => l.id)) : Promise.resolve([]),
     ]);
     const loja = (id: string | null) => (id && e.lojas.length > 1 ? (e.lojas.find((l) => l.id === id)?.nome ?? null) : null);

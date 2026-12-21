@@ -475,7 +475,7 @@ export class AutorizacaoLojaService {
         historico: historicos.get(l.id) ?? [],
         // PC11c (P49, "Envia ao Regem"): o acesso ativo com o resumo do marketing liberado — o último de cada tipo (null = ainda
         // não chegou; `lido: false` = não deu para ler agora, nunca "nenhum").
-        // P55 (mig 602): o acesso ativo com os pedidos de plano pelo Mister liberados — a linha "Pedidos de plano pelo Mister"
+        // P55 (mig 603): o acesso ativo com os pedidos de plano pelo Mister liberados — a linha "Pedidos de plano pelo Mister"
         // do mesmo bloco, com o "Parar de receber" dela.
         ...(ativo && ((l.escopos ?? []) as string[]).some((e) => e === ESCOPO_DO_RESUMO || e === ESCOPO_DO_PEDIDO_DE_PLANO)
           ? {

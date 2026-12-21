@@ -179,7 +179,7 @@ import { MisterModule } from './mister.module';
     MisterConversaTelaService,
     // AG2, passo 3 (mig 595): a IA que escolhe o que vira mensagem, em teste — lê o diário, anota o que faria e não manda nada.
     MisterDecisaoService,
-    // P55 (mig 602): o pedido do próximo plano de conteúdo ao Liame pelo Mister — o botão, o desfecho a quem pediu e os lembretes.
+    // P55 (mig 603): o pedido do próximo plano de conteúdo ao Liame pelo Mister — o botão, o desfecho a quem pediu e os lembretes.
     MisterPedidoPlanoService,
   ],
   // F4.2a (mig 433): as rotas públicas da página do link com PIN (`/m/<código>`), que respondem pelo serviço das propostas.

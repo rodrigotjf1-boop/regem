@@ -41,7 +41,7 @@ export const ESCOPOS_INTEGRACAO = [
   // (`POST /integracao/marketing/resumo`), só para o Mister ler. Opcional e desligada no clique (D-PC-40); só pela ligação
   // (o console não a emite no `rgm_it_`). Não lê nada: não liga o carimbador das vendas.
   'marketing.resumo.enviar',
-  // Liame (mig 602, P55, D-PC-97 a D-PC-102): o Liame BUSCA os pedidos de plano que o presidente faz ao Mister e responde se
+  // Liame (mig 603, P55, D-PC-97 a D-PC-102): o Liame BUSCA os pedidos de plano que o presidente faz ao Mister e responde se
   // deu certo (`/integracao/marketing/pedidos-de-plano`). Opcional e desligada no clique; só pela ligação, como a de cima.
   // Lê só o pedido (o período, os formatos, o objetivo, o produto em destaque e o nome de quem pediu) — nunca a conversa e
   // nada de vendas: não liga o carimbador.
@@ -73,7 +73,7 @@ export const ESCOPOS_SEM_CARIMBO: readonly EscopoIntegracao[] = [
   'clientes.audiencias.ler',
   // Liame (mig 541): o resumo do marketing é ESCRITA do Liame no Regem — não lê vendas, não liga o carimbador.
   'marketing.resumo.enviar',
-  // Liame (mig 602): o pedido de plano é lido na hora da tabela dos pedidos — não lê vendas, não liga o carimbador.
+  // Liame (mig 603): o pedido de plano é lido na hora da tabela dos pedidos — não lê vendas, não liga o carimbador.
   'marketing.plano.atender',
 ];
 

@@ -52,7 +52,7 @@ export type TipoProblema =
   | 'formato-nao-suportado'
   | 'corpo-grande'
   | 'resumo-em-conflito'
-  // O pedido de plano pelo Mister (mig 602, P55): o número de outra loja ou que não existe (404); passou do prazo — 410 na
+  // O pedido de plano pelo Mister (mig 603, P55): o número de outra loja ou que não existe (404); passou do prazo — 410 na
   // busca, 409 na resposta (D-PC-100); outra resposta para um pedido já respondido (409).
   | 'pedido-nao-encontrado'
   | 'pedido-vencido'

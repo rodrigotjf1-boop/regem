@@ -1,5 +1,5 @@
 -- @cloud-only
--- 602_marketing_pedido_plano.sql — o presidente PEDE o próximo plano de conteúdo ao Mister e o Liame o monta (P55 do plano de
+-- 603_marketing_pedido_plano.sql — o presidente PEDE o próximo plano de conteúdo ao Mister e o Liame o monta (P55 do plano de
 -- conteúdo do Liame, aprovado pelo dono em 21/12/2026 com as recomendadas, D-PC-97 a D-PC-102; continua a 541, PC11a).
 --
 -- O QUE ENTRA
@@ -41,7 +41,7 @@ begin
   if to_regclass(current_schema() || '.integracao_token_loja') is null
      or to_regclass(current_schema() || '.integracao_autorizacao') is null
      or to_regclass(current_schema() || '.marketing_resumo') is null then
-    raise exception 'A 602 depende da 295 (tokens), da 303 (autorização) e da 541 (o resumo do marketing): aplique-as antes.';
+    raise exception 'A 603 depende da 295 (tokens), da 303 (autorização) e da 541 (o resumo do marketing): aplique-as antes.';
   end if;
 end $$;
 
@@ -163,7 +163,7 @@ create index if not exists ix_marketing_pedido_plano_pessoa on marketing_pedido_
 alter table marketing_pedido_plano enable row level security;
 
 comment on table marketing_pedido_plano is
-  'O pedido do próximo plano de conteúdo feito ao Mister (mig 602, P55): um aberto por loja; o Liame busca e responde pelo número; só nuvem; sai com 13 meses';
+  'O pedido do próximo plano de conteúdo feito ao Mister (mig 603, P55): um aberto por loja; o Liame busca e responde pelo número; só nuvem; sai com 13 meses';
 
 -- Conferência no MESMO Run: todas as linhas têm de vir com `ok = true`. (Procura só neste schema: o banco de teste tem
 -- outros schemas com os mesmos nomes.)

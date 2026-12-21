@@ -530,7 +530,7 @@ export class MisterAvisosService implements OnModuleInit {
         return botoesDoFeriado(a.dados?.chave);
       case 'ponto_oficial_parou':
         return botoesDaSenhaDaSecullum();
-      // P55 (mig 602): "Pedir um igual" — só o presidente e só com a marca `MISTER_PEDIDO_DE_PLANO` (o toque confere o resto).
+      // P55 (mig 603): "Pedir um igual" — só o presidente e só com a marca `MISTER_PEDIDO_DE_PLANO` (o toque confere o resto).
       case 'marketing_plano_acabando':
         return botoesDoPlanoAcabando(a.id, nivel);
       default:

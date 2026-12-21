@@ -14,7 +14,7 @@ import { cnpjComMascara as mascaraDoCnpj, cnpjLimpo, FORMA_DO_CNPJ, raizDoCnpj a
  * Sobe a cada mudança de uma frase que o presidente lê: a prova guarda a versão do texto que ele viu. A 2 (PC11a, mig 541,
  * D-PC-40): o grupo "O que o Liame envia ao seu Regem" e "Falar pelo Mister" em "O que o Liame não pode". A versão é só da
  * prova de cada autorização NOVA: a ligação que já existe não depende dela (não cai, não pede autorização de novo). A 3 (P55,
- * mig 602, D-PC-97 a D-PC-102): "Buscar os pedidos de plano que você faz ao Mister" no mesmo grupo do que o Liame envia.
+ * mig 603, D-PC-97 a D-PC-102): "Buscar os pedidos de plano que você faz ao Mister" no mesmo grupo do que o Liame envia.
  */
 export const VERSAO_DO_TEXTO = 3;
 /**
@@ -144,7 +144,7 @@ export const PERMISSAO_NA_TELA: Partial<
     curta: 'o resumo',
     noAssunto: 'mandar o resumo do marketing',
   },
-  // Liame (mig 602, P55, D-PC-97 a D-PC-102): o Liame busca o pedido de plano que o presidente faz ao Mister e diz ao Mister se
+  // Liame (mig 603, P55, D-PC-97 a D-PC-102): o Liame busca o pedido de plano que o presidente faz ao Mister e diz ao Mister se
   // deu certo — no mesmo grupo do que ele envia (`gravam`), desligada de fábrica. A frase é a do protótipo P55.
   'marketing.plano.atender': {
     rotulo: 'Buscar os pedidos de plano que você faz ao Mister',
@@ -282,7 +282,7 @@ export const APLICATIVOS_DO_CLIQUE: Record<string, AplicativoDoClique> = {
     opcionais: ['custos.ler', 'cupons.criar', 'clientes.telefone.ler', 'clientes.audiencias.ler', 'marketing.resumo.enviar', 'marketing.plano.atender'],
     dadoPessoal: ['clientes.telefone.ler'],
     financeiras: ['custos.ler'],
-    // PC11a (D-PC-41): o resumo do marketing é gravado no Regem, num grupo próprio da tela. P55 (mig 602): a resposta ao pedido
+    // PC11a (D-PC-41): o resumo do marketing é gravado no Regem, num grupo próprio da tela. P55 (mig 603): a resposta ao pedido
     // de plano também é gravada no Regem (o "ficou pronto", o "não deu"), no mesmo grupo.
     gravam: {
       'marketing.resumo.enviar': 'O Liame só guarda este resumo para o Mister ler; não muda nada da loja.',

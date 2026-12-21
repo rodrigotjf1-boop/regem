@@ -75,7 +75,7 @@ export const TEXTO_ESCOPO: Record<string, { rotulo: string; texto: string }> = {
       'Mandar ao Regem o resumo do marketing: os números do plano de conteúdo, das postagens e das campanhas, as sugestões e os ' +
       'avisos. Sem dado de cliente. O Liame só guarda este resumo para o Mister ler; não muda nada da loja.',
   },
-  // Liame (mig 602, P55; D-PC-97 a D-PC-102): o Liame busca o pedido de plano que o presidente faz ao Mister e responde se
+  // Liame (mig 603, P55; D-PC-97 a D-PC-102): o Liame busca o pedido de plano que o presidente faz ao Mister e responde se
   // deu certo. A frase é a da tela do clique (`PERMISSAO_NA_TELA` do servidor) e a do protótipo P55.
   'marketing.plano.atender': {
     rotulo: 'Buscar os pedidos de plano que você faz ao Mister',
@@ -246,7 +246,7 @@ export function resumoDoAcesso(escopos: string[], cliente: string): { recebe: st
 
 /** A permissão que GRAVA no Regem o resumo do marketing (PC11a) — a loja a tira sozinha (D-PC-48). */
 export const ESCOPO_DO_RESUMO_DO_MARKETING = 'marketing.resumo.enviar';
-/** A permissão dos pedidos de plano pelo Mister (P55, mig 602) — a loja também a tira sozinha. */
+/** A permissão dos pedidos de plano pelo Mister (P55, mig 603) — a loja também a tira sozinha. */
 export const ESCOPO_DOS_PEDIDOS_DE_PLANO = 'marketing.plano.atender';
 /**
  * As permissões opcionais que a loja tira sem revogar o acesso ("Parar de receber"), com o texto de cada uma — a mesma
@@ -322,7 +322,7 @@ export type Acesso = {
    */
   envia?: {
     resumo?: { lido: boolean; dia: string | null; semana: string | null };
-    /** P55 (mig 602): o acesso ativo com os pedidos de plano pelo Mister liberados. */
+    /** P55 (mig 603): o acesso ativo com os pedidos de plano pelo Mister liberados. */
     pedidosDePlano?: boolean;
   };
 };

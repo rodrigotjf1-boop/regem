@@ -35,7 +35,7 @@ import { basesDoWebhook, cabecalhosDoAviso, chaveDoSegredo, enderecoPermitido, r
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
-// O PEDIDO DE PLANO pelo Mister, do lado da PORTA (P55 do plano de conteúdo do Liame; mig 602, só nuvem). O Mister guarda o
+// O PEDIDO DE PLANO pelo Mister, do lado da PORTA (P55 do plano de conteúdo do Liame; mig 603, só nuvem). O Mister guarda o
 // pedido (`marketing_pedido_plano`, o serviço `mister-pedido-plano.service.ts`); daqui:
 //   • o aviso assinado ao Liame, "há um pedido para buscar" (Standard Webhooks, o endereço que o Liame registrou para o MESMO
 //     acesso — `integracao_webhook` —, conferido nas bases do Liame; `redirect: 'manual'`). O aviso é só um atalho: o Liame
@@ -317,7 +317,7 @@ export class MarketingPedidoPlanoIntegracaoService {
       const avisados = aceitaIntegracoes() ? await this.avisarDevidos(soDaEmpresa) : 0;
       return { vencidos, avisados };
     } catch (e: any) {
-      if (e?.code === '42P01') return vazio; // a 602 ainda não foi aplicada nesta nuvem
+      if (e?.code === '42P01') return vazio; // a 603 ainda não foi aplicada nesta nuvem
       this.log.error(`rotina dos pedidos de plano falhou: ${e?.code ? `[${e.code}] ` : ''}${e?.message ?? e}`);
       return vazio;
     } finally {

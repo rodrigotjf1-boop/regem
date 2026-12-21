@@ -404,7 +404,7 @@ describe('autorização por clique — a tela', () => {
     });
   });
 
-  // P55 (D-PC-97 a D-PC-102, mig 602): os pedidos de plano pelo Mister — no mesmo grupo e no mesmo fluxo do resumo.
+  // P55 (D-PC-97 a D-PC-102, mig 603): os pedidos de plano pelo Mister — no mesmo grupo e no mesmo fluxo do resumo.
   describe('os pedidos de plano pelo Mister (P55)', () => {
     const comPlano = (mudar: Partial<EntradaDaTela> = {}) =>
       entrada({

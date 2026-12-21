@@ -10,7 +10,7 @@ export const SITUACOES = ['espera', 'andamento', 'feita', 'guardado', 'vencida']
 export type SituacaoDoCartao = (typeof SITUACOES)[number];
 export const ehSituacao = (v: unknown): v is SituacaoDoCartao => (SITUACOES as readonly string[]).includes(String(v));
 
-// 'plano': o pedido do próximo plano de conteúdo feito ao Mister (P55, mig 602) — só quem pediu vê (D-PC-102).
+// 'plano': o pedido do próximo plano de conteúdo feito ao Mister (P55, mig 603) — só quem pediu vê (D-PC-102).
 export type FonteDoCartao = 'aviso' | 'proposta' | 'documento' | 'sugestao' | 'plano';
 /** 'toque' faz na hora; 'pin' pede o PIN; 'conversa' continua no WhatsApp. */
 export type NivelDoBotao = 'toque' | 'pin' | 'conversa';

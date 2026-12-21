@@ -35,7 +35,7 @@ import { TEXTOS_DO_PEDIDO_DE_PLANO as T } from '../mister/mister-pedido-plano';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
-// O PEDIDO DE PLANO PELO MISTER (P55, mig 602) — contra o Postgres real e por HTTP de verdade, como o
+// O PEDIDO DE PLANO PELO MISTER (P55, mig 603) — contra o Postgres real e por HTTP de verdade, como o
 // `integracao-marketing-resumo.http.spec`: o Nest com o corpo cru, o `ValidationPipe` global (V100) e os guards de produção; a
 // ligação nasce pelo CLIQUE de ponta a ponta, com um DMS ID de mentira que assina de verdade (ES384). O aviso ao Liame vai a
 // um receptor local que confere a assinatura como o destino confere. O Mister fala por um número FALSO (nenhum teste fala com
@@ -44,7 +44,7 @@ import { TEXTOS_DO_PEDIDO_DE_PLANO as T } from '../mister/mister-pedido-plano';
 // As tabelas da porta, do aviso (304), do Mister (417, 419) e a `marketing_pedido_plano` são só da NUVEM e o banco do CI é o de
 // uma loja: vêm das migrations de verdade num schema só deste teste, sem as chaves estrangeiras para as tabelas compartilhadas
 // (LIC-088). A 304 pede a `integracao_versao` (296) só na guarda: aqui ela entra vazia, porque o aviso do pedido não a usa. A
-// 602 é aplicada duas vezes, com a conferência dela (idempotente).
+// 603 é aplicada duas vezes, com a conferência dela (idempotente).
 //
 // O que se prova: a permissão nasce desligada e o "pede mais" a libera pelo botão; sem ela, as três rotas recusam com o código
 // próprio; o Mister pede só pelo presidente, com a marca e com o acesso liberado, um aberto por loja (o 23505); o aviso assinado;
@@ -353,12 +353,12 @@ descrever('o pedido de plano pelo Mister (P55)', () => {
       await repetirNaCorridaDeCatalogo(() => pool.query(semFkCompartilhada(mig(m))));
     }
     await repetirNaCorridaDeCatalogo(() => pool.query(semFkCompartilhada(mig('541_marketing_resumo.sql'))));
-    // A 602 como vai para a nuvem — a conferência dela, linha a linha — e de novo: tem de ser idempotente.
+    // A 603 como vai para a nuvem — a conferência dela, linha a linha — e de novo: tem de ser idempotente.
     for (let vez = 0; vez < 2; vez++) {
-      const r = (await repetirNaCorridaDeCatalogo(() => pool.query(semFkCompartilhada(mig('602_marketing_pedido_plano.sql'))))) as unknown as any[];
+      const r = (await repetirNaCorridaDeCatalogo(() => pool.query(semFkCompartilhada(mig('603_marketing_pedido_plano.sql'))))) as unknown as any[];
       const conferencia = r[r.length - 1].rows;
       expect(conferencia).toHaveLength(7);
-      if (conferencia.some((l: any) => l.ok !== true)) throw new Error(`conferência da 602: ${JSON.stringify(conferencia)}`);
+      if (conferencia.some((l: any) => l.ok !== true)) throw new Error(`conferência da 603: ${JSON.stringify(conferencia)}`);
     }
     const [fk] = await q(
       `select count(*)::int n from pg_constraint c join pg_namespace s on s.oid = c.connamespace
