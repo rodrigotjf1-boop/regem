@@ -8,6 +8,9 @@ import { DRIZZLE, DrizzleDB } from '../../db/drizzle.module';
 import { ehServidorLocal } from '../../common/modo';
 import { decifrar } from '../../common/cifra-segredo';
 import { fetchExterno } from '../../common/fetch-externo';
+import { STATUS_DE_RECUSA } from '../agentes/agentes.contexto';
+import { AGENTE_MISTER } from '../agentes/agentes.regras';
+import { AgentesService } from '../agentes/agentes.service';
 import { AuditoriaService } from '../auditoria/auditoria.service';
 import { ResponderPedidoDePlano } from './dto/marketing-pedido-plano.dto';
 import { aceitaIntegracoes } from './hub.regras';
@@ -94,6 +97,8 @@ export class MarketingPedidoPlanoIntegracaoService {
     private readonly auditoria: AuditoriaService,
     // Opcional: o evento só adianta (o Mister conta pela rotina dele, V147); as specs que sobem a porta sem o EventEmitterModule seguem.
     @Optional() private readonly eventos?: EventEmitter2,
+    // As contas dos agentes (fase 3): o pedido nasce do Mister, e a recusa da porta do Liame conta para ele.
+    @Optional() private readonly agentes?: AgentesService,
   ) {}
 
   private rows(r: any): any[] {
@@ -428,6 +433,7 @@ export class MarketingPedidoPlanoIntegracaoService {
       status = null;
       this.log.warn(`aviso do pedido de plano ${p.id} ao ${p.cliente}: ${String(e?.message ?? e).slice(0, 200)}`);
     }
+    if (status !== null && STATUS_DE_RECUSA.has(status)) await this.agentes?.recusa(AGENTE_MISTER, { tenantId: p.tenant_id, unidadeId: p.unidade_id });
     if (status !== null && status >= 200 && status < 300) {
       await this.db.execute(sql`
         update marketing_pedido_plano p

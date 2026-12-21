@@ -86,7 +86,7 @@ describe('o aplicativo monta (todas as dependências resolvem)', () => {
       }
       expect(vazios).toEqual([]);
       for (const nome of [
-        'AgentesController', 'AtendenteService', 'FotoDoClienteService', 'HubDmsService', 'IaEmpresaService', 'MisterAgenteService', 'MisterDocumentosService',
+        'AgentesController', 'AtendenteService', 'FotoDoClienteService', 'HubDmsService', 'IaEmpresaService', 'MarketingPedidoPlanoIntegracaoService', 'MisterAgenteService', 'MisterDocumentosService',
         'MisterEntradaService', 'MisterFotosParadasService', 'MisterListaService', 'MisterMidiaService', 'MisterPropostasService', 'MisterTravasService',
       ])
         expect([...quem]).toContain(nome);
