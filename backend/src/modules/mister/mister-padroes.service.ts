@@ -11,6 +11,7 @@ import { AuditoriaService } from '../auditoria/auditoria.service';
 import { MisterEntradaService, QuemTocou } from './mister-entrada.service';
 import { EscopoDoMister, MisterFerramentasService } from './mister-ferramentas.service';
 import { MisterNumeroService } from './mister-numero.service';
+import { MOTIVO_NA_TRILHA } from './mister-travas';
 import { MisterTravasService } from './mister-travas.service';
 import {
   CALADO_DIAS,
@@ -388,7 +389,7 @@ export class MisterPadroesService implements OnModuleInit {
     try {
       // Sem a frase do "segurei": a sugestão não é aviso, e volta amanhã.
       const vez = await this.travas?.pedirVez({ tenantId: p.tenantId, unidadeId: c.unidadeId, colaboradorId: p.colaboradorId, origem: 'sugestao', assunto: c.tipo, ref: r.id });
-      if (vez && !vez.pode) throw new Error('segurado_pelo_teto');
+      if (vez && !vez.pode) throw new Error(MOTIVO_NA_TRILHA[vez.motivo]);
       await this.numero.enviar(p.telefone, { texto: textoDaSugestao(c.dados, comRecado, e.verValores), botoes: botoesDoPadrao(c.tipo, r.id, comRecado) });
       return true;
     } catch (err: any) {

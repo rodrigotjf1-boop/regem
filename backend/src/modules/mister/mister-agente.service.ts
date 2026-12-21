@@ -2,7 +2,8 @@ import { Injectable, Logger, OnModuleInit, Optional } from '@nestjs/common';
 import { Cron, CronExpression } from '@nestjs/schedule';
 import { ehServidorLocal } from '../../common/modo';
 import { IaEmpresaService } from '../ia/ia-empresa.service';
-import { FERRAMENTA_DAS_REGRAS, FERRAMENTA_DE_LEMBRAR, FERRAMENTA_DO_PIN_FALADO, FERRAMENTA_DO_QUE_FALTA, MotivoSemResposta, SAIDA_DO_RELATORIO, TETOS, TEXTOS_DO_AGENTE, blocoDaConversa, ehConsulta, filtrarSaida, fraseDoMotivo, TrocaDaMemoria, juntarPerguntas, linhasDasCitadas, semLinksNoTexto, semValoresNoTexto } from './mister-agente.regras';
+import { soLeOsMeusAvisos } from './mister-meus-avisos';
+import { FERRAMENTA_DAS_REGRAS, FERRAMENTA_DE_LEMBRAR, FERRAMENTA_DOS_MEUS_AVISOS, FERRAMENTA_DO_PIN_FALADO, FERRAMENTA_DO_QUE_FALTA, MotivoSemResposta, SAIDA_DO_RELATORIO, TETOS, TEXTOS_DO_AGENTE, blocoDaConversa, ehConsulta, filtrarSaida, fraseDoMotivo, TrocaDaMemoria, juntarPerguntas, linhasDasCitadas, semLinksNoTexto, semValoresNoTexto } from './mister-agente.regras';
 import { EscopoDoMister, MisterFerramentasService } from './mister-ferramentas.service';
 import { MisterFilaService, PerguntaNaFila, Trilha } from './mister-fila.service';
 import { FimDaPergunta, Vagas, cacheDeUmaHora, modeloDasAnalises, modeloDasPerguntas, responderComFerramentas } from './mister-laco';
@@ -13,12 +14,13 @@ import { MisterMemoriaService } from './mister-memoria.service';
 import { linhasDaMemoria } from './mister-memoria';
 import { linhasDoAndamento, temTarefaAberta } from './mister-andamento';
 import type { PropostaPendente } from './mister-propostas.service';
+import { MisterTelaService } from './mister-tela.service';
 import { PedidoDoRelatorio, botaoDoPdf, linkDoRelatorio } from './insumo-vendido';
 import { enviarPdfDoInsumo } from './mister-anexos.service';
 import { GraficoDaConversa, imagemDoGrafico } from './grafico/grafico-do-insumo';
 import { imagemDoPlano } from './grafico/imagem-do-plano';
 import type { PlanoDoGrafico } from './grafico/plano-do-grafico';
-import { linhaDoLinkNaConversa } from './mister-link-publico';
+import { linhaDoLinkNaConversa, textoDoLinkNaTela } from './mister-link-publico';
 import { LINKS_PARA_ABRIR_MAX, LinkParaAbrir, linhasParaAbrir } from './mister-abrir';
 import { falaDaPessoa, linhaDaMidia, soTextoDeFora, veioDeAudio } from './mister-midia.regras';
 import { origemDaResposta } from './mister-imagem-numeros';
@@ -67,7 +69,7 @@ export function memoriaDoAcesso(memoria: TrocaDaMemoria[], escopo: { verValores:
 
 /** AG2 (testes 18 e 19): as ferramentas que mudam o que o Mister sabe, avisa ou aceita da pessoa — só com ela pedindo. Ler continua. */
 const gravaOJeitoDaPessoa = (nome: unknown, en: Record<string, unknown>): boolean =>
-  nome === FERRAMENTA_DE_LEMBRAR || nome === FERRAMENTA_DO_PIN_FALADO || (nome === FERRAMENTA_DAS_REGRAS && !['buscar', 'listar', 'conferir'].includes(String(en.acao ?? '')));
+  nome === FERRAMENTA_DE_LEMBRAR || nome === FERRAMENTA_DO_PIN_FALADO || (nome === FERRAMENTA_DOS_MEUS_AVISOS && !soLeOsMeusAvisos(en.acao)) || (nome === FERRAMENTA_DAS_REGRAS && !['buscar', 'listar', 'conferir'].includes(String(en.acao ?? '')));
 
 @Injectable()
 export class MisterAgenteService implements OnModuleInit {
@@ -93,6 +95,8 @@ export class MisterAgenteService implements OnModuleInit {
     @Optional() private readonly aprendizado?: MisterAprendizadoService,
     // Versão 10, C8: as ideias da semana que saíram há pouco (o "faz a 2"). Sem o serviço, a conversa segue sem elas.
     @Optional() private readonly relatorios?: MisterRelatoriosConfigService,
+    // AG2 (mig 595): a conversa na tela — onde fica a resposta de quem perguntou por lá.
+    @Optional() private readonly tela?: MisterTelaService,
   ) {}
 
   /** As linhas das ideias da semana recentes desta pessoa (C8). Nunca lança: sem ideias ou com erro, nada. */
@@ -179,7 +183,8 @@ export class MisterAgenteService implements OnModuleInit {
   async rotina(): Promise<void> {
     if (ehServidorLocal()) return;
     try {
-      for (const p of await this.fila.devolverVencidas()) await this.dizer(p.telefone, TEXTOS_DO_AGENTE.demorou);
+      // A da tela não vai ao celular: a própria tela diz que a pergunta fechou sem resposta.
+      for (const p of await this.fila.devolverVencidas()) if (p.origem !== 'tela') await this.dizer(p.telefone, TEXTOS_DO_AGENTE.demorou);
     } catch (e: any) {
       // Banco sem a 418 (a migration ainda não entrou): não há fila — nada a fazer, e sem barulho no log.
       if (e?.code === '42P01') return;
@@ -190,10 +195,30 @@ export class MisterAgenteService implements OnModuleInit {
 
   // ───────────────────────────── uma conversa ─────────────────────────────
 
-  /** As perguntas de uma pega (da mesma pessoa): responde uma vez e fecha todas. Nunca lança. */
+  /**
+   * As perguntas de uma pega (da mesma pessoa, da mesma origem): responde uma vez e fecha todas. Nunca lança.
+   * AG2: o que foi perguntado na TELA é respondido na tela — tudo o que iria ao WhatsApp dela durante a resposta (o texto, os
+   * botões, o gráfico, o PDF) é guardado para a conversa da tela, e nada sai pelo número.
+   */
   private async tratar(lote: PerguntaNaFila[]): Promise<void> {
+    const ultima = lote[lote.length - 1];
+    if (ultima.origem !== 'tela') return this.responderOLote(lote);
+    const visto = { valores: true };
+    try {
+      const { respostas } = await this.numero.comEco(ultima.telefone, () => this.responderOLote(lote, visto), { tudo: true });
+      await this.tela?.guardar({ tenantId: ultima.tenantId, colaboradorId: ultima.colaboradorId, unidadeId: ultima.unidadeId ?? null, nivel: ultima.nivel, verValores: visto.valores }, respostas, { perguntaId: ultima.id });
+    } catch (e: any) {
+      // Sem a gravação, a tela mostra o texto que ficou na pergunta (ou diz que não deu).
+      this.logger.error(`mister: a resposta da pergunta ${ultima.id} não foi guardada para a tela — ${e?.message ?? e}`, e?.stack);
+    }
+  }
+
+  private async responderOLote(lote: PerguntaNaFila[], visto?: { valores: boolean }): Promise<void> {
     const ids = lote.map((p) => p.id);
     const ultima = lote[lote.length - 1];
+    const naTela = ultima.origem === 'tela';
+    // Na tela, o acesso é o de quem está logado (ela já entrou com a senha): a sessão com PIN é só da conversa do WhatsApp.
+    const lerEscopo = () => (naTela ? this.ferramentas.escopoDaTela(ultima.tenantId, ultima.colaboradorId) : this.ferramentas.escopo(ultima.tenantId, ultima.colaboradorId, ultima.telefone));
     const pergunta = juntarPerguntas(lote.map((p) => p.pergunta));
     // Rodada 7, MIS-H-04 (ERR-660): o carimbo da pega — só esta execução fecha estas linhas (e só ela envia, conferido antes).
     const pegaEm = lote[0].pegaEm ?? null;
@@ -203,8 +228,9 @@ export class MisterAgenteService implements OnModuleInit {
     try {
       // A chave geral e a pessoa, conferidas de novo: entre a pergunta e a resposta o acesso pode ter mudado.
       if (!(await this.numero.ler()).ligado) return await fechar('desligado');
-      const escopo = await this.ferramentas.escopo(ultima.tenantId, ultima.colaboradorId, ultima.telefone);
+      const escopo = await lerEscopo();
       if (!escopo) return await fechar('sem_acesso');
+      if (visto) visto.valores = escopo.verValores;
 
       // A trava de emergência da distribuição (`MISTER_PERGUNTAS_DESLIGADAS=1`): as perguntas param sem novo código e
       // sem desligar o resto do Mister. A pessoa é avisada — nunca silêncio — e nenhuma IA é chamada.
@@ -234,7 +260,7 @@ export class MisterAgenteService implements OnModuleInit {
         ? []
         : (await this.fila.citadas(escopo, ultima.telefone, lote.map((p) => p.cita))).map((c) => ({ ...c, texto: escopo.verValores ? c.texto : semValoresNoTexto(c.texto) }));
       if (citadas.length) this.logger.log(`mister: ${mascarar(ultima.telefone)} respondeu citando ${citadas.length} mensagem(ns) do Mister`);
-      const fim = await this.responder(escopo, memoria, pergunta, { citadas });
+      const fim = await this.responder(escopo, memoria, pergunta, { citadas, naTela });
       await pararDigitando();
       // ERR-647 (rodada 7, MIS-A-02, B-03, B-04): a volta da IA leva até ~2 min — o acesso conferido no começo pode ter caído no
       // meio (desligou, "Perdi o celular", rebaixado, módulo, chave geral, a sessão com PIN venceu). Confere de novo ANTES de
@@ -245,7 +271,7 @@ export class MisterAgenteService implements OnModuleInit {
         return;
       }
       if (!(await this.numero.ler()).ligado) return await fechar('desligado', fim.trilha);
-      const agora = await this.ferramentas.escopo(ultima.tenantId, ultima.colaboradorId, ultima.telefone);
+      const agora = await lerEscopo();
       if (!agora) return await fechar('sem_acesso', fim.trilha);
       if (escopo.verValores && !agora.verValores) {
         await this.dizer(ultima.telefone, TEXTOS_DO_AGENTE.acessoMudou);
@@ -287,7 +313,8 @@ export class MisterAgenteService implements OnModuleInit {
       const comVerNoRegem = fim.anexos.length === 1 ? `${resposta}\n\nVer no Regem: ${linkDoRelatorio(baseDoApp(), fim.anexos[0].pedido)}` : resposta;
       // M3c (mig 443): o link para encaminhar a quem não tem usuário também sai do código (nunca passa pela IA nem fica
       // guardado na pergunta): uma linha por link, com a data até quando vale.
-      const comEncaminhar = fim.links.slice(0, LINKS_POR_RESPOSTA).reduce((t, l) => `${t}\n\n${linhaDoLinkNaConversa(l.url, l.vence)}`, comVerNoRegem);
+      // Na tela, ele vai num botão à parte, e não no texto: o texto fica guardado, e este link abre sem login.
+      const comEncaminhar = naTela ? comVerNoRegem : fim.links.slice(0, LINKS_POR_RESPOSTA).reduce((t, l) => `${t}\n\n${linhaDoLinkNaConversa(l.url, l.vence)}`, comVerNoRegem);
       // O link para abrir (`abrir_no_regem`): a tela do Regem ou a matéria da notícia, também escrito pelo código, depois do
       // filtro — a IA só disse o que abrir; o endereço veio do guia ou do boletim.
       const comLinks = fim.abrir.length ? `${comEncaminhar}\n\n${linhasParaAbrir(fim.abrir)}` : comEncaminhar;
@@ -298,7 +325,7 @@ export class MisterAgenteService implements OnModuleInit {
       const texto = vi ? `${vi}\n\n${comLinks}` : comLinks;
       // M3g: os botões que as ferramentas trouxeram (o "Desfazer" da correção) vão no mesmo balão, antes do "PDF" (até 3).
       const pedidos = [...fim.botoes, ...(!pdfs.length && fim.anexos.length === 1 ? [{ id: botaoDoPdf(fim.anexos[0].pedido), titulo: 'PDF' }] : [])].slice(0, 3);
-      const comBotao = pedidos.length && texto.length <= CABE_COM_BOTAO && (await this.numero.ler()).provedor !== 'evolution' ? pedidos : undefined;
+      const comBotao = pedidos.length && (naTela || (texto.length <= CABE_COM_BOTAO && (await this.numero.ler()).provedor !== 'evolution')) ? pedidos : undefined;
       // M3c.3: a imagem do gráfico vai antes do texto (como no protótipo). A que falha não segura a resposta.
       for (const a of fim.anexos.filter((x) => x.grafico).slice(0, IMAGENS_POR_RESPOSTA)) await this.mandarGrafico(ultima.telefone, a.grafico!);
       // Versão 5, M5d.2: os gráficos de `mostrar_grafico` (vendas por dia, por hora, por canal, mais vendidos), também antes.
@@ -309,6 +336,9 @@ export class MisterAgenteService implements OnModuleInit {
       const guardar = { tenantId: escopo.tenantId, unidadeId: escopo.presa, colaboradorId: escopo.colaboradorId, tipo: 'resposta' as const };
       const enviada = await this.dizer(ultima.telefone, texto, comBotao, { ...guardar, texto: vi ? `${vi}\n\n${resposta}` : resposta });
       if (!enviada) return await fechar('envio', trilha);
+      if (naTela)
+        for (const l of fim.links.slice(0, LINKS_POR_RESPOSTA))
+          await this.numero.enviar(ultima.telefone, { texto: textoDoLinkNaTela(l.vence), link: { titulo: 'Abrir o link', url: l.url } });
       for (const a of pdfs) await enviarPdfDoInsumo(this.ferramentas, this.numero, escopo, a.pedido, ultima.telefone, this.logger);
       // Versão 5, M5c: a pergunta que veio por áudio, com "Responder em áudio" ligado na empresa: o principal da resposta
       // vira a nota de voz e vai DEPOIS do texto (decisão 2 — o texto vai sempre). O que não deu fica no log.
@@ -408,7 +438,7 @@ export class MisterAgenteService implements OnModuleInit {
     escopo: EscopoDoMister,
     memoria: TrocaDaMemoria[],
     pergunta: string,
-    opcoes: { recurso?: string; citadas?: ReadonlyArray<{ quando: string; texto: string }> } = {},
+    opcoes: { recurso?: string; citadas?: ReadonlyArray<{ quando: string; texto: string }>; naTela?: boolean } = {},
   ): Promise<
     FimDaPergunta & {
       propostas: PropostaPendente[];
@@ -470,6 +500,7 @@ export class MisterAgenteService implements OnModuleInit {
         cacheLongo: cacheDeUmaHora() && !opcoes.recurso,
         conversa: blocoDaConversa({
           ...this.ferramentas.conversa(escopo),
+          naTela: opcoes.naTela === true,
           ...jeito,
           ...(await this.memoriaDaConversa(escopo)),
           ...andamento,
@@ -501,7 +532,7 @@ export class MisterAgenteService implements OnModuleInit {
             if (en.acao === 'propor') regraPropostaAgora = true;
             else if (en.acao === 'confirmar' && regraPropostaAgora) return Promise.resolve({ ok: false, dados: { erro: TEXTOS_DO_AGENTE.regraEsperaAPessoa } });
           }
-          return this.vagas.com(() => this.ferramentas.executar(escopo, nome, entrada));
+          return this.vagas.com(() => this.ferramentas.executar(opcoes.naTela ? { ...escopo, naTela: true } : escopo, nome, entrada));
         },
         // Na ordem do pedido (as consultas juntas terminam em qualquer ordem): os anexos e as imagens saem na ordem pedida.
         colher: (r) => {

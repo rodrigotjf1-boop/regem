@@ -40,6 +40,8 @@ export const TEXTOS_DO_PEDIDO = {
   pedidoSemPresidente: 'o presidente não fala mais com o Mister por este número. Nada foi pedido.',
   pedidoRecusadoNaConferencia: (erro: string) => `o pedido não passou na conferência do presidente: ${erro} Nada foi pedido.`,
   pedidoNaoSaiu: 'o pedido não chegou ao WhatsApp do presidente. Nada foi pedido; tente de novo daqui a pouco.',
+  /** O presidente está no horário de ficar quieto: diz que agora não dá, sem contar o horário dele (D-AG-42). */
+  pedidoForaDeHora: 'o presidente não recebe mensagens do Mister a esta hora. Nada foi pedido; tente de novo mais tarde.',
   /** O que o gerente recebe quando o presidente responde. */
   presidenteFez: (presidente: string, resultado: string) => `✅ ${primeiro(presidente)} autorizou o seu pedido: ${resultado}`,
   presidenteNaoDeu: (presidente: string, resultado: string) => `${primeiro(presidente)} autorizou o seu pedido, mas não deu: ${resultado}`,

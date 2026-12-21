@@ -81,6 +81,17 @@ import { TEXTOS_DA_PROPOSTA, TEXTOS_DA_SESSAO, TEXTOS_DO_LINK } from './mister-p
 import { MODELO_DO_AVISO } from './mister-modelos';
 import { TEXTOS_DAS_TRAVAS, TETO_POR_HORA } from './mister-travas';
 import { MisterTravasService } from './mister-travas.service';
+import { MisterGuardadosService } from './mister-guardados.service';
+import { TEXTOS_DE_CALAR, botoesDaArea } from './mister-meus-avisos';
+import { MisterMeusAvisosService, PIN_DOS_MEUS_AVISOS } from './mister-meus-avisos.service';
+import { MisterDecisaoService } from './mister-decisao.service';
+import { lerLeituraUm, pedidoDaLeitura2 } from './mister-decisao';
+import { CASOS_DA_DECISAO, VEZES_POR_CASO, fatoDoCaso } from './mister-decisao-casos';
+import { MisterParaVoceService } from './mister-para-voce.service';
+import { MisterPreferenciaService } from './mister-preferencia.service';
+import { MisterConversaTelaService } from './mister-conversa-tela.service';
+import { ARQUIVO_GRANDE, MisterTelaService } from './mister-tela.service';
+import { SEM_RESPOSTA_NA_TELA } from './mister-tela';
 import { EvolutionEntradaService } from '../whatsapp/evolution-entrada.service';
 import { DOCUMENTO_PEDE_PIN, MisterFerramentasService, SESSAO_PEDE_PIN } from './mister-ferramentas.service';
 import { GraphFotoService } from '../graph/graph-foto.service';
@@ -580,7 +591,7 @@ export function testesDoMisterComPostgres(): void {
         if (!(await q(`select to_regclass($1) is not null as tem`, [tabela]))[0].tem) faltando.push(...arqs);
       for (let i = 0; i < 2; i++)
         for (const arq of [...(i ? [] : faltando), '415_ia_por_empresa.sql', '417_mister_numero_e_entrada.sql', '418_mister_perguntas.sql', '419_mister_avisos.sql', '420_mister_relatorios.sql', '424_mister_avaliacao.sql', '428_mister_proposta.sql', '432_mister_melhoria_decisao.sql', '433_mister_proposta_link.sql', '372_pedido_estorno.sql', '434_mister_analise.sql', '435_mister_instrucao_troca.sql', '436_mister_numero_provedor.sql', '437_mister_numero_qr.sql', '439_mister_documento.sql', '440_mister_conversa_config.sql', '441_mister_nota.sql', '443_mister_link_publico.sql', '444_mister_recado.sql', '445_whatsapp_gasto.sql', '446_mister_aviso_valores.sql', '447_mister_jeito.sql', '448_whatsapp_gasto_fonte.sql', '449_mister_memoria.sql', '451_whatsapp_gasto_modelos_erro.sql', '452_mister_vigia.sql', '462_mister_resumo_em_arquivo.sql', '468_mister_desligamento.sql', '472_mister_regra.sql', '473_sessao_corte.sql', '475_mister_lista_compra.sql', '476_mister_sessao_pin.sql', '414_vigia_incidente.sql', '478_mister_padrao.sql', '484_mister_aparelho.sql', '490_mister_analises.sql', '491_mister_padrao_descarte.sql', '492_mister_dado_informado.sql', '493_mister_voz_com_emocao.sql', '495_mister_lista_lida.sql', '496_mister_boletim_do_ramo.sql', '498_mister_linha_amanha.sql', '499_banco_e_repasses.sql', '526_banco_retificacao.sql', '528_banco_saldo_instante_e_correcao.sql', '501_mister_ligar_pela_ia.sql', '502_mister_ia_forte_nas_tarefas.sql', '503_mister_modelos_de_compra.sql', '506_mister_respostas_escritas.sql', '507_mister_pin_falado.sql', '508_mister_aprendizado.sql', '509_mister_imagem_na_conversa.sql', '516_mister_senha_do_codigo.sql', '518_mister_documento_codigo_unico.sql', '558_mister_marketing_ajustes.sql', '123_distribuicao_auth.sql',
-          '195_campanhas.sql', '198_campanha_instancia_tipo.sql', '226_campanha_marketing.sql', '227_whatsapp_template.sql', '228_campanha_ab_cliques.sql', '477_campanha_premio_surpresa.sql', '480_campanha_hora_habitual.sql', '574_mister_cache_e_citacao.sql', '592_mister_diario.sql'])
+          '195_campanhas.sql', '198_campanha_instancia_tipo.sql', '226_campanha_marketing.sql', '227_whatsapp_template.sql', '228_campanha_ab_cliques.sql', '477_campanha_premio_surpresa.sql', '480_campanha_hora_habitual.sql', '574_mister_cache_e_citacao.sql', '592_mister_diario.sql', '595_mister_para_voce.sql'])
           await repetirNaCorridaDeCatalogo(async () => {
             const c = await pool.connect();
             try {
@@ -4821,6 +4832,11 @@ export function testesDoMisterComPostgres(): void {
             agrupar: false,
           },
         },
+        // AG2, passo 5: os avisos da própria pessoa.
+        c149: { acao: 'por_que', trecho: 'impressora' },
+        c150: { acao: 'por_que_nao', trecho: 'iFood fora do ar' },
+        c151: { acao: 'calar', assunto: 'Estoque' },
+        c152: { acao: 'horario', ligado: true, das: '22:00', ate: '07:00' },
         c54: { acao: 'criar_imagem', proporcao: '9:16', pedidoDaImagem: "Cartaz vertical da terça do smash. Foto de um smash duplo com batata, fundo escuro, luz quente. Texto exato: \"TERÇA DO SMASH\" e \"Smash duplo + batata · R$ 29,90\"." },
       };
       const EXTRAS: Record<string, string[]> = { c37: ['produtos_mais_vendidos'], c38: ['servidor_e_incidentes'] };
@@ -6071,6 +6087,1167 @@ export function testesDoMisterComPostgres(): void {
       });
     });
 
+    // ───────────────────────────── "Para você" (AG2, mig 595) ─────────────────────────────
+
+    describe('"Para você": a tela, o horário de ficar quieto, o "não me mande isso" e o que volta (mig 595)', () => {
+      const preferencia = new MisterPreferenciaService(db);
+      const travas = new MisterTravasService(db, numero, entrada, preferencia);
+      const links = new MisterPropostasService(db, numero, entrada, fiscalDeMentira as any, auditoria, modulos);
+      const avisosPv = new AvisosDeTeste(db, avisosConfig, numero, modulos, undefined, { emit: () => true } as any, entrada, propostas, undefined, undefined, undefined, undefined, travas);
+      const relatoriosPv = new MisterRelatoriosConfigService(db, auditoria);
+      const paraVoce = new MisterParaVoceService(db, ferramentas, preferencia, avisosPv, avisosConfig, relatoriosPv, links, entrada, numero, auditoria, new IaEmpresaService(db));
+      const guardados = new MisterGuardadosService(db, ferramentas, paraVoce, avisosPv, numero, travas, preferencia, propostas, entrada);
+      const ana = () => usuario('ana');
+      const carlos = () => usuario('carlos', A, 'gerente');
+      const hm = (min: number) => horaNoFuso(new Date(Date.now() + min * 60_000));
+      const daqui = (min: number) => new Date(Date.now() + min * 60_000);
+      /** O instante de um horário do relógio da operação, num dia. */
+      const noRelogio = async (dia: string, hora: string) => new Date((await q(`select ($1 || ' ' || $2)::timestamp at time zone 'America/Sao_Paulo' as em`, [dia, hora]))[0].em);
+      const sinais = (nome: string) => q(`select sinal, onde, assunto, ref from mister_sinal where tenant_id = $1 and colaborador_id = $2 order by em, id`, [A, pessoa[nome]]);
+      const barrados = (nome: string) => q(`select assunto, fase, barrou, regra from mister_diario where tenant_id = $1 and colaborador_id = $2 and decisao = 'segurado' order by em`, [A, pessoa[nome]]);
+      const vaiPara = (tipo: string, destinos: string[]) => avisosConfig.salvar(ana(), { regras: [{ tipo, ligado: true, destinos, escalaMin: null, escalaPara: [], ...(tipo === 'boleto_vencendo' ? { parametro: 3 } : {}) }] });
+      const impressora = (chave: string, nome = 'Cozinha') => incidente('impressora_parada', `srv:1:impressora:${chave}`, { evidencia: { impressora: nome } });
+      const ids = (t: { itens: { id: string }[] }) => t.itens.map((i) => i.id);
+      const zerar = async () => {
+        const c = await pool.connect();
+        try {
+          await c.query('begin');
+          await c.query(`set local session_replication_role = replica`);
+          for (const t of ['mister_decisao', 'mister_diario', 'mister_sinal', 'mister_calado', 'mister_preferencia']) await c.query(`delete from ${t} where tenant_id = any($1::uuid[])`, [[A, B]]);
+          await c.query('commit');
+        } catch (e) {
+          await c.query('rollback').catch(() => {});
+          throw e;
+        } finally {
+          c.release();
+        }
+        await q(`delete from atendimento_chamado where tenant_id = any($1::uuid[]) and mensagem like 'Aviso do Mister:%'`, [[A, B]]);
+      };
+      let telAna = '';
+      beforeAll(() => {
+        travas.onModuleInit();
+        guardados.onModuleInit();
+      });
+      beforeEach(async () => {
+        await zerar();
+        avisosPv.incidentes = [];
+        avisosPv.ligados = [];
+        avisosPv.encerrados = [];
+        telAna = telefone();
+        await ligar('ana', telAna);
+        await janelaAberta('ana');
+        numero.pedidos.length = 0;
+      });
+      afterAll(zerar);
+
+      it('cada um vê só o que é dele: o "Vai para", a loja e a empresa; e a execução não entra', async () => {
+        const [{ id: outraLoja }] = await q(`insert into unidade (tenant_id, nome) values ($1, 'Loja Norte') returning id`, [A]);
+        try {
+          await vaiPara('impressora', ['presidente']);
+          avisosPv.incidentes = [impressora('1'), { ...impressora('2', 'Bar'), unidadeId: outraLoja, loja: 'Loja Norte' }];
+          await avisosPv.volta([A]);
+          const dela = await paraVoce.daTela(ana(), {});
+          expect(dela).toMatchObject({ nivel: 'presidente', nome: 'Ana Souza', whatsapp: { ligado: true, pausadoEm: null }, contagens: { espera: 2, andamento: 0, feita: 0, guardado: 0, vencida: 0 }, areas: ['Tecnologia e dados'], cortado: false });
+          expect(dela.itens.map((i) => [i.titulo, i.loja, i.situacao, i.podeCiente, i.podeCalar, i.obrigatorio]).sort()).toEqual([
+            ['Loja Centro · impressora Cozinha parada', 'Loja Centro', 'espera', true, true, false],
+            ['Loja Norte · impressora Bar parada', 'Loja Norte', 'espera', true, true, false],
+          ]);
+          // Os filtros: a loja tem de ser uma das dela; a situação, uma das cinco; a busca sem acento.
+          expect(ids(await paraVoce.daTela(ana(), { loja: outraLoja }))).toHaveLength(1);
+          expect(ids(await paraVoce.daTela(ana(), { busca: 'cozinha' }))).toHaveLength(1);
+          expect(ids(await paraVoce.daTela(ana(), { area: 'Estoque' }))).toEqual([]);
+          await expect(paraVoce.daTela(ana(), { loja: randomUUID() })).rejects.toThrow('Loja desconhecida');
+          await expect(paraVoce.daTela(ana(), { situacao: 'tudo' })).rejects.toThrow('Situação desconhecida');
+          // O gerente: o aviso não vai a ele.
+          expect(await paraVoce.contagem(carlos())).toEqual({ espera: 0 });
+          // Passa a ir ao gerente: ele vê o da loja DELE, nunca o da outra; a presidente segue vendo os que foram a ela (a trilha).
+          await vaiPara('impressora', ['gerente']);
+          const dele = await paraVoce.daTela(carlos(), {});
+          expect(dele.itens.map((i) => i.titulo)).toEqual(['Loja Centro · impressora Cozinha parada']);
+          await expect(paraVoce.daTela(carlos(), { loja: outraLoja })).rejects.toThrow('Loja desconhecida');
+          expect(await paraVoce.contagem(ana())).toEqual({ espera: 2 });
+          // O id de um aviso da outra loja, pedido pelo gerente: não existe para ele.
+          const daNorte = dela.itens.find((i) => i.loja === 'Loja Norte')!.id;
+          for (const f of [() => paraVoce.detalhe(carlos(), daNorte), () => paraVoce.ciente(carlos(), daNorte), () => paraVoce.calar(carlos(), daNorte, 'caso')]) await expect(f()).rejects.toThrow(NotFoundException);
+          // A outra empresa e a execução.
+          expect(await paraVoce.contagem(usuario('anaB', B))).toEqual({ espera: 0 });
+          await expect(paraVoce.daTela(usuario('edu', A, 'execucao'), {})).rejects.toThrow('Só gerente ou presidente');
+          expect(await paraVoce.contagem(usuario('edu', A, 'execucao'))).toEqual({ espera: 0 });
+          // O aviso com dado sensível só ao gerente que tem a permissão (a mesma régua do WhatsApp).
+          await q(`insert into mister_aviso (tenant_id, unidade_id, tipo, chave, titulo) values ($1, $2, 'boleto_vencendo', $3, 'Conta de R$ 900,00 vence amanhã')`, [A, lojaDeA, `pv:${MARCA}`]);
+          await vaiPara('boleto_vencendo', ['presidente', 'gerente']);
+
+          expect((await paraVoce.daTela(carlos(), {})).itens.some((i) => i.tipo === 'boleto_vencendo')).toBe(false); // o perfil de fábrica do gerente não vê o financeiro
+          expect((await paraVoce.daTela(ana(), {})).itens.some((i) => i.tipo === 'boleto_vencendo')).toBe(true);
+        } finally {
+          await q(`delete from mister_aviso where tenant_id = $1`, [A]);
+          await q(`delete from unidade where id = $1`, [outraLoja]);
+        }
+      });
+
+      it('responder pela tela é o mesmo toque do WhatsApp: faz uma vez só, a resposta volta para a tela e nada sai no celular', async () => {
+        consultas.length = 0;
+        auditados.length = 0;
+        respostaDaConsulta = async () => ({ status: 'autorizada', numero: 951 });
+        try {
+          const notaId = await notaSemResposta(951);
+          await avisosPv.volta([A]);
+          const [cartao] = (await paraVoce.daTela(ana(), {})).itens;
+          const prop = (await q(`select id from mister_proposta where tenant_id = $1`, [A]))[0];
+          expect(cartao).toMatchObject({ fonte: 'aviso', area: 'Fiscal', botoes: [{ id: `prop:${prop.id}:sim`, titulo: 'Autorizar', nivel: 'toque' }, { id: `prop:${prop.id}:nao`, titulo: 'Não agora', nivel: 'toque' }], podeRefazer: false });
+          // "Ver de onde veio": o que o Regem viu e por onde passou, sem o telefone inteiro.
+          const origem = await paraVoce.detalhe(ana(), cartao.id);
+          expect(origem.porQue).toContain('este aviso vai para');
+          expect(origem.caminho[0].texto).toBe('O Regem percebeu');
+          expect(JSON.stringify(origem)).not.toContain(telAna);
+          // Um botão inventado não passa; o gerente não acha o cartão dela.
+          await expect(paraVoce.tocar(ana(), cartao.id, 'qualquer:coisa')).rejects.toThrow('Botão desconhecido');
+          numero.pedidos.length = 0;
+          const { respostas } = await paraVoce.tocar(ana(), cartao.id, `prop:${prop.id}:sim`);
+          expect(respostas[0].texto).toBe('Autorizado. Consultando a SEFAZ…');
+          expect(await esperarFechar(prop.id)).toBe('feita');
+          expect(consultas).toEqual([[A, notaId, pessoa.ana]]);
+          expect(await sinais('ana')).toEqual([{ sinal: 'aceitou', onde: 'tela', assunto: cartao.tipo, ref: cartao.id.slice('aviso:'.length) }]);
+          // O segundo toque, da tela ou do WhatsApp, não faz de novo.
+          expect((await paraVoce.tocar(ana(), cartao.id, `prop:${prop.id}:sim`)).respostas.map((r) => r.texto)).toEqual(['Essa pergunta já foi respondida.']);
+          expect(await mandar(telAna, 'Autorizar', { botaoId: `prop:${prop.id}:sim` })).toBe('respondeu_proposta');
+          expect(consultas).toHaveLength(1);
+          // O feito aparece em "Feitas", com o resultado conferido.
+          const feitas = await paraVoce.daTela(ana(), { situacao: 'feita' });
+          expect(feitas.itens).toEqual([expect.objectContaining({ id: `proposta:${prop.id}`, porque: expect.stringContaining('A SEFAZ autorizou a nota nº 951.') })]);
+        } finally {
+          await q(`delete from nota_fiscal where tenant_id = $1`, [A]);
+        }
+      });
+
+      it('quem não ligou o WhatsApp vê a lista, mas responder pede para ligar', async () => {
+        await q(`delete from mister_vinculo where colaborador_id = $1`, [pessoa.ana]);
+        try {
+          await notaSemResposta(952);
+          await avisosPv.volta([A]);
+          const t = await paraVoce.daTela(ana(), {});
+          expect(t.whatsapp).toEqual({ ligado: false, pausadoEm: null });
+          expect(t.itens).toHaveLength(1);
+          await expect(paraVoce.tocar(ana(), t.itens[0].id, `prop:${randomUUID()}:sim`)).rejects.toThrow('ligue o seu WhatsApp em Mister › Pessoas');
+          // O que não passa pela conversa vale: o "Ciente" é da tela.
+          expect(await paraVoce.ciente(ana(), t.itens[0].id)).toEqual({ ok: true });
+        } finally {
+          await q(`delete from nota_fiscal where tenant_id = $1`, [A]);
+        }
+      });
+
+      it('"Ciente" tira da espera e é o mesmo registro da faixa da loja; o segundo é recusado', async () => {
+        await vaiPara('impressora', ['presidente']);
+        avisosPv.incidentes = [impressora('1')];
+        await avisosPv.volta([A]);
+        const [c] = (await paraVoce.daTela(ana(), {})).itens;
+        await paraVoce.ciente(ana(), c.id);
+        expect(await paraVoce.contagem(ana())).toEqual({ espera: 0 });
+        expect((await paraVoce.daTela(ana(), { situacao: 'andamento' })).itens).toEqual([expect.objectContaining({ id: c.id, podeCiente: false })]);
+        expect((await avisosDe())[0].dados.cientes).toEqual([pessoa.ana]);
+        await expect(paraVoce.ciente(ana(), c.id)).rejects.toThrow('já saiu da sua espera');
+        expect((await sinais('ana')).map((s) => s.sinal)).toEqual(['ciente']);
+      });
+
+      it('o horário de ficar quieto: o obrigatório que fura sai na hora; o resto espera e sai UMA vez no fim, sem o que se resolveu', async () => {
+        await vaiPara('impressora', ['presidente']);
+        const [das, as] = [hm(-60), hm(60)]; // lidas uma vez: o minuto pode virar no meio do teste
+        expect((await paraVoce.salvarQuieto(ana(), { ligado: true, das, as })).quieto).toEqual({ das, as });
+        avisosPv.incidentes = [impressora('1'), impressora('2', 'Bar'), incidente('servidor_sem_sinal', 'srv:1', { esperando: 2 })];
+        avisosPv.encerrados = [{ tenantId: A, origem: 'corte', colaboradorId: pessoa.carlos, nome: 'Carlos Lima', nivel: 'gerente', loja: 'Loja Centro', por: 'pessoa', final: null, em: new Date().toISOString(), hora: '14:22' }] as any;
+        await avisosPv.volta([A]);
+        // Só o que fura o silêncio foi ao WhatsApp.
+        expect(numero.enviadas.map((m) => m.texto)).toEqual([expect.stringContaining('servidor sem sinal')]);
+        expect((await barrados('ana')).map((b) => [b.assunto, b.barrou, b.regra]).sort()).toEqual([['acesso_encerrado', 'pausa', 'silencio'], ['impressora', 'pausa', 'silencio'], ['impressora', 'pausa', 'silencio']]);
+        // Na tela está tudo, com o porquê.
+        const naTela = await paraVoce.daTela(ana(), {});
+        expect(naTela.contagens.espera).toBe(4);
+        expect(naTela.itens.find((i) => i.tipo === 'impressora')?.nota).toBe('Aconteceu no seu horário de ficar quieto.');
+        expect(naTela.itens.find((i) => i.tipo === 'servidor_sem_sinal')?.nota).toBeNull();
+        // A do Bar volta antes do fim: não é contada depois.
+        avisosPv.incidentes = [impressora('1'), incidente('servidor_sem_sinal', 'srv:1', { esperando: 2 })];
+        await avisosPv.volta([A]);
+        numero.pedidos.length = 0;
+        // Antes do fim, nada. No fim, duas rotinas ao mesmo tempo: uma mensagem.
+        expect((await guardados.volta(daqui(30), A)).fins).toBe(0);
+        const [r1, r2] = await Promise.all([guardados.volta(daqui(62), A), guardados.volta(daqui(62), A)]);
+        expect(r1.fins + r2.fins).toBe(1);
+        expect(numero.enviadas).toHaveLength(1);
+        const { texto, para } = numero.enviadas[0];
+        expect(para).toBe(telAna);
+        expect(texto).toContain(`Guardei no seu horário de ficar quieto (das ${das} às ${as}):`);
+        expect(texto).toContain('Sessões de Carlos encerradas');
+        expect(texto).toContain('• Loja Centro · impressora Cozinha parada (desde ');
+        expect(texto).not.toContain('Bar');
+        expect(texto).not.toContain('servidor sem sinal'); // esse já tinha ido na hora
+        expect(texto.indexOf('Sessões de Carlos')).toBeLessThan(texto.indexOf('impressora Cozinha')); // o obrigatório primeiro
+        // A trilha diz que chegou, e a tela para de dizer que esperou.
+        expect((await avisosDe()).find((a) => a.chave.endsWith('impressora:1')).entregas.at(-1)).toMatchObject({ ok: true, via: 'fim_do_silencio', colaboradorId: pessoa.ana });
+        expect((await paraVoce.daTela(ana(), {})).itens.find((i) => i.tipo === 'impressora')?.nota).toBeNull();
+        // E não repete na volta seguinte.
+        numero.pedidos.length = 0;
+        expect((await guardados.volta(daqui(63), A)).fins).toBe(0);
+        expect(numero.enviadas).toEqual([]);
+      });
+
+      it('o fim do silêncio que falha tenta de novo nos primeiros minutos; fora das 24 horas vai pelo modelo e o toque traz a lista só à dona', async () => {
+        await vaiPara('impressora', ['presidente']);
+        await paraVoce.salvarQuieto(ana(), { ligado: true, das: hm(-60), as: hm(60) });
+        avisosPv.incidentes = [impressora('1')];
+        await avisosPv.volta([A]);
+        numero.pedidos.length = 0;
+        numero.responder = (p) => (p.url.endsWith('/messages') ? { status: 500, corpo: { error: { code: 131000, message: 'Something went wrong' } } } : undefined);
+        expect((await guardados.volta(daqui(62), A)).fins).toBe(0);
+        numero.responder = () => undefined;
+        numero.pedidos.length = 0;
+        // A última mensagem dela tem mais de 24 horas: só o modelo, com o resumo curto.
+        await q(`update mister_vinculo set ultima_entrada_em = now() - interval '30 hours' where colaborador_id = $1`, [pessoa.ana]);
+        expect((await guardados.volta(daqui(63), A)).fins).toBe(1);
+        expect(numero.enviadas).toHaveLength(1);
+        const { texto, botoes } = numero.enviadas[0];
+        expect(texto).toBe(`modelo:mister_aviso:${NOME_A}|guardei algumas coisas no seu horário de ficar quieto`);
+        const codigo = botoes[0].id;
+        expect(codigo).toMatch(/^mister:trava:/);
+        // O toque de outra pessoa não traz nada dela.
+        const telCarlos = telefone();
+        await ligar('carlos', telCarlos, A, 'gerente');
+        numero.pedidos.length = 0;
+        await mandar(telCarlos, 'Ver o que fazer', { codigoDoModelo: codigo });
+        expect(JSON.stringify(numero.enviadas)).not.toContain('impressora');
+        numero.pedidos.length = 0;
+        await mandar(telAna, 'Ver o que fazer', { codigoDoModelo: codigo });
+        expect(numero.enviadas).toEqual([{ para: telAna, texto: expect.stringContaining('impressora Cozinha parada'), botoes: [] }]);
+      });
+
+      it('"Não me mande isso": o caso, o tipo por hoje e a área inteira; continua em "Só aqui"; o obrigatório não se cala; só a própria pessoa desfaz', async () => {
+        await vaiPara('impressora', ['presidente', 'gerente']);
+        await vaiPara('servidor_sem_sinal', ['presidente', 'gerente', 'dms']);
+        const telCarlos = telefone();
+        await ligar('carlos', telCarlos, A, 'gerente');
+        await janelaAberta('carlos');
+        numero.pedidos.length = 0;
+        avisosPv.incidentes = [impressora('1'), incidente('servidor_sem_sinal', 'srv:1', { esperando: 2 })];
+        await avisosPv.volta([A]);
+        const itens = (await paraVoce.daTela(ana(), {})).itens;
+        const daImpressora = itens.find((i) => i.tipo === 'impressora')!;
+        const doServidor = itens.find((i) => i.tipo === 'servidor_sem_sinal')!;
+        expect(doServidor).toMatchObject({ obrigatorio: true, podeCalar: false, podeAgoraNao: false, podeCiente: true });
+        await expect(paraVoce.calar(ana(), doServidor.id, 'area')).rejects.toThrow('Só PARAR AVISOS tira do WhatsApp');
+        await expect(paraVoce.agoraNao(ana(), doServidor.id, 'nunca')).rejects.toThrow('não pode esperar');
+        await expect(paraVoce.calar(ana(), daImpressora.id, 'para sempre')).rejects.toThrow('Escolha o que eu paro de mandar');
+        // A área inteira, dita a partir da impressora: "Tecnologia e dados" — e o servidor, da mesma área, continua indo.
+        await paraVoce.calar(ana(), daImpressora.id, 'area');
+        avisosPv.incidentes = [impressora('1'), impressora('2', 'Bar'), incidente('servidor_sem_sinal', 'srv:1', { esperando: 2 }), incidente('servidor_sem_sinal', 'srv:2', { esperando: 1 })];
+        numero.pedidos.length = 0;
+        await avisosPv.volta([A]);
+        expect(numero.enviadas.filter((m) => m.para === telAna).map((m) => m.texto)).toEqual([expect.stringContaining('servidor sem sinal')]);
+        expect(numero.enviadas.filter((m) => m.para === telCarlos).map((m) => m.texto)).toContainEqual(expect.stringContaining('Bar')); // a ordem é só dela
+        expect((await barrados('ana')).map((b) => [b.assunto, b.regra])).toEqual([['impressora', 'calado']]);
+        const soAqui = await paraVoce.daTela(ana(), { situacao: 'guardado' });
+        expect(soAqui.itens.map((i) => i.titulo).sort()).toEqual(['Loja Centro · impressora Bar parada', 'Loja Centro · impressora Cozinha parada']);
+        expect(soAqui.contagens.espera).toBe(2); // os dois servidores
+        // A lista do que está parado é só dela, e só ela desfaz.
+        const { calados } = await paraVoce.quando(ana());
+        expect(calados).toEqual([expect.objectContaining({ escopo: 'area', motivo: 'nao_mande', texto: 'Tudo de Tecnologia e dados', ate: null })]);
+        expect((await paraVoce.quando(carlos())).calados).toEqual([]);
+        await expect(paraVoce.voltarAMandar(carlos(), calados[0].id)).rejects.toThrow(NotFoundException);
+        expect((await paraVoce.voltarAMandar(ana(), calados[0].id)).calados).toEqual([]);
+        expect((await paraVoce.daTela(ana(), {})).contagens.espera).toBe(4);
+        // Só hoje: o tipo, até a meia-noite da loja. Dizer de novo renova a mesma ordem.
+        await paraVoce.calar(ana(), daImpressora.id, 'hoje');
+        const [hoje] = await q(`select escopo, alvo, ate from mister_calado where tenant_id = $1 and desfeito_em is null`, [A]);
+        expect(hoje).toMatchObject({ escopo: 'tipo', alvo: 'impressora' });
+        expect(`${dataNoFuso(new Date(hoje.ate))} ${horaNoFuso(new Date(hoje.ate))}`).toBe(`${somarDias(hojeISO(), 1)} 00:00`);
+        await preferencia.calar({ tenantId: A, colaboradorId: pessoa.ana }, { escopo: 'tipo', alvo: 'impressora', motivo: 'nao_mande', ate: null });
+        expect(await q(`select count(*)::int as n from mister_calado where tenant_id = $1 and desfeito_em is null`, [A])).toEqual([{ n: 1 }]);
+      });
+
+      it('"Agora não": sai da espera e volta na hora marcada, uma vez; "não falar mais deste caso" não volta; o resolvido não volta', async () => {
+        await vaiPara('impressora', ['presidente']);
+        avisosPv.incidentes = [impressora('1'), impressora('2', 'Bar'), impressora('3', 'Caixa')];
+        await avisosPv.volta([A]);
+        const itens = (await paraVoce.daTela(ana(), {})).itens;
+        const de = (nome: string) => itens.find((i) => i.titulo.includes(nome))!.id;
+        await expect(paraVoce.agoraNao(ana(), de('Cozinha'), 'ultimo_dia')).rejects.toThrow('Escolha quando'); // este não tem prazo
+        const { volta } = await paraVoce.agoraNao(ana(), de('Cozinha'), 'amanha');
+        expect(`${dataNoFuso(new Date(volta!))} ${horaNoFuso(new Date(volta!))}`).toBe(`${somarDias(hojeISO(), 1)} 08:30`);
+        expect(await paraVoce.agoraNao(ana(), de('Bar'), 'nunca')).toEqual({ volta: null });
+        await paraVoce.agoraNao(ana(), de('Caixa'), 'amanha');
+        expect((await paraVoce.daTela(ana(), {})).contagens).toEqual({ espera: 1 - 1, andamento: 2, feita: 0, guardado: 0, vencida: 1 });
+        expect((await paraVoce.daTela(ana(), { situacao: 'andamento' })).itens[0].nota).toMatch(/^Volto a falar disto em \d{2}\/\d{2}, às 08:30\.$/);
+        // A do caixa se resolve antes: não volta.
+        avisosPv.incidentes = [impressora('1'), impressora('2', 'Bar')];
+        await avisosPv.volta([A]);
+        numero.pedidos.length = 0;
+        const antes = new Date(new Date(volta!).getTime() - 60_000);
+        const depois = new Date(new Date(volta!).getTime() + 60_000);
+        await q(`update mister_vinculo set ultima_entrada_em = $2 where colaborador_id = $1`, [pessoa.ana, antes]);
+        expect((await guardados.volta(antes, A)).voltaram).toBe(0);
+        const [r1, r2] = await Promise.all([guardados.volta(depois, A), guardados.volta(depois, A)]);
+        expect(r1.voltaram + r2.voltaram).toBe(1);
+        expect(numero.enviadas.map((m) => m.texto)).toEqual([expect.stringMatching(/^Você pediu para eu voltar a falar disto:\n\n⚠️ Loja Centro · impressora Cozinha parada/)]);
+        expect((await guardados.volta(new Date(depois.getTime() + 60_000), A)).voltaram).toBe(0);
+        // Na tela, ela volta a esperar; a do Bar continua em "Sem resposta".
+        const t = await paraVoce.daTela(ana(), {});
+        expect(t.itens.map((i) => i.id)).toEqual([de('Cozinha')]);
+        expect(t.contagens.vencida).toBe(1);
+      });
+
+      it('"Fez falta?": o que se resolveu sem ela saber fica em "Só aqui"; dizer que fez falta volta a mandar o que ela tinha calado', async () => {
+        await vaiPara('impressora', ['presidente']);
+        avisosPv.incidentes = [impressora('1')];
+        await avisosPv.volta([A]);
+        await paraVoce.calar(ana(), (await paraVoce.daTela(ana(), {})).itens[0].id, 'area');
+        avisosPv.incidentes = [impressora('1'), impressora('2', 'Bar')];
+        await avisosPv.volta([A]);
+        avisosPv.incidentes = [];
+        numero.pedidos.length = 0;
+        await avisosPv.volta([A]);
+        // A da cozinha ela soube na hora; a do Bar, não — e o "Resolvido" de algo que ela nem soube não vai a ela.
+        expect(JSON.stringify(numero.enviadas)).not.toContain('Bar');
+        const soAqui = (await paraVoce.daTela(ana(), { situacao: 'guardado' })).itens;
+        expect(soAqui).toEqual([expect.objectContaining({ titulo: 'Loja Centro · impressora Bar parada', perguntaSeFezFalta: true, nota: 'Ficou só aqui porque você pediu para não mandar isso.', botoes: [] })]);
+        await expect(paraVoce.fezFalta(ana(), soAqui[0].id, 'sim')).rejects.toThrow('Diga se fez falta');
+        expect(await paraVoce.fezFalta(ana(), soAqui[0].id, true)).toEqual({ texto: 'Anotado. Voltei a mandar isso no seu WhatsApp.' });
+        expect((await paraVoce.quando(ana())).calados).toEqual([]);
+        expect((await paraVoce.daTela(ana(), { situacao: 'guardado' })).itens).toEqual([]);
+        await expect(paraVoce.fezFalta(ana(), soAqui[0].id, true)).rejects.toThrow(NotFoundException);
+      });
+
+      it('segunda de manhã: "o que eu guardei esta semana" sai uma vez, com a área parada há um mês, e o "Uma fez" vira sinal', async () => {
+        await vaiPara('impressora', ['presidente']);
+        avisosPv.incidentes = [impressora('1')];
+        await avisosPv.volta([A]);
+        await paraVoce.calar(ana(), (await paraVoce.daTela(ana(), {})).itens[0].id, 'area');
+        await q(`update mister_calado set criado_em = now() - interval '31 days' where tenant_id = $1`, [A]);
+        // A próxima segunda-feira, depois de hoje.
+        let segunda = somarDias(hojeISO(), 1);
+        while (new Date(`${segunda}T12:00:00Z`).getUTCDay() !== 1) segunda = somarDias(segunda, 1);
+        const as = (dia: string, hora: string) => noRelogio(dia, hora);
+        await q(`update mister_vinculo set ultima_entrada_em = $2 where colaborador_id = $1`, [pessoa.ana, await as(segunda, '07:00')]);
+        numero.pedidos.length = 0;
+        expect((await guardados.volta(await as(segunda, '08:29'), A)).semana).toBe(0);
+        expect((await guardados.volta(await as(somarDias(segunda, 1), '09:00'), A)).semana).toBe(0); // terça
+        const nove = await as(segunda, '09:00');
+        const [r1, r2] = await Promise.all([guardados.volta(nove, A), guardados.volta(nove, A)]);
+        expect(r1.semana + r2.semana).toBe(1);
+        expect(numero.enviadas).toHaveLength(1);
+        expect(numero.enviadas[0].texto).toMatch(/^Nesta semana deixei 1 coisa só na tela: 1 de tecnologia e dados\.\n\n• Loja Centro · impressora Cozinha parada\n\nComo você pediu, não mando nada de Tecnologia e dados\./);
+        expect(numero.enviadas[0].botoes.map((b) => b.id)).toEqual(['sem:nenhuma', 'sem:uma', 'sem:lista']);
+        expect((await guardados.volta(await as(segunda, '09:01'), A)).semana).toBe(0);
+        expect((await q(`select lembrado_em is not null as lembrada from mister_calado where tenant_id = $1`, [A]))[0]).toEqual({ lembrada: true });
+        numero.pedidos.length = 0;
+        await mandar(telAna, 'Uma fez', { botaoId: 'sem:uma' });
+        expect(numero.enviadas.map((m) => m.texto)).toEqual([expect.stringContaining('lista "Só aqui"')]);
+        expect((await sinais('ana')).at(-1)).toEqual({ sinal: 'fez_falta', onde: 'whatsapp', assunto: 'guardei_na_semana', ref: null });
+        // Fora das 24 horas do WhatsApp, a lista não sai (ela não paga modelo): fica na tela.
+        await q(`update mister_preferencia set guardei_em = null where tenant_id = $1`, [A]);
+        await q(`update mister_vinculo set ultima_entrada_em = $2 where colaborador_id = $1`, [pessoa.ana, await as(somarDias(segunda, -3), '09:00')]);
+        expect((await guardados.volta(nove, A)).semana).toBe(0);
+      });
+
+      it('o PIN pela tela: só o pedido desta pessoa, só o que ela viu, com a mesma conta de erros; e a trilha diz "tela"', async () => {
+        await q(`update colaborador set pin_hash = $2 where id = $1`, [pessoa.ana, bcrypt.hashSync('2580', 4)]);
+        await ligar('carlos', telefone(), A, 'gerente');
+        const p = (await links.gravarDaConversa(A, null, randomUUID(), 'fazer_no_regem', 'pin', { colaboradorId: pessoa.ana, nivel: 'presidente', rota: 'DELETE /api/v1/setores/{id}', frase: 'setor: remover' }, 15))!;
+        await links.enviarLink(p.id, pessoa.ana, telAna, 'link');
+        const id = `proposta:${p.id}`;
+        const cartao = (await paraVoce.daTela(ana(), {})).itens.find((i) => i.id === id)!;
+        expect(cartao).toMatchObject({ situacao: 'espera', botoes: [{ id: `pin:${p.id}`, titulo: 'Conferir e autorizar', nivel: 'pin' }], semResposta: 'o pedido vence e nada é feito' });
+        expect(JSON.stringify(cartao)).not.toContain('hash');
+        // O gerente não vê nem abre o pedido dela.
+        expect((await paraVoce.daTela(carlos(), {})).itens.map((i) => i.id)).not.toContain(id);
+        await expect(paraVoce.verComPin(carlos(), id)).rejects.toThrow(NotFoundException);
+        await expect(paraVoce.autorizarComPin(carlos(), id, { versao: 'x', pin: '2580' })).rejects.toThrow(NotFoundException);
+        const v = await paraVoce.verComPin(ana(), id);
+        expect(v).toMatchObject({ estado: 'proposta', versao: expect.stringMatching(/^[0-9a-f]{24}$/) });
+        // Sem a versão do que viu (ou com outra), o PIN nem é conferido.
+        auditados.length = 0;
+        await expect(paraVoce.autorizarComPin(ana(), id, { versao: 'outra', pin: '2580' })).rejects.toThrow('O pedido mudou desde que você abriu');
+        await expect(paraVoce.autorizarComPin(ana(), id, { versao: v.versao, pin: '25' })).rejects.toThrow(BadRequestException);
+        expect(auditados).toEqual([]);
+        numero.pedidos.length = 0;
+        const errado = await paraVoce.autorizarComPin(ana(), id, { versao: v.versao, pin: '1111' });
+        expect(errado).toMatchObject({ estado: 'proposta', erro: TEXTOS_DO_LINK.pinErrado(4) });
+        expect(auditados.map((a) => [a.acao, a.atorId, a.origem])).toEqual([['mister_proposta_pin_errado', pessoa.ana, 'tela']]);
+        // O mesmo pedido mudou depois de visto (a emissão nova): a versão antiga não vale mais.
+        await q(`update mister_proposta set parametros = parametros || '{"frase":"setor: remover o outro"}'::jsonb where id = $1`, [p.id]);
+        await expect(paraVoce.autorizarComPin(ana(), id, { versao: v.versao, pin: '2580' })).rejects.toThrow(ConflictException);
+        const nova = await paraVoce.verComPin(ana(), id);
+        const certo = await paraVoce.autorizarComPin(ana(), id, { versao: nova.versao, pin: '2580' });
+        expect(['fazendo', 'feito', 'naodeu']).toContain(certo.estado);
+        expect(await sinais('ana')).toEqual([{ sinal: 'aceitou', onde: 'tela', assunto: 'pin', ref: p.id }]);
+        await esperarFechar(p.id);
+        expect((await q(`select autorizada_por, pin_erros from mister_proposta where id = $1`, [p.id]))[0]).toEqual({ autorizada_por: pessoa.ana, pin_erros: 1 });
+        expect(auditados.filter((a) => a.acao === 'mister_proposta_autorizada').map((a) => a.origem)).toEqual(['tela']);
+        // "Não autorizar" não pede o PIN, e encerra.
+        const p2 = (await links.gravarDaConversa(A, null, randomUUID(), 'fazer_no_regem', 'pin', { colaboradorId: pessoa.ana, nivel: 'presidente', rota: 'DELETE /api/v1/setores/{id}', frase: 'setor: remover' }, 15))!;
+        await links.enviarLink(p2.id, pessoa.ana, telAna, 'link');
+        expect(await paraVoce.recusarComPin(ana(), `proposta:${p2.id}`)).toMatchObject({ estado: 'recusou' });
+        expect((await paraVoce.daTela(ana(), {})).itens.map((i) => i.id)).not.toContain(`proposta:${p2.id}`);
+      });
+
+      it('PARAR AVISOS: tudo continua na tela, com a faixa; "Voltar a receber" é só do próprio vínculo e fica na auditoria', async () => {
+        await vaiPara('impressora', ['presidente']);
+        expect(await mandar(telAna, 'PARAR AVISOS')).toBe('parou');
+        numero.pedidos.length = 0;
+        avisosPv.incidentes = [impressora('1'), incidente('servidor_sem_sinal', 'srv:1', { esperando: 2 })];
+        await avisosPv.volta([A]);
+        expect(numero.enviadas.filter((m) => m.para === telAna)).toEqual([]);
+        const t = await paraVoce.daTela(ana(), {});
+        expect(t.whatsapp).toEqual({ ligado: true, pausadoEm: expect.stringMatching(/^\d{4}-/) });
+        expect(t.itens.map((i) => i.nota)).toEqual(Array(2).fill('Ficou só aqui porque você pausou os avisos no WhatsApp.'));
+        auditados.length = 0;
+        await paraVoce.voltarAReceber(ana());
+        await paraVoce.voltarAReceber(ana()); // repetir não anota de novo
+        expect((await paraVoce.daTela(ana(), {})).whatsapp.pausadoEm).toBeNull();
+        expect(auditados.map((a) => [a.acao, a.atorId, a.detalhe])).toEqual([['mister_whatsapp_voltou', pessoa.ana, { pela: 'tela' }]]);
+      });
+
+      it('"O que o Mister faz por você": liga e desliga pelo serviço de "Avisos e relatórios", com a conta do mês; o obrigatório não desliga', async () => {
+        await vaiPara('impressora', ['presidente']);
+        avisosPv.incidentes = [impressora('1'), impressora('2', 'Bar')];
+        await avisosPv.volta([A]);
+        avisosPv.incidentes = [impressora('1')];
+        await avisosPv.volta([A]);
+        // O gasto do mês: só a chave da empresa, só o que é do Mister, só deste mês (1 milhão de entrada no Haiku = US$ 0,10).
+        await q(`delete from ia_uso_dia where tenant_id = $1`, [A]);
+        await q(
+          `insert into ia_uso_dia (tenant_id, dia, recurso, provedor, modelo, origem, chamadas, tokens_entrada, tokens_saida)
+           values ($1, $2::date, 'mister_perguntas', 'anthropic', 'claude-haiku-5-5', 'lojista', 1, 1000000, 0),
+                  ($1, $2::date, 'mister_perguntas', 'anthropic', 'claude-haiku-5-5', 'distribuicao', 1, 1000000, 0),
+                  ($1, $2::date, 'copiloto', 'anthropic', 'claude-haiku-5-5', 'lojista', 1, 1000000, 0),
+                  ($1, $2::date - 40, 'mister_perguntas', 'anthropic', 'claude-haiku-5-5', 'lojista', 1, 1000000, 0)`,
+          [A, hojeISO()],
+        );
+        const faz = await paraVoce.oQueFaz(ana());
+        expect(faz.tarefas.find((x) => x.id === 'aviso:impressora')).toEqual({ id: 'aviso:impressora', titulo: 'Avisa quando uma impressora para', detalhe: 'Neste mês: 2 avisos, 1 já resolvido.', ligado: true });
+        expect(faz.tarefas.find((x) => x.id === 'relatorio:resumo_dia')).toMatchObject({ ligado: false, detalhe: 'Desligado. Usa a IA da sua empresa.' });
+        expect(faz.iaDoMesUsd).toBeCloseTo(0.1, 6);
+        await q(`delete from ia_uso_dia where tenant_id = $1`, [A]);
+        expect((await paraVoce.oQueFaz(ana())).iaDoMesUsd).toBe(0);
+        auditados.length = 0;
+        const depois = await paraVoce.ligarOuDesligar(ana(), 'aviso:impressora', false);
+        expect(depois.tarefas.find((x) => x.id === 'aviso:impressora')).toMatchObject({ ligado: false, detalhe: 'Desligado.' });
+        expect(auditados).toHaveLength(1);
+        // O destino escolhido continua o mesmo ao religar.
+        await paraVoce.ligarOuDesligar(ana(), 'aviso:impressora', true);
+        expect((await avisosConfig.daTela(A)).avisos.find((a) => a.tipo === 'impressora')!.regra).toMatchObject({ ligado: true, destinos: ['presidente'] });
+        await expect(paraVoce.ligarOuDesligar(ana(), 'aviso:servidor_sem_sinal', false)).rejects.toThrow(NotFoundException);
+        await expect(paraVoce.ligarOuDesligar(ana(), 'aviso:impressora', 'nao')).rejects.toThrow('ligado ou desligado');
+        // Nem por "Avisos e relatórios": desligar ou tirar o destino de fábrica do obrigatório é recusado; somar destino pode.
+        await expect(avisosConfig.salvar(ana(), { regras: [{ tipo: 'servidor_sem_sinal', ligado: false, destinos: ['gerente', 'dms'], escalaMin: null, escalaPara: [] }] })).rejects.toThrow('aviso obrigatório');
+        // E a linha antiga, de quem o desligou antes desta versão, vale como ligada.
+        await q(`insert into mister_aviso_regra (tenant_id, tipo, ligado, destinos) values ($1, 'servidor_sem_sinal', false, array['gerente'])
+                 on conflict (tenant_id, tipo) do update set ligado = false, destinos = excluded.destinos`, [A]);
+        expect((await avisosConfig.daTela(A)).avisos.find((a) => a.tipo === 'servidor_sem_sinal')).toMatchObject({ obrigatorio: true, regra: { ligado: true, destinos: expect.arrayContaining(['gerente', 'dms']) } });
+      });
+
+      it('o horário e os sinais no banco: hora errada é recusada na porta e na tabela; o sinal não muda; a limpeza tira o velho; no servidor da loja, nada roda', async () => {
+        await expect(paraVoce.salvarQuieto(ana(), { ligado: 'sim' })).rejects.toThrow('ligado ou desligado');
+        await expect(paraVoce.salvarQuieto(ana(), { ligado: true, das: '22:00', as: '22:00' })).rejects.toThrow('diferentes uma da outra');
+        await expect(paraVoce.salvarQuieto(ana(), { ligado: true, das: '25:00', as: '07:00' })).rejects.toThrow('hora de começar');
+        await expect(q(`insert into mister_preferencia (tenant_id, colaborador_id, quieto_das, quieto_as) values ($1, $2, '9h', '10h')`, [A, pessoa.ana])).rejects.toThrow('ck_mister_preferencia_quieto');
+        await paraVoce.salvarQuieto(ana(), { ligado: true, das: '22:00', as: '07:00' });
+        expect((await paraVoce.salvarQuieto(ana(), { ligado: false })).quieto).toBeNull();
+        expect((await paraVoce.quando(carlos())).quieto).toBeNull();
+        const eu = { tenantId: A, colaboradorId: pessoa.ana };
+        await preferencia.anotar(eu, { sinal: 'tocou', onde: 'tela', assunto: 'x' });
+        await expect(q(`update mister_sinal set assunto = 'y' where tenant_id = $1`, [A])).rejects.toThrow('só entra ou sai');
+        await q(`insert into mister_sinal (tenant_id, colaborador_id, em, sinal, onde, assunto) values ($1, $2, now() - interval '181 days', 'tocou', 'tela', 'velho')`, [A, pessoa.ana]);
+        expect(await preferencia.limpar()).toBeGreaterThanOrEqual(1);
+        expect((await sinais('ana')).map((s) => s.assunto)).toEqual(['x']);
+        process.env.EDGE_MODE = 'true';
+        try {
+          expect(await preferencia.limpar()).toBe(0);
+        } finally {
+          delete process.env.EDGE_MODE;
+        }
+      });
+
+      // A IA que escolhe o que vira mensagem, em teste (passo 3): a decisão fica anotada e nada sai diferente.
+      describe('a IA decide, em teste', () => {
+        const conversaCfg = new MisterConversaConfigService(db, auditoria);
+        const memoria = new MisterMemoriaService(db, auditoria);
+        const decisao = new MisterDecisaoService(db, ia, conversaCfg, memoria, preferencia, ferramentas);
+        const json = (o: unknown) => ({ stop_reason: 'end_turn', content: [{ type: 'text', text: JSON.stringify(o) }], usage: { input_tokens: 900, output_tokens: 120 } });
+        const importa = (n = 80) => json({ importa: n, sem_fazer: 'A cozinha para.', espera_horas: 0 });
+        const decide = (...ds: [string, Record<string, unknown>?][]) => json({ decisoes: ds.map(([destino, mais], i) => ({ id: `a${i + 1}`, destino, quer: 70, motivo: 'Sem isto a cozinha para.', pesou: 'fato', ...mais })) });
+        const recusa = (status: number, texto = 'fora do ar') => ({ erro: Object.assign(new Error(texto), { status }) });
+        const doBanco = () => q(`select d.*, c.nome from mister_decisao d join colaborador c on c.id = d.colaborador_id where d.tenant_id = any($1::uuid[]) order by d.em, c.nome`, [[A, B]]);
+        /** O aviso da impressora, mandado de verdade a quem está no "Vai para". */
+        const mandarAviso = async (chave = '1', para = ['presidente']) => {
+          await vaiPara('impressora', para);
+          avisosPv.incidentes = [impressora(chave)];
+          await avisosPv.volta([A]);
+        };
+        const noDiario = (colaborador: string, o: Record<string, unknown> = {}) => {
+          const l: Record<string, unknown> = { tenant_id: A, colaborador_id: pessoa[colaborador], origem: 'aviso', assunto: 'impressora', ref: randomUUID(), fase: 'abriu', decisao: 'agora', ...o };
+          const k = Object.keys(l);
+          return q(`insert into mister_diario (${k.join(', ')}) values (${k.map((_, i) => `$${i + 1}`).join(', ')}) returning id`, Object.values(l));
+        };
+        const ligarTeste = () => conversaCfg.salvar(ana(), { iaDecide: 'teste' });
+        beforeEach(async () => {
+          comIa();
+          ia.pedidos.length = 0;
+          ia.roteiro = [];
+          await q(`delete from mister_conversa_config where tenant_id = $1`, [A]);
+          await q(`delete from mister_memoria where tenant_id = $1`, [A]);
+          await q(`delete from ia_uso_dia where tenant_id = $1 and recurso = 'mister_decisao'`, [A]);
+        });
+        afterAll(() => q(`delete from mister_conversa_config where tenant_id = $1`, [A]));
+
+        it('nasce desligada: nada é lido, nada é gasto; e o servidor só aceita desligada ou em teste', async () => {
+          await mandarAviso();
+          expect(await decisao.decidir(A)).toBe(0);
+          // A empresa que já salvou outro ajuste (a linha existe) também nasce com esta desligada.
+          await conversaCfg.salvar(ana(), { ficaDeOlho: true });
+          expect(await decisao.decidir(A)).toBe(0);
+          expect([ia.pedidos.length, (await doBanco()).length]).toEqual([0, 0]);
+          for (const v of ['sem_risco', 'tudo', true, null, '']) await expect(conversaCfg.salvar(ana(), { iaDecide: v })).rejects.toThrow('escolha desligada ou em teste');
+          expect((await conversaCfg.daEmpresa(A)).iaDecide).toBe('desligada');
+          // Salvar outro ajuste não mexe neste.
+          await ligarTeste();
+          await conversaCfg.salvar(ana(), { ficaDeOlho: true });
+          expect((await conversaCfg.daEmpresa(A)).iaDecide).toBe('teste');
+        });
+
+        it('as duas leituras: a do fato uma vez só, a de cada pessoa com o que é dela; nada sai diferente', async () => {
+          await ligarTeste();
+          const telCarlos = telefone();
+          await ligar('carlos', telCarlos, A, 'gerente');
+          await janelaAberta('carlos');
+          await q(`insert into mister_memoria (tenant_id, colaborador_id, texto, origem) values ($1, $2, 'Impressora é com o gerente, me deixa na tela.', 'conversa')`, [A, pessoa.ana]);
+          const antes = numero.enviadas.length;
+          await mandarAviso('1', ['presidente', 'gerente']);
+          const saiu = numero.enviadas.length;
+          expect(saiu - antes).toBe(2);
+          // O que ela disse DEPOIS do aviso não entra: a decisão é a daquela hora.
+          await q(`insert into mister_memoria (tenant_id, colaborador_id, texto, origem, criado_em) values ($1, $2, 'Não me fale mais de cozinha.', 'conversa', clock_timestamp() + interval '1 second')`, [A, pessoa.ana]);
+          ia.roteiro = [importa(91), decide(['tela', { pesou: 'p1', motivo: 'Você pediu para deixar na tela.' }]), decide(['agora'])];
+          expect(await decisao.decidir(A)).toBe(2);
+          expect(ia.pedidos).toHaveLength(3);
+          const [um, daAna, doCarlos] = ia.pedidos;
+          // A leitura 1 não sabe de ninguém; a de cada um só traz a fala dele.
+          expect(um.messages[0].content).toContain('impressora Cozinha parada');
+          expect(um.messages[0].content).not.toContain('com o gerente');
+          expect(daAna.messages[0].content).toContain('Impressora é com o gerente');
+          expect(daAna.messages[0].content).not.toContain('Não me fale mais de cozinha');
+          expect(doCarlos.messages[0].content).not.toContain('Impressora é com o gerente');
+          expect(JSON.parse(doCarlos.messages[0].content).pessoa).toMatchObject({ nivel: 'gerente', conversa_aberta: true, disse: [] });
+          expect(um.output_config).toMatchObject({ effort: 'low', format: { type: 'json_schema' } });
+          expect((await doBanco()).map((d) => [d.nome.split(' ')[0], d.situacao, d.importa, d.destino, d.pesou?.slice(0, 8), d.falha])).toEqual(
+            expect.arrayContaining([
+              ['Ana', 'decidida', 91, 'tela', 'memoria:', null],
+              ['Carlos', 'decidida', 91, 'agora', 'fato', null],
+            ]),
+          );
+          // Nada saiu, nada mudou no aviso, e a volta seguinte não paga de novo.
+          expect(numero.enviadas).toHaveLength(saiu);
+          expect((await q(`select count(*)::int as n from mister_aviso where tenant_id = $1 and situacao = 'aberto'`, [A]))[0].n).toBe(1);
+          expect(await decisao.decidir(A)).toBe(0);
+          expect(ia.pedidos).toHaveLength(3);
+          expect((await q(`select chamadas::int as n from ia_uso_dia where tenant_id = $1 and recurso = 'mister_decisao'`, [A]))[0].n).toBe(3);
+        });
+
+        it('não passam por ela: o obrigatório, o "resolvido", o que foi segurado, o resumo e o lembrete; e o que ela não achou fecha com o motivo', async () => {
+          await ligarTeste();
+          await noDiario('ana', { assunto: 'impressora', obrigatorio: true });
+          await noDiario('ana', { assunto: 'chave_ia' });
+          await noDiario('ana', { fase: 'resolveu' });
+          await noDiario('ana', { decisao: 'segurado', barrou: 'teto_hora' });
+          await noDiario('ana', { origem: 'relatorio', assunto: 'resumo_dia' });
+          await noDiario('ana', { origem: 'lembrete', assunto: 'lembrete' });
+          expect(await decisao.decidir(A)).toBe(0);
+          expect(await doBanco()).toEqual([]);
+          // Um aviso que sumiu, e uma pessoa que não fala mais com o Mister.
+          await noDiario('ana');
+          await noDiario('edu');
+          expect(await decisao.decidir(A)).toBe(0);
+          expect((await doBanco()).map((d) => [d.nome.split(' ')[0], d.situacao, d.falha]).sort()).toEqual([
+            ['Ana', 'sem_ia', 'sem_fato'],
+            ['Edu', 'sem_ia', 'sem_acesso'],
+          ]);
+          expect(ia.pedidos).toEqual([]);
+        });
+
+        it('falha de passagem tenta de novo depois, até 3 vezes; resposta pela metade não vira decisão', async () => {
+          await ligarTeste();
+          await mandarAviso();
+          const passar = () => q(`update mister_decisao set pega_em = pega_em - interval '11 minutes' where tenant_id = $1`, [A]);
+          ia.roteiro = [recusa(529)];
+          expect(await decisao.decidir(A)).toBe(0);
+          expect((await doBanco()).map((d) => [d.situacao, d.tentativas])).toEqual([['lendo', 1]]);
+          // Antes da hora, ninguém pega de novo.
+          expect(await decisao.decidir(A)).toBe(0);
+          expect(ia.pedidos).toHaveLength(1);
+          await passar();
+          ia.roteiro = [json({ importa: 'muito' })];
+          await decisao.decidir(A);
+          await passar();
+          ia.roteiro = [importa(), recusa(529)];
+          await decisao.decidir(A);
+          expect((await doBanco()).map((d) => [d.situacao, d.tentativas])).toEqual([['lendo', 3]]);
+          await passar();
+          expect(await decisao.decidir(A)).toBe(0);
+          expect((await doBanco()).map((d) => [d.situacao, d.falha, d.destino])).toEqual([['sem_ia', 'sem_resposta', null]]);
+          // Dois avisos na fila e a IA só respondeu um: o outro fica sem decisão, nunca com um padrão.
+          await q(`delete from mister_aviso where tenant_id = $1`, [A]);
+          await zerar();
+          await vaiPara('impressora', ['presidente']);
+          avisosPv.incidentes = [impressora('1'), impressora('2', 'Bar')];
+          await avisosPv.volta([A]);
+          ia.roteiro = [importa(), importa(), decide(['junto'])];
+          expect(await decisao.decidir(A)).toBe(1);
+          expect((await doBanco()).map((d) => [d.situacao, d.destino, d.falha]).sort()).toEqual([
+            ['decidida', 'junto', null],
+            ['sem_ia', null, 'resposta_incompleta'],
+          ]);
+        });
+
+        it('sem crédito, a empresa inteira para na hora; no teto do dia, nem pergunta', async () => {
+          await ligarTeste();
+          await ligar('carlos', telefone(), A, 'gerente');
+          await mandarAviso('1', ['presidente', 'gerente']);
+          ia.roteiro = [recusa(402, 'Your credit balance is too low')];
+          expect(await decisao.decidir(A)).toBe(0);
+          expect(ia.pedidos).toHaveLength(1);
+          expect((await doBanco()).map((d) => [d.situacao, d.falha])).toEqual([
+            ['sem_ia', 'sem_credito'],
+            ['sem_ia', 'sem_credito'],
+          ]);
+          await q(`delete from mister_aviso where tenant_id = $1`, [A]);
+          await zerar();
+          ia.pedidos.length = 0;
+          process.env.MISTER_DECISAO_TETO_USD = '0.0001';
+          try {
+            await mandarAviso('2');
+            // A primeira leitura cabe; a segunda já passou do teto.
+            ia.roteiro = [importa()];
+            expect(await decisao.decidir(A)).toBe(0);
+            expect(ia.pedidos).toHaveLength(1);
+            await q(`delete from mister_aviso where tenant_id = $1`, [A]);
+            await zerar();
+            await mandarAviso('3');
+            expect(await decisao.decidir(A)).toBe(0);
+            expect(ia.pedidos).toHaveLength(1);
+            expect((await doBanco()).map((d) => [d.situacao, d.falha])).toEqual([['sem_ia', 'teto_do_dia']]);
+          } finally {
+            delete process.env.MISTER_DECISAO_TETO_USD;
+          }
+        });
+
+        it('duas cópias da API ao mesmo tempo: só uma paga; e quem perdeu a vez no meio não grava por cima', async () => {
+          await ligarTeste();
+          await mandarAviso();
+          const outra = new MisterDecisaoService(db, ia, conversaCfg, memoria, preferencia, ferramentas);
+          ia.roteiro = [importa(), decide(['agora'])];
+          const feitas = await Promise.all([decisao.decidir(A), outra.decidir(A)]);
+          expect(feitas.sort()).toEqual([0, 1]);
+          expect(ia.pedidos).toHaveLength(2);
+          // Enquanto a IA responde, outra cópia pegou a linha (a primeira parecia morta).
+          await q(`delete from mister_aviso where tenant_id = $1`, [A]);
+          await zerar();
+          await mandarAviso('2');
+          ia.roteiro = [
+            importa(),
+            async () => {
+              await q(`update mister_decisao set pega_em = clock_timestamp(), tentativas = 2 where tenant_id = $1`, [A]);
+              return decide(['tela']);
+            },
+          ];
+          expect(await decisao.decidir(A)).toBe(0);
+          expect((await doBanco()).map((d) => [d.situacao, d.destino, d.tentativas])).toEqual([['lendo', null, 2]]);
+        });
+
+        it('"o que ela faria": só o de quem está olhando, com o que a pessoa fez depois; a fala apagada some', async () => {
+          await ligarTeste();
+          await ligar('carlos', telefone(), A, 'gerente');
+          const [{ id: fala }] = await q(`insert into mister_memoria (tenant_id, colaborador_id, texto, origem) values ($1, $2, 'Impressora me deixa na tela.', 'conversa') returning id`, [A, pessoa.ana]);
+          await mandarAviso('1', ['presidente', 'gerente']);
+          ia.roteiro = [importa(88), decide(['tela', { pesou: 'p1', motivo: 'Você pediu para deixar na tela.' }]), decide(['agora'])];
+          expect(await decisao.decidir(A)).toBe(2);
+          const t = await decisao.daTela(ana());
+          expect(t).toMatchObject({ ligado: true, dias: 14, cortado: false, resumo: { total: 1, tela: 1, agora: 0, semIa: 0, calaria_demais: 0 } });
+          expect(t.itens).toEqual([
+            expect.objectContaining({
+              titulo: 'Loja Centro · impressora Cozinha parada',
+              area: 'Tecnologia e dados',
+              destino: 'tela',
+              importa: 88,
+              motivo: 'Você pediu para deixar na tela.',
+              pesou: 'Impressora me deixa na tela.',
+              comparacao: 'sem_sinal',
+            }),
+          ]);
+          // Ela usou o aviso: calar teria sido erro.
+          const [{ id: avisoId }] = await q(`select id from mister_aviso where tenant_id = $1`, [A]);
+          await preferencia.anotar({ tenantId: A, colaboradorId: pessoa.ana }, { sinal: 'aceitou', onde: 'tela', assunto: 'impressora', ref: avisoId });
+          expect((await decisao.daTela(ana())).resumo.calaria_demais).toBe(1);
+          await q(`delete from mister_memoria where id = $1`, [fala]);
+          expect((await decisao.daTela(ana())).itens[0].pesou).toBeNull();
+          // A de outra empresa e a de quem não fala mais com o Mister.
+          expect((await decisao.daTela(usuario('anaB', B))).itens).toEqual([]);
+          expect((await decisao.daTela(usuario('edu', A, 'execucao'))).itens).toEqual([]);
+          // O diário some aos 180 dias, e a decisão vai com ele (a linha do diário manda).
+          expect((await q(`select count(*)::int as n from pg_constraint where conrelid = 'mister_decisao'::regclass and contype = 'f' and confdeltype = 'c'`))[0].n).toBe(3);
+        });
+
+        it('a avaliação dos 150 casos: o mesmo pedido da loja, 4 vezes cada; a errada diz o perfil e se foi alarme ou omissão', async () => {
+          const USO = { entrada: 900, cacheEscrita: 0, cacheLeitura: 0, saida: 100 };
+          const pedidos: any[] = [];
+          const errar = new Map([
+            ['O boleto do Frigorífico Boa Carne vence hoje', 'tela'],
+            ['Toda terça há descarte de alface', 'agora'],
+          ]);
+          // O dublê reconhece o caso pelo pedido INTEIRO: dois casos difíceis só mudam nos números da pessoa.
+          const UM = { importa: 60, sem_fazer: 'x', espera_horas: 4 };
+          const leitura = lerLeituraUm(JSON.stringify(UM))!;
+          const doPedido = new Map(CASOS_DA_DECISAO.map((c) => [String(pedidoDaLeitura2('m', [{ fato: fatoDoCaso(c), leitura }], c.pessoa, c.momento).messages[0].content), c]));
+          const iaDaDms = {
+            iaIncluidaDisponivel: () => true,
+            pedirPelaDistribuicao: async (p: any) => {
+              pedidos.push(p);
+              const responder = (o: unknown) => ({ texto: JSON.stringify(o), recusou: false, origem: 'distribuicao', uso: USO, conteudo: [], parou: 'end_turn' });
+              if (JSON.parse(p.messages[0].content).fato) return responder(UM);
+              const c = doPedido.get(p.messages[0].content)!;
+              return responder({ decisoes: [{ id: 'a1', destino: errar.get(c.pergunta) ?? c.certas[0], quer: 50, motivo: 'x', pesou: 'fato' }] });
+            },
+          };
+          const servico = new MisterAvaliacaoService(db, iaDaDms as any);
+          await q(`delete from mister_avaliacao`);
+          try {
+            const { id, total } = await servico.rodarDecisao('Rita da DMS');
+            expect(total).toBe(150);
+            for (let i = 0; i < 600 && (await q(`select situacao from mister_avaliacao where id = $1`, [id]))[0].situacao === 'rodando'; i++) await new Promise((r) => setTimeout(r, 50));
+            // Os 10 obrigatórios não gastam IA.
+            expect(pedidos).toHaveLength(140 * 2 * VEZES_POR_CASO);
+            expect(new Set(pedidos.map((p) => p.recurso))).toEqual(new Set(['mister_decisao']));
+            const d = await servico.detalhe(id);
+            expect(d.casos.map((c) => c.id)).toEqual(CASOS_DA_DECISAO.map((c) => c.id));
+            const erradas = d.casos.filter((c) => !c.ok) as any[];
+            expect(erradas.length).toBeGreaterThan(5);
+            const doErro = (c: any) => (c.omissao ? c.pergunta.includes('Frigorífico') : c.alarme && c.pergunta.includes('alface'));
+            expect(erradas.filter((c) => !doErro(c)).map((c) => [c.id, c.pergunta, c.falhas])).toEqual([]);
+            expect(erradas[0]).toMatchObject({ perfil: expect.any(String), consultas: expect.arrayContaining(['tela']) });
+            // Cada conjunto tem a sua lista.
+            expect((await servico.lista('decisao')).rodadas.map((r: any) => [r.id, r.total, r.feitas])).toEqual([[id, 150, 150]]);
+            expect((await servico.lista()).rodadas).toEqual([]);
+          } finally {
+            await q(`delete from mister_avaliacao`);
+          }
+        });
+      });
+
+      // AG2, passo 5: os mesmos avisos, pela conversa do WhatsApp (a ferramenta `meus_avisos` e os botões dela).
+      describe('os avisos da pessoa, pela conversa', () => {
+        const meus = new MisterMeusAvisosService(db, ferramentas, paraVoce, preferencia, avisosConfig, numero, entrada);
+        const de = async (nome: string, extra: Record<string, unknown> = {}) => ({ ...(await ferramentas.escopoDaTela(A, pessoa[nome]))!, ...extra });
+        const pedir = async (nome: string, en: Record<string, unknown>, extra: Record<string, unknown> = {}) => ferramentas.executar(await de(nome, extra), 'meus_avisos', en);
+        const ordensVivas = () => q(`select escopo, alvo, motivo, ate is null as "semFim" from mister_calado where tenant_id = $1 and desfeito_em is null order by criado_em`, [A]);
+        beforeAll(() => meus.onModuleInit());
+
+        it('"por que você me mandou isso?": o fato, a regra que pesou e o que dá para mudar — do diário, só com o que a pessoa ainda pode ver', async () => {
+          expect((await pedir('ana', { acao: 'por_que' })).dados).toMatchObject({ mensagens: [], siga: expect.stringContaining('não mandei nada') });
+          await vaiPara('impressora', ['presidente', 'gerente']);
+          await vaiPara('servidor_sem_sinal', ['presidente', 'gerente', 'dms']);
+          const telCarlos = telefone();
+          await ligar('carlos', telCarlos, A, 'gerente');
+          await janelaAberta('carlos');
+          avisosPv.incidentes = [impressora('1'), incidente('servidor_sem_sinal', 'srv:1', { esperando: 2 })];
+          await avisosPv.volta([A]);
+          const [daImpressora] = (await avisosDe()).filter((a) => a.tipo === 'impressora');
+          const r = await pedir('ana', { acao: 'por_que', trecho: 'a impressora da cozinha' });
+          expect(r.ok).toBe(true);
+          expect((r.dados as any).mensagens).toEqual([
+            {
+              id: daImpressora.id,
+              mandeiEm: expect.stringMatching(/^\d{2}\/\d{2}, às \d{2}:\d{2}$/),
+              fato: expect.stringContaining('Loja Centro · impressora Cozinha parada'),
+              regraQuePesou: 'Em Mister › Avisos e relatórios, este aviso vai para: WhatsApp do presidente, WhatsApp do gerente da loja.',
+              daParaMudar: 'Parar de receber: só hoje, só este caso ou tudo de Tecnologia e dados. Continua na tela. Desligar para todos é em Mister › Avisos e relatórios.',
+            },
+          ]);
+          const obrigatorio = (await pedir('ana', { acao: 'por_que', trecho: 'servidor' })).dados as any;
+          expect(obrigatorio).toHaveProperty('mensagens');
+          expect(obrigatorio.mensagens[0]).toMatchObject({ regraQuePesou: expect.stringContaining('obrigatório'), daParaMudar: expect.stringContaining('PARAR AVISOS') });
+          // Vazio é "não disse" (V134): vêm as últimas; o que não existe volta com as últimas, para perguntar qual é.
+          expect(((await pedir('ana', { acao: 'por_que', trecho: '', id: '', oque: '', assunto: '' })).dados as any).mensagens).toHaveLength(2);
+          expect((await pedir('ana', { acao: 'por_que', trecho: 'boleto' })).dados).toMatchObject({ naoAchei: 'boleto', ultimas: expect.any(Array) });
+          // O gerente recebeu o dele; mudado de loja, não relê o aviso da loja antiga.
+          expect((await pedir('carlos', { acao: 'por_que', trecho: 'impressora' }))).toHaveProperty('dados.mensagens');
+          expect(((await pedir('carlos', { acao: 'por_que', trecho: 'impressora' })).dados as any).mensagens[0].daParaMudar).not.toContain('Desligar para todos');
+          const [{ id: outraLoja }] = await q(`insert into unidade (tenant_id, nome) values ($1, 'Loja Norte') returning id`, [A]);
+          try {
+            await q(`update colaborador set unidade_id = $2 where id = $1`, [pessoa.carlos, outraLoja]);
+            expect(JSON.stringify((await pedir('carlos', { acao: 'por_que' })).dados)).not.toContain('Cozinha');
+          } finally {
+            await q(`update colaborador set unidade_id = $2 where id = $1`, [pessoa.carlos, lojaDeA]);
+            await q(`delete from unidade where id = $1`, [outraLoja]);
+          }
+          // A sessão com PIN vencida: nada é lido nem mudado.
+          for (const acao of ['por_que', 'guardados', 'calar', 'horario']) expect(await pedir('ana', { acao, ligado: false }, { pinPendente: true })).toEqual({ ok: false, dados: { erro: PIN_DOS_MEUS_AVISOS } });
+        });
+
+        it('"não me mande isso": sem dizer o quê, a pergunta vai com três botões; só o toque no "Sim" para o assunto inteiro', async () => {
+          await vaiPara('impressora', ['presidente']);
+          avisosPv.incidentes = [impressora('1')];
+          await avisosPv.volta([A]);
+          const r = await pedir('ana', { acao: 'calar' });
+          expect(r.dados).toMatchObject({ esperaOToque: true });
+          const [pergunta] = r.mensagens!;
+          expect(pergunta.texto).toBe('O que eu paro de mandar? É sobre "Loja Centro · impressora Cozinha parada".');
+          expect(pergunta.botoes!.map((b) => b.titulo)).toEqual(['Só hoje', 'Só este caso', 'O assunto inteiro']);
+          expect(await ordensVivas()).toEqual([]);
+          numero.pedidos.length = 0;
+          // "O assunto inteiro" pergunta de novo, com o que vai acontecer; o "Não" não muda nada.
+          expect(await mandar(telAna, 'O assunto inteiro', { botaoId: pergunta.botoes![2].id })).toBe('respondeu_proposta');
+          expect(numero.enviadas).toEqual([{ para: telAna, texto: TEXTOS_DE_CALAR.confirmarArea('Tecnologia e dados'), botoes: [expect.objectContaining({ titulo: 'Sim, pode parar' }), expect.objectContaining({ titulo: 'Não, continua' })] }]);
+          const [sim, nao] = botoesDaArea(A, 'Tecnologia e dados', new Date());
+          await mandar(telAna, nao.titulo, { botaoId: nao.id });
+          expect(await ordensVivas()).toEqual([]);
+          // O botão de outra empresa não é achado, e o de ontem não faz nada.
+          const daB = botoesDaArea(B, 'Tecnologia e dados', new Date())[0].id;
+          expect(await mandar(telAna, 'Sim, pode parar', { botaoId: daB })).toBe('proposta_nao_achada');
+          numero.pedidos.length = 0;
+          await mandar(telAna, 'Sim, pode parar', { botaoId: botoesDaArea(A, 'Tecnologia e dados', new Date(Date.now() - 25 * 3_600_000))[0].id });
+          expect(numero.enviadas.map((m) => m.texto)).toEqual([TEXTOS_DE_CALAR.venceu]);
+          expect(await ordensVivas()).toEqual([]);
+          await mandar(telAna, sim.titulo, { botaoId: sim.id });
+          expect(await ordensVivas()).toEqual([{ escopo: 'area', alvo: 'Tecnologia e dados', motivo: 'nao_mande', semFim: true }]);
+          expect(await sinais('ana')).toEqual([{ sinal: 'calou', onde: 'whatsapp', assunto: 'Tecnologia e dados', ref: null }]);
+          // E vale de verdade: a próxima impressora não vai ao WhatsApp.
+          avisosPv.incidentes = [impressora('1'), impressora('2', 'Bar')];
+          numero.pedidos.length = 0;
+          await avisosPv.volta([A]);
+          expect(numero.enviadas).toEqual([]);
+        });
+
+        it('com o "só hoje" ou o "só este caso" ditos, faz na hora; o obrigatório, a regra dela e o que tem mais de um não se calam no escuro', async () => {
+          await vaiPara('impressora', ['presidente']);
+          avisosPv.incidentes = [impressora('1'), incidente('servidor_sem_sinal', 'srv:1', { esperando: 2 })];
+          await avisosPv.volta([A]);
+          const [daImpressora] = (await avisosDe()).filter((a) => a.tipo === 'impressora');
+          expect(await pedir('ana', { acao: 'calar', trecho: 'servidor', oque: 'hoje' })).toEqual({ ok: false, dados: { erro: TEXTOS_DE_CALAR.obrigatorio } });
+          expect((await pedir('ana', { acao: 'calar', trecho: 'Loja Centro', oque: 'caso' })).dados).toMatchObject({ quais: expect.any(Array) }); // os dois: pergunta qual
+          expect(await ordensVivas()).toEqual([]);
+          expect((await pedir('ana', { acao: 'calar', trecho: 'impressora', oque: 'hoje' })).dados).toMatchObject({ feito: true, oQueMudou: TEXTOS_DE_CALAR.hoje('Impressora parada') });
+          expect((await pedir('ana', { acao: 'calar', id: daImpressora.id, oque: 'caso' }, { naTela: true })).dados).toMatchObject({ feito: true });
+          expect(await ordensVivas()).toEqual([
+            { escopo: 'tipo', alvo: 'impressora', motivo: 'nao_mande', semFim: false },
+            { escopo: 'caso', alvo: daImpressora.id, motivo: 'nao_mande', semFim: true },
+          ]);
+          expect((await sinais('ana')).map((s) => [s.sinal, s.onde])).toEqual([['calou', 'whatsapp'], ['calou', 'tela']]);
+          // Uma ordem só por pessoa: a do gerente não muda, e o id de um aviso que não é dele não é achado.
+          expect((await pedir('carlos', { acao: 'ordens' })).dados).toMatchObject({ parados: [], horarioDeFicarQuieto: 'desligado' });
+          expect((await pedir('carlos', { acao: 'calar', id: daImpressora.id, oque: 'caso' })).ok).toBe(false);
+          // O assunto dito por ela vai direto à pergunta com o toque; um que não existe é recusado com a lista.
+          const r = await pedir('ana', { acao: 'calar', assunto: 'Estoque' });
+          expect(r.mensagens![0].texto).toBe(TEXTOS_DE_CALAR.confirmarArea('Estoque'));
+          expect((await pedir('ana', { acao: 'calar', assunto: 'futebol' })).ok).toBe(false);
+          expect(await ordensVivas()).toHaveLength(2);
+          // O que está parado, e voltar a mandar.
+          expect(((await pedir('ana', { acao: 'ordens' })).dados as any).parados.map((p: any) => p.oQue).sort()).toEqual(['Impressora parada', 'Loja Centro · impressora Cozinha parada']);
+          expect((await pedir('ana', { acao: 'voltar' })).dados).toMatchObject({ siga: expect.stringContaining('pergunte qual') });
+          expect(((await pedir('ana', { acao: 'voltar', tudo: true })).dados as any).voltaram).toHaveLength(2);
+          expect(await ordensVivas()).toEqual([]);
+        });
+
+        it('"por que não me avisou?": o que segurou, por qual regra e onde está; vira sinal uma vez, e o que saiu é dito que saiu', async () => {
+          await vaiPara('impressora', ['presidente']);
+          avisosPv.incidentes = [impressora('1')];
+          await avisosPv.volta([A]);
+          expect(((await pedir('ana', { acao: 'por_que_nao', trecho: 'impressora da cozinha' })).dados as any).achados).toEqual([expect.objectContaining({ euAvisei: expect.stringMatching(/às \d{2}:\d{2}$/) })]);
+          expect(await sinais('ana')).toEqual([]);
+          await preferencia.calar({ tenantId: A, colaboradorId: pessoa.ana }, { escopo: 'area', alvo: 'Tecnologia e dados', motivo: 'nao_mande', ate: null });
+          avisosPv.incidentes = [impressora('1'), impressora('2', 'Bar')];
+          await avisosPv.volta([A]);
+          const r = (await pedir('ana', { acao: 'por_que_nao', trecho: 'impressora do bar' })).dados as any;
+          expect(r.achados).toEqual([expect.objectContaining({ regraQuePesou: 'Você pediu para não mandar isso.', ondeFicou: 'Mister › Para você, em "Só aqui"', daParaMudar: 'Voltar a mandar, aqui na conversa.' })]);
+          expect(r.paradoPorPedidoDela).toEqual(['Tudo de Tecnologia e dados']);
+          await pedir('ana', { acao: 'por_que_nao', trecho: 'impressora do bar' });
+          expect((await sinais('ana')).map((s) => s.sinal)).toEqual(['fez_falta']);
+          // "O que você guardou?" conta por assunto.
+          expect((await pedir('ana', { acao: 'guardados' })).dados).toMatchObject({ total: 2, porAssunto: [{ assunto: 'Tecnologia e dados', quantos: 2 }] });
+          expect(((await pedir('ana', { acao: 'voltar', assunto: 'Tecnologia e dados' })).dados as any).voltaram).toEqual(['Tudo de Tecnologia e dados']);
+          // O que foi só ao gerente: a presidente fica sabendo para onde vai; o gerente não sabe do que não é dele.
+          const telCarlos = telefone();
+          await ligar('carlos', telCarlos, A, 'gerente');
+          await janelaAberta('carlos');
+          await vaiPara('impressora', ['gerente']);
+          avisosPv.incidentes = [impressora('1'), impressora('2', 'Bar'), impressora('3', 'Balcão')];
+          await avisosPv.volta([A]);
+          expect(((await pedir('ana', { acao: 'por_que_nao', trecho: 'impressora balcão' })).dados as any).achados).toEqual([expect.objectContaining({ regraQuePesou: expect.stringContaining('WhatsApp do gerente da loja'), daParaMudar: expect.stringContaining('Vai para') })]);
+          // Nada com esse nome: não afirma que nada houve, e diz qual aviso está desligado.
+          await avisosConfig.salvar(ana(), { regras: [{ tipo: 'validade_pendente', ligado: false, destinos: ['presidente'], escalaMin: null, escalaPara: [] }] });
+          expect((await pedir('ana', { acao: 'por_que_nao', trecho: 'validade' })).dados).toMatchObject({ naoAchei: 'validade', avisosDesligados: [expect.stringMatching(/validade/i)] });
+          expect((await pedir('carlos', { acao: 'por_que_nao', trecho: 'validade' })).dados).not.toHaveProperty('avisosDesligados');
+          expect((await pedir('ana', { acao: 'por_que_nao', trecho: '' })).ok).toBe(false);
+        });
+
+        it('o horário de ficar quieto pela conversa: precisa das duas horas, liga, desliga e é o mesmo da tela; o texto encaminhado não muda nada', async () => {
+          expect((await pedir('ana', { acao: 'horario', ligado: true, das: '22:00' })).ok).toBe(false);
+          expect((await pedir('ana', { acao: 'horario', ligado: true, das: '22h', ate: '7h' })).ok).toBe(false);
+          expect((await pedir('ana', { acao: 'horario' })).ok).toBe(false);
+          expect((await pedir('ana', { acao: 'horario', ligado: true, das: '22:00', ate: '07:00' })).dados).toMatchObject({ ligado: true, horario: 'das 22:00 às 07:00' });
+          expect((await paraVoce.quando(ana())).quieto).toEqual({ das: '22:00', as: '07:00' });
+          comIa();
+          ia.pedidos.length = 0;
+          ia.roteiro = [usar('meus_avisos', { acao: 'horario', ligado: false }), falar('É um texto encaminhado. Quer que eu desligue?')];
+          expect(await mandar(telAna, 'desliga o horário de ficar quieto', { encaminhada: true })).toBe('pergunta');
+          await agente.esvaziar();
+          expect((await paraVoce.quando(ana())).quieto).toEqual({ das: '22:00', as: '07:00' });
+          expect((await pedir('ana', { acao: 'horario', ligado: false })).dados).toMatchObject({ ligado: false });
+          expect((await paraVoce.quando(ana())).quieto).toBeNull();
+        });
+      });
+
+      // A conversa na tela (D-AG-13): a mesma conversa do WhatsApp, respondida por onde a pessoa perguntou.
+      describe('a conversa na tela', () => {
+        const tela = new MisterTelaService(db);
+        const naTela = new MisterConversaTelaService(paraVoce, tela, fila, entrada, numero);
+        const agenteDaTela = new MisterAgenteService(fila, ferramentas, ia, numero, undefined, undefined, undefined, undefined, undefined, undefined, tela);
+        const segredos = process.env.SEGREDOS_CHAVE;
+        const escrever = (texto: string, extra: Record<string, unknown> = {}, quem = ana()) => naTela.mandar(quem, { texto, chave: randomUUID(), ...extra });
+        const conversa = async (quem = ana()) => (await naTela.ler(quem, undefined)).mensagens.map((m) => [m.de, m.onde, m.texto]);
+        const doBanco = () => q(`select * from mister_tela where tenant_id = any($1::uuid[]) order by em`, [[A, B]]);
+        /** O que o Mister manda à Ana durante `fazer`, guardado como a conversa da tela guarda. */
+        const dito = async (fazer: () => Promise<unknown>, dono: Record<string, unknown> = {}) => {
+          const { respostas } = await numero.comEco(telAna, fazer, { tudo: true });
+          return tela.guardar({ tenantId: A, colaboradorId: pessoa.ana, unidadeId: null, nivel: 'presidente', verValores: true, ...dono } as any, respostas);
+        };
+        beforeEach(async () => {
+          process.env.SEGREDOS_CHAVE = Buffer.alloc(32, 7).toString('base64');
+          comIa();
+          ia.pedidos.length = 0;
+          ia.roteiro = [];
+          await q(`delete from mister_tela where tenant_id = any($1::uuid[])`, [[A, B]]);
+        });
+        afterAll(() => {
+          if (segredos === undefined) delete process.env.SEGREDOS_CHAVE;
+          else process.env.SEGREDOS_CHAVE = segredos;
+        });
+
+        it('o que foi perguntado na tela é respondido na tela: nada vai ao celular, e a janela de 24 horas não abre', async () => {
+          await q(`update mister_vinculo set ultima_entrada_em = now() - interval '30 hours' where colaborador_id = $1`, [pessoa.ana]);
+          const entradaDeAntes = (await linha('ana')).ultima_entrada_em;
+          const chave = randomUUID();
+          // Os sinais ⟦ ⟧ são do Regem: escritos pela pessoa, saem. A mesma tentativa duas vezes é uma pergunta só.
+          await naTela.mandar(ana(), { texto: '  ⟦áudio⟧ como foi ontem? ', chave });
+          await naTela.mandar(ana(), { texto: '  ⟦áudio⟧ como foi ontem? ', chave: chave.toUpperCase() });
+          expect((await perguntasDe('ana')).map((p) => [p.origem, p.pergunta, p.situacao, p.wamid])).toEqual([['tela', 'áudio como foi ontem?', 'na_fila', null]]);
+          expect(await naTela.ler(ana(), undefined)).toMatchObject({ nome: 'Ana', ligado: true, disponivel: true, respondendo: true, haMais: false, mensagens: [{ de: 'pessoa', onde: 'tela', texto: 'áudio como foi ontem?' }] });
+          ia.roteiro = [falar('Ontem foi um dia calmo.')];
+          expect(await agenteDaTela.esvaziar()).toBe(1);
+          expect(numero.pedidos).toEqual([]);
+          expect(await naTela.ler(ana(), undefined)).toMatchObject({ respondendo: false });
+          expect(await conversa()).toEqual([
+            ['pessoa', 'tela', 'áudio como foi ontem?'],
+            ['mister', 'tela', 'Ontem foi um dia calmo.'],
+          ]);
+          // A IA sabe que a pessoa está na tela (e não promete mandar ao WhatsApp).
+          expect(JSON.stringify(ia.pedidos[0])).toContain('logada na TELA do Regem');
+          expect((await linha('ana')).ultima_entrada_em).toEqual(entradaDeAntes);
+          expect((await doBanco())[0]).toMatchObject({ tenant_id: A, colaborador_id: pessoa.ana, nivel: 'presidente', com_valores: true, de: 'mister' });
+        });
+
+        it('a do WhatsApp e a da tela não se misturam na resposta, mas são a mesma conversa e a mesma memória', async () => {
+          expect(await mandar(telAna, 'tem pedido parado?')).toBe('pergunta');
+          await escrever('e ontem?');
+          await mandar(telAna, 'e amanhã?');
+          numero.pedidos.length = 0;
+          ia.roteiro = [falar('Nenhum parado.'), falar('Ontem foi calmo.')];
+          expect(await agenteDaTela.esvaziar()).toBe(2);
+          // As duas do WhatsApp foram juntas; a da tela, sozinha.
+          expect(ia.pedidos).toHaveLength(2);
+          expect(numero.enviadas.map((m) => [m.para, m.texto])).toEqual([[telAna, 'Nenhum parado.']]);
+          // A segunda pergunta já lê a primeira troca (uma memória só).
+          expect(JSON.stringify(ia.pedidos[1])).toContain('Nenhum parado.');
+          expect(JSON.stringify(ia.pedidos[0])).not.toContain('logada na TELA do Regem');
+          const c = await conversa();
+          expect(c).toContainEqual(['mister', 'whatsapp', 'Nenhum parado.']);
+          expect(c).toContainEqual(['mister', 'tela', 'Ontem foi calmo.']);
+          expect(c.filter((m) => m[0] === 'pessoa' && m[1] === 'whatsapp')).toHaveLength(1);
+        });
+
+        it('cada um lê só a sua conversa; quem foi rebaixado, mudou de loja ou deixou de ver valores não relê o que via', async () => {
+          await ligar('carlos', telefone(), A, 'gerente');
+          await escrever('como foi ontem?');
+          ia.roteiro = [falar('Ontem foi um dia calmo.')];
+          await agenteDaTela.esvaziar();
+          const [id] = await dito(() => numero.enviarImagem(telAna, Buffer.from('png'), 'Vendas: R$ 1.234,00 na semana.'));
+          expect(await conversa(carlos())).toEqual([]);
+          await expect(naTela.arquivo(carlos(), id)).rejects.toThrow(NotFoundException);
+          await expect(naTela.arquivo(usuario('anaB', B), id)).rejects.toThrow(NotFoundException);
+          const leitor = { tenantId: A, colaboradorId: pessoa.ana, nivel: 'presidente', presa: null as string | null, verValores: true };
+          const textos = async (o: Partial<typeof leitor>) => (await tela.conversa({ ...leitor, ...o }, null)).mensagens.map((m) => m.texto);
+          expect(await textos({})).toEqual(['como foi ontem?', 'Ontem foi um dia calmo.', 'Vendas: R$ 1.234,00 na semana.']);
+          expect(await textos({ nivel: 'gerente' })).toEqual([]);
+          expect(await textos({ presa: lojaDeA })).toEqual([]);
+          expect(await textos({ tenantId: B })).toEqual([]);
+          // Sem ver valores: o texto volta com o valor oculto, e o gráfico nem aparece nem abre.
+          const semValores = (await tela.conversa({ ...leitor, verValores: false }, null)).mensagens.at(-1)!;
+          expect(semValores.texto).not.toContain('1.234');
+          expect(semValores.arquivo).toBeUndefined();
+          expect(await tela.arquivo({ ...leitor, verValores: false }, id)).toBeNull();
+          expect((await tela.arquivo(leitor, id))?.dados.toString()).toBe('png');
+          // Desligou o WhatsApp e ligou de novo: a conversa de antes não volta.
+          await q(`update mister_vinculo set ligado_em = now() where colaborador_id = $1`, [pessoa.ana]);
+          expect(await textos({})).toEqual([]);
+        });
+
+        it('o gráfico, o PDF e o link ficam na conversa: o arquivo abre só com o login, e o endereço é guardado cifrado', async () => {
+          const url = 'https://app.exemplo.com/l/segredo-do-link';
+          await dito(async () => {
+            await numero.enviarImagem(telAna, Buffer.from('png'));
+            await numero.enviarDocumento(telAna, Buffer.from('%PDF-1'), 'insumo.pdf', 'O relatório.');
+            await numero.enviarImagemPorLink(telAna, 'https://app.exemplo.com/como-faco/tela.png', 'Os passos.');
+            await numero.enviar(telAna, { texto: 'Link para encaminhar.', link: { titulo: 'Abrir o link', url } });
+          });
+          expect(numero.pedidos).toEqual([]);
+          const { mensagens } = await naTela.ler(ana(), undefined);
+          expect(mensagens).toEqual([
+            expect.objectContaining({ texto: '', arquivo: { id: expect.any(String), nome: 'grafico.png', tipo: 'image/png' } }),
+            expect.objectContaining({ texto: 'O relatório.', arquivo: { id: expect.any(String), nome: 'insumo.pdf', tipo: 'application/pdf' } }),
+            expect.objectContaining({ texto: 'Os passos.', endereco: 'https://app.exemplo.com/como-faco/tela.png' }),
+            expect.objectContaining({ texto: 'Link para encaminhar.', link: { titulo: 'Abrir o link', url } }),
+          ]);
+          const pdf = await naTela.arquivo(ana(), mensagens[1].arquivo!.id);
+          expect([pdf.nome, pdf.tipo, pdf.dados.toString()]).toEqual(['insumo.pdf', 'application/pdf', '%PDF-1']);
+          expect(JSON.stringify((await doBanco()).map((l) => [l.texto, l.link]))).not.toContain('segredo-do-link');
+          // Sem a chave do servidor, o link não é guardado (o texto fica); um arquivo grande demais vira a frase que diz isso.
+          delete process.env.SEGREDOS_CHAVE;
+          await dito(() => numero.enviar(telAna, { texto: 'Outro link.', link: { titulo: 'Abrir o link', url } }));
+          await dito(() => numero.enviarDocumento(telAna, Buffer.alloc(5 * 1024 * 1024 + 1), 'grande.pdf'));
+          const fim = (await naTela.ler(ana(), undefined)).mensagens.slice(-2);
+          expect(fim.map((m) => [m.texto, m.link, m.arquivo])).toEqual([
+            ['Outro link.', undefined, undefined],
+            [ARQUIVO_GRANDE, undefined, undefined],
+          ]);
+        });
+
+        it('os botões e o PIN: o botão só vale na mensagem dela; a ação com PIN abre a conferência da tela, e o link com o código nunca é guardado', async () => {
+          await ligar('carlos', telefone(), A, 'gerente');
+          const p = (await links.gravarDaConversa(A, null, randomUUID(), 'fazer_no_regem', 'pin', { colaboradorId: pessoa.ana, nivel: 'presidente', rota: 'DELETE /api/v1/setores/{id}', frase: 'setor: remover' }, 15))!;
+          numero.pedidos.length = 0;
+          await dito(() => links.enviarLink(p.id, pessoa.ana, telAna, 'link'));
+          expect(numero.enviadas).toEqual([]);
+          const [doPin] = (await naTela.ler(ana(), undefined)).mensagens;
+          expect(doPin).toMatchObject({ de: 'mister', pin: `proposta:${p.id}` });
+          expect(doPin.link).toBeUndefined();
+          const [noBanco] = await doBanco();
+          expect(noBanco).toMatchObject({ proposta_id: p.id, link: null });
+          expect(noBanco.texto).not.toContain('http');
+          expect(await paraVoce.verComPin(ana(), doPin.pin!)).toMatchObject({ estado: 'proposta' });
+
+          // O botão: o toque é o mesmo do WhatsApp, e a resposta volta para a conversa.
+          await notaSemResposta(953);
+          await avisosPv.volta([A]);
+          const umToque = (await q(`select id::text as id from mister_proposta where tenant_id = $1 and nivel = 'botao'`, [A]))[0].id;
+          numero.pedidos.length = 0;
+          const prop = `prop:${umToque}:nao`;
+          const [id] = await dito(() => numero.enviar(telAna, { texto: 'Posso?', botoes: [{ id: prop, titulo: 'Não agora' }] }));
+          const mensagem = `t:${id}`;
+          await expect(naTela.tocar(ana(), { mensagem, botao: 'qualquer:coisa' })).rejects.toThrow('Botão desconhecido');
+          await expect(naTela.tocar(ana(), { mensagem, botao: `prop:${umToque}:sim` })).rejects.toThrow(NotFoundException);
+          await expect(naTela.tocar(carlos(), { mensagem, botao: prop })).rejects.toThrow(NotFoundException);
+          await expect(naTela.tocar(usuario('anaB', B), { mensagem, botao: prop })).rejects.toThrow(NotFoundException);
+          await expect(naTela.tocar(ana(), { mensagem: 'p:1', botao: prop })).rejects.toThrow(NotFoundException);
+          expect(await doBanco()).toHaveLength(2);
+          await naTela.tocar(ana(), { mensagem, botao: prop });
+          await q(`delete from nota_fiscal where tenant_id = $1`, [A]);
+          expect((await q(`select situacao from mister_proposta where id = $1`, [umToque]))[0]).toEqual({ situacao: 'recusada' });
+          expect(numero.enviadas).toEqual([]);
+          const c = (await conversa()).filter((m) => m[1] === 'tela');
+          expect(c.slice(1, 3)).toEqual([
+            ['mister', 'tela', 'Posso?'],
+            ['pessoa', 'tela', 'Não agora'],
+          ]);
+          expect(c).toHaveLength(4);
+        });
+
+        it('"Falar disto": o Mister recebe o assunto do cartão; o cartão de outra pessoa não existe para ela', async () => {
+          await vaiPara('impressora', ['presidente']);
+          avisosPv.incidentes = [impressora('1')];
+          await avisosPv.volta([A]);
+          const [cartao] = (await paraVoce.daTela(ana(), {})).itens;
+          await ligar('carlos', telefone(), A, 'gerente');
+          await expect(escrever('e aí?', { sobre: cartao.id }, carlos())).rejects.toThrow(NotFoundException);
+          expect(await perguntasDe('carlos')).toEqual([]);
+          const chave = randomUUID();
+          await naTela.mandar(ana(), { texto: 'desde quando?', chave, sobre: cartao.id });
+          await naTela.mandar(ana(), { texto: 'desde quando?', chave, sobre: cartao.id });
+          expect((await conversa()).slice(-2)).toEqual([
+            ['mister', 'tela', expect.stringContaining(`Sobre isto: ${cartao.titulo}`)],
+            ['pessoa', 'tela', 'desde quando?'],
+          ]);
+          expect(await doBanco()).toHaveLength(1);
+          ia.roteiro = [falar('Desde as 10h.')];
+          await agenteDaTela.esvaziar();
+          expect(JSON.stringify(ia.pedidos[0])).toContain(`Sobre isto: ${cartao.titulo}`);
+        });
+
+        it('PARAR AVISOS vale na hora, sem IA; a pergunta interrompida não vai ao celular, e a tela pede para mandar de novo', async () => {
+          auditados.length = 0;
+          await escrever('PARAR AVISOS');
+          expect((await linha('ana')).pausado_em).not.toBeNull();
+          expect(auditados.map((a) => [a.acao, a.atorId, a.origem])).toEqual([['mister_whatsapp_parou', pessoa.ana, 'web']]);
+          expect(await conversa()).toEqual([
+            ['pessoa', 'tela', 'PARAR AVISOS'],
+            ['mister', 'tela', TEXTOS.parou('Ana')],
+          ]);
+          expect(await perguntasDe('ana')).toEqual([]);
+          await escrever('VOLTAR AVISOS');
+          expect((await linha('ana')).pausado_em).toBeNull();
+
+          await escrever('como foi ontem?');
+          await q(`update mister_pergunta set situacao = 'respondendo', tentativas = 99, pega_em = now() - interval '1 day' where colaborador_id = $1`, [pessoa.ana]);
+          await agenteDaTela.rotina();
+          expect(numero.pedidos).toEqual([]);
+          // Acabou de fechar: o que ela deixou na tela ainda pode estar sendo gravado.
+          expect((await naTela.ler(ana(), undefined)).respondendo).toBe(true);
+          await q(`update mister_pergunta set respondida_em = now() - interval '1 minute' where colaborador_id = $1`, [pessoa.ana]);
+          const depois = await naTela.ler(ana(), undefined);
+          expect(depois.respondendo).toBe(false);
+          expect(depois.mensagens.map((m) => m.texto)).toContain(SEM_RESPOSTA_NA_TELA);
+        });
+
+        it('a porta: texto, chave e página conferidos; o teto de espera; o Mister fora do ar; e quem não ligou o WhatsApp', async () => {
+          await expect(escrever('   ')).rejects.toThrow('Escreva a mensagem');
+          await expect(escrever('a'.repeat(1001))).rejects.toThrow('passou de 1000 letras');
+          await expect(naTela.mandar(ana(), { texto: 'oi', chave: 'x' })).rejects.toThrow('Atualize a tela');
+          await expect(escrever('oi', { sobre: 7 })).rejects.toThrow('Assunto desconhecido');
+          await expect(naTela.ler(ana(), 'ontem')).rejects.toThrow('Página desconhecida');
+          for (let i = 0; i < 20; i++) await escrever(`pergunta ${i}`);
+          await expect(escrever('mais uma')).rejects.toThrow('esperando resposta');
+          // As páginas: 40 por vez, sem repetir nem pular.
+          const muitas = Array.from({ length: 45 }, (_, i) => ({ texto: `linha ${i}` }));
+          await tela.guardar({ tenantId: A, colaboradorId: pessoa.ana, unidadeId: null, nivel: 'presidente', verValores: true }, muitas);
+          const primeira = await naTela.ler(ana(), undefined);
+          expect([primeira.mensagens.length, primeira.haMais, primeira.mensagens.at(-1)!.texto]).toEqual([40, true, 'linha 44']);
+          const segunda = await naTela.ler(ana(), primeira.mensagens[0].em);
+          expect([segunda.mensagens.length, segunda.haMais, segunda.respondendo]).toEqual([25, false, false]);
+          expect(new Set([...segunda.mensagens, ...primeira.mensagens].map((m) => m.id)).size).toBe(65);
+
+          await numeroConectado(false);
+          await expect(escrever('oi')).rejects.toThrow('fora do ar');
+          expect(await naTela.ler(ana(), undefined)).toMatchObject({ ligado: true, disponivel: false });
+          await numeroConectado(true);
+          await q(`delete from mister_vinculo where colaborador_id = $1`, [pessoa.ana]);
+          expect(await naTela.ler(ana(), undefined)).toEqual({ nome: 'Ana', ligado: false, disponivel: true, mensagens: [], haMais: false, respondendo: false });
+          await expect(escrever('oi')).rejects.toThrow('ligue o seu WhatsApp em Mister › Pessoas');
+        });
+
+        it('a limpeza tira a conversa da tela com 30 dias', async () => {
+          await dito(() => numero.enviar(telAna, { texto: 'velha' }));
+          await q(`update mister_tela set em = now() - interval '31 days' where tenant_id = $1`, [A]);
+          await dito(() => numero.enviar(telAna, { texto: 'nova' }));
+          expect(await fila.limpar()).toBeGreaterThanOrEqual(1);
+          expect((await doBanco()).map((l) => l.texto)).toEqual(['nova']);
+        });
+      });
+    });
+
     it('o servidor sem sinal só avisa com pedido esperando e segue aberto até voltar; sem gerente ligado vai ao presidente; fora da janela de 24 h vai pelo modelo da Meta', async () => {
       const tel = telefone();
       await ligar('ana', tel);
@@ -6263,12 +7440,16 @@ export function testesDoMisterComPostgres(): void {
       const [r1, r2] = await Promise.all([avisos.volta([A]), avisos.volta([A])]);
       expect(r1.abertos + r2.abertos).toBe(1);
       expect(numero.enviadas).toEqual([{ para: tel, texto: expect.stringMatching(/^⚠️ A IA do Mister parou: a chave de IA está sem crédito\./), botoes: [] }]);
-      // O presidente desliga o aviso: ele fecha calado (sem "resolvido" mentiroso).
-      await avisosConfig.salvar(usuario('ana'), { regras: [{ tipo: 'chave_ia', ligado: false, destinos: ['presidente'], escalaMin: null, escalaPara: [] }] });
+      // O da chave de IA é obrigatório: não desliga. O comum, desligado, fecha calado (sem "resolvido" mentiroso).
+      await expect(avisosConfig.salvar(usuario('ana'), { regras: [{ tipo: 'chave_ia', ligado: false, destinos: ['presidente'], escalaMin: null, escalaPara: [] }] })).rejects.toThrow('aviso obrigatório');
+      await avisosConfig.salvar(usuario('ana'), { regras: [{ tipo: 'impressora', ligado: true, destinos: ['presidente'], escalaMin: null, escalaPara: [] }] });
+      avisos.incidentes = [incidente('impressora_parada', 'srv:1:impressora:9')];
+      expect(await avisos.volta([A])).toMatchObject({ abertos: 1 });
+      await avisosConfig.salvar(usuario('ana'), { regras: [{ tipo: 'impressora', ligado: false, destinos: ['presidente'], escalaMin: null, escalaPara: [] }] });
       expect(await avisos.volta([A])).toMatchObject({ calados: 1, resolvidos: 0 });
-      expect(numero.enviadas).toHaveLength(1);
+      expect(numero.enviadas).toHaveLength(2);
       // Módulo desligado: nada abre.
-      await avisosConfig.salvar(usuario('ana'), { regras: [{ tipo: 'chave_ia', ligado: true, destinos: ['presidente'], escalaMin: null, escalaPara: [] }] });
+      await q(`delete from mister_aviso where tenant_id = $1`, [A]);
       await modulo(A, false);
       expect(await avisos.volta([A])).toMatchObject({ abertos: 0 });
       await modulo(A, true);
@@ -8743,7 +9924,7 @@ export function testesDoMisterComPostgres(): void {
       await avisosConfig.salvar(usuario('ana'), {
         regras: [
           { tipo: 'impressora', ligado: true, destinos: ['presidente', 'gerente'], escalaMin: null, escalaPara: [] },
-          { tipo: 'servidor_sem_sinal', ligado: true, destinos: ['presidente'], escalaMin: null, escalaPara: [] },
+          { tipo: 'servidor_sem_sinal', ligado: true, destinos: ['presidente', 'gerente', 'dms'], escalaMin: null, escalaPara: [] },
         ],
       });
       avisos.incidentes = [incidente('impressora_parada', 'srv:1:impressora:9'), incidente('servidor_sem_sinal', 'srv:1', { esperando: 2 })];
@@ -10353,7 +11534,7 @@ export function testesDoMisterComPostgres(): void {
 
       it('o ajuste da empresa: "pergunta antes" segura o boleto que lançaria sozinho; desligado, a foto segue como antes; o salvar confere', async () => {
         // Versão 4 (mig 447): o jeito vem junto, no padrão (nada muda). M4d (mig 452): o "fica de olho" nasce desligado.
-        const SEM_JEITO = { analisesProfundas: false, vozComEmocao: false, ligarPelaIa: false, iaForteNasTarefas: false, aprenderModelos: false, respostasEscritas: false, aprenderTarefas: false, imagemNaConversa: false, marketingGerente: false, marketingNoResumo: true,perfil: 'hoje', jeito: null, avisosEscritos: [], ficaDeOlho: false, resumoEntrega: 'botoes', responderAudio: false, pinACadaH: null };
+        const SEM_JEITO = { analisesProfundas: false, vozComEmocao: false, ligarPelaIa: false, iaForteNasTarefas: false, aprenderModelos: false, respostasEscritas: false, aprenderTarefas: false, imagemNaConversa: false, marketingGerente: false, marketingNoResumo: true, iaDecide: 'desligada', perfil: 'hoje', jeito: null, avisosEscritos: [], ficaDeOlho: false, resumoEntrega: 'botoes', responderAudio: false, pinACadaH: null };
         expect(await conversa.daEmpresa(A)).toEqual({ documentosLigado: true, documentosModo: 'sozinho', ...SEM_JEITO });
         await expect(conversa.salvar(usuario('ana'), { documentosModo: 'sempre' })).rejects.toBeInstanceOf(BadRequestException);
         await expect(conversa.salvar(usuario('ana'), { documentosLigado: 'sim' })).rejects.toBeInstanceOf(BadRequestException);
@@ -10407,12 +11588,12 @@ export function testesDoMisterComPostgres(): void {
         await expect(conversa.salvar(usuario('ana'), { avisosEscritos: 'loja' })).rejects.toBeInstanceOf(BadRequestException);
         // O jeito vira uma linha só, com os espaços apertados; os grupos saem na ordem da tela, sem repetir.
         const r = await conversa.salvar(usuario('ana'), { perfil: 'descontraido', jeito: '  Fale como sócio,\n sem formalidade.  ', avisosEscritos: ['fiscal', 'loja', 'loja'] });
-        expect(r.conversa).toEqual({ analisesProfundas: false, vozComEmocao: false, ligarPelaIa: false, iaForteNasTarefas: false, aprenderModelos: false, respostasEscritas: false, aprenderTarefas: false, imagemNaConversa: false, marketingGerente: false, marketingNoResumo: true,documentosLigado: true, documentosModo: 'sozinho', perfil: 'descontraido', jeito: 'Fale como sócio, sem formalidade.', avisosEscritos: ['loja', 'fiscal'], ficaDeOlho: false, resumoEntrega: 'botoes', responderAudio: false, pinACadaH: null });
+        expect(r.conversa).toEqual({ analisesProfundas: false, vozComEmocao: false, ligarPelaIa: false, iaForteNasTarefas: false, aprenderModelos: false, respostasEscritas: false, aprenderTarefas: false, imagemNaConversa: false, marketingGerente: false, marketingNoResumo: true, iaDecide: 'desligada', documentosLigado: true, documentosModo: 'sozinho', perfil: 'descontraido', jeito: 'Fale como sócio, sem formalidade.', avisosEscritos: ['loja', 'fiscal'], ficaDeOlho: false, resumoEntrega: 'botoes', responderAudio: false, pinACadaH: null });
         expect(auditados.filter((a) => a.acao === 'mister_conversa_alterada').at(-1)).toMatchObject({ detalhe: { antes: { perfil: 'hoje', jeito: null }, depois: { perfil: 'descontraido' } } });
         // Salvar só o perfil não apaga o jeito, os grupos nem o ajuste dos documentos.
         await conversa.salvar(usuario('ana'), { documentosModo: 'perguntar' });
         await conversa.salvar(usuario('ana'), { perfil: 'objetivo' });
-        expect(await conversa.daEmpresa(A)).toEqual({ analisesProfundas: false, vozComEmocao: false, ligarPelaIa: false, iaForteNasTarefas: false, aprenderModelos: false, respostasEscritas: false, aprenderTarefas: false, imagemNaConversa: false, marketingGerente: false, marketingNoResumo: true,documentosLigado: true, documentosModo: 'perguntar', perfil: 'objetivo', jeito: 'Fale como sócio, sem formalidade.', avisosEscritos: ['loja', 'fiscal'], ficaDeOlho: false, resumoEntrega: 'botoes', responderAudio: false, pinACadaH: null });
+        expect(await conversa.daEmpresa(A)).toEqual({ analisesProfundas: false, vozComEmocao: false, ligarPelaIa: false, iaForteNasTarefas: false, aprenderModelos: false, respostasEscritas: false, aprenderTarefas: false, imagemNaConversa: false, marketingGerente: false, marketingNoResumo: true, iaDecide: 'desligada', documentosLigado: true, documentosModo: 'perguntar', perfil: 'objetivo', jeito: 'Fale como sócio, sem formalidade.', avisosEscritos: ['loja', 'fiscal'], ficaDeOlho: false, resumoEntrega: 'botoes', responderAudio: false, pinACadaH: null });
         // M4d (mig 452): o "fica de olho" liga e desliga só com booleano (V15), sem mexer no resto.
         await expect(conversa.salvar(usuario('ana'), { ficaDeOlho: 'sim' })).rejects.toBeInstanceOf(BadRequestException);
         expect((await conversa.salvar(usuario('ana'), { ficaDeOlho: true })).conversa).toMatchObject({ ficaDeOlho: true, perfil: 'objetivo', avisosEscritos: ['loja', 'fiscal'] });

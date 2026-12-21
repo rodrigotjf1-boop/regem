@@ -7,6 +7,7 @@ import { hojeISO } from '../../common/data';
 import { RECURSO_DO_DOCUMENTO } from '../../common/documento-por-foto';
 import { CITADAS_NO_BLOCO, MotivoSemResposta, NivelDoMister, NotaDaSaida, TETOS, TEXTOS_DO_AGENTE, TrocaDaMemoria, tetoDaPergunta } from './mister-agente.regras';
 import { RECURSO_DA_FOTO_DO_MISTER } from './mister-midia.regras';
+import type { PorOnde } from './mister-tela';
 import { soDigitos } from './mister.regras';
 
 /** MIS-H-06: as leituras de mídia que contam no teto do dia da empresa (a foto, a lista lida da foto e o documento). */
@@ -51,8 +52,13 @@ export interface PerguntaNaFila {
   esperaS: number;
   /** MIS-H-04: o carimbo da pega (com os microssegundos) — o "dono" desta execução; o fim só grava com ele. */
   pegaEm?: string | null;
-  /** H3 (mig 574): o id da mensagem do Mister que a pessoa citou ao responder (só a API oficial manda); null = não citou. */
+  /** H3 (mig 574): o id da mensagem do Mister que a pessoa citou ao responder (só a API oficial manda); null = não citou.
+   * Na conversa da tela, `tela:<id>`: o assunto do cartão de "Para você" que ela abriu. */
   cita?: string | null;
+  /** AG2 (mig 595): por onde a pessoa perguntou — é por onde a resposta volta. */
+  origem?: PorOnde;
+  /** A loja da pessoa na hora da pergunta. */
+  unidadeId?: string | null;
 }
 
 export interface Trilha {
@@ -71,7 +77,7 @@ export interface Trilha {
 }
 
 const COLUNAS = sql`q.id, q.tenant_id as "tenantId", q.colaborador_id as "colaboradorId", q.nivel, q.telefone, q.wamid, q.pergunta, q.tentativas,
-                    extract(epoch from (now() - q.criado_em))::int as "esperaS", q.pega_em::text as "pegaEm", q.cita`;
+                    extract(epoch from (now() - q.criado_em))::int as "esperaS", q.pega_em::text as "pegaEm", q.cita, q.origem, q.unidade_id::text as "unidadeId"`;
 /**
  * Rodada 7, MIS-H-03 (ERR-660): quantas perguntas uma pessoa pode ter esperando (na fila ou sendo respondidas) — a rajada
  * passava inteira para a fila e para uma pega só (um `concluir` com dezenas de milhares de ids estourava o banco).
@@ -105,16 +111,16 @@ export class MisterFilaService {
   }
 
   /** Põe a pergunta na fila. Devolve `false` quando a mesma mensagem já tinha entrado. */
-  async enfileirar(dono: DonoDaPergunta, texto: string, chave: string | null, wamid: string | null, cita: string | null = null): Promise<boolean> {
+  async enfileirar(dono: DonoDaPergunta, texto: string, chave: string | null, wamid: string | null, cita: string | null = null, origem: PorOnde = 'whatsapp'): Promise<boolean> {
     const pergunta = String(texto ?? '').trim().slice(0, tetoDaPergunta(texto));
     // H3: o id citado é o da Meta (`wamid.…`) — o estranho ou longo não entra (nunca vira texto na conversa: só a chave da busca).
     const citada = typeof cita === 'string' && /^[\w.=:+/-]{1,200}$/.test(cita.trim()) ? cita.trim() : null;
     // MIS-H-03: o teto de pendências da pessoa conferido na MESMA instrução que insere (V98).
     const novas = linhas(
       await this.db.execute(sql`
-        insert into mister_pergunta (tenant_id, colaborador_id, unidade_id, nivel, telefone, chave, wamid, pergunta, cita)
+        insert into mister_pergunta (tenant_id, colaborador_id, unidade_id, nivel, telefone, chave, wamid, pergunta, cita, origem)
         select ${dono.tenantId}::uuid, ${dono.colaboradorId}::uuid, ${dono.unidadeId}::uuid, ${dono.nivel}, ${dono.telefone},
-               ${chave || randomUUID()}, ${wamid}, ${pergunta}, ${citada}
+               ${chave || randomUUID()}, ${wamid}, ${pergunta}, ${citada}, ${origem}
          where (select count(*) from mister_pergunta p
                  where p.tenant_id = ${dono.tenantId}::uuid and p.colaborador_id = ${dono.colaboradorId}::uuid
                    and p.situacao in ('na_fila', 'respondendo')) < ${PENDENTES_POR_PESSOA}
@@ -125,9 +131,15 @@ export class MisterFilaService {
     return novas.length > 0;
   }
 
+  /** Esta tentativa já entrou? (A tela manda de novo quando a resposta da rede se perde — V149.) */
+  async jaEntrou(chave: string): Promise<boolean> {
+    return linhas(await this.db.execute(sql`select 1 from mister_pergunta where chave = ${chave}`)).length > 0;
+  }
+
   /**
    * Pega a próxima conversa que espera: TODAS as perguntas dela que estão na fila, da mais antiga para a mais nova — ou
-   * null se não há o que pegar. A conversa que já está sendo respondida não entra.
+   * null se não há o que pegar. A conversa que já está sendo respondida não entra. O lote é de UMA origem só (a da pergunta mais
+   * antiga): o que foi perguntado na tela volta para a tela, e o do WhatsApp, para o WhatsApp.
    */
   async pegar(): Promise<PerguntaNaFila[] | null> {
     // ERR-647 (rodada 7, MIS-A-02): a pega junta as perguntas da PESSOA — a de um telefone que já não é o dela (trocou de celular,
@@ -151,13 +163,15 @@ export class MisterFilaService {
       const r = await this.db.transaction(async (tx: any) => {
         const [conversa] = linhas(
           await tx.execute(sql`
-            select v.tenant_id::text as "tenantId", v.colaborador_id::text as "colaboradorId"
+            select v.tenant_id::text as "tenantId", v.colaborador_id::text as "colaboradorId", fila.origem
               from mister_vinculo v
               join lateral (
-                select min(p.criado_em) as desde
+                select p.criado_em as desde, p.origem
                   from mister_pergunta p
                  where p.tenant_id = v.tenant_id and p.colaborador_id = v.colaborador_id and p.situacao = 'na_fila'
-              ) fila on fila.desde is not null
+                 order by p.criado_em, p.id
+                 limit 1
+              ) fila on true
              where not exists (
                      select 1 from mister_pergunta r
                       where r.tenant_id = v.tenant_id and r.colaborador_id = v.colaborador_id and r.situacao = 'respondendo')
@@ -174,10 +188,11 @@ export class MisterFilaService {
               update mister_pergunta q
                  set situacao = 'respondendo', pega_em = now(), tentativas = q.tentativas + 1, atualizado_em = now()
                where q.tenant_id = ${conversa.tenantId}::uuid and q.colaborador_id = ${conversa.colaboradorId}::uuid and q.situacao = 'na_fila'
+                 and q.origem = ${conversa.origem}
                  -- MIS-H-03: no máximo PENDENTES_POR_PESSOA por pega (as mais antigas); o resto espera a próxima.
                  and q.id in (select p.id from mister_pergunta p
                                where p.tenant_id = ${conversa.tenantId}::uuid and p.colaborador_id = ${conversa.colaboradorId}::uuid
-                                 and p.situacao = 'na_fila'
+                                 and p.situacao = 'na_fila' and p.origem = ${conversa.origem}
                                order by p.criado_em, p.id limit ${PENDENTES_POR_PESSOA})
               returning ${COLUNAS}, q.criado_em as "criadoEm"
             )
@@ -336,6 +351,26 @@ export class MisterFilaService {
     return lerAndamento(this.db, tenantId, colaboradorId);
   }
 
+  /** AG2 (mig 595): o cartão de "Para você" sobre o qual a pessoa está falando, como a mensagem do Mister que ela responde. */
+  private async assuntosDaTela(quem: { tenantId: string; colaboradorId: string }, ids: string[]): Promise<{ quando: string; texto: string }[]> {
+    try {
+      return linhas(
+        await this.db.execute(sql`
+          select t.texto, to_char(t.em at time zone ${FUSO_SQL}, 'DD/MM HH24:MI') as quando
+            from mister_tela t
+           where t.id in (${sql.join(
+             ids.map((i) => sql`${i}::uuid`),
+             sql`, `,
+           )})
+             and t.tenant_id = ${quem.tenantId}::uuid and t.colaborador_id = ${quem.colaboradorId}::uuid and t.de = 'mister'
+           order by t.em`),
+      ).map((l) => ({ quando: String(l.quando ?? ''), texto: String(l.texto ?? '') }));
+    } catch (e: any) {
+      this.logger.warn(`mister: o assunto do cartão não foi lido, a resposta vai sem ele (${e?.code ?? 'sem código'})`);
+      return [];
+    }
+  }
+
   /**
    * A limpeza diária: o texto com mais de 30 dias sai; a linha com mais de 90 também. Devolve quantas linhas mudaram.
    * Com o texto saem as PALAVRAS da pessoa que a trilha guardou no pedido às consultas (`busca` do estoque, `assunto` do
@@ -364,7 +399,14 @@ export class MisterFilaService {
     } catch (e: any) {
       if (e?.code !== '42P01') throw e;
     }
-    return semTexto.length + fora.length + enviadas.length;
+    // A conversa na tela (mig 595): 30 dias, como o texto das perguntas. Sem a tabela, não há conversa na tela.
+    let daTela: any[] = [];
+    try {
+      daTela = linhas(await this.db.execute(sql`delete from mister_tela where em < now() - interval '30 days' returning id`));
+    } catch (e: any) {
+      if (e?.code !== '42P01') throw e;
+    }
+    return semTexto.length + fora.length + enviadas.length + daTela.length;
   }
 
   /**
@@ -380,6 +422,8 @@ export class MisterFilaService {
   ): Promise<{ quando: string; texto: string }[]> {
     const ids = [...new Set(wamids.filter((w): w is string => typeof w === 'string' && w.length > 0))].slice(0, CITADAS_NO_BLOCO);
     if (!ids.length) return [];
+    const daTela = ids.map((i) => /^tela:([0-9a-f-]{36})$/i.exec(i)?.[1]).filter((i): i is string => !!i);
+    if (daTela.length) return this.assuntosDaTela(quem, daTela);
     try {
       const lidas = linhas(
         await this.db.execute(sql`

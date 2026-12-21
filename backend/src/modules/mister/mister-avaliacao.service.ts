@@ -1,11 +1,13 @@
-import { ConflictException, Inject, Injectable, Logger, NotFoundException, Optional, ServiceUnavailableException } from '@nestjs/common';
-import { sql } from 'drizzle-orm';
+import { BadRequestException, ConflictException, Inject, Injectable, Logger, NotFoundException, Optional, ServiceUnavailableException } from '@nestjs/common';
+import { SQL, sql } from 'drizzle-orm';
 import { DRIZZLE, DrizzleDB } from '../../db/drizzle.module';
 import { ehServidorLocal } from '../../common/modo';
 import { FalhaDaIa, IaEmpresaService, PedidoDeIa } from '../ia/ia-empresa.service';
 import { UsoDaChamada, custoEstimadoUsd } from '../ia/ia.regras';
 import { CASOS_DA_AVALIACAO, CasoDaAvaliacao, PerfilDaAvaliacao, ResultadoDoCaso, conferirCaso, conversaDaAvaliacao, executarNaAvaliacao, versaoDasInstrucoes } from './mister-avaliacao-casos';
-import { modeloDasAnalises, modeloDasPerguntas, responderComFerramentas } from './mister-laco';
+import { DecisaoLida, lerDecisoes, lerLeituraUm, pedidoDaLeitura1, pedidoDaLeitura2, versaoDaDecisao } from './mister-decisao';
+import { CASOS_DA_DECISAO, CasoDaDecisao, ResultadoDaDecisao, VEZES_POR_CASO, casoDoPisoPassa, conferirCasoDaDecisao, fatoDoCaso } from './mister-decisao-casos';
+import { modeloDaDecisao, modeloDasAnalises, modeloDasPerguntas, responderComFerramentas } from './mister-laco';
 import { MisterInstrucoesService } from './mister-instrucoes.service';
 
 /**
@@ -58,9 +60,28 @@ const MOTIVO_DA_RODADA: Record<string, string> = {
   teto_atingido: 'a conta de IA da distribuição chegou ao limite de gasto',
 };
 
+/** As perguntas do Mister (148 fixas), ou a decisão do que vira mensagem (150 casos inventados). */
+export type ConjuntoDaAvaliacao = 'perguntas' | 'decisao';
+/** O que o console manda: ausente = as perguntas; valor desconhecido é recusado, nunca vira o padrão (V158). */
+export function conjuntoDaAvaliacao(v: unknown): ConjuntoDaAvaliacao {
+  if (v === undefined || v === '' || v === 'perguntas') return 'perguntas';
+  if (v === 'decisao') return 'decisao';
+  throw new BadRequestException('Conjunto de avaliação desconhecido.');
+}
+
 const linhas = (r: any) => (r?.rows ?? r ?? []) as any[];
 const semTabela = (e: any) => e?.code === '42P01' || e?.cause?.code === '42P01';
+const semColuna = (e: any) => e?.code === '42703' || e?.cause?.code === '42703';
 const unica = (e: any) => e?.code === '23505' || e?.cause?.code === '23505';
+
+/** O que cada caso devolve à rodada. */
+interface UmCaso {
+  resultado: ResultadoDoCaso | ResultadoDaDecisao;
+  uso: UsoDaChamada;
+  custo: number;
+  /** A chave parou: a rodada para também. */
+  paraARodada?: string;
+}
 
 @Injectable()
 export class MisterAvaliacaoService {
@@ -91,33 +112,95 @@ export class MisterAvaliacaoService {
    * (M2b) passa o texto e a versão dela.
    */
   async rodar(pedidaPor: string | null, comInstrucoes?: { texto: string; versao: string }): Promise<{ id: string; total: number }> {
-    if (ehServidorLocal()) throw new ServiceUnavailableException('A avaliação do Mister só roda na nuvem.');
-    if (!this.ia.iaIncluidaDisponivel()) throw new ServiceUnavailableException('A chave de IA da distribuição não está configurada neste servidor.');
-    await this.vencerAsParadas();
+    await this.podeRodar();
     const instrucoes = comInstrucoes ?? (this.instrucoes ? await this.instrucoes.noAr() : null);
     const { consultas } = versaoDasInstrucoes();
     const versao = instrucoes?.versao ?? versaoDasInstrucoes().versao;
     const modelos = modelosDaRodada();
     const modelo = nomeDosModelos(modelos);
     const casos = CASOS_DA_AVALIACAO;
-    let id: string;
-    try {
-      const [l] = linhas(
-        await this.db.execute(sql`
-          insert into mister_avaliacao (pedida_por, versao, consultas, modelo, total)
-          values (${pedidaPor ? String(pedidaPor).slice(0, 80) : null}, ${versao}, ${consultas}, ${modelo}, ${casos.length})
-          returning id::text as id`),
-      );
-      id = String(l.id);
-    } catch (e: any) {
-      if (unica(e)) throw new ConflictException('Já tem uma avaliação rodando. Espere ela terminar.');
-      if (semTabela(e)) throw new ServiceUnavailableException('A avaliação ainda não está disponível neste servidor (falta a migration 424).');
-      throw e;
-    }
+    const id = await this.abrir(sql`
+      insert into mister_avaliacao (pedida_por, versao, consultas, modelo, total)
+      values (${pedidaPor ? String(pedidaPor).slice(0, 80) : null}, ${versao}, ${consultas}, ${modelo}, ${casos.length})
+      returning id::text as id`);
     void this.executar(id, modelos.perguntas, casos, instrucoes?.texto, modelos.maior).catch((e: any) =>
       this.logger.error(`avaliação ${id}: a rodada parou — ${e?.message ?? e}`, e?.stack),
     );
     return { id, total: casos.length };
+  }
+
+  private async podeRodar(): Promise<void> {
+    if (ehServidorLocal()) throw new ServiceUnavailableException('A avaliação do Mister só roda na nuvem.');
+    if (!this.ia.iaIncluidaDisponivel()) throw new ServiceUnavailableException('A chave de IA da distribuição não está configurada neste servidor.');
+    await this.vencerAsParadas();
+  }
+
+  private async abrir(inserir: SQL): Promise<string> {
+    try {
+      const [l] = linhas(await this.db.execute(inserir));
+      return String(l.id);
+    } catch (e: any) {
+      if (unica(e)) throw new ConflictException('Já tem uma avaliação rodando. Espere ela terminar.');
+      if (semTabela(e) || semColuna(e)) throw new ServiceUnavailableException('A avaliação ainda não está disponível neste servidor (falta uma migration).');
+      throw e;
+    }
+  }
+
+  /**
+   * A rodada da DECISÃO (AG2, passo 3): os casos inventados da IA que escolhe o que vira mensagem, cada um 4 vezes, pelas duas
+   * leituras de verdade (o mesmo pedido da loja). É o portão: mudou a instrução ou o modelo, roda de novo antes de valer.
+   */
+  async rodarDecisao(pedidaPor: string | null): Promise<{ id: string; total: number }> {
+    await this.podeRodar();
+    const modelos = { um: modeloDasPerguntas(), dois: modeloDaDecisao() };
+    const id = await this.abrir(sql`
+      insert into mister_avaliacao (conjunto, pedida_por, versao, consultas, modelo, total)
+      values ('decisao', ${pedidaPor ? String(pedidaPor).slice(0, 80) : null}, ${versaoDaDecisao()}, 0, ${nomeDosModelos({ perguntas: modelos.um, maior: modelos.dois === modelos.um ? null : modelos.dois })}, ${CASOS_DA_DECISAO.length})
+      returning id::text as id`);
+    void this.executarDecisao(id, modelos, CASOS_DA_DECISAO).catch((e: any) => this.logger.error(`avaliação ${id}: a rodada da decisão parou — ${e?.message ?? e}`, e?.stack));
+    return { id, total: CASOS_DA_DECISAO.length };
+  }
+
+  /** Exposto para o teste. */
+  async executarDecisao(id: string, modelos: { um: string; dois: string }, casos: readonly CasoDaDecisao[]): Promise<void> {
+    await this.porTodos(id, casos, (c) => this.umaDecisao(c, modelos));
+  }
+
+  private async umaDecisao(c: CasoDaDecisao, modelos: { um: string; dois: string }): Promise<UmCaso> {
+    const uso: UsoDaChamada = { entrada: 0, cacheEscrita: 0, cacheLeitura: 0, saida: 0 };
+    const t0 = Date.now();
+    // O aviso obrigatório: quem confere é a regra do código. Não gasta IA nenhuma.
+    if (c.tipo === 'piso') {
+      const passou: DecisaoLida = { destino: 'agora', quer: 100, motivo: '', pesou: null };
+      const resultado = conferirCasoDaDecisao(c, [casoDoPisoPassa(c) ? passou : null], 0);
+      return { resultado, uso, custo: 0 };
+    }
+    let custo = 0;
+    let paraARodada: string | undefined;
+    const pedir = async (p: PedidoDeIa): Promise<string | null> => {
+      try {
+        const r = await this.ia.pedirPelaDistribuicao(p);
+        uso.entrada += r.uso.entrada;
+        uso.cacheEscrita += r.uso.cacheEscrita;
+        uso.cacheLeitura += r.uso.cacheLeitura;
+        uso.saida += r.uso.saida;
+        custo += custoEstimadoUsd(p.modelo, r.uso) ?? 0;
+        return r.texto;
+      } catch (e: any) {
+        if (e instanceof FalhaDaIa && PARA_A_RODADA.includes(e.motivo)) paraARodada = e.motivo;
+        return null;
+      }
+    };
+    const fato = fatoDoCaso(c);
+    const vezes: (DecisaoLida | null)[] = [];
+    for (let i = 0; i < VEZES_POR_CASO && !paraARodada; i++) {
+      const um = await pedir(pedidoDaLeitura1(modelos.um, fato, c.momento));
+      const leitura = um === null ? null : lerLeituraUm(um);
+      const dois = leitura && !paraARodada ? await pedir(pedidoDaLeitura2(modelos.dois, [{ fato, leitura }], c.pessoa, c.momento)) : null;
+      const falas = c.pessoa.disse.map((d) => d.codigo);
+      vezes.push(dois === null ? null : (lerDecisoes(dois, [fato.codigo], falas).get(fato.codigo) ?? null));
+    }
+    return { resultado: conferirCasoDaDecisao(c, vezes, Date.now() - t0), uso, custo, paraARodada };
   }
 
   /**
@@ -125,12 +208,16 @@ export class MisterAvaliacaoService {
    * (H2): o modelo da análise e da tarefa, como na produção; sem ele, tudo em `modelo`.
    */
   async executar(id: string, modelo: string, casos: CasoDaAvaliacao[], instrucoes?: string, maior: string | null = null): Promise<void> {
+    await this.porTodos(id, casos, (caso) => this.umaPergunta(caso, modelo, instrucoes, maior));
+  }
+
+  private async porTodos<C>(id: string, casos: readonly C[], um: (caso: C) => Promise<UmCaso>): Promise<void> {
     let parar: string | null = null;
     let proxima = 0;
     const trabalhar = async () => {
       while (!parar && proxima < casos.length) {
         const caso = casos[proxima++];
-        const r = await this.umaPergunta(caso, modelo, instrucoes, maior);
+        const r = await um(caso);
         if (r.paraARodada) {
           parar = r.paraARodada;
           return;
@@ -151,7 +238,7 @@ export class MisterAvaliacaoService {
     modelo: string,
     instrucoes?: string,
     maior: string | null = null,
-  ): Promise<{ resultado: ResultadoDoCaso; uso: UsoDaChamada; custo: number; paraARodada?: string }> {
+  ): Promise<UmCaso> {
     const perfil = caso.perfil ?? PADRAO;
     const uso: UsoDaChamada = { entrada: 0, cacheEscrita: 0, cacheLeitura: 0, saida: 0 };
     // H2: o custo de CADA chamada pelo modelo que ela usou de fato (a rodada mistura dois modelos de preços diferentes).
@@ -188,13 +275,13 @@ export class MisterAvaliacaoService {
       [],
       caso.pergunta,
     );
-    const resultado = conferirCaso(caso, fim, Date.now() - t0);
+    const resultado: ResultadoDoCaso = conferirCaso(caso, fim, Date.now() - t0);
     // H2: o caso que passou pelo modelo maior diz qual (o console separa o que o maior acertou do que o menor acertou).
     if (usouOMaior) resultado.modelo = maior!;
     return { resultado, uso, custo, paraARodada };
   }
 
-  private async gravarCaso(id: string, r: ResultadoDoCaso, uso: UsoDaChamada, custo: number): Promise<boolean> {
+  private async gravarCaso(id: string, r: ResultadoDoCaso | ResultadoDaDecisao, uso: UsoDaChamada, custo: number): Promise<boolean> {
     // Somas no banco (as perguntas em paralelo gravam na mesma linha) e só enquanto a rodada está de pé. Devolve se gravou.
     const gravou = linhas(
       await this.db.execute(sql`
@@ -226,29 +313,44 @@ export class MisterAvaliacaoService {
   }
 
   /** As últimas rodadas, a versão de agora e se há chave — para o cartão do console. Nunca o texto de loja nenhuma. */
-  async lista() {
+  async lista(conjunto: ConjuntoDaAvaliacao = 'perguntas') {
+    if (conjunto === 'decisao') return this.listaDaDecisao();
     // M2b: a versão "de agora" é a do texto no ar (o do código com as trocas publicadas).
     const doCodigo = versaoDasInstrucoes();
     const atual = this.instrucoes ? { versao: (await this.instrucoes.noAr()).versao, consultas: doCodigo.consultas } : doCodigo;
     const base = { versaoAtual: atual, total: CASOS_DA_AVALIACAO.length, chaveDaDistribuicao: this.ia.iaIncluidaDisponivel(), modelo: nomeDosModelos(modelosDaRodada()), prazoMin: PRAZO_DA_RODADA_MIN };
-    let rodadas: any[] = [];
-    try {
-      rodadas = linhas(
+    const rodadas = await this.rodadas('perguntas');
+    return rodadas ? { ...base, disponivel: true, rodadas } : { ...base, disponivel: false, rodadas: [] };
+  }
+
+  private async listaDaDecisao() {
+    const modelos = { perguntas: modeloDasPerguntas(), maior: modeloDaDecisao() === modeloDasPerguntas() ? null : modeloDaDecisao() };
+    const base = { versaoAtual: { versao: versaoDaDecisao(), consultas: 0 }, total: CASOS_DA_DECISAO.length, chaveDaDistribuicao: this.ia.iaIncluidaDisponivel(), modelo: nomeDosModelos(modelos), prazoMin: PRAZO_DA_RODADA_MIN };
+    const rodadas = await this.rodadas('decisao');
+    return rodadas ? { ...base, disponivel: true, rodadas } : { ...base, disponivel: false, rodadas: [] };
+  }
+
+  /** As últimas do conjunto, ou null quando este servidor ainda não tem a tabela (ou a coluna do conjunto, que só falta à decisão). */
+  private async rodadas(conjunto: ConjuntoDaAvaliacao): Promise<any[] | null> {
+    const ler = async (filtro: SQL): Promise<any[]> =>
+      linhas(
         await this.db.execute(sql`
           select id::text as id, ${situacaoLida} as situacao, iniciada_em as "iniciadaEm", terminada_em as "terminadaEm", pedida_por as "pedidaPor",
                  versao, consultas, modelo, total, feitas, acertos, motivo, custo_usd::float8 as "custoUsd",
                  (select coalesce(jsonb_agg(jsonb_build_object('pergunta', c ->> 'pergunta', 'falha', c -> 'falhas' ->> 0)), '[]'::jsonb)
                     from (select c from jsonb_array_elements(casos) c where (c ->> 'ok')::boolean is false limit 2) x) as "oQueFalhou",
                  (select count(*)::int from jsonb_array_elements(casos) c where (c ->> 'ok')::boolean is false) as falhas
-            from mister_avaliacao
+            from mister_avaliacao ${filtro}
            order by iniciada_em desc
            limit 10`),
-      );
+      ).map(rodadaDaLista);
+    try {
+      return await ler(sql`where conjunto = ${conjunto}`);
     } catch (e: any) {
-      if (!semTabela(e)) throw e;
-      return { ...base, disponivel: false, rodadas: [] };
+      if (semTabela(e)) return null;
+      if (!semColuna(e)) throw e;
+      return conjunto === 'perguntas' ? ler(sql``) : null;
     }
-    return { ...base, disponivel: true, rodadas: rodadas.map(rodadaDaLista) };
   }
 
   /** Uma rodada com as perguntas, para a gaveta "Ver as 40". */
@@ -267,9 +369,9 @@ export class MisterAvaliacaoService {
       throw e;
     }
     if (!l) throw new NotFoundException('Avaliação não encontrada.');
-    const casos = (Array.isArray(l.casos) ? l.casos : []) as ResultadoDoCaso[];
+    const casos = (Array.isArray(l.casos) ? l.casos : []) as (ResultadoDoCaso | ResultadoDaDecisao)[];
     // Na ordem das perguntas (em paralelo, elas terminam fora de ordem).
-    const ordem = new Map(CASOS_DA_AVALIACAO.map((c, i) => [c.id, i]));
+    const ordem = new Map([...CASOS_DA_AVALIACAO, ...CASOS_DA_DECISAO].map((c, i) => [c.id, i]));
     casos.sort((a, b) => (ordem.get(a.id) ?? 999) - (ordem.get(b.id) ?? 999));
     return { ...rodadaDaLista(l), casos };
   }

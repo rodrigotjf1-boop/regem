@@ -339,6 +339,32 @@ export function falaDaPessoa(pergunta: unknown): string {
 }
 
 /**
+ * A pergunta como a TELA a mostra (a conversa na tela): o que a pessoa escreveu, com uma marca curta no lugar das explicações
+ * que vão à IA — 🎧 o áudio transcrito, 📷 o que a foto mostra, ↪ o que ela encaminhou.
+ */
+export function perguntaParaATela(pergunta: unknown): string {
+  const ditas: string[] = [];
+  let naFoto = false;
+  for (const linha of String(pergunta ?? '').split('\n')) {
+    if (linha.startsWith(MARCA_DA_FOTO)) {
+      naFoto = true;
+      ditas.push(`📷 ${linha.slice(MARCA_DA_FOTO.length).trim()}`);
+    } else if (naFoto) {
+      const fim = FIM_DA_FOTO.find((f) => linha.startsWith(f));
+      if (fim === ESCREVEU_JUNTO || fim === LEGENDA_ENCAMINHADA) ditas.push(linha.slice(fim.length));
+      if (fim) naFoto = false;
+    } else if (linha.startsWith(MARCA_DO_AUDIO)) ditas.push(`🎧 ${linha.slice(MARCA_DO_AUDIO.length).trim()}`);
+    else if (linha.startsWith(MARCA_DA_ENCAMINHADA)) {
+      const resto = linha.slice(MARCA_DA_ENCAMINHADA.length).trim();
+      // A nota do áudio encaminhado fala da linha de cima: a transcrição já está na tela, com a marca de encaminhada.
+      if (resto.startsWith(NOTA_DO_AUDIO_ENCAMINHADO)) ditas.push(`↪ Áudio encaminhado: ${(ditas.pop() ?? '').replace(/^🎧 /, '')}`);
+      else ditas.push(`↪ Encaminhada: ${resto.startsWith(NOTA_DO_TEXTO_ENCAMINHADO) ? resto.slice(NOTA_DO_TEXTO_ENCAMINHADO.length).trim() : resto}`);
+    } else ditas.push(linha);
+  }
+  return ditas.join('\n').trim();
+}
+
+/**
  * A pessoa mandou SÓ texto de fora (encaminhou, ou mandou uma foto sem escrever nada)? Então ninguém pediu para anotar nem para
  * mudar regra: o servidor recusa a ferramenta que grava isso, diga a IA o que disser.
  */

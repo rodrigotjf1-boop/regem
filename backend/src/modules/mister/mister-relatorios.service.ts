@@ -45,6 +45,7 @@ import {
   textoDasFichasNovas,
   textoDoBoletim,
 } from './mister-relatorios.regras';
+import { esperaDoRelatorio, estaQuieto, lerQuieto, Quieto } from './mister-silencio';
 import { lerDiaDaAgenda } from './mister-clima-eventos.leitura';
 import type { EscopoDoMister } from './mister-ferramentas.service';
 import {
@@ -165,14 +166,18 @@ export class MisterRelatoriosService implements OnModuleInit {
     await this.fecharInterrompidos();
     const ligadas = (await this.config.ligadas()).filter((l) => !soEmpresas || soEmpresas.includes(l.tenantId));
     const relogio = agoraNaOperacao(agora);
-    const devidas = ligadas.map((l) => ({ ...l, devido: relatorioDevido(l.tipo, l.regra, relogio) })).filter((l) => l.devido);
+    // O horário de ficar quieto (mig 595): o relatório marcado para dentro dele sai no fim dele, com o período de sempre.
+    const quietos = await this.quietos(ligadas.map((l) => l.tenantId));
+    const devidas = ligadas.filter((l) => relatorioDevido(l.tipo, l.regra, relogio) || [...(quietos.get(l.tenantId)?.values() ?? [])].some((q) => this.devidoPara(l, q, agora)));
     if (!devidas.length) return fim;
     // A chave geral do número do Mister: desligada, nada sai (e nada se gasta).
     if (!(await this.numero.ler()).ligado) return fim;
     for (const d of devidas) {
       fim.devidos++;
       for (const pessoa of await this.quemRecebe(d.tenantId)) {
-        const r = await this.fazer(d.tenantId, d.tipo, d.regra, d.devido!, pessoa, agora);
+        const devido = this.devidoPara(d, quietos.get(d.tenantId)?.get(pessoa.colaboradorId) ?? null, agora);
+        if (!devido) continue;
+        const r = await this.fazer(d.tenantId, d.tipo, d.regra, devido, pessoa, agora);
         if (r === null) continue;
         fim.feitos++;
         if (r === 'convite') fim.convites++;
@@ -181,6 +186,34 @@ export class MisterRelatoriosService implements OnModuleInit {
       }
     }
     return fim;
+  }
+
+  /** O relatório que vence agora para UMA pessoa: no horário de ficar quieto dela, espera o fim. */
+  private devidoPara(l: { tipo: TipoDeRelatorio; regra: RegraDoRelatorio }, q: Quieto | null, agora: Date): RelatorioDevido | null {
+    if (!q) return relatorioDevido(l.tipo, l.regra, agoraNaOperacao(agora));
+    if (estaQuieto(q, horaNoFuso(agora))) return null;
+    return relatorioDevido(l.tipo, l.regra, agoraNaOperacao(new Date(agora.getTime() - esperaDoRelatorio(q, l.regra.hora) * 60_000)));
+  }
+
+  /** Os horários de ficar quieto das empresas: empresa → pessoa → horário. Sem ler, ninguém espera. */
+  private async quietos(tenantIds: string[]): Promise<Map<string, Map<string, Quieto>>> {
+    const fora = new Map<string, Map<string, Quieto>>();
+    if (!tenantIds.length) return fora;
+    try {
+      const lidas = linhas(
+        await this.db.execute(sql`
+          select tenant_id::text as "tenantId", colaborador_id::text as "colaboradorId", quieto_das as das, quieto_as as "as"
+            from mister_preferencia
+           where quieto_das is not null and tenant_id in (${sql.join([...new Set(tenantIds)].map((t) => sql`${t}::uuid`), sql`, `)})`),
+      );
+      for (const l of lidas) {
+        const q = lerQuieto(l.das, l.as);
+        if (q) fora.set(l.tenantId, (fora.get(l.tenantId) ?? new Map<string, Quieto>()).set(l.colaboradorId, q));
+      }
+    } catch (e: any) {
+      if (e?.code !== '42P01' && e?.cause?.code !== '42P01') this.logger.error(`os horários de ficar quieto não foram lidos (os relatórios saem na hora marcada) — ${e?.message ?? e}`);
+    }
+    return fora;
   }
 
   /**

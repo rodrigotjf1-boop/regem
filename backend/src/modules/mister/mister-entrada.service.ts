@@ -491,6 +491,20 @@ export class MisterEntradaService {
     return { desfecho: 'modelo_nao_achado' };
   }
 
+  /** Este id é de um botão que alguém trata? (a tela "Para você" só entrega botão conhecido) */
+  ehBotaoDaTela(botaoId: string): boolean {
+    return [...this.botoes.keys()].some((prefixo) => botaoId.startsWith(prefixo));
+  }
+
+  /**
+   * O toque dado na TELA "Para você": o mesmo dono do botão do WhatsApp, com as conferências dele. Não abre a janela de 24 horas
+   * (só a mensagem da pessoa no WhatsApp abre). Devolve false quando o dono não acha o que o botão aponta; o erro sobe para a tela.
+   */
+  async tocarPelaTela(botaoId: string, quem: QuemTocou): Promise<boolean> {
+    const dono = [...this.botoes.entries()].find(([prefixo]) => botaoId.startsWith(prefixo));
+    return dono ? dono[1](botaoId, quem) : false;
+  }
+
   /** O toque num botão da conversa: a mensagem renova a janela de 24 horas do telefone; quem trata o botão responde. */
   private async tocouBotao(tel: string, botaoId: string, tratar: TratarBotao, vinculos: Vinculo[], wamid: string | null): Promise<{ desfecho: Desfecho; tenantId?: string | null }> {
     await this.db.execute(sql`update mister_vinculo set ultima_entrada_em = now() where telefone = ${tel} and ligado_em is not null`);
@@ -855,18 +869,8 @@ export class MisterEntradaService {
       const nova = await this.fila.enfileirar({ tenantId: v.tenantId, colaboradorId: v.colaboradorId, unidadeId: v.unidadeId ?? null, nivel: v.nivel, telefone: tel }, daFoto.pergunta, chave, wamid, cita);
       return { desfecho: nova ? 'pergunta' : 'repetida', tenantId: v.tenantId };
     }
-    if (ehPararAvisos(texto)) {
-      await this.db.execute(sql`update mister_vinculo set pausado_em = coalesce(pausado_em, now()), atualizado_em = now() where id = ${v.id}::uuid`);
-      await this.auditar(v, 'mister_whatsapp_parou', tel);
-      await this.responder(tel, { texto: TEXTOS.parou(nome) });
-      return { desfecho: 'parou', tenantId: v.tenantId };
-    }
-    if (ehVoltarAvisos(texto)) {
-      await this.db.execute(sql`update mister_vinculo set pausado_em = null, atualizado_em = now() where id = ${v.id}::uuid`);
-      await this.auditar(v, 'mister_whatsapp_voltou', tel);
-      await this.responder(tel, { texto: TEXTOS.voltou(nome) });
-      return { desfecho: 'voltou', tenantId: v.tenantId };
-    }
+    const comando = await this.comandoDosAvisos(tel, v, texto, 'whatsapp');
+    if (comando) return { desfecho: comando, tenantId: v.tenantId };
     if (!texto.trim()) {
       // Mensagem sem texto (áudio, foto, figurinha, reação): o Mister diz que só lê texto, no máximo uma vez a cada
       // meia hora (gravação condicional; o relógio é a coluna `provisoria_em` da conversa).
@@ -891,7 +895,33 @@ export class MisterEntradaService {
     return { desfecho: nova ? 'pergunta' : 'repetida', tenantId: v.tenantId };
   }
 
-  private async auditar(v: Vinculo, acao: string, tel: string): Promise<void> {
+  /** PARAR AVISOS e VOLTAR AVISOS: valem na hora, sem IA. Null quando o texto não é um deles. */
+  private async comandoDosAvisos(tel: string, v: Vinculo, texto: string, origem: 'whatsapp' | 'web'): Promise<Desfecho | null> {
+    if (ehPararAvisos(texto)) {
+      await this.db.execute(sql`update mister_vinculo set pausado_em = coalesce(pausado_em, now()), atualizado_em = now() where id = ${v.id}::uuid`);
+      await this.auditar(v, 'mister_whatsapp_parou', tel, origem);
+      await this.responder(tel, { texto: TEXTOS.parou(primeiroNome(v.nome)) });
+      return 'parou';
+    }
+    if (ehVoltarAvisos(texto)) {
+      await this.db.execute(sql`update mister_vinculo set pausado_em = null, atualizado_em = now() where id = ${v.id}::uuid`);
+      await this.auditar(v, 'mister_whatsapp_voltou', tel, origem);
+      await this.responder(tel, { texto: TEXTOS.voltou(primeiroNome(v.nome)) });
+      return 'voltou';
+    }
+    return null;
+  }
+
+  /** O mesmo comando escrito na conversa da tela: o que ele responde, ou null quando o texto não é comando. */
+  async comandoPelaTela(quem: QuemTocou, texto: string): Promise<Resposta[] | null> {
+    if (!ehPararAvisos(texto) && !ehVoltarAvisos(texto)) return null;
+    const meu = quem.vinculos[0];
+    const v = (await this.vinculosDoTelefone(quem.telefone)).find((x) => x.tenantId === meu.tenantId && x.colaboradorId === meu.colaboradorId);
+    if (!v) return null;
+    return (await this.numero.comEco(quem.telefone, () => this.comandoDosAvisos(quem.telefone, v, texto, 'web'))).respostas;
+  }
+
+  private async auditar(v: Vinculo, acao: string, tel: string, origem: 'whatsapp' | 'web' = 'whatsapp'): Promise<void> {
     await this.auditoria?.registrar({
       tenantId: v.tenantId,
       atorId: v.colaboradorId,
@@ -899,7 +929,7 @@ export class MisterEntradaService {
       acao,
       entidadeTipo: 'mister_vinculo',
       entidadeId: v.id,
-      origem: 'whatsapp',
+      origem,
       detalhe: { final: tel.slice(-4) },
     });
   }
