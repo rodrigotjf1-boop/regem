@@ -6111,6 +6111,16 @@ export function testesDoMisterComPostgres(): void {
       const vaiPara = (tipo: string, destinos: string[]) => avisosConfig.salvar(ana(), { regras: [{ tipo, ligado: true, destinos, escalaMin: null, escalaPara: [], ...(tipo === 'boleto_vencendo' ? { parametro: 3 } : {}) }] });
       const impressora = (chave: string, nome = 'Cozinha') => incidente('impressora_parada', `srv:1:impressora:${chave}`, { evidencia: { impressora: nome } });
       const ids = (t: { itens: { id: string }[] }) => t.itens.map((i) => i.id);
+      // A mesma rotina manda, às segundas das 08:30 às 11:30, "o que eu guardei esta semana". O teste que roda a rotina
+      // num instante relativo ao agora (o fim do silêncio, a volta do "Agora não") marca a lista daquele dia como já
+      // enviada, senão a contagem de mensagens depende do dia e da hora em que a suíte roda (ERR-1852).
+      const semanaJaSaiu = (quando: Date) =>
+        q(
+          `insert into mister_preferencia (tenant_id, colaborador_id, guardei_em)
+           select tenant_id, colaborador_id, $2::date from mister_vinculo where tenant_id = $1
+           on conflict (tenant_id, colaborador_id) do update set guardei_em = excluded.guardei_em`,
+          [A, dataNoFuso(quando)],
+        );
       const zerar = async () => {
         const c = await pool.connect();
         try {
@@ -6278,6 +6288,7 @@ export function testesDoMisterComPostgres(): void {
         avisosPv.incidentes = [impressora('1'), incidente('servidor_sem_sinal', 'srv:1', { esperando: 2 })];
         await avisosPv.volta([A]);
         numero.pedidos.length = 0;
+        await semanaJaSaiu(daqui(62));
         // Antes do fim, nada. No fim, duas rotinas ao mesmo tempo: uma mensagem.
         expect((await guardados.volta(daqui(30), A)).fins).toBe(0);
         const [r1, r2] = await Promise.all([guardados.volta(daqui(62), A), guardados.volta(daqui(62), A)]);
@@ -6306,6 +6317,7 @@ export function testesDoMisterComPostgres(): void {
         avisosPv.incidentes = [impressora('1')];
         await avisosPv.volta([A]);
         numero.pedidos.length = 0;
+        await semanaJaSaiu(daqui(62));
         numero.responder = (p) => (p.url.endsWith('/messages') ? { status: 500, corpo: { error: { code: 131000, message: 'Something went wrong' } } } : undefined);
         expect((await guardados.volta(daqui(62), A)).fins).toBe(0);
         numero.responder = () => undefined;
@@ -6392,6 +6404,7 @@ export function testesDoMisterComPostgres(): void {
         const antes = new Date(new Date(volta!).getTime() - 60_000);
         const depois = new Date(new Date(volta!).getTime() + 60_000);
         await q(`update mister_vinculo set ultima_entrada_em = $2 where colaborador_id = $1`, [pessoa.ana, antes]);
+        await semanaJaSaiu(depois); // amanhã às 08:31: numa segunda, a lista da semana sairia junto
         expect((await guardados.volta(antes, A)).voltaram).toBe(0);
         const [r1, r2] = await Promise.all([guardados.volta(depois, A), guardados.volta(depois, A)]);
         expect(r1.voltaram + r2.voltaram).toBe(1);

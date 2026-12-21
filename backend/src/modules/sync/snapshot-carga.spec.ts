@@ -171,7 +171,7 @@ descrever('EDGE-R1-32 — os cursores depois da carga (Postgres)', () => {
     await c.query('commit');
     const marca = (await c.query('select kc from _snapshot_linhas where tb = $1 and id = $2', ['movimento_estoque', s1.id])).rows;
     expect(marca).toHaveLength(1);
-    expect(marca[0].kc.toISOString()).toBe('2026-12-01T10:30:00.000Z');
+    expect(new Date(marca[0].kc).toISOString()).toBe('2026-12-01T10:30:00.000Z');
   });
 
   it('o daemon posiciona os cursores por estas consultas — o envio só nas tabelas que estavam vazias antes da carga', () => {

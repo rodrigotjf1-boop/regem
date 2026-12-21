@@ -22,6 +22,9 @@
 > inclusive o marcado "depois do `.exe` 1.30.21" — a loja que só atualiza pelo ícone não tem nada disto. O que entrar depois do
 > #1824 vai marcado "**depois do `.exe` 1.30.22**".
 
+- **A biblioteca do banco (drizzle-orm) na versão 0.45 (20/12; sem migration) — depois do `.exe` 1.30.22; vale na nuvem com o
+  deploy do merge e, na loja, com o próximo `.zip`.** Nada muda para quem usa. O erro e as datas do banco chegam aos serviços como
+  antes, por um arquivo só (`backend/src/db/contrato-do-banco.ts`). Sem `.exe`: o sincronismo não usa essa biblioteca.
 - **A pausa da 99 "até o fim do dia" vai até a loja fechar, não até 23:59 (20/12; ERR-1849; sem migration) — depois do `.exe`
   1.30.22; a garantia da nuvem vale com o deploy do merge.** Em 19/12 o Regem reabriu a 99 às 23:59 com a loja aberta até 00:30. O
   "⏸ Pausar", o Mister e a pausa do dia especial passam a usar a hora em que a loja fecha pelo horário da semana; a nuvem adia a
