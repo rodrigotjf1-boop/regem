@@ -159,7 +159,7 @@ try {
     assert.equal(falta('pagamento', est({ formasCartao: [] }, { forma: 'cartao' })), null);
     assert.equal(falta('pagamento', est({}, { cupomFiscal: true, cpf: '123' })).campo, 'cpf');
     assert.equal(falta('pagamento', est({}, { cupomFiscal: true, cpf: '123.456.789-09' })), null);
-    assert.equal(falta('pagamento', est({}, { cupomFiscal: true, cpf: '36219750000104' })), null);
+    assert.equal(falta('pagamento', est({}, { cupomFiscal: true, cpf: '11222333000181' })), null);
     // O CNPJ com letras que confere (AG0, C4 — o exemplo oficial da Receita): a nota ainda não sai com ele, com o motivo.
     assert.deepEqual(falta('pagamento', est({}, { cupomFiscal: true, cpf: '12.abc.345/01de-35' })), {
       campo: 'cpf',

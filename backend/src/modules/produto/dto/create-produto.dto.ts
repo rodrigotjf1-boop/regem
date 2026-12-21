@@ -14,6 +14,7 @@ import {
   MinLength,
   ValidateNested,
 } from 'class-validator';
+import { CCLASSTRIB_ACEITOS } from '../../fiscal/ibscbs-classificacao';
 
 export class VariacaoDto {
   @IsString()
@@ -166,6 +167,9 @@ export class CreateProdutoDto {
   @IsOptional() @IsString() cstIcms?: string;
   @IsOptional() @IsString() unidadeTrib?: string;
   @IsOptional() @IsNumber() aliqIcms?: number;
+  // IBS/CBS (mig 601): a classificação escolhida pela loja, da lista fechada do Regem. null = voltar à sugestão pela família;
+  // ausente = manter (V16). Fora da lista = 400 (V158).
+  @IsOptional() @IsIn([...CCLASSTRIB_ACEITOS]) ibscbsCClassTrib?: string | null;
 
   @IsOptional()
   @IsString()

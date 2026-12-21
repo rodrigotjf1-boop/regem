@@ -22,6 +22,14 @@
 > inclusive o marcado "depois do `.exe` 1.30.21" — a loja que só atualiza pelo ícone não tem nada disto. O que entrar depois do
 > #1824 vai marcado "**depois do `.exe` 1.30.22**".
 
+- **O IBS e a CBS na NFC-e do Simples (21/12; mig 601, das duas pontas) — depois do `.exe` 1.30.22; vale na nuvem com o deploy
+  do merge e, na loja, com o próximo `.zip`.** A loja do Simples (CRT 1, sem o regime regular) passa a mandar na nota o IBS e a
+  CBS de cada item (o grupo do Simples, com a alíquota do Anexo I pela RBT12), a atividade e o total; em produção, a partir de
+  01/03/2027, a nota sem o grupo completo é recusada com o motivo. A Configuração fiscal ganha "IBS e CBS do Simples" (regime,
+  atividade, RBT12 do PGDAS-D e a alíquota calculada) e o produto ganha a classificação (`cClassTrib`) no Fiscal. A nuvem calcula a
+  alíquota e ela desce à loja na `fiscal_config`; as colunas novas da `produto` e da `fiscal_config` entram no servidor da loja pela
+  reconciliação do sync (sem mudar o daemon). **Pede o `.zip`** (a nota do servidor da loja é montada pelo código dele) **antes de
+  01/03/2027**. Sem `.exe`. A migration é das duas pontas: na nuvem ANTES do merge; na loja, entra com o `.zip`.
 - **A biblioteca do banco (drizzle-orm) na versão 0.45 (20/12; sem migration) — depois do `.exe` 1.30.22; vale na nuvem com o
   deploy do merge e, na loja, com o próximo `.zip`.** Nada muda para quem usa. O erro e as datas do banco chegam aos serviços como
   antes, por um arquivo só (`backend/src/db/contrato-do-banco.ts`). Sem `.exe`: o sincronismo não usa essa biblioteca.

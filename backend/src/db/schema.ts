@@ -1520,6 +1520,9 @@ export const produto = pgTable('produto', {
   cstIcms: text('cst_icms'),
   unidadeTrib: text('unidade_trib'),
   aliqIcms: numeric('aliq_icms'),
+  // IBS/CBS (mig 601): a classificação escolhida pela loja (cClassTrib, 6 dígitos). null = a sugestão pela família
+  // (`fiscal/ibscbs-simples.ts`).
+  ibscbsCClassTrib: text('ibscbs_cclass_trib'),
   imagemRef: text('imagem_ref'),
   ativo: boolean('ativo').notNull().default(true),
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
@@ -2344,6 +2347,14 @@ export const fiscalConfig = pgTable('fiscal_config', {
   cscId: text('csc_id'),
   cscToken: text('csc_token'),
   certRef: text('cert_ref'),
+  // IBS/CBS da loja do Simples (mig 601; regras em `fiscal/ibscbs-simples.ts`): o regime (sn_sem_regular | sn_com_regular), a
+  // atividade do Simples (cAtivSN), a RBT12 do PGDAS-D informada para UMA competência (AAAA-MM) e a FOTO da alíquota da
+  // competência — escrita só pela nuvem (rotina do começo do mês e o salvar), desce à loja pelo sync.
+  ibscbsRegime: text('ibscbs_regime').notNull().default('sn_sem_regular'),
+  ibscbsAtivSn: text('ibscbs_ativ_sn').notNull().default('01'),
+  ibscbsRbt12Pgdas: numeric('ibscbs_rbt12_pgdas', { precision: 15, scale: 2 }),
+  ibscbsRbt12PgdasComp: text('ibscbs_rbt12_pgdas_comp'),
+  ibscbsAliquota: jsonb('ibscbs_aliquota'),
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
 });

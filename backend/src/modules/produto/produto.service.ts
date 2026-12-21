@@ -2477,6 +2477,7 @@ export class ProdutoService {
           cstIcms: dto.cstIcms,
           unidadeTrib: dto.unidadeTrib,
           aliqIcms: dto.aliqIcms != null ? String(dto.aliqIcms) : undefined,
+          ibscbsCClassTrib: dto.ibscbsCClassTrib ?? null, // null = a sugestão pela família (mig 601)
           precoPromocional: promocional ?? undefined,
           selos: dto.selos ?? [],
           alergenosAjuste: ajusteDeAlergenos(dto.alergenosAjuste) ?? null,
@@ -2654,6 +2655,8 @@ export class ProdutoService {
     set('unidadeTrib', dto.unidadeTrib);
     if (dto.aliqIcms !== undefined)
       patch.aliqIcms = dto.aliqIcms != null ? String(dto.aliqIcms) : null;
+    // IBS/CBS (mig 601): ausente mantém, null volta à sugestão pela família (a lista já foi conferida no DTO).
+    if (dto.ibscbsCClassTrib !== undefined) patch.ibscbsCClassTrib = dto.ibscbsCClassTrib ?? null;
     // O preço promocional (PROMO-R1-03): ausente mantém, null/vazio tira a promoção, o resto só maior que zero (V109).
     const promocional = precoPromocionalDoPedido(dto.precoPromocional);
     if (promocional !== undefined) patch.precoPromocional = promocional;

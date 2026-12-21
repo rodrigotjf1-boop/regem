@@ -12,7 +12,7 @@ import { lerSituacao, montarConsSitNFe } from './consulta-protocolo';
 // uma nota que não existe (venda sem documento) ou dar por inexistente uma que existe (segunda
 // nota para a mesma venda). Por isso cada código tem um caso.
 
-const CHAVE = '33260936219750000104650510000000021552821127';
+const CHAVE = '33260911222333000181650510000000021552821123';
 
 const ret = (cStat: string, xMotivo: string, extra = '') =>
   `<retConsSitNFe versao="4.00" xmlns="http://www.portalfiscal.inf.br/nfe"><tpAmb>2</tpAmb>` +

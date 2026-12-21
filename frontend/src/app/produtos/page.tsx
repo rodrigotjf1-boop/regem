@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { api, getToken, podeVerFinanceiro } from '@/lib/api';
-import { valorOpcionalDaEdicao } from '@/lib/campo-opcional';
+import { textoOpcionalDaEdicao, valorOpcionalDaEdicao } from '@/lib/campo-opcional';
 import { toast } from '@/lib/toast';
 import { destinosDepoisDaFalha } from '@/lib/kds-fila';
 import { Card } from '@/components/ui/card';
@@ -79,7 +79,11 @@ export default function ProdutosPage() {
   const [antesDeVenda, setAntesDeVenda] = useState<EstadoDeVenda | null>(null);
   // O custo manual e o preço promocional como vieram do servidor: esvaziar o campo LIMPA (manda null); vazio que já era
   // vazio não manda nada (ERR-636, `lib/campo-opcional.ts`).
-  const valoresAntes = useRef<{ precoCusto: string; precoPromocional: string }>({ precoCusto: '', precoPromocional: '' });
+  const valoresAntes = useRef<{ precoCusto: string; precoPromocional: string; ibscbsCClassTrib: string }>({
+    precoCusto: '',
+    precoPromocional: '',
+    ibscbsCClassTrib: '',
+  });
   // A versão (o `updatedAt`) do produto que o formulário leu: o combo salvo confere com ela e, se outra pessoa salvou no meio,
   // o servidor recusa (409) em vez de gravar por cima (EST-R2-05).
   const versaoLida = useRef<string | null>(null);
@@ -123,7 +127,7 @@ export default function ProdutosPage() {
 
   function novo() {
     setEditId(null);
-    valoresAntes.current = { precoCusto: '', precoPromocional: '' };
+    valoresAntes.current = { precoCusto: '', precoPromocional: '', ibscbsCClassTrib: '' };
     versaoLida.current = null;
     setF(vazio());
     setOndeVende(ONDE_VENDE_NOVO);
@@ -225,7 +229,11 @@ export default function ProdutosPage() {
       // "Custo (calculado)" ficava sempre em "Calculado ao salvar" ao editar.
       const daLista: any = (produtos as any[]).find((x) => x.id === id);
       setAntesDeVenda(estadoDeVenda(p));
-      valoresAntes.current = { precoCusto: String(p.precoCusto ?? ''), precoPromocional: String(p.precoPromocional ?? '') };
+      valoresAntes.current = {
+        precoCusto: String(p.precoCusto ?? ''),
+        precoPromocional: String(p.precoPromocional ?? ''),
+        ibscbsCClassTrib: String(p.ibscbsCClassTrib ?? ''),
+      };
       versaoLida.current = p.updatedAt ? String(p.updatedAt) : null;
       setEditId(id);
       setModalAba('info');
@@ -283,6 +291,7 @@ export default function ProdutosPage() {
         aliqPis: p.aliqPis ?? '',
         cstCofins: p.cstCofins ?? '',
         aliqCofins: p.aliqCofins ?? '',
+        ibscbsCClassTrib: p.ibscbsCClassTrib ?? '', // vazio = a sugestão pela família (mig 601)
         variacoes: (p.variacoes ?? []).map((v: any) => ({
           nome: v.nome,
           codigo: v.codigo ?? '',
@@ -373,6 +382,8 @@ export default function ProdutosPage() {
         aliqPis: f.aliqPis !== '' ? Number(String(f.aliqPis).replace(',', '.')) : undefined,
         cstCofins: f.cstCofins || undefined,
         aliqCofins: f.aliqCofins !== '' ? Number(String(f.aliqCofins).replace(',', '.')) : undefined,
+        // IBS/CBS (mig 601): escolhida → o código; voltou a "Automático" agora → null (a sugestão pela família); já era → ausente.
+        ibscbsCClassTrib: textoOpcionalDaEdicao(f.ibscbsCClassTrib, valoresAntes.current.ibscbsCClassTrib),
         variacoes: f.variacoes.map((v: Variacao) => {
           const atributos: Record<string, string> = {};
           if (v.tamanho?.trim()) atributos.tamanho = v.tamanho.trim();
