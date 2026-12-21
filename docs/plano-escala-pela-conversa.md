@@ -12,8 +12,8 @@
   no sábado; gerente e supervisora nunca de folga juntas; as vésperas de 24/12 e 31/12 fechadas; a chapeira cobre a
   auxiliar; o rodízio de domingo a partir de 01/01). Somadas à lei, elas se cruzam.
 - A troca que parecia simples (a supervisora folgou um domingo fora da escala) pediu **mexer em quatro pessoas**
-  (Luciana ↔ Izaura e Lua ↔ Ana, 32 + 55 lançamentos), e a necessidade da segunda troca só apareceu na terceira
-  rodada de conferência, por um script à parte que usa `common/regras-escala.ts`.
+  (a gerente ↔ a supervisora e uma atendente ↔ uma chapeira, 32 + 55 lançamentos), e a necessidade da segunda troca
+  só apareceu na terceira rodada de conferência, por um script à parte que usa `common/regras-escala.ts`.
 - O Regem **não avisou** do domingo seguido das mulheres porque o sexo não está preenchido nos Dados pessoais
   (`colaborador_regra_trabalho.domingo_quinzenal`, migs 576/577) — o servidor usou a regra do comércio.
 - Conclusão: o que falta não é só a conversa. Faltam **regras da loja** (entre pessoas, de cobertura), **um montador
