@@ -1,7 +1,7 @@
 -- @cloud-only
 -- 606 — A MONTAGEM DA ESCALA (fase E2 de `docs/plano-escala-pela-conversa.md`, aprovado pelo dono em 21/12/2026 com as
 -- recomendadas, EC-1 a EC-11; protótipo `mockups/regem-escala-pela-conversa.html`, abas "Montar pela conversa" e "Prévia e
--- publicar"). A 605 é o termo do uniforme, de outra frente.
+-- publicar"). A 605 é das regras por cidade dos vencimentos (fase V3), de outra frente.
 --
 -- escala_montagem — cada pedido de "Montar a escala" de uma loja: o período, quem entra, o que o montador devolveu e, publicada,
 -- quem publicou. Nada vai para a escala antes de publicar com o PIN de aprovação.
