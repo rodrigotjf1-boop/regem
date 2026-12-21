@@ -8,6 +8,7 @@ import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 import { texto2 } from '@/components/ui/lista';
 import { SkeletonList } from '@/components/ui/skeleton';
+import { EscolhasDaIa } from './escolhas-da-ia';
 
 // MISTER › "JEITO E MEMÓRIA" (versão 4 do Mister; protótipo `mockups/regem-mister-jeito-memoria.html`, aprovado pelo dono em
 // 18/11/2026). Fase M4a: o PERFIL (os mesmos do atendente virtual) e o "JEITO DA EMPRESA" — a mesma rota dos ajustes da
@@ -41,7 +42,7 @@ const comoTexto = (lista: unknown): string =>
     .join(',');
 const comoLista = (v: Valor | undefined): string[] => String(v ?? '').split(',').filter(Boolean);
 
-type Conversa = { perfil?: string; jeito?: string | null; avisosEscritos?: string[]; ficaDeOlho?: boolean; respostasEscritas?: boolean };
+type Conversa = { perfil?: string; jeito?: string | null; avisosEscritos?: string[]; ficaDeOlho?: boolean; respostasEscritas?: boolean; iaDecide?: string };
 const doServidor = (c: Conversa | undefined): Valores => ({
   perfil: c?.perfil ?? 'hoje',
   jeito: c?.jeito ?? '',
@@ -50,6 +51,8 @@ const doServidor = (c: Conversa | undefined): Valores => ({
   ficaDeOlho: c?.ficaDeOlho === true,
   // Versão 10, C9 (mig 506): nasce desligado; o servidor antigo (sem o campo) também é "desligado".
   respostasEscritas: c?.respostasEscritas === true,
+  // AG2, passo 3 (mig 595): nasce desligado; o servidor antigo (sem o campo) também é "desligado".
+  iaDecide: c?.iaDecide === 'teste' ? 'teste' : 'desligada',
 });
 
 /** As marcas dos grupos (decisão 7 do protótipo: um por grupo, nascendo desligado). */
@@ -152,6 +155,19 @@ export function JeitoDoMister() {
             ajuda: 'Pela conversa: "me avisa quando o #284 sair", "me lembra amanhã às 10h de pagar o gás". Até 3 "fica de olho" e 10 lembretes por pessoa.',
           },
           {
+            // AG2, passo 3 (mig 595): em teste ela só anota o que faria; nenhum aviso muda.
+            id: 'iaDecide',
+            rotulo: 'A IA escolhe o que vira mensagem',
+            tipo: 'selecao',
+            opcoes: [
+              { v: 'desligada', rotulo: 'Desligada' },
+              { v: 'teste', rotulo: 'Em teste (não muda nada)' },
+            ],
+            palavras: 'ia escolhe decide mensagem aviso teste importa quer agora resumo tela',
+            ajuda:
+              'Em teste, a IA lê cada aviso que o Mister mandou, com o que você já disse e fez, e anota o que ela faria: mandar na hora, juntar no resumo, deixar só na tela ou perguntar. Os avisos continuam saindo como hoje, e os obrigatórios nunca passam por ela. Estimativa: cerca de R$ 2 por pessoa por mês na chave de IA da empresa. Ela para sozinha perto de R$ 0,85 por dia na empresa inteira.',
+          },
+          {
             // Versão 10, C9 (mig 506; protótipo `mockups/regem-mister-v10.html`, "Na loja" › "A IA escreve as respostas").
             id: 'respostasEscritas',
             rotulo: 'A IA escreve as respostas',
@@ -182,6 +198,7 @@ export function JeitoDoMister() {
     if (mudou.includes('avisosEscritos')) corpo.avisosEscritos = comoLista(valores.avisosEscritos);
     if (mudou.includes('ficaDeOlho')) corpo.ficaDeOlho = valores.ficaDeOlho === true;
     if (mudou.includes('respostasEscritas')) corpo.respostasEscritas = valores.respostasEscritas === true;
+    if (mudou.includes('iaDecide')) corpo.iaDecide = String(valores.iaDecide);
     setSalvando(true);
     setErro(undefined);
     try {
@@ -209,25 +226,28 @@ export function JeitoDoMister() {
   if (!salvos) return <SkeletonList rows={3} />;
 
   return (
-    <Ajustes
-      id="mister-jeito"
-      titulo="O jeito do Mister"
-      grupos={grupos}
-      valores={valores}
-      salvos={salvos}
-      aoMudar={mudar}
-      aoSalvar={() => void salvar()}
-      aoDescartar={() => {
-        setErro(undefined);
-        setValores(salvos);
-      }}
-      salvando={salvando}
-      erro={erro}
-      antes={
-        <p className={`mb-2 max-w-[72ch] text-sm ${texto2}`}>
-          As regras não mudam com o perfil: número só de consulta, só o que cada perfil de acesso pode ver, e nada é feito sem a sua autorização.
-        </p>
-      }
-    />
+    <>
+      <Ajustes
+        id="mister-jeito"
+        titulo="O jeito do Mister"
+        grupos={grupos}
+        valores={valores}
+        salvos={salvos}
+        aoMudar={mudar}
+        aoSalvar={() => void salvar()}
+        aoDescartar={() => {
+          setErro(undefined);
+          setValores(salvos);
+        }}
+        salvando={salvando}
+        erro={erro}
+        antes={
+          <p className={`mb-2 max-w-[72ch] text-sm ${texto2}`}>
+            As regras não mudam com o perfil: número só de consulta, só o que cada perfil de acesso pode ver, e nada é feito sem a sua autorização.
+          </p>
+        }
+      />
+      {salvos.iaDecide === 'teste' && <EscolhasDaIa />}
+    </>
   );
 }

@@ -45,8 +45,11 @@ const CONV_MKT_GERENTE = 'conversa:mktGerente';
 const CONV_MKT_RESUMO = 'conversa:mktResumo';
 /** O que o cartão do marketing diz (para a faixa do grupo): a situação e se a consulta está ligada nesta instalação. */
 type MarketingDaTela = { situacao: string; ligadoNaInstalacao: boolean };
-/** `destinosAceitos`: para onde o servidor deixa este aviso ir (o candidato, a venda do dia e o caixa, só o presidente e o gerente). */
-type AvisoNaTela = { tipo: string; grupo: string; titulo: string; descricao: string; jaFunciona: boolean; destinosAceitos?: Destino[]; regra: Regra; padrao: boolean };
+/**
+ * `destinosAceitos`: para onde o servidor deixa este aviso ir (o candidato, a venda do dia e o caixa, só o presidente e o gerente).
+ * `obrigatorio` (AG2, D-AG-15): o servidor recusa desligar; a tela mostra o cadeado no lugar da chave.
+ */
+type AvisoNaTela = { tipo: string; grupo: string; titulo: string; descricao: string; jaFunciona: boolean; destinosAceitos?: Destino[]; regra: Regra; padrao: boolean; obrigatorio?: boolean };
 type DaTela = { avisos: AvisoNaTela[]; destinos: { id: Destino; nome: string }[] };
 /**
  * `convidarFora`: no boletim do ramo e na véspera (mig 496), o convite pago para quem está fora das 24 horas.
@@ -567,15 +570,19 @@ export function AvisosDoMister() {
                     </select>
                   </label>
                 )}
-                <Chave
-                  ligada={atual.ligado}
-                  rotulo={`Aviso ${a.titulo}`}
-                  aoMudar={(l) => {
-                    mudar(paraValor({ ...atual, ligado: l }));
-                    // Ligar o alerta de gasto sem valor: a gaveta dos valores abre (com a sugestão) — sem valor ele não salva.
-                    if (l && a.tipo === 'gasto_whatsapp' && !(atual.valores ?? []).length) setEditandoValores(a);
-                  }}
-                />
+                {a.obrigatorio ? (
+                  <Selo quebrar>🔒 Aviso obrigatório: não desliga</Selo>
+                ) : (
+                  <Chave
+                    ligada={atual.ligado}
+                    rotulo={`Aviso ${a.titulo}`}
+                    aoMudar={(l) => {
+                      mudar(paraValor({ ...atual, ligado: l }));
+                      // Ligar o alerta de gasto sem valor: a gaveta dos valores abre (com a sugestão) — sem valor ele não salva.
+                      if (l && a.tipo === 'gasto_whatsapp' && !(atual.valores ?? []).length) setEditandoValores(a);
+                    }}
+                  />
+                )}
               </span>
             );
           },

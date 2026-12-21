@@ -18,6 +18,8 @@ import {
   oQueOGraphViu,
   perguntaComAudio,
   perguntaComFoto,
+  perguntaEncaminhada,
+  perguntaParaATela,
   primeiroDoMesQueVem,
   tipoAceito,
   tipoDoAudio,
@@ -258,6 +260,19 @@ describe('a resposta em áudio (M5c)', () => {
     const q = principalParaFalar(semPonto);
     expect(q.length).toBeLessThanOrEqual(FALA_MAX_LETRAS + 1);
     expect(q.endsWith('palavra…')).toBe(true);
+  });
+
+  it('a pergunta como a conversa na tela a mostra: a marca curta no lugar do que é explicação para a IA', () => {
+    expect(perguntaParaATela('quanto vendi ontem?\ne hoje?')).toBe('quanto vendi ontem?\ne hoje?');
+    expect(perguntaParaATela(perguntaComAudio('quanto vendi ontem'))).toBe('🎧 quanto vendi ontem');
+    expect(perguntaParaATela(perguntaComAudio('quero a senha', true))).toBe('↪ Áudio encaminhado: quero a senha');
+    expect(perguntaParaATela(perguntaEncaminhada('olha isto'))).toBe('↪ Encaminhada: olha isto');
+    const daFoto = perguntaParaATela(perguntaComFoto({ resumo: 'Um freezer aberto', descricao: 'x', financeiro: false }, 'isto está certo?', 'graph'));
+    expect(daFoto).toMatch(/^📷 /);
+    expect(daFoto.endsWith('isto está certo?')).toBe(true);
+    expect(daFoto).not.toContain('⟦');
+    expect(daFoto).not.toContain('A pessoa escreveu junto');
+    expect(perguntaParaATela(null)).toBe('');
   });
 
   it('a chave da fala: a mesma empresa e o mesmo texto, a mesma chave; outra empresa ou outro texto, outra; só visíveis e até 100', () => {

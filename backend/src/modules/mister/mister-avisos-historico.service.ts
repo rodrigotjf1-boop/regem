@@ -36,6 +36,8 @@ const MOTIVO: Record<string, string> = {
   modelo_nao_aprovado: 'o modelo da Meta ainda não está aprovado',
   segurado_pelo_teto: 'segurado: muitos avisos de uma vez para a mesma pessoa',
   pausou_os_avisos: 'a pessoa respondeu PARAR AVISOS',
+  horario_de_silencio: 'guardado: era o horário de ficar quieto da pessoa',
+  a_pessoa_calou: 'só na tela: a pessoa pediu para não receber isto no WhatsApp',
   chega_na_proxima_entrega: 'ainda não chegava a este destino',
   vai_no_resumo: 'fica para o próximo resumo da pessoa',
 };
@@ -68,6 +70,8 @@ export function trilhaDoAviso(entregas: unknown): PassoDaTrilha[] {
         ? 'pelo modelo da Meta, fora das 24 horas'
         : e?.via === 'resumo'
           ? 'numa linha do resumo'
+          : e?.via === 'fim_do_silencio'
+            ? 'na mensagem do fim do horário de ficar quieto'
           : e?.motivo
             ? (MOTIVO[String(e.motivo)] ?? String(e.motivo))
             : null,

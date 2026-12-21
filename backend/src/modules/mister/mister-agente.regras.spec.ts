@@ -295,6 +295,8 @@ describe('Mister — o que o modelo recebe', () => {
       'lembrete',
       // Versão 6, M6e (mig 472): as regras de aviso de cada pessoa.
       'regras',
+      // AG2, passo 5: os avisos que o Mister manda a esta pessoa.
+      'meus_avisos',
       // Versão 6, M6g (mig 475): a lista de compras pela conversa.
       'lista_de_compras',
       // ERR-594: quem criou o pedido, e o cupom em aberto pela conversa.
@@ -328,7 +330,7 @@ describe('Mister — o que o modelo recebe', () => {
     expect([ehConsulta('fazer_no_regem'), podeRodarJunto('fazer_no_regem')]).toEqual([false, false]);
     expect([ehConsulta('pin_falado'), podeRodarJunto('pin_falado')]).toEqual([false, false]);
     // Versão 4, M4d (mig 452): o "fica de olho" e o lembrete marcam — não leem dado para responder — e vão um de cada vez.
-    for (const n of ['ficar_de_olho', 'lembrete', 'regras', 'lista_de_compras', 'refazer_grafico', 'grafico_livre', 'propor_acao', 'propor_plano', 'abrir_no_regem'])
+    for (const n of ['ficar_de_olho', 'lembrete', 'regras', 'meus_avisos', 'lista_de_compras', 'refazer_grafico', 'grafico_livre', 'propor_acao', 'propor_plano', 'abrir_no_regem'])
       expect([n, ehConsulta(n), podeRodarJunto(n)]).toEqual([n, false, false]);
     // Versão 4, M4b (mig 449): anotar na memória não é consulta — não lê dado para responder — e não roda junto com outra.
     expect(ehConsulta('lembrar')).toBe(false);

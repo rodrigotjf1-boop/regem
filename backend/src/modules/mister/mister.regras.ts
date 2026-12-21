@@ -93,7 +93,11 @@ export const idDoBotaoDaEmpresa = (tenantId: string) => `${PREFIXO_DO_BOTAO}${te
 
 // `link` (F4.2a, mig 433): o botão que ABRE um endereço ("Abrir no Regem", o link com PIN). Vai sozinho — a Meta não
 // junta botão de resposta e botão de link na mesma mensagem; com os dois, valem os botões.
-export type Resposta = { texto: string; botoes?: { id: string; titulo: string }[]; link?: { titulo: string; url: string } };
+// `proposta` acompanha o link do PIN: só a conversa na tela o usa (lá, o PIN é conferido na própria tela, sem o link).
+export type Resposta = { texto: string; botoes?: { id: string; titulo: string }[]; link?: { titulo: string; url: string }; proposta?: string };
+
+/** O que volta para a TELA no lugar do WhatsApp: a resposta, e o gráfico, o PDF ou a imagem pública que iriam junto. */
+export type RespostaNaTela = Resposta & { arquivo?: { dados: Buffer; nome: string; tipo: string }; endereco?: string };
 
 /**
  * Versão 4: o corpo da REAÇÃO pela API oficial, como no exemplo da doc da Meta ("Reaction messages") — o MESMO de

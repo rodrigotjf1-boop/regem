@@ -10,6 +10,7 @@ import { Button } from '@/components/ui/button';
 import { toast } from '@/lib/toast';
 import { Timeline } from '@/components/dashboard/timeline';
 import { CardPontoHoje } from '@/components/dashboard/card-ponto-hoje';
+import { EsperaPorVoce } from '@/components/dashboard/espera-por-voce';
 import { NovaTarefaForm } from '@/components/tarefa/nova-tarefa-form';
 import { TarefaModal } from '@/components/tarefa/tarefa-modal';
 import { Plus, Settings2 } from 'lucide-react';
@@ -143,6 +144,8 @@ export default function DashboardPage() {
   return (
     <Shell eyebrow="Visão geral" title="Dashboard" actions={headerInfo}>
       {erro && <p className="mb-3 text-destructive">{erro}</p>}
+
+      <EsperaPorVoce categoria={cat} />
 
       {kpisFinanceiro.length > 0 && (
         <>

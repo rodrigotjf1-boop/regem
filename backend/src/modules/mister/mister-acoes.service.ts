@@ -1952,12 +1952,12 @@ export class MisterAcoesService implements OnModuleInit {
     );
     if (!prop) return { feita: false, texto: 'esse mesmo pedido já foi autorizado pelo presidente e está em andamento; o resultado chega aqui.' };
     const saiu = await this.mandarPedidoAoPresidente(p.tenantId, prop.id, pronta.acao, pronta.resumo, prop.venceEm, gerenteNome, pres);
-    if (!saiu) {
+    if (saiu !== true) {
       // O pedido não chegou: a proposta do presidente fecha (ninguém autoriza o que não recebeu).
       await this.db.execute(sql`
         update mister_proposta set situacao = 'vencida', concluida_em = now(), resultado = 'o pedido não chegou ao presidente'
          where id = ${prop.id}::uuid and situacao = 'proposta'`);
-      return { feita: false, texto: TEXTOS_DO_PEDIDO.pedidoNaoSaiu };
+      return { feita: false, texto: saiu === 'agora_nao' ? TEXTOS_DO_PEDIDO.pedidoForaDeHora : TEXTOS_DO_PEDIDO.pedidoNaoSaiu };
     }
     await this.auditoria
       ?.registrar({ tenantId: p.tenantId, atorId: gerenteId, atorPerfil: 'gerente', tipo: 'mister', acao: 'mister_pedido_ao_presidente', entidadeTipo: 'mister_proposta', entidadeId: prop.id, detalhe: { acao: pronta.acao, para: pres.id }, origem: 'whatsapp' } as any)
@@ -1974,7 +1974,7 @@ export class MisterAcoesService implements OnModuleInit {
     venceEm: string | Date,
     gerenteNome: string,
     pres: { id: string; telefone: string; ultimaEntrada: Date | null; empresa: string },
-  ): Promise<boolean> {
+  ): Promise<boolean | 'agora_nao'> {
     if (!this.numero) return false;
     // O teto contra enxurrada também protege o "sim": pedido atrás de pedido cansa até alguém aceitar um sem ler.
     const vez = await this.travas?.pedirVez({
@@ -1985,7 +1985,7 @@ export class MisterAcoesService implements OnModuleInit {
       ref: id,
       aviso: { telefone: pres.telefone, ultimaEntrada: pres.ultimaEntrada, empresa: pres.empresa, presidente: true },
     });
-    if (vez && !vez.pode) return false;
+    if (vez && !vez.pode) return vez.motivo === 'silencio' ? 'agora_nao' : false;
     try {
       const semJanela = await this.numero.semJanela();
       if (!semJanela && !dentroDaJanelaDoWhatsapp(pres.ultimaEntrada, Date.now())) {

@@ -11,6 +11,8 @@ import { Gaveta } from '@/components/ui/sobreposto';
 // começou); parada, não relê.
 // A lista mostra as 3 rodadas mais novas (VISIVEIS); as anteriores (o servidor guarda as 10 últimas) abrem por "Ver as N anteriores" —
 // o pedido do dono em 24/11/2026: "organizar para não ficar muito extensa depois".
+// Dois conjuntos, o mesmo cartão (AG2, passo 3, mig 595): as PERGUNTAS e a ESCOLHA do que vira mensagem (150 avisos inventados, 4 vezes
+// cada um; a resposta certa de cada caso está em `docs/mister-decisao-casos.md`).
 
 type Rodada = {
   id: string;
@@ -37,13 +39,54 @@ type Lista = {
   modelo: string;
   rodadas: Rodada[];
 };
-type Caso = { id: string; pergunta: string; ok: boolean; falhas: string[]; consultas: string[]; ms: number };
+type Caso = { id: string; pergunta: string; ok: boolean; falhas: string[]; consultas: string[]; ms: number; perfil?: string; alarme?: boolean; omissao?: boolean };
+type Conjunto = 'perguntas' | 'decisao';
 
 const CARTAO = 'rounded-xl border border-slate-800 bg-slate-900/40 p-4';
 const BOTAO = 'min-h-10 rounded-md border border-slate-600 px-3 text-sm font-semibold text-slate-100 hover:bg-slate-800 disabled:cursor-not-allowed disabled:opacity-50';
 const quando = (iso: string | null) => (iso ? new Date(iso).toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }) : '—');
 const usd = (v: number) => `US$ ${v.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: v < 0.1 ? 4 : 2 })}`;
-const ESTIMATIVA_USD = 0.05;
+const TEXTOS: Record<Conjunto, { id: string; titulo: string; oQueE: (total: number | undefined) => string; itens: string; gaveta: string; nenhuma: string; estimativaUsd: number }> = {
+  perguntas: {
+    id: 'mister-avaliacao',
+    titulo: 'Avaliação de regressão',
+    oQueE: (t) =>
+      `${t ?? 40} perguntas fixas, numa loja de teste com dados inventados, com a chave da DMS. Cada uma é conferida por regra: a consulta escolhida, os números, nada inventado e nada fora do que a pessoa pode ver. Rode antes de publicar mudança nas instruções ou nas consultas.`,
+    itens: 'perguntas',
+    gaveta: 'As perguntas da avaliação',
+    nenhuma: 'Nenhuma pergunta feita nesta rodada.',
+    estimativaUsd: 0.05,
+  },
+  decisao: {
+    id: 'mister-avaliacao-decisao',
+    titulo: 'Avaliação da escolha do que vira mensagem',
+    oQueE: (t) =>
+      `${t ?? 150} avisos inventados, com pessoas de jeitos diferentes. A IA lê cada um 4 vezes e diz o que faria: mandar na hora, juntar no resumo, deixar só na tela ou perguntar. O caso só passa se as 4 derem certo. "Alarme falso" é chamar à toa; "omissão" é deixar passar o que importava.`,
+    itens: 'avisos',
+    gaveta: 'Os avisos da avaliação',
+    nenhuma: 'Nenhum aviso lido nesta rodada.',
+    estimativaUsd: 0.6,
+  },
+};
+const ESCOLHA: Record<string, string> = { agora: 'mandar na hora', junto: 'juntar no resumo', tela: 'só na tela', perguntar: 'perguntar' };
+
+/** As escolhas das 4 vezes: uma só quando foram iguais. */
+const escolhasDe = (c: Caso) => [...new Set(c.consultas)].map((x) => `${ESCOLHA[x] ?? x}${new Set(c.consultas).size > 1 ? ` (${c.consultas.filter((y) => y === x).length}x)` : ''}`).join(', ');
+
+/** Por jeito de pessoa: quantos casos passaram, e os erros separados (chamar à toa × deixar passar). */
+export function porPerfil(casos: readonly Caso[]): { perfil: string; certas: number; total: number; alarmes: number; omissoes: number }[] {
+  const por = new Map<string, { perfil: string; certas: number; total: number; alarmes: number; omissoes: number }>();
+  for (const c of casos) {
+    if (!c.perfil) continue;
+    const p = por.get(c.perfil) ?? { perfil: c.perfil, certas: 0, total: 0, alarmes: 0, omissoes: 0 };
+    p.total += 1;
+    if (c.ok) p.certas += 1;
+    if (c.alarme) p.alarmes += 1;
+    if (c.omissao) p.omissoes += 1;
+    por.set(c.perfil, p);
+  }
+  return [...por.values()];
+}
 /** Quantas rodadas aparecem sem abrir as anteriores (a mais nova primeiro; a que está rodando é sempre a mais nova). */
 const VISIVEIS = 3;
 
@@ -59,7 +102,8 @@ function Selo({ r }: { r: Rodada }) {
   return <span className={`rounded-md px-2 py-0.5 text-xs font-bold ${cor}`}>{texto}</span>;
 }
 
-export function AvaliacaoDoMister() {
+export function AvaliacaoDoMister({ conjunto = 'perguntas' }: { conjunto?: Conjunto }) {
+  const t = TEXTOS[conjunto];
   const [lista, setLista] = useState<Lista | null>(null);
   const [erro, setErro] = useState('');
   const [pedindo, setPedindo] = useState(false);
@@ -71,7 +115,7 @@ export function AvaliacaoDoMister() {
   const carregar = useCallback(async () => {
     const vez = ++leitura.current;
     try {
-      const r = (await distApi.misterAvaliacoes()) as Lista;
+      const r = (await distApi.misterAvaliacoes(conjunto)) as Lista;
       if (vez === leitura.current) {
         setLista(r);
         setErro('');
@@ -79,7 +123,7 @@ export function AvaliacaoDoMister() {
     } catch (e) {
       if (vez === leitura.current) setErro(e instanceof Error ? e.message : 'Não consegui carregar as avaliações.');
     }
-  }, []);
+  }, [conjunto]);
 
   useEffect(() => {
     void carregar();
@@ -88,16 +132,16 @@ export function AvaliacaoDoMister() {
   const emCurso = lista?.rodadas.find((r) => r.situacao === 'rodando') ?? null;
   useEffect(() => {
     if (!emCurso) return;
-    const t = setTimeout(() => void carregar(), 4000);
-    return () => clearTimeout(t);
+    const espera = setTimeout(() => void carregar(), 4000);
+    return () => clearTimeout(espera);
   }, [emCurso, lista, carregar]);
 
   async function rodar() {
     setPedindo(true);
     setAviso(null);
     try {
-      const r = (await distApi.rodarAvaliacaoDoMister()) as { total: number };
-      setAviso({ ok: true, texto: `A avaliação começou: ${r.total} perguntas. O andamento aparece aqui.` });
+      const r = (await distApi.rodarAvaliacaoDoMister(conjunto)) as { total: number };
+      setAviso({ ok: true, texto: `A avaliação começou: ${r.total} ${t.itens}. O andamento aparece aqui.` });
       await carregar();
     } catch (e) {
       setAviso({ ok: false, texto: e instanceof Error ? e.message : 'Não consegui começar a avaliação.' });
@@ -108,17 +152,16 @@ export function AvaliacaoDoMister() {
 
   const ultimaTerminada = lista?.rodadas.find((r) => r.situacao === 'terminou') ?? null;
   const mudou = !!(lista && ultimaTerminada && ultimaTerminada.versao !== lista.versaoAtual.versao);
-  const custo = ultimaTerminada?.custoUsd ?? ESTIMATIVA_USD;
+  const custo = ultimaTerminada?.custoUsd ?? t.estimativaUsd;
 
   return (
-    <section className={`${CARTAO} space-y-3`} aria-labelledby="mister-avaliacao">
+    <section className={`${CARTAO} space-y-3`} aria-labelledby={t.id}>
       <div>
-        <h3 id="mister-avaliacao" className="text-sm font-semibold text-slate-100">
-          Avaliação de regressão
+        <h3 id={t.id} className="text-sm font-semibold text-slate-100">
+          {t.titulo}
         </h3>
         <p className="mt-1 max-w-3xl text-xs text-slate-300">
-          {lista?.total ?? 40} perguntas fixas, numa loja de teste com dados inventados, com a chave da DMS. Cada uma é conferida por regra: a consulta escolhida, os números, nada inventado e nada fora do que a pessoa pode ver. Rode antes de
-          publicar mudança nas instruções ou nas consultas.
+          {t.oQueE(lista?.total)}
         </p>
       </div>
       {erro && (
@@ -134,17 +177,18 @@ export function AvaliacaoDoMister() {
       {lista && lista.disponivel && (
         <>
           <p className="text-xs text-slate-400">
-            Versão das instruções agora: <span className="font-mono text-slate-200">{lista.versaoAtual.versao}</span> · {lista.versaoAtual.consultas} consultas · modelo <span className="font-mono">{lista.modelo}</span>
+            Versão das instruções agora: <span className="font-mono text-slate-200">{lista.versaoAtual.versao}</span>
+            {conjunto === 'perguntas' ? ` · ${lista.versaoAtual.consultas} consultas` : ''} · modelo <span className="font-mono">{lista.modelo}</span>
           </p>
           {mudou && (
             <p className="rounded-md bg-amber-500/10 px-3 py-2 text-sm text-amber-200" role="note">
-              As instruções ou as consultas mudaram desde a última avaliação (versão <span className="font-mono">{ultimaTerminada!.versao}</span>). Rode de novo para conferir.
+              {conjunto === 'perguntas' ? 'As instruções ou as consultas mudaram' : 'As instruções mudaram'} desde a última avaliação (versão <span className="font-mono">{ultimaTerminada!.versao}</span>). Rode de novo para conferir.
             </p>
           )}
           {lista.rodadas.length === 0 ? (
             <p className="text-sm text-slate-400">Nenhuma avaliação ainda. Rode a primeira para ter a linha de base.</p>
           ) : (
-            <ul id="mister-avaliacao-rodadas" className="divide-y divide-slate-800" aria-label="As últimas avaliações">
+            <ul id={`${t.id}-rodadas`} className="divide-y divide-slate-800" aria-label="As últimas avaliações">
               {(todas ? lista.rodadas : lista.rodadas.slice(0, VISIVEIS)).map((r) => {
                 const oQue =
                   r.situacao === 'falhou' || r.situacao === 'interrompida'
@@ -156,7 +200,8 @@ export function AvaliacaoDoMister() {
                   <li key={r.id} className="flex flex-wrap items-center gap-x-4 gap-y-1 py-2 text-sm">
                     <span className="font-mono text-slate-300">{quando(r.iniciadaEm)}</span>
                     <span className="font-mono text-xs text-slate-400">
-                      {r.versao} · {r.consultas} consultas
+                      {r.versao}
+                      {conjunto === 'perguntas' ? ` · ${r.consultas} consultas` : ''}
                     </span>
                     <Selo r={r} />
                     <span className="min-w-0 flex-[1_1_240px] break-words text-slate-300">{oQue}</span>
@@ -174,7 +219,7 @@ export function AvaliacaoDoMister() {
               type="button"
               className="min-h-10 text-sm font-semibold text-slate-300 underline-offset-4 hover:underline"
               aria-expanded={todas}
-              aria-controls="mister-avaliacao-rodadas"
+              aria-controls={`${t.id}-rodadas`}
               onClick={() => setTodas((v) => !v)}
             >
               {todas ? `Mostrar só as ${VISIVEIS} últimas` : `Ver as ${lista.rodadas.length - VISIVEIS} anteriores`}
@@ -190,7 +235,7 @@ export function AvaliacaoDoMister() {
               {pedindo ? 'Começando…' : emCurso ? 'Rodando…' : 'Rodar a avaliação'}
             </button>
             <span className="text-xs text-slate-400">
-              {lista.chaveDaDistribuicao ? `cerca de ${usd(custo)} na chave da DMS · ${lista.total} perguntas` : 'A chave de IA da distribuição não está configurada neste servidor.'}
+              {lista.chaveDaDistribuicao ? `cerca de ${usd(custo)} na chave da DMS · ${lista.total} ${t.itens}` : 'A chave de IA da distribuição não está configurada neste servidor.'}
             </span>
           </div>
           {aviso && (
@@ -200,12 +245,13 @@ export function AvaliacaoDoMister() {
           )}
         </>
       )}
-      {aberta && <GavetaDaAvaliacao rodada={aberta} aoFechar={() => setAberta(null)} />}
+      {aberta && <GavetaDaAvaliacao rodada={aberta} conjunto={conjunto} aoFechar={() => setAberta(null)} />}
     </section>
   );
 }
 
-function GavetaDaAvaliacao({ rodada, aoFechar }: { rodada: Rodada; aoFechar: () => void }) {
+function GavetaDaAvaliacao({ rodada, conjunto, aoFechar }: { rodada: Rodada; conjunto: Conjunto; aoFechar: () => void }) {
+  const t = TEXTOS[conjunto];
   const [casos, setCasos] = useState<Caso[] | null>(null);
   const [erro, setErro] = useState('');
 
@@ -215,7 +261,7 @@ function GavetaDaAvaliacao({ rodada, aoFechar }: { rodada: Rodada; aoFechar: () 
       const r = (await distApi.misterAvaliacao(rodada.id)) as { casos: Caso[] };
       setCasos(r.casos ?? []);
     } catch (e) {
-      setErro(e instanceof Error ? e.message : 'Não consegui carregar as perguntas.');
+      setErro(e instanceof Error ? e.message : `Não consegui carregar ${conjunto === 'perguntas' ? 'as perguntas' : 'os avisos'}.`);
     }
   }, [rodada.id]);
 
@@ -227,7 +273,7 @@ function GavetaDaAvaliacao({ rodada, aoFechar }: { rodada: Rodada; aoFechar: () 
     <Gaveta titulo={`Avaliação de ${quando(rodada.iniciadaEm)}`} aoFechar={aoFechar} media>
       <div className="space-y-3 p-4">
         <p className="text-sm text-muted-foreground">
-          Versão <span className="font-mono">{rodada.versao}</span> · {rodada.consultas} consultas · <span className="font-mono">{rodada.modelo}</span>
+          Versão <span className="font-mono">{rodada.versao}</span> ·{conjunto === 'perguntas' ? ` ${rodada.consultas} consultas ·` : ''} <span className="font-mono">{rodada.modelo}</span>
           {rodada.situacao === 'terminou' ? ` · ${rodada.acertos} de ${rodada.total} certas` : ''}
         </p>
         {erro && (
@@ -239,9 +285,26 @@ function GavetaDaAvaliacao({ rodada, aoFechar }: { rodada: Rodada; aoFechar: () 
           </div>
         )}
         {!casos && !erro && <p className="text-sm text-muted-foreground">Carregando…</p>}
-        {casos && casos.length === 0 && <p className="text-sm text-muted-foreground">Nenhuma pergunta feita nesta rodada.</p>}
+        {casos && casos.length === 0 && <p className="text-sm text-muted-foreground">{t.nenhuma}</p>}
+        {casos && porPerfil(casos).length > 0 && (
+          <ul className="space-y-1 rounded-lg border border-slate-800 p-3 text-sm" aria-label="Por jeito de pessoa">
+            {porPerfil(casos).map((p) => (
+              <li key={p.perfil} className="flex flex-wrap items-baseline gap-x-3">
+                <span className="min-w-0 flex-1 break-words">{p.perfil}</span>
+                <span className={`font-mono text-xs ${p.certas === p.total ? 'text-emerald-300' : 'text-amber-200'}`}>
+                  {p.certas} de {p.total}
+                </span>
+                {(p.alarmes > 0 || p.omissoes > 0) && (
+                  <span className="text-xs text-muted-foreground">
+                    {[p.alarmes ? `alarme falso em ${p.alarmes}` : '', p.omissoes ? `omissão em ${p.omissoes}` : ''].filter(Boolean).join(' · ')}
+                  </span>
+                )}
+              </li>
+            ))}
+          </ul>
+        )}
         {casos && casos.length > 0 && (
-          <ul className="space-y-2" aria-label="As perguntas da avaliação">
+          <ul className="space-y-2" aria-label={t.gaveta}>
             {casos.map((c) => (
               <li key={c.id} className="rounded-lg border border-slate-800 p-3 text-sm">
                 <div className="flex flex-wrap items-start gap-2">
@@ -256,7 +319,12 @@ function GavetaDaAvaliacao({ rodada, aoFechar }: { rodada: Rodada; aoFechar: () 
                   </ul>
                 )}
                 <p className="mt-1 break-words text-xs text-muted-foreground">
-                  {c.consultas.length ? `consultou: ${c.consultas.map((n) => n.replace(/_/g, ' ')).join(', ')}` : 'sem consulta'} · {(c.ms / 1000).toLocaleString('pt-BR', { maximumFractionDigits: 1 })} s
+                  {conjunto === 'decisao'
+                    ? `${c.perfil ? `${c.perfil} · ` : ''}escolheu: ${escolhasDe(c)}`
+                    : c.consultas.length
+                      ? `consultou: ${c.consultas.map((n) => n.replace(/_/g, ' ')).join(', ')}`
+                      : 'sem consulta'}{' '}
+                  · {(c.ms / 1000).toLocaleString('pt-BR', { maximumFractionDigits: 1 })} s
                 </p>
               </li>
             ))}
