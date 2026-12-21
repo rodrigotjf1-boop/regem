@@ -22,6 +22,14 @@
 > inclusive o marcado "depois do `.exe` 1.30.21" — a loja que só atualiza pelo ícone não tem nada disto. O que entrar depois do
 > #1824 vai marcado "**depois do `.exe` 1.30.22**".
 
+- **Totem: o combo pago não é mais recusado por valor, e a via da cozinha diz MESA ou VIAGEM em letra grande (21/12; sem
+  migration) — depois do `.exe` 1.30.22; a venda vale na nuvem com o deploy do merge; o PAPEL só muda na loja com o próximo
+  `.zip` (a via nasce no servidor da loja).** (1) A batata e a bebida do combo têm o mesmo código do produto avulso: a venda do
+  totem as lia como produtos, somava mais que o cobrado e era recusada (o GoGeM devolvia o cartão) — agora a linha que é opção
+  do item anterior, com a quantidade dele e com vaga no grupo, entra como escolha (ERR-1866). (2) A via de produção abre com
+  `MESA` (o "Comer aqui" do totem) ou `VIAGEM`, no maior tamanho da impressora (4x), centralizado e em negrito; antes só a
+  viagem saía, e em letra dupla (ERR-1867). Sem `.exe`.
+
 - **O Mister, o leitor de fotos e o atendente virtual contam o que gastam e param sozinhos (21/12; sem migration) — depois do `.exe`
   1.30.22; vale na nuvem com o deploy do merge e não muda nada no servidor da loja.** Param no limite do dia, na chamada repetida, na
   rajada de recusas e quando a DMS manda. Com o Mister parado, os avisos obrigatórios continuam no WhatsApp e o resto fica em Mister ›

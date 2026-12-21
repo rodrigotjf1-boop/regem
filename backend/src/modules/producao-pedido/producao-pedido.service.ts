@@ -284,8 +284,19 @@ const JANELA_FILA_HORAS = 12;
 // sempre, e o KDS para de conferir a cada leitura da fila (`abertoPelaNuvemComServidor`).
 let tabelasDosServidoresVistas = false;
 
-// Linha que abre a via de produção de um pedido para viagem (texto aprovado pelo dono em 09/10/2026).
-export const MARCA_VIAGEM = '*** VIAGEM ***';
+// As linhas que abrem a via de produção com ONDE o cliente come: "VIAGEM" (texto aprovado pelo dono em 09/10/2026) e
+// "MESA" para o "Comer aqui" do totem (pedido do dono de 21/12/2026: "o detalhe se é mesa ou viagem não está saindo na
+// comanda… aumentar o tamanho com mais destaque" — a palavra é a dele). Até então só a viagem saía, e em letra dupla
+// (na via padrão, nem centralizada pelo `@`): o pedido do totem é quase sempre "comer aqui" e a via saía sem nada. Agora
+// as duas saem no MAIOR tamanho da impressora (4x), centralizadas e em negrito; sem os asteriscos para caber numa linha
+// no papel de 58 mm (8 letras em 4x). Sem a escolha (balcão sem o botão, mesa, canal), não sai linha nenhuma.
+export const MARCA_VIAGEM = '@CBD4 VIAGEM';
+export const MARCA_MESA = '@CBD4 MESA';
+export function marcaDoConsumo(consumo: unknown): string | null {
+  if (consumo === 'viagem') return MARCA_VIAGEM;
+  if (consumo === 'local') return MARCA_MESA;
+  return null;
+}
 
 // Fila ANTIGA da estação de impressão (mig 326, decisão do dono 15/10/2026): acima disto o cupom
 // espera a decisão no painel do PC em vez de sair sozinho.
@@ -1483,8 +1494,9 @@ export class ProducaoPedidoService {
     outros?: OutroItemDaVia[],
   ): string {
     const completo = !!outros?.length;
-    // Para viagem (mig 310): a cozinha embala diferente — a marca vai no ALTO da via, antes de tudo.
-    const viagem = ctx.consumo === 'viagem';
+    // Mesa ou viagem (mig 310; as duas desde 21/12/2026): a cozinha embala diferente — a marca vai no ALTO da via, antes
+    // de tudo, no maior tamanho (`marcaDoConsumo`).
+    const marcaConsumo = marcaDoConsumo(ctx.consumo);
     // Pedido IGUAL ainda sem o "São dois pedidos" (mig 360): o aviso vai no ALTO, antes de tudo — como a viagem, não é
     // campo de perfil (não pode ser desligado sem querer).
     const repetido = ctx.repetido ? linhasDaViaDoRepetido(ctx.repetido) : '';
@@ -1496,9 +1508,9 @@ export class ProducaoPedidoService {
     const canal = pedidoNoCanal(ctx.plataforma, ctx.senhaPlataforma);
     // Fase 3b — via de produção por PERFIL (quando a loja customizou). Sem valores.
     if (pp?.perfil) {
-      // O perfil escolhe e ordena os campos; a marca de viagem não é campo de perfil (não pode ser
-      // desligada sem querer): entra por cima, centralizada, em negrito e em tamanho dobrado.
-      return alterado + repetido + (viagem ? `@CBD ${MARCA_VIAGEM}\n` : '') + this.renderCupomPerfil(
+      // O perfil escolhe e ordena os campos; a marca de mesa ou viagem não é campo de perfil (não pode ser
+      // desligada sem querer): entra por cima, centralizada, em negrito e no maior tamanho.
+      return alterado + repetido + (marcaConsumo ? `${marcaConsumo}\n` : '') + this.renderCupomPerfil(
         pp.perfil,
         {
           senha: ctx.senha,
@@ -1526,7 +1538,7 @@ export class ProducaoPedidoService {
     const cab = ctx.mesa ? `MESA ${ctx.mesa}` : tipo ?? 'BALCAO';
     const l: string[] = alterado ? [...alterado.trimEnd().split('\n'), '*** PRODUCAO ***'] : ['*** PRODUCAO ***'];
     if (repetido) l.push(...repetido.trimEnd().split('\n'));
-    if (viagem) l.push(MARCA_VIAGEM);
+    if (marcaConsumo) l.push(marcaConsumo);
     const pedido = tipo ? linhaDoPedido(ctx.pedidoNumero) : undefined;
     if (pedido) {
       // PEDIDO DE CANAL (pedido do dono, 28/10/2026): o número do painel em destaque, o do canal logo abaixo e menor, e a

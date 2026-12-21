@@ -1,17 +1,20 @@
+import { execFileSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
+import { join } from 'node:path';
 import { Pool } from 'pg';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import * as schema from '../../db/schema';
 import { FiscalService } from '../fiscal/fiscal.service';
 import { VendasService } from '../vendas/vendas.service';
-import { MARCA_VIAGEM, ProducaoPedidoService } from './producao-pedido.service';
+import { MARCA_MESA, MARCA_VIAGEM, ProducaoPedidoService } from './producao-pedido.service';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
 // "COMER AQUI / VIAGEM" DE PONTA A PONTA — contra Postgres (TEST_PG_URL), com os serviços de verdade.
 //
 // Decisão do dono (09/10/2026): a cozinha vê "VIAGEM" no cartão e no ALTO da via impressa; vale
-// para o balcão e para o totem.
+// para o balcão e para o totem. Pedido do dono (21/12/2026): o "Comer aqui" do totem também sai — "MESA" —, e as duas no
+// maior tamanho da impressora (4x), centralizadas e em negrito.
 //
 // O que se media antes (ERR-214): a venda do totem gravava `comanda.consumo = 'viagem'` e NINGUÉM
 // lia — o pedido de produção (de onde o cartão da cozinha e a via leem) não tinha a coluna. O
@@ -98,27 +101,31 @@ descrever('comer aqui / viagem chega à cozinha: pedido de produção e via impr
     expect(c.pedido).toMatchObject({ consumo: 'viagem', origem: 'balcao', mesa: null });
     expect(c.vias).toHaveLength(1);
     expect(c.vias[0].slice(0, 3)).toEqual(['*** PRODUCAO ***', MARCA_VIAGEM, expect.stringMatching(/^>>> SENHA .+ <<<$/)]);
-    expect(MARCA_VIAGEM).toBe('*** VIAGEM ***'); // o texto que o dono aprovou
+    expect(MARCA_VIAGEM).toBe('@CBD4 VIAGEM'); // o texto que o dono aprovou, no maior tamanho (21/12/2026)
     expect(c.vias[0].join('\n')).toContain('1x Lanche de teste');
   });
 
-  it('sem a marca, ou "comer aqui", a via sai como sempre saiu (sem a linha de viagem)', async () => {
+  it('sem a marca, a via sai como sempre saiu; "comer aqui" abre a via com MESA (21/12/2026)', async () => {
     const l = await loja();
     const semMarca = await naCozinha((await noBalcao(l)).comandaId);
     expect(semMarca.comanda).toBeNull();
     expect(semMarca.pedido.consumo).toBeNull();
     expect(semMarca.vias[0].slice(0, 2)).toEqual(['*** PRODUCAO ***', expect.stringMatching(/^>>> SENHA /)]);
     expect(semMarca.vias[0]).not.toContain(MARCA_VIAGEM);
+    expect(semMarca.vias[0]).not.toContain(MARCA_MESA);
 
     const local = await naCozinha((await noBalcao(l, 'local')).comandaId);
     expect(local.pedido.consumo).toBe('local');
+    expect(local.vias[0].slice(0, 3)).toEqual(['*** PRODUCAO ***', MARCA_MESA, expect.stringMatching(/^>>> SENHA .+ <<<$/)]);
+    expect(MARCA_MESA).toBe('@CBD4 MESA'); // a palavra do dono, no maior tamanho
     expect(local.vias[0]).not.toContain(MARCA_VIAGEM);
 
-    // com mesa a via continua dizendo a mesa (e nada de viagem)
+    // com mesa (sem a escolha) a via continua dizendo a mesa, sem a marca
     const mesa = await naCozinha((await noBalcao(l, undefined, '12')).comandaId);
     expect(mesa.pedido).toMatchObject({ consumo: null, origem: 'mesa', mesa: '12' });
     expect(mesa.vias[0].join('\n')).toContain('MESA 12');
     expect(mesa.vias[0]).not.toContain(MARCA_VIAGEM);
+    expect(mesa.vias[0]).not.toContain(MARCA_MESA);
   });
 
   it('totem para viagem: o que já era gravado na comanda passa a chegar à cozinha (ERR-214)', async () => {
@@ -130,8 +137,10 @@ descrever('comer aqui / viagem chega à cozinha: pedido de produção e via impr
     expect(c.vias).toHaveLength(1);
     expect(c.vias[0][1]).toBe(MARCA_VIAGEM);
 
+    // "Comer aqui" do totem (o pedido do dono de 21/12/2026): antes a via saía sem nada.
     const aqui = await naCozinha((await noTotem(l, 'local')).comandaId);
     expect(aqui.pedido.consumo).toBe('local');
+    expect(aqui.vias[0][1]).toBe(MARCA_MESA);
     expect(aqui.vias[0]).not.toContain(MARCA_VIAGEM);
   });
 
@@ -156,14 +165,17 @@ descrever('comer aqui / viagem chega à cozinha: pedido de produção e via impr
     const via = (consumo: string | null, p: any = perfil) =>
       ((producao as any).renderTicket({ senha: 7, senhaPrefixo: 'B', consumo }, itens, 3, { perfil: p, cabecalho: 'Loja de teste' }) as string).split('\n');
     const viagem = via('viagem');
-    expect(viagem[0]).toBe(`@CBD ${MARCA_VIAGEM}`); // antes de qualquer campo do perfil
+    expect(viagem[0]).toBe(MARCA_VIAGEM); // antes de qualquer campo do perfil
     expect(viagem[1]).toBe('@CB SENHA 7 - BALCÃO');
     expect(viagem.join('\n')).toContain('2x Lanche de teste');
-    for (const c of ['local', null]) expect(via(c).join('\n')).not.toContain('VIAGEM');
+    const aqui = via('local');
+    expect(aqui.slice(0, 2)).toEqual([MARCA_MESA, '@CB SENHA 7 - BALCÃO']);
+    expect(aqui.join('\n')).not.toContain('VIAGEM');
+    expect(via(null).slice(0, 1)).toEqual(['@CB SENHA 7 - BALCÃO']); // sem a escolha, nada por cima
     // A via de produção leva só o que importa (dono, 23/10/2026): o cabeçalho da loja sai só pelo campo "Nome da loja".
     expect(via(null).join('\n')).not.toContain('Loja de teste');
     const comNome = { campos: [{ key: 'nomeLoja', visivel: true, negrito: false, alinhamento: 'centro' }, ...perfil.campos] };
-    expect(via('viagem', comNome).slice(0, 2)).toEqual([`@CBD ${MARCA_VIAGEM}`, '@C Loja de teste']);
+    expect(via('viagem', comNome).slice(0, 2)).toEqual([MARCA_VIAGEM, '@C Loja de teste']);
   });
 
   it('via que só sai quando a cozinha avança o pedido (adiada): o contexto leva a marca gravada no pedido', async () => {
@@ -217,5 +229,29 @@ descrever('comer aqui / viagem chega à cozinha: pedido de produção e via impr
       await q(`delete from equipamento where id = any($1::uuid[])`, [[kdsA.id, kdsB.id]]).catch(() => {});
       await q(`delete from setor where id = $1`, [setor.id]).catch(() => {});
     }
+  });
+});
+
+// O PAPEL DE VERDADE (pedido do dono de 21/12/2026): a marca sai na impressora no maior tamanho (GS ! 0x33 = 4x na largura e
+// na altura), centralizada e em negrito, e inteira numa linha também no papel de 58 mm (32 colunas: 8 letras em 4x). O
+// edge/escpos.mjs é ESM: roda num node à parte, com os bytes que vão à impressora (como o `duas-colunas-escpos.spec.ts`).
+describe('mesa e viagem no papel da cozinha (bytes ESC/POS)', () => {
+  const bytesDaVia = (conteudo: string, largura: number): string => {
+    const mod = join(__dirname, '..', '..', '..', 'edge', 'escpos.mjs').replace(/\\/g, '/');
+    const code = `import * as e from 'file:///${mod.replace(/^\//, '')}';\n` +
+      `process.stdout.write(JSON.stringify(e.renderEscpos(${JSON.stringify(conteudo)}, ${largura}).toString('latin1')));`;
+    return JSON.parse(execFileSync(process.execPath, ['--input-type=module', '-e', code], { maxBuffer: 16 * 1024 * 1024 }).toString());
+  };
+  // ESC a 1 (centro) · ESC M 0 (fonte normal) · GS ! 0x33 (4x) · ESC E 1 (negrito) — logo antes do texto.
+  const EM_DESTAQUE = '\x1ba\x01\x1bM\x00\x1d!\x33\x1bE\x01';
+
+  it.each([
+    ['VIAGEM', MARCA_VIAGEM, 58],
+    ['VIAGEM', MARCA_VIAGEM, 80],
+    ['MESA', MARCA_MESA, 58],
+    ['MESA', MARCA_MESA, 80],
+  ])('%s em %s no papel de %i mm: 4x, centralizada, em negrito e numa linha só', (texto, marca, largura) => {
+    const s = bytesDaVia(`*** PRODUCAO ***\n${marca}\n>>> SENHA 7 <<<`, largura as number);
+    expect(s).toContain(`${EM_DESTAQUE}${texto}\n`);
   });
 });
