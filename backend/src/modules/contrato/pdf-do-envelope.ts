@@ -1,6 +1,7 @@
 // pdfkit é CommonJS: o import por require (o mesmo do `mister/documento-pdf.ts`; sem esModuleInterop, o default vira undefined).
 import PDFDocument = require('pdfkit');
 import type { ConteudoDoEnvelope } from './montar-envelope';
+import type { DocumentoMontado } from './textos/comum';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -10,6 +11,10 @@ import type { ConteudoDoEnvelope } from './montar-envelope';
 // assinaturas e a última cláusula ficam na mesma página; no papel, cada página tem o lugar das rubricas. O rodapé leva o número
 // do envelope, as versões dos textos e o começo do resumo do conteúdo (sha256) — quem confere acha o envelope e vê que o texto
 // é o guardado.
+//
+// A FICHA DO UNIFORME (mig 607): a tabela das entregas, trocas e devoluções, que a pessoa assina linha por linha. No papel, sai na
+// página seguinte às assinaturas do termo do uniforme; sozinha (`gerarPdfDaFicha`), para quem assinou pela internet e para quando
+// a primeira encher. Não leva o CPF: fica na loja, à mão de quem entrega.
 
 const OURO = '#E2A340';
 const TINTA = '#0F2230';
@@ -33,16 +38,16 @@ export function nomeDoPdfDoEnvelope(tipo: string, nome: string): string {
     .replace(/[^a-z0-9]+/g, '-')
     .replace(/^-+|-+$/g, '')
     .slice(0, 50);
-  return `${tipo === 'termo_imagem' ? 'termo-de-imagem' : 'contrato'}${base ? `-${base}` : ''}.pdf`;
+  const comeco = tipo === 'termo_imagem' ? 'termo-de-imagem' : tipo === 'ficha_uniforme' ? 'ficha-do-uniforme' : 'contrato';
+  return `${comeco}${base ? `-${base}` : ''}.pdf`;
 }
 
-export function gerarPdfDoEnvelope(d: DadosDoPdf): Promise<Buffer> {
-  const c = d.conteudo;
+function novoDocumento(titulo: string): { doc: any; pronto: Promise<Buffer> } {
   const doc = new PDFDocument({
     size: 'A4',
     margins: { top: 48, left: 48, right: 48, bottom: 64 },
     bufferPages: true,
-    info: { Title: c.tipo === 'termo_imagem' ? 'Termo de uso de imagem e voz' : 'Contrato e documentos', Author: 'Regem' },
+    info: { Title: titulo, Author: 'Regem' },
   });
   const pedacos: Buffer[] = [];
   doc.on('data', (x) => pedacos.push(x as Buffer));
@@ -50,16 +55,130 @@ export function gerarPdfDoEnvelope(d: DadosDoPdf): Promise<Buffer> {
     doc.on('end', () => ok(Buffer.concat(pedacos)));
     doc.on('error', falhou);
   });
+  return { doc, pronto };
+}
+
+function cabecalho(doc: any, titulo: string) {
+  const L = doc.page.margins.left;
+  doc.fillColor(OURO).font('Helvetica-Bold').fontSize(9).text('REGEM', L, doc.page.margins.top, { characterSpacing: 2 });
+  doc.moveDown(0.6);
+  doc
+    .fillColor(TINTA)
+    .font('Helvetica-Bold')
+    .fontSize(15)
+    .text(titulo, L, undefined, { width: doc.page.width - L - doc.page.margins.right });
+  doc.moveDown(0.6);
+}
+
+/** As colunas da ficha, que somam a largura da página (499 pontos). */
+const COLUNAS: [string, number][] = [
+  ['Data', 62],
+  ['Entrega, troca ou devolução', 92],
+  ['Peça', 128],
+  ['Tamanho', 50],
+  ['Quantidade', 57],
+  ['Assinatura de quem recebeu ou devolveu', 110],
+];
+const ALTURA_DA_LINHA = 26;
+
+/** A ficha inteira numa página: as peças da lista nas primeiras linhas (falta a data, o tamanho e a assinatura) e o resto em branco. */
+function desenharFicha(doc: any, c: ConteudoDoEnvelope, ficha: NonNullable<DocumentoMontado['ficha']>) {
+  const L = doc.page.margins.left;
+  const W = doc.page.width - L - doc.page.margins.right;
+  cabecalho(doc, 'Ficha do uniforme');
+  doc
+    .font('Helvetica')
+    .fontSize(10.5)
+    .fillColor(TINTA)
+    .text(`${c.pessoa.nome}, loja ${c.empregadora.loja}. Assine uma linha para cada peça entregue, trocada ou devolvida, no dia.`, { width: W, lineGap: 2 });
+  doc.moveDown(0.7);
+  const fim = doc.page.height - doc.page.margins.bottom;
+  // O lugar das anotações de dano ou perda, no pé da página.
+  const ANOTACOES = 128;
+  const linha = (celulas: string[], cabeca: boolean) => {
+    const y = doc.y;
+    let x = L;
+    if (cabeca) doc.rect(L, y, W, ALTURA_DA_LINHA).fill('#FBF4E7');
+    COLUNAS.forEach(([, largura], i) => {
+      doc.rect(x, y, largura, ALTURA_DA_LINHA).strokeColor(CINZA).lineWidth(0.5).stroke();
+      if (celulas[i]) {
+        doc
+          .font(cabeca ? 'Helvetica-Bold' : 'Helvetica')
+          .fontSize(cabeca ? 8 : 9)
+          .fillColor(TINTA)
+          .text(celulas[i], x + 4, y + 4, { width: largura - 8, height: ALTURA_DA_LINHA - 5, ellipsis: true });
+      }
+      x += largura;
+    });
+    doc.x = L;
+    doc.y = y + ALTURA_DA_LINHA;
+  };
+  linha(COLUNAS.map(([titulo]) => titulo), true);
+  for (const p of ficha.pecas) linha(['', 'Entrega', p.nome, '', String(p.quantidade), ''], false);
+  while (doc.y + ALTURA_DA_LINHA <= fim - ANOTACOES) linha([], false);
+  doc.moveDown(0.8);
+  doc
+    .font('Helvetica-Bold')
+    .fontSize(9.5)
+    .fillColor(TINTA)
+    .text('Dano ou perda: ', L, doc.y, { continued: true, width: W })
+    .font('Helvetica')
+    .text('a data, a peça, o que houve, a explicação de quem usava, o valor do desconto (se houver) e a assinatura dos dois.', { width: W });
+  for (let i = 1; i <= 4; i++) {
+    const y = doc.y + 20 * i;
+    if (y > fim) break;
+    doc.moveTo(L, y).lineTo(L + W, y).strokeColor(CINZA).lineWidth(0.5).stroke();
+  }
+}
+
+/** O rodapé de cada página: o envelope, as versões e o começo do resumo do conteúdo. */
+function rodape(doc: any, d: Omit<DadosDoPdf, 'conteudo' | 'modo'>, rubricas: boolean) {
+  const L = doc.page.margins.left;
+  const W = doc.page.width - L - doc.page.margins.right;
+  const paginas = doc.bufferedPageRange();
+  for (let p = paginas.start; p < paginas.start + paginas.count; p++) {
+    doc.switchToPage(p);
+    const yRodape = doc.page.height - doc.page.margins.bottom + 22;
+    const antes = doc.page.margins.bottom;
+    doc.page.margins.bottom = 0; // escrever no rodapé sem abrir página nova
+    if (rubricas) {
+      doc.font('Helvetica').fontSize(8).fillColor(CINZA).text('Rubricas: ______________   ______________', L, yRodape - 14, { width: W, align: 'right', lineBreak: false });
+    }
+    doc
+      .font('Helvetica')
+      .fontSize(7.5)
+      .fillColor(CINZA)
+      .text(
+        `Envelope ${d.envelopeId.slice(0, 8)} · ${d.versaoTexto} · resumo do conteúdo ${d.conteudoSha256.slice(0, 16)} · página ${p - paginas.start + 1} de ${paginas.count}`,
+        L,
+        yRodape,
+        { width: W, align: 'center', lineBreak: false },
+      );
+    doc.page.margins.bottom = antes;
+  }
+}
+
+/** Só a ficha do uniforme, do conteúdo gravado; nulo quando o envelope não tem o termo do uniforme. */
+export async function gerarPdfDaFicha(d: Omit<DadosDoPdf, 'modo'>): Promise<Buffer | null> {
+  const ficha = (Array.isArray(d.conteudo?.documentos) ? d.conteudo.documentos : []).find((x) => x.ficha)?.ficha;
+  if (!ficha) return null;
+  const { doc, pronto } = novoDocumento('Ficha do uniforme');
+  desenharFicha(doc, d.conteudo, ficha);
+  rodape(doc, d, false);
+  doc.end();
+  return pronto;
+}
+
+export function gerarPdfDoEnvelope(d: DadosDoPdf): Promise<Buffer> {
+  const c = d.conteudo;
+  const { doc, pronto } = novoDocumento(c.tipo === 'termo_imagem' ? 'Termo de uso de imagem e voz' : 'Contrato e documentos');
 
   const L = doc.page.margins.left;
   const W = doc.page.width - doc.page.margins.left - doc.page.margins.right;
 
   c.documentos.forEach((x, i) => {
     if (i > 0) doc.addPage();
-    doc.fillColor(OURO).font('Helvetica-Bold').fontSize(9).text('REGEM', L, doc.page.margins.top, { characterSpacing: 2 });
-    doc.moveDown(0.6);
-    doc.fillColor(TINTA).font('Helvetica-Bold').fontSize(15).text(x.titulo, L, undefined, { width: W });
-    doc.moveDown(0.6);
+    cabecalho(doc, x.titulo);
     if (x.abertura) {
       doc.font('Helvetica').fontSize(10.5).fillColor(TINTA).text(x.abertura, { width: W, align: 'justify', lineGap: 2 });
       doc.moveDown(0.6);
@@ -119,30 +238,14 @@ export function gerarPdfDoEnvelope(d: DadosDoPdf): Promise<Buffer> {
       doc.font('Helvetica').fontSize(9.5).fillColor(TINTA).text(responsavel, L, y2 + 4, { width: meia });
       doc.x = L;
     }
+    // A ficha do uniforme só no papel: pela internet, ela se imprime sozinha na gaveta (assinar a tabela em branco não prova nada).
+    if (x.ficha && d.modo === 'papel') {
+      doc.addPage();
+      desenharFicha(doc, c, x.ficha);
+    }
   });
 
-  // O rodapé de cada página: o envelope, as versões e o começo do resumo do conteúdo.
-  const paginas = doc.bufferedPageRange();
-  for (let p = paginas.start; p < paginas.start + paginas.count; p++) {
-    doc.switchToPage(p);
-    const yRodape = doc.page.height - doc.page.margins.bottom + 22;
-    const antes = doc.page.margins.bottom;
-    doc.page.margins.bottom = 0; // escrever no rodapé sem abrir página nova
-    if (d.modo === 'papel') {
-      doc.font('Helvetica').fontSize(8).fillColor(CINZA).text('Rubricas: ______________   ______________', L, yRodape - 14, { width: W, align: 'right', lineBreak: false });
-    }
-    doc
-      .font('Helvetica')
-      .fontSize(7.5)
-      .fillColor(CINZA)
-      .text(
-        `Envelope ${d.envelopeId.slice(0, 8)} · ${d.versaoTexto} · resumo do conteúdo ${d.conteudoSha256.slice(0, 16)} · página ${p - paginas.start + 1} de ${paginas.count}`,
-        L,
-        yRodape,
-        { width: W, align: 'center', lineBreak: false },
-      );
-    doc.page.margins.bottom = antes;
-  }
+  rodape(doc, d, d.modo === 'papel');
   doc.end();
   return pronto;
 }

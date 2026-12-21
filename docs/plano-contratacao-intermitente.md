@@ -400,6 +400,32 @@ Valem para todas as fases:
      sai.
   5. **Qual convenção vale para cada loja** (cada sindicato tem a sua regra de vale-transporte, uniforme e multa). A
      contabilidade responde.
+- **O termo do uniforme (21/12/2026; mig 607, só nuvem). Feito a pedido do dono:** "pode montar por favor, o uniforme hoje só
+  conta com duas blusas personalizadas da loja, e uma touca personalizada que é usada em cima de uma touca descartável, calça
+  preta e tênis é por conta do colaborador".
+  - **O que entrou.** A loja escreve o uniforme em Pessoas › Contratação › Ajustes › Uniforme: as peças (nome, quantidade por
+    pessoa e quanto a loja paga por uma nova), o prazo de uso, o que ela dá a cada turno e a roupa da própria pessoa. O botão
+    "Começar com 2 blusas e 1 touca" preenche tudo, menos o valor. Com pelo menos uma peça, o envelope da admissão leva o
+    "Termo de entrega e responsabilidade do uniforme" (`textos/uniforme-v1.ts`, 10 cláusulas) e a ficha de entregas. Sem
+    peça, sai sem o termo, e a gaveta do contrato avisa.
+  - **De graça, sem depósito** (TST, Precedente Normativo 115). A ideia de descontar o valor na entrega e devolver depois de 6
+    meses não entrou: cobraria pelo uniforme que a loja exige.
+  - **O prazo de uso** (3, 4, 6, 8, 10 ou 12 meses; 6 de fábrica) é proposta: a lei não traz prazo. No fim dele a loja troca
+    de graça. O desgaste nunca se desconta (CLT, art. 2º).
+  - **Dano e perda por culpa** se descontam, porque ficam combinados por escrito; de propósito, sempre (CLT, art. 462, §1º). O
+    desconto é o valor da peça menos o tempo de uso: cada mês, inteiro ou começado, tira 1/prazo. No acerto do fim do
+    contrato, até um mês de remuneração (CLT, art. 477, §5º).
+  - **A calça preta e o tênis.** O termo diz "a roupa comum que já tem… de preferência preta", sem marca, modelo nem compra. A
+    Justiça se divide: contra a loja, TST, SDI-1, E-RR-813-50.2013.5.09.0663 (2021); a favor, TRT-3, 3ª Turma, ROT
+    0010490-69.2020.5.03.0132 (2022). As duas foram lidas por notícia, não no acórdão \[confirmar\]. Se a loja barrar quem não
+    vier de calça preta, o risco volta.
+  - **A troca de roupa na loja** conta como horário de trabalho (CLT, art. 4º, §2º, VIII; Anvisa, RDC 216/2004, item 4.6.3).
+  - **A ficha de entregas** é de papel: no envelope de papel sai depois das assinaturas; no da internet, a loja imprime em
+    "Imprimir a ficha de entregas".
+  - **Fica para depois:** (1) o termo avulso para quem já trabalha na loja e não passou pela admissão do Regem; (2) a ficha
+    no próprio Regem, com a conta do desconto pronta; (3) se a cozinha pede calçado de segurança, que é da loja (CLT, art.
+    166) — responde quem cuida da segurança do trabalho \[confirmar\]; (4) o que a convenção da loja diz do uniforme (a
+    pergunta C9).
 
 ## 8. Assinatura pelo Regem (proposta de 19/12/2026, NÃO APROVADA)
 

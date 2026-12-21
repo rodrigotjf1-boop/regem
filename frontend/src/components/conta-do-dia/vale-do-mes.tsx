@@ -48,13 +48,20 @@ function Linha({ l, aoInformar }: { l: LinhaDoValeDoMes; aoInformar: () => void 
       </div>
       <div className="flex min-w-0 flex-wrap items-center gap-3">
         {!l.faltaOValor && (
-          <dl className="m-0 grid grid-cols-3 gap-x-3 text-right text-xs">
-            <dt className={texto2}>Crédito</dt>
-            <dt className={texto2}>Desconto</dt>
-            <dt className={texto2}>Loja paga</dt>
-            <dd className="m-0 font-mono text-sm font-semibold">{centavos(l.creditoCentavos)}</dd>
-            <dd className="m-0 font-mono text-sm font-semibold">{centavos(l.descontoCentavos)}</dd>
-            <dd className="m-0 font-mono text-sm font-semibold">{centavos(l.lojaCentavos)}</dd>
+          // no celular, um valor por linha: em três colunas o "R$ 154,00" vazava a 320 px
+          <dl className="m-0 grid w-full grid-cols-1 gap-x-3 gap-y-0.5 text-xs sm:w-auto sm:grid-cols-3 sm:text-right">
+            {(
+              [
+                ['Crédito', l.creditoCentavos],
+                ['Desconto', l.descontoCentavos],
+                ['Loja paga', l.lojaCentavos],
+              ] as const
+            ).map(([rotulo, valor]) => (
+              <div key={rotulo} className="flex items-baseline justify-between gap-3 sm:block">
+                <dt className={texto2}>{rotulo}</dt>
+                <dd className="m-0 whitespace-nowrap font-mono text-sm font-semibold">{centavos(valor)}</dd>
+              </div>
+            ))}
           </dl>
         )}
         <Button type="button" variant="outline" size="sm" onClick={aoInformar} aria-label={`${l.valorDiaDaLojaCentavos === null ? 'Informar' : 'Mudar'} o valor do dia de ${l.nome}`}>

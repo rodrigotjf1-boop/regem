@@ -164,6 +164,7 @@ const envelope = (id, situacao, extra = {}) => ({
     { codigo: 'contrato', titulo: 'Contrato de trabalho intermitente', detalhe: 'Atendimento (salão) · hora de dia R$ 12,50 · hora de noite R$ 15,00 · convocar e responder pelo WhatsApp' },
     { codigo: 'vt', titulo: 'Declaração do vale-transporte', detalhe: 'Quer o vale: ônibus.' },
     { codigo: 'regras', titulo: 'Regulamento interno da loja', detalhe: 'O regulamento da loja Centro, versão de 01/12/2026, com o compromisso de cumprir.' },
+    { codigo: 'uniforme', titulo: 'Termo de entrega e responsabilidade do uniforme', detalhe: 'Blusa personalizada, 2; Touca personalizada, 1. Prazo de uso de 6 meses. A ficha de entregas vai junto.' },
   ],
   assinante: { id: 'p1', nome: 'Rafael Exemplo' }, impressoEm: agoraMenos(20 * 60), impressoPorNome: 'Rafael Exemplo', anexadoEm: null, anexadoPorNome: null,
   enviadoEm: null, venceEm: null, lembreteEm: null, assinadoPessoaEm: null, assinadoLojaEm: null, assinadoEm: null, recusadoEm: null, abertoPelaPessoaEm: null,
@@ -175,7 +176,7 @@ const contrato = (id, extra) => ({
   admissaoId: id, situacaoDaAdmissao: GAVETA[id].situacao, vinculo: GAVETA[id].vinculo,
   pessoa: { nome: GAVETA[id].cpfMascarado ? GAVETA[id].nome : null, primeiroNome: GAVETA[id].nome.split(' ')[0] },
   assinaturaEletronica: false, ajusteLigado: false, contaDaDms: false, assinante: { id: 'p1', nome: 'Rafael Exemplo', papel: 'presidente' }, assinanteNaoVale: false,
-  prazoDias: 7, termoPedido: false, faltaParaMontar: [], faltaParaOTermo: [], regrasDaLoja: { versao: '2026-12-01' }, envelopes: [],
+  prazoDias: 7, termoPedido: false, faltaParaMontar: [], faltaParaOTermo: [], regrasDaLoja: { versao: '2026-12-01' }, uniformeDaLoja: true, envelopes: [],
   ...extra,
 });
 const CONTRATO = {
@@ -269,6 +270,7 @@ const AJUSTES_CONTRATACAO = {
     opcoesAssinante: [{ id: 'p1', nome: 'Rafael Exemplo', papel: 'presidente' }, { id: 'g1', nome: 'Marina Exemplo', papel: 'gerente' }],
     prazoDias: 7, regrasTexto: '1. Chegue 10 minutos antes do turno.\n2. Use o uniforme limpo.', regrasVersao: '2026-12-01',
   },
+  uniforme: null,
 };
 const PISOS = {
   pisos: [{ id: 'pi1', funcaoId: 'f1', funcaoNome: 'Atendimento (salão)', unidadeId: null, loja: null, valorMes: 1800, vigenciaInicio: '2026-05-01', fonte: 'convenção de exemplo', criadoPorNome: 'Rafael Exemplo', criadoEm: agoraMenos(30 * 24 * 60), vigente: true }],
@@ -472,6 +474,7 @@ export default async function roteiroContratacaoAdmissoes({ nav, base, ok, foto,
     const S = {
       pedidos: [], recusas: 0, envioLigado, modulos, moduloFalha: false, listaFalha: false, listaVazia: false, marcasFalha: false,
       linkNovo: 'fora_da_janela', contratarLink: 'enviado', corposContratar: [], corposPrevia: [], contratado: false,
+      ajustes: AJUSTES_CONTRATACAO, corposAjustes: [],
     };
     page.on('pageerror', (e) => erros.push(String(e?.message ?? e)));
     page.on('response', (r) => {
@@ -508,7 +511,15 @@ export default async function roteiroContratacaoAdmissoes({ nav, base, ok, foto,
         if (sub === '/contrato' && !resto && metodo === 'GET') return responder(route, CONTRATO[id]);
         if (sub === '/esocial' && !resto && metodo === 'GET') return responder(route, esocialDe(id, S.envioLigado));
       }
-      if (p === '/contratacao/ajustes') return responder(route, AJUSTES_CONTRATACAO);
+      if (p === '/contratacao/ajustes' && metodo === 'PUT') {
+        // Só o uniforme muda aqui: o corpo inteiro no lugar do antigo, como o servidor grava (mig 607).
+        const corpo = JSON.parse(route.request().postData() || '{}');
+        S.corposAjustes.push(corpo);
+        S.ajustes = { ...S.ajustes, ...('uniforme' in corpo ? { uniforme: corpo.uniforme } : {}) };
+        return responder(route, S.ajustes);
+      }
+      if (p === '/contratacao/ajustes') return responder(route, S.ajustes);
+      if (p === '/admissoes/a1/contrato/env1/ficha-do-uniforme') return route.fulfill({ status: 200, contentType: 'application/pdf', body: '%PDF-1.4\n%%EOF\n' });
       if (p === '/contratacao/pisos') return responder(route, PISOS);
       if (p === '/contratacao/acordos') return responder(route, ACORDOS);
       if (p === '/esocial/ajustes') return responder(route, ajustesDoEsocial(S.envioLigado));
@@ -665,7 +676,7 @@ export default async function roteiroContratacaoAdmissoes({ nav, base, ok, foto,
     ok(await gc.isVisible(), `${w}: "Abrir o contrato" abre a gaveta do contrato por cima`);
     r = await chega(gc, [
       'Impresso · falta anexar', 'No envelope (assina tudo de uma vez)', 'Contrato de trabalho intermitente', 'Declaração do vale-transporte',
-      'Regulamento interno da loja', 'À parte, opcional', 'Termo de uso de imagem e voz', 'Fernanda pediu o termo no link.', 'Montar o termo',
+      'Regulamento interno da loja', 'Termo de entrega e responsabilidade do uniforme', 'Imprimir a ficha de entregas', 'À parte, opcional', 'Termo de uso de imagem e voz', 'Fernanda pediu o termo no link.', 'Montar o termo',
       'Quem assina', 'Rafael Exemplo, presidente', 'Assinar no papel', 'A assinatura pela internet está desligada', 'R$ 69,90 por mês · 20 documentos se ligada',
       'Anexar o papel assinado', 'Imprimir de novo', 'Cancelar o envelope', 'Voltar à admissão',
     ]);
@@ -675,6 +686,10 @@ export default async function roteiroContratacaoAdmissoes({ nav, base, ok, foto,
     e = await esmagados(page, '[role="dialog"]');
     ok(e.length === 0, `${w}: gaveta do contrato — nenhum texto esmagado ${e.slice(0, 3).join(' | ')}`);
     await fotosDasSecoes(gc, 'contrato', w);
+    await gc.getByRole('button', { name: 'Imprimir a ficha de entregas', exact: true }).click();
+    r = await chega(page.locator('body'), ['A ficha foi baixada: abra para imprimir.']);
+    ok(r.ok && S.pedidos.includes('GET /admissoes/a1/contrato/env1/ficha-do-uniforme'), `${w}: "Imprimir a ficha de entregas" pede só a ficha do uniforme`);
+    await page.evaluate(() => (window.__abertos = [])); // a aba do PDF não conta na conferência do wa.me, mais abaixo
     await porCima(page, w, 'o diálogo "Anexar o papel assinado"', {
       abrirCom: () => gc.getByRole('button', { name: 'Anexar o papel assinado', exact: true }).click(),
       peca: dlg(page, 'Anexar o papel assinado'),
@@ -751,13 +766,67 @@ export default async function roteiroContratacaoAdmissoes({ nav, base, ok, foto,
     ok(m.length === 0, `${w}: Ajustes — nenhuma barra lateral e nada fora da janela ${m.slice(0, 3).join(' | ')}`);
     e = await esmagados(page, 'main');
     ok(e.length === 0, `${w}: Ajustes — nenhum texto esmagado ${e.slice(0, 3).join(' | ')}`);
+    // o uniforme: vazio, o modelo do botão, o que falta, o salvar de uma vez e a peça já salva (mig 607)
+    r = await chega(main, ['Uniforme', 'Peças da loja', 'Nenhuma peça cadastrada: o envelope da admissão sai sem o termo do uniforme.', 'Prazo de uso', 'Roupa da própria pessoa', 'Escreva as peças da loja primeiro.']);
+    ok(r.ok, `${w}: o uniforme vazio diz o que acontece sem ele (falta: ${r.faltam.join(' | ')})`);
+    await page.getByRole('button', { name: 'Começar com 2 blusas e 1 touca', exact: true }).click();
+    const campo = (id) => page.locator(`#${id}`);
+    await campo('uniforme-nome-1').waitFor({ state: 'visible', timeout: 4000 }).catch(() => null);
+    ok(
+      (await campo('uniforme-nome-0').inputValue()) === 'Blusa personalizada' && (await campo('uniforme-qtd-0').inputValue()) === '2' &&
+        (await campo('uniforme-nome-1').inputValue()) === 'Touca personalizada' && (await campo('uniforme-qtd-1').inputValue()) === '1',
+      `${w}: o modelo traz as 2 blusas e a touca`,
+    );
+    const salvarAjustes = page.getByRole('button', { name: 'Salvar alterações', exact: true });
+    r = await chega(main, ['Blusa personalizada: informe quanto a loja paga por uma peça nova.']);
+    ok(r.ok && (await salvarAjustes.isDisabled()), `${w}: sem o valor da peça, a tela diz o que falta e não salva`);
+    await campo('uniforme-valor-0').fill('4500');
+    await campo('uniforme-valor-1').fill('2000');
+    ok((await campo('uniforme-valor-0').inputValue()) === '45,00', `${w}: o valor em reais (${await campo('uniforme-valor-0').inputValue()})`);
+    await salvarAjustes.click();
+    r = await chega(page.locator('body'), ['Salvo. Os próximos envelopes levam o termo do uniforme, com a ficha de entregas.']);
+    ok(r.ok, `${w}: o salvar diz o que muda`);
+    const mandado = JSON.stringify(S.corposAjustes);
+    ok(
+      mandado ===
+        JSON.stringify([
+          {
+            uniforme: {
+              pecas: [{ nome: 'Blusa personalizada', quantidade: 2, valorCentavos: 4500 }, { nome: 'Touca personalizada', quantidade: 1, valorCentavos: 2000 }],
+              prazoMeses: 6, descartaveis: 'touca descartável', roupaPropria: 'calça comprida, de preferência preta, e tênis fechado',
+            },
+          },
+        ]),
+      `${w}: vai um pedido só, com o uniforme inteiro e mais nada (${mandado})`,
+    );
+    await salvarAjustes.waitFor({ state: 'hidden', timeout: 4000 }).catch(() => null);
+    ok(!(await salvarAjustes.isVisible()), `${w}: salvo, nada fica pendente`);
+    m = await medir(page);
+    ok(m.length === 0, `${w}: Ajustes com o uniforme salvo — nenhuma barra lateral e nada fora da janela ${m.slice(0, 3).join(' | ')}`);
+    e = await esmagados(page, 'main');
+    ok(e.length === 0, `${w}: Ajustes com o uniforme salvo — nenhum texto esmagado ${e.slice(0, 3).join(' | ')}`);
+    if (FOTOS.includes(w)) {
+      // o cartão do grupo "Uniforme" já salvo (o ancestral mais perto com o título do grupo)
+      const cartao = campo('uniforme-nome-0').locator('xpath=ancestor::div[.//h3][1]');
+      await cartao.scrollIntoViewIfNeeded().catch(() => null);
+      const tirada = await cartao.screenshot({ path: foto(`ajustes-uniforme-${w}.png`) }).then(() => true, () => false);
+      ok(tirada, `${w}: a foto do uniforme salvo sai`);
+    }
+    if (w === larguras[0]) {
+      // Tirar as peças: o servidor recebe nulo, e a loja volta a ficar sem o termo.
+      for (const nome of ['Touca personalizada', 'Blusa personalizada']) await page.getByRole('button', { name: `Retirar ${nome} do uniforme`, exact: true }).click();
+      await salvarAjustes.click();
+      r = await chega(page.locator('body'), ['Salvo. Sem peças, os próximos envelopes saem sem o termo do uniforme.']);
+      ok(r.ok && JSON.stringify(S.corposAjustes.at(-1)) === '{"uniforme":null}', `${w}: sem peças, o uniforme vai nulo (${JSON.stringify(S.corposAjustes.at(-1))})`);
+    }
     if (FOTOS.includes(w)) {
       const card = page.locator('section[aria-labelledby="esocial-ajustes-titulo"]');
       await card.scrollIntoViewIfNeeded().catch(() => null);
       await card.screenshot({ path: foto(`ajustes-esocial-${w}.png`) }).catch(() => null);
-      const grupo = page.locator('#contratacao-ajustes');
+      const grupo = page.locator('section[aria-labelledby="contratacao-ajustes-titulo"]');
       await grupo.scrollIntoViewIfNeeded().catch(() => null);
-      await grupo.screenshot({ path: foto(`ajustes-contratacao-${w}.png`) }).catch(() => null);
+      const tirada = await grupo.screenshot({ path: foto(`ajustes-contratacao-${w}.png`) }).then(() => true, () => false);
+      ok(tirada, `${w}: a foto dos Ajustes da contratação sai`);
     }
     await porCima(page, w, 'a gaveta "A procuração no e-CAC para a DMS"', {
       abrirCom: () => page.getByRole('button', { name: 'Ver o passo a passo', exact: true }).click(),
