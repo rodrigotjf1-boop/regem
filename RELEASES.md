@@ -22,6 +22,12 @@
 > inclusive o marcado "depois do `.exe` 1.30.21" — a loja que só atualiza pelo ícone não tem nada disto. O que entrar depois do
 > #1824 vai marcado "**depois do `.exe` 1.30.22**".
 
+- **O Mister, o leitor de fotos e o atendente virtual contam o que gastam e param sozinhos (21/12; sem migration) — depois do `.exe`
+  1.30.22; vale na nuvem com o deploy do merge e não muda nada no servidor da loja.** Param no limite do dia, na chamada repetida, na
+  rajada de recusas e quando a DMS manda. Com o Mister parado, os avisos obrigatórios continuam no WhatsApp e o resto fica em Mister ›
+  Para você; com o atendente parado, a conversa entra na fila da equipe. Presidente e gerente veem a faixa no alto da tela; quem abre
+  o Atendimento vê a do atendente. O código vai no próximo `.zip` por ser do servidor, sem efeito na loja. Nada de `.exe`.
+
 - **Mister: o PIN ou a senha escritos na conversa não ficam guardados (21/12; sem migration) — depois do `.exe` 1.30.22; vale na
   nuvem com o deploy do merge e não muda nada na loja.** O número vira "••••" antes de a pergunta ser gravada: não fica no banco,
   não vai à IA nem à memória, e não volta na resposta. O Mister avisa que o PIN só se digita na página do Regem.
