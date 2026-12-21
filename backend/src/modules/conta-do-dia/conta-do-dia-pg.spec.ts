@@ -32,7 +32,10 @@ import { ContaDoTrabalhadorController } from './conta-do-trabalhador.controller'
 import { ContaDoTrabalhadorService } from './conta-do-trabalhador.service';
 import { PagamentoDaContaService } from './pagamento-da-conta.service';
 import { statusDoRecibo } from './status-do-recibo';
+import { ValeDoMesService } from './vale-do-mes.service';
 import { ValeDoTurnoService } from './vale-do-turno.service';
+import { mesPorExtenso, mesSeguinte } from './textos-do-vale-do-mes';
+import { diasDeContratoNoMes } from '../../common/vale-transporte';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -362,6 +365,7 @@ descrever('a conta do dia · Postgres', () => {
     if (!(await existe('entregador_perfil_pagamento')))
       for (const arq of ['202_entregador_pagamento.sql', '205_entregador_perfil_pagamento.sql', '207_entregador_fechamento_periodo.sql']) await aplicar(arq);
     await aplicar('594_entregador_motofrete.sql');
+    await aplicar('600_vale_transporte_calculo.sql'); // o vale do turno e o % da loja na leitura da conta (mig 600)
     if (!(await existe('whatsapp_mensagem')))
       await repetirNaCorridaDeCatalogo(() => pool.query(comTravaDaEmpresa(readFileSync(MIG('215_whatsapp_mensagem.sql'), 'utf8'))));
     if (!(await existe('whatsapp_template')))
@@ -435,7 +439,7 @@ descrever('a conta do dia · Postgres', () => {
         'vale_transporte_do_turno', 'conta_do_dia', 'trabalhador_link', 'convocacao_evento', 'convocacao', 'escala_alocacao', 'etiqueta', 'turno', 'setor',
         'ponto_ajuste', 'ponto_marcacao', 'secullum_loja_periodo', 'secullum_cartao', 'secullum_cartao_lido', 'secullum_pessoa', 'secullum_loja', 'secullum_ligacao',
         'mister_aviso', 'edge_status', 'equipamento', 'admissao', 'candidato', 'colaborador_dados_pessoais', 'whatsapp_mensagem', 'whatsapp_template', 'cardapio_config',
-        'colaborador', 'funcao', 'modulo_ativacao', 'unidade',
+        'colaborador', 'funcao', 'modulo_ativacao', 'contratacao_ajuste', 'unidade',
       ])
         await q(`delete from ${tab} where tenant_id = $1`, [t]).catch(() => {});
       await q(`delete from empresa where id = $1`, [t]).catch(() => {});
@@ -935,7 +939,7 @@ descrever('a conta do dia · Postgres', () => {
     expect(createHash('sha256').update(pdf.bytes).digest('hex')).toBe(l.recibo_sha256);
     expect((await pagamentos.comprovante(gerente(), lojaA, noite.id)).bytes.equals(PDF)).toBe(true);
     expect(auditoria).toEqual([
-      expect.objectContaining({ acao: 'conta_do_dia.pagar', detalhe: { convocacaoId: noite.id, valorCentavos: 61713 - inss1, competencia: mes, inssCentavos: inss1 } }),
+      expect.objectContaining({ acao: 'conta_do_dia.pagar', detalhe: { convocacaoId: noite.id, valorCentavos: 61713 - inss1, competencia: mes, inssCentavos: inss1, valeDescontoCentavos: 0 } }),
     ]);
     expect(JSON.stringify(auditoria)).not.toMatch(/exemplo\.com|52998224725|99998/);
 
@@ -1444,6 +1448,165 @@ descrever('a conta do dia · Postgres', () => {
     );
     await q(`update convocacao set situacao = 'desmarcada' where id = $1`, [noite]);
     expect((await recusa(vales.creditar(gerente(), lojaA, noite, {}))).message).toBe('Esta convocação não está aceita.');
+  });
+
+  it('16: o desconto do vale (mig 600) — 6% das horas até o vale, igual na gaveta, na prévia, no recibo e na lista; congelado no pagamento; o vale que muda no meio é 409', async () => {
+    const vera = await pessoa('Vera Vale', 33, { vt: true });
+    const dia = D(-2);
+    const id = await deDia(vera, dia);
+    await bater(vera, dia, DIA);
+    await rodar();
+    const daGaveta = (g: any, codigo: string) => g.parcelas.find((x: any) => x.codigo === codigo);
+    // sem o vale marcado: a linha diz por quê, e o líquido é o de antes (bruto − INSS)
+    const g0: any = await contas.ver(gerente(), lojaA, id);
+    expect(daGaveta(g0, 'vale')).toMatchObject({ valorCentavos: null, conta: 'nenhum vale creditado para este turno' });
+    const bruto = daGaveta(g0, 'bruto').valorCentavos;
+    const inss = daGaveta(g0, 'inss').valorCentavos;
+    expect(daGaveta(g0, 'liquido').valorCentavos).toBe(bruto - inss);
+    // o vale de R$ 10,00: os 6% das 8 h × R$ 50,00 (R$ 24,00) passam dele, e ele sai inteiro
+    await vales.creditar(gerente(), lojaA, id, { valorCentavos: 1000 });
+    const g1: any = await contas.ver(gerente(), lojaA, id);
+    expect(daGaveta(g1, 'vale')).toMatchObject({
+      valorCentavos: 1000,
+      sinal: '-',
+      conta: '6% de R$ 400,00 (as horas, sem os adicionais), até o vale de R$ 10,00',
+    });
+    expect(daGaveta(g1, 'liquido').valorCentavos).toBe(bruto - inss - 1000);
+    expect(g1.vale.nota).toContain('Desconto de R$ 10,00, o vale inteiro: 6% das horas (R$ 400,00, sem os adicionais) dão R$ 24,00');
+    expect(g1.recibo.linhas.parcelas).toContainEqual(['Vale-transporte (6% das horas, até o vale de R$ 10,00)', '−10,00']);
+    await conferir(id);
+    const corpo = await corpoDoPagamento(id);
+    expect(Number(corpo.liquidoVistoCentavos)).toBe(bruto - inss - 1000);
+    // o vale corrigido para R$ 30,00 depois da prévia: o lançamento recusa e traz a prévia nova (o desconto vira os R$ 24,00)
+    await q(`update vale_transporte_do_turno set valor_centavos = 3000 where convocacao_id = $1`, [id]);
+    const mudou = await recusa(pagamentos.lancar(gerente(), lojaA, id, corpo, { buffer: PDF }));
+    expect(mudou).toMatchObject({ code: 'CONTA_VALE_MUDOU', previa: { liquidoCentavos: bruto - inss - 2400, vale: { valeCentavos: 3000, percentual: 6, baseCentavos: 40000, descontoCentavos: 2400 } } });
+    expect(await contaDe(id)).toMatchObject({ situacao: 'conferida' });
+    await pagamentos.lancar(gerente(), lojaA, id, { ...corpo, liquidoVistoCentavos: String(mudou.previa.liquidoCentavos) }, { buffer: PDF });
+    expect(await contaDe(id)).toMatchObject({ situacao: 'paga', vale_centavos: 3000, vale_desconto_pct: 6, vale_desconto_centavos: 2400, liquido_centavos: bruto - inss - 2400 });
+    // paga, não muda mais: nem o vale nem o percentual da loja mexem no que foi pago
+    await q(`update vale_transporte_do_turno set valor_centavos = 500 where convocacao_id = $1`, [id]);
+    await q(
+      `insert into contratacao_ajuste (tenant_id, unidade_id, vale_desconto_pct) values ($1, $2, 4)
+       on conflict (tenant_id, unidade_id) do update set vale_desconto_pct = 4`,
+      [T, lojaA],
+    );
+    const paga: any = await contas.ver(gerente(), lojaA, id);
+    expect(daGaveta(paga, 'vale')).toMatchObject({ valorCentavos: 2400, conta: '6% de R$ 400,00 (as horas, sem os adicionais), até o vale de R$ 30,00' });
+    expect(daGaveta(paga, 'liquido').valorCentavos).toBe(bruto - inss - 2400);
+    // a convenção da loja em 4%: a conta seguinte desconta 4% das horas (R$ 16,00), igual na gaveta e na lista
+    const ivo = await pessoa('Ivo Vale', 34, { sexo: 'M', vt: true });
+    const outra = await deDia(ivo, dia);
+    await vales.creditar(gerente(), lojaA, outra, { valorCentavos: 3000 });
+    await bater(ivo, dia, DIA);
+    await rodar();
+    const g4: any = await contas.ver(gerente(), lojaA, outra);
+    expect(daGaveta(g4, 'vale')).toMatchObject({ valorCentavos: 1600, conta: '4% de R$ 400,00 (as horas, sem os adicionais), até o vale de R$ 30,00' });
+    const periodo = dia.slice(0, 7) === HOJE.slice(0, 7) ? 'este_mes' : 'mes_passado';
+    const l: any = await contas.listar(gerente(), lojaA, { periodo, busca: 'Ivo Vale' });
+    expect(l.linhas.find((x: any) => x.convocacaoId === outra).detalhe).toContain(`líquido ${g4.recibo.linhas.parcelas.at(-1)[1].replace(/^/, 'R$ ')}`);
+    await q(`update contratacao_ajuste set vale_desconto_pct = 6 where tenant_id = $1 and unidade_id = $2`, [T, lojaA]);
+  });
+
+  it('17: o vale do mês de quem é CLT (mig 600) — os dias da Escala, as faltas do mês anterior, o salário proporcional, o valor do dia da loja e quem fica de fora', async () => {
+    const valeDoMes = new ValeDoMesService(db, registrar as any, new ModuloService(db, registrar as any));
+    const M = mesSeguinte(HOJE.slice(0, 7));
+    const ANTES = HOJE.slice(0, 7);
+    const naData = (mes: string, dia: number) => `${mes}-${String(dia).padStart(2, '0')}`;
+    const candidatoComFicha = async (n: number, ida: number | null, volta: number | null) =>
+      (
+        await q(
+          `insert into candidato (tenant_id, unidade_id, protocolo, situacao, nome, nascimento, telefone, tipo_vaga, experiencia, estuda, grau_estudo, escola, cursos_situacao,
+                                  trabalhando, comeca, consentimento_em, consentimento_versao, expurgo_em, valor_ida, valor_volta)
+           values ($1, $2, $3, 'contratado', 'Candidato CLT', '2000-01-01', $4, 'fixa', 'sim', false, 'medio', 'x', 'nunca', false, 'ja', now(), 'v1', $5, $6, $7) returning id::text as id`,
+          [T, lojaA, `VM-${n}`, num(n), D(90), ida, volta],
+        )
+      )[0].id as string;
+    /** Uma admissão CLT pronta (ou noutra situação), com o pedido de vale. */
+    async function clt(nome: string, n: number, o: { vinculo?: string; salario: number; inicio?: string | null; vt?: boolean; situacao?: string; loja?: string; candidato?: string | null }) {
+      const loja = o.loja ?? lojaA;
+      const [{ id }] = await q(
+        `insert into colaborador (tenant_id, nome, telefone, unidade_id, vinculo, status) values ($1, $2, $3, $4, 'clt', 'ativo') returning id::text as id`,
+        [T, nome, tel(n), loja],
+      );
+      await q(`insert into colaborador_dados_pessoais (colaborador_id, tenant_id, sexo) values ($1, $2, 'F')`, [id, T]);
+      const situacao = o.situacao ?? 'pronta';
+      const [{ id: adm }] = await q(
+        `insert into admissao (tenant_id, unidade_id, colaborador_id, candidato_id, vinculo, funcao_id, funcao_nome, salario_mes_centavos, situacao, pronta_em,
+                               vt_quer, vt_meios, data_inicio)
+         values ($1, $2, $3, $4, $5, $6, 'Atendente de salão', $7, $8, $9, $10, '["ônibus"]'::jsonb, $11) returning id::text as id`,
+        [T, loja, id, o.candidato ?? null, o.vinculo ?? 'clt_12x36', funcaoId, o.salario, situacao, situacao === 'pronta' ? new Date() : null, o.vt ?? true, o.inicio ?? null],
+      );
+      return { pessoa: String(id), admissao: String(adm) };
+    }
+    // Joana, 12x36 desde antes: 15 plantões em M, 1 falta (e 1 presença) no mês de antes; o valor do dia pela ficha (R$ 5,50 + R$ 5,50)
+    const joana = await clt('Joana Mês', 40, { salario: 190000, inicio: `${ANTES}-01`, candidato: await candidatoComFicha(40, 5.5, 5.5) });
+    for (let d = 1; d <= 15; d++) await naEscala(joana.pessoa, naData(M, d), '07:00', '19:00');
+    const falta = await naEscala(joana.pessoa, naData(ANTES, 3), '07:00', '19:00');
+    await q(`update escala_alocacao set presenca = 'falta_injustificada' where id = $1`, [falta]);
+    const veio = await naEscala(joana.pessoa, naData(ANTES, 5), '07:00', '19:00');
+    await q(`update escala_alocacao set presenca = 'presente' where id = $1`, [veio]);
+    // uma linha apagada e uma de outro status não contam
+    const apagada = await naEscala(joana.pessoa, naData(M, 20), '07:00', '19:00');
+    await q(`update escala_alocacao set deleted_at = now() where id = $1`, [apagada]);
+    // Bruno, 5x2, começa no dia 16 de M: o dia 10 (antes do início) não conta; o salário é proporcional; sem a ficha, sem o valor do dia
+    const bruno = await clt('Bruno Mês', 41, { vinculo: 'clt_5x2', salario: 200000, inicio: naData(M, 16) });
+    for (const d of [10, 16, 17, 18, 19, 20, 23, 24]) await naEscala(bruno.pessoa, naData(M, d), '09:00', '17:00');
+    // de fora: sem o pedido do vale, em andamento, intermitente, começa depois do mês e a outra loja (lida pela loja A)
+    await clt('Carla Sem Vale', 42, { salario: 190000, vt: false });
+    await clt('Eva Andamento', 43, { salario: 190000, situacao: 'em_andamento' });
+    await clt('Fábio Depois', 44, { salario: 190000, inicio: `${mesSeguinte(M)}-01` });
+    const gil = await clt('Gil Praia', 45, { salario: 190000, loja: lojaB });
+    await pessoa('Hugo Intermitente', 46, { vt: true });
+
+    expect((await recusa(valeDoMes.listar(gerente(), lojaA, { mes: '2027-13' }))).code).toBe('CORPO_INVALIDO');
+    expect((await recusa(valeDoMes.listar(gerente(), lojaA, { mes: M, outro: 1 }))).code).toBe('CORPO_INVALIDO');
+    await expect(valeDoMes.listar({ ...gerente(), categoria: 'supervisao' }, lojaA, {})).rejects.toThrow(ForbiddenException);
+    const l: any = await valeDoMes.listar(gerente(), lojaA, {});
+    expect([l.mes, l.titulo]).toEqual([M, `Vale-transporte de ${mesPorExtenso(M)}`]);
+    const minhas = (x: any) => x.linhas.filter((y: any) => / Mês$| Praia$/.test(y.nome));
+    expect(minhas(l).map((x: any) => x.nome)).toEqual(['Bruno Mês', 'Joana Mês']);
+    const j = l.linhas.find((x: any) => x.nome === 'Joana Mês');
+    expect(j).toMatchObject({
+      admissaoId: joana.admissao, vinculo: 'CLT 12x36', diasEscalados: 15, faltasAntes: 1, diasACreditar: 14, valorDiaCentavos: 1100, valorDiaOrigem: 'ficha',
+      creditoCentavos: 15400, baseCentavos: 190000, percentual: 6, descontoCentavos: 11400, lojaCentavos: 4000, diasDeContrato: 30, faltaOValor: false,
+      origem: 'pelo que a pessoa disse na ficha', loja: null,
+    });
+    const b = l.linhas.find((x: any) => x.nome === 'Bruno Mês');
+    const diasB = diasDeContratoNoMes(M, naData(M, 16));
+    expect(b).toMatchObject({
+      vinculo: 'CLT 5x2', diasEscalados: 7, faltasAntes: 0, valorDiaCentavos: null, creditoCentavos: null, descontoCentavos: null, lojaCentavos: null,
+      faltaOValor: true, diasDeContrato: diasB, baseCentavos: Math.floor((200000 * diasB) / 30),
+    });
+    // a loja informa o valor do dia do Bruno: R$ 8,00 → 7 × 8,00 = R$ 56,00; 6% do proporcional passa disso: o desconto é o vale inteiro
+    expect(await valeDoMes.informarValorDoDia(gerente(), lojaA, bruno.admissao, { valorDiaCentavos: 800 })).toEqual({ valorDiaCentavos: 800, repetido: false });
+    expect(auditoria.at(-1)).toMatchObject({ acao: 'vale_transporte.valor_do_dia', detalhe: { admissaoId: bruno.admissao, antes: null, depois: 800 } });
+    const n = auditoria.length;
+    expect(await valeDoMes.informarValorDoDia(presidente(), lojaA, bruno.admissao, { valorDiaCentavos: 800 })).toEqual({ valorDiaCentavos: 800, repetido: true });
+    expect(auditoria.length).toBe(n);
+    const b2 = (await valeDoMes.listar(gerente(), lojaA, { mes: M })).linhas.find((x: any) => x.nome === 'Bruno Mês');
+    expect(b2).toMatchObject({ valorDiaCentavos: 800, valorDiaOrigem: 'loja', creditoCentavos: 5600, descontoCentavos: 5600, lojaCentavos: 0 });
+    // o valor da loja vence a ficha; null volta à ficha
+    await valeDoMes.informarValorDoDia(gerente(), lojaA, joana.admissao, { valorDiaCentavos: 1200 });
+    expect((await valeDoMes.listar(gerente(), lojaA, { mes: M })).linhas.find((x: any) => x.nome === 'Joana Mês')).toMatchObject({ valorDiaCentavos: 1200, creditoCentavos: 16800, lojaCentavos: 5400 });
+    await valeDoMes.informarValorDoDia(gerente(), lojaA, joana.admissao, { valorDiaCentavos: null });
+    expect((await valeDoMes.listar(gerente(), lojaA, { mes: M })).linhas.find((x: any) => x.nome === 'Joana Mês')).toMatchObject({ valorDiaCentavos: 1100, valorDiaOrigem: 'ficha' });
+    // as recusas antes de gravar
+    for (const corpo of [{}, { valorDiaCentavos: 0 }, { valorDiaCentavos: '800' }, { valorDiaCentavos: 20001 }, { valorDiaCentavos: 800, outro: 1 }])
+      expect((await recusa(valeDoMes.informarValorDoDia(gerente(), lojaA, bruno.admissao, corpo))).code).toBe('CORPO_INVALIDO');
+    const carla = (await q(`select a.id::text as id from admissao a join colaborador c on c.id = a.colaborador_id where c.nome = 'Carla Sem Vale' and a.tenant_id = $1`, [T]))[0].id;
+    expect(await recusa(valeDoMes.informarValorDoDia(gerente(), lojaA, carla, { valorDiaCentavos: 800 }))).toEqual({ message: 'A Carla não pediu o vale-transporte na admissão.', code: 'VALE_NAO_PEDIDO' });
+    expect((await erroDe(valeDoMes.informarValorDoDia(gerente(), lojaA, gil.admissao, { valorDiaCentavos: 800 }))).message).toBe('Admissão não encontrada.');
+    expect((await erroDe(valeDoMes.informarValorDoDia(presidente(T2), null, bruno.admissao, { valorDiaCentavos: 800 }))).message).toBe('Admissão não encontrada.');
+    // o presidente em todas as lojas: a Praia entra, com o nome da loja
+    const todas: any = await valeDoMes.listar(presidente(), null, { mes: M });
+    expect(minhas(todas).map((x: any) => [x.nome, x.loja])).toEqual([['Bruno Mês', 'Centro'], ['Gil Praia', 'Praia'], ['Joana Mês', 'Centro']]);
+    expect(todas.totais).toMatchObject({ semValor: expect.any(Number) });
+    // o valor do dia da admissão vence a ficha também na estimativa do vale do turno do intermitente
+    const hugo = (await q(`select a.id::text as id, a.colaborador_id::text as p from admissao a join colaborador c on c.id = a.colaborador_id where c.nome = 'Hugo Intermitente' and a.tenant_id = $1`, [T]))[0];
+    await valeDoMes.informarValorDoDia(gerente(), lojaA, hugo.id, { valorDiaCentavos: 1300 });
+    const turno = await convocada(hugo.p, D(3), '11:00', '19:00');
+    expect((await vales.listar(gerente(), lojaA)).aCreditar.find((x: any) => x.convocacaoId === turno)).toMatchObject({ valorCentavos: 1300 });
   });
 
   it('15: a 9ª conta de 8 h do mês passa de R$ 5.000,00: avisa o imposto de renda, guarda a marca e o lançamento passa', async () => {

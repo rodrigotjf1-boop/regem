@@ -226,6 +226,7 @@ descrever('admissão · contratar, link seguro, gestão e rotina (Postgres)', ()
       '589_turno_oferecido.sql',
       '590_convocacao.sql',
       '591_conta_do_dia.sql',
+      '600_vale_transporte_calculo.sql',
     ])
       await aplicar(arq);
     const registrar = {

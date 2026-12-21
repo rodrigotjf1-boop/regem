@@ -292,6 +292,7 @@ export const MAPA_DO_REGEM: readonly FuncaoDoMapa[] = [
   // conferir pede a conta na frente: as ações são só na tela.
   { rota: 'GET /api/v1/contas-do-dia', marca: 'le', frase: 'contratação: as contas do dia dos intermitentes no período (esperando o ponto, marcação faltando, para conferir, conferida, paga, recibo confirmado), com o bruto e o líquido', pessoal: true, valores: true },
   { rota: 'GET /api/v1/contas-do-dia/vales', marca: 'le', frase: 'contratação: os vales-transporte a creditar antes dos turnos aceitos', pessoal: true, valores: true },
+  { rota: 'GET /api/v1/contas-do-dia/vale-do-mes', marca: 'le', frase: 'contratação: o vale-transporte do mês de quem é CLT (os dias da Escala, as faltas do mês anterior, o crédito no cartão, o desconto de até 6% do salário e a parte da loja)', pessoal: true, valores: true },
   { rota: 'GET /api/v1/contas-do-dia/{id}', marca: 'le', frase: 'contratação: a conta do dia de um turno (as marcações, as parcelas, o INSS do mês, o vale, o pagamento, o recibo e o histórico)', pessoal: true, valores: true },
   { rota: 'GET /api/v1/contas-do-dia/{id}/previa-do-pagamento', marca: 'le', frase: 'contratação: o INSS e o líquido da conta do dia para a data do pagamento', pessoal: true, valores: true },
   { rota: 'GET /api/v1/contas-do-dia/{id}/recibo', marca: 'tela', frase: 'contratação: baixar o recibo em PDF' },
@@ -1037,6 +1038,7 @@ export const MAPA_DO_REGEM: readonly FuncaoDoMapa[] = [
   { rota: 'POST /api/v1/publico/trabalhador/{codigo}/convocacoes/{id}', marca: 'interna', frase: 'página do trabalhador (link público): responder "Aceito" ou "Não aceito" a uma convocação' },
   // A conta do dia (fase 8): conferir e lançar o pagamento pedem a conta e o comprovante na tela; o recibo e a resposta vão à pessoa.
   { rota: 'POST /api/v1/contas-do-dia/vales/{id}', marca: 'tela', frase: 'contratação: marcar o vale-transporte do turno como creditado' },
+  { rota: 'POST /api/v1/contas-do-dia/vale-do-mes/{admissaoId}', marca: 'tela', frase: 'contratação: informar o valor do vale-transporte de um dia de quem é CLT' },
   { rota: 'POST /api/v1/contas-do-dia/{id}/conferir', marca: 'tela', frase: 'contratação: conferir a conta do dia' },
   { rota: 'POST /api/v1/contas-do-dia/{id}/pagamento', marca: 'tela', frase: 'contratação: lançar o pagamento da conta do dia, com o comprovante, e mandar o recibo' },
   { rota: 'POST /api/v1/contas-do-dia/{id}/correcao', marca: 'tela', frase: 'contratação: corrigir o lançamento do pagamento' },

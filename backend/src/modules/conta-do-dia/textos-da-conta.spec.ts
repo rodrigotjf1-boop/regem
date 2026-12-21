@@ -6,6 +6,7 @@ import {
   chaveNoFormulario,
   chaveRecusada,
   correcaoDeOutroMes,
+  contaDoDesconto,
   custoDaConta,
   detalheDaConta,
   estimativaDoVale,
@@ -42,6 +43,7 @@ import {
   textoDaConfirmacao,
   textoDasNoturnas,
   textoDoAviso,
+  textoDoDesconto,
   textoDoPagamento,
   textoDoValeACreditar,
   textoDoValeCreditado,
@@ -328,24 +330,63 @@ describe('o vale-transporte (C:26–30, C:139–142)', () => {
     expect(textoDoValeCreditado({ nome: 'Igor Campos', data: '2027-01-24', valorCentavos: 1000, porNome: 'Paula Nunes', em: em('2027-01-20T10:50'), fuso: SP })).toBe(
       'Igor Campos · dom., 24/01 · R$ 10,00 no cartão de transporte, marcado por Paula Nunes em qua., 20/01, 10h50.',
     );
-    const nota =
-      'Nunca no Pix: o decreto do vale proíbe trocá-lo por dinheiro, e o vale pago em dinheiro entra no FGTS (STJ, Tema 1.334). O desconto de até 6% ' +
-      'fica fora desta conta até a contabilidade dizer se vale por turno ou pelo mês.';
+    const nunca = 'Nunca no Pix: o decreto do vale proíbe trocá-lo por dinheiro, e o vale pago em dinheiro entra no FGTS (STJ, Tema 1.334).';
+    const porTurno = 'O desconto é por turno, porque o intermitente recebe no fim de cada convocação (CLT, art. 452-A §6º).';
+    // O dia de 8 h da Ana: as horas valem R$ 400,00; os 6% (R$ 24,00) passam do vale de R$ 10,00, que sai inteiro.
+    const desconto = { valeCentavos: 1000, percentual: 6, baseCentavos: 40000, descontoCentavos: 1000, congelado: false };
     const p = {
       vtQuer: true, vale: { valorCentavos: 1000, descricao: 'ida e volta de ônibus', creditadoEm: em('2027-01-18T15:00') }, nome: 'Ana Lima', sexo: 'F',
-      inicioDoTurno: em('2027-01-19T10:00'), fim: '19:00', fuso: SP, brutoCentavos: 55741, horaDiaCentavos: 5000,
+      inicioDoTurno: em('2027-01-19T10:00'), fim: '19:00', fuso: SP, desconto,
     };
     expect(valeNaConta(p)).toEqual({
       texto: 'R$ 10,00 no cartão de transporte da Ana (ida e volta de ônibus), creditado em seg., 18/01, antes do turno.',
-      nota: `${nota} Com a hora de R$ 50,00, os 6% passam do vale do dia, que sairia inteiro do salário.`,
+      nota:
+        `${nunca} Desconto de R$ 10,00, o vale inteiro: 6% das horas (R$ 400,00, sem os adicionais) dão R$ 24,00, mais que o vale, e o ` +
+        `desconto nunca passa do vale (Decreto 10.854/2021, arts. 114 e 116). ${porTurno}`,
     });
     expect(
       valeNaConta({ ...p, vale: { valorCentavos: 500, descricao: 'a ida de ônibus', creditadoEm: em('2027-01-15T09:00') }, inicioDoTurno: em('2027-01-16T19:00'), fim: '03:00' }).texto,
     ).toBe(
       'R$ 5,00 no cartão de transporte da Ana (a ida de ônibus), creditado em sex., 15/01. A volta às 3h, onde não há ônibus: a van da loja dispensa o vale, e o aplicativo reembolsado não tem regra própria. Fica a confirmar com a contabilidade.',
     );
-    expect(valeNaConta({ ...p, vale: null })).toEqual({ texto: 'O vale do turno não foi marcado como creditado.', nota });
-    expect(valeNaConta({ ...p, vale: null, vtQuer: false }).texto).toBe('A Ana não pediu o vale-transporte na admissão.');
+    const semVale = { ...desconto, valeCentavos: null, descontoCentavos: 0 };
+    expect(valeNaConta({ ...p, vale: null, desconto: semVale })).toEqual({
+      texto: 'O vale do turno não foi marcado como creditado.',
+      nota: `${nunca} Sem vale creditado, sem desconto. ${porTurno}`,
+    });
+    expect(valeNaConta({ ...p, vale: null, vtQuer: false, desconto: semVale }).texto).toBe('A Ana não pediu o vale-transporte na admissão.');
+  });
+
+  it('o desconto do vale: 6% das horas até o vale, a loja paga o resto, e o percentual da convenção', () => {
+    // 4 h × R$ 25,00 = R$ 100,00 de horas; 6% = R$ 6,00, menos que o vale de R$ 12,00: a loja paga os outros R$ 6,00.
+    const v = { valeCentavos: 1200, percentual: 6, baseCentavos: 10000, descontoCentavos: 600, congelado: false };
+    expect(textoDoDesconto(v)).toBe(
+      'Desconto de R$ 6,00: 6% das horas (R$ 100,00, sem os adicionais). A loja paga o resto do vale, R$ 6,00 (Decreto 10.854/2021, arts. 114 e 117).',
+    );
+    expect(contaDoDesconto(v)).toBe('6% de R$ 100,00 (as horas, sem os adicionais), até o vale de R$ 12,00');
+    expect(textoDoDesconto({ ...v, percentual: 0, descontoCentavos: 0 })).toBe(
+      'Sem desconto: o percentual do vale está em 0% nos ajustes da contratação (pela convenção da loja).',
+    );
+    expect(contaDoDesconto({ ...v, percentual: 0, descontoCentavos: 0 })).toBe('a loja não desconta o vale (0% nos ajustes da contratação)');
+    expect(contaDoDesconto({ ...v, valeCentavos: null, descontoCentavos: 0 })).toBe('nenhum vale creditado para este turno');
+    expect(contaDoDesconto({ ...v, valeCentavos: null, descontoCentavos: 0, congelado: true })).toBe('nenhum vale creditado até o pagamento');
+  });
+
+  it('a gaveta com a linha do vale entre o INSS e o líquido', () => {
+    const n = numeros(480, 0, 0, 0, 6000, 0);
+    const v = { valeCentavos: 1000, percentual: 6, baseCentavos: n.horas, descontoCentavos: 1000, congelado: false };
+    const l = parcelasDaGaveta(n, 3000, n.bruto - 3000 - 1000, v).map((x) => [x.codigo, x.valorCentavos, x.sinal]);
+    expect(l.slice(-4)).toEqual([
+      ['inss', 3000, '-'],
+      ['vale', 1000, '-'],
+      ['liquido', n.bruto - 4000, '+'],
+      ['fgts', n.fgts, '+'],
+    ]);
+    // sem desconto, a linha fica, com o motivo e sem valor
+    const semVale = parcelasDaGaveta(n, 3000, n.bruto - 3000, { ...v, valeCentavos: null, descontoCentavos: 0 }).find((x) => x.codigo === 'vale');
+    expect(semVale).toMatchObject({ valorCentavos: null, conta: 'nenhum vale creditado para este turno' });
+    // a multa e as chamadas antigas sem o vale: sem a linha
+    expect(parcelasDaGaveta(n, 3000, n.bruto - 3000).some((x) => x.codigo === 'vale')).toBe(false);
   });
 });
 

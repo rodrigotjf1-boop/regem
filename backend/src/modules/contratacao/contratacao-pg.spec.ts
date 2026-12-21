@@ -125,6 +125,11 @@ descrever('contratação · ajustes, pisos e acordo coletivo (Postgres)', () => 
       '583_admissao.sql',
       '584_contrato.sql',
       '585_esocial.sql',
+      // O desconto do vale por loja (mig 600): os ajustes leem a coluna; a 600 também muda a conta do dia, que pede a 589 a 591.
+      '589_turno_oferecido.sql',
+      '590_convocacao.sql',
+      '591_conta_do_dia.sql',
+      '600_vale_transporte_calculo.sql',
     ])
       await aplicar(arq);
     const registrar = { registrar: async (e: any) => void auditoria.push(e) } as any;
@@ -163,25 +168,48 @@ descrever('contratação · ajustes, pisos e acordo coletivo (Postgres)', () => 
   // ── Pré-entrevista no WhatsApp ───────────────────────────────────────────────────────────────────────────────────
   it('os ajustes nascem desligados; ligar um mantém o outro (ausente mantém — V16); texto fora de true/false é 400 (V15)', async () => {
     const a0 = await svc.ajustes(T, lojaA);
-    expect(a0).toMatchObject({ loja: { id: lojaA, nome: 'Burger da Praça' }, valores: { resumoIa: false, atendenteIa: false }, quemRecebe: 'Gerente da loja' });
+    expect(a0).toMatchObject({ loja: { id: lojaA, nome: 'Burger da Praça' }, valores: { resumoIa: false, atendenteIa: false, valeDescontoPct: 6 }, quemRecebe: 'Gerente da loja' });
     expect(a0.atualizadoEm).toBeNull();
 
     const a1 = await svc.salvarAjustes(gerente(), lojaA, { resumoIa: true });
-    expect(a1.valores).toEqual({ resumoIa: true, atendenteIa: false });
+    expect(a1.valores).toEqual({ resumoIa: true, atendenteIa: false, valeDescontoPct: 6 });
     expect(auditoria.map((x) => [x.acao, x.detalhe])).toEqual([
-      ['contratacao.ajustes', { antes: { resumoIa: false, atendenteIa: false }, depois: { resumoIa: true, atendenteIa: false } }],
+      ['contratacao.ajustes', { antes: { resumoIa: false, atendenteIa: false, valeDescontoPct: 6 }, depois: { resumoIa: true, atendenteIa: false, valeDescontoPct: 6 } }],
     ]);
     const a2 = await svc.salvarAjustes(gerente(), lojaA, { atendenteIa: 'true' });
-    expect(a2.valores).toEqual({ resumoIa: true, atendenteIa: true });
-    expect((await svc.salvarAjustes(gerente(), lojaA, {})).valores).toEqual({ resumoIa: true, atendenteIa: true });
-    expect((await svc.salvarAjustes(gerente(), lojaA, { resumoIa: false })).valores).toEqual({ resumoIa: false, atendenteIa: true });
+    expect(a2.valores).toEqual({ resumoIa: true, atendenteIa: true, valeDescontoPct: 6 });
+    expect((await svc.salvarAjustes(gerente(), lojaA, {})).valores).toEqual({ resumoIa: true, atendenteIa: true, valeDescontoPct: 6 });
+    expect((await svc.salvarAjustes(gerente(), lojaA, { resumoIa: false })).valores).toEqual({ resumoIa: false, atendenteIa: true, valeDescontoPct: 6 });
 
     await expect(svc.salvarAjustes(gerente(), lojaA, { resumoIa: 'sim' })).rejects.toThrow(BadRequestException);
     await expect(svc.salvarAjustes(gerente(), lojaA, { resumoIa: true, guarda: 90 })).rejects.toThrow(BadRequestException);
-    expect((await svc.ajustes(T, lojaA)).valores).toEqual({ resumoIa: false, atendenteIa: true });
+    expect((await svc.ajustes(T, lojaA)).valores).toEqual({ resumoIa: false, atendenteIa: true, valeDescontoPct: 6 });
     // Uma linha por loja (a restrição única): a loja B segue desligada.
-    expect((await svc.ajustes(T, lojaB)).valores).toEqual({ resumoIa: false, atendenteIa: false });
+    expect((await svc.ajustes(T, lojaB)).valores).toEqual({ resumoIa: false, atendenteIa: false, valeDescontoPct: 6 });
     expect(Number((await q(`select count(*)::int as n from contratacao_ajuste where tenant_id = $1`, [T]))[0].n)).toBe(1);
+  });
+
+  it('o desconto do vale (mig 600): nasce nos 6% da lei; a convenção baixa por loja; fora de 0 a 6 ou em texto é 400 antes de gravar', async () => {
+    expect((await svc.ajustes(T, lojaB)).valores.valeDescontoPct).toBe(6);
+    const r = await svc.salvarAjustes(gerente(), lojaB, { valeDescontoPct: 4 });
+    expect(r.valores).toEqual({ resumoIa: false, atendenteIa: false, valeDescontoPct: 4 });
+    expect(auditoria.map((x) => x.detalhe)).toEqual([
+      { antes: { resumoIa: false, atendenteIa: false, valeDescontoPct: 6 }, depois: { resumoIa: false, atendenteIa: false, valeDescontoPct: 4 } },
+    ]);
+    // ausente mantém (V16); o zero vale (a convenção que dispensa o desconto)
+    expect((await svc.salvarAjustes(gerente(), lojaB, { resumoIa: true })).valores.valeDescontoPct).toBe(4);
+    expect((await svc.salvarAjustes(gerente(), lojaB, { valeDescontoPct: 0 })).valores.valeDescontoPct).toBe(0);
+    for (const ruim of [7, -1, 4.5, '4', null]) {
+      const e: any = await svc.salvarAjustes(gerente(), lojaB, { valeDescontoPct: ruim }).catch((x) => x);
+      expect(e.getResponse()).toEqual({
+        message: 'O desconto do vale-transporte vai de 0% a 6% do salário básico, em número inteiro.',
+        code: 'CONTRATACAO_VALE_PCT_INVALIDO',
+      });
+    }
+    expect((await svc.ajustes(T, lojaB)).valores.valeDescontoPct).toBe(0);
+    // a loja A não mudou
+    expect((await svc.ajustes(T, lojaA)).valores.valeDescontoPct).toBe(6);
+    await q(`update contratacao_ajuste set vale_desconto_pct = 6, resumo_ia = false where tenant_id = $1 and unidade_id = $2`, [T, lojaB]);
   });
 
   it('a loja dos ajustes: com várias lojas pede o seletor; a de outra empresa é 404; a empresa de loja única usa a dela', async () => {

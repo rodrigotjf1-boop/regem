@@ -259,6 +259,7 @@ descrever('o motofrete e o MEI prestador · Postgres', () => {
     if (!(await existe('entregador_saida')) || !(await temColuna('entregador_config', 'max_pedidos_entregador'))) await aplicar('210_entregador_saida_rastreio.sql');
     await aplicar('527_aviso_portaria.sql');
     await aplicar('594_entregador_motofrete.sql');
+    await aplicar('600_vale_transporte_calculo.sql'); // o vale do turno e o % da loja na leitura da conta (mig 600)
     // `edge_status` é da nuvem: no banco de loja do CI pode faltar, ou vir na forma mínima de outra spec.
     await repetirNaCorridaDeCatalogo(() =>
       pool.query(`create table if not exists edge_status (id uuid default gen_random_uuid(), tenant_id uuid, unidade_id uuid, recebido_em timestamptz not null default now());
