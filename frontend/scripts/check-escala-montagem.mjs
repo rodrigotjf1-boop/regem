@@ -40,6 +40,15 @@ try {
   assert.deepEqual(e.mesQueVem('2027-01-31'), { de: '2027-02-01', ate: '2027-02-28' });
   assert.deepEqual(e.mesQueVem('2026-11-02'), { de: '2026-12-01', ate: '2026-12-31' });
 
+  // O período que veio no endereço ("Resolver pelo Regem" e "Ver o que muda"): sempre de amanhã em diante e no limite de dias.
+  const preparo = { amanha: '2027-02-10', escaladoAte: '2027-02-28', maxDias: 100 };
+  assert.equal(e.enderecoDaMontagem({ de: '2027-02-08', ate: '2027-02-14' }), '/escala/montar?de=2027-02-08&ate=2027-02-14');
+  assert.deepEqual(e.periodoDoEndereco('?de=2027-02-08&ate=2027-02-14', preparo), { de: '2027-02-10', ate: '2027-02-14' });
+  assert.deepEqual(e.periodoDoEndereco(e.enderecoDaMontagem().split('?')[1], preparo), { de: '2027-02-10', ate: '2027-02-28' });
+  assert.deepEqual(e.periodoDoEndereco('refazer=1', { ...preparo, escaladoAte: '2027-12-31' }), { de: '2027-02-10', ate: '2027-05-20' });
+  for (const nada of ['', '?montagem=x', '?de=2027-02-08&ate=2027-02-09', '?de=ontem&ate=2027-02-14', '?de=2027-02-08']) assert.equal(e.periodoDoEndereco(nada, preparo), null, nada);
+  assert.equal(e.periodoDoEndereco('refazer=1', { ...preparo, escaladoAte: null }), null);
+
   // As semanas: de segunda a domingo; o dia de fora do período vem vazio.
   const s = e.semanasDoPeriodo('2027-01-01', '2027-01-31'); // 01/01/2027 é sexta; 31/01, domingo
   assert.equal(s.length, 5);
@@ -83,6 +92,8 @@ try {
       { regraId: 'r3', nomeDoTipo: 'Preferência', resumo: 'x', frase: null, forca: 'preferencia', versao: '9', semConferencia: false, cumprida: true, total: 0, ocorrencias: [] },
       { regraId: 'r4', nomeDoTipo: 'Quem cobre quem', resumo: 'x', frase: null, forca: 'obrigatoria', versao: '9', semConferencia: true, cumprida: true, total: 0, ocorrencias: [] },
     ],
+    modo: 'menor_mudanca',
+    perto: '2027-02-08',
     haviaEscala: true,
     mudancas: [{ p: 'lia', d: '2027-02-08', antes: null, depois: '19:00–03:40' }, { p: 'lia', d: '2027-02-09', antes: '19:00–03:40', depois: null }],
     horasPorSemana: [{ p: 'lia', maior: 38 + 1 / 3 }],
@@ -118,6 +129,10 @@ try {
   // Só os turnos que a montagem escolheu contam; a regra sem conferência não entra no "N de M".
   assert.deepEqual(e.contasDaPrevia(p), { turnos: 2, pessoas: 1, obrigatorias: 2, cumpridas: 1, preferencias: 1, preferenciasCumpridas: 1, semGente: 3, maiorSemana: 38 + 1 / 3 });
 
+  // A mudança até o dia "perto" é em cima da hora.
+  assert.deepEqual(e.contasDaMudanca(p), { pessoas: 1, dias: 2, emCimaDaHora: 1 });
+  assert.deepEqual(e.contasDaMudanca(previa({ mudancas: [] })), { pessoas: 0, dias: 0, emCimaDaHora: 0 });
+
   const quem = e.mudancasPorPessoa(p);
   assert.deepEqual(quem.map((x) => [x.nome, x.dias.length]), [['Lia', 2]]);
   assert.equal(e.textoDeQuemPrecisaSaber(quem, 'Escala · Centro'), 'Escala · Centro\n\nLia\n  seg 08/02: 19:00–03:40\n  ter 09/02: folga (antes: 19:00–03:40)');
@@ -126,6 +141,10 @@ try {
   const daTela = join(front, 'lib', 'escala-montagem.ts');
   const doServidor = join(aqui, '..', '..', 'backend', 'src', 'common', 'escala-montagem.ts');
   for (const t of ['PreviaDaMontagem', 'TurnoDaPrevia', 'PessoaDaPrevia', 'NaoCabe', 'MudancaDaEscala']) assert.deepEqual(camposDe(daTela, t), camposDe(doServidor, t), `${t}: a tela e o servidor têm campos diferentes`);
+  // Os modos são os que o servidor aceita, com o padrão dele primeiro.
+  const motor = readFileSync(join(aqui, '..', '..', 'backend', 'src', 'common', 'montador-da-escala.ts'), 'utf8');
+  const doMotor = /MODOS_DA_MONTAGEM = \[([^\]]+)\]/.exec(motor)?.[1].match(/'([a-z_]+)'/g)?.map((x) => x.slice(1, -1));
+  assert.deepEqual(e.MODOS.map((x) => x.v), doMotor, 'os modos da tela e os do servidor');
   const servico = join(aqui, '..', '..', 'backend', 'src', 'modules', 'escala', 'escala-montagem.service.ts');
   assert.deepEqual(camposDe(daTela, 'Publicacao').filter((c) => c !== 'repetido'), camposDe(servico, 'Publicacao'), 'Publicacao: a tela e o servidor têm campos diferentes');
 

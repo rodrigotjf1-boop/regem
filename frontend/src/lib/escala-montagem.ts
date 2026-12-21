@@ -5,10 +5,20 @@
 
 import { dataCurta, DIAS_DA_SEMANA, type Forca, type Opcao } from './regras-da-escala';
 
+/** O que a montagem faz com a escala que já existe (fase E3, EC-7): o padrão muda só o que precisa. */
+export type ModoDaMontagem = 'menor_mudanca' | 'preferencias' | 'do_zero';
+export const MODOS: { v: ModoDaMontagem; nome: string; texto: string }[] = [
+  { v: 'menor_mudanca', nome: 'Mudar só o necessário', texto: 'O que já está na escala fica. Só muda o que a lei, uma regra obrigatória ou um turno sem gente pede.' },
+  { v: 'preferencias', nome: 'Cumprir também as preferências', texto: 'Muda mais gente para cumprir as preferências da loja que hoje não estão cumpridas.' },
+  { v: 'do_zero', nome: 'Refazer do zero', texto: 'Monta o período sem olhar a escala que já existe. Costuma mudar quase todo mundo.' },
+];
+
 export type PreparoDaMontagem = {
   loja: Opcao;
   /** O primeiro dia que a montagem aceita (o de amanhã, no fuso da loja). */
   amanha: string;
+  /** O último dia com alguém escalado de amanhã em diante (nulo: a loja ainda não tem escala). */
+  escaladoAte: string | null;
   maxDias: number;
   pessoas: { id: string; nome: string; funcao: string; jornadaTipo: string | null }[];
   fora: { id: string; nome: string; motivo: string }[];
@@ -54,6 +64,10 @@ export type PreviaDaMontagem = {
     total: number;
     ocorrencias: { data: string | null; msg: string }[];
   }[];
+  /** O que a montagem fez com a escala que já existia. */
+  modo: ModoDaMontagem;
+  /** O último dia "em cima da hora" (hoje + 7): a mudança até ele fica marcada. */
+  perto: string;
   /** Alguém que entrou já tinha turno nesta loja no período (a escala muda, em vez de nascer). */
   haviaEscala: boolean;
   mudancas: MudancaDaEscala[];
@@ -89,6 +103,8 @@ export type Publicacao = {
   tirados: number;
   vagas: number;
   vagasSemPosto: number;
+  /** As vagas dos turnos sem gente, para oferecer o turno dali mesmo. */
+  vagasAbertas: { id: string; d: string; funcao: string; horario: string }[];
   quemPrecisaSaber: QuemPrecisaSaber[];
   repetido?: boolean;
 };
@@ -99,6 +115,7 @@ export type Montagem = {
   de: string;
   ate: string;
   pessoas: string[];
+  modo: ModoDaMontagem;
   situacao: SituacaoDaMontagem;
   criadoPorNome: string | null;
   criadoEm: string;
@@ -131,6 +148,23 @@ export function mesQueVem(hoje: string): { de: string; ate: string } {
   const [a2, m2] = de.split('-').map(Number);
   const depois = `${m2 === 12 ? a2 + 1 : a2}-${String(m2 === 12 ? 1 : m2 + 1).padStart(2, '0')}-01`;
   return { de, ate: somarDias(depois, -1) };
+}
+
+/** O endereço da montagem já com o período (de "Resolver pelo Regem"); sem período, de amanhã até o fim da escala. */
+export const enderecoDaMontagem = (p?: { de: string; ate: string } | null): string => (p ? `/escala/montar?de=${p.de}&ate=${p.ate}` : '/escala/montar?refazer=1');
+
+const EH_DIA = /^\d{4}-\d{2}-\d{2}$/;
+/** O período pedido no endereço, trazido para o que a montagem aceita (de amanhã em diante, até o limite de dias). Nulo: não há. */
+export function periodoDoEndereco(busca: string, p: Pick<PreparoDaMontagem, 'amanha' | 'escaladoAte' | 'maxDias'>): { de: string; ate: string } | null {
+  const q = new URLSearchParams(busca);
+  const refazer = q.get('refazer') === '1';
+  const de = refazer ? p.amanha : q.get('de');
+  const ate = refazer ? p.escaladoAte : q.get('ate');
+  if (!de || !ate || !EH_DIA.test(de) || !EH_DIA.test(ate)) return null;
+  const ini = de < p.amanha ? p.amanha : de;
+  if (ate < ini) return null;
+  const limite = somarDias(ini, p.maxDias - 1);
+  return { de: ini, ate: ate > limite ? limite : ate };
 }
 
 /** As semanas (de segunda a domingo) que o período toca; o dia de fora do período vem nulo. */
@@ -218,6 +252,14 @@ export function domingos(p: PreviaDaMontagem, i: Indice, de: string, ate: string
   }
   return out;
 }
+
+export type ContasDaMudanca = { pessoas: number; dias: number; emCimaDaHora: number };
+/** Quanto a escala que já existe muda: quantas pessoas, quantos dias e quantos deles em cima da hora. */
+export const contasDaMudanca = (p: PreviaDaMontagem): ContasDaMudanca => ({
+  pessoas: new Set(p.mudancas.map((m) => m.p)).size,
+  dias: p.mudancas.length,
+  emCimaDaHora: p.mudancas.filter((m) => m.d <= p.perto).length,
+});
 
 /** O que muda, por pessoa, na ordem dos nomes. */
 export function mudancasPorPessoa(p: PreviaDaMontagem): QuemPrecisaSaber[] {

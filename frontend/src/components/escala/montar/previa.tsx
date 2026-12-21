@@ -1,13 +1,15 @@
 'use client';
 
 import { useMemo, useState } from 'react';
-import { Button } from '@/components/ui/button';
+import Link from 'next/link';
+import { Button, buttonVariants } from '@/components/ui/button';
 import { Selo, texto2 } from '@/components/ui/lista';
 import { Faixa } from '@/components/convocacao/pecas';
 import { cn } from '@/lib/utils';
 import { dataCurta, periodo } from '@/lib/regras-da-escala';
 import {
   coberturaDoDia,
+  contasDaMudanca,
   contasDaPrevia,
   diaCurto,
   domingos,
@@ -16,11 +18,13 @@ import {
   indexar,
   mudancasPorPessoa,
   semanasDoPeriodo,
+  type ModoDaMontagem,
   type Montagem,
   type PreviaDaMontagem,
 } from '@/lib/escala-montagem';
 import { DialogoPublicar } from './dialogo-publicar';
 import { GradeDaSemana } from './grade';
+import { OQueMudaNaEscala } from './o-que-muda';
 import { QuemFicouDeFora } from './quem-ficou-de-fora';
 import { ListaDeQuemPrecisaSaber } from './quem-precisa-saber';
 
@@ -59,7 +63,7 @@ export function PreviaDaEscala({
   previa: PreviaDaMontagem;
   ocupado: boolean;
   aoVoltar: () => void;
-  aoMontarDeNovo: () => void;
+  aoMontarDeNovo: (modo?: ModoDaMontagem) => void;
   aoVirarPreferencia: (r: { regraId: string; versao: string | null }) => void;
   aoReler: () => void;
 }) {
@@ -76,6 +80,10 @@ export function PreviaDaEscala({
   const comFalta = new Set(faltas.map((f) => f.regraId));
   const naoCumpridas = previa.regras.filter((r) => !r.semConferencia && !r.cumprida && !comFalta.has(r.regraId));
   const tudoCabe = faltas.length === 0 && naoCumpridas.length === 0;
+  const daMudanca = useMemo(() => contasDaMudanca(previa), [previa]);
+  // A escala que já existe já serve: só há o que publicar quando um turno sem gente pode virar vaga.
+  const nadaMuda = previa.haviaEscala && daMudanca.dias === 0;
+  const semPublicar = nadaMuda && faltas.length === 0;
   const daLoja = contas.obrigatorias + contas.preferencias;
   const atual = semanas[Math.min(semana, semanas.length - 1)];
 
@@ -95,9 +103,15 @@ export function PreviaDaEscala({
           <Button type="button" variant="outline" onClick={aoVoltar} disabled={ocupado}>
             Voltar e mudar
           </Button>
-          <Button type="button" onClick={() => setPublicando(true)} disabled={ocupado || !!m.mudou || contas.turnos === 0}>
-            Publicar
-          </Button>
+          {semPublicar ? (
+            <Link href="/escala" className={buttonVariants({ variant: 'default' })}>
+              Deixar como está
+            </Link>
+          ) : (
+            <Button type="button" onClick={() => setPublicando(true)} disabled={ocupado || !!m.mudou || contas.turnos === 0}>
+              Publicar
+            </Button>
+          )}
         </div>
       </div>
 
@@ -112,7 +126,7 @@ export function PreviaDaEscala({
               {m.textoDoMudou}
             </Faixa>
           </div>
-          <Button type="button" onClick={aoMontarDeNovo} disabled={ocupado}>
+          <Button type="button" onClick={() => aoMontarDeNovo()} disabled={ocupado}>
             {ocupado ? 'Montando…' : 'Montar de novo'}
           </Button>
         </div>
@@ -121,6 +135,15 @@ export function PreviaDaEscala({
         <Faixa tom="ok" titulo="Tudo cabe.">
           {daLoja ? `A lei e ${daLoja === 1 ? 'a regra' : `as ${daLoja} regras`} da loja foram cumpridas.` : 'A lei foi cumprida. A loja ainda não tem regras próprias.'}
         </Faixa>
+      )}
+      {previa.haviaEscala && (
+        <OQueMudaNaEscala
+          previa={previa}
+          contas={daMudanca}
+          ocupado={ocupado || !!m.mudou}
+          verTroca={() => setParte('muda')}
+          aoMontar={aoMontarDeNovo}
+        />
       )}
       {faltas.map((f) => (
         <div key={f.regraId} className="flex flex-wrap items-start gap-2" data-faixa="sem-gente">
@@ -288,7 +311,7 @@ export function PreviaDaEscala({
                 : `Ninguém da montagem tinha escala neste período: ${plural(muda.length, 'pessoa recebe', 'pessoas recebem')} escala nova.`}{' '}
               O Regem não avisa cada uma: depois de publicar, esta lista fica pronta para copiar e mandar.
             </p>
-            <ListaDeQuemPrecisaSaber lista={muda} />
+            <ListaDeQuemPrecisaSaber lista={muda} perto={previa.haviaEscala ? previa.perto : null} />
           </div>
         ))}
 

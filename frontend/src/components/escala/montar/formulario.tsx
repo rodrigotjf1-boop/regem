@@ -15,23 +15,27 @@ import { Selo, texto2 } from '@/components/ui/lista';
 import { Faixa } from '@/components/convocacao/pecas';
 import { cn } from '@/lib/utils';
 import { GavetaDaRegra } from '@/components/escala/regras/gaveta-da-regra';
-import { periodo, valeDaRegra, type RegraDaEscala, type RegrasDaEscala } from '@/lib/regras-da-escala';
-import { mesQueVem, quantosDias, somarDias, type PreparoDaMontagem } from '@/lib/escala-montagem';
+import { dataCurta, periodo, valeDaRegra, type RegraDaEscala, type RegrasDaEscala } from '@/lib/regras-da-escala';
+import { mesQueVem, MODOS, periodoDoEndereco, quantosDias, somarDias, type ModoDaMontagem, type PreparoDaMontagem } from '@/lib/escala-montagem';
 import type { ErroDoPedido } from './montar-escala';
 
 // O QUE VAI SER MONTADO (protótipo, "Montar pela conversa" com a conversa desligada): o período, quem entra — com quem não entra e
-// por quê, do servidor — e as regras que vão valer, com "Mudar" e "Nova regra" na mesma gaveta das Regras da escala.
+// por quê, do servidor — e as regras que vão valer, com "Mudar" e "Nova regra" na mesma gaveta das Regras da escala. Com a escala
+// que já existe no período (fase E3), o que fazer com ela: mudar só o necessário (o padrão), cumprir as preferências ou refazer.
 
-export type PedidoDaTela = { lojaId: string; de: string; ate: string; pessoas: string[] };
+export type PedidoDaTela = { lojaId: string; de: string; ate: string; pessoas: string[]; modo: ModoDaMontagem };
 
 export function FormularioDaMontagem({
   inicial,
+  busca,
   montando,
   erro,
   aoMontar,
   aoAbrir,
 }: {
   inicial: Omit<PedidoDaTela, 'lojaId'> | null;
+  /** O que veio no endereço ("Resolver pelo Regem" traz o período). */
+  busca: string;
   montando: boolean;
   erro: ErroDoPedido | null;
   aoMontar: (p: PedidoDaTela) => void;
@@ -42,6 +46,7 @@ export function FormularioDaMontagem({
   const [falha, setFalha] = useState<{ texto: string; escolherLoja: boolean } | null>(null);
   const [de, setDe] = useState(inicial?.de ?? '');
   const [ate, setAte] = useState(inicial?.ate ?? '');
+  const [modo, setModo] = useState<ModoDaMontagem>(inicial?.modo ?? 'menor_mudanca');
   // Quem a pessoa desmarcou (e não quem marcou): quem entrar no cadastro depois já vem marcado.
   const [fora, setFora] = useState<Set<string>>(new Set());
   const [regras, setRegras] = useState<{ dados: RegrasDaEscala; regra: RegraDaEscala | null; vez: number } | null>(null);
@@ -60,14 +65,14 @@ export function FormularioDaMontagem({
         primeira.current = false;
         if (inicial) setFora(new Set(r.pessoas.filter((x) => !inicial.pessoas.includes(x.id)).map((x) => x.id)));
         else {
-          const mes = mesQueVem(somarDias(r.amanha, -1));
-          setDe(mes.de);
-          setAte(mes.ate);
+          const pedido = periodoDoEndereco(busca, r) ?? mesQueVem(somarDias(r.amanha, -1));
+          setDe(pedido.de);
+          setAte(pedido.ate);
         }
       },
       (e) => setFalha({ texto: e instanceof Error && e.message ? e.message : 'Tente de novo.', escolherLoja: e instanceof ApiError && e.code === 'ESCOLHA_A_LOJA' }),
     );
-    // `inicial` só vale na primeira leitura.
+    // `inicial` e `busca` só valem na primeira leitura.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [leitura]);
   useEffect(() => {
@@ -132,6 +137,9 @@ export function FormularioDaMontagem({
               ? 'Marque quem entra na montagem.'
               : null;
   const quantasRegras = p.regras.length;
+  // A escala que já existe no período: só aí há o que mudar ou refazer.
+  const haEscala = !!p.escaladoAte && !!de && de <= p.escaladoAte;
+  const ateOFim = p.escaladoAte && p.escaladoAte >= p.amanha ? periodoDoEndereco('refazer=1', p) : null;
 
   return (
     <div className="space-y-4">
@@ -157,7 +165,7 @@ export function FormularioDaMontagem({
           e.preventDefault();
           if (montando) return;
           if (falta) return setMostrarFalta(true);
-          aoMontar({ lojaId: p.loja.id, de, ate, pessoas: entram.map((x) => x.id) });
+          aoMontar({ lojaId: p.loja.id, de, ate, pessoas: entram.map((x) => x.id), modo: haEscala ? modo : 'menor_mudanca' });
         }}
       >
         <Card className="min-w-0 space-y-5 p-4 sm:p-5">
@@ -172,6 +180,40 @@ export function FormularioDaMontagem({
               <Input id={`${id}-ate`} type="date" min={de || p.amanha} value={ate} onChange={(e) => setAte(e.target.value)} />
             </div>
           </div>
+          {ateOFim && (de !== ateOFim.de || ate !== ateOFim.ate) && (
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              className="h-auto min-h-11 whitespace-normal text-left"
+              onClick={() => {
+                setDe(ateOFim.de);
+                setAte(ateOFim.ate);
+              }}
+            >
+              {ateOFim.ate === p.escaladoAte ? 'Usar de amanhã até o fim da escala' : `Usar de amanhã em diante, ${p.maxDias} dias`} ({periodo(ateOFim.de, ateOFim.ate)})
+            </Button>
+          )}
+          {haEscala && (
+            <fieldset className="space-y-2">
+              <legend className="text-sm font-medium">Já há escala neste período (até {dataCurta(p.escaladoAte as string)}). O que fazer com ela?</legend>
+              {MODOS.map((x) => (
+                <label
+                  key={x.v}
+                  className={cn(
+                    'flex cursor-pointer items-start gap-2 rounded-md border px-3 py-2 text-sm focus-within:ring-2 focus-within:ring-ring',
+                    modo === x.v ? 'border-foreground bg-secondary' : 'border-input bg-card',
+                  )}
+                >
+                  <input type="radio" name={`${id}-modo`} className="mt-1 h-4 w-4 flex-none accent-primary" checked={modo === x.v} onChange={() => setModo(x.v)} />
+                  <span className="min-w-0 break-words">
+                    <b>{x.nome}</b> {x.v === 'menor_mudanca' && <Selo tom="ok">recomendado</Selo>}
+                    <span className={`block text-xs ${texto2}`}>{x.texto}</span>
+                  </span>
+                </label>
+              ))}
+            </fieldset>
+          )}
           <div className="space-y-1.5" role="group" aria-labelledby={`${id}-quem`}>
             <p id={`${id}-quem`} className="text-sm font-medium">
               Quem entra ({entram.length} de {p.pessoas.length})

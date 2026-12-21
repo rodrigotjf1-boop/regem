@@ -9,7 +9,10 @@
 //  • a escala mudou no meio: o "Publicar" trava e "Montar de novo" pede outra; a recusa na hora de publicar fecha o diálogo e relê;
 //  • o PIN errado, o PIN que ainda não existe, a resposta que se perdeu depois de gravar, as vagas marcadas e desmarcadas;
 //  • a publicada com "Copiar a lista", o recarregar que não perde a montagem, a montagem que não existe mais, o erro do montador,
-//    "Todas as lojas", o gerente e a supervisão.
+//    "Todas as lojas", o gerente e a supervisão;
+//  • a escala que já existe (fase E3, EC-7): o período que vem no endereço, o que fazer com ela (o padrão muda só o necessário), nada
+//    precisa mudar, a menor mudança com o que cai em cima da hora, "Ver a troca que cumpre" a preferência, voltar à menor mudança e
+//    oferecer dali mesmo o turno que ficou sem gente.
 import { responder, tokenFalso } from './comum.mjs';
 import { chega, medir } from './contratacao-admissoes.mjs';
 import { esmagadosPeloTexto } from './contratacao-trabalhador.mjs';
@@ -59,6 +62,7 @@ const REGRAS = () => [
 const preparo = (S) => ({
   loja: LOJA,
   amanha: AMANHA,
+  escaladoAte: S.escaladoAte,
   maxDias: 100,
   pessoas: PESSOAS,
   fora: [
@@ -92,7 +96,7 @@ const daRegra = (id, extra = {}) => {
   const r = REGRAS().find((x) => x.id === id);
   return { regraId: id, nomeDoTipo: r.nomeDoTipo, resumo: r.resumo, frase: null, forca: r.forca, versao: '1000', semConferencia: false, cumprida: true, total: 0, ocorrencias: [], ...extra };
 };
-function previa({ completa = false, haviaEscala = true } = {}) {
+function previa({ completa = false, haviaEscala = true, modo = 'menor_mudanca', semMudanca = false } = {}) {
   const turnos = [];
   PESSOAS.forEach((q, i) => {
     for (const [n, d] of DIAS.entries()) {
@@ -117,8 +121,10 @@ function previa({ completa = false, haviaEscala = true } = {}) {
       daRegra('r2', completa ? {} : { cumprida: false, total: 2, ocorrencias: faltam.map((data) => ({ data, msg: `Dia ${br(data)}: 1 na Frente, e a regra pede 2.` })) }),
       daRegra('r4', completa ? {} : { cumprida: false, total: 5, ocorrencias: DIAS.filter((d) => semana(d) === 3).slice(0, 4).map((data) => ({ data, msg: `${NOME_COMPRIDO} trabalha na quarta, ${br(data)}.` })) }),
     ],
+    modo,
+    perto: DIAS[2],
     haviaEscala,
-    mudancas: [
+    mudancas: semMudanca ? [] : [
       ...DIAS.slice(0, 10).map((d, i) => ({ p: 'c4', d, antes: i % 2 ? null : '19:00–03:40', depois: i % 2 ? '19:00–03:40' : null })),
       { p: 'c1', d: DIAS[5], antes: '19:00–03:40', depois: null },
     ],
@@ -141,13 +147,22 @@ const naoCabe = () => ({
 });
 const publicacao = (vagas) => ({
   id: 'm1', de: DE, ate: ATE, turnos: 80, novos: 60, mantidos: 20, tirados: 7, vagas, vagasSemPosto: vagas ? 1 : 0,
+  vagasAbertas: vagas ? [{ id: 'v1', d: DOMINGOS[1], funcao: 'Atendente de salão', horario: '19:00–03:40' }, { id: 'v2', d: DOMINGOS[3], funcao: FUNCAO_COMPRIDA, horario: '19:00–03:40' }] : [],
   quemPrecisaSaber: [
     { p: 'c4', nome: NOME_COMPRIDO, dias: DIAS.slice(0, 10).map((d, i) => ({ d, antes: i % 2 ? null : '19:00–03:40', depois: i % 2 ? '19:00–03:40' : null })) },
     { p: 'c1', nome: 'Marta Exemplo', dias: [{ d: DIAS[5], antes: '19:00–03:40', depois: null }] },
   ],
 });
+/** O que a gaveta "Oferecer aos intermitentes" lê (frente 3 da contratação). */
+const OFERTA = {
+  turno: { titulo: 'AT2 · Noite', dia: `domingo, ${br(DOMINGOS[1])}`, horario: '19:00–03:40', funcao: 'Atendente de salão' },
+  antecedencia: { dias: 20, ok: true, texto: '20 dias', frase: null },
+  prazo: { texto: 'Até 3 dias antes do turno.', oferecerAte: DOMINGOS[1], convocarAte: DOMINGOS[1] },
+  quemRecebe: [{ colaboradorId: 'c5', nome: 'Dora Exemplo', detalhe: 'Atendente de salão', temCelular: true }],
+  nota: 'Ninguém fica convocado por responder.', mensagem: 'Turno disponível.', botoes: ['Posso', 'Não posso'], custo: 'Sem custo.', rodape: 'O aviso sai para 1 pessoa.', aviso: null, bloqueio: null, podeOferecer: true,
+};
 const montagem = (id, situacao, extra = {}) => ({
-  id, loja: LOJA, de: DE, ate: ATE, pessoas: PESSOAS.map((q) => q.id), situacao, criadoPorNome: 'Paulo Exemplo', criadoEm: '2026-12-21T18:00:00.000Z',
+  id, loja: LOJA, de: DE, ate: ATE, pessoas: PESSOAS.map((q) => q.id), modo: 'menor_mudanca', situacao, criadoPorNome: 'Paulo Exemplo', criadoEm: '2026-12-21T18:00:00.000Z',
   montadaEm: situacao === 'montando' ? null : '2026-12-21T18:00:09.000Z', mudou: null, textoDoMudou: null, motivo: null, texto: null, fora: null, previa: null, naoCabe: null,
   publicacao: null, publicadaEm: null, publicadaPorNome: null, ...extra,
 });
@@ -160,7 +175,7 @@ export default async function roteiroEscalaMontar({ nav, base, ok, foto, largura
     const page = await ctx.newPage();
     const erros = [];
     // `falhaMontar`: 'rede' (sem resposta) ou { status, corpo }; `falhaPublicar`: uma fila de respostas, a primeira sai primeiro.
-    const S = { regras: REGRAS(), ultima: null, montagens: {}, posts: [], patches: [], publicadas: [], recusas: 0, falhaMontar: [], falhaPublicar: [], pin: { tipo: 'aprovacao', frase: 'o gato azul da padaria' }, todasAsLojas: false, falhaPreparo: false, ...inicial };
+    const S = { regras: REGRAS(), ultima: null, escaladoAte: DIAS[14], contratacao: false, oferecidos: [], montagens: {}, posts: [], patches: [], publicadas: [], recusas: 0, falhaMontar: [], falhaPublicar: [], pin: { tipo: 'aprovacao', frase: 'o gato azul da padaria' }, todasAsLojas: false, falhaPreparo: false, ...inicial };
     page.on('pageerror', (e) => erros.push(String(e?.message ?? e)));
     page.on('response', (r) => {
       if ([401, 429].includes(r.status())) S.recusas++;
@@ -171,7 +186,12 @@ export default async function roteiroEscalaMontar({ nav, base, ok, foto, largura
       const p = new URL(req.url()).pathname.replace(/^.*\/api\/v1/, '');
       const metodo = req.method();
       const corpo = () => JSON.parse(req.postData() || '{}');
-      if (p === '/modulos/meus') return responder(route, {});
+      if (p === '/modulos/meus') return responder(route, { contratacao: S.contratacao });
+      if (p === '/turnos-oferecidos/previa') return responder(route, OFERTA);
+      if (p === '/turnos-oferecidos' && metodo === 'POST') {
+        S.oferecidos.push(corpo());
+        return responder(route, { id: 'o1', avisados: 1, nomes: ['Dora Exemplo'], enviadoEm: '2026-12-21T18:10:00.000Z', faixa: 'O aviso saiu para 1 pessoa (Dora Exemplo).', envios: [{ colaboradorId: 'c5', nome: 'Dora Exemplo', resultado: 'enviado', motivo: null, waMe: null }] }, 201);
+      }
       if (p === '/escala/montar' && metodo === 'GET') {
         if (S.falhaPreparo) return responder(route, { message: 'Falha de exemplo' }, 500);
         if (S.todasAsLojas) return responder(route, { message: 'Escolha a loja no topo da tela: a escala se monta uma loja de cada vez.', code: 'ESCOLHA_A_LOJA' }, 400);
@@ -245,6 +265,8 @@ export default async function roteiroEscalaMontar({ nav, base, ok, foto, largura
     await main(page).getByText('2 pessoas não entram na montagem').click();
     await main(page).getByText('Da lei · 8 regras fixas').click();
     ok((await chega(main(page), ['entra pelo turno oferecido, não pela montagem.', 'Teto de horas do dia'])).ok, `${w}: o motivo de cada uma e as 8 da lei`);
+    r = await chega(main(page), ['Já há escala neste período', 'Mudar só o necessário', 'recomendado', 'Cumprir também as preferências', 'Refazer do zero', 'Usar de amanhã até o fim da escala']);
+    ok(r.ok && (await page.getByRole('radio', { name: /Mudar só o necessário/ }).isChecked()), `${w}: a escala que já existe — o padrão muda só o necessário (falta: ${r.faltam.join(' | ')})`);
     await medirTela(page, w, 'o formulário', 'main', 'formulario');
 
     await page.getByRole('button', { name: 'Montar a escala' }).click();
@@ -254,7 +276,7 @@ export default async function roteiroEscalaMontar({ nav, base, ok, foto, largura
     await medirTela(page, w, 'montando', 'main', 'montando');
 
     S.montagens.m1 = pronta('m1');
-    r = await chega(main(page), ['Prévia ·', 'Nada está gravado ainda.', '2 turnos sem gente: Frente.', 'Por que ninguém cobre', '1 regra não deu para cumprir inteira:', 'e mais 2', 'Quem ficou de fora:', 'O que já vinha da escala de antes', 'O tempo acabou antes de testar', 'avisos da lei no que foi montado', '1 de 2', '38h20'], 9000);
+    r = await chega(main(page), ['Prévia ·', 'Nada está gravado ainda.', '2 turnos sem gente: Frente.', 'Por que ninguém cobre', '1 regra não deu para cumprir inteira:', 'e mais 2', 'A menor mudança que resolve: 2 pessoas mudam, em 11 dias.', '3 mudanças caem em cima da hora', 'Só a menor mudança', 'Ver a troca que cumpre', 'Quem ficou de fora:', 'O que já vinha da escala de antes', 'O tempo acabou antes de testar', 'avisos da lei no que foi montado', '1 de 2', '38h20'], 9000);
     ok(r.ok, `${w}: a prévia chega sozinha, com as faixas e os números (falta: ${r.faltam.join(' | ')})`);
     await main(page).getByText('Por que ninguém cobre').click();
     ok((await chega(main(page), ['já trabalha todos os dias que a lei deixa nesta semana'])).ok, `${w}: o porquê de cada pessoa`);
@@ -266,7 +288,7 @@ export default async function roteiroEscalaMontar({ nav, base, ok, foto, largura
     await medirTela(page, w, 'a segunda semana', 'main', null);
     for (const [parte, trechos, nome] of [
       ['Cobertura do dia', [`${FUNCAO_COMPRIDA}:`, 'falta 1 · Frente'], 'cobertura'],
-      ['O que muda', ['2 pessoas têm dia diferente do que está na escala hoje.', 'O Regem não avisa cada uma', 'Ver os outros 3'], 'muda'],
+      ['O que muda', ['2 pessoas têm dia diferente do que está na escala hoje.', 'O Regem não avisa cada uma', 'Ver os outros 3', 'em cima da hora'], 'muda'],
       ['Domingos', [`Domingo ${br(DOMINGOS[0])}`, 'Folgam:', 'Trabalham:'], 'domingos'],
     ]) {
       await page.getByRole('button', { name: parte, exact: true }).click();
@@ -299,7 +321,7 @@ export default async function roteiroEscalaMontar({ nav, base, ok, foto, largura
     ok(r.ok, `${w}: o "não cabe" com o que trava e as saídas (falta: ${r.faltam.join(' | ')})`);
     await medirTela(page, w, 'não cabe', 'main', 'nao-cabe');
     await page.goto(`${base}/escala/montar?montagem=m9`);
-    r = await chega(main(page), ['Escala publicada:', '60 turnos novos, 20 turnos que já eram assim e ficaram, 7 turnos de antes saíram', 'Por Paulo Exemplo', '2 vagas ficaram abertas na Escala.', '1 turno não ganhou vaga', 'Quem precisa saber', 'Copiar a lista'], 12000);
+    r = await chega(main(page), ['Escala publicada:', '60 turnos novos, 20 turnos que já eram assim e ficaram, 7 turnos de antes saíram', 'Por Paulo Exemplo', '2 vagas ficaram abertas na Escala.', '1 turno não ganhou vaga', 'Turnos sem gente, abertos na Escala', 'abra a vaga e escolha quem trabalha.', FUNCAO_COMPRIDA, 'Quem precisa saber', 'Copiar a lista'], 12000);
     ok(r.ok, `${w}: a publicada com os números e quem precisa saber (falta: ${r.faltam.join(' | ')})`);
     await main(page).getByRole('button', { name: 'Ver os outros 3' }).click();
     await medirTela(page, w, 'a publicada', 'main', 'publicada');
@@ -330,7 +352,7 @@ export default async function roteiroEscalaMontar({ nav, base, ok, foto, largura
     await montar.click();
     ok((await chega(main(page).getByRole('alert'), ['Já há uma montagem desta loja em andamento'])).ok, 'já há uma montagem em andamento: o motivo');
     const [a, b] = S.posts;
-    ok(a.lojaId === 'u1' && a.de === DE && a.ate === ATE && JSON.stringify(a.pessoas) === JSON.stringify(['c1', 'c2', 'c4']) && /^[0-9a-f-]{36}$/i.test(a.chave ?? ''), `o pedido com a loja da tela, o período, só as marcadas e a chave (${JSON.stringify(a)})`);
+    ok(a.lojaId === 'u1' && a.de === DE && a.ate === ATE && JSON.stringify(a.pessoas) === JSON.stringify(['c1', 'c2', 'c4']) && a.modo === 'menor_mudanca' && /^[0-9a-f-]{36}$/i.test(a.chave ?? ''), `o pedido com a loja da tela, o período, só as marcadas, a menor mudança e a chave (${JSON.stringify(a)})`);
     ok(a.chave === b.chave, 'o pedido sem resposta foi de novo com a MESMA chave');
     S.montagens.mx = montagem('mx', 'montando');
     await page.getByRole('button', { name: 'Acompanhar' }).click();
@@ -461,6 +483,75 @@ export default async function roteiroEscalaMontar({ nav, base, ok, foto, largura
     await page.keyboard.press('Escape');
     ok((await chega(dialogo(page), ['você ainda não criou.'])).ok, 'fechar a gaveta volta ao diálogo');
     ok(erros.length === 0 && S.publicadas.length === 0, `sem o PIN: nada publicado, sem erro de script (${erros.join(' | ')})`);
+    await ctx.close();
+  }
+
+  // ══ 4b. A escala que já existe (fase E3) ════════════════════════════════════════════════════════════════════════════
+  {
+    // "Resolver pelo Regem" traz o período: o dia que já passou vira amanhã
+    const { ctx, page, erros, S } = await abrir(1280, `/escala/montar?de=${somarDias(HOJE, -3)}&ate=${somarDias(HOJE, 20)}`, { S: { escaladoAte: somarDias(HOJE, 60) } });
+    await chega(main(page), ['Já há escala neste período'], 12000);
+    const datas = async () => [await page.getByLabel('De', { exact: true }).inputValue(), await page.getByLabel('Até', { exact: true }).inputValue()].join(' ');
+    ok((await datas()) === `${AMANHA} ${somarDias(HOJE, 20)}`, `o período do endereço, de amanhã em diante (${await datas()})`);
+    await page.getByRole('button', { name: /^Usar de amanhã até o fim da escala/ }).click();
+    ok((await datas()) === `${AMANHA} ${somarDias(HOJE, 60)}` && (await page.getByRole('button', { name: /^Usar de amanhã/ }).count()) === 0, `o atalho até o fim da escala, e ele some (${await datas()})`);
+    // depois do fim da escala não há o que mudar: a escolha some e o pedido vai com o padrão
+    await page.getByRole('radio', { name: /Refazer do zero/ }).check();
+    await page.getByLabel('Até', { exact: true }).fill(somarDias(HOJE, 80));
+    await page.getByLabel('De', { exact: true }).fill(somarDias(HOJE, 61));
+    ok((await page.getByRole('radio').count()) === 0, 'num período ainda sem escala, a tela não pergunta o que fazer com ela');
+    await page.getByLabel('De', { exact: true }).fill(AMANHA);
+    await page.getByRole('button', { name: 'Montar a escala' }).click();
+    await chega(main(page), ['Montando a escala…']);
+    ok(S.posts[0]?.modo === 'do_zero' && S.posts[0]?.de === AMANHA, `refazer do zero sai no pedido (${JSON.stringify(S.posts[0])})`);
+    S.montagens.m1 = { ...pronta('m1', {}, { completa: true, modo: 'do_zero' }), modo: 'do_zero' };
+    ok((await chega(main(page), ['Refazendo do zero: 2 pessoas mudam, em 11 dias.'], 8000)).ok, 'a prévia diz que refez tudo e quanto muda');
+    await page.getByRole('button', { name: 'Voltar à menor mudança' }).click();
+    await chega(main(page), ['Montando a escala…']);
+    ok(S.posts[1]?.modo === 'menor_mudanca', '"Voltar à menor mudança" monta de novo só com o necessário');
+
+    // nada precisa mudar: não há o que publicar
+    S.montagens.m2 = pronta('m2', {}, { completa: true, semMudanca: true });
+    ok((await chega(main(page), ['Nada precisa mudar.', 'A escala que já existe fica como está.'], 8000)).ok && (await publicar(page).count()) === 0, 'nada precisa mudar: sem "Publicar"');
+    await page.screenshot({ path: foto('escala-montar-nada-muda-1280.png'), fullPage: true });
+    await page.getByRole('link', { name: 'Deixar como está' }).click();
+    await page.waitForURL('**/escala', { timeout: 8000 }).catch(() => null);
+    ok(/\/escala$/.test(page.url()), '"Deixar como está" volta à Escala sem gravar nada');
+    ok(S.publicadas.length === 0, 'e nada foi publicado');
+    semErros(erros, S, 'a escala que já existe');
+    await ctx.close();
+  }
+  {
+    // a preferência que ficou sem cumprir: a troca só quando a loja pede; sem gente e sem mudança, ainda dá para abrir as vagas
+    const { ctx, page, erros, S } = await abrir(375, '/escala/montar?montagem=m0', { S: { montagens: { m0: pronta('m0', {}, { semMudanca: true }) } } });
+    const r = await chega(main(page), ['Nada precisa mudar.', 'Deixar como está', 'A preferência fica sem cumprir desta vez.', 'Cumprir a preferência', 'Mexe em mais gente.'], 12000);
+    ok(r.ok && (await publicar(page).isEnabled()), `a preferência que não cabe na menor mudança, com o "Publicar" para abrir as vagas (falta: ${r.faltam.join(' | ')})`);
+    await medirTela(page, 375, 'a preferência que ficou sem cumprir', 'main', 'preferencia');
+    await page.getByRole('button', { name: 'Ver a troca que cumpre' }).click();
+    await chega(main(page), ['Montando a escala…']);
+    ok(S.posts.length === 1 && S.posts[0].modo === 'preferencias' && S.posts[0].de === DE, `a troca é outra montagem, do mesmo período (${JSON.stringify(S.posts[0])})`);
+    S.montagens.m1 = { ...pronta('m1', {}, { modo: 'preferencias' }), modo: 'preferencias' };
+    ok((await chega(main(page), ['Cumprindo também as preferências: 2 pessoas mudam, em 11 dias.', 'Nem assim todas cabem'], 8000)).ok, 'a troca diz quanta gente muda e o que nem assim coube');
+    ok((await page.getByRole('button', { name: 'Ver a troca que cumpre' }).count()) === 0, 'e não oferece a mesma troca de novo');
+    semErros(erros, S, 'a troca que cumpre');
+    await ctx.close();
+  }
+  for (const w of [375, 1280]) {
+    // o turno sem gente, oferecido dali mesmo
+    const { ctx, page, erros, S } = await abrir(w, '/escala/montar?montagem=m9', { S: { contratacao: true, montagens: { m9: montagem('m9', 'publicada', { publicacao: publicacao(2), publicadaEm: '2026-12-21T18:05:00.000Z', publicadaPorNome: 'Paulo Exemplo' }) } } });
+    await chega(main(page), ['Turnos sem gente, abertos na Escala'], 12000);
+    const botoes = page.getByRole('button', { name: /^Oferecer o turno de/ });
+    await botoes.first().waitFor({ timeout: 8000 }).catch(() => null);
+    ok((await botoes.count()) === 2, `${w}: quem convoca oferece cada turno dali mesmo (${await botoes.count()})`);
+    await medirTela(page, w, 'os turnos para oferecer', 'main', 'oferecer');
+    await botoes.first().click();
+    const g = page.getByRole('dialog', { name: 'Oferecer aos intermitentes' });
+    await chega(g, ['O aviso sai para 1 pessoa.'], 8000);
+    await g.getByRole('button', { name: 'Oferecer o turno', exact: true }).click();
+    await chega(g, ['Turno oferecido']);
+    await g.getByRole('button', { name: 'Fechar', exact: true }).last().click();
+    ok(JSON.stringify(S.oferecidos) === JSON.stringify([{ alocacaoId: 'v1' }]) && (await chega(main(page), ['Turno oferecido.', 'O aviso saiu para 1 pessoa'])).ok && (await botoes.count()) === 1, `${w}: oferecido uma vez, com o id da vaga; o outro segue para oferecer (${JSON.stringify(S.oferecidos)})`);
+    semErros(erros, S, `${w}: oferecer o turno`);
     await ctx.close();
   }
 

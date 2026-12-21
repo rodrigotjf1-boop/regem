@@ -17,6 +17,7 @@ import { FaltasModal } from '@/components/escala/faltas-modal';
 import { FaixaTurnoEmAberto } from '@/components/vaga-clt/faixa-turno-em-aberto';
 import { GavetaConvocar } from '@/components/convocacao/gaveta-convocar';
 import { GavetaOferecer } from '@/components/convocacao/gaveta-oferecer';
+import { usePodeConvocar } from '@/components/convocacao/use-pode-convocar';
 import { Faixa } from '@/components/convocacao/pecas';
 import { AcoesDaVaga, ContagensDaOferta, type OfertaDaVaga } from '@/components/convocacao/vaga-na-escala';
 import { ConferenciaDaMudanca, type MudancaNaEscala } from '@/components/escala/regras/conferencia-da-mudanca';
@@ -127,7 +128,7 @@ export default function EscalaPage() {
   const marcas = useMarcasDasPessoas();
   // O turno oferecido e a convocação (frente 3 da contratação): os botões só para o presidente e o gerente com "Admissões",
   // com o módulo "Contratação" ligado e na NUVEM (o servidor confere tudo de novo; a tela só esconde).
-  const [podeConvocar, setPodeConvocar] = useState(false);
+  const podeConvocar = usePodeConvocar();
   const [oferecer, setOferecer] = useState<string | null>(null);
   const [convocar, setConvocar] = useState<{ alocacaoId: string; ofertaId: string } | null>(null);
   const [faixaDaOferta, setFaixaDaOferta] = useState<string | null>(null);
@@ -191,23 +192,6 @@ export default function EscalaPage() {
     setPermE({ criar: pres || !!p.criar, editar: pres || !!p.editar, excluir: pres || !!p.excluir });
     carregar();
   }, [carregar, router]);
-
-  // Quem oferece e convoca (uma leitura: o módulo "Contratação" desta loja).
-  useEffect(() => {
-    if (NO_SERVIDOR_DA_LOJA || !getToken()) return;
-    const pres = getCategoria() === 'presidente';
-    const perms = getPermissoes() ?? {};
-    if (!pres && !(getCategoria() === 'gerente' && perms.admissoes)) return;
-    let vivo = true;
-    (api.modulosMeus() as Promise<Record<string, boolean> | null>)
-      .then((m) => {
-        if (vivo) setPodeConvocar(m?.contratacao === true);
-      })
-      .catch(() => {});
-    return () => {
-      vivo = false;
-    };
-  }, []);
 
   /** "a vaga AT2 de sáb., 23/01" — o nome inteiro dos botões da vaga para o leitor de tela. */
   const quemDaVaga = (v: { sigla: string; contador: number }, data: string) => `a vaga ${v.sigla}${v.contador} de ${fmtDia(data).semana}., ${fmtDia(data).dm}`;
@@ -403,6 +387,7 @@ export default function EscalaPage() {
         <div className="mb-4 empty:hidden">
           <ConferenciaDaMudanca
             mudanca={mudanca}
+            podeMontar={permE.criar}
             aoVer={(c) => setConferir({ de: c.de, ate: c.ate, c })}
             aoFechar={() => setMudanca(null)}
           />
@@ -843,7 +828,7 @@ export default function EscalaPage() {
       )}
 
       {faltasOpen && <FaltasModal onClose={() => setFaltasOpen(false)} />}
-      {conferir && <GavetaConferir de={conferir.de} ate={conferir.ate} inicial={conferir.c} aoFechar={() => setConferir(null)} />}
+      {conferir && <GavetaConferir de={conferir.de} ate={conferir.ate} inicial={conferir.c} podeMontar={permE.criar} aoFechar={() => setConferir(null)} />}
       {oferecer && (
         <GavetaOferecer
           alocacaoId={oferecer}

@@ -13,7 +13,7 @@ import { SkeletonList } from '@/components/ui/skeleton';
 import { Faixa } from '@/components/convocacao/pecas';
 import { texto2 } from '@/components/ui/lista';
 import { periodo } from '@/lib/regras-da-escala';
-import { quantosDias, type Montagem, type RegraQueTrava } from '@/lib/escala-montagem';
+import { quantosDias, type ModoDaMontagem, type Montagem, type RegraQueTrava } from '@/lib/escala-montagem';
 import { FormularioDaMontagem, type PedidoDaTela } from './formulario';
 import { NaoCabeNaEscala } from './nao-cabe';
 import { PreviaDaEscala } from './previa';
@@ -33,7 +33,7 @@ export type ErroDoPedido = { texto: string; montagemId?: string; pessoas?: { id:
 
 export function MontarEscala() {
   const [id, setId] = useState<string | null>(null);
-  const [lido, setLido] = useState(false); // o endereço já foi lido (só no navegador)
+  const [busca, setBusca] = useState<string | null>(null); // o endereço, lido só no navegador
   const [m, setM] = useState<Montagem | null>(null);
   const [erro, setErro] = useState<string | null>(null);
   const [inicial, setInicial] = useState<Omit<PedidoDaTela, 'lojaId'> | null>(null);
@@ -53,7 +53,7 @@ export function MontarEscala() {
 
   useEffect(() => {
     setId(new URLSearchParams(window.location.search).get('montagem'));
-    setLido(true);
+    setBusca(window.location.search);
   }, []);
 
   const ler = useCallback(() => {
@@ -96,7 +96,7 @@ export function MontarEscala() {
       const assinatura = JSON.stringify(p);
       const chave = tentativa.current?.assinatura === assinatura ? tentativa.current.chave : uuid();
       tentativa.current = { assinatura, chave };
-      setInicial({ de: p.de, ate: p.ate, pessoas: p.pessoas });
+      setInicial({ de: p.de, ate: p.ate, pessoas: p.pessoas, modo: p.modo });
       setPedindo(true);
       setErroDoPedido(null);
       try {
@@ -115,10 +115,10 @@ export function MontarEscala() {
     [mostrar],
   );
 
-  const doMesmo = (x: Montagem): PedidoDaTela => ({ lojaId: x.loja.id, de: x.de, ate: x.ate, pessoas: x.pessoas });
-  const deNovo = (x: Montagem) => void montar(doMesmo(x));
+  const doMesmo = (x: Montagem, modo: ModoDaMontagem = x.modo): PedidoDaTela => ({ lojaId: x.loja.id, de: x.de, ate: x.ate, pessoas: x.pessoas, modo });
+  const deNovo = (x: Montagem, modo?: ModoDaMontagem) => void montar(doMesmo(x, modo));
   const voltar = (x: Montagem | null) => {
-    if (x) setInicial({ de: x.de, ate: x.ate, pessoas: x.pessoas });
+    if (x) setInicial({ de: x.de, ate: x.ate, pessoas: x.pessoas, modo: x.modo });
     mostrar(null);
   };
   /** A saída "Virar preferência": muda a regra (com a versão que a montagem leu) e monta de novo o mesmo período. */
@@ -137,8 +137,8 @@ export function MontarEscala() {
     await montar(doMesmo(x));
   };
 
-  if (!lido) return <SkeletonList rows={4} />;
-  if (!id) return <FormularioDaMontagem inicial={inicial} montando={pedindo} erro={erroDoPedido} aoMontar={(p) => void montar(p)} aoAbrir={mostrar} />;
+  if (busca === null) return <SkeletonList rows={4} />;
+  if (!id) return <FormularioDaMontagem inicial={inicial} busca={busca} montando={pedindo} erro={erroDoPedido} aoMontar={(p) => void montar(p)} aoAbrir={mostrar} />;
   if (!m)
     return erro ? (
       <div role="alert" className="flex flex-wrap items-center gap-3 rounded-lg border border-destructive/40 bg-destructive/5 p-4 text-sm">
@@ -224,7 +224,7 @@ export function MontarEscala() {
           previa={m.previa}
           ocupado={pedindo}
           aoVoltar={() => voltar(m)}
-          aoMontarDeNovo={() => deNovo(m)}
+          aoMontarDeNovo={(modo) => deNovo(m, modo)}
           aoVirarPreferencia={(r) => void virarPreferencia(m, r)}
           aoReler={ler}
         />

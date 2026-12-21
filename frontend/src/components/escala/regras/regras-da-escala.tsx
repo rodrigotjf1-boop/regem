@@ -1,16 +1,19 @@
 'use client';
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import Link from 'next/link';
 import { Lock, Pause, Pencil, Play, Trash2 } from 'lucide-react';
 import { api, ApiError } from '@/lib/api';
 import { toast } from '@/lib/toast';
-import { Button } from '@/components/ui/button';
+import { Button, buttonVariants } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
+import { Faixa } from '@/components/convocacao/pecas';
 import { Dialogo } from '@/components/ui/sobreposto';
 import { SkeletonList } from '@/components/ui/skeleton';
 import { Filtros, FiltroBusca, FiltroSelect, Selo, SituacoesContadas, TituloLista, Vazio, semAcento, texto2 } from '@/components/ui/lista';
 import { GavetaDaRegra } from './gaveta-da-regra';
 import { origemDaRegra, valeDaRegra, type RegraDaEscala, type RegrasDaEscala } from '@/lib/regras-da-escala';
+import { enderecoDaMontagem } from '@/lib/escala-montagem';
 
 // ESCALAS › REGRAS DA ESCALA (fase E1; protótipo `mockups/regem-escala-pela-conversa.html`, aba "Regras da escala", aprovado em
 // 21/12/2026). O que vale sempre que a escala da loja for conferida (e montada, a partir da E2): as da loja, com a frase de quem
@@ -26,7 +29,7 @@ const PARTES: { chave: Parte; rotulo: string }[] = [
 const parteDa = (r: RegraDaEscala): Parte => (r.situacao === 'pausada' ? 'pausadas' : r.forca === 'preferencia' ? 'preferencias' : 'valendo');
 const mensagem = (e: unknown, padrao: string) => (e instanceof Error && e.message ? e.message : padrao);
 
-export function RegrasDaEscalaDaLoja({ gerente }: { gerente: boolean }) {
+export function RegrasDaEscalaDaLoja({ gerente, podeMontar }: { gerente: boolean; podeMontar: boolean }) {
   const [dados, setDados] = useState<RegrasDaEscala | null>(null);
   const [erro, setErro] = useState<{ texto: string; escolherLoja: boolean } | null>(null);
   const [parte, setParte] = useState<Parte>('valendo');
@@ -35,6 +38,8 @@ export function RegrasDaEscalaDaLoja({ gerente }: { gerente: boolean }) {
   const [gaveta, setGaveta] = useState<{ regra: RegraDaEscala | null; vez: number } | null>(null);
   const [excluindo, setExcluindo] = useState<RegraDaEscala | null>(null);
   const [ocupado, setOcupado] = useState<string | null>(null);
+  // O que aconteceu, acabado de anotar: a escala daqui para a frente pode precisar mudar (fase E3).
+  const [anotado, setAnotado] = useState<string | null>(null);
   const leitura = useRef(0);
 
   const carregar = useCallback(async (): Promise<RegrasDaEscala | null> => {
@@ -159,6 +164,21 @@ export function RegrasDaEscalaDaLoja({ gerente }: { gerente: boolean }) {
           Você vê as regras da sua loja. As suas mudanças valem para a sua loja, e o presidente vê quem mudou.
         </p>
       )}
+      {anotado && (
+        <div className="flex flex-wrap items-start gap-2">
+          <div className="min-w-0 flex-1 basis-64">
+            <Faixa tom="info" titulo="Anotado. A escala não mudou.">
+              {anotado}. O Regem pode ver se a escala daqui para a frente precisa mudar, mexendo o mínimo.
+            </Faixa>
+          </div>
+          <Link href={enderecoDaMontagem()} className={buttonVariants({ variant: 'default', size: 'sm' })}>
+            Ver o que muda
+          </Link>
+          <Button type="button" size="sm" variant="outline" onClick={() => setAnotado(null)}>
+            Deixar como está
+          </Button>
+        </div>
+      )}
       {erro && dados && (
         <div role="alert" className="flex flex-wrap items-center gap-2 text-sm text-destructive">
           Não deu para atualizar a lista: ela pode estar atrasada.
@@ -279,6 +299,7 @@ export function RegrasDaEscalaDaLoja({ gerente }: { gerente: boolean }) {
           aoSalvar={(r) => {
             setGaveta(null);
             setParte(parteDa(r));
+            setAnotado(podeMontar && r.tipo === 'fato' && r.situacao === 'valendo' ? (r.resumo ?? null) : null);
             limpar();
             void carregar();
           }}

@@ -1,8 +1,11 @@
 'use client';
 
 import { useCallback, useEffect, useRef, useState } from 'react';
+import Link from 'next/link';
 import { api } from '@/lib/api';
-import { Button } from '@/components/ui/button';
+import { hojeNaLoja } from '@/lib/hoje-na-loja';
+import { enderecoDaMontagem } from '@/lib/escala-montagem';
+import { Button, buttonVariants } from '@/components/ui/button';
 import { Gaveta } from '@/components/ui/sobreposto';
 import { SkeletonList } from '@/components/ui/skeleton';
 import { DeAte } from './campos-da-regra';
@@ -14,7 +17,20 @@ import { MAX_DIAS_DA_CONFERENCIA, type Conferencia } from '@/lib/regras-da-escal
 
 const diasEntre = (de: string, ate: string) => Math.round((Date.parse(`${ate}T12:00:00Z`) - Date.parse(`${de}T12:00:00Z`)) / 86_400_000) + 1;
 
-export function GavetaConferir({ de: deInicial, ate: ateInicial, inicial, aoFechar }: { de: string; ate: string; inicial?: Conferencia | null; aoFechar: () => void }) {
+export function GavetaConferir({
+  de: deInicial,
+  ate: ateInicial,
+  inicial,
+  podeMontar = false,
+  aoFechar,
+}: {
+  de: string;
+  ate: string;
+  inicial?: Conferencia | null;
+  /** Quem pode montar a escala ganha o "Resolver pelo Regem" (fase E3). */
+  podeMontar?: boolean;
+  aoFechar: () => void;
+}) {
   const [de, setDe] = useState(deInicial);
   const [ate, setAte] = useState<string | null>(ateInicial);
   const [c, setC] = useState<Conferencia | null>(inicial ?? null);
@@ -52,6 +68,8 @@ export function GavetaConferir({ de: deInicial, ate: ateInicial, inicial, aoFech
   const fim = ate || de;
   const falta = !de ? 'Escolha o primeiro dia.' : fim < de ? 'O último dia vem antes do primeiro.' : diasEntre(de, fim) > MAX_DIAS_DA_CONFERENCIA ? `Confira até ${MAX_DIAS_DA_CONFERENCIA} dias de cada vez.` : null;
   const doPeriodo = c && c.de === de && c.ate === fim;
+  // Só o que ainda vai acontecer muda: de amanhã em diante.
+  const resolve = podeMontar && c && !c.resumo.tudoCerto && c.ate > hojeNaLoja();
 
   return (
     <Gaveta
@@ -60,9 +78,16 @@ export function GavetaConferir({ de: deInicial, ate: ateInicial, inicial, aoFech
       media
       fecharNoFundo
       rodape={
-        <Button type="button" variant="outline" onClick={aoFechar}>
-          Fechar
-        </Button>
+        <>
+          <Button type="button" variant="outline" onClick={aoFechar}>
+            Fechar
+          </Button>
+          {resolve && (
+            <Link href={enderecoDaMontagem({ de: c.de, ate: c.ate })} className={buttonVariants({ variant: 'default' })}>
+              Resolver pelo Regem
+            </Link>
+          )}
+        </>
       }
     >
       <div className="space-y-5">

@@ -9,7 +9,7 @@ import type { RepasseDa99 } from './banco-repasses';
 import type { AjustesDaLoja, AjustesDoTempo, RelatorioDaSombra, TempoAgora } from './tempo-estimado';
 import type { RecadoNaLoja } from './recado-da-entrega';
 import type { Conferencia, RegraDaEscala, RegrasDaEscala } from './regras-da-escala';
-import type { Montagem, PreparoDaMontagem, Publicacao } from './escala-montagem';
+import type { ModoDaMontagem, Montagem, PreparoDaMontagem, Publicacao } from './escala-montagem';
 import { ofertasNoFormato, type Oferta } from './oferta-ao-prestador';
 import {
   camposDaConsulta,
@@ -3327,7 +3327,7 @@ export const api = {
   escalaConferir: (de: string, ate: string) => req(`/escala/conferir?de=${de}&ate=${ate}`) as Promise<Conferencia>,
   // Montar a escala (fase E2, mig 606): `chave` repete o mesmo pedido sem montar duas vezes; a montagem se acompanha pelo id.
   escalaPreparoDaMontagem: () => req('/escala/montar') as Promise<PreparoDaMontagem>,
-  escalaMontar: (body: { lojaId: string; de: string; ate: string; pessoas: string[]; chave: string }) =>
+  escalaMontar: (body: { lojaId: string; de: string; ate: string; pessoas: string[]; modo: ModoDaMontagem; chave: string }) =>
     req('/escala/montar', { method: 'POST', body: JSON.stringify(body) }) as Promise<{ id: string; situacao: string; repetido: boolean }>,
   escalaMontagem: (id: string) => req(`/escala/montagens/${encodeURIComponent(id)}`) as Promise<Montagem>,
   escalaPinDaMontagem: (id: string) => req(`/escala/montagens/${encodeURIComponent(id)}/pin`) as Promise<PinDaPagina>,

@@ -1,8 +1,11 @@
 'use client';
 
 import { useEffect, useRef, useState } from 'react';
+import Link from 'next/link';
 import { api, ApiError } from '@/lib/api';
-import { Button } from '@/components/ui/button';
+import { hojeNaLoja } from '@/lib/hoje-na-loja';
+import { enderecoDaMontagem } from '@/lib/escala-montagem';
+import { Button, buttonVariants } from '@/components/ui/button';
 import { Faixa } from '@/components/convocacao/pecas';
 import { periodo, resumoDaConferencia, type Conferencia } from '@/lib/regras-da-escala';
 
@@ -12,7 +15,17 @@ import { periodo, resumoDaConferencia, type Conferencia } from '@/lib/regras-da-
 
 export type MudancaNaEscala = { vez: number; de: string; ate: string };
 
-export function ConferenciaDaMudanca({ mudanca, aoVer, aoFechar }: { mudanca: MudancaNaEscala; aoVer: (c: Conferencia) => void; aoFechar: () => void }) {
+export function ConferenciaDaMudanca({
+  mudanca,
+  podeMontar = false,
+  aoVer,
+  aoFechar,
+}: {
+  mudanca: MudancaNaEscala;
+  podeMontar?: boolean;
+  aoVer: (c: Conferencia) => void;
+  aoFechar: () => void;
+}) {
   const [estado, setEstado] = useState<{ tipo: 'lendo' } | { tipo: 'pronta'; c: Conferencia } | { tipo: 'erro' } | { tipo: 'nada' }>({ tipo: 'lendo' });
   const [tentativa, setTentativa] = useState(0);
   const vez = useRef(0);
@@ -80,6 +93,11 @@ export function ConferenciaDaMudanca({ mudanca, aoVer, aoFechar }: { mudanca: Mu
         <Button type="button" size="sm" onClick={() => aoVer(c)}>
           Ver o que é
         </Button>
+      )}
+      {!c.resumo.tudoCerto && podeMontar && c.ate > hojeNaLoja() && (
+        <Link href={enderecoDaMontagem({ de: c.de, ate: c.ate })} className={buttonVariants({ variant: 'outline', size: 'sm' })}>
+          Resolver pelo Regem
+        </Link>
       )}
       {fechar}
     </div>

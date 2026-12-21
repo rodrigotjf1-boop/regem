@@ -8,6 +8,7 @@ import { toast } from '@/lib/toast';
 import { periodo } from '@/lib/regras-da-escala';
 import { textoDeQuemPrecisaSaber, type Montagem, type Publicacao } from '@/lib/escala-montagem';
 import { ListaDeQuemPrecisaSaber } from './quem-precisa-saber';
+import { VagasParaOferecer } from './vagas-para-oferecer';
 
 // DEPOIS DE PUBLICAR: o que foi gravado (os números do servidor) e "Quem precisa saber" (EC-9: o Regem não avisa cada pessoa; a
 // lista sai pronta para copiar).
@@ -34,10 +35,10 @@ export function EscalaPublicada({ m, p, aoMontarOutro }: { m: Montagem; p: Publi
       </Faixa>
       {(p.vagas > 0 || p.vagasSemPosto > 0) && (
         <Faixa tom="aviso" titulo={p.vagas > 0 ? `${plural(p.vagas, 'vaga ficou aberta', 'vagas ficaram abertas')} na Escala.` : 'Os turnos sem gente não viraram vaga.'}>
-          {p.vagas > 0 && 'Abra a vaga na Escala e use "Oferecer o turno" para chamar os intermitentes. '}
           {p.vagasSemPosto > 0 && `${plural(p.vagasSemPosto, 'turno não ganhou vaga', 'turnos não ganharam vaga')}: a função não tem outro posto livre naquele dia.`}
         </Faixa>
       )}
+      {(p.vagasAbertas ?? []).length > 0 && <VagasParaOferecer vagas={p.vagasAbertas} />}
       <div className="flex flex-wrap gap-2">
         <Link href="/escala" className={buttonVariants({ variant: 'default' })}>
           Ver a Escala

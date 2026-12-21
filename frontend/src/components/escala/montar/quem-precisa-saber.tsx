@@ -2,14 +2,14 @@
 
 import { useState } from 'react';
 import { Button } from '@/components/ui/button';
-import { texto2 } from '@/components/ui/lista';
+import { Selo, texto2 } from '@/components/ui/lista';
 import { diaCurto, type QuemPrecisaSaber } from '@/lib/escala-montagem';
 
 // O que muda, por pessoa, com cada dia de antes para depois (EC-9): na prévia, "O que muda"; depois de publicar, "Quem precisa saber".
 
 const DIAS_A_VISTA = 7;
 
-function Pessoa({ q }: { q: QuemPrecisaSaber }) {
+function Pessoa({ q, perto }: { q: QuemPrecisaSaber; perto: string | null }) {
   const [todos, setTodos] = useState(false);
   const dias = todos ? q.dias : q.dias.slice(0, DIAS_A_VISTA);
   return (
@@ -24,7 +24,7 @@ function Pessoa({ q }: { q: QuemPrecisaSaber }) {
         {dias.map((x) => (
           <li key={x.d} className="break-words">
             <span className="font-mono text-xs">{diaCurto(x.d)}</span>: {x.antes ? `${x.antes} → ` : ''}
-            <b>{x.depois ?? 'folga'}</b>
+            <b>{x.depois ?? 'folga'}</b> {perto && x.d <= perto && <Selo tom="aviso">em cima da hora</Selo>}
           </li>
         ))}
       </ul>
@@ -37,11 +37,12 @@ function Pessoa({ q }: { q: QuemPrecisaSaber }) {
   );
 }
 
-export function ListaDeQuemPrecisaSaber({ lista }: { lista: QuemPrecisaSaber[] }) {
+/** `perto`: até este dia, a mudança é "em cima da hora" (só na escala que já existia). */
+export function ListaDeQuemPrecisaSaber({ lista, perto = null }: { lista: QuemPrecisaSaber[]; perto?: string | null }) {
   return (
     <ul className="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-3">
       {lista.map((q) => (
-        <Pessoa key={q.p} q={q} />
+        <Pessoa key={q.p} q={q} perto={perto} />
       ))}
     </ul>
   );

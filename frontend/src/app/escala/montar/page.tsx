@@ -7,7 +7,7 @@ import { Shell } from '@/components/app-shell/shell';
 import { MontarEscala } from '@/components/escala/montar/montar-escala';
 import { SkeletonList } from '@/components/ui/skeleton';
 import { NO_SERVIDOR_DA_LOJA } from '@/components/ui/so-pela-nuvem';
-import { getCategoria, getPermissoes } from '@/lib/api';
+import { podeMontarEscala } from '@/lib/pode-montar-escala';
 
 // Escalas › Montar escala (fase E2 da escala montada pela conversa, mig 606; protótipo `mockups/regem-escala-pela-conversa.html`).
 // Presidente e gerente que podem criar escala, só na nuvem: a tela só esconde, quem decide é o servidor.
@@ -15,10 +15,7 @@ import { getCategoria, getPermissoes } from '@/lib/api';
 export default function MontarEscalaPage() {
   // Lida depois da montagem: no servidor não há sessão, e o HTML não bateria.
   const [pode, setPode] = useState<boolean | null>(null);
-  useEffect(() => {
-    const cat = getCategoria();
-    setPode(cat === 'presidente' || (cat === 'gerente' && !!getPermissoes()?.escalas?.criar));
-  }, []);
+  useEffect(() => setPode(podeMontarEscala()), []);
 
   return (
     <Shell eyebrow="Gestão de pessoas · escala" title="Montar escala">

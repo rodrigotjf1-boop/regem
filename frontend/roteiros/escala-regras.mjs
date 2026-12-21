@@ -271,6 +271,19 @@ export default async function roteiroEscalaRegras({ nav, base, ok, foto, largura
     const f = S.posts[1] ?? {};
     ok(JSON.stringify(f.params) === JSON.stringify({ de: '2026-12-31', ate: null }) && !('valeDe' in f) && !('valeAte' in f) && !('forca' in f), `o dia fechado só com as datas dele (${JSON.stringify(f)})`);
 
+    // o fato anotado: a escala não muda sozinha, e a tela oferece ver o que muda (fase E3)
+    ok((await naLista(page).getByText('Anotado. A escala não mudou.').count()) === 0, 'a regra comum não oferece refazer a escala');
+    await page.getByRole('button', { name: '＋ Nova regra' }).first().click();
+    await n.getByLabel('Tipo da regra').selectOption('fato');
+    await n.getByLabel('Pessoa', { exact: true }).selectOption('c2');
+    await n.getByLabel('De', { exact: true }).fill('2026-12-20');
+    await n.getByRole('button', { name: 'Guardar a regra' }).click();
+    await n.waitFor({ state: 'hidden', timeout: 5000 }).catch(() => null);
+    ok((await chega(naLista(page), ['Anotado. A escala não mudou.', 'Resumo escrito pelo servidor.'])).ok && (await page.getByRole('link', { name: 'Ver o que muda' }).getAttribute('href')) === '/escala/montar?refazer=1', 'o fato: "Ver o que muda" leva à montagem, de amanhã até o fim da escala');
+    await page.screenshot({ path: foto('escala-regras-anotado-1280.png') });
+    await naLista(page).getByRole('button', { name: 'Deixar como está' }).click();
+    ok((await naLista(page).getByText('Anotado. A escala não mudou.').count()) === 0, '"Deixar como está" tira a faixa');
+
     // pausar e voltar a valer levam a versão que a tela mostra
     await naLista(page).getByRole('button', { name: /^Pausar: Marta Exemplo e Rosa/ }).click();
     ok((await chega(page.locator('body'), ['Regra pausada: a montagem e a conferência deixam de usar.'])).ok, 'pausar avisa o que muda');
@@ -357,6 +370,7 @@ export default async function roteiroEscalaRegras({ nav, base, ok, foto, largura
     const r = await chega(g, ['Achei 1 impedimento da lei, 1 regra da loja não cumprida, 1 aviso da lei e 1 preferência que não deu.', '4 pessoas conferidas', 'Só 1 folga na semana', '1 de 3 cumpridas.', 'ninguém na Frente', 'Ver os outros 2', 'Sem o sexo no cadastro: Lia Exemplo', 'Loja fechada em']);
     ok(r.ok, `${w}: o resultado com a lei, as regras e o cadastro (falta: ${r.faltam.join(' | ')}) ${r.ok ? '' : umaLinha(r.t, 400)}`);
     ok(S.conferidas[0] === `?de=${SEGUNDA}&ate=${DOMINGO}`, `${w}: o período é o da semana na tela (${S.conferidas[0]})`);
+    ok((await g.getByRole('link', { name: 'Resolver pelo Regem' }).count()) === (DOMINGO > HOJE ? 1 : 0) && (DOMINGO <= HOJE || (await g.getByRole('link', { name: 'Resolver pelo Regem' }).getAttribute('href')) === `/escala/montar?de=${SEGUNDA}&ate=${DOMINGO}`), `${w}: "Resolver pelo Regem" leva o período conferido`);
     await medirTela(page, w, 'a conferência aberta', '[role="dialog"]', 'conferir', GRADE);
     await g.getByRole('button', { name: 'Ver os outros 2' }).click();
     ok((await chega(g, ['Dia 8: ninguém na Frente', 'Mostrar menos'])).ok, `${w}: "Ver os outros 2" mostra o resto`);
@@ -374,7 +388,7 @@ export default async function roteiroEscalaRegras({ nav, base, ok, foto, largura
     ok((await chega(g, ['Você mudou o período.'])).ok && S.conferidas.length === 1, 'mudar a data não confere sozinho e avisa que o resultado é do período anterior');
     S.tudoCerto = true;
     await g.getByRole('button', { name: 'Conferir', exact: true }).click();
-    ok((await chega(g, ['Tudo certo: a lei e as regras da loja foram cumpridas.', 'Nenhum aviso: horas, folgas'])).ok && S.conferidas[1] === `?de=${SEGUNDA}&ate=${somarDias(SEGUNDA, 13)}`, `o período novo, tudo certo (${S.conferidas[1]})`);
+    ok((await chega(g, ['Tudo certo: a lei e as regras da loja foram cumpridas.', 'Nenhum aviso: horas, folgas'])).ok && (await g.getByRole('link', { name: 'Resolver pelo Regem' }).count()) === 0 && S.conferidas[1] === `?de=${SEGUNDA}&ate=${somarDias(SEGUNDA, 13)}`, `o período novo, tudo certo (${S.conferidas[1]})`);
     await g.getByLabel('Até').fill(somarDias(SEGUNDA, 150));
     ok((await chega(g, ['Confira até 100 dias de cada vez.'])).ok && (await g.getByRole('button', { name: 'Conferir', exact: true }).isDisabled()), 'mais de 100 dias: a tela diz o limite e não manda');
     await g.getByLabel('Até').fill(DOMINGO);
@@ -396,6 +410,7 @@ export default async function roteiroEscalaRegras({ nav, base, ok, foto, largura
     const faixa = page.locator('main').getByRole('alert').filter({ hasText: 'Conferi a escala' });
     const r = await chega(faixa, ['Conferi a escala: há 1 impedimento da lei, 1 regra da loja não cumprida', 'para todas as pessoas da loja']);
     ok(r.ok && S.removidas.length === 1 && S.conferidas.length === antes + 1, `remover confere na hora, uma vez (${S.removidas.length}, ${S.conferidas.length - antes}; falta: ${r.faltam.join(' | ')})`);
+    if (DOMINGO > HOJE) ok((await page.locator('main').getByRole('link', { name: 'Resolver pelo Regem' }).getAttribute('href')) === `/escala/montar?de=${SEGUNDA}&ate=${DOMINGO}`, 'e "Resolver pelo Regem" ao lado, com o período');
     await page.screenshot({ path: foto('escala-regras-mudanca-1280.png') });
     await page.getByRole('button', { name: 'Ver o que é' }).click();
     ok((await chega(g, ['Achei 1 impedimento', 'ninguém na Frente'])).ok && S.conferidas.length === antes + 1, '"Ver o que é" abre o mesmo resultado, sem conferir de novo');
