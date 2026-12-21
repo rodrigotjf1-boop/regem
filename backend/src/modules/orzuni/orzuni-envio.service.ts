@@ -7,6 +7,7 @@ import { AuditoriaService } from '../auditoria/auditoria.service';
 import { ClienteDmsId, ClienteMcp, ErroMcp } from '../../dms/integracao-dms';
 import { decifrar } from '../../common/cifra-segredo';
 import { ehServidorLocal } from '../../common/modo';
+import { contandoRecusas } from '../agentes/agentes.contexto';
 import { versaoNoAr } from '../integracao-api/hub.regras';
 import {
   ConfigOrzuni,
@@ -324,7 +325,7 @@ export class OrzuniEnvioService implements OnModuleInit, OnModuleDestroy {
       dmsId: this.clienteDmsId(cfg),
       ligacao: segredo,
       cliente: { nome: 'regem', versao: versaoNoAr() },
-      buscar: this.buscar,
+      buscar: contandoRecusas(this.buscar),
       tentativas: 2,
     });
     const argumentos = { ...chamada.argumentos, chaveIdempotencia: chaveDoEnvio(envio) };

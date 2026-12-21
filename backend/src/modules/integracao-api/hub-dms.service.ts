@@ -1,4 +1,4 @@
-import { Inject, Injectable, Logger, type OnApplicationShutdown, type OnModuleInit } from '@nestjs/common';
+import { Inject, Injectable, Logger, Optional, type OnApplicationShutdown, type OnModuleInit } from '@nestjs/common';
 import { sql } from 'drizzle-orm';
 import { DRIZZLE, DrizzleDB } from '../../db/drizzle.module';
 import { ehServidorLocal } from '../../common/modo';
@@ -17,6 +17,7 @@ import {
   type ResultadoDaEntrega,
   type VoltaDoVigia,
 } from '../../dms/integracao-dms';
+import { AgentesService } from '../agentes/agentes.service';
 import { aceitaIntegracoes, lerConfigHub, semCredencialDoRegem, versaoNoAr } from './hub.regras';
 import { lerParceirosLigados, parceirosQueValem } from './parceiros.regras';
 
@@ -38,6 +39,9 @@ import { lerParceirosLigados, parceirosQueValem } from './parceiros.regras';
 //   aprovados (um token à parte, com `aplicativos.ler`): ao iniciar e quando a batida mostra versão nova. O que vale
 //   dela (`parceirosQueValem`) fica guardado; nenhum parceiro vale antes de a lista de parada ser lida uma vez por este
 //   processo (senão um parceiro parado pela F4-7 entraria enquanto o hub está instável).
+//
+// - Agentes (fase 3; pacote 0.16.0): as contas do Mister, do leitor de fotos e do atendente (`AgentesService`) vão com o
+//   cliente: a lista de parada passa a trazer a parada de agente e o limite de gasto, e os números do dia vão ao hub.
 //
 // Nasce DESLIGADO (`HUB_LIGADO`): sem ele, nada sai daqui e nada é parado pelo hub. A chave própria
 // (`ACEITAR_INTEGRACOES`) vale com ou sem o hub. Nada aqui espera o hub nem falha a chamada de quem integra: o hub fora
@@ -69,7 +73,10 @@ export class HubDmsService implements OnModuleInit, OnApplicationShutdown {
   /** Os aplicativos de parceiro que valem, da última lista de aprovados recebida (só com `PARCEIROS_LIGADOS`). */
   private parceiros: Map<string, AplicativoAprovado> | null = null;
 
-  constructor(@Inject(DRIZZLE) private readonly db: DrizzleDB) {}
+  constructor(
+    @Inject(DRIZZLE) private readonly db: DrizzleDB,
+    @Optional() private readonly agentes?: AgentesService,
+  ) {}
 
   /** Mandando ao hub e lendo a lista de parada (`HUB_LIGADO`). */
   get ligado(): boolean {
@@ -94,6 +101,7 @@ export class HubDmsService implements OnModuleInit, OnApplicationShutdown {
       if (c.motivo) this.log.error(`hub desligado: ${c.motivo}`);
       return;
     }
+    const contas = this.agentes?.doHub() ?? null;
     this.cliente = new ClienteHub({
       url: c.url,
       recurso: c.recurso,
@@ -103,12 +111,13 @@ export class HubDmsService implements OnModuleInit, OnApplicationShutdown {
       aceitaIntegracoes: () => aceitaIntegracoes(),
       aoFalhar: (motivo) => this.avisar(motivo),
       buscar: buscarSoNoHub(c.url),
+      ...(contas ? { agentes: contas } : {}),
       ...(lerParceirosLigados() ? { aprovados: { aoMudar: (lista: ListaDeAprovados) => this.guardarParceiros(lista) } } : {}),
     });
     this.cliente.iniciar();
     this.log.log(
       `hub ligado (${c.url}): registro da API de integração, erros, batida e lista de parada` +
-        `${lerParceirosLigados() ? ', e a lista de aplicativos de parceiro' : ''}.`,
+        `${lerParceirosLigados() ? ', e a lista de aplicativos de parceiro' : ''}${contas ? ', e as contas dos agentes' : ''}.`,
     );
   }
 

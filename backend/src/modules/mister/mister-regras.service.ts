@@ -47,6 +47,7 @@ import {
   textoDoDisparo,
 } from './mister-regra';
 import { GUARDADA_NO_SILENCIO } from './mister-silencio';
+import { GUARDADO_COM_O_MISTER_PARADO } from './mister-travas';
 import { FOLGA_DA_SUGESTAO_MIN, canalDoPedido, comOutroLimite, inicioDoDiaDeTrabalho, limiteDeTempo, pedidoDoDia, simularRegraNoDia, tipoDoPedido } from './mister-regra-dia';
 import { nomeDaImpressora } from './mister-padroes';
 import { pessoaVale } from './mister-vinculo.service';
@@ -919,7 +920,7 @@ export class MisterRegrasService implements OnModuleInit {
             })
           : undefined;
       if (!l || !this.numero) resultado = 'sem o WhatsApp ligado';
-      else if (vez && !vez.pode) resultado = vez.motivo === 'silencio' ? GUARDADA_NO_SILENCIO : 'segurado: muitos avisos de uma vez';
+      else if (vez && !vez.pode) resultado = vez.motivo === 'silencio' ? GUARDADA_NO_SILENCIO : vez.motivo === 'parado' ? GUARDADO_COM_O_MISTER_PARADO : 'segurado: muitos avisos de uma vez';
       else if ((await this.numero.semJanela()) || dentroDaJanelaDoWhatsapp(l.ultimaEntrada ? new Date(l.ultimaEntrada) : null, agora.getTime())) {
         await this.numero.enviar(String(l.telefone), { texto }, guardar);
         resultado = 'enviado';

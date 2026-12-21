@@ -81,6 +81,9 @@ import { TEXTOS_DA_PROPOSTA, TEXTOS_DA_SESSAO, TEXTOS_DO_LINK } from './mister-p
 import { MODELO_DO_AVISO } from './mister-modelos';
 import { TEXTOS_DAS_TRAVAS, TETO_POR_HORA } from './mister-travas';
 import { MisterTravasService } from './mister-travas.service';
+import { MisterFotosParadasService } from './mister-fotos-paradas.service';
+import { AgentesService } from '../agentes/agentes.service';
+import { FRASE_DAS_FOTOS_DE_VOLTA, FRASE_DAS_FOTOS_PARADAS, FRASE_DO_MISTER_PARADO } from '../agentes/agentes.regras';
 import { MisterGuardadosService } from './mister-guardados.service';
 import { TEXTOS_DE_CALAR, botoesDaArea } from './mister-meus-avisos';
 import { MisterMeusAvisosService, PIN_DOS_MEUS_AVISOS } from './mister-meus-avisos.service';
@@ -6094,6 +6097,325 @@ export function testesDoMisterComPostgres(): void {
       });
     });
 
+    // ───────────────────────────── o Mister e o leitor de fotos parados (fase 3 dos agentes do hub) ─────────────────────────────
+
+    describe('o Mister e o leitor de fotos parados (fase 3 dos agentes do hub)', () => {
+      const travas = new MisterTravasService(db, numero, entrada);
+      const avisosAqui = new AvisosDeTeste(db, avisosConfig, numero, modulos, undefined, { emit: () => true } as any, entrada, propostas, undefined, undefined, undefined, undefined, travas);
+      const financeiro = new FinanceiroService(db, auditoria, {} as any);
+      const documentos = new DocumentosDeTeste(db, numero, ia, financeiro, new MisterConversaConfigService(db, auditoria), entrada, auditoria);
+      let analisou = 0;
+      const graphLigado = { ligacaoParaFoto: async () => ({ id: randomUUID(), segredo: 'segredo-de-teste' }), analisar: async () => (analisou++, null) };
+      const midia = new MisterMidiaService(numero, ia, entrada, graphLigado as any);
+      const fotos = new MisterFotosParadasService(db, numero, travas, entrada);
+      const LINHA_DO_BOLETO = '00191234546789012345767890123457716410000128490';
+      let contas: AgentesService;
+      let versao = 0;
+      /** A lista de parada do hub, como o `ClienteHub` a entrega às contas. Sem nada: tudo liberado. */
+      const pararNoHub = (...paradas: { agente: string; loja?: string }[]) =>
+        contas.doHub()!.aoLerLista({
+          versao: ++versao,
+          itens: paradas.map((p) => ({ nivel: 'agente', produto: 'regem', alvo: p.agente, ...(p.loja ? { loja: p.loja } : {}) })),
+        } as any);
+      const foto = (tel: string, legenda: string | null = null) => {
+        const id = String(randomInt(1e9, 1e10));
+        numero.midias.set(id, { mime: 'image/jpeg', bytes: Buffer.from(`foto-${id}`) });
+        return entrada.receber({ telefone: tel, texto: '', wamid: wamid(), midia: { tipo: 'imagem', id, mime: 'image/jpeg', legenda } });
+      };
+      const baixou = () => numero.pedidos.filter((p) => p.metodo === 'GET').length;
+      const textos = () => numero.enviadas.map((m) => m.texto);
+      const meioDia = () => new Date(`${hojeISO()}T12:00:00-03:00`);
+      const quemUsa = () => [entrada, agente, propostas, travas, documentos, midia, fotos, ia] as any[];
+      const zerarODiario = async () => {
+        const c = await pool.connect();
+        try {
+          await c.query('begin');
+          await c.query(`set local session_replication_role = replica`);
+          await c.query(`delete from mister_diario where tenant_id = any($1::uuid[])`, [[A, B]]);
+          await c.query('commit');
+        } catch (e) {
+          await c.query('rollback').catch(() => {});
+          throw e;
+        } finally {
+          c.release();
+        }
+      };
+
+      beforeAll(() => {
+        travas.onModuleInit();
+        fotos.onModuleInit();
+      });
+      beforeEach(async () => {
+        comIa();
+        await zerarODiario();
+        // Um processo novo a cada teste: as contas nascem zeradas e nada está parado.
+        contas = new AgentesService(db);
+        for (const s of quemUsa()) s.agentes = contas;
+        documentos.onModuleInit();
+        avisosAqui.incidentes = [];
+        numero.pedidos.length = 0;
+      });
+      afterEach(() => {
+        delete process.env.MISTER_MIDIA;
+        delete process.env.MISTER_DOCUMENTOS;
+      });
+      afterAll(async () => {
+        // A entrada, o agente, as propostas e a IA são de todos os blocos: voltam a ser como antes.
+        for (const s of quemUsa()) s.agentes = undefined;
+        Object.assign(entrada as any, { midia: null, documento: null, fotosParadas: null });
+        await zerarODiario();
+      });
+
+      it('parado, ele não responde e não diz que está parado; PARAR AVISOS vale; de volta, a pergunta de antes não é respondida atrasada', async () => {
+        const tel = telefone();
+        await ligar('ana', tel);
+        numero.pedidos.length = 0;
+        pararNoHub({ agente: 'mister' });
+        const id = wamid();
+        expect(await mandar(tel, 'quanto vendi hoje?', { wamid: id })).toBe('mister_parado');
+        expect(await perguntasDe('ana')).toEqual([]);
+        expect(textos()).toEqual([]);
+        expect(await q(`select desfecho, tenant_id from mister_mensagem where wamid = $1`, [id])).toEqual([{ desfecho: 'mister_parado', tenant_id: A }]);
+        // A janela de 24 horas da Meta foi renovada pela mensagem dela: o aviso obrigatório continua saindo com o texto inteiro.
+        expect((await linha('ana')).ultima_entrada_em).toBeTruthy();
+        expect(await mandar(tel, 'PARAR AVISOS')).toBe('parou');
+        expect(await mandar(tel, 'VOLTAR AVISOS')).toBe('voltou');
+        numero.pedidos.length = 0;
+
+        pararNoHub();
+        expect(await agente.esvaziar()).toBe(0);
+        expect(textos()).toEqual([]);
+        expect(ia.pedidos).toEqual([]);
+        expect(await mandar(tel, 'e agora, quanto vendi?')).toBe('pergunta');
+      });
+
+      it('a parada de uma loja não atinge a outra: o gerente dela fica sem resposta, o da outra e quem vê a empresa inteira seguem', async () => {
+        const [{ id: outraLoja }] = await q(`insert into unidade (tenant_id, nome) values ($1, 'Loja Norte') returning id`, [A]);
+        const [{ id: nora }] = await q(`insert into colaborador (tenant_id, nome, funcao_id, senha_hash, unidade_id) values ($1, 'Nora Dias', $2, $3, $4) returning id`, [A, funcao['gerente-a'], RESUMO_DA_SENHA, outraLoja]);
+        pessoa.nora = nora;
+        try {
+          const [telAna, telCarlos, telNora] = [telefone(), telefone(), telefone()];
+          await ligar('ana', telAna);
+          await ligar('carlos', telCarlos, A, 'gerente');
+          await ligar('nora', telNora, A, 'gerente');
+          pararNoHub({ agente: 'mister', loja: lojaDeA });
+          expect(await mandar(telCarlos, 'tem pedido parado?')).toBe('mister_parado');
+          expect(await mandar(telNora, 'tem pedido parado?')).toBe('pergunta');
+          expect(await mandar(telAna, 'quanto vendi hoje?')).toBe('pergunta');
+          // A empresa inteira parada para todos.
+          pararNoHub({ agente: 'mister', loja: A });
+          expect(await mandar(telNora, 'e agora?')).toBe('mister_parado');
+          expect(await mandar(telAna, 'e agora?')).toBe('mister_parado');
+          // E o que a tela mostra: de uma loja, a dela; de todas, quais.
+          pararNoHub({ agente: 'mister', loja: lojaDeA });
+          expect((await contas.naTela(A, lojaDeA)).mister).toEqual({ parado: true, lojas: null });
+          expect((await contas.naTela(A, outraLoja)).mister).toEqual({ parado: false, lojas: null });
+          expect(await contas.naTela(A, null)).toEqual({ mister: { parado: true, lojas: ['Loja Centro'] }, atendente: { parado: false, lojas: null } });
+          expect((await contas.naTela(B, null)).mister.parado).toBe(false);
+        } finally {
+          await q(`delete from mister_pergunta where colaborador_id = $1`, [nora]);
+          await q(`delete from mister_vinculo where colaborador_id = $1`, [nora]);
+          await q(`delete from colaborador where id = $1`, [nora]);
+          await q(`delete from unidade where id = $1`, [outraLoja]);
+          delete pessoa.nora;
+        }
+      });
+
+      it('os avisos: o obrigatório sai no WhatsApp com o Mister parado; o comum e o lembrete ficam na tela, e não saem atrasados quando ele volta', async () => {
+        const tel = telefone();
+        await ligar('ana', tel);
+        await janelaAberta('ana');
+        await avisosConfig.salvar(usuario('ana'), { regras: [{ tipo: 'impressora', ligado: true, destinos: ['presidente'], escalaMin: null, escalaPara: [] }] });
+        numero.pedidos.length = 0;
+        pararNoHub({ agente: 'mister' });
+        avisosAqui.incidentes = [incidente('impressora_parada', 'srv:1:impressora:1'), incidente('servidor_sem_sinal', 'srv:1', { esperando: 2 })];
+        expect(await avisosAqui.volta([A])).toMatchObject({ abertos: 2 });
+        expect(textos()).toHaveLength(1);
+        expect(textos()[0]).toContain('servidor sem sinal');
+        // O comum está aberto no Regem, com o porquê na trilha.
+        const impressora = (await avisosDe()).find((a) => a.tipo === 'impressora');
+        expect(impressora).toMatchObject({ situacao: 'aberto' });
+        expect(impressora.entregas).toEqual([expect.objectContaining({ destino: 'presidente', ok: false, motivo: 'mister_parado' })]);
+        // Nem o que "nunca se segura" (o lembrete marcado pela própria pessoa).
+        const pedir = (extra: Record<string, unknown>) => travas.pedirVez({ tenantId: A, colaboradorId: pessoa.ana, origem: 'lembrete', assunto: 'lembrete', ...extra } as any);
+        expect(await pedir({ nuncaSegura: true })).toEqual({ pode: false, motivo: 'parado' });
+        expect(await pedir({ origem: 'aviso', assunto: 'certificado', obrigatorio: true })).toEqual({ pode: true });
+
+        numero.pedidos.length = 0;
+        pararNoHub();
+        await avisosAqui.volta([A]);
+        expect(textos()).toEqual([]);
+        expect(await pedir({ nuncaSegura: true })).toEqual({ pode: true });
+      });
+
+      it('parou no meio da pergunta: a ferramenta que começou termina, a IA não é chamada de novo e a resposta não sai', async () => {
+        const tel = telefone();
+        await ligar('ana', tel);
+        await perguntar(tel, 'quanto vendi hoje?');
+        numero.pedidos.length = 0;
+        ia.roteiro = [
+          () => {
+            pararNoHub({ agente: 'mister' });
+            return usar('resumo_do_dia', { dia: 'hoje' });
+          },
+          falar('Hoje foram 12 pedidos.'),
+        ];
+        await agente.esvaziar();
+        expect(ia.pedidos).toHaveLength(1);
+        expect(textos().filter((t) => t.includes('12 pedidos'))).toEqual([]);
+        expect(await perguntasDe('ana')).toEqual([expect.objectContaining({ situacao: expect.not.stringMatching(/na_fila|respondendo/), motivo: 'agente_parado', resposta: null })]);
+      });
+
+      it('a ação que a pessoa já confirmou termina, com o "feito"; a que ainda esperava resposta não anda com ele parado', async () => {
+        const tel = telefone();
+        await ligar('ana', tel);
+        await janelaAberta('ana');
+        consultas.length = 0;
+        const abrir = async (nota: number) => {
+          await notaSemResposta(nota);
+          await avisosAqui.volta([A]);
+          return (await q(`select id from mister_proposta where tenant_id = $1 and situacao = 'proposta'`, [A]))[0].id as string;
+        };
+        try {
+          const primeira = await abrir(981);
+          // A parada chega com a consulta à SEFAZ no meio.
+          respostaDaConsulta = async () => {
+            pararNoHub({ agente: 'mister' });
+            return { status: 'autorizada', numero: 981 };
+          };
+          numero.pedidos.length = 0;
+          expect(await mandar(tel, 'Autorizar', { botaoId: `prop:${primeira}:sim` })).toBe('respondeu_proposta');
+          expect(await esperarFechar(primeira)).toBe('feita');
+          expect(consultas).toHaveLength(1);
+          for (let i = 0; i < 100 && !textos().some((t) => t.includes('981')); i++) await new Promise((r) => setTimeout(r, 30));
+          expect(textos().join('\n')).toContain('A SEFAZ autorizou a nota nº 981.');
+
+          // A proposta que ainda esperava: o toque não faz nada e não tem resposta; de volta, ela vale.
+          pararNoHub();
+          await q(`delete from nota_fiscal where tenant_id = $1`, [A]);
+          const segunda = await abrir(982);
+          respostaDaConsulta = async () => ({ status: 'autorizada', numero: 982 });
+          pararNoHub({ agente: 'mister' });
+          numero.pedidos.length = 0;
+          expect(await mandar(tel, 'Autorizar', { botaoId: `prop:${segunda}:sim` })).toBe('mister_parado');
+          expect(textos()).toEqual([]);
+          expect(consultas).toHaveLength(1);
+          expect(await q(`select situacao from mister_proposta where id = $1`, [segunda])).toEqual([{ situacao: 'proposta' }]);
+          pararNoHub();
+          expect(await mandar(tel, 'Autorizar', { botaoId: `prop:${segunda}:sim` })).toBe('respondeu_proposta');
+          expect(await esperarFechar(segunda)).toBe('feita');
+        } finally {
+          respostaDaConsulta = async () => ({ status: 'autorizada', numero: 904 });
+          await q(`delete from nota_fiscal where tenant_id = $1`, [A]);
+        }
+      });
+
+      it('o leitor de fotos parado: a frase sai uma vez por pessoa, nada é baixado, lido nem lançado; quando volta, uma mensagem só', async () => {
+        process.env.MISTER_DOCUMENTOS = '1';
+        const [telAna, telNina] = [telefone(), telefone()];
+        await ligar('ana', telAna);
+        [{ id: pessoa.ninaDasFotos }] = await q(`insert into colaborador (tenant_id, nome, funcao_id, senha_hash) values ($1, 'Nina Presidente', $2, $3) returning id`, [A, funcao['presidente-a'], RESUMO_DA_SENHA]);
+        try {
+          await ligar('ninaDasFotos', telNina);
+          numero.pedidos.length = 0;
+          pararNoHub({ agente: 'mister-fotos' });
+          expect(await foto(telAna)).toBe('foto_parada');
+          expect(await foto(telAna)).toBe('foto_parada');
+          expect(await foto(telNina)).toBe('foto_parada');
+          expect(numero.enviadas).toEqual([
+            { para: telAna, texto: FRASE_DAS_FOTOS_PARADAS, botoes: [] },
+            { para: telNina, texto: FRASE_DAS_FOTOS_PARADAS, botoes: [] },
+          ]);
+          expect(baixou()).toBe(0);
+          expect(ia.pedidos).toEqual([]);
+          expect(await q(`select 1 from mister_documento where tenant_id = $1`, [A])).toEqual([]);
+          // O Mister segue conversando: só a leitura de fotos parou.
+          expect(await mandar(telAna, 'quanto vendi hoje?')).toBe('pergunta');
+
+          // Ainda parado: ninguém é avisado. De volta: cada pessoa uma vez, mesmo com duas instâncias juntas.
+          numero.pedidos.length = 0;
+          expect(await fotos.volta(meioDia(), A)).toBe(0);
+          pararNoHub();
+          expect(await fotos.volta(new Date(`${hojeISO()}T03:00:00-03:00`), A)).toBe(0); // de madrugada, espera
+          const duas = await Promise.all([fotos.volta(meioDia(), A), fotos.volta(meioDia(), A)]);
+          expect(duas[0] + duas[1]).toBe(2);
+          expect(numero.enviadas.map((m) => [m.para, m.texto]).sort()).toEqual([[telAna, FRASE_DAS_FOTOS_DE_VOLTA], [telNina, FRASE_DAS_FOTOS_DE_VOLTA]].sort());
+          expect(await fotos.volta(meioDia(), A)).toBe(0);
+          // Outra parada: a frase sai de novo.
+          numero.pedidos.length = 0;
+          pararNoHub({ agente: 'mister-fotos' });
+          expect(await foto(telAna)).toBe('foto_parada');
+          expect(textos()).toEqual([FRASE_DAS_FOTOS_PARADAS]);
+        } finally {
+          await q(`delete from mister_vinculo where colaborador_id = $1`, [pessoa.ninaDasFotos]);
+          await q(`update colaborador set deleted_at = now(), status = 'desligado' where id = $1`, [pessoa.ninaDasFotos]);
+          delete pessoa.ninaDasFotos;
+        }
+      });
+
+      it('com a leitura pela conversa ligada (`MISTER_MIDIA`), a mesma coisa: nada é baixado nem lido', async () => {
+        process.env.MISTER_MIDIA = '1';
+        midia.onModuleInit();
+        try {
+          // Pela conversa, a foto do gerente também é lida: ele lê a mesma frase.
+          const tel = telefone();
+          await ligar('carlos', tel, A, 'gerente');
+          numero.pedidos.length = 0;
+          pararNoHub({ agente: 'mister-fotos' });
+          expect(await foto(tel, 'dá até sábado?')).toBe('foto_parada');
+          expect(textos()).toEqual([FRASE_DAS_FOTOS_PARADAS]);
+          expect([baixou(), analisou]).toEqual([0, 0]);
+          expect(ia.pedidos).toEqual([]);
+          expect(await perguntasDe('carlos')).toEqual([]);
+        } finally {
+          (entrada as any).midia = null;
+        }
+      });
+
+      it('parou enquanto a IA lia: a conta não é lançada; e o "Lançar" de uma foto já lida espera ele voltar', async () => {
+        process.env.MISTER_DOCUMENTOS = '1';
+        const [{ id: fornecedor }] = await q(`insert into fornecedor (tenant_id, nome, cnpj) values ($1, 'Distribuidora Carne Boa', '12.345.678/0001-95') returning id`, [A]);
+        const contasAPagar = () => q(`select id from titulo_financeiro where tenant_id = $1`, [A]);
+        const boleto = (cnpj: string) =>
+          falar(JSON.stringify({ tipo: 'boleto', linhaDigitavel: LINHA_DO_BOLETO, beneficiario: 'Distribuidora Carne Boa', cnpj, valor: '1.284,90', vencimento: '2026-11-25', legivel: true }));
+        try {
+          const tel = telefone();
+          await ligar('ana', tel);
+          numero.pedidos.length = 0;
+          // O boleto que entraria sozinho: a parada chega com a leitura no meio.
+          ia.roteiro = [
+            () => {
+              pararNoHub({ agente: 'mister-fotos' });
+              return boleto('12345678000195');
+            },
+          ];
+          expect(await foto(tel)).toBe('foto_parada');
+          expect(await contasAPagar()).toEqual([]);
+          expect(await q(`select 1 from mister_documento where tenant_id = $1`, [A])).toEqual([]);
+          expect(textos()).toEqual([FRASE_DAS_FOTOS_PARADAS]);
+
+          // Lida antes da parada, à espera do "Lançar" (o CNPJ não é o do cadastro).
+          pararNoHub();
+          ia.roteiro = [boleto('11222333000181')];
+          expect(await foto(tel)).toBe('documento');
+          const [d] = await q(`select id, situacao from mister_documento where tenant_id = $1`, [A]);
+          expect(d.situacao).toBe('confirmar');
+          pararNoHub({ agente: 'mister-fotos' });
+          numero.pedidos.length = 0;
+          expect(await mandar(tel, 'Lançar', { botaoId: `doc:lancar:${d.id}` })).toBe('respondeu_proposta');
+          expect(textos()).toEqual([FRASE_DAS_FOTOS_PARADAS]);
+          expect(await contasAPagar()).toEqual([]);
+          pararNoHub();
+          expect(await mandar(tel, 'Lançar', { botaoId: `doc:lancar:${d.id}` })).toBe('respondeu_proposta');
+          expect(await contasAPagar()).toHaveLength(1);
+        } finally {
+          await q(`delete from titulo_financeiro where tenant_id = $1`, [A]);
+          await q(`delete from mister_documento where tenant_id = $1`, [A]);
+          await q(`delete from fornecedor where id = $1`, [fornecedor]);
+        }
+      });
+    });
+
     // ───────────────────────────── "Para você" (AG2, mig 595) ─────────────────────────────
 
     describe('"Para você": a tela, o horário de ficar quieto, o "não me mande isso" e o que volta (mig 595)', () => {
@@ -7170,6 +7492,20 @@ export function testesDoMisterComPostgres(): void {
         afterAll(() => {
           if (segredos === undefined) delete process.env.SEGREDOS_CHAVE;
           else process.env.SEGREDOS_CHAVE = segredos;
+        });
+
+        it('com o Mister parado (fase 3 dos agentes), a tela recusa a mensagem com a frase do efeito, e nada entra na fila', async () => {
+          const contas = new AgentesService(db);
+          contas.doHub()!.aoLerLista({ versao: 1, itens: [{ nivel: 'agente', produto: 'regem', alvo: 'mister' }] } as any);
+          (entrada as any).agentes = contas;
+          try {
+            await expect(escrever('quanto vendi hoje?')).rejects.toThrow(FRASE_DO_MISTER_PARADO);
+            expect(await perguntasDe('ana')).toEqual([]);
+          } finally {
+            (entrada as any).agentes = undefined;
+          }
+          await escrever('quanto vendi hoje?');
+          expect(await perguntasDe('ana')).toHaveLength(1);
         });
 
         it('o que foi perguntado na tela é respondido na tela: nada vai ao celular, e a janela de 24 horas não abre', async () => {
@@ -16616,7 +16952,7 @@ export function testesDoMisterComPostgres(): void {
         let resposta: any = null;
         (propostasDasAcoes as any).ia = { pedir: async (_t: string, p: any) => (pedidos.push(p), resposta) };
         (propostasDasAcoes as any).conversa = new MisterConversaConfigService(db, auditoria);
-        const escrever = (f: string) => (propostasDasAcoes as any).escreverDesfecho(A, f);
+        const escrever = (f: string) => (propostasDasAcoes as any).escreverDesfecho({ tenantId: A, unidadeId: null }, f);
         try {
           // Nasce desligado: a frase fixa, e a IA nem é chamada.
           await q(`insert into mister_conversa_config (tenant_id, respostas_escritas) values ($1, false) on conflict (tenant_id) do update set respostas_escritas = false`, [A]);

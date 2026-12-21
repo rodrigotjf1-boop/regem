@@ -20,6 +20,7 @@ import { ResumoDoRobo, resumoCurto } from '@/components/atendimento/resumo-do-ro
 import { FotoDoCaso } from '@/components/atendimento/foto-do-caso';
 import { ChatDoIfood } from '@/components/atendimento/chat-do-ifood';
 import { FaixaDaPonte } from '@/components/atendimento/faixa-da-ponte';
+import { FaixaDoAtendenteParado } from '@/components/agentes/faixas-dos-agentes';
 import { AlertaDoAdicionalPix } from '@/components/atendimento/alerta-do-adicional-pix';
 import { ConversaDoCaso } from '@/components/atendimento/conversa-do-caso';
 import { ChatDaPlataforma } from '@/components/atendimento/chat-da-plataforma';
@@ -446,6 +447,8 @@ export default function AtendimentoPage() {
           {/* O chat oficial do iFood (PR 5): só aparece com o widget da distribuição e o iFood ligado na empresa. */}
           <ChatDoIfood />
         </div>
+
+        <FaixaDoAtendenteParado />
 
         {/* Fora do horário da equipe (mig 379, protótipo v10): um aviso calmo — o robô segue; o recado espera a abertura. */}
         {equipe?.modo === 'loja' && !equipe.atendendo && (

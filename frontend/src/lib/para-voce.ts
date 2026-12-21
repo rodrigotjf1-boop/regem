@@ -9,8 +9,9 @@ export type NivelDoBotao = 'toque' | 'pin' | 'conversa';
 
 export type CartaoParaVoce = {
   id: string;
-  // 'plano': o pedido do próximo plano ao Liame (P55, mig 603), só do presidente que pediu.
-  fonte: 'aviso' | 'proposta' | 'documento' | 'sugestao' | 'plano';
+  // 'recado': a regra ou o lembrete que chegou com o Mister parado. 'plano': o pedido do próximo plano ao Liame (P55, mig 603), só do
+  // presidente que pediu.
+  fonte: 'aviso' | 'proposta' | 'documento' | 'sugestao' | 'recado' | 'plano';
   situacao: SituacaoDoCartao;
   tipo: string;
   area: string | null;

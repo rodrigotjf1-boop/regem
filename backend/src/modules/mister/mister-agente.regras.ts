@@ -2194,6 +2194,8 @@ export type MotivoSemResposta =
   | 'sem_acesso'
   | 'envio'
   | 'manutencao'
+  /** A DMS (ou a trava dos agentes) parou o Mister nesta loja: ele fica calado. */
+  | 'agente_parado'
   | 'erro';
 
 // O caminho "no menu Mister, em IA e uso" é o do `shell.tsx` e da página `/mister` (V65).
@@ -2255,7 +2257,7 @@ export function fraseDoMotivo(motivo: MotivoSemResposta, nivel: NivelDoMister): 
     case 'interrompida':
       return TEXTOS_DO_AGENTE.demorou;
     default:
-      return null; // limite e manutencao (frase própria, dita por quem fecha), desligado, sem_acesso, envio
+      return null; // limite e manutencao (frase própria, dita por quem fecha), desligado, agente_parado, sem_acesso, envio
   }
 }
 

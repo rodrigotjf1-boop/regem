@@ -3830,3 +3830,35 @@ lista de sempre (Mister › Avisos e relatórios), que **nascem desligados** e v
   Testes: `mister-pedido-plano.spec.ts`, `marketing-pedido-plano.regras.spec.ts` e `integracao-pedido-plano.http.spec.ts`
   (Postgres e HTTP de verdade, o clique de ponta a ponta e o aviso assinado).
 - **Fase seguinte:** a conversa livre ("igual, mas com mais vídeo"), o formato desligado e o teto de custo antes de pedir.
+
+### Os agentes contam e param (21/12/2026; sem migration; só na nuvem)
+
+A fase 3 dos "Agentes" do hub da DMS (`prototipos/agentes.html` do hub, AU-1 a AU-8): o Mister, o leitor de fotos do Mister e o
+atendente virtual contam o que gastam e fazem, obedecem à parada da DMS e param sozinhos. Quem conta e para é o código do Regem;
+sem o hub ligado, as contas e os limites valem do mesmo jeito.
+
+| Agente | O que é | Limite de um dia, todas as lojas somadas |
+|---|---|---|
+| `mister` | a conversa e os textos que o Mister escreve | US$ 12,00 |
+| `mister-fotos` | a leitura da foto e do documento que a equipe manda | US$ 3,00 |
+| `atendente` | o atendente do WhatsApp e a leitura da foto do cliente | US$ 5,00 |
+
+- **Para sozinho** no limite do dia (volta à meia-noite de Brasília), na 20ª chamada igual com o mesmo resultado em 10 minutos e na
+  30ª recusa de outro produto — os dois últimos só naquela loja. A chamada igual leva a **conversa**: vinte clientes pedindo o
+  cardápio no pico não são um laço.
+- **O Mister parado** não responde nem age no WhatsApp e não fala de si. Os avisos obrigatórios saem com o texto fixo; os outros, os
+  lembretes e as regras aparecem em Mister › Para você; o relatório fica no histórico com o motivo. A pergunta que chegou não é
+  respondida depois. O que a pessoa já confirmou termina, e o resultado ainda é dito. PARAR AVISOS, VOLTAR AVISOS, "Não reconheço" e
+  "Não me mande isso" seguem valendo. Na tela, a ação responde com a recusa clara.
+- **O leitor de fotos parado** diz a frase do protótipo uma vez por pessoa por parada (a marca é a própria mensagem, em
+  `mister_mensagem.desfecho`), nada é lançado, e quando volta avisa uma vez quem mandou foto no meio, das 7h às 22h e fora do
+  horário de ficar quieto. Quem já saiu das 24 horas do WhatsApp, ou pausou os avisos, não é avisado.
+- **O atendente parado** entrega a conversa à equipe: um caso por conversa, com o que já tinha sido feito; o cliente não lê nada
+  sobre isso. Fora do horário da equipe, é o recado para a abertura de sempre.
+- **Onde está:** `modules/agentes` (o mapa e os limites em `agentes.regras.ts`; as contas em `agentes.service.ts`; a rota da tela em
+  `agentes.controller.ts`), a porta da IA (`ia-empresa.service.ts`), `mister-fotos-paradas.service.ts`, e na tela
+  `lib/agentes-parados.ts` e `components/agentes/faixas-dos-agentes.tsx`. Recurso novo da IA → uma linha no mapa (o teste cobra).
+- **Testes:** `agentes.spec.ts`, `atendente.service.spec.ts`, `atendente-respostas-pg.spec.ts`, `ia-empresa-pg.spec.ts`, a cena "o Mister e
+  o leitor de fotos parados" de `mister-pg.teste-spec.ts` e o roteiro `triagem`.
+- **Fica para depois:** o limite que a própria loja escolhe (não existe ainda), e a recusa que volta como resposta de ferramenta ou de
+  uma chamada do Regem a ele mesmo, que hoje não entra na conta.

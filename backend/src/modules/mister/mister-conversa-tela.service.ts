@@ -1,5 +1,6 @@
 import { BadRequestException, ConflictException, HttpException, HttpStatus, Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { AuthUser } from '../../auth/auth-user';
+import { FRASE_DO_MISTER_PARADO } from '../agentes/agentes.regras';
 import { TETOS } from './mister-agente.regras';
 import { MisterEntradaService } from './mister-entrada.service';
 import { EscopoDoMister } from './mister-ferramentas.service';
@@ -84,6 +85,9 @@ export class MisterConversaTelaService {
       return { ok: true };
     }
 
+    // Parado (fase 3 dos agentes), a mensagem não entra na fila: na tela, quem escreveu lê por quê, e nada fica para depois.
+    if (await this.entrada.misterParado(quem.vinculos[0])) throw new ConflictException(FRASE_DO_MISTER_PARADO);
+
     let cita: string | null = null;
     if (dto.sobre) {
       const { cartao: c } = await this.paraVoce.detalhe(user, dto.sobre);
@@ -104,6 +108,7 @@ export class MisterConversaTelaService {
     const achado = await this.tela.temOBotao(this.leitor(e), dto?.mensagem, botao);
     if (!achado) throw new NotFoundException('Não achei esta mensagem. Atualize a tela.');
     const quem = await this.paraVoce.quem(e);
+    if (await this.entrada.misterParado(quem.vinculos[0], botao)) throw new ConflictException(FRASE_DO_MISTER_PARADO);
     const dono: DonoDaTela = { tenantId: e.tenantId, colaboradorId: e.colaboradorId, unidadeId: quem.vinculos[0].unidadeId, nivel: e.nivel, verValores: e.verValores };
     await this.tela.guardar(dono, [{ texto: achado.titulo }], { de: 'pessoa' });
     try {

@@ -32,6 +32,7 @@ export const MOTIVO_NA_QUALIDADE: Record<MotivoSemResposta, string> = {
   sem_acesso: 'a pessoa não tinha acesso',
   envio: 'a resposta não saiu pelo WhatsApp',
   manutencao: 'em manutenção',
+  agente_parado: 'o Mister estava parado (Agentes, no hub)',
 };
 
 export function motivoNaQualidade(m: unknown): string {

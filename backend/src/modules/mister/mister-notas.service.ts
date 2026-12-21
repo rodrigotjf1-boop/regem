@@ -376,12 +376,14 @@ export class MisterNotasService implements OnModuleInit {
     // Rodada 7, MIS-F-02 (ERR-658): a foto só é guardada DEPOIS que a leitura da nota vale (a função é chamada aqui). Antes,
     // a foto subia primeiro e, com a leitura recusada, ficava publicada sem nada ligado a ela.
     fotoRef: string | null | (() => Promise<string | null>) = null,
-  ): Promise<void> {
+    // Fase 3 dos agentes: `'parada'` = o leitor de fotos parou antes de ler os itens. Nada foi gravado; quem chamou diz a frase.
+  ): Promise<'parada' | void> {
     let saida: string;
     let cortada = false;
     try {
       const r = await this.ia.pedir(quem.tenantId, {
         recurso: RECURSO_DO_DOCUMENTO,
+        unidadeId: quem.unidadeId,
         modelo,
         maxTokens: MAX_TOKENS_DA_NOTA,
         system: instrucoesDaNota(),
@@ -391,6 +393,7 @@ export class MisterNotasService implements OnModuleInit {
       saida = r.texto;
       cortada = r.parou === 'max_tokens';
     } catch (e: any) {
+      if (e instanceof FalhaDaIa && e.motivo === 'agente_parado') return 'parada';
       this.logger.warn(`nota de ${quem.tenantId.slice(0, 8)}: a IA não leu (${e instanceof FalhaDaIa ? e.motivo : e?.message ?? e})`);
       await this.falar(quem.telefone, { texto: 'Para ler a foto eu preciso da IA, e ela está parada agora. Tente de novo mais tarde.' });
       return;
@@ -457,7 +460,7 @@ export class MisterNotasService implements OnModuleInit {
     };
     // Versão 9, O1: o que a memória do fornecedor não ligou, a IA liga (com o ajuste ligado). Falhou: a sugestão pelas palavras fica.
     if (nota.itens.some((x) => x.estado === 'item') && (await this.ligarPelaIaLigado(quem.tenantId))) {
-      nota.ligadaPelaIa = await this.ligarPelaIa(quem.tenantId, nota, insumos);
+      nota.ligadaPelaIa = await this.ligarPelaIa(quem, nota, insumos);
     }
     // Versão 9, O2: o que o modelo do fornecedor já conhecia e o que mudou desde a última nota (com o ajuste ligado).
     if (this.modelos && memoria.size && (await this.modelos.ligado(quem.tenantId))) {
@@ -987,7 +990,7 @@ export class MisterNotasService implements OnModuleInit {
    * A IA liga as linhas que a memória do fornecedor não ligou. Certeza alta: ligada (e marcada "pela IA" no resumo). Fora do
    * estoque: fora. O resto: a proposta da IA vira a primeira sugestão, e a pessoa confirma. Devolve se a IA respondeu.
    */
-  private async ligarPelaIa(tenantId: string, nota: NotaNoMister, insumos: Awaited<ReturnType<MisterNotasService['insumos']>>): Promise<boolean> {
+  private async ligarPelaIa({ tenantId, unidadeId }: Pick<QuemMandou, 'tenantId' | 'unidadeId'>, nota: NotaNoMister, insumos: Awaited<ReturnType<MisterNotasService['insumos']>>): Promise<boolean> {
     const alvo = nota.itens.map((it, i) => ({ it, i })).filter(({ it }) => it.estado === 'item');
     const catalogo = catalogoDaLigacao(alvo.map((x) => x.it), insumos);
     if (!alvo.length || !catalogo.length) return false;
@@ -995,6 +998,7 @@ export class MisterNotasService implements OnModuleInit {
     try {
       const r = await this.ia.pedir(tenantId, {
         recurso: RECURSO_DA_LIGACAO,
+        unidadeId,
         modelo: MODELO_DA_LIGACAO,
         maxTokens: MAX_TOKENS_DA_LIGACAO,
         system: instrucoesDaLigacao(),
