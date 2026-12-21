@@ -10,7 +10,7 @@
 import { createHash, createHmac, createPublicKey, randomBytes, randomUUID, timingSafeEqual, verify as conferirAssinatura, type JsonWebKey, type KeyObject } from 'node:crypto';
 import { isIP } from 'node:net';
 
-export const VERSAO_PACOTE = '0.13.0';
+export const VERSAO_PACOTE = '0.15.0';
 
 const DIA_MS = 86_400_000;
 
@@ -1882,6 +1882,54 @@ function listaValida(v: unknown): v is ListaDeParada {
  * última lista recebida (lida a cada 15 s, só quando muda): se o hub cair, vale a cópia. `iniciar` liga os relógios;
  * `parar` os desliga e manda o que falta.
  */
+/** O que um vigia do produto viu (a fila de achados do hub; 0.14.0). Sem `evidencia`, só como `suspeita`. */
+export interface AchadoDoVigia {
+  /** Em minúsculas, com _: `segredo_no_codigo`. */
+  regra: string;
+  /** O problema, sempre o mesmo texto para o mesmo problema (até 120). */
+  chave: string;
+  /** A versão ou o código do lugar: mudou, o "não se aplica" de antes deixa de valer. */
+  alvo?: string;
+  assunto: 'codigo' | 'peca' | 'servidor' | 'chave' | 'contrato' | 'agente';
+  gravidade: 'critica' | 'alta' | 'media' | 'baixa' | 'suspeita';
+  titulo: string;
+  consequencia: string;
+  /** O resumo da prova. Nunca o passo a passo de uma falha aberta: esse fica no repositório privado, e aqui vai o caminho. */
+  evidencia?: string;
+  prova_em?: string;
+  conserto?: string;
+}
+/** A volta inteira, ou a que falhou (aí nenhum achado muda). `regras_conferidas`: só as que a volta olhou por INTEIRO. */
+export type VoltaDoVigia = { vigia: string; regras_conferidas?: string[]; achados: AchadoDoVigia[] } | { vigia: string; erro: string };
+/** O achado que já existia na lista do produto, com o que uma pessoa decidiu lá. */
+export interface AchadoComHistoria extends AchadoDoVigia {
+  aberto_em: string;
+  visto_em: string;
+  vezes: number;
+  decisao?: { em: string; tarefa: string } | { em: string; desfecho: 'corrigido' | 'nao_se_aplica'; motivo: string };
+}
+/** O que o hub diz de um achado que este produto entregou. */
+export interface AchadoNoHub {
+  chave: string;
+  codigo: string;
+  situacao: 'decidir' | 'tarefa' | 'prova' | 'fechado';
+  desfecho: 'corrigido' | 'nao_se_aplica' | 'alarme_falso' | null;
+  motivo: string | null;
+  tarefa: string | null;
+  vale_ate: string | null;
+  visto_em: string;
+  fechado_em: string | null;
+}
+/** `sem_fila`: o hub de antes da fila (404). `recusado`: o formato não serve, repetir não adianta. `depois`: tentar de novo. */
+export type ResultadoDaEntrega = 'ok' | 'sem_fila' | 'recusado' | 'depois';
+
+const SITUACOES_NO_HUB: readonly string[] = ['decidir', 'tarefa', 'prova', 'fechado'];
+function achadoNoHubValido(a: unknown): a is AchadoNoHub {
+  if (!a || typeof a !== 'object') return false;
+  const x = a as Record<string, unknown>;
+  return typeof x.chave === 'string' && typeof x.codigo === 'string' && typeof x.situacao === 'string' && SITUACOES_NO_HUB.includes(x.situacao) && (x.situacao !== 'fechado' || typeof x.desfecho === 'string');
+}
+
 export class ClienteHub {
   private readonly url: string;
   private readonly recurso: string;
@@ -2249,6 +2297,51 @@ export class ClienteHub {
     this.aprovadosLidaEm = this.relogio();
     if (mudou && this.aoMudarAprovados) this.aoMudarAprovados(j);
     return this.aprovadosLista;
+  }
+
+  /**
+   * Entrega a volta de um vigia à fila de achados (0.14.0). Não passa pela fila da memória: quem chama guarda a volta no
+   * banco dele até o 'ok' — um achado perdido num reinício é um achado que ninguém vê.
+   */
+  async entregarVolta(v: VoltaDoVigia): Promise<ResultadoDaEntrega> {
+    return this.entregar('/api/v1/achados', v);
+  }
+
+  /** A lista que o vigia já tinha no produto, uma vez só, antes da primeira volta. O que a fila já conhece não muda. */
+  async trazerHistoria(h: { vigia: string; achados: AchadoComHistoria[] }): Promise<ResultadoDaEntrega> {
+    return this.entregar('/api/v1/achados/historia', h);
+  }
+
+  private async entregar(caminho: string, corpo: unknown): Promise<ResultadoDaEntrega> {
+    if (this.relogio() < this.esperarAte) return 'depois';
+    const r = await this.mandar(caminho, corpo);
+    return r === 'sem_rota' ? 'sem_fila' : r === 'descartar' ? 'recusado' : r;
+  }
+
+  /**
+   * O que os achados deste produto viraram no hub, e o endereço da fila. Nulo: não deu para ler (nunca "não há nenhum").
+   * `avisa` (0.15.0): o hub já avisa a DMS do que chega na fila; o vigia que manda o próprio aviso para de mandar. O hub
+   * antigo, ou sem canal, não diz: fica `false`, e o vigia segue avisando.
+   */
+  async lerAchados(vigia: string): Promise<{ endereco: string | null; avisa: boolean; achados: AchadoNoHub[] } | null> {
+    let r: Response;
+    try {
+      r = await this.pedir('GET', `/api/v1/achados?vigia=${encodeURIComponent(vigia)}`);
+    } catch (erro) {
+      this.falhou(`sem resposta do hub nos achados (${motivoDe(erro)})`);
+      return null;
+    }
+    if (!r.ok) {
+      await r.arrayBuffer().catch(() => null);
+      this.falhou(`o hub respondeu ${r.status} nos achados`);
+      return null;
+    }
+    const j = (await r.json().catch(() => null)) as { endereco?: unknown; avisa?: unknown; achados?: unknown } | null;
+    if (!j || !Array.isArray(j.achados) || !j.achados.every(achadoNoHubValido)) {
+      this.falhou('os achados vieram fora do formato');
+      return null;
+    }
+    return { endereco: typeof j.endereco === 'string' && /^https:\/\//.test(j.endereco) ? j.endereco : null, avisa: j.avisa === true, achados: j.achados };
   }
 
   /** A batida: a versão, desde quando, a chave própria e a lista lida. A lista mais nova no hub faz ler na hora. */

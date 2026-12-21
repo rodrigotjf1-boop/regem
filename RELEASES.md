@@ -27,6 +27,13 @@
   autorizar pelo Mister. Antes de pedir o PIN, a página mostra a frase secreta da pessoa. Na tela do Regem só ele autoriza; no link do
   WhatsApp, quem ainda não criou segue com o PIN do dia a dia. A migration é só da nuvem e a tabela nova entra na lista só-nuvem do
   `sync-daemon.mjs`: **pede o `.zip` e o próximo `.exe`**.
+- **O vigia de código entrega na fila de achados do hub da DMS (20/12; mig 597, só nuvem) — depois do `.exe` 1.30.22; vale na
+  nuvem com o deploy do merge, e começa a valer quando o hub tiver a fila dele.** É do console da distribuição: a loja não vê
+  nada disto, e o código vai no próximo `.zip` por ser do servidor. Sem `.exe`.
+- **Os outros vigias do Regem na fila de achados do hub (20/12; a mesma mig 597, só nuvem) — depois do `.exe` 1.30.22; vale na
+  nuvem com o deploy do merge, e começa a valer quando o hub tiver a fila dele.** Dependências, incidentes do servidor da loja, o
+  auditor dos agentes de IA e as provas do Mister e do atendente entregam de hora em hora o que está aberto. É da distribuição: a
+  loja não vê nada disto, e o código vai no próximo `.zip` por ser do servidor. Sem `.exe`.
 - **Mister › Para você: o que espera por cada pessoa, e quando ele pode falar com ela (20/12; mig 595, só nuvem) — depois do `.exe`
   1.30.22; vale na nuvem com o deploy do merge.** O Mister abre na parte nova, com o número também no Painel; o horário de ficar quieto,
   "Agora não" e "Não me mande isso" são de cada pessoa. **E a conversa com o Mister também na tela**, a mesma do WhatsApp, respondida
