@@ -9,7 +9,9 @@ import { linhaTaxaServico } from './taxa-servico';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
-// O XML DA NFC-e CONTRA O SCHEMA OFICIAL (XSD do leiaute 4.00, pacote PL_009_V4).
+// O XML DA NFC-e CONTRA O SCHEMA OFICIAL (XSD do leiaute 4.00, pacote 010i v1.02 de 07/12/2026 —
+// NT 2025.002 v1.60 e NT 2026.011; traz os campos da reforma: o grupo IBSCBS e os do Simples da
+// NT 2026.005, `cAtivSN` e `tpRegimeIBSCBS`. Até o 010i o repositório tinha o PL_009_V4).
 //
 // Por que este teste existe: a SEFAZ rejeitou uma nota real com **225 — Falha no Schema XML**
 // apontando `enderEmit/cPais`. O elemento apontado não era o errado: era o que apareceu no
@@ -29,7 +31,12 @@ async function validar(xml: string) {
   const r = await validateXML({
     xml: [{ fileName: 'nfe.xml', contents: xml }],
     schema: [arquivo('nfe_v4.00.xsd')],
-    preload: ['leiauteNFe_v4.00.xsd', 'tiposBasico_v4.00.xsd', 'xmldsig-core-schema_v1.01.xsd'].map(arquivo),
+    preload: [
+      'leiauteNFe_v4.00.xsd',
+      'tiposBasico_v4.00.xsd',
+      'DFeTiposBasicos_v1.00.xsd',
+      'xmldsig-core-schema_v1.01.xsd',
+    ].map(arquivo),
   });
   return { valido: r.valid, erros: (r.errors ?? []).map((e: any) => e.message).join(' | ') };
 }
