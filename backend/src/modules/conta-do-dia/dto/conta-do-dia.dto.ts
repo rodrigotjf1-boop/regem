@@ -1,4 +1,4 @@
-import { IsIn, IsInt, IsOptional, IsString, IsUUID, Length, Matches, Max, MaxLength, Min } from 'class-validator';
+import { IsIn, IsInt, IsOptional, IsString, IsUUID, Length, Matches, Max, MaxLength, Min, ValidateIf } from 'class-validator';
 import { SITUACOES_DA_CONTA, type SituacaoDaConta } from '../textos-da-conta';
 
 // AS PORTAS DA CONTA DO DIA (frente 3 da contratação, fase 8) — V100 e V158, como as da convocação: o corpo, a consulta e os
@@ -56,6 +56,23 @@ export class CreditarValeDto {
   @Min(1, { message: 'valorCentavos: o valor precisa ser maior que zero.' })
   @Max(20000, { message: 'valorCentavos: até R$ 200,00 por turno.' })
   valorCentavos?: number;
+}
+
+// | GET  /contas-do-dia/vale-do-mes (consulta)         | Pessoas › Contratação › Vale-transporte | mes?                | AAAA-MM                   |
+// | POST /contas-do-dia/vale-do-mes/:admissaoId        | "Informar o valor do dia"            | valorDiaCentavos      | inteiro, 1 a 20000, ou null |
+export class ValeDoMesDto {
+  @IsOptional()
+  @Matches(/^20\d{2}-(0[1-9]|1[0-2])$/, { message: 'mes: escolha o mês no calendário.' })
+  mes?: string;
+}
+
+export class ValorDoDiaDto {
+  // null = volta a usar o que a pessoa disse na ficha; o campo vem sempre (sem ele, o pedido não diz nada).
+  @ValidateIf((o: ValorDoDiaDto) => o.valorDiaCentavos !== null)
+  @IsInt({ message: 'valorDiaCentavos: o valor vai em centavos, sem casas.' })
+  @Min(1, { message: 'valorDiaCentavos: o valor precisa ser maior que zero.' })
+  @Max(20000, { message: 'valorDiaCentavos: até R$ 200,00 por dia.' })
+  valorDiaCentavos!: number | null;
 }
 
 export class PreviaDoPagamentoDto {

@@ -3,6 +3,7 @@ import { sql } from 'drizzle-orm';
 import { faixasUsadas, inssDaConta, irAConfirmar, MULTA_TEM_INSS, tabelaDoInss, TABELAS_DO_INSS, type TabelaDoInss } from '../../common/inss-do-mes';
 import { iso, linhas, type ContaLida } from './conta-lida';
 import { abaixoDoMinimo, inssDaGaveta, nomeDoMes, textoDoIr, type ContaAntes, type InssDaGaveta } from './textos-da-conta';
+import { valeDaConta } from './vale-da-conta';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -30,6 +31,8 @@ export interface PreviaDoPagamento {
   ir: { aConfirmar: boolean; texto: string };
   tabela: { ano: number; daCompetencia: boolean };
   abaixoDoMinimo: boolean;
+  /** O desconto do vale-transporte deste turno (mig 600): já fora do líquido. */
+  vale: { valeCentavos: number | null; percentual: number; baseCentavos: number; descontoCentavos: number };
 }
 
 /** A prévia com o que só o servidor usa (o dia inteiro de cada conta e a tabela). */
@@ -79,6 +82,8 @@ export async function previaDoPagamento(exec: any, c: ContaLida, competencia: st
     ? { brutoDoMes: bruto, inssDoMes: 0, inss: 0 }
     : inssDaConta({ brutoAntes: soma(antes.map((x) => x.brutoCentavos)), retidoAntes, bruto, tabela });
   const aConfirmar = !daMulta && irAConfirmar(r.brutoDoMes);
+  // O vale vem da mesma conta lida (na gravação, a lida DEPOIS da trava): a tela e o lançamento descontam o mesmo (V74).
+  const v = valeDaConta(c);
   return {
     competencia,
     mes: nomeDoMes(competencia),
@@ -88,12 +93,13 @@ export async function previaDoPagamento(exec: any, c: ContaLida, competencia: st
     faixas: faixasUsadas(r.brutoDoMes, tabela),
     retidoAntesCentavos: retidoAntes,
     inssCentavos: r.inss,
-    liquidoCentavos: bruto - r.inss,
+    liquidoCentavos: bruto - r.inss - v.descontoCentavos,
     fgtsCentavos: c.fgtsCentavos ?? 0,
     marcaDoMes: marcaDoMes(competencia, antes),
     ir: { aConfirmar, texto: textoDoIr(aConfirmar, competencia, r.brutoDoMes) },
     tabela: { ano: tabela.ano, daCompetencia },
     abaixoDoMinimo: !daMulta && abaixoDoMinimo(r.brutoDoMes),
+    vale: { valeCentavos: v.valeCentavos, percentual: v.percentual, baseCentavos: v.baseCentavos, descontoCentavos: v.descontoCentavos },
     antes,
     tabelaUsada: tabela,
   };

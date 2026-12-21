@@ -1,5 +1,6 @@
 import { sql } from 'drizzle-orm';
 import type { BatidaLocal, Falta, TurnoConvocado } from '../../common/horas-das-batidas';
+import { PERCENTUAL_DO_VALE_DA_LEI } from '../../common/vale-transporte';
 import type { FonteDaConta, MotivoDaEspera, NumerosDaConta, SituacaoDaConta, TipoDaConta } from './textos-da-conta';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -79,6 +80,15 @@ export interface ContaLida {
   duvidaAbertaEm: Date | null;
   mudouDepoisDePagaEm: Date | null;
   pagarAte: string | null;
+  // O vale-transporte (mig 600; `vale-da-conta.ts`).
+  /** O vale do turno marcado como creditado AGORA (o que a prévia desconta). */
+  valeDoTurnoCentavos: number | null;
+  /** O percentual da loja (Contratação › Ajustes; 6 sem ajuste). */
+  valePctDaLoja: number;
+  /** Os congelados no lançamento do pagamento. */
+  valeCentavos: number | null;
+  valeDescontoPct: number | null;
+  valeDescontoCentavos: number | null;
 }
 
 /** O horário convocado, para as funções das batidas. */
@@ -113,13 +123,17 @@ export async function lerConta(exec: any, tenantId: string, convocacaoId: string
              cd.tabela_inss, cd.bruto_mes_centavos, cd.inss_mes_centavos, cd.inss_retido_antes_centavos, cd.inss_centavos,
              cd.liquido_centavos, cd.ir_a_confirmar, ${iso('cd.paga_em')} as paga_em,
              ${iso('cd.recibo_confirmado_em')} as recibo_confirmado_em, ${iso('cd.duvida_aberta_em')} as duvida_aberta_em,
-             ${iso('cd.mudou_depois_de_paga_em')} as mudou_depois_de_paga_em, to_char(cd.pagar_ate, 'YYYY-MM-DD') as pagar_ate
+             ${iso('cd.mudou_depois_de_paga_em')} as mudou_depois_de_paga_em, to_char(cd.pagar_ate, 'YYYY-MM-DD') as pagar_ate,
+             cd.vale_centavos, cd.vale_desconto_pct, cd.vale_desconto_centavos, vt.valor_centavos as vale_do_turno,
+             coalesce(aj.vale_desconto_pct, ${PERCENTUAL_DO_VALE_DA_LEI}::smallint) as vale_pct_da_loja
         from convocacao c
         join unidade u on u.id = c.unidade_id and u.tenant_id = c.tenant_id
         join colaborador col on col.id = c.colaborador_id and col.tenant_id = c.tenant_id
         left join colaborador_dados_pessoais dp on dp.colaborador_id = c.colaborador_id and dp.tenant_id = c.tenant_id
         left join admissao a on a.id = c.admissao_id and a.tenant_id = c.tenant_id
         left join conta_do_dia cd on cd.convocacao_id = c.id and cd.tenant_id = c.tenant_id
+        left join vale_transporte_do_turno vt on vt.convocacao_id = c.id and vt.tenant_id = c.tenant_id
+        left join contratacao_ajuste aj on aj.tenant_id = c.tenant_id and aj.unidade_id = c.unidade_id
        where c.id = ${convocacaoId}::uuid and c.tenant_id = ${tenantId}::uuid`),
   );
   return x ? contaDaLinha(x) : null;
@@ -205,6 +219,11 @@ function contaDaLinha(x: any): ContaLida {
     duvidaAbertaEm: dataDe(x.duvida_aberta_em),
     mudouDepoisDePagaEm: dataDe(x.mudou_depois_de_paga_em),
     pagarAte: texto(x.pagar_ate),
+    valeDoTurnoCentavos: numero(x.vale_do_turno),
+    valePctDaLoja: Number(x.vale_pct_da_loja ?? PERCENTUAL_DO_VALE_DA_LEI),
+    valeCentavos: numero(x.vale_centavos),
+    valeDescontoPct: numero(x.vale_desconto_pct),
+    valeDescontoCentavos: numero(x.vale_desconto_centavos),
   };
 }
 

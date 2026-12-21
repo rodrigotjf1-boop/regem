@@ -6,6 +6,7 @@ import { Shell } from '@/components/app-shell/shell';
 import { Admissoes } from '@/components/admissao/admissoes';
 import { AjustesDaContratacaoTela } from '@/components/contratacao/ajustes-da-contratacao';
 import { ContasDoDia } from '@/components/conta-do-dia/contas-do-dia';
+import { ValeDoMes } from '@/components/conta-do-dia/vale-do-mes';
 import { Convocacoes } from '@/components/convocacao/convocacoes';
 import { AjustesDoEsocial } from '@/components/esocial/ajustes-do-esocial';
 import { Button } from '@/components/ui/button';
@@ -21,21 +22,23 @@ import { soAMaisNova } from '@/lib/leitura-mais-nova';
 // Pessoas › Contratação (frentes 1 a 3 da contratação, migs 580 a 585 e 589 a 591; protótipo `mockups/regem-contratacao-intermitente.html`).
 // As partes: **Admissões** (a lista de quem está em admissão — permissão "Admissões" e o módulo "Contratação" ligado),
 // **Convocações** (frente 3: as convocações do período, o desmarcar e a mesma pessoa nos mesmos dias — a mesma régua das
-// Admissões), **Contas do dia** (frente 3: a conta de cada turno trabalhado, o pagamento lançado e o recibo) e **Ajustes** (a
+// Admissões), **Contas do dia** (frente 3: a conta de cada turno trabalhado, o pagamento lançado e o recibo), **Vale-transporte**
+// (mig 600: o vale do mês de quem é CLT — o crédito, o desconto e a parte da loja) e **Ajustes** (a
 // pré-entrevista no WhatsApp, o piso da função, a convenção ou o acordo coletivo e o registro no eSocial — permissão
 // "Candidatos"). As partes das frentes seguintes (Pagamentos, Fechamento do mês) só aparecem quando existirem. Só nuvem;
 // presidente e gerente — o servidor confere tudo de novo, a tela só esconde. O
 // `?parte=convocacoes` abre direto na parte (o link da gaveta "Convocar" da Escala); o `?parte=contas&conta=<convocação>`, na
 // conta aberta.
 
-type Parte = 'admissoes' | 'convocacoes' | 'contas' | 'ajustes';
-const PARTES_DO_ENDERECO: Parte[] = ['admissoes', 'convocacoes', 'contas', 'ajustes'];
+type Parte = 'admissoes' | 'convocacoes' | 'contas' | 'vale' | 'ajustes';
+const PARTES_DO_ENDERECO: Parte[] = ['admissoes', 'convocacoes', 'contas', 'vale', 'ajustes'];
 
 /** As frases que mudam com a parte (a permissão, o módulo e o erro são os mesmos nas três). */
 const FRASES: Record<Exclude<Parte, 'ajustes'>, { erro: string; desligada: string }> = {
   admissoes: { erro: 'Não deu para ler as admissões.', desligada: 'A admissão pelo Regem está desligada nesta empresa.' },
   convocacoes: { erro: 'Não deu para ler as convocações.', desligada: 'A convocação pelo Regem está desligada nesta empresa.' },
   contas: { erro: 'Não deu para ler as contas do dia.', desligada: 'A conta do dia pelo Regem está desligada nesta empresa.' },
+  vale: { erro: 'Não deu para ler o vale-transporte do mês.', desligada: 'O vale-transporte pelo Regem está desligado nesta empresa.' },
 };
 
 type EstadoDosAjustes =
@@ -180,6 +183,7 @@ export default function ContratacaoPage() {
     { key: 'admissoes', label: 'Admissões' },
     { key: 'convocacoes', label: 'Convocações' },
     { key: 'contas', label: 'Contas do dia' },
+    { key: 'vale', label: 'Vale-transporte' },
     ...(podeAjustes ? [{ key: 'ajustes' as Parte, label: 'Ajustes' }] : []),
   ];
   const aberta: Parte = partes.some((p) => p.key === parte) ? parte : 'admissoes';
@@ -208,7 +212,7 @@ export default function ContratacaoPage() {
               <AjustesDaPagina />
             ) : (
               <ParteComModulo podeAdmissoes={podeAdmissoes} modulo={modulo} aoTentarDeNovo={conferirModulo} parte={aberta}>
-                {aberta === 'contas' ? <ContasDoDia contaInicial={conta} /> : aberta === 'convocacoes' ? <Convocacoes aoVerConta={verConta} /> : <Admissoes />}
+                {aberta === 'contas' ? <ContasDoDia contaInicial={conta} /> : aberta === 'vale' ? <ValeDoMes /> : aberta === 'convocacoes' ? <Convocacoes aoVerConta={verConta} /> : <Admissoes />}
               </ParteComModulo>
             )}
           </>

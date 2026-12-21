@@ -8,6 +8,7 @@ import { instantesDoTurno } from './batidas-do-regem';
 import type { ChaveDoPagamento } from './chave-pix';
 import { estaPaga, turnoDa, type ContaLida, type EventoLido, type LancamentoLido } from './conta-lida';
 import { linhasDoRecibo, type ContaDoRecibo, type LinhasDoRecibo } from './linhas-do-recibo';
+import { valeDaConta } from './vale-da-conta';
 import {
   avisoDoMister,
   chaveNoFormulario,
@@ -62,7 +63,9 @@ const maiuscula = (s: string): string => s.charAt(0).toLocaleUpperCase('pt-BR') 
 
 /** O que o recibo (a gaveta, o PDF e a página) lê da conta. */
 export function contaDoRecibo(c: ContaLida, p: { loja: string; cnpj: string | null; inssCentavos: number; liquidoCentavos: number }): ContaDoRecibo {
+  const v = valeDaConta(c);
   return {
+    vale: c.tipo === 'turno' ? { valeCentavos: v.valeCentavos, percentual: v.percentual, descontoCentavos: v.descontoCentavos } : null,
     tipo: c.tipo,
     loja: p.loja,
     cnpj: p.cnpj,
@@ -185,7 +188,7 @@ export function montarVista(d: DadosDaVista) {
     parcelas: multa
       ? parcelasDaMulta(c.multaCentavos ?? 0, c.multaBaseCentavos)
       : c.numeros
-        ? parcelasDaGaveta(c.numeros, d.inssCentavos, d.liquidoCentavos)
+        ? parcelasDaGaveta(c.numeros, d.inssCentavos, d.liquidoCentavos, valeDaConta(c))
         : [],
     notaDasParcelas: c.numeros ? NOTA_DAS_PARCELAS : null,
     inss: c.numeros ? d.inss : null,
@@ -199,8 +202,7 @@ export function montarVista(d: DadosDaVista) {
           inicioDoTurno: instantesDoTurno(turno, fuso).inicio,
           fim: c.fim,
           fuso,
-          brutoCentavos: c.brutoCentavos,
-          horaDiaCentavos: c.horaDiaCentavos,
+          desconto: valeDaConta(c),
         }),
     custo: c.numeros ? custoDaConta(c.numeros) : null,
     conferida: c.conferidaEm

@@ -24,6 +24,7 @@ import { competenciaDoDia, previaDoPagamento, previaPublica } from './previa-do-
 import { conferirQuandoPagou } from './quando-pagou';
 import { gerarReciboPdf } from './recibo-pdf';
 import { correcaoDeOutroMes, eventoCorrecao, eventoPagamento, inssMudou, motivoDoRecibo, quandoPagou } from './textos-da-conta';
+import { oValeExplicaADiferenca } from './vale-da-conta';
 import { contaDoRecibo } from './vista-da-conta';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -40,6 +41,7 @@ import { contaDoRecibo } from './vista-da-conta';
 
 const OUTROS_DADOS = { message: 'Este pagamento já foi lançado com outros dados.', code: 'CONTA_OUTROS_DADOS' };
 const JA_LANCADO = { message: 'O pagamento desta conta já foi lançado.', code: 'CONTA_JA_PAGA' };
+const VALE_MUDOU = 'O vale-transporte deste turno mudou agora há pouco, e o desconto também. Confira o líquido de novo.';
 const SEM_PAGAMENTO = { message: 'O recibo sai quando o pagamento for lançado.', code: 'CONTA_SEM_PAGAMENTO' };
 
 const sha256 = (b: Buffer): string => createHash('sha256').update(b).digest('hex');
@@ -125,7 +127,12 @@ export class PagamentoDaContaService {
         await tx.execute(sql`
           select pg_advisory_xact_lock(hashtextextended(${`conta-inss:${user.tenantId}:${c.colaboradorId}:${competencia}`}, 0))`);
         const previa = await previaDoPagamento(tx, c, competencia);
-        if (previa.marcaDoMes !== d.marcaDoMesVista || previa.liquidoCentavos !== Number(d.liquidoVistoCentavos))
+        // O mesmo mês e outro líquido que um desconto de vale explica: foi o vale do turno, marcado (ou o percentual mudado)
+        // depois que a tela leu. Outro líquido que nenhum vale explica segue como antes da mig 600 (o 409 do INSS).
+        const liquidoVisto = Number(d.liquidoVistoCentavos);
+        if (previa.marcaDoMes === d.marcaDoMesVista && oValeExplicaADiferenca(previa, liquidoVisto))
+          throw new ConflictException({ message: VALE_MUDOU, code: 'CONTA_VALE_MUDOU', previa: previaPublica(previa) });
+        if (previa.marcaDoMes !== d.marcaDoMesVista || previa.liquidoCentavos !== liquidoVisto)
           throw new ConflictException({ message: inssMudou(c.nome, c.sexo, competencia), code: 'CONTA_INSS_MUDOU', previa: previaPublica(previa) });
 
         const recibo = await this.montarRecibo(tx, c, { inss: previa.inssCentavos, liquido: previa.liquidoCentavos }, pagoEm, pix.mascara);
@@ -151,6 +158,8 @@ export class PagamentoDaContaService {
                    inss_mes_centavos = ${previa.inssDoMesCentavos}::int, inss_retido_antes_centavos = ${previa.retidoAntesCentavos}::int,
                    inss_centavos = ${previa.inssCentavos}::int, liquido_centavos = ${previa.liquidoCentavos}::int,
                    ir_a_confirmar = ${previa.ir.aConfirmar}::boolean,
+                   vale_centavos = ${previa.vale.valeCentavos}::int, vale_desconto_pct = ${previa.vale.percentual}::smallint,
+                   vale_desconto_centavos = ${previa.vale.descontoCentavos}::int,
                    proxima_leitura_em = case when tipo = 'turno' then now() + interval '60 minutes' end
              where id = ${c.id}::uuid and tenant_id = ${user.tenantId}::uuid and situacao = 'conferida' and versao = ${d.versaoVista}
             returning id`),
@@ -166,6 +175,7 @@ export class PagamentoDaContaService {
           valorCentavos: previa.liquidoCentavos,
           competencia,
           inssCentavos: previa.inssCentavos,
+          valeDescontoCentavos: previa.vale.descontoCentavos,
         });
         return { c, repetido: false as const, lancamentoId: String(l.id), valor: previa.liquidoCentavos, codigo: await this.codigoNovo(tx, c) };
       }),
