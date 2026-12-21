@@ -41,6 +41,11 @@ export const ESCOPOS_INTEGRACAO = [
   // (`POST /integracao/marketing/resumo`), só para o Mister ler. Opcional e desligada no clique (D-PC-40); só pela ligação
   // (o console não a emite no `rgm_it_`). Não lê nada: não liga o carimbador das vendas.
   'marketing.resumo.enviar',
+  // Liame (mig 602, P55, D-PC-97 a D-PC-102): o Liame BUSCA os pedidos de plano que o presidente faz ao Mister e responde se
+  // deu certo (`/integracao/marketing/pedidos-de-plano`). Opcional e desligada no clique; só pela ligação, como a de cima.
+  // Lê só o pedido (o período, os formatos, o objetivo, o produto em destaque e o nome de quem pediu) — nunca a conversa e
+  // nada de vendas: não liga o carimbador.
+  'marketing.plano.atender',
 ] as const;
 
 export type EscopoIntegracao = (typeof ESCOPOS_INTEGRACAO)[number];
@@ -68,6 +73,8 @@ export const ESCOPOS_SEM_CARIMBO: readonly EscopoIntegracao[] = [
   'clientes.audiencias.ler',
   // Liame (mig 541): o resumo do marketing é ESCRITA do Liame no Regem — não lê vendas, não liga o carimbador.
   'marketing.resumo.enviar',
+  // Liame (mig 602): o pedido de plano é lido na hora da tabela dos pedidos — não lê vendas, não liga o carimbador.
+  'marketing.plano.atender',
 ];
 
 /** Os escopos cuja leitura depende do carimbador (todos os outros). */
@@ -101,6 +108,8 @@ export const ROTULO_ESCOPO: Record<EscopoIntegracao, string> = {
     'Quantos clientes há em cada público do perfil do cliente e quantos aceitaram ofertas (só os números, nenhum cliente)',
   'marketing.resumo.enviar':
     'Mandar ao Regem o resumo do marketing para o Mister (só números agregados, os links do Liame e as sugestões; nenhum cliente)',
+  'marketing.plano.atender':
+    'Buscar os pedidos de plano feitos ao Mister (período, formatos, objetivo, produto em destaque e o nome de quem pediu) e responder se deu certo; nunca a conversa',
 };
 
 /**

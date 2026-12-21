@@ -37,6 +37,8 @@ import { AudienciasIntegracaoService } from './audiencias-integracao.service';
 import { AudienciasIntegracao } from './dto/audiencias-integracao.dto';
 import { MarketingResumoIntegracaoService } from './marketing-resumo-integracao.service';
 import { EnviarResumoMarketing, ResumoMarketingGuardado } from './dto/marketing-resumo-integracao.dto';
+import { MarketingPedidoPlanoIntegracaoService } from './marketing-pedido-plano-integracao.service';
+import { ListaDePedidosDePlano, PedidoDePlano, PedidoDePlanoRespondido, ResponderPedidoDePlano } from './dto/marketing-pedido-plano.dto';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -79,6 +81,7 @@ export class IntegracaoApiController {
     private readonly atendimentoSvc: AtendimentoIntegracaoService,
     private readonly audienciasSvc: AudienciasIntegracaoService,
     private readonly marketingSvc: MarketingResumoIntegracaoService,
+    private readonly pedidosDePlano: MarketingPedidoPlanoIntegracaoService,
   ) {}
 
   // Quem é a loja do token — qualquer escopo.
@@ -414,6 +417,66 @@ export class IntegracaoApiController {
     @Res({ passthrough: true }) res: any,
   ) {
     const r = await this.marketingSvc.gravar(ctx, corpo, req?.rawBody);
+    if (r.repetido) res.setHeader('Idempotent-Replayed', 'true');
+    return r.corpo;
+  }
+
+  // ───────────────────────────── o pedido de plano pelo Mister (Liame — mig 602, P55) ─────────────────────────────
+
+  // O presidente pede o próximo plano ao Mister; o Regem guarda o pedido e avisa o Liame (aviso assinado
+  // "marketing.plano.pedido"). O Liame lista ou busca pelo número, monta UM plano por número e responde.
+  @Get('marketing/pedidos-de-plano')
+  @Escopos('marketing.plano.atender')
+  @ApiOperation({
+    summary: 'Os pedidos de plano abertos da loja (aguardando a busca ou buscados, no prazo). Lê, não marca.',
+    description:
+      'Só com a permissão marketing.plano.atender, opcional e desligada na autorização da loja: sem ela, 403 ' +
+      'permissao-retirada (a loja não liberou ou tirou — pare de buscar). Leva só os campos do pedido (o período, quantas ' +
+      'postagens de cada formato, o objetivo, o produto em destaque e o nome de quem pediu); nunca a conversa com o Mister.',
+  })
+  @ApiOkResponse({ type: ListaDePedidosDePlano })
+  pedidosDePlanoAbertos(@IntegracaoCtx() ctx: IntegracaoCtxData) {
+    return this.pedidosDePlano.abertos(ctx);
+  }
+
+  @Get('marketing/pedidos-de-plano/:id')
+  @Escopos('marketing.plano.atender')
+  @ApiOperation({
+    summary: 'Busca um pedido de plano pelo número. A primeira busca marca "buscado" e dá mais 1 hora para responder.',
+    description:
+      'O número (id) é único: o Liame cria UM plano por número (buscar ou chegar o aviso duas vezes dá o mesmo plano). ' +
+      'Pedido de outra loja ou que não existe: 404 pedido-nao-encontrado. Passou do prazo (1 hora para buscar; buscado, ' +
+      'mais 1 hora para responder): 410 pedido-vencido — não monte o plano. Já respondido: volta como está.',
+  })
+  @ApiParam({ name: 'id', description: 'O número do pedido (o id do aviso marketing.plano.pedido ou da lista).' })
+  @ApiOkResponse({ type: PedidoDePlano })
+  buscarPedidoDePlano(@IntegracaoCtx() ctx: IntegracaoCtxData, @Param('id') id: string) {
+    return this.pedidosDePlano.buscar(ctx, id);
+  }
+
+  @Post('marketing/pedidos-de-plano/:id/resposta')
+  @Escopos('marketing.plano.atender')
+  @HttpCode(200)
+  @ApiOperation({
+    summary: 'Responde um pedido de plano: pronto, nao_deu (com o motivo da lista) ou ja_havia. Uma resposta por pedido.',
+    description:
+      'pronto leva o plano (início, fim, postagens, custo em US$, fotos faltando, o dia de decidir e o link do Liame); ' +
+      'nao_deu leva o motivo de uma lista fechada (o Regem escreve a frase ao presidente); ja_havia pode levar quem pediu o ' +
+      'plano que já espera aprovação e quando. Campo fora do formato é RECUSADO (422 formato-invalido), nunca descartado. ' +
+      'A mesma resposta de novo: a mesma resposta, com Idempotent-Replayed: true; outra resposta: 409 resposta-em-conflito; ' +
+      'depois do prazo: 409 pedido-vencido (nada gravado).',
+  })
+  @ApiParam({ name: 'id', description: 'O número do pedido.' })
+  @ApiBody({ type: ResponderPedidoDePlano })
+  @ApiOkResponse({ type: PedidoDePlanoRespondido })
+  async responderPedidoDePlano(
+    @IntegracaoCtx() ctx: IntegracaoCtxData,
+    @Param('id') id: string,
+    @Body() corpo: unknown,
+    @Req() req: any,
+    @Res({ passthrough: true }) res: any,
+  ) {
+    const r = await this.pedidosDePlano.responder(ctx, id, corpo, req?.rawBody);
     if (r.repetido) res.setHeader('Idempotent-Replayed', 'true');
     return r.corpo;
   }

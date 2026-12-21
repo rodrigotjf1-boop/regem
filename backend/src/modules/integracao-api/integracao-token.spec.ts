@@ -73,7 +73,7 @@ describe('escopos', () => {
     expect(validarEscopos(['cupons.ler', 'pedidos.ler', 'cupons.ler'])).toEqual(['pedidos.ler', 'cupons.ler']);
   });
 
-  it('são os 7 do contrato do Liame + os 2 do RegemCast + os 3 do Farol + os 3 do totem (GoGeM) + o do iFood (Orzuni) + os canais da Central (Liame) + a disponibilidade (RegeMBoard) + os públicos do perfil (Liame) + o resumo do marketing (Liame)', () => {
+  it('são os 7 do contrato do Liame + os 2 do RegemCast + os 3 do Farol + os 3 do totem (GoGeM) + o do iFood (Orzuni) + os canais da Central (Liame) + a disponibilidade (RegeMBoard) + os públicos do perfil (Liame) + o resumo do marketing (Liame) + os pedidos de plano (Liame)', () => {
     expect([...ESCOPOS_INTEGRACAO]).toEqual([
       'pedidos.ler',
       'clientes.telefone.ler',
@@ -95,12 +95,13 @@ describe('escopos', () => {
       'catalogo.disponibilidade.ler',
       'clientes.audiencias.ler',
       'marketing.resumo.enviar',
+      'marketing.plano.atender',
     ]);
   });
 
-  it('a lista do código é a do `check` das duas tabelas na migration 541 (escopo fora dela nem é gravado)', () => {
+  it('a lista do código é a do `check` das duas tabelas na migration 602 (escopo fora dela nem é gravado)', () => {
     const mig = readFileSync(
-      join(__dirname, '..', '..', '..', '..', 'database', 'migrations', '541_marketing_resumo.sql'),
+      join(__dirname, '..', '..', '..', '..', 'database', 'migrations', '602_marketing_pedido_plano.sql'),
       'utf8',
     );
     const listas = [...mig.matchAll(/escopos <@ array\[([^\]]+)\]::text\[\]/g)].map((m) =>
@@ -110,7 +111,7 @@ describe('escopos', () => {
     for (const lista of listas) expect(lista).toEqual([...ESCOPOS_INTEGRACAO]);
   });
 
-  it('os escopos de leitura na hora (Farol, Orzuni, canais da Central, RegeMBoard, públicos do perfil), os do totem (GoGeM) e o resumo do marketing (escrita do Liame) não ligam o carimbador; todos os outros ligam', () => {
+  it('os escopos de leitura na hora (Farol, Orzuni, canais da Central, RegeMBoard, públicos do perfil), os do totem (GoGeM), o resumo do marketing (escrita do Liame) e os pedidos de plano (Liame) não ligam o carimbador; todos os outros ligam', () => {
     expect([...ESCOPOS_SEM_CARIMBO]).toEqual([
       'catalogo.ler',
       'fichas.ler',
@@ -123,6 +124,7 @@ describe('escopos', () => {
       'catalogo.disponibilidade.ler',
       'clientes.audiencias.ler',
       'marketing.resumo.enviar',
+      'marketing.plano.atender',
     ]);
     expect([...ESCOPOS_COM_CARIMBO]).toEqual([
       'pedidos.ler',

@@ -189,7 +189,7 @@ describe('autorização por clique — a tela', () => {
 
   it('a tela comum: título e abertura aprovados, nenhuma loja marcada com duas (C-2), opcionais e dado pessoal à parte', () => {
     const t = montarTela(entrada());
-    expect(t.versao).toBe(2);
+    expect(t.versao).toBe(3);
     expect(t.modo).toBe('nova');
     expect(t.titulo).toBe('O Liame quer ler as vendas das suas lojas');
     expect(t.abertura).toBe(
@@ -219,7 +219,7 @@ describe('autorização por clique — a tela', () => {
     );
     // O pedido sem o resumo do marketing: nenhum grupo "envia" e a abertura de sempre.
     expect(t.envia).toEqual([]);
-    expect(t.rodape).toBe('Fica registrado: quem autorizou, quando, este texto (versão 2), as lojas e o que foi liberado. Os presidentes da empresa recebem um e-mail.');
+    expect(t.rodape).toBe('Fica registrado: quem autorizou, quando, este texto (versão 3), as lojas e o que foi liberado. Os presidentes da empresa recebem um e-mail.');
     expect(t.botoes).toEqual({ autorizar: 'Autorizar', cancelar: 'Cancelar' });
   });
 
@@ -307,7 +307,7 @@ describe('autorização por clique — a tela', () => {
 
     it('a tela nova: o grupo próprio "envia", opcional e desligado, com o texto aprovado, o motivo, o "sem ela" e o que vai', () => {
       const t = montarTela(comResumo({ lojas: [entrada().lojas[0]] }));
-      expect(t.versao).toBe(2);
+      expect(t.versao).toBe(3);
       // Fora das leituras: nem nas opcionais, nem nos dados dos clientes.
       expect(t.opcionais.map((p) => p.id)).toEqual(['custos.ler', 'cupons.criar']);
       expect(t.dadosDosClientes.map((p) => p.id)).toEqual(['clientes.telefone.ler']);
@@ -401,6 +401,77 @@ describe('autorização por clique — a tela', () => {
         ['marketing.resumo.enviar', false],
       ]);
       expect(textoGuardado(t, { lojas: ['loja-centro'], ligadas: ['marketing.resumo.enviar'], confirmouOutraEmpresa: false }).envia[0].ligada).toBe(true);
+    });
+  });
+
+  // P55 (D-PC-97 a D-PC-102, mig 602): os pedidos de plano pelo Mister — no mesmo grupo e no mesmo fluxo do resumo.
+  describe('os pedidos de plano pelo Mister (P55)', () => {
+    const comPlano = (mudar: Partial<EntradaDaTela> = {}) =>
+      entrada({
+        pedido: { ...entrada().pedido, opcionais: ['custos.ler', 'cupons.criar', 'clientes.telefone.ler', 'marketing.resumo.enviar', 'marketing.plano.atender'] },
+        ...mudar,
+      });
+    const LIGADA = { id: 'loja-centro', nome: 'Brasa Centro', tipo: 'matriz', fuso: 'America/Sao_Paulo', conectadaDesde: new Date('2026-09-30T15:00:00Z') } as const;
+
+    it('o Liame pode pedir pelo clique; opcional; nenhum outro aplicativo a pede', () => {
+      expect(LIAME.opcionais).toContain('marketing.plano.atender');
+      expect(LIAME.necessarias).not.toContain('marketing.plano.atender');
+      const pedido = conferirPedido(pedidoCerto({ scope: 'pedidos.ler marketing.plano.atender' }), LIAME, CLIENT, [VOLTA]);
+      expect(pedido).toMatchObject({ necessarias: ['pedidos.ler'], opcionais: ['marketing.plano.atender'] });
+      for (const [chave, app] of Object.entries(APLICATIVOS_DO_CLIQUE)) {
+        if (chave === 'liame') continue;
+        expect([chave, [...app.necessarias, ...app.opcionais].includes('marketing.plano.atender')]).toEqual([chave, false]);
+      }
+    });
+
+    it('a tela nova: no grupo "envia", depois do resumo, desligada, com o texto do protótipo; a abertura anuncia as duas', () => {
+      const t = montarTela(comPlano({ lojas: [entrada().lojas[0]] }));
+      expect(t.opcionais.map((p) => p.id)).toEqual(['custos.ler', 'cupons.criar']);
+      expect(t.envia.map((p) => p.id)).toEqual(['marketing.resumo.enviar', 'marketing.plano.atender']);
+      expect(t.envia[1]).toMatchObject({
+        rotulo: 'Buscar os pedidos de plano que você faz ao Mister',
+        frase: 'O Liame lê o período, os formatos e o nome de quem pediu, e diz ao Mister se deu certo. Não lê a sua conversa.',
+        opcional: true,
+        dadoPessoal: false,
+        grava: 'Só um presidente pede, pelo Mister. O plano novo espera a sua aprovação no Liame, como sempre.',
+        semEla: 'Desligado: o próximo plano se pede no Liame. O resto funciona.',
+        noBotao: false,
+      });
+      expect(t.abertura).toContain(
+        'Agora ele também pode mandar ao Regem o resumo do marketing, para o Mister e buscar os pedidos de plano que você faz ao Mister: você decide abaixo.',
+      );
+      // Nasce desligada: o "Autorizar" sem a chave não a liga.
+      const g = textoGuardado(t, { lojas: ['loja-centro'], ligadas: ['marketing.resumo.enviar'], confirmouOutraEmpresa: false });
+      expect(g.envia.map((p) => [p.id, p.ligada])).toEqual([['marketing.resumo.enviar', true], ['marketing.plano.atender', false]]);
+    });
+
+    it('o "pede mais" só dela: o botão que a nomeia ("Liberar os pedidos de plano") a libera, sem chave', () => {
+      const t = montarTela(
+        comPlano({
+          lojas: [{ ...LIGADA, jaLiberado: ['pedidos.ler', 'clientes.anonimizacao.ler', 'cupons.ler', 'cupons.uso.ler', 'custos.ler', 'cupons.criar', 'clientes.telefone.ler', 'marketing.resumo.enviar'] }],
+        }),
+      );
+      expect(t.modo).toBe('mais');
+      expect(t.abertura).toBe(
+        'O Liame já lê a Brasa Centro desde 30/09/2026 e agora pede também para buscar os pedidos de plano que você faz ao Mister. Se você disser não, ele continua com o que já tinha.',
+      );
+      expect(t.novas.map((p) => [p.id, p.opcional, p.noBotao])).toEqual([['marketing.plano.atender', true, true]]);
+      expect(t.botoes).toEqual({ autorizar: 'Liberar os pedidos de plano', cancelar: 'Agora não' });
+      expect(textoGuardado(t, { lojas: ['loja-centro'], ligadas: [], confirmouOutraEmpresa: false }).novas.map((p) => [p.id, p.ligada])).toEqual([
+        ['marketing.plano.atender', true],
+      ]);
+    });
+
+    it('o "pede mais" com o resumo junto: o botão nomeia as duas, e as duas saem ligadas pelo clique', () => {
+      const t = montarTela(
+        comPlano({ lojas: [{ ...LIGADA, jaLiberado: ['pedidos.ler', 'clientes.anonimizacao.ler', 'cupons.ler', 'cupons.uso.ler', 'custos.ler', 'cupons.criar', 'clientes.telefone.ler'] }] }),
+      );
+      expect(t.titulo).toBe('O Liame pede mais 2 permissões');
+      expect(t.botoes.autorizar).toBe('Liberar o resumo e os pedidos de plano');
+      expect(textoGuardado(t, { lojas: ['loja-centro'], ligadas: [], confirmouOutraEmpresa: false }).novas.map((p) => [p.id, p.ligada])).toEqual([
+        ['marketing.resumo.enviar', true],
+        ['marketing.plano.atender', true],
+      ]);
     });
   });
 });
@@ -655,7 +726,7 @@ describe('autorização por clique — o RegemCast, a empresa inteira', () => {
         'você revogar, em Configurações › Aplicativos conectados, ou no próprio RegemCast.',
     );
     expect(t.rodape).toBe(
-      'Fica registrado: quem autorizou, quando, este texto (versão 2), a empresa e o que foi liberado. Os presidentes da empresa recebem um e-mail.',
+      'Fica registrado: quem autorizou, quando, este texto (versão 3), a empresa e o que foi liberado. Os presidentes da empresa recebem um e-mail.',
     );
     // Mesmo com todas as lojas "conectadas" (o que nunca acontece: o acesso dele é sem loja), não vira "pede mais".
     const conectadas = entrada({ lojas: entrada().lojas.map((l) => ({ ...l, conectadaDesde: new Date('2026-10-01T12:00:00Z'), jaLiberado: ['pedidos.ler'] })) });

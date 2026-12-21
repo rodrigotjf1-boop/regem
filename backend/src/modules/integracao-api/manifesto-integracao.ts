@@ -2,6 +2,7 @@ import { LIMITE_INTEGRACAO_POR_MINUTO } from '../../common/integracao-limite';
 import { montarManifesto, type ManifestoDms, type PermissaoNoManifesto, type RotaNoManifesto } from '../../dms/integracao-dms';
 import { PERMISSAO_NA_TELA } from './autorizacao-clique.regras';
 import { ESCOPOS_DO_PARCEIRO, ESCOPOS_SENSIVEIS, ROTULO_ESCOPO, type EscopoIntegracao } from './escopos';
+import { corpoDoAvisoDoPedido, ESCOPO_DO_PEDIDO_DE_PLANO, type PedidoDePlanoNaPorta, TIPO_DO_AVISO_DO_PEDIDO } from './marketing-pedido-plano.regras';
 import { LIMITE_PARCEIRO_EMPRESA_POR_MINUTO } from './parceiros.regras';
 import { corpoDoAviso, EVENTO_DO_RECURSO, EVENTO_DO_RETRATO, type Novidade } from './webhook-integracao';
 
@@ -47,6 +48,8 @@ export const ESCOPOS_DA_PORTA = [
   'clientes.audiencias.ler',
   // Liame (mig 541, PC11a): o resumo do marketing que o Liame grava para o Mister (`POST /integracao/marketing/resumo`).
   'marketing.resumo.enviar',
+  // Liame (mig 602, P55): o pedido de plano feito ao Mister (`GET /integracao/marketing/pedidos-de-plano` e a resposta).
+  'marketing.plano.atender',
 ] as const satisfies readonly EscopoIntegracao[];
 
 /**
@@ -78,6 +81,25 @@ const CATEGORIA = '1f0c2a3b-0000-4000-8000-000000000010';
 const INSUMO = '1f0c2a3b-0000-4000-8000-000000000011';
 const QUANDO = '2026-10-23T12:00:00.000Z';
 const CURSOR = 'cursor-opaco-da-proxima-pagina';
+const PEDIDO_DE_PLANO = '1f0c2a3b-0000-4000-8000-000000000013';
+/** O pedido de plano como a porta o entrega (P55): só campos, nunca a conversa (D-PC-98). */
+const PEDIDO_DE_PLANO_EXEMPLO: PedidoDePlanoNaPorta = {
+  id: PEDIDO_DE_PLANO,
+  loja_id: LOJA,
+  situacao: 'aguardando',
+  pedido_em: '2026-12-21T12:00:00.000Z',
+  vence_em: '2026-12-21T13:00:00.000Z',
+  buscado_em: null,
+  pedido_por: { nome: 'Ana' },
+  periodo: { inicio: '2027-01-11', fim: '2027-02-10' },
+  formatos: [
+    { formato: 'reels', quantidade: 4 },
+    { formato: 'carrossel', quantidade: 4 },
+    { formato: 'stories', quantidade: 4 },
+  ],
+  objetivo: 'engajamento',
+  produto_destaque: 'Hambúrguer da casa',
+};
 
 const pagina = (item: unknown) => ({ itens: [item], proximo_cursor: CURSOR, tem_mais: false });
 
@@ -522,6 +544,52 @@ export const ROTAS_DA_PORTA: readonly RotaDaPorta[] = [
       situacao: 'gravado',
     },
   },
+  // P55 (mig 602): o pedido do próximo plano, feito pelo presidente ao Mister. O aviso `marketing.plano.pedido` diz "há um
+  // pedido para buscar"; a lista é a rede de segurança (o Liame lê de tempos em tempos, mesmo sem o aviso).
+  {
+    metodo: 'GET',
+    caminho: `${I}/marketing/pedidos-de-plano`,
+    resumo:
+      'Os pedidos de plano da loja ainda abertos e no prazo (feitos ao Mister pelo presidente), do mais antigo ao mais novo, ' +
+      'até 20. Só os campos do pedido; nunca a conversa. Sem a permissão: 403 permissao-retirada.',
+    permissao: ESCOPO_DO_PEDIDO_DE_PLANO,
+    exemploResposta: { pedidos: [PEDIDO_DE_PLANO_EXEMPLO] },
+  },
+  {
+    metodo: 'GET',
+    caminho: `${I}/marketing/pedidos-de-plano/{id}`,
+    resumo:
+      'Busca um pedido de plano pelo número e marca "buscado" (a partir daí, 1 hora para responder). O número é único: ' +
+      'chegar duas vezes = o mesmo plano. Não achado, 404 pedido-nao-encontrado; passou do prazo, 410 pedido-vencido (não ' +
+      'monte o plano); já respondido, volta como está.',
+    permissao: ESCOPO_DO_PEDIDO_DE_PLANO,
+    exemploResposta: { ...PEDIDO_DE_PLANO_EXEMPLO, situacao: 'buscado', buscado_em: '2026-12-21T12:01:30.000Z' },
+  },
+  {
+    metodo: 'POST',
+    caminho: `${I}/marketing/pedidos-de-plano/{id}/resposta`,
+    resumo:
+      'Responde o pedido: pronto (com o plano: início, fim, postagens, custo, fotos faltando, o dia de decidir e o link do ' +
+      'Liame), nao_deu (com o motivo, de uma lista fechada) ou ja_havia (com quem pediu e quando). A mesma resposta de novo ' +
+      'devolve a gravada (Idempotent-Replayed: true); outra, 409 resposta-em-conflito; passou do prazo, 409 pedido-vencido; ' +
+      'campo fora do formato, 422 formato-invalido; mais de 8 KB, 413 corpo-grande.',
+    permissao: ESCOPO_DO_PEDIDO_DE_PLANO,
+    // Repetir deixa o mesmo estado: cada pedido tem UMA resposta (a igual devolve a gravada; outra, 409).
+    escrita: 'substituicao',
+    exemploPedido: {
+      situacao: 'pronto',
+      plano: {
+        inicio: '2027-01-11',
+        fim: '2027-02-10',
+        postagens: 12,
+        custo_usd: 1.4,
+        fotos_faltando: 2,
+        decidir_ate: '2027-01-08',
+        link: 'https://app.agencialiame.com/agenda?semana=2027-01-11',
+      },
+    },
+    exemploResposta: { id: PEDIDO_DE_PLANO, situacao: 'pronto', respondido_em: '2026-12-21T12:20:00.000Z' },
+  },
 ];
 
 /** Os avisos (Standard Webhooks, Padrão §9): o tipo e o escopo vêm das tabelas do aviso, e o exemplo, de `corpoDoAviso`. */
@@ -545,10 +613,19 @@ function avisos() {
     { recurso: 'disponibilidade', id: null, versao: null },
   ];
   const tabela: Record<string, { tipo: string; escopo: EscopoIntegracao }> = { ...EVENTO_DO_RECURSO, ...EVENTO_DO_RETRATO };
-  return novidades.map((n) => {
-    const { tipo, escopo } = tabela[n.recurso];
-    return { tipo, permissao: escopo, descricao: descricao[tipo] ?? tipo, exemplo: corpoDoAviso(n, LOJA) };
-  });
+  return [
+    ...novidades.map((n) => {
+      const { tipo, escopo } = tabela[n.recurso];
+      return { tipo, permissao: escopo, descricao: descricao[tipo] ?? tipo, exemplo: corpoDoAviso(n, LOJA) as Record<string, unknown> };
+    }),
+    // P55: não é uma novidade de recurso; o corpo sai da mesma função que a rotina usa.
+    {
+      tipo: TIPO_DO_AVISO_DO_PEDIDO,
+      permissao: ESCOPO_DO_PEDIDO_DE_PLANO,
+      descricao: 'Há um pedido de plano para buscar: leia /marketing/pedidos-de-plano/{id} em até 1 hora.',
+      exemplo: corpoDoAvisoDoPedido(PEDIDO_DE_PLANO, LOJA) as Record<string, unknown>,
+    },
+  ];
 }
 
 /**
