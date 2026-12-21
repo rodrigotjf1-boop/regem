@@ -74,7 +74,7 @@ try {
     assert.ok(m, 'PERMISSOES_QUE_A_LOJA_TIRA não achada no serviço');
     const doServidor = [...m[1].matchAll(/'([a-z0-9.]+)'/g)].map((x) => x[1]).sort();
     assert.deepEqual(Object.keys(T.PARAR_DE_RECEBER).sort(), doServidor);
-    for (const t of Object.values(T.PARAR_DE_RECEBER)) assert.ok(t.botao && t.titulo && t.texto && t.feito);
+    for (const t of Object.values(T.PARAR_DE_RECEBER)) assert.ok(t.botao && t.titulo && t.texto && t.confirmar && t.feito);
     const pagina = readFileSync(join(aqui, '..', 'src', 'app', 'integracoes', 'page.tsx'), 'utf8');
     assert.match(pagina, /api\.post\(`\/aplicativos-conectados\/\$\{acesso\.id\}\/parar-de-receber`, \{ permissao \}\)/);
   });

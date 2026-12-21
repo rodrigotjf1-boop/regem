@@ -253,13 +253,14 @@ export const ESCOPO_DOS_PEDIDOS_DE_PLANO = 'marketing.plano.atender';
  * lista do servidor (`PERMISSOES_QUE_A_LOJA_TIRA`). Uma nova opcional entra aqui e no servidor juntas (o botão serve às
  * outras depois, D-PC-48).
  */
-export const PARAR_DE_RECEBER: Record<string, { botao: string; titulo: string; texto: string; feito: string }> = {
+export const PARAR_DE_RECEBER: Record<string, { botao: string; titulo: string; texto: string; confirmar: string; feito: string }> = {
   [ESCOPO_DO_RESUMO_DO_MARKETING]: {
     botao: 'Parar de receber o resumo',
     titulo: 'Parar de receber o resumo do marketing',
     texto:
       'O Liame continua lendo as vendas. O Mister para de falar do marketing e os avisos de marketing param. Os resumos que já chegaram saem em 30 dias. ' +
       'Para voltar, o Liame pede de novo e você confirma com a senha.',
+    confirmar: 'Parar de receber',
     feito: 'O Regem parou de receber o resumo do marketing.',
   },
   [ESCOPO_DOS_PEDIDOS_DE_PLANO]: {
@@ -268,6 +269,7 @@ export const PARAR_DE_RECEBER: Record<string, { botao: string; titulo: string; t
     texto:
       'O Liame continua lendo as vendas. O Mister deixa de mandar o seu pedido de plano ao Liame; um pedido que estiver esperando vence em até 1 hora. ' +
       'O próximo plano se pede no Liame. Para voltar, o Liame pede de novo e você confirma com a senha.',
+    confirmar: 'Parar os pedidos',
     feito: 'O Liame parou de buscar os pedidos de plano.',
   },
 };

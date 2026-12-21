@@ -158,7 +158,7 @@ export default function AplicativosConectadosPage() {
       setParando(null);
       await carregar([acesso.id]);
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : 'Não foi possível parar de receber. Tente de novo.');
+      toast.error(e instanceof Error ? e.message : 'Não foi possível parar agora. Tente de novo.');
     } finally {
       setTirando(false);
     }
@@ -260,7 +260,7 @@ export default function AplicativosConectadosPage() {
                     },
                   },
                   { titulo: 'Autorizado por', celula: (l) => autorizadoPor(l.acesso) },
-                  { titulo: 'Último acesso', celula: (l) => (l.acesso.ativo ? haQuanto(l.acesso.ultimoUsoEm, agora) : comoSaiu(l.acesso, l.app.rotulo)) },
+                  { titulo: 'Último acesso', celula: (l) => (l.acesso.ativo ? haQuanto(l.acesso.ultimoUsoEm, agora) : comoSaiu(l.acesso, l.app.rotulo)), classe: 'min-w-44' },
                   {
                     titulo: 'Situação',
                     // O acesso de parceiro parado há 90 dias está ativo, mas não lê nada até a loja autorizar de novo.
@@ -327,7 +327,7 @@ export default function AplicativosConectadosPage() {
                 Cancelar
               </Button>
               <Button type="button" variant="destructive" onClick={() => void pararDeReceber()} disabled={tirando}>
-                {tirando ? 'Parando…' : 'Parar de receber'}
+                {tirando ? 'Parando…' : PARAR_DE_RECEBER[parando.permissao].confirmar}
               </Button>
             </>
           }
