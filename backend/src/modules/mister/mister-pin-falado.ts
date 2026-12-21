@@ -29,8 +29,8 @@ const NUMEROS_FALADOS: Record<string, string> = {
 };
 
 /**
- * O PIN dito no áudio, pela transcrição: os dígitos e os números por extenso, na ordem em que vieram. Só vale com 4 a 6 dígitos
- * no total (o tamanho do PIN); fora disso, null — o Mister diz que não entendeu, e isso NÃO conta como PIN errado.
+ * O PIN dito no áudio, pela transcrição: os dígitos e os números por extenso, na ordem em que vieram. Só vale com 4 a 8 dígitos
+ * no total (o PIN do dia a dia tem de 4 a 6; o de aprovação, de 6 a 8); fora disso, null — o Mister diz que não entendeu, e isso NÃO conta como PIN errado.
  */
 export function pinNoTexto(transcricao: unknown): string | null {
   const t = String(transcricao ?? '')
@@ -43,11 +43,11 @@ export function pinNoTexto(transcricao: unknown): string | null {
     if (/^\d+$/.test(parte)) pin += parte;
     else if (NUMEROS_FALADOS[parte]) pin += NUMEROS_FALADOS[parte];
   }
-  return /^\d{4,6}$/.test(pin) ? pin : null;
+  return /^\d{4,8}$/.test(pin) ? pin : null;
 }
 
 /**
- * Rodada 7, MIS-D-13 (ERR-655): a transcrição de um áudio é SÓ um PIN (4 a 6 dígitos ditos, e quase nada além)? Então ela não
+ * Rodada 7, MIS-D-13 (ERR-655): a transcrição de um áudio é SÓ um PIN (4 a 8 dígitos ditos, e quase nada além)? Então ela não
  * vira pergunta — nem na fila, nem na IA, nem na resposta "🎧 Entendi" — mesmo quando não há pedido esperando o PIN (o PIN
  * falado desligado, o link vencido, já autorizado). Frase com número no meio de palavras ("vendi 1500 hoje?") segue.
  */

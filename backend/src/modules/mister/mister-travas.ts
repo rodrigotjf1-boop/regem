@@ -31,7 +31,7 @@ export const MOTIVO_NA_TRILHA: Record<PorQueSegurou, string> = {
 };
 
 /** Os avisos obrigatórios que já existem, pelo tipo. Os que faltam (nota parada, acesso suspeito, prazo da lei) entram aqui. */
-export const AVISOS_OBRIGATORIOS = ['servidor_sem_sinal', 'telefone_ligado', 'acesso_encerrado', 'certificado', 'chave_ia'] as const;
+export const AVISOS_OBRIGATORIOS = ['servidor_sem_sinal', 'telefone_ligado', 'acesso_encerrado', 'pin_de_aprovacao', 'certificado', 'chave_ia'] as const;
 export const ehAvisoObrigatorio = (tipo: unknown): boolean => (AVISOS_OBRIGATORIOS as readonly string[]).includes(String(tipo));
 
 /** Quantas já saíram para a pessoa (sem as obrigatórias) → o que barra a próxima, ou null quando ela pode sair. */

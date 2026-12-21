@@ -28,10 +28,15 @@ describe('C5 · o PIN falado', () => {
     expect(pinNoTexto('25 oito 0')).toBe('2580');
   });
 
-  it('fora de 4 a 6 dígitos, nada (o Mister diz que não entendeu — não conta como PIN errado)', () => {
+  it('o PIN de aprovação (D-AG-63) tem até 8 números: a voz também o entende', () => {
+    expect(pinNoTexto('sete três nove um meia quatro')).toBe('739164');
+    expect(pinNoTexto('oito quatro zero dois meia um sete três')).toBe('84026173');
+  });
+
+  it('fora de 4 a 8 dígitos, nada (o Mister diz que não entendeu — não conta como PIN errado)', () => {
     expect(pinNoTexto('bom dia')).toBeNull();
     expect(pinNoTexto('um dois três')).toBeNull();
-    expect(pinNoTexto('um dois três quatro cinco seis sete')).toBeNull();
+    expect(pinNoTexto('um dois três quatro cinco seis sete oito nove')).toBeNull();
     expect(pinNoTexto('')).toBeNull();
     expect(pinNoTexto(null)).toBeNull();
   });

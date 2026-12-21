@@ -124,6 +124,22 @@ export async function autorizarPorPinDoUsuario(
 ): Promise<{ id: string; nome: string }> {
   if (!pin) throw new BadRequestException('Confirme com o seu PIN.');
   if (!colaboradorId) throw new ForbiddenException('Entre com o seu PIN no app para responder.');
+  const c = await pessoaQueAutoriza(db, tenantId, colaboradorId, niveis);
+  if (!c.pinHash || !(await bcrypt.compare(String(pin), c.pinHash))) throw new ForbiddenException(PIN_INVALIDO);
+  return { id: c.id, nome: c.nome };
+}
+
+/**
+ * A pessoa que vai autorizar, como o banco a tem AGORA: no nível pedido e com acesso (excluída, bloqueada ou desligada não
+ * autoriza — V48). Só o acesso: o PIN é de quem chama (o do dia a dia, aqui em cima; o de aprovação do Mister, em
+ * `mister-aprovacao.service.ts`).
+ */
+export async function pessoaQueAutoriza(
+  db: any,
+  tenantId: string,
+  colaboradorId: string,
+  niveis: readonly string[],
+): Promise<{ id: string; nome: string; pinHash: string | null }> {
   const [c] = await db
     .select({
       id: colaborador.id,
@@ -140,6 +156,5 @@ export async function autorizarPorPinDoUsuario(
     .where(and(eq(colaborador.tenantId, tenantId), eq(colaborador.id, colaboradorId)));
   if (!c || c.deletedAt || c.status !== 'ativo') throw new ForbiddenException('O seu acesso não vale mais.');
   if (!niveis.includes(c.nivel ?? c.categoria)) throw new ForbiddenException('Só gerente e presidente respondem. Chame o gerente.');
-  if (!c.pinHash || !(await bcrypt.compare(String(pin), c.pinHash))) throw new ForbiddenException(PIN_INVALIDO);
-  return { id: c.id, nome: c.nome };
+  return { id: c.id, nome: c.nome, pinHash: c.pinHash };
 }

@@ -4,18 +4,19 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { api, handleApiError } from '@/lib/api';
 import { Button } from '@/components/ui/button';
 import { texto2 } from '@/components/ui/lista';
-import { Label } from '@/components/ui/label';
 import { SkeletonList } from '@/components/ui/skeleton';
 import { Dialogo } from '@/components/ui/sobreposto';
 import { lerComAbaVisivel } from '@/lib/leitura-com-aba-visivel';
 import { soAMaisNova } from '@/lib/leitura-mais-nova';
-import { ESPERANDO, comMaiuscula, linhaDaResposta, pinCompleto, reais, soDigitosDoPin, type VistaDoLinkDoMister } from '@/lib/mister-link';
+import { ESPERANDO, comMaiuscula, linhaDaResposta, pinCompleto, podeDigitarOPin, reais, type VistaDoLinkDoMister } from '@/lib/mister-link';
 import { rotaDoItem, type CartaoParaVoce } from '@/lib/para-voce';
-import { useSenhaSemSalvar } from '@/lib/use-senha-sem-salvar';
+import { CampoDoPin } from './campo-do-pin';
+import { GavetaDoPinDeAprovacao } from './pin-de-aprovacao';
 
 // MISTER › PARA VOCÊ — AUTORIZAR COM O PIN NA TELA (CP-4 do protótipo: a tela aberta não prova quem está na frente dela). É a mesma
 // proposta, o mesmo PIN e as mesmas tentativas da página do link que vai ao WhatsApp: respondeu aqui, o link deixa de valer. O que
 // aparece aqui é o que o servidor vai fazer; se o pedido mudar com o diálogo aberto, ele recusa e a pessoa confere de novo.
+// Só o PIN de aprovação vale nesta tela (D-AG-63): o computador da loja é de todos. Quem ainda não criou cria daqui mesmo.
 
 type Vista = VistaDoLinkDoMister & { versao: string };
 
@@ -25,8 +26,8 @@ export function DialogoDoPin({ cartao, aoFechar, aoMudar }: { cartao: Pick<Carta
   const [aviso, setAviso] = useState('');
   const [erro, setErro] = useState('');
   const [enviando, setEnviando] = useState<'autorizar' | 'nao' | null>(null);
+  const [criando, setCriando] = useState(false);
   const campo = useRef<HTMLInputElement>(null);
-  const campoPin = useSenhaSemSalvar();
   const leitura = useRef(soAMaisNova()).current;
 
   const ler = useCallback(() => {
@@ -47,9 +48,12 @@ export function DialogoDoPin({ cartao, aoFechar, aoMudar }: { cartao: Pick<Carta
 
   // O foco vai para o PIN quando a conferência chega (o diálogo abriu antes dela).
   const pedindo = v?.estado === 'proposta';
+  const semPin = pedindo && v?.pin?.tipo === 'criar';
+  const digita = pedindo && podeDigitarOPin(v?.pin);
+  const completo = digita && pinCompleto(pin, v?.pin?.tipo);
   useEffect(() => {
-    if (pedindo) campo.current?.focus();
-  }, [pedindo]);
+    if (digita && !criando) campo.current?.focus();
+  }, [digita, criando]);
 
   // Enquanto o Regem faz, acompanha a cada 3 s, só com a aba à vista.
   const fazendo = !!v && ESPERANDO.includes(v.estado);
@@ -58,7 +62,7 @@ export function DialogoDoPin({ cartao, aoFechar, aoMudar }: { cartao: Pick<Carta
   }, [fazendo, ler]);
 
   const responder = async (qual: 'autorizar' | 'nao') => {
-    if (!v || enviando || (qual === 'autorizar' && !pinCompleto(pin))) return;
+    if (!v || enviando || (qual === 'autorizar' && !completo)) return;
     setEnviando(qual);
     setAviso('');
     leitura.invalidar();
@@ -80,9 +84,20 @@ export function DialogoDoPin({ cartao, aoFechar, aoMudar }: { cartao: Pick<Carta
   };
 
   const resposta = v ? linhaDaResposta(v) : null;
+  if (criando)
+    return (
+      <GavetaDoPinDeAprovacao
+        jaTem={false}
+        aoFechar={() => setCriando(false)}
+        aoSalvar={() => {
+          setCriando(false);
+          ler();
+        }}
+      />
+    );
   return (
     <Dialogo
-      titulo={pedindo ? 'Confirme com o seu PIN' : 'Autorização'}
+      titulo={semPin ? 'Crie antes o seu PIN de aprovação' : pedindo ? 'Confirme com o seu PIN' : 'Autorização'}
       aoFechar={aoFechar}
       fecharNoFundo={false}
       voltarPara="t-espera"
@@ -95,9 +110,15 @@ export function DialogoDoPin({ cartao, aoFechar, aoMudar }: { cartao: Pick<Carta
             <Button type="button" variant="outline" disabled={!!enviando} onClick={() => void responder('nao')}>
               {enviando === 'nao' ? 'Enviando…' : 'Não autorizar'}
             </Button>
-            <Button type="button" className="h-auto min-h-11 whitespace-normal" disabled={!!enviando || !pinCompleto(pin)} onClick={() => void responder('autorizar')}>
-              {enviando === 'autorizar' ? 'Conferindo o PIN…' : v?.botao}
-            </Button>
+            {semPin ? (
+              <Button type="button" className="h-auto min-h-11 whitespace-normal" disabled={!!enviando} onClick={() => setCriando(true)}>
+                Criar o PIN de aprovação
+              </Button>
+            ) : (
+              <Button type="button" className="h-auto min-h-11 whitespace-normal" disabled={!!enviando || !completo} onClick={() => void responder('autorizar')}>
+                {enviando === 'autorizar' ? 'Conferindo o PIN…' : v?.botao}
+              </Button>
+            )}
           </>
         ) : (
           <Button type="button" variant="outline" onClick={aoFechar}>
@@ -141,31 +162,21 @@ export function DialogoDoPin({ cartao, aoFechar, aoMudar }: { cartao: Pick<Carta
               Vale até <b className="font-mono">{v.valeAteHora}</b>.
             </p>
             <div className="mt-4">
-              <Label htmlFor="pv-pin">Digite o seu PIN do Regem</Label>
-              <input
-                id="pv-pin"
-                ref={campo}
-                {...campoPin}
-                inputMode="numeric"
-                pattern="[0-9]*"
-                maxLength={6}
-                value={pin}
-                onChange={(e) => setPin(soDigitosDoPin(e.target.value))}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter') void responder('autorizar');
-                }}
-                aria-describedby="pv-pin-nota"
-                aria-invalid={aviso ? true : undefined}
-                className="mt-1 min-h-12 w-full max-w-56 rounded-md border border-input bg-background px-3 text-center font-mono text-2xl tracking-[0.35em]"
-              />
-              {aviso ? (
-                <p id="pv-pin-nota" className="mt-2 break-words text-sm font-semibold text-destructive" role="alert">
-                  {aviso}
-                </p>
+              {semPin ? (
+                <div className="rounded-lg border border-info/40 bg-info/10 px-3 py-2 text-sm" role="note" data-crie-o-pin>
+                  <p className="font-semibold">Por esta tela, só o PIN de aprovação autoriza.</p>
+                  <p className="mt-1">
+                    É um PIN só seu, de 6 a 8 números, que você nunca digita no ponto, na cozinha nem no caixa. Leva um minuto para criar. Se preferir, responda pelo link que
+                    chegou no seu WhatsApp.
+                  </p>
+                  {aviso && (
+                    <p className="mt-2 font-semibold text-destructive" role="alert">
+                      {aviso}
+                    </p>
+                  )}
+                </div>
               ) : (
-                <p id="pv-pin-nota" className={`mt-2 text-sm ${texto2}`}>
-                  O mesmo PIN que você usa para entrar no Regem e no PDV.
-                </p>
+                <CampoDoPin id="pv-pin" qual={v.pin} valor={pin} aoMudar={setPin} aoConfirmar={() => void responder('autorizar')} aviso={aviso || null} campo={campo} />
               )}
             </div>
           </>

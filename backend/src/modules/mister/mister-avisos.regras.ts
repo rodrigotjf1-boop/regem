@@ -841,10 +841,12 @@ export function situacaoDaEnxurrada(e: { tenantId: string; segurados: number; pe
 // Versão 6, M6c (mig 473): `acesso_encerrado` — o "Perdi o celular" (as sessões do Regem de uma pessoa encerradas em todos
 // os aparelhos, pela própria pessoa, por um presidente ou pelo suporte da DMS) e o WhatsApp desligado pelo suporte da DMS
 // (o "Os presidentes da empresa são avisados na tela" do console, `mockups/regem-mister-v6.html`). Também um EVENTO de 24 h.
-export type TipoDeSeguranca = 'telefone_ligado' | 'acesso_encerrado';
+// D-AG-63 (mig 598): `pin_de_aprovacao` — alguém criou ou trocou o PIN que autoriza pelo Mister. Também um EVENTO de 24 h.
+export type TipoDeSeguranca = 'telefone_ligado' | 'acesso_encerrado' | 'pin_de_aprovacao';
 export const AVISOS_DE_SEGURANCA: Record<TipoDeSeguranca, RegraDoAviso> = {
   telefone_ligado: regra(['presidente']),
   acesso_encerrado: regra(['presidente']),
+  pin_de_aprovacao: regra(['presidente']),
 };
 export const TIPOS_DE_SEGURANCA = Object.keys(AVISOS_DE_SEGURANCA) as TipoDeSeguranca[];
 export const ehAvisoDeSeguranca = (t: unknown): t is TipoDeSeguranca => typeof t === 'string' && t in AVISOS_DE_SEGURANCA;
@@ -887,6 +889,34 @@ export function botoesDoTelefoneLigado(dados: unknown): { id: string; titulo: st
   const d = (dados ?? {}) as { colaboradorId?: unknown; ligadoEm?: unknown };
   if (typeof d.colaboradorId !== 'string' || typeof d.ligadoEm !== 'string') return [];
   return [{ id: `${PREFIXO_NAO_RECONHECO}${d.colaboradorId}:${d.ligadoEm}`, titulo: 'Não reconheço' }];
+}
+
+export const PIN_DE_APROVACAO_ABERTO_H = 24;
+
+/** O aviso do PIN de aprovação criado ou trocado (um por gravação). Nunca leva o PIN nem a frase secreta. */
+export function situacaoDoPinDeAprovacao(v: {
+  tenantId: string;
+  colaboradorId: string;
+  nome: string;
+  nivel: string;
+  loja: string | null;
+  trocou: boolean;
+  /** O instante da gravação, em ISO UTC com milissegundos — é a chave do aviso. */
+  em: string;
+  /** "14:22", no relógio da loja. */
+  hora: string;
+}): Situacao {
+  const nome = String(v.nome ?? '').trim().split(/\s+/)[0] || 'alguém';
+  const quem = `${nome} (${v.nivel === 'presidente' ? 'presidente' : 'gerente'}${v.loja ? ` · ${v.loja}` : ''})`;
+  return {
+    tenantId: v.tenantId,
+    unidadeId: null,
+    tipo: 'pin_de_aprovacao',
+    chave: `pin:${v.colaboradorId}:${v.em}`,
+    titulo: `PIN de aprovação de ${nome} ${v.trocou ? 'trocado' : 'criado'}`,
+    detalhe: `Às ${v.hora}, ${quem} ${v.trocou ? 'trocou' : 'criou'} o PIN que autoriza pelo Mister, com a senha de acesso. Se não foi essa pessoa, troque a senha dela e faça o PIN de novo em Mister › Pessoas.`,
+    dados: { colaboradorId: v.colaboradorId, em: v.em },
+  };
 }
 
 export const ACESSO_ENCERRADO_ABERTO_H = 24;

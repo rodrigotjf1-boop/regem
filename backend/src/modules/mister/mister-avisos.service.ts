@@ -27,6 +27,8 @@ import {
   AVISOS_DE_SEGURANCA,
   TELEFONE_LIGADO_ABERTO_H,
   ACESSO_ENCERRADO_ABERTO_H,
+  PIN_DE_APROVACAO_ABERTO_H,
+  situacaoDoPinDeAprovacao,
   situacaoDoAcessoEncerrado,
   botoesDoTelefoneLigado,
   ehAvisoDeSeguranca,
@@ -201,7 +203,7 @@ export const PERMISSAO_DO_AVISO: Partial<Record<string, 'ver_financeiro' | 'pont
   turno_sem_gente: 'admissoes',
 };
 const SEM_RESOLVIDO: string[] = [
-  'boleto_vencendo', 'ponto_esquecido', 'ponto_do_mes', 'gasto_whatsapp', 'franquia_atendimento', 'telefone_ligado', 'acesso_encerrado', 'feriado_chegando',
+  'boleto_vencendo', 'ponto_esquecido', 'ponto_do_mes', 'gasto_whatsapp', 'franquia_atendimento', 'telefone_ligado', 'acesso_encerrado', 'pin_de_aprovacao', 'feriado_chegando',
   // A ficha que saiu de "Nova", o pedido de pessoa que a gerente respondeu (ou passou das 72 h) e o turno que virou vaga
   // não são um problema "resolvido": fecham calados.
   'pre_entrevista_concluida', 'candidato_quer_pessoa', 'turno_em_aberto_repete',
@@ -676,6 +678,8 @@ export class MisterAvisosService implements OnModuleInit {
     //     últimas 24 horas — aos presidentes, sem botão; fecha calado.
     for (const l of await this.acessosEncerrados(soEmpresas))
       fora.push(situacaoDoAcessoEncerrado({ ...l, loja: l.loja ?? null, por: l.por ?? null, final: l.telefone ? String(l.telefone).slice(-4) : null }));
+    //     D-AG-63 (mig 598): o PIN de aprovação criado ou trocado nas últimas 24 horas — aos presidentes, sem botão.
+    for (const l of await this.pinsDeAprovacao(soEmpresas)) fora.push(situacaoDoPinDeAprovacao({ ...l, loja: l.loja ?? null, trocou: l.trocou === true }));
 
     // 4) O certificado digital da nota perto de vencer, só onde a emissão está LIGADA. A mesma régua do fiscal: a
     //    configuração da loja (senão a da empresa — `configRaw`) e o certificado da loja (senão o da empresa —
@@ -1687,6 +1691,31 @@ export class MisterAvisosService implements OnModuleInit {
          order by g.ligado_em desc
          limit 500`),
     );
+  }
+
+  /** D-AG-63 (mig 598): quem criou ou trocou o PIN de aprovação nas últimas 24 horas. Banco sem a tabela = ninguém. */
+  protected async pinsDeAprovacao(soEmpresas?: string[]): Promise<any[]> {
+    const so = soEmpresas?.length ? sql`and a.tenant_id in (${sql.join(soEmpresas.map((t) => sql`${t}::uuid`), sql`, `)})` : sql``;
+    try {
+      return linhas(
+        await this.db.execute(sql`
+          select a.tenant_id::text as "tenantId", a.colaborador_id::text as "colaboradorId", c.nome, coalesce(p.nivel, f.categoria::text) as nivel,
+                 u.nome as loja, a.trocado_em > a.criado_em as trocou,
+                 to_char(a.trocado_em at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') as em,
+                 to_char(a.trocado_em at time zone ${FUSO_SQL}, 'HH24:MI') as hora
+            from mister_aprovacao a
+            join colaborador c on c.id = a.colaborador_id and c.tenant_id = a.tenant_id
+            left join funcao f on f.id = c.funcao_id
+            left join perfil_acesso p on p.id = c.perfil_acesso_id
+            left join unidade u on u.id = c.unidade_id and u.tenant_id = c.tenant_id
+           where a.trocado_em > clock_timestamp() - make_interval(hours => ${PIN_DE_APROVACAO_ABERTO_H}::int) ${so}
+           order by a.trocado_em desc
+           limit 500`),
+      );
+    } catch (e: any) {
+      if (semTabela(e)) return [];
+      throw e;
+    }
   }
 
   /**

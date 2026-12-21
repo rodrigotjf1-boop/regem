@@ -60,6 +60,7 @@ const DO_AVISO: Record<string, Area> = {
   ponto_oficial_parou: 'Pessoas',
   telefone_ligado: 'Tecnologia e dados',
   acesso_encerrado: 'Tecnologia e dados',
+  pin_de_aprovacao: 'Tecnologia e dados',
   // As sugestões (os padrões que o Mister percebe).
   impressora_antes_do_fechamento: 'Tecnologia e dados',
   avisos_sem_resposta: 'Delivery e aplicativos',

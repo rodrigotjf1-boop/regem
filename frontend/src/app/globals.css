@@ -179,6 +179,12 @@ input[data-senha-sem-salvar] {
   }
 }
 
+/* O fundo de uma janela cobre a tela inteira. Filho de um bloco `space-y-*`, ele ganhava a margem do espaçamento da página e
+   deixava uma faixa acesa no topo, com a janela 20 px abaixo do lugar. Vale para a gaveta, o diálogo e as janelas montadas à mão. */
+.fixed.inset-0 {
+  margin: 0 !important;
+}
+
 /* Recolhido (só ≥860px): esconde textos, centraliza ícones, rótulo de grupo vira divisor */
 @media (min-width: 860px) {
   .shell[data-collapsed='true'] .shell-label,
