@@ -253,6 +253,44 @@ execução não veem as regras da loja.
 - **Diferenças do protótipo:** a conversa ligada fica ao lado do formulário (embaixo no estreito, primeiro a conversa); os
   cartões têm uma marca cada um, para guardar só parte; a regra corrigida continua à vista, como "não entrou".
 
+### 9.1 Como ficou no Mister (E5, 21/12/2026)
+
+- **Nasce desligado:** as três ferramentas só entram na conversa com `MISTER_ESCALA=1` no serviço `regem-api`. A avaliação de
+  regressão do Mister (Console da DMS) as enxerga sempre: são os casos c154 a c162, numa loja de teste com sete pessoas.
+- **`escala_do_periodo`** só lê e roda junto com as outras consultas: até 45 dias de cada vez; até 7 dias vão os nomes de quem
+  trabalha, num período maior vai a conta por função. "Quanta gente falta" soma as vagas em aberto e o que fica abaixo do mínimo do
+  dia (no mesmo grupo de funções vale o maior dos dois). Com `conferir`, vem a conferência da lei e das regras (a mesma do
+  "Conferir"). Depois do último turno de uma pessoa, o dia é "sem escala", não folga.
+- **Quem cobre** (`quem_faltou`): quem é da mesma função (ou cobre pela regra "quem cobre"), não trabalha no dia e cabe na lei e nas
+  regras obrigatórias. O aviso da lei vai junto (o sábado que tira a 2ª folga da semana na 5x2, que a lei aceita com convenção ou
+  acordo). Também vão quem está de folga mas é de outra função e os intermitentes, com o link "Oferecer o turno" para a tela Escalas.
+  O Mister não põe ninguém no turno sozinho: para trocar, ele oferece a ação "trocar turno" que já existe.
+- **`regras_da_escala`**: sem pedido, lista as regras que valem, e as da lei sempre. Com pedido, faz a mesma leitura da E4 (o Haiku
+  5.5 e, se preciso, uma releitura pelo Sonnet 5.5), pela chave de IA da empresa e com o teto de gasto dela. Não conta as 60
+  mensagens da tela e não depende de a conversa estar ligada na tela: quem liga no Mister é a `MISTER_ESCALA`. O "Vou fazer" é
+  montado pelo Regem, só com o que a pessoa disse e ainda não vale: no máximo 8 regras e 850 letras. A sugestão da IA volta para ela
+  oferecer, sem entrar. A regra só é guardada com o "Autorizar" de quem pediu, em até 15 minutos, conferido com o acesso de agora. Ela
+  fica marcada "pelo Mister" (`origem = 'mister'`) e a frase sai só do que a pessoa escreveu. Pela conexão por QR Code não há botão,
+  então a regra é recusada com o motivo.
+- **`montar_escala`**:
+  - `montar`: o período vai de amanhã até 100 dias, com quem fica de fora (pelo nome) e o modo da E3. O Mister espera a prévia por
+    até 25 segundos e conta o resultado: as regras cumpridas, o que não foi cumprido, os turnos sem gente e quem muda. O link "Ver a
+    prévia" (`/escala/montar?montagem=<id>`) abre a mesma tela. Nada muda na escala.
+  - `publicar`: pega a última montagem da pessoa nas últimas 24 horas e monta o "Vou fazer" (o mesmo da página do PIN). A
+    confirmação é pela página "Abrir para confirmar", com o PIN de aprovação, em até 30 minutos.
+  - Na hora de fazer, confere de novo: quem pediu, o PIN, a chave ligada, o perfil e a loja de agora. A escala que mudou depois da
+    montagem recusa sem gravar nada. A resposta traz "Quem precisa saber" (até 8 pessoas; o resto fica em Escalas).
+- **Quem usa:** o presidente; o gerente com "Escalas" no perfil, na loja dele (montar e guardar pedem "criar"; publicar pede o PIN
+  dele). As três esperam o PIN da sessão quando ela está pendente, como os outros dados de pessoas.
+- **Diferenças do protótipo ("No Mister"):**
+  - Montar com uma regra nova ("a Bia entra de férias de 08 a 21") leva dois passos: primeiro o "Autorizar" da regra, depois a
+    montagem. O montador só usa a regra guardada (EC-3).
+  - "Alguém folgou fora da escala" também pede o "Autorizar" antes de anotar, e não "Anotei" direto. As duas opções saem de "monta
+    de novo" no modo das preferências.
+  - "oferece" (o turno aos intermitentes) e "Ver a vaga sugerida" ficam na tela: o Mister manda o link, não oferece nem sugere a
+    vaga CLT pela conversa.
+  - Avisar cada pessoa continua com a loja (EC-9).
+
 ## 10. Fases
 
 | Fase | O que entrega | Migration | Depende |
@@ -261,7 +299,7 @@ execução não veem as regras da loja.
 | **E2 · O montador** | Montar o período, a prévia, os furos com as saídas, o "não cabe", publicar com o PIN | 1 (montagem) | E1 |
 | **E3 · O dia a dia** | O fato vira trava, a menor mudança, "quem precisa saber", furo → oferecer o turno | — | E2, frente 3 da Contratação |
 | **E4 · A conversa** | A IA na tela, "Entendi assim", as perguntas | na 606 | E1 |
-| **E5 · No Mister** | A conversa no WhatsApp e no app, a prévia pelo link | — | E2, E4 |
+| **E5 · No Mister** | Ler o período e quem cobre, as regras pelo "Autorizar", montar com a prévia pelo link e publicar com o PIN (§9.1); nasce desligado (`MISTER_ESCALA=1`) | — | E2, E4 |
 | Depois | Mandar a escala publicada à Secullum; preferências pelo app do colaborador | — | Secullum ligada |
 
 ## 11. Decisões (a recomendada primeiro)

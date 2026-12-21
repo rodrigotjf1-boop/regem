@@ -397,9 +397,10 @@ export class EscalaRegrasDaLojaService {
   /**
    * O "Está certo" da conversa (fase E4): as regras conferidas nos cartões e as que deixam de valer, de uma vez — ou tudo, ou nada.
    * A regra igual a uma que já vale não entra de novo: repetir o toque (a resposta se perdeu) não duplica (V149). Deixar de valer é
-   * pausar, com a versão que a conversa leu (V141): nada é apagado.
+   * pausar, com a versão que a conversa leu (V141): nada é apagado. `peloMister`: o "Autorizar" da conversa do WhatsApp (fase
+   * E5) — só o serviço dele passa isto; pela rota, a origem é sempre a da tela.
    */
-  async guardarConjunto(user: AuthUser, unidadeId: string | null | undefined, corpo: unknown) {
+  async guardarConjunto(user: AuthUser, unidadeId: string | null | undefined, corpo: unknown, peloMister = false) {
     const tenantId = user.tenantId;
     if (!corpo || typeof corpo !== 'object' || Array.isArray(corpo)) recusar('Mande as regras.');
     const sobra = Object.keys(corpo).filter((k) => !['lojaId', 'regras', 'pausar'].includes(k));
@@ -425,7 +426,7 @@ export class EscalaRegrasDaLojaService {
     const novas = regras.map((x: any) => {
       if (!x || typeof x !== 'object' || Array.isArray(x) || 'versao' in x || 'situacao' in x) recusar('Regra inválida na lista.');
       if (x.origem !== 'conversa' && x.origem !== 'sugestao') recusar('Estas regras vêm da conversa.');
-      return this.lerCorpo(x, ids);
+      return this.lerCorpo(peloMister ? { ...x, origem: 'mister' } : x, ids);
     });
     const feito = await this.db.transaction(async (tx: any) => {
       await this.reservarVagas(tx, tenantId, loja.id, 0);

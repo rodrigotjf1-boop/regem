@@ -29,6 +29,7 @@ import { MisterNotasService } from './mister-notas.service';
 import { MisterFerramentasService } from './mister-ferramentas.service';
 import { MisterTelasService } from './mister-telas.service';
 import { MisterTarefasService } from './mister-tarefas.service';
+import { MisterEscalaService } from './mister-escala.service';
 import { MisterPinFaladoService } from './mister-pin-falado.service';
 import { MisterAprendizadoService } from './mister-aprendizado.service';
 import { MisterAprendizadoController } from './mister-aprendizado.controller';
@@ -133,6 +134,8 @@ import { MisterModule } from './mister.module';
     MisterTelasService,
     // Versão 10, C4: fazer uma tarefa pelo mapa (a escrita pela própria API, com o bilhete preso ao método e ao corpo).
     MisterTarefasService,
+    // A escala pela conversa (fase E5): ler o período, guardar regras, montar a prévia e publicar com o PIN.
+    MisterEscalaService,
     // Versão 10, C5: falar o PIN (ligar pela página do PIN; o áudio conferido pelo código, antes da fila e da IA).
     MisterPinFaladoService,
     // Versão 10, C7: aprender pela tarefa feita (os exemplos da empresa; Mister › O que aprendi).

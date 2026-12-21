@@ -129,6 +129,7 @@ import { ONDE_VER_O_GASTO, TIPOS_DO_MARKETING, dentroDaJanelaDoWhatsapp, nomeDoM
 import { WhatsappGastoService } from '../whatsapp/whatsapp-gasto.service';
 import { FRANQUIA_DO_ATENDIMENTO, FRASE_DO_ESTIMADO, LinhaSomada, mesesAntes, primeiroDoMes, projecaoDoMes, resumoDasLinhas, ultimoDoMes } from '../whatsapp/whatsapp-gasto';
 import { ASSUNTOS_DO_LINK, AssuntoDoLink, TELA_DO_ASSUNTO, acharPessoa, enderecoDoApp, mensagemDoLink, resumoDaContagem } from './link-de-conferencia';
+import { FERRAMENTAS_DA_ESCALA, type FerramentaDaEscala } from './mister-escala';
 import { MisterPropostasService, PropostaPendente } from './mister-propostas.service';
 import { MisterTelasService } from './mister-telas.service';
 import { MOTIVO_NAO_TEM, SIGA_DO_QUE_FALTA, comMotivo, motivoDoPerfil } from './mister-motivo';
@@ -257,7 +258,7 @@ const GRUPOS_DE_CLIENTES: ReadonlyArray<[string, string]> = [
   ['inativos', 'Inativos'],
 ];
 
-export const FERRAMENTAS_DE_PESSOAS: readonly string[] = ['equipe_do_dia', 'faltas_e_horas'];
+export const FERRAMENTAS_DE_PESSOAS: readonly string[] = ['equipe_do_dia', 'faltas_e_horas', ...FERRAMENTAS_DA_ESCALA];
 export const SESSAO_PEDE_PIN = 'Os dados das pessoas esperam o PIN: o link para confirmar vai logo depois desta resposta. Diga isso em uma frase.';
 /** ERR-641: a correção do boleto lançado com a sessão com PIN vencida. */
 export const DOCUMENTO_PEDE_PIN = 'O documento espera o PIN: o link para confirmar vai logo depois desta resposta. Diga isso em uma frase.';
@@ -768,6 +769,10 @@ export class MisterFerramentasService {
         return this.pinFalado ? this.pinFalado(e, en) : Promise.resolve(recusa('O PIN falado ainda não está disponível neste servidor.'));
       case 'fazer_no_regem':
         return this.tarefas ? this.tarefas(e, en, loja) : Promise.resolve(recusa('As tarefas do Mister ainda não estão disponíveis neste servidor.'));
+      case 'escala_do_periodo':
+      case 'regras_da_escala':
+      case 'montar_escala':
+        return this.escalaDaLoja ? this.escalaDaLoja(nome, e, en, loja) : Promise.resolve(recusa('A escala pela conversa ainda não está disponível neste servidor.'));
     }
   }
 
@@ -928,6 +933,11 @@ export class MisterFerramentasService {
   private tarefas: ((e: EscopoDoMister, en: Record<string, unknown>, loja: { atual: string | null; nome: string }) => Promise<ResultadoDaFerramenta>) | null = null;
   registrarTarefas(f: (e: EscopoDoMister, en: Record<string, unknown>, loja: { atual: string | null; nome: string }) => Promise<ResultadoDaFerramenta>): void {
     this.tarefas = f;
+  }
+  // A escala pela conversa (fase E5: ler o período, as regras da loja, montar e publicar), pelo `MisterEscalaService`.
+  private escalaDaLoja: ((nome: FerramentaDaEscala, e: EscopoDoMister, en: Record<string, unknown>, loja: { atual: string | null; nome: string }) => Promise<ResultadoDaFerramenta>) | null = null;
+  registrarEscala(f: (nome: FerramentaDaEscala, e: EscopoDoMister, en: Record<string, unknown>, loja: { atual: string | null; nome: string }) => Promise<ResultadoDaFerramenta>): void {
+    this.escalaDaLoja = f;
   }
 
   /**

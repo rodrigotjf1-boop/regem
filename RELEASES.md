@@ -35,7 +35,9 @@
   Escalas › "Montar escala": o Regem monta o período com a lei e as regras da loja, mostra a prévia (os turnos sem gente com o
   motivo, o que muda, os domingos) e publica com o PIN de aprovação; quando não cabe, diz o que trava e as saídas. Com escala
   no período, muda só o necessário. A conversa com IA (desligada em cada loja; o presidente liga, com o preço ao lado) escreve
-  as regras a partir da frase, e nada vale sem o "Está certo". Só pela
+  as regras a partir da frase, e nada vale sem o "Está certo". No Mister (desligado de fábrica: `MISTER_ESCALA=1` no
+  `regem-api` depois da avaliação de regressão), a mesma escala pela conversa: quem folga, quanta gente falta, quem cobre a
+  falta, guardar uma regra pelo "Autorizar", montar com a prévia pelo link e publicar com o PIN. Só pela
   nuvem: a escala publicada desce à loja pelo caminho de sempre. **Pede o `.exe`** pela mesma razão da linha de cima (a
   `escala_montagem` e a `escala_conversa` classificadas como só da nuvem). O pacote da API cresce uns 4,6 MB com o otimizador (`highs`, MIT), que o
   servidor da loja não usa.

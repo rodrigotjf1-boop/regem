@@ -15,6 +15,9 @@ import { MENSAGENS_POR_DIA } from '../../common/conversa-da-escala';
 import { FalhaDaIa } from '../ia/ia-empresa.service';
 import { EscalaConversaController } from './escala-conversa.controller';
 import { EscalaConversaService } from './escala-conversa.service';
+import { EscalaConsultaService } from './escala-consulta.service';
+import { MisterEscalaService } from '../mister/mister-escala.service';
+import { TEXTOS_DA_ESCALA } from '../mister/mister-escala';
 import { EscalaMontagemController } from './escala-montagem.controller';
 import { EscalaMontagemService } from './escala-montagem.service';
 import { EscalaRegrasDaLojaService } from './escala-regras-da-loja.service';
@@ -654,6 +657,187 @@ descrever('montar e publicar a escala · Postgres', () => {
       expect(await conversa.estado(paulo(), loja)).toMatchObject({ ligada: true, temIa: false });
       await conversa.ligar(paulo(), loja, { lojaId: loja, ligada: false });
       await expect(dizer('oi')).rejects.toMatchObject(codigo('CONVERSA_DESLIGADA'));
+    });
+  });
+
+  // E5: a escala pelo Mister — a leitura do período, quem cobre a falta, as regras pelo "Autorizar" e publicar pelo PIN, com as
+  // propostas do Mister falsas (o que se confere aqui é o que vai a elas e o que a execução faz no banco). Uma semana longe das outras.
+  describe('pelo Mister (E5)', () => {
+    const W = (n: number) => d(70 + n); // a segunda-feira dez semanas depois de SEG
+    const antesDaChave = process.env.MISTER_ESCALA;
+    const gravadas: any[] = [];
+    let semEscopo = false;
+    let consulta: EscalaConsultaService;
+    let mister: MisterEscalaService;
+    let leitura: (system: string) => Record<string, unknown> = () => ({});
+    const VER = { escalas: { ver: true } };
+    const VER_E_CRIAR = { escalas: { ver: true, criar: true } };
+    const escopo = (quem: 'paulo' | 'gerson', permissoes: Record<string, Record<string, boolean>> = {}) => ({
+      tenantId: T,
+      colaboradorId: gente[quem],
+      empresa: 'teste montar escala',
+      nome: quem === 'paulo' ? 'Paulo' : 'Gerson',
+      nivel: quem === 'paulo' ? 'presidente' : 'gerente',
+      lojas: [
+        { id: loja, nome: 'Centro' },
+        { id: lojaB, nome: 'Praia' },
+      ],
+      lojaUnica: false,
+      presa: null,
+      semLoja: false,
+      permissoes,
+      verValores: true,
+    }) as any;
+    const NA_LOJA = () => ({ atual: loja, nome: 'Centro' });
+    const pedir = (nome: 'escala_do_periodo' | 'regras_da_escala' | 'montar_escala', en: Record<string, unknown>, quem: any = escopo('paulo'), onde: any = NA_LOJA()) => mister.atender(nome, quem, en, onde);
+    const executar = (g: any, extra: Record<string, unknown> = {}) =>
+      mister.executar({ id: randomUUID(), tenantId: T, procedimento: g.procedimento, nivel: g.nivel, parametros: g.parametros, autorizadaPor: gente.paulo, ...extra });
+
+    beforeAll(async () => {
+      process.env.MISTER_ESCALA = '1';
+      // Segunda a sexta: Marta (gerente), Lia (atendente) e Rosa; a Dora de segunda a quinta e no sábado. O domingo fica sem ninguém.
+      // A segunda seguinte fecha a semana de todas: depois do último turno de uma pessoa, o dia é "sem escala", não folga.
+      for (const n of [0, 1, 2, 3, 4, 7]) for (const [p, posto] of [['marta', 'GE1'], ['lia', 'AT1'], ['rosa', 'AU1']] as const) await alocar(p, 70 + n, posto);
+      for (const n of [0, 1, 2, 3, 5, 7]) await alocar('dora', 70 + n, 'AU2');
+      const ia = {
+        temAcesso: async () => true,
+        pedir: async (_t: string, p: any) => ({ texto: JSON.stringify(leitura(p.system)), recusou: false, parou: 'end_turn' }),
+      } as any;
+      const conversa = new EscalaConversaService(db, regras, ia, registrar);
+      consulta = new EscalaConsultaService(db, regras, svc);
+      const ferramentas = { registrarEscala: () => undefined, escopoDaTela: async (_t: string, c: string) => (semEscopo ? null : escopo(c === gente.gerson ? 'gerson' : 'paulo', VER_E_CRIAR)) } as any;
+      const propostas = {
+        registrarEscala: () => undefined,
+        gravarDaConversa: async (tenantId: string, lojaId: string, avisoId: string, procedimento: string, nivel: string, parametros: any, prazoMin: number) => {
+          gravadas.push({ tenantId, lojaId, avisoId, procedimento, nivel, parametros: JSON.parse(JSON.stringify(parametros)), prazoMin });
+          return { id: randomUUID(), venceEm: new Date(Date.now() + prazoMin * 60_000) };
+        },
+      } as any;
+      mister = new MisterEscalaService(ferramentas, propostas, consulta, regras, conversa, svc);
+    });
+    afterAll(() => {
+      if (antesDaChave === undefined) delete process.env.MISTER_ESCALA;
+      else process.env.MISTER_ESCALA = antesDaChave;
+    });
+
+    it('o período: quem trabalha, quem folga e quanta gente falta (o mínimo da frente no fim de semana)', async () => {
+      const p = await consulta.periodo(T, loja, W(0), W(6));
+      expect(p.dias.map((x) => [x.trabalham.map((t) => t.nome), x.folgam, x.faltam])).toEqual([
+        [['Dora', 'Lia', 'Marta', 'Rosa'], [], 0],
+        [['Dora', 'Lia', 'Marta', 'Rosa'], [], 0],
+        [['Dora', 'Lia', 'Marta', 'Rosa'], [], 0],
+        [['Dora', 'Lia', 'Marta', 'Rosa'], [], 0],
+        [['Lia', 'Marta', 'Rosa'], ['Dora'], 0],
+        [['Dora'], ['Lia', 'Marta', 'Rosa'], 1],
+        [[], ['Dora', 'Lia', 'Marta', 'Rosa'], 1],
+      ]);
+      expect(p.dias[0].trabalham[1]).toEqual({ nome: 'Lia', funcao: 'Atendente', horario: '19:00 às 03:40' });
+      expect(p.dias[6].abaixoDoMinimo).toHaveLength(1);
+      await expect(consulta.periodo(T, loja, W(0), W(45))).rejects.toMatchObject(codigo('PERIODO_LONGO'));
+      await expect(consulta.periodo(T, lojaFora, W(0), W(6))).rejects.toMatchObject(codigo('LOJA_NAO_ENCONTRADA'));
+    });
+
+    it('quem cobre: o da mesma função que já trabalha não pode; a intermitente é caminho; sem turno, não há o que cobrir', async () => {
+      const seg = await consulta.quemCobre(T, loja, W(0), gente.lia);
+      expect(seg.turnos).toHaveLength(1);
+      expect(seg.turnos[0]).toMatchObject({ pessoa: 'Lia', naEscala: true, funcao: 'Atendente', horario: '19:00 às 03:40' });
+      const op = (seg.turnos[0] as any).opcoes;
+      expect(op).toMatchObject({ podem: [], intermitentes: ['Ivo'] });
+      // Quem trabalha no dia não aparece como livre (o resto da empresa depende dos outros testes).
+      expect(op.livresDeOutraFuncao.map((x: any) => x.nome)).toEqual(expect.not.arrayContaining(['Marta', 'Rosa', 'Dora']));
+      // No sábado, a Rosa é da função da Dora e trabalhou de segunda a sexta: pode, mas o sábado tira a 2ª folga da semana dela — a
+      // lei aceita com convenção ou acordo (aviso, não bloqueio), e o aviso vai junto para a IA dizer.
+      const sab = (await consulta.quemCobre(T, loja, W(5), gente.dora)).turnos[0] as any;
+      const rosa = sab.opcoes.podem.find((x: any) => x.nome === 'Rosa');
+      expect(rosa?.avisos.join(' ')).toMatch(/2 folgas por semana/);
+      expect((await consulta.quemCobre(T, loja, W(6), gente.lia)).turnos).toEqual([{ data: W(6), pessoa: 'Lia', naEscala: false }]);
+    });
+
+    it('a ferramenta: desligada, sem loja e sem perfil recusam; ler e quem cobre voltam montados pelo Regem', async () => {
+      delete process.env.MISTER_ESCALA;
+      expect(await pedir('escala_do_periodo', { de: W(0), ate: W(6) })).toEqual({ ok: false, dados: { erro: TEXTOS_DA_ESCALA.desligada } });
+      process.env.MISTER_ESCALA = '1';
+      expect(await pedir('escala_do_periodo', { de: W(0) }, escopo('paulo'), { atual: null, nome: '' })).toEqual({ ok: false, dados: { erro: TEXTOS_DA_ESCALA.qualLoja } });
+      expect((await pedir('escala_do_periodo', { de: W(0) }, escopo('gerson'))).ok).toBe(false);
+      expect((await pedir('escala_do_periodo', { de: W(0) }, escopo('gerson', VER))).ok).toBe(true);
+      expect((await pedir('montar_escala', { acao: 'montar', de: W(14), ate: W(20) }, escopo('gerson', VER))).ok).toBe(false);
+      expect((await pedir('regras_da_escala', { pedido: 'ninguém folga sexta' }, escopo('gerson', VER))).ok).toBe(false);
+
+      const r = await pedir('escala_do_periodo', { de: W(0), ate: W(6), conferir: true });
+      expect(r.ok).toBe(true);
+      expect(r.dados).toMatchObject({ loja: 'Centro', faltaDeGente: { total: 2, emQuantosDias: 2 }, conferencia: expect.objectContaining({ lei: expect.anything() }) });
+      expect((r.dados.dias as any[])[6].folgam).toEqual(['Dora', 'Lia', 'Marta', 'Rosa']);
+      expect((await pedir('escala_do_periodo', { de: W(0), ate: W(60) })).dados.erro).toContain('45 dias');
+
+      const c = await pedir('escala_do_periodo', { de: W(0), quem_faltou: 'lia' });
+      expect((c.dados.turnos as any[])[0]).toMatchObject({ pessoa: 'Lia', turno: 'Atendente, 19:00 às 03:40', intermitentes: { quantos: 1 } });
+      expect(c.abrir).toEqual([{ rotulo: 'Oferecer o turno', url: expect.stringMatching(/\/escala$/) }]);
+      expect((await pedir('escala_do_periodo', { de: W(0), quem_faltou: 'Zuleica' })).dados.erro).toContain('Não achei');
+      // A lista das regras: as que valem, e as da lei sempre.
+      const lista = await pedir('regras_da_escala', {});
+      expect((lista.dados.regras as string[]).length).toBeGreaterThan(0);
+      expect(lista.dados.daLei).toBeDefined();
+    });
+
+    it('a regra dita vira o "Vou fazer" com o botão; guardar é só com o "Autorizar" de quem pediu, e repetir não duplica', async () => {
+      leitura = (system) => {
+        const cod = (nome: string) => new RegExp(`^(P\\d+) ${nome}`, 'm').exec(system)?.[1] ?? '?';
+        const regra = { pessoas: [cod('Lia'), cod('Marta')], funcoes: [], turno: '', tipo_de_escala: '', dias: [], quantidade: 0, cobre: '', coberta: '', o_que: 'folga', de: '', ate: '', nome: '', forca: 'obrigatoria', vale_de: W(0), vale_ate: W(13), frase: 'a lia e a marta não folgam juntas', sugestao: false };
+        return { resposta: 'Entendi assim.', pergunta: '', periodo: { de: '', ate: '' }, fora: [], deixa_de_valer: [], regras: [{ tipo: 'nunca_juntas', ...regra }] };
+      };
+      const antesDe = (await regras.regrasVivas(T, loja)).length;
+      // A fala da pessoa vem do laço (`__origem`): a frase guardada sai só dela.
+      const r = await pedir('regras_da_escala', { pedido: 'a Lia e a Marta não folgam juntas nessas duas semanas', __origem: { falas: ['a Lia e a Marta não folgam juntas nessas duas semanas'] } });
+      expect(r.ok).toBe(true);
+      expect(r.dados.oQueVouFazer).toMatch(/^Guardar na escala da Centro:\n• Lia e Marta/);
+      expect(r.mensagens?.[0]).toMatchObject({ texto: expect.stringContaining('Autorizar'), botoes: expect.any(Array) });
+      const g = gravadas.pop();
+      expect(g).toMatchObject({ tenantId: T, lojaId: loja, procedimento: 'regras_da_escala', nivel: 'botao', prazoMin: 15, parametros: { colaboradorId: gente.paulo, nivel: 'presidente', loja } });
+      expect(g.parametros.regras).toEqual([expect.objectContaining({ tipo: 'nunca_juntas', origem: 'conversa', valeDe: W(0), valeAte: W(13) })]);
+      expect(await regras.regrasVivas(T, loja)).toHaveLength(antesDe); // nada guardado antes do "Autorizar"
+
+      expect(await executar(g, { autorizadaPor: gente.gerson })).toEqual({ feita: false, texto: TEXTOS_DA_ESCALA.soDeQuemPediu });
+      const feito = await executar(g);
+      expect(feito).toEqual({ feita: true, texto: expect.stringMatching(/^feito: guardei 1 regra na escala da Centro\./) });
+      const nova = (await regras.regrasVivas(T, loja)).filter((x: any) => x.tipo === 'nunca_juntas' && x.vale_de);
+      expect(nova.map((x: any) => [x.origem, x.frase])).toEqual([['mister', 'a lia e a marta não folgam juntas']]);
+      expect((await executar(g)).texto).toContain('isso já estava assim; nada mudou');
+      semEscopo = true;
+      expect(await executar(g)).toEqual({ feita: false, texto: TEXTOS_DA_ESCALA.acessoMudou });
+      semEscopo = false;
+    });
+
+    it('montar pelo Mister: a prévia (nada muda na escala) e o link; publicar pede o PIN e grava de uma vez', async () => {
+      expect((await pedir('montar_escala', { acao: 'montar', de: W(14), ate: W(20), pessoas_fora: ['Zuleica'] })).dados.erro).toContain('Não achei');
+      const entram = (await svc.preparo(T, loja)).pessoas.map((x) => x.nome);
+      expect(entram).toContain('Dora');
+      const r = await pedir('montar_escala', { acao: 'montar', de: W(14), ate: W(20), pessoas_fora: ['dora'] });
+      expect(r.ok).toBe(true);
+      expect(r.dados).toMatchObject({ loja: 'Centro', situacao: 'prévia pronta (nada mudou na escala)', pessoas: entram.length - 1, mudancas: 'o período ainda não tinha escala' });
+      expect(r.abrir?.[0]).toMatchObject({ rotulo: 'Ver a prévia', url: expect.stringMatching(/\/escala\/montar\?montagem=[0-9a-f-]{36}$/) });
+      const doPeriodo = () => q(`select count(*)::int as n from escala_alocacao where tenant_id = $1 and unidade_id = $2 and deleted_at is null and data between $3 and $4`, [T, loja, W(14), W(20)]).then((x) => x[0].n);
+      expect(await doPeriodo()).toBe(0);
+
+      // Quem não montou não tem o que publicar.
+      expect((await pedir('montar_escala', { acao: 'publicar' }, escopo('gerson', VER_E_CRIAR))).dados.erro).toBe(TEXTOS_DA_ESCALA.semMontagem);
+      const pub = await pedir('montar_escala', { acao: 'publicar' });
+      expect(pub.dados.oQueVouFazer).toMatch(/^Publicar a escala da Centro de /);
+      expect(pub.proposta).toMatchObject({ procedimento: 'publicar_escala', nivel: 'pin', botoes: [] });
+      const g = gravadas.pop();
+      expect(g).toMatchObject({ procedimento: 'publicar_escala', nivel: 'pin', prazoMin: 30, parametros: { colaboradorId: gente.paulo, loja, montagemId: expect.any(String) } });
+
+      expect(await executar({ ...g, nivel: 'botao' })).toEqual({ feita: false, texto: TEXTOS_DA_ESCALA.pedeOPin });
+      delete process.env.MISTER_ESCALA;
+      expect(await executar(g)).toEqual({ feita: false, texto: TEXTOS_DA_ESCALA.foiDesligada });
+      process.env.MISTER_ESCALA = '1';
+      expect(await doPeriodo()).toBe(0);
+      const feito = await executar(g);
+      expect(feito.feita).toBe(true);
+      expect(feito.texto).toMatch(/^feito: a escala da Centro de .* está publicada, com \d+ turnos/);
+      expect(await doPeriodo()).toBeGreaterThan(0);
+      expect((await executar(g)).texto).toContain('já estava publicada');
+      // Publicada, não há mais o que publicar.
+      expect((await pedir('montar_escala', { acao: 'publicar' })).dados.erro).toBe(TEXTOS_DA_ESCALA.semMontagem);
     });
   });
 });

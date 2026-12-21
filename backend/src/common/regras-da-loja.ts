@@ -406,7 +406,8 @@ export type EntradaDaConferencia = {
   hoje?: string;
 };
 
-export type OcorrenciaDaRegra = { data: string | null; pessoas: string[]; msg: string };
+/** `faltam`: só no mínimo do dia, quantas pessoas faltam naquele dia. */
+export type OcorrenciaDaRegra = { data: string | null; pessoas: string[]; msg: string; faltam?: number };
 
 export type ResultadoDaRegra = {
   regraId: string;
@@ -483,19 +484,16 @@ export function comOsFatos(dias: DiaNaConferencia[], regras: RegraNaConferencia[
   return out;
 }
 
-/**
- * Confere as regras da loja (só as que valem) no período [de, ate] e devolve, por regra, o que não foi cumprido.
- * Uma pessoa "folga" num dia quando não tem turno em loja nenhuma dentro do trecho em que está na escala (do primeiro ao último
- * turno dela na janela lida — antes de entrar e depois de sair não é folga). Dia em que a loja não abre não conta como folga,
- * e o dia de férias ou afastamento (o fato) também não. A cobertura (mínimo do dia e pausas) conta só os turnos desta loja.
- */
-export function conferirRegrasDaLoja(e: EntradaDaConferencia): ResultadoDaRegra[] {
-  const { de, ate } = e;
-  if (!ehDia(de) || !ehDia(ate) || ate < de) return [];
-  const regras = e.regras.filter(
-    (r) => r.situacao === 'valendo' && (!r.valeAte || r.valeAte >= de) && (!r.valeDe || r.valeDe <= ate),
-  );
+/** As regras que valem em algum dia do período. */
+export function regrasDoPeriodo(regras: RegraNaConferencia[], de: string, ate: string): RegraNaConferencia[] {
+  return regras.filter((r) => r.situacao === 'valendo' && (!r.valeAte || r.valeAte >= de) && (!r.valeDe || r.valeDe <= ate));
+}
 
+/**
+ * Quem trabalha, quem folga e quem está fora em cada dia da faixa lida: a mesma conta para a conferência das regras e para a
+ * consulta do período. `regras`: as do período (`regrasDoPeriodo`).
+ */
+export function quadroDaEscala(e: Pick<EntradaDaConferencia, 'de' | 'ate' | 'dias' | 'fechados'>, regras: RegraNaConferencia[]) {
   // Os dias fechados: os dias especiais e as regras "dia fechado".
   const fechados = new Set(e.fechados);
   for (const r of regras) {
@@ -503,13 +501,13 @@ export function conferirRegrasDaLoja(e: EntradaDaConferencia): ResultadoDaRegra[
     const p = r.params as { de: string; ate: string | null };
     for (const d of diasDe(p.de, p.ate ?? p.de)) fechados.add(d);
   }
-  // As ausências (férias, afastamento) e os fatos de cada pessoa.
-  const ausente = new Set<string>(); // `${pessoa}|${dia}`
+  // As ausências (férias, afastamento) de cada pessoa.
+  const ausencias = new Map<string, 'ferias' | 'afastamento'>(); // `${pessoa}|${dia}`
   for (const r of regras) {
     if (r.tipo !== 'fato') continue;
     const p = r.params as { colaboradorId: string; de: string; ate: string | null; oQue: TipoDeFato };
     if (p.oQue !== 'ferias' && p.oQue !== 'afastamento') continue;
-    for (const d of diasDe(p.de, p.ate ?? p.de)) ausente.add(`${p.colaboradorId}|${d}`);
+    for (const d of diasDe(p.de, p.ate ?? p.de)) ausencias.set(`${p.colaboradorId}|${d}`, p.oQue);
   }
 
   // Os turnos de cada pessoa por dia (qualquer loja) e os desta loja.
@@ -528,7 +526,7 @@ export function conferirRegrasDaLoja(e: EntradaDaConferencia): ResultadoDaRegra[
     }
     if (d.daLoja) {
       daLojaNoDia.set(d.data, [...(daLojaNoDia.get(d.data) ?? []), d]);
-      if (d.data >= de && d.data <= ate) naLoja.add(d.colaboradorId);
+      if (d.data >= e.de && d.data <= e.ate) naLoja.add(d.colaboradorId);
     }
   }
   const trabalha = (p: string, d: string) => trabalhaEm.has(`${p}|${d}`);
@@ -536,9 +534,24 @@ export function conferirRegrasDaLoja(e: EntradaDaConferencia): ResultadoDaRegra[
     const l = limites.get(p);
     return !!l && d >= l.primeiro && d <= l.ultimo;
   };
-  const estaAusente = (p: string, d: string) => ausente.has(`${p}|${d}`);
+  const ausencia = (p: string, d: string) => ausencias.get(`${p}|${d}`) ?? null;
+  const estaAusente = (p: string, d: string) => ausencias.has(`${p}|${d}`);
   /** Folga de verdade: está na escala, não trabalha, a loja abre e não é férias/afastamento. */
   const folga = (p: string, d: string) => naEscala(p, d) && !trabalha(p, d) && !fechados.has(d) && !estaAusente(p, d);
+  return { fechados, daLojaNoDia, limites, naLoja, trabalha, naEscala, ausencia, estaAusente, folga };
+}
+
+/**
+ * Confere as regras da loja (só as que valem) no período [de, ate] e devolve, por regra, o que não foi cumprido.
+ * Uma pessoa "folga" num dia quando não tem turno em loja nenhuma dentro do trecho em que está na escala (do primeiro ao último
+ * turno dela na janela lida — antes de entrar e depois de sair não é folga). Dia em que a loja não abre não conta como folga,
+ * e o dia de férias ou afastamento (o fato) também não. A cobertura (mínimo do dia e pausas) conta só os turnos desta loja.
+ */
+export function conferirRegrasDaLoja(e: EntradaDaConferencia): ResultadoDaRegra[] {
+  const { de, ate } = e;
+  if (!ehDia(de) || !ehDia(ate) || ate < de) return [];
+  const regras = regrasDoPeriodo(e.regras, de, ate);
+  const { fechados, daLojaNoDia, limites, naLoja, trabalha, naEscala, estaAusente, folga } = quadroDaEscala(e, regras);
   const nome = (p: string) => e.nomes.pessoas.get(p) ?? '(fora do cadastro)';
   const pessoasDo = (escopo: Escopo) =>
     (escopo === 'todas' ? [...naLoja] : escopo.filter((p) => limites.has(p))).sort((a, b) => nome(a).localeCompare(nome(b), 'pt-BR') || (a < b ? -1 : 1));
@@ -629,7 +642,8 @@ export function conferirRegrasDaLoja(e: EntradaDaConferencia): ResultadoDaRegra[
             extras += Math.max(0, cobrem.size - (c.aPartirDe - 1));
           }
           const conta = noGrupo.size + extras;
-          if (conta < p.quantidade) anotar(d, [], `${diaComNome(d)}: ${conta} de ${p.quantidade} em ${rotulo}.`);
+          if (conta < p.quantidade)
+            ocorrencias.push({ data: d, pessoas: [], msg: `${diaComNome(d)}: ${conta} de ${p.quantidade} em ${rotulo}.`, faltam: p.quantidade - conta });
         }
         break;
       }

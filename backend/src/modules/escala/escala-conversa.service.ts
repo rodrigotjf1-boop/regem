@@ -158,6 +158,24 @@ export class EscalaConversaService {
     return { ...r.leitura, restam: Math.max(0, MENSAGENS_POR_DIA - usadas) };
   }
 
+  /**
+   * A mesma leitura, pedida pelo Mister (fase E5): `texto` é o pedido inteiro e `falas`, o que a pessoa escreveu de fato (a frase da
+   * regra só sai dali). Não usa a contagem da tela: quem limita é o Mister (as perguntas por dia e o teto de gasto). Nada é gravado.
+   */
+  async entenderPeloMister(tenantId: string, unidadeId: string | null | undefined, texto: string, falas: string[], prazoMs: number): Promise<LeituraDaConversa & { loja: { id: string; nome: string } }> {
+    const loja = await this.regrasDaLoja.lojaDasRegras(tenantId, unidadeId);
+    const cadastro = await this.cadastro(tenantId, loja, await dataDaLoja(this.db, tenantId, loja.id), null);
+    const { leitura } = await this.lerComIa(tenantId, cadastro, texto.slice(0, MAX_LETRAS_DA_MENSAGEM), [], { falas, prazoMs });
+    return { ...leitura, loja };
+  }
+
+  /** As regras que valem hoje na loja, como o cartão as mostra. */
+  async regrasQueValem(tenantId: string, unidadeId: string | null | undefined): Promise<{ loja: { id: string; nome: string }; regras: CadastroDaConversa['regras'] }> {
+    const loja = await this.regrasDaLoja.lojaDasRegras(tenantId, unidadeId);
+    const cadastro = await this.cadastro(tenantId, loja, await dataDaLoja(this.db, tenantId, loja.id), null);
+    return { loja, regras: cadastro.regras };
+  }
+
   /** A vez do dia, reservada na mesma instrução que confere o teto e se a conversa está ligada (V98). */
   private async reservarMensagem(tenantId: string, loja: { id: string; nome: string }, hoje: string): Promise<number> {
     const [vez] = linhas(
@@ -226,9 +244,15 @@ export class EscalaConversaService {
    * A leitura: o modelo menor primeiro e, só quando uma regra não passou na conferência do Regem, o maior — uma vez, dentro do mesmo
    * prazo total. Vale a que deixou menos coisa sem virar regra.
    */
-  private async lerComIa(tenantId: string, cadastro: CadastroDaConversa, texto: string, antes: FalaDaConversa[]): Promise<{ leitura: LeituraDaConversa; modelo: string; leituras: number }> {
-    const ate = Date.now() + PRAZO_TOTAL_MS;
-    const falas = [...antes.filter((f) => f.de === 'eu').map((f) => f.texto), texto];
+  private async lerComIa(
+    tenantId: string,
+    cadastro: CadastroDaConversa,
+    texto: string,
+    antes: FalaDaConversa[],
+    doMister?: { falas: string[]; prazoMs: number },
+  ): Promise<{ leitura: LeituraDaConversa; modelo: string; leituras: number }> {
+    const ate = Date.now() + (doMister?.prazoMs ?? PRAZO_TOTAL_MS);
+    const falas = doMister?.falas ?? [...antes.filter((f) => f.de === 'eu').map((f) => f.texto), texto];
     const uma = async (modelo: string, prazoMs: number): Promise<LeituraDaConversa | null> => {
       const r = await this.ia.pedir(tenantId, {
         recurso: RECURSO_DA_CONVERSA,
@@ -245,7 +269,7 @@ export class EscalaConversaService {
     const primeiro = modeloDaLeitura();
     let leitura: LeituraDaConversa | null;
     try {
-      leitura = await uma(primeiro, PRAZO_DA_LEITURA_MS);
+      leitura = await uma(primeiro, Math.min(PRAZO_DA_LEITURA_MS, ate - Date.now()));
     } catch (e) {
       throw this.erroDaIa(e);
     }

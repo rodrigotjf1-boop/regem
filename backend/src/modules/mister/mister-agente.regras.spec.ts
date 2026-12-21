@@ -313,6 +313,10 @@ describe('Mister — o que o modelo recebe', () => {
       'fazer_no_regem',
       // Versão 10, C10b: o gráfico de qualquer consulta desta pergunta, desenhado pelo Regem.
       'grafico_livre',
+      // E5 da escala pela conversa: ler o período, as regras da loja, montar e publicar (fora da conversa até `MISTER_ESCALA=1`).
+      'escala_do_periodo',
+      'regras_da_escala',
+      'montar_escala',
       // Versão 6, M6j: a porta das ações.
       'propor_acao',
       // Versão 7, V7c: várias ações num pedido, com um botão só.
@@ -329,6 +333,9 @@ describe('Mister — o que o modelo recebe', () => {
     // C4: propor uma tarefa faz algo — não é consulta e vai sozinha.
     expect([ehConsulta('fazer_no_regem'), podeRodarJunto('fazer_no_regem')]).toEqual([false, false]);
     expect([ehConsulta('pin_falado'), podeRodarJunto('pin_falado')]).toEqual([false, false]);
+    // E5: ler a escala é consulta e roda junto; guardar regra e montar/publicar fazem algo e vão sozinhas.
+    expect([ehConsulta('escala_do_periodo'), podeRodarJunto('escala_do_periodo')]).toEqual([true, true]);
+    for (const n of ['regras_da_escala', 'montar_escala']) expect([n, ehConsulta(n), podeRodarJunto(n)]).toEqual([n, false, false]);
     // Versão 4, M4d (mig 452): o "fica de olho" e o lembrete marcam — não leem dado para responder — e vão um de cada vez.
     for (const n of ['ficar_de_olho', 'lembrete', 'regras', 'meus_avisos', 'lista_de_compras', 'refazer_grafico', 'grafico_livre', 'propor_acao', 'propor_plano', 'abrir_no_regem'])
       expect([n, ehConsulta(n), podeRodarJunto(n)]).toEqual([n, false, false]);

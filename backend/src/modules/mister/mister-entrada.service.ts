@@ -19,6 +19,7 @@ import { ehAcaoDoMister } from './mister-acoes';
 import { PROCEDIMENTO_DO_PLANO } from './mister-plano';
 import { PROCEDIMENTO_DO_PEDIDO } from './mister-pedido';
 import { PROCEDIMENTO_DA_TAREFA } from './mister-tarefas';
+import { PROCEDIMENTOS_DA_ESCALA } from './mister-escala';
 import type { ListaLida } from './mister-lista';
 import {
   CODIGOS_ERRADOS_JANELA_MIN,
@@ -110,7 +111,7 @@ const MENSAGEM_VELHA_MS = 7 * 24 * 60 * 60 * 1000;
  * plano, o pedido ao presidente e a tarefa pelo mapa. As outras (os avisos), só o presidente.
  */
 export function decididaPorQuemPediu(procedimento: unknown): boolean {
-  return ehAcaoDoMister(procedimento) || [PROCEDIMENTO_DO_PLANO, PROCEDIMENTO_DO_PEDIDO, PROCEDIMENTO_DA_TAREFA].includes(String(procedimento) as never);
+  return ehAcaoDoMister(procedimento) || [PROCEDIMENTO_DO_PLANO, PROCEDIMENTO_DO_PEDIDO, PROCEDIMENTO_DA_TAREFA, ...PROCEDIMENTOS_DA_ESCALA].includes(String(procedimento) as never);
 }
 
 /** M3a (versão 3 do protótipo): a foto ou o documento que chegou na conversa. O arquivo se baixa pelo `id` da Meta. */

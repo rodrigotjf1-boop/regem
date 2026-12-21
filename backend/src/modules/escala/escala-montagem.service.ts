@@ -71,7 +71,7 @@ export const TEXTOS_DA_MONTAGEM = {
 
 type MotivoDoErro = 'sem_tempo' | 'sem_pessoas' | 'defeito' | 'erro';
 
-type PessoaLida = PessoaDaMontagem & { funcao: string; motivo: string | null };
+type PessoaLida = PessoaDaMontagem & { funcao: string; intermitente: boolean; motivo: string | null };
 
 type Lido = {
   loja: { id: string; nome: string };
@@ -124,7 +124,7 @@ export class EscalaMontagemService {
    * As pessoas da loja e a vaga de cada uma: o posto (com a função) e o turno que ela mais usa na escala desta loja, dos últimos 60
    * dias em diante; sem nenhum, os da última "Gerar escala". `motivo`: por que não entra na montagem.
    */
-  private async genteDaLoja(tenantId: string, lojaId: string, hoje: string, exec: any): Promise<PessoaLida[]> {
+  async genteDaLoja(tenantId: string, lojaId: string, hoje: string, exec: any): Promise<PessoaLida[]> {
     const r = linhas(
       await exec.execute(sql`
         with usada as (
@@ -175,6 +175,7 @@ export class EscalaMontagemService {
       domingoQuinzenal: c.domingo_quinzenal === true,
       menor18: c.menor_18 === true,
       admissaoPendente: c.admissao_pendente === true,
+      intermitente: c.vinculo === 'intermitente',
       motivo:
         c.vinculo === 'intermitente'
           ? 'Intermitente: entra pelo turno oferecido, não pela montagem.'
@@ -687,8 +688,37 @@ export class EscalaMontagemService {
     if (m.situacao === 'publicada') return { ...(m.publicacao as Publicacao), repetido: true };
     if (m.situacao !== 'pronta') throw conflito('Esta montagem não está pronta para publicar.', 'NAO_PRONTA');
     await this.conferirPin(user, loja.id, m.id, c.pin);
+    return this.gravarDeUmaVez(user, loja, m.id, c.criarVagas === true);
+  }
+
+  /**
+   * Publicar pelo Mister (fase E5): o PIN de aprovação já foi conferido na página dele ("Abrir para confirmar"), com as tentativas e
+   * a trava de lá. Daqui em diante é a mesma gravação da tela, com as mesmas conferências.
+   */
+  async publicarComOPinConferido(user: AuthUser, unidadeId: string | null | undefined, idBruto: string, criarVagas: boolean) {
+    const loja = await this.regrasDaLoja.lojaDasRegras(user.tenantId, unidadeId);
+    const m = await this.linhaDaMontagem(user.tenantId, loja.id, idBruto);
+    if (m.situacao === 'publicada') return { ...(m.publicacao as Publicacao), repetido: true };
+    if (m.situacao !== 'pronta') throw conflito('Esta montagem não está pronta para publicar.', 'NAO_PRONTA');
+    return this.gravarDeUmaVez(user, loja, m.id, criarVagas);
+  }
+
+  /** A última montagem que esta pessoa fez nesta loja e que ainda não foi publicada (nas últimas 24 horas), ou nulo. */
+  async ultimaDaPessoa(tenantId: string, unidadeId: string | null | undefined, colaboradorId: string): Promise<string | null> {
+    const loja = await this.regrasDaLoja.lojaDasRegras(tenantId, unidadeId);
+    const [m] = linhas(
+      await this.db.execute(sql`
+        select m.id::text as id, m.situacao from escala_montagem m
+         where m.tenant_id = ${tenantId}::uuid and m.unidade_id = ${loja.id}::uuid and m.criado_por = ${colaboradorId}::uuid
+           and m.criado_em >= clock_timestamp() - make_interval(hours => ${PRONTA_VENCE_H})
+         order by m.criado_em desc, m.id limit 1`),
+    );
+    return m && m.situacao !== 'publicada' ? String(m.id) : null;
+  }
+
+  private async gravarDeUmaVez(user: AuthUser, loja: { id: string; nome: string }, id: string, criarVagas: boolean): Promise<Publicacao & { repetido: boolean }> {
     try {
-      return await repetirNoImpasse(() => this.db.transaction((tx: any) => this.gravar(tx, user, loja, m.id, c.criarVagas === true)));
+      return await repetirNoImpasse(() => this.db.transaction((tx: any) => this.gravar(tx, user, loja, id, criarVagas)));
     } catch (e) {
       // Outra gravação ocupou o posto no meio (o índice da escala): a montagem não vale mais.
       if (codigoDoPg(e) === '23505') throw conflito(TEXTOS_DA_MONTAGEM.escalaMudou, 'ESCALA_MUDOU');

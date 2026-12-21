@@ -94,9 +94,9 @@ describe('as marcas de cache do pedido do Mister', () => {
  * pequeno passa; uma ferramenta nova ou um parágrafo novo pede atualizar o número aqui, no mesmo PR.
  */
 const RETRATO = {
-  letrasDasInstrucoes: 48_414,
-  letrasDasFerramentas: 107_827,
-  ferramentas: 63,
+  letrasDasInstrucoes: 48_764,
+  letrasDasFerramentas: 111_638,
+  ferramentas: 66,
   ferramentasDaConversa: 56,
 };
 
