@@ -1,4 +1,5 @@
 import { sql } from 'drizzle-orm';
+import { uniformeGuardado, type Uniforme } from './uniforme';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -44,13 +45,15 @@ export interface AjusteDaAssinatura {
   prazoDias: 3 | 7 | 15;
   regrasTexto: string | null;
   regrasVersao: string | null;
+  /** O uniforme da loja (mig 607), já conferido; nulo = a loja não escreveu. */
+  uniforme: Uniforme | null;
 }
 
 export async function lerAjusteDaAssinatura(conn: any, tenantId: string, lojaId: string): Promise<AjusteDaAssinatura> {
   const [l] = linhas(
     await conn.execute(sql`
       select assinatura_eletronica, assinante_loja_id::text as assinante, assinatura_prazo_dias as prazo,
-             regras_loja_texto, to_char(regras_loja_versao, 'YYYY-MM-DD') as regras_versao
+             regras_loja_texto, to_char(regras_loja_versao, 'YYYY-MM-DD') as regras_versao, uniforme
         from contratacao_ajuste where tenant_id = ${tenantId}::uuid and unidade_id = ${lojaId}::uuid`),
   );
   const prazo = Number(l?.prazo);
@@ -60,6 +63,7 @@ export async function lerAjusteDaAssinatura(conn: any, tenantId: string, lojaId:
     prazoDias: prazo === 3 || prazo === 15 ? prazo : 7,
     regrasTexto: l?.regras_loja_texto ?? null,
     regrasVersao: l?.regras_versao ?? null,
+    uniforme: uniformeGuardado(l?.uniforme),
   };
 }
 

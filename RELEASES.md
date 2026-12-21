@@ -22,6 +22,17 @@
 > inclusive o marcado "depois do `.exe` 1.30.21" — a loja que só atualiza pelo ícone não tem nada disto. O que entrar depois do
 > #1824 vai marcado "**depois do `.exe` 1.30.22**".
 
+- **A API na linha 11 do NestJS, com o Express 5 (21/12; sem migration) — depois do `.exe` 1.30.22; vale na nuvem com o deploy
+  do merge e, na loja, com o próximo `.zip`.** Nada muda para quem usa. O pedido sem corpo continua chegando às rotas como `{}`
+  (`backend/src/common/corpo-vazio.middleware.ts`) e a consulta com colchetes (`?a[b]=1`) continua sendo lida. Sem `.exe`.
+
+- **O próximo plano de conteúdo pedido pelo Mister (P55; 21/12; mig 603, só nuvem) — depois do `.exe` 1.30.22; vale na nuvem
+  com o deploy do merge; PEDE `.exe`.** O presidente toca em "Pedir um igual" no aviso do plano acabando (no WhatsApp ou em
+  "Para você") e o Liame monta o próximo plano; o Mister conta só a quem pediu. A permissão nova `marketing.plano.atender`
+  (opcional e desligada), as rotas da porta e as rotinas são só da nuvem; nasce desligado pela marca `MISTER_PEDIDO_DE_PLANO=1`. A
+  tabela nova (`marketing_pedido_plano`) é `@cloud-only` e entra no `SO_NUVEM` do `backend/edge/sync-daemon.mjs` (V21 — por
+  isso o `.exe`). Nada roda no servidor da loja.
+
 - **Mister: o PIN ou a senha escritos na conversa não ficam guardados (21/12; sem migration) — depois do `.exe` 1.30.22; vale na
   nuvem com o deploy do merge e não muda nada na loja.** O número vira "••••" antes de a pergunta ser gravada: não fica no banco,
   não vai à IA nem à memória, e não volta na resposta. O Mister avisa que o PIN só se digita na página do Regem.
@@ -49,6 +60,12 @@
   alíquota e ela desce à loja na `fiscal_config`; as colunas novas da `produto` e da `fiscal_config` entram no servidor da loja pela
   reconciliação do sync (sem mudar o daemon). **Pede o `.zip`** (a nota do servidor da loja é montada pelo código dele) **antes de
   01/03/2027**. Sem `.exe`. A migration é das duas pontas: na nuvem ANTES do merge; na loja, entra com o `.zip`.
+- **Vencimentos, fase V1: os papéis da loja com o vencimento e o último dia seguro (21/12; mig 602, só nuvem) — depois do `.exe`
+  1.30.22; vale na nuvem com o deploy do merge.** Item novo do menu "Vencimentos" (presidente e gerente): a lista dos papéis com
+  as duas datas, guardar com a foto ou o PDF, "Estou resolvendo", "Já renovei" com o comprovante, o pedido de manutenção e "O que
+  esta loja precisa ter"; o aviso do último dia seguro pelo Mister. As tabelas são só da nuvem (o servidor da loja pula a
+  migration e a tela diz que precisa de internet) e entram na lista só-nuvem do `sync-daemon.mjs`: **pede o `.zip` (o código do
+  servidor) e o próximo `.exe`** (o daemon do sincronismo mudou).
 - **A biblioteca do banco (drizzle-orm) na versão 0.45 (20/12; sem migration) — depois do `.exe` 1.30.22; vale na nuvem com o
   deploy do merge e, na loja, com o próximo `.zip`.** Nada muda para quem usa. O erro e as datas do banco chegam aos serviços como
   antes, por um arquivo só (`backend/src/db/contrato-do-banco.ts`). Sem `.exe`: o sincronismo não usa essa biblioteca.
@@ -211,6 +228,10 @@
   o termo de imagem e voz e as cláusulas comuns sem brecha. Tudo do `ContratoModule` e do `EsocialModule`, que não sobem no
   servidor da loja (`edge-manifest.ts`); as duas telas mudadas (o Registro no eSocial e a gaveta do contrato) só funcionam na
   nuvem. Vale com o deploy do merge.
+- **Contratação: o termo do uniforme (21/12; mig 607, só nuvem) — NÃO pede `.zip`, `.exe` nem APK.** O uniforme da loja nos
+  Ajustes da Contratação, o termo no envelope da admissão e a ficha de entregas. Tudo do `ContratacaoModule` e do
+  `ContratoModule`, que não sobem no servidor da loja (`edge-manifest.ts`); a coluna nova fica em `contratacao_ajuste`, que já é
+  `@cloud-only` e está no `SO_NUVEM`. Vale com o deploy do merge.
 - **Contratação: a conta do vale-transporte (21/12; mig 600, só nuvem) — NÃO pede `.zip`, `.exe` nem APK.** A conta do dia do
   intermitente desconta o vale do turno (até 6% das horas, nunca mais que o vale) e a parte nova Pessoas › Contratação ›
   Vale-transporte faz a conta do mês do CLT (crédito, desconto e o que a loja paga). As colunas novas ficam em tabelas que já são

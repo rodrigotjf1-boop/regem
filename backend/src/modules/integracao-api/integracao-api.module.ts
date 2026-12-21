@@ -12,6 +12,7 @@ import { ProducaoIntegracaoService } from './producao-integracao.service';
 import { AtendimentoIntegracaoService } from './atendimento-integracao.service';
 import { AudienciasIntegracaoService } from './audiencias-integracao.service';
 import { MarketingResumoIntegracaoService } from './marketing-resumo-integracao.service';
+import { MarketingPedidoPlanoIntegracaoService } from './marketing-pedido-plano-integracao.service';
 import { DmsIdController } from './dms-id.controller';
 import { ManifestoController } from './manifesto.controller';
 import { DmsIdService } from './dms-id.service';
@@ -62,6 +63,8 @@ import { RegistroDaIntegracao } from './registro-da-integracao.middleware';
     AudienciasIntegracaoService,
     // Liame (mig 541, PC11a): o resumo do marketing que o Liame grava para o Mister, e a rotina da guarda (13 meses).
     MarketingResumoIntegracaoService,
+    // Liame (mig 603, P55): o pedido de plano pelo Mister — o aviso ao Liame, a busca, a resposta, o prazo e a guarda.
+    MarketingPedidoPlanoIntegracaoService,
     // Hub DMS (F3, mig 329): o DMS ID e a troca automática do `rgm_it_` pela ligação.
     DmsIdService,
     LigacaoIntegracaoService,
@@ -72,6 +75,6 @@ import { RegistroDaIntegracao } from './registro-da-integracao.middleware';
 })
 export class IntegracaoApiModule implements NestModule {
   configure(consumer: MiddlewareConsumer): void {
-    consumer.apply(RegistroDaIntegracao).forRoutes({ path: 'integracao/*', method: RequestMethod.ALL });
+    consumer.apply(RegistroDaIntegracao).forRoutes({ path: 'integracao/*resto', method: RequestMethod.ALL });
   }
 }

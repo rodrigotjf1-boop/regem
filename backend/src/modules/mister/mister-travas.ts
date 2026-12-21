@@ -30,8 +30,20 @@ export const MOTIVO_NA_TRILHA: Record<PorQueSegurou, string> = {
   calado: 'a_pessoa_calou',
 };
 
-/** Os avisos obrigatórios que já existem, pelo tipo. Os que faltam (nota parada, acesso suspeito, prazo da lei) entram aqui. */
-export const AVISOS_OBRIGATORIOS = ['servidor_sem_sinal', 'telefone_ligado', 'acesso_encerrado', 'pin_de_aprovacao', 'certificado', 'chave_ia'] as const;
+/**
+ * Os avisos obrigatórios que já existem, pelo tipo. Os que faltam (nota parada, acesso suspeito) entram aqui. O prazo da lei
+ * entrou com Vencimentos (V1, VD-4, decisão do dono de 21/12/2026): o último dia seguro da licença, da taxa e da segurança
+ * contra incêndio (`vencimento_da_lei`).
+ */
+export const AVISOS_OBRIGATORIOS = [
+  'servidor_sem_sinal',
+  'telefone_ligado',
+  'acesso_encerrado',
+  'pin_de_aprovacao',
+  'certificado',
+  'chave_ia',
+  'vencimento_da_lei',
+] as const;
 export const ehAvisoObrigatorio = (tipo: unknown): boolean => (AVISOS_OBRIGATORIOS as readonly string[]).includes(String(tipo));
 
 /** Quantas já saíram para a pessoa (sem as obrigatórias) → o que barra a próxima, ou null quando ela pode sair. */

@@ -1,0 +1,175 @@
+// CLIENTE DA API DE VENCIMENTOS (fase V1; protótipo `mockups/regem-vencimentos.html`, VD-1 a VD-9; mig 602). Fica fora do
+// `api.ts` (arquivo de todos) e repete o essencial do `req` dele, como o da contratação: o cookie da nuvem ou o Bearer, a loja
+// em uso no `X-Unidade-Id`, a sessão expirada (401) que volta ao "Entrar", o 429 em português (ERR-514), o 413 do arquivo e o
+// erro com o `code` do servidor. Só nuvem (VD-8).
+import { ApiError, MSG_MUITAS_CHAMADAS, apiBase, clearToken, getJwt, getUnidadeAtual } from './api';
+
+function sessaoExpirou() {
+  clearToken();
+  if (typeof window !== 'undefined' && !window.location.pathname.startsWith('/entrar')) {
+    window.location.href = '/entrar?expirada=1';
+  }
+}
+
+async function pedir(caminho: string, opcoes: RequestInit = {}, comoArquivo = false): Promise<any> {
+  const token = getJwt();
+  const ehFormulario = typeof FormData !== 'undefined' && opcoes.body instanceof FormData;
+  let res: Response;
+  try {
+    res = await fetch(`${apiBase()}${caminho}`, {
+      ...opcoes,
+      credentials: 'include',
+      headers: {
+        // O envio do arquivo vai sem o Content-Type: o navegador põe o `multipart/form-data` com a fronteira.
+        ...(ehFormulario || comoArquivo ? {} : { 'Content-Type': 'application/json' }),
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        ...(getUnidadeAtual() ? { 'X-Unidade-Id': getUnidadeAtual() as string } : {}),
+        ...(opcoes.headers || {}),
+      },
+    });
+  } catch {
+    throw new ApiError({ status: 0, code: 'NETWORK', message: 'Sem conexão com o servidor. Verifique a internet.' });
+  }
+  if (res.status === 401) {
+    sessaoExpirou();
+    throw new ApiError({ status: 401, code: 'AUTH_UNAUTHENTICATED', message: 'Sessão expirada. Entre novamente.' });
+  }
+  if (res.status === 429) throw new ApiError({ status: 429, code: 'MUITAS_CHAMADAS', message: MSG_MUITAS_CHAMADAS });
+  if (!res.ok) {
+    const corpo: any = await res.json().catch(() => ({}));
+    if (res.status === 413) {
+      throw new ApiError({ status: 413, code: 'VENCIMENTO_ARQUIVO_GRANDE', message: 'O arquivo passa de 10 MB. Tire a foto de novo ou mande um PDF menor.' });
+    }
+    const msg = Array.isArray(corpo?.message) ? corpo.message.join('; ') : corpo?.message;
+    throw new ApiError({ status: res.status, message: msg || `Erro ${res.status}`, code: corpo?.code, details: corpo?.details });
+  }
+  if (comoArquivo) return res.blob();
+  return res.status === 204 ? null : res.json();
+}
+
+export type SituacaoDoPapel = 'vencido' | 'passou' | 'chegando' | 'andamento' | 'faltando' | 'em_dia';
+
+export type PapelDaLista = {
+  id: string;
+  unidadeId: string;
+  loja: string;
+  tipo: string;
+  categoria: string;
+  categoriaNome: string;
+  nome: string;
+  numero: string | null;
+  orgao: string | null;
+  /** Só no papel de saúde: de quem é (VD-9 — nunca qual exame). */
+  pessoa: string | null;
+  venceEm: string | null;
+  diaSeguro: string | null;
+  folgaDias: number;
+  situacao: SituacaoDoPapel;
+  quemAbre: 'loja' | 'presidente';
+  quemCuidaId: string | null;
+  quemCuida: string | null;
+  emAndamento: boolean;
+  temArquivo: boolean;
+  /** O "hoje" da loja do papel (o fuso dela). */
+  hoje: string;
+};
+
+export type ListaDePapeis = {
+  itens: PapelDaLista[];
+  total: number;
+  contagens: Record<SituacaoDoPapel | 'todos', number>;
+  lojas: { id: string; nome: string }[];
+};
+
+export type TipoDePapel = { tipo: string; nome: string; categoria: string; folga: number; soPresidente: boolean };
+
+export type OpcoesDeVencimentos = {
+  nivel: 'presidente' | 'gerente';
+  lojas: { id: string; nome: string; hoje: string }[];
+  tipos: TipoDePapel[];
+  categorias: { id: string; nome: string }[];
+  pessoas: { id: string; nome: string; unidadeId: string | null }[];
+  limiteDoArquivo: number;
+};
+
+export type PapelDetalhe = {
+  id: string;
+  unidadeId: string;
+  loja: string;
+  hoje: string;
+  tipo: string;
+  categoria: string;
+  categoriaNome: string;
+  nome: string;
+  numero: string | null;
+  orgao: string | null;
+  observacao: string | null;
+  pessoa: string | null;
+  colaboradorId: string | null;
+  venceEm: string | null;
+  diaSeguro: string | null;
+  folgaDias: number;
+  folgaDaDms: number | null;
+  situacao: SituacaoDoPapel | null;
+  marca: 'guardado' | 'faltando' | 'nao_se_aplica';
+  quemAbre: 'loja' | 'presidente';
+  quemAbreNaTela: string;
+  quemCuidaId: string | null;
+  quemCuida: string | null;
+  andamentoDesde: string | null;
+  andamentoPorNome: string | null;
+  arquivo: { nome: string; mime: string; bytes: number } | null;
+  manutencaoPedida: boolean;
+  substituidoEm: string | null;
+  deOndeVemOPrazo: string;
+  historico: { id: string; venceEm: string | null; substituidoEm: string | null; temArquivo: boolean; apagado: boolean }[];
+  trilha: { acao: string; frase: string; quem: string | null; em: string }[];
+};
+
+export type ItemQueAPrecisa = { tipo: string; nome: string; estado: 'guardado' | 'faltando' | 'nao_se_aplica' | null };
+
+/** O corpo de guardar e de editar — só os campos que o servidor aceita (V158). */
+export type CamposDoPapel = Partial<{
+  unidadeId: string;
+  tipo: string;
+  nome: string;
+  numero: string;
+  orgao: string;
+  observacao: string;
+  venceEm: string;
+  folgaDias: string;
+  quemCuidaId: string;
+  quemAbre: 'loja' | 'presidente';
+  colaboradorId: string;
+}>;
+
+function formulario(campos: Record<string, string | undefined>, arquivo?: File | null): FormData {
+  const f = new FormData();
+  for (const [k, v] of Object.entries(campos)) if (v !== undefined) f.append(k, v);
+  if (arquivo) f.append('arquivo', arquivo);
+  return f;
+}
+
+export const apiVencimentos = {
+  listar: (q: { situacao?: string; categoria?: string; unidadeId?: string; busca?: string; limite?: number; deslocamento?: number }): Promise<ListaDePapeis> => {
+    const p = new URLSearchParams();
+    for (const [k, v] of Object.entries(q)) if (v !== undefined && v !== '') p.set(k, String(v));
+    return pedir(`/vencimentos${p.size ? `?${p.toString()}` : ''}`);
+  },
+  opcoes: (): Promise<OpcoesDeVencimentos> => pedir('/vencimentos/opcoes'),
+  detalhe: (id: string): Promise<PapelDetalhe> => pedir(`/vencimentos/${encodeURIComponent(id)}`),
+  guardar: (campos: CamposDoPapel, arquivo?: File | null) =>
+    pedir('/vencimentos', { method: 'POST', body: formulario(campos, arquivo) }) as Promise<{ id: string; venceEm: string | null; diaSeguro: string | null; folgaDias: number; nome: string; avisoEm: string | null }>,
+  editar: (id: string, campos: CamposDoPapel, arquivo?: File | null) =>
+    pedir(`/vencimentos/${encodeURIComponent(id)}`, { method: 'PUT', body: formulario(campos, arquivo) }) as Promise<{ id: string; mudou: string[] }>,
+  resolvendo: (id: string) => pedir(`/vencimentos/${encodeURIComponent(id)}/resolvendo`, { method: 'POST', body: JSON.stringify({}) }),
+  renovar: (id: string, venceEm: string, arquivo?: File | null) =>
+    pedir(`/vencimentos/${encodeURIComponent(id)}/renovar`, { method: 'POST', body: formulario({ venceEm }, arquivo) }) as Promise<{ id: string; venceEm: string; diaSeguro: string | null }>,
+  manutencao: (id: string) => pedir(`/vencimentos/${encodeURIComponent(id)}/manutencao`, { method: 'POST' }) as Promise<{ jaAberto: boolean }>,
+  apagar: (id: string) => pedir(`/vencimentos/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+  arquivo: (id: string): Promise<Blob> => pedir(`/vencimentos/${encodeURIComponent(id)}/arquivo`, {}, true),
+  precisa: (unidadeId?: string): Promise<{ loja: { id: string; nome: string }; itens: ItemQueAPrecisa[] }> =>
+    pedir(`/vencimentos/precisa${unidadeId ? `?unidadeId=${encodeURIComponent(unidadeId)}` : ''}`),
+  marcarPrecisa: (corpo: { unidadeId?: string; tipo: string; marca: 'faltando' | 'nao_se_aplica' | null }) =>
+    pedir('/vencimentos/precisa', { method: 'POST', body: JSON.stringify(corpo) }) as Promise<{ tipo: string; estado: string | null }>,
+};

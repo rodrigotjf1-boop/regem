@@ -130,6 +130,7 @@ descrever('contratação · ajustes, pisos e acordo coletivo (Postgres)', () => 
       '590_convocacao.sql',
       '591_conta_do_dia.sql',
       '600_vale_transporte_calculo.sql',
+      '607_uniforme_da_loja.sql',
     ])
       await aplicar(arq);
     const registrar = { registrar: async (e: any) => void auditoria.push(e) } as any;
@@ -210,6 +211,43 @@ descrever('contratação · ajustes, pisos e acordo coletivo (Postgres)', () => 
     // a loja A não mudou
     expect((await svc.ajustes(T, lojaA)).valores.valeDescontoPct).toBe(6);
     await q(`update contratacao_ajuste set vale_desconto_pct = 6, resumo_ia = false where tenant_id = $1 and unidade_id = $2`, [T, lojaB]);
+  });
+
+  it('o uniforme (mig 607): nasce sem; vai e volta inteiro, por loja; ausente mantém, sem peça tira; o errado é 400 antes de gravar; a auditoria diz antes e depois', async () => {
+    const uniforme = {
+      pecas: [
+        { nome: 'Blusa personalizada', quantidade: 2, valorCentavos: 4500 },
+        { nome: 'Touca personalizada', quantidade: 1, valorCentavos: 2000 },
+      ],
+      prazoMeses: 6,
+      descartaveis: 'touca descartável',
+      roupaPropria: null,
+    };
+    expect((await svc.ajustes(T, lojaB)).uniforme).toBeNull();
+    const r = await svc.salvarAjustes(gerente(), lojaB, { uniforme });
+    expect(r.uniforme).toEqual(uniforme);
+    expect(auditoria.at(-1).detalhe).toMatchObject({ uniformeAntes: null, uniformeDepois: uniforme });
+    // Ausente mantém (V16), e a auditoria de outra mudança não fala do uniforme; a loja A não mudou.
+    expect((await svc.salvarAjustes(gerente(), lojaB, { valeDescontoPct: 6 })).uniforme).toEqual(uniforme);
+    expect(auditoria.at(-1).detalhe).not.toHaveProperty('uniformeDepois');
+    expect((await svc.ajustes(T, lojaA)).uniforme).toBeNull();
+    // O errado não grava nada, nem o que veio certo junto.
+    const e: any = await svc.salvarAjustes(gerente(), lojaB, { valeDescontoPct: 2, uniforme: { ...uniforme, prazoMeses: 7 } }).catch((x) => x);
+    expect(e.getResponse()).toMatchObject({ code: 'CONTRATACAO_UNIFORME_INVALIDO' });
+    expect(await svc.ajustes(T, lojaB)).toMatchObject({ uniforme, valores: { valeDescontoPct: 6 } });
+    // O banco também recusa o termo sem peça, por qualquer caminho.
+    for (const ruim of ['{}', '[]', '{"pecas": []}', '{"pecas": "blusa"}'])
+      await expect(q(`update contratacao_ajuste set uniforme = $3::jsonb where tenant_id = $1 and unidade_id = $2`, [T, lojaB, ruim])).rejects.toThrow(
+        /ck_contratacao_ajuste_uniforme/,
+      );
+    expect((await svc.salvarAjustes(gerente(), lojaB, { uniforme: null })).uniforme).toBeNull();
+    expect((await q(`select uniforme is null as vazio from contratacao_ajuste where tenant_id = $1 and unidade_id = $2`, [T, lojaB]))[0].vazio).toBe(true);
+    // Reaplicar a migration não mexe no que a loja escreveu.
+    await svc.salvarAjustes(gerente(), lojaB, { uniforme });
+    await aplicar('607_uniforme_da_loja.sql');
+    expect((await svc.ajustes(T, lojaB)).uniforme).toEqual(uniforme);
+    await svc.salvarAjustes(gerente(), lojaB, { uniforme: { ...uniforme, pecas: [] } });
+    expect((await svc.ajustes(T, lojaB)).uniforme).toBeNull();
   });
 
   it('a loja dos ajustes: com várias lojas pede o seletor; a de outra empresa é 404; a empresa de loja única usa a dela', async () => {

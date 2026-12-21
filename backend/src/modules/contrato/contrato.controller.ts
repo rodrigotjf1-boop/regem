@@ -57,6 +57,22 @@ export class ContratoController {
     res.send(bytes);
   }
 
+  // A ficha de entregas do uniforme (mig 607), em branco, para imprimir quando precisar de outra.
+  @Get(':id/contrato/:envId/ficha-do-uniforme')
+  async fichaDoUniforme(
+    @CurrentUser() user: AuthUser,
+    @UnidadeAtual() unidade: string | null,
+    @Param('id') id: string,
+    @Param('envId') envId: string,
+    @Res() res: Response,
+  ) {
+    const { bytes, nome } = await this.contrato.fichaDoUniforme(user, unidade, id, envId);
+    res.setHeader('Content-Type', 'application/pdf');
+    res.setHeader('Content-Disposition', `inline; filename="${nome}"`);
+    res.setHeader('Cache-Control', 'no-store');
+    res.send(bytes);
+  }
+
   // A cópia assinada guardada (o papel anexado ou o PDF do provedor), decifrada só agora. Auditado.
   @Get(':id/contrato/:envId/arquivo')
   async arquivo(

@@ -51,15 +51,16 @@ function criar(nome: string, ok: (v: any) => boolean, mensagem: string | ((v: an
     });
 }
 
+// Exportados também para o formato da resposta ao pedido de plano (P55, `dto/marketing-pedido-plano.dto.ts`).
 /** Texto livre curto e sem nada que pareça dado de pessoa, link ou segredo (`motivoDoTexto`). */
-const IsTextoSeguro = (max: number, opcoes?: ValidationOptions) =>
+export const IsTextoSeguro = (max: number, opcoes?: ValidationOptions) =>
   criar('isTextoSeguro', (v) => motivoDoTexto(v, max) === null, (v) => motivoDoTexto(v, max) ?? 'texto inválido')(opcoes);
 /** Link só do endereço do Liame (D-PC-47). */
-const IsLinkDoLiame = criar('isLinkDoLiame', (v) => linkDoLiame(v), 'link só do endereço do Liame (https)');
+export const IsLinkDoLiame = criar('isLinkDoLiame', (v) => linkDoLiame(v), 'link só do endereço do Liame (https)');
 /** "AAAA-MM-DD" que existe. */
-const IsDataIso = criar('isDataIso', dataValida, 'data AAAA-MM-DD que existe');
+export const IsDataIso = criar('isDataIso', dataValida, 'data AAAA-MM-DD que existe');
 /** Instante ISO 8601 com fuso. */
-const IsInstanteIso = criar('isInstanteIso', (v) => instanteNormalizado(v) !== null, 'instante ISO 8601 com fuso (ex.: 2026-11-30T10:00:00Z)');
+export const IsInstanteIso = criar('isInstanteIso', (v) => instanteNormalizado(v) !== null, 'instante ISO 8601 com fuso (ex.: 2026-11-30T10:00:00Z)');
 
 const UM_BILHAO = 1_000_000_000;
 /**

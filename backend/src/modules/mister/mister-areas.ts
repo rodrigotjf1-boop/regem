@@ -58,6 +58,9 @@ const DO_AVISO: Record<string, Area> = {
   det_semanal: 'Pessoas',
   consignado_do_mes: 'Pessoas',
   ponto_oficial_parou: 'Pessoas',
+  // Vencimentos (V1): o último dia seguro de um papel da loja.
+  vencimento_da_lei: 'Licenças e vistorias',
+  vencimento_dia_seguro: 'Licenças e vistorias',
   telefone_ligado: 'Tecnologia e dados',
   acesso_encerrado: 'Tecnologia e dados',
   pin_de_aprovacao: 'Tecnologia e dados',

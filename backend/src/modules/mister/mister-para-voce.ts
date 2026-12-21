@@ -10,7 +10,8 @@ export const SITUACOES = ['espera', 'andamento', 'feita', 'guardado', 'vencida']
 export type SituacaoDoCartao = (typeof SITUACOES)[number];
 export const ehSituacao = (v: unknown): v is SituacaoDoCartao => (SITUACOES as readonly string[]).includes(String(v));
 
-export type FonteDoCartao = 'aviso' | 'proposta' | 'documento' | 'sugestao';
+// 'plano': o pedido do próximo plano de conteúdo feito ao Mister (P55, mig 603) — só quem pediu vê (D-PC-102).
+export type FonteDoCartao = 'aviso' | 'proposta' | 'documento' | 'sugestao' | 'plano';
 /** 'toque' faz na hora; 'pin' pede o PIN; 'conversa' continua no WhatsApp. */
 export type NivelDoBotao = 'toque' | 'pin' | 'conversa';
 
@@ -33,6 +34,8 @@ export interface CartaoParaVoce {
   /** Por que não foi ao WhatsApp (ou quando ele volta a falar disto). */
   nota: string | null;
   botoes: { id: string; titulo: string; nivel: NivelDoBotao }[];
+  /** P55: um link para fora ("Abrir no Liame"), só do endereço do Liame. */
+  link?: { titulo: string; url: string };
   /** "Ciente": tira da espera sem responder nada. */
   podeCiente: boolean;
   podeAgoraNao: boolean;
@@ -177,6 +180,7 @@ export const OBRIGATORIOS_NA_TELA: ReadonlyArray<{ texto: string; aQualquerHora:
   { texto: 'Alguém criou ou trocou o PIN de aprovação', aQualquerHora: false },
   { texto: 'O certificado digital está vencendo', aQualquerHora: false },
   { texto: 'O Mister ficou sem a IA', aQualquerHora: false },
+  { texto: 'Chegou o último dia seguro de uma licença, taxa ou segurança contra incêndio', aQualquerHora: false },
 ];
 
 /** "Neste mês: 6 avisos, 5 já resolvidos." — pura, com o zero dito. */

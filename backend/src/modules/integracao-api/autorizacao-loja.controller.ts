@@ -144,14 +144,15 @@ export class AutorizacaoLojaController {
     return this.service.revogar(user, id);
   }
 
-  // PC11c (D-PC-48, protótipo P49 "Autorização no Regem"): tira UMA permissão opcional de um acesso sem desligá-lo — hoje só o
-  // resumo do marketing (`marketing.resumo.enviar`); as outras do acesso ficam. A rota de entrada passa a responder
-  // `permissao-retirada` na chamada seguinte.
+  // PC11c (D-PC-48, protótipo P49 "Autorização no Regem"): tira UMA permissão opcional de um acesso sem desligá-lo — o resumo
+  // do marketing (`marketing.resumo.enviar`) e, desde a P55 (mig 603), os pedidos de plano pelo Mister
+  // (`marketing.plano.atender`); as outras do acesso ficam. A rota de entrada passa a responder `permissao-retirada` na
+  // chamada seguinte.
   @Post('aplicativos-conectados/:id/parar-de-receber')
   @Roles('presidente')
   @HttpCode(200)
-  @ApiOperation({ summary: 'Tira uma permissão opcional de um acesso (hoje, o resumo do marketing); as outras ficam. Auditado.' })
-  @ApiBody({ schema: { type: 'object', required: ['permissao'], properties: { permissao: { type: 'string', enum: ['marketing.resumo.enviar'] } } } })
+  @ApiOperation({ summary: 'Tira uma permissão opcional de um acesso (o resumo do marketing ou os pedidos de plano pelo Mister); as outras ficam. Auditado.' })
+  @ApiBody({ schema: { type: 'object', required: ['permissao'], properties: { permissao: { type: 'string', enum: ['marketing.resumo.enviar', 'marketing.plano.atender'] } } } })
   pararDeReceber(@CurrentUser() user: AuthUser, @Param('id') id: string, @Body() dto: any) {
     return this.service.pararDeReceber(user, id, dto);
   }

@@ -8,6 +8,7 @@
 // WhatsApp do Mister; o técnico vai ao suporte da DMS. Tudo também fica na trilha do aviso.
 
 import { ehAvisoObrigatorio } from './mister-travas';
+import { ehAvisoDeVencimento } from './mister-avisos-vencimentos';
 import { FUSO_OPERACAO, dataNoFuso, horaNoFuso, somarDias } from '../../common/data';
 import { POLLER_ERRO_APOS_MS } from '../../common/falhas-do-poller';
 import { recebedorDoPix } from '../../common/documento-por-foto';
@@ -116,7 +117,11 @@ export type TipoDeAviso =
   | 'caixa_repete'
   // Parte 2 do ponto oficial (protótipo `regem-ponto-secullum.html`, "No Mister", conversas 4 e 5): a senha da Secullum
   // recusada — o ponto parou de chegar. Uma vez por episódio (da 1ª recusa até religar).
-  | 'ponto_oficial_parou';
+  | 'ponto_oficial_parou'
+  // Vencimentos, fase V1 (protótipo `regem-vencimentos.html`, VD-4; `mister-avisos-vencimentos.ts`): o último dia seguro
+  // de um papel da loja. O da licença, da taxa e da segurança contra incêndio é obrigatório; o dos outros papéis, não.
+  | 'vencimento_da_lei'
+  | 'vencimento_dia_seguro';
 
 export interface RegraDoAviso {
   ligado: boolean;
@@ -439,6 +444,27 @@ export const TIPOS_DE_AVISO: TipoDoAviso[] = [
     padrao: regra(['presidente'], { ligado: false }),
     jaFunciona: true,
   },
+  // Vencimentos, fase V1 (protótipo `regem-vencimentos.html`, VD-2 e VD-4): o último dia seguro de um papel guardado em
+  // Vencimentos. Só pelo WhatsApp do presidente e do gerente da loja (`DESTINOS_DO_VENCIMENTO`); o gerente nunca recebe o
+  // de contrato, seguro, auto de infração e papel de sócio (`vencimentoPodeIrA`). Texto fixo, sem IA.
+  {
+    tipo: 'vencimento_da_lei',
+    grupo: 'Documentos e dinheiro',
+    titulo: 'Último dia seguro de licença, taxa ou segurança contra incêndio',
+    descricao:
+      'No último dia seguro do papel (a data do papel menos a folga para resolver), a partir das 9:00 da loja, e mais uma vez se a data do papel passar sem a baixa. Aviso obrigatório: não desliga. Fecha quando alguém dá baixa com o comprovante em Vencimentos.',
+    padrao: regra(['presidente', 'gerente']),
+    jaFunciona: true,
+  },
+  {
+    tipo: 'vencimento_dia_seguro',
+    grupo: 'Documentos e dinheiro',
+    titulo: 'Último dia seguro dos outros papéis',
+    descricao:
+      'Higiene, contratos, seguros e os outros papéis guardados em Vencimentos: no último dia seguro, a partir das 9:00 da loja, e mais uma vez se a data do papel passar sem a baixa. Contrato, seguro, auto de infração e papel de sócio vão só ao presidente.',
+    padrao: regra(['presidente', 'gerente']),
+    jaFunciona: true,
+  },
 ];
 
 /**
@@ -553,8 +579,15 @@ export function emReais(n: number, moeda?: string | null): string {
   return !moeda || moeda === 'BRL' ? `R$ ${v}` : `${moeda} ${v}`;
 }
 
+/**
+ * Vencimentos (V1): o último dia seguro de um papel vai só ao WhatsApp do presidente e do gerente da loja — a tela da loja,
+ * o KDS e o Atendimento são vistos por quem não pode ver contrato e seguro (VD-2).
+ */
+export const DESTINOS_DO_VENCIMENTO: Destino[] = ['presidente', 'gerente'];
+
 /** Para onde este aviso pode ir. A tela mostra só estes; o servidor recusa os outros. */
 export function destinosAceitos(tipo: TipoDeAviso): Destino[] {
+  if (ehAvisoDeVencimento(tipo)) return [...DESTINOS_DO_VENCIMENTO];
   if (TIPOS_DO_GASTO.includes(tipo)) return [...DESTINOS_DO_GASTO];
   if (ehAvisoDoMarketing(tipo)) return [...DESTINOS_DO_MARKETING];
   if (ehAvisoDeCandidato(tipo)) return [...DESTINOS_DE_CANDIDATO];
@@ -682,6 +715,9 @@ export function conferirRegras(dto: unknown): { tipo: TipoDeAviso; regra: RegraD
       };
     // AG5: de quanto a loja vende e como fecha o caixa não vão para a tela do salão.
     if (ehAvisoDaRotina(tipo) && destinos.some((d) => !(DESTINOS_DA_ROTINA as string[]).includes(d)))
+      return { erro: `"${tipoDoAviso(tipo).titulo}" vai só pelo WhatsApp do presidente ou do gerente da loja.` };
+    // Vencimentos (V1, VD-2): o papel da loja (contrato e seguro incluídos) não vai à tela do salão, ao KDS nem ao Atendimento.
+    if (ehAvisoDeVencimento(tipo) && destinos.some((d) => !(DESTINOS_DO_VENCIMENTO as string[]).includes(d)))
       return { erro: `"${tipoDoAviso(tipo).titulo}" vai só pelo WhatsApp do presidente ou do gerente da loja.` };
     saida.push({
       tipo,

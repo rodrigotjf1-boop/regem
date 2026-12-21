@@ -4,7 +4,6 @@ import { join } from 'path';
 import { RequestMethod } from '@nestjs/common';
 import { METHOD_METADATA, PATH_METADATA, ROUTE_ARGS_METADATA } from '@nestjs/common/constants';
 import { RouteParamtypes } from '@nestjs/common/enums/route-paramtypes.enum';
-import { DECORATORS } from '@nestjs/swagger/dist/constants';
 import { lerJanelaDeDias } from './bairros-integracao';
 import { lerLimite } from './cursor-integracao';
 import { CAMINHO_MANIFESTO, conferirManifesto, problemasDoGatilho, VERSAO_PACOTE } from '../../dms/integracao-dms';
@@ -21,6 +20,9 @@ import { EVENTO_DO_RECURSO, EVENTO_DO_RETRATO } from './webhook-integracao';
 
 const ARQUIVO = join(__dirname, '..', '..', '..', '..', 'docs', 'dms-manifesto.json');
 const textoDoManifesto = () => `${JSON.stringify(manifestoDaPorta(), null, 2)}\n`;
+
+/** Onde o `@ApiQuery` guarda os parâmetros documentados (a constante do Swagger é interna e muda de lugar entre versões). */
+const PARAMETROS_DO_SWAGGER = 'swagger/apiParameters';
 
 /** As rotas do controller da porta, lidas dos decoradores do Nest: `MÉTODO /api/v1/integracao/... permissão`. */
 function rotasDoController(): string[] {
@@ -57,7 +59,7 @@ function consultaDoController(): string[] {
     if (caminho === undefined || metodo === undefined) continue;
     const completo = `/api/v1/${prefixo}/${caminho}`.replace(/\/+$/, '').replace(/:([A-Za-z0-9_]+)/g, '{$1}');
     const args = (Reflect.getMetadata(ROUTE_ARGS_METADATA, IntegracaoApiController, nome) ?? {}) as Record<string, { data?: unknown }>;
-    const docs = ((Reflect.getMetadata(DECORATORS.API_PARAMETERS, fn) ?? []) as Array<{ name?: string; in?: string; required?: boolean }>).filter((d) => d.in === 'query');
+    const docs = ((Reflect.getMetadata(PARAMETROS_DO_SWAGGER, fn) ?? []) as Array<{ name?: string; in?: string; required?: boolean }>).filter((d) => d.in === 'query');
     for (const [chave, a] of Object.entries(args)) {
       if (!chave.startsWith(`${RouteParamtypes.QUERY}:`)) continue;
       if (typeof a.data !== 'string') throw new Error(`a rota ${nome} lê a consulta inteira: o manifesto precisa do nome de cada parâmetro`);
@@ -86,7 +88,7 @@ describe('manifesto da porta de integração (Padrão §13)', () => {
   it('cada rota do controller está no manifesto, com o método, o caminho e a permissão do código: nenhuma a mais, nenhuma a menos', () => {
     const doManifesto = ROTAS_DA_PORTA.map((r) => `${r.metodo} ${r.caminho} ${r.permissao ?? '-'}`).sort();
     expect(doManifesto).toEqual(rotasDoController());
-    expect(doManifesto.length).toBe(19); // + os canais da Central (mig 398) + os pedidos por bairro (Liame, D-RG-8) + os públicos do perfil (mig 483) + o resumo do marketing (mig 541)
+    expect(doManifesto.length).toBe(22); // + os canais da Central (mig 398) + os pedidos por bairro (Liame, D-RG-8) + os públicos do perfil (mig 483) + o resumo do marketing (mig 541) + as 3 do pedido de plano (mig 603, P55)
   });
 
   it('cada parâmetro de consulta que o controller lê está no manifesto, com a obrigatoriedade do @ApiQuery: nenhum a mais, nenhum a menos (INT-R1-90)', () => {
@@ -169,11 +171,12 @@ describe('manifesto da porta de integração (Padrão §13)', () => {
     expect(m['x-dms-permissoes']['clientes.telefone.ler'].frase).toMatch(/^O telefone de quem fez o pedido/);
   });
 
-  it('os avisos: os seis tipos das tabelas do aviso, com o exemplo de corpoDoAviso, só com o gatilho', () => {
+  it('os avisos: os tipos das tabelas do aviso e o do pedido de plano (P55), cada um com o exemplo do código, só com o gatilho', () => {
     const m = manifestoDaPorta() as any;
     const tipos = (m['x-dms-avisos'] as Array<{ tipo: string; permissao: string; exemplo: Record<string, unknown> }>).map((a) => `${a.tipo} ${a.permissao}`).sort();
-    const daTabela = [...Object.values(EVENTO_DO_RECURSO), ...Object.values(EVENTO_DO_RETRATO)].map((e) => `${e.tipo} ${e.escopo}`).sort();
-    expect(tipos).toEqual(daTabela);
+    const daTabela = [...Object.values(EVENTO_DO_RECURSO), ...Object.values(EVENTO_DO_RETRATO)].map((e) => `${e.tipo} ${e.escopo}`);
+    // O pedido de plano não é novidade de um recurso: tem a sua própria fila (`marketing_pedido_plano`), fora das tabelas.
+    expect(tipos).toEqual([...daTabela, 'marketing.plano.pedido marketing.plano.atender'].sort());
     for (const a of m['x-dms-avisos']) expect(problemasDoGatilho(a.exemplo, a.tipo)).toEqual([]);
   });
 

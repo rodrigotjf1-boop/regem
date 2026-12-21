@@ -46,7 +46,16 @@ describe('Mister — o teto contra enxurrada', () => {
 
 describe('Mister — os avisos obrigatórios', () => {
   it('a lista é curta e fixa, e cada item é um tipo de aviso que existe', () => {
-    expect([...AVISOS_OBRIGATORIOS].sort()).toEqual(['acesso_encerrado', 'certificado', 'chave_ia', 'pin_de_aprovacao', 'servidor_sem_sinal', 'telefone_ligado']);
+    expect([...AVISOS_OBRIGATORIOS].sort()).toEqual([
+      'acesso_encerrado',
+      'certificado',
+      'chave_ia',
+      'pin_de_aprovacao',
+      'servidor_sem_sinal',
+      'telefone_ligado',
+      // Vencimentos V1 (VD-4): o último dia seguro de licença, taxa e segurança contra incêndio.
+      'vencimento_da_lei',
+    ]);
     const existem = [...TIPOS_DE_AVISO.map((t) => t.tipo as string), ...Object.keys(AVISOS_DE_SEGURANCA)];
     for (const t of AVISOS_OBRIGATORIOS) expect(existem).toContain(t);
     expect(ehAvisoObrigatorio('impressora')).toBe(false);

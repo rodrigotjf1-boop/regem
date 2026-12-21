@@ -36,15 +36,21 @@ export function NoEnvelope({
         </div>
       );
     }
+    const outros = ['na declaração do vale-transporte', ...(dados.regrasDaLoja ? ['no regulamento interno da loja'] : []), ...(dados.uniformeDaLoja ? ['no termo do uniforme'] : [])];
+    const noEnvelope = outros.length === 1 ? ` e ${outros[0]}` : `, ${outros.slice(0, -1).join(', ')} e ${outros.at(-1)}`;
     return (
       <div className="space-y-2">
         <p className="m-0">
-          O Regem junta os dados da admissão no contrato, na declaração do vale-transporte
-          {dados.regrasDaLoja ? ' e no regulamento interno da loja' : ''}. Cada documento termina com o aviso de que a pessoa leu, entendeu e concorda. Montado, o texto não muda: se algo mudar na admissão, cancele e monte de novo.
+          O Regem junta os dados da admissão no contrato{noEnvelope}. Cada documento termina com o aviso de que a pessoa leu, entendeu e concorda. Montado, o texto não muda: se algo mudar na admissão, cancele e monte de novo.
         </p>
         {!dados.regrasDaLoja && (
           <p className={`m-0 text-xs ${texto2}`}>
             A loja ainda não escreveu o regulamento interno: o envelope sai sem ele. O texto se escreve em Pessoas › Contratação › Ajustes.
+          </p>
+        )}
+        {dados.uniformeDaLoja === false && (
+          <p className={`m-0 text-xs ${texto2}`}>
+            A loja ainda não escreveu o uniforme: o envelope sai sem o termo dele. As peças se escrevem em Pessoas › Contratação › Ajustes.
           </p>
         )}
         <div className="flex flex-wrap gap-2">
@@ -71,6 +77,13 @@ export function NoEnvelope({
                 <div className="mt-1">
                   <Button type="button" variant="ghost" size="sm" disabled={acoes.ocupado} onClick={() => acoes.lerPdf(env)}>
                     Ler o contrato
+                  </Button>
+                </div>
+              )}
+              {d.codigo === 'uniforme' && (
+                <div className="mt-1">
+                  <Button type="button" variant="ghost" size="sm" disabled={acoes.ocupado} onClick={() => acoes.abrirFichaDoUniforme(env)}>
+                    Imprimir a ficha de entregas
                   </Button>
                 </div>
               )}

@@ -75,6 +75,14 @@ export const TEXTO_ESCOPO: Record<string, { rotulo: string; texto: string }> = {
       'Mandar ao Regem o resumo do marketing: os números do plano de conteúdo, das postagens e das campanhas, as sugestões e os ' +
       'avisos. Sem dado de cliente. O Liame só guarda este resumo para o Mister ler; não muda nada da loja.',
   },
+  // Liame (mig 603, P55; D-PC-97 a D-PC-102): o Liame busca o pedido de plano que o presidente faz ao Mister e responde se
+  // deu certo. A frase é a da tela do clique (`PERMISSAO_NA_TELA` do servidor) e a do protótipo P55.
+  'marketing.plano.atender': {
+    rotulo: 'Buscar os pedidos de plano que você faz ao Mister',
+    texto:
+      'O Liame lê o período, os formatos e o nome de quem pediu, e diz ao Mister se deu certo. Não lê a sua conversa. ' +
+      'Só um presidente pede, pelo Mister; o plano novo espera a sua aprovação no Liame, como sempre.',
+  },
 };
 
 /** O que a página diz quando a chave do custo está travada (presidente sem "Ver valores em R$"). */
@@ -211,6 +219,8 @@ export const RESUMO_DA_PERMISSAO: Record<string, string> = {
   'cupons.criar': '',
   'totem.vendas.lancar': '',
   'marketing.resumo.enviar': '',
+  // P55: o pedido de plano pelo Mister também é do bloco "Envia ao Regem" (a gaveta) e da nota da linha.
+  'marketing.plano.atender': '',
 };
 
 /** O que um acesso recebe, em poucas palavras (coluna "Recebe" de Aplicativos conectados). */
@@ -230,24 +240,37 @@ export function resumoDoAcesso(escopos: string[], cliente: string): { recebe: st
   if (cliente !== 'liame') return { recebe, nota: null };
   // PC11c (P49): o que o Liame ENVIA ao Regem vai junto da nota ("Recebe e envia").
   const envia = tem(ESCOPO_DO_RESUMO_DO_MARKETING) ? ' · envia o resumo do marketing' : '';
-  return { recebe, nota: `${tem('cupons.criar') ? 'Cria cupom de campanha' : 'Sem criar cupom'}${envia}` };
+  const pedidos = tem(ESCOPO_DOS_PEDIDOS_DE_PLANO) ? ' · atende os pedidos de plano' : '';
+  return { recebe, nota: `${tem('cupons.criar') ? 'Cria cupom de campanha' : 'Sem criar cupom'}${envia}${pedidos}` };
 }
 
-/** A permissão que GRAVA no Regem o resumo do marketing (PC11a) — a única que a loja tira sozinha hoje (D-PC-48). */
+/** A permissão que GRAVA no Regem o resumo do marketing (PC11a) — a loja a tira sozinha (D-PC-48). */
 export const ESCOPO_DO_RESUMO_DO_MARKETING = 'marketing.resumo.enviar';
+/** A permissão dos pedidos de plano pelo Mister (P55, mig 603) — a loja também a tira sozinha. */
+export const ESCOPO_DOS_PEDIDOS_DE_PLANO = 'marketing.plano.atender';
 /**
  * As permissões opcionais que a loja tira sem revogar o acesso ("Parar de receber"), com o texto de cada uma — a mesma
  * lista do servidor (`PERMISSOES_QUE_A_LOJA_TIRA`). Uma nova opcional entra aqui e no servidor juntas (o botão serve às
  * outras depois, D-PC-48).
  */
-export const PARAR_DE_RECEBER: Record<string, { botao: string; titulo: string; texto: string; feito: string }> = {
+export const PARAR_DE_RECEBER: Record<string, { botao: string; titulo: string; texto: string; confirmar: string; feito: string }> = {
   [ESCOPO_DO_RESUMO_DO_MARKETING]: {
     botao: 'Parar de receber o resumo',
     titulo: 'Parar de receber o resumo do marketing',
     texto:
       'O Liame continua lendo as vendas. O Mister para de falar do marketing e os avisos de marketing param. Os resumos que já chegaram saem em 30 dias. ' +
       'Para voltar, o Liame pede de novo e você confirma com a senha.',
+    confirmar: 'Parar de receber',
     feito: 'O Regem parou de receber o resumo do marketing.',
+  },
+  [ESCOPO_DOS_PEDIDOS_DE_PLANO]: {
+    botao: 'Parar os pedidos de plano',
+    titulo: 'Parar os pedidos de plano pelo Mister',
+    texto:
+      'O Liame continua lendo as vendas. O Mister deixa de mandar o seu pedido de plano ao Liame; um pedido que estiver esperando vence em até 1 hora. ' +
+      'O próximo plano se pede no Liame. Para voltar, o Liame pede de novo e você confirma com a senha.',
+    confirmar: 'Parar os pedidos',
+    feito: 'O Liame parou de buscar os pedidos de plano.',
   },
 };
 
@@ -299,7 +322,11 @@ export type Acesso = {
    * PC11c (P49, "Envia ao Regem"): o acesso ativo com o resumo do marketing liberado — o último resumo de cada tipo (null =
    * ainda não chegou). `lido: false` = o servidor não conseguiu ler agora (a tela diz isso, nunca "não chegou").
    */
-  envia?: { resumo?: { lido: boolean; dia: string | null; semana: string | null } };
+  envia?: {
+    resumo?: { lido: boolean; dia: string | null; semana: string | null };
+    /** P55 (mig 603): o acesso ativo com os pedidos de plano pelo Mister liberados. */
+    pedidosDePlano?: boolean;
+  };
 };
 
 export type Aplicativo = {
@@ -337,20 +364,33 @@ export function comoMudar(a: Pick<Aplicativo, 'cliente' | 'rotulo' | 'abrangenci
 
 /** Quem autorizou e quando; o que veio pelo console aparece como da distribuição. */
 export function autorizadoPor(a: Acesso): string {
-  return a.via === 'distribuicao' ? `Distribuição DMS, em ${dia(a.criadoEm)}` : `${a.autorizadoPor}, em ${diaEHora(a.criadoEm)}`;
+  const { quem, quando } = autorizacaoEmPartes(a);
+  return `${quem}, ${quando}`;
+}
+
+/** O mesmo, em duas partes: a coluna da lista põe o nome em cima e a data embaixo, sem partir a data (V45, ERR-1822). */
+export function autorizacaoEmPartes(a: Acesso): { quem: string; quando: string } {
+  return a.via === 'distribuicao' ? { quem: 'Distribuição DMS', quando: `em ${dia(a.criadoEm)}` } : { quem: a.autorizadoPor, quando: `em ${diaEHora(a.criadoEm)}` };
 }
 
 /** A coluna "Último acesso" de uma linha revogada: o que aconteceu com ela. */
 export function comoSaiu(a: Acesso, rotuloDoApp: string): string {
-  const quando = a.revogadoEm ? dia(a.revogadoEm) : '';
+  const { quem, quando } = saidaEmPartes(a, rotuloDoApp);
+  return quando ? `${quem}, ${quando}` : quem;
+}
+
+/** O mesmo, em duas partes, para a coluna da lista (a "troca" é uma frase só: a data faz parte dela). */
+export function saidaEmPartes(a: Acesso, rotuloDoApp: string): { quem: string; quando: string } {
+  const data = a.revogadoEm ? dia(a.revogadoEm) : '';
+  const quando = `em ${data}`;
   switch (a.revogadoPor?.tipo) {
     case 'troca':
-      return `Trocado pela autorização de ${quando}`;
+      return { quem: `Trocado pela autorização de ${data}`, quando: '' };
     case 'loja':
-      return `Revogado por ${a.revogadoPor.nome ?? 'um presidente'}, em ${quando}`;
+      return { quem: `Revogado por ${a.revogadoPor.nome ?? 'um presidente'}`, quando };
     case 'aplicativo':
-      return `Desconectado pelo ${rotuloDoApp}, em ${quando}`;
+      return { quem: `Desconectado pelo ${rotuloDoApp}`, quando };
     default:
-      return `Revogado pela distribuição DMS, em ${quando}`;
+      return { quem: 'Revogado pela distribuição DMS', quando };
   }
 }

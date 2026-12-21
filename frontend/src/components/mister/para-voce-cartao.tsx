@@ -58,6 +58,19 @@ export function CartaoDoParaVoce({ cartao: c, ocupado, semWhatsapp, aoAgir }: { 
         </dl>
       )}
       {c.nota && <p className="mt-2 max-w-3xl break-words rounded-md bg-secondary px-3 py-2 text-sm">{c.nota}</p>}
+      {/* O plano pronto (P55): "Abrir no Liame". Só o endereço https que o servidor conferiu; abre fora do Regem. */}
+      {c.link && c.link.url.startsWith('https://') && (
+        <p className="mt-2 text-sm">
+          <a
+            href={c.link.url}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="inline-flex min-h-10 items-center break-words font-bold text-foreground underline underline-offset-4 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          >
+            {c.link.titulo} ↗
+          </a>
+        </p>
+      )}
 
       {(c.botoes.length > 0 || c.podeCiente || c.podeAgoraNao || c.podeRefazer || c.perguntaSeFezFalta) && (
         <div className="mt-3 flex flex-wrap gap-2">
