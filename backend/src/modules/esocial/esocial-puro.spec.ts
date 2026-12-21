@@ -202,7 +202,19 @@ describe('o XML no XSD oficial (S-1.3)', () => {
       expect({ vinculo, problemas: r.problemas }).toEqual({ vinculo, problemas: [] });
       expect(xml).toContain('<horNoturno>');
       expect(xml).toContain('<qtdHrsSem>');
+      expect(xml).toContain('<duracao><tpContr>1</tpContr></duracao>');
     }
+  });
+  it('a CLT que começa com experiência: tpContr 2, o fim do 1º prazo no dtTerm e clauAssec N, nos dois eventos e no XSD', async () => {
+    const d = dadosDeExemplo({ vinculo: 'clt_5x2', jornada: JORNADA_5X2, valorCentavos: 231000, dataInicio: '2027-01-04', fimDaExperiencia: '2027-02-17' });
+    const s2200 = montarS2200(d, ID);
+    expect((await conferirNoXsd('S-2200', s2200)).problemas).toEqual([]);
+    expect(s2200).toContain('<duracao><tpContr>2</tpContr><dtTerm>2027-02-17</dtTerm><clauAssec>N</clauAssec></duracao>');
+    const s2190 = montarS2190(d, ID);
+    expect((await conferirNoXsd('S-2190', s2190)).problemas).toEqual([]);
+    expect(s2190).toContain('<tpContr>2</tpContr><dtTerm>2027-02-17</dtTerm></infoRegCTPS>');
+    // Sem a experiência, nada de dtTerm.
+    expect(montarS2190(dadosDeExemplo(), ID)).toContain('<tpContr>1</tpContr></infoRegCTPS>');
   });
   it('o texto da pessoa com &, < e > sai escapado e o XML continua válido', async () => {
     const xml = montarS2200(

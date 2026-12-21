@@ -165,6 +165,11 @@
 - **Contratação: os textos do contrato, versão 2 (20/12; sem migration) — NÃO pede `.zip`, `.exe` nem APK.** O contrato
   mais completo, o regulamento interno no mesmo envelope e o aviso de aceite em cada documento. O contrato se monta e se
   imprime só na nuvem; vale com o deploy do merge. Envelope já montado guarda o texto dele (em 20/12 não havia nenhum).
+- **Contratação: os textos do contrato, versão 3 (20/12; sem migration) — NÃO pede `.zip`, `.exe` nem APK.** O CLT começa com a
+  experiência de 45 + 45 dias (as datas no contrato e no S-2190/S-2200), o menor de 18 assina no papel com o responsável, e o vale,
+  o termo de imagem e voz e as cláusulas comuns sem brecha. Tudo do `ContratoModule` e do `EsocialModule`, que não sobem no
+  servidor da loja (`edge-manifest.ts`); as duas telas mudadas (o Registro no eSocial e a gaveta do contrato) só funcionam na
+  nuvem. Vale com o deploy do merge.
 - **Contratação, frente 5: o entregador intermitente e o MEI prestador (20/12; mig 596 nos dois lados e mig 594 só nuvem) —
   depois do `.exe` 1.30.21; vale na nuvem com o deploy do merge; PEDE `.zip` + `.exe` e o `.aab` novo do entregador.** A 596 põe
   o valor `mei` no vínculo (desce à loja); como o intermitente, o MEI só é gravado com todos os servidores de loja da empresa na

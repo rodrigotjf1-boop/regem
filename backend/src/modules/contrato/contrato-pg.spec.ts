@@ -24,7 +24,7 @@ import { INTERCEPTORS_METADATA } from '@nestjs/common/constants';
 import { NestFactory, Reflector } from '@nestjs/core';
 import * as schema from '../../db/schema';
 import { comTravaDaEmpresa, migrationJaCriada, repetirNaCorridaDeCatalogo } from '../../common/corrida-de-catalogo';
-import { hojeISO } from '../../common/data';
+import { hojeISO, somarDias } from '../../common/data';
 import { decifrarBytes } from '../../common/cifra-segredo';
 import { cnpjValido } from '../../common/cnpj';
 import { cpfValido } from '../../common/validadores-br';
@@ -459,7 +459,8 @@ descrever('contrato da admissão · envelope, papel, ZapSign e ajustes (Postgres
     expect(e.conteudo.empregadora.cnpj.replace(/\D/g, '')).toBe(CNPJ);
     expect(e.conteudo.assinaturas.loja).toBe('Rafael Mota, pela Burger da Praça Alimentos Ltda');
     expect(e.conteudo_sha256).toBe(sha256DoConteudo(e.conteudo));
-    expect(e.versao_texto).toBe('intermitente-v2+vt-v2');
+    expect(e.versao_texto).toBe('intermitente-v3+vt-v3');
+    expect(e.conteudo.experiencia).toBeNull(); // o intermitente nunca começa com experiência
     expect(e.conteudo.documentos.every((x: any) => /li est[ea] .* concordo com todos os termos/.test(x.aceite))).toBe(true);
     expect(e.assinante_loja_id).toBe(presidente);
     // Dado sensível nunca na resposta, no histórico nem na auditoria (V-LGPD).
@@ -831,6 +832,103 @@ descrever('contrato da admissão · envelope, papel, ZapSign e ajustes (Postgres
     expect(await entregador('moto')).toContain('mais 30% sobre o valor das horas');
     expect(await entregador(null)).toContain('mais 30% sobre o valor das horas');
     expect(await entregador('bicicleta')).not.toContain('Periculosidade');
+  });
+
+  it('versão 3: o CLT pede o 1º dia, grava a experiência no envelope; quem já foi admitido entra sem ela; o menor fica no papel com o responsável', async () => {
+    // A marca "menor de 18" sai da data de nascimento: o recálculo da admissão (a cada passo, também no montar) a refaz por ela.
+    const pessoaClt = async (nome: string, cpf: string, nascimento: string | null = null) => {
+      const [{ id: colab }] = await q(`insert into colaborador (tenant_id, nome, unidade_id, telefone) values ($1, $2, $3, '11911110000') returning id`, [T, nome, lojaA]);
+      await q(
+        `insert into colaborador_dados_pessoais (colaborador_id, tenant_id, cpf, sexo, nome_civil, end_logradouro, end_numero, end_bairro,
+                                                 end_cidade, end_uf, end_cep, data_nascimento)
+         values ($1, $2, $3, 'F', $4, 'Rua das Flores', '130', 'Jardim', 'Campinas', 'SP', '13020000', $5::date)`,
+        [colab, T, cpf, nome, nascimento],
+      );
+      return colab;
+    };
+    const admClt = async (colab: string, extra: { menor?: boolean; inicio?: string | null } = {}) =>
+      (
+        await q(
+          `insert into admissao (tenant_id, unidade_id, colaborador_id, vinculo, funcao_nome, salario_mes_centavos, vt_quer, termo_imagem_pedido,
+                                 dados_recebidos_em, menor_18, data_inicio)
+           values ($1, $2, $3, 'clt_5x2', 'Auxiliar de cozinha', 180000, false, true, now(), $4, $5::date) returning id`,
+          [T, lojaA, colab, extra.menor === true, extra.inicio ?? null],
+        )
+      )[0].id;
+    const daqui = (dias: number) => somarDias(hojeISO(), dias);
+
+    // 1. Sem o 1º dia de trabalho: 400 com o caminho do botão.
+    const elisa = await pessoaClt('Elisa Ramos', cpfComDigitos('734019265'));
+    const admElisa = await admClt(elisa);
+    const semData: any = await svc.montar(usuario(), lojaA, admElisa, { tipo: 'admissao' }).catch((e) => e);
+    expect(semData.getResponse()).toEqual(
+      expect.objectContaining({
+        code: 'CONTRATO_FALTA',
+        itens: ['O 1º dia de trabalho, de onde conta a experiência: em "Registro no eSocial, com o recibo", toque "Informar a data de início"'],
+      }),
+    );
+    // Já passado: recusa também.
+    await q(`update admissao set data_inicio = $2::date where id = $1`, [admElisa, daqui(-1)]);
+    const passou: any = await svc.montar(usuario(), lojaA, admElisa, { tipo: 'admissao' }).catch((e) => e);
+    expect(passou.getResponse().itens[0]).toContain('já passou');
+    // 2. Com o dia: o envelope guarda a experiência, e o texto tem as datas.
+    await q(`update admissao set data_inicio = $2::date where id = $1`, [admElisa, daqui(10)]);
+    const r = await svc.montar(usuario(), lojaA, admElisa, { tipo: 'admissao' });
+    const e = await envelope(r.envelope.id);
+    expect(e.versao_texto).toBe('clt-5x2-v3+vt-v3+regras-v3');
+    expect(e.conteudo.experiencia).toEqual({ inicio: daqui(10), fimPrimeiro: daqui(54), fimProrrogado: daqui(99) });
+    const [d1, m1, a1] = [daqui(54).slice(8, 10), daqui(54).slice(5, 7), daqui(54).slice(0, 4)];
+    expect(JSON.stringify(e.conteudo.documentos[0])).toContain(`a ${d1}/${m1}/${a1} (CLT, arts. 443`);
+    expect(e.conteudo_sha256).toBe(sha256DoConteudo(e.conteudo));
+
+    // 3. Já admitida antes (outra admissão do mesmo cadastro que chegou a "pronta" e foi encerrada): sem experiência e sem pedir
+    //    o dia.
+    const fabia = await pessoaClt('Fábia Nogueira', cpfComDigitos('845120376'));
+    await q(
+      `insert into admissao (tenant_id, unidade_id, colaborador_id, vinculo, funcao_nome, hora_dia_centavos, hora_noite_centavos, situacao,
+                             pronta_em, encerrada_em, encerramento_motivo, encerramento_detalhe)
+       values ($1, $2, $3, 'intermitente', 'Auxiliar de cozinha', 1250, 1500, 'encerrada', now() - interval '200 days', now() - interval '100 days',
+               'outro', 'saiu da empresa')`,
+      [T, lojaA, fabia],
+    );
+    const admFabia = await admClt(fabia);
+    expect((await svc.daAdmissao(usuario(), lojaA, admFabia)).faltaParaMontar).toEqual([]);
+    const rf = await svc.montar(usuario(), lojaA, admFabia, { tipo: 'admissao' });
+    const ef = await envelope(rf.envelope.id);
+    expect(ef.conteudo.experiencia).toBeNull();
+    expect(JSON.stringify(ef.conteudo.documentos[0])).toContain('sem data para acabar e sem período de experiência');
+    // Uma admissão encerrada SEM ter chegado a "pronta" não conta.
+    const gil = await pessoaClt('Gil Matos', cpfComDigitos('956231487'));
+    await q(
+      `insert into admissao (tenant_id, unidade_id, colaborador_id, vinculo, funcao_nome, hora_dia_centavos, hora_noite_centavos, situacao,
+                             encerrada_em, encerramento_motivo)
+       values ($1, $2, $3, 'intermitente', 'Auxiliar de cozinha', 1250, 1500, 'encerrada', now(), 'desistiu')`,
+      [T, lojaA, gil],
+    );
+    const admGil = await admClt(gil, { inicio: daqui(3) });
+    expect((await envelope((await svc.montar(usuario(), lojaA, admGil, { tipo: 'admissao' })).envelope.id)).conteudo.experiencia).toEqual(
+      expect.objectContaining({ inicio: daqui(3) }),
+    );
+
+    // 4. Menos de 18 anos: com a internet ligada, a gaveta diz papel; "eletronico" é recusado; o papel leva a linha do
+    //    responsável; o termo de imagem não monta.
+    const julia = await pessoaClt('Júlia Castro', cpfComDigitos('167382940'), somarDias(hojeISO(), -16 * 365));
+    const admJulia = await admClt(julia, { menor: true, inicio: daqui(5) });
+    const g = await svc.daAdmissao(usuario(), lojaA, admJulia);
+    expect(g.assinaturaEletronica).toBe(false);
+    expect(g.menor18).toBe(true);
+    expect(g.ajusteLigado).toBe(true); // a internet está ligada na loja (o teste dos ajustes) — o menor fica fora só por ser menor
+    expect(g.faltaParaOTermo).toEqual([
+      'Quem tem menos de 18 anos não assina o termo de imagem e voz pelo Regem: a autorização é do responsável legal (Código Civil, art. 1.634, VII), e o Regem ainda não colhe essa assinatura',
+    ]);
+    const eletr: any = await svc.montar(usuario(), lojaA, admJulia, { tipo: 'admissao', modo: 'eletronico' }).catch((x) => x);
+    expect(eletr.getResponse()).toEqual(expect.objectContaining({ code: 'CONTRATO_MENOR_NO_PAPEL' }));
+    const rj = await svc.montar(usuario(), lojaA, admJulia, { tipo: 'admissao' });
+    expect(rj.envelope).toEqual(expect.objectContaining({ modo: 'papel', situacao: 'pronto' }));
+    const ej = await envelope(rj.envelope.id);
+    expect(ej.conteudo.assinaturas.responsavel).toBe('Responsável legal de Júlia Castro (nome e CPF)');
+    expect(ej.conteudo.documentos.every((x: any) => x.aceite.includes('Eu, responsável legal de Júlia Castro'))).toBe(true);
+    await expect(svc.montar(usuario(), lojaA, admJulia, { tipo: 'termo_imagem' })).rejects.toThrow(BadRequestException);
   });
 
   it('encerrar a admissão: o documento na ZapSign fecha depois do commit; a falha fica gravada e a rotina fecha depois; o rascunho não chama', async () => {
