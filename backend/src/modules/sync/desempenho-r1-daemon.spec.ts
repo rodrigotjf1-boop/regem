@@ -420,7 +420,21 @@ descrever('desempenho do servidor da loja — rodada 1 (DES-R1-03, 04 e 20)', ()
     expect(antes.some((n) => n['Node Type'] === 'Seq Scan')).toBe(true);
     expect(linhasExaminadas(antes)).toBeGreaterThanOrEqual(30000);
     // Agora: nenhuma varredura da tabela; só as 200 linhas pedidas.
-    expect(depois.some((n) => n['Node Type'] === 'Seq Scan')).toBe(false);
+    // ERR-1796: no CI o plano novo já veio duas vezes com a varredura e passou na repetição, com a causa não confirmada (este
+    // arquivo tem banco próprio: não é outra suíte mexendo na tabela). Se voltar, a falha traz o que o planejador viu.
+    if (depois.some((n) => n['Node Type'] === 'Seq Scan')) {
+      const estatisticas = (
+        await q(
+          `select c.reltuples::bigint as reltuples, c.relpages, s.n_live_tup, s.n_dead_tup, s.n_mod_since_analyze,
+                  s.last_analyze, s.last_autoanalyze, s.last_autovacuum, current_setting('random_page_cost') as random_page_cost
+             from pg_class c join pg_stat_user_tables s on s.relid = c.oid
+            where c.oid = 'categoria_produto'::regclass`,
+        )
+      )[0];
+      throw new Error(
+        `DES-R1-04: o plano novo varreu a tabela inteira (ERR-1796). Estatísticas: ${JSON.stringify(estatisticas)}. Plano: ${JSON.stringify(planoNovo).slice(0, 4000)}`,
+      );
+    }
     expect(linhasExaminadas(depois)).toBe(200);
 
     // Equivalência campo a campo, com as bordas: maiúscula, lixo, id que não existe, repetido, vazio e a lista vazia.

@@ -2195,6 +2195,9 @@ export const kdsCorConfig = pgTable('kds_cor_config', {
   alteradoSom: text('alterado_som'),
   // A Rota da cozinha (mig 410), só na linha da EMPRESA: {"<loja>": [{nome, kds:[ids]}]}; sem a chave = pela ordem do "vai para".
   rota: jsonb('rota'),
+  // Os códigos do teclado do KDS (mig 599), só na linha da EMPRESA: {dividir, porItem, …}; ausente = o padrão
+  // (`common/codigos-do-kds.ts`), vazio = desligado.
+  codigos: jsonb('codigos'),
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
 });

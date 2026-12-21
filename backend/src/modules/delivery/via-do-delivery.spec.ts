@@ -90,9 +90,9 @@ describe('via do delivery — dados do pedido e impressão', () => {
       'Obrigado!\nVolte sempre',
     );
     const linhas = conteudo.split('\n');
-    // Dono, 16/11/2026: a SENHA no alto ("SENHA 5 - DELIVERY") e o canal com o nº do pedido nele logo abaixo — o canal não
+    // Dono, 16/11/2026: a SENHA no alto ("5 - DELIVERY", sem a palavra — 20/12/2026) e o canal com o nº do pedido nele logo abaixo — o canal não
     // repete mais embaixo do "PEDIDO #284" (antes, 28/10: o número do painel em destaque e sem a senha).
-    expect(linhas.slice(0, 6)).toEqual(['@CBD SENHA 5 - DELIVERY', '@CBD Regem 12', '@CB Loja Fictícia', '@CB Rua da Loja, 1', '@CBD PEDIDO #284', '@CB DELIVERY']);
+    expect(linhas.slice(0, 6)).toEqual(['@CBD 5 - DELIVERY', '@CBD Regem 12', '@CB Loja Fictícia', '@CB Rua da Loja, 1', '@CBD PEDIDO #284', '@CB DELIVERY']);
     expect(linhas.filter((l) => /Regem 12/.test(l))).toHaveLength(1);
     expect(linhas).toEqual(
       expect.arrayContaining([
@@ -184,13 +184,13 @@ describe('via do delivery — dados do pedido e impressão', () => {
     const ctx = { origem: 'delivery', plataforma: 'iFood', senhaPlataforma: '6214', senha: 1, senhaPrefixo: 'D', cliente: 'Ana', pedidoNumero: 10 };
     const its = [{ quantidade: 1, descricao: 'Trio 08', complementosTexto: 'Batata média · Coca-Cola lata', observacao: 'sem gelo' }];
     const linhas = (servico as any).renderTicket(ctx, its, 57, null).split('\n');
-    expect(linhas.slice(0, 6)).toEqual(['*** PRODUCAO ***', '@CBD PEDIDO #10', '@C iFood 6214', '@B DELIVERY', '@B Ana', '@S SENHA 1 - DELIVERY']);
+    expect(linhas.slice(0, 6)).toEqual(['*** PRODUCAO ***', '@CBD PEDIDO #10', '@C iFood 6214', '@B DELIVERY', '@B Ana', '@S 1 - DELIVERY']);
     expect(linhas.join('\n')).not.toContain('#57'); // o número da cozinha (outro contador) não sai
     const i = linhas.indexOf('1x Trio 08');
     expect(linhas.slice(i + 1, i + 4)).toEqual(['@B   + BATATA MÉDIA', '@B   + COCA-COLA LATA', '  ** OBS: SEM GELO']);
     // Sem o número do painel (cartão antigo): o cabeçalho de antes, com a senha grande.
     const antigo = (servico as any).renderTicket({ ...ctx, pedidoNumero: null }, its, 57, null).split('\n');
-    expect(antigo).toEqual(expect.arrayContaining(['>>> SENHA 1 - DELIVERY <<<', 'DELIVERY · #57', '@B iFood 6214']));
+    expect(antigo).toEqual(expect.arrayContaining(['>>> 1 - DELIVERY <<<', 'DELIVERY · #57', '@B iFood 6214']));
     // Balcão (sem canal): como sempre — a senha é por onde a cozinha chama.
     const balcao = (servico as any).renderTicket({ origem: 'balcao', senha: 7, senhaPrefixo: 'B', pedidoNumero: 10 }, its, 58, null).split('\n');
     expect(balcao.slice(0, 3)).toEqual(['*** PRODUCAO ***', '>>> SENHA 7 - BALCÃO <<<', 'BALCAO · #58']);
@@ -241,7 +241,7 @@ describe('as vias de 16/11: senha por extenso, canal embaixo, caixa alta e o cup
   it('cupom do delivery: a senha no alto e o canal com o nº do pedido nele logo abaixo — uma vez só; sem a senha à vista, o canal na linha dele', () => {
     const dados = { senha: 9, senhaPrefixo: 'D', plataforma: 'iFood 6214', pedidoRegem: 284, itens: its };
     const linhas = servico.renderCupomPerfil(perfilEfetivo('entregador', null), dados).split('\n');
-    expect(linhas.slice(0, 2)).toEqual(['@CBD SENHA 9 - DELIVERY', '@CBD iFood 6214']);
+    expect(linhas.slice(0, 2)).toEqual(['@CBD 9 - DELIVERY', '@CBD iFood 6214']);
     expect(linhas.filter((l) => l.includes('iFood 6214'))).toHaveLength(1);
     const semSenha = servico
       .renderCupomPerfil(perfilEfetivo('entregador', { campos: [{ key: 'senha', visivel: false }, { key: 'plataforma', visivel: true, alinhamento: 'centro' }, { key: 'itens', visivel: true }] } as any), dados)

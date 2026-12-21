@@ -256,7 +256,7 @@ const ENTREGADOR: PerfilCupom = {
     'Via geral do pedido de delivery e de retirada (sai no caixa e vai com o entregador): cliente, endereço, valores, pagamento e troco.',
   grupo: 'cliente',
   campos: [
-    // A SENHA no alto, e logo abaixo dela o canal e o nº do pedido no canal (pedido do dono, 16/11/2026: "SENHA 9 -
+    // A SENHA no alto, e logo abaixo dela o canal e o nº do pedido no canal (pedidos do dono, 16/11 e 20/12/2026: "9 -
     // DELIVERY" e, embaixo, "iFood 6214"). Primeiro da lista: a loja que gravou o perfil antes dela a recebe no alto.
     C('senha', 'Senha (com o canal e o nº do pedido no canal logo abaixo)', { negrito: true, alinhamento: 'centro', escala: 2 }),
     C('nomeLoja', 'Nome da loja', { negrito: true, alinhamento: 'centro' }),

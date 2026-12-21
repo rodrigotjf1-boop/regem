@@ -4,15 +4,20 @@ import { forwardRef, useEffect, useImperativeHandle, useRef, useState } from 're
 import { ACAO_KDS, type TemaKds } from '@/lib/kds-tema';
 import { ehPausaDeCancelar } from '@/lib/pausa-de-cancelar';
 import { useSenhaSemSalvar } from '@/lib/use-senha-sem-salvar';
+import { EtiquetaKds } from '@/components/kds/kds-cartao-pedido';
+import { KdsLados } from '@/components/kds/kds-lados';
 import { aReceberNoCartao, entregadorNoKds, kdsPerguntaQuemLeva, type EntregadorParaDespacho } from '@/lib/acerto-entregador';
 import {
   acoesDoDespacho,
   agregarItens,
+  dividirEmLados,
+  etiquetasDoLugar,
   faixaTempo,
   horaNaLoja,
   identPedido,
   minutosDesde,
   rotuloDaEstacao,
+  senhaDoCartao,
   travadoAgora,
   type LimitesTempo,
 } from '@/lib/kds-fila';
@@ -70,6 +75,8 @@ type PropsDoDespacho = {
   T: TemaKds;
   esc: number;
   carregando: boolean;
+  /** A tela dividida: senhas pares à esquerda, ímpares à direita (`kds-lados.tsx`). */
+  dividida?: boolean;
   onAcao: (p: any, acao: 'pronto' | 'entregue', senha?: string, quem?: QuemLevaNoKds) => Promise<ResultadoNoDespacho>;
   onDialogo?: (aberto: boolean) => void; // a página para o teclado da senha do KDS enquanto o diálogo está aberto
   /** Os entregadores do "Quem leva?" (sem ela, o "Entregue" só entrega os cartões, como antes). */
@@ -77,7 +84,7 @@ type PropsDoDespacho = {
 };
 
 export const KdsDespacho = forwardRef<KdsDespachoUi, PropsDoDespacho>(function KdsDespacho(
-  { pedidos, limites, agoraMs, T, esc, carregando, onAcao, onDialogo, lerEntregadores },
+  { pedidos, limites, agoraMs, T, esc, carregando, dividida = false, onAcao, onDialogo, lerEntregadores },
   ref,
 ) {
   const [msg, setMsg] = useState<{ texto: string; erro: boolean } | null>(null);
@@ -168,166 +175,186 @@ export const KdsDespacho = forwardRef<KdsDespachoUi, PropsDoDespacho>(function K
     );
   }
 
-  return (
-    <section aria-label="Pedidos no despacho">
-      <p role="status" className="mb-2 min-h-[20px] text-[14px] font-semibold" style={{ color: msg?.erro ? T.erro : T.feito }}>
-        {msg?.texto ?? ''}
-      </p>
-      <div className="grid" style={{ gap: 4, gridTemplateColumns: `repeat(auto-fill, minmax(min(100%, ${Math.round(300 * esc)}px), 1fr))` }}>
-        {pedidos.map((p) => {
-          const min = minutosDesde(p.criadoEm, agoraMs);
-          const cancelado = p.situacao === 'cancelado';
-          const { principal, forcar } = acoesDoDespacho(p);
-          // CLIENTE ALTERANDO (mig 517): o pedido inteiro espera — "Despachar"/"Chamar a senha" e o "assim mesmo" param
-          // (o servidor também recusa); a "Entregue" do pedido que já saiu segue.
-          const travado = !cancelado && travadoAgora(p, agoraMs);
-          // C12: a pausa do cancelamento pedido pelo cliente — "Cliente quer cancelar", sem a hora (prazo técnico).
-          const pausaDeCancelar = travado && ehPausaDeCancelar(p.travaQuer);
-          const segura = travado && principal?.acao === 'pronto';
-          const itens = agregarItens(p.itens ?? []);
-          const fs = (px: number) => Math.round(px * esc);
-          // Versão 2 (onda 2 da auditoria, 11/11/2026): o cartão é neutro e a cor do tempo fica só no selo; a senha quebra
-          // a linha em vez de ser cortada ("Senha D-1…" — L9).
-          const faixa = cancelado ? 't-off' : CLASSE_FAIXA[faixaTempo(min, limites)];
-          return (
-            <article key={p.comandaId} className={`k-card ${faixa}${cancelado ? ' cancelado' : ''}`}>
-              <header className="k-cab">
-                <span className="k-ident" style={{ fontSize: fs(24) }}>
-                  {identPedido(p)}
+  // Os cartões: a tela inteira desenha uma grade; a dividida, uma em cada metade.
+  const grade = (daGrade: any[]) => (
+    <div className="grid" style={{ gap: 4, gridTemplateColumns: `repeat(auto-fill, minmax(min(100%, ${Math.round(300 * esc)}px), 1fr))` }}>
+      {daGrade.map((p) => {
+        const min = minutosDesde(p.criadoEm, agoraMs);
+        const cancelado = p.situacao === 'cancelado';
+        const { principal, forcar } = acoesDoDespacho(p);
+        // CLIENTE ALTERANDO (mig 517): o pedido inteiro espera — "Despachar"/"Chamar a senha" e o "assim mesmo" param
+        // (o servidor também recusa); a "Entregue" do pedido que já saiu segue.
+        const travado = !cancelado && travadoAgora(p, agoraMs);
+        // C12: a pausa do cancelamento pedido pelo cliente — "Cliente quer cancelar", sem a hora (prazo técnico).
+        const pausaDeCancelar = travado && ehPausaDeCancelar(p.travaQuer);
+        const segura = travado && principal?.acao === 'pronto';
+        const itens = agregarItens(p.itens ?? []);
+        const fs = (px: number) => Math.round(px * esc);
+        // Versão 2 (onda 2 da auditoria, 11/11/2026): o cartão é neutro e a cor do tempo fica só no selo; a senha quebra
+        // a linha em vez de ser cortada (L9). Desde 20/12/2026 (pedido do dono), sem a palavra "Senha": o número grande e,
+        // embaixo, de onde o pedido é ("Delivery", "iFood #4821"), como no cartão das estações.
+        const faixa = cancelado ? 't-off' : CLASSE_FAIXA[faixaTempo(min, limites)];
+        const lugar = etiquetasDoLugar(p);
+        return (
+          <article key={p.comandaId} aria-label={identPedido(p)} className={`k-card ${faixa}${cancelado ? ' cancelado' : ''}`}>
+            <header className="k-cab">
+              <span className="k-ident" style={{ fontSize: fs(34) }}>
+                {senhaDoCartao(p)}
+              </span>
+              <span className="k-tempo">{cancelado ? 'Cancelado' : <>{min}<small>min</small></>}</span>
+              {lugar.length > 0 && (
+                <span className="k-sub">
+                  {lugar.map((e) => (
+                    <EtiquetaKds key={e.texto} tipo={e.cheia ? 'cheia' : undefined}>
+                      {e.texto}
+                    </EtiquetaKds>
+                  ))}
                 </span>
-                <span className="k-tempo">{cancelado ? 'Cancelado' : <>{min}<small>min</small></>}</span>
-                {p.plataforma ? <span className="k-sub">{p.plataforma}</span> : null}
-              </header>
-
-              {travado && (
-                <div className="k-alt k-trava" role="status" data-kds-trava data-kds-trava-cancelar={pausaDeCancelar ? '' : undefined}>
-                  <span className="ex" aria-hidden="true">
-                    ⏸
-                  </span>
-                  <span className="tx">
-                    <b>{pausaDeCancelar ? 'Cliente quer cancelar' : 'Cliente alterando'}</b>
-                    {!pausaDeCancelar && <span>até {hmDe(p.travadoAte)}</span>}
-                    <small>{pausaDeCancelar ? 'Segure o pedido: a equipe está vendo com o cliente.' : 'Segure o pedido: não despache.'}</small>
-                  </span>
-                </div>
               )}
-              <div className="flex flex-1 flex-col gap-2 px-3 py-2">
-                {travado && p.travaQuer && !pausaDeCancelar && (
-                  <p className="font-bold" style={{ fontSize: fs(15) }} data-kds-trava-quer>
-                    O cliente quer: {p.travaQuer}
-                  </p>
-                )}
-                {p.estacoes?.length > 0 && (
-                  <ul aria-label="Andamento das estações" className="flex flex-wrap gap-1">
-                    {p.estacoes.map((e: any) => (
-                      <li
-                        key={e.kds}
-                        className="border px-2 py-0.5 font-semibold"
-                        style={{
-                          fontSize: fs(13),
-                          borderColor: T.border,
-                          background: e.estado === 'feito' ? T.panel : T.panel2,
-                          color: e.estado === 'feito' ? T.feito : T.text,
-                        }}
-                      >
-                        {rotuloDaEstacao(e, agoraMs)}
-                      </li>
-                    ))}
-                  </ul>
-                )}
+            </header>
 
-                <ul className="grid gap-0.5" style={{ fontSize: fs(16) }}>
-                  {itens.map((it: any, i: number) => (
-                    <li key={`${it.descricao}-${i}`} className="break-words" style={{ textDecoration: cancelado ? 'line-through' : undefined }}>
-                      <span className="font-bold tabular-nums" style={{ fontFamily: MONO }}>{Number(it.quantidade)}×</span> {it.descricao}
-                      {/* adicionais e observação em CAIXA ALTA (pedido do dono, 16/11/2026), em vermelho e negrito (04/12/2026), como
-                          no cartão das estações */}
-                      {it.complementosTexto ? <span className="font-extrabold uppercase" style={{ color: T.destaque }}> · {it.complementosTexto}</span> : null}
-                      {it.observacao ? <span className="block font-extrabold uppercase" style={{ color: T.destaque, fontSize: fs(14) }}>Obs.: {it.observacao}</span> : null}
+            {travado && (
+              <div className="k-alt k-trava" role="status" data-kds-trava data-kds-trava-cancelar={pausaDeCancelar ? '' : undefined}>
+                <span className="ex" aria-hidden="true">
+                  ⏸
+                </span>
+                <span className="tx">
+                  <b>{pausaDeCancelar ? 'Cliente quer cancelar' : 'Cliente alterando'}</b>
+                  {!pausaDeCancelar && <span>até {hmDe(p.travadoAte)}</span>}
+                  <small>{pausaDeCancelar ? 'Segure o pedido: a equipe está vendo com o cliente.' : 'Segure o pedido: não despache.'}</small>
+                </span>
+              </div>
+            )}
+            <div className="flex flex-1 flex-col gap-2 px-3 py-2">
+              {travado && p.travaQuer && !pausaDeCancelar && (
+                <p className="font-bold" style={{ fontSize: fs(15) }} data-kds-trava-quer>
+                  O cliente quer: {p.travaQuer}
+                </p>
+              )}
+              {p.estacoes?.length > 0 && (
+                <ul aria-label="Andamento das estações" className="flex flex-wrap gap-1">
+                  {p.estacoes.map((e: any) => (
+                    <li
+                      key={e.kds}
+                      className="border px-2 py-0.5 font-semibold"
+                      style={{
+                        fontSize: fs(13),
+                        borderColor: T.border,
+                        background: e.estado === 'feito' ? T.panel : T.panel2,
+                        color: e.estado === 'feito' ? T.feito : T.text,
+                      }}
+                    >
+                      {rotuloDaEstacao(e, agoraMs)}
                     </li>
                   ))}
                 </ul>
+              )}
 
-                {p.alterado && !cancelado && (
-                  <p className="font-bold uppercase tracking-wider" style={{ fontSize: fs(12), color: T.text }}>Alterado depois de entrar</p>
-                )}
-                {/* "Cheguei" na retirada (mig 354): o cliente já está na loja, e onde. */}
-                {p.chegada && !cancelado && (
-                  <p className="font-bold" style={{ fontSize: fs(14) }}>
-                    🙋 cliente chegou
-                    {p.chegada.onde === 'balcao' ? ' · no balcão' : p.chegada.onde === 'porta' ? ' · na porta' : ''}
-                    {p.chegada.obs ? `${p.chegada.onde === 'porta' ? ':' : ' ·'} ${p.chegada.obs}` : ''}
-                  </p>
-                )}
-                {p.logistica?.status === 130 && (
-                  <p className="font-semibold" style={{ fontSize: fs(14) }}>🛵 entregador da 99 chegou</p>
-                )}
-                {/* AE-8: o que o entregador recebe na porta e o troco a levar (a mesma conta do Painel, no servidor). */}
-                {p.entrega && !cancelado && (
-                  <p className="font-semibold" style={{ fontSize: fs(15) }} data-kds-a-receber>
-                    {aReceberNoCartao(p.entrega)}
-                  </p>
-                )}
-                {p.situacao === 'preparando' && p.falta?.length > 0 && (
-                  <p className="font-bold" style={{ fontSize: fs(15) }}>Falta: {p.falta.join(', ')}</p>
-                )}
-                {p.situacao === 'pronto' && (
-                  <p className="font-semibold" style={{ fontSize: fs(14), color: T.muted }}>
-                    {p.origem === 'delivery' ? 'Pronto para o entregador.' : 'Pronto: chame a senha no balcão.'}
-                  </p>
-                )}
-                {cancelado && (
-                  <p className="font-bold" style={{ fontSize: fs(15), color: T.erro }}>Cancelado: não ponha na sacola.</p>
-                )}
-              </div>
+              <ul className="grid gap-0.5" style={{ fontSize: fs(16) }}>
+                {itens.map((it: any, i: number) => (
+                  <li key={`${it.descricao}-${i}`} className="break-words" style={{ textDecoration: cancelado ? 'line-through' : undefined }}>
+                    <span className="font-bold tabular-nums" style={{ fontFamily: MONO }}>{Number(it.quantidade)}×</span> {it.descricao}
+                    {/* adicionais e observação em CAIXA ALTA (pedido do dono, 16/11/2026), em vermelho e negrito (04/12/2026), como
+                        no cartão das estações */}
+                    {it.complementosTexto ? <span className="font-extrabold uppercase" style={{ color: T.destaque }}> · {it.complementosTexto}</span> : null}
+                    {it.observacao ? <span className="block font-extrabold uppercase" style={{ color: T.destaque, fontSize: fs(14) }}>Obs.: {it.observacao}</span> : null}
+                  </li>
+                ))}
+              </ul>
 
-              {principal && (
-                <div className="flex flex-wrap gap-1 border-t p-2" style={{ borderColor: T.border }}>
+              {p.alterado && !cancelado && (
+                <p className="font-bold uppercase tracking-wider" style={{ fontSize: fs(12), color: T.text }}>Alterado depois de entrar</p>
+              )}
+              {/* "Cheguei" na retirada (mig 354): o cliente já está na loja, e onde. */}
+              {p.chegada && !cancelado && (
+                <p className="font-bold" style={{ fontSize: fs(14) }}>
+                  🙋 cliente chegou
+                  {p.chegada.onde === 'balcao' ? ' · no balcão' : p.chegada.onde === 'porta' ? ' · na porta' : ''}
+                  {p.chegada.obs ? `${p.chegada.onde === 'porta' ? ':' : ' ·'} ${p.chegada.obs}` : ''}
+                </p>
+              )}
+              {p.logistica?.status === 130 && (
+                <p className="font-semibold" style={{ fontSize: fs(14) }}>🛵 entregador da 99 chegou</p>
+              )}
+              {/* AE-8: o que o entregador recebe na porta e o troco a levar (a mesma conta do Painel, no servidor). */}
+              {p.entrega && !cancelado && (
+                <p className="font-semibold" style={{ fontSize: fs(15) }} data-kds-a-receber>
+                  {aReceberNoCartao(p.entrega)}
+                </p>
+              )}
+              {p.situacao === 'preparando' && p.falta?.length > 0 && (
+                <p className="font-bold" style={{ fontSize: fs(15) }}>Falta: {p.falta.join(', ')}</p>
+              )}
+              {p.situacao === 'pronto' && (
+                <p className="font-semibold" style={{ fontSize: fs(14), color: T.muted }}>
+                  {p.origem === 'delivery' ? 'Pronto para o entregador.' : 'Pronto: chame a senha no balcão.'}
+                </p>
+              )}
+              {cancelado && (
+                <p className="font-bold" style={{ fontSize: fs(15), color: T.erro }}>Cancelado: não ponha na sacola.</p>
+              )}
+            </div>
+
+            {principal && (
+              <div className="flex flex-wrap gap-1 border-t p-2" style={{ borderColor: T.border }}>
+                <button
+                  type="button"
+                  disabled={segura || !principal.liberada || ocupado === p.comandaId}
+                  onClick={() => (principal.acao === 'entregue' && kdsPerguntaQuemLeva(p) ? perguntarQuemLeva(p) : agir(p, principal.acao))}
+                  // Largura mínima: no cartão estreito o botão do gestor desce para a linha de baixo, em vez de espremer
+                  // "Pronto: chamar a senha" em três linhas (visto na tela de verdade).
+                  className="min-h-[48px] min-w-[12rem] flex-1 px-3 font-extrabold disabled:cursor-not-allowed"
+                  style={{
+                    fontSize: fs(16),
+                    background: principal.liberada && !segura ? ACAO_KDS.fundo : T.panel2,
+                    color: principal.liberada && !segura ? ACAO_KDS.texto : T.muted,
+                  }}
+                  title={
+                    segura
+                      ? pausaDeCancelar
+                        ? 'O cliente quer cancelar este pedido'
+                        : 'O cliente está alterando este pedido'
+                      : principal.liberada
+                        ? undefined
+                        : 'Libera quando todas as estações terminarem'
+                  }
+                  data-kds-espera-cliente={segura ? '' : undefined}
+                >
+                  {segura ? (pausaDeCancelar ? 'Aguarde a equipe' : 'Aguarde o cliente') : ocupado === p.comandaId ? 'Aguarde…' : principal.rotulo}
+                </button>
+                {forcar && !segura && (
                   <button
                     type="button"
-                    disabled={segura || !principal.liberada || ocupado === p.comandaId}
-                    onClick={() => (principal.acao === 'entregue' && kdsPerguntaQuemLeva(p) ? perguntarQuemLeva(p) : agir(p, principal.acao))}
-                    // Largura mínima: no cartão estreito o botão do gestor desce para a linha de baixo, em vez de espremer
-                    // "Pronto: chamar a senha" em três linhas (visto na tela de verdade).
-                    className="min-h-[48px] min-w-[12rem] flex-1 px-3 font-extrabold disabled:cursor-not-allowed"
-                    style={{
-                      fontSize: fs(16),
-                      background: principal.liberada && !segura ? ACAO_KDS.fundo : T.panel2,
-                      color: principal.liberada && !segura ? ACAO_KDS.texto : T.muted,
+                    onClick={() => {
+                      setLiberar(p);
+                      setSenha('');
+                      setMsg(null);
                     }}
-                    title={
-                      segura
-                        ? pausaDeCancelar
-                          ? 'O cliente quer cancelar este pedido'
-                          : 'O cliente está alterando este pedido'
-                        : principal.liberada
-                          ? undefined
-                          : 'Libera quando todas as estações terminarem'
-                    }
-                    data-kds-espera-cliente={segura ? '' : undefined}
+                    className="min-h-[48px] min-w-[12rem] flex-1 border px-3 font-bold"
+                    style={{ fontSize: fs(14), borderColor: T.border, background: T.panel, color: T.text }}
                   >
-                    {segura ? (pausaDeCancelar ? 'Aguarde a equipe' : 'Aguarde o cliente') : ocupado === p.comandaId ? 'Aguarde…' : principal.rotulo}
+                    {p.origem === 'delivery' ? 'Despachar' : 'Chamar'} assim mesmo (gestor)
                   </button>
-                  {forcar && !segura && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setLiberar(p);
-                        setSenha('');
-                        setMsg(null);
-                      }}
-                      className="min-h-[48px] min-w-[12rem] flex-1 border px-3 font-bold"
-                      style={{ fontSize: fs(14), borderColor: T.border, background: T.panel, color: T.text }}
-                    >
-                      {p.origem === 'delivery' ? 'Despachar' : 'Chamar'} assim mesmo (gestor)
-                    </button>
-                  )}
-                </div>
-              )}
-            </article>
-          );
-        })}
-      </div>
+                )}
+              </div>
+            )}
+          </article>
+        );
+      })}
+    </div>
+  );
+  const [pares, impares] = dividida ? dividirEmLados(pedidos) : [[], []];
+
+  return (
+    <section aria-label="Pedidos no despacho" className={dividida ? 'k-desp-dividida' : undefined}>
+      <p role="status" className="mb-2 min-h-[20px] text-[14px] font-semibold" style={{ color: msg?.erro ? T.erro : T.feito }}>
+        {msg?.texto ?? ''}
+      </p>
+      {dividida ? (
+        <KdsLados par={{ quantos: pares.length, corpo: grade(pares) }} impar={{ quantos: impares.length, corpo: grade(impares) }} />
+      ) : (
+        grade(pedidos)
+      )}
 
       {liberar && (
         <div className="fixed inset-0 z-40 grid place-items-center px-4" style={{ background: 'rgba(15, 34, 48, 0.45)' }} onClick={() => setLiberar(null)}>

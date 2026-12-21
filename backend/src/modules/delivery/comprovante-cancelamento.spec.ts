@@ -141,7 +141,7 @@ descrever('comprovante do cancelamento e quem libera (Postgres real)', () => {
         '@B Insumos: PERDA (saem do estoque)',
       ]),
     );
-    expect(c.linhas.join('\n')).toMatch(/@CB SENHA \d+ - DELIVERY/);
+    expect(c.linhas.join('\n')).toMatch(/@CB \d+ - DELIVERY/);
     expect(c.linhas.some((s) => /^\d{2}\/\d{2}\/\d{4}, \d{2}:\d{2}:\d{2}$/.test(s))).toBe(true);
     expect((await q(`select motivo_cancelamento from pedido_externo where id = $1`, [id]))[0].motivo_cancelamento).toBe(
       'Cliente desistiu (autorizado por Supervisora Teste)',
