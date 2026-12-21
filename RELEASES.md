@@ -22,7 +22,7 @@
 > inclusive o marcado "depois do `.exe` 1.30.21" — a loja que só atualiza pelo ícone não tem nada disto. O que entrar depois do
 > #1824 vai marcado "**depois do `.exe` 1.30.22**".
 
-- **Mister: o PIN só para aprovar, com a frase secreta (20/12; mig 598, só nuvem) — depois do `.exe` 1.30.21; vale na nuvem com o
+- **Mister: o PIN só para aprovar, com a frase secreta (20/12; mig 598, só nuvem) — depois do `.exe` 1.30.22; vale na nuvem com o
   deploy do merge.** Presidente e gerente criam em Mister › Pessoas, com a senha de acesso, um PIN de 6 a 8 números que só serve para
   autorizar pelo Mister. Antes de pedir o PIN, a página mostra a frase secreta da pessoa. Na tela do Regem só ele autoriza; no link do
   WhatsApp, quem ainda não criou segue com o PIN do dia a dia. A migration é só da nuvem e a tabela nova entra na lista só-nuvem do
