@@ -575,7 +575,7 @@ descrever('autorização por clique (Hub DMS, F3, parte C)', () => {
       expect(prova.texto.lojas.map((l: any) => l.marcada)).toEqual([false, true]);
       expect(prova.texto.opcionais.map((o: any) => [o.id, o.ligada])).toEqual([['custos.ler', false], ['cupons.criar', true]]);
       const aud = registros.find((x) => x.acao === 'integracao.autorizacao_concedida' && x.detalhe?.via === 'clique' && x.entidadeId);
-      expect(aud?.detalhe).toMatchObject({ cliente: 'liame', textoVersao: 2, outraEmpresa: false, autorizadoPor: 'Paulo Presidente' });
+      expect(aud?.detalhe).toMatchObject({ cliente: 'liame', textoVersao: 3, outraEmpresa: false, autorizadoPor: 'Paulo Presidente' });
       // O pedido gasto não serve de novo.
       expect((await autorizar(presA, p.numero, { lojas: [A.lojas[1]] })).r.status).toBe(410);
     });

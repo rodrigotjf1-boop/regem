@@ -274,7 +274,7 @@ descrever('o pedido de plano pelo Mister (P55)', () => {
     };
     await q(
       `insert into marketing_resumo (tenant_id, unidade_id, cliente, ligacao_id, tipo, referencia, periodo_de, periodo_ate, formato, gerado_em, blocos, conteudo_hash)
-       values ($1, $2, 'liame', $3, 'semana', $4, $4::date, $5::date, 1, now() - make_interval(hours => $6), $7::jsonb, $8)`,
+       values ($1, $2, 'liame', $3, 'semana', $4::text, $4::text::date, $5::date, 1, now() - make_interval(hours => $6), $7::jsonb, $8)`,
       [e.tenant, e.loja, acesso, inicio, fim, horasAtras, JSON.stringify(blocos), createHash('sha256').update(randomUUID()).digest('hex')],
     );
   }
