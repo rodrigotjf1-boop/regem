@@ -14,7 +14,7 @@ import { montarQrCodeV3, montarQrCodeV3Offline } from './chave';
 // A ordem é: chave | 3 | tpAmb | DIA da emissão | vNF | tipo do destinatário | destinatário |
 // assinatura. Sem destinatário, os dois campos ficam VAZIOS e os separadores permanecem.
 
-const CHAVE = '33260936219750000104650510000000011552821127';
+const CHAVE = '33260911222333000181650510000000011552821126';
 const URL = 'https://consultadfe.fazenda.rj.gov.br/consultaNFCe/QRCode';
 
 const { privateKey, publicKey } = generateKeyPairSync('rsa', { modulusLength: 2048 });

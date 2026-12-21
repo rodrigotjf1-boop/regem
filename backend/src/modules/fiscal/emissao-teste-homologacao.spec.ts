@@ -94,7 +94,7 @@ descrever('NFC-e de teste em homologação, do banco à SEFAZ', () => {
          cnpj, razao_social, ie, uf, codigo_uf, codigo_municipio, municipio, endereco, bairro, numero,
          cep, complemento,
          url_qrcode_homolog, url_chave_homolog, url_qrcode_prod, url_chave_prod)
-       values ($1,null,true,'2',50,51,$2,'Bar de Teste LTDA','13047081','RJ',33,3304557,'Rio de Janeiro',
+       values ($1,null,true,'2',50,51,$2,'Bar de Teste LTDA','76543216','RJ',33,3304557,'Rio de Janeiro',
                'Rua A','Centro','100','21221240','LOJA 02',
                'https://consultadfe.fazenda.rj.gov.br/consultaNFCe/QRCode',
                'www.fazenda.rj.gov.br/nfce/consulta',

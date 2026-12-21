@@ -19,7 +19,7 @@ const BASE = {
   ambiente: '2',
   codigoUf: 33,
   ano2: '26',
-  cnpj: '36.219.750/0001-04',
+  cnpj: '11.222.333/0001-81',
   serie: 51,
   numeroInicial: 1,
   numeroFinal: 1,
@@ -33,7 +33,7 @@ function certificadoDeTeste() {
   c.serialNumber = '01';
   c.validity.notBefore = new Date(Date.now() - 86_400_000);
   c.validity.notAfter = new Date(Date.now() + 86_400_000);
-  c.setSubject([{ name: 'commonName', value: 'BAR DE TESTE LTDA:36219750000104' }]);
+  c.setSubject([{ name: 'commonName', value: 'BAR DE TESTE LTDA:11222333000181' }]);
   c.setIssuer([{ name: 'commonName', value: 'AC DE TESTE' }]);
   c.sign(forge.pki.privateKeyFromPem(privateKey.export({ type: 'pkcs1', format: 'pem' }).toString()), forge.md.sha256.create());
   return {
@@ -44,10 +44,10 @@ function certificadoDeTeste() {
 
 describe('o Id do pedido', () => {
   it('tem os 41 dígitos que o schema exige, com zeros à esquerda em cada campo', () => {
-    const id = idInutilizacao({ codigoUf: 33, ano2: '26', cnpj: '36219750000104', serie: 5, numeroInicial: 7, numeroFinal: 9 });
+    const id = idInutilizacao({ codigoUf: 33, ano2: '26', cnpj: '11222333000181', serie: 5, numeroInicial: 7, numeroFinal: 9 });
     expect(id).toMatch(/^ID\d{41}$/);
     // cUF(2) ano(2) CNPJ(14) mod(2) série(3) nNFIni(9) nNFFin(9)
-    expect(id).toBe('ID' + '33' + '26' + '36219750000104' + '65' + '005' + '000000007' + '000000009');
+    expect(id).toBe('ID' + '33' + '26' + '11222333000181' + '65' + '005' + '000000007' + '000000009');
   });
 });
 
@@ -110,7 +110,7 @@ describe('a resposta da SEFAZ', () => {
   const ret = (cStat: string, xMotivo: string) =>
     `<retInutNFe versao="4.00" xmlns="http://www.portalfiscal.inf.br/nfe"><infInut><tpAmb>2</tpAmb>` +
     `<verAplic>SVRS</verAplic><cStat>${cStat}</cStat><xMotivo>${xMotivo}</xMotivo><cUF>33</cUF>` +
-    `<ano>26</ano><CNPJ>36219750000104</CNPJ><mod>65</mod><serie>51</serie><nNFIni>1</nNFIni><nNFFin>1</nNFFin>` +
+    `<ano>26</ano><CNPJ>11222333000181</CNPJ><mod>65</mod><serie>51</serie><nNFIni>1</nNFIni><nNFFin>1</nNFFin>` +
     `<dhRecbto>2026-09-22T23:10:00-03:00</dhRecbto>${cStat === '102' ? '<nProt>333260009988776</nProt>' : ''}</infInut></retInutNFe>`;
 
   it('102: HOMOLOGADA — guarda o protocolo e monta o comprovante (pedido + retorno)', () => {

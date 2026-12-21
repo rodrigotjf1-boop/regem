@@ -11,7 +11,7 @@ import { autorizarNfce, lerRetornoAutorizacao } from './autorizacao';
 // AUTORIZAÇÃO DA NFC-e — leitura das respostas e chamada completa contra uma SEFAZ falsa com
 // certificado de cliente obrigatório. Nenhuma SEFAZ real e nenhum certificado real aqui.
 
-const CHAVE = '33260936219750000104650510000000011552821127';
+const CHAVE = '33260911222333000181650510000000011552821126';
 
 const retorno = (lote: string, prot?: string) =>
   `<retEnviNFe versao="4.00" xmlns="http://www.portalfiscal.inf.br/nfe"><tpAmb>2</tpAmb>` +
