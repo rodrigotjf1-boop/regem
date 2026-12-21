@@ -32,6 +32,7 @@ import {
 } from './mister-para-voce';
 import { MisterAvisosConfigService } from './mister-avisos-config.service';
 import { recebeOAvisoDoMarketing } from './mister-avisos-marketing';
+import { vencimentoPodeIrA } from './mister-avisos-vencimentos';
 import { trilhaDoAviso } from './mister-avisos-historico.service';
 import { NOME_DO_DESTINO, RegraDoAviso, TIPOS_DA_DISTRIBUICAO, TipoDeAviso, ehAvisoDeSeguranca, ehAvisoDoMarketing, ehTipoDeAviso, tipoDoAviso } from './mister-avisos.regras';
 import { Entrega, MisterAvisosService, PERMISSAO_DO_AVISO } from './mister-avisos.service';
@@ -280,6 +281,8 @@ export class MisterParaVoceService {
     const permissao = PERMISSAO_DO_AVISO[a.tipo];
     if (permissao && e.nivel !== 'presidente' && !podeAcessar(e.permissoes as any, permissao)) return false;
     if (ehAvisoDoMarketing(a.tipo) && !recebeOAvisoDoMarketing(a.tipo as any, e.nivel, marketingDoGerente)) return false;
+    // Vencimentos (V1, VD-2): o papel reservado só para o presidente, nem pela trilha.
+    if (!vencimentoPodeIrA(a, e.nivel)) return false;
     if (ehAvisoDeSeguranca(a.tipo)) return e.nivel === 'presidente';
     if (a.barrou || a.entregas.some((x) => x.colaboradorId === e.colaboradorId)) return true;
     const r = ehTipoDeAviso(a.tipo) ? regras.get(a.tipo) : undefined;

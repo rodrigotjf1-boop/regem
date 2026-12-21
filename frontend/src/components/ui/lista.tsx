@@ -108,6 +108,7 @@ export function TituloLista({
   um,
   varios,
   extra,
+  semLeitura,
   children,
 }: {
   id: string;
@@ -120,6 +121,8 @@ export function TituloLista({
   varios: string;
   /** Complemento do resumo: "últimos 30 dias · perda de R$ 141,68". */
   extra?: string;
+  /** A lista ainda não foi lida (carregando, ou a leitura falhou): "—" no lugar da contagem, nunca "0" (V37). */
+  semLeitura?: boolean;
   /** Ações da aba (botão de criar etc.). */
   children?: React.ReactNode;
 }) {
@@ -129,7 +132,7 @@ export function TituloLista({
       <div className="min-w-0">
         <h2 id={id} tabIndex={-1} className="font-display text-xl font-bold outline-none">{titulo}</h2>
         <p className={`text-sm ${texto2}`} role="status" aria-live="polite">
-          {mostrando === total ? `${total} ${nome}` : `${mostrando} de ${total} ${nome}`}
+          {semLeitura ? '—' : mostrando === total ? `${total} ${nome}` : `${mostrando} de ${total} ${nome}`}
           {extra ? ` · ${extra}` : ''}
         </p>
       </div>

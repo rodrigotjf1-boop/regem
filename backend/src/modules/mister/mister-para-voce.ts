@@ -180,6 +180,7 @@ export const OBRIGATORIOS_NA_TELA: ReadonlyArray<{ texto: string; aQualquerHora:
   { texto: 'Alguém criou ou trocou o PIN de aprovação', aQualquerHora: false },
   { texto: 'O certificado digital está vencendo', aQualquerHora: false },
   { texto: 'O Mister ficou sem a IA', aQualquerHora: false },
+  { texto: 'Chegou o último dia seguro de uma licença, taxa ou segurança contra incêndio', aQualquerHora: false },
 ];
 
 /** "Neste mês: 6 avisos, 5 já resolvidos." — pura, com o zero dito. */

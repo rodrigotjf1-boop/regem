@@ -1006,11 +1006,13 @@ descrever('ponto oficial pela Secullum · ligação, leitura, teto, consultas e 
     expect(tela.marcacoesNaoGravadas.map((x) => x.id)).toEqual([B_ANA]);
     // No SERVIDOR DA LOJA, a marcação que ele gravou sem internet antes de a marca descer aparece pela mesma régua (feita depois
     // da ligação na loja com a marca); a de antes, não. A resposta do PIN (a leitura que o terminal já faz) leva tudo.
+    // 2 h 45 min depois, e não 2 h: o desvio do relógio (`sync_state.relogio_desvio_s`) é do banco inteiro, e no CI as suítes o
+    // dividem — a `descarregar-credencial` grava ali 7.200 s por um instante, e a marcação de 2 h caía no limite (ERR-1854).
     const E = randomUUID();
     await q(
       `insert into ponto_marcacao (id, tenant_id, unidade_id, equipamento_id, colaborador_id, nsr, tipo, marcado_em, origem, registrado_por_id)
        values ($1, $2, $3, $4, $5, 9101, 'saida', $6, 'terminal', $5)`,
-      [E, T, lojaA, EQUIP, id.ana, new Date(desde.getTime() + 2 * 3_600_000).toISOString()],
+      [E, T, lojaA, EQUIP, id.ana, new Date(desde.getTime() + 2.75 * 3_600_000).toISOString()],
     );
     const naLoja = await comoLoja(() => ponto.situacao(T, id.ana, lojaA));
     expect(naLoja).toMatchObject({ pontoNaSecullum: true, marcacoesNaoGravadasLidas: true });

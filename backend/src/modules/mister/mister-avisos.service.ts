@@ -130,6 +130,7 @@ import { pessoaVale } from './mister-vinculo.service';
 import { botoesDoPlanoAcabando } from './mister-pedido-plano';
 import { PontoService } from '../ponto/ponto.service';
 import { lerRotinaDaLoja } from './mister-rotina-da-loja.leitura';
+import { TIPOS_DE_VENCIMENTO, situacaoDoVencimento, vencimentoPodeIrA } from './mister-avisos-vencimentos';
 import { marcoDoConsignado, semanaDoDet, situacaoDoConsignado, situacaoDoDet } from './mister-lembretes-do-trabalho';
 import {
   FechamentoDoMes,
@@ -217,6 +218,8 @@ const SEM_RESOLVIDO: string[] = [
   // Parte 2 do ponto oficial: a senha da Secullum fecha calada — religar mostra "Ligado" na tela, e desligar a Secullum também
   // tira a situação (um "resolvido" ali seria falso). Uma mensagem por episódio.
   'ponto_oficial_parou',
+  // Vencimentos (V1): o papel renovado, apagado ou com a data mudada sai calado — a baixa foi feita por alguém na tela.
+  ...TIPOS_DE_VENCIMENTO,
 ];
 /** Pedido "esperando" para o aviso do servidor sem sinal: aceito ou por aceitar, das últimas 3 horas. */
 const PEDIDO_ESPERANDO_H = 3;
@@ -887,7 +890,48 @@ export class MisterAvisosService implements OnModuleInit {
     fora.push(
       ...(await lerRotinaDaLoja(this.db, so, agora, (oQue, e) => this.logger.warn(`${oQue}: não li nesta volta — ${e?.message ?? e}`))),
     );
+    // 18) Vencimentos (V1; protótipo `regem-vencimentos.html`, VD-4): o papel guardado que chegou ao último dia seguro (o
+    //     vencimento menos a folga), a partir das 9h da loja, e o que venceu sem a baixa. Banco sem a 602: nada.
+    fora.push(...(await this.vencimentosNasSituacoes(so, agora)));
     return fora;
+  }
+
+  /**
+   * Vencimentos (V1): os papéis vivos com data cujo último dia seguro já chegou. Uma consulta para todas as empresas; o
+   * "hoje" de cada loja (o fuso dela, virando às 9h) é conferido em `situacaoDoVencimento`. A leitura que falha não fecha o
+   * que está aberto (V37): os avisos abertos destes tipos continuam como estão nesta volta.
+   */
+  private async vencimentosNasSituacoes(so: (col: string) => ReturnType<typeof sql>, agora: Date): Promise<Situacao[]> {
+    try {
+      const papeis = linhas(
+        await this.db.execute(sql`
+          select p.tenant_id::text as "tenantId", p.unidade_id::text as "unidadeId", p.id::text as "papelId", p.nome, p.categoria,
+                 p.quem_abre as "quemAbre", p.vence_em::text as "venceEm", p.folga_dias as "folgaDias", u.nome as loja, u.timezone as fuso
+            from vencimento_papel p
+            join empresa emp on emp.id = p.tenant_id and emp.deleted_at is null
+            join unidade u on u.id = p.unidade_id and u.tenant_id = p.tenant_id and u.deleted_at is null
+           where p.situacao = 'guardado' and p.vence_em is not null and p.apagado_em is null and p.substituido_em is null
+             and p.vence_em - p.folga_dias <= ${somarDias(dataNoFuso(agora), 1)}::date
+             ${so('p.tenant_id')}`),
+      );
+      const fora: Situacao[] = [];
+      for (const p of papeis) {
+        const s = situacaoDoVencimento({ ...p, folgaDias: Number(p.folgaDias) || 0, loja: String(p.loja ?? '') }, agora);
+        if (s) fora.push(s);
+      }
+      return fora;
+    } catch (e: any) {
+      if (semTabela(e)) return [];
+      this.logger.warn(`vencimentos: não li nesta volta — ${e?.message ?? e}`);
+      const abertos = linhas(
+        await this.db.execute(sql`
+          select tenant_id::text as "tenantId", unidade_id::text as "unidadeId", tipo, chave, titulo, detalhe,
+                 coalesce(dados, '{}'::jsonb) - 'marcoAnterior' - 'cientes' as dados
+            from mister_aviso
+           where situacao = 'aberto' and tipo in (${sql.join(TIPOS_DE_VENCIMENTO.map((t) => sql`${t}`), sql`, `)}) ${so('tenant_id')}`),
+      );
+      return abertos.map((a) => ({ ...a, unidadeId: a.unidadeId ?? null }) as Situacao);
+    }
   }
 
   /** C6: o DET da semana e o consignado do mês, só nas empresas com o tipo ligado (`mister-lembretes-do-trabalho.ts`). */
@@ -1998,7 +2042,8 @@ export class MisterAvisosService implements OnModuleInit {
       // para ver (boleto, ponto) — quem recebe este aviso pode não ver aquela loja nem aqueles dados.
       // PC11c: os do marketing também (o gerente pode não ver o marketing — D-PC-43).
       // Os SÓ DA DISTRIBUIÇÃO (o segredo tirado, o relatório que não saiu) são relato técnico da DMS: nunca no texto da loja.
-      const sensiveis = [...Object.keys(PERMISSAO_DO_AVISO), 'ponto_do_mes', ...TIPOS_DO_MARKETING, ...TIPOS_DA_DISTRIBUICAO];
+      // Vencimentos (V1, VD-2): o papel da loja também (contrato e seguro só o presidente vê).
+      const sensiveis = [...Object.keys(PERMISSAO_DO_AVISO), 'ponto_do_mes', ...TIPOS_DO_MARKETING, ...TIPOS_DA_DISTRIBUICAO, ...TIPOS_DE_VENCIMENTO];
       const abertos = linhas(
         await this.db.execute(sql`
           select id::text as id, titulo, to_char(aberto_em at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') as "abertoEm"
@@ -2089,9 +2134,12 @@ export class MisterAvisosService implements OnModuleInit {
     // PC11c (D-PC-43, V130): o aviso do marketing só vai ao gerente com "O gerente vê o marketing da loja dele" ligado AGORA
     // (lido a cada entrega; a leitura que falha não libera).
     const gerenteVeOMarketing = ehAvisoDoMarketing(a.tipo) ? (await lerAjustesDoMarketing(this.db, a.tenantId).catch(() => AJUSTES_DO_MARKETING_PADRAO)).gerente : true;
+    // Vencimentos (V1, VD-2): o papel reservado (contrato, seguro, auto de infração, sócio, "Só presidente e C&O") só ao
+    // presidente — sem ele, o do gerente vai ao presidente, como o de quem não tem gerente ligado.
     const podeVer = (l: any) =>
       (!permissao || l.nivel === 'presidente' || podeAcessar((l.permissoes ?? perfilPadrao(l.nivel).permissoes) as any, permissao)) &&
-      recebeOAvisoDoMarketing(a.tipo, l.nivel, gerenteVeOMarketing);
+      recebeOAvisoDoMarketing(a.tipo, l.nivel, gerenteVeOMarketing) &&
+      vencimentoPodeIrA(a, l.nivel);
     const alvo = new Map<string, { destino: Destino; l: any; motivo?: string }>();
     const pausados = new Map<string, any>();
     for (const papel of papeis) {
