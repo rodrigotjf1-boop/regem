@@ -26,7 +26,7 @@ const { chamarSefaz, SefazInalcancavel } = require('./sefaz/soap');
 // nacional); fora dele a SEFAZ devolve 501. O leiaute é o oficial do pacote Evento_Canc_PL_v1.01
 // (NT 2018.004): `descEvento` "Cancelamento", `nProt` e `xJust` — nada dos campos do 110112.
 
-const CNPJ = '36219750000104';
+const CNPJ = '11222333000181';
 const SENHA = 'Senha-Do-Certificado-9!';
 const chaveDe = (n: number) => '33' + '2609' + CNPJ + '65' + '051' + String(n).padStart(9, '0') + '1' + '15528211' + '2';
 
@@ -157,7 +157,7 @@ descrever('o cancelamento comum, contra o Postgres', () => {
       `insert into fiscal_config (tenant_id, unidade_id, ativo, ambiente, serie, serie_nuvem,
          cnpj, razao_social, ie, uf, codigo_uf, codigo_municipio, municipio, endereco, bairro, numero, cep,
          url_qrcode_homolog, url_chave_homolog)
-       values ($1,null,true,'2',50,51,$2,'Bar de Teste LTDA','13047081','RJ',33,3304557,'Rio de Janeiro',
+       values ($1,null,true,'2',50,51,$2,'Bar de Teste LTDA','76543216','RJ',33,3304557,'Rio de Janeiro',
                'Rua A','Centro','100','21221240',
                'https://consultadfe.fazenda.rj.gov.br/consultaNFCe/QRCode','www.fazenda.rj.gov.br/nfce/consulta')`,
       [tenant, CNPJ],

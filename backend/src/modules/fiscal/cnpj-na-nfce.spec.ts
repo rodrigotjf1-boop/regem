@@ -63,7 +63,7 @@ describe('o CNPJ com letras na NFC-e', () => {
 
 describe('o cliente com CNPJ com letras (o destinatário)', () => {
   const CONFIG: any = {
-    cnpj: '36219750000104', razaoSocial: 'BAR DE TESTE LTDA', ie: '13047081',
+    cnpj: '11222333000181', razaoSocial: 'BAR DE TESTE LTDA', ie: '76543216',
     uf: 'RJ', municipio: 'Rio de Janeiro', codigoMunicipio: 3304557,
   };
 

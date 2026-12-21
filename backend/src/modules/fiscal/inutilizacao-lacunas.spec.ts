@@ -29,7 +29,7 @@ const URL_PG = process.env.TEST_PG_URL;
 const descrever = URL_PG ? describe : describe.skip;
 if (!URL_PG) console.warn('inutilizacao-lacunas.spec: sem TEST_PG_URL — PULADO');
 
-const CNPJ = '36219750000104';
+const CNPJ = '11222333000181';
 const SENHA = 'Senha-Do-Certificado-9!';
 const chaveDe = (n: number) => '33' + '2609' + CNPJ + '65' + '051' + String(n).padStart(9, '0') + '1' + '15528211' + '2';
 
@@ -83,7 +83,7 @@ descrever('lacunas de numeração e inutilização, contra o Postgres', () => {
       `insert into fiscal_config (tenant_id, unidade_id, ativo, ambiente, serie, serie_nuvem,
          cnpj, razao_social, ie, uf, codigo_uf, codigo_municipio, municipio, endereco, bairro, numero, cep,
          url_qrcode_homolog, url_chave_homolog)
-       values ($1,null,true,'2',50,51,$2,'Bar de Teste LTDA','13047081','RJ',33,3304557,'Rio de Janeiro',
+       values ($1,null,true,'2',50,51,$2,'Bar de Teste LTDA','76543216','RJ',33,3304557,'Rio de Janeiro',
                'Rua A','Centro','100','21221240',
                'https://consultadfe.fazenda.rj.gov.br/consultaNFCe/QRCode','www.fazenda.rj.gov.br/nfce/consulta')`,
       [tenant, CNPJ],

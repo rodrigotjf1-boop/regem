@@ -13,7 +13,7 @@ import { montarNfceXml, NfceItem } from './nfce-xml.builder';
 // Se a biblioteca canonizasse diferente da SEFAZ, (1) passaria e (2) falharia — exatamente o
 // erro que só apareceria como rejeição 297 em produção. Nenhum certificado real entra aqui.
 
-const CHAVE = '33260936219750000104650500000000011552821127';
+const CHAVE = '33260911222333000181650500000000011552821129';
 
 function certDeTeste() {
   const k = forge.pki.rsa.generateKeyPair(1024);

@@ -58,10 +58,10 @@ function certificadoDeTeste() {
   };
 }
 
-const CHAVE = '33260936219750000104650510000000011552821127';
+const CHAVE = '33260911222333000181650510000000011552821126';
 const CONFIG: any = {
-  crt: 1, ambiente: '2', cnpj: '36219750000104', razaoSocial: 'BAR DE TESTE LTDA',
-  ie: '13047081', uf: 'RJ', codigoUf: 33, codigoMunicipio: 3304557, municipio: 'Rio de Janeiro',
+  crt: 1, ambiente: '2', cnpj: '11222333000181', razaoSocial: 'BAR DE TESTE LTDA',
+  ie: '76543216', uf: 'RJ', codigoUf: 33, codigoMunicipio: 3304557, municipio: 'Rio de Janeiro',
   endereco: 'R. Nossa Senhora de Fatima', numero: '39587', bairro: 'Penha',
   complemento: 'LOJA 02', cep: '21221-240',
 };
