@@ -7,6 +7,7 @@
 // Cada aviso vai para quem resolve: o que a equipe resolve aparece na tela da loja e no KDS; o que pede o gestor vai pelo
 // WhatsApp do Mister; o técnico vai ao suporte da DMS. Tudo também fica na trilha do aviso.
 
+import { ehAvisoObrigatorio } from './mister-travas';
 import { FUSO_OPERACAO, dataNoFuso, horaNoFuso, somarDias } from '../../common/data';
 import { POLLER_ERRO_APOS_MS } from '../../common/falhas-do-poller';
 import { recebedorDoPix } from '../../common/documento-por-foto';
@@ -564,8 +565,18 @@ export function destinosAceitos(tipo: TipoDeAviso): Destino[] {
 export const ehTipoDeAviso = (t: unknown): t is TipoDeAviso => TIPOS_DE_AVISO.some((x) => x.tipo === t);
 export const tipoDoAviso = (t: TipoDeAviso): TipoDoAviso => TIPOS_DE_AVISO.find((x) => x.tipo === t)!;
 
-/** A regra que vale: a salva pela empresa, ou o padrão. Destino desconhecido (de uma versão futura) fica de fora. */
+/**
+ * A regra que vale: a salva pela empresa, ou o padrão. Destino desconhecido (de uma versão futura) fica de fora. O aviso
+ * OBRIGATÓRIO (`mister-travas.ts`) vale sempre ligado e com os destinos do padrão, também se a empresa o salvou desligado antes.
+ */
 export function regraQueVale(tipo: TipoDeAviso, salva: Partial<RegraDoAviso> | null | undefined): RegraDoAviso {
+  const r = regraSalvaOuPadrao(tipo, salva);
+  if (!ehAvisoObrigatorio(tipo)) return r;
+  const doPadrao = tipoDoAviso(tipo).padrao.destinos;
+  return { ...r, ligado: true, destinos: [...doPadrao, ...r.destinos.filter((d) => !doPadrao.includes(d))] };
+}
+
+function regraSalvaOuPadrao(tipo: TipoDeAviso, salva: Partial<RegraDoAviso> | null | undefined): RegraDoAviso {
   const p = tipoDoAviso(tipo).padrao;
   // O gasto do WhatsApp: os valores salvos que ainda valem (um valor estragado no banco não derruba a regra).
   const valores = (): { valores?: number[] } => {
@@ -618,6 +629,11 @@ export function conferirRegras(dto: unknown): { tipo: TipoDeAviso; regra: RegraD
     if (typeof r.ligado !== 'boolean') return { erro: `Diga se o aviso "${tipoDoAviso(tipo).titulo}" fica ligado ou desligado.` };
     const destinos: string[] | null = Array.isArray(r.destinos) ? [...new Set<string>(r.destinos.map(String))] : null;
     if (!destinos || destinos.some((d) => !(DESTINOS as readonly string[]).includes(d))) return { erro: 'Destino desconhecido.' };
+    if (ehAvisoObrigatorio(tipo)) {
+      if (!r.ligado) return { erro: `"${tipoDoAviso(tipo).titulo}" é um aviso obrigatório e não desliga.` };
+      const falta = tipoDoAviso(tipo).padrao.destinos.find((d) => !destinos.includes(d));
+      if (falta) return { erro: `"${tipoDoAviso(tipo).titulo}" é um aviso obrigatório: ${NOME_DO_DESTINO[falta]} não sai da lista. Dá para acrescentar outros.` };
+    }
     if (r.ligado && !destinos.length) return { erro: `Escolha pelo menos um destino para "${tipoDoAviso(tipo).titulo}", ou desligue o aviso.` };
     const escalaMin = r.escalaMin === null || r.escalaMin === undefined || r.escalaMin === '' ? null : Number(r.escalaMin);
     if (escalaMin !== null && !(TEMPOS_DA_ESCALA as readonly number[]).includes(escalaMin)) return { erro: 'Tempo de "se ninguém resolver" inválido.' };

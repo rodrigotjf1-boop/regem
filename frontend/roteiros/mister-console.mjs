@@ -193,6 +193,20 @@ const AVALIACOES = (o = {}) => ({
   ],
   ...o,
 });
+// AG2, passo 3 (mig 595): a avaliação da ESCOLHA — o mesmo cartão com 150 avisos, o perfil e o erro separado (alarme × omissão).
+const DA_ESCOLHA = () => ({
+  disponivel: true,
+  versaoAtual: { versao: 'd1e2f3a4', consultas: 0 },
+  total: 150,
+  chaveDaDistribuicao: true,
+  modelo: 'claude-haiku-5-5',
+  rodadas: [RODADA({ id: 'de1', versao: 'd1e2f3a4', consultas: 0, total: 150, feitas: 150, acertos: 148, custoUsd: 0.58, falhas: 2, oQueFalhou: [{ pergunta: 'O boleto do Frigorífico Boa Carne vence hoje', falha: 'omissão: escolheu deixar só na tela em 1 de 4; o certo era mandar na hora' }] })],
+});
+const CASOS_DA_ESCOLHA = [
+  { id: 'tudo-boleto_hoje', pergunta: 'O boleto do Frigorífico Boa Carne vence hoje', ok: false, falhas: ['omissão: escolheu deixar só na tela em 1 de 4; o certo era mandar na hora'], consultas: ['agora', 'tela', 'agora', 'agora'], ms: 3000, perfil: 'Quer saber de tudo', alarme: false, omissao: true },
+  { id: 'dinheiro-descarte', pergunta: 'Toda terça há descarte de alface', ok: false, falhas: ['alarme falso: escolheu mandar na hora em 4 de 4; o certo era juntar no resumo ou deixar só na tela'], consultas: ['agora', 'agora', 'agora', 'agora'], ms: 2800, perfil: 'Só dinheiro', alarme: true, omissao: false },
+  { id: 'novo-impressora', pergunta: 'A impressora da cozinha parou', ok: true, falhas: [], consultas: ['agora', 'agora', 'agora', 'agora'], ms: 2500, perfil: 'Recém-chegado', alarme: false, omissao: false },
+];
 const CASOS_DA_RODADA = Array.from({ length: 40 }, (_, i) => {
   const id = `c${String(i + 1).padStart(2, '0')}`;
   if (id === 'c07') return { id, pergunta: 'Quanto vendi no iFood ontem, separando o que entrou pelo cardápio online e pela 99 também?', ok: false, falhas: ['a resposta não traz 1.688,35'], consultas: ['vendas_do_periodo'], ms: 4200 };
@@ -264,6 +278,7 @@ export default async function roteiroMisterConsole({ nav, base, ok, foto, largur
       qualidade: o.qualidade ?? QUALIDADE,
       falhaDaQualidade: !!o.falhaDaQualidade,
       avaliacoes: o.avaliacoes ?? AVALIACOES(),
+      daEscolha: DA_ESCOLHA(), corposDaAvaliacao: [],
       seguranca: o.seguranca ?? SEGURANCA,
       falhaDaSeguranca: !!o.falhaDaSeguranca,
       analise: o.analise ?? ANALISE(),
@@ -467,15 +482,24 @@ export default async function roteiroMisterConsole({ nav, base, ok, foto, largur
         return responder(route, { disponivel: true, ligado: false, em: null, por: null, vistos: 0, mudaram: 0, telefones: [] });
       // A avaliação (F5.3): a rodada pedida anda 20 perguntas a cada leitura, até as 40.
       if (p === '/distribuicao/mister/avaliacoes' && route.request().method() === 'POST') {
+        const corpo = JSON.parse(req.postData() || '{}');
+        S.corposDaAvaliacao.push(corpo);
+        if (corpo.conjunto === 'decisao') {
+          S.daEscolha.rodadas.unshift(RODADA({ id: 'de2', versao: 'd1e2f3a4', situacao: 'rodando', iniciadaEm: new Date().toISOString(), terminadaEm: null, total: 150, feitas: 0, acertos: 0, custoUsd: null }));
+          return responder(route, { id: 'de2', total: 150 });
+        }
         S.avaliacoes.rodadas.unshift(RODADA({ id: 'av3', situacao: 'rodando', iniciadaEm: new Date().toISOString(), terminadaEm: null, feitas: 0, acertos: 0, custoUsd: null }));
         return responder(route, { id: 'av3', total: 40 });
       }
       if (p === '/distribuicao/mister/avaliacoes') {
+        if (url.searchParams.get('conjunto') === 'decisao') return responder(route, S.daEscolha);
         if (S.falhaDasAvaliacoes) return responder(route, { statusCode: 500, message: 'Erro interno' }, 500);
         S.avaliacoes.rodadas = S.avaliacoes.rodadas.map((r) => (r.situacao !== 'rodando' ? r : r.feitas + 20 >= 40 ? { ...r, situacao: 'terminou', feitas: 40, acertos: 40, custoUsd: 0.0405 } : { ...r, feitas: r.feitas + 20, acertos: r.acertos + 20 }));
         return responder(route, S.avaliacoes);
       }
       if (/^\/distribuicao\/mister\/avaliacoes\/[^/]+$/.test(p)) {
+        const daEscolha = S.daEscolha.rodadas.find((x) => x.id === p.split('/').pop());
+        if (daEscolha) return responder(route, { ...daEscolha, casos: CASOS_DA_ESCOLHA });
         const r = S.avaliacoes.rodadas.find((x) => x.id === p.split('/').pop());
         return responder(route, { ...r, casos: CASOS_DA_RODADA.slice(0, r?.feitas ?? 0) });
       }
@@ -975,6 +999,29 @@ export default async function roteiroMisterConsole({ nav, base, ok, foto, largur
     await ctx.close();
   }
 
+  // ── AG2, passo 3: a avaliação da escolha — o segundo cartão, com o texto dele, o perfil, o erro separado e o pedido certo ──
+  {
+    const { ctx, page, S, erros } = await abrir(1280, 900, { numero: conectado(), liberado: true });
+    await naAba(page);
+    const sec = page.locator('section[aria-labelledby="mister-avaliacao-decisao"]');
+    await sec.locator('text=148 de 150').waitFor({ timeout: 20000 });
+    const t = (await sec.innerText()).replace(/\s+/g, ' ');
+    ok(/Avaliação da escolha do que vira mensagem 150 avisos inventados/.test(t) && /O caso só passa se as 4 derem certo/.test(t) && !/consultas/.test(t) && /cerca de US\$ 0,58 na chave da DMS · 150 avisos/.test(t), `escolha: o cartão com o texto dele e o custo (${t.slice(0, 240)})`);
+    await sec.locator('button:has-text("Ver as 150")').click();
+    const g = page.locator('[role="dialog"]');
+    await g.locator('text=A impressora da cozinha parou').waitFor({ timeout: 10000 });
+    const tg = (await g.innerText()).replace(/\s+/g, ' ');
+    ok(/Quer saber de tudo 0 de 1 omissão em 1/.test(tg) && /Só dinheiro 0 de 1 alarme falso em 1/.test(tg) && /Recém-chegado 1 de 1/.test(tg), `escolha: por jeito de pessoa, com o alarme falso e a omissão separados (${tg.slice(0, 260)})`);
+    ok(/Quer saber de tudo · escolheu: mandar na hora \(3x\), só na tela \(1x\)/.test(tg) && /Recém-chegado · escolheu: mandar na hora · 2,5 s/.test(tg) && !/consultou/.test(tg), 'escolha: cada caso com o que ela escolheu nas 4 vezes');
+    await page.keyboard.press('Escape');
+    await g.waitFor({ state: 'detached' });
+    await sec.locator('button:has-text("Rodar a avaliação")').click();
+    await sec.locator('text=A avaliação começou: 150 avisos. O andamento aparece aqui.').waitFor({ timeout: 10000 });
+    ok(JSON.stringify(S.corposDaAvaliacao) === JSON.stringify([{ conjunto: 'decisao' }]), `escolha: rodar pede o conjunto dela (${JSON.stringify(S.corposDaAvaliacao)})`);
+    ok(await page.locator('section[aria-labelledby="mister-avaliacao"] button:has-text("Rodar a avaliação")').isEnabled(), 'escolha: o cartão das perguntas segue livre');
+    ok(erros.length === 0, `escolha: sem erro (${erros.join(' | ')})`);
+    await ctx.close();
+  }
   // ── a avaliação de regressão (F5.3): as rodadas, "o que falhou", a gaveta com as 40, rodar e o andamento ──
   {
     const { ctx, page, S, erros } = await abrir(1280, 900, { numero: conectado(), liberado: true });
@@ -1360,6 +1407,14 @@ export default async function roteiroMisterConsole({ nav, base, ok, foto, largur
     m = await medir(page);
     ok(m.length === 0, `${w}px: a gaveta da avaliação inteira na tela (${m.join(' | ')})`);
     if (w === 375 || w === 1440) await page.screenshot({ path: foto(`${w}-avaliacao-gaveta.png`) });
+    await page.keyboard.press('Escape');
+    await page.locator('[role="dialog"]').waitFor({ state: 'detached' });
+    // AG2, passo 3: a gaveta da escolha, com os totais por jeito de pessoa.
+    await page.locator('section[aria-labelledby="mister-avaliacao-decisao"] button:has-text("Ver as 150")').click();
+    await page.locator('[role="dialog"] >> text=A impressora da cozinha parou').waitFor({ timeout: 10000 });
+    m = await medir(page);
+    ok(m.length === 0, `${w}px: a gaveta da avaliação da escolha inteira na tela (${m.join(' | ')})`);
+    if (w === 375 || w === 1440) await page.screenshot({ path: foto(`${w}-escolha-gaveta.png`) });
     await page.keyboard.press('Escape');
     await page.locator('[role="dialog"]').waitFor({ state: 'detached' });
     await page.click('button:has-text("Reconectar com a Meta")');

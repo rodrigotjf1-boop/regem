@@ -174,6 +174,7 @@ export function QualidadeDoMister() {
       {/* A avaliação de regressão (F5.3) não depende do período nem das perguntas das lojas: aparece sempre, com o
           carregar e o erro dela. */}
       <AvaliacaoDoMister />
+      <AvaliacaoDoMister conjunto="decisao" />
     </section>
   );
 }

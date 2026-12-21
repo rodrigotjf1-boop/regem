@@ -17,7 +17,9 @@ import { IaEUso } from '@/components/mister/ia-e-uso';
 import { JeitoDoMister } from '@/components/mister/jeito';
 import { MemoriaDoMister } from '@/components/mister/memoria';
 import { ModelosDeCompra } from '@/components/mister/modelos';
+import { ParaVoce } from '@/components/mister/para-voce';
 import { PessoasDoMister } from '@/components/mister/pessoas';
+import { QuandoElePodeFalar } from '@/components/mister/quando-pode-falar';
 import { RegrasDoMister } from '@/components/mister/regras';
 import { ResumoDoMister } from '@/components/mister/resumo';
 
@@ -25,7 +27,7 @@ import { ResumoDoMister } from '@/components/mister/resumo';
 // Partes no ar: "Resumo" (a entrada do presidente: as três etapas para o Mister funcionar, o que ele faz e os últimos
 // avisos), "Pessoas" (cada gestor liga o próprio WhatsApp ao Mister), "IA e uso" (a chave de IA da empresa e o
 // medidor) e "Avisos e relatórios" (para onde vai cada aviso — versão 2 do protótipo, aprovada em 14/11/2026).
-// Quem entra: o PRESIDENTE vê as partes, começando pelo Resumo; o GERENTE vê só "Pessoas" (a própria linha), sem a faixa.
+// Quem entra: o PRESIDENTE vê todas as partes; o GERENTE, "Para você", "Pessoas" (a própria linha), "Regras" e "Jeito e memória".
 // Só na nuvem e só com o módulo ligado (ele nasce desligado, em Visão C&O › Módulos do produto).
 // O servidor é quem barra de verdade (rotas `mister/*`: gerente e presidente; `ia/*`: só o presidente); aqui a tela só explica.
 
@@ -39,8 +41,12 @@ import { ResumoDoMister } from '@/components/mister/resumo';
 // a que insumo vai, e os apelidos da empresa. Só o presidente.
 // "O que aprendi" (versão 10, C7, `mockups/regem-mister-v10.html`, aprovado em 25/11/2026, mig 508): as tarefas confirmadas que viraram
 // exemplo para a próxima parecida, com "Esquecer". Só o presidente.
-type Parte = 'resumo' | 'pessoas' | 'regras' | 'ia' | 'avisos' | 'documentos' | 'modelos' | 'aprendi' | 'historico' | 'jeito';
+// "Para você" (AG2, `mockups/regem-mister-para-voce.html`, aprovado em 20/12/2026, mig 595): o que espera uma resposta de quem está
+// logado. É a primeira parte e é nela que o Mister abre, para o presidente e para o gerente (CP-1 e CP-9). Com ela, "Jeito e memória"
+// ganhou o bloco "Quando ele pode falar", de cada pessoa — o gerente vê ali só esse bloco.
+type Parte = 'para-voce' | 'resumo' | 'pessoas' | 'regras' | 'ia' | 'avisos' | 'documentos' | 'modelos' | 'aprendi' | 'historico' | 'jeito';
 const TITULO: Record<Parte, string> = {
+  'para-voce': 'Para você',
   resumo: 'Resumo',
   pessoas: 'Pessoas',
   regras: 'Regras',
@@ -52,6 +58,11 @@ const TITULO: Record<Parte, string> = {
   historico: 'Histórico',
   jeito: 'Jeito e memória',
 };
+
+/** As partes de cada perfil, na ordem da faixa. A primeira é onde o Mister abre. */
+const DO_PRESIDENTE: Parte[] = ['para-voce', 'resumo', 'pessoas', 'regras', 'jeito', 'ia', 'avisos', 'documentos', 'modelos', 'aprendi', 'historico'];
+const DO_GERENTE: Parte[] = ['para-voce', 'pessoas', 'regras', 'jeito'];
+const partesDe = (cat: string | null): Parte[] => (cat === 'presidente' ? DO_PRESIDENTE : cat === 'gerente' ? DO_GERENTE : []);
 
 function Aviso({ titulo, children }: { titulo: string; children: React.ReactNode }) {
   return (
@@ -66,8 +77,10 @@ export default function MisterPage() {
   const [cat, setCat] = useState<string | null>(null);
   // null = ainda não sei; 'erro' = não deu para ler
   const [ligado, setLigado] = useState<boolean | 'erro' | null>(null);
-  // O presidente entra pelo Resumo (o protótipo); o gerente só tem "Pessoas".
-  const [parte, setParte] = useState<Parte>('resumo');
+  // O Mister abre em "Para você" (CP-1).
+  const [parte, setParte] = useState<Parte>('para-voce');
+  // Quantos esperam por ela, ao lado do nome da parte: o servidor diz a cada leitura; null = ainda não sei.
+  const [esperando, setEsperando] = useState<number | null>(null);
 
   const lerModulo = useCallback(async () => {
     setLigado(null);
@@ -83,15 +96,28 @@ export default function MisterPage() {
     if (!getToken()) return;
     const c = getCategoria();
     setCat(c);
-    // Um link pode abrir direto numa parte (`/mister?parte=ia`). Só o presidente tem a parte da IA.
-    const pedida = new URLSearchParams(window.location.search).get('parte');
-    if (c === 'presidente' && (pedida === 'pessoas' || pedida === 'regras' || pedida === 'ia' || pedida === 'avisos' || pedida === 'documentos' || pedida === 'modelos' || pedida === 'aprendi' || pedida === 'historico' || pedida === 'jeito')) setParte(pedida);
-    if (c === 'gerente' && pedida === 'regras') setParte('regras');
+    // Um link pode abrir direto numa parte (`/mister?parte=ia`), se ela for do perfil.
+    const pedida = partesDe(c).find((p) => p === new URLSearchParams(window.location.search).get('parte'));
+    if (pedida) setParte(pedida);
     if ((c === 'presidente' || c === 'gerente') && !NO_SERVIDOR_DA_LOJA) void lerModulo();
   }, [lerModulo]);
 
   const presidente = cat === 'presidente';
-  const aberta: Parte = presidente ? parte : parte === 'regras' ? 'regras' : 'pessoas';
+  const minhas = partesDe(cat);
+  const aberta: Parte = minhas.includes(parte) ? parte : 'para-voce';
+
+  // O número da faixa quando o Mister abre em outra parte: "Para você" o atualiza a cada leitura dela.
+  useEffect(() => {
+    if (ligado !== true || aberta === 'para-voce' || esperando !== null) return;
+    let vivo = true;
+    api
+      .get('/mister/para-voce/contagem')
+      .then((c: { espera?: number } | null) => vivo && setEsperando(Number(c?.espera) || 0))
+      .catch(() => undefined);
+    return () => {
+      vivo = false;
+    };
+  }, [ligado, aberta, esperando]);
 
   let corpo: React.ReactNode;
   if (cat && !presidente && cat !== 'gerente') {
@@ -122,42 +148,18 @@ export default function MisterPage() {
   } else {
     corpo = (
       <div className="space-y-5">
-        <p className="max-w-3xl text-sm text-muted-foreground">
-          {presidente
-            ? 'O administrador virtual da sua loja. Aqui cada gestor liga o próprio WhatsApp ao Mister, e você cuida da chave de IA da empresa. Com o WhatsApp ligado, é só perguntar a ele sobre a loja: as vendas, os pedidos, o estoque. Em "Avisos e relatórios" você escolhe para onde vai cada aviso.'
-            : 'O administrador virtual da loja. Ligue aqui o seu WhatsApp ao Mister e pergunte a ele sobre a loja: as vendas, os pedidos, o estoque. Os avisos chegam nas próximas entregas.'}
-        </p>
-        {!presidente && (
-          <Partes
-            rotulo="Partes do Mister"
-            partes={[
-              { key: 'pessoas', label: TITULO.pessoas },
-              { key: 'regras', label: TITULO.regras },
-            ]}
-            ativa={aberta}
-            aoEscolher={setParte}
-          />
+        {/* "Para você" tem o seu próprio texto de abertura, com o botão da conversa ao lado. */}
+        {aberta !== 'para-voce' && (
+          <p className="max-w-3xl text-sm text-muted-foreground">
+            {presidente
+              ? 'O administrador virtual da sua loja. Aqui cada gestor liga o próprio WhatsApp ao Mister, e você cuida da chave de IA da empresa. Com o WhatsApp ligado, é só perguntar a ele sobre a loja: as vendas, os pedidos, o estoque. Em "Avisos e relatórios" você escolhe para onde vai cada aviso.'
+              : 'O administrador virtual da loja. Ligue o seu WhatsApp ao Mister em "Pessoas" e pergunte a ele sobre a loja: as vendas, os pedidos, o estoque. O que depende de você aparece em "Para você".'}
+          </p>
         )}
-        {presidente && (
-          <Partes
-            rotulo="Partes do Mister"
-            partes={[
-              { key: 'resumo', label: TITULO.resumo },
-              { key: 'pessoas', label: TITULO.pessoas },
-              { key: 'regras', label: TITULO.regras },
-              { key: 'ia', label: TITULO.ia },
-              { key: 'avisos', label: TITULO.avisos },
-              { key: 'documentos', label: TITULO.documentos },
-              { key: 'modelos', label: TITULO.modelos },
-              { key: 'aprendi', label: TITULO.aprendi },
-              { key: 'historico', label: TITULO.historico },
-              { key: 'jeito', label: TITULO.jeito },
-            ]}
-            ativa={aberta}
-            aoEscolher={setParte}
-          />
-        )}
-        {aberta === 'resumo' ? (
+        <Partes rotulo="Partes do Mister" partes={minhas.map((p) => ({ key: p, label: TITULO[p], conta: p === 'para-voce' ? esperando : null }))} ativa={aberta} aoEscolher={setParte} />
+        {aberta === 'para-voce' ? (
+          <ParaVoce presidente={presidente} aoContar={setEsperando} aoIrParaPessoas={() => setParte('pessoas')} />
+        ) : aberta === 'resumo' ? (
           <ResumoDoMister aoAbrir={setParte} />
         ) : aberta === 'regras' ? (
           <RegrasDoMister />
@@ -175,8 +177,9 @@ export default function MisterPage() {
           <HistoricoDosAvisos />
         ) : aberta === 'jeito' ? (
           <div className="space-y-8">
-            <JeitoDoMister />
-            <MemoriaDoMister />
+            {presidente && <JeitoDoMister />}
+            {presidente && <MemoriaDoMister />}
+            <QuandoElePodeFalar />
           </div>
         ) : (
           <PessoasDoMister />

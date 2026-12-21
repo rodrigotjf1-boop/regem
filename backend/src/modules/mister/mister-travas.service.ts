@@ -7,7 +7,10 @@ import { dentroDaJanelaDoWhatsapp } from './mister-avisos.regras';
 import { MODELO_DO_AVISO } from './mister-modelos';
 import { MisterEntradaService, QuemTocou } from './mister-entrada.service';
 import { FalhaDoEnvioDoMister, MisterNumeroService } from './mister-numero.service';
-import { Barrou, DIARIO_GUARDA_DIAS, HORAS_DO_EPISODIO, OrigemDoEnvio, tetoQueBarra, TEXTOS_DAS_TRAVAS } from './mister-travas';
+import { Barrou, DIARIO_GUARDA_DIAS, HORAS_DO_EPISODIO, OrigemDoEnvio, PorQueSegurou, tetoQueBarra, TEXTOS_DAS_TRAVAS } from './mister-travas';
+import { MisterPreferenciaService } from './mister-preferencia.service';
+import { FIM_DO_SILENCIO, OrdemDaPessoa, ordemQueSegura } from './mister-silencio';
+import { horaNoFuso } from '../../common/data';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -17,6 +20,8 @@ import { Barrou, DIARIO_GUARDA_DIAS, HORAS_DO_EPISODIO, OrigemDoEnvio, tetoQueBa
 //
 //  • A vez é reservada na MESMA transação que confere o teto, com a trava da pessoa (V98): duas rotinas ao mesmo tempo não
 //    passam da conta. A linha vale mesmo se o envio falhar depois — o teto existe para o defeito, e defeito também falha.
+//  • Antes do teto vêm as ordens da PESSOA (mig 595): o horário de ficar quieto e o "não me mande isso". O que elas seguram não
+//    conta no teto e não gera o "segurei os próximos": ela já sabe, foi ela quem pediu. O fim do silêncio é do serviço dos guardados.
 //  • Sem a tabela (a migration ainda não entrou) ou com o banco recusando a conta, a mensagem SAI: a trava protege do excesso,
 //    e nunca pode ser o motivo de um aviso não chegar. Fica no log.
 
@@ -36,11 +41,13 @@ export interface PedidoDaVez {
   obrigatorio?: boolean;
   /** O lembrete que a própria pessoa marcou: conta, mas nunca é segurado. */
   nuncaSegura?: boolean;
+  /** A hora foi marcada pela própria pessoa (o lembrete, a regra "às 23h"): não espera o horário de ficar quieto. */
+  horaMarcada?: boolean;
   /** Para dizer "segurei os próximos", uma vez por episódio. Sem isto, segura calado (a tela continua mostrando). */
   aviso?: { telefone: string; ultimaEntrada: Date | string | null; empresa: string; presidente: boolean };
 }
 
-export type Vez = { pode: true } | { pode: false; motivo: Exclude<Barrou, 'pausa'> };
+export type Vez = { pode: true } | { pode: false; motivo: PorQueSegurou };
 
 @Injectable()
 export class MisterTravasService implements OnModuleInit {
@@ -50,6 +57,7 @@ export class MisterTravasService implements OnModuleInit {
     @Inject(DRIZZLE) private readonly db: DrizzleDB,
     private readonly numero: MisterNumeroService,
     @Optional() private readonly entrada?: MisterEntradaService,
+    @Optional() private readonly preferencia?: MisterPreferenciaService,
   ) {}
 
   onModuleInit(): void {
@@ -57,7 +65,12 @@ export class MisterTravasService implements OnModuleInit {
   }
 
   /** Pede a vez de mandar uma mensagem a uma pessoa. Nunca lança. */
-  async pedirVez(p: PedidoDaVez): Promise<Vez> {
+  async pedirVez(p: PedidoDaVez, agora: Date = new Date()): Promise<Vez> {
+    const ordem = await this.ordemDaPessoa(p, agora);
+    if (ordem) {
+      await this.anotarPausa(p, ordem);
+      return { pode: false, motivo: ordem };
+    }
     let r: { barrou: Exclude<Barrou, 'pausa'> | null; id: string; avisar: boolean };
     try {
       r = await this.reservar(p);
@@ -69,6 +82,18 @@ export class MisterTravasService implements OnModuleInit {
     this.logger.warn(`enxurrada: ${p.origem}/${p.assunto} segurado para uma pessoa da empresa ${p.tenantId} (${r.barrou})`);
     if (r.avisar && p.aviso) await this.dizerQueSegurou(r.id, p, p.aviso);
     return { pode: false, motivo: r.barrou };
+  }
+
+  /** A ordem da própria pessoa que segura esta mensagem, se houver. */
+  private async ordemDaPessoa(p: PedidoDaVez, agora: Date): Promise<OrdemDaPessoa | null> {
+    if (!this.preferencia) return null;
+    const ordens = await this.preferencia.ordens(p);
+    return ordemQueSegura({ ...p, horaMarcada: p.horaMarcada || p.nuncaSegura }, ordens, { instante: agora, hora: horaNoFuso(agora) });
+  }
+
+  /** Agora é horário de ficar quieto desta pessoa? (o relatório pergunta antes de gastar com a IA) */
+  async quietoDe(p: { tenantId: string; colaboradorId: string }) {
+    return this.preferencia ? (await this.preferencia.ordens(p)).quieto : null;
   }
 
   private async reservar(p: PedidoDaVez): Promise<{ barrou: Exclude<Barrou, 'pausa'> | null; id: string; avisar: boolean }> {
@@ -99,13 +124,16 @@ export class MisterTravasService implements OnModuleInit {
     });
   }
 
-  /** Anota que a pessoa não recebeu porque respondeu PARAR AVISOS. Nunca lança (o diário não segura o aviso dos outros). */
-  async anotarPausa(p: Omit<PedidoDaVez, 'aviso' | 'nuncaSegura'>): Promise<void> {
+  /**
+   * Anota que a pessoa não recebeu por ordem dela: PARAR AVISOS (sem `ordem`), o horário de ficar quieto ou o "não me mande
+   * isso". Nunca lança (o diário não segura o aviso dos outros).
+   */
+  async anotarPausa(p: Omit<PedidoDaVez, 'aviso' | 'nuncaSegura' | 'horaMarcada'>, ordem: OrdemDaPessoa | null = null): Promise<void> {
     try {
       await this.db.execute(sql`
-        insert into mister_diario (tenant_id, unidade_id, colaborador_id, origem, assunto, ref, fase, obrigatorio, decisao, barrou)
+        insert into mister_diario (tenant_id, unidade_id, colaborador_id, origem, assunto, ref, fase, obrigatorio, decisao, barrou${ordem ? sql`, regra` : sql``})
         values (${p.tenantId}::uuid, ${p.unidadeId ?? null}::uuid, ${p.colaboradorId}::uuid, ${p.origem}, ${p.assunto.slice(0, 60)},
-                ${p.ref ?? null}, ${p.fase ?? null}, ${!!p.obrigatorio}, 'segurado', 'pausa')`);
+                ${p.ref ?? null}, ${p.fase ?? null}, ${!!p.obrigatorio}, 'segurado', 'pausa'${ordem ? sql`, ${ordem}` : sql``})`);
     } catch (e: any) {
       if (!semTabela(e)) this.logger.warn(`a pausa não foi anotada no diário (${p.origem}/${p.assunto}) — ${e?.message ?? e}`);
     }
@@ -123,14 +151,32 @@ export class MisterTravasService implements OnModuleInit {
     }
   }
 
-  /** O toque em "Ver o que fazer" no modelo do "segurei os próximos": só a pessoa da linha, e só a que avisou. */
+  /** Quem mostra, no toque do modelo, o que esperou o horário de ficar quieto (mora no módulo de cima). */
+  private guardados: ((linha: { tenantId: string; colaboradorId: string; em: Date }, telefone: string) => Promise<boolean>) | null = null;
+  registrarGuardados(fn: NonNullable<MisterTravasService['guardados']>): void {
+    this.guardados = fn;
+  }
+
+  /** A linha da mensagem única do fim do silêncio (conta no teto, nunca é segurada). Devolve o id, para o toque no modelo. */
+  async anotarFimDoSilencio(p: { tenantId: string; colaboradorId: string }): Promise<string> {
+    const [l] = linhas(
+      await this.db.execute(sql`
+        insert into mister_diario (tenant_id, colaborador_id, origem, assunto, obrigatorio, decisao)
+        values (${p.tenantId}::uuid, ${p.colaboradorId}::uuid, 'aviso', ${FIM_DO_SILENCIO}, false, 'agora') returning id::text as id`),
+    );
+    return String(l.id);
+  }
+
+  /** O toque em "Ver o que fazer" no modelo do "segurei os próximos" ou do fim do silêncio: só a pessoa da linha. */
   async mostrarPeloToque(id: string, quem: QuemTocou): Promise<boolean> {
     const [l] = linhas(
       await this.db.execute(sql`
-        select tenant_id::text as "tenantId", colaborador_id::text as "colaboradorId" from mister_diario where id = ${id}::uuid and avisou`),
+        select tenant_id::text as "tenantId", colaborador_id::text as "colaboradorId", assunto, em from mister_diario
+         where id = ${id}::uuid and (avisou or assunto = ${FIM_DO_SILENCIO})`),
     );
     const v = l && quem.vinculos.find((x) => x.tenantId === l.tenantId && x.colaboradorId === l.colaboradorId);
     if (!v) return false;
+    if (l.assunto === FIM_DO_SILENCIO) return this.guardados ? this.guardados({ tenantId: l.tenantId, colaboradorId: l.colaboradorId, em: new Date(l.em) }, quem.telefone) : false;
     await this.numero
       .enviar(quem.telefone, { texto: TEXTOS_DAS_TRAVAS.segurei(v.nivel === 'presidente') })
       .catch((e: any) => this.logger.warn(`o "segurei os próximos" não saiu no toque — ${e?.motivo ?? e?.message ?? e}`));

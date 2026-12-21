@@ -8,6 +8,12 @@ export function modeloDasPerguntas(): string {
   return pedido && PRECOS_POR_MILHAO[pedido] ? pedido : MODELO_DAS_PERGUNTAS;
 }
 
+/** AG2, passo 3: o modelo da segunda leitura da decisão — o mais barato que passar na avaliação. A distribuição troca por `MISTER_MODELO_DECISAO`. */
+export function modeloDaDecisao(): string {
+  const pedido = String(process.env.MISTER_MODELO_DECISAO ?? '').trim();
+  return pedido && PRECOS_POR_MILHAO[pedido] ? pedido : modeloDasPerguntas();
+}
+
 /** Versão 7, V7e: o modelo maior das análises, só se ele tem preço na tabela (sem preço não há como medir o custo). */
 export const modeloDasAnalises = (): string | null => (PRECOS_POR_MILHAO[MODELO_DAS_ANALISES] ? MODELO_DAS_ANALISES : null);
 

@@ -810,9 +810,10 @@ export const distApi = {
   decidirPropostaDoSentinela: (id: string, decisao: 'tarefa' | 'descartada', tarefa: string) =>
     distReq('/distribuicao/mister/seguranca/analise/decisao', { method: 'POST', body: JSON.stringify({ id, decisao, tarefa }) }),
   // A avaliação de regressão do Mister (F5.3; mig 424): as rodadas, uma com as perguntas e rodar (gasta a chave da DMS).
-  misterAvaliacoes: () => distReq('/distribuicao/mister/avaliacoes'),
+  // `conjunto`: as perguntas (de sempre) ou a escolha do que vira mensagem (AG2, mig 595).
+  misterAvaliacoes: (conjunto: 'perguntas' | 'decisao' = 'perguntas') => distReq(`/distribuicao/mister/avaliacoes?conjunto=${conjunto}`),
   misterAvaliacao: (id: string) => distReq(`/distribuicao/mister/avaliacoes/${encodeURIComponent(id)}`),
-  rodarAvaliacaoDoMister: () => distReq('/distribuicao/mister/avaliacoes', { method: 'POST', body: '{}' }),
+  rodarAvaliacaoDoMister: (conjunto: 'perguntas' | 'decisao' = 'perguntas') => distReq('/distribuicao/mister/avaliacoes', { method: 'POST', body: JSON.stringify({ conjunto }) }),
   // A avaliação automática do atendente virtual (Q1; mig 543): as rodadas com o portão, uma com os casos e rodar (gasta a chave da DMS).
   atendenteAvaliacoes: () => distReq('/distribuicao/atendente/avaliacoes'),
   atendenteAvaliacao: (id: string) => distReq(`/distribuicao/atendente/avaliacoes/${encodeURIComponent(id)}`),
@@ -2953,6 +2954,16 @@ export const api = {
       headers: { ...(token ? { Authorization: `Bearer ${token}` } : {}) },
     });
     if (!res.ok) throw new Error(res.status === 404 ? 'O PDF é do boleto lançado: este documento não foi lançado.' : `Erro ${res.status} ao gerar o PDF`);
+    return URL.createObjectURL(await res.blob());
+  },
+  // AG2: o gráfico ou o PDF de uma resposta do Mister na conversa da tela (com auth), como object URL. Quem pediu solta a URL.
+  misterArquivoDaConversaUrl: async (id: string): Promise<string> => {
+    const token = getJwt();
+    const res = await fetch(`${apiBase()}/mister/conversar/arquivo/${encodeURIComponent(id)}`, {
+      credentials: ehEdge() ? 'same-origin' : 'include',
+      headers: { ...(token ? { Authorization: `Bearer ${token}` } : {}) },
+    });
+    if (!res.ok) throw new Error(res.status === 404 ? 'Este arquivo não está mais aqui. Peça de novo ao Mister.' : 'Não consegui abrir o arquivo agora.');
     return URL.createObjectURL(await res.blob());
   },
   // M3c.4: o PDF do relatório por insumo do Mister (com auth), pelos mesmos parâmetros da página, como object URL.

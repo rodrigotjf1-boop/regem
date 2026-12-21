@@ -121,7 +121,7 @@ import { MisterEntradaService, QuemTocou } from './mister-entrada.service';
 import { MODELO_DO_AVISO, MODELO_DO_OBRIGATORIO, ModeloDoMister, parametrosDoAviso } from './mister-modelos';
 import { FalhaDoEnvioDoMister, MisterNumeroService } from './mister-numero.service';
 import { MisterPropostasService } from './mister-propostas.service';
-import { ehAvisoObrigatorio, SoNaTela } from './mister-travas';
+import { ehAvisoObrigatorio, MOTIVO_NA_TRILHA, SoNaTela } from './mister-travas';
 import { MisterTravasService } from './mister-travas.service';
 import { ESPERA_O_RESUMO, temResumoLigado } from './mister-resolvidos';
 import { pessoaVale } from './mister-vinculo.service';
@@ -191,7 +191,7 @@ const MODULO = 'mister';
  * gasto do WhatsApp (G2: fecham na virada do mês — não há o que resolver).
  */
 /** MIS-I-08 (ERR-661): a permissão que o gerente precisa para receber o aviso com dado sensível (o presidente recebe sempre). */
-const PERMISSAO_DO_AVISO: Partial<Record<string, 'ver_financeiro' | 'ponto_gerencial' | 'candidatos' | 'admissoes'>> = {
+export const PERMISSAO_DO_AVISO: Partial<Record<string, 'ver_financeiro' | 'ponto_gerencial' | 'candidatos' | 'admissoes'>> = {
   boleto_vencendo: 'ver_financeiro',
   ponto_esquecido: 'ponto_gerencial',
   // Frente 1 da contratação: o nome e as respostas do candidato só ao gerente que vê Pessoas › Candidatos.
@@ -240,8 +240,9 @@ export interface Entrega {
   /**
    * `modelo`: saiu pelo modelo aprovado da Meta (fora da janela de 24 h): o texto inteiro vai quando a pessoa toca no botão.
    * `resumo`: o "Resolvido" que esperou e saiu no resumo da pessoa (AG2, passo 2 — `mister-resolvidos.ts`).
+   * `fim_do_silencio`: esperou o horário de ficar quieto da pessoa e saiu na mensagem única do fim dele (mig 595).
    */
-  via?: 'modelo' | 'resumo';
+  via?: 'modelo' | 'resumo' | 'fim_do_silencio';
   /** Só na tela, no aviso obrigatório de quem pausou o WhatsApp: quem pode ver (sem isto, todos os logados na loja). */
   so?: SoNaTela;
   /** Versão 4, M4c: o texto saiu escrito pelo Mister (a IA na chave da empresa). */
@@ -485,23 +486,10 @@ export class MisterAvisosService implements OnModuleInit {
       a.situacao === 'aberto' ? textoDoAviso(a) : textoDoDesfecho(a, Math.max(1, Math.round((fim - new Date(a.abertoEm).getTime()) / 60_000)));
     // A proposta (F4.1): o aviso ainda aberto vai ao presidente com a pergunta e os botões (a vencida sem resposta renova).
     const proposta = a.situacao === 'aberto' && v!.nivel === 'presidente' && this.propostas ? await this.propostas.propor(a) : null;
-    // O boleto ainda aberto (M3a parte 4): o presidente recebe o "Já paguei" no toque também.
-    const doBoleto = a.situacao === 'aberto' && a.tipo === 'boleto_vencendo' && v!.nivel === 'presidente' ? botoesDoAvisoDoBoleto(a.dados?.documentoId) : [];
-    // O arquivo do ponto do mês ainda aberto (M3e parte 2): o presidente recebe "Enviar ao contador" e "Ver antes", e o PDF.
-    const doPonto =
-      a.situacao === 'aberto' && a.tipo === 'ponto_do_mes' && v!.nivel === 'presidente' && temArquivoDoRegem(a.dados)
-        ? botoesDoPontoDoMes(a.id, contadorDoAviso(a.dados))
-        : [];
-    // Versão 6, M6a: o telefone ligado ainda aberto — o presidente recebe "Não reconheço" no toque também.
-    const doLigado = a.situacao === 'aberto' && a.tipo === 'telefone_ligado' && v!.nivel === 'presidente' ? botoesDoTelefoneLigado(a.dados) : [];
-    // P3: o pedido atrasado ainda aberto — quem recebe ganha "Já chegou" e "Mudar a previsão".
-    const doAtraso = a.situacao === 'aberto' && a.tipo === 'pedido_atrasado' ? botoesDoPedidoAtrasado(a.dados?.listaId) : [];
-    const doFeriado = a.situacao === 'aberto' && a.tipo === 'feriado_chegando' ? botoesDoFeriado(a.dados?.chave) : [];
-    // Parte 2 do ponto oficial: o "Como religar?" só pergunta (a IA responde). O toque no modelo é só da API oficial.
-    const daSenha = a.situacao === 'aberto' && a.tipo === 'ponto_oficial_parou' ? botoesDaSenhaDaSecullum() : [];
-    // O servidor ainda sem sinal: a pausa dos canais, a quem pode pausar agora.
+    // Ainda aberto, com os mesmos botões do aviso (o "Como religar?" do ponto oficial também: o toque no modelo é só da API oficial).
+    // O servidor ainda sem sinal: a pausa dos canais, a quem pode pausar agora (fica fora de `botoesDoAviso`: a tela não a oferece).
     const daPausa = a.situacao === 'aberto' && a.tipo === 'servidor_sem_sinal' && (await this.podePausarOsCanais(a.tenantId, v!)) ? botoesDoServidorSemSinal() : [];
-    const botoes = doBoleto.length ? doBoleto : doPonto.length ? doPonto : doLigado.length ? doLigado : doAtraso.length ? doAtraso : doFeriado.length ? doFeriado : daPausa.length ? daPausa : daSenha;
+    const botoes = daPausa.length ? daPausa : a.situacao === 'aberto' ? this.botoesDoAviso(a, String(v!.nivel ?? '')) : [];
     try {
       await this.numero.enviar(
         quem.telefone,
@@ -510,13 +498,38 @@ export class MisterAvisosService implements OnModuleInit {
         { tenantId: a.tenantId, unidadeId: a.unidadeId ?? null, colaboradorId: v!.colaboradorId ?? null, tipo: 'aviso' },
       );
       // O Pix impresso no boleto (4b): sozinho na mensagem seguinte, para copiar inteiro.
-      if (doBoleto.length && a.dados?.pix) await this.numero.enviar(quem.telefone, { texto: String(a.dados.pix) });
-      if (doPonto.length) await this.mandarPdfDoPonto(a, quem.telefone);
+      if (a.tipo === 'boleto_vencendo' && botoes.length && a.dados?.pix) await this.numero.enviar(quem.telefone, { texto: String(a.dados.pix) });
+      if (a.tipo === 'ponto_do_mes' && botoes.length) await this.mandarPdfDoPonto(a, quem.telefone);
     } catch (e: any) {
       // Achou o aviso; o envio é que falhou. Fica no log com o motivo, e a entrada não diz "não achei".
       this.logger.warn(`o aviso ${a.id} não saiu no toque — ${e instanceof FalhaDoEnvioDoMister ? e.motivo : (e?.message ?? e)}`);
     }
     return true;
+  }
+
+  /**
+   * Os botões de um aviso ABERTO para quem o recebe — os mesmos na mensagem que abre, no toque do modelo e na tela "Para você":
+   * o boleto ("Já paguei"), o arquivo do ponto do mês ("Enviar ao contador" e "Ver antes"), o celular ligado ("Não reconheço"),
+   * o pedido atrasado ("Já chegou" e "Mudar a previsão"), o feriado e a senha da Secullum ("Como religar?", que só pergunta).
+   */
+  botoesDoAviso(a: { id: string; tipo: string; dados?: any }, nivel: string): { id: string; titulo: string }[] {
+    const presidente = nivel === 'presidente';
+    switch (a.tipo) {
+      case 'boleto_vencendo':
+        return presidente ? botoesDoAvisoDoBoleto(a.dados?.documentoId) : [];
+      case 'ponto_do_mes':
+        return presidente && temArquivoDoRegem(a.dados) ? botoesDoPontoDoMes(a.id, contadorDoAviso(a.dados)) : [];
+      case 'telefone_ligado':
+        return presidente ? botoesDoTelefoneLigado(a.dados) : [];
+      case 'pedido_atrasado':
+        return botoesDoPedidoAtrasado(a.dados?.listaId);
+      case 'feriado_chegando':
+        return botoesDoFeriado(a.dados?.chave);
+      case 'ponto_oficial_parou':
+        return botoesDaSenhaDaSecullum();
+      default:
+        return [];
+    }
   }
 
   @Cron(CronExpression.EVERY_MINUTE)
@@ -2089,7 +2102,7 @@ export class MisterAvisosService implements OnModuleInit {
         aviso: { telefone: String(l.telefone), ultimaEntrada: l.ultimaEntrada ?? null, empresa: String(l.empresa ?? ''), presidente: l.nivel === 'presidente' },
       });
       if (vez && !vez.pode) {
-        fora.push({ destino, fase, em, ok: false, final, colaboradorId, motivo: 'segurado_pelo_teto' });
+        fora.push({ destino, fase, em, ok: false, final, colaboradorId, motivo: MOTIVO_NA_TRILHA[vez.motivo] });
         continue;
       }
       if (!semJanela && !dentroDaJanelaDoWhatsapp(l.ultimaEntrada ? new Date(l.ultimaEntrada) : null, agora.getTime())) {
@@ -2123,23 +2136,11 @@ export class MisterAvisosService implements OnModuleInit {
         const t: TextoDoWhatsapp = escrever ? await escrever() : { texto: fixo };
         const texto = t.texto;
         const comProposta = proposta && l.nivel === 'presidente';
-        // O boleto perto de vencer (M3a parte 4): o presidente recebe o "Já paguei".
-        const doBoleto = a.tipo === 'boleto_vencendo' && l.nivel === 'presidente' ? botoesDoAvisoDoBoleto((a.dados as any)?.documentoId) : [];
-        // O arquivo do ponto do mês (M3e parte 2): o presidente recebe "Enviar ao contador" e "Ver antes", e o PDF logo depois.
-        const doPonto =
-          a.tipo === 'ponto_do_mes' && l.nivel === 'presidente' && temArquivoDoRegem(a.dados) ? botoesDoPontoDoMes(a.id, contadorDoAviso(a.dados)) : [];
-        // Versão 6, M6a: o telefone ligado — o presidente recebe "Não reconheço" (desliga na hora).
-        // Só o telefone ligado tem botão; o acesso encerrado (M6c) vai sem botão.
-        const doLigado = ehAvisoDeSeguranca(a.tipo) && (a.tipo as string) === 'telefone_ligado' && l.nivel === 'presidente' ? botoesDoTelefoneLigado(a.dados) : [];
-        // P3: o pedido atrasado — "Já chegou" e "Mudar a previsão" a quem recebe.
-        const doAtraso = a.tipo === 'pedido_atrasado' ? botoesDoPedidoAtrasado((a.dados as any)?.listaId) : [];
-        const doFeriado = a.tipo === 'feriado_chegando' ? botoesDoFeriado((a.dados as any)?.chave) : [];
         // Parte 2 do ponto oficial: o "Como religar?" só pergunta (a IA responde); pela conexão por QR, sem o botão.
-        const daSenha = a.tipo === 'ponto_oficial_parou' && !semJanela ? botoesDaSenhaDaSecullum() : [];
         // O servidor sem sinal: a pausa dos canais, ao abrir ou ao escalar, a quem tem o Delivery no perfil.
         const podePausar = l.nivel === 'presidente' || podeAcessar((l.permissoes ?? perfilPadrao(l.nivel).permissoes) as any, 'delivery');
         const daPausa = a.tipo === 'servidor_sem_sinal' && (fase === 'abriu' || fase === 'escalou') && !semJanela && podePausar ? botoesDoServidorSemSinal() : [];
-        const botoes = doBoleto.length ? doBoleto : doPonto.length ? doPonto : doLigado.length ? doLigado : doAtraso.length ? doAtraso : doFeriado.length ? doFeriado : daPausa.length ? daPausa : daSenha;
+        const botoes = daPausa.length ? daPausa : a.tipo === 'ponto_oficial_parou' && semJanela ? [] : this.botoesDoAviso(a, String(l.nivel ?? ''));
         await this.numero.enviar(
           l.telefone,
           comProposta ? { texto: `${texto}\n\n${proposta.pergunta}`, botoes: proposta.botoes } : botoes.length ? { texto: daPausa.length ? `${texto}\n\n${OFERTA_DA_PAUSA}` : texto, botoes } : { texto },
@@ -2148,8 +2149,8 @@ export class MisterAvisosService implements OnModuleInit {
         );
         // O Pix impresso no boleto (4b): sozinho na mensagem seguinte, para copiar inteiro (a falha dele não desfaz o aviso).
         const pix = (a.dados as any)?.pix;
-        if (doBoleto.length && pix) await this.numero.enviar(l.telefone, { texto: String(pix) }).catch((e: any) => this.logger.warn(`o Pix do aviso ${a.id} não saiu — ${e?.message ?? e}`));
-        if (doPonto.length) await this.mandarPdfDoPonto(a as any, l.telefone);
+        if (a.tipo === 'boleto_vencendo' && botoes.length && pix) await this.numero.enviar(l.telefone, { texto: String(pix) }).catch((e: any) => this.logger.warn(`o Pix do aviso ${a.id} não saiu — ${e?.message ?? e}`));
+        if (a.tipo === 'ponto_do_mes' && botoes.length) await this.mandarPdfDoPonto(a as any, l.telefone);
         fora.push({
           destino,
           fase,
@@ -2272,7 +2273,7 @@ export class MisterAvisosService implements OnModuleInit {
         aviso: { telefone: String(l.telefone), ultimaEntrada: l.ultimaEntrada ?? null, empresa: '', presidente: l.nivel === 'presidente' },
       });
       if (vez && !vez.pode) {
-        feitas.push({ destino: receberam.get(final)!, fase: 'resolveu', em, ok: false, final, motivo: 'segurado_pelo_teto' });
+        feitas.push({ destino: receberam.get(final)!, fase: 'resolveu', em, ok: false, final, motivo: MOTIVO_NA_TRILHA[vez.motivo] });
         continue;
       }
       try {

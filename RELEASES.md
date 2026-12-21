@@ -22,6 +22,12 @@
 > inclusive o marcado "depois do `.exe` 1.30.21" — a loja que só atualiza pelo ícone não tem nada disto. O que entrar depois do
 > #1824 vai marcado "**depois do `.exe` 1.30.22**".
 
+- **Mister › Para você: o que espera por cada pessoa, e quando ele pode falar com ela (20/12; mig 595, só nuvem) — depois do `.exe`
+  1.30.22; vale na nuvem com o deploy do merge.** O Mister abre na parte nova, com o número também no Painel; o horário de ficar quieto,
+  "Agora não" e "Não me mande isso" são de cada pessoa. **E a conversa com o Mister também na tela**, a mesma do WhatsApp, respondida
+  ali mesmo. **E "por que você me mandou isso?" e "não me mande isso" pela conversa.** **E a IA que escolhe o que vira mensagem, em teste** (nasce desligada; só anota o que faria). A migration é só da nuvem (o servidor da loja pula) e as tabelas novas
+  entram na lista só-nuvem do `sync-daemon.mjs`: **pede o `.zip` e o próximo `.exe`**. O Mister é da nuvem: na loja, a tela vai
+  pelo `.zip`.
 - **KDS: a tela dividida em pares e ímpares, os códigos do teclado (5555) e o cabeçalho do delivery sem "Senha" (20/12; mig 599,
   nos dois lados) — depois do `.exe` 1.30.21; vale na nuvem com o deploy do merge; PEDE O `.zip` em toda loja com servidor.** As
   telas do KDS da loja abrem pelo servidor dela, e é ele que imprime a via: até a atualização, nada muda ali. A migration
