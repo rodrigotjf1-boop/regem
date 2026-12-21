@@ -104,6 +104,8 @@ export type GavetaDoContrato = {
   pessoa: { nome: string | null; primeiroNome: string };
   /** Vale assinar pela internet agora: o ajuste ligado E a conta da DMS. */
   assinaturaEletronica: boolean;
+  /** Menos de 18 anos: o envelope sai só para o papel, com a linha do responsável legal (o servidor já tira a internet). */
+  menor18?: boolean;
   ajusteLigado: boolean;
   contaDaDms: boolean;
   assinante: { id: string; nome: string; papel: 'presidente' | 'gerente' } | null;

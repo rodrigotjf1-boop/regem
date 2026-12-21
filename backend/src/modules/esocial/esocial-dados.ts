@@ -1,5 +1,6 @@
 import { sql } from 'drizzle-orm';
 import { cnpjLimpo, cnpjValido } from '../../common/cnpj';
+import { Experiencia, experienciaGuardada, experienciaQueVale, SQL_JA_ADMITIDA_ANTES } from '../contrato/experiencia';
 import type { Deficiencia, Dependente } from '../admissao/dados-do-link';
 import {
   categoriaDoVinculo,
@@ -48,6 +49,13 @@ export interface DadosDaAdmissaoNoEsocial {
   envioLigado: boolean;
   jornada: JornadaDaVaga | null;
   pessoa: PessoaDoRegistro;
+  /**
+   * A experiência que vai ao eSocial (`experienciaQueVale`): a do contrato montado quando há envelope vivo, senão a da regra.
+   * Nulo = contrato sem prazo (o intermitente, quem já foi admitido aqui, o contrato montado antes da versão 3).
+   */
+  experiencia: Experiencia | null;
+  /** O envelope vivo guarda uma experiência que não se lê (fora da regra): o registro espera montar de novo. */
+  experienciaDoEnvelopeInvalida: boolean;
 }
 
 const linhas = (r: any): any[] => (Array.isArray(r) ? r : (r?.rows ?? []));
@@ -72,7 +80,9 @@ export async function lerDadosDaAdmissao(
            dp.deficiencia, dp.dependentes,
            est.cnpj as cnpj_loja, f.cbo, f.nome_cargo, emp.cnpj_sindicato, coalesce(emp.envio_ligado, false) as envio_ligado,
            v.escala, v.dias, to_char(v.entrada, 'HH24:MI') as entrada, to_char(v.saida, 'HH24:MI') as saida,
-           v.intervalo_min, v.intervalo_pago
+           v.intervalo_min, v.intervalo_pago,
+           ${SQL_JA_ADMITIDA_ANTES} as ja_admitida,
+           (env.id is not null) as env_existe, coalesce(env.tem_chave, false) as env_tem_chave, env.experiencia as env_experiencia
       from admissao a
       join colaborador c on c.id = a.colaborador_id and c.tenant_id = a.tenant_id
       left join unidade u on u.id = a.unidade_id and u.tenant_id = a.tenant_id
@@ -81,12 +91,25 @@ export async function lerDadosDaAdmissao(
       left join esocial_funcao f on f.tenant_id = a.tenant_id and f.funcao_id = a.funcao_id
       left join esocial_empresa emp on emp.tenant_id = a.tenant_id
       left join vaga v on v.id = a.vaga_id and v.tenant_id = a.tenant_id
+      -- O envelope de admissão VIVO (o mesmo critério do envelopeVivo do contrato): só a experiência dele, sem os textos.
+      left join lateral (
+        select ce.id, (ce.conteudo ? 'experiencia') as tem_chave, ce.conteudo -> 'experiencia' as experiencia
+          from contrato_envelope ce
+         where ce.admissao_id = a.id and ce.tenant_id = a.tenant_id and ce.tipo = 'admissao'
+           and ce.situacao not in ('cancelado', 'vencido')
+         order by ce.created_at desc, ce.id
+         limit 1) env on true
      where a.id = ${admissaoId}::uuid and a.tenant_id = ${tenantId}::uuid
        ${unidade ? sql`and (a.unidade_id = ${unidade}::uuid or a.unidade_id is null)` : sql``}`);
   const x = linhas(r)[0];
   if (!x) return null;
   const nomeBase = String(x.nome_social || x.nome_civil || x.colaborador_nome || '').trim();
   const vinculo = x.vinculo as VinculoDoRegistro;
+  // O envelope: undefined = não há vivo; sem a chave = montado antes da versão 3 (contrato sem prazo).
+  const envelope: Record<string, unknown> | undefined =
+    x.env_existe === true ? (x.env_tem_chave === true ? { experiencia: x.env_experiencia ?? null } : {}) : undefined;
+  const experienciaDoEnvelopeInvalida =
+    envelope !== undefined && envelope.experiencia !== undefined && envelope.experiencia !== null && !experienciaGuardada(envelope.experiencia);
   return {
     admissaoId: String(x.id),
     tenantId: String(x.tenant_id),
@@ -142,6 +165,8 @@ export async function lerDadosDaAdmissao(
       deficiencia: x.deficiencia ?? null,
       dependentes: x.dependentes ?? null,
     },
+    experiencia: experienciaQueVale(vinculo, x.ja_admitida === true, x.data_inicio ?? null, envelope),
+    experienciaDoEnvelopeInvalida,
   };
 }
 
@@ -165,6 +190,13 @@ export function faltasDoEvento(d: DadosDaAdmissaoNoEsocial, evento: Evento): str
   if (!d.cbo) f.push(`o CBO da função ${d.funcaoNome} (Ajustes › eSocial)`);
   if (!d.valorCentavos) f.push(d.vinculo === 'intermitente' ? 'o valor da hora' : 'o salário do mês');
   if (!d.cnpjDaLoja || !cnpjValido(d.cnpjDaLoja)) f.push(`o CNPJ da loja ${d.lojaNome} (Ajustes › eSocial)`);
+  // O prazo do contrato vai nos dois eventos: o que vai ao eSocial é o que o contrato diz (V74).
+  if (d.experienciaDoEnvelopeInvalida) f.push('o contrato montado de novo (as datas da experiência dele não se leem: cancele o envelope e monte outro)');
+  else if (d.experiencia && d.dataInicio && d.experiencia.inicio !== d.dataInicio) {
+    f.push(
+      `o contrato com a mesma data de início (o montado conta a experiência de ${diaBr(d.experiencia.inicio)}: cancele o envelope e monte de novo, ou volte a data)`,
+    );
+  }
   if (evento === 'S-2190') return f;
   if (!d.dadosRecebidos) f.push(`os outros dados da admissão, como o endereço (${d.primeiroNome} ainda não terminou o link seguro)`);
   else {
@@ -256,8 +288,15 @@ export function resumoDoRegistro(d: DadosDaAdmissaoNoEsocial): Array<{ rotulo: s
       valor: d.valorCentavos ? reais(d.valorCentavos) : null,
     },
     { rotulo: 'Data de início', valor: d.dataInicio ? `${diaBr(d.dataInicio)} (a do contrato)` : null },
+    { rotulo: 'Prazo do contrato', valor: prazoDoContrato(d) },
     { rotulo: 'Matrícula', valor: d.matricula },
   ];
+}
+
+/** "Experiência até 13/02/2027, prorrogável até 30/03/2027" | "Sem data para acabar" — na tela e no arquivo da contabilidade. */
+export function prazoDoContrato(d: Pick<DadosDaAdmissaoNoEsocial, 'experiencia'>): string {
+  const e = d.experiencia;
+  return e ? `Experiência até ${diaBr(e.fimPrimeiro)}, prorrogável até ${diaBr(e.fimProrrogado)}` : 'Sem data para acabar';
 }
 
 /** A entrada da montagem (quem chama já conferiu `faltasDoEvento` vazio). */
@@ -274,6 +313,7 @@ export function entradaDaMontagem(d: DadosDaAdmissaoNoEsocial, ambiente: 'produc
     cnpjSindicato: d.cnpjSindicato,
     jornada: d.jornada,
     pessoa: d.pessoa,
+    fimDaExperiencia: d.experiencia?.fimPrimeiro ?? null,
   };
 }
 
@@ -337,6 +377,7 @@ export function textoParaAContabilidade(d: DadosDaAdmissaoNoEsocial): string {
     `Jornada: ${v(hor?.dscJorn)}`,
     `Matrícula: ${v(d.matricula)}`,
     `Data de início: ${v(diaBr(d.dataInicio))}`,
+    `Prazo do contrato: ${prazoDoContrato(d)}${d.experiencia ? ' (tpContr 2, dtTerm do 1º prazo, clauAssec N; a prorrogação vai pelo S-2206)' : ''}`,
     '',
     'Depois de enviar, mande o número do recibo à loja: ela lança em Pessoas › Contratação › Admissões, na gaveta da pessoa.',
   ];

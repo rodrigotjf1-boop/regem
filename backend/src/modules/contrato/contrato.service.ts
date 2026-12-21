@@ -30,6 +30,7 @@ import {
   ResultadoDoEnvio,
 } from '../admissao/comum/mensagem-ao-trabalhador';
 import { sha256DosBytes, tipoPelosBytes, LIMITE_DO_ARQUIVO_ASSINADO } from './arquivo-assinado';
+import { SQL_JA_ADMITIDA_ANTES } from './experiencia';
 import { DadosParaMontar, montarConteudo, oQueFaltaParaMontar, resumoDoConteudo, sha256DoConteudo, TipoQueMonta } from './montar-envelope';
 import { gerarPdfDoEnvelope, nomeDoPdfDoEnvelope } from './pdf-do-envelope';
 import { lerAjusteDaAssinatura, pessoasQuePodemAssinar, quemAssinaPelaLoja } from './quem-assina';
@@ -116,6 +117,12 @@ interface AdmissaoLida {
   vtQuer: boolean | null;
   vtMeios: string[];
   termoPedido: boolean;
+  /** O 1º dia de trabalho (AAAA-MM-DD), informado em "Registro no eSocial" — a experiência do CLT conta dele. */
+  dataInicio: string | null;
+  /** Menos de 18 anos: assina no papel, com o responsável legal. */
+  menor18: boolean;
+  /** Outra admissão desta empresa chegou a "pronta" (`SQL_JA_ADMITIDA_ANTES`): o CLT começa sem experiência. */
+  jaAdmitidaAntes: boolean;
   nome: string | null;
   primeiroNome: string;
   cpf: string | null;
@@ -161,6 +168,7 @@ export class ContratoService {
                a.funcao_nome, a.hora_dia_centavos, a.hora_noite_centavos, a.salario_mes_centavos, a.vaga_id::text as vaga_id,
                (a.dados_recebidos_em is not null) as dados_recebidos, a.vt_quer, a.vt_meios,
                coalesce(a.termo_imagem_pedido, false) as termo_pedido,
+               to_char(a.data_inicio, 'YYYY-MM-DD') as data_inicio, a.menor_18, ${SQL_JA_ADMITIDA_ANTES} as ja_admitida,
                c.nome as colaborador_nome, c.telefone,
                dp.nome_civil, dp.nome_social, dp.cpf, dp.sexo,
                dp.end_logradouro, dp.end_numero, dp.end_complemento, dp.end_bairro, dp.end_cidade, dp.end_uf, dp.end_cep,
@@ -192,6 +200,9 @@ export class ContratoService {
       vtQuer: x.vt_quer ?? null,
       vtMeios: Array.isArray(x.vt_meios) ? x.vt_meios.map(String) : [],
       termoPedido: x.termo_pedido === true,
+      dataInicio: x.data_inicio ?? null,
+      menor18: x.menor_18 === true,
+      jaAdmitidaAntes: x.ja_admitida === true,
       nome: nomeCompleto,
       primeiroNome: exibido.split(/\s+/)[0] || 'A pessoa',
       cpf: x.cpf ? String(x.cpf).replace(/\D/g, '') : null,
@@ -296,6 +307,10 @@ export class ContratoService {
       tipo,
       vinculo: a.vinculo,
       agora: new Date().toISOString(),
+      hoje,
+      dataInicio: a.dataInicio,
+      menor18: a.menor18,
+      jaAdmitidaAntes: a.jaAdmitidaAntes,
       dadosRecebidos: a.dadosRecebidos,
       empregadora: { razaoSocial: emp.razaoSocial, cnpj: emp.cnpj, loja: a.lojaNome ?? '', endereco: emp.endereco },
       pessoa: {
@@ -433,7 +448,9 @@ export class ContratoService {
       situacaoDaAdmissao: a.situacao,
       vinculo: a.vinculo,
       pessoa: { nome: a.nome, primeiroNome: a.primeiroNome },
-      assinaturaEletronica: ctx.ajuste.eletronica && ctx.contaDaDms,
+      // A mesma régua do `montar` (V74): quem tem menos de 18 anos assina no papel, com o responsável legal.
+      assinaturaEletronica: ctx.ajuste.eletronica && ctx.contaDaDms && !a.menor18,
+      menor18: a.menor18,
       ajusteLigado: ctx.ajuste.eletronica,
       contaDaDms: ctx.contaDaDms,
       assinante: ctx.assinante ? { id: ctx.assinante.id, nome: ctx.assinante.nome, papel: ctx.assinante.papel } : null,
@@ -484,7 +501,15 @@ export class ContratoService {
       if (falta.length) {
         throw new BadRequestException({ message: `Falta para montar o envelope: ${falta.join('; ')}.`, code: 'CONTRATO_FALTA', itens: falta });
       }
-      const internet = ctx.ajuste.eletronica && ctx.contaDaDms;
+      // Quem tem menos de 18 anos assina no papel, com o responsável legal ao lado (a cláusula do menor, versão 3): o envio
+      // pela internet ainda não colhe a assinatura do responsável.
+      if (a.menor18 && modoPedido === 'eletronico') {
+        throw new BadRequestException({
+          message: 'Quem tem menos de 18 anos assina no papel, junto com o responsável legal. Imprima o envelope.',
+          code: 'CONTRATO_MENOR_NO_PAPEL',
+        });
+      }
+      const internet = ctx.ajuste.eletronica && ctx.contaDaDms && !a.menor18;
       if (modoPedido === 'eletronico' && !internet) {
         throw new BadRequestException({
           message: ctx.contaDaDms ? 'A assinatura pela internet está desligada nos Ajustes.' : 'A DMS ainda não ligou a conta da assinatura.',
@@ -822,6 +847,12 @@ export class ContratoService {
     if (e0.situacao !== 'rascunho') throw new ConflictException({ message: this.porQueNaoDa(e0.situacao, 'enviar'), code: 'CONTRATO_SITUACAO' });
     if (a.situacao === 'encerrada') {
       throw new ConflictException({ message: 'A admissão está encerrada: não dá para mandar o contrato.', code: 'CONTRATO_ENCERRADA' });
+    }
+    if (a.menor18) {
+      throw new BadRequestException({
+        message: 'Quem tem menos de 18 anos assina no papel, junto com o responsável legal. Cancele este envelope e imprima um novo.',
+        code: 'CONTRATO_MENOR_NO_PAPEL',
+      });
     }
     const ajuste = a.unidadeId ? await lerAjusteDaAssinatura(this.db, user.tenantId, a.unidadeId) : null;
     if (!ajuste?.eletronica) {

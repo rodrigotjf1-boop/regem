@@ -127,6 +127,7 @@ export function dadosDeExemplo(extra: Partial<DadosDoRegistro> = {}): DadosDoReg
     cnpjSindicato: CNPJ_DO_SINDICATO,
     jornada: null,
     pessoa: pessoaDeExemplo(),
+    fimDaExperiencia: null,
     ...extra,
   };
 }
