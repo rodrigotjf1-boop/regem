@@ -47,6 +47,17 @@ import { hojeNaUf, tabelaIbptDaNota } from './ibpt/ibpt-tabela';
 import type { TabelaIbptDaNota } from './tributos-aproximados';
 import { MODOS_TAXA_SERVICO, TaxaServicoBloqueada, linhaTaxaServico } from './taxa-servico';
 import { CadastroFiscalIncompativel } from './regras-uf';
+import {
+  ATIVIDADES_SN,
+  IbsCbsSimplesBloqueado,
+  REGIMES_IBSCBS,
+  cClassTribDoProduto,
+  decidirIbsCbsSimples,
+  deInteiro,
+  ehCompetencia,
+  paraInteiro,
+} from './ibscbs-simples';
+import { recalcularAliquotaSimples } from './aliquota-simples';
 import { problemasDoCertificado } from './certificado';
 import {
   ErroNfceTotem,
@@ -210,7 +221,12 @@ export class FiscalService {
     if (dto.taxaServicoNfce != null && dto.taxaServicoNfce !== '' && !MODOS_TAXA_SERVICO.includes(dto.taxaServicoNfce))
       throw new BadRequestException(`Modo de taxa de serviço inválido (use ${MODOS_TAXA_SERVICO.join(', ')}).`);
 
+    // IBS/CBS do Simples (mig 601): as listas fechadas recusam o que não conhecem (V158); ausente mantém (V16). A foto da
+    // alíquota (`ibscbsAliquota`) nunca vem do corpo — só a nuvem a calcula, logo abaixo.
+    const ibscbs = this.ibscbsDoCorpo(dto);
+
     const vals: any = {
+      ...ibscbs,
       ativo: dto.ativo != null ? !!dto.ativo : undefined,
       taxaServicoNfce: dto.taxaServicoNfce === '' ? null : dto.taxaServicoNfce != null ? String(dto.taxaServicoNfce) : undefined,
       // Piso de identificação do consumidor. Vazio volta ao padrão da UF — a regra nacional é
@@ -276,7 +292,57 @@ export class FiscalService {
     } else {
       await this.db.insert(fiscalConfig).values({ tenantId, unidadeId, ...vals });
     }
+    // A foto da alíquota do Simples da competência é refeita com o que acabou de ser salvo (a RBT12 do PGDAS-D, o CNPJ, o CRT).
+    // Falhar aqui não desfaz o salvar: a rotina de 10 em 10 minutos refaz, e a tela mostra a foto que ficou.
+    try {
+      await recalcularAliquotaSimples(this.db, tenantId, unidadeId);
+    } catch (e: any) {
+      this.log.warn(`A alíquota do Simples não foi refeita ao salvar a configuração fiscal: ${String(e?.message ?? e).slice(0, 200)}`);
+    }
     return this.getConfig(tenantId, unidadeId);
+  }
+
+  /**
+   * Os campos do IBS/CBS do Simples no corpo do salvar (mig 601), conferidos: o regime e a atividade por lista fechada, a RBT12
+   * do PGDAS-D sempre JUNTO da competência dela (vazio/null nos dois = apagar). Ausente = manter (V16).
+   */
+  private ibscbsDoCorpo(dto: any): Record<string, unknown> {
+    const out: Record<string, unknown> = {};
+    if (dto.ibscbsRegime !== undefined) {
+      if (!(REGIMES_IBSCBS as readonly string[]).includes(String(dto.ibscbsRegime)))
+        throw new BadRequestException(`Regime do IBS/CBS inválido (use ${REGIMES_IBSCBS.join(' ou ')}).`);
+      out.ibscbsRegime = String(dto.ibscbsRegime);
+    }
+    if (dto.ibscbsAtivSn !== undefined) {
+      if (!(ATIVIDADES_SN as readonly string[]).includes(String(dto.ibscbsAtivSn)))
+        throw new BadRequestException(`Atividade do Simples inválida (use ${ATIVIDADES_SN.join(', ')}).`);
+      out.ibscbsAtivSn = String(dto.ibscbsAtivSn);
+    }
+    const temValor = dto.ibscbsRbt12Pgdas !== undefined;
+    const temComp = dto.ibscbsRbt12PgdasComp !== undefined;
+    if (temValor || temComp) {
+      const vazio = (v: unknown) => v === null || v === '';
+      if (vazio(dto.ibscbsRbt12Pgdas) && (!temComp || vazio(dto.ibscbsRbt12PgdasComp))) {
+        out.ibscbsRbt12Pgdas = null;
+        out.ibscbsRbt12PgdasComp = null;
+      } else {
+        if (!temValor || vazio(dto.ibscbsRbt12Pgdas) || !temComp)
+          throw new BadRequestException('Informe a RBT12 do PGDAS-D junto com a competência dela (mês e ano).');
+        if (!ehCompetencia(dto.ibscbsRbt12PgdasComp))
+          throw new BadRequestException('A competência da RBT12 tem de ser mês e ano (AAAA-MM).');
+        let centavos: bigint;
+        try {
+          centavos = paraInteiro(String(dto.ibscbsRbt12Pgdas), 2);
+        } catch {
+          throw new BadRequestException('A RBT12 do PGDAS-D tem de ser um valor em reais, com até 2 casas.');
+        }
+        if (centavos <= 0n || centavos >= 10n ** 15n)
+          throw new BadRequestException('A RBT12 do PGDAS-D tem de ser maior que zero.');
+        out.ibscbsRbt12Pgdas = deInteiro(centavos, 2);
+        out.ibscbsRbt12PgdasComp = String(dto.ibscbsRbt12PgdasComp);
+      }
+    }
+    return out;
   }
 
   // ===== Credenciais (certificado A1 e CSC) — sempre cifradas (mig 279) =====
@@ -629,6 +695,10 @@ export class FiscalService {
         aliqPis: produto.aliqPis,
         cstCofins: produto.cstCofins,
         aliqCofins: produto.aliqCofins,
+        // IBS/CBS (mig 601): a classificação escolhida, ou a sugestão pela família (a ficha, a revenda, o NCM, o CSOSN).
+        ibscbsCClassTrib: produto.ibscbsCClassTrib,
+        fichaId: produto.fichaId,
+        itemId: produto.itemId,
       })
       .from(comandaItem)
       .leftJoin(produto, eq(produto.id, comandaItem.produtoId))
@@ -659,6 +729,7 @@ export class FiscalService {
       aliqPis: it.aliqPis != null ? Number(it.aliqPis) : undefined,
       cstCofins: it.cstCofins ?? undefined,
       aliqCofins: it.aliqCofins != null ? Number(it.aliqCofins) : undefined,
+      cClassTrib: cClassTribDoProduto(it),
     }));
 
     // TAXA DE SERVIÇO (garçom). A comanda cobra `subtotal × (1 + %)`; se a loja escolheu que
@@ -710,6 +781,7 @@ export class FiscalService {
         unidadeTrib: 'UN',
         quantidade: 1,
         precoUnitario: 1,
+        cClassTrib: '200047', // a refeição da casa (vai ao XML só quando a nota leva o IBS/CBS do Simples)
       },
     ];
     const r = await this.emitirNucleo({
@@ -1831,6 +1903,16 @@ export class FiscalService {
   //   ASSINA e grava como 'pendente' → transmite → grava o resultado.
   // Nunca devolve "autorizada" sem a SEFAZ ter autorizado. Uma falha vem em `falha` (com a nota
   // já gravada com o motivo), para cada chamador decidir se lança ou mostra.
+  /** A decisão do grupo do IBS/CBS do Simples (`ibscbs-simples.ts`), com a recusa em 400 e a lista do que falta. */
+  private ibscbsDaEmissao(config: any, agora: Date, itens: NfceItem[]) {
+    try {
+      return decidirIbsCbsSimples({ config, agora, itens });
+    } catch (e) {
+      if (e instanceof IbsCbsSimplesBloqueado) throw new BadRequestException(e.message);
+      throw e;
+    }
+  }
+
   private async emitirNucleo(p: {
     tenantId: string;
     atorId: string | null;
@@ -1889,6 +1971,10 @@ export class FiscalService {
       if (e instanceof EmissaoBloqueada) throw new BadRequestException(e.message);
       throw e;
     }
+    // IBS/CBS da loja do Simples (NT 2026.005): em produção, a partir de 01/03/2027 no fuso da UF, a nota sem o grupo completo
+    // (a alíquota da competência, a classificação de cada item, o regime) para AQUI — antes do número (fail-closed). A mesma
+    // decisão é refeita dentro da transação com o instante da nota (`ibscbsDaEmissao`).
+    this.ibscbsDaEmissao(cfgPre, new Date(), itens);
 
     // Sem transmissão possível (sem certificado, UF sem autorizador…): recusa aqui.
     const transmissor = this.transmitter(cfgPre);
@@ -1944,6 +2030,9 @@ export class FiscalService {
       // Data-hora e competência no fuso da UF do emitente (ver fuso-fiscal.ts).
       const { ano2, mes2 } = competenciaChave(agora, config.uf);
       const dhEmi = dhEmiSefaz(agora, config.uf);
+      // O grupo do IBS/CBS do Simples pelo MESMO instante do `dhEmi` (a competência da alíquota é a da nota). A recusa aqui
+      // desfaz a reserva do número (a transação volta).
+      const ibscbsSimples = this.ibscbsDaEmissao(config, agora, itens);
       const cNF = gerarCNF();
       // O tpEmis é o 35º dígito da chave: contingência muda a CHAVE, não só o `ide`.
       const tpEmis = p.contingencia ? 9 : 1;
@@ -1981,6 +2070,7 @@ export class FiscalService {
         urlChave: urlConsultaChave(config)!,
         respTec: responsavelTecnico(),
         ibpt,
+        ibscbsSimples,
       };
       const xmlSemAssinatura = montarNfceXml(entrada);
       // A mesma conta que foi para o XML — é o que o cupom imprime, hoje e na reimpressão.
