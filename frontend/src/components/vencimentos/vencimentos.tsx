@@ -105,10 +105,10 @@ export function Vencimentos() {
         <p className="font-display text-base font-bold">Nenhum papel guardado ainda</p>
         <p className={texto2}>Comece pela lista do que uma loja precisa ter, ou guarde a foto de um papel.</p>
         <div className="flex flex-wrap justify-center gap-2">
-          <Button type="button" onClick={() => setPrecisa(true)}>
+          <Button type="button" onClick={() => setPrecisa(true)} disabled={!opcoes}>
             Ver o que esta loja precisa ter
           </Button>
-          <Button type="button" variant="outline" onClick={() => setGuardar({})}>
+          <Button type="button" variant="outline" onClick={() => setGuardar({})} disabled={!opcoes}>
             Guardar um papel
           </Button>
         </div>
@@ -200,7 +200,7 @@ export function Vencimentos() {
 
   return (
     <div className="space-y-4">
-      <TituloLista id="venc-titulo" titulo="Papéis e prazos" total={total} mostrando={mostrando} um="papel" varios="papéis">
+      <TituloLista id="venc-titulo" titulo="Papéis e prazos" total={total} mostrando={mostrando} um="papel" varios="papéis" semLeitura={estado.tipo !== 'pronto'}>
         <Button type="button" onClick={() => setGuardar({})} disabled={!opcoes}>
           <Plus className="mr-1 h-4 w-4" aria-hidden="true" />
           Guardar um papel
@@ -220,7 +220,8 @@ export function Vencimentos() {
       {corpo}
       {gerente && <p className={`text-sm ${texto2}`}>Contratos, seguros e papéis de sócio não aparecem para o gerente.</p>}
 
-      {aberto && opcoes && (
+      {/* Abrir um papel não depende das opções: sem elas, a gaveta mostra tudo e só "Editar" e "Guardar" esperam. */}
+      {aberto && (
         <GavetaDoPapel
           id={aberto}
           opcoes={opcoes}

@@ -471,6 +471,15 @@ export default async function roteiroVencimentos({ nav, base, ok, foto, larguras
   };
   /** Os botões de um painel pelo nome exato. */
   const botao = (loc, nome) => loc.getByRole('button', { name: nome, exact: true });
+  /** O botão liberado até o prazo: o aviso some quando a leitura RECOMEÇA; quem prova o fim dela é o botão (ERR-1843). */
+  const libera = async (loc, prazo = 5000) => {
+    const fim = Date.now() + prazo;
+    while (Date.now() < fim) {
+      if (await loc.isEnabled().catch(() => false)) return true;
+      await new Promise((r) => setTimeout(r, 100));
+    }
+    return loc.isEnabled().catch(() => false);
+  };
 
   /** Mede o que está aberto: nenhuma barra, nada fora, nenhum texto esmagado, e a peça visível na hora (ERR-347). */
   async function medirAberto(page, w, rotulo, peca, selEsmagado) {
@@ -500,7 +509,7 @@ export default async function roteiroVencimentos({ nav, base, ok, foto, larguras
     r = await chega(main(page), ['Papéis e prazos', '9 papéis']);
     ok(r.ok, `o título com a contagem (falta: ${r.faltam.join(' | ')})`);
     const fichas = umaLinha(await page.locator('main [role="group"][aria-label="Situação"]').innerText(), 400);
-    ok(/Todos\s*9.*Vencidos\s*1.*Passaram do dia seguro\s*1.*Chegando\s*1.*Em andamento\s*1.*Faltando\s*1.*Em dia\s*4/.test(fichas), `as situações com o número que o servidor contou (${fichas})`);
+    ok(/Todos[\s/]*9.*Vencidos[\s/]*1.*Passaram do dia seguro[\s/]*1.*Chegando[\s/]*1.*Em andamento[\s/]*1.*Faltando[\s/]*1.*Em dia[\s/]*4/.test(fichas), `as situações com o número que o servidor contou (${fichas})`);
     r = await chega(main(page), [
       'Alvará de funcionamento', 'Loja Centro · Prefeitura', '11/10/2026', 'passou há 71 dias', '10/12/2026',
       'Extintores', '01/12/2026', 'passou há 20 dias', '15/01/2027',
@@ -802,6 +811,7 @@ export default async function roteiroVencimentos({ nav, base, ok, foto, larguras
     const { ctx, page, erros } = await abrir(1280, { S, espera: '#venc-titulo' });
     ok(await page.locator('main [aria-busy="true"]').isVisible().catch(() => false), 'carregando: a lista ocupada');
     ok((await page.locator('main [role="status"]', { hasText: 'Carregando os papéis…' }).count()) === 1, 'carregando: o aviso para o leitor de tela');
+    ok((await resumo(page)) === '—', `carregando: "—" no lugar da contagem, nunca "0 papéis" (${await resumo(page)})`);
     const alertaOpcoes = page.locator('main [role="alert"]', { hasText: 'Não consegui ler as lojas e os tipos de papel.' });
     await alertaOpcoes.waitFor({ state: 'visible', timeout: 5000 }).catch(() => null);
     ok(await alertaOpcoes.isVisible(), 'as opções que não vieram: o aviso com "Tentar de novo"');
@@ -810,15 +820,45 @@ export default async function roteiroVencimentos({ nav, base, ok, foto, larguras
     await alertaLista.waitFor({ state: 'visible', timeout: 6000 }).catch(() => null);
     let r = await chega(alertaLista, ['Não consegui abrir os vencimentos agora. Os avisos do último dia seguro continuam saindo.', 'Tentar de novo']);
     ok(r.ok && !(await main(page).innerText()).includes('Nenhum papel guardado'), 'a lista que não leu: a mensagem, nunca o vazio (V37)');
+    ok((await resumo(page)) === '—', `a lista que não leu: "—" no lugar da contagem, nunca "0 papéis" (${await resumo(page)})`);
     S.vazia = true;
     await botao(alertaLista, 'Tentar de novo').click();
     r = await chega(main(page), ['Nenhum papel guardado ainda', 'Comece pela lista do que uma loja precisa ter, ou guarde a foto de um papel.', 'Ver o que esta loja precisa ter', '0 papéis']);
     ok(r.ok, `"Tentar de novo" lê de novo e o vazio diz por onde começar (falta: ${r.faltam.join(' | ')})`);
+    // O vazio sem as opções: os botões dele também esperam — ativos, o clique não fazia nada e a gaveta abria sozinha depois.
+    const guardarDoVazio = botao(main(page), 'Guardar um papel').last();
+    const precisaDoVazio = botao(main(page), 'Ver o que esta loja precisa ter');
+    ok((await botao(main(page), 'Guardar um papel').count()) === 2 && (await guardarDoVazio.isDisabled()) && (await precisaDoVazio.isDisabled()), 'o vazio sem as opções: "Ver o que esta loja precisa ter" e "Guardar um papel" travados também');
     await botao(alertaOpcoes, 'Tentar de novo').click();
     await alertaOpcoes.waitFor({ state: 'hidden', timeout: 5000 }).catch(() => null);
-    ok(!(await botao(main(page), 'Guardar um papel').first().isDisabled()), 'as opções lidas de novo liberam os botões');
+    ok((await libera(botao(main(page), 'Guardar um papel').first())) && (await libera(guardarDoVazio)) && (await libera(precisaDoVazio)), 'as opções lidas de novo liberam os botões');
     await botao(main(page), 'Ver o que esta loja precisa ter').click();
     ok(await gavetaDe(page, 'O que esta loja precisa ter').isVisible().catch(() => false), 'do vazio, "Ver o que esta loja precisa ter" abre a lista');
+    ok(erros.length === 0, `sem erro de script (${erros.join(' | ')})`);
+    await ctx.close();
+  }
+
+  // A lista veio e as opções não: abrir um papel não depende delas; só "Editar" espera.
+  {
+    const S = servidor();
+    S.falharOpcoes = 1;
+    const { ctx, page, erros } = await abrir(1280, { S });
+    await listaPronta(page);
+    const alertaOpcoes = page.locator('main [role="alert"]', { hasText: 'Não consegui ler as lojas e os tipos de papel.' });
+    await alertaOpcoes.waitFor({ state: 'visible', timeout: 5000 }).catch(() => null);
+    const abrirExtintores = page.getByRole('button', { name: /^Abrir: Extintores/ });
+    await abrirExtintores.click();
+    const g = gavetaDe(page, 'Extintores');
+    let r = await chega(g, ['O último dia seguro foi 01/12/2026', 'Já renovei', 'Editar']);
+    ok(r.ok, `sem as opções, "Abrir" mostra o papel (falta: ${r.faltam.join(' | ')})`);
+    ok((await botao(g, 'Editar').isDisabled()) && (await botao(g, 'Já renovei').isEnabled()), 'sem as opções, "Editar" espera e "Já renovei" funciona');
+    await page.keyboard.press('Escape');
+    await g.waitFor({ state: 'hidden', timeout: 4000 }).catch(() => null);
+    await botao(alertaOpcoes, 'Tentar de novo').click();
+    ok(await libera(botao(main(page), 'Guardar um papel')), 'as opções lidas de novo liberam "Guardar um papel"');
+    await abrirExtintores.click();
+    r = await chega(g, ['Editar', 'Apagar']);
+    ok(r.ok && (await libera(botao(g, 'Editar'))), 'com as opções, "Editar" libera e o presidente vê "Apagar"');
     ok(erros.length === 0, `sem erro de script (${erros.join(' | ')})`);
     await ctx.close();
   }

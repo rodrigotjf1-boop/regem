@@ -80,7 +80,8 @@ export function GavetaDoPapel({
   aoGuardarAMarca,
 }: {
   id: string;
-  opcoes: OpcoesDeVencimentos;
+  /** `null` = as opções ainda não vieram (ou a leitura falhou): o papel abre, e "Editar" e "Guardar" ficam travados. */
+  opcoes: OpcoesDeVencimentos | null;
   aoFechar: () => void;
   aoMudar: () => void;
   aoAbrirOutro: (id: string) => void;
@@ -121,7 +122,7 @@ export function GavetaDoPapel({
   };
 
   const p = estado.tipo === 'pronto' ? estado.p : null;
-  const presidente = opcoes.nivel === 'presidente';
+  const presidente = opcoes?.nivel === 'presidente';
   const titulo = p ? p.nome : 'Papel';
 
   let corpo: React.ReactNode;
@@ -289,7 +290,7 @@ export function GavetaDoPapel({
         >
           Não se aplica
         </Button>,
-        <Button key="guardar" type="button" disabled={ocupado} onClick={() => aoGuardarAMarca({ unidadeId: p.unidadeId, tipo: p.tipo })}>
+        <Button key="guardar" type="button" disabled={ocupado || !opcoes} onClick={() => aoGuardarAMarca({ unidadeId: p.unidadeId, tipo: p.tipo })}>
           Guardar o papel
         </Button>,
       );
@@ -302,7 +303,7 @@ export function GavetaDoPapel({
           </Button>,
         );
       botoes.push(
-        <Button key="editar" type="button" variant="outline" disabled={ocupado} onClick={() => aoEditar(p)}>
+        <Button key="editar" type="button" variant="outline" disabled={ocupado || !opcoes} onClick={() => aoEditar(p)}>
           Editar
         </Button>,
       );
