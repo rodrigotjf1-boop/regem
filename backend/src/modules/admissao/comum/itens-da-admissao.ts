@@ -184,7 +184,7 @@ export function contaDaAdmissao(f: FotoDaAdmissao, agora: Date = new Date()): Co
           por(
             codigo,
             'trava',
-            'O envelope está pronto: o contrato, a declaração do vale-transporte e a ciência das regras; o termo de imagem e voz vai à parte.',
+            'O envelope está pronto: o contrato, a declaração do vale-transporte e, se a loja escreveu, o regulamento interno e o termo do uniforme; o termo de imagem e voz vai à parte.',
           );
         break;
       case 'esocial':
