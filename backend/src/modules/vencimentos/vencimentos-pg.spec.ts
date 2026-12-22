@@ -1,7 +1,7 @@
 import 'reflect-metadata';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { Pool } from 'pg';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import { sql } from 'drizzle-orm';
@@ -30,7 +30,9 @@ import { dataNoFusoDaLoja, somarDias } from '../../common/data';
 import { VencimentosService } from './vencimentos.service';
 import { VencimentosController } from './vencimentos.controller';
 import { ArquivoDoPapelGrande, ENVIO_DO_PAPEL } from './arquivo-do-papel';
-import { LIMITE_DO_PAPEL, situacaoDoPapel } from './vencimentos.regras';
+import { LIMITE_DO_PAPEL, dataNaTela, situacaoDoPapel } from './vencimentos.regras';
+import { MisterVencimentosService } from '../mister/mister-vencimentos.service';
+import { NOTA_DO_PAPEL_RESERVADO, TEXTOS_DO_VENCIMENTO } from '../mister/mister-acoes-vencimentos';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -469,5 +471,182 @@ descrever('vencimentos · V1 (Postgres)', () => {
     expect(porPapel.get(chegou.id).dados.soPresidente).toBe(false);
     expect(porPapel.get(reservado.id)).toMatchObject({ tipo: 'vencimento_dia_seguro' });
     expect(porPapel.get(reservado.id).dados.soPresidente).toBe(true);
+  });
+
+  // ── fase V2: o papel pela foto e pela conversa do Mister, contra o banco de verdade ──
+  const JPG = (n: number) => Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), Buffer.alloc(n, n % 251)]);
+  const resumo = (b: Buffer) => createHash('sha256').update(b).digest('hex');
+  const escopo = (nivel: string, presa: string | null = null, t = T) => ({ tenantId: t, colaboradorId: ana, nivel, presa, nome: 'Ana Teste', permissoes: null }) as any;
+  function mister(o: { foto?: Buffer; leitura?: any; e?: any } = {}) {
+    const enviados: string[] = [];
+    const propostas: any[][] = [];
+    const m = new MisterVencimentosService(
+      db,
+      { escopoDaTela: async () => o.e ?? escopo('presidente'), registrarPapeis: () => undefined } as any,
+      { gravarDaConversa: async (...a: any[]) => void propostas.push(a) } as any,
+      { baixarMidia: async () => (o.foto ? { buffer: o.foto } : null), enviar: async (_tel: string, msg: any) => void enviados.push(msg.texto) } as any,
+      svc,
+      { ler: async () => o.leitura } as any,
+    );
+    return { m, enviados, propostas };
+  }
+  const lido = (o: Record<string, unknown> = {}) => ({
+    especie: 'papel',
+    tipo: 'avcb',
+    numero: 'AVCB 1',
+    orgao: 'Bombeiros',
+    venceEm: somarDias(HOJE, 300),
+    dataEscrita: 'x',
+    ondeLeu: 'embaixo',
+    motivo: null,
+    ...o,
+  });
+
+  it('V2: o papel do tipo já guardado na loja — o mais novo vivo, pela régua de quem pergunta (VD-2)', async () => {
+    await limparPapeis();
+    expect(await svc.guardadoDoTipo(presidente(), null, lojaA, 'alvara')).toBeNull();
+    const velho = await svc.guardar(presidente(), lojaA, { tipo: 'alvara', venceEm: somarDias(HOJE, 30) });
+    const novo: any = await svc.renovar(presidente(), lojaA, velho.id, { venceEm: somarDias(HOJE, 400) }, { buffer: PDF(100), originalname: 'novo.pdf' });
+    await svc.guardar(presidente(), lojaB, { tipo: 'alvara', venceEm: somarDias(HOJE, 90) });
+    expect(await svc.guardadoDoTipo(presidente(), null, lojaA, 'alvara')).toEqual({ id: novo.id, nome: 'Alvará de funcionamento', venceEm: somarDias(HOJE, 400), folgaDias: 60 });
+    expect(await svc.guardadoDoTipo(gerente(), lojaA, lojaA, 'alvara')).toMatchObject({ id: novo.id });
+    // A loja que a pessoa não vê e a outra empresa: nada.
+    expect(await svc.guardadoDoTipo(gerente(), lojaA, lojaB, 'alvara')).toBeNull();
+    expect(await svc.guardadoDoTipo(presidente(T2), null, lojaA, 'alvara')).toBeNull();
+    // O reservado: o presidente acha; o gerente não.
+    const seg = await svc.guardar(presidente(), lojaA, { tipo: 'seguro', venceEm: somarDias(HOJE, 100) });
+    expect(await svc.guardadoDoTipo(presidente(), null, lojaA, 'seguro')).toMatchObject({ id: seg.id });
+    expect(await svc.guardadoDoTipo(gerente(), lojaA, lojaA, 'seguro')).toBeNull();
+    // O apagado não conta (e o antigo, substituído, também não).
+    await svc.apagar(presidente(), null, novo.id);
+    expect(await svc.guardadoDoTipo(presidente(), null, lojaA, 'alvara')).toBeNull();
+  });
+
+  it('V2: a foto lida vira PROPOSTA (nada é guardado); saúde para; o reservado não vai ao gerente; o mesmo papel não repete', async () => {
+    await limparPapeis();
+    const foto = JPG(2000);
+    // Saúde: nada.
+    let x = mister({ leitura: { especie: 'saude' } });
+    expect(await x.m.daFoto({ tenantId: T, colaboradorId: ana } as any, foto, 'm-1')).toEqual({ saude: true });
+    expect(x.propostas).toEqual([]);
+    // O reservado lido pelo gerente: só a nota, sem nada do que foi lido.
+    x = mister({ leitura: lido({ tipo: 'aluguel', numero: 'CONTRATO 9' }), e: escopo('gerente', lojaA) });
+    const reservado: any = await x.m.daFoto({ tenantId: T, colaboradorId: ana } as any, foto, 'm-2');
+    expect(reservado).toEqual({ nota: NOTA_DO_PAPEL_RESERVADO, reservado: true });
+    expect(JSON.stringify(reservado)).not.toContain('CONTRATO 9');
+    expect(x.propostas).toEqual([]);
+    // O gerente com um papel comum: a proposta com a loja dele, o resumo e o hash da foto; nada no banco.
+    x = mister({ leitura: lido(), e: escopo('gerente', lojaA) });
+    const n: any = await x.m.daFoto({ tenantId: T, colaboradorId: ana } as any, foto, 'm-3');
+    expect(n.nota).toContain('nada foi guardado ainda');
+    expect(x.propostas).toHaveLength(1);
+    const [tenant, unidade, , procedimento, nivel, par, prazo] = x.propostas[0];
+    expect([tenant, unidade, procedimento, nivel, prazo]).toEqual([T, null, 'guardar_papel', 'botao', 72 * 60]);
+    expect(par).toMatchObject({ acao: 'guardar_papel', colaboradorId: ana, lojaId: lojaA, loja: 'Loja A', hash: resumo(foto), midiaId: 'm-3', folgaDias: 90, papelId: null });
+    expect(par.resumoDaAcao).toContain('Guardar em Vencimentos, na Loja A');
+    expect(await papeisDe()).toEqual([]);
+    // O presidente com duas lojas: a loja fica em aberto (a IA pergunta).
+    x = mister({ leitura: lido() });
+    expect(((await x.m.daFoto({ tenantId: T, colaboradorId: ana } as any, foto, 'm-4')) as any).nota).toContain('pergunte à pessoa antes de propor');
+    expect(x.propostas[0][5]).toMatchObject({ lojaId: null });
+    // A loja já tem este papel com a mesma data: nada a fazer, sem proposta.
+    await svc.guardar(presidente(), lojaA, { tipo: 'avcb', venceEm: somarDias(HOJE, 300) });
+    x = mister({ leitura: lido(), e: escopo('gerente', lojaA) });
+    expect(((await x.m.daFoto({ tenantId: T, colaboradorId: ana } as any, foto, 'm-5')) as any).nota).toContain('nada foi guardado');
+    expect(x.propostas).toEqual([]);
+    // A supervisão nem chega à leitura.
+    x = mister({ leitura: lido(), e: escopo('supervisao', lojaA) });
+    expect(await x.m.daFoto({ tenantId: T, colaboradorId: ana } as any, foto, 'm-6')).toBeNull();
+  });
+
+  it('V2: o "Guardar" da conversa grava pelo serviço da tela só com a MESMA foto; o "feito" sai com a linha conferida', async () => {
+    await limparPapeis();
+    const foto = JPG(3000);
+    const par = {
+      acao: 'guardar_papel', colaboradorId: ana, nivel: 'presidente', midiaId: 'midia-1', hash: resumo(foto), tipo: 'avcb', numero: 'AVCB 1', orgao: 'Bombeiros',
+      venceEm: somarDias(HOJE, 300), dataEscrita: null, ondeLeu: null, lojaId: lojaA, loja: 'Loja A', folgaDias: 90, papelId: null, papelNome: null, papelVenceEm: null, papelFolga: null,
+    };
+    const prop = (parametros: any) => ({ id: randomUUID(), tenantId: T, procedimento: 'guardar_papel', parametros });
+    // A foto que voltou diferente: nada é guardado.
+    expect(await mister({ foto: JPG(3001) }).m.executar(prop(par), escopo('presidente'))).toEqual({ feita: false, texto: expect.stringContaining('Nada foi guardado') });
+    // A foto que não voltou: nada é guardado.
+    expect((await mister({}).m.executar(prop(par), escopo('presidente'))).feita).toBe(false);
+    // O reservado pelo gerente: nada é guardado (a régua de AGORA, V130).
+    expect(await mister({ foto }).m.executar(prop({ ...par, tipo: 'seguro' }), escopo('gerente', lojaA))).toEqual({ feita: false, texto: 'esse papel fica só com o presidente e o C&O. Nada foi guardado.' });
+    expect(await papeisDe()).toEqual([]);
+
+    const r = await mister({ foto }).m.executar(prop(par), escopo('presidente'));
+    expect(r.feita).toBe(true);
+    expect(r.texto).toContain(`Guardado em Vencimentos: "Licença dos bombeiros (AVCB)" da Loja A, que vence em ${dataNaTela(somarDias(HOJE, 300))}.`);
+    expect(r.texto).toContain('A foto ficou junto.');
+    const [l] = await q(
+      `select tipo, numero, orgao, vence_em::text as vence, folga_dias, arquivo_sha256, arquivo_mime, unidade_id::text as loja from vencimento_papel where tenant_id = $1`,
+      [T],
+    );
+    expect(l).toEqual({ tipo: 'avcb', numero: 'AVCB 1', orgao: 'Bombeiros', vence: somarDias(HOJE, 300), folga_dias: 90, arquivo_sha256: resumo(foto), arquivo_mime: 'image/jpeg', loja: lojaA });
+    expect(auditoria.find((a) => a.acao === 'vencimento.guardar')).toMatchObject({ origem: 'whatsapp', atorId: ana });
+
+    // A baixa: o mesmo tipo já guardado → o papel novo com a foto como comprovante; o antigo vira histórico.
+    const [atual] = await papeisDe();
+    const foto2 = JPG(4000);
+    const baixa = { ...par, midiaId: 'midia-2', hash: resumo(foto2), venceEm: somarDias(HOJE, 800), papelId: atual.id, papelNome: 'Licença dos bombeiros (AVCB)', papelVenceEm: par.venceEm, papelFolga: 90 };
+    const r2 = await mister({ foto: foto2 }).m.executar(prop(baixa), escopo('presidente'));
+    expect(r2).toEqual({ feita: true, texto: expect.stringContaining('Baixa dada em "Licença dos bombeiros (AVCB)" da Loja A: o papel novo vence em') });
+    let ps = await papeisDe();
+    expect(ps).toHaveLength(2);
+    expect(ps.find((p) => p.id === atual.id)!.substituido_em).not.toBeNull();
+    // A mesma baixa de novo (o toque repetido): o antigo já foi renovado — não deu, e nada novo.
+    const r3 = await mister({ foto: foto2 }).m.executar(prop(baixa), escopo('presidente'));
+    expect(r3.feita).toBe(false);
+    expect(r3.texto).toContain('Nada foi guardado.');
+    ps = await papeisDe();
+    expect(ps).toHaveLength(2);
+  });
+
+  it('V2: os botões do aviso — "Estou resolvendo" e "Já renovei" marcam em andamento, "Ver o papel" manda o link; o reservado é "não achei" para o gerente', async () => {
+    await limparPapeis();
+    const alv = await svc.guardar(gerente(), lojaA, { tipo: 'alvara', venceEm: somarDias(HOJE, 20) });
+    const seg = await svc.guardar(presidente(), lojaA, { tipo: 'seguro', venceEm: somarDias(HOJE, 20) });
+    const quem = (t = T) => ({ telefone: '5500000000000', vinculos: [{ tenantId: t, colaboradorId: ana }] }) as any;
+    let x = mister({ e: escopo('gerente', lojaA) });
+    expect(await x.m.tocou(`venc:ver:${alv.id}`, quem())).toBe(true);
+    expect(x.enviados[0]).toContain(`/vencimentos?papel=${alv.id}`);
+    expect(await x.m.tocou(`venc:resolvendo:${alv.id}`, quem())).toBe(true);
+    expect((await q(`select andamento_desde from vencimento_papel where id = $1`, [alv.id]))[0].andamento_desde).not.toBeNull();
+    expect(x.enviados[1]).toContain('Anotei: Alvará de funcionamento · Loja A está em andamento desde');
+    expect(await x.m.tocou(`venc:renovei:${alv.id}`, quem())).toBe(true);
+    expect(x.enviados[2]).toBe(TEXTOS_DO_VENCIMENTO.renovei);
+    // O reservado para o gerente: "não achei", e nada muda.
+    expect(await x.m.tocou(`venc:resolvendo:${seg.id}`, quem())).toBe(true);
+    expect(x.enviados[3]).toBe(TEXTOS_DO_VENCIMENTO.naoAchado);
+    expect((await q(`select andamento_desde from vencimento_papel where id = $1`, [seg.id]))[0].andamento_desde).toBeNull();
+    // A supervisão: só a frase, nada muda.
+    x = mister({ e: escopo('supervisao', lojaA) });
+    expect(await x.m.tocou(`venc:resolvendo:${seg.id}`, quem())).toBe(true);
+    expect(x.enviados).toEqual([TEXTOS_DO_VENCIMENTO.soGestao]);
+    // O vínculo de outra empresa: o botão não é dela.
+    x = mister();
+    expect(await x.m.tocou(`venc:resolvendo:${alv.id}`, quem(T2))).toBe(false);
+    expect(x.enviados).toEqual([]);
+  });
+
+  it('V2: a consulta da conversa — os papéis sem nome de pessoa; o gerente sem os reservados', async () => {
+    await limparPapeis();
+    await svc.guardar(gerente(), lojaA, { tipo: 'alvara', venceEm: somarDias(HOJE, 5), quemCuidaId: bruno });
+    await svc.guardar(presidente(), lojaA, { tipo: 'seguro', venceEm: somarDias(HOJE, 5), numero: 'APOLICE 77' });
+    await svc.guardar(gerente(), lojaA, { tipo: 'saude', colaboradorId: ana, venceEm: somarDias(HOJE, 100) });
+    const g: any = await mister().m.papeisParaAConversa(escopo('gerente', lojaA), { atual: null, nome: 'Loja A' });
+    // Os papéis pelo CAMPO `papel`, nunca pelo texto inteiro: a chave `ultimoDiaSeguro` casa com "Seguro" (ERR-1871).
+    const nomes = (r: any): string[] => r.dados.papeis.map((x: any) => x.papel);
+    expect(nomes(g)).toEqual(expect.arrayContaining(['Alvará de funcionamento']));
+    expect(nomes(g)).not.toContain('Seguro');
+    // Os valores que não podem sair: o número da apólice e os nomes das pessoas, como palavras inteiras.
+    const texto = JSON.stringify(g);
+    expect(texto).not.toMatch(/\bAPOLICE\b|\bBruno\b|\bAna Teste\b/);
+    expect(g.dados.reservados).toBeDefined();
+    expect(g.atencao).toEqual([expect.stringContaining('Alvará de funcionamento (Loja A) passou do último dia seguro')]);
+    const p: any = await mister().m.papeisParaAConversa(escopo('presidente'), { atual: lojaA, nome: 'Loja A' });
+    expect(nomes(p)).toEqual(expect.arrayContaining(['Alvará de funcionamento', 'Seguro']));
+    expect(JSON.stringify(p)).not.toMatch(/\bBruno\b|\bAna Teste\b/);
   });
 });

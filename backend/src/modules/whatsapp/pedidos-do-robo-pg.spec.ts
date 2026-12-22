@@ -92,6 +92,40 @@ descrever('os pedidos que o robô vê (Postgres)', () => {
     expect(await wa.statusPedidoBot(INST, SENHA, '', '9103')).toMatchObject({ encontrado: true });
   });
 
+  // 22/12/2026 — regra do dono: "priorizar a numeração do pedido do primeiro número; o pedido externo só procurando quando o
+  // cliente é do pedido externo" (`common/pedido-pelo-numero.ts`). Antes: `display_id = n OR numero = n`, os 5 mais recentes
+  // de QUALQUER cliente e o telefone depois.
+  it('o número na ordem do dono: o pedido do Regem primeiro; o código da outra plataforma só sem ele; o telefone antes do limite', async () => {
+    const TEL = '21987650011';
+    const SEM_PEDIDO = '21987650012';
+    const ins = (canal: string, numero: number | null, display: string, status: string, minutos: number, tel = TEL) =>
+      q(
+        `insert into pedido_externo (tenant_id, canal, client_ref, display_id, numero, cliente_nome, cliente_telefone, tipo, itens, total, forma_pagamento, status, criado_em)
+         values ($1,$2,$3,$4,$5,'Cliente',$6,'retirada','[]'::jsonb,30,'entrega',$7, now() - make_interval(mins => $8::int))`,
+        [T, canal, `ref-${randomUUID()}`, display, numero, tel, status, minutos],
+      );
+    await ins('cardapio', 22, '126', 'confirmado', 30); // o pedido 22 do Regem
+    await ins('anotaai', 23, '22', 'despachado', 5); // o Anota AI de código 22, mais novo
+    await ins('anotaai', 24, '205', 'pronto', 20); // só o pedido externo tem o 205…
+    for (let i = 0; i < 5; i++) await ins('cardapio', null, '205', 'novo', i, `2198765010${i}`); // …e cinco senhas 205 de outros, mais novas
+    await ins('ifood', 25, '0189', 'pronto', 3); // o código do iFood com zero à esquerda
+    await ins('manual', 189, '#189', 'novo', 1); // e o pedido 189 do Regem, mais novo
+    const status = async (tel: string, n: string) => {
+      const r: any = await wa.statusPedidoBot(INST, SENHA, tel, n);
+      return r.encontrado ? r.status : 'não achei';
+    };
+    // O pedido 22 do Regem e o do Anota AI de código 22: o do Regem, mesmo o do Anota AI sendo mais novo.
+    expect(await status(TEL, '22')).toBe('confirmado');
+    // Só o externo tem o número: o externo — o telefone vai na consulta, as cinco senhas 205 mais novas de outros não o escondem.
+    expect(await status(TEL, '205')).toBe('pronto');
+    // "0189" é o código do iFood, nunca o pedido 189 do dia; "189" é o pedido 189.
+    expect(await status(TEL, '0189')).toBe('pronto');
+    expect(await status(TEL, '189')).toBe('novo');
+    // Outro telefone: "não achei", nas duas etapas.
+    expect(await status(SEM_PEDIDO, '22')).toBe('não achei');
+    expect(await status(SEM_PEDIDO, '0189')).toBe('não achei');
+  });
+
   it('o Direct (`ig:`) e o Messenger (`fb:`) não veem pedido pelo número', async () => {
     for (const tel of ['ig:17841400000000001', 'fb:2400000000000001'])
       expect(await wa.statusPedidoBot(INST, SENHA, tel, '9101')).toMatchObject({ encontrado: false });

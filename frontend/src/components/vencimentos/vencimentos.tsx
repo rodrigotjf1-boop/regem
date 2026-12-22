@@ -48,6 +48,13 @@ export function Vencimentos() {
   }, [lerOpcoes]);
   useEffect(() => carregarOpcoes(), [carregarOpcoes]);
 
+  // V2: o "Ver o papel" do Mister abre `/vencimentos?papel=<id>` com a gaveta do papel. Quem pode ver é a régua do servidor
+  // (VD-2): o papel que a pessoa não vê volta 404 e a gaveta mostra a mensagem dele.
+  useEffect(() => {
+    const id = new URLSearchParams(window.location.search).get('papel');
+    if (id && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id)) setAberto(id);
+  }, []);
+
   // A busca espera a pessoa parar de digitar (uma leitura, não uma por letra).
   useEffect(() => {
     const t = setTimeout(() => setBuscaAplicada(busca.trim()), 300);

@@ -10,6 +10,11 @@
 //  • "Guardar um papel": o que falta no rodapé, a folga que acompanha o tipo, a prévia do último dia seguro, o corpo que sai
 //    (só os campos preenchidos e o arquivo), o papel reservado que nasce em "Só presidente e C&O", o papel de saúde só com a
 //    pessoa e a data (sem o arquivo — VD-9);
+//  • a foto primeiro (fase V2): a loja antes, "Tirar foto" (a câmera) e "Escolher arquivo", "Lendo o papel…", os campos com o
+//    que a foto mostrou e "Li … Confira com ele na mão", a leitura que NÃO grava nada (só a loja e a foto vão), o "Guardar" com
+//    o conferido e a foto junto; a foto que não deu (sem a data, não é um papel da loja, a leitura parada) com "Tirar outra
+//    foto" e "Digitar os campos"; o papel de saúde lido, que tira a foto da gaveta; o reservado lido pelo gerente; o erro da
+//    leitura; "Não tenho o papel aqui"; e o link `?papel=` do Mister abrindo a gaveta do papel;
 //  • "Editar" com o registro JÁ SALVO, os valores como voltam do banco (ERR-227): cada campo carregado, a data e a folga que
 //    cabem no campo, e o PUT só com o que mudou (V16);
 //  • "O que esta loja precisa ter": a loja escolhida antes da lista, as marcas indo ao servidor, "Guardar o papel" que abre o
@@ -201,8 +206,22 @@ function servidor(nivel = 'presidente') {
     // O "precisa" de cada loja (o que não está aqui fica sem marca).
     precisa: { u1: { alvara: 'guardado', extintores: 'guardado', pragas: 'guardado', ecad: 'guardado', mesa_calcada: 'nao_se_aplica' }, u2: { avcb: 'guardado', pmoc: 'faltando' } },
     atrasoLista: 0, falharLista: 0, falharOpcoes: 0, falharDetalhe: 0, vazia: false, semCidade: false,
+    // V2: o que cada leitura da foto devolve, na ordem (vazia = o papel lido de exemplo) e a espera dela.
+    leituras: [], atrasoLeitura: 0,
   };
 }
+// V2: o que `POST /vencimentos/ler` devolve (o `paraATela` do servidor). Nada é gravado na leitura.
+const LIDO_DE_EXEMPLO = {
+  situacao: 'lido', tipo: 'avcb', numero: 'AVCB 000000', orgao: 'Corpo de Bombeiros do Estado', venceEm: '2027-04-18',
+  dataEscrita: '18/04/2027', ondeLeu: 'no canto de baixo do papel', motivo: null,
+};
+const LIDO_SEM_DATA = {
+  situacao: 'lido', tipo: 'avcb', numero: 'AVCB 000000', orgao: null, venceEm: null, dataEscrita: null, ondeLeu: null, motivo: 'a parte de baixo saiu tremida',
+};
+const SAUDE_LIDA = { situacao: 'saude' };
+const NAO_E_PAPEL = { situacao: 'nao_e_papel', motivo: 'uma foto de um prato de comida' };
+const SEM_LEITURA = { situacao: 'sem_leitura', motivo: 'A empresa chegou ao limite de fotos lidas hoje. Preencha os campos: a foto vai junto ao guardar.' };
+const SO_PRESIDENTE = { situacao: 'so_presidente', motivo: 'Contrato, seguro, auto de infração e papel de sócio ficam com o presidente e o C&O. Nada foi guardado.' };
 const veOPapel = (S, p) => S.nivel === 'presidente' || (!RESERVADAS.includes(p.categoria) && p.quemAbre === 'loja' && p.unidadeId === 'u1');
 function listaDoServidor(S, q) {
   let base = S.vazia ? [] : S.papeis.filter((p) => !p.apagado && !p.substituidoEm && veOPapel(S, p));
@@ -362,6 +381,10 @@ async function chegaNoServidor(cond, prazo = 6000) {
 
 const PDF = { name: 'comprovante-recarga.pdf', mimeType: 'application/pdf', buffer: Buffer.from('%PDF-1.4\n1 0 obj<<>>endobj\ntrailer<<>>\n%%EOF\n') };
 const FOTO = { name: 'extintor.jpg', mimeType: 'image/jpeg', buffer: Buffer.alloc(1500, 0xff) };
+const PAPEL = { name: 'avcb-loja.jpg', mimeType: 'image/jpeg', buffer: Buffer.alloc(1500, 0xff) };
+// V2: o link do Mister leva o id do banco (uuid).
+const UUID_DO_LINK = '6f1c2d3e-4b5a-4c6d-8e7f-90a1b2c3d4e5';
+const UUID_DE_FORA = '0a0b0c0d-1e1f-4a2b-8c3d-4e5f60718293';
 
 export default async function roteiroVencimentos({ nav, base, ok, foto, larguras }) {
   /** Abre `/vencimentos` com a API simulada. `S` guarda o que a tela pediu e manda o que cada rota devolve agora. */
@@ -397,6 +420,17 @@ export default async function roteiroVencimentos({ nav, base, ok, foto, larguras
           return responder(route, { statusCode: 500, message: 'Falha de exemplo' }, 500);
         }
         return responder(route, listaDoServidor(S, u.searchParams));
+      }
+      if (p === '/vencimentos/ler' && metodo === 'POST') {
+        S.envios.push({ rota: 'POST /vencimentos/ler', c: camposDoEnvio(req) });
+        if (S.atrasoLeitura > 0) {
+          const ms = S.atrasoLeitura;
+          S.atrasoLeitura = 0;
+          await new Promise((r) => setTimeout(r, ms));
+        }
+        const l = S.leituras.shift() ?? LIDO_DE_EXEMPLO;
+        if (l.erro) return responder(route, { statusCode: 400, message: l.erro, code: 'VENCIMENTO_ARQUIVO_INVALIDO' }, 400);
+        return responder(route, l);
       }
       if (p === '/vencimentos' && metodo === 'POST') {
         const c = camposDoEnvio(req);
@@ -501,6 +535,16 @@ export default async function roteiroVencimentos({ nav, base, ok, foto, larguras
   };
   /** Os botões de um painel pelo nome exato. */
   const botao = (loc, nome) => loc.getByRole('button', { name: nome, exact: true });
+  /** V2: o papel novo começa pela foto — "Não tenho o papel aqui" leva aos campos, como antes. */
+  const paraOsCampos = async (g) => {
+    await botao(g, 'Não tenho o papel aqui: quero só anotar a data').click();
+    await g.getByLabel('Que papel é', { exact: true }).waitFor({ state: 'visible', timeout: 5000 }).catch(() => null);
+  };
+  /** V2: o botão abre o seletor de arquivo do aparelho (a câmera no celular) e a foto escolhida vai à leitura. */
+  const escolherFoto = async (page, g, nome, arquivo = PAPEL) => {
+    const [fc] = await Promise.all([page.waitForEvent('filechooser', { timeout: 5000 }), botao(g, nome).click()]);
+    await fc.setFiles(arquivo);
+  };
   /** O botão liberado até o prazo: o aviso some quando a leitura RECOMEÇA; quem prova o fim dela é o botão (ERR-1843). */
   const libera = async (loc, prazo = 5000) => {
     const fim = Date.now() + prazo;
@@ -694,6 +738,8 @@ export default async function roteiroVencimentos({ nav, base, ok, foto, larguras
     await botao(gf, 'Guardar o papel').click();
     const gg = gavetaDe(page, 'Guardar um papel');
     await gg.waitFor({ state: 'visible', timeout: 5000 }).catch(() => null);
+    ok((await gg.getByLabel('Loja', { exact: true }).inputValue()) === 'u2' && (await botao(gg, 'Tirar foto').isEnabled()), '"Guardar o papel" abre na foto, com a loja do faltando');
+    await paraOsCampos(gg);
     ok((await gg.getByLabel('Loja', { exact: true }).inputValue()) === 'u2' && (await gg.getByLabel('Que papel é', { exact: true }).inputValue()) === 'pmoc', '"Guardar o papel" abre o guardar com a loja e o tipo do faltando');
     ok(erros.length === 0, `sem erro de script (${erros.join(' | ')})`);
     await ctx.close();
@@ -706,7 +752,10 @@ export default async function roteiroVencimentos({ nav, base, ok, foto, larguras
     await botao(main(page), 'Guardar um papel').click();
     const g = gavetaDe(page, 'Guardar um papel');
     await g.waitFor({ state: 'visible', timeout: 5000 }).catch(() => null);
-    let r = await chega(g, ['Que papel é e de que loja', 'Escolha a loja do papel.']);
+    let r = await chega(g, ['De que loja é?', 'A foto ou o PDF', 'Escolha a loja primeiro.', 'Não tenho o papel aqui: quero só anotar a data']);
+    ok(r.ok && (await botao(g, 'Tirar foto').isDisabled()) && (await botao(g, 'Escolher arquivo').isDisabled()), `o papel novo começa pela foto; sem a loja, os dois botões travados (falta: ${r.faltam.join(' | ')})`);
+    await paraOsCampos(g);
+    r = await chega(g, ['Que papel é e de que loja', 'Escolha a loja do papel.']);
     ok(r.ok && (await botao(g, 'Guardar').isDisabled()), `sem a loja: o rodapé diz o que falta e "Guardar" travado (falta: ${r.faltam.join(' | ')})`);
     await g.getByLabel('Loja', { exact: true }).selectOption('u1');
     r = await chega(g, ['Escolha que papel é.']);
@@ -763,6 +812,7 @@ export default async function roteiroVencimentos({ nav, base, ok, foto, larguras
 
     // O reservado: "Quem abre" travado em "Só presidente e C&O".
     await botao(g, 'Guardar outro').click();
+    await paraOsCampos(g);
     await g.getByLabel('Que papel é', { exact: true }).selectOption('seguro');
     const qa = g.getByLabel('Quem abre o arquivo', { exact: true });
     ok((await qa.inputValue()) === 'presidente' && (await qa.isDisabled()), 'o seguro nasce em "Só presidente e C&O", sem mudar (VD-2)');
@@ -781,6 +831,130 @@ export default async function roteiroVencimentos({ nav, base, ok, foto, larguras
     ok(Object.keys(saude).sort().join() === 'colaboradorId,folgaDias,tipo,unidadeId,venceEm' && saude.colaboradorId === 'c1' && saude.folgaDias === '15', `o corpo do papel de saúde sem arquivo, número nem nome (${JSON.stringify(saude)})`);
     r = await chega(g, ['Data guardada. Nenhum papel foi salvo.']);
     ok(r.ok, 'o de saúde diz que só a data foi guardada');
+    ok(erros.length === 0, `sem erro de script (${erros.join(' | ')})`);
+    await ctx.close();
+  }
+
+  // ══ 3b. guardar pela foto (V2): a leitura preenche, a pessoa confere, só o "Guardar" grava ══════════════════════════
+  {
+    const S = servidor();
+    S.atrasoLeitura = 1500;
+    const { ctx, page, erros } = await abrir(1280, { S });
+    await listaPronta(page);
+    await botao(main(page), 'Guardar um papel').click();
+    const g = gavetaDe(page, 'Guardar um papel');
+    await g.waitFor({ state: 'visible', timeout: 5000 }).catch(() => null);
+    await g.getByLabel('Loja', { exact: true }).selectOption('u2');
+    let r = await chega(g, ['Foto (JPG, PNG, WebP) ou PDF, até 10 MB. A IA da empresa lê o papel uma vez, só para preencher os campos: você confere tudo antes de guardar.']);
+    ok(r.ok && (await botao(g, 'Tirar foto').isEnabled()) && (await botao(g, 'Escolher arquivo').isEnabled()), `com a loja, a foto liberada e quem lê (falta: ${r.faltam.join(' | ')})`);
+    ok((await g.locator('input[type="file"][capture="environment"]').count()) === 1, '"Tirar foto" abre a câmera no celular');
+    await escolherFoto(page, g, 'Tirar foto');
+    r = await chega(g, ['Lendo o papel…', 'Leva uns segundos.']);
+    ok(r.ok && (await g.locator('[aria-busy="true"]').count()) === 1, `lendo, com a espera anunciada (falta: ${r.faltam.join(' | ')})`);
+    r = await chega(g, ['O que eu li', 'Li "18/04/2027" no canto de baixo do papel. Confira com ele na mão.', 'avcb-loja.jpg · 1 KB · vai junto ao guardar', '18/01/2027, 90 dias antes.', 'Nada é guardado antes de você salvar.']);
+    ok(r.ok, `os campos com o que a foto mostrou e a dica de conferir (falta: ${r.faltam.join(' | ')})`);
+    const leu = S.envios.find((e) => e.rota === 'POST /vencimentos/ler')?.c ?? {};
+    ok(Object.keys(leu).sort().join() === 'arquivo,unidadeId' && leu.unidadeId === 'u2' && leu.arquivo?.arquivo === 'avcb-loja.jpg', `a leitura leva só a loja e a foto (${JSON.stringify(leu)})`);
+    ok(!S.envios.some((e) => e.rota === 'POST /vencimentos'), 'a leitura não guarda nada');
+    const valor = (rotulo) => g.getByLabel(rotulo, { exact: true }).inputValue();
+    ok(
+      (await valor('Que papel é')) === 'avcb' && (await valor('Número')) === 'AVCB 000000' && (await valor('Órgão ou empresa')) === 'Corpo de Bombeiros do Estado' && (await valor('Vence em')) === '2027-04-18' && (await valor('Quantos dias antes')) === '90',
+      'o tipo, o número, o órgão, a data e a folga do tipo preenchidos',
+    );
+    // A pessoa confere com o papel na mão e corrige a data: vai o que ela conferiu.
+    await g.getByLabel('Vence em', { exact: true }).fill('2027-04-19');
+    r = await chega(g, ['19/01/2027, 90 dias antes.']);
+    ok(r.ok, 'a data corrigida muda o último dia seguro');
+    await botao(g, 'Guardar').click();
+    ok(await chegaNoServidor(() => S.envios.some((e) => e.rota === 'POST /vencimentos')), 'só o "Guardar" grava');
+    const novo = S.envios.find((e) => e.rota === 'POST /vencimentos')?.c ?? {};
+    ok(
+      Object.keys(novo).sort().join() === 'arquivo,folgaDias,numero,orgao,quemAbre,tipo,unidadeId,venceEm' && novo.unidadeId === 'u2' && novo.tipo === 'avcb' && novo.venceEm === '2027-04-19' &&
+        novo.numero === 'AVCB 000000' && novo.folgaDias === '90' && novo.arquivo?.arquivo === 'avcb-loja.jpg',
+      `vai o conferido, com a foto junto (${JSON.stringify(novo)})`,
+    );
+    r = await chega(g, ['Licença dos bombeiros (AVCB): guardado', 'Vence em 19/04/2027. Se ninguém resolver, o aviso sai em 19/01/2027.']);
+    ok(r.ok, `guardado pela foto (falta: ${r.faltam.join(' | ')})`);
+
+    // A foto sem a data: "Não consegui ler a data deste papel", e "Digitar os campos" segue com a foto e o que deu para ler.
+    await botao(g, 'Guardar outro').click();
+    S.leituras = [LIDO_SEM_DATA];
+    await escolherFoto(page, g, 'Escolher arquivo');
+    r = await chega(g, ['Não consegui ler a data deste papel', 'A parte de baixo saiu tremida. Você pode tirar outra foto ou digitar a data.']);
+    ok(r.ok && (await botao(g, 'Tirar outra foto').count()) === 1 && (await botao(g, 'Digitar os campos').count()) === 1, `a foto que não deu, com os dois caminhos (falta: ${r.faltam.join(' | ')})`);
+    await botao(g, 'Digitar os campos').click();
+    r = await chega(g, ['avcb-loja.jpg · 1 KB · vai junto ao guardar', 'Sem data de vencimento (papel sem validade), deixe em branco: fica guardado, sem aviso.']);
+    ok(r.ok && (await valor('Número')) === 'AVCB 000000' && (await valor('Vence em')) === '' && !(await g.innerText()).includes('Confira com ele na mão'), `"Digitar os campos" com a foto e o número, sem a data (falta: ${r.faltam.join(' | ')})`);
+
+    // O papel de saúde lido: a foto sai da gaveta e só a data pode ser anotada (VD-9).
+    await botao(g, 'Voltar').click();
+    S.leituras = [SAUDE_LIDA];
+    await escolherFoto(page, g, 'Tirar foto');
+    r = await chega(g, ['Este papel parece ser um exame ou atestado', 'Papel de saúde não fica no Regem: a leitura parou aí e a foto não foi guardada. Anote só a data em que ele vence.', 'Guardar só a data']);
+    ok(r.ok && (await valor('Que papel é')) === 'saude' && (await g.locator('input[type="file"]').count()) === 0, `o de saúde lido, sem a foto na gaveta (falta: ${r.faltam.join(' | ')})`);
+    await g.getByLabel('De quem é', { exact: true }).selectOption('c2');
+    await g.getByLabel('Vence em', { exact: true }).fill('2027-05-31');
+    await botao(g, 'Guardar só a data').click();
+    ok(await chegaNoServidor(() => S.envios.filter((e) => e.rota === 'POST /vencimentos').length === 2), 'a data de saúde vai ao servidor');
+    const saude = S.envios.filter((e) => e.rota === 'POST /vencimentos')[1]?.c ?? {};
+    ok(Object.keys(saude).sort().join() === 'colaboradorId,folgaDias,tipo,unidadeId,venceEm', `o de saúde lido vai sem a foto, sem número nem órgão (${JSON.stringify(saude)})`);
+
+    // Não é um papel da loja: "Tirar outra foto" volta à foto.
+    await botao(g, 'Guardar outro').click();
+    S.leituras = [NAO_E_PAPEL];
+    await escolherFoto(page, g, 'Tirar foto');
+    r = await chega(g, ['Esta foto não parece um papel da loja', 'Uma foto de um prato de comida. Você pode tirar outra foto, com o papel inteiro e de frente, ou digitar os campos.']);
+    ok(r.ok, `a foto que não é um papel da loja (falta: ${r.faltam.join(' | ')})`);
+    await botao(g, 'Tirar outra foto').click();
+    r = await chega(g, ['A foto ou o PDF', 'Não tenho o papel aqui: quero só anotar a data']);
+    ok(r.ok, '"Tirar outra foto" volta à foto');
+
+    // A leitura parada (o limite do dia): os campos com o motivo e a foto junto.
+    S.leituras = [SEM_LEITURA];
+    await escolherFoto(page, g, 'Escolher arquivo');
+    r = await chega(g, [SEM_LEITURA.motivo, 'Que papel é e de que loja', 'Escolha que papel é.']);
+    ok(r.ok, `sem a leitura, os campos com o motivo (falta: ${r.faltam.join(' | ')})`);
+    await g.getByLabel('Que papel é', { exact: true }).selectOption('extintores');
+    r = await chega(g, ['avcb-loja.jpg · 1 KB · vai junto ao guardar']);
+    ok(r.ok, 'e a foto junto, ao escolher o papel');
+
+    // A leitura recusada (o arquivo não é foto nem PDF): o motivo do servidor, e a foto de novo.
+    await botao(g, 'Voltar').click();
+    S.leituras = [{ erro: 'O arquivo não é foto (JPG, PNG, WebP) nem PDF.' }];
+    await escolherFoto(page, g, 'Escolher arquivo');
+    const recusa = page.getByText('O arquivo não é foto (JPG, PNG, WebP) nem PDF.', { exact: true });
+    await recusa.waitFor({ state: 'visible', timeout: 6000 }).catch(() => null);
+    r = await chega(g, ['A foto ou o PDF', 'Tirar foto']);
+    ok((await recusa.count()) > 0 && r.ok, 'a recusa da leitura diz o motivo e volta à foto');
+    ok(S.envios.filter((e) => e.rota === 'POST /vencimentos').length === 2, 'nenhuma leitura gravou nada');
+    ok(erros.length === 0, `sem erro de script (${erros.join(' | ')})`);
+    await ctx.close();
+  }
+
+  // ══ 3c. o link do Mister: `/vencimentos?papel=<id>` abre a gaveta do papel ═════════════════════════════════════════
+  {
+    const { ctx, page, erros, S } = await abrir(1280);
+    await listaPronta(page);
+    // O id do link é o do banco (uuid): o papel de exemplo ganha um.
+    const ext = S.papeis.find((p) => p.id === 'p-ext');
+    ext.id = UUID_DO_LINK;
+    await page.goto(`${base}/vencimentos?papel=${UUID_DO_LINK}`);
+    const gl = gavetaDe(page, ext.nome);
+    await gl.waitFor({ state: 'visible', timeout: 8000 }).catch(() => null);
+    let r = await chega(gl, ['Já renovei']);
+    ok(r.ok && S.pedidos.includes(`GET /vencimentos/${UUID_DO_LINK}`), 'o link abre a gaveta do papel, lido no servidor');
+    await page.keyboard.press('Escape');
+    // O papel que a pessoa não vê (ou que não existe): o servidor diz 404 e a gaveta mostra a mensagem dele.
+    await page.goto(`${base}/vencimentos?papel=${UUID_DE_FORA}`);
+    const gx = gavetaDe(page, 'Papel');
+    await gx.waitFor({ state: 'visible', timeout: 8000 }).catch(() => null);
+    r = await chega(gx, ['Papel não encontrado.', 'Tentar de novo']);
+    ok(r.ok, `o papel que não se vê: a mensagem do servidor (falta: ${r.faltam.join(' | ')})`);
+    // O que não é um id não vai ao servidor.
+    const antes = S.pedidos.length;
+    await page.goto(`${base}/vencimentos?papel=..%2Fopcoes`);
+    await listaPronta(page);
+    ok((await page.getByRole('dialog').count()) === 0 && !S.pedidos.slice(antes).some((x) => /^GET \/vencimentos\/[^?]/.test(x) && !x.startsWith('GET /vencimentos/opcoes')), 'o link sem um id de papel não abre nada');
     ok(erros.length === 0, `sem erro de script (${erros.join(' | ')})`);
     await ctx.close();
   }
@@ -851,6 +1025,7 @@ export default async function roteiroVencimentos({ nav, base, ok, foto, larguras
     await botao(linhaDe('Plano do ar-condicionado'), 'Guardar o papel').click();
     const gg = gavetaDe(page, 'Guardar um papel');
     await gg.waitFor({ state: 'visible', timeout: 5000 }).catch(() => null);
+    await paraOsCampos(gg);
     ok(
       (await g.isHidden()) && (await gg.getByLabel('Loja', { exact: true }).inputValue()) === 'u2' && (await gg.getByLabel('Que papel é', { exact: true }).inputValue()) === 'pmoc',
       '"Guardar o papel" troca a lista pelo guardar, com a loja e o tipo',
@@ -958,6 +1133,16 @@ export default async function roteiroVencimentos({ nav, base, ok, foto, larguras
     await page.keyboard.press('Escape');
     await botao(main(page), 'Guardar um papel').click();
     const gg = gavetaDe(page, 'Guardar um papel');
+    await gg.waitFor({ state: 'visible', timeout: 5000 }).catch(() => null);
+    // V2: a foto de um papel reservado lida pelo gerente — o servidor não devolve nenhum campo, só a frase (VD-2).
+    S.leituras = [SO_PRESIDENTE];
+    await escolherFoto(page, gg, 'Tirar foto');
+    let rr = await chega(gg, ['Este papel fica com o presidente', SO_PRESIDENTE.motivo, 'Tirar outra foto']);
+    ok(rr.ok && (await botao(gg, 'Digitar os campos').count()) === 0, `o reservado lido pelo gerente para aí, sem "Digitar os campos" (falta: ${rr.faltam.join(' | ')})`);
+    await botao(gg, 'Tirar outra foto').click();
+    rr = await chega(gg, ['A foto ou o PDF']);
+    ok(rr.ok && (await gg.getByLabel('Loja', { exact: true }).count()) === 0, 'o gerente volta à foto, sem escolher a loja (uma só)');
+    await paraOsCampos(gg);
     const opcoesDeTipo = await gg.getByLabel('Que papel é', { exact: true }).locator('option').allInnerTexts();
     ok(!opcoesDeTipo.some((t) => /Seguro|Contrato do aluguel|Auto de infração|Papel de sócio/.test(t)) && (await gg.getByLabel('Loja', { exact: true }).count()) === 0, `o gerente guarda só os tipos dele, na loja dele (${opcoesDeTipo.length} opções)`);
     ok(!S.pedidos.some((x) => /p-seguro|p-socio/.test(x)), 'nenhum pedido aos papéis reservados');
@@ -995,7 +1180,7 @@ export default async function roteiroVencimentos({ nav, base, ok, foto, larguras
   for (const w of larguras) {
     // ── o presidente: a lista, a situação, a gaveta e o que abre por cima dela, editar, guardar e o "precisa" ──
     {
-      const { ctx, page, erros } = await abrir(w);
+      const { ctx, page, erros, S } = await abrir(w);
       let r = await listaPronta(page);
       ok(r.ok, `${w}: a lista chega`);
       await medirAberto(page, w, 'a lista com as situações e os filtros', main(page), 'main');
@@ -1048,7 +1233,21 @@ export default async function roteiroVencimentos({ nav, base, ok, foto, larguras
       const gg = gavetaDe(page, 'Guardar um papel');
       await gg.waitFor({ state: 'visible', timeout: 5000 }).catch(() => null);
       await gg.getByLabel('Loja', { exact: true }).selectOption('u2');
-      await gg.getByLabel('Que papel é', { exact: true }).selectOption('avcb');
+      // V2: a foto, a foto que não deu e os campos com o que a foto mostrou.
+      r = await chega(gg, ['A foto ou o PDF', 'Não tenho o papel aqui: quero só anotar a data']);
+      ok(r.ok, `${w}: o guardar começa pela foto`);
+      await medirAberto(page, w, '"Guardar um papel": a foto', gg, '[role="dialog"]');
+      S.leituras = [LIDO_SEM_DATA];
+      await escolherFoto(page, gg, 'Escolher arquivo');
+      r = await chega(gg, ['Não consegui ler a data deste papel', 'Digitar os campos']);
+      ok(r.ok, `${w}: a foto que não deu`);
+      await medirAberto(page, w, '"Guardar um papel": a foto que não deu', gg, '[role="dialog"]');
+      await botao(gg, 'Tirar outra foto').click();
+      S.leituras = [LIDO_DE_EXEMPLO];
+      await escolherFoto(page, gg, 'Tirar foto');
+      r = await chega(gg, ['O que eu li', 'Li "18/04/2027" no canto de baixo do papel. Confira com ele na mão.']);
+      ok(r.ok, `${w}: os campos com o que a foto mostrou`);
+      ok((await gg.getByLabel('Que papel é', { exact: true }).inputValue()) === 'avcb', `${w}: o tipo lido`);
       await gg.getByLabel('Vence em', { exact: true }).fill('2027-08-31');
       await gg.getByLabel('Quem cuida', { exact: true }).selectOption('c2');
       r = await chega(gg, ['02/06/2027, 90 dias antes.', '5 anos · RJ (estado) · conferida em 21/12/2026', 'Presidente, C&O e o gerente da Loja Avenida Principal']);

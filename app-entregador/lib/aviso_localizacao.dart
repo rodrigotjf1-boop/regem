@@ -2,8 +2,10 @@ import 'package:material_ui/material_ui.dart';
 
 import 'widgets/link_da_politica.dart';
 
-/// O aviso em destaque ANTES do pedido de permissão de localização do Android (política de dados do usuário da Play:
-/// dizer o que é coletado, para quê e quando, e só então abrir o pedido do sistema). Devolve true em "Continuar".
+/// O aviso em destaque ANTES do pedido de permissão de localização do sistema (política de dados do usuário da Play:
+/// dizer o que é coletado, para quê e quando, e só então abrir o pedido do sistema; no iPhone, o mesmo aviso vem antes
+/// do pedido da Apple, que mostra a frase do `NSLocationWhenInUseUsageDescription` do Info.plist). Devolve true em
+/// "Continuar".
 ///
 /// ERR-1781 (12/12/2026): o aviso dizia "Fora das entregas, a sua localização não é enviada", e o "Entrar na fila" já
 /// mandava uma leitura fora de qualquer entrega. O texto sai da lista de TODA leitura da posição no código, nas duas
@@ -15,11 +17,14 @@ import 'widgets/link_da_politica.dart';
 const tituloDoAvisoDeLocalizacao = 'Como o app usa a sua localização';
 
 const rotuloDuranteAsEntregas = 'Durante as entregas';
+// iPhone (22/12/2026): o aviso "Entrega em andamento" é a notificação do serviço do Android; no iPhone, quem mostra que a
+// localização está em uso com o app fora da tela é o indicador azul da Apple. O texto cita os dois.
 const textoDuranteAsEntregas =
     'Enquanto você tem entregas em andamento, o app envia a sua localização a cada 10 segundos, mais ou menos, '
-    'inclusive com a tela apagada ou o app em segundo plano, e mostra o aviso "Entrega em andamento" na barra do '
-    'celular até a última entrega terminar. A loja e o cliente acompanham a entrega e o cliente pode ser avisado quando '
-    'você está chegando; nos pedidos da 99 que a loja entrega, a 99 também recebe a posição.';
+    'inclusive com a tela apagada ou o app em segundo plano, até a última entrega terminar. Nesse tempo, o celular '
+    'mostra que a localização está em uso: no Android, o aviso "Entrega em andamento" na barra; no iPhone, o indicador '
+    'azul no alto da tela. A loja e o cliente acompanham a entrega e o cliente pode ser avisado quando você está '
+    'chegando; nos pedidos da 99 que a loja entrega, a 99 também recebe a posição.';
 
 const rotuloUmaVezNoToque = 'Uma vez, quando você toca';
 const textoUmaVezNoToque =

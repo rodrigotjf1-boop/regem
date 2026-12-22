@@ -13,7 +13,7 @@ const ENDERECO = 'R. Visconde de Pirajá, 414, sala 718 — Rio de Janeiro/RJ, C
 // simplesmente não renderiza — melhor omitir do que publicar número errado.
 const CNPJ = '67.748.508/0001-43';
 // Data da última revisão do texto. Atualize ao mexer no conteúdo.
-const ATUALIZADO_EM = '12 de dezembro de 2026';
+const ATUALIZADO_EM = '22 de dezembro de 2026';
 const CONTATO = 'suporte@dmsregem.com';
 
 // Política de Privacidade pública (LGPD). Mesmo padrão visual das outras páginas
@@ -239,7 +239,8 @@ const SECOES: Secao[] = [
                   Identificação do entregador e a localização do celular dele (GPS), de duas formas.{' '}
                   <strong>Durante as entregas:</strong> enquanto há entrega em andamento, o app envia a
                   posição a cada 10 segundos, mais ou menos, inclusive com a tela apagada ou o app em
-                  segundo plano, com o aviso “Entrega em andamento” na barra do celular. A loja acompanha
+                  segundo plano, e o celular mostra que a localização está em uso: no Android, o aviso
+                  “Entrega em andamento” na barra; no iPhone, o indicador azul no alto da tela. A loja acompanha
                   a posição no mapa. O cliente vê no link de acompanhamento do pedido onde o entregador
                   está quando o pedido já saiu e é a próxima entrega dele (sem ver as outras entregas) e
                   pode ser avisado quando ele está chegando. Nos pedidos da 99 que a loja entrega, a 99

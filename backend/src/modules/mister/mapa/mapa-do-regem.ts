@@ -1528,6 +1528,7 @@ export const MAPA_DO_REGEM: readonly FuncaoDoMapa[] = [
   { rota: 'POST /api/v1/vendas', marca: 'interna', frase: 'totem vendas: vender' },
   { rota: 'POST /api/v1/vendas/{id}/cancelar', marca: 'interna', frase: 'totem vendas: cancelar' },
   { rota: 'POST /api/v1/vencimentos', marca: 'tela', frase: 'vencimentos: guardar um papel com a foto ou o PDF, ou só a data' },
+  { rota: 'POST /api/v1/vencimentos/ler', marca: 'tela', frase: 'vencimentos: ler a foto ou o PDF do papel para preencher a gaveta (nada é gravado; pela conversa, o Mister lê a foto que a pessoa manda)' },
   { rota: 'POST /api/v1/vencimentos/precisa', marca: 'tela', frase: 'vencimentos: marcar o que esta loja precisa ter ou o que não se aplica' },
   { rota: 'POST /api/v1/vencimentos/{id}/resolvendo', marca: 'tela', frase: 'vencimentos: marcar "Estou resolvendo"' },
   { rota: 'POST /api/v1/vencimentos/{id}/renovar', marca: 'tela', frase: 'vencimentos: dar baixa com o comprovante e a data nova' },

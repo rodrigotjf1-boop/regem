@@ -4,6 +4,8 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:geolocator/geolocator.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
 import 'package:regem_entregador/aviso_localizacao.dart';
 import 'package:regem_entregador/bordas.dart';
 import 'package:regem_entregador/location.dart';
@@ -173,6 +175,33 @@ void main() {
     expect(gps.leituras, 1, reason: 'o pulso já estava rodando: não dispara outro');
   });
 
+  // iPhone (22/12/2026): o CLLocationManager entrega uma posição por segundo, mais ou menos, em movimento (o AppleSettings
+  // não tem o intervalDuration de 10 s do Android). Sem o espaço, o app mandava uma por segundo — contra o "a cada 10
+  // segundos, mais ou menos" do aviso, e gastando bateria e dados.
+  test('o envio guarda o espaço de ~10 s: o stream que entrega a cada segundo não manda todas', () async {
+    var envios = 0;
+    var relogio = DateTime(2026, 12, 22, 10);
+    LocationSender.agora = () => relogio;
+    await http.runWithClient(() async {
+      await LocationSender.iniciar();
+      await assentar();
+      expect(envios, 1, reason: 'o pulso imediato');
+      for (var s = 1; s <= 5; s++) {
+        relogio = relogio.add(const Duration(seconds: 1));
+        gps.stream!.add(GpsFalso._aqui);
+        await assentar();
+      }
+      expect(envios, 1, reason: 'cinco posições em 5 s: nenhuma sai antes do espaço');
+      relogio = relogio.add(const Duration(seconds: 5)); // 10 s depois do primeiro envio
+      gps.stream!.add(GpsFalso._aqui);
+      await assentar();
+      expect(envios, 2);
+    }, () => MockClient((r) async {
+      if (r.url.path.endsWith('/entregador/localizacao')) envios++;
+      return http.Response('{}', 200);
+    }));
+  });
+
   testWidgets('o aviso de localização: o que diz, "Continuar" e "Agora não"; tocar fora não fecha', (t) async {
     // O leitor de tela ligado para conferir os títulos; desligado no fim do corpo (o teste confere antes do tearDown).
     final leitor = t.ensureSemantics();
@@ -192,6 +221,7 @@ void main() {
     expect(find.text(rotuloDuranteAsEntregas), findsOneWidget);
     expect(find.textContaining('inclusive com a tela apagada ou o app em segundo plano'), findsOneWidget);
     expect(find.textContaining('"Entrega em andamento"'), findsOneWidget);
+    expect(find.textContaining('no iPhone, o indicador azul no alto da tela'), findsOneWidget);
     expect(find.text(rotuloUmaVezNoToque), findsOneWidget);
     expect(find.textContaining('uma única vez quando você entra na fila da loja'), findsOneWidget);
     expect(find.textContaining('conclui uma entrega sem código'), findsOneWidget);

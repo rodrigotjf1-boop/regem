@@ -10,6 +10,8 @@ import { hojeISO } from '../../common/data';
 import { TEXTOS_DO_PIN_FALADO, pareceSoUmPin } from './mister-pin-falado';
 import { FERRAMENTA_OUVIR, MOTIVO_ARGUMENTO_RECUSADO } from '../graph/graph.regras';
 import { MisterConversaConfigService } from './mister-conversa-config.service';
+import { MisterVencimentosService } from './mister-vencimentos.service';
+import { FRASES_DO_PAPEL_DE_SAUDE } from '../vencimentos/leitura-do-papel';
 import { ListaLida, NOTA_DA_LISTA_INCOMPLETA, instrucoesDaListaLida, lerListaLida, notaDaListaLida, pareceListaDeCompras } from './mister-lista';
 import {
   AUDIO_MAX_SEGUNDOS,
@@ -99,6 +101,8 @@ export class MisterMidiaService implements OnModuleInit {
     @Optional() private readonly conversaConfig?: MisterConversaConfigService,
     // A parada do leitor de fotos (fase 3 dos agentes). Sem ele (os testes antigos), nunca parado.
     @Optional() private readonly agentes?: AgentesService,
+    // Vencimentos, fase V2: o papel da loja pela foto (a proposta de guardar). Sem ele, a foto segue como foto comum.
+    @Optional() private readonly papeis?: MisterVencimentosService,
   ) {}
 
   /** A foto chega pela entrada do WhatsApp, que mora no módulo de baixo. */
@@ -238,7 +242,21 @@ export class MisterMidiaService implements OnModuleInit {
       }
       // Parou enquanto a foto era lida: nada segue dela.
       if (await this.agentes?.parado(AGENTE_DAS_FOTOS, quem)) return 'parada';
-      const notaDaLista = await this.notaDaLista(quem, arquivo.buffer, mime, visto, midia.legenda);
+      // VD-9: o papel de saúde nunca entra — a leitura para aí, a pergunta não nasce e a foto não fica guardada.
+      if (visto.saude) {
+        await this.falar(quem.telefone, FRASES_DO_PAPEL_DE_SAUDE.conversa);
+        return 'tratada';
+      }
+      // Vencimentos (fase V2): o papel da loja com validade — os campos lidos viram a PROPOSTA de guardar (nada se grava antes
+      // do "Guardar"), e a nota do que foi lido vai à IA como dado.
+      const doPapel = visto.papel && !visto.financeiro && this.papeis ? await this.papeis.daFoto(quem, arquivo.buffer, midia.id) : null;
+      if (doPapel && 'saude' in doPapel) {
+        await this.falar(quem.telefone, FRASES_DO_PAPEL_DE_SAUDE.conversa);
+        return 'tratada';
+      }
+      // VD-2: o papel reservado (contrato, seguro, auto, sócio) que o gerente fotografou não leva o texto dele à conversa.
+      if (doPapel?.reservado) visto = { ...visto, resumo: 'um papel que fica com o presidente', descricao: 'papel reservado ao presidente e ao C&O (nada foi copiado)', transcricao: undefined };
+      const notaDaLista = doPapel ? doPapel.nota : await this.notaDaLista(quem, arquivo.buffer, mime, visto, midia.legenda);
       return { pergunta: perguntaComFoto(visto, midia.legenda, via, notaDaLista, midia.encaminhada === true), documento: visto.financeiro };
     } catch (e: any) {
       if (e instanceof FalhaDaIa && e.motivo === 'agente_parado') return 'parada';

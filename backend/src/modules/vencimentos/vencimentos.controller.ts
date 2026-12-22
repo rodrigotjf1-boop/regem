@@ -43,6 +43,15 @@ export class VencimentosController {
     return this.vencimentos.marcarPrecisa(user, unidade, dto);
   }
 
+  // V2: lê a foto ou o PDF do papel para preencher a gaveta (multipart, campo `arquivo`). Nada é gravado: a gaveta manda o
+  // arquivo de novo no "Guardar", depois da conferência. A rota fixa vem antes das de `:id`.
+  @Post('ler')
+  @HttpCode(200)
+  @UseInterceptors(...ENVIO_DO_PAPEL)
+  ler(@CurrentUser() user: AuthUser, @UnidadeAtual() unidade: string | null, @Body() dto: any, @UploadedFile() arquivo?: ArquivoEnviado) {
+    return this.vencimentos.lerOPapel(user, unidade, dto, arquivo);
+  }
+
   @Get(':id')
   detalhe(@CurrentUser() user: AuthUser, @UnidadeAtual() unidade: string | null, @Param('id') id: string) {
     return this.vencimentos.detalhe(user, unidade, id);
