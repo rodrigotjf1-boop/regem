@@ -26,6 +26,7 @@ import {
   type FalaDaConversa,
   type LeituraDaConversa,
 } from '../../common/conversa-da-escala';
+import { FRASE_DO_MISTER_PARADO } from '../agentes/agentes.regras';
 import { AuditoriaService } from '../auditoria/auditoria.service';
 import { FalhaDaIa, IaEmpresaService } from '../ia/ia-empresa.service';
 import { EscalaRegrasDaLojaService } from './escala-regras-da-loja.service';
@@ -34,8 +35,13 @@ import { EscalaRegrasDaLojaService } from './escala-regras-da-loja.service';
 
 const linhas = (r: any): any[] => (r?.rows ?? r ?? []) as any[];
 
-/** O nome no medidor da IA da empresa (Mister › IA e uso). */
+/** O nome no medidor da IA da empresa (Mister › IA e uso): a conversa que a pessoa pede na tela (não é de agente). */
 export const RECURSO_DA_CONVERSA = 'escala';
+/**
+ * A mesma leitura quando quem pede é o Mister (fase E5): o gasto é do Mister (`agentes.regras.ts`), conta no teto dele e não sai com
+ * ele parado.
+ */
+export const RECURSO_DA_CONVERSA_NO_MISTER = 'mister_escala';
 /** Quem lê primeiro, e quem lê de novo só quando uma regra não passou na conferência (o maior custa cerca de 20 vezes mais). */
 const modeloDaLeitura = (env: NodeJS.ProcessEnv = process.env) => String(env.ESCALA_IA_MODELO ?? '').trim() || 'claude-haiku-5-5';
 const modeloDaSegundaLeitura = (env: NodeJS.ProcessEnv = process.env) => String(env.ESCALA_IA_MODELO_DIFICIL ?? '').trim() || 'claude-sonnet-5-5';
@@ -253,9 +259,10 @@ export class EscalaConversaService {
   ): Promise<{ leitura: LeituraDaConversa; modelo: string; leituras: number }> {
     const ate = Date.now() + (doMister?.prazoMs ?? PRAZO_TOTAL_MS);
     const falas = doMister?.falas ?? [...antes.filter((f) => f.de === 'eu').map((f) => f.texto), texto];
+    const recurso = doMister ? RECURSO_DA_CONVERSA_NO_MISTER : RECURSO_DA_CONVERSA;
     const uma = async (modelo: string, prazoMs: number): Promise<LeituraDaConversa | null> => {
       const r = await this.ia.pedir(tenantId, {
-        recurso: RECURSO_DA_CONVERSA,
+        recurso,
         modelo,
         ...SAIDA_DA_CONVERSA,
         prazoMs,
@@ -303,6 +310,8 @@ export class EscalaConversaService {
     }
     if (e.motivo === 'limite_por_minuto' || e.motivo === 'indisponivel' || e.motivo === 'pedido_invalido')
       return new ServiceUnavailableException({ message: 'A IA não respondeu agora. Tente de novo em instantes, ou use o formulário.', code: 'IA_FORA' });
+    // Só a leitura pedida pelo Mister é de agente: com ele parado, a chamada nem sai (`IaEmpresaService.pedir`).
+    if (e.motivo === 'agente_parado') return new ServiceUnavailableException({ message: FRASE_DO_MISTER_PARADO, code: 'MISTER_PARADO' });
     const motivo =
       e.motivo === 'sem_chave'
         ? 'A empresa ainda não tem IA ligada.'
