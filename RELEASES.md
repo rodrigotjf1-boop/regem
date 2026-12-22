@@ -26,6 +26,13 @@
   1.30.22; vale na loja com o próximo `.zip` (a via sai no servidor da loja) e na nuvem com o deploy do merge.** Pedido do dono:
   "só sai endereço sem complemento". O pedido do Anota AI, do iFood e da 99 saía só com a rua, o número e o bairro; agora a via
   imprime "Compl: …" logo abaixo da rua e "Ref: …" no fim, lidos do pacote do canal pelo mesmo adaptador do aceite (ERR-1869). Sem `.exe`.
+- **Cozinha: cada KDS recebe só os pedidos do canal dele (21/12; sem migration) — depois do `.exe` 1.30.22; vale na nuvem com o
+  deploy do merge e, na loja, com o próximo `.zip`.** O canal da tela do KDS (balcão ou delivery, em "Telas de KDS") passa a
+  decidir para onde o pedido vai: o balcão, o salão, o totem e a retirada só nos KDS do balcão; a entrega só nos do delivery;
+  as estações por canal (pode marcar só o balcão); a troca retirada ↔ entrega leva os cartões aos KDS do canal novo; a ficha
+  da etapa sai só por um KDS armado do canal do cartão (a entrega não imprime mais na impressora do despacho do balcão). Na
+  loja quem roteia é o SERVIDOR da loja: sem o `.zip`, ele segue com a regra antiga. Não mexe no `sync-daemon.mjs` nem no
+  `edge/`: sem `.exe`.
 
 - **O Mister, o leitor de fotos e o atendente virtual contam o que gastam e param sozinhos (21/12; sem migration) — depois do `.exe`
   1.30.22; vale na nuvem com o deploy do merge e não muda nada no servidor da loja.** Param no limite do dia, na chamada repetida, na

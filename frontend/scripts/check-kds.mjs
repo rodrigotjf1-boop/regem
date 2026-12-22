@@ -561,8 +561,12 @@ try {
     }
     // Os valores são os da própria tela do KDS (os filtros de etapa e os subfiltros de canal que ela já tinha).
     assert.deepEqual([...aberturaTela.OPCOES_DA_ABERTURA.etapa], k.FILTROS_ETAPA.map((f) => f.key));
-    // O aviso da gaveta: o filtro esconde, não desvia.
-    assert.deepEqual(aberturaTela.oQueOFiltroEsconde({ canal: 'balcao', filtroBalcao: 'totem' }), ['o delivery', 'o balcão e o salão fora de "Totens"']);
+    // O aviso da gaveta: o canal decide o que o KDS recebe (21/12/2026); os filtros de dentro do canal só escondem.
+    assert.equal(aberturaTela.oQueOCanalRecebe({ canal: 'balcao' }), 'só os pedidos do balcão, do salão, do totem e da retirada');
+    assert.equal(aberturaTela.oQueOCanalRecebe({ canal: 'delivery' }), 'só as entregas');
+    for (const canal of ['todos', undefined]) assert.equal(aberturaTela.oQueOCanalRecebe({ canal }), null);
+    assert.deepEqual(aberturaTela.oQueOFiltroEsconde({ canal: 'balcao', filtroBalcao: 'totem' }), ['o balcão e o salão fora de "Totens"']);
+    assert.deepEqual(aberturaTela.oQueOFiltroEsconde({ canal: 'balcao', filtroDelivery: 'marketplace' }), []);
     assert.deepEqual(aberturaTela.oQueOFiltroEsconde({ canal: 'todos', filtroDelivery: 'todos', filtroBalcao: 'todos' }), []);
   });
 

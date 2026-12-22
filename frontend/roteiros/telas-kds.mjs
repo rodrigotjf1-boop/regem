@@ -210,17 +210,21 @@ export default async function roteiroTelasKds({ nav, base, ok, foto, larguras })
   ok((await gaveta(page).locator('input[type="radio"]:checked').count()) === 0, 'nenhuma opção marcada: o padrão da tela NÃO entra sozinho');
   ok((g.match(/Sem escolha aqui: cada aparelho usa o que estiver nele\./g) ?? []).length === 12, 'cada opção sem marca diz que o aparelho escolhe');
   ok(/Abre assim: como cada aparelho escolher/.test(g), `o resumo sem escolha (${umaLinha(g.match(/Abre assim:[^\n]*/)?.[0])})`);
-  ok(!/Com estes filtros a tela não mostra/.test(g), 'sem canal escolhido, nenhum aviso de filtro');
+  ok(!/Com estes filtros a tela não mostra/.test(g) && !/Este KDS recebe/.test(g), 'sem canal escolhido, nenhum aviso de canal nem de filtro');
   ok(await gaveta(page).locator('button:has-text("Salvar como este KDS abre")').isDisabled(), 'sem escolha, "Salvar" desligado');
   // escolher "balcão, só totem, por pedido, 150%"
   await gaveta(page).locator('label:has-text("Balcão / Salão")').first().click();
   g = await gaveta(page).innerText();
-  ok(/Com estes filtros a tela não mostra o delivery/.test(g) && /esconde/.test(g) && /Direcionamento do catálogo/.test(g), 'o aviso: o filtro esconde, não manda para outro KDS');
+  ok(
+    /Este KDS recebe só os pedidos do balcão, do salão, do totem e da retirada/.test(g) && /O canal decide para onde o pedido vai/.test(g) &&
+      /Direcionamento do catálogo/.test(g) && !/Com estes filtros a tela não mostra/.test(g),
+    'o aviso: o canal decide o que o KDS recebe (e nenhum filtro esconde nada ainda)',
+  );
   await gaveta(page).locator('label:has-text("Totens")').click();
   await gaveta(page).locator('label:has-text("Por pedido")').click();
   await gaveta(page).locator('label:has-text("150%")').click();
   g = await gaveta(page).innerText();
-  ok(/o balcão e o salão fora de "Totens"/.test(g), 'o aviso diz o que o filtro de Totens esconde');
+  ok(/o balcão e o salão fora de "Totens"/.test(g) && /Estes filtros escondem/.test(g), 'o aviso diz o que o filtro de Totens esconde, e que ele só esconde');
   ok(/4 alterações ainda não salvas/.test(g), 'conta só as quatro escolhidas');
   ok(
     /Abre assim: Balcão \/ Salão · Balcão: Totens · Por pedido · 150% · o resto, como cada aparelho escolher/.test(g),
