@@ -3,16 +3,11 @@ import { Inject, Injectable, Logger } from '@nestjs/common';
 import { sql } from 'drizzle-orm';
 import { DRIZZLE, DrizzleDB } from '../../db/drizzle.module';
 import { FUSO_SQL } from '../../common/fuso-sql';
-import { hojeISO } from '../../common/data';
-import { RECURSO_DO_DOCUMENTO } from '../../common/documento-por-foto';
+import { leiturasDeMidiaHoje } from '../../common/leituras-de-midia';
 import { CITADAS_NO_BLOCO, MotivoSemResposta, NivelDoMister, NotaDaSaida, TETOS, TEXTOS_DO_AGENTE, TrocaDaMemoria, tetoDaPergunta } from './mister-agente.regras';
-import { RECURSO_DA_FOTO_DO_MISTER } from './mister-midia.regras';
 import { esconderSegredoDito, SEGREDO_ESCONDIDO, soUmNumeroDePin } from './mister-segredo-dito';
 import type { PorOnde } from './mister-tela';
 import { soDigitos } from './mister.regras';
-
-/** MIS-H-06: as leituras de mídia que contam no teto do dia da empresa (a foto, a lista lida da foto e o documento). */
-const RECURSOS_DE_MIDIA = [RECURSO_DA_FOTO_DO_MISTER, RECURSO_DO_DOCUMENTO];
 import { lerAndamento } from './mister-andamento';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -298,20 +293,8 @@ export class MisterFilaService {
     const uso = await this.usoEm24h(tenantId, colaboradorId);
     if (uso.pessoa >= TETOS.porPessoaEm24h) return TEXTOS_DO_AGENTE.limite(TETOS.porPessoaEm24h);
     if (uso.empresa >= TETOS.porEmpresaEm24h) return TEXTOS_DO_AGENTE.limiteDaEmpresa;
-    let leituras = 0;
-    try {
-      const [l] = linhas(
-        await this.db.execute(sql`
-          select coalesce(sum(chamadas), 0)::int as n from ia_uso_dia
-           where tenant_id = ${tenantId}::uuid and dia = ${hojeISO()}::date and recurso in (${sql.join(
-             RECURSOS_DE_MIDIA.map((r) => sql`${r}`),
-             sql`, `,
-           )})`),
-      );
-      leituras = Number(l?.n) || 0;
-    } catch {
-      /* sem o medidor (banco sem a 415): o teto das perguntas segue valendo */
-    }
+    // A contagem é a mesma da tela de Vencimentos (o papel lido pela foto conta junto): `common/leituras-de-midia.ts`.
+    const leituras = await leiturasDeMidiaHoje(this.db, tenantId);
     return leituras >= TETOS.leiturasDeMidiaPorEmpresaNoDia ? TEXTOS_DO_AGENTE.limiteDeMidia : null;
   }
 

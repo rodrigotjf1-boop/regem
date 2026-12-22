@@ -12,6 +12,8 @@ import { diaQueExiste } from '../vaga-clt/conferencia-da-vaga';
 import { AJUDA_DA_CIDADE, FRASE_SEM_REGRA, type RegraParaALoja, regraDoLugar, regraParaALoja } from '../vencimento-regras/vencimento-regras';
 import { VencimentoRegrasService, temRegra } from '../vencimento-regras/vencimento-regras.service';
 import { mimeDoPapel, nomeDoArquivoDoPapel, sha256, type MimeDoPapel } from './arquivo-do-papel';
+import { FRASES_DA_LEITURA } from './leitura-do-papel';
+import { type ResultadoDaLeitura, VencimentoLeituraService } from './vencimento-leitura.service';
 import {
   CATEGORIAS,
   CATEGORIAS_RESERVADAS,
@@ -62,6 +64,25 @@ const CAMPOS_DO_PAPEL = ['unidadeId', 'tipo', 'nome', 'numero', 'orgao', 'observ
 const CAMPOS_DA_RENOVACAO = ['venceEm'];
 const CAMPOS_DO_PRECISA = ['unidadeId', 'tipo', 'marca'];
 const CAMPOS_DO_RESOLVENDO: string[] = [];
+/** V2: a leitura da foto manda só a loja (o arquivo vai no multipart). */
+const CAMPOS_DA_LEITURA = ['unidadeId'];
+
+/** V2: o que a gaveta recebe da leitura da foto. Nada foi gravado: os campos são proposta, conferida pela pessoa. */
+export type PapelLidoNaTela =
+  | {
+      situacao: 'lido';
+      tipo: string;
+      numero: string | null;
+      orgao: string | null;
+      venceEm: string | null;
+      dataEscrita: string | null;
+      ondeLeu: string | null;
+      motivo: string | null;
+    }
+  | { situacao: 'saude' }
+  | { situacao: 'so_presidente'; motivo: string }
+  | { situacao: 'nao_e_papel'; motivo: string | null }
+  | { situacao: 'sem_leitura'; motivo: string };
 
 export interface ArquivoEnviado {
   buffer?: Buffer;
@@ -122,6 +143,18 @@ function sqlQuemVe(user: AuthUser) {
   return sql`and p.categoria not in (${sql.join(CATEGORIAS_RESERVADAS.map((c) => sql`${c}`), sql`, `)}) and p.quem_abre = 'loja'`;
 }
 
+/**
+ * V2: a leitura como a pessoa pode recebê-la. Saúde: nada do papel. Reservado para quem não é presidente: só a frase, sem
+ * nenhum campo (a mesma régua do `sqlQuemVe`, VD-2). Exportada para o teste e para a conversa do Mister.
+ */
+export function paraATela(user: { categoria: string }, r: ResultadoDaLeitura): PapelLidoNaTela {
+  if (r.especie === 'saude') return { situacao: 'saude' };
+  if (r.especie === 'sem_leitura') return { situacao: 'sem_leitura', motivo: r.motivo };
+  if (r.especie === 'outro') return { situacao: 'nao_e_papel', motivo: r.motivo };
+  if (user.categoria !== 'presidente' && ehReservada(tipoDePapel(r.tipo)?.categoria)) return { situacao: 'so_presidente', motivo: FRASES_DA_LEITURA.soPresidente };
+  return { situacao: 'lido', tipo: r.tipo, numero: r.numero, orgao: r.orgao, venceEm: r.venceEm, dataEscrita: r.dataEscrita, ondeLeu: r.ondeLeu, motivo: r.motivo };
+}
+
 /** A situação da lista em SQL — a MESMA regra de `situacaoDoPapel` (V74). `h.hoje` é o dia da loja do papel. */
 export const sqlSituacao = sql.raw(`case
   when p.situacao = 'faltando' then 'faltando'
@@ -142,6 +175,7 @@ export class VencimentosService {
     private readonly auditoria: AuditoriaService,
     @Optional() private readonly manutencao?: PedidoManutencaoService,
     @Optional() private readonly regrasPorCidade?: VencimentoRegrasService,
+    @Optional() private readonly leitura?: VencimentoLeituraService,
   ) {}
 
   // ───────────────────────────── as lojas de quem pede ─────────────────────────────
@@ -209,6 +243,56 @@ export class VencimentosService {
   private async folgaSugerida(user: AuthUser, loja: Loja, tipo: string): Promise<number> {
     const regras = await this.regrasDasLojas(user, [loja]);
     return regras.de(loja, tipo).regra?.folga ?? tipoDePapel(tipo)?.folga ?? 0;
+  }
+
+  /**
+   * V2 (a conversa do Mister): a loja em que a pessoa guarda e a folga que a DMS sugere ali — a MESMA escolha da gaveta
+   * (`lojaDaEscrita`: o gerente, só a dele) e a mesma folga (a regra da cidade; sem ela, a do tipo).
+   */
+  async lojaEFolga(user: AuthUser, unidade: string | null, lojaId: string | null, tipo: string): Promise<{ lojaId: string; loja: string; folgaDias: number }> {
+    const loja = await this.lojaDaEscrita(user, unidade, lojaId);
+    return { lojaId: loja.id, loja: loja.nome, folgaDias: await this.folgaSugerida(user, loja, tipo) };
+  }
+
+  /**
+   * O papel deste tipo que a loja já tem guardado (o de vencimento mais longe), pela régua do VD-2 — o Mister propõe a baixa
+   * dele quando a foto é do mesmo papel (fase V2). `null` quando a loja não tem.
+   */
+  async guardadoDoTipo(user: AuthUser, unidade: string | null, lojaId: string, tipo: string): Promise<{ id: string; nome: string; venceEm: string; folgaDias: number } | null> {
+    const lojas = await this.lojasDe(user, unidade);
+    if (!lojas.some((l) => l.id === lojaId)) return null;
+    const [p] = linhas(
+      await this.db.execute(sql`
+        select p.id::text as id, p.nome, p.vence_em::text as "venceEm", p.folga_dias as "folgaDias"
+          from vencimento_papel p
+         where p.tenant_id = ${user.tenantId}::uuid and p.unidade_id = ${lojaId}::uuid and p.tipo = ${tipo}
+           and p.situacao = 'guardado' and p.vence_em is not null and p.apagado_em is null and p.substituido_em is null
+           ${sqlQuemVe(user)}
+         order by p.vence_em desc, p.id
+         limit 1`),
+    );
+    return p ? { id: p.id, nome: String(p.nome), venceEm: p.venceEm, folgaDias: Number(p.folgaDias) || 0 } : null;
+  }
+
+  // ───────────────────────────── a leitura da foto (fase V2) ─────────────────────────────
+
+  /**
+   * Lê a foto ou o PDF do papel para PREENCHER a gaveta — nada é gravado: o arquivo passa só pela memória, e a gaveta o manda
+   * de novo no "Guardar", depois da conferência. A loja é conferida antes (V86); o tamanho e o tipo pelos bytes antes de ler
+   * (V127); o teto de leituras do dia antes de gastar (V129, no `VencimentoLeituraService`). O papel de saúde volta sem nada
+   * do que foi lido (VD-9). O gerente que fotografa um papel reservado (contrato, seguro, auto, sócio) recebe só "fica com o
+   * presidente" — nenhum campo (VD-2).
+   */
+  async lerOPapel(user: AuthUser, unidade: string | null, dtoCru: any, arquivo?: ArquivoEnviado): Promise<PapelLidoNaTela> {
+    const d = soOsCampos(dtoCru, CAMPOS_DA_LEITURA);
+    const loja = await this.lojaDaEscrita(user, unidade, idOpcional(d.unidadeId, 'Loja'));
+    const bytes = arquivo?.buffer;
+    if (!bytes?.length) throw erro('Escolha a foto ou o PDF do papel.', 'VENCIMENTO_SEM_ARQUIVO');
+    if (bytes.length > LIMITE_DO_PAPEL) throw erro('O arquivo passa de 10 MB. Tire a foto de novo ou mande um PDF menor.', 'VENCIMENTO_ARQUIVO_GRANDE');
+    if (!mimeDoPapel(bytes)) throw erro('O arquivo não é foto (JPG, PNG, WebP) nem PDF.', 'VENCIMENTO_ARQUIVO_INVALIDO');
+    if (!this.leitura) return { situacao: 'sem_leitura', motivo: FRASES_DA_LEITURA.semIa };
+    const r = await this.leitura.ler({ tenantId: user.tenantId, unidadeId: loja.id }, bytes, { conferirTeto: true });
+    return paraATela(user, r);
   }
 
   // ───────────────────────────── a lista ─────────────────────────────
@@ -937,7 +1021,8 @@ export class VencimentosService {
       entidadeTipo: 'vencimento_papel',
       entidadeId,
       detalhe,
-      origem: 'web',
+      // V2: o que a conversa do Mister fez fica com a origem dela (o `porOnde` que o Mister põe na pessoa).
+      origem: (user as AuthUser & { porOnde?: 'web' | 'whatsapp' }).porOnde ?? 'web',
     });
   }
 }

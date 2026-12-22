@@ -60,6 +60,8 @@ export const AGENTE_DO_RECURSO: Readonly<Record<string, AgenteDoRegem>> = {
   mister_documento: AGENTE_DAS_FOTOS,
   mister_ligacao: AGENTE_DAS_FOTOS,
   mister_imagem_conferida: AGENTE_DAS_FOTOS,
+  // Vencimentos (fase V2): a foto do papel, na tela de "Guardar um papel" e na conversa do Mister.
+  vencimento_papel: AGENTE_DAS_FOTOS,
   // O atendente e a foto do cliente.
   atendente: AGENTE_ATENDENTE,
   foto_do_cliente: AGENTE_ATENDENTE,

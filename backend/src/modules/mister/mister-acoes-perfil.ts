@@ -29,6 +29,8 @@ export const semPermissaoDe = (p: DefinicaoDaAcao['permissao']) =>
     ? TEXTOS_DAS_ACOES.semPermissaoCaixa
     : p === 'ponto'
     ? TEXTOS_DAS_ACOES.semPermissaoPonto
+    : p === 'vencimentos'
+    ? TEXTOS_DAS_ACOES.semPermissaoVencimentos
     : p === 'meu_dia'
     ? TEXTOS_DAS_ACOES.semPermissaoTarefas
     : p === 'loja'
@@ -41,11 +43,15 @@ export const semPermissaoDe = (p: DefinicaoDaAcao['permissao']) =>
 const temAPermissao = (perm: Permissoes | undefined | null, p: DefinicaoDaAcao['permissao'], crud: DefinicaoDaAcao['crud'] = 'editar') =>
   // As chaves com ações (ver, criar, editar, excluir) conferem a ação da rota; as outras, o acesso. O ponto entrou na etapa 5
   // (24/11): incluir pede ponto.criar e desconsiderar, ponto.editar — sem isso, quem só vê o ponto ajustava pela conversa.
-  p === 'estoque' || p === 'escalas' || p === 'ponto' ? pode(perm, p, crud ?? 'editar') : podeAcessar(perm, p);
+  p === 'estoque' || p === 'escalas' || p === 'ponto' ? pode(perm, p, crud ?? 'editar') : p === 'vencimentos' ? false : podeAcessar(perm, p);
 
 /** A permissão da ação: a da rota e, no preço, "Ver valores em R$" (o `exigirVerValores` da rota). O presidente pode tudo. */
 export const podeFazer = (e: { nivel: string; permissoes?: Permissoes | null }, def: (typeof ACOES)[AcaoDoMister]) =>
-  e.nivel === 'presidente' || (temAPermissao(e.permissoes, def.permissao, def.crud) && (!def.pedeVerValores || !!e.permissoes?.ver_financeiro));
+  e.nivel === 'presidente' ||
+  // Vencimentos: a rota é do presidente e do gerente (`@Roles`), sem chave de perfil; o que cada um vê fica no serviço (VD-2).
+  (def.permissao === 'vencimentos'
+    ? e.nivel === 'gerente'
+    : temAPermissao(e.permissoes, def.permissao, def.crud) && (!def.pedeVerValores || !!e.permissoes?.ver_financeiro));
 
 /** Quem pode, dito na recusa: o presidente, ou o gerente com a permissão da tela. */
 const QUEM_PODE_PELA_PERMISSAO = 'o presidente, ou um gerente com essa permissão no perfil';

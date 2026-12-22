@@ -22,6 +22,7 @@ import { conferirPonto, type ParametrosDoPonto } from './mister-acoes-ponto';
 import { conferirEnvio, conferirPrevisao, conferirValidadeInformada, type ParametrosDaPrevisao, type ParametrosDaValidade, type ParametrosDoEnvio } from './mister-acoes-compra';
 import { conferirCardapio, type ParametrosDoCardapio } from './mister-acoes-cardapio';
 import { conferirCampanha, type ParametrosDaCampanha } from './mister-acoes-campanha';
+import { conferirPapel, ehAcaoDoPapel, type ParametrosDoPapel } from './mister-acoes-vencimentos';
 import { pareceDadoPessoalNaImagem } from './mister-imagem-numeros';
 import { NOMES_DOS_DIAS, ehHoraDoDia, horasDaJanela, lerDiaDaSemana, textoDaJanela, type JanelaDoDia } from '../../common/horarios-da-loja';
 
@@ -97,6 +98,9 @@ export const ACOES_DO_MISTER = [
   'informar_validade',
   // P3 de "Pedidos e recebimento" (25/11): a nova previsão de recebimento ("Mudar a previsão" do aviso do pedido atrasado).
   'mudar_previsao',
+  // Vencimentos, fase V2 (21/12): guardar o papel pela foto (ou dar baixa nele) e marcar "Estou resolvendo".
+  'guardar_papel',
+  'papel_resolvendo',
 ] as const;
 export type AcaoDoMister = (typeof ACOES_DO_MISTER)[number];
 export const ehAcaoDoMister = (p: unknown): p is AcaoDoMister => (ACOES_DO_MISTER as readonly string[]).includes(String(p));
@@ -112,7 +116,7 @@ export interface DefinicaoDaAcao {
   /** O tamanho do risco (decisão do plano): o botão de quem pediu, ou o PIN pelo link para preço, horário e dinheiro. */
   nivel: 'botao' | 'pin';
   /** A permissão do perfil — a MESMA da rota da tela. O presidente pode tudo. */
-  permissao: 'delivery' | 'meu_dia' | 'loja' | 'checklist' | 'estoque' | 'financeiro' | 'cupons' | 'cadastros' | 'escalas' | 'pdv' | 'ponto';
+  permissao: 'delivery' | 'meu_dia' | 'loja' | 'checklist' | 'estoque' | 'financeiro' | 'cupons' | 'cadastros' | 'escalas' | 'pdv' | 'ponto' | 'vencimentos';
   /** Por quanto tempo a pergunta vale. */
   prazoMin: number;
   /** O nome curto, para a auditoria e o histórico das propostas. */
@@ -196,6 +200,10 @@ export const ACOES: Record<AcaoDoMister, DefinicaoDaAcao> = {
   classificar_banco: { id: 'classificar_banco', nivel: 'pin', permissao: 'financeiro', prazoMin: 15, nome: 'classificar um lançamento do banco', pedeVerValores: true },
   excluir_pedido_compra: { id: 'excluir_pedido_compra', nivel: 'botao', permissao: 'estoque', crud: 'excluir', prazoMin: 10, nome: 'excluir um pedido de compra' },
   informar_custo_campanha: { id: 'informar_custo_campanha', nivel: 'botao', permissao: 'financeiro', prazoMin: 10, nome: 'guardar o custo de uma campanha', pedeVerValores: true, soPresidente: true },
+  // Vencimentos (fase V2): a tela é do presidente e do gerente (a régua do VD-2 fica no serviço). O papel lido vale 72 horas
+  // (a pessoa confere com o papel na mão); o "Estou resolvendo" só marca: botão, com os 10 minutos dos outros botões.
+  guardar_papel: { id: 'guardar_papel', nivel: 'botao', permissao: 'vencimentos', prazoMin: 72 * 60, nome: 'guardar um papel em Vencimentos' },
+  papel_resolvendo: { id: 'papel_resolvendo', nivel: 'botao', permissao: 'vencimentos', prazoMin: 10, nome: 'marcar um papel como em andamento' },
 };
 
 /** As ações de PIN: o link vai a quem pediu (o presidente ou o gerente com a permissão), e o PIN é o dessa pessoa. */
@@ -220,6 +228,8 @@ export const sigaDaAcao = (acao: AcaoDoMister): string =>
     ? 'Mostre o "oQueVouFazer" como veio e diga que o link "Abrir no Regem" chega logo abaixo e pede o PIN. Nada muda sem o PIN; nunca peça o PIN na conversa. Não diga que mudou.'
     : acao === 'criar_imagem'
     ? 'Mostre o "oQueVouFazer" como veio, entre aspas, e diga que os botões "Gerar" e "Mudar" chegam logo abaixo e que usa 1 da franquia de imagens do mês. Nada é gerado sem o "Gerar". Não diga que gerou.'
+    : acao === 'guardar_papel'
+    ? 'Mostre o "oQueVouFazer" como veio e peça para a pessoa conferir a data com o papel na mão; diga que os botões "Guardar" e "Corrigir a data" chegam logo abaixo. Nada fica guardado antes do "Guardar". Não diga que guardou.'
     : 'Mostre o "oQueVouFazer" como veio e diga que os botões "Autorizar" e "Não agora" chegam logo abaixo. Nada é feito sem o "Autorizar". Não diga que fez.';
 
 // ───────────────────────────── V7f: o que o presidente informa ─────────────────────────────
@@ -537,7 +547,8 @@ export type ParametrosDaAcao =
   | ParametrosDoCardapio
   | ParametrosDaCampanha
   | ParametrosDaValidade
-  | ParametrosDaPrevisao;
+  | ParametrosDaPrevisao
+  | ParametrosDoPapel;
 
 const TEMPOS_TEXTO = `cardápio digital e iFood: ${TEMPOS_DO_CARDAPIO.join(', ')} min ou "até HH:MM"; 99: ${TEMPOS_DA_99.join(', ')} min ou até o fim do dia`;
 
@@ -557,6 +568,7 @@ export function conferirAcao(acao: unknown, en: Record<string, unknown>, agora: 
   if (acao === 'pedido_enviado') return conferirEnvio(en);
   if (acao === 'informar_validade') return conferirValidadeInformada(en);
   if (acao === 'mudar_previsao') return conferirPrevisao(en, dataNoFuso(agora));
+  if (ehAcaoDoPapel(acao)) return conferirPapel(acao, en);
   if (acao === 'criar_categoria' || acao === 'criar_produto' || acao === 'promocao_do_produto') return conferirCardapio(acao, en);
   if (acao === 'pausar_campanha' || acao === 'repetir_campanha') return conferirCampanha(acao, en);
   if (acao === 'pausar_canal' || acao === 'reabrir_canal') {
@@ -816,6 +828,7 @@ export const TEXTOS_DAS_ACOES = {
   caixaMudou: 'O caixa mudou desde a pergunta (foi fechado pela tela ou por outra conversa). Nada foi feito.',
   entregadorIndisponivel: 'O acerto dos entregadores não está disponível agora. Nada foi feito.',
   semPermissaoPonto: 'O seu perfil no Regem não permite ajustar o ponto: essa ação não sai por aqui. Quem muda o perfil é o presidente.',
+  semPermissaoVencimentos: 'Vencimentos é do presidente e do gerente: essa ação não sai por aqui.',
   pontoIndisponivel: 'O ajuste de ponto não está disponível agora. Nada foi feito.',
   pessoaDoPontoNaoAchada: (nome: string) => `Não achei "${nome}" entre as pessoas ativas das lojas desta conversa. Diga o nome como está no cadastro.`,
   pessoasDoPonto: (lista: string) => `Há mais de uma pessoa com esse nome: ${lista}. Diga o nome inteiro.`,

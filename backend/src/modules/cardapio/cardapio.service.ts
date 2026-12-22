@@ -58,7 +58,7 @@ import { type CanalDoTeste, casosSimuladosDoTeste, gravarMensagem, linhaDaSimula
 import { situacaoDaEquipe } from '../atendimento/horario-da-equipe';
 import { opcaoForaDeVenda, origensForaDeVenda as origensForaDeVendaNoBanco } from './opcao-fora-de-venda';
 import { type FormaMarcadaNoCardapio, cardapioTemPix, ehNomeDoPixMarcado, formasDoCardapio } from './formas-do-cardapio';
-import { and, desc, eq, gte, ilike, inArray, isNull, lt, notInArray, or, sql } from 'drizzle-orm';
+import { and, desc, eq, gte, ilike, inArray, isNull, lt, notInArray, or, sql, type SQL } from 'drizzle-orm';
 import { CANAIS_COM_O_PAGAMENTO_NO_CANAL } from '../delivery/deve-materializar';
 import { randomBytes } from 'crypto';
 import { DRIZZLE, DrizzleDB } from '../../db/drizzle.module';
@@ -77,6 +77,7 @@ import { REGRA_COM_REPETICAO, rotuloDaEscolha, vezesPorOpcao } from '../../commo
 import { geocode, montarEndereco } from '../../common/geocode';
 import { gravarEntitlement } from '../../common/gravar-entitlement';
 import { chaveTelefone, formasNoCadastro, sqlChaveTelefone, telefoneCadastro } from '../../common/telefone-chave';
+import { colunasDaTabela, numeroProcurado, procurarPeloNumero } from '../../common/pedido-pelo-numero';
 import { textoDaObservacao } from '../../common/observacao-do-pedido';
 
 // Estamos rodando no servidor EDGE (appliance da loja) e não na nuvem?
@@ -750,6 +751,8 @@ export class CardapioService {
   /**
    * O pedido do chamado do robô — SEMPRE do mesmo telefone (a chave casa com/sem 55 e nono dígito): o número citado
    * nos últimos 3 dias; sem número, o pedido em andamento mais recente das últimas 12 h. Nada casa → sem pedido.
+   * O número citado na ordem do dono (22/12/2026, `common/pedido-pelo-numero.ts`): primeiro a numeração do Regem, depois o
+   * código de outra plataforma — cada etapa com o telefone e a janela.
    */
   private async pedidoDoChamado(
     tenantId: string,
@@ -762,23 +765,23 @@ export class CardapioService {
       sql`${sqlChaveTelefone(sql`${pedidoExterno.clienteTelefone}`)} = ${k}`,
       sql`${sqlChaveTelefone(sql`${pedidoExterno.clienteTelefone2}`)} = ${k}`,
     );
+    const ler = (filtro: SQL | undefined) =>
+      this.db
+        .select({ id: pedidoExterno.id, numero: pedidoExterno.numero, displayId: pedidoExterno.displayId })
+        .from(pedidoExterno)
+        .where(and(eq(pedidoExterno.tenantId, tenantId), filtro, doTelefone))
+        .orderBy(desc(pedidoExterno.criadoEm))
+        .limit(1);
     const num = String(numero ?? '').replace(/\D/g, '');
-    const numInt = Number(num);
-    const filtro = num
-      ? and(
-          gte(pedidoExterno.criadoEm, sql`now() - interval '3 days'`),
-          or(eq(pedidoExterno.displayId, num), num.length <= 9 && Number.isInteger(numInt) ? eq(pedidoExterno.numero, numInt) : undefined),
-        )
-      : and(
-          gte(pedidoExterno.criadoEm, sql`now() - interval '12 hours'`),
-          sql`${pedidoExterno.status} not in ('concluido', 'cancelado')`,
-        );
-    const [p] = await this.db
-      .select({ id: pedidoExterno.id, numero: pedidoExterno.numero, displayId: pedidoExterno.displayId })
-      .from(pedidoExterno)
-      .where(and(eq(pedidoExterno.tenantId, tenantId), filtro, doTelefone))
-      .orderBy(desc(pedidoExterno.criadoEm))
-      .limit(1);
+    const [p] = num
+      ? (
+          await procurarPeloNumero(
+            numeroProcurado(num),
+            colunasDaTabela(pedidoExterno),
+            (onde) => ler(and(gte(pedidoExterno.criadoEm, sql`now() - interval '3 days'`), onde)),
+          )
+        ).linhas
+      : await ler(and(gte(pedidoExterno.criadoEm, sql`now() - interval '12 hours'`), sql`${pedidoExterno.status} not in ('concluido', 'cancelado')`));
     return p ? { id: p.id, numero: String(p.displayId ?? p.numero ?? '') } : null;
   }
 

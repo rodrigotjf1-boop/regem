@@ -69,6 +69,8 @@ import { MisterConversaTelaService } from './mister-conversa-tela.service';
 import { MisterDecisaoService } from './mister-decisao.service';
 import { MisterGuardadosService } from './mister-guardados.service';
 import { MisterMeusAvisosService } from './mister-meus-avisos.service';
+import { MisterVencimentosService } from './mister-vencimentos.service';
+import { VencimentosModule } from '../vencimentos/vencimentos.module';
 import { MisterModule } from './mister.module';
 
 // O AGENTE DE IA DO MISTER (mig 418; `docs/plano-mister.md`, F2): responde às perguntas da fila.
@@ -125,6 +127,8 @@ import { MisterModule } from './mister.module';
     ProdutoModule,
     // Versão 6, M6j lote 6: os números dos clientes (o resumo de Delivery › Clientes).
     PerfilClienteModule,
+    // Vencimentos, fase V2: guardar o papel pela foto, consultar e o "Estou resolvendo" pelo MESMO serviço da tela.
+    VencimentosModule,
   ],
   // Os relatórios (mig 420) moram aqui: escrevem pelo mesmo agente das perguntas. As propostas (F4.1, mig 428) também:
   // os avisos as criam e elas executam pelos serviços das telas.
@@ -187,6 +191,8 @@ import { MisterModule } from './mister.module';
     MisterDecisaoService,
     // P55 (mig 603): o pedido do próximo plano de conteúdo ao Liame pelo Mister — o botão, o desfecho a quem pediu e os lembretes.
     MisterPedidoPlanoService,
+    // Vencimentos, fase V2: o papel da foto (a proposta "Guardar"), os botões do aviso do último dia seguro e a consulta.
+    MisterVencimentosService,
   ],
   // F4.2a (mig 433): as rotas públicas da página do link com PIN (`/m/<código>`), que respondem pelo serviço das propostas.
   // M3a parte 3: a parte "Documentos" do Mister na loja (a lista e o "Desfazer o lançamento").
