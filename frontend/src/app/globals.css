@@ -80,6 +80,13 @@
   --muted-foreground: 210 15% 42%;   /* #5B6B7B */
 }
 
+/* PDV · Balcão (pedido do dono, 22/12/2026: "aumentar as fontes que estão com pouca visibilidade, quase não dá para ler").
+   O mesmo cinza do painel do delivery no texto secundário do Balcão e dos diálogos dele: #5B6B7B, 5,5:1 no branco e 5,0:1
+   no fundo (o #7E90A2 do app dava 3,3:1 e 2,9:1). `npm run check:balcao` mede. */
+.app-light .pdv-balcao {
+  --muted-foreground: 210 15% 42%;   /* #5B6B7B */
+}
+
 @layer base {
   * {
     @apply border-border;

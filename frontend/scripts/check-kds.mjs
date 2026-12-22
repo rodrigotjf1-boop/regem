@@ -216,6 +216,12 @@ try {
       { texto: 'Viagem', cheia: true },
       { texto: 'Totem' },
     ]);
+    // Dono, 22/12/2026 ("tem um botão de viagem, adicionar outro de mesa"): o "comer aqui" sem número vira MESA no lugar de
+    // "Balcão" — como no alto da via; com o número, a mesa já aparece (no número grande ou na etiqueta "Mesa N").
+    assert.deepEqual(k.etiquetasDoLugar({ senha: 112, consumo: 'local', origem: 'balcao' }), [{ texto: 'Mesa' }]);
+    assert.deepEqual(k.etiquetasDoLugar({ senha: 15, consumo: 'local', origem: 'balcao', plataforma: 'Totem' }), [{ texto: 'Mesa' }, { texto: 'Totem' }]);
+    assert.deepEqual(k.etiquetasDoLugar({ mesa: 7, consumo: 'local', origem: 'mesa' }), [], 'com o número, a mesa já é o número grande');
+    assert.deepEqual(k.etiquetasDoLugar({ senha: 113, mesa: 7, consumo: 'local', origem: 'salao' }), [{ texto: 'Mesa 7' }]);
     // o prazo: só com o tempo de preparo e antes do pronto
     assert.deepEqual(k.prazoDoPreparo({ status: 'preparo', tempoPreparoMin: 15 }, 9), { preparo: 'Preparo 15 min', resta: 'faltam 6 min' });
     assert.deepEqual(k.prazoDoPreparo({ status: 'recebido', tempoPreparoMin: 15 }, 15), { preparo: 'Preparo 15 min', resta: 'no limite' });

@@ -390,6 +390,9 @@ export function etiquetasDoLugar(p: any): { texto: string; cheia?: boolean }[] {
   const t: { texto: string; cheia?: boolean }[] = [];
   if (p?.consumo === 'viagem') t.push({ texto: 'Viagem', cheia: true });
   else if (p?.mesa && p?.senha) t.push({ texto: `Mesa ${p.mesa}` });
+  // "Comer aqui" sem número de mesa (o botão Mesa do Balcão sem o módulo de mesas, o "Comer aqui" do totem — pedido do dono
+  // de 22/12/2026): a palavra MESA no lugar de "Balcão", como no alto da via. Com o número, ele já diz a mesa.
+  else if (p?.consumo === 'local' && !p?.mesa) t.push({ texto: 'Mesa' });
   // "Balcão" só quando o número grande já é a senha ou o número — sem eles o próprio número grande diz "Balcão".
   else if (p?.origem === 'balcao' && !p?.mesa && !p?.plataforma && (p?.senha || p?.numero)) t.push({ texto: 'Balcão' });
   if (p?.origem === 'delivery') t.push({ texto: 'Delivery' });

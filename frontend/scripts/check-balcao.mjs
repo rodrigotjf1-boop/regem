@@ -814,6 +814,29 @@ try {
     console.log('  ✓ FIN-R14-05: a sessão restaurada (por id e pela chave) que acha a cobrança sem venda abre o aviso do painel TEF, não o genérico');
   })();
 
+  caso('Mesa e Viagem (dono, 22/12/2026): o consumo da venda, o nome do pedido em espera e o botão Mesa sem o módulo', () => {
+    assert.equal(b.consumoDoPedido({ naMesa: true, viagem: false }), 'local');
+    assert.equal(b.consumoDoPedido({ naMesa: false, viagem: true }), 'viagem');
+    assert.equal(b.consumoDoPedido({ naMesa: false, viagem: false }), undefined);
+    assert.equal(b.consumoDoPedido({ naMesa: true, viagem: true }), 'viagem', 'os dois ligados: vale a viagem (a embalagem muda)');
+    assert.equal(b.rotuloDoPedidoGuardado({ naMesa: true, mesa: '12' }, true), 'Mesa 12');
+    assert.equal(b.rotuloDoPedidoGuardado({ naMesa: true, mesa: '12' }, false), 'Mesa', 'sem o módulo, o número guardado não aparece');
+    assert.equal(b.rotuloDoPedidoGuardado({ naMesa: true, mesa: ' ' }, true), 'Mesa');
+    assert.equal(b.rotuloDoPedidoGuardado({ naMesa: false, viagem: true }, true), 'Viagem');
+    assert.equal(b.rotuloDoPedidoGuardado({ naMesa: false }, false), 'Balcão');
+    const pagina = lerSemCRLF(join(raiz, '..', 'app', 'pdv', 'page.tsx'));
+    // a venda manda o consumo da regra; o botão Mesa não depende do módulo de mesas; o número, sim
+    assert.match(pagina, /const consumo = consumoDoPedido\(\{\s*naMesa,\s*viagem\s*\}\);/);
+    const v = pagina.indexOf('api.vendaBalcao(');
+    assert.match(pagina.slice(v, pagina.indexOf('\n    });', v)), /\n\s*consumo,\n/, 'a venda não manda o consumo');
+    assert.doesNotMatch(pagina, /\{mesasAtivo && \(\s*<>\s*<button/, 'o botão Mesa voltou a depender do módulo de mesas');
+    assert.match(pagina, /\{naMesa && mesasAtivo && \(\s*<input/, 'o número da mesa só com o módulo');
+    assert.match(pagina, /\{rotuloDoPedidoGuardado\(p, mesasAtivo\)\}/, 'o pedido em espera não usa o nome da regra');
+    // o servidor aceita os dois valores (V40: o que a tela manda × o que a porta exige)
+    const dto = lerSemCRLF(join(raiz, '..', '..', '..', 'backend', 'src', 'modules', 'vendas', 'dto', 'venda-balcao.dto.ts'));
+    assert.match(dto, /@IsIn\(\['local', 'viagem'\]\)\s*consumo\?: string;/, 'a porta da venda do balcão não aceita mais "local" e "viagem"');
+  });
+
   console.log(`\ncheck:balcao — ${n} grupos de casos, todos certos.`);
 } finally {
   rmSync(tmp, { recursive: true, force: true });

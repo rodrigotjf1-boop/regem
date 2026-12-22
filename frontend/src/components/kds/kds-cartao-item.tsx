@@ -63,6 +63,13 @@ export function KdsCartaoItem({ g, limites }: { g: GrupoDeItem; limites: Limites
                     <EtiquetaKds>Viagem</EtiquetaKds>
                   </>
                 )}
+                {/* "Comer aqui" sem número de mesa (o botão Mesa do Balcão, o totem): a mesma palavra da via. */}
+                {l.pedido.consumo === 'local' && !l.pedido.mesa && (
+                  <>
+                    {' '}
+                    <EtiquetaKds>Mesa</EtiquetaKds>
+                  </>
+                )}
                 {comp.length > 0 && (
                   <ul className="k-comp">
                     {comp.map((c, i) => (

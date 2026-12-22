@@ -66,7 +66,7 @@ export function CartaoDoProduto({
           </span>
         )}
         {p.codigo && (
-          <span className="absolute left-2 top-2 max-w-[70%] truncate rounded-md bg-card/90 px-1.5 py-0.5 font-mono text-[11px] font-semibold leading-none text-muted-foreground shadow-sm">
+          <span className="absolute left-2 top-2 max-w-[70%] truncate rounded-md bg-card/95 px-1.5 py-0.5 font-mono text-xs font-semibold leading-none text-secondary-foreground shadow-sm">
             {p.codigo}
           </span>
         )}
@@ -83,17 +83,17 @@ export function CartaoDoProduto({
       <span className={`flex flex-1 flex-col ${grande ? 'gap-2 p-3' : 'gap-1.5 p-2.5'}`}>
         <span
           className={`line-clamp-2 break-words font-display font-extrabold leading-tight tracking-tight ${
-            grande ? 'min-h-[2.5em] text-[1.0625rem]' : 'text-[0.95rem]'
+            grande ? 'min-h-[2.5em] text-lg' : 'text-base'
           }`}
         >
           {p.nome}
         </span>
         <span className="mt-auto flex items-end justify-between gap-2">
           <span className="min-w-0">
-            {variavel && <span className="block text-[10.5px] font-medium text-muted-foreground">a partir de</span>}
+            {variavel && <span className="block text-xs font-semibold text-muted-foreground">a partir de</span>}
             <span
               className={`inline-block rounded-lg font-mono font-bold leading-tight ${
-                grande ? 'bg-primary/15 px-2 py-1 text-base text-foreground' : 'text-[0.95rem]'
+                grande ? 'bg-primary/15 px-2 py-1 text-lg text-foreground' : 'text-base'
               }`}
             >
               {brl(Number(p.precoVenda))}
