@@ -91,6 +91,9 @@ descrever('regras por cidade · V3 (Postgres)', () => {
     delete process.env.EDGE_MODE; // como NUVEM (V44)
     pool = new Pool({ connectionString: URL_PG });
     db = drizzle(pool, { schema });
+    // A auditoria do console (mig 123) é só da nuvem: o banco do CI é de loja, e ela só existe se uma spec a cria. Sem esta
+    // linha, a spec passava no CI por sorte (outra spec da mesma parte a criava antes) e caía sozinha (ERR-329).
+    await aplicar('123_distribuicao_auth.sql');
     await aplicar('602_vencimentos.sql');
     // Duas vezes, forçada: a migration é idempotente.
     await aplicar('605_vencimento_regra_cidade.sql', true);

@@ -428,7 +428,8 @@ export default async function roteiroRegrasPorCidade({ nav, base, ok, foto, larg
     await ver(page, 'main >> text=Vencimentos · regras por cidade', 20000);
     const t = await texto(page);
     ok(t.includes('Normas da loja') && t.includes('a conferir'), `${w}px: Dependências mostra as regras por cidade, a conferir`);
-    await page.locator('main button:has-text("Ver") >> visible=true').first().click();
+    // Nome exato: o `has-text("Ver")` casa também com o filtro "Não verificadas" (sem maiúscula, por trecho — ERR-1625).
+    await page.locator('main button:text-is("Ver") >> visible=true').first().click();
     await page.waitForSelector('[role="dialog"] >> text=Conferida em 20/05/2026', { timeout: 10000 });
     const g = await conteudo(page);
     ok(g.includes('Extintores · Brasil: Ipem-PR e Inmetro.') && g.includes('na aba "Regras por cidade"') && (await page.locator('[role="dialog"] button:has-text("Marcar como conferida")').count()) === 0, `${w}px: a gaveta diz qual norma conferir e onde, sem decidir por lá`);
