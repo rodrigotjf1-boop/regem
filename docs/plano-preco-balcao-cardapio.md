@@ -82,7 +82,11 @@ cópia do "Duplicar" já nasce criada —, Cadastros não muda o preço; (3) a G
   digital") vai numa proposta SÓ, com um par canal → preço por canal: um link e um PIN, e a proposta, a página do PIN e a
   confirmação dizem os dois. A releitura entre a pergunta e o PIN vale para cada par. Dois passos de preço do mesmo produto
   num plano são recusados com a frase de como juntar. *(2ª revisão de 22/12: antes, a segunda proposta trocava a primeira e
-  a resposta prometia as duas.)* A avaliação do Mister confere o canal e o valor que a proposta recebeu (os argumentos da
+  a resposta prometia as duas.)* Os pares vão ao banco numa gravação só, tudo ou nada: um recusado e nada muda, e a
+  confirmação diz o motivo. Antes do PIN, o par final (o balcão e o cardápio como vão ficar) é conferido contra a
+  promoção, pela mesma regra da tela. O cardápio em branco com o mesmo valor do balcão segue o balcão (não ganha preço
+  próprio), e a proposta diz assim — a frase e a gravação saem da mesma função. *(3ª revisão de 22/12: antes, cada par
+  era gravado sozinho, e um recusado deixava o outro gravado.)* A avaliação do Mister confere o canal e o valor que a proposta recebeu (os argumentos da
   chamada), não as palavras da resposta; o c167 é o caso dos dois preços.
 - **P-11 · O preço do cardápio digital:** maior que zero, até R$ 999.999,99, 2 casas; o zero é recusado ("sairia de graça
   para o cliente: informe o preço ou deixe em branco — vale o do balcão"). Conferido no servidor: no DTO, no serviço e

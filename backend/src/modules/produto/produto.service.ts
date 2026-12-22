@@ -38,6 +38,7 @@ import { RespostaEnviosDa99, ehIdDoProduto99, enviosDa99, enviosDa99PelaNuvem } 
 import { CreateCategoriaDto } from './dto/create-categoria.dto';
 import { CreateProdutoDto } from './dto/create-produto.dto';
 import {
+  type CanalDePreco,
   exigirCanalDePausa,
   exigirCanalDePausaDoProduto,
   exigirCanalDePreco,
@@ -300,6 +301,92 @@ export class ProdutoService {
       detalhe: { nome: mudado.nome, canal, de: duasCasas(mudado.de), para },
     });
     return { canal, valor: para, mudou: true };
+  }
+
+  /**
+   * Os preços de VÁRIOS canais do mesmo produto numa gravação só (3ª revisão de 22/12/2026, achados 3 e 4): o Mister com "30 no
+   * balcão e 35 no cardápio digital". Tudo ou nada (V118): a linha travada, o par balcão × cardápio conferido no ESTADO FINAL pela
+   * MESMA função da edição na tela (`recusaDaPromocaoNoCardapio`, V74) — nunca canal a canal contra o estado do meio, que recusava
+   * um par válido (o balcão abaixo da promoção com o cardápio indo para cima dela) ou deixava o balcão gravado com o cardápio
+   * recusado —, e uma instrução só grava todos. Cada valor e cada canal conferidos como na `precoDoCanal` (a mesma regra da rota
+   * da Gestão); qualquer recusa (400 com o motivo, 404, 409 do canal desligado) não grava nada. Audita o "de → para" de cada canal
+   * que mudou, como a `precoDoCanal`. Devolve os canais gravados (o igual ao de hoje não grava nem audita).
+   */
+  async precosDosCanais(
+    tenantId: string,
+    idBruto: string,
+    pedidos: readonly { canal: unknown; valor: unknown }[],
+    ator: Ator,
+  ): Promise<{ mudaram: CanalDePreco[] }> {
+    const id = exigirIdDoProduto(idBruto);
+    if (!Array.isArray(pedidos) || !pedidos.length) throw new BadRequestException('Informe ao menos um preço.');
+    const pares: { canal: CanalDePreco; para: string | null }[] = [];
+    for (const p of pedidos) {
+      const canal = exigirCanalDePreco(p?.canal);
+      if (pares.some((x) => x.canal === canal)) throw new BadRequestException('O mesmo canal veio duas vezes: mande um preço por canal.');
+      pares.push({
+        canal,
+        para:
+          canal === 'regem'
+            ? precoDeVendaDoPedido(p.valor)
+            : canal === 'cardapio'
+              ? precoCardapioDoCanal(p.valor)
+              : canal === 'ifood'
+                ? precoIfoodDoCanal(p.valor)
+                : preco99DoCanal(p.valor),
+      });
+    }
+    if (pares.some((x) => x.canal === 'ifood') && !(await ifoodPeloOrzuniLigado(this.db, tenantId))) {
+      throw new ConflictException('O iFood pelo Orzuni não está ligado nesta empresa: o preço do iFood não pode ser mudado pelo Regem.');
+    }
+    if (pares.some((x) => x.canal === '99food') && !(await precosNa99Ligado(this.db, tenantId))) {
+      throw new ConflictException('O preço na 99 não está ligado nesta empresa: ele não pode ser mudado pelo Regem.');
+    }
+    // A coluna de cada canal (nome fixo, nunca vindo do pedido).
+    const COLUNA: Record<CanalDePreco, string> = { regem: 'preco_venda', cardapio: 'preco_cardapio', ifood: 'preco_ifood', '99food': 'preco_99' };
+    const centavos = (v: unknown) => (v === null || v === undefined || v === '' ? null : Math.round(Number(v) * 100));
+    const { nome, mudaram } = await this.db.transaction(async (tx: any) => {
+      const r: any = await tx.execute(sql`
+        select nome, preco_venda::text as regem, preco_cardapio::text as cardapio, preco_ifood::text as ifood, preco_99::text as "99food",
+               preco_promocional::text as promo
+          from produto where id = ${id} and tenant_id = ${tenantId} and deleted_at is null
+         for update`);
+      const [antes] = (r?.rows ?? r ?? []) as Record<string, string | null>[];
+      if (!antes) throw new NotFoundException('Produto não encontrado');
+      const final = (c: CanalDePreco) => {
+        const par = pares.find((x) => x.canal === c);
+        return par ? par.para : antes[c];
+      };
+      // O par como vai FICAR (P-5: a promoção se mede contra o cardápio digital; em branco, contra o balcão).
+      if (pares.some((x) => x.canal === 'regem' || x.canal === 'cardapio')) {
+        const recusa = recusaDaPromocaoNoCardapio(final('regem'), final('cardapio'), antes.promo);
+        if (recusa) throw new BadRequestException(recusa);
+      }
+      const mudam = pares.filter((x) => centavos(antes[x.canal]) !== centavos(x.para)).map((x) => ({ ...x, de: duasCasas(antes[x.canal]) }));
+      if (mudam.length) {
+        await tx.execute(sql`
+          update produto
+             set ${sql.join(
+               mudam.map((x) => sql`${sql.raw(COLUNA[x.canal])} = ${x.para}::numeric`),
+               sql`, `,
+             )}, updated_at = now()
+           where id = ${id} and tenant_id = ${tenantId}`);
+      }
+      return { nome: String(antes.nome), mudaram: mudam };
+    });
+    if (mudaram.length) void this.flash.flashProdutos([id]);
+    for (const m of mudaram)
+      await this.auditoria.registrar({
+        tenantId,
+        atorId: ator.id,
+        atorPerfil: ator.perfil,
+        tipo: 'cadastro',
+        acao: 'mudou_preco_do_canal',
+        entidadeTipo: 'produto',
+        entidadeId: id,
+        detalhe: { nome, canal: m.canal, de: m.de, para: m.para },
+      });
+    return { mudaram: mudaram.map((m) => m.canal) };
   }
 
   /**

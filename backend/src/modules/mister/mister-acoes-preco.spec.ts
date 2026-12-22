@@ -10,6 +10,7 @@ import {
   ondeOPreco,
   ondeOPrecoFicou,
   paresDaMudanca,
+  paresGravados,
   precoDaAcao,
   precosEOnde,
   precosPedidos,
@@ -316,5 +317,58 @@ describe('Mister · um preço diferente em cada canal numa proposta só (2ª rev
     expect(canaisComOPreco({ precoVenda: '30.00', precoCardapio: '35.00' }, ['regem', 'cardapio'], alvo)).toEqual(['regem', 'cardapio']);
     // O cardápio em branco paga o do balcão (30): não é o 35 pedido.
     expect(canaisComOPreco({ precoVenda: '30.00', precoCardapio: null }, ['regem', 'cardapio'], alvo)).toEqual(['regem']);
+  });
+});
+
+describe('Mister · a nota e a execução saem do que será GRAVADO (3ª revisão de 22/12/2026, achado 5)', () => {
+  // O balcão e o cardápio (em branco) com o MESMO preço e o iFood com outro: algum par difere, mas o cardápio não é gravado.
+  const tres: MudancaDePreco = {
+    ...base,
+    nome: 'X-Burguer',
+    para: 30,
+    canais: [
+      { canal: 'regem', de: 28, para: 30 },
+      { canal: 'cardapio', de: 28, para: 30 },
+      { canal: 'ifood', de: 33, para: 35 },
+    ],
+    temPrecoNoCardapio: false,
+    precoNoCardapio: null,
+  };
+
+  it('paresGravados: o cardápio em branco com o preço do balcão fica de fora (continua seguindo o balcão); o resto vai como pedido', () => {
+    expect(paresGravados(paresDaMudanca(tres), true)).toEqual([
+      { canal: 'regem', para: 30 },
+      { canal: 'ifood', para: 35 },
+    ]);
+    // Com preço próprio no cardápio, ele é gravado mesmo igual ao balcão (é o que a pessoa pediu).
+    expect(paresGravados(paresDaMudanca(tres), false)).toEqual(paresDaMudanca(tres));
+    // Preços diferentes: o cardápio passa a ter o próprio — é gravado.
+    expect(
+      paresGravados(
+        [
+          { canal: 'regem', para: 30 },
+          { canal: 'cardapio', para: 35 },
+        ],
+        true,
+      ),
+    ).toEqual([
+      { canal: 'regem', para: 30 },
+      { canal: 'cardapio', para: 35 },
+    ]);
+    // Só o cardápio, sem o balcão: é gravado (não há balcão para ele seguir nesta mudança).
+    expect(paresGravados([{ canal: 'cardapio', para: 30 }], true)).toEqual([{ canal: 'cardapio', para: 30 }]);
+  });
+
+  it('a proposta e a página não dizem "passa a ter preço próprio" quando o cardápio não será gravado — dizem que ele segue o balcão', () => {
+    const r = resumoDoPreco(tres);
+    expect(r).toBe(
+      'Mudar o preço de "X-Burguer": no balcão (Regem) para R$ 30,00 (hoje R$ 28,00), no cardápio digital para R$ 30,00 (hoje R$ 28,00) e no iFood para R$ 35,00 (hoje R$ 33,00). O cardápio digital segue o balcão (está em branco lá) e passa junto a R$ 30,00.',
+    );
+    expect(r).not.toContain('preço próprio');
+    expect(apresentacaoDoPreco(tres).itens).not.toContain('Hoje o cardápio digital segue o balcão: ele passa a ter preço próprio.');
+    // O balcão e o cardápio com preços diferentes (o cardápio SERÁ gravado): a nota continua.
+    const diferente: MudancaDePreco = { ...tres, canais: [tres.canais[0], { canal: 'cardapio', de: 28, para: 32 }, tres.canais[2]] };
+    expect(resumoDoPreco(diferente)).toContain('Hoje o cardápio digital segue o balcão: ele passa a ter preço próprio.');
+    expect(resumoDoPreco(diferente)).not.toContain('passa junto');
   });
 });

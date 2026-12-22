@@ -59,6 +59,7 @@ import {
   reaisDaAcao,
   canaisComOPreco,
   ondeOPreco,
+  paresGravados,
   precosEOnde,
   precosPedidos,
   resolverPrecoPedido,
@@ -125,7 +126,7 @@ import { colunasDoApelido, numeroProcurado, procurarPeloNumero } from '../../com
 import { acharCampanha, gravarDadoInformado } from './mister-indicadores.leitura';
 import { ifoodPeloOrzuniLigado } from '../../common/ifood-pelo-orzuni';
 import { precosNa99Ligado } from '../../common/precos-na-99';
-import { sqlPrecoDoCardapio } from '../../common/preco-do-canal';
+import { recusaDaPromocaoNoCardapio, sqlPrecoDoCardapio } from '../../common/preco-do-canal';
 import {
   NOMES_DOS_DIAS,
   gravarHorariosDosDias,
@@ -2147,6 +2148,14 @@ export class MisterAcoesService implements OnModuleInit {
     };
     // Com o PIN da sessão vencido, o preço de hoje não aparece: nem na pergunta, nem na recusa de "já custa isso".
     if (e.verValores && canaisComOPreco(l, canais, paraDe).length === canais.length) return { erro: TEXTOS_DAS_ACOES.precoIgual(pr.nome, '', precosEOnde(pares)) };
+    // 3ª revisão, achado 4 (V74): o par balcão × cardápio conferido no ESTADO FINAL — o que será GRAVADO (`paresGravados`, a mesma
+    // função da execução) sobre o de hoje —, pela MESMA função da tela. Recusado aqui, nada é proposto: o PIN não é gasto num
+    // par que a gravação recusaria. A gravação confere de novo, com a linha travada (`ProdutoService.precosDosCanais`).
+    const gravados = paresGravados(pares, !temPrecoNoCardapio);
+    if (gravados.some((x) => x.canal === 'regem' || x.canal === 'cardapio')) {
+      const final = (c: 'regem' | 'cardapio') => gravados.find((x) => x.canal === c)?.para ?? (c === 'regem' ? l.precoVenda : l.precoCardapio);
+      if (recusaDaPromocaoNoCardapio(final('regem'), final('cardapio'), l.promocao)) return { erro: TEXTOS_DAS_ACOES.precoContraAPromocao(pr.nome) };
+    }
     return {
       id: pr.id,
       unidadeId: l.unidadeId ?? null,
@@ -2165,8 +2174,9 @@ export class MisterAcoesService implements OnModuleInit {
   }
 
   /**
-   * Lote 8: o preço pelo MESMO `ProdutoService.precoDoCanal` da Gestão do catálogo (ele audita o "de → para" e o gatilho põe o
-   * app na fila), um canal por vez. O desfecho sai do que ficou gravado, canal a canal.
+   * Lote 8: o preço pelo `ProdutoService.precosDosCanais` — as regras da Gestão do catálogo (a mesma conferência de cada valor e
+   * de cada canal, a auditoria do "de → para", o gatilho que põe o app na fila) com todos os canais numa gravação só, tudo ou nada
+   * (3ª revisão de 22/12/2026, achados 3 e 4). O desfecho sai do que ficou gravado, canal a canal.
    */
   private async aplicarPreco(
     p: { tenantId: string },
@@ -2182,7 +2192,6 @@ export class MisterAcoesService implements OnModuleInit {
       return mostrado?.para ?? a.precos?.find((x) => x.canal === c)?.precoNovo ?? a.mudanca?.para ?? a.precoNovo;
     };
     const pares = a.canais.map((canal) => ({ canal, para: alvoDe(canal) }));
-    const cent = (v: number) => Math.round(v * 100);
     const lerPrecos = async () =>
       linhas(
         await this.db.execute(sql`
@@ -2202,26 +2211,31 @@ export class MisterAcoesService implements OnModuleInit {
         );
       // A releitura vale para CADA par (achado 4): qualquer canal da mudança que mexeu pela tela para a proposta inteira.
       const mudou = a.mudanca.canais.some((x) => a.canais.includes(x.canal) && deAgora(x.canal) !== centavos(x.de));
-      // Mig 609 (V125): a mensagem disse se o cardápio digital seguia o balcão ou ficava com o preço próprio. Se isso mudou pela
-      // tela no meio, o efeito não é mais o que a pessoa viu: nada é gravado.
-      const disseOCardapio = a.mudanca.temPrecoNoCardapio !== undefined && a.canais.includes('regem') && !a.canais.includes('cardapio');
+      // Mig 609 (V125): a mensagem disse se o cardápio digital seguia o balcão ou ficava com o preço próprio — e, com o balcão na
+      // mudança, isso decide o que é gravado (`paresGravados`, achado 5 da 3ª revisão). Se mudou pela tela no meio, o efeito não é
+      // mais o que a pessoa viu: nada é gravado.
+      const disseOCardapio = a.mudanca.temPrecoNoCardapio !== undefined && a.canais.includes('regem');
       const mudouOCardapio = disseOCardapio && a.mudanca.temPrecoNoCardapio !== !emBranco(agora.precoCardapio);
       if (mudou || mudouOCardapio) return { feita: false, texto: TEXTOS_DAS_ACOES.precoMudouDesdeAPergunta(nome) };
     }
-    // "Os dois" com o MESMO preço e o cardápio digital em branco: ele segue o balcão — só o do balcão é gravado (o cardápio não
-    // ganha um preço próprio que ninguém pediu, e continua seguindo o balcão nas próximas mudanças). Com preços diferentes
-    // (achado 4), o cardápio passa a ter o preço próprio dele, como a mensagem disse.
-    const pular = (canal: CanalDoPreco) => canal === 'cardapio' && a.canais.includes('regem') && emBranco(agora.precoCardapio) && cent(alvoDe('cardapio')) === cent(alvoDe('regem'));
+    // O que é gravado sai da MESMA função das notas da proposta e da página do PIN (achado 5 da 3ª revisão, V125): o cardápio em
+    // branco com o mesmo preço do balcão continua seguindo o balcão (não ganha um preço próprio que ninguém pediu); com preços
+    // diferentes (achado 4), ele passa a ter o próprio, como a mensagem disse. O estado do cardápio é o que a mensagem mostrou
+    // (a releitura acima garante que é o de agora); a proposta guardada antes dele lê o de agora.
+    const cardapioEmBranco = a.mudanca?.temPrecoNoCardapio !== undefined ? !a.mudanca.temPrecoNoCardapio : emBranco(agora.precoCardapio);
+    const gravados = paresGravados(pares, cardapioEmBranco);
+    // Achados 3 e 4 da 3ª revisão (V118, V74): todos os pares numa gravação só, tudo ou nada, com o par balcão × cardápio conferido
+    // no ESTADO FINAL pela regra da tela — nunca um canal por vez (o balcão ficava gravado com o cardápio recusado, e o par válido
+    // era recusado pelo estado do meio).
     let motivo: string | null = null;
-    for (const { canal, para } of pares.filter((x) => !pular(x.canal))) {
-      try {
-        await this.produtos.precoDoCanal(p.tenantId, a.produtoId, canal, para, ator);
-      } catch (err: any) {
-        motivo = String(err?.response?.message ?? err?.message ?? 'o serviço recusou').slice(0, 200).replace(/[.\s]+$/, '');
-        this.logger.warn(`o preço do canal ${canal} não mudou: ${motivo}`);
-        break;
-      }
+    try {
+      await this.produtos.precosDosCanais(p.tenantId, a.produtoId, gravados.map(({ canal, para }) => ({ canal, valor: para })), ator);
+    } catch (err: any) {
+      motivo = String(err?.response?.message ?? err?.message ?? 'o serviço recusou').slice(0, 200).replace(/[.\s]+$/, '');
+      this.logger.warn(`o preço não mudou (${gravados.map((x) => x.canal).join(', ')}): ${motivo}`);
     }
+    // Recusada, a gravação não fez nada (tudo ou nada): a resposta diz isso, com o motivo — nunca "ficou em parte".
+    if (motivo) return { feita: false, texto: TEXTOS_DAS_ACOES.precoNaoMudou(nome, motivo) };
     const l = await lerPrecos();
     if (!l) return { feita: false, texto: 'o produto não foi encontrado. Nada foi feito.' };
     const certos = canaisComOPreco(l, a.canais, alvoDe);
@@ -2229,10 +2243,20 @@ export class MisterAcoesService implements OnModuleInit {
     // um preço por canal, os dois — cada um com o seu (achado 4).
     const temApp = a.canais.some((c) => c === 'ifood' || c === '99food');
     if (certos.length === a.canais.length) return { feita: true, texto: TEXTOS_DAS_ACOES.precoFeito(nome, '', precosEOnde(pares, emBranco(l.precoCardapio)), temApp) };
-    if (!certos.length) return { feita: false, texto: TEXTOS_DAS_ACOES.precoNaoMudou(nome, motivo) };
+    if (!certos.length) return { feita: false, texto: TEXTOS_DAS_ACOES.precoNaoMudou(nome, null) };
+    // Gravou, e a releitura não bate em todos (alguém mexeu logo depois): o que está gravado agora, canal a canal.
     return {
       feita: false,
-      texto: TEXTOS_DAS_ACOES.precoEmParte(nome, '', precosEOnde(pares.filter((x) => certos.includes(x.canal))), ondeOPreco(a.canais.filter((c) => !certos.includes(c))), motivo),
+      texto: TEXTOS_DAS_ACOES.precoEmParte(
+        nome,
+        '',
+        precosEOnde(
+          pares.filter((x) => certos.includes(x.canal)),
+          emBranco(l.precoCardapio),
+        ),
+        ondeOPreco(a.canais.filter((c) => !certos.includes(c))),
+        null,
+      ),
     };
   }
 

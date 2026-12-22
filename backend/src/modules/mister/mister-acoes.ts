@@ -513,6 +513,16 @@ export const paraDoCanal = (m: Pick<MudancaDePreco, 'para'>, c: Pick<PrecoNoCana
 export const paresDaMudanca = (m: Pick<MudancaDePreco, 'para' | 'canais'>): ParDoPreco[] => m.canais.map((c) => ({ canal: c.canal, para: paraDoCanal(m, c) }));
 /** Cada canal com um preço diferente ("30 no balcão e 35 no cardápio"): a mudança se descreve canal a canal. */
 const precosDiferentes = (m: Pick<MudancaDePreco, 'para' | 'canais'>) => new Set(paresDaMudanca(m).map((p) => centavosDoPreco(p.para))).size > 1;
+/**
+ * O que a mudança GRAVA (3ª revisão de 22/12/2026, achado 5): os pares pedidos, menos o do cardápio digital quando ele está em
+ * branco (segue o balcão) e o preço dele é o MESMO do balcão — ele continua seguindo o balcão, sem ganhar um preço próprio que
+ * ninguém pediu. A MESMA função decide as notas da proposta e da página do PIN (`notasDoPreco`), o par conferido contra a
+ * promoção antes de propor e o que a execução grava (V125: o link faz só o que a mensagem mostrou).
+ */
+export function paresGravados(pares: readonly ParDoPreco[], cardapioEmBranco: boolean): ParDoPreco[] {
+  const balcao = pares.find((p) => p.canal === 'regem');
+  return pares.filter((p) => !(p.canal === 'cardapio' && cardapioEmBranco && balcao && centavosDoPreco(p.para) === centavosDoPreco(balcao.para)));
+}
 /** O que a pessoa precisa saber antes do PIN: o salto grande (um zero a mais, a vírgula errada), a promoção e as outras lojas. */
 function notasDoPreco(m: MudancaDePreco): string[] {
   const notas: string[] = [];
@@ -521,7 +531,9 @@ function notasDoPreco(m: MudancaDePreco): string[] {
   if (comHoje.some((c) => paraDoCanal(m, c) >= c.de * 2)) notas.push('Atenção: é o dobro ou mais do preço de hoje.');
   else if (comHoje.some((c) => paraDoCanal(m, c) <= c.de / 2)) notas.push('Atenção: é a metade ou menos do preço de hoje.');
   const canais = m.canais.map((c) => c.canal);
-  const segue = cardapioSegueOBalcao(canais, m.temPrecoNoCardapio);
+  // O que SERÁ gravado (achado 5 da 3ª revisão): o cardápio em branco com o mesmo preço do balcão não é gravado — segue o balcão.
+  const gravados = paresGravados(paresDaMudanca(m), !m.temPrecoNoCardapio).map((p) => p.canal);
+  const segue = cardapioSegueOBalcao(gravados, m.temPrecoNoCardapio);
   const doBalcao = m.canais.find((c) => c.canal === 'regem');
   // A promoção vale no cardápio digital: a nota sai quando o preço DELE muda (pedido, ou junto com o balcão que ele segue).
   if (m.temPromocao && (canais.includes('cardapio') || segue))
@@ -534,8 +546,9 @@ function notasDoPreco(m: MudancaDePreco): string[] {
       `Muda só o preço no balcão. O cardápio digital tem preço próprio${m.precoNoCardapio != null ? ` (${reaisDaAcao(m.precoNoCardapio)})` : ''} e ` +
         'continua como está: ele muda em Cadastros › Cardápio ou em Delivery › Gestão do catálogo. Para mudar o dele também, peça o preço no cardápio digital.',
     );
-  // Achado 4: o balcão e o cardápio com preços DIFERENTES, e o cardápio hoje em branco — ele deixa de seguir o balcão.
-  if (canais.includes('regem') && canais.includes('cardapio') && !m.temPrecoNoCardapio && precosDiferentes(m))
+  // Achado 4: o balcão e o cardápio GRAVADOS juntos com o cardápio hoje em branco — só acontece com os dois preços diferentes
+  // (achado 5 da 3ª revisão: a nota sai do que será gravado, nunca de "algum par difere") — e ele deixa de seguir o balcão.
+  if (gravados.includes('regem') && gravados.includes('cardapio') && !m.temPrecoNoCardapio)
     notas.push('Hoje o cardápio digital segue o balcão: ele passa a ter preço próprio.');
   if (canais.includes('cardapio') && !canais.includes('regem'))
     notas.push(
@@ -1060,6 +1073,10 @@ export const TEXTOS_DAS_ACOES = {
   // Achado 4: com um preço por canal, o `preco` já vem com o canal de cada um (`precosEOnde`) e o `onde` vazio.
   precoIgual: (nome: string, preco: string, onde: string) => `"${nome}" já custa ${[preco, onde].filter(Boolean).join(' ')}. Nada muda.`,
   precoDoisNoMesmoCanal: (onde: string) => `Vieram dois preços diferentes ${onde}. Pergunte qual vale e proponha de novo com um preço só para cada canal.`,
+  // 3ª revisão de 22/12/2026, achado 4 (V74): o par como vai FICAR, pela mesma regra da tela — a promoção se mede contra o
+  // cardápio digital (P-5). Sem os R$, como a `precoQualNoRegem` (a recusa não é origem de valor — V132).
+  precoContraAPromocao: (nome: string) =>
+    `"${nome}" está em promoção, e a promoção tem de ficar menor que o preço em que ela vale: o do cardápio digital (ou o do balcão, quando o do cardápio está em branco). Com esses preços ela não ficaria. Nada foi proposto: diga isso à pessoa, sem acrescentar outro motivo — ela muda a promoção em Cadastros › Cardápio ou pede outro preço.`,
   // Mig 609 (achados 1, 6 e 8 da revisão): "no Regem" com preço próprio no cardápio digital — dois preços, a pessoa diz qual.
   // Sem os R$: a recusa não é origem de valor (o filtro de saída barraria o número repetido — V132).
   precoQualNoRegem: (nome: string) =>

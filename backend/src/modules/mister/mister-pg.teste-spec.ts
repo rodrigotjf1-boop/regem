@@ -135,6 +135,7 @@ import { TarefaInstanciaService } from '../tarefa/tarefa-instancia.service';
 import { TarefaDefService } from '../tarefa/tarefa-def.service';
 import { ProdutoService } from '../produto/produto.service';
 import { TEXTOS_DAS_ACOES } from './mister-acoes';
+import { recusaDaPromocaoNoCardapio } from '../../common/preco-do-canal';
 import { excluidosAntesDeLancar, soExcluidosNaContagem } from './mister-acoes-contagem';
 import { PROCEDIMENTO_DO_PEDIDO, TEXTOS_DO_PEDIDO } from './mister-pedido';
 import { PROCEDIMENTO_DA_TAREFA, TEXTOS_DAS_TAREFAS } from './mister-tarefas';
@@ -17252,15 +17253,18 @@ export function testesDoMisterComPostgres(): void {
           await propostasDasAcoes.autorizarPeloLink(cp, '1357');
           expect(await esperarFim(rp.proposta!.id)).toMatchObject({ situacao: 'nao_deu', resultado: 'o seu perfil não dá mais acesso à mudança de preço. Nada foi feito.' });
           expect(await precoHoje()).toBe(45);
-          // Um canal grava e o outro recusa: "não deu", dizendo o que ficou e o que não mudou.
+          // Um canal recusa (o iFood desligado na empresa): tudo ou nada (3ª revisão, achado 3, V118) — o balcão também não é
+          // gravado, e a resposta diz o motivo. Antes, o balcão ficava com R$ 48,00 e o iFood não mudava.
           const rm = await ferramentas.executar(e, 'propor_acao', { ...en, precoNovo: 48 });
           await q(`update mister_proposta set parametros = parametros || '{"canais":["regem","ifood"]}'::jsonb where id = $1`, [rm.proposta!.id]);
           const cm = codigo(await propostasDasAcoes.enviarLink(rm.proposta!.id, pessoa.ana, tel, rm.proposta!.pergunta));
           await propostasDasAcoes.autorizarPeloLink(cm, '2580');
           const parte = await esperarFim(rm.proposta!.id);
           expect(parte.situacao).toBe('nao_deu');
-          expect(parte.resultado).toContain('ficou com R$ 48,00 no balcão (Regem), mas não mudou no iFood');
-          expect(await precoHoje()).toBe(48);
+          expect(parte.resultado).toBe(
+            TEXTOS_DAS_ACOES.precoNaoMudou('Lote8 X-Bacon', 'O iFood pelo Orzuni não está ligado nesta empresa: o preço do iFood não pode ser mudado pelo Regem'),
+          );
+          expect(await precoHoje()).toBe(45);
 
           // Mig 609 (achados 1, 6 e 8 da revisão): os dois preços do Regem — o do balcão e o do cardápio digital.
           const precos = async () => {
@@ -17283,10 +17287,10 @@ export function testesDoMisterComPostgres(): void {
             'Mudar o preço de "Lote8 X-Bacon" para R$ 55,00 no cardápio digital (hoje R$ 52,00). Muda só o preço no cardápio digital: o do balcão continua como está.',
           );
           expect(await autorizar(rc)).toMatchObject({ situacao: 'feita', resultado: '"Lote8 X-Bacon" agora custa R$ 55,00 no cardápio digital.' });
-          expect(await precos()).toEqual({ balcao: 48, cardapio: 55 });
+          expect(await precos()).toEqual({ balcao: 45, cardapio: 55 });
           // "No balcão" dito: grava só o preco_venda; a proposta avisa que o do cardápio fica.
           const rb = await ferramentas.executar(e, 'propor_acao', { ...en, canais: ['balcao'], precoNovo: 49 });
-          expect(rb.dados.oQueVouFazer).toContain('no balcão (Regem) (hoje R$ 48,00). Muda só o preço no balcão. O cardápio digital tem preço próprio (R$ 55,00)');
+          expect(rb.dados.oQueVouFazer).toContain('no balcão (Regem) (hoje R$ 45,00). Muda só o preço no balcão. O cardápio digital tem preço próprio (R$ 55,00)');
           expect(await autorizar(rb)).toMatchObject({ situacao: 'feita', resultado: '"Lote8 X-Bacon" agora custa R$ 49,00 no balcão (Regem).' });
           expect(await precos()).toEqual({ balcao: 49, cardapio: 55 });
           // Os dois: grava as duas colunas.
@@ -17355,6 +17359,94 @@ export function testesDoMisterComPostgres(): void {
           await q(`delete from perfil_acesso where id = $1`, [perfilDoPreco]);
           await q(`delete from produto_variacao where produto_id = $1`, [comVariacao]);
           await q(`delete from produto where id = any($1::uuid[])`, [[prod, comVariacao]]);
+        }
+      });
+
+      it('lote 8, 3ª revisão: os pares numa gravação só (tudo ou nada), o par final contra a promoção e a nota pelo que será gravado', async () => {
+        const tel = telefone();
+        await ligar('ana', tel);
+        const pinsAntes = await q(`select id, pin_hash from colaborador where id = $1`, [pessoa.ana]);
+        await q(`update colaborador set pin_hash = $2 where id = $1`, [pessoa.ana, bcrypt.hashSync('2580', 4)]);
+        const NOME = 'Lote8r3 X-Salada';
+        const [{ id: prod }] = await q(`insert into produto (tenant_id, unidade_id, nome, preco_venda) values ($1, $2, $3, 32) returning id::text as id`, [A, lojaDeA, NOME]);
+        const codigo = (url: string | null) => /\/m\/([A-Za-z0-9_-]{32})$/.exec(String(url))?.[1] ?? '';
+        const precos = async () => {
+          const [x] = await q(`select preco_venda::text as v, preco_cardapio::text as c from produto where id = $1`, [prod]);
+          return { balcao: Number(x.v), cardapio: x.c === null ? null : Number(x.c) };
+        };
+        const autorizar = async (rx: any) => {
+          const cx = codigo(await propostasDasAcoes.enviarLink(rx.proposta!.id, pessoa.ana, tel, rx.proposta!.pergunta));
+          await propostasDasAcoes.autorizarPeloLink(cx, '2580');
+          return esperarFim(rx.proposta!.id);
+        };
+        const comPares = (balcao: number, cardapio: number) => ({
+          acao: 'mudar_preco',
+          produto: NOME,
+          precos: [
+            { canal: 'balcao', precoNovo: balcao },
+            { canal: 'cardapio digital', precoNovo: cardapio },
+          ],
+        });
+        try {
+          const e = (await ferramentas.escopo(A, pessoa.ana, tel))!;
+
+          // Achado 4 (V74): o par balcão × cardápio conferido no ESTADO FINAL, pela regra da tela. Em promoção por R$ 31 com o
+          // cardápio em branco, o balcão desce a R$ 30 e o cardápio sobe a R$ 35: o par final vale (a promoção se mede contra o
+          // cardápio, 31 < 35). Antes, o balcão era gravado sozinho primeiro, conferido contra a promoção como se o cardápio fosse
+          // segui-lo, e o par válido era recusado depois do PIN.
+          await q(`update produto set preco_venda = 32, preco_cardapio = null, preco_promocional = 31 where id = $1`, [prod]);
+          const rpromo = await ferramentas.executar(e, 'propor_acao', comPares(30, 35));
+          expect(rpromo.ok).toBe(true);
+          expect(await autorizar(rpromo)).toMatchObject({ situacao: 'feita', resultado: `"${NOME}" agora custa R$ 30,00 no balcão (Regem) e R$ 35,00 no cardápio digital.` });
+          expect(await precos()).toEqual({ balcao: 30, cardapio: 35 });
+          // O par final que a promoção não aceita (o cardápio a R$ 30 com a promoção a R$ 31): nada é proposto — o PIN não é gasto
+          // num par que a gravação recusaria. A recusa não leva R$ (V132).
+          const contra = await ferramentas.executar(e, 'propor_acao', comPares(35, 30));
+          expect(contra).toMatchObject({ ok: false, dados: { erro: TEXTOS_DAS_ACOES.precoContraAPromocao(NOME) } });
+          expect(contra.proposta).toBeUndefined();
+          expect(await precos()).toEqual({ balcao: 30, cardapio: 35 });
+
+          // Achado 3 (V118): os pares numa gravação só, tudo ou nada. A promoção mudou pela tela entre a pergunta e o PIN e o par
+          // final não vale mais: NADA é gravado — antes, o balcão ficava com R$ 35 e o cardápio em branco passava a cobrar esse
+          // preço novo, enquanto a confirmação dizia que o cardápio não mudou.
+          await q(`update produto set preco_venda = 32, preco_cardapio = null, preco_promocional = null where id = $1`, [prod]);
+          const rtudo = await ferramentas.executar(e, 'propor_acao', comPares(35, 34));
+          expect(rtudo.ok).toBe(true);
+          await q(`update produto set preco_promocional = 34.5 where id = $1`, [prod]);
+          expect(await autorizar(rtudo)).toMatchObject({
+            situacao: 'nao_deu',
+            resultado: TEXTOS_DAS_ACOES.precoNaoMudou(NOME, recusaDaPromocaoNoCardapio(35, 34, '34.5')!.replace(/[.\s]+$/, '')),
+          });
+          expect(await precos()).toEqual({ balcao: 32, cardapio: null });
+
+          // Achado 5 (V125): a nota e a execução saem da MESMA função (`paresGravados`). O balcão e o cardápio (em branco) com o
+          // MESMO preço e o iFood com outro: o cardápio não é gravado — continua seguindo o balcão —, e a proposta não diz que ele
+          // "passa a ter preço próprio" (antes dizia, por algum par diferir, e a execução pulava o cardápio).
+          await q(`update produto set preco_venda = 28, preco_cardapio = null, preco_promocional = null, no_ifood = true, preco_ifood = 33 where id = $1`, [prod]);
+          await q(
+            `insert into entitlement (id, tenant_id, modulo, ativo) values ($1, $2, 'ifood_pelo_orzuni', true) on conflict (id) do update set ativo = true`,
+            [idEntitlement(A, 'ifood_pelo_orzuni'), A],
+          );
+          const r5 = await ferramentas.executar(e, 'propor_acao', {
+            acao: 'mudar_preco',
+            produto: NOME,
+            precos: [
+              { canal: 'balcao', precoNovo: 30 },
+              { canal: 'cardapio digital', precoNovo: 30 },
+              { canal: 'ifood', precoNovo: 35 },
+            ],
+          });
+          expect(r5.dados.oQueVouFazer).toBe(
+            `Mudar o preço de "${NOME}": no balcão (Regem) para R$ 30,00 (hoje R$ 28,00), no cardápio digital para R$ 30,00 (hoje R$ 28,00) e no iFood para R$ 35,00 (hoje R$ 33,00). O cardápio digital segue o balcão (está em branco lá) e passa junto a R$ 30,00.`,
+          );
+          expect(r5.dados.oQueVouFazer).not.toContain('preço próprio');
+          expect((await autorizar(r5)).situacao).toBe('feita');
+          expect(await precos()).toEqual({ balcao: 30, cardapio: null });
+          expect(Number((await q(`select preco_ifood from produto where id = $1`, [prod]))[0].preco_ifood)).toBe(35);
+        } finally {
+          await q(`delete from entitlement where id = $1`, [idEntitlement(A, 'ifood_pelo_orzuni')]);
+          for (const x of pinsAntes) await q(`update colaborador set pin_hash = $2 where id = $1`, [x.id, x.pin_hash]);
+          await q(`delete from produto where id = $1`, [prod]);
         }
       });
 

@@ -22,22 +22,61 @@ export const ELOS_DA_CADEIA = 50;
  *     (cada elo medido por si: o `deleted_at` da antecessora × o `created_at` da sucessora — os dois do relógio da loja na mesma
  *     transação). Entre várias, vence a do mesmo código, depois a dos mesmos atributos (a grade tamanho × cor), depois a do mesmo
  *     nome — o nome sozinho nunca desempata duas de mesmo nome —, depois a viva, a apagada mais recente e o id (V168). As irmãs
- *     criadas junto com ela nunca são antecessoras; outra nova DESTE envio só é, se nasceu antes (a cadeia).
+ *     criadas junto com ela nunca são antecessoras; outra nova DESTE envio só é, se nasceu antes (a cadeia); e, se ela já chega
+ *     apagada, a que nasceu no instante da exclusão dela (ou depois) é a sucessora, nunca a antecessora.
  *  2. DEPOIS decide: herda o preço do cardápio da antecessora como ele está. Se a antecessora está em branco, a nova fica em
  *     branco — o preço que alguém tirou daqui fica tirado, nunca volta um mais antigo. Se a antecessora é outra nova deste envio,
  *     segue a cadeia até a primeira que não é (a do meio herda também), até `ELOS_DA_CADEIA` elos.
- * Só a linha nova: a que já existia aqui nunca é tocada, e a cópia de um produto inteiro feita na loja antiga não tem de quem
- * herdar (nasce com o do balcão — P-3; RELEASES).
+ *  3. E PARA A FRENTE (3ª revisão de 22/12/2026, achado 2): o envio vai em páginas, na ordem `(updated_at, id)`, e a variação
+ *     apagada num salvamento tem o MESMO `updated_at` da que nasceu nele (a mesma transação na loja) — o id aleatório desempata, e
+ *     o corte da página pode levar a sucessora numa página e a antecessora na seguinte. A sucessora chegou sem de quem herdar e
+ *     ficou em branco; quando a antecessora chega (apagada) e herda, a regra 1–2 roda de novo para a sucessora que já está aqui —
+ *     em branco, INTOCADA desde que nasceu (`updated_at = created_at`: ninguém a mexeu depois), do mesmo produto, de mesmo nome
+ *     ou código, criada até 10 minutos da exclusão da antecessora — e ela herda só se a antecessora escolhida é uma deste envio.
+ * Só a linha nova (ou a sucessora intocada do item 3): a que já existia aqui e foi mexida nunca é tocada, e a cópia de um produto
+ * inteiro feita na loja antiga não tem de quem herdar (nasce com o do balcão — P-3; RELEASES).
  *
- * Uma instrução só, set-based para o lote inteiro (V39): a antecessora de cada nova por `distinct on`, a cadeia por CTE recursiva.
- * Roda na MESMA transação do envio (marcada `regem.sync`: o carimbo não anda e não há eco). Devolve os ids que herdaram.
+ * Set-based para o lote inteiro (V39), com um número fixo de instruções por envio: a antecessora de cada nova por `distinct on`,
+ * a cadeia por CTE recursiva, as sucessoras numa consulta só e a mesma regra para elas. Roda na MESMA transação do envio
+ * (marcada `regem.sync`: o carimbo não anda e não há eco). Devolve os ids que herdaram.
  */
 export async function herdarPrecoDoCardapioDasVariacoes(tx: any, tenantId: string, idsNovos: readonly string[]): Promise<string[]> {
   if (!idsNovos.length) return [];
+  const herdaram = await herdarDasAntecessoras(tx, tenantId, idsNovos, null);
+  // Item 3: as sucessoras que já estão aqui, de cada nova que chegou APAGADA e tem o preço do cardápio agora.
+  const s: any = await tx.execute(sql`
+    select distinct s.id::text as id
+      from produto_variacao nv
+      join produto_variacao s
+        on s.tenant_id = nv.tenant_id
+       and s.produto_id = nv.produto_id
+       and s.id <> nv.id
+       and s.preco_cardapio is null
+       and s.updated_at = s.created_at
+       and s.created_at between nv.deleted_at - interval '10 minutes' and nv.deleted_at + interval '10 minutes'
+       and (lower(btrim(s.nome)) = lower(btrim(nv.nome))
+            or (nullif(btrim(nv.codigo), '') is not null and btrim(s.codigo) = btrim(nv.codigo)))
+     where nv.tenant_id = ${tenantId}
+       and nv.id = any(${`{${idsNovos.join(',')}}`}::uuid[])
+       and nv.deleted_at is not null
+       and nv.preco_cardapio is not null
+       and s.id <> all(${`{${idsNovos.join(',')}}`}::uuid[])`);
+  const sucessoras = ((s?.rows ?? s) as any[]).map((x) => String(x.id));
+  const adiante = sucessoras.length ? await herdarDasAntecessoras(tx, tenantId, sucessoras, idsNovos) : [];
+  return [...herdaram, ...adiante];
+}
+
+/**
+ * A regra 1–2 para as variações `ids` (em branco): cada uma acha a antecessora imediata e herda dela, seguindo a cadeia pelas
+ * outras de `ids`. Com `raizes`, só herda a que chegou a uma delas (a sucessora do item 3 herda da antecessora DESTE envio, nunca
+ * de outra que já estava aqui e ela não quis).
+ */
+async function herdarDasAntecessoras(tx: any, tenantId: string, ids: readonly string[], raizes: readonly string[] | null): Promise<string[]> {
+  const idsNovos = ids;
   const r: any = await tx.execute(sql`
     with recursive
     novas as (
-      select id, produto_id, nome, codigo, atributos, created_at
+      select id, produto_id, nome, codigo, atributos, created_at, deleted_at
         from produto_variacao
        where tenant_id = ${tenantId}
          and id = any(${`{${idsNovos.join(',')}}`}::uuid[])
@@ -59,6 +98,9 @@ export async function herdarPrecoDoCardapioDasVariacoes(tx: any, tenantId: strin
          and (lower(btrim(s.nome)) = lower(btrim(nv.nome))
               or (nullif(btrim(nv.codigo), '') is not null and btrim(s.codigo) = btrim(nv.codigo)))
          and (not exists (select 1 from novas x where x.id = s.id) or s.created_at < nv.created_at)
+         -- A que nasceu quando ESTA foi apagada (ou depois) é a sucessora dela, nunca a antecessora — a viva que já está aqui de
+         -- outra página do envio (item 3) não pode vencer por ser viva.
+         and (nv.deleted_at is null or s.created_at < nv.deleted_at)
        order by nv.id,
                 -- coalesce: o código em branco de um lado dá nulo, e o nulo viria PRIMEIRO no "desc"
                 coalesce(nullif(btrim(nv.codigo), '') is not null and btrim(s.codigo) = btrim(nv.codigo), false) desc,
@@ -86,6 +128,7 @@ export async function herdarPrecoDoCardapioDasVariacoes(tx: any, tenantId: strin
        and n.preco_cardapio is null
        and not c.anterior_nova
        and c.preco_cardapio is not null
+       ${raizes ? sql`and c.anterior = any(${`{${raizes.join(',')}}`}::uuid[])` : sql``}
     returning n.id`);
   return ((r?.rows ?? r) as any[]).map((x) => String(x.id));
 }
