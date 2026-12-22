@@ -92,6 +92,10 @@ export const relogioDaBusca = { esperar: (ms: number) => new Promise<void>((r) =
  * o bairro que o CLIENTE disse e a cidade da loja; sem achar, a rua e o número só com a cidade. Nunca o bairro da LOJA: a
  * rua do bairro vizinho buscada no bairro da loja não existe para o mapa, e o pedido era perdido com o cliente dentro da área. A região
  * em volta da loja (o ponto dela) segura a rua de mesmo nome em outra cidade.
+ *
+ * `semOBairro`: o cliente disse o bairro e só a busca SEM ele achou — pode ser a rua de mesmo nome em outro bairro da cidade
+ * (a revisão de 22/12): o chamador não conclui "fora da área" por esse ponto. `certa`: o mapa respondeu a todas as buscas
+ * feitas; com uma queda ou o limite do Nominatim no meio, o "não achou" não é "a rua não existe".
  */
 export async function pontoDoEndereco(p: {
   ruaENumero: string;
@@ -99,24 +103,30 @@ export async function pontoDoEndereco(p: {
   cidade?: string | null;
   estado?: string | null;
   regiao?: Regiao;
-}): Promise<{ ponto: Ponto | null; buscouNoMapa: boolean }> {
-  const tentativas = [
-    ...(String(p.bairro ?? '').trim() ? [montarEndereco([p.ruaENumero, p.bairro, p.cidade, p.estado])] : []),
-    montarEndereco([p.ruaENumero, p.cidade, p.estado]),
-  ];
-  let buscouAgora = false;
-  for (const q of [...new Set(tentativas)]) {
-    if (buscouAgora) await relogioDaBusca.esperar(ESPERA_ENTRE_BUSCAS_MS);
+}): Promise<{ ponto: Ponto | null; buscouNoMapa: boolean; semOBairro: boolean; certa: boolean }> {
+  const comBairro = String(p.bairro ?? '').trim() ? montarEndereco([p.ruaENumero, p.bairro, p.cidade, p.estado]) : null;
+  const tentativas = [...new Set([comBairro, montarEndereco([p.ruaENumero, p.cidade, p.estado])].filter((q): q is string => !!q))];
+  let buscou = false;
+  let certa = true;
+  for (const q of tentativas) {
+    if (buscou && !naMemoria(q, p.regiao ?? null)) await relogioDaBusca.esperar(ESPERA_ENTRE_BUSCAS_MS);
     const r = await consultar(q, p.regiao ?? null);
-    buscouAgora = !r.daMemoria;
-    if (r.ponto) return { ponto: r.ponto, buscouNoMapa: buscouAgora };
+    buscou = buscou || !r.daMemoria;
+    if (!r.certa) certa = false;
+    if (r.ponto) return { ponto: r.ponto, buscouNoMapa: buscou, semOBairro: !!comBairro && q !== comBairro, certa: true };
   }
-  return { ponto: null, buscouNoMapa: buscouAgora };
+  return { ponto: null, buscouNoMapa: buscou, semOBairro: false, certa };
 }
+
+const naMemoria = (q: string, regiao: Regiao) => {
+  const g = memoria.get(urlDaBusca(q, regiao).slice(NOMINATIM.length).toLowerCase());
+  return !!g && g.ate > Date.now();
+};
 
 /**
  * O ponto do BAIRRO (o centro que o mapa dá para o nome), na região da loja — para a área pelo bairro. `depoisDeBuscar`:
- * a conferência acabou de ir ao mapa (espera a vez, a mesma política de 1 por segundo).
+ * a conferência acabou de ir ao mapa (espera a vez, a mesma política de 1 por segundo). `certa`: o mapa respondeu (achou ou
+ * disse que não existe); a queda e o limite não são resposta.
  */
 export async function pontoDoBairro(p: {
   bairro: string;
@@ -124,12 +134,12 @@ export async function pontoDoBairro(p: {
   estado?: string | null;
   regiao?: Regiao;
   depoisDeBuscar?: boolean;
-}): Promise<Ponto | null> {
-  if (String(p.bairro ?? '').trim().length < 3) return null;
+}): Promise<{ ponto: Ponto | null; certa: boolean }> {
+  if (String(p.bairro ?? '').trim().length < 3) return { ponto: null, certa: true };
   const q = montarEndereco([p.bairro, p.cidade, p.estado]);
-  if (p.depoisDeBuscar && !memoria.has(urlDaBusca(q, p.regiao ?? null).slice(NOMINATIM.length).toLowerCase()))
-    await relogioDaBusca.esperar(ESPERA_ENTRE_BUSCAS_MS);
-  return (await consultar(q, p.regiao ?? null)).ponto;
+  if (p.depoisDeBuscar && !naMemoria(q, p.regiao ?? null)) await relogioDaBusca.esperar(ESPERA_ENTRE_BUSCAS_MS);
+  const r = await consultar(q, p.regiao ?? null);
+  return { ponto: r.ponto, certa: r.certa };
 }
 
 // Monta uma string de endereço para geocode a partir de partes (ignora vazios).

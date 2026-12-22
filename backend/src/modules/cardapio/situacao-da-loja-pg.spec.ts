@@ -209,6 +209,21 @@ descrever('a loja está atendendo agora? (Postgres)', () => {
     expect((await cardapio.situacaoConferida(token, true)).veredito).toBe('fechada');
   });
 
+  // A revisão de 22/12 (ERR-1873): a pausa que o REGEM fez na 99 volta pelo shopStatus da própria 99 — ela continua sendo a
+  // pausa do Regem e fecha o atendimento mesmo com o servidor da loja com sinal (só a 99 fechada por ela mesma não fecha).
+  it('a pausa do Regem só na 99, avisada de volta pela 99, fecha mesmo com o servidor com sinal (ERR-1873)', async () => {
+    const ate = new Date(Date.now() + 30 * 60_000).toISOString();
+    await q(`insert into pausa_canal (id, tenant_id, unidade_id, canal, ate, motivo, externo_situacao) values (gen_random_uuid(),$1,$2,'food99',$3,'energia','aplicada')`, [T, U, ate]);
+    await food99.processarWebhook(aviso({ biz_status: 2, sub_biz_status: 2 }, Math.floor(Date.now() / 1000)));
+    await batida(1);
+    const s = await cardapio.situacaoConferida(token, true);
+    expect(s.veredito).toBe('fechada');
+    expect(s.canais).toEqual([expect.objectContaining({ nome: '99', situacao: expect.stringContaining('pausada pelo Regem') })]);
+    // A 99 reabriu por ela (o aviso mais novo diz aberta): um aplicativo aberto basta, com ou sem a pausa gravada.
+    await food99.processarWebhook(aviso({ biz_status: 1, sub_biz_status: 1 }, Math.floor(Date.now() / 1000) + 1));
+    expect((await cardapio.situacaoConferida(token, true)).veredito).toBe('aberta');
+  });
+
   it('situação da 99 com mais de 12 h não conta; sem aplicativo e o servidor sem sinal → incerta', async () => {
     const velha = new Date(Date.now() - 13 * 3_600_000).toISOString();
     await q(`update integracao set config = config || jsonb_build_object('situacaoDaLoja', jsonb_build_object('estado','fechada','em',$2::text)) where tenant_id = $1`, [T, velha]);

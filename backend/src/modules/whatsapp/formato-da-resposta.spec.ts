@@ -12,6 +12,8 @@ import {
   localizacaoDaLoja,
   separarCardapio,
   separarLocal,
+  CAMINHO_DA_LOCALIZACAO,
+  comOCaminhoDaLocalizacao,
   separarPrint,
   separarReacao,
   urlDoPrint,
@@ -208,6 +210,16 @@ describe('formato da resposta do robô (17/11/2026)', () => {
       expect(separarLocal('Ficamos na Rua A.\nLOCAL: loja\nLOCAL: pedir')).toEqual({ texto: 'Ficamos na Rua A.', local: true, pedirLocal: true });
       // "pedir" no meio de uma frase da linha não é a marca
       expect(separarLocal('Veja.\nLOCAL: vou pedir depois')).toEqual({ texto: 'Veja.', local: false, pedirLocal: false });
+    });
+
+    // A revisão de 22/12: sem o botão (conexão por QR, ou a Meta recusou), o "me manda a localização" diz COMO mandar.
+    it('sem o botão, o texto ganha o caminho escrito uma vez; com o botão, fica como está', () => {
+      expect(comOCaminhoDaLocalizacao('Me manda a sua localização?', true)).toBe(`Me manda a sua localização?\n\n${CAMINHO_DA_LOCALIZACAO}`);
+      expect(comOCaminhoDaLocalizacao('Me manda a sua localização?', false)).toBe('Me manda a sua localização?');
+      const ja = comOCaminhoDaLocalizacao('Me manda?', true);
+      expect(comOCaminhoDaLocalizacao(ja, true)).toBe(ja); // nunca duas vezes
+      expect(comOCaminhoDaLocalizacao('', true)).toBe(CAMINHO_DA_LOCALIZACAO);
+      expect(CAMINHO_DA_LOCALIZACAO).toMatch(/Localização/);
     });
 
     it('as coordenadas do cadastro: com nome e endereço; vazias, fora do mapa ou 0,0 = nada', () => {

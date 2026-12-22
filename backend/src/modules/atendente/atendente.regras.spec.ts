@@ -1139,6 +1139,21 @@ describe('o "Prepara a resposta"', () => {
     expect(prepararResposta({ bruto, msg: { ...msgTexto, impaciente: { seguidas: 3, audio: true } }, pergunta: 'cadê? responde por escrito', tomDoCliente: '' }).falar).toBe(false);
     expect(prepararResposta({ bruto, msg: { ...msgTexto, impaciente: { seguidas: 3, audio: true } }, pergunta: 'cadê??', tomDoCliente: '', responderEmAudio: false }).falar).toBe(false);
   });
+  // A revisão de 22/12 (ERR-1873): "LOCAL: pedir" era FALADA no áudio e o botão da localização não saía — as linhas do envio
+  // (LOCAL, PRINT, CARDAPIO) nunca entram na fala e seguem no texto junto da voz, onde o envio as transforma.
+  it('áudio: as linhas do envio não são faladas e seguem no texto junto da voz', () => {
+    const msg = { ...msgTexto, tipo: 'audio' };
+    const p = prepararResposta({ bruto: 'Não achei a sua rua no mapa. Me manda a sua localização?\nLOCAL: pedir', msg, pergunta: 'rua das flores 10', tomDoCliente: '' });
+    expect(p.falar).toBe(true);
+    expect(p.falado).toBe('Não achei a sua rua no mapa. Me manda a sua localização?');
+    expect(p.textoJuntoDaVoz).toBe('LOCAL: pedir');
+    const varias = prepararResposta({ bruto: 'Olha o nosso cardápio.\nCARDAPIO: imagem\nPRINT: carrinho\nLOCAL: loja', msg, pergunta: 'manda o cardápio', tomDoCliente: '' });
+    expect(varias.falado).toBe('Olha o nosso cardápio.');
+    expect(varias.textoJuntoDaVoz.split('\n')).toEqual(['PRINT: carrinho', 'LOCAL: loja', 'CARDAPIO: imagem']);
+    // Por escrito (pediu escrito ou a fala foi cortada), o texto inteiro já leva as linhas — não se repete.
+    const escrito = prepararResposta({ bruto: 'Me manda a sua localização?\nLOCAL: pedir', msg, pergunta: 'responde por escrito', tomDoCliente: '' });
+    expect(escrito.falar).toBe(false);
+  });
   it('a fala longa é cortada no fim de uma frase e vai também por escrito', () => {
     const msg = { ...msgTexto, tipo: 'audio' };
     const p = prepararResposta({ bruto: 'Uma frase completa sobre o lanche da casa. '.repeat(30), msg, pergunta: 'conta', tomDoCliente: 'neutro' });

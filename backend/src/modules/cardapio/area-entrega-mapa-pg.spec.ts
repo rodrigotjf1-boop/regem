@@ -217,6 +217,54 @@ descrever('área de entrega desenhada no mapa (Postgres)', () => {
     }
   });
 
+  // A revisão de 22/12 (ERR-1873): a lista antiga de bairros só vale quando o mapa responde que não conhece o bairro; a rua
+  // achada só SEM o bairro do cliente (a de mesmo nome noutro bairro) nunca decide "fora da área" sozinha.
+  it('o bairro fora das áreas e o mapa sem resposta não usam a lista; a rua achada só sem o bairro segue o bairro', async () => {
+    const l = await loja();
+    await ligarMapa(l);
+    for (const nome of ['Jardim Tres', 'Jardim Quatro'])
+      await q(`insert into cardapio_bairro (tenant_id, unidade_id, nome, taxa, ativo) values ($1,$2,$3,9,true)`, [l.t, l.u, nome]);
+    const fetchAntes = global.fetch;
+    const esperarAntes = relogioDaBusca.esperar;
+    esquecerBuscasDoMapa();
+    relogioDaBusca.esperar = async () => undefined;
+    const LONGE = { lat: -21.77, lng: -43.27 }; // fora de todas as áreas
+    const resposta: Record<string, 'erro' | { lat: number; lng: number }> = {
+      'Jardim Tres': LONGE, // o mapa acha o bairro, fora das áreas
+      'Jardim Quatro': 'erro', // o mapa não responde
+      'Jardim Um': em(0.009, 0.012), // o centro do bairro na área de cima com pedido mínimo (taxa 7)
+      'Rua Homonima, 5': LONGE, // só sem o bairro: a rua de mesmo nome longe
+      'Rua Gemea, 6': em(0.001, 0.001), // só sem o bairro: noutra área (taxa 5)
+      'Rua Irma, 7': em(0.009, 0.012), // só sem o bairro: na mesma área do bairro
+    };
+    (global as any).fetch = async (url: string) => {
+      const r = resposta[new URL(url).searchParams.get('q') ?? ''];
+      if (r === 'erro') throw new Error('rede caiu');
+      return { ok: true, json: async () => (r ? [{ lat: String(r.lat), lon: String(r.lng) }] : []) } as any;
+    };
+    try {
+      const pedir = (rua: string, numero: string, bairro: string) =>
+        cardapio.receberPedido(l.token, {
+          tipo: 'entrega', cliente: 'Cliente de teste', telefone: `55219${Math.floor(10000000 + Math.random() * 89999999)}`, rua, numero,
+          bairro, referencia: 'portão verde', formaPagamento: 'Pix', itens: [{ produtoId: l.lanche, quantidade: 2 } as any],
+        } as any);
+      for (const bairro of ['Jardim Tres', 'Jardim Quatro'])
+        await expect(pedir('Rua Sem Mapa', '10', bairro)).rejects.toMatchObject({ response: expect.objectContaining({ code: 'ENDERECO_NAO_ENCONTRADO' }) });
+      await pedir('Rua Homonima', '5', 'Jardim Um'); // antes: "fora da área" pela rua de mesmo nome
+      await pedir('Rua Gemea', '6', 'Jardim Um'); // o ponto noutra área: vale o bairro
+      await pedir('Rua Irma', '7', 'Jardim Um'); // o ponto e o bairro na mesma área: vale o ponto
+      expect((await pedidos(l)).map((p) => [p.taxa, p.endereco_bairro])).toEqual([
+        [7, 'Jardim Um (conferir o endereço)'],
+        [7, 'Jardim Um (conferir o endereço)'],
+        [7, 'Olaria'],
+      ]);
+    } finally {
+      (global as any).fetch = fetchAntes;
+      relogioDaBusca.esperar = esperarAntes;
+      esquecerBuscasDoMapa();
+    }
+  });
+
   it('o cardápio público manda só as áreas no ar, sem o nome, e só no modo mapa', async () => {
     const l = await loja();
     await cardapio.setAreas(l.t, l.u, AREAS);

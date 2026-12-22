@@ -7,7 +7,7 @@ import {
   lerResposta,
   menuNumerado,
 } from './robo-resposta.service';
-import { semFormatacao, urlDoPrint } from './formato-da-resposta';
+import { CAMINHO_DA_LOCALIZACAO, semFormatacao, urlDoPrint } from './formato-da-resposta';
 import { corpoDaReacao } from './whatsapp-cloud.service';
 import { corpoDaReacaoEvolution } from './whatsapp.service';
 import { MARCA_DA_RESPOSTA_SEGURADA, entregarSegurando, esquecerAndamentos } from './resposta-em-andamento';
@@ -546,7 +546,8 @@ describe('resposta do robô — formato, reação e balões (17/11/2026)', () =>
         throw new Error('(#131009) Parameter value is not valid');
       };
       const r2: any = await recusada.svc.responder(SENHA, { phoneNumberId: 'p1', para: TEL, texto });
-      expect(recusada.chamadas.filter((c) => c[0] !== 'cloud.digitando')).toEqual([['cloud.texto', TEL, 'Não achei a sua rua no mapa 😕 Me manda a sua localização?']]);
+      // a Meta recusou: o texto leva o caminho escrito (o clipe → Localização) e o botão não é tentado de novo
+      expect(recusada.chamadas.filter((c) => c[0] !== 'cloud.digitando')).toEqual([['cloud.texto', TEL, `Não achei a sua rua no mapa 😕 Me manda a sua localização?\n\n${CAMINHO_DA_LOCALIZACAO}`]]);
       expect(r2.enviados).toEqual(['texto']);
       // com opções, o botão vai depois, numa mensagem curta
       const comOpcoes = montar(LOJA_CLOUD);
@@ -558,6 +559,8 @@ describe('resposta do robô — formato, reação e balões (17/11/2026)', () =>
       const evoEnvios = evo.chamadas.filter((c) => c[0] !== 'evo.digitando');
       expect(evoEnvios.map((c) => c[0])).toEqual(['evo.texto']);
       expect(evoEnvios[0][2]).not.toContain('LOCAL');
+      // sem botão, o texto diz o caminho (a revisão de 22/12: o "toque no botão" sem botão)
+      expect(evoEnvios[0][2]).toContain(CAMINHO_DA_LOCALIZACAO);
     } finally {
       if (antes === undefined) delete process.env.BOT_RESOLVER_SECRET;
       else process.env.BOT_RESOLVER_SECRET = antes;

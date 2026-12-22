@@ -881,7 +881,20 @@ export class CardapioService {
       const canais: SinalDoCanal[] = [];
       const s99 = linhas(i99)[0]?.s;
       const s99Fresca = s99?.estado && s99?.em && agora.getTime() - new Date(s99.em).getTime() <= 12 * 3_600_000;
-      if (s99Fresca) canais.push({ nome: '99', estado: s99.estado, motivo: s99.motivo ?? null, ate: s99.ate ?? null, fonte: 'plataforma' });
+      if (s99Fresca) {
+        // A pausa que o REGEM fez na 99 volta pelo shopStatus da própria 99: continua sendo a pausa do Regem (fonte 'regem'),
+        // que fecha o atendimento — não "a plataforma fechou", que com o servidor da loja com sinal não fecha (ERR-1873).
+        const pausa99 = linhas(pausas).find((p) => p.canal === 'food99');
+        const doRegem = !!pausa99 && s99.estado !== 'aberta';
+        canais.push({
+          nome: '99',
+          // pausada pelo Regem conta como pausada — nem o "fora do horário" da 99 a tira do veredito
+          estado: doRegem ? 'pausada' : s99.estado,
+          motivo: s99.motivo ?? (doRegem ? rotuloDoMotivo(pausa99.motivo, pausa99.motivo_texto) : null),
+          ate: s99.ate ?? (doRegem ? new Date(pausa99.ate).toISOString() : null),
+          fonte: doRegem ? 'regem' : 'plataforma',
+        });
+      }
       for (const p of linhas(pausas)) {
         const nome = p.canal === 'ifood' ? 'iFood' : '99';
         if (canais.some((c) => c.nome === nome)) continue; // a 99 já disse; a mais nova pausa por canal basta
@@ -5656,6 +5669,9 @@ export class CardapioService {
     const bairroDoCliente = String(dto.bairro ?? '').trim().slice(0, 80);
     const regiao = { lat: Number(cfg.endLat), lng: Number(cfg.endLng) };
     let buscouNoMapa = false;
+    // O ponto saiu da busca da rua SEM o bairro que o cliente disse: pode ser a rua de mesmo nome em outro bairro — nunca
+    // decide "fora da área" sozinho (a revisão de 22/12).
+    let semOBairro = false;
     // O ponto do cliente: o GPS do navegador (ou o que o robô guardou); sem ele, o endereço digitado achado no mapa
     // (Nominatim): a rua e o número com o bairro do CLIENTE e a cidade da loja, depois sem o bairro — NUNCA o bairro da loja
     // (a rua do bairro vizinho buscada no bairro da loja não existia, e o pedido era perdido — ERR-1873); a região da loja segura a rua de
@@ -5672,13 +5688,29 @@ export class CardapioService {
         regiao,
       });
       buscouNoMapa = r.buscouNoMapa;
+      semOBairro = r.semOBairro && !!bairroDoCliente;
       return r.ponto;
     };
     if (cfg.areaModo === 'mapa') {
       // Área DESENHADA no mapa (mig 425): a de cima da lista que contém o ponto; fora de todas = `alemDaUltimaFaixa` (o
       // robô diz "não entregamos aí" pelo mesmo campo) e o `receberPedido` recusa.
       const p = await pontoDoCliente();
-      if (p) {
+      if (p && semOBairro) {
+        // A rua só foi achada sem o bairro: o ponto vale se cai numa área e o bairro não aponta OUTRA área; senão decide
+        // o bairro; sem os dois, pede a localização — nunca "fora da área" pela rua de mesmo nome noutro bairro.
+        const doPonto = areaDoPonto(await this.listarAreas(cfg.tenantId), p.lat, p.lng);
+        const b = await this.areaPeloBairro(cfg, bairroDoCliente, buscouNoMapa);
+        if (doPonto && (!b.area || b.area.id === doPonto.id)) {
+          ponto = p;
+          area = doPonto;
+          taxa = doPonto.taxa;
+          bairroNome = doPonto.nome;
+        } else if (b.peloBairro) {
+          ({ area, peloBairro } = b);
+          taxa = b.taxa;
+          bairroNome = marcaDoBairro(b.peloBairro.nome);
+        } else semLocalizacao = true;
+      } else if (p) {
         ponto = p;
         area = areaDoPonto(await this.listarAreas(cfg.tenantId), p.lat, p.lng);
         alemDaUltimaFaixa = !area;
@@ -5710,12 +5742,19 @@ export class CardapioService {
         // Distância de ROTA real via OSRM (item 5); fallback Haversine (linha reta).
         const kmOsrm = await this.distanciaKmOsrm(slat, slng, lat, lng);
         km = kmOsrm ?? haversineKm(slat, slng, lat, lng);
-        ponto = { lat, lng };
         const dentro = raios.find((r) => km! <= Number(r.ateKm));
-        alemDaUltimaFaixa = !dentro;
-        const faixa = dentro ?? raios[raios.length - 1];
-        taxa = Number(faixa.taxa) || 0;
-        bairroNome = `~${km.toFixed(1)} km`;
+        if (!dentro && semOBairro) {
+          // A rua só foi achada sem o bairro do cliente e caiu além da última faixa: pode ser a rua de mesmo nome noutro
+          // bairro — pede a localização em vez de "não entregamos aí" (a revisão de 22/12).
+          km = null;
+          semLocalizacao = true;
+        } else {
+          ponto = { lat, lng };
+          alemDaUltimaFaixa = !dentro;
+          const faixa = dentro ?? raios[raios.length - 1];
+          taxa = Number(faixa.taxa) || 0;
+          bairroNome = `~${km.toFixed(1)} km`;
+        }
       } else semLocalizacao = true;
     } else if (dto.bairroId) {
       const [b] = await this.db
@@ -5745,6 +5784,11 @@ export class CardapioService {
    * de bairros da loja → a taxa da lista; senão nada. Usado pelo `taxaDeEntrega` (a rua que o mapa não conhece) e pela
    * pergunta do atendente "entregam no bairro X?" (`/taxa` só com o bairro). `depoisDeBuscar`: já houve uma busca no mapa
    * agora (o Nominatim pede 1 por segundo).
+   *
+   * A revisão de 22/12: a lista de bairros da loja (invisível no modo mapa, com taxas antigas) só vale quando o mapa
+   * RESPONDEU que não conhece o bairro. O mapa achou o bairro fora das áreas → nada (as áreas desenhadas decidem; o
+   * atendente pede a localização, nunca "não entregamos" só pelo centro do bairro). O mapa não respondeu (queda, limite)
+   * → nada também: a lista não substitui a área que não se sabe.
    */
   async areaPeloBairro(cfg: any, bairro: string, depoisDeBuscar = false) {
     const nome = String(bairro ?? '').trim().slice(0, 80);
@@ -5752,8 +5796,11 @@ export class CardapioService {
     if (!nome) return vazio;
     const regiao = { lat: Number(cfg.endLat), lng: Number(cfg.endLng) };
     const peloMapa = await pontoDoBairro({ bairro: nome, cidade: cfg.endCidade, estado: cfg.endEstado, regiao, depoisDeBuscar });
-    const area = peloMapa ? areaDoPonto(await this.listarAreas(cfg.tenantId), peloMapa.lat, peloMapa.lng) : null;
-    if (area) return { area, peloBairro: { nome, origem: 'area' as const }, taxa: area.taxa };
+    if (peloMapa.ponto) {
+      const area = areaDoPonto(await this.listarAreas(cfg.tenantId), peloMapa.ponto.lat, peloMapa.ponto.lng);
+      return area ? { area, peloBairro: { nome, origem: 'area' as const }, taxa: area.taxa } : vazio;
+    }
+    if (!peloMapa.certa) return vazio;
     const daLista = bairroDaLista(await this.listarBairros(cfg.tenantId, cfg.unidadeId), nome);
     if (daLista) return { area: null, peloBairro: { nome: daLista.nome, origem: 'lista' as const }, taxa: Number(daLista.taxa) || 0 };
     return vazio;

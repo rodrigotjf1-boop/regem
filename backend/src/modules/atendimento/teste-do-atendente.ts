@@ -105,6 +105,8 @@ export type CardapioDoTeste = {
   roboAusencia: string | null;
   roboPrompt: string | null;
   roboMensagens: any;
+  /** 'cloud' (API oficial) ou 'evolution' (conexão por QR Code; o padrão). O botão "Enviar localização" só existe na oficial. */
+  provedor?: string | null;
 };
 
 export type TesteDoAtendente = {
@@ -130,7 +132,8 @@ async function lerTesteOnde(db: any, onde: SQL): Promise<TesteDoAtendente | null
              case when c.id is null then null else json_build_object(
                'id', c.id, 'token', c.token, 'ativo', c.ativo, 'aberto', c.aberto, 'nomePublico', c.nome_publico,
                'unidadeId', c.unidade_id, 'site', c.site, 'instagram', c.instagram, 'roboSaudacao', c.robo_saudacao,
-               'roboAusencia', c.robo_ausencia, 'roboPrompt', c.robo_prompt, 'roboMensagens', c.robo_mensagens) end as cardapio
+               'roboAusencia', c.robo_ausencia, 'roboPrompt', c.robo_prompt, 'roboMensagens', c.robo_mensagens,
+               'provedor', c.provedor) end as cardapio
         from atendente_teste t
         left join cardapio_config c on c.id = t.cardapio_id and c.tenant_id = t.tenant_id
        where ${onde}`);

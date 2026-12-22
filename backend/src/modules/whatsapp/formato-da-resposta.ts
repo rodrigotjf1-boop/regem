@@ -283,6 +283,19 @@ export function separarLocal(texto: unknown): { texto: string; local: boolean; p
   return { texto: linhas.join('\n').replace(/\n{3,}/g, '\n\n').trim(), local, pedirLocal };
 }
 
+/** Na conexão por QR Code (Evolution) não há o botão "Enviar localização": o caminho no WhatsApp vai escrito (ERR-1873). */
+export const CAMINHO_DA_LOCALIZACAO = 'Para mandar: toque no clipe 📎 (no iPhone, no ＋) → Localização → Enviar localização atual.';
+
+/**
+ * O texto do pedido de localização SEM o botão (a conexão por QR Code): o atendente diz "toque no botão" — o caminho escrito
+ * diz onde ele fica. Garantido no envio, não na instrução (V133). Já escrito → não repete.
+ */
+export function comOCaminhoDaLocalizacao(texto: string, semBotao: boolean): string {
+  const t = String(texto ?? '').trim();
+  if (!semBotao || t.includes(CAMINHO_DA_LOCALIZACAO)) return t;
+  return t ? `${t}\n\n${CAMINHO_DA_LOCALIZACAO}` : CAMINHO_DA_LOCALIZACAO;
+}
+
 // `CARDAPIO: imagem` (também "imagens", "foto", "fotos", "em imagens"; negrito e itálico do WhatsApp tolerados). Só a
 // linha com esse valor é de controle — "Cardápio: lanches e porções" é texto do cliente e fica.
 const LINHA_DO_CARDAPIO = /^[ \t]*[*_]*CARD[AÁ]PIO[*_]*[ \t]*:[ \t]*[*_]*(?:em[ \t]+)?(?:imagens|imagem|fotos?)(?![\p{L}\d])[*_]*[ \t]*[.,;!]?[ \t]*(.*)$/iu;

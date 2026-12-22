@@ -62,6 +62,7 @@ import { WhatsappCloudService } from '../whatsapp/whatsapp-cloud.service';
 import { menuNumerado } from '../whatsapp/robo-resposta.service';
 import { estadoDaPausa } from '../whatsapp/robo-pausa';
 import { CardapioService } from './cardapio.service';
+import { marcaDoBairro } from './area-de-entrega';
 import { PEDIR_LOCALIZACAO_PELO_BOTAO, normalizar, promocoesParaOCliente, reais, vitrineDoCardapio } from './robo-consultas';
 import { GRUPOS, nucleoDoNome, palavrasDe, papelDaCategoria } from './robo-busca';
 import {
@@ -3103,7 +3104,9 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
     const op: OperacaoDoRobo = {
       tipo: 'endereco',
       de: f.p.endereco,
-      para: novo,
+      // A rua fora do mapa e a área pelo bairro: o pedido mudado leva a mesma marca do pedido novo — "(conferir o
+      // endereço)" no bairro (a revisão de 22/12). O `enderecoParcial` acima fica sem a marca: ele volta à busca do mapa.
+      para: t.peloBairro ? { ...novo, bairro: marcaDoBairro(t.peloBairro.nome) } : novo,
       taxaAntes: f.p.taxaEntrega,
       taxaNova: freteGratisNoPedido ? 0 : r2(t.taxa),
       ...(virarEntrega ? { virarEntrega: true } : {}),
@@ -3161,17 +3164,20 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
       taxaNova = freteGratisNoPedido ? 0 : r2(t.taxa);
     }
     const ped = f.ped;
+    // A rua fora do mapa e a área pelo bairro: o caso leva o bairro com a marca "(conferir o endereço)", como o pedido novo
+    // (a revisão de 22/12) — a busca da taxa acima usou o bairro sem ela.
+    const para: EnderecoNovo = conferido.peloBairro ? { ...novo, bairro: marcaDoBairro(conferido.peloBairro) } : novo;
     // As contas pela MESMA função da gravação (V74): o que o entregador recebe hoje e com a taxa da área nova (ou por que
     // a nova não dá — o troco não cobre, pago pelo link). A gaveta só oferece o que a gravação aceita.
     const comATaxa = (taxa: number) =>
-      contaDaMudanca(ped, { tipo: 'endereco', de: f.p.endereco, para: novo, taxaAntes: f.p.taxaEntrega, taxaNova: taxa });
+      contaDaMudanca(ped, { tipo: 'endereco', de: f.p.endereco, para, taxaAntes: f.p.taxaEntrega, taxaNova: taxa });
     const hoje = comATaxa(f.p.taxaEntrega);
     const nova = taxaNova == null ? null : comATaxa(taxaNova);
     const endereco: EnderecoDoCaso = {
       pedidoId: f.p.id,
       numero: f.p.numero,
       de: f.p.endereco,
-      para: novo,
+      para,
       taxaAntes: f.p.taxaEntrega,
       taxaNova,
       total: f.p.total,
@@ -4036,11 +4042,17 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
       if (taxa.peloBairro) {
         // A rua não está no mapa e a área saiu do BAIRRO: o entregador não tem o ponto — o ponto de referência é obrigatório
         // (o "sem referência" não vale aqui) e o pedido sai marcado "conferir o endereço".
+        // A recusa não grava o endereço no carrinho: a próxima chamada leva a rua, o número e o bairro DE NOVO, escritos aqui
+        // (a revisão de 22/12 — só com a referência, voltava "Falta a rua e o número" e o cliente repetia tudo).
         if (!e.referencia || e.referencia === SEM_REFERENCIA)
           return recusa(
             'referencia',
             `A rua não aparece no mapa, mas o bairro ${taxa.peloBairro.nome} está na área de entrega: dá para registrar. Pergunte o ponto de referência (perto de quê, cor do portão, comércio na esquina) — sem ele o entregador não acha a casa.`,
-            { peloBairro: taxa.peloBairro.nome, comoResponder: 'definir_entrega com referencia = o que o cliente disser (a rua, o número e o bairro continuam)' },
+            {
+              peloBairro: taxa.peloBairro.nome,
+              tem: { rua: e.rua, numero: e.numero, bairro: e.bairro ?? null },
+              comoResponder: `definir_entrega com rua = ${JSON.stringify(e.rua)}, numero = ${JSON.stringify(e.numero)}, bairro = ${JSON.stringify(e.bairro ?? '')} e referencia = o que o cliente disser`,
+            },
           );
         return { ok: true, e, peloBairro: taxa.peloBairro.nome };
       }
