@@ -69,7 +69,8 @@ const degraus = (page) =>
 
 export default async function roteiroDeliveryPainel({ nav, base, ok, foto, larguras }) {
   // `rotas`: as respostas a mais de um bloco (devolve true quando respondeu).
-  async function abrir(w, h, { token = TOKEN, rotas } = {}) {
+  // `esperarListas: false`: a primeira leitura dos pedidos falha de propósito — as listas não aparecem.
+  async function abrir(w, h, { token = TOKEN, rotas, esperarListas = true } = {}) {
     const ctx = await nav.newContext({ viewport: { width: w, height: h }, locale: 'pt-BR', timezoneId: 'America/Sao_Paulo', hasTouch: w < 900 });
     await ctx.addInitScript((jwt) => localStorage.setItem('regen_token', jwt), token);
     const page = await ctx.newPage();
@@ -92,7 +93,7 @@ export default async function roteiroDeliveryPainel({ nav, base, ok, foto, largu
       return responder(route, {});
     });
     await page.goto(base + '/delivery');
-    await page.waitForSelector('h2:has-text("Pedidos pendentes")', { timeout: 20000 });
+    if (esperarListas) await page.waitForSelector('h2:has-text("Pedidos pendentes")', { timeout: 20000 });
     await page.waitForTimeout(300);
     return { ctx, page, erros };
   }
@@ -365,6 +366,54 @@ export default async function roteiroDeliveryPainel({ nav, base, ok, foto, largu
     ok(ordem === 'sem-codigo → finalizar', `presidente: a entrega sem o código e o Finalizar (${ordem})`);
     ok(chamadas[0]?.[1] && Object.keys(chamadas[0][1]).length === 0, `presidente: sem senha no corpo (${JSON.stringify(chamadas[0]?.[1])})`);
     ok(erros.length === 0, `presidente: sem erro (${erros.join(' | ')})`);
+    await ctx.close();
+  }
+
+  // ── A FAIXA "Não deu para atualizar o painel" (pedido do dono, 22/12/2026: "sumir com avisos vermelhos de erros no delivery
+  // que ficam no topo da página"): a leitura dos pedidos que falha acende a faixa com o motivo, o que fazer e o "Tentar
+  // agora"; a leitura que volta bem a apaga — antes o texto vermelho ficava no topo até recarregar a página. Dois casos: a
+  // primeira leitura que falha (as listas ainda não apareceram) e a releitura de 15 s que falha com os pedidos na tela. ──
+  const rotasQueFalham = (S) => async (route, p) => {
+    if (p !== '/delivery/pedidos') return false;
+    S.leituras++;
+    if (!S.falhar) return false;
+    await responder(route, { message: 'O servidor não respondeu' }, 503);
+    return true;
+  };
+  const conferirFaixa = async (page, S, w, rotulo, frase, antesDeTentar) => {
+    const faixa = page.locator('[data-teste="erro-da-leitura"]');
+    await faixa.waitFor({ timeout: 20000 }).catch(() => {});
+    ok(await faixa.isVisible(), `${w} (${rotulo}): a leitura dos pedidos que falha acende a faixa (${S.leituras} leitura(s))`);
+    const texto = umaLinha(await faixa.textContent().catch(() => ''));
+    ok(/Não deu para atualizar o painel/.test(texto) && frase.test(texto) && /este aviso some sozinho/.test(texto), `${w} (${rotulo}): a faixa diz o que houve e o que fazer (${texto})`);
+    const m = await procurarBarras(page);
+    ok(m.length === 0, `${w} (${rotulo}): com a faixa, nenhuma barra lateral ${m.slice(0, 3).join(' | ')}`);
+    if (w === 375) await page.screenshot({ path: foto(`${w}-faixa-${rotulo}.png`) });
+    if (antesDeTentar) await antesDeTentar();
+    S.falhar = false;
+    const antes = S.leituras;
+    await faixa.getByRole('button', { name: 'Tentar agora' }).click();
+    await faixa.waitFor({ state: 'hidden', timeout: 8000 }).catch(() => {});
+    ok(S.leituras > antes, `${w} (${rotulo}): o "Tentar agora" lê de novo (${antes} → ${S.leituras})`);
+    ok(!(await faixa.isVisible()), `${w} (${rotulo}): a leitura que volta bem apaga a faixa`);
+    ok(await page.locator('h2:has-text("Pedidos pendentes")').first().isVisible(), `${w} (${rotulo}): as listas aparecem`);
+  };
+  for (const w of [375, 1280]) {
+    const S = { falhar: true, leituras: 0 };
+    const { ctx, page, erros } = await abrir(w, w < 700 ? 820 : 900, { rotas: rotasQueFalham(S), esperarListas: false });
+    await conferirFaixa(page, S, w, 'primeira-leitura', /Os pedidos ainda não foram lidos/);
+    ok(erros.length === 0, `${w} (primeira-leitura): sem erro (${erros.join(' | ')})`);
+    await ctx.close();
+  }
+  {
+    // A releitura de 15 s falha com os pedidos já na tela: eles ficam, a faixa diz que são da última leitura.
+    const S = { falhar: false, leituras: 0 };
+    const { ctx, page, erros } = await abrir(1280, 900, { rotas: rotasQueFalham(S) });
+    S.falhar = true;
+    await conferirFaixa(page, S, 1280, 'releitura', /Os pedidos na tela são da última leitura/, async () =>
+      ok(await page.locator('main').getByText(/Mariana/).first().isVisible(),'1280 (releitura): com a faixa, os pedidos da última leitura continuam na tela'),
+    );
+    ok(erros.length === 0, `1280 (releitura): sem erro (${erros.join(' | ')})`);
     await ctx.close();
   }
 }

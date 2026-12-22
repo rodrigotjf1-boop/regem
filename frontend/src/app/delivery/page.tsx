@@ -243,8 +243,13 @@ export default function DeliveryPage() {
       },
     );
   }, [lerRecados]);
+  // A faixa "Não deu para atualizar" só vale para a leitura MAIS NOVA (V64): a que volta depois de outra mais nova não acende
+  // nem apaga nada. A leitura que volta bem apaga a faixa — antes ela ficava no topo para sempre (pedido do dono, 22/12/2026:
+  // "sumir com avisos vermelhos de erros no delivery que ficam no topo da página").
+  const leituraRef = useRef(0);
   const reload = useCallback(async () => {
     relerRecados();
+    const esta = ++leituraRef.current;
     try {
       // DES-R1-12: o ajuste do entregador só para quem o vê (a mesma regra do "Lote/entregador" abaixo e do servidor).
       const leitura = lerPainel(api, leiturasDoPainel(getCategoria()), cfgRef.current);
@@ -266,8 +271,9 @@ export default function DeliveryPage() {
       // Mantém preview e modal sincronizados com os dados novos.
       setSel((s: any) => (s ? (ps as any[]).find((x) => x.id === s.id) ?? null : null));
       setDetalhe((d: any) => (d ? (ps as any[]).find((x) => x.id === d.id) ?? null : null));
+      if (esta === leituraRef.current) setErro('');
     } catch (e) {
-      setErro(e instanceof Error ? e.message : 'Erro ao carregar');
+      if (esta === leituraRef.current) setErro(e instanceof Error ? e.message : 'erro ao ler os pedidos');
     }
   }, [lerAtendimentos, relerRecados]);
   // O caso novo do Atendimento (DES-R1-10): relê só a fila de atendimento — o resto não muda com ele e vem na reconciliação
@@ -814,7 +820,17 @@ export default function DeliveryPage() {
           globals.css). `contents`: não cria caixa, o layout do Shell segue igual; o tom vale até nas janelas do pedido. */}
       <div className="painel-delivery contents">
       <div className="flex h-full min-h-0 flex-col gap-2">
-        {erro && <p className="text-destructive">{erro}</p>}
+        {erro && (
+          <div role="status" data-teste="erro-da-leitura" className="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-lg border border-destructive/40 bg-destructive/10 px-4 py-2 text-sm">
+            <span className="font-semibold text-destructive">Não deu para atualizar o painel: {erro}</span>
+            <span className="text-muted-foreground">
+              {pedidos ? 'Os pedidos na tela são da última leitura; ' : 'Os pedidos ainda não foram lidos; '}o painel tenta de novo a cada 15 s e este aviso some sozinho.
+            </span>
+            <button type="button" onClick={() => void reload()} className="ml-auto min-h-9 font-semibold text-destructive hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+              Tentar agora
+            </button>
+          </div>
+        )}
 
         {/* Um canal pausado = uma faixa (mig 392): o motivo, quem pausou e a hora de reabrir. */}
         <FaixasDaPausa

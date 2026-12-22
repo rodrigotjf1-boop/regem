@@ -10,6 +10,8 @@ import { fetchExterno } from '../../../common/fetch-externo';
 import { ehFalhaPassageira, RespostaRecusadaDoCanal } from '../../../common/falhas-do-poller';
 import { mesclarNoConfigDaIntegracao } from '../config-da-integracao';
 import { atrasoDoStatus } from './anotaai-atraso';
+import { desfechoDoAnotaAi, mensagemDoAnotaAi, recusouNoCorpo, type AcaoDoAnotaAi } from './anotaai-desfecho';
+import { DesfechoNoCanal } from '../../delivery/pedido-envio';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 // Cliente da API de Pedidos da Anota Aí (api-parceiros.anota.ai). Auth = token da
@@ -68,7 +70,8 @@ export function situacaoVigenteAnotaAi(daLista: number, doDetalhe: unknown): num
  * campo (ou sem corpo, ou não JSON) segue como antes: o 2xx vale. Devolve o motivo da recusa, ou `null` quando valeu.
  */
 export function recusaNoCorpoDoAnotaAi(corpo: unknown): string | null {
-  if (!corpo || typeof corpo !== 'object' || (corpo as any).success !== false) return null;
+  // As duas grafias que o Anota Aí manda: `success` e `sucess` (a do "Esse pedido já foi cancelado", 22/12/2026).
+  if (!recusouNoCorpo(corpo)) return null;
   const c = corpo as any;
   const motivo = [c.message, c.msg, c.error, c.info?.message].find((m) => typeof m === 'string' && m.trim());
   return String(motivo ?? JSON.stringify(c)).slice(0, 160);
@@ -250,31 +253,43 @@ export class AnotaAiService {
   }
 
   // ===== Status back (kanban → Anota Aí) — rotas confirmadas na doc. =====
-  private async acao(ig: IntegAnota, path: string, body = '{}'): Promise<boolean> {
+  // `doStatus` (pronto, finalizar, cancelar): a resposta que NÃO é falha do envio volta como `DesfechoNoCanal` — o pedido já
+  // estava finalizado/cancelado lá, ou o 410 (`anotaai-desfecho.ts`; pedido do dono, 22/12/2026). O aceite (do poller) segue
+  // verdadeiro/falso.
+  private async acao(ig: IntegAnota, path: string, body = '{}', doStatus?: AcaoDoAnotaAi): Promise<boolean | DesfechoNoCanal> {
     const res = await this.req(ig, path, { method: 'POST', body }).catch(() => null);
-    if (res && res.ok) {
+    if (!res) {
+      this.logger.warn(`acao ${path} ERR`);
+      return false;
+    }
+    const corpo = await res.json().catch(() => null);
+    if (res.ok) {
       // HTTP 2xx com `success: false` explícito é recusa (lateral da p.16, d8e23ffe): antes contava como feito. Sem o campo,
       // como antes (o 2xx vale). O contrato v1 usar essa resposta para recusar fica a confirmar com o Anota Aí.
-      const recusa = recusaNoCorpoDoAnotaAi(await res.json().catch(() => null));
+      const recusa = recusaNoCorpoDoAnotaAi(corpo);
       if (recusa === null) return true;
+      const desfecho = doStatus ? desfechoDoAnotaAi(doStatus, res.status, mensagemDoAnotaAi(corpo)) : null;
+      if (desfecho) return new DesfechoNoCanal(desfecho.resultado, desfecho.motivo);
       this.logger.warn(`acao ${path} recusada pelo Anota Aí (HTTP ${res.status}, success=false): ${recusa}`);
       return false;
     }
-    this.logger.warn(`acao ${path} ${res?.status ?? 'ERR'}`);
+    const desfecho = doStatus ? desfechoDoAnotaAi(doStatus, res.status, mensagemDoAnotaAi(corpo)) : null;
+    if (desfecho) return new DesfechoNoCanal(desfecho.resultado, desfecho.motivo);
+    this.logger.warn(`acao ${path} ${res.status}`);
     return false;
   }
-  async aceitar(ig: IntegAnota, id: string) {
-    return this.acao(ig, EP_ACEITAR(id));
+  async aceitar(ig: IntegAnota, id: string): Promise<boolean> {
+    return (await this.acao(ig, EP_ACEITAR(id))) === true;
   }
   async pronto(ig: IntegAnota, id: string) {
-    return this.acao(ig, EP_PRONTO(id));
+    return this.acao(ig, EP_PRONTO(id), '{}', 'ready');
   }
   async finalizar(ig: IntegAnota, id: string) {
-    return this.acao(ig, EP_FINALIZAR(id));
+    return this.acao(ig, EP_FINALIZAR(id), '{}', 'finalizar');
   }
   // Cancelar exige body { justification }.
   async cancelar(ig: IntegAnota, id: string, justification?: string) {
-    return this.acao(ig, EP_CANCELAR(id), JSON.stringify({ justification: justification || 'Cancelado pela loja' }));
+    return this.acao(ig, EP_CANCELAR(id), JSON.stringify({ justification: justification || 'Cancelado pela loja' }), 'cancel');
   }
 
   private async unidadeDestino(tenantId: string, unidadeIg: string | null): Promise<string | null> {
