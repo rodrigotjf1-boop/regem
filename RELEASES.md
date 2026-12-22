@@ -22,6 +22,13 @@
 > inclusive o marcado "depois do `.exe` 1.30.21" — a loja que só atualiza pelo ícone não tem nada disto. O que entrar depois do
 > #1824 vai marcado "**depois do `.exe` 1.30.22**".
 
+- **Quem pediu a quem: o Regem conta ao hub da DMS os pedidos que os agentes fazem a outros produtos (22/12; sem migration) —
+  depois do `.exe` 1.30.22; vale na nuvem com o deploy do merge e não muda nada no servidor da loja.** Quando o Mister lê o Pulso
+  ou usa o DMS Graph (fotos, áudios e imagens), o pedido sai com o nome do agente e um rastro, e o hub recebe só os nomes, a hora,
+  o resultado e a loja — nunca o conteúdo. O pedido que o agente de outro produto da DMS faz à porta de integração do Regem também
+  é contado. Nada atrasa nem derruba o pedido: com o hub desligado, ou com o hub ainda sem a aba nova, nada muda. A cópia do pacote
+  comum vai para a 0.17.0. O código vai no próximo `.zip` por ser do servidor, sem efeito na loja. Nada de `.exe`.
+
 - **O complemento e a referência do endereço na via do caixa e na comanda do entregador (21/12; sem migration) — depois do `.exe`
   1.30.22; vale na loja com o próximo `.zip` (a via sai no servidor da loja) e na nuvem com o deploy do merge.** Pedido do dono:
   "só sai endereço sem complemento". O pedido do Anota AI, do iFood e da 99 saía só com a rua, o número e o bairro; agora a via
