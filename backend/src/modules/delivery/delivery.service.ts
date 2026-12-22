@@ -70,6 +70,7 @@ import { EVENTO_CANCELADOS_NA_BAIXA } from './pendencias-turno';
 // Quem entrega o pedido (só a regra pura — o arquivo não importa nada do módulo do entregador).
 import { modoEntrega } from '../entregador/modo-entrega';
 import { CODIGO_PRESTADOR_ESCOLHE, ehPrestador, msgPrestadorEscolhe } from '../../common/prestador';
+import { canalDoPedidoDoDelivery } from '../../common/preco-do-canal';
 import type { SituacaoDaPasta } from '../../common/motofrete';
 import { disponivelNaTela, msgPrestadorLePeloApp } from './oferta-ao-prestador';
 // A vez do cliente na entrega (07/12/2026): o "saiu" de quem ainda não é o próximo e o registro do aviso "está indo até você".
@@ -4400,8 +4401,11 @@ export class DeliveryService {
       const taxaNova = virouRetirada ? 0 : (taxaDoBairro ?? Number(atual.taxaEntrega ?? 0));
       const trocoAntes = trocoDe(atual);
 
+      // O preço do item posto (mig 609, P-2): o do cardápio digital no pedido do cardápio e na entrega lançada à mão (pelo tipo
+      // que FICA, depois da troca retirada ↔ entrega); o do balcão no resto — pela linha presa.
+      const canalDoPreco = canalDoPedidoDoDelivery(atual.canal, mudaTipo ? tipoPedido : atual.tipo);
       const itensDaVenda = mexeItens
-        ? await this.vendas.alterarItensExterno(tx, tenantId, user.colaboradorId, atual.comandaId as string, { adicionar, remover })
+        ? await this.vendas.alterarItensExterno(tx, tenantId, user.colaboradorId, atual.comandaId as string, { adicionar, remover }, canalDoPreco)
         : { total: 0, tirados: [], postos: [] };
       const { tirados, postos } = itensDaVenda;
       const valorDe = (p: { precoUnitario: number; quantidade: number }) => Math.round(Number(p.precoUnitario) * Number(p.quantidade) * 100) / 100;
@@ -7521,8 +7525,12 @@ export class DeliveryService {
     // produto e a quantidade chegavam aqui: o pedido nascia com o preço-base e o nome do
     // produto. Agora preço, descrição e escolhas saem do banco (o servidor manda no preço).
     const itens: any[] = [];
+    // O preço de cada lugar (mig 609, P-2): a ENTREGA lançada à mão cobra o preço do cardápio digital (vazio = o do balcão); a
+    // retirada, o do balcão. A mesma regra decide o item acrescentado depois (`canalDoPedidoDoDelivery`).
+    const tipoDoPedido = dto.tipo === 'retirada' ? 'retirada' : 'entrega';
+    const canalDoPreco = canalDoPedidoDoDelivery('manual', tipoDoPedido);
     for (const l of linhas) {
-      const escolhido = l.produtoId ? await this.vendas.itemDeOrigemInterna(this.db, tenantId, l) : null;
+      const escolhido = l.produtoId ? await this.vendas.itemDeOrigemInterna(this.db, tenantId, l, canalDoPreco) : null;
       if (!escolhido) throw new BadRequestException('Produto inválido no pedido.');
       itens.push({
         produtoId: escolhido.produto.id,
@@ -7536,7 +7544,7 @@ export class DeliveryService {
       });
     }
     const total = itens.reduce((s, i) => s + i.precoUnitario * i.quantidade, 0);
-    const tipo = dto.tipo === 'retirada' ? 'retirada' : 'entrega';
+    const tipo = tipoDoPedido;
     const enderecoStr = [dto.enderecoRua, dto.enderecoNumero, dto.enderecoBairro]
       .filter(Boolean)
       .join(', ');

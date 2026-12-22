@@ -45,15 +45,17 @@ import {
   exigirIdDaOpcao,
   exigirIdDoProduto,
   preco99DoCanal,
+  precoCardapioDoCanal,
   precoDaOpcaoNoApp,
   precoDeVendaDoPedido,
   precoIfoodDoCanal,
   precoNoGrupoDoPedido,
 } from './produto-canais';
+import { conferirPrecoBalcao, precoCardapioDoPedido, recusaDaPromocaoNoCardapio } from '../../common/preco-do-canal';
 import { fraseDosAtrasados, servidoresAtrasados } from '../../common/servidores-da-empresa';
 import { codigoLimpo, codigosRecusados, lerTrocasDeCodigo, type RecusaDeCodigo, type TrocaDeCodigo } from './codigos-pdv';
 import { agruparProdutosDosCombos, criarResolvedorDeCusto, type ParteDoCombo } from './custo-do-combo';
-import { precoPromocionalDoPedido, recusaDoParDePrecos } from '../../common/preco-promocional';
+import { precoPromocionalDoPedido } from '../../common/preco-promocional';
 
 /** Quem fez a mudança (para a auditoria). */
 type Ator = { id: string | null; perfil: string | null };
@@ -191,7 +193,14 @@ export class ProdutoService {
   async precoDoCanal(tenantId: string, idBruto: string, canalBruto: unknown, valor: unknown, ator: Ator) {
     const id = exigirIdDoProduto(idBruto);
     const canal = exigirCanalDePreco(canalBruto);
-    const para = canal === 'regem' ? precoDeVendaDoPedido(valor) : canal === 'ifood' ? precoIfoodDoCanal(valor) : preco99DoCanal(valor);
+    const para =
+      canal === 'regem'
+        ? precoDeVendaDoPedido(valor)
+        : canal === 'cardapio'
+          ? precoCardapioDoCanal(valor)
+          : canal === 'ifood'
+            ? precoIfoodDoCanal(valor)
+            : preco99DoCanal(valor);
     if (canal === 'ifood' && !(await ifoodPeloOrzuniLigado(this.db, tenantId))) {
       throw new ConflictException('O iFood pelo Orzuni não está ligado nesta empresa: o preço do iFood não pode ser mudado pelo Regem.');
     }
@@ -199,13 +208,22 @@ export class ProdutoService {
       throw new ConflictException('O preço na 99 não está ligado nesta empresa: ele não pode ser mudado pelo Regem.');
     }
     // A coluna de cada canal (nome fixo, nunca vindo do pedido).
-    const coluna = sql.raw(canal === 'regem' ? 'preco_venda' : canal === 'ifood' ? 'preco_ifood' : 'preco_99');
-    // O preço de venda e a promoção conferidos JUNTOS (PROMO-R1-04): baixar só o de venda abaixo da promoção deixava a vitrine
-    // em "de R$ 15 por R$ 20" e o checkout cobrava os R$ 20. A conferência vai na própria gravação, com a linha travada.
-    const parValido = canal === 'regem' ? sql`and (antes.promo is null or antes.promo < ${para}::numeric)` : sql``;
+    const coluna = sql.raw(
+      canal === 'regem' ? 'preco_venda' : canal === 'cardapio' ? 'preco_cardapio' : canal === 'ifood' ? 'preco_ifood' : 'preco_99',
+    );
+    // O preço e a promoção conferidos JUNTOS (PROMO-R1-04): baixar só o de venda abaixo da promoção deixava a vitrine em "de
+    // R$ 15 por R$ 20" e o checkout cobrava os R$ 20. A conferência vai na própria gravação, com a linha travada. Desde a mig
+    // 609 a promoção se mede contra o preço do CARDÁPIO DIGITAL (P-5): mudar o do balcão só pesa quando o do cardápio está em
+    // branco; mudar o do cardápio pesa com o novo (ou, em branco, com o do balcão).
+    const parValido =
+      canal === 'regem'
+        ? sql`and (antes.promo is null or antes.cardapio is not null or antes.promo < ${para}::numeric)`
+        : canal === 'cardapio'
+          ? sql`and (antes.promo is null or antes.promo < coalesce(${para}::numeric, antes.venda))`
+          : sql``;
     const r: any = await this.db.execute(sql`
       with antes as (
-        select id, nome, ${coluna}::text as de, preco_promocional as promo
+        select id, nome, ${coluna}::text as de, preco_promocional as promo, preco_venda as venda, preco_cardapio as cardapio
           from produto where id = ${id} and tenant_id = ${tenantId} and deleted_at is null
          for update)
       update produto p
@@ -221,11 +239,21 @@ export class ProdutoService {
       // Nada gravado: o produto não existe (404), a promoção dele não é menor que o preço novo (400, com o motivo) ou o valor
       // é o mesmo (sem auditoria).
       const [existe] = await this.db
-        .select({ id: produto.id, precoPromocional: produto.precoPromocional })
+        .select({
+          id: produto.id,
+          precoVenda: produto.precoVenda,
+          precoCardapio: produto.precoCardapio,
+          precoPromocional: produto.precoPromocional,
+        })
         .from(produto)
         .where(and(eq(produto.id, id), eq(produto.tenantId, tenantId), isNull(produto.deletedAt)));
       if (!existe) throw new NotFoundException('Produto não encontrado');
-      const recusa = canal === 'regem' ? recusaDoParDePrecos(para, existe.precoPromocional) : null;
+      const recusa =
+        canal === 'regem'
+          ? recusaDaPromocaoNoCardapio(para, existe.precoCardapio, existe.precoPromocional)
+          : canal === 'cardapio'
+            ? recusaDaPromocaoNoCardapio(existe.precoVenda, para, existe.precoPromocional)
+            : null;
       if (recusa) throw new BadRequestException(recusa);
       return { canal, valor: para, mudou: false };
     }
@@ -1587,6 +1615,7 @@ export class ProdutoService {
     const res: any = await this.db.execute(sql`
       select p.id, p.codigo, p.nome, p.descricao, p.tipo,
              p.unidade_medida as "unidadeMedida", p.preco_venda as "precoVenda",
+             p.preco_cardapio as "precoCardapio",
              p.preco_custo as "precoCusto", p.controla_estoque as "controlaEstoque",
              p.validade_dias as "validadeDias", p.vai_para_producao as "vaiParaProducao",
              p.controla_validade as "controlaValidade",
@@ -2444,7 +2473,15 @@ export class ProdutoService {
     // O preço promocional (PROMO-R1-03/04): maior que zero e menor que o preço de venda — o validador aceitava −5 e o cardápio
     // tratava o item como crédito. Conferido antes de gravar, com o motivo para o gestor.
     const promocional = precoPromocionalDoPedido(dto.precoPromocional);
-    const recusaDoPar = recusaDoParDePrecos(dto.precoVenda, promocional);
+    // Os dois preços (mig 609): o do balcão (zero vale — o brinde —, negativo não, V109) e o do cardápio digital (P-11: maior
+    // que zero; vazio = o do balcão). A promoção se mede contra o do cardápio (P-5).
+    conferirPrecoBalcao(dto.precoVenda);
+    const precoCardapio = precoCardapioDoPedido(dto.precoCardapio);
+    for (const v of dto.variacoes ?? []) {
+      conferirPrecoBalcao(v.precoVenda, `O preço no balcão da variação "${v.nome}"`);
+      precoCardapioDoPedido(v.precoCardapio, `O preço no cardápio digital da variação "${v.nome}"`);
+    }
+    const recusaDoPar = recusaDaPromocaoNoCardapio(dto.precoVenda, precoCardapio, promocional);
     if (recusaDoPar) throw new BadRequestException(recusaDoPar);
     const row = await this.db.transaction(async (tx) => {
       const [p] = await tx
@@ -2463,6 +2500,7 @@ export class ProdutoService {
           tipo: dto.tipo ?? 'simples',
           unidadeMedida: unidadeOuPadrao(dto.unidadeMedida, 'Unidade do produto'),
           precoVenda: String(dto.precoVenda),
+          precoCardapio: precoCardapio ?? null,
           precoCusto: dto.precoCusto != null ? String(dto.precoCusto) : undefined,
           controlaEstoque: dto.controlaEstoque ?? true,
           validadeDias: dto.validadeDias,
@@ -2510,6 +2548,7 @@ export class ProdutoService {
             nome: v.nome,
             codigo: v.codigo,
             precoVenda: String(v.precoVenda),
+            precoCardapio: precoCardapioDoPedido(v.precoCardapio) ?? null,
             fatorFicha: v.fatorFicha != null ? String(v.fatorFicha) : '1',
             atributos: v.atributos ?? {},
           })),
@@ -2536,7 +2575,12 @@ export class ProdutoService {
       acao: 'cadastrou_produto',
       entidadeTipo: 'produto',
       entidadeId: row.id,
-      detalhe: { nome: row.nome, preco: Number(row.precoVenda) },
+      detalhe: {
+        nome: row.nome,
+        preco: Number(row.precoVenda),
+        // O preço no cardápio digital, quando a pessoa deu um (mig 609); sem ele, vale o do balcão.
+        ...(row.precoCardapio != null ? { precoCardapio: Number(row.precoCardapio) } : {}),
+      },
     });
     if (dto.sugestoes !== undefined) await this.setSugestoes(tenantId, row.id, dto.sugestoes);
     return row;
@@ -2608,9 +2652,18 @@ export class ProdutoService {
     return { produtos, fraseDeCautela: linhas(cautela)[0]?.alergenos_cautela ?? null };
   }
 
-  async atualizar(tenantId: string, id: string, dto: Partial<CreateProdutoDto> & { versao?: string | null }) {
+  async atualizar(tenantId: string, id: string, dto: Partial<CreateProdutoDto> & { versao?: string | null }, ator?: Ator) {
     // Se o campo veio no payload, não pode vir vazio (limpar categoria é proibido).
     if (dto.categoriaId !== undefined) this.exigirCategoria(dto.categoriaId);
+    // Os dois preços (mig 609) conferidos ANTES de gravar qualquer coisa (V86): o do balcão sem negativo (V109), o do cardápio
+    // digital maior que zero ou vazio (P-11: vazio = o do balcão; ausente mantém), e os das variações enviadas.
+    conferirPrecoBalcao(dto.precoVenda);
+    const precoCardapio = precoCardapioDoPedido(dto.precoCardapio);
+    for (const v of dto.variacoes ?? []) {
+      conferirPrecoBalcao(v.precoVenda, `O preço no balcão da variação "${v.nome}"`);
+      precoCardapioDoPedido(v.precoCardapio, `O preço no cardápio digital da variação "${v.nome}"`);
+    }
+    const mudaPreco = dto.precoVenda !== undefined || precoCardapio !== undefined;
     const patch: any = { updatedAt: new Date() };
     const set = (k: string, v: any) => {
       if (v !== undefined) patch[k] = v;
@@ -2639,6 +2692,7 @@ export class ProdutoService {
     set('tipo', dto.tipo);
     if (dto.unidadeMedida !== undefined) patch.unidadeMedida = exigirUnidade(dto.unidadeMedida, 'Unidade do produto');
     if (dto.precoVenda !== undefined) patch.precoVenda = String(dto.precoVenda);
+    if (precoCardapio !== undefined) patch.precoCardapio = precoCardapio; // null = volta a valer o do balcão
     if (dto.precoCusto !== undefined)
       patch.precoCusto = dto.precoCusto != null ? String(dto.precoCusto) : null;
     set('controlaEstoque', dto.controlaEstoque);
@@ -2663,8 +2717,9 @@ export class ProdutoService {
     // O preço promocional (PROMO-R1-03): ausente mantém, null/vazio tira a promoção, o resto só maior que zero (V109).
     const promocional = precoPromocionalDoPedido(dto.precoPromocional);
     if (promocional !== undefined) patch.precoPromocional = promocional;
-    // Mudou o preço de venda ou a promoção: o par é conferido JUNTO na gravação, com o que ficou na linha (PROMO-R1-04).
-    const conferirPar = dto.precoVenda !== undefined || promocional !== undefined;
+    // Mudou um dos preços ou a promoção: o par é conferido JUNTO na gravação, com o que ficou na linha (PROMO-R1-04) — contra o
+    // preço do cardápio digital, ou o do balcão quando ele está em branco (P-5).
+    const conferirPar = mudaPreco || promocional !== undefined;
     set('selos', dto.selos);
     // Alérgenos (mig 454): o ajuste à mão (A3 — ausente mantém, null limpa) e a recusa do selo "S/ glúten" ou "S/ lactose" que
     // contradiz o cadastro (A6), conferida ANTES de gravar (V86).
@@ -2721,7 +2776,16 @@ export class ProdutoService {
     // a 1ª e gravava por cima sem avisar — a composição que a 1ª pessoa salvou sumia. Com a versão, o `update` só acha o produto
     // que ainda está como a tela leu (o carimbo grava com milissegundos; a tela recebe o mesmo valor em JSON); mudou no meio = 409.
     const conferirVersao = !!dto.versao && dto.combo !== undefined;
-    const { row, pausasLiberadas } = await this.db.transaction(async (tx: any) => {
+    const { row, pausasLiberadas, precosAntes } = await this.db.transaction(async (tx: any) => {
+      // Os preços de antes, com a linha travada (mig 609, P-6): a mudança de preço por aqui ganha a MESMA auditoria de → para da
+      // Gestão do catálogo (`mudou_preco_do_canal`).
+      const [antes] = mudaPreco
+        ? await tx
+            .select({ precoVenda: produto.precoVenda, precoCardapio: produto.precoCardapio })
+            .from(produto)
+            .where(and(eq(produto.id, id), eq(produto.tenantId, tenantId)))
+            .for('update')
+        : [null];
       const [r] = await tx
         .update(produto)
         .set(patch)
@@ -2739,7 +2803,7 @@ export class ProdutoService {
       }
       if (!r) throw new NotFoundException('Produto não encontrado');
       // O par como ficou gravado (a linha está travada pelo `update`): a promoção que não é menor desfaz a edição inteira.
-      const recusaDoPar = conferirPar ? recusaDoParDePrecos(r.precoVenda, r.precoPromocional) : null;
+      const recusaDoPar = conferirPar ? recusaDaPromocaoNoCardapio(r.precoVenda, r.precoCardapio, r.precoPromocional) : null;
       if (recusaDoPar) throw new BadRequestException(recusaDoPar);
       let liberadas: string[] = [];
       if (desligouEstoque) {
@@ -2760,11 +2824,29 @@ export class ProdutoService {
       // antigo continuaria lá e a baixa da ficha sairia errada.
       if (dto.variacoes) await this.trocarVariacoes(tx, tenantId, id, dto.variacoes);
       if (dto.combo) await this.trocarComponentes(tx, tenantId, id, dto.combo);
-      return { row: r, pausasLiberadas: liberadas };
+      return { row: r, pausasLiberadas: liberadas, precosAntes: antes };
     });
     // Flash-sync: edição local reflete no cardápio ONLINE em segundos (edge → nuvem).
     void this.flash.flashProdutos([id]);
     if (pausasLiberadas.length) void this.flash.flashPausas?.(pausasLiberadas);
+    // A auditoria de → para de cada preço que mudou de verdade (mig 609, P-6), depois do commit — a mesma da Gestão do catálogo.
+    if (precosAntes) {
+      const mudancas = [
+        { canal: 'regem', de: duasCasas(precosAntes.precoVenda), para: duasCasas(row.precoVenda), veio: dto.precoVenda !== undefined },
+        { canal: 'cardapio', de: duasCasas(precosAntes.precoCardapio), para: duasCasas(row.precoCardapio), veio: precoCardapio !== undefined },
+      ].filter((m) => m.veio && m.de !== m.para);
+      for (const m of mudancas)
+        await this.auditoria.registrar({
+          tenantId,
+          atorId: ator?.id ?? null,
+          atorPerfil: ator?.perfil ?? null,
+          tipo: 'cadastro',
+          acao: 'mudou_preco_do_canal',
+          entidadeTipo: 'produto',
+          entidadeId: id,
+          detalhe: { nome: row.nome, canal: m.canal, de: m.de, para: m.para, origem: 'cadastros' },
+        });
+    }
     if (dto.sugestoes !== undefined) await this.setSugestoes(tenantId, id, dto.sugestoes);
     return row;
   }
@@ -2789,6 +2871,8 @@ export class ProdutoService {
           nome: v.nome,
           codigo: v.codigo,
           precoVenda: String(v.precoVenda),
+          // O preço da variação no cardápio digital (mig 609; vazio = o do balcão dela), já conferido no `atualizar`.
+          precoCardapio: precoCardapioDoPedido(v.precoCardapio) ?? null,
           fatorFicha: v.fatorFicha != null ? String(v.fatorFicha) : '1',
           atributos: v.atributos ?? {},
         })),

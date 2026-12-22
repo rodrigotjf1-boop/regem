@@ -390,6 +390,13 @@ export interface MudancaDePreco {
   promocao: number | null;
   /** O produto é da empresa, e ela tem mais de uma loja: o preço vale em todas. */
   todasAsLojas: boolean;
+  /**
+   * O produto tem preço PRÓPRIO no cardápio digital (mig 609, P-10): o "regem" muda só o do balcão, e o do cardápio fica. Ausente
+   * (proposta antiga) = sem preço próprio.
+   */
+  temPrecoNoCardapio?: boolean;
+  /** O preço próprio do cardápio digital, quando a pessoa pode ver. */
+  precoNoCardapio?: number | null;
 }
 const comMaiuscula = (t: string) => t.charAt(0).toUpperCase() + t.slice(1);
 /** O que a pessoa precisa saber antes do PIN: o salto grande (um zero a mais, a vírgula errada), a promoção e as outras lojas. */
@@ -400,6 +407,12 @@ function notasDoPreco(m: MudancaDePreco): string[] {
   else if (hoje.some((d) => m.para <= d / 2)) notas.push('Atenção: é a metade ou menos do preço de hoje.');
   if (m.temPromocao && m.canais.some((c) => c.canal === 'regem'))
     notas.push(`Ele está em promoção${m.promocao !== null ? ` por ${reaisDaAcao(m.promocao)}` : ''}: no cardápio digital o cliente continua pagando a promoção.`);
+  // P-10 (mig 609): o preço no Regem que muda é o do BALCÃO; com preço próprio no cardápio digital, ele não muda junto.
+  if (m.temPrecoNoCardapio && m.canais.some((c) => c.canal === 'regem'))
+    notas.push(
+      `Muda o preço no balcão. O cardápio digital tem preço próprio${m.precoNoCardapio != null ? ` (${reaisDaAcao(m.precoNoCardapio)})` : ''} e ` +
+        'continua como está: ele muda em Cadastros › Cardápio ou em Delivery › Gestão do catálogo.',
+    );
   if (m.todasAsLojas) notas.push('O produto é da empresa: o preço novo vale em todas as lojas.');
   return notas;
 }

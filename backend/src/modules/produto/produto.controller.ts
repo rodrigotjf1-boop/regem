@@ -337,7 +337,10 @@ export class ProdutoController {
     @Param('id') id: string,
     @Body() dto: UpdateProdutoDto,
   ) {
-    return this.service.atualizar(user.tenantId, id, dto);
+    // Mudar o preço do produto (o do balcão ou o do cardápio digital, mig 609) pede "Ver valores em R$" — a mesma régua da
+    // Gestão do catálogo (`preco-canal`), em todas as portas.
+    if (dto.precoVenda !== undefined || dto.precoCardapio !== undefined) exigirVerValores(user);
+    return this.service.atualizar(user.tenantId, id, dto, { id: user.colaboradorId ?? null, perfil: user.categoria ?? null });
   }
 
   // ----- Gestão do catálogo › Produtos e preços (R3 F1): o preço e a pausa de UM canal, com auditoria -----

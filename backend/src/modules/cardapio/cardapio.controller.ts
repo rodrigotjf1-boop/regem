@@ -66,8 +66,10 @@ export class CardapioPublicoController {
   // escolha da loja.
   // Sem a base de conhecimento e as respostas prontas do robô (são para o robô, que as lê com a senha — menu-publico.ts).
   @Get(':token')
-  async menu(@Param('token') token: string, @Query('evento') evento?: string) {
-    return menuParaOPublico(await this.service.menu(token, evento));
+  // `?mesa=12` = aberto pelo QR da mesa: no modo mesa, os preços são os do balcão, sem promoção — o que a comanda cobra (mig 609,
+  // P-1/P-5). Sem a mesa, o preço do cardápio digital.
+  async menu(@Param('token') token: string, @Query('evento') evento?: string, @Query('mesa') mesa?: string) {
+    return menuParaOPublico(await this.service.menu(token, evento, typeof mesa === 'string' ? mesa : undefined));
   }
 
   // Beacon anônimo do funil (F4) — best-effort, rate-limitado (sem PII).
@@ -128,8 +130,9 @@ export class CardapioPublicoController {
   // "Peça também": sugestões para o carrinho (produtos = ids no carrinho, csv).
   @Get(':token/peca-tambem')
   @Throttle({ default: { ttl: 60000, limit: 60 } })
-  pecaTambem(@Param('token') token: string, @Query('produtos') produtos?: string) {
-    return this.service.pecaTambem(token, produtos);
+  pecaTambem(@Param('token') token: string, @Query('produtos') produtos?: string, @Query('mesa') mesa?: string) {
+    // `mesa` (o QR da mesa): o preço do balcão, o que a comanda cobra (mig 609).
+    return this.service.pecaTambem(token, produtos, typeof mesa === 'string' ? mesa : undefined);
   }
 
   @Get(':token/pedido/:id')

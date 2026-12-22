@@ -10,11 +10,16 @@ import {
   IsPositive,
   IsString,
   IsUUID,
+  Max,
   MaxLength,
+  Min,
   MinLength,
   ValidateNested,
 } from 'class-validator';
 import { CCLASSTRIB_ACEITOS } from '../../fiscal/ibscbs-classificacao';
+
+/** O maior preço que a tela aceita (o mesmo teto do preço no iFood e da promoção). */
+const PRECO_MAXIMO = 999_999.99;
 
 export class VariacaoDto {
   @IsString()
@@ -25,8 +30,19 @@ export class VariacaoDto {
   @IsString()
   codigo?: string;
 
+  // O preço da variação no balcão (mig 609): zero vale, negativo não (V109).
   @IsNumber()
+  @Min(0, { message: 'O preço no balcão da variação não pode ser negativo.' })
+  @Max(PRECO_MAXIMO, { message: 'O preço no balcão da variação passa de R$ 999.999,99: confira o valor digitado.' })
   precoVenda!: number;
+
+  // O preço da variação no cardápio digital (mig 609, P-11): maior que zero, até 2 casas; vazio (`null`) = o do balcão da variação.
+  // O serviço confere de novo (`precoCardapioDoPedido`).
+  @IsOptional()
+  @IsNumber({ maxDecimalPlaces: 2 }, { message: 'O preço no cardápio digital da variação é inválido: use centavos (ex.: 19,90) ou deixe em branco.' })
+  @IsPositive({ message: 'O preço no cardápio digital da variação tem de ser maior que zero: sairia de graça. Deixe em branco para valer o do balcão.' })
+  @Max(PRECO_MAXIMO, { message: 'O preço no cardápio digital da variação passa de R$ 999.999,99: confira o valor digitado.' })
+  precoCardapio?: number | null;
 
   @IsOptional()
   @IsNumber()
@@ -86,8 +102,20 @@ export class CreateProdutoDto {
   @IsString()
   unidadeMedida?: string;
 
+  // O "Preço no balcão" (mig 609, P-1): PDV, comanda e mesa, QR da mesa, garçom, retirada lançada à mão e totem. Zero vale (o
+  // brinde), negativo não (V109).
   @IsNumber()
+  @Min(0, { message: 'O preço no balcão não pode ser negativo.' })
+  @Max(PRECO_MAXIMO, { message: 'O preço no balcão passa de R$ 999.999,99: confira o valor digitado.' })
   precoVenda!: number;
+
+  // O "Preço no cardápio digital" (mig 609, P-2/P-11): o cardápio sem mesa, o atendente do WhatsApp e a entrega lançada à mão.
+  // Maior que zero, até 2 casas; vazio (`null`) = o do balcão; ausente mantém. O serviço confere de novo (`precoCardapioDoPedido`).
+  @IsOptional()
+  @IsNumber({ maxDecimalPlaces: 2 }, { message: 'O preço no cardápio digital é inválido: use centavos (ex.: 19,90) ou deixe em branco.' })
+  @IsPositive({ message: 'O preço no cardápio digital tem de ser maior que zero: sairia de graça. Deixe em branco para valer o do balcão.' })
+  @Max(PRECO_MAXIMO, { message: 'O preço no cardápio digital passa de R$ 999.999,99: confira o valor digitado.' })
+  precoCardapio?: number | null;
 
   @IsOptional()
   @IsNumber()

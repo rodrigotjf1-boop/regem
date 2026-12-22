@@ -1,6 +1,7 @@
 import { BadRequestException } from '@nestjs/common';
 import { precoIfoodDoPedido } from '../../common/ifood-pelo-orzuni';
 import { preco99DoPedido } from '../../common/precos-na-99';
+import { precoCardapioDoPedido } from '../../common/preco-do-canal';
 
 // GESTÃO DO CATÁLOGO › PRODUTOS E PREÇOS (R3, fase F1; protótipo aprovado pelo dono em 11/11/2026 —
 // `mockups/regem-conciliacao-ifood.html`). O preço e a pausa de UM canal por vez, cada mudança com auditoria (de → para).
@@ -17,7 +18,10 @@ import { preco99DoPedido } from '../../common/precos-na-99';
 // A pausa num canal da lista `canais_pausados` põe ou tira SÓ aquele canal, na própria instrução do banco — nunca regrava
 // a lista inteira (o totem também mexe nela: a pausa dele não pode sumir).
 
-export const CANAIS_DE_PRECO = ['regem', 'ifood', '99food'] as const;
+// `cardapio` (mig 609, protótipo `mockups/regem-preco-balcao-cardapio.html`, P-7): o preço no cardápio digital do Regem
+// (`preco_cardapio`; vazio = o do balcão). O `regem` passou a ser só o "Preço no balcão" (`preco_venda`); a pausa do Regem
+// continua uma só para os dois (decisão 12).
+export const CANAIS_DE_PRECO = ['regem', 'cardapio', 'ifood', '99food'] as const;
 export type CanalDePreco = (typeof CANAIS_DE_PRECO)[number];
 export const CANAIS_DE_PAUSA = ['regem', 'ifood', '99food'] as const;
 export type CanalDePausa = (typeof CANAIS_DE_PAUSA)[number];
@@ -49,7 +53,18 @@ export function exigirIdDoProduto(id: unknown): string {
 
 export function exigirCanalDePreco(v: unknown): CanalDePreco {
   if (typeof v === 'string' && (CANAIS_DE_PRECO as readonly string[]).includes(v)) return v as CanalDePreco;
-  throw new BadRequestException('Canal inválido para o preço: use "regem", "ifood" ou "99food".');
+  throw new BadRequestException('Canal inválido para o preço: use "regem" (balcão), "cardapio" (cardápio digital), "ifood" ou "99food".');
+}
+
+/**
+ * O preço no cardápio digital de um PRODUTO que veio no pedido (P-11): vazio limpa (`null` — vale o do balcão); zero, negativo,
+ * acima do teto ou com mais de 2 casas são recusados com o motivo. Ausente é erro aqui: a rota existe para mudar o preço.
+ */
+export function precoCardapioDoCanal(valor: unknown): string | null {
+  if (valor === undefined) {
+    throw new BadRequestException('Informe o preço no cardápio digital (ou deixe em branco para valer o do balcão).');
+  }
+  return precoCardapioDoPedido(valor) ?? null;
 }
 
 export function exigirCanalDePausa(v: unknown): CanalDePausa {

@@ -118,6 +118,7 @@ import { colunasDoApelido, numeroProcurado, procurarPeloNumero } from '../../com
 import { acharCampanha, gravarDadoInformado } from './mister-indicadores.leitura';
 import { ifoodPeloOrzuniLigado } from '../../common/ifood-pelo-orzuni';
 import { precosNa99Ligado } from '../../common/precos-na-99';
+import { sqlPrecoDoCardapio } from '../../common/preco-do-canal';
 import {
   NOMES_DOS_DIAS,
   gravarHorariosDosDias,
@@ -1203,7 +1204,8 @@ export class MisterAcoesService implements OnModuleInit {
     }
     const pr = await this.acharProduto(e.tenantId, x.produto, lojas);
     if ('erro' in pr) return pr;
-    const [p] = linhas(await this.db.execute(sql`select preco_venda::float8 as "precoVenda", preco_promocional::float8 as "precoPromocional" from produto where id = ${pr.id}::uuid`));
+    // A promoção vale no cardápio digital e se mede contra o preço DELE (mig 609, P-5; vazio = o do balcão) — o "de" do resumo.
+    const [p] = linhas(await this.db.execute(sql`select ${sqlPrecoDoCardapio('produto')}::float8 as "precoVenda", preco_promocional::float8 as "precoPromocional" from produto where id = ${pr.id}::uuid`));
     const atual = { nome: pr.nome, precoVenda: Number(p?.precoVenda ?? 0), precoPromocional: p?.precoPromocional == null ? null : Number(p.precoPromocional) };
     const nao = conferirPromocao(atual, x.precoPromocional);
     if (nao) return { erro: nao };
@@ -2100,7 +2102,7 @@ export class MisterAcoesService implements OnModuleInit {
     const [l] = linhas(
       await this.db.execute(sql`
         select p.unidade_id::text as "unidadeId", p.preco_venda::text as "precoVenda", p.preco_ifood::text as "precoIfood", p.preco_99::text as "preco99",
-               p.preco_promocional::text as promocao,
+               p.preco_promocional::text as promocao, p.preco_cardapio::text as "precoCardapio",
                exists (select 1 from produto_variacao v where v.tenant_id = p.tenant_id and v.produto_id = p.id and v.deleted_at is null and v.ativo) as "temVariacao",
                (select count(*)::int from unidade u where u.tenant_id = p.tenant_id and u.deleted_at is null) as "quantasLojas"
           from produto p
@@ -2132,6 +2134,9 @@ export class MisterAcoesService implements OnModuleInit {
         temPromocao: l.promocao !== null && l.promocao !== undefined,
         promocao: e.verValores && l.promocao !== null && l.promocao !== undefined ? Number(l.promocao) : null,
         todasAsLojas: !l.unidadeId && Number(l.quantasLojas) > 1,
+        // P-10 (mig 609): o "regem" muda o do balcão; o preço próprio do cardápio digital fica — o resumo avisa.
+        temPrecoNoCardapio: l.precoCardapio !== null && l.precoCardapio !== undefined,
+        precoNoCardapio: e.verValores && l.precoCardapio !== null && l.precoCardapio !== undefined ? Number(l.precoCardapio) : null,
       },
     };
   }

@@ -80,13 +80,13 @@ const reais = (n: number) => `R$ ${n.toFixed(2).replace('.', ',')}`;
  * O par conferido JUNTO (PROMO-R1-04): com promoção, ela tem de ser menor que o preço de venda. Devolve a frase da recusa
  * para o gestor, ou `null` quando o par vale (sem promoção, sempre vale).
  */
-export function recusaDoParDePrecos(precoVenda: unknown, precoPromocional: unknown): string | null {
+export function recusaDoParDePrecos(precoVenda: unknown, precoPromocional: unknown, rotulo = 'o preço de venda'): string | null {
   if (precoPromocional === null || precoPromocional === undefined || precoPromocional === '') return null;
   const promo = numero(precoPromocional);
   const venda = numero(precoVenda);
   if (!Number.isFinite(promo) || !Number.isFinite(venda) || promo < venda) return null;
   return (
-    `O preço promocional (${reais(promo)}) tem de ser menor que o preço de venda (${reais(venda)}): ` +
+    `O preço promocional (${reais(promo)}) tem de ser menor que ${rotulo} (${reais(venda)}): ` +
     'mude o preço promocional em Cadastros › Cardápio, ou tire a promoção, e salve de novo.'
   );
 }
