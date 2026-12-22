@@ -207,11 +207,13 @@ export default async function roteiroFotoNaConversa({ nav, base, ok, foto: arqui
       // A busca: um nome que não é o da conversa não casa (antes, todo nome casava todas) e vai ao servidor (o histórico todo).
       const campo = page.getByRole('searchbox', { name: 'Buscar conversa pelo nome ou pelo número' });
       await page.getByRole('button', { name: /Carla Menezes/ }).first().waitFor({ timeout: 15000 });
-      await campo.fill('Zé');
-      await page.getByText('Nenhuma conversa com “Zé”.', { exact: true }).waitFor({ timeout: 10000 });
+      // Um nome que NÃO está em "Carla Menezes" (o "Zé" casava: "ze" está dentro de "Menezes" — a busca é por trecho, como a do
+      // servidor; 22/12/2026, o roteiro rodado inteiro pela 1ª vez), com acento para conferir a troca dos acentos.
+      await campo.fill('Jéssica');
+      await page.getByText('Nenhuma conversa com “Jéssica”.', { exact: true }).waitFor({ timeout: 10000 });
       ok(
-        (await page.getByRole('button', { name: /Carla Menezes/ }).count()) === 0 && JSON.stringify(buscas) === JSON.stringify(['Zé']),
-        `${w}px · Delivery › WhatsApp: a busca "Zé" não mostra a Carla e pergunta ao servidor (${umaLinha(JSON.stringify(buscas))})`,
+        (await page.getByRole('button', { name: /Carla Menezes/ }).count()) === 0 && JSON.stringify(buscas) === JSON.stringify(['Jéssica']),
+        `${w}px · Delivery › WhatsApp: a busca "Jéssica" não mostra a Carla e pergunta ao servidor (${umaLinha(JSON.stringify(buscas))})`,
       );
       await campo.fill('');
       await page.getByRole('button', { name: /Carla Menezes/ }).first().click();
