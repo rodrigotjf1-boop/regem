@@ -114,6 +114,7 @@ import { GraphImagemService } from '../graph/graph-imagem.service';
 import { EstoqueService } from '../estoque/estoque.service';
 import { FinanceiroService } from '../financeiro/financeiro.service';
 import { sqlUnidade } from '../../common/filtro-unidade';
+import { colunasDoApelido, numeroProcurado, procurarPeloNumero } from '../../common/pedido-pelo-numero';
 import { acharCampanha, gravarDadoInformado } from './mister-indicadores.leitura';
 import { ifoodPeloOrzuniLigado } from '../../common/ifood-pelo-orzuni';
 import { precosNa99Ligado } from '../../common/precos-na-99';
@@ -1750,17 +1751,19 @@ export class MisterAcoesService implements OnModuleInit {
   /** O pedido pelo número do painel, nas lojas da pessoa, nas últimas 24 horas (a mesma busca do cancelamento). */
   private async acharPedido(tenantId: string, dito: string, lojas: string[] | null): Promise<{ id: string; unidadeId: string | null; status: string; tipo: string | null; nome: string } | { erro: string }> {
     if (!/^[A-Za-z0-9-]{1,40}$/.test(dito)) return { erro: 'Diga o número do pedido como aparece no painel do Delivery.' };
-    const numeroDoDia = /^\d{1,9}$/.test(dito) ? Number(dito) : null;
-    const achados = linhas(
-      await this.db.execute(sql`
-        select pe.id::text as id, pe.unidade_id::text as "unidadeId", pe.canal, pe.numero, pe.display_id as "displayId", pe.status, pe.tipo
-          from pedido_externo pe
-         where pe.tenant_id = ${tenantId}::uuid and pe.deleted_at is null
-           ${lojas ? sql`and (pe.unidade_id is null or pe.unidade_id in (${sql.join(lojas.map((l) => sql`${l}::uuid`), sql`, `)}))` : sql``}
-           and pe.criado_em > now() - interval '24 hours'
-           and (pe.display_id = ${dito} ${numeroDoDia != null ? sql`or pe.numero = ${numeroDoDia}` : sql``})
-         order by pe.criado_em desc
-         limit 6`),
+    // Na ordem do dono (22/12/2026, `common/pedido-pelo-numero.ts`): a numeração do Regem; sem nada dela, o código de outra plataforma.
+    const { linhas: achados } = await procurarPeloNumero(numeroProcurado(dito), colunasDoApelido('pe'), async (onde) =>
+      linhas(
+        await this.db.execute(sql`
+          select pe.id::text as id, pe.unidade_id::text as "unidadeId", pe.canal, pe.numero, pe.display_id as "displayId", pe.status, pe.tipo
+            from pedido_externo pe
+           where pe.tenant_id = ${tenantId}::uuid and pe.deleted_at is null
+             ${lojas ? sql`and (pe.unidade_id is null or pe.unidade_id in (${sql.join(lojas.map((l) => sql`${l}::uuid`), sql`, `)}))` : sql``}
+             and pe.criado_em > now() - interval '24 hours'
+             and ${onde}
+           order by pe.criado_em desc
+           limit 6`),
+      ),
     );
     if (!achados.length) return { erro: TEXTOS_DAS_ACOES.naoAchado };
     const abertos = achados.filter((a) => a.status !== 'concluido');
