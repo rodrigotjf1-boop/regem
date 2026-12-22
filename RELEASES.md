@@ -22,6 +22,19 @@
 > inclusive o marcado "depois do `.exe` 1.30.21" — a loja que só atualiza pelo ícone não tem nada disto. O que entrar depois do
 > #1824 vai marcado "**depois do `.exe` 1.30.22**".
 
+- **O preço no balcão e o preço no cardápio digital (22/12; mig 609, sincroniza) — depois do `.exe` 1.30.22; vale na nuvem com
+  o deploy do merge (a mig 609 aplicada antes): o cardápio digital e o atendente, que cobram na nuvem, e as telas em
+  app.dmsregem.com. No servidor da loja, com o próximo `.zip` (a migration entra pela atualização): até lá, as telas abertas pelo
+  servidor da loja e o que ele calcula (o pedido lançado à mão no PC da loja, o item acrescentado ali) seguem só com o preço do
+  balcão, como hoje.** Pedido do dono no primeiro dia do Mister só
+  com o Regem: "tem que ter um preço balcão e um preço do delivery/cardápio digital" e "ao duplicar e criar produto não conseguia
+  alterar os preços em Cadastros". O produto e a variação ganham o "Preço no cardápio digital" (em branco = o do balcão): vale no
+  cardápio digital, no atendente do WhatsApp, na entrega lançada à mão, no item acrescentado a esses pedidos, no "Peça também", no
+  PDF do cardápio e no vale de pontos; o balcão, a comanda e a mesa, o QR da mesa, o garçom e o totem seguem no preço do balcão.
+  A promoção se mede contra o preço do cardápio. Cadastros › Cardápio edita os dois ao criar, ao editar e na cópia (o "Duplicar" já
+  abre a cópia), com a auditoria de → para; a Gestão do catálogo mostra os dois na coluna "Regem". O QR da mesa deixa de mostrar a
+  promoção que a comanda não cobrava (ERR-1874). Sem `.exe`.
+
 - **Impressão: o papel do caixa do delivery na impressora escolhida, e a venda feita pela nuvem na USB do PDV que vendeu (22/12;
   sem migration; ERR-1888; #1871) — depois do `.exe` 1.30.22; parte na nuvem com o deploy do merge, parte só com o
   próximo `.zip` (que troca `backend/edge/impressao-fila.mjs` e `edge/comando-imprimir.mjs`; não pede `.exe`).** Pedido do dono:
