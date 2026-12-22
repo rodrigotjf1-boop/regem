@@ -38,7 +38,8 @@
   só depois do toque (a conversa que volta à tela não toca sozinha), o que o navegador não toca (AMR) diz o motivo e "Baixar o
   áudio", e a recusa definitiva (mais de 16 MB, tipo errado) não oferece "tentar de novo"; a aba guarda só os 8 últimos arquivos
   abertos; a Evolution para de ler o arquivo no limite; e a resposta da nuvem que chega pela metade dá 503 com o motivo (antes,
-  200 vazio). Sem `.exe`. Fica de fora: a mídia das conversas da ponte (o programa da ponte não captura a foto nem o áudio do
+  200 vazio); e a conversa achada pelo nome mostra o nome também quando a leitura de 8 s só a tem sem ele (o cliente que só
+  recebe os avisos do pedido). Sem `.exe`. Fica de fora: a mídia das conversas da ponte (o programa da ponte não captura a foto nem o áudio do
   iFood e da 99 — pede um `.exe` da ponte) e o app de atendimento (Android: a mídia e a escolha da conversa pelos 8 últimos).
 - **O atendente e o endereço: a rua que o mapa não acha, o bairro, o botão da localização, a loja aberta com a 99 fechada e
   a fila de quem quer pedir (22/12; sem migration) — depois do `.exe` 1.30.22; vale na nuvem com o deploy do merge (o

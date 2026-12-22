@@ -156,6 +156,36 @@ try {
     assert.deepEqual(r2.map((c) => [c.telefone, c.naoLidas]), [['3', 2], ['2', 0]]);
   });
 
+  caso('2ª revisão de 22/12: a recente vence nos campos vivos, mas o NOME e a foto que só a busca achou continuam na lista', () => {
+    const chave = (c) => c.telefone;
+    // O cliente do cardápio que só recebe os avisos do pedido: nas 500 linhas da leitura de 8 s, só SAÍDAS — sem nome.
+    const recente = { telefone: '4', nome: null, foto: null, timestamp: 300, naoLidas: 1, pausada: false, pausadaAte: null, chamado: null };
+    // A busca "maria" achou a conversa pelo cadastro (ou por uma mensagem antiga com o nome) — a cópia é de quando digitou.
+    const achada = { telefone: '4', nome: 'Maria Souza', foto: 'https://foto/4', timestamp: 100, naoLidas: 0, pausada: true, pausadaAte: 'x', chamado: { id: 'c1' } };
+    const [r] = B.juntarConversas([], [achada], chave, [recente]); // pelo nome, a lista da tela não casa (o nome é null)
+    assert.equal(r.nome, 'Maria Souza'); // no ea8a280de: null — a linha, o avatar e o cabeçalho só com o número
+    assert.equal(r.foto, 'https://foto/4');
+    assert.deepEqual(
+      [r.timestamp, r.naoLidas, r.pausada, r.pausadaAte, r.chamado],
+      [300, 1, false, null, null], // vivos: os da recente, nunca a pausa e o chamado velhos da cópia da busca
+    );
+    // pelo NÚMERO, a recente casa na lista da tela e a achada traz o nome do cadastro: o nome também fica
+    const [n] = B.juntarConversas([recente], [achada], chave, [recente]);
+    assert.equal(n.nome, 'Maria Souza');
+    assert.equal(n.naoLidas, 1);
+    // a recente que já tem o nome e a foto fica com os dela (os do WhatsApp), e nada muda (o mesmo objeto)
+    const comNome = { ...recente, nome: 'Maria', foto: 'https://foto/da-recente' };
+    const [m] = B.juntarConversas([], [achada], chave, [comNome]);
+    assert.equal(m, comNome);
+    // só o nome na recente: o nome fica o dela, a foto vem da achada
+    const [f] = B.juntarConversas([], [achada], chave, [{ ...recente, nome: 'Maria' }]);
+    assert.deepEqual([f.nome, f.foto], ['Maria', 'https://foto/4']);
+    // só a busca achou (fora da leitura recente): vai como veio
+    const [s] = B.juntarConversas([], [achada], chave, []);
+    assert.equal(s, achada);
+    assert.deepEqual([...B.CAMPOS_QUE_A_BUSCA_ACHA], ['nome', 'foto']);
+  });
+
   caso('revisão de 22/12: o cache dos arquivos abertos tem teto e libera o blob: de quem sai, nunca o que está na tela', () => {
     const liberados = [];
     const c = M.criarCacheDeArquivos(2, (u) => liberados.push(u));

@@ -115,7 +115,11 @@ export function buscaParaOServidor(bruto: string): string | null {
  * A lista que a tela mostra durante a busca: as conversas que ela já tem e casam, mais as que o servidor achou no histórico,
  * sem repetir (pela chave da conversa), das mais recentes para as mais antigas. A achada pelo servidor que também está na
  * lista RECENTE (`recentes`, a leitura de 8 s) vai na versão de lá: a cópia da busca é de quando a pessoa digitou e não
- * atualiza as não lidas, a prévia, a hora nem a ordem.
+ * atualiza as não lidas, a prévia, a hora nem a ordem. A recente vence nos campos VIVOS (não lidas, hora, pausa, chamado,
+ * janela) e a achada só PREENCHE o que a recente não tem (`CAMPOS_QUE_A_BUSCA_ACHA`) — a mesma conversa achada pelo nome do
+ * cadastro, ou cuja mensagem com o nome do contato ficou fora das 500 linhas da leitura de 8 s (o cliente do cardápio que só
+ * recebe os avisos do pedido: a saída não grava o nome), chega da busca COM o nome e da leitura recente SEM ele (22/12/2026,
+ * 2ª revisão — a linha, o avatar e o cabeçalho mostravam só o número justamente na busca pelo nome).
  */
 export function juntarConversas<T extends { timestamp?: unknown }>(
   daLista: T[],
@@ -125,13 +129,36 @@ export function juntarConversas<T extends { timestamp?: unknown }>(
 ): T[] {
   const atuais = new Map<string, T>();
   for (const c of recentes) atuais.set(chave(c), c);
+  const achadas = new Map<string, T>();
+  for (const c of doServidor) if (!achadas.has(chave(c))) achadas.set(chave(c), c);
   const vistas = new Set<string>();
   const todas: T[] = [];
   for (const c of [...daLista, ...doServidor]) {
     const k = chave(c);
     if (vistas.has(k)) continue;
     vistas.add(k);
-    todas.push(atuais.get(k) ?? c);
+    todas.push(completarPelaBusca(atuais.get(k) ?? c, achadas.get(k)));
   }
   return todas.sort((a, b) => (Number(b.timestamp) || 0) - (Number(a.timestamp) || 0));
+}
+
+/**
+ * Os campos de IDENTIDADE que a busca pode achar e a leitura recente não ter: o nome (do contato numa mensagem antiga ou do
+ * cliente no cadastro) e a foto (Evolution). Nunca um campo vivo — a pausa e o chamado vazios na recente querem dizer
+ * "não tem mais", e a cópia da busca é de antes.
+ */
+export const CAMPOS_QUE_A_BUSCA_ACHA = ['nome', 'foto'] as const;
+
+const vazio = (v: unknown) => v === null || v === undefined || (typeof v === 'string' && !v.trim());
+
+/** A conversa da tela com o que só a achada pelo servidor sabe; sem nada a preencher, a própria (o mesmo objeto). */
+export function completarPelaBusca<T>(atual: T, achada: T | undefined): T {
+  if (!achada || achada === atual) return atual;
+  const a = atual as Record<string, unknown>;
+  const b = achada as Record<string, unknown>;
+  const falta = CAMPOS_QUE_A_BUSCA_ACHA.filter((campo) => vazio(a[campo]) && !vazio(b[campo]));
+  if (!falta.length) return atual;
+  const r: Record<string, unknown> = { ...a };
+  for (const campo of falta) r[campo] = b[campo];
+  return r as T;
 }
