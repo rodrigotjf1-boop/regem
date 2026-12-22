@@ -1,6 +1,7 @@
 import { pontoDaLocalizacao, promocoesParaOCliente, taxaDoEndereco, vitrineDoCardapio } from './robo-consultas';
 import { RoboConsultasController } from './robo-consultas.controller';
 import { fluxoComFerramentas26, instrucoesDoRobo } from './robo-instrucoes';
+import { recusaDaLocalizacao } from './robo-pedido.service';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -53,6 +54,42 @@ describe('a taxa pelo endereço (item 4)', () => {
     expect(com.comoResponder).toContain('Nunca diga que não entregamos');
   });
 
+  // O BAIRRO CORTADO PELAS ÁREAS (22/12/2026, o dono: "tem bairro que entrega porém está cortado ao meio, o que define isso são
+  // os desenhos das áreas"): a resposta diz que a área pega só uma parte do bairro (ou que a taxa muda pela rua) e pede a rua
+  // e o número ou a localização — nunca "entregamos no bairro todo", nunca "não entregamos".
+  it('o bairro cortado: "só uma parte do bairro"; o bairro com taxas diferentes: "a taxa muda conforme a rua"', () => {
+    const sem = { taxaCheia: 0, alemDaUltimaFaixa: false, semLocalizacao: true, km: null };
+    const parte: any = taxaDoEndereco(MENU_MAPA, { ...sem, coberturaDoBairro: 'parte' }, 'Jardim Um', { soOBairro: true });
+    expect(parte).toMatchObject({ encontrado: false, precisa: ['endereco', 'localizacao'], coberturaDoBairro: 'parte' });
+    expect(parte.comoResponder).toContain('pega só uma parte do bairro "Jardim Um"');
+    expect(parte.comoResponder).toContain('Nunca diga que entregamos no bairro todo, nem que não entregamos');
+    expect(parte.comoResponder).toContain('LOCAL: pedir');
+    const varias: any = taxaDoEndereco(MENU_MAPA, { ...sem, coberturaDoBairro: 'varias' }, 'Jardim Um', { soOBairro: true });
+    expect(varias).toMatchObject({ coberturaDoBairro: 'varias' });
+    expect(varias.comoResponder).toContain('a taxa muda conforme a rua');
+    // A rua não achada no bairro cortado: a mesma frase, depois do "não achei essa rua".
+    const rua: any = taxaDoEndereco(MENU_MAPA, { ...sem, coberturaDoBairro: 'parte' }, 'Jardim Um');
+    expect(rua.comoResponder).toContain('Não achei essa rua no mapa, e a nossa área de entrega pega só uma parte do bairro "Jardim Um"');
+    expect(rua.comoResponder).toContain('Nunca diga que não entregamos');
+    // Fora ou sem saber: a frase de sempre (sem a marca).
+    for (const c of ['fora', null, undefined] as const) {
+      const r: any = taxaDoEndereco(MENU_MAPA, { ...sem, coberturaDoBairro: c }, 'Jardim Um', { soOBairro: true });
+      expect(r.coberturaDoBairro).toBeUndefined();
+      expect(r.comoResponder).toContain('Pelo bairro "Jardim Um" não dá para confirmar a área');
+    }
+  });
+
+  it('a recusa do definir_entrega com a rua fora do mapa e o bairro cortado diz o mesmo', () => {
+    const r: any = recusaDaLocalizacao('Jardim Um', 'parte');
+    expect(r).toMatchObject({ ok: false, motivo: 'localizacao', precisa: 'localizacao', coberturaDoBairro: 'parte' });
+    expect(r.mensagem).toContain('Não achei essa rua no mapa, e a nossa área de entrega pega só uma parte do bairro "Jardim Um"');
+    expect(r.mensagem).toContain('nunca diga que não entregamos');
+    const sempre: any = recusaDaLocalizacao('Jardim Um');
+    expect(sempre.coberturaDoBairro).toBeUndefined();
+    expect(sempre.mensagem).toContain('pelo bairro "Jardim Um" não dá para confirmar a área de entrega');
+    expect(recusaDaLocalizacao(null, 'parte')).toMatchObject({ precisa: ['bairro', 'localizacao'] });
+  });
+
   it('pela área do bairro: atende, com a taxa, e avisa que a referência é obrigatória no pedido', () => {
     const r: any = taxaDoEndereco(MENU_MAPA, { taxaCheia: 7.5, alemDaUltimaFaixa: false, semLocalizacao: false, km: null, area: null, peloBairro: { nome: 'Jardim Um' } }, 'Jardim Um');
     expect(r).toMatchObject({ encontrado: true, atende: true, taxa: 'R$ 7,50', pelaAreaDoBairro: 'Jardim Um' });
@@ -76,12 +113,14 @@ describe('a taxa pelo endereço (item 4)', () => {
           chamadas.push({ dto, total });
           return { taxaCheia: 7, alemDaUltimaFaixa: false, semLocalizacao: false, km: 2, area: null };
         },
-        // o bairro "Jardim Um" fica numa área; os outros, o mapa e a lista não conhecem
+        // o bairro "Jardim Um" fica numa área; o "Jardim Cortado", só em parte (22/12/2026); os outros, o mapa e a lista
+        // não conhecem
         areaPeloBairro: async (_cfg: any, bairro: string) => {
           chamadas.push({ bairro });
+          if (bairro === 'Jardim Cortado') return { area: null, peloBairro: null, taxa: 0, cobertura: 'parte', noBairro: null };
           return bairro === 'Jardim Um'
-            ? { area: { taxa: 6, tempoMin: 30, tempoMax: 40 }, peloBairro: { nome: bairro, origem: 'area' }, taxa: 6 }
-            : { area: null, peloBairro: null, taxa: 0 };
+            ? { area: { taxa: 6, tempoMin: 30, tempoMax: 40 }, peloBairro: { nome: bairro, origem: 'area' }, taxa: 6, cobertura: 'inteiro', noBairro: null }
+            : { area: null, peloBairro: null, taxa: 0, cobertura: null, noBairro: null };
         },
       };
       return { ctl: new RoboConsultasController(service), chamadas };
@@ -97,6 +136,10 @@ describe('a taxa pelo endereço (item 4)', () => {
       expect(fora.comoResponder).toContain('Nunca diga que não entregamos');
       expect(fora.comoResponder).toContain('LOCAL: pedir');
       expect(chamadas).toEqual([{ bairro: 'Jardim Um' }, { bairro: 'Bairro Longe' }]);
+      // O bairro cortado pelas áreas (22/12/2026): "só uma parte do bairro" chega ao atendente.
+      const cortado: any = await ctl.taxa('Jardim Cortado', 'inst', undefined, undefined, 'senha');
+      expect(cortado).toMatchObject({ modo: 'mapa', encontrado: false, precisa: ['endereco', 'localizacao'], coberturaDoBairro: 'parte' });
+      expect(cortado.comoResponder).toContain('pega só uma parte do bairro "Jardim Cortado"');
       // sem o bairro: a lista das taxas das áreas, como antes, sem consultar nada
       const nada = montar(MENU_MAPA);
       expect(await nada.ctl.taxa(undefined, 'inst', undefined, undefined, 'senha')).toMatchObject({ modo: 'mapa', encontrado: false });

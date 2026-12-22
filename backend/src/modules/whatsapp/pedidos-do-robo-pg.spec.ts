@@ -83,7 +83,7 @@ descrever('os pedidos que o robô vê (Postgres)', () => {
     expect(await wa.statusPedidoBot(INST, SENHA, CLIENTE, '9101')).toMatchObject({ encontrado: true, numero: '9101' });
     const doVizinho: any = await wa.statusPedidoBot(INST, SENHA, CLIENTE, '9103');
     const inexistente: any = await wa.statusPedidoBot(INST, SENHA, CLIENTE, '9999');
-    expect(doVizinho).toEqual({ encontrado: false, texto: 'Não achei o pedido Nº 9103. Confere o número da senha?' });
+    expect(doVizinho).toEqual({ encontrado: false, texto: 'Não achei o pedido Nº 9103. Confere o número do pedido?' });
     expect(inexistente.encontrado).toBe(false);
     // a ficha manda: o parâmetro com o número do vizinho não abre o pedido dele
     expect(await wa.statusPedidoBot(INST, SENHA, `55${VIZINHO}`, '9101', '', assinarConversa(T, CLIENTE))).toMatchObject({ encontrado: true });
@@ -124,6 +124,74 @@ descrever('os pedidos que o robô vê (Postgres)', () => {
     // Outro telefone: "não achei", nas duas etapas.
     expect(await status(SEM_PEDIDO, '22')).toBe('não achei');
     expect(await status(SEM_PEDIDO, '0189')).toBe('não achei');
+  });
+
+  // O NÚMERO QUE O CLIENTE DISSE NO ATENDENTE (22/12/2026, a primeira noite da loja-piloto em produção): a cliente escreveu de
+  // OUTRO telefone "acabei de fazer o pedido Nº 98" e o atendente respondeu com o último pedido do telefone da conversa, de
+  // seis dias antes. Agora: este telefone pela ordem do dono; sem nada aqui, outro telefone nas últimas 12 h, só com o nome
+  // conferido e só a situação; sem o nome, a mesma resposta de "não existe".
+  it('o número dito: deste telefone; de outro só com o nome (o dito ou o do perfil) e só a situação; sem nome ou com outro, "não achei"', async () => {
+    const T4 = (await q(`insert into empresa (nome) values ('teste numero dito') returning id`))[0].id;
+    empresas.push(T4);
+    const INST4 = `inst-${randomUUID()}`;
+    await q(`insert into cardapio_config (tenant_id, unidade_id, token, ativo, nome_publico, evolution_instancia) values ($1, null, $2, true, 'Loja 4', $3)`, [
+      T4,
+      `tok-${randomUUID()}`,
+      INST4,
+    ]);
+    const CONVERSA = '21987650031';
+    const OUTRO_TEL = '21987650032';
+    const ins = (o: { display: string; numero: number; tel: string; nome: string; horas: number; status?: string }) =>
+      q(
+        `insert into pedido_externo (tenant_id, canal, client_ref, display_id, numero, cliente_nome, cliente_telefone, tipo, itens, total, forma_pagamento, status,
+           endereco, entregador_nome, rastreio_token, criado_em)
+         values ($1,'cardapio',$2,$3,$4,$5,$6,'entrega','[{"nome":"Lanche de teste"}]'::jsonb,52.9,'entrega',$7,'Rua Exemplo, 1','Entregador Exemplo',$8,
+           now() - make_interval(mins => ($9::numeric * 60)::int))`,
+        [T4, `ref-${randomUUID()}`, o.display, o.numero, o.nome, o.tel, o.status ?? 'confirmado', `rastreio-${randomUUID()}`, o.horas],
+      );
+    await ins({ display: '7001', numero: 5, tel: CONVERSA, nome: 'Bella Souza', horas: 6 * 24, status: 'concluido' }); // o de seis dias antes
+    await ins({ display: '55', numero: 12, tel: CONVERSA, nome: 'Bella Souza', horas: 1 }); // um deste telefone
+    await ins({ display: '98', numero: 34, tel: OUTRO_TEL, nome: 'Bella Souza', horas: 0.2 }); // o "Nº 98", de outro telefone
+    await ins({ display: '77', numero: 40, tel: OUTRO_TEL, nome: 'Bella Souza', horas: 13 }); // de outro telefone, há mais de 12 h
+    const buscar = (numero: string, nome = '', nomeDoPerfil = '') => wa.pedidosPorTelefoneBot(INST4, SENHA, `55${CONVERSA}`, '', undefined, { numero, nome, nomeDoPerfil });
+
+    // Deste telefone: o pedido do número (não o mais recente), com a situação.
+    const deste: any = await buscar('Nº 55');
+    expect(deste).toMatchObject({ achadoPor: 'deste_telefone', achado: { displayId: '55', statusTexto: expect.any(String) } });
+    expect(deste.achado.maisRecente).toBeUndefined();
+    expect(deste.comoResponder).toContain('É o pedido Nº 55 deste cliente');
+    expect(deste.pedidosDesteTelefone.map((p: any) => p.displayId)).toEqual(['55', '7001']);
+
+    // De outro telefone, sem nome nenhum: "não achei" e pergunta o nome — nada do pedido.
+    const semNome: any = await buscar('98');
+    expect(semNome).toMatchObject({ achado: null, achadoPor: null });
+    expect(semNome.comoResponder).toContain('Pergunte em nome de quem o pedido foi feito');
+    expect(semNome.comoResponder).toContain('Não diga se existe ou não um pedido com esse número');
+
+    // Com o nome dito, e com o nome do perfil do WhatsApp: só a situação do pedido.
+    for (const r of [await buscar('98', 'Bella'), await buscar('pedido 98', '', 'Bella S.')]) {
+      expect(r).toMatchObject({ achadoPor: 'outro_telefone', achado: { displayId: '98', numero: 34, status: 'confirmado', deOutroTelefone: true } });
+      expect(Object.keys(r.achado).sort()).toEqual(['criadoEmTexto', 'deOutroTelefone', 'displayId', 'numero', 'status', 'statusTexto', 'tipo']);
+      const json = JSON.stringify(r.achado);
+      for (const proibido of ['rastreio', '/r/', 'Rua Exemplo', 'Entregador Exemplo', '52.9', 'Lanche de teste', OUTRO_TEL, 'Bella']) expect(json).not.toContain(proibido);
+      expect(r.comoResponder).toContain('O pedido Nº 98 foi feito por outro telefone');
+    }
+    // A senha do dia também acha (sem código igual): "34" é o mesmo pedido.
+    expect(await buscar('34', 'Bella')).toMatchObject({ achadoPor: 'outro_telefone', achado: { displayId: '98' } });
+
+    // O nome que não confere e o pedido de mais de 12 h: a mesma resposta de "não existe".
+    const outroNome: any = await buscar('98', 'Carla');
+    const antigo: any = await buscar('77', 'Bella');
+    const inexistente: any = await buscar('4321', 'Bella');
+    for (const r of [outroNome, antigo, inexistente]) {
+      expect(r).toMatchObject({ achado: null, achadoPor: null });
+      expect(r.comoResponder).toContain('Peça para o cliente conferir o número');
+    }
+    expect(outroNome.comoResponder.replace('98', 'X')).toBe(inexistente.comoResponder.replace('4321', 'X'));
+
+    // Sem número, a lista de sempre; número sem algarismo, "não entendi".
+    expect(Array.isArray(await buscar(''))).toBe(true);
+    expect(await buscar('o meu pedido')).toMatchObject({ achado: null, comoResponder: expect.stringContaining('Não entendi o número do pedido') });
   });
 
   it('o Direct (`ig:`) e o Messenger (`fb:`) não veem pedido pelo número', async () => {

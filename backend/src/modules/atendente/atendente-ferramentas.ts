@@ -46,7 +46,16 @@ export const FERRAMENTAS_DO_ATENDENTE = [
       ['localizacao', 'Se o cliente mandou a localização: o texto [localização] latitude,longitude como chegou. Vazio se não mandou', 'string'],
     ],
   ),
-  ferramenta('pedidos_do_cliente', "Os pedidos recentes deste cliente (até 5), com o status em linguagem simples e a estimativa. Use para 'cadê meu pedido'."),
+  ferramenta(
+    'pedidos_do_cliente',
+    "Os pedidos recentes deste cliente (até 5), com o status em linguagem simples e a estimativa. Use para 'cadê meu pedido'. Se o cliente citou o NÚMERO de um pedido (o do resumo, a senha, o código do iFood ou da 99), mande o numero: volta o pedido achado (achado) e o comoResponder, que você segue.",
+    [
+      // 22/12/2026 (a primeira noite em produção): a cliente pediu pelo "Nº 98" de outro telefone e o atendente só via os
+      // pedidos do telefone da conversa — `whatsapp/pedido-pelo-numero-do-cliente.ts`.
+      ['numero', 'O número do pedido que o cliente citou, só o número como ele escreveu (ex.: 98, 0189, T5). Vazio se ele não citou número', 'string'],
+      ['nome', 'Em nome de quem o pedido foi feito, se o cliente disse (o pedido feito por outro telefone só aparece com o nome). Vazio se ele não disse', 'string'],
+    ],
+  ),
   ferramenta('link_personalizado', 'Link do cardápio online já com os dados deste cliente (para ele montar o pedido). Devolve { url }.'),
   ferramenta(
     'chamar_atendente',
@@ -231,7 +240,17 @@ export function pedidoDaFerramenta(nome: unknown, entrada: unknown, c: ConversaD
     case 'taxa_de_entrega':
       return { rota: 'taxa', query: { ...loja, bairro: texto(i.bairro), rua: texto(i.rua), numero: texto(i.numero), localizacao: texto(i.localizacao) } };
     case 'pedidos_do_cliente':
-      return { rota: 'pedidos', query: { ...loja, telefone: c.de } };
+      return {
+        rota: 'pedidos',
+        query: {
+          ...loja,
+          telefone: c.de,
+          numero: texto(i.numero).trim().slice(0, 30),
+          nome: texto(i.nome).trim().slice(0, 80),
+          // O nome do perfil do WhatsApp: confere o pedido de outro telefone quando o cliente ainda não disse o nome.
+          nomeDoPerfil: String(c.nome ?? '').trim().slice(0, 80),
+        },
+      };
     case 'link_personalizado':
       return { rota: 'link', corpo: { telefone: c.de, nome: c.nome || '' } };
     case 'chamar_atendente':

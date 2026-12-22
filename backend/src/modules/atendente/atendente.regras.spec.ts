@@ -1249,7 +1249,20 @@ describe('as ferramentas', () => {
       rota: 'itens',
       corpo: { acao: 'pedido_observacao', observacao: 'não buzinar', abertura: 'Claro, Ana!' },
     });
-    expect(pedidoDaFerramenta('pedidos_do_cliente', {}, c)).toEqual({ rota: 'pedidos', query: { instancia: 'inst', phoneNumberId: '', telefone: c.de } });
+    // O número do pedido que o cliente citou e o nome (22/12/2026): vazios = não disse; o nome do perfil vai junto (o pedido de
+    // outro telefone só aparece com o nome conferido).
+    expect(pedidoDaFerramenta('pedidos_do_cliente', {}, c)).toEqual({
+      rota: 'pedidos',
+      query: { instancia: 'inst', phoneNumberId: '', telefone: c.de, numero: '', nome: '', nomeDoPerfil: 'Ana' },
+    });
+    expect(pedidoDaFerramenta('pedidos_do_cliente', { numero: ' Nº 98 ', nome: ' Bella ' }, c)).toEqual({
+      rota: 'pedidos',
+      query: { instancia: 'inst', phoneNumberId: '', telefone: c.de, numero: 'Nº 98', nome: 'Bella', nomeDoPerfil: 'Ana' },
+    });
+    expect((pedidoDaFerramenta('pedidos_do_cliente', { numero: '9'.repeat(50), nome: 'x'.repeat(100) }, c) as any).query).toMatchObject({
+      numero: '9'.repeat(30),
+      nome: 'x'.repeat(80),
+    });
     // A bandeira que o cliente perguntou vai à rota da loja (protótipo das bandeiras, 03/12/2026); vazia = não perguntou.
     expect(pedidoDaFerramenta('consultar_loja', { bandeira: ' Alelo ' }, c)).toEqual({ rota: 'loja', query: { instancia: 'inst', phoneNumberId: '', bandeira: 'Alelo', aplicativo: '' } });
     expect(pedidoDaFerramenta('consultar_loja', { bandeira: '' }, c)).toEqual({ rota: 'loja', query: { instancia: 'inst', phoneNumberId: '', bandeira: '', aplicativo: '' } });

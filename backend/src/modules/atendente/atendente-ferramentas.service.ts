@@ -203,7 +203,17 @@ export class AtendenteFerramentasService implements OnApplicationBootstrap {
           );
           break;
         case 'pedidos':
-          dados = await this.whatsapp.pedidosBot(p.query.instancia, '', p.query.telefone, p.query.phoneNumberId, s, ficha);
+          dados = await this.whatsapp.pedidosBot(
+            p.query.instancia,
+            '',
+            p.query.telefone,
+            p.query.phoneNumberId,
+            s,
+            ficha,
+            p.query.numero,
+            p.query.nome,
+            p.query.nomeDoPerfil,
+          );
           break;
         case 'link':
           dados = await this.cliente.criarLink(c.cardapioToken, p.corpo, s);

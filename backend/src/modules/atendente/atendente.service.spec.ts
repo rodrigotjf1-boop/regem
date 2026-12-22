@@ -462,6 +462,33 @@ describe('o link na resposta (A9 e A10 da 9ª rodada, 03/12/2026)', () => {
     expect(m.respondidos[0].opcoes ?? []).toEqual([]);
   });
 
+  // O pedido pelo número que o cliente disse (22/12/2026): o link de acompanhar é só o do pedido achado NESTE telefone — nunca
+  // o de outro pedido deste telefone numa resposta sobre o pedido de outro telefone.
+  it('com o número do pedido: o link é o do achado neste telefone; o achado de outro telefone não leva link nenhum', async () => {
+    const ACHADO = 'https://app.dmsregem.com/r/tok-98';
+    const OUTRO_DESTE = 'https://app.dmsregem.com/r/tok-55';
+    const ia = 'Pelo link de acompanhamento você vê a posição do pedido: 👇';
+    const resposta = (achadoPor: string | null) => (nome: string) =>
+      nome === 'pedidos_do_cliente'
+        ? {
+            numeroProcurado: '98',
+            achadoPor,
+            achado: achadoPor === 'deste_telefone' ? { displayId: '98', acompanhar: { linkAcompanhar: ACHADO } } : achadoPor ? { displayId: '98', deOutroTelefone: true } : null,
+            pedidosDesteTelefone: [{ displayId: '55', acompanhar: { linkAcompanhar: OUTRO_DESTE } }],
+            comoResponder: '…',
+          }
+        : { de: nome };
+    const deste = montar([usar('pedidos_do_cliente'), texto(ia)], { dados: resposta('deste_telefone') });
+    await deste.servico.responder({ ...msg, texto: 'cadê o pedido 98?' });
+    expect(deste.respondidos[0].texto).toContain(ACHADO);
+    expect(deste.respondidos[0].texto).not.toContain(OUTRO_DESTE);
+    for (const achadoPor of ['outro_telefone', null]) {
+      const m = montar([usar('pedidos_do_cliente'), texto(ia)], { dados: resposta(achadoPor) });
+      await m.servico.responder({ ...msg, texto: 'cadê o pedido 98?' });
+      expect(m.respondidos[0].texto).not.toContain('/r/');
+    }
+  });
+
   it('C12 da 15ª rodada: a frase que desdiz o valor já dito, sem o certo no lugar, não chega ao cliente nem à memória', async () => {
     const ia =
       'Juliana, o pedido nº 22 foi cancelado e a cozinha já foi avisada. Também corrijo o que eu disse antes: não consultei o valor, então não confirme aquele R$ 36,90 que mencionei. Quando quiser, é só me chamar.';

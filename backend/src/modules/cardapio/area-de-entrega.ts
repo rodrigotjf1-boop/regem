@@ -49,6 +49,12 @@ export type ResultadoDaTaxa = {
    * pedido sai marcado "conferir o endereço".
    */
   peloBairro?: { nome: string; origem: 'area' | 'lista' } | null;
+  /**
+   * Modo mapa, sem a área pelo bairro (22/12/2026): quanto do bairro que o cliente disse as áreas cobrem — `parte` (o bairro
+   * cortado pelas áreas), `varias` (todo dentro, com taxas diferentes), `fora`, ou null (não se sabe). A resposta ao cliente
+   * diz "só parte do bairro" sem nunca dizer "não entregamos".
+   */
+  coberturaDoBairro?: 'inteiro' | 'varias' | 'parte' | 'fora' | null;
 };
 
 /** O texto do bairro no pedido feito pela área do bairro: a via, o Painel e o app do entregador mostram a marca. */
@@ -118,6 +124,115 @@ export function pontoNoPoligono(lat: number, lng: number, poligono: unknown): bo
 /** A área que atende o ponto: a de menor `ordem` entre as ATIVAS que o contêm (a de cima da lista), ou null. */
 export function areaDoPonto(areas: AreaDesenhada[], lat: number, lng: number): AreaDesenhada | null {
   return [...areas].filter((a) => a.ativo).sort((a, b) => a.ordem - b.ordem).find((a) => pontoNoPoligono(lat, lng, a.poligono)) ?? null;
+}
+
+// ===== O BAIRRO INTEIRO NAS ÁREAS (22/12/2026) =====
+// Pedido do dono, depois da primeira noite em produção: "tem bairros que entregam somente parcial… tem bairro que entrega
+// porém está cortado ao meio, o que define isso são os desenhos das áreas". A área pelo bairro (a rua que o mapa não acha, a
+// pergunta "entregam no bairro X?") só vale quando o bairro INTEIRO cabe nas áreas: o centro do bairro numa área não basta —
+// o cliente pode morar na metade de fora. Bairro cortado → pedir a rua e o número ou a localização (o ponto decide).
+
+/** A faixa junto da borda do bairro que não conta (metros): o desenho da loja segue a rua à mão e o contorno do mapa é simplificado. */
+export const FOLGA_DA_BORDA_DO_BAIRRO_M = 60;
+/** Quantas amostras por lado na grade que cobre o bairro (até 24 × 24 pontos conferidos). */
+const AMOSTRAS_POR_LADO = 24;
+const METROS_POR_GRAU = 111_320;
+
+type Contorno = [number, number][][][];
+
+/** O ponto dentro do contorno (par/ímpar sobre os anéis de cada polígono — o buraco fica de fora; qualquer polígono). */
+function dentroDoContorno(contorno: Contorno, lat: number, lng: number): boolean {
+  return contorno.some((pol) => pol.reduce((dentro, anel) => (pontoNoPoligono(lat, lng, anel) ? !dentro : dentro), false));
+}
+
+/** A distância (metros) do ponto à borda do contorno — a aresta mais perto, em metros locais. */
+function distanciaDaBordaM(contorno: Contorno, lat: number, lng: number): number {
+  const kx = METROS_POR_GRAU * Math.cos((lat * Math.PI) / 180);
+  const ky = METROS_POR_GRAU;
+  let menor = Infinity;
+  for (const pol of contorno)
+    for (const anel of pol)
+      for (let i = 0, j = anel.length - 1; i < anel.length; j = i++) {
+        const ax = (anel[j][1] - lng) * kx;
+        const ay = (anel[j][0] - lat) * ky;
+        const bx = (anel[i][1] - lng) * kx;
+        const by = (anel[i][0] - lat) * ky;
+        const dx = bx - ax;
+        const dy = by - ay;
+        const t = dx || dy ? Math.max(0, Math.min(1, -(ax * dx + ay * dy) / (dx * dx + dy * dy))) : 0;
+        const d = Math.hypot(ax + t * dx, ay + t * dy);
+        if (d < menor) menor = d;
+      }
+  return menor;
+}
+
+const contornoValido = (c: unknown): c is Contorno =>
+  Array.isArray(c) &&
+  c.length > 0 &&
+  c.every((pol) => Array.isArray(pol) && pol.every((anel) => Array.isArray(anel) && anel.length >= 3 && anel.every((p) => Array.isArray(p) && Number.isFinite(p[0]) && Number.isFinite(p[1]))));
+
+/**
+ * O ponto está no bairro? Dentro do contorno, ou a até `folgaM` metros da borda (a rua da divisa). Sem contorno válido → null
+ * (não se sabe).
+ */
+export function pontoNoContorno(contorno: unknown, lat: number, lng: number, folgaM = FOLGA_DA_BORDA_DO_BAIRRO_M): boolean | null {
+  if (!contornoValido(contorno) || !Number.isFinite(lat) || !Number.isFinite(lng)) return null;
+  return dentroDoContorno(contorno, lat, lng) || distanciaDaBordaM(contorno, lat, lng) <= folgaM;
+}
+
+/**
+ * Quanto do bairro as áreas ATIVAS cobrem, por uma grade de pontos dentro do contorno (sem a faixa de `FOLGA_DA_BORDA_DO_BAIRRO_M`
+ * junto da borda):
+ *  • `inteiro` — todos os pontos numa área, e as áreas que eles tocam cobram igual (taxa, mínimo, frete grátis): a área de
+ *    mais pontos (a de cima da lista no empate) vale para o bairro;
+ *  • `varias` — todos numa área, mas em áreas que cobram diferente: a taxa depende da rua;
+ *  • `parte` — uma parte do bairro fora das áreas (o bairro cortado ao meio);
+ *  • `fora` — nenhum ponto numa área;
+ *  • null — sem contorno válido, ou o bairro pequeno demais para a grade: não se sabe.
+ * Só `inteiro` devolve a área.
+ */
+export function coberturaDoBairro(
+  areas: AreaDesenhada[],
+  contorno: unknown,
+): { cobertura: 'inteiro' | 'varias' | 'parte' | 'fora' | null; area: AreaDesenhada | null } {
+  const nada = { cobertura: null, area: null };
+  if (!contornoValido(contorno)) return nada;
+  let minLat = Infinity;
+  let maxLat = -Infinity;
+  let minLng = Infinity;
+  let maxLng = -Infinity;
+  for (const pol of contorno)
+    for (const anel of pol)
+      for (const [la, ln] of anel) {
+        minLat = Math.min(minLat, la);
+        maxLat = Math.max(maxLat, la);
+        minLng = Math.min(minLng, ln);
+        maxLng = Math.max(maxLng, ln);
+      }
+  const passoLat = (maxLat - minLat) / AMOSTRAS_POR_LADO;
+  const passoLng = (maxLng - minLng) / AMOSTRAS_POR_LADO;
+  if (!(passoLat > 0) || !(passoLng > 0)) return nada;
+  const grade: [number, number][] = [];
+  for (let i = 0; i < AMOSTRAS_POR_LADO; i++)
+    for (let j = 0; j < AMOSTRAS_POR_LADO; j++) grade.push([minLat + (i + 0.5) * passoLat, minLng + (j + 0.5) * passoLng]);
+  const noBairro = grade.filter(([la, ln]) => dentroDoContorno(contorno, la, ln));
+  // Sem a faixa da borda; o bairro estreito demais para ela confere todos os pontos de dentro.
+  const longeDaBorda = noBairro.filter(([la, ln]) => distanciaDaBordaM(contorno, la, ln) >= FOLGA_DA_BORDA_DO_BAIRRO_M);
+  const amostras = longeDaBorda.length ? longeDaBorda : noBairro;
+  if (!amostras.length) return nada;
+  const porArea = new Map<string, { area: AreaDesenhada; pontos: number }>();
+  let fora = 0;
+  for (const [la, ln] of amostras) {
+    const a = areaDoPonto(areas, la, ln);
+    if (!a) fora++;
+    else porArea.set(a.id, { area: a, pontos: (porArea.get(a.id)?.pontos ?? 0) + 1 });
+  }
+  if (fora === amostras.length) return { cobertura: 'fora', area: null };
+  if (fora > 0) return { cobertura: 'parte', area: null };
+  const tocadas = [...porArea.values()].sort((x, y) => y.pontos - x.pontos || x.area.ordem - y.area.ordem);
+  const cobra = (a: AreaDesenhada) => [Number(a.taxa) || 0, a.pedidoMinimo ?? null, a.freteGratisAcima ?? null].join('|');
+  if (tocadas.some((t) => cobra(t.area) !== cobra(tocadas[0].area))) return { cobertura: 'varias', area: null };
+  return { cobertura: 'inteiro', area: tocadas[0].area };
 }
 
 const numeroOuNulo = (v: unknown): number | null => {

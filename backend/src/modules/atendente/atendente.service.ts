@@ -549,8 +549,12 @@ export class AtendenteService implements OnApplicationBootstrap, OnModuleDestroy
       const dados: any = feito?.ok ? feito.dados : null;
       if (nome === 'link_personalizado' && typeof dados?.url === 'string') linkDaVez = dados.url;
       else if (nome === 'consultar_loja' && typeof dados?.linkCardapio === 'string') linkDaVez = linkDaVez ?? dados.linkCardapio;
-      else if (nome === 'pedidos_do_cliente' && Array.isArray(dados)) {
-        const doAcompanhar = dados.map((p: any) => p?.acompanhar).find((a: any) => typeof a?.linkAcompanhar === 'string' && !!a.linkAcompanhar);
+      else if (nome === 'pedidos_do_cliente' && dados) {
+        // Com o número do pedido (22/12/2026), a resposta é o achado e a lista do telefone: o link é SÓ o do pedido achado
+        // NESTE telefone. O de outro telefone não leva o acompanhar (`pedidoDeOutroTelefone`), e o de outro pedido deste
+        // telefone não entra na resposta sobre o número que o cliente disse.
+        const lista: any[] = Array.isArray(dados) ? dados : dados.achadoPor === 'deste_telefone' ? [dados.achado] : [];
+        const doAcompanhar = lista.map((p: any) => p?.acompanhar).find((a: any) => typeof a?.linkAcompanhar === 'string' && !!a.linkAcompanhar);
         if (doAcompanhar) {
           linkDeAcompanharDaVez = doAcompanhar.linkAcompanhar;
           semAvisoDaVez = doAcompanhar.avisoDeChegada?.situacao === 'semAviso';

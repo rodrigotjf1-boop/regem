@@ -26,7 +26,20 @@ const MEMORIA_NADA_MS = 10 * 60_000;
 const MEMORIA_MAX = 2000;
 /** Entre duas buscas da MESMA conferência (política do Nominatim: no máximo 1 por segundo). */
 export const ESPERA_ENTRE_BUSCAS_MS = 1100;
-const memoria = new Map<string, { ate: number; ponto: Ponto | null }>();
+
+/**
+ * O CONTORNO DE UM BAIRRO, como o OpenStreetMap o desenha: os polígonos (um bairro pode ter mais de um pedaço), cada um com
+ * os anéis (o de fora e os buracos), cada anel com os pontos `[lat, lng]` — a mesma ordem das áreas desenhadas pela loja.
+ */
+export type ContornoDoBairro = [number, number][][][];
+/** A tolerância da simplificação do contorno no Nominatim (graus; ~11 m): o desenho fica leve sem mudar a forma do bairro. */
+const LIMIAR_DO_CONTORNO = 0.0001;
+/** O contorno com mais pontos que isso não entra (a conferência fica pesada): o bairro segue sem contorno — pede a localização. */
+const MAX_PONTOS_DO_CONTORNO = 5000;
+/** A resposta do mapa maior que isso não é lida (um contorno de bairro simplificado fica em dezenas de KB). */
+const MAX_BYTES_DA_RESPOSTA = 2_000_000;
+
+const memoria = new Map<string, { ate: number; ponto: Ponto | null; contorno?: ContornoDoBairro | null }>();
 
 /** Só para teste. */
 export function esquecerBuscasDoMapa(): void {
@@ -36,9 +49,15 @@ export function esquecerBuscasDoMapa(): void {
 const regiaoValida = (r: Regiao): r is Ponto =>
   !!r && Number.isFinite(r.lat) && Number.isFinite(r.lng) && !(r.lat === 0 && r.lng === 0) && Math.abs(r.lat) <= 90 && Math.abs(r.lng) <= 180;
 
-/** O endereço da consulta ao Nominatim (a região, quando há, vira a caixa que a busca não pode passar). */
-export function urlDaBusca(q: string, regiao: Regiao): string {
-  let url = `${NOMINATIM}?format=json&limit=1&q=${encodeURIComponent(q)}`;
+/**
+ * O endereço da consulta ao Nominatim (a região, quando há, vira a caixa que a busca não pode passar). `comContorno`: a
+ * busca do BAIRRO pede também o contorno dele (`polygon_geojson`, simplificado) entre os 3 primeiros resultados — o
+ * primeiro pode ser só o ponto do bairro, sem o desenho.
+ */
+export function urlDaBusca(q: string, regiao: Regiao, comContorno = false): string {
+  let url = comContorno
+    ? `${NOMINATIM}?format=json&limit=3&polygon_geojson=1&polygon_threshold=${LIMIAR_DO_CONTORNO}&q=${encodeURIComponent(q)}`
+    : `${NOMINATIM}?format=json&limit=1&q=${encodeURIComponent(q)}`;
   if (regiaoValida(regiao)) {
     const d = MEIA_REGIAO_GRAUS;
     const caixa = [regiao.lng - d, regiao.lat + d, regiao.lng + d, regiao.lat - d].map((n) => n.toFixed(5)).join(',');
@@ -52,14 +71,19 @@ export function urlDaBusca(q: string, regiao: Regiao): string {
  * limite do Nominatim não são resposta — não ficam guardados e o chamador não conclui nada deles. A resposta certa fica na
  * memória (achou: 6 h; não existe: 10 min).
  */
-async function consultar(endereco: string, regiao: Regiao): Promise<{ ponto: Ponto | null; certa: boolean; daMemoria: boolean }> {
+async function consultar(
+  endereco: string,
+  regiao: Regiao,
+  comContorno = false,
+): Promise<{ ponto: Ponto | null; contorno: ContornoDoBairro | null; certa: boolean; daMemoria: boolean }> {
   const q = (endereco || '').trim();
-  if (q.length < 4) return { ponto: null, certa: true, daMemoria: true };
-  const url = urlDaBusca(q, regiao);
+  if (q.length < 4) return { ponto: null, contorno: null, certa: true, daMemoria: true };
+  const url = urlDaBusca(q, regiao, comContorno);
   const chave = url.slice(NOMINATIM.length).toLowerCase();
   const agora = Date.now();
   const guardada = memoria.get(chave);
-  if (guardada && guardada.ate > agora) return { ponto: guardada.ponto, certa: true, daMemoria: true };
+  if (guardada && guardada.ate > agora) return { ponto: guardada.ponto, contorno: guardada.contorno ?? null, certa: true, daMemoria: true };
+  const semResposta = { ponto: null, contorno: null, certa: false, daMemoria: false };
   try {
     const ctrl = new AbortController();
     const t = setTimeout(() => ctrl.abort(), 5000);
@@ -67,21 +91,58 @@ async function consultar(endereco: string, regiao: Regiao): Promise<{ ponto: Pon
       headers: { 'User-Agent': UA, 'Accept-Language': 'pt-BR' },
       signal: ctrl.signal,
     }).finally(() => clearTimeout(t));
-    if (!res.ok) return { ponto: null, certa: false, daMemoria: false };
-    const arr = (await res.json()) as Array<{ lat: string; lon: string }>;
-    if (!Array.isArray(arr)) return { ponto: null, certa: false, daMemoria: false };
-    const lat = Number(arr[0]?.lat);
-    const lng = Number(arr[0]?.lon);
+    if (!res.ok) return semResposta;
+    // O tamanho conferido ANTES de ler (V127): o contorno de um bairro simplificado fica em dezenas de KB.
+    if (Number(res.headers?.get?.('content-length')) > MAX_BYTES_DA_RESPOSTA) return semResposta;
+    const arr = (await res.json()) as Array<{ lat: string; lon: string; geojson?: unknown }>;
+    if (!Array.isArray(arr)) return semResposta;
+    // Com o contorno: o primeiro resultado que traz o desenho do bairro (o ponto é o dele); sem nenhum, o ponto do primeiro.
+    const comDesenho = comContorno ? arr.find((r) => contornoDoGeojson(r?.geojson)) : undefined;
+    const escolhido = comDesenho ?? arr[0];
+    const lat = Number(escolhido?.lat);
+    const lng = Number(escolhido?.lon);
     const ponto = arr.length && Number.isFinite(lat) && Number.isFinite(lng) ? { lat, lng } : null;
+    const contorno = comDesenho ? contornoDoGeojson(comDesenho.geojson) : null;
     if (memoria.size >= MEMORIA_MAX) {
       for (const [k, v] of memoria) if (v.ate <= agora) memoria.delete(k);
       while (memoria.size >= MEMORIA_MAX) memoria.delete(memoria.keys().next().value as string);
     }
-    memoria.set(chave, { ate: agora + (ponto ? MEMORIA_ACHOU_MS : MEMORIA_NADA_MS), ponto });
-    return { ponto, certa: true, daMemoria: false };
+    memoria.set(chave, { ate: agora + (ponto ? MEMORIA_ACHOU_MS : MEMORIA_NADA_MS), ponto, contorno });
+    return { ponto, contorno, certa: true, daMemoria: false };
   } catch {
-    return { ponto: null, certa: false, daMemoria: false }; // rede/timeout/limite: fallback silencioso
+    return semResposta; // rede/timeout/limite: fallback silencioso
   }
+}
+
+/**
+ * O contorno do bairro a partir do GeoJSON do Nominatim (`Polygon` ou `MultiPolygon`, os pontos em `[lng, lat]`), virado para
+ * `[lat, lng]`. Outro tipo (o ponto, a linha), anel com menos de 3 pontos ou contorno grande demais → null.
+ */
+export function contornoDoGeojson(g: unknown): ContornoDoBairro | null {
+  const geo = g as { type?: unknown; coordinates?: unknown } | null;
+  const poligonos: unknown[] =
+    geo?.type === 'Polygon' ? [geo.coordinates] : geo?.type === 'MultiPolygon' && Array.isArray(geo.coordinates) ? geo.coordinates : [];
+  let total = 0;
+  const saida: ContornoDoBairro = [];
+  for (const pol of poligonos) {
+    if (!Array.isArray(pol)) return null;
+    const aneis: [number, number][][] = [];
+    for (const anel of pol) {
+      if (!Array.isArray(anel)) return null;
+      const pontos: [number, number][] = [];
+      for (const p of anel) {
+        const lng = Number((p as unknown[])?.[0]);
+        const lat = Number((p as unknown[])?.[1]);
+        if (!Number.isFinite(lat) || !Number.isFinite(lng)) return null;
+        pontos.push([lat, lng]);
+      }
+      total += pontos.length;
+      if (total > MAX_PONTOS_DO_CONTORNO) return null;
+      if (pontos.length >= 3) aneis.push(pontos);
+    }
+    if (aneis.length) saida.push(aneis);
+  }
+  return saida.length ? saida : null;
 }
 
 /** Para o teste trocar a espera entre as buscas (sem esperar 1 s de verdade). */
@@ -118,15 +179,17 @@ export async function pontoDoEndereco(p: {
   return { ponto: null, buscouNoMapa: buscou, semOBairro: false, certa };
 }
 
-const naMemoria = (q: string, regiao: Regiao) => {
-  const g = memoria.get(urlDaBusca(q, regiao).slice(NOMINATIM.length).toLowerCase());
+const naMemoria = (q: string, regiao: Regiao, comContorno = false) => {
+  const g = memoria.get(urlDaBusca(q, regiao, comContorno).slice(NOMINATIM.length).toLowerCase());
   return !!g && g.ate > Date.now();
 };
 
 /**
- * O ponto do BAIRRO (o centro que o mapa dá para o nome), na região da loja — para a área pelo bairro. `depoisDeBuscar`:
- * a conferência acabou de ir ao mapa (espera a vez, a mesma política de 1 por segundo). `certa`: o mapa respondeu (achou ou
- * disse que não existe); a queda e o limite não são resposta.
+ * O BAIRRO no mapa, na região da loja — para a área pelo bairro: o ponto (o centro que o mapa dá para o nome) e o CONTORNO
+ * (22/12/2026, pedido do dono: "tem bairro que entrega porém está cortado ao meio, o que define isso são os desenhos das
+ * áreas" — a área pelo bairro só vale com o bairro INTEIRO dentro das áreas, `coberturaDoBairro`). Sem o contorno no mapa,
+ * `contorno` = null. `depoisDeBuscar`: a conferência acabou de ir ao mapa (espera a vez, a mesma política de 1 por segundo).
+ * `certa`: o mapa respondeu (achou ou disse que não existe); a queda e o limite não são resposta.
  */
 export async function pontoDoBairro(p: {
   bairro: string;
@@ -134,12 +197,12 @@ export async function pontoDoBairro(p: {
   estado?: string | null;
   regiao?: Regiao;
   depoisDeBuscar?: boolean;
-}): Promise<{ ponto: Ponto | null; certa: boolean }> {
-  if (String(p.bairro ?? '').trim().length < 3) return { ponto: null, certa: true };
+}): Promise<{ ponto: Ponto | null; contorno: ContornoDoBairro | null; certa: boolean }> {
+  if (String(p.bairro ?? '').trim().length < 3) return { ponto: null, contorno: null, certa: true };
   const q = montarEndereco([p.bairro, p.cidade, p.estado]);
-  if (p.depoisDeBuscar && !naMemoria(q, p.regiao ?? null)) await relogioDaBusca.esperar(ESPERA_ENTRE_BUSCAS_MS);
-  const r = await consultar(q, p.regiao ?? null);
-  return { ponto: r.ponto, certa: r.certa };
+  if (p.depoisDeBuscar && !naMemoria(q, p.regiao ?? null, true)) await relogioDaBusca.esperar(ESPERA_ENTRE_BUSCAS_MS);
+  const r = await consultar(q, p.regiao ?? null, true);
+  return { ponto: r.ponto, contorno: r.contorno, certa: r.certa };
 }
 
 // Monta uma string de endereço para geocode a partir de partes (ignora vazios).

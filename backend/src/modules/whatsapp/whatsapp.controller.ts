@@ -389,6 +389,11 @@ export class WhatsappController {
     @Headers(CABECALHO_SEGREDO_ROBO) segredo?: string,
     // A ficha da conversa (16/11): com ela, o telefone vem dela — nunca do parâmetro (V79).
     @Headers(CABECALHO_CONVERSA) ficha?: string,
+    // O número do pedido que o cliente disse e o nome do pedido (22/12/2026 — `pedido-pelo-numero-do-cliente.ts`): com o
+    // número, volta o pedido achado e a frase de como responder; o pedido de outro telefone só com o nome conferido.
+    @Query('numero') numero?: string,
+    @Query('nome') nome?: string,
+    @Query('nomeDoPerfil') nomeDoPerfil?: string,
   ) {
     return this.service.pedidosPorTelefoneBot(
       instancia ?? '',
@@ -396,6 +401,7 @@ export class WhatsappController {
       telefone ?? '',
       phoneNumberId ?? '',
       ficha,
+      { numero: String(numero ?? '').slice(0, 30), nome: String(nome ?? '').slice(0, 80), nomeDoPerfil: String(nomeDoPerfil ?? '').slice(0, 80) },
     );
   }
 }

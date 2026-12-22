@@ -19,6 +19,7 @@ jest.setTimeout(60_000);
 
 const CLIENTE = '21987650001';
 const OUTRO = '21987650002';
+const CLIENTE_DO_RESUMO = '21987650003';
 
 describe('o número dito — as formas que as duas etapas comparam', () => {
   it('o número do Regem só sai do dito que é só número e não começa com zero; o código vai como veio', () => {
@@ -100,6 +101,10 @@ descrever('o pedido pelo número — o do Regem primeiro, o código da outra pla
     ids.anota77 = await pedido({ canal: 'anotaai', numero: 27, display: '77', telefone: CLIENTE, minutos: 1 });
     // A senha do totem com letra.
     ids.totemT5 = await pedido({ canal: 'totem', numero: 28, display: 'T5', telefone: CLIENTE, minutos: 6 });
+    // O caso da primeira noite (22/12/2026): o pedido do cardápio de código 98 (o "Nº 98" do resumo; a senha do dia, 34) e,
+    // mais novo, o pedido de senha 98 do mesmo cliente.
+    ids.codigo98 = await pedido({ canal: 'cardapio', numero: 34, display: '98', telefone: CLIENTE_DO_RESUMO, minutos: 20 });
+    ids.senha98 = await pedido({ canal: 'cardapio', numero: 98, display: '410', telefone: CLIENTE_DO_RESUMO, minutos: 2 });
   });
   afterAll(async () => {
     await q('delete from pedido_externo where tenant_id = any($1::uuid[])', [empresas]).catch(() => {});
@@ -140,6 +145,41 @@ descrever('o pedido pelo número — o do Regem primeiro, o código da outra pla
     expect(await doCliente(CLIENTE, numeroProcurado('t5'))).toEqual({ etapa: null, linhas: [] });
     // "B22" (como o Mister lê) procura "B22" e "22" no código — e não o pedido 22 pelo número do dia: acha o Anota AI de código 22.
     expect(await doCliente(CLIENTE, numeroProcurado('B22', { outrosCodigos: ['22'], semCaixa: true }))).toEqual({ etapa: 'outra_plataforma', linhas: [ids.anota22] });
+  });
+
+  // Quem fala com o CLIENTE (22/12/2026, o dono: "o ideal é o número do pedido que o atendente envia no resumo… não
+  // encontrando, fazer busca pelos números externos também"): o código do resumo, depois a senha do dia, depois o externo.
+  it('codigoPrimeiro: o "Nº 98" do resumo vence a senha 98 de outro pedido; sem código igual, vale a senha; o externo por último', async () => {
+    const doResumo = (dito: string, codigoPrimeiro: boolean) =>
+      procurarPeloNumero(
+        numeroProcurado(dito),
+        colunasDoApelido('pe'),
+        async (onde: SQL) => {
+          const r: any = await db.execute(sql`
+            select pe.id::text as id from pedido_externo pe
+             where pe.tenant_id = ${T}::uuid and pe.cliente_telefone = ${CLIENTE_DO_RESUMO} and ${onde}
+             order by pe.criado_em desc limit 6`);
+          return (r.rows ?? r).map((x: any) => x.id as string);
+        },
+        { codigoPrimeiro },
+      );
+    // Sem a ordem nova (o Mister): as duas juntas, a mais nova primeiro — o atendente pegava a senha 98.
+    expect(await doResumo('98', false)).toEqual({ etapa: 'regem', linhas: [ids.senha98, ids.codigo98] });
+    expect(await doResumo('98', true)).toEqual({ etapa: 'regem', linhas: [ids.codigo98] });
+    // A senha do dia sem código igual: a 2ª parte acha.
+    expect(await doResumo('34', true)).toEqual({ etapa: 'regem', linhas: [ids.codigo98] });
+    // As etapas de antes continuam: o código do Anota AI só depois do Regem.
+    expect(await doCliente(CLIENTE, numeroProcurado('205'))).toEqual({ etapa: 'outra_plataforma', linhas: [ids.anota205] });
+    const externo = await procurarPeloNumero(
+      numeroProcurado('205'),
+      colunasDoApelido('pe'),
+      async (onde: SQL) => {
+        const r: any = await db.execute(sql`select pe.id::text as id from pedido_externo pe where pe.tenant_id = ${T}::uuid and pe.cliente_telefone = ${CLIENTE} and ${onde}`);
+        return (r.rows ?? r).map((x: any) => x.id as string);
+      },
+      { codigoPrimeiro: true },
+    );
+    expect(externo).toEqual({ etapa: 'outra_plataforma', linhas: [ids.anota205] });
   });
 
   it('a régua de outra plataforma em SQL é a mesma da função', async () => {

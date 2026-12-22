@@ -63,7 +63,7 @@ import { menuNumerado } from '../whatsapp/robo-resposta.service';
 import { estadoDaPausa } from '../whatsapp/robo-pausa';
 import { CardapioService } from './cardapio.service';
 import { marcaDoBairro } from './area-de-entrega';
-import { PEDIR_LOCALIZACAO_PELO_BOTAO, normalizar, promocoesParaOCliente, reais, vitrineDoCardapio } from './robo-consultas';
+import { PEDIR_LOCALIZACAO_PELO_BOTAO, fraseDaCoberturaDoBairro, normalizar, promocoesParaOCliente, reais, vitrineDoCardapio } from './robo-consultas';
 import { GRUPOS, nucleoDoNome, palavrasDe, papelDaCategoria } from './robo-busca';
 import {
   EntregaDoCarrinho,
@@ -310,14 +310,16 @@ const recusa = (motivo: string, mensagem: string, extra: Record<string, unknown>
  * A RUA NÃO ESTÁ NO MAPA e o bairro não confirmou a área (22/12/2026, a primeira noite em produção — ERR-1873: 5 pedidos
  * perdidos no endereço). Sem o bairro: perguntar o bairro (com ele a área se confere) e pedir a localização pelo botão. Com o
  * bairro dito e fora da lista: a localização pelo botão e, se o cliente não conseguir, a equipe — ele quer pedir e não
- * consegue (venda em risco, a triagem dá Urgente).
+ * consegue (venda em risco, a triagem dá Urgente). O bairro cortado pelas áreas ou com taxas diferentes por rua (22/12/2026,
+ * `coberturaDoBairro`): a frase diz isso — a mesma da pergunta "entregam no bairro X?" (`fraseDaCoberturaDoBairro`).
  */
-export function recusaDaLocalizacao(bairro: string | null | undefined): Recusa {
+export function recusaDaLocalizacao(bairro: string | null | undefined, cobertura?: unknown): Recusa {
+  const sobreOBairro = bairro ? fraseDaCoberturaDoBairro(cobertura, bairro) : null;
   return bairro
     ? recusa(
         'localizacao',
-        `Não achei essa rua no mapa, e pelo bairro "${bairro}" não dá para confirmar a área de entrega. ${PEDIR_LOCALIZACAO_PELO_BOTAO} Se o cliente não conseguir mandar a localização, chame a equipe (chamar_atendente): ele quer pedir e não consegue — nunca diga que não entregamos.`,
-        { precisa: 'localizacao' },
+        `Não achei essa rua no mapa, e ${sobreOBairro ? sobreOBairro.charAt(0).toLowerCase() + sobreOBairro.slice(1) : `pelo bairro "${bairro}" não dá para confirmar a área de entrega.`} ${PEDIR_LOCALIZACAO_PELO_BOTAO} Se o cliente não conseguir mandar a localização, chame a equipe (chamar_atendente): ele quer pedir e não consegue — nunca diga que não entregamos.`,
+        { precisa: 'localizacao', ...(sobreOBairro ? { coberturaDoBairro: cobertura } : {}) },
       )
     : recusa(
         'localizacao',
@@ -4038,7 +4040,7 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
         { rua: e.rua, numero: e.numero, bairro: e.bairro ?? undefined, lat: e.lat ?? undefined, lng: e.lng ?? undefined },
         0,
       );
-      if (taxa.semLocalizacao) return recusaDaLocalizacao(e.bairro);
+      if (taxa.semLocalizacao) return recusaDaLocalizacao(e.bairro, taxa.coberturaDoBairro);
       if (taxa.peloBairro) {
         // A rua não está no mapa e a área saiu do BAIRRO: o entregador não tem o ponto — o ponto de referência é obrigatório
         // (o "sem referência" não vale aqui) e o pedido sai marcado "conferir o endereço".

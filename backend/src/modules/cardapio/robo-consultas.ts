@@ -364,6 +364,8 @@ export function taxaDoEndereco(
     km: number | null;
     area?: { tempoMin?: number | null; tempoMax?: number | null; pedidoMinimo?: number | null; freteGratisAcima?: number | null } | null;
     peloBairro?: { nome: string } | null;
+    // Quanto do bairro dito as áreas cobrem (22/12/2026, `coberturaDoBairro`): `parte` e `varias` mudam a frase.
+    coberturaDoBairro?: 'inteiro' | 'varias' | 'parte' | 'fora' | null;
   },
   // O bairro que o cliente disse (ERR-1873): sem ele e sem a rua no mapa, a resposta pede o bairro junto da localização.
   bairroDito?: string | null,
@@ -371,17 +373,24 @@ export function taxaDoEndereco(
   opcoes: { soOBairro?: boolean } = {},
 ) {
   const modo = menu?.loja?.areaModo === 'raio' ? 'distancia' : 'mapa';
-  if (t.semLocalizacao)
+  if (t.semLocalizacao) {
+    // O bairro cortado pelas áreas (22/12/2026 — o dono: "tem bairro que entrega porém está cortado ao meio, o que define
+    // isso são os desenhos das áreas") e o bairro com taxas diferentes por rua: a frase diz isso, sem nunca "não entregamos".
+    const sobreOBairro = bairroDito ? fraseDaCoberturaDoBairro(t.coberturaDoBairro, bairroDito) : null;
     return {
       modo,
       encontrado: false,
       precisa: opcoes.soOBairro ? ['endereco', 'localizacao'] : bairroDito ? 'localizacao' : ['bairro', 'localizacao'],
+      ...(t.coberturaDoBairro === 'parte' || t.coberturaDoBairro === 'varias' ? { coberturaDoBairro: t.coberturaDoBairro } : {}),
       comoResponder: opcoes.soOBairro
-        ? `Pelo bairro "${bairroDito}" não dá para confirmar a área. Peça a rua e o número (com o bairro) para conferir, ou a localização. ${PEDIR_LOCALIZACAO_PELO_BOTAO} Nunca diga que não entregamos só pelo bairro.`
+        ? sobreOBairro
+          ? `${sobreOBairro} Diga isso ao cliente e peça a rua e o número (com o bairro) para conferir, ou a localização. ${PEDIR_LOCALIZACAO_PELO_BOTAO} Nunca diga que entregamos no bairro todo, nem que não entregamos.`
+          : `Pelo bairro "${bairroDito}" não dá para confirmar a área. Peça a rua e o número (com o bairro) para conferir, ou a localização. ${PEDIR_LOCALIZACAO_PELO_BOTAO} Nunca diga que não entregamos só pelo bairro.`
         : bairroDito
-          ? `Não achei essa rua no mapa, e pelo bairro "${bairroDito}" não dá para confirmar a área. ${PEDIR_LOCALIZACAO_PELO_BOTAO} Nunca diga que não entregamos: se o cliente não conseguir mandar a localização, chame a equipe.`
+          ? `Não achei essa rua no mapa, e ${sobreOBairro ? sobreOBairro.charAt(0).toLowerCase() + sobreOBairro.slice(1) : `pelo bairro "${bairroDito}" não dá para confirmar a área.`} ${PEDIR_LOCALIZACAO_PELO_BOTAO} Nunca diga que não entregamos: se o cliente não conseguir mandar a localização, chame a equipe.`
           : `Não achei essa rua no mapa. Pergunte o bairro (com ele a área se confere) e peça a localização. ${PEDIR_LOCALIZACAO_PELO_BOTAO}`,
     };
+  }
   if (t.alemDaUltimaFaixa) return { modo, encontrado: true, atende: false, mensagem: 'Infelizmente nosso delivery não cobre a região.' };
   const area = t.area ?? null;
   const tempo =
@@ -409,6 +418,17 @@ export function taxaDoEndereco(
         }
       : {}),
   };
+}
+
+/**
+ * A frase do bairro que as áreas não cobrem inteiro (22/12/2026): `parte` — a área pega só uma parte do bairro; `varias` —
+ * o bairro todo está na área, mas a taxa muda conforme a rua. Outro caso → null (a frase de sempre). A mesma frase na
+ * pergunta "entregam no bairro X?" e na recusa do `definir_entrega` (`recusaDaLocalizacao`).
+ */
+export function fraseDaCoberturaDoBairro(cobertura: unknown, bairro: string): string | null {
+  if (cobertura === 'parte') return `A nossa área de entrega pega só uma parte do bairro "${bairro}": pelo bairro não dá para confirmar.`;
+  if (cobertura === 'varias') return `O bairro "${bairro}" está na nossa área de entrega, mas a taxa muda conforme a rua.`;
+  return null;
 }
 
 /** Como pedir a localização (a mesma frase do `definir_entrega` — robo-pedido.service.ts). */
