@@ -296,26 +296,25 @@ descrever('migrations 545 e 546 e o cashback do aceite (Postgres)', () => {
     });
   });
 
-  it('o aceite: na 99 sem o celular, o cashback vai ao celular do pedido anterior do mesmo uid; sem ele, não credita', async () => {
+  it('o aceite: o pedido da 99 não ganha o cashback do Regem — com ou sem o celular (regra do dono de 22/12/2026); o do cardápio ganha', async () => {
+    // Até 21/12/2026 a 99 sem o celular creditava no celular do pedido anterior do mesmo uid (ERR-1200). Desde 22/12/2026 só o
+    // pedido do Regem ganha o cashback (`canais-sem-cashback.ts`): a 99 não credita em nenhum caso.
     const linha = (id: string, raw: any, tel: string, canal = '99food') => ({ id, canal, raw, clienteTelefone: tel });
-    // u-a tem pedido anterior com o celular: o celular dele, escrito como aquele pedido gravou.
-    expect(await svc.telefoneDoCashback(t, linha(v.pa1, { receive_address: soVirtual('02133334444', 'u-a') }, '++55 02133334444'))).toBe('+55 21987654321');
+    // u-a tem pedido anterior com o celular: mesmo assim, nenhum.
+    expect(await svc.telefoneDoCashback(t, linha(v.pa1, { receive_address: soVirtual('02133334444', 'u-a') }, '++55 02133334444'))).toBeNull();
     // u-c nunca mandou o celular: nenhum.
     expect(await svc.telefoneDoCashback(t, linha(v.pc1, { receive_address: soVirtual('02177778888', 'u-c') }, '++55 02177778888'))).toBeNull();
-    // Sem uid: nenhum.
-    expect(await svc.telefoneDoCashback(t, linha(v.pc1, { receive_address: soVirtual('02177778888') }, '++55 02177778888'))).toBeNull();
-    // Com o celular, e de outro canal: o do pedido.
-    expect(await svc.telefoneDoCashback(t, linha(v.pa0, { receive_address: celular('21987654321', '02155556666', 'u-a') }, '+55 21987654321'))).toBe('+55 21987654321');
+    // O pedido da 99 COM o celular: nenhum.
+    expect(await svc.telefoneDoCashback(t, linha(v.pa0, { receive_address: celular('21987654321', '02155556666', 'u-a') }, '+55 21987654321'))).toBeNull();
+    // O do cardápio: o do pedido.
     expect(await svc.telefoneDoCashback(t, linha(v.p5, {}, '21900000005', 'cardapio'))).toBe('21900000005');
 
-    // O crédito do aceite usa esse telefone — e não credita sem ele.
+    // O aceite da 99 não chama o crédito (nem com o celular); o do cardápio chama.
     creditos.length = 0;
-    const row = (await q(`select * from pedido_externo where id = $1`, [v.pa1]))[0];
     const camel = (r: any) => ({ id: r.id, canal: r.canal, raw: r.raw, clienteTelefone: r.cliente_telefone, clienteId: r.cliente_id, total: r.total, taxaEntrega: r.taxa_entrega });
-    await svc.creditarCashbackDoPedido(t, camel(row));
-    expect(creditos).toEqual([{ telefone: '+55 21987654321', clienteId: v.ja, pedidoId: v.pa1, total: 40, taxaEntrega: 0, gorjeta: 0 }]); // a gorjeta fora da base (PROMO-R1-09)
-    creditos.length = 0;
-    await svc.creditarCashbackDoPedido(t, camel((await q(`select * from pedido_externo where id = $1`, [v.pc1]))[0]));
+    for (const id of [v.pa1, v.pa0, v.pc1]) await svc.creditarCashbackDoPedido(t, camel((await q(`select * from pedido_externo where id = $1`, [id]))[0]));
     expect(creditos).toEqual([]);
+    await svc.creditarCashbackDoPedido(t, { ...linha(v.p5, {}, '21900000005', 'cardapio'), clienteId: null, total: '40', taxaEntrega: '0' });
+    expect(creditos).toEqual([{ telefone: '21900000005', clienteId: undefined, pedidoId: v.p5, total: 40, taxaEntrega: 0, gorjeta: 0 }]); // a gorjeta fora da base (PROMO-R1-09)
   });
 });

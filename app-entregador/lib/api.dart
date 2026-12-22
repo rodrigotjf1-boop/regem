@@ -94,7 +94,9 @@ class Api {
       await http.post(
         Uri.parse('$base/entregador/dispositivo'),
         headers: _headers,
-        body: jsonEncode({'fcmToken': fcmToken, 'plataforma': 'android'}),
+        // O push ainda não existe (no iPhone, a fase 2 — IOS-5); quando existir, o servidor separa o aparelho por aqui.
+        body: jsonEncode(
+            {'fcmToken': fcmToken, 'plataforma': defaultTargetPlatform == TargetPlatform.iOS ? 'ios' : 'android'}),
       ).timeout(_prazo);
     } catch (_) {
       // silencioso

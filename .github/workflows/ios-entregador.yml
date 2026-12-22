@@ -1,0 +1,152 @@
+name: App do entregador no iPhone
+
+# O app do entregador (app-entregador/, Flutter) gerado no Mac do GitHub — fase I1 do plano "App do entregador no
+# iPhone", aprovado pelo dono em 22/12/2026 (IOS-1 a IOS-5). O Mac padrão do GitHub é grátis no repositório público e
+# só roda quando chamado (IOS-2):
+# - "compilar" (sempre): o Flutter da MESMA versão do PC, pub get pelo pubspec.lock, analyze, test e o build de Release
+#   sem assinatura; depois confere o app gerado (ios/ci/conferir-o-app.sh). Não usa segredo nenhum. Roda a cada envio
+#   que muda o app ou este arquivo — a PR prova que o app compila no Mac.
+# - "enviar ao TestFlight" (só à mão, em Actions › App do entregador no iPhone › Run workflow, com "enviar_testflight"
+#   marcado): arquiva, assina pela nuvem da Apple e envia ao App Store Connect (IOS-3: TestFlight primeiro). Precisa da
+#   conta de desenvolvedor da empresa (IOS-1) e de quatro segredos no ambiente "testflight" do repositório — o
+#   app-entregador/README.md diz quais e como criar. Sem eles, o job para com o aviso do que falta.
+#
+# As mesmas regras do ci.yml: o token só lê o repositório, o checkout não guarda a credencial, as ações presas pelo
+# commit (a versão no comentário), o harden-runner primeiro em cada job (só anota as conexões; no Mac, o modo de
+# auditoria é o único) e nenhuma expressão de entrada dentro do "run" (o zizmor do CI confere).
+on:
+  push:
+    paths:
+      - 'app-entregador/**'
+      - '.github/workflows/ios-entregador.yml'
+  workflow_dispatch:
+    inputs:
+      enviar_testflight:
+        description: 'Enviar ao TestFlight depois de compilar (precisa da conta da Apple e dos segredos)'
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+# Um envio novo no mesmo ramo cancela a compilação anterior; o envio ao TestFlight (à mão) nunca é cancelado por um push.
+concurrency:
+  group: ios-entregador-${{ github.ref }}-${{ github.event_name }}
+  cancel-in-progress: ${{ github.event_name == 'push' && github.ref != 'refs/heads/main' }}
+
+env:
+  # A versão do Flutter do PC (C:\flutter): 3.50.3, framework 493b58a7f9. Mudou no PC → muda aqui junto.
+  FLUTTER_VERSAO: '3.50.3'
+  FLUTTER_COMMIT: '493b58a7f990b9f69491a0116208c713946ece77'
+  # As permissões que cada pacote compila (Swift Package Manager: o Package.swift lê estas variáveis; sem elas, o
+  # permission_handler liga as do Info.plist). O app só pede a câmera pelo permission_handler; a localização é do
+  # geolocator, só "durante o uso" (IOS-4): o pedido "sempre" sai do código dos dois pacotes, senão a Apple cobra no
+  # envio a frase do "sempre" (ITMS-90683). O ios/ci/conferir-o-app.sh confere que chegaram à compilação.
+  PERMISSION_CAMERA: '1'
+  PERMISSION_LOCATION: '0'
+  PERMISSION_LOCATION_WHENINUSE: '0'
+  PERMISSION_LOCATION_ALWAYS: '0'
+  PERMISSION_NOTIFICATIONS: '0'
+  BYPASS_PERMISSION_LOCATION_ALWAYS: '1'
+
+jobs:
+  compilar:
+    name: compilar no Mac (sem assinatura)
+    runs-on: macos-26
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
+        working-directory: app-entregador
+    steps:
+      - uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+        with:
+          egress-policy: audit
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Flutter (a mesma versão do PC)
+        run: bash ios/ci/instalar-flutter.sh
+
+      - name: Pacotes (pelo pubspec.lock)
+        run: '"$RUNNER_TEMP/flutter/bin/flutter" pub get --enforce-lockfile'
+
+      - name: Análise
+        run: '"$RUNNER_TEMP/flutter/bin/flutter" analyze'
+
+      - name: Testes
+        run: '"$RUNNER_TEMP/flutter/bin/flutter" test'
+
+      - name: Build de Release para o iPhone (sem assinatura)
+        run: |
+          REGISTRO="$RUNNER_TEMP/build-ios.log"
+          if ! "$RUNNER_TEMP/flutter/bin/flutter" build ios --release --no-codesign -v > "$REGISTRO" 2>&1; then
+            tail -n 300 "$REGISTRO"
+            echo "::error title=O app não compilou no Mac::as últimas linhas do registro estão acima"
+            exit 1
+          fi
+          grep -E "Built .*Runner\.app" "$REGISTRO" | tail -n 1 || true
+
+      - name: Conferir o app gerado
+        run: bash ios/ci/conferir-o-app.sh "$RUNNER_TEMP/build-ios.log"
+
+  testflight:
+    name: enviar ao TestFlight
+    needs: compilar
+    if: github.event_name == 'workflow_dispatch' && inputs.enviar_testflight
+    runs-on: macos-26
+    timeout-minutes: 60
+    # Os segredos da Apple ficam no ambiente "testflight" (Settings › Environments): o dono pode prender o ambiente ao
+    # ramo main e pedir aprovação antes de cada envio.
+    environment: testflight
+    defaults:
+      run:
+        shell: bash
+        working-directory: app-entregador
+    steps:
+      - uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+        with:
+          egress-policy: audit
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Conferir os segredos da Apple
+        env:
+          APP_STORE_CONNECT_KEY_ID: ${{ secrets.APP_STORE_CONNECT_KEY_ID }}
+          APP_STORE_CONNECT_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
+          APP_STORE_CONNECT_KEY_P8: ${{ secrets.APP_STORE_CONNECT_KEY_P8 }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          faltam=""
+          for nome in APP_STORE_CONNECT_KEY_ID APP_STORE_CONNECT_ISSUER_ID APP_STORE_CONNECT_KEY_P8 APPLE_TEAM_ID; do
+            [ -n "${!nome:-}" ] || faltam="$faltam $nome"
+          done
+          if [ -n "$faltam" ]; then
+            echo "::error title=Faltam os segredos da Apple::sem:$faltam. Crie no ambiente 'testflight' do repositório (Settings › Environments), como diz o app-entregador/README.md."
+            exit 1
+          fi
+          echo "Os quatro segredos da Apple estão no ambiente."
+
+      - name: Flutter (a mesma versão do PC)
+        run: bash ios/ci/instalar-flutter.sh
+
+      - name: Pacotes e o projeto do Xcode
+        run: |
+          "$RUNNER_TEMP/flutter/bin/flutter" pub get --enforce-lockfile
+          "$RUNNER_TEMP/flutter/bin/flutter" build ios --release --config-only
+
+      - name: Arquivar, assinar e enviar ao App Store Connect
+        env:
+          APP_STORE_CONNECT_KEY_ID: ${{ secrets.APP_STORE_CONNECT_KEY_ID }}
+          APP_STORE_CONNECT_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
+          APP_STORE_CONNECT_KEY_P8: ${{ secrets.APP_STORE_CONNECT_KEY_P8 }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: bash ios/ci/enviar-testflight.sh
+
+      - name: Apagar a chave da Apple (também se algo falhou)
+        if: ${{ always() }}
+        run: rm -rf "$RUNNER_TEMP/chave-da-apple"

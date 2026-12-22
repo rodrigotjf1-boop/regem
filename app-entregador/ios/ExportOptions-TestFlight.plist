@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  O envio do app do iPhone ao App Store Connect (TestFlight), pelo job "enviar ao TestFlight" do
+  .github/workflows/ios-entregador.yml. O time (teamID) entra no Mac do GitHub, de um segredo; o resto é fixo:
+  - method app-store-connect + destination upload: o xcodebuild -exportArchive assina para a loja e já envia;
+  - signingStyle automatic: o certificado e o perfil vêm da nuvem da Apple, pela chave da API (-allowProvisioningUpdates);
+  - manageAppVersionAndBuildNumber false: a versão e o número são os do pubspec.yaml (o Xcode não troca sozinho).
+-->
+<plist version="1.0">
+<dict>
+	<key>destination</key>
+	<string>upload</string>
+	<key>manageAppVersionAndBuildNumber</key>
+	<false/>
+	<key>method</key>
+	<string>app-store-connect</string>
+	<key>signingStyle</key>
+	<string>automatic</string>
+	<key>uploadSymbols</key>
+	<true/>
+</dict>
+</plist>
