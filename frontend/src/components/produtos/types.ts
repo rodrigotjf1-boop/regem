@@ -4,7 +4,8 @@
 export type Variacao = {
   nome: string;
   codigo: string;
-  precoVenda: string;
+  precoVenda: string; // o preço da variação no balcão
+  precoCardapio: string; // o preço da variação no cardápio digital (mig 609): vazio = o do balcão dela
   fatorFicha: string;
   tamanho: string;
   cor: string;
@@ -38,7 +39,8 @@ export const vazio = () => ({
   itemUnidade: '', // unidade em que cada venda baixa o item do estoque ('' = a do estoque)
   tipo: 'simples',
   unidadeMedida: 'un',
-  precoVenda: '',
+  precoVenda: '', // o "Preço no balcão" (PDV, comanda e mesa, QR da mesa, garçom, totem)
+  precoCardapio: '', // o "Preço no cardápio digital" (mig 609): vazio = o mesmo do balcão
   precoCusto: '',
   custoEfetivo: null,
   custoEfetivoDelivery: null,

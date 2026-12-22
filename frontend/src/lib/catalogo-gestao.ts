@@ -26,7 +26,10 @@ export type ProdutoDaGestao = {
   categoriaId?: string | null;
   categoriaNome?: string | null;
   imagemRef?: string | null;
+  /** O preço no balcão (PDV, comanda e mesa, QR da mesa, totem). */
   precoVenda?: string | number | null;
+  /** O preço no cardápio digital (mig 609): nulo = o mesmo do balcão. */
+  precoCardapio?: string | number | null;
   precoIfood?: string | number | null;
   noIfood?: boolean;
   preco99?: string | number | null;
@@ -212,6 +215,21 @@ export function precoDigitado(texto: string, permiteVazio: boolean): { valor: st
   return { valor: n.toFixed(2) };
 }
 
+/**
+ * O preço no cardápio digital digitado (mig 609, P-11): vazio vale (`null` = o mesmo do balcão); zero é recusado com a frase
+ * de que sairia de graça; o resto, como o `precoDigitado`.
+ */
+export function precoDoCardapioDigitado(texto: string): { valor: string | null } | { erro: string } {
+  const r = precoDigitado(texto, true);
+  if ('erro' in r) {
+    const t = String(texto ?? '').replace(/R\$\s?/i, '').trim();
+    const normal = t.includes(',') ? t.replace(/\./g, '').replace(',', '.') : t;
+    if (/^\d+(\.\d+)?$/.test(normal) && Number(normal) === 0)
+      return { erro: 'Sairia de graça para o cliente: informe o preço ou deixe em branco — vale o do balcão.' };
+  }
+  return r;
+}
+
 /** O valor do campo ao abrir o lápis: "39,90" (vazio quando não há preço). */
 export function precoNoCampo(v: unknown): string {
   if (!temValor(v)) return '';
@@ -226,7 +244,10 @@ export type EdicaoDoProduto = {
   codigo: string;
   categoriaId: string;
   imagemRef: string;
+  /** O preço no balcão. */
   precoRegem: string;
+  /** O preço no cardápio digital (mig 609): vazio = o mesmo do balcão. */
+  precoCardapio: string;
   precoIfood: string;
   pausaRegem: boolean;
   noIfood: boolean;
@@ -244,6 +265,7 @@ export function edicaoInicial(p: ProdutoDaGestao): EdicaoDoProduto {
     categoriaId: p.categoriaId ?? '',
     imagemRef: p.imagemRef ?? '',
     precoRegem: precoNoCampo(p.precoVenda),
+    precoCardapio: precoNoCampo(p.precoCardapio),
     precoIfood: precoNoCampo(p.precoIfood),
     pausaRegem: pausaNoRegem(p).pausado,
     noIfood: p.noIfood === true,
@@ -255,6 +277,8 @@ export function edicaoInicial(p: ProdutoDaGestao): EdicaoDoProduto {
 }
 
 export type CanalDaGestao = 'regem' | 'ifood' | '99food';
+/** Os canais do PREÇO: os da gestão e o cardápio digital (mig 609) — a pausa do Regem continua uma só (P-7). */
+export type CanalDoPrecoDaGestao = CanalDaGestao | 'cardapio';
 /** Os canais do "Pausar em todos": os da gestão, o totem e a TV (TT-5). */
 export type CanalDoTodos = CanalDaGestao | 'gogem' | 'regemboard';
 /** Os canais de fora do Regem, que dependem de uma leitura para saber se estão ligados. */
@@ -281,7 +305,7 @@ export type PlanoDaEdicao = {
   mudou: boolean;
   /** As gravações, na ordem: o PATCH do cadastro, depois os preços, depois as pausas. */
   patch: Record<string, unknown>;
-  precos: { canal: CanalDaGestao; valor: string | null }[];
+  precos: { canal: CanalDoPrecoDaGestao; valor: string | null }[];
   pausas: { canal: CanalDaGestao; pausado: boolean }[];
 };
 
@@ -363,11 +387,39 @@ export function analisarEdicao(
   }
 
   if (ctx.podeMudarPreco) {
+    // Os dois preços do Regem (mig 609, P-7): o do balcão e o do cardápio digital (em branco = o do balcão).
     const r = precoDigitado(e.precoRegem, false);
-    if ('erro' in r) erros.push(`Preço de venda: ${r.erro}`);
-    else if (r.valor !== doisDecimais(p.precoVenda)) {
-      precos.push({ canal: 'regem', valor: r.valor });
-      regem.push(`preço de venda ${reais(doisDecimais(p.precoVenda))} → ${reais(r.valor)}`);
+    const rc = precoDoCardapioDigitado(e.precoCardapio);
+    if ('erro' in r) erros.push(`Preço no balcão: ${r.erro}`);
+    if ('erro' in rc) erros.push(`Preço no cardápio digital: ${rc.erro}`);
+    const balcaoNovo = 'erro' in r || r.valor === doisDecimais(p.precoVenda) ? null : r;
+    const cardapioNovo = 'erro' in rc || rc.valor === doisDecimais(p.precoCardapio) ? null : rc;
+    const cardapioFicaIgual = cardapioNovo ? cardapioNovo.valor === null : !temValor(p.precoCardapio);
+    const precoDoBalcao = balcaoNovo
+      ? {
+          canal: 'regem' as const,
+          valor: balcaoNovo.valor,
+          frase: `preço no balcão ${reais(doisDecimais(p.precoVenda))} → ${reais(balcaoNovo.valor)}${
+            cardapioFicaIgual ? ' (o cardápio digital, igual ao balcão, vai junto)' : ''
+          }`,
+        }
+      : null;
+    const precoDoCardapio = cardapioNovo
+      ? {
+          canal: 'cardapio' as const,
+          valor: cardapioNovo.valor,
+          frase: `preço no cardápio digital ${temValor(p.precoCardapio) ? reais(doisDecimais(p.precoCardapio)) : 'igual ao balcão'} → ${
+            cardapioNovo.valor === null ? 'igual ao balcão' : reais(cardapioNovo.valor)
+          }`,
+        }
+      : null;
+    // A ordem das duas gravações: a promoção se mede contra o preço do cardápio digital (o próprio ou o do balcão) e o servidor
+    // confere a cada passo — o cardápio com preço novo vai ANTES do balcão; o cardápio esvaziado, DEPOIS (o balcão novo já vale).
+    const ordem = precoDoCardapio && precoDoCardapio.valor !== null ? [precoDoCardapio, precoDoBalcao] : [precoDoBalcao, precoDoCardapio];
+    for (const x of ordem) {
+      if (!x) continue;
+      precos.push({ canal: x.canal, valor: x.valor });
+      regem.push(x.frase);
     }
   }
   if (e.pausaRegem !== pausaNoRegem(p).pausado) {

@@ -5,6 +5,7 @@ import { api } from '@/lib/api';
 import { toast } from '@/lib/toast';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
+import { precoNoCardapioDigital } from '@/lib/preco-do-canal';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -141,7 +142,8 @@ export function CashbackPanel({ pode }: { pode: boolean }) {
     }
     const novos = produtos
       .map((p) => {
-        const preco = Number(p.precoVenda ?? p.preco ?? 0);
+        // O vale de pontos vale pelo preço do cardápio digital (mig 609, P-9): em branco, o do balcão.
+        const preco = precoNoCardapioDigital(p.precoVenda ?? p.preco ?? 0, p.precoCardapio);
         return preco > 0 ? { produtoId: p.id, pontos: Math.round(preco * pontosPorReal) } : null;
       })
       .filter(Boolean) as any[];

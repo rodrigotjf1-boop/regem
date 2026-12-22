@@ -25,8 +25,8 @@ import { UltimoEnvioIfood } from '@/components/produtos/ultimo-envio-ifood';
 import { AtalhoOrzuni } from '@/components/integracoes/orzuni-clique';
 import {
   agruparPorCategoria, aplicarPausaDoCanal, avisoDaLeituraDoTotemETv, avisoDoTodosSemLeitura, CANAL_DA_TV, CANAL_DO_TOTEM, destinosDoTodos, esgotadoNaTv, esgotado,
-  pausaNoRegem, pausadoEmAlgumCanal, pausadoNa99, pausadoNoIfood, pausadoNoTotem, semPrecoNa99, semPrecoNoIfood, totemETvDaLeitura, vaiAoTotem,
-  type CanalDaGestao, type CanalDoTodos, type CategoriaDaGestao, type TotemETv,
+  pausaNoRegem, pausadoEmAlgumCanal, pausadoNa99, pausadoNoIfood, pausadoNoTotem, precoDoCardapioDigitado, semPrecoNa99, semPrecoNoIfood, totemETvDaLeitura, vaiAoTotem,
+  type CanalDoPrecoDaGestao, type CanalDoTodos, type CategoriaDaGestao, type TotemETv,
 } from '@/lib/catalogo-gestao';
 import { avisoDaLeituraDosApps, lerComFalha, ligadoDaLeitura, ligadoDepois, valorDepois, type Leitura, type OsTresApps } from '@/lib/leitura-dos-apps';
 import { horaDaPublicacao, publicarNoTotemDaTela } from '@/lib/publicar-no-totem';
@@ -212,16 +212,30 @@ export default function CatalogoPage() {
     return r;
   }
 
-  async function salvarPreco(p: any, canal: CanalDaGestao, valor: string | null) {
+  async function salvarPreco(p: any, canal: CanalDoPrecoDaGestao, valor: string | null) {
     const r = await api.precoDoCanal(p.id, canal, valor);
     escritas.current += 1;
-    trocar(p.id, canal === 'regem' ? { precoVenda: r.valor } : canal === 'ifood' ? { precoIfood: r.valor } : { preco99: r.valor });
+    trocar(
+      p.id,
+      canal === 'regem'
+        ? { precoVenda: r.valor }
+        : canal === 'cardapio'
+          ? { precoCardapio: r.valor }
+          : canal === 'ifood'
+            ? { precoIfood: r.valor }
+            : { preco99: r.valor },
+    );
     if (!r.mudou) return void toast.success('O preço já era esse.');
     if (canal === 'ifood' && ligaAoIfood(p)) marcarEnviado(p.id);
     if (canal === '99food' && ligaA99(p)) marcarEnviado99(p.id);
+    const semPrecoNoCardapio = p.precoCardapio === null || p.precoCardapio === undefined || String(p.precoCardapio).trim() === '';
     toast.success(
       canal === 'regem'
-        ? `Preço de venda de "${p.nome}" salvo.`
+        ? `Preço no balcão de "${p.nome}" salvo.${semPrecoNoCardapio ? ' O cardápio digital, igual ao balcão, foi junto.' : ''}`
+        : canal === 'cardapio'
+          ? valor === null
+            ? `"${p.nome}": preço no cardápio digital em branco — vale o do balcão.`
+            : `Preço no cardápio digital de "${p.nome}" salvo.`
         : canal === 'ifood'
           ? valor === null
             ? `"${p.nome}": preço do iFood em branco — o Regem não mexe mais no preço de lá.`
@@ -403,9 +417,27 @@ export default function CatalogoPage() {
 
   const colunaRegem = (p: any) => {
     const pz = pausaNoRegem(p);
+    // P-7 (mig 609): DOIS preços com rótulo — o do balcão e o do cardápio digital ("igual ao balcão" em branco) —, cada um com
+    // o lápis; a pausa do Regem continua UMA, no chip embaixo dos dois.
     return (
       <span className="inline-flex max-w-full flex-wrap items-center justify-end gap-1.5 xl:justify-start">
-        <PrecoNoLugar valor={p.precoVenda} qual="de venda" nome={p.nome} podeEditar={podeMudarPreco} aoSalvar={(v) => salvarPreco(p, 'regem', v)} />
+        <span className="inline-flex w-full flex-wrap items-center justify-end gap-x-1.5 xl:justify-start">
+          <span className={`text-xs ${texto2}`}>Balcão</span>
+          <PrecoNoLugar valor={p.precoVenda} qual="no balcão" nome={p.nome} podeEditar={podeMudarPreco} aoSalvar={(v) => salvarPreco(p, 'regem', v)} />
+        </span>
+        <span className="inline-flex w-full flex-wrap items-center justify-end gap-x-1.5 xl:justify-start">
+          <span className={`text-xs ${texto2}`}>Cardápio digital</span>
+          <PrecoNoLugar
+            valor={p.precoCardapio}
+            qual="no cardápio digital"
+            nome={p.nome}
+            permiteVazio
+            textoDoVazio="igual ao balcão"
+            conferir={precoDoCardapioDigitado}
+            podeEditar={podeMudarPreco}
+            aoSalvar={(v) => salvarPreco(p, 'cardapio', v)}
+          />
+        </span>
         <ChipPausa pausado={pz.pausado} onde="no Regem" nome={p.nome} ocupado={ocupado.has(`${p.id}|regem`)} aoMudar={() => void pausar(p, 'regem', !pz.pausado)} />
         {pz.parcial && <span className={`w-full text-xs ${texto2}`}>{pz.parcial}</span>}
       </span>
