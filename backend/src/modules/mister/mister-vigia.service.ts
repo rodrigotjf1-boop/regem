@@ -12,6 +12,7 @@ import { MisterEntradaService, QuemTocou } from './mister-entrada.service';
 import { acharPeloTrecho } from './mister-memoria';
 import { MODELO_DO_AVISO } from './mister-modelos';
 import { FalhaDoEnvioDoMister, MisterNumeroService } from './mister-numero.service';
+import { GUARDADO_COM_O_MISTER_PARADO } from './mister-travas';
 import { MisterTravasService } from './mister-travas.service';
 import { pessoaVale } from './mister-vinculo.service';
 import { PausaDoCanalService } from '../delivery/pausa-do-canal.service';
@@ -428,8 +429,9 @@ export class MisterVigiaService implements OnModuleInit {
            where g.tenant_id = ${v.tenantId}::uuid and g.colaborador_id = ${v.colaboradorId}::uuid
              and g.ligado_em is not null and g.telefone is not null and g.pausado_em is null and ${pessoaVale()}`),
       );
-      if (l) await this.travas?.pedirVez({ tenantId: v.tenantId, colaboradorId: v.colaboradorId, origem: 'lembrete', assunto: 'lembrete', ref: v.id, nuncaSegura: true });
+      const vez = l ? await this.travas?.pedirVez({ tenantId: v.tenantId, colaboradorId: v.colaboradorId, origem: 'lembrete', assunto: 'lembrete', ref: v.id, nuncaSegura: true }) : undefined;
       if (!l) resultado = 'sem o WhatsApp ligado';
+      else if (vez && !vez.pode && vez.motivo === 'parado') resultado = GUARDADO_COM_O_MISTER_PARADO;
       else if ((await this.numero.semJanela()) || dentroDaJanelaDoWhatsapp(l.ultimaEntrada ? new Date(l.ultimaEntrada) : null, agora.getTime())) {
         await this.numero.enviar(String(l.telefone), { texto });
         resultado = 'enviado';

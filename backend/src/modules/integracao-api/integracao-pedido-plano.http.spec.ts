@@ -26,6 +26,7 @@ import { CloudOnlyGuard } from '../../common/cloud-only.guard';
 import { AutorizacaoLojaModule } from './autorizacao-loja.module';
 import { AUTORIZACAO_LOJA } from './escopos';
 import { ROTAS_FORA_DO_PREFIXO } from './ligacao.regras';
+import { AgentesService } from '../agentes/agentes.service';
 import { MarketingPedidoPlanoIntegracaoService } from './marketing-pedido-plano-integracao.service';
 import { BASE_TIPO_PROBLEMA } from './problema';
 import type { QuemTocou } from '../mister/mister-entrada.service';
@@ -151,6 +152,7 @@ descrever('o pedido de plano pelo Mister (P55)', () => {
   const recebidos: Recebido[] = [];
   let receptor: Server;
   let baseReceptor = '';
+  let statusDoReceptor = 202;
 
   @Global()
   @Module({
@@ -298,7 +300,7 @@ descrever('o pedido de plano pelo Mister (P55)', () => {
       req.on('data', (d) => partes.push(d));
       req.on('end', () => {
         recebidos.push({ caminho: req.url ?? '', cabecalhos: req.headers, corpo: Buffer.concat(partes).toString('utf8') });
-        res.writeHead(202, { 'content-type': 'application/json' });
+        res.writeHead(statusDoReceptor, { 'content-type': 'application/json' });
         res.end('{"status":"accepted"}');
       });
     });
@@ -499,6 +501,30 @@ descrever('o pedido de plano pelo Mister (P55)', () => {
     expect(await pedidos(B)).toEqual([]);
   });
 
+  // Os agentes do hub (fase 3): o Mister parado naquela loja não pede nada ao Liame, e no WhatsApp não fala. Na outra loja, segue.
+  it('com o Mister parado na loja, o toque não pede nada e ele não fala; a loja que não parou segue; quando volta, nada sai atrasado', async () => {
+    await resumoComPlano(C, '2027-01-11', '2027-02-10');
+    const aviso = await avisoAcabando(C);
+    const agentes = new AgentesService(db);
+    (mister as any).travas = { misterParado: (o: any) => agentes.parado('mister', o), pedirVez: async () => ({ pode: true }) };
+    try {
+      agentes.doHub()!.aoLerLista({ versao: 1, itens: [{ nivel: 'agente', produto: 'regem', alvo: 'mister', loja: C.loja }] } as any);
+      const antes = enviadas.length;
+      expect(await mister.tocou(`pla:i:${aviso}`, quem(C.pres))).toBe(true);
+      expect(await mister.pedir({ tenantId: C.tenant, unidadeId: C.loja, colaboradorId: C.pres.id })).toMatchObject({ criado: false, parado: true });
+      expect(await pedidos(C)).toEqual([]);
+      expect(enviadas).toHaveLength(antes);
+      // A loja da empresa A não parou: a resposta de sempre ("já há um pedido em andamento").
+      expect(await mister.pedir({ tenantId: A.tenant, unidadeId: A.loja, colaboradorId: A.pres.id })).toMatchObject({ criado: false, texto: expect.stringMatching(/^Já há um pedido/) });
+      agentes.doHub()!.aoLerLista({ versao: 2, itens: [] } as any);
+      await mister.rotina(C.tenant);
+      expect(await pedidos(C)).toEqual([]);
+      expect(enviadas).toHaveLength(antes);
+    } finally {
+      (mister as any).travas = undefined;
+    }
+  });
+
   // ───────────────────────────── o aviso ao Liame ─────────────────────────────
 
   it('o aviso: sem endereço registrado, fica para depois; registrado, sai assinado, só gatilho, uma vez', async () => {
@@ -519,6 +545,26 @@ descrever('o pedido de plano pelo Mister (P55)', () => {
     expect(await porta.avisarDevidos(A.tenant)).toBe(0);
     const [feito] = await q(`select aviso_proximo_em, aviso_enviado_em is not null as enviado, aviso_ultimo_http from marketing_pedido_plano where id = $1`, [p.id]);
     expect(feito).toEqual({ aviso_proximo_em: null, enviado: true, aviso_ultimo_http: 202 });
+  });
+
+  it('a porta do Liame recusou o aviso (403, 409, 422): conta como recusa do Mister naquela loja; fora do ar, não', async () => {
+    const [p] = await pedidos(A);
+    const agentes = new AgentesService(db);
+    const recusa = jest.spyOn(agentes, 'recusa');
+    (porta as any).agentes = agentes;
+    try {
+      for (const [status, vezes] of [[403, 1], [409, 2], [422, 3], [503, 3], [202, 3]] as const) {
+        statusDoReceptor = status;
+        await q(`update marketing_pedido_plano set aviso_proximo_em = now() where id = $1`, [p.id]);
+        expect(await porta.avisarDevidos(A.tenant)).toBe(status === 202 ? 1 : 0);
+        expect(recusa).toHaveBeenCalledTimes(vezes);
+      }
+      expect(recusa).toHaveBeenLastCalledWith('mister', { tenantId: A.tenant, unidadeId: A.loja });
+      expect(agentes.doHub()!.relatorio().numeros.find((n) => n.agente === 'mister')).toMatchObject({ loja: A.loja, recusas: 3 });
+    } finally {
+      statusDoReceptor = 202;
+      (porta as any).agentes = undefined;
+    }
   });
 
   // ───────────────────────────── a lista e a busca ─────────────────────────────

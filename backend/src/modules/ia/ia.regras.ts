@@ -21,7 +21,9 @@ export type MotivoDaFalha =
   | 'teto_atingido'
   | 'limite_por_minuto'
   | 'indisponivel'
-  | 'pedido_invalido';
+  | 'pedido_invalido'
+  /** O agente do Regem que pediu está parado (a DMS, a suspeita ou o limite do dia): a chamada não saiu. */
+  | 'agente_parado';
 
 /** O que a última chamada disse da chave guardada. */
 export type SituacaoDaChave = 'ok' | 'chave_recusada' | 'sem_credito' | 'teto_atingido';

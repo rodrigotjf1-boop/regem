@@ -11,6 +11,7 @@ import { ClienteDeIa, IaEmpresaService } from './ia-empresa.service';
 import { custoEstimadoUsd, MODELO_MAIS_CARO } from './ia.regras';
 import { custoDoAtendente } from '../atendimento/desempenho-do-atendente';
 import { testesDoMisterComPostgres } from '../mister/mister-pg.teste-spec';
+import { AgentesService } from '../agentes/agentes.service';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -389,6 +390,96 @@ descrever('a IA da empresa (Postgres)', () => {
     expect(r).toEqual({ usd: Math.round((0.6 + caro) * 10_000) / 10_000, chamadas: 5, origens: ['distribuicao', 'lojista'] });
     const antes = { de: new Date(Date.now() - 50 * 86400_000).toISOString(), ate: new Date(Date.now() - 45 * 86400_000).toISOString() };
     expect(await custoDoAtendente(db, T, antes)).toEqual({ usd: 0, chamadas: 0, origens: [] });
+  });
+
+  // OS AGENTES DO HUB (fase 3): a porta única da IA é onde o gasto de cada agente é contado, e a rede que segura a chamada do
+  // agente parado, venha do fluxo que vier.
+  describe('o gasto e a parada dos agentes', () => {
+    const LOJA_A = randomUUID();
+    const LOJA_B = randomUUID();
+    const LOJA_FORA = randomUUID();
+    let contas: AgentesService;
+    let versao = 0;
+    const doHub = (itens: any[], limites?: any[]) =>
+      contas.doHub()!.aoLerLista({ versao: ++versao, itens: itens.map((i) => ({ nivel: 'agente', produto: 'regem', ...i })), ...(limites ? { limites } : {}) } as any);
+    const pergunta = (unidadeId?: string | null) => ({ ...pedido, recurso: 'mister_perguntas', unidadeId });
+    /** Uma resposta que custa US$ 0,25 no Haiku (500 mil tokens de saída a US$ 0,50 por milhão). */
+    const cara = () => ({ ...RESPOSTA(), usage: { input_tokens: 0, output_tokens: 500_000 } });
+    const numeros = () => contas.doHub()!.relatorio().numeros.map((n) => [n.agente, n.loja, n.loja_nome, n.gasto_micro, n.erros]);
+
+    beforeAll(async () => {
+      await q(`insert into unidade (id, tenant_id, nome) values ($1, $3, 'Loja A'), ($2, $3, 'Loja B'), ($4, $5, 'Loja de fora')`, [LOJA_A, LOJA_B, T, LOJA_FORA, FORA]);
+    });
+    afterAll(async () => {
+      (svc as any).agentes = undefined;
+      await q(`delete from unidade where id = any($1::uuid[])`, [[LOJA_A, LOJA_B, LOJA_FORA]]);
+    });
+    beforeEach(() => {
+      contas = new AgentesService(db);
+      (svc as any).agentes = contas;
+    });
+
+    it('cada chamada soma no agente do recurso, na loja, com o nome dela; recurso que não é de agente não conta', async () => {
+      const custo = Math.round(custoEstimadoUsd('claude-haiku-5-5', { entrada: 100, cacheEscrita: 30, cacheLeitura: 40, saida: 20 })! * 1_000_000);
+      expect(custo).toBeGreaterThan(0);
+      await svc.pedir(T, pergunta(LOJA_A));
+      await svc.pedir(T, pergunta(LOJA_A));
+      await svc.pedir(T, { ...pedido, recurso: 'mister_foto', unidadeId: LOJA_B });
+      // O presidente em "todas as lojas": a conta é da empresa (ela tem duas). A empresa de uma loja só conta nela.
+      await svc.pedir(T, { ...pedido, recurso: 'atendente' });
+      await svc.pedir(FORA, { ...pedido, recurso: 'atendente' });
+      await svc.pedir(T, pedido); // o copiloto
+      expect(numeros()).toEqual([
+        ['mister', LOJA_A, 'Loja A', custo * 2, 0],
+        ['mister-fotos', LOJA_B, 'Loja B', custo, 0],
+        ['atendente', T, 'teste ia', custo, 0],
+        ['atendente', LOJA_FORA, 'Loja de fora', custo, 0],
+      ]);
+    });
+
+    it('o erro do provedor conta como erro, sem gasto; o modelo sem preço conta pelo mais caro', async () => {
+      svc.comportamento = () => recusa(529, 'Overloaded');
+      await expect(svc.pedir(T, pergunta(LOJA_A))).rejects.toMatchObject({ motivo: 'indisponivel' });
+      expect(numeros()).toEqual([['mister', LOJA_A, 'Loja A', 0, 1]]);
+      svc.comportamento = () => ({ ...RESPOSTA(), usage: { input_tokens: 1000, output_tokens: 0 } });
+      await svc.pedir(T, { ...pergunta(LOJA_A), modelo: 'modelo-sem-preco' });
+      const caro = Math.round(custoEstimadoUsd(MODELO_MAIS_CARO, { entrada: 1000, cacheEscrita: 0, cacheLeitura: 0, saida: 0 })! * 1_000_000);
+      expect(numeros()).toEqual([['mister', LOJA_A, 'Loja A', caro, 1]]);
+    });
+
+    it('ao chegar no limite do dia, a chamada seguinte não sai (em nenhuma loja); o outro agente e o que não é agente seguem', async () => {
+      doHub([], [{ agente: 'mister', teto_centavos: 50 }]);
+      svc.comportamento = cara;
+      await svc.pedir(T, pergunta(LOJA_A));
+      await svc.pedir(T, pergunta(LOJA_B));
+      const antes = await usoDe();
+      svc.chamadas.length = 0;
+      await expect(svc.pedir(T, pergunta(LOJA_A))).rejects.toMatchObject({ name: 'FalhaDaIa', motivo: 'agente_parado', origem: null });
+      await expect(svc.pedir(FORA, pergunta(LOJA_FORA))).rejects.toMatchObject({ motivo: 'agente_parado' });
+      expect(svc.chamadas).toEqual([]);
+      expect(await usoDe()).toEqual(antes); // nem chamada, nem falha no medidor
+      await svc.pedir(FORA, { ...pedido, recurso: 'atendente' });
+      await svc.pedir(FORA, pedido);
+      expect(svc.chamadas).toHaveLength(2);
+    });
+
+    it('a parada de uma loja não atinge a outra, nem a outra empresa; a volta libera na hora', async () => {
+      doHub([{ alvo: 'mister', loja: LOJA_A }]);
+      await expect(svc.pedir(T, pergunta(LOJA_A))).rejects.toMatchObject({ motivo: 'agente_parado' });
+      await svc.pedir(T, pergunta(LOJA_B));
+      await svc.pedir(FORA, pergunta(LOJA_FORA));
+      expect(svc.chamadas).toHaveLength(2);
+      doHub([]);
+      await svc.pedir(T, pergunta(LOJA_A));
+      expect(svc.chamadas).toHaveLength(3);
+    });
+
+    it('a chave da distribuição (console e avaliações) fica fora: não conta e a parada não a toca', async () => {
+      doHub([{ alvo: 'mister' }, { alvo: 'atendente' }]);
+      await svc.pedirPelaDistribuicao({ ...pedido, recurso: 'mister_avaliacao' });
+      expect(svc.chamadas).toHaveLength(1);
+      expect(numeros()).toEqual([]);
+    });
   });
 
   it('no servidor da loja não há IA nem leitura da chave', async () => {

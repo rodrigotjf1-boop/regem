@@ -31,7 +31,7 @@ import {
 } from './mister-meus-avisos';
 import { FalhaDoEnvioDoMister, MisterNumeroService } from './mister-numero.service';
 import { textoDaSugestao } from './mister-padroes';
-import { oQueSegurou, partesDoTexto } from './mister-para-voce';
+import { partesDoTexto, segurouPara } from './mister-para-voce';
 import { AvisoDoBanco, MisterParaVoceService, diaEHora, nomeDoTipo } from './mister-para-voce.service';
 import { MisterPreferenciaService } from './mister-preferencia.service';
 import { estaCalado } from './mister-silencio';
@@ -253,7 +253,7 @@ export class MisterMeusAvisosService implements OnModuleInit {
     for (const a of dela.filter((x) => falaDisso(trecho, [x.titulo, x.detalhe, nomeDoTipo(x.tipo), areaDoAviso(x.tipo)]))) {
       vistos.add(a.id);
       const foi = a.entregas.filter((x) => x.ok && x.colaboradorId === e.colaboradorId).pop();
-      const por = oQueSegurou(a);
+      const por = segurouPara(a, e.colaboradorId);
       const fato = `${v(a.titulo)} (${diaEHora(new Date(a.abertoEm))}${a.aberto ? ', continua aberto' : ', já se resolveu'})`;
       if (foi) achados.push({ fato, euAvisei: diaEHora(new Date(foi.em)), regraQuePesou: 'O aviso saiu: está na conversa, nessa hora.' });
       else {

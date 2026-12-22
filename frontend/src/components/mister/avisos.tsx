@@ -151,6 +151,8 @@ const MOTIVO_DO_RELATORIO: Record<string, string> = {
   sem_credito: 'a chave de IA está sem crédito',
   teto_atingido: 'a chave de IA chegou ao teto de gasto',
   interrompido: 'o servidor reiniciou no meio',
+  mister_parado: 'o Mister estava parado',
+  agente_parado: 'o Mister estava parado',
   segurado_pelo_teto: 'saíram muitos avisos de uma vez para a mesma pessoa',
   sem_fichas: 'as fichas do resumo já não estavam na Página de vagas quando a pessoa tocou em "Ver resumo"',
   fora_da_janela_sem_convite: 'a pessoa não falou com o Mister nas últimas 24 horas e lê o boletim na tela, sem custo',

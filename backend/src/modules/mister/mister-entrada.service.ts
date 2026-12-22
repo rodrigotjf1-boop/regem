@@ -10,7 +10,7 @@ import { MisterFilaService } from './mister-fila.service';
 import { FalhaDoEnvioDoMister, MisterNumeroService } from './mister-numero.service';
 import { pessoaVale } from './mister-vinculo.service';
 import { MODELO_DO_AVISO, ToqueNoModelo, toqueNoModelo } from './mister-modelos';
-import { dentroDaJanelaDoWhatsapp } from './mister-avisos.regras';
+import { PREFIXO_NAO_RECONHECO, dentroDaJanelaDoWhatsapp } from './mister-avisos.regras';
 import { TEXTOS_DO_PIN_FALADO } from './mister-pin-falado';
 import { TEXTOS_DA_PROPOSTA } from './mister-procedimentos';
 import { TEXTOS_DA_MIDIA, perguntaEncaminhada, temEncaminhada } from './mister-midia.regras';
@@ -21,6 +21,9 @@ import { PROCEDIMENTO_DO_PEDIDO } from './mister-pedido';
 import { PROCEDIMENTO_DA_TAREFA } from './mister-tarefas';
 import { PROCEDIMENTOS_DA_ESCALA } from './mister-escala';
 import type { ListaLida } from './mister-lista';
+import { PREFIXO_DE_CALAR } from './mister-meus-avisos';
+import { AgentesService, OndeAge } from '../agentes/agentes.service';
+import { AGENTE_MISTER } from '../agentes/agentes.regras';
 import {
   CODIGOS_ERRADOS_JANELA_MIN,
   CODIGOS_ERRADOS_MAX,
@@ -161,15 +164,20 @@ export interface QuemMandou {
   nivel: NivelDoMister;
   nome: string;
 }
-/** Quem trata a foto (o serviço dos documentos, M3a). Devolve se tratou; `false` segue o caminho de antes ("só leio texto"). */
-export type TratarDocumento = (quem: QuemMandou, midia: MidiaDoMister, wamid: string | null) => Promise<boolean>;
+/**
+ * Quem trata a foto (o serviço dos documentos, M3a). Devolve se tratou; `false` segue o caminho de antes ("só leio texto");
+ * `'parada'` = o leitor de fotos está parado (fase 3 dos agentes): nada foi lido nem lançado, e a entrada diz a frase.
+ */
+export type TratarDocumento = (quem: QuemMandou, midia: MidiaDoMister, wamid: string | null) => Promise<boolean | 'parada'>;
 /**
  * O que a leitura da foto (versão 5, M5a) fez: `null` = não é com ela (desligada, outro tipo: segue como antes);
  * `'sem_graph'` = a empresa não tem o DMS Graph (segue como antes, e o "só leio texto" diz como ligar); `'tratada'` = já
  * respondeu (não conseguiu ver); a pergunta = o que a foto mostra, para a fila — `documento` = é boleto ou nota (os
- * documentos tentam primeiro; não tratando, vira a pergunta).
+ * documentos tentam primeiro; não tratando, vira a pergunta); `'parada'` = o leitor de fotos está parado.
  */
-export type ResultadoDaMidia = null | 'sem_graph' | 'tratada' | { pergunta: string; documento: boolean };
+export type ResultadoDaMidia = null | 'sem_graph' | 'tratada' | 'parada' | { pergunta: string; documento: boolean };
+/** Quem diz que as fotos estão paradas (`mister-fotos-paradas.service.ts`): uma vez por pessoa em cada parada, ou `sempre`. */
+export type DizerFotosParadas = (quem: Pick<QuemMandou, 'tenantId' | 'telefone'>, wamid: string | null, sempre?: boolean) => Promise<void>;
 export type TratarMidia = (quem: QuemMandou, midia: MidiaDoMister, wamid: string | null) => Promise<ResultadoDaMidia>;
 
 /** Versão 6, M6g: o arquivo é uma planilha (Excel ou CSV)? Pelo tipo que a Meta informou. */
@@ -184,6 +192,14 @@ export interface QuemTocou {
 }
 /** Quem trata o toque (o serviço dos avisos ou o dos relatórios). Devolve se achou o que o modelo anunciou. */
 export type TratarToque = (id: string, quem: QuemTocou) => Promise<boolean>;
+/**
+ * Com o Mister parado (fase 3 dos agentes), só valem os botões em que a PESSOA protege ou cala alguma coisa — nenhum faz o
+ * Mister agir: o "Não reconheço" do celular ligado e o "não me mande isso".
+ */
+export const botaoValeParado = (botaoId: string): boolean => [PREFIXO_NAO_RECONHECO, PREFIXO_DE_CALAR].some((p) => botaoId.startsWith(p));
+/** E só os modelos do aviso (o dono dele manda só o obrigatório) e da trava. */
+const TOQUES_COM_ELE_PARADO: readonly ToqueNoModelo['tipo'][] = ['aviso', 'trava'];
+
 /** Quem trata o toque num BOTÃO da conversa (a proposta do Mister, F4.1). Devolve se achou de quem é o botão. */
 export type TratarBotao = (botaoId: string, quem: QuemTocou) => Promise<boolean>;
 
@@ -218,6 +234,10 @@ export type Desfecho =
   | 'limite_de_midia'
   /** Versão 10, C5: o áudio era o PIN falado (conferido pelo código; nada seguiu para a fila nem para a IA). */
   | 'pin_falado'
+  /** Fase 3 dos agentes: o Mister estava parado. Sem resposta, e a mensagem não é respondida depois. */
+  | 'mister_parado'
+  /** O leitor de fotos estava parado: nada foi lido. `foto_parada_avisada` é gravado quando ele volta e a pessoa é avisada. */
+  | 'foto_parada'
   | 'calado'
   /** Gravado pela rotina: a mensagem parou no meio e a lista de compras seguiu dali (ERR-584). */
   | 'retomada_lista';
@@ -273,6 +293,19 @@ export class MisterEntradaService {
     this.midia = tratar;
   }
 
+  /** Fase 3 dos agentes: quem diz, uma vez por parada, que as fotos não estão sendo lidas (`mister-fotos-paradas.service.ts`). */
+  private fotosParadas: DizerFotosParadas | null = null;
+  registrarFotosParadas(dizer: DizerFotosParadas): void {
+    this.fotosParadas = dizer;
+  }
+
+  /** Diz que as fotos estão paradas e marca a mensagem. `sempre`: a pessoa tocou num botão e espera a resposta. Nunca lança. */
+  async dizerFotosParadas(quem: Pick<QuemMandou, 'tenantId' | 'telefone'>, wamid: string | null, sempre = false): Promise<void> {
+    await this.fotosParadas?.(quem, wamid, sempre).catch((err: any) =>
+      this.logger.error(`mister: não disse a ${mascarar(quem.telefone)} que as fotos estão paradas — ${err?.message ?? err}`),
+    );
+  }
+
   /**
    * Versão 10, C5: o PIN falado. Quem trata decide se o áudio é o PIN (o PIN falado ligado e uma proposta de PIN esperando
    * esta pessoa): se for, confere pelo código e responde — 'tratado', e nada segue para a fila, a IA ou a memória. Senão, null.
@@ -288,7 +321,18 @@ export class MisterEntradaService {
     private readonly modulos: ModuloService,
     private readonly fila: MisterFilaService,
     @Optional() private readonly auditoria?: AuditoriaService,
+    // A parada do Mister (fase 3 dos agentes). Sem ele (os testes antigos), nunca parado.
+    @Optional() private readonly agentes?: AgentesService,
   ) {}
+
+  /**
+   * O Mister está parado para esta pessoa? Com o botão tocado, os que valem parado passam. A tela pergunta antes de mandar uma
+   * mensagem ou um toque; o WhatsApp, a cada mensagem que chega.
+   */
+  async misterParado(v: OndeAge, botaoId?: string): Promise<boolean> {
+    if (!this.agentes || (botaoId && botaoValeParado(botaoId))) return false;
+    return this.agentes.parado(AGENTE_MISTER, v);
+  }
 
   /** Este identificador da Meta é o número do Mister? (A loja não pode conectar o número do Mister como dela.) */
   async ehONumeroDoMister(phoneNumberId: string): Promise<boolean> {
@@ -423,7 +467,10 @@ export class MisterEntradaService {
     }
     if (e.aparelho) await this.numero.anotarAparelho(tel, e.aparelho).catch((err) => this.logger.warn(`anotar o aparelho falhou: ${err?.message ?? err}`));
     const desfecho = await this.tratar(tel, e);
-    if (e.wamid) await this.db.execute(sql`update mister_mensagem set desfecho = ${desfecho.desfecho}, tenant_id = ${desfecho.tenantId ?? null}::uuid where wamid = ${e.wamid}`);
+    if (e.wamid)
+      await this.db.execute(sql`
+        update mister_mensagem set desfecho = ${desfecho.desfecho}, tenant_id = ${desfecho.tenantId ?? null}::uuid
+         where wamid = ${e.wamid} and coalesce(desfecho, '') not in ('foto_parada', 'foto_parada_avisada')`);
     return desfecho.desfecho;
   }
 
@@ -452,15 +499,26 @@ export class MisterEntradaService {
       return { desfecho: 'fixa' };
     }
 
+    // O Mister PARADO (fase 3 dos agentes): ele não responde, não age e não diz que está parado. Quem trata o toque só enxerga
+    // as empresas em que ele pode agir; os avisos obrigatórios e os botões em que a pessoa protege alguma coisa seguem.
+    const parados = await Promise.all(vinculos.map((v) => this.misterParado(v)));
+    const ativos = vinculos.filter((_, i) => !parados[i]);
+    const calado = { desfecho: 'mister_parado' as const, tenantId: vinculos.length === 1 ? vinculos[0].tenantId : null };
+
     // O toque no botão de um modelo (o aviso ou o resumo que saiu fora das 24 horas): quem trata é o serviço dele, que
     // confere se aquilo foi mesmo para este telefone. Não vira pergunta para a IA.
     const toque = toqueNoModelo(e.codigoDoModelo);
-    if (toque) return this.tocou(tel, toque, vinculos, e.wamid ?? null);
+    if (toque) return this.tocou(tel, toque, TOQUES_COM_ELE_PARADO.includes(toque.tipo) ? vinculos : ativos, e.wamid ?? null, ativos.length < vinculos.length ? calado : null);
 
     // O toque num botão de PROPOSTA (F4.1): quem trata confere se a proposta é de uma empresa deste telefone, se a pessoa
     // pode autorizar e se ainda vale. Não vira pergunta para a IA nem escolha de empresa.
     const botao = e.botaoId ? [...this.botoes.entries()].find(([prefixo]) => String(e.botaoId).startsWith(prefixo)) : undefined;
-    if (botao) return this.tocouBotao(tel, String(e.botaoId), botao[1], vinculos, e.wamid ?? null);
+    if (botao) return this.tocouBotao(tel, String(e.botaoId), botao[1], botaoValeParado(String(e.botaoId)) ? vinculos : ativos, e.wamid ?? null, ativos.length < vinculos.length ? calado : null);
+    // Parado em todas as empresas do telefone, só PARAR/VOLTAR AVISOS (e a escolha da empresa que ele pediu) passa daqui.
+    if (!ativos.length && !e.botaoId && (e.encaminhada || !(ehPararAvisos(texto) || ehVoltarAvisos(texto)))) {
+      await this.db.execute(sql`update mister_vinculo set ultima_entrada_em = now() where telefone = ${tel} and ligado_em is not null`);
+      return calado;
+    }
 
     // O texto encaminhado entra marcado daqui em diante: não casa com comando nem com a escolha da empresa, e a IA o recebe
     // como dado. (O código de ligar, lá em cima, vale encaminhado: ele só liga o telefone de quem o mandou.)
@@ -473,9 +531,16 @@ export class MisterEntradaService {
   /**
    * O toque no botão de um modelo. A mensagem da pessoa abriu a janela de 24 horas da Meta, que é do TELEFONE com o
    * número do Mister (não de uma empresa): a hora vale para todos os vínculos dele. Depois, quem trata aquele tipo de
-   * modelo manda o texto inteiro, se o aviso ou o resumo foi mesmo para esta pessoa.
+   * modelo manda o texto inteiro, se o aviso ou o resumo foi mesmo para esta pessoa. `calado` = o Mister está parado em
+   * alguma empresa deste telefone: o que não se achou fica sem resposta, em vez do "não achei".
    */
-  private async tocou(tel: string, toque: ToqueNoModelo, vinculos: Vinculo[], wamid: string | null): Promise<{ desfecho: Desfecho; tenantId?: string | null }> {
+  private async tocou(
+    tel: string,
+    toque: ToqueNoModelo,
+    vinculos: Vinculo[],
+    wamid: string | null,
+    calado: { desfecho: Desfecho; tenantId: string | null } | null = null,
+  ): Promise<{ desfecho: Desfecho; tenantId?: string | null }> {
     await this.db.execute(sql`update mister_vinculo set ultima_entrada_em = now() where telefone = ${tel} and ligado_em is not null`);
     const tratar = this.toques.get(toque.tipo);
     const quem: QuemTocou = {
@@ -483,11 +548,12 @@ export class MisterEntradaService {
       vinculos: vinculos.map((v) => ({ tenantId: v.tenantId, colaboradorId: v.colaboradorId, unidadeId: v.unidadeId ?? null, nivel: v.nivel, empresa: v.empresa })),
       wamid,
     };
-    const achou = tratar ? await tratar(toque.id, quem).catch((err: any) => {
+    const achou = tratar && vinculos.length ? await tratar(toque.id, quem).catch((err: any) => {
       this.logger.error(`mister: o toque no modelo (${toque.tipo}) de ${mascarar(tel)} não foi tratado — ${err?.message ?? err}`, err?.stack);
       return false;
     }) : false;
     if (achou) return { desfecho: 'tocou_modelo', tenantId: vinculos.length === 1 ? vinculos[0].tenantId : null };
+    if (calado) return calado;
     await this.responder(tel, { texto: TEXTOS.modeloNaoAchado });
     return { desfecho: 'modelo_nao_achado' };
   }
@@ -507,18 +573,26 @@ export class MisterEntradaService {
   }
 
   /** O toque num botão da conversa: a mensagem renova a janela de 24 horas do telefone; quem trata o botão responde. */
-  private async tocouBotao(tel: string, botaoId: string, tratar: TratarBotao, vinculos: Vinculo[], wamid: string | null): Promise<{ desfecho: Desfecho; tenantId?: string | null }> {
+  private async tocouBotao(
+    tel: string,
+    botaoId: string,
+    tratar: TratarBotao,
+    vinculos: Vinculo[],
+    wamid: string | null,
+    calado: { desfecho: Desfecho; tenantId: string | null } | null = null,
+  ): Promise<{ desfecho: Desfecho; tenantId?: string | null }> {
     await this.db.execute(sql`update mister_vinculo set ultima_entrada_em = now() where telefone = ${tel} and ligado_em is not null`);
     const quem: QuemTocou = {
       telefone: tel,
       vinculos: vinculos.map((v) => ({ tenantId: v.tenantId, colaboradorId: v.colaboradorId, unidadeId: v.unidadeId ?? null, nivel: v.nivel, empresa: v.empresa })),
       wamid,
     };
-    const achou = await tratar(botaoId, quem).catch((err: any) => {
+    const achou = vinculos.length ? await tratar(botaoId, quem).catch((err: any) => {
       this.logger.error(`mister: o botão de ${mascarar(tel)} não foi tratado — ${err?.message ?? err}`, err?.stack);
       return false;
-    });
+    }) : false;
     if (achou) return { desfecho: 'respondeu_proposta', tenantId: vinculos.length === 1 ? vinculos[0].tenantId : null };
+    if (calado) return calado;
     await this.responder(tel, { texto: TEXTOS_DA_PROPOSTA.naoAchada });
     return { desfecho: 'proposta_nao_achada' };
   }
@@ -812,6 +886,12 @@ export class MisterEntradaService {
     cita: string | null = null,
   ): Promise<{ desfecho: Desfecho; tenantId: string }> {
     await this.db.execute(sql`update mister_vinculo set ultima_entrada_em = now() where id = ${v.id}::uuid`);
+    // Parado para ESTA empresa (o telefone pode ter outra): só PARAR e VOLTAR AVISOS valem. Nada entra na fila, para a pergunta
+    // não ser respondida atrasada quando ele voltar.
+    if (await this.misterParado(v)) {
+      const comando = midia ? null : await this.comandoDosAvisos(tel, v, texto, 'whatsapp');
+      return { desfecho: comando ?? 'mister_parado', tenantId: v.tenantId };
+    }
     const nome = primeiroNome(v.nome);
     const quem: QuemMandou = { telefone: tel, tenantId: v.tenantId, colaboradorId: v.colaboradorId, unidadeId: v.unidadeId ?? null, nivel: v.nivel, nome: v.nome };
     // Versão 5, M5a: com a leitura de mídia ligada, a foto passa primeiro pelo DMS Graph (a IA da empresa de reserva). O
@@ -845,6 +925,7 @@ export class MisterEntradaService {
         return null;
       });
       if (r === 'tratada') return { desfecho: 'midia_nao_lida', tenantId: v.tenantId };
+      if (r === 'parada') return this.fotoParada(quem, wamid);
       if (r === 'sem_graph') semGraph = true;
       else if (r) daFoto = r;
     }
@@ -863,6 +944,7 @@ export class MisterEntradaService {
         this.logger.error(`mister: o documento de ${mascarar(tel)} não foi lido — ${err?.message ?? err}`, err?.stack);
         return false;
       });
+      if (tratou === 'parada') return this.fotoParada(quem, wamid);
       if (tratou) return { desfecho: 'documento', tenantId: v.tenantId };
     }
     // A foto lida vira a pergunta: não é comando (PARAR/VOLTAR) nem o texto que completa um documento.
@@ -894,6 +976,12 @@ export class MisterEntradaService {
     // H3 (mig 574): a resposta que CITA uma mensagem do Mister leva o id da citada — o agente busca o texto que foi mandado.
     const nova = await this.fila.enfileirar({ tenantId: v.tenantId, colaboradorId: v.colaboradorId, unidadeId: v.unidadeId ?? null, nivel: v.nivel, telefone: tel }, texto, chave, wamid, cita);
     return { desfecho: nova ? 'pergunta' : 'repetida', tenantId: v.tenantId };
+  }
+
+  /** O leitor de fotos parado: a frase sai uma vez por pessoa em cada parada, e a mensagem fica marcada para a volta. */
+  private async fotoParada(quem: QuemMandou, wamid: string | null): Promise<{ desfecho: Desfecho; tenantId: string }> {
+    await this.dizerFotosParadas(quem, wamid);
+    return { desfecho: 'foto_parada', tenantId: quem.tenantId };
   }
 
   /** PARAR AVISOS e VOLTAR AVISOS: valem na hora, sem IA. Null quando o texto não é um deles. */

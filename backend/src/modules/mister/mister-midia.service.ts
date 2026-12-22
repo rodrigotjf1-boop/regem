@@ -2,6 +2,8 @@ import { Injectable, Logger, OnModuleInit, Optional } from '@nestjs/common';
 import { ehServidorLocal } from '../../common/modo';
 import { FalhaDaIa, IaEmpresaService } from '../ia/ia-empresa.service';
 import { GraphFotoService } from '../graph/graph-foto.service';
+import { AGENTE_DAS_FOTOS, AGENTE_MISTER } from '../agentes/agentes.regras';
+import { AgentesService, type OndeAge } from '../agentes/agentes.service';
 import { MidiaDoMister, MisterEntradaService, QuemMandou, ResultadoDaMidia } from './mister-entrada.service';
 import { FalhaDoEnvioDoMister, MisterNumeroService } from './mister-numero.service';
 import { hojeISO } from '../../common/data';
@@ -95,11 +97,17 @@ export class MisterMidiaService implements OnModuleInit {
     @Optional() private readonly graph?: GraphFotoService,
     // V7d: "Voz com emoção". Sem o serviço, o tom não é pedido.
     @Optional() private readonly conversaConfig?: MisterConversaConfigService,
+    // A parada do leitor de fotos (fase 3 dos agentes). Sem ele (os testes antigos), nunca parado.
+    @Optional() private readonly agentes?: AgentesService,
   ) {}
 
   /** A foto chega pela entrada do WhatsApp, que mora no módulo de baixo. */
   onModuleInit(): void {
-    this.entrada?.registrarMidia((quem, midia, wamid) => this.olhar(quem, midia, wamid));
+    // O áudio é a conversa com o Mister; a foto é do leitor de fotos. A recusa do DMS Graph vai para a conta de quem pediu.
+    this.entrada?.registrarMidia((quem, midia, wamid) => {
+      const olhar = () => this.olhar(quem, midia, wamid);
+      return this.agentes ? this.agentes.emNome(midia.tipo === 'audio' ? AGENTE_MISTER : AGENTE_DAS_FOTOS, quem, olhar) : olhar();
+    });
   }
 
   /** A leitura de mídia do Mister está ligada nesta nuvem? */
@@ -194,6 +202,8 @@ export class MisterMidiaService implements OnModuleInit {
     try {
       const lig = await this.graph.ligacaoParaFoto(quem.tenantId);
       if (!lig) return 'sem_graph';
+      // O leitor de fotos parado (fase 3 dos agentes): nem baixa. (O áudio, lá em cima, é a conversa: segue.)
+      if (await this.agentes?.parado(AGENTE_DAS_FOTOS, quem)) return 'parada';
       const arquivo = await this.numero.baixarMidia(midia.id);
       const mime = tipoAceito(arquivo?.mime ?? midia.mime, MIMES_DO_MISTER_NA_IA);
       if (!arquivo?.buffer?.length || arquivo.buffer.length > MAX_BYTES_DA_MIDIA || !mime) {
@@ -206,7 +216,8 @@ export class MisterMidiaService implements OnModuleInit {
       // espera antes da leitura que funcionava. Ele fica de reserva, com a sua parte do prazo total.
       const fim = Date.now() + this.prazos.totalMs;
       let via: 'graph' | 'ia' = 'ia';
-      let visto: OQueViu | null = await this.lerPelaIa(quem.tenantId, arquivo.buffer, mime, Math.max(0, this.prazos.totalMs - this.prazos.graphMs)).catch((e: any) => {
+      let visto: OQueViu | null = await this.lerPelaIa(quem, arquivo.buffer, mime, Math.max(0, this.prazos.totalMs - this.prazos.graphMs)).catch((e: any) => {
+        if (e instanceof FalhaDaIa && e.motivo === 'agente_parado') throw e;
         this.logger.warn(`foto do Mister: a IA da empresa não leu, vai ao DMS Graph (${e instanceof FalhaDaIa ? e.motivo : String(e?.message ?? e).slice(0, 120)})`);
         return null;
       });
@@ -225,9 +236,12 @@ export class MisterMidiaService implements OnModuleInit {
         await this.falar(quem.telefone, TEXTOS_DA_MIDIA.naoViu);
         return 'tratada';
       }
+      // Parou enquanto a foto era lida: nada segue dela.
+      if (await this.agentes?.parado(AGENTE_DAS_FOTOS, quem)) return 'parada';
       const notaDaLista = await this.notaDaLista(quem, arquivo.buffer, mime, visto, midia.legenda);
       return { pergunta: perguntaComFoto(visto, midia.legenda, via, notaDaLista, midia.encaminhada === true), documento: visto.financeiro };
     } catch (e: any) {
+      if (e instanceof FalhaDaIa && e.motivo === 'agente_parado') return 'parada';
       const motivo = e instanceof FalhaDaIa ? `IA: ${e.motivo}` : String(e?.code ?? e?.name ?? e?.message ?? e).slice(0, 120);
       this.logger.warn(`foto do Mister não lida (${motivo})`);
       await this.falar(quem.telefone, TEXTOS_DA_MIDIA.naoViu);
@@ -320,7 +334,7 @@ export class MisterMidiaService implements OnModuleInit {
   prazoDoAudioMs = PRAZO_DO_AUDIO_MS;
 
   /** A reserva: a IA da empresa lê a foto no que sobrou do prazo. Null = não leu (sem acesso, prazo, recusa, formato). */
-  private async lerPelaIa(tenantId: string, buffer: Buffer, mime: string, resta: number): Promise<OQueViu | null> {
+  private async lerPelaIa({ tenantId, unidadeId }: OndeAge, buffer: Buffer, mime: string, resta: number): Promise<OQueViu | null> {
     if (resta < this.prazos.minimoDaIaMs) {
       this.logger.warn('foto do Mister não lida: o prazo acabou antes da IA da empresa');
       return null;
@@ -331,6 +345,7 @@ export class MisterMidiaService implements OnModuleInit {
     const r = await dentroDoPrazo(
       this.ia.pedir(tenantId, {
         recurso: RECURSO_DA_FOTO_DO_MISTER,
+        unidadeId,
         modelo: this.modelo(),
         maxTokens: MAX_TOKENS_DA_FOTO,
         system: instrucoesDaFotoDoMister(),
@@ -370,7 +385,7 @@ export class MisterMidiaService implements OnModuleInit {
    */
   private async notaDaLista(quem: QuemMandou, buffer: Buffer, mime: string, visto: OQueViu, legenda: unknown): Promise<string | null> {
     if (visto.financeiro || !pareceListaDeCompras(visto.resumo, visto.descricao, legenda)) return null;
-    const lida = await this.lerLinhasDaLista(quem.tenantId, buffer, mime, visto.transcricao).catch((e: any) => {
+    const lida = await this.lerLinhasDaLista(quem, buffer, mime, visto.transcricao).catch((e: any) => {
       this.logger.warn(`as linhas da lista não foram lidas (${e instanceof FalhaDaIa ? `IA: ${e.motivo}` : String(e?.code ?? e?.name ?? e?.message ?? e).slice(0, 120)})`);
       return null;
     });
@@ -380,7 +395,7 @@ export class MisterMidiaService implements OnModuleInit {
     return visto.descricao.endsWith('…') ? NOTA_DA_LISTA_INCOMPLETA : null;
   }
 
-  private async lerLinhasDaLista(tenantId: string, buffer: Buffer, mime: string, transcricao?: string): Promise<ListaLida | null> {
+  private async lerLinhasDaLista({ tenantId, unidadeId }: OndeAge, buffer: Buffer, mime: string, transcricao?: string): Promise<ListaLida | null> {
     if (!(await this.ia.temAcesso(tenantId))) return null;
     const prazo = this.prazoDaListaMs;
     // O que o Graph transcreveu é a segunda opinião: onde as duas leituras divergem, a linha vira dúvida.
@@ -390,6 +405,7 @@ export class MisterMidiaService implements OnModuleInit {
     const r = await dentroDoPrazo(
       this.ia.pedir(tenantId, {
         recurso: RECURSO_DA_FOTO_DO_MISTER,
+        unidadeId,
         modelo: this.modelo(),
         maxTokens: MAX_TOKENS_DA_LISTA_LIDA,
         system: instrucoesDaListaLida(),

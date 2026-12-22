@@ -28,6 +28,8 @@ import { MisterMidiaService } from './mister-midia.service';
 import { MisterAprendizadoService } from './mister-aprendizado.service';
 import { MisterRelatoriosConfigService } from './mister-relatorios-config.service';
 import { linhasDasIdeias } from './mister-relatorios.regras';
+import { AgentesService } from '../agentes/agentes.service';
+import { AGENTE_MISTER } from '../agentes/agentes.regras';
 
 /** M3c.2: o balão da resposta leva o botão "PDF" só quando cabe no corpo de uma mensagem com botões (1024 na Meta). */
 const CABE_COM_BOTAO = 1000;
@@ -97,7 +99,14 @@ export class MisterAgenteService implements OnModuleInit {
     @Optional() private readonly relatorios?: MisterRelatoriosConfigService,
     // AG2 (mig 595): a conversa na tela — onde fica a resposta de quem perguntou por lá.
     @Optional() private readonly tela?: MisterTelaService,
+    // As contas dos agentes (fase 3). Sem o serviço (os testes de antes), nada conta e nada para.
+    @Optional() private readonly agentes?: AgentesService,
   ) {}
+
+  /** O Mister está parado para esta pessoa (a loja dela; na empresa inteira, a empresa)? */
+  private async parado(escopo: Pick<EscopoDoMister, 'tenantId' | 'presa'>): Promise<boolean> {
+    return !!this.agentes && (await this.agentes.parado(AGENTE_MISTER, { tenantId: escopo.tenantId, unidadeId: escopo.presa ?? null }));
+  }
 
   /** As linhas das ideias da semana recentes desta pessoa (C8). Nunca lança: sem ideias ou com erro, nada. */
   private async ideiasDaConversa(escopo: EscopoDoMister): Promise<string[]> {
@@ -202,6 +211,12 @@ export class MisterAgenteService implements OnModuleInit {
    */
   private async tratar(lote: PerguntaNaFila[]): Promise<void> {
     const ultima = lote[lote.length - 1];
+    // Em nome do Mister: a recusa da porta de outro produto, no meio da resposta, vai para a conta dele (fase 3 dos agentes).
+    if (this.agentes) return this.agentes.emNome(AGENTE_MISTER, { tenantId: ultima.tenantId, unidadeId: ultima.unidadeId ?? null }, () => this.tratarOLote(lote, ultima));
+    return this.tratarOLote(lote, ultima);
+  }
+
+  private async tratarOLote(lote: PerguntaNaFila[], ultima: PerguntaNaFila): Promise<void> {
     if (ultima.origem !== 'tela') return this.responderOLote(lote);
     const visto = { valores: true };
     try {
@@ -231,6 +246,9 @@ export class MisterAgenteService implements OnModuleInit {
       const escopo = await lerEscopo();
       if (!escopo) return await fechar('sem_acesso');
       if (visto) visto.valores = escopo.verValores;
+      // Os agentes (fase 3): parado, ele não responde nem diz que está parado — e a pergunta se fecha aqui, para não ser
+      // respondida atrasada quando ele voltar.
+      if (await this.parado(escopo)) return await fechar('agente_parado');
 
       // A trava de emergência da distribuição (`MISTER_PERGUNTAS_DESLIGADAS=1`): as perguntas param sem novo código e
       // sem desligar o resto do Mister. A pessoa é avisada — nunca silêncio — e nenhuma IA é chamada.
@@ -273,6 +291,8 @@ export class MisterAgenteService implements OnModuleInit {
       if (!(await this.numero.ler()).ligado) return await fechar('desligado', fim.trilha);
       const agora = await lerEscopo();
       if (!agora) return await fechar('sem_acesso', fim.trilha);
+      // Parou enquanto a IA escrevia: a resposta não sai.
+      if (await this.parado(agora)) return await fechar('agente_parado', fim.trilha);
       if (escopo.verValores && !agora.verValores) {
         await this.dizer(ultima.telefone, TEXTOS_DO_AGENTE.acessoMudou);
         return await fechar('sem_acesso', fim.trilha);
@@ -520,7 +540,16 @@ export class MisterAgenteService implements OnModuleInit {
           // H3: a mensagem do Mister que a pessoa citou (quem chama já aplicou a régua de agora).
           citadas: linhasDasCitadas(opcoes.citadas ?? []),
         }),
-        pedir: (p) => this.ia.pedir(escopo.tenantId, p),
+        pedir: (p) => this.ia.pedir(escopo.tenantId, { ...p, unidadeId: escopo.presa ?? null }),
+        // Os agentes: parou no meio, a próxima volta e a próxima ferramenta não saem. A assinatura da chamada leva a conversa: a
+        // pessoa, na conversa; o relatório, no relatório.
+        ...(this.agentes
+          ? {
+              podeAgir: async () => !(await this.parado(escopo)),
+              contarChamada: (nome: string, entrada: unknown, resultado: string) =>
+                this.agentes!.chamada(AGENTE_MISTER, { tenantId: escopo.tenantId, unidadeId: escopo.presa ?? null }, `${opcoes.recurso ?? 'conversa'}|${escopo.colaboradorId}`, nome, entrada, resultado),
+            }
+          : {}),
         executar: (nome, entrada) => {
           const en = (entrada && typeof entrada === 'object' && !Array.isArray(entrada) ? entrada : {}) as Record<string, unknown>;
           // Rodada 7, MIS-E-14 (ERR-656): o relatório automático (ninguém conversando) só LÊ — memória, regra, lembrete, link,

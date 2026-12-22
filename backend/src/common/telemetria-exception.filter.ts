@@ -33,7 +33,7 @@ export class TelemetriaExceptionFilter extends BaseExceptionFilter {
     // 1) Normaliza erro CRU do pg → AppError (central, sem vazar SQL/constraint).
     let ex: unknown = exception;
     if (!(ex instanceof HttpException)) {
-      const mapped = mapPgError(ex);
+      const mapped = recusaDoLeitorDoCorpo(ex) ?? mapPgError(ex);
       if (mapped) ex = mapped;
     }
     const status = ex instanceof HttpException ? ex.getStatus() : HttpStatus.INTERNAL_SERVER_ERROR;
@@ -109,6 +109,26 @@ export class TelemetriaExceptionFilter extends BaseExceptionFilter {
       if (!res?.headersSent) super.catch(exception, host);
     }
   }
+}
+
+// A recusa do LEITOR DO CORPO (body-parser/raw-body, que levantam o erro do `http-errors` com `status`, `expose` e `type`):
+// o corpo maior que o limite (413), o formato ou a codificação não aceitos (415), o corpo cortado no meio (400). Sem isto,
+// ela caía no balde do 500 mascarado — o servidor da loja, que recusa a linha grande demais pelo 413 (sync-daemon, "a linha
+// que a nuvem recusa pelo CONTEÚDO"), via 500 e mandava a mesma linha de novo a cada ciclo. Só o erro 4xx marcado para
+// mostrar (`expose`) com o `type` do leitor; o resto segue como antes.
+const MENSAGEM_DO_LEITOR: Record<number, string> = {
+  400: 'O corpo do pedido veio incompleto ou inválido.',
+  403: 'O corpo do pedido foi recusado.',
+  413: 'O corpo do pedido passou do tamanho aceito.',
+  415: 'O formato do corpo do pedido não é aceito.',
+};
+export function recusaDoLeitorDoCorpo(e: unknown): HttpException | null {
+  const err = e as { status?: unknown; expose?: unknown; type?: unknown } | null;
+  if (!err || typeof err !== 'object') return null;
+  const status = err.status;
+  if (typeof status !== 'number' || !Number.isInteger(status) || status < 400 || status > 499) return null;
+  if (err.expose !== true || typeof err.type !== 'string' || !err.type) return null;
+  return new HttpException({ statusCode: status, message: MENSAGEM_DO_LEITOR[status] ?? 'O corpo do pedido não foi aceito.' }, status);
 }
 
 // "Not Found", "Bad Request", "Internal Server Error"… (mesmo texto que o Nest usa em `error`).

@@ -66,6 +66,7 @@ import { TotemAPagarIcone } from '@/components/pdv/totem-a-pagar-icone';
 import { ClienteChegouAviso } from '@/components/pdv/cliente-chegou-aviso';
 import { AlertaDeAtendimento, SinoDoAtendimento } from '@/components/atendimento/alerta-de-atendimento';
 import { ChipDeAvisos, FaixaDeAvisos, LeitorDeAvisos } from '@/components/mister/faixa-de-avisos';
+import { FaixaDoMisterParado, LeitorDosAgentesParados } from '@/components/agentes/faixas-dos-agentes';
 import { FaixaDoFeriado } from '@/components/delivery/faixa-do-feriado';
 import { useUiPrefs } from '@/hooks/use-ui-prefs';
 import { AccountMenu } from './account-menu';
@@ -529,6 +530,8 @@ export function Shell({
         <AlertaDeAtendimento ativo={!!cat && temPerm('pedidos', perms, cat === 'presidente')} />
         {/* Os avisos do Mister na tela da loja (F1.4): para todos que estão logados; o servidor filtra a loja e o módulo. */}
         <LeitorDeAvisos ativo={!!cat} />
+        {/* O Mister e o atendente parados (hub da DMS): a gestão em toda tela; os outros perfis, só em Atendimento. */}
+        <LeitorDosAgentesParados ativo={cat === 'presidente' || cat === 'gerente' || (!!cat && path === '/atendimento')} />
         {!fill && (
           <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 border-b border-border px-5 py-2">
             {prefs.side === 'left' && burger}
@@ -563,6 +566,7 @@ export function Shell({
         )}
         {!fill && !!cat && <FaixaSemNuvem />}
         {!fill && !!cat && <FaixaDeAvisos />}
+        {!fill && (cat === 'presidente' || cat === 'gerente') && temModulo('mister', modulos) && <FaixaDoMisterParado />}
         {/* O feriado sem resposta (H2a dos dias especiais): 10 dias antes, só para quem pode mudar o horário (as rotas
             `cardapio/dias-especiais` gravam com presidente e gerente e a permissão da loja). */}
         {!fill && (cat === 'presidente' || cat === 'gerente') && temPerm('loja', perms, cat === 'presidente') && <FaixaDoFeriado ativo />}
