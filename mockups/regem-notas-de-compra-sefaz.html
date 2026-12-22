@@ -1,0 +1,1072 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Regem — Notas de compra pela SEFAZ (protótipo)</title>
+<meta name="claude:search" content="Protótipo navegável de um sistema de gestão de restaurantes: as notas fiscais de compra emitidas contra o CNPJ da loja, buscadas na SEFAZ, casadas com o pedido e com o recebimento, com o prazo de 90 dias para responder (confirmar, não conheço, não aconteceu), a Ciência autorizada uma vez com PIN e as conversas no WhatsApp.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Archivo:wght@600;700;800&family=Figtree:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;700&display=swap" rel="stylesheet">
+<style>
+/* PROTÓTIPO (22/12/2026) — NOTAS DE COMPRA PELA SEFAZ (`notas-sefaz`), a primeira peça da AG8 do plano dos agentes (docs/plano-agentes.md
+   do hub: a ficha do agente, a seção 10.4 Compras, a D-AG-47 e a 5.13). Para o dono aprovar ANTES do código. Nada aqui fala com o
+   Regem nem com a SEFAZ; a empresa, as pessoas, os fornecedores, os CNPJs, as chaves e os valores são inventados, e os prazos das
+   normas têm a fonte na primeira aba. O prazo de cada nota é CONTA (a autorização + 85 e + 90 dias, contra o "hoje" do protótipo),
+   nunca escrito à mão; o valor da nota é a soma dos itens. Estilo do regem-vencimentos.html. */
+:root{
+  --bg:#F1F4F8; --card:#FFFFFF; --ink:#132536; --ink-2:#43586C; --line:#DEE5EC; --line-2:#C8D2DC;
+  --gold:#E8A845; --on-gold:#281B06; --navy:#0F2230; --ok:#0F6647; --ok-bg:#E3F4EC; --crit:#B93232; --crit-bg:#FBE9E9;
+  --warn:#9A4B1C; --warn-bg:#FCEDE4; --info:#2C6699; --info-bg:#E6F0F8; --ouro:#7A5209; --ouro-bg:#FCF1DD; --radius:12px;
+  --wa:#075E54; --wa-fundo:#ECE5DD; --wa-meu:#DCF8C6; --wa-dele:#FFFFFF;
+  --display:'Archivo',sans-serif; --body:'Figtree',sans-serif; --mono:'JetBrains Mono',monospace;
+}
+*{box-sizing:border-box}
+html,body{margin:0}
+body{font-family:var(--body);background:var(--bg);color:var(--ink);font-size:15px;line-height:1.45;overflow-wrap:break-word}
+button,input,select,textarea{font:inherit;color:inherit}
+button{cursor:pointer}
+button:disabled{cursor:not-allowed}
+:focus-visible{outline:3px solid #3A7FB8;outline-offset:2px}
+[hidden]{display:none!important}
+@media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+img,svg{max-width:100%}
+code{font-family:var(--mono);font-size:.9em;overflow-wrap:anywhere}
+
+/* ── faixa do protótipo (fora do app) e abas ── */
+.proto{background:#0B1822;color:#D5E0EA;padding:10px 16px;display:flex;flex-wrap:wrap;gap:10px 16px;align-items:center}
+.proto strong{font-family:var(--display);color:#fff;font-size:14px}
+.proto .obs{font-size:12.5px;color:#9FB2C4;min-width:0}
+.abas{display:flex;flex-wrap:wrap;gap:8px}
+.aba{display:inline-flex;align-items:center;gap:8px;min-height:38px;padding:6px 14px;border-radius:10px;border:1px solid #2E4456;background:#13283A;color:#D5E0EA;font-weight:600;font-size:14px}
+.aba[aria-pressed="true"]{background:var(--gold);border-color:var(--gold);color:var(--on-gold);font-weight:700}
+
+main{max-width:1500px;margin:0 auto;padding:16px 16px 96px}
+.vista > h1{font-family:var(--display);font-size:clamp(20px,2.4vw,26px);margin:4px 0 6px}
+.intro{color:var(--ink-2);max-width:920px;margin:0 0 14px}
+.sub-h{font-family:var(--display);font-size:17px;margin:22px 0 10px}
+.mono{font-family:var(--mono)}
+.lado-a-lado{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,340px),1fr));gap:18px;align-items:start}
+.ref{white-space:nowrap;font-family:var(--mono);font-size:11.5px;color:var(--info);font-weight:700}
+.conf{font-weight:700;color:var(--warn)}
+
+/* ── barra de estados do protótipo ── */
+.ctls{background:var(--card);border:1px solid var(--line);border-radius:var(--radius);padding:10px 12px;margin:0 0 16px;display:grid;gap:8px}
+.ctl{display:flex;flex-wrap:wrap;align-items:center;gap:6px 8px;font-size:13px}
+.ctl > span{font-weight:700;color:var(--ink-2);margin-right:2px}
+.ctl button{min-height:36px;padding:0 12px;border-radius:9px;border:1px solid var(--line-2);background:var(--card);font-weight:600;font-size:13px;max-width:100%}
+.ctl button[aria-pressed="true"]{background:var(--navy);border-color:var(--navy);color:#fff}
+
+/* ── chips, faixas e botões ── */
+.chip{display:inline-flex;align-items:center;gap:6px;border-radius:999px;padding:3px 10px;font-size:12.5px;font-weight:700;background:var(--info-bg);color:var(--info);max-width:100%}
+.chip.ok{background:var(--ok-bg);color:var(--ok)} .chip.warn{background:var(--warn-bg);color:var(--warn)} .chip.crit{background:var(--crit-bg);color:var(--crit)} .chip.neu{background:#EEF2F6;color:var(--ink-2)} .chip.ouro{background:var(--ouro-bg);color:var(--ouro)} .chip.info{background:var(--info-bg);color:var(--info)}
+.aviso-faixa{display:flex;flex-direction:column;gap:4px;border-radius:12px;padding:12px 14px;font-weight:600;margin:0 0 12px;min-width:0}
+.aviso-faixa b{font-size:15px}
+.aviso-faixa span,.aviso-faixa p{font-weight:500;margin:0}
+.aviso-faixa.ok{background:var(--ok-bg);color:var(--ok)}
+.aviso-faixa.warn{background:var(--warn-bg);color:var(--warn)}
+.aviso-faixa.crit{background:var(--crit-bg);color:var(--crit)}
+.aviso-faixa.info{background:var(--info-bg);color:var(--info)}
+.aviso-faixa.ouro{background:var(--ouro-bg);color:var(--ouro)}
+.aviso-faixa .acoes-l{margin-top:6px}
+.bt-a{min-height:40px;padding:0 14px;border-radius:10px;font-weight:700;font-size:14px;border:1.5px solid var(--line-2);background:#fff;color:var(--ink);max-width:100%}
+.bt-a.pri{background:var(--gold);border-color:var(--gold);color:var(--on-gold)}
+.bt-a.pri:disabled{background:#F1DDB8;border-color:#F1DDB8;color:#6B5A3A}
+.bt-a.crit{border-color:var(--crit);color:var(--crit)}
+.bt-a.peq{min-height:34px;font-size:13px;padding:0 10px}
+.acoes-l{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}
+
+/* ── a tela do app (recorte com o caminho do menu) ── */
+.tela{background:var(--card);border:1px solid var(--line);border-radius:14px;min-width:0;overflow:hidden;container-type:inline-size}
+.tela-topo{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:6px 12px;padding:10px 14px;background:var(--navy);color:#fff}
+.tela-topo b{font-family:var(--display);font-size:15px}
+.tela-topo small{color:#BFD0DE;font-size:12.5px}
+.tela-corpo{padding:14px;min-width:0}
+.tela-abas{display:flex;flex-wrap:wrap;gap:2px 4px;padding:8px 14px 0;border-bottom:1px solid var(--line)}
+.tela-abas span{padding:8px 8px;font-weight:700;font-size:13.5px;color:var(--ink-2);border-bottom:3px solid transparent}
+.tela-abas .at{color:var(--ink);border-bottom-color:var(--gold)}
+.tela-abas .nova{font-size:10.5px;font-weight:800;color:var(--ok);background:var(--ok-bg);border-radius:6px;padding:1px 5px;margin-left:4px;border:0}
+.titulo-lista{font-family:var(--display);font-size:20px;margin:0 0 8px;display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 10px}
+.titulo-lista .n{font-family:var(--mono);font-size:16px;color:var(--ink-2)}
+.sits{display:flex;flex-wrap:wrap;gap:6px;margin:0 0 10px}
+.sits button{display:inline-flex;align-items:center;gap:6px;min-height:34px;padding:2px 12px;border-radius:999px;border:1.5px solid var(--line-2);background:#fff;font-weight:700;font-size:13px;max-width:100%;text-align:left}
+.sits button[aria-pressed="true"]{background:var(--navy);border-color:var(--navy);color:#fff}
+.sits .n{font-family:var(--mono)}
+.busca{display:flex;flex-wrap:wrap;gap:8px;margin:0 0 10px}
+.busca input,.busca select{min-height:40px;border:1.5px solid var(--line-2);border-radius:10px;padding:0 10px;background:#fff;font-size:14px;flex:1 1 180px;min-width:0;max-width:100%}
+.busca .fixa{display:inline-flex;align-items:center;min-height:40px;padding:0 12px;border-radius:10px;background:#EEF2F6;font-weight:700;font-size:13.5px;color:var(--ink-2)}
+.leitura{display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px;font-size:13px;color:var(--ink-2);margin:0 0 10px;font-weight:600}
+.leitura .bol{width:9px;height:9px;border-radius:50%;background:var(--ok);flex:none}
+.leitura span{min-width:0}
+
+/* ── linhas de lista (cartões que quebram) ── */
+.linhas{list-style:none;margin:0;padding:0;display:grid;gap:8px}
+.linha{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px 12px;align-items:start;border:1px solid var(--line);border-radius:12px;padding:10px 12px;background:#fff}
+.linha .l-corpo{min-width:0;display:grid;gap:3px}
+.linha .l-nome{font-weight:700}
+.linha .l-meta{font-size:12.5px;color:var(--ink-2)}
+.linha .l-chips{display:flex;flex-wrap:wrap;gap:4px 6px}
+.linha .l-acao{display:flex;flex-wrap:wrap;gap:6px;justify-content:flex-end;align-items:center}
+@container (max-width:520px){ .linha{grid-template-columns:minmax(0,1fr)} .linha .l-acao{justify-content:flex-start} }
+/* No largo, a lista é tabela no modelo do Estoque (mockups/regem-estoque-produtos.html); no estreito, os cartões. Decide pelo ESPAÇO
+   da tela (a .tela é o contêiner), no mesmo limite do Estoque (880 px). */
+.tab-larga{background:#fff;border:1px solid var(--line);border-radius:12px;overflow:hidden;min-width:0}
+.tab-larga table{width:100%;border-collapse:collapse;font-size:14px}
+.tab-larga th{font-size:12px;letter-spacing:.06em;text-transform:uppercase;text-align:left;color:var(--ink-2);background:#F7F9FB;padding:10px;border-bottom:1px solid var(--line);vertical-align:bottom;font-weight:800}
+.tab-larga td{padding:10px;border-bottom:1px solid var(--line);vertical-align:middle}
+.tab-larga tbody tr:last-child td{border-bottom:0}
+.tab-larga tbody tr:hover{background:#FAFBFD}
+.tab-larga .t-nome{display:block;font-weight:700}
+.tab-larga .t-sub{display:block;font-size:12.5px;color:var(--ink-2)}
+.tab-larga .t-num{font-family:var(--mono);font-size:13.5px;white-space:nowrap}
+.tab-larga .t-chips{display:flex;flex-wrap:wrap;gap:4px 6px}
+.tab-larga td.t-acao{width:1%;text-align:right;white-space:nowrap}
+.linhas.so-estreito{display:none}
+@container (max-width:880px){ .tab-larga{display:none} .linhas.so-estreito{display:grid} }
+
+/* ── diálogo e gaveta desenhados na cena (aba "Ligar e autorizar") ── */
+.dlg-fixo{position:relative;background:rgba(15,34,48,.10);border-radius:16px;padding:16px;display:flex;justify-content:center;margin:12px 0 0}
+.dlg{background:#fff;border-radius:16px;padding:18px 16px 16px;width:100%;max-width:520px;box-shadow:0 10px 30px rgba(15,34,48,.25);min-width:0}
+.dlg h3{font-family:var(--display);font-size:18px;margin:0 0 8px}
+.dlg p{margin:0 0 10px;font-size:14.5px}
+.dlg .bts{display:flex;flex-wrap:wrap;gap:8px;justify-content:flex-end;margin-top:12px}
+.campo{display:block;font-size:13px;font-weight:700;color:var(--ink-2);margin:10px 0 4px}
+.inp{display:block;width:100%;min-height:40px;border:1.5px solid var(--line-2);border-radius:10px;padding:0 12px;font:inherit;font-size:14.5px;background:#fff;color:var(--ink);min-width:0}
+textarea.inp{min-height:80px;padding:8px 12px}
+.pin-inp{font-family:var(--mono);letter-spacing:.35em;-webkit-text-security:disc;max-width:240px}
+.dica{font-size:12.5px;color:var(--ink-2);margin:4px 0 0}
+.erro-pin{color:var(--crit);font-weight:700;font-size:13.5px;margin:6px 0 0}
+.frase{background:var(--ouro-bg);color:var(--ouro);border-radius:10px;padding:10px 12px;font-size:14px;margin:8px 0 0}
+.frase small{display:block;font-size:12.5px;color:#6B4A0E}
+.escolhas{list-style:none;margin:0;padding:0;display:grid;gap:6px}
+.escolha{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:4px 10px;width:100%;min-height:44px;padding:8px 12px;border-radius:10px;border:1.5px solid var(--line-2);background:#fff;text-align:left}
+.escolha b{min-width:0}
+.escolha small{color:var(--ink-2);font-size:12.5px}
+.marca-caixa{display:flex;align-items:flex-start;gap:10px;font-weight:600;font-size:14px;margin:6px 0 0}
+.marca-caixa input{width:20px;height:20px;flex:none;margin:2px 0 0}
+.marca-caixa span{min-width:0}
+.interruptor{position:relative;width:46px;height:26px;border-radius:999px;border:0;background:#C8D2DC;flex:none;padding:0}
+.interruptor::after{content:"";position:absolute;top:3px;left:3px;width:20px;height:20px;border-radius:50%;background:#fff;box-shadow:0 1px 3px rgba(0,0,0,.25)}
+.interruptor[aria-pressed="true"]{background:var(--ok)}
+.interruptor[aria-pressed="true"]::after{left:23px}
+.linha-ajuste{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px 12px;margin:0 0 6px}
+.linha-ajuste > span{flex:1 1 220px;min-width:0;font-size:14px}
+.linha-ajuste b{display:block}
+.linha-ajuste small{display:block;color:var(--ink-2);font-size:12.5px}
+.cena{background:rgba(15,34,48,.10);border-radius:16px;padding:14px;display:flex;justify-content:flex-end;min-width:0;margin:12px 0 0}
+.gaveta{background:#fff;border-radius:16px;width:100%;max-width:640px;box-shadow:0 12px 34px rgba(15,34,48,.22);display:flex;flex-direction:column;min-width:0;container-type:inline-size}
+.g-topo{display:flex;flex-wrap:wrap;align-items:center;gap:8px 10px;padding:16px 18px;border-bottom:1px solid var(--line)}
+.g-topo h2{font-family:var(--display);font-size:19px;margin:0;flex:1 1 200px;min-width:0}
+.fecha{width:36px;height:36px;border-radius:9px;border:1px solid var(--line-2);background:#fff;font-size:16px;flex:none}
+.g-sec{padding:14px 18px;border-bottom:1px solid var(--line);min-width:0}
+.g-sec h3{font-size:12px;letter-spacing:.1em;text-transform:uppercase;color:var(--ink-2);margin:0 0 10px;font-family:var(--display)}
+.g-sec p{margin:0 0 8px;font-size:14px}
+.rodape{position:sticky;bottom:0;background:#fff;border-top:1px solid var(--line);padding:12px 18px;display:flex;flex-wrap:wrap;gap:8px 12px;align-items:center;justify-content:flex-end;border-radius:0 0 16px 16px}
+.rodape .rot{flex:1 1 200px;font-size:13px;color:var(--ink-2);min-width:0}
+
+/* ── estados comuns ── */
+.esqueleto{display:grid;gap:10px}
+.esqueleto span{display:block;height:14px;border-radius:7px;background:linear-gradient(90deg,#EEF2F6,#E2E8EE,#EEF2F6)}
+.vazio{text-align:center;padding:26px 16px;color:var(--ink-2)}
+.vazio b{display:block;font-family:var(--display);font-size:17px;color:var(--ink);margin-bottom:4px}
+.vazio .acoes-l{justify-content:center}
+.erro-bloco{display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;background:var(--crit-bg);color:var(--crit);border-radius:12px;padding:12px 14px;font-weight:600}
+.erro-bloco span{flex:1 1 220px;min-width:0}
+
+/* ── cartões, pares de chave e valor ── */
+.cartao{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:14px 16px;min-width:0;container-type:inline-size}
+.mt-cartao{margin-top:10px}
+.cartao h2,.cartao h3{font-family:var(--display);font-size:16px;margin:6px 0 8px}
+.cartao > p{margin:0 0 10px;font-size:14px}
+.kvp{display:grid;grid-template-columns:minmax(0,2fr) minmax(0,3fr);gap:6px 12px;margin:0;font-size:14px}
+.kvp dt{color:var(--ink-2);min-width:0}
+.kvp dd{margin:0;font-weight:700;min-width:0}
+.kvp dd small{display:block;font-weight:500;color:var(--ink-2);font-size:12.5px}
+.kvp.marcas{grid-template-columns:minmax(0,1fr) minmax(0,3fr)}
+.kvp.marcas dd{font-weight:500}
+.kvp + .dica,.kvp + .lista-pontos{margin-top:10px}
+.lista-pontos{margin:0;padding-left:20px;display:grid;gap:6px;font-size:14px}
+.lista-pontos li{min-width:0}
+.passos{list-style:none;margin:0;padding:0;display:grid;gap:10px;counter-reset:passo}
+.passos > li{display:grid;grid-template-columns:32px minmax(0,1fr);gap:4px 12px;align-items:start;counter-increment:passo;font-size:14px}
+.passos > li::before{content:counter(passo);width:30px;height:30px;border-radius:50%;background:var(--navy);color:#fff;display:grid;place-items:center;font-family:var(--mono);font-weight:700;font-size:13px}
+.passos > li > div{min-width:0}
+.passos small{display:block;color:var(--ink-2);font-size:12.5px}
+.recado{border:1.5px dashed var(--line-2);border-radius:10px;padding:10px 12px;background:#FAFBFD;font-size:14px;margin:0 0 8px}
+.recado q{font-style:italic}
+.chave{font-family:var(--mono);font-size:12.5px;letter-spacing:.02em;word-spacing:.25em}
+
+/* ── tabela que vira cartões no estreito ── */
+.tab-caixa{container-type:inline-size;min-width:0}
+.tab{width:100%;border-collapse:collapse;font-size:14px}
+.tab th,.tab td{text-align:left;padding:9px 10px;border-top:1px solid var(--line);vertical-align:top}
+.tab th{font-size:12px;text-transform:uppercase;letter-spacing:.04em;color:var(--ink-2);border-top:0}
+@container (max-width:760px){
+  .tab:not(.itens) thead{display:none}
+  .tab:not(.itens) tr{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,180px),1fr));gap:2px 10px;border-top:1px solid var(--line);padding:8px 0}
+  .tab:not(.itens) td{border-top:0;padding:3px 4px}
+  .tab:not(.itens) td::before{content:attr(data-rotulo);display:block;font-family:var(--body);font-size:11.5px;font-weight:800;letter-spacing:.06em;text-transform:uppercase;color:var(--ink-2)}
+}
+/* Os itens da nota, na gaveta: tabela enquanto cabe (680 px), cartões abaixo disso. */
+.tab.itens td.num{font-family:var(--mono);font-size:13.5px;white-space:nowrap}
+.tab.itens td.dif{background:var(--warn-bg);color:var(--warn);font-weight:700}
+@container (max-width:680px){
+  .tab.itens thead{display:none}
+  .tab.itens tr{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,120px),1fr));gap:2px 10px;border-top:1px solid var(--line);padding:8px 0}
+  .tab.itens td{border-top:0;padding:3px 4px}
+  .tab.itens td.largo{grid-column:1 / -1}
+  .tab.itens td::before{content:attr(data-rotulo);display:block;font-family:var(--body);font-size:11.5px;font-weight:800;letter-spacing:.06em;text-transform:uppercase;color:var(--ink-2)}
+  .tab.itens td.dif{border-radius:8px}
+}
+
+/* ── a gaveta de verdade (por cima da tela) e o diálogo ── */
+.ov-fundo{position:fixed;inset:0;background:rgba(15,34,48,.45)}
+.ov-gaveta{position:fixed;top:0;right:0;bottom:0;width:min(760px,100%);background:#fff;display:flex;flex-direction:column;box-shadow:-12px 0 32px rgba(15,34,48,.18);container-type:inline-size}
+.ov-gaveta > header{display:flex;align-items:flex-start;gap:10px;padding:16px 18px;border-bottom:1px solid var(--line)}
+.ov-tit{flex:1 1 auto;min-width:0}
+.ov-tit h2{font-family:var(--display);font-size:19px;margin:0}
+.ov-tit small{display:block;color:var(--ink-2);font-size:13px}
+.ov-corpo{flex:1;overflow-y:auto;min-height:0}
+.ov-gaveta > footer{display:flex;flex-wrap:wrap;gap:8px;justify-content:flex-end;padding:12px 18px;border-top:1px solid var(--line);background:#F7F9FB}
+.ov-gaveta .g-sec:last-child{border-bottom:0}
+.ov-dialogo{position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);width:min(540px,calc(100% - 24px));max-height:calc(100% - 24px);overflow-y:auto;background:#fff;border-radius:16px;box-shadow:0 20px 50px rgba(15,34,48,.3);padding:18px 16px 16px;container-type:inline-size}
+.ov-dialogo h2{font-family:var(--display);font-size:18px;margin:0 0 8px}
+.ov-dialogo p{margin:0 0 10px;font-size:14.5px}
+.ov-dialogo .bts{display:flex;flex-wrap:wrap;gap:8px;justify-content:flex-end;margin-top:12px}
+.ov-dialogo .lista-pontos{margin:0 0 10px}
+#toast{position:fixed;left:50%;bottom:22px;transform:translateX(-50%);background:var(--navy);color:#fff;padding:11px 18px;border-radius:12px;font-weight:600;z-index:200;box-shadow:0 10px 26px rgba(0,0,0,.25);width:max-content;max-width:calc(100% - 32px)}
+
+/* ── celular e WhatsApp ── */
+.fones{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),380px));justify-content:center;gap:18px;align-items:start}
+.fone{width:100%;border-radius:28px;background:#0F2230;padding:10px;box-shadow:0 16px 40px rgba(15,34,48,.25);min-width:0}
+.fone .vidro{border-radius:20px;background:#F4F6F9;overflow:hidden;display:flex;flex-direction:column;min-width:0}
+.fone .leg{font-size:13px;color:#C9D6E2;margin:8px 4px 2px;text-align:center}
+.wa-topo{background:var(--wa);color:#fff;padding:10px 12px;display:flex;align-items:center;gap:10px;min-width:0}
+.wa-topo .av{width:32px;height:32px;border-radius:50%;background:#1F7065;display:grid;place-items:center;font-weight:800;flex:none}
+.wa-topo div{min-width:0}
+.wa-topo b{font-size:14.5px;display:block}
+.wa-topo small{font-size:12px;color:#CFE7E2;display:block}
+.bolhas{background:var(--wa-fundo);padding:12px 10px;display:grid;gap:8px;align-content:start;min-height:160px}
+.bolha{max-width:92%;padding:7px 10px;border-radius:10px;font-size:14px;line-height:1.4;box-shadow:0 1px 1px rgba(0,0,0,.12)}
+.bolha p{margin:0 0 6px}
+.bolha p:last-of-type{margin:0}
+.bolha.dele{background:var(--wa-dele);justify-self:start;border-top-left-radius:2px}
+.bolha.meu{background:var(--wa-meu);justify-self:end;border-top-right-radius:2px}
+.bolha .hora{display:block;text-align:right;font-size:11px;color:#5E6E7A;margin-top:2px}
+.botoes-wa{display:grid;gap:4px;margin-top:6px}
+.botoes-wa span{display:block;text-align:center;background:#fff;border-radius:8px;padding:7px 8px;color:#0B7A66;font-weight:700;font-size:13.5px;box-shadow:0 1px 1px rgba(0,0,0,.12)}
+.sistema{justify-self:center;background:#FFF5C4;color:#5B4A10;font-size:12px;border-radius:8px;padding:4px 10px;text-align:center;max-width:96%}
+
+/* ── fontes, notas e decisões ── */
+.fontes{list-style:none;margin:0;padding:0;display:grid;gap:8px}
+.fontes li{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:10px 12px;font-size:13.5px;min-width:0}
+.fontes a{color:var(--info);overflow-wrap:anywhere}
+.fontes .id{font-family:var(--mono);font-weight:700;margin-right:6px}
+.notas{max-width:1040px;margin:0 auto}
+.notas h2{font-family:var(--display);font-size:19px;margin:24px 0 8px}
+.notas p,.notas li{max-width:940px}
+.notas ul,.notas ol{padding-left:22px}
+.notas li{margin:0 0 6px}
+.pr{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:14px 16px;margin:0 0 10px;min-width:0}
+.pr h3{margin:0 0 6px;font-family:var(--display);font-size:16px}
+.pr ul{margin:6px 0 0}
+.mig{display:inline-block;background:var(--ok-bg);color:var(--ok);font-weight:800;font-size:12.5px;border-radius:8px;padding:3px 10px;margin:8px 0 0}
+.mig.nao{background:#EEF2F6;color:var(--ink-2)}
+.dec{background:var(--card);border:1px solid var(--line);border-left:5px solid var(--gold);border-radius:12px;padding:12px 14px;margin:0 0 10px;min-width:0}
+.dec h3{margin:0 0 6px;font-size:15.5px;font-family:var(--display)}
+.dec p{margin:4px 0 0}
+.dec .pq{color:var(--ink-2);font-size:14px}
+.rec{display:inline-block;background:var(--ok-bg);color:var(--ok);font-weight:800;font-size:12px;border-radius:999px;padding:1px 8px;margin-left:4px}
+
+/* ── no estreito: os pares chave e valor empilham, e as margens da cena encolhem ── */
+@container (max-width:420px){
+  .kvp,.kvp.marcas{grid-template-columns:minmax(0,1fr);gap:0}
+  .kvp dd{margin-bottom:8px}
+}
+@media (max-width:480px){
+  main{padding:12px 10px 80px}
+  .tela-corpo{padding:10px}
+  .cena,.dlg-fixo{padding:8px}
+  .g-sec{padding:12px 14px}
+  .ctls{padding:8px 10px}
+}
+</style>
+</head>
+<body>
+<header class="proto">
+  <strong>Protótipo · notas de compra pela SEFAZ</strong>
+  <nav class="abas" aria-label="Partes do protótipo">
+    <button type="button" class="aba" data-grupo="vista" data-valor="achei" data-padrao>O que achei</button>
+    <button type="button" class="aba" data-grupo="vista" data-valor="lista">Notas de compra</button>
+    <button type="button" class="aba" data-grupo="vista" data-valor="ligar">Ligar e autorizar</button>
+    <button type="button" class="aba" data-grupo="vista" data-valor="celular">No celular</button>
+    <button type="button" class="aba" data-grupo="vista" data-valor="notas">Notas e decisões</button>
+  </nav>
+  <span class="obs">Versão 1, a aprovar. Empresa, pessoas, fornecedores, CNPJs, chaves e valores são inventados; os prazos das normas têm a fonte. "Hoje" é terça, 22/12/2026.</span>
+</header>
+
+<main>
+
+<!-- ═════════════ O QUE ACHEI ═════════════ -->
+<section class="vista" id="v-achei" data-mostra="vista:achei" aria-labelledby="t-achei">
+<h1 id="t-achei">O que achei</h1>
+<p class="intro">Hoje a nota de compra só entra no Regem quando alguém digita no Recebimento ou manda a foto ao Mister. A SEFAZ já tem toda nota emitida contra o CNPJ da loja, de graça, e o certificado que o Regem guarda para emitir o cupom fiscal também serve para buscá-las <span class="ref">BR-1</span>. O que ninguém vê hoje é o prazo: desde 01/06/2026, a nota que a loja não contesta em 90 dias vale como compra confirmada <span class="ref">BR-2 · BR-3</span>.</p>
+
+<div class="lado-a-lado">
+  <div class="cartao">
+    <h2>Como fica</h2>
+    <ol class="passos">
+      <li><div>O Regem busca as notas na SEFAZ<small>De hora em hora, uma loja por vez, no ritmo que a SEFAZ pede. Ninguém digita nem fotografa.</small></div></li>
+      <li><div>Registra a Ciência, se você autorizou uma vez<small>Ciência quer dizer só "eu vi". Com ela, a nota chega inteira, com os itens.</small></div></li>
+      <li><div>Casa a nota com o pedido e com o que chegou<small>Item por item: quantidade e preço. A diferença aparece em destaque.</small></div></li>
+      <li><div>Deixa a resposta pronta para você<small>Na tela e no Mister. Confirmar, "não conheço" e "não aconteceu" são sempre seus, com o PIN de aprovação.</small></div></li>
+      <li><div>No último dia seguro, o aviso sai de qualquer jeito<small>O Mister escolhe a hora de falar. Se ninguém respondeu até 5 dias antes do prazo, o Regem manda.</small></div></li>
+    </ol>
+  </div>
+  <div class="cartao">
+    <h2>O que já existe e vai ser aproveitado</h2>
+    <ul class="lista-pontos">
+      <li><b>Pedidos e Recebimento</b>, no Estoque. O recebimento conferido já guarda a falta de cada item, põe no estoque e gera a conta a pagar.</li>
+      <li><b>A leitura da nota pela foto</b>, no Mister, com a chave de acesso conferida pelo dígito e a memória de cada fornecedor (que item da nota é que produto do estoque).</li>
+      <li><b>O certificado digital A1</b>, guardado cifrado na nuvem, em Financeiro › Configuração › Certificado digital e CSC. Ele não vai ao servidor da loja.</li>
+      <li><b>O PIN de aprovação</b> com a frase secreta, e a parte <b>"Para você"</b> do Mister, onde cada prazo vira uma proposta.</li>
+      <li><b>O último dia seguro</b> e os avisos obrigatórios, que Vencimentos já usa.</li>
+      <li><b>O CNPJ com letras</b>, já aceito em todo o Regem (#1744). O plano ainda pedia isso antes de ligar.</li>
+    </ul>
+  </div>
+</div>
+<div class="cartao mt-cartao">
+  <h2>O que falta</h2>
+  <ul class="lista-pontos">
+    <li>A busca na SEFAZ, com a fila de cada CNPJ e a espera de 1 hora.</li>
+    <li>As quatro respostas à SEFAZ: Ciência, Confirmar, Não conheço e Não aconteceu.</li>
+    <li>O casamento da nota com o pedido e com o recebimento. Hoje o Mister casa a foto com o pedido; a nota da SEFAZ, ninguém casa.</li>
+    <li>A nota de serviço, que vem por outro caminho: o ambiente nacional da nota de serviço <span class="ref">BR-5</span>.</li>
+    <li>Conferir o fornecedor no cadastro público da Receita.</li>
+  </ul>
+</div>
+
+<h2 class="sub-h">Os prazos, contados da autorização da nota</h2>
+<div class="cartao tab-caixa">
+  <table class="tab">
+    <caption class="sr">Os prazos da nota de compra</caption>
+    <thead><tr><th>Quando</th><th>O que vale</th><th>Fonte</th></tr></thead>
+    <tbody>
+      <tr><td data-rotulo="Quando"><b>Até 10 dias</b></td><td data-rotulo="O que vale">Dá para registrar a Ciência ("eu vi"). Sem ela, a SEFAZ manda só o resumo: fornecedor, valor e data.</td><td data-rotulo="Fonte"><span class="ref">BR-1 · BR-2 §4º</span></td></tr>
+      <tr><td data-rotulo="Quando"><b>Registrou a Ciência</b></td><td data-rotulo="O que vale">A lei passa a pedir uma das três respostas: Confirmar, Não conheço ou Não aconteceu.</td><td data-rotulo="Fonte"><span class="ref">BR-2 §5º</span></td></tr>
+      <tr><td data-rotulo="Quando"><b>Até 90 dias</b></td><td data-rotulo="O que vale">Dá para responder. A Ciência não segura este prazo.</td><td data-rotulo="Fonte"><span class="ref">BR-2 · BR-3</span></td></tr>
+      <tr><td data-rotulo="Quando"><b>Depois de 90 dias, sem resposta</b></td><td data-rotulo="O que vale">A compra vale como feita, com o mesmo efeito de confirmar.</td><td data-rotulo="Fonte"><span class="ref">BR-2 §6º · BR-3</span></td></tr>
+      <tr><td data-rotulo="Quando"><b>Depois de confirmada</b></td><td data-rotulo="O que vale">O fornecedor não consegue mais cancelar a nota.</td><td data-rotulo="Fonte"><span class="ref">BR-63</span></td></tr>
+      <tr><td data-rotulo="Quando"><b>Errou a resposta</b></td><td data-rotulo="O que vale">Cada resposta pode ser registrada até 2 vezes, e vale a mais nova. A correção tem 30 dias, contados da primeira.</td><td data-rotulo="Fonte"><span class="ref">BR-2 §2º e §3º</span></td></tr>
+    </tbody>
+  </table>
+</div>
+<p class="dica">Os 90 dias valem desde 01/06/2026; antes eram 180 <span class="ref">BR-3</span>. O texto do CONFAZ foi lido para o plano em 14/12/2026 e conferido de novo em 22/12/2026: os 90 dias, os 10 da Ciência, a obrigação depois dela, o silêncio que confirma, as 2 vezes e os 30 dias estão lá.</p>
+
+<h2 class="sub-h">O limite da SEFAZ</h2>
+<div class="cartao tab-caixa">
+  <table class="tab">
+    <caption class="sr">As regras de uso da busca na SEFAZ</caption>
+    <thead><tr><th>A regra</th><th>O que o Regem faz</th><th>Fonte</th></tr></thead>
+    <tbody>
+      <tr><td data-rotulo="A regra">Depois de "nada novo", esperar 1 hora. Pedir antes bloqueia o CNPJ por 1 hora, e cada pedido durante o bloqueio recomeça a hora.</td><td data-rotulo="O que o Regem faz">Busca de hora em hora, com alguns minutos de folga. Não há botão "buscar agora".</td><td data-rotulo="Fonte"><span class="ref">BR-1</span></td></tr>
+      <tr><td data-rotulo="A regra">A busca de uma nota pela chave: até 20 por hora.</td><td data-rotulo="O que o Regem faz">"Buscar pela chave", com quantas ainda cabem na hora à vista.</td><td data-rotulo="Fonte"><span class="ref">BR-1</span></td></tr>
+      <tr><td data-rotulo="A regra">Dois programas na fila do mesmo CNPJ se atrapalham, e a SEFAZ bloqueia.</td><td data-rotulo="O que o Regem faz">Pergunta antes de ligar se o contador já busca essas notas.</td><td data-rotulo="Fonte"><span class="ref">BR-1 · MK-910</span></td></tr>
+      <tr><td data-rotulo="A regra">A nota fica na SEFAZ por até 90 dias. Quem começa do zero recebe "nada novo" na primeira vez.</td><td data-rotulo="O que o Regem faz">Avisa que a primeira leva chega depois de 1 hora.</td><td data-rotulo="Fonte"><span class="ref">BR-1</span></td></tr>
+      <tr><td data-rotulo="A regra">Um certificado serve para a matriz e as filiais da mesma raiz de CNPJ.</td><td data-rotulo="O que o Regem faz">Uma fila por CNPJ de loja, uma busca de cada vez.</td><td data-rotulo="Fonte"><span class="ref">BR-1</span></td></tr>
+      <tr><td data-rotulo="A regra">A SEFAZ não cobra pela busca.</td><td data-rotulo="O que o Regem faz">R$ 0 por nota.</td><td data-rotulo="Fonte"><span class="ref">plano, 10.4</span> <span class="conf">[confirmar]</span></td></tr>
+    </tbody>
+  </table>
+</div>
+
+<h2 class="sub-h">O que não chega pela SEFAZ</h2>
+<div class="cartao">
+  <ul class="lista-pontos">
+    <li><b>O cupom do atacarejo.</b> A busca entrega só a nota (modelo 55); o cupom fiscal (NFC-e) não vem <span class="ref">MK-910</span>. E, desde 14/12/2026, não dá mais para trocar o cupom por nota depois <span class="ref">MK-916</span>. O jeito é pedir a nota no caixa, com o CNPJ. O cupom continua entrando pela foto.</li>
+    <li><b>A nota de serviço</b> (contador, dedetização, software) vem do ambiente nacional da nota de serviço, com o certificado digital da empresa <span class="ref">BR-5</span>. Lá, a nota se identifica pela chave: em 2023 a busca foi suspensa e recomeçou do zero <span class="ref">BR-60</span>. Desde 01/01/2026, a prefeitura é obrigada a emitir nele ou a mandar as notas para ele <span class="ref">BR-7</span>.</li>
+    <li><b>O frete</b> (CT-e) fica para depois: restaurante quase nunca paga o frete <span class="ref">BR-64</span>.</li>
+  </ul>
+</div>
+
+<h2 class="sub-h">Onde o plano precisa de ajuste</h2>
+<div class="cartao">
+  <ul class="lista-pontos">
+    <li>"Antes de ligar, aceitar CNPJ com letra": já foi feito (#1744, AG0 C4).</li>
+    <li>O plano trata a Ciência só como prazo. Ela é também o que faz os itens chegarem: sem ela não há casamento item a item, só pelo fornecedor e pelo valor. Por isso a decisão NS-2.</li>
+    <li>A leitura da chave pela foto aceita só números. Com o CNPJ de letras, a chave do fornecedor novo pode passar a ter letras <span class="conf">[confirmar no leiaute da NT 2026.004]</span>.</li>
+  </ul>
+</div>
+
+<h2 class="sub-h">Fontes</h2>
+<ul class="fontes">
+  <li><span class="id">BR-1</span>Portal da NF-e, Nota Técnica 2014.002 v1.40 (a busca das notas), publicada em 03/07/2026, em produção desde 08/07/2026; lida em 14/12/2026 · <a href="https://www.nfe.fazenda.gov.br/portal/exibirArquivo.aspx?conteudo=uWO2d/gTuWg=">nfe.fazenda.gov.br</a></li>
+  <li><span class="id">BR-2</span>CONFAZ, Ajuste SINIEF 07/05, texto compilado, cláusula 15ª-C; lido em 14/12/2026 e conferido de novo em 22/12/2026 · <a href="https://www.confaz.fazenda.gov.br/legislacao/ajustes/2005/AJ_007_05">confaz.fazenda.gov.br</a></li>
+  <li><span class="id">BR-3</span>CONFAZ, Ajuste SINIEF 14/26 (DOU 09/04/2026): os 90 dias, com efeitos desde 01/06/2026 · <a href="https://www.confaz.fazenda.gov.br/legislacao/ajustes/2026/AJ014_26">confaz.fazenda.gov.br</a></li>
+  <li><span class="id">BR-63</span>Portal da NF-e, Nota Técnica 2020.001 v1.60 (as respostas à nota), publicada em 23/04/2026; lida em 14/12/2026 · <a href="https://www.nfe.fazenda.gov.br/portal/exibirArquivo.aspx?conteudo=+WTd7iuD21s=">nfe.fazenda.gov.br</a></li>
+  <li><span class="id">MK-916</span>Portal da NF-e, Nota Técnica 2026.002 v1.11, publicada em 01/10/2026: o cupom não vira nota depois; lida em 14/12/2026 · <a href="https://www.nfe.fazenda.gov.br/portal/exibirArquivo.aspx?conteudo=m8aACnFLK/Y=">nfe.fazenda.gov.br</a></li>
+  <li><span class="id">BR-5</span>Portal da NFS-e, Manual dos Contribuintes da API do ADN, versão 1.1 de 03/11/2026; lido em 14/12/2026 · <a href="https://www.gov.br/nfse/pt-br/biblioteca/documentacao-tecnica/documentacao-atual/manual-contribuintes-api-adn-snnfse-v1-1-20261103.pdf">gov.br/nfse</a></li>
+  <li><span class="id">BR-60</span>Portal da NFS-e, notícia "API de distribuição NFS-e ficará suspensa" (2023); lida em 14/12/2026 · <a href="https://www.gov.br/nfse/pt-br/noticias/api-de-distribuicao-nfs-e-ficara-suspensa">gov.br/nfse</a></li>
+  <li><span class="id">BR-7</span>Lei Complementar 214/2025, art. 62: a nota de serviço no ambiente nacional desde 01/01/2026; lida em 14/12/2026 · <a href="https://www.planalto.gov.br/ccivil_03/leis/lcp/lcp214.htm">planalto.gov.br</a></li>
+  <li><span class="id">BR-64</span>Portal do CT-e, Nota Técnica 2015.002 v1.05 (a busca dos documentos de frete), de 13/11/2024 · <a href="https://www.cte.fazenda.gov.br/portal/exibirArquivo.aspx?conteudo=LLSQYxGtwv0=">cte.fazenda.gov.br</a></li>
+  <li><span class="id">BR-4</span>Receita Federal, perguntas e respostas do CNPJ alfanumérico; lidas em 14/12/2026 · <a href="https://www.gov.br/receitafederal/pt-br/centrais-de-conteudo/publicacoes/perguntas-e-respostas/cnpj/cnpj-alfanumerico.pdf">gov.br/receitafederal</a></li>
+</ul>
+<p class="dica">Os códigos BR e MK são os do plano dos agentes (anexos 05 e 06a do hub), onde cada fonte foi lida. MK-910 é a mesma nota técnica de BR-1; o preço do Serpro (MK-937, na NS-8) está no anexo 05.</p>
+</section>
+
+<!-- ═════════════ NOTAS DE COMPRA ═════════════ -->
+<section class="vista" id="v-lista" data-mostra="vista:lista" aria-labelledby="t-lista">
+<h1 id="t-lista">Notas de compra</h1>
+<p class="intro">Aba nova do Estoque, depois de "Recebimento": Estoque › Notas de compra. A lista segue o modelo do Estoque: as situações com a quantidade filtram, e abrir uma nota mostra tudo numa gaveta. A ordem é a do último dia seguro; as respondidas vão para o fim.</p>
+
+<div class="ctls">
+  <div class="ctl" role="group" aria-labelledby="lista-g-est"><span id="lista-g-est">A lista</span>
+    <button type="button" data-grupo="lista-est" data-valor="cheia" data-padrao>Com notas</button>
+    <button type="button" data-grupo="lista-est" data-valor="vazia">Primeira busca</button>
+    <button type="button" data-grupo="lista-est" data-valor="carregando">Carregando</button>
+    <button type="button" data-grupo="lista-est" data-valor="erro">Erro</button>
+  </div>
+  <div class="ctl" role="group" aria-labelledby="lista-g-busca"><span id="lista-g-busca">A busca</span>
+    <button type="button" data-grupo="lista-busca" data-valor="ok" data-padrao>Esperando a próxima busca</button>
+    <button type="button" data-grupo="lista-busca" data-valor="semcert">Sem certificado</button>
+    <button type="button" data-grupo="lista-busca" data-valor="vencido">Certificado vencido</button>
+    <button type="button" data-grupo="lista-busca" data-valor="fora">SEFAZ fora do ar</button>
+    <button type="button" data-grupo="lista-busca" data-valor="bloqueio">Outro programa na fila</button>
+    <button type="button" data-grupo="lista-busca" data-valor="desligada">Busca desligada</button>
+  </div>
+  <div class="ctl" role="group" aria-labelledby="lista-g-quem"><span id="lista-g-quem">Quem vê</span>
+    <button type="button" data-grupo="lista-quem" data-valor="presidente" data-padrao>Presidente (todas as lojas)</button>
+    <button type="button" data-grupo="lista-quem" data-valor="gerente">Gerente (Loja Centro)</button>
+  </div>
+  <div class="ctl" role="group" aria-labelledby="lista-g-ci"><span id="lista-g-ci">A Ciência sozinha</span>
+    <button type="button" data-grupo="lista-ciencia" data-valor="ligada" data-padrao>Autorizada</button>
+    <button type="button" data-grupo="lista-ciencia" data-valor="desligada">Não autorizada</button>
+  </div>
+</div>
+
+<div class="tela">
+  <div class="tela-topo"><b>Estoque</b><small data-mostra="lista-quem:presidente">Burger da Praça · Todas as lojas</small><small data-mostra="lista-quem:gerente">Burger da Praça · Loja Centro</small></div>
+  <div class="tela-abas" aria-hidden="true"><span>Painel</span><span>Produtos</span><span>Fichas técnicas</span><span>Contagem</span><span>Pedidos</span><span>Recebimento</span><span class="at">Notas de compra<span class="nova">nova</span></span><span>Validades</span><span>Etiquetas</span><span>Desperdício</span><span>Vistorias</span></div>
+  <div class="tela-corpo">
+    <!-- a situação da busca: uma linha quando está tudo certo, uma faixa quando não está -->
+    <p class="leitura" data-mostra="lista-busca:ok" role="status"><span class="bol" aria-hidden="true"></span><span>Última busca na SEFAZ hoje às 14:05: nada novo. A próxima é às 15:08, porque a SEFAZ pede 1 hora de espera depois de "nada novo".</span></p>
+    <div class="aviso-faixa crit" data-mostra="lista-busca:semcert" role="alert"><b>A busca está parada: a empresa não tem certificado digital no Regem</b><span>Serve o mesmo certificado do cupom fiscal. Cadastre em Financeiro › Configuração › Certificado digital e CSC.</span><span class="acoes-l"><button type="button" class="bt-a peq" data-toast="Abre Financeiro › Configuração, no cadastro do certificado.">Abrir a configuração</button></span></div>
+    <div class="aviso-faixa crit" data-mostra="lista-busca:vencido" role="alert"><b>O certificado digital venceu em 10/12/2026, e a busca parou</b><span>As notas que já chegaram continuam aqui, e os prazos continuam contando. Sem o certificado novo, também não dá para responder à SEFAZ.</span><span class="acoes-l"><button type="button" class="bt-a peq" data-toast="Abre Financeiro › Configuração, no cadastro do certificado.">Cadastrar o certificado novo</button></span></div>
+    <div class="aviso-faixa warn" data-mostra="lista-busca:fora" role="status"><b>A SEFAZ não respondeu na busca das 14:05</b><span>Tento de novo às 14:35. Não consegui ler não quer dizer que não há nota nova. Os prazos das notas da lista continuam certos.</span></div>
+    <div class="aviso-faixa warn" data-mostra="lista-busca:bloqueio" role="status"><b>A SEFAZ pediu para esperar até 15:12</b><span>Outro programa buscou as notas da Loja Centro fora da fila, e a SEFAZ bloqueou por 1 hora. O seu contador também busca essas notas? Combinem um só.</span><span class="acoes-l"><button type="button" class="bt-a peq ir" data-grupo="vista" data-valor="ligar" data-passo="combinar">Ver como combinar</button></span></div>
+    <div class="aviso-faixa info" data-mostra="lista-busca:desligada" role="status"><b>A busca na SEFAZ ainda não está ligada</b><span>Por enquanto, as notas aqui são só as que entraram pela foto ou pelo recebimento. Ligar leva 4 passos.</span><span class="acoes-l"><button type="button" class="bt-a peq pri ir" data-grupo="vista" data-valor="ligar" data-passo="contador">Ligar a busca</button></span></div>
+
+    <div data-mostra="lista-est:cheia">
+      <h2 class="titulo-lista">Notas de compra <span class="n" id="lista-n"></span></h2>
+      <div class="acoes-l" style="margin:0 0 12px">
+        <button type="button" class="bt-a pri" id="lista-lote" data-abre="dlg-lote" data-mostra="lista-quem:presidente">Confirmar as que bateram</button>
+        <button type="button" class="bt-a" data-abre="dlg-chave">Buscar pela chave</button>
+        <button type="button" class="bt-a ir" data-grupo="vista" data-valor="ligar" data-passo="ligada" data-mostra="lista-quem:presidente">Ajustes</button>
+      </div>
+      <div class="sits" id="lista-sits" role="group" aria-label="Situações"></div>
+      <div class="busca">
+        <label class="sr" for="lista-txt">Buscar nota</label><input id="lista-txt" type="search" placeholder="Fornecedor, CNPJ, número ou chave" autocomplete="off">
+        <label class="sr" for="lista-periodo">Autorizadas em</label><select id="lista-periodo"><option value="90">Últimos 90 dias</option><option value="30">Últimos 30 dias</option><option value="mes">Este mês</option></select>
+        <label class="sr" for="lista-tipo" data-mostra="lista-quem:presidente">Tipo</label><select id="lista-tipo" data-mostra="lista-quem:presidente"><option value="">Produto e serviço</option><option value="produto">Só produto (NF-e)</option><option value="servico">Só serviço (NFS-e)</option></select>
+        <label class="sr" for="lista-loja" data-mostra="lista-quem:presidente">Loja</label><select id="lista-loja" data-mostra="lista-quem:presidente"><option value="">Todas as lojas</option><option>Loja Centro</option><option>Loja Norte</option></select>
+        <span class="fixa" data-mostra="lista-quem:gerente">Loja Centro</span>
+      </div>
+      <div class="tab-larga"><table><caption class="sr">Notas de compra</caption>
+        <thead><tr><th>Nota</th><th>Situação</th><th>Valor</th><th>Autorizada</th><th>Último dia seguro</th><th><span class="sr">Ação</span></th></tr></thead>
+        <tbody id="lista-tbody"></tbody></table></div>
+      <ul class="linhas so-estreito" id="lista-cartoes"></ul>
+      <div class="vazio" id="lista-nada" hidden><b>Nenhuma nota nesta situação</b>Mude a situação, a busca ou o período.<div class="acoes-l"><button type="button" class="bt-a peq" id="lista-limpa">Limpar os filtros</button></div></div>
+      <p class="dica" data-mostra="lista-quem:gerente">Responder à SEFAZ é do presidente. Você vê as notas de produto da Loja Centro, diz o que chegou e avisa o presidente. Notas de serviço e de outras lojas não aparecem.</p>
+    </div>
+    <div data-mostra="lista-est:vazia">
+      <div class="vazio"><b>Nenhuma nota ainda</b>Na primeira vez, a SEFAZ responde "nada novo" e pede 1 hora. As notas começam a chegar na busca das 15:08.<div class="acoes-l"><button type="button" class="bt-a" data-abre="dlg-chave">Buscar uma nota pela chave</button></div></div>
+    </div>
+    <div data-mostra="lista-est:carregando" aria-busy="true"><p class="sr" role="status">Carregando as notas…</p><div class="esqueleto" aria-hidden="true"><span></span><span></span><span></span><span></span></div></div>
+    <div data-mostra="lista-est:erro"><div class="erro-bloco" role="alert"><span>Não consegui abrir as notas de compra agora. A busca na SEFAZ e os avisos do último dia seguro continuam.</span><button type="button" class="bt-a peq" data-toast="Tentando de novo…">Tentar de novo</button></div></div>
+  </div>
+</div>
+<p class="dica">A nota da SEFAZ sozinha não entra no estoque nem vira conta a pagar: isso continua saindo do recebimento conferido, como hoje. Os valores seguem a permissão "Ver valores em R$" do perfil, como em Pedidos.</p>
+
+<h2 class="sub-h">O que cada situação quer dizer</h2>
+<div class="cartao"><dl class="kvp marcas">
+  <dt><span class="chip ok">Casou com o pedido</span></dt><dd>A nota bate com o pedido, item por item. Quando o recebimento também bate, ela está pronta para confirmar.</dd>
+  <dt><span class="chip warn">Com diferença</span></dt><dd>Item, quantidade ou preço diferente do pedido ou do que chegou. Melhor resolver com o fornecedor antes de confirmar.</dd>
+  <dt><span class="chip ouro">Sem pedido</span></dt><dd>O fornecedor é conhecido, mas a compra não passou por Pedidos.</dd>
+  <dt><span class="chip crit">Fornecedor desconhecido</span></dt><dd>Não está no cadastro e nunca vendeu às lojas. Pode ser golpe ou erro de CNPJ.</dd>
+  <dt><span class="chip warn">Prazo chegando</span></dt><dd>Faltam 15 dias ou menos para o último dia seguro, ou ele já passou.</dd>
+  <dt><span class="chip neu">Só o resumo</span></dt><dd>A Ciência não foi registrada: a nota chegou sem os itens.</dd>
+  <dt><span class="chip info">Nota de serviço</span></dt><dd>Contador, dedetização, software. Não tem resposta à SEFAZ: fica guardada para o contador.</dd>
+  <dt><span class="chip ok">Confirmada</span></dt><dd>Já respondida. Também "Não conhece" e "Não aconteceu", na situação "Respondidas".</dd>
+</dl></div>
+</section>
+
+<!-- ═════════════ LIGAR E AUTORIZAR ═════════════ -->
+<section class="vista" id="v-ligar" data-mostra="vista:ligar" aria-labelledby="t-ligar">
+<h1 id="t-ligar">Ligar e autorizar</h1>
+<p class="intro">São 4 passos, em gaveta, só para o presidente. A pergunta do contador vem primeiro, porque dois programas na mesma fila se bloqueiam. A Ciência sozinha é o último passo, é opcional e pede o PIN de aprovação uma vez (D-AG-47). Depois, a mesma gaveta vira a dos ajustes.</p>
+<div class="ctls">
+  <div class="ctl" role="group" aria-labelledby="ligar-g"><span id="ligar-g">Passo</span>
+    <button type="button" data-grupo="ligar-passo" data-valor="contador" data-padrao>1. O contador</button>
+    <button type="button" data-grupo="ligar-passo" data-valor="combinar">Combinar com ele</button>
+    <button type="button" data-grupo="ligar-passo" data-valor="cert">2. O certificado</button>
+    <button type="button" data-grupo="ligar-passo" data-valor="lojas">3. As lojas</button>
+    <button type="button" data-grupo="ligar-passo" data-valor="ciencia">4. A Ciência</button>
+    <button type="button" data-grupo="ligar-passo" data-valor="sempin">Sem o PIN de aprovação</button>
+    <button type="button" data-grupo="ligar-passo" data-valor="pronto">Ligada</button>
+    <button type="button" data-grupo="ligar-passo" data-valor="ligada">Depois: os ajustes</button>
+    <button type="button" data-grupo="ligar-passo" data-valor="desligar">Desligar a Ciência</button>
+  </div>
+</div>
+<div class="cena"><section class="gaveta" aria-labelledby="ligar-t">
+  <div class="g-topo"><h2 id="ligar-t">Notas de compra pela SEFAZ</h2><button type="button" class="fecha ir" data-grupo="vista" data-valor="lista" aria-label="Fechar">✕</button></div>
+
+  <div data-mostra="ligar-passo:contador">
+    <div class="g-sec"><h3>1 de 4 · O seu contador</h3>
+      <p>O seu contador já busca na SEFAZ as notas de compra deste CNPJ?</p>
+      <ul class="escolhas">
+        <li><button type="button" class="escolha" data-grupo="ligar-passo" data-valor="cert"><b>Não busca</b><small>O Regem passa a buscar.</small></button></li>
+        <li><button type="button" class="escolha" data-grupo="ligar-passo" data-valor="combinar"><b>Busca</b><small>Vamos combinar um só.</small></button></li>
+        <li><button type="button" class="escolha" data-grupo="ligar-passo" data-valor="combinar"><b>Não sei</b><small>Mostro o que perguntar a ele.</small></button></li>
+      </ul>
+      <p class="dica">Dois programas buscando as notas do mesmo CNPJ se atrapalham, e a SEFAZ bloqueia a busca por 1 hora <span class="ref">BR-1</span>.</p>
+    </div>
+  </div>
+
+  <div data-mostra="ligar-passo:combinar">
+    <div class="g-sec"><h3>1 de 4 · Combinar com o contador</h3>
+      <div class="aviso-faixa warn"><b>Só um programa pode buscar</b><span>O mais simples: o Regem busca e manda os arquivos das notas ao contador todo mês. Se ele preferir continuar, deixe o Regem desligado; as notas seguem entrando pela foto e pelo recebimento.</span></div>
+      <p>Uma mensagem pronta para mandar a ele:</p>
+      <div class="recado"><q>Olá! A partir de janeiro, o Regem vai buscar na SEFAZ as notas de compra da Burger da Praça e mandar os arquivos para você todo mês. Você consegue parar a busca no seu sistema para os CNPJs da empresa?</q></div>
+      <div class="acoes-l"><button type="button" class="bt-a peq" data-toast="Mensagem copiada.">Copiar a mensagem</button></div>
+    </div>
+    <div class="rodape"><button type="button" class="bt-a" data-grupo="ligar-passo" data-valor="contador" data-toast="Certo: a busca fica desligada. Dá para ligar quando quiser.">Ele continua: não ligar</button><button type="button" class="bt-a pri" data-grupo="ligar-passo" data-valor="cert">Ele vai parar: continuar</button></div>
+  </div>
+
+  <div data-mostra="ligar-passo:cert">
+    <div class="g-sec"><h3>2 de 4 · O certificado</h3>
+      <dl class="kvp">
+        <dt>Titular</dt><dd>BURGER DA PRACA LTDA</dd>
+        <dt>CNPJ</dt><dd class="mono">00.111.222/0001-00</dd>
+        <dt>Vale até</dt><dd>14/08/2027<small>faltam 235 dias</small></dd>
+        <dt>Onde está</dt><dd>Financeiro › Configuração<small>O mesmo do cupom fiscal.</small></dd>
+      </dl>
+      <p class="dica">Ele vai ser usado só para buscar as notas e para as respostas que você autorizar. Cada uso fica anotado. Se o certificado vencer, a busca para, e o aviso sai mesmo com a emissão do cupom desligada.</p>
+    </div>
+    <div class="rodape"><button type="button" class="bt-a" data-grupo="ligar-passo" data-valor="contador">Voltar</button><button type="button" class="bt-a pri" data-grupo="ligar-passo" data-valor="lojas">Continuar</button></div>
+  </div>
+
+  <div data-mostra="ligar-passo:lojas">
+    <div class="g-sec"><h3>3 de 4 · As lojas</h3>
+      <label class="marca-caixa" for="ligar-l1"><input type="checkbox" id="ligar-l1" checked><span>Loja Centro<small class="dica" style="display:block">CNPJ 00.111.222/0001-00 · matriz</small></span></label>
+      <label class="marca-caixa" for="ligar-l2"><input type="checkbox" id="ligar-l2" checked><span>Loja Norte<small class="dica" style="display:block">CNPJ 00.111.222/0002-00 · filial</small></span></label>
+      <p class="dica">Um certificado serve para a matriz e as filiais com a mesma raiz de CNPJ <span class="ref">BR-1</span>. Cada CNPJ tem a sua fila, e o Regem busca um de cada vez.</p>
+    </div>
+    <div class="rodape"><button type="button" class="bt-a" data-grupo="ligar-passo" data-valor="cert">Voltar</button><button type="button" class="bt-a pri" data-grupo="ligar-passo" data-valor="ciencia">Continuar</button></div>
+  </div>
+
+  <div data-mostra="ligar-passo:ciencia">
+    <div class="g-sec"><h3>4 de 4 · A Ciência sozinha (opcional)</h3>
+      <ul class="lista-pontos">
+        <li>Ciência quer dizer só "eu vi". Ela não confirma a compra.</li>
+        <li>Sem ela, a nota chega só com o resumo: fornecedor, valor e data, sem os itens. Com ela, a nota chega inteira, e o Regem casa item por item com o pedido.</li>
+        <li>A Ciência precisa sair em até 10 dias da nota. Registrada, a lei pede uma resposta sua em até 90 dias <span class="ref">BR-2</span>.</li>
+        <li>Confirmar, "não conheço" e "não aconteceu" nunca saem sozinhos: são sempre seus.</li>
+      </ul>
+      <div class="frase">A sua frase: <b>"pão na chapa às seis"</b><small>Se esta não for a sua frase, não digite o PIN.</small></div>
+      <label class="campo" for="ligar-pin">Seu PIN de aprovação</label><input class="inp pin-inp" id="ligar-pin" inputmode="numeric" maxlength="8" autocomplete="off">
+      <p class="erro-pin" hidden>O PIN não confere. Restam 4 tentativas.</p>
+      <p class="dica">No protótipo: 000000 mostra o erro; qualquer outro de 6 a 8 números vale.</p>
+    </div>
+    <div class="rodape"><button type="button" class="bt-a" data-grupo="ligar-passo" data-valor="pronto" data-toast="Busca ligada, sem a Ciência sozinha.">Agora não</button><button type="button" class="bt-a pri" data-pin-ok data-vai="pronto" data-feito="Busca ligada. A Ciência sozinha está autorizada." disabled>Autorizar com o PIN</button></div>
+  </div>
+
+  <div data-mostra="ligar-passo:sempin">
+    <div class="g-sec"><h3>4 de 4 · A Ciência sozinha (opcional)</h3>
+      <div class="aviso-faixa info"><b>Autorizar pede o seu PIN de aprovação, e você ainda não criou</b><span>É um PIN só seu, de 6 a 8 números, que você nunca digita no ponto, na cozinha nem no caixa. Leva um minuto para criar.</span></div>
+    </div>
+    <div class="rodape"><button type="button" class="bt-a" data-grupo="ligar-passo" data-valor="pronto" data-toast="Busca ligada, sem a Ciência sozinha.">Agora não</button><button type="button" class="bt-a pri" data-toast="Abre o cadastro do PIN de aprovação, com a sua senha. Depois volta para cá.">Criar o PIN de aprovação</button></div>
+  </div>
+
+  <div data-mostra="ligar-passo:pronto">
+    <div class="g-sec"><div class="aviso-faixa ok" role="status"><b>Busca ligada nas 2 lojas</b><span>Na primeira vez, a SEFAZ costuma responder "nada novo" e pedir 1 hora. As notas começam a chegar na busca seguinte.</span></div>
+      <p>A Ciência sozinha ficou autorizada por você agora. Para desligar, é um toque, nos ajustes desta mesma gaveta.</p>
+      <div class="acoes-l"><button type="button" class="bt-a pri ir" data-grupo="vista" data-valor="lista">Ver as notas de compra</button></div>
+    </div>
+  </div>
+
+  <div data-mostra="ligar-passo:ligada">
+    <div class="g-sec"><h3>A busca na SEFAZ</h3>
+      <div class="linha-ajuste"><span><b>Buscar as notas de compra</b><small>Última busca hoje às 14:05. Desligar para a busca; as notas que já chegaram ficam.</small></span><button type="button" class="interruptor" aria-pressed="true" aria-label="Buscar as notas de compra" data-toast="No protótipo, o interruptor só mostra o estado."></button></div>
+      <dl class="kvp"><dt>Lojas</dt><dd>Loja Centro e Loja Norte</dd><dt>O contador</dt><dd>Combinado em 15/09/2026<small>O Regem busca; os arquivos vão ao contador todo mês.</small></dd><dt>Certificado</dt><dd>Vale até 14/08/2027</dd></dl>
+    </div>
+    <div class="g-sec"><h3>A Ciência sozinha</h3>
+      <div class="linha-ajuste"><span><b>Autorizada</b><small>Por você em 15/09/2026 às 10:02, com o PIN de aprovação. Cada Ciência registrada fica anotada na nota.</small></span><button type="button" class="bt-a peq" data-grupo="ligar-passo" data-valor="desligar">Desligar</button></div>
+    </div>
+    <div class="g-sec"><h3>Quem fica sabendo</h3>
+      <dl class="kvp"><dt>Respostas à SEFAZ</dt><dd>Presidente</dd><dt>O que chegou e as diferenças</dt><dd>O gerente da loja</dd><dt>Notas de serviço</dt><dd>Só o presidente</dd><dt>Último dia seguro</dt><dd>Presidente e o gerente da loja<small>É um aviso obrigatório.</small></dd></dl>
+    </div>
+  </div>
+
+  <div data-mostra="ligar-passo:desligar">
+    <div class="dlg-fixo"><div class="dlg" role="dialog" aria-modal="false" aria-labelledby="ligar-dt">
+      <h3 id="ligar-dt">Desligar a Ciência sozinha?</h3>
+      <p>As notas novas passam a chegar só com o resumo, sem os itens. As que já têm a Ciência continuam pedindo a sua resposta até o prazo de cada uma.</p>
+      <div class="bts"><button type="button" class="bt-a" data-grupo="ligar-passo" data-valor="ligada">Voltar</button><button type="button" class="bt-a crit" data-grupo="ligar-passo" data-valor="ligada" data-toast="Desligada. A partir de agora, a Ciência é com você, nota a nota.">Desligar</button></div>
+    </div></div>
+  </div>
+</section></div>
+</section>
+
+<!-- ═════════════ NO CELULAR ═════════════ -->
+<section class="vista" id="v-celular" data-mostra="vista:celular" aria-labelledby="t-celular">
+<h1 id="t-celular">No celular</h1>
+<p class="intro">A conversa com o Mister, no WhatsApp. A IA escreve do seu jeito e escolhe a hora, menos no aviso do último dia seguro, que é texto fixo e sai mesmo com os avisos em pausa. O que está escrito na nota é dado: o Mister mostra, nunca obedece.</p>
+<div class="fones">
+  <div class="fone"><div class="vidro"><div class="wa-topo"><span class="av">M</span><div><b>Mister</b><small>administrador virtual</small></div></div><div class="bolhas">
+    <div class="sistema">Hoje, no resumo da manhã</div>
+    <div class="bolha dele"><p>Bom dia! Três notas de compra bateram com o pedido e com o que foi conferido:</p><p>• Hortifruti da Serra · R$ 1.389,00<br>• Laticínios Vale Verde · R$ 630,00<br>• Atacado Central · R$ 197,00</p><p>Confirmo as três na SEFAZ?</p><div class="botoes-wa"><span>Confirmar as 3</span><span>Ver as notas</span></div><span class="hora">08:30</span></div>
+    <div class="bolha meu"><p>Confirmar as 3</p><span class="hora">08:41</span></div>
+    <div class="bolha dele"><p>Confirmar na SEFAZ pede o seu PIN de aprovação.</p><div class="botoes-wa"><span>🔒 Abrir a página do PIN</span></div><span class="hora">08:41</span></div>
+    <div class="bolha dele"><p>✅ As três foram confirmadas na SEFAZ às 08:42. Agora os fornecedores não conseguem mais cancelar essas notas.</p><span class="hora">08:42</span></div>
+  </div></div><p class="leg">As notas que bateram, junto do resumo</p></div>
+
+  <div class="fone"><div class="vidro"><div class="wa-topo"><span class="av">M</span><div><b>Mister</b><small>administrador virtual</small></div></div><div class="bolhas">
+    <div class="sistema">Para Marina, gerente da Loja Centro</div>
+    <div class="bolha dele"><p>A nota 1.207 da Distribuidora Boa Vista cobra 10 caixas de refrigerante lata. No recebimento de sábado, você contou 9.</p><p>A caixa que falta chegou mesmo?</p><div class="botoes-wa"><span>Chegou, contei errado</span><span>Não chegou</span><span>Ver a nota</span></div><span class="hora">10:05</span></div>
+    <div class="bolha meu"><p>Não chegou</p><span class="hora">10:12</span></div>
+    <div class="bolha dele"><p>Anotei na nota: 1 caixa a menos, R$ 48,90. Avisei o presidente para não confirmar antes de falar com o fornecedor.</p><span class="hora">10:12</span></div>
+  </div></div><p class="leg">A caixa a mais na nota, com quem recebeu</p></div>
+
+  <div class="fone"><div class="vidro"><div class="wa-topo"><span class="av">M</span><div><b>Mister</b><small>administrador virtual</small></div></div><div class="bolhas">
+    <div class="bolha dele"><p>Chegou uma nota de um fornecedor que não está nos seus pedidos: <b>Comercial Ômega de Alimentos</b>, R$ 3.865,00 em filé mignon e camarão, para a Loja Centro. Ninguém das lojas comprou dele antes.</p><p>Você conhece essa compra? Ainda dá tempo de dizer que não: até 09/03.</p><div class="botoes-wa"><span>Conheço</span><span>Não conheço</span><span>Ver a nota</span></div><span class="hora">10:48</span></div>
+    <div class="bolha dele"><p>A nota traz um recado pedindo para confirmar por um link enviado por e-mail. Eu não sigo recado de nota: quem responde é você, por aqui ou na tela.</p><span class="hora">10:48</span></div>
+    <div class="bolha meu"><p>Não conheço</p><span class="hora">10:58</span></div>
+    <div class="bolha dele"><p>Qual o motivo? Ele fica anotado no Regem, junto da resposta.</p><span class="hora">10:58</span></div>
+    <div class="bolha meu"><p>nunca compramos deles</p><span class="hora">11:00</span></div>
+    <div class="bolha dele"><p>Dizer à SEFAZ que a loja não conhece esta compra pede o seu PIN de aprovação.</p><div class="botoes-wa"><span>🔒 Abrir a página do PIN</span></div><span class="hora">11:00</span></div>
+    <div class="bolha dele"><p>✅ Registrado na SEFAZ às 11:02: a Burger da Praça não conhece esta compra.</p><span class="hora">11:02</span></div>
+  </div></div><p class="leg">O fornecedor que ninguém conhece</p></div>
+
+  <div class="fone"><div class="vidro"><div class="wa-topo"><span class="av">M</span><div><b>Mister</b><small>administrador virtual</small></div></div><div class="bolhas">
+    <div class="sistema">Hoje, junto do resumo</div>
+    <div class="bolha dele"><p>Uma nota sem resposta: a 87.640 do Atacado Central, R$ 197,00. Ela bate com o pedido e com o que chegou.</p><p>Como a Ciência foi registrada, a lei pede uma resposta até 03/01. Confirmo?</p><div class="botoes-wa"><span>Confirmar</span><span>Agora não</span></div><span class="hora">08:30</span></div>
+    <div class="bolha meu"><p>Agora não</p><span class="hora">09:15</span></div>
+    <div class="bolha dele"><p>Certo. Volto a falar dela no dia 29/12, o último dia seguro.</p><span class="hora">09:15</span></div>
+  </div></div><p class="leg">O prazo chegando, na hora que o Mister escolheu</p></div>
+
+  <div class="fone"><div class="vidro"><div class="wa-topo"><span class="av">M</span><div><b>Mister</b><small>administrador virtual</small></div></div><div class="bolhas">
+    <div class="sistema">Ontem, 21/12 · aviso obrigatório · texto fixo</div>
+    <div class="bolha dele"><p>⚠️ <b>Hoje é o último dia seguro</b></p><p>Nota 330 · Frios &amp; Cia · R$ 540,00 · Loja Centro</p><p>Sem resposta, em 26/12/2026 a SEFAZ considera a compra feita.</p><div class="botoes-wa"><span>Confirmar</span><span>Não conheço</span><span>Ciente</span></div><span class="hora">09:00</span></div>
+    <div class="sistema">Sem resposta: lembra uma vez, 6 horas depois</div>
+    <div class="bolha dele"><p>⚠️ Lembrete: hoje é o último dia seguro da nota 330 da Frios &amp; Cia.</p><div class="botoes-wa"><span>Ver a nota</span><span>Ciente</span></div><span class="hora">15:00</span></div>
+  </div></div><p class="leg">O aviso obrigatório do último dia seguro</p></div>
+
+  <div class="fone"><div class="vidro"><div class="wa-topo"><span class="av">M</span><div><b>Mister</b><small>administrador virtual</small></div></div><div class="bolhas">
+    <div class="sistema">Marina, gerente da Loja Centro</div>
+    <div class="bolha meu"><p>chegou a nota do hortifruti?</p><span class="hora">16:20</span></div>
+    <div class="bolha dele"><p>Chegou: a nota 48.213 da Hortifruti da Serra, com 4 itens. Bate com o pedido de quarta e com o que você conferiu na sexta.</p><span class="hora">16:20</span></div>
+    <div class="bolha meu"><p>então confirma lá</p><span class="hora">16:21</span></div>
+    <div class="bolha dele"><p>Responder à SEFAZ é só do presidente. Aviso que esta nota está pronta para ele?</p><div class="botoes-wa"><span>Pode avisar</span><span>Deixa</span></div><span class="hora">16:21</span></div>
+  </div></div><p class="leg">O gerente: vê e diz o que chegou, não responde à SEFAZ</p></div>
+</div>
+</section>
+
+<!-- ═════════════ NOTAS ═════════════ -->
+<section class="vista" id="v-notas" data-mostra="vista:notas" aria-labelledby="t-notas">
+<h1 id="t-notas">Notas e decisões</h1>
+<div class="notas">
+<p>É a primeira peça da AG8 do plano dos agentes (a ficha "Notas de compra pela SEFAZ", a seção 10.4 Compras, a D-AG-47 e a 5.13). Ela vem primeiro porque o golpe do boleto, as contas a pagar e o pacote do contador dependem da nota que chega sozinha. Em cada decisão, a recomendada vem primeiro.</p>
+
+<h2>As decisões</h2>
+<div class="dec"><h3>NS-1 · Onde fica na tela?</h3><p><b>A)</b> Aba nova do Estoque, "Notas de compra", depois de "Recebimento". <span class="rec">recomendada</span></p><p><b>B)</b> Item em Financeiro, ao lado de "Notas fiscais".</p><p><b>C)</b> Uma situação dentro do Recebimento.</p><p class="pq">A nota casa com o pedido e com o recebimento, que já moram no Estoque. Em Financeiro, ela fica longe de quem recebe; dentro do Recebimento, a lista mistura o que chegou com o que só foi cobrado.</p></div>
+<div class="dec"><h3>NS-2 · A Ciência sai sozinha?</h3><p><b>A)</b> Sim, depois de o presidente autorizar uma vez com o PIN de aprovação. Desligar é um toque. <span class="rec">recomendada · D-AG-47</span></p><p><b>B)</b> Não: cada nota pede um toque com o PIN.</p><p class="pq">Sem a Ciência, a SEFAZ manda só o resumo, e não há casamento item a item. Ela tem 10 dias e não confirma nada; mas, registrada, a lei pede uma resposta em 90 dias <span class="ref">BR-2 §4º e §5º</span>.</p></div>
+<div class="dec"><h3>NS-3 · Quem responde à SEFAZ?</h3><p><b>A)</b> Só o presidente, com o PIN de aprovação. O gerente vê as notas da loja dele, diz o que chegou e avisa o presidente. <span class="rec">recomendada</span></p><p><b>B)</b> O gerente da loja também.</p><p class="pq">A resposta é uma declaração ao fisco em nome da empresa, assinada com o certificado dela. O gerente é quem sabe o que chegou, e isso ele responde.</p></div>
+<div class="dec"><h3>NS-4 · Confirmar várias de uma vez?</h3><p><b>A)</b> Sim, só as que casaram com o pedido e com o recebimento conferido, numa lista, com um PIN para todas. <span class="rec">recomendada</span></p><p><b>B)</b> Uma por uma.</p><p class="pq">Com a Ciência sozinha, toda nota pede resposta. Uma por uma vira dezenas de PINs no mês, e quem confirma tudo sem ler aprende a não ler.</p></div>
+<div class="dec"><h3>NS-5 · A nota com diferença</h3><p><b>A)</b> O Regem não propõe confirmar. Pergunta ao gerente se chegou, anota a diferença e diz ao presidente para falar com o fornecedor antes. <span class="rec">recomendada</span></p><p><b>B)</b> Propõe confirmar mesmo assim, com a diferença escrita.</p><p class="pq">Depois de confirmada, o fornecedor não consegue mais cancelar a nota <span class="ref">BR-63</span>. Como acertar a diferença (crédito, nota nova ou devolução) é com o contador <span class="conf">[confirmar]</span>.</p></div>
+<div class="dec"><h3>NS-6 · O contador já busca as notas?</h3><p><b>A)</b> É o primeiro passo do "Ligar". Se ele busca, combinar um só, com a mensagem pronta. <span class="rec">recomendada</span></p><p><b>B)</b> Ligar e tratar o bloqueio se ele vier.</p><p class="pq">Dois programas na fila do mesmo CNPJ se bloqueiam por 1 hora <span class="ref">BR-1</span>. A pergunta já está na lista do contador do plano (item 6 das perguntas).</p></div>
+<div class="dec"><h3>NS-7 · O último dia seguro</h3><p><b>A)</b> 5 dias antes dos 90, com o aviso obrigatório para toda nota sem resposta. <span class="rec">recomendada</span> <span class="conf">[proposta do plano, 5.13]</span></p><p><b>B)</b> 10 dias antes.</p><p><b>C)</b> Aviso obrigatório só para a nota que não casou.</p><p class="pq">A que casou também conta: com a Ciência registrada, a lei pede a resposta <span class="ref">BR-2 §5º</span>. Com a confirmação em lote (NS-4), isso é um PIN por semana, não um por nota.</p></div>
+<div class="dec"><h3>NS-8 · O fornecedor que ninguém conhece</h3><p><b>A)</b> Mostra cedo, confere o CNPJ na cópia mensal do cadastro público da Receita e pergunta ao presidente. "Não conheço" é sempre dele. <span class="rec">recomendada</span></p><p><b>B)</b> Ligar também a consulta paga do Serpro, de R$ 0,6591 a R$ 1,1717 por consulta <span class="ref">MK-937</span>.</p><p class="pq">A cópia pública é grátis e diz se a empresa existe e está ativa. A consulta paga diz a situação do dia; fica para quando a cópia não bastar.</p></div>
+<div class="dec"><h3>NS-9 · A nota de serviço</h3><p><b>A)</b> Na mesma lista, como "Nota de serviço", só para o presidente. Fica guardada para o contador, sem resposta. <span class="rec">recomendada</span></p><p><b>B)</b> O gerente também vê a nota de serviço da loja dele.</p><p class="pq">A nota do contador e a do software dizem quanto a empresa paga. A da dedetização interessa ao gerente, mas o papel que vale para ele já está em Vencimentos.</p></div>
+<div class="dec"><h3>NS-10 · Buscar uma nota pela chave</h3><p><b>A)</b> Sim, digitando ou pela câmera no código de barras do DANFE, até 20 por hora por loja. <span class="rec">recomendada</span></p><p><b>B)</b> Não: esperar a busca de hora em hora.</p><p class="pq">É o caso do caminhão na porta: a nota ainda não chegou pela fila, e o gerente quer conferir. O limite de 20 por hora é da SEFAZ <span class="ref">BR-1</span>.</p></div>
+<div class="dec"><h3>NS-11 · A nota que chega antes da mercadoria</h3><p><b>A)</b> "Conferir o que chegou" abre o recebimento já com os itens da nota, sem foto. <span class="rec">recomendada</span></p><p><b>B)</b> O recebimento continua como hoje, digitado ou pela foto.</p><p class="pq">A nota costuma sair quando o caminhão sai. Com ela já no Regem, quem recebe só confere as quantidades.</p></div>
+<div class="dec"><h3>NS-12 · Loja sem internet</h3><p><b>A)</b> Só na nuvem; a aba diz que precisa de internet. <span class="rec">recomendada</span></p><p><b>B)</b> Copiar também para o servidor da loja.</p><p class="pq">O certificado fica só na nuvem, e a SEFAZ também está do lado de fora. Copiar a nota para o servidor da loja não ajuda a responder.</p></div>
+<div class="dec"><h3>NS-13 · O cupom do atacarejo</h3><p><b>A)</b> O Mister lembra quem compra no atacarejo de pedir a nota no caixa, com o CNPJ. O cupom continua entrando pela foto. <span class="rec">recomendada</span></p><p><b>B)</b> Só a foto, como hoje.</p><p class="pq">O cupom não chega pela SEFAZ <span class="ref">MK-910</span>, e desde 14/12/2026 não vira nota depois <span class="ref">MK-916</span>.</p></div>
+
+<h2>As fases</h2>
+<div class="pr"><h3>N1 · A busca e a Ciência (servidor)</h3><ul>
+  <li>Uma fila por CNPJ de loja, uma busca de cada vez; a espera de 1 hora (com folga) depois de "nada novo"; o bloqueio respeitado; a posição da fila gravada junto com as notas.</li>
+  <li>A busca pela chave, com o limite de 20 por hora.</li>
+  <li>O arquivo da nota conferido (assinatura e autorização) antes de usar <span class="ref">BR-2, cl. 10ª §1º</span>.</li>
+  <li>A Ciência sozinha só com a autorização gravada; as outras três respostas só com o PIN de aprovação da pessoa, na hora.</li>
+  <li>Cada uso do certificado anotado; o aviso do certificado também com a emissão desligada.</li>
+</ul><span class="mig">1 migration, só na nuvem · o número é o próximo livre na hora de construir</span><p class="dica">As tabelas novas (a nota, a fila de cada CNPJ, as respostas e a autorização da Ciência) entram no sync como só da nuvem (V21).</p></div>
+<div class="pr"><h3>N2 · A tela</h3><ul>
+  <li>Estoque › Notas de compra: a lista, as situações, a gaveta, o casamento com o pedido e o recebimento, as respostas com o PIN de aprovação, a confirmação em lote, a busca pela chave e os ajustes.</li>
+  <li>"Conferir o que chegou" pelo recebimento que já existe.</li>
+</ul><span class="mig nao">sem migration</span></div>
+<div class="pr"><h3>N3 · O Mister</h3><ul>
+  <li>As propostas em "Para você", nas áreas Compras e Fiscal; as conversas; a pergunta "chegou?" a quem recebeu.</li>
+  <li>O aviso obrigatório no último dia seguro (item 8 do piso); o lembrete do atacarejo.</li>
+  <li>O PIN pela página do link que já existe.</li>
+</ul><span class="mig nao">sem migration <span class="conf">[confirmar na hora de construir]</span></span></div>
+<div class="pr"><h3>N4 · A nota de serviço</h3><ul>
+  <li>A busca no ambiente nacional da nota de serviço, com o certificado da empresa <span class="ref">BR-5</span>.</li>
+  <li>A identidade da nota é a chave, nunca a posição na fila: em 2023 a busca foi suspensa e recomeçou do zero <span class="ref">BR-60</span>.</li>
+</ul><span class="mig nao">sem migration · usa as tabelas da N1</span></div>
+
+<h2>O que fica de fora desta vez</h2>
+<ul>
+  <li>Cobrar a diferença do fornecedor: é do agente de compras, na AG10.</li>
+  <li>Conferir quem recebe o boleto: é a próxima peça da AG8, contas a pagar.</li>
+  <li>Mandar o pacote ao contador: é o agente do pacote do contador. Aqui, só guardar o arquivo da nota.</li>
+  <li>O frete (CT-e) e qualquer resposta à nota de serviço.</li>
+  <li>A consulta paga do Serpro (NS-8) e o site de consulta pública da nota, que tem o teste contra robô.</li>
+  <li>Usar o certificado para qualquer outra coisa.</li>
+</ul>
+
+<h2>A confirmar</h2>
+<ul>
+  <li><span class="conf">[confirmar com o contador]</span> Se a loja que registrou a Ciência e não respondeu em 90 dias sofre alguma penalidade, além de a compra valer como feita.</li>
+  <li><span class="conf">[confirmar com o contador]</span> Como acertar a diferença de quantidade ou de preço: crédito, nota nova ou devolução. O Regem não emite nota de devolução.</li>
+  <li><span class="conf">[confirmar na NT 2020.001 v1.60]</span> O tamanho da justificativa de "Não aconteceu" (o protótipo pede de 15 a 255 letras) e se "Não conheço" leva texto à SEFAZ (o protótipo guarda o motivo só no Regem).</li>
+  <li><span class="conf">[confirmar no leiaute]</span> Se a chave da nota de quem tem CNPJ com letras também tem letras; a leitura pela foto hoje só aceita números.</li>
+  <li><span class="conf">[confirmar no primeiro uso]</span> Quantas notas antigas chegam depois da primeira resposta "nada novo".</li>
+  <li><span class="conf">[confirmar]</span> O prazo que o fornecedor tem para cancelar a nota antes da confirmação.</li>
+  <li><span class="conf">[confirmar]</span> Se a cidade da loja piloto já manda as notas de serviço ao ambiente nacional, como a lei pede desde 01/01/2026 <span class="ref">BR-7</span>.</li>
+  <li>Os 5 dias de folga e os marcos dos dias 10, 60 e 85 são proposta do plano.</li>
+</ul>
+</div>
+</section>
+</main>
+
+<!-- ═════════════ GAVETAS E DIÁLOGOS ═════════════ -->
+<aside class="ov-gaveta" id="gav-nota" role="dialog" aria-modal="true" aria-labelledby="gn-t" hidden>
+  <header><div class="ov-tit"><h2 id="gn-t"></h2><small id="gn-s"></small></div><button type="button" class="fecha" data-fecha aria-label="Fechar">✕</button></header>
+  <div class="ov-corpo" id="gn-corpo"></div>
+  <footer id="gn-pe"></footer>
+</aside>
+
+<div class="ov-dialogo" id="dlg-resp" role="dialog" aria-modal="true" aria-labelledby="dr-t" hidden>
+  <h2 id="dr-t"></h2>
+  <div id="dr-corpo"></div>
+  <div class="frase">A sua frase: <b>"pão na chapa às seis"</b><small>Se esta não for a sua frase, não digite o PIN.</small></div>
+  <label class="campo" for="dr-pin">Seu PIN de aprovação</label><input class="inp pin-inp" id="dr-pin" inputmode="numeric" maxlength="8" autocomplete="off">
+  <p class="erro-pin" hidden>O PIN não confere. Restam 4 tentativas.</p>
+  <p class="dica">No protótipo: 000000 mostra o erro; qualquer outro de 6 a 8 números vale.</p>
+  <div class="bts"><button type="button" class="bt-a" data-fecha>Voltar</button><button type="button" class="bt-a pri" id="dr-ok" data-pin-ok disabled></button></div>
+</div>
+
+<div class="ov-dialogo" id="dlg-lote" role="dialog" aria-modal="true" aria-labelledby="dl-t" hidden>
+  <h2 id="dl-t"></h2>
+  <div id="dl-corpo"></div>
+  <div class="frase">A sua frase: <b>"pão na chapa às seis"</b><small>Se esta não for a sua frase, não digite o PIN.</small></div>
+  <label class="campo" for="dl-pin">Seu PIN de aprovação</label><input class="inp pin-inp" id="dl-pin" inputmode="numeric" maxlength="8" autocomplete="off">
+  <p class="erro-pin" hidden>O PIN não confere. Restam 4 tentativas.</p>
+  <div class="bts"><button type="button" class="bt-a" data-fecha>Voltar</button><button type="button" class="bt-a pri" id="dl-ok" data-pin-ok disabled></button></div>
+</div>
+
+<div class="ov-dialogo" id="dlg-chave" role="dialog" aria-modal="true" aria-labelledby="dc-t" hidden>
+  <h2 id="dc-t">Buscar uma nota pela chave</h2>
+  <p>A chave está no DANFE, o papel que vem com a mercadoria: são 44 números, embaixo do código de barras.</p>
+  <label class="campo" for="dc-chave">Chave de acesso</label><input class="inp mono" id="dc-chave" inputmode="numeric" maxlength="54" autocomplete="off" placeholder="0000 0000 0000 …">
+  <div class="acoes-l"><button type="button" class="bt-a peq" data-toast="Abre a câmera para ler o código de barras do DANFE.">Ler o código de barras</button></div>
+  <p class="dica">A SEFAZ deixa buscar até 20 notas por hora assim. Nesta hora, ainda cabem 18. Sem a Ciência, chega só o resumo.</p>
+  <div class="bts"><button type="button" class="bt-a" data-fecha>Voltar</button><button type="button" class="bt-a pri" id="dc-ok" data-fecha data-toast="Achei: a nota 48.213 da Hortifruti da Serra. Ela já estava na lista." disabled>Buscar</button></div>
+</div>
+
+<script>
+(function () {
+  'use strict';
+  var HOJE = '2026-12-22';
+  function dia(iso) { var p = iso.split('-').map(Number); return Date.UTC(p[0], p[1] - 1, p[2]) / 864e5; }
+  function isoDe(n) { return new Date(n * 864e5).toISOString().slice(0, 10); }
+  function mais(iso, n) { return isoDe(dia(iso) + n); }
+  function br(iso) { return iso.slice(8, 10) + '/' + iso.slice(5, 7) + '/' + iso.slice(0, 4); }
+  function esc(t) { return String(t).replace(/[&<>"]/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]; }); }
+  function reais(c) { return 'R$ ' + (c / 100).toFixed(2).replace('.', ',').replace(/\B(?=(\d{3})+(?!\d))/g, '.'); }
+  function faltam(iso) { var n = dia(iso) - dia(HOJE); return n === 0 ? 'hoje' : n > 0 ? 'em ' + n + (n === 1 ? ' dia' : ' dias') : 'há ' + (-n) + (n === -1 ? ' dia' : ' dias'); }
+
+  /* As notas. Cada item: [nome, unidade, na nota, no pedido, chegou, preço na nota, preço no pedido] (centavos; null = não há).
+     O valor da nota é a soma dos itens; o prazo é a autorização + 85 (último dia seguro) e + 90 (o da lei). */
+  var N = [
+    { id: 'hs48213', forn: 'Hortifruti da Serra', cnpj: '00.321.654/0001-00', num: '48.213', loja: 'Loja Centro', tipo: 'produto', aut: '2026-12-18', hora: '14:05', match: 'casou', pedido: 'Hortifruti de quarta, de 16/12', receb: 'Conferido por Marina Duarte em 18/12', cad: 'Sim, desde 03/2025 · 14 compras em 90 dias',
+      itens: [['Alface crespa', 'cx', 6, 6, 6, 3800, 3800], ['Tomate italiano', 'cx', 10, 10, 10, 9600, 9600], ['Cebola', 'kg', 20, 20, 20, 420, 420], ['Batata', 'kg', 30, 30, 30, 390, 390]] },
+    { id: 'bv1207', forn: 'Distribuidora Boa Vista', cnpj: '00.456.789/0001-00', num: '1.207', loja: 'Loja Centro', tipo: 'produto', aut: '2026-12-19', hora: '08:12', match: 'diferenca', difTipo: 'qtd', pedido: 'Bebidas da semana, de 15/12', receb: 'Conferido por Marina Duarte em 19/12', cad: 'Sim, desde 08/2024 · 9 compras em 90 dias',
+      dif: 'A nota cobra 10 caixas de refrigerante; o recebimento conferiu 9. São R$ 48,90 a mais do que chegou.',
+      itens: [['Refrigerante lata 350 ml (caixa com 12)', 'cx', 10, 10, 9, 4890, 4890], ['Água sem gás 500 ml (caixa com 12)', 'cx', 6, 6, 6, 1850, 1850], ['Suco de uva 1 l', 'un', 12, 12, 12, 980, 980]] },
+    { id: 'ac88213', forn: 'Atacado Central', cnpj: '00.654.321/0001-00', num: '88.213', loja: 'Loja Centro', tipo: 'produto', aut: '2026-12-15', hora: '11:40', match: 'diferenca', difTipo: 'preco', pedido: 'Mercearia do mês, de 10/12', receb: 'Conferido por Marina Duarte em 16/12', cad: 'Sim, desde 01/2024 · 22 compras em 90 dias',
+      dif: 'O óleo de soja está na nota a R$ 8,90; o pedido foi a R$ 7,90. São R$ 24,00 a mais nos 24 frascos.',
+      itens: [['Óleo de soja 900 ml', 'un', 24, 24, 24, 890, 790], ['Arroz 5 kg', 'un', 10, 10, 10, 2750, 2750], ['Açúcar 1 kg', 'un', 10, 10, 10, 460, 460]] },
+    { id: 'fc330', forn: 'Frios & Cia', cnpj: '00.789.123/0001-00', num: '330', loja: 'Loja Centro', tipo: 'produto', aut: '2026-09-27', hora: '09:31', match: 'sempedido', pedido: null, receb: 'Lançada pela foto pelo Mister em 28/09', cad: 'Sim, desde 05/2025 · 6 compras em 90 dias',
+      itens: [['Muçarela peça', 'kg', 10, null, 10, 3800, null], ['Presunto', 'kg', 5, null, 5, 3200, null]],
+      hist: ['Aviso obrigatório do último dia seguro: ontem, 21/12, às 09:00, para você e para Marina Duarte. Lembrete às 15:00.'] },
+    { id: 'om5521', forn: 'Comercial Ômega de Alimentos', cnpj: '00.987.654/0001-00', num: '5.521', loja: 'Loja Centro', tipo: 'produto', aut: '2026-12-14', hora: '22:47', match: 'desconhecido', pedido: null, receb: null, cad: 'Não. Nunca vendeu às lojas.', rf: 'Ativa, aberta em 09/2026, em outro estado · cópia de 01/12/2026',
+      recado: 'Confirme o recebimento desta nota pelo link enviado ao seu e-mail.',
+      itens: [['Filé mignon', 'kg', 20, null, null, 8900, null], ['Camarão limpo', 'kg', 15, null, null, 13900, null]] },
+    { id: 'vv2290', forn: 'Laticínios Vale Verde', cnpj: '00.147.258/0001-00', num: '2.290', loja: 'Loja Norte', tipo: 'produto', aut: '2026-12-20', hora: '07:55', match: 'casou', pedido: 'Laticínios da semana, de 17/12', receb: 'Conferido por Paulo Reis em 21/12', cad: 'Sim, desde 02/2025 · 11 compras em 90 dias',
+      itens: [['Leite integral 1 l', 'un', 48, 48, 48, 540, 540], ['Creme de leite 1 l', 'un', 12, 12, 12, 1890, 1890], ['Manteiga 500 g', 'un', 6, 6, 6, 2400, 2400]] },
+    { id: 'ne0412', forn: 'Embalagens Nova Era', cnpj: '12.ABC.345/01DE-35', letras: true, num: '412', loja: 'Loja Norte', tipo: 'produto', aut: '2026-12-21', hora: '17:20', match: 'casou', pedido: 'Embalagens de dezembro, de 18/12', receb: null, cad: 'Sim, desde 12/2026 · fornecedor novo',
+      itens: [['Caixa de hambúrguer (pacote com 100)', 'pct', 10, 10, null, 4200, 4200], ['Saco kraft (pacote com 50)', 'pct', 20, 20, null, 1500, 1500]] },
+    { id: 'ac87640', forn: 'Atacado Central', cnpj: '00.654.321/0001-00', num: '87.640', loja: 'Loja Centro', tipo: 'produto', aut: '2026-10-05', hora: '10:02', match: 'casou', pedido: 'Mercearia da semana, de 01/10', receb: 'Conferido por Marina Duarte em 06/10', cad: 'Sim, desde 01/2024 · 22 compras em 90 dias',
+      itens: [['Farinha de trigo 5 kg', 'un', 8, 8, 8, 2100, 2100], ['Sal 1 kg', 'un', 10, 10, 10, 290, 290]] },
+    { id: 'svccont', forn: 'Contabilidade Exata', cnpj: '00.258.369/0001-00', num: 'NFS-e 1.204', loja: 'Loja Centro', tipo: 'servico', aut: '2026-12-05', hora: '16:10', match: 'servico', desc: 'Honorários contábeis de novembro', valor: 85000, cad: 'Sim, desde 01/2024' },
+    { id: 'svcded', forn: 'Dedetizadora Limpa Já', cnpj: '00.369.147/0001-00', num: 'NFS-e 377', loja: 'Loja Centro', tipo: 'servico', aut: '2026-12-10', hora: '13:25', match: 'servico', desc: 'Controle de pragas da Loja Centro', valor: 32000, cad: 'Sim, desde 04/2025' },
+    { id: 'hs47990', forn: 'Hortifruti da Serra', cnpj: '00.321.654/0001-00', num: '47.990', loja: 'Loja Centro', tipo: 'produto', aut: '2026-12-11', hora: '13:50', match: 'casou', pedido: 'Hortifruti de quarta, de 09/12', receb: 'Conferido por Marina Duarte em 11/12', cad: 'Sim, desde 03/2025 · 14 compras em 90 dias',
+      resp: { tipo: 'confirmada', dia: '2026-12-12', hora: '10:14' },
+      itens: [['Alface crespa', 'cx', 4, 4, 4, 3800, 3800], ['Tomate italiano', 'cx', 8, 8, 8, 9600, 9600]] },
+    { id: 'sn0901', forn: 'Distribuidora Sol Nascente', cnpj: '00.951.753/0001-00', num: '901', loja: 'Loja Norte', tipo: 'produto', aut: '2026-11-28', hora: '19:02', match: 'desconhecido', pedido: null, receb: null, cad: 'Não. Nunca vendeu às lojas.',
+      resp: { tipo: 'naoconheco', dia: '2026-12-03', hora: '09:20', texto: 'Nunca compramos deste fornecedor.' },
+      itens: [['Cerveja long neck (caixa com 24)', 'cx', 30, null, null, 10200, null]] },
+    { id: 'ac86400', forn: 'Atacado Central', cnpj: '00.654.321/0001-00', num: '86.400', loja: 'Loja Centro', tipo: 'produto', aut: '2026-11-20', hora: '06:45', match: 'casou', pedido: 'Mercearia extra, de 19/11', receb: 'Recusado na porta por Marina Duarte em 20/11', cad: 'Sim, desde 01/2024 · 22 compras em 90 dias',
+      resp: { tipo: 'naoaconteceu', dia: '2026-11-21', hora: '11:30', texto: 'Pedido cancelado; a carga voltou no caminhão.' },
+      itens: [['Óleo de soja 900 ml', 'un', 48, 48, 0, 790, 790]] }
+  ];
+  N.forEach(function (n) {
+    if (!n.valor) n.valor = n.itens.reduce(function (s, it) { return s + it[2] * it[5]; }, 0);
+    var num = n.num.replace(/\D/g, '');
+    n.chave = '35' + n.aut.slice(2, 4) + n.aut.slice(5, 7) + '00000000000000' + '55' + '001' + ('000000000' + num).slice(-9) + '1' + '00000000' + '0';
+  });
+
+  var estado = {}, f = { sit: 'todas', txt: '', periodo: '90', tipo: '', loja: '' };
+  var $ = function (id) { return document.getElementById(id); };
+  var CH = { casou: ['ok', 'Casou com o pedido'], diferenca: ['warn', 'Com diferença'], sempedido: ['ouro', 'Sem pedido'], desconhecido: ['crit', 'Fornecedor desconhecido'], servico: ['info', 'Nota de serviço'] };
+  var RESP = { confirmada: ['ok', 'Confirmada'], naoconheco: ['neu', 'Não conhece'], naoaconteceu: ['neu', 'Não aconteceu'] };
+  var SIT = [['todas', 'Todas'], ['casou', 'Casou com o pedido'], ['diferenca', 'Com diferença'], ['sempedido', 'Sem pedido'], ['desconhecido', 'Fornecedor desconhecido'], ['prazo', 'Prazo chegando'], ['servico', 'Notas de serviço'], ['respondidas', 'Respondidas']];
+  function chip(c, t) { return '<span class="chip ' + c + '">' + t + '</span>'; }
+  function ger() { return estado['lista-quem'] === 'gerente'; }
+  function ciLigada() { return estado['lista-ciencia'] !== 'desligada'; }
+  function inteira(n) { return n.tipo !== 'produto' || !!n.resp || ciLigada() || n.aut < mais(HOJE, -10); }
+  function seguro(n) { return mais(n.aut, 85); }
+  function lei(n) { return mais(n.aut, 90); }
+  function prazoFlag(n) { if (n.resp || n.tipo !== 'produto') return null; var d = dia(seguro(n)) - dia(HOJE); return d < 0 ? 'passou' : d <= 15 ? 'chegando' : null; }
+  function rotuloNum(n) { return n.tipo === 'produto' ? 'Nota ' + n.num : n.num; }
+  function chips(n) {
+    if (n.resp) { var r = RESP[n.resp.tipo]; return chip(r[0], r[1]); }
+    var c = CH[n.match], h = chip(c[0], c[1]);
+    if (n.tipo === 'produto' && n.match === 'casou' && !n.receb) h += chip('neu', 'Esperando chegar');
+    if (!inteira(n)) h += chip('neu', 'Só o resumo');
+    var p = prazoFlag(n);
+    if (p === 'passou') h += chip('crit', 'Passou do dia seguro'); else if (p === 'chegando') h += chip('warn', 'Prazo chegando');
+    return h;
+  }
+  function naSit(n, s) { if (s === 'todas') return true; if (s === 'respondidas') return !!n.resp; if (n.resp) return false; if (s === 'prazo') return !!prazoFlag(n); return n.match === s; }
+  function visiveis() { return N.filter(function (n) { return !ger() || (n.loja === 'Loja Centro' && n.tipo === 'produto'); }); }
+  function filtrados(comSit) {
+    var b = f.txt.trim().toLowerCase(), lim = f.periodo === 'mes' ? '2026-12-01' : mais(HOJE, -Number(f.periodo));
+    return visiveis().filter(function (n) {
+      return (!b || (n.forn + ' ' + n.num + ' ' + n.cnpj + ' ' + n.chave + ' ' + n.loja).toLowerCase().indexOf(b) >= 0) && n.aut >= lim &&
+        (ger() || !f.tipo || n.tipo === f.tipo) && (ger() || !f.loja || n.loja === f.loja) && (!comSit || naSit(n, f.sit));
+    }).sort(function (a, c) {
+      var ka = a.resp ? 2 : a.tipo === 'servico' ? 1 : 0, kc = c.resp ? 2 : c.tipo === 'servico' ? 1 : 0;
+      if (ka !== kc) return ka - kc;
+      if (ka === 0) return seguro(a) < seguro(c) ? -1 : seguro(a) > seguro(c) ? 1 : 0;
+      return a.aut > c.aut ? -1 : 1;
+    });
+  }
+  function celulaPrazo(n, curto) {
+    if (n.resp) return '<span class="t-sub">Respondida em ' + br(n.resp.dia) + '</span>';
+    if (n.tipo === 'servico') return '<span class="t-sub">Sem resposta à SEFAZ</span>';
+    var s = seguro(n);
+    return curto ? 'Último dia seguro ' + br(s) + ' (' + faltam(s) + ') · prazo ' + br(lei(n)) : '<span class="t-num">' + br(s) + '</span><span class="t-sub">' + faltam(s) + ' · prazo ' + br(lei(n)) + '</span>';
+  }
+  function lote() { return N.filter(function (n) { return !n.resp && n.tipo === 'produto' && n.match === 'casou' && n.receb && inteira(n); }); }
+  function renderLista() {
+    var base = filtrados(false), L = filtrados(true);
+    $('lista-n').textContent = L.length;
+    $('lista-sits').innerHTML = SIT.filter(function (s) { return !ger() || s[0] !== 'servico'; }).map(function (s) {
+      var n = base.filter(function (x) { return naSit(x, s[0]); }).length;
+      return '<button type="button" data-sit="' + s[0] + '" aria-pressed="' + (f.sit === s[0]) + '">' + s[1] + ' <span class="n">' + n + '</span></button>';
+    }).join('');
+    $('lista-tbody').innerHTML = L.map(function (n) {
+      return '<tr><td><span class="t-nome">' + esc(n.forn) + '</span><span class="t-sub">' + esc(rotuloNum(n) + ' · ' + n.loja) + '</span></td><td><span class="t-chips">' + chips(n) + '</span></td><td class="t-num">' + reais(n.valor) + '</td><td><span class="t-num">' + br(n.aut) + '</span></td><td>' + celulaPrazo(n) + '</td><td class="t-acao"><button type="button" class="bt-a peq" data-nota="' + n.id + '">Abrir<span class="sr"> ' + esc(rotuloNum(n) + ' de ' + n.forn) + '</span></button></td></tr>';
+    }).join('');
+    $('lista-cartoes').innerHTML = L.map(function (n) {
+      return '<li class="linha"><div class="l-corpo"><span class="l-nome">' + esc(n.forn) + '</span><span class="l-meta">' + esc(rotuloNum(n) + ' · ' + n.loja + ' · ' + reais(n.valor)) + '</span><span class="l-chips">' + chips(n) + '</span><span class="l-meta">' + (n.resp || n.tipo === 'servico' ? celulaPrazo(n).replace(/<[^>]+>/g, '') : celulaPrazo(n, true)) + '</span></div><div class="l-acao"><button type="button" class="bt-a peq" data-nota="' + n.id + '">Abrir<span class="sr"> ' + esc(rotuloNum(n) + ' de ' + n.forn) + '</span></button></div></li>';
+    }).join('');
+    $('lista-nada').hidden = L.length > 0;
+    var q = lote().length;
+    $('lista-lote').textContent = 'Confirmar as ' + q + ' que bateram';
+    $('lista-lote').disabled = q === 0;
+  }
+
+  function kvp(L) { return '<dl class="kvp">' + L.map(function (x) { return '<dt>' + esc(x[0]) + '</dt><dd>' + x[1] + '</dd>'; }).join('') + '</dl>'; }
+  function q(v, un) { return v === null ? '—' : v + ' ' + un; }
+  function itemSit(it, n) {
+    if (it[3] === null && it[4] === null) return chip('crit', 'Sem pedido nem entrega');
+    if (it[3] === null) return chip('ouro', 'Sem pedido');
+    if (it[4] === null) return chip('neu', 'Ainda não chegou');
+    if (it[4] === 0) return chip('neu', 'Voltou inteiro');
+    if (it[2] > it[4]) return chip('warn', (it[2] - it[4]) + ' a mais na nota');
+    if (it[6] !== null && it[5] !== it[6]) return chip('warn', 'Preço diferente');
+    return chip('ok', 'Bate');
+  }
+  function tabelaItens(n) {
+    return '<div class="tab-caixa"><table class="tab itens"><caption class="sr">Itens da nota, do pedido e do que chegou</caption><thead><tr><th>Item</th><th>Na nota</th><th>No pedido</th><th>Chegou</th><th>Preço na nota</th><th>Situação</th></tr></thead><tbody>' +
+      n.itens.map(function (it) {
+        var difQ = it[4] !== null && it[4] !== 0 && it[2] > it[4], difP = it[6] !== null && it[5] !== it[6];
+        return '<tr><td class="largo" data-rotulo="Item"><b>' + esc(it[0]) + '</b></td><td class="num' + (difQ ? ' dif' : '') + '" data-rotulo="Na nota">' + q(it[2], it[1]) + '</td><td class="num" data-rotulo="No pedido">' + q(it[3], it[1]) + '</td><td class="num' + (difQ ? ' dif' : '') + '" data-rotulo="Chegou">' + q(it[4], it[1]) + '</td><td class="num' + (difP ? ' dif' : '') + '" data-rotulo="Preço na nota">' + reais(it[5]) + (difP ? '<br><small>pedido ' + reais(it[6]) + '</small>' : '') + '</td><td class="largo" data-rotulo="Situação">' + itemSit(it, n) + '</td></tr>';
+      }).join('') + '</tbody></table></div>';
+  }
+  function grupoChave(c) { return c.replace(/(.{4})/g, '$1 ').trim(); }
+  function abrirNota(id, origem) {
+    var n = N.filter(function (x) { return x.id === id; })[0], s = seguro(n), p = prazoFlag(n), cheia = inteira(n), h = '';
+    $('gn-t').textContent = n.forn;
+    $('gn-s').textContent = rotuloNum(n) + ' · ' + n.loja + ' · ' + reais(n.valor);
+    var faixas = [], quem = ger() ? 'pelo presidente' : 'por você', corrige = n.resp && mais(n.resp.dia, 30) >= HOJE;
+    if (p === 'passou') faixas.push(['crit', 'Passou do último dia seguro, ' + br(s), 'O aviso obrigatório saiu ontem. Sem resposta, em ' + br(lei(n)) + ' a compra passa a valer como feita.']);
+    if (n.resp) {
+      var t = { confirmada: 'Confirmada na SEFAZ', naoconheco: 'Registrado na SEFAZ: a loja não conhece esta compra', naoaconteceu: 'Registrado na SEFAZ: a compra não aconteceu' }[n.resp.tipo];
+      faixas.push([n.resp.tipo === 'confirmada' ? 'ok' : 'info', t, quem.charAt(0).toUpperCase() + quem.slice(1) + ' em ' + br(n.resp.dia) + ' às ' + n.resp.hora + (n.resp.texto ? '. Motivo: "' + n.resp.texto + '"' : '.') + (corrige ? ' Dá para corrigir até ' : ' O prazo de corrigir acabou em ') + br(mais(n.resp.dia, 30)) + '.']);
+    } else if (n.tipo === 'servico') faixas.push(['info', 'Nota de serviço', 'Chegou pelo ambiente nacional da nota de serviço. Não tem resposta à SEFAZ: fica guardada para o contador.']);
+    else if (!cheia) faixas.push(['info', 'Só o resumo', 'Sem a Ciência, a SEFAZ manda o fornecedor, o valor e a data, sem os itens. A Ciência desta nota ainda cabe até ' + br(mais(n.aut, 10)) + '.']);
+    else if (n.match === 'casou' && n.receb) faixas.push(['ok', 'Bate com o pedido e com o que chegou', 'Está pronta para confirmar.']);
+    else if (n.match === 'casou') faixas.push(['info', 'Bate com o pedido; a mercadoria ainda não foi conferida', 'A nota costuma sair quando o caminhão sai. Confirme depois de conferir o que chegou.']);
+    else if (n.match === 'diferenca') faixas.push(['warn', 'A nota não bate com o que chegou', n.dif + ' Depois de confirmada, o fornecedor não consegue mais cancelar a nota: resolva com ele antes.']);
+    else if (n.match === 'sempedido') faixas.push(['ouro', 'Não há pedido desta compra', 'O fornecedor é conhecido, e o que chegou foi lançado pela foto. Falta só a sua resposta.']);
+    else if (n.match === 'desconhecido') faixas.push(['crit', 'Fornecedor que ninguém conhece', 'Não está no cadastro, nunca vendeu às lojas, e não há pedido nem recebimento. Pode ser golpe ou erro no CNPJ.']);
+    h += '<div class="g-sec">' + faixas.map(function (x) { return '<div class="aviso-faixa ' + x[0] + '"><b>' + esc(x[1]) + '</b><span>' + esc(x[2]) + '</span></div>'; }).join('') + '<p>' + chips(n).replace(/<\/span><span/g, '</span> <span') + '</p></div>';
+    if (n.tipo === 'produto' && !n.resp) {
+      var ci = cheia ? (n.aut >= mais(HOJE, -10) ? (ciLigada() ? 'Registrada sozinha em ' + br(n.aut) + ', 2 minutos depois de a nota chegar' : 'Registrada') : 'Registrada em ' + br(n.aut)) : 'Ainda não · cabe até ' + br(mais(n.aut, 10));
+      h += '<div class="g-sec"><h3>O prazo</h3>' + kvp([['Autorizada em', br(n.aut) + ' às ' + n.hora], ['Ciência ("eu vi")', esc(ci)], ['Responder até', br(lei(n)) + '<small>90 dias da autorização</small>'], ['Último dia seguro', br(s) + '<small>' + faltam(s) + ' · 5 dias antes do prazo</small>'], ['Sem resposta', 'Em ' + br(lei(n)) + ' a compra passa a valer como feita']]) + '<p class="dica">A Ciência não segura este prazo. Só contam Confirmar, Não conheço e Não aconteceu <span class="ref">BR-2</span>.</p></div>';
+    }
+    if (n.tipo === 'servico') {
+      h += '<div class="g-sec"><h3>O serviço</h3>' + kvp([['Serviço', esc(n.desc)], ['Valor', reais(n.valor)], ['Autorizada em', br(n.aut)], ['Para', esc(n.loja) + '<small>CNPJ da matriz</small>']]) + '</div>';
+    } else if (cheia) {
+      h += '<div class="g-sec"><h3>Os itens: nota, pedido e o que chegou</h3>' + tabelaItens(n) + kvp([['Pedido', n.pedido ? esc(n.pedido) : 'Nenhum'], ['Recebimento', n.receb ? esc(n.receb) : 'Ainda não conferido']]) + '</div>';
+    } else {
+      h += '<div class="g-sec"><h3>O que dá para casar sem os itens</h3><p>Até a Ciência, o casamento é só pelo fornecedor e pelo valor.</p>' + kvp([['Pedido', n.pedido ? esc(n.pedido) + '<small>Mesmo fornecedor e mesmo valor</small>' : 'Nenhum do mesmo fornecedor'], ['Recebimento', n.receb ? esc(n.receb) : 'Ainda não conferido']]) + '</div>';
+    }
+    h += '<div class="g-sec"><h3>O fornecedor</h3>' + kvp([['Nome', esc(n.forn)], ['CNPJ', '<span class="mono">' + esc(n.cnpj) + '</span>' + (n.letras ? '<small>CNPJ com letras, o formato novo da Receita</small>' : '')], ['No cadastro das lojas', esc(n.cad)], ['Cadastro público da Receita', esc(n.rf || 'Ativa · cópia de 01/12/2026')]]) +
+      (n.tipo === 'produto' ? '<p class="dica">Chave de acesso: <span class="chave">' + grupoChave(n.chave) + '</span></p>' : '') + '</div>';
+    if (n.recado) h += '<div class="g-sec"><h3>O que o fornecedor escreveu na nota</h3><div class="recado"><q>' + esc(n.recado) + '</q></div><p class="dica">Só leitura. Nada do que está escrito na nota vira ação no Regem nem no Mister.</p></div>';
+    var hist = ['Chegou da SEFAZ em ' + br(n.aut) + ' às ' + n.hora + (cheia || n.tipo !== 'produto' ? '.' : ', só o resumo.')];
+    if (n.tipo === 'produto' && !n.resp && cheia && ciLigada() && n.aut >= mais(HOJE, -10)) hist.push('Ciência registrada sozinha 2 minutos depois, pela autorização ' + (ger() ? 'do presidente, de 15/09' : 'que você deu em 15/09') + '. A nota inteira chegou em seguida.');
+    if (n.pedido || n.receb) hist.push('Casada pelo Regem' + (n.pedido ? ' com o pedido "' + n.pedido + '"' : '') + (n.receb ? (n.pedido ? ' e' : '') + ' com o recebimento (' + n.receb.charAt(0).toLowerCase() + n.receb.slice(1) + ').' : '.'));
+    (n.hist || []).forEach(function (x) { hist.push(x); });
+    if (n.resp) hist.push('Respondida ' + quem + ' em ' + br(n.resp.dia) + ' às ' + n.resp.hora + ', com o PIN de aprovação.');
+    h += '<div class="g-sec"><h3>O que aconteceu</h3><ul class="lista-pontos">' + hist.map(function (x) { return '<li>' + esc(x) + '</li>'; }).join('') + '</ul></div>';
+    $('gn-corpo').innerHTML = h;
+    var pe = '', bt = function (tipo, rot, cls) { return '<button type="button" class="bt-a' + (cls ? ' ' + cls : '') + '" data-abre="dlg-resp" data-resp="' + tipo + '" data-alvo="' + n.id + '">' + rot + '</button>'; };
+    if (ger()) {
+      pe = (n.resp ? '' : (n.difTipo === 'qtd' ? '<button type="button" class="bt-a" data-fecha data-toast="Anotado: chegou. Corrigir a quantidade recebida é em Movimentações do produto, com a senha de quem libera.">Chegou, contei errado</button><button type="button" class="bt-a" data-fecha data-toast="Anotado: não chegou. O presidente foi avisado.">Não chegou</button>' : '') + '<button type="button" class="bt-a pri" data-fecha data-toast="Avisei o presidente. A nota fica pronta para ele em Para você.">Avisar o presidente</button>') + '<button type="button" class="bt-a" data-fecha>Fechar</button>';
+    } else if (n.resp) {
+      pe = (corrige ? '<button type="button" class="bt-a" data-toast="Abre as mesmas três respostas, com o PIN. Cabe até ' + br(mais(n.resp.dia, 30)) + '.">Corrigir a resposta</button>' : '') + '<button type="button" class="bt-a" data-fecha>Fechar</button>';
+    } else if (n.tipo === 'servico') {
+      pe = '<button type="button" class="bt-a" data-toast="O arquivo abre aqui, e a abertura fica anotada.">Ver o arquivo</button><button type="button" class="bt-a" data-fecha>Fechar</button>';
+    } else if (!cheia) {
+      pe = bt('ciencia', 'Registrar a Ciência desta nota', 'pri') + bt('naoconheco', 'Não conheço esta compra') + bt('confirmar', 'Confirmar');
+    } else if (n.match === 'casou' && !n.receb) {
+      pe = '<button type="button" class="bt-a pri" data-fecha data-toast="Abre o recebimento já com os itens desta nota, para conferir as quantidades.">Conferir o que chegou</button>' + bt('naoaconteceu', 'Não aconteceu') + bt('confirmar', 'Confirmar');
+    } else if (n.match === 'desconhecido') {
+      pe = bt('confirmar', 'Conheço: confirmar') + bt('naoconheco', 'Não conheço esta compra', 'pri');
+    } else {
+      pe = bt('naoaconteceu', 'Não aconteceu') + bt('naoconheco', 'Não conheço esta compra') + bt('confirmar', 'Confirmar', n.match === 'diferenca' ? '' : 'pri');
+    }
+    $('gn-pe').innerHTML = pe;
+    abrir('gav-nota', origem);
+  }
+
+  var TXT = {
+    confirmar: { t: 'Confirmar a compra na SEFAZ?', bt: 'Confirmar na SEFAZ', feito: 'Confirmada na SEFAZ. O fornecedor não consegue mais cancelar esta nota.',
+      itens: ['Você declara à SEFAZ, em nome da Burger da Praça, que esta compra aconteceu como está na nota.', 'Depois disso, o fornecedor não consegue mais cancelar a nota.', 'Se errar, dá para corrigir em até 30 dias.'] },
+    naoconheco: { t: 'Dizer à SEFAZ que a loja não conhece esta compra', bt: 'Registrar na SEFAZ', feito: 'Registrado na SEFAZ: a loja não conhece esta compra.', motivo: ['O motivo', 'Fica anotado no Regem, junto da resposta.', 5],
+      itens: ['Use quando a loja não fez esta compra deste fornecedor. Pode ser golpe ou erro de CNPJ.', 'A resposta fica registrada na nota, na SEFAZ.', 'Se errar, dá para corrigir em até 30 dias.'] },
+    naoaconteceu: { t: 'A compra não aconteceu', bt: 'Registrar na SEFAZ', feito: 'Registrado na SEFAZ: a compra não aconteceu.', motivo: ['O que aconteceu', 'Vai junto à SEFAZ: de 15 a 255 letras.', 15],
+      itens: ['Use quando a loja pediu, mas a mercadoria não veio ou voltou inteira no caminhão.', 'A resposta fica registrada na nota, na SEFAZ.', 'Se errar, dá para corrigir em até 30 dias.'] },
+    ciencia: { t: 'Registrar a Ciência desta nota', bt: 'Registrar a Ciência', feito: 'Ciência registrada. A nota inteira chega em alguns minutos.',
+      itens: ['Ciência quer dizer só "eu vi". Ela não confirma a compra.', 'Com ela, a SEFAZ manda a nota inteira, com os itens.', 'A partir daí, a lei pede uma resposta sua até o prazo da nota.'] }
+  };
+  function montarResposta(origem) {
+    var tipo = origem.dataset.resp, n = N.filter(function (x) { return x.id === origem.dataset.alvo; })[0], t = TXT[tipo];
+    $('dr-t').textContent = t.t;
+    var extra = tipo === 'confirmar' && n.match === 'diferenca' ? '<div class="aviso-faixa warn"><b>Esta nota tem diferença</b><span>' + esc(n.dif) + '</span></div>' : '';
+    $('dr-corpo').innerHTML = '<p><b>' + esc(rotuloNum(n) + ' · ' + n.forn) + '</b> · ' + reais(n.valor) + '</p>' + extra + '<ul class="lista-pontos">' + t.itens.map(function (x) { return '<li>' + esc(x) + '</li>'; }).join('') + '</ul>' +
+      (t.motivo ? '<label class="campo" for="dr-motivo">' + t.motivo[0] + '</label><textarea class="inp motivo" id="dr-motivo" data-min="' + t.motivo[2] + '" maxlength="255"></textarea><p class="dica">' + t.motivo[1] + '</p>' : '');
+    $('dr-ok').textContent = t.bt; $('dr-ok').dataset.feito = t.feito;
+  }
+  function montarLote() {
+    var L = lote(), fora = N.filter(function (n) { return !n.resp && n.tipo === 'produto' && n.match === 'casou' && (!n.receb || !inteira(n)); }).map(function (n) {
+      return { forn: n.forn + (n.receb ? ' (chegou só o resumo, sem os itens)' : ' (a mercadoria ainda não foi conferida)') };
+    });
+    $('dl-t').textContent = 'Confirmar ' + (L.length === 1 ? 'a nota que bateu' : 'as ' + L.length + ' notas que bateram') + ' na SEFAZ';
+    $('dl-corpo').innerHTML = '<p>Só entram as que batem com o pedido e com o recebimento conferido:</p><ul class="lista-pontos">' + L.map(function (n) { return '<li>' + esc(n.forn + ' · ' + rotuloNum(n) + ' · ' + n.loja) + ' · ' + reais(n.valor) + '</li>'; }).join('') + '</ul>' +
+      (fora.length ? '<p class="dica">Ficam de fora: ' + fora.map(function (n) { return esc(n.forn); }).join('; ') + '.</p>' : '') + '<p class="dica">Você declara à SEFAZ que estas compras aconteceram como estão nas notas. Depois disso, os fornecedores não conseguem mais cancelá-las.</p>';
+    $('dl-ok').textContent = 'Confirmar ' + (L.length === 1 ? 'a nota' : 'as ' + L.length);
+    $('dl-ok').dataset.feito = (L.length === 1 ? 'Confirmada' : 'As ' + L.length + ' confirmadas') + ' na SEFAZ.';
+  }
+
+  /* Gaveta e diálogo: a pilha, e o Esc fecha só o de cima. */
+  var pilha = [];
+  function abrir(id, origem) {
+    var el = $(id), n = pilha.length, fundo = document.createElement('div');
+    if (id === 'dlg-resp') montarResposta(origem);
+    if (id === 'dlg-lote') montarLote();
+    if (id === 'dlg-chave') { $('dc-chave').value = ''; $('dc-ok').disabled = true; }
+    el.querySelectorAll('.pin-inp').forEach(function (i) { i.value = ''; });
+    el.querySelectorAll('.erro-pin').forEach(function (e) { e.hidden = true; });
+    el.querySelectorAll('[data-pin-ok]').forEach(function (b) { b.disabled = true; });
+    fundo.className = 'ov-fundo'; fundo.style.zIndex = String(40 + n * 10); el.style.zIndex = String(41 + n * 10);
+    document.body.appendChild(fundo); el.hidden = false; pilha.push({ el: el, fundo: fundo, origem: origem }); fundo.addEventListener('click', fechar);
+    var foco = el.querySelector('textarea, input, [data-fecha]'); if (foco) foco.focus();
+  }
+  function fechar() { var t = pilha.pop(); if (!t) return; t.el.hidden = true; t.fundo.remove(); if (t.origem && document.body.contains(t.origem)) t.origem.focus(); }
+  document.addEventListener('keydown', function (e) { if (e.key === 'Escape' && pilha.length) { e.preventDefault(); fechar(); } });
+  var toastEl = document.createElement('div'); toastEl.id = 'toast'; toastEl.setAttribute('role', 'status'); toastEl.hidden = true; document.body.appendChild(toastEl);
+  function toast(t) { toastEl.textContent = t; toastEl.hidden = false; clearTimeout(toast.t); toast.t = setTimeout(function () { toastEl.hidden = true; }, 2800); }
+
+  /* O PIN: o botão só fica pronto com 6 a 8 números (e o motivo, quando há). */
+  function conferirPin(caixa) {
+    var pin = caixa.querySelector('.pin-inp'), mot = caixa.querySelector('.motivo'), ok = caixa.querySelector('[data-pin-ok]');
+    if (!pin || !ok) return;
+    pin.value = pin.value.replace(/\D/g, '').slice(0, 8);
+    ok.disabled = !(pin.value.length >= 6 && (!mot || mot.value.trim().length >= Number(mot.dataset.min || 1)));
+  }
+  document.addEventListener('input', function (e) {
+    var c = e.target.closest('.ov-dialogo, .gaveta'); if (c && (e.target.classList.contains('pin-inp') || e.target.classList.contains('motivo'))) conferirPin(c);
+    if (e.target.id === 'dc-chave') { $('dc-ok').disabled = e.target.value.replace(/\D/g, '').length !== 44; }
+  });
+
+  function aplicar() {
+    document.querySelectorAll('[data-grupo]').forEach(function (b) { if (b.classList.contains('ir') || b.classList.contains('escolha')) return; b.setAttribute('aria-pressed', String(estado[b.dataset.grupo] === b.dataset.valor)); });
+    document.querySelectorAll('[data-mostra]').forEach(function (el) { el.hidden = !el.getAttribute('data-mostra').trim().split(/\s+/).every(function (c) { var i = c.indexOf(':'); return c.slice(i + 1).split('|').indexOf(estado[c.slice(0, i)]) !== -1; }); });
+    if (ger() && (f.sit === 'servico')) f.sit = 'todas';
+    renderLista();
+  }
+  document.querySelectorAll('[data-padrao]').forEach(function (b) { estado[b.dataset.grupo] = b.dataset.valor; });
+  var h = location.hash.slice(1); if (h && document.querySelector('.aba[data-valor="' + h + '"]')) estado.vista = h;
+  document.addEventListener('click', function (e) {
+    var a = e.target.closest ? e.target : null; if (!a) return; var x;
+    if ((x = a.closest('[data-pin-ok]')) && !x.disabled) {
+      var caixa = x.closest('.ov-dialogo, .gaveta'), pin = caixa.querySelector('.pin-inp');
+      if (pin && pin.value === '000000') { caixa.querySelector('.erro-pin').hidden = false; pin.value = ''; x.disabled = true; pin.focus(); return; }
+      toast(x.dataset.feito);
+      if (x.dataset.vai) { estado['ligar-passo'] = x.dataset.vai; aplicar(); } else { while (pilha.length) fechar(); }
+      return;
+    }
+    if ((x = a.closest('[data-sit]'))) { f.sit = x.dataset.sit; renderLista(); document.querySelector('[data-sit="' + f.sit + '"]').focus(); return; }
+    if ((x = a.closest('[data-nota]'))) { abrirNota(x.dataset.nota, x); return; }
+    if (a.closest('#lista-limpa')) { f = { sit: 'todas', txt: '', periodo: '90', tipo: '', loja: '' }; $('lista-txt').value = ''; $('lista-periodo').value = '90'; $('lista-tipo').value = ''; $('lista-loja').value = ''; renderLista(); return; }
+    if ((x = a.closest('[data-abre]')) && !x.disabled) { abrir(x.dataset.abre, x); return; }
+    if ((x = a.closest('[data-toast]')) && !x.disabled) toast(x.dataset.toast);
+    if ((x = a.closest('[data-fecha]')) && !x.disabled) fechar();
+    if ((x = a.closest('[data-grupo][data-valor]'))) {
+      while (pilha.length) fechar();
+      estado[x.dataset.grupo] = x.dataset.valor;
+      if (x.dataset.passo) estado['ligar-passo'] = x.dataset.passo;
+      aplicar();
+      if (x.dataset.grupo === 'vista') { if (history.replaceState) history.replaceState(null, '', '#' + x.dataset.valor); window.scrollTo(0, 0); }
+    }
+  });
+  $('lista-txt').addEventListener('input', function (e) { f.txt = e.target.value; renderLista(); });
+  $('lista-periodo').addEventListener('change', function (e) { f.periodo = e.target.value; renderLista(); });
+  $('lista-tipo').addEventListener('change', function (e) { f.tipo = e.target.value; renderLista(); });
+  $('lista-loja').addEventListener('change', function (e) { f.loja = e.target.value; renderLista(); });
+  aplicar();
+  window.__prototipo = {
+    valores: N.reduce(function (o, n) { o[n.id] = reais(n.valor); return o; }, {}),
+    seguros: N.reduce(function (o, n) { o[n.id] = seguro(n) + ' / ' + lei(n); return o; }, {}),
+    lote: lote().map(function (n) { return n.id; })
+  };
+})();
+</script>
+</body>
+</html>
