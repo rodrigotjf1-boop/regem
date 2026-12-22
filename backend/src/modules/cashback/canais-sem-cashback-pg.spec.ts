@@ -103,7 +103,7 @@ descrever('canais sem cashback (Postgres real)', () => {
 
   it('o aceite: só o pedido do Regem (o cardápio, o manual e o totem) credita; o da 99 (com o celular), o do Anota AI, o do iFood e os outros não', async () => {
     const t = await empresa('aceite');
-    const deFora = [];
+    const deFora: Awaited<ReturnType<typeof pedido>>[] = [];
     for (const [i, canal] of DE_OUTRA_PLATAFORMA.entries()) deFora.push(await pedido(t, canal, `2196666110${i}`));
     // A 99 COM o celular do cliente (o caso que creditava até 21/12/2026): também não.
     const da99 = deFora[DE_OUTRA_PLATAFORMA.indexOf('99food')];
