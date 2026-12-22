@@ -4090,6 +4090,8 @@ export class MisterFerramentasService {
       estorno_devolucao: 'devolvido no cancelamento',
       // A soma negativa do extrato zerada (o saldo nunca fica devendo — regra do dono, 07/12/2026; ERR-1546).
       zerado: 'zerado (o saldo nunca fica negativo)',
+      // O saldo que a loja mandou zerar (regra do dono, 21/12/2026: migration 608).
+      zerado_pela_loja: 'zerado pela loja',
     };
     return {
       ok: true,

@@ -11,12 +11,14 @@ import { apiVencimentos, type OpcoesDeVencimentos, type PapelDetalhe } from '@/l
 import { soAMaisNova } from '@/lib/leitura-mais-nova';
 import { SELO_DA_SITUACAO, dataCheia, mensagemDoErro, quantoFalta, tamanhoDoArquivo } from './partes';
 import { DialogoRenovar } from './dialogo-renovar';
+import { NormaDaRegra } from './regra-da-cidade';
 import type { Preenchido } from './gaveta-guardar';
 
 // VENCIMENTOS — a gaveta de UM papel (protótipo `mockups/regem-vencimentos.html`, "Abrir"): a faixa da situação, o papel
-// (número, órgão, as duas datas, de onde vem o prazo), "Ver o arquivo" (a abertura fica anotada no servidor), quem cuida e
-// quem abre, as renovações anteriores e "O que aconteceu". No rodapé: "Estou resolvendo", "Abrir pedido de manutenção" (só
-// nos papéis de segurança), "Já renovei" (só com o comprovante — VD-3), "Editar" e, para o presidente, "Apagar" (VD-7).
+// (número, órgão, as duas datas, de onde vem o prazo), "Ver o arquivo" (a abertura fica anotada no servidor), a regra da
+// cidade com a norma (fase V3), quem cuida e quem abre, as renovações anteriores e "O que aconteceu". No rodapé: "Estou
+// resolvendo", "Abrir pedido de manutenção" (só nos papéis de segurança), "Já renovei" (só com o comprovante — VD-3),
+// "Editar" e, para o presidente, "Apagar" (VD-7).
 
 type Estado = { tipo: 'carregando' } | { tipo: 'erro'; msg: string } | { tipo: 'pronto'; p: PapelDetalhe };
 
@@ -223,6 +225,29 @@ export function GavetaDoPapel({
             <p className={`text-sm ${texto2}`}>Sem o arquivo: só a data foi anotada. Guarde a foto em "Editar".</p>
           ) : null}
         </Secao>
+
+        {!renovado && (p.regra || p.semRegra) && (
+          <Secao titulo="A regra da cidade">
+            {p.regra ? (
+              <>
+                <dl className="grid grid-cols-1 gap-x-4 gap-y-1 sm:grid-cols-[auto_minmax(0,1fr)]">
+                  <Linha rotulo="Prazo">{p.regra.prazo}</Linha>
+                  <Linha rotulo="Onde vale">{p.regra.onde}</Linha>
+                  <Linha rotulo="Norma">
+                    <NormaDaRegra regra={p.regra} />
+                  </Linha>
+                  <Linha rotulo="Conferida em">
+                    <span className="font-mono">{dataCheia(p.regra.conferidaEm)}</span>
+                  </Linha>
+                </dl>
+                {p.regra.observacao && <p className="text-sm">{p.regra.observacao}</p>}
+                <p className={`text-sm ${texto2}`}>Vale a data escrita no papel. A regra só ajuda a conferir.</p>
+              </>
+            ) : (
+              <p className={`text-sm ${texto2}`}>{p.semRegra}</p>
+            )}
+          </Secao>
+        )}
 
         <Secao titulo="Quem cuida e quem abre">
           <dl className="grid grid-cols-1 gap-x-4 gap-y-1 sm:grid-cols-[auto_minmax(0,1fr)]">

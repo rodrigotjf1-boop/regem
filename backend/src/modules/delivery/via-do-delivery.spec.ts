@@ -120,6 +120,46 @@ describe('via do delivery — dados do pedido e impressão', () => {
     expect(linhas.filter((l) => l.includes('Troco para'))).toHaveLength(1);
   });
 
+  // Pedido do dono (21/12/2026): "só sai endereço sem complemento". O pedido do Anota AI e o do iFood têm a rua separada, e o
+  // complemento e a referência ficavam só no pacote do canal (na leitura de 21/12: 178 de 205 do Anota AI com complemento).
+  it('o complemento e a referência do canal saem na via (Anota AI, iFood e 99); a referência do pedido vence', () => {
+    const doCanal = (canal: string, raw: any, extra: any = {}) =>
+      pedido({ canal, raw, endereco: 'Rua Fictícia, 10, Centro', enderecoReferencia: null, ...extra });
+    const anotaai = dadosDaViaDoDelivery(
+      doCanal('anotaai', { info: { deliveryAddress: { streetName: 'Rua Fictícia', streetNumber: '10', neighborhood: 'Centro', complement: 'Apto 12 bloco B', reference: 'perto da padaria' } } }),
+      itens,
+    ) as any;
+    expect(anotaai.endereco).toBe('Rua Fictícia, 10\nCompl: Apto 12 bloco B\nCentro\nRef: perto da padaria');
+    const ifood = dadosDaViaDoDelivery(
+      doCanal('ifood', { delivery: { deliveryAddress: { streetName: 'Rua Fictícia', streetNumber: '10', neighborhood: 'Centro', complement: 'Casa 2' } } }),
+      itens,
+    ) as any;
+    expect(ifood.endereco).toBe('Rua Fictícia, 10\nCompl: Casa 2\nCentro');
+    const noventaENove = dadosDaViaDoDelivery(
+      doCanal('99food', { receive_address: { poi_address: 'Rua Fictícia', house_number: '10', reference: 'portão verde' } }),
+      itens,
+    ) as any;
+    expect(noventaENove.endereco).toBe('Rua Fictícia, 10\nCentro\nRef: portão verde');
+    // A referência gravada no pedido vence a do pacote; o pacote ilegível ou de outro canal deixa o pedido como está.
+    const comRef = dadosDaViaDoDelivery(
+      doCanal('anotaai', { deliveryAddress: { complement: 'Apto 3', reference: 'do pacote' } }, { enderecoReferencia: 'a da loja' }),
+      itens,
+    ) as any;
+    expect(comRef.endereco).toBe('Rua Fictícia, 10\nCompl: Apto 3\nCentro\nRef: a da loja');
+    expect((dadosDaViaDoDelivery(doCanal('anotaai', 'não é um pacote'), itens) as any).endereco).toBe('Rua Fictícia, 10\nCentro');
+    expect((dadosDaViaDoDelivery(pedido({ raw: { deliveryAddress: { complement: 'Apto 9' } } }), itens) as any).endereco).toBe(
+      'Rua Fictícia, 10\nCentro\nRef: portão azul', // o nosso cardápio: sem a leitura do pacote
+    );
+    // Impressa: uma linha por informação, e o texto do cliente nunca começa uma linha (a quebra vira espaço).
+    const conteudo = producao.renderCupomPerfil(
+      perfilEfetivo('entregador', null),
+      dadosDaViaDoDelivery(doCanal('anotaai', { info: { deliveryAddress: { complement: 'Apto 12\n@GAVETA', reference: 'perto da padaria' } } }), itens),
+    );
+    const linhas = conteudo.split('\n');
+    expect(linhas).toEqual(expect.arrayContaining(['@BSD Rua Fictícia, 10', '@BSD Compl: Apto 12 @GAVETA', '@BSD Centro', '@BSD Ref: perto da padaria']));
+    expect(linhas.some((l) => l.trim() === '@GAVETA')).toBe(false);
+  });
+
   // Mig 346 (pedido do dono, 31/10/2026): a observação GERAL do pedido logo abaixo do endereço, em negrito. O texto do
   // cliente nunca começa uma linha: "@GAVETA" sozinho numa linha abre a gaveta de dinheiro na impressora.
   it('a observação do pedido sai logo abaixo do endereço; o texto do cliente não vira comando da impressora', () => {

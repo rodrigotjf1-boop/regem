@@ -9,6 +9,8 @@ import { dataNoFusoDaLoja } from '../../common/data';
 import { fusoValido } from '../../common/dia-util';
 import { ehServidorLocal } from '../../common/modo';
 import { diaQueExiste } from '../vaga-clt/conferencia-da-vaga';
+import { AJUDA_DA_CIDADE, FRASE_SEM_REGRA, type RegraParaALoja, regraDoLugar, regraParaALoja } from '../vencimento-regras/vencimento-regras';
+import { VencimentoRegrasService, temRegra } from '../vencimento-regras/vencimento-regras.service';
 import { mimeDoPapel, nomeDoArquivoDoPapel, sha256, type MimeDoPapel } from './arquivo-do-papel';
 import {
   CATEGORIAS,
@@ -43,6 +45,9 @@ import {
 // RBAC no SERVIDOR (VD-2): o presidente (e o C&O) vê tudo da empresa; o gerente só a loja dele e nunca contrato, seguro,
 // auto de infração, papel de sócio ou o papel marcado "Só presidente e C&O" — a consulta nem traz a linha, nem a conta.
 // O papel que a pessoa não pode ver dá 404 (não "proibido"): nem a existência dele sai.
+//
+// A REGRA DA CIDADE (fase V3; mig 605, da distribuição): a loja lê o prazo, a norma e quando foi conferida, e recebe a folga
+// sugerida e a próxima data como PROPOSTA. A folga que a loja escolheu e a data do papel nunca mudam por causa da regra.
 //
 // "Hoje" é o de CADA loja (o fuso dela, `unidade.timezone`), calculado aqui e passado à consulta (V46: nada de
 // `current_date`). A situação da lista é UMA regra: `sqlSituacao` (a mesma de `situacaoDoPapel`, conferida no teste).
@@ -136,6 +141,7 @@ export class VencimentosService {
     @Inject(DRIZZLE) private readonly db: DrizzleDB,
     private readonly auditoria: AuditoriaService,
     @Optional() private readonly manutencao?: PedidoManutencaoService,
+    @Optional() private readonly regrasPorCidade?: VencimentoRegrasService,
   ) {}
 
   // ───────────────────────────── as lojas de quem pede ─────────────────────────────
@@ -169,6 +175,40 @@ export class VencimentosService {
     if (lojas.length === 1) return lojas[0];
     if (!lojas.length) throw new NotFoundException({ message: 'Loja não encontrada.', code: 'VENCIMENTO_LOJA' });
     throw erro('Escolha a loja do papel.', 'VENCIMENTO_ESCOLHA_A_LOJA');
+  }
+
+  // ───────────────────────────── a regra da cidade (fase V3) ─────────────────────────────
+
+  /**
+   * A cidade de cada loja e a regra de cada papel nela. `de` devolve a regra que vale, ou a frase do porquê não há (sem
+   * cidade, sem regra aqui, conferência vencida). O papel que norma pública nenhuma rege (contrato, seguro, saúde…) não tem
+   * nem uma coisa nem outra.
+   */
+  private async regrasDasLojas(user: AuthUser, lojas: Loja[]) {
+    const servico = this.regrasPorCidade;
+    const ligadas = servico ? await servico.ligadas() : [];
+    const lugares = servico
+      ? await servico.lugaresDasLojas(
+          user.tenantId,
+          lojas.map((l) => l.id),
+          ligadas,
+        )
+      : null;
+    return {
+      cidade: (lojaId: string): string | null => lugares?.get(lojaId)?.cidade ?? null,
+      semCidade: (lojaId: string): string | null => (lugares && !lugares.get(lojaId)?.lugar ? AJUDA_DA_CIDADE : null),
+      de: (loja: Loja, tipo: string, venceEm?: string | null): { regra: RegraParaALoja | null; semRegra: string | null } => {
+        if (!lugares || !temRegra(tipo)) return { regra: null, semRegra: null };
+        const r = regraDoLugar(ligadas, tipo, lugares.get(loja.id)?.lugar ?? null, loja.hoje);
+        return r.regra ? { regra: regraParaALoja(r.regra, loja.hoje, venceEm), semRegra: null } : { regra: null, semRegra: FRASE_SEM_REGRA[r.motivo] };
+      },
+    };
+  }
+
+  /** A folga que a DMS sugere para este papel nesta loja: a da regra da cidade; sem ela, a do tipo. */
+  private async folgaSugerida(user: AuthUser, loja: Loja, tipo: string): Promise<number> {
+    const regras = await this.regrasDasLojas(user, [loja]);
+    return regras.de(loja, tipo).regra?.folga ?? tipoDePapel(tipo)?.folga ?? 0;
   }
 
   // ───────────────────────────── a lista ─────────────────────────────
@@ -282,9 +322,17 @@ export class VencimentosService {
              limit 500`),
         )
       : [];
+    const regras = await this.regrasDasLojas(user, lojas);
     return {
       nivel: presidente ? 'presidente' : 'gerente',
-      lojas: lojas.map(({ id, nome, hoje }) => ({ id, nome, hoje })),
+      lojas: lojas.map((l) => ({
+        id: l.id,
+        nome: l.nome,
+        hoje: l.hoje,
+        cidade: regras.cidade(l.id),
+        // Só os papéis que esta pessoa vê, e só a regra que está valendo no lugar da loja.
+        regras: Object.fromEntries(tipos.map((t) => [t.tipo, regras.de(l, t.tipo).regra] as const).filter(([, r]) => r !== null)) as Record<string, RegraParaALoja>,
+      })),
       tipos,
       categorias,
       pessoas: pessoas.map((p) => ({ id: p.id, nome: String(p.nome), unidadeId: p.unidadeId ?? null })),
@@ -363,6 +411,7 @@ export class VencimentosService {
       const [c] = linhas(await this.db.execute(sql`select nome from colaborador where id = ${p.quemCuidaId}::uuid and tenant_id = ${user.tenantId}::uuid`));
       quemCuida = c?.nome ?? null;
     }
+    const { regra, semRegra } = (await this.regrasDasLojas(user, [p.loja])).de(p.loja, p.tipo, p.venceEm);
     const situacao =
       p.situacao === 'nao_se_aplica'
         ? null
@@ -386,7 +435,7 @@ export class VencimentosService {
       venceEm: p.venceEm ?? null,
       diaSeguro: diaSeguro(p.venceEm, p.folgaDias),
       folgaDias: p.folgaDias,
-      folgaDaDms: tipoDePapel(p.tipo)?.folga ?? null,
+      folgaDaDms: regra?.folga ?? tipoDePapel(p.tipo)?.folga ?? null,
       situacao,
       marca: p.situacao,
       quemAbre: p.quemAbre,
@@ -398,8 +447,14 @@ export class VencimentosService {
       arquivo: p.arquivoBytes ? { nome: p.arquivoNome, mime: p.arquivoMime, bytes: Number(p.arquivoBytes) } : null,
       manutencaoPedida: !!p.manutencaoId,
       substituidoEm: p.substituidoEm ?? null,
-      // VD-6: na V1, o prazo é o escrito no papel.
-      deOndeVemOPrazo: p.venceEm ? 'A data escrita no papel.' : 'O papel não tem data de vencimento.',
+      // VD-6: o prazo do papel é o escrito nele. A regra da cidade vai ao lado, com a norma e a próxima data que ela propõe.
+      deOndeVemOPrazo: p.venceEm
+        ? 'A data escrita no papel.'
+        : regra?.prazoTipo === 'sem_validade'
+          ? 'A regra deste lugar não dá validade a este papel.'
+          : 'O papel não tem data de vencimento.',
+      regra,
+      semRegra,
       historico: cadeia
         .filter((x) => x.n > 0)
         .map((x) => ({ id: x.id, venceEm: x.venceEm ?? null, substituidoEm: x.substituidoEm ?? null, temArquivo: !!x.temArquivo && !x.apagado, apagado: !!x.apagado })),
@@ -485,7 +540,7 @@ export class VencimentosService {
     const c = await this.conferirPapel(user, dto, arquivo);
     if (!c.doArquivo && !c.venceEm) throw erro('Anote a data do papel ou mande a foto.', 'VENCIMENTO_SEM_DATA');
     const loja = await this.lojaDaEscrita(user, unidade, idOpcional(dto.unidadeId, 'Loja'));
-    const folga = c.folgaDita ?? c.t.folga;
+    const folga = c.folgaDita ?? (await this.folgaSugerida(user, loja, c.t.tipo));
     const id = await this.db.transaction(async (tx: any) => {
       // A mesma trava de "O que esta loja precisa ter" (loja + tipo): a marca e o papel guardado não se cruzam.
       await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${`vencimento:${loja.id}:${c.t.tipo}`}))`);
@@ -551,7 +606,8 @@ export class VencimentosService {
       orgao: dto.orgao !== undefined ? c.orgao : atual.orgao,
       observacao: dto.observacao !== undefined ? c.observacao : atual.observacao,
       venceEm: dto.venceEm !== undefined ? c.venceEm : atual.venceEm,
-      folgaDias: dto.folgaDias !== undefined ? (c.folgaDita ?? c.t.folga) : atual.folgaDias,
+      // A folga da loja só muda quando a loja manda: o campo ausente mantém; o campo esvaziado volta à sugerida.
+      folgaDias: dto.folgaDias !== undefined ? (c.folgaDita ?? (await this.folgaSugerida(user, atual.loja, atual.tipo))) : atual.folgaDias,
       quemCuidaId: dto.quemCuidaId !== undefined ? c.quemCuidaId : atual.quemCuidaId,
       colaboradorId: dto.colaboradorId !== undefined ? c.colaboradorId : atual.colaboradorId,
       quemAbre: dto.quemAbre !== undefined ? c.quemAbre : atual.quemAbre,
@@ -763,9 +819,12 @@ export class VencimentosService {
       if (doTipo.some((l) => l.situacao === 'guardado')) return 'guardado';
       return doTipo.find((l) => l.situacao === 'faltando' || l.situacao === 'nao_se_aplica')?.situacao ?? null;
     };
+    const regras = await this.regrasDasLojas(user, [loja]);
     return {
-      loja: { id: loja.id, nome: loja.nome },
-      itens: TIPOS_QUE_A_LOJA_PRECISA.map((t) => ({ tipo: t.tipo, nome: t.precisa!, estado: estado(t.tipo) })),
+      loja: { id: loja.id, nome: loja.nome, cidade: regras.cidade(loja.id) },
+      // Sem a cidade, nenhuma regra: a tela diz onde preencher, em vez de repetir o motivo em cada linha.
+      semCidade: regras.semCidade(loja.id),
+      itens: TIPOS_QUE_A_LOJA_PRECISA.map((t) => ({ tipo: t.tipo, nome: t.precisa!, estado: estado(t.tipo), ...regras.de(loja, t.tipo) })),
     };
   }
 
@@ -777,6 +836,8 @@ export class VencimentosService {
     const marca = dto.marca === null ? null : dto.marca;
     if (marca !== null && marca !== 'faltando' && marca !== 'nao_se_aplica') throw erro('Escolha "Preciso ter" ou "Não se aplica".', 'VENCIMENTO_INVALIDO');
     const loja = await this.lojaDaEscrita(user, unidade, idOpcional(dto.unidadeId, 'Loja'));
+    // Lida antes da transação (V136): a folga do papel que falta já nasce com a sugestão da cidade.
+    const folga = await this.folgaSugerida(user, loja, t.tipo);
     const r = await this.db.transaction(async (tx: any) => {
       // A trava da loja neste tipo: a marca e o papel guardado não se cruzam.
       await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${`vencimento:${loja.id}:${t.tipo}`}))`);
@@ -799,7 +860,7 @@ export class VencimentosService {
       const [l] = linhas(
         await tx.execute(sql`
           insert into vencimento_papel (tenant_id, unidade_id, tipo, categoria, nome, folga_dias, quem_abre, situacao, criado_por, criado_por_nome)
-          values (${user.tenantId}::uuid, ${loja.id}::uuid, ${t.tipo}, ${t.categoria}, ${t.nome}, ${t.folga},
+          values (${user.tenantId}::uuid, ${loja.id}::uuid, ${t.tipo}, ${t.categoria}, ${t.nome}, ${folga},
                   ${ehReservada(t.categoria) ? 'presidente' : 'loja'}, ${marca}, ${user.colaboradorId ?? null}::uuid, ${user.nome ?? null})
           on conflict (tenant_id, unidade_id, tipo)
             where situacao in ('faltando', 'nao_se_aplica') and apagado_em is null and substituido_em is null

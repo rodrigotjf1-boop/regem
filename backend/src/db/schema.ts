@@ -4275,6 +4275,36 @@ export const whatsappGastoLeitura = pgTable(
   (t) => ({ pk: primaryKey({ columns: [t.tenantId, t.wabaId] }) }),
 );
 
+// ===== Vencimentos, as regras por cidade (mig 605, @cloud-only) =====
+// Da DISTRIBUIÇÃO: sem empresa e sem loja. Uma regra por papel e por lugar (Brasil, estado ou cidade pelo código do IBGE),
+// com o prazo, a folga sugerida, a norma e o dia em que foi conferida. Quem escreve é o console (`modules/vencimento-regras`).
+export const vencimentoRegra = pgTable('vencimento_regra', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  tipo: text('tipo').notNull(),
+  abrangencia: text('abrangencia').notNull(), // brasil | estado | cidade
+  uf: text('uf'),
+  codigoMunicipio: integer('codigo_municipio'),
+  municipio: text('municipio'),
+  prazoTipo: text('prazo_tipo').notNull(), // meses | dia_fixo | ultimo_dia_util | sem_validade | texto
+  prazoMeses: integer('prazo_meses'),
+  prazoDia: integer('prazo_dia'),
+  prazoMes: integer('prazo_mes'),
+  prazoTexto: text('prazo_texto'),
+  folgaDias: integer('folga_dias'),
+  norma: text('norma').notNull(),
+  normaUrl: text('norma_url'),
+  observacao: text('observacao'),
+  conferidaEm: date('conferida_em'),
+  conferidaPor: uuid('conferida_por'),
+  conferidaPorNome: text('conferida_por_nome'),
+  ativa: boolean('ativa').notNull().default(true),
+  versao: integer('versao').notNull().default(1),
+  criadoPorNome: text('criado_por_nome'),
+  criadoEm: timestamp('criado_em', { withTimezone: true }).notNull().defaultNow(),
+  atualizadoPorNome: text('atualizado_por_nome'),
+  atualizadoEm: timestamp('atualizado_em', { withTimezone: true }).notNull().defaultNow(),
+});
+
 // ===== Vencimentos e cofre de documentos (mig 602, @cloud-only; protótipo `mockups/regem-vencimentos.html`, 21/12/2026) =====
 // Os papéis da loja com as duas datas (a do papel e o último dia seguro = vence_em - folga_dias) e a trilha de cada um.
 // O arquivo (bytea, até 10 MB) só pelo SQL do serviço (`modules/vencimentos`): aqui não há tipo de bytea.

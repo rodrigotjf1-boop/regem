@@ -7,7 +7,7 @@ import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 import { texto2 } from '@/components/ui/lista';
 import { cn } from '@/lib/utils';
-import { passosDoCaminho, type Rota } from '@/lib/rota-cozinha';
+import { NOME_DO_CANAL, passosDoCaminho, type Rota } from '@/lib/rota-cozinha';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 type Resultado = Awaited<ReturnType<typeof api.kdsRotaSimular>>;
@@ -132,9 +132,24 @@ export function Simulador({ rota }: { rota: Rota }) {
             </Button>
           </p>
         )}
-        {!lendo && !erro && res && <Resultado res={res} rota={rota} tv={tv} nome={nome} />}
+        {!lendo && !erro && res && (res.porCanal?.length ? <PorCanal res={res} rota={rota} tv={tv} nome={nome} /> : <Resultado res={res} rota={rota} tv={tv} nome={nome} />)}
       </div>
     </Card>
+  );
+}
+
+/** O balcão e a entrega com caminhos diferentes (os KDS de cada canal): um resultado para cada um, com o mesmo desenho. */
+function PorCanal({ res, rota, tv, nome }: { res: Resultado; rota: Rota; tv: Passo[]; nome: (id: string) => string }) {
+  return (
+    <div className="grid gap-2">
+      <p className={`text-sm ${texto2}`}>O caminho muda com o canal do pedido: cada KDS recebe só os pedidos do canal dele.</p>
+      {(res.porCanal ?? []).map((c, i, todos) => (
+        <section key={c.canal} className="grid min-w-0 gap-1" aria-label={NOME_DO_CANAL[c.canal]}>
+          <h4 className="text-sm font-extrabold">{NOME_DO_CANAL[c.canal]}</h4>
+          <Resultado res={{ ...res, ...c, porCanal: undefined, opcoesDeFora: i === todos.length - 1 ? res.opcoesDeFora : 0 }} rota={rota} tv={tv} nome={nome} />
+        </section>
+      ))}
+    </div>
   );
 }
 

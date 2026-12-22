@@ -141,10 +141,11 @@ descrever('cashback — achados da auditoria de Promoções R1 (Postgres real)',
       // sem gorjeta (R$ 110) e com R$ 20 de gorjeta (R$ 130): o mesmo cashback
       expect((await svc.previsaoDoCredito(t, 110, 10)).valor).toBe(esperado);
       expect((await svc.previsaoDoCredito(t, 130, 10, 20)).valor).toBe(esperado);
-      // O CRÉDITO do pedido aceito, pelo caminho do delivery (a gorjeta sai do `taxas_extras_detalhe` gravado).
+      // O CRÉDITO do pedido aceito, pelo caminho do delivery (a gorjeta sai do `taxas_extras_detalhe` gravado). O canal é o
+      // cardápio: o pedido do Anota AI não ganha o cashback do Regem desde 21/12/2026 (`canais-sem-cashback.ts`).
       const [ped] = await q(
         `insert into pedido_externo (tenant_id, canal, external_id, status, tipo, itens, total, taxa_entrega, taxas_extras_detalhe, cliente_nome, cliente_telefone)
-         values ($1, 'anotaai', $2, 'confirmado', 'entrega', '[]'::jsonb, 130, 10, $3::jsonb, 'Bia', '21966660020') returning id`,
+         values ($1, 'cardapio', $2, 'confirmado', 'entrega', '[]'::jsonb, 130, 10, $3::jsonb, 'Bia', '21966660020') returning id`,
         [t, randomUUID(), JSON.stringify(detalhe)],
       );
       const [row] = await db.select().from(schema.pedidoExterno).where(eq(schema.pedidoExterno.id, ped.id));
