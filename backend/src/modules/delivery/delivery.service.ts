@@ -4412,7 +4412,8 @@ export class DeliveryService {
           })
         : { eventos: [] as any[], cartoes: [] as string[] };
       // RE-8: o pedido que trocou de tipo troca de KDS (balcão ↔ delivery) — DEPOIS dos itens: o cartão que um item novo
-      // abriu agora também muda.
+      // abriu agora também muda. `paraPapel`: o que ficou sem KDS no canal novo sai na via da cozinha.
+      let paraPapel: string[] = [];
       if (mudaTipo) {
         const daOrigem = await this.producao.trocarOrigemDaVenda(tx, {
           tenantId,
@@ -4420,7 +4421,13 @@ export class DeliveryService {
           tipo: tipoPedido as 'entrega' | 'retirada',
           agora,
         });
-        for (const e of daOrigem.eventos) if (!cozinha.eventos.some((x: any) => x.pedidoId === e.pedidoId)) cozinha.eventos.push(e);
+        // Um aviso por cartão, com o KDS em que ele FICOU (o item novo pode ter aberto o cartão no KDS do canal antigo).
+        for (const e of daOrigem.eventos) {
+          const i = cozinha.eventos.findIndex((x: any) => x.pedidoId === e.pedidoId);
+          if (i < 0) cozinha.eventos.push(e);
+          else cozinha.eventos[i] = { ...e, tipo: cozinha.eventos[i].tipo === 'novo' ? 'novo' : e.tipo };
+        }
+        paraPapel = daOrigem.paraPapel;
         cozinha.cartoes = [...new Set([...cozinha.cartoes, ...daOrigem.cartoes])];
       }
 
@@ -4527,6 +4534,7 @@ export class DeliveryService {
         cozinha,
         mudouCozinha: cozinha.cartoes.length > 0,
         novos: new Set(postos.map((p) => p.comandaItemId as string)),
+        paraPapel: new Set(paraPapel),
       };
     });
     if (!r) return { ...(await this.carregar(tenantId, id)), alteracao: await this.alteracaoJaFeita(tenantId, idAlteracao), repetida: true };
@@ -4536,7 +4544,7 @@ export class DeliveryService {
     this.producao.emitirNovos(r.cozinha.eventos);
     const vias = opts.depoisQueSaiu
       ? ([] as { impressora: string; via: string }[])
-      : await this.imprimirViasDaAlteracao(tenantId, r.row, r.mudanca, r.novos, agora, r.mudouCozinha).catch((e: any) => {
+      : await this.imprimirViasDaAlteracao(tenantId, r.row, r.mudanca, r.novos, agora, r.mudouCozinha, r.paraPapel).catch((e: any) => {
           this.logger.warn(`pedido ${id} alterado: as vias não saíram (${e?.message ?? e})`);
           return [] as { impressora: string; via: string }[];
         });
@@ -5129,6 +5137,8 @@ export class DeliveryService {
    * atualizada, com o destaque e o que mudou. A cozinha só quando um cartão dela mudou (`mudouCozinha` — a lata que não
    * vai para a produção não chama a cozinha), e também a impressora que agora tem item novo; o caixa e o entregador
    * sempre (o valor, o troco ou o endereço mudou) — sem via anterior, pela regra de sempre. Devolve as que saíram.
+   * `paraPapel` (21/12/2026): na troca retirada ↔ entrega, os itens que nenhum KDS do canal novo recebe — a impressora que
+   * passa a fazê-los recebe a via, mesmo sem mudança de item (a via completa já tinha todos eles).
    */
   private async imprimirViasDaAlteracao(
     tenantId: string,
@@ -5137,6 +5147,7 @@ export class DeliveryService {
     novos: Set<string>,
     agora: Date,
     mudouCozinha: boolean,
+    paraPapel: Set<string> = new Set(),
   ): Promise<{ impressora: string; via: string }[]> {
     const comandaId = ped.comandaId as string;
     const hora = horaNoFuso(agora);
@@ -5147,20 +5158,21 @@ export class DeliveryService {
     const antes = await destinosDaAlteracao(this.db, tenantId, comandaId, agora);
     const saiu: { impressora: string; via: string }[] = [];
     const junto: (typeof impressaoJob.$inferInsert)[] = [];
-    if (mudouCozinha && mudaACozinha(m)) {
+    const mudouItem = mudaACozinha(m);
+    if (mudouCozinha && (mudouItem || paraPapel.size)) {
       const jaImprimiu = new Set(antes.filter((x) => x.via === 'producao').map((x) => x.equipamento));
       const destaque = linhasDoAlteradoNaCozinha(m, hora);
-      const vias = await this.producao.viasDaAlteracao(tenantId, comandaId, { alterado: destaque, novos });
+      const vias = await this.producao.viasDaAlteracao(tenantId, comandaId, { alterado: destaque, novos: new Set([...novos, ...paraPapel]) });
       // As vias da cozinha entram JUNTAS, numa gravação só (IMP-R1-31 da auditoria da Impressão, rodada 2): antes uma falha
       // na segunda deixava a primeira gravada — metade da cozinha com o pedido alterado e a outra metade com o antigo.
       const daCozinha: (typeof impressaoJob.$inferInsert)[] = [];
       for (const v of vias) {
-        if (!jaImprimiu.has(v.equipamentoId) && !v.temNovo) continue;
+        if (mudouItem ? !jaImprimiu.has(v.equipamentoId) && !v.temNovo : v.completa || !v.temNovo) continue;
         daCozinha.push({ tenantId, unidadeId: ped.unidadeId ?? null, equipamentoId: v.equipamentoId, comandaId, via: 'producao', conteudo: v.conteudo });
       }
       // A impressora que imprimiu o pedido e agora não tem nada dele (tudo o que era dela saiu): recebe o destaque com o
       // que mudou — quem estava fazendo precisa saber que parou.
-      for (const equipamentoId of jaImprimiu) {
+      for (const equipamentoId of mudouItem ? jaImprimiu : []) {
         if (vias.some((v) => v.equipamentoId === equipamentoId)) continue;
         daCozinha.push({
           tenantId,

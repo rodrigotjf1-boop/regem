@@ -93,8 +93,9 @@ export function TelasDeKds() {
     <section className="space-y-3" aria-labelledby={ID_TITULO}>
       <TituloLista id={ID_TITULO} titulo="Telas de KDS" total={telas.length} mostrando={linhas.length} um="KDS" varios="KDS" />
       <p className={`max-w-3xl text-sm ${texto2}`}>
-        Como cada KDS cadastrado abre: os filtros que ficam ligados, por pedido ou por item, a letra, o tema e o som. A tela carrega isso sempre
-        que abre, e na cozinha só muda com a senha de um gerente ou do presidente.
+        Como cada KDS cadastrado abre: o canal, os filtros que ficam ligados, por pedido ou por item, a letra, o tema e o som. O canal também
+        decide os pedidos que o KDS recebe (balcão ou entrega). A tela carrega isso sempre que abre, e na cozinha só muda com a senha de um
+        gerente ou do presidente.
       </p>
       {erro && (
         <p className="rounded-md border-l-4 border-warn bg-warn/10 px-3 py-2 text-sm" role="alert">

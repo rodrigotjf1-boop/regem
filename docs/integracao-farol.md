@@ -340,6 +340,17 @@ A fila da cozinha da loja do token — o que o KDS mostra, sem o histórico.
   O item tirado no PDV sai da venda e do pedido da cozinha na mesma gravação (antes uma queda no meio deixava o item vivo na
   cozinha). O pedido novo que a alteração abre noutra estação traz a `origem` do tipo de agora (a do pedido ainda em
   andamento), não a de um pedido cancelado antes da troca entre retirada e entrega. O formato do retrato não muda.
+- **Cada KDS recebe só o canal dele** (desde 21/12/2026, pedido do dono): o canal escolhido na tela do KDS (balcão ou
+  entrega) passa a decidir para onde o pedido vai. Em estações, a venda de balcão (também mesa, comanda, totem e a
+  retirada — `origem` diferente de `delivery`) só abre pedidos nos KDS do balcão (ou nos de "Tudo"), e a entrega
+  (`origem` `delivery`) só nos do delivery; o item sem KDS do canal sai em papel (não vem aqui). Um canal pode estar em
+  estações e o outro no modo comum (um pedido por venda). Antes, o produto marcado nas duas fritadeiras abria um pedido em
+  cada uma, e o da fritadeira do outro canal ficava `recebido` para sempre. **Na troca retirada ↔ entrega**, além da
+  `origem`, o pedido aberto que está num KDS do outro canal passa ao KDS equivalente do canal novo — o mesmo `id`, na etapa
+  em que estava. Quando o canal novo junta dois pedidos num, o que sobra vira `cancelado` (os itens dele seguem no outro);
+  quando divide, nasce um pedido novo com o mesmo `numero`; o item que passou a outro pedido aparece `removido: true` no de
+  antes, e o que o canal novo não tem em KDS sai do retrato (vai ao papel). Quem soma os pedidos de uma venda agrupa pelo
+  `numero` e não conta o `cancelado` como cancelamento de comida. O formato do retrato não muda.
 - `origem`: `balcao`, `mesa`, `comanda`, `delivery` ou `totem`. `canal`: de onde veio o pedido de
   fora ("iFood", "Cardápio", "Totem"…), ou `null`. `consumo`: `local`, `viagem` ou `null`.
 - `numero`: o número do pedido na fila da loja, no dia.

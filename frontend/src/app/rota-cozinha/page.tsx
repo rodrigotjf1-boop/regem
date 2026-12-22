@@ -23,7 +23,7 @@ import {
   NOME_DA_ETAPA_MAX, baseDaRota, despachoNoFim, escolherVai, iniciarEdicao, incluir, mover, naRota, nomeDaEtapa, paraSalvar, proximoDeVerdade,
   renomear, resumoDaEdicao, tirar, valeMover, type Edicao, type Etapa, type KdsDaRota, type Movimento, type Rota,
 } from '@/lib/rota-cozinha';
-import { destinosDoDuplicado } from '@/lib/rota-cozinha';
+import { destinosDoDuplicado, estacoesDaLoja } from '@/lib/rota-cozinha';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 const LARGURA_DA_COLUNA = 230; // abaixo disso por coluna, a rota empilha (de cima para baixo)
@@ -205,17 +205,29 @@ export default function RotaCozinhaPage() {
   // ── notas (o modo, o produto em dois KDS, o desligado, o de fora) ──
   const notas: React.ReactNode[] = [];
   if (!rota.editavel && rota.motivo) notas.push(<Nota key="servidor" tom="aviso">{rota.motivo}</Nota>);
+  const porCanal = estacoesDaLoja(rota);
+  const papelDoQueSobra = `sai em papel, na impressora escolhida para ele${
+    rota.padrao ? ` ou na padrão (${rota.padrao.nome})` : ' — e esta loja não tem impressora padrão de produção'
+  }`;
   if (kds.length)
     notas.push(
-      rota.estacoes ? (
+      porCanal.balcao !== porCanal.delivery ? (
+        // O canal de cada KDS decide para onde o pedido vai (21/12/2026): um canal pode estar em estações e o outro não.
         <Nota key="modo">
-          <b>Estações ligadas nesta loja.</b> Cada KDS recebe os produtos que marcou; o que nenhum KDS marcar sai em papel, na impressora
-          escolhida para ele{rota.padrao ? ` ou na padrão (${rota.padrao.nome})` : ' — e esta loja não tem impressora padrão de produção'}.
+          <b>Estações ligadas só {porCanal.balcao ? 'no balcão' : 'nas entregas'}.</b> Ali cada KDS recebe os produtos que marcou, e o que
+          nenhum KDS do canal marcar {papelDoQueSobra}. {porCanal.balcao ? 'As entregas seguem' : 'O balcão, o salão, o totem e a retirada seguem'}{' '}
+          no modo comum: o pedido inteiro aparece no começo da rota dos KDS {porCanal.balcao ? 'do delivery' : 'do balcão'} e segue o &quot;vai
+          para&quot;.
+        </Nota>
+      ) : rota.estacoes ? (
+        <Nota key="modo">
+          <b>Estações ligadas nesta loja.</b> Cada KDS recebe os produtos que marcou, só dos pedidos do canal dele (balcão ou entrega); o
+          que nenhum KDS do canal marcar {papelDoQueSobra}.
         </Nota>
       ) : (
         <Nota key="modo">
-          <b>Modo comum.</b> Nenhum KDS marcou produto: todo pedido aparece inteiro no começo da rota e segue o &quot;vai para&quot;. Marcar
-          produtos num KDS liga as estações.
+          <b>Modo comum.</b> Nenhum KDS marcou produto: todo pedido aparece inteiro no começo da rota, nos KDS do canal dele, e segue o
+          &quot;vai para&quot;. Marcar produtos num KDS liga as estações do canal dele.
         </Nota>
       ),
     );
@@ -480,7 +492,7 @@ export default function RotaCozinhaPage() {
                       }}
                     />
                   ) : (
-                    <NoKds key={id} k={k} kds={kds} etapas={rota.etapas} estacoes={rota.estacoes} aoEditar={rota.editavel ? setConfigurando : undefined} />
+                    <NoKds key={id} k={k} kds={kds} etapas={rota.etapas} estacoes={porCanal} aoEditar={rota.editavel ? setConfigurando : undefined} />
                   );
                 })}
                 {i === etapas.length - 1 && editando && zona(etapas.length, 'Nova etapa depois')}
@@ -503,7 +515,7 @@ export default function RotaCozinhaPage() {
             </h3>
             <div className="grid min-w-0 gap-2.5 [grid-template-columns:repeat(auto-fill,minmax(min(100%,280px),1fr))]">
               {foraLigados.map((k) => (
-                <NoKds key={k.id} k={k} kds={kds} etapas={rota.etapas} estacoes={rota.estacoes} aoEditar={rota.editavel ? setConfigurando : undefined} />
+                <NoKds key={k.id} k={k} kds={kds} etapas={rota.etapas} estacoes={porCanal} aoEditar={rota.editavel ? setConfigurando : undefined} />
               ))}
             </div>
           </section>
