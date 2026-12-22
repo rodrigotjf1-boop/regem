@@ -3,6 +3,7 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import { Client } from 'pg';
 import {
+  SO_QUANDO_FALTA_A_COLUNA,
   SO_QUANDO_FALTA_A_TABELA,
   TRAVA_DA_EMPRESA,
   apagarEsquemaDeTeste,
@@ -354,9 +355,34 @@ describe('a migration que só roda quando falta a tabela (ERR-539)', () => {
     }
   });
 
+  it('a lista das que só acrescentam colunas (ERR-1870): a tabela e a ÚLTIMA coluna que o arquivo cria', () => {
+    expect(SO_QUANDO_FALTA_A_COLUNA).toEqual({
+      '600_vale_transporte_calculo.sql': ['conta_do_dia', 'vale_desconto_centavos'],
+      '607_uniforme_da_loja.sql': ['contratacao_ajuste', 'uniforme'],
+    });
+    // A coluna da lista é a última `add column` do arquivo: se ela existe, a transação inteira da migration já rodou.
+    for (const [arq, [tabela, coluna]] of Object.entries(SO_QUANDO_FALTA_A_COLUNA)) {
+      const texto = readFileSync(join(__dirname, '../../../database/migrations', arq), 'utf8');
+      const colunas = [...texto.matchAll(/^alter table (\w+) add column if not exists (\w+)/gm)].map((m) => `${m[1]}.${m[2]}`);
+      expect(colunas.at(-1)).toBe(`${tabela}.${coluna}`);
+    }
+    // Um arquivo não fica nas duas listas: a pergunta pela tabela venceria calada.
+    expect(Object.keys(SO_QUANDO_FALTA_A_COLUNA).filter((m) => m in SO_QUANDO_FALTA_A_TABELA)).toEqual([]);
+  });
+
+  it('a 600, pelo nome ou pelo caminho: trava `empresa` ANTES de olhar, e pula se a última coluna existe', async () => {
+    for (const arq of ['600_vale_transporte_calculo.sql', 'C:\\Regen\\database\\migrations\\600_vale_transporte_calculo.sql']) {
+      const pronta = conexao(true);
+      expect(await migrationJaCriada(pronta, arq)).toBe(true);
+      expect(pronta.consultas.map((q) => q.sql)).toEqual([TRAVA_DA_EMPRESA, expect.stringContaining('from pg_attribute')]);
+      expect(pronta.consultas[1].valores).toEqual(['conta_do_dia', 'vale_desconto_centavos']);
+      expect(await migrationJaCriada(conexao(false), arq)).toBe(false);
+    }
+  });
+
   // Vistoria: toda spec que aplica um arquivo da lista passa pela pergunta. A spec nova que copiar a lista de migrations
   // de outra sem a pergunta volta a fechar o impasse com quem lê e grava a tabela ao mesmo tempo.
-  it('toda spec que aplica um arquivo da lista pergunta antes se a tabela já existe', () => {
+  it('toda spec que aplica um arquivo das listas pergunta antes se ele já rodou', () => {
     const raiz = join(__dirname, '..');
     const specs = (readdirSync(raiz, { recursive: true }) as string[])
       .filter((f) => f.endsWith('.spec.ts') && basename(f) !== basename(__filename))
@@ -365,7 +391,8 @@ describe('a migration que só roda quando falta a tabela (ERR-539)', () => {
     let comArquivo = 0;
     for (const arq of specs) {
       const texto = readFileSync(arq, 'utf8');
-      if (!Object.keys(SO_QUANDO_FALTA_A_TABELA).some((m) => texto.includes(`'${m}'`))) continue;
+      const listadas = [...Object.keys(SO_QUANDO_FALTA_A_TABELA), ...Object.keys(SO_QUANDO_FALTA_A_COLUNA)];
+      if (!listadas.some((m) => texto.includes(`'${m}'`))) continue;
       comArquivo++;
       if (!texto.includes('migrationJaCriada(')) semPergunta.push(arq.slice(raiz.length + 1).replace(/\\/g, '/'));
     }
@@ -431,6 +458,80 @@ descreverPg('a 344 reaplicada trava a robo_carrinho duas vezes (ERR-539, Postgre
       await admin.query(`drop table ${schema}.robo_carrinho`);
       await m.query('begin');
       expect(await migrationJaCriada(m, MIG_344)).toBe(false);
+      await m.query('commit');
+    } finally {
+      await l.query('rollback').catch(() => {});
+      await m.query('rollback').catch(() => {});
+      await l.end();
+      await m.end();
+      await admin.query(apagarEsquemaDeTeste(schema)).catch(() => {});
+      await admin.end();
+    }
+  }, 60_000);
+});
+
+// A 600 reaplicada com as colunas prontas (ERR-1870), num schema SÓ DESTE TESTE com as três tabelas dela (e uma `empresa`
+// própria — LIC-088). Com outra transação lendo a `conta_do_dia`, a reaplicação SEGURA o AccessExclusiveLock da
+// `contratacao_ajuste` e da `admissao` e ESPERA o da `conta_do_dia`: se a leitora agora lesse o ajuste da loja, cada uma
+// esperaria a outra. O teste para ANTES — provocar o impasse derrubaria quem estivesse na fila — e confere que, com as
+// colunas prontas, a pergunta da lista pula sem travar nenhuma das três; sem a última coluna, a migration roda.
+descreverPg('a 600 reaplicada segura duas tabelas e espera a terceira (ERR-1870, Postgres)', () => {
+  const MIG_600 = join(__dirname, '../../../database/migrations/600_vale_transporte_calculo.sql');
+  const TABELAS_DA_600 = ['contratacao_ajuste', 'admissao', 'conta_do_dia'];
+
+  it('reaplicada com as colunas prontas, segura duas tabelas e espera a terceira; a pergunta pula sem travar', async () => {
+    const schema = `teste_err1870_${randomUUID().replace(/-/g, '').slice(0, 12)}`;
+    const admin = new Client({ connectionString: URL_PG });
+    await admin.connect();
+    await admin.query(`create schema ${schema}`);
+    await admin.query(`create table ${schema}.empresa (id uuid primary key)`);
+    for (const t of TABELAS_DA_600) await admin.query(`create table ${schema}.${t} (id uuid primary key)`);
+    const conectar = async () => {
+      const c = new Client({ connectionString: URL_PG, options: `-c search_path=${schema}` });
+      await c.connect();
+      return c;
+    };
+    const m = await conectar(); // a spec que reaplica a migration
+    const l = await conectar(); // a spec da conta do dia, lendo a conta numa transação
+    const sql600 = readFileSync(MIG_600, 'utf8');
+    try {
+      await m.query(sql600); // a primeira vez: cria as colunas no schema do teste
+      const [{ pid }] = (await m.query('select pg_backend_pid() as pid')).rows;
+      const travasNasTabelas = async () =>
+        (
+          await admin.query(
+            `select c.relname as tabela, l.mode, l.granted
+               from pg_locks l join pg_class c on c.oid = l.relation
+              where l.pid = $1 and l.locktype = 'relation' and c.relnamespace = $2::regnamespace and c.relname = any($3::text[])`,
+            [pid, schema, TABELAS_DA_600],
+          )
+        ).rows as { tabela: string; mode: string; granted: boolean }[];
+
+      await l.query('begin');
+      await l.query('select count(*) from conta_do_dia');
+      await m.query('begin');
+      const reaplicar = m.query(sql600);
+      let travas: { tabela: string; mode: string; granted: boolean }[] = [];
+      for (let i = 0; i < 80 && !travas.some((t) => !t.granted); i++) {
+        await new Promise((r) => setTimeout(r, 50));
+        travas = await travasNasTabelas();
+      }
+      expect(travas.filter((t) => !t.granted).map((t) => [t.tabela, t.mode])).toEqual([['conta_do_dia', 'AccessExclusiveLock']]);
+      const seguradas = travas.filter((t) => t.granted && t.mode === 'AccessExclusiveLock').map((t) => t.tabela);
+      expect([...new Set(seguradas)].sort()).toEqual(['admissao', 'contratacao_ajuste']);
+      await l.query('rollback'); // a leitora sai: a migration termina
+      await reaplicar;
+      await m.query('commit');
+
+      // Com a pergunta: a última coluna existe, o arquivo é pulado, e nenhuma trava nas três tabelas.
+      await m.query('begin');
+      expect(await migrationJaCriada(m, MIG_600)).toBe(true);
+      expect(await travasNasTabelas()).toEqual([]);
+      await m.query('commit');
+      // Sem a última coluna, roda.
+      await admin.query(`alter table ${schema}.conta_do_dia drop column vale_desconto_centavos cascade`);
+      await m.query('begin');
+      expect(await migrationJaCriada(m, MIG_600)).toBe(false);
       await m.query('commit');
     } finally {
       await l.query('rollback').catch(() => {});
