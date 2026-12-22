@@ -178,9 +178,13 @@ descrever('canais sem cashback (Postgres real)', () => {
     const tel = '21966661021';
     const anota = await pedido(t, 'anotaai', tel);
     await svc.creditarPedido(t, { telefone: tel, pedidoId: anota.id, total: 100 });
+    // Tudo no PASSADO (o crédito, o zerado e os créditos seguintes), em ordem: o estorno da rotina sai agora e fica depois de
+    // todos, como na loja. Com os créditos gravados à frente do relógio, o estorno do 1º pedido ficava antes deles no extrato,
+    // virava dívida e o crédito do 2º pagava essa dívida — a rotina tirava só o que sobrava dele (o saldo dava 8, não 5).
+    await q(`update cashback_movimento set criado_em = criado_em - interval '1 minute' where tenant_id = $1`, [t]);
     await q(
       `insert into cashback_movimento (tenant_id, telefone, tipo, delta, origem, criado_em)
-       values ($1, $2, 'valor', -10, 'zerado_pela_loja', clock_timestamp() + interval '1 second')`,
+       values ($1, $2, 'valor', -10, 'zerado_pela_loja', clock_timestamp() - interval '50 seconds')`,
       [t, tel],
     );
     expect(await saldo(t, tel)).toBe(0);
@@ -194,11 +198,12 @@ descrever('canais sem cashback (Postgres real)', () => {
     for (const [p, delta, s] of [[outro, 4, 2], [da99, 3, 3], [card, 5, 4]] as [any, number, number][])
       await q(
         `insert into cashback_movimento (tenant_id, telefone, tipo, delta, origem, pedido_id, criado_em)
-         values ($1, $2, 'valor', $3, 'credito', $4, clock_timestamp() + make_interval(secs => $5))`,
+         values ($1, $2, 'valor', $3, 'credito', $4, clock_timestamp() - interval '40 seconds' + make_interval(secs => $5))`,
         [t, tel, delta, p.id, s],
       );
     expect(await saldo(t, tel)).toBe(12);
     expect(await svc.tirarCreditosDosCanaisSemCashback(t)).toBe(2);
+    expect(await lancamentos(t, outro.id)).toEqual([{ origem: 'credito', delta: 4 }, { origem: 'estorno', delta: -4 }]);
     expect(await lancamentos(t, da99.id)).toEqual([{ origem: 'credito', delta: 3 }, { origem: 'estorno', delta: -3 }]);
     expect(await lancamentos(t, card.id)).toEqual([{ origem: 'credito', delta: 5 }]);
     expect(await saldo(t, tel)).toBe(5);
