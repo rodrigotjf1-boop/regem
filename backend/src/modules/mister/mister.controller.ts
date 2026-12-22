@@ -34,11 +34,13 @@ export class MisterController {
     private readonly aprovacao: MisterAprovacaoService,
   ) {}
 
-  /** O meu PIN só para aprovar (D-AG-63, mig 598): se existe e desde quando. Nunca o PIN nem a frase. */
+  /**
+   * O meu PIN só para aprovar (D-AG-63, mig 598): se existe e desde quando. Nunca o PIN nem a frase. Sem exigir o módulo Mister: o
+   * mesmo PIN publica a escala montada (EC-8), e a loja sem o Mister também cria o dela.
+   */
   @Get('pin-de-aprovacao')
   @CloudOnly()
   @Roles('presidente', 'gerente')
-  @RequireModulo('mister')
   meuPinDeAprovacao(@CurrentUser() user: AuthUser) {
     return this.aprovacao.meu(user);
   }
@@ -48,7 +50,6 @@ export class MisterController {
   @Throttle({ default: { ttl: 60000, limit: 10 } })
   @CloudOnly()
   @Roles('presidente', 'gerente')
-  @RequireModulo('mister')
   salvarPinDeAprovacao(@CurrentUser() user: AuthUser, @Body() dto: unknown) {
     const d = (dto ?? {}) as { senha?: unknown; pin?: unknown; frase?: unknown };
     return this.aprovacao.salvar(user, { senha: d.senha, pin: d.pin, frase: d.frase });

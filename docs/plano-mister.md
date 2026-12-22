@@ -3528,6 +3528,20 @@ Plano e andamento em `docs/plano-mister-marketing.md` (protótipo P49, `mockups/
   fábrica). O do dia não leva.
 - **A avaliação:** c141 a c148 (eram 140 casos; agora 148).
 
+### E5 da escala — a escala pela conversa (21/12/2026; sem migration nova, usa as 604 e 606; só na nuvem; nasce DESLIGADA, `MISTER_ESCALA=1`)
+
+Plano e andamento em `docs/plano-escala-pela-conversa.md` §9.1 (protótipo `mockups/regem-escala-pela-conversa.html`, "No Mister").
+
+- **Três ferramentas** (`mister-escala.ts`, as contas puras; `mister-escala.service.ts`, o caminho; o motor é o da tela Escalas):
+  `escala_do_periodo` (consulta, roda junto: o período até 45 dias, quanta gente falta, a conferência e quem cobre a falta),
+  `regras_da_escala` (lista as regras; com `pedido`, a leitura da E4 vira um "Vou fazer" com o botão "Autorizar", 15 min) e
+  `montar_escala` (`montar`: a prévia e o link, nada muda; `publicar`: a última montagem da pessoa, pelo PIN, 30 min).
+- **As travas:** as três estão em `FERRAMENTAS_DE_PESSOAS` (esperam o PIN da sessão); guardar e montar pedem "criar" em Escalas;
+  a execução confere quem pediu, a chave, o PIN (publicar) e o acesso de agora; a recusa da tela vira "não deu" com o motivo.
+  O gerente publica com o PIN dele (`PROCEDIMENTOS_DO_GERENTE`).
+- **Sem rota nova** (nada no mapa). **A avaliação:** c154 a c162 (eram 153 casos; agora 162), pela loja de teste de
+  `mister-escala-avaliacao.ts`.
+
 ### PC11c — os avisos e as telas do marketing do Liame (06/12/2026; sem migration; os avisos dependem de `MISTER_MARKETING=1`)
 
 Plano e andamento em `docs/plano-mister-marketing.md` (protótipo P49, partes "Mister na loja" e "Autorização no Regem").

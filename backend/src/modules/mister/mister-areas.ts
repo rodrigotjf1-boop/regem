@@ -91,5 +91,7 @@ const DO_PROCEDIMENTO: Record<string, Area> = {
   pagar_entregador: 'Delivery e aplicativos',
   incluir_marcacao: 'Pessoas',
   desconsiderar_marcacao: 'Pessoas',
+  regras_da_escala: 'Pessoas',
+  publicar_escala: 'Pessoas',
 };
 export const areaDoProcedimento = (procedimento: unknown): Area | null => DO_PROCEDIMENTO[String(procedimento)] ?? null;

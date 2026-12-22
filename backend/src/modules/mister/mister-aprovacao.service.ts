@@ -7,6 +7,7 @@ import { chaveSegredosDisponivel, cifrar, decifrar } from '../../common/cifra-se
 import { DRIZZLE, DrizzleDB } from '../../db/drizzle.module';
 import { AuditoriaService } from '../auditoria/auditoria.service';
 import { PinDaPagina, TEXTOS_DA_APROVACAO, ehPinDeAprovacao, fraseArrumada, pinFacil, problemaDaFrase } from './mister-aprovacao';
+import { PIN_ERRADOS_NO_DIA } from './mister-pin-falado';
 import { MisterVinculoService, pessoaVale } from './mister-vinculo.service';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -72,6 +73,24 @@ export async function conferirPinDoMister(
   const quem = await pessoaQueAutoriza(db, tenantId, colaboradorId, niveis);
   if (!ehPinDeAprovacao(pin) || !(await bcrypt.compare(pin, a.pinHash))) throw new ForbiddenException(PIN_INVALIDO);
   return { id: quem.id, nome: quem.nome };
+}
+
+/** As ações da auditoria que contam como PIN errado da pessoa: pelo Mister (link, voz, "Para você") e ao publicar a escala. */
+export const ACAO_PIN_ERRADO_NA_ESCALA = 'escala_publicar_pin_errado';
+
+/**
+ * Rodada 7, MIS-D-04 (ERR-655): o teto de PIN errado POR PESSOA nas últimas 24 horas, somando todo lugar em que ela digita o PIN de
+ * aprovação. O de 5 é por emissão (do link, da montagem) e cada uma nova começa do zero. A conta é a da auditoria: cada PIN errado
+ * já fica lá, com quem errou.
+ */
+export async function pinTravadoNoDia(db: any, tenantId: string, colaboradorId: string): Promise<boolean> {
+  const [l] = linhas(
+    await db.execute(sql`
+      select count(*)::int as n from audit_log
+       where tenant_id = ${tenantId}::uuid and created_at > now() - interval '24 hours'
+         and actor_id = ${colaboradorId}::uuid and acao in ('mister_proposta_pin_errado', ${ACAO_PIN_ERRADO_NA_ESCALA})`),
+  );
+  return Number(l?.n ?? 0) >= PIN_ERRADOS_NO_DIA;
 }
 
 export interface MeuPinDeAprovacao {
