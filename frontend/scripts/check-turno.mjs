@@ -80,6 +80,43 @@ try {
     assert.equal(D.contadoDoTurno(r), 28750);
     assert.equal(D.situacaoDoTurno({ diferenca: '0', diferencaPorForma: {} }), 'bateu');
   });
+  // Frente do caixa (22/12/2026): a forma em BRANCO no fechamento fica não conferida (o contado e a diferença `null`).
+  caso('a forma não conferida não infla o contado nem vira diferença; o turno sem contagem nunca "bateu"', () => {
+    // O caso da loja-piloto: dinheiro e cartão contados, o Pix em branco.
+    const r = {
+      esperadoPorForma: { dinheiro: 1405.5, cartao: 72.5, pix: 574 },
+      diferencaPorForma: { dinheiro: -632, cartao: 1007, pix: null },
+      valoresInformados: { dinheiro: 773.5, cartao: 1079.5, pix: null },
+    };
+    assert.equal(D.contadoDoTurno(r), 185300); // 773,50 + 1.079,50 — sem os R$ 574 do Pix que ninguém contou
+    assert.equal(D.diferencaDoTurno(r), 37500); // só as contadas: −632 + 1.007
+    assert.equal(D.esperadoDoTurno(r), 205200); // o esperado do turno continua o de todas as formas
+    assert.deepEqual(D.formasNaoConferidas(r), ['pix']);
+    assert.equal(D.situacaoDoTurno(r), 'sobrou');
+    // Tudo em branco: diferença zero, mas "não conferido", nunca "bateu".
+    const nada = { esperadoPorForma: { dinheiro: 7341, pix: 0 }, diferencaPorForma: { dinheiro: null, pix: null } };
+    assert.equal(D.contadoDoTurno(nada), 0);
+    assert.equal(D.diferencaDoTurno(nada), 0);
+    assert.equal(D.temDiferencaNaForma(nada), false);
+    assert.equal(D.situacaoDoTurno(nada), 'nao-conferido');
+    assert.deepEqual(D.formasNaoConferidas(nada), ['dinheiro', 'pix']);
+    // O zero DIGITADO vale zero: a forma contada com 0 é falta, não "não conferida".
+    const zero = { esperadoPorForma: { dinheiro: 100 }, diferencaPorForma: { dinheiro: -100 } };
+    assert.equal(D.situacaoDoTurno(zero), 'faltou');
+    assert.deepEqual(D.formasNaoConferidas(zero), []);
+  });
+  caso('o painel do caixa: o branco vai como null com a escolha "Fechar sem contar"; o troco num diálogo, nunca prompt()', () => {
+    const painel = readFileSync(join(aqui, '..', 'src', 'components', 'pdv', 'caixa-panel.tsx'), 'utf8').split('\r\n').join('\n');
+    assert.doesNotMatch(painel, /\bprompt\(/, 'caixa-panel.tsx: o troco de abertura voltou ao prompt()');
+    assert.match(painel, /valoresInformados\[f\.chave\] = null;/, 'a forma em branco não vai como null');
+    assert.match(painel, /if \(emBranco\.length && !semContarEscolhidas\) \{\s*setSemContar\(emBranco\);\s*return;/, 'fecha com forma em branco sem perguntar');
+    assert.match(painel, /fecharSemContar: semContarEscolhidas \?\? emBranco\.map\(\(f\) => f\.chave\)/, 'a escolha não vai ao servidor');
+    assert.match(painel, /`Fechar sem contar \$\{listaDeRotulos\(semContar\)\}`/, 'o botão não diz quais formas ficam sem contar');
+    assert.match(painel, /api\.caixaAnterior\(origem\)/, 'o diálogo de abrir não lê o turno anterior');
+    const retirada = readFileSync(join(aqui, '..', 'src', 'app', 'pdv', 'retirada', 'page.tsx'), 'utf8');
+    assert.match(retirada, /<b>Este pedido é de \{diaEMes\(diaDoPedido\)\}<\/b>; o valor entra no caixa de agora/, 'a retirada de outro dia não avisa antes de cobrar');
+    assert.match(retirada, /caixaAbertaEm=\{caixa\?\.abertaEm \?\? null\}/, 'a cobrança não recebe o dia em que o turno abriu');
+  });
 
   // FIN-R2-01 e 02 (auditoria do Financeiro, rodada 2): a intenção guarda o turno e a chave de QUANDO o diálogo abriu.
   const I = await carregar(join(aqui, '..', 'src', 'lib', 'intencao-do-caixa.ts'), 'intencao-do-caixa.mjs');

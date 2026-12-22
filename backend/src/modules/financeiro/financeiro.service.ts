@@ -34,7 +34,15 @@ import { uuidDeChave } from '../../common/id-deterministico';
 import { sqlUnidade, condUnidade } from '../../common/filtro-unidade';
 import { gorjetaComanda, gorjetaPedido } from '../../common/faturamento';
 import { formaDoCaixa, somarPorFormaDoCaixa } from '../../common/forma-do-caixa';
-import { esperadoPorFormaDaSessao, lerMovimentoDaSessao } from '../../common/apuracao-do-caixa';
+import { esperadoPorFormaDaSessao, lerMovimentoDaSessao, lerRecebimentosDeOutroDia, rotuloDaFormaDoCaixa } from '../../common/apuracao-do-caixa';
+import {
+  apurarFechamento,
+  contadosDoFechamento,
+  emReais,
+  formasSemContarEscolhidas,
+  naoConferidasDoGravado,
+  valorDeAbertura,
+} from '../../common/contagem-do-caixa';
 import { instanteDe } from '../../common/fuso-sql';
 import { formatarReais, paraCentavos, paraReais, somarCentavos } from '../../util/dinheiro';
 import { CreateTituloDto } from './dto/create-titulo.dto';
@@ -1343,9 +1351,13 @@ export class FinanceiroService {
   async abrirSessao(
     tenantId: string,
     atorId: string,
-    dto: { valorAbertura?: number; origem?: string; terminalId?: string | null },
+    dto: { valorAbertura?: unknown; origem?: string; terminalId?: string | null },
+    atorPerfil = '',
   ) {
     const origem = dto.origem === 'delivery' ? 'delivery' : 'pdv';
+    // O troco conferido ANTES de qualquer gravação (frente do caixa, 22/12/2026 — V111, V158): era gravado como viesse
+    // (`String(dto.valorAbertura ?? 0)`), e "abc" ou −50 abriam o turno. Ausente continua R$ 0,00 (a chamada antiga).
+    const aberturaCent = valorDeAbertura(dto.valorAbertura);
     // Balcão exige terminal pareado (F1); a unidade da sessão deriva do terminal.
     let terminalId: string | null = null;
     let unidadeId: string | null = null;
@@ -1363,7 +1375,7 @@ export class FinanceiroService {
     // 24/11/2026): sem isso, dois toques em "Abrir" (ou dois terminais juntos) liam "nenhum aberto" e o mesmo número de
     // turno, e abriam dois caixas no mesmo terminal — as vendas se dividiam entre eles. `for no key update` não espera as
     // gravações que só apontam para a empresa (a chave estrangeira pede `for key share`): só outra abertura espera.
-    return this.db.transaction(async (tx: any) => {
+    const s = await this.db.transaction(async (tx: any) => {
       await tx.execute(sql`select id from empresa where id = ${tenantId} for no key update`);
       const condAberta = [
         eq(caixaSessao.tenantId, tenantId),
@@ -1388,18 +1400,79 @@ export class FinanceiroService {
           terminalId,
           origem,
           turnoNumero,
-          valorAbertura: String(dto.valorAbertura ?? 0),
+          valorAbertura: paraReais(aberturaCent).toFixed(2),
           abertaPorId: atorId,
         })
         .returning();
       return s;
     });
+    // A ABERTURA NA AUDITORIA (frente do caixa, 22/12/2026): quem abriu, com que perfil, com quanto de troco e em qual terminal —
+    // antes só o fechamento ficava na trilha, e o troco de R$ 363 da loja-piloto não tinha registro de quem o digitou. Depois do
+    // commit (a auditoria nunca derruba a abertura). Com o turno anterior que fechou sem contar alguma forma: quais (sem valor).
+    const anterior = await this.caixaAnterior(tenantId, origem, terminalId, s.id).catch(() => null);
+    const { terminal } = await this.dadosOperadorTerminal(atorId, terminalId).catch(() => ({ terminal: undefined }));
+    await this.auditoria.registrar({
+      tenantId,
+      atorId,
+      atorPerfil,
+      tipo: 'financeiro',
+      acao: 'abriu_caixa',
+      unidadeId,
+      entidadeTipo: 'caixa_sessao',
+      entidadeId: s.id,
+      detalhe: {
+        valorAbertura: paraReais(aberturaCent),
+        origem,
+        terminalId,
+        terminal: terminal ?? null,
+        turno: s.turnoNumero,
+        anteriorNaoConferidas: anterior?.naoConferidas.map((f) => f.chave) ?? [],
+        anteriorId: anterior?.id ?? null,
+      },
+    });
+    return s;
+  }
+
+  /**
+   * O ÚLTIMO TURNO FECHADO deste caixa (frente do caixa, 22/12/2026): o do terminal (balcão) ou o do delivery (um só na
+   * empresa). A tela de abrir mostra, ANTES do troco, que ele fechou sem contar alguma forma — para a pessoa contar a gaveta e
+   * conferir o lote da maquininha e o Pix do turno anterior. Só o número, a hora e QUAIS formas: nenhum valor (o operador abre
+   * sem ver o esperado de ninguém). `semEste` tira o turno que acabou de abrir.
+   */
+  async caixaAnterior(
+    tenantId: string,
+    origem: string,
+    terminalId: string | null | undefined,
+    semEste: string | null = null,
+  ): Promise<{ id: string; turnoNumero: number | null; fechadaEm: Date | null; naoConferidas: { chave: string; rotulo: string }[] } | null> {
+    const o = origem === 'delivery' ? 'delivery' : 'pdv';
+    if (o === 'pdv' && !terminalId) return null;
+    const r: any = await this.db.execute(sql`
+      select id, turno_numero as "turnoNumero", fechada_em as "fechadaEm",
+             valores_informados as informados, esperado_por_forma as esperados
+        from caixa_sessao
+       where tenant_id = ${tenantId} and status = 'fechada' and origem = ${o}
+         ${o === 'pdv' ? sql`and terminal_id = ${terminalId}` : sql``}
+         ${semEste ? sql`and id <> ${semEste}` : sql``}
+       order by fechada_em desc nulls last, id desc
+       limit 1`);
+    const x = (r.rows ?? r)[0];
+    if (!x) return null;
+    return {
+      id: String(x.id),
+      turnoNumero: x.turnoNumero == null ? null : Number(x.turnoNumero),
+      fechadaEm: x.fechadaEm ?? null,
+      naoConferidas: naoConferidasDoGravado(x.informados, x.esperados).map((chave) => ({ chave, rotulo: rotuloDaFormaDoCaixa(chave) })),
+    };
   }
 
   // Caixa aberto + nome do operador (p/ o PDV mostrar "Turno N · Operador X").
-  async caixaAtual(tenantId: string, origem = 'pdv', terminalId?: string | null) {
+  async caixaAtual(tenantId: string, origem = 'pdv', terminalId?: string | null, verValores = false) {
     const s = await this.sessaoAberta(tenantId, origem, terminalId);
     if (!s) return null;
+    // Os pedidos de DIAS ANTERIORES recebidos neste turno (frente do caixa, 22/12/2026): a tela avisa "N recebimentos de pedidos
+    // de dias anteriores". O valor só com "Ver valores em R$" (V48): na contagem cega, o operador não vê parte do esperado.
+    const deOutroDia = await lerRecebimentosDeOutroDia(this.db, tenantId, s.id);
     let operadorNome: string | null = null;
     if (s.abertaPorId) {
       const [c] = await this.db
@@ -1416,6 +1489,7 @@ export class FinanceiroService {
       ...idadeDoTurno(s.abertaEm),
       limiteHoras: TURNO_LIMITE_HORAS,
       formasParaContar: await this.formasParaContar(tenantId, s.id),
+      recebidosOutroDia: { pedidos: deOutroDia.pedidos, valor: verValores ? paraReais(deOutroDia.valor) : null },
     };
   }
 
@@ -1923,7 +1997,10 @@ export class FinanceiroService {
     atorPerfil: string,
     dto: {
       valorInformado?: number; // legado (dinheiro) — compat
-      valoresInformados?: Record<string, number>; // contado por forma
+      /** Contado por forma; a forma em branco (`null`, vazia ou ausente) fica NÃO CONFERIDA — nunca vira zero. */
+      valoresInformados?: Record<string, number | string | null>;
+      /** As formas que a pessoa escolheu fechar sem contar ("Fechar sem contar Cartão e Pix"), pela chave da forma. */
+      fecharSemContar?: string[];
       obs?: string;
       origem?: string;
       terminalId?: string | null;
@@ -1952,6 +2029,11 @@ export class FinanceiroService {
     // manda `valoresInformados` (mesmo vazio, no fechamento sem contagem).
     if (dto?.valoresInformados == null && dto?.valorInformado == null)
       throw new BadRequestException('Informe os valores contados (valoresInformados).');
+    // EM BRANCO NÃO É ZERO (frente do caixa, 22/12/2026): o contado de cada forma é conferido antes de qualquer gravação (V86)
+    // e a forma em branco fica `null` — não conferida. Antes o branco virava R$ 0,00 e o fechamento registrava como falta todo
+    // o esperado dela (o Pix de R$ 574 da loja-piloto, o turno de R$ 7.341 com tudo em branco). Texto que não é número: 400.
+    const contados = contadosDoFechamento(dto.valoresInformados, dto.valorInformado);
+    const semContarEscolhidas = formasSemContarEscolhidas(dto.fecharSemContar);
     this.exigeDonoDoTurno(s, atorId, atorPerfil);
 
     // Turno do DELIVERY só fecha sem entrega pendente (decisão do dono, 02/10/2026). O operador é
@@ -2012,15 +2094,6 @@ export class FinanceiroService {
     // leitura solta: o lançamento gravado no meio ficava fora do esperado (e dentro de um caixa já fechado), e dois
     // fechamentos juntos gravavam os dois, valendo a contagem do último, com duas auditorias e dois comprovantes.
     const limiteCent = await this.limiteDiferenca(tenantId, s.unidadeId);
-    // Contado por forma (compat: só valorInformado = dinheiro), pela chave de conferência — a mesma do que entrou (PDV-C-01).
-    const informadosCrus: Record<string, number> =
-      dto.valoresInformados ??
-      (dto.valorInformado != null ? { dinheiro: dto.valorInformado } : {});
-    const informados: Record<string, number> = {};
-    for (const [f, v] of Object.entries(informadosCrus)) {
-      const k = formaDoCaixa(f);
-      informados[k] = paraReais(somarCentavos(paraCentavos(informados[k] ?? 0), paraCentavos(v)));
-    }
     const fechou = await this.db.transaction(async (tx: any) => {
       const trava: any = await tx.execute(sql`select id from caixa_sessao where id = ${s.id} and status = 'aberta' for update`);
       if (!(trava.rows ?? trava).length)
@@ -2030,39 +2103,41 @@ export class FinanceiroService {
       // (REL-R1-02): entrada − saída por forma, pela chave de conferência ("Dinheiro" e "dinheiro" são a mesma linha,
       // PDV-C-01), com a abertura no dinheiro.
       const espCent = esperadoPorFormaDaSessao(await lerMovimentoDaSessao(tx, tenantId, s.id), s.valorAbertura);
-
-      const formas = Array.from(new Set([...Object.keys(espCent), ...Object.keys(informados)])).sort();
+      // A forma em branco é NÃO CONFERIDA (frente do caixa, 22/12/2026): o contado e a diferença dela são `null`, ela fica fora
+      // da diferença do turno e da ocorrência, e o fechamento diz quais ficaram assim (`naoConferidas`). A escolhida sem contar
+      // na tela também entra na lista (mesmo sem esperado), para o registro dizer o que a pessoa decidiu.
+      const ap = apurarFechamento(espCent, contados, semContarEscolhidas);
+      const formas = ap.formas.map((f) => f.chave);
       const esperadoPorForma: Record<string, number> = {};
-      const informadoPorForma: Record<string, number> = {};
-      const diferencaPorForma: Record<string, number> = {};
-      let totEspCent = 0;
-      let totInfCent = 0;
+      const informadoPorForma: Record<string, number | null> = {};
+      const diferencaPorForma: Record<string, number | null> = {};
       let excedeu = false;
-      for (const f of formas) {
-        const e = espCent[f] ?? 0;
-        const i = paraCentavos(informados[f] ?? 0);
-        esperadoPorForma[f] = paraReais(e);
-        informadoPorForma[f] = paraReais(i);
-        const d = somarCentavos(i, -e);
-        diferencaPorForma[f] = paraReais(d);
-        totEspCent += e;
-        totInfCent += i;
-        if (Math.abs(d) > limiteCent) excedeu = true;
+      for (const f of ap.formas) {
+        esperadoPorForma[f.chave] = paraReais(f.esperado);
+        informadoPorForma[f.chave] = f.contado === null ? null : paraReais(f.contado);
+        diferencaPorForma[f.chave] = f.diferenca === null ? null : paraReais(f.diferenca);
+        if (f.diferenca !== null && Math.abs(f.diferenca) > limiteCent) excedeu = true;
       }
-      const esperado = paraReais(totEspCent);
-      const informado = paraReais(totInfCent);
-      const diferencaCent = somarCentavos(totInfCent, -totEspCent);
-      const diferenca = paraReais(diferencaCent);
-      if (Math.abs(diferencaCent) > limiteCent) excedeu = true;
+      // O esperado do turno é o de TODAS as formas; o contado e a diferença, só os das formas contadas — a forma não conferida
+      // aparece à parte, com o esperado dela, e nunca como falta.
+      const esperado = paraReais(ap.esperadoTotal);
+      const esperadoContado = paraReais(ap.esperadoContado);
+      const informado = paraReais(ap.contado);
+      const diferenca = paraReais(ap.diferenca);
+      if (Math.abs(ap.diferenca) > limiteCent) excedeu = true;
+      const naoConferidas = ap.naoConferidas.map((f) => ({ chave: f.chave, rotulo: f.rotulo, esperado: paraReais(f.esperado) }));
+      const recebidosOutroDia = await lerRecebimentosDeOutroDia(tx, tenantId, s.id);
+      const dinheiro = ap.formas.find((f) => f.chave === 'dinheiro');
 
       const [row] = await tx
         .update(caixaSessao)
         .set({
           status: 'fechada',
-          // Colunas legadas guardam o DINHEIRO (gaveta); o detalhe fica nos jsonb.
-          valorInformado: String(informadoPorForma['dinheiro'] ?? informado),
-          valorEsperado: String(esperadoPorForma['dinheiro'] ?? esperado),
-          diferenca: String(diferencaPorForma['dinheiro'] ?? diferenca),
+          // Colunas legadas guardam o DINHEIRO (gaveta); o detalhe fica nos jsonb. O dinheiro em branco fica sem contado e sem
+          // diferença (`null`), nunca R$ 0,00.
+          valorInformado: dinheiro?.contado == null ? null : paraReais(dinheiro.contado).toFixed(2),
+          valorEsperado: paraReais(dinheiro?.esperado ?? 0).toFixed(2),
+          diferenca: dinheiro?.diferenca == null ? null : paraReais(dinheiro.diferenca).toFixed(2),
           valoresInformados: informadoPorForma,
           esperadoPorForma,
           diferencaPorForma,
@@ -2083,7 +2158,8 @@ export class FinanceiroService {
         try {
           await tx.transaction(async (sp: any) =>
             this.gerarOcorrenciaDiferenca(sp, tenantId, atorId, s.id, {
-              esperado, informado, diferenca, diferencaPorForma, limite: paraReais(limiteCent),
+              esperado: esperadoContado, informado, diferenca, diferencaPorForma, limite: paraReais(limiteCent),
+              naoConferidas: naoConferidas.map((f) => f.rotulo),
             }),
           );
           ocorrenciaRegistrada = true;
@@ -2092,20 +2168,54 @@ export class FinanceiroService {
           this.logger.error(`caixa ${s.id}: a ocorrência da diferença de caixa não foi gravada (${e?.code ?? ''} ${e?.message ?? e})`);
         }
       }
-      return { row, formas, esperadoPorForma, informadoPorForma, diferencaPorForma, esperado, informado, diferenca, excedeu, fechouComPendencias, ocorrenciaRegistrada };
+      return {
+        row, ap, formas, esperadoPorForma, informadoPorForma, diferencaPorForma, esperado, esperadoContado, informado, diferenca, excedeu,
+        fechouComPendencias, ocorrenciaRegistrada, naoConferidas, recebidosOutroDia,
+      };
     });
-    const { row, formas, esperadoPorForma, informadoPorForma, diferencaPorForma, esperado, informado, diferenca, excedeu, fechouComPendencias, ocorrenciaRegistrada } = fechou;
+    const {
+      row, ap, formas, esperadoPorForma, informadoPorForma, diferencaPorForma, esperado, esperadoContado, informado, diferenca, excedeu,
+      fechouComPendencias, ocorrenciaRegistrada, naoConferidas, recebidosOutroDia,
+    } = fechou;
 
     await this.auditoria.registrar({
       tenantId,
       atorId,
-      atorPerfil: '',
+      atorPerfil,
       tipo: 'financeiro',
       acao: 'fechou_caixa',
+      unidadeId: s.unidadeId,
       entidadeTipo: 'caixa_sessao',
       entidadeId: s.id,
-      detalhe: { esperado, informado, diferenca, esperadoPorForma, informadoPorForma, diferencaPorForma },
+      detalhe: {
+        esperado, esperadoContado, informado, diferenca, esperadoPorForma, informadoPorForma, diferencaPorForma,
+        naoConferidas: naoConferidas.map((f) => f.chave),
+        recebidosOutroDia: { pedidos: recebidosOutroDia.pedidos, valor: paraReais(recebidosOutroDia.valor) },
+      },
     });
+    // A FORMA FECHADA SEM CONTAR na trilha, à parte (frente do caixa, 22/12/2026): quais, com o esperado de cada uma, e se a
+    // pessoa ESCOLHEU fechar assim na tela ("Fechar sem contar …") ou se o pedido chegou sem a escolha (a tela antiga, o
+    // Mister). Append-only, depois do commit, como o `fechou_caixa`.
+    if (naoConferidas.length) {
+      const escolhidas = new Set(semContarEscolhidas);
+      await this.auditoria.registrar({
+        tenantId,
+        atorId,
+        atorPerfil,
+        tipo: 'financeiro',
+        acao: 'fechou_caixa_sem_contar',
+        unidadeId: s.unidadeId,
+        entidadeTipo: 'caixa_sessao',
+        entidadeId: s.id,
+        detalhe: {
+          formas: naoConferidas,
+          escolhaExplicita: naoConferidas.every((f) => escolhidas.has(f.chave)),
+          origem: s.origem,
+          terminalId: s.terminalId ?? null,
+          turno: s.turnoNumero ?? null,
+        },
+      });
+    }
     if (fechouComPendencias) {
       await this.auditoria.registrar({
         tenantId,
@@ -2127,27 +2237,38 @@ export class FinanceiroService {
                coalesce(sum(case when categoria='suprimento' then valor else 0 end),0) as suprimentos
         from lancamento_caixa where sessao_id=${s.id}`);
       const mr = (mov.rows ?? mov)[0] ?? {};
-      const brl = (n: number) => Number(n || 0).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
+      // O PAPEL DO FECHAMENTO POR FORMA (frente do caixa, 22/12/2026): antes saía só o esperado de cada forma e o total — a
+      // diferença de −R$ 199 da loja-piloto não dizia que eram +R$ 1.007 no cartão, −R$ 632 no dinheiro e o Pix sem contar.
+      // Agora cada forma traz o esperado, o contado e a diferença, e a forma em branco sai "NAO CONFERIDO". É o mesmo
+      // comparativo que a tela de resultado mostra a quem fecha, só deste turno (V48): nenhum dado de outra loja ou turno.
       await this.producao.imprimirCupomCaixa(tenantId, s.unidadeId, dto.terminalId ?? null, 'fechamento', {
         tipoMovimento: 'FECHAMENTO DE CAIXA',
         operador,
         terminal,
         turno: (s as any).turnoNumero,
         aberturaValor: Number(s.valorAbertura),
-        totalPorForma: formas.map((f) => `${f}: ${brl(esperadoPorForma[f] ?? 0)}`),
+        porForma: ap.formas.map(emReais),
         sangriasTotal: Number(mr.sangrias) || 0,
         suprimentosTotal: Number(mr.suprimentos) || 0,
-        esperado,
+        esperado: esperadoContado,
         informado,
         diferenca,
+        naoConferidoValor: naoConferidas.length ? paraReais(ap.esperadoTotal - ap.esperadoContado) : null,
+        recebidosOutroDia: recebidosOutroDia.pedidos
+          ? { pedidos: recebidosOutroDia.pedidos, valor: paraReais(recebidosOutroDia.valor) }
+          : null,
       });
     } catch {
       /* impressão é best-effort */
     }
 
     return {
-      esperado, informado, diferenca,
+      esperado, esperadoContado, informado, diferenca,
       esperadoPorForma, informadoPorForma, diferencaPorForma,
+      // A forma em branco (frente do caixa, 22/12/2026): quais ficaram sem contar, com o esperado de cada uma.
+      naoConferidas,
+      // Os pedidos de dias anteriores recebidos neste turno (quantos e quanto entrou por eles).
+      recebidosOutroDia: { pedidos: recebidosOutroDia.pedidos, valor: paraReais(recebidosOutroDia.valor) },
       formas, alertou: excedeu, limite: paraReais(limiteCent),
       // A tela só diz "ocorrência registrada" com `true` (null = não precisou: a diferença ficou no limite).
       ocorrenciaRegistrada,
@@ -2179,8 +2300,10 @@ export class FinanceiroService {
       esperado: number;
       informado: number;
       diferenca: number;
-      diferencaPorForma: Record<string, number>;
+      diferencaPorForma: Record<string, number | null>;
       limite: number;
+      /** As formas que ficaram sem contar (o rótulo): a ocorrência diz quais, sem tratá-las como falta. */
+      naoConferidas?: string[];
     },
   ) {
     let [tipo] = await db
@@ -2194,9 +2317,10 @@ export class FinanceiroService {
         .returning();
     }
     const detalhe = Object.entries(info.diferencaPorForma)
-      .filter(([, v]) => Math.abs(Number(v)) > 0.001)
+      .filter(([, v]) => v !== null && Math.abs(Number(v)) > 0.001)
       .map(([f, v]) => `${f}: ${Number(v) >= 0 ? '+' : ''}R$ ${Number(v).toFixed(2)}`)
       .join(' · ');
+    const semContar = info.naoConferidas?.length ? ` Não conferido: ${info.naoConferidas.join(', ')}.` : '';
     await db.insert(ocorrencia).values({
       id: uuidDeChave('ocorrencia-diferenca-caixa', tenantId, sessaoId),
       tenantId,
@@ -2209,7 +2333,8 @@ export class FinanceiroService {
       descricao:
         `Diferença no fechamento de caixa: total R$ ${info.diferenca.toFixed(2)} ` +
         `(esperado R$ ${info.esperado.toFixed(2)}, contado R$ ${info.informado.toFixed(2)}).` +
-        (detalhe ? ` ${detalhe}` : ''),
+        (detalhe ? ` ${detalhe}` : '') +
+        semContar,
       setorId: null,
     }).onConflictDoNothing({ target: ocorrencia.id });
   }

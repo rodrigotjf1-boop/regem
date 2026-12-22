@@ -98,4 +98,156 @@ export default async function roteiroCaixaTurno({ nav, base, ok, foto, larguras 
     ok(erros.length === 0, `${w}: sem erro (${erros.join(' | ')})`);
     await ctx.close();
   }
+
+  // ── FRENTE DO CAIXA (22/12/2026): abrir num diálogo (com o aviso do turno anterior que fechou sem contar), os recebimentos de
+  //    pedidos de dias anteriores, a forma em BRANCO que pede "Fechar sem contar" e o resultado por forma em lista ──
+  const ANTERIOR = { id: 'cx-antes', turnoNumero: 2, fechadaEm: new Date(Date.now() - 5 * 3_600_000).toISOString(), naoConferidas: [{ chave: 'cartao', rotulo: 'Cartão' }, { chave: 'pix', rotulo: 'Pix' }] };
+  const FORMAS = [
+    { chave: 'dinheiro', rotulo: 'Dinheiro na gaveta' },
+    { chave: 'cartao', rotulo: 'Cartão (terminal)' },
+    { chave: 'pix', rotulo: 'Pix' },
+  ];
+  const RESULTADO = {
+    esperado: 2052, esperadoContado: 1478, informado: 1853, diferenca: 375,
+    esperadoPorForma: { cartao: 72.5, dinheiro: 1405.5, pix: 574 },
+    informadoPorForma: { cartao: 1079.5, dinheiro: 773.5, pix: null },
+    diferencaPorForma: { cartao: 1007, dinheiro: -632, pix: null },
+    naoConferidas: [{ chave: 'pix', rotulo: 'Pix', esperado: 574 }],
+    recebidosOutroDia: { pedidos: 105, valor: 4765.49 },
+    formas: ['cartao', 'dinheiro', 'pix'], alertou: true, limite: 5, ocorrenciaRegistrada: true, sessao: { id: 'cx-3' },
+  };
+  async function abrirFrente(w, h, fechado) {
+    const S = { abrir: [], fechar: [], caixa: fechado ? null : { ...caixa(3), formasParaContar: FORMAS, recebidosOutroDia: { pedidos: 105, valor: 4765.49 } } };
+    const ctx = await nav.newContext({ viewport: { width: w, height: h }, locale: 'pt-BR', timezoneId: 'America/Sao_Paulo', hasTouch: w < 900 });
+    await ctx.addInitScript((jwt) => localStorage.setItem('regen_token', jwt), TOKEN);
+    const page = await ctx.newPage();
+    const erros = [];
+    page.on('pageerror', (e) => erros.push(String(e?.message ?? e)));
+    page.on('dialog', (d) => {
+      erros.push(`janela do navegador: ${d.message()}`); // o prompt() do troco não pode voltar
+      void d.dismiss();
+    });
+    await page.route('**/socket.io/**', (r) => r.abort());
+    await page.route('**/api/v1/**', async (route) => {
+      const p = new URL(route.request().url()).pathname.replace(/^.*\/api\/v1/, '');
+      if (p === '/financeiro/caixa') return responder(route, S.caixa);
+      if (p === '/financeiro/caixa/anterior') return responder(route, ANTERIOR);
+      if (p === '/financeiro/caixa/abrir') {
+        S.abrir.push(JSON.parse(route.request().postData() || '{}'));
+        S.caixa = { ...caixa(0), formasParaContar: FORMAS, recebidosOutroDia: { pedidos: 0, valor: 0 } };
+        return responder(route, S.caixa);
+      }
+      if (p === '/financeiro/caixa/fechar') {
+        S.fechar.push(JSON.parse(route.request().postData() || '{}'));
+        return responder(route, RESULTADO);
+      }
+      if (p === '/financeiro/caixa/pendencias') return responder(route, { total: 0, pedidos: [] });
+      if (p === '/delivery/retirada') return responder(route, { pedidos: [], origensEmUso: {} });
+      if (p === '/financeiro/formas-pagamento') return responder(route, []);
+      return responder(route, {});
+    });
+    await page.goto(base + '/pdv/retirada');
+    if (fechado) await page.locator('main button:text-is("Abrir turno")').first().waitFor({ timeout: 20000 });
+    else await page.waitForSelector('text=Turno 03', { timeout: 20000 });
+    return { ctx, page, erros, S };
+  }
+  const dialogoDeAbrir = (page) => page.getByRole('dialog', { name: 'Abrir turno' });
+  async function abrirDialogo(page) {
+    await page.locator('main button:text-is("Abrir turno")').first().click();
+    await dialogoDeAbrir(page).waitFor({ timeout: 8000 });
+    await dialogoDeAbrir(page).getByText('fechou sem contar').waitFor({ timeout: 8000 });
+  }
+  async function contarComPixEmBranco(page) {
+    await page.locator('main button:text-is("Fechar turno")').first().click();
+    await page.waitForSelector('text=Fechar turno 03', { timeout: 8000 });
+    await page.fill('#caixa-fechar-0-dinheiro', '773.50');
+    await page.fill('#caixa-fechar-1-cartao', '1079.50');
+    await page.locator('button:text-is("Fechar turno")').last().click();
+    await page.waitForSelector('#caixa-sem-contar-titulo', { timeout: 8000 });
+  }
+
+  // o caixa fechado: "Abrir turno" abre o diálogo (nunca o prompt()), com o aviso do turno anterior; o troco conferido
+  {
+    const { ctx, page, erros, S } = await abrirFrente(1280, 900, true);
+    await abrirDialogo(page);
+    const d = await dialogoDeAbrir(page).innerText();
+    ok(/O turno 02 .*fechou sem contar: Cartão, Pix\./.test(umaLinha(d, 400)), `abrir: o aviso do turno anterior (${umaLinha(d, 220)})`);
+    ok(/lote da maquininha/.test(d) && /Pix recebido no turno anterior no extrato/.test(d) && /Conte o dinheiro que ficou na gaveta/.test(d), 'abrir: lembra a gaveta, o lote da maquininha e o Pix');
+    ok((await page.locator('#caixa-abertura-valor').evaluate((e) => e === document.activeElement)) === true, 'abrir: o foco no campo do troco');
+    await page.fill('#caixa-abertura-valor', 'abc');
+    await dialogoDeAbrir(page).locator('button:text-is("Abrir turno")').click();
+    await page.waitForTimeout(400);
+    ok(S.abrir.length === 0, 'abrir: o troco que não é valor não abre o turno');
+    await page.fill('#caixa-abertura-valor', '363');
+    await dialogoDeAbrir(page).locator('button:text-is("Abrir turno")').click();
+    await dialogoDeAbrir(page).waitFor({ state: 'detached', timeout: 8000 });
+    ok(S.abrir.length === 1 && S.abrir[0].valorAbertura === 363 && S.abrir[0].origem === 'pdv', `abrir: manda o troco conferido (${JSON.stringify(S.abrir)})`);
+    ok(erros.length === 0, `abrir: sem erro (${erros.join(' | ')})`);
+    await ctx.close();
+  }
+
+  // o turno aberto: os recebimentos de outro dia; o Pix em branco pede "Fechar sem contar Pix"; o resultado por forma
+  {
+    const { ctx, page, erros, S } = await abrirFrente(1280, 900, false);
+    const aviso = await page.locator('[data-recebidos-outro-dia]').innerText();
+    ok(/^105 recebimentos de pedidos de dias anteriores — R\$\s?4\.765,49$/.test(aviso.trim()), `turno: os recebimentos de outro dia (${aviso})`);
+    await contarComPixEmBranco(page);
+    ok(S.fechar.length === 0, 'fechar: com o Pix em branco, nada vai ao servidor antes da escolha');
+    const pergunta = await page.locator('[role="group"][aria-labelledby="caixa-sem-contar-titulo"]').innerText();
+    ok(/Pix ficou em branco\./.test(pergunta) && /Em branco não é zero/.test(pergunta) && /Se não houve nada, digite 0\./.test(pergunta), `fechar: a pergunta (${umaLinha(pergunta, 240)})`);
+    await page.locator('button:text-is("Fechar sem contar Pix")').click();
+    await page.waitForSelector('[aria-label="Comparativo do fechamento por forma de pagamento"]', { timeout: 8000 });
+    const corpo = S.fechar[0] ?? {};
+    ok(
+      corpo.valoresInformados?.dinheiro === 773.5 && corpo.valoresInformados?.cartao === 1079.5 && corpo.valoresInformados?.pix === null && JSON.stringify(corpo.fecharSemContar) === '["pix"]',
+      `fechar: o branco vai como null com a escolha (${JSON.stringify(corpo).slice(0, 200)})`,
+    );
+    const pix = await page.locator('li[data-forma="pix"]').innerText();
+    ok(/não conferido/.test(pix) && !/contado/.test(pix), `resultado: o Pix "não conferido", sem contado (${umaLinha(pix)})`);
+    const cartao = await page.locator('li[data-forma="cartao"]').innerText();
+    ok(/\+R\$\s?1\.007,00/.test(cartao), `resultado: a diferença do cartão (${umaLinha(cartao)})`);
+    const tela = await page.locator('main').innerText().catch(() => '');
+    const todo = `${tela}\n${await page.locator('body').innerText()}`;
+    ok(/Ficou sem contar: Pix/.test(todo) && /105 recebimentos de pedidos de dias anteriores — R\$\s?4\.765,49: entraram neste turno\./.test(todo), 'resultado: o não conferido e os recebimentos de outro dia');
+    await page.screenshot({ path: foto('1280-fechou-sem-contar.png') });
+    ok(erros.length === 0, `fechar: sem erro (${erros.join(' | ')})`);
+    await ctx.close();
+  }
+
+  // cada largura: o diálogo de abrir, a pergunta "Fechar sem contar" e o resultado, cada um aberto, sem barra lateral
+  for (const w of larguras) {
+    const h = w < 700 ? 820 : 900;
+    {
+      const { ctx, page, erros } = await abrirFrente(w, h, true);
+      await abrirDialogo(page);
+      const m = await medir(page);
+      ok(m.length === 0, `${w}: o diálogo de abrir sem barra lateral ${m.slice(0, 3).join(' | ')}`);
+      const caixaDoDialogo = await dialogoDeAbrir(page).boundingBox();
+      ok(!!caixaDoDialogo && caixaDoDialogo.x >= 0 && caixaDoDialogo.x + caixaDoDialogo.width <= w + 1, `${w}: o diálogo de abrir inteiro na largura`);
+      if (w === 375 || w === 1440) await page.screenshot({ path: foto(`${w}-abrir-turno.png`) });
+      ok(erros.length === 0, `${w}: abrir sem erro (${erros.join(' | ')})`);
+      await ctx.close();
+    }
+    {
+      const { ctx, page, erros } = await abrirFrente(w, h, false);
+      await contarComPixEmBranco(page);
+      const m1 = await medir(page);
+      ok(m1.length === 0, `${w}: a pergunta "Fechar sem contar" sem barra lateral ${m1.slice(0, 3).join(' | ')}`);
+      const botao = await page.locator('button:text-is("Fechar sem contar Pix")').boundingBox();
+      ok(!!botao && botao.x >= 0 && botao.x + botao.width <= w + 1, `${w}: o botão "Fechar sem contar Pix" inteiro na largura`);
+      if (w === 375 || w === 1440) await page.screenshot({ path: foto(`${w}-fechar-sem-contar.png`) });
+      await page.locator('button:text-is("Fechar sem contar Pix")').click();
+      await page.waitForSelector('[aria-label="Comparativo do fechamento por forma de pagamento"]', { timeout: 8000 });
+      const m2 = await medir(page);
+      ok(m2.length === 0, `${w}: o resultado por forma sem barra lateral ${m2.slice(0, 3).join(' | ')}`);
+      // nenhum texto vazando da sua caixa (V45): cada linha do comparativo cabe
+      const vaza = await page.$$eval('[aria-label="Comparativo do fechamento por forma de pagamento"] li *', (els) =>
+        els.filter((e) => e.scrollWidth > e.clientWidth + 1 && getComputedStyle(e).display !== 'inline').map((e) => e.textContent.trim().slice(0, 40)),
+      );
+      ok(vaza.length === 0, `${w}: nenhum texto do resultado vaza da caixa ${vaza.slice(0, 3).join(' | ')}`);
+      if (w === 375 || w === 1440) await page.screenshot({ path: foto(`${w}-resultado-por-forma.png`) });
+      ok(erros.length === 0, `${w}: fechar sem erro (${erros.join(' | ')})`);
+      await ctx.close();
+    }
+  }
 }

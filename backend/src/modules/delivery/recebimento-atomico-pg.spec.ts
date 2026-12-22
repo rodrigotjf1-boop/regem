@@ -214,4 +214,51 @@ descrever('o recebimento do pedido entra inteiro ou não entra (Postgres)', () =
     await servico().finalizar(x.t, null, x.pedido, { forma: 'dinheiro', valorRecebido: 0 });
     expect(await estado(x)).toMatchObject({ pago: true, lancamentos: [{ s: null, forma: 'online', v: 40 }] });
   });
+
+  // ── Frente do caixa (22/12/2026) ──────────────────────────────────────────────────────────────────────────────────────────
+
+  // O pedido #93 da loja-piloto: a retirada com total R$ 0,00 (tudo de cortesia) foi "cobrada e entregue" e o caixa ganhou
+  // R$ 28 — o valor da comanda, que ninguém pagou. O pedido de total zero não tem nada a receber: o lançamento da venda vai
+  // para o turno com R$ 0,00 (fica ligado a ele, como as outras vendas do turno), nunca com o valor da comanda.
+  it('#93: a retirada de total R$ 0,00 "cobrada e entregue" não lança valor nenhum no caixa', async () => {
+    const x = await montar({ origem: 'pdv', status: 'pronto', tipo: 'retirada', total: 0 });
+    await servico().entregarBalcao(x.t, null, x.pedido, null, { forma: 'dinheiro' });
+    expect((await q(`select status from pedido_externo where id = $1`, [x.pedido]))[0].status).toBe('concluido');
+    expect((await estado(x)).lancamentos).toEqual([{ s: x.sessao, forma: 'dinheiro', v: 0 }]);
+    const [soma] = await q(`select coalesce(sum(valor), 0)::float8 as v from lancamento_caixa where sessao_id = $1`, [x.sessao]);
+    expect(soma.v).toBe(0);
+  });
+
+  // A auditoria do "Cobrar e entregar" que lança no caixa: quem, o turno, a forma, o valor que entrou e se o pedido é de outro
+  // dia (as 105 retiradas de 11/12 a 20/12 entraram no turno de 21/12 sem registro de quem as cobrou).
+  it('"Cobrar e entregar" fica na auditoria com o turno, o valor e o dia do pedido (o de outro dia marcado)', async () => {
+    const auditados: any[] = [];
+    const comAuditoria = () => {
+      const s = servico();
+      s.auditoria = { registrar: async (e: any) => void auditados.push(e) };
+      return s;
+    };
+    const velho = await montar({ origem: 'pdv', status: 'pronto', tipo: 'retirada', total: 40 });
+    await q(`update pedido_externo set criado_em = now() - interval '3 days' where id = $1`, [velho.pedido]);
+    await comAuditoria().entregarBalcao(velho.t, null, velho.pedido, null, { forma: 'dinheiro', quem: { colaboradorId: null, nivel: 'execucao' } });
+    const doVelho = auditados.filter((a) => a.entidadeId === velho.pedido);
+    expect(doVelho).toEqual([
+      expect.objectContaining({
+        tenantId: velho.t,
+        atorPerfil: 'execucao',
+        acao: 'recebeu_pedido_no_caixa',
+        entidadeTipo: 'pedido_externo',
+        detalhe: expect.objectContaining({ sessaoId: velho.sessao, forma: 'dinheiro', valorNoTurno: 40, deOutroDia: true }),
+      }),
+    ]);
+    expect(doVelho[0].detalhe.diaDoPedido < doVelho[0].detalhe.diaDoTurno).toBe(true);
+    const hoje = await montar({ origem: 'pdv', status: 'pronto', tipo: 'retirada', total: 40 });
+    await comAuditoria().entregarBalcao(hoje.t, null, hoje.pedido, null, { forma: 'dinheiro' });
+    expect(auditados.find((a) => a.entidadeId === hoje.pedido)?.detalhe).toMatchObject({ valorNoTurno: 40, deOutroDia: false });
+    // O pedido já pago (nada a receber no balcão) não lança no caixa: não há o que auditar como recebimento.
+    const pago = await montar({ origem: 'pdv', status: 'pronto', tipo: 'retirada', total: 40 });
+    await q(`update pedido_externo set pago = true where id = $1`, [pago.pedido]);
+    await comAuditoria().entregarBalcao(pago.t, null, pago.pedido, null, {});
+    expect(auditados.find((a) => a.entidadeId === pago.pedido && a.acao === 'recebeu_pedido_no_caixa')).toBeUndefined();
+  });
 });

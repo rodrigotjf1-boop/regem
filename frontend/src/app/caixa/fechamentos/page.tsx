@@ -7,7 +7,7 @@ import { api, getCategoria, getToken } from '@/lib/api';
 import { baixarCsv } from '@/lib/csv';
 import { dataHoraNaLoja } from '@/lib/hoje-na-loja';
 import { soAMaisNova } from '@/lib/leitura-mais-nova';
-import { contadoDoTurno, diferencaDoTurno, esperadoDoTurno, situacaoDoTurno, temDiferencaNaForma } from '@/lib/diferenca-do-turno';
+import { contadoDoTurno, diferencaDoTurno, esperadoDoTurno, formasNaoConferidas, situacaoDoTurno, temDiferencaNaForma } from '@/lib/diferenca-do-turno';
 import { Shell } from '@/components/app-shell/shell';
 import { Button } from '@/components/ui/button';
 import { SkeletonList } from '@/components/ui/skeleton';
@@ -40,7 +40,9 @@ const quando = (iso: unknown) => dataHoraNaLoja(iso);
 const comSinal = (v: number) => `${v > 0 ? '+' : '−'}${brl(Math.abs(v))}`;
 /** As formas de pagamento em que a diferença não é zero, em ordem alfabética (o banco não guarda ordem). */
 const diferencasPorForma = (m: unknown): [string, number][] =>
-  Object.entries((m as Record<string, number>) ?? {})
+  Object.entries((m as Record<string, number | null>) ?? {})
+    // A forma não conferida (`null`) não é diferença: aparece à parte, como "não conferido" (frente do caixa, 22/12/2026).
+    .filter(([, v]) => v !== null && v !== undefined)
     .map(([f, v]) => [f, Number(v)] as [string, number])
     .filter(([, v]) => Math.abs(v) > 0.001)
     .sort(([a], [b]) => a.localeCompare(b, 'pt-BR'));
@@ -49,13 +51,23 @@ const SITUACOES: Situacao<any>[] = [
   { rotulo: 'Bateu', filtro: (r) => situacaoDoTurno(r) === 'bateu' },
   { rotulo: 'Faltou dinheiro', filtro: (r) => situacaoDoTurno(r) === 'faltou', tom: 'critico' },
   { rotulo: 'Sobrou dinheiro', filtro: (r) => situacaoDoTurno(r) === 'sobrou', tom: 'aviso' },
+  // A forma deixada em branco no fechamento (frente do caixa, 22/12/2026): o turno com alguma forma sem contar.
+  { rotulo: 'Com forma não conferida', filtro: (r) => formasNaoConferidas(r).length > 0, tom: 'aviso' },
 ];
 
-function SeloDiferenca({ valor, entreFormas = false }: { valor: number; entreFormas?: boolean }) {
-  // Total zero com formas trocadas (dinheiro +5, Pix −5) não é "bateu": o detalhe por forma aparece ao lado.
-  if (Math.abs(valor) < 0.005) return entreFormas ? <Selo tom="aviso">diferença entre formas</Selo> : <Selo tom="ok">bateu</Selo>;
+function SeloDiferenca({ valor, entreFormas = false, semContar = false }: { valor: number; entreFormas?: boolean; semContar?: boolean }) {
+  // Total zero com formas trocadas (dinheiro +5, Pix −5) não é "bateu": o detalhe por forma aparece ao lado. Nem o turno com
+  // forma sem contar: a diferença zero é só das formas contadas.
+  if (Math.abs(valor) < 0.005)
+    return entreFormas ? <Selo tom="aviso">diferença entre formas</Selo> : semContar ? <Selo tom="aviso">não conferido</Selo> : <Selo tom="ok">bateu</Selo>;
   return <Selo tom={valor < 0 ? 'critico' : 'aviso'}><span className="font-mono">{comSinal(valor)}</span></Selo>;
 }
+
+/** "não conferido: dinheiro, pix" — as formas que ficaram em branco no fechamento. */
+const textoNaoConferidas = (r: any): string => {
+  const f = formasNaoConferidas(r);
+  return f.length ? `não conferido: ${f.join(', ')}` : '';
+};
 
 export default function TurnosPage() {
   const router = useRouter();
@@ -145,7 +157,8 @@ export default function TurnosPage() {
   const exportar = () =>
     baixarCsv('turnos', linhas.map((r) => ({
       turno: numero(r), origem: origemDe(r), operador: r.operador ?? '', 'fechado em': quando(r.fechadaEm),
-      abertura: Number(r.valorAbertura || 0), esperado: esperado(r), contado: contado(r), diferenca: dif(r), observacao: r.obs ?? '',
+      abertura: Number(r.valorAbertura || 0), esperado: esperado(r), contado: contado(r), diferenca: dif(r),
+      'nao conferido': formasNaoConferidas(r).join(', '), observacao: r.obs ?? '',
     })));
 
   return (
@@ -191,10 +204,12 @@ export default function TurnosPage() {
                     titulo: 'Diferença',
                     celula: (r) => {
                       const formas = diferencasPorForma(r.diferencaPorForma);
+                      const semContar = textoNaoConferidas(r);
                       return (
                         <>
-                          <SeloDiferenca valor={dif(r)} entreFormas={temDiferencaNaForma(r)} />
+                          <SeloDiferenca valor={dif(r)} entreFormas={temDiferencaNaForma(r)} semContar={!!semContar} />
                           {formas.length > 0 && <span className={`mt-0.5 block text-xs ${texto2}`}>{formas.map(([f, v]) => `${f} ${comSinal(v)}`).join(' · ')}</span>}
+                          {semContar && <span className="mt-0.5 block text-xs font-semibold text-warn">{semContar}</span>}
                         </>
                       );
                     },
@@ -238,12 +253,35 @@ export default function TurnosPage() {
               { rotulo: 'Abertura', valor: brl(vendo.valorAbertura) },
               { rotulo: 'Esperado', valor: brl(esperado(vendo)) },
               { rotulo: 'Contado', valor: brl(contado(vendo)) },
-              { rotulo: 'Diferença', valor: <SeloDiferenca valor={dif(vendo)} entreFormas={temDiferencaNaForma(vendo)} /> },
+              { rotulo: 'Diferença', valor: <SeloDiferenca valor={dif(vendo)} entreFormas={temDiferencaNaForma(vendo)} semContar={formasNaoConferidas(vendo).length > 0} /> },
             ]} />
+            {formasNaoConferidas(vendo).length > 0 && (
+              <div role="note" className="rounded-md border-l-4 border-l-warn bg-warn/10 px-3 py-2">
+                <p className="font-semibold">Ficou sem contar: {formasNaoConferidas(vendo).join(', ')}</p>
+                <p className={`mt-0.5 text-xs ${texto2}`}>
+                  Quem fechou deixou em branco. O contado e a diferença acima são só das formas contadas; o esperado de cada forma sem contar
+                  está abaixo.
+                </p>
+                <ul className="mt-1 space-y-0.5">
+                  {formasNaoConferidas(vendo).map((f) => (
+                    <li key={f} className="flex flex-wrap items-baseline justify-between gap-x-3">
+                      <span>{f}</span>
+                      <span className="font-mono">esperado {brl(vendo.esperadoPorForma?.[f] ?? 0)}</span>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
             <div className="space-y-1.5">
               <p className={`text-xs font-bold ${texto2}`}>Diferença por forma de pagamento</p>
               {diferencasPorForma(vendo.diferencaPorForma).length === 0 ? (
-                <p className={texto2}>{Math.abs(dif(vendo)) < 0.005 ? 'Todas as formas bateram com o esperado.' : 'Este fechamento não guardou a diferença separada por forma de pagamento.'}</p>
+                <p className={texto2}>
+                  {formasNaoConferidas(vendo).length > 0
+                    ? 'Nenhuma diferença nas formas contadas.'
+                    : Math.abs(dif(vendo)) < 0.005
+                      ? 'Todas as formas bateram com o esperado.'
+                      : 'Este fechamento não guardou a diferença separada por forma de pagamento.'}
+                </p>
               ) : (
                 <dl className="divide-y divide-border rounded-md border border-border">
                   {diferencasPorForma(vendo.diferencaPorForma).map(([f, v]) => (

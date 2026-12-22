@@ -93,12 +93,17 @@ const CUPOM_MOCK: Record<string, string[]> = {
   turno: ['Turno 1'],
   terminal: ['PDV Caixa 1'],
   aberturaValor: ['Abertura: R$ 150,00'],
-  totalPorForma: ['Dinheiro: R$ 500,00', 'Cartao: R$ 800,00', 'Pix: R$ 300,00'],
+  totalPorForma: [
+    'Dinheiro:', '  Esperado: R$ 500,00', '  Contado: R$ 490,00', '  Diferenca: -R$ 10,00',
+    'Cartão:', '  Esperado: R$ 800,00', '  Contado: R$ 800,00', '  Diferenca: R$ 0,00',
+    'Pix:', '  Esperado: R$ 300,00', '  NAO CONFERIDO',
+  ],
+  recebidosOutroDia: ['Pedidos de dias anteriores:', '2 recebidos - R$ 84,50'],
   sangriasTotal: ['Sangrias: -R$ 200,00'],
   suprimentosTotal: ['Suprimentos: +R$ 50,00'],
-  esperado: ['Esperado: R$ 1.300,00'],
-  informado: ['Informado: R$ 1.290,00'],
-  diferenca: ['Diferenca: -R$ 10,00'],
+  esperado: ['Esperado contado: R$ 1.300,00'],
+  informado: ['Contado: R$ 1.290,00'],
+  diferenca: ['Diferenca: -R$ 10,00', 'Nao conferido: R$ 300,00'],
   assinatura: ['______________________'],
 };
 

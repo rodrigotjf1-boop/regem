@@ -934,8 +934,12 @@ export class MisterAcoesService implements OnModuleInit {
         if (depois <= antes) return { feita: false, texto: 'a sangria não apareceu no caixa. Confira no relatório de turnos.' };
         return { feita: true, texto: `Lancei a sangria de R$ ${x.valor.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} no ${x.nomeDoCaixa.replace(/^o /, '')}.${papel}` };
       }
+      // Em branco não é zero (frente do caixa, 22/12/2026): o que a pessoa não contou fica NÃO CONFERIDO, e a escolha de fechar
+      // sem contar vai explícita — as formas da contagem do turno (as mesmas da tela), menos o dinheiro quando ele foi contado.
+      const formasDoTurno = (await this.financeiro.formasParaContar(p.tenantId, x.sessaoId)).map((f) => f.chave);
       await this.financeiro.fecharSessao(p.tenantId, quem, e.nivel, {
         valoresInformados: x.semContagem ? {} : { dinheiro: x.dinheiroContado as number },
+        fecharSemContar: x.semContagem ? formasDoTurno : formasDoTurno.filter((f) => f !== 'dinheiro'),
         obs: `Fechado pelo Mister (WhatsApp)${x.semContagem ? ', sem contagem' : ''}${x.motivo ? `: ${x.motivo}` : ''}`.slice(0, 300),
         origem: x.caixa === 'delivery' ? 'delivery' : 'pdv',
         terminalId: x.terminalId,
@@ -945,7 +949,10 @@ export class MisterAcoesService implements OnModuleInit {
       });
       const [fim] = linhas(await this.db.execute(sql`select status from caixa_sessao where id = ${x.sessaoId}::uuid`));
       if (fim?.status !== 'fechada') return { feita: false, texto: 'o caixa não ficou fechado. Confira no PDV.' };
-      return { feita: true, texto: `Fechei ${x.nomeDoCaixa}${x.semContagem ? ', sem contagem' : ''}. A diferença, se houver, está no relatório de turnos.` };
+      return {
+        feita: true,
+        texto: `Fechei ${x.nomeDoCaixa}${x.semContagem ? ', sem contagem: as formas ficaram como não conferidas' : ''}. A diferença, se houver, está no relatório de turnos.`,
+      };
     } catch (err: any) {
       return { feita: false, texto: TEXTOS_DAS_ACOES.recusado(motivo(err)) };
     }

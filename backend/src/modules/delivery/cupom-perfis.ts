@@ -181,7 +181,8 @@ export const CAMPOS_CATALOGO: { key: string; label: string; grupo: GrupoPerfil }
   { key: 'turno', label: 'Turno', grupo: 'caixa' },
   { key: 'terminal', label: 'Terminal / PDV', grupo: 'caixa' },
   { key: 'aberturaValor', label: 'Valor de abertura', grupo: 'caixa' },
-  { key: 'totalPorForma', label: 'Totais por forma de pagamento', grupo: 'caixa' },
+  { key: 'totalPorForma', label: 'Por forma de pagamento (esperado, contado e diferença)', grupo: 'caixa' },
+  { key: 'recebidosOutroDia', label: 'Pedidos de dias anteriores recebidos no turno', grupo: 'caixa' },
   { key: 'sangriasTotal', label: 'Total de sangrias', grupo: 'caixa' },
   { key: 'suprimentosTotal', label: 'Total de suprimentos', grupo: 'caixa' },
   { key: 'esperado', label: 'Valor esperado', grupo: 'caixa' },
@@ -407,7 +408,7 @@ const SUPRIMENTO: PerfilCupom = {
 const FECHAMENTO: PerfilCupom = {
   id: 'fechamento',
   nome: 'Caixa — fechamento',
-  descricao: 'Resumo do fechamento do caixa: esperado × informado por forma.',
+  descricao: 'Resumo do fechamento do caixa: esperado, contado e diferença por forma (a forma em branco sai "não conferido").',
   grupo: 'caixa',
   campos: [
     C('nomeLoja', 'Nome da loja', { negrito: true, alinhamento: 'centro' }),
@@ -417,12 +418,15 @@ const FECHAMENTO: PerfilCupom = {
     C('turno', 'Turno'),
     C('operador', 'Operador'),
     C('aberturaValor', 'Valor de abertura'),
-    C('totalPorForma', 'Totais por forma de pagamento', { fixo: true }),
+    C('totalPorForma', 'Por forma de pagamento (esperado, contado e diferença)', { fixo: true }),
+    // Os pedidos de dias anteriores recebidos no turno (frente do caixa, 22/12/2026): o perfil personalizado ganha o campo
+    // logo depois do "por forma" (`perfilEfetivo`).
+    C('recebidosOutroDia', 'Pedidos de dias anteriores recebidos no turno'),
     C('sangriasTotal', 'Total de sangrias'),
     C('suprimentosTotal', 'Total de suprimentos'),
-    C('esperado', 'Valor esperado', { negrito: true }),
-    C('informado', 'Valor informado'),
-    C('diferenca', 'Diferença', { negrito: true }),
+    C('esperado', 'Valor esperado (das formas contadas)', { negrito: true }),
+    C('informado', 'Valor contado'),
+    C('diferenca', 'Diferença (e o não conferido)', { negrito: true }),
     C('assinatura', 'Linha de assinatura', { alinhamento: 'centro' }),
   ],
 };

@@ -27,21 +27,43 @@ export const diferencaDoTurno = (r: TurnoFechado): number => somaPorForma(r.dife
 /** O esperado do turno em centavos (todas as formas, com a abertura no dinheiro). */
 export const esperadoDoTurno = (r: TurnoFechado): number => somaPorForma(r.esperadoPorForma) ?? centavos(r.valorEsperado);
 
-/** O contado do turno em centavos (todas as formas). */
+/**
+ * O contado do turno em centavos: o esperado + a diferença de cada forma CONTADA. A forma não conferida (a diferença `null`,
+ * em branco no fechamento — frente do caixa, 22/12/2026) não entra: somar o esperado dela inflava o contado com um dinheiro
+ * que ninguém contou.
+ */
 export function contadoDoTurno(r: TurnoFechado): number {
-  const e = somaPorForma(r.esperadoPorForma);
-  const d = somaPorForma(r.diferencaPorForma);
-  return e != null && d != null ? e + d : centavos(r.valorInformado);
+  const esp = r.esperadoPorForma && typeof r.esperadoPorForma === 'object' ? (r.esperadoPorForma as Record<string, unknown>) : null;
+  const dif = r.diferencaPorForma && typeof r.diferencaPorForma === 'object' ? (r.diferencaPorForma as Record<string, unknown>) : null;
+  if (!esp || !dif || !Object.keys(dif).length) return centavos(r.valorInformado);
+  return Object.entries(dif)
+    .filter(([, d]) => d !== null && d !== undefined)
+    .reduce<number>((s, [f, d]) => s + centavos(esp[f]) + centavos(d), 0);
 }
 
-/** Alguma forma com diferença — mesmo quando as diferenças se compensam no total (dinheiro +5, cartão −5). */
-export const temDiferencaNaForma = (r: TurnoFechado): boolean =>
-  Object.values((r.diferencaPorForma as Record<string, unknown> | null) ?? {}).some((v) => centavos(v) !== 0);
+/**
+ * As formas que ficaram SEM CONTAR no fechamento (a diferença `null`), em ordem alfabética. O fechamento de antes de
+ * 22/12/2026 gravava o branco como zero: nele a lista sai vazia.
+ */
+export const formasNaoConferidas = (r: TurnoFechado): string[] =>
+  Object.entries((r.diferencaPorForma as Record<string, unknown> | null) ?? {})
+    .filter(([, v]) => v === null)
+    .map(([f]) => f)
+    .sort((a, b) => a.localeCompare(b, 'pt-BR'));
 
-/** A situação do turno: "bateu" só quando NENHUMA forma tem diferença; o total decide entre faltou e sobrou. */
-export function situacaoDoTurno(r: TurnoFechado): 'bateu' | 'faltou' | 'sobrou' | 'entre-formas' {
+/** Alguma forma com diferença — mesmo quando as diferenças se compensam no total (dinheiro +5, cartão −5). A não conferida não conta. */
+export const temDiferencaNaForma = (r: TurnoFechado): boolean =>
+  Object.values((r.diferencaPorForma as Record<string, unknown> | null) ?? {}).some((v) => v !== null && centavos(v) !== 0);
+
+/**
+ * A situação do turno: "bateu" só quando NENHUMA forma tem diferença e todas foram contadas; o total decide entre faltou e
+ * sobrou. Sem diferença nas contadas e com alguma forma em branco: "nao-conferido" — nunca "bateu" (o turno fechado sem
+ * contar nada dava diferença zero).
+ */
+export function situacaoDoTurno(r: TurnoFechado): 'bateu' | 'faltou' | 'sobrou' | 'entre-formas' | 'nao-conferido' {
   const d = diferencaDoTurno(r);
   if (d < 0) return 'faltou';
   if (d > 0) return 'sobrou';
-  return temDiferencaNaForma(r) ? 'entre-formas' : 'bateu';
+  if (temDiferencaNaForma(r)) return 'entre-formas';
+  return formasNaoConferidas(r).length ? 'nao-conferido' : 'bateu';
 }

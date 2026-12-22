@@ -19,6 +19,7 @@ import { avisarTotemMudou } from '@/components/pdv/totem-a-pagar-dados';
 import { aguardaAgendado, esperaPagamentoOnline, horaDe } from '@/lib/agendado-aguarda';
 import { textoDoTelefone } from '@/lib/telefone-do-pedido';
 import { lerComAbaVisivel } from '@/lib/leitura-com-aba-visivel';
+import { hojeNaLoja } from '@/lib/hoje-na-loja';
 
 /* "Cheguei" na retirada (mig 354): o pedido que ainda espera o cliente e já tem a chegada dele. */
 const esperandoCliente = (p: any) => !!p?.chegada && p.status !== 'concluido' && p.status !== 'cancelado';
@@ -35,6 +36,14 @@ const dataHora = (d?: string) =>
         day: '2-digit', month: '2-digit', year: '2-digit', hour: '2-digit', minute: '2-digit',
       })
     : '—';
+/** O dia (AAAA-MM-DD) de um instante no fuso da loja; sem instante, ou inválido: null. */
+function diaNaLoja(instante: unknown): string | null {
+  if (instante == null || instante === '') return null;
+  const d = new Date(String(instante));
+  return Number.isNaN(d.getTime()) ? null : hojeNaLoja(d);
+}
+/** "2026-12-15" → "15/12". */
+const diaEMes = (dia: string) => `${dia.slice(8, 10)}/${dia.slice(5, 7)}`;
 
 const CANAL_LABEL: Record<string, string> = {
   ifood: 'iFood', cardapio: 'Cardápio', cardapio_web: 'Cardápio Web', anotaai: 'Anota Aí',
@@ -373,6 +382,7 @@ export default function RetiradaPage() {
           pedido={cobrar}
           formas={formas}
           temCaixa={!!caixa}
+          caixaAbertaEm={caixa?.abertaEm ?? null}
           modo={cobrarModo}
           onClose={() => setCobrar(null)}
           onDone={async () => {
@@ -597,12 +607,19 @@ function PedidoCard({
 // modo='entregar' cobra + entrega (conclui); modo='receber' (totem após pagamento)
 // cobra e manda pra produção — o "Entregar" (já pago) conclui depois.
 function CobrarModal({
-  pedido, formas, temCaixa, modo = 'entregar', onClose, onDone,
+  pedido, formas, temCaixa, caixaAbertaEm = null, modo = 'entregar', onClose, onDone,
 }: {
-  pedido: any; formas: any[]; temCaixa: boolean; modo?: 'entregar' | 'receber';
+  pedido: any; formas: any[]; temCaixa: boolean; caixaAbertaEm?: string | null; modo?: 'entregar' | 'receber';
   onClose: () => void; onDone: () => void;
 }) {
   const [busy, setBusy] = useState(false);
+  // O pedido de OUTRO DIA (frente do caixa, 22/12/2026): em 21/12, 105 retiradas do Anota AI de 11/12 a 20/12, paradas em
+  // Retirada, foram cobradas uma a uma no turno aberto — R$ 4.765,49 entraram no caixa de 21/12 sem ninguém perceber. Antes
+  // de lançar, a tela diz de que dia é o pedido e que o valor entra no turno de agora (a mesma régua do servidor: o dia do
+  // pedido — o agendado pelo dia marcado — contra o dia em que o turno abriu, no fuso da loja).
+  const diaDoPedido = diaNaLoja(pedido.agendamento ?? pedido.criadoEm);
+  const diaDoTurno = diaNaLoja(caixaAbertaEm) ?? hojeNaLoja();
+  const deOutroDia = !!diaDoPedido && diaDoPedido < diaDoTurno;
   const opcoes = formas.length
     ? formas.map((f) => f.nome || f.tipo).filter(Boolean)
     : ['Dinheiro', 'Pix', 'Crédito', 'Débito'];
@@ -657,6 +674,12 @@ function CobrarModal({
       {!temCaixa && (
         <p className="mt-2 rounded-lg bg-danger/10 p-2 text-xs text-danger">
           Abra o caixa do PDV antes de cobrar.
+        </p>
+      )}
+      {temCaixa && deOutroDia && diaDoPedido && (
+        <p role="alert" data-pedido-de-outro-dia className="mt-2 rounded-lg border border-warn/40 bg-warn/10 p-2 text-xs">
+          <b>Este pedido é de {diaEMes(diaDoPedido)}</b>; o valor entra no caixa de agora (turno aberto em {diaEMes(diaDoTurno)}). Se ele já foi
+          pago em outro turno, não cobre de novo: fale com o gerente.
         </p>
       )}
       <SplitPagamento

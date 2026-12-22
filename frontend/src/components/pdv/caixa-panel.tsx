@@ -19,6 +19,8 @@ import { AgendadosDoTurno } from '@/components/pdv/agendados-do-turno';
 import { AcertoGaveta } from '@/components/delivery/acerto-gaveta';
 import { avisoDoFecharTurno } from '@/lib/acerto-entregador';
 import { soAMaisNova } from '@/lib/leitura-mais-nova';
+import { dataHoraNaLoja } from '@/lib/hoje-na-loja';
+import { Dialogo } from '@/components/ui/sobreposto';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 const brl = (n: number) =>
@@ -26,6 +28,23 @@ const brl = (n: number) =>
 
 // Painel de caixa/turno: abrir · sangria · suprimento · fechar (cego).
 // O turno pertence ao operador que abriu (o backend trava sangria/fecho).
+/** "105 recebimentos de pedidos de dias anteriores — R$ 4.765,49" (o valor só quando o servidor o manda). */
+function textoRecebidosOutroDia(r: { pedidos?: number; valor?: number | null } | null | undefined): string {
+  const n = Number(r?.pedidos) || 0;
+  const base = `${n} ${n === 1 ? 'recebimento de pedido de dia anterior' : 'recebimentos de pedidos de dias anteriores'}`;
+  return r?.valor != null ? `${base} — ${brl(Number(r.valor))}` : base;
+}
+
+/** O nome curto de cada forma (o do servidor, `rotuloDaFormaDoCaixa`); a forma própria da loja segue como veio. */
+const ROTULO_CURTO: Record<string, string> = { dinheiro: 'Dinheiro', cartao: 'Cartão', pix: 'Pix', vr: 'Vale-refeição', online: 'Pago online' };
+const rotuloCurto = (chave: string, rotulo?: string) => ROTULO_CURTO[chave] ?? rotulo ?? chave;
+
+/** "Cartão e Pix"; "Dinheiro, Cartão e Pix". */
+function listaDeRotulos(formas: { chave: string; rotulo: string }[]): string {
+  const r = formas.map((f) => rotuloCurto(f.chave, f.rotulo));
+  return r.length <= 1 ? r.join('') : `${r.slice(0, -1).join(', ')} e ${r[r.length - 1]}`;
+}
+
 /** As formas da contagem quando o servidor (versão antiga, no servidor da loja) não manda `formasParaContar`. */
 const FORMAS_PARA_CONTAR = [
   { chave: 'dinheiro', rotulo: 'Dinheiro na gaveta' },
@@ -68,6 +87,18 @@ export function CaixaPanel({
   const [informados, setInformados] = useState<Record<string, string>>({ dinheiro: '', cartao: '', pix: '' });
   const [obs, setObs] = useState('');
   const [resultado, setResultado] = useState<any>(null);
+  // EM BRANCO NÃO É ZERO (frente do caixa, 22/12/2026): a forma deixada em branco pede a escolha "Fechar sem contar …" antes de
+  // fechar — ela fica NÃO CONFERIDA no fechamento (o servidor não a trata como R$ 0,00). As formas em branco da pergunta aberta.
+  const [semContar, setSemContar] = useState<{ chave: string; rotulo: string }[] | null>(null);
+  // ABRIR O TURNO num diálogo de verdade (frente do caixa, 22/12/2026), no lugar da caixinha de texto do navegador: o troco e, se o turno anterior
+  // fechou sem contar alguma forma, o aviso para contar a gaveta e conferir o lote da maquininha e o Pix dele.
+  const [abrindo, setAbrindo] = useState(false);
+  const [aberturaValor, setAberturaValor] = useState('');
+  // O turno anterior: `undefined` = lendo; `null` = nenhum (ou todas contadas); `false` = não deu para ler (V37).
+  const [anterior, setAnterior] = useState<
+    { turnoNumero: number | null; fechadaEm: string | null; naoConferidas: { chave: string; rotulo: string }[] } | null | false | undefined
+  >(undefined);
+  const lerAnterior = useRef(soAMaisNova()).current;
   // Antes da contagem: pedidos do turno que ainda não foram baixados (entregas no delivery,
   // retiradas no balcão). `pend` com pedidos = a tela mostra o passo das pendências.
   const router = useRouter();
@@ -161,6 +192,7 @@ export function CaixaPanel({
     fecharIntencao.current = novaIntencao(caixa?.id, uuid);
     setPend(null);
     setJustificativa('');
+    setSemContar(null);
     setFechar(true);
     setConferindo(true);
     setNaRua(null);
@@ -186,17 +218,32 @@ export function CaixaPanel({
     if (origem !== 'delivery') router.push('/pdv/retirada');
   }
 
-  async function abrir() {
-    const v = prompt('Valor de abertura (troco inicial) do caixa:', '0');
-    if (v === null) return;
+  /** Lê o turno anterior para o aviso do diálogo de abrir (só as formas sem contar, nenhum valor). */
+  function lerTurnoAnterior() {
+    setAnterior(undefined);
+    void lerAnterior(
+      () => api.caixaAnterior(origem),
+      (r) => setAnterior(r && Array.isArray(r.naoConferidas) && r.naoConferidas.length ? r : null),
+      () => setAnterior(false),
+    );
+  }
+
+  function abrir() {
+    setAberturaValor('');
+    setAbrindo(true);
+    lerTurnoAnterior();
+  }
+
+  async function confirmarAbertura() {
     // "1.200,00" é R$ 1.200,00 — antes virava R$ 0,00 calado (C-05). Vazio ou texto que não é valor: não abre.
-    const valorAbertura = lerValorDigitado(v);
+    const valorAbertura = lerValorDigitado(aberturaValor);
     if (!valorDigitadoValido(valorAbertura))
-      return toast.error('Valor de abertura inválido. Digite só o valor, como 150 ou 1.200,00 (0 se não houver troco).');
+      return toast.error('Informe quanto há na gaveta, como 150 ou 1.200,00 (0 se não houver troco).');
     setBusy(true);
     try {
       await api.abrirCaixa({ valorAbertura, origem });
       toast.success(`Turno aberto com ${brl(valorAbertura)} de troco.`);
+      setAbrindo(false);
       onChange();
     } catch (e) {
       toast.error(e instanceof Error ? e.message : 'Erro ao abrir o caixa');
@@ -278,16 +325,36 @@ export function CaixaPanel({
     void confirmarMov();
   }
 
-  async function confirmarFechar() {
+  /** As formas que a contagem pede: as do servidor (`formasParaContar`) ou as três de sempre (servidor antigo da loja). */
+  const formasDaContagem = (): { chave: string; rotulo: string }[] =>
+    (caixa?.formasParaContar as { chave: string; rotulo: string }[] | undefined) ?? FORMAS_PARA_CONTAR;
+
+  /**
+   * "Fechar turno": confere os campos; com alguma forma em BRANCO, pergunta antes ("Fechar sem contar …") — em branco não é zero
+   * (frente do caixa, 22/12/2026). `semContarEscolhidas` = a resposta da pergunta: as formas que a pessoa decidiu não contar.
+   */
+  async function confirmarFechar(semContarEscolhidas?: string[]) {
     // O contado que não é valor ("1.200,50" lido como NaN) era DESCARTADO e a forma contava zero no fechamento (C-05):
     // agora a contagem não sai com um campo ilegível — a pessoa corrige antes.
-    const valoresInformados: Record<string, number> = {};
-    for (const [k, v] of Object.entries(informados)) {
-      const n = lerValorDigitado(v);
-      if (n === null) continue;
-      if (!valorDigitadoValido(n)) return toast.error(`O valor contado em "${k}" não é um valor válido. Digite como 150 ou 1.200,50.`);
-      valoresInformados[k] = n;
+    const valoresInformados: Record<string, number | null> = {};
+    const emBranco: { chave: string; rotulo: string }[] = [];
+    for (const f of formasDaContagem()) {
+      const n = lerValorDigitado(informados[f.chave] ?? '');
+      if (n === null) {
+        // Em branco: vai como `null` (não conferida), nunca como zero.
+        valoresInformados[f.chave] = null;
+        emBranco.push(f);
+        continue;
+      }
+      if (!valorDigitadoValido(n)) return toast.error(`O valor contado em "${f.rotulo}" não é um valor válido. Digite como 150 ou 1.200,50.`);
+      valoresInformados[f.chave] = n;
     }
+    // Forma em branco sem a escolha explícita: a tela pergunta e só fecha com "Fechar sem contar …".
+    if (emBranco.length && !semContarEscolhidas) {
+      setSemContar(emBranco);
+      return;
+    }
+    setSemContar(null);
     // A contagem é do turno de quando ela começou (FIN-R2-01): a do turno A não fecha o B.
     const intencao = fecharIntencao.current;
     if (!intencaoValeParaOTurno(intencao, caixa?.id)) {
@@ -299,6 +366,8 @@ export function CaixaPanel({
     try {
       const r: any = await api.fecharCaixa({
         valoresInformados,
+        // As formas que a pessoa escolheu fechar sem contar: o servidor grava a escolha na auditoria.
+        ...(emBranco.length ? { fecharSemContar: semContarEscolhidas ?? emBranco.map((f) => f.chave) } : {}),
         obs: obs.trim() || undefined,
         origem,
         // O turno de quando a contagem começou: ela não fecha outro (a confirmação atrasada de outra aba — PDV-C-03, FIN-R2-01).
@@ -326,6 +395,7 @@ export function CaixaPanel({
   function encerrarConferencia() {
     setFechar(false);
     setResultado(null);
+    setSemContar(null);
     setInformados({ dinheiro: '', cartao: '', pix: '' });
     setObs('');
     setPend(null);
@@ -335,15 +405,82 @@ export function CaixaPanel({
 
   // ----- Caixa fechado: CTA de abrir turno -----
   if (!caixa) {
+    const turnoAnterior = anterior ? String(anterior.turnoNumero ?? '').padStart(2, '0') : '';
     return (
-      <div className={embedded
-        ? 'flex flex-wrap items-center gap-2'
-        : 'mb-4 flex flex-wrap items-center gap-3 rounded-lg border border-warn/40 bg-warn/10 px-4 py-3'}>
-        <span className="text-sm font-semibold text-warn">⚠️ {avisoVazio}</span>
-        <Button type="button" size="sm" onClick={abrir} disabled={busy} className={`ml-auto ${embedded ? 'h-8 text-sm' : ''}`}>
-          {busy ? 'Abrindo…' : 'Abrir turno'}
-        </Button>
-      </div>
+      <>
+        <div className={embedded
+          ? 'flex flex-wrap items-center gap-2'
+          : 'mb-4 flex flex-wrap items-center gap-3 rounded-lg border border-warn/40 bg-warn/10 px-4 py-3'}>
+          <span className="text-sm font-semibold text-warn">⚠️ {avisoVazio}</span>
+          <Button type="button" size="sm" onClick={abrir} disabled={busy} className={`ml-auto ${embedded ? 'h-8 text-sm' : ''}`}>
+            {busy ? 'Abrindo…' : 'Abrir turno'}
+          </Button>
+        </div>
+
+        {/* O diálogo de abrir (frente do caixa, 22/12/2026): o troco conferido e, depois de um fechamento sem contagem, o aviso. */}
+        {abrindo && (
+          <Dialogo
+            titulo="Abrir turno"
+            aoFechar={() => { if (!busy) setAbrindo(false); }}
+            fecharNoFundo={false}
+            largura="sm"
+            rodape={
+              <>
+                <Button type="button" variant="outline" onClick={() => setAbrindo(false)} disabled={busy}>Cancelar</Button>
+                <Button type="button" onClick={() => void confirmarAbertura()} disabled={busy}>{busy ? 'Abrindo…' : 'Abrir turno'}</Button>
+              </>
+            }
+          >
+            <div className="space-y-3 text-sm">
+              {anterior === undefined && (
+                <p role="status" className="text-xs text-muted-foreground">Conferindo o fechamento do turno anterior…</p>
+              )}
+              {anterior && (
+                <div role="note" className="rounded-md border border-warn/40 bg-warn/10 px-3 py-2">
+                  <p className="font-semibold">
+                    O turno {turnoAnterior}
+                    {anterior.fechadaEm ? ` (fechado em ${dataHoraNaLoja(anterior.fechadaEm)})` : ''} fechou sem contar:{' '}
+                    {anterior.naoConferidas.map((f) => f.rotulo).join(', ')}.
+                  </p>
+                  <ul className="mt-1 list-disc space-y-0.5 pl-5 text-xs">
+                    <li>Conte o dinheiro que ficou na gaveta e informe abaixo — é o troco deste turno.</li>
+                    {anterior.naoConferidas.some((f) => f.chave === 'cartao') && (
+                      <li>Confira o lote da maquininha (o fechamento do cartão) do turno anterior.</li>
+                    )}
+                    {anterior.naoConferidas.some((f) => f.chave === 'pix') && (
+                      <li>Confira o Pix recebido no turno anterior no extrato da conta.</li>
+                    )}
+                    {anterior.naoConferidas
+                      .filter((f) => !['dinheiro', 'cartao', 'pix'].includes(f.chave))
+                      .map((f) => (
+                        <li key={f.chave}>Confira o que entrou em {f.rotulo} no turno anterior.</li>
+                      ))}
+                  </ul>
+                </div>
+              )}
+              {anterior === false && (
+                <div role="note" className="rounded-md border border-warn/40 bg-warn/10 px-3 py-2 text-xs">
+                  <p className="font-semibold">Não deu para conferir agora como o turno anterior fechou.</p>
+                  <p className="mt-0.5">Conte a gaveta antes de abrir.</p>
+                  <Button type="button" size="sm" variant="ghost" className="mt-1 h-8" onClick={lerTurnoAnterior}>Tentar de novo</Button>
+                </div>
+              )}
+              <div className="space-y-1">
+                <Label htmlFor="caixa-abertura-valor" className="text-xs">Quanto há na gaveta agora (troco inicial)</Label>
+                <Input
+                  id="caixa-abertura-valor"
+                  inputMode="decimal"
+                  value={aberturaValor}
+                  onChange={(e) => setAberturaValor(e.target.value)}
+                  placeholder="0,00"
+                  data-foco-inicial
+                />
+                <p className="text-xs text-muted-foreground">Digite como 150 ou 1.200,00. Sem troco, digite 0.</p>
+              </div>
+            </div>
+          </Dialogo>
+        )}
+      </>
     );
   }
 
@@ -365,6 +502,12 @@ export function CaixaPanel({
         {caixa.operadorNome && <span className="text-xs font-semibold">Operador: {caixa.operadorNome}</span>}
         {caixa.abertaEm && (
           <span className="text-xs text-muted-foreground">desde {aberturaDoTurno(caixa.abertaEm)}</span>
+        )}
+        {/* Os pedidos de dias anteriores recebidos neste turno (frente do caixa, 22/12/2026): o valor só para quem vê valores. */}
+        {Number(caixa.recebidosOutroDia?.pedidos) > 0 && (
+          <span data-recebidos-outro-dia className="text-xs font-semibold text-warn">
+            {textoRecebidosOutroDia(caixa.recebidosOutroDia)}
+          </span>
         )}
         <div className="ml-auto flex flex-wrap gap-1.5">
           <Button type="button" size="sm" variant="outline" className={embedded ? 'h-8 text-sm' : ''} onClick={() => abrirMov('suprimento')}>Suprimento</Button>
@@ -551,8 +694,12 @@ export function CaixaPanel({
                         type="number"
                         inputMode="decimal"
                         value={informados[k] ?? ''}
-                        onChange={(e) => setInformados((s) => ({ ...s, [k]: e.target.value }))}
-                        placeholder="0,00"
+                        onChange={(e) => {
+                          setInformados((s) => ({ ...s, [k]: e.target.value }));
+                          // Mexeu na contagem: a pergunta "fechar sem contar" sai (vale para o que estava em branco antes).
+                          setSemContar(null);
+                        }}
+                        placeholder="em branco = não conferido"
                         autoFocus={i === 0}
                       />
                     </div>
@@ -562,10 +709,38 @@ export function CaixaPanel({
                     <Input id="caixa-fechar-obs" value={obs} onChange={(e) => setObs(e.target.value)} placeholder="Ex.: falta de troco no início" />
                   </div>
                 </div>
-                <div className="mt-4 flex gap-2">
-                  <Button type="button" variant="ghost" className="flex-1" onClick={() => setFechar(false)}>Cancelar</Button>
-                  <Button type="button" className="flex-1" onClick={confirmarFechar} disabled={busy}>{busy ? '…' : 'Fechar turno'}</Button>
-                </div>
+                {semContar ? (
+                  // EM BRANCO NÃO É ZERO (frente do caixa, 22/12/2026): a escolha explícita antes de fechar com forma em branco.
+                  <div role="group" aria-labelledby="caixa-sem-contar-titulo" aria-describedby="caixa-sem-contar-texto" className="mt-4 rounded-md border border-warn/40 bg-warn/10 px-3 py-2 text-sm">
+                    <p id="caixa-sem-contar-titulo" role="alert" className="font-semibold">
+                      {listaDeRotulos(semContar)} {semContar.length === 1 ? 'ficou' : 'ficaram'} em branco.
+                    </p>
+                    <p id="caixa-sem-contar-texto" className="mt-1 text-xs">
+                      Em branco não é zero: {semContar.length === 1 ? 'essa forma fica' : 'essas formas ficam'} como{' '}
+                      <b>não {semContar.length === 1 ? 'conferida' : 'conferidas'}</b> no fechamento, fora da diferença do turno, e o registro
+                      guarda que você fechou sem contar. Se não houve nada, digite 0.
+                    </p>
+                    <div className="mt-3 flex flex-wrap gap-2">
+                      <Button type="button" size="sm" variant="outline" className="min-w-0 flex-1" onClick={() => setSemContar(null)} autoFocus>
+                        Voltar e contar
+                      </Button>
+                      <Button
+                        type="button"
+                        size="sm"
+                        className="h-auto min-h-8 min-w-0 flex-1 whitespace-normal"
+                        onClick={() => void confirmarFechar(semContar.map((f) => f.chave))}
+                        disabled={busy}
+                      >
+                        {busy ? '…' : `Fechar sem contar ${listaDeRotulos(semContar)}`}
+                      </Button>
+                    </div>
+                  </div>
+                ) : (
+                  <div className="mt-4 flex gap-2">
+                    <Button type="button" variant="ghost" className="flex-1" onClick={() => setFechar(false)}>Cancelar</Button>
+                    <Button type="button" className="flex-1" onClick={() => void confirmarFechar()} disabled={busy}>{busy ? '…' : 'Fechar turno'}</Button>
+                  </div>
+                )}
               </>
             ) : (
               <>
@@ -579,38 +754,51 @@ export function CaixaPanel({
                       : `Diferença acima do limite (${brl(resultado.limite)}) — ocorrência registrada para a gestão.`}
                   </p>
                 )}
-                <div className="mt-3 overflow-x-auto">
-                  <table className="w-full text-sm">
-                    <caption className="sr-only">Comparativo do fechamento por forma de pagamento</caption>
-                    <thead>
-                      <tr className="text-xs text-muted-foreground">
-                        <th className="pb-1 text-left font-semibold">Forma</th>
-                        <th className="pb-1 text-right font-semibold">Contado</th>
-                        <th className="pb-1 text-right font-semibold">Esperado</th>
-                        <th className="pb-1 text-right font-semibold">Diferença</th>
-                      </tr>
-                    </thead>
-                    <tbody className="font-mono">
-                      {Object.keys({ ...resultado.esperadoPorForma, ...resultado.informadoPorForma }).map((f) => {
-                        const dif = Number(resultado.diferencaPorForma?.[f] ?? 0);
-                        return (
-                          <tr key={f} className="border-t border-border">
-                            <td className="py-1 font-sans capitalize">{f}</td>
-                            <td className="py-1 text-right">{brl(resultado.informadoPorForma?.[f] ?? 0)}</td>
-                            <td className="py-1 text-right text-muted-foreground">{brl(resultado.esperadoPorForma?.[f] ?? 0)}</td>
-                            <td className={`py-1 text-right font-bold ${Math.abs(dif) < 0.01 ? 'text-ok' : 'text-destructive'}`}>{dif > 0 ? '+' : ''}{brl(dif)}</td>
-                          </tr>
-                        );
-                      })}
-                      <tr className="border-t-2 border-border font-bold">
-                        <td className="py-1 font-sans">Total</td>
-                        <td className="py-1 text-right">{brl(resultado.informado)}</td>
-                        <td className="py-1 text-right text-muted-foreground">{brl(resultado.esperado)}</td>
-                        <td className={`py-1 text-right ${Math.abs(resultado.diferenca) < 0.01 ? 'text-ok' : 'text-destructive'}`}>{resultado.diferenca > 0 ? '+' : ''}{brl(resultado.diferenca)}</td>
-                      </tr>
-                    </tbody>
-                  </table>
-                </div>
+                {/* O comparativo POR FORMA (frente do caixa, 22/12/2026): em lista, sem tabela — nenhuma barra de rolagem para o lado
+                    (V45). A forma em branco sai "não conferido", nunca "contado R$ 0,00". */}
+                <ul aria-label="Comparativo do fechamento por forma de pagamento" className="mt-3 divide-y divide-border rounded-md border border-border">
+                  {Object.keys({ ...resultado.esperadoPorForma, ...resultado.informadoPorForma }).map((f) => {
+                    const contado = resultado.informadoPorForma?.[f];
+                    const naoConferida = contado === null;
+                    const dif = Number(resultado.diferencaPorForma?.[f] ?? 0);
+                    return (
+                      <li key={f} data-forma={f} className="px-3 py-1.5">
+                        <div className="flex flex-wrap items-baseline justify-between gap-x-3">
+                          <span className="font-semibold">{rotuloCurto(f)}</span>
+                          {naoConferida ? (
+                            <span className="text-xs font-bold text-warn">não conferido</span>
+                          ) : (
+                            <span className={`font-mono font-bold ${Math.abs(dif) < 0.01 ? 'text-ok' : 'text-destructive'}`}>{dif > 0 ? '+' : ''}{brl(dif)}</span>
+                          )}
+                        </div>
+                        <p className="font-mono text-xs text-muted-foreground">
+                          {naoConferida ? '' : `contado ${brl(contado ?? 0)} · `}esperado {brl(resultado.esperadoPorForma?.[f] ?? 0)}
+                        </p>
+                      </li>
+                    );
+                  })}
+                  <li className="bg-secondary px-3 py-1.5">
+                    <div className="flex flex-wrap items-baseline justify-between gap-x-3 font-bold">
+                      <span>{Array.isArray(resultado.naoConferidas) && resultado.naoConferidas.length ? 'Formas contadas' : 'Total'}</span>
+                      <span className={`font-mono ${Math.abs(resultado.diferenca) < 0.01 ? 'text-ok' : 'text-destructive'}`}>{resultado.diferenca > 0 ? '+' : ''}{brl(resultado.diferenca)}</span>
+                    </div>
+                    <p className="font-mono text-xs text-muted-foreground">
+                      contado {brl(resultado.informado)} · esperado {brl(resultado.esperadoContado ?? resultado.esperado)}
+                    </p>
+                  </li>
+                </ul>
+                {Array.isArray(resultado.naoConferidas) && resultado.naoConferidas.length > 0 && (
+                  <p role="note" className="mt-2 rounded-md border border-warn/40 bg-warn/10 px-3 py-2 text-xs">
+                    <b>Ficou sem contar: {listaDeRotulos(resultado.naoConferidas)}</b> (esperado{' '}
+                    {brl(resultado.naoConferidas.reduce((s: number, f: any) => s + Number(f.esperado || 0), 0))}). Não entra na diferença; o fechamento
+                    registra que não foi conferido. Confira antes de abrir o próximo turno.
+                  </p>
+                )}
+                {Number(resultado.recebidosOutroDia?.pedidos) > 0 && (
+                  <p role="note" className="mt-2 rounded-md border border-border px-3 py-2 text-xs">
+                    {textoRecebidosOutroDia(resultado.recebidosOutroDia)}: entraram neste turno.
+                  </p>
+                )}
                 <Button type="button" className="mt-4 w-full" onClick={encerrarConferencia}>Concluir</Button>
               </>
             )}
