@@ -1092,6 +1092,13 @@ export class VendasService {
   // cliente pagar. Regra: código de produto abre um item; código que não é de produto vale como
   // adicional do item ANTERIOR, se for opção viva dele. O que não é nem um nem outro continua
   // recusado, dizendo qual. Preço sempre do banco: produto + adicionais.
+  //
+  // CÓDIGO QUE É DOS DOIS (ERR-1866, 21/12/2026): o código da opção é o dos canais (V57), e o combo
+  // tem a batata e a bebida com o MESMO código do produto avulso — 18 códigos assim na loja real. A
+  // linha virava produto avulso (R$ 16 em vez de + R$ 5) e a venda paga era recusada por valor. Agora
+  // a linha com código de produto é ESCOLHA do item anterior quando é opção viva dele, veio com a
+  // quantidade dele (o totem manda a opção assim) e o grupo da opção ainda tem vaga (o máximo de
+  // escolhas); sem vaga ou com outra quantidade, é o produto avulso, como antes.
   async itensDoTotem(
     tx: any,
     tenantId: string,
@@ -1112,24 +1119,72 @@ export class VendasService {
       .where(and(eq(produto.tenantId, tenantId), inArray(produto.codigo, codigos), isNull(produto.deletedAt)));
     const porCodigo = new Map<string, any>(prods.filter((p: any) => p.codigo).map((p: any) => [p.codigo as string, p]));
 
+    // Os grupos VIVOS dos produtos da venda com uma opção de um destes códigos, na ordem do produto,
+    // com o máximo de escolhas (`null` = sem limite) — uma consulta para a venda inteira.
+    const gruposDaOpcao = new Map<string, { grupoId: string; max: number | null }[]>(); // `${produtoId}|${codigo}`
+    if (prods.length) {
+      const linhasDosGrupos = await tx
+        .select({ produtoId: complementoGrupo.produtoId, grupoId: complementoGrupo.id, max: complementoGrupo.max, codigo: complementoOpcao.codigoPdv })
+        .from(complementoOpcao)
+        .innerJoin(complementoGrupo, eq(complementoGrupo.id, complementoOpcao.grupoId))
+        .where(
+          and(
+            eq(complementoOpcao.tenantId, tenantId),
+            eq(complementoGrupo.tenantId, tenantId),
+            inArray(complementoGrupo.produtoId, prods.map((p: any) => p.id)),
+            inArray(complementoOpcao.codigoPdv, codigos),
+            isNull(complementoOpcao.deletedAt),
+            isNull(complementoGrupo.deletedAt),
+          ),
+        )
+        .orderBy(complementoGrupo.ordem, complementoGrupo.id);
+      for (const g of linhasDosGrupos) {
+        const chave = `${g.produtoId}|${String(g.codigo).trim()}`;
+        const lista = gruposDaOpcao.get(chave) ?? [];
+        if (!lista.some((x) => x.grupoId === g.grupoId)) lista.push({ grupoId: g.grupoId, max: g.max == null ? null : Number(g.max) });
+        gruposDaOpcao.set(chave, lista);
+      }
+    }
+    // Quantas escolhas cada item já pôs em cada grupo (o máximo do grupo vale por unidade do item).
+    const ocupados = new Map<any, Map<string, number>>();
+    const grupoComVaga = (dono: any, codigo: string, vezes: number) => {
+      const usados = ocupados.get(dono) ?? new Map<string, number>();
+      return (gruposDaOpcao.get(`${dono.produto.id}|${codigo}`) ?? []).find(
+        (g) => g.max == null || (usados.get(g.grupoId) ?? 0) + vezes <= g.max,
+      );
+    };
+    const ocupar = (dono: any, codigo: string, vezes: number) => {
+      const g = grupoComVaga(dono, codigo, vezes) ?? gruposDaOpcao.get(`${dono.produto.id}|${codigo}`)?.[0];
+      if (!g) return;
+      const usados = ocupados.get(dono) ?? new Map<string, number>();
+      usados.set(g.grupoId, (usados.get(g.grupoId) ?? 0) + vezes);
+      ocupados.set(dono, usados);
+    };
+
     const itens: any[] = [];
     const semDono: string[] = []; // código que não é produto e veio antes de qualquer produto
     for (const l of linhas ?? []) {
       const codigo = (l.codigoPdv ?? '').trim();
       if (!codigo) continue;
       const p = porCodigo.get(codigo);
-      if (p) {
+      const dono = itens[itens.length - 1];
+      // Código de produto que também é opção do item anterior: é a escolha dele só com a quantidade
+      // do item e vaga no grupo (ver o comentário da função).
+      const escolhaDoAnterior =
+        !!p && !!dono && (Number(l.quantidade) || dono.quantidade) === dono.quantidade && !!grupoComVaga(dono, codigo, 1);
+      if (p && !escolhaDoAnterior) {
         itens.push({ produto: p, quantidade: Number(l.quantidade) || 1, observacao: l.observacao ?? null, escolhidos: [] });
         continue;
       }
-      const dono = itens[itens.length - 1];
       if (!dono) {
         semDono.push(codigo);
         continue;
       }
       // O totem manda a opção com a quantidade do ITEM: vezes por unidade = uma coisa pela outra.
       const porUnidade = (Number(l.quantidade) || dono.quantidade) / dono.quantidade;
-      dono.escolhidos.push({ nome: codigo, codigo, quantidade: porUnidade > 0 ? porUnidade : 1 });
+      const vezes = porUnidade > 0 ? porUnidade : 1;
+      dono.escolhidos.push({ nome: codigo, codigo, quantidade: vezes });
+      ocupar(dono, codigo, vezes);
     }
 
     const faltando = [...semDono];

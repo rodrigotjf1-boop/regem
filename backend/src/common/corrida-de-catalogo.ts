@@ -136,15 +136,41 @@ export const SO_QUANDO_FALTA_A_TABELA: Readonly<Record<string, string>> = {
   '594_entregador_motofrete.sql': 'entregador_cadastro',
 };
 
+// ── A migration que só ACRESCENTA colunas a tabelas que já existem (ERR-1870) ─────────────────────────────────────────
+// Ela não cria tabela, e a lista de cima não a alcança. A 600 (o vale-transporte) pede AccessExclusiveLock em três tabelas,
+// uma depois da outra: `contratacao_ajuste`, `admissao` e `conta_do_dia`. Reaplicada com as colunas prontas, SEGURA a trava
+// das duas primeiras enquanto espera a terceira; a spec da conta do dia, que numa transação leu a `conta_do_dia` e depois
+// lê o ajuste da loja, espera a primeira — cada uma tem o que a outra pede (CI de 21/12, a parte 3/3 do backend no ramo
+// dos vencimentos, que passou ao refazer). A pergunta é pela ÚLTIMA coluna que o arquivo cria: as specs aplicam o arquivo
+// inteiro numa transação, então, se ela existe, o resto também rodou. A leitura é no catálogo (`pg_attribute`), sem
+// travar a tabela. A 607 (o uniforme) entra junto: mexe só na `contratacao_ajuste`, que as specs da admissão, do contrato
+// e da contratação leem e gravam enquanto as outras reaplicam.
+export const SO_QUANDO_FALTA_A_COLUNA: Readonly<Record<string, readonly [tabela: string, coluna: string]>> = {
+  '600_vale_transporte_calculo.sql': ['conta_do_dia', 'vale_desconto_centavos'],
+  '607_uniforme_da_loja.sql': ['contratacao_ajuste', 'uniforme'],
+};
+
 type Consulta = { query: (sql: string, valores?: unknown[]) => Promise<{ rows: any[] }> };
 
-/** Logo depois do `begin` da transação da migration: `true` = o arquivo cria uma tabela que JÁ existe no schema em uso e
- *  deve ser pulado (ERR-539). Para o arquivo da lista, trava `empresa` antes de olhar (ERR-377). Arquivo fora da lista
- *  (o nome ou o caminho): `false`, sem consulta nenhuma. */
+/** Logo depois do `begin` da transação da migration: `true` = o arquivo já rodou no schema em uso e deve ser pulado — a
+ *  tabela que ele cria já existe (ERR-539) ou a última coluna que ele acrescenta já existe (ERR-1870). Para o arquivo das
+ *  listas, trava `empresa` antes de olhar (ERR-377). Arquivo fora das listas (o nome ou o caminho): `false`, sem consulta
+ *  nenhuma. */
 export async function migrationJaCriada(c: Consulta, arquivo: string): Promise<boolean> {
-  const tabela = SO_QUANDO_FALTA_A_TABELA[arquivo.split(/[\\/]/).pop() ?? ''];
-  if (!tabela) return false;
+  const nome = arquivo.split(/[\\/]/).pop() ?? '';
+  const tabela = SO_QUANDO_FALTA_A_TABELA[nome];
+  const coluna = SO_QUANDO_FALTA_A_COLUNA[nome];
+  if (!tabela && !coluna) return false;
   await c.query(TRAVA_DA_EMPRESA);
-  const { rows } = await c.query(`select to_regclass(current_schema() || '.' || $1) is not null as existe`, [tabela]);
+  if (tabela) {
+    const { rows } = await c.query(`select to_regclass(current_schema() || '.' || $1) is not null as existe`, [tabela]);
+    return rows[0]?.existe === true;
+  }
+  const { rows } = await c.query(
+    `select exists (select 1 from pg_attribute
+                     where attrelid = to_regclass(current_schema() || '.' || $1) and attname = $2
+                       and attnum > 0 and not attisdropped) as existe`,
+    [coluna![0], coluna![1]],
+  );
   return rows[0]?.existe === true;
 }

@@ -10,7 +10,7 @@
 import { createHash, createHmac, createPublicKey, randomBytes, randomUUID, timingSafeEqual, verify as conferirAssinatura, type JsonWebKey, type KeyObject } from 'node:crypto';
 import { isIP } from 'node:net';
 
-export const VERSAO_PACOTE = '0.16.0';
+export const VERSAO_PACOTE = '0.17.0';
 
 const DIA_MS = 86_400_000;
 
@@ -2315,6 +2315,11 @@ export const PAUSA_AVISOS_SEM_ROTA_MS = 30 * 60_000;
 export const PAUSA_ACOES_SEM_ROTA_MS = 30 * 60_000;
 /** O hub que ainda não tem a rota da lista de aprovados (404, antes da 0.8.0): o cliente espera este tempo e lê de novo. */
 export const PAUSA_APROVADOS_SEM_ROTA_MS = 30 * 60_000;
+/**
+ * O hub que ainda não recebe "quem pediu a quem" (404, antes da 0.17.0 ou sem a migration 0018): como os avisos, o que
+ * estava na fila sai (contado) e o cliente para de anotar pedidos por este tempo. O resto segue.
+ */
+export const PAUSA_PEDIDOS_SEM_ROTA_MS = 30 * 60_000;
 
 const motivoDe = (erro: unknown) => (erro instanceof ErroDmsId ? erro.message : erro instanceof Error ? `${erro.name}: ${erro.message}`.slice(0, 200) : String(erro).slice(0, 200));
 
@@ -2411,6 +2416,8 @@ export class ClienteHub {
   private avisosParadosAte = 0;
   private acoes: AcaoRegistrada[] = [];
   private acoesParadasAte = 0;
+  private pedidos: PedidoRegistrado[] = [];
+  private pedidosParadosAte = 0;
   private readonly errosNovos = new Map<string, EventoErroHub>();
   private errosEmEspera: EventoErroHub[] = [];
   private lista: ListaDeParada | null;
@@ -2418,7 +2425,7 @@ export class ClienteHub {
   private descartadas = 0;
   private esperarAte = 0;
   private ultimaFalha: string | null = null;
-  private emEnvio: Promise<{ chamadas: number; erros: number; avisos: number; acoes: number; agentes?: number }> | null = null;
+  private emEnvio: Promise<{ chamadas: number; erros: number; avisos: number; acoes: number; agentes?: number; pedidos?: number }> | null = null;
   private readonly relogios: Array<ReturnType<typeof setInterval>> = [];
   private readonly contas: ContasDosAgentes | undefined;
   private agentesParadosAte = 0;
@@ -2492,6 +2499,30 @@ export class ClienteHub {
     if (this.acoes.length > this.teto) {
       const sobra = this.acoes.length - this.teto;
       this.acoes.splice(0, sobra);
+      this.descartadas += sobra;
+    }
+  }
+
+  /**
+   * Anota um pedido entre produtos de que este produto fez parte, para "Quem pediu a quem" (0.17.0; `pedidoDeUmaIda`
+   * monta o caso comum). O registro fora do formato sai aqui, contado, para não fazer o hub recusar o lote inteiro. Com o
+   * hub que ainda não recebe pedidos (404), o pedido é descartado, contando, até a pausa acabar — como os avisos.
+   */
+  registrarPedido(p: PedidoRegistrado): void {
+    const problema = problemaDoPedidoRegistrado(p, this.produto);
+    if (problema !== null) {
+      this.descartadas += 1;
+      this.falhou(`o pedido entre produtos ficou fora do registro: ${problema}`);
+      return;
+    }
+    if (this.relogio() < this.pedidosParadosAte) {
+      this.descartadas += 1;
+      return;
+    }
+    this.pedidos.push(p);
+    if (this.pedidos.length > this.teto) {
+      const sobra = this.pedidos.length - this.teto;
+      this.pedidos.splice(0, sobra);
       this.descartadas += sobra;
     }
   }
@@ -2630,7 +2661,7 @@ export class ClienteHub {
   }
 
   /** Manda o que está na fila (registro, avisos, mudanças de pedido e erros, em lotes). Dois envios ao mesmo tempo viram um. */
-  enviar(): Promise<{ chamadas: number; erros: number; avisos: number; acoes: number; agentes?: number }> {
+  enviar(): Promise<{ chamadas: number; erros: number; avisos: number; acoes: number; agentes?: number; pedidos?: number }> {
     if (this.emEnvio) return this.emEnvio;
     this.emEnvio = this.enviarAgora().finally(() => {
       this.emEnvio = null;
@@ -2638,8 +2669,8 @@ export class ClienteHub {
     return this.emEnvio;
   }
 
-  private async enviarAgora(): Promise<{ chamadas: number; erros: number; avisos: number; acoes: number; agentes?: number }> {
-    const feito: { chamadas: number; erros: number; avisos: number; acoes: number; agentes?: number } = { chamadas: 0, erros: 0, avisos: 0, acoes: 0 };
+  private async enviarAgora(): Promise<{ chamadas: number; erros: number; avisos: number; acoes: number; agentes?: number; pedidos?: number }> {
+    const feito: { chamadas: number; erros: number; avisos: number; acoes: number; agentes?: number; pedidos?: number } = { chamadas: 0, erros: 0, avisos: 0, acoes: 0 };
     if (this.contas) feito.agentes = 0;
     if (this.relogio() < this.esperarAte) return feito;
     while (this.chamadas.length) {
@@ -2690,6 +2721,24 @@ export class ClienteHub {
     if (contas && this.relogio() >= this.esperarAte && this.relogio() >= this.agentesParadosAte) {
       const minuto = this.agentesEnviadosEm === null || this.relogio() - this.agentesEnviadosEm >= 60_000;
       if (contas.temEvento || minuto) feito.agentes = await this.mandarAgentes(contas);
+    }
+    // Quem pediu a quem (0.17.0), por rota própria. O hub de antes (404) faz o que estava na fila sair, contado, e o
+    // cliente para de anotar pedidos até a pausa acabar — como os avisos. O resto do envio não depende disso.
+    if (this.pedidos.length) feito.pedidos = 0;
+    while (this.pedidos.length && this.relogio() >= this.esperarAte && this.relogio() >= this.pedidosParadosAte) {
+      const lote = this.pedidos.slice(0, LOTE_PEDIDOS);
+      const r = await this.mandar('/api/v1/pedidos', { pedidos: lote });
+      if (r === 'depois') break;
+      if (r === 'sem_rota') {
+        this.pedidosParadosAte = this.relogio() + PAUSA_PEDIDOS_SEM_ROTA_MS;
+        this.descartadas += this.pedidos.length;
+        this.pedidos = [];
+        break;
+      }
+      const enviados = new Set(lote);
+      this.pedidos = this.pedidos.filter((p) => !enviados.has(p));
+      if (r === 'ok') feito.pedidos = (feito.pedidos ?? 0) + lote.length;
+      else this.descartadas += lote.length;
     }
     // o erro que sai num lote não soma mais: a repetição do envio leva o mesmo evento_id (o hub não conta duas vezes)
     if (this.errosNovos.size) {
@@ -4431,4 +4480,227 @@ export function casosDaProposta(a: AdaptadorDaProposta): CasoComum[] {
       },
     },
   ];
+}
+
+// ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+// 13. Quem pediu a quem (a parte "Agentes" do console do hub, fase 4; AU-7, 21/12/2026)
+// ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+//
+// Cada pedido que um agente faz a outro produto, contado por cada produto que fez parte dele, com o mesmo rastro
+// (`traceparent`, seção 12): o hub junta os relatos pelo código do rastro. Fica só o que a AU-7 manda guardar — os nomes
+// (o agente e os produtos), a hora e o resultado —, por 90 dias, em campos de catálogo fechado. Nunca a pergunta, a
+// resposta, a foto, o e-mail, o telefone ou dado de cliente: nenhum campo aceita texto livre, a não ser o nome da loja,
+// que se confere (sem dado pessoal, sem caractere escondido).
+
+/** O que um agente pediu a outro produto: o código e a frase curta que o console mostra. Código novo = versão nova. */
+export const PEDIDOS_ENTRE_PRODUTOS = {
+  'pulso.eventos': 'Ler os eventos da cidade',
+  'pulso.clima': 'Ver a previsão do tempo',
+  'pulso.boletim': 'Ler o boletim do ramo',
+  'pulso.interesses': 'Dizer ao Pulso o que acompanhar',
+  'graph.ler_foto': 'Ler uma foto ou um documento',
+  'graph.ouvir_audio': 'Ouvir um áudio',
+  'graph.falar': 'Transformar a resposta em áudio',
+  'graph.criar_imagem': 'Criar uma imagem',
+  'graph.editar_imagem': 'Mudar uma imagem',
+  'graph.animar_imagem': 'Animar uma imagem',
+  'liame.plano': 'Pedir outro plano de conteúdo',
+  'liame.resumo': 'Mandar o resumo do marketing',
+  'porta.ler': 'Ler dados pela porta de integração',
+  'porta.gravar': 'Mandar dados pela porta de integração',
+} as const;
+export type CodigoDoPedido = keyof typeof PEDIDOS_ENTRE_PRODUTOS;
+
+/** Os passos de um pedido. A frase sai de `fraseDoPasso`, nunca de texto que o produto manda. */
+export const PASSOS_DO_PEDIDO = ['comecou', 'pediu', 'respondeu', 'recusou', 'sem_resposta', 'falhou', 'nova_tentativa', 'terminou'] as const;
+export type CodigoDoPasso = (typeof PASSOS_DO_PEDIDO)[number];
+export const RESULTADOS_DO_PEDIDO = ['ok', 'recusa', 'falha'] as const;
+export type ResultadoDoPedido = (typeof RESULTADOS_DO_PEDIDO)[number];
+/** Quem começou: uma pessoa (a mensagem, o botão, a pergunta) ou uma rotina do produto. */
+export const QUEM_COMECOU = ['pessoa', 'rotina'] as const;
+export type QuemComecou = (typeof QUEM_COMECOU)[number];
+
+/** Um passo: quando, o código, quem fez e para quem (nomes do caminho), quanto demorou e o problema do Padrão, se houve. */
+export type PassoDoPedido = { em: string; passo: CodigoDoPasso; de?: string; para?: string; ms?: number; problema?: string };
+
+/**
+ * Um pedido, do jeito que um produto conta ao hub (`POST /api/v1/pedidos`). O `caminho` começa pelo agente
+ * (`produto/agente`, como `regem/mister`), seguido do produto dele e dos produtos por onde o pedido passou. A `loja` é o
+ * código da conta (o mesmo do registro das chamadas); o nome dela é opcional e se confere.
+ */
+export type PedidoRegistrado = {
+  rastro: string;
+  caminho: string[];
+  pedido: CodigoDoPedido;
+  comecou: QuemComecou;
+  resultado: ResultadoDoPedido;
+  comecou_em: string;
+  loja?: string;
+  loja_nome?: string;
+  passos: PassoDoPedido[];
+};
+
+/** O teto de um registro, em bytes do JSON. */
+export const TETO_DO_PEDIDO_BYTES = 4 * 1024;
+export const MAX_PASSOS_DO_PEDIDO = 12;
+export const MAX_NOMES_NO_CAMINHO = 6;
+/** Quantos pedidos vão num lote (o hub recusa mais): 100 de 4 KB cabem no teto do corpo do hub (512 KB). */
+export const LOTE_PEDIDOS = 100;
+/** Quanto tempo o hub guarda (AU-7). */
+export const DIAS_DE_GUARDA_DOS_PEDIDOS = 90;
+
+const AGENTE_NO_CAMINHO = /^([a-z][a-z0-9_-]{1,39})\/([a-z][a-z0-9-]{1,63})$/;
+const LOJA_DO_PEDIDO = /^[A-Za-z0-9_.:-]{1,64}$/;
+const PROBLEMA_DO_PASSO = /^[a-z][a-z0-9-]{2,40}$/;
+const INSTANTE_DO_PEDIDO = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,6})?Z$/;
+const CAMPOS_DO_PEDIDO = new Set(['rastro', 'caminho', 'pedido', 'comecou', 'resultado', 'comecou_em', 'loja', 'loja_nome', 'passos']);
+const CAMPOS_DO_PASSO = new Set(['em', 'passo', 'de', 'para', 'ms', 'problema']);
+const naLista = (lista: readonly string[], v: unknown): boolean => typeof v === 'string' && lista.includes(v);
+
+/** Instante em UTC, de um dia que existe (a ida e a volta pelo `Date`: o 30/02 não passa). */
+function instanteDoPedido(v: unknown): v is string {
+  if (typeof v !== 'string' || !INSTANTE_DO_PEDIDO.test(v)) return false;
+  const t = Date.parse(v);
+  return Number.isFinite(t) && new Date(t).toISOString().slice(0, 19) === v.slice(0, 19);
+}
+
+/** O agente do começo do caminho (`regem/mister`), ou nulo. */
+export function agenteDoCaminho(nome: unknown): { produto: Produto; agente: string } | null {
+  const m = typeof nome === 'string' ? AGENTE_NO_CAMINHO.exec(nome) : null;
+  const agente = m?.[2];
+  return m && agente && ehProduto(m[1]) ? { produto: m[1], agente } : null;
+}
+
+/**
+ * O problema do registro de um pedido, numa frase, ou nulo. `produto`: quem conta — ele tem de estar no caminho (o
+ * produto só conta o pedido de que fez parte). Confere a forma, os catálogos, os tetos e que nada parece dado pessoal.
+ */
+export function problemaDoPedidoRegistrado(p: unknown, produto?: Produto): string | null {
+  if (!ehObjetoSimples(p)) return 'pedido: precisa ser um objeto.';
+  for (const k of Object.keys(p)) if (!CAMPOS_DO_PEDIDO.has(k)) return `pedido: o campo "${k.slice(0, 40)}" não existe (só os nomes, a hora e o resultado).`;
+  if (!rastroValido(p.rastro)) return 'pedido: o rastro segue o formato traceparent (novoRastro).';
+  const c = p.caminho;
+  if (!Array.isArray(c) || c.length < 2 || c.length > MAX_NOMES_NO_CAMINHO) return `pedido: o caminho tem de 2 a ${MAX_NOMES_NO_CAMINHO} nomes.`;
+  const ag = agenteDoCaminho(c[0]);
+  if (!ag) return 'pedido: o caminho começa pelo agente, como produto/agente (regem/mister).';
+  if (c[1] !== ag.produto) return 'pedido: depois do agente vem o produto dele.';
+  for (let i = 1; i < c.length; i++) {
+    if (!ehProduto(c[i])) return 'pedido: depois do agente, o caminho só tem produtos da DMS.';
+    if (i > 1 && c[i] === c[i - 1]) return 'pedido: o caminho repete o mesmo produto em seguida.';
+  }
+  if (produto !== undefined && !c.slice(1).includes(produto)) return 'pedido: só conta o pedido quem fez parte do caminho.';
+  if (typeof p.pedido !== 'string' || !Object.prototype.hasOwnProperty.call(PEDIDOS_ENTRE_PRODUTOS, p.pedido)) return 'pedido: o que pediu sai do catálogo PEDIDOS_ENTRE_PRODUTOS.';
+  if (!naLista(QUEM_COMECOU, p.comecou)) return 'pedido: quem começou é pessoa ou rotina.';
+  if (!naLista(RESULTADOS_DO_PEDIDO, p.resultado)) return 'pedido: o resultado é ok, recusa ou falha.';
+  if (!instanteDoPedido(p.comecou_em)) return 'pedido: comecou_em é um instante ISO em UTC.';
+  if ('loja' in p && (typeof p.loja !== 'string' || !LOJA_DO_PEDIDO.test(p.loja))) return 'pedido: a loja é um código (letras, números e _ . : -, até 64).';
+  if ('loja_nome' in p) {
+    const n = p.loja_nome;
+    if (!('loja' in p)) return 'pedido: o nome da loja só vai com o código dela.';
+    if (typeof n !== 'string' || !n.trim() || n.length > 120 || n !== n.trim() || /[\n\t]/.test(n) || semEscondidos(n) !== n) return 'pedido: o nome da loja tem de 1 a 120 letras, numa linha.';
+    if (TEXTO_PESSOAL_NO_AVISO.some((r) => r.test(n))) return 'pedido: o nome da loja parece dado pessoal (e-mail, CPF ou telefone).';
+  }
+  const passos = p.passos;
+  if (!Array.isArray(passos) || passos.length < 1 || passos.length > MAX_PASSOS_DO_PEDIDO) return `pedido: os passos são de 1 a ${MAX_PASSOS_DO_PEDIDO}.`;
+  for (const s of passos) {
+    if (!ehObjetoSimples(s)) return 'pedido: cada passo é um objeto.';
+    for (const k of Object.keys(s)) if (!CAMPOS_DO_PASSO.has(k)) return `pedido: o passo não tem o campo "${k.slice(0, 40)}" (só em, passo, de, para, ms e problema).`;
+    if (!instanteDoPedido(s.em)) return 'pedido: o em de cada passo é um instante ISO em UTC.';
+    if (!naLista(PASSOS_DO_PEDIDO, s.passo)) return 'pedido: o passo sai do catálogo PASSOS_DO_PEDIDO.';
+    for (const lado of ['de', 'para'] as const) {
+      if (lado in s && (typeof s[lado] !== 'string' || !c.includes(s[lado]))) return 'pedido: o de e o para de um passo são nomes do caminho.';
+    }
+    if ('ms' in s && !(Number.isInteger(s.ms) && (s.ms as number) >= 0 && (s.ms as number) <= 3_600_000)) return 'pedido: o ms de um passo vai de 0 a 3.600.000.';
+    if ('problema' in s && (typeof s.problema !== 'string' || !PROBLEMA_DO_PASSO.test(s.problema))) return 'pedido: o problema de um passo é o nome do Padrão (minúsculas e hífen).';
+  }
+  if (new TextEncoder().encode(JSON.stringify(p)).length > TETO_DO_PEDIDO_BYTES) return `pedido: o registro passa de ${TETO_DO_PEDIDO_BYTES} bytes.`;
+  return null;
+}
+
+/** O resultado de um pedido pelo status da resposta: 2xx deu certo; 4xx foi recusado (menos 408 e 429); o resto falhou. */
+export function resultadoPeloStatus(status: number | null | undefined): ResultadoDoPedido {
+  if (typeof status !== 'number' || !Number.isInteger(status)) return 'falha';
+  if (status >= 200 && status < 300) return 'ok';
+  if (status >= 400 && status < 500 && status !== 408 && status !== 429) return 'recusa';
+  return 'falha';
+}
+
+/**
+ * O caso comum: um agente pede a outro produto uma vez, e um dos dois conta. Quem PEDIU (`conta: 'origem'`) conta o
+ * começo, o pedido e a resposta; quem RECEBEU (`conta: 'destino'`) conta o pedido que chegou e o que respondeu. `status`
+ * nulo: não houve resposta (`semResposta`: o prazo acabou; senão, a falha antes de responder). Devolve o registro pronto,
+ * ou nulo se algo não couber no formato (quem chama não registra).
+ */
+export function pedidoDeUmaIda(o: {
+  rastro: string;
+  ator: { produto: Produto; agente: string };
+  destino: Produto;
+  pedido: CodigoDoPedido;
+  comecou: QuemComecou;
+  inicio: number;
+  fim: number;
+  status: number | null;
+  semResposta?: boolean;
+  problema?: string | null;
+  loja?: string | null;
+  lojaNome?: string | null;
+  conta: 'origem' | 'destino';
+}): PedidoRegistrado | null {
+  const agente = `${o.ator.produto}/${o.ator.agente}`;
+  const caminho = [agente, o.ator.produto, o.destino];
+  const iso = (t: number) => new Date(t).toISOString();
+  const ms = Math.min(3_600_000, Math.max(0, Math.round(o.fim - o.inicio)));
+  const resultado = o.status === null ? 'falha' : resultadoPeloStatus(o.status);
+  const passos: PassoDoPedido[] = [];
+  if (o.conta === 'origem') passos.push({ em: iso(o.inicio), passo: 'comecou', de: agente });
+  passos.push({ em: iso(o.inicio), passo: 'pediu', de: o.ator.produto, para: o.destino });
+  const fim: PassoDoPedido =
+    o.status === null
+      ? o.semResposta
+        ? { em: iso(o.fim), passo: 'sem_resposta', de: o.destino, ms }
+        : { em: iso(o.fim), passo: 'falhou', de: o.conta === 'origem' ? o.ator.produto : o.destino, ms }
+      : { em: iso(o.fim), passo: resultado === 'ok' ? 'respondeu' : resultado === 'recusa' ? 'recusou' : 'falhou', de: o.destino, ms };
+  if (o.problema && PROBLEMA_DO_PASSO.test(o.problema) && resultado !== 'ok') fim.problema = o.problema;
+  passos.push(fim);
+  const registro: PedidoRegistrado = { rastro: o.rastro, caminho, pedido: o.pedido, comecou: o.comecou, resultado, comecou_em: iso(o.inicio), passos };
+  if (o.loja && LOJA_DO_PEDIDO.test(o.loja)) {
+    registro.loja = o.loja;
+    const nome = (o.lojaNome ?? '').replace(/\s+/g, ' ').trim().slice(0, 120).trim();
+    if (nome) registro.loja_nome = nome;
+  }
+  if (problemaDoPedidoRegistrado(registro) === null) return registro;
+  // o nome da loja que não passa na conferência sai; o resto do registro fica
+  delete registro.loja_nome;
+  return problemaDoPedidoRegistrado(registro) === null ? registro : null;
+}
+
+/** A duração para gente ler: "340 ms", "1,2 s". */
+function duracaoDoPasso(ms: number): string {
+  return ms < 1000 ? `${ms} ms` : `${(ms / 1000).toFixed(1).replace('.', ',')} s`;
+}
+
+/** A frase de um passo, com os nomes que o console usa (`nome` traduz o produto e o agente). Nunca texto do produto. */
+export function fraseDoPasso(s: PassoDoPedido, nome: (n: string) => string = (n) => n): string {
+  const de = s.de ? nome(s.de) : null;
+  const para = s.para ? nome(s.para) : null;
+  const tempo = typeof s.ms === 'number' ? ` em ${duracaoDoPasso(s.ms)}` : '';
+  const porque = s.problema ? ` (${s.problema})` : '';
+  switch (s.passo) {
+    case 'comecou':
+      return de ? `${de} começou o pedido` : 'O pedido começou';
+    case 'pediu':
+      return de && para ? `${de} pediu a ${para}` : de ? `${de} pediu` : 'Pediu';
+    case 'respondeu':
+      return `${de ?? 'O outro lado'} respondeu${tempo}`;
+    case 'recusou':
+      return `${de ?? 'O outro lado'} recusou${porque}`;
+    case 'sem_resposta':
+      return `${de ?? 'O outro lado'} não respondeu a tempo${tempo}`;
+    case 'falhou':
+      return `${de ? `${de} falhou` : 'Falhou'}${porque}`;
+    case 'nova_tentativa':
+      return de && para ? `${de} tentou de novo com ${para}` : 'Nova tentativa';
+    default:
+      return de ? `${de} terminou` : 'Terminou';
+  }
 }

@@ -1,4 +1,4 @@
-import type { AgenteDoProduto } from '../../dms/integracao-dms';
+import { ErroMcp, ErroPorta, type AgenteDoProduto } from '../../dms/integracao-dms';
 
 // OS AGENTES DO REGEM NO HUB DA DMS (fase 3; protótipo `prototipos/agentes.html` do hub, aprovado em 21/12/2026, AU-1 a
 // AU-8). O Regem declara TRÊS agentes de IA, e é o código daqui, nunca a IA, que conta o gasto deles e os para:
@@ -113,6 +113,27 @@ export function emOrdem(v: unknown): string {
       .join(',')}}`;
   }
   return JSON.stringify(v) ?? 'null';
+}
+
+/** Como um pedido a outro produto terminou, para o registro do hub (fase 4). `status` nulo: não houve resposta. */
+export type DesfechoDoPedido = { status: number | null; semResposta?: boolean; problema?: string | null };
+
+/**
+ * O desfecho de um pedido a outro produto que terminou em erro do cliente da porta (fase 4, quem pediu a quem): a falta de
+ * resposta (queda ou prazo), a recusa da ferramenta MCP (`isError`: conta como recusa) ou o status e o problema do Padrão.
+ * Qualquer outro erro (o token que não veio, a falha antes de pedir) é falha do lado de quem pediu.
+ */
+export function desfechoDoErro(e: unknown): DesfechoDoPedido {
+  if (e instanceof ErroMcp) {
+    if (e.tipo === 'sem-resposta') return { status: null, semResposta: true, problema: 'sem-resposta' };
+    if (e.tipo === 'ferramenta') return { status: 422, problema: e.problema || null };
+    return { status: e.status >= 400 ? e.status : null, problema: e.problema || null };
+  }
+  if (e instanceof ErroPorta) {
+    if (!e.status) return { status: null, semResposta: true, problema: e.problema || null };
+    return { status: e.status >= 400 ? e.status : null, problema: e.problema || null };
+  }
+  return { status: null };
 }
 
 /** O que a loja lê com o leitor de fotos parado (protótipo do hub, "O que a loja lê"). */

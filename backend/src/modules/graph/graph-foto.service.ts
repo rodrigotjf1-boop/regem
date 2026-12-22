@@ -1,12 +1,13 @@
 import { Inject, Injectable, Logger, Optional } from '@nestjs/common';
 import { sql } from 'drizzle-orm';
 import { DRIZZLE, DrizzleDB } from '../../db/drizzle.module';
-import { ClienteDmsId, ClienteMcp, ErroMcp } from '../../dms/integracao-dms';
+import { ClienteDmsId, ClienteMcp, ErroMcp, type OpcoesChamadaMcp, type QuemPediu } from '../../dms/integracao-dms';
 import { decifrar } from '../../common/cifra-segredo';
 import { ehServidorLocal } from '../../common/modo';
 import { AnaliseDaFoto } from '../../common/foto-do-cliente';
 import { AuditoriaService } from '../auditoria/auditoria.service';
 import { contandoRecusas } from '../agentes/agentes.contexto';
+import { AgentesService } from '../agentes/agentes.service';
 import { versaoNoAr } from '../integracao-api/hub.regras';
 import {
   FERRAMENTA,
@@ -22,6 +23,7 @@ import {
   lerConfigGraph,
   mimeDoGraph,
   motivoDaFalha,
+  pedidoDaFerramenta,
   recusouArgumento,
 } from './graph.regras';
 
@@ -35,6 +37,22 @@ export type FotoParaOGraph = { buffer: Buffer; mime: string; mensagemId?: unknow
 
 /** Menos que isso de prazo não vale chamar (o token e a ida e volta não cabem). */
 const PRAZO_MINIMO_MS = 1_000;
+
+/**
+ * Chama uma ferramenta da porta do Graph (a foto, o áudio, a voz e a imagem). Dentro da ação de um agente (fase 4, quem pediu
+ * a quem), o ator e o rastro vão no `_meta` e o pedido é contado ao hub; fora dela (a pessoa na tela), a chamada de antes.
+ */
+export function chamarNoGraph(
+  agentes: AgentesService | undefined,
+  cliente: ClienteMcp,
+  ferramenta: string,
+  argumentos: Readonly<Record<string, unknown>>,
+  o: OpcoesChamadaMcp = {},
+): Promise<unknown> {
+  const pedido = pedidoDaFerramenta(ferramenta);
+  const fazer = (quemPediu: QuemPediu) => cliente.chamar(ferramenta, argumentos, quemPediu.ator ? { ...o, quemPediu } : o);
+  return agentes && pedido ? agentes.pedirAOutro({ destino: 'graph', pedido }, fazer) : fazer({});
+}
 
 /**
  * A LEITURA DA FOTO DO CLIENTE PELO DMS GRAPH (G5a; mig 450). Chamado pela `FotoDoClienteService` ANTES da IA da empresa
@@ -57,7 +75,9 @@ export class GraphFotoService {
   constructor(
     @Inject(DRIZZLE) private readonly db: DrizzleDB,
     @Optional() private readonly auditoria?: AuditoriaService,
+    @Optional() private readonly agentes?: AgentesService,
   ) {}
+
 
   private async rows(q: any): Promise<any[]> {
     const r: any = await this.db.execute(q);
@@ -151,7 +171,7 @@ export class GraphFotoService {
 
     let chamada: Promise<unknown>;
     try {
-      chamada = this.cliente(cfg, lig.segredo, prazoMs).chamar(opcoes.ferramenta ?? FERRAMENTA, {
+      chamada = chamarNoGraph(this.agentes, this.cliente(cfg, lig.segredo, prazoMs), opcoes.ferramenta ?? FERRAMENTA, {
         mimeType: mime,
         arquivoBase64: foto.buffer.toString('base64'),
         chaveIdempotencia: chaveDaFoto(tenantId, foto.mensagemId, foto.buffer, opcoes.prefixoDaChave),
@@ -220,7 +240,7 @@ export class GraphFotoService {
     let chamada: Promise<unknown>;
     try {
       const voz = opcoes?.voz;
-      chamada = this.cliente(cfg, lig.segredo, prazoMs).chamar(FERRAMENTA_FALAR, {
+      chamada = chamarNoGraph(this.agentes, this.cliente(cfg, lig.segredo, prazoMs), FERRAMENTA_FALAR, {
         texto,
         chaveIdempotencia: chave,
         ...(estilo ? { estilo } : {}),
