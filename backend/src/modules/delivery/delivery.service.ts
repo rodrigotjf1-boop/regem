@@ -1576,30 +1576,19 @@ export class DeliveryService {
   }
 
   /**
-   * O telefone em que o cashback do pedido entra (o extrato é por telefone). É o do pedido — menos na 99 sem o celular
-   * (ERR-1200): o número virtual não é do cliente, a 99 o reaproveita entre clientes e ninguém entra no cardápio com ele —
-   * o cashback ficava preso nele. Ali vale o celular do pedido mais recente do MESMO uid que ainda trazia o celular (o
-   * mesmo cliente de `clienteDa99PeloUid`, com o telefone escrito como aquele pedido gravou — é a chave do extrato dele);
-   * sem pedido assim, o pedido não credita (um cliente sem telefone não teria como usar). A migration 546 passou o que
-   * entrou no número virtual de 01/12 até aqui.
-   * O pedido do Anota AI e o do iFood não ganham o cashback do Regem (`canais-sem-cashback.ts`: a regra do dono de 21/12/2026 e o
-   * 0800 da central do iFood, ERR-1868) — nenhum telefone, nenhum crédito.
+   * O telefone em que o cashback do pedido entra (o extrato é por telefone): o do pedido, e só nos canais do próprio Regem — o
+   * cardápio (com o pedido do atendente), o pedido manual do painel e o totem da loja (`canais-sem-cashback.ts`). Regra do dono de
+   * 22/12/2026: "cashback do cardápio Regem é só para compras no Regem, pedidos de outras plataformas não geram cashback" — o iFood,
+   * a 99, o Anota AI, o Keeta, o Cardápio Web e todo canal novo: nenhum telefone, nenhum crédito.
+   * Com isso o celular da 99 sem o número (o do pedido anterior do mesmo uid, ERR-1200) deixou de ser usado aqui: a 99 não credita.
+   * `tenantId` fica na assinatura dos chamadores e dos testes.
    */
-  async telefoneDoCashback(tenantId: string, row: { id: string; canal?: string | null; raw?: unknown; clienteTelefone?: string | null }): Promise<string | null> {
+  async telefoneDoCashback(
+    _tenantId: string,
+    row: { id: string; canal?: string | null; raw?: unknown; clienteTelefone?: string | null },
+  ): Promise<string | null> {
     if (!canalGanhaCashback(row.canal)) return null;
-    if (String(row.canal ?? '') !== '99food' || !semCelularDa99(row.raw)) return row.clienteTelefone ?? null;
-    const uid = String((row.raw as any)?.receive_address?.uid ?? '').trim();
-    if (!uid) return null;
-    const r: any = await this.db.execute(sql`
-      select p.cliente_telefone
-        from pedido_externo p
-       where p.tenant_id = ${tenantId}::uuid and p.canal = '99food' and p.id <> ${row.id}::uuid
-         and p.raw->'receive_address'->>'uid' = ${uid}
-         and coalesce(p.cliente_telefone, '') <> ''
-         and not ${sqlSemCelularDa99(sql`p.raw`)}
-       order by p.criado_em desc
-       limit 1`);
-    return ((r?.rows ?? r ?? [])[0]?.cliente_telefone as string | undefined) ?? null;
+    return row.clienteTelefone ?? null;
   }
 
   /** O cashback do pedido aceito, no telefone de `telefoneDoCashback`. Não rejeita: a falha fica no log (V3). */
@@ -2179,7 +2168,7 @@ export class DeliveryService {
     void this.statusBackCw(tenantId, row, 'confirm');
     void this.statusBackIfood(tenantId, row, 'confirm');
     void this.statusBackFood99(tenantId, row, 'confirm');
-    // Cashback: credita o retorno no saldo do cliente após a confirmação (na 99 sem o celular, no celular do cliente — ERR-1200).
+    // Cashback: credita o retorno no saldo do cliente após a confirmação — só nos pedidos do Regem (`canais-sem-cashback.ts`).
     void this.creditarCashbackDoPedido(tenantId, row);
     // No EDGE, o pedido externo entra em "pendentes" e já imprime 1 via do caixa na
     // impressora LOCAL (a nuvem não alcança a térmica). Delivery leva o QR de despacho
@@ -4431,7 +4420,8 @@ export class DeliveryService {
         cozinha.cartoes = [...new Set([...cozinha.cartoes, ...daOrigem.cartoes])];
       }
 
-      // O pedido do Anota AI e o do iFood não ganham o cashback do Regem (`canais-sem-cashback.ts`): a alteração também não credita.
+      // Só o pedido do Regem ganha o cashback (`canais-sem-cashback.ts`, regra do dono de 22/12/2026): a alteração do pedido de outra
+      // plataforma (o Anota AI pode ser alterado pela equipe) também não credita.
       const cashback = (!canalGanhaCashback(atual.canal) ? null : await this.cashback.ajustarPedidoAlterado(tx, tenantId, {
         pedidoId: id,
         alteracaoId: idAlteracao,
