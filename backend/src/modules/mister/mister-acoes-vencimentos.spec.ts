@@ -47,7 +47,7 @@ describe('vencimentos pela conversa — as ações', () => {
   it('as duas ações estão no catálogo, de botão, com a permissão de Vencimentos', () => {
     expect(ACOES_DO_MISTER).toEqual(expect.arrayContaining(['guardar_papel', 'papel_resolvendo']));
     expect(ACOES.guardar_papel).toMatchObject({ nivel: 'botao', permissao: 'vencimentos', prazoMin: 72 * 60 });
-    expect(ACOES.papel_resolvendo).toMatchObject({ nivel: 'botao', permissao: 'vencimentos' });
+    expect(ACOES.papel_resolvendo).toMatchObject({ nivel: 'botao', permissao: 'vencimentos', prazoMin: 10 });
   });
 
   it('quem pode: o presidente e o gerente — a supervisão e a execução não, nem com permissão nenhuma no perfil', () => {

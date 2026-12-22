@@ -201,9 +201,9 @@ export const ACOES: Record<AcaoDoMister, DefinicaoDaAcao> = {
   excluir_pedido_compra: { id: 'excluir_pedido_compra', nivel: 'botao', permissao: 'estoque', crud: 'excluir', prazoMin: 10, nome: 'excluir um pedido de compra' },
   informar_custo_campanha: { id: 'informar_custo_campanha', nivel: 'botao', permissao: 'financeiro', prazoMin: 10, nome: 'guardar o custo de uma campanha', pedeVerValores: true, soPresidente: true },
   // Vencimentos (fase V2): a tela é do presidente e do gerente (a régua do VD-2 fica no serviço). O papel lido vale 72 horas
-  // (a pessoa confere com o papel na mão); o "Estou resolvendo" só marca: botão.
+  // (a pessoa confere com o papel na mão); o "Estou resolvendo" só marca: botão, com os 10 minutos dos outros botões.
   guardar_papel: { id: 'guardar_papel', nivel: 'botao', permissao: 'vencimentos', prazoMin: 72 * 60, nome: 'guardar um papel em Vencimentos' },
-  papel_resolvendo: { id: 'papel_resolvendo', nivel: 'botao', permissao: 'vencimentos', prazoMin: 60, nome: 'marcar um papel como em andamento' },
+  papel_resolvendo: { id: 'papel_resolvendo', nivel: 'botao', permissao: 'vencimentos', prazoMin: 10, nome: 'marcar um papel como em andamento' },
 };
 
 /** As ações de PIN: o link vai a quem pediu (o presidente ou o gerente com a permissão), e o PIN é o dessa pessoa. */

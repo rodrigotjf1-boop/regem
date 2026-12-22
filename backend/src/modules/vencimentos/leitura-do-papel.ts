@@ -11,8 +11,8 @@ import { TIPOS_DE_PAPEL, tipoDePapel } from './vencimentos.regras';
 export const RECURSO_DA_LEITURA_DO_PAPEL = 'vencimento_papel';
 /** O mesmo modelo da foto do Mister: a leitura de papel impresso precisa ver o detalhe (o canto da data). */
 export const MODELO_DA_LEITURA_DO_PAPEL = 'claude-sonnet-5-5';
-/** A resposta é curta (sete campos): o teto alto só evita cortar no meio. A cortada não é leitura (ERR-593). */
-export const MAX_TOKENS_DA_LEITURA = 1500;
+/** A resposta é curta (sete campos), mas o raciocínio do modelo conta no teto: o mesmo do documento por foto. A cortada não é leitura (ERR-593). */
+export const MAX_TOKENS_DA_LEITURA = 2000;
 /** O prazo TOTAL da leitura (V106): a tela espera, com "Lendo o papel…". */
 export const PRAZO_DA_LEITURA_MS = 60_000;
 

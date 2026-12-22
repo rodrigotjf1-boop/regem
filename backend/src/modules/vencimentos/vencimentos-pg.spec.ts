@@ -636,13 +636,17 @@ descrever('vencimentos · V1 (Postgres)', () => {
     await svc.guardar(presidente(), lojaA, { tipo: 'seguro', venceEm: somarDias(HOJE, 5), numero: 'APOLICE 77' });
     await svc.guardar(gerente(), lojaA, { tipo: 'saude', colaboradorId: ana, venceEm: somarDias(HOJE, 100) });
     const g: any = await mister().m.papeisParaAConversa(escopo('gerente', lojaA), { atual: null, nome: 'Loja A' });
+    // Os papéis pelo CAMPO `papel`, nunca pelo texto inteiro: a chave `ultimoDiaSeguro` casa com "Seguro" (ERR-1871).
+    const nomes = (r: any): string[] => r.dados.papeis.map((x: any) => x.papel);
+    expect(nomes(g)).toEqual(expect.arrayContaining(['Alvará de funcionamento']));
+    expect(nomes(g)).not.toContain('Seguro');
+    // Os valores que não podem sair: o número da apólice e os nomes das pessoas, como palavras inteiras.
     const texto = JSON.stringify(g);
-    expect(texto).toContain('Alvará de funcionamento');
-    expect(texto).not.toMatch(/Seguro|APOLICE|Bruno|Ana Teste/);
+    expect(texto).not.toMatch(/\bAPOLICE\b|\bBruno\b|\bAna Teste\b/);
     expect(g.dados.reservados).toBeDefined();
     expect(g.atencao).toEqual([expect.stringContaining('Alvará de funcionamento (Loja A) passou do último dia seguro')]);
     const p: any = await mister().m.papeisParaAConversa(escopo('presidente'), { atual: lojaA, nome: 'Loja A' });
-    expect(JSON.stringify(p)).toContain('Seguro');
-    expect(JSON.stringify(p)).not.toMatch(/Bruno|Ana Teste/);
+    expect(nomes(p)).toEqual(expect.arrayContaining(['Alvará de funcionamento', 'Seguro']));
+    expect(JSON.stringify(p)).not.toMatch(/\bBruno\b|\bAna Teste\b/);
   });
 });
