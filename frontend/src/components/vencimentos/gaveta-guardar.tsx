@@ -10,12 +10,15 @@ import { texto2 } from '@/components/ui/lista';
 import { toast } from '@/lib/toast';
 import { apiVencimentos, type CamposDoPapel, type OpcoesDeVencimentos, type PapelDetalhe } from '@/lib/api-vencimentos';
 import { ACEITA_O_ARQUIVO, dataCheia, mensagemDoErro, tamanhoDoArquivo, ultimoDiaSeguro } from './partes';
+import { RegraEmDuasLinhas } from './regra-da-cidade';
 
 // VENCIMENTOS — "Guardar um papel" e "Editar" (a mesma gaveta; protótipo `mockups/regem-vencimentos.html`, aba "Guardar um
 // papel"). Na V1 os campos são digitados: a leitura da foto pela IA é a V2. A foto ou o PDF é opcional ("Não tenho o papel
 // aqui": só a data); o último dia seguro aparece enquanto se digita (o vencimento menos a folga que a DMS sugere — a loja
-// muda a dela, VD-5). O papel de saúde (exame, atestado) só guarda a pessoa e a data — o arquivo nunca entra (VD-9). Na
-// edição vai só o que mudou (o ausente mantém, V16). Nada é guardado antes de salvar.
+// muda a dela, VD-5). A regra da cidade (fase V3) mostra o prazo e a norma e sugere a folga: ela acompanha a loja e o tipo
+// só enquanto a pessoa não mexeu no campo, e nunca toca no papel já guardado. O papel de saúde (exame, atestado) só guarda
+// a pessoa e a data — o arquivo nunca entra (VD-9). Na edição vai só o que mudou (o ausente mantém, V16). Nada é guardado
+// antes de salvar.
 
 /** O que já chega escolhido (a loja do filtro; a loja e o tipo de um "Faltando"). */
 export type Preenchido = { unidadeId?: string; tipo?: string };
@@ -48,7 +51,12 @@ export function GavetaGuardar({
   const [orgao, setOrgao] = useState(editar?.orgao ?? '');
   const [venceEm, setVenceEm] = useState(editar?.venceEm ?? '');
   const tipoEscolhido = opcoes.tipos.find((t) => t.tipo === tipo) ?? null;
-  const [folga, setFolga] = useState(editar ? String(editar.folgaDias) : tipoEscolhido ? String(tipoEscolhido.folga) : '');
+  /** A regra da cidade daquela loja para aquele papel (na edição, a que veio com o papel) e a folga que a DMS sugere. */
+  const regraDe = (lojaId: string, t: string) => (editar ? (editar.regra ?? null) : (opcoes.lojas.find((l) => l.id === lojaId)?.regras?.[t] ?? null));
+  const folgaSugerida = (lojaId: string, t: string): number | null =>
+    editar ? editar.folgaDaDms : (regraDe(lojaId, t)?.folga ?? opcoes.tipos.find((x) => x.tipo === t)?.folga ?? null);
+  const [folga, setFolga] = useState(editar ? String(editar.folgaDias) : String(folgaSugerida(lojaInicial, tipo) ?? ''));
+  const [mexeuNaFolga, setMexeuNaFolga] = useState(!!editar);
   const [quemCuidaId, setQuemCuidaId] = useState(editar?.quemCuidaId ?? '');
   const [quemAbre, setQuemAbre] = useState<'loja' | 'presidente'>(editar?.quemAbre ?? 'loja');
   const [colaboradorId, setColaboradorId] = useState(editar?.colaboradorId ?? '');
@@ -80,11 +88,20 @@ export function GavetaGuardar({
   const grande = !!arquivo && arquivo.size > LIMITE;
   const lojaNome = opcoes.lojas.find((l) => l.id === unidadeId)?.nome ?? editar?.loja ?? '';
 
+  const regra = regraDe(unidadeId, tipo);
+  const sugerida = folgaSugerida(unidadeId, tipo);
+  /** A folga acompanha a loja e o tipo enquanto a pessoa não mexeu nela. */
+  const acompanharFolga = (lojaId: string, t: string) => {
+    if (!mexeuNaFolga) setFolga(String(folgaSugerida(lojaId, t) ?? ''));
+  };
+  const escolherLoja = (v: string) => {
+    setUnidadeId(v);
+    acompanharFolga(v, tipo);
+  };
   const escolherTipo = (v: string) => {
     setTipo(v);
     const t = opcoes.tipos.find((x) => x.tipo === v);
-    // A folga acompanha o tipo enquanto a pessoa não mexeu nela.
-    if (t && (!folga || opcoes.tipos.some((x) => String(x.folga) === folga))) setFolga(String(t.folga));
+    acompanharFolga(unidadeId, v);
     if (t?.soPresidente) setQuemAbre('presidente');
     if (t?.categoria === 'saude') setArquivo(null);
   };
@@ -158,6 +175,7 @@ export function GavetaGuardar({
     setOrgao('');
     setVenceEm('');
     setFolga('');
+    setMexeuNaFolga(false);
     setQuemCuidaId('');
     setQuemAbre('loja');
     setColaboradorId('');
@@ -224,7 +242,7 @@ export function GavetaGuardar({
               {opcoes.lojas.length > 1 && (
                 <div className="space-y-1">
                   <Label htmlFor={ids.loja}>Loja</Label>
-                  <Select id={ids.loja} value={unidadeId} onChange={(e) => setUnidadeId(e.target.value)}>
+                  <Select id={ids.loja} value={unidadeId} onChange={(e) => escolherLoja(e.target.value)}>
                     <option value="">Escolha a loja</option>
                     {opcoes.lojas.map((l) => (
                       <option key={l.id} value={l.id}>
@@ -324,20 +342,41 @@ export function GavetaGuardar({
           )
         )}
 
+        {tipoEscolhido && regra && (
+          <section className="space-y-2">
+            <h3 className="font-display text-base font-bold">A regra da cidade</h3>
+            <RegraEmDuasLinhas regra={regra} />
+            {regra.observacao && <p className="text-sm">{regra.observacao}</p>}
+            <p className={`text-sm ${texto2}`}>Vale a data escrita no papel. A regra só ajuda a conferir.</p>
+          </section>
+        )}
+
         {tipoEscolhido && (
           <section className="space-y-2">
             <h3 className="font-display text-base font-bold">O último dia seguro</h3>
             {seguro ? (
               <p className="text-sm">
                 <b className="font-mono">{dataCheia(seguro)}</b>, {folgaN} {folgaN === 1 ? 'dia' : 'dias'} antes.
-                {folgaN === tipoEscolhido.folga ? ' É a folga que a DMS sugere para este papel.' : ` A DMS sugere ${tipoEscolhido.folga}.`}
+                {sugerida === null ? '' : folgaN === sugerida ? ' É a folga que a DMS sugere para este papel.' : ` A DMS sugere ${sugerida}.`}
               </p>
             ) : (
               <p className={`text-sm ${texto2}`}>É o vencimento menos o tempo de resolver. Aparece aqui quando houver a data.</p>
             )}
             <div className="max-w-48 space-y-1">
               <Label htmlFor={ids.folga}>Quantos dias antes</Label>
-              <Input id={ids.folga} type="number" inputMode="numeric" min={0} max={365} step={1} value={folga} onChange={(e) => setFolga(e.target.value)} />
+              <Input
+                id={ids.folga}
+                type="number"
+                inputMode="numeric"
+                min={0}
+                max={365}
+                step={1}
+                value={folga}
+                onChange={(e) => {
+                  setFolga(e.target.value);
+                  setMexeuNaFolga(e.target.value !== '');
+                }}
+              />
             </div>
           </section>
         )}

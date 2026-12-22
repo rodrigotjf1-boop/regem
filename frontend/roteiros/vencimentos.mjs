@@ -1,5 +1,5 @@
-// ROTEIRO — Vencimentos, fase V1 (protótipo `mockups/regem-vencimentos.html`, VD-1 a VD-9; mig 602). A API é simulada (nada de
-// banco nem de loja real; os nomes são de exemplo). Confere:
+// ROTEIRO — Vencimentos, fases V1 e V3 (protótipo `mockups/regem-vencimentos.html`, VD-1 a VD-9; migs 602 e 605). A API é
+// simulada (nada de banco nem de loja real; os nomes são de exemplo). Confere:
 //  • a lista "Papéis e prazos": o título com a contagem, as situações com o número que o SERVIDOR contou, cada linha com as
 //    duas datas (o último dia seguro com "passou há"/"faltam", o vencimento ou "Sem validade"/"—"), o papel de saúde só com
 //    a pessoa; as situações, a busca, o tipo e a loja indo ao servidor; o vazio filtrado com "Limpar os filtros";
@@ -14,6 +14,9 @@
 //    cabem no campo, e o PUT só com o que mudou (V16);
 //  • "O que esta loja precisa ter": a loja escolhida antes da lista, as marcas indo ao servidor, "Guardar o papel" que abre o
 //    guardar com a loja e o tipo;
+//  • a regra da cidade (V3): o prazo, onde vale, a conferência e a norma com o endereço oficial na gaveta do papel, no guardar e
+//    na lista do que a loja precisa ter; a folga sugerida que acompanha a loja e o tipo só enquanto a pessoa não mexeu; "Usar
+//    esta data" na baixa, sem preencher nada sozinha; o papel sem regra e a loja sem cidade dizem por quê;
 //  • os estados: carregando, erro com "Tentar de novo" (a lista e as opções) e o vazio com os dois caminhos;
 //  • o gerente: sem os papéis reservados nem o tipo deles, sem "Apagar" e sem "Quem abre o arquivo", com a dica;
 //  • as 16 larguras: a lista, uma situação ligada, a gaveta do papel, "Já renovei" e "Apagar" por cima dela, "Editar", o
@@ -29,10 +32,32 @@ const FOTOS = [375, 1280];
 const HOJE = '2026-12-21';
 const AGORA = '2026-12-21T13:00:00.000Z';
 
+// As regras da cidade como o servidor manda à loja (só a que está valendo; a folga nula = a do tipo).
+const regra = (r) => ({ onde: 'Brasil', prazoTipo: 'meses', prazo: '12 meses', folga: 30, norma: 'Ipem-PR e Inmetro, manutenção de extintores', normaUrl: 'https://norma.exemplo.test/extintores', observacao: null, conferidaEm: '2026-12-21', proxima: '2027-12-21', ...r });
+const DO_BRASIL = {
+  extintores: regra({ observacao: 'Além da manutenção de 12 meses, o cilindro é testado a cada 5 anos.' }),
+};
+const DO_RIO = {
+  ...DO_BRASIL,
+  // A folga da regra (20) é outra que a do tipo (15): prova que a da cidade vence.
+  caixa_dagua: regra({ onde: 'Rio de Janeiro, RJ', prazo: '6 meses', folga: 20, norma: 'RDC 216/2004, item 4.4.4', normaUrl: 'https://norma.exemplo.test/rdc-216-de-2004/um-endereco-bem-comprido-para-ver-a-quebra-da-linha', proxima: '2027-06-21' }),
+  licenca_sanitaria: regra({ onde: 'Rio de Janeiro, RJ', prazoTipo: 'ultimo_dia_util', prazo: 'Último dia útil de abril', folga: 60, norma: 'Decreto Rio 57.501/2026, art. 9º, § 1º', proxima: '2027-04-30' }),
+  avcb: regra({ onde: 'RJ (estado)', prazo: '5 anos', folga: 90, norma: 'Regularização no Corpo de Bombeiros Militar do Estado', normaUrl: null, proxima: '2031-12-21' }),
+};
 const LOJAS = [
-  { id: 'u1', nome: 'Loja Centro', hoje: HOJE },
-  { id: 'u2', nome: 'Loja Avenida Principal', hoje: HOJE },
+  { id: 'u1', nome: 'Loja Centro', hoje: HOJE, cidade: 'Rio de Janeiro, RJ', regras: DO_RIO },
+  { id: 'u2', nome: 'Loja Avenida Principal', hoje: HOJE, cidade: 'Niterói, RJ', regras: { ...DO_BRASIL, avcb: DO_RIO.avcb } },
 ];
+const SEM_CIDADE = 'O Regem não sabe a cidade desta loja, e sem ela nenhuma regra entra na conta. A cidade sai de Financeiro › Configuração ou do endereço em Configurações › Loja.';
+const SEM_REGRA = 'Ainda não há regra da DMS para este papel aqui: vale a data escrita no papel.';
+const COM_NORMA = ['licenca', 'seguranca', 'higiene', 'taxa'];
+/** A regra e o porquê de não haver, como o serviço devolve (contrato, seguro e saúde não têm nem uma coisa nem outra). */
+function regraDe(S, lojaId, tipo) {
+  if (!COM_NORMA.includes(tipoDe(tipo).categoria)) return { regra: null, semRegra: null };
+  if (S.semCidade) return { regra: null, semRegra: 'O Regem não sabe a cidade desta loja: vale a data escrita no papel.' };
+  const r = lojaDe(lojaId).regras[tipo] ?? null;
+  return { regra: r, semRegra: r ? null : SEM_REGRA };
+}
 const PESSOAS = [
   { id: 'c1', nome: 'Ana Exemplo', unidadeId: 'u1' },
   { id: 'c2', nome: 'Bruno Exemplo de Souza Albuquerque', unidadeId: 'u2' },
@@ -43,9 +68,9 @@ const TIPOS = [
   { tipo: 'alvara', nome: 'Alvará de funcionamento', categoria: 'licenca', folga: 60, precisa: 'Alvará de funcionamento' },
   { tipo: 'avcb', nome: 'Licença dos bombeiros (AVCB)', categoria: 'licenca', folga: 90, precisa: 'Licença dos bombeiros' },
   { tipo: 'licenca_sanitaria', nome: 'Licença sanitária', categoria: 'licenca', folga: 60, precisa: 'Licença sanitária' },
-  { tipo: 'caixa_dagua', nome: "Limpeza da caixa-d'água", categoria: 'higiene', folga: 15, precisa: "Limpeza da caixa-d'água, a cada 6 meses" },
+  { tipo: 'caixa_dagua', nome: "Limpeza da caixa-d'água", categoria: 'higiene', folga: 15, precisa: "Limpeza da caixa-d'água" },
   { tipo: 'pragas', nome: 'Controle de pragas', categoria: 'higiene', folga: 15, precisa: 'Controle de pragas' },
-  { tipo: 'extintores', nome: 'Extintores', categoria: 'seguranca', folga: 30, precisa: 'Extintores, a cada 12 meses' },
+  { tipo: 'extintores', nome: 'Extintores', categoria: 'seguranca', folga: 30, precisa: 'Extintores' },
   { tipo: 'pmoc', nome: 'Plano do ar-condicionado (PMOC)', categoria: 'higiene', folga: 30, precisa: 'Plano do ar-condicionado (PMOC)' },
   { tipo: 'mesa_calcada', nome: 'Autorização de mesa na calçada', categoria: 'licenca', folga: 30, precisa: 'Autorização de mesa na calçada' },
   { tipo: 'ecad', nome: 'Música na loja (Ecad)', categoria: 'taxa', folga: 15, precisa: 'Música na loja (Ecad)' },
@@ -143,11 +168,12 @@ function comoNaLista(p) {
     quemCuida: pessoaDe(p.quemCuidaId)?.nome ?? null, emAndamento: !!p.andamentoDesde, temArquivo: !!p.arquivo, hoje: HOJE,
   };
 }
-function comoNoDetalhe(p) {
+function comoNoDetalhe(S, p) {
   const l = comoNaLista(p);
+  const daCidade = regraDe(S, p.unidadeId, p.tipo);
   const loja = lojaDe(p.unidadeId).nome;
   return {
-    ...l, observacao: p.observacao, colaboradorId: p.colaboradorId, folgaDaDms: tipoDe(p.tipo)?.folga ?? null, situacao: p.substituidoEm ? null : l.situacao, marca: p.marca,
+    ...l, observacao: p.observacao, colaboradorId: p.colaboradorId, folgaDaDms: daCidade.regra?.folga ?? tipoDe(p.tipo)?.folga ?? null, ...daCidade, situacao: p.substituidoEm ? null : l.situacao, marca: p.marca,
     quemAbreNaTela: p.quemAbre === 'presidente' ? 'Só presidente e C&O' : `Presidente, C&O e o gerente da ${loja}`, andamentoDesde: p.andamentoDesde, andamentoPorNome: p.andamentoPorNome,
     arquivo: p.categoria === 'saude' ? null : p.arquivo, manutencaoPedida: p.manutencaoPedida, substituidoEm: p.substituidoEm,
     deOndeVemOPrazo: p.venceEm ? 'A data escrita no papel.' : 'O papel não tem data de vencimento.', historico: p.historico, trilha: p.trilha,
@@ -174,7 +200,7 @@ function servidor(nivel = 'presidente') {
     nivel, papeis: papeisDeExemplo(), pedidos: [], envios: [], novos: 0,
     // O "precisa" de cada loja (o que não está aqui fica sem marca).
     precisa: { u1: { alvara: 'guardado', extintores: 'guardado', pragas: 'guardado', ecad: 'guardado', mesa_calcada: 'nao_se_aplica' }, u2: { avcb: 'guardado', pmoc: 'faltando' } },
-    atrasoLista: 0, falharLista: 0, falharOpcoes: 0, falharDetalhe: 0, vazia: false,
+    atrasoLista: 0, falharLista: 0, falharOpcoes: 0, falharDetalhe: 0, vazia: false, semCidade: false,
   };
 }
 const veOPapel = (S, p) => S.nivel === 'presidente' || (!RESERVADAS.includes(p.categoria) && p.quemAbre === 'loja' && p.unidadeId === 'u1');
@@ -389,7 +415,11 @@ export default async function roteiroVencimentos({ nav, base, ok, foto, larguras
       }
       if (p === '/vencimentos/precisa' && metodo === 'GET') {
         const loja = u.searchParams.get('unidadeId') ?? 'u1';
-        return responder(route, { loja: { id: loja, nome: lojaDe(loja).nome }, itens: TIPOS.filter((t) => t.precisa).map((t) => ({ tipo: t.tipo, nome: t.precisa, estado: S.precisa[loja]?.[t.tipo] ?? null })) });
+        return responder(route, {
+          loja: { id: loja, nome: lojaDe(loja).nome, cidade: S.semCidade ? null : lojaDe(loja).cidade },
+          semCidade: S.semCidade ? SEM_CIDADE : null,
+          itens: TIPOS.filter((t) => t.precisa).map((t) => ({ tipo: t.tipo, nome: t.precisa, estado: S.precisa[loja]?.[t.tipo] ?? null, ...regraDe(S, loja, t.tipo) })),
+        });
       }
       if (p === '/vencimentos/precisa' && metodo === 'POST') {
         const c = camposDoEnvio(req);
@@ -407,7 +437,7 @@ export default async function roteiroVencimentos({ nav, base, ok, foto, larguras
             S.falharDetalhe--;
             return responder(route, { statusCode: 500, message: 'Falha de exemplo' }, 500);
           }
-          return responder(route, comoNoDetalhe(alvo));
+          return responder(route, comoNoDetalhe(S, alvo));
         }
         if (!sub && metodo === 'PUT') {
           const c = camposDoEnvio(req);
@@ -579,12 +609,19 @@ export default async function roteiroVencimentos({ nav, base, ok, foto, larguras
       'Recarga dos 6 extintores do salão e da cozinha', 'O papel', 'Número', 'Selo do Inmetro 2026/0045118-77', 'Órgão ou empresa', 'Empresa de recarga e manutenção de extintores de exemplo',
       'Vence em', '15/01/2027 (faltam 25 dias)', 'Último dia seguro', '01/12/2026 · 45 dias antes (a DMS sugere 30)', 'De onde vem o prazo', 'A data escrita no papel.',
       'Tipo', 'Segurança', 'Ver o arquivo', 'extintores-recarga-2026.pdf · 240 KB. A abertura fica anotada.',
+      'A regra da cidade', 'Prazo', '12 meses', 'Onde vale', 'Brasil', 'Norma', 'Ipem-PR e Inmetro, manutenção de extintores', 'Conferida em', '21/12/2026',
+      'o cilindro é testado a cada 5 anos.', 'Vale a data escrita no papel. A regra só ajuda a conferir.',
       'Quem cuida e quem abre', 'Ana Exemplo', 'Presidente, C&O e o gerente da Loja Centro',
       'Papéis anteriores', 'Vencia em 15/01/2026 · renovado em 10/01/2026', 'Vencia em 15/01/2025 · renovado em 08/01/2025 · apagado',
       'O que aconteceu', 'Guardou o papel com o arquivo. — Ana Exemplo, 10/01/2026', 'Mudou: a folga, o órgão. — Marcos Exemplo',
     ]);
     ok(r.ok, `a gaveta do papel com a faixa, as duas datas, o arquivo, quem cuida, os anteriores e a trilha (falta: ${r.faltam.join(' | ')})`);
     ok((await g.getByRole('button', { name: 'Abrir', exact: true }).count()) === 1, 'só o papel anterior não apagado tem "Abrir"');
+    const norma = g.getByRole('link', { name: /Ipem-PR e Inmetro/ });
+    ok(
+      (await norma.getAttribute('href')) === 'https://norma.exemplo.test/extintores' && (await norma.getAttribute('target')) === '_blank' && /noopener/.test((await norma.getAttribute('rel')) ?? ''),
+      'a norma abre o endereço oficial noutra aba',
+    );
     const rodape = await g.locator('button').allInnerTexts();
     ok(['Apagar', 'Editar', 'Estou resolvendo', 'Abrir pedido de manutenção', 'Já renovei'].every((b) => rodape.includes(b)), `o rodapé do presidente num papel de segurança (${rodape.join(' | ')})`);
     await page.screenshot({ path: foto('venc-gaveta-1280.png') });
@@ -609,6 +646,10 @@ export default async function roteiroVencimentos({ nav, base, ok, foto, larguras
     ok(r.ok, `o diálogo da baixa (falta: ${r.faltam.join(' | ')})`);
     ok(await botao(d, 'Dar baixa').isDisabled(), '"Dar baixa" travado sem o comprovante e a data');
     ok((await d.locator('input[type="date"]').getAttribute('min')) === '2026-12-22', 'a data nova só depois do hoje da loja (min 22/12/2026)');
+    r = await chega(d, ['Pela regra (12 meses · Brasil), a próxima data é 21/12/2027. Vale a data escrita no papel novo.']);
+    ok(r.ok && (await d.locator('input[type="date"]').inputValue()) === '', `a regra propõe a próxima data, e o campo continua vazio (falta: ${r.faltam.join(' | ')})`);
+    await botao(d, 'Usar esta data').click();
+    ok((await d.locator('input[type="date"]').inputValue()) === '2027-12-21' && (await botao(d, 'Data usada').isDisabled()), '"Usar esta data" preenche o campo');
     await d.locator('input[type="date"]').fill('2028-01-15');
     ok(await botao(d, 'Dar baixa').isDisabled(), '"Dar baixa" travado com a data e sem o comprovante (VD-3)');
     await d.locator('input[type="file"]').setInputFiles(PDF);
@@ -641,7 +682,7 @@ export default async function roteiroVencimentos({ nav, base, ok, foto, larguras
     await ga.locator('[role="alert"]').waitFor({ state: 'visible', timeout: 5000 }).catch(() => null);
     ok(/Falha de exemplo/.test(await ga.locator('[role="alert"]').innerText().catch(() => '')), 'a gaveta que não leu mostra o erro');
     await botao(ga, 'Tentar de novo').click();
-    r = await chega(gavetaDe(page, 'Alvará de funcionamento'), ['Venceu em 10/12/2026', 'A loja está sem este papel em dia.']);
+    r = await chega(gavetaDe(page, 'Alvará de funcionamento'), ['Venceu em 10/12/2026', 'A loja está sem este papel em dia.', 'A regra da cidade', SEM_REGRA]);
     ok(r.ok, `"Tentar de novo" abre o papel, com a faixa do vencido (falta: ${r.faltam.join(' | ')})`);
     await page.keyboard.press('Escape');
 
@@ -675,6 +716,18 @@ export default async function roteiroVencimentos({ nav, base, ok, foto, larguras
       'Foto (JPG, PNG, WebP) ou PDF, até 10 MB.', 'Contrato, seguro, auto de infração e papel de sócio já nascem em "Só presidente e C&O".']);
     ok(r.ok, `com o tipo, as partes do papel aparecem (falta: ${r.faltam.join(' | ')})`);
     ok((await g.getByLabel('Quantos dias antes', { exact: true }).inputValue()) === '30', 'a folga acompanha o tipo (30 nos extintores)');
+    const folgaNoCampo = () => g.getByLabel('Quantos dias antes', { exact: true }).inputValue();
+    await g.getByLabel('Que papel é', { exact: true }).selectOption('caixa_dagua');
+    r = await chega(g, ['A regra da cidade', '6 meses · Rio de Janeiro, RJ · conferida em 21/12/2026', 'RDC 216/2004, item 4.4.4', 'Vale a data escrita no papel. A regra só ajuda a conferir.']);
+    ok(r.ok && (await folgaNoCampo()) === '20', `a folga da regra da cidade (20) vence a do tipo (15) (${await folgaNoCampo()}; falta: ${r.faltam.join(' | ')})`);
+    await g.getByLabel('Loja', { exact: true }).selectOption('u2');
+    ok((await folgaNoCampo()) === '15' && !(await g.innerText()).includes('A regra da cidade'), `noutra loja, sem a regra daqui: a folga volta à do tipo e a regra some (${await folgaNoCampo()})`);
+    await g.getByLabel('Quantos dias antes', { exact: true }).fill('12');
+    await g.getByLabel('Loja', { exact: true }).selectOption('u1');
+    ok((await folgaNoCampo()) === '12', 'a folga que a pessoa escreveu não muda ao trocar a loja');
+    await g.getByLabel('Que papel é', { exact: true }).selectOption('extintores');
+    ok((await folgaNoCampo()) === '12', 'nem ao trocar o tipo');
+    await g.getByLabel('Quantos dias antes', { exact: true }).fill('30');
     ok((await g.getByLabel('Nome do papel', { exact: true }).getAttribute('placeholder')) === 'Extintores', 'o nome do tipo como sugestão');
     const quemAbre = g.getByLabel('Quem abre o arquivo', { exact: true });
     ok((await quemAbre.inputValue()) === 'loja' && (await quemAbre.locator('option').allInnerTexts()).join('|') === 'Presidente, C&O e o gerente da Loja Centro|Só presidente e C&O', 'quem abre nasce na loja, com o nome dela');
@@ -777,13 +830,17 @@ export default async function roteiroVencimentos({ nav, base, ok, foto, larguras
     await botao(main(page), 'O que esta loja precisa ter').click();
     const g = gavetaDe(page, 'O que esta loja precisa ter');
     await g.waitFor({ state: 'visible', timeout: 5000 }).catch(() => null);
-    let r = await chega(g, ['É a lista que a DMS sugere para uma loja de comida.', 'Escolha a loja para ver a lista dela.', 'Não é parecer jurídico. Quem diz quem é dispensado é a prefeitura ou o estado.']);
+    let r = await chega(g, ['O prazo e a norma de cada papel vêm das regras conferidas para a cidade.', 'Escolha a loja para ver a lista dela.', 'Não é parecer jurídico. Quem diz quem é dispensado é a prefeitura ou o estado.']);
     ok(r.ok && !S.pedidos.some((x) => x.startsWith('GET /vencimentos/precisa')), `com duas lojas, pede a loja antes de ler (falta: ${r.faltam.join(' | ')})`);
     await g.getByLabel('Loja', { exact: true }).selectOption('u2');
     ok(await chegaNoServidor(() => S.pedidos.includes('GET /vencimentos/precisa?unidadeId=u2')), 'a lista da loja escolhida vai ao servidor');
-    r = await chega(g, ['Licença dos bombeiros', 'Guardado', 'Plano do ar-condicionado (PMOC)', 'Faltando', "Limpeza da caixa-d'água, a cada 6 meses", 'Preciso ter', 'Não se aplica']);
-    ok(r.ok, `cada papel com a marca e os botões dela (falta: ${r.faltam.join(' | ')})`);
+    r = await chega(g, ['Loja Avenida Principal · Niterói, RJ', 'Licença dos bombeiros', 'Guardado', 'Plano do ar-condicionado (PMOC)', 'Faltando', "Limpeza da caixa-d'água", 'Preciso ter', 'Não se aplica']);
+    ok(r.ok, `a loja com a cidade, e cada papel com a marca e os botões dela (falta: ${r.faltam.join(' | ')})`);
     const linhaDe = (t) => g.locator('li', { hasText: t });
+    r = await chega(linhaDe('Licença dos bombeiros'), ['5 anos · RJ (estado) · conferida em 21/12/2026', 'Regularização no Corpo de Bombeiros Militar do Estado']);
+    ok(r.ok && (await linhaDe('Licença dos bombeiros').getByRole('link').count()) === 0, `o papel com a regra: prazo, onde vale, conferência e a norma (sem o endereço, sem link) (falta: ${r.faltam.join(' | ')})`);
+    r = await chega(linhaDe("Limpeza da caixa-d'água"), [SEM_REGRA]);
+    ok(r.ok, 'o papel sem regra aqui diz que vale a data do papel');
     ok((await botao(linhaDe('Licença dos bombeiros'), 'Preciso ter').count()) === 0, 'o guardado não oferece marca');
     await botao(linhaDe("Limpeza da caixa-d'água"), 'Preciso ter').click();
     ok(await chegaNoServidor(() => S.envios.some((e) => e.rota === 'POST /vencimentos/precisa')), '"Preciso ter" vai ao servidor');
@@ -798,6 +855,24 @@ export default async function roteiroVencimentos({ nav, base, ok, foto, larguras
       (await g.isHidden()) && (await gg.getByLabel('Loja', { exact: true }).inputValue()) === 'u2' && (await gg.getByLabel('Que papel é', { exact: true }).inputValue()) === 'pmoc',
       '"Guardar o papel" troca a lista pelo guardar, com a loja e o tipo',
     );
+    ok(erros.length === 0, `sem erro de script (${erros.join(' | ')})`);
+    await ctx.close();
+  }
+
+  // A loja sem a cidade: a lista diz por quê uma vez, com o caminho, e nenhuma linha repete.
+  {
+    const S = servidor();
+    S.semCidade = true;
+    const { ctx, page, erros } = await abrir(375, { S });
+    await listaPronta(page);
+    await botao(main(page), 'O que esta loja precisa ter').click();
+    const g = gavetaDe(page, 'O que esta loja precisa ter');
+    await g.waitFor({ state: 'visible', timeout: 5000 }).catch(() => null);
+    await g.getByLabel('Loja', { exact: true }).selectOption('u1');
+    const r = await chega(g, [SEM_CIDADE, 'Extintores', 'Preciso ter']);
+    ok(r.ok && !r.t.includes('O Regem não sabe a cidade desta loja: vale') && !r.t.includes('conferida em'), `sem a cidade: o motivo e onde preencher, uma vez só (falta: ${r.faltam.join(' | ')})`);
+    await medirAberto(page, 375, 'a lista da loja sem cidade', g, '[role="dialog"]');
+    await page.screenshot({ path: foto('venc-sem-cidade-375.png') });
     ok(erros.length === 0, `sem erro de script (${erros.join(' | ')})`);
     await ctx.close();
   }
@@ -936,7 +1011,7 @@ export default async function roteiroVencimentos({ nav, base, ok, foto, larguras
       // a gaveta do papel (o de valores compridos, com todos os botões)
       await page.getByRole('button', { name: 'Abrir: Extintores · Loja Centro', exact: true }).click();
       const g = gavetaDe(page, 'Extintores');
-      r = await chega(g, ['O que aconteceu', 'Já renovei', 'Abrir pedido de manutenção']);
+      r = await chega(g, ['O que aconteceu', 'A regra da cidade', 'Já renovei', 'Abrir pedido de manutenção']);
       ok(r.ok, `${w}: a gaveta do papel abre inteira (falta: ${r.faltam.join(' | ')})`);
       await medirAberto(page, w, 'a gaveta do papel', g, '[role="dialog"]');
       if (FOTOS.includes(w)) await page.screenshot({ path: foto(`venc-gaveta-${w}.png`) });
@@ -976,7 +1051,7 @@ export default async function roteiroVencimentos({ nav, base, ok, foto, larguras
       await gg.getByLabel('Que papel é', { exact: true }).selectOption('avcb');
       await gg.getByLabel('Vence em', { exact: true }).fill('2027-08-31');
       await gg.getByLabel('Quem cuida', { exact: true }).selectOption('c2');
-      r = await chega(gg, ['02/06/2027, 90 dias antes.', 'Presidente, C&O e o gerente da Loja Avenida Principal']);
+      r = await chega(gg, ['02/06/2027, 90 dias antes.', '5 anos · RJ (estado) · conferida em 21/12/2026', 'Presidente, C&O e o gerente da Loja Avenida Principal']);
       ok(r.ok, `${w}: o guardar preenchido (falta: ${r.faltam.join(' | ')})`);
       await medirAberto(page, w, '"Guardar um papel" preenchido', gg, '[role="dialog"]');
       if (FOTOS.includes(w)) await fotosDasPartes(gg, 'section', 'guardar', w);
@@ -992,9 +1067,14 @@ export default async function roteiroVencimentos({ nav, base, ok, foto, larguras
       const gp = gavetaDe(page, 'O que esta loja precisa ter');
       await gp.waitFor({ state: 'visible', timeout: 5000 }).catch(() => null);
       await gp.getByLabel('Loja', { exact: true }).selectOption('u2');
-      r = await chega(gp, ["Limpeza da caixa-d'água, a cada 6 meses", 'Plano do ar-condicionado (PMOC)', 'Guardar o papel', 'Não é parecer jurídico.']);
+      r = await chega(gp, ["Limpeza da caixa-d'água", 'Plano do ar-condicionado (PMOC)', 'Guardar o papel', 'Não é parecer jurídico.']);
       ok(r.ok, `${w}: "O que esta loja precisa ter" com a lista da loja`);
       await medirAberto(page, w, '"O que esta loja precisa ter"', gp, '[role="dialog"]');
+      // A loja com mais regras (e o endereço comprido da norma).
+      await gp.getByLabel('Loja', { exact: true }).selectOption('u1');
+      r = await chega(gp, ['Loja Centro · Rio de Janeiro, RJ', '6 meses · Rio de Janeiro, RJ · conferida em 21/12/2026', 'Decreto Rio 57.501/2026']);
+      ok(r.ok, `${w}: a lista com as regras da cidade (falta: ${r.faltam.join(' | ')})`);
+      await medirAberto(page, w, '"O que esta loja precisa ter" com as regras da cidade', gp, '[role="dialog"]');
       if (FOTOS.includes(w)) await fotosDasPartes(gp, 'li', 'precisa', w);
       await page.keyboard.press('Escape');
       ok(erros.length === 0, `${w}: sem erro de script (${erros.join(' | ')})`);

@@ -8,17 +8,19 @@ import { Select } from '@/components/ui/select';
 import { Selo, texto2 } from '@/components/ui/lista';
 import { SkeletonList } from '@/components/ui/skeleton';
 import { toast } from '@/lib/toast';
-import { apiVencimentos, type ItemQueAPrecisa, type OpcoesDeVencimentos } from '@/lib/api-vencimentos';
+import { apiVencimentos, type OQueALojaPrecisa, type OpcoesDeVencimentos } from '@/lib/api-vencimentos';
 import { soAMaisNova } from '@/lib/leitura-mais-nova';
 import { mensagemDoErro } from './partes';
+import { RegraEmDuasLinhas } from './regra-da-cidade';
 import type { Preenchido } from './gaveta-guardar';
 
-// VENCIMENTOS — "O que esta loja precisa ter" (protótipo `mockups/regem-vencimentos.html`). Na V1 a lista é a que a DMS sugere
-// para uma loja de comida (sem a regra da cidade, que é a V3 — VD-6). "Preciso ter" põe o papel na lista como "Faltando";
-// "Não se aplica" tira da conta; o que já foi guardado aparece como "Guardado". Cada marca vai ao servidor na hora, com a
+// VENCIMENTOS — "O que esta loja precisa ter" (protótipo `mockups/regem-vencimentos.html`). A lista é a que a DMS sugere para
+// uma loja de comida; o prazo, a norma e a conferência de cada papel vêm da regra da cidade (fase V3). Sem a cidade ou sem a
+// regra, a tela diz por quê. "Preciso ter" põe o papel na lista como "Faltando"; "Não se aplica" tira da conta; o que já foi
+// guardado aparece como "Guardado". Cada marca vai ao servidor na hora, com a
 // mesma trava do "Guardar um papel" (a marca e o papel guardado não se cruzam).
 
-type Estado = { tipo: 'carregando' } | { tipo: 'erro'; msg: string } | { tipo: 'pronto'; loja: { id: string; nome: string }; itens: ItemQueAPrecisa[] };
+type Estado = { tipo: 'carregando' } | { tipo: 'erro'; msg: string } | { tipo: 'pronto'; r: OQueALojaPrecisa };
 
 export function GavetaPrecisa({
   opcoes,
@@ -49,7 +51,7 @@ export function GavetaPrecisa({
     setEstado({ tipo: 'carregando' });
     ler(
       () => apiVencimentos.precisa(loja || undefined),
-      (r) => setEstado({ tipo: 'pronto', loja: r.loja, itens: r.itens }),
+      (r) => setEstado({ tipo: 'pronto', r }),
       (e) => setEstado({ tipo: 'erro', msg: mensagemDoErro(e, 'Não consegui abrir a lista agora.') }),
     );
   }, [ler, loja, variasLojas]);
@@ -69,6 +71,8 @@ export function GavetaPrecisa({
     }
   };
 
+  /** A loja e a cidade (e o aviso de que a cidade não se sabe), em cima da lista. */
+  let cabeca: React.ReactNode = null;
   let lista: React.ReactNode = null;
   if (estado?.tipo === 'carregando')
     lista = (
@@ -87,12 +91,29 @@ export function GavetaPrecisa({
       </div>
     );
   else if (estado?.tipo === 'pronto') {
-    const lojaId = estado.loja.id;
+    const { loja: aLoja, semCidade, itens } = estado.r;
+    const lojaId = aLoja.id;
+    cabeca = (
+      <>
+        <p className="text-sm font-bold">
+          {aLoja.nome}
+          {aLoja.cidade ? ` · ${aLoja.cidade}` : ''}
+        </p>
+        {semCidade && (
+          <p className="rounded-md border-l-4 border-warn bg-warn/10 p-3 text-sm" role="status">
+            {semCidade}
+          </p>
+        )}
+      </>
+    );
     lista = (
       <ul className="divide-y divide-border rounded-md border border-border">
-        {estado.itens.map((it) => (
+        {itens.map((it) => (
           <li key={it.tipo} className="flex flex-wrap items-center gap-2 p-3">
-            <span className="min-w-0 flex-1 basis-48 text-sm font-bold">{it.nome}</span>
+            <span className="min-w-0 flex-1 basis-56 space-y-1">
+              <span className="block text-sm font-bold">{it.nome}</span>
+              {it.regra ? <RegraEmDuasLinhas regra={it.regra} /> : it.semRegra && !semCidade ? <span className={`block text-sm ${texto2}`}>{it.semRegra}</span> : null}
+            </span>
             <span className="flex flex-wrap items-center gap-2">
               {it.estado === 'guardado' ? (
                 <Selo tom="ok">Guardado</Selo>
@@ -143,7 +164,7 @@ export function GavetaPrecisa({
     >
       <div className="space-y-4">
         <p className="text-sm">
-          É a lista que a DMS sugere para uma loja de comida. Marque o que a loja precisa ter: entra na lista como "Faltando" até alguém guardar o papel. O que não se aplica sai da conta.
+          O prazo e a norma de cada papel vêm das regras conferidas para a cidade. Marque o que a loja precisa ter: entra na lista como "Faltando" até alguém guardar o papel. O que não se aplica sai da conta.
         </p>
         {variasLojas && (
           <div className="max-w-sm space-y-1">
@@ -158,7 +179,8 @@ export function GavetaPrecisa({
             </Select>
           </div>
         )}
-        {variasLojas && !loja ? <p className={`text-sm ${texto2}`}>Escolha a loja para ver a lista dela.</p> : lista}
+        {variasLojas && !loja ? <p className={`text-sm ${texto2}`}>Escolha a loja para ver a lista dela.</p> : cabeca}
+        {!(variasLojas && !loja) && lista}
         <p className={`text-sm ${texto2}`}>Não é parecer jurídico. Quem diz quem é dispensado é a prefeitura ou o estado.</p>
       </div>
     </Gaveta>
