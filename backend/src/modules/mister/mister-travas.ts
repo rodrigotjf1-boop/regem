@@ -20,15 +20,22 @@ export const DIARIO_GUARDA_DIAS = 180;
 
 export type OrigemDoEnvio = 'aviso' | 'regra' | 'lembrete' | 'relatorio' | 'sugestao' | 'pedido';
 export type Barrou = 'teto_hora' | 'teto_dia' | 'pausa';
-/** Por que a vez não veio: o teto, ou uma ordem da própria pessoa (o horário de ficar quieto, o "não me mande isso"). */
-export type PorQueSegurou = Exclude<Barrou, 'pausa'> | 'silencio' | 'calado';
+/**
+ * Por que a vez não veio: o teto, uma ordem da própria pessoa (o horário de ficar quieto, o "não me mande isso") ou o Mister
+ * parado (`modules/agentes`): parado, só o aviso obrigatório sai.
+ */
+export type PorQueSegurou = Exclude<Barrou, 'pausa'> | 'silencio' | 'calado' | 'parado';
 /** O motivo como fica na trilha do aviso (`mister_aviso.entregas`). */
 export const MOTIVO_NA_TRILHA: Record<PorQueSegurou, string> = {
   teto_hora: 'segurado_pelo_teto',
   teto_dia: 'segurado_pelo_teto',
   silencio: 'horario_de_silencio',
   calado: 'a_pessoa_calou',
+  parado: 'mister_parado',
 };
+
+/** O `resultado` da regra e do lembrete que não saíram com o Mister parado: ficam só em Mister › Para você, sem sair atrasados. */
+export const GUARDADO_COM_O_MISTER_PARADO = 'guardado: o Mister estava parado';
 
 /**
  * Os avisos obrigatórios que já existem, pelo tipo. Os que faltam (nota parada, acesso suspeito) entram aqui. O prazo da lei

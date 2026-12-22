@@ -36,6 +36,14 @@ export interface PortasDoLaco {
    * montar pedido e com o recado à entrega); sem nada, a lista de sempre.
    */
   ferramentas?: typeof FERRAMENTAS_DO_ATENDENTE;
+  /**
+   * Os agentes (fase 3): o atendente ainda pode agir? Perguntado no começo de cada volta e antes de cada ferramenta. Parado, o
+   * laço para ali (`agente_parado`) e a conversa vai para a equipe; a ferramenta que já começou termina. Sem ela (a
+   * avaliação), segue sempre.
+   */
+  podeAgir?(): Promise<boolean>;
+  /** Os agentes: cada chamada de ferramenta com o resultado que ela trouxe, para a conta da chamada repetida. */
+  contarChamada?(nome: string, entrada: unknown, resultado: string): Promise<void>;
 }
 
 /** O aviso que acompanha o que o cliente escreveu no meio da resposta. */
@@ -68,9 +76,9 @@ export type FimDoLaco =
 /**
  * Por que não veio texto: `cortada` (o limite de tamanho) e `recusou` contam como resposta VAZIA na conferência (tenta de
  * novo uma vez, como o n8n fazia com a vazia); `nao_fechou` (as voltas acabaram), `sem_prazo` e `falha_da_ia` vão ao caminho
- * de falha, como o erro do agente no n8n.
+ * de falha, como o erro do agente no n8n. `agente_parado`: o atendente foi parado — a conversa vai para a equipe, calado.
  */
-export type MotivoSemTexto = 'cortada' | 'recusou' | 'nao_fechou' | 'falha_da_ia' | 'sem_prazo';
+export type MotivoSemTexto = 'cortada' | 'recusou' | 'nao_fechou' | 'falha_da_ia' | 'sem_prazo' | 'agente_parado';
 
 /** Roda as tarefas com no máximo `juntas` ao mesmo tempo e devolve os resultados NA ORDEM das tarefas. */
 async function naOrdem<T>(tarefas: Array<() => Promise<T>>, juntas: number): Promise<T[]> {
@@ -124,7 +132,10 @@ export async function responderNoLaco(
     return `${AVISO_DO_QUE_CHEGOU}\n${c.textos.join('\n')}`;
   };
 
+  const parouOAgente = async (): Promise<boolean> => !!portas.podeAgir && !(await portas.podeAgir());
+
   for (let volta = 1; volta <= TETOS.voltas; volta++) {
+    if (await parouOAgente()) return fim('agente_parado');
     const resta = portas.fimDoPrazo - agora();
     if (resta < TETOS.prazoMinimoDaChamadaMs) return fim(volta === 1 ? 'sem_prazo' : 'nao_fechou');
     const t0 = agora();
@@ -141,7 +152,7 @@ export async function responderNoLaco(
         esforco: portas.esforco,
       });
     } catch (e) {
-      if (e instanceof FalhaDaIa) return fim('falha_da_ia');
+      if (e instanceof FalhaDaIa) return fim(e.motivo === 'agente_parado' ? 'agente_parado' : 'falha_da_ia');
       throw e;
     }
     trilha.chamadas++;
@@ -169,24 +180,35 @@ export async function responderNoLaco(
     messages.push({ role: 'assistant', content: r.conteudo });
     const rodam = pedidos.slice(0, Math.max(0, TETOS.ferramentas - trilha.ferramentas.length));
     const juntas = rodam.every((p: any) => SO_LEEM.has(String(p.name))) ? TETOS.consultasJuntas : 1;
+    let parou = false;
     const feitos = await naOrdem(
       rodam.map((p: any) => async () => {
+        // Entre uma ferramenta e outra: parou no meio, a próxima não roda (a que já começou termina).
+        if (parou || (await parouOAgente())) {
+          parou = true;
+          return null;
+        }
         const t = agora();
         const feito = await portas.executar(String(p.name), p.input);
         return { feito, ms: agora() - t };
       }),
       juntas,
     );
+    const contas: { nome: string; entrada: unknown; resultado: string }[] = [];
     const respostas = pedidos.map((p: any, i: number) => {
-      if (i >= feitos.length) {
+      if (i >= feitos.length || !feitos[i]) {
         return { type: 'tool_result', tool_use_id: p.id, content: JSON.stringify({ erro: 'Limite de consultas desta resposta. Responda com o que já tem.' }), is_error: true };
       }
-      const { feito, ms } = feitos[i];
+      const { feito, ms } = feitos[i]!;
       const nome = ferramentas.some((f) => f.name === p.name) ? String(p.name) : 'desconhecida';
       trilha.ferramentas.push({ nome, ms, ok: feito.ok });
       consultas.push(nome);
-      return { type: 'tool_result', tool_use_id: p.id, content: resultadoParaOModelo(feito.dados), ...(feito.ok ? {} : { is_error: true }) };
+      const conteudo = resultadoParaOModelo(feito.dados);
+      contas.push({ nome, entrada: p.input, resultado: conteudo });
+      return { type: 'tool_result', tool_use_id: p.id, content: conteudo, ...(feito.ok ? {} : { is_error: true }) };
     });
+    if (portas.contarChamada) for (const c of contas) await portas.contarChamada(c.nome, c.entrada, c.resultado);
+    if (parou) return fim('agente_parado');
     // A3: o que o cliente escreveu enquanto as ferramentas rodavam vai junto dos resultados (os resultados primeiro).
     const extra = pegarOQueChegou(volta);
     messages.push({ role: 'user', content: extra ? [...respostas, { type: 'text', text: extra }] : respostas });

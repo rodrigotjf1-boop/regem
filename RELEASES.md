@@ -30,6 +30,16 @@
   loja quem roteia é o SERVIDOR da loja: sem o `.zip`, ele segue com a regra antiga. Não mexe no `sync-daemon.mjs` nem no
   `edge/`: sem `.exe`.
 
+- **O Mister, o leitor de fotos e o atendente virtual contam o que gastam e param sozinhos (21/12; sem migration) — depois do `.exe`
+  1.30.22; vale na nuvem com o deploy do merge e não muda nada no servidor da loja.** Param no limite do dia, na chamada repetida, na
+  rajada de recusas e quando a DMS manda. Com o Mister parado, os avisos obrigatórios continuam no WhatsApp e o resto fica em Mister ›
+  Para você; com o atendente parado, a conversa entra na fila da equipe. Presidente e gerente veem a faixa no alto da tela; quem abre
+  o Atendimento vê a do atendente. O código vai no próximo `.zip` por ser do servidor, sem efeito na loja. Nada de `.exe`.
+- **O corpo grande demais volta 413, não 500 (21/12; sem migration) — depois do `.exe` 1.30.22; vale na nuvem com o deploy
+  do merge e, na loja, com o próximo `.zip`.** O pedido com o corpo acima do limite (ou com uma codificação que a API não lê)
+  respondia "erro interno"; agora responde 413 (ou 415) com a mensagem em português. O servidor da loja já tratava o 413 como
+  "linha recusada" e a tirava do reenvio — com o 500, mandava a mesma linha de novo a cada ciclo. Sem `.exe`.
+
 - **A API na linha 11 do NestJS, com o Express 5 (21/12; sem migration) — depois do `.exe` 1.30.22; vale na nuvem com o deploy
   do merge e, na loja, com o próximo `.zip`.** Nada muda para quem usa. O pedido sem corpo continua chegando às rotas como `{}`
   (`backend/src/common/corpo-vazio.middleware.ts`) e a consulta com colchetes (`?a[b]=1`) continua sendo lida. Sem `.exe`.

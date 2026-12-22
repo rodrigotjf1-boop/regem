@@ -1,9 +1,11 @@
-import { Injectable, Logger, OnApplicationBootstrap, OnModuleDestroy } from '@nestjs/common';
+import { Injectable, Logger, OnApplicationBootstrap, OnModuleDestroy, Optional } from '@nestjs/common';
 import { Interval } from '@nestjs/schedule';
 import { comMemoDaResposta } from '../../common/memo-da-resposta';
 import { ehServidorLocal } from '../../common/modo';
 import { FERRAMENTA_OUVIR, MOTIVO_ARGUMENTO_RECUSADO } from '../graph/graph.regras';
 import { IaEmpresaService, type PedidoDeIa, type RespostaDaIa } from '../ia/ia-empresa.service';
+import { AGENTE_ATENDENTE } from '../agentes/agentes.regras';
+import { AgentesService, type OndeAge } from '../agentes/agentes.service';
 import { Vagas } from '../mister/mister-laco';
 import { MAX_BYTES_DA_MIDIA, MIMES_DO_AUDIO, OQueOuviu, PREFIXO_DA_CHAVE_DO_AUDIO, AUDIO_MAX_SEGUNDOS, duracaoDoOggOpus, oQueOGraphOuviu, tipoDoAudio } from '../mister/mister-midia.regras';
 import { definirMotorDoAtendente } from '../whatsapp/entregar-ao-robo';
@@ -21,6 +23,7 @@ import {
   canalDaMensagem,
   avisoParaTentarDeNovo,
   chamadoDaFalha,
+  chamadoDoAtendenteParado,
   chaveDaMemoria,
   conferirResposta,
   esforcoDoAtendente,
@@ -119,6 +122,11 @@ export interface TrilhaDaResposta {
    * ficou sem resposta ('calado'); null quando nada disso (e a contagem recomeça).
    */
   assunto?: MarcaDoAssunto | null;
+  /**
+   * O atendente estava parado (os agentes do hub, fase 3): não respondeu e a conversa foi para a equipe — `caso` — ou o caso não
+   * abriu — `sem_caso`, e a rotina das respostas paradas tenta de novo.
+   */
+  parado?: 'caso' | 'sem_caso';
 }
 
 /** A3: a resposta que morreu num reinício (o texto dela vai antes) e a retomada (vai com o aviso de não refazer nada). */
@@ -174,6 +182,8 @@ export class AtendenteService implements OnApplicationBootstrap, OnModuleDestroy
     private readonly ferramentas: AtendenteFerramentasService,
     private readonly memoria: AtendenteMemoriaService,
     private readonly respostas: AtendenteRespostasService,
+    // As contas dos agentes (fase 3). Sem o serviço (os testes de antes), nada conta e nada para.
+    @Optional() private readonly agentes?: AgentesService,
   ) {}
 
   onApplicationBootstrap(): void {
@@ -201,7 +211,8 @@ export class AtendenteService implements OnApplicationBootstrap, OnModuleDestroy
       return null;
     }
     const trilha = await this.responder(msg, { antes });
-    if (reg) await this.respostas.terminar(reg, trilha.falha ? 'falhou' : trilha.assunto === 'calado' ? 'calada' : 'respondida');
+    // Parado e sem caso aberto: a linha fica em aberto, e a rotina das paradas tenta de novo (a conversa não se perde).
+    if (reg && trilha.parado !== 'sem_caso') await this.respostas.terminar(reg, trilha.falha ? 'falhou' : trilha.assunto === 'calado' || trilha.parado ? 'calada' : 'respondida');
     return trilha;
   }
 
@@ -220,13 +231,18 @@ export class AtendenteService implements OnApplicationBootstrap, OnModuleDestroy
         const desistir = p.tentativas > TENTATIVAS_DA_RESPOSTA;
         this.logger.warn(`resposta parada (empresa ${String(p.msg?.tenantId ?? '').slice(0, 8)}, tentativa ${p.tentativas}): ${desistir ? 'chama a equipe' : 'retomada'}`);
         await this.vagas.com(async () => {
+          const onde = await this.ondeAtende(p.msg);
           if (desistir) {
+            if (await this.agentes?.parado(AGENTE_ATENDENTE, onde)) {
+              const t = await this.passarParaAEquipe(p.msg, { inicio: Date.now(), antes: p.antes });
+              if (t.parado === 'caso') return void (await this.respostas.terminar(p, 'calada'));
+            }
             await this.caminhoDeFalha(p.msg);
             await this.respostas.terminar(p, 'falhou');
             return;
           }
           const trilha = await this.responder(p.msg, { antes: p.antes, retomada: true });
-          await this.respostas.terminar(p, trilha.falha ? 'falhou' : 'respondida');
+          if (trilha.parado !== 'sem_caso') await this.respostas.terminar(p, trilha.falha ? 'falhou' : trilha.parado ? 'calada' : 'respondida');
         });
       }
       return paradas.length;
@@ -254,6 +270,66 @@ export class AtendenteService implements OnApplicationBootstrap, OnModuleDestroy
 
   onModuleDestroy(): void {
     definirMotorDoAtendente(null);
+  }
+
+  /** A empresa e a loja desta conversa, para as contas dos agentes. */
+  private async ondeAtende(msg: any): Promise<OndeAge> {
+    const tenantId = String(msg?.tenantId ?? '');
+    return { tenantId, unidadeId: (await this.agentes?.lojaDoCardapio(tenantId, msg?.cardapioToken)) ?? null };
+  }
+
+  /**
+   * O ATENDENTE ESTÁ PARADO (fase 3 dos agentes): a conversa entra na fila da equipe em Atendimento, pela MESMA porta do "chamar
+   * atendente" — que soma tudo o que o cliente escrever depois no mesmo caso —, e a vez se encerra sem mensagem nenhuma: o cliente
+   * não lê nada sobre isso. A fala que não espera (alguém passou mal, menor de idade com bebida, os dados pessoais) entra com o
+   * assunto e a urgência dela. Nunca lança.
+   */
+  private async passarParaAEquipe(
+    msg: any,
+    v: { inicio: number; antes?: string[]; noMeio?: string[]; jaChamou?: { ok: boolean } | null; jaFez?: string[]; laco?: TrilhaDoLaco | null },
+  ): Promise<TrilhaDaResposta> {
+    let abriu = !!v.jaChamou?.ok;
+    if (!abriu) {
+      const falas = [...(v.antes ?? []), msg?.tipo === 'audio' ? '[o cliente mandou um áudio]' : perguntaDoTexto(msg), ...(v.noMeio ?? [])].join('\n');
+      const delicada = falaDelicada(falas, { antes: [] });
+      const c = this.conversa(msg);
+      try {
+        const r: any = delicada ? (await this.ferramentas.executar('chamar_atendente', chamadoDaFala(delicada, falas), c)).dados : await this.ferramentas.chamarAEquipe(c, chamadoDoAtendenteParado(msg, falas, v.jaFez));
+        abriu = r?.ok === true || !!r?.id;
+      } catch (e: any) {
+        this.logger.error(`o atendente está parado e a conversa NÃO entrou na fila da equipe: ${e?.message ?? e}`);
+      }
+    }
+    if (abriu)
+      await this.ferramentas
+        .encerrarSemTexto({ instancia: msg?.instancia, phoneNumberId: msg?.phoneNumberId, para: msg?.de })
+        .catch((e: any) => this.logger.warn(`a vez com o atendente parado não encerrou (o "digitando" para sozinho): ${e?.message ?? e}`));
+    this.logger.log(`o atendente está parado (empresa ${String(msg?.tenantId ?? '').slice(0, 8)}): ${abriu ? 'a conversa é da equipe' : 'o caso não abriu, tenta de novo'}`);
+    return {
+      modelo: modeloDoAtendente(),
+      esforco: 'nenhum',
+      ms: Date.now() - v.inicio,
+      msInstrucoes: 0,
+      msContexto: 0,
+      msAudio: null,
+      msVoz: null,
+      msPiso: 0,
+      msResposta: 0,
+      chamadas: v.laco?.chamadas ?? 0,
+      tokensEntrada: v.laco?.tokensEntrada ?? 0,
+      tokensCacheEscrita: v.laco?.tokensCacheEscrita ?? 0,
+      tokensCacheLeitura: v.laco?.tokensCacheLeitura ?? 0,
+      tokensSaida: v.laco?.tokensSaida ?? 0,
+      msDaIa: v.laco?.msDaIa ?? [],
+      ferramentas: v.laco?.ferramentas ?? [],
+      trava: null,
+      falha: null,
+      audio: msg?.tipo === 'audio',
+      falou: false,
+      chegaramNoMeio: v.noMeio?.length ?? 0,
+      retomada: false,
+      parado: abriu ? 'caso' : 'sem_caso',
+    };
   }
 
   /** A conversa como as ferramentas recebem (os campos da mensagem que o n8n usava). */
@@ -306,7 +382,11 @@ export class AtendenteService implements OnApplicationBootstrap, OnModuleDestroy
    * todas as ferramentas desta resposta.
    */
   responder(msg: any, opcoes: OpcoesDaResposta = {}): Promise<TrilhaDaResposta> {
-    return comMemoDaResposta(() => this.responderComMemo(msg, opcoes));
+    return comMemoDaResposta(async () => {
+      if (opcoes.pedir || !this.agentes) return this.responderComMemo(msg, opcoes);
+      // Em nome do atendente: a recusa da porta de outro produto, no meio da resposta, vai para a conta dele (fase 3 dos agentes).
+      return this.agentes.emNome(AGENTE_ATENDENTE, await this.ondeAtende(msg), () => this.responderComMemo(msg, opcoes));
+    });
   }
 
   private async responderComMemo(msg: any, opcoes: OpcoesDaResposta): Promise<TrilhaDaResposta> {
@@ -314,6 +394,10 @@ export class AtendenteService implements OnApplicationBootstrap, OnModuleDestroy
     const fimDoPrazo = inicio + TETOS.prazoMs;
     const c = this.conversa(msg);
     const tenantId = String(msg.tenantId);
+    // Os agentes (fase 3): parado, nada começa — a conversa é da equipe. A avaliação (a chave da distribuição) fica de fora.
+    const onde = opcoes.pedir ? { tenantId } : await this.ondeAtende(msg);
+    const parado = async (): Promise<boolean> => !opcoes.pedir && !!this.agentes && (await this.agentes.parado(AGENTE_ATENDENTE, onde));
+    if (await parado()) return this.passarParaAEquipe(msg, { inicio, antes: opcoes.antes });
     const veioDeAudio = msg?.tipo === 'audio';
     const modelo = modeloDoAtendente();
     const medir = async <T>(p: Promise<T>): Promise<[T, number]> => {
@@ -344,7 +428,7 @@ export class AtendenteService implements OnApplicationBootstrap, OnModuleDestroy
     const conversa = chaveDaMemoria(msg, contexto);
     const vezes = await this.memoria.ler(tenantId, conversa);
     const memoria = mensagensDaMemoria(vezes).map((m) => ({ ...m, content: cobrir(m.content) }));
-    const pedirAIa = opcoes.pedir ?? ((p: PedidoDeIa) => this.ia.pedir(tenantId, p));
+    const pedirAIa = opcoes.pedir ?? ((p: PedidoDeIa) => this.ia.pedir(tenantId, { ...p, unidadeId: onde.unidadeId ?? null }));
 
     // O PAPO FORA DO ASSUNTO (o dono, 12/12/2026 — `fora-do-assunto.ts`): conta só no WhatsApp, Direct e Messenger, em texto,
     // figurinha, reação ou áudio ouvido, e sem nada da loja em aberto (pedido sendo montado, pedido feito, contexto não lido).
@@ -489,6 +573,14 @@ export class AtendenteService implements OnApplicationBootstrap, OnModuleDestroy
       fimDoPrazo,
       // F2a da Q9: o chat do iFood e da 99 recebe a lista dele (sem montar pedido; com o recado à entrega).
       ferramentas: ferramentasDoCanal(canalDaMensagem(msg)),
+      // Os agentes: parou no meio, a próxima volta e a próxima ferramenta não saem. A conta da chamada repetida leva a CONVERSA:
+      // muitos clientes pedindo a mesma coisa no pico não são um laço.
+      ...(opcoes.pedir || !this.agentes
+        ? {}
+        : {
+            podeAgir: async () => !(await parado()),
+            contarChamada: (nome: string, entrada: unknown, resultado: string) => this.agentes!.chamada(AGENTE_ATENDENTE, onde, conversa, nome, entrada, resultado),
+          }),
       // A3: o que o cliente escreveu no meio entra nesta mesma resposta (só o WhatsApp tem "resposta em andamento").
       ...(canalDaMensagem(msg) === 'whatsapp'
         ? {
@@ -513,7 +605,7 @@ export class AtendenteService implements OnApplicationBootstrap, OnModuleDestroy
     const chegaram = { textos: [...r.chegaram.textos], ids: [...r.chegaram.ids] };
     let trava: string | null = null;
     let falha: string | null = r.motivo === 'falha_da_ia' || r.motivo === 'nao_fechou' || r.motivo === 'sem_prazo' ? r.motivo : null;
-    if (!falha) {
+    if (!falha && r.motivo !== 'agente_parado') {
       const conf = conferirResposta({ texto: textoDe(r), usouFerramenta: r.usouFerramenta || !!chamado?.ok, emCurso, tentativa: 0, oSistemaMandou: mandados.length > 0 });
       if (conf.tentarDeNovo) {
         trava = conf.motivo;
@@ -527,7 +619,7 @@ export class AtendenteService implements OnApplicationBootstrap, OnModuleDestroy
         r = r2;
         if (r2.motivo === 'falha_da_ia' || r2.motivo === 'nao_fechou' || r2.motivo === 'sem_prazo') falha = r2.motivo;
         // A segunda nunca tenta de novo: vazia → o caminho de falha; sem ferramenta → a resposta segue.
-        else if (conferirResposta({ texto: textoDe(r2), usouFerramenta: r2.usouFerramenta, emCurso, tentativa: 1, oSistemaMandou: mandados.length > 0 }).vazia) falha = 'vazia';
+        else if (r2.motivo !== 'agente_parado' && conferirResposta({ texto: textoDe(r2), usouFerramenta: r2.usouFerramenta, emCurso, tentativa: 1, oSistemaMandou: mandados.length > 0 }).vazia) falha = 'vazia';
       } else if (conf.vazia) {
         falha = 'vazia';
       }
@@ -540,6 +632,12 @@ export class AtendenteService implements OnApplicationBootstrap, OnModuleDestroy
       jaChamou = await this.ferramentas.executar('chamar_atendente', chamadoDaFala(noMeio, chegaram.textos.join('\n')), c);
       if (jaChamou.ok) consultas.push('chamar_atendente');
     }
+
+    // Os agentes: parou no meio desta resposta (ou enquanto a IA escrevia). O que o cliente já confirmou e foi gravado fica, com a
+    // resposta que diz o que foi feito; sem nada feito, a resposta não sai e a conversa é da equipe.
+    const mudou = trilhaDoLaco.ferramentas.filter((f) => f.ok && !SO_LEEM.has(f.nome) && f.nome !== 'chamar_atendente').map((f) => f.nome);
+    if (r.motivo === 'agente_parado' || ((falha || !mudou.length) && (await parado())))
+      return this.passarParaAEquipe(msg, { inicio, antes: opcoes.antes, noMeio: chegaram.textos, jaChamou: consultas.includes('chamar_atendente') ? { ok: true } : jaChamou, jaFez: mudou, laco: trilhaDoLaco });
 
     // O papo fora do assunto: a marca da IA nesta vez (a da resposta que saiu). Na vez da despedida, a conversa fica encerrada.
     const foraDaIa = !falha && r.motivo === null && separarOAssunto(r.texto).fora;

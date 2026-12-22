@@ -1,3 +1,6 @@
+// O executor das ferramentas importa os controladores das rotas do robô (todo o cardápio): fora desta spec.
+jest.mock('./atendente-ferramentas.service', () => ({ AtendenteFerramentasService: class {} }));
+
 import { readFileSync } from 'fs';
 import { join } from 'path';
 import { Pool } from 'pg';
@@ -8,6 +11,10 @@ import { AtendenteRespostasService, conversaDoRegistro } from './atendente-respo
 import { respostasDoAtendente, usoDoAtendentePorEmpresa } from '../atendimento/desempenho-do-atendente';
 import { ContadorDoAtendenteService, apagarContadorVelho, primeiroDiaRecalculado, recalcularContador } from '../atendimento/contador-do-atendente';
 import { dataNoFuso } from '../../common/data';
+import { AtendenteService } from './atendente.service';
+import { AgentesService } from '../agentes/agentes.service';
+import { abrirChamadoPeloRobo } from '../atendimento/abrir-chamado';
+import { estadoDaPausa } from '../whatsapp/robo-pausa';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -28,6 +35,8 @@ const MIGRATION_415 = join(__dirname, '..', '..', '..', '..', 'database', 'migra
 const MIGRATION_574 = join(__dirname, '..', '..', '..', '..', 'database', 'migrations', '574_mister_cache_e_citacao.sql');
 // O papo fora do assunto (mig 575, só nuvem): a situação 'calada' — a mensagem que ficou sem resposta de propósito (ERR-273).
 const MIGRATION_575 = join(__dirname, '..', '..', '..', '..', 'database', 'migrations', '575_atendente_fora_do_assunto.sql');
+// O caso que o robô abre (o atendente parado): a pausa e a configuração do robô, o horário da equipe e os assuntos, só nuvem.
+const MIGRATIONS_DO_CASO = ['342_robo_pausa_e_config.sql', '379_horario_da_equipe.sql', '381_assuntos_do_atendente.sql'].map((m) => join(__dirname, '..', '..', '..', '..', 'database', 'migrations', m));
 
 descrever('as respostas em andamento do atendente no Postgres (mig 522)', () => {
   jest.setTimeout(60_000);
@@ -67,6 +76,7 @@ descrever('as respostas em andamento do atendente no Postgres (mig 522)', () => 
     const regra = ((Array.isArray(r575) ? r575[r575.length - 1] : r575).rows as any[]).find((l) => l.nome === 'ck_atendente_resposta_situacao');
     expect(regra?.detalhe).toContain("'calada'");
     await aplicar575(); // reaplicar não quebra (idempotente) e não troca a regra de novo
+    for (const m of MIGRATIONS_DO_CASO) await repetirNaCorridaDeCatalogo(() => pool.query(comTravaDaEmpresa(readFileSync(m, 'utf8'))));
   });
 
   afterAll(async () => {
@@ -321,6 +331,66 @@ descrever('as respostas em andamento do atendente no Postgres (mig 522)', () => 
     // Um processo novo (o deploy) reconta de novo e a vê.
     await new ContadorDoAtendenteService(db as any).volta(new Date(), { soDaEmpresa: t });
     expect(await linhasVelhas()).toBe(2);
+  });
+
+  // OS AGENTES DO HUB (fase 3): com o atendente parado numa loja, a conversa entra na fila da equipe — UM caso por conversa, não um
+  // por mensagem —, o cliente não lê nada, e a outra loja da mesma empresa segue atendida.
+  it('o atendente parado numa loja: a conversa vira UM caso da equipe, sem mensagem ao cliente; a outra loja segue', async () => {
+    const t = await novaEmpresa('Respostas L');
+    const loja = async (nome: string) => (await pool.query(`insert into unidade (tenant_id, nome) values ($1, $2) returning id`, [t, nome])).rows[0].id as string;
+    const lojaA = await loja('Loja A');
+    const lojaB = await loja('Loja B');
+    const tok = (l: string) => `tk-parado-${l}-${t.slice(0, 8)}`;
+    await pool.query(`insert into cardapio_config (tenant_id, unidade_id, token) values ($1, $2, $3), ($1, $4, $5)`, [t, lojaA, tok('a'), lojaB, tok('b')]);
+
+    const contas = new AgentesService(db);
+    contas.doHub()!.aoLerLista({ versao: 1, itens: [{ nivel: 'agente', produto: 'regem', alvo: 'atendente', loja: lojaA }] } as any);
+    const aoCliente: any[] = [];
+    const daIa: string[] = [];
+    const ia: any = {
+      pedir: async (_t: string, p: any) => {
+        daIa.push(p.unidadeId);
+        return { texto: 'Temos sim!', recusou: false, origem: 'lojista', uso: { entrada: 1, cacheEscrita: 0, cacheLeitura: 0, saida: 1 }, conteudo: [{ type: 'text', text: 'Temos sim!' }], parou: 'end_turn' };
+      },
+    };
+    const ferramentas: any = {
+      estaPronto: true,
+      instrucoes: async () => 'INSTRUCOES',
+      contexto: async () => ({}),
+      responder: async (dto: any) => (aoCliente.push(dto), { ok: true }),
+      encerrarSemTexto: async () => undefined,
+      // A porta de verdade do "chamar atendente", na loja do cardápio da conversa.
+      chamarAEquipe: (c: any, corpo: any) => abrirChamadoPeloRobo(db, () => undefined, t, c.cardapioToken === tok('a') ? lojaA : lojaB, corpo),
+    };
+    const memoria: any = { ler: async () => [], guardar: async () => undefined, limiteDoPapo: async () => 0, ultimasFalas: async () => [], guardarCalado: async () => undefined };
+    const atendente = new AtendenteService(ia, ferramentas, memoria, respostas, contas);
+    const casos = async () => (await pool.query(`select unidade_id, telefone, mensagem, status, responsavel_id, prioridade from atendimento_chamado where tenant_id = $1 order by criado_em`, [t])).rows;
+
+    const ana = '5521955550001';
+    // Quatro mensagens da mesma pessoa, uma delas ao mesmo tempo que outra conversa.
+    await atendente.atenderComRegistro({ ...msgDe(t, ana, 'tem coca?', 'p1'), nome: 'Ana', cardapioToken: tok('a') });
+    await Promise.all([
+      atendente.atenderComRegistro({ ...msgDe(t, ana, 'quero duas', 'p2'), nome: 'Ana', cardapioToken: tok('a') }),
+      atendente.atenderComRegistro({ ...msgDe(t, '5521955550002', 'cadê meu pedido?', 'p3'), nome: 'Bia', cardapioToken: tok('a') }),
+    ]);
+    await atendente.atenderComRegistro({ ...msgDe(t, ana, 'alguém aí?', 'p4'), nome: 'Ana', cardapioToken: tok('a') });
+
+    const abertos = await casos();
+    expect(abertos.map((c) => c.telefone).sort()).toEqual([ana, '5521955550002']);
+    const daAna = abertos.find((c) => c.telefone === ana)!;
+    expect(daAna).toMatchObject({ unidade_id: lojaA, status: 'aberto', responsavel_id: null, prioridade: 'normal' });
+    for (const fala of ['tem coca?', 'quero duas', 'alguém aí?']) expect(daAna.mensagem).toContain(fala);
+    // Com o caso aberto, o robô fica calado nesta conversa: quem responde é a equipe.
+    expect(await estadoDaPausa(db, t, ana)).toMatchObject({ pausado: true, motivo: 'chamado' });
+    expect(aoCliente).toEqual([]);
+    expect(daIa).toEqual([]);
+    expect((await pool.query(`select distinct situacao from atendente_resposta where tenant_id = $1`, [t])).rows).toEqual([{ situacao: 'calada' }]);
+
+    // A outra loja da mesma empresa responde como sempre (e o gasto dela vai com a loja).
+    await atendente.atenderComRegistro({ ...msgDe(t, '5521955550003', 'tem coca?', 'p5'), nome: 'Caio', cardapioToken: tok('b') });
+    expect(aoCliente.map((r) => r.texto)).toEqual(['Temos sim!']);
+    expect(daIa).toEqual([lojaB]);
+    expect(await casos()).toHaveLength(2);
   });
 
   it('a limpeza diária tira o que passou de 30 dias', async () => {

@@ -134,6 +134,13 @@ export interface PortasDoLaco {
   executar(nome: unknown, entrada: unknown): Promise<ResultadoDaFerramenta>;
   /** Recebe cada resultado na ORDEM em que o modelo pediu (as consultas juntas terminam em qualquer ordem). */
   colher?(r: ResultadoDaFerramenta): void;
+  /**
+   * Os agentes (fase 3): o Mister ainda pode agir? Perguntado no começo de cada volta e antes de cada ferramenta. Parado, a
+   * pergunta para ali, sem resposta (`agente_parado`); a ferramenta que já começou termina. Sem ela (a avaliação), segue sempre.
+   */
+  podeAgir?(): Promise<boolean>;
+  /** Os agentes: cada chamada de ferramenta com o resultado que ela trouxe (a repetida que não rodou leva o da primeira vez). */
+  contarChamada?(nome: string, entrada: unknown, resultado: string): Promise<void>;
 }
 
 /**
@@ -172,6 +179,9 @@ export async function responderComFerramentas(portas: PortasDoLaco, memoria: Tro
     { type: 'text', text: portas.conversa },
   ];
   const guarda = new GuardaDaRepeticao();
+  const parouOAgente = async (): Promise<boolean> => !!portas.podeAgir && !(await portas.podeAgir());
+  /** O último resultado de cada chamada: a repetida que a guarda segura conta com o MESMO resultado (nada novo veio). */
+  const ultimoResultado = new Map<string, string>();
   const messages: Array<{ role: 'user' | 'assistant'; content: any }> = [];
   // Cada pergunta antiga vai com a hora e as consultas feitas naquela hora (o modelo não vê os resultados antigos).
   for (const m of memoria) messages.push({ role: 'user', content: perguntaDaMemoria(m) }, { role: 'assistant', content: m.resposta });
@@ -179,6 +189,7 @@ export async function responderComFerramentas(portas: PortasDoLaco, memoria: Tro
 
   try {
     for (let volta = 1; volta <= TETOS.voltas; volta++) {
+      if (await parouOAgente()) return { texto: null, motivo: 'agente_parado', trilha };
       // Rodada 7, MIS-H-05 (ERR-660): o que SOBROU do prazo da pergunta vai à chamada (V106); pouco demais, ou a pergunta já
       // somou o teto de tokens de entrada, não chama mais.
       const resta = prazoMs - (Date.now() - inicio);
@@ -198,7 +209,8 @@ export async function responderComFerramentas(portas: PortasDoLaco, memoria: Tro
         });
       } catch (e) {
         // V7e: o modelo maior falhou (sem acesso, limite, demora). A análise já está na conversa: o modelo de sempre responde.
-        if (!(e instanceof FalhaDaIa) || modelo === portas.modelo) throw e;
+        // O agente parado não troca de modelo: para.
+        if (!(e instanceof FalhaDaIa) || modelo === portas.modelo || e.motivo === 'agente_parado') throw e;
         modelo = portas.modelo;
         continue;
       }
@@ -245,6 +257,8 @@ export async function responderComFerramentas(portas: PortasDoLaco, memoria: Tro
       const entradaDe = (p: any) => ((p.name === 'propor_acao' || p.name === 'grafico_livre' || p.name === 'fazer_no_regem') && p.input && typeof p.input === 'object' ? { ...p.input, __origem: { resultados: [...resultados], falas } } : p.input);
       const rodados = await rodarNaOrdem(
         aRodar.map(({ p }) => async () => {
+          // Entre uma ferramenta e outra: parou no meio, a próxima não roda (a que já começou termina).
+          if (await parouOAgente()) throw new FalhaDaIa('agente_parado', null);
           const t0 = Date.now();
           const feito = await portas.executar(p.name, entradaDe(p));
           return { feito, ms: Date.now() - t0 };
@@ -253,6 +267,7 @@ export async function responderComFerramentas(portas: PortasDoLaco, memoria: Tro
       );
       const feitos: Array<{ feito: ResultadoDaFerramenta; ms: number } | null> = rodam.map(() => null);
       aRodar.forEach(({ i }, k) => (feitos[i] = rodados[k]));
+      const contas: { nome: string; entrada: unknown; resultado: string }[] = [];
       const respostas = pedidos.map((p: any, i: number) => {
         if (i >= rodam.length) {
           return { type: 'tool_result', tool_use_id: p.id, content: JSON.stringify({ erro: 'Limite de consultas desta pergunta atingido. Responda com o que já tem.' }), is_error: true };
@@ -264,6 +279,7 @@ export async function responderComFerramentas(portas: PortasDoLaco, memoria: Tro
         if (barrada) {
           // Não rodou: não vai ao `colher` nem aos resultados (o da primeira vez já está lá).
           const { ok, dados } = respostaDaBarrada(barrada);
+          contas.push({ nome, entrada: p.input, resultado: ultimoResultado.get(chave) ?? JSON.stringify(dados) });
           trilha.ferramentas.push({ nome, ms: 0, ok, entrada: entradaParaATrilha(p.input), chave, repetida: true });
           return { type: 'tool_result', tool_use_id: p.id, content: JSON.stringify(dados), ...(ok ? {} : { is_error: true }) };
         }
@@ -272,9 +288,13 @@ export async function responderComFerramentas(portas: PortasDoLaco, memoria: Tro
         trilha.ferramentas.push({ nome, ms, ok: feito.ok, entrada: entradaParaATrilha(p.input), chave });
         portas.colher?.(feito);
         if (feito.ok) resultados.push(feito.dados);
-        return { type: 'tool_result', tool_use_id: p.id, content: JSON.stringify(feito.dados), ...(feito.ok ? {} : { is_error: true }) };
+        const conteudo = JSON.stringify(feito.dados);
+        ultimoResultado.set(chave, conteudo);
+        contas.push({ nome, entrada: p.input, resultado: conteudo });
+        return { type: 'tool_result', tool_use_id: p.id, content: conteudo, ...(feito.ok ? {} : { is_error: true }) };
       });
       messages.push({ role: 'user', content: respostas });
+      if (portas.contarChamada) for (const c of contas) await portas.contarChamada(c.nome, c.entrada, c.resultado);
       // V7e: só a análise que trouxe dados troca o modelo. A que veio vazia, recusada ou com erro segue no modelo de sempre.
       if (portas.modeloDaAnalise && rodam.some((p: any, i: number) => FERRAMENTAS_DA_ANALISE.includes(p.name) && feitos[i]?.feito.ok && feitos[i]?.feito.dados?.semDados !== true)) modelo = portas.modeloDaAnalise;
     }

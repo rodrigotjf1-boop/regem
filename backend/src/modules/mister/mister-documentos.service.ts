@@ -25,6 +25,8 @@ import { NotaNoMister, destinosDosItens } from '../../common/nota-por-foto';
 import { DRIZZLE, DrizzleDB } from '../../db/drizzle.module';
 import { AuditoriaService } from '../auditoria/auditoria.service';
 import { FinanceiroService } from '../financeiro/financeiro.service';
+import { AGENTE_DAS_FOTOS } from '../agentes/agentes.regras';
+import { AgentesService } from '../agentes/agentes.service';
 import { FalhaDaIa, IaEmpresaService } from '../ia/ia-empresa.service';
 import { MidiaDoMister, MisterEntradaService, QuemMandou, QuemTocou } from './mister-entrada.service';
 import { MisterConversaConfigService } from './mister-conversa-config.service';
@@ -157,6 +159,8 @@ export class MisterDocumentosService implements OnModuleInit {
     @Optional() private readonly midia?: MidiaService,
     // ERR-641: a sessão com PIN (a mesma régua e o mesmo link do "Autorizar" das propostas).
     @Optional() private readonly propostas?: MisterPropostasService,
+    // A parada do leitor de fotos (fase 3 dos agentes). Sem ele (os testes antigos), nunca parado.
+    @Optional() private readonly agentes?: AgentesService,
   ) {}
 
   /**
@@ -229,7 +233,8 @@ export class MisterDocumentosService implements OnModuleInit {
 
   // ───────────────────────────── a foto ──────────────────────────
 
-  async receber(quem: QuemMandou, midia: MidiaDoMister, wamid: string | null): Promise<boolean> {
+  /** `'parada'`: o leitor de fotos está parado (ou parou no meio da leitura). Nada foi gravado, e a entrada diz a frase. */
+  async receber(quem: QuemMandou, midia: MidiaDoMister, wamid: string | null): Promise<boolean | 'parada'> {
     if (!this.ligado()) return false;
     const tipo = midia.tipo === 'imagem' ? mimeDaFoto(midia.mime) : String(midia.mime ?? '').toLowerCase().startsWith('application/pdf') ? 'application/pdf' : null;
     // Figurinha, áudio, planilha: não é com os documentos (segue como antes).
@@ -240,6 +245,7 @@ export class MisterDocumentosService implements OnModuleInit {
       await this.falar(quem.telefone, { texto: FRASES_DO_DOCUMENTO.soPresidente });
       return true;
     }
+    if (await this.agentes?.parado(AGENTE_DAS_FOTOS, quem)) return 'parada';
     // ERR-641: a sessão com PIN vencida — antes de baixar e de ler (nem a IA é paga à toa).
     if (await this.esperarOPin(quem.tenantId, quem.colaboradorId, quem.telefone, TEXTOS_DA_SESSAO.fotoPedePin)) return true;
     if (!(await this.ia.temAcesso(quem.tenantId))) {
@@ -263,6 +269,7 @@ export class MisterDocumentosService implements OnModuleInit {
     try {
       const r = await this.ia.pedir(quem.tenantId, {
         recurso: RECURSO_DO_DOCUMENTO,
+        unidadeId: quem.unidadeId,
         modelo: this.modelo(),
         maxTokens: MAX_TOKENS_DO_DOCUMENTO,
         system: instrucoesDoDocumento(cupomNaInstalacao()),
@@ -272,10 +279,13 @@ export class MisterDocumentosService implements OnModuleInit {
       texto = r.texto;
       cortada = r.parou === 'max_tokens';
     } catch (e: any) {
+      if (e instanceof FalhaDaIa && e.motivo === 'agente_parado') return 'parada';
       this.logger.warn(`documento de ${quem.tenantId.slice(0, 8)}: a IA não leu (${e instanceof FalhaDaIa ? e.motivo : e?.message ?? e})`);
       await this.falar(quem.telefone, { texto: FRASES_DO_DOCUMENTO.semIa });
       return true;
     }
+    // Parou enquanto a IA lia: nada é gravado nem lançado.
+    if (await this.agentes?.parado(AGENTE_DAS_FOTOS, quem)) return 'parada';
     if (cortada) {
       this.logger.warn(`documento de ${quem.tenantId.slice(0, 8)}: a leitura parou no teto de ${MAX_TOKENS_DO_DOCUMENTO} tokens`);
       await this.registrar(quem, wamid, { tipo: 'outro', situacao: 'recusado', motivo: 'leitura_cortada' });
@@ -302,8 +312,7 @@ export class MisterDocumentosService implements OnModuleInit {
       case 'nota':
         // M3b: com as notas ligadas, a leitura dos itens e a conversa (sempre pergunta antes de lançar).
         if (this.notas?.ligadas()) {
-          await this.notas.receber(quem, wamid, bloco, this.modelo(), () => this.guardarFoto(quem.tenantId, arquivo.buffer, tipo));
-          return true;
+          return (await this.notas.receber(quem, wamid, bloco, this.modelo(), () => this.guardarFoto(quem.tenantId, arquivo.buffer, tipo))) ?? true;
         }
         await this.registrar(quem, wamid, { tipo: 'nota', situacao: 'recusado', motivo: 'nota' });
         await this.falar(quem.telefone, { texto: FRASES_DO_DOCUMENTO.nota });
@@ -378,6 +387,13 @@ export class MisterDocumentosService implements OnModuleInit {
     const v = quem.vinculos.find((x) => x.tenantId === d.tenantId)!;
     if (v.nivel !== 'presidente') {
       await this.falar(quem.telefone, { texto: FRASES_DO_DOCUMENTO.soPresidente });
+      return true;
+    }
+
+    // O "Lançar" de uma foto já lida, com o leitor parado: ela fica esperando, sem lançar. O lançamento que já tinha começado
+    // ("lancado", ainda sem a conta) segue e termina.
+    if (b.acao === 'lancar' && d.situacao !== 'lancado' && (await this.agentes?.parado(AGENTE_DAS_FOTOS, { tenantId: d.tenantId, unidadeId: d.unidadeId ?? null }))) {
+      await this.entrada?.dizerFotosParadas({ tenantId: d.tenantId, telefone: quem.telefone }, quem.wamid, true);
       return true;
     }
 

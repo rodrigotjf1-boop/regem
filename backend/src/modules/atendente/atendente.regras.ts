@@ -1525,6 +1525,20 @@ export function chamadoDaFalha(msg: any): Record<string, unknown> {
   };
 }
 
+/**
+ * O caso da conversa que chega (ou fica no meio) com o atendente parado: a equipe continua, e o cliente não lê nada sobre isso.
+ * Só o efeito, nunca o porquê. `jaFez`: o que ele chegou a fazer nesta resposta (os nomes das ferramentas que mudaram algo).
+ */
+export function chamadoDoAtendenteParado(msg: any, falas: string, jaFez: readonly string[] = []): Record<string, unknown> {
+  return {
+    tipo: 'outro',
+    mensagem: `Motivo: o atendente virtual está parado, e esta conversa é com a equipe\nQuer: ${falas.slice(0, 300) || '(mensagem sem texto)'}\nJá fiz: ${jaFez.length ? `${jaFez.join(', ')}; confira o pedido antes de continuar` : 'nada, o atendente não respondeu'}`,
+    urgente: false,
+    telefone: msg?.de,
+    cliente: msg?.nome || '',
+  };
+}
+
 /** HH:MM em Brasília (a hora que a memória mostra ao modelo). */
 export function horaEmBrasilia(d: Date): string {
   return new Intl.DateTimeFormat('pt-BR', { timeZone: 'America/Sao_Paulo', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(d);

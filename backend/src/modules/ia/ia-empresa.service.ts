@@ -7,6 +7,8 @@ import { chaveSegredosDisponivel, cifrar, decifrar } from '../../common/cifra-se
 import { hojeISO } from '../../common/data';
 import { ehServidorLocal } from '../../common/modo';
 import { AuditoriaService } from '../auditoria/auditoria.service';
+import { agenteDoRecurso } from '../agentes/agentes.regras';
+import { AgentesService } from '../agentes/agentes.service';
 import {
   FALHA_QUE_MARCA_A_CHAVE,
   MODELO_MAIS_CARO,
@@ -69,6 +71,8 @@ export interface AcessoDeIa {
 export interface PedidoDeIa {
   /** Quem pede (vira a coluna `recurso` do medidor): copiloto, e depois o Mister. */
   recurso: string;
+  /** A loja em nome de quem se pede: é nela que o gasto do agente conta (e a parada só daquela loja vale). Sem ela, a empresa. */
+  unidadeId?: string | null;
   modelo: string;
   maxTokens: number;
   /** O texto, ou os blocos (quem quer marcar o trecho fixo para o cache do provedor manda blocos). */
@@ -117,6 +121,7 @@ export class IaEmpresaService {
   constructor(
     @Inject(DRIZZLE) private readonly db: DrizzleDB,
     @Optional() private readonly auditoria?: AuditoriaService,
+    @Optional() private readonly agentes?: AgentesService,
   ) {}
 
   // ───────────────────────────── de quem é a chave ─────────────────────────────
@@ -191,8 +196,14 @@ export class IaEmpresaService {
   /**
    * Uma pergunta ao modelo, com a chave que atende a empresa. Soma no medidor (também a falha) e, se a chave é do
    * lojista, guarda o que a chamada disse dela. Lança `FalhaDaIa` com o motivo — quem chama escolhe a frase da tela.
+   *
+   * Os agentes (o Mister, o leitor de fotos e o atendente): o recurso diz de quem é o gasto (`agentes.regras.ts`). Cada fluxo
+   * pergunta antes de agir; aqui é a REDE: com o agente parado, nenhuma chamada sai, venha de onde vier.
    */
   async pedir(tenantId: string, p: PedidoDeIa): Promise<RespostaDaIa> {
+    const agente = agenteDoRecurso(p.recurso);
+    const onde = { tenantId, unidadeId: p.unidadeId ?? null };
+    if (agente && this.agentes && !(await this.agentes.pode(agente, onde))) throw new FalhaDaIa('agente_parado', null);
     const acesso = await this.acesso(tenantId);
     if (!acesso) throw new FalhaDaIa('sem_chave', null);
     // Rodada 7, MIS-H-01 (ERR-660): na IA que a distribuição inclui, o teto do dia da empresa é conferido ANTES de chamar — o
@@ -211,11 +222,14 @@ export class IaEmpresaService {
     } catch (e: any) {
       const { motivo, status } = this.falhaDoProvedor(e, p, acesso);
       await this.registrarUso(tenantId, p.recurso, acesso, p.modelo, USO_ZERO, true);
+      if (agente) await this.agentes?.erro(agente, onde);
       if (acesso.origem === 'lojista' && FALHA_QUE_MARCA_A_CHAVE.includes(motivo)) await this.marcar(tenantId, motivo as SituacaoDaChave);
       throw new FalhaDaIa(motivo, acesso.origem, status);
     }
     const uso = lerUso(r?.usage);
     await this.registrarUso(tenantId, p.recurso, acesso, p.modelo, uso, false);
+    // O mesmo preço do medidor; modelo fora da tabela conta pelo mais caro (melhor parar cedo que tarde).
+    if (agente) await this.agentes?.gasto(agente, onde, custoEstimadoUsd(p.modelo, uso) ?? custoEstimadoUsd(MODELO_MAIS_CARO, uso) ?? 0);
     if (acesso.origem === 'lojista') await this.marcar(tenantId, 'ok');
     return this.resposta(r, acesso, uso);
   }
