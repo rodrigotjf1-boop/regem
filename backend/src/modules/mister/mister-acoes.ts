@@ -1090,6 +1090,9 @@ export const TEXTOS_DAS_ACOES = {
   /** Rodada 7, MIS-D-07 (ERR-655): o preço mudou pela tela entre a pergunta e o PIN. */
   precoMudouDesdeAPergunta: (nome: string) => `o preço de "${nome}" mudou desde a pergunta (alguém mexeu pela tela). Nada foi gravado por cima: peça de novo para ver o preço de agora.`,
   precoNaoMudou: (nome: string, motivo: string | null) => `o preço de "${nome}" não mudou${motivo ? `: ${motivo}` : ''}. Nada foi feito.`,
+  /** 4ª revisão de 22/12/2026, achado 2 (V142): a gravação não respondeu até o fim e a releitura também falhou — nem "feito", nem "nada foi feito". */
+  precoNaoSeiSeMudou: (nome: string) =>
+    `não deu para saber se o preço de "${nome}" mudou: a gravação não respondeu até o fim. Confira em Cadastros › Cardápio antes de pedir de novo.`,
   // Lote 9.
   semPermissaoHorario: 'O seu perfil no Regem não dá acesso às configurações da loja: o horário não muda por aqui. Quem muda o perfil é o presidente.',
   horarioPedeLoja: 'A empresa tem mais de um cardápio digital: diga de qual loja é o horário.',

@@ -24,13 +24,22 @@ descrever('preço do cardápio digital da variação × envio da loja sem a mig 
   const produto = async (nome: string) =>
     (await q(`insert into produto (tenant_id, nome, tipo, unidade_medida, preco_venda) values ($1, $2, 'simples', 'un', 30) returning id`, [T, nome]))[0]
       .id as string;
+  // A variação que já estava aqui (criada e mexida pela última vez há 1 hora): a exclusão que a loja manda com o `updated_at` do
+  // instante do salvamento vence no LWW — sem a folga de antes (o `updated_at` 1 s depois da exclusão, o contrário da loja).
   const variacao = async (produtoId: string, nome: string, cardapio: number | null, codigo: string | null = null, atributos: object = {}) =>
     (
       await q(
-        `insert into produto_variacao (tenant_id, produto_id, nome, codigo, preco_venda, preco_cardapio, atributos) values ($1, $2, $3, $4, 32, $5, $6) returning id`,
+        `insert into produto_variacao (tenant_id, produto_id, nome, codigo, preco_venda, preco_cardapio, atributos, created_at, updated_at)
+         values ($1, $2, $3, $4, 32, $5, $6, now() - interval '1 hour', now() - interval '1 hour') returning id`,
         [T, produtoId, nome, codigo, cardapio, JSON.stringify(atributos)],
       )
     )[0].id as string;
+  /**
+   * O `deleted_at` que o `trocarVariacoes` da loja antiga grava (4ª revisão de 22/12/2026, achado 1): o `new Date()` do JS, alguns
+   * milissegundos DEPOIS do `now()` do início da transação — que é o `updated_at` da apagada (o gatilho da mig 259) e o `created_at`
+   * da que nasce nela.
+   */
+  const peloJs = (t: Date) => new Date(t.getTime() + 3);
   /**
    * A variação que já está aqui desde `quando` (criada e mexida pela última vez nesse instante): a exclusão que a loja manda
    * depois vence no LWW (3ª revisão, achado 1 — a inserida "agora" tinha o `updated_at` mais novo que a exclusão, que perdia, e a
@@ -54,14 +63,18 @@ descrever('preço do cardápio digital da variação × envio da loja sem a mig 
     delete c.preco_cardapio;
     return c;
   };
-  /** A variação de hoje, apagada pela loja no instante `quando` (o `trocarVariacoes` antigo). */
+  /**
+   * A variação de hoje, apagada pela loja no salvamento do instante `quando` (o `trocarVariacoes` antigo), com os valores que a loja
+   * grava de verdade: o `updated_at` = `quando` (o `now()` da transação, o MESMO `created_at` da nova) e o `deleted_at` alguns ms
+   * depois (`peloJs`).
+   */
   const apagadaPelaLoja = async (id: string, quando: Date) => {
     const l = JSON.parse(JSON.stringify((await q('select * from produto_variacao where id = $1', [id]))[0]));
-    return semAColuna({ ...l, deleted_at: quando.toISOString(), updated_at: new Date(quando.getTime() + 1000).toISOString() });
+    return semAColuna({ ...l, deleted_at: peloJs(quando).toISOString(), updated_at: quando.toISOString() });
   };
   /**
    * A variação nova que a loja criou no instante `quando`, sem a coluna. Viva, o `updated_at` é o `created_at` (os dois do
-   * `defaultNow` da mesma inserção na loja); apagada depois, o da exclusão.
+   * `defaultNow` da mesma inserção na loja); apagada depois num salvamento do instante `apagadaEm`, como em `apagadaPelaLoja`.
    */
   const novaDaLoja = (
     produtoId: string,
@@ -82,8 +95,8 @@ descrever('preço do cardápio digital da variação × envio da loja sem a mig 
       atributos,
       ativo: true,
       created_at: quando.toISOString(),
-      updated_at: (apagadaEm ? new Date(apagadaEm.getTime() + 1000) : quando).toISOString(),
-      deleted_at: apagadaEm ? apagadaEm.toISOString() : null,
+      updated_at: (apagadaEm ?? quando).toISOString(),
+      deleted_at: apagadaEm ? peloJs(apagadaEm).toISOString() : null,
     });
   const minutos = (n: number) => n * 60_000;
   const cardapioDe = async (id: string) => {
@@ -192,13 +205,13 @@ descrever('preço do cardápio digital da variação × envio da loja sem a mig 
     const r: any = await push([await apagadaPelaLoja(v1, t1), v3, v2]);
     expect(r.resultado.produto_variacao.aplicadas).toBe(3);
     // A exclusão da V1 entrou: apagada às 19:10, fora dos 10 minutos da V3 (19:40) — a V3 só chega à V1 pela V2.
-    expect(await apagadaEm(v1)).toBe(t1.toISOString());
+    expect(await apagadaEm(v1)).toBe(peloJs(t1).toISOString());
     expect(await cardapioDe(String(v2.id))).toBe(36);
     expect(await cardapioDe(String(v3.id))).toBe(36);
     // A cadeia também entre envios: a 3ª edição chega depois, sozinha.
     const t3 = new Date(t2.getTime() + minutos(15));
     const v4 = novaDaLoja(p, 'Duplo', t3);
-    const v3Apagada = semAColuna({ ...v3, deleted_at: t3.toISOString(), updated_at: new Date(t3.getTime() + 1000).toISOString() });
+    const v3Apagada = semAColuna({ ...v3, deleted_at: peloJs(t3).toISOString(), updated_at: t3.toISOString() });
     await push([v3Apagada, v4]);
     expect(await cardapioDe(String(v4.id))).toBe(36);
   });
@@ -213,11 +226,24 @@ descrever('preço do cardápio digital da variação × envio da loja sem a mig 
     // Página 1: a exclusão da V1. Página 2: a V3 — o corte caiu no meio do grupo das 19:40 (a V2 apagada e a V3 nascida têm o
     // mesmo `updated_at` na loja, e o id aleatório desempata). Página 3: a V2 apagada.
     expect(((await push([await apagadaPelaLoja(v1, t1)])) as any).resultado.produto_variacao.aplicadas).toBe(1);
-    expect(await apagadaEm(v1)).toBe(t1.toISOString());
+    expect(await apagadaEm(v1)).toBe(peloJs(t1).toISOString());
     await push([v3]);
     expect(await cardapioDe(String(v3.id))).toBeNull(); // ainda sem de quem herdar: a V1 saiu 30 min antes
     const r: any = await push([v2]);
     expect(r.resultado.produto_variacao.aplicadas).toBe(1);
+    // 4ª revisão, achado 1: os valores REAIS da loja chegaram como vieram (o envio grava sem o gatilho): a V2 com o `updated_at` do
+    // instante do salvamento e o `deleted_at` 3 ms depois; a V3 nascida no mesmo instante. A V3 viva NÃO é a antecessora da V2 —
+    // nasceu na transação que a apagou —, mesmo com o `created_at` dela antes do `deleted_at` da V2.
+    const instantes = async (id: unknown) =>
+      (
+        await q(
+          `select to_char(created_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') as c, to_char(updated_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') as u,
+                  to_char(deleted_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') as d from produto_variacao where id = $1`,
+          [id],
+        )
+      )[0];
+    expect(await instantes(v2.id)).toEqual({ c: t1.toISOString(), u: t2.toISOString(), d: peloJs(t2).toISOString() });
+    expect(await instantes(v3.id)).toEqual({ c: t2.toISOString(), u: t2.toISOString(), d: null });
     expect(await cardapioDe(String(v2.id))).toBe(36);
     // A V2 herdou da V1 e passa para a frente: a V3, intocada desde que nasceu aqui, herda da V2.
     expect(await cardapioDe(String(v3.id))).toBe(36);

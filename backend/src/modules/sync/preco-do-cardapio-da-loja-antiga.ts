@@ -23,12 +23,16 @@ export const ELOS_DA_CADEIA = 50;
  *     transação). Entre várias, vence a do mesmo código, depois a dos mesmos atributos (a grade tamanho × cor), depois a do mesmo
  *     nome — o nome sozinho nunca desempata duas de mesmo nome —, depois a viva, a apagada mais recente e o id (V168). As irmãs
  *     criadas junto com ela nunca são antecessoras; outra nova DESTE envio só é, se nasceu antes (a cadeia); e, se ela já chega
- *     apagada, a que nasceu no instante da exclusão dela (ou depois) é a sucessora, nunca a antecessora.
+ *     apagada, a que nasceu na transação que a apagou (ou depois) é a sucessora, nunca a antecessora. O instante dessa transação
+ *     é o MENOR entre o `updated_at` e o `deleted_at` da apagada: na loja antiga, o gatilho põe no `updated_at` o `now()` do
+ *     início da transação — o mesmo `created_at` da que nasceu nela —, e o `trocarVariacoes` grava o `deleted_at` pelo relógio
+ *     do JS, alguns milissegundos depois (4ª revisão de 22/12/2026, achado 1).
  *  2. DEPOIS decide: herda o preço do cardápio da antecessora como ele está. Se a antecessora está em branco, a nova fica em
  *     branco — o preço que alguém tirou daqui fica tirado, nunca volta um mais antigo. Se a antecessora é outra nova deste envio,
  *     segue a cadeia até a primeira que não é (a do meio herda também), até `ELOS_DA_CADEIA` elos.
  *  3. E PARA A FRENTE (3ª revisão de 22/12/2026, achado 2): o envio vai em páginas, na ordem `(updated_at, id)`, e a variação
- *     apagada num salvamento tem o MESMO `updated_at` da que nasceu nele (a mesma transação na loja) — o id aleatório desempata, e
+ *     apagada num salvamento tem o MESMO `updated_at` da que nasceu nele (o `now()` da mesma transação na loja; o `deleted_at`
+ *     dela fica alguns milissegundos depois, e o envio grava os dois como vieram, sem o gatilho) — o id aleatório desempata, e
  *     o corte da página pode levar a sucessora numa página e a antecessora na seguinte. A sucessora chegou sem de quem herdar e
  *     ficou em branco; quando a antecessora chega (apagada) e herda, a regra 1–2 roda de novo para a sucessora que já está aqui —
  *     em branco, INTOCADA desde que nasceu (`updated_at = created_at`: ninguém a mexeu depois), do mesmo produto, de mesmo nome
@@ -76,7 +80,7 @@ async function herdarDasAntecessoras(tx: any, tenantId: string, ids: readonly st
   const r: any = await tx.execute(sql`
     with recursive
     novas as (
-      select id, produto_id, nome, codigo, atributos, created_at, deleted_at
+      select id, produto_id, nome, codigo, atributos, created_at, updated_at, deleted_at
         from produto_variacao
        where tenant_id = ${tenantId}
          and id = any(${`{${idsNovos.join(',')}}`}::uuid[])
@@ -98,9 +102,11 @@ async function herdarDasAntecessoras(tx: any, tenantId: string, ids: readonly st
          and (lower(btrim(s.nome)) = lower(btrim(nv.nome))
               or (nullif(btrim(nv.codigo), '') is not null and btrim(s.codigo) = btrim(nv.codigo)))
          and (not exists (select 1 from novas x where x.id = s.id) or s.created_at < nv.created_at)
-         -- A que nasceu quando ESTA foi apagada (ou depois) é a sucessora dela, nunca a antecessora — a viva que já está aqui de
-         -- outra página do envio (item 3) não pode vencer por ser viva.
-         and (nv.deleted_at is null or s.created_at < nv.deleted_at)
+         -- A que nasceu na transação que apagou ESTA (ou depois) é a sucessora dela, nunca a antecessora — a viva que já está aqui
+         -- de outra página do envio (item 3) não pode vencer por ser viva. O instante da transação é o `updated_at` da apagada (o
+         -- gatilho da loja põe o `now()` do início dela, o MESMO `created_at` da que nasceu ali); o `deleted_at` sai do relógio do
+         -- JS, milissegundos DEPOIS (4ª revisão de 22/12/2026, achado 1) — por isso o menor dos dois.
+         and (nv.deleted_at is null or s.created_at < least(nv.updated_at, nv.deleted_at))
        order by nv.id,
                 -- coalesce: o código em branco de um lado dá nulo, e o nulo viria PRIMEIRO no "desc"
                 coalesce(nullif(btrim(nv.codigo), '') is not null and btrim(s.codigo) = btrim(nv.codigo), false) desc,

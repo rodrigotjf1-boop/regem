@@ -17450,6 +17450,94 @@ export function testesDoMisterComPostgres(): void {
         }
       });
 
+      it('lote 8, 4ª revisão: a gravação que falha DEPOIS de gravar (o COMMIT sem resposta) responde pelo que ficou gravado, nunca "nada foi feito"', async () => {
+        const tel = telefone();
+        await ligar('ana', tel);
+        const pinsAntes = await q(`select id, pin_hash from colaborador where id = $1`, [pessoa.ana]);
+        await q(`update colaborador set pin_hash = $2 where id = $1`, [pessoa.ana, bcrypt.hashSync('2580', 4)]);
+        const NOME = 'Lote8r4 X-Tudo';
+        const [{ id: prod }] = await q(`insert into produto (tenant_id, unidade_id, nome, preco_venda) values ($1, $2, $3, 32) returning id::text as id`, [A, lojaDeA, NOME]);
+        const codigo = (url: string | null) => /\/m\/([A-Za-z0-9_-]{32})$/.exec(String(url))?.[1] ?? '';
+        const precos = async () => {
+          const [x] = await q(`select preco_venda::text as v, preco_cardapio::text as c from produto where id = $1`, [prod]);
+          return { balcao: Number(x.v), cardapio: x.c === null ? null : Number(x.c) };
+        };
+        const autorizar = async (rx: any) => {
+          const cx = codigo(await propostasDasAcoes.enviarLink(rx.proposta!.id, pessoa.ana, tel, rx.proposta!.pergunta));
+          await propostasDasAcoes.autorizarPeloLink(cx, '2580');
+          return esperarFim(rx.proposta!.id);
+        };
+        const comPares = (balcao: number, cardapio: number) => ({
+          acao: 'mudar_preco',
+          produto: NOME,
+          precos: [
+            { canal: 'balcao', precoNovo: balcao },
+            { canal: 'cardapio digital', precoNovo: cardapio },
+          ],
+        });
+        // A conexão que cai no COMMIT já efetivado: o banco gravou, e a promessa rejeita com um erro que não é recusa do serviço.
+        const real = produtosDeVerdade.precosDosCanais.bind(produtosDeVerdade);
+        const caiuNoCommit = new Error('Connection terminated unexpectedly');
+        const gravacao = jest.spyOn(produtosDeVerdade, 'precosDosCanais');
+        let releitura: jest.SpyInstance | undefined;
+        try {
+          const e = (await ferramentas.escopo(A, pessoa.ana, tel))!;
+
+          // Gravou e a resposta se perdeu: o preço MUDOU (e o app entrou na fila) — a resposta diz "feito", pelo que está gravado.
+          gravacao.mockImplementationOnce(async (...args: Parameters<typeof real>) => {
+            await real(...args);
+            throw caiuNoCommit;
+          });
+          const r1 = await ferramentas.executar(e, 'propor_acao', comPares(30, 35));
+          expect(r1.ok).toBe(true);
+          expect(await autorizar(r1)).toMatchObject({ situacao: 'feita', resultado: `"${NOME}" agora custa R$ 30,00 no balcão (Regem) e R$ 35,00 no cardápio digital.` });
+          expect(await precos()).toEqual({ balcao: 30, cardapio: 35 });
+
+          // Caiu ANTES de gravar (a mesma exceção, nada no banco): a releitura mostra o de antes — "não mudou", sem inventar motivo.
+          gravacao.mockImplementationOnce(async () => {
+            throw caiuNoCommit;
+          });
+          const r2 = await ferramentas.executar(e, 'propor_acao', comPares(31, 36));
+          expect(r2.ok).toBe(true);
+          expect(await autorizar(r2)).toMatchObject({ situacao: 'nao_deu', resultado: TEXTOS_DAS_ACOES.precoNaoMudou(NOME, null) });
+          expect(await precos()).toEqual({ balcao: 30, cardapio: 35 });
+
+          // Gravou, a resposta se perdeu E a releitura falhou: não há como saber — nem "feito", nem "nada foi feito" (V142).
+          gravacao.mockImplementationOnce(async (...args: Parameters<typeof real>) => {
+            await real(...args);
+            throw caiuNoCommit;
+          });
+          const r3 = await ferramentas.executar(e, 'propor_acao', comPares(29, 34));
+          expect(r3.ok).toBe(true);
+          // A 1ª leitura (o "de" de agora, antes de gravar) passa; a 2ª (a conferência depois) falha.
+          const lerDeVerdade = (acoes as any).lerPrecosDoProduto.bind(acoes);
+          releitura = jest.spyOn(acoes as any, 'lerPrecosDoProduto');
+          releitura.mockImplementationOnce(lerDeVerdade).mockImplementationOnce(async () => {
+            throw new Error('Connection terminated unexpectedly');
+          });
+          const fim3 = await autorizar(r3);
+          expect(fim3).toMatchObject({ situacao: 'nao_deu', resultado: TEXTOS_DAS_ACOES.precoNaoSeiSeMudou(NOME) });
+          expect(fim3.resultado).not.toContain('Nada foi feito');
+          expect(await precos()).toEqual({ balcao: 29, cardapio: 34 });
+
+          // A RECUSA do serviço (antes do `update`) continua dizendo o motivo e que nada foi feito.
+          await q(`update produto set preco_promocional = 33 where id = $1`, [prod]);
+          const r4 = await ferramentas.executar(e, 'propor_acao', comPares(30, 35));
+          expect(r4.ok).toBe(true);
+          await q(`update produto set preco_promocional = 35.5 where id = $1`, [prod]);
+          expect(await autorizar(r4)).toMatchObject({
+            situacao: 'nao_deu',
+            resultado: TEXTOS_DAS_ACOES.precoNaoMudou(NOME, recusaDaPromocaoNoCardapio(30, 35, '35.5')!.replace(/[.\s]+$/, '')),
+          });
+          expect(await precos()).toEqual({ balcao: 29, cardapio: 34 });
+        } finally {
+          gravacao.mockRestore();
+          releitura?.mockRestore();
+          for (const x of pinsAntes) await q(`update colaborador set pin_hash = $2 where id = $1`, [x.id, x.pin_hash]);
+          await q(`delete from produto where id = $1`, [prod]);
+        }
+      });
+
       it('lote 9: o horário da loja — só com o PIN, muda só os dias pedidos, sem regravar o resto, e recusa o que fecharia a loja', async () => {
         const tel = telefone();
         await ligar('ana', tel);

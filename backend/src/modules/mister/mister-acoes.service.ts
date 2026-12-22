@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { Inject, Injectable, Logger, OnModuleInit, Optional } from '@nestjs/common';
+import { HttpException, Inject, Injectable, Logger, OnModuleInit, Optional } from '@nestjs/common';
 import { sql } from 'drizzle-orm';
 import { DRIZZLE, DrizzleDB } from '../../db/drizzle.module';
 import { uuidDeChave } from '../../common/id-deterministico';
@@ -2192,12 +2192,8 @@ export class MisterAcoesService implements OnModuleInit {
       return mostrado?.para ?? a.precos?.find((x) => x.canal === c)?.precoNovo ?? a.mudanca?.para ?? a.precoNovo;
     };
     const pares = a.canais.map((canal) => ({ canal, para: alvoDe(canal) }));
-    const lerPrecos = async () =>
-      linhas(
-        await this.db.execute(sql`
-          select preco_venda::text as "precoVenda", preco_cardapio::text as "precoCardapio", preco_ifood::text as "precoIfood", preco_99::text as "preco99"
-            from produto where id = ${a.produtoId}::uuid and tenant_id = ${p.tenantId}::uuid and deleted_at is null`),
-      )[0];
+    const produtoId = a.produtoId;
+    const lerPrecos = () => this.lerPrecosDoProduto(p.tenantId, produtoId);
     const agora = await lerPrecos();
     if (!agora) return { feita: false, texto: 'o produto não foi encontrado. Nada foi feito.' };
     const emBranco = (v: unknown) => v === null || v === undefined || v === '';
@@ -2227,16 +2223,28 @@ export class MisterAcoesService implements OnModuleInit {
     // Achados 3 e 4 da 3ª revisão (V118, V74): todos os pares numa gravação só, tudo ou nada, com o par balcão × cardápio conferido
     // no ESTADO FINAL pela regra da tela — nunca um canal por vez (o balcão ficava gravado com o cardápio recusado, e o par válido
     // era recusado pelo estado do meio).
-    let motivo: string | null = null;
     try {
-      await this.produtos.precosDosCanais(p.tenantId, a.produtoId, gravados.map(({ canal, para }) => ({ canal, valor: para })), ator);
+      await this.produtos.precosDosCanais(p.tenantId, produtoId, gravados.map(({ canal, para }) => ({ canal, valor: para })), ator);
     } catch (err: any) {
-      motivo = String(err?.response?.message ?? err?.message ?? 'o serviço recusou').slice(0, 200).replace(/[.\s]+$/, '');
-      this.logger.warn(`o preço não mudou (${gravados.map((x) => x.canal).join(', ')}): ${motivo}`);
+      // 4ª revisão de 22/12/2026, achado 2 (V142): só a RECUSA do serviço (a `HttpException` que ele lança antes do `update` — a
+      // regra da promoção, o canal desligado, o valor, o produto que sumiu) prova que nada foi gravado: a transação voltou, e a
+      // resposta diz o motivo. Outra exceção pode ter chegado DEPOIS de o banco gravar (a conexão que cai no COMMIT já efetivado:
+      // o preço mudou e o app entrou na fila) — então a resposta sai do que está gravado, relido abaixo, nunca "nada foi feito".
+      const motivo = String(err?.response?.message ?? err?.message ?? 'o serviço recusou').slice(0, 200).replace(/[.\s]+$/, '');
+      if (err instanceof HttpException) {
+        this.logger.warn(`o preço não mudou (${gravados.map((x) => x.canal).join(', ')}): ${motivo}`);
+        return { feita: false, texto: TEXTOS_DAS_ACOES.precoNaoMudou(nome, motivo) };
+      }
+      this.logger.warn(`a gravação do preço não respondeu (${gravados.map((x) => x.canal).join(', ')}): ${motivo} — confiro pelo que ficou gravado`);
     }
-    // Recusada, a gravação não fez nada (tudo ou nada): a resposta diz isso, com o motivo — nunca "ficou em parte".
-    if (motivo) return { feita: false, texto: TEXTOS_DAS_ACOES.precoNaoMudou(nome, motivo) };
-    const l = await lerPrecos();
+    let l: Awaited<ReturnType<typeof lerPrecos>>;
+    try {
+      l = await lerPrecos();
+    } catch (err: any) {
+      // Sem a releitura não há como saber o que ficou: nem "feito", nem "nada foi feito" (V142).
+      this.logger.warn(`a releitura do preço falhou: ${String(err?.message ?? err).slice(0, 200)}`);
+      return { feita: false, texto: TEXTOS_DAS_ACOES.precoNaoSeiSeMudou(nome) };
+    }
     if (!l) return { feita: false, texto: 'o produto não foi encontrado. Nada foi feito.' };
     const certos = canaisComOPreco(l, a.canais, alvoDe);
     // A confirmação diz onde o preço ficou, pelo que ficou GRAVADO: com o cardápio digital em branco, ele seguiu o balcão; com
@@ -2258,6 +2266,18 @@ export class MisterAcoesService implements OnModuleInit {
         null,
       ),
     };
+  }
+
+  /** Os preços de cada canal do produto, como estão gravados (o `aplicarPreco` lê antes e confere depois de gravar). */
+  private async lerPrecosDoProduto(
+    tenantId: string,
+    produtoId: string,
+  ): Promise<{ precoVenda: string | null; precoCardapio: string | null; precoIfood: string | null; preco99: string | null } | undefined> {
+    return linhas(
+      await this.db.execute(sql`
+        select preco_venda::text as "precoVenda", preco_cardapio::text as "precoCardapio", preco_ifood::text as "precoIfood", preco_99::text as "preco99"
+          from produto where id = ${produtoId}::uuid and tenant_id = ${tenantId}::uuid and deleted_at is null`),
+    )[0] as any;
   }
 
   /**

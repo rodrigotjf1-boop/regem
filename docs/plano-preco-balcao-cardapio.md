@@ -83,7 +83,9 @@ cópia do "Duplicar" já nasce criada —, Cadastros não muda o preço; (3) a G
   confirmação dizem os dois. A releitura entre a pergunta e o PIN vale para cada par. Dois passos de preço do mesmo produto
   num plano são recusados com a frase de como juntar. *(2ª revisão de 22/12: antes, a segunda proposta trocava a primeira e
   a resposta prometia as duas.)* Os pares vão ao banco numa gravação só, tudo ou nada: um recusado e nada muda, e a
-  confirmação diz o motivo. Antes do PIN, o par final (o balcão e o cardápio como vão ficar) é conferido contra a
+  confirmação diz o motivo. Se a gravação não responde até o fim (a conexão cai no commit), o Mister relê o produto e diz
+  o que ficou gravado; se nem a releitura responde, diz que não deu para saber e aponta Cadastros › Cardápio — nunca
+  "nada foi feito" sem conferir. *(4ª revisão de 22/12: antes, qualquer falha virava "não mudou".)* Antes do PIN, o par final (o balcão e o cardápio como vão ficar) é conferido contra a
   promoção, pela mesma regra da tela. O cardápio em branco com o mesmo valor do balcão segue o balcão (não ganha preço
   próprio), e a proposta diz assim — a frase e a gravação saem da mesma função. *(3ª revisão de 22/12: antes, cada par
   era gravado sozinho, e um recusado deixava o outro gravado.)* A avaliação do Mister confere o canal e o valor que a proposta recebeu (os argumentos da
