@@ -63,6 +63,8 @@ export interface EnderecoFiscalCanal {
   rua?: string;
   numero?: string;
   complemento?: string;
+  /** O ponto de referência que o cliente escreveu no canal (`reference` no iFood, no Anota AI e na 99). Só a via usa; a nota não tem o campo. */
+  referencia?: string;
   bairro?: string;
   cidade?: string;
   uf?: string;
@@ -123,6 +125,7 @@ export function enderecoFiscalCanal(a: any): EnderecoFiscalCanal | undefined {
             ? String(a.house_number)
             : undefined,
     complemento: a.complement ?? a.complemento ?? undefined,
+    referencia: a.reference ?? a.referencia ?? undefined,
     bairro: a.neighborhood ?? a.district ?? a.bairro ?? undefined,
     cidade: a.city ?? a.cidade ?? undefined,
     uf: a.state ?? a.uf ?? undefined,

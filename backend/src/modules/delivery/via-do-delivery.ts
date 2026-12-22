@@ -12,6 +12,40 @@ import { enderecoDoPedido, pedidoNoCanal, rotuloDoCanal, tipoDoPedido } from '..
 import { textoNaVia } from '../../common/texto-na-via';
 import { paraCentavos } from '../../util/dinheiro';
 import { calcularCobranca } from '../entregador/cobranca';
+import { adaptar } from './adapters';
+
+/** Os canais de fora cujo pacote (`raw`) o adaptador do aceite lê — o pedido do nosso cardápio guarda a referência na coluna. */
+const CANAIS_COM_O_ENDERECO_NO_PACOTE = new Set(['ifood', 'anotaai', 'cardapio_web', '99food']);
+
+/** Texto aparado, ou vazio (o canal manda número e nulo em campo de texto). */
+function textoDoCanal(v: unknown): string {
+  return v == null ? '' : String(v).trim();
+}
+
+/**
+ * O pedido com o complemento e a referência que o cliente escreveu no canal (iFood, Anota AI, Cardápio Web, 99). O pedido não
+ * guarda o complemento numa coluna e, do canal, só a rua, o número e o bairro iam para os campos separados: a via saía sem
+ * "apto 12" nem "perto da padaria" (pedido do dono, 21/12/2026). Os dois ficam no pacote do canal (`raw`), lido pelo MESMO
+ * adaptador do aceite (`adaptar`). A referência gravada no pedido (a do nosso cardápio) vence. Pacote ilegível = o pedido como está.
+ */
+export function comOEnderecoDoCanal<T extends Record<string, any>>(p: T): T & { enderecoComplemento?: string | null } {
+  const canal = textoDoCanal(p?.canal).toLowerCase();
+  if (!p?.raw || !CANAIS_COM_O_ENDERECO_NO_PACOTE.has(canal)) return p;
+  let complemento = '';
+  let referencia = '';
+  try {
+    const e = adaptar(canal, p.raw)?.enderecoFiscal;
+    complemento = textoDoCanal(e?.complemento);
+    referencia = textoDoCanal(e?.referencia);
+  } catch {
+    return p;
+  }
+  return {
+    ...p,
+    enderecoComplemento: textoDoCanal(p.enderecoComplemento) || complemento || null,
+    enderecoReferencia: textoDoCanal(p.enderecoReferencia) || referencia || null,
+  };
+}
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -131,7 +165,7 @@ export function dadosDaViaDoDelivery(
     dataHora: quando(p.criadoEm),
     cliente: p.clienteNome || undefined,
     telefone: p.clienteTelefone || undefined,
-    endereco: p.tipo === 'retirada' ? undefined : enderecoDoPedido(p),
+    endereco: p.tipo === 'retirada' ? undefined : enderecoDoPedido(comOEnderecoDoCanal(p)),
     // A observação GERAL do pedido (mig 346) — na entrega e na retirada.
     observacao: p.observacao || undefined,
     itens,
