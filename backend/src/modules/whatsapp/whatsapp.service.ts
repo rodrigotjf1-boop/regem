@@ -1,5 +1,5 @@
 import { BadRequestException, Inject, Injectable, Logger, NotFoundException, ServiceUnavailableException } from '@nestjs/common';
-import { and, desc, eq, or, sql } from 'drizzle-orm';
+import { and, desc, eq, or, sql, type SQL } from 'drizzle-orm';
 import { DRIZZLE, DrizzleDB } from '../../db/drizzle.module';
 import { cardapioConfig, pedidoExterno } from '../../db/schema';
 import { gerarCardapioPdf } from './cardapio-pdf';
@@ -20,6 +20,14 @@ import { pedidosForaDaVez } from '../delivery/vez-do-cliente';
 import { ehChaveDeTeste, ehChaveDoChat, ehChaveDoComentario, ehChaveDoDirect, ehChaveDoMessenger, lerConversa } from '../../common/conversa-do-robo';
 import { chaveTelefone, sqlChaveTelefone } from '../../common/telefone-chave';
 import { colunasDaTabela, numeroProcurado, procurarPeloNumero } from '../../common/pedido-pelo-numero';
+import {
+  JANELA_DE_OUTRO_TELEFONE_HORAS,
+  comoResponderPeloNumero,
+  nomeConfere,
+  numeroDoClienteDito,
+  pedidoDeOutroTelefone,
+  referenciaDoPedido,
+} from './pedido-pelo-numero-do-cliente';
 import { comNomeDoEntregadorParaOCliente, entregadorParaOAcompanhar } from '../../common/entregador-para-o-cliente';
 import { avisoDeChegadaDosPedidos } from '../../common/aviso-de-chegada';
 import { prazoParaOAcompanhar } from '../../common/prazo-do-pedido';
@@ -1200,10 +1208,11 @@ export class WhatsappService {
       return { encontrado: false, texto: 'Por aqui não dá para ver pedido: a equipe da loja olha para você.' };
     const num = String(numero ?? '').replace(/\D/g, '');
     if (!num)
-      return { encontrado: false, texto: 'Não identifiquei o número do pedido. Pode me informar o número da senha?' };
+      return { encontrado: false, texto: 'Não identifiquei o número do pedido. Pode me informar o número do pedido?' };
     // O cliente pode informar o Nº do Regem (pedido_externo.numero, o "#284") OU o código do pedido (display_id: a senha do
-    // cardápio, o código do iFood…). Na ordem do dono (22/12/2026, `common/pedido-pelo-numero.ts`): primeiro a numeração do
-    // Regem; só sem nada dele, o código de outra plataforma.
+    // cardápio, o código do iFood…). Na ordem do dono (22/12/2026, `common/pedido-pelo-numero.ts`): primeiro o código do
+    // pedido feito no Regem (o do resumo e da página do pedido), depois o número do dia; só sem nada dele, o código de outra
+    // plataforma (`codigoPrimeiro`). O texto pede o "número do pedido" — o cliente do cardápio nunca viu a "senha" da loja.
     // O pedido é o do TELEFONE DA CONVERSA (a ficha; sem ela, o parâmetro): o número de outro cliente — a senha que se
     // repete entre dias ou o número que o cliente chutou — volta como "não achei", sem dizer que o pedido existe (16/11 —
     // o documento do dono: "não revele informações de outros clientes"). O telefone vai DENTRO de cada etapa (o pedido de
@@ -1232,10 +1241,11 @@ export class WhatsappService {
           .where(and(eq(pedidoExterno.tenantId, cfg.tenantId), onde, doTelefone))
           .orderBy(desc(pedidoExterno.criadoEm))
           .limit(1),
+      { codigoPrimeiro: true },
     );
     const alvo = linhas[0];
     if (!alvo)
-      return { encontrado: false, texto: `Não achei o pedido Nº ${num}. Confere o número da senha?` };
+      return { encontrado: false, texto: `Não achei o pedido Nº ${num}. Confere o número do pedido?` };
     return {
       encontrado: true,
       numero: num,
@@ -1249,12 +1259,25 @@ export class WhatsappService {
   // (não exige clienteToken; o WhatsApp já prova a posse do número). Casa pela CHAVE do telefone (16/11: antes, os últimos
   // 8 dígitos com `ilike` — o mesmo número noutro DDD trazia os pedidos de outra pessoa) e, com a ficha da conversa, pelo
   // telefone DELA. Alimenta o contexto da IA ("Pedidos recentes deste cliente").
+  // Sem a `procura` (os outros canais e a ficha da conversa), sempre a lista; com o número dito, o objeto do achado.
+  pedidosPorTelefoneBot(instancia: string, secret: string, telefone?: string, phoneNumberId?: string, ficha?: unknown): Promise<any[]>;
+  pedidosPorTelefoneBot(
+    instancia: string,
+    secret: string,
+    telefone: string | undefined,
+    phoneNumberId: string | undefined,
+    ficha: unknown,
+    procura: { numero?: unknown; nome?: unknown; nomeDoPerfil?: unknown } | undefined,
+  ): Promise<any>;
   async pedidosPorTelefoneBot(
     instancia: string,
     secret: string,
     telefone?: string,
     phoneNumberId?: string,
     ficha?: unknown,
+    // O número que o cliente disse e o nome do pedido (o atendente do Regem, 22/12/2026): com o número, volta o pedido achado
+    // com a frase de como responder (`pedidoPeloNumeroDoCliente`); sem ele, a lista de sempre.
+    procura?: { numero?: unknown; nome?: unknown; nomeDoPerfil?: unknown },
   ) {
     if (!segredoDoRoboOk(secret)) throw new BadRequestException('Não autorizado.');
     // A conversa de TESTE do atendente (mig 382): o "cliente" do teste não tem pedido nenhum — como um cliente novo. Nunca
@@ -1290,55 +1313,138 @@ export class WhatsappService {
     // DDD (medido em 16/11: 0 de 14.012), então a igualdade não perde ninguém e não casa o vizinho de outro DDD.
     const chave = chaveTelefone(telefoneDaConsulta(cfg.tenantId, ficha, telefone));
     if (!chave || chave.length < 10) return [];
+    const doTelefone = or(
+      sql`${sqlChaveTelefone(sql`${pedidoExterno.clienteTelefone}`)} = ${chave}`,
+      sql`${sqlChaveTelefone(sql`${pedidoExterno.clienteTelefone2}`)} = ${chave}`,
+    );
     const rows = await this.db
-      .select({
-        numero: pedidoExterno.numero,
-        displayId: pedidoExterno.displayId,
-        status: pedidoExterno.status,
-        statusPagamento: pedidoExterno.statusPagamento,
-        tipo: pedidoExterno.tipo,
-        total: pedidoExterno.total,
-        entregadorId: pedidoExterno.entregadorId,
-        entregadorNome: pedidoExterno.entregadorNome,
-        criadoEm: pedidoExterno.criadoEm,
-        // O acompanhamento (26/11 — "cadê meu pedido?" com a previsão real): as horas, quem entrega, a vez do cliente, o link.
-        id: pedidoExterno.id,
-        canal: pedidoExterno.canal,
-        raw: pedidoExterno.raw,
-        confirmadoEm: pedidoExterno.confirmadoEm,
-        prontoEm: pedidoExterno.prontoEm,
-        despachadoEm: pedidoExterno.despachadoEm,
-        agendamento: pedidoExterno.agendamento,
-        retiradaTipo: pedidoExterno.retiradaTipo,
-        rastreioToken: pedidoExterno.rastreioToken,
-        // O aviso "chegando" (F6, 03/12): a loja do pedido e o endereço (prédio → o aviso da portaria). Não vão ao robô.
-        unidadeId: pedidoExterno.unidadeId,
-        endereco: pedidoExterno.endereco,
-        enderecoReferencia: pedidoExterno.enderecoReferencia,
-      })
+      .select(this.colunasDoPedidoParaORobo())
       .from(pedidoExterno)
-      .where(
-        and(
-          eq(pedidoExterno.tenantId, cfg.tenantId),
-          or(
-            sql`${sqlChaveTelefone(sql`${pedidoExterno.clienteTelefone}`)} = ${chave}`,
-            sql`${sqlChaveTelefone(sql`${pedidoExterno.clienteTelefone2}`)} = ${chave}`,
-          ),
-        ),
-      )
+      .where(and(eq(pedidoExterno.tenantId, cfg.tenantId), doTelefone))
       .orderBy(desc(pedidoExterno.criadoEm))
       .limit(5);
+    const lista = pedidosParaORobo(await this.pedidosParaOAtendente(cfg, rows));
+    // O NÚMERO que o cliente disse (o atendente do Regem, 22/12/2026 — `pedido-pelo-numero-do-cliente.ts`): o pedido dele,
+    // achado na ordem do dono, com a frase de como responder; sem número, a lista de sempre.
+    if (procura && String(procura.numero ?? '').trim()) return this.pedidoPeloNumeroDoCliente(cfg, doTelefone, procura, lista);
+    return lista;
+  }
+
+  /** As colunas do pedido que a lista do robô lê (o que não vai à IA sai em `pedidosParaOAtendente`). */
+  private colunasDoPedidoParaORobo() {
+    return {
+      numero: pedidoExterno.numero,
+      displayId: pedidoExterno.displayId,
+      status: pedidoExterno.status,
+      statusPagamento: pedidoExterno.statusPagamento,
+      tipo: pedidoExterno.tipo,
+      total: pedidoExterno.total,
+      entregadorId: pedidoExterno.entregadorId,
+      entregadorNome: pedidoExterno.entregadorNome,
+      criadoEm: pedidoExterno.criadoEm,
+      // O acompanhamento (26/11 — "cadê meu pedido?" com a previsão real): as horas, quem entrega, a vez do cliente, o link.
+      id: pedidoExterno.id,
+      canal: pedidoExterno.canal,
+      raw: pedidoExterno.raw,
+      confirmadoEm: pedidoExterno.confirmadoEm,
+      prontoEm: pedidoExterno.prontoEm,
+      despachadoEm: pedidoExterno.despachadoEm,
+      agendamento: pedidoExterno.agendamento,
+      retiradaTipo: pedidoExterno.retiradaTipo,
+      rastreioToken: pedidoExterno.rastreioToken,
+      // O aviso "chegando" (F6, 03/12): a loja do pedido e o endereço (prédio → o aviso da portaria). Não vão ao robô.
+      unidadeId: pedidoExterno.unidadeId,
+      endereco: pedidoExterno.endereco,
+      enderecoReferencia: pedidoExterno.enderecoReferencia,
+      // O nome do pedido: só confere o pedido de OUTRO telefone pelo nome (`pedidoPeloNumeroDoCliente`). Não vai ao robô.
+      clienteNome: pedidoExterno.clienteNome,
+    };
+  }
+
+  /** Os pedidos como o atendente os lê: a situação, o acompanhar e o entregador com a permissão dele — sem o que é só da conta. */
+  private async pedidosParaOAtendente(cfg: { tenantId: string; tempoEntregaMin?: number | null; tempoRetiradaMin?: number | null }, rows: any[]) {
     const acompanhar = await this.acompanharDosPedidos(cfg.tenantId, rows);
     // O nome do entregador da loja só com a permissão dele (a regra do rastreio — `common/entregador-para-o-cliente.ts`).
     const comNome = await comNomeDoEntregadorParaOCliente(this.db, cfg.tenantId, rows);
-    return pedidosParaORobo(
-      comNome.map((r: any) => {
-        // O que só servia à conta não segue para o robô (o token, o pedido cru, o id).
-        const { id, canal: _c, raw: _r, rastreioToken: _t, confirmadoEm: _a, prontoEm: _p, despachadoEm: _d, agendamento: _g, retiradaTipo: _rt, unidadeId: _u, endereco: _e, enderecoReferencia: _er, ...resto } = r;
-        const a = acompanhar.get(String(id));
-        return { ...resto, statusTexto: this.textoStatusPedido(r, cfg), ...(a ? { acompanhar: a } : {}) };
-      }),
+    return comNome.map((r: any) => {
+      // O que só servia à conta não segue para o robô (o token, o pedido cru, o id, o nome do pedido).
+      const { id, canal: _c, raw: _r, rastreioToken: _t, confirmadoEm: _a, prontoEm: _p, despachadoEm: _d, agendamento: _g, retiradaTipo: _rt, unidadeId: _u, endereco: _e, enderecoReferencia: _er, clienteNome: _n, ...resto } = r;
+      const a = acompanhar.get(String(id));
+      return { ...resto, statusTexto: this.textoStatusPedido(r, cfg), ...(a ? { acompanhar: a } : {}) };
+    });
+  }
+
+  /**
+   * O PEDIDO PELO NÚMERO QUE O CLIENTE DISSE (`pedido-pelo-numero-do-cliente.ts`, 22/12/2026): primeiro nos pedidos do
+   * telefone da conversa, na ordem do dono (o código do resumo → a senha do dia → o código do iFood/99/Anota AI); sem nada
+   * ali, nos pedidos das últimas 12 horas de outro telefone, só com o NOME conferido e só a situação. Sem o nome conferido, a
+   * resposta é a mesma de "não existe" — nunca se diz que há um pedido com aquele número (ERR-483). `lista` = os pedidos do
+   * telefone, como sem o número.
+   */
+  private async pedidoPeloNumeroDoCliente(
+    cfg: { tenantId: string; tempoEntregaMin?: number | null; tempoRetiradaMin?: number | null },
+    doTelefone: SQL | undefined,
+    procura: { numero?: unknown; nome?: unknown; nomeDoPerfil?: unknown },
+    lista: unknown[],
+  ) {
+    const dito = numeroDoClienteDito(procura.numero);
+    const base = { numeroProcurado: String(procura.numero ?? '').trim().slice(0, 30), pedidosDesteTelefone: lista };
+    if (!dito) return { ...base, achado: null, achadoPor: null, comoResponder: comoResponderPeloNumero('numero_invalido', '') };
+    const ref = `Nº ${dito.texto}`;
+    const colunas = colunasDaTabela(pedidoExterno);
+    const deste = await procurarPeloNumero(
+      dito.procurado,
+      colunas,
+      (onde) =>
+        this.db
+          .select(this.colunasDoPedidoParaORobo())
+          .from(pedidoExterno)
+          .where(and(eq(pedidoExterno.tenantId, cfg.tenantId), onde, doTelefone))
+          .orderBy(desc(pedidoExterno.criadoEm))
+          .limit(1),
+      { codigoPrimeiro: true },
     );
+    if (deste.linhas.length) {
+      // Sem a posição da lista (`ordem`, `maisRecente`): o achado é o pedido do número, não o mais novo do telefone.
+      const [{ ordem: _o, maisRecente: _m, ...p }] = pedidosParaORobo(await this.pedidosParaOAtendente(cfg, deste.linhas));
+      return { ...base, achado: p, achadoPor: 'deste_telefone', comoResponder: comoResponderPeloNumero('deste_telefone', referenciaDoPedido(p, dito.texto)) };
+    }
+    // OUTRO telefone: o nome que o cliente disse vale mais que o do perfil; sem nenhum dos dois, nem procura (a resposta é a
+    // mesma). O nome entra em cada etapa — o pedido de outra pessoa com o mesmo código não segura a busca da senha.
+    const nomes = [procura.nome, procura.nomeDoPerfil].map((n) => String(n ?? '').trim().slice(0, 80)).filter(Boolean);
+    const nomeDito = String(procura.nome ?? '').trim();
+    if (nomes.length) {
+      const outro = await procurarPeloNumero(
+        dito.procurado,
+        colunas,
+        async (onde) => {
+          const linhas = await this.db
+            .select(this.colunasDoPedidoParaORobo())
+            .from(pedidoExterno)
+            .where(
+              and(
+                eq(pedidoExterno.tenantId, cfg.tenantId),
+                onde,
+                sql`${pedidoExterno.criadoEm} > now() - make_interval(hours => ${JANELA_DE_OUTRO_TELEFONE_HORAS})`,
+              ),
+            )
+            .orderBy(desc(pedidoExterno.criadoEm))
+            .limit(10);
+          return linhas.filter((l) => nomes.some((n) => nomeConfere(n, l.clienteNome)));
+        },
+        { codigoPrimeiro: true },
+      );
+      if (outro.linhas.length) {
+        const [p] = pedidosParaORobo(await this.pedidosParaOAtendente(cfg, outro.linhas.slice(0, 1)));
+        return {
+          ...base,
+          achado: { ...pedidoDeOutroTelefone(p), deOutroTelefone: true },
+          achadoPor: 'outro_telefone',
+          comoResponder: comoResponderPeloNumero('outro_telefone', referenciaDoPedido(p, dito.texto)),
+        };
+      }
+    }
+    return { ...base, achado: null, achadoPor: null, comoResponder: comoResponderPeloNumero(nomeDito ? 'nome_nao_confere' : 'pedir_o_nome', ref) };
   }
 
   /**

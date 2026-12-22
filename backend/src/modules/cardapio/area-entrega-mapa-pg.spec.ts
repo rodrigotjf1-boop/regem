@@ -28,6 +28,20 @@ const seis = (n: number) => Math.round(n * 1e6) / 1e6;
 const canto = (dLat: number, dLng: number): [number, number] => [seis(L[0] + dLat), seis(L[1] + dLng)];
 const PENHA = [canto(0.006, -0.008), canto(0.007, 0.006), canto(-0.002, 0.009), canto(-0.007, 0.003), canto(-0.005, -0.008)];
 const OLARIA = [canto(0.013, -0.018), canto(0.016, 0.004), canto(0.004, 0.02), canto(-0.012, 0.016), canto(-0.014, -0.006), canto(-0.004, -0.02)];
+// O contorno de um bairro (um quadrado de 2 × `meio` graus de lado) em volta de um ponto, como o mapa manda: GeoJSON, [lng, lat].
+// Desde 22/12/2026 a área pelo bairro só vale com o bairro INTEIRO nas áreas — o mapa falso manda o contorno junto.
+const bairroEm = (c: { lat: number; lng: number }, meio = 0.0005) => ({
+  type: 'Polygon',
+  coordinates: [
+    [
+      [c.lng - meio, c.lat - meio],
+      [c.lng + meio, c.lat - meio],
+      [c.lng + meio, c.lat + meio],
+      [c.lng - meio, c.lat + meio],
+      [c.lng - meio, c.lat - meio],
+    ],
+  ],
+});
 
 descrever('área de entrega desenhada no mapa (Postgres)', () => {
   const pool = new Pool({ connectionString: URL_PG });
@@ -178,7 +192,7 @@ descrever('área de entrega desenhada no mapa (Postgres)', () => {
   // ERR-1873 (22/12, a primeira noite de uma loja com o atendente no Regem): a rua que o mapa não conhece e o bairro dentro da
   // zona — o pedido se registra pela área do bairro, com a referência obrigatória e marcado para a equipe conferir. O mapa é
   // falso aqui: nenhuma busca sai do teste.
-  it('rua fora do mapa e o bairro dito: a área do centro do bairro, senão a lista; a referência é obrigatória; sem os dois, não achou', async () => {
+  it('rua fora do mapa e o bairro dito: a área do bairro inteiro, senão a lista; a referência é obrigatória; sem os dois, não achou', async () => {
     const l = await loja();
     await ligarMapa(l);
     await q(`insert into cardapio_bairro (tenant_id, unidade_id, nome, taxa, ativo) values ($1,$2,'Jardim Dois',8.5,true)`, [l.t, l.u]);
@@ -191,7 +205,8 @@ descrever('área de entrega desenhada no mapa (Postgres)', () => {
     (global as any).fetch = async (url: string) => {
       const busca = new URL(url).searchParams.get('q') ?? '';
       buscas.push(busca);
-      return { ok: true, json: async () => (busca.startsWith('Jardim Um') ? [{ lat: String(centro.lat), lon: String(centro.lng) }] : []) } as any;
+      // o bairro inteiro (~110 m de lado) dentro da área de cima
+      return { ok: true, json: async () => (busca.startsWith('Jardim Um') ? [{ lat: String(centro.lat), lon: String(centro.lng), geojson: bairroEm(centro) }] : []) } as any;
     };
     try {
       const pedir = (bairro: string, referencia?: string) =>
@@ -201,7 +216,7 @@ descrever('área de entrega desenhada no mapa (Postgres)', () => {
         } as any);
       // sem a referência: recusa (sem o ponto do cliente, o entregador acha a casa por ela)
       await expect(pedir('Jardim Um')).rejects.toMatchObject({ response: expect.objectContaining({ code: 'REFERENCIA_OBRIGATORIA' }) });
-      await pedir('Jardim Um', 'portão azul'); // o centro do bairro cai numa área: a taxa dela
+      await pedir('Jardim Um', 'portão azul'); // o bairro inteiro cai numa área: a taxa dela
       await pedir('jardim dois', 'casa dos fundos'); // o mapa não acha o bairro; a lista da loja tem
       await expect(pedir('Bairro Longe', 'perto da praça')).rejects.toMatchObject({ response: expect.objectContaining({ code: 'ENDERECO_NAO_ENCONTRADO' }) });
       expect((await pedidos(l)).map((p) => [p.taxa, p.endereco_bairro])).toEqual([
@@ -237,10 +252,16 @@ descrever('área de entrega desenhada no mapa (Postgres)', () => {
       'Rua Gemea, 6': em(0.001, 0.001), // só sem o bairro: noutra área (taxa 5)
       'Rua Irma, 7': em(0.009, 0.012), // só sem o bairro: na mesma área do bairro
     };
+    // Os contornos dos bairros (22/12/2026): o "Jardim Um" inteiro na área de cima; o "Jardim Tres" longe de todas.
+    const contornos: Record<string, unknown> = { 'Jardim Um': bairroEm(em(0.009, 0.012)), 'Jardim Tres': bairroEm(LONGE) };
     (global as any).fetch = async (url: string) => {
-      const r = resposta[new URL(url).searchParams.get('q') ?? ''];
+      const busca = new URL(url).searchParams.get('q') ?? '';
+      const r = resposta[busca];
       if (r === 'erro') throw new Error('rede caiu');
-      return { ok: true, json: async () => (r ? [{ lat: String(r.lat), lon: String(r.lng) }] : []) } as any;
+      return {
+        ok: true,
+        json: async () => (r ? [{ lat: String(r.lat), lon: String(r.lng), ...(contornos[busca] ? { geojson: contornos[busca] } : {}) }] : []),
+      } as any;
     };
     try {
       const pedir = (rua: string, numero: string, bairro: string) =>
@@ -258,6 +279,50 @@ descrever('área de entrega desenhada no mapa (Postgres)', () => {
         [7, 'Jardim Um (conferir o endereço)'],
         [7, 'Olaria'],
       ]);
+    } finally {
+      (global as any).fetch = fetchAntes;
+      relogioDaBusca.esperar = esperarAntes;
+      esquecerBuscasDoMapa();
+    }
+  });
+
+  // O BAIRRO CORTADO PELAS ÁREAS (22/12/2026, o dono: "tem bairro que entrega porém está cortado ao meio, o que define isso são
+  // os desenhos das áreas"): o centro do bairro numa área não basta mais — o cliente pode morar na metade de fora. A rua achada
+  // DENTRO do bairro decide pelo ponto; a de mesmo nome noutro bairro, não.
+  it('o bairro cortado: sem a rua, pede a localização; a rua achada dentro do bairro decide pelo ponto; fora dele, não', async () => {
+    const l = await loja();
+    await ligarMapa(l);
+    const fetchAntes = global.fetch;
+    const esperarAntes = relogioDaBusca.esperar;
+    esquecerBuscasDoMapa();
+    relogioDaBusca.esperar = async () => undefined;
+    const centro = em(0.009, 0.012); // o centro DENTRO da área de cima (a regra antiga aceitava por ele)
+    const resposta: Record<string, { lat: number; lng: number; geojson?: unknown }> = {
+      // ~900 m de lado: a parte de cima à direita passa da borda da área de cima
+      'Jardim Cinco': { ...centro, geojson: bairroEm(centro, 0.004) },
+      'Jardim Um': { ...centro, geojson: bairroEm(centro) }, // pequeno, inteiro na área de cima
+      'Rua Dentro, 8': em(0.008, 0.01), // só sem o bairro: dentro do bairro cortado e da área de cima
+      'Rua Longe, 9': em(0.001, 0.001), // só sem o bairro: a de mesmo nome noutro bairro, na área de baixo
+    };
+    (global as any).fetch = async (url: string) => {
+      const r = resposta[new URL(url).searchParams.get('q') ?? ''];
+      return { ok: true, json: async () => (r ? [{ lat: String(r.lat), lon: String(r.lng), ...(r.geojson ? { geojson: r.geojson } : {}) }] : []) } as any;
+    };
+    try {
+      const cfg = { tenantId: l.t, unidadeId: l.u };
+      expect(await cardapio.areaPeloBairro(cfg, 'Jardim Cinco')).toMatchObject({ area: null, peloBairro: null, cobertura: 'parte' });
+      expect(await cardapio.areaPeloBairro(cfg, 'Jardim Um')).toMatchObject({ area: { nome: 'Olaria' }, peloBairro: { origem: 'area' }, cobertura: 'inteiro' });
+      const pedir = (rua: string, numero: string, bairro: string) =>
+        cardapio.receberPedido(l.token, {
+          tipo: 'entrega', cliente: 'Cliente de teste', telefone: `55219${Math.floor(10000000 + Math.random() * 89999999)}`, rua, numero,
+          bairro, referencia: 'portão verde', formaPagamento: 'Pix', itens: [{ produtoId: l.lanche, quantidade: 2 } as any],
+        } as any);
+      // a rua que o mapa não conhece no bairro cortado: antes, a taxa da área do centro; agora, a localização
+      await expect(pedir('Rua Sem Mapa', '10', 'Jardim Cinco')).rejects.toMatchObject({ response: expect.objectContaining({ code: 'ENDERECO_NAO_ENCONTRADO' }) });
+      // a rua de mesmo nome noutro bairro (numa área): antes, a taxa de lá; agora, a localização
+      await expect(pedir('Rua Longe', '9', 'Jardim Cinco')).rejects.toMatchObject({ response: expect.objectContaining({ code: 'ENDERECO_NAO_ENCONTRADO' }) });
+      await pedir('Rua Dentro', '8', 'Jardim Cinco'); // dentro do bairro e da área: vale o ponto
+      expect((await pedidos(l)).map((p) => [p.taxa, p.endereco_bairro])).toEqual([[7, 'Olaria']]);
     } finally {
       (global as any).fetch = fetchAntes;
       relogioDaBusca.esperar = esperarAntes;

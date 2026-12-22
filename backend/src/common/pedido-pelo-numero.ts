@@ -62,12 +62,20 @@ function sqlDoCodigo(n: NumeroProcurado, codigo: SQL): SQL | null {
   return sql`${codigo} in (${sql.join(n.codigos.map((c) => sql`${c}`), sql`, `)})`;
 }
 
+/** O número do dia do Regem (`numero`, a senha da loja — o "#284"/"D34" do quadro), nos últimos 3 dias. */
+export function sqlNumeroDoDia(n: NumeroProcurado, c: ColunasDoPedido): SQL | null {
+  return n.doRegem !== null ? sql`(${c.numero} = ${n.doRegem} and ${c.criadoEm} > now() - ${JANELA_DO_NUMERO_DO_DIA})` : null;
+}
+
+/** O código do pedido feito NO Regem (`display_id` do cardápio, do pedido manual e do totem — o do resumo e da página). */
+export function sqlCodigoDoRegem(n: NumeroProcurado, c: ColunasDoPedido): SQL | null {
+  const doCodigo = sqlDoCodigo(n, c.codigo);
+  return doCodigo ? sql`(not ${sqlCanalDeOutraPlataforma(c.canal)} and ${doCodigo})` : null;
+}
+
 /** 1ª etapa: o número do Regem de qualquer pedido, ou o código do pedido feito no Regem (cardápio, manual, totem). */
 export function sqlNumeracaoDoRegem(n: NumeroProcurado, c: ColunasDoPedido): SQL | null {
-  const partes: SQL[] = [];
-  if (n.doRegem !== null) partes.push(sql`(${c.numero} = ${n.doRegem} and ${c.criadoEm} > now() - ${JANELA_DO_NUMERO_DO_DIA})`);
-  const doCodigo = sqlDoCodigo(n, c.codigo);
-  if (doCodigo) partes.push(sql`(not ${sqlCanalDeOutraPlataforma(c.canal)} and ${doCodigo})`);
+  const partes = [sqlNumeroDoDia(n, c), sqlCodigoDoRegem(n, c)].filter((p): p is SQL => !!p);
   return partes.length ? sql`(${sql.join(partes, sql` or `)})` : null;
 }
 
@@ -81,16 +89,30 @@ export function sqlCodigoDeOutraPlataforma(n: NumeroProcurado, c: ColunasDoPedid
  * Procura nas duas etapas, na ordem: `buscar` recebe a condição do número e roda a consulta do chamador INTEIRA (todos os
  * filtros dele — o telefone também, senão "nada casou" seria "nada de ninguém"); a 2ª etapa só roda se a 1ª não devolveu
  * linha. Devolve as linhas da etapa que achou (ou nenhuma) e qual foi.
+ *
+ * `codigoPrimeiro` — quem fala com o CLIENTE (o atendente, o robô do WhatsApp, o chamado dele): a 1ª etapa se parte em duas,
+ * primeiro o código do pedido feito no Regem (o número que o resumo do atendente e a página do pedido mostram — o "Nº 98"),
+ * depois o número do dia (a senha da loja, o "D34"). Regra do dono (22/12/2026, depois da primeira noite em produção): "o
+ * ideal é o número do pedido que o atendente envia no resumo… não encontrando, fazer busca pelos números externos também".
+ * Sem a divisão, o "98" do cliente casava também o pedido de senha 98 do mesmo cliente e ficava o mais recente. O Mister
+ * (a equipe fala a senha do quadro) segue com as duas juntas.
  */
 export async function procurarPeloNumero<T>(
   n: NumeroProcurado,
   colunas: ColunasDoPedido,
   buscar: (onde: SQL) => Promise<T[]>,
+  opcoes: { codigoPrimeiro?: boolean } = {},
 ): Promise<{ etapa: 'regem' | 'outra_plataforma' | null; linhas: T[] }> {
-  const etapas: ['regem' | 'outra_plataforma', SQL | null][] = [
-    ['regem', sqlNumeracaoDoRegem(n, colunas)],
-    ['outra_plataforma', sqlCodigoDeOutraPlataforma(n, colunas)],
-  ];
+  const etapas: ['regem' | 'outra_plataforma', SQL | null][] = opcoes.codigoPrimeiro
+    ? [
+        ['regem', sqlCodigoDoRegem(n, colunas)],
+        ['regem', sqlNumeroDoDia(n, colunas)],
+        ['outra_plataforma', sqlCodigoDeOutraPlataforma(n, colunas)],
+      ]
+    : [
+        ['regem', sqlNumeracaoDoRegem(n, colunas)],
+        ['outra_plataforma', sqlCodigoDeOutraPlataforma(n, colunas)],
+      ];
   for (const [etapa, onde] of etapas) {
     if (!onde) continue;
     const linhas = await buscar(onde);

@@ -13,7 +13,7 @@ import { lembrado, memoAtivo } from '../../common/memo-da-resposta';
 import { metaDoFunil } from '../perfil-cliente/interacoes-do-cardapio';
 import { segredoDoRoboOk } from '../../common/segredo-robo';
 import { comNomeDoEntregadorParaOCliente } from '../../common/entregador-para-o-cliente';
-import { areaDaLinha, areaDoPonto, bairroDaLista, conferirAreas, marcaDoBairro, recusaDaArea, type AreaDesenhada } from './area-de-entrega';
+import { areaDaLinha, areaDoPonto, bairroDaLista, coberturaDoBairro, conferirAreas, marcaDoBairro, pontoNoContorno, recusaDaArea, type AreaDesenhada } from './area-de-entrega';
 import {
   ajusteRepetidoDaLinha,
   clientePeloTelefone,
@@ -808,6 +808,8 @@ export class CardapioService {
             numeroProcurado(num),
             colunasDaTabela(pedidoExterno),
             (onde) => ler(and(gte(pedidoExterno.criadoEm, sql`now() - interval '3 days'`), onde)),
+            // O chamado do atendente fala com o cliente: o código do resumo antes da senha do dia (22/12/2026).
+            { codigoPrimeiro: true },
           )
         ).linhas
       : await ler(and(gte(pedidoExterno.criadoEm, sql`now() - interval '12 hours'`), sql`${pedidoExterno.status} not in ('concluido', 'cancelado')`));
@@ -5666,6 +5668,8 @@ export class CardapioService {
     let ponto: { lat: number; lng: number } | null = null; // onde o cliente está (o robô guarda, para não buscar de novo)
     let area: AreaDesenhada | null = null; // modo mapa: a área que atende o ponto
     let peloBairro: { nome: string; origem: 'area' | 'lista' } | null = null; // modo mapa: a área saiu do bairro (ERR-1873)
+    // Modo mapa, sem a área pelo bairro: quanto do bairro dito as áreas cobrem — a resposta diz "só parte do bairro" (22/12).
+    let coberturaDoBairroDito: ReturnType<typeof coberturaDoBairro>['cobertura'] = null;
     const bairroDoCliente = String(dto.bairro ?? '').trim().slice(0, 80);
     const regiao = { lat: Number(cfg.endLat), lng: Number(cfg.endLng) };
     let buscouNoMapa = false;
@@ -5698,9 +5702,12 @@ export class CardapioService {
       if (p && semOBairro) {
         // A rua só foi achada sem o bairro: o ponto vale se cai numa área e o bairro não aponta OUTRA área; senão decide
         // o bairro; sem os dois, pede a localização — nunca "fora da área" pela rua de mesmo nome noutro bairro.
+        // Sem a área do bairro (cortado pelas áreas, fora delas — 22/12/2026): o ponto só vale DENTRO do bairro que o cliente
+        // disse (pelo contorno do mapa) — a rua de mesmo nome noutro bairro, numa área, cobraria a taxa de outro lugar.
         const doPonto = areaDoPonto(await this.listarAreas(cfg.tenantId), p.lat, p.lng);
         const b = await this.areaPeloBairro(cfg, bairroDoCliente, buscouNoMapa);
-        if (doPonto && (!b.area || b.area.id === doPonto.id)) {
+        const pontoNoBairro = b.noBairro ? b.noBairro(p.lat, p.lng) !== false : true;
+        if (doPonto && (b.area ? b.area.id === doPonto.id : pontoNoBairro)) {
           ponto = p;
           area = doPonto;
           taxa = doPonto.taxa;
@@ -5709,7 +5716,10 @@ export class CardapioService {
           ({ area, peloBairro } = b);
           taxa = b.taxa;
           bairroNome = marcaDoBairro(b.peloBairro.nome);
-        } else semLocalizacao = true;
+        } else {
+          semLocalizacao = true;
+          coberturaDoBairroDito = b.cobertura;
+        }
       } else if (p) {
         ponto = p;
         area = areaDoPonto(await this.listarAreas(cfg.tenantId), p.lat, p.lng);
@@ -5720,15 +5730,19 @@ export class CardapioService {
         }
       } else if (bairroDoCliente && (dto.rua || dto.endereco)) {
         // A RUA NÃO EXISTE NO MAPA, mas o cliente disse o bairro (pedido do dono, 22/12/2026: "perguntar o bairro, se for
-        // bairro dentro da nossa zona de delivery, conseguir registrar o pedido"): o centro do bairro numa área no ar → a
-        // taxa dela; senão o bairro na lista de bairros da loja → a taxa da lista. O ponto do cliente continua desconhecido
-        // (`ponto` fica null: o centro do bairro não é a casa dele) e o pedido sai marcado "conferir o endereço".
+        // bairro dentro da nossa zona de delivery, conseguir registrar o pedido"): o bairro INTEIRO numa área no ar → a
+        // taxa dela (o bairro cortado pelas áreas não vale — o dono, 22/12: "o que define são os desenhos das áreas"); senão
+        // o bairro na lista de bairros da loja → a taxa da lista. O ponto do cliente continua desconhecido (`ponto` fica
+        // null: o centro do bairro não é a casa dele) e o pedido sai marcado "conferir o endereço".
         const b = await this.areaPeloBairro(cfg, bairroDoCliente, buscouNoMapa);
         ({ area, peloBairro } = b);
         if (peloBairro) {
           taxa = b.taxa;
           bairroNome = marcaDoBairro(peloBairro.nome);
-        } else semLocalizacao = true;
+        } else {
+          semLocalizacao = true;
+          coberturaDoBairroDito = b.cobertura;
+        }
       } else semLocalizacao = true;
     } else if (cfg.areaModo === 'raio') {
       // Frete por raio: distância loja→cliente (Haversine) escolhe a faixa.
@@ -5776,12 +5790,13 @@ export class CardapioService {
     // Frete grátis acima de X — o da ÁREA vence o da loja; 0 ou vazio = desligado (a mesma regra da tela do cardápio).
     const gratisAcima = Number(area?.freteGratisAcima ?? cfg.freteGratisAcima);
     if (Number.isFinite(gratisAcima) && gratisAcima > 0 && total >= gratisAcima) taxa = 0;
-    return { taxa, taxaCheia, bairroNome, km, alemDaUltimaFaixa, semLocalizacao, bairro, ponto, area, peloBairro };
+    return { taxa, taxaCheia, bairroNome, km, alemDaUltimaFaixa, semLocalizacao, bairro, ponto, area, peloBairro, coberturaDoBairro: coberturaDoBairroDito };
   }
 
   /**
-   * MODO MAPA, PELO BAIRRO (ERR-1873): o centro do bairro numa área no ar → a área (e a taxa dela); senão o bairro na lista
-   * de bairros da loja → a taxa da lista; senão nada. Usado pelo `taxaDeEntrega` (a rua que o mapa não conhece) e pela
+   * MODO MAPA, PELO BAIRRO (ERR-1873): o bairro INTEIRO dentro das áreas no ar → a área (e a taxa dela) — desde 22/12/2026
+   * o centro numa área não basta (o bairro cortado pelas áreas, `coberturaDoBairro`); senão o bairro na lista de bairros da
+   * loja → a taxa da lista; senão nada. Usado pelo `taxaDeEntrega` (a rua que o mapa não conhece) e pela
    * pergunta do atendente "entregam no bairro X?" (`/taxa` só com o bairro). `depoisDeBuscar`: já houve uma busca no mapa
    * agora (o Nominatim pede 1 por segundo).
    *
@@ -5792,17 +5807,33 @@ export class CardapioService {
    */
   async areaPeloBairro(cfg: any, bairro: string, depoisDeBuscar = false) {
     const nome = String(bairro ?? '').trim().slice(0, 80);
-    const vazio = { area: null as AreaDesenhada | null, peloBairro: null as { nome: string; origem: 'area' | 'lista' } | null, taxa: 0 };
+    const vazio = {
+      area: null as AreaDesenhada | null,
+      peloBairro: null as { nome: string; origem: 'area' | 'lista' } | null,
+      taxa: 0,
+      // Quanto do bairro as áreas cobrem (`coberturaDoBairro`): a resposta diz "só parte do bairro" quando é o caso.
+      cobertura: null as ReturnType<typeof coberturaDoBairro>['cobertura'],
+      // O ponto está NO bairro? (pelo contorno; null = sem contorno, não se sabe) — a rua achada sem o bairro se confere por ele.
+      noBairro: null as ((lat: number, lng: number) => boolean | null) | null,
+    };
     if (!nome) return vazio;
     const regiao = { lat: Number(cfg.endLat), lng: Number(cfg.endLng) };
     const peloMapa = await pontoDoBairro({ bairro: nome, cidade: cfg.endCidade, estado: cfg.endEstado, regiao, depoisDeBuscar });
     if (peloMapa.ponto) {
-      const area = areaDoPonto(await this.listarAreas(cfg.tenantId), peloMapa.ponto.lat, peloMapa.ponto.lng);
-      return area ? { area, peloBairro: { nome, origem: 'area' as const }, taxa: area.taxa } : vazio;
+      // O BAIRRO INTEIRO nas áreas (22/12/2026, o dono: "tem bairro que entrega porém está cortado ao meio, o que define isso
+      // são os desenhos das áreas"): o centro numa área não basta — o cliente pode morar na metade de fora. Só o bairro
+      // inteiro dentro (e as áreas que ele toca cobrando igual) dá a taxa pelo bairro; cortado, fora, com taxas diferentes ou
+      // sem o contorno no mapa → nada (pede a rua e o número ou a localização: o ponto decide).
+      const contorno = peloMapa.contorno;
+      const noBairro = contorno ? (lat: number, lng: number) => pontoNoContorno(contorno, lat, lng) : null;
+      const { cobertura, area } = coberturaDoBairro(await this.listarAreas(cfg.tenantId), contorno);
+      return area
+        ? { area, peloBairro: { nome, origem: 'area' as const }, taxa: area.taxa, cobertura, noBairro }
+        : { ...vazio, cobertura, noBairro };
     }
     if (!peloMapa.certa) return vazio;
     const daLista = bairroDaLista(await this.listarBairros(cfg.tenantId, cfg.unidadeId), nome);
-    if (daLista) return { area: null, peloBairro: { nome: daLista.nome, origem: 'lista' as const }, taxa: Number(daLista.taxa) || 0 };
+    if (daLista) return { ...vazio, peloBairro: { nome: daLista.nome, origem: 'lista' as const }, taxa: Number(daLista.taxa) || 0 };
     return vazio;
   }
 

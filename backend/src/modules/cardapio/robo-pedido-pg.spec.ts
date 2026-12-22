@@ -1574,10 +1574,20 @@ descrever('pedido pelo WhatsApp (Postgres)', () => {
     esquecerBuscasDoMapa();
     const esperarAntes = relogioDaBusca.esperar;
     relogioDaBusca.esperar = async () => undefined;
-    // o mapa falso: a rua não existe; o bairro "Jardim Um" fica no meio da área
+    // o mapa falso: a rua não existe; o bairro "Jardim Um" fica inteiro no meio da área (desde 22/12/2026 o mapa manda o
+    // contorno, GeoJSON em [lng, lat]); o "Jardim Cortado" passa da borda de cima da área
+    const quadradoEm = (lat: number, lng: number, meio: number) => ({
+      type: 'Polygon',
+      coordinates: [[[lng - meio, lat - meio], [lng + meio, lat - meio], [lng + meio, lat + meio], [lng - meio, lat + meio], [lng - meio, lat - meio]]],
+    });
     const espiao = jest.spyOn(global, 'fetch').mockImplementation((async (url: any) => {
       const busca = new URL(String(url)).searchParams.get('q') ?? '';
-      return new Response(JSON.stringify(busca.startsWith('Jardim Um') ? [{ lat: '-10.5', lon: '-40.25' }] : []), { status: 200 });
+      const achou = busca.startsWith('Jardim Um')
+        ? [{ lat: '-10.5', lon: '-40.25', geojson: quadradoEm(-10.5, -40.25, 0.005) }]
+        : busca.startsWith('Jardim Cortado')
+          ? [{ lat: '-10.42', lon: '-40.25', geojson: quadradoEm(-10.42, -40.25, 0.05) }]
+          : [];
+      return new Response(JSON.stringify(achou), { status: 200 });
     }) as any);
     try {
       const c = await l.ctx();
@@ -1586,7 +1596,12 @@ descrever('pedido pelo WhatsApp (Postgres)', () => {
       const vazio = { tipo: 'entrega', endereco: 0, rua: '', numero: '', bairro: '', referencia: '' };
       await robo.mexerNosItens(c, { acao: 'adicionar', produto: 'xbacon', adicionais: ['bacon'] });
       await robo.mexerNosItens(c, { acao: 'fechar' });
-      let r: any = await robo.definirEntrega(c, corpo({ ...vazio, rua: 'Rua Sem Mapa', numero: '10', bairro: 'Jardim Um' }));
+      // O bairro cortado pelas áreas (22/12/2026): o centro está na área, mas a área pega só uma parte do bairro — pede a
+      // localização e diz isso, sem nunca "não entregamos".
+      let r: any = await robo.definirEntrega(c, corpo({ ...vazio, rua: 'Rua Sem Mapa', numero: '10', bairro: 'Jardim Cortado', referencia: 'portão azul' }));
+      expect(r).toMatchObject({ ok: false, motivo: 'localizacao', precisa: 'localizacao', coberturaDoBairro: 'parte' });
+      expect(JSON.stringify(r)).toContain('pega só uma parte do bairro');
+      r = await robo.definirEntrega(c, corpo({ ...vazio, rua: 'Rua Sem Mapa', numero: '10', bairro: 'Jardim Um' }));
       expect(r).toMatchObject({ ok: false, motivo: 'referencia', peloBairro: 'Jardim Um', tem: { rua: 'Rua Sem Mapa', numero: '10', bairro: 'Jardim Um' } });
       expect(r.comoResponder).toContain('rua = "Rua Sem Mapa", numero = "10", bairro = "Jardim Um"');
       r = await robo.definirEntrega(c, corpo({ ...vazio, rua: 'Rua Sem Mapa', numero: '10', bairro: 'Jardim Um', referencia: 'portão azul' }));

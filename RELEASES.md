@@ -41,6 +41,13 @@
   200 vazio); e a conversa achada pelo nome mostra o nome também quando a leitura de 8 s só a tem sem ele (o cliente que só
   recebe os avisos do pedido). Sem `.exe`. Fica de fora: a mídia das conversas da ponte (o programa da ponte não captura a foto nem o áudio do
   iFood e da 99 — pede um `.exe` da ponte) e o app de atendimento (Android: a mídia e a escolha da conversa pelos 8 últimos).
+- **O atendente: o bairro cortado pelas áreas desenhadas e o pedido pelo número (22/12; sem migration) — depois do `.exe`
+  1.30.22; vale na nuvem com o deploy do merge; o código vai no próximo `.zip` por ser do servidor.** (1) O bairro dito só
+  entra pelo nome quando o bairro INTEIRO (o contorno do mapa) está dentro das áreas desenhadas e com a mesma taxa; o bairro
+  cortado pelas áreas, fora delas, com taxas diferentes ou sem contorno no mapa pede a rua e o número ou a localização — o
+  ponto decide; (2) o pedido pelo número: o atendente procura pelo código do Regem (o do resumo e da página do pedido),
+  depois a senha do dia, depois o código de outra plataforma; primeiro nos pedidos do telefone da conversa e, se não achar,
+  nos pedidos das últimas 12 h de outros telefones só com o nome conferido, dizendo só a situação (ERR-1883). Sem `.exe`.
 - **O atendente e o endereço: a rua que o mapa não acha, o bairro, o botão da localização, a loja aberta com a 99 fechada e
   a fila de quem quer pedir (22/12; sem migration) — depois do `.exe` 1.30.22; vale na nuvem com o deploy do merge (o
   atendente e o cardápio online rodam lá); o código vai no próximo `.zip` por ser do servidor.** Levantamento da primeira
