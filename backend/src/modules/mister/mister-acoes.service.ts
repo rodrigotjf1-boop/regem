@@ -58,6 +58,11 @@ import {
   resumoDoPreco,
   reaisDaAcao,
   canaisComOPreco,
+  ondeOPreco,
+  ondeOPrecoFicou,
+  resolverCanaisDoPreco,
+  type CanalDoPreco,
+  type CanalPedidoDoPreco,
   type MudancaDePreco,
   resumoDoHorario,
   type MudancaDeHorario,
@@ -374,6 +379,8 @@ export class MisterAcoesService implements OnModuleInit {
         if ('erro' in m) return recusa(m.erro);
         unidadeId = m.unidadeId ?? unidadeId;
         parametros.produtoId = m.id;
+        // Os canais já resolvidos pelo cadastro (o "no Regem" sem dizer qual vira o balcão — mig 609): o que o PIN autoriza.
+        parametros.canais = m.mudanca.canais.map((x) => x.canal);
         parametros.mudanca = m.mudanca;
         resumo = resumoDoPreco(m.mudanca);
         alvo = m.id;
@@ -2094,7 +2101,7 @@ export class MisterAcoesService implements OnModuleInit {
    */
   private async prepararPreco(
     e: EscopoDoMister,
-    a: { produto: string; canais: CanalDoProduto[]; precoNovo: number },
+    a: { produto: string; canais: CanalPedidoDoPreco[]; precoNovo: number },
     lojas: string[] | null,
   ): Promise<{ id: string; unidadeId: string | null; mudanca: MudancaDePreco } | { erro: string }> {
     const pr = await this.acharProduto(e.tenantId, a.produto, lojas);
@@ -2110,32 +2117,40 @@ export class MisterAcoesService implements OnModuleInit {
     );
     if (!l) return { erro: TEXTOS_DAS_ACOES.produtoNaoAchado };
     if (l.temVariacao) return { erro: TEXTOS_DAS_ACOES.precoComVariacao(pr.nome) };
-    if (a.canais.includes('ifood')) {
+    // Mig 609 (achados 1, 6 e 8 da revisão): o "no Regem" sem dizer qual se resolve AQUI, pelo cadastro — com o cardápio digital
+    // em branco é o balcão (e o cardápio segue junto); com preço próprio no cardápio, nada é proposto e a IA pergunta qual.
+    const temPrecoNoCardapio = l.precoCardapio !== null && l.precoCardapio !== undefined;
+    const resolvido = resolverCanaisDoPreco(a.canais, temPrecoNoCardapio, pr.nome);
+    if ('erro' in resolvido) return resolvido;
+    const canais = resolvido.canais;
+    if (canais.includes('ifood')) {
       if (!(await ifoodPeloOrzuniLigado(this.db, e.tenantId))) return { erro: TEXTOS_DAS_ACOES.precoCanalDesligado('no iFood') };
       if (!pr.noIfood) return { erro: TEXTOS_DAS_ACOES.precoForaDoCanal(pr.nome, 'no iFood') };
     }
-    if (a.canais.includes('99food')) {
+    if (canais.includes('99food')) {
       if (!(await precosNa99Ligado(this.db, e.tenantId))) return { erro: TEXTOS_DAS_ACOES.precoCanalDesligado('na 99') };
       if (!pr.na99) return { erro: TEXTOS_DAS_ACOES.precoForaDoCanal(pr.nome, 'na 99') };
     }
-    const hoje = (c: CanalDoProduto): number | null => {
-      const v = c === 'regem' ? l.precoVenda : c === 'ifood' ? l.precoIfood : l.preco99;
+    // O de hoje de cada canal: o do cardápio digital é o que o cliente paga (o próprio, ou o do balcão quando em branco).
+    const hoje = (c: CanalDoPreco): number | null => {
+      const v = c === 'regem' ? l.precoVenda : c === 'cardapio' ? (temPrecoNoCardapio ? l.precoCardapio : l.precoVenda) : c === 'ifood' ? l.precoIfood : l.preco99;
       return v === null || v === undefined ? null : Number(v);
     };
     // Com o PIN da sessão vencido, o preço de hoje não aparece: nem na pergunta, nem na recusa de "já custa isso".
-    if (e.verValores && canaisComOPreco(l, a.canais, a.precoNovo).length === a.canais.length) return { erro: TEXTOS_DAS_ACOES.precoIgual(pr.nome, reaisDaAcao(a.precoNovo)) };
+    if (e.verValores && canaisComOPreco(l, canais, a.precoNovo).length === canais.length)
+      return { erro: TEXTOS_DAS_ACOES.precoIgual(pr.nome, reaisDaAcao(a.precoNovo), ondeOPreco(canais)) };
     return {
       id: pr.id,
       unidadeId: l.unidadeId ?? null,
       mudanca: {
         nome: pr.nome,
         para: a.precoNovo,
-        canais: a.canais.map((canal) => ({ canal, de: e.verValores ? hoje(canal) : null })),
+        canais: canais.map((canal) => ({ canal, de: e.verValores ? hoje(canal) : null })),
         temPromocao: l.promocao !== null && l.promocao !== undefined,
         promocao: e.verValores && l.promocao !== null && l.promocao !== undefined ? Number(l.promocao) : null,
         todasAsLojas: !l.unidadeId && Number(l.quantasLojas) > 1,
-        // P-10 (mig 609): o "regem" muda o do balcão; o preço próprio do cardápio digital fica — o resumo avisa.
-        temPrecoNoCardapio: l.precoCardapio !== null && l.precoCardapio !== undefined,
+        // P-10 (mig 609): o "regem" é o balcão; o preço próprio do cardápio digital fica (sem ele, o cardápio segue o balcão).
+        temPrecoNoCardapio,
         precoNoCardapio: e.verValores && l.precoCardapio !== null && l.precoCardapio !== undefined ? Number(l.precoCardapio) : null,
       },
     };
@@ -2147,27 +2162,40 @@ export class MisterAcoesService implements OnModuleInit {
    */
   private async aplicarPreco(
     p: { tenantId: string },
-    a: { produto: string; canais: CanalDoProduto[]; precoNovo: number; produtoId?: string; mudanca?: MudancaDePreco },
+    a: { produto: string; canais: CanalDoPreco[]; precoNovo: number; produtoId?: string; mudanca?: MudancaDePreco },
     ator: { id: string; perfil: string },
   ): Promise<{ feita: boolean; texto: string }> {
     if (!this.produtos || !a.produtoId) return { feita: false, texto: 'o cadastro dos produtos não está disponível agora. Nada foi feito.' };
     const nome = a.mudanca?.nome ?? a.produto;
+    const lerPrecos = async () =>
+      linhas(
+        await this.db.execute(sql`
+          select preco_venda::text as "precoVenda", preco_cardapio::text as "precoCardapio", preco_ifood::text as "precoIfood", preco_99::text as "preco99"
+            from produto where id = ${a.produtoId}::uuid and tenant_id = ${p.tenantId}::uuid and deleted_at is null`),
+      )[0];
+    const agora = await lerPrecos();
+    if (!agora) return { feita: false, texto: 'o produto não foi encontrado. Nada foi feito.' };
+    const emBranco = (v: unknown) => v === null || v === undefined || v === '';
     // Rodada 7, MIS-D-07 (ERR-655): a pessoa autorizou "de R$ X para R$ Y". Se alguém mudou o preço pela tela entre a pergunta
     // e o PIN, o preço de agora não é o "de" que ela viu: nada é gravado por cima, e ela pergunta de novo com o preço novo.
     if (a.mudanca?.canais?.length) {
-      const [agora] = linhas(
-        await this.db.execute(sql`
-          select preco_venda::text as "precoVenda", preco_ifood::text as "precoIfood", preco_99::text as "preco99"
-            from produto where id = ${a.produtoId}::uuid and tenant_id = ${p.tenantId}::uuid and deleted_at is null`),
-      );
-      if (!agora) return { feita: false, texto: 'o produto não foi encontrado. Nada foi feito.' };
-      const centavos = (v: unknown) => (v === null || v === undefined || v === '' ? null : Math.round(Number(v) * 100));
-      const deAgora = (c: CanalDoProduto) => centavos(c === 'regem' ? agora.precoVenda : c === 'ifood' ? agora.precoIfood : agora.preco99);
+      const centavos = (v: unknown) => (emBranco(v) ? null : Math.round(Number(v) * 100));
+      const deAgora = (c: CanalDoPreco) =>
+        centavos(
+          c === 'regem' ? agora.precoVenda : c === 'cardapio' ? (emBranco(agora.precoCardapio) ? agora.precoVenda : agora.precoCardapio) : c === 'ifood' ? agora.precoIfood : agora.preco99,
+        );
       const mudou = a.mudanca.canais.some((x) => a.canais.includes(x.canal) && deAgora(x.canal) !== centavos(x.de));
-      if (mudou) return { feita: false, texto: TEXTOS_DAS_ACOES.precoMudouDesdeAPergunta(nome) };
+      // Mig 609 (V125): a mensagem disse se o cardápio digital seguia o balcão ou ficava com o preço próprio. Se isso mudou pela
+      // tela no meio, o efeito não é mais o que a pessoa viu: nada é gravado.
+      const disseOCardapio = a.mudanca.temPrecoNoCardapio !== undefined && a.canais.includes('regem') && !a.canais.includes('cardapio');
+      const mudouOCardapio = disseOCardapio && a.mudanca.temPrecoNoCardapio !== !emBranco(agora.precoCardapio);
+      if (mudou || mudouOCardapio) return { feita: false, texto: TEXTOS_DAS_ACOES.precoMudouDesdeAPergunta(nome) };
     }
+    // "Os dois" com o cardápio digital em branco: ele segue o balcão — só o do balcão é gravado (o cardápio não ganha um preço
+    // próprio que ninguém pediu, e continua seguindo o balcão nas próximas mudanças).
+    const pular = (canal: CanalDoPreco) => canal === 'cardapio' && a.canais.includes('regem') && emBranco(agora.precoCardapio);
     let motivo: string | null = null;
-    for (const canal of a.canais) {
+    for (const canal of a.canais.filter((c) => !pular(c))) {
       try {
         await this.produtos.precoDoCanal(p.tenantId, a.produtoId, canal, a.precoNovo, ator);
       } catch (err: any) {
@@ -2176,17 +2204,15 @@ export class MisterAcoesService implements OnModuleInit {
         break;
       }
     }
-    const [l] = linhas(
-      await this.db.execute(sql`
-        select preco_venda::text as "precoVenda", preco_ifood::text as "precoIfood", preco_99::text as "preco99"
-          from produto where id = ${a.produtoId}::uuid and tenant_id = ${p.tenantId}::uuid and deleted_at is null`),
-    );
+    const l = await lerPrecos();
     if (!l) return { feita: false, texto: 'o produto não foi encontrado. Nada foi feito.' };
     const certos = canaisComOPreco(l, a.canais, a.precoNovo);
     const preco = reaisDaAcao(a.precoNovo);
-    if (certos.length === a.canais.length) return { feita: true, texto: TEXTOS_DAS_ACOES.precoFeito(nome, preco, ondeOProduto(a.canais), a.canais.some((c) => c !== 'regem')) };
+    // A confirmação diz onde o preço ficou, pelo que ficou GRAVADO: com o cardápio digital em branco, ele seguiu o balcão.
+    const temApp = a.canais.some((c) => c === 'ifood' || c === '99food');
+    if (certos.length === a.canais.length) return { feita: true, texto: TEXTOS_DAS_ACOES.precoFeito(nome, preco, ondeOPrecoFicou(a.canais, emBranco(l.precoCardapio)), temApp) };
     if (!certos.length) return { feita: false, texto: TEXTOS_DAS_ACOES.precoNaoMudou(nome, motivo) };
-    return { feita: false, texto: TEXTOS_DAS_ACOES.precoEmParte(nome, preco, ondeOProduto(certos), ondeOProduto(a.canais.filter((c) => !certos.includes(c))), motivo) };
+    return { feita: false, texto: TEXTOS_DAS_ACOES.precoEmParte(nome, preco, ondeOPreco(certos), ondeOPreco(a.canais.filter((c) => !certos.includes(c))), motivo) };
   }
 
   /**

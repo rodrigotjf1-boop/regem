@@ -22,6 +22,11 @@ import { CCLASSTRIB_ACEITOS } from '../../fiscal/ibscbs-classificacao';
 const PRECO_MAXIMO = 999_999.99;
 
 export class VariacaoDto {
+  // A variação de hoje que a tela leu (mig 609, V171): a edição casa por ele e muda a variação NO LUGAR. Ausente = casa pelo nome.
+  @IsOptional()
+  @IsUUID('loose')
+  id?: string;
+
   @IsString()
   @MinLength(1)
   nome!: string;

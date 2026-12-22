@@ -303,6 +303,53 @@ export function ondeOProduto(canais: readonly CanalDoProduto[]): string {
 export function canaisDoProduto(p: { noIfood: boolean; na99: boolean }): CanalDoProduto[] {
   return ['regem', ...(p.noIfood ? (['ifood'] as const) : []), ...(p.na99 ? (['99food'] as const) : [])];
 }
+/**
+ * Os canais do PREÇO (mig 609, P-10; achados 1, 6 e 8 da revisão de 22/12/2026): no Regem há dois preços — o do balcão
+ * ('regem', a coluna `preco_venda`: o nome de antes, que as propostas já guardadas usam) e o do cardápio digital ('cardapio',
+ * `preco_cardapio`; em branco = segue o do balcão). A PAUSA continua uma só no Regem (`CANAIS_DO_PRODUTO`).
+ */
+export const CANAIS_DO_PRECO = ['regem', 'cardapio', 'ifood', '99food'] as const;
+export type CanalDoPreco = (typeof CANAIS_DO_PRECO)[number];
+/** "No Regem" sem dizer qual dos dois preços: o servidor decide pelo cadastro (`resolverCanaisDoPreco`) — nunca a IA sozinha. */
+export const REGEM_SEM_QUAL = 'regem_sem_qual' as const;
+export type CanalPedidoDoPreco = CanalDoPreco | typeof REGEM_SEM_QUAL;
+const ORDEM_DOS_CANAIS_DO_PRECO: readonly CanalPedidoDoPreco[] = ['regem', REGEM_SEM_QUAL, 'cardapio', 'ifood', '99food'];
+/** O canal do preço como a pessoa (ou a IA) diz: "balcao", "cardapio digital", "regem" (sem dizer qual), "ifood", "99". */
+export function lerCanalDoPreco(v: unknown): CanalPedidoDoPreco | null {
+  const t = String(v ?? '').trim().toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '');
+  if (t === 'balcao' || t === 'pdv' || t === 'loja' || t === 'regem balcao' || t === 'balcao regem') return 'regem';
+  if (t === 'cardapio' || t === 'cardapio digital' || t === 'cardapio online' || t === 'regem cardapio') return 'cardapio';
+  if (t === 'regem') return REGEM_SEM_QUAL;
+  if (t === 'ifood') return 'ifood';
+  if (t === '99' || t === '99food' || t === 'food99') return '99food';
+  return null;
+}
+/** "no balcão (Regem)", "no cardápio digital", "no iFood e na 99" — "no Regem" quando a pessoa não disse qual. */
+export function ondeOPreco(canais: readonly CanalPedidoDoPreco[]): string {
+  const um = (c: CanalPedidoDoPreco) =>
+    c === 'regem' ? 'no balcão (Regem)' : c === REGEM_SEM_QUAL ? 'no Regem' : c === 'cardapio' ? 'no cardápio digital' : c === 'ifood' ? 'no iFood' : 'na 99';
+  const n = canais.map(um);
+  return n.length <= 1 ? (n[0] ?? '') : `${n.slice(0, -1).join(', ')} e ${n[n.length - 1]}`;
+}
+/** O balcão muda e o cardápio digital vai junto (em branco lá, ele segue o balcão), sem a pessoa pedir o cardápio à parte. */
+export const cardapioSegueOBalcao = (canais: readonly CanalPedidoDoPreco[], temPrecoNoCardapio: boolean | undefined): boolean =>
+  canais.includes('regem') && !canais.includes('cardapio') && !temPrecoNoCardapio;
+/**
+ * O "no Regem" sem dizer qual, resolvido pelo cadastro (a MESMA função na proposta e na avaliação): com o cardápio digital em
+ * branco, é o balcão (e o cardápio segue junto); com preço próprio no cardápio, nada é proposto — a IA pergunta qual. Junto de
+ * "balcao" ou de "cardapio" dito, o "regem" é o balcão.
+ */
+export function resolverCanaisDoPreco(
+  pedidos: readonly CanalPedidoDoPreco[],
+  temPrecoNoCardapio: boolean,
+  nome: string,
+): { canais: CanalDoPreco[] } | { erro: string } {
+  const semQual = pedidos.includes(REGEM_SEM_QUAL);
+  if (semQual && temPrecoNoCardapio && !pedidos.includes('regem') && !pedidos.includes('cardapio')) return { erro: TEXTOS_DAS_ACOES.precoQualNoRegem(nome) };
+  const lidos = new Set<CanalDoPreco>(pedidos.map((c) => (c === REGEM_SEM_QUAL ? 'regem' : c)));
+  return { canais: CANAIS_DO_PRECO.filter((c) => lidos.has(c)) };
+}
+
 /** O produto ficou como a ação pediu em cada canal? (o Regem: balcão e cardápio; os apps: a lista `canais_pausados`). */
 export function produtoFicou(p: { disponivelBalcao: boolean; disponivelCardapio: boolean; canaisPausados: string[] }, canais: readonly CanalDoProduto[], pausado: boolean): CanalDoProduto[] {
   return canais.filter((c) => (c === 'regem' ? p.disponivelBalcao === !pausado && p.disponivelCardapio === !pausado : p.canaisPausados.includes(c) === pausado));
@@ -375,9 +422,12 @@ export function precoDaAcao(v: unknown): number | null {
   return Math.abs(Math.round(centavos) - centavos) > 1e-6 ? null : Math.round(centavos) / 100;
 }
 export const reaisDaAcao = (v: number): string => `R$ ${v.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
-/** O preço de hoje em cada canal. `de` null: a pessoa não pode ver agora (PIN da sessão vencido) ou o canal não tem preço próprio. */
+/**
+ * O preço de hoje em cada canal. `de` null: a pessoa não pode ver agora (PIN da sessão vencido) ou o canal não tem preço próprio.
+ * O do cardápio digital em branco vale o do balcão (é o que o cliente paga).
+ */
 export interface PrecoNoCanal {
-  canal: CanalDoProduto;
+  canal: CanalDoPreco;
   de: number | null;
 }
 export interface MudancaDePreco {
@@ -391,8 +441,8 @@ export interface MudancaDePreco {
   /** O produto é da empresa, e ela tem mais de uma loja: o preço vale em todas. */
   todasAsLojas: boolean;
   /**
-   * O produto tem preço PRÓPRIO no cardápio digital (mig 609, P-10): o "regem" muda só o do balcão, e o do cardápio fica. Ausente
-   * (proposta antiga) = sem preço próprio.
+   * O produto tem preço PRÓPRIO no cardápio digital (mig 609, P-10): o "regem" (o balcão) muda só o do balcão, e o do cardápio
+   * fica; sem ele, o cardápio segue o balcão e vai junto. Ausente (proposta antiga) = sem preço próprio.
    */
   temPrecoNoCardapio?: boolean;
   /** O preço próprio do cardápio digital, quando a pessoa pode ver. */
@@ -405,31 +455,56 @@ function notasDoPreco(m: MudancaDePreco): string[] {
   const hoje = m.canais.map((c) => c.de).filter((d): d is number => d !== null && d > 0);
   if (hoje.some((d) => m.para >= d * 2)) notas.push('Atenção: é o dobro ou mais do preço de hoje.');
   else if (hoje.some((d) => m.para <= d / 2)) notas.push('Atenção: é a metade ou menos do preço de hoje.');
-  if (m.temPromocao && m.canais.some((c) => c.canal === 'regem'))
+  const canais = m.canais.map((c) => c.canal);
+  const segue = cardapioSegueOBalcao(canais, m.temPrecoNoCardapio);
+  // A promoção vale no cardápio digital: a nota sai quando o preço DELE muda (pedido, ou junto com o balcão que ele segue).
+  if (m.temPromocao && (canais.includes('cardapio') || segue))
     notas.push(`Ele está em promoção${m.promocao !== null ? ` por ${reaisDaAcao(m.promocao)}` : ''}: no cardápio digital o cliente continua pagando a promoção.`);
-  // P-10 (mig 609): o preço no Regem que muda é o do BALCÃO; com preço próprio no cardápio digital, ele não muda junto.
-  if (m.temPrecoNoCardapio && m.canais.some((c) => c.canal === 'regem'))
+  // P-10 (mig 609): o "regem" é o BALCÃO. Os dois sentidos ditos com todas as letras, para a proposta, a página do PIN e a
+  // confirmação dizerem a mesma coisa (achados 1, 6 e 8 da revisão).
+  if (segue) notas.push(`O cardápio digital segue o balcão (está em branco lá) e passa junto a ${reaisDaAcao(m.para)}.`);
+  else if (canais.includes('regem') && !canais.includes('cardapio'))
     notas.push(
-      `Muda o preço no balcão. O cardápio digital tem preço próprio${m.precoNoCardapio != null ? ` (${reaisDaAcao(m.precoNoCardapio)})` : ''} e ` +
-        'continua como está: ele muda em Cadastros › Cardápio ou em Delivery › Gestão do catálogo.',
+      `Muda só o preço no balcão. O cardápio digital tem preço próprio${m.precoNoCardapio != null ? ` (${reaisDaAcao(m.precoNoCardapio)})` : ''} e ` +
+        'continua como está: ele muda em Cadastros › Cardápio ou em Delivery › Gestão do catálogo. Para mudar o dele também, peça o preço no cardápio digital.',
+    );
+  if (canais.includes('cardapio') && !canais.includes('regem'))
+    notas.push(
+      m.temPrecoNoCardapio
+        ? 'Muda só o preço no cardápio digital: o do balcão continua como está.'
+        : 'Hoje o cardápio digital segue o balcão: ele passa a ter preço próprio, e o do balcão continua como está.',
     );
   if (m.todasAsLojas) notas.push('O produto é da empresa: o preço novo vale em todas as lojas.');
   return notas;
 }
 /** O "o que vou fazer" da conversa. */
 export function resumoDoPreco(m: MudancaDePreco): string {
-  const onde = m.canais.map((c) => `${ondeOProduto([c.canal])}${c.de !== null ? ` (hoje ${reaisDaAcao(c.de)})` : ''}`);
+  const onde = m.canais.map((c) => `${ondeOPreco([c.canal])}${c.de !== null ? ` (hoje ${reaisDaAcao(c.de)})` : ''}`);
   const lista = onde.length <= 1 ? (onde[0] ?? '') : `${onde.slice(0, -1).join(', ')} e ${onde[onde.length - 1]}`;
   return [`Mudar o preço de "${m.nome}" para ${reaisDaAcao(m.para)} ${lista}.`, ...notasDoPreco(m)].join(' ');
 }
 /** O que a página do link mostra antes do PIN. */
 export function apresentacaoDoPreco(m: MudancaDePreco): { titulo: string; itens: string[]; detalhe: string | null; valor: number | null; botao: string } {
-  const porCanal = m.canais.map((c) => `${comMaiuscula(ondeOProduto([c.canal]))}: ${c.de !== null ? `de ${reaisDaAcao(c.de)} para` : 'passa a'} ${reaisDaAcao(m.para)}.`);
+  const porCanal = m.canais.map((c) => `${comMaiuscula(ondeOPreco([c.canal]))}: ${c.de !== null ? `de ${reaisDaAcao(c.de)} para` : 'passa a'} ${reaisDaAcao(m.para)}.`);
   return { titulo: `Mudar o preço de "${m.nome}"?`, detalhe: null, valor: m.para, itens: [...porCanal, ...notasDoPreco(m)], botao: 'Autorizar a mudança' };
 }
-/** Os canais em que o preço gravado é o pedido (a conferência do efeito, em centavos). */
-export function canaisComOPreco(l: { precoVenda?: unknown; precoIfood?: unknown; preco99?: unknown }, canais: readonly CanalDoProduto[], para: number): CanalDoProduto[] {
-  const gravado = (c: CanalDoProduto) => (c === 'regem' ? l.precoVenda : c === 'ifood' ? l.precoIfood : l.preco99);
+/** Onde o preço ficou, para a confirmação: com o cardápio digital em branco, ele seguiu o balcão e também ficou com o preço. */
+export function ondeOPrecoFicou(canais: readonly CanalDoPreco[], cardapioEmBranco: boolean): string {
+  const onde = ondeOPreco(canais);
+  return cardapioSegueOBalcao(canais, !cardapioEmBranco) ? `${onde} e no cardápio digital, que segue o balcão` : onde;
+}
+/**
+ * Os canais em que o preço gravado é o pedido (a conferência do efeito, em centavos). O do cardápio digital é o que o cliente
+ * paga: o próprio, ou o do balcão quando ele está em branco (`coalesce(preco_cardapio, preco_venda)`).
+ */
+export function canaisComOPreco(
+  l: { precoVenda?: unknown; precoCardapio?: unknown; precoIfood?: unknown; preco99?: unknown },
+  canais: readonly CanalDoPreco[],
+  para: number,
+): CanalDoPreco[] {
+  const vazio = (v: unknown) => v === null || v === undefined || v === '';
+  const gravado = (c: CanalDoPreco) =>
+    c === 'regem' ? l.precoVenda : c === 'cardapio' ? (vazio(l.precoCardapio) ? l.precoVenda : l.precoCardapio) : c === 'ifood' ? l.precoIfood : l.preco99;
   return canais.filter((c) => {
     const v = gravado(c);
     return v !== null && v !== undefined && Math.round(Number(v) * 100) === Math.round(para * 100);
@@ -545,7 +620,7 @@ export type ParametrosDaAcao =
   | { acao: 'criar_tarefa'; titulo: string; funcao: string; horario: string | null; responsavel: string | null }
   | { acao: 'criar_imagem'; pedido: string; proporcao: ProporcaoDaImagem }
   | { acao: 'movimentar_estoque'; item: string; tipo: TipoDoMovimento; quantidade: number | null; saldoContado: number | null; motivo: string | null }
-  | { acao: 'mudar_preco'; produto: string; canais: CanalDoProduto[]; precoNovo: number }
+  | { acao: 'mudar_preco'; produto: string; canais: CanalPedidoDoPreco[]; precoNovo: number }
   | { acao: 'mudar_horario'; dias: number[]; janela: JanelaDoDia | null; horarioDe: 'entrega' | 'retirada' | null }
   | { acao: 'pagar_conta'; conta: string; venceEm: string | null; forma: FormaDaBaixa; pagoEm: string | null; valorPago: number | null }
   | { acao: AcaoDeDadoInformado; centavos: number; dia: string; campanha: string | null }
@@ -681,12 +756,14 @@ export function conferirAcao(acao: unknown, en: Record<string, unknown>, agora: 
     if (produto.length < 2 || produto.length > 80) return { erro: 'Diga o produto como ele aparece no cardápio.' };
     // O canal nunca se supõe: o preço de cada canal é um valor diferente.
     const brutos = Array.isArray(en.canais) ? en.canais : en.canal !== undefined ? [en.canal] : [];
-    const lidos = [...new Set(brutos.map(lerCanalDoProduto))];
-    if (!lidos.length || lidos.some((c) => c === null)) return { erro: 'Diga em qual canal muda o preço: regem (balcão e cardápio digital), ifood ou 99.' };
-    const canais = (CANAIS_DO_PRODUTO as readonly CanalDoProduto[]).filter((c) => lidos.includes(c));
+    // Os canais do PREÇO (mig 609): balcao e cardapio são dois preços; "regem" sem dizer qual o servidor resolve pelo cadastro.
+    const lidos = [...new Set(brutos.map(lerCanalDoPreco))];
+    if (!lidos.length || lidos.some((c) => c === null))
+      return { erro: 'Diga em qual canal muda o preço: balcao (o preço no balcão do Regem), cardapio (o preço no cardápio digital), ifood ou 99.' };
+    const canais = ORDEM_DOS_CANAIS_DO_PRECO.filter((c) => lidos.includes(c));
     const precoNovo = precoDaAcao(en.precoNovo);
     if (precoNovo === null) return { erro: 'Diga o preço final em reais, maior que zero e com até 2 casas (por exemplo 39,90).' };
-    return { parametros: { acao, produto, canais, precoNovo }, resumo: `Mudar o preço de "${produto}" para ${reaisDaAcao(precoNovo)} ${ondeOProduto(canais)}.` };
+    return { parametros: { acao, produto, canais, precoNovo }, resumo: `Mudar o preço de "${produto}" para ${reaisDaAcao(precoNovo)} ${ondeOPreco(canais)}.` };
   }
   if (acao === 'mudar_horario') {
     const lidos = (Array.isArray(en.dias) ? en.dias : []).map(lerDiaDaSemana);
@@ -880,7 +957,11 @@ export const TEXTOS_DAS_ACOES = {
   precoComVariacao: (nome: string) => `"${nome}" tem variações, cada uma com o próprio preço: por aqui eu não mudo. Mude em Cadastros › Cardápio.`,
   precoForaDoCanal: (nome: string, onde: string) => `"${nome}" não está ${onde}: lá não há preço para mudar.`,
   precoCanalDesligado: (onde: string) => `O preço ${onde} não está ligado nesta empresa: ele não muda pelo Regem.`,
-  precoIgual: (nome: string, preco: string) => `"${nome}" já custa ${preco} nesse canal. Nada muda.`,
+  precoIgual: (nome: string, preco: string, onde: string) => `"${nome}" já custa ${preco} ${onde}. Nada muda.`,
+  // Mig 609 (achados 1, 6 e 8 da revisão): "no Regem" com preço próprio no cardápio digital — dois preços, a pessoa diz qual.
+  // Sem os R$: a recusa não é origem de valor (o filtro de saída barraria o número repetido — V132).
+  precoQualNoRegem: (nome: string) =>
+    `"${nome}" tem dois preços no Regem: o do balcão e um próprio no cardápio digital. Nada foi proposto: pergunte qual muda — o do balcão, o do cardápio digital ou os dois — e proponha de novo com os canais balcao, cardapio ou os dois.`,
   linkDaAcao: (resumo: string, hora: string) => `${resumo}\n\nPara valer, autorize no Regem com o seu PIN. O pedido vale até ${hora}.`,
   precoFeito: (nome: string, preco: string, onde: string, temApp: boolean) =>
     `"${nome}" agora custa ${preco} ${onde}.${temApp ? ' O app recebe o preço novo pela fila de envio.' : ''}`,

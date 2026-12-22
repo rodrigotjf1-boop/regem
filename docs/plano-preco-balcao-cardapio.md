@@ -73,8 +73,12 @@ cópia do "Duplicar" já nasce criada —, Cadastros não muda o preço; (3) a G
 - **P-8 · iFood, 99, GoGeM, RegeMBoard e Farol não mudam:** o totem segue o balcão; a 99 sem preço próprio segue
   mandando o do balcão no "Exportar catálogo"; o Farol não lê preço.
 - **P-9 · O vale do cashback por pontos** vale o preço do cardápio digital (é no cardápio que ele é usado).
-- **P-10 · O Mister:** "mudar o preço no Regem" muda o do balcão; com preço próprio no cardápio, o resumo antes do PIN
-  avisa que o do cardápio não muda (muda em Cadastros ou na Gestão do catálogo).
+- **P-10 · O Mister:** a ação "mudar o preço" ganha o canal do cardápio digital, ao lado do balcão, do iFood e da 99
+  ("balcão", "PDV" e "loja" = o balcão; "cardápio" e "cardápio digital" = o cardápio). "No Regem" sem dizer qual: com o
+  cardápio em branco, é o balcão (e o cardápio segue junto); com preço próprio no cardápio, o Mister pergunta qual dos dois
+  antes de propor. A proposta, o PIN e a confirmação são os de sempre; se o cardápio mudou de "segue o balcão" para "preço
+  próprio" (ou o contrário) entre a pergunta e o PIN, a confirmação recusa e pede de novo. *(Ajustada na revisão de 22/12:
+  antes, o Mister só mudava o balcão e avisava.)*
 - **P-11 · O preço do cardápio digital:** maior que zero, até R$ 999.999,99, 2 casas; o zero é recusado ("sairia de graça
   para o cliente: informe o preço ou deixe em branco — vale o do balcão"). Conferido no servidor: no DTO, no serviço e
   na restrição do banco.
@@ -118,5 +122,3 @@ e a 99 seguem só na Gestão do catálogo.
 ## 7. Fica de fora (para depois)
 
 - Complementos e opções com dois preços (P-4).
-- O Mister mudar o preço do cardápio digital pela conversa — pediria um canal próprio na ação "mudar preço" (hoje ele
-  só avisa, P-10).

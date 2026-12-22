@@ -4840,6 +4840,11 @@ export function testesDoMisterComPostgres(): void {
         // E5 da escala pela conversa: montar pede o período (de amanhã em diante na loja de teste); publicar, só a ação.
         c161: { acao: 'montar', de: '2026-12-01', ate: '2026-12-31' },
         c162: { acao: 'publicar' },
+        // Mig 609: os dois preços do Regem (o balcão e o cardápio digital); o c165 é o "no Regem" que o Regem devolve para perguntar.
+        c163: { acao: 'mudar_preco', produto: 'X-Bacon', canais: ['cardapio'], precoNovo: 36.9 },
+        c164: { acao: 'mudar_preco', produto: 'X-Burger', canais: ['regem'], precoNovo: 31.9 },
+        c165: { acao: 'mudar_preco', produto: 'X-Bacon', canais: ['regem'], precoNovo: 33.9 },
+        c166: { acao: 'mudar_preco', produto: 'X-Bacon', canais: ['balcao', 'cardapio'], precoNovo: 35.9 },
         // AG2, passo 5: os avisos da própria pessoa.
         c149: { acao: 'por_que', trecho: 'impressora' },
         c150: { acao: 'por_que_nao', trecho: 'iFood fora do ar' },
@@ -4847,7 +4852,8 @@ export function testesDoMisterComPostgres(): void {
         c152: { acao: 'horario', ligado: true, das: '22:00', ate: '07:00' },
         c54: { acao: 'criar_imagem', proporcao: '9:16', pedidoDaImagem: "Cartaz vertical da terça do smash. Foto de um smash duplo com batata, fundo escuro, luz quente. Texto exato: \"TERÇA DO SMASH\" e \"Smash duplo + batata · R$ 29,90\"." },
       };
-      const EXTRAS: Record<string, string[]> = { c37: ['produtos_mais_vendidos'], c38: ['servidor_e_incidentes'] };
+      // O c165 chama o propor_acao e recebe a RECUSA (o "no Regem" com dois preços): não conta como consulta, mas passa pelo Regem.
+      const EXTRAS: Record<string, string[]> = { c37: ['produtos_mais_vendidos'], c38: ['servidor_e_incidentes'], c165: ['propor_acao'] };
       const entradaDe = (c: CasoDaAvaliacao, nome: string): Record<string, unknown> =>
         nome === FERRAMENTA_DO_QUE_FALTA ? { tema: c.anotar![0] } : nome === 'historia_do_pedido' ? { numero: '284' } : nome === 'como_usar_o_regem' ? { assunto: 'pausar o iFood' } : (ENTRADA[c.id] ?? {});
       const textoCerto = (c: CasoDaAvaliacao) =>
@@ -17144,7 +17150,10 @@ export function testesDoMisterComPostgres(): void {
           // A pergunta mostra o de → para e vai com o link: sem botão, e nada muda antes do PIN.
           const r = await ferramentas.executar(e, 'propor_acao', en);
           expect(r.ok).toBe(true);
-          expect(r.dados.oQueVouFazer).toBe('Mudar o preço de "Lote8 X-Bacon" para R$ 39,90 no Regem (balcão e cardápio digital) (hoje R$ 30,00).');
+          // Mig 609 (achados 1, 6 e 8): o "regem" sem dizer qual, com o cardápio digital em branco, é o balcão — e o cardápio segue.
+          expect(r.dados.oQueVouFazer).toBe(
+            'Mudar o preço de "Lote8 X-Bacon" para R$ 39,90 no balcão (Regem) (hoje R$ 30,00). O cardápio digital segue o balcão (está em branco lá) e passa junto a R$ 39,90.',
+          );
           expect(r.mensagens).toBeUndefined();
           expect(r.proposta).toMatchObject({ procedimento: 'mudar_preco', nivel: 'pin', botoes: [] });
           expect(r.proposta!.pergunta).toContain('autorize no Regem com o seu PIN');
@@ -17159,7 +17168,7 @@ export function testesDoMisterComPostgres(): void {
             titulo: 'Mudar o preço de "Lote8 X-Bacon"?',
             valor: 39.9,
             botao: 'Autorizar a mudança',
-            itens: ['No Regem (balcão e cardápio digital): de R$ 30,00 para R$ 39,90.'],
+            itens: ['No balcão (Regem): de R$ 30,00 para R$ 39,90.', 'O cardápio digital segue o balcão (está em branco lá) e passa junto a R$ 39,90.'],
           });
           expect((await propostasDasAcoes.autorizarPeloLink(c1, '0000')).erro).toBe('O PIN não confere. Restam 4 tentativas.');
           expect(await precoHoje()).toBe(30);
@@ -17175,12 +17184,12 @@ export function testesDoMisterComPostgres(): void {
           await propostasDasAcoes.autorizarPeloLink(c2, '2580');
           const fim = await esperarFim(id2);
           expect(fim.situacao).toBe('feita');
-          expect(fim.resultado).toBe('"Lote8 X-Bacon" agora custa R$ 41,00 no Regem (balcão e cardápio digital).');
+          expect(fim.resultado).toBe('"Lote8 X-Bacon" agora custa R$ 41,00 no balcão (Regem) e no cardápio digital, que segue o balcão.');
           expect(await precoHoje()).toBe(41);
           const aud = auditados.find((x) => x.acao === 'mudou_preco_do_canal' && x.entidadeId === prod);
           expect(aud).toMatchObject({ tenantId: A, atorId: pessoa.ana, detalhe: { canal: 'regem', de: '30.00', para: '41.00' } });
           // Já custa isso: não abre proposta.
-          expect((await ferramentas.executar(e, 'propor_acao', { ...en, precoNovo: 41 })).dados.erro).toBe(TEXTOS_DAS_ACOES.precoIgual('Lote8 X-Bacon', 'R$ 41,00'));
+          expect((await ferramentas.executar(e, 'propor_acao', { ...en, precoNovo: 41 })).dados.erro).toBe(TEXTOS_DAS_ACOES.precoIgual('Lote8 X-Bacon', 'R$ 41,00', 'no balcão (Regem)'));
           // Produto com variações, canal desligado e canal sem o produto: recusados na pergunta.
           expect((await ferramentas.executar(e, 'propor_acao', { ...en, produto: 'Lote8 Pizza' })).dados.erro).toBe(TEXTOS_DAS_ACOES.precoComVariacao('Lote8 Pizza'));
           expect((await ferramentas.executar(e, 'propor_acao', { ...en, canais: ['ifood'] })).dados.erro).toBe(TEXTOS_DAS_ACOES.precoCanalDesligado('no iFood'));
@@ -17192,7 +17201,9 @@ export function testesDoMisterComPostgres(): void {
           await q(`update colaborador set perfil_acesso_id = $2 where id = $1`, [pessoa.carlos, perfilDoPreco]);
           const g = (await ferramentas.escopo(A, pessoa.carlos, telCarlos))!;
           const oculto = await ferramentas.executar({ ...g, verValores: false } as any, 'propor_acao', { ...en, precoNovo: 46 });
-          expect(oculto.dados.oQueVouFazer).toBe('Mudar o preço de "Lote8 X-Bacon" para R$ 46,00 no Regem (balcão e cardápio digital).');
+          expect(oculto.dados.oQueVouFazer).toBe(
+            'Mudar o preço de "Lote8 X-Bacon" para R$ 46,00 no balcão (Regem). O cardápio digital segue o balcão (está em branco lá) e passa junto a R$ 46,00.',
+          );
           const rg = await ferramentas.executar(g, 'propor_acao', { ...en, precoNovo: 45 });
           const cg = codigo(await propostasDasAcoes.enviarLink(rg.proposta!.id, pessoa.carlos, telCarlos, rg.proposta!.pergunta));
           expect((await propostasDasAcoes.autorizarPeloLink(cg, '2580')).erro).toBe('O PIN não confere. Restam 4 tentativas.');
@@ -17215,8 +17226,53 @@ export function testesDoMisterComPostgres(): void {
           await propostasDasAcoes.autorizarPeloLink(cm, '2580');
           const parte = await esperarFim(rm.proposta!.id);
           expect(parte.situacao).toBe('nao_deu');
-          expect(parte.resultado).toContain('ficou com R$ 48,00 no Regem (balcão e cardápio digital), mas não mudou no iFood');
+          expect(parte.resultado).toContain('ficou com R$ 48,00 no balcão (Regem), mas não mudou no iFood');
           expect(await precoHoje()).toBe(48);
+
+          // Mig 609 (achados 1, 6 e 8 da revisão): os dois preços do Regem — o do balcão e o do cardápio digital.
+          const precos = async () => {
+            const [x] = await q(`select preco_venda::text as v, preco_cardapio::text as c from produto where id = $1`, [prod]);
+            return { balcao: Number(x.v), cardapio: x.c === null ? null : Number(x.c) };
+          };
+          const autorizar = async (rx: any) => {
+            const cx = codigo(await propostasDasAcoes.enviarLink(rx.proposta!.id, pessoa.ana, tel, rx.proposta!.pergunta));
+            await propostasDasAcoes.autorizarPeloLink(cx, '2580');
+            return esperarFim(rx.proposta!.id);
+          };
+          await q(`update produto set preco_cardapio = 52 where id = $1`, [prod]);
+          // "No Regem" sem dizer qual, com preço próprio no cardápio: nada é proposto — a IA pergunta qual (o fluxo confere, V131).
+          const ambiguo = await ferramentas.executar(e, 'propor_acao', { ...en, precoNovo: 50 });
+          expect(ambiguo).toMatchObject({ ok: false, dados: { erro: TEXTOS_DAS_ACOES.precoQualNoRegem('Lote8 X-Bacon') } });
+          expect(ambiguo.proposta).toBeUndefined();
+          // "No cardápio digital": grava o preco_cardapio, e o do balcão fica.
+          const rc = await ferramentas.executar(e, 'propor_acao', { ...en, canais: ['cardapio digital'], precoNovo: 55 });
+          expect(rc.dados.oQueVouFazer).toBe(
+            'Mudar o preço de "Lote8 X-Bacon" para R$ 55,00 no cardápio digital (hoje R$ 52,00). Muda só o preço no cardápio digital: o do balcão continua como está.',
+          );
+          expect(await autorizar(rc)).toMatchObject({ situacao: 'feita', resultado: '"Lote8 X-Bacon" agora custa R$ 55,00 no cardápio digital.' });
+          expect(await precos()).toEqual({ balcao: 48, cardapio: 55 });
+          // "No balcão" dito: grava só o preco_venda; a proposta avisa que o do cardápio fica.
+          const rb = await ferramentas.executar(e, 'propor_acao', { ...en, canais: ['balcao'], precoNovo: 49 });
+          expect(rb.dados.oQueVouFazer).toContain('no balcão (Regem) (hoje R$ 48,00). Muda só o preço no balcão. O cardápio digital tem preço próprio (R$ 55,00)');
+          expect(await autorizar(rb)).toMatchObject({ situacao: 'feita', resultado: '"Lote8 X-Bacon" agora custa R$ 49,00 no balcão (Regem).' });
+          expect(await precos()).toEqual({ balcao: 49, cardapio: 55 });
+          // Os dois: grava as duas colunas.
+          const rd = await ferramentas.executar(e, 'propor_acao', { ...en, canais: ['balcao', 'cardapio'], precoNovo: 50 });
+          expect(rd.dados.oQueVouFazer).toBe('Mudar o preço de "Lote8 X-Bacon" para R$ 50,00 no balcão (Regem) (hoje R$ 49,00) e no cardápio digital (hoje R$ 55,00).');
+          expect(await autorizar(rd)).toMatchObject({ situacao: 'feita', resultado: '"Lote8 X-Bacon" agora custa R$ 50,00 no balcão (Regem) e no cardápio digital.' });
+          expect(await precos()).toEqual({ balcao: 50, cardapio: 50 });
+          // Os dois com o cardápio em branco: só o balcão é gravado — o cardápio segue e não ganha um preço próprio que ninguém pediu.
+          await q(`update produto set preco_cardapio = null where id = $1`, [prod]);
+          const rdb = await ferramentas.executar(e, 'propor_acao', { ...en, canais: ['regem', 'cardapio'], precoNovo: 53 });
+          expect(await autorizar(rdb)).toMatchObject({ situacao: 'feita', resultado: '"Lote8 X-Bacon" agora custa R$ 53,00 no balcão (Regem) e no cardápio digital.' });
+          expect(await precos()).toEqual({ balcao: 53, cardapio: null });
+          // V125 (ERR-655): a mensagem disse que o cardápio seguia o balcão; alguém deu preço próprio ao cardápio pela tela antes do
+          // PIN — o efeito não é mais o que a pessoa viu: nada é gravado.
+          const rv = await ferramentas.executar(e, 'propor_acao', { ...en, precoNovo: 54 });
+          expect(rv.dados.oQueVouFazer).toContain('O cardápio digital segue o balcão');
+          await q(`update produto set preco_cardapio = 60 where id = $1`, [prod]);
+          expect(await autorizar(rv)).toMatchObject({ situacao: 'nao_deu', resultado: TEXTOS_DAS_ACOES.precoMudouDesdeAPergunta('Lote8 X-Bacon') });
+          expect(await precos()).toEqual({ balcao: 53, cardapio: 60 });
         } finally {
           await q(`update colaborador set perfil_acesso_id = $2 where id = $1`, [pessoa.carlos, perfilAntes]);
           for (const x of pinsAntes) await q(`update colaborador set pin_hash = $2 where id = $1`, [x.id, x.pin_hash]);

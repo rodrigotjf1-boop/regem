@@ -33,7 +33,12 @@
   PDF do cardápio e no vale de pontos; o balcão, a comanda e a mesa, o QR da mesa, o garçom e o totem seguem no preço do balcão.
   A promoção se mede contra o preço do cardápio. Cadastros › Cardápio edita os dois ao criar, ao editar e na cópia (o "Duplicar" já
   abre a cópia), com a auditoria de → para; a Gestão do catálogo mostra os dois na coluna "Regem". O QR da mesa deixa de mostrar a
-  promoção que a comanda não cobrava (ERR-1874). Sem `.exe`.
+  promoção que a comanda não cobrava (ERR-1874). Os preços das variações mudam só com "Ver valores em R$" e ficam na auditoria;
+  as variações passam a ser atualizadas no lugar (não mais apagadas e recriadas a cada salvar). **Até a loja receber o `.zip`:**
+  a variação que o PC da loja apaga e recria ao salvar um produto chega à nuvem sem o preço do cardápio, e a nuvem o copia da
+  variação de mesmo nome (ou código) do mesmo produto; já a CÓPIA feita pelo "Duplicar" no PC da loja nasce com o preço do
+  cardápio vazio, ou seja, o do balcão (P-3) — acertar o preço do cardápio dela pela nuvem (Cadastros › Cardápio ou Delivery ›
+  Gestão do catálogo). Sem `.exe`.
 
 - **Impressão: o papel do caixa do delivery na impressora escolhida, e a venda feita pela nuvem na USB do PDV que vendeu (22/12;
   sem migration; ERR-1888; #1871) — depois do `.exe` 1.30.22; parte na nuvem com o deploy do merge, parte só com o

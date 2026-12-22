@@ -371,7 +371,7 @@ export function ProdutoForm({
             </div>
           </Secao>
 
-          <VariacoesEditor f={f} set={set} />
+          <VariacoesEditor f={f} set={set} podeMudarPreco={criando || verFin} />
 
           {f.tipo === 'combo' && (
             <ComboEditor f={f} set={set} produtos={produtos} editId={editId} />

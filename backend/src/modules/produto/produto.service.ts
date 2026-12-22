@@ -1,4 +1,4 @@
-import { BadRequestException, ConflictException, Inject, Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ConflictException, ForbiddenException, Inject, Injectable, NotFoundException } from '@nestjs/common';
 import { and, eq, inArray, isNotNull, isNull, notInArray, sql } from 'drizzle-orm';
 import { DRIZZLE, DrizzleDB } from '../../db/drizzle.module';
 import {
@@ -60,6 +60,36 @@ import { precoPromocionalDoPedido } from '../../common/preco-promocional';
 /** Quem fez a mudança (para a auditoria). */
 type Ator = { id: string | null; perfil: string | null };
 const duasCasas = (v: unknown): string | null => (v === null || v === undefined || v === '' ? null : Number(v).toFixed(2));
+
+/** A mudança de preço de uma variação que casou (mig 609), para a auditoria de → para. */
+type MudancaDePrecoDaVariacao = { variacaoId: string; nome: string; canal: 'regem' | 'cardapio'; de: string | null; para: string | null };
+
+const nomeDaVariacao = (s: unknown) => String(s ?? '').trim().toLowerCase();
+
+/**
+ * Casa as variações pedidas com as de hoje (V171): primeiro pelo `id` que a tela leu (da mesma lista), depois pelo nome (sem
+ * diferença de maiúsculas e espaços) entre as que sobraram; cada uma casa com uma só. A pedida sem par é nova (`atual` nulo).
+ */
+export function casarVariacoes<A extends { id: string; nome: string }, P extends { id?: string | null; nome: string }>(
+  atuais: readonly A[],
+  pedidas: readonly P[],
+): { pedida: P; atual: A | null }[] {
+  const livres = new Map(atuais.map((a) => [a.id, a]));
+  const pares: { pedida: P; atual: A | null }[] = pedidas.map((p) => {
+    const a = p.id ? livres.get(p.id) : undefined;
+    if (a) livres.delete(a.id);
+    return { pedida: p, atual: a ?? null };
+  });
+  for (const par of pares) {
+    if (par.atual) continue;
+    const a = [...livres.values()].find((x) => nomeDaVariacao(x.nome) === nomeDaVariacao(par.pedida.nome));
+    if (a) {
+      livres.delete(a.id);
+      par.atual = a;
+    }
+  }
+  return pares;
+}
 
 // Linhas por INSERT na materialização (o Postgres aceita até 65.535 parâmetros por comando).
 const LOTE_MATERIALIZAR = 1000;
@@ -2652,7 +2682,17 @@ export class ProdutoService {
     return { produtos, fraseDeCautela: linhas(cautela)[0]?.alergenos_cautela ?? null };
   }
 
-  async atualizar(tenantId: string, id: string, dto: Partial<CreateProdutoDto> & { versao?: string | null }, ator?: Ator) {
+  /**
+   * `podeValores`: quem chama tem "Ver valores em R$" (a rota passa; fechado por padrão — V48). Vale para o preço das VARIAÇÕES,
+   * conferido contra o de hoje dentro da troca (o do produto a rota já confere antes).
+   */
+  async atualizar(
+    tenantId: string,
+    id: string,
+    dto: Partial<CreateProdutoDto> & { versao?: string | null },
+    ator?: Ator,
+    podeValores = false,
+  ) {
     // Se o campo veio no payload, não pode vir vazio (limpar categoria é proibido).
     if (dto.categoriaId !== undefined) this.exigirCategoria(dto.categoriaId);
     // Os dois preços (mig 609) conferidos ANTES de gravar qualquer coisa (V86): o do balcão sem negativo (V109), o do cardápio
@@ -2776,7 +2816,7 @@ export class ProdutoService {
     // a 1ª e gravava por cima sem avisar — a composição que a 1ª pessoa salvou sumia. Com a versão, o `update` só acha o produto
     // que ainda está como a tela leu (o carimbo grava com milissegundos; a tela recebe o mesmo valor em JSON); mudou no meio = 409.
     const conferirVersao = !!dto.versao && dto.combo !== undefined;
-    const { row, pausasLiberadas, precosAntes } = await this.db.transaction(async (tx: any) => {
+    const { row, pausasLiberadas, precosAntes, precosDasVariacoes } = await this.db.transaction(async (tx: any) => {
       // Os preços de antes, com a linha travada (mig 609, P-6): a mudança de preço por aqui ganha a MESMA auditoria de → para da
       // Gestão do catálogo (`mudou_preco_do_canal`).
       const [antes] = mudaPreco
@@ -2821,10 +2861,10 @@ export class ProdutoService {
       // do resultado dela; a venda vê a composição de antes ou a de depois, inteira.
       // SOFT-delete (mig 242): as duas tabelas sincronizam para o servidor local por delta
       // de linha. Delete físico some da nuvem e NÃO some do edge — a variação/componente
-      // antigo continuaria lá e a baixa da ficha sairia errada.
-      if (dto.variacoes) await this.trocarVariacoes(tx, tenantId, id, dto.variacoes);
+      // antigo continuaria lá e a baixa da ficha sairia errada. As variações casam e mudam no lugar (V171, mig 609).
+      const precosDasVariacoes = dto.variacoes ? await this.trocarVariacoes(tx, tenantId, id, dto.variacoes, podeValores) : [];
       if (dto.combo) await this.trocarComponentes(tx, tenantId, id, dto.combo);
-      return { row: r, pausasLiberadas: liberadas, precosAntes: antes };
+      return { row: r, pausasLiberadas: liberadas, precosAntes: antes, precosDasVariacoes };
     });
     // Flash-sync: edição local reflete no cardápio ONLINE em segundos (edge → nuvem).
     void this.flash.flashProdutos([id]);
@@ -2847,25 +2887,102 @@ export class ProdutoService {
           detalhe: { nome: row.nome, canal: m.canal, de: m.de, para: m.para, origem: 'cadastros' },
         });
     }
+    // E o de cada variação que casou e mudou de preço (achados 3 e 7 da revisão): o mesmo registro, com a variação.
+    for (const m of precosDasVariacoes)
+      await this.auditoria.registrar({
+        tenantId,
+        atorId: ator?.id ?? null,
+        atorPerfil: ator?.perfil ?? null,
+        tipo: 'cadastro',
+        acao: 'mudou_preco_do_canal',
+        entidadeTipo: 'produto',
+        entidadeId: id,
+        detalhe: { nome: row.nome, variacao: m.nome, variacaoId: m.variacaoId, canal: m.canal, de: m.de, para: m.para, origem: 'cadastros' },
+      });
     if (dto.sugestoes !== undefined) await this.setSugestoes(tenantId, id, dto.sugestoes);
     return row;
   }
 
-  /** Troca as variações do produto (soft-delete das de hoje + as novas), na transação de quem chama. */
-  private async trocarVariacoes(tx: any, tenantId: string, id: string, variacoes: NonNullable<Partial<CreateProdutoDto>['variacoes']>) {
-    await tx
-      .update(produtoVariacao)
-      .set({ deletedAt: new Date() })
-      .where(
-        and(
-          eq(produtoVariacao.produtoId, id),
-          eq(produtoVariacao.tenantId, tenantId),
-          isNull(produtoVariacao.deletedAt),
-        ),
-      );
-    if (variacoes.length)
+  /**
+   * Troca as variações do produto, na transação de quem chama — CASANDO cada uma com a de hoje e atualizando NO LUGAR (V171; mig
+   * 609, achado 2 da revisão de 22/12/2026): pelo `id` que a tela leu e, sem ele, pelo nome. A que não casou é nova; a de hoje que
+   * ficou sem par sai (soft-delete, mig 242 — a exclusão desce ao servidor da loja). Antes, toda edição apagava e recriava as
+   * variações: o id mudava a cada salvar e o preço do cardápio digital só vivia na linha de agora.
+   *
+   * Os preços (o do balcão e o do cardápio digital) pedem "Ver valores em R$" (`podeValores`): sem ele, uma variação que muda de
+   * preço, ou uma nova (ela nasce com preço), recusa a edição inteira (403) — a mesma régua do preço do produto (achados 3 e 7).
+   * Devolve a mudança de preço de cada variação que casou, para a auditoria de → para.
+   */
+  private async trocarVariacoes(
+    tx: any,
+    tenantId: string,
+    id: string,
+    variacoes: NonNullable<Partial<CreateProdutoDto>['variacoes']>,
+    podeValores: boolean,
+  ): Promise<MudancaDePrecoDaVariacao[]> {
+    const atuais: { id: string; nome: string; codigo: string | null; precoVenda: string; precoCardapio: string | null; fatorFicha: string; atributos: unknown }[] =
+      await tx
+        .select({
+          id: produtoVariacao.id,
+          nome: produtoVariacao.nome,
+          codigo: produtoVariacao.codigo,
+          precoVenda: produtoVariacao.precoVenda,
+          precoCardapio: produtoVariacao.precoCardapio,
+          fatorFicha: produtoVariacao.fatorFicha,
+          atributos: produtoVariacao.atributos,
+        })
+        .from(produtoVariacao)
+        .where(and(eq(produtoVariacao.produtoId, id), eq(produtoVariacao.tenantId, tenantId), isNull(produtoVariacao.deletedAt)))
+        .orderBy(produtoVariacao.createdAt, produtoVariacao.id)
+        .for('update');
+    const pares = casarVariacoes(atuais, variacoes);
+    const semValores = () =>
+      new ForbiddenException('Seu perfil não tem "Ver valores em R$": quem tem pode mudar o preço das variações ou acrescentar uma variação.');
+    const mudancas: MudancaDePrecoDaVariacao[] = [];
+    const atualizacoes: { id: string; patch: Record<string, unknown> }[] = [];
+    for (const { pedida, atual } of pares) {
+      if (!atual) {
+        if (!podeValores) throw semValores();
+        continue;
+      }
+      const balcao = duasCasas(pedida.precoVenda);
+      // O do cardápio digital AUSENTE mantém o de hoje (V16); `null`/vazio volta a valer o do balcão da variação.
+      const cardapio = pedida.precoCardapio === undefined ? duasCasas(atual.precoCardapio) : duasCasas(precoCardapioDoPedido(pedida.precoCardapio) ?? null);
+      const precos = [
+        { canal: 'regem' as const, de: duasCasas(atual.precoVenda), para: balcao },
+        { canal: 'cardapio' as const, de: duasCasas(atual.precoCardapio), para: cardapio },
+      ].filter((m) => m.de !== m.para);
+      if (precos.length && !podeValores) throw semValores();
+      for (const m of precos) mudancas.push({ variacaoId: atual.id, nome: pedida.nome, ...m });
+      const patch: Record<string, unknown> = {};
+      if (pedida.nome !== atual.nome) patch.nome = pedida.nome;
+      if ((pedida.codigo ?? null) !== (atual.codigo ?? null)) patch.codigo = pedida.codigo ?? null;
+      if (balcao !== duasCasas(atual.precoVenda)) patch.precoVenda = String(pedida.precoVenda);
+      if (cardapio !== duasCasas(atual.precoCardapio)) patch.precoCardapio = cardapio;
+      if (pedida.fatorFicha !== undefined) {
+        const fator = pedida.fatorFicha != null ? String(pedida.fatorFicha) : '1';
+        if (Number(fator) !== Number(atual.fatorFicha)) patch.fatorFicha = fator;
+      }
+      if (pedida.atributos !== undefined && JSON.stringify(pedida.atributos ?? {}) !== JSON.stringify(atual.atributos ?? {}))
+        patch.atributos = pedida.atributos ?? {};
+      if (Object.keys(patch).length) atualizacoes.push({ id: atual.id, patch: { ...patch, updatedAt: new Date() } });
+    }
+    const casadas = new Set(pares.filter((p) => p.atual).map((p) => p.atual!.id));
+    const sairam = atuais.filter((a) => !casadas.has(a.id)).map((a) => a.id);
+    if (sairam.length)
+      await tx
+        .update(produtoVariacao)
+        .set({ deletedAt: new Date() })
+        .where(and(eq(produtoVariacao.tenantId, tenantId), inArray(produtoVariacao.id, sairam)));
+    for (const a of atualizacoes)
+      await tx
+        .update(produtoVariacao)
+        .set(a.patch)
+        .where(and(eq(produtoVariacao.id, a.id), eq(produtoVariacao.tenantId, tenantId)));
+    const novas = pares.filter((p) => !p.atual).map((p) => p.pedida);
+    if (novas.length)
       await tx.insert(produtoVariacao).values(
-        variacoes.map((v) => ({
+        novas.map((v) => ({
           tenantId,
           produtoId: id,
           nome: v.nome,
@@ -2877,6 +2994,7 @@ export class ProdutoService {
           atributos: v.atributos ?? {},
         })),
       );
+    return mudancas;
   }
 
   /** Troca os produtos do combo (soft-delete dos de hoje + os novos), na transação de quem chama (EST-R2-05). */

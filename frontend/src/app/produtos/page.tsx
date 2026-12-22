@@ -307,6 +307,7 @@ export default function ProdutosPage() {
         aliqCofins: p.aliqCofins ?? '',
         ibscbsCClassTrib: p.ibscbsCClassTrib ?? '', // vazio = a sugestão pela família (mig 601)
         variacoes: (p.variacoes ?? []).map((v: any) => ({
+          id: v.id ? String(v.id) : undefined,
           nome: v.nome,
           codigo: v.codigo ?? '',
           precoVenda: v.precoVenda,
@@ -321,8 +322,10 @@ export default function ProdutosPage() {
         })),
       });
       window.scrollTo({ top: 0, behavior: 'smooth' });
+      return true;
     } catch (e) {
       setErro(e instanceof Error ? e.message : 'Erro ao abrir');
+      return false;
     }
   }
 
@@ -439,6 +442,8 @@ export default function ProdutosPage() {
           if (v.tamanho?.trim()) atributos.tamanho = v.tamanho.trim();
           if (v.cor?.trim()) atributos.cor = v.cor.trim();
           return {
+            // A variação de hoje vai com o id: o servidor muda ela NO LUGAR (mig 609, V171).
+            ...(v.id ? { id: v.id } : {}),
             nome: v.nome,
             codigo: v.codigo || undefined,
             precoVenda: Number(String(v.precoVenda).replace(',', '.')) || 0,
@@ -550,8 +555,12 @@ export default function ProdutosPage() {
       const copia: any = await api.duplicarProduto(editId);
       await reload();
       if (copia?.id) {
-        await editar(String(copia.id));
-        toast.success('Produto duplicado: esta é a cópia. Mude o nome, os preços e o código PDV e salve.');
+        // Só diz "esta é a cópia" se a cópia abriu: na falha, o formulário continua o do ORIGINAL (achado 4 da revisão).
+        if (await editar(String(copia.id))) toast.success('Produto duplicado: esta é a cópia. Mude o nome, os preços e o código PDV e salve.');
+        else
+          toast.error(
+            `A cópia foi criada, mas não abriu. Abra "${f.nome} (cópia)" na lista para mudar o nome e os preços — este formulário continua sendo o do original.`,
+          );
       } else {
         toast.success('Produto duplicado.');
         setFormAberto(false);

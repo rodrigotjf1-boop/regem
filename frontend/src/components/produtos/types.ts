@@ -2,6 +2,7 @@
 // app/produtos/page.tsx sem mudança de comportamento).
 
 export type Variacao = {
+  id?: string; // a variação de hoje (a edição casa por ele e muda NO LUGAR — mig 609, V171); a nova não tem
   nome: string;
   codigo: string;
   precoVenda: string; // o preço da variação no balcão

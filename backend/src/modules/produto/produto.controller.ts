@@ -38,9 +38,14 @@ function veCustoDoProduto(user: AuthUser): boolean {
   return user.categoria === 'presidente' || !!user.permissoes?.ver_financeiro || podeAcessar(user.permissoes, 'loja');
 }
 
+/** "Ver valores em R$" (o presidente sempre). */
+function podeVerValores(user: AuthUser): boolean {
+  return user.categoria === 'presidente' || !!user.permissoes?.ver_financeiro;
+}
+
 /** Mudar preço pede "Ver valores em R$" (o presidente sempre) — a regra da tela, no servidor. */
 function exigirVerValores(user: AuthUser) {
-  if (user.categoria !== 'presidente' && !user.permissoes?.ver_financeiro) {
+  if (!podeVerValores(user)) {
     throw new ForbiddenException('Seu perfil não tem "Ver valores em R$": quem tem pode mudar o preço.');
   }
 }
@@ -340,7 +345,9 @@ export class ProdutoController {
     // Mudar o preço do produto (o do balcão ou o do cardápio digital, mig 609) pede "Ver valores em R$" — a mesma régua da
     // Gestão do catálogo (`preco-canal`), em todas as portas.
     if (dto.precoVenda !== undefined || dto.precoCardapio !== undefined) exigirVerValores(user);
-    return this.service.atualizar(user.tenantId, id, dto, { id: user.colaboradorId ?? null, perfil: user.categoria ?? null });
+    // O preço das VARIAÇÕES (os dois) o serviço confere contra o de hoje, dentro da troca: a tela manda a lista inteira, e só o
+    // preço que MUDA (ou a variação nova) pede "Ver valores em R$" (achados 3 e 7 da revisão).
+    return this.service.atualizar(user.tenantId, id, dto, { id: user.colaboradorId ?? null, perfil: user.categoria ?? null }, podeVerValores(user));
   }
 
   // ----- Gestão do catálogo › Produtos e preços (R3 F1): o preço e a pausa de UM canal, com auditoria -----

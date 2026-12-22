@@ -14,6 +14,14 @@
 -- NÃO é @cloud-only: o `produto` e a `produto_variacao` sincronizam nos dois sentidos. O servidor de loja ainda sem esta
 -- migration recebe as linhas sem a coluna nova e a reconcilia depois da atualização (`edge/sync-reconciliacao.mjs`); até lá, o
 -- que o PC da loja monta (a entrega lançada à mão) segue com o preço do balcão. O cardápio e o atendente rodam na nuvem.
+-- O caminho de volta, da loja antiga à nuvem (o envio leva só as colunas que a linha tem):
+--  • o produto e a variação EDITADOS na loja antiga chegam sem a chave, e a nuvem não toca no preço do cardápio deles;
+--  • a variação que a loja antiga APAGA E RECRIA ao salvar o produto (o `trocarVariacoes` de antes da 609) chega como linha nova
+--    sem a chave: a nuvem copia o preço do cardápio da variação do MESMO produto com o mesmo nome (ou o mesmo código) — a
+--    apagada no mesmo salvar ou a viva (`modules/sync/preco-do-cardapio-da-loja-antiga.ts`);
+--  • a CÓPIA feita pelo "Duplicar" no PC da loja antiga é um produto novo sem a chave: nasce com o preço do cardápio vazio, ou
+--    seja, o do balcão (P-3), e as variações dela também — até a loja receber o `.zip`, o preço do cardápio da cópia se acerta
+--    na nuvem (Cadastros › Cardápio ou Delivery › Gestão do catálogo).
 -- ⚠️ Aplicar na NUVEM ANTES do merge (a tela e o cardápio leem a coluna). Idempotente (`if not exists`), nada que apague
 -- objeto (LIC-171).
 set local lock_timeout = '5s';

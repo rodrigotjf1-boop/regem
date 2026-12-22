@@ -160,7 +160,7 @@ descrever('o preço do balcão e o do cardápio digital no pedido, na vitrine e 
     }
     if (empresas.length) {
       for (const t of [
-        'cashback_produto_valor', 'cashback_plano', 'pedido_envio', 'pedido_notificacao', 'impressao_job', 'producao_pedido', 'comanda_item_complemento',
+        'cashback_vale', 'cashback_movimento', 'cashback_saldo', 'cashback_produto_valor', 'cashback_plano', 'pedido_envio', 'pedido_notificacao', 'impressao_job', 'producao_pedido', 'comanda_item_complemento',
         'comanda_item', 'pedido_externo', 'lancamento_caixa', 'comanda', 'mesa', 'cliente', 'cardapio_senha_seq', 'cardapio_config', 'produto_sugestao', 'produto_variacao',
         'produto', 'categoria_produto', 'colaborador', 'funcao', 'unidade',
       ])
@@ -316,6 +316,15 @@ descrever('o preço do balcão e o do cardápio digital no pedido, na vitrine e 
     const preco = new Map(p.produtos.map((x: any) => [x.produtoId, x.precoVenda]));
     expect(preco.get(l.lanche)).toBe(25);
     expect(preco.get(l.refri)).toBe(8);
+    // O RESGATE grava o vale com o mesmo valor que a vitrine mostrou (achado 9): o do cardápio digital; em branco, o do balcão.
+    const tel = telefone();
+    await q(`insert into cashback_movimento (tenant_id, telefone, tipo, delta, origem, plano_id) values ($1, $2, 'pontos', 500, 'credito', $3)`, [l.t, tel, plano]);
+    const vale = async (produtoId: string) => {
+      const r: any = await cashback.resgatarProduto(l.t, tel, produtoId);
+      return Number((await q(`select valor from cashback_vale where id = $1`, [r.valeId]))[0].valor);
+    };
+    expect(await vale(l.lanche)).toBe(25);
+    expect(await vale(l.refri)).toBe(8);
   });
 
   describe('o cadastro (Cadastros › Cardápio e a Gestão do catálogo)', () => {
@@ -364,10 +373,65 @@ descrever('o preço do balcão e o do cardápio digital no pedido, na vitrine e 
       registros.length = 0;
       await produtos.atualizar(l.t, l.lanche, { precoVenda: 20 } as any, ator);
       expect(registros.filter((r) => r.acao === 'mudou_preco_do_canal')).toEqual([]);
-      // A variação ganha o preço do cardápio pela troca das variações.
-      await produtos.atualizar(l.t, l.suco, { variacoes: [{ nome: 'Grande', precoVenda: 31, precoCardapio: 35 }] } as any, ator);
+      // A variação ganha o preço do cardápio pela troca das variações (quem tem "Ver valores em R$").
+      await produtos.atualizar(l.t, l.suco, { variacoes: [{ nome: 'Grande', precoVenda: 31, precoCardapio: 35 }] } as any, ator, true);
       expect(await q(`select preco_venda::text as v, preco_cardapio::text as c from produto_variacao where produto_id = $1 and deleted_at is null`, [l.suco])).toEqual([
         { v: '31', c: '35.00' },
+      ]);
+    });
+
+    it('a variação muda NO LUGAR (V171, achado 2): o id fica, o preço do cardápio que não veio fica; a que saiu é apagada; a nova nasce', async () => {
+      const l = await loja();
+      const vivas = () =>
+        q(`select id, nome, preco_venda::text as v, preco_cardapio::text as c from produto_variacao where produto_id = $1 and deleted_at is null order by nome`, [l.suco]);
+      const media = (await q(`insert into produto_variacao (tenant_id, produto_id, nome, preco_venda) values ($1,$2,'Média',20) returning id`, [l.t, l.suco]))[0]
+        .id as string;
+      // Pelo id: o nome muda e o id fica. O preço do cardápio AUSENTE mantém o de hoje (V16).
+      await produtos.atualizar(l.t, l.suco, { variacoes: [{ id: l.grande, nome: 'Grande 700 ml', precoVenda: 30 }, { id: media, nome: 'Média', precoVenda: 20 }] } as any, ator, true);
+      expect(await vivas()).toEqual([
+        { id: l.grande, nome: 'Grande 700 ml', v: '30', c: '34.00' },
+        { id: media, nome: 'Média', v: '20', c: null },
+      ]);
+      // Sem id (a tela antiga), pelo nome sem diferença de maiúsculas; a Média sai (soft-delete) e a Pequena nasce.
+      await produtos.atualizar(l.t, l.suco, { variacoes: [{ nome: 'grande 700 ML', precoVenda: 30, precoCardapio: 34 }, { nome: 'Pequena', precoVenda: 7 }] } as any, ator, true);
+      const depois = await vivas();
+      expect(depois.find((v: any) => v.id === l.grande)).toMatchObject({ v: '30', c: '34.00' });
+      expect(depois.map((v: any) => v.nome).sort()).toEqual(['Pequena', 'grande 700 ML']);
+      expect((await q(`select deleted_at is not null as apagada from produto_variacao where id = $1`, [media]))[0].apagada).toBe(true);
+    });
+
+    it('sem "Ver valores em R$", o preço da variação não muda nem nasce variação (403, nada gravado); com ele, a auditoria de → para (achados 3 e 7)', async () => {
+      const l = await loja();
+      const variacao = () => q(`select preco_venda::text as v, preco_cardapio::text as c, nome from produto_variacao where id = $1`, [l.grande]).then((r) => r[0]);
+      // Só a situação da resposta entra na comparação: se gravar (o código de antes), o produto devolvido não vai para a mensagem.
+      const situacao = (p: Promise<unknown>) =>
+        p.then(
+          () => 'gravou',
+          (e: any) => e?.status ?? String(e?.message ?? e).slice(0, 200),
+        );
+      // O cardápio digital da variação a R$ 1 por quem não vê valores: recusado e nada muda.
+      expect(
+        await situacao(produtos.atualizar(l.t, l.suco, { nome: 'Suco novo', variacoes: [{ id: l.grande, nome: 'Grande', precoVenda: 30, precoCardapio: 1 }] } as any, ator, false)),
+      ).toBe(403);
+      expect(await variacao()).toEqual({ v: '30', c: '34.00', nome: 'Grande' });
+      expect((await q(`select nome from produto where id = $1`, [l.suco]))[0].nome).toBe('Suco de teste');
+      // O do balcão também, e a variação nova (ela nasce com preço).
+      expect(await situacao(produtos.atualizar(l.t, l.suco, { variacoes: [{ id: l.grande, nome: 'Grande', precoVenda: 1, precoCardapio: 34 }] } as any, ator, false))).toBe(403);
+      expect(
+        await situacao(
+          produtos.atualizar(l.t, l.suco, { variacoes: [{ id: l.grande, nome: 'Grande', precoVenda: 30, precoCardapio: 34 }, { nome: 'Nova', precoVenda: 5 }] } as any, ator, false),
+        ),
+      ).toBe(403);
+      // Salvar a lista inteira com os MESMOS preços (a tela manda tudo) passa — o nome da variação muda.
+      registros.length = 0;
+      await produtos.atualizar(l.t, l.suco, { variacoes: [{ id: l.grande, nome: 'Grande 700 ml', precoVenda: 30, precoCardapio: 34 }] } as any, ator, false);
+      expect(await variacao()).toEqual({ v: '30', c: '34.00', nome: 'Grande 700 ml' });
+      expect(registros.filter((r) => r.acao === 'mudou_preco_do_canal')).toEqual([]);
+      // Com o direito: muda e audita cada preço da variação, de → para.
+      await produtos.atualizar(l.t, l.suco, { variacoes: [{ id: l.grande, nome: 'Grande 700 ml', precoVenda: 31, precoCardapio: null }] } as any, ator, true);
+      expect(registros.filter((r) => r.acao === 'mudou_preco_do_canal').map((r) => r.detalhe)).toEqual([
+        expect.objectContaining({ variacao: 'Grande 700 ml', variacaoId: l.grande, canal: 'regem', de: '30.00', para: '31.00', origem: 'cadastros' }),
+        expect.objectContaining({ variacao: 'Grande 700 ml', variacaoId: l.grande, canal: 'cardapio', de: '34.00', para: null, origem: 'cadastros' }),
       ]);
     });
 

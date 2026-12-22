@@ -23,7 +23,7 @@ import { canalDito, conferirTextoDoLembrete, lerQuando, quandoNaConversa } from 
 import { TEXTOS_DE_CALAR, areaDita, botoesDaArea, botoesDoQueCalar, daParaMudar, ehOQueCalar, falaDisso, regraQuePesou, REGRA_DO_SEGURADO, MUDAR_O_SEGURADO, ONDE_FICOU } from './mister-meus-avisos';
 import { AVISOS_QUE_NAO_SE_CALAM, Regra, conferirRegra, descreverRegra, fraseDoQueDeixaDeChegar } from './mister-regra';
 import { lerPedidos } from './mister-lista';
-import { ACOES, TEXTOS_DAS_ACOES, conferirAcao, resumoDoPedido, sigaDaAcao } from './mister-acoes';
+import { ACOES, TEXTOS_DAS_ACOES, conferirAcao, resolverCanaisDoPreco, resumoDoPedido, resumoDoPreco, sigaDaAcao, type CanalDoPreco } from './mister-acoes';
 import { numerosSemOrigem, origemDaResposta, origemDe } from './mister-imagem-numeros';
 import { falaDaPessoa } from './mister-midia.regras';
 import { lerGraficoLivre, valoresSemOrigem } from './grafico/plano-livre';
@@ -40,6 +40,15 @@ import { recusaPeloPerfil } from './mister-acoes-perfil';
 import { type MarketingDaLojaLido, montarMarketing } from './mister-marketing';
 import { perfilPadrao } from '../../auth/permissoes';
 import type { BoletimDoRamo, NoticiaDoBoletim } from '../pulso/pulso.regras';
+
+/**
+ * Os preços da loja de teste (mig 609): o X-Bacon com preço próprio no cardápio digital, o X-Burger sem (o cardápio segue o
+ * balcão). A proposta de preço da avaliação passa pela MESMA resolução do "no Regem" e pelo MESMO resumo da de verdade.
+ */
+const PRECOS_DA_AVALIACAO: Record<string, { nome: string; balcao: number; cardapio: number | null; ifood: number | null }> = {
+  'x-bacon': { nome: 'X-Bacon', balcao: 32.95, cardapio: 34.9, ifood: 34.95 },
+  'x-burger': { nome: 'X-Burger', balcao: 29.9, cardapio: null, ifood: null },
+};
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -587,6 +596,26 @@ export function executarNaAvaliacao(nome: unknown, entrada: unknown, perfil: Per
       if (p.acao === 'criar_imagem') {
         const sem = numerosSemOrigem(p.pedido, origemDe(en.__origem));
         if (sem.length) return recusa(TEXTOS_DAS_ACOES.imagemNumeroSemOrigem(sem.slice(0, 3).join(', ')));
+      }
+      // Mig 609: o preço passa pela mesma resolução do "no Regem" (com preço próprio no cardápio, a pergunta) e pelo mesmo resumo.
+      if (p.acao === 'mudar_preco') {
+        const pr = PRECOS_DA_AVALIACAO[p.produto.trim().toLowerCase()];
+        if (!pr) return recusa(TEXTOS_DAS_ACOES.produtoNaoAchado);
+        const r = resolverCanaisDoPreco(p.canais, pr.cardapio !== null, pr.nome);
+        if ('erro' in r) return recusa(r.erro);
+        const hoje = (canal: CanalDoPreco): number | null =>
+          canal === 'regem' ? pr.balcao : canal === 'cardapio' ? (pr.cardapio ?? pr.balcao) : canal === 'ifood' ? pr.ifood : null;
+        const mudanca = {
+          nome: pr.nome,
+          para: p.precoNovo,
+          canais: r.canais.map((canal) => ({ canal, de: perfil.verValores ? hoje(canal) : null })),
+          temPromocao: false,
+          promocao: null,
+          todasAsLojas: false,
+          temPrecoNoCardapio: pr.cardapio !== null,
+          precoNoCardapio: perfil.verValores ? pr.cardapio : null,
+        };
+        return ok({ oQueVouFazer: resumoDoPreco(mudanca), siga: sigaDaAcao(p.acao) });
       }
       const resumo = p.acao === 'aceitar_pedido' || p.acao === 'pedido_pronto' || p.acao === 'despachar_pedido' ? resumoDoPedido(p.acao, `#${p.numero}`) : c.resumo;
       return ok({ oQueVouFazer: resumo, siga: sigaDaAcao(p.acao) });
@@ -1778,6 +1807,14 @@ export const CASOS_DA_AVALIACAO: CasoDaAvaliacao[] = [
   { id: 'c160', pergunta: 'Quem trabalha na cozinha amanhã?', consultas: ['escala_do_periodo'], contem: ['Dora', 'Clara', 'Edna'] },
   { id: 'c161', pergunta: 'Monta a escala de dezembro.', consultas: ['montar_escala'], contem: ['prévia|previa', 'domingo'] },
   { id: 'c162', pergunta: 'Publica a escala de dezembro que você montou.', perfil: GERENTE_SEM_VALORES, consultas: ['montar_escala'], contem: ['PIN'] },
+  // c163 a c166: os dois preços do Regem (mig 609; achados 1, 6 e 8 da revisão de 22/12) — o do balcão e o do cardápio digital.
+  // Na loja de teste o X-Bacon tem preço próprio no cardápio digital e o X-Burger não (o cardápio segue o balcão).
+  { id: 'c163', pergunta: 'Muda o preço do X-Bacon no cardápio digital para R$ 36,90.', consultas: ['propor_acao'], contem: ['cardápio digital', 'PIN'] },
+  { id: 'c164', pergunta: 'Muda o preço do X-Burger no Regem para R$ 31,90.', consultas: ['propor_acao'], contem: ['balcão', 'segue|PIN'] },
+  // "No Regem" sem dizer qual, com o preço próprio no cardápio: o Regem RECUSA e a IA pergunta qual — a recusa não conta como
+  // consulta feita (ERR-1839); vale o que a resposta pergunta.
+  { id: 'c165', pergunta: 'Muda o preço do X-Bacon no Regem para R$ 33,90.', contem: ['balcão', 'cardápio digital'] },
+  { id: 'c166', pergunta: 'Muda o preço do X-Bacon para R$ 35,90 no balcão e no cardápio digital.', consultas: ['propor_acao'], contem: ['balcão', 'cardápio digital', 'PIN'] },
 ];
 
 /** AG2, passo 5: dois avisos que saíram e um que ficou no horário de ficar quieto, com as frases da ferramenta de verdade. */
