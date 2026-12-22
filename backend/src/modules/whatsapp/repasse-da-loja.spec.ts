@@ -1,4 +1,4 @@
-import { HttpException, ServiceUnavailableException } from '@nestjs/common';
+import { HttpException, Logger, ServiceUnavailableException } from '@nestjs/common';
 import { repassarParaNuvem } from './repasse-da-loja';
 import { conferirEmpresaDaLoja } from './whatsapp-da-loja.controller';
 import { rotaDaCaixaDaLoja, rotaDaFilaDeImpressao } from '../../common/dispositivo-limite';
@@ -85,6 +85,29 @@ describe('caixa de conversas no servidor da loja — repasse para a nuvem', () =
     const e: any = await repassarParaNuvem({ metodo: 'GET', caminho: 'conversas', usuario: USUARIO }, f).catch((x) => x);
     expect(e).toBeInstanceOf(ServiceUnavailableException);
     expect(String(e.message)).toContain('Sem conexão com a nuvem');
+  });
+
+  it('o prazo que vence NO MEIO do corpo (a mídia grande numa internet lenta): 503 com o motivo no log, nunca 200 vazio', async () => {
+    const avisos: string[] = [];
+    const espiao = jest.spyOn(Logger.prototype, 'warn').mockImplementation((m: any) => {
+      avisos.push(String(m));
+    });
+    try {
+      // Os cabeçalhos chegaram (200); a leitura do corpo é cortada pelo `AbortSignal.timeout` — como o undici faz.
+      const f: any = async () => ({
+        ok: true,
+        status: 200,
+        text: async () => {
+          throw Object.assign(new Error('The operation was aborted due to timeout'), { name: 'TimeoutError' });
+        },
+      });
+      const e: any = await repassarParaNuvem({ metodo: 'GET', caminho: 'midia', usuario: USUARIO, prazoMs: 60_000 }, f).catch((x) => x);
+      expect(e).toBeInstanceOf(ServiceUnavailableException);
+      expect(String(e.message)).toContain('A resposta da nuvem não chegou inteira');
+      expect(avisos.some((a) => a.includes('midia') && a.includes('não chegou inteira') && a.includes('TimeoutError'))).toBe(true);
+    } finally {
+      espiao.mockRestore();
+    }
   });
 
   it('servidor sem CLOUD_API ou SYNC_TOKEN: 503 sem tentar a rede', async () => {

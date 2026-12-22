@@ -40,6 +40,25 @@ const TEL = '5521988880385';
 const JID = `${TEL}@s.whatsapp.net`;
 /** As fotos que a Meta de mentira guarda, pelo id da mídia (a figurinha do teste "venceu": não está aqui). */
 const FOTOS_DA_META: Record<string, Buffer> = { '1234567890385': Buffer.from([0xff, 0xd8, 0xff, 0xe0]) };
+/**
+ * Os outros arquivos da Meta de mentira (22/12/2026 — o áudio, o vídeo e o documento abrem na tela): os bytes, o tipo que a
+ * Meta DECLARA e, quando o teste quer, o `file_size` dos metadados (sem ele, o tamanho dos bytes).
+ */
+const OGG = Buffer.concat([Buffer.from('OggS', 'latin1'), Buffer.alloc(12, 1)]);
+const MP4 = Buffer.concat([Buffer.from([0, 0, 0, 0x18]), Buffer.from('ftypisom', 'latin1'), Buffer.alloc(8)]);
+const PDF = Buffer.from('%PDF-1.7\n%conteudo', 'latin1');
+const HTML = Buffer.from('<html><script>alert(1)</script></html>', 'latin1');
+const DOCX = Buffer.concat([Buffer.from('PK\x03\x04', 'latin1'), Buffer.alloc(12)]);
+const TIPO_DOCX = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
+const ARQUIVOS_DA_META: Record<string, { bytes: Buffer; mime: string; tamanho?: number }> = {
+  '3333333333385': { bytes: OGG, mime: 'audio/ogg; codecs=opus' },
+  '7000000001385': { bytes: MP4, mime: 'video/mp4' },
+  '7000000002385': { bytes: PDF, mime: 'application/pdf' },
+  '7000000003385': { bytes: HTML, mime: 'application/pdf' }, // diz que é PDF e é uma página
+  '7000000004385': { bytes: DOCX, mime: TIPO_DOCX },
+  '7000000005385': { bytes: PDF, mime: 'image/jpeg' }, // "foto" que é um PDF
+  '7000000006385': { bytes: OGG, mime: 'audio/ogg', tamanho: 17 * 1024 * 1024 }, // passa dos 16 MB
+};
 
 descrever('"Corrigir no WhatsApp": a marca da fala do robô (Postgres + Meta e Evolution de mentira)', () => {
   let pool: Pool;
@@ -63,6 +82,14 @@ descrever('"Corrigir no WhatsApp": a marca da fala do robô (Postgres + Meta e E
   const aNuvem: Array<{ caminho: string; token: string | undefined; empresa: string | undefined }> = [];
   // Os registros que o `findMessages` da Evolution devolve (cada teste monta os seus).
   let registrosDaEvolution: any[] = [];
+  // As conversas do `findChats` e a mídia do `getBase64FromMediaMessage` da Evolution (cada teste monta as suas).
+  let chatsDaEvolution: any[] = [];
+  const PNG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3]);
+  let midiaDaEvolution: { bytes: Buffer; mime: string } = { bytes: PNG, mime: 'image/png' };
+  // A mídia GRANDE da Evolution (V127): o corpo sai em pedaços, e o teste confere que a leitura parou antes do fim.
+  let grandeDaEvolution: { total: number; enviado: number; fechou: boolean; terminou: boolean } | null = null;
+  // A Evolution que falha ao entregar a mídia agora (passageira).
+  let falhaDaMidiaDaEvolution = false;
   // A Meta recusa as mensagens depois de N aceitas (nulo = aceita todas).
   let metaAceitaAte: number | null = null;
   // A foto da equipe na Meta (Fase 2): as subidas a `/media` e a falha que o teste liga.
@@ -146,6 +173,14 @@ descrever('"Corrigir no WhatsApp": a marca da fala do robô (Postgres + Meta e E
             // A resposta de verdade da Meta ao id que ela já apagou: 400 com o erro 100 (o "objeto não existe").
             if (midia[1] === '6666666666385')
               return j(400, { error: { message: "(#100) Unsupported get request. Object with ID '6666666666385' does not exist", code: 100, error_subcode: 33 } });
+            const arquivo = ARQUIVOS_DA_META[midia[1]];
+            if (arquivo)
+              return j(200, {
+                url: `https://lookaside.fbsbx.com/whatsapp_business/attachments/?mid=${midia[1]}`,
+                mime_type: arquivo.mime,
+                file_size: arquivo.tamanho ?? arquivo.bytes.length,
+                id: midia[1],
+              });
             if (!FOTOS_DA_META[midia[1]]) return j(404, { error: { message: 'mídia vencida' } });
             return j(200, { url: `https://lookaside.fbsbx.com/whatsapp_business/attachments/?mid=${midia[1]}`, mime_type: 'image/jpeg', file_size: 4, id: midia[1] });
           }
@@ -155,6 +190,12 @@ descrever('"Corrigir no WhatsApp": a marca da fala do robô (Postgres + Meta e E
         if (u.pathname.startsWith('/fbsbx/')) {
           aMeta.push({ caminho: `${u.pathname}${u.search}`, corpo: { auth: req.headers.authorization ?? null }, wamid: null });
           if (req.headers.authorization !== 'Bearer token-da-meta-de-mentira') return j(401, { error: { message: 'sem token' } });
+          const arquivo = ARQUIVOS_DA_META[u.searchParams.get('mid') ?? ''];
+          if (arquivo) {
+            res.statusCode = 200;
+            res.setHeader('content-type', arquivo.mime);
+            return res.end(arquivo.bytes);
+          }
           const foto = FOTOS_DA_META[u.searchParams.get('mid') ?? ''];
           if (!foto) return j(404, { error: { message: 'mídia vencida' } });
           res.statusCode = 200;
@@ -175,7 +216,38 @@ descrever('"Corrigir no WhatsApp": a marca da fala do robô (Postgres + Meta e E
           }
           if (u.pathname.startsWith('/evo/chat/getBase64FromMediaMessage/')) {
             aEvolution.push({ caminho: u.pathname, corpo: json, id: null });
-            return j(200, { base64: Buffer.from('foto-da-evolution').toString('base64'), mimetype: 'image/png' });
+            if (falhaDaMidiaDaEvolution) return j(500, { message: 'erro passageiro da Evolution' });
+            const g = grandeDaEvolution;
+            if (g) {
+              // Sem Content-Length (em pedaços): só a leitura com corte para antes do fim.
+              res.statusCode = 200;
+              res.setHeader('content-type', 'application/json');
+              res.on('close', () => {
+                g.fechou = true;
+              });
+              res.write('{"mimetype":"video/mp4","base64":"');
+              const pedaco = Buffer.alloc(256 * 1024, 0x41);
+              const escrever = () => {
+                while (g.enviado < g.total) {
+                  if (res.destroyed) return;
+                  g.enviado += pedaco.length;
+                  if (!res.write(pedaco)) {
+                    res.once('drain', escrever);
+                    return;
+                  }
+                }
+                g.terminou = true;
+                res.end('"}');
+              };
+              escrever();
+              return;
+            }
+            return j(200, { base64: midiaDaEvolution.bytes.toString('base64'), mimetype: midiaDaEvolution.mime });
+          }
+          // A lista de conversas da Evolution (o `findChats` devolve TODAS — a busca filtra no Regem).
+          if (u.pathname.startsWith('/evo/chat/findChats/')) {
+            aEvolution.push({ caminho: u.pathname, corpo: json, id: null });
+            return j(200, chatsDaEvolution);
           }
           return j(404, { message: 'rota desconhecida' });
         }
@@ -188,7 +260,7 @@ descrever('"Corrigir no WhatsApp": a marca da fala do robô (Postgres + Meta e E
             const p = u.searchParams;
             return j(200, await daLoja.midia({ tenantId: req.headers['x-regem-empresa'] } as any, p.get('id') ?? '', p.get('jid') ?? '', p.get('fromMe') ?? ''));
           } catch (e: any) {
-            return j(Number(e?.status) || 500, { message: String(e?.message ?? e) });
+            return j(Number(e?.status) || 500, typeof e?.getResponse === 'function' && typeof e.getResponse() === 'object' ? e.getResponse() : { message: String(e?.message ?? e) });
           } finally {
             if (edge === undefined) delete process.env.EDGE_MODE;
             else process.env.EDGE_MODE = edge;
@@ -201,6 +273,20 @@ descrever('"Corrigir no WhatsApp": a marca da fala do robô (Postgres + Meta e E
           delete process.env.EDGE_MODE; // este pedaço é a NUVEM respondendo
           try {
             return j(201, await daLoja.enviarFoto({ tenantId: req.headers['x-regem-empresa'] } as any, json, req.headers['x-regem-usuario'] as string));
+          } catch (e: any) {
+            return j(Number(e?.status) || 500, { message: String(e?.message ?? e) });
+          } finally {
+            if (edge === undefined) delete process.env.EDGE_MODE;
+            else process.env.EDGE_MODE = edge;
+          }
+        }
+        // A NUVEM, para o servidor da loja: o `whatsapp/da-loja/conversas` de verdade (a lista e a busca no servidor da loja).
+        if (u.pathname === '/nuvem/whatsapp/da-loja/conversas') {
+          aNuvem.push({ caminho: `${u.pathname}${u.search}`, token: req.headers['x-sync-token'] as string, empresa: req.headers['x-regem-empresa'] as string });
+          const edge = process.env.EDGE_MODE;
+          delete process.env.EDGE_MODE; // este pedaço é a NUVEM respondendo
+          try {
+            return j(200, await daLoja.conversas({ tenantId: req.headers['x-regem-empresa'] } as any, u.searchParams.get('busca') ?? undefined));
           } catch (e: any) {
             return j(Number(e?.status) || 500, { message: String(e?.message ?? e) });
           } finally {
@@ -291,6 +377,10 @@ descrever('"Corrigir no WhatsApp": a marca da fala do robô (Postgres + Meta e E
     aEvolution.length = 0;
     aNuvem.length = 0;
     registrosDaEvolution = [];
+    chatsDaEvolution = [];
+    midiaDaEvolution = { bytes: PNG, mime: 'image/png' };
+    grandeDaEvolution = null;
+    falhaDaMidiaDaEvolution = false;
     metaAceitaAte = null;
     subidas.length = 0;
     fotoNaMeta = 'aceita';
@@ -457,8 +547,9 @@ descrever('"Corrigir no WhatsApp": a marca da fala do robô (Postgres + Meta e E
     for (const m of lista) expect(Object.keys(m).sort()).toEqual(['doRobo', 'fromMe', 'id', 'midia', 'midiaKey', 'status', 'texto', 'timestamp']);
 
     // "Toque para ver a imagem": a tela manda o id da mensagem; o servidor acha a mídia desta empresa e baixa na Meta com o Bearer.
+    // Desde 22/12/2026 a resposta diz também o tipo conferido pelos bytes e o tamanho.
     const foto: any = await caixa.midia(usuario(TC), 'wamid.FOTO385', JID, 'false');
-    expect(foto).toEqual({ dataUrl: `data:image/jpeg;base64,${FOTOS_DA_META[FOTO].toString('base64')}` });
+    expect(foto).toEqual({ dataUrl: `data:image/jpeg;base64,${FOTOS_DA_META[FOTO].toString('base64')}`, mime: 'image/jpeg', bytes: 4 });
     expect(aMeta.map((m) => [m.caminho, m.corpo?.auth])).toEqual([
       [`/graph/v25.0/${FOTO}`, 'Bearer token-da-meta-de-mentira'],
       [`/fbsbx/whatsapp_business/attachments/?mid=${FOTO}`, 'Bearer token-da-meta-de-mentira'],
@@ -467,14 +558,20 @@ descrever('"Corrigir no WhatsApp": a marca da fala do robô (Postgres + Meta e E
 
     // A foto de OUTRA empresa, pedida por esta: não acha, e nada vai à Meta (o id da mídia nunca vem da tela — ERR-585).
     await expect(caixa.midia(usuario(TC), 'wamid.FOTODAOUTRA385', JID, 'false')).rejects.toThrow('Mensagem não encontrada.');
-    // Sem o id da mídia guardado, e o áudio (não é miniatura): recusa com o motivo, sem ir à Meta.
+    // Sem o id da mídia guardado: recusa com o motivo, sem ir à Meta.
     // 404: tentar de novo não muda nada (a tela só oferece "tentar de novo" fora do 404).
     await expect(caixa.midia(usuario(TC), 'wamid.FOTOSEMID385', JID, 'false')).rejects.toMatchObject({ status: 404, message: 'Esta mensagem não guardou a foto.' });
-    await expect(caixa.midia(usuario(TC), 'wamid.AUDIO385', JID, 'false')).rejects.toThrow('Só a foto tem miniatura.');
     await expect(caixa.midia(usuario(TC), '', JID, 'false')).rejects.toThrow('Mídia inválida.');
     expect(aMeta).toEqual([]);
+    // O ÁUDIO abre (22/12/2026 — antes "Só a foto tem miniatura."): a tela toca o OGG, com o tipo pelos bytes.
+    const audio: any = await caixa.midia(usuario(TC), 'wamid.AUDIO385', JID, 'false');
+    expect(audio).toEqual({ dataUrl: `data:audio/ogg;base64,${OGG.toString('base64')}`, mime: 'audio/ogg', bytes: OGG.length });
+    aMeta.length = 0;
     // A mídia que a Meta já não guarda (passou dos 7 dias): o motivo em português e 404 (antes, o JSON da Meta na tela).
-    await expect(caixa.midia(usuario(TC), 'wamid.FIGURINHA385', JID, 'false')).rejects.toMatchObject({ status: 404, message: FOTO_FORA_DO_PRAZO });
+    await expect(caixa.midia(usuario(TC), 'wamid.FIGURINHA385', JID, 'false')).rejects.toMatchObject({
+      status: 404,
+      message: 'A Meta guarda a figurinha que o cliente manda por 7 dias, e esta já passou do prazo.',
+    });
     await expect(caixa.midia(usuario(TC), 'wamid.FOTOVENCIDA100385', JID, 'false')).rejects.toMatchObject({ status: 404, message: FOTO_FORA_DO_PRAZO });
     // A Meta com erro passageiro: "não entregou agora" (400 — a tela oferece "tentar de novo"), sem o corpo da Meta.
     await expect(caixa.midia(usuario(TC), 'wamid.FOTOMETAFORA385', JID, 'false')).rejects.toMatchObject({ status: 400, message: 'A Meta não entregou a foto agora.' });
@@ -491,12 +588,315 @@ descrever('"Corrigir no WhatsApp": a marca da fala do robô (Postgres + Meta e E
       { caminho: `/nuvem/whatsapp/da-loja/midia?id=wamid.FOTO385&jid=${encodeURIComponent(JID)}&fromMe=false`, token: 'tok-do-servidor-da-loja-385', empresa: TC },
     ]);
 
-    // A loja da EVOLUTION: segue pelo getBase64FromMediaMessage, como sempre.
+    // A loja da EVOLUTION: segue pelo getBase64FromMediaMessage, como sempre (com o tipo pelos bytes e o tamanho).
     const daEvolution: any = await caixa.midia(usuario(TE), '3EB0FOTO385', JID, 'false');
-    expect(daEvolution).toEqual({ dataUrl: `data:image/png;base64,${Buffer.from('foto-da-evolution').toString('base64')}` });
+    expect(daEvolution).toEqual({ dataUrl: `data:image/png;base64,${PNG.toString('base64')}`, mime: 'image/png', bytes: PNG.length });
     expect(aEvolution).toEqual([
       { caminho: `/evo/chat/getBase64FromMediaMessage/${INST}`, corpo: { message: { key: { id: '3EB0FOTO385', remoteJid: JID, fromMe: false } }, convertToMp4: false }, id: null },
     ]);
+  });
+
+  // A BUSCA (22/12/2026 — o dono, no primeiro dia de produção da Mister Burguer só com o Regem: "o filtro não pega a pesquisa de
+  // um contato por número ou nome"): a lista só trazia as conversas das últimas 500 mensagens (a loja troca 1.100 em dois dias)
+  // e a tela filtrava só elas — e o nome, sem algarismo, casava com todas.
+  it('API oficial: a busca acha em TODO o histórico — pelo nome do contato, pelo nome do cadastro (com acento) e pelo número com e sem o 9 e o 55; curta = [], longa = 400; o servidor da loja repassa', async () => {
+    const VELHO = '5521976540385'; // falou há 10 dias, com o nome no WhatsApp
+    const DO_CADASTRO = '5521933330385'; // sem nome no WhatsApp; o cadastro tem
+    const SEM_O_9 = '552187650385'; // a Meta mandou o número sem o 9
+    await q(
+      `insert into whatsapp_mensagem (tenant_id, telefone, direcao, tipo, texto, nome_contato, wamid, criado_em) values
+         ($1, $2, 'entrada', 'text', 'Vocês abrem no domingo?', 'Zé da Esquina', 'wamid.B1', now() - interval '10 days'),
+         ($1, $2, 'saida', 'text', 'Abrimos sim!', null, 'wamid.B2', now() - interval '10 days' + interval '1 minute'),
+         ($1, $3, 'entrada', 'image', 'olha isso', null, 'wamid.B3', now() - interval '8 days'),
+         ($1, $4, 'entrada', 'text', 'Oi', 'Beto', 'wamid.B4', now() - interval '9 days'),
+         ($5, $2, 'entrada', 'text', 'Outra empresa', 'Zé da Esquina', 'wamid.B5', now() - interval '1 day')`,
+      [TC, VELHO, DO_CADASTRO, SEM_O_9, T2],
+    );
+    // 520 mensagens MAIS NOVAS de 40 outros números: as três conversas acima saem da lista de sempre (as últimas 500).
+    await q(
+      `insert into whatsapp_mensagem (tenant_id, telefone, direcao, tipo, texto, wamid, criado_em)
+       select $1, '55219100' || lpad((g % 40)::text, 5, '0'), 'entrada', 'text', 'msg ' || g, 'wamid.R' || g, now() - make_interval(secs => g)
+         from generate_series(1, 520) g`,
+      [TC],
+    );
+    await q(`insert into cliente (tenant_id, nome, telefone) values ($1, 'Joaquina Conceição', '(21) 93333-0385')`, [TC]);
+    try {
+      const semBusca: any[] = (await caixa.conversas(usuario(TC))) as any;
+      expect(semBusca.length).toBe(40);
+      expect(semBusca.some((c) => [VELHO, DO_CADASTRO, SEM_O_9].includes(c.telefone))).toBe(false);
+      const chaves = Object.keys(semBusca[0]).sort();
+      const busca = async (t: string) => (await caixa.conversas(usuario(TC), t)) as any[];
+
+      // Pelo nome no WhatsApp, sem acento, só desta empresa, no MESMO formato da lista.
+      const ze = await busca('ze da');
+      expect(ze.map((c) => c.telefone)).toEqual([VELHO]);
+      expect(ze[0]).toMatchObject({ nome: 'Zé da Esquina', ultimaMensagem: 'Abrimos sim!', janela: 'fechada' });
+      expect(Object.keys(ze[0]).sort()).toEqual(chaves);
+      // A janela da conversa achada sai das linhas DELA (a última entrada é a de 10 dias atrás, não "nunca escreveu").
+      const [{ dezDias }] = await q(`select extract(epoch from now() - interval '10 days')::float8 as "dezDias"`);
+      expect(Math.abs(ze[0].ultimaEntrada - dezDias)).toBeLessThan(5);
+      // Pelo nome do CADASTRO, com acento: a conversa sem nome no WhatsApp ganha o nome do cliente; a prévia diz que é foto.
+      const joaquina = await busca('CONCEIÇÃO');
+      expect(joaquina.map((c) => c.telefone)).toEqual([DO_CADASTRO]);
+      expect(joaquina[0]).toMatchObject({ nome: 'Joaquina Conceição', ultimaMensagem: '📷 Foto · olha isso' });
+      // Pelo número: com sinais, sem o 55, sem o 9 (dos dois lados), e um pedaço (da mais recente para a mais antiga).
+      expect((await busca('(21) 97654-0385')).map((c) => c.telefone)).toEqual([VELHO]);
+      expect((await busca('2176540385')).map((c) => c.telefone)).toEqual([VELHO]);
+      expect((await busca('21 98765-0385')).map((c) => c.telefone)).toEqual([SEM_O_9]);
+      expect((await busca('0385')).map((c) => c.telefone)).toEqual([DO_CADASTRO, SEM_O_9, VELHO]);
+      expect(await busca('ninguém com esse nome')).toEqual([]);
+      // Curta demais não vai ao banco; longa demais é 400 com o motivo (V158).
+      expect(await busca('a')).toEqual([]);
+      expect(await busca('12')).toEqual([]);
+      await expect(busca('x'.repeat(61))).rejects.toMatchObject({ status: 400, message: 'A busca aceita até 60 letras.' });
+      // V74: a troca de acentos do JS (`semAcento`) é a mesma do `translate` do banco.
+      const { ACENTOS, SEM_ACENTOS, semAcento } = await import('./conversa-na-tela');
+      const [{ t }] = await q(`select lower(translate($1::text, $2::text, $3::text)) as t`, [`${ACENTOS} Zé`, ACENTOS, SEM_ACENTOS]);
+      expect(t).toBe(semAcento(`${ACENTOS} Zé`));
+
+      // O SERVIDOR DA LOJA: a caixa repassa a busca à nuvem (`whatsapp/da-loja/conversas?busca=`) e a resposta volta igual.
+      process.env.EDGE_MODE = 'true';
+      const pelaLoja = await busca('ze da');
+      delete process.env.EDGE_MODE;
+      expect(pelaLoja).toEqual(JSON.parse(JSON.stringify(ze)));
+      // o token do servidor da loja (o SYNC_TOKEN que o `beforeAll` pôs) — pela variável, não o texto (o gitleaks do CI o leria como segredo)
+      expect(aNuvem).toEqual([{ caminho: '/nuvem/whatsapp/da-loja/conversas?busca=ze+da', token: process.env.SYNC_TOKEN, empresa: TC }]);
+    } finally {
+      await q(`delete from cliente where tenant_id = $1`, [TC]);
+    }
+  });
+
+  // Revisão de 22/12/2026: (1) o cadastro era cortado em 500 clientes ANTES de cruzar com as conversas — a busca curta ("ri")
+  // perdia a conversa do cliente que não estava entre os 500 mais atualizados (V39); (2) o número com o DDD casava OUTRO DDD
+  // pelos 8 últimos — o caso do Atendimento podia abrir (e mandar mensagem a) a conversa de outra pessoa.
+  it('API oficial: a busca pelo cadastro cruza com as conversas ANTES de qualquer corte (600 clientes casam, só um tem conversa) e o número com o DDD não casa outro DDD pelos 8 últimos', async () => {
+    const RITA = '5521987770385'; // a conversa da cliente do cadastro, atualizada há um ano
+    const OUTRO_DDD = '5511987770385'; // os mesmos 8 últimos, outra pessoa
+    await q(
+      `insert into whatsapp_mensagem (tenant_id, telefone, direcao, tipo, texto, nome_contato, wamid, criado_em) values
+         ($1, $2, 'entrada', 'text', 'Quero um lanche', null, 'wamid.RITA1', now() - interval '2 days'),
+         ($1, $3, 'entrada', 'text', 'Oi', 'Paulo', 'wamid.OUTRO1', now() - interval '1 day')`,
+      [TC, RITA, OUTRO_DDD],
+    );
+    // 600 clientes que casam com "ri", todos mais atualizados que a Rita e nenhum com conversa.
+    await q(
+      `insert into cliente (tenant_id, nome, telefone, atualizado_em)
+       select $1, 'Ricardo ' || g, '(31) 98' || lpad(g::text, 7, '0'), now() from generate_series(1, 600) g`,
+      [TC],
+    );
+    await q(`insert into cliente (tenant_id, nome, telefone, atualizado_em) values ($1, 'Rita Antiga', '(21) 98777-0385', now() - interval '1 year')`, [TC]);
+    try {
+      const busca = async (t: string) => ((await caixa.conversas(usuario(TC), t)) as any[]).map((c) => c.telefone);
+      const ri = (await caixa.conversas(usuario(TC), 'ri')) as any[];
+      expect(ri.map((c) => c.telefone)).toEqual([RITA]);
+      expect(ri[0].nome).toBe('Rita Antiga');
+      // Com o DDD: só o próprio número, em qualquer forma (com e sem o 55 e o 9) — nunca o 11 com o mesmo final.
+      expect(await busca('(21) 98777-0385')).toEqual([RITA]);
+      expect(await busca('21 8777-0385')).toEqual([RITA]); // sem o 9
+      expect(await busca('5521987770385')).toEqual([RITA]);
+      // Sem o DDD, os 8 últimos continuam valendo (é o que a pessoa digitou): os dois aparecem, da mais recente.
+      expect(await busca('8777-0385')).toEqual([OUTRO_DDD, RITA]);
+    } finally {
+      await q(`delete from cliente where tenant_id = $1`, [TC]);
+    }
+  });
+
+  it('API oficial: a busca usa o índice (empresa, telefone, data) nas duas consultas, pelo nome e pelo número — nunca "= any" na 2ª coluna (V85); o plano conferido pelo nome', async () => {
+    await q(
+      `insert into whatsapp_mensagem (tenant_id, telefone, direcao, tipo, texto, nome_contato, wamid)
+       select $1, '5521976' || lpad(g::text, 6, '0'), 'entrada', 'text', 'oi', 'Cliente ' || g, 'wamid.P' || g from generate_series(1, 30) g`,
+      [TC],
+    );
+    for (const termo of ['0000', 'cliente 1']) {
+      const capturas: Array<{ sql: string; params: unknown[] }> = [];
+      const comLog: any = drizzle(pool, { schema, logger: { logQuery: (sql: string, params: unknown[]) => void capturas.push({ sql, params }) } });
+      const achadas = await new WhatsappCloudService(comLog).listarConversas(TC, termo);
+      expect(achadas.length).toBeGreaterThan(0);
+      const porTelefone = capturas.find((c) => /por_tel/.test(c.sql));
+      const linhas = capturas.find((c) => /cross join lateral/.test(c.sql));
+      expect(porTelefone).toBeDefined();
+      expect(linhas).toBeDefined();
+      expect(linhas!.sql).not.toMatch(/= any\(/i);
+      // Tabela pequena: sem a varredura sequencial, o plano mostra se a condição usa o índice (V166 — o NOME no plano).
+      const c = await pool.connect();
+      try {
+        await c.query('begin');
+        await c.query('set local enable_seqscan = off');
+        for (const cap of [porTelefone!, linhas!]) {
+          const plano = (await c.query(`explain (format json) ${cap.sql}`, cap.params as any[])).rows[0]['QUERY PLAN'];
+          expect(JSON.stringify(plano)).toContain('whatsapp_mensagem_tenant_tel_idx');
+        }
+      } finally {
+        await c.query('rollback').catch(() => {});
+        c.release();
+      }
+    }
+  });
+
+  // A MÍDIA (22/12/2026 — o dono: "mídias não estão aparecendo na conversa"): só a foto abria; o resto era "[mídia]", e a
+  // fala com botão aparecia como "[mídia] · Ver cardápio".
+  it('API oficial: o vídeo, o documento e o áudio abrem com o tipo pelos BYTES; a "foto" que é PDF, o arquivo de 17 MB (sem baixar) e a mensagem sem arquivo não abrem; cada tipo tem o seu nome na conversa e na lista', async () => {
+    await q(
+      `insert into whatsapp_mensagem (tenant_id, telefone, direcao, tipo, texto, wamid, midia_id, criado_em) values
+         ($1, $2, 'entrada', 'video', 'olha o vídeo', 'wamid.VIDEO385', '7000000001385', now() - interval '12 minutes'),
+         ($1, $2, 'entrada', 'document', 'Nota', 'wamid.PDF385', '7000000002385', now() - interval '11 minutes'),
+         ($1, $2, 'entrada', 'document', null, 'wamid.HTML385', '7000000003385', now() - interval '10 minutes'),
+         ($1, $2, 'entrada', 'document', null, 'wamid.DOCX385', '7000000004385', now() - interval '9 minutes'),
+         ($1, $2, 'entrada', 'image', null, 'wamid.FOTOPDF385', '7000000005385', now() - interval '8 minutes'),
+         ($1, $2, 'entrada', 'audio', null, 'wamid.AUDIOGRANDE385', '7000000006385', now() - interval '7 minutes'),
+         ($1, $2, 'saida', 'interactive', 'Ver cardápio', 'wamid.BOTAO385', null, now() - interval '6 minutes'),
+         ($1, $2, 'entrada', 'location', '[localização] -22.9,-43.1', 'wamid.LOCAL385', null, now() - interval '5 minutes'),
+         ($1, $2, 'entrada', 'reaction', null, 'wamid.REACAO385', null, now() - interval '4 minutes'),
+         ($1, $2, 'entrada', 'order', null, 'wamid.ORDER385', null, now() - interval '3 minutes'),
+         ($1, $2, 'entrada', 'unsupported', null, 'wamid.NAOREPASSOU385', null, now() - interval '2 minutes')`,
+      [TC, TEL],
+    );
+    const lista: any[] = (await caixa.mensagens(usuario(TC), TEL)) as any;
+    const de = (id: string) => lista.find((m) => m.id === id);
+    expect(
+      Object.fromEntries(
+        ['VIDEO', 'PDF', 'FOTOPDF', 'AUDIOGRANDE', 'BOTAO', 'LOCAL', 'REACAO', 'ORDER', 'NAOREPASSOU'].map((k) => [k, de(`wamid.${k}385`)?.midia]),
+      ),
+    ).toEqual({
+      VIDEO: 'video',
+      PDF: 'documento',
+      FOTOPDF: 'imagem',
+      AUDIOGRANDE: 'audio',
+      BOTAO: null, // a fala com botão é TEXTO (antes, "[mídia] · Ver cardápio")
+      LOCAL: 'localizacao',
+      REACAO: 'reacao',
+      ORDER: 'outro',
+      NAOREPASSOU: 'nao_suportada',
+    });
+    expect(de('wamid.BOTAO385').texto).toBe('Ver cardápio');
+    // A lista de conversas: a última foi a que a Meta não repassou — diz isso (antes, vazio).
+    const conversa = ((await caixa.conversas(usuario(TC))) as any[]).find((c) => c.telefone === TEL);
+    expect(conversa.ultimaMensagem).toBe('⚠️ Mensagem que o WhatsApp não repassou');
+
+    const abrir = (id: string) => caixa.midia(usuario(TC), id, JID, 'false') as Promise<any>;
+    const como = (b: Buffer, mime: string) => ({ dataUrl: `data:${mime};base64,${b.toString('base64')}`, mime, bytes: b.length });
+    expect(await abrir('wamid.VIDEO385')).toEqual(como(MP4, 'video/mp4'));
+    expect(await abrir('wamid.PDF385')).toEqual(como(PDF, 'application/pdf'));
+    expect(await abrir('wamid.HTML385')).toEqual(como(HTML, 'application/octet-stream')); // "PDF" que é página: só baixa
+    expect(await abrir('wamid.DOCX385')).toEqual(como(DOCX, TIPO_DOCX));
+    await expect(abrir('wamid.FOTOPDF385')).rejects.toMatchObject({ status: 400, message: 'A foto que chegou não é do tipo que a mensagem diz — não abre aqui.' });
+    aMeta.length = 0;
+    // 17 MB nos metadados: recusa ANTES de baixar o arquivo (V127) — à Meta, só o pedido dos metadados.
+    await expect(abrir('wamid.AUDIOGRANDE385')).rejects.toMatchObject({
+      status: 400,
+      message: 'O áudio passa de 16 MB e não abre aqui — veja no WhatsApp do celular da loja.',
+    });
+    expect(aMeta.map((m) => m.caminho)).toEqual(['/graph/v25.0/7000000006385']);
+    aMeta.length = 0;
+    // O que não é arquivo não vai à Meta.
+    for (const id of ['wamid.NAOREPASSOU385', 'wamid.BOTAO385', 'wamid.LOCAL385', 'wamid.ORDER385'])
+      await expect(abrir(id)).rejects.toMatchObject({ status: 400, message: 'Esta mensagem não tem arquivo para abrir.' });
+    expect(aMeta).toEqual([]);
+
+    // O SERVIDOR DA LOJA: o documento chega igual pela nuvem.
+    process.env.EDGE_MODE = 'true';
+    const pelaLoja = await abrir('wamid.PDF385');
+    delete process.env.EDGE_MODE;
+    expect(pelaLoja).toEqual(como(PDF, 'application/pdf'));
+    expect(aNuvem.map((a) => a.caminho)).toEqual([`/nuvem/whatsapp/da-loja/midia?id=wamid.PDF385&jid=${encodeURIComponent(JID)}&fromMe=false`]);
+
+    // A recusa DEFINITIVA leva o código MIDIA_NAO_ABRE (a tela não oferece "tentar de novo" — revisão de 22/12/2026), também
+    // pela loja; a passageira (a Meta não entregou agora) vai sem ele, e a tela oferece.
+    await q(
+      `insert into whatsapp_mensagem (tenant_id, telefone, direcao, tipo, texto, wamid, midia_id) values ($1, $2, 'entrada', 'video', null, 'wamid.PASSAGEIRA385', '5555555555385')`,
+      [TC, TEL],
+    );
+    const recusa = async (id: string) => {
+      const e: any = await abrir(id).then(
+        () => null,
+        (x) => x,
+      );
+      const r = e?.getResponse?.();
+      return { status: e?.status ?? null, code: (r && typeof r === 'object' ? r.code : null) ?? null, message: e?.message ?? null };
+    };
+    expect(await recusa('wamid.AUDIOGRANDE385')).toMatchObject({ status: 400, code: 'MIDIA_NAO_ABRE' });
+    expect(await recusa('wamid.FOTOPDF385')).toMatchObject({ status: 400, code: 'MIDIA_NAO_ABRE' });
+    expect(await recusa('wamid.BOTAO385')).toMatchObject({ status: 400, code: 'MIDIA_NAO_ABRE' });
+    expect(await recusa('wamid.PASSAGEIRA385')).toEqual({ status: 400, code: null, message: 'A Meta não entregou o vídeo agora.' });
+    process.env.EDGE_MODE = 'true';
+    const pelaLojaDefinitiva = await recusa('wamid.AUDIOGRANDE385');
+    const pelaLojaPassageira = await recusa('wamid.PASSAGEIRA385');
+    delete process.env.EDGE_MODE;
+    expect(pelaLojaDefinitiva).toMatchObject({ status: 400, code: 'MIDIA_NAO_ABRE', message: 'O áudio passa de 16 MB e não abre aqui — veja no WhatsApp do celular da loja.' });
+    expect(pelaLojaPassageira).toMatchObject({ status: 400, code: null });
+  });
+
+  it('Evolution: a busca filtra a lista inteira (findChats) pelo nome, pelo nome do cadastro e pelo número; a mídia da tela vem com o tipo pelos bytes; o robô segue com a de sempre', async () => {
+    chatsDaEvolution = [
+      { remoteJid: '5521976540385@s.whatsapp.net', pushName: 'Zé da Esquina', lastMessage: { messageTimestamp: 100, message: { conversation: 'oi' } } },
+      { remoteJid: '5521933330385@s.whatsapp.net', lastMessage: { messageTimestamp: 200, message: { audioMessage: {} } } },
+      { remoteJid: '5521912340385@s.whatsapp.net', pushName: 'Beto', lastMessage: { messageTimestamp: 300, message: { conversation: 'tudo bem?' } } },
+      { remoteJid: '120363000000000385@g.us', pushName: 'Grupo da Zélia', lastMessage: { messageTimestamp: 400, message: { conversation: 'oi' } } },
+      // A cliente do cadastro atualizada há um ano e outra pessoa com os mesmos 8 últimos noutro DDD (revisão de 22/12/2026).
+      { remoteJid: '5521987770385@s.whatsapp.net', lastMessage: { messageTimestamp: 50, message: { conversation: 'quero um lanche' } } },
+      { remoteJid: '5511987770385@s.whatsapp.net', pushName: 'Paulo', lastMessage: { messageTimestamp: 60, message: { conversation: 'oi' } } },
+    ];
+    await q(`insert into cliente (tenant_id, nome, telefone) values ($1, 'Joaquina Conceição', '21933330385')`, [TE]);
+    // 600 clientes que casam com "ri", mais atualizados que a Rita e sem conversa: o cadastro cruza com a lista ANTES de cortar.
+    await q(
+      `insert into cliente (tenant_id, nome, telefone, atualizado_em)
+       select $1, 'Ricardo ' || g, '(31) 98' || lpad(g::text, 7, '0'), now() from generate_series(1, 600) g`,
+      [TE],
+    );
+    await q(`insert into cliente (tenant_id, nome, telefone, atualizado_em) values ($1, 'Rita Antiga', '21987770385', now() - interval '1 year')`, [TE]);
+    try {
+      const busca = async (t?: string) => ((await caixa.conversas(usuario(TE), t)) as any[]).map((c) => c.telefone);
+      expect(await busca()).toEqual(['5521912340385', '5521933330385', '5521976540385', '5511987770385', '5521987770385']);
+      expect(await busca('zé')).toEqual(['5521976540385']);
+      expect(await busca('conceicao')).toEqual(['5521933330385']);
+      expect(await busca('ri')).toEqual(['5521987770385']);
+      expect(await busca('(21) 9123')).toEqual(['5521912340385']);
+      expect(await busca('3333-0385')).toEqual(['5521933330385']); // sem o DDD: os 8 últimos
+      // Com o DDD: só o próprio número (com e sem o 9) — nunca o 11 com o mesmo final.
+      expect(await busca('(21) 98777-0385')).toEqual(['5521987770385']);
+      expect(await busca('21 8777-0385')).toEqual(['5521987770385']);
+      expect(await busca('8777-0385')).toEqual(['5511987770385', '5521987770385']);
+      expect(await busca('a')).toEqual([]);
+      await expect(caixa.conversas(usuario(TE), 'x'.repeat(61))).rejects.toMatchObject({ status: 400 });
+
+      midiaDaEvolution = { bytes: OGG, mime: 'audio/ogg; codecs=opus' };
+      expect(await caixa.midia(usuario(TE), '3EB0AUDIO385', JID, 'false')).toEqual({
+        dataUrl: `data:audio/ogg;base64,${OGG.toString('base64')}`,
+        mime: 'audio/ogg',
+        bytes: OGG.length,
+      });
+      // Diz que é PDF e é uma página: a tela recebe "só para baixar", nunca um tipo que o navegador abre.
+      midiaDaEvolution = { bytes: HTML, mime: 'application/pdf' };
+      expect(await caixa.midia(usuario(TE), '3EB0DOC385', JID, 'false')).toMatchObject({ mime: 'application/octet-stream', bytes: HTML.length });
+      // O robô (a leitura do áudio e da foto pela IA) segue no `midia` de sempre, sem a camada da tela.
+      expect(await evolution.midia(TE, '3EB0DOC385', JID, false)).toEqual({ dataUrl: `data:application/pdf;base64,${HTML.toString('base64')}` });
+
+      // O ARQUIVO GRANDE (V127, revisão de 22/12/2026): 48 MB em base64 — a leitura para ao passar do teto, ANTES de juntar o
+      // corpo inteiro na memória da nuvem; a recusa é definitiva (MIDIA_NAO_ABRE). Antes, o corpo era lido inteiro e só
+      // depois recusado.
+      const g = { total: 48 * 1024 * 1024, enviado: 0, fechou: false, terminou: false };
+      grandeDaEvolution = g;
+      const e: any = await caixa.midia(usuario(TE), '3EB0VIDEO385', JID, 'false').then(
+        () => null,
+        (x) => x,
+      );
+      expect(e?.status).toBe(400);
+      expect(e?.getResponse?.()).toMatchObject({ code: 'MIDIA_NAO_ABRE', message: 'O arquivo passa de 16 MB e não abre aqui — veja no WhatsApp do celular da loja.' });
+      for (let i = 0; i < 100 && !g.fechou; i++) await new Promise((ok) => setTimeout(ok, 20));
+      expect(g.terminou).toBe(false);
+      expect(g.enviado).toBeLessThan(40 * 1024 * 1024);
+      grandeDaEvolution = null;
+      // A Evolution que falhou agora: passageira, sem o código (a tela oferece tentar de novo).
+      falhaDaMidiaDaEvolution = true;
+      const passageira: any = await caixa.midia(usuario(TE), '3EB0FALHA385', JID, 'false').then(
+        () => null,
+        (x) => x,
+      );
+      expect(passageira?.status).toBe(400);
+      expect(passageira?.getResponse?.()?.code ?? null).toBeNull();
+    } finally {
+      await q(`delete from cliente where tenant_id = $1`, [TE]);
+    }
   });
 
   // ERR-1769 (11/12/2026): o cardápio ao número do dono saiu fora das 24 h, a Meta devolveu 131047 pelo webhook e a caixa

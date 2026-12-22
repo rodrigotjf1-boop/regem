@@ -45,6 +45,22 @@ import {
   pausasDaLojaOuVazio,
   retomarConversa,
 } from './robo-pausa';
+import {
+  BUSCA_LIMITE,
+  MAX_MIDIA_NA_TELA,
+  casaComABusca,
+  entenderBusca,
+  lerDataUrl,
+  respostaDaMidia,
+  midiaNaoAbre,
+  passaDoTeto,
+  sqlCadastroPeloNome,
+  sqlChavesDaLista,
+  tetoDoBase64,
+  tipoParaATela,
+  type MidiaParaATela,
+} from './conversa-na-tela';
+import { lerCorpoAte } from '../../common/ssrf-guard';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 // Onboarding do WhatsApp da loja via Evolution API (v2):
@@ -580,7 +596,23 @@ export class WhatsappService {
   // `@s.whatsapp.net` com as mensagens que EU enviei, e o do `@lid` com as que o
   // cliente enviou). Juntamos os dois pelo TELEFONE real — que vem no `remoteJidAlt`
   // das mensagens do LID. Assim a conversa fica única e o número certo.
-  async listarConversas(tenantId: string) {
+  async listarConversas(tenantId: string, busca?: string) {
+    // A busca (22/12/2026): a Evolution devolve TODAS as conversas no `findChats`, então a busca filtra a lista inteira aqui —
+    // pelo nome, pelo número e pelo nome do cliente no cadastro (`casaComABusca`), as `BUSCA_LIMITE` mais recentes.
+    const procurar = entenderBusca(busca);
+    if (String(busca ?? '').trim() && !procurar) return [];
+    const lista = await this.todasAsConversas(tenantId);
+    if (!procurar) return lista;
+    let chaves = new Set<string>();
+    if (procurar.tipo === 'nome' && lista.length) {
+      // O cadastro cruzado com as conversas DESTA lista dentro da consulta, sem corte antes (V39).
+      const r: any = await this.db.execute(sqlCadastroPeloNome(tenantId, procurar.nome, sqlChavesDaLista(lista.map((c: any) => c?.telefone))));
+      chaves = new Set(((r?.rows ?? r) as any[]).map((x) => String(x?.chave ?? '')).filter(Boolean));
+    }
+    return lista.filter((c) => casaComABusca(c, procurar, chaves)).slice(0, BUSCA_LIMITE);
+  }
+
+  private async todasAsConversas(tenantId: string) {
     const { cfg, instancia } = await this.instanciaDe(tenantId);
     const pausados = this.pausadosSet(cfg); // pausa antiga (vetor), vale até alguém retomar
     const pausas = await pausasDaLojaOuVazio(this.db, tenantId, (m) => this.logger.warn(m));
@@ -878,6 +910,47 @@ export class WhatsappService {
     if (!base64) throw new BadRequestException('Mídia sem conteúdo.');
     const mimetype: string = j?.mimetype ?? j?.mediaType ?? 'image/jpeg';
     return { dataUrl: base64.startsWith('data:') ? base64 : `data:${mimetype};base64,${base64}` };
+  }
+
+  /**
+   * A mídia de uma mensagem para a TELA (a caixa de conversas e o caso do Atendimento): o mesmo pedido do `midia`, com o
+   * limite da tela conferido ANTES de a resposta crescer na memória (V127) — o `Content-Length` e a leitura que para ao passar
+   * do base64 de 16 MB (`lerCorpoAte` + `tetoDoBase64`): o documento do WhatsApp pode ter centenas de MB, e antes o corpo
+   * inteiro era lido para só depois recusar. O tipo sai dos BYTES (`tipoParaATela`) — o que a Evolution declara não vale. O
+   * robô continua no `midia` de sempre.
+   */
+  async midiaParaTela(tenantId: string, id: string, jid?: string, fromMe?: boolean): Promise<MidiaParaATela> {
+    if (!id) throw midiaNaoAbre('Mídia inválida.');
+    const { instancia } = await this.instanciaDe(tenantId);
+    const body = JSON.stringify({
+      message: { key: { id, remoteJid: jid || undefined, fromMe: !!fromMe } },
+      convertToMp4: false,
+    });
+    const res = await this.req(`/chat/getBase64FromMediaMessage/${instancia}`, { method: 'POST', body }).catch(() => null);
+    if (!res || !res.ok) {
+      const t = res ? await res.text().catch(() => '') : '';
+      // Passageira (a Evolution não entregou agora): sem o código, a tela oferece tentar de novo.
+      throw new BadRequestException(`Falha ao baixar a mídia (${res?.status ?? 'sem resposta'}): ${t.slice(0, 120)}`);
+    }
+    let corpo: Buffer | null;
+    try {
+      corpo = await lerCorpoAte(res, tetoDoBase64(MAX_MIDIA_NA_TELA));
+    } catch (e: any) {
+      this.logger.warn(`mídia da conversa (Evolution): a leitura parou no meio: ${e?.message ?? e}`);
+      throw new BadRequestException('A Evolution não entregou a mídia inteira agora.');
+    }
+    if (!corpo) throw midiaNaoAbre(passaDoTeto(MAX_MIDIA_NA_TELA));
+    let j: any = null;
+    try {
+      j = JSON.parse(corpo.toString('utf8'));
+    } catch {
+      j = null;
+    }
+    const base64: string = String(j?.base64 ?? j?.media ?? '');
+    if (!base64) throw midiaNaoAbre('Mídia sem conteúdo.');
+    const mimetype: string = String(j?.mimetype ?? j?.mediaType ?? 'application/octet-stream');
+    const { buffer, declarado } = lerDataUrl(base64.startsWith('data:') ? base64 : `data:${mimetype};base64,${base64}`, MAX_MIDIA_NA_TELA);
+    return respostaDaMidia(buffer, tipoParaATela(buffer, null, declarado) ?? 'application/octet-stream');
   }
 
   // ===== Enviar cardápio em PDF (botão do inbox) =====

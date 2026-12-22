@@ -3,7 +3,16 @@
 // motivo dele. Confere, em cada largura, nas DUAS telas que mostram a conversa (Delivery › WhatsApp e o caso da Central):
 //  • nada baixa sozinho; "Toque para ver a foto" pede a foto da MENSAGEM (id, jid, fromMe) e ela aparece com a legenda embaixo;
 //  • a Meta que falha de passagem: o motivo e "Toque para tentar de novo", que pede outra vez; a foto fora do prazo (404): o
-//    motivo, sem botão; o áudio é só o rótulo;
+//    motivo, sem botão;
+//  • o áudio, o documento e a mensagem que a Meta não repassou (22/12/2026 — o dono: "mídias não estão aparecendo na
+//    conversa"; antes, só o rótulo "🎤 Áudio"): "Ouvir o áudio" abre o tocador, "Baixar o documento" baixa com o nome do
+//    arquivo, a não repassada diz o que fazer — medido com o tocador aberto;
+//  • a revisão de 22/12/2026: o áudio toca depois do toque e NUNCA sozinho — a conversa que volta à tela (o arquivo guardado)
+//    mostra o tocador parado (antes, o `autoPlay` tocava de novo); o áudio que o navegador não toca (AMR) diz o motivo e
+//    "Baixar o áudio" com o nome do arquivo; a recusa definitiva do servidor (`code: MIDIA_NAO_ABRE`, o vídeo de mais de
+//    16 MB) mostra o motivo sem "tentar de novo";
+//  • a busca de Delivery › WhatsApp (22/12/2026 — "o filtro não pega a pesquisa de um contato por número ou nome"): o nome que
+//    não é o da conversa não casa (antes, todo nome casava todas), vai ao servidor e a tela diz "Nenhuma conversa com …";
 //  • tocar na foto AMPLIA: o diálogo "Foto enviada pelo cliente" na frente, a foto inteira dentro da janela (a foto larga
 //    não passa para o lado), a legenda e "Baixar a foto" com o nome do arquivo; medido ABERTO (V45: sem barra para o lado,
 //    nada fora da janela); Esc fecha SÓ o diálogo — no caso, a folha do caso continua (ERR-275) — e o foco volta à foto.
@@ -49,8 +58,39 @@ const MENSAGENS = [
   { id: 'wamid.FOTO1', fromMe: false, texto: 'veio sem o bacon e com cebola, eu pedi sem cebola', midia: 'imagem', midiaKey: null, timestamp: agoraS - 240 },
   { id: 'wamid.FOTO2', fromMe: false, texto: '', midia: 'imagem', midiaKey: null, timestamp: agoraS - 200 },
   { id: 'wamid.AUDIO1', fromMe: false, texto: '', midia: 'audio', midiaKey: null, timestamp: agoraS - 150 },
+  { id: 'wamid.AMR1', fromMe: false, texto: '', midia: 'audio', midiaKey: null, timestamp: agoraS - 148 },
+  { id: 'wamid.GRANDE1', fromMe: false, texto: '', midia: 'video', midiaKey: null, timestamp: agoraS - 145 },
+  { id: 'wamid.DOC1', fromMe: false, texto: 'Nota do pedido', midia: 'documento', midiaKey: null, timestamp: agoraS - 140 },
+  { id: 'wamid.NAO1', fromMe: false, texto: '', midia: 'nao_suportada', midiaKey: null, timestamp: agoraS - 130 },
   { id: 'wamid.TEXTO2', fromMe: true, texto: 'Sentimos muito! Já vamos resolver.', midia: null, midiaKey: null, timestamp: agoraS - 100 },
 ];
+// O áudio e o documento como o servidor devolve (22/12/2026): o arquivo, o tipo conferido pelos bytes e o tamanho. O áudio é
+// um WAV de verdade (1 s de silêncio) — o navegador TOCA, e o roteiro confere que toca só depois do toque.
+function wav(segundos = 1, taxa = 8000) {
+  const dados = Buffer.alloc(Math.round(segundos * taxa) * 2);
+  const h = Buffer.alloc(44);
+  h.write('RIFF', 0, 'latin1');
+  h.writeUInt32LE(36 + dados.length, 4);
+  h.write('WAVEfmt ', 8, 'latin1');
+  h.writeUInt32LE(16, 16);
+  h.writeUInt16LE(1, 20); // PCM
+  h.writeUInt16LE(1, 22); // mono
+  h.writeUInt32LE(taxa, 24);
+  h.writeUInt32LE(taxa * 2, 28);
+  h.writeUInt16LE(2, 32);
+  h.writeUInt16LE(16, 34);
+  h.write('data', 36, 'latin1');
+  h.writeUInt32LE(dados.length, 40);
+  return Buffer.concat([h, dados]);
+}
+const WAV = wav();
+const AMR = Buffer.concat([Buffer.from('#!AMR\n', 'latin1'), Buffer.alloc(32)]);
+const PDF = Buffer.from('%PDF-1.4\n%nota do pedido\n', 'latin1');
+const AUDIO = { dataUrl: `data:audio/wav;base64,${WAV.toString('base64')}`, mime: 'audio/wav', bytes: WAV.length };
+const AUDIO_AMR = { dataUrl: `data:audio/amr;base64,${AMR.toString('base64')}`, mime: 'audio/amr', bytes: AMR.length };
+// A recusa DEFINITIVA como o servidor devolve (`midiaNaoAbre(passaDoTeto(...))` em `conversa-na-tela.ts`).
+const GRANDE = 'O arquivo passa de 16 MB e não abre aqui — veja no WhatsApp do celular da loja.';
+const DOCUMENTO = { dataUrl: `data:application/pdf;base64,${PDF.toString('base64')}`, mime: 'application/pdf', bytes: PDF.length };
 const PRAZO = 'A Meta guarda a foto que o cliente manda por 7 dias, e esta já passou do prazo.';
 const CONVERSA = { jids: [`${CLIENTE}@s.whatsapp.net`], telefone: CLIENTE, nome: 'Carla Menezes', ultimaMensagem: 'Sentimos muito!', naoLidas: 0, chamado: null };
 export const CONFIG_DO_ROBO = { pausaMinutos: 30, opcoesPausa: [15, 30, 60, 0], avisoAtraso: false, avisoAtrasoToleranciaMin: 10, lembreteCarrinho: false, conferirEntrega: false, cliente99Whatsapp: false, opcoesToleranciaAtraso: [0, 10] };
@@ -121,6 +161,7 @@ const dialogos = (page) => page.locator('[role="dialog"], [role="alertdialog"]')
 export default async function roteiroFotoNaConversa({ nav, base, ok, foto: arquivoFoto, larguras }) {
   async function abrir(w, h, tela) {
     const pedidos = [];
+    const buscas = []; // o que a busca de Delivery › WhatsApp perguntou ao servidor
     let falhasDaFoto1 = 1; // a Meta falha uma vez com a FOTO1 (de passagem)
     const ctx = await nav.newContext({ viewport: { width: w, height: h }, locale: 'pt-BR', timezoneId: 'America/Sao_Paulo', hasTouch: w < 900 });
     await ctx.addInitScript((jwt) => localStorage.setItem('regen_token', jwt), GERENTE);
@@ -137,12 +178,23 @@ export default async function roteiroFotoNaConversa({ nav, base, ok, foto: arqui
         pedidos.push(q);
         if (q.id === 'wamid.FOTO1') {
           if (falhasDaFoto1-- > 0) return responder(route, { statusCode: 400, message: 'A Meta não entregou a foto agora.' }, 400);
-          return responder(route, { dataUrl: FOTO });
+          return responder(route, { dataUrl: FOTO, mime: 'image/png', bytes: 1 });
         }
+        if (q.id === 'wamid.AUDIO1') return responder(route, AUDIO);
+        if (q.id === 'wamid.AMR1') return responder(route, AUDIO_AMR);
+        if (q.id === 'wamid.GRANDE1') return responder(route, { statusCode: 400, message: GRANDE, code: 'MIDIA_NAO_ABRE' }, 400);
+        if (q.id === 'wamid.DOC1') return responder(route, DOCUMENTO);
         return responder(route, { statusCode: 404, message: PRAZO }, 404);
       }
       if (p === '/whatsapp/status') return responder(route, { conectado: true });
-      if (p === '/whatsapp/conversas') return responder(route, [CONVERSA]);
+      if (p === '/whatsapp/conversas') {
+        const busca = u.searchParams.get('busca');
+        if (busca === null) return responder(route, [CONVERSA]);
+        buscas.push(busca);
+        // Pelo nome, ou pelo número (o caso da Central procura a conversa pelo número do cliente em todo o histórico).
+        const digitos = busca.replace(/\D/g, '');
+        return responder(route, /carla/i.test(busca) || (digitos.length >= 3 && CLIENTE.includes(digitos)) ? [CONVERSA] : []);
+      }
       if (p === '/whatsapp/mensagens') return responder(route, MENSAGENS);
       if (p === '/whatsapp/robo-config') return responder(route, CONFIG_DO_ROBO);
       if (p === '/whatsapp/historico-config') return responder(route, { dias: 30 });
@@ -152,6 +204,18 @@ export default async function roteiroFotoNaConversa({ nav, base, ok, foto: arqui
     });
     if (tela === 'whatsapp') {
       await page.goto(base + '/whatsapp');
+      // A busca: um nome que não é o da conversa não casa (antes, todo nome casava todas) e vai ao servidor (o histórico todo).
+      const campo = page.getByRole('searchbox', { name: 'Buscar conversa pelo nome ou pelo número' });
+      await page.getByRole('button', { name: /Carla Menezes/ }).first().waitFor({ timeout: 15000 });
+      // Um nome que NÃO está em "Carla Menezes" (o "Zé" casava: "ze" está dentro de "Menezes" — a busca é por trecho, como a do
+      // servidor; 22/12/2026, o roteiro rodado inteiro pela 1ª vez), com acento para conferir a troca dos acentos.
+      await campo.fill('Jéssica');
+      await page.getByText('Nenhuma conversa com “Jéssica”.', { exact: true }).waitFor({ timeout: 10000 });
+      ok(
+        (await page.getByRole('button', { name: /Carla Menezes/ }).count()) === 0 && JSON.stringify(buscas) === JSON.stringify(['Jéssica']),
+        `${w}px · Delivery › WhatsApp: a busca "Jéssica" não mostra a Carla e pergunta ao servidor (${umaLinha(JSON.stringify(buscas))})`,
+      );
+      await campo.fill('');
       await page.getByRole('button', { name: /Carla Menezes/ }).first().click();
     } else {
       await page.goto(base + '/atendimento');
@@ -170,7 +234,16 @@ export default async function roteiroFotoNaConversa({ nav, base, ok, foto: arqui
       const conversa = tela === 'whatsapp' ? page.locator('main') : page.locator('section', { has: page.locator('h4', { hasText: /^Conversa no WhatsApp/ }) }).first();
       const botoes = conversa.getByRole('button', { name: 'Toque para ver a foto' });
       ok((await botoes.count()) === 2 && pedidos.length === 0, `${w}px · ${nome}: as duas fotos esperam o toque (nada baixou sozinho; ${pedidos.length} pedido(s))`);
-      ok(limpo(await conversa.innerText()).includes('🎤 Áudio') && !limpo(await conversa.innerText()).includes('Não consegui carregar'), `${w}px · ${nome}: o áudio é o rótulo`);
+      const textoDaConversa = limpo(await conversa.innerText());
+      ok(
+        (await conversa.getByRole('button', { name: 'Ouvir o áudio' }).count()) === 2 &&
+          (await conversa.getByRole('button', { name: 'Ver o vídeo' }).count()) === 1 &&
+          (await conversa.getByRole('button', { name: 'Baixar o documento' }).count()) === 1 &&
+          textoDaConversa.includes('O WhatsApp não repassou esta mensagem ao Regem') &&
+          !textoDaConversa.includes('[mídia]') &&
+          !textoDaConversa.includes('Não consegui carregar'),
+        `${w}px · ${nome}: o áudio e o documento esperam o toque e a mensagem não repassada diz o que fazer`,
+      );
 
       // A Meta falha de passagem: o motivo e "tentar de novo"; o pedido leva a mensagem (id, jid, fromMe).
       await botoes.first().click();
@@ -190,6 +263,48 @@ export default async function roteiroFotoNaConversa({ nav, base, ok, foto: arqui
       await conversa.getByRole('button', { name: 'Toque para ver a foto' }).click();
       await conversa.getByText(`📷 ${PRAZO}`).waitFor({ timeout: 10000 });
       ok((await conversa.getByRole('button', { name: /tentar de novo/ }).count()) === 0, `${w}px · ${nome}: fora do prazo, o motivo e nenhum "tentar de novo"`);
+
+      // O áudio: "Ouvir o áudio" pede o arquivo da mensagem, abre o tocador e toca (depois do toque — sem o `autoplay`).
+      await conversa.getByRole('button', { name: 'Ouvir o áudio' }).first().click();
+      await conversa.locator('audio').first().waitFor({ state: 'attached', timeout: 10000 });
+      const src = await conversa.locator('audio').first().getAttribute('src');
+      ok(String(src ?? '').startsWith('blob:') && pedidos.some((q) => q.id === 'wamid.AUDIO1'), `${w}px · ${nome}: "Ouvir o áudio" abre o tocador com o arquivo da mensagem`);
+      const tocou = await conversa
+        .locator('audio')
+        .first()
+        .evaluate((a) => new Promise((resolver) => {
+          const prazo = Date.now() + 5000;
+          const ver = () => (!a.paused || a.ended || a.currentTime > 0 ? resolver(true) : Date.now() > prazo ? resolver(false) : setTimeout(ver, 50));
+          ver();
+        }));
+      const semAutoplay = await conversa.locator('audio').first().evaluate((a) => a.autoplay === false && !a.hasAttribute('autoplay'));
+      ok(tocou && semAutoplay, `${w}px · ${nome}: o áudio toca depois do toque, e o tocador não tem "autoplay" (tocou: ${tocou}, sem autoplay: ${semAutoplay})`);
+      await conversa.locator('audio').first().evaluate((a) => a.pause());
+
+      // O áudio que o navegador não toca (AMR): o motivo e "Baixar o áudio" com o nome do arquivo — nunca um tocador mudo.
+      await conversa.getByRole('button', { name: 'Ouvir o áudio' }).click();
+      await conversa.getByText('Este navegador não toca áudio AMR. Baixe o áudio para ouvir no computador.').waitFor({ timeout: 10000 });
+      const baixarAudio = conversa.getByRole('link', { name: 'Baixar o áudio' });
+      const [audioBaixado] = await Promise.all([page.waitForEvent('download', { timeout: 10000 }), baixarAudio.click()]);
+      ok(
+        audioBaixado.suggestedFilename() === 'audio-whatsapp-wamidAMR1.amr' && (await conversa.locator('audio').count()) === 1,
+        `${w}px · ${nome}: o AMR diz o motivo e "Baixar o áudio" baixa como "${audioBaixado.suggestedFilename()}"`,
+      );
+
+      // A recusa DEFINITIVA do servidor (o vídeo passa de 16 MB, `code: MIDIA_NAO_ABRE`): o motivo, sem "tentar de novo".
+      await conversa.getByRole('button', { name: 'Ver o vídeo' }).click();
+      await conversa.getByText(`🎬 ${GRANDE}`).waitFor({ timeout: 10000 });
+      ok(
+        (await conversa.getByRole('button', { name: /tentar de novo/ }).count()) === 0 &&
+          (await conversa.getByRole('button', { name: 'Ver o vídeo' }).count()) === 0 &&
+          pedidos.filter((q) => q.id === 'wamid.GRANDE1').length === 1,
+        `${w}px · ${nome}: o vídeo de mais de 16 MB mostra o motivo, sem "tentar de novo" (que baixaria tudo de novo)`,
+      );
+
+      // O documento baixa com o nome do arquivo.
+      const [baixado] = await Promise.all([page.waitForEvent('download', { timeout: 10000 }), conversa.getByRole('button', { name: 'Baixar o documento' }).click()]);
+      ok(baixado.suggestedFilename() === 'documento-whatsapp-wamidDOC1.pdf', `${w}px · ${nome}: o documento baixa como "${baixado.suggestedFilename()}"`);
+      await conversa.getByRole('button', { name: 'Documento baixado — toque para baixar de novo' }).waitFor({ timeout: 10000 });
       let achados = await medir(page);
       ok(achados.length === 0, `${w}px · ${nome}: a conversa com a foto aberta, sem barra para o lado nem nada fora${achados.length ? ` (${umaLinha(achados.join(' | '))})` : ''}`);
 
@@ -224,6 +339,23 @@ export default async function roteiroFotoNaConversa({ nav, base, ok, foto: arqui
         (await dialogos(page)) === antes && (await conversa.getByText('veio sem o bacon e com cebola, eu pedi sem cebola').count()) === 1 && foco === 'Foto enviada pelo cliente — ampliar',
         `${w}px · ${nome}: Esc fecha só a foto (a conversa continua) e o foco volta a ela (foco: "${foco}")`,
       );
+      if (tela === 'whatsapp') {
+        // A conversa que volta à tela (sair para a lista e voltar): o áudio guardado aparece PARADO — antes, o `autoPlay`
+        // tocava de novo, e vários juntos ao rolar. O "Voltar para a lista" só aparece no estreito; no largo, o clique vai pelo
+        // próprio elemento (é o mesmo `setSel(null)`).
+        const pedidosDoAudio = pedidos.filter((q) => q.id === 'wamid.AUDIO1').length;
+        await page.evaluate(() => document.querySelector('[aria-label="Voltar para a lista"]')?.click());
+        await page.getByText('veio sem o bacon e com cebola, eu pedi sem cebola', { exact: true }).waitFor({ state: 'detached', timeout: 10000 });
+        await page.getByRole('button', { name: /Carla Menezes/ }).first().click();
+        await page.getByText('veio sem o bacon e com cebola, eu pedi sem cebola', { exact: true }).first().waitFor({ timeout: 15000 });
+        await conversa.locator('audio').first().waitFor({ state: 'attached', timeout: 10000 });
+        await page.waitForTimeout(800);
+        const parados = await conversa.locator('audio').evaluateAll((as) => as.length > 0 && as.every((a) => a.paused && a.currentTime === 0 && !a.autoplay));
+        ok(
+          parados && pedidos.filter((q) => q.id === 'wamid.AUDIO1').length === pedidosDoAudio,
+          `${w}px · ${nome}: a conversa que volta à tela mostra o áudio guardado PARADO (sem baixar de novo)`,
+        );
+      }
       ok(erros.length === 0, `${w}px · ${nome}: nenhum erro de script${erros.length ? ` (${umaLinha(erros.join(' | '))})` : ''}`);
       await ctx.close();
     }

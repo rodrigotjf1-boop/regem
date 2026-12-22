@@ -5,7 +5,8 @@ import Link from 'next/link';
 import { api, getCategoria } from '@/lib/api';
 import { toast } from '@/lib/toast';
 import { Button } from '@/components/ui/button';
-import { MidiaMsg, mesmoNumero } from '@/components/whatsapp/midia-msg';
+import { MidiaMsg } from '@/components/whatsapp/midia-msg';
+import { mesmoTelefone } from '@/lib/busca-de-conversa';
 import { MandarFoto, colarEArrastarFoto, type MandarFotoRef } from '@/components/whatsapp/mandar-foto';
 import { BotaoCopiloto } from '@/components/atendimento/botao-copiloto';
 import { CorrigirResposta } from '@/components/atendimento/corrigir-resposta';
@@ -91,10 +92,14 @@ export function ConversaDoCaso({
     setErro('');
     setJanela(null);
     api
-      .whatsappConversas()
+      // Pelo número do cliente em TODO o histórico (22/12/2026): a lista de sempre só traz as conversas recentes, e o
+      // cliente de um caso pode ter falado pela última vez há semanas (a busca acha também com ou sem o 9 e o 55).
+      .whatsappConversas(numero)
       .then((lista: any) => {
         if (!vivo) return;
-        const achou = (Array.isArray(lista) ? lista : []).find((x: any) => mesmoNumero(x?.telefone, numero));
+        // O MESMO número (com ou sem o 55 e o 9º dígito), nunca os 8 últimos: outro DDD com o mesmo final é OUTRA pessoa — o
+        // "Enviar" do caso mandaria a mensagem para ela (revisão de 22/12/2026).
+        const achou = (Array.isArray(lista) ? lista : []).find((x: any) => mesmoTelefone(x?.telefone, numero));
         setJids((achou?.jids?.length ? achou.jids : [`${numero}@s.whatsapp.net`]).join(','));
         setJanela(achou ? { janela: achou.janela, ultimaEntrada: achou.ultimaEntrada } : null);
       })

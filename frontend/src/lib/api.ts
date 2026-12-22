@@ -2239,7 +2239,9 @@ export const api = {
     req('/whatsapp/vincular', { method: 'POST', body: JSON.stringify({ instancia }) }),
   whatsappDiagnostico: () => req('/whatsapp/diagnostico'),
   // Inbox (sobre a instância Evolution do robô)
-  whatsappConversas: () => req('/whatsapp/conversas'),
+  // `busca` (22/12/2026): o nome ou o número em TODO o histórico (o servidor devolve só as que casam); vazio = a lista de sempre.
+  whatsappConversas: (busca?: string, init?: RequestInit) =>
+    req(busca ? `/whatsapp/conversas?busca=${encodeURIComponent(busca)}` : '/whatsapp/conversas', init),
   whatsappHistoricoConfig: () => req('/whatsapp/historico-config'),
   whatsappHistoricoConfigSalvar: (retencaoDias: number) =>
     req('/whatsapp/historico-config', { method: 'POST', body: JSON.stringify({ retencaoDias }) }),
@@ -2301,7 +2303,8 @@ export const api = {
       method: 'POST',
       body: JSON.stringify({ conferirEntrega }),
     }),
-  // Mídia de uma mensagem sob demanda (miniatura no inbox). Devolve um data URL.
+  // Mídia de uma mensagem sob demanda (a foto, o áudio, o vídeo, o documento): `{ dataUrl, mime, bytes }`, com o tipo conferido
+  // pelos bytes no servidor (`conversa-na-tela.ts`).
   whatsappMidia: (id: string, jid: string, fromMe: boolean) =>
     req(`/whatsapp/midia?id=${encodeURIComponent(id)}&jid=${encodeURIComponent(jid)}&fromMe=${fromMe ? 'true' : 'false'}`),
   // Cardápio pelo WhatsApp (em imagens; o PDF de reserva): lista os ativos (para escolher se >1) e envia. A resposta diz

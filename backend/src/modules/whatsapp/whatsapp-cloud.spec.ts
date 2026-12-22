@@ -407,7 +407,7 @@ describe('WhatsappCloudService — histórico (F2b)', () => {
     ];
     const { svc } = comLoja(LOJA, msgs);
     const convs: any[] = await svc.listarConversas('tenant-1');
-    expect(convs[0].ultimaMensagem).toBe('[audio]');
+    expect(convs[0].ultimaMensagem).toBe('🎤 Áudio'); // o rótulo do tipo (22/12/2026 — antes, "[audio]")
     const lista: any[] = await svc.mensagens('tenant-1', DE);
     expect(lista[0].midia).toBe('audio');
   });

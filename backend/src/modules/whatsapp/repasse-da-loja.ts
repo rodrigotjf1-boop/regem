@@ -25,6 +25,12 @@ export type PedidoDeRepasse = {
 export const PRAZO_DO_REPASSE_DA_FOTO_MS = 60_000;
 
 /**
+ * O prazo do repasse da mídia que a tela abre (foto, áudio, vídeo, documento — 22/12/2026): a nuvem pede o endereço à
+ * Meta (até 20 s) e baixa o arquivo (até 30 s); com os 20 s de sempre, a loja desistia antes da nuvem responder.
+ */
+export const PRAZO_DO_REPASSE_DA_MIDIA_MS = 60_000;
+
+/**
  * Repassa uma chamada da caixa de conversas do WhatsApp à NUVEM (whatsapp/da-loja), com o token deste servidor. A
  * resposta volta como veio: o status e o corpo de erro da nuvem viram o erro desta chamada (a tela mostra a mesma
  * mensagem). Sem a nuvem (sem internet, nuvem fora do ar): 503 com texto que a tela entende, e o MOTIVO real no log.
@@ -60,7 +66,21 @@ export async function repassarParaNuvem(p: PedidoDeRepasse, buscar: typeof fetch
     throw new ServiceUnavailableException(`Sem conexão com a nuvem agora — ${p.oQue ?? 'a caixa de conversas'} volta quando a internet voltar.`);
   }
 
-  const texto = await res.text().catch(() => '');
+  // O prazo vale também para a LEITURA do corpo (o `AbortSignal` do fetch): vencido no meio — a mídia de até 21 MB numa
+  // internet lenta —, a resposta não chegou inteira. Isso é "não li", nunca uma resposta vazia (V37): antes, o `catch` dava
+  // '' e a loja devolvia 200 sem corpo e sem log (V11).
+  let texto: string;
+  try {
+    texto = await res.text();
+  } catch (e: any) {
+    const causa = causaDeRede(e);
+    log.warn(
+      `caixa de conversas: ${p.metodo} ${p.caminho} → a resposta da nuvem (${res.status}) não chegou inteira: ${e?.name ?? ''} ${e?.message ?? e}${causa ? ` — ${causa}` : ''}`,
+    );
+    throw new ServiceUnavailableException(
+      `A resposta da nuvem não chegou inteira (internet lenta ou instável) — ${p.oQue ?? 'a caixa de conversas'} volta quando a internet melhorar; tente de novo.`,
+    );
+  }
   let corpo: any = texto;
   try {
     corpo = texto ? JSON.parse(texto) : null;

@@ -10,6 +10,7 @@ import { Card } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Dialogo, Gaveta, useQuantosSobrepostos } from '@/components/ui/sobreposto';
 import { FiltroBusca, FiltroSelect, Filtros, semAcento } from '@/components/ui/lista';
+import { algarismosDaBusca, casaPeloNumero } from '@/lib/busca-de-conversa';
 import { ChipDoCanal } from '@/components/atendimento/chip-do-canal';
 import { DecidirCancelamento } from '@/components/atendimento/decidir-cancelamento';
 import { DevolucaoPixDoCaso, ehCasoDaDevolucaoPix } from '@/components/atendimento/devolucao-pix-do-caso';
@@ -248,8 +249,10 @@ export default function AtendimentoPage() {
   );
   const visiveis = useMemo(() => {
     const q = semAcento(busca.trim());
+    const qd = algarismosDaBusca(busca);
     return base.filter((c) => {
-      if (q && !semAcento(`${tituloDoCaso(c)} ${c.telefone ?? ''} ${c.pedidoNumero ?? ''} ${c.pedidoNaPlataforma ?? ''}`).includes(q)) return false;
+      if (q && !semAcento(`${tituloDoCaso(c)} ${c.telefone ?? ''} ${c.pedidoNumero ?? ''} ${c.pedidoNaPlataforma ?? ''}`).includes(q) && !casaPeloNumero(c.telefone, qd))
+        return false;
       if (canal && c.canal !== canal) return false;
       if (tipo && c.tipo !== tipo) return false;
       if (quem === '-' && c.responsavelId) return false;
@@ -290,8 +293,11 @@ export default function AtendimentoPage() {
   // As conversas que passam na busca e no canal (motivo e "com quem" são de caso: nem aparecem nesta situação).
   const conversasVisiveis = useMemo(() => {
     const q = semAcento(busca.trim());
+    const qd = algarismosDaBusca(busca);
     return (conversas ?? []).filter(
-      (c) => (!q || semAcento(`${tituloDaConversa(c)} ${c.telefone ?? ''}`).includes(q)) && (!canal || c.canal === canal),
+      (c) =>
+        (!q || semAcento(`${tituloDaConversa(c)} ${c.telefone ?? ''}`).includes(q) || casaPeloNumero(c.telefone, qd)) &&
+        (!canal || c.canal === canal),
     );
   }, [conversas, busca, canal]);
   const conversa = useMemo(() => (conversas ?? []).find((c) => idDaConversa(c) === conversaSel) ?? null, [conversas, conversaSel]);

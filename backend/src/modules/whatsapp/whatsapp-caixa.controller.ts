@@ -11,7 +11,7 @@ import { WhatsappService } from './whatsapp.service';
 import { WhatsappProvedorService } from './whatsapp-provedor.service';
 import { WhatsappCloudService } from './whatsapp-cloud.service';
 import { minutosDoPedido } from './whatsapp.controller';
-import { PRAZO_DO_REPASSE_DA_FOTO_MS, PedidoDeRepasse, repassarParaNuvem } from './repasse-da-loja';
+import { PRAZO_DO_REPASSE_DA_FOTO_MS, PRAZO_DO_REPASSE_DA_MIDIA_MS, PedidoDeRepasse, repassarParaNuvem } from './repasse-da-loja';
 import { EnviarFotoDto } from './foto-para-mandar';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -48,11 +48,12 @@ export class WhatsappCaixaController {
   }
 
   // Roteia pelo provedor da loja: Evolution guarda as conversas nele mesmo; na Cloud elas vêm do nosso banco.
+  // `busca` (22/12/2026): o nome ou o número em todo o histórico (até 60 letras — mais que isso, 400 com o motivo).
   @Get('conversas')
   @Roles('presidente', 'gerente', 'supervisao')
-  conversas(@CurrentUser() user: AuthUser) {
-    if (ehServidorLocal()) return this.repassar(user, { metodo: 'GET', caminho: 'conversas' });
-    return this.provedores.conversas(user.tenantId);
+  conversas(@CurrentUser() user: AuthUser, @Query('busca') busca?: string) {
+    if (ehServidorLocal()) return this.repassar(user, { metodo: 'GET', caminho: 'conversas', query: { busca } });
+    return this.provedores.conversas(user.tenantId, busca);
   }
 
   @Get('mensagens')
@@ -88,7 +89,8 @@ export class WhatsappCaixaController {
     return this.provedores.enviarFoto(user.tenantId, numero ?? '', dto?.foto, dto?.legenda, user.colaboradorId);
   }
 
-  // Baixa a mídia de uma mensagem sob demanda (miniatura no inbox).
+  // Baixa a mídia de uma mensagem sob demanda (a foto, o áudio, o vídeo, o documento). No servidor da loja, repassa à nuvem
+  // com o prazo da mídia (a nuvem pede o endereço à Meta e baixa o arquivo).
   @Get('midia')
   @Roles('presidente', 'gerente', 'supervisao')
   midia(
@@ -97,7 +99,8 @@ export class WhatsappCaixaController {
     @Query('jid') jid?: string,
     @Query('fromMe') fromMe?: string,
   ) {
-    if (ehServidorLocal()) return this.repassar(user, { metodo: 'GET', caminho: 'midia', query: { id, jid, fromMe } });
+    if (ehServidorLocal())
+      return this.repassar(user, { metodo: 'GET', caminho: 'midia', query: { id, jid, fromMe }, prazoMs: PRAZO_DO_REPASSE_DA_MIDIA_MS });
     return this.provedores.midia(user.tenantId, id ?? '', jid ?? '', fromMe === 'true');
   }
 
