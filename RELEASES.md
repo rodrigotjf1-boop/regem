@@ -22,6 +22,16 @@
 > inclusive o marcado "depois do `.exe` 1.30.21" — a loja que só atualiza pelo ícone não tem nada disto. O que entrar depois do
 > #1824 vai marcado "**depois do `.exe` 1.30.22**".
 
+- **O atendente e o endereço: a rua que o mapa não acha, o bairro, o botão da localização, a loja aberta com a 99 fechada e
+  a fila de quem quer pedir (22/12; sem migration) — depois do `.exe` 1.30.22; vale na nuvem com o deploy do merge (o
+  atendente e o cardápio online rodam lá); o código vai no próximo `.zip` por ser do servidor.** Levantamento da primeira
+  noite da loja-piloto com o atendente do Regem (21/12): (1) a rua era buscada no mapa com o bairro DA LOJA — agora vai com o
+  bairro do cliente, presa à região da loja; a rua que o mapa não conhece entra pela área do bairro (ou pela lista de bairros
+  da loja), com a taxa dela, o bairro marcado "(conferir o endereço)" e o ponto de referência obrigatório; "entregam no bairro
+  X?" responde pela mesma regra; (2) o atendente pede a localização pelo botão do WhatsApp ("Enviar localização") e avisa que
+  a localização em tempo real não chega; (3) com o servidor da loja com sinal, um aplicativo fechado pela plataforma (a 99)
+  não fecha mais o WhatsApp — a pausa do Regem, o horário e o servidor sem sinal continuam fechando; (4) quem quer pedir e
+  travou entra na fila como Urgente, e como Muito urgente com a entrega fechando em até 30 min (ERR-1873). Sem `.exe`.
 - **Totem: o combo pago não é mais recusado por valor, e a via da cozinha diz MESA ou VIAGEM em letra grande (21/12; sem
   migration) — depois do `.exe` 1.30.22; a venda vale na nuvem com o deploy do merge; o PAPEL só muda na loja com o próximo
   `.zip` (a via nasce no servidor da loja).** (1) A batata e a bebida do combo têm o mesmo código do produto avulso: a venda do

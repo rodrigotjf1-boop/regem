@@ -25,6 +25,7 @@ import { emSaoPaulo } from '../../common/pedido-agendado';
 import { pedidoDaFerramenta } from '../atendente/atendente-ferramentas';
 import { RelatoriosService } from '../relatorios/relatorios.service';
 import { hojeISO, somarDias } from '../../common/data';
+import { esquecerBuscasDoMapa, relogioDaBusca } from '../../common/geocode';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -1560,6 +1561,41 @@ descrever('pedido pelo WhatsApp (Postgres)', () => {
       espiao.mockRestore();
       if (antesOsrm === undefined) delete process.env.OSRM_URL;
       else process.env.OSRM_URL = antesOsrm;
+    }
+  });
+
+  // A revisão de 22/12 (ERR-1873): a rua fora do mapa com o bairro na área — a recusa da referência não grava o endereço; ela
+  // devolve a rua, o número e o bairro escritos, e a chamada que segue o `comoResponder` entra pela área do bairro.
+  it('rua fora do mapa: a recusa da referência leva o endereço escrito e a chamada seguinte entra pela área do bairro', async () => {
+    const l = await loja();
+    const quadrado: [number, number][] = [[-10.4, -40.4], [-10.4, -40.1], [-10.6, -40.1], [-10.6, -40.4]];
+    await cardapio.setAreas(l.t, l.u, [{ nome: 'Área de teste', poligono: quadrado, taxa: 6, ativo: true }], { id: null, perfil: 'presidente' });
+    await q(`update cardapio_config set area_modo = 'mapa', end_lat = -10.5, end_lng = -40.25 where tenant_id = $1`, [l.t]);
+    esquecerBuscasDoMapa();
+    const esperarAntes = relogioDaBusca.esperar;
+    relogioDaBusca.esperar = async () => undefined;
+    // o mapa falso: a rua não existe; o bairro "Jardim Um" fica no meio da área
+    const espiao = jest.spyOn(global, 'fetch').mockImplementation((async (url: any) => {
+      const busca = new URL(String(url)).searchParams.get('q') ?? '';
+      return new Response(JSON.stringify(busca.startsWith('Jardim Um') ? [{ lat: '-10.5', lon: '-40.25' }] : []), { status: 200 });
+    }) as any);
+    try {
+      const c = await l.ctx();
+      const conversa = { instancia: l.instancia, phoneNumberId: '', de: CELULAR, nome: '', cardapioToken: l.token, ficha: '' };
+      const corpo = (entrada: any) => (pedidoDaFerramenta('definir_entrega', entrada, conversa) as any).corpo;
+      const vazio = { tipo: 'entrega', endereco: 0, rua: '', numero: '', bairro: '', referencia: '' };
+      await robo.mexerNosItens(c, { acao: 'adicionar', produto: 'xbacon', adicionais: ['bacon'] });
+      await robo.mexerNosItens(c, { acao: 'fechar' });
+      let r: any = await robo.definirEntrega(c, corpo({ ...vazio, rua: 'Rua Sem Mapa', numero: '10', bairro: 'Jardim Um' }));
+      expect(r).toMatchObject({ ok: false, motivo: 'referencia', peloBairro: 'Jardim Um', tem: { rua: 'Rua Sem Mapa', numero: '10', bairro: 'Jardim Um' } });
+      expect(r.comoResponder).toContain('rua = "Rua Sem Mapa", numero = "10", bairro = "Jardim Um"');
+      r = await robo.definirEntrega(c, corpo({ ...vazio, rua: 'Rua Sem Mapa', numero: '10', bairro: 'Jardim Um', referencia: 'portão azul' }));
+      expect(r.ok).not.toBe(false);
+      expect(r.pedido.entrega.endereco).toContain('Rua Sem Mapa, 10');
+    } finally {
+      espiao.mockRestore();
+      relogioDaBusca.esperar = esperarAntes;
+      esquecerBuscasDoMapa();
     }
   });
 });

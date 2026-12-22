@@ -7,7 +7,7 @@ import {
   lerResposta,
   menuNumerado,
 } from './robo-resposta.service';
-import { semFormatacao, urlDoPrint } from './formato-da-resposta';
+import { CAMINHO_DA_LOCALIZACAO, semFormatacao, urlDoPrint } from './formato-da-resposta';
 import { corpoDaReacao } from './whatsapp-cloud.service';
 import { corpoDaReacaoEvolution } from './whatsapp.service';
 import { MARCA_DA_RESPOSTA_SEGURADA, entregarSegurando, esquecerAndamentos } from './resposta-em-andamento';
@@ -55,6 +55,7 @@ function montar(cfg: any, linhaPausa?: any, dados: { produtos?: any[]; conversa?
     enviarVoz: async (...a: any[]) => chamadas.push(['cloud.voz', a[1], a[3]]),
     enviarImagem: async (...a: any[]) => chamadas.push(['cloud.imagem', a[1], a[2]]),
     enviarLocalizacao: async (...a: any[]) => chamadas.push(['cloud.local', a[1], a[2]]),
+    enviarPedidoDeLocalizacao: async (...a: any[]) => chamadas.push(['cloud.pedeLocal', a[1], a[2]]),
     enviarLink: async (...a: any[]) => {
       fotos.push(a[5] ?? null);
       chamadas.push(['cloud.link', a[1], a[2], a[3], a[4]]);
@@ -523,8 +524,47 @@ describe('resposta do robô — formato, reação e balões (17/11/2026)', () =>
       reacao: '👍',
       print: null,
       local: false,
+      pedirLocal: false,
       cardapio: false,
     });
+  });
+
+  // ERR-1873 (22/12): a rua que não aparece no mapa — o atendente pede a localização e, na API oficial, a mensagem vai com o
+  // botão "Enviar localização" (a "em tempo real" chegava como mensagem não suportada).
+  it('"LOCAL: pedir": na API oficial o último texto vai com o botão; recusado, vai o texto; na conexão por QR, só o texto', async () => {
+    const antes = process.env.BOT_RESOLVER_SECRET;
+    process.env.BOT_RESOLVER_SECRET = SENHA;
+    try {
+      const texto = 'Não achei a sua rua no mapa 😕 Me manda a sua localização?\nLOCAL: pedir';
+      const cloud = montar(LOJA_CLOUD);
+      const r: any = await cloud.svc.responder(SENHA, { phoneNumberId: 'p1', para: TEL, texto });
+      expect(cloud.chamadas.filter((c) => c[0] !== 'cloud.digitando')).toEqual([['cloud.pedeLocal', TEL, 'Não achei a sua rua no mapa 😕 Me manda a sua localização?']]);
+      expect(r.enviados).toEqual(['pedido_de_localizacao']);
+      // a Meta recusou a mensagem com o botão: o texto sai assim mesmo (já pede a localização)
+      const recusada = montar(LOJA_CLOUD);
+      (recusada.svc as any).cloud.enviarPedidoDeLocalizacao = async () => {
+        throw new Error('(#131009) Parameter value is not valid');
+      };
+      const r2: any = await recusada.svc.responder(SENHA, { phoneNumberId: 'p1', para: TEL, texto });
+      // a Meta recusou: o texto leva o caminho escrito (o clipe → Localização) e o botão não é tentado de novo
+      expect(recusada.chamadas.filter((c) => c[0] !== 'cloud.digitando')).toEqual([['cloud.texto', TEL, `Não achei a sua rua no mapa 😕 Me manda a sua localização?\n\n${CAMINHO_DA_LOCALIZACAO}`]]);
+      expect(r2.enviados).toEqual(['texto']);
+      // com opções, o botão vai depois, numa mensagem curta
+      const comOpcoes = montar(LOJA_CLOUD);
+      await comOpcoes.svc.responder(SENHA, { phoneNumberId: 'p1', para: TEL, texto: 'Qual o seu bairro?\nOPCOES: Centro | Outro\nLOCAL: pedir' });
+      expect(comOpcoes.chamadas.filter((c) => c[0] !== 'cloud.digitando').map((c) => c[0])).toEqual(['cloud.opcoes', 'cloud.pedeLocal']);
+      // na conexão por QR não existe o botão: o texto, sem a linha
+      const evo = montar(LOJA_EVO);
+      await evo.svc.responder(SENHA, { instancia: 'i', para: TEL, texto });
+      const evoEnvios = evo.chamadas.filter((c) => c[0] !== 'evo.digitando');
+      expect(evoEnvios.map((c) => c[0])).toEqual(['evo.texto']);
+      expect(evoEnvios[0][2]).not.toContain('LOCAL');
+      // sem botão, o texto diz o caminho (a revisão de 22/12: o "toque no botão" sem botão)
+      expect(evoEnvios[0][2]).toContain(CAMINHO_DA_LOCALIZACAO);
+    } finally {
+      if (antes === undefined) delete process.env.BOT_RESOLVER_SECRET;
+      else process.env.BOT_RESOLVER_SECRET = antes;
+    }
   });
 
   it('D5: a linha LOCAL manda a localização da loja DEPOIS do texto (nas duas vias); sem coordenadas, só o texto', async () => {
@@ -587,6 +627,7 @@ describe('resposta do robô — formato, reação e balões (17/11/2026)', () =>
       reacao: null,
       print: 'carrinho',
       local: false,
+      pedirLocal: false,
       cardapio: false,
     });
     expect(lerResposta({ texto: 'Veja.\nPRINT: tela inventada' }, semFormatacao)).toMatchObject({ texto: 'Veja.', print: null });

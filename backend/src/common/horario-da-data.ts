@@ -129,6 +129,22 @@ export function aberturaDeAgora(
 }
 
 /**
+ * Quantos minutos faltam para a abertura de AGORA fechar (a triagem da venda travada — ERR-1873): `null` fechada ou sem horário
+ * cadastrado (o dia inteiro não fecha). A que vira a meia-noite conta até o fecho do dia seguinte.
+ */
+export function minutosAteFechar(
+  semana: readonly any[] | null | undefined,
+  especiais: readonly DiaEspecialDoHorario[] | null | undefined,
+  agora: Date = new Date(),
+): number | null {
+  const a = aberturaDeAgora(semana, especiais, agora);
+  if (!a || a === 'dia_inteiro') return null;
+  const min = (h: string) => Number(h.slice(0, 2)) * 60 + Number(h.slice(3, 5));
+  const d = min(a.fecha) - min(agoraEmSaoPaulo(agora).hhmm);
+  return d < 0 ? d + 1440 : d;
+}
+
+/**
  * A próxima abertura: "18:00" (hoje mais tarde), "sex 18:00" (nos próximos 6 dias) ou "15/01 18:00" (mais longe — um
  * período fechado pode passar de uma semana). Olha até 21 dias; nada = `null`. O mesmo formato do "Abre às…" de antes.
  */

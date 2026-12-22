@@ -3,7 +3,7 @@ import { PRECOS_POR_MILHAO } from '../ia/ia.regras';
 import { esconderDocumentosNoTexto } from '../../common/documento-no-texto';
 import { semMarcas } from '../../common/texto-de-fora';
 import { ehConfirmacaoDoResumo } from '../cardapio/robo-resumo';
-import { partirAReacao } from '../whatsapp/formato-da-resposta';
+import { partirAReacao, separarCardapio, separarLocal, separarPrint } from '../whatsapp/formato-da-resposta';
 import type { MarcaDoAssunto } from './fora-do-assunto';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -144,8 +144,16 @@ export function atendeNoRegem(msg: any, env: NodeJS.ProcessEnv = process.env): b
 /** O nó "Pergunta (texto)": o texto do cliente, ou o aviso do que veio sem texto. */
 export function perguntaDoTexto(msg: any): string {
   const texto = String(msg?.texto ?? '');
+  if (!texto && String(msg?.tipo ?? '') === 'unsupported') return MENSAGEM_NAO_SUPORTADA;
   return texto || `[o cliente mandou ${String(msg?.tipo ?? 'mensagem')} sem texto]`;
 }
+
+/**
+ * A mensagem que o WhatsApp não entrega ao atendente (22/12/2026, ERR-1873): na primeira noite em produção, 28 chegaram
+ * assim — quase sempre logo depois de o atendente pedir a localização (a "localização em tempo real" não passa pela API).
+ */
+export const MENSAGEM_NAO_SUPORTADA =
+  '[o cliente mandou uma mensagem que o WhatsApp não entrega para nós (não dá para ver o conteúdo). Se você tinha pedido a localização, quase sempre é a "localização em tempo real": diga que ela não chega e peça para tocar no botão e escolher "Enviar localização atual" (a linha LOCAL: pedir), ou para dizer o bairro. Se não tinha pedido nada, diga que não conseguiu ver a mensagem e peça para escrever.]';
 
 export const AUDIO_SEM_ENTENDER = '[o cliente mandou um áudio que não deu para entender]';
 const TONS = ['animado', 'brincando', 'neutro', 'apressado', 'irritado', 'preocupado'] as const;
@@ -1422,6 +1430,19 @@ export function prepararResposta(e: {
     } else corpo.push(linha);
   }
   const semControle = corpo.join('\n').trim();
+  // AS LINHAS DO ENVIO (`PRINT:`, `LOCAL:`, `CARDAPIO:`) nunca são faladas (ERR-1873, a revisão de 22/12/2026): a voz lia
+  // "Local: pedir" e, sem a linha no texto que vai junto da voz, o botão "Enviar localização", o alfinete da loja, o print e
+  // as folhas do cardápio não saíam na resposta em áudio. Saem da fala pelas MESMAS funções do envio e vão junto da voz.
+  const sp = separarPrint(semControle);
+  const sl = separarLocal(sp.texto);
+  const sc = separarCardapio(sl.texto);
+  const paraFalar = sc.texto;
+  const linhasDoEnvio = [
+    sp.print ? `PRINT: ${sp.print}` : '',
+    sl.local ? 'LOCAL: loja' : '',
+    sl.pedirLocal ? 'LOCAL: pedir' : '',
+    sc.cardapio ? 'CARDAPIO: imagem' : '',
+  ].filter(Boolean);
   const pergunta = String(e.pergunta ?? '');
   const tomDoCliente = String(e.tomDoCliente ?? '').toLowerCase();
 
@@ -1435,11 +1456,11 @@ export function prepararResposta(e: {
   // Q7: o cliente impaciente recebe em áudio só com o ajuste da loja ligado (a voz gasta a franquia — nasce desligado) e nunca
   // quando pediu por escrito ("sem áudio", "prefiro texto").
   const impacienteFalado = msg.impaciente?.audio === true && !pediuEscrito;
-  const falar = e.responderEmAudio !== false && (msg.tipo === 'audio' || msg.responderFalado === true || impacienteFalado) && !!semControle;
-  const url = (semControle.match(/https?:\/\/\S+/) || [''])[0].replace(/[).,!?;:*_]+$/, '');
+  const falar = e.responderEmAudio !== false && (msg.tipo === 'audio' || msg.responderFalado === true || impacienteFalado) && !!paraFalar;
+  const url = (paraFalar.match(/https?:\/\/\S+/) || [''])[0].replace(/[).,!?;:*_]+$/, '');
 
   const frases: string[] = [];
-  for (const linha of semControle.split('\n')) {
+  for (const linha of paraFalar.split('\n')) {
     let l = linha
       .replace(/https?:\/\/\S+/g, 'o link que te mandei aqui')
       .replace(EMOJI, '')
@@ -1477,6 +1498,8 @@ export function prepararResposta(e: {
     if (pediuEscrito || encurtada) textoJuntoDaVoz = semControle;
     else if (url) textoJuntoDaVoz = `Nosso cardápio 👇 ${url}`;
     else if (opcoes.length) textoJuntoDaVoz = 'Escolha uma opção 👇';
+    // As linhas do envio vão junto da voz (o `semControle` acima já as tem): o envio tira cada uma e manda o que ela pede.
+    if (linhasDoEnvio.length && !(pediuEscrito || encurtada)) textoJuntoDaVoz = [textoJuntoDaVoz, ...linhasDoEnvio].filter(Boolean).join('\n');
     if (reacao) textoJuntoDaVoz = textoJuntoDaVoz ? `${textoJuntoDaVoz}\n${reacao}` : reacao;
   }
   return {

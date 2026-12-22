@@ -1,4 +1,4 @@
-import { aberturaDeAgora, aberturasDoDia, especiaisDoTipo, especialDaData, proximaAberturaDaData, type DiaEspecialDoHorario } from './horario-da-data';
+import { aberturaDeAgora, aberturasDoDia, especiaisDoTipo, especialDaData, minutosAteFechar, proximaAberturaDaData, type DiaEspecialDoHorario } from './horario-da-data';
 import { conferirHorario, janelasDoDia, trechosDoDia } from './pedido-agendado';
 
 // Dias especiais (H1, protótipo aprovado em 27/11/2026): o horário de uma data = o do dia especial, senão o da semana.
@@ -66,6 +66,18 @@ describe('o horário de uma data (dias especiais)', () => {
     // a loja das 18h às 02h na véspera de um dia fechado: a madrugada do dia fechado segue aberta (é da véspera)
     const ate2 = [{ dia: 4, abre: '18:00', fecha: '02:00', ativo: true }];
     expect(aberturaDeAgora(ate2, [esp({ data: '2026-12-25' })], em('2026-12-25', '01:30'))).toEqual({ abre: '18:00', fecha: '02:00' });
+  });
+
+  // ERR-1873: a triagem da venda travada sobe para Muito urgente quando a entrega fecha em até 30 min.
+  it('quanto falta para fechar: no mesmo dia, na que vira a meia-noite, na madrugada; fechada e o dia inteiro = null', () => {
+    expect(minutosAteFechar(SEMANA, [], em('2026-12-23', '22:40'))).toBe(20); // quarta 18–23
+    expect(minutosAteFechar(SEMANA, [], em('2026-12-25', '23:50'))).toBe(10); // sexta 18–00:00
+    const ate2 = [{ dia: 4, abre: '18:00', fecha: '02:00', ativo: true }];
+    expect(minutosAteFechar(ate2, [], em('2026-12-24', '23:00'))).toBe(180);
+    expect(minutosAteFechar(ate2, [], em('2026-12-25', '01:30'))).toBe(30); // a madrugada ainda é da quinta
+    expect(minutosAteFechar(SEMANA, [], em('2026-12-23', '17:00'))).toBeNull(); // ainda não abriu
+    expect(minutosAteFechar(SEMANA, ESPECIAIS, em('2026-12-25', '19:00'))).toBeNull(); // Natal, fechada
+    expect(minutosAteFechar([], [], em('2026-12-25', '03:00'))).toBeNull(); // sem horário: o dia inteiro não fecha
   });
 
   it('sem horário da semana: o dia inteiro, a não ser que o dia especial diga outra coisa', () => {

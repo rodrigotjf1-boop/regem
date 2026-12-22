@@ -38,7 +38,7 @@ export const FERRAMENTAS_DO_ATENDENTE = [
   ]),
   ferramenta(
     'taxa_de_entrega',
-    'Taxa de entrega SEM montar pedido. Loja por bairro: mande o bairro (devolve a taxa ou os bairros parecidos). Loja por distância ou por área no mapa: mande a rua e o numero, ou a localizacao que o cliente mandou (devolve se atendemos, a taxa, a distância ou o tempo, o pedido mínimo e o frete grátis). Deixe vazio o que o cliente não disse.',
+    'Taxa de entrega SEM montar pedido. Loja por bairro: mande o bairro (devolve a taxa ou os bairros parecidos). Loja por distância ou por área no mapa: mande a rua, o numero e o bairro, ou a localizacao que o cliente mandou (devolve se atendemos, a taxa, a distância ou o tempo, o pedido mínimo e o frete grátis); na área no mapa, só o bairro também responde ("entregam no bairro X?"). Siga o comoResponder que vier. Deixe vazio o que o cliente não disse.',
     [
       ['bairro', 'O bairro que o cliente informou. Vazio se não disse', 'string'],
       ['rua', 'A rua que o cliente informou. Vazio se não disse', 'string'],

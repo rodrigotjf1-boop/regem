@@ -2,7 +2,9 @@ import { CardapioPublicoController } from './cardapio.controller';
 import {
   alcanceDasFaixas,
   areaDoPonto,
+  bairroDaLista,
   conferirAreas,
+  marcaDoBairro,
   MAX_AREAS,
   MAX_PONTOS,
   pontoNoPoligono,
@@ -130,6 +132,33 @@ describe('área desenhada no mapa (mig 425)', () => {
     });
     expect(recusaDaArea(cfg, t({ area: LONGE }), 30)).toBeNull();
     expect(recusaDaArea(cfg, t({ area: PERTO }), 1)).toBeNull(); // sem mínimo
+  });
+
+  // ERR-1873 (22/12): a rua que não está no mapa e o bairro dentro da zona — o pedido se registra pela área do bairro.
+  it('pela área do bairro: pela lista passa (sem área, sem mínimo); pela área do centro do bairro, o mínimo dela vale', () => {
+    const cfg = { areaModo: 'mapa' };
+    const t = (p: any) => ({ alemDaUltimaFaixa: false, semLocalizacao: false, km: null, bairro: null, area: null, ...p });
+    expect(recusaDaArea(cfg, t({ peloBairro: { nome: 'Jardim Um', origem: 'lista' } }), 1)).toBeNull();
+    expect(recusaDaArea(cfg, t({ area: LONGE, peloBairro: { nome: 'Jardim Um', origem: 'area' } }), 29.99)?.code).toBe('PEDIDO_MINIMO_DA_AREA');
+    expect(recusaDaArea(cfg, t({ area: LONGE, peloBairro: { nome: 'Jardim Um', origem: 'area' } }), 30)).toBeNull();
+    // sem a área e sem o bairro: fora, como antes
+    expect(recusaDaArea(cfg, t({ peloBairro: null }), 50)?.code).toBe('FORA_DA_AREA');
+    expect(marcaDoBairro('Jardim Um')).toBe('Jardim Um (conferir o endereço)');
+  });
+
+  it('o bairro da lista da loja: o nome igual sem acento, maiúscula ou pontuação; o desligado e o curto não contam', () => {
+    const lista = [
+      { nome: 'Vila São João', taxa: 7.5, ativo: true },
+      { nome: 'Centro', taxa: 5 },
+      { nome: 'Jardim Dois', taxa: 9, ativo: false },
+    ];
+    expect(bairroDaLista(lista, 'vila sao joao')?.taxa).toBe(7.5);
+    expect(bairroDaLista(lista, '  VILA SÃO-JOÃO. ')?.taxa).toBe(7.5);
+    expect(bairroDaLista(lista, 'Centro')?.taxa).toBe(5); // sem o "ativo" na linha: vale
+    expect(bairroDaLista(lista, 'Jardim Dois')).toBeNull(); // desligado na lista
+    expect(bairroDaLista(lista, 'Vila São')).toBeNull(); // só o nome inteiro, nunca um pedaço
+    expect(bairroDaLista(lista, 'ce')).toBeNull();
+    expect(bairroDaLista(null as any, 'Centro')).toBeNull();
   });
 
   it('conferir a lista ao salvar: normaliza, e cada erro com a frase para a tela', () => {

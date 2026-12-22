@@ -20,6 +20,7 @@ import {
   modeloDoAtendente,
   perguntaDoAudio,
   perguntaDoTexto,
+  MENSAGEM_NAO_SUPORTADA,
   porOLinkAnunciado,
   prepararResposta,
   resumoDoCliente,
@@ -875,6 +876,16 @@ describe('a pergunta', () => {
     expect(perguntaDoTexto({ texto: 'oi' })).toBe('oi');
     expect(perguntaDoTexto({ tipo: 'sticker', texto: '' })).toBe('[o cliente mandou sticker sem texto]');
   });
+  // ERR-1873 (22/12): 28 mensagens "não suportadas" na primeira noite — quase sempre a localização em tempo real pedida pelo atendente.
+  it('a mensagem que o WhatsApp não entrega: o atendente sabe o que é provável e pede pelo botão ou o bairro', () => {
+    const p = perguntaDoTexto({ tipo: 'unsupported', texto: '' });
+    expect(p).toBe(MENSAGEM_NAO_SUPORTADA);
+    expect(p).toContain('Enviar localização atual');
+    expect(p).toContain('LOCAL: pedir');
+    expect(p).toContain('o bairro');
+    // com texto (a legenda que algum aparelho mande), vale o texto
+    expect(perguntaDoTexto({ tipo: 'unsupported', texto: 'Rua Um, 10' })).toBe('Rua Um, 10');
+  });
   it('áudio: a transcrição e o tom da lista; não ouvido ou inaudível = o aviso; tom fora da lista = neutro', () => {
     expect(perguntaDoAudio({ transcricao: ' quero um x-bacon ', tom: 'Irritado' })).toEqual({ pergunta: 'quero um x-bacon', tom: 'irritado' });
     expect(perguntaDoAudio(null)).toEqual({ pergunta: AUDIO_SEM_ENTENDER, tom: 'neutro' });
@@ -1127,6 +1138,23 @@ describe('o "Prepara a resposta"', () => {
     expect(prepararResposta({ bruto, msg: { ...msgTexto, impaciente: { seguidas: 3, audio: false } }, pergunta: 'cadê??', tomDoCliente: '' }).falar).toBe(false);
     expect(prepararResposta({ bruto, msg: { ...msgTexto, impaciente: { seguidas: 3, audio: true } }, pergunta: 'cadê? responde por escrito', tomDoCliente: '' }).falar).toBe(false);
     expect(prepararResposta({ bruto, msg: { ...msgTexto, impaciente: { seguidas: 3, audio: true } }, pergunta: 'cadê??', tomDoCliente: '', responderEmAudio: false }).falar).toBe(false);
+  });
+  // A revisão de 22/12 (ERR-1873): "LOCAL: pedir" era FALADA no áudio e o botão da localização não saía — as linhas do envio
+  // (LOCAL, PRINT, CARDAPIO) nunca entram na fala e seguem no texto junto da voz, onde o envio as transforma.
+  it('áudio: as linhas do envio não são faladas e seguem no texto junto da voz', () => {
+    const msg = { ...msgTexto, tipo: 'audio' };
+    const p = prepararResposta({ bruto: 'Não achei a sua rua no mapa. Me manda a sua localização?\nLOCAL: pedir', msg, pergunta: 'rua das flores 10', tomDoCliente: '' });
+    expect(p.falar).toBe(true);
+    expect(p.falado).toBe('Não achei a sua rua no mapa. Me manda a sua localização?');
+    expect(p.textoJuntoDaVoz).toBe('LOCAL: pedir');
+    const varias = prepararResposta({ bruto: 'Olha o nosso cardápio.\nCARDAPIO: imagem\nPRINT: carrinho\nLOCAL: loja', msg, pergunta: 'manda o cardápio', tomDoCliente: '' });
+    expect(varias.falado).toBe('Olha o nosso cardápio.');
+    expect(varias.textoJuntoDaVoz.split('\n')).toEqual(['PRINT: carrinho', 'LOCAL: loja', 'CARDAPIO: imagem']);
+    // Pediu por escrito num áudio: a voz continua e o texto INTEIRO vai junto — ele já leva a linha, que não se repete.
+    const escrito = prepararResposta({ bruto: 'Me manda a sua localização?\nLOCAL: pedir', msg, pergunta: 'responde por escrito', tomDoCliente: '' });
+    expect(escrito.falar).toBe(true);
+    expect(escrito.falado).toBe('Me manda a sua localização?');
+    expect(escrito.textoJuntoDaVoz).toBe('Me manda a sua localização?\nLOCAL: pedir');
   });
   it('a fala longa é cortada no fim de uma frase e vai também por escrito', () => {
     const msg = { ...msgTexto, tipo: 'audio' };
