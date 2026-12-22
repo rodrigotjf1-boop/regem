@@ -8,15 +8,17 @@ import * as schema from '../../db/schema';
 import { uuidDeChave } from '../../common/id-deterministico';
 import { DeliveryService } from '../delivery/delivery.service';
 import { CashbackService } from './cashback.service';
-import { CANAIS_SEM_CASHBACK, canalGanhaCashback } from './canais-sem-cashback';
+import { CANAIS_COM_CASHBACK, canalGanhaCashback, sqlCanalGanhaCashback } from './canais-sem-cashback';
+import { sql } from 'drizzle-orm';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
-// REGRA DO DONO (21/12/2026): "o Regem não pode pegar o uso de cashback dos pedidos do Anota AI, zere o cashback de todos os
-// clientes que ainda têm cashback". E o defeito achado junto (ERR-1868): o crédito do pedido do iFood caía no 0800 da central.
-//   1. o pedido do Anota AI e o do iFood não ganham o cashback do Regem — no aceite e na alteração (`telefoneDoCashback`);
-//   2. a nuvem tira o crédito que o servidor da loja de versão antiga ainda der (`tirarCreditosDosCanaisSemCashback`), pelo mesmo
-//      estorno do cancelamento — o cancelamento depois não tira de novo;
+// REGRA DO DONO (22/12/2026): "cashback do cardápio Regem é só para compras no Regem, pedidos de outras plataformas não geram
+// cashback". Antes (21/12/2026) a regra era a lista dos que NÃO ganham (o Anota AI, pela regra do dono, e o iFood, cujo telefone é o
+// 0800 da central — ERR-1868); a 99, o Keeta e todo canal novo continuavam creditando. Agora é a lista dos que ganham:
+//   1. só o pedido do Regem (o cardápio, o manual do painel e o totem da loja) ganha — no aceite e na alteração (`telefoneDoCashback`);
+//   2. a nuvem tira o crédito que o servidor da loja de versão antiga ainda der a qualquer outro canal
+//      (`tirarCreditosDosCanaisSemCashback`), pelo mesmo estorno do cancelamento — o cancelamento depois não tira de novo;
 //   3. a migration 608 zera o saldo da empresa da loja-piloto (um "zerado pela loja" por telefone, uma vez só, até o corte).
 // Contra o Postgres real (V6).
 const URL_PG = process.env.TEST_PG_URL;
@@ -40,11 +42,14 @@ function migracao608(t: string, corte: string): string {
   return texto.replace(CORTE_DA_608, corte);
 }
 
-describe('canais sem cashback — a regra', () => {
-  it('o Anota AI e o iFood não ganham; o cardápio, a 99, o balcão e o resto ganham', () => {
-    expect([...CANAIS_SEM_CASHBACK]).toEqual(['anotaai', 'ifood']);
-    for (const c of ['anotaai', 'ifood', 'iFood', ' AnotaAi ']) expect(canalGanhaCashback(c)).toBe(false);
-    for (const c of ['cardapio', '99food', 'cw', 'totem', 'balcao', '', null, undefined]) expect(canalGanhaCashback(c)).toBe(true);
+/** Os canais de outra plataforma que o Regem grava em `pedido_externo` (os adaptadores e a ingestão) — e um canal que ainda não existe. */
+const DE_OUTRA_PLATAFORMA = ['anotaai', 'ifood', '99food', 'keeta', 'cardapio_web', 'rappi', 'canal_novo'];
+
+describe('canais com cashback — a regra', () => {
+  it('só os canais do Regem ganham (o cardápio, o manual do painel e o totem); as outras plataformas e o canal novo não', () => {
+    expect([...CANAIS_COM_CASHBACK]).toEqual(['cardapio', 'manual', 'totem', 'gogem']);
+    for (const c of ['cardapio', 'Cardapio', ' manual ', 'totem', 'gogem']) expect(canalGanhaCashback(c)).toBe(true);
+    for (const c of [...DE_OUTRA_PLATAFORMA, 'iFood', ' AnotaAi ', '99', 'food99', '', null, undefined]) expect(canalGanhaCashback(c)).toBe(false);
   });
 });
 
@@ -96,33 +101,51 @@ descrever('canais sem cashback (Postgres real)', () => {
       [t, pedidoId],
     )) as { origem: string; delta: number }[];
 
-  it('o aceite do pedido do Anota AI e do iFood não credita; o do cardápio e o da 99 (com o celular) creditam', async () => {
+  it('o aceite: só o pedido do Regem (o cardápio, o manual e o totem) credita; o da 99 (com o celular), o do Anota AI, o do iFood e os outros não', async () => {
     const t = await empresa('aceite');
-    const anota = await pedido(t, 'anotaai', '21966661001');
-    const ifood = await pedido(t, 'ifood', '08007050500');
-    const card = await pedido(t, 'cardapio', '21966661002');
-    const da99 = await pedido(t, '99food', '21966661003');
-    expect(await delivery.telefoneDoCashback(t, anota)).toBeNull();
-    expect(await delivery.telefoneDoCashback(t, ifood)).toBeNull();
-    for (const row of [anota, ifood, card, da99]) await delivery.creditarCashbackDoPedido(t, row);
-    expect(await lancamentos(t, anota.id)).toEqual([]);
-    expect(await lancamentos(t, ifood.id)).toEqual([]);
+    const deFora = [];
+    for (const [i, canal] of DE_OUTRA_PLATAFORMA.entries()) deFora.push(await pedido(t, canal, `2196666110${i}`));
+    // A 99 COM o celular do cliente (o caso que creditava até 21/12/2026): também não.
+    const da99 = deFora[DE_OUTRA_PLATAFORMA.indexOf('99food')];
+    expect(da99.clienteTelefone).toBe('21966661102');
+    const card = await pedido(t, 'cardapio', '21966661201');
+    const manual = await pedido(t, 'manual', '21966661202');
+    const totem = await pedido(t, 'totem', '21966661203');
+    for (const row of deFora) expect(await delivery.telefoneDoCashback(t, row)).toBeNull();
+    expect(await delivery.telefoneDoCashback(t, card)).toBe('21966661201');
+    for (const row of [...deFora, card, manual, totem]) await delivery.creditarCashbackDoPedido(t, row);
+    for (const row of deFora) expect({ canal: row.canal, lancamentos: await lancamentos(t, row.id) }).toEqual({ canal: row.canal, lancamentos: [] });
     expect(await lancamentos(t, card.id)).toEqual([{ origem: 'credito', delta: 10 }]);
-    expect(await lancamentos(t, da99.id)).toEqual([{ origem: 'credito', delta: 10 }]);
-    expect(await saldo(t, '08007050500')).toBe(0);
+    expect(await lancamentos(t, manual.id)).toEqual([{ origem: 'credito', delta: 10 }]);
+    expect(await lancamentos(t, totem.id)).toEqual([{ origem: 'credito', delta: 10 }]);
+    expect(await saldo(t, '21966661102')).toBe(0);
   });
 
-  it('a nuvem tira o crédito que o servidor da loja ainda deu ao Anota AI e ao iFood — uma vez só, e o cancelamento depois não tira de novo', async () => {
+  it('a regra em SQL é a mesma da função, linha a linha, contra o Postgres', async () => {
+    const canais = ['cardapio', 'Cardapio', ' manual ', 'totem', 'gogem', ...DE_OUTRA_PLATAFORMA, 'iFood', '', null];
+    for (const canal of canais) {
+      const r: any = await db.execute(sql`select ${sqlCanalGanhaCashback(sql`${canal}::text`)} as ganha`);
+      expect({ canal, ganha: (r.rows ?? r)[0].ganha }).toEqual({ canal, ganha: canalGanhaCashback(canal) });
+    }
+  });
+
+  it('a nuvem tira o crédito que o servidor da loja ainda deu a pedido de outra plataforma (a 99 inclusive) — uma vez só, e o cancelamento depois não tira de novo', async () => {
     const t = await empresa('rotina');
     const tel = '21966661011';
     const anota = await pedido(t, 'anotaai', tel);
     const ifood = await pedido(t, 'ifood', '08007050501');
+    const da99 = await pedido(t, '99food', tel, 60);
+    const keeta = await pedido(t, 'keeta', tel, 30);
     const card = await pedido(t, 'cardapio', tel, 50);
+    const manual = await pedido(t, 'manual', tel, 20);
     // O crédito como o servidor da loja de versão antiga grava (direto no extrato, sem a regra dos canais).
     await svc.creditarPedido(t, { telefone: tel, pedidoId: anota.id, total: 100 });
     await svc.creditarPedido(t, { telefone: '08007050501', pedidoId: ifood.id, total: 80 });
+    await svc.creditarPedido(t, { telefone: tel, pedidoId: da99.id, total: 60 });
+    await svc.creditarPedido(t, { telefone: tel, pedidoId: keeta.id, total: 30 });
     await svc.creditarPedido(t, { telefone: tel, pedidoId: card.id, total: 50 });
-    expect(await saldo(t, tel)).toBe(15);
+    await svc.creditarPedido(t, { telefone: tel, pedidoId: manual.id, total: 20 });
+    expect(await saldo(t, tel)).toBe(26);
 
     // O servidor da loja nunca tira (a nuvem tira e o estorno desce pelo extrato).
     process.env.EDGE_MODE = 'true';
@@ -132,19 +155,22 @@ descrever('canais sem cashback (Postgres real)', () => {
       delete process.env.EDGE_MODE;
     }
 
-    expect(await svc.tirarCreditosDosCanaisSemCashback(t)).toBe(2);
+    expect(await svc.tirarCreditosDosCanaisSemCashback(t)).toBe(4);
     expect(await svc.tirarCreditosDosCanaisSemCashback(t)).toBe(0); // de novo: nada
     expect(await lancamentos(t, anota.id)).toEqual([{ origem: 'credito', delta: 10 }, { origem: 'estorno', delta: -10 }]);
     expect(await lancamentos(t, ifood.id)).toEqual([{ origem: 'credito', delta: 8 }, { origem: 'estorno', delta: -8 }]);
+    expect(await lancamentos(t, da99.id)).toEqual([{ origem: 'credito', delta: 6 }, { origem: 'estorno', delta: -6 }]);
+    expect(await lancamentos(t, keeta.id)).toEqual([{ origem: 'credito', delta: 3 }, { origem: 'estorno', delta: -3 }]);
     expect(await lancamentos(t, card.id)).toEqual([{ origem: 'credito', delta: 5 }]); // o do cardápio fica
-    expect(await saldo(t, tel)).toBe(5);
+    expect(await lancamentos(t, manual.id)).toEqual([{ origem: 'credito', delta: 2 }]); // o manual do painel fica
+    expect(await saldo(t, tel)).toBe(7);
     expect(await saldo(t, '08007050501')).toBe(0);
     // O estorno tem o id do cancelamento: o pedido do Anota AI cancelado depois não tira outra vez.
     const [estorno] = await q(`select id from cashback_movimento where tenant_id = $1 and pedido_id = $2 and origem = 'estorno'`, [t, anota.id]);
     expect(estorno.id).toBe(uuidDeChave('cashback-estorno', t, anota.id, 'valor'));
     await svc.estornarPedido(t, anota.id, tel, false);
     expect(await lancamentos(t, anota.id)).toEqual([{ origem: 'credito', delta: 10 }, { origem: 'estorno', delta: -10 }]);
-    expect(await saldo(t, tel)).toBe(5);
+    expect(await saldo(t, tel)).toBe(7);
   });
 
   it('o crédito de antes do "zerado pela loja" do mesmo telefone fica de fora da rotina (a 608 já tirou o saldo inteiro)', async () => {
@@ -160,18 +186,25 @@ descrever('canais sem cashback (Postgres real)', () => {
     expect(await saldo(t, tel)).toBe(0);
     expect(await svc.tirarCreditosDosCanaisSemCashback(t)).toBe(0);
     expect(await lancamentos(t, anota.id)).toEqual([{ origem: 'credito', delta: 10 }]);
-    // O crédito que chega DEPOIS do zerado (o servidor da loja ainda na versão antiga) sai.
+    // O crédito que chega DEPOIS do zerado (o servidor da loja ainda na versão antiga) sai — o da 99 também (a versão de 21/12/2026
+    // ainda credita a 99); o do cardápio fica.
     const outro = await pedido(t, 'anotaai', tel);
-    await q(
-      `insert into cashback_movimento (tenant_id, telefone, tipo, delta, origem, pedido_id, criado_em)
-       values ($1, $2, 'valor', 4, 'credito', $3, clock_timestamp() + interval '2 seconds')`,
-      [t, tel, outro.id],
-    );
-    expect(await svc.tirarCreditosDosCanaisSemCashback(t)).toBe(1);
-    expect(await saldo(t, tel)).toBe(0);
+    const da99 = await pedido(t, '99food', tel);
+    const card = await pedido(t, 'cardapio', tel);
+    for (const [p, delta, s] of [[outro, 4, 2], [da99, 3, 3], [card, 5, 4]] as [any, number, number][])
+      await q(
+        `insert into cashback_movimento (tenant_id, telefone, tipo, delta, origem, pedido_id, criado_em)
+         values ($1, $2, 'valor', $3, 'credito', $4, clock_timestamp() + make_interval(secs => $5))`,
+        [t, tel, delta, p.id, s],
+      );
+    expect(await saldo(t, tel)).toBe(12);
+    expect(await svc.tirarCreditosDosCanaisSemCashback(t)).toBe(2);
+    expect(await lancamentos(t, da99.id)).toEqual([{ origem: 'credito', delta: 3 }, { origem: 'estorno', delta: -3 }]);
+    expect(await lancamentos(t, card.id)).toEqual([{ origem: 'credito', delta: 5 }]);
+    expect(await saldo(t, tel)).toBe(5);
   });
 
-  it('a alteração do pedido passa pela regra antes do recálculo do cashback (o Anota AI e o iFood nem recalculam)', () => {
+  it('a alteração do pedido passa pela regra antes do recálculo do cashback (o pedido de outra plataforma nem recalcula)', () => {
     // O pedido do Anota AI pode ser alterado pela equipe no Regem (`podeAlterarNoCanal`); sem a regra, o recálculo da alteração
     // creditava o pedido inteiro (o pedido não tinha crédito: "antes" 0). A linha da porta, conferida no arquivo (LIC-855).
     const fonte = readFileSync(join(__dirname, '../delivery/delivery.service.ts'), 'utf8');

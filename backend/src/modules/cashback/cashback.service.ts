@@ -18,7 +18,7 @@ import {
 import { uuidDeChave } from '../../common/id-deterministico';
 import { exigirBooleano } from '../../common/exigir';
 import { cashbackDoPedido, type CashbackDoPedido } from './vales-do-pedido';
-import { CANAIS_SEM_CASHBACK } from './canais-sem-cashback';
+import { sqlCanalGanhaCashback } from './canais-sem-cashback';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 const soDigitos = (s?: string) => (s ?? '').replace(/\D/g, '');
@@ -160,15 +160,16 @@ export class CashbackService {
     });
   }
 
-  // ===== Os canais que não ganham o cashback do Regem (`canais-sem-cashback.ts`: o Anota AI e o iFood, 21/12/2026) =====
+  // ===== Só os pedidos do Regem ganham o cashback (`canais-sem-cashback.ts`; regra do dono de 22/12/2026) =====
   //
   // O crédito sai no aceite do pedido, e na loja com servidor quem aceita é o servidor da loja: até ele receber a versão nova, ele
-  // ainda credita o pedido do Anota AI e do iFood, e o crédito sobe pelo sincronismo. A nuvem tira esse crédito pelo MESMO estorno
-  // do cancelamento (`estornarPedido`: só o que resta dele no saldo; o id vem do pedido, então o cancelamento depois não tira duas
-  // vezes) e o estorno desce à loja pelo extrato. Só a nuvem (V42: os dois lados tirando = duas leituras do extrato).
+  // ainda credita o pedido de outra plataforma (a 99 e o Keeta na versão de 21/12; o Anota AI e o iFood nas de antes), e o crédito
+  // sobe pelo sincronismo. A nuvem tira esse crédito pelo MESMO estorno do cancelamento (`estornarPedido`: só o que resta dele no
+  // saldo; o id vem do pedido, então o cancelamento depois não tira duas vezes) e o estorno desce à loja pelo extrato. Só a nuvem
+  // (V42: os dois lados tirando = duas leituras do extrato).
 
   /**
-   * A cada 10 minutos (no relógio, V104), só na nuvem: tira o crédito dos pedidos dos canais sem cashback que chegou do servidor da
+   * A cada 10 minutos (no relógio, V104), só na nuvem: tira o crédito dos pedidos de outra plataforma que chegou do servidor da
    * loja de versão antiga.
    * ONDE RODA: só na nuvem — o estorno desce à loja pelo extrato.
    */
@@ -178,7 +179,7 @@ export class CashbackService {
     this.tirandoDosCanais = true;
     try {
       const n = await this.tirarCreditosDosCanaisSemCashback();
-      if (n) this.logger.log(`cashback: ${n} crédito(s) de pedido do Anota AI ou do iFood tirado(s) do saldo`);
+      if (n) this.logger.log(`cashback: ${n} crédito(s) de pedido de outra plataforma tirado(s) do saldo`);
     } catch (e: any) {
       this.logger.warn(`cashback: a rotina dos canais sem cashback não rodou agora: ${e?.message ?? e}`);
     } finally {
@@ -187,15 +188,16 @@ export class CashbackService {
   }
 
   /**
-   * Os créditos dos últimos 3 dias de pedido do Anota AI ou do iFood que ainda não têm o estorno, os mais novos primeiro (até 500
-   * por vez), cada um pelo `estornarPedido`. Ficam de fora: o crédito que já tem estorno (o pedido cancelado ou a volta anterior) e
-   * o de antes do "zerado pela loja" do mesmo telefone (a migration 608 zerou o saldo inteiro — nada dele resta para tirar, e sem
-   * essa condição a rotina releria os mesmos pedidos por 3 dias). Devolve quantos pedidos tiveram o crédito tirado. Um pedido que
-   * falha não para os outros (fica para a próxima volta). `tenantId`: só para os testes (V32).
+   * Os créditos dos últimos 3 dias de pedido de canal que NÃO é do Regem (`sqlCanalGanhaCashback`, a mesma lista do aceite) que
+   * ainda não têm o estorno, os mais novos primeiro (até 500 por vez), cada um pelo `estornarPedido`. Ficam de fora: o crédito que
+   * já tem estorno (o pedido cancelado ou a volta anterior) e o de antes do "zerado pela loja" do mesmo telefone (a migration 608
+   * zerou o saldo inteiro — nada dele resta para tirar, e sem essa condição a rotina releria os mesmos pedidos por 3 dias). O crédito
+   * de venda sem pedido de canal (o `pedido_id` que não é de `pedido_externo`) não entra: a junção com o pedido o deixa de fora.
+   * Devolve quantos pedidos tiveram o crédito tirado. Um pedido que falha não para os outros (fica para a próxima volta).
+   * `tenantId`: só para os testes (V32).
    */
   async tirarCreditosDosCanaisSemCashback(tenantId?: string): Promise<number> {
     if (ehServidorLocal()) return 0;
-    const canais = sql.join(CANAIS_SEM_CASHBACK.map((c) => sql`${c}`), sql`, `);
     const r: any = await this.db.execute(sql`
       select m.tenant_id, m.pedido_id, min(m.telefone) as telefone, max(m.criado_em) as quando
         from (select distinct c.tenant_id from cashback_plano c
@@ -204,7 +206,7 @@ export class CashbackService {
         join cashback_movimento m on m.tenant_id = e.tenant_id and m.criado_em > now() - interval '3 days'
         join pedido_externo p on p.id = m.pedido_id and p.tenant_id = m.tenant_id
        where m.origem = 'credito'
-         and lower(p.canal) in (${canais})
+         and not ${sqlCanalGanhaCashback(sql`p.canal`)}
          and not exists (select 1 from cashback_movimento e
                           where e.tenant_id = m.tenant_id and e.pedido_id = m.pedido_id and e.tipo = m.tipo and e.origem = 'estorno')
          and not exists (select 1 from cashback_movimento z
