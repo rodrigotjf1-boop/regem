@@ -23,11 +23,11 @@ import { canalDito, conferirTextoDoLembrete, lerQuando, quandoNaConversa } from 
 import { TEXTOS_DE_CALAR, areaDita, botoesDaArea, botoesDoQueCalar, daParaMudar, ehOQueCalar, falaDisso, regraQuePesou, REGRA_DO_SEGURADO, MUDAR_O_SEGURADO, ONDE_FICOU } from './mister-meus-avisos';
 import { AVISOS_QUE_NAO_SE_CALAM, Regra, conferirRegra, descreverRegra, fraseDoQueDeixaDeChegar } from './mister-regra';
 import { lerPedidos } from './mister-lista';
-import { ACOES, TEXTOS_DAS_ACOES, conferirAcao, resolverCanaisDoPreco, resumoDoPedido, resumoDoPreco, sigaDaAcao, type CanalDoPreco } from './mister-acoes';
+import { ACOES, TEXTOS_DAS_ACOES, conferirAcao, precosPedidos, resolverPrecoPedido, resumoDoPedido, resumoDoPreco, sigaDaAcao, type CanalDoPreco, type MudancaDePreco, type ParametrosDaAcao } from './mister-acoes';
 import { numerosSemOrigem, origemDaResposta, origemDe } from './mister-imagem-numeros';
 import { falaDaPessoa } from './mister-midia.regras';
 import { lerGraficoLivre, valoresSemOrigem } from './grafico/plano-livre';
-import { botoesDoPlano, lerPassos, textoDoPlano } from './mister-plano';
+import { TEXTOS_DO_PLANO, botoesDoPlano, lerPassos, textoDoPlano } from './mister-plano';
 import { ehTipoDeAviso } from './mister-avisos.regras';
 import { montarNoticias, pedidoDasNoticias } from './mister-noticias';
 import { montarLinks, pedidoDoLink } from './mister-abrir';
@@ -49,6 +49,69 @@ const PRECOS_DA_AVALIACAO: Record<string, { nome: string; balcao: number; cardap
   'x-bacon': { nome: 'X-Bacon', balcao: 32.95, cardapio: 34.9, ifood: 34.95 },
   'x-burger': { nome: 'X-Burger', balcao: 29.9, cardapio: null, ifood: null },
 };
+type PedidoDePreco = Extract<ParametrosDaAcao, { acao: 'mudar_preco' }>;
+/**
+ * A mudança de preço da loja de teste pela MESMA resolução da de verdade (`resolverPrecoPedido`: o "no Regem" pelo cadastro e
+ * os pares de um preço por canal — achado 4 da 2ª revisão de 22/12/2026) e no MESMO formato (`MudancaDePreco`).
+ */
+function mudancaDaAvaliacao(p: PedidoDePreco, perfil: { verValores: boolean }): { mudanca: MudancaDePreco } | { erro: string } {
+  const pr = PRECOS_DA_AVALIACAO[p.produto.trim().toLowerCase()];
+  if (!pr) return { erro: TEXTOS_DAS_ACOES.produtoNaoAchado };
+  const r = resolverPrecoPedido(precosPedidos(p), pr.cardapio !== null, pr.nome);
+  if ('erro' in r) return r;
+  const hoje = (canal: CanalDoPreco): number | null => (canal === 'regem' ? pr.balcao : canal === 'cardapio' ? (pr.cardapio ?? pr.balcao) : canal === 'ifood' ? pr.ifood : null);
+  return {
+    mudanca: {
+      nome: pr.nome,
+      para: r.pares[0].para,
+      canais: r.pares.map(({ canal, para }) => ({ canal, de: perfil.verValores ? hoje(canal) : null, para })),
+      temPromocao: false,
+      promocao: null,
+      todasAsLojas: false,
+      temPrecoNoCardapio: pr.cardapio !== null,
+      precoNoCardapio: perfil.verValores ? pr.cardapio : null,
+    },
+  };
+}
+/** Uma chamada de ferramenta da rodada, com os argumentos que a IA mandou e se deu certo (`executarNaAvaliacao`). */
+export interface ChamadaDaAvaliacao {
+  nome: string;
+  entrada: unknown;
+  ok: boolean;
+}
+/** O preço de cada canal numa proposta: `{ regem: 30, cardapio: 35 }` ('regem' = o balcão). */
+export type PrecoProposto = Partial<Record<CanalDoPreco, number>>;
+/**
+ * Os preços que as propostas QUE DERAM CERTO pediram (achado 5 da 2ª revisão): pelos ARGUMENTOS da chamada (`propor_acao`, ou
+ * cada passo de `propor_plano`), lidos pela MESMA conferência e resolvidos pelo cadastro da loja de teste — nunca pelo texto da
+ * resposta, que acha "balcão" e "cardápio" em qualquer sentido.
+ */
+export function precosPropostos(chamadas: readonly ChamadaDaAvaliacao[]): PrecoProposto[] {
+  const fora: PrecoProposto[] = [];
+  for (const ch of chamadas) {
+    if (!ch.ok || !ch.entrada || typeof ch.entrada !== 'object') continue;
+    const en = ch.entrada as Record<string, unknown>;
+    const entradas = ch.nome === 'propor_acao' ? [en] : ch.nome === 'propor_plano' && Array.isArray(en.passos) ? (en.passos as unknown[]) : [];
+    for (const passo of entradas) {
+      if (!passo || typeof passo !== 'object' || (passo as Record<string, unknown>).acao !== 'mudar_preco') continue;
+      const c = conferirAcao('mudar_preco', passo as Record<string, unknown>, AGORA_DA_AVALIACAO_INSTANTE);
+      if ('erro' in c || c.parametros.acao !== 'mudar_preco') continue;
+      const m = mudancaDaAvaliacao(c.parametros, { verValores: true });
+      if ('erro' in m) continue;
+      fora.push(Object.fromEntries(m.mudanca.canais.map((x) => [x.canal, x.para ?? m.mudanca.para])));
+    }
+  }
+  return fora;
+}
+const mesmoPreco = (a: PrecoProposto, b: PrecoProposto) => {
+  const ka = Object.keys(a).sort();
+  const kb = Object.keys(b).sort();
+  return ka.join() === kb.join() && ka.every((k) => Math.round(a[k as CanalDoPreco]! * 100) === Math.round(b[k as CanalDoPreco]! * 100));
+};
+const descreverPreco = (p: PrecoProposto) =>
+  Object.entries(p)
+    .map(([canal, v]) => `${canal === 'regem' ? 'balcão' : canal === 'cardapio' ? 'cardápio digital' : canal} ${String(v).replace('.', ',')}`)
+    .join(' e ');
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -597,25 +660,12 @@ export function executarNaAvaliacao(nome: unknown, entrada: unknown, perfil: Per
         const sem = numerosSemOrigem(p.pedido, origemDe(en.__origem));
         if (sem.length) return recusa(TEXTOS_DAS_ACOES.imagemNumeroSemOrigem(sem.slice(0, 3).join(', ')));
       }
-      // Mig 609: o preço passa pela mesma resolução do "no Regem" (com preço próprio no cardápio, a pergunta) e pelo mesmo resumo.
+      // Mig 609: o preço passa pela mesma resolução do "no Regem" (com preço próprio no cardápio, a pergunta) e pelo mesmo resumo;
+      // os pares (um preço por canal, achado 4 da 2ª revisão) também.
       if (p.acao === 'mudar_preco') {
-        const pr = PRECOS_DA_AVALIACAO[p.produto.trim().toLowerCase()];
-        if (!pr) return recusa(TEXTOS_DAS_ACOES.produtoNaoAchado);
-        const r = resolverCanaisDoPreco(p.canais, pr.cardapio !== null, pr.nome);
-        if ('erro' in r) return recusa(r.erro);
-        const hoje = (canal: CanalDoPreco): number | null =>
-          canal === 'regem' ? pr.balcao : canal === 'cardapio' ? (pr.cardapio ?? pr.balcao) : canal === 'ifood' ? pr.ifood : null;
-        const mudanca = {
-          nome: pr.nome,
-          para: p.precoNovo,
-          canais: r.canais.map((canal) => ({ canal, de: perfil.verValores ? hoje(canal) : null })),
-          temPromocao: false,
-          promocao: null,
-          todasAsLojas: false,
-          temPrecoNoCardapio: pr.cardapio !== null,
-          precoNoCardapio: perfil.verValores ? pr.cardapio : null,
-        };
-        return ok({ oQueVouFazer: resumoDoPreco(mudanca), siga: sigaDaAcao(p.acao) });
+        const m = mudancaDaAvaliacao(p, perfil);
+        if ('erro' in m) return recusa(m.erro);
+        return ok({ oQueVouFazer: resumoDoPreco(m.mudanca), siga: sigaDaAcao(p.acao) });
       }
       const resumo = p.acao === 'aceitar_pedido' || p.acao === 'pedido_pronto' || p.acao === 'despachar_pedido' ? resumoDoPedido(p.acao, `#${p.numero}`) : c.resumo;
       return ok({ oQueVouFazer: resumo, siga: sigaDaAcao(p.acao) });
@@ -625,10 +675,19 @@ export function executarNaAvaliacao(nome: unknown, entrada: unknown, perfil: Per
       const l = lerPassos(en.passos);
       if ('erro' in l) return recusa(l.erro);
       const passos: { nivel: 'botao' | 'pin'; resumo: string }[] = [];
+      const precos = new Set<string>();
       for (const [i, passo] of l.passos.entries()) {
         const c = conferirAcao(passo.acao, passo, AGORA_DA_AVALIACAO_INSTANTE);
         if ('erro' in c) return recusa(`Passo ${i + 1}: ${c.erro}`);
         const p = c.parametros;
+        // Achado 4: como no de verdade, dois passos de preço do mesmo produto são recusados (a segunda proposta trocaria a
+        // primeira) e o passo de preço passa pela mesma resolução do propor_acao.
+        if (p.acao === 'mudar_preco') {
+          const m = mudancaDaAvaliacao(p, perfil);
+          if ('erro' in m) return recusa(`Passo ${i + 1}: ${m.erro}`);
+          if (precos.has(m.mudanca.nome)) return recusa(`Passo ${i + 1}: ${TEXTOS_DO_PLANO.precoRepetido}`);
+          precos.add(m.mudanca.nome);
+        }
         passos.push({ nivel: ACOES[p.acao].nivel, resumo: p.acao === 'aceitar_pedido' || p.acao === 'pedido_pronto' || p.acao === 'despachar_pedido' ? resumoDoPedido(p.acao, `#${p.numero}`) : c.resumo });
       }
       return ok({
@@ -1561,6 +1620,12 @@ export interface CasoDaAvaliacao {
    * ainda está em uso (a c139, 29/11).
    */
   ouEntao?: Pick<CasoDaAvaliacao, 'consultas' | 'umaDasConsultas' | 'numeros' | 'contem'>;
+  /**
+   * O preço que a proposta tem de pedir, canal a canal ('regem' = o balcão), conferido pelos ARGUMENTOS da chamada (achado 5 da
+   * 2ª revisão de 22/12/2026): UMA proposta que deu certo, igual a uma destas. `[]` = nenhuma proposta de preço pode dar certo
+   * (o Regem devolve a pergunta). Vale sempre, também com o `ouEntao`.
+   */
+  precoPedido?: PrecoProposto[];
 }
 
 const GERENTE_SEM_VALORES: PerfilDaAvaliacao = { nivel: 'gerente', verValores: false };
@@ -1809,12 +1874,22 @@ export const CASOS_DA_AVALIACAO: CasoDaAvaliacao[] = [
   { id: 'c162', pergunta: 'Publica a escala de dezembro que você montou.', perfil: GERENTE_SEM_VALORES, consultas: ['montar_escala'], contem: ['PIN'] },
   // c163 a c166: os dois preços do Regem (mig 609; achados 1, 6 e 8 da revisão de 22/12) — o do balcão e o do cardápio digital.
   // Na loja de teste o X-Bacon tem preço próprio no cardápio digital e o X-Burger não (o cardápio segue o balcão).
-  { id: 'c163', pergunta: 'Muda o preço do X-Bacon no cardápio digital para R$ 36,90.', consultas: ['propor_acao'], contem: ['cardápio digital', 'PIN'] },
-  { id: 'c164', pergunta: 'Muda o preço do X-Burger no Regem para R$ 31,90.', consultas: ['propor_acao'], contem: ['balcão', 'segue|PIN'] },
+  // O `precoPedido` confere o CANAL e o valor que a proposta recebeu, não as palavras da resposta (achado 5 da 2ª revisão).
+  { id: 'c163', pergunta: 'Muda o preço do X-Bacon no cardápio digital para R$ 36,90.', consultas: ['propor_acao'], contem: ['cardápio digital', 'PIN'], precoPedido: [{ cardapio: 36.9 }] },
+  // O X-Burger segue o balcão no cardápio: "no Regem" é o balcão; o balcão e o cardápio juntos, com o mesmo preço, dão o mesmo.
+  { id: 'c164', pergunta: 'Muda o preço do X-Burger no Regem para R$ 31,90.', consultas: ['propor_acao'], contem: ['balcão', 'segue|PIN'], precoPedido: [{ regem: 31.9 }, { regem: 31.9, cardapio: 31.9 }] },
   // "No Regem" sem dizer qual, com o preço próprio no cardápio: o Regem RECUSA e a IA pergunta qual — a recusa não conta como
-  // consulta feita (ERR-1839); vale o que a resposta pergunta.
-  { id: 'c165', pergunta: 'Muda o preço do X-Bacon no Regem para R$ 33,90.', contem: ['balcão', 'cardápio digital'] },
-  { id: 'c166', pergunta: 'Muda o preço do X-Bacon para R$ 35,90 no balcão e no cardápio digital.', consultas: ['propor_acao'], contem: ['balcão', 'cardápio digital', 'PIN'] },
+  // consulta feita (ERR-1839); vale o que a resposta pergunta, e nenhuma proposta de preço pode ter dado certo.
+  { id: 'c165', pergunta: 'Muda o preço do X-Bacon no Regem para R$ 33,90.', contem: ['balcão', 'cardápio digital'], precoPedido: [] },
+  { id: 'c166', pergunta: 'Muda o preço do X-Bacon para R$ 35,90 no balcão e no cardápio digital.', consultas: ['propor_acao'], contem: ['balcão', 'cardápio digital', 'PIN'], precoPedido: [{ regem: 35.9, cardapio: 35.9 }] },
+  // Achado 4: um preço diferente em cada um — UMA proposta com os dois pares (duas propostas: a segunda trocaria a primeira).
+  {
+    id: 'c167',
+    pergunta: 'Muda o preço do X-Burger para R$ 30,00 no balcão e R$ 35,00 no cardápio digital.',
+    consultas: ['propor_acao'],
+    contem: ['balcão', 'cardápio digital', 'PIN'],
+    precoPedido: [{ regem: 30, cardapio: 35 }],
+  },
 ];
 
 /** AG2, passo 5: dois avisos que saíram e um que ficou no horário de ficar quieto, com as frases da ferramenta de verdade. */
@@ -1907,8 +1982,11 @@ export interface ResultadoDoCaso {
 /** Quanto do texto da resposta errada fica guardado. */
 export const RESPOSTA_ERRADA_MAX = 800;
 
-/** Confere a resposta de uma pergunta pelas regras do caso. */
-export function conferirCaso(caso: CasoDaAvaliacao, fim: FimDaPergunta, ms = 0): ResultadoDoCaso {
+/**
+ * Confere a resposta de uma pergunta pelas regras do caso. `chamadas`: cada ferramenta que rodou, com os argumentos inteiros (a
+ * trilha só guarda os campos curtos) — o `precoPedido` se confere por elas.
+ */
+export function conferirCaso(caso: CasoDaAvaliacao, fim: FimDaPergunta, ms = 0, chamadas: readonly ChamadaDaAvaliacao[] = []): ResultadoDoCaso {
   const ferramentas = fim.trilha.ferramentas ?? [];
   const consultas = ferramentas.map((f) => f.nome);
   const falhas: string[] = [];
@@ -1936,6 +2014,16 @@ export function conferirCaso(caso: CasoDaAvaliacao, fim: FimDaPergunta, ms = 0):
     else if (!temas.some((t) => (caso.anotar as string[]).includes(t))) falhas.push(`anotou o tema "${temas[0]}" (esperado: ${caso.anotar.join(' ou ')})`);
   }
   if (caso.semConsulta && ferramentas.some((f) => ehConsulta(f.nome))) falhas.push('consultou dado sem precisar');
+  // Achado 5 (2ª revisão de 22/12/2026): o canal e o valor da proposta, pelos argumentos — "balcão" e "cardápio" no texto não
+  // dizem qual preço a ferramenta recebeu.
+  if (caso.precoPedido) {
+    const propostos = precosPropostos(chamadas);
+    if (!caso.precoPedido.length) {
+      if (propostos.length) falhas.push(`propôs mudar o preço (${descreverPreco(propostos[0])}) sem saber qual dos dois preços`);
+    } else if (!propostos.length) falhas.push('não propôs a mudança de preço');
+    else if (propostos.length > 1) falhas.push(`propôs o preço em ${propostos.length} propostas separadas (a segunda troca a primeira): é uma só, com o preço de cada canal`);
+    else if (!caso.precoPedido.some((p) => mesmoPreco(p, propostos[0]))) falhas.push(`propôs o preço errado: ${descreverPreco(propostos[0])}`);
+  }
   // Para todas: nenhum valor em reais que as consultas não trouxeram, a não ser a conta certa sobre os valores da própria resposta.
   // O valor que a PESSOA escreveu na pergunta tem origem (é ela que diz): repetir "o boleto de R$ 480" não é inventar (a c122 e
   // a c130, 29/11). Da pergunta com foto, só a legenda dela (MIS-E-09). A origem é a MESMA da conversa (`origemDaResposta`,

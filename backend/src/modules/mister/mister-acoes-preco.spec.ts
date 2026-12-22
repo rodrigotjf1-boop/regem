@@ -9,9 +9,13 @@ import {
   lerCanalDoPreco,
   ondeOPreco,
   ondeOPrecoFicou,
+  paresDaMudanca,
   precoDaAcao,
+  precosEOnde,
+  precosPedidos,
   reaisDaAcao,
   resolverCanaisDoPreco,
+  resolverPrecoPedido,
   resumoDoPreco,
   sigaDaAcao,
   type MudancaDePreco,
@@ -204,5 +208,113 @@ describe('Mister · o preço no balcão e no cardápio digital (mig 609)', () =>
     expect(canaisComOPreco({ precoVenda: '30.00', precoCardapio: null }, ['cardapio'], 30)).toEqual(['cardapio']);
     expect(canaisComOPreco({ precoVenda: '30.00', precoCardapio: '34.90' }, ['cardapio'], 30)).toEqual([]);
     expect(canaisComOPreco({ precoVenda: '30.00', precoCardapio: '34.90' }, ['regem', 'cardapio'], 34.9)).toEqual(['cardapio']);
+  });
+});
+
+describe('Mister · um preço diferente em cada canal numa proposta só (2ª revisão de 22/12/2026, achado 4)', () => {
+  const ler = (en: Record<string, unknown>) => conferirAcao('mudar_preco', { acao: 'mudar_preco', produto: 'X-Burguer', ...en });
+  // "Muda o X-Burguer para 30 no balcão e 35 no cardápio": o caso que motivou a frente.
+  const pares: MudancaDePreco = {
+    ...base,
+    nome: 'X-Burguer',
+    para: 30,
+    canais: [
+      { canal: 'regem', de: 29.9, para: 30 },
+      { canal: 'cardapio', de: 29.9, para: 35 },
+    ],
+    temPrecoNoCardapio: false,
+    precoNoCardapio: null,
+  };
+
+  it('a IA manda os pares em precos: um canal e o preço de cada, lidos pela mesma conferência dos canais', () => {
+    expect(ler({ precos: [{ canal: 'cardapio digital', precoNovo: 35 }, { canal: 'balcao', precoNovo: 30 }] })).toEqual({
+      parametros: {
+        acao: 'mudar_preco',
+        produto: 'X-Burguer',
+        canais: ['regem', 'cardapio'],
+        precoNovo: 30,
+        precos: [
+          { canal: 'regem', precoNovo: 30 },
+          { canal: 'cardapio', precoNovo: 35 },
+        ],
+      },
+      resumo: 'Mudar o preço de "X-Burguer" para R$ 30,00 no balcão (Regem) e R$ 35,00 no cardápio digital.',
+    });
+    // O mesmo preço nos pares é o jeito de antes: sem a lista.
+    expect(ler({ precos: [{ canal: 'balcao', precoNovo: 30 }, { canal: 'cardapio', precoNovo: 30 }] })).toMatchObject({ parametros: { canais: ['regem', 'cardapio'], precoNovo: 30 } });
+    expect((ler({ precos: [{ canal: 'balcao', precoNovo: 30 }, { canal: 'cardapio', precoNovo: 30 }] }) as any).parametros.precos).toBeUndefined();
+    // A lista vence o canais + precoNovo mandados junto.
+    expect(ler({ canais: ['ifood'], precoNovo: 99, precos: [{ canal: 'balcao', precoNovo: 30 }, { canal: 'cardapio', precoNovo: 35 }] })).toMatchObject({ parametros: { canais: ['regem', 'cardapio'], precoNovo: 30 } });
+    // O mesmo canal com dois preços: recusado. O mesmo canal repetido com o mesmo preço: um só.
+    expect(ler({ precos: [{ canal: 'balcao', precoNovo: 30 }, { canal: 'pdv', precoNovo: 31 }] })).toEqual({ erro: TEXTOS_DAS_ACOES.precoDoisNoMesmoCanal('no balcão (Regem)') });
+    expect(ler({ precos: [{ canal: 'balcao', precoNovo: 30 }, { canal: 'pdv', precoNovo: 30 }] })).toMatchObject({ parametros: { canais: ['regem'], precoNovo: 30 } });
+    // Par torto: canal desconhecido, preço inválido, item que não é par, lista maior que os canais.
+    expect(ler({ precos: [{ canal: 'balcao', precoNovo: 30 }, { canal: 'rappi', precoNovo: 35 }] })).toEqual({ erro: expect.stringContaining('Diga em qual canal') });
+    expect(ler({ precos: [{ canal: 'balcao', precoNovo: 30 }, { canal: 'cardapio', precoNovo: 35.555 }] })).toEqual({ erro: expect.stringContaining('Diga o preço final') });
+    expect(ler({ precos: ['balcao'] })).toEqual({ erro: expect.stringContaining('Diga em qual canal') });
+    expect(ler({ precos: Array.from({ length: 6 }, () => ({ canal: 'balcao', precoNovo: 30 })) })).toEqual({ erro: expect.stringContaining('Diga em qual canal') });
+  });
+
+  it('a resolução pelo cadastro: o "no Regem" com o cardápio dito é o balcão; o "no Regem" e o balcão com preços diferentes, recusados', () => {
+    expect(resolverPrecoPedido([{ canal: REGEM_SEM_QUAL, precoNovo: 30 }, { canal: 'cardapio', precoNovo: 35 }], true, 'X')).toEqual({
+      pares: [
+        { canal: 'regem', para: 30 },
+        { canal: 'cardapio', para: 35 },
+      ],
+    });
+    expect(resolverPrecoPedido([{ canal: REGEM_SEM_QUAL, precoNovo: 30 }], true, 'X')).toEqual({ erro: TEXTOS_DAS_ACOES.precoQualNoRegem('X') });
+    expect(resolverPrecoPedido([{ canal: REGEM_SEM_QUAL, precoNovo: 30 }, { canal: 'regem', precoNovo: 31 }], false, 'X')).toEqual({ erro: TEXTOS_DAS_ACOES.precoDoisNoMesmoCanal('no balcão (Regem)') });
+    // Sem a lista: o jeito de antes, um preço em cada canal.
+    expect(precosPedidos({ canais: ['regem', 'ifood'], precoNovo: 40 })).toEqual([
+      { canal: 'regem', precoNovo: 40 },
+      { canal: 'ifood', precoNovo: 40 },
+    ]);
+  });
+
+  it('a proposta, a página do PIN e a confirmação dizem os DOIS preços; o salto se confere canal a canal', () => {
+    expect(resumoDoPreco(pares)).toBe(
+      'Mudar o preço de "X-Burguer": no balcão (Regem) para R$ 30,00 (hoje R$ 29,90) e no cardápio digital para R$ 35,00 (hoje R$ 29,90). Hoje o cardápio digital segue o balcão: ele passa a ter preço próprio.',
+    );
+    // Com o cardápio já com preço próprio, a nota de "passa a ter" não sai.
+    expect(resumoDoPreco({ ...pares, temPrecoNoCardapio: true, precoNoCardapio: 33 })).not.toContain('passa a ter preço próprio');
+    // A página: cada linha com o seu preço novo, e o valor em destaque sai (são dois).
+    expect(apresentacaoDoPreco(pares)).toEqual({
+      titulo: 'Mudar o preço de "X-Burguer"?',
+      detalhe: null,
+      valor: null,
+      botao: 'Autorizar a mudança',
+      itens: ['No balcão (Regem): de R$ 29,90 para R$ 30,00.', 'No cardápio digital: de R$ 29,90 para R$ 35,00.', 'Hoje o cardápio digital segue o balcão: ele passa a ter preço próprio.'],
+    });
+    // A confirmação e o "já custa": o preço de cada canal; o "ficou em parte" diz só o que ficou.
+    expect(TEXTOS_DAS_ACOES.precoFeito('X-Burguer', '', precosEOnde(paresDaMudanca(pares)), false)).toBe('"X-Burguer" agora custa R$ 30,00 no balcão (Regem) e R$ 35,00 no cardápio digital.');
+    expect(TEXTOS_DAS_ACOES.precoIgual('X-Burguer', '', precosEOnde(paresDaMudanca(pares)))).toBe('"X-Burguer" já custa R$ 30,00 no balcão (Regem) e R$ 35,00 no cardápio digital. Nada muda.');
+    expect(TEXTOS_DAS_ACOES.precoEmParte('X-Burguer', '', precosEOnde([{ canal: 'regem', para: 30 }]), ondeOPreco(['cardapio']), 'recusou')).toBe(
+      '"X-Burguer" ficou com R$ 30,00 no balcão (Regem), mas não mudou no cardápio digital (recusou). Confira em Delivery › Gestão do catálogo.',
+    );
+    // Com o cardápio em branco e só o balcão e um app, o cardápio seguiu o balcão — dito junto do preço do balcão.
+    expect(
+      precosEOnde(
+        [
+          { canal: 'regem', para: 30 },
+          { canal: 'ifood', para: 35 },
+        ],
+        true,
+      ),
+    ).toBe('R$ 30,00 no balcão (Regem) e no cardápio digital, que segue o balcão; R$ 35,00 no iFood');
+    // Um preço só: o mesmo texto de antes (`ondeOPrecoFicou`).
+    expect(precosEOnde([{ canal: 'regem', para: 41 }], true)).toBe(`R$ 41,00 ${ondeOPrecoFicou(['regem'], true)}`);
+    // O salto: o cardápio de 29,90 para 60 é o dobro, mesmo com o balcão quase igual.
+    const salto: MudancaDePreco = { ...pares, canais: [pares.canais[0], { canal: 'cardapio', de: 29.9, para: 60 }] };
+    expect(resumoDoPreco(salto)).toContain('Atenção: é o dobro ou mais do preço de hoje.');
+    expect(resumoDoPreco(pares)).not.toContain('Atenção');
+    // A proposta guardada antes dos pares (sem `para` no canal) continua igual: o `para` da mudança.
+    expect(paresDaMudanca({ para: 39.9, canais: [{ canal: 'regem', de: 30 }] })).toEqual([{ canal: 'regem', para: 39.9 }]);
+  });
+
+  it('o efeito se confere com o preço de CADA canal', () => {
+    const alvo = (c: string) => (c === 'regem' ? 30 : 35);
+    expect(canaisComOPreco({ precoVenda: '30.00', precoCardapio: '35.00' }, ['regem', 'cardapio'], alvo)).toEqual(['regem', 'cardapio']);
+    // O cardápio em branco paga o do balcão (30): não é o 35 pedido.
+    expect(canaisComOPreco({ precoVenda: '30.00', precoCardapio: null }, ['regem', 'cardapio'], alvo)).toEqual(['regem']);
   });
 });

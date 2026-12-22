@@ -78,7 +78,12 @@ cópia do "Duplicar" já nasce criada —, Cadastros não muda o preço; (3) a G
   cardápio em branco, é o balcão (e o cardápio segue junto); com preço próprio no cardápio, o Mister pergunta qual dos dois
   antes de propor. A proposta, o PIN e a confirmação são os de sempre; se o cardápio mudou de "segue o balcão" para "preço
   próprio" (ou o contrário) entre a pergunta e o PIN, a confirmação recusa e pede de novo. *(Ajustada na revisão de 22/12:
-  antes, o Mister só mudava o balcão e avisava.)*
+  antes, o Mister só mudava o balcão e avisava.)* Um preço diferente em cada canal ("30 no balcão e 35 no cardápio
+  digital") vai numa proposta SÓ, com um par canal → preço por canal: um link e um PIN, e a proposta, a página do PIN e a
+  confirmação dizem os dois. A releitura entre a pergunta e o PIN vale para cada par. Dois passos de preço do mesmo produto
+  num plano são recusados com a frase de como juntar. *(2ª revisão de 22/12: antes, a segunda proposta trocava a primeira e
+  a resposta prometia as duas.)* A avaliação do Mister confere o canal e o valor que a proposta recebeu (os argumentos da
+  chamada), não as palavras da resposta; o c167 é o caso dos dois preços.
 - **P-11 · O preço do cardápio digital:** maior que zero, até R$ 999.999,99, 2 casas; o zero é recusado ("sairia de graça
   para o cliente: informe o preço ou deixe em branco — vale o do balcão"). Conferido no servidor: no DTO, no serviço e
   na restrição do banco.

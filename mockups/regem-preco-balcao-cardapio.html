@@ -436,7 +436,7 @@ legend{font-family:var(--display);font-weight:700;font-size:14px;padding:0 4px}
           <li><b>P-7 · Gestão do catálogo › Produtos e preços</b>: a coluna "Regem" mostra DOIS preços com rótulo — "Balcão" e "Cardápio digital" —, cada um com o lápis; o cardápio em branco mostra "igual ao balcão" e o lápis aceita branco. A pausa do Regem continua UMA (decisão 12), no chip embaixo dos dois — por isso não viraram duas colunas. A gaveta de editar ganha os dois campos e o "Ao salvar" diz cada um. <span class="rec">recomendada</span></li>
           <li><b>P-8 · iFood, 99, GoGeM, RegeMBoard e Farol não mudam</b>: o totem segue o balcão; a 99 sem preço próprio segue mandando o do balcão no "Exportar catálogo"; o Farol não lê preço (<code>docs/integracao-farol.md</code> §4: nada muda). <span class="rec">recomendada</span></li>
           <li><b>P-9 · O vale do cashback por pontos</b> vale o preço do cardápio digital (é no cardápio que ele é usado). <span class="rec">recomendada</span></li>
-          <li><b>P-10 · O Mister</b>: "mudar o preço" ganha o canal do cardápio digital, ao lado do balcão, do iFood e da 99; "no Regem" sem dizer qual = o balcão quando o cardápio está em branco (ele segue junto) e, com preço próprio no cardápio, o Mister pergunta qual dos dois antes de propor. A proposta, o PIN e a confirmação não mudam. <span class="rec">recomendada</span> <i>(ajustada na revisão de 22/12: antes, só o balcão, com um aviso)</i></li>
+          <li><b>P-10 · O Mister</b>: "mudar o preço" ganha o canal do cardápio digital, ao lado do balcão, do iFood e da 99; "no Regem" sem dizer qual = o balcão quando o cardápio está em branco (ele segue junto) e, com preço próprio no cardápio, o Mister pergunta qual dos dois antes de propor. A proposta, o PIN e a confirmação não mudam. Um preço diferente em cada canal ("30 no balcão e 35 no cardápio digital") vai numa proposta só, com os dois pares: um link, um PIN, e a confirmação diz os dois. <span class="rec">recomendada</span> <i>(ajustada na revisão de 22/12: antes, só o balcão, com um aviso; e na 2ª revisão: antes, a segunda proposta trocava a primeira)</i></li>
           <li><b>P-11 · O preço do cardápio digital</b>: maior que zero, até R$ 999.999,99, 2 casas; o zero é recusado ("sairia de graça para o cliente: informe o preço ou deixe em branco — vale o do balcão"). Conferido no servidor (DTO, serviço e restrição no banco). <span class="rec">recomendada</span></li>
         </ol>
 
@@ -462,7 +462,6 @@ legend{font-family:var(--display);font-weight:700;font-size:14px;padding:0 4px}
         <h3>Fica de fora (para depois)</h3>
         <ul>
           <li>Complementos e opções com dois preços.</li>
-          <li>O Mister mudar o preço do cardápio digital pela conversa (um canal próprio na ação "mudar preço").</li>
         </ul>
       </div>
     </section>

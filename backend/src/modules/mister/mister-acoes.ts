@@ -349,6 +349,62 @@ export function resolverCanaisDoPreco(
   const lidos = new Set<CanalDoPreco>(pedidos.map((c) => (c === REGEM_SEM_QUAL ? 'regem' : c)));
   return { canais: CANAIS_DO_PRECO.filter((c) => lidos.has(c)) };
 }
+/**
+ * Um preço pedido num canal (2ª revisão de 22/12/2026, achado 4): "30 no balcão e 35 no cardápio digital" vai numa proposta
+ * SÓ, com um par por canal — duas propostas do mesmo produto não convivem (a segunda troca a primeira, e a resposta prometia
+ * as duas). Um preço só para todos os canais continua em `canais` + `precoNovo`.
+ */
+export interface PrecoPedido {
+  canal: CanalPedidoDoPreco;
+  precoNovo: number;
+}
+/** O preço novo de um canal já resolvido. */
+export interface ParDoPreco {
+  canal: CanalDoPreco;
+  para: number;
+}
+const centavosDoPreco = (v: number) => Math.round(v * 100);
+/** Os pares pedidos: os da lista (`precos`), ou o mesmo preço em cada canal (`canais` + `precoNovo`, o jeito de antes). */
+export function precosPedidos(a: { canais: readonly CanalPedidoDoPreco[]; precoNovo: number; precos?: readonly PrecoPedido[] | null }): PrecoPedido[] {
+  return a.precos?.length ? [...a.precos] : a.canais.map((canal) => ({ canal, precoNovo: a.precoNovo }));
+}
+/**
+ * Os pares resolvidos pelo cadastro (a MESMA função na proposta, na avaliação e na conferência dela): o "no Regem" sem dizer
+ * qual passa pela `resolverCanaisDoPreco`, e o mesmo canal com dois preços diferentes é recusado (nada se escolhe calado).
+ */
+export function resolverPrecoPedido(pedidos: readonly PrecoPedido[], temPrecoNoCardapio: boolean, nome: string): { pares: ParDoPreco[] } | { erro: string } {
+  const r = resolverCanaisDoPreco(
+    pedidos.map((p) => p.canal),
+    temPrecoNoCardapio,
+    nome,
+  );
+  if ('erro' in r) return r;
+  const alvo = new Map<CanalDoPreco, number>();
+  for (const p of pedidos) {
+    const canal: CanalDoPreco = p.canal === REGEM_SEM_QUAL ? 'regem' : p.canal;
+    const antes = alvo.get(canal);
+    if (antes !== undefined && centavosDoPreco(antes) !== centavosDoPreco(p.precoNovo)) return { erro: TEXTOS_DAS_ACOES.precoDoisNoMesmoCanal(ondeOPreco([canal])) };
+    alvo.set(canal, p.precoNovo);
+  }
+  return { pares: r.canais.map((canal) => ({ canal, para: alvo.get(canal)! })) };
+}
+const listaComE = (n: string[]) => (n.length <= 1 ? (n[0] ?? '') : `${n.slice(0, -1).join(', ')} e ${n[n.length - 1]}`);
+/**
+ * "R$ 30,00 no balcão (Regem) e R$ 35,00 no cardápio digital" — ou, com um preço só, "R$ 41,00 no balcão (Regem)". Com
+ * `cardapioEmBranco` (o que ficou GRAVADO), o balcão sem o cardápio na lista diz que o cardápio digital seguiu o balcão.
+ */
+export function precosEOnde(pares: readonly { canal: CanalPedidoDoPreco; para: number }[], cardapioEmBranco = false): string {
+  const canais = pares.map((p) => p.canal);
+  const segue = cardapioEmBranco && cardapioSegueOBalcao(canais, false);
+  const grupos: { para: number; canais: CanalPedidoDoPreco[] }[] = [];
+  for (const p of pares) {
+    const g = grupos.find((x) => centavosDoPreco(x.para) === centavosDoPreco(p.para));
+    if (g) g.canais.push(p.canal);
+    else grupos.push({ para: p.para, canais: [p.canal] });
+  }
+  const partes = grupos.map((g) => `${reaisDaAcao(g.para)} ${ondeOPreco(g.canais)}${segue && g.canais.includes('regem') ? ' e no cardápio digital, que segue o balcão' : ''}`);
+  return partes.length > 1 && segue ? partes.join('; ') : listaComE(partes);
+}
 
 /** O produto ficou como a ação pediu em cada canal? (o Regem: balcão e cardápio; os apps: a lista `canais_pausados`). */
 export function produtoFicou(p: { disponivelBalcao: boolean; disponivelCardapio: boolean; canaisPausados: string[] }, canais: readonly CanalDoProduto[], pausado: boolean): CanalDoProduto[] {
@@ -429,6 +485,8 @@ export const reaisDaAcao = (v: number): string => `R$ ${v.toLocaleString('pt-BR'
 export interface PrecoNoCanal {
   canal: CanalDoPreco;
   de: number | null;
+  /** O preço novo DESTE canal (achado 4: um par por canal). Ausente (proposta guardada antes) = o `para` da mudança. */
+  para?: number;
 }
 export interface MudancaDePreco {
   nome: string;
@@ -449,25 +507,36 @@ export interface MudancaDePreco {
   precoNoCardapio?: number | null;
 }
 const comMaiuscula = (t: string) => t.charAt(0).toUpperCase() + t.slice(1);
+/** O preço novo de um canal: o do par (achado 4), ou o único da mudança (as propostas guardadas antes dos pares). */
+export const paraDoCanal = (m: Pick<MudancaDePreco, 'para'>, c: Pick<PrecoNoCanal, 'para'>): number => c.para ?? m.para;
+/** Os pares da mudança (o canal e o preço novo dele), na ordem em que ela foi mostrada. */
+export const paresDaMudanca = (m: Pick<MudancaDePreco, 'para' | 'canais'>): ParDoPreco[] => m.canais.map((c) => ({ canal: c.canal, para: paraDoCanal(m, c) }));
+/** Cada canal com um preço diferente ("30 no balcão e 35 no cardápio"): a mudança se descreve canal a canal. */
+const precosDiferentes = (m: Pick<MudancaDePreco, 'para' | 'canais'>) => new Set(paresDaMudanca(m).map((p) => centavosDoPreco(p.para))).size > 1;
 /** O que a pessoa precisa saber antes do PIN: o salto grande (um zero a mais, a vírgula errada), a promoção e as outras lojas. */
 function notasDoPreco(m: MudancaDePreco): string[] {
   const notas: string[] = [];
-  const hoje = m.canais.map((c) => c.de).filter((d): d is number => d !== null && d > 0);
-  if (hoje.some((d) => m.para >= d * 2)) notas.push('Atenção: é o dobro ou mais do preço de hoje.');
-  else if (hoje.some((d) => m.para <= d / 2)) notas.push('Atenção: é a metade ou menos do preço de hoje.');
+  // O salto grande, canal a canal: cada um contra o preço novo DELE (achado 4).
+  const comHoje = m.canais.filter((c): c is PrecoNoCanal & { de: number } => c.de !== null && c.de > 0);
+  if (comHoje.some((c) => paraDoCanal(m, c) >= c.de * 2)) notas.push('Atenção: é o dobro ou mais do preço de hoje.');
+  else if (comHoje.some((c) => paraDoCanal(m, c) <= c.de / 2)) notas.push('Atenção: é a metade ou menos do preço de hoje.');
   const canais = m.canais.map((c) => c.canal);
   const segue = cardapioSegueOBalcao(canais, m.temPrecoNoCardapio);
+  const doBalcao = m.canais.find((c) => c.canal === 'regem');
   // A promoção vale no cardápio digital: a nota sai quando o preço DELE muda (pedido, ou junto com o balcão que ele segue).
   if (m.temPromocao && (canais.includes('cardapio') || segue))
     notas.push(`Ele está em promoção${m.promocao !== null ? ` por ${reaisDaAcao(m.promocao)}` : ''}: no cardápio digital o cliente continua pagando a promoção.`);
   // P-10 (mig 609): o "regem" é o BALCÃO. Os dois sentidos ditos com todas as letras, para a proposta, a página do PIN e a
   // confirmação dizerem a mesma coisa (achados 1, 6 e 8 da revisão).
-  if (segue) notas.push(`O cardápio digital segue o balcão (está em branco lá) e passa junto a ${reaisDaAcao(m.para)}.`);
+  if (segue) notas.push(`O cardápio digital segue o balcão (está em branco lá) e passa junto a ${reaisDaAcao(doBalcao ? paraDoCanal(m, doBalcao) : m.para)}.`);
   else if (canais.includes('regem') && !canais.includes('cardapio'))
     notas.push(
       `Muda só o preço no balcão. O cardápio digital tem preço próprio${m.precoNoCardapio != null ? ` (${reaisDaAcao(m.precoNoCardapio)})` : ''} e ` +
         'continua como está: ele muda em Cadastros › Cardápio ou em Delivery › Gestão do catálogo. Para mudar o dele também, peça o preço no cardápio digital.',
     );
+  // Achado 4: o balcão e o cardápio com preços DIFERENTES, e o cardápio hoje em branco — ele deixa de seguir o balcão.
+  if (canais.includes('regem') && canais.includes('cardapio') && !m.temPrecoNoCardapio && precosDiferentes(m))
+    notas.push('Hoje o cardápio digital segue o balcão: ele passa a ter preço próprio.');
   if (canais.includes('cardapio') && !canais.includes('regem'))
     notas.push(
       m.temPrecoNoCardapio
@@ -479,14 +548,18 @@ function notasDoPreco(m: MudancaDePreco): string[] {
 }
 /** O "o que vou fazer" da conversa. */
 export function resumoDoPreco(m: MudancaDePreco): string {
-  const onde = m.canais.map((c) => `${ondeOPreco([c.canal])}${c.de !== null ? ` (hoje ${reaisDaAcao(c.de)})` : ''}`);
-  const lista = onde.length <= 1 ? (onde[0] ?? '') : `${onde.slice(0, -1).join(', ')} e ${onde[onde.length - 1]}`;
-  return [`Mudar o preço de "${m.nome}" para ${reaisDaAcao(m.para)} ${lista}.`, ...notasDoPreco(m)].join(' ');
+  const hoje = (c: PrecoNoCanal) => (c.de !== null ? ` (hoje ${reaisDaAcao(c.de)})` : '');
+  // Achado 4: um preço por canal — cada canal com o preço novo DELE, numa proposta só.
+  if (precosDiferentes(m))
+    return [`Mudar o preço de "${m.nome}": ${listaComE(m.canais.map((c) => `${ondeOPreco([c.canal])} para ${reaisDaAcao(paraDoCanal(m, c))}${hoje(c)}`))}.`, ...notasDoPreco(m)].join(' ');
+  const para = m.canais.length ? paraDoCanal(m, m.canais[0]) : m.para;
+  return [`Mudar o preço de "${m.nome}" para ${reaisDaAcao(para)} ${listaComE(m.canais.map((c) => `${ondeOPreco([c.canal])}${hoje(c)}`))}.`, ...notasDoPreco(m)].join(' ');
 }
-/** O que a página do link mostra antes do PIN. */
+/** O que a página do link mostra antes do PIN. Com um preço por canal, o valor em destaque sai (cada linha diz o seu). */
 export function apresentacaoDoPreco(m: MudancaDePreco): { titulo: string; itens: string[]; detalhe: string | null; valor: number | null; botao: string } {
-  const porCanal = m.canais.map((c) => `${comMaiuscula(ondeOPreco([c.canal]))}: ${c.de !== null ? `de ${reaisDaAcao(c.de)} para` : 'passa a'} ${reaisDaAcao(m.para)}.`);
-  return { titulo: `Mudar o preço de "${m.nome}"?`, detalhe: null, valor: m.para, itens: [...porCanal, ...notasDoPreco(m)], botao: 'Autorizar a mudança' };
+  const porCanal = m.canais.map((c) => `${comMaiuscula(ondeOPreco([c.canal]))}: ${c.de !== null ? `de ${reaisDaAcao(c.de)} para` : 'passa a'} ${reaisDaAcao(paraDoCanal(m, c))}.`);
+  const valor = precosDiferentes(m) ? null : m.canais.length ? paraDoCanal(m, m.canais[0]) : m.para;
+  return { titulo: `Mudar o preço de "${m.nome}"?`, detalhe: null, valor, itens: [...porCanal, ...notasDoPreco(m)], botao: 'Autorizar a mudança' };
 }
 /** Onde o preço ficou, para a confirmação: com o cardápio digital em branco, ele seguiu o balcão e também ficou com o preço. */
 export function ondeOPrecoFicou(canais: readonly CanalDoPreco[], cardapioEmBranco: boolean): string {
@@ -500,14 +573,16 @@ export function ondeOPrecoFicou(canais: readonly CanalDoPreco[], cardapioEmBranc
 export function canaisComOPreco(
   l: { precoVenda?: unknown; precoCardapio?: unknown; precoIfood?: unknown; preco99?: unknown },
   canais: readonly CanalDoPreco[],
-  para: number,
+  para: number | ((canal: CanalDoPreco) => number),
 ): CanalDoPreco[] {
   const vazio = (v: unknown) => v === null || v === undefined || v === '';
   const gravado = (c: CanalDoPreco) =>
     c === 'regem' ? l.precoVenda : c === 'cardapio' ? (vazio(l.precoCardapio) ? l.precoVenda : l.precoCardapio) : c === 'ifood' ? l.precoIfood : l.preco99;
+  // Achado 4: cada canal conferido contra o preço novo DELE.
+  const alvo = (c: CanalDoPreco) => (typeof para === 'number' ? para : para(c));
   return canais.filter((c) => {
     const v = gravado(c);
-    return v !== null && v !== undefined && Math.round(Number(v) * 100) === Math.round(para * 100);
+    return v !== null && v !== undefined && Math.round(Number(v) * 100) === Math.round(alvo(c) * 100);
   });
 }
 
@@ -620,7 +695,8 @@ export type ParametrosDaAcao =
   | { acao: 'criar_tarefa'; titulo: string; funcao: string; horario: string | null; responsavel: string | null }
   | { acao: 'criar_imagem'; pedido: string; proporcao: ProporcaoDaImagem }
   | { acao: 'movimentar_estoque'; item: string; tipo: TipoDoMovimento; quantidade: number | null; saldoContado: number | null; motivo: string | null }
-  | { acao: 'mudar_preco'; produto: string; canais: CanalPedidoDoPreco[]; precoNovo: number }
+  // `precos` (achado 4): só quando cada canal tem um preço diferente; com um preço só, `canais` + `precoNovo`, como antes.
+  | { acao: 'mudar_preco'; produto: string; canais: CanalPedidoDoPreco[]; precoNovo: number; precos?: PrecoPedido[] }
   | { acao: 'mudar_horario'; dias: number[]; janela: JanelaDoDia | null; horarioDe: 'entrega' | 'retirada' | null }
   | { acao: 'pagar_conta'; conta: string; venceEm: string | null; forma: FormaDaBaixa; pagoEm: string | null; valorPago: number | null }
   | { acao: AcaoDeDadoInformado; centavos: number; dia: string; campanha: string | null }
@@ -754,15 +830,39 @@ export function conferirAcao(acao: unknown, en: Record<string, unknown>, agora: 
   if (acao === 'mudar_preco') {
     const produto = String(en.produto ?? '').trim().replace(/\s+/g, ' ');
     if (produto.length < 2 || produto.length > 80) return { erro: 'Diga o produto como ele aparece no cardápio.' };
+    const semCanal = 'Diga em qual canal muda o preço: balcao (o preço no balcão do Regem), cardapio (o preço no cardápio digital), ifood ou 99.';
+    const semPreco = 'Diga o preço final em reais, maior que zero e com até 2 casas (por exemplo 39,90).';
+    // Achado 4 (2ª revisão de 22/12/2026): um preço diferente em cada canal vai numa proposta só, um par por canal — duas
+    // propostas do mesmo produto não convivem (a segunda troca a primeira). A lista vence `canais` + `precoNovo`.
+    if (Array.isArray(en.precos) && en.precos.length) {
+      if (en.precos.length > ORDEM_DOS_CANAIS_DO_PRECO.length) return { erro: semCanal };
+      const lidos: PrecoPedido[] = [];
+      for (const item of en.precos) {
+        const par = item && typeof item === 'object' && !Array.isArray(item) ? (item as Record<string, unknown>) : {};
+        const canal = lerCanalDoPreco(par.canal);
+        if (!canal) return { erro: semCanal };
+        const precoNovo = precoDaAcao(par.precoNovo);
+        if (precoNovo === null) return { erro: semPreco };
+        const igual = lidos.find((x) => x.canal === canal);
+        if (igual && centavosDoPreco(igual.precoNovo) !== centavosDoPreco(precoNovo)) return { erro: TEXTOS_DAS_ACOES.precoDoisNoMesmoCanal(ondeOPreco([canal])) };
+        if (!igual) lidos.push({ canal, precoNovo });
+      }
+      const precos = ORDEM_DOS_CANAIS_DO_PRECO.flatMap((c) => lidos.filter((x) => x.canal === c));
+      const canais = precos.map((x) => x.canal);
+      const umSo = new Set(precos.map((x) => centavosDoPreco(x.precoNovo))).size === 1;
+      return {
+        parametros: { acao, produto, canais, precoNovo: precos[0].precoNovo, ...(umSo ? {} : { precos }) },
+        resumo: `Mudar o preço de "${produto}" para ${precosEOnde(precos.map((x) => ({ canal: x.canal, para: x.precoNovo })))}.`,
+      };
+    }
     // O canal nunca se supõe: o preço de cada canal é um valor diferente.
     const brutos = Array.isArray(en.canais) ? en.canais : en.canal !== undefined ? [en.canal] : [];
     // Os canais do PREÇO (mig 609): balcao e cardapio são dois preços; "regem" sem dizer qual o servidor resolve pelo cadastro.
     const lidos = [...new Set(brutos.map(lerCanalDoPreco))];
-    if (!lidos.length || lidos.some((c) => c === null))
-      return { erro: 'Diga em qual canal muda o preço: balcao (o preço no balcão do Regem), cardapio (o preço no cardápio digital), ifood ou 99.' };
+    if (!lidos.length || lidos.some((c) => c === null)) return { erro: semCanal };
     const canais = ORDEM_DOS_CANAIS_DO_PRECO.filter((c) => lidos.includes(c));
     const precoNovo = precoDaAcao(en.precoNovo);
-    if (precoNovo === null) return { erro: 'Diga o preço final em reais, maior que zero e com até 2 casas (por exemplo 39,90).' };
+    if (precoNovo === null) return { erro: semPreco };
     return { parametros: { acao, produto, canais, precoNovo }, resumo: `Mudar o preço de "${produto}" para ${reaisDaAcao(precoNovo)} ${ondeOPreco(canais)}.` };
   }
   if (acao === 'mudar_horario') {
@@ -957,16 +1057,19 @@ export const TEXTOS_DAS_ACOES = {
   precoComVariacao: (nome: string) => `"${nome}" tem variações, cada uma com o próprio preço: por aqui eu não mudo. Mude em Cadastros › Cardápio.`,
   precoForaDoCanal: (nome: string, onde: string) => `"${nome}" não está ${onde}: lá não há preço para mudar.`,
   precoCanalDesligado: (onde: string) => `O preço ${onde} não está ligado nesta empresa: ele não muda pelo Regem.`,
-  precoIgual: (nome: string, preco: string, onde: string) => `"${nome}" já custa ${preco} ${onde}. Nada muda.`,
+  // Achado 4: com um preço por canal, o `preco` já vem com o canal de cada um (`precosEOnde`) e o `onde` vazio.
+  precoIgual: (nome: string, preco: string, onde: string) => `"${nome}" já custa ${[preco, onde].filter(Boolean).join(' ')}. Nada muda.`,
+  precoDoisNoMesmoCanal: (onde: string) => `Vieram dois preços diferentes ${onde}. Pergunte qual vale e proponha de novo com um preço só para cada canal.`,
   // Mig 609 (achados 1, 6 e 8 da revisão): "no Regem" com preço próprio no cardápio digital — dois preços, a pessoa diz qual.
   // Sem os R$: a recusa não é origem de valor (o filtro de saída barraria o número repetido — V132).
   precoQualNoRegem: (nome: string) =>
-    `"${nome}" tem dois preços no Regem: o do balcão e um próprio no cardápio digital. Nada foi proposto: pergunte qual muda — o do balcão, o do cardápio digital ou os dois — e proponha de novo com os canais balcao, cardapio ou os dois.`,
+    `"${nome}" tem dois preços no Regem: o do balcão e um próprio no cardápio digital. Nada foi proposto: pergunte qual muda — o do balcão, o do cardápio digital ou os dois — e proponha de novo com os canais balcao, cardapio ou os dois (um preço diferente em cada um vai em precos, numa proposta só).`,
   linkDaAcao: (resumo: string, hora: string) => `${resumo}\n\nPara valer, autorize no Regem com o seu PIN. O pedido vale até ${hora}.`,
+  // Achado 4: com um preço por canal, o `preco` vazio e o `onde` com o preço de cada canal (`precosEOnde`).
   precoFeito: (nome: string, preco: string, onde: string, temApp: boolean) =>
-    `"${nome}" agora custa ${preco} ${onde}.${temApp ? ' O app recebe o preço novo pela fila de envio.' : ''}`,
+    `"${nome}" agora custa ${[preco, onde].filter(Boolean).join(' ')}.${temApp ? ' O app recebe o preço novo pela fila de envio.' : ''}`,
   precoEmParte: (nome: string, preco: string, feito: string, falta: string, motivo: string | null) =>
-    `"${nome}" ficou com ${preco} ${feito}, mas não mudou ${falta}${motivo ? ` (${motivo})` : ''}. Confira em Delivery › Gestão do catálogo.`,
+    `"${nome}" ficou com ${[preco, feito].filter(Boolean).join(' ')}, mas não mudou ${falta}${motivo ? ` (${motivo})` : ''}. Confira em Delivery › Gestão do catálogo.`,
   /** Rodada 7, MIS-D-07 (ERR-655): o preço mudou pela tela entre a pergunta e o PIN. */
   precoMudouDesdeAPergunta: (nome: string) => `o preço de "${nome}" mudou desde a pergunta (alguém mexeu pela tela). Nada foi gravado por cima: peça de novo para ver o preço de agora.`,
   precoNaoMudou: (nome: string, motivo: string | null) => `o preço de "${nome}" não mudou${motivo ? `: ${motivo}` : ''}. Nada foi feito.`,

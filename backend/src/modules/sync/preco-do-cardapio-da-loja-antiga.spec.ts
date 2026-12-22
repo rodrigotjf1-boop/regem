@@ -24,11 +24,11 @@ descrever('preço do cardápio digital da variação × envio da loja sem a mig 
   const produto = async (nome: string) =>
     (await q(`insert into produto (tenant_id, nome, tipo, unidade_medida, preco_venda) values ($1, $2, 'simples', 'un', 30) returning id`, [T, nome]))[0]
       .id as string;
-  const variacao = async (produtoId: string, nome: string, cardapio: number | null, codigo: string | null = null) =>
+  const variacao = async (produtoId: string, nome: string, cardapio: number | null, codigo: string | null = null, atributos: object = {}) =>
     (
       await q(
-        `insert into produto_variacao (tenant_id, produto_id, nome, codigo, preco_venda, preco_cardapio) values ($1, $2, $3, $4, 32, $5) returning id`,
-        [T, produtoId, nome, codigo, cardapio],
+        `insert into produto_variacao (tenant_id, produto_id, nome, codigo, preco_venda, preco_cardapio, atributos) values ($1, $2, $3, $4, 32, $5, $6) returning id`,
+        [T, produtoId, nome, codigo, cardapio, JSON.stringify(atributos)],
       )
     )[0].id as string;
   /** A linha como o servidor da loja ANTIGO manda (`select *` sem a coluna da 609). */
@@ -43,7 +43,14 @@ descrever('preço do cardápio digital da variação × envio da loja sem a mig 
     return semAColuna({ ...l, deleted_at: quando.toISOString(), updated_at: new Date(quando.getTime() + 1000).toISOString() });
   };
   /** A variação nova que a loja criou no instante `quando`, sem a coluna. */
-  const novaDaLoja = (produtoId: string, nome: string, quando: Date, codigo: string | null = null): Record<string, unknown> =>
+  const novaDaLoja = (
+    produtoId: string,
+    nome: string,
+    quando: Date,
+    codigo: string | null = null,
+    atributos: object = {},
+    apagadaEm: Date | null = null,
+  ): Record<string, unknown> =>
     semAColuna({
       id: randomUUID(),
       tenant_id: T,
@@ -52,12 +59,13 @@ descrever('preço do cardápio digital da variação × envio da loja sem a mig 
       codigo,
       preco_venda: '32',
       fator_ficha: '1',
-      atributos: {},
+      atributos,
       ativo: true,
       created_at: quando.toISOString(),
-      updated_at: new Date(quando.getTime() + 1000).toISOString(),
-      deleted_at: null,
+      updated_at: new Date((apagadaEm ?? quando).getTime() + 1000).toISOString(),
+      deleted_at: apagadaEm ? apagadaEm.toISOString() : null,
     });
+  const minutos = (n: number) => n * 60_000;
   const cardapioDe = async (id: string) => {
     const [l] = await q('select preco_cardapio::float as c from produto_variacao where id = $1', [id]);
     return l ? l.c : undefined;
@@ -128,6 +136,68 @@ descrever('preço do cardápio digital da variação × envio da loja sem a mig 
     const l = JSON.parse(JSON.stringify((await q('select * from produto_variacao where id = $1', [viva]))[0]));
     await push([semAColuna({ ...l, preco_venda: '33', updated_at: new Date(Date.now() + 5000).toISOString() })]);
     expect(await cardapioDe(viva)).toBeNull();
+  });
+
+  it('a antecessora IMEDIATA em branco vence: a nova fica em branco, nunca volta um preço mais antigo (2ª revisão, achado 1)', async () => {
+    const p = await produto('X-Burguer G');
+    const agora = new Date();
+    // 12:00 — a loja recriou: a V0 (R$ 36) foi apagada; 12:03 — o dono deixou em branco o da V1 na nuvem.
+    const v0 = await variacao(p, 'Duplo', 36);
+    await q(`update produto_variacao set deleted_at = $2 where id = $1`, [v0, new Date(agora.getTime() - minutos(5)).toISOString()]);
+    const v1 = await variacao(p, 'Duplo', null);
+    // 12:05 — a loja recria de novo: a V1 (em branco) sobe apagada e nasce a V2.
+    const v2 = novaDaLoja(p, 'Duplo', agora);
+    await push([await apagadaPelaLoja(v1, agora), v2]);
+    expect(await cardapioDe(String(v2.id))).toBeNull();
+    // A V1 ainda viva aqui (a exclusão dela não subiu): também é ela a antecessora.
+    const p2 = await produto('X-Burguer G2');
+    const velha = await variacao(p2, 'Duplo', 36);
+    await q(`update produto_variacao set deleted_at = $2 where id = $1`, [velha, new Date(agora.getTime() - minutos(3)).toISOString()]);
+    await variacao(p2, 'Duplo', null);
+    const nova = novaDaLoja(p2, 'Duplo', agora);
+    await push([nova]);
+    expect(await cardapioDe(String(nova.id))).toBeNull();
+  });
+
+  it('dois salvamentos sem internet, com mais de 10 min entre eles: a do meio chega apagada e herda, e a final herda dela (achado 2)', async () => {
+    const p = await produto('X-Burguer H');
+    const v1 = await variacao(p, 'Duplo', 36);
+    const t1 = new Date(Date.now() - minutos(60)); // 19:10 — a 1ª edição: a V1 sai, nasce a V2
+    const t2 = new Date(t1.getTime() + minutos(30)); // 19:40 — a 2ª edição: a V2 sai, nasce a V3
+    const v2 = novaDaLoja(p, 'Duplo', t1, null, {}, t2);
+    const v3 = novaDaLoja(p, 'Duplo', t2);
+    // A internet volta: o estado final de cada linha, num envio só (a V3 antes da V2, para a ordem do lote não contar).
+    await push([await apagadaPelaLoja(v1, t1), v3, v2]);
+    expect(await cardapioDe(String(v2.id))).toBe(36);
+    expect(await cardapioDe(String(v3.id))).toBe(36);
+    // A cadeia também entre envios: a 3ª edição chega depois, sozinha.
+    const t3 = new Date(t2.getTime() + minutos(15));
+    const v4 = novaDaLoja(p, 'Duplo', t3);
+    const v3Apagada = semAColuna({ ...v3, deleted_at: t3.toISOString(), updated_at: new Date(t3.getTime() + 1000).toISOString() });
+    await push([v3Apagada, v4]);
+    expect(await cardapioDe(String(v4.id))).toBe(36);
+  });
+
+  it('duas variações de MESMO nome: cada nova herda da sua, pelo código e, sem código, pelos atributos (achado 3)', async () => {
+    const agora = new Date();
+    // Pelo código (SKU).
+    const p = await produto('Camiseta');
+    const vp = await variacao(p, 'Camiseta', 50, 'CAM-P', { tamanho: 'P' });
+    const vg = await variacao(p, 'Camiseta', 60, 'CAM-G', { tamanho: 'G' });
+    const np = novaDaLoja(p, 'Camiseta', agora, 'CAM-P', { tamanho: 'P' });
+    const ng = novaDaLoja(p, 'Camiseta', agora, 'CAM-G', { tamanho: 'G' });
+    await push([await apagadaPelaLoja(vp, agora), await apagadaPelaLoja(vg, agora), ng, np]);
+    expect(await cardapioDe(String(np.id))).toBe(50);
+    expect(await cardapioDe(String(ng.id))).toBe(60);
+    // Sem código: pelos atributos da grade.
+    const z = await produto('Pizza');
+    const m = await variacao(z, 'Pizza', 45, null, { tamanho: 'M' });
+    const g = await variacao(z, 'Pizza', 55, null, { tamanho: 'G' });
+    const nm = novaDaLoja(z, 'Pizza', agora, null, { tamanho: 'M' });
+    const ngz = novaDaLoja(z, 'Pizza', agora, null, { tamanho: 'G' });
+    await push([await apagadaPelaLoja(m, agora), await apagadaPelaLoja(g, agora), ngz, nm]);
+    expect(await cardapioDe(String(nm.id))).toBe(45);
+    expect(await cardapioDe(String(ngz.id))).toBe(55);
   });
 
   it('não herda de outro produto, nem da variação apagada muito antes (fora dos 10 minutos)', async () => {

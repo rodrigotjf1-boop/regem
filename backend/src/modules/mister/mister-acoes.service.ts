@@ -59,11 +59,13 @@ import {
   reaisDaAcao,
   canaisComOPreco,
   ondeOPreco,
-  ondeOPrecoFicou,
-  resolverCanaisDoPreco,
+  precosEOnde,
+  precosPedidos,
+  resolverPrecoPedido,
   type CanalDoPreco,
   type CanalPedidoDoPreco,
   type MudancaDePreco,
+  type PrecoPedido,
   resumoDoHorario,
   type MudancaDeHorario,
   linhaDaConta,
@@ -374,13 +376,17 @@ export class MisterAcoesService implements OnModuleInit {
         alvo = `${it.id}:${c.parametros.tipo}:${c.parametros.quantidade ?? c.parametros.saldoContado}`;
       }
       if (c.parametros.acao === 'mudar_preco') {
-        // Lote 8: uma proposta por produto. Pedir outro preço troca a anterior, e o link dela para de valer.
+        // Lote 8: uma proposta por produto. Pedir outro preço troca a anterior, e o link dela para de valer — por isso o preço
+        // diferente em cada canal vem numa proposta só, um par por canal (2ª revisão de 22/12/2026, achado 4).
         const m = await this.prepararPreco(e, c.parametros, e.lojaUnica && !loja.atual ? null : lojas);
         if ('erro' in m) return recusa(m.erro);
         unidadeId = m.unidadeId ?? unidadeId;
         parametros.produtoId = m.id;
-        // Os canais já resolvidos pelo cadastro (o "no Regem" sem dizer qual vira o balcão — mig 609): o que o PIN autoriza.
+        // Os canais já resolvidos pelo cadastro (o "no Regem" sem dizer qual vira o balcão — mig 609), cada um com o preço novo
+        // dele: o que o PIN autoriza é a `mudanca` inteira, par a par.
         parametros.canais = m.mudanca.canais.map((x) => x.canal);
+        parametros.precoNovo = m.mudanca.para;
+        if (c.parametros.precos?.length) parametros.precos = m.mudanca.canais.map((x) => ({ canal: x.canal, precoNovo: x.para ?? m.mudanca.para }));
         parametros.mudanca = m.mudanca;
         resumo = resumoDoPreco(m.mudanca);
         alvo = m.id;
@@ -2101,7 +2107,7 @@ export class MisterAcoesService implements OnModuleInit {
    */
   private async prepararPreco(
     e: EscopoDoMister,
-    a: { produto: string; canais: CanalPedidoDoPreco[]; precoNovo: number },
+    a: { produto: string; canais: CanalPedidoDoPreco[]; precoNovo: number; precos?: PrecoPedido[] },
     lojas: string[] | null,
   ): Promise<{ id: string; unidadeId: string | null; mudanca: MudancaDePreco } | { erro: string }> {
     const pr = await this.acharProduto(e.tenantId, a.produto, lojas);
@@ -2120,9 +2126,12 @@ export class MisterAcoesService implements OnModuleInit {
     // Mig 609 (achados 1, 6 e 8 da revisão): o "no Regem" sem dizer qual se resolve AQUI, pelo cadastro — com o cardápio digital
     // em branco é o balcão (e o cardápio segue junto); com preço próprio no cardápio, nada é proposto e a IA pergunta qual.
     const temPrecoNoCardapio = l.precoCardapio !== null && l.precoCardapio !== undefined;
-    const resolvido = resolverCanaisDoPreco(a.canais, temPrecoNoCardapio, pr.nome);
+    // Achado 4 (2ª revisão): os pares — um preço por canal, numa proposta só — pela MESMA resolução da avaliação.
+    const resolvido = resolverPrecoPedido(precosPedidos(a), temPrecoNoCardapio, pr.nome);
     if ('erro' in resolvido) return resolvido;
-    const canais = resolvido.canais;
+    const pares = resolvido.pares;
+    const canais = pares.map((x) => x.canal);
+    const paraDe = (c: CanalDoPreco) => pares.find((x) => x.canal === c)!.para;
     if (canais.includes('ifood')) {
       if (!(await ifoodPeloOrzuniLigado(this.db, e.tenantId))) return { erro: TEXTOS_DAS_ACOES.precoCanalDesligado('no iFood') };
       if (!pr.noIfood) return { erro: TEXTOS_DAS_ACOES.precoForaDoCanal(pr.nome, 'no iFood') };
@@ -2137,15 +2146,14 @@ export class MisterAcoesService implements OnModuleInit {
       return v === null || v === undefined ? null : Number(v);
     };
     // Com o PIN da sessão vencido, o preço de hoje não aparece: nem na pergunta, nem na recusa de "já custa isso".
-    if (e.verValores && canaisComOPreco(l, canais, a.precoNovo).length === canais.length)
-      return { erro: TEXTOS_DAS_ACOES.precoIgual(pr.nome, reaisDaAcao(a.precoNovo), ondeOPreco(canais)) };
+    if (e.verValores && canaisComOPreco(l, canais, paraDe).length === canais.length) return { erro: TEXTOS_DAS_ACOES.precoIgual(pr.nome, '', precosEOnde(pares)) };
     return {
       id: pr.id,
       unidadeId: l.unidadeId ?? null,
       mudanca: {
         nome: pr.nome,
-        para: a.precoNovo,
-        canais: canais.map((canal) => ({ canal, de: e.verValores ? hoje(canal) : null })),
+        para: pares[0].para,
+        canais: pares.map(({ canal, para }) => ({ canal, de: e.verValores ? hoje(canal) : null, para })),
         temPromocao: l.promocao !== null && l.promocao !== undefined,
         promocao: e.verValores && l.promocao !== null && l.promocao !== undefined ? Number(l.promocao) : null,
         todasAsLojas: !l.unidadeId && Number(l.quantasLojas) > 1,
@@ -2162,11 +2170,19 @@ export class MisterAcoesService implements OnModuleInit {
    */
   private async aplicarPreco(
     p: { tenantId: string },
-    a: { produto: string; canais: CanalDoPreco[]; precoNovo: number; produtoId?: string; mudanca?: MudancaDePreco },
+    a: { produto: string; canais: CanalDoPreco[]; precoNovo: number; precos?: { canal: CanalDoPreco; precoNovo: number }[]; produtoId?: string; mudanca?: MudancaDePreco },
     ator: { id: string; perfil: string },
   ): Promise<{ feita: boolean; texto: string }> {
     if (!this.produtos || !a.produtoId) return { feita: false, texto: 'o cadastro dos produtos não está disponível agora. Nada foi feito.' };
     const nome = a.mudanca?.nome ?? a.produto;
+    // Achado 4 (2ª revisão): o preço novo de CADA canal é o que a mensagem e a página do PIN mostraram (a `mudanca`); a proposta
+    // guardada antes dos pares tem um preço só (`precoNovo`).
+    const alvoDe = (c: CanalDoPreco): number => {
+      const mostrado = a.mudanca?.canais?.find((x) => x.canal === c);
+      return mostrado?.para ?? a.precos?.find((x) => x.canal === c)?.precoNovo ?? a.mudanca?.para ?? a.precoNovo;
+    };
+    const pares = a.canais.map((canal) => ({ canal, para: alvoDe(canal) }));
+    const cent = (v: number) => Math.round(v * 100);
     const lerPrecos = async () =>
       linhas(
         await this.db.execute(sql`
@@ -2184,6 +2200,7 @@ export class MisterAcoesService implements OnModuleInit {
         centavos(
           c === 'regem' ? agora.precoVenda : c === 'cardapio' ? (emBranco(agora.precoCardapio) ? agora.precoVenda : agora.precoCardapio) : c === 'ifood' ? agora.precoIfood : agora.preco99,
         );
+      // A releitura vale para CADA par (achado 4): qualquer canal da mudança que mexeu pela tela para a proposta inteira.
       const mudou = a.mudanca.canais.some((x) => a.canais.includes(x.canal) && deAgora(x.canal) !== centavos(x.de));
       // Mig 609 (V125): a mensagem disse se o cardápio digital seguia o balcão ou ficava com o preço próprio. Se isso mudou pela
       // tela no meio, o efeito não é mais o que a pessoa viu: nada é gravado.
@@ -2191,13 +2208,14 @@ export class MisterAcoesService implements OnModuleInit {
       const mudouOCardapio = disseOCardapio && a.mudanca.temPrecoNoCardapio !== !emBranco(agora.precoCardapio);
       if (mudou || mudouOCardapio) return { feita: false, texto: TEXTOS_DAS_ACOES.precoMudouDesdeAPergunta(nome) };
     }
-    // "Os dois" com o cardápio digital em branco: ele segue o balcão — só o do balcão é gravado (o cardápio não ganha um preço
-    // próprio que ninguém pediu, e continua seguindo o balcão nas próximas mudanças).
-    const pular = (canal: CanalDoPreco) => canal === 'cardapio' && a.canais.includes('regem') && emBranco(agora.precoCardapio);
+    // "Os dois" com o MESMO preço e o cardápio digital em branco: ele segue o balcão — só o do balcão é gravado (o cardápio não
+    // ganha um preço próprio que ninguém pediu, e continua seguindo o balcão nas próximas mudanças). Com preços diferentes
+    // (achado 4), o cardápio passa a ter o preço próprio dele, como a mensagem disse.
+    const pular = (canal: CanalDoPreco) => canal === 'cardapio' && a.canais.includes('regem') && emBranco(agora.precoCardapio) && cent(alvoDe('cardapio')) === cent(alvoDe('regem'));
     let motivo: string | null = null;
-    for (const canal of a.canais.filter((c) => !pular(c))) {
+    for (const { canal, para } of pares.filter((x) => !pular(x.canal))) {
       try {
-        await this.produtos.precoDoCanal(p.tenantId, a.produtoId, canal, a.precoNovo, ator);
+        await this.produtos.precoDoCanal(p.tenantId, a.produtoId, canal, para, ator);
       } catch (err: any) {
         motivo = String(err?.response?.message ?? err?.message ?? 'o serviço recusou').slice(0, 200).replace(/[.\s]+$/, '');
         this.logger.warn(`o preço do canal ${canal} não mudou: ${motivo}`);
@@ -2206,13 +2224,16 @@ export class MisterAcoesService implements OnModuleInit {
     }
     const l = await lerPrecos();
     if (!l) return { feita: false, texto: 'o produto não foi encontrado. Nada foi feito.' };
-    const certos = canaisComOPreco(l, a.canais, a.precoNovo);
-    const preco = reaisDaAcao(a.precoNovo);
-    // A confirmação diz onde o preço ficou, pelo que ficou GRAVADO: com o cardápio digital em branco, ele seguiu o balcão.
+    const certos = canaisComOPreco(l, a.canais, alvoDe);
+    // A confirmação diz onde o preço ficou, pelo que ficou GRAVADO: com o cardápio digital em branco, ele seguiu o balcão; com
+    // um preço por canal, os dois — cada um com o seu (achado 4).
     const temApp = a.canais.some((c) => c === 'ifood' || c === '99food');
-    if (certos.length === a.canais.length) return { feita: true, texto: TEXTOS_DAS_ACOES.precoFeito(nome, preco, ondeOPrecoFicou(a.canais, emBranco(l.precoCardapio)), temApp) };
+    if (certos.length === a.canais.length) return { feita: true, texto: TEXTOS_DAS_ACOES.precoFeito(nome, '', precosEOnde(pares, emBranco(l.precoCardapio)), temApp) };
     if (!certos.length) return { feita: false, texto: TEXTOS_DAS_ACOES.precoNaoMudou(nome, motivo) };
-    return { feita: false, texto: TEXTOS_DAS_ACOES.precoEmParte(nome, preco, ondeOPreco(certos), ondeOPreco(a.canais.filter((c) => !certos.includes(c))), motivo) };
+    return {
+      feita: false,
+      texto: TEXTOS_DAS_ACOES.precoEmParte(nome, '', precosEOnde(pares.filter((x) => certos.includes(x.canal))), ondeOPreco(a.canais.filter((c) => !certos.includes(c))), motivo),
+    };
   }
 
   /**
