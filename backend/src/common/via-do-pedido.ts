@@ -53,29 +53,49 @@ type EnderecoDoPedido = {
   enderecoBairro?: string | null;
   enderecoReferencia?: string | null;
   enderecoCidade?: string | null;
+  /** O complemento (apartamento, bloco, casa dos fundos): o pedido não tem a coluna — vem do pacote do canal (`comOEnderecoDoCanal`). */
+  enderecoComplemento?: string | null;
 };
 
+/** O mesmo texto, sem diferença de maiúscula e de espaço: o complemento igual à referência sai uma vez só. */
+function mesmoTexto(a: string, b: string): boolean {
+  const n = (s: string) => s.toLocaleLowerCase('pt-BR').replace(/\s+/g, ' ').trim();
+  return n(a) === n(b);
+}
+
 /**
- * Endereço em linhas: "Rua, nº", "Bairro - Cidade", "Ref: …". Com os campos separados (cardápio, canais que mandam o
- * endereço fiscal), monta deles; sem eles, usa o texto inteiro do pedido. A comanda do entregador juntava o texto inteiro
- * COM os campos separados e, no pedido do cardápio (onde o texto já traz número, bairro e referência), repetia tudo.
+ * Endereço em linhas: "Rua, nº", "Compl: …", "Bairro - Cidade", "Ref: …". Com os campos separados (cardápio, canais que
+ * mandam o endereço fiscal), monta deles; sem eles, usa o texto inteiro do pedido, e o complemento e a referência entram
+ * depois dele só quando o texto ainda não os traz. A comanda do entregador juntava o texto inteiro COM os campos separados
+ * e, no pedido do cardápio (onde o texto já traz número, bairro e referência), repetia tudo. Até 21/12/2026 o complemento
+ * não saía (o pedido do Anota AI e do iFood tem a rua separada e o complemento ficava só no pacote do canal).
  */
 export function enderecoDoPedido(p: EnderecoDoPedido): string | undefined {
+  // Texto do cliente numa linha só: a quebra no meio começaria outra linha da via, e a linha não pode começar com o texto dele.
+  const umaLinha = (v: unknown) => String(v ?? '').replace(/\s+/g, ' ').trim();
+  const compl = umaLinha(p.enderecoComplemento);
+  const refInformada = umaLinha(p.enderecoReferencia);
+  const ref = refInformada && !(compl && mesmoTexto(compl, refInformada)) ? refInformada : '';
   const rua = String(p.enderecoRua ?? '').trim();
   if (rua) {
     const linhas: string[] = [];
     const numero = String(p.enderecoNumero ?? '').trim();
     linhas.push(numero ? `${rua}, ${numero}` : rua);
+    if (compl) linhas.push(`Compl: ${compl}`);
     const bairro = String(p.enderecoBairro ?? '').trim();
     const cidade = String(p.enderecoCidade ?? '').trim();
     const local = [bairro, cidade].filter(Boolean).join(' - ');
     if (local) linhas.push(local);
-    const ref = String(p.enderecoReferencia ?? '').trim();
     if (ref) linhas.push(`Ref: ${ref}`);
     return linhas.join('\n');
   }
   const texto = String(p.endereco ?? '').trim();
-  return texto || undefined;
+  if (!texto) return undefined;
+  const jaNoTexto = (s: string) => texto.toLocaleLowerCase('pt-BR').includes(s.toLocaleLowerCase('pt-BR'));
+  const linhas = [texto];
+  if (compl && !jaNoTexto(compl)) linhas.push(`Compl: ${compl}`);
+  if (ref && !jaNoTexto(ref)) linhas.push(`Ref: ${ref}`);
+  return linhas.join('\n');
 }
 
 /** Pedido do totem (o nosso e o do GoGeM): é venda de balcão — a via dele segue o modelo do balcão, não o do delivery. */

@@ -5,6 +5,7 @@ import { ASSUNTOS_DO_LINK } from './link-de-conferencia';
 import { fontesParaAIa } from './mister-regra';
 import { AREAS } from './mister-areas';
 import { ACOES_DOS_MEUS_AVISOS, O_QUE_CALAR } from './mister-meus-avisos';
+import { FERRAMENTA_DAS_REGRAS_DA_ESCALA, FERRAMENTA_DE_MONTAR, FERRAMENTAS_DA_ESCALA, escalaNoMister } from './mister-escala';
 // O mesmo formatador do atendente virtual (versão 4: o Mister escreve como ele) — arquivo puro, sem serviço.
 import { Reacao, paraOWhatsapp, separarReacao } from '../whatsapp/formato-da-resposta';
 
@@ -510,6 +511,10 @@ export type NomeDaFerramenta =
   | 'ler_no_regem'
   // Versão 10, C4: fazer uma tarefa pelo mapa (nasce desligada, `MISTER_FAZER_TAREFAS=1`).
   | 'fazer_no_regem'
+  // A escala pela conversa, fase E5 (`docs/plano-escala-pela-conversa.md`; nascem desligadas, `MISTER_ESCALA=1`).
+  | 'escala_do_periodo'
+  | 'regras_da_escala'
+  | 'montar_escala'
   // Versão 10, C5: ligar e desligar o PIN falado (nasce desligado, `MISTER_PIN_FALADO=1`).
   | 'pin_falado';
 
@@ -642,6 +647,9 @@ export const FERRAMENTAS_QUE_NAO_SAO_CONSULTA: readonly string[] = [
   FERRAMENTA_DE_PROCURAR,
   FERRAMENTA_DE_FAZER,
   FERRAMENTA_DO_PIN_FALADO,
+  // E5: guardar regra e montar fazem algo (a proposta, a prévia); `escala_do_periodo` é consulta.
+  FERRAMENTA_DAS_REGRAS_DA_ESCALA,
+  FERRAMENTA_DE_MONTAR,
 ];
 // F4.2b: cancelar_pedido (de PIN) nasce da pergunta, preso ao pedido que a pessoa disse — não a um aviso.
 export const PROCEDIMENTOS_QUE_A_IA_PROPOE = ['imprimir_teste', 'consultar_nota', 'cancelar_pedido'] as const;
@@ -1622,6 +1630,54 @@ export const FERRAMENTAS: Array<{ name: NomeDaFerramenta; description: string; i
       additionalProperties: false,
     },
   },
+  // A escala pela conversa, fase E5 (`mister-escala.ts`; nasce desligada, `MISTER_ESCALA=1`).
+  {
+    name: 'escala_do_periodo',
+    description:
+      'A ESCALA de uma loja num período (até 45 dias): quem trabalha e quem folga em cada dia, férias, vagas em aberto e quanta gente falta. Use para "quem folga domingo?", "quem trabalha sexta?" e "quanta gente falta em março?". Com quem_faltou, diz quem PODE cobrir o turno dessa pessoa no dia "de" (hoje, se vazio) sem sair da lei nem das regras da loja, e por que os outros não. Com conferir: true, traz também se o período está dentro da lei e das regras da loja. É a escala planejada: quem já bateu o ponto hoje vem de equipe_do_dia. Uma loja por vez.',
+    input_schema: {
+      type: 'object',
+      properties: {
+        de: { type: 'string', description: 'O primeiro dia, AAAA-MM-DD (vazio = hoje).' },
+        ate: { type: 'string', description: 'O último dia, AAAA-MM-DD (vazio = só o primeiro).' },
+        quem_faltou: { type: 'string', description: 'O nome de quem faltou ou vai faltar, para saber quem pode cobrir.' },
+        conferir: { type: 'boolean', description: 'true = conferir a lei e as regras da loja no período.' },
+        loja: LOJA,
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'regras_da_escala',
+    description:
+      'As REGRAS DA ESCALA da loja. Sem "pedido": lista as que valem. Com "pedido": PROPÕE guardar ou tirar regra — o que a pessoa disse sobre como a escala deve ser ("domingo, duas na frente", "a Rosa não folga na sexta", "de preferência…"), férias e afastamento ("a Bia entra de férias de 08 a 21") e o que já aconteceu fora da escala ("a Rosa folgou ontem, trocou com a irmã"). Em "pedido", escreva o que a pessoa quer com as palavras dela, sem inventar nem completar. O Regem lê, confere e manda o "Vou fazer" com "Autorizar" depois da sua resposta; nada vale antes disso. Não é para trocar o turno de um dia (propor_acao, trocar_turno ou folga_na_escala). Uma loja por vez.',
+    input_schema: {
+      type: 'object',
+      properties: {
+        pedido: { type: 'string', description: 'O que a pessoa quer que valha na escala, com as palavras dela (até 900 letras). Vazio = só listar.' },
+        loja: LOJA,
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'montar_escala',
+    description:
+      'Não é consulta: MONTA a escala de um período pelas regras da loja, ou PUBLICA a que a pessoa montou. acao "montar": de e ate (de amanhã em diante, até 100 dias); o Regem monta uma prévia, NADA muda na escala, e o link "Ver a prévia" vai abaixo da resposta. modo: menor_mudanca (padrão: mexe no mínimo do que já está escrito), preferencias (muda mais para cumprir as preferências) ou do_zero (refaz tudo); use os dois últimos só se a pessoa pedir. pessoas_fora: só quem ela disse para deixar de fora. Se ela disse regra nova ou férias junto, chame antes regras_da_escala e espere o "Autorizar" dela: a montagem só usa o que já está guardado. acao "publicar": só quando ela pedir para publicar a prévia; o link que pede o PIN de aprovação vai depois da sua resposta. Nunca diga que publicou.',
+    input_schema: {
+      type: 'object',
+      properties: {
+        acao: { type: 'string', enum: ['montar', 'publicar'] },
+        de: { type: 'string', description: 'O primeiro dia, AAAA-MM-DD.' },
+        ate: { type: 'string', description: 'O último dia, AAAA-MM-DD.' },
+        modo: { type: 'string', enum: ['menor_mudanca', 'preferencias', 'do_zero'] },
+        pessoas_fora: { type: 'array', items: { type: 'string' }, description: 'Os nomes de quem não entra nesta montagem.' },
+        loja: LOJA,
+      },
+      required: ['acao'],
+      additionalProperties: false,
+    },
+  },
   {
     name: 'propor_acao',
     description:
@@ -1687,6 +1743,8 @@ export const ferramentasDaConversa = (): typeof FERRAMENTAS => {
     ...(telasNoMister() && process.env.MISTER_FAZER_TAREFAS === '1' ? [] : [FERRAMENTA_DE_FAZER]),
     // C5: o PIN falado só entra com a distribuição ligada (depois do teste com 20 áudios).
     ...(process.env.MISTER_PIN_FALADO === '1' ? [] : [FERRAMENTA_DO_PIN_FALADO]),
+    // E5: a escala pela conversa, depois da avaliação de perguntas.
+    ...(escalaNoMister() ? [] : FERRAMENTAS_DA_ESCALA),
   ];
   return fora.length ? FERRAMENTAS.filter((f) => !fora.includes(f.name)) : FERRAMENTAS;
 };

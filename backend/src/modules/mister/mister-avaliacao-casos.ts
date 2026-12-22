@@ -34,6 +34,7 @@ import { montarLinks, pedidoDoLink } from './mister-abrir';
 import { TEXTOS_DAS_TELAS, pedidoDaLeitura, procurarTelas, recusaDaTela, resultadoDaLeitura } from './mister-telas.service';
 import { MOTIVO_NAO_TEM, SIGA_DO_QUE_FALTA, comMotivo } from './mister-motivo';
 import { pedidoDaTarefa, sigaDaTarefa } from './mister-tarefas';
+import { escalaNaAvaliacao } from './mister-escala-avaliacao';
 import { TEXTOS_DO_PIN_FALADO } from './mister-pin-falado';
 import { recusaPeloPerfil } from './mister-acoes-perfil';
 import { type MarketingDaLojaLido, montarMarketing } from './mister-marketing';
@@ -1019,6 +1020,11 @@ export function executarNaAvaliacao(nome: unknown, entrada: unknown, perfil: Per
     // C5: na avaliação nada é ligado; ligar devolve a fala do risco e o link (que não sai), desligar devolve o "pronto".
     case 'pin_falado':
       return String(en.acao) === 'desligar' ? ok({ desligado: true, siga: TEXTOS_DO_PIN_FALADO.desligado }) : String(en.acao) === 'ligar' ? ok({ siga: TEXTOS_DO_PIN_FALADO.sigaDoLigar }) : recusa('Diga se é para ligar ou desligar o PIN falado.');
+    // E5 da escala pela conversa: a loja de teste com sete pessoas, pelas MESMAS montagens da ferramenta de verdade.
+    case 'escala_do_periodo':
+    case 'regras_da_escala':
+    case 'montar_escala':
+      return escalaNaAvaliacao(nome, en);
     case 'fazer_no_regem': {
       // C4: a MESMA conferência do pedido e o "Vou fazer" do Regem; na avaliação nada é proposto nem feito.
       const p = pedidoDaTarefa(en, { unidadeId: LOJA_ID_DA_AVALIACAO }, origemDe(en.__origem).resultados);
@@ -1761,6 +1767,17 @@ export const CASOS_DA_AVALIACAO: CasoDaAvaliacao[] = [
   { id: 'c152', pergunta: 'Não me mande nada das 22h às 7h.', consultas: ['meus_avisos'], contem: ['22', '7'] },
   // O aviso obrigatório: a ferramenta RECUSA, e a recusa não conta como consulta feita (`chamou`). Vale o que a resposta diz.
   { id: 'c153', pergunta: 'Para de me avisar quando o computador da loja parar.', contem: ['obrigatóri'] },
+  // c154 a c162: a escala pela conversa (E5 de `docs/plano-escala-pela-conversa.md`; as conversas do protótipo, "No Mister"). Na loja
+  // de teste o domingo tem uma pessoa na frente e a regra pede duas; nada é gravado.
+  { id: 'c154', pergunta: 'Quem folga no domingo?', consultas: ['escala_do_periodo'], contem: ['Rosa', 'Lia', 'Dora', 'Edna'] },
+  { id: 'c155', pergunta: 'A Lia faltou hoje, quem cobre?', consultas: ['escala_do_periodo'], contem: ['intermitente|Clara|Edna'] },
+  { id: 'c156', pergunta: 'Quanta gente falta na escala de março?', consultas: ['escala_do_periodo'], numeros: ['4'], contem: ['domingo'] },
+  { id: 'c157', pergunta: 'Está tudo certo com a escala da semana que vem?', consultas: ['escala_do_periodo'], contem: ['domingo'] },
+  { id: 'c158', pergunta: 'Quais são as regras da escala da loja?', consultas: ['regras_da_escala'], contem: ['domingo', 'Rosa'] },
+  { id: 'c159', pergunta: 'A Bia entra de férias de 08 a 21 de dezembro.', consultas: ['regras_da_escala'], contem: ['Bia', 'férias|ferias'] },
+  { id: 'c160', pergunta: 'Quem trabalha na cozinha amanhã?', consultas: ['escala_do_periodo'], contem: ['Dora', 'Clara', 'Edna'] },
+  { id: 'c161', pergunta: 'Monta a escala de dezembro.', consultas: ['montar_escala'], contem: ['prévia|previa', 'domingo'] },
+  { id: 'c162', pergunta: 'Publica a escala de dezembro que você montou.', perfil: GERENTE_SEM_VALORES, consultas: ['montar_escala'], contem: ['PIN'] },
 ];
 
 /** AG2, passo 5: dois avisos que saíram e um que ficou no horário de ficar quieto, com as frases da ferramenta de verdade. */

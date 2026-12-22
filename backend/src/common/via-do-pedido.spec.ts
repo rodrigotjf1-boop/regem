@@ -49,6 +49,23 @@ describe('via do pedido — dados do pedido de canal no papel', () => {
     expect(enderecoDoPedido({})).toBeUndefined();
   });
 
+  it('o complemento sai logo depois da rua; igual à referência, sai uma vez só (pedido do dono, 21/12/2026)', () => {
+    const base = { enderecoRua: 'Rua das Flores', enderecoNumero: '10', enderecoBairro: 'Centro' };
+    expect(enderecoDoPedido({ ...base, enderecoComplemento: 'Apto 12 bloco B', enderecoReferencia: 'perto da padaria' })).toBe(
+      'Rua das Flores, 10\nCompl: Apto 12 bloco B\nCentro\nRef: perto da padaria',
+    );
+    expect(enderecoDoPedido({ ...base, enderecoComplemento: '  Casa dos fundos ' })).toBe('Rua das Flores, 10\nCompl: Casa dos fundos\nCentro');
+    expect(enderecoDoPedido({ ...base, enderecoComplemento: 'Apto 12', enderecoReferencia: ' apto  12 ' })).toBe('Rua das Flores, 10\nCompl: Apto 12\nCentro');
+    // Só o texto inteiro: o complemento e a referência entram depois dele, se ainda não estão nele.
+    expect(enderecoDoPedido({ endereco: 'Rua das Flores, 10 - Centro', enderecoComplemento: 'Apto 12', enderecoReferencia: 'portão azul' })).toBe(
+      'Rua das Flores, 10 - Centro\nCompl: Apto 12\nRef: portão azul',
+    );
+    expect(enderecoDoPedido({ endereco: 'Rua das Flores, 10, apto 12 - Centro, ref portão azul', enderecoComplemento: 'Apto 12', enderecoReferencia: 'Portão azul' })).toBe(
+      'Rua das Flores, 10, apto 12 - Centro, ref portão azul',
+    );
+    expect(enderecoDoPedido({ enderecoComplemento: 'Apto 12' })).toBeUndefined(); // sem endereço, o complemento sozinho não vira endereço
+  });
+
   it('o tipo do pedido: entrega, retirada e encomenda', () => {
     expect(tipoDoPedido({ tipo: 'entrega' })).toBe('DELIVERY');
     expect(tipoDoPedido({ tipo: null })).toBe('DELIVERY');

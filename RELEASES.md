@@ -22,6 +22,17 @@
 > inclusive o marcado "depois do `.exe` 1.30.21" — a loja que só atualiza pelo ícone não tem nada disto. O que entrar depois do
 > #1824 vai marcado "**depois do `.exe` 1.30.22**".
 
+- **O complemento e a referência do endereço na via do caixa e na comanda do entregador (21/12; sem migration) — depois do `.exe`
+  1.30.22; vale na loja com o próximo `.zip` (a via sai no servidor da loja) e na nuvem com o deploy do merge.** Pedido do dono:
+  "só sai endereço sem complemento". O pedido do Anota AI, do iFood e da 99 saía só com a rua, o número e o bairro; agora a via
+  imprime "Compl: …" logo abaixo da rua e "Ref: …" no fim, lidos do pacote do canal pelo mesmo adaptador do aceite (ERR-1869). Sem `.exe`.
+- **O pedido do Anota AI e o do iFood não ganham mais o cashback do Regem, e o saldo da loja-piloto foi zerado (21/12; mig 608,
+  só nuvem) — depois do `.exe` 1.30.22; vale na nuvem com o deploy do merge e, na loja, com o próximo `.zip`.** Pedido do dono:
+  "o Regem não pode pegar o uso de cashback dos pedidos do Anota AI, zere o cashback de todos os clientes". O iFood entra junto
+  porque o telefone do pedido dele é sempre o 0800 da central (ERR-1868). Quem credita é quem aceita o pedido — na loja com servidor,
+  o servidor da loja: até o `.zip`, ele ainda credita esses pedidos, e a nuvem tira o crédito a cada 10 minutos pelo mesmo estorno do
+  cancelamento, que desce à loja pelo extrato. A 608 lançou o "zerado pela loja" em cada telefone com saldo da empresa da
+  loja-piloto. Sem `.exe`.
 - **Cozinha: cada KDS recebe só os pedidos do canal dele (21/12; sem migration) — depois do `.exe` 1.30.22; vale na nuvem com o
   deploy do merge e, na loja, com o próximo `.zip`.** O canal da tela do KDS (balcão ou delivery, em "Telas de KDS") passa a
   decidir para onde o pedido vai: o balcão, o salão, o totem e a retirada só nos KDS do balcão; a entrega só nos do delivery;
@@ -55,6 +66,21 @@
   nuvem com o deploy do merge e não muda nada na loja.** O número vira "••••" antes de a pergunta ser gravada: não fica no banco,
   não vai à IA nem à memória, e não volta na resposta. O Mister avisa que o PIN só se digita na página do Regem.
 
+- **As regras da escala e o "Conferir" (21/12; mig 604, só nuvem) — depois do `.exe` 1.30.22; vale na nuvem com o deploy do merge.**
+  Escalas ganha "Regras da escala" (o que vale na loja, por loja) e "Conferir" (a lei e as regras, para todas as pessoas do
+  período); gerar ou remover na Escala confere na hora. Presidente e gerente, pela nuvem: no servidor da loja a tela só diz onde
+  ver. **Pede o `.exe`** no próximo corte só por causa da linha nova no `sync-daemon.mjs` (a tabela classificada como só da
+  nuvem, a V21): nada muda no sincronismo da loja, e a loja que ainda não atualizou não perde nada.
+- **Montar a escala de um período (21/12; mig 606, só nuvem) — depois do `.exe` 1.30.22; vale na nuvem com o deploy do merge.**
+  Escalas › "Montar escala": o Regem monta o período com a lei e as regras da loja, mostra a prévia (os turnos sem gente com o
+  motivo, o que muda, os domingos) e publica com o PIN de aprovação; quando não cabe, diz o que trava e as saídas. Com escala
+  no período, muda só o necessário. A conversa com IA (desligada em cada loja; o presidente liga, com o preço ao lado) escreve
+  as regras a partir da frase, e nada vale sem o "Está certo". No Mister (desligado de fábrica: `MISTER_ESCALA=1` no
+  `regem-api` depois da avaliação de regressão), a mesma escala pela conversa: quem folga, quanta gente falta, quem cobre a
+  falta, guardar uma regra pelo "Autorizar", montar com a prévia pelo link e publicar com o PIN. Só pela
+  nuvem: a escala publicada desce à loja pelo caminho de sempre. **Pede o `.exe`** pela mesma razão da linha de cima (a
+  `escala_montagem` e a `escala_conversa` classificadas como só da nuvem). O pacote da API cresce uns 4,6 MB com o otimizador (`highs`, MIT), que o
+  servidor da loja não usa.
 - **O IBS e a CBS na NFC-e do Simples (21/12; mig 601, das duas pontas) — depois do `.exe` 1.30.22; vale na nuvem com o deploy
   do merge e, na loja, com o próximo `.zip`.** A loja do Simples (CRT 1, sem o regime regular) passa a mandar na nota o IBS e a
   CBS de cada item (o grupo do Simples, com a alíquota do Anexo I pela RBT12), a atividade e o total; em produção, a partir de
