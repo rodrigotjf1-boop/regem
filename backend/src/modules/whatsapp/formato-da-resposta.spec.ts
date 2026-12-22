@@ -188,10 +188,26 @@ describe('formato da resposta do robô (17/11/2026)', () => {
 
   describe('a localização da loja (D5 — a linha LOCAL)', () => {
     it('sai do texto (LOCAL ou LOCALIZAÇÃO) e só "loja" pede o alfinete', () => {
-      expect(separarLocal('Ficamos na Rua A, 10.\nLOCAL: loja')).toEqual({ texto: 'Ficamos na Rua A, 10.', local: true });
-      expect(separarLocal('Ficamos aqui.\n  Localização:  *Loja* ')).toEqual({ texto: 'Ficamos aqui.', local: true });
-      expect(separarLocal('Veja.\nLOCAL: outra coisa')).toEqual({ texto: 'Veja.', local: false });
-      expect(separarLocal('Sem linha.')).toEqual({ texto: 'Sem linha.', local: false });
+      expect(separarLocal('Ficamos na Rua A, 10.\nLOCAL: loja')).toEqual({ texto: 'Ficamos na Rua A, 10.', local: true, pedirLocal: false });
+      expect(separarLocal('Ficamos aqui.\n  Localização:  *Loja* ')).toEqual({ texto: 'Ficamos aqui.', local: true, pedirLocal: false });
+      expect(separarLocal('Veja.\nLOCAL: outra coisa')).toEqual({ texto: 'Veja.', local: false, pedirLocal: false });
+      expect(separarLocal('Sem linha.')).toEqual({ texto: 'Sem linha.', local: false, pedirLocal: false });
+    });
+
+    // ERR-1873 (22/12): a rua que não aparece no mapa — o atendente pede a localização pelo BOTÃO "Enviar localização".
+    it('"LOCAL: pedir" sai do texto e pede o botão; o texto na mesma linha fica (ERR-1398); nunca vale como a da loja', () => {
+      expect(separarLocal('Não achei a sua rua no mapa. Me manda a sua localização?\nLOCAL: pedir')).toEqual({
+        texto: 'Não achei a sua rua no mapa. Me manda a sua localização?',
+        local: false,
+        pedirLocal: true,
+      });
+      expect(separarLocal('Me manda a localização.\nLocalização: *pedir localização*')).toMatchObject({ texto: 'Me manda a localização.', pedirLocal: true });
+      // o resto da linha é fala da IA e fica no texto
+      expect(separarLocal('Certo!\nLOCAL: pedir. Toque no botão aqui embaixo')).toEqual({ texto: 'Certo!\nToque no botão aqui embaixo', local: false, pedirLocal: true });
+      // as duas linhas juntas valem cada uma
+      expect(separarLocal('Ficamos na Rua A.\nLOCAL: loja\nLOCAL: pedir')).toEqual({ texto: 'Ficamos na Rua A.', local: true, pedirLocal: true });
+      // "pedir" no meio de uma frase da linha não é a marca
+      expect(separarLocal('Veja.\nLOCAL: vou pedir depois')).toEqual({ texto: 'Veja.', local: false, pedirLocal: false });
     });
 
     it('as coordenadas do cadastro: com nome e endereço; vazias, fora do mapa ou 0,0 = nada', () => {

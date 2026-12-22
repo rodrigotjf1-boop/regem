@@ -77,7 +77,7 @@ export function comBeneficios(pg: unknown, mudanca: Partial<BeneficiosDoCarrinho
 
 export const MAX_LINHAS = 30;
 export const MAX_QUANTIDADE = 50;
-const SEM_REFERENCIA = 'sem referência';
+export const SEM_REFERENCIA = 'sem referência';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const compacto = (s: unknown) => normalizar(s).replace(/ /g, '');

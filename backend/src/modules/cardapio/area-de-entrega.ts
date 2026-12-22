@@ -43,7 +43,34 @@ export type ResultadoDaTaxa = {
   bairro: { id: string; nome: string } | null;
   /** Modo mapa: a área que atende o ponto (null = fora de todas). */
   area?: AreaDesenhada | null;
+  /**
+   * Modo mapa, a RUA não achada no mapa (ERR-1873): a área saiu do bairro que o cliente disse — o centro dele dentro de uma
+   * área (`origem: 'area'`, a taxa dela) ou o bairro na lista de bairros da loja (`origem: 'lista'`, a taxa da lista). O
+   * pedido sai marcado "conferir o endereço".
+   */
+  peloBairro?: { nome: string; origem: 'area' | 'lista' } | null;
 };
+
+/** O texto do bairro no pedido feito pela área do bairro: a via, o Painel e o app do entregador mostram a marca. */
+export const marcaDoBairro = (nome: string) => `${nome} (conferir o endereço)`;
+
+const nomeComparavel = (s: unknown) =>
+  String(s ?? '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, ' ')
+    .trim();
+
+/**
+ * O bairro da LISTA de bairros da loja pelo nome que o cliente disse: só o IGUAL (sem acento, maiúscula nem pontuação) e
+ * ativo — a taxa sai daqui, então "parecido" não vale.
+ */
+export function bairroDaLista<B extends { nome: string; ativo?: boolean | null }>(lista: B[] | null | undefined, nome: unknown): B | null {
+  const q = nomeComparavel(nome);
+  if (q.length < 3) return null;
+  return (lista ?? []).find((b) => b.ativo !== false && nomeComparavel(b.nome) === q) ?? null;
+}
 
 export type RecusaDaArea = {
   code: 'FORA_DA_AREA' | 'ENDERECO_NAO_ENCONTRADO' | 'BAIRRO_FORA_DA_AREA' | 'PEDIDO_MINIMO_DA_AREA';
@@ -171,7 +198,10 @@ export function recusaDaArea(cfg: any, t: ResultadoDaTaxa, totalItens?: number):
         code: 'ENDERECO_NAO_ENCONTRADO',
         message: 'Não encontramos esse endereço no mapa para calcular a entrega. Confira a rua e o número, ou use a sua localização.',
       };
-    if (!t.area) return { code: 'FORA_DA_AREA', message: 'Não entregamos nesse endereço: ele fica fora da nossa área de entrega. Confira o endereço.' };
+    // A área pelo bairro (rua não achada, ERR-1873): pela lista não há área — sem o pedido mínimo dela.
+    if (!t.area && !t.peloBairro)
+      return { code: 'FORA_DA_AREA', message: 'Não entregamos nesse endereço: ele fica fora da nossa área de entrega. Confira o endereço.' };
+    if (!t.area) return null;
     if (t.area.pedidoMinimo != null && totalItens != null && totalItens + 0.005 < t.area.pedidoMinimo)
       return {
         code: 'PEDIDO_MINIMO_DA_AREA',

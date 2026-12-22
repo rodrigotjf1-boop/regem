@@ -34,8 +34,27 @@ describe('a loja está atendendo agora? (veredito conferido)', () => {
   });
 
   it('o motivo que a plataforma diz vence o genérico', () => {
-    const s = vereditoDaLoja({ cardapioAberto: true, canais: [da99('pausada', { motivo: 'problema de equipamento ou falta de energia' })], servidor: 'ok', agora: AGORA });
+    const s = vereditoDaLoja({ cardapioAberto: true, canais: [da99('pausada', { motivo: 'problema de equipamento ou falta de energia' })], servidor: null, agora: AGORA });
     expect(s).toMatchObject({ veredito: 'fechada', motivo: 'problema de equipamento ou falta de energia' });
+  });
+
+  // ERR-1873 (22/12, a primeira noite de uma loja com o atendente no Regem): a 99 ainda fechada no começo do expediente e
+  // nenhum pedido nos 30 min — o atendente dizia "não estamos atendendo" por meia hora, com a loja de pé.
+  it('com o servidor da loja com sinal, o aplicativo fechado pela plataforma não fecha o atendimento (ERR-1873)', () => {
+    for (const estado of ['fechada', 'pausada', 'desconectada', 'sem_entregador', 'bloqueada'] as const) {
+      const s = vereditoDaLoja({ cardapioAberto: true, canais: [da99(estado)], servidor: 'ok', vendendoAgora: [], agora: AGORA });
+      expect([estado, s.veredito]).toEqual([estado, 'aberta']);
+      expect(s.comoResponder).toBeNull();
+      expect(s.canais).toHaveLength(1); // continua na lista: o atendente sabe que a 99 está fechada
+    }
+    // a pausa feita pelo Regem num canal continua fechando, mesmo com a outra só pela plataforma
+    const ifoodPeloRegem: SinalDoCanal = { nome: 'iFood', estado: 'pausada', motivo: null, ate: null, fonte: 'regem' };
+    expect(vereditoDaLoja({ cardapioAberto: true, canais: [da99('fechada'), ifoodPeloRegem], servidor: 'ok', agora: AGORA }).veredito).toBe('fechada');
+    // o servidor sem sinal (a quinta sem luz) e a loja sem servidor seguem como antes
+    expect(vereditoDaLoja({ cardapioAberto: true, canais: [da99('fechada')], servidor: 'sem_sinal', agora: AGORA }).veredito).toBe('fechada');
+    expect(vereditoDaLoja({ cardapioAberto: true, canais: [da99('fechada')], servidor: null, agora: AGORA }).veredito).toBe('fechada');
+    // o cardápio fechado (horário, pausa do cardápio no Regem) continua mandando
+    expect(vereditoDaLoja({ cardapioAberto: false, canais: [da99('fechada')], servidor: 'ok', agora: AGORA }).veredito).toBeNull();
   });
 
   it('um aplicativo aberto basta: aberta (fechar só o iFood no pico não fecha a loja)', () => {
@@ -46,15 +65,16 @@ describe('a loja está atendendo agora? (veredito conferido)', () => {
   // ERR-1476 (teste do dono, sábado 05/12 às 21:16): a 99 pausada era o ÚNICO aplicativo que diz a situação, e o atendente
   // respondia "no momento não estamos atendendo pedidos" — com 71 pedidos da Anota Aí e 13 do iFood desde as 19h.
   it('a 99 pausada sozinha não fecha a loja que está VENDENDO por outro canal agora (ERR-1476)', () => {
-    const s = vereditoDaLoja({ cardapioAberto: true, canais: [da99('pausada')], servidor: 'ok', vendendoAgora: ['anotaai', 'ifood'], agora: AGORA });
+    // (a loja sem servidor: com o servidor com sinal, a 99 fechada pela plataforma já não fecha — ERR-1873)
+    const s = vereditoDaLoja({ cardapioAberto: true, canais: [da99('pausada')], servidor: null, vendendoAgora: ['anotaai', 'ifood'], agora: AGORA });
     expect(s.veredito).toBe('aberta');
     expect(s.comoResponder).toBeNull();
     expect(s.canais).toEqual([{ nome: '99', situacao: 'pausada' }]); // continua na lista: o atendente sabe que a 99 está pausada
     // sem pedido aceito nos outros canais: como antes, fechada
-    expect(vereditoDaLoja({ cardapioAberto: true, canais: [da99('pausada')], servidor: 'ok', vendendoAgora: [], agora: AGORA }).veredito).toBe('fechada');
-    expect(vereditoDaLoja({ cardapioAberto: true, canais: [da99('pausada')], servidor: 'ok', agora: AGORA }).veredito).toBe('fechada');
+    expect(vereditoDaLoja({ cardapioAberto: true, canais: [da99('pausada')], servidor: null, vendendoAgora: [], agora: AGORA }).veredito).toBe('fechada');
+    expect(vereditoDaLoja({ cardapioAberto: true, canais: [da99('pausada')], servidor: null, agora: AGORA }).veredito).toBe('fechada');
     // o pedido do PRÓPRIO aplicativo fechado não conta (a 99 pausada agora, com um pedido dela de 10 min atrás)
-    expect(vereditoDaLoja({ cardapioAberto: true, canais: [da99('pausada')], servidor: 'ok', vendendoAgora: ['99food'], agora: AGORA }).veredito).toBe('fechada');
+    expect(vereditoDaLoja({ cardapioAberto: true, canais: [da99('pausada')], servidor: null, vendendoAgora: ['99food'], agora: AGORA }).veredito).toBe('fechada');
     // o iFood pausado pelo Regem e a 99 pausada, mas a Anota Aí vendendo: aberta
     const ifoodPausado: SinalDoCanal = { nome: 'iFood', estado: 'pausada', motivo: null, ate: null, fonte: 'regem' };
     expect(vereditoDaLoja({ cardapioAberto: true, canais: [da99('pausada'), ifoodPausado], servidor: 'ok', vendendoAgora: ['ifood', 'anotaai'], agora: AGORA }).veredito).toBe('aberta');
@@ -110,7 +130,7 @@ describe('a loja está atendendo agora? (veredito conferido)', () => {
 
   it('no resumo: fechada apaga o "aberta agora" de tudo e o "abre às…"; aberta e incerta só acrescentam o campo', () => {
     const resumo: any = { abertaAgora: true, proximaAbertura: { entrega: null }, atende: { entrega: { abertaAgora: true, tempoMin: 40 }, retirada: null } };
-    const fechada = aplicarNoResumo(resumo, vereditoDaLoja({ cardapioAberto: true, canais: [da99('fechada')], servidor: 'ok', agora: AGORA })) as any;
+    const fechada = aplicarNoResumo(resumo, vereditoDaLoja({ cardapioAberto: true, canais: [da99('fechada')], servidor: null, agora: AGORA })) as any;
     expect(fechada).toMatchObject({ abertaAgora: false, proximaAbertura: null, atende: { entrega: { abertaAgora: false, tempoMin: 40 }, retirada: null } });
     expect(fechada.situacaoConferida.veredito).toBe('fechada');
     const incerta = aplicarNoResumo(resumo, vereditoDaLoja({ cardapioAberto: true, canais: [], servidor: 'sem_sinal', agora: AGORA })) as any;

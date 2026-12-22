@@ -8,6 +8,7 @@ import { FiscalService } from '../fiscal/fiscal.service';
 import { ProducaoPedidoService } from '../producao-pedido/producao-pedido.service';
 import { VendasService } from '../vendas/vendas.service';
 import { CardapioService } from './cardapio.service';
+import { esquecerBuscasDoMapa, relogioDaBusca } from '../../common/geocode';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -172,6 +173,48 @@ descrever('área de entrega desenhada no mapa (Postgres)', () => {
     await entrega(l, em(0.009, 0.012), 3); // R$ 60 em Olaria: acima dos R$ 50 do frete grátis DA ÁREA (a loja é 100)
     await entrega(l, em(0.001, 0.001), 3); // R$ 60 na Penha: sem frete grátis dela, vale o da loja (100) → paga
     expect((await pedidos(l)).map((p) => p.taxa)).toEqual([0, 5]);
+  });
+
+  // ERR-1873 (22/12, a primeira noite de uma loja com o atendente no Regem): a rua que o mapa não conhece e o bairro dentro da
+  // zona — o pedido se registra pela área do bairro, com a referência obrigatória e marcado para a equipe conferir. O mapa é
+  // falso aqui: nenhuma busca sai do teste.
+  it('rua fora do mapa e o bairro dito: a área do centro do bairro, senão a lista; a referência é obrigatória; sem os dois, não achou', async () => {
+    const l = await loja();
+    await ligarMapa(l);
+    await q(`insert into cardapio_bairro (tenant_id, unidade_id, nome, taxa, ativo) values ($1,$2,'Jardim Dois',8.5,true)`, [l.t, l.u]);
+    const fetchAntes = global.fetch;
+    const esperarAntes = relogioDaBusca.esperar;
+    const buscas: string[] = [];
+    esquecerBuscasDoMapa();
+    relogioDaBusca.esperar = async () => undefined;
+    const centro = em(0.009, 0.012); // só a área de cima com pedido mínimo (taxa 7, mínimo 30, frete grátis acima de 50)
+    (global as any).fetch = async (url: string) => {
+      const busca = new URL(url).searchParams.get('q') ?? '';
+      buscas.push(busca);
+      return { ok: true, json: async () => (busca.startsWith('Jardim Um') ? [{ lat: String(centro.lat), lon: String(centro.lng) }] : []) } as any;
+    };
+    try {
+      const pedir = (bairro: string, referencia?: string) =>
+        cardapio.receberPedido(l.token, {
+          tipo: 'entrega', cliente: 'Cliente de teste', telefone: `55219${Math.floor(10000000 + Math.random() * 89999999)}`, rua: 'Rua Sem Mapa', numero: '10',
+          bairro, ...(referencia ? { referencia } : {}), formaPagamento: 'Pix', itens: [{ produtoId: l.lanche, quantidade: 2 } as any],
+        } as any);
+      // sem a referência: recusa (sem o ponto do cliente, o entregador acha a casa por ela)
+      await expect(pedir('Jardim Um')).rejects.toMatchObject({ response: expect.objectContaining({ code: 'REFERENCIA_OBRIGATORIA' }) });
+      await pedir('Jardim Um', 'portão azul'); // o centro do bairro cai numa área: a taxa dela
+      await pedir('jardim dois', 'casa dos fundos'); // o mapa não acha o bairro; a lista da loja tem
+      await expect(pedir('Bairro Longe', 'perto da praça')).rejects.toMatchObject({ response: expect.objectContaining({ code: 'ENDERECO_NAO_ENCONTRADO' }) });
+      expect((await pedidos(l)).map((p) => [p.taxa, p.endereco_bairro])).toEqual([
+        [7, 'Jardim Um (conferir o endereço)'],
+        [8.5, 'Jardim Dois (conferir o endereço)'],
+      ]);
+      // a rua foi buscada com o bairro do CLIENTE (nunca o da loja), e depois sem ele
+      expect(buscas.slice(0, 3)).toEqual(['Rua Sem Mapa, 10, Jardim Um', 'Rua Sem Mapa, 10', 'Jardim Um']);
+    } finally {
+      (global as any).fetch = fetchAntes;
+      relogioDaBusca.esperar = esperarAntes;
+      esquecerBuscasDoMapa();
+    }
   });
 
   it('o cardápio público manda só as áreas no ar, sem o nome, e só no modo mapa', async () => {

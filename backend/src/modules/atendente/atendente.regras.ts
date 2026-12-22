@@ -144,8 +144,16 @@ export function atendeNoRegem(msg: any, env: NodeJS.ProcessEnv = process.env): b
 /** O nó "Pergunta (texto)": o texto do cliente, ou o aviso do que veio sem texto. */
 export function perguntaDoTexto(msg: any): string {
   const texto = String(msg?.texto ?? '');
+  if (!texto && String(msg?.tipo ?? '') === 'unsupported') return MENSAGEM_NAO_SUPORTADA;
   return texto || `[o cliente mandou ${String(msg?.tipo ?? 'mensagem')} sem texto]`;
 }
+
+/**
+ * A mensagem que o WhatsApp não entrega ao atendente (22/12/2026, ERR-1873): na primeira noite em produção, 28 chegaram
+ * assim — quase sempre logo depois de o atendente pedir a localização (a "localização em tempo real" não passa pela API).
+ */
+export const MENSAGEM_NAO_SUPORTADA =
+  '[o cliente mandou uma mensagem que o WhatsApp não entrega para nós (não dá para ver o conteúdo). Se você tinha pedido a localização, quase sempre é a "localização em tempo real": diga que ela não chega e peça para tocar no botão e escolher "Enviar localização atual" (a linha LOCAL: pedir), ou para dizer o bairro. Se não tinha pedido nada, diga que não conseguiu ver a mensagem e peça para escrever.]';
 
 export const AUDIO_SEM_ENTENDER = '[o cliente mandou um áudio que não deu para entender]';
 const TONS = ['animado', 'brincando', 'neutro', 'apressado', 'irritado', 'preocupado'] as const;

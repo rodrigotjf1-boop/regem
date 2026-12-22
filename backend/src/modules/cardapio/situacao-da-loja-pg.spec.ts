@@ -197,6 +197,18 @@ descrever('a loja está atendendo agora? (Postgres)', () => {
     expect((await cardapio.situacaoConferida(token, false)).veredito).toBeNull();
   });
 
+  // ERR-1873 (22/12, a primeira noite de uma loja com o atendente no Regem): a 99 ainda fechada no começo do expediente, nenhum
+  // pedido nos 30 min e o servidor da loja com sinal — o atendente dizia "não estamos atendendo" por meia hora.
+  it('a 99 fechada pela plataforma com o servidor da loja com sinal: aberta; a pausa do Regem no iFood fecha (ERR-1873)', async () => {
+    await food99.processarWebhook(aviso({ biz_status: 2, sub_biz_status: 3 }, Math.floor(Date.now() / 1000)));
+    await batida(1);
+    const s = await cardapio.situacaoConferida(token, true);
+    expect(s).toMatchObject({ veredito: 'aberta', servidorDaLoja: 'ok', canais: [{ nome: '99', situacao: 'fechada' }] });
+    const ate = new Date(Date.now() + 20 * 60_000).toISOString();
+    await q(`insert into pausa_canal (id, tenant_id, unidade_id, canal, ate, motivo, externo_situacao) values (gen_random_uuid(),$1,$2,'ifood',$3,'energia','aplicada')`, [T, U, ate]);
+    expect((await cardapio.situacaoConferida(token, true)).veredito).toBe('fechada');
+  });
+
   it('situação da 99 com mais de 12 h não conta; sem aplicativo e o servidor sem sinal → incerta', async () => {
     const velha = new Date(Date.now() - 13 * 3_600_000).toISOString();
     await q(`update integracao set config = config || jsonb_build_object('situacaoDaLoja', jsonb_build_object('estado','fechada','em',$2::text)) where tenant_id = $1`, [T, velha]);
@@ -230,7 +242,7 @@ descrever('a loja está atendendo agora? (Postgres)', () => {
         [T, unidade, canal, status, String(minutosAtras)],
       );
     await food99.processarWebhook(aviso({ biz_status: 1, sub_biz_status: 2 }, Math.floor(Date.now() / 1000)));
-    await batida(1);
+    // a loja sem servidor: com o servidor com sinal a 99 sozinha já não fecha (ERR-1873)
     // só a 99 pausada, nenhum pedido: fechada (como antes)
     expect((await cardapio.situacaoConferida(token, true)).veredito).toBe('fechada');
     // o que NÃO prova que a loja está atendendo: o pedido ainda "novo" (ninguém aceitou), o cancelado, o de 40 min e o da 99
@@ -252,7 +264,7 @@ descrever('a loja está atendendo agora? (Postgres)', () => {
 
   it('o "vendendo agora" é da empresa do cardápio e da loja dele (ou sem loja): o pedido de outra empresa ou de outra loja não abre (ERR-1476)', async () => {
     await food99.processarWebhook(aviso({ biz_status: 1, sub_biz_status: 2 }, Math.floor(Date.now() / 1000)));
-    await batida(1);
+    // a loja sem servidor (com sinal, a 99 sozinha já não fecha — ERR-1873)
     const T2 = randomUUID();
     await q(`insert into empresa (id, nome) values ($1, 'outra empresa')`, [T2]);
     const [{ id: U2 }] = await q(`insert into unidade (tenant_id, nome) values ($1, 'Outra loja') returning id`, [T]);
@@ -273,7 +285,7 @@ descrever('a loja está atendendo agora? (Postgres)', () => {
 
   it('o "vendendo agora" usa a hora do BANCO: com o relógio da API 2 s atrás, o pedido aceito agora conta (ERR-1506)', async () => {
     await food99.processarWebhook(aviso({ biz_status: 1, sub_biz_status: 2 }, Math.floor(Date.now() / 1000)));
-    await batida(1);
+    // a loja sem servidor: com o servidor com sinal a 99 sozinha já não fecha (ERR-1873), e o "vendendo" não seria posto à prova
     // Só o `Date` fica falso (2 s atrás do banco: a API e o banco em máquinas diferentes); os relógios do pg e do jest seguem.
     jest.useFakeTimers({
       now: Date.now() - 2000,

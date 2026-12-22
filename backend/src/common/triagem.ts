@@ -191,6 +191,10 @@ export const SINAIS = {
   item_faltando_perto: { nivel: 2, texto: 'Item faltando com o entregador ainda perto' },
   alergia_com_pedido: { nivel: 2, texto: 'Alergia citada com o pedido na cozinha' },
   bebida_para_menor: { nivel: 2, texto: 'Menor de 18 anos e bebida alcoólica' },
+  // A VENDA TRAVADA (ERR-1873, 22/12/2026): o cliente montando um pedido com o atendente e a equipe chamada — quase sempre o
+  // endereço que não passou. Na primeira noite de uma loja no Regem esses casos entraram como Pouco urgente e as vendas se perderam.
+  venda_travada_fechando: { nivel: 2, texto: 'O cliente quer pedir e a entrega fecha em menos de 30 min' },
+  venda_travada: { nivel: 3, texto: 'O cliente quer pedir e travou (quase sempre o endereço)' },
   problema_depois_da_entrega: { nivel: 3, texto: 'Item faltando, errado, frio ou derramado depois da entrega' },
   mudanca_nao_feita: { nivel: 3, texto: 'Mudança que o atendente não pôde fazer' },
   cancelamento_com_preparo: { nivel: 3, texto: 'Cancelamento com o preparo começado' },

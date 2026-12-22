@@ -20,6 +20,7 @@ import {
   modeloDoAtendente,
   perguntaDoAudio,
   perguntaDoTexto,
+  MENSAGEM_NAO_SUPORTADA,
   porOLinkAnunciado,
   prepararResposta,
   resumoDoCliente,
@@ -874,6 +875,16 @@ describe('a pergunta', () => {
   it('texto vazio vira o aviso do que veio (como o nó "Pergunta (texto)")', () => {
     expect(perguntaDoTexto({ texto: 'oi' })).toBe('oi');
     expect(perguntaDoTexto({ tipo: 'sticker', texto: '' })).toBe('[o cliente mandou sticker sem texto]');
+  });
+  // ERR-1873 (22/12): 28 mensagens "não suportadas" na primeira noite — quase sempre a localização em tempo real pedida pelo atendente.
+  it('a mensagem que o WhatsApp não entrega: o atendente sabe o que é provável e pede pelo botão ou o bairro', () => {
+    const p = perguntaDoTexto({ tipo: 'unsupported', texto: '' });
+    expect(p).toBe(MENSAGEM_NAO_SUPORTADA);
+    expect(p).toContain('Enviar localização atual');
+    expect(p).toContain('LOCAL: pedir');
+    expect(p).toContain('o bairro');
+    // com texto (a legenda que algum aparelho mande), vale o texto
+    expect(perguntaDoTexto({ tipo: 'unsupported', texto: 'Rua Um, 10' })).toBe('Rua Um, 10');
   });
   it('áudio: a transcrição e o tom da lista; não ouvido ou inaudível = o aviso; tom fora da lista = neutro', () => {
     expect(perguntaDoAudio({ transcricao: ' quero um x-bacon ', tom: 'Irritado' })).toEqual({ pergunta: 'quero um x-bacon', tom: 'irritado' });

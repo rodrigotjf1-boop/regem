@@ -1204,8 +1204,14 @@ export class WhatsappCloudService {
         for (const m of mensagens) {
           const de = soDigitos(m?.from);
           const nome = contatos.find((c) => soDigitos(c?.wa_id) === de)?.profile?.name ?? null;
+          // A mensagem que a API não entrega (`unsupported`): o tipo que ela diz e o código do erro vão ao log (ERR-1873 — na
+          // primeira noite em produção, 28 chegaram vazias e não dava para saber se eram a localização em tempo real).
+          const naoSuportada =
+            m?.type === 'unsupported'
+              ? ` (${[m?.unsupported?.type ? `original=${String(m.unsupported.type).slice(0, 40)}` : '', m?.errors?.[0]?.code ? `erro=${String(m.errors[0].code).slice(0, 12)}` : '', m?.errors?.[0]?.error_data?.details ? `detalhe=${String(m.errors[0].error_data.details).slice(0, 80)}` : ''].filter(Boolean).join(' ') || 'sem detalhe'})`
+              : '';
           this.logger.log(
-            `msg loja=${cfg.tenantId} de=${mascarar(de)} tipo=${m?.type} id=${m?.id}`,
+            `msg loja=${cfg.tenantId} de=${mascarar(de)} tipo=${m?.type}${naoSuportada} id=${m?.id}`,
           );
 
           // O gestor respondendo aos avisos do atendimento (mig 375) — antes de gravar: não é conversa de cliente.
@@ -1565,6 +1571,26 @@ export class WhatsappCloudService {
     };
     const r = await this.postarMensagem(cfg.waCloudPhoneId!, { to: para, type: 'location', location });
     await this.gravar({ tenantId, telefone: para, direcao: 'saida', tipo: 'location', texto: `[localização] ${l.nome ?? ''}${l.endereco ? ` · ${l.endereco}` : ''}`.trim(), wamid: r.wamid, status: r.status });
+    return { ok: true, id: r.wamid };
+  }
+
+  /**
+   * O PEDIDO DE LOCALIZAÇÃO (mensagem interativa `location_request_message`, doc da Meta "Location request messages" — 22/12/2026,
+   * ERR-1873): o texto e o botão "Enviar localização"; o cliente toca e o WhatsApp abre a tela de mandar a localização ATUAL,
+   * que volta como uma mensagem `location` comum (a "em tempo real" chegava como não suportada). Só na API oficial, dentro
+   * da janela de 24 h. Entra na caixa de conversas. Lança na recusa, como o envio de texto.
+   */
+  async enviarPedidoDeLocalizacao(tenantId: string, numero: string, corpo: string) {
+    const para = soDigitos(numero);
+    if (!para) throw new BadRequestException('Número inválido.');
+    const texto = cortar(String(corpo ?? '').trim() || 'Toque no botão para mandar a sua localização atual 📍', 1024);
+    const cfg = await this.cfgDoEnvio(tenantId);
+    const r = await this.postarMensagem(cfg.waCloudPhoneId!, {
+      to: para,
+      type: 'interactive',
+      interactive: { type: 'location_request_message', body: { text: texto }, action: { name: 'send_location' } },
+    });
+    await this.gravar({ tenantId, telefone: para, direcao: 'saida', tipo: 'interactive', texto: `${texto}\n[Enviar localização]`, wamid: r.wamid, status: r.status });
     return { ok: true, id: r.wamid };
   }
 

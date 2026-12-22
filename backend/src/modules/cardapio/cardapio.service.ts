@@ -13,7 +13,7 @@ import { lembrado, memoAtivo } from '../../common/memo-da-resposta';
 import { metaDoFunil } from '../perfil-cliente/interacoes-do-cardapio';
 import { segredoDoRoboOk } from '../../common/segredo-robo';
 import { comNomeDoEntregadorParaOCliente } from '../../common/entregador-para-o-cliente';
-import { areaDaLinha, areaDoPonto, conferirAreas, recusaDaArea, type AreaDesenhada } from './area-de-entrega';
+import { areaDaLinha, areaDoPonto, bairroDaLista, conferirAreas, marcaDoBairro, recusaDaArea, type AreaDesenhada } from './area-de-entrega';
 import {
   ajusteRepetidoDaLinha,
   clientePeloTelefone,
@@ -74,7 +74,7 @@ import { conferirCupomDoGestor, cupomDeFreteSemEfeito, cupomForaDeVigor, descont
 import { lerPagamentoDaAlteracao, pagamentoNaPorta } from '../pedido-alterado/pedido-alterado';
 import { ratearCentavos } from '../../common/rateio';
 import { REGRA_COM_REPETICAO, rotuloDaEscolha, vezesPorOpcao } from '../../common/adicionais';
-import { geocode, montarEndereco } from '../../common/geocode';
+import { geocode, montarEndereco, pontoDoBairro, pontoDoEndereco } from '../../common/geocode';
 import { gravarEntitlement } from '../../common/gravar-entitlement';
 import { chaveTelefone, formasNoCadastro, sqlChaveTelefone, telefoneCadastro } from '../../common/telefone-chave';
 import { colunasDaTabela, numeroProcurado, procurarPeloNumero } from '../../common/pedido-pelo-numero';
@@ -177,7 +177,8 @@ import { atrasoDaCozinha, tempoAgoraDoTipo, type AmostraDaCozinha, type TempoAgo
 import { gravarOrigemPedido, medicaoDeAnuncios } from './origem-pedido';
 import { escolhaNoCheckout, promocoesDaLoja } from './promocoes-cardapio';
 import { TIPOS_EVENTO_FUNIL, ehTemplateCardapio, templateDoCardapio } from './menu-themes';
-import { aberturaDeAgora, especiaisDoTipo, proximaAberturaDaData, type DiaEspecialDoHorario } from '../../common/horario-da-data';
+import { aberturaDeAgora, especiaisDoTipo, minutosAteFechar, proximaAberturaDaData, type DiaEspecialDoHorario } from '../../common/horario-da-data';
+import { sinal, type Sinal } from '../../common/triagem';
 import { faixaDoCardapio, lerDiasEspeciais, situacaoDosDiasEspeciais } from './dias-especiais';
 import { ehEventoCardapio, eventoEmPrevia, eventoNoAr, lerEventos } from './eventos-cardapio';
 import type { Distancia } from '../atendimento/endereco-depois-que-saiu';
@@ -700,7 +701,9 @@ export class CardapioService {
     // Fora do HORÁRIO DA EQUIPE (mig 379), pelo horário DESTE cardápio: o caso vira recado e a resposta traz
     // `foraDoHorario`, `equipeVolta` e `paraOCliente` (o robô manda a frase como veio, sem a posição).
     const prioridade = prioridadeDe(dto);
+    const vendaTravada = await this.sinaisDaVendaTravada(cfg, telefone);
     return this.atendimento.abrirPeloRobo(cfg.tenantId, cfg.unidadeId, {
+      ...(vendaTravada.length ? { sinais: vendaTravada } : {}),
       tipo: dto?.tipo,
       cliente: dto?.cliente,
       telefone,
@@ -714,6 +717,32 @@ export class CardapioService {
       nivel: dto?.nivel,
       nivelMotivo: dto?.porque ?? dto?.nivelMotivo,
     });
+  }
+
+  /**
+   * A VENDA TRAVADA (ERR-1873 — a primeira noite de uma loja com o atendente no Regem, 22/12/2026): o cliente montando um pedido
+   * com o atendente (o carrinho ABERTO com itens, mexido há até 60 min) e a equipe chamada — quase sempre o endereço que não
+   * passou. Era Pouco urgente e as vendas se perderam: agora Urgente e, com a entrega fechando em até 30 min, Muito urgente
+   * (para alguém ligar antes de fechar). Só lê; a leitura que falha não impede o caso — ele abre sem o sinal.
+   */
+  async sinaisDaVendaTravada(cfg: any, telefone: unknown, agora: Date = new Date()): Promise<Sinal[]> {
+    const chave = chaveTelefone(String(telefone ?? ''));
+    // O carrinho do robô é só da nuvem (V1): no servidor da loja não há o que conferir.
+    if (!chave || ehServidorLocal()) return [];
+    try {
+      const r: any = await this.db.execute(sql`
+        select 1
+          from robo_carrinho
+         where tenant_id = ${cfg.tenantId}::uuid and telefone_chave = ${chave} and status = 'aberto'
+           and jsonb_array_length(itens) > 0 and atualizado_em > now() - interval '60 minutes'
+         limit 1`);
+      if (!((r?.rows ?? r ?? []) as any[]).length) return [];
+      const falta = cfg.aberto === false ? null : minutosAteFechar(this.horariosDoTipo(cfg, 'entrega'), this.especiaisDoTipo(cfg, 'entrega'), agora);
+      return [sinal(falta != null && falta <= 30 ? 'venda_travada_fechando' : 'venda_travada')];
+    } catch (e: any) {
+      this.logger.warn(`venda travada não conferida para a triagem: ${String(e?.code ?? e?.message ?? e).slice(0, 120)}`);
+      return [];
+    }
   }
 
   /** O caso do Direct, do Messenger, do comentário e do chat ganha o sinal da fala delicada (no WhatsApp, o `abrirPeloRobo` já confere). */
@@ -5610,7 +5639,9 @@ export class CardapioService {
    */
   async taxaDeEntrega(
     cfg: any,
-    dto: { bairroId?: string; lat?: number; lng?: number; endereco?: string; rua?: string; numero?: string },
+    // `bairro`: o bairro que o CLIENTE disse (texto) — entra na busca da rua e, no modo mapa, decide a área quando a rua não
+    // existe no mapa (ERR-1873). Não é o `bairroId` da lista do modo bairro.
+    dto: { bairroId?: string; lat?: number; lng?: number; endereco?: string; rua?: string; numero?: string; bairro?: string },
     total: number,
   ) {
     let taxa = 0;
@@ -5621,15 +5652,27 @@ export class CardapioService {
     let bairro: { id: string; nome: string } | null = null;
     let ponto: { lat: number; lng: number } | null = null; // onde o cliente está (o robô guarda, para não buscar de novo)
     let area: AreaDesenhada | null = null; // modo mapa: a área que atende o ponto
+    let peloBairro: { nome: string; origem: 'area' | 'lista' } | null = null; // modo mapa: a área saiu do bairro (ERR-1873)
+    const bairroDoCliente = String(dto.bairro ?? '').trim().slice(0, 80);
+    const regiao = { lat: Number(cfg.endLat), lng: Number(cfg.endLng) };
+    let buscouNoMapa = false;
     // O ponto do cliente: o GPS do navegador (ou o que o robô guardou); sem ele, o endereço digitado achado no mapa
-    // (Nominatim — a cidade/estado da loja entram na busca para desambiguar). A distância e o mapa usam o mesmo.
+    // (Nominatim): a rua e o número com o bairro do CLIENTE e a cidade da loja, depois sem o bairro — NUNCA o bairro da loja
+    // (a rua do bairro vizinho buscada no bairro da loja não existia, e o pedido era perdido — ERR-1873); a região da loja segura a rua de
+    // mesmo nome em outra cidade. A distância e o mapa usam o mesmo.
     const pontoDoCliente = async (): Promise<{ lat: number; lng: number } | null> => {
       const lat = Number(dto.lat);
       const lng = Number(dto.lng);
       if (Number.isFinite(lat) && Number.isFinite(lng)) return { lat, lng };
-      const q = montarEndereco([dto.endereco || montarEndereco([dto.rua, dto.numero]), cfg.endBairro, cfg.endCidade, cfg.endEstado]);
-      const g = await geocode(q);
-      return g ? { lat: g.lat, lng: g.lng } : null;
+      const r = await pontoDoEndereco({
+        ruaENumero: dto.endereco || montarEndereco([dto.rua, dto.numero]),
+        bairro: bairroDoCliente || null,
+        cidade: cfg.endCidade,
+        estado: cfg.endEstado,
+        regiao,
+      });
+      buscouNoMapa = r.buscouNoMapa;
+      return r.ponto;
     };
     if (cfg.areaModo === 'mapa') {
       // Área DESENHADA no mapa (mig 425): a de cima da lista que contém o ponto; fora de todas = `alemDaUltimaFaixa` (o
@@ -5643,6 +5686,17 @@ export class CardapioService {
           taxa = area.taxa;
           bairroNome = area.nome;
         }
+      } else if (bairroDoCliente && (dto.rua || dto.endereco)) {
+        // A RUA NÃO EXISTE NO MAPA, mas o cliente disse o bairro (pedido do dono, 22/12/2026: "perguntar o bairro, se for
+        // bairro dentro da nossa zona de delivery, conseguir registrar o pedido"): o centro do bairro numa área no ar → a
+        // taxa dela; senão o bairro na lista de bairros da loja → a taxa da lista. O ponto do cliente continua desconhecido
+        // (`ponto` fica null: o centro do bairro não é a casa dele) e o pedido sai marcado "conferir o endereço".
+        const b = await this.areaPeloBairro(cfg, bairroDoCliente, buscouNoMapa);
+        ({ area, peloBairro } = b);
+        if (peloBairro) {
+          taxa = b.taxa;
+          bairroNome = marcaDoBairro(peloBairro.nome);
+        } else semLocalizacao = true;
       } else semLocalizacao = true;
     } else if (cfg.areaModo === 'raio') {
       // Frete por raio: distância loja→cliente (Haversine) escolhe a faixa.
@@ -5683,7 +5737,26 @@ export class CardapioService {
     // Frete grátis acima de X — o da ÁREA vence o da loja; 0 ou vazio = desligado (a mesma regra da tela do cardápio).
     const gratisAcima = Number(area?.freteGratisAcima ?? cfg.freteGratisAcima);
     if (Number.isFinite(gratisAcima) && gratisAcima > 0 && total >= gratisAcima) taxa = 0;
-    return { taxa, taxaCheia, bairroNome, km, alemDaUltimaFaixa, semLocalizacao, bairro, ponto, area };
+    return { taxa, taxaCheia, bairroNome, km, alemDaUltimaFaixa, semLocalizacao, bairro, ponto, area, peloBairro };
+  }
+
+  /**
+   * MODO MAPA, PELO BAIRRO (ERR-1873): o centro do bairro numa área no ar → a área (e a taxa dela); senão o bairro na lista
+   * de bairros da loja → a taxa da lista; senão nada. Usado pelo `taxaDeEntrega` (a rua que o mapa não conhece) e pela
+   * pergunta do atendente "entregam no bairro X?" (`/taxa` só com o bairro). `depoisDeBuscar`: já houve uma busca no mapa
+   * agora (o Nominatim pede 1 por segundo).
+   */
+  async areaPeloBairro(cfg: any, bairro: string, depoisDeBuscar = false) {
+    const nome = String(bairro ?? '').trim().slice(0, 80);
+    const vazio = { area: null as AreaDesenhada | null, peloBairro: null as { nome: string; origem: 'area' | 'lista' } | null, taxa: 0 };
+    if (!nome) return vazio;
+    const regiao = { lat: Number(cfg.endLat), lng: Number(cfg.endLng) };
+    const peloMapa = await pontoDoBairro({ bairro: nome, cidade: cfg.endCidade, estado: cfg.endEstado, regiao, depoisDeBuscar });
+    const area = peloMapa ? areaDoPonto(await this.listarAreas(cfg.tenantId), peloMapa.lat, peloMapa.lng) : null;
+    if (area) return { area, peloBairro: { nome, origem: 'area' as const }, taxa: area.taxa };
+    const daLista = bairroDaLista(await this.listarBairros(cfg.tenantId, cfg.unidadeId), nome);
+    if (daLista) return { area: null, peloBairro: { nome: daLista.nome, origem: 'lista' as const }, taxa: Number(daLista.taxa) || 0 };
+    return vazio;
   }
 
   /**
@@ -5880,6 +5953,9 @@ export class CardapioService {
       referencia?: string;
       telefone2?: string;
       bairroId?: string;
+      // O bairro que o cliente disse (texto, ERR-1873): na loja por ponto, entra na busca da rua e, sem a rua no mapa, decide
+      // a área (`taxaDeEntrega`). Não é o `bairroId` da lista do modo bairro.
+      bairro?: string;
       lat?: number; // frete por raio
       lng?: number;
       formaPagamento?: string;
@@ -6146,6 +6222,14 @@ export class CardapioService {
       // Modo mapa: o pedido mínimo da área conta só os itens (`total`, sem a taxa).
       const recusa = (dto as any)._sistema ? null : recusaDaArea(cfg, t, total);
       if (recusa) throw new BadRequestException({ statusCode: 400, code: recusa.code, message: recusa.message });
+      // Pela área do BAIRRO (a rua não está no mapa — ERR-1873): sem o ponto do cliente, o ponto de referência é obrigatório
+      // — a mesma regra do atendente (`enderecoConferido`).
+      if (t.peloBairro && !(dto as any)._sistema && !String(dto.referencia ?? '').trim())
+        throw new BadRequestException({
+          statusCode: 400,
+          code: 'REFERENCIA_OBRIGATORIA',
+          message: 'Não achamos a sua rua no mapa: informe um ponto de referência para o entregador achar a casa.',
+        });
     }
     // Endereço estruturado → compõe o texto p/ impressão/compatibilidade.
     const enderecoTexto =

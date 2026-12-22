@@ -62,7 +62,7 @@ import { WhatsappCloudService } from '../whatsapp/whatsapp-cloud.service';
 import { menuNumerado } from '../whatsapp/robo-resposta.service';
 import { estadoDaPausa } from '../whatsapp/robo-pausa';
 import { CardapioService } from './cardapio.service';
-import { normalizar, promocoesParaOCliente, reais, vitrineDoCardapio } from './robo-consultas';
+import { PEDIR_LOCALIZACAO_PELO_BOTAO, normalizar, promocoesParaOCliente, reais, vitrineDoCardapio } from './robo-consultas';
 import { GRUPOS, nucleoDoNome, palavrasDe, papelDaCategoria } from './robo-busca';
 import {
   EntregaDoCarrinho,
@@ -96,6 +96,7 @@ import {
   quantidadeDoPedido,
   referenciaDoPedido,
   referenciaParaOPedido,
+  SEM_REFERENCIA,
   semTrocoNoTexto,
   temAdicionalOpcional,
   temOpcao,
@@ -303,6 +304,26 @@ export function estavel(v: unknown): string {
 }
 
 const recusa = (motivo: string, mensagem: string, extra: Record<string, unknown> = {}): Recusa => ({ ok: false, motivo, mensagem, ...extra });
+
+/**
+ * A RUA NÃO ESTÁ NO MAPA e o bairro não confirmou a área (22/12/2026, a primeira noite em produção — ERR-1873: 5 pedidos
+ * perdidos no endereço). Sem o bairro: perguntar o bairro (com ele a área se confere) e pedir a localização pelo botão. Com o
+ * bairro dito e fora da lista: a localização pelo botão e, se o cliente não conseguir, a equipe — ele quer pedir e não
+ * consegue (venda em risco, a triagem dá Urgente).
+ */
+export function recusaDaLocalizacao(bairro: string | null | undefined): Recusa {
+  return bairro
+    ? recusa(
+        'localizacao',
+        `Não achei essa rua no mapa, e pelo bairro "${bairro}" não dá para confirmar a área de entrega. ${PEDIR_LOCALIZACAO_PELO_BOTAO} Se o cliente não conseguir mandar a localização, chame a equipe (chamar_atendente): ele quer pedir e não consegue — nunca diga que não entregamos.`,
+        { precisa: 'localizacao' },
+      )
+    : recusa(
+        'localizacao',
+        `Não achei essa rua no mapa. Pergunte o BAIRRO (com o bairro eu confiro a área de entrega e dá para registrar) e, na mesma mensagem, peça a localização. ${PEDIR_LOCALIZACAO_PELO_BOTAO} Com o bairro, definir_entrega de novo com a rua, o número e o bairro.`,
+        { precisa: ['bairro', 'localizacao'] },
+      );
+}
 const acaoDe = (v: unknown) => normalizar(v).replace(/ /g, '_');
 /**
  * "Não, obrigado", "nada", "só isso" — a resposta NEGATIVA à pergunta dos extras do item. A ferramenta do n8n descreve só
@@ -3075,7 +3096,7 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
     const subtotal = r2(Number(f.ped.valorBruto ?? Number(f.ped.total ?? 0) - Number(f.ped.taxaEntrega ?? 0)));
     const t = await this.cardapio.taxaDeEntrega(
       ctx.cfg,
-      { bairroId: novo.bairroId ?? undefined, rua: novo.rua ?? undefined, numero: novo.numero ?? undefined, lat: novo.lat ?? undefined, lng: novo.lng ?? undefined },
+      { bairroId: novo.bairroId ?? undefined, rua: novo.rua ?? undefined, numero: novo.numero ?? undefined, bairro: novo.bairro ?? undefined, lat: novo.lat ?? undefined, lng: novo.lng ?? undefined },
       subtotal,
     );
     const freteGratisNoPedido = Array.isArray(f.ped.descontos) && f.ped.descontos.some((d: any) => d?.origem === 'frete');
@@ -3133,7 +3154,7 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
       const subtotal = r2(Number(f.ped.valorBruto ?? Number(f.ped.total ?? 0) - Number(f.ped.taxaEntrega ?? 0)));
       const t = await this.cardapio.taxaDeEntrega(
         ctx.cfg,
-        { bairroId: novo.bairroId ?? undefined, rua: novo.rua ?? undefined, numero: novo.numero ?? undefined, lat: novo.lat ?? undefined, lng: novo.lng ?? undefined },
+        { bairroId: novo.bairroId ?? undefined, rua: novo.rua ?? undefined, numero: novo.numero ?? undefined, bairro: novo.bairro ?? undefined, lat: novo.lat ?? undefined, lng: novo.lng ?? undefined },
         subtotal,
       );
       const freteGratisNoPedido = Array.isArray(f.ped.descontos) && f.ped.descontos.some((d: any) => d?.origem === 'frete');
@@ -3937,7 +3958,11 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
     if (conferido.ok === false) return this.semMudar(ctx, menu, conferido);
     const e = conferido.e;
     const r = await this.mudar(ctx, (c) => ({ entrega: { ...e, ...comAgendamento(c) }, ...this.fechaSeSoFaltaOMaisAlgo(c, menu) }));
-    return this.responder(ctx, menu, r, `entrega: ${textoDoEndereco(e)}`);
+    // Pela área do bairro (ERR-1873): o cliente fica sabendo que a equipe pode ligar para achar a casa.
+    const peloBairro = conferido.peloBairro
+      ? ` (a rua não aparece no mapa: a entrega vai pela área do bairro ${conferido.peloBairro} e o pedido sai marcado para a equipe conferir o endereço — diga ao cliente que, se precisar, a loja liga para achar a casa)`
+      : '';
+    return this.responder(ctx, menu, r, `entrega: ${textoDoEndereco(e)}${peloBairro}`);
   }
 
   /**
@@ -3956,7 +3981,7 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
     abertos: string[],
     // `aceitaForaDaArea`: o endereço do pedido que já saiu (PR 3b-2) vai para a equipe mesmo fora da área — volta com a marca.
     o: { aceitaForaDaArea?: boolean } = {},
-  ): Promise<{ ok: true; e: Extract<EntregaDoCarrinho, { tipo: 'entrega' }>; foraDaArea?: boolean } | Recusa> {
+  ): Promise<{ ok: true; e: Extract<EntregaDoCarrinho, { tipo: 'entrega' }>; foraDaArea?: boolean; peloBairro?: string } | Recusa> {
     let e: Extract<EntregaDoCarrinho, { tipo: 'entrega' }>;
     if (Number(dto?.endereco) > 0) {
       const salvo = (cli?.enderecos ?? [])[Number(dto.endereco) - 1];
@@ -4001,9 +4026,24 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
 
     // A área: bairro da lista (modo bairro) ou a distância pelas faixas (modo distância) — a mesma conta do cardápio.
     if (porPonto(menu)) {
-      const taxa = await this.cardapio.taxaDeEntrega(ctx.cfg, { rua: e.rua, numero: e.numero, lat: e.lat ?? undefined, lng: e.lng ?? undefined }, 0);
-      if (taxa.semLocalizacao)
-        return recusa('localizacao', 'Não achei esse endereço no mapa. Peça ao cliente a localização pelo WhatsApp (clipe → Localização) ou confira a rua e o número.');
+      // O bairro que o cliente disse entra na busca da rua e, sem a rua no mapa, decide a área (ERR-1873).
+      const taxa = await this.cardapio.taxaDeEntrega(
+        ctx.cfg,
+        { rua: e.rua, numero: e.numero, bairro: e.bairro ?? undefined, lat: e.lat ?? undefined, lng: e.lng ?? undefined },
+        0,
+      );
+      if (taxa.semLocalizacao) return recusaDaLocalizacao(e.bairro);
+      if (taxa.peloBairro) {
+        // A rua não está no mapa e a área saiu do BAIRRO: o entregador não tem o ponto — o ponto de referência é obrigatório
+        // (o "sem referência" não vale aqui) e o pedido sai marcado "conferir o endereço".
+        if (!e.referencia || e.referencia === SEM_REFERENCIA)
+          return recusa(
+            'referencia',
+            `A rua não aparece no mapa, mas o bairro ${taxa.peloBairro.nome} está na área de entrega: dá para registrar. Pergunte o ponto de referência (perto de quê, cor do portão, comércio na esquina) — sem ele o entregador não acha a casa.`,
+            { peloBairro: taxa.peloBairro.nome, comoResponder: 'definir_entrega com referencia = o que o cliente disser (a rua, o número e o bairro continuam)' },
+          );
+        return { ok: true, e, peloBairro: taxa.peloBairro.nome };
+      }
       if (taxa.ponto) {
         e.lat = taxa.ponto.lat;
         e.lng = taxa.ponto.lng;
@@ -4364,7 +4404,7 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
       if (porPonto(menu) || (en.bairroId && (menu?.bairros ?? []).some((b: any) => b.id === en.bairroId))) {
         const t = await this.cardapio.taxaDeEntrega(
           ctx.cfg,
-          { bairroId: en.bairroId ?? undefined, rua: en.rua, numero: en.numero, lat: en.lat ?? undefined, lng: en.lng ?? undefined },
+          { bairroId: en.bairroId ?? undefined, rua: en.rua, numero: en.numero, bairro: en.bairro ?? undefined, lat: en.lat ?? undefined, lng: en.lng ?? undefined },
           subtotal,
         );
         taxa = t.taxa;
@@ -4798,6 +4838,8 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
         numero: en.tipo === 'entrega' ? en.numero : undefined,
         referencia: en.tipo === 'entrega' ? referenciaParaOPedido(en.referencia) : undefined,
         bairroId: en.tipo === 'entrega' && !porPonto(menu) ? (en.bairroId ?? undefined) : undefined,
+        // O bairro que o cliente disse (ERR-1873): na loja por ponto, sem a rua no mapa, a área sai dele — a MESMA conta da conversa.
+        bairro: en.tipo === 'entrega' && porPonto(menu) ? (en.bairro ?? undefined) : undefined,
         lat: en.tipo === 'entrega' && en.lat != null ? Number(en.lat) : undefined,
         lng: en.tipo === 'entrega' && en.lng != null ? Number(en.lng) : undefined,
         formaPagamento: pg.forma,

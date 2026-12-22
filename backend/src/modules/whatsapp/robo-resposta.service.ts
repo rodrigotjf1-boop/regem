@@ -103,12 +103,12 @@ const idDeMensagem = (v: unknown): string | null => {
 export function lerResposta(
   p: PedidoDeResposta | undefined,
   formatar: (t: unknown) => string,
-): { texto: string; opcoes: Opcao[]; reacao: Reacao | null; print: PassoDoPrint | null; local: boolean; cardapio: boolean } {
+): { texto: string; opcoes: Opcao[]; reacao: Reacao | null; print: PassoDoPrint | null; local: boolean; pedirLocal: boolean; cardapio: boolean } {
   const { texto: semReacao, reacao } = separarReacao(p?.texto);
   // A linha `PRINT: <passo>` (D3) sai do texto em TODO canal; só o WhatsApp a usa (com o ajuste da loja ligado).
   const { texto: semPrint, print } = separarPrint(semReacao);
   // A linha `LOCAL: loja` (D5) também sai do texto em TODO canal; só o WhatsApp manda a localização.
-  const { texto: semLocal, local } = separarLocal(semPrint);
+  const { texto: semLocal, local, pedirLocal } = separarLocal(semPrint);
   // A linha `CARDAPIO: imagem` (PC-4) também sai em TODO canal; só o WhatsApp manda as folhas do cardápio.
   const { texto: semCardapio, cardapio } = separarCardapio(semLocal);
   const soltas = separarOpcoesSoltas(semCardapio);
@@ -117,7 +117,7 @@ export function lerResposta(
     o && typeof o === 'object' ? { ...o, titulo: semFormatacao(o.titulo), ...(o.descricao ? { descricao: semFormatacao(o.descricao) } : {}) } : o,
   );
   // A trava do perfil do cliente (F6): a frase que revela o perfil ou rotula o cliente não sai, em canal nenhum.
-  return { texto: formatar(semRevelarPerfil(soltas.texto).texto).trim(), opcoes: opcoesValidas(opcoes), reacao, print, local, cardapio };
+  return { texto: formatar(semRevelarPerfil(soltas.texto).texto).trim(), opcoes: opcoesValidas(opcoes), reacao, print, local, pedirLocal, cardapio };
 }
 
 /**
@@ -373,6 +373,7 @@ export class RoboRespostaService {
     // A pessoa pode assumir a conversa DURANTE o "digitando…" entre dois balões (CAR-E-03 da revisão de 25/11/2026): a pausa
     // lida acima vale só para o primeiro envio. Depois de cada espera, o robô confere de novo e, assumida, para ali.
     let interrompida = false;
+    let pediuLocal = false;
     const aindaDoRobo = async () => !(await this.pausada(cfg, para));
     try {
       // A REAÇÃO (a linha `REACAO:`) vai antes do texto. Não deu para reagir e não há mais nada: o emoji vai como texto.
@@ -438,10 +439,18 @@ export class RoboRespostaService {
       } else if (texto) {
         const ultimo = await this.baloesAntesDoUltimo(via, loja.tenantId, para, p, partes, ids, enviados, aindaDoRobo);
         if (ultimo === null) interrompida = true;
-        else {
+        else if (lida.pedirLocal && via === 'cloud' && (await this.pedirLocalizacao(loja.tenantId, para, ultimo, ids))) {
+          pediuLocal = true;
+          enviados.push('pedido_de_localizacao');
+        } else {
           ids.push(idDoEnvio(await this.enviarTexto(via, loja.tenantId, para, ultimo)));
           enviados.push('texto');
         }
+      }
+      // O BOTÃO "Enviar localização" (a linha `LOCAL: pedir`, ERR-1873) quando a resposta foi com opções ou com o link: uma
+      // mensagem curta só com o botão, depois. Na conexão por QR não há botão — o texto já pediu.
+      if (lida.pedirLocal && via === 'cloud' && !pediuLocal && !interrompida) {
+        if (await this.pedirLocalizacao(loja.tenantId, para, 'Toque no botão para mandar a sua localização atual 📍', ids)) enviados.push('pedido_de_localizacao');
       }
       // A LOCALIZAÇÃO DA LOJA (D5, a linha `LOCAL: loja`): o alfinete do mapa vai DEPOIS do texto que diz o endereço, só com
       // as coordenadas cadastradas. Não saiu: o endereço escrito já respondeu.
@@ -673,7 +682,23 @@ export class RoboRespostaService {
     for (let i = 0; i < partes.length - 1; i++) await gravarMensagem(this.db, teste, { autor: 'robo', texto: partes[i] });
     await gravarMensagem(this.db, teste, { autor: 'robo', texto: partes[partes.length - 1] ?? '', opcoes });
     if (linhaDoCardapio) await gravarMensagem(this.db, teste, { autor: 'sistema', texto: linhaDoCardapio });
+    // O botão "Enviar localização" (a linha `LOCAL: pedir`, ERR-1873): no teste nada sai — uma linha 'sistema' diz que iria.
+    if (lida?.pedirLocal) await gravarMensagem(this.db, teste, { autor: 'sistema', texto: 'O atendente mandou o botão "Enviar localização" junto da mensagem.' });
     return { ok: true, enviado: true };
+  }
+
+  /**
+   * O pedido de localização com o botão "Enviar localização" (API oficial, ERR-1873). Não saiu (a Meta recusou, o número sem
+   * a mensagem interativa): false — o chamador manda o texto, que já pediu a localização.
+   */
+  private async pedirLocalizacao(tenantId: string, para: string, corpo: string, ids: (string | null)[]): Promise<boolean> {
+    try {
+      ids.push(idDoEnvio(await this.cloud.enviarPedidoDeLocalizacao(tenantId, para, corpo)));
+      return true;
+    } catch (e: any) {
+      this.logger.warn(`pedido de localização não saiu (vai o texto) de=***${para.slice(-4)}: ${e?.message ?? e}`);
+      return false;
+    }
   }
 
   /** Para o teste não esperar de verdade entre os balões. */

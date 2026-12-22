@@ -14,6 +14,8 @@ import { voltaDaPausa } from '../../common/pausa-do-canal';
  * Regra — só REBAIXA, nunca promove (o "fechado pelo horário" continua como sempre foi):
  *  • cardápio fechado (horário, pausa, botão): nada muda — veredito null;
  *  • algum aplicativo conhecido ABERTO: aberta;
+ *  • com o servidor da loja com sinal, o aplicativo que a PLATAFORMA diz fechado não fecha (ERR-1873): aberta — só a pausa
+ *    feita pelo Regem num canal entra na regra abaixo;
  *  • todos os aplicativos conhecidos fechados/pausados/desconectados (pelo menos um): FECHADA — mesmo dentro do horário —,
  *    A NÃO SER que a loja esteja VENDENDO por outro canal agora (ERR-1476): um pedido aceito nos últimos 30 min por um canal
  *    que não está entre os fechados (`vendendoAgora`), com o servidor da loja com sinal. Só a 99 diz a situação; o iFood e a
@@ -101,6 +103,13 @@ export function vereditoDaLoja(e: {
   // contando (a quinta sem luz, ERR-471).
   const contam = e.canais.filter((c) => c.estado !== 'fora_do_horario');
   if (contam.some((c) => c.estado === 'aberta')) return { ...base, veredito: 'aberta' };
+  // ERR-1873 (22/12/2026, a primeira noite de uma loja com o atendente no Regem): a 99 ainda fechada no começo do expediente e
+  // nenhum pedido nos 30 min — o atendente dizia "não estamos atendendo" por meia hora e as conversas saíam sem pedido. Com o
+  // servidor da loja COM SINAL (a loja está de pé), o aplicativo que a própria PLATAFORMA diz fechado não fecha o atendimento
+  // do Regem — ele continua na lista, e o atendente fala daquele canal. Continuam fechando: a pausa feita pelo Regem num
+  // canal (fonte 'regem'), o cardápio fechado (horário, pausa, botão) e o servidor sem sinal (a quinta sem luz, ERR-471). A
+  // loja sem servidor (null) segue a regra de antes, com o "vendendo agora" (ERR-1476).
+  if (contam.length && e.servidor === 'ok' && contam.every((c) => c.fonte === 'plataforma')) return { ...base, veredito: 'aberta' };
   // ERR-1476: um aplicativo pausado não fecha a loja que está VENDENDO por outro canal agora — o pedido aceito há pouco por um
   // canal que não está entre os fechados é o estado real (ERR-471: "do que o sistema já recebe"). Com o servidor da loja sem
   // sinal não vale (a quinta sem luz): o pedido aceito antes da queda não diz que ela continua de pé.

@@ -39,7 +39,7 @@ describe('a situação da loja agora, nas instruções (ERR-629)', () => {
   });
 
   it('fechada pelos aplicativos (o veredito conferido): fechada nos dois tipos e o como responder; incerta: não afirmar', () => {
-    const fechada = vereditoDaLoja({ cardapioAberto: true, canais: [{ nome: '99', estado: 'fechada', motivo: null, ate: null, fonte: 'plataforma' }], servidor: 'ok', agora: AGORA });
+    const fechada = vereditoDaLoja({ cardapioAberto: true, canais: [{ nome: '99', estado: 'fechada', motivo: null, ate: null, fonte: 'plataforma' }], servidor: null, agora: AGORA });
     const t = situacaoAgoraParaAsInstrucoes(MENU, fechada, AGORA);
     expect(t).toContain('- Entrega: fechada agora (conferido com os aplicativos da loja).');
     expect(t).toContain('- Retirada: fechada agora (conferido com os aplicativos da loja).');

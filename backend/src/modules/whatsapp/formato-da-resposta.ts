@@ -259,12 +259,28 @@ const LINHA_DO_LOCAL = /^[ \t]*LOCAL(?:IZA[CÇ][AÃ]O)?[ \t]*:[ \t]*(.*?)[ \t]*$
  * A linha `LOCAL: loja` que o robô escreve quando perguntam onde fica a loja (D5): sai do texto em todo canal e, no
  * WhatsApp, vira a localização da loja (o alfinete 📍 do mapa) — só com as coordenadas cadastradas.
  */
-export function separarLocal(texto: unknown): { texto: string; local: boolean } {
+export function separarLocal(texto: unknown): { texto: string; local: boolean; pedirLocal: boolean } {
   let local = false;
-  const t = tirarLinhas(texto, LINHA_DO_LOCAL, (m) => {
-    if (semAcentoMinusculo(semFormatacao(m[1] ?? '').trim()).replace(/[^a-z]/g, '') === 'loja') local = true;
-  });
-  return { texto: t, local };
+  // `LOCAL: pedir` (22/12/2026, ERR-1873): o atendente PEDE a localização do cliente — na API oficial a mensagem vai com o
+  // botão "Enviar localização" (`location_request_message`); na conexão por QR, só o texto (ela não tem o botão).
+  let pedirLocal = false;
+  const linhas: string[] = [];
+  for (const l of String(texto ?? '').replace(/\r\n?/g, '\n').split('\n')) {
+    const m = LINHA_DO_LOCAL.exec(l);
+    if (!m) {
+      linhas.push(l);
+      continue;
+    }
+    const valor = semAcentoMinusculo(semFormatacao(m[1] ?? '').trim());
+    if (valor.replace(/[^a-z]/g, '') === 'loja') local = true;
+    // "LOCAL: pedir" — o que veio na MESMA linha depois do valor é texto do cliente e fica (ERR-1398).
+    const pedir = /^[*_]*pedir(?![A-Za-zÀ-ÿ])[*_]*(?:[ \t]+localiza[cç][aã]o)?[ \t]*[.,;!]?[ \t]*(.*)$/i.exec(semFormatacao(m[1] ?? '').trim());
+    if (pedir) {
+      pedirLocal = true;
+      if (pedir[1].trim()) linhas.push(pedir[1].trim());
+    }
+  }
+  return { texto: linhas.join('\n').replace(/\n{3,}/g, '\n\n').trim(), local, pedirLocal };
 }
 
 // `CARDAPIO: imagem` (também "imagens", "foto", "fotos", "em imagens"; negrito e itálico do WhatsApp tolerados). Só a

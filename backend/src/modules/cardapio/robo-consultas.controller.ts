@@ -159,8 +159,19 @@ export class RoboConsultasController {
     const n = String(numero ?? '').trim().slice(0, 20);
     if (porPonto && (ponto || (r && n))) {
       const cfg = await this.service.resolver(token);
-      const t = await this.service.taxaDeEntrega(cfg, ponto ? { lat: ponto.lat, lng: ponto.lng } : { rua: r, numero: n }, 0);
-      return taxaDoEndereco(menu, t);
+      // O bairro que o cliente disse entra na busca da rua e, sem a rua no mapa, decide a área (ERR-1873).
+      const b = String(bairro ?? '').trim().slice(0, 80);
+      const t = await this.service.taxaDeEntrega(cfg, ponto ? { lat: ponto.lat, lng: ponto.lng } : { rua: r, numero: n, bairro: b || undefined }, 0);
+      return taxaDoEndereco(menu, t, b || null);
+    }
+    // Área no mapa e só o bairro ("entregam no bairro X?" — ERR-1873): o centro do bairro numa área, ou a lista de bairros
+    // da loja, responde; sem os dois, pede a rua ou a localização — nunca "não entregamos" só pelo bairro.
+    const soBairro = String(bairro ?? '').trim().slice(0, 80);
+    if (menu?.loja?.areaModo === 'mapa' && soBairro) {
+      const cfg = await this.service.resolver(token);
+      const achou = await this.service.areaPeloBairro(cfg, soBairro);
+      const t = { taxaCheia: achou.taxa, alemDaUltimaFaixa: false, semLocalizacao: !achou.peloBairro, km: null, area: achou.area, peloBairro: achou.peloBairro };
+      return taxaDoEndereco(menu, t, soBairro, { soOBairro: true });
     }
     return taxaDoBairro(menu, String(bairro ?? '').slice(0, 80));
   }

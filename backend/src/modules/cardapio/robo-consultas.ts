@@ -357,16 +357,30 @@ export function pontoDaLocalizacao(v: unknown): { lat: number; lng: number } | n
  */
 export function taxaDoEndereco(
   menu: any,
-  t: { taxaCheia: number; alemDaUltimaFaixa: boolean; semLocalizacao: boolean; km: number | null; area?: { tempoMin?: number | null; tempoMax?: number | null; pedidoMinimo?: number | null; freteGratisAcima?: number | null } | null },
+  t: {
+    taxaCheia: number;
+    alemDaUltimaFaixa: boolean;
+    semLocalizacao: boolean;
+    km: number | null;
+    area?: { tempoMin?: number | null; tempoMax?: number | null; pedidoMinimo?: number | null; freteGratisAcima?: number | null } | null;
+    peloBairro?: { nome: string } | null;
+  },
+  // O bairro que o cliente disse (ERR-1873): sem ele e sem a rua no mapa, a resposta pede o bairro junto da localização.
+  bairroDito?: string | null,
+  // `soOBairro`: a pergunta veio só com o bairro ("entregam no bairro X?"), sem a rua — a conta foi a da área do bairro.
+  opcoes: { soOBairro?: boolean } = {},
 ) {
   const modo = menu?.loja?.areaModo === 'raio' ? 'distancia' : 'mapa';
   if (t.semLocalizacao)
     return {
       modo,
       encontrado: false,
-      precisa: 'localizacao',
-      comoResponder:
-        'Não achei esse endereço no mapa: peça ao cliente a localização pelo WhatsApp (clipe → Localização) ou confira a rua e o número.',
+      precisa: opcoes.soOBairro ? ['endereco', 'localizacao'] : bairroDito ? 'localizacao' : ['bairro', 'localizacao'],
+      comoResponder: opcoes.soOBairro
+        ? `Pelo bairro "${bairroDito}" não dá para confirmar a área. Peça a rua e o número (com o bairro) para conferir, ou a localização. ${PEDIR_LOCALIZACAO_PELO_BOTAO} Nunca diga que não entregamos só pelo bairro.`
+        : bairroDito
+          ? `Não achei essa rua no mapa, e pelo bairro "${bairroDito}" não dá para confirmar a área. ${PEDIR_LOCALIZACAO_PELO_BOTAO} Nunca diga que não entregamos: se o cliente não conseguir mandar a localização, chame a equipe.`
+          : `Não achei essa rua no mapa. Pergunte o bairro (com ele a área se confere) e peça a localização. ${PEDIR_LOCALIZACAO_PELO_BOTAO}`,
     };
   if (t.alemDaUltimaFaixa) return { modo, encontrado: true, atende: false, mensagem: 'Infelizmente nosso delivery não cobre a região.' };
   const area = t.area ?? null;
@@ -385,8 +399,21 @@ export function taxaDoEndereco(
     ...(tempo ? { tempo } : {}),
     ...(area?.pedidoMinimo ? { pedidoMinimo: reais(area.pedidoMinimo) } : {}),
     freteGratisAcima: reais(area?.freteGratisAcima ?? menu?.loja?.freteGratisAcima),
+    // A rua não está no mapa e a área saiu do bairro (ERR-1873): atende, mas o pedido vai pedir o ponto de referência.
+    ...(t.peloBairro
+      ? {
+          pelaAreaDoBairro: t.peloBairro.nome,
+          comoResponder: opcoes.soOBairro
+            ? 'O bairro está na nossa área de entrega (a taxa é a do bairro; com a rua e o número ela se confirma). Para o pedido, peça a rua, o número e um ponto de referência.'
+            : 'Atendemos pelo bairro (a rua não aparece no mapa). No pedido, o ponto de referência é obrigatório.',
+        }
+      : {}),
   };
 }
+
+/** Como pedir a localização (a mesma frase do `definir_entrega` — robo-pedido.service.ts). */
+export const PEDIR_LOCALIZACAO_PELO_BOTAO =
+  'Peça a localização pelo botão: escreva, como ÚLTIMA linha da resposta, exatamente LOCAL: pedir (o sistema troca a linha pelo botão "Enviar localização"; nunca explique a linha). Diga para tocar no botão e escolher "Enviar localização atual" — a "localização em tempo real" não chega até nós.';
 
 export function taxaDoBairro(menu: any, bairro: string) {
   const bairros: any[] = Array.isArray(menu?.bairros) ? menu.bairros : [];

@@ -6,6 +6,7 @@ import { drizzle } from 'drizzle-orm/node-postgres';
 import * as schema from '../../db/schema';
 import { chaveTelefone } from '../../common/telefone-chave';
 import { LembreteDoCarrinhoProcessor, textoDoLembrete } from './lembrete-do-carrinho.processor';
+import { CardapioService } from './cardapio.service';
 import { WhatsappProvedorService } from '../whatsapp/whatsapp-provedor.service';
 import { comTravaDaEmpresa, migrationJaCriada, repetirNaCorridaDeCatalogo } from '../../common/corrida-de-catalogo';
 
@@ -176,6 +177,40 @@ descrever('lembrete do pedido parado no robô (Postgres)', () => {
     expect(meus(ok)).toEqual([{ via: 'oficial', t: ok, para: CELULAR, texto: textoDoLembrete('Rodrigo Teste', 2) }]);
     expect(meus(falando)).toEqual([]);
     expect(meus(foraDaJanela)).toEqual([]);
+  });
+
+  // ERR-1873 (22/12): o cliente que quer pedir e travou (quase sempre o endereço) entrava na fila como "Pouco urgente". O
+  // carrinho do robô com itens, mexido na última hora, sobe o caso para Urgente; com a entrega fechando em até 30 min, para
+  // Muito urgente. Sem carrinho, carrinho vazio, parado há mais de 1 h ou já registrado: nada.
+  it('a venda travada na triagem: carrinho com itens = Urgente; a entrega fechando em até 30 min = Muito urgente', async () => {
+    const cardapioReal = new CardapioService(db, {} as any, {} as any, {} as any, {} as any, {} as any, { emit: () => true } as any, {} as any);
+    const t = await loja();
+    const semana = [0, 1, 2, 3, 4, 5, 6].map((dia) => ({ dia, abre: '18:00', fecha: '23:00', ativo: true }));
+    const cfg = { tenantId: t, horarios: semana, diasEspeciais: [] };
+    const as = (hhmm: string) => new Date(`2026-12-23T${hhmm}:00-03:00`);
+    const sinais = async (agora: Date, c: any = cfg) => (await cardapioReal.sinaisDaVendaTravada(c, CELULAR, agora)).map((s) => s.codigo);
+    expect(await sinais(as('20:00'))).toEqual([]); // sem carrinho
+    const id = await carrinho(t, { min: 5 });
+    expect(await sinais(as('20:00'))).toEqual(['venda_travada']);
+    expect(await sinais(as('22:40'))).toEqual(['venda_travada_fechando']); // fecha às 23:00
+    expect(await sinais(as('22:40'), { ...cfg, aberto: false })).toEqual(['venda_travada']); // a loja fechada à mão: sem a conta do horário
+    expect(await sinais(as('20:00'), { ...cfg, tenantId: (await loja()) })).toEqual([]); // o telefone em outra empresa
+    await q(`update robo_carrinho set atualizado_em = now() - interval '61 minutes' where id = $1`, [id]);
+    expect(await sinais(as('20:00'))).toEqual([]); // parado há mais de 1 h
+    await q(`update robo_carrinho set atualizado_em = now(), status = 'registrado' where id = $1`, [id]);
+    expect(await sinais(as('20:00'))).toEqual([]); // o pedido já saiu
+    const novo = await carrinho(t, { min: 5 }); // um carrinho aberto por telefone (uq_robo_carrinho_aberto)
+    const antes = process.env.EDGE_MODE;
+    process.env.EDGE_MODE = 'true';
+    try {
+      expect(await sinais(as('20:00'))).toEqual([]); // no servidor da loja não há carrinho do robô (V1)
+    } finally {
+      if (antes === undefined) delete process.env.EDGE_MODE;
+      else process.env.EDGE_MODE = antes;
+    }
+    expect(await sinais(as('20:00'))).toEqual(['venda_travada']);
+    await q(`update robo_carrinho set itens = '[]'::jsonb where id = $1`, [novo]);
+    expect(await sinais(as('20:00'))).toEqual([]); // carrinho vazio
   });
 
   it('o ajuste: nasce desligado; liga e desliga só com sim ou não; cada mudança na auditoria', async () => {

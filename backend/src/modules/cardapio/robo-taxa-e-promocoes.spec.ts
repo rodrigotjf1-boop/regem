@@ -37,7 +37,26 @@ describe('a taxa pelo endereço (item 4)', () => {
       atende: false,
       mensagem: 'Infelizmente nosso delivery não cobre a região.',
     });
-    expect(taxaDoEndereco(MENU_MAPA, { taxaCheia: 0, alemDaUltimaFaixa: false, semLocalizacao: true, km: null })).toMatchObject({ encontrado: false, precisa: 'localizacao' });
+    // sem o bairro dito, pede o bairro junto da localização (ERR-1873)
+    expect(taxaDoEndereco(MENU_MAPA, { taxaCheia: 0, alemDaUltimaFaixa: false, semLocalizacao: true, km: null })).toMatchObject({ encontrado: false, precisa: ['bairro', 'localizacao'] });
+  });
+
+  // ERR-1873 (22/12): a rua que não aparece no mapa — o atendente pede a localização pelo botão (e o bairro, se não tem).
+  it('rua fora do mapa: sem o bairro, pede o bairro e a localização; com o bairro, a localização pelo botão e nunca "não entregamos"', () => {
+    const sem: any = taxaDoEndereco(MENU_MAPA, { taxaCheia: 0, alemDaUltimaFaixa: false, semLocalizacao: true, km: null });
+    expect(sem).toMatchObject({ encontrado: false, precisa: ['bairro', 'localizacao'] });
+    expect(sem.comoResponder).toContain('Pergunte o bairro');
+    expect(sem.comoResponder).toContain('LOCAL: pedir');
+    const com: any = taxaDoEndereco(MENU_MAPA, { taxaCheia: 0, alemDaUltimaFaixa: false, semLocalizacao: true, km: null }, 'Jardim Um');
+    expect(com).toMatchObject({ encontrado: false, precisa: 'localizacao' });
+    expect(com.comoResponder).toContain('LOCAL: pedir');
+    expect(com.comoResponder).toContain('Nunca diga que não entregamos');
+  });
+
+  it('pela área do bairro: atende, com a taxa, e avisa que a referência é obrigatória no pedido', () => {
+    const r: any = taxaDoEndereco(MENU_MAPA, { taxaCheia: 7.5, alemDaUltimaFaixa: false, semLocalizacao: false, km: null, area: null, peloBairro: { nome: 'Jardim Um' } }, 'Jardim Um');
+    expect(r).toMatchObject({ encontrado: true, atende: true, taxa: 'R$ 7,50', pelaAreaDoBairro: 'Jardim Um' });
+    expect(r.comoResponder).toContain('ponto de referência é obrigatório');
   });
 
   it('a localização do WhatsApp: "[localização] lat,lng"; lixo ou 0,0 não vale', () => {
@@ -57,15 +76,44 @@ describe('a taxa pelo endereço (item 4)', () => {
           chamadas.push({ dto, total });
           return { taxaCheia: 7, alemDaUltimaFaixa: false, semLocalizacao: false, km: 2, area: null };
         },
+        // o bairro "Jardim Um" fica numa área; os outros, o mapa e a lista não conhecem
+        areaPeloBairro: async (_cfg: any, bairro: string) => {
+          chamadas.push({ bairro });
+          return bairro === 'Jardim Um'
+            ? { area: { taxa: 6, tempoMin: 30, tempoMax: 40 }, peloBairro: { nome: bairro, origem: 'area' }, taxa: 6 }
+            : { area: null, peloBairro: null, taxa: 0 };
+        },
       };
       return { ctl: new RoboConsultasController(service), chamadas };
     };
+
+    it('área no mapa e só o bairro: a área do bairro responde; sem ela, pede a rua ou a localização — nunca "não entregamos" (ERR-1873)', async () => {
+      const { ctl, chamadas } = montar(MENU_MAPA);
+      const dentro: any = await ctl.taxa('Jardim Um', 'inst', undefined, undefined, 'senha');
+      expect(dentro).toMatchObject({ modo: 'mapa', encontrado: true, atende: true, taxa: 'R$ 6,00', tempo: '30 a 40 min', pelaAreaDoBairro: 'Jardim Um' });
+      expect(dentro.comoResponder).toContain('peça a rua, o número e um ponto de referência');
+      const fora: any = await ctl.taxa('Bairro Longe', 'inst', undefined, undefined, 'senha');
+      expect(fora).toMatchObject({ modo: 'mapa', encontrado: false, precisa: ['endereco', 'localizacao'] });
+      expect(fora.comoResponder).toContain('Nunca diga que não entregamos');
+      expect(fora.comoResponder).toContain('LOCAL: pedir');
+      expect(chamadas).toEqual([{ bairro: 'Jardim Um' }, { bairro: 'Bairro Longe' }]);
+      // sem o bairro: a lista das taxas das áreas, como antes, sem consultar nada
+      const nada = montar(MENU_MAPA);
+      expect(await nada.ctl.taxa(undefined, 'inst', undefined, undefined, 'senha')).toMatchObject({ modo: 'mapa', encontrado: false });
+      expect(nada.chamadas).toEqual([]);
+    });
 
     it('por distância com rua e número: a MESMA conta do cardápio, sem montar pedido (total 0)', async () => {
       const { ctl, chamadas } = montar(MENU_DISTANCIA);
       const r: any = await ctl.taxa(undefined, 'inst', undefined, undefined, 'senha', 'Rua das Flores', '120');
       expect(r).toMatchObject({ atende: true, taxa: 'R$ 7,00' });
       expect(chamadas).toEqual([{ dto: { rua: 'Rua das Flores', numero: '120' }, total: 0 }]);
+    });
+
+    it('o bairro dito vai junto da rua para a conta (ERR-1873)', async () => {
+      const { ctl, chamadas } = montar(MENU_MAPA);
+      await ctl.taxa('Jardim Um', 'inst', undefined, undefined, 'senha', 'Rua das Flores', '120');
+      expect(chamadas).toEqual([{ dto: { rua: 'Rua das Flores', numero: '120', bairro: 'Jardim Um' }, total: 0 }]);
     });
 
     it('com a localização: vai o ponto (o endereço digitado fica de fora)', async () => {
@@ -166,10 +214,10 @@ describe('as instruções só falam das ferramentas da 2.6 ao fluxo 2.6', () => 
     const sem = instrucoesDoRobo({ loja: 'Loja' }, '2').texto;
     const com = instrucoesDoRobo({ loja: 'Loja', ferramentas26: true }, '2').texto;
     expect(sem).not.toContain('promocoes_da_loja');
-    expect(sem).not.toContain('taxa_de_entrega com rua e numero');
+    expect(sem).not.toContain('taxa_de_entrega com rua, numero e bairro');
     expect(sem).toContain('quem diz é definir_entrega (fora_da_area)');
     expect(com).toContain('promocoes_da_loja');
-    expect(com).toContain('taxa_de_entrega com rua e numero');
+    expect(com).toContain('taxa_de_entrega com rua, numero e bairro');
     expect(com).toContain('5. Cupom, promoção ou desconto: quando o CLIENTE perguntar, chame promocoes_da_loja');
     // O fluxo 1 nunca, mesmo com a marca.
     expect(instrucoesDoRobo({ loja: 'Loja', ferramentas26: true }, '1').texto).not.toContain('promocoes_da_loja');

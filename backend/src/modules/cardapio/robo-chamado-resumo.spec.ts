@@ -17,6 +17,8 @@ describe('o chamado do robô leva o resumo', () => {
     svc.resolver = async () => ({ tenantId: 't1', unidadeId: 'u1' });
     svc.pedidoDoChamado = async () => ({ id: 'p1', numero: '1180' });
     svc.atendimento = { abrirPeloRobo: async (t: string, u: string, d: any) => (abertos.push({ t, u, d }), { ok: true, id: 'c1', posicao: 2, comAlguem: false }) };
+    // A venda travada (ERR-1873) lê o carrinho no banco — provada no `lembrete-do-carrinho-pg.spec`; aqui, sem carrinho.
+    svc.sinaisDaVendaTravada = async () => [];
   });
   afterAll(() => {
     if (segredo === undefined) delete process.env.BOT_RESOLVER_SECRET;
@@ -88,5 +90,18 @@ describe('o chamado do robô leva o resumo', () => {
     await svc.abrirAtendimento('tok', msg, 'senha-do-robo', `${assinarConversa('t1', '5521987654321')}x`);
     await svc.abrirAtendimento('tok', msg, 'senha-do-robo');
     expect(abertos.slice(2).map((a) => a.d.telefone)).toEqual(['5511900000000', '5511900000000']);
+  });
+
+  // ERR-1873: o cliente montando o pedido quando a equipe é chamada (quase sempre o endereço que não passou) — o sinal da
+  // venda travada vai junto ao caso, conferido no telefone da FICHA; sem carrinho, o caso abre sem `sinais`.
+  it('a venda travada vai ao caso como sinal da triagem, pelo telefone da conversa', async () => {
+    const lidos: string[] = [];
+    svc.sinaisDaVendaTravada = async (_cfg: any, tel: string) => (lidos.push(tel), [{ codigo: 'venda_travada', nivel: 3, texto: 'quer pedir e não consegue' }]);
+    await svc.abrirAtendimento('tok', { tipo: 'humano', telefone: '5511900000000', mensagem: 'Motivo: endereço\nQuer: pedir\nJá fiz: pedi a rua' }, 'senha-do-robo', assinarConversa('t1', '5521987654321'));
+    expect(lidos).toEqual(['5521987654321']);
+    expect(abertos[0].d.sinais).toEqual([{ codigo: 'venda_travada', nivel: 3, texto: 'quer pedir e não consegue' }]);
+    svc.sinaisDaVendaTravada = async () => [];
+    await svc.abrirAtendimento('tok', { tipo: 'humano', telefone: '5511900000000', mensagem: 'quer ajuda' }, 'senha-do-robo');
+    expect(abertos[1].d).not.toHaveProperty('sinais');
   });
 });
