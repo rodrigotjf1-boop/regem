@@ -823,7 +823,9 @@ export default function DeliveryPage() {
         {erro && (
           <div role="status" data-teste="erro-da-leitura" className="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-lg border border-destructive/40 bg-destructive/10 px-4 py-2 text-sm">
             <span className="font-semibold text-destructive">Não deu para atualizar o painel: {erro}</span>
-            <span className="text-muted-foreground">Os pedidos na tela são da última leitura; o painel tenta de novo a cada 15 s e este aviso some sozinho.</span>
+            <span className="text-muted-foreground">
+              {pedidos ? 'Os pedidos na tela são da última leitura; ' : 'Os pedidos ainda não foram lidos; '}o painel tenta de novo a cada 15 s e este aviso some sozinho.
+            </span>
             <button type="button" onClick={() => void reload()} className="ml-auto min-h-9 font-semibold text-destructive hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
               Tentar agora
             </button>
