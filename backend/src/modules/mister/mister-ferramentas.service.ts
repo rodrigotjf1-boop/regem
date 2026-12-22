@@ -10,6 +10,7 @@ import { FUSO_OPERACAO, hojeISO, horaAgora, horaNoFuso, somarDias } from '../../
 import { recebedorDoPix } from '../../common/documento-por-foto';
 import { brutoPedido, comandaEhDeCanal, pedidoVale } from '../../common/faturamento';
 import { sqlUnidade, sqlUnidadeOuRede } from '../../common/filtro-unidade';
+import { colunasDoApelido, numeroProcurado, procurarPeloNumero } from '../../common/pedido-pelo-numero';
 import { lerEstacoes } from '../../common/fluxo-kds';
 import { FUSO_SQL, noFuso, noPeriodo } from '../../common/fuso-sql';
 import { idadeDoTurno } from '../../common/turno';
@@ -213,6 +214,11 @@ import {
 
 const linhas = (r: any) => (r?.rows ?? r ?? []) as any[];
 const semTabela = (e: any) => e?.code === '42P01' || e?.code === '42703';
+/**
+ * O número do pedido que o Mister leu (`numeroDoPedido`: maiúsculo, sem "#") nas formas da busca: o código como veio e sem a
+ * letra da frente ("B12" procura "B12" e "12"), sem diferença de caixa; o número do Regem só quando é só número.
+ */
+const numeroDoPedidoDoMister = (n: string) => numeroProcurado(n, { outrosCodigos: [n.replace(/^[A-Z]/, '')], semCaixa: true });
 const MODULO = 'mister';
 const SEM_VALORES = 'O perfil desta pessoa no Regem não mostra valores em reais: os valores vêm vazios.';
 const SEM_PERMISSAO = 'O perfil desta pessoa no Regem não dá acesso a esta informação. Quem muda o perfil é o presidente.';
@@ -1089,16 +1095,18 @@ export class MisterFerramentasService {
     if (!this.pode(e, 'delivery')) return recusa(SEM_PERMISSAO);
     const n = numeroDoPedido(en.numero);
     if (!n) return recusa('Diga o número do pedido (o do canal ou o número do dia).');
-    const soNumero = n.replace(/^[A-Z]/, '');
-    const achados = linhas(
-      await this.db.execute(sql`
-        select pe.id::text as id, pe.canal, pe.display_id as "displayId", pe.numero, pe.status, pe.criado_em as "criadoEm"
-          from pedido_externo pe
-         where pe.tenant_id = ${e.tenantId}::uuid and pe.deleted_at is null ${sqlUnidadeOuRede('pe.unidade_id', loja.atual)}
-           and pe.criado_em > now() - interval '3 days'
-           and (upper(pe.display_id) = ${n} or pe.display_id = ${soNumero} or pe.numero::text = ${soNumero})
-         order by pe.criado_em desc
-         limit 6`),
+    // Na ordem do dono (22/12/2026, `common/pedido-pelo-numero.ts`): a numeração do Regem; sem nada dela, o código de outra plataforma.
+    const { linhas: achados } = await procurarPeloNumero(numeroDoPedidoDoMister(n), colunasDoApelido('pe'), async (onde) =>
+      linhas(
+        await this.db.execute(sql`
+          select pe.id::text as id, pe.canal, pe.display_id as "displayId", pe.numero, pe.status, pe.criado_em as "criadoEm"
+            from pedido_externo pe
+           where pe.tenant_id = ${e.tenantId}::uuid and pe.deleted_at is null ${sqlUnidadeOuRede('pe.unidade_id', loja.atual)}
+             and pe.criado_em > now() - interval '3 days'
+             and ${onde}
+           order by pe.criado_em desc
+           limit 6`),
+      ),
     );
     if (!achados.length) return recusa(`Não achei pedido dos canais com o número ${n} nos últimos 3 dias em ${loja.nome}.`);
     if (achados.length > 1)
@@ -1477,18 +1485,20 @@ export class MisterFerramentasService {
     if (!this.pode(e, 'delivery')) return recusa(SEM_PERMISSAO);
     const dito = String(en.pedido ?? '').trim().replace(/^#/, '');
     if (!/^[A-Za-z0-9-]{1,40}$/.test(dito)) return recusa('Diga o número do pedido como aparece no painel do Delivery.');
-    const numeroDoDia = /^\d{1,9}$/.test(dito) ? Number(dito) : null;
-    const achados = linhas(
-      await this.db.execute(sql`
-        select pe.id::text as id, pe.unidade_id::text as "unidadeId", pe.canal, pe.numero, pe.display_id as "displayId"
-          from pedido_externo pe
-         where pe.tenant_id = ${e.tenantId}::uuid
-           ${lojas ? sql`and (pe.unidade_id is null or pe.unidade_id in (${sql.join(lojas.map((l) => sql`${l}::uuid`), sql`, `)}))` : sql``}
-           and pe.status not in ('cancelado', 'concluido')
-           and pe.criado_em > now() - interval '24 hours'
-           and (pe.display_id = ${dito} ${numeroDoDia != null ? sql`or pe.numero = ${numeroDoDia}` : sql``})
-         order by pe.criado_em desc
-         limit 6`),
+    // Na ordem do dono (22/12/2026, `common/pedido-pelo-numero.ts`): a numeração do Regem; sem nada dela, o código de outra plataforma.
+    const { linhas: achados } = await procurarPeloNumero(numeroProcurado(dito), colunasDoApelido('pe'), async (onde) =>
+      linhas(
+        await this.db.execute(sql`
+          select pe.id::text as id, pe.unidade_id::text as "unidadeId", pe.canal, pe.numero, pe.display_id as "displayId"
+            from pedido_externo pe
+           where pe.tenant_id = ${e.tenantId}::uuid
+             ${lojas ? sql`and (pe.unidade_id is null or pe.unidade_id in (${sql.join(lojas.map((l) => sql`${l}::uuid`), sql`, `)}))` : sql``}
+             and pe.status not in ('cancelado', 'concluido')
+             and pe.criado_em > now() - interval '24 hours'
+             and ${onde}
+           order by pe.criado_em desc
+           limit 6`),
+      ),
     );
     if (!achados.length) return { ok: true, dados: { proposta: null, motivo: 'Não achei pedido aberto com esse número nas últimas 24 horas nesta loja.' } };
     if (achados.length > 1) return { ok: true, dados: { proposta: null, motivo: 'Achei mais de um pedido aberto com esse número.', pedidos: achados.map(pedidoComoNoQuadro) } };
@@ -3528,21 +3538,23 @@ export class MisterFerramentasService {
   private async historiaDoPedido(e: EscopoDoMister, en: Record<string, unknown>, loja: { atual: string | null; nome: string }): Promise<ResultadoDaFerramenta> {
     const n = numeroDoPedido(en.numero);
     if (!n) return recusa('Diga o número do pedido (o do canal, o número do dia ou a senha da cozinha, como D12).');
-    const soNumero = n.replace(/^[A-Z]/, '');
     const recentes = sql`> now() - interval '3 days'`;
-    // 1) O pedido dos canais: pelo número do canal (display_id) ou pelo número do dia.
-    const doCanal = linhas(
-      await this.db.execute(sql`
-        select pe.id, pe.canal, pe.display_id as "displayId", pe.numero, pe.tipo, pe.status, pe.comanda_id as "comandaId",
-               pe.criado_em as "criadoEm", pe.confirmado_em as "confirmadoEm", pe.pronto_em as "prontoEm",
-               pe.despachado_em as "despachadoEm", pe.entregue_em as "entregueEm", pe.concluido_em as "concluidoEm",
-               pe.cancelado_em as "canceladoEm", pe.agendamento, left(pe.motivo_cancelamento, 120) as motivo
-          from pedido_externo pe
-         where pe.tenant_id = ${e.tenantId}::uuid and pe.deleted_at is null ${sqlUnidadeOuRede('pe.unidade_id', loja.atual)}
-           and pe.criado_em ${recentes}
-           and (upper(pe.display_id) = ${n} or pe.display_id = ${soNumero} or pe.numero::text = ${soNumero})
-         order by pe.criado_em desc
-         limit 6`),
+    // 1) O pedido dos canais, na ordem do dono (22/12/2026, `common/pedido-pelo-numero.ts`): a numeração do Regem (o número do
+    //    dia, ou o código do pedido feito no Regem); sem nada dela, o código de outra plataforma (display_id).
+    const { linhas: doCanal } = await procurarPeloNumero(numeroDoPedidoDoMister(n), colunasDoApelido('pe'), async (onde) =>
+      linhas(
+        await this.db.execute(sql`
+          select pe.id, pe.canal, pe.display_id as "displayId", pe.numero, pe.tipo, pe.status, pe.comanda_id as "comandaId",
+                 pe.criado_em as "criadoEm", pe.confirmado_em as "confirmadoEm", pe.pronto_em as "prontoEm",
+                 pe.despachado_em as "despachadoEm", pe.entregue_em as "entregueEm", pe.concluido_em as "concluidoEm",
+                 pe.cancelado_em as "canceladoEm", pe.agendamento, left(pe.motivo_cancelamento, 120) as motivo
+            from pedido_externo pe
+           where pe.tenant_id = ${e.tenantId}::uuid and pe.deleted_at is null ${sqlUnidadeOuRede('pe.unidade_id', loja.atual)}
+             and pe.criado_em ${recentes}
+             and ${onde}
+           order by pe.criado_em desc
+           limit 6`),
+      ),
     );
     // 2) Sem pedido de canal: o cartão da cozinha pela senha (a venda do balcão e da mesa não tem pedido de canal).
     const cartoesPelaSenha = doCanal.length
