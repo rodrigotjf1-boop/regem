@@ -100,6 +100,22 @@ export function chaveDoItem(i: { produtoId: string; variacaoId?: string | null; 
   return `${i.produtoId}:${i.variacaoId ?? ''}:${(i.complementos ?? []).slice().sort().join(',')}:${i.observacao ?? ''}`;
 }
 
+/**
+ * Onde o cliente come (mig 310), pelos botões Mesa e Viagem do Balcão: "local" (comer na loja) ou "viagem" — a tela liga um
+ * e desliga o outro; se os dois chegassem ligados, vale a viagem (a embalagem muda). O botão Mesa existe com ou sem o módulo
+ * "Mesas e comandas" (pedido do dono, 22/12/2026); o número da mesa é à parte e só com o módulo. O servidor aceita os dois
+ * valores (`VendaBalcaoDto.consumo`) e põe MESA ou VIAGEM no alto da via da cozinha (`marcaDoConsumo`).
+ */
+export function consumoDoPedido(o: { naMesa: boolean; viagem: boolean }): 'local' | 'viagem' | undefined {
+  return o.viagem ? 'viagem' : o.naMesa ? 'local' : undefined;
+}
+
+/** O nome do pedido em espera: "Mesa 12" (com o módulo de mesas e o número), "Mesa", "Viagem" ou "Balcão". */
+export function rotuloDoPedidoGuardado(p: { naMesa: boolean; mesa?: string | null; viagem?: boolean }, mesasAtivo: boolean): string {
+  if (p.naMesa) return mesasAtivo && p.mesa?.trim() ? `Mesa ${p.mesa.trim()}` : 'Mesa';
+  return p.viagem ? 'Viagem' : 'Balcão';
+}
+
 /** A pílula dos produtos sem categoria (ou de categoria que não existe mais). */
 export const SEM_CATEGORIA = '_sem';
 

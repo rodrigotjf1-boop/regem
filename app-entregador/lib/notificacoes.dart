@@ -21,9 +21,17 @@ class Notificacoes {
   static bool _pronto = false;
   static int _id = 0;
 
+  /// iPhone (22/12/2026): sem os ajustes do iOS o pacote recusa o `initialize` (ArgumentError "iOS settings must be set")
+  /// e o app ficava sem aviso nenhum. Pede o alerta e o som na primeira abertura — o mesmo momento do pedido do Android
+  /// 13+; o número no ícone não, o app não usa.
+  static const ajustesDeInicio = InitializationSettings(
+    android: AndroidInitializationSettings('@mipmap/ic_launcher'),
+    iOS: DarwinInitializationSettings(requestBadgePermission: false),
+  );
+
   static Future<void> iniciar() async {
     try {
-      await _plugin.initialize(settings: const InitializationSettings(android: AndroidInitializationSettings('@mipmap/ic_launcher')));
+      await _plugin.initialize(settings: ajustesDeInicio);
       // Android 13+: pede a permissão de avisar na primeira vez (o entregador pode negar — o app segue, só sem o toque).
       await _plugin.resolvePlatformSpecificImplementation<AndroidFlutterLocalNotificationsPlugin>()?.requestNotificationsPermission();
       _pronto = true;
@@ -42,8 +50,11 @@ class Notificacoes {
       priority: Priority.high,
       category: AndroidNotificationCategory.message,
     );
+    // No iPhone, os avisos de cada canal ficam agrupados juntos na central (o canal do Android vira o grupo).
+    final iphone = DarwinNotificationDetails(threadIdentifier: canal.id);
     try {
-      await _plugin.show(id: ++_id, title: titulo, body: texto, notificationDetails: NotificationDetails(android: android));
+      await _plugin.show(
+          id: ++_id, title: titulo, body: texto, notificationDetails: NotificationDetails(android: android, iOS: iphone));
     } catch (_) {/* a notificação não pode derrubar a lista */}
   }
 }

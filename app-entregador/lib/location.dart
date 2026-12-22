@@ -32,10 +32,14 @@ class LocationSender {
   static DateTime? _ultimoEnvio;
   static bool _enviando = false;
 
+  /// O relógio dos envios (os testes trocam).
+  @visibleForTesting
+  static DateTime Function() agora = DateTime.now;
+
   static Future<void> _enviar(double lat, double lng, double? precisao) async {
     if (_enviando) return;
     _enviando = true;
-    _ultimoEnvio = DateTime.now();
+    _ultimoEnvio = agora();
     try {
       await Api.enviarLocalizacao(lat, lng, precisao: precisao);
     } finally {
@@ -43,8 +47,9 @@ class LocationSender {
     }
   }
 
+  // Um envio nos últimos 9 s (do stream ou do pulso): o próximo espera — o espaço de ~10 s que o aviso promete.
   static bool get _streamRecente =>
-      _ultimoEnvio != null && DateTime.now().difference(_ultimoEnvio!) < const Duration(seconds: 9);
+      _ultimoEnvio != null && agora().difference(_ultimoEnvio!) < const Duration(seconds: 9);
 
   static Future<bool> _garantirPermissao({required bool peloToque}) async {
     if (!await Geolocator.isLocationServiceEnabled()) return false;
@@ -80,6 +85,7 @@ class LocationSender {
     _iniciando = false;
     _ultimoEnvio = null;
     _enviando = false;
+    agora = DateTime.now;
   }
 
   static bool get _appNaTela => WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed;
@@ -108,6 +114,10 @@ class LocationSender {
         ),
       );
     }
+    // iPhone (IOS-4, 22/12/2026): só a permissão "durante o uso" — o app nunca pede "sempre". Começado com o app na tela,
+    // o envio segue com a tela apagada pelo modo de segundo plano "location" do Info.plist, e o iPhone mostra o indicador
+    // azul no alto da tela (o da Apple para "durante o uso" em segundo plano). Sem o modo no Info.plist, o geolocator
+    // desliga o segundo plano calado.
     if (Platform.isIOS) {
       return AppleSettings(
         accuracy: LocationAccuracy.high,
@@ -191,6 +201,10 @@ class LocationSender {
     }
     _sub = Geolocator.getPositionStream(locationSettings: _settings()).listen(
       (pos) {
+        // iPhone (22/12/2026): o CLLocationManager não tem intervalo (o AppleSettings não tem o intervalDuration do
+        // Android) e, em movimento, entrega uma posição a cada segundo, mais ou menos — sem esta espera o app mandava
+        // uma por segundo, contra o "a cada 10 segundos, mais ou menos" do aviso. No Android, o stream de 10 s passa.
+        if (_streamRecente) return;
         _enviar(pos.latitude, pos.longitude, pos.accuracy);
       },
       // Stream morreu (erro do provedor / foreground service / SO): zera _sub p/ reabrir no

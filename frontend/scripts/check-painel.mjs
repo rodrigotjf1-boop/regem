@@ -102,4 +102,16 @@ assert.match(pagina, /<ItensDoPedido\s/, 'a prévia do pedido não usa ItensDoPe
 const detalhe = readFileSync(join(src, 'components', 'delivery', 'pedido-detalhe.tsx'), 'utf8');
 assert.match(detalhe, /<ItensDoPedido\s/, 'o detalhe do pedido não usa ItensDoPedido');
 
-console.log('check:painel OK — contraste do painel ≥ 4,5:1 em', Object.keys(fundos).length, 'fundos; escolhas uma por linha');
+// ── 4) o PDV · Balcão com o mesmo tom (pedido do dono, 22/12/2026: "fontes com pouca visibilidade, quase não dá para ler") ──
+const balcao = rgb(hsl(bloco('.app-light .pdv-balcao'), 'muted-foreground'));
+assert.deepEqual(balcao, cinza, 'o cinza do Balcão diferente do painel do delivery');
+for (const [nome, fundo] of Object.entries(fundos)) {
+  const c = contraste(balcao, fundo);
+  assert.ok(c >= 4.5, `balcão: o cinza sobre ${nome} dá ${c.toFixed(2)} — abaixo de 4,5`);
+}
+const pdv = readFileSync(join(src, 'app', 'pdv', 'page.tsx'), 'utf8');
+assert.match(pdv, /<TerminalGate>[\s\S]{0,600}<div className="pdv-balcao contents">/, 'o Balcão não está dentro do contêiner `pdv-balcao`');
+// os diálogos (sem portal) ficam DENTRO do contêiner: ele fecha logo antes do fim do TerminalGate
+assert.match(pdv, /<\/Dialogo>\s*\)\}\s*<\/div>\s*<\/TerminalGate>/, 'o contêiner `pdv-balcao` fecha antes dos diálogos');
+
+console.log('check:painel OK — contraste do painel e do Balcão ≥ 4,5:1 em', Object.keys(fundos).length, 'fundos; escolhas uma por linha');

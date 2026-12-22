@@ -19,6 +19,7 @@ import { modoEntrega } from '../entregador/modo-entrega';
 import { pedidosForaDaVez } from '../delivery/vez-do-cliente';
 import { ehChaveDeTeste, ehChaveDoChat, ehChaveDoComentario, ehChaveDoDirect, ehChaveDoMessenger, lerConversa } from '../../common/conversa-do-robo';
 import { chaveTelefone, sqlChaveTelefone } from '../../common/telefone-chave';
+import { colunasDaTabela, numeroProcurado, procurarPeloNumero } from '../../common/pedido-pelo-numero';
 import { comNomeDoEntregadorParaOCliente, entregadorParaOAcompanhar } from '../../common/entregador-para-o-cliente';
 import { avisoDeChegadaDosPedidos } from '../../common/aviso-de-chegada';
 import { prazoParaOAcompanhar } from '../../common/prazo-do-pedido';
@@ -1127,39 +1128,39 @@ export class WhatsappService {
     const num = String(numero ?? '').replace(/\D/g, '');
     if (!num)
       return { encontrado: false, texto: 'Não identifiquei o número do pedido. Pode me informar o número da senha?' };
-    // O cliente pode informar o Nº do Regem (pedido_externo.numero, sequencial) OU o
-    // código externo do cardápio (display_id). Casa qualquer um dos dois.
-    const numInt = Number(num);
-    const rows = await this.db
-      .select({
-        status: pedidoExterno.status,
-        statusPagamento: pedidoExterno.statusPagamento,
-        tipo: pedidoExterno.tipo,
-        telefone: pedidoExterno.clienteTelefone,
-        telefone2: pedidoExterno.clienteTelefone2,
-        retiradaTipo: pedidoExterno.retiradaTipo,
-        agendamento: pedidoExterno.agendamento,
-      })
-      .from(pedidoExterno)
-      .where(
-        and(
-          eq(pedidoExterno.tenantId, cfg.tenantId),
-          or(
-            eq(pedidoExterno.displayId, num),
-            Number.isFinite(numInt) ? eq(pedidoExterno.numero, numInt) : undefined,
-          ),
-        ),
-      )
-      .orderBy(desc(pedidoExterno.criadoEm))
-      .limit(5);
+    // O cliente pode informar o Nº do Regem (pedido_externo.numero, o "#284") OU o código do pedido (display_id: a senha do
+    // cardápio, o código do iFood…). Na ordem do dono (22/12/2026, `common/pedido-pelo-numero.ts`): primeiro a numeração do
+    // Regem; só sem nada dele, o código de outra plataforma.
     // O pedido é o do TELEFONE DA CONVERSA (a ficha; sem ela, o parâmetro): o número de outro cliente — a senha que se
     // repete entre dias ou o número que o cliente chutou — volta como "não achei", sem dizer que o pedido existe (16/11 —
-    // o documento do dono: "não revele informações de outros clientes"). Antes, sem casar o telefone, valia o 1º da lista.
-    // Sem telefone nenhum (fluxo antigo), o mais recente, como antes.
+    // o documento do dono: "não revele informações de outros clientes"). O telefone vai DENTRO de cada etapa (o pedido de
+    // outro cliente com o número do Regem não segura a busca do código) e na consulta, antes do `limit` (V84: antes, os 5
+    // mais recentes de qualquer cliente e o telefone depois). Sem telefone nenhum (fluxo antigo), o mais recente, como antes.
     const chave = chaveTelefone(telefoneDaConsulta(cfg.tenantId, ficha, telefone));
-    const alvo = chave
-      ? rows.find((r) => chaveTelefone(r.telefone) === chave || chaveTelefone(r.telefone2) === chave)
-      : rows[0];
+    const doTelefone = chave
+      ? or(
+          sql`${sqlChaveTelefone(sql`${pedidoExterno.clienteTelefone}`)} = ${chave}`,
+          sql`${sqlChaveTelefone(sql`${pedidoExterno.clienteTelefone2}`)} = ${chave}`,
+        )
+      : undefined;
+    const { linhas } = await procurarPeloNumero(
+      numeroProcurado(num),
+      colunasDaTabela(pedidoExterno),
+      (onde) =>
+        this.db
+          .select({
+            status: pedidoExterno.status,
+            statusPagamento: pedidoExterno.statusPagamento,
+            tipo: pedidoExterno.tipo,
+            retiradaTipo: pedidoExterno.retiradaTipo,
+            agendamento: pedidoExterno.agendamento,
+          })
+          .from(pedidoExterno)
+          .where(and(eq(pedidoExterno.tenantId, cfg.tenantId), onde, doTelefone))
+          .orderBy(desc(pedidoExterno.criadoEm))
+          .limit(1),
+    );
+    const alvo = linhas[0];
     if (!alvo)
       return { encontrado: false, texto: `Não achei o pedido Nº ${num}. Confere o número da senha?` };
     return {

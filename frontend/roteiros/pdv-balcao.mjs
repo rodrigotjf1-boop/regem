@@ -7,7 +7,13 @@
 //  • em cada largura: nenhuma barra de rolagem para o lado (a página, a grade e a janela aberta), a janela inteira na tela;
 //  • o ícone do totem a pagar no cabeçalho do Balcão;
 //  • o TAMANHO dos cartões (17/11, "a primeira tela parece não ter mudado"): grande é o padrão (foto 4:3, nome de 17 px);
-//    "Compactos" encolhe na hora, grava nas preferências da pessoa e a tela reabre compacta.
+//    "Compactos" encolhe na hora, grava nas preferências da pessoa e a tela reabre compacta;
+//  • MESA e VIAGEM e os botões maiores (pedido do dono, 22/12/2026: "tem um botão de viagem, adicionar outro de mesa… os
+//    botões estão pequenos… formas de pagamento, está muito pequeno para selecionar"): Mesa e Viagem com 44 px e letra de 16;
+//    cada forma de pagamento com 56 px, letra de 16 em negrito e o nome dentro; o − e o + da linha do pedido com 44 px e o
+//    nome com 16; o Receber com 56; o texto secundário no tom legível (#5B6B7B); nada para o lado com um item e o Dinheiro;
+//    Mesa e Viagem um ou outro; sem o módulo de mesas a venda vai com `consumo: 'local'` e sem número, e o comprovante diz
+//    "Comer na loja · Mesa"; com o módulo, o Mesa pede o número e a venda leva os dois.
 import { fotoDoComoFaco, responder, tokenFalso, umaLinha } from './comum.mjs';
 
 const TOKEN = tokenFalso({ cat: 'presidente', perfil: 'presidente', nome: 'Rodrigo' });
@@ -71,6 +77,33 @@ const medir = (page) =>
     return achados;
   });
 
+// As medidas do pedido (22/12/2026): a altura e a letra de Mesa e Viagem, das formas de pagamento, dos botões da linha do
+// pedido, do Receber e do total; o texto que vaza da própria caixa; a cor do texto secundário do Balcão.
+const medidasDoPedido = (page) =>
+  page.evaluate(() => {
+    const caixa = (el) => {
+      if (!el) return null;
+      const r = el.getBoundingClientRect();
+      const cs = getComputedStyle(el);
+      return { altura: Math.round(r.height), largura: Math.round(r.width), letra: parseFloat(cs.fontSize), peso: Number(cs.fontWeight), vaza: el.scrollWidth > el.clientWidth + 1 };
+    };
+    const linha = document.querySelector('[data-linha]');
+    const cinza = document.querySelector('#pedido-balcao label .text-muted-foreground');
+    return {
+      mesa: caixa(document.querySelector('[data-teste="consumo-mesa"]')),
+      viagem: caixa(document.querySelector('[data-teste="consumo-viagem"]')),
+      formas: [...document.querySelectorAll('[data-forma]')].map((el) => ({ id: el.getAttribute('data-forma'), ...caixa(el) })),
+      notas: [...document.querySelectorAll('[data-nota]')].map(caixa),
+      menos: caixa(linha?.querySelector('button[aria-label^="Diminuir"]')),
+      mais: caixa(linha?.querySelector('button[aria-label^="Aumentar"]')),
+      tirar: caixa(linha?.querySelector('button[aria-label^="Tirar"]')),
+      nome: caixa(linha?.querySelector('button[title="Escolhas e observação"] > span')),
+      receber: caixa(document.querySelector('[data-teste="receber"]')),
+      total: caixa(document.querySelector('[data-teste="total"]')),
+      cinza: cinza ? getComputedStyle(cinza).color : null,
+    };
+  });
+
 // O cartão de cada produto: a foto (ou o ícone), o nome sem estourar o cartão, o preço.
 const cartoes = (page) =>
   page.$$eval('[data-produto]', (els) =>
@@ -96,6 +129,7 @@ const cartoes = (page) =>
 export default async function roteiroPdvBalcao({ nav, base, ok, foto: arquivoFoto, larguras }) {
   async function abrir(w, h, prefs = {}, o = {}) {
     const gravadas = [];
+    const vendas = []; // o corpo de cada venda que a tela mandou
     const ctx = await nav.newContext({ viewport: { width: w, height: h }, locale: 'pt-BR', timezoneId: 'America/Sao_Paulo', hasTouch: w < 900 });
     await ctx.addInitScript((jwt) => {
       localStorage.setItem('regen_token', jwt);
@@ -123,6 +157,12 @@ export default async function roteiroPdvBalcao({ nav, base, ok, foto: arquivoFot
       if (p === '/delivery/totem/aguardando-pagamento')
         return responder(route, { ativo: true, aposPagamento: true, minutos: 8, pedidos: [{ id: 'tt1', senha: '12', clienteNome: null, total: 31, minutos: 2, status: 'novo', pronto: false, atrasado: false }] });
       if (p === '/vendas/acertos') return responder(route, []);
+      // o módulo "Mesas e comandas": sem a opção, a resposta vazia de sempre (a tela lê como ligado)
+      if (p === '/modulos/meus' && o.mesas !== undefined) return responder(route, { mesas: o.mesas });
+      if (p === '/vendas/balcao' && route.request().method() === 'POST') {
+        vendas.push(JSON.parse(route.request().postData() || '{}'));
+        return responder(route, { comandaId: 'cmd-1', senha: 31, senhaPrefixo: 'B', total: 21.5, taxaServicoPct: 0 });
+      }
       if (p === '/colaborador/me/prefs') {
         if (route.request().method() === 'PATCH') gravadas.push(JSON.parse(route.request().postData() || '{}'));
         return responder(route, prefs);
@@ -131,7 +171,71 @@ export default async function roteiroPdvBalcao({ nav, base, ok, foto: arquivoFot
     });
     await page.goto(base + '/pdv');
     await page.waitForSelector('[data-produto]', { timeout: 30000 });
-    return { ctx, page, erros, gravadas };
+    return { ctx, page, erros, gravadas, vendas };
+  }
+
+  // ── Mesa, Viagem e os botões maiores (pedido do dono, 22/12/2026) — no celular, no notebook e no monitor da loja ──
+  for (const w of [375, 1366, 1920]) {
+    const { ctx, page, erros, vendas } = await abrir(w, w < 700 ? 800 : 1080, {}, { mesas: false });
+    await page.click('[data-produto="p2"]');
+    await page.waitForSelector('[data-linha]');
+    await page.click('[data-forma="f1"]'); // Dinheiro: aparecem o recebido e as notas
+    await page.waitForSelector('[data-nota]');
+    const m = await medidasDoPedido(page);
+    const txt = (c) => (c ? `${c.altura} px/${c.letra} px` : 'não achado');
+    ok(m.mesa?.altura >= 44 && m.mesa.letra >= 16 && m.viagem?.altura >= 44 && m.viagem.letra >= 16, `${w}px: Mesa e Viagem com 44 px e letra de 16 (Mesa ${txt(m.mesa)}, Viagem ${txt(m.viagem)})`);
+    ok(
+      m.formas.length === 3 && m.formas.every((f) => f.altura >= 56 && f.letra >= 16 && f.peso >= 700 && !f.vaza),
+      `${w}px: Dinheiro, Pix e Dividir conta com 56 px, letra de 16 em negrito e o nome dentro (${umaLinha(m.formas.map((f) => `${f.id} ${f.altura}/${f.letra}/${f.peso}${f.vaza ? ' VAZA' : ''}`).join(', '))})`,
+    );
+    ok(m.notas.length > 0 && m.notas.every((n) => n.altura >= 48 && n.letra >= 16), `${w}px: as notas do troco com 48 px e letra de 16 (${umaLinha(m.notas.map(txt).join(', '))})`);
+    ok([m.menos, m.mais, m.tirar].every((b) => b?.altura >= 44 && b.largura >= 44), `${w}px: o −, o + e a lixeira da linha com 44 px (${[m.menos, m.mais, m.tirar].map((b) => (b ? `${b.largura}x${b.altura}` : '?')).join(', ')})`);
+    ok(m.nome?.letra >= 16, `${w}px: o nome do item no pedido com letra de 16 (${m.nome?.letra} px)`);
+    ok(m.receber?.altura >= 56 && m.receber.letra >= 18 && m.total?.letra >= 30, `${w}px: Receber com 56 px e letra de 18, total com 30 (Receber ${txt(m.receber)}, total ${m.total?.letra} px)`);
+    ok(m.cinza === 'rgb(91, 107, 123)', `${w}px: o texto secundário do Balcão no tom legível #5B6B7B (${m.cinza})`);
+    const barra = await medir(page);
+    ok(barra.length === 0, `${w}px: com um item e o Dinheiro escolhido, nada para o lado (${umaLinha(barra.join('; '))})`);
+    await page.screenshot({ path: arquivoFoto(`pdv-balcao-pedido-${w}.png`) });
+
+    if (w === 1920) {
+      const pressionado = async (sel) => page.getAttribute(sel, 'aria-pressed');
+      await page.click('[data-teste="consumo-viagem"]');
+      ok((await pressionado('[data-teste="consumo-viagem"]')) === 'true' && (await pressionado('[data-teste="consumo-mesa"]')) === 'false', 'Viagem liga com a Mesa desligada');
+      await page.click('[data-teste="consumo-mesa"]');
+      ok((await pressionado('[data-teste="consumo-mesa"]')) === 'true' && (await pressionado('[data-teste="consumo-viagem"]')) === 'false', 'Mesa liga e desliga a Viagem (um ou outro)');
+      ok((await page.locator('input[aria-label="Número da mesa"]').count()) === 0, 'sem o módulo de mesas, o Mesa não pede o número');
+      await page.click('[data-teste="receber"]');
+      await page.getByText('Comer na loja · Mesa', { exact: true }).waitFor({ timeout: 10000 });
+      ok(vendas.length === 1 && vendas[0].consumo === 'local' && vendas[0].mesa === undefined, `a venda vai com consumo "local" e sem mesa (${umaLinha(JSON.stringify({ consumo: vendas[0]?.consumo, mesa: vendas[0]?.mesa }))})`);
+      await page.screenshot({ path: arquivoFoto('pdv-balcao-comprovante-mesa-1920.png') });
+    }
+    ok(erros.length === 0, `${w}px (pedido): sem erro na página (${umaLinha(erros.join(' | '))})`);
+    await ctx.close();
+  }
+
+  // ── com o módulo de mesas: o Mesa pede o número, a venda leva o número e o consumo; o pedido em espera mostra "Mesa 12" ──
+  {
+    const { ctx, page, erros, vendas } = await abrir(1366, 900, {}, { mesas: true });
+    await page.click('[data-produto="p2"]');
+    await page.waitForSelector('[data-linha]');
+    await page.click('[data-teste="consumo-mesa"]');
+    const campo = page.locator('input[aria-label="Número da mesa"]');
+    await campo.waitFor();
+    const alturaDoCampo = await campo.evaluate((el) => Math.round(el.getBoundingClientRect().height));
+    ok(alturaDoCampo >= 44, `com o módulo, o Mesa pede o número (campo com ${alturaDoCampo} px)`);
+    await campo.fill('12');
+    await page.click('button:has-text("Em espera")');
+    const ficha = page.locator('[data-teste="em-espera"] button').first();
+    await ficha.waitFor();
+    ok(/^Mesa 12 · 1 item/.test(umaLinha(await ficha.innerText())), `o pedido em espera mostra a mesa (${umaLinha(await ficha.innerText())})`);
+    await ficha.click();
+    await page.waitForSelector('[data-linha]');
+    await page.click('[data-forma="f1"]');
+    await page.click('[data-teste="receber"]');
+    await page.waitForFunction(() => /Venda concluída/.test(document.body.innerText), null, { timeout: 10000 });
+    ok(vendas.length === 1 && vendas[0].consumo === 'local' && vendas[0].mesa === '12', `a venda vai com a mesa 12 e consumo "local" (${umaLinha(JSON.stringify({ consumo: vendas[0]?.consumo, mesa: vendas[0]?.mesa }))})`);
+    ok(erros.length === 0, `com mesas: sem erro na página (${umaLinha(erros.join(' | '))})`);
+    await ctx.close();
   }
 
   // ── o monitor da loja (1920 × 1080): os cartões e a janela do combo ──
