@@ -67,6 +67,8 @@ import { PROCEDIMENTO_DA_TAREFA, apresentacaoDaTarefa } from './mister-tarefas';
 import { TEXTOS_DO_PIN_FALADO, pinFaladoLigado } from './mister-pin-falado';
 import { IaEmpresaService } from '../ia/ia-empresa.service';
 import { MisterConversaConfigService } from './mister-conversa-config.service';
+import { AgentesService } from '../agentes/agentes.service';
+import { AGENTE_MISTER, FRASE_DO_MISTER_PARADO } from '../agentes/agentes.regras';
 import { linhasDoJeito } from './mister-agente.regras';
 import { modeloDasPerguntas } from './mister-laco';
 import { PRAZO_DA_RESPOSTA_ESCRITA_MS, RECURSO_DA_RESPOSTA_ESCRITA, SAIDA_DA_RESPOSTA_ESCRITA, conferirRespostaEscrita, instrucoesDaRespostaEscrita } from './mister-resposta-escrita';
@@ -171,6 +173,8 @@ export class MisterPropostasService implements OnModuleInit {
     // Versão 10, C9: o "feito" e o "não deu" escritos pela IA (com "A IA escreve as respostas" ligado pela empresa, mig 506).
     @Optional() private readonly ia?: IaEmpresaService,
     @Optional() private readonly conversa?: MisterConversaConfigService,
+    // A parada do Mister (fase 3 dos agentes). Sem ele (os testes antigos), nunca parado.
+    @Optional() private readonly agentes?: AgentesService,
   ) {}
 
   // Versão 6, M6j: as ações da porta `propor_acao` moram no `MisterAcoesService`, que se apresenta (nenhum injeta o outro
@@ -601,6 +605,12 @@ export class MisterPropostasService implements OnModuleInit {
     // ERR-644 (rodada 7, MIS-A-03): a régua comum de "acesso vale" logo ANTES de qualquer efeito.
     const semAcesso = await this.acessoNaExecucao(p);
     if (semAcesso) return this.concluir(p, false, semAcesso);
+    // Em nome do Mister: a recusa da porta de outro produto vai para a conta dele (fase 3 dos agentes).
+    return this.agentes ? this.agentes.emNome(AGENTE_MISTER, p, () => this.executarAPega(p)) : this.executarAPega(p);
+  }
+
+  /** O efeito da proposta que já é desta execução, pelo procedimento dela. */
+  private async executarAPega(p: any): Promise<string | null> {
     // V7c: o plano anda passo a passo no serviço dele; cada passo volta a este `executar`, como uma proposta qualquer.
     if (p.procedimento === PROCEDIMENTO_DO_PLANO) {
       if (!this.plano) return this.concluir(p, false, 'os planos não estão disponíveis agora. Nada foi feito.');
@@ -833,7 +843,7 @@ export class MisterPropostasService implements OnModuleInit {
    * Fecha a proposta que está executando (condicional: uma vez só) e avisa quem autorizou. Devolve a situação final, ou
    * null quando outra volta já fechou.
    */
-  private async concluir(p: { id: string; tenantId: string; autorizadaPor: string | null; parametros?: any; procedimento?: string }, feita: boolean, resultado: string): Promise<string | null> {
+  private async concluir(p: { id: string; tenantId: string; unidadeId?: string | null; autorizadaPor: string | null; parametros?: any; procedimento?: string }, feita: boolean, resultado: string): Promise<string | null> {
     const situacao = feita ? 'feita' : 'nao_deu';
     const [fechou] = linhas(
       await this.db.execute(sql`
@@ -857,7 +867,7 @@ export class MisterPropostasService implements OnModuleInit {
              where tenant_id = ${p.tenantId}::uuid and colaborador_id = ${p.autorizadaPor}::uuid and ligado_em is not null and telefone is not null`),
         )
       : [];
-    if (quem?.telefone) await this.falar(quem.telefone, await this.escreverDesfecho(p.tenantId, textoDoDesfecho(feita, resultado, horaNoFuso(new Date(fechou.concluidaEm)))));
+    if (quem?.telefone) await this.falar(quem.telefone, await this.escreverDesfecho(p, textoDoDesfecho(feita, resultado, horaNoFuso(new Date(fechou.concluidaEm)))));
     // C6b: a ação era um pedido do gerente — ele recebe o desfecho também.
     await this.avisarQuemPediu(p.tenantId, p.parametros, (nome) => (feita ? TEXTOS_DO_PEDIDO.presidenteFez(nome, resultado) : TEXTOS_DO_PEDIDO.presidenteNaoDeu(nome, resultado)), p.autorizadaPor);
     return situacao;
@@ -869,13 +879,14 @@ export class MisterPropostasService implements OnModuleInit {
    * só reescreve, e a conferência exige todos os números dela, nenhum novo, o caminho do menu e o que está entre aspas. Sem IA,
    * passou de 5 segundos ou não passou: a frase fixa. Nunca lança.
    */
-  private async escreverDesfecho(tenantId: string, fixo: string): Promise<string> {
+  private async escreverDesfecho({ tenantId, unidadeId }: { tenantId: string; unidadeId?: string | null }, fixo: string): Promise<string> {
     if (!this.ia || !this.conversa) return fixo;
     try {
       const c = await this.conversa.daEmpresa(tenantId);
       if (!c.respostasEscritas) return fixo;
       const r = await this.ia.pedir(tenantId, {
         recurso: RECURSO_DA_RESPOSTA_ESCRITA,
+        unidadeId,
         modelo: modeloDasPerguntas(),
         maxTokens: SAIDA_DA_RESPOSTA_ESCRITA,
         system: instrucoesDaRespostaEscrita(linhasDoJeito(c.perfil, c.jeito)),
@@ -904,11 +915,14 @@ export class MisterPropostasService implements OnModuleInit {
       await this.db.execute(sql`
         update mister_proposta set situacao = 'vencida', concluida_em = now(), resultado = 'ninguém respondeu no prazo'
          where situacao = 'proposta' and vence_em <= now()
-        returning id::text as id, tenant_id::text as "tenantId", nivel, procedimento, parametros, link_para::text as "linkPara", vence_em as "venceEm"`),
+        returning id::text as id, tenant_id::text as "tenantId", unidade_id::text as "unidadeId", nivel, procedimento, parametros,
+                  link_para::text as "linkPara", vence_em as "venceEm"`),
     );
     for (const v of vencidas) {
       // V7c: o PIN de um passo venceu: o plano fecha dizendo o que entrou.
       this.planoAndou(v.parametros?.planoId);
+      // Com o Mister parado, ele não fala: a tela mostra a vencida em "Sem resposta".
+      if (await this.agentes?.parado(AGENTE_MISTER, v)) continue;
       // C6b: o pedido do gerente venceu sem resposta do presidente — o gerente fica sabendo.
       await this.avisarQuemPediu(v.tenantId, v.parametros, () => TEXTOS_DO_PEDIDO.presidenteNaoRespondeu(resumoGuardado(v.parametros)), null);
       if (v.nivel !== 'pin' || !v.linkPara) continue;
@@ -1123,6 +1137,9 @@ export class MisterPropostasService implements OnModuleInit {
     // A proposta de preço pode ser trocada por um pedido novo: o resumo do código na gravação garante que este PIN vale só
     // para o que ESTA emissão mostrou (na página do link ou na tela).
     const p = await this.linhaPeloHash(hashDoLink);
+    // Os agentes (fase 3): com o Mister parado, nada novo é autorizado — antes de reservar a tentativa. O que já foi autorizado
+    // termina (`executar`), e "Não autorizar" continua valendo: ele não faz nada.
+    if (p.situacao === 'proposta' && (await this.agentes?.parado(AGENTE_MISTER, p))) return this.vistaDoLink(p, por, FRASE_DO_MISTER_PARADO);
     // D-AG-63: quem criou o PIN de aprovação só passa com ele. O do dia a dia digitado aqui (a página aberta antes de a pessoa
     // criar o dela) volta com a frase na tela e sem gastar a tentativa: o formato já diz que é outro número.
     const qual = await pinDaPagina(this.db, p.tenantId, p.linkPara, por);

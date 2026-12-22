@@ -13,6 +13,8 @@ import { normalizarUnidade } from '../estoque/unidades';
 import { MidiaDoMister, MisterEntradaService, QuemMandou, QuemTocou } from './mister-entrada.service';
 import { FalhaDaIa, IaEmpresaService } from '../ia/ia-empresa.service';
 import { MisterConversaConfigService } from './mister-conversa-config.service';
+import { AgentesService } from '../agentes/agentes.service';
+import { AGENTE_MISTER } from '../agentes/agentes.regras';
 import { MisterCompraModelosService } from './mister-compra-modelos.service';
 import { chaveDoApelido, viraApelido } from './mister-compra-modelos';
 import { MAX_TOKENS_DA_LIGACAO, MODELO_DA_LIGACAO, PRAZO_DA_LIGACAO_MS, RECURSO_DA_LIGACAO, catalogoDaLigacao, instrucoesDaLigacao, lerLigacao, pedidoDaLigacao } from './mister-ligacao';
@@ -68,6 +70,8 @@ export class MisterListaService implements OnModuleInit {
     @Optional() private readonly modelos?: MisterCompraModelosService,
     // ERR-641: a sessão com PIN do "Criar o pedido" (a mesma régua e o mesmo link do "Autorizar" das propostas).
     @Optional() private readonly propostas?: MisterPropostasService,
+    // A parada do Mister (fase 3 dos agentes). Sem ele (os testes antigos), nunca parado.
+    @Optional() private readonly agentes?: AgentesService,
   ) {}
 
   onModuleInit(): void {
@@ -227,7 +231,7 @@ export class MisterListaService implements OnModuleInit {
                      and m.recebida_em < clock_timestamp() - make_interval(secs => ${RETOMA_DEPOIS_S}::int)`;
       const abertas = linhas(
         await this.db.execute(sql`
-          select distinct on (m.telefone) m.telefone, l.id::text as "listaId", l.situacao, l.tenant_id::text as "tenantId"
+          select distinct on (m.telefone) m.telefone, l.id::text as "listaId", l.situacao, l.tenant_id::text as "tenantId", l.unidade_id::text as "unidadeId"
             from mister_mensagem m
             join mister_vinculo v on v.telefone = m.telefone and v.ligado_em is not null
             join mister_lista_compra l on l.tenant_id = v.tenant_id and l.colaborador_id = v.colaborador_id
@@ -239,14 +243,16 @@ export class MisterListaService implements OnModuleInit {
            limit 50`),
       );
       for (const a of abertas) {
+        // Com o Mister parado, a conversa não anda sozinha: a mensagem se fecha aqui, para não ser retomada quando ele voltar.
+        const parado = !!(await this.agentes?.parado(AGENTE_MISTER, a));
         // A gravação condicional escolhe uma réplica só.
         const pegou = linhas(
           await this.db.execute(sql`
-            update mister_mensagem m set desfecho = 'retomada_lista', tenant_id = coalesce(m.tenant_id, ${a.tenantId}::uuid)
+            update mister_mensagem m set desfecho = ${parado ? 'mister_parado' : 'retomada_lista'}, tenant_id = coalesce(m.tenant_id, ${a.tenantId}::uuid)
              where m.telefone = ${a.telefone} and m.desfecho is null and ${janela}
             returning m.wamid`),
         );
-        if (!pegou.length) continue;
+        if (!pegou.length || parado) continue;
         retomadas++;
         if (a.situacao === 'criada') {
           await this.falar(a.telefone, { texto: TEXTOS_DA_LISTA.talvezCriada });
@@ -458,7 +464,7 @@ export class MisterListaService implements OnModuleInit {
       }
     }
     // Versão 9, O4: o que as palavras não ligaram, a IA liga (com o ajuste ligado). Falhou: a pergunta de sempre, linha por linha.
-    if (montadas.some((l) => l.estado === 'item') && (await this.ligarPelaIaLigado(tenantId))) await this.ligarPelaIa(tenantId, montadas, insumos, conversoes);
+    if (montadas.some((l) => l.estado === 'item') && (await this.ligarPelaIaLigado(tenantId))) await this.ligarPelaIa(tenantId, loja, montadas, insumos, conversoes);
     return montadas;
   }
 
@@ -471,7 +477,7 @@ export class MisterListaService implements OnModuleInit {
   }
 
   /** A IA liga as linhas sem insumo; certeza alta liga, o resto vira a proposta. Na lista, "fora" não tira nada: a pessoa pediu. */
-  private async ligarPelaIa(tenantId: string, montadas: LinhaDaLista[], insumos: InsumoDaLista[], conversoes: Map<string, Conversao[]>): Promise<void> {
+  private async ligarPelaIa(tenantId: string, loja: string | null, montadas: LinhaDaLista[], insumos: InsumoDaLista[], conversoes: Map<string, Conversao[]>): Promise<void> {
     const alvo = montadas.map((l, i) => ({ l, i })).filter(({ l }) => l.estado === 'item');
     const paraIa = alvo.map(({ l }) => ({ descricao: l.texto, quantidade: l.quantidade, unidade: l.unidade, valorUnitarioCentavos: null }));
     const catalogo = catalogoDaLigacao(paraIa, insumos);
@@ -480,6 +486,7 @@ export class MisterListaService implements OnModuleInit {
     try {
       const r = await this.ia.pedir(tenantId, {
         recurso: RECURSO_DA_LIGACAO,
+        unidadeId: loja,
         modelo: MODELO_DA_LIGACAO,
         maxTokens: MAX_TOKENS_DA_LIGACAO,
         system: instrucoesDaLigacao(),

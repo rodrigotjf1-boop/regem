@@ -2,6 +2,7 @@ import { Inject, Injectable, Logger } from '@nestjs/common';
 import { DRIZZLE, DrizzleDB } from '../../db/drizzle.module';
 import { ClienteDmsId, ClienteMcp, ErroMcp } from '../../dms/integracao-dms';
 import { ehServidorLocal } from '../../common/modo';
+import { contandoRecusas } from '../agentes/agentes.contexto';
 import { versaoNoAr } from '../integracao-api/hub.regras';
 import { ligacaoDaLoja } from './ligacao-da-loja';
 import { lerConfigOrzuni, type ConfigOrzuni } from './orzuni.regras';
@@ -53,7 +54,7 @@ export class OrzuniLeituraService {
       dmsId: this.dmsId.cliente,
       ligacao: segredo,
       cliente: { nome: 'regem', versao: versaoNoAr() },
-      buscar: this.buscar,
+      buscar: contandoRecusas(this.buscar),
       tentativas: 2,
     });
   }

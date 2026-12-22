@@ -66,24 +66,31 @@ export function useAcoesDoContrato(admissaoId: string, dados: GavetaDoContrato, 
     }, 'Não deu para montar o envelope. Tente de novo.');
 
   /** Abre o PDF do envelope para ler (não marca nada). A aba abre no clique, antes da espera. */
-  function lerPdf(env: EnvelopeDoContrato) {
+  function abrirPdf(buscar: () => Promise<Blob>, arquivo: string, baixado: string) {
     if (vez.current) return;
     const aba = abrirAbaDoPdf();
     void rodar(
       async () => {
         let blob: Blob;
         try {
-          blob = await apiContrato.pdf(admissaoId, env.id);
+          blob = await buscar();
         } catch (e) {
           fecharAba(aba);
           throw e;
         }
-        if (mostrarPdf(aba, blob, nomeDoArquivo(env.tipo, nome, '', 'pdf')) === 'baixado') toast.info('O PDF foi baixado: abra para ler.');
+        if (mostrarPdf(aba, blob, arquivo) === 'baixado') toast.info(baixado);
       },
       'Não deu para abrir o PDF. Tente de novo.',
       false,
     );
   }
+
+  const lerPdf = (env: EnvelopeDoContrato) =>
+    abrirPdf(() => apiContrato.pdf(admissaoId, env.id), nomeDoArquivo(env.tipo, nome, '', 'pdf'), 'O PDF foi baixado: abra para ler.');
+
+  /** "Imprimir a ficha de entregas": só a tabela do uniforme, para quando a do envelope encher (nada muda no envelope). */
+  const abrirFichaDoUniforme = (env: EnvelopeDoContrato) =>
+    abrirPdf(() => apiContrato.fichaDoUniforme(admissaoId, env.id), nomeDoArquivo('ficha_uniforme', nome, '', 'pdf'), 'A ficha foi baixada: abra para imprimir.');
 
   /**
    * "Imprimir o envelope" e "Imprimir de novo": abre o PDF e marca impresso. Com um tipo no lugar do envelope (o vencido),
@@ -172,7 +179,7 @@ export function useAcoesDoContrato(admissaoId: string, dados: GavetaDoContrato, 
       false,
     );
 
-  return { ocupado, naoSaiu, montar, lerPdf, imprimir, anexar, cancelar, mandar, mandarDeNovo, lembrar, conferir, baixarCopia };
+  return { ocupado, naoSaiu, montar, lerPdf, abrirFichaDoUniforme, imprimir, anexar, cancelar, mandar, mandarDeNovo, lembrar, conferir, baixarCopia };
 }
 
 export type AcoesDoContrato = ReturnType<typeof useAcoesDoContrato>;

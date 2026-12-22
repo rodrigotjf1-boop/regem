@@ -22,6 +22,24 @@
 > inclusive o marcado "depois do `.exe` 1.30.21" — a loja que só atualiza pelo ícone não tem nada disto. O que entrar depois do
 > #1824 vai marcado "**depois do `.exe` 1.30.22**".
 
+- **Cozinha: cada KDS recebe só os pedidos do canal dele (21/12; sem migration) — depois do `.exe` 1.30.22; vale na nuvem com o
+  deploy do merge e, na loja, com o próximo `.zip`.** O canal da tela do KDS (balcão ou delivery, em "Telas de KDS") passa a
+  decidir para onde o pedido vai: o balcão, o salão, o totem e a retirada só nos KDS do balcão; a entrega só nos do delivery;
+  as estações por canal (pode marcar só o balcão); a troca retirada ↔ entrega leva os cartões aos KDS do canal novo; a ficha
+  da etapa sai só por um KDS armado do canal do cartão (a entrega não imprime mais na impressora do despacho do balcão). Na
+  loja quem roteia é o SERVIDOR da loja: sem o `.zip`, ele segue com a regra antiga. Não mexe no `sync-daemon.mjs` nem no
+  `edge/`: sem `.exe`.
+
+- **O Mister, o leitor de fotos e o atendente virtual contam o que gastam e param sozinhos (21/12; sem migration) — depois do `.exe`
+  1.30.22; vale na nuvem com o deploy do merge e não muda nada no servidor da loja.** Param no limite do dia, na chamada repetida, na
+  rajada de recusas e quando a DMS manda. Com o Mister parado, os avisos obrigatórios continuam no WhatsApp e o resto fica em Mister ›
+  Para você; com o atendente parado, a conversa entra na fila da equipe. Presidente e gerente veem a faixa no alto da tela; quem abre
+  o Atendimento vê a do atendente. O código vai no próximo `.zip` por ser do servidor, sem efeito na loja. Nada de `.exe`.
+- **O corpo grande demais volta 413, não 500 (21/12; sem migration) — depois do `.exe` 1.30.22; vale na nuvem com o deploy
+  do merge e, na loja, com o próximo `.zip`.** O pedido com o corpo acima do limite (ou com uma codificação que a API não lê)
+  respondia "erro interno"; agora responde 413 (ou 415) com a mensagem em português. O servidor da loja já tratava o 413 como
+  "linha recusada" e a tirava do reenvio — com o 500, mandava a mesma linha de novo a cada ciclo. Sem `.exe`.
+
 - **A API na linha 11 do NestJS, com o Express 5 (21/12; sem migration) — depois do `.exe` 1.30.22; vale na nuvem com o deploy
   do merge e, na loja, com o próximo `.zip`.** Nada muda para quem usa. O pedido sem corpo continua chegando às rotas como `{}`
   (`backend/src/common/corpo-vazio.middleware.ts`) e a consulta com colchetes (`?a[b]=1`) continua sendo lida. Sem `.exe`.
@@ -219,6 +237,10 @@
   o termo de imagem e voz e as cláusulas comuns sem brecha. Tudo do `ContratoModule` e do `EsocialModule`, que não sobem no
   servidor da loja (`edge-manifest.ts`); as duas telas mudadas (o Registro no eSocial e a gaveta do contrato) só funcionam na
   nuvem. Vale com o deploy do merge.
+- **Contratação: o termo do uniforme (21/12; mig 607, só nuvem) — NÃO pede `.zip`, `.exe` nem APK.** O uniforme da loja nos
+  Ajustes da Contratação, o termo no envelope da admissão e a ficha de entregas. Tudo do `ContratacaoModule` e do
+  `ContratoModule`, que não sobem no servidor da loja (`edge-manifest.ts`); a coluna nova fica em `contratacao_ajuste`, que já é
+  `@cloud-only` e está no `SO_NUVEM`. Vale com o deploy do merge.
 - **Contratação: a conta do vale-transporte (21/12; mig 600, só nuvem) — NÃO pede `.zip`, `.exe` nem APK.** A conta do dia do
   intermitente desconta o vale do turno (até 6% das horas, nunca mais que o vale) e a parte nova Pessoas › Contratação ›
   Vale-transporte faz a conta do mês do CLT (crédito, desconto e o que a loja paga). As colunas novas ficam em tabelas que já são

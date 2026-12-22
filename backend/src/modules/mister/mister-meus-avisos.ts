@@ -108,12 +108,14 @@ export const REGRA_DO_SEGURADO: Record<Exclude<OQueSegurou, null>, string> = {
   silencio: 'Aconteceu no seu horário de ficar quieto.',
   calado: 'Você pediu para não mandar isso.',
   pausa: 'Você respondeu PARAR AVISOS, e nada vai ao seu WhatsApp até responder VOLTAR AVISOS.',
+  parado: 'O Mister estava parado naquela hora. Só os avisos importantes foram ao WhatsApp.',
 };
 export const MUDAR_O_SEGURADO: Record<Exclude<OQueSegurou, null>, string> = {
   teto: 'O limite protege de enxurrada e não muda por pessoa. Deixar só o que interessa faz ele não ser atingido.',
   silencio: 'Mudar ou desligar o horário de ficar quieto, aqui na conversa.',
   calado: 'Voltar a mandar, aqui na conversa.',
   pausa: 'Responder VOLTAR AVISOS, aqui mesmo no WhatsApp.',
+  parado: 'Nada a mudar: ele já voltou, e os próximos seguem as suas escolhas de sempre.',
 };
 export const ONDE_FICOU = 'Mister › Para você, em "Só aqui"';
 

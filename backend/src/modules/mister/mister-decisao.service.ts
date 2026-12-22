@@ -68,7 +68,7 @@ const NUMEROS_DIAS = 60;
 /** A lista "o que ela faria" na tela. */
 export const DECISOES_NA_TELA_DIAS = 14;
 const DECISOES_NA_TELA = 100;
-const PARADAS: readonly MotivoDaFalha[] = ['sem_chave', 'chave_recusada', 'sem_credito', 'teto_atingido'];
+const PARADAS: readonly MotivoDaFalha[] = ['sem_chave', 'chave_recusada', 'sem_credito', 'teto_atingido', 'agente_parado'];
 
 interface LinhaPega {
   id: string;

@@ -2,6 +2,7 @@
 // 581). Fica fora do `api.ts` (arquivo de todos) e repete o essencial do `req` dele: o cookie da nuvem ou o Bearer, a loja
 // em uso no `X-Unidade-Id`, a sessão expirada (401) que volta ao "Entrar", o 429 em português (ERR-514) e o erro com o
 // `code` e os `details` do servidor (a lista "O que o Regem confere" do 400 da publicação vem neles). Tudo só nuvem.
+import type { UniformeDaLoja } from './uniforme-da-loja';
 import { ApiError, MSG_MUITAS_CHAMADAS, apiBase, clearToken, getJwt, getUnidadeAtual } from './api';
 
 function sessaoExpirou() {
@@ -150,6 +151,8 @@ export type AjustesDaContratacao = {
   atualizadoEm: string | null;
   /** O grupo "Assinatura eletrônica" e as regras da loja (frente 2, mig 584). */
   assinatura: AssinaturaDosAjustes;
+  /** O uniforme da loja, que vai no termo do envelope (mig 607); `null` = a loja não escreveu. */
+  uniforme?: UniformeDaLoja | null;
 };
 
 /** O que o servidor diz da assinatura do contrato nesta loja (frente 2, mig 584). */
@@ -182,6 +185,8 @@ export type MudancaDosAjustes = Partial<AjustesDaContratacao['valores']> & {
   assinaturaPrazoDias?: 3 | 7 | 15;
   /** Vazio = sem regras. Até 20.000 letras. */
   regrasLojaTexto?: string;
+  /** Vai inteiro; `null` = sem o termo do uniforme. */
+  uniforme?: UniformeDaLoja | null;
 };
 
 /** O limite do texto das regras da loja (o mesmo do servidor). */

@@ -517,6 +517,18 @@ p.pre-chips{margin:8px 0 0}
 /* ajustes: rótulo ligado ao campo no lugar do negrito, select do tamanho do texto, botões da barra */
 .contrato-rot{display:block;font-weight:700;overflow-wrap:anywhere}
 .contrato-sel{width:auto;max-width:100%}
+/* uniforme: as peças com nome, quantidade e valor, que quebram a linha pela largura da própria caixa */
+.contrato-aj-larga{grid-template-columns:minmax(0,1fr)}
+.contrato-aj-nota{margin:0;padding:10px 14px 12px;border-top:1px solid var(--line)}
+.contrato-pecas{display:grid;gap:8px;justify-items:start;min-width:0}
+.contrato-pecas ul{list-style:none;margin:0;padding:0;width:100%;border:1px solid var(--line);border-radius:8px;min-width:0}
+.contrato-pecas li{display:flex;flex-wrap:wrap;gap:8px 12px;align-items:flex-end;padding:10px 12px;border-top:1px solid var(--line);min-width:0}
+.contrato-pecas li:first-child{border-top:0}
+.contrato-pecas .campo{margin-top:0}
+.contrato-peca-nome{flex:1 1 200px;min-width:0}
+.contrato-peca-qtd{flex:0 0 96px}
+.contrato-peca-valor{flex:0 0 140px}
+.contrato-papel h3.contrato-ficha-t{margin:26px 0 8px;padding-top:16px;border-top:1px dashed var(--line-2)}
 .contrato-dica-grupos{margin:0 0 12px}
 .contrato-bts{display:flex;flex-wrap:wrap;gap:8px}
 
@@ -1073,7 +1085,7 @@ span.notas-conf,.aviso-faixa span.notas-conf{font-weight:700;color:var(--warn)}
     <li class="fluxo-passo fluxo-faz-pessoa fluxo-faz-gerente">
       <div class="fluxo-corpo">
         <h4><span class="fluxo-n">5</span>Contrato por escrito</h4>
-        <p>O contrato traz o valor da hora, de dia e de noite, e o WhatsApp como meio de convocar e responder. Vão junto a declaração do vale-transporte e o regulamento interno; o termo de imagem e voz é opcional e à parte. A assinatura eletrônica nasce desligada, com o preço, numa conta da DMS (a empresa que distribui o Regem). Sem ela, a loja imprime, a pessoa assina no papel e a loja anexa.</p>
+        <p>O contrato traz o valor da hora, de dia e de noite, e o WhatsApp como meio de convocar e responder. Vão junto a declaração do vale-transporte, o regulamento interno e o termo do uniforme; o termo de imagem e voz é opcional e à parte. A assinatura eletrônica nasce desligada, com o preço, numa conta da DMS (a empresa que distribui o Regem). Sem ela, a loja imprime, a pessoa assina no papel e a loja anexa.</p>
         <p class="fluxo-voce" data-mostra="fluxo-papel:pessoa"><b>A pessoa:</b> assina pelo link que chega no WhatsApp.</p>
         <p class="fluxo-voce" data-mostra="fluxo-papel:gerente"><b>Gerente:</b> confere o valor da hora, e quem assina pela loja assina.</p>
       </div>
@@ -2484,7 +2496,7 @@ span.notas-conf,.aviso-faixa span.notas-conf{font-weight:700;color:var(--warn)}
                   <span class="ic trava" data-mostra="admissao-carla:meio" aria-hidden="true">!</span>
                   <span class="t">Contrato assinado
                     <small data-mostra="admissao-carla:inicio|vencido">Sai quando os dados chegarem: ele leva o CPF e o endereço dela.</small>
-                    <small data-mostra="admissao-carla:meio">O envelope está pronto: o contrato, a declaração do vale-transporte e o regulamento interno; o termo de imagem e voz vai à parte.</small>
+                    <small data-mostra="admissao-carla:meio">O envelope está pronto: o contrato, a declaração do vale-transporte e, se a loja escreveu, o regulamento interno e o termo do uniforme; o termo de imagem e voz vai à parte.</small>
                   </span>
                   <span class="admissao-acao" data-mostra="admissao-carla:meio"><button type="button" class="bt-l" data-grupo="vista" data-valor="contrato">Abrir o envelope (aba Contrato e assinatura)</button></span>
                 </li>
@@ -2932,7 +2944,7 @@ span.notas-conf,.aviso-faixa span.notas-conf{font-weight:700;color:var(--warn)}
 <!-- ═════════════ CONTRATO E ASSINATURA ═════════════ -->
 <section class="vista" id="v-contrato" data-mostra="vista:contrato" aria-labelledby="t-contrato">
 <h1 id="t-contrato">Contrato e assinatura</h1>
-<p class="intro">O contrato do intermitente é escrito e assinado pela loja e pela pessoa (CLT, a Consolidação das Leis do Trabalho, art. 452-A). O Regem monta um <b>envelope</b>, o pacote de uma assinatura: o contrato com o valor da hora de dia e de noite e o WhatsApp como meio de convocar e de responder, a declaração do vale-transporte e o regulamento interno da loja. Cada documento termina com o aviso de aceite: quem assina declara que leu, entendeu e concorda com todos os termos. O <b>termo de imagem e voz</b> vai à parte e é opcional. A <b>assinatura pela internet</b> nasce <b>desligada</b>, com o preço ao lado: sem ela, a loja imprime, as duas partes assinam no papel e a loja anexa a cópia. Os códigos CI-n são as decisões aprovadas pelo dono em 17/12/2026.</p>
+<p class="intro">O contrato do intermitente é escrito e assinado pela loja e pela pessoa (CLT, a Consolidação das Leis do Trabalho, art. 452-A). O Regem monta um <b>envelope</b>, o pacote de uma assinatura: o contrato com o valor da hora de dia e de noite e o WhatsApp como meio de convocar e de responder, a declaração do vale-transporte, o regulamento interno da loja e o termo do uniforme. Cada documento termina com o aviso de aceite: quem assina declara que leu, entendeu e concorda com todos os termos. O <b>termo de imagem e voz</b> vai à parte e é opcional. A <b>assinatura pela internet</b> nasce <b>desligada</b>, com o preço ao lado: sem ela, a loja imprime, as duas partes assinam no papel e a loja anexa a cópia. Os códigos CI-n são as decisões aprovadas pelo dono em 17/12/2026.</p>
 
 <div class="ctls">
   <div class="ctl" role="group" aria-labelledby="contrato-g-cena"><span id="contrato-g-cena">Cena</span>
@@ -2966,6 +2978,7 @@ span.notas-conf,.aviso-faixa span.notas-conf{font-weight:700;color:var(--warn)}
     <button type="button" data-grupo="contrato-tipo" data-valor="intermitente" data-padrao>Contrato intermitente</button>
     <button type="button" data-grupo="contrato-tipo" data-valor="vt">Vale-transporte</button>
     <button type="button" data-grupo="contrato-tipo" data-valor="regulamento">Regulamento interno</button>
+    <button type="button" data-grupo="contrato-tipo" data-valor="uniforme">Uniforme</button>
     <button type="button" data-grupo="contrato-tipo" data-valor="clt12">CLT 12x36</button>
     <button type="button" data-grupo="contrato-tipo" data-valor="clt52">CLT 5x2</button>
     <button type="button" data-grupo="contrato-tipo" data-valor="aditivo">Termo aditivo (para CLT)</button>
@@ -3020,6 +3033,7 @@ span.notas-conf,.aviso-faixa span.notas-conf{font-weight:700;color:var(--warn)}
             <li><span class="ic neu" aria-hidden="true">1</span><span class="t">Contrato de trabalho intermitente<small>Atendente de salão · hora de dia R$ 50,00 · hora de noite R$ 60,00 · convocar e responder pelo WhatsApp</small></span><span class="contrato-acao"><button type="button" class="bt-l" data-grupo="contrato-cena" data-valor="texto">Ler o contrato</button></span></li>
             <li><span class="ic neu" aria-hidden="true">2</span><span class="t">Declaração do vale-transporte<small>O endereço e os meios que a Carla informou no link: ida e volta de ônibus. Vale a declaração eletrônica (Decreto 10.854/2021, art. 112).</small></span></li>
             <li><span class="ic neu" aria-hidden="true">3</span><span class="t">Regulamento interno da loja<small>O regulamento da loja Centro, versão de 10/01/2027, com o compromisso de cumprir.</small></span></li>
+            <li><span class="ic neu" aria-hidden="true">4</span><span class="t">Termo de entrega e responsabilidade do uniforme<small>Blusa personalizada (2) e touca personalizada (1), com prazo de uso de 6 meses. Só vai quando a loja escreveu o uniforme em Ajustes. No papel, a ficha de entregas sai na página seguinte.</small></span><span class="contrato-acao"><button type="button" class="bt-l">Imprimir a ficha de entregas</button></span></li>
           </ul>
           <p class="dica">O mesmo envelope serve ao contrato CLT 12x36 ou 5x2 e ao termo aditivo de quem passa de intermitente a CLT (CI-9). Fora do envelope, pelo WhatsApp da loja: o aceite de cada convocação e a ciência de cada recibo.</p>
         </div>
@@ -3182,7 +3196,7 @@ span.notas-conf,.aviso-faixa span.notas-conf{font-weight:700;color:var(--warn)}
           <li><b>Desconto.</b> Autoriza a loja a descontar a parte que a lei deixa com quem usa: até 6% do salário básico do período trabalhado, sem os adicionais, na proporção dos vales recebidos e nunca mais que o valor deles (Decreto 10.854/2021, arts. 114 e 115).</li>
           <li><b>Compromisso.</b> Usa o vale só para ir de casa ao trabalho e voltar, e informa à loja qualquer mudança do endereço ou dos meios; sem o aviso, o vale fica suspenso até a informação nova (Decreto 10.854/2021, art. 112, §1º). A declaração falsa ou o uso indevido do vale é falta grave, e a empregada sabe disso (art. 112, §3º).</li>
         </ol>
-        <p class="dica">Quem não precisa assina a mesma folha dizendo que a loja ofereceu e que não quer agora; pode pedir depois. O desconto de até 6% está autorizado aqui, mas o Regem não faz a conta do vale (nem o crédito dos dias, nem o desconto): quem calcula é a contabilidade, na folha. Fica como pendência no plano, para não cair no esquecimento.</p>
+        <p class="dica">Quem não precisa assina a mesma folha dizendo que a loja ofereceu e que não quer agora; pode pedir depois. O desconto de até 6% está autorizado aqui, e o Regem faz a conta: por turno na conta do dia do intermitente, e do mês em Pessoas › Contratação › Vale-transporte para quem é CLT.</p>
         <div class="contrato-aceite"><b>Declaração de leitura e aceite</b><span>Eu, Carla Souza, li esta declaração inteira, pude tirar as minhas dúvidas antes de assinar, entendi e concordo com todos os termos. O que informei é verdade. Assino por vontade própria e recebo uma cópia.</span></div>
         <div class="contrato-assina"><span>Carla Souza</span><span>Rafael Mota, pela Burger da Praça</span></div>
       </article>
@@ -3196,6 +3210,40 @@ span.notas-conf,.aviso-faixa span.notas-conf{font-weight:700;color:var(--warn)}
         </ol>
         <div class="contrato-aceite"><b>Declaração de leitura e aceite</b><span>Eu, Carla Souza, li este regulamento inteiro, pude tirar as minhas dúvidas antes de assinar, entendi e concordo com todos os termos. Vou cumprir o que está nele. Assino por vontade própria e recebo uma cópia.</span></div>
         <div class="contrato-assina"><span>Carla Souza</span><span>Rafael Mota, pela Burger da Praça</span></div>
+      </article>
+
+      <article class="contrato-papel" aria-labelledby="contrato-doc-uni-t" data-mostra="contrato-tipo:uniforme">
+        <h3 id="contrato-doc-uni-t">Termo de entrega e responsabilidade do uniforme</h3>
+        <p>A Burger da Praça, CNPJ 11.222.333/0001-81, loja Centro, e <b>Carla Souza</b>, CPF <span class="num">***.456.789-**</span>, combinam como o uniforme é entregue, usado, trocado e devolvido:</p>
+        <ol class="contrato-clausulas">
+          <li><b>Peças da loja.</b> O uniforme, com a quantidade e o valor de cada peça: Blusa personalizada, 2 (R$ 45,00 cada); Touca personalizada, 1 (R$ 20,00). As peças são da loja, que as entrega de graça: nada é cobrado nem fica como depósito na entrega (TST, Precedente Normativo 115). O valor é o que a loja paga por uma peça nova e só serve para a conta da cláusula "Conta do desconto".</li>
+          <li><b>Ficha de entregas.</b> A cada entrega, troca ou devolução, a loja anota na ficha a data, a peça, o tamanho e a quantidade, e Carla assina a linha. Só responde pelas peças que assinou.</li>
+          <li><b>O que a loja também dá.</b> A cada turno, de graça e sem precisar devolver: touca descartável. O equipamento de proteção que o trabalho pedir, como calçado de segurança ou luva térmica, também é dado pela loja, de graça (CLT, art. 166).</li>
+          <li><b>Roupa própria.</b> Com o uniforme, a empregada usa a roupa comum que já tem: calça comprida, de preferência preta, e tênis fechado. A loja não exige marca, modelo nem compra de peça nova. Se um dia exigir uma peça certa, ela passa a ser uniforme, e a loja a dá de graça (TST, Precedente Normativo 115).</li>
+          <li><b>Uso e limpeza.</b> A empregada usa o uniforme limpo e conservado, troca todo dia, e não empresta, não corta nem muda as peças. A lavagem comum fica com quem usa (CLT, art. 456-A, parágrafo único). Quem lida com alimento veste e tira o uniforme na loja e não o usa na rua (Anvisa, RDC 216/2004, item 4.6.3); essa troca é feita dentro do horário de trabalho (CLT, art. 4º, §2º, VIII).</li>
+          <li><b>Desgaste e troca.</b> Cada peça tem prazo de uso de 6 meses, contados da entrega anotada na ficha. No fim do prazo, ou antes, se gastar pelo uso normal, a loja troca de graça, e a peça velha volta para a loja. O desgaste nunca se desconta (CLT, art. 2º).</li>
+          <li><b>Dano e perda.</b> A peça estragada ou perdida por culpa (descuido, negligência ou imprudência) pode ser descontada do pagamento, como as partes combinam aqui; a estragada de propósito também (CLT, art. 462, §1º). Não se desconta a mancha ou o rasgo que o próprio trabalho causa, nem o furto ou o roubo sem culpa de quem usava. Antes de descontar, a loja mostra o que houve e o valor, ouve a explicação e anota tudo na ficha.</li>
+          <li><b>Conta do desconto.</b> O desconto é de, no máximo, o valor da peça menos o tempo já usado: cada mês de uso, inteiro ou começado, tira 1/6 do valor. Exemplo: a perda por descuido de uma peça de R$ 45,00 (Blusa personalizada) no 3º mês de uso desconta até R$ 22,50. Passados os 6 meses, não há desconto. O desconto não é multa.</li>
+          <li><b>Devolução.</b> Entre uma convocação e outra, as peças ficam com a empregada, lavadas e guardadas. No fim do contrato, a empregada devolve as peças até o dia do acerto, limpas e no estado em que o uso deixou. A que não voltar, sem motivo justo, entra na conta da cláusula "Conta do desconto". No acerto, a soma dos descontos não passa de um mês de remuneração (CLT, art. 477, §5º).</li>
+          <li><b>Como este termo vale.</b> Faz parte do contrato de trabalho e não tira nenhum direito da lei, da convenção coletiva nem do contrato: se a convenção der mais, vale a convenção. Outra peça na lista ou outro valor pede um termo novo, assinado pelas duas partes.</li>
+        </ol>
+        <p class="dica">Os valores são exemplos: a loja informa quanto paga por cada peça. A cláusula "Roupa própria" só aparece se a loja preencher; a "O que a loja também dá" sai sempre, por causa do equipamento de proteção. Quem é CLT não tem a frase "Entre uma convocação e outra".</p>
+        <div class="contrato-aceite"><b>Declaração de leitura e aceite</b><span>Eu, Carla Souza, li este termo inteiro, pude tirar as minhas dúvidas antes de assinar, entendi e concordo com todos os termos. Vou cuidar das peças que receber e devolver no fim do contrato. Assino por vontade própria e recebo uma cópia.</span></div>
+        <div class="contrato-assina"><span>Carla Souza</span><span>Rafael Mota, pela Burger da Praça</span></div>
+        <h3 class="contrato-ficha-t">Ficha do uniforme</h3>
+        <p>Carla Souza, loja Centro. Assine uma linha para cada peça entregue, trocada ou devolvida, no dia.</p>
+        <div class="tab-caixa">
+          <table class="tab">
+            <caption class="sr">Ficha de entregas do uniforme: as duas primeiras linhas já vêm com as peças da loja</caption>
+            <thead><tr><th>Data</th><th>Entrega, troca ou devolução</th><th>Peça</th><th>Tamanho</th><th>Quantidade</th><th>Assinatura de quem recebeu ou devolveu</th></tr></thead>
+            <tbody>
+              <tr><td data-rotulo="Data">&nbsp;</td><td data-rotulo="Entrega, troca ou devolução">Entrega</td><td data-rotulo="Peça">Blusa personalizada</td><td data-rotulo="Tamanho">&nbsp;</td><td data-rotulo="Quantidade">2</td><td data-rotulo="Assinatura de quem recebeu ou devolveu">&nbsp;</td></tr>
+              <tr><td data-rotulo="Data">&nbsp;</td><td data-rotulo="Entrega, troca ou devolução">Entrega</td><td data-rotulo="Peça">Touca personalizada</td><td data-rotulo="Tamanho">&nbsp;</td><td data-rotulo="Quantidade">1</td><td data-rotulo="Assinatura de quem recebeu ou devolveu">&nbsp;</td></tr>
+              <tr><td data-rotulo="Data">&nbsp;</td><td data-rotulo="Entrega, troca ou devolução">&nbsp;</td><td data-rotulo="Peça">&nbsp;</td><td data-rotulo="Tamanho">&nbsp;</td><td data-rotulo="Quantidade">&nbsp;</td><td data-rotulo="Assinatura de quem recebeu ou devolveu">&nbsp;</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <p class="dica">Fica na loja. No papel, sai na página seguinte às assinaturas; pela internet, não vai para assinar: a loja imprime em "Imprimir a ficha de entregas". Embaixo da tabela há linhas para anotar o dano ou a perda, com a explicação de quem usava.</p>
       </article>
 
       <article class="contrato-papel" aria-labelledby="contrato-doc-c12-t" data-mostra="contrato-tipo:clt12">
@@ -3304,7 +3352,7 @@ span.notas-conf,.aviso-faixa span.notas-conf{font-weight:700;color:var(--warn)}
       <div class="vidro">
         <div class="wa-topo"><span class="av" aria-hidden="true">B</span><div class="contrato-wa-nome"><b>Burger da Praça</b><small>atendimento</small></div></div>
         <div class="bolhas">
-          <div class="bolha dele">Carla, seu contrato com a Burger da Praça está pronto para assinar: o contrato, a declaração do vale-transporte e o regulamento interno da loja. Assine até 27/01.<br>Leia tudo antes: assinar é declarar que leu, entendeu e concorda com todos os termos. Se tiver dúvida, fale com a loja antes de assinar.<span class="hora">15:32</span><div class="botoes-wa"><span>Abrir para assinar</span></div></div>
+          <div class="bolha dele">Carla, seu contrato com a Burger da Praça está pronto para assinar: o contrato, a declaração do vale-transporte, o regulamento interno da loja e o termo do uniforme. Assine até 27/01.<br>Leia tudo antes: assinar é declarar que leu, entendeu e concorda com todos os termos. Se tiver dúvida, fale com a loja antes de assinar.<span class="hora">15:32</span><div class="botoes-wa"><span>Abrir para assinar</span></div></div>
           <div class="bolha dele" data-mostra="contrato-fone:termo|assinado">À parte, o termo de uso de imagem e voz que você pediu. É opcional: dizer não muda nada.<span class="hora">15:33</span><div class="botoes-wa"><span>Abrir o termo</span></div></div>
           <div class="bolha dele" data-mostra="contrato-fone:assinado">Pronto! O contrato foi assinado por você e pela loja. Guarde o PDF assinado:<span class="contrato-anexo">PDF · Contrato e documentos · Carla Souza</span><span class="hora">16:03</span></div>
         </div>
@@ -3322,12 +3370,13 @@ span.notas-conf,.aviso-faixa span.notas-conf{font-weight:700;color:var(--warn)}
               <li><span class="ic ok" aria-hidden="true">✓</span><span class="t">Contrato de trabalho intermitente<small>Lido</small></span></li>
               <li><span class="ic ok" aria-hidden="true">✓</span><span class="t">Declaração do vale-transporte<small>Lida</small></span></li>
               <li><span class="ic neu" aria-hidden="true">·</span><span class="t">Regulamento interno da loja<small>Toque para ler</small></span></li>
+              <li><span class="ic neu" aria-hidden="true">·</span><span class="t">Termo do uniforme<small>Toque para ler</small></span></li>
             </ul>
             <div>
               <label class="campo" for="contrato-f-codigo">Código que chegou no seu WhatsApp</label>
               <input class="inp" id="contrato-f-codigo" inputmode="numeric" autocomplete="one-time-code" placeholder="6 dígitos">
             </div>
-            <button type="button" class="bt-a pri" data-grupo="contrato-fone" data-valor="assinado">Assinar os 3 documentos</button>
+            <button type="button" class="bt-a pri" data-grupo="contrato-fone" data-valor="assinado">Assinar os 4 documentos</button>
           </div>
           <div class="contrato-pilha" data-mostra="contrato-fone:termo">
             <h3>Termo de uso de imagem e voz</h3>
@@ -3343,7 +3392,7 @@ span.notas-conf,.aviso-faixa span.notas-conf{font-weight:700;color:var(--warn)}
 
 <!-- ═════ 4. AJUSTES ═════ -->
 <div data-mostra="contrato-cena:ajustes">
-  <h2 class="sub-h">Os grupos "Assinatura eletrônica" e "Regulamento interno" nos ajustes</h2>
+  <h2 class="sub-h">Os grupos "Assinatura eletrônica", "Uniforme" e "Regulamento interno" nos ajustes</h2>
   <div class="tela">
     <div class="tela-topo"><b>Pessoas › Contratação</b><small>Burger da Praça · Centro · Rafael (presidente)</small></div>
     <div class="tela-abas"><span>Admissões</span><span>Convocações</span><span>Contas do dia</span><span>Pagamentos</span><span>Fechamento do mês</span><span class="at">Ajustes</span></div>
@@ -3406,6 +3455,58 @@ span.notas-conf,.aviso-faixa span.notas-conf{font-weight:700;color:var(--warn)}
         </div>
       </section>
 
+      <section class="aj-grupo" aria-labelledby="contrato-aj-uni-t">
+        <h3 id="contrato-aj-uni-t">Uniforme</h3>
+        <div class="aj-linha contrato-aj-larga">
+          <div class="aj-txt">
+            <b id="contrato-aj-uni-pecas">Peças da loja</b>
+            <small>O que cada pessoa recebe e quanto a loja paga por uma peça nova. O valor só serve para a conta do desconto, se a pessoa estragar ou perder por descuido.</small>
+          </div>
+          <div class="contrato-pecas" role="group" aria-labelledby="contrato-aj-uni-pecas">
+            <ul>
+              <li>
+                <span class="contrato-peca-nome"><label class="campo" for="contrato-uni-nome-1">Peça</label><input class="inp" id="contrato-uni-nome-1" value="Blusa personalizada"></span>
+                <span class="contrato-peca-qtd"><label class="campo" for="contrato-uni-qtd-1">Por pessoa</label><select class="inp" id="contrato-uni-qtd-1"><option selected>2</option></select></span>
+                <span class="contrato-peca-valor"><label class="campo" for="contrato-uni-valor-1">Valor de uma peça</label><input class="inp" id="contrato-uni-valor-1" inputmode="decimal" value="R$ 45,00"></span>
+                <button type="button" class="bt-a peq" aria-label="Retirar Blusa personalizada do uniforme">Retirar</button>
+              </li>
+              <li>
+                <span class="contrato-peca-nome"><label class="campo" for="contrato-uni-nome-2">Peça</label><input class="inp" id="contrato-uni-nome-2" value="Touca personalizada"></span>
+                <span class="contrato-peca-qtd"><label class="campo" for="contrato-uni-qtd-2">Por pessoa</label><select class="inp" id="contrato-uni-qtd-2"><option selected>1</option></select></span>
+                <span class="contrato-peca-valor"><label class="campo" for="contrato-uni-valor-2">Valor de uma peça</label><input class="inp" id="contrato-uni-valor-2" inputmode="decimal" value="R$ 20,00"></span>
+                <button type="button" class="bt-a peq" aria-label="Retirar Touca personalizada do uniforme">Retirar</button>
+              </li>
+            </ul>
+            <button type="button" class="bt-a peq">＋ Outra peça</button>
+          </div>
+          <small class="dica">Sem nenhuma peça, a tela mostra "Nenhuma peça cadastrada: o envelope da admissão sai sem o termo do uniforme." e o botão "Começar com 2 blusas e 1 touca", que já preenche os quatro ajustes e deixa só o valor de cada peça para a loja.</small>
+        </div>
+        <div class="aj-linha">
+          <div class="aj-txt">
+            <label class="contrato-rot" for="contrato-aj-uni-prazo">Prazo de uso</label>
+            <small>Quanto cada peça tem de durar, contado da entrega. Cada mês de uso tira uma parte do valor; no fim do prazo, a loja troca de graça e não desconta nada.</small>
+          </div>
+          <div class="aj-ctl">
+            <select class="inp contrato-sel" id="contrato-aj-uni-prazo"><option>3 meses</option><option>4 meses</option><option selected>6 meses</option><option>8 meses</option><option>10 meses</option><option>12 meses</option></select>
+          </div>
+        </div>
+        <div class="aj-linha">
+          <div class="aj-txt">
+            <label class="contrato-rot" for="contrato-aj-uni-desc">O que a loja dá a cada turno</label>
+            <small>Não volta para a loja nem entra na conta do desconto.</small>
+          </div>
+          <div class="aj-ctl"><input class="inp" id="contrato-aj-uni-desc" value="touca descartável"></div>
+        </div>
+        <div class="aj-linha contrato-aj-larga">
+          <div class="aj-txt">
+            <label class="contrato-rot" for="contrato-aj-uni-roupa">Roupa da própria pessoa</label>
+            <small>Só roupa comum, que a pessoa já tem. Se a loja exigir uma cor, um modelo ou uma marca, a peça pode virar uniforme, e aí quem paga é a loja: o TST decidiu assim em 2021, com calça e camisa pretas e sapato social.</small>
+          </div>
+          <input class="inp" id="contrato-aj-uni-roupa" value="calça comprida, de preferência preta, e tênis fechado">
+        </div>
+        <p class="dica contrato-aj-nota">Com pelo menos uma peça, o envelope da admissão leva o termo do uniforme e a ficha de entregas. O uniforme que a loja exige é de graça: nada se cobra na entrega (TST, Precedente Normativo 115). Os envelopes já montados não mudam.</p>
+      </section>
+
       <section class="aj-grupo" aria-labelledby="contrato-aj-reg-t">
         <h3 id="contrato-aj-reg-t">Regulamento interno</h3>
         <div class="aj-linha">
@@ -3443,6 +3544,7 @@ span.notas-conf,.aviso-faixa span.notas-conf{font-weight:700;color:var(--warn)}
     <li>Quem tem menos de 18 anos assina no papel, com o responsável legal ao lado (Código Civil, arts. 4º, I, e 1.634, VII; CLT, art. 439). A gaveta do contrato mostra a faixa "Menor de 18 anos: assina no papel", e o envelope sai com a linha do responsável.</li>
     <li>O regulamento interno vai junto do contrato, e não dentro dele: dentro, cada mudança pediria o acordo das duas partes (CLT, art. 468); à parte, a loja muda o texto e colhe nova ciência, e a vantagem tirada não atinge quem já trabalha (TST, Súmula 51, I).</li>
     <li>O dano só se desconta do pagamento com a cláusula escrita e a culpa de quem causou; de propósito, sempre (CLT, art. 462, §1º). O uniforme exigido e o equipamento de proteção são da loja (CLT, arts. 166 e 456-A).</li>
+    <li>O termo do uniforme (pedido do dono de 21/12/2026): a peça que a loja exige é de graça, sem cobrança nem depósito na entrega (TST, Precedente Normativo 115); o risco do negócio é da loja, e o desgaste nunca se desconta (CLT, art. 2º); a troca de roupa que só pode ser feita na loja conta como horário de trabalho (CLT, art. 4º, §2º, VIII); quem lida com alimento troca o uniforme todo dia e só o usa dentro da loja (Anvisa, RDC 216/2004, item 4.6.3).</li>
     <li>O termo de imagem: consentimento revogável (LGPD, arts. 7º, I, e 8º, §5º; Constituição Federal, art. 5º, X); a biometria é dado sensível (LGPD, art. 5º, II). Seções 07 e 09.</li>
   </ul>
   <h3>A confirmar e inferências</h3>
@@ -3450,13 +3552,16 @@ span.notas-conf,.aviso-faixa span.notas-conf{font-weight:700;color:var(--warn)}
     <li>Com o sindicato: se o contrato intermitente precisa ser depositado lá (a convenção manda depositar "todos os acordos").</li>
     <li>O WhatsApp como "meio eficaz" de convocar tem só o apoio da doutrina; decisão do TST (Tribunal Superior do Trabalho) ou do TRT-1 sobre isso, e sobre contrato de trabalho assinado pela internet, não foi achada. A confirmar.</li>
     <li>O Pix como o depósito em conta da CLT (arts. 464 e 465): a confirmar com o jurídico e a contabilidade. Os acordos individuais de 12x36: a confirmar.</li>
+    <li>A calça preta e o tênis por conta da pessoa: a Justiça se divide. Já houve decisão de que a roupa comum exigida pela loja é uniforme e tem de ser ressarcida (TST, SDI-1, E-RR-813-50.2013.5.09.0663, 2021) e decisão de que a cor comum e usual não é uniforme (TRT-3, 3ª Turma, ROT 0010490-69.2020.5.03.0132, 2022). Por isso o termo diz "de preferência", sem marca, modelo nem compra. Se, na prática, a loja barrar quem não vier assim, o risco volta.</li>
+    <li>Se a cozinha pede calçado de segurança (antiderrapante): a confirmar com quem cuida da segurança do trabalho da loja. Se pedir, é equipamento de proteção, e a loja dá (CLT, art. 166).</li>
+    <li>O prazo de uso (6 meses) e a conta por mês de uso são proposta: a lei não traz prazo nem tabela. A convenção coletiva da loja pode trazer, e aí vale ela.</li>
     <li>Com a ZapSign: se o plano Equipe também cobra o envio pelo WhatsApp, se o envelope conta como um documento ou como vários (até R$ 119,90 por mês) e se a conta aceita várias empresas, com o remetente de cada loja.</li>
     <li>Não estudado no relatório: se o contrato de quem tem menos de 18 anos pede a assinatura ou a assistência do responsável. A confirmar com o jurídico.</li>
     <li>Inferências: a loja só confere o valor da hora e quem assina por ela; com a 12x36 só por base coletiva (CI-7), o acordo individual deixa de servir; os 20 documentos do plano são de todas as lojas. Quem paga a ZapSign é a DMS, na conta da distribuição; o repasse à loja não foi decidido.</li>
     <li>Propostas deste protótipo: o prazo de 7 dias para assinar (3, 7 ou 15), o presidente como quem assina pela loja e como quem liga o ajuste, e guardar o papel assinado na loja.</li>
   </ul>
   <h3>O que muda no código</h3>
-  <p>O contrato de cada pessoa com o valor da hora e a versão do texto, cada envelope e as provas, só na nuvem, com a assinatura pela internet desligada (fase 4: 1 migration só na nuvem).</p>
+  <p>O contrato de cada pessoa com o valor da hora e a versão do texto, cada envelope e as provas, só na nuvem, com a assinatura pela internet desligada (fase 4: 1 migration só na nuvem). O uniforme da loja, nos Ajustes (mig 607, só na nuvem): o termo e a ficha saem dele.</p>
 </aside>
 </section>
 
@@ -6818,7 +6923,7 @@ span.notas-conf,.aviso-faixa span.notas-conf{font-weight:700;color:var(--warn)}
       <article class="pr">
         <h4>Fase 4 · Contrato e assinatura</h4>
         <ul>
-          <li><b>Entrega:</b> o contrato escrito, com o valor da hora de dia e de noite e o WhatsApp como meio de convocar e de responder, num envelope com a declaração do vale-transporte, o regulamento interno e, à parte, o termo de imagem, cada um com o aviso de aceite. O link de assinatura vai pelo WhatsApp; o Regem guarda o PDF assinado, o hash (a impressão digital do arquivo) e as provas. O mesmo kit serve ao contrato CLT e ao termo aditivo (CI-9).</li>
+          <li><b>Entrega:</b> o contrato escrito, com o valor da hora de dia e de noite e o WhatsApp como meio de convocar e de responder, num envelope com a declaração do vale-transporte, o regulamento interno, o termo do uniforme e, à parte, o termo de imagem, cada um com o aviso de aceite. O link de assinatura vai pelo WhatsApp; o Regem guarda o PDF assinado, o hash (a impressão digital do arquivo) e as provas. O mesmo kit serve ao contrato CLT e ao termo aditivo (CI-9).</li>
           <li><b>Integração:</b> a DMS abre a conta no provedor e envia em nome de cada loja; a loja não cria conta e só confere o valor da hora e quem assina por ela <span class="notas-conf">[inferência]</span>.</li>
           <li><b>Telas:</b> a lista do que falta (fase 3), com a situação de cada documento; o grupo "Assinatura eletrônica" em Pessoas › Contratação › Ajustes.</li>
           <li><b>Depende de:</b> CI-1, CI-19, CI-23 e CI-24; se o provedor aceita várias empresas numa conta <span class="notas-conf">[confirmar com o provedor]</span>; se o contrato vai ao sindicato pela CCT <span class="notas-conf">[confirmar com o sindicato]</span>.</li>

@@ -5,6 +5,7 @@ import { AuthUser } from '../../auth/auth-user';
 import { podeAcessar } from '../../auth/permissoes';
 import { dataNoFuso, hojeISO, horaNoFuso, somarDias } from '../../common/data';
 import { instanteDe } from '../../common/fuso-sql';
+import { FRASE_DO_MISTER_PARADO } from '../agentes/agentes.regras';
 import { AuditoriaService } from '../auditoria/auditoria.service';
 import { IaEmpresaService } from '../ia/ia-empresa.service';
 import { Area, areaDoAviso } from './mister-areas';
@@ -24,7 +25,7 @@ import {
   contar,
   ehSituacao,
   filtrar,
-  oQueSegurou,
+  segurouPara,
   ordenar,
   partesDoTexto,
   situacaoDaProposta,
@@ -48,7 +49,8 @@ import { PROCEDIMENTOS, PROCEDIMENTO_DE_SESSAO, propostaDoAviso } from './mister
 import { MisterPropostasService, PropostaDaPessoa } from './mister-propostas.service';
 import { MisterRelatoriosConfigService } from './mister-relatorios-config.service';
 import { QUIETO_SUGERIDO } from './mister-silencio';
-import { ehAvisoObrigatorio } from './mister-travas';
+import { GUARDADO_COM_O_MISTER_PARADO, ehAvisoObrigatorio } from './mister-travas';
+import { textoDaMudanca, textoDoLembreteNaHora } from './mister-vigia';
 import { Resposta } from './mister.regras';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -206,12 +208,13 @@ export class MisterParaVoceService {
 
   private async itens(e: EscopoDoMister): Promise<{ itens: CartaoParaVoce[]; cortado: boolean }> {
     const agora = new Date();
-    const [ordens, { avisos, regras, lidos }, propostas, documentos, sugestoes, pedidosDePlano] = await Promise.all([
+    const [ordens, { avisos, regras, lidos }, propostas, documentos, sugestoes, recados, pedidosDePlano] = await Promise.all([
       this.preferencia.ordens(e),
       this.avisosComAsRegras(e),
       this.propostas.daPessoa({ tenantId: e.tenantId, colaboradorId: e.colaboradorId, nivel: e.nivel, lojas: e.lojas.map((l) => l.id), dias: DIAS, limite: POR_FONTE }),
       e.nivel === 'presidente' ? this.lerDocumentos(e) : Promise.resolve([]),
       this.lerSugestoes(e),
+      this.lerRecados(e),
       // P55 (mig 603): os pedidos de plano que ESTA pessoa fez (D-PC-102: o desfecho é só de quem pediu; só o presidente pede).
       e.nivel === 'presidente' ? lerPedidosDaPessoa(this.db, e.tenantId, e.colaboradorId, e.lojas.map((l) => l.id)) : Promise.resolve([]),
     ]);
@@ -238,6 +241,7 @@ export class MisterParaVoceService {
       const c = this.cartaoDaSugestao(e, s);
       if (c) saida.push({ ...c, loja: loja(s.unidadeId ?? null) });
     }
+    for (const r of recados) saida.push(this.cartaoDoRecado(r));
     for (const p of pedidosDePlano) saida.push({ ...cartaoDoPedido(p, agora, horaNoFuso), loja: loja(p.unidadeId) });
     return { itens: saida, cortado: lidos >= POR_FONTE || propostas.length >= POR_FONTE || documentos.length >= POR_FONTE };
   }
@@ -296,7 +300,7 @@ export class MisterParaVoceService {
       aberto: a.aberto,
       ciente: Array.isArray(a.dados?.cientes) && a.dados.cientes.includes(e.colaboradorId),
       chegou: a.entregas.some((x) => x.ok && x.colaboradorId === e.colaboradorId),
-      segurou: oQueSegurou(a),
+      segurou: segurouPara(a, e.colaboradorId),
       respondeuSeFezFalta: a.respondeu,
     };
     const situacao = situacaoDoAviso(lido, ordens.calados, agora);
@@ -480,10 +484,64 @@ export class MisterParaVoceService {
     };
   }
 
+  /**
+   * As regras e os lembretes DESTA pessoa que não foram ao WhatsApp porque o Mister estava parado. Da regra, só o nome (o texto
+   * pode ter valores, e quem perdeu o acesso não os lê por aqui); do lembrete, o que ela mesma escreveu.
+   */
+  private async lerRecados(e: EscopoDoMister): Promise<any[]> {
+    try {
+      return linhas(
+        await this.db.execute(sql`
+          select * from (
+            select v.id::text as id, 'regra' as tipo, r.titulo as rotulo, null::text as alvo, null::text as estado, ${iso('v.criado_em')} as em
+              from mister_regra_envio v
+              join mister_regra r on r.id = v.regra_id and r.tenant_id = v.tenant_id
+             where v.tenant_id = ${e.tenantId}::uuid and v.colaborador_id = ${e.colaboradorId}::uuid and v.resultado = ${GUARDADO_COM_O_MISTER_PARADO}
+               and v.criado_em > clock_timestamp() - make_interval(days => ${DIAS}::int)
+            union all
+            select g.id::text, g.tipo, g.rotulo, g.alvo, g.estado, ${iso('coalesce(g.avisado_em, g.quando)')}
+              from mister_vigia g
+             where g.tenant_id = ${e.tenantId}::uuid and g.colaborador_id = ${e.colaboradorId}::uuid and g.resultado = ${GUARDADO_COM_O_MISTER_PARADO}
+               and g.quando > clock_timestamp() - make_interval(days => ${DIAS}::int)
+          ) x order by em desc, id limit ${POR_FONTE}`),
+      );
+    } catch (err: any) {
+      if (semTabela(err)) return [];
+      throw err;
+    }
+  }
+
+  private cartaoDoRecado(r: any): CartaoParaVoce {
+    const texto = r.tipo === 'regra' ? `A sua regra avisou: ${r.rotulo}` : r.tipo === 'lembrete' ? textoDoLembreteNaHora(String(r.rotulo)) : textoDaMudanca(String(r.alvo), String(r.rotulo), String(r.estado ?? ''), null);
+    const { titulo, porque } = partesDoTexto(texto);
+    return {
+      id: `recado:${r.id}`,
+      fonte: 'recado',
+      situacao: 'guardado',
+      tipo: String(r.tipo),
+      area: null,
+      unidadeId: null,
+      loja: null,
+      obrigatorio: false,
+      titulo,
+      porque,
+      desde: r.em,
+      ate: null,
+      semResposta: null,
+      nota: NOTA_DO_SEGURADO.parado,
+      botoes: [],
+      podeCiente: false,
+      podeAgoraNao: false,
+      podeCalar: false,
+      podeRefazer: false,
+      perguntaSeFezFalta: false,
+    };
+  }
+
   // ───────────────────────────── o cartão pedido pela tela ─────────────────────────────
 
   private lerId(id: string): { fonte: FonteDoCartao; uuid: string } {
-    const m = /^(aviso|proposta|documento|sugestao|plano):(.+)$/.exec(String(id ?? ''));
+    const m = /^(aviso|proposta|documento|sugestao|recado|plano):(.+)$/.exec(String(id ?? ''));
     if (!m || !UUID.test(m[2])) throw new NotFoundException('Não achei isso.');
     return { fonte: m[1] as FonteDoCartao, uuid: m[2].toLowerCase() };
   }
@@ -506,9 +564,16 @@ export class MisterParaVoceService {
         proposta: 'Nasceu de um pedido feito pela conversa com o Mister.',
         documento: 'Nasceu de uma foto que você mandou ao Mister.',
         sugestao: 'O Mister percebeu que isto se repete, e sugere uma vez.',
+        recado: 'Nasceu de uma regra ou de um lembrete que você pediu ao Mister.',
         plano: 'Você pediu o próximo plano ao Mister; o Liame monta e responde. Só você recebe a resposta.',
       }[fonte];
-      const texto = fonte === 'documento' ? 'A foto chegou' : fonte === 'sugestao' ? 'O Mister sugeriu a você' : fonte === 'plano' ? 'Você pediu o plano' : 'O pedido foi montado';
+      const texto = {
+        proposta: 'O pedido foi montado',
+        documento: 'A foto chegou',
+        sugestao: 'O Mister sugeriu a você',
+        recado: 'Chegou a hora, com o Mister parado',
+        plano: 'Você pediu o plano',
+      }[fonte];
       return { cartao: c, porQue: origem, caminho: [{ quando: c.desde, texto }] };
     }
     const [a] = await this.lerAvisos(e, uuid);
@@ -541,6 +606,7 @@ export class MisterParaVoceService {
     if (typeof botao !== 'string' || botao.length > 120 || !this.entrada.ehBotaoDaTela(botao)) throw new BadRequestException('Botão desconhecido.');
     const c = (await this.itens(e)).itens.find((i) => i.id === id);
     const quem = await this.quem(e);
+    if (await this.entrada.misterParado({ tenantId: e.tenantId, unidadeId: c?.unidadeId ?? quem.vinculos[0].unidadeId }, botao)) throw new ConflictException(FRASE_DO_MISTER_PARADO);
     const { valor, respostas } = await this.numero.comEco(quem.telefone, () => this.entrada.tocarPelaTela(botao, quem));
     if (!valor) throw new NotFoundException('Isto não está mais esperando por você. Atualize a tela.');
     if (c?.botoes.some((b) => b.id === botao)) {

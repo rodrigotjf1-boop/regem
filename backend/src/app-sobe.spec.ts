@@ -66,6 +66,35 @@ describe('o aplicativo monta (todas as dependências resolvem)', () => {
     }
   });
 
+  // Os agentes do hub (fase 3): o `AgentesService` é @Optional em todo mundo (os testes montam os serviços à mão). Se o módulo dele
+  // deixar de ser global ou sair do AppModule, ninguém reclama ao subir, o gasto não é contado e a parada não para nada. Aqui: ele
+  // chega a todos os que o pedem, e é UM só (a conta é do processo).
+  it('as contas dos agentes chegam a todos os que as pedem, e são uma só', async () => {
+    const app = await montar();
+    try {
+      const { AgentesService } = await import('./modules/agentes/agentes.service');
+      const unico = app.get(AgentesService, { strict: false });
+      const quem = new Set<string>();
+      const vazios: string[] = [];
+      for (const mod of (app as any).container.getModules().values()) {
+        for (const w of [...mod.providers.values(), ...mod.controllers.values()]) {
+          if (!w.instance || typeof w.metatype !== 'function' || w.inject || w.isAlias) continue;
+          if (!((Reflect.getMetadata(PARAMTYPES_METADATA, w.metatype) ?? []) as unknown[]).includes(AgentesService)) continue;
+          quem.add(w.metatype.name);
+          if (w.instance.agentes !== unico) vazios.push(w.metatype.name);
+        }
+      }
+      expect(vazios).toEqual([]);
+      for (const nome of [
+        'AgentesController', 'AtendenteService', 'FotoDoClienteService', 'HubDmsService', 'IaEmpresaService', 'MarketingPedidoPlanoIntegracaoService', 'MisterAgenteService', 'MisterDocumentosService',
+        'MisterEntradaService', 'MisterFotosParadasService', 'MisterListaService', 'MisterMidiaService', 'MisterPropostasService', 'MisterTravasService',
+      ])
+        expect([...quem]).toContain(nome);
+    } finally {
+      await app.close();
+    }
+  });
+
   // ERR-625: um ciclo de dependências marcadas @Optional (ferramentas → documentos → notas → ferramentas) não derruba nada —
   // o Nest fecha o ciclo injetando `undefined` num dos pontos, calado. O serviço das notas ficou sem as ferramentas, nunca
   // registrou o `documento_em_andamento`, e o Mister respondeu "o cupom pela conversa ainda não está disponível neste servidor"

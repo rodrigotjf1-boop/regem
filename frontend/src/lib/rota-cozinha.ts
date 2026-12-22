@@ -21,6 +21,8 @@ export type KdsDaRota = {
   impressoraDestinoId?: string | null;
   impressora?: string | null;
   produtos?: number;
+  /** O canal da tela deste KDS (21/12/2026): 'balcao' ou 'delivery' recebe só aquele canal; outro valor ou nada, os dois. */
+  canal?: string | null;
 };
 export type Etapa = { nome: string; kds: string[] };
 export type Rota = {
@@ -29,6 +31,8 @@ export type Rota = {
   kds: KdsDaRota[];
   tvs: { id: string; nome: string }[];
   estacoes: boolean;
+  /** As estações por canal (21/12/2026): o balcão pode estar em estações e a entrega no modo comum. Ausente = servidor antigo. */
+  estacoesPorCanal?: { balcao: boolean; delivery: boolean };
   padrao: { id: string; nome: string } | null;
   // `kds` = só os KDS LIGADOS em que o produto está marcado (os que recebem — a régua da venda); `desligados` = os vínculos com
   // KDS desligado, à parte (KDS-R1-52: o aviso contava a Chapa ligada e o Bar desligado como "sai nos dois").
@@ -287,3 +291,13 @@ export function passosDoCaminho(kds: KdsDaRota[], etapas: Etapa[], passos: strin
     return { nome: k.nome, detalhe, despacho: ehDespacho(k) };
   });
 }
+
+/** O canal que um KDS atende, pela régua do servidor (`backend/src/common/canal-do-kds.ts`): um canal só, ou os dois (`null`). */
+export const canalDoKds = (k: Pick<KdsDaRota, 'canal'>): 'balcao' | 'delivery' | null =>
+  k.canal === 'balcao' || k.canal === 'delivery' ? k.canal : null;
+
+/** As estações de cada canal da loja; o servidor antigo manda só `estacoes`, que vale para os dois. */
+export const estacoesDaLoja = (r: Pick<Rota, 'estacoes' | 'estacoesPorCanal'>) => r.estacoesPorCanal ?? { balcao: r.estacoes, delivery: r.estacoes };
+
+/** O nome do canal na tela. */
+export const NOME_DO_CANAL = { balcao: 'Balcão, salão, totem e retirada', delivery: 'Entregas' } as const;

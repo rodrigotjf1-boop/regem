@@ -4,6 +4,7 @@ import { DRIZZLE, DrizzleDB } from '../../db/drizzle.module';
 import { ClienteDmsId, ClienteMcp, ErroMcp, montarChaveIdempotencia } from '../../dms/integracao-dms';
 import { ehServidorLocal } from '../../common/modo';
 import { ligacaoDaLoja } from './ligacao-da-loja';
+import { contandoRecusas } from '../agentes/agentes.contexto';
 import { versaoNoAr } from '../integracao-api/hub.regras';
 import { lerConfigOrzuni, type ConfigOrzuni } from './orzuni.regras';
 
@@ -76,7 +77,7 @@ export class OrzuniPausaService {
       dmsId: this.dmsId.cliente,
       ligacao: segredo,
       cliente: { nome: 'regem', versao: versaoNoAr() },
-      buscar: this.buscar,
+      buscar: contandoRecusas(this.buscar),
       tentativas: o.tentativas ?? 2,
       ...(o.tempoLimiteMs ? { tempoLimiteMs: o.tempoLimiteMs } : {}),
     });

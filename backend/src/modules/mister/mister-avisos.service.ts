@@ -281,6 +281,9 @@ export interface ResultadoDaVoltaDosAvisos {
   entregas: number;
 }
 
+/** Os botões que o aviso leva com o Mister parado: só o do celular ligado ("Não reconheço"), que tira um acesso. */
+const valeComOMisterParado = (tipo: string, parado: boolean): boolean => !parado || tipo === 'telefone_ligado';
+
 @Injectable()
 export class MisterAvisosService implements OnModuleInit {
   private readonly logger = new Logger('MisterAvisos');
@@ -490,12 +493,15 @@ export class MisterAvisosService implements OnModuleInit {
     const fim =a.resolvidoEm ? new Date(a.resolvidoEm).getTime() : Date.now();
     const texto =
       a.situacao === 'aberto' ? textoDoAviso(a) : textoDoDesfecho(a, Math.max(1, Math.round((fim - new Date(a.abertoEm).getTime()) / 60_000)));
+    // Com o Mister parado, só o obrigatório, e sem nada que ele mesmo faria; os outros continuam em Mister › Para você.
+    const parado = !!(await this.travas?.misterParado(a));
+    if (parado && !ehAvisoObrigatorio(a.tipo)) return true;
     // A proposta (F4.1): o aviso ainda aberto vai ao presidente com a pergunta e os botões (a vencida sem resposta renova).
-    const proposta = a.situacao === 'aberto' && v!.nivel === 'presidente' && this.propostas ? await this.propostas.propor(a) : null;
+    const proposta = !parado && a.situacao === 'aberto' && v!.nivel === 'presidente' && this.propostas ? await this.propostas.propor(a) : null;
     // Ainda aberto, com os mesmos botões do aviso (o "Como religar?" do ponto oficial também: o toque no modelo é só da API oficial).
     // O servidor ainda sem sinal: a pausa dos canais, a quem pode pausar agora (fica fora de `botoesDoAviso`: a tela não a oferece).
-    const daPausa = a.situacao === 'aberto' && a.tipo === 'servidor_sem_sinal' && (await this.podePausarOsCanais(a.tenantId, v!)) ? botoesDoServidorSemSinal() : [];
-    const botoes = daPausa.length ? daPausa : a.situacao === 'aberto' ? this.botoesDoAviso(a, String(v!.nivel ?? '')) : [];
+    const daPausa = !parado && a.situacao === 'aberto' && a.tipo === 'servidor_sem_sinal' && (await this.podePausarOsCanais(a.tenantId, v!)) ? botoesDoServidorSemSinal() : [];
+    const botoes = daPausa.length ? daPausa : a.situacao === 'aberto' && valeComOMisterParado(a.tipo, parado) ? this.botoesDoAviso(a, String(v!.nivel ?? '')) : [];
     try {
       await this.numero.enviar(
         quem.telefone,
@@ -2065,6 +2071,7 @@ export class MisterAvisosService implements OnModuleInit {
         system: instrucoesDoAvisoEscrito(linhasDoJeito(c.perfil, c.jeito)),
         messages: [{ role: 'user', content: JSON.stringify(ctx) }],
         prazoMs: PRAZO_DO_AVISO_ESCRITO_MS,
+        unidadeId: a.unidadeId ?? null,
       });
       if (r.recusou || r.parou === 'max_tokens') return { texto: fixo, reserva: 'vazio' };
       const conferido = conferirAvisoEscrito(r.texto, ctx);
@@ -2075,7 +2082,7 @@ export class MisterAvisosService implements OnModuleInit {
       return { texto: conferido.texto, escrito: true };
     } catch (e: any) {
       if (e instanceof FalhaDaIa) {
-        const semIa = e.motivo === 'sem_chave' || e.motivo === 'sem_credito' || e.motivo === 'teto_atingido' || e.motivo === 'chave_recusada';
+        const semIa = e.motivo === 'sem_chave' || e.motivo === 'sem_credito' || e.motivo === 'teto_atingido' || e.motivo === 'chave_recusada' || e.motivo === 'agente_parado';
         return { texto: fixo, reserva: semIa ? 'sem_ia' : 'falhou' };
       }
       this.logger.warn(`aviso ${a.id} (${a.tipo}): o texto escrito falhou — foi o texto fixo (${String(e?.message ?? e).slice(0, 200)})`);
@@ -2163,7 +2170,10 @@ export class MisterAvisosService implements OnModuleInit {
     // A proposta (F4.1): nasce quando o aviso vai a quem pode autorizar — o presidente, até o perfil de permissões —, ao
     // abrir ou ao escalar (a vencida sem resposta renova). Só o presidente recebe a pergunta e os botões.
     const presidenteRecebe = [...alvo.values()].some((x) => x.l?.nivel === 'presidente');
-    const proposta = presidenteRecebe && (fase === 'abriu' || fase === 'escalou') && this.propostas ? await this.propostas.propor(a) : null;
+    // Com o Mister parado, o aviso obrigatório sai com o texto fixo e nada mais: nem proposta, nem a oferta de pausar os canais
+    // (seriam ações dele). Fica o "Não reconheço" do celular ligado, que é a pessoa tirando um acesso.
+    const parado = !!(await this.travas?.misterParado(a));
+    const proposta = !parado && presidenteRecebe && (fase === 'abriu' || fase === 'escalou') && this.propostas ? await this.propostas.propor(a) : null;
     const fora: Entrega[] = [];
     if (obrigatorio && pausados.size) {
       const so: SoNaTela = [...pausados.values()].some((l) => l.nivel === 'gerente') ? 'gerente' : 'presidente';
@@ -2214,14 +2224,14 @@ export class MisterAvisosService implements OnModuleInit {
       }
       try {
         // M4c: o texto escrito pelo Mister (ou o fixo, com o motivo) — o mesmo para todos que recebem nesta fase.
-        const t: TextoDoWhatsapp = escrever ? await escrever() : { texto: fixo };
+        const t: TextoDoWhatsapp = escrever && !parado ? await escrever() : { texto: fixo };
         const texto = t.texto;
         const comProposta = proposta && l.nivel === 'presidente';
         // Parte 2 do ponto oficial: o "Como religar?" só pergunta (a IA responde); pela conexão por QR, sem o botão.
         // O servidor sem sinal: a pausa dos canais, ao abrir ou ao escalar, a quem tem o Delivery no perfil.
         const podePausar = l.nivel === 'presidente' || podeAcessar((l.permissoes ?? perfilPadrao(l.nivel).permissoes) as any, 'delivery');
-        const daPausa = a.tipo === 'servidor_sem_sinal' && (fase === 'abriu' || fase === 'escalou') && !semJanela && podePausar ? botoesDoServidorSemSinal() : [];
-        const botoes = daPausa.length ? daPausa : a.tipo === 'ponto_oficial_parou' && semJanela ? [] : this.botoesDoAviso(a, String(l.nivel ?? ''));
+        const daPausa = !parado && a.tipo === 'servidor_sem_sinal' && (fase === 'abriu' || fase === 'escalou') && !semJanela && podePausar ? botoesDoServidorSemSinal() : [];
+        const botoes = daPausa.length ? daPausa : !valeComOMisterParado(a.tipo, parado) || (a.tipo === 'ponto_oficial_parou' && semJanela) ? [] : this.botoesDoAviso(a, String(l.nivel ?? ''));
         await this.numero.enviar(
           l.telefone,
           comProposta ? { texto: `${texto}\n\n${proposta.pergunta}`, botoes: proposta.botoes } : botoes.length ? { texto: daPausa.length ? `${texto}\n\n${OFERTA_DA_PAUSA}` : texto, botoes } : { texto },

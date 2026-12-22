@@ -6,6 +6,7 @@ import { DRIZZLE, DrizzleDB } from '../../db/drizzle.module';
 import { ehServidorLocal } from '../../common/modo';
 import { dataNoFusoDaLoja, somarDias } from '../../common/data';
 import { fusoValido } from '../../common/relogio-no-fuso';
+import { FRASE_DO_MISTER_PARADO } from '../agentes/agentes.regras';
 import { AuditoriaService } from '../auditoria/auditoria.service';
 import {
   CLIENTE_DO_PEDIDO_DE_PLANO,
@@ -206,7 +207,7 @@ export class MisterPedidoPlanoService implements OnModuleInit {
       if (v.nivel !== 'presidente') return this.responder(quem, T.soPresidente).then(() => true);
       if (a.situacao !== 'aberto') return this.responder(quem, T.avisoFechou).then(() => true);
       const r = await this.pedir({ tenantId: a.tenantId, unidadeId: a.unidadeId, colaboradorId: v.colaboradorId, avisoId: a.id });
-      await this.responder(quem, r.texto);
+      if (!r.parado) await this.responder(quem, r.texto);
       return true;
     }
     // Os outros botões apontam um pedido: só quem pediu responde por ele (D-PC-102).
@@ -257,7 +258,7 @@ export class MisterPedidoPlanoService implements OnModuleInit {
     if (r.criado) {
       await this.db.execute(sql`update marketing_pedido_plano set encerrado_em = clock_timestamp() where id = ${p.id}::uuid and encerrado_em is null`);
     }
-    await this.responder(quem, r.texto);
+    if (!r.parado) await this.responder(quem, r.texto);
     return true;
   }
 
@@ -267,9 +268,13 @@ export class MisterPedidoPlanoService implements OnModuleInit {
    * Guarda o pedido e acorda a porta (o aviso ao Liame sai na hora; a rotina da porta é a reserva). A conferência inteira antes
    * de gravar (V86): a pessoa presidente agora, o acesso do Liame da loja com a permissão, os campos. Devolve o que dizer.
    * FASE SEGUINTE: a conversa livre chega aqui com `campos` montados pela IA (e conferidos por `formatosValidos`).
+   *
+   * Com o Mister PARADO (fase 3 dos agentes), nada é pedido, e no WhatsApp ele não fala (`parado`): a entrada e a tela já perguntam
+   * antes do toque; aqui é a rede. O pedido que já foi feito segue: o Liame busca e responde, e o desfecho fica em "Para você".
    */
-  async pedir(p: PedirPlano): Promise<{ criado: boolean; id?: string; texto: string }> {
+  async pedir(p: PedirPlano): Promise<{ criado: boolean; id?: string; texto: string; parado?: boolean }> {
     if (!pedidoDePlanoLigado()) return { criado: false, texto: T.desligado };
+    if (await this.travas?.misterParado(p)) return { criado: false, parado: true, texto: FRASE_DO_MISTER_PARADO };
     const pessoa = await this.pessoa(p.tenantId, p.colaboradorId);
     if (!pessoa || pessoa.nivel !== 'presidente') return { criado: false, texto: T.soPresidente };
     if (!(await this.liberado(p.tenantId, p.unidadeId))) return { criado: false, texto: T.naoLiberado };

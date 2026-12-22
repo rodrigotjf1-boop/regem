@@ -11,7 +11,7 @@ export interface Clausula {
   texto: string;
 }
 
-export type CodigoDoDocumento = 'contrato' | 'vt' | 'regras' | 'termo_imagem';
+export type CodigoDoDocumento = 'contrato' | 'vt' | 'regras' | 'uniforme' | 'termo_imagem';
 
 /** Um documento do envelope, já com os dados da pessoa e da loja (é o que se imprime e o que vai ao provedor). */
 export interface DocumentoMontado {
@@ -27,6 +27,11 @@ export interface DocumentoMontado {
    * do dono de 20/12/2026). Ausente nos textos da versão 1.
    */
   aceite?: string;
+  /**
+   * Só no termo do uniforme (mig 607): a ficha de entregas, com as peças já escritas nas primeiras linhas. No papel, sai na página
+   * seguinte às assinaturas; a gaveta imprime outra a qualquer hora.
+   */
+  ficha?: { pecas: { nome: string; quantidade: number }[] };
   /** A linha que a gaveta mostra no "No envelope" — SEM o CPF nem o endereço. */
   resumo: string;
 }

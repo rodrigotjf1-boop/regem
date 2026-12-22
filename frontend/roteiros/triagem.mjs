@@ -6,10 +6,26 @@
 //  • o diálogo "Mudar o nível" ABERTO e a gaveta "Como a cor é decidida" ABERTA (V45: medidos com eles na frente; Esc fecha só
 //    o de cima — ERR-275), nenhuma barra de rolagem para o lado e nenhum texto esmagado;
 //  • o motivo obrigatório e o corpo que vai ao servidor (o nível, o motivo e o nível que o diálogo mostrou — `visto`);
-//  • os quatro grupos da triagem nos ajustes do Atendimento, e o "ninguém pegar em N min" fora da tela.
+//  • os quatro grupos da triagem nos ajustes do Atendimento, e o "ninguém pegar em N min" fora da tela;
+//  • as FAIXAS DOS AGENTES PARADOS (fase 3 dos agentes do hub): a do atendente, para todos que abrem a tela, e a do Mister, só para
+//    a gestão com o módulo ligado; a leitura que falha não tira a faixa — só a que diz "não está parado".
 import { responder, tokenFalso, umaLinha } from './comum.mjs';
 
 const GERENTE = tokenFalso({ cat: 'gerente', perfil: 'gerente', nome: 'Ana' });
+const PRESIDENTE = tokenFalso({ cat: 'presidente', perfil: 'presidente', nome: 'Bia' });
+const SUPERVISAO = tokenFalso({ cat: 'supervisao', perfil: 'supervisao', nome: 'Caio' });
+const PAROU = { parado: true, lojas: null };
+const SEGUE = { parado: false, lojas: null };
+const FRASE_DO_ATENDENTE = 'O atendente virtual está parado. As conversas novas estão entrando na fila da equipe.';
+const FRASE_DO_MISTER = 'O Mister está parado agora. Os avisos importantes continuam chegando no seu WhatsApp. O resto está aqui, em Mister › Para você.';
+/** A pessoa saiu da aba e voltou: a tela relê na hora. */
+const voltarAAba = (page) =>
+  page.evaluate(() => {
+    for (const visto of ['hidden', 'visible']) {
+      Object.defineProperty(document, 'visibilityState', { value: visto, configurable: true });
+      document.dispatchEvent(new Event('visibilitychange'));
+    }
+  });
 const agora = Date.now();
 const em = (min) => new Date(agora + min * 60_000).toISOString();
 const TRIAGEM_DA_LOJA = { alvos: { 2: 5, 3: 15, 4: 30, 5: 'dia' }, subir: true, teto: 2 };
@@ -152,8 +168,9 @@ export default async function roteiroTriagem({ nav, base, ok, foto: arquivoFoto,
   async function abrir(w, h, caminho, o = {}) {
     const mudancas = [];
     const salvos = [];
+    const S = { parados: o.parados ?? {}, leituras: 0 };
     const ctx = await nav.newContext({ viewport: { width: w, height: h }, locale: 'pt-BR', timezoneId: 'America/Sao_Paulo', hasTouch: w < 900 });
-    await ctx.addInitScript((jwt) => localStorage.setItem('regen_token', jwt), GERENTE);
+    await ctx.addInitScript((jwt) => localStorage.setItem('regen_token', jwt), o.token ?? GERENTE);
     const page = await ctx.newPage();
     const erros = [];
     page.on('pageerror', (e) => erros.push(String(e?.message ?? e)));
@@ -163,6 +180,11 @@ export default async function roteiroTriagem({ nav, base, ok, foto: arquivoFoto,
       const u = new URL(req.url());
       const p = u.pathname.replace(/^.*\/api\/v1/, '');
       if (p === '/atendimento/fila') return responder(route, FILA);
+      if (p === '/modulos/meus' && o.modulos) return responder(route, o.modulos);
+      if (p === '/agentes/parados') {
+        S.leituras++;
+        return S.parados === 'falha' ? responder(route, { statusCode: 500, message: 'Erro interno' }, 500) : responder(route, S.parados);
+      }
       if (p === '/atendimento/c-imediato/nivel' && req.method() === 'POST') {
         mudancas.push(JSON.parse(req.postData() || '{}'));
         if (o.mudouNoMeio) return responder(route, { statusCode: 409, code: 'NIVEL_MUDOU', message: 'O nível deste caso mudou agora há pouco: está em Muito urgente. Confira antes de mudar.' }, 409);
@@ -177,7 +199,7 @@ export default async function roteiroTriagem({ nav, base, ok, foto: arquivoFoto,
       return responder(route, {});
     });
     await page.goto(base + caminho);
-    return { ctx, page, erros, mudancas, salvos };
+    return { ctx, page, erros, mudancas, salvos, S };
   }
 
   for (const w of larguras) {
@@ -240,6 +262,74 @@ export default async function roteiroTriagem({ nav, base, ok, foto: arquivoFoto,
     if (w === 390 || w === 1440) await page.screenshot({ path: arquivoFoto(`triagem-${w}.png`) });
     ok(erros.length === 0, `${w}px · nenhum erro de script${erros.length ? ` (${umaLinha(erros.join(' | '))})` : ''}`);
     await ctx.close();
+  }
+
+  // OS AGENTES PARADOS: as duas faixas em cada largura (o gerente vê as duas; nada passa da largura).
+  const faixa = (page, nome) => page.locator(`[data-faixa="${nome}"]`);
+  const leu = async (page, S, antes) => {
+    const fim = Date.now() + 5000;
+    while (S.leituras <= antes && Date.now() < fim) await page.waitForTimeout(50);
+    await page.waitForTimeout(150);
+    return S.leituras > antes;
+  };
+  for (const w of larguras) {
+    const { ctx, page, erros } = await abrir(w, 900, '/atendimento', { parados: { mister: PAROU, atendente: PAROU } });
+    await faixa(page, 'atendente-parado').waitFor({ timeout: 30000 });
+    const doAtendente = (await faixa(page, 'atendente-parado').locator('p').innerText()).replace(/\s+/g, ' ').trim();
+    const doMister = (await faixa(page, 'mister-parado').locator('p').innerText()).replace(/\s+/g, ' ').trim();
+    ok(doAtendente === FRASE_DO_ATENDENTE, `${w}px · a faixa do atendente parado, com a frase do protótipo (${umaLinha(doAtendente)})`);
+    ok(doMister === FRASE_DO_MISTER, `${w}px · a faixa do Mister parado, com a frase do protótipo (${umaLinha(doMister)})`);
+    const achados = await medir(page);
+    ok(achados.length === 0, `${w}px · com as duas faixas: sem barra para o lado nem texto esmagado${achados.length ? ` (${umaLinha(achados.join(' | '))})` : ''}`);
+    if (w === 390 || w === 1440) await page.screenshot({ path: arquivoFoto(`agentes-parados-${w}.png`) });
+    ok(erros.length === 0, `${w}px · faixas: nenhum erro de script${erros.length ? ` (${umaLinha(erros.join(' | '))})` : ''}`);
+    await ctx.close();
+  }
+  // Só a leitura que diz "não está parado" tira a faixa: a que falha, não.
+  {
+    const { ctx, page, S } = await abrir(1280, 900, '/atendimento', { parados: { mister: PAROU, atendente: PAROU } });
+    await faixa(page, 'atendente-parado').waitFor({ timeout: 30000 });
+    let antes = S.leituras;
+    S.parados = 'falha';
+    await voltarAAba(page);
+    ok((await leu(page, S, antes)) && (await faixa(page, 'atendente-parado').count()) === 1 && (await faixa(page, 'mister-parado').count()) === 1, 'a leitura que falhou guarda as duas faixas');
+    ok((await page.locator('text=Erro interno').count()) === 0, 'e a falha não aparece na tela');
+    antes = S.leituras;
+    S.parados = {};
+    await voltarAAba(page);
+    ok((await leu(page, S, antes)) && (await faixa(page, 'atendente-parado').count()) === 1, 'a resposta sem a parada também não tira a faixa');
+    antes = S.leituras;
+    S.parados = { mister: PAROU, atendente: SEGUE };
+    await voltarAAba(page);
+    ok((await leu(page, S, antes)) && (await faixa(page, 'atendente-parado').count()) === 0 && (await faixa(page, 'mister-parado').count()) === 1, 'o atendente voltou: some só a faixa dele');
+    await faixa(page, 'mister-parado').locator('a').click();
+    ok(await page.waitForURL(/\/mister\?parte=para-voce$/, { timeout: 15000 }).then(() => true, () => false), 'o nome da tela na faixa leva a Mister › Para você');
+    await ctx.close();
+  }
+  // Quem vê o quê: a supervisão só a do atendente; sem o módulo do Mister, nada dele; com parte das lojas, o nome delas.
+  {
+    const s = await abrir(1280, 900, '/atendimento', { token: SUPERVISAO, parados: { mister: null, atendente: PAROU } });
+    await faixa(s.page, 'atendente-parado').waitFor({ timeout: 30000 });
+    ok((await faixa(s.page, 'mister-parado').count()) === 0, 'a supervisão vê a faixa do atendente e não a do Mister');
+    await s.ctx.close();
+    const m = await abrir(1280, 900, '/atendimento', { modulos: { mister: false }, parados: { mister: PAROU, atendente: PAROU } });
+    await faixa(m.page, 'atendente-parado').waitFor({ timeout: 30000 });
+    await m.page.waitForTimeout(400);
+    ok((await faixa(m.page, 'mister-parado').count()) === 0, 'com o módulo do Mister desligado, a faixa dele não aparece');
+    await m.ctx.close();
+    const p = await abrir(1280, 900, '/atendimento', { token: PRESIDENTE, parados: { mister: { parado: true, lojas: ['Loja Centro'] }, atendente: { parado: true, lojas: ['Loja Centro', 'Loja Vila Nova'] } } });
+    await faixa(p.page, 'atendente-parado').waitFor({ timeout: 30000 });
+    const t = (await faixa(p.page, 'mister-parado').innerText()) + (await faixa(p.page, 'atendente-parado').innerText());
+    ok(
+      /O Mister está parado agora em Loja Centro\./.test(t) && /O atendente virtual está parado em Loja Centro e Loja Vila Nova\. As conversas novas de lá estão entrando na fila da equipe\./.test(t),
+      `em "todas as lojas", só com algumas paradas, a faixa diz quais (${umaLinha(t, 300)})`,
+    );
+    await p.ctx.close();
+    const n = await abrir(1280, 900, '/atendimento', { parados: { mister: SEGUE, atendente: SEGUE } });
+    await n.page.waitForSelector('[data-nivel="1"]', { timeout: 30000 });
+    await leu(n.page, n.S, 0);
+    ok((await n.page.locator('[data-faixa]').count()) === 0, 'nada parado: nenhuma faixa');
+    await n.ctx.close();
   }
 
   // O caso mudou de nível com o diálogo aberto: o servidor recusa (409 NIVEL_MUDOU), a tela avisa e fecha.

@@ -29,6 +29,7 @@ import {
   FAZENDO_NO_TOQUE,
   FICHAS_NO_RESUMO_MAX,
   FORA_SEM_CONVITE,
+  MISTER_PARADO,
   SEGURADO_PELO_TETO,
   RECURSO_DO_RELATORIO,
   RELATORIO_INTERROMPIDO_MIN,
@@ -303,8 +304,10 @@ export class MisterRelatoriosService implements OnModuleInit {
       return false;
     };
     // O teto contra enxurrada (mig 592): pedido só na hora em que algo vai sair, e antes de gastar com IA.
-    const cabeNoTeto = async (): Promise<boolean> =>
-      (await this.travas?.pedirVez({ tenantId, colaboradorId: pessoa.colaboradorId, origem: 'relatorio', assunto: tipo, ref: vez.id }))?.pode ?? true;
+    const oQueSegura = async (): Promise<string | null> => {
+      const v = await this.travas?.pedirVez({ tenantId, colaboradorId: pessoa.colaboradorId, origem: 'relatorio', assunto: tipo, ref: vez.id });
+      return !v || v.pode ? null : v.motivo === 'parado' ? MISTER_PARADO : SEGURADO_PELO_TETO;
+    };
     try {
       // Fora da janela de 24 h da Meta a mensagem livre não chega: vai o convite pelo modelo, e nada se gasta com IA até
       // a pessoa tocar em "Ver resumo". O período fica na trilha (o toque faz o resumo do MESMO período, mesmo dias depois).
@@ -312,7 +315,8 @@ export class MisterRelatoriosService implements OnModuleInit {
       if (!(await this.numero.semJanela()) && !dentroDaJanelaDoWhatsapp(pessoa.ultimaEntrada, agora.getTime())) {
         // O boletim e a véspera só gastam com o convite se a empresa escolheu (decisões N7 e V8-9).
         if (temConviteOpcional(tipo) && !regra.convidarFora) return await naoSaiu(FORA_SEM_CONVITE);
-        if (!(await cabeNoTeto())) return await naoSaiu(SEGURADO_PELO_TETO);
+        const segurou = await oQueSegura();
+        if (segurou) return await naoSaiu(segurou);
         try {
           await this.numero.enviarModelo(pessoa.telefone, MODELO_DO_RESUMO, parametrosDoResumo(tipo, devido, pessoa.empresa), { tipo: 'resumo', id: vez.id });
         } catch (e: any) {
@@ -324,7 +328,8 @@ export class MisterRelatoriosService implements OnModuleInit {
         });
         return 'convite';
       }
-      if (!(await cabeNoTeto())) return await naoSaiu(SEGURADO_PELO_TETO);
+      const segurou = await oQueSegura();
+      if (segurou) return await naoSaiu(segurou);
       if (tipo === 'fichas_novas') {
         const texto = fichas!.texto;
         try {

@@ -10,7 +10,7 @@
 import { createHash, createHmac, createPublicKey, randomBytes, randomUUID, timingSafeEqual, verify as conferirAssinatura, type JsonWebKey, type KeyObject } from 'node:crypto';
 import { isIP } from 'node:net';
 
-export const VERSAO_PACOTE = '0.15.0';
+export const VERSAO_PACOTE = '0.16.0';
 
 const DIA_MS = 86_400_000;
 
@@ -1661,19 +1661,31 @@ export type OrigemErro = 'backend' | 'rotina' | 'tela' | 'servidor_loja' | 'app'
 /** Um erro do produto. A mensagem passa por `limparMensagem` antes de sair; o mesmo erro junto vira uma quantidade. */
 export type ErroDoProduto = { origem: OrigemErro; tipo: string; mensagem: string; lugar: string; codigo?: string; quando?: Date };
 
-export type NivelParada = 'geral' | 'aplicativo' | 'ligacao' | 'ferramenta';
-export type ItemDeParada = { nivel: NivelParada; produto: string | null; alvo: string | null };
-export type ListaDeParada = { versao: number; itens: ItemDeParada[] };
+/** O nível `agente` (0.16.0) só chega a quem lê a lista com os agentes (`ClienteHub` com a opção `agentes`). */
+export type NivelParada = 'geral' | 'aplicativo' | 'ligacao' | 'ferramenta' | 'agente';
+/** Por que um agente está parado (0.16.0): `dms` = parado no console; `suspeita` = o produto parou e mandou ao hub. */
+export type CausaDaParada = 'dms' | 'suspeita';
+/**
+ * Um item da lista. No nível `agente` (0.16.0), `alvo` é o agente, `loja` é a loja em que ele está parado (nula = em
+ * todas) e `causa` diz por quê; os outros níveis não têm loja nem causa.
+ */
+export type ItemDeParada = { nivel: NivelParada; produto: string | null; alvo: string | null; loja?: string | null; causa?: CausaDaParada | null };
+/** O limite de gasto do dia de um agente, como o hub manda junto da lista (0.16.0): o teto da DMS e o extra de um dia. */
+export type LimiteDoAgente = { agente: string; teto_centavos: number; extra: { dia: string; centavos: number } | null };
+/** `agentes` e `limites` (0.16.0): a lista lida com os agentes; o hub de antes não manda nenhum dos dois. */
+export type ListaDeParada = { versao: number; itens: ItemDeParada[]; agentes?: boolean; limites?: LimiteDoAgente[] };
 /** O que o produto confere antes de atender: quem chama, por qual ligação e qual ferramenta. */
 export type ChamadaAtendida = { aplicativo?: string | null; ligacaoPrefixo?: string | null; ferramenta?: string | null };
 
 /**
  * A parada que vale para uma chamada (a primeira da lista que bate), ou nula. A geral e a de aplicativo valem em todo
- * produto; a de ligação e a de ferramenta, só no produto delas.
+ * produto; a de ligação e a de ferramenta, só no produto delas. A de agente não vale para chamada nenhuma: quem a
+ * confere é o agente, antes de agir (`agenteParado`).
  */
 export function paradaQueVale(lista: ListaDeParada | null, produto: Produto, c: ChamadaAtendida): ItemDeParada | null {
   if (!lista) return null;
   for (const i of lista.itens) {
+    if (i.nivel === 'agente') continue;
     if (i.nivel === 'geral') return i;
     if (i.nivel === 'aplicativo' && c.aplicativo && i.alvo === c.aplicativo) return i;
     if (i.produto !== produto) continue;
@@ -1686,6 +1698,440 @@ export function paradaQueVale(lista: ListaDeParada | null, produto: Produto, c: 
 /** A chamada recusada pela parada (a lista do hub ou a chave própria "aceitar integrações: não" do produto). */
 export function problemaDaParada(): ErroProblema {
   return new ErroProblema('integracao-parada', 'Esta integração está parada pela DMS no momento. Tente de novo mais tarde.', { retryAfterSeg: 60 });
+}
+
+// Os agentes (0.16.0; a tela "Agentes" do hub, aprovada em 21/12/2026, AU-1 a AU-8). Quem conta e para é o próprio
+// produto, com código, nunca a IA: `ContasDosAgentes` soma o gasto de IA do dia de cada agente (todas as lojas juntas),
+// a chamada repetida sem resultado novo e as recusas de outra porta (por loja, numa janela de 10 minutos), e diz antes
+// de cada ação se o agente pode agir e com qual modelo. A parada vem de três lugares: a lista de parada do hub (nível
+// `agente`: a DMS parou no console, ou a suspeita que o produto mandou, que só a Diretoria religa); a suspeita que o
+// próprio produto acabou de achar (vale na hora, sem esperar o hub, só na loja em que aconteceu); e o limite de gasto
+// do dia (volta sozinho à meia-noite de Brasília, ou quando a Diretoria libera mais). Nada aqui guarda o texto de uma
+// conversa: a assinatura e o resultado da chamada viram um resumo, e ao hub só vão números.
+
+/** Os números de partida das travas (aba "Quando ele para" do hub; AU-3 e AU-4). Revistos depois de 30 dias de medida. */
+export const LIMITES_DOS_AGENTES = {
+  /** O gasto de IA do dia, somando as lojas: avisa a DMS em 70%; em 80%, o modelo mais barato (só o agente cuja prova passou com ele, AU-5); para em 100%. */
+  gasto: { avisaEm: 0.7, baratoEm: 0.8, paraEm: 1 },
+  /** A janela da chamada repetida e das recusas. */
+  janelaMs: 10 * 60_000,
+  /** A mesma chamada, sem resultado novo, na mesma loja: avisa na 10ª vez, para na 20ª (só naquela loja). */
+  repetida: { avisa: 10, para: 20 },
+  /** As recusas de outra porta, na mesma loja: avisa com 10, para com 30 (só naquela loja). */
+  recusas: { avisa: 10, para: 30 },
+  /** Os clientes lidos por uma ligação no dia: avisa em 70% do teto; no teto, para só a leitura de cliente. */
+  clientes: { avisaEm: 0.7 },
+  /** As mensagens para a mesma pessoa (a trava que já existe no Mister). */
+  mensagens: { porHora: 12, porDia: 40 },
+  /** As propostas de um produto no dia: acima disto, ficam juntas num assunto só. */
+  propostas: { juntaAcima: 10 },
+  /** Os dias de medida antes de rever cada número com o uso real. */
+  revisaoDias: 30,
+} as const;
+
+/** Milionésimos de dólar num centavo: o gasto se conta em milionésimos, o limite em centavos. */
+export const MICRO_POR_CENTAVO = 10_000;
+/** O hub que ainda não recebe os números dos agentes (404, antes da 0.16.0): o cliente espera este tempo e manda de novo. */
+export const PAUSA_AGENTES_SEM_ROTA_MS = 30 * 60_000;
+
+const FORMA_DO_AGENTE = /^[a-z][a-z0-9-]{1,63}$/;
+const FORMA_DA_LOJA = /^[A-Za-z0-9_.:-]{1,64}$/;
+const FORMA_DO_DIA = /^\d{4}-\d{2}-\d{2}$/;
+
+/** Um agente do produto, como o código dele declara. */
+export type AgenteDoProduto = {
+  /** O nome técnico (`mister`, `mister-fotos`): minúsculas, números e hífen. */
+  agente: string;
+  /** O nome que a tela do hub mostra. */
+  nome: string;
+  /** O que ele faz, numa frase (até 200 letras). */
+  faz: string;
+  /** O limite de gasto do dia em centavos de dólar, somando as lojas: vale até o hub mandar o dele. */
+  tetoCentavos: number;
+  /** A prova do agente passou com o modelo mais barato (AU-5): só assim ele troca de modelo em 80%. */
+  baratoProvado: boolean;
+};
+
+export type TipoDeEventoDoAgente = 'gasto_70' | 'gasto_80' | 'parou_gasto' | 'repetida_aviso' | 'parou_repetida' | 'recusas_aviso' | 'parou_recusas';
+/** O que aconteceu com um agente: o tipo, o número e a hora. `codigo` não se repete (o hub não grava duas vezes). */
+export type EventoDoAgente = { codigo: string; agente: string; loja?: string; tipo: TipoDeEventoDoAgente; numero?: number; ocorrido_em: string };
+/** Os números de um dia de um agente numa loja (`loja` vazia: o produto não separa por loja). */
+export type NumerosDoAgente = {
+  dia: string;
+  agente: string;
+  loja: string;
+  gasto_micro: number;
+  chamadas: number;
+  erros: number;
+  recusas: number;
+  repetidas: number;
+  barato: boolean;
+  parado_gasto: boolean;
+  /** O nome da loja que a tela do hub mostra (opção `nomeDaLoja`); sem ele, a tela mostra o código. */
+  loja_nome?: string;
+};
+/**
+ * O que o cliente manda ao hub (`POST /api/v1/agentes`). `processo` diz de qual processo do produto são os números: o
+ * hub soma os processos (o produto com mais de uma instância, e o que reiniciou no meio do dia).
+ */
+export type RelatorioDosAgentes = {
+  processo: string;
+  agentes: Array<{ agente: string; nome: string; faz: string; teto_centavos: number; barato_provado: boolean }>;
+  numeros: NumerosDoAgente[];
+  eventos: EventoDoAgente[];
+};
+/** A resposta do hub ao relatório: a versão da lista de parada e o gasto do dia de cada agente, somando os processos. */
+export type RespostaDosAgentes = { parada_versao: number; dia: string; gasto: Array<{ agente: string; gasto_micro: number }> };
+/** A resposta de `ContasDosAgentes.podeAgir`: pode, com o modelo; ou não, com o motivo e a loja (nula = todas). */
+export type PodeAgir = { pode: true; modelo: 'normal' | 'barato' } | { pode: false; motivo: CausaDaParada | 'gasto'; loja: string | null };
+
+/** O dia de Brasília de um instante (UTC−3, sem horário de verão desde 2019): o dia do limite de gasto. */
+export function diaDeBrasilia(ms: number): string {
+  return new Date(ms - 3 * 3_600_000).toISOString().slice(0, 10);
+}
+
+/**
+ * A parada de um agente pela lista (nula: ninguém parou). A de todas as lojas vale em cada loja; a de uma loja, só
+ * nela. Só o nível `agente`: a parada geral é das integrações, e não para o agente.
+ */
+export function agenteParado(lista: ListaDeParada | null, produto: Produto, agente: string, loja?: string | null): ItemDeParada | null {
+  if (!lista) return null;
+  let daLoja: ItemDeParada | null = null;
+  for (const i of lista.itens) {
+    if (i.nivel !== 'agente' || i.produto !== produto || i.alvo !== agente) continue;
+    if (!i.loja) return i;
+    if (loja && i.loja === loja && !daLoja) daLoja = i;
+  }
+  return daLoja;
+}
+
+/** O limite de gasto de um dia em milionésimos de dólar: o do hub (o teto e o extra, se for deste dia) ou o declarado. */
+export function limiteDoDia(limite: LimiteDoAgente | undefined, tetoDeclaradoCentavos: number, dia: string): number {
+  const teto = limite ? limite.teto_centavos : tetoDeclaradoCentavos;
+  const extra = limite && limite.extra && limite.extra.dia === dia ? limite.extra.centavos : 0;
+  return (teto + extra) * MICRO_POR_CENTAVO;
+}
+
+const resumoCurto = (texto: string): string => createHash('sha256').update(texto, 'utf8').digest('hex').slice(0, 32);
+
+type ContaDaLoja = { dia: string; agente: string; loja: string; gasto_micro: number; chamadas: number; erros: number; recusas: number; repetidas: number };
+type TravaDaLoja = { tipo: 'parou_repetida' | 'parou_recusas'; codigo: string; versaoHub: number | null };
+
+/**
+ * As contas dos agentes de um processo do produto (0.16.0). Antes de cada ação de um agente, `podeAgir(agente, loja)`;
+ * parado, a ação não sai. Depois: `gasto` (o custo da chamada à IA, em milionésimos de dólar), `chamada` (a assinatura
+ * do que ele pediu e um resumo do resultado: a mesma assinatura com o mesmo resultado conta como repetida), `erro` e
+ * `recusa` (outra porta recusou o pedido dele). O `ClienteHub` com a opção `agentes` passa a lista de parada
+ * (`aoLerLista`) e manda os números ao hub; sem ele, o produto chama `aoLerLista` com a cópia que tiver.
+ */
+export class ContasDosAgentes {
+  private readonly produto: Produto;
+  private readonly agentes: Map<string, AgenteDoProduto>;
+  private readonly relogio: () => number;
+  private readonly tetoDeEventos: number;
+  private readonly nomeDaLoja: ((loja: string) => string | null | undefined) | undefined;
+  private lista: ListaDeParada | null = null;
+  private dia: string;
+  private contas = new Map<string, ContaDaLoja>();
+  private fechadas: NumerosDoAgente[] = [];
+  private gastoDoDia = new Map<string, number>();
+  /** O gasto de hoje que outros processos do produto contaram (o hub soma e responde): entra no limite. */
+  private gastoDeFora = new Map<string, number>();
+  private readonly processo = `pr_${randomUUID().replace(/-/g, '')}`;
+  private avisados = new Set<string>();
+  private repeticoes = new Map<string, { resultado: string; vezes: number[] }>();
+  private recusasRecentes = new Map<string, number[]>();
+  private travas = new Map<string, TravaDaLoja>();
+  private eventos: EventoDoAgente[] = [];
+  private hubConfirmou = false;
+  /** Eventos que saíram pelo teto da fila ou que o hub recusou pelo formato. */
+  descartados = 0;
+
+  constructor(o: {
+    produto: Produto;
+    agentes: readonly AgenteDoProduto[];
+    relogio?: () => number;
+    tetoDeEventos?: number;
+    /** O nome da loja para a tela do hub (até 120 letras); sem ele, a tela mostra o código da loja. */
+    nomeDaLoja?: (loja: string) => string | null | undefined;
+  }) {
+    this.produto = o.produto;
+    this.relogio = o.relogio ?? Date.now;
+    this.tetoDeEventos = o.tetoDeEventos ?? 500;
+    this.nomeDaLoja = o.nomeDaLoja;
+    if (o.agentes.length < 1 || o.agentes.length > 50) throw new Error('as contas levam de 1 a 50 agentes (o que o hub aceita num relatório)');
+    this.agentes = new Map();
+    for (const a of o.agentes) {
+      if (!FORMA_DO_AGENTE.test(a.agente)) throw new Error(`agente fora da forma (minúsculas, números e hífen): ${a.agente}`);
+      if (!a.nome || a.nome.length > 80 || !a.faz || a.faz.length > 200) throw new Error(`o nome (até 80) e o que faz (até 200) do agente ${a.agente}`);
+      if (!Number.isInteger(a.tetoCentavos) || a.tetoCentavos < 1 || a.tetoCentavos > 10_000) throw new Error(`o teto do agente ${a.agente} vai de 1 a 10.000 centavos`);
+      if (this.agentes.has(a.agente)) throw new Error(`agente repetido: ${a.agente}`);
+      this.agentes.set(a.agente, { ...a });
+    }
+    this.dia = diaDeBrasilia(this.relogio());
+  }
+
+  /** A lista de parada de agora (o `ClienteHub` passa a cada leitura). A suspeita que o hub já tem passa a valer pela lista. */
+  aoLerLista(lista: ListaDeParada | null): void {
+    this.lista = lista;
+    if (!lista) return;
+    for (const [chave, t] of this.travas) if (t.versaoHub !== null && lista.versao >= t.versaoHub) this.travas.delete(chave);
+  }
+
+  /** O agente pode agir agora, nesta loja? E com qual modelo. Agente que o produto não declarou: erro. */
+  podeAgir(agente: string, loja?: string | null): PodeAgir {
+    const a = this.agente(agente);
+    this.virarODia();
+    const item = agenteParado(this.lista, this.produto, agente, loja);
+    if (item) return { pode: false, motivo: item.causa === 'suspeita' ? 'suspeita' : 'dms', loja: item.loja ?? null };
+    const lojaDaTrava = this.travaAtiva(agente, loja ?? '');
+    if (lojaDaTrava !== null) return { pode: false, motivo: 'suspeita', loja: lojaDaTrava || null };
+    const gasto = this.gastoTotal(agente);
+    const limite = this.limite(a);
+    if (gasto >= limite * LIMITES_DOS_AGENTES.gasto.paraEm) return { pode: false, motivo: 'gasto', loja: null };
+    return { pode: true, modelo: a.baratoProvado && gasto >= limite * LIMITES_DOS_AGENTES.gasto.baratoEm ? 'barato' : 'normal' };
+  }
+
+  /** O gasto de uma chamada à IA, em milionésimos de dólar (inteiro, zero ou mais). */
+  gasto(agente: string, loja: string | null | undefined, micro: number): void {
+    const a = this.agente(agente);
+    if (!Number.isSafeInteger(micro) || micro < 0) throw new Error('o gasto é um inteiro de milionésimos de dólar, zero ou mais');
+    this.virarODia();
+    this.conta(agente, loja).gasto_micro += micro;
+    this.gastoDoDia.set(agente, (this.gastoDoDia.get(agente) ?? 0) + micro);
+    this.conferirGasto(a);
+  }
+
+  /** O gasto de hoje do agente: o deste processo e o dos outros (pela última resposta do hub). */
+  private gastoTotal(agente: string): number {
+    return (this.gastoDoDia.get(agente) ?? 0) + (this.gastoDeFora.get(agente) ?? 0);
+  }
+
+  /** Os avisos de gasto (70%, 80% e o limite), uma vez no dia cada um. */
+  private conferirGasto(a: AgenteDoProduto): void {
+    const total = this.gastoTotal(a.agente);
+    const limite = this.limite(a);
+    const g = LIMITES_DOS_AGENTES.gasto;
+    if (total >= limite * g.avisaEm) this.umaVezNoDia(a.agente, 'gasto_70', total);
+    if (a.baratoProvado && total >= limite * g.baratoEm) this.umaVezNoDia(a.agente, 'gasto_80', total);
+    if (total >= limite * g.paraEm) this.umaVezNoDia(a.agente, 'parou_gasto', total);
+  }
+
+  /** Uma chamada do agente: a assinatura do que ele pediu e um resumo do resultado (os dois viram resumo, nunca ficam). */
+  chamada(agente: string, loja: string | null | undefined, assinatura: string, resultado: string): void {
+    this.agente(agente);
+    this.virarODia();
+    const l = this.lojaDe(loja);
+    const conta = this.conta(agente, loja);
+    conta.chamadas += 1;
+    const agora = this.relogio();
+    const chave = `${agente}\u0000${l}\u0000${resumoCurto(assinatura)}`;
+    const res = resumoCurto(resultado);
+    const antes = this.repeticoes.get(chave);
+    const vezes = antes && antes.resultado === res ? antes.vezes.filter((t) => agora - t < LIMITES_DOS_AGENTES.janelaMs) : [];
+    vezes.push(agora);
+    this.repeticoes.set(chave, { resultado: res, vezes });
+    if (this.repeticoes.size > 2_000) this.limparJanelas(agora);
+    const n = vezes.length;
+    if (n >= 2) conta.repetidas += 1;
+    const r = LIMITES_DOS_AGENTES.repetida;
+    if (n === r.avisa) this.anotar(agente, l, 'repetida_aviso', n);
+    if (n >= r.para) this.travar(agente, l, 'parou_repetida', n);
+  }
+
+  /** Um erro do agente (a IA falhou, a ferramenta deu erro). */
+  erro(agente: string, loja?: string | null): void {
+    this.agente(agente);
+    this.virarODia();
+    this.conta(agente, loja).erros += 1;
+  }
+
+  /** Outra porta recusou o pedido do agente (403, 409, 422 de outro produto). */
+  recusa(agente: string, loja?: string | null): void {
+    this.agente(agente);
+    this.virarODia();
+    const l = this.lojaDe(loja);
+    this.conta(agente, loja).recusas += 1;
+    const agora = this.relogio();
+    const chave = `${agente}\u0000${l}`;
+    const vezes = (this.recusasRecentes.get(chave) ?? []).filter((t) => agora - t < LIMITES_DOS_AGENTES.janelaMs);
+    vezes.push(agora);
+    this.recusasRecentes.set(chave, vezes);
+    const r = LIMITES_DOS_AGENTES.recusas;
+    if (vezes.length === r.avisa) this.anotar(agente, l, 'recusas_aviso', vezes.length);
+    if (vezes.length >= r.para) this.travar(agente, l, 'parou_recusas', vezes.length);
+  }
+
+  /** O que vai ao hub agora: os agentes, os números de hoje (e os do dia que acabou, uma vez) e os eventos da fila. */
+  relatorio(): RelatorioDosAgentes {
+    this.virarODia();
+    const agentes = [...this.agentes.values()].map((a) => ({ agente: a.agente, nome: a.nome, faz: a.faz, teto_centavos: a.tetoCentavos, barato_provado: a.baratoProvado }));
+    // até 2.000 números por relatório (o que o hub aceita): os do dia que acabou primeiro; o resto vai no seguinte
+    const numeros = [...this.fechadas, ...[...this.contas.values()].map((c) => this.numeros(c))].slice(0, 2_000);
+    return { processo: this.processo, agentes, numeros, eventos: this.eventos.slice(0, 200) };
+  }
+
+  /** Há evento esperando o hub? (O cliente manda na hora; sem evento, a cada minuto.) */
+  get temEvento(): boolean {
+    return this.eventos.length > 0;
+  }
+
+  /**
+   * O hub gravou o relatório: os eventos e os números do dia que acabou saem da fila; a suspeita que foi junto passa a
+   * valer pela lista quando ela chegar à versão que o hub respondeu (`versaoDaParada`).
+   */
+  confirmar(r: RelatorioDosAgentes, versaoDaParada: number | null, gastoDoHub?: { dia: string; gasto: ReadonlyArray<{ agente: string; gasto_micro: number }> } | null): void {
+    const codigos = new Set(r.eventos.map((e) => e.codigo));
+    this.eventos = this.eventos.filter((e) => !codigos.has(e.codigo));
+    const fechadasEnviadas = new Set(r.numeros);
+    this.fechadas = this.fechadas.filter((n) => !fechadasEnviadas.has(n));
+    this.hubConfirmou = true;
+    this.virarODia();
+    // o gasto dos outros processos = o total do hub menos o que este processo mandou neste relatório (o hub já somou)
+    if (gastoDoHub && gastoDoHub.dia === this.dia) {
+      for (const g of gastoDoHub.gasto) {
+        const a = this.agentes.get(g.agente);
+        if (!a || !Number.isSafeInteger(g.gasto_micro) || g.gasto_micro < 0) continue;
+        const enviado = r.numeros.reduce((s, n) => (n.agente === g.agente && n.dia === this.dia ? s + n.gasto_micro : s), 0);
+        this.gastoDeFora.set(g.agente, Math.max(0, g.gasto_micro - enviado));
+        this.conferirGasto(a);
+      }
+    }
+    if (versaoDaParada === null) return;
+    for (const t of this.travas.values()) if (t.versaoHub === null && codigos.has(t.codigo)) t.versaoHub = versaoDaParada;
+    this.aoLerLista(this.lista);
+  }
+
+  /** O hub recusou o formato (400): os eventos daquele relatório saem, contados; a suspeita segue valendo aqui. */
+  descartar(r: RelatorioDosAgentes): void {
+    const codigos = new Set(r.eventos.map((e) => e.codigo));
+    const antes = this.eventos.length;
+    this.eventos = this.eventos.filter((e) => !codigos.has(e.codigo));
+    this.descartados += antes - this.eventos.length;
+  }
+
+  private agente(agente: string): AgenteDoProduto {
+    const a = this.agentes.get(agente);
+    if (!a) throw new Error(`agente não declarado: ${agente}`);
+    return a;
+  }
+
+  private lojaDe(loja: string | null | undefined): string {
+    if (loja === null || loja === undefined || loja === '') return '';
+    if (!FORMA_DA_LOJA.test(loja)) throw new Error('a loja é o código dela no produto (letras, números e _ . : -, até 64)');
+    return loja;
+  }
+
+  private limite(a: AgenteDoProduto): number {
+    return limiteDoDia(this.lista?.limites?.find((l) => l.agente === a.agente), a.tetoCentavos, this.dia);
+  }
+
+  private conta(agente: string, loja: string | null | undefined): ContaDaLoja {
+    const l = this.lojaDe(loja);
+    const chave = `${agente}\u0000${l}`;
+    let c = this.contas.get(chave);
+    if (!c) {
+      c = { dia: this.dia, agente, loja: l, gasto_micro: 0, chamadas: 0, erros: 0, recusas: 0, repetidas: 0 };
+      this.contas.set(chave, c);
+    }
+    return c;
+  }
+
+  private numeros(c: ContaDaLoja): NumerosDoAgente {
+    const a = this.agente(c.agente);
+    const gasto = this.gastoTotal(c.agente);
+    const limite = this.limite(a);
+    const n: NumerosDoAgente = {
+      ...c,
+      barato: a.baratoProvado && gasto >= limite * LIMITES_DOS_AGENTES.gasto.baratoEm && gasto < limite,
+      parado_gasto: gasto >= limite * LIMITES_DOS_AGENTES.gasto.paraEm,
+    };
+    if (c.loja && this.nomeDaLoja) {
+      let nome: string | null | undefined;
+      try {
+        nome = this.nomeDaLoja(c.loja);
+      } catch {
+        nome = null; // o nome é só para a tela: sem ele, vai o código
+      }
+      if (typeof nome === 'string' && nome.trim()) n.loja_nome = nome.trim().slice(0, 120);
+    }
+    return n;
+  }
+
+  /** A trava por suspeita que ainda vale aqui (nula: nenhuma): a da loja ou a do agente inteiro. */
+  private travaAtiva(agente: string, loja: string): string | null {
+    for (const l of loja ? [loja, ''] : ['']) {
+      const t = this.travas.get(`${agente}\u0000${l}`);
+      if (t && (t.versaoHub === null || !this.lista || this.lista.versao < t.versaoHub)) return l;
+    }
+    return null;
+  }
+
+  private travar(agente: string, loja: string, tipo: TravaDaLoja['tipo'], n: number): void {
+    const chave = `${agente}\u0000${loja}`;
+    if (this.travas.has(chave)) return;
+    const codigo = this.anotar(agente, loja, tipo, n);
+    this.travas.set(chave, { tipo, codigo, versaoHub: null });
+  }
+
+  private umaVezNoDia(agente: string, tipo: TipoDeEventoDoAgente, numero: number): void {
+    const chave = `${agente}:${tipo}`;
+    if (this.avisados.has(chave)) return;
+    this.avisados.add(chave);
+    this.anotar(agente, '', tipo, numero);
+  }
+
+  private anotar(agente: string, loja: string, tipo: TipoDeEventoDoAgente, numero: number): string {
+    const codigo = `ag_${randomUUID().replace(/-/g, '')}`;
+    const e: EventoDoAgente = { codigo, agente, tipo, numero, ocorrido_em: new Date(this.relogio()).toISOString() };
+    if (loja) e.loja = loja;
+    this.eventos.push(e);
+    if (this.eventos.length > this.tetoDeEventos) {
+      const sobra = this.eventos.length - this.tetoDeEventos;
+      this.eventos.splice(0, sobra);
+      this.descartados += sobra;
+    }
+    return codigo;
+  }
+
+  private limparJanelas(agora: number): void {
+    for (const [chave, r] of this.repeticoes) {
+      const ultima = r.vezes[r.vezes.length - 1] ?? 0;
+      if (agora - ultima >= LIMITES_DOS_AGENTES.janelaMs) this.repeticoes.delete(chave);
+    }
+  }
+
+  /** A meia-noite de Brasília: os números do dia vão uma vez ao hub, e as contas, o gasto e as janelas recomeçam. */
+  private virarODia(): void {
+    const hoje = diaDeBrasilia(this.relogio());
+    if (hoje === this.dia) return;
+    for (const c of this.contas.values()) this.fechadas.push(this.numeros(c));
+    if (this.fechadas.length > 2_000) this.fechadas.splice(0, this.fechadas.length - 2_000);
+    this.dia = hoje;
+    this.contas = new Map();
+    this.gastoDoDia = new Map();
+    this.gastoDeFora = new Map();
+    this.avisados = new Set();
+    this.repeticoes = new Map();
+    this.recusasRecentes = new Map();
+    // a suspeita que o hub nunca recebeu (o hub de antes, sem a rota) não segura o agente para sempre: vale até a
+    // meia-noite; a que o hub recebeu segue pela lista, e só a Diretoria religa
+    if (!this.hubConfirmou) for (const [chave, t] of this.travas) if (t.versaoHub === null) this.travas.delete(chave);
+  }
+}
+
+const ehDiaValido = (v: unknown): v is string => typeof v === 'string' && FORMA_DO_DIA.test(v);
+function limitesValidos(v: unknown): v is LimiteDoAgente[] {
+  return (
+    Array.isArray(v) &&
+    v.every((x: unknown) => {
+      const l = x as { agente?: unknown; teto_centavos?: unknown; extra?: unknown } | null;
+      if (!l || typeof l.agente !== 'string' || typeof l.teto_centavos !== 'number' || !Number.isInteger(l.teto_centavos) || l.teto_centavos < 1) return false;
+      if (l.extra === null || l.extra === undefined) return true;
+      const e = l.extra as { dia?: unknown; centavos?: unknown };
+      return ehDiaValido(e.dia) && typeof e.centavos === 'number' && Number.isInteger(e.centavos) && e.centavos >= 0;
+    })
+  );
 }
 
 // A lista de aplicativos de PARCEIRO aprovados pela DMS (F4, parte B; decisões F4-2, F4-5 e F4-6). Só acrescenta
@@ -1848,6 +2294,12 @@ export type OpcoesClienteHub = {
   /** Quantas chamadas e quantos erros diferentes esperam no máximo; acima disso, sai o mais velho (e conta). */
   tetoDaFila?: number;
   intervalos?: { paradaMs?: number; envioMs?: number; batidaMs?: number };
+  /**
+   * As contas dos agentes do produto (0.16.0). Com elas, o cliente lê a lista de parada com os agentes e os limites de
+   * gasto (`/api/v1/parada?agentes=1`), passa cada lista às contas e manda os números ao hub (`POST /api/v1/agentes`):
+   * na hora, quando há evento; senão, a cada minuto. O hub de antes responde 404: espera `PAUSA_AGENTES_SEM_ROTA_MS`.
+   */
+  agentes?: ContasDosAgentes;
 };
 
 const LOTE_REGISTRO = 500;
@@ -1868,11 +2320,15 @@ const motivoDe = (erro: unknown) => (erro instanceof ErroDmsId ? erro.message : 
 
 function listaValida(v: unknown): v is ListaDeParada {
   if (!v || typeof v !== 'object') return false;
-  const l = v as { versao?: unknown; itens?: unknown };
+  const l = v as { versao?: unknown; itens?: unknown; limites?: unknown };
   if (typeof l.versao !== 'number' || !Array.isArray(l.itens)) return false;
+  if (l.limites !== undefined && !limitesValidos(l.limites)) return false;
   return l.itens.every((i: unknown) => {
-    const x = i as { nivel?: unknown; produto?: unknown; alvo?: unknown } | null;
-    return !!x && ['geral', 'aplicativo', 'ligacao', 'ferramenta'].includes(String(x.nivel)) && (x.produto === null || typeof x.produto === 'string') && (x.alvo === null || typeof x.alvo === 'string');
+    const x = i as { nivel?: unknown; produto?: unknown; alvo?: unknown; loja?: unknown; causa?: unknown } | null;
+    if (!x || (x.produto !== null && typeof x.produto !== 'string') || (x.alvo !== null && typeof x.alvo !== 'string')) return false;
+    // o agente (0.16.0): produto, alvo, a causa e a loja (nula = todas)
+    if (x.nivel === 'agente') return typeof x.produto === 'string' && typeof x.alvo === 'string' && (x.causa === 'dms' || x.causa === 'suspeita') && (x.loja === null || x.loja === undefined || typeof x.loja === 'string');
+    return ['geral', 'aplicativo', 'ligacao', 'ferramenta'].includes(String(x.nivel));
   });
 }
 
@@ -1962,8 +2418,11 @@ export class ClienteHub {
   private descartadas = 0;
   private esperarAte = 0;
   private ultimaFalha: string | null = null;
-  private emEnvio: Promise<{ chamadas: number; erros: number; avisos: number; acoes: number }> | null = null;
+  private emEnvio: Promise<{ chamadas: number; erros: number; avisos: number; acoes: number; agentes?: number }> | null = null;
   private readonly relogios: Array<ReturnType<typeof setInterval>> = [];
+  private readonly contas: ContasDosAgentes | undefined;
+  private agentesParadosAte = 0;
+  private agentesEnviadosEm: number | null = null;
 
   constructor(o: OpcoesClienteHub) {
     this.url = o.url.replace(/\/+$/, '');
@@ -1984,6 +2443,17 @@ export class ClienteHub {
     this.lerAprovadosLigado = !!o.aprovados;
     this.aoMudarAprovados = o.aprovados?.aoMudar;
     this.aprovadosLista = o.aprovados?.inicial ?? null;
+    this.contas = o.agentes;
+    if (this.contas) this.contas.aoLerLista(this.lista);
+  }
+
+  /**
+   * O agente pode agir agora, nesta loja? (0.16.0; só com a opção `agentes`.) Pela última lista de parada (a parada de
+   * todas as lojas ou da loja dele), pela suspeita que o produto acabou de achar e pelo gasto do dia.
+   */
+  agente(agente: string, loja?: string | null): PodeAgir {
+    if (!this.contas) throw new Error('o cliente do hub foi criado sem a opção agentes');
+    return this.contas.podeAgir(agente, loja);
   }
 
   /** Anota uma chamada para o registro central. */
@@ -2160,7 +2630,7 @@ export class ClienteHub {
   }
 
   /** Manda o que está na fila (registro, avisos, mudanças de pedido e erros, em lotes). Dois envios ao mesmo tempo viram um. */
-  enviar(): Promise<{ chamadas: number; erros: number; avisos: number; acoes: number }> {
+  enviar(): Promise<{ chamadas: number; erros: number; avisos: number; acoes: number; agentes?: number }> {
     if (this.emEnvio) return this.emEnvio;
     this.emEnvio = this.enviarAgora().finally(() => {
       this.emEnvio = null;
@@ -2168,8 +2638,9 @@ export class ClienteHub {
     return this.emEnvio;
   }
 
-  private async enviarAgora(): Promise<{ chamadas: number; erros: number; avisos: number; acoes: number }> {
-    const feito = { chamadas: 0, erros: 0, avisos: 0, acoes: 0 };
+  private async enviarAgora(): Promise<{ chamadas: number; erros: number; avisos: number; acoes: number; agentes?: number }> {
+    const feito: { chamadas: number; erros: number; avisos: number; acoes: number; agentes?: number } = { chamadas: 0, erros: 0, avisos: 0, acoes: 0 };
+    if (this.contas) feito.agentes = 0;
     if (this.relogio() < this.esperarAte) return feito;
     while (this.chamadas.length) {
       const lote = this.chamadas.slice(0, LOTE_REGISTRO);
@@ -2213,6 +2684,13 @@ export class ClienteHub {
       if (r === 'ok') feito.acoes += lote.length;
       else this.descartadas += lote.length;
     }
+    // Os números dos agentes (0.16.0): na hora, quando há evento (a suspeita tem pressa de virar parada no hub); senão,
+    // a cada minuto, que é o "deu notícia" da tela. O hub de antes (404) faz esperar a pausa; as contas seguem aqui.
+    const contas = this.contas;
+    if (contas && this.relogio() >= this.esperarAte && this.relogio() >= this.agentesParadosAte) {
+      const minuto = this.agentesEnviadosEm === null || this.relogio() - this.agentesEnviadosEm >= 60_000;
+      if (contas.temEvento || minuto) feito.agentes = await this.mandarAgentes(contas);
+    }
     // o erro que sai num lote não soma mais: a repetição do envio leva o mesmo evento_id (o hub não conta duas vezes)
     if (this.errosNovos.size) {
       this.errosEmEspera.push(...this.errosNovos.values());
@@ -2230,11 +2708,16 @@ export class ClienteHub {
     return feito;
   }
 
-  /** Lê a lista de parada (só quando muda: ETag). Falhou: fica a última. */
+  /**
+   * Lê a lista de parada (só quando muda: ETag). Falhou: fica a última. Com as contas dos agentes (0.16.0), pede a lista
+   * com os agentes e os limites; a etiqueta dela é outra (`"v<versão>-a"`), para a cópia guardada sem os agentes nunca
+   * valer como a de agora.
+   */
   async lerParada(): Promise<ListaDeParada | null> {
     let r: Response;
     try {
-      r = await this.pedir('GET', '/api/v1/parada', undefined, this.lista ? { 'if-none-match': `"v${this.lista.versao}"` } : {});
+      const etiqueta: Record<string, string> = this.lista ? { 'if-none-match': `"v${this.lista.versao}${this.lista.agentes ? '-a' : ''}"` } : {};
+      r = await this.pedir('GET', this.contas ? '/api/v1/parada?agentes=1' : '/api/v1/parada', undefined, etiqueta);
     } catch (erro) {
       this.falhou(`sem resposta do hub na lista de parada (${motivoDe(erro)})`);
       return this.lista;
@@ -2254,11 +2737,57 @@ export class ClienteHub {
       this.falhou('a lista de parada veio fora do formato');
       return this.lista;
     }
-    const mudou = !this.lista || this.lista.versao !== j.versao;
-    this.lista = { versao: j.versao, itens: j.itens.map((i) => ({ nivel: i.nivel, produto: i.produto, alvo: i.alvo })) };
+    const comAgentes = !!this.contas && j.agentes === true;
+    const mudou = !this.lista || this.lista.versao !== j.versao || !!this.lista.agentes !== comAgentes;
+    const itens = j.itens
+      .filter((i) => comAgentes || i.nivel !== 'agente')
+      .map((i): ItemDeParada => (i.nivel === 'agente' ? { nivel: i.nivel, produto: i.produto, alvo: i.alvo, loja: i.loja ?? null, causa: i.causa ?? null } : { nivel: i.nivel, produto: i.produto, alvo: i.alvo }));
+    this.lista = comAgentes ? { versao: j.versao, itens, agentes: true, limites: (j.limites ?? []).map((l) => ({ agente: l.agente, teto_centavos: l.teto_centavos, extra: l.extra ? { dia: l.extra.dia, centavos: l.extra.centavos } : null })) } : { versao: j.versao, itens };
     this.listaLidaEm = this.relogio();
+    if (this.contas) this.contas.aoLerLista(this.lista);
     if (mudou && this.aoMudarLista) this.aoMudarLista(this.lista);
     return this.lista;
+  }
+
+  /**
+   * Manda os números dos agentes (0.16.0). O hub responde a versão da lista de parada depois de gravar: a suspeita que foi
+   * junto passa a valer pela lista quando ela chegar lá (e a lista é lida na hora, se o hub já está à frente).
+   */
+  private async mandarAgentes(contas: ContasDosAgentes): Promise<number> {
+    const rel = contas.relatorio();
+    let r: Response;
+    try {
+      r = await this.pedir('POST', '/api/v1/agentes', rel);
+    } catch (erro) {
+      this.falhou(`sem resposta do hub em /api/v1/agentes (${motivoDe(erro)})`);
+      return 0;
+    }
+    if (r.ok) {
+      const j = (await r.json().catch(() => null)) as { parada_versao?: unknown; dia?: unknown; gasto?: unknown } | null;
+      const versao = j && typeof j.parada_versao === 'number' && Number.isInteger(j.parada_versao) ? j.parada_versao : null;
+      const gasto =
+        j && ehDiaValido(j.dia) && Array.isArray(j.gasto)
+          ? {
+              dia: j.dia,
+              gasto: (j.gasto as unknown[]).filter(
+                (g): g is { agente: string; gasto_micro: number } =>
+                  !!g && typeof (g as { agente?: unknown }).agente === 'string' && typeof (g as { gasto_micro?: unknown }).gasto_micro === 'number',
+              ),
+            }
+          : null;
+      contas.confirmar(rel, versao, gasto);
+      this.agentesEnviadosEm = this.relogio();
+      if (versao !== null && (!this.lista || versao > this.lista.versao)) await this.lerParada();
+      return rel.eventos.length;
+    }
+    const j = (await r.json().catch(() => null)) as { detail?: unknown } | null;
+    this.falhou(`o hub respondeu ${r.status} em /api/v1/agentes${j && typeof j.detail === 'string' ? `: ${j.detail.slice(0, 160)}` : ''}`);
+    if (r.status === 404) this.agentesParadosAte = this.relogio() + PAUSA_AGENTES_SEM_ROTA_MS;
+    else if (r.status === 429) {
+      const seg = Number(r.headers.get('retry-after'));
+      this.esperarAte = this.relogio() + (Number.isFinite(seg) && seg > 0 ? seg : 60) * 1000;
+    } else if (r.status === 400 || r.status === 413) contas.descartar(rel);
+    return 0;
   }
 
   /**

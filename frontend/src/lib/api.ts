@@ -1387,6 +1387,22 @@ export const api = {
       }[];
       /** Opções do produto além das que o simulador confere (o limite dele). */
       opcoesDeFora?: number;
+      /**
+       * O caminho em cada canal, quando o do balcão e o da entrega diferem (21/12/2026: cada KDS recebe só o canal dele). Os
+       * campos de cima são os do balcão. Ausente = o mesmo caminho nos dois.
+       */
+      porCanal?: {
+        canal: 'balcao' | 'delivery';
+        estacoes: boolean;
+        caminhos: { inicio: string; passos: string[] }[];
+        impressoras: { id: string; nome: string; padrao: boolean }[];
+        papelEsperaOKds?: boolean;
+        porOpcao?: {
+          opcao: { id: string; nome: string; grupo: string };
+          caminhos: { inicio: string; passos: string[] }[];
+          impressoras: { id: string; nome: string; padrao: boolean }[];
+        }[];
+      }[];
     }>,
   // A faixa da pausa no KDS: os canais pausados agora na loja (onda 2 da auditoria do KDS).
   kdsPausas: () =>

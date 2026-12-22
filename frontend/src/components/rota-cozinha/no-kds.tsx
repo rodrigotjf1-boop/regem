@@ -4,7 +4,19 @@ import { Pencil } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Selo, texto2 } from '@/components/ui/lista';
 import { cn } from '@/lib/utils';
-import { IMPRIME_QUANDO, ehDespacho, naRota, proximoDeVerdade, recebeDe, type Etapa, type KdsDaRota } from '@/lib/rota-cozinha';
+import {
+  IMPRIME_QUANDO,
+  NOME_DO_CANAL,
+  canalDoKds,
+  ehDespacho,
+  naRota,
+  proximoDeVerdade,
+  recebeDe,
+  type Etapa,
+  type KdsDaRota,
+} from '@/lib/rota-cozinha';
+
+const minuscula = (s: string) => s.charAt(0).toLowerCase() + s.slice(1);
 
 /** O que o KDS faz quando o pedido fica pronto, pelo cadastro de verdade (o desligado no meio é pulado). */
 export function vaiParaTexto(k: KdsDaRota, kds: KdsDaRota[]): string {
@@ -28,19 +40,28 @@ export function NoKds({
   k: KdsDaRota;
   kds: KdsDaRota[];
   etapas: Etapa[];
-  estacoes: boolean;
+  /** As estações de cada canal da loja (`estacoesDaLoja`): o KDS segue as do canal dele. */
+  estacoes: { balcao: boolean; delivery: boolean };
   aoEditar?: (k: KdsDaRota) => void;
 }) {
   const desp = ehDespacho(k);
   const de = recebeDe(kds, k.id).map((x) => x.nome);
   const n = k.produtos ?? 0;
-  const produtos = n
-    ? `${n} produto${n === 1 ? '' : 's'} marcado${n === 1 ? '' : 's'}`
-    : !estacoes
-      ? 'Todos os produtos (nenhum KDS marcou produto: a loja está no modo comum)'
+  const canal = canalDoKds(k);
+  const semMarca = (emEstacoes: boolean, onde: string) =>
+    !emEstacoes
+      ? `Todos os produtos (nenhum KDS ${onde}marcou produto: modo comum)`
       : de.length
         ? `Nenhum produto marcado: só o que chega de ${de.join(' e ')}`
         : 'Nenhum produto marcado';
+  // O KDS dos dois canais com o balcão em estações e a entrega no modo comum (ou o contrário): cada canal com o seu.
+  const produtos = n
+    ? `${n} produto${n === 1 ? '' : 's'} marcado${n === 1 ? '' : 's'}`
+    : canal
+      ? semMarca(estacoes[canal], 'deste canal ')
+      : estacoes.balcao === estacoes.delivery
+        ? semMarca(estacoes.balcao, '')
+        : `No balcão: ${minuscula(semMarca(estacoes.balcao, 'do balcão '))}. Nas entregas: ${minuscula(semMarca(estacoes.delivery, 'do delivery '))}`;
   const imprime = k.imprimeAoAvancar
     ? `Sim, ${IMPRIME_QUANDO[k.imprimeNoStatus ?? 'pronto'] ?? 'ao avançar'}, na ${k.impressora ?? 'impressora escolhida'}`
     : 'Não, só avança';
@@ -61,6 +82,10 @@ export function NoKds({
         {k.ativo ? <Selo tom="ok">Ligado</Selo> : <Selo tom="aviso">{k.revogado ? 'Revogado' : 'Desligado'} · é pulado</Selo>}
       </header>
       <dl className="grid gap-1.5 text-sm">
+        <div>
+          <dt className={`text-xs font-extrabold ${texto2}`}>Pedidos</dt>
+          <dd className="[overflow-wrap:anywhere]">{canal ? `Só ${NOME_DO_CANAL[canal].toLowerCase()}` : 'Balcão e entregas'}</dd>
+        </div>
         {de.length > 0 && (
           <div>
             <dt className={`text-xs font-extrabold ${texto2}`}>Recebe de</dt>
