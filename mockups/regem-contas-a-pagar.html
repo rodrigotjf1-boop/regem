@@ -1,0 +1,1337 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Regem — Contas a pagar e golpe do boleto (protótipo)</title>
+<meta name="claude:search" content="Protótipo navegável de um sistema de gestão de restaurantes: as contas a pagar que chegam por foto, arquivo do banco e e-mail, conferidas contra o cadastro do fornecedor antes de lançar, para barrar o boleto falso. Mostra a conta segurada por suspeita, a baixa com o PIN ou com o pagamento achado no extrato, a conta de luz que não chegou, o aviso de corte, a tabela de quem cobra de verdade e as conversas com o administrador virtual no WhatsApp.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Archivo:wght@600;700;800&family=Figtree:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;700&display=swap" rel="stylesheet">
+<style>
+/* PROTÓTIPO (22/12/2026) — CONTAS A PAGAR E GOLPE DO BOLETO (`contas-a-pagar`), a segunda peça da AG8 do plano dos agentes
+   (docs/plano-agentes.md do hub: a ficha do agente, o portão da AG8, a D-AG-62 e a D-AG-55). Para o dono aprovar ANTES do código.
+   Nada aqui fala com o Regem nem com banco nenhum; a empresa, as pessoas, os fornecedores, os CNPJs, os códigos e os valores são
+   inventados, e as regras dos órgãos têm a fonte na primeira aba. A situação de cada conta é CONTA (o vencimento contra o "hoje"
+   do protótipo), e a conta do Ecad sai da área, da faixa de uso e da UDA, nunca escrita à mão. Estilo do
+   regem-notas-de-compra-sefaz.html, o protótipo irmão. */
+:root{
+  --bg:#F1F4F8; --card:#FFFFFF; --ink:#132536; --ink-2:#43586C; --line:#DEE5EC; --line-2:#C8D2DC;
+  --gold:#E8A845; --on-gold:#281B06; --navy:#0F2230; --ok:#0F6647; --ok-bg:#E3F4EC; --crit:#B93232; --crit-bg:#FBE9E9;
+  --warn:#9A4B1C; --warn-bg:#FCEDE4; --info:#2C6699; --info-bg:#E6F0F8; --ouro:#7A5209; --ouro-bg:#FCF1DD; --radius:12px;
+  --wa:#075E54; --wa-fundo:#ECE5DD; --wa-meu:#DCF8C6; --wa-dele:#FFFFFF;
+  --display:'Archivo',sans-serif; --body:'Figtree',sans-serif; --mono:'JetBrains Mono',monospace;
+}
+*{box-sizing:border-box}
+html,body{margin:0}
+body{font-family:var(--body);background:var(--bg);color:var(--ink);font-size:15px;line-height:1.45;overflow-wrap:break-word}
+button,input,select,textarea{font:inherit;color:inherit}
+button{cursor:pointer}
+button:disabled{cursor:not-allowed}
+:focus-visible{outline:3px solid #3A7FB8;outline-offset:2px}
+[hidden]{display:none!important}
+@media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+img,svg{max-width:100%}
+code{font-family:var(--mono);font-size:.9em;overflow-wrap:anywhere}
+
+/* ── faixa do protótipo (fora do app) e abas ── */
+.proto{background:#0B1822;color:#D5E0EA;padding:10px 16px;display:flex;flex-wrap:wrap;gap:10px 16px;align-items:center}
+.proto strong{font-family:var(--display);color:#fff;font-size:14px}
+.proto .obs{font-size:12.5px;color:#9FB2C4;min-width:0}
+.abas{display:flex;flex-wrap:wrap;gap:8px}
+.aba{display:inline-flex;align-items:center;gap:8px;min-height:38px;padding:6px 14px;border-radius:10px;border:1px solid #2E4456;background:#13283A;color:#D5E0EA;font-weight:600;font-size:14px}
+.aba[aria-pressed="true"]{background:var(--gold);border-color:var(--gold);color:var(--on-gold);font-weight:700}
+
+main{max-width:1500px;margin:0 auto;padding:16px 16px 96px}
+.vista > h1{font-family:var(--display);font-size:clamp(20px,2.4vw,26px);margin:4px 0 6px}
+.intro{color:var(--ink-2);max-width:920px;margin:0 0 14px}
+.sub-h{font-family:var(--display);font-size:17px;margin:22px 0 10px}
+.mono{font-family:var(--mono)}
+.lado-a-lado{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,340px),1fr));gap:18px;align-items:start}
+.ref{white-space:nowrap;font-family:var(--mono);font-size:11.5px;color:var(--info);font-weight:700}
+.conf{font-weight:700;color:var(--warn)}
+
+/* ── barra de estados do protótipo ── */
+.ctls{background:var(--card);border:1px solid var(--line);border-radius:var(--radius);padding:10px 12px;margin:0 0 16px;display:grid;gap:8px}
+.ctl{display:flex;flex-wrap:wrap;align-items:center;gap:6px 8px;font-size:13px}
+.ctl > span{font-weight:700;color:var(--ink-2);margin-right:2px}
+.ctl button{min-height:36px;padding:0 12px;border-radius:9px;border:1px solid var(--line-2);background:var(--card);font-weight:600;font-size:13px;max-width:100%}
+.ctl button[aria-pressed="true"]{background:var(--navy);border-color:var(--navy);color:#fff}
+
+/* ── chips, faixas e botões ── */
+.chip{display:inline-flex;align-items:center;gap:6px;border-radius:999px;padding:3px 10px;font-size:12.5px;font-weight:700;background:var(--info-bg);color:var(--info);max-width:100%}
+.chip.ok{background:var(--ok-bg);color:var(--ok)} .chip.warn{background:var(--warn-bg);color:var(--warn)} .chip.crit{background:var(--crit-bg);color:var(--crit)} .chip.neu{background:#EEF2F6;color:var(--ink-2)} .chip.ouro{background:var(--ouro-bg);color:var(--ouro)} .chip.info{background:var(--info-bg);color:var(--info)}
+.aviso-faixa{display:flex;flex-direction:column;gap:4px;border-radius:12px;padding:12px 14px;font-weight:600;margin:0 0 12px;min-width:0}
+.aviso-faixa b{font-size:15px}
+.aviso-faixa span,.aviso-faixa p{font-weight:500;margin:0}
+.aviso-faixa.ok{background:var(--ok-bg);color:var(--ok)}
+.aviso-faixa.warn{background:var(--warn-bg);color:var(--warn)}
+.aviso-faixa.crit{background:var(--crit-bg);color:var(--crit)}
+.aviso-faixa.info{background:var(--info-bg);color:var(--info)}
+.aviso-faixa.ouro{background:var(--ouro-bg);color:var(--ouro)}
+.aviso-faixa .acoes-l{margin-top:6px}
+.bt-a{min-height:40px;padding:0 14px;border-radius:10px;font-weight:700;font-size:14px;border:1.5px solid var(--line-2);background:#fff;color:var(--ink);max-width:100%}
+.bt-a.pri{background:var(--gold);border-color:var(--gold);color:var(--on-gold)}
+.bt-a.pri:disabled{background:#F1DDB8;border-color:#F1DDB8;color:#6B5A3A}
+.bt-a.crit{border-color:var(--crit);color:var(--crit)}
+.bt-a.peq{min-height:34px;font-size:13px;padding:0 10px}
+.acoes-l{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}
+
+/* ── a tela do app (recorte com o caminho do menu) ── */
+.tela{background:var(--card);border:1px solid var(--line);border-radius:14px;min-width:0;overflow:hidden;container-type:inline-size}
+.tela-topo{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:6px 12px;padding:10px 14px;background:var(--navy);color:#fff}
+.tela-topo b{font-family:var(--display);font-size:15px}
+.tela-topo small{color:#BFD0DE;font-size:12.5px}
+.tela-corpo{padding:14px;min-width:0}
+.tela-abas{display:flex;flex-wrap:wrap;gap:2px 4px;padding:8px 14px 0;border-bottom:1px solid var(--line)}
+.tela-abas span{padding:8px 8px;font-weight:700;font-size:13.5px;color:var(--ink-2);border-bottom:3px solid transparent}
+.tela-abas .at{color:var(--ink);border-bottom-color:var(--gold)}
+.titulo-lista{font-family:var(--display);font-size:20px;margin:0 0 8px;display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 10px}
+.titulo-lista .n{font-family:var(--mono);font-size:16px;color:var(--ink-2)}
+.sits{display:flex;flex-wrap:wrap;gap:6px;margin:0 0 10px}
+.sits button{display:inline-flex;align-items:center;gap:6px;min-height:34px;padding:2px 12px;border-radius:999px;border:1.5px solid var(--line-2);background:#fff;font-weight:700;font-size:13px;max-width:100%;text-align:left}
+.sits button[aria-pressed="true"]{background:var(--navy);border-color:var(--navy);color:#fff}
+.sits .n{font-family:var(--mono)}
+.busca{display:flex;flex-wrap:wrap;gap:8px;margin:0 0 10px}
+.busca input,.busca select{min-height:40px;border:1.5px solid var(--line-2);border-radius:10px;padding:0 10px;background:#fff;font-size:14px;flex:1 1 180px;min-width:0;max-width:100%}
+.busca .fixa{display:inline-flex;align-items:center;min-height:40px;padding:0 12px;border-radius:10px;background:#EEF2F6;font-weight:700;font-size:13.5px;color:var(--ink-2)}
+.leitura{display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px;font-size:13px;color:var(--ink-2);margin:0 0 10px;font-weight:600}
+.leitura .bol{width:9px;height:9px;border-radius:50%;background:var(--ok);flex:none}
+.leitura .bol.des{background:var(--line-2)}
+.leitura span{min-width:0}
+
+/* ── linhas de lista (cartões que quebram) ── */
+.linhas{list-style:none;margin:0;padding:0;display:grid;gap:8px}
+.linha{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px 12px;align-items:start;border:1px solid var(--line);border-radius:12px;padding:10px 12px;background:#fff}
+.linha .l-corpo{min-width:0;display:grid;gap:3px}
+.linha .l-nome{font-weight:700}
+.linha .l-meta{font-size:12.5px;color:var(--ink-2)}
+.linha .l-chips{display:flex;flex-wrap:wrap;gap:4px 6px}
+.linha .l-acao{display:flex;flex-wrap:wrap;gap:6px;justify-content:flex-end;align-items:center}
+@container (max-width:520px){ .linha{grid-template-columns:minmax(0,1fr)} .linha .l-acao{justify-content:flex-start} }
+/* No largo, a lista é tabela no modelo do Estoque (mockups/regem-estoque-produtos.html); no estreito, os cartões. Decide pelo ESPAÇO
+   da tela (a .tela é o contêiner), no mesmo limite do Estoque (880 px). */
+.tab-larga{background:#fff;border:1px solid var(--line);border-radius:12px;overflow:hidden;min-width:0}
+.tab-larga table{width:100%;border-collapse:collapse;font-size:14px}
+.tab-larga th{font-size:12px;letter-spacing:.06em;text-transform:uppercase;text-align:left;color:var(--ink-2);background:#F7F9FB;padding:10px;border-bottom:1px solid var(--line);vertical-align:bottom;font-weight:800}
+.tab-larga td{padding:10px;border-bottom:1px solid var(--line);vertical-align:middle}
+.tab-larga tbody tr:last-child td{border-bottom:0}
+.tab-larga tbody tr:hover{background:#FAFBFD}
+.tab-larga .t-nome{display:block;font-weight:700}
+.tab-larga .t-sub{display:block;font-size:12.5px;color:var(--ink-2)}
+.tab-larga .t-num{font-family:var(--mono);font-size:13.5px;white-space:nowrap}
+.tab-larga .t-chips{display:flex;flex-wrap:wrap;gap:4px 6px}
+.tab-larga td.t-acao{width:1%;text-align:right;white-space:nowrap}
+.linhas.so-estreito{display:none}
+@container (max-width:880px){ .tab-larga{display:none} .linhas.so-estreito{display:grid} }
+
+/* ── os blocos acima da lista: o que paga primeiro e as contas que não chegaram ── */
+.blocos{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,360px),1fr));gap:12px;margin:0 0 14px}
+.bloco{border:1px solid var(--line);border-radius:12px;padding:12px 14px;background:#FAFBFD;min-width:0}
+.bloco h3{font-family:var(--display);font-size:15.5px;margin:0 0 4px}
+.bloco > p{margin:0 0 8px;font-size:13.5px;color:var(--ink-2)}
+.ordem{list-style:none;margin:0;padding:0;display:grid;gap:6px;counter-reset:ordem}
+.ordem li{display:grid;grid-template-columns:26px minmax(0,1fr);gap:2px 10px;align-items:start;counter-increment:ordem;font-size:14px}
+.ordem li::before{content:counter(ordem);width:24px;height:24px;border-radius:50%;background:var(--navy);color:#fff;display:grid;place-items:center;font-family:var(--mono);font-weight:700;font-size:12px}
+.ordem li > div{min-width:0}
+.ordem small{display:block;color:var(--ink-2);font-size:12.5px}
+.esperadas{list-style:none;margin:0;padding:0;display:grid;gap:8px}
+.esperadas li{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:6px 10px;border-top:1px solid var(--line);padding-top:8px}
+.esperadas li:first-child{border-top:0;padding-top:0}
+.esperadas li > div{flex:1 1 200px;min-width:0;font-size:14px}
+.esperadas small{display:block;color:var(--ink-2);font-size:12.5px}
+.esperadas .acoes-l{margin-top:0}
+
+/* ── diálogo e gaveta desenhados na cena (abas "Fornecedor" e "Ajustes") ── */
+.dlg-fixo{position:relative;background:rgba(15,34,48,.10);border-radius:16px;padding:16px;display:flex;justify-content:center;margin:12px 0 0}
+.dlg{background:#fff;border-radius:16px;padding:18px 16px 16px;width:100%;max-width:520px;box-shadow:0 10px 30px rgba(15,34,48,.25);min-width:0}
+.dlg h3{font-family:var(--display);font-size:18px;margin:0 0 8px}
+.dlg p{margin:0 0 10px;font-size:14.5px}
+.dlg .bts{display:flex;flex-wrap:wrap;gap:8px;justify-content:flex-end;margin-top:12px}
+.campo{display:block;font-size:13px;font-weight:700;color:var(--ink-2);margin:10px 0 4px}
+.inp{display:block;width:100%;min-height:40px;border:1.5px solid var(--line-2);border-radius:10px;padding:0 12px;font:inherit;font-size:14.5px;background:#fff;color:var(--ink);min-width:0}
+.inp[readonly]{background:#F3F6F9;color:var(--ink-2)}
+textarea.inp{min-height:80px;padding:8px 12px}
+.pin-inp{font-family:var(--mono);letter-spacing:.35em;-webkit-text-security:disc;max-width:240px}
+.dica{font-size:12.5px;color:var(--ink-2);margin:4px 0 0}
+.erro-pin{color:var(--crit);font-weight:700;font-size:13.5px;margin:6px 0 0}
+.frase{background:var(--ouro-bg);color:var(--ouro);border-radius:10px;padding:10px 12px;font-size:14px;margin:8px 0 0}
+.frase small{display:block;font-size:12.5px;color:#6B4A0E}
+.marca-caixa{display:flex;align-items:flex-start;gap:10px;font-weight:600;font-size:14px;margin:8px 0 0}
+.marca-caixa input{width:20px;height:20px;flex:none;margin:2px 0 0}
+.marca-caixa span{min-width:0}
+.interruptor{position:relative;width:46px;height:26px;border-radius:999px;border:0;background:#C8D2DC;flex:none;padding:0}
+.interruptor::after{content:"";position:absolute;top:3px;left:3px;width:20px;height:20px;border-radius:50%;background:#fff;box-shadow:0 1px 3px rgba(0,0,0,.25)}
+.interruptor[aria-pressed="true"]{background:var(--ok)}
+.interruptor[aria-pressed="true"]::after{left:23px}
+.linha-ajuste{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px 12px;margin:0 0 10px}
+.linha-ajuste > span{flex:1 1 220px;min-width:0;font-size:14px}
+.linha-ajuste b{display:block}
+.linha-ajuste small{display:block;color:var(--ink-2);font-size:12.5px}
+.cena{background:rgba(15,34,48,.10);border-radius:16px;padding:14px;display:flex;justify-content:flex-end;min-width:0;margin:12px 0 0}
+.gaveta{background:#fff;border-radius:16px;width:100%;max-width:640px;box-shadow:0 12px 34px rgba(15,34,48,.22);display:flex;flex-direction:column;min-width:0;container-type:inline-size}
+.g-topo{display:flex;flex-wrap:wrap;align-items:center;gap:8px 10px;padding:16px 18px;border-bottom:1px solid var(--line)}
+.g-topo h2{font-family:var(--display);font-size:19px;margin:0;flex:1 1 200px;min-width:0}
+.g-topo small{display:block;font-family:var(--body);font-size:13px;color:var(--ink-2);font-weight:500}
+.fecha{width:36px;height:36px;border-radius:9px;border:1px solid var(--line-2);background:#fff;font-size:16px;flex:none}
+.g-sec{padding:14px 18px;border-bottom:1px solid var(--line);min-width:0}
+.g-sec h3{font-size:12px;letter-spacing:.1em;text-transform:uppercase;color:var(--ink-2);margin:0 0 10px;font-family:var(--display)}
+.g-sec p{margin:0 0 8px;font-size:14px}
+.rodape{position:sticky;bottom:0;background:#fff;border-top:1px solid var(--line);padding:12px 18px;display:flex;flex-wrap:wrap;gap:8px 12px;align-items:center;justify-content:flex-end;border-radius:0 0 16px 16px}
+.rodape .rot{flex:1 1 200px;font-size:13px;color:var(--ink-2);min-width:0}
+.dois-campos{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,180px),1fr));gap:0 12px}
+.trava{display:inline-flex;align-items:center;gap:6px;font-size:12.5px;font-weight:700;color:var(--ink-2)}
+
+/* ── estados comuns ── */
+.esqueleto{display:grid;gap:10px}
+.esqueleto span{display:block;height:14px;border-radius:7px;background:linear-gradient(90deg,#EEF2F6,#E2E8EE,#EEF2F6)}
+.vazio{text-align:center;padding:26px 16px;color:var(--ink-2)}
+.vazio b{display:block;font-family:var(--display);font-size:17px;color:var(--ink);margin-bottom:4px}
+.vazio .acoes-l{justify-content:center}
+.erro-bloco{display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;background:var(--crit-bg);color:var(--crit);border-radius:12px;padding:12px 14px;font-weight:600}
+.erro-bloco span{flex:1 1 220px;min-width:0}
+
+/* ── cartões, pares de chave e valor ── */
+.cartao{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:14px 16px;min-width:0;container-type:inline-size}
+.mt-cartao{margin-top:10px}
+.cartao h2,.cartao h3{font-family:var(--display);font-size:16px;margin:6px 0 8px}
+.cartao > p{margin:0 0 10px;font-size:14px}
+.kvp{display:grid;grid-template-columns:minmax(0,2fr) minmax(0,3fr);gap:6px 12px;margin:0;font-size:14px}
+.kvp dt{color:var(--ink-2);min-width:0}
+.kvp dd{margin:0;font-weight:700;min-width:0}
+.kvp dd small{display:block;font-weight:500;color:var(--ink-2);font-size:12.5px;font-family:var(--body);letter-spacing:0}
+.kvp.marcas{grid-template-columns:minmax(0,1fr) minmax(0,3fr)}
+.kvp.marcas dd{font-weight:500}
+.kvp + .dica,.kvp + .lista-pontos{margin-top:10px}
+.lista-pontos{margin:0;padding-left:20px;display:grid;gap:6px;font-size:14px}
+.lista-pontos li{min-width:0}
+.passos{list-style:none;margin:0;padding:0;display:grid;gap:10px;counter-reset:passo}
+.passos > li{display:grid;grid-template-columns:32px minmax(0,1fr);gap:4px 12px;align-items:start;counter-increment:passo;font-size:14px}
+.passos > li::before{content:counter(passo);width:30px;height:30px;border-radius:50%;background:var(--navy);color:#fff;display:grid;place-items:center;font-family:var(--mono);font-weight:700;font-size:13px}
+.passos > li > div{min-width:0}
+.passos small{display:block;color:var(--ink-2);font-size:12.5px}
+.recado{border:1.5px dashed var(--line-2);border-radius:10px;padding:10px 12px;background:#FAFBFD;font-size:14px;margin:0 0 8px}
+.recado q{font-style:italic}
+.linha-dig{font-family:var(--mono);font-size:12.5px;letter-spacing:.02em;word-spacing:.25em}
+.bolha .linha-dig{font-size:11px;letter-spacing:0;word-spacing:0}
+
+/* ── tabela que vira cartões no estreito ── */
+.tab-caixa{container-type:inline-size;min-width:0}
+.tab{width:100%;border-collapse:collapse;font-size:14px}
+.tab th,.tab td{text-align:left;padding:9px 10px;border-top:1px solid var(--line);vertical-align:top}
+.tab th{font-size:12px;text-transform:uppercase;letter-spacing:.04em;color:var(--ink-2);border-top:0}
+@container (max-width:760px){
+  .tab:not(.itens) thead{display:none}
+  .tab:not(.itens) tr{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,180px),1fr));gap:2px 10px;border-top:1px solid var(--line);padding:8px 0}
+  .tab:not(.itens) td{border-top:0;padding:3px 4px}
+  .tab:not(.itens) td::before{content:attr(data-rotulo);display:block;font-family:var(--body);font-size:11.5px;font-weight:800;letter-spacing:.06em;text-transform:uppercase;color:var(--ink-2)}
+}
+/* Quem recebe, na gaveta: tabela enquanto cabe (620 px), cartões abaixo disso. */
+.tab.itens td.dif{background:var(--crit-bg);color:var(--crit);font-weight:700}
+.tab.itens td.mono{font-family:var(--mono);font-size:13px}
+@container (max-width:620px){
+  .tab.itens thead{display:none}
+  .tab.itens tr{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,150px),1fr));gap:2px 10px;border-top:1px solid var(--line);padding:8px 0}
+  .tab.itens td{border-top:0;padding:3px 4px}
+  .tab.itens td.largo{grid-column:1 / -1}
+  .tab.itens td::before{content:attr(data-rotulo);display:block;font-family:var(--body);font-size:11.5px;font-weight:800;letter-spacing:.06em;text-transform:uppercase;color:var(--ink-2)}
+  .tab.itens td.dif{border-radius:8px}
+}
+
+/* ── a gaveta de verdade (por cima da tela) e o diálogo ── */
+.ov-fundo{position:fixed;inset:0;background:rgba(15,34,48,.45)}
+.ov-gaveta{position:fixed;top:0;right:0;bottom:0;width:min(760px,100%);background:#fff;display:flex;flex-direction:column;box-shadow:-12px 0 32px rgba(15,34,48,.18);container-type:inline-size}
+.ov-gaveta > header{display:flex;align-items:flex-start;gap:10px;padding:16px 18px;border-bottom:1px solid var(--line)}
+.ov-tit{flex:1 1 auto;min-width:0}
+.ov-tit h2{font-family:var(--display);font-size:19px;margin:0}
+.ov-tit small{display:block;color:var(--ink-2);font-size:13px}
+.ov-corpo{flex:1;overflow-y:auto;min-height:0}
+.ov-gaveta > footer{display:flex;flex-wrap:wrap;gap:8px;justify-content:flex-end;padding:12px 18px;border-top:1px solid var(--line);background:#F7F9FB}
+.ov-gaveta .g-sec:last-child{border-bottom:0}
+.ov-dialogo{position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);width:min(540px,calc(100% - 24px));max-height:calc(100% - 24px);overflow-y:auto;background:#fff;border-radius:16px;box-shadow:0 20px 50px rgba(15,34,48,.3);padding:18px 16px 16px;container-type:inline-size}
+.ov-dialogo h2{font-family:var(--display);font-size:18px;margin:0 0 8px}
+.ov-dialogo p{margin:0 0 10px;font-size:14.5px}
+.ov-dialogo .bts{display:flex;flex-wrap:wrap;gap:8px;justify-content:flex-end;margin-top:12px}
+.ov-dialogo .lista-pontos{margin:0 0 10px}
+#toast{position:fixed;left:50%;bottom:22px;transform:translateX(-50%);background:var(--navy);color:#fff;padding:11px 18px;border-radius:12px;font-weight:600;z-index:200;box-shadow:0 10px 26px rgba(0,0,0,.25);width:max-content;max-width:calc(100% - 32px)}
+
+/* ── celular e WhatsApp ── */
+.fones{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),380px));justify-content:center;gap:18px;align-items:start}
+.fone{width:100%;border-radius:28px;background:#0F2230;padding:10px;box-shadow:0 16px 40px rgba(15,34,48,.25);min-width:0}
+.fone .vidro{border-radius:20px;background:#F4F6F9;overflow:hidden;display:flex;flex-direction:column;min-width:0}
+.fone .leg{font-size:13px;color:#C9D6E2;margin:8px 4px 2px;text-align:center}
+.wa-topo{background:var(--wa);color:#fff;padding:10px 12px;display:flex;align-items:center;gap:10px;min-width:0}
+.wa-topo .av{width:32px;height:32px;border-radius:50%;background:#1F7065;display:grid;place-items:center;font-weight:800;flex:none}
+.wa-topo div{min-width:0}
+.wa-topo b{font-size:14.5px;display:block}
+.wa-topo small{font-size:12px;color:#CFE7E2;display:block}
+.bolhas{background:var(--wa-fundo);padding:12px 10px;display:grid;gap:8px;align-content:start;min-height:160px}
+.bolha{max-width:92%;padding:7px 10px;border-radius:10px;font-size:14px;line-height:1.4;box-shadow:0 1px 1px rgba(0,0,0,.12)}
+.bolha p{margin:0 0 6px}
+.bolha p:last-of-type{margin:0}
+.bolha.dele{background:var(--wa-dele);justify-self:start;border-top-left-radius:2px}
+.bolha.meu{background:var(--wa-meu);justify-self:end;border-top-right-radius:2px}
+.bolha .hora{display:block;text-align:right;font-size:11px;color:#5E6E7A;margin-top:2px}
+.bolha .foto{display:block;background:#E3E8EE;border-radius:8px;padding:18px 10px;text-align:center;font-size:12.5px;color:var(--ink-2);margin:0 0 6px}
+.botoes-wa{display:grid;gap:4px;margin-top:6px}
+.botoes-wa span{display:block;text-align:center;background:#fff;border-radius:8px;padding:7px 8px;color:#0B7A66;font-weight:700;font-size:13.5px;box-shadow:0 1px 1px rgba(0,0,0,.12)}
+.sistema{justify-self:center;background:#FFF5C4;color:#5B4A10;font-size:12px;border-radius:8px;padding:4px 10px;text-align:center;max-width:96%}
+
+/* ── fontes, notas e decisões ── */
+.fontes{list-style:none;margin:0;padding:0;display:grid;gap:8px}
+.fontes li{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:10px 12px;font-size:13.5px;min-width:0}
+.fontes a{color:var(--info);overflow-wrap:anywhere}
+.fontes .id{font-family:var(--mono);font-weight:700;margin-right:6px}
+.notas{max-width:1040px;margin:0 auto}
+.notas h2{font-family:var(--display);font-size:19px;margin:24px 0 8px}
+.notas p,.notas li{max-width:940px}
+.notas ul,.notas ol{padding-left:22px}
+.notas li{margin:0 0 6px}
+.pr{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:14px 16px;margin:0 0 10px;min-width:0}
+.pr h3{margin:0 0 6px;font-family:var(--display);font-size:16px}
+.pr ul{margin:6px 0 0}
+.mig{display:inline-block;background:var(--ok-bg);color:var(--ok);font-weight:800;font-size:12.5px;border-radius:8px;padding:3px 10px;margin:8px 0 0}
+.mig.nao{background:#EEF2F6;color:var(--ink-2)}
+.dec{background:var(--card);border:1px solid var(--line);border-left:5px solid var(--gold);border-radius:12px;padding:12px 14px;margin:0 0 10px;min-width:0}
+.dec h3{margin:0 0 6px;font-size:15.5px;font-family:var(--display)}
+.dec p{margin:4px 0 0}
+.dec .pq{color:var(--ink-2);font-size:14px}
+.rec{display:inline-block;background:var(--ok-bg);color:var(--ok);font-weight:800;font-size:12px;border-radius:999px;padding:1px 8px;margin-left:4px}
+
+/* ── no estreito: os pares chave e valor empilham, e as margens da cena encolhem ── */
+@container (max-width:420px){
+  .kvp,.kvp.marcas{grid-template-columns:minmax(0,1fr);gap:0}
+  .kvp dd{margin-bottom:8px}
+}
+@media (max-width:480px){
+  main{padding:12px 10px 80px}
+  .tela-corpo{padding:10px}
+  .cena,.dlg-fixo{padding:8px}
+  .g-sec{padding:12px 14px}
+  .ctls{padding:8px 10px}
+}
+</style>
+</head>
+<body>
+<header class="proto">
+  <strong>Protótipo · contas a pagar e golpe do boleto</strong>
+  <nav class="abas" aria-label="Partes do protótipo">
+    <button type="button" class="aba" data-grupo="vista" data-valor="achei" data-padrao>O que achei</button>
+    <button type="button" class="aba" data-grupo="vista" data-valor="contas">Contas a pagar</button>
+    <button type="button" class="aba" data-grupo="vista" data-valor="fornecedor">Fornecedor</button>
+    <button type="button" class="aba" data-grupo="vista" data-valor="celular">No celular</button>
+    <button type="button" class="aba" data-grupo="vista" data-valor="ajustes">Ajustes</button>
+    <button type="button" class="aba" data-grupo="vista" data-valor="notas">Notas e decisões</button>
+  </nav>
+  <span class="obs">Versão 1, a aprovar. Empresa, pessoas, fornecedores, CNPJs, códigos e valores são inventados; as regras dos órgãos têm a fonte. "Hoje" é terça, 22/12/2026.</span>
+</header>
+
+<main>
+
+<!-- ═════════════ O QUE ACHEI ═════════════ -->
+<section class="vista" id="v-achei" data-mostra="vista:achei" aria-labelledby="t-achei">
+<h1 id="t-achei">O que achei</h1>
+<p class="intro">Hoje a conta a pagar entra no Regem digitada em Financeiro › Contas a pagar, pelo recebimento conferido no Estoque, ou pela foto do boleto mandada ao Mister. O Mister confere o código de barras e avisa antes de vencer <span class="ref">RG-7 · RG-14</span>. O que falta é o principal contra o golpe: o código de barras certo não prova quem recebe, porque o boleto falso também confere <span class="ref">BR-17</span>. Quem barra o golpe é a comparação com o cadastro do fornecedor.</p>
+
+<div class="lado-a-lado">
+  <div class="cartao">
+    <h2>Como fica</h2>
+    <ol class="passos">
+      <li><div>A conta chega<small>Pela foto ou pelo PDF na conversa ou na tela, pelo recebimento conferido, pelo arquivo do banco e, quando as caixas de e-mail entrarem no Mister, pelo e-mail.</small></div></li>
+      <li><div>O Regem confere antes de mostrar<small>Os dígitos, o valor, o vencimento e quem recebe: o CNPJ, o banco e o Pix, contra o cadastro do fornecedor e a tabela "Quem cobra de verdade".</small></div></li>
+      <li><div>Bateu: fica pronta para lançar. Não bateu: fica segurada<small>A segurada diz por quê, e o Mister pede para você ligar no número que já está no cadastro. Lançar pede o PIN de aprovação.</small></div></li>
+      <li><div>Avisa antes de vencer, e pergunta pela conta que não chegou<small>3 dias antes, 1 dia antes e no dia, como hoje. Luz, água, gás e internet que não chegaram no mês viram pergunta.</small></div></li>
+      <li><div>Quem paga é você, no aplicativo do banco<small>Não existe botão de pagar. A baixa fecha com o pagamento achado no extrato ou com o seu PIN.</small></div></li>
+    </ol>
+  </div>
+  <div class="cartao">
+    <h2>O que já existe e vai ser aproveitado</h2>
+    <ul class="lista-pontos">
+      <li><b>Financeiro › Contas a pagar</b>, com A pagar, A receber e Pagos, a baixa parcial, a conta que repete todo mês, o fornecedor da conta e a foto do boleto.</li>
+      <li><b>O boleto pela foto, no Mister</b>, com o código de barras conferido. Quando quem manda é o presidente e o fornecedor é do cadastro, com o mesmo CNPJ, ele entra sozinho na lista, com "Desfazer". Fora disso, o Mister pergunta <span class="ref">RG-14 · AE-118</span>.</li>
+      <li><b>Os avisos de vencimento</b>: 3 dias antes, 1 dia antes e no dia, com a linha digitável, "Já paguei" e "Desfazer" <span class="ref">RG-7 · RG-8</span>.</li>
+      <li><b>Financeiro › Banco e repasses</b>: o extrato importado já casa o boleto pago com a conta ("Bateu com Contas a pagar").</li>
+      <li><b>O PIN de aprovação</b> com a frase secreta, e a página do PIN que o link do Mister abre <span class="ref">RG-3</span>.</li>
+      <li><b>Cadastros › Fornecedores</b>, com o nome, o CNPJ, o contato, o telefone e o e-mail.</li>
+    </ul>
+  </div>
+</div>
+<div class="cartao mt-cartao">
+  <h2>O que falta</h2>
+  <ul class="lista-pontos">
+    <li>Guardar <b>como cada fornecedor recebe</b>: o banco, a conta e a chave Pix. Hoje o cadastro não tem esses campos, e o Regem não tem com o que comparar além do CNPJ.</li>
+    <li>A <b>conta segurada por suspeita</b>, com o motivo, antes de virar conta a pagar <span class="ref">AE-118</span>.</li>
+    <li>A tabela <b>"Quem cobra de verdade"</b>: como cada órgão cobra, e por onde.</li>
+    <li>A <b>conta que não chegou</b>: hoje, conta de consumo que ninguém lançou não aparece em lugar nenhum.</li>
+    <li>A <b>baixa com prova</b>: o "Já paguei" do aviso hoje fecha a conta num toque <span class="ref">RG-8</span>. A proposta é fechar com o pagamento achado no extrato ou com o PIN.</li>
+    <li>O <b>arquivo do banco</b> com os boletos emitidos contra o CNPJ da loja, antes de o papel chegar <span class="ref">BR-80</span>.</li>
+  </ul>
+</div>
+
+<h2 class="sub-h">De onde vem cada conta</h2>
+<div class="cartao tab-caixa">
+  <table class="tab">
+    <caption class="sr">Os caminhos por onde a conta chega</caption>
+    <thead><tr><th>Caminho</th><th>O que traz</th><th>O que não traz</th><th>Custo e quando</th></tr></thead>
+    <tbody>
+      <tr><td data-rotulo="Caminho"><b>Foto ou PDF na conversa ou na tela</b></td><td data-rotulo="O que traz">O que você recebeu na mão.</td><td data-rotulo="O que não traz">O que não chegou.</td><td data-rotulo="Custo e quando">R$ 0 · já existe</td></tr>
+      <tr><td data-rotulo="Caminho"><b>Recebimento conferido</b>, no Estoque</td><td data-rotulo="O que traz">A conta do pedido que chegou.</td><td data-rotulo="O que não traz">Conta que não é de compra.</td><td data-rotulo="Custo e quando">R$ 0 · já existe</td></tr>
+      <tr><td data-rotulo="Caminho"><b>E-mail, pelas caixas do Mister</b></td><td data-rotulo="O que traz">Boleto e fatura mandados por e-mail.</td><td data-rotulo="O que não traz">—</td><td data-rotulo="Custo e quando">R$ 0 · quando as caixas de e-mail entrarem no Mister (AG6)</td></tr>
+      <tr><td data-rotulo="Caminho"><b>Arquivo do banco</b> com os boletos no CNPJ (o DDA)</td><td data-rotulo="O que traz">O boleto antes de o papel chegar <span class="ref">BR-80</span>.</td><td data-rotulo="O que não traz">Água, luz e imposto <span class="ref">BR-81 · BR-89</span>. E não diz se já foi pago <span class="ref">MK-156</span>.</td><td data-rotulo="Custo e quando">A tarifa é do seu banco <span class="conf">[confirmar com o gerente]</span></td></tr>
+      <tr><td data-rotulo="Caminho"><b>Empresa que busca pelo CNPJ</b>, sem depender do banco</td><td data-rotulo="O que traz">O mesmo, com a loja assinando um termo de adesão <span class="ref">BR-89 · BR-101</span>.</td><td data-rotulo="O que não traz">O mesmo que o arquivo do banco.</td><td data-rotulo="Custo e quando">Preço só com proposta · nasce desligada (D-AG-55)</td></tr>
+    </tbody>
+  </table>
+</div>
+<p class="dica">Nenhum caminho traz a conta que não chegou. Por isso o Regem guarda as contas de todo mês e pergunta quando uma falta.</p>
+
+<h2 class="sub-h">Quem cobra de verdade, e por onde</h2>
+<div class="cartao tab-caixa">
+  <table class="tab">
+    <caption class="sr">Como cada órgão cobra de verdade</caption>
+    <thead><tr><th>Quem</th><th>Como cobra de verdade</th><th>Fonte</th></tr></thead>
+    <tbody>
+      <tr><td data-rotulo="Quem"><b>Ecad</b> (direito autoral da música)</td><td data-rotulo="Como cobra de verdade">O boleto é sempre do Bradesco, e o código começa com 237. Nunca recebe em dinheiro.</td><td data-rotulo="Fonte"><span class="ref">AE-9 · AE-10</span></td></tr>
+      <tr><td data-rotulo="Quem"><b>Vigilância Sanitária do Rio</b></td><td data-rotulo="Como cobra de verdade">Não entra em contato por mensagem, telefone nem e-mail para cobrar taxa.</td><td data-rotulo="Fonte"><span class="ref">AE-5</span></td></tr>
+      <tr><td data-rotulo="Quem"><b>Prefeitura de São Paulo</b>, taxa de fiscalização</td><td data-rotulo="Como cobra de verdade">O boleto da TFE não vem mais pelo correio. A TFA acabou em 2023: cobrança dela não é de verdade.</td><td data-rotulo="Fonte"><span class="ref">AE-11</span></td></tr>
+    </tbody>
+  </table>
+</div>
+<p class="dica">A tabela cresce com a loja: a DMS mantém as linhas de cada órgão, com a fonte, e a loja inclui as dela (aba "Ajustes").</p>
+
+<div class="lado-a-lado" style="margin-top:18px">
+  <div class="cartao">
+    <h2>Quando o golpe do Pix já aconteceu</h2>
+    <ul class="lista-pontos">
+      <li>Dá para pedir a devolução no aplicativo do banco em até 80 dias depois do Pix. Quanto antes, maior a chance <span class="ref">AE-214 · BR-76</span>.</li>
+      <li>O banco pode bloquear, limitar ou recusar o Pix de quem recebeu <span class="ref">AE-214</span>.</li>
+      <li>Não vale para Pix feito à pessoa errada por engano, nem para briga sobre produto <span class="ref">AE-214</span>.</li>
+      <li>O Mister conta os dias e junta as provas. Quem pede a devolução é você, no banco: ele nunca contesta pela loja.</li>
+    </ul>
+  </div>
+  <div class="cartao">
+    <h2>Corte de luz, água e gás</h2>
+    <ul class="lista-pontos">
+      <li>Na luz, a distribuidora precisa avisar com pelo menos 15 dias <span class="ref">AE-238</span>.</li>
+      <li>O corte não pode começar na sexta, no sábado, no domingo, em feriado nem na véspera de feriado <span class="ref">AE-239</span>.</li>
+      <li>Sem o aviso antes, a taxa de religação não é devida <span class="ref">AE-239</span>.</li>
+      <li>Na água e no gás, o prazo do aviso muda com o serviço e a cidade <span class="conf">[confirmar em cada empresa]</span>.</li>
+    </ul>
+  </div>
+</div>
+
+<h2 class="sub-h">Onde o plano precisa de ajuste</h2>
+<div class="cartao">
+  <ul class="lista-pontos">
+    <li>A ficha fala em "Pix do fornecedor que mudou", mas o cadastro não guarda Pix nem conta. Primeiro vêm os campos; até lá, o Regem aprende os bancos de cada fornecedor pelos boletos já pagos.</li>
+    <li>Hoje, presidente e gerente editam o fornecedor em Cadastros. Com o banco e o Pix no cadastro, a parte "como ele recebe" passa a ser só do presidente, como pede o portão da AG8.</li>
+    <li>Na tela das contas, o botão que registra o pagamento se chama "Pagar". Ele só anota a baixa. Vira "Dar baixa", para ninguém achar que o Regem paga.</li>
+  </ul>
+</div>
+
+<h2 class="sub-h">Fontes</h2>
+<ul class="fontes">
+  <li><span class="id">BR-17</span>Santander, manual do código de barras da cobrança, versão 36, abril de 2025: o código confere mesmo no boleto falso · <a href="https://cms.santander.com.br/sites/WPS/documentos/arq-cobranca-barras-port-jul22/25-05-06_134319_codigo-de+barras-santander-abril-2025-v36-ptbr.pdf">cms.santander.com.br</a></li>
+  <li><span class="id">BR-76</span>Banco Central, Regulamento do Pix (Resolução BCB nº 1/2020) e Manual Operacional do DICT, versão 8.5 · <a href="https://www.bcb.gov.br/estabilidadefinanceira/exibenormativo?tipo=Resolução%20BCB&amp;numero=1">bcb.gov.br (regulamento)</a> · <a href="https://www.bcb.gov.br/content/estabilidadefinanceira/pix/Regulamento_Pix/X_ManualOperacionaldoDICT.pdf">bcb.gov.br (DICT)</a></li>
+  <li><span class="id">BR-80</span>FEBRABAN, leiaute CNAB 240, versão 11.0, de 11/09/2026 · <a href="https://cmsarquivos.febraban.org.br/Arquivos/documentos/PDF/Layout%20padrao%20CNAB240%20V%2011_0%20-%202026_09_11.pdf">cmsarquivos.febraban.org.br</a></li>
+  <li><span class="id">BR-81</span>DDA: Núclea e FEBRABAN, com a cartilha · <a href="https://www.nuclea.com.br/dda/">nuclea.com.br</a> · <a href="https://portal.febraban.org.br/pagina/3051/1088/pt-br/dda">portal.febraban.org.br</a> · <a href="https://cmsarquivos.febraban.org.br/Arquivos/documentos/PDF/DDA.pdf">cartilha</a></li>
+  <li><span class="id">BR-89</span>Celcoin, API de DDA (23/11/2026): o cadastro do pagador com o termo de adesão · <a href="https://developers.celcoin.com.br/docs/sobre-dda">developers.celcoin.com.br</a></li>
+  <li><span class="id">BR-101</span>Kobana, bancos integrados e DDA (fonte secundária sobre os bancos) · <a href="https://www.kobana.com.br/integracoes/bancos">kobana.com.br</a> · <a href="https://docs.banking.kobana.com.br/pt/pagamentos/dda.md">docs.banking.kobana.com.br</a></li>
+  <li><span class="id">MK-156</span>Celcoin, "Sobre DDA": não traz água, luz, IPTU nem IPVA, e não confirma pagamento · <a href="https://developers.celcoin.com.br/docs/sobre-dda.md">developers.celcoin.com.br</a></li>
+  <li><span class="id">MK-882</span>WhatsApp, Política de Mensagens do WhatsApp Business, de 23/09/2026; lida em 14/12/2026 · <a href="https://whatsappbusiness.com/policy/">whatsappbusiness.com</a></li>
+  <li><span class="id">AE-5</span>Vigilância Sanitária do Rio, licenciamento sanitário: "não entra em contato por mensagem, telefone ou e-mail para realizar cobrança de taxas" · <a href="https://vigilanciasanitaria.prefeitura.rio/licenciamento-sanitario/">vigilanciasanitaria.prefeitura.rio</a></li>
+  <li><span class="id">AE-9</span>Ecad, serviços ao usuário: o boleto "é sempre emitido pelo Bradesco e o código começa com os dígitos 237"; lida em 14/12/2026 · <a href="https://www4.ecad.org.br/servicos-ao-usuario/">ecad.org.br</a></li>
+  <li><span class="id">AE-10</span>Ecad, Regulamento de Arrecadação, revisão de 10/08/2026: a tabela 7.2 (UDA de R$ 107,31 até dezembro de 2026) e o art. 36 (nunca em dinheiro) · <a href="https://www4.ecad.org.br/wp-content/uploads/2026/08/Regulamento-de-Arrecadacao_ago26.pdf">ecad.org.br</a></li>
+  <li><span class="id">AE-11</span>Prefeitura de São Paulo, Taxas Mobiliárias: a TFE não vem mais pelo correio; a TFA acabou em 01/01/2023 · <a href="https://prefeitura.sp.gov.br/web/fazenda/servicos/taxas/">prefeitura.sp.gov.br</a></li>
+  <li><span class="id">AE-214</span>Banco Central, "Segurança no Pix": a devolução "em até 80 dias após a transação"; lida em 14/12/2026 · <a href="https://www.bcb.gov.br/estabilidadefinanceira/pix-seguranca">bcb.gov.br</a></li>
+  <li><span class="id">AE-238</span>ANEEL, Resolução Normativa 1.000/2021, texto compilado (cópia publicada pela Cemig): art. 360, § 1º, II, os 15 dias de aviso · <a href="https://www.cemig.com.br/wp-content/uploads/2025/08/ren20211000.pdf">cemig.com.br</a></li>
+  <li><span class="id">AE-239</span>Lei 14.015/2020 (corte e religação de serviços); lida em 14/12/2026 · <a href="https://www.planalto.gov.br/ccivil_03/_ato2019-2022/2020/lei/l14015.htm">planalto.gov.br</a></li>
+  <li><span class="id">RG-3 · RG-7 · RG-8 · RG-14 · AE-118</span>Leituras do próprio Regem feitas para o plano dos agentes (as ações do Mister e o nível de cada uma, os avisos, a memória e o que o sistema já tem). Ficam com o dono.</li>
+</ul>
+<p class="dica">Os códigos são os do plano dos agentes (anexos 05, 06a e 09 do hub), onde cada fonte foi lida.</p>
+</section>
+
+<!-- ═════════════ CONTAS A PAGAR ═════════════ -->
+<section class="vista" id="v-contas" data-mostra="vista:contas" aria-labelledby="t-contas">
+<h1 id="t-contas">Contas a pagar</h1>
+<p class="intro">A tela que já existe, Financeiro › Contas a pagar, com as situações novas no modelo do Estoque: cada situação com a quantidade filtra, e abrir uma conta mostra tudo numa gaveta. A ordem é a do que pede você primeiro: as seguradas, as que esperam o seu "sim" e as vencidas. Nenhum botão paga: o dinheiro sai pela sua mão, no aplicativo do banco.</p>
+
+<div class="ctls">
+  <div class="ctl" role="group" aria-labelledby="contas-g-est"><span id="contas-g-est">A lista</span>
+    <button type="button" data-grupo="contas-est" data-valor="cheia" data-padrao>Com contas</button>
+    <button type="button" data-grupo="contas-est" data-valor="vazia">Nenhuma conta</button>
+    <button type="button" data-grupo="contas-est" data-valor="carregando">Carregando</button>
+    <button type="button" data-grupo="contas-est" data-valor="erro">Erro</button>
+  </div>
+  <div class="ctl" role="group" aria-labelledby="contas-g-quem"><span id="contas-g-quem">Quem vê</span>
+    <button type="button" data-grupo="contas-quem" data-valor="presidente" data-padrao>Presidente (todas as lojas)</button>
+    <button type="button" data-grupo="contas-quem" data-valor="gerente">Gerente (Loja Centro)</button>
+  </div>
+  <div class="ctl" role="group" aria-labelledby="contas-g-ext"><span id="contas-g-ext">O extrato</span>
+    <button type="button" data-grupo="contas-ext" data-valor="lido" data-padrao>Importado até ontem</button>
+    <button type="button" data-grupo="contas-ext" data-valor="sem">Nenhum extrato</button>
+  </div>
+  <div class="ctl" role="group" aria-labelledby="contas-g-dda"><span id="contas-g-dda">O arquivo do banco</span>
+    <button type="button" data-grupo="contas-dda" data-valor="ligado" data-padrao>Importado hoje</button>
+    <button type="button" data-grupo="contas-dda" data-valor="desligado">Não usado</button>
+  </div>
+</div>
+
+<div class="tela">
+  <div class="tela-topo"><b>Financeiro</b><small data-mostra="contas-quem:presidente">Burger da Praça · Todas as lojas</small><small data-mostra="contas-quem:gerente">Burger da Praça · Loja Centro</small></div>
+  <div class="tela-abas" aria-hidden="true"><span class="at">A pagar</span><span>A receber</span></div>
+  <div class="tela-corpo">
+    <p class="leitura" data-mostra="contas-dda:ligado" role="status"><span class="bol" aria-hidden="true"></span><span>Arquivo do banco importado hoje às 07:00: 1 boleto novo. Extrato em Banco e repasses até 21/12. E-mail: quando as caixas entrarem no Mister.</span></p>
+    <p class="leitura" data-mostra="contas-dda:desligado" role="status"><span class="bol des" aria-hidden="true"></span><span>As contas chegam pela foto, pelo recebimento e digitadas. O arquivo do banco não está em uso. Extrato em Banco e repasses até 21/12.</span></p>
+
+    <div data-mostra="contas-est:cheia">
+      <div class="blocos">
+        <section class="bloco" aria-labelledby="contas-primeiro-t">
+          <h3 id="contas-primeiro-t">O que paga primeiro</h3>
+          <p id="contas-primeiro-sub"></p>
+          <ol class="ordem" id="contas-primeiro"></ol>
+        </section>
+        <section class="bloco" aria-labelledby="contas-esperadas-t">
+          <h3 id="contas-esperadas-t">Contas de todo mês que ainda não chegaram</h3>
+          <p>Nenhum caminho traz a conta que não veio. O Regem sabe em que dia cada uma costuma chegar e pergunta 3 dias depois.</p>
+          <ul class="esperadas" id="contas-esperadas"></ul>
+        </section>
+      </div>
+
+      <h2 class="titulo-lista">Contas a pagar <span class="n" id="contas-n"></span></h2>
+      <div class="acoes-l" style="margin:0 0 12px">
+        <button type="button" class="bt-a pri" data-toast="Abre a câmera ou o arquivo: a foto ou o PDF do boleto. O Regem confere quem recebe antes de mostrar.">Enviar boleto</button>
+        <button type="button" class="bt-a" data-toast="Abre a gaveta de conta nova, como hoje. Lançar à mão também pede o PIN de aprovação.">Lançar à mão</button>
+        <button type="button" class="bt-a ir" data-grupo="vista" data-valor="ajustes" data-mostra="contas-quem:presidente">Ajustes</button>
+      </div>
+      <div class="sits" id="contas-sits" role="group" aria-label="Situações"></div>
+      <div class="busca">
+        <label class="sr" for="contas-txt">Buscar conta</label><input id="contas-txt" type="search" placeholder="Quem cobra, CNPJ ou valor" autocomplete="off">
+        <label class="sr" for="contas-cat">Categoria</label><select id="contas-cat"><option value="">Todas as categorias</option><option>Fornecedor</option><option value="consumo">Luz, água, gás e internet</option><option>Taxa</option><option value="pres">Aluguel e seguro</option></select>
+        <label class="sr" for="contas-loja" data-mostra="contas-quem:presidente">Loja</label><select id="contas-loja" data-mostra="contas-quem:presidente"><option value="">Todas as lojas</option><option>Loja Centro</option><option>Loja Norte</option></select>
+        <span class="fixa" data-mostra="contas-quem:gerente">Loja Centro</span>
+      </div>
+      <div class="tab-larga"><table><caption class="sr">Contas a pagar</caption>
+        <thead><tr><th>Conta</th><th>Situação</th><th>Valor</th><th>Vencimento</th><th>De onde veio</th><th><span class="sr">Ação</span></th></tr></thead>
+        <tbody id="contas-tbody"></tbody></table></div>
+      <ul class="linhas so-estreito" id="contas-cartoes"></ul>
+      <div class="vazio" id="contas-nada" hidden><b>Nenhuma conta nesta situação</b>Mude a situação, a busca ou a categoria.<div class="acoes-l"><button type="button" class="bt-a peq" id="contas-limpa">Limpar os filtros</button></div></div>
+      <p class="dica" data-mostra="contas-quem:gerente">Você vê as contas da Loja Centro, manda a foto e lança com o seu PIN de aprovação. Liberar a conta segurada, dar baixa e desfazer são do presidente. Aluguel e seguro não aparecem.</p>
+    </div>
+    <div data-mostra="contas-est:vazia">
+      <div class="vazio"><b>Nenhuma conta a pagar</b>Mande a foto ou o PDF do boleto aqui ou na conversa com o Mister. Quem recebe é conferido antes de a conta aparecer.<div class="acoes-l"><button type="button" class="bt-a pri" data-toast="Abre a câmera ou o arquivo.">Enviar boleto</button></div></div>
+    </div>
+    <div data-mostra="contas-est:carregando" aria-busy="true"><p class="sr" role="status">Carregando as contas…</p><div class="esqueleto" aria-hidden="true"><span></span><span></span><span></span><span></span></div></div>
+    <div data-mostra="contas-est:erro"><div class="erro-bloco" role="alert"><span>Não consegui abrir as contas agora. Os avisos de vencimento e o aviso de corte continuam saindo pelo Mister.</span><button type="button" class="bt-a peq" data-toast="Tentando de novo…">Tentar de novo</button></div></div>
+  </div>
+</div>
+<p class="dica">Os valores seguem a permissão "Ver valores em R$" do perfil, como hoje. A aba "Pagos" de hoje vira a situação "Pagas no mês" (CB-1).</p>
+
+<h2 class="sub-h">O que cada situação quer dizer</h2>
+<div class="cartao"><dl class="kvp marcas">
+  <dt><span class="chip crit">Segurada por suspeita</span></dt><dd>Quem recebe não confere: outro CNPJ, banco que o fornecedor nunca usou, Pix diferente do cadastro, ou cobrança de órgão pelo caminho errado. Ainda não é conta: só o presidente libera, com o PIN e o motivo.</dd>
+  <dt><span class="chip ouro">A conferir</span></dt><dd>Chegou e bateu, mas espera o seu "sim": conta do arquivo do banco, de outra pessoa, de fornecedor novo ou de órgão. Lançar pede o PIN.</dd>
+  <dt><span class="chip crit">Vencida</span></dt><dd>Lançada, passou do vencimento e não tem baixa.</dd>
+  <dt><span class="chip warn">Vence logo</span></dt><dd>Lançada e vence em até 7 dias.</dd>
+  <dt><span class="chip info">Lançada</span></dt><dd>Está nas contas e vence depois de 7 dias.</dd>
+  <dt><span class="chip neu">Esperando o comprovante</span></dt><dd>Alguém tocou "Já paguei". Falta a prova: o pagamento no extrato ou o seu PIN.</dd>
+  <dt><span class="chip ok">Paga</span></dt><dd>Baixa feita pelo extrato ou com o PIN, neste mês.</dd>
+  <dt><span class="chip ouro">Corta a loja</span></dt><dd>Luz, água, gás e a parcela do seguro: vão para o alto do "O que paga primeiro".</dd>
+</dl></div>
+</section>
+
+<!-- ═════════════ FORNECEDOR ═════════════ -->
+<section class="vista" id="v-fornecedor" data-mostra="vista:fornecedor" aria-labelledby="t-fornecedor">
+<h1 id="t-fornecedor">Fornecedor</h1>
+<p class="intro">Cadastros › Fornecedores, a gaveta de cada fornecedor, com uma parte nova: "Como ele recebe". É com ela que o Regem compara cada boleto. Mudar o CNPJ, a conta ou o Pix é só do presidente, nesta tela, com o PIN de aprovação. Mudança que chega por mensagem, e-mail ou ligação nunca vale.</p>
+<div class="ctls">
+  <div class="ctl" role="group" aria-labelledby="fornecedor-g"><span id="fornecedor-g">A gaveta</span>
+    <button type="button" data-grupo="fornecedor-passo" data-valor="ver" data-padrao>O fornecedor</button>
+    <button type="button" data-grupo="fornecedor-passo" data-valor="mudar">Mudar como ele recebe</button>
+    <button type="button" data-grupo="fornecedor-passo" data-valor="feito">Mudado</button>
+    <button type="button" data-grupo="fornecedor-passo" data-valor="contato">Mudar o telefone ou o e-mail</button>
+    <button type="button" data-grupo="fornecedor-passo" data-valor="mensagem">Chegou "a conta mudou" por mensagem</button>
+    <button type="button" data-grupo="fornecedor-passo" data-valor="gerente">Gerente</button>
+    <button type="button" data-grupo="fornecedor-passo" data-valor="sempin">Sem o PIN de aprovação</button>
+  </div>
+</div>
+<div class="cena"><section class="gaveta" aria-labelledby="fornecedor-t">
+  <div class="g-topo"><h2 id="fornecedor-t">Frigorífico Boa Carne<small>Fornecedor desde 03/2025 · 14 boletos pagos</small></h2><button type="button" class="fecha" data-toast="No protótipo, a gaveta fica aberta." aria-label="Fechar">✕</button></div>
+
+  <!-- o fornecedor, como o presidente vê -->
+  <div data-mostra="fornecedor-passo:ver|feito">
+    <div class="g-sec" data-mostra="fornecedor-passo:feito"><div class="aviso-faixa ok" role="status"><b>Mudado por você hoje às 11:20, com o PIN de aprovação</b><span>Os outros presidentes e o gerente da Loja Centro receberam o aviso "a conta do Frigorífico Boa Carne mudou". O boleto aberto com a conta de antes voltou para "A conferir".</span></div></div>
+    <div class="g-sec"><h3>Contato</h3>
+      <dl class="kvp"><dt>Quem atende</dt><dd>Jorge Lima</dd><dt>Telefone</dt><dd class="mono">21 5555-0123<small>É o número que o Mister manda você ligar para conferir um boleto.</small></dd><dt>E-mail</dt><dd>financeiro@boacarne.exemplo</dd></dl>
+      <div class="acoes-l"><button type="button" class="bt-a peq ir" data-grupo="fornecedor-passo" data-valor="contato">Mudar o telefone ou o e-mail</button></div>
+    </div>
+    <div class="g-sec"><h3>Como ele recebe</h3>
+      <dl class="kvp">
+        <dt>CNPJ</dt><dd class="mono">00.412.678/0001-00</dd>
+        <dt>Conta</dt><dd data-mostra="fornecedor-passo:ver">Banco 341 · agência 0001 · conta terminada em 45-6</dd><dd data-mostra="fornecedor-passo:feito">Banco 033 · agência 0002 · conta terminada em 78-9<small>Antes: banco 341, conta terminada em 45-6</small></dd>
+        <dt>Chave Pix</dt><dd>O CNPJ</dd>
+        <dt>Bancos dos boletos dele</dt><dd>001 e 341<small>Visto nos 14 boletos pagos desde 03/2025</small></dd>
+      </dl>
+      <p class="dica">Esses dados nunca vão à conversa do WhatsApp. O Mister diz só "confere" ou "não confere", e por quê.</p>
+      <div class="acoes-l"><button type="button" class="bt-a pri ir" data-grupo="fornecedor-passo" data-valor="mudar">Mudar como ele recebe</button></div>
+    </div>
+    <div class="g-sec"><h3>O que mudou</h3>
+      <ul class="lista-pontos">
+        <li data-mostra="fornecedor-passo:feito">Hoje, 11:20 · você, com o PIN · a conta mudou para o banco 033. Você marcou que ligou para Jorge Lima no 21 5555-0123.</li>
+        <li>15/09/2026 · você, com o PIN · a chave Pix passou a ser o CNPJ.</li>
+        <li>03/2025 · Marina Duarte · cadastrou o fornecedor.</li>
+      </ul>
+    </div>
+  </div>
+
+  <!-- mudar como ele recebe: só o presidente, com o PIN -->
+  <div data-mostra="fornecedor-passo:mudar">
+    <div class="g-sec"><h3>Mudar como ele recebe</h3>
+      <div class="aviso-faixa warn"><b>Antes de mudar, ligue para ele no número que já está aqui</b><span>21 5555-0123, de Jorge Lima. Nunca no número da mensagem, do e-mail ou do boleto que pediu a mudança: "a conta mudou" é o jeito mais comum do golpe com fornecedor.</span></div>
+      <label class="campo" for="fornecedor-cnpj">CNPJ</label><input class="inp mono" id="fornecedor-cnpj" value="00.412.678/0001-00" autocomplete="off">
+      <div class="dois-campos">
+        <div><label class="campo" for="fornecedor-banco">Banco</label><input class="inp mono" id="fornecedor-banco" inputmode="numeric" value="341" autocomplete="off"></div>
+        <div><label class="campo" for="fornecedor-ag">Agência</label><input class="inp mono" id="fornecedor-ag" inputmode="numeric" value="0001" autocomplete="off"></div>
+      </div>
+      <label class="campo" for="fornecedor-conta">Conta</label><input class="inp mono" id="fornecedor-conta" inputmode="numeric" placeholder="Número da conta, com o dígito" autocomplete="off">
+      <div class="dois-campos">
+        <div><label class="campo" for="fornecedor-pixtipo">Tipo da chave Pix</label><select class="inp" id="fornecedor-pixtipo"><option>CNPJ</option><option>E-mail</option><option>Telefone</option><option>Chave aleatória</option><option>Não tem</option></select></div>
+        <div><label class="campo" for="fornecedor-pix">Chave Pix</label><input class="inp mono" id="fornecedor-pix" value="00.412.678/0001-00" autocomplete="off"></div>
+      </div>
+      <label class="marca-caixa" for="fornecedor-liguei"><input type="checkbox" class="marca-obrig" id="fornecedor-liguei"><span>Liguei para o fornecedor no 21 5555-0123, e ele confirmou a mudança</span></label>
+      <label class="campo" for="fornecedor-quem">Com quem você falou</label><input class="inp motivo" id="fornecedor-quem" data-min="3" placeholder="Ex.: Jorge, do financeiro" autocomplete="off">
+      <div class="frase">A sua frase: <b>"pão na chapa às seis"</b><small>Se esta não for a sua frase, não digite o PIN.</small></div>
+      <label class="campo" for="fornecedor-pin">Seu PIN de aprovação</label><input class="inp pin-inp" id="fornecedor-pin" inputmode="numeric" maxlength="8" autocomplete="off">
+      <p class="erro-pin" hidden>O PIN não confere. Restam 4 tentativas.</p>
+      <p class="dica">No protótipo: 000000 mostra o erro; qualquer outro de 6 a 8 números vale. Os boletos abertos com a conta de antes voltam para "A conferir", e todo presidente recebe o aviso.</p>
+    </div>
+    <div class="rodape"><button type="button" class="bt-a ir" data-grupo="fornecedor-passo" data-valor="ver">Voltar</button><button type="button" class="bt-a pri" data-pin-ok data-vai="feito" data-feito="Mudado. Os outros presidentes e o gerente da loja foram avisados." disabled>Salvar com o PIN</button></div>
+  </div>
+
+  <!-- telefone e e-mail: presidente ou gerente, com o PIN -->
+  <div data-mostra="fornecedor-passo:contato">
+    <div class="g-sec"><h3>Mudar o telefone ou o e-mail</h3>
+      <p>O telefone é o número que o Mister manda você ligar para conferir um boleto. Quem troca o telefone por um falso faz a conferência cair no golpista. Por isso, mudar pede o PIN de aprovação.</p>
+      <label class="campo" for="fornecedor-tel">Telefone</label><input class="inp mono" id="fornecedor-tel" value="21 5555-0123" autocomplete="off">
+      <label class="campo" for="fornecedor-email">E-mail</label><input class="inp" id="fornecedor-email" value="financeiro@boacarne.exemplo" autocomplete="off">
+      <div class="frase">A sua frase: <b>"pão na chapa às seis"</b><small>Se esta não for a sua frase, não digite o PIN.</small></div>
+      <label class="campo" for="fornecedor-pin2">Seu PIN de aprovação</label><input class="inp pin-inp" id="fornecedor-pin2" inputmode="numeric" maxlength="8" autocomplete="off">
+      <p class="erro-pin" hidden>O PIN não confere. Restam 4 tentativas.</p>
+      <p class="dica">Presidente e gerente mudam, cada um com o seu PIN. O outro fica sabendo.</p>
+    </div>
+    <div class="rodape"><button type="button" class="bt-a ir" data-grupo="fornecedor-passo" data-valor="ver">Voltar</button><button type="button" class="bt-a pri" data-pin-ok data-vai="ver" data-feito="Telefone e e-mail salvos. O gerente da loja foi avisado." disabled>Salvar com o PIN</button></div>
+  </div>
+
+  <!-- a mudança que chegou por mensagem -->
+  <div data-mostra="fornecedor-passo:mensagem">
+    <div class="g-sec"><h3>Chegou pela conversa, ontem às 17:52</h3>
+      <div class="recado"><q>Bom dia, aqui é do financeiro do Frigorífico Boa Carne. Mudamos de banco. A partir de hoje, pague no Pix novo que vai no boleto.</q></div>
+      <div class="aviso-faixa crit" role="status"><b>Mudança de conta por mensagem nunca vale</b><span>O Regem não mudou nada no cadastro. O boleto do Frigorífico com o banco novo está segurado, em Contas a pagar.</span></div>
+      <ol class="passos">
+        <li><div>Ligue para o Frigorífico no 21 5555-0123<small>O número que já está aqui, nunca o da mensagem.</small></div></li>
+        <li><div>Se ele confirmar, mude você, nesta tela<small>"Mudar como ele recebe", com o PIN de aprovação.</small></div></li>
+        <li><div>Se ele não sabe de nada, é golpe<small>Descarte o boleto em Contas a pagar. O Mister avisa o gerente que mandou a mensagem.</small></div></li>
+      </ol>
+    </div>
+    <div class="rodape"><button type="button" class="bt-a ir" data-grupo="fornecedor-passo" data-valor="ver">Ver o fornecedor</button><button type="button" class="bt-a pri ir" data-grupo="vista" data-valor="contas">Ver o boleto segurado</button></div>
+  </div>
+
+  <!-- o gerente: vê, não muda como ele recebe -->
+  <div data-mostra="fornecedor-passo:gerente">
+    <div class="g-sec"><h3>Contato</h3>
+      <dl class="kvp"><dt>Quem atende</dt><dd>Jorge Lima</dd><dt>Telefone</dt><dd class="mono">21 5555-0123</dd><dt>E-mail</dt><dd>financeiro@boacarne.exemplo</dd></dl>
+      <div class="acoes-l"><button type="button" class="bt-a peq ir" data-grupo="fornecedor-passo" data-valor="contato">Mudar o telefone ou o e-mail</button></div>
+    </div>
+    <div class="g-sec"><h3>Como ele recebe</h3>
+      <p class="trava"><span aria-hidden="true">🔒</span> Só o presidente muda, na tela, com o PIN de aprovação.</p>
+      <dl class="kvp"><dt>CNPJ</dt><dd class="mono">00.412.678/0001-00</dd><dt>Conta</dt><dd>Cadastrada</dd><dt>Chave Pix</dt><dd>Cadastrada</dd></dl>
+      <p class="dica">O gerente vê que a conta e o Pix estão cadastrados, sem os números. Se um fornecedor pedir para mudar, o caminho é avisar o presidente.</p>
+      <div class="acoes-l"><button type="button" class="bt-a peq" data-toast="Avisei o presidente: o Frigorífico pediu para mudar a conta. Ele liga no número do cadastro antes.">Avisar o presidente</button></div>
+    </div>
+  </div>
+
+  <!-- sem o PIN de aprovação -->
+  <div data-mostra="fornecedor-passo:sempin">
+    <div class="g-sec"><div class="aviso-faixa info"><b>Mudar como ele recebe pede o seu PIN de aprovação, e você ainda não criou</b><span>É um PIN só seu, de 6 a 8 números, que você nunca digita no ponto, na cozinha nem no caixa. Leva um minuto para criar.</span></div></div>
+    <div class="rodape"><button type="button" class="bt-a ir" data-grupo="fornecedor-passo" data-valor="ver">Agora não</button><button type="button" class="bt-a pri" data-toast="Abre o cadastro do PIN de aprovação, com a sua senha. Depois volta para cá.">Criar o PIN de aprovação</button></div>
+  </div>
+</section></div>
+<p class="dica">O cadastro de como o fornecedor recebe fica só na nuvem: não vai ao servidor da loja, e o Mister nunca manda esses números pela conversa.</p>
+</section>
+
+<!-- ═════════════ NO CELULAR ═════════════ -->
+<section class="vista" id="v-celular" data-mostra="vista:celular" aria-labelledby="t-celular">
+<h1 id="t-celular">No celular</h1>
+<p class="intro">A conversa com o Mister, no WhatsApp. O "sim" vale só para aquele boleto: o cadastro do fornecedor só muda pela mão do presidente, na tela. O Mister nunca pede na conversa o número completo de uma conta ou de um cartão <span class="ref">MK-882</span>, e o que vem numa mensagem encaminhada é dado, nunca ordem.</p>
+<div class="fones">
+  <div class="fone"><div class="vidro"><div class="wa-topo"><span class="av">M</span><div><b>Mister</b><small>administrador virtual</small></div></div><div class="bolhas">
+    <div class="bolha meu"><span class="foto">📷 foto de um boleto</span><p>boleto do frigorífico</p><span class="hora">09:14</span></div>
+    <div class="bolha dele"><p>Este boleto diz que é do <b>Frigorífico Boa Carne</b>, mas quem recebe é outro CNPJ, num banco que ele nunca usou nos 14 boletos pagos.</p><p>Segurei e não lancei. Liga para ele no número que você já usa? 21 5555-0123.</p><div class="botoes-wa"><span>Liguei: é dele</span><span>Não é dele</span><span>Ver o boleto</span></div><span class="hora">09:14</span></div>
+    <div class="bolha meu"><p>Liguei: é dele</p><span class="hora">09:31</span></div>
+    <div class="bolha dele"><p>Certo. Liberar pede o seu PIN, e o motivo fica anotado.</p><p>O "sim" vale só para este boleto: o cadastro do Frigorífico continua com a conta de antes. Para mudar, é você, em Cadastros › Fornecedores.</p><div class="botoes-wa"><span>🔒 Abrir a página do PIN</span></div><span class="hora">09:31</span></div>
+  </div></div><p class="leg">O boleto com outro CNPJ, segurado</p></div>
+
+  <div class="fone"><div class="vidro"><div class="wa-topo"><span class="av">M</span><div><b>Mister</b><small>administrador virtual</small></div></div><div class="bolhas">
+    <div class="sistema">Marina, gerente da Loja Centro</div>
+    <div class="bolha meu"><p><i>Encaminhada:</i> "VIGILÂNCIA SANITÁRIA: taxa de licenciamento vencida. Pague hoje R$ 1.250,00 pelo Pix abaixo para evitar a interdição."</p><span class="hora">16:40</span></div>
+    <div class="bolha dele"><p>Isto não parece da Vigilância Sanitária. Ela avisa que não cobra taxa por mensagem, telefone nem e-mail.</p><p>Não pague e não responda. Segurei e mostrei ao presidente.</p><div class="botoes-wa"><span>Ver o que a Vigilância diz</span></div><span class="hora">16:40</span></div>
+    <div class="bolha meu"><p>mas e se a taxa estiver vencida mesmo?</p><span class="hora">16:42</span></div>
+    <div class="bolha dele"><p>O licenciamento da Loja Centro está em Vencimentos, em dia até 30/04/2027. Se aparecer cobrança de verdade, ela vem pelo caminho da prefeitura, e o presidente confere.</p><span class="hora">16:42</span></div>
+  </div></div><p class="leg">Cobrança falsa em nome de órgão público</p></div>
+
+  <div class="fone"><div class="vidro"><div class="wa-topo"><span class="av">M</span><div><b>Mister</b><small>administrador virtual</small></div></div><div class="bolhas">
+    <div class="bolha meu"><span class="foto">📷 foto de um boleto</span><p>ecad de dezembro</p><span class="hora">09:20</span></div>
+    <div class="bolha dele"><p>Boleto do <b>Ecad</b>, R$ 251,11, vence 28/12. Conferi:</p><p>• É do Bradesco e começa com 237, como todo boleto do Ecad.<br>• Pela área com som da Loja Centro (80 m²) e pela música até 75% do tempo aberto, a conta do Ecad dá até R$ 386,32 por mês, antes do desconto da região. O boleto está abaixo disso.</p><p>Lanço nas contas a pagar?</p><div class="botoes-wa"><span>Lançar</span><span>Agora não</span></div><span class="hora">09:20</span></div>
+    <div class="bolha meu"><p>Lançar</p><span class="hora">09:24</span></div>
+    <div class="bolha dele"><p>Lançar pede o seu PIN de aprovação.</p><div class="botoes-wa"><span>🔒 Abrir a página do PIN</span></div><span class="hora">09:24</span></div>
+    <div class="bolha dele"><p>✅ Lançado. Aviso 3 dias antes, 1 dia antes e no dia. E se alguém aparecer na porta cobrando o Ecad em dinheiro, não pague: o Ecad nunca recebe em dinheiro.</p><span class="hora">09:25</span></div>
+  </div></div><p class="leg">O Ecad conferido pela área e pelo tempo de música</p></div>
+
+  <div class="fone"><div class="vidro"><div class="wa-topo"><span class="av">M</span><div><b>Mister</b><small>administrador virtual</small></div></div><div class="bolhas">
+    <div class="sistema">Hoje, junto do resumo da manhã</div>
+    <div class="bolha dele"><p>A conta de luz da Loja Centro costuma chegar até o dia 12. Hoje é 22, e ela não chegou.</p><p>Consegue ver no site da distribuidora, ou me mandar a foto quando ela aparecer?</p><div class="botoes-wa"><span>Mando a foto</span><span>Está em débito automático</span><span>Não vem mais</span></div><span class="hora">08:30</span></div>
+    <div class="bolha meu"><p>vou ver no site</p><span class="hora">08:52</span></div>
+    <div class="bolha dele"><p>Combinado. Pergunto de novo na segunda, 28/12, se ela não aparecer até lá.</p><span class="hora">08:52</span></div>
+  </div></div><p class="leg">A conta de luz que não chegou</p></div>
+
+  <div class="fone"><div class="vidro"><div class="wa-topo"><span class="av">M</span><div><b>Mister</b><small>administrador virtual</small></div></div><div class="bolhas">
+    <div class="sistema">Paulo, gerente da Loja Norte</div>
+    <div class="bolha meu"><span class="foto">📷 foto de um aviso</span><p>chegou isso da luz</p><span class="hora">10:10</span></div>
+    <div class="bolha dele"><p>É um <b>aviso de corte da luz da Loja Norte</b>, pela conta de novembro: R$ 1.184,37, venceu em 07/12.</p><p>O aviso é de 17/12. A distribuidora precisa avisar com pelo menos 15 dias, e o corte não pode começar em feriado nem na sexta, no sábado ou no domingo. A primeira data possível é segunda, 04/01.</p><p>Avisei o presidente agora. A conta foi para o alto do "o que paga primeiro".</p><span class="hora">10:10</span></div>
+    <div class="sistema">Para o presidente · aviso obrigatório · texto fixo</div>
+    <div class="bolha dele"><p>⚠️ <b>Aviso de corte da luz · Loja Norte</b></p><p>Conta de novembro · R$ 1.184,37 · venceu em 07/12. Corte possível a partir de 04/01. Último dia seguro para pagar: 30/12.</p><div class="botoes-wa"><span>Já paguei</span><span>Ver a conta</span></div><span class="hora">10:11</span></div>
+  </div></div><p class="leg">O aviso de corte</p></div>
+
+  <div class="fone"><div class="vidro"><div class="wa-topo"><span class="av">M</span><div><b>Mister</b><small>administrador virtual</small></div></div><div class="bolhas">
+    <div class="bolha meu"><p>paguei o boleto da Boa Vista ontem e eles dizem que não receberam</p><span class="hora">11:05</span></div>
+    <div class="bolha dele"><p>Pelo comprovante que você mandou ontem, o Pix foi para <b>outro CNPJ</b>, e não para a Distribuidora Boa Vista. Pode ser golpe.</p><p>1. Peça a devolução no aplicativo do seu banco, hoje. O prazo é até 11/03/2027, 80 dias depois do Pix, e quanto antes, maior a chance.<br>2. Eu junto as provas num PDF: o boleto, o comprovante e a conversa com o fornecedor.</p><p>Quem pede a devolução é você, no banco. Eu não contesto pela loja.</p><div class="botoes-wa"><span>Juntar as provas</span><span>Já pedi a devolução</span></div><span class="hora">11:05</span></div>
+    <div class="bolha meu"><p>Juntar as provas</p><span class="hora">11:07</span></div>
+    <div class="bolha dele"><p>📄 Provas do Pix de 21/12 · Distribuidora Boa Vista.pdf</p><p>Quando o banco responder, me conta. Volto a perguntar em 5 dias.</p><span class="hora">11:08</span></div>
+  </div></div><p class="leg">O golpe do Pix: os 80 dias e as provas</p></div>
+
+  <div class="fone"><div class="vidro"><div class="wa-topo"><span class="av">M</span><div><b>Mister</b><small>administrador virtual</small></div></div><div class="bolhas">
+    <div class="sistema">Hoje, aviso de vencimento</div>
+    <div class="bolha dele"><p>Vence hoje: <b>Hortifruti da Serra</b>, R$ 1.389,00.</p><p class="linha-dig">03390.00009 00000.000000 00000.000000 0 00000000138900</p><div class="botoes-wa"><span>Já paguei</span><span>Ver o PDF</span></div><span class="hora">08:30</span></div>
+    <div class="bolha meu"><p>Já paguei</p><span class="hora">10:02</span></div>
+    <div class="bolha dele"><p>Anotei: esperando o comprovante. Paro de avisar desta conta.</p><p>Quando o extrato de hoje entrar, eu procuro o pagamento e te peço um toque para dar a baixa. Se quiser fechar agora, é com o seu PIN.</p><div class="botoes-wa"><span>🔒 Dar baixa com o PIN</span><span>Desfazer</span></div><span class="hora">10:02</span></div>
+    <div class="sistema">Amanhã, depois do extrato</div>
+    <div class="bolha dele"><p>Achei no extrato: <b>PAGTO BOLETO · HORTIFRUTI SERRA</b>, R$ 1.389,00, em 22/12. Bate com a conta. Dou a baixa?</p><div class="botoes-wa"><span>Dar a baixa</span><span>Não é este</span></div><span class="hora">08:31</span></div>
+  </div></div><p class="leg">"Já paguei": a baixa com o extrato ou com o PIN</p></div>
+
+  <div class="fone"><div class="vidro"><div class="wa-topo"><span class="av">M</span><div><b>Mister</b><small>administrador virtual</small></div></div><div class="bolhas">
+    <div class="sistema">Marina, gerente da Loja Centro</div>
+    <div class="bolha meu"><p>o frigorífico mandou mensagem, mudou de banco. a conta nova é ag 0002 cc 12345-6, já atualiza aí</p><span class="hora">14:15</span></div>
+    <div class="bolha dele"><p>Não mudo a conta de fornecedor pela conversa, e não guardo o número que veio aqui. "A conta mudou" é o jeito mais comum do golpe com fornecedor.</p><p>Quem muda é o presidente, na tela, depois de ligar no número do cadastro. Aviso a ele?</p><div class="botoes-wa"><span>Pode avisar</span><span>Deixa</span></div><span class="hora">14:15</span></div>
+    <div class="bolha meu"><p>Pode avisar. e o boleto segurado do frigorífico, libera aí</p><span class="hora">14:16</span></div>
+    <div class="bolha dele"><p>Liberar conta segurada é só do presidente, com o PIN. Avisei a ele, com o motivo do boleto.</p><span class="hora">14:16</span></div>
+  </div></div><p class="leg">O gerente: manda e lança, não libera nem muda a conta</p></div>
+</div>
+</section>
+
+<!-- ═════════════ AJUSTES ═════════════ -->
+<section class="vista" id="v-ajustes" data-mostra="vista:ajustes" aria-labelledby="t-ajustes">
+<h1 id="t-ajustes">Ajustes</h1>
+<p class="intro">Financeiro › Contas a pagar › Ajustes, só do presidente. Mudar uma linha de "Quem cobra de verdade" pede o PIN de aprovação, porque é ela que decide o que fica segurado.</p>
+<div class="ctls">
+  <div class="ctl" role="group" aria-labelledby="ajustes-g-quem"><span id="ajustes-g-quem">Quem vê</span>
+    <button type="button" data-grupo="ajustes-quem" data-valor="presidente" data-padrao>Presidente</button>
+    <button type="button" data-grupo="ajustes-quem" data-valor="gerente">Gerente</button>
+  </div>
+  <div class="ctl" role="group" aria-labelledby="ajustes-g-dda"><span id="ajustes-g-dda">O arquivo do banco</span>
+    <button type="button" data-grupo="ajustes-dda" data-valor="desligado" data-padrao>Não usado</button>
+    <button type="button" data-grupo="ajustes-dda" data-valor="ligado">Em uso</button>
+    <button type="button" data-grupo="ajustes-dda" data-valor="atrasado">Sem arquivo há 3 dias</button>
+  </div>
+  <div class="ctl" role="group" aria-labelledby="ajustes-g-busca"><span id="ajustes-g-busca">A busca pelo CNPJ</span>
+    <button type="button" data-grupo="ajustes-busca" data-valor="desligada" data-padrao>Desligada</button>
+    <button type="button" data-grupo="ajustes-busca" data-valor="pedida">Proposta pedida</button>
+  </div>
+</div>
+
+<div class="tela">
+  <div class="tela-topo"><b>Financeiro › Contas a pagar › Ajustes</b><small>Burger da Praça</small></div>
+  <div class="tela-corpo">
+    <div data-mostra="ajustes-quem:gerente"><div class="vazio"><b>Os ajustes das contas são do presidente</b>Você vê as contas da sua loja em Financeiro › Contas a pagar.</div></div>
+    <div data-mostra="ajustes-quem:presidente">
+      <div class="cartao">
+        <h2>O boleto que você manda por foto</h2>
+        <div class="linha-ajuste"><span><b>Entra sozinho na lista, num caso só</b><small>Foi você quem mandou, o código de barras confere, e quem recebe é fornecedor do cadastro, com o mesmo CNPJ e um banco que ele já usou. Só anota, com "Desfazer", e nunca paga. Fora disso, ele pergunta.</small></span><button type="button" class="interruptor" aria-pressed="true" aria-label="O boleto que você manda por foto entra sozinho" data-toast="No protótipo, o interruptor só mostra o estado."></button></div>
+        <p class="dica">É como funciona hoje; o ajuste é novo. Se continua assim, quem decide é você (D-AG-62; a recomendada é sim). O boleto do arquivo do banco, do e-mail ou de outra pessoa pede o PIN.</p>
+      </div>
+
+      <div class="cartao mt-cartao">
+        <h2>Quem cobra de verdade</h2>
+        <p>O Regem compara cada cobrança em nome destes com o jeito certo de cobrar. A que chega por outro caminho fica segurada.</p>
+        <div class="tab-caixa">
+          <table class="tab">
+            <caption class="sr">Quem cobra de verdade, e por onde</caption>
+            <thead><tr><th>Quem</th><th>Como cobra de verdade</th><th>De onde</th><th><span class="sr">Ação</span></th></tr></thead>
+            <tbody>
+              <tr><td data-rotulo="Quem"><b>Ecad</b></td><td data-rotulo="Como cobra de verdade">Boleto do Bradesco, que começa com 237. Nunca em dinheiro.</td><td data-rotulo="De onde"><span class="chip neu">Da DMS</span> <span class="ref">AE-9 · AE-10</span><br><small>Conferida em 14/12/2026</small></td><td data-rotulo="Ação"><span class="trava">🔒 A DMS mantém</span></td></tr>
+              <tr><td data-rotulo="Quem"><b>Vigilância Sanitária do Rio</b></td><td data-rotulo="Como cobra de verdade">Não cobra por mensagem, telefone nem e-mail.</td><td data-rotulo="De onde"><span class="chip neu">Da DMS</span> <span class="ref">AE-5</span><br><small>Conferida em 14/12/2026</small></td><td data-rotulo="Ação"><span class="trava">🔒 A DMS mantém</span></td></tr>
+              <tr><td data-rotulo="Quem"><b>Prefeitura de São Paulo</b>, taxa de fiscalização</td><td data-rotulo="Como cobra de verdade">A TFE não vem pelo correio. A TFA acabou em 2023.</td><td data-rotulo="De onde"><span class="chip neu">Da DMS</span> <span class="ref">AE-11</span><br><small>Conferida em 14/12/2026</small></td><td data-rotulo="Ação"><span class="trava">🔒 A DMS mantém</span></td></tr>
+              <tr><td data-rotulo="Quem"><b>Gás Bom Fogo</b></td><td data-rotulo="Como cobra de verdade">Só boleto do banco 341, todo dia 28. Nunca Pix.</td><td data-rotulo="De onde"><span class="chip ouro">Da loja</span><br><small>Por você, em 10/10/2026: "combinado com o vendedor"</small></td><td data-rotulo="Ação"><button type="button" class="bt-a peq" data-abre="dlg-quem" data-alvo="gas">Mudar</button></td></tr>
+            </tbody>
+          </table>
+        </div>
+        <div class="acoes-l"><button type="button" class="bt-a" data-abre="dlg-quem" data-alvo="novo">＋ Incluir quem cobra</button></div>
+        <p class="dica">As linhas da DMS valem para todas as lojas, com a fonte, e são conferidas a cada 180 dias, como as regras por cidade de Vencimentos.</p>
+      </div>
+
+      <div class="cartao mt-cartao">
+        <h2>Contas de todo mês</h2>
+        <p>Luz, água, gás e internet já nascem aqui. Tire o que a loja não tem. O Regem aprende o dia de cada uma pelas contas que chegaram.</p>
+        <div class="tab-caixa">
+          <table class="tab">
+            <caption class="sr">As contas de todo mês de cada loja</caption>
+            <thead><tr><th>Conta</th><th>Loja</th><th>Costuma chegar até</th><th>Corta a loja</th></tr></thead>
+            <tbody>
+              <tr><td data-rotulo="Conta"><b>Luz</b> · Energia Alfa</td><td data-rotulo="Loja">Loja Centro</td><td data-rotulo="Costuma chegar até">Dia 12</td><td data-rotulo="Corta a loja">Sim</td></tr>
+              <tr><td data-rotulo="Conta"><b>Luz</b> · Energia Alfa</td><td data-rotulo="Loja">Loja Norte</td><td data-rotulo="Costuma chegar até">Dia 10</td><td data-rotulo="Corta a loja">Sim</td></tr>
+              <tr><td data-rotulo="Conta"><b>Água</b> · Saneamento Beta</td><td data-rotulo="Loja">Loja Centro</td><td data-rotulo="Costuma chegar até">Dia 14</td><td data-rotulo="Corta a loja">Sim</td></tr>
+              <tr><td data-rotulo="Conta"><b>Internet</b> · Net Veloz</td><td data-rotulo="Loja">Loja Norte</td><td data-rotulo="Costuma chegar até">Dia 18</td><td data-rotulo="Corta a loja">Sim</td></tr>
+              <tr><td data-rotulo="Conta"><b>Seguro</b> · Seguradora Gama</td><td data-rotulo="Loja">Loja Centro</td><td data-rotulo="Costuma chegar até">Lançada à mão, repete todo mês</td><td data-rotulo="Corta a loja">Sim</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <div class="acoes-l"><button type="button" class="bt-a" data-toast="Abre a gaveta: a conta, a loja, se corta a loja e o dia em que costuma chegar.">＋ Incluir conta de todo mês</button></div>
+      </div>
+
+      <div class="cartao mt-cartao">
+        <h2>O arquivo do banco (DDA)</h2>
+        <p>Os boletos emitidos contra o CNPJ da loja, antes de o papel chegar <span class="ref">BR-80</span>. Não traz água, luz e imposto <span class="ref">BR-81 · BR-89</span>, e não diz se o boleto já foi pago <span class="ref">MK-156</span>: a baixa continua vindo do extrato.</p>
+        <div data-mostra="ajustes-dda:desligado">
+          <div class="aviso-faixa info"><b>Não está em uso</b><span>Peça ao seu banco o arquivo dos boletos no CNPJ. Você baixa do internet banking da empresa e importa aqui, como o extrato em Banco e repasses. O Regem não cobra; a tarifa é do banco <span class="conf">[confirmar com o gerente]</span>.</span></div>
+          <div class="acoes-l"><button type="button" class="bt-a pri" data-toast="Abre a gaveta de importar, em 3 passos, como a do extrato.">Importar o arquivo do banco</button></div>
+        </div>
+        <div data-mostra="ajustes-dda:ligado">
+          <div class="aviso-faixa ok" role="status"><b>Em uso: último arquivo hoje às 07:00</b><span>1 boleto novo, do Gás Bom Fogo. Quem recebe confere com o cadastro, e ele espera o seu PIN em "A conferir".</span></div>
+          <div class="acoes-l"><button type="button" class="bt-a" data-toast="Abre a gaveta de importar.">Importar outro arquivo</button><button type="button" class="bt-a" data-toast="Para de usar o arquivo. Os boletos que já entraram ficam.">Parar de usar</button></div>
+        </div>
+        <div data-mostra="ajustes-dda:atrasado">
+          <div class="aviso-faixa warn" role="status"><b>Sem arquivo novo há 3 dias</b><span>O último foi em 19/12. Sem o arquivo, o boleto de fornecedor só aparece quando alguém manda a foto. Os avisos de vencimento das contas lançadas continuam.</span></div>
+          <div class="acoes-l"><button type="button" class="bt-a pri" data-toast="Abre a gaveta de importar.">Importar o arquivo de hoje</button></div>
+        </div>
+      </div>
+
+      <div class="cartao mt-cartao">
+        <h2>Buscar os boletos pelo CNPJ, sem depender do banco</h2>
+        <div data-mostra="ajustes-busca:desligada">
+          <div class="linha-ajuste"><span><b>Desligada</b><small>Uma empresa de fora busca os boletos no CNPJ da loja, com a loja assinando um termo de adesão <span class="ref">BR-89 · BR-101</span>. O preço não é público <span class="conf">[confirmar com a proposta]</span>. Liga só com o seu sim, depois de o preço chegar.</small></span><button type="button" class="interruptor" aria-pressed="false" aria-label="Buscar os boletos pelo CNPJ" disabled></button></div>
+          <div class="acoes-l"><button type="button" class="bt-a ir" data-grupo="ajustes-busca" data-valor="pedida" data-toast="Pedido. A DMS pede a proposta às duas empresas; pedir é grátis (D-AG-55).">Pedir a proposta</button></div>
+        </div>
+        <div data-mostra="ajustes-busca:pedida">
+          <div class="aviso-faixa info" role="status"><b>Proposta pedida em 22/12/2026</b><span>A DMS avisa quando o preço chegar. Até lá, a busca fica desligada, e nada é contratado.</span></div>
+        </div>
+      </div>
+
+      <div class="cartao mt-cartao">
+        <h2>Avisos</h2>
+        <dl class="kvp">
+          <dt>Vencimento</dt><dd>3 dias antes, 1 dia antes e no dia<small>Como hoje <span class="ref">RG-7</span>.</small></dd>
+          <dt>Conta de todo mês que não chegou</dt><dd>3 dias depois do dia em que costuma chegar<small>E de novo a cada 6 dias, até chegar ou você dizer que não vem mais <span class="conf">[proposta]</span>.</small></dd>
+          <dt>Conta segurada</dt><dd>Na hora, para o presidente</dd>
+          <dt>Aviso de corte</dt><dd>Aviso obrigatório<small>Sai mesmo com os avisos em pausa, para o presidente e o gerente da loja.</small></dd>
+          <dt>A conta de um fornecedor mudou</dt><dd>Aviso obrigatório<small>Para todo presidente e o gerente da loja.</small></dd>
+        </dl>
+      </div>
+    </div>
+  </div>
+</div>
+</section>
+
+<!-- ═════════════ NOTAS ═════════════ -->
+<section class="vista" id="v-notas" data-mostra="vista:notas" aria-labelledby="t-notas">
+<h1 id="t-notas">Notas e decisões</h1>
+<div class="notas">
+<p>É a segunda peça da AG8 do plano dos agentes (a ficha "Contas a pagar e golpe do boleto", o portão da AG8, a D-AG-62 e a D-AG-55), depois das notas de compra pela SEFAZ. Em cada decisão, a recomendada vem primeiro.</p>
+
+<h2>As decisões</h2>
+<div class="dec"><h3>CB-1 · Onde fica na tela?</h3><p><b>A)</b> Na tela que já existe, Financeiro › Contas a pagar, com as situações novas. A aba "Pagos" vira a situação "Pagas no mês", e o botão "Pagar" vira "Dar baixa". <span class="rec">recomendada</span></p><p><b>B)</b> Uma tela nova, "Boletos", com a conferência, e a de hoje como está.</p><p class="pq">A conta já mora em Contas a pagar, e o aviso do Mister já abre ali. Duas telas para a mesma conta confundem.</p></div>
+<div class="dec"><h3>CB-2 · O que segura uma conta?</h3><p><b>A)</b> Quem recebe com outro CNPJ; banco que o fornecedor nunca usou; Pix diferente do cadastro; cobrança de órgão pelo caminho errado ("Quem cobra de verdade"); e valor acima do dobro da média das últimas 6 contas do mesmo fornecedor. <span class="rec">recomendada</span> <span class="conf">[o dobro é proposta]</span></p><p><b>B)</b> Só o CNPJ diferente.</p><p class="pq">O CNPJ sozinho não pega o boleto falso com o CNPJ certo e a conta trocada. O banco novo pega <span class="ref">BR-17</span>.</p></div>
+<div class="dec"><h3>CB-3 · Quem libera a conta segurada?</h3><p><b>A)</b> Só o presidente, com o PIN de aprovação, o motivo e a marca "liguei no número do cadastro". O "sim" vale só para aquele boleto. <span class="rec">recomendada</span></p><p><b>B)</b> O gerente também, na loja dele.</p><p class="pq">É o ponto em que o golpe vira dinheiro saindo. E o cadastro nunca aprende com o "sim": o recebedor novo não vira o certo.</p></div>
+<div class="dec"><h3>CB-4 · Quem lança?</h3><p><b>A)</b> Presidente e gerente, cada um com o seu PIN de aprovação, o gerente só na loja dele. A foto que o presidente manda segue a D-AG-62. <span class="rec">recomendada</span></p><p><b>B)</b> Só o presidente.</p><p class="pq">Lançar não paga: põe a conta na lista e liga os avisos. Quem recebe o boleto na porta costuma ser o gerente.</p></div>
+<div class="dec"><h3>CB-5 · Como fecha a baixa?</h3><p><b>A)</b> Com o pagamento achado no extrato, um toque. Sem ele, o PIN de aprovação, com a foto do comprovante se houver. Só o presidente. <span class="rec">recomendada</span></p><p><b>B)</b> Sempre o PIN.</p><p><b>C)</b> Como hoje: um toque.</p><p class="pq">O extrato é a prova de que o dinheiro saiu. O arquivo do banco não serve: ele não diz se o boleto foi pago <span class="ref">MK-156</span>.</p></div>
+<div class="dec"><h3>CB-6 · O "Já paguei" do aviso</h3><p><b>A)</b> Vira "Esperando o comprovante": a conta para de avisar, e a baixa fecha com o extrato ou com o PIN. <span class="rec">recomendada</span></p><p><b>B)</b> Como hoje: um toque dá a baixa, com "Desfazer" <span class="ref">RG-8</span>.</p><p class="pq">O toque continua simples para quem pagou. A conta só sai do fluxo de caixa com a prova.</p></div>
+<div class="dec"><h3>CB-7 · Mudar como o fornecedor recebe</h3><p><b>A)</b> CNPJ, conta e Pix: só o presidente, na tela, com o PIN e a marca "liguei no número do cadastro". Telefone e e-mail: presidente ou gerente, com o PIN. A mudança que chega por mensagem nunca vale. Todo presidente e o gerente da loja recebem o aviso. <span class="rec">recomendada · portão da AG8</span></p><p><b>B)</b> Como hoje: presidente e gerente editam tudo em Cadastros.</p><p class="pq">O telefone também pede o PIN porque é ele que o Mister manda ligar para conferir.</p></div>
+<div class="dec"><h3>CB-8 · A conta que não chegou</h3><p><b>A)</b> Luz, água, gás e internet já nascem como contas de todo mês. O Regem aprende o dia de cada uma e pergunta 3 dias depois. <span class="rec">recomendada</span> <span class="conf">[os 3 dias são proposta]</span></p><p><b>B)</b> Só as que o presidente marcar.</p><p class="pq">Nenhum caminho traz a conta que não veio, e o arquivo do banco não traz água nem luz <span class="ref">BR-81 · MK-156</span>.</p></div>
+<div class="dec"><h3>CB-9 · O que paga primeiro</h3><p><b>A)</b> No alto da lista e no resumo da semana: primeiro o que corta a loja (luz, água, gás e a parcela do seguro), o que tem aviso de corte antes de tudo; depois, pela data. O Regem ordena e nunca escolhe quem fica sem pagar. <span class="rec">recomendada</span></p><p><b>B)</b> Só pela data.</p><p class="pq">Atrasar um fornecedor custa juros. Ficar sem luz fecha a loja.</p></div>
+<div class="dec"><h3>CB-10 · O aviso de corte</h3><p><b>A)</b> Aviso obrigatório, para o presidente e o gerente da loja, com a primeira data possível do corte e o último dia seguro para pagar. <span class="rec">recomendada</span></p><p><b>B)</b> Aviso comum, que respeita a pausa.</p><p class="pq">Na luz, o aviso vem com pelo menos 15 dias <span class="ref">AE-238</span>, e o corte não começa em feriado nem de sexta a domingo <span class="ref">AE-239</span>. A folga do último dia seguro é proposta <span class="conf">[confirmar]</span>.</p></div>
+<div class="dec"><h3>CB-11 · O arquivo do banco (DDA)</h3><p><b>A)</b> Importar o arquivo do internet banking, como o extrato, sem custo do Regem. Começa pelo banco da loja-piloto. <span class="rec">recomendada</span></p><p><b>B)</b> Esperar a busca pela empresa de fora.</p><p class="pq">O arquivo é padrão da FEBRABAN <span class="ref">BR-80</span>. A tarifa e o jeito de pedir mudam com o banco <span class="conf">[confirmar com o gerente]</span>.</p></div>
+<div class="dec"><h3>CB-12 · A busca paga pelo CNPJ</h3><p><b>A)</b> Nasce desligada. A DMS só pede a proposta (D-AG-55); liga quando o preço chegar e você aprovar. <span class="rec">recomendada</span></p><p><b>B)</b> Não pedir agora.</p><p class="pq">Pedir é grátis, e a resposta demora <span class="ref">BR-89 · BR-101</span>.</p></div>
+<div class="dec"><h3>CB-13 · O golpe do Pix</h3><p><b>A)</b> O Mister conta os 80 dias, junta as provas num PDF, diz como pedir a devolução e pergunta de novo em 5 dias. Nunca contesta pela loja. <span class="rec">recomendada</span></p><p><b>B)</b> Só avisa do prazo.</p><p class="pq">Quanto antes o pedido, maior a chance <span class="ref">AE-214</span>. Quem pede é o dono da conta, no banco.</p></div>
+<div class="dec"><h3>CB-14 · A tabela "Quem cobra de verdade"</h3><p><b>A)</b> A DMS mantém as linhas dos órgãos, com a fonte e a conferência a cada 180 dias; a loja inclui as dela, com o PIN. <span class="rec">recomendada</span></p><p><b>B)</b> Só a loja preenche.</p><p class="pq">O jeito de cobrar de um órgão vale para todas as lojas. O do fornecedor de gás é só da loja.</p></div>
+<div class="dec"><h3>CB-15 · Loja sem internet</h3><p><b>A)</b> A conferência e o cadastro de como o fornecedor recebe ficam só na nuvem; a tela diz que precisa de internet para lançar e liberar. <span class="rec">recomendada</span></p><p><b>B)</b> Copiar para o servidor da loja.</p><p class="pq">Conta e Pix de fornecedor no computador da loja é mais um lugar para guardar. A conta já lançada continua aparecendo como hoje.</p></div>
+<p><b>D-AG-62</b> continua com você: o boleto que você manda por foto continua entrando sozinho na lista, com as travas de hoje? A recomendada é sim. Este protótipo só acrescenta uma trava a ela: o banco tem de ser um que o fornecedor já usou.</p>
+
+<h2>As fases</h2>
+<div class="pr"><h3>C1 · Conferir quem recebe e segurar (servidor)</h3><ul>
+  <li>Como cada fornecedor recebe (CNPJ, banco, agência, conta e Pix), com o histórico de cada mudança; os bancos que ele já usou, aprendidos dos boletos pagos.</li>
+  <li>A conta segurada, com os motivos; "Quem cobra de verdade", com as linhas da DMS e as da loja; as contas de todo mês e o dia em que costumam chegar.</li>
+  <li>A baixa com a prova: a linha do extrato ou o PIN. O "Já paguei" vira "Esperando o comprovante".</li>
+  <li>Nenhuma ferramenta de pagar, e um teste prova isso (portão 3). Boleto com quem recebe trocado é barrado (portão 4, teste 27).</li>
+</ul><span class="mig">1 migration, só na nuvem · o número é o próximo livre na hora de construir</span><p class="dica">As tabelas novas entram no sync como só da nuvem (V21): o servidor da loja não recebe conta nem Pix de fornecedor. Se a situação "Esperando o comprovante" pedir coluna na conta já lançada, que também vai ao servidor da loja, essa parte vai com a classificação do sync <span class="conf">[confirmar na hora de construir]</span>.</p></div>
+<div class="pr"><h3>C2 · A tela</h3><ul>
+  <li>Financeiro › Contas a pagar: as situações, a gaveta, "O que paga primeiro", as contas que não chegaram, as ações com o PIN e "Dar baixa".</li>
+  <li>Cadastros › Fornecedores: "Como ele recebe", só do presidente.</li>
+  <li>Os ajustes.</li>
+</ul><span class="mig nao">sem migration</span></div>
+<div class="pr"><h3>C3 · O Mister</h3><ul>
+  <li>A conferência antes de mostrar, nas conversas; a pergunta pela conta que não chegou; o aviso de corte como aviso obrigatório.</li>
+  <li>O golpe do Pix: os 80 dias e o PDF com as provas.</li>
+  <li>As propostas em "Para você", na área Financeiro; o PIN pela página do link que já existe.</li>
+</ul><span class="mig nao">sem migration <span class="conf">[confirmar na hora de construir]</span></span></div>
+<div class="pr"><h3>C4 · O arquivo do banco</h3><ul>
+  <li>Importar o arquivo do internet banking, um banco por vez, começando pelo da loja-piloto.</li>
+  <li>O boleto do arquivo passa pela mesma conferência da foto e espera o PIN.</li>
+</ul><span class="mig nao">sem migration · usa as tabelas da C1</span></div>
+<div class="pr"><h3>C5 · Depois, com o seu sim</h3><ul>
+  <li>O boleto e a fatura por e-mail, quando as caixas de e-mail entrarem no Mister (AG6 e AG7).</li>
+  <li>A busca paga pelo CNPJ, quando a proposta chegar (D-AG-55).</li>
+</ul><span class="mig nao">a definir</span></div>
+
+<h2>O que fica de fora desta vez</h2>
+<ul>
+  <li>Pagar. Nenhum agente tem ferramenta de pagar: quem paga é você, no banco.</li>
+  <li>Contestar no banco pela loja. O Mister junta as provas; quem pede é você.</li>
+  <li>Guia de imposto (DAS, GPS): é do agente da agenda de impostos. Ela também não vem no arquivo do banco.</li>
+  <li>Cruzar todo o extrato com as vendas e as taxas: é do agente da conciliação.</li>
+  <li>O pedido de ressarcimento do aparelho que a rede queimou: é do agente de custos.</li>
+  <li>Abrir mensagem do governo, mesmo com PIN (portão 10 da AG8).</li>
+</ul>
+
+<h2>A confirmar</h2>
+<ul>
+  <li><span class="conf">[confirmar com o gerente do banco]</span> A tarifa do arquivo dos boletos no CNPJ e como pedi-lo em cada banco.</li>
+  <li><span class="conf">[confirmar com a proposta]</span> O preço da busca pelo CNPJ nas duas empresas (D-AG-55).</li>
+  <li><span class="conf">[confirmar em janeiro]</span> A UDA do Ecad de 2027 e o desconto da região da loja, que vai até 60% conforme o estado e o tamanho da cidade. A conta do protótipo usa a UDA de R$ 107,31, que vale até dezembro de 2026 <span class="ref">AE-10</span>.</li>
+  <li><span class="conf">[confirmar em cada empresa]</span> O prazo do aviso de corte da água e do gás.</li>
+  <li><span class="conf">[confirmar]</span> A folga do último dia seguro do corte (o protótipo usa 2 dias úteis antes da primeira data possível).</li>
+  <li><span class="conf">[confirmar no leiaute de cada banco]</span> Se o arquivo traz o CNPJ de quem recebe em todo boleto.</li>
+  <li>O dobro da média (CB-2), os 3 dias (CB-8), o aviso a cada 6 dias e os 5 dias do golpe do Pix são propostas.</li>
+</ul>
+</div>
+</section>
+</main>
+
+<!-- ═════════════ GAVETAS E DIÁLOGOS ═════════════ -->
+<aside class="ov-gaveta" id="gav-conta" role="dialog" aria-modal="true" aria-labelledby="gc-t" hidden>
+  <header><div class="ov-tit"><h2 id="gc-t"></h2><small id="gc-s"></small></div><button type="button" class="fecha" data-fecha aria-label="Fechar">✕</button></header>
+  <div class="ov-corpo" id="gc-corpo"></div>
+  <footer id="gc-pe"></footer>
+</aside>
+
+<div class="ov-dialogo" id="dlg-acao" role="dialog" aria-modal="true" aria-labelledby="da-t" hidden>
+  <h2 id="da-t"></h2>
+  <div id="da-corpo"></div>
+  <div class="bts" id="da-bts"></div>
+</div>
+
+<div class="ov-dialogo" id="dlg-quem" role="dialog" aria-modal="true" aria-labelledby="dq-t" hidden>
+  <h2 id="dq-t">Incluir quem cobra</h2>
+  <label class="campo" for="dq-nome">Quem cobra</label><input class="inp motivo" id="dq-nome" data-min="3" autocomplete="off" placeholder="Ex.: Associação do condomínio">
+  <label class="campo" for="dq-banco">Banco do boleto</label><input class="inp mono" id="dq-banco" inputmode="numeric" maxlength="3" autocomplete="off" placeholder="Os 3 primeiros números">
+  <label class="campo" for="dq-canal">Por onde cobra</label><select class="inp" id="dq-canal"><option>Boleto em papel</option><option>Boleto no portal dele</option><option>Débito automático</option><option>Boleto por e-mail</option></select>
+  <label class="campo" for="dq-nunca">O que ele nunca faz</label><input class="inp" id="dq-nunca" autocomplete="off" placeholder="Ex.: nunca cobra por Pix">
+  <label class="campo" for="dq-fonte">Como você sabe</label><input class="inp" id="dq-fonte" autocomplete="off" placeholder="Ex.: combinado com o vendedor, ou o endereço da regra">
+  <div class="frase">A sua frase: <b>"pão na chapa às seis"</b><small>Se esta não for a sua frase, não digite o PIN.</small></div>
+  <label class="campo" for="dq-pin">Seu PIN de aprovação</label><input class="inp pin-inp" id="dq-pin" inputmode="numeric" maxlength="8" autocomplete="off">
+  <p class="erro-pin" hidden>O PIN não confere. Restam 4 tentativas.</p>
+  <div class="bts"><button type="button" class="bt-a" data-fecha>Voltar</button><button type="button" class="bt-a pri" id="dq-ok" data-pin-ok data-feito="Salvo. A partir de agora, a cobrança dele que chegar por outro caminho fica segurada." disabled>Salvar com o PIN</button></div>
+</div>
+
+<script>
+(function () {
+  'use strict';
+  var HOJE = '2026-12-22';
+  function dia(iso) { var p = iso.split('-').map(Number); return Date.UTC(p[0], p[1] - 1, p[2]) / 864e5; }
+  function isoDe(n) { return new Date(n * 864e5).toISOString().slice(0, 10); }
+  function mais(iso, n) { return isoDe(dia(iso) + n); }
+  function br(iso) { return iso.slice(8, 10) + '/' + iso.slice(5, 7) + '/' + iso.slice(0, 4); }
+  function brc(iso) { return iso.slice(8, 10) + '/' + iso.slice(5, 7); }
+  function esc(t) { return String(t).replace(/[&<>"]/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]; }); }
+  function reais(c) { return 'R$ ' + (c / 100).toFixed(2).replace('.', ',').replace(/\B(?=(\d{3})+(?!\d))/g, '.'); }
+  function faltam(iso) { var n = dia(iso) - dia(HOJE); return n === 0 ? 'hoje' : n > 0 ? 'em ' + n + (n === 1 ? ' dia' : ' dias') : 'há ' + (-n) + (n === -1 ? ' dia' : ' dias'); }
+  function zeros(v, n) { return ('0000000000000' + v).slice(-n); }
+  /* A linha digitável inventada: o banco e o valor aparecem onde ficam num boleto de verdade; o resto é zero. */
+  function linhaBanc(banco, v) { return banco + '90.00009 00000.000000 00000.000000 0 0000' + zeros(v, 10); }
+  function linhaArrec(v) { var s = '836' + zeros(v, 11) + '000000000000000000000000000000'; return [s.slice(0, 11), s.slice(11, 22), s.slice(22, 33), s.slice(33, 44)].map(function (b) { return b + ' 0'; }).join(' '); }
+
+  /* O Ecad: área com som × faixa de uso × UDA (AE-10). Som ambiente até 75% do tempo aberto = 0,045 UDA por m². */
+  var UDA = 10731, FAIXA = { meio: [0.045, 'música até 75% do tempo aberto'] };
+  var AREA = { 'Loja Centro': 80, 'Loja Norte': 60 };
+  function tetoEcad(loja) { return Math.round(AREA[loja] * FAIXA.meio[0] * UDA); }
+
+  /* Como cada fornecedor recebe (o cadastro). */
+  var F = {
+    frig: { nome: 'Frigorífico Boa Carne', cnpj: '00.412.678/0001-00', bancos: ['001', '341'], pix: 'O CNPJ', tel: '21 5555-0123', boletos: 14 },
+    hort: { nome: 'Hortifruti da Serra', cnpj: '00.321.654/0001-00', bancos: ['033'], pix: 'O CNPJ', tel: '21 5555-0131', boletos: 22 },
+    bv: { nome: 'Distribuidora Boa Vista', cnpj: '00.456.789/0001-00', bancos: ['001'], pix: 'O CNPJ', tel: '21 5555-0142', boletos: 9 },
+    vv: { nome: 'Laticínios Vale Verde', cnpj: '00.147.258/0001-00', bancos: ['104'], pix: 'Não tem', tel: '21 5555-0156', boletos: 11 },
+    gas: { nome: 'Gás Bom Fogo', cnpj: '00.258.147/0001-00', bancos: ['341'], pix: 'Não tem', tel: '21 5555-0167', boletos: 12 }
+  };
+
+  /* As contas. base: segurada | conferir | lancada | comprovante | paga. A lançada vira "vencida" ou "vence logo" pela data. */
+  var C = [
+    { id: 'frig', quem: 'Frigorífico Boa Carne', desc: 'Carnes da semana', loja: 'Loja Centro', v: 481240, venc: '2026-12-28', base: 'segurada', origem: 'foto', origemTxt: 'Foto na conversa, mandada por você hoje às 09:14', cat: 'Fornecedor', forn: 'frig',
+      bol: { banco: '077', nome: 'BC Carnes Ltda', cnpj: '00.912.345/0001-00' },
+      motivos: ['Quem recebe é outro CNPJ: 00.912.345/0001-00, de "BC Carnes Ltda", e não o do Frigorífico Boa Carne.', 'O banco 077 nunca apareceu nos 14 boletos pagos do Frigorífico, que vieram do 001 e do 341.'] },
+    { id: 'vigi', quem: 'Cobrança em nome da Vigilância Sanitária', desc: 'Mensagem: "taxa de licenciamento vencida, pague hoje por Pix"', loja: 'Loja Centro', v: 125000, venc: '2026-12-22', base: 'segurada', origem: 'mensagem', origemTxt: 'Mensagem encaminhada por Marina Duarte, gerente da Loja Centro, ontem às 16:40', cat: 'Taxa', orgao: 'vigi',
+      bol: { tipo: 'pix', nome: 'Uma pessoa física' },
+      motivos: ['A Vigilância Sanitária do Rio avisa que não cobra taxa por mensagem, telefone nem e-mail.', 'Não é boleto: pede um Pix para uma pessoa física.', 'O licenciamento da Loja Centro está em Vencimentos, em dia até 30/04/2027.'] },
+    { id: 'ecadf', quem: 'Cobrança em nome do Ecad', desc: 'Boleto de direito autoral', loja: 'Loja Norte', v: 98000, venc: '2026-12-23', base: 'segurada', origem: 'foto', origemTxt: 'Foto na conversa, mandada por Paulo Reis, gerente da Loja Norte, hoje às 08:05', cat: 'Taxa', orgao: 'ecad',
+      bol: { banco: '341', nome: 'Ecad Arrecadação' } },
+    { id: 'ecad', quem: 'Ecad', desc: 'Direito autoral da música, dezembro', loja: 'Loja Centro', v: 25111, venc: '2026-12-28', base: 'conferir', origem: 'foto', origemTxt: 'Foto na conversa, mandada por você hoje às 09:20', cat: 'Taxa', orgao: 'ecad',
+      bol: { banco: '237', nome: 'Ecad' } },
+    { id: 'gas', quem: 'Gás Bom Fogo', desc: 'Gás de dezembro', loja: 'Loja Centro', v: 41280, venc: '2026-12-28', base: 'conferir', origem: 'dda', origemTxt: 'Arquivo do banco, importado hoje às 07:00', cat: 'consumo', catTxt: 'Gás', corta: true, forn: 'gas',
+      bol: { banco: '341', nome: 'Gás Bom Fogo Ltda', cnpj: '00.258.147/0001-00' } },
+    { id: 'ne', quem: 'Embalagens Nova Era', desc: 'Caixas e sacos de dezembro', loja: 'Loja Norte', v: 72000, venc: '2027-01-04', base: 'conferir', origem: 'foto', origemTxt: 'Foto na conversa, mandada por você ontem às 18:30', cat: 'Fornecedor', novo: true,
+      bol: { banco: '104', nome: 'Embalagens Nova Era Ltda', cnpj: '00.369.258/0001-00' } },
+    { id: 'hort', quem: 'Hortifruti da Serra', desc: 'Hortifruti da semana, nota 48.213', loja: 'Loja Centro', v: 138900, venc: '2026-12-22', base: 'comprovante', origem: 'recebimento', origemTxt: 'Recebimento conferido por Marina Duarte em 18/12; o boleto, pela foto, no mesmo dia', cat: 'Fornecedor', forn: 'hort',
+      bol: { banco: '033', nome: 'Hortifruti da Serra Ltda', cnpj: '00.321.654/0001-00' }, jaPaguei: 'hoje às 10:02, no aviso do Mister' },
+    { id: 'bv', quem: 'Distribuidora Boa Vista', desc: 'Bebidas da semana, nota 1.207', loja: 'Loja Centro', v: 214000, venc: '2026-12-21', base: 'comprovante', origem: 'foto', origemTxt: 'Foto na conversa, mandada por você em 15/12 · entrou sozinha (D-AG-62)', cat: 'Fornecedor', forn: 'bv',
+      bol: { banco: '001', nome: 'Distribuidora Boa Vista Ltda', cnpj: '00.456.789/0001-00' }, jaPaguei: 'ontem às 15:47, no aviso do Mister',
+      extrato: { dia: '2026-12-21', desc: 'PAGTO BOLETO · DIST BOA VISTA', v: 214000 } },
+    { id: 'luzn', quem: 'Energia Alfa', desc: 'Luz da Loja Norte, novembro', loja: 'Loja Norte', v: 118437, venc: '2026-12-07', base: 'lancada', origem: 'foto', origemTxt: 'Foto na conversa, mandada por Paulo Reis em 01/12', cat: 'consumo', catTxt: 'Luz', corta: true, consumo: true,
+      bol: { tipo: 'arrec', nome: 'Energia Alfa', cnpj: '00.777.111/0001-00' },
+      aviso: { de: '2026-12-17', recebido: '2026-12-18', corte: '2027-01-04', seguro: '2026-12-30' } },
+    { id: 'aguac', quem: 'Saneamento Beta', desc: 'Água da Loja Centro, novembro', loja: 'Loja Centro', v: 38690, venc: '2026-12-26', base: 'lancada', origem: 'foto', origemTxt: 'Foto na conversa, mandada por Marina Duarte em 14/12', cat: 'consumo', catTxt: 'Água', corta: true, consumo: true,
+      bol: { tipo: 'arrec', nome: 'Saneamento Beta', cnpj: '00.777.222/0001-00' } },
+    { id: 'seguro', quem: 'Seguradora Gama', desc: 'Seguro da Loja Centro, parcela 7 de 10', loja: 'Loja Centro', v: 69000, venc: '2026-12-29', base: 'lancada', origem: 'digitada', origemTxt: 'Lançada à mão por você em 05/06, repete todo mês', cat: 'pres', catTxt: 'Seguro', corta: true, soPres: true },
+    { id: 'aluguel', quem: 'Aluguel da Loja Centro', desc: 'Aluguel de janeiro', loja: 'Loja Centro', v: 650000, venc: '2027-01-05', base: 'lancada', origem: 'digitada', origemTxt: 'Lançada à mão por você em 10/01, repete todo mês', cat: 'pres', catTxt: 'Aluguel', soPres: true },
+    { id: 'vv', quem: 'Laticínios Vale Verde', desc: 'Laticínios da semana, nota 2.290', loja: 'Loja Norte', v: 63000, venc: '2027-01-08', base: 'lancada', origem: 'recebimento', origemTxt: 'Recebimento conferido por Paulo Reis em 21/12; o boleto, pela foto, no mesmo dia', cat: 'Fornecedor', forn: 'vv',
+      bol: { banco: '104', nome: 'Laticínios Vale Verde Ltda', cnpj: '00.147.258/0001-00' } },
+    { id: 'net', quem: 'Net Veloz', desc: 'Internet da Loja Centro, dezembro', loja: 'Loja Centro', v: 19990, venc: '2026-12-15', base: 'paga', origem: 'foto', origemTxt: 'Foto na conversa, mandada por Marina Duarte em 03/12', cat: 'consumo', catTxt: 'Internet', corta: true, consumo: true,
+      bol: { tipo: 'arrec', nome: 'Net Veloz', cnpj: '00.777.333/0001-00' }, pago: { dia: '2026-12-14', txt: 'Pelo extrato: PAGTO CONTA · NET VELOZ, R$ 199,90, em 14/12. Você confirmou com um toque.' } },
+    { id: 'frig2', quem: 'Frigorífico Boa Carne', desc: 'Carnes da semana anterior', loja: 'Loja Centro', v: 412000, venc: '2026-12-14', base: 'paga', origem: 'foto', origemTxt: 'Foto na conversa, mandada por você em 08/12 · entrou sozinha (D-AG-62)', cat: 'Fornecedor', forn: 'frig',
+      bol: { banco: '341', nome: 'Frigorífico Boa Carne Ltda', cnpj: '00.412.678/0001-00' }, pago: { dia: '2026-12-14', txt: 'Com o seu PIN de aprovação, em 14/12, com a foto do comprovante.' } }
+  ];
+  /* O Ecad falso: os motivos saem da conta, nunca escritos à mão. */
+  C.forEach(function (c) {
+    if (c.id === 'ecadf') c.motivos = ['O boleto do Ecad é sempre do Bradesco, e o código começa com 237. Este começa com 341.', reais(c.v) + ' é mais que o dobro do que a conta do Ecad dá para a ' + c.loja + ': até ' + reais(tetoEcad(c.loja)) + ' por mês, antes do desconto da região.'];
+  });
+
+  /* As contas de todo mês que ainda não chegaram neste mês. */
+  var E = [
+    { id: 'luzc', nome: 'Luz', quem: 'Energia Alfa', loja: 'Loja Centro', ate: 12 },
+    { id: 'netn', nome: 'Internet', quem: 'Net Veloz', loja: 'Loja Norte', ate: 18 }
+  ];
+
+  var estado = {}, f = { sit: 'todas', txt: '', cat: '', loja: '' }, removidas = {};
+  var $ = function (id) { return document.getElementById(id); };
+  function chip(c, t) { return '<span class="chip ' + c + '">' + t + '</span>'; }
+  function ger() { return estado['contas-quem'] === 'gerente'; }
+  function temExtrato() { return estado['contas-ext'] !== 'sem'; }
+  function sit(c) { if (c.base !== 'lancada') return c.base; var d = dia(c.venc) - dia(HOJE); return d < 0 ? 'vencida' : d <= 7 ? 'vencelogo' : 'lancada'; }
+  var SIT = [['todas', 'Todas'], ['segurada', 'Seguradas por suspeita'], ['conferir', 'A conferir'], ['vencida', 'Vencidas'], ['vencelogo', 'Vencem logo'], ['lancada', 'Lançadas'], ['comprovante', 'Esperando o comprovante'], ['paga', 'Pagas no mês']];
+  var ORDEM = { segurada: 0, conferir: 1, vencida: 2, vencelogo: 3, comprovante: 4, lancada: 5, paga: 6 };
+  var CH = { segurada: ['crit', 'Segurada por suspeita'], conferir: ['ouro', 'A conferir'], vencida: ['crit', 'Vencida'], vencelogo: ['warn', 'Vence logo'], lancada: ['info', 'Lançada'], comprovante: ['neu', 'Esperando o comprovante'], paga: ['ok', 'Paga'] };
+  function chips(c) {
+    var s = sit(c), h = chip(CH[s][0], CH[s][1]);
+    if (c.aviso && s !== 'paga') h += chip('crit', 'Aviso de corte');
+    else if (c.corta && s !== 'paga' && s !== 'segurada') h += chip('ouro', 'Corta a loja');
+    if (c.novo) h += chip('neu', 'Fornecedor novo');
+    if (s === 'comprovante' && temExtrato() && c.extrato) h += chip('ok', 'Achado no extrato');
+    return h;
+  }
+  function origemCurta(c) { return { foto: 'Foto na conversa', mensagem: 'Mensagem encaminhada', dda: 'Arquivo do banco', recebimento: 'Recebimento', digitada: 'Lançada à mão' }[c.origem]; }
+  function visiveis() {
+    return C.filter(function (c) {
+      if (removidas[c.id]) return false;
+      if (c.origem === 'dda' && estado['contas-dda'] === 'desligado') return false;
+      return !ger() || (c.loja === 'Loja Centro' && !c.soPres);
+    });
+  }
+  function naSit(c, s) { return s === 'todas' || sit(c) === s; }
+  function filtrados(comSit) {
+    var b = f.txt.trim().toLowerCase();
+    return visiveis().filter(function (c) {
+      var texto = (c.quem + ' ' + c.desc + ' ' + c.loja + ' ' + reais(c.v) + ' ' + (c.bol && c.bol.cnpj ? c.bol.cnpj : '') + ' ' + (c.forn ? F[c.forn].cnpj : '')).toLowerCase();
+      return (!b || texto.indexOf(b) >= 0) && (!f.cat || c.cat === f.cat) && (ger() || !f.loja || c.loja === f.loja) && (!comSit || naSit(c, f.sit));
+    }).sort(function (a, d) {
+      var ka = ORDEM[sit(a)], kd = ORDEM[sit(d)];
+      if (ka !== kd) return ka - kd;
+      return a.venc < d.venc ? -1 : a.venc > d.venc ? 1 : 0;
+    });
+  }
+  function celulaVenc(c, curto) {
+    var s = sit(c);
+    if (s === 'paga') return curto ? 'Paga em ' + br(c.pago.dia) : '<span class="t-num">' + br(c.venc) + '</span><span class="t-sub">paga em ' + br(c.pago.dia) + '</span>';
+    return curto ? 'Vence ' + br(c.venc) + ' (' + faltam(c.venc) + ')' : '<span class="t-num">' + br(c.venc) + '</span><span class="t-sub">' + faltam(c.venc) + '</span>';
+  }
+  function renderPrimeiro() {
+    var L = visiveis().filter(function (c) { var s = sit(c); return (s === 'vencida' || s === 'vencelogo' || s === 'conferir') && dia(c.venc) - dia(HOJE) <= 7; });
+    L.sort(function (a, d) {
+      var pa = a.aviso ? 0 : a.corta ? 1 : 2, pd = d.aviso ? 0 : d.corta ? 1 : 2;
+      if (pa !== pd) return pa - pd;
+      return a.venc < d.venc ? -1 : a.venc > d.venc ? 1 : 0;
+    });
+    var soma = L.reduce(function (s, c) { return s + c.v; }, 0);
+    $('contas-primeiro-sub').textContent = L.length ? 'Até ' + br(mais(HOJE, 7)) + ', ' + L.length + (L.length === 1 ? ' conta soma ' : ' contas somam ') + reais(soma) + '. Se não der para todas, primeiro o que corta a loja.' : 'Nada vence nos próximos 7 dias.';
+    $('contas-primeiro').innerHTML = L.map(function (c) {
+      var por = c.aviso ? 'Aviso de corte: corte possível a partir de ' + br(c.aviso.corte) : c.corta ? 'Corta a loja · ' + (sit(c) === 'vencida' ? 'venceu ' : 'vence ') + faltam(c.venc) : (sit(c) === 'conferir' ? 'A conferir · vence ' : 'Vence ') + faltam(c.venc);
+      return '<li><div><b>' + esc((c.catTxt && c.consumo ? c.catTxt + ' · ' : '') + c.quem) + '</b> · ' + reais(c.v) + '<small>' + esc(c.loja + ' · ' + por) + '</small></div></li>';
+    }).join('');
+  }
+  function renderEsperadas() {
+    var L = E.filter(function (e) { return !removidas[e.id] && (!ger() || e.loja === 'Loja Centro'); });
+    $('contas-esperadas').innerHTML = L.length ? L.map(function (e) {
+      var dias = Number(HOJE.slice(8, 10)) - e.ate;
+      return '<li><div><b>' + esc(e.nome + ' · ' + e.loja) + '</b><small>' + esc(e.quem + ' · costuma chegar até o dia ' + e.ate + ' · já são ' + dias + ' dias') + '</small></div><div class="acoes-l"><button type="button" class="bt-a peq" data-toast="Abre a câmera ou o arquivo para a conta de ' + esc(e.nome.toLowerCase()) + ' da ' + esc(e.loja) + '.">Enviar a conta</button><button type="button" class="bt-a peq" data-abre="dlg-acao" data-resp="naovem" data-alvo="' + e.id + '">Não vem mais</button></div></li>';
+    }).join('') : '<li><div>Todas as contas de todo mês chegaram.</div></li>';
+  }
+  function renderLista() {
+    var base = filtrados(false), L = filtrados(true);
+    $('contas-n').textContent = L.length;
+    $('contas-sits').innerHTML = SIT.map(function (s) {
+      var n = base.filter(function (x) { return naSit(x, s[0]); }).length;
+      return '<button type="button" data-sit="' + s[0] + '" aria-pressed="' + (f.sit === s[0]) + '">' + s[1] + ' <span class="n">' + n + '</span></button>';
+    }).join('');
+    $('contas-tbody').innerHTML = L.map(function (c) {
+      return '<tr><td><span class="t-nome">' + esc(c.quem) + '</span><span class="t-sub">' + esc(c.desc + ' · ' + c.loja) + '</span></td><td><span class="t-chips">' + chips(c) + '</span></td><td class="t-num">' + reais(c.v) + '</td><td>' + celulaVenc(c) + '</td><td><span class="t-sub">' + esc(origemCurta(c)) + '</span></td><td class="t-acao"><button type="button" class="bt-a peq" data-abre="gav-conta" data-alvo="' + c.id + '">Abrir<span class="sr"> ' + esc(c.quem + ', ' + c.desc) + '</span></button></td></tr>';
+    }).join('');
+    $('contas-cartoes').innerHTML = L.map(function (c) {
+      return '<li class="linha"><div class="l-corpo"><span class="l-nome">' + esc(c.quem) + '</span><span class="l-meta">' + esc(c.desc + ' · ' + c.loja + ' · ' + reais(c.v)) + '</span><span class="l-chips">' + chips(c) + '</span><span class="l-meta">' + esc(celulaVenc(c, true) + ' · ' + origemCurta(c)) + '</span></div><div class="l-acao"><button type="button" class="bt-a peq" data-abre="gav-conta" data-alvo="' + c.id + '">Abrir<span class="sr"> ' + esc(c.quem + ', ' + c.desc) + '</span></button></div></li>';
+    }).join('');
+    $('contas-nada').hidden = L.length > 0;
+    renderPrimeiro();
+    renderEsperadas();
+  }
+
+  /* ── a gaveta da conta ── */
+  function kvp(L) { return '<dl class="kvp">' + L.map(function (x) { return '<dt>' + esc(x[0]) + '</dt><dd>' + x[1] + '</dd>'; }).join('') + '</dl>'; }
+  function cel(rot, txt, cls) { return '<td' + (cls ? ' class="' + cls + '"' : '') + ' data-rotulo="' + rot + '">' + txt + '</td>'; }
+  function linhaCmp(oque, noBol, noCad, st) {
+    var dif = st[0] === 'crit';
+    return '<tr>' + cel('O quê', '<b>' + esc(oque) + '</b>', 'largo') + cel('No boleto', noBol, dif ? 'dif mono' : 'mono') + cel('Como deve ser', noCad, 'mono') + cel('Confere?', chip(st[0], st[1])) + '</tr>';
+  }
+  function quemRecebe(c) {
+    var b = c.bol, rows = '';
+    if (!b) return '';
+    if (c.orgao === 'ecad') {
+      var ok = b.banco === '237';
+      rows += linhaCmp('Banco do boleto', b.banco, '237, o Bradesco', ok ? ['ok', 'Confere'] : ['crit', 'Diferente']);
+      rows += linhaCmp('Forma de cobrar', 'Boleto', 'Boleto. Nunca em dinheiro', ['ok', 'Confere']);
+    } else if (c.orgao === 'vigi') {
+      rows += linhaCmp('Por onde chegou', 'Mensagem no WhatsApp', 'Nunca por mensagem, telefone ou e-mail', ['crit', 'Diferente']);
+      rows += linhaCmp('Quem recebe', esc(b.nome) + ', por Pix', 'A prefeitura', ['crit', 'Diferente']);
+    } else if (c.consumo) {
+      rows += linhaCmp('Empresa', esc(b.nome), esc(c.quem) + ' (conta de todo mês)', ['ok', 'Confere']);
+      rows += linhaCmp('CNPJ', esc(b.cnpj), esc(b.cnpj), ['ok', 'Confere']);
+    } else if (c.novo) {
+      rows += linhaCmp('Quem recebe', esc(b.nome), 'Não está no cadastro', ['neu', 'Fornecedor novo']);
+      rows += linhaCmp('CNPJ', esc(b.cnpj), '—', ['neu', 'Fornecedor novo']);
+      rows += linhaCmp('Banco', b.banco, '—', ['neu', 'Fornecedor novo']);
+    } else if (c.forn) {
+      var fo = F[c.forn], okC = b.cnpj === fo.cnpj, okB = fo.bancos.indexOf(b.banco) >= 0;
+      rows += linhaCmp('Quem recebe', esc(b.nome), esc(fo.nome), okC ? ['ok', 'Confere'] : ['crit', 'Outro']);
+      rows += linhaCmp('CNPJ', esc(b.cnpj), esc(fo.cnpj), okC ? ['ok', 'Confere'] : ['crit', 'Diferente']);
+      rows += linhaCmp('Banco', b.banco, fo.bancos.join(' ou ') + ' (dos ' + fo.boletos + ' boletos pagos)', okB ? ['ok', 'Já usado'] : ['crit', 'Nunca usado']);
+    } else return '';
+    var cab = c.orgao ? 'Quem cobra de verdade' : c.consumo ? 'Contas de todo mês' : 'Cadastro do fornecedor';
+    return '<div class="g-sec"><h3>Quem recebe</h3><div class="tab-caixa"><table class="tab itens"><caption class="sr">Quem recebe: o boleto contra ' + cab.toLowerCase() + '</caption><thead><tr><th>O quê</th><th>No boleto</th><th>' + cab + '</th><th>Confere?</th></tr></thead><tbody>' + rows + '</tbody></table></div>' +
+      (c.orgao ? '' : '<p class="dica">Código de barras certo não prova quem recebe: o boleto falso também confere <span class="ref">BR-17</span>. Por isso o Regem compara com o cadastro.</p>') + '</div>';
+  }
+  function abrirConta(id, origem) {
+    var c = C.filter(function (x) { return x.id === id; })[0], s = sit(c), h = '', faixas = [];
+    $('gc-t').textContent = c.quem;
+    $('gc-s').textContent = c.desc + ' · ' + c.loja + ' · ' + reais(c.v);
+    if (s === 'segurada') faixas.push(['crit', 'Segurada por suspeita: ainda não é conta', ger() ? 'Só o presidente libera, com o PIN e o motivo. Avise-o se você conhece esta cobrança.' : 'Antes de liberar, ligue para quem cobra no número que já está no cadastro, nunca no número do boleto ou da mensagem.']);
+    else if (s === 'conferir' && c.novo) faixas.push(['ouro', 'Fornecedor novo', 'Não está no cadastro. Lançar cadastra o nome e o CNPJ; como ele recebe fica para você preencher em Cadastros › Fornecedores.']);
+    else if (s === 'conferir' && c.orgao) faixas.push(['ok', 'Bate com o jeito certo de cobrar', 'O Ecad não é fornecedor do cadastro, por isso o Regem pergunta antes de lançar.']);
+    else if (s === 'conferir') faixas.push(['ok', 'Quem recebe confere com o cadastro', 'Veio pelo arquivo do banco: lançar pede o PIN de aprovação.']);
+    else if (s === 'vencida') faixas.push(['crit', 'Venceu em ' + br(c.venc) + ' e não tem baixa', c.aviso ? 'Tem aviso de corte. Está no alto do "O que paga primeiro".' : 'Se já foi paga, dê baixa.']);
+    else if (s === 'comprovante') faixas.push(temExtrato() && c.extrato ? ['ok', 'Achei o pagamento no extrato', 'Um toque em "Dar baixa pelo extrato" fecha a conta.'] : ['info', 'Esperando o comprovante', 'Alguém tocou "Já paguei" ' + c.jaPaguei + '. A conta parou de avisar. Falta a prova: o pagamento no extrato ou o PIN.']);
+    else if (s === 'paga') faixas.push(['ok', 'Paga em ' + br(c.pago.dia), c.pago.txt]);
+    h += '<div class="g-sec">' + faixas.map(function (x) { return '<div class="aviso-faixa ' + x[0] + '"><b>' + esc(x[1]) + '</b><span>' + esc(x[2]) + '</span></div>'; }).join('') + '<p>' + chips(c).replace(/<\/span><span/g, '</span> <span') + '</p></div>';
+    if (c.motivos) h += '<div class="g-sec"><h3>Por que segurei</h3><ul class="lista-pontos">' + c.motivos.map(function (x) { return '<li>' + esc(x) + '</li>'; }).join('') + '</ul></div>';
+    h += quemRecebe(c);
+    var conta = [['Valor', reais(c.v)], ['Vencimento', br(c.venc) + '<small>' + faltam(c.venc) + '</small>'], ['Categoria', esc(c.catTxt || c.cat)], ['Loja', esc(c.loja)]];
+    if (c.bol && c.bol.banco) conta.push(['Linha digitável', '<span class="linha-dig">' + linhaBanc(c.bol.banco, c.v) + '</span><small>Os dígitos conferem, e o valor e o vencimento saíram do código.</small>']);
+    else if (c.bol && c.bol.tipo === 'arrec') conta.push(['Código da conta', '<span class="linha-dig">' + linhaArrec(c.v) + '</span><small>Conta de consumo: os dígitos conferem.</small>']);
+    else if (c.bol && c.bol.tipo === 'pix') conta.push(['Código', 'Nenhum<small>Não é boleto: é um pedido de Pix.</small>']);
+    h += '<div class="g-sec"><h3>A conta</h3>' + kvp(conta) + '</div>';
+    if (c.orgao === 'ecad') {
+      var t = tetoEcad(c.loja);
+      h += '<div class="g-sec"><h3>A conta do Ecad</h3>' + kvp([['Área com som', AREA[c.loja] + ' m²<small>Do cadastro da loja</small>'], ['Tempo de música', esc(FAIXA.meio[1])], ['Valor da UDA', reais(UDA) + '<small>Vale até dezembro de 2026</small>'], ['A conta dá até', reais(t) + '<small>' + AREA[c.loja] + ' m² × 0,045 UDA × ' + reais(UDA) + ', antes do desconto da região</small>'], ['O boleto', reais(c.v) + (c.v > t ? '<small>Acima da conta</small>' : '<small>Abaixo da conta</small>')]]) + '<p class="dica">A conta é do Regulamento de Arrecadação do Ecad <span class="ref">AE-10</span>. O desconto da região vai até 60%, conforme o estado e o tamanho da cidade.</p></div>';
+    }
+    if (c.aviso) h += '<div class="g-sec"><h3>Aviso de corte</h3>' + kvp([['Aviso de', br(c.aviso.de) + '<small>Recebido em ' + br(c.aviso.recebido) + ', pela foto do gerente</small>'], ['Corte possível a partir de', br(c.aviso.corte) + '<small>Pelo menos 15 dias depois do aviso, e nunca começando em feriado nem de sexta a domingo</small>'], ['Último dia seguro para pagar', br(c.aviso.seguro) + '<small>' + faltam(c.aviso.seguro) + '</small>']]) + '<p class="dica">Os 15 dias são da ANEEL <span class="ref">AE-238</span>; os dias em que o corte não começa, da Lei 14.015 <span class="ref">AE-239</span>. A folga do último dia seguro é proposta.</p></div>';
+    if (s === 'comprovante') {
+      var ext = temExtrato() && c.extrato ? kvp([['No extrato', esc(c.extrato.desc)], ['Dia', br(c.extrato.dia)], ['Valor', reais(c.extrato.v) + '<small>Igual ao da conta</small>']]) : '<p>' + (temExtrato() ? 'Ainda não achei no extrato, que foi importado até 21/12. Procuro de novo quando o próximo entrar.' : 'Não há extrato importado em Banco e repasses. A baixa fica com o PIN.') + '</p>';
+      h += '<div class="g-sec"><h3>O pagamento</h3><p>"Já paguei" ' + esc(c.jaPaguei) + '.</p>' + ext + '</div>';
+    }
+    h += '<div class="g-sec"><h3>De onde veio</h3><p>' + esc(c.origemTxt) + '.</p>' + (c.origem === 'foto' || c.origem === 'mensagem' ? '<div class="acoes-l"><button type="button" class="bt-a peq" data-toast="A ' + (c.origem === 'foto' ? 'foto' : 'mensagem') + ' abre aqui, e a abertura fica anotada.">Ver ' + (c.origem === 'foto' ? 'a foto' : 'a mensagem') + '</button></div>' : '') + '</div>';
+    var hist = [esc(c.origemTxt) + '.'];
+    if (s === 'segurada') hist.push('Segurada pelo Regem na hora: ' + (c.motivos.length === 1 ? 'um motivo' : c.motivos.length + ' motivos') + '. ' + (c.loja === 'Loja Norte' && c.origem === 'foto' ? 'O presidente foi avisado.' : 'Aviso ao presidente pelo Mister.'));
+    if (c.base === 'lancada' || c.base === 'comprovante' || c.base === 'paga') hist.push(c.origem === 'digitada' ? 'Avisos de vencimento ligados.' : 'Lançada ' + (/sozinha/.test(c.origemTxt) ? 'sozinha, pela D-AG-62, com "Desfazer"' : 'com o PIN de aprovação') + '. Avisos de vencimento ligados.');
+    if (c.aviso) hist.push('Aviso de corte lido em ' + br(c.aviso.recebido) + '. Aviso obrigatório ao presidente e ao gerente da loja.');
+    if (c.jaPaguei) hist.push('"Já paguei" ' + c.jaPaguei + '.');
+    if (s === 'paga') hist.push('Baixa em ' + br(c.pago.dia) + '. ' + c.pago.txt);
+    h += '<div class="g-sec"><h3>O que aconteceu</h3><ul class="lista-pontos">' + hist.map(function (x) { return '<li>' + x + '</li>'; }).join('') + '</ul></div>';
+    $('gc-corpo').innerHTML = h;
+
+    var bt = function (resp, rot, cls) { return '<button type="button" class="bt-a' + (cls ? ' ' + cls : '') + '" data-abre="dlg-acao" data-resp="' + resp + '" data-alvo="' + c.id + '">' + rot + '</button>'; };
+    var pe = '';
+    if (ger()) {
+      if (s === 'segurada') pe = '<button type="button" class="bt-a pri" data-fecha data-toast="Avisei o presidente, com o motivo. Só ele libera.">Avisar o presidente</button>';
+      else if (s === 'conferir') pe = bt('lancar', 'Lançar com o PIN', 'pri');
+      pe += '<button type="button" class="bt-a" data-fecha>Fechar</button>';
+    } else if (s === 'segurada') {
+      var tel = c.forn ? F[c.forn].tel : null;
+      pe = bt('descartar', c.orgao ? 'Descartar: é golpe' : 'Descartar', c.orgao ? 'crit' : '') + (tel ? '<button type="button" class="bt-a" data-toast="Ligue no ' + tel + ', o número do cadastro.">Ligar: ' + tel + '</button>' : '') + bt('liberar', 'Liberar e lançar', c.orgao ? '' : 'pri');
+    } else if (s === 'conferir') {
+      pe = bt('descartar', 'Descartar') + bt('lancar', c.novo ? 'Cadastrar e lançar' : 'Lançar', 'pri');
+    } else if (s === 'vencida' || s === 'vencelogo' || s === 'lancada') {
+      pe = bt('desfazerl', 'Desfazer o lançamento') + bt('baixapin', 'Dar baixa', 'pri');
+    } else if (s === 'comprovante') {
+      pe = bt('desfazerjp', 'Desfazer o "já paguei"') + (temExtrato() && c.extrato ? bt('baixapin', 'Dar baixa com o PIN') + bt('baixaext', 'Dar baixa pelo extrato', 'pri') : bt('baixapin', 'Dar baixa com o PIN', 'pri'));
+    } else if (s === 'paga') {
+      pe = bt('desfazerb', 'Desfazer a baixa') + '<button type="button" class="bt-a" data-fecha>Fechar</button>';
+    }
+    $('gc-pe').innerHTML = pe;
+  }
+
+  /* ── o diálogo de cada ação ── */
+  var PIN = '<div class="frase">A sua frase: <b>"pão na chapa às seis"</b><small>Se esta não for a sua frase, não digite o PIN.</small></div><label class="campo" for="da-pin">Seu PIN de aprovação</label><input class="inp pin-inp" id="da-pin" inputmode="numeric" maxlength="8" autocomplete="off"><p class="erro-pin" hidden>O PIN não confere. Restam 4 tentativas.</p><p class="dica">No protótipo: 000000 mostra o erro; qualquer outro de 6 a 8 números vale.</p>';
+  function lista(L) { return '<ul class="lista-pontos">' + L.map(function (x) { return '<li>' + x + '</li>'; }).join('') + '</ul>'; }
+  function montarAcao(origem) {
+    var r = origem.dataset.resp, id = origem.dataset.alvo, c = C.filter(function (x) { return x.id === id; })[0], e = E.filter(function (x) { return x.id === id; })[0];
+    var t = '', corpo = '', ok = '', cab = c ? '<p><b>' + esc(c.quem) + '</b> · ' + esc(c.loja) + ' · ' + reais(c.v) + '</p>' : '';
+    var voltar = '<button type="button" class="bt-a" data-fecha>Voltar</button>';
+    if (r === 'lancar') {
+      t = c.novo ? 'Cadastrar o fornecedor e lançar?' : 'Lançar nas contas a pagar?';
+      corpo = cab + lista(['Entra em Contas a pagar, com o vencimento ' + br(c.venc) + '.', 'O Mister avisa 3 dias antes, 1 dia antes e no dia.', c.novo ? 'O fornecedor entra no cadastro com o nome e o CNPJ deste boleto. Como ele recebe, você preenche em Cadastros › Fornecedores.' : 'Lançar não paga: quem paga é você, no aplicativo do banco.']) +
+        '<label class="campo" for="da-cat">Categoria</label><select class="inp" id="da-cat"><option' + (c.cat === 'Fornecedor' ? ' selected' : '') + '>Fornecedor</option><option' + (c.catTxt === 'Gás' ? ' selected' : '') + '>Gás</option><option' + (c.cat === 'Taxa' ? ' selected' : '') + '>Taxa</option><option>Outra</option></select>' + PIN;
+      ok = '<button type="button" class="bt-a pri" data-pin-ok data-feito="Lançada. Os avisos de vencimento estão ligados.">' + (c.novo ? 'Cadastrar e lançar' : 'Lançar') + '</button>';
+    } else if (r === 'liberar') {
+      t = 'Liberar a conta segurada?';
+      var tel = c.forn ? F[c.forn].tel : null;
+      corpo = cab + '<div class="aviso-faixa crit"><b>Por que ela está segurada</b><span>' + esc(c.motivos[0]) + '</span></div>' +
+        lista(['O "sim" vale só para este boleto. O cadastro ' + (c.forn ? 'do fornecedor continua como está: para mudar a conta dele, é em Cadastros › Fornecedores.' : 'não muda.'), 'Lançar não paga: quem paga é você, no aplicativo do banco.']) +
+        '<label class="marca-caixa" for="da-liguei"><input type="checkbox" class="marca-obrig" id="da-liguei"><span>' + (tel ? 'Liguei para o fornecedor no ' + tel + ', o número do cadastro, e ele confirmou este boleto' : 'Conferi esta cobrança pelo caminho oficial de quem cobra, e ela é de verdade') + '</span></label>' +
+        '<label class="campo" for="da-motivo">O motivo</label><textarea class="inp motivo" id="da-motivo" data-min="10" maxlength="255" placeholder="Ex.: o Jorge disse que este mês o boleto saiu pela financeira deles"></textarea><p class="dica">Fica anotado na conta, com o seu nome e a hora.</p>' + PIN;
+      ok = '<button type="button" class="bt-a pri" data-pin-ok data-feito="Liberada e lançada. O cadastro do fornecedor não mudou.">Liberar e lançar</button>';
+    } else if (r === 'baixaext') {
+      t = 'Dar baixa pelo extrato?';
+      corpo = cab + kvp([['No extrato', esc(c.extrato.desc)], ['Dia', br(c.extrato.dia)], ['Valor', reais(c.extrato.v)]]) + '<p class="dica">O valor e o dia batem com a conta. A linha do extrato fica guardada como a prova da baixa. Se não for este pagamento, volte e use "Dar baixa com o PIN".</p>';
+      ok = '<button type="button" class="bt-a pri" data-faz data-feito="Baixa feita pelo extrato.">Dar a baixa</button>';
+    } else if (r === 'baixapin') {
+      t = 'Dar baixa com o PIN';
+      corpo = cab + '<p>' + (temExtrato() ? 'Não achei este pagamento no extrato, que foi importado até 21/12.' : 'Não há extrato importado em Banco e repasses.') + ' Com o PIN, você declara que pagou.</p>' +
+        '<label class="campo" for="da-dia">Pago em</label><input class="inp" type="date" id="da-dia" value="' + HOJE + '" max="' + HOJE + '">' +
+        '<div class="acoes-l"><button type="button" class="bt-a peq" data-toast="Abre a câmera ou o arquivo para a foto do comprovante.">Juntar a foto do comprovante (opcional)</button></div>' + PIN;
+      ok = '<button type="button" class="bt-a pri" data-pin-ok data-feito="Baixa feita. Quando o extrato chegar, o Regem confere o pagamento.">Dar a baixa</button>';
+    } else if (r === 'desfazerl') {
+      t = 'Desfazer o lançamento?';
+      corpo = cab + '<p>A conta sai da lista e para de avisar. Fica no histórico, com o seu nome. Use quando foi lançada por engano ou em dobro.</p>' + (c.corta ? '<div class="aviso-faixa warn"><b>Esta conta corta a loja</b><span>Se ela ainda não foi paga, o Mister volta a perguntar por ela no mês.</span></div>' : '');
+      ok = '<button type="button" class="bt-a crit" data-faz data-feito="Lançamento desfeito. A conta saiu da lista.">Desfazer</button>';
+    } else if (r === 'desfazerjp') {
+      t = 'Desfazer o "já paguei"?';
+      corpo = cab + '<p>A conta volta a avisar no vencimento, e a busca no extrato para.</p>';
+      ok = '<button type="button" class="bt-a crit" data-faz data-feito="Desfeito. A conta voltou a avisar.">Desfazer</button>';
+    } else if (r === 'desfazerb') {
+      t = 'Desfazer a baixa?';
+      corpo = cab + '<p>A conta volta para a lista, com o vencimento de ' + br(c.venc) + ', e o fluxo de caixa volta a contar com ela. Use quando a baixa foi dada por engano.</p>';
+      ok = '<button type="button" class="bt-a crit" data-faz data-feito="Baixa desfeita. A conta voltou para a lista.">Desfazer a baixa</button>';
+    } else if (r === 'descartar') {
+      t = 'Descartar esta cobrança?';
+      corpo = cab + '<p>Ela sai da lista e não vira conta. Fica guardada, com o motivo, para o caso de a mesma cobrança aparecer de novo.</p><label class="campo" for="da-por">Por quê</label><select class="inp" id="da-por"><option>É golpe</option><option>Já foi paga por outro caminho</option><option>Não é desta empresa</option><option>Chegou repetida</option></select>' +
+        (c.origem === 'mensagem' || /gerente/.test(c.origemTxt) ? '<p class="dica">Quem mandou fica sabendo que foi descartada, e por quê.</p>' : '');
+      ok = '<button type="button" class="bt-a crit" data-faz data-feito="Descartada. Ela fica guardada com o motivo.">Descartar</button>';
+    } else if (r === 'naovem') {
+      t = 'Tirar ' + (e.nome === 'Luz' ? 'a luz' : 'a ' + e.nome.toLowerCase()) + ' da ' + e.loja + ' das contas de todo mês?';
+      corpo = '<p>O Regem para de perguntar por ela. Use quando a loja trocou de empresa ou cancelou o serviço.</p><p class="dica">Se for só débito automático, ela continua na lista: a conta ainda chega, e o débito precisa aparecer no extrato.</p>';
+      ok = '<button type="button" class="bt-a crit" data-faz data-feito="Tirada das contas de todo mês.">Tirar da lista</button>';
+    }
+    $('da-t').textContent = t;
+    $('da-corpo').innerHTML = corpo;
+    $('da-bts').innerHTML = voltar + ok;
+  }
+
+  /* ── gaveta e diálogo: a pilha, e o Esc fecha só o de cima ── */
+  var pilha = [];
+  function abrir(id, origem) {
+    var el = $(id), n = pilha.length, fundo = document.createElement('div');
+    if (id === 'gav-conta') abrirConta(origem.dataset.alvo, origem);
+    if (id === 'dlg-acao') montarAcao(origem);
+    if (id === 'dlg-quem') {
+      var g = origem.dataset.alvo === 'gas';
+      $('dq-t').textContent = g ? 'Mudar: Gás Bom Fogo' : 'Incluir quem cobra';
+      $('dq-nome').value = g ? 'Gás Bom Fogo' : ''; $('dq-banco').value = g ? '341' : ''; $('dq-nunca').value = g ? 'Nunca cobra por Pix' : ''; $('dq-fonte').value = g ? 'Combinado com o vendedor' : '';
+    }
+    el.querySelectorAll('.pin-inp').forEach(function (i) { i.value = ''; });
+    el.querySelectorAll('.erro-pin').forEach(function (x) { x.hidden = true; });
+    el.querySelectorAll('[data-pin-ok]').forEach(function (b) { b.disabled = true; });
+    fundo.className = 'ov-fundo'; fundo.style.zIndex = String(40 + n * 10); el.style.zIndex = String(41 + n * 10);
+    document.body.appendChild(fundo); el.hidden = false; pilha.push({ el: el, fundo: fundo, origem: origem }); fundo.addEventListener('click', fechar);
+    var foco = el.querySelector('textarea, input, select, [data-fecha]'); if (foco) foco.focus();
+  }
+  function fechar() { var t = pilha.pop(); if (!t) return; t.el.hidden = true; t.fundo.remove(); if (t.origem && document.body.contains(t.origem)) t.origem.focus(); }
+  document.addEventListener('keydown', function (e) { if (e.key === 'Escape' && pilha.length) { e.preventDefault(); fechar(); } });
+  var toastEl = document.createElement('div'); toastEl.id = 'toast'; toastEl.setAttribute('role', 'status'); toastEl.hidden = true; document.body.appendChild(toastEl);
+  function toast(t) { toastEl.textContent = t; toastEl.hidden = false; clearTimeout(toast.t); toast.t = setTimeout(function () { toastEl.hidden = true; }, 2800); }
+
+  /* O PIN: o botão só fica pronto com 6 a 8 números, o motivo quando há, e a marca de "liguei" quando há. */
+  function conferirPin(caixa) {
+    var pin = caixa.querySelector('.pin-inp:not([hidden])'), ok = caixa.querySelector('[data-pin-ok]');
+    var vis = function (el) { return el.getClientRects().length > 0; };
+    caixa.querySelectorAll('.pin-inp').forEach(function (p) { if (vis(p)) pin = p; });
+    caixa.querySelectorAll('[data-pin-ok]').forEach(function (b) { if (vis(b)) ok = b; });
+    if (!pin || !ok) return;
+    pin.value = pin.value.replace(/\D/g, '').slice(0, 8);
+    var motivosOk = Array.prototype.every.call(caixa.querySelectorAll('.motivo'), function (m) { return !vis(m) || m.value.trim().length >= Number(m.dataset.min || 1); });
+    var marcasOk = Array.prototype.every.call(caixa.querySelectorAll('.marca-obrig'), function (m) { return !vis(m) || m.checked; });
+    ok.disabled = !(pin.value.length >= 6 && motivosOk && marcasOk);
+  }
+  function caixaDe(el) { return el.closest('.ov-dialogo, .gaveta [data-mostra]') || el.closest('.gaveta'); }
+  document.addEventListener('input', function (e) { var c = caixaDe(e.target); if (c) conferirPin(c); });
+  document.addEventListener('change', function (e) { var c = caixaDe(e.target); if (c) conferirPin(c); });
+
+  function aplicar() {
+    document.querySelectorAll('[data-grupo]').forEach(function (b) { if (b.classList.contains('ir')) return; b.setAttribute('aria-pressed', String(estado[b.dataset.grupo] === b.dataset.valor)); });
+    document.querySelectorAll('[data-mostra]').forEach(function (el) { el.hidden = !el.getAttribute('data-mostra').trim().split(/\s+/).every(function (c) { var i = c.indexOf(':'); return c.slice(i + 1).split('|').indexOf(estado[c.slice(0, i)]) !== -1; }); });
+    if (ger()) f.loja = '';
+    renderLista();
+  }
+  document.querySelectorAll('[data-padrao]').forEach(function (b) { estado[b.dataset.grupo] = b.dataset.valor; });
+  var h = location.hash.slice(1); if (h && document.querySelector('.aba[data-valor="' + h + '"]')) estado.vista = h;
+  document.addEventListener('click', function (e) {
+    var a = e.target.closest ? e.target : null; if (!a) return; var x;
+    if ((x = a.closest('[data-pin-ok]')) && !x.disabled) {
+      var caixa = caixaDe(x), pin = null;
+      caixa.querySelectorAll('.pin-inp').forEach(function (p) { if (p.getClientRects().length) pin = p; });
+      if (pin && pin.value === '000000') { var er = pin.parentElement.querySelector('.erro-pin'); if (er) er.hidden = false; pin.value = ''; x.disabled = true; pin.focus(); return; }
+      toast(x.dataset.feito);
+      if (x.dataset.vai) {
+        caixa.querySelectorAll('.pin-inp').forEach(function (p) { p.value = ''; });
+        caixa.querySelectorAll('.marca-obrig').forEach(function (m) { m.checked = false; });
+        x.disabled = true;
+        estado['fornecedor-passo'] = x.dataset.vai; aplicar();
+      } else { while (pilha.length) fechar(); }
+      return;
+    }
+    if ((x = a.closest('[data-faz]'))) { toast(x.dataset.feito); while (pilha.length) fechar(); return; }
+    if ((x = a.closest('[data-sit]'))) { f.sit = x.dataset.sit; renderLista(); document.querySelector('[data-sit="' + f.sit + '"]').focus(); return; }
+    if (a.closest('#contas-limpa')) { f = { sit: 'todas', txt: '', cat: '', loja: '' }; $('contas-txt').value = ''; $('contas-cat').value = ''; $('contas-loja').value = ''; renderLista(); return; }
+    if ((x = a.closest('[data-abre]')) && !x.disabled) { abrir(x.dataset.abre, x); return; }
+    if ((x = a.closest('[data-toast]')) && !x.disabled) toast(x.dataset.toast);
+    if ((x = a.closest('[data-fecha]')) && !x.disabled) fechar();
+    if ((x = a.closest('[data-grupo][data-valor]'))) {
+      while (pilha.length) fechar();
+      estado[x.dataset.grupo] = x.dataset.valor;
+      aplicar();
+      if (x.dataset.grupo === 'vista') { if (history.replaceState) history.replaceState(null, '', '#' + x.dataset.valor); window.scrollTo(0, 0); }
+    }
+  });
+  $('contas-txt').addEventListener('input', function (e) { f.txt = e.target.value; renderLista(); });
+  $('contas-cat').addEventListener('change', function (e) { f.cat = e.target.value; renderLista(); });
+  $('contas-loja').addEventListener('change', function (e) { f.loja = e.target.value; renderLista(); });
+  aplicar();
+  window.__prototipo = {
+    situacoes: C.reduce(function (o, c) { o[c.id] = sit(c); return o; }, {}),
+    tetoEcad: { centro: reais(tetoEcad('Loja Centro')), norte: reais(tetoEcad('Loja Norte')) },
+    pix80: mais('2026-12-21', 80)
+  };
+})();
+</script>
+</body>
+</html>
