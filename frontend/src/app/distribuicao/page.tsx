@@ -14,6 +14,7 @@ import { UsoDoAtendente } from '@/components/distribuicao/uso-do-atendente';
 import { AvisosNoConsole } from '@/components/distribuicao/avisos-no-console';
 import { DependenciasNoConsole } from '@/components/distribuicao/dependencias-no-console';
 import { VigiaCodigoNoConsole } from '@/components/distribuicao/vigia-codigo-no-console';
+import { RegrasPorCidadeNoConsole } from '@/components/distribuicao/regras-por-cidade-no-console';
 import { EsocialNoConsole } from '@/components/esocial/esocial-no-console';
 import { PontoOficialNoConsole } from '@/components/distribuicao/ponto-oficial-no-console';
 import { discoMedido } from '@/lib/servidor-local';
@@ -170,10 +171,12 @@ function infraBadges(l: any) {
 export default function DistHome() {
   const router = useRouter();
   const [me, setMe] = useState<any>(null);
-  const [aba, setAba] = useState<'frota' | 'telemetria' | 'licencas' | 'atualizacoes' | 'integracoes' | 'dependencias' | 'mister' | 'atendente' | 'vigia' | 'avisos' | 'esocial' | 'ponto' | 'auditoria' | 'usuarios'>('frota');
+  const [aba, setAba] = useState<'frota' | 'telemetria' | 'licencas' | 'atualizacoes' | 'integracoes' | 'dependencias' | 'mister' | 'atendente' | 'vigia' | 'regras' | 'avisos' | 'esocial' | 'ponto' | 'auditoria' | 'usuarios'>('frota');
   const [pedidosInteg, setPedidosInteg] = useState<any[] | null>(null);
   // Os achados do vigia de código que pedem atenção (o número ao lado da aba; a aba atualiza ao decidir).
   const [vigiaAtencao, setVigiaAtencao] = useState(0);
+  // As regras por cidade que passaram de 180 dias sem conferência (o número ao lado da aba).
+  const [regrasAConferir, setRegrasAConferir] = useState(0);
   // Filtros da aba Integrações (escala: muitos clientes) — por loja/CNPJ, canal e status.
   const [buscaInteg, setBuscaInteg] = useState('');
   const [fCanal, setFCanal] = useState('todos');
@@ -230,6 +233,10 @@ export default function DistHome() {
       distApi
         .vigiaCodigo()
         .then((r: any) => setVigiaAtencao(r && !r.semMigration ? Number(r.contagens?.atencao ?? 0) : 0))
+        .catch(() => {});
+      distApi
+        .regrasPorCidade({ situacao: 'conferir_de_novo', busca: '' })
+        .then((r: any) => setRegrasAConferir(r && !r.semMigration ? Number(r.contagens?.conferir_de_novo ?? 0) : 0))
         .catch(() => {});
     }
     if (perfil === 'diretoria') distApi.usuarios().then(setUsuarios).catch(() => {});
@@ -357,6 +364,8 @@ export default function DistHome() {
     ...(ehDiretoria ? [{ k: 'atendente', t: 'Atendente' }] : []),
     // O vigia de código (mig 572): os achados, as voltas e a chave dele — Diretoria e Técnico (a chave, só a Diretoria).
     ...(podeTelemetria ? [{ k: 'vigia', t: `Vigia de código${vigiaAtencao ? ` (${vigiaAtencao})` : ''}` }] : []),
+    // As regras por cidade dos Vencimentos (fase V3, mig 605): o prazo e a norma que a loja vê — Diretoria e Técnico.
+    ...(podeTelemetria ? [{ k: 'regras', t: `Regras por cidade${regrasAConferir ? ` (${regrasAConferir})` : ''}` }] : []),
     // Os avisos para o suporte da DMS (F1.4 parte B): Diretoria e Técnico.
     ...(podeTelemetria ? [{ k: 'avisos', t: 'Avisos' }] : []),
     // O envio da admissão ao eSocial (frente 2 da contratação, mig 585): só a Diretoria — o certificado da DMS assina tudo.
@@ -855,6 +864,7 @@ export default function DistHome() {
         )}
         {aba === 'dependencias' && podeTelemetria && <DependenciasNoConsole />}
         {aba === 'vigia' && podeTelemetria && <VigiaCodigoNoConsole ehDiretoria={ehDiretoria} aoContar={setVigiaAtencao} />}
+        {aba === 'regras' && podeTelemetria && <RegrasPorCidadeNoConsole aoContar={setRegrasAConferir} />}
         {aba === 'avisos' && podeTelemetria && <AvisosNoConsole />}
         {aba === 'esocial' && ehDiretoria && <EsocialNoConsole />}
         {aba === 'ponto' && podeTelemetria && <PontoOficialNoConsole />}

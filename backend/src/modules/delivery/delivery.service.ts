@@ -215,6 +215,7 @@ import {
 import { lerItensDaPerda } from '../vendas/itens-da-perda';
 import { ProducaoPedidoService } from '../producao-pedido/producao-pedido.service';
 import { CashbackService } from '../cashback/cashback.service';
+import { canalGanhaCashback } from '../cashback/canais-sem-cashback';
 import { FidelidadeService } from '../fidelidade/fidelidade.service';
 import { EdgeFlashSyncService } from '../sync/edge-flash-sync.service';
 import { CardapioWebService } from '../integracoes/cardapio-web/cardapio-web.service';
@@ -1581,8 +1582,11 @@ export class DeliveryService {
    * mesmo cliente de `clienteDa99PeloUid`, com o telefone escrito como aquele pedido gravou — é a chave do extrato dele);
    * sem pedido assim, o pedido não credita (um cliente sem telefone não teria como usar). A migration 546 passou o que
    * entrou no número virtual de 01/12 até aqui.
+   * O pedido do Anota AI e o do iFood não ganham o cashback do Regem (`canais-sem-cashback.ts`: a regra do dono de 21/12/2026 e o
+   * 0800 da central do iFood, ERR-1868) — nenhum telefone, nenhum crédito.
    */
   async telefoneDoCashback(tenantId: string, row: { id: string; canal?: string | null; raw?: unknown; clienteTelefone?: string | null }): Promise<string | null> {
+    if (!canalGanhaCashback(row.canal)) return null;
     if (String(row.canal ?? '') !== '99food' || !semCelularDa99(row.raw)) return row.clienteTelefone ?? null;
     const uid = String((row.raw as any)?.receive_address?.uid ?? '').trim();
     if (!uid) return null;
@@ -4427,7 +4431,8 @@ export class DeliveryService {
         cozinha.cartoes = [...new Set([...cozinha.cartoes, ...daOrigem.cartoes])];
       }
 
-      const cashback = (await this.cashback.ajustarPedidoAlterado(tx, tenantId, {
+      // O pedido do Anota AI e o do iFood não ganham o cashback do Regem (`canais-sem-cashback.ts`): a alteração também não credita.
+      const cashback = (!canalGanhaCashback(atual.canal) ? null : await this.cashback.ajustarPedidoAlterado(tx, tenantId, {
         pedidoId: id,
         alteracaoId: idAlteracao,
         total: Number(v.valores.total),
