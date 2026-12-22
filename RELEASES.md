@@ -22,6 +22,14 @@
 > inclusive o marcado "depois do `.exe` 1.30.21" — a loja que só atualiza pelo ícone não tem nada disto. O que entrar depois do
 > #1824 vai marcado "**depois do `.exe` 1.30.22**".
 
+- **Cozinha: cada KDS recebe só os pedidos do canal dele (21/12; sem migration) — depois do `.exe` 1.30.22; vale na nuvem com o
+  deploy do merge e, na loja, com o próximo `.zip`.** O canal da tela do KDS (balcão ou delivery, em "Telas de KDS") passa a
+  decidir para onde o pedido vai: o balcão, o salão, o totem e a retirada só nos KDS do balcão; a entrega só nos do delivery;
+  as estações por canal (pode marcar só o balcão); a troca retirada ↔ entrega leva os cartões aos KDS do canal novo; a ficha
+  da etapa sai só por um KDS armado do canal do cartão (a entrega não imprime mais na impressora do despacho do balcão). Na
+  loja quem roteia é o SERVIDOR da loja: sem o `.zip`, ele segue com a regra antiga. Não mexe no `sync-daemon.mjs` nem no
+  `edge/`: sem `.exe`.
+
 - **O Mister, o leitor de fotos e o atendente virtual contam o que gastam e param sozinhos (21/12; sem migration) — depois do `.exe`
   1.30.22; vale na nuvem com o deploy do merge e não muda nada no servidor da loja.** Param no limite do dia, na chamada repetida, na
   rajada de recusas e quando a DMS manda. Com o Mister parado, os avisos obrigatórios continuam no WhatsApp e o resto fica em Mister ›
@@ -70,6 +78,12 @@
   alíquota e ela desce à loja na `fiscal_config`; as colunas novas da `produto` e da `fiscal_config` entram no servidor da loja pela
   reconciliação do sync (sem mudar o daemon). **Pede o `.zip`** (a nota do servidor da loja é montada pelo código dele) **antes de
   01/03/2027**. Sem `.exe`. A migration é das duas pontas: na nuvem ANTES do merge; na loja, entra com o `.zip`.
+- **Vencimentos, fase V3: as regras por cidade no console e a loja vendo o prazo e a norma dela (21/12; mig 605, só nuvem) —
+  depois do `.exe` 1.30.22; vale na nuvem com o deploy do merge.** Aba nova "Regras por cidade" no console da distribuição (Diretoria
+  e Técnico) com 13 regras de começo (Brasil, Rio de Janeiro e São Paulo); a loja passa a ver o prazo, a norma e quando foi
+  conferida em "O que esta loja precisa ter", na gaveta do papel e ao guardar, com a folga sugerida pela regra e a próxima data ao
+  dar baixa. Nada roda no servidor da loja (a tela de Vencimentos é só da nuvem) e a tabela não tem empresa, então o sincronismo não
+  muda: **não pede `.zip` nem `.exe`**.
 - **Vencimentos, fase V1: os papéis da loja com o vencimento e o último dia seguro (21/12; mig 602, só nuvem) — depois do `.exe`
   1.30.22; vale na nuvem com o deploy do merge.** Item novo do menu "Vencimentos" (presidente e gerente): a lista dos papéis com
   as duas datas, guardar com a foto ou o PDF, "Estou resolvendo", "Já renovei" com o comprovante, o pedido de manutenção e "O que

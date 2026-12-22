@@ -8,11 +8,12 @@ import { Label } from '@/components/ui/label';
 import { texto2 } from '@/components/ui/lista';
 import { toast } from '@/lib/toast';
 import { apiVencimentos, type PapelDetalhe } from '@/lib/api-vencimentos';
-import { ACEITA_O_ARQUIVO, mensagemDoErro, somarDias, tamanhoDoArquivo } from './partes';
+import { ACEITA_O_ARQUIVO, dataCheia, mensagemDoErro, somarDias, tamanhoDoArquivo } from './partes';
 
 // VENCIMENTOS — "Já renovei" (VD-3): a baixa só fecha com o comprovante (a foto ou o PDF do papel novo) e a data nova, depois
 // de hoje. O servidor confere os dois de novo (o tipo do arquivo pelos bytes, até 10 MB) e cria o papel novo, que recomeça a
-// conta; o anterior vai para o histórico. O papel de saúde dá baixa só com a data (VD-9: o arquivo nunca entra).
+// conta; o anterior vai para o histórico. O papel de saúde dá baixa só com a data (VD-9: o arquivo nunca entra). A regra da
+// cidade (fase V3) PROPÕE a próxima data: a pessoa toca para usar — nada se preenche sozinho, porque vale a data do papel.
 
 const LIMITE = 10 * 1024 * 1024;
 
@@ -26,6 +27,7 @@ export function DialogoRenovar({ papel, aoFechar, aoRenovar }: { papel: PapelDet
   // A data nova vem depois de hoje — o "hoje" é o da loja, que o servidor mandou com o papel.
   const minimo = somarDias(papel.hoje, 1);
   const grande = !!arquivo && arquivo.size > LIMITE;
+  const proposta = papel.regra?.proxima && papel.regra.proxima >= minimo ? papel.regra.proxima : null;
   const pronto = !!venceEm && venceEm >= minimo && (saude || (!!arquivo && !grande));
 
   const darBaixa = async () => {
@@ -77,6 +79,16 @@ export function DialogoRenovar({ papel, aoFechar, aoRenovar }: { papel: PapelDet
           <Label htmlFor={idData}>Vence em</Label>
           <Input id={idData} type="date" min={minimo} value={venceEm} onChange={(e) => setVenceEm(e.target.value)} />
         </div>
+        {proposta && (
+          <div className="space-y-2 text-sm">
+            <p>
+              Pela regra ({papel.regra!.prazo} · {papel.regra!.onde}), a próxima data é <b className="font-mono">{dataCheia(proposta)}</b>. Vale a data escrita no papel novo.
+            </p>
+            <Button type="button" variant="outline" size="sm" disabled={venceEm === proposta} onClick={() => setVenceEm(proposta)}>
+              {venceEm === proposta ? 'Data usada' : 'Usar esta data'}
+            </Button>
+          </div>
+        )}
         <p className={`text-sm ${texto2}`}>
           {saude ? 'Papel de saúde não fica no Regem: a baixa é só com a data nova.' : 'Sem o papel, use "Estou resolvendo": o item continua contando.'}
         </p>

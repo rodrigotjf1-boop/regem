@@ -1,4 +1,4 @@
-// CLIENTE DA API DE VENCIMENTOS (fase V1; protótipo `mockups/regem-vencimentos.html`, VD-1 a VD-9; mig 602). Fica fora do
+// CLIENTE DA API DE VENCIMENTOS (fases V1 e V3; protótipo `mockups/regem-vencimentos.html`, VD-1 a VD-9; mig 602 e 605). Fica fora do
 // `api.ts` (arquivo de todos) e repete o essencial do `req` dele, como o da contratação: o cookie da nuvem ou o Bearer, a loja
 // em uso no `X-Unidade-Id`, a sessão expirada (401) que volta ao "Entrar", o 429 em português (ERR-514), o 413 do arquivo e o
 // erro com o `code` do servidor. Só nuvem (VD-8).
@@ -83,9 +83,25 @@ export type ListaDePapeis = {
 
 export type TipoDePapel = { tipo: string; nome: string; categoria: string; folga: number; soPresidente: boolean };
 
+/** A regra da cidade que está valendo para um papel (fase V3): só sugestão — a data que vale é a escrita no papel. */
+export type RegraDaCidade = {
+  /** "Rio de Janeiro, RJ", "SP (estado)" ou "Brasil". */
+  onde: string;
+  prazoTipo: 'meses' | 'dia_fixo' | 'ultimo_dia_util' | 'sem_validade' | 'texto';
+  prazo: string;
+  folga: number | null;
+  norma: string;
+  /** O endereço oficial da norma (só `https`). */
+  normaUrl: string | null;
+  observacao: string | null;
+  conferidaEm: string;
+  /** A próxima data que a regra propõe para o papel renovado hoje. */
+  proxima: string | null;
+};
+
 export type OpcoesDeVencimentos = {
   nivel: 'presidente' | 'gerente';
-  lojas: { id: string; nome: string; hoje: string }[];
+  lojas: { id: string; nome: string; hoje: string; cidade?: string | null; regras?: Record<string, RegraDaCidade> }[];
   tipos: TipoDePapel[];
   categorias: { id: string; nome: string }[];
   pessoas: { id: string; nome: string; unidadeId: string | null }[];
@@ -122,11 +138,27 @@ export type PapelDetalhe = {
   manutencaoPedida: boolean;
   substituidoEm: string | null;
   deOndeVemOPrazo: string;
+  regra?: RegraDaCidade | null;
+  /** Por que não há regra da cidade para este papel (sem cidade, sem regra, conferência vencida). */
+  semRegra?: string | null;
   historico: { id: string; venceEm: string | null; substituidoEm: string | null; temArquivo: boolean; apagado: boolean }[];
   trilha: { acao: string; frase: string; quem: string | null; em: string }[];
 };
 
-export type ItemQueAPrecisa = { tipo: string; nome: string; estado: 'guardado' | 'faltando' | 'nao_se_aplica' | null };
+export type ItemQueAPrecisa = {
+  tipo: string;
+  nome: string;
+  estado: 'guardado' | 'faltando' | 'nao_se_aplica' | null;
+  regra?: RegraDaCidade | null;
+  semRegra?: string | null;
+};
+
+export type OQueALojaPrecisa = {
+  loja: { id: string; nome: string; cidade?: string | null };
+  /** O Regem não sabe a cidade da loja: onde preencher. */
+  semCidade?: string | null;
+  itens: ItemQueAPrecisa[];
+};
 
 /** O corpo de guardar e de editar — só os campos que o servidor aceita (V158). */
 export type CamposDoPapel = Partial<{
@@ -168,7 +200,7 @@ export const apiVencimentos = {
   manutencao: (id: string) => pedir(`/vencimentos/${encodeURIComponent(id)}/manutencao`, { method: 'POST' }) as Promise<{ jaAberto: boolean }>,
   apagar: (id: string) => pedir(`/vencimentos/${encodeURIComponent(id)}`, { method: 'DELETE' }),
   arquivo: (id: string): Promise<Blob> => pedir(`/vencimentos/${encodeURIComponent(id)}/arquivo`, {}, true),
-  precisa: (unidadeId?: string): Promise<{ loja: { id: string; nome: string }; itens: ItemQueAPrecisa[] }> =>
+  precisa: (unidadeId?: string): Promise<OQueALojaPrecisa> =>
     pedir(`/vencimentos/precisa${unidadeId ? `?unidadeId=${encodeURIComponent(unidadeId)}` : ''}`),
   marcarPrecisa: (corpo: { unidadeId?: string; tipo: string; marca: 'faltando' | 'nao_se_aplica' | null }) =>
     pedir('/vencimentos/precisa', { method: 'POST', body: JSON.stringify(corpo) }) as Promise<{ tipo: string; estado: string | null }>,

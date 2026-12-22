@@ -36,7 +36,7 @@ const PRIMARIO = `${BOTAO} bg-amber-500 text-slate-950 hover:bg-amber-400`;
 const NEUTRO = `${BOTAO} border border-slate-600 text-slate-100 hover:bg-slate-800`;
 const CARTAO = 'rounded-xl border border-slate-800 bg-slate-900/40 p-4';
 
-const TIPOS: Record<string, string> = { mensagens: 'Mensagens', marketplaces: 'Marketplaces', pagamentos: 'Pagamentos', fiscal: 'Fiscal', ia: 'IA', plataforma: 'Plataforma' };
+const TIPOS: Record<string, string> = { mensagens: 'Mensagens', marketplaces: 'Marketplaces', pagamentos: 'Pagamentos', fiscal: 'Fiscal', ia: 'IA', plataforma: 'Plataforma', norma: 'Normas da loja' };
 const dataCurta = (iso: string | null) => (iso ? new Date(iso).toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }) : null);
 const filtroDe = (s: Situacao): Filtro => (s === 'nunca_lida' ? 'nao_verificada' : s);
 
@@ -357,6 +357,10 @@ function GavetaDaDependencia({ item, aoFechar, aoDecidir }: { item: Item; aoFech
             </>
           ) : item.id === 'ibpt' ? (
             <p className="text-slate-300">A tabela do IBPT é enviada pela DMS em Atualizações; a situação vem do banco, por estado com loja fiscal.</p>
+          ) : item.id === 'vencimentos-regras' ? (
+            <p className="text-slate-300">
+              Cada regra tem a norma dela e pede uma conferência a cada 180 dias, feita por uma pessoa na aba &quot;Regras por cidade&quot;, em &quot;Conferi a norma hoje&quot;. O Regem não abre essas páginas sozinho.
+            </p>
           ) : (
             <p className="text-slate-300">A vigilância automática ainda não cobre esta integração: confira a documentação dela à mão.</p>
           )}

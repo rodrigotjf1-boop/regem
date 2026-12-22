@@ -4,8 +4,8 @@ import { somarDias } from '../../common/data';
 // 21/12/2026 com as recomendadas, VD-1 a VD-9). Sem banco aqui: o serviço, a rota e o aviso do Mister leem daqui.
 //
 // Cada papel tem DUAS datas: a do papel (o vencimento) e o último dia seguro — o vencimento menos a folga do tipo, o tempo
-// que costuma levar para resolver. A folga sai da tabela da DMS abaixo (VD-5: constante no código na V1) e a loja muda a
-// dela no papel. Na V1 não há regra por cidade (VD-6): vale a data escrita no papel.
+// que costuma levar para resolver. A folga sai da tabela da DMS abaixo (VD-5) e a loja muda a dela no papel. A regra da
+// cidade (fase V3, `modules/vencimento-regras`) só SUGERE a folga e a próxima data: vale a data escrita no papel.
 
 export type Categoria = 'licenca' | 'seguranca' | 'higiene' | 'taxa' | 'contrato_seguro' | 'auto_infracao' | 'socio' | 'saude' | 'outro';
 
@@ -42,7 +42,7 @@ export interface TipoDePapel {
   categoria: Categoria;
   /** A folga que a DMS sugere, em dias (VD-5). [confirmar] cada uma com quem resolve na prática. */
   folga: number;
-  /** O nome em "O que esta loja precisa ter" — só os tipos que entram nessa lista. */
+  /** O nome em "O que esta loja precisa ter" — só os tipos que entram nessa lista. O prazo ao lado vem da regra da cidade. */
   precisa?: string;
 }
 
@@ -54,9 +54,9 @@ export const TIPOS_DE_PAPEL: readonly TipoDePapel[] = [
   { tipo: 'alvara', nome: 'Alvará de funcionamento', categoria: 'licenca', folga: 60, precisa: 'Alvará de funcionamento' },
   { tipo: 'avcb', nome: 'Licença dos bombeiros (AVCB)', categoria: 'licenca', folga: 90, precisa: 'Licença dos bombeiros' },
   { tipo: 'licenca_sanitaria', nome: 'Licença sanitária', categoria: 'licenca', folga: 60, precisa: 'Licença sanitária' },
-  { tipo: 'caixa_dagua', nome: "Limpeza da caixa-d'água", categoria: 'higiene', folga: 15, precisa: "Limpeza da caixa-d'água, a cada 6 meses" },
+  { tipo: 'caixa_dagua', nome: "Limpeza da caixa-d'água", categoria: 'higiene', folga: 15, precisa: "Limpeza da caixa-d'água" },
   { tipo: 'pragas', nome: 'Controle de pragas', categoria: 'higiene', folga: 15, precisa: 'Controle de pragas' },
-  { tipo: 'extintores', nome: 'Extintores', categoria: 'seguranca', folga: 30, precisa: 'Extintores, a cada 12 meses' },
+  { tipo: 'extintores', nome: 'Extintores', categoria: 'seguranca', folga: 30, precisa: 'Extintores' },
   { tipo: 'pmoc', nome: 'Plano do ar-condicionado (PMOC)', categoria: 'higiene', folga: 30, precisa: 'Plano do ar-condicionado (PMOC)' },
   { tipo: 'mesa_calcada', nome: 'Autorização de mesa na calçada', categoria: 'licenca', folga: 30, precisa: 'Autorização de mesa na calçada' },
   { tipo: 'ecad', nome: 'Música na loja (Ecad)', categoria: 'taxa', folga: 15, precisa: 'Música na loja (Ecad)' },
