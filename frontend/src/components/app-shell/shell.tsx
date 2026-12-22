@@ -116,7 +116,10 @@ const NAV: NavNode[] = [
     label: 'PDV · Balcão', icon: ShoppingCart,
     children: [
       { href: '/pdv', label: 'Balcão', icon: ShoppingCart, perm: 'pdv' },
-      { href: '/pdv/retirada', label: 'Retirada / Encomendas', icon: PackageCheck, perm: 'pedidos' },
+      // A mesma permissão das rotas do servidor (`/delivery/retirada`, entregar, receber, avisar pronto, cancelar: todas
+      // `@RequirePerm('delivery')`). Era `pedidos`: o operador com "Delivery" e sem "Pedidos · produção" não via o item, e o
+      // com "Pedidos · produção" e sem "Delivery" via uma lista sempre vazia (ERR-1884, 22/12/2026).
+      { href: '/pdv/retirada', label: 'Retirada / Encomendas', icon: PackageCheck, perm: 'delivery' },
       { href: '/mesas', label: 'Mesas e comandas', icon: ClipboardList, perm: 'mesas', modulo: 'mesas' },
       { href: '/cupons', label: 'Cupons', icon: ReceiptText, perm: 'cupons' },
     ],

@@ -27,9 +27,12 @@
   "Loja (perfil)" levava 403 na leitura dos produtos e o Balcão não abria ("Seu perfil de acesso não permite esta ação."):
   a lista, as categorias e o produto (`/produtos`) passam a aceitar `loja`, `pdv`, `mesas` ou `delivery` — o mesmo seletor
   da Mesa, do Garçom e do Novo pedido do Delivery —, e quem entra sem a `loja` e sem "Ver valores em R$" recebe o produto
-  sem o custo manual. **Até o `.zip`, na loja:** ligar "Loja (perfil)" no perfil Execução (Configurações › Acessos &
+  sem o custo manual. E o item **PDV · Balcão › Retirada / Encomendas** do menu (e a tela inicial) segue a MESMA
+  permissão das rotas do servidor, a `delivery` (pedia `pedidos`: o perfil com "Delivery" não via o item, e o com
+  "Pedidos · produção" sem "Delivery" via a lista sempre vazia); a tela diz "Não consegui ler os pedidos…" com o motivo
+  em vez de "Nenhum pedido". **Até o `.zip`, na loja:** ligar "Loja (perfil)" no perfil Execução (Configurações › Acessos &
   perfis) e recarregar o Balcão em 1 a 2 minutos (a sincronização desce o perfil e o guarda relê as permissões a cada
-  30 s) — e desligar depois do `.zip`.
+  30 s) — e desligar depois do `.zip`; a Retirada, pelo endereço `/pdv/retirada` (favorito), com "Delivery" no perfil.
 
 - **Delivery › WhatsApp: a busca acha o contato pelo nome e pelo número em todo o histórico, e a conversa mostra o áudio, o vídeo,
   o documento e a mensagem que a Meta não repassou (22/12; sem migration) — depois do `.exe` 1.30.22; vale na nuvem
