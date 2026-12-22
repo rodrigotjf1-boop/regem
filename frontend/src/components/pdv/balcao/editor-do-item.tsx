@@ -65,13 +65,13 @@ export function EditorDoItem({
       voltarPara="busca-balcao"
       rodape={
         <>
-          <div role="group" aria-label="Quantidade" className="mr-auto flex items-center rounded-md border border-border bg-card">
+          <div role="group" aria-label="Quantidade" className="mr-auto flex items-center rounded-md border border-input bg-card">
             <button type="button" onClick={() => setQtd((n) => Math.max(1, n - 1))} disabled={qtd <= 1} aria-label="Diminuir a quantidade" className={`${passo} disabled:opacity-30`}>
-              <Minus className="h-4 w-4" aria-hidden="true" />
+              <Minus className="h-5 w-5" aria-hidden="true" />
             </button>
-            <span className="w-8 text-center font-mono text-base font-bold" data-teste="qtd-editor">{qtd}</span>
+            <span className="w-9 text-center font-mono text-lg font-bold" data-teste="qtd-editor">{qtd}</span>
             <button type="button" onClick={() => setQtd((n) => Math.min(99, n + 1))} aria-label="Aumentar a quantidade" className={passo}>
-              <Plus className="h-4 w-4" aria-hidden="true" />
+              <Plus className="h-5 w-5" aria-hidden="true" />
             </button>
           </div>
           {editando && aoTirar && (
@@ -80,7 +80,7 @@ export function EditorDoItem({
               Tirar do pedido
             </Button>
           )}
-          <Button type="submit" form={form} disabled={falta}>
+          <Button type="submit" form={form} disabled={falta} className="text-base font-bold">
             {faltaTamanho ? 'Escolha o tamanho' : faltaEtapa ? `Escolha: ${faltaEtapa.nome}` : `${editando ? 'Salvar' : 'Adicionar'} · ${brl((base + extra) * qtd)}`}
           </Button>
         </>
@@ -89,7 +89,7 @@ export function EditorDoItem({
       <form id={form} onSubmit={confirmar}>
         {variacoes.length > 0 && (
           <div className="mb-4">
-            <p className="mb-2 font-display text-sm font-bold">Tamanho</p>
+            <p className="mb-2 font-display text-base font-bold">Tamanho</p>
             <div className="grid grid-cols-[repeat(auto-fill,minmax(min(100%,11rem),1fr))] gap-2">
               {variacoes.map((vr: any) => (
                 <button
@@ -97,7 +97,7 @@ export function EditorDoItem({
                   type="button"
                   aria-pressed={variacaoId === vr.id}
                   onClick={() => setVariacaoId(vr.id)}
-                  className={`flex min-h-11 w-full items-center justify-between gap-3 rounded-lg border p-2.5 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${variacaoId === vr.id ? 'border-primary bg-primary/15' : 'border-border'}`}
+                  className={`flex min-h-12 w-full items-center justify-between gap-3 rounded-lg border p-2.5 text-left text-base focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${variacaoId === vr.id ? 'border-primary bg-primary/15' : 'border-border'}`}
                 >
                   <span className="font-medium">{vr.nome}</span>
                   <span className="font-mono">{brl(Number(vr.precoVenda))}</span>
@@ -112,7 +112,7 @@ export function EditorDoItem({
         ))}
 
         <label className="mt-1 block">
-          <span className="mb-1 block text-xs font-semibold text-muted-foreground">Observação (opcional)</span>
+          <span className="mb-1 block text-sm font-semibold text-secondary-foreground">Observação (opcional)</span>
           <input
             type="text"
             value={obs}
@@ -121,7 +121,7 @@ export function EditorDoItem({
             placeholder="Ex.: sem sal, bem passado"
             // item simples aberto para editar: o cursor já nasce na observação
             data-foco-inicial={variacoes.length === 0 && complementos.length === 0 ? '' : undefined}
-            className="h-11 w-full rounded-md border border-input bg-card px-3 text-sm"
+            className="h-11 w-full rounded-md border border-input bg-card px-3 text-base"
           />
         </label>
       </form>

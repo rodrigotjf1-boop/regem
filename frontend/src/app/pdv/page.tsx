@@ -2,13 +2,13 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
-import { ListX, PauseCircle, Search, Users } from 'lucide-react';
+import { ListX, PauseCircle, Search, ShoppingBag, Users, Utensils } from 'lucide-react';
 import { api, getColaboradorDaSessao, getToken, getUnidadeAtual } from '@/lib/api';
 import { useSenhaSemSalvar } from '@/lib/use-senha-sem-salvar';
 import { dataHoraNaLoja, hojeNaLoja } from '@/lib/hoje-na-loja';
 import { rotuloSenha } from '@/lib/senha';
 import { textosDasEscolhas } from '@/lib/adicionais';
-import { SEM_CATEGORIA, buscarProdutos, categoriasDoBalcao, centavos, chaveDaCobranca, chaveDoItem, cobrancaSemVenda, conferirCobrancasDaVenda, erroDaCobrancaSemVenda, donoDoRecebimento, formaDaMaquininha, guardarRecebimentos, juntarCobrancasDoServidor, notasSugeridas, partesForaQuePedemGestor, partesSemMaquininhaParaConfirmar, planoDaMaquininha, planoDoRecebidoFora, recebimentosGuardados, resumoDaSemVenda, sessaoDaAba, vaiAMaquininha, valorDigitado, type CobrancaDaMaquininha, type RecebidoFora } from '@/lib/balcao';
+import { SEM_CATEGORIA, buscarProdutos, categoriasDoBalcao, centavos, chaveDaCobranca, chaveDoItem, cobrancaSemVenda, conferirCobrancasDaVenda, consumoDoPedido, erroDaCobrancaSemVenda, donoDoRecebimento, formaDaMaquininha, guardarRecebimentos, juntarCobrancasDoServidor, notasSugeridas, partesForaQuePedemGestor, partesSemMaquininhaParaConfirmar, planoDaMaquininha, planoDoRecebidoFora, recebimentosGuardados, resumoDaSemVenda, rotuloDoPedidoGuardado, sessaoDaAba, vaiAMaquininha, valorDigitado, type CobrancaDaMaquininha, type RecebidoFora } from '@/lib/balcao';
 import { toast } from '@/lib/toast';
 import { uuid } from '@/lib/uuid';
 import { centavosDaLinha, totalDaVenda } from '@/lib/total-da-venda';
@@ -28,6 +28,7 @@ import { DividirConta, type PagamentoDaVenda } from '@/components/pdv/balcao/div
 import { EditorDoItem, type EscolhaDoItem } from '@/components/pdv/balcao/editor-do-item';
 import { CartaoDoProduto, CartaoDoProdutoCarregando, gradeDeProdutos as classeDaGrade, tamanhoDoCartao, type TamanhoDoCartao } from '@/components/pdv/balcao/cartao-do-produto';
 import { LinhaDoPedido, type ItemDoPedido } from '@/components/pdv/balcao/linha-do-pedido';
+import { IconeDaForma } from '@/components/pdv/balcao/icone-da-forma';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 const brl = (n: number) =>
@@ -275,6 +276,10 @@ export default function PdvPage() {
   const valorRecebido = recebido === '' ? null : valorDigitado(recebido);
   const troco = valorRecebido == null ? 0 : (centavos(valorRecebido) - conta.totalCentavos) / 100;
   const mesaInformada = naMesa && mesasAtivo ? mesa.trim() : '';
+  // Onde o cliente come (mig 310): "Mesa" (comer aqui) ou "Viagem". O botão Mesa existe com ou sem o módulo "Mesas e
+  // comandas" (pedido do dono, 22/12/2026: "tem um botão de viagem, adicionar outro de mesa"); com o módulo, ele também pede
+  // o número. As duas marcas saem no alto da via da cozinha (`marcaDoConsumo` no servidor) e no cartão do KDS.
+  const consumo = consumoDoPedido({ naMesa, viagem });
 
   // O que impede de cobrar — antes de escolher a forma (vale também para "Dividir conta").
   const motivoBase = !caixa
@@ -499,7 +504,7 @@ export default function PdvPage() {
       pagamentos,
       taxaServicoPct: taxa ? 10 : 0,
       mesa: mesaInformada || undefined,
-      consumo: viagem ? 'viagem' : undefined,
+      consumo,
       idempotencyKey: fixo.chave,
       // O total que a tela mostrou no início do recebimento: separa o arredondamento da tela da mudança de PREÇO (FIN-R5-01).
       totalCentavosDaTela: fixo.totalCent,
@@ -512,7 +517,7 @@ export default function PdvPage() {
     // (`tefVinculados`); o antigo (servidor da loja ainda sem o pacote) ignora o campo — aí liga depois, como antes.
     let tefSolto = false;
     if (r?.comandaId && r?.tefVinculados == null) for (const id of tefPagIds) if (!(await vincularTef(id, r.comandaId))) tefSolto = true;
-    setComprovante({ ...r, mesaInformada, viagem, trocoInformado: ehDinheiro && pagamentos.length === 1 && troco > 0 ? troco : 0 });
+    setComprovante({ ...r, mesaInformada, consumo, trocoInformado: ehDinheiro && pagamentos.length === 1 && troco > 0 ? troco : 0 });
     setDividindo(false);
     limparPedido();
     if (tefSolto)
@@ -919,8 +924,12 @@ export default function PdvPage() {
     tap(primeiro);
   }
 
-  const pilula = (ligado: boolean) =>
-    `min-h-10 rounded-full border px-3 text-sm font-semibold focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${ligado ? 'border-primary bg-primary/15 text-foreground' : 'border-border bg-card text-muted-foreground hover:text-foreground'}`;
+  // As pílulas do Balcão (categorias, Mesa, Viagem, tamanho dos cartões): 44 px de altura e letra de 16 px, com o texto
+  // desligado no ink-2 (o cinza claro quase não se lia) — pedido do dono (22/12/2026): "os botões estão pequenos fazendo
+  // levar tempo no registro dos produtos". `letra` troca o tamanho SEM somar duas classes de tamanho na mesma peça: entre
+  // `text-sm` e `text-xs` o Tailwind decide pela ordem do CSS, não pela da classe (a pílula "text-xs" saía com 14 px).
+  const pilula = (ligado: boolean, letra: 'text-base' | 'text-sm' = 'text-base') =>
+    `min-h-11 rounded-full border px-3.5 ${letra} font-semibold focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${ligado ? 'border-primary bg-primary/15 text-foreground' : 'border-input bg-card text-secondary-foreground hover:text-foreground'}`;
   const gradeDeProdutos = classeDaGrade(tamanhoCartao);
 
   return (
@@ -929,6 +938,10 @@ export default function PdvPage() {
           cubra a faixa do terminal e o título (o botão some de 860 px para cima). */}
       <div className="h-10 min-[860px]:hidden" aria-hidden="true" />
       <TerminalGate>
+      {/* O tom do texto secundário do Balcão (`.app-light .pdv-balcao` em globals.css): o cinza do app (#7E90A2) dava 3,3:1
+          no branco; aqui ele fica #5B6B7B, como no painel do delivery. `contents` não muda o layout, e os diálogos (sem
+          portal) ficam dentro e herdam o mesmo tom. `npm run check:balcao` mede. */}
+      <div className="pdv-balcao contents">
       {/* Abaixo de lg a tela vira uma coluna só e rola inteira; de lg para cima são dois painéis,
           cada um com a sua rolagem (o `main` do Shell fill não rola). */}
       <div className="flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto lg:overflow-hidden">
@@ -948,7 +961,7 @@ export default function PdvPage() {
         {mesasAtivo && <AcertosSalao />}
         {erro && <p className="text-sm text-destructive">{erro}</p>}
 
-        <div className="grid grid-cols-1 gap-3 lg:min-h-0 lg:flex-1 lg:grid-cols-[minmax(0,1fr)_23.5rem] lg:grid-rows-[minmax(0,1fr)] xl:grid-cols-[minmax(0,1fr)_27.5rem]">
+        <div className="grid grid-cols-1 gap-3 lg:min-h-0 lg:flex-1 lg:grid-cols-[minmax(0,1fr)_23.5rem] lg:grid-rows-[minmax(0,1fr)] xl:grid-cols-[minmax(0,1fr)_27.5rem] 2xl:grid-cols-[minmax(0,1fr)_30rem]">
           {/* Cardápio */}
           <section aria-label="Cardápio" className="flex min-w-0 flex-col gap-2 lg:min-h-0">
             <label className="flex h-12 items-center gap-2 rounded-xl border border-input bg-card px-3 text-muted-foreground focus-within:border-ring focus-within:ring-2 focus-within:ring-ring/30">
@@ -965,7 +978,7 @@ export default function PdvPage() {
                 aria-label="Buscar produto por nome ou código; Enter adiciona o primeiro resultado"
                 className="h-full min-w-0 flex-1 bg-transparent text-base text-foreground outline-none placeholder:text-muted-foreground [&::-webkit-search-cancel-button]:hidden"
               />
-              <kbd className="rounded border border-border bg-secondary px-1.5 py-0.5 font-mono text-[11px] font-semibold">F2</kbd>
+              <kbd className="rounded border border-border bg-secondary px-1.5 py-0.5 font-mono text-xs font-semibold text-secondary-foreground">F2</kbd>
             </label>
             <div className="flex flex-wrap gap-1.5">
               {catsTop.map((c, i) => (
@@ -1002,7 +1015,7 @@ export default function PdvPage() {
                     aria-pressed={tamanhoCartao === t}
                     data-tamanho-cartao={t}
                     onClick={() => void mudarTamanho(t)}
-                    className={`${pilula(tamanhoCartao === t)} text-xs`}
+                    className={pilula(tamanhoCartao === t, 'text-sm')}
                   >
                     {t === 'grande' ? 'Cartões grandes' : 'Compactos'}
                   </button>
@@ -1015,7 +1028,7 @@ export default function PdvPage() {
                 onClick={() => setOrganizando((v) => !v)}
                 aria-pressed={organizando}
                 title="Reordene as categorias arrastando — a ordem é só sua (não muda o catálogo)."
-                className={`${pilula(organizando)} text-xs`}
+                className={pilula(organizando, 'text-sm')}
               >
                 {organizando ? '✓ Concluir' : '↕ Organizar'}
               </button>
@@ -1040,7 +1053,7 @@ export default function PdvPage() {
               )}
               {carregado && grupos.map((g) => g.itens.length > 0 && (
                 <section key={g.nome} className="space-y-2">
-                  <h3 className="font-display text-xs font-bold uppercase tracking-[.12em] text-muted-foreground">
+                  <h3 className="font-display text-sm font-bold uppercase tracking-[.1em] text-secondary-foreground">
                     {g.nome} <span className="font-mono font-normal">· {g.itens.length}</span>
                   </h3>
                   <div className={gradeDeProdutos}>
@@ -1060,49 +1073,57 @@ export default function PdvPage() {
           <Card id="pedido-balcao" aria-label="Pedido" className="flex min-w-0 flex-col gap-2 p-3 lg:min-h-0">
             <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
               <h2 className="font-display text-lg font-bold">Pedido</h2>
-              {mesasAtivo && (
-                <>
-                  <button
-                    type="button"
-                    aria-pressed={naMesa}
-                    onClick={() => { const liga = !naMesa; setNaMesa(liga); if (liga) { setViagem(false); setTimeout(() => mesaRef.current?.focus(), 0); } }}
-                    title="Com mesa, o pedido sai com o número da mesa no lugar da senha."
-                    className={`${pilula(naMesa)} !min-h-9 text-xs`}
-                  >
-                    Mesa
-                  </button>
-                  {naMesa && (
-                    <input
-                      ref={mesaRef}
-                      type="text"
-                      inputMode="numeric"
-                      maxLength={4}
-                      value={mesa}
-                      onChange={(e) => setMesa(e.target.value.replace(/\D/g, '').slice(0, 4))}
-                      placeholder="nº"
-                      aria-label="Número da mesa"
-                      className="h-9 w-12 rounded-md border border-input bg-card text-center font-mono text-base font-bold"
-                    />
-                  )}
-                </>
-              )}
-              <button
-                type="button"
-                aria-pressed={viagem}
-                onClick={() => { const liga = !viagem; setViagem(liga); if (liga) setNaMesa(false); }}
-                title="Para viagem: a cozinha vê a marca no cartão e no alto da via impressa."
-                className={`${pilula(viagem)} !min-h-9 text-xs`}
-              >
-                Viagem
-              </button>
-              <span className="ml-auto flex items-center gap-1">
-                <Button type="button" variant="outline" size="sm" className="h-9 px-2.5" onClick={emEspera} disabled={carrinho.length === 0 || enviando} title="Guardar este pedido e atender o próximo (F8)">
-                  <PauseCircle className="h-4 w-4" aria-hidden="true" />
+              {/* Onde o cliente come: Mesa (comer na loja) ou Viagem — um ou outro, ou nenhum. Com o módulo "Mesas e comandas",
+                  o Mesa também pede o número (ele sai no lugar da senha). */}
+              <div role="group" aria-label="Onde o cliente come" className="flex flex-wrap items-center gap-1.5">
+                <button
+                  type="button"
+                  aria-pressed={naMesa}
+                  data-teste="consumo-mesa"
+                  onClick={() => { const liga = !naMesa; setNaMesa(liga); if (liga) { setViagem(false); if (mesasAtivo) setTimeout(() => mesaRef.current?.focus(), 0); } }}
+                  title={
+                    mesasAtivo
+                      ? 'Comer na loja: o pedido sai com o número da mesa no lugar da senha, e a cozinha vê MESA no alto da via.'
+                      : 'Comer na loja: a cozinha vê MESA no cartão e no alto da via impressa.'
+                  }
+                  className={`${pilula(naMesa)} inline-flex items-center gap-1.5`}
+                >
+                  <Utensils className="h-5 w-5 flex-none" aria-hidden="true" />
+                  Mesa
+                </button>
+                {naMesa && mesasAtivo && (
+                  <input
+                    ref={mesaRef}
+                    type="text"
+                    inputMode="numeric"
+                    maxLength={4}
+                    value={mesa}
+                    onChange={(e) => setMesa(e.target.value.replace(/\D/g, '').slice(0, 4))}
+                    placeholder="nº"
+                    aria-label="Número da mesa"
+                    className="h-11 w-16 rounded-md border border-input bg-card text-center font-mono text-lg font-bold"
+                  />
+                )}
+                <button
+                  type="button"
+                  aria-pressed={viagem}
+                  data-teste="consumo-viagem"
+                  onClick={() => { const liga = !viagem; setViagem(liga); if (liga) setNaMesa(false); }}
+                  title="Para viagem: a cozinha vê a marca no cartão e no alto da via impressa."
+                  className={`${pilula(viagem)} inline-flex items-center gap-1.5`}
+                >
+                  <ShoppingBag className="h-5 w-5 flex-none" aria-hidden="true" />
+                  Viagem
+                </button>
+              </div>
+              <span className="ml-auto flex items-center gap-1.5">
+                <Button type="button" variant="outline" className="h-11 px-3 text-base font-semibold" onClick={emEspera} disabled={carrinho.length === 0 || enviando} title="Guardar este pedido e atender o próximo (F8)">
+                  <PauseCircle className="h-5 w-5" aria-hidden="true" />
                   Em espera
                 </Button>
                 {carrinho.length > 0 && (
-                  <Button type="button" variant="ghost" size="sm" className="h-9 w-9 px-0 text-destructive" onClick={() => setDescartando(true)} aria-label="Descartar o pedido" title="Descartar o pedido">
-                    <ListX className="h-5 w-5" aria-hidden="true" />
+                  <Button type="button" variant="ghost" className="h-11 w-11 px-0 text-destructive" onClick={() => setDescartando(true)} aria-label="Descartar o pedido" title="Descartar o pedido">
+                    <ListX className="h-6 w-6" aria-hidden="true" />
                   </Button>
                 )}
               </span>
@@ -1110,13 +1131,13 @@ export default function PdvPage() {
 
             {espera.length > 0 && (
               <div className="flex flex-wrap items-center gap-1.5" data-teste="em-espera">
-                <span className="text-xs text-muted-foreground">Em espera</span>
+                <span className="text-sm font-semibold text-secondary-foreground">Em espera</span>
                 {espera.map((p) => {
                   const t = totalDaVenda(p.carrinho.map((i) => ({ precoUnitario: i.preco, quantidade: i.qtd })), p.taxa ? 10 : 0).totalCentavos / 100;
                   const n = p.carrinho.reduce((s, i) => s + i.qtd, 0);
                   return (
-                    <button key={p.id} type="button" onClick={() => voltarAo(p)} disabled={enviando} title="Voltar para este pedido" className="min-h-9 rounded-full border border-border bg-card px-3 text-xs font-semibold hover:bg-secondary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
-                      {p.naMesa && p.mesa ? `Mesa ${p.mesa}` : p.viagem ? 'Viagem' : 'Balcão'} · {itensTxt(n)} · <span className="font-mono">{brl(t)}</span>
+                    <button key={p.id} type="button" onClick={() => voltarAo(p)} disabled={enviando} title="Voltar para este pedido" className="min-h-11 rounded-full border border-input bg-card px-3.5 text-sm font-semibold hover:bg-secondary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+                      {rotuloDoPedidoGuardado(p, mesasAtivo)} · {itensTxt(n)} · <span className="font-mono">{brl(t)}</span>
                     </button>
                   );
                 })}
@@ -1138,19 +1159,19 @@ export default function PdvPage() {
 
             <div className="shrink-0 space-y-2">
               <div className="flex flex-wrap items-center gap-x-4">
-                <label className="flex min-h-9 items-center gap-2 text-sm">
-                  <input type="checkbox" checked={taxa} onChange={(e) => setTaxa(e.target.checked)} className="h-4 w-4 accent-primary" />
+                <label className="flex min-h-11 items-center gap-2 text-base">
+                  <input type="checkbox" checked={taxa} onChange={(e) => setTaxa(e.target.checked)} className="h-5 w-5 accent-primary" />
                   Taxa de serviço 10% <span className="text-muted-foreground">(opcional)</span>
                 </label>
                 {carrinho.length > 0 && (
-                  <label className="flex min-h-9 items-center gap-2 text-sm" title="Atacado: o que passar do estoque vira encomenda para a data combinada.">
-                    <input type="checkbox" checked={encomendaAtiva} onChange={(e) => setEncomendaAtiva(e.target.checked)} className="h-4 w-4 accent-primary" />
+                  <label className="flex min-h-11 items-center gap-2 text-base" title="Atacado: o que passar do estoque vira encomenda para a data combinada.">
+                    <input type="checkbox" checked={encomendaAtiva} onChange={(e) => setEncomendaAtiva(e.target.checked)} className="h-5 w-5 accent-primary" />
                     Encomendar o que faltar
                   </label>
                 )}
               </div>
               {encomendaAtiva && carrinho.length > 0 && (
-                <div className="rounded-md border border-border bg-muted/40 p-2 text-xs">
+                <div className="rounded-md border border-border bg-muted/40 p-2 text-sm">
                   <label className="block">
                     <span className="text-muted-foreground">Data de entrega/retirada</span>
                     <input
@@ -1158,7 +1179,7 @@ export default function PdvPage() {
                       value={encomendaData}
                       min={hojeNaLoja()}
                       onChange={(e) => setEncomendaData(e.target.value)}
-                      className="mt-1 h-9 w-full rounded-md border border-input bg-card px-2 text-sm"
+                      className="mt-1 h-11 w-full rounded-md border border-input bg-card px-2 text-base"
                     />
                   </label>
                   {previewEnc && previewEnc.length > 0 ? (
@@ -1176,34 +1197,46 @@ export default function PdvPage() {
                   ) : previewEnc && previewEnc.length === 0 ? (
                     <p className="mt-2 text-muted-foreground">Estoque cobre tudo — nada a encomendar.</p>
                   ) : null}
-                  <p className="mt-2 text-[11px] text-muted-foreground">
+                  <p className="mt-2 text-sm text-muted-foreground">
                     O disponível sai no ato; o excedente vira ordem de produção para a data. Só vale para produtos de atacado com ficha técnica.
                   </p>
                 </div>
               )}
 
-              <div role="group" aria-label="Forma de pagamento" className="flex flex-wrap gap-1.5">
+              {/* As formas de pagamento (pedido do dono, 22/12/2026: "formas de pagamento, está muito pequeno para selecionar…
+                  pix dinheiro cartão ficar maior"): 56 px de altura, letra de 16 px em negrito e o ícone do tipo. A grade põe
+                  quantas couberem com 7 rem cada (3 na coluna do pedido, 2 no celular) — nada rola para o lado. */}
+              <div role="group" aria-label="Forma de pagamento" className="grid grid-cols-[repeat(auto-fill,minmax(min(100%,7rem),1fr))] gap-2">
                 {formas.map((f) => (
-                  <button key={f.id} type="button" aria-pressed={formaId === f.id} onClick={() => setFormaId(f.id)} className={`min-h-10 flex-[1_1_5rem] rounded-md border px-1.5 text-[13px] font-semibold leading-tight focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${formaId === f.id ? 'border-primary bg-primary/15 text-foreground' : 'border-border bg-card hover:bg-secondary'}`}>
-                    {f.nome}
+                  <button
+                    key={f.id}
+                    type="button"
+                    aria-pressed={formaId === f.id}
+                    data-forma={f.id}
+                    onClick={() => setFormaId(f.id)}
+                    className={`flex min-h-14 min-w-0 flex-col items-center justify-center gap-1 rounded-lg border-2 px-2 py-1.5 text-center text-base font-bold leading-tight focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${formaId === f.id ? 'border-primary bg-primary/15 text-foreground' : 'border-input bg-card hover:bg-secondary'}`}
+                  >
+                    <IconeDaForma tipo={f.tipo} />
+                    <span className="max-w-full break-words">{f.nome}</span>
                   </button>
                 ))}
-                {formas.length === 0 && <span className="text-xs text-muted-foreground">Cadastre formas em Financeiro.</span>}
+                {formas.length === 0 && <span className="col-span-full text-sm text-muted-foreground">Cadastre formas em Financeiro.</span>}
                 <button
                   type="button"
+                  data-forma="dividir"
                   onClick={() => (motivoBase ? toast.error(motivoBase) : setDividindo(true))}
-                  className="flex min-h-10 flex-[1_1_5rem] items-center justify-center gap-1.5 rounded-md border border-dashed border-border bg-card px-1.5 text-[13px] font-semibold leading-tight hover:bg-secondary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                  className="flex min-h-14 min-w-0 flex-col items-center justify-center gap-1 rounded-lg border-2 border-dashed border-input bg-card px-2 py-1.5 text-center text-base font-bold leading-tight hover:bg-secondary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                 >
-                  <Users className="h-4 w-4" aria-hidden="true" />
-                  Dividir conta
+                  <Users className="h-5 w-5 flex-none" aria-hidden="true" />
+                  <span className="max-w-full break-words">Dividir conta</span>
                 </button>
               </div>
 
               {ehDinheiro && carrinho.length > 0 && (
-                <div className="flex flex-wrap items-center gap-1.5">
-                  <InputMoeda ariaLabel="Valor recebido em dinheiro" value={recebido} onChange={setRecebido} placeholder="recebido" className="w-28" />
+                <div className="flex flex-wrap items-center gap-2">
+                  <InputMoeda ariaLabel="Valor recebido em dinheiro" value={recebido} onChange={setRecebido} placeholder="recebido" className="w-36" />
                   {notasSugeridas(Number(total.toFixed(2))).slice(0, 3).map((nota) => (
-                    <button key={nota} type="button" onClick={() => setRecebido(nota.toFixed(2))} className="min-h-10 rounded-full border border-border bg-card px-2 font-mono text-xs font-semibold hover:bg-secondary">
+                    <button key={nota} type="button" data-nota={nota} onClick={() => setRecebido(nota.toFixed(2))} className="min-h-12 rounded-full border border-input bg-card px-3 font-mono text-base font-bold hover:bg-secondary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
                       {brl(nota)}
                     </button>
                   ))}
@@ -1212,17 +1245,17 @@ export default function PdvPage() {
 
               <div className="flex items-stretch gap-3 border-t border-border pt-2">
                 <div className="flex flex-none flex-col justify-center">
-                  <span className="text-xs font-semibold text-muted-foreground">Total{carrinho.length > 0 ? ` · ${itensTxt(pecas)}` : ''}</span>
-                  <span className="font-mono text-2xl font-bold leading-none" data-teste="total">{brl(total)}</span>
+                  <span className="text-sm font-semibold text-secondary-foreground">Total{carrinho.length > 0 ? ` · ${itensTxt(pecas)}` : ''}</span>
+                  <span className="font-mono text-3xl font-bold leading-none" data-teste="total">{brl(total)}</span>
                   {ehDinheiro && valorRecebido != null && carrinho.length > 0 && (
-                    <span className="mt-1 text-xs font-semibold" aria-live="polite" data-teste="troco">
+                    <span className="mt-1 text-base font-semibold" aria-live="polite" data-teste="troco">
                       {troco < 0 ? <>Faltam <b className="font-mono text-destructive">{brl(-troco)}</b></> : <>Troco <b className="font-mono text-ok">{brl(troco)}</b></>}
                     </span>
                   )}
                 </div>
-                <Button type="button" size="lg" className={`h-auto min-h-12 min-w-0 flex-1 whitespace-normal px-3 text-center leading-tight ${motivo ? 'opacity-60' : ''}`} onClick={() => finalizar()} disabled={enviando} aria-disabled={!!motivo} data-teste="receber">
+                <Button type="button" size="lg" className={`h-auto min-h-14 min-w-0 flex-1 whitespace-normal px-3 text-center text-lg font-bold leading-tight ${motivo ? 'opacity-60' : ''}`} onClick={() => finalizar()} disabled={enviando} aria-disabled={!!motivo} data-teste="receber">
                   {enviando ? 'Finalizando…' : motivo || 'Receber'}
-                  <kbd className="rounded border border-current px-1 font-mono text-[10px] opacity-70">F9</kbd>
+                  <kbd className="rounded border border-current px-1 font-mono text-xs opacity-70">F9</kbd>
                 </Button>
               </div>
             </div>
@@ -1490,28 +1523,31 @@ export default function PdvPage() {
           <div className="text-center">
             {comprovante.senha != null ? (
               <div className="rounded-xl border border-primary/50 bg-primary/10 py-3">
-                <p className="text-xs uppercase tracking-wide text-muted-foreground">Senha</p>
+                <p className="text-sm uppercase tracking-wide text-muted-foreground">Senha</p>
                 <p className="font-mono text-4xl font-bold">{rotuloSenha(comprovante.senha, comprovante.senhaPrefixo)}</p>
               </div>
             ) : comprovante.mesaInformada ? (
               <div className="rounded-xl border border-primary/50 bg-primary/10 py-3">
-                <p className="text-xs uppercase tracking-wide text-muted-foreground">Mesa</p>
+                <p className="text-sm uppercase tracking-wide text-muted-foreground">Mesa</p>
                 <p className="font-mono text-4xl font-bold">{comprovante.mesaInformada}</p>
               </div>
             ) : null}
-            {comprovante.viagem && <p className="mt-2 text-sm font-bold uppercase tracking-wide">Para viagem</p>}
+            {comprovante.consumo === 'viagem' && <p className="mt-2 text-base font-bold uppercase tracking-wide">Para viagem</p>}
+            {comprovante.consumo === 'local' && !comprovante.mesaInformada && (
+              <p className="mt-2 text-base font-bold uppercase tracking-wide">Comer na loja · Mesa</p>
+            )}
             <p className="mt-3 font-mono text-3xl font-bold">{brl(comprovante.total)}</p>
             {comprovante.taxaServicoPct > 0 && (
-              <p className="mt-1 text-xs text-muted-foreground">inclui {comprovante.taxaServicoPct}% de serviço</p>
+              <p className="mt-1 text-sm text-muted-foreground">inclui {comprovante.taxaServicoPct}% de serviço</p>
             )}
             {comprovante.trocoInformado > 0 && (
-              <p className="mt-1 text-sm font-semibold">Troco <span className="font-mono text-ok">{brl(comprovante.trocoInformado)}</span></p>
+              <p className="mt-1 text-lg font-semibold">Troco <span className="font-mono text-ok">{brl(comprovante.trocoInformado)}</span></p>
             )}
             {comprovante.nfce && (
-              <p className="mt-2 text-xs text-muted-foreground">
+              <p className="mt-2 text-sm text-muted-foreground">
                 NFC-e {comprovante.nfce.numero} · {comprovante.nfce.status}
                 {comprovante.nfce.chave && (
-                  <span className="mt-0.5 block break-all font-mono text-[10px]">{comprovante.nfce.chave}</span>
+                  <span className="mt-0.5 block break-all font-mono text-xs">{comprovante.nfce.chave}</span>
                 )}
               </p>
             )}
@@ -1531,6 +1567,7 @@ export default function PdvPage() {
           </div>
         </Dialogo>
       )}
+      </div>
       </TerminalGate>
     </Shell>
   );

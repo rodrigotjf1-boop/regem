@@ -4,6 +4,7 @@ import { useId, useState } from 'react';
 import { Minus, Plus, X } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { InputMoeda } from '@/components/ui/input-moeda';
+import { IconeDaForma } from '@/components/pdv/balcao/icone-da-forma';
 import { Dialogo } from '@/components/ui/sobreposto';
 import { centavos, notasSugeridas, partesIguais, partesPorItem, valorDigitado } from '@/lib/balcao';
 
@@ -82,7 +83,7 @@ export function DividirConta({
     aoReceber(cobradas.map((p) => ({ forma: forma(p.formaId).nome, valor: p.valor, formaPagamentoId: p.formaId })));
   };
 
-  const campo = 'h-11 min-w-0 rounded-md border border-input bg-card px-2 text-sm';
+  const campo = 'h-12 min-w-0 rounded-md border border-input bg-card px-2 text-base';
   const seletor = (valor: string | undefined, onMudar: (fid: string) => void, rotulo: string) => (
     <select aria-label={rotulo} value={valor ?? ''} onChange={(e) => onMudar(e.target.value)} className={`${campo} flex-[1_1_9rem]`}>
       <option value="">Forma de pagamento…</option>
@@ -94,13 +95,13 @@ export function DividirConta({
     </select>
   );
   const pessoas = (valor: number, mudar: (v: number) => void, max: number) => (
-    <div role="group" aria-label="Quantas pessoas" className="flex items-center rounded-md border border-border bg-card">
+    <div role="group" aria-label="Quantas pessoas" className="flex items-center rounded-md border border-input bg-card">
       <button type="button" onClick={() => mudar(Math.max(2, valor - 1))} disabled={valor <= 2} aria-label="Menos uma pessoa" className="grid h-11 w-11 place-items-center rounded-md hover:bg-secondary disabled:opacity-30">
-        <Minus className="h-4 w-4" aria-hidden="true" />
+        <Minus className="h-5 w-5" aria-hidden="true" />
       </button>
-      <span className="w-8 text-center font-mono text-base font-bold" data-teste="pessoas">{valor}</span>
+      <span className="w-9 text-center font-mono text-lg font-bold" data-teste="pessoas">{valor}</span>
       <button type="button" onClick={() => mudar(Math.min(max, valor + 1))} disabled={valor >= max} aria-label="Mais uma pessoa" className="grid h-11 w-11 place-items-center rounded-md hover:bg-secondary disabled:opacity-30">
-        <Plus className="h-4 w-4" aria-hidden="true" />
+        <Plus className="h-5 w-5" aria-hidden="true" />
       </button>
     </div>
   );
@@ -130,7 +131,7 @@ export function DividirConta({
       <form id={id} onSubmit={receber} className="space-y-4">
         <div className="flex flex-wrap items-end justify-between gap-3">
           <div>
-            <p className="text-xs text-muted-foreground">Total a receber</p>
+            <p className="text-sm font-semibold text-secondary-foreground">Total a receber</p>
             <p className="font-mono text-3xl font-bold leading-tight">{brl(total)}</p>
           </div>
           <div role="group" aria-label="Como dividir" className="flex flex-wrap gap-1 rounded-lg border border-border bg-secondary p-1">
@@ -140,7 +141,7 @@ export function DividirConta({
                 type="button"
                 aria-pressed={modo === m}
                 onClick={() => setModo(m)}
-                className={`min-h-11 rounded-md border px-3 text-sm font-semibold focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${modo === m ? 'border-primary bg-primary/15 text-foreground' : 'border-transparent text-muted-foreground'}`}
+                className={`min-h-12 rounded-md border px-3 text-base font-semibold focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${modo === m ? 'border-primary bg-primary/15 text-foreground' : 'border-transparent text-secondary-foreground'}`}
               >
                 {rotulo}
               </button>
@@ -151,7 +152,7 @@ export function DividirConta({
         {modo === 'pessoas' && (
           <>
             <div className="flex flex-wrap items-center gap-3">
-              <span className="text-sm font-semibold">Quantas pessoas</span>
+              <span className="text-base font-semibold">Quantas pessoas</span>
               {pessoas(n, setN, 10)}
               <span className="text-sm text-muted-foreground">
                 {n} × <b className="font-mono text-foreground">{brl(partes[n - 1]?.valor ?? 0)}</b>
@@ -159,9 +160,10 @@ export function DividirConta({
               </span>
             </div>
             <div className="flex flex-wrap items-center gap-2">
-              <span className="text-sm font-semibold">Mesma forma para todos</span>
+              <span className="text-base font-semibold">Mesma forma para todos</span>
               {formas.map((f) => (
-                <button key={f.id} type="button" onClick={() => setFormaParte(Array(10).fill(f.id))} className="min-h-10 rounded-full border border-border bg-card px-3 text-sm font-semibold hover:bg-secondary">
+                <button key={f.id} type="button" onClick={() => setFormaParte(Array(10).fill(f.id))} className="inline-flex min-h-12 items-center gap-1.5 rounded-full border border-input bg-card px-3.5 text-base font-bold hover:bg-secondary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+                  <IconeDaForma tipo={f.tipo} />
                   {f.nome}
                 </button>
               ))}
@@ -172,25 +174,25 @@ export function DividirConta({
         {modo === 'itens' && (
           <>
             <div className="flex flex-wrap items-center gap-3">
-              <span className="text-sm font-semibold">Quantas pessoas</span>
+              <span className="text-base font-semibold">Quantas pessoas</span>
               {pessoas(np, setNp, 6)}
               <span className="text-sm text-muted-foreground">Toque em quem paga cada item. “Todos” divide o item por igual.</span>
             </div>
             <ul className="space-y-1.5">
               {itens.map((it) => {
                 const dono = donos[it.key] ?? null;
-                const marca = (p: number) => `min-h-10 min-w-10 rounded-md border px-2 text-sm font-semibold ${dono === p ? 'border-primary bg-primary/15 text-foreground' : 'border-transparent text-muted-foreground'}`;
+                const marca = (p: number) => `min-h-11 min-w-11 rounded-md border px-2 text-base font-semibold ${dono === p ? 'border-primary bg-primary/15 text-foreground' : 'border-transparent text-secondary-foreground'}`;
                 return (
                   <li key={it.key} className={linhaDaParte}>
-                    <span className="min-w-[9rem] flex-1 text-sm font-semibold">{it.rotulo}</span>
-                    <b className="font-mono text-sm">{brl(it.valor)}</b>
+                    <span className="min-w-[9rem] flex-1 text-base font-semibold">{it.rotulo}</span>
+                    <b className="font-mono text-base">{brl(it.valor)}</b>
                     <div role="group" aria-label={`Quem paga ${it.rotulo}`} className="flex flex-wrap gap-1 rounded-lg border border-border bg-secondary p-1">
                       {Array.from({ length: np }, (_, p) => (
                         <button key={p} type="button" aria-pressed={dono === p} onClick={() => setDonos((d) => ({ ...d, [it.key]: p }))} className={marca(p)}>
                           P{p + 1}
                         </button>
                       ))}
-                      <button type="button" aria-pressed={dono == null || dono >= np} onClick={() => setDonos((d) => ({ ...d, [it.key]: null }))} className={dono == null || dono >= np ? 'min-h-10 rounded-md border border-primary bg-primary/15 px-2 text-sm font-semibold' : 'min-h-10 rounded-md border border-transparent px-2 text-sm font-semibold text-muted-foreground'}>
+                      <button type="button" aria-pressed={dono == null || dono >= np} onClick={() => setDonos((d) => ({ ...d, [it.key]: null }))} className={dono == null || dono >= np ? 'min-h-11 rounded-md border border-primary bg-primary/15 px-2 text-base font-semibold' : 'min-h-11 rounded-md border border-transparent px-2 text-base font-semibold text-secondary-foreground'}>
                         Todos
                       </button>
                     </div>
@@ -209,15 +211,15 @@ export function DividirConta({
                   <InputMoeda ariaLabel={`Valor do pagamento ${i + 1}`} value={l.valor} onChange={(v) => setLinhas((s) => s.map((x, j) => (j === i ? { ...x, valor: v } : x)))} placeholder="0,00" className="w-36" />
                   {linhas.length > 1 && (
                     <button type="button" onClick={() => setLinhas((s) => s.filter((_, j) => j !== i))} aria-label={`Tirar o pagamento ${i + 1}`} className="grid h-11 w-11 place-items-center rounded-md border border-border text-destructive hover:bg-secondary">
-                      <X className="h-4 w-4" aria-hidden="true" />
+                      <X className="h-5 w-5" aria-hidden="true" />
                     </button>
                   )}
                 </li>
               ))
             : partes.map((p, i) => (
                 <li key={i} className={linhaDaParte}>
-                  <span className="w-20 text-sm font-semibold">{p.quem}</span>
-                  <b className="w-24 font-mono text-sm">{brl(p.valor)}</b>
+                  <span className="w-24 text-base font-semibold">{p.quem}</span>
+                  <b className="w-28 font-mono text-base">{brl(p.valor)}</b>
                   {p.valor > 0 ? (
                     seletor(p.formaId, (fid) => (modo === 'pessoas' ? setFormaParte : setFormaPessoa)((s) => Object.assign([...s], { [i]: fid })), `Forma de pagamento da pessoa ${i + 1}`)
                   ) : (
@@ -230,7 +232,7 @@ export function DividirConta({
         {modo === 'valor' && (
           <div className="flex flex-wrap gap-2">
             <Button type="button" variant="outline" onClick={() => setLinhas((s) => [...s, { formaId: formas[0]?.id ?? '', valor: totalC > soma ? ((totalC - soma) / 100).toFixed(2) : '' }])}>
-              <Plus className="h-4 w-4" aria-hidden="true" />
+              <Plus className="h-5 w-5" aria-hidden="true" />
               Pagamento
             </Button>
             <Button
@@ -252,17 +254,17 @@ export function DividirConta({
         {emDinheiro > 0 && (
           <div className="flex flex-wrap items-end gap-x-4 gap-y-2 rounded-lg border border-border bg-secondary p-3">
             <label className="block">
-              <span className="mb-1 block text-xs font-semibold">Recebido em dinheiro</span>
+              <span className="mb-1 block text-sm font-semibold">Recebido em dinheiro</span>
               <InputMoeda ariaLabel="Valor recebido em dinheiro" value={recebido} onChange={setRecebido} placeholder={brl(emDinheiro).replace('R$', '').trim()} className="w-40" />
             </label>
             <div className="flex flex-wrap gap-1.5">
               {notasSugeridas(emDinheiro).map((nota) => (
-                <button key={nota} type="button" onClick={() => setRecebido(nota.toFixed(2))} className="min-h-11 rounded-full border border-border bg-card px-3 font-mono text-sm font-semibold hover:bg-secondary">
+                <button key={nota} type="button" onClick={() => setRecebido(nota.toFixed(2))} className="min-h-12 rounded-full border border-input bg-card px-3 font-mono text-base font-bold hover:bg-secondary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
                   {brl(nota)}
                 </button>
               ))}
             </div>
-            <p className="w-full text-sm font-semibold" aria-live="polite" data-teste="troco-divisao">
+            <p className="w-full text-base font-semibold" aria-live="polite" data-teste="troco-divisao">
               {emDinheiro !== total && <>Parte em dinheiro <b className="font-mono">{brl(emDinheiro)}</b> · </>}
               {rec == null ? 'informe o recebido para ver o troco.' : centavos(rec) < centavos(emDinheiro) ? <>faltam <b className="font-mono text-destructive">{brl(emDinheiro - rec)}</b></> : <>troco <b className="font-mono text-ok">{brl(rec - emDinheiro)}</b></>}
             </p>
