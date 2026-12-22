@@ -1,11 +1,13 @@
-import { Inject, Injectable, Logger } from '@nestjs/common';
+import { Inject, Injectable, Logger, Optional } from '@nestjs/common';
 import { Cron } from '@nestjs/schedule';
 import { sql } from 'drizzle-orm';
 import { DRIZZLE, DrizzleDB } from '../../db/drizzle.module';
 import { ehServidorLocal } from '../../common/modo';
 import { hojeISO } from '../../common/data';
 import { somarDias } from '../perfil-cliente/calendario-regra';
-import { ClienteDmsId, ClienteIntegracao, ErroPorta } from '../../dms/integracao-dms';
+import { ClienteDmsId, ClienteIntegracao, ErroPorta, type CodigoDoPedido, type PedidoPorta, type QuemPediu, type RespostaPorta } from '../../dms/integracao-dms';
+import { AgentesService } from '../agentes/agentes.service';
+import { AGENTE_MISTER } from '../agentes/agentes.regras';
 import {
   ConfigPulso,
   DIAS_DE_BOLETIM,
@@ -34,6 +36,8 @@ import {
 //  • clima — uma vez por dia, depois da foto do Pulso (06:30): 16 dias de cada município, e a chuva prevista na véspera.
 // Cada rotina reserva a vez no banco (`pulso_estado`) antes de chamar: duas réplicas não repetem a leitura (V98), e o
 // relógio de cadência longa não recomeça a cada deploy (V104). Falha vira `erro` no estado e linha no log, nunca exceção.
+// Quem pediu a quem (fase 4 dos agentes): cada pedido ao Pulso leva o ator (`regem/mister`: o que se lê aqui serve ao clima,
+// aos eventos e ao boletim do Mister) e o rastro, e vai ao hub como pedido de uma ROTINA — sem loja, sem o conteúdo.
 
 type Buscar = typeof fetch;
 
@@ -42,10 +46,30 @@ export class PulsoService {
   private readonly log = new Logger(PulsoService.name);
   private cliente: { chave: string; porta: ClienteIntegracao } | null = null;
 
-  constructor(@Inject(DRIZZLE) private readonly db: DrizzleDB) {}
+  constructor(
+    @Inject(DRIZZLE) private readonly db: DrizzleDB,
+    @Optional() private readonly agentes?: AgentesService,
+  ) {}
 
   private rows(r: any): any[] {
     return r?.rows ?? r ?? [];
+  }
+
+  /**
+   * Um pedido ao Pulso, com o ator e o rastro, contado ao hub como rotina do Mister. `fora`: a resposta que não é pedido de
+   * verdade (o boletim do dia que ainda não saiu) não entra no registro. A resposta e o erro passam intactos.
+   */
+  private pedirAoPulso(
+    porta: ClienteIntegracao,
+    pedido: CodigoDoPedido,
+    metodo: string,
+    caminho: string,
+    opcoes: PedidoPorta,
+    fora?: (r: RespostaPorta) => boolean,
+  ): Promise<RespostaPorta> {
+    const fazer = (quemPediu: QuemPediu) => porta.pedir(metodo, caminho, { ...opcoes, quemPediu });
+    if (!this.agentes) return fazer({});
+    return this.agentes.pedirAOutro({ destino: 'pulso', pedido, agente: AGENTE_MISTER, comecou: 'rotina', statusDe: (r) => r.status, problemaDe: (r) => r.problema || null, fora }, fazer);
   }
 
   /** O cliente da porta (guardado enquanto a configuração não muda). */
@@ -130,7 +154,7 @@ export class PulsoService {
       let mudou = false;
       for (let atras = 0; atras < DIAS_DO_BOLETIM_RECONFERIDOS; atras++) {
         const dia = somarDias(hoje, -atras);
-        const r = await porta.pedir('GET', '/ramo/boletim', { consulta: { ramo: RAMO_DO_REGEM, data: dia } });
+        const r = await this.pedirAoPulso(porta, 'pulso.boletim', 'GET', '/ramo/boletim', { consulta: { ramo: RAMO_DO_REGEM, data: dia } }, (x) => x.status === 404);
         if (r.status === 404) continue; // o boletim desse dia não existe (o de hoje ainda não saiu): a próxima volta pega
         if (r.status !== 200) throw new ErroPorta(r.status, r.problema || 'resposta-inesperada');
         const boletim = lerBoletimDaPorta(r.corpo);
@@ -166,7 +190,7 @@ export class PulsoService {
       let versao = Number(vez.versao);
       let gravados = 0;
       for (let pagina = 0; pagina < PAGINAS_POR_VOLTA; pagina += 1) {
-        const r = await porta.pedir('GET', '/eventos/mudancas', { consulta: { desde_versao: versao, limite: LIMITE_POR_PAGINA } });
+        const r = await this.pedirAoPulso(porta, 'pulso.eventos', 'GET', '/eventos/mudancas', { consulta: { desde_versao: versao, limite: LIMITE_POR_PAGINA } });
         if (r.status !== 200) throw new ErroPorta(r.status, r.problema || 'resposta-inesperada');
         const lido = lerMudancas(r.corpo);
         if (lido.proximaVersao === null) throw new ErroPorta(r.status, 'sem-proxima-versao');
@@ -222,7 +246,7 @@ export class PulsoService {
          where id = 1 and (interesses_hash is distinct from ${resumo} or interesses_em is null or interesses_em < now() - interval '7 days')
         returning id`));
       if (!vez) return false;
-      const r = await this.porta(cfg, buscar).pedir('PUT', '/interesses', { corpo });
+      const r = await this.pedirAoPulso(this.porta(cfg, buscar), 'pulso.interesses', 'PUT', '/interesses', { corpo });
       if (r.status !== 200) {
         // Falhou: o próximo dia tenta de novo (o resumo volta a vazio).
         await this.db.execute(sql`update pulso_estado set interesses_hash = null where id = 1`);
@@ -254,7 +278,7 @@ export class PulsoService {
       const pausa = buscar ? 0 : pausaEntreMunicipios(municipios.length);
       for (const municipio of municipios) {
         if (pausa) await new Promise((r) => setTimeout(r, pausa));
-        const r = await porta.pedir('GET', '/clima', { consulta: { municipio, de: hoje, ate } });
+        const r = await this.pedirAoPulso(porta, 'pulso.clima', 'GET', '/clima', { consulta: { municipio, de: hoje, ate } });
         if (r.status !== 200) {
           await this.anotarErro(`clima ${municipio}`, new ErroPorta(r.status, r.problema || 'resposta-inesperada'));
           continue;

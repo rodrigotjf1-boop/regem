@@ -1,9 +1,13 @@
 import {
+  atorDaChamada,
+  ehProduto,
   origemDoDestino,
+  pedidoDeUmaIda,
   resultadoDoAviso,
   type AvisoRegistrado,
   type ChamadaRegistrada,
   type CredencialChamada,
+  type PedidoRegistrado,
   type ResultadoChamada,
 } from '../../dms/integracao-dms';
 
@@ -148,6 +152,40 @@ export function montarChamada(
   if (Number.isInteger(o.status) && o.status >= 100 && o.status <= 599) registro.status_http = o.status;
   registro.duracao_ms = Math.min(3_600_000, Math.max(0, Math.round(o.agora - c.inicio)));
   return registro;
+}
+
+// ───────────────────────────── quem pediu a quem: o pedido que chega (fase 4) ─────────────────────────────
+
+/**
+ * O pedido que um agente de OUTRO produto da DMS fez ao Regem pela API de integração (fase 4 dos agentes; pacote 0.17.0),
+ * contado do lado de quem recebeu, com o rastro que veio. Só quando quem chamou é um produto da DMS (pelo token, nunca por
+ * um campo) e disse o agente no cabeçalho `DMS-Ator` — o ator de um produto com o token de outro não vale (`divergente`).
+ * O aplicativo de parceiro e a chamada sem ator não viram pedido (continuam no registro das chamadas). Nulo: não conta.
+ */
+export function pedidoRecebido(
+  c: ChamadaAtual,
+  o: { ator: unknown; rastro: unknown; metodo: string | undefined; status: number; terminou: boolean; agora: number },
+): { pedido: PedidoRegistrado | null; divergente: boolean } {
+  const produto = ehProduto(c.aplicativo) && c.aplicativo !== 'regem' ? c.aplicativo : null;
+  if (!produto) return { pedido: null, divergente: false };
+  const veio = atorDaChamada({ ator: o.ator, rastro: o.rastro }, produto);
+  if (!veio.ator) return { pedido: null, divergente: veio.divergente };
+  const metodo = String(o.metodo ?? 'GET').toUpperCase();
+  const pedido = pedidoDeUmaIda({
+    rastro: veio.rastro,
+    ator: { produto: veio.ator.produto, agente: veio.ator.agente },
+    destino: 'regem',
+    pedido: metodo === 'GET' || metodo === 'HEAD' ? 'porta.ler' : 'porta.gravar',
+    comecou: veio.ator.pessoa ? 'pessoa' : 'rotina',
+    inicio: c.inicio,
+    fim: o.agora,
+    status: o.terminou && Number.isInteger(o.status) ? o.status : null,
+    problema: c.problema ?? null,
+    loja: c.conta ?? null,
+    lojaNome: c.contaNome ?? null,
+    conta: 'destino',
+  });
+  return { pedido, divergente: false };
 }
 
 // ───────────────────────────── o registro de cada aviso (F3, parte D) ─────────────────────────────
