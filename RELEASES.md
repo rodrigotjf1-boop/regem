@@ -22,6 +22,14 @@
 > inclusive o marcado "depois do `.exe` 1.30.21" — a loja que só atualiza pelo ícone não tem nada disto. O que entrar depois do
 > #1824 vai marcado "**depois do `.exe` 1.30.22**".
 
+- **Cozinha: cada KDS recebe só os pedidos do canal dele (21/12; sem migration) — depois do `.exe` 1.30.22; vale na nuvem com o
+  deploy do merge e, na loja, com o próximo `.zip`.** O canal da tela do KDS (balcão ou delivery, em "Telas de KDS") passa a
+  decidir para onde o pedido vai: o balcão, o salão, o totem e a retirada só nos KDS do balcão; a entrega só nos do delivery;
+  as estações por canal (pode marcar só o balcão); a troca retirada ↔ entrega leva os cartões aos KDS do canal novo; a ficha
+  da etapa sai só por um KDS armado do canal do cartão (a entrega não imprime mais na impressora do despacho do balcão). Na
+  loja quem roteia é o SERVIDOR da loja: sem o `.zip`, ele segue com a regra antiga. Não mexe no `sync-daemon.mjs` nem no
+  `edge/`: sem `.exe`.
+
 - **A API na linha 11 do NestJS, com o Express 5 (21/12; sem migration) — depois do `.exe` 1.30.22; vale na nuvem com o deploy
   do merge e, na loja, com o próximo `.zip`.** Nada muda para quem usa. O pedido sem corpo continua chegando às rotas como `{}`
   (`backend/src/common/corpo-vazio.middleware.ts`) e a consulta com colchetes (`?a[b]=1`) continua sendo lida. Sem `.exe`.

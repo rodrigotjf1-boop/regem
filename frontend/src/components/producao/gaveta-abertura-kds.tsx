@@ -9,6 +9,7 @@ import {
   ROTULO_DO_CAMPO,
   ROTULO_DO_VALOR,
   camposDoTipo,
+  oQueOCanalRecebe,
   oQueOFiltroEsconde,
   resumoDaAbertura,
   soAsEscolhas,
@@ -30,7 +31,7 @@ export const tipoDaTela = (escopo: string | null) => TIPO_DA_TELA[escopo ?? 'pro
 
 // O que cada opção faz, com as palavras do ⚙ do KDS (só quando ajuda a decidir).
 const AJUDA: Partial<Record<CampoDaAbertura, string>> = {
-  canal: 'Os pedidos que a tela mostra ao abrir.',
+  canal: 'Os pedidos que este KDS recebe: só o balcão (com o salão, o totem e a retirada), só as entregas, ou tudo.',
   etapa: 'A etapa que fica escolhida no topo da tela.',
   ver: 'Um cartão por pedido, ou um cartão por item, somado.',
   itensIguais: 'No cartão, itens iguais um embaixo do outro ou somados numa linha.',
@@ -109,6 +110,7 @@ export function GavetaAberturaKds({
   const pendentes = mudadas.length;
   const semEscolha = campos.filter((c) => escolhas[c] === undefined);
   const resumo = resumoDaAbertura(tela.escopo, { ...escolhas, em: '', por: null });
+  const recebe = oQueOCanalRecebe(escolhas);
   const esconde = oQueOFiltroEsconde(escolhas);
   const mudar = (c: CampoDaAbertura, v: string) => setEscolhas((e) => ({ ...e, [c]: v }));
 
@@ -220,11 +222,17 @@ export function GavetaAberturaKds({
                   />
                 ))}
               </div>
+              {b === BLOCOS[0] && recebe && (
+                <p className="rounded-md border-l-4 border-warn bg-warn/10 px-3 py-2 text-sm" role="note">
+                  Este KDS recebe <b>{recebe}</b>. O canal decide para onde o pedido vai: o produto marcado num KDS do balcão e num do delivery
+                  sai só no do canal do pedido, e o que nenhum KDS do canal marcou sai em papel. O que cada KDS marca fica no{' '}
+                  <b>Direcionamento do catálogo</b> (Configurações › Direcionamento do catálogo).
+                </p>
+              )}
               {b === BLOCOS[0] && esconde.length > 0 && (
                 <p className="rounded-md border-l-4 border-warn bg-warn/10 px-3 py-2 text-sm" role="note">
-                  Com estes filtros a tela não mostra {esconde.join(', ')}. O filtro <b>esconde</b>, não manda o pedido para outro KDS: os pedidos
-                  escondidos continuam na fila deste KDS, sem som. Para onde vai cada produto é o <b>Direcionamento do catálogo</b> (Configurações ›
-                  Direcionamento do catálogo).
+                  Com estes filtros a tela não mostra {esconde.join(', ')}. Estes filtros <b>escondem</b>, não mandam o pedido para outro KDS:
+                  os pedidos escondidos continuam na fila deste KDS, sem som.
                 </p>
               )}
             </section>

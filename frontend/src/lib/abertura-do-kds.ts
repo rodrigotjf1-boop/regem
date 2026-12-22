@@ -119,13 +119,22 @@ export function resumoDaAbertura(escopo: string | null | undefined, a: AberturaD
 }
 
 /**
- * Os canais que um filtro ESCONDE nesta configuração (para o aviso da gaveta): o filtro do KDS esconde, não manda o pedido
- * para outro KDS — quem decide o KDS de cada produto é o Direcionamento do catálogo.
+ * O que o CANAL deste KDS recebe (para o aviso da gaveta). Desde 21/12/2026 o canal decide para onde o pedido vai, não só o
+ * que a tela mostra — a régua do servidor (`backend/src/common/canal-do-kds.ts`): o balcão é tudo o que não é entrega (o
+ * salão, o totem e a retirada também). `null` = recebe os dois.
+ */
+export function oQueOCanalRecebe(a: AberturaEscolhida): string | null {
+  if (a.canal === 'balcao') return 'só os pedidos do balcão, do salão, do totem e da retirada';
+  if (a.canal === 'delivery') return 'só as entregas';
+  return null;
+}
+
+/**
+ * Os pedidos que os filtros de DENTRO do canal escondem (o delivery por tipo, o balcão por tipo) — para o aviso da gaveta.
+ * Esses filtros só escondem: não mandam o pedido para outro KDS.
  */
 export function oQueOFiltroEsconde(a: AberturaEscolhida): string[] {
   const r: string[] = [];
-  if (a.canal === 'balcao') r.push('o delivery');
-  if (a.canal === 'delivery') r.push('o balcão e o salão');
   if (a.canal !== 'balcao' && a.filtroDelivery && a.filtroDelivery !== 'todos')
     r.push(a.filtroDelivery === 'marketplace' ? 'os cardápios digitais' : 'os marketplaces');
   if (a.canal !== 'delivery' && a.filtroBalcao && a.filtroBalcao !== 'todos') r.push(`o balcão e o salão fora de "${ROTULO_DO_VALOR.filtroBalcao[a.filtroBalcao]}"`);
