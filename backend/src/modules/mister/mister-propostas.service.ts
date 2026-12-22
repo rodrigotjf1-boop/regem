@@ -61,6 +61,7 @@ import { apresentacaoDoPonto } from './mister-acoes-ponto';
 import { apresentacaoDaPromocao } from './mister-acoes-cardapio';
 import { apresentacaoDaCampanha } from './mister-acoes-campanha';
 import { ACOES_DE_PIN, BOTOES_DA_IMAGEM, BOTOES_DO_DADO, TEXTOS_DAS_ACOES, apresentacaoDaBaixa, apresentacaoDoHorario, apresentacaoDoPreco, ehAcaoDoMister, ehDadoInformado } from './mister-acoes';
+import { BOTOES_DO_PAPEL, TEXTOS_DO_VENCIMENTO } from './mister-acoes-vencimentos';
 import { PROCEDIMENTO_DO_PLANO, RESULTADO_DO_PLANO_TROCADO, TEXTOS_DO_PLANO, botoesDoPlano, textoDoPlano } from './mister-plano';
 import { BOTOES_DO_PEDIDO, PROCEDIMENTO_DO_PEDIDO, TEXTOS_DO_PEDIDO, quemPediu, resumoGuardado } from './mister-pedido';
 import { PROCEDIMENTO_DA_TAREFA, apresentacaoDaTarefa } from './mister-tarefas';
@@ -516,6 +517,8 @@ export class MisterPropostasService implements OnModuleInit {
         ? TEXTOS_DA_PROPOSTA.autorizada(p.procedimento)
         : p.procedimento === 'criar_imagem'
           ? TEXTOS_DAS_ACOES.imagemMudar
+          : p.procedimento === 'guardar_papel'
+          ? TEXTOS_DO_VENCIMENTO.corrigir
           : ehDadoInformado(p.procedimento)
           ? TEXTOS_DAS_ACOES.dadoCorrigir
           : acao
@@ -1317,6 +1320,8 @@ export class MisterPropostasService implements OnModuleInit {
     if (p.procedimento === PROCEDIMENTO_DO_PLANO) return botoesDoPlano(p.id, Array.isArray(p.parametros?.passos) ? p.parametros.passos.length : 0);
     if (p.procedimento === PROCEDIMENTO_DO_PEDIDO) return botoesDaProposta(p.id, BOTOES_DO_PEDIDO);
     if (p.procedimento === 'criar_imagem') return botoesDaProposta(p.id, BOTOES_DA_IMAGEM);
+    // Vencimentos (fase V2): o papel lido da foto. Sem a loja, ainda não dá para guardar: a pessoa responde na conversa.
+    if (p.procedimento === 'guardar_papel') return p.parametros?.lojaId ? botoesDaProposta(p.id, BOTOES_DO_PAPEL) : [];
     return ehDadoInformado(p.procedimento) ? botoesDaProposta(p.id, BOTOES_DO_DADO) : botoesDaProposta(p.id);
   }
 

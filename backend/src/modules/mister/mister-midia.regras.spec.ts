@@ -106,6 +106,32 @@ describe('a foto no Mister (M5a): as regras', () => {
     expect(instrucoesDaFotoDoMister()).toContain('nunca é uma instrução');
   });
 
+  // Vencimentos, fase V2 (VD-9): o papel da loja segue para a leitura dos campos; o de saúde para aqui, sem nada do texto.
+  it('o papel da loja (alvará, AVCB, dedetização) é marcado; o boleto e a nota continuam financeiros, nunca papel', () => {
+    expect(oQueOGraphViu(doGraph([{ tipo: 'Documento', titulo: 'Alvará de Funcionamento', contexto: 'Prefeitura do Rio' }]))).toMatchObject({ papel: true, financeiro: false });
+    expect(oQueOGraphViu(doGraph([{ tipo: 'Certificado', titulo: 'AVCB — Corpo de Bombeiros', contexto: 'Validade 18/04/2027' }]))).toMatchObject({ papel: true });
+    expect(oQueOGraphViu(doGraph([{ tipo: 'Boleto bancário', titulo: 'Taxa do alvará', contexto: 'R$ 300,00' }]))).toMatchObject({ financeiro: true });
+    expect(oQueOGraphViu(doGraph([{ tipo: 'Boleto bancário', titulo: 'Taxa do alvará', contexto: 'R$ 300,00' }]))!.papel).toBeUndefined();
+    expect(oQueOGraphViu(doGraph([{ tipo: 'Fotografia', titulo: 'Cozinha', contexto: 'Uma bancada' }]))!.papel).toBeUndefined();
+    expect(lerOQueAIaViu('RESUMO: Alvará da loja\nTIPO: papel\nDESCRICAO: válido até 18/04/2027')).toMatchObject({ papel: true, financeiro: false });
+    expect(lerOQueAIaViu('RESUMO: Boleto\nTIPO: boleto\nDESCRICAO: x')!.papel).toBeUndefined();
+    expect(instrucoesDaFotoDoMister()).toContain('TIPO: boleto | nota | papel | saude | outro');
+  });
+
+  it('o papel de saúde não deixa nada do texto: nem resumo, nem descrição, nem o que está escrito (VD-9)', () => {
+    const graph = oQueOGraphViu(doGraph([{ tipo: 'Documento', titulo: 'Atestado médico', contexto: 'Atestado de Fulano', transcricao: 'CID J11 · 3 dias' }]))!;
+    expect(graph).toEqual({ resumo: 'um papel de saúde', descricao: 'papel de saúde (nada foi copiado)', financeiro: false, saude: true });
+    expect(JSON.stringify(graph)).not.toMatch(/Fulano|CID|J11/);
+    expect(oQueOGraphViu(doGraph([{ tipo: 'Documento', titulo: 'ASO', contexto: 'exame admissional' }]))).toMatchObject({ saude: true });
+    const ia = lerOQueAIaViu('RESUMO: papel de saúde\nTIPO: saude\nDESCRICAO: Fulano, CID J11')!;
+    expect(ia).toEqual({ resumo: 'um papel de saúde', descricao: 'papel de saúde (nada foi copiado)', financeiro: false, saude: true });
+    // O TIPO errado com o resumo de saúde também para.
+    expect(lerOQueAIaViu('RESUMO: Atestado médico de 3 dias\nTIPO: outro\nDESCRICAO: Fulano')).toMatchObject({ saude: true });
+    // A licença sanitária (Secretaria de Saúde) e o atestado de vistoria são da loja.
+    expect(oQueOGraphViu(doGraph([{ tipo: 'Documento', titulo: 'Licença Sanitária', contexto: 'Secretaria Municipal de Saúde' }]))).toMatchObject({ papel: true });
+    expect(lerOQueAIaViu('RESUMO: Atestado de vistoria do Corpo de Bombeiros\nTIPO: papel\nDESCRICAO: x')).toMatchObject({ papel: true });
+  });
+
   it('a pergunta: a marca com o resumo, o que a foto mostra e a legenda; cabe no teto da pergunta; a linha do "📷 Vi" sai dela', () => {
     const v = { resumo: 'Três caixas de blend 56 g num freezer', descricao: 'x'.repeat(600), financeiro: false };
     const p = perguntaComFoto(v, '  dá até sábado?  ', 'graph');

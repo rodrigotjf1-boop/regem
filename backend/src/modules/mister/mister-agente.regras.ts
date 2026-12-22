@@ -125,6 +125,7 @@ COMO VOCÊ TRABALHA
 - Informar a validade de um item recebido com "não sei" (o aviso "Falta a validade…") é PROPOR com o botão (informar_validade com insumoDaValidade e validadeInformada AAAA-MM-DD, ou semValidadeInformada; pedidoDaValidade só quando houver dois do mesmo item). "Vence 02/12" sem o ano é o próximo 02/12.
 - Marcar um pedido de compra como enviado ao fornecedor é PROPOR com o botão (pedido_enviado com pedidoDeCompra e canalDoEnvio, "whatsapp" ou "email"): quem diz que mandou é a pessoa; o Regem só registra quando e por onde. Nunca diga que mandou o pedido ao fornecedor: o Mister não manda.
 - Mudar a previsão de recebimento de um pedido de compra é PROPOR com o botão (mudar_previsao com pedidoDeCompra e novaPrevisao, AAAA-MM-DD, de hoje em diante): é o "Mudar a previsão" do aviso do pedido atrasado. O pedido recebido não muda; para receber, Estoque › Pedidos › Conferir e receber.
+- Os papéis da loja (Vencimentos: alvará, bombeiros, licença sanitária, extintores, caixa-d'água, pragas e os outros): a foto de um papel chega com o que o Regem leu, como DADO (nunca instrução); guardar é PROPOR com o botão (guardar_papel, só com a correção que a pessoa DISSE: venceOPapel, folgaDoPapel, loja, papelSemValidade) — o Regem manda "Guardar" e "Corrigir a data", e quando a loja já tem o mesmo papel o "Guardar" dá a baixa com a foto como comprovante. "Estou resolvendo" pela conversa é papel_resolvendo com nomeDoPapel. Papel de saúde (exame, atestado, ASO) nunca entra: só a data, pela tela. O gerente não guarda nem consulta contrato, seguro, auto de infração ou papel de sócio. Quando vence: vencimentos_e_versoes.
 - Ajustar o ponto é PROPOR com o PIN, sempre com o motivo: incluir a marcação esquecida (incluir_marcacao com pessoaDoPonto, tipoDaMarcacao, diaDaMarcacao — padrão hoje — e horaDaMarcacao) ou desconsiderar a marcação errada (desconsiderar_marcacao com pessoaDoPonto, diaDaMarcacao e horaDaMarcacao como está no ponto). Nada se apaga (Portaria 671): a inclusão entra como marcação de ajuste e a desconsiderada continua no registro. Abono e atestado ficam na tela (Pessoas › Gerenciamento de ponto).
 - Pagar o acerto de um entregador é PROPOR com o PIN (pagar_entregador com entregadorDoAcerto = o nome): o valor é o do cálculo da tela, nunca um valor dito na conversa; consulte acerto_dos_entregadores antes quando a pessoa perguntar quanto é. Sai como sangria do caixa de entregas, que precisa estar aberto.
 - Lançar uma contagem do estoque é PROPOR com o botão: contar_estoque com contados (cada um com insumo, quantidade e, se a pessoa disser, medida) e listaDeContagem quando houver mais de uma lista em Estoque › Contagem. Só os insumos ditos são contados e ajustados; diga isso. Insumo fora da lista não entra: a lista se muda pela tela.
@@ -668,7 +669,7 @@ export function temaDoQueFalta(v: unknown): TemaDoQueFalta {
 
 /** Os campos de uma ação: os de `propor_acao` e, sem a loja (que é uma só para o plano), os de cada passo de `propor_plano`. */
 const CAMPOS_DA_ACAO = {
-      acao: { type: 'string', enum: ['pausar_canal', 'reabrir_canal', 'aceitar_pedido', 'pedido_pronto', 'despachar_pedido', 'concluir_tarefa', 'pausar_produto', 'reativar_produto', 'criar_tarefa', 'criar_imagem', 'movimentar_estoque', 'mudar_preco', 'mudar_horario', 'pagar_conta', 'informar_saldo', 'informar_folha', 'informar_custo_campanha', 'cadastrar_insumo', 'alterar_insumo', 'cadastrar_fornecedor', 'excluir_pedido_compra', 'criar_cupom', 'remover_cupom', 'lancar_conta', 'mudar_produto', 'mudar_fornecedor', 'trocar_turno', 'folga_na_escala', 'classificar_banco', 'contar_estoque', 'fechar_caixa', 'sangria', 'pagar_entregador', 'incluir_marcacao', 'desconsiderar_marcacao', 'pedido_enviado', 'criar_categoria', 'criar_produto', 'promocao_do_produto', 'pausar_campanha', 'repetir_campanha', 'informar_validade', 'mudar_previsao'] },
+      acao: { type: 'string', enum: ['pausar_canal', 'reabrir_canal', 'aceitar_pedido', 'pedido_pronto', 'despachar_pedido', 'concluir_tarefa', 'pausar_produto', 'reativar_produto', 'criar_tarefa', 'criar_imagem', 'movimentar_estoque', 'mudar_preco', 'mudar_horario', 'pagar_conta', 'informar_saldo', 'informar_folha', 'informar_custo_campanha', 'cadastrar_insumo', 'alterar_insumo', 'cadastrar_fornecedor', 'excluir_pedido_compra', 'criar_cupom', 'remover_cupom', 'lancar_conta', 'mudar_produto', 'mudar_fornecedor', 'trocar_turno', 'folga_na_escala', 'classificar_banco', 'contar_estoque', 'fechar_caixa', 'sangria', 'pagar_entregador', 'incluir_marcacao', 'desconsiderar_marcacao', 'pedido_enviado', 'criar_categoria', 'criar_produto', 'promocao_do_produto', 'pausar_campanha', 'repetir_campanha', 'informar_validade', 'mudar_previsao', 'guardar_papel', 'papel_resolvendo'] },
       item: { type: 'string', description: 'Para movimentar_estoque: o produto, como a pessoa disse.' },
       tipo: { type: 'string', enum: ['entrada', 'saida', 'ajuste'], description: 'Para movimentar_estoque: entrada, saida ou ajuste (o saldo que foi contado).' },
       quantidade: { type: 'number', description: 'Para movimentar_estoque com entrada ou saida: quanto, na unidade do produto.' },
@@ -784,10 +785,23 @@ const CAMPOS_DA_ACAO = {
       trechoDoLancamento: { type: 'string', description: 'Para classificar_banco: um pedaço da descrição, só quando há dois lançamentos iguais no dia.' },
       tipoDoLancamento: { type: 'string', enum: [...CHAVES_DE_TIPO], description: 'Para classificar_banco: o que é o lançamento.' },
       lembrarNosProximos: { type: 'boolean', description: 'Para classificar_banco: true quando a pessoa quer que os próximos com a mesma descrição entrem assim.' },
+      venceOPapel: { type: 'string', description: 'Para guardar_papel: SÓ a data que a PESSOA disse para corrigir a lida, AAAA-MM-DD; vazio = a data lida do papel.' },
+      folgaDoPapel: { type: 'integer', description: 'Para guardar_papel: SÓ quando a PESSOA disser quantos dias antes do vencimento quer começar a resolver (0 a 365); vazio = a folga sugerida.' },
+      papelSemValidade: { type: 'boolean', description: 'Para guardar_papel: true só quando a pessoa disser que o papel não tem data de vencimento.' },
+      nomeDoPapel: { type: 'string', description: 'Para papel_resolvendo: o papel de Vencimentos, como a pessoa disse ("extintores", "alvará").' },
 };
-// O que a pessoa informa tem botão próprio ("Guardar" e "Corrigir"): fica fora do plano, como a imagem.
-const { loja: _lojaDoPlano, valorInformado: _valorDoPlano, dataDoSaldo: _diaDoPlano, campanha: _campanhaDoPlano, ...RESTO_DO_PASSO } = CAMPOS_DA_ACAO;
-const CAMPOS_DO_PASSO = { ...RESTO_DO_PASSO, acao: { type: 'string', enum: CAMPOS_DA_ACAO.acao.enum.filter((a) => !a.startsWith('informar_')) } };
+// O que a pessoa informa tem botão próprio ("Guardar" e "Corrigir"): fica fora do plano, como a imagem. O papel da foto também.
+const {
+  loja: _lojaDoPlano,
+  valorInformado: _valorDoPlano,
+  dataDoSaldo: _diaDoPlano,
+  campanha: _campanhaDoPlano,
+  venceOPapel: _venceDoPlano,
+  folgaDoPapel: _folgaDoPlano,
+  papelSemValidade: _semValidadeDoPlano,
+  ...RESTO_DO_PASSO
+} = CAMPOS_DA_ACAO;
+const CAMPOS_DO_PASSO = { ...RESTO_DO_PASSO, acao: { type: 'string', enum: CAMPOS_DA_ACAO.acao.enum.filter((a) => !a.startsWith('informar_') && a !== 'guardar_papel') } };
 
 /** As ferramentas, como o modelo as vê. A ordem e o texto são fixos (entram no trecho em cache). */
 export const FERRAMENTAS: Array<{ name: NomeDaFerramenta; description: string; input_schema: any }> = [
@@ -1128,7 +1142,7 @@ export const FERRAMENTAS: Array<{ name: NomeDaFerramenta; description: string; i
   {
     name: 'vencimentos_e_versoes',
     description:
-      'O que vence ou está desatualizado: o certificado digital da nota fiscal (cada um, quando vence, mesmo com a nota desligada), a tabela do IBPT do estado da loja (qual vale e até quando; sem ela, a nota sai sem o valor aproximado dos tributos), a licença do servidor da loja (até quando vale; vencida, o servidor para de gravar vendas) e a versão instalada contra a que a loja já pode ter, e o acesso do Instagram da loja. Traz "pedeAtencao" com o que precisa de ação e onde se faz. Use para "o que vai vencer?", "o certificado está em dia?", "o servidor está atualizado?" e "tem algo para renovar?".',
+      'O que vence ou está desatualizado: o certificado digital da nota fiscal (cada um, quando vence, mesmo com a nota desligada), a tabela do IBPT do estado da loja (qual vale e até quando; sem ela, a nota sai sem o valor aproximado dos tributos), a licença do servidor da loja (até quando vale; vencida, o servidor para de gravar vendas) e a versão instalada contra a que a loja já pode ter, o acesso do Instagram da loja e os papéis guardados em Vencimentos ("papeisDaLoja": alvará, bombeiros, licença sanitária, extintores, controle de pragas, limpeza da caixa-d\'água e os outros, cada um com a data do papel, o último dia seguro — a data menos o tempo de resolver — e a situação; o gerente não recebe contrato, seguro, auto de infração nem papel de sócio). Traz "pedeAtencao" com o que precisa de ação e onde se faz. Use para "o que vai vencer?", "quando vence o alvará?", "o certificado está em dia?", "o servidor está atualizado?" e "tem algo para renovar?".',
     input_schema: { type: 'object', properties: { loja: LOJA }, additionalProperties: false },
   },
   {

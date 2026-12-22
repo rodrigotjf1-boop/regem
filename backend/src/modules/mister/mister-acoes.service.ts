@@ -108,6 +108,8 @@ import { BOTOES_DO_PEDIDO, PRAZO_DO_PEDIDO_MIN, PRAZO_DO_PRESIDENTE_MIN, PROCEDI
 import { botoesDaProposta } from './mister-procedimentos';
 import { MisterPropostasService, type PropostaPendente } from './mister-propostas.service';
 import { MisterConversaConfigService } from './mister-conversa-config.service';
+import { BOTOES_DO_PAPEL, TEXTOS_DO_VENCIMENTO, ehAcaoDoPapel, type ParametrosDoPapel } from './mister-acoes-vencimentos';
+import { MisterVencimentosService } from './mister-vencimentos.service';
 import { GraphImagemService } from '../graph/graph-imagem.service';
 import { EstoqueService } from '../estoque/estoque.service';
 import { FinanceiroService } from '../financeiro/financeiro.service';
@@ -200,6 +202,8 @@ export class MisterAcoesService implements OnModuleInit {
     // Versão 10, C10c (mig 509): o ajuste "Imagem na conversa" de cada empresa.
     @Optional() private readonly conversa?: MisterConversaConfigService,
     @Optional() private readonly travas?: MisterTravasService, // o teto contra enxurrada (mig 592)
+    // Vencimentos, fase V2: guardar o papel da foto e o "Estou resolvendo" pelo MESMO serviço da tela.
+    @Optional() private readonly papeis?: MisterVencimentosService,
   ) {}
 
   onModuleInit(): void {
@@ -245,13 +249,7 @@ export class MisterAcoesService implements OnModuleInit {
           oQueVouFazer: resumo,
           siga: sigaDaAcao(acao),
         },
-        mensagens: [
-          acao === 'criar_imagem'
-            ? { texto: TEXTOS_DAS_ACOES.perguntaDaImagem(resumo, def.prazoMin), botoes: botoesDaProposta(p.id, BOTOES_DA_IMAGEM) }
-            : ehDadoInformado(acao)
-            ? { texto: TEXTOS_DAS_ACOES.perguntaDoDado(resumo, def.prazoMin), botoes: botoesDaProposta(p.id, BOTOES_DO_DADO) }
-            : { texto: TEXTOS_DAS_ACOES.pergunta(resumo, def.prazoMin), botoes: botoesDaProposta(p.id) },
-        ],
+        mensagens: [this.mensagemDaProposta(acao, p.id, resumo, def.prazoMin)],
       };
     } catch (err: any) {
       if (semTabela(err)) return recusa('As ações do Mister ainda não estão disponíveis neste servidor.');
@@ -542,6 +540,17 @@ export class MisterAcoesService implements OnModuleInit {
         parametros.campanhaId = campanhaId;
         parametros.toque = randomUUID();
         alvo = `${d.acao}:${d.centavos}:${d.dia}:${campanhaId ?? ''}`;
+      }
+      if (ehAcaoDoPapel(c.parametros.acao)) {
+        // Vencimentos, fase V2: o papel lido da foto desta pessoa (72 horas) com a correção que ELA disse (V132), ou o papel pelo
+        // nome no "Estou resolvendo". A régua do que cada um vê (VD-2) é a do serviço da tela.
+        if (!this.papeis) return recusa('Os vencimentos ainda não estão disponíveis neste servidor.');
+        const r = await this.papeis.preparar(e, c.parametros as ParametrosDoPapel, loja, origemDe(en.__origem).falas);
+        if ('erro' in r) return recusa(r.erro);
+        Object.assign(parametros, r.parametros);
+        resumo = r.resumo;
+        alvo = r.alvo;
+        unidadeId = r.unidadeId;
       }
       // M6l: cada pedido de imagem é um alvo (o mesmo pedido repetido é a mesma proposta e não paga de novo).
       if (c.parametros.acao === 'criar_imagem') {
@@ -1862,7 +1871,9 @@ export class MisterAcoesService implements OnModuleInit {
       ? { texto: TEXTOS_DAS_ACOES.perguntaDaImagem(resumo, prazoMin), botoes: botoesDaProposta(id, BOTOES_DA_IMAGEM) }
       : ehDadoInformado(acao)
         ? { texto: TEXTOS_DAS_ACOES.perguntaDoDado(resumo, prazoMin), botoes: botoesDaProposta(id, BOTOES_DO_DADO) }
-        : { texto: TEXTOS_DAS_ACOES.pergunta(resumo, prazoMin), botoes: botoesDaProposta(id) };
+        : acao === 'guardar_papel'
+          ? { texto: TEXTOS_DO_VENCIMENTO.pergunta(resumo), botoes: botoesDaProposta(id, BOTOES_DO_PAPEL) }
+          : { texto: TEXTOS_DAS_ACOES.pergunta(resumo, prazoMin), botoes: botoesDaProposta(id) };
   }
 
   /** O presidente que recebe os pedidos: o primeiro (pela ligação) com o WhatsApp ligado ao Mister nesta empresa, sem "parar avisos". */
@@ -2508,7 +2519,7 @@ export class MisterAcoesService implements OnModuleInit {
     // V7f: o perfil pode ter mudado entre a pergunta e o toque.
     if (def.soPresidente && (!e || e.nivel !== 'presidente' || e.presa)) return { feita: false, texto: 'só o presidente da empresa guarda esse dado. Nada foi gravado.' };
     if (!e || !podeFazer(e, def)) {
-      const a = def.id === 'mudar_horario' ? 'às configurações da loja' : def.id === 'pagar_conta' ? 'ao Financeiro' : def.pedeVerValores ? 'à mudança de preço' : def.permissao === 'meu_dia' ? 'às Tarefas' : def.permissao === 'loja' ? 'ao cadastro dos produtos' : def.permissao === 'estoque' ? 'ao lançamento do estoque' : 'ao Delivery';
+      const a = def.id === 'mudar_horario' ? 'às configurações da loja' : def.id === 'pagar_conta' ? 'ao Financeiro' : def.pedeVerValores ? 'à mudança de preço' : def.permissao === 'meu_dia' ? 'às Tarefas' : def.permissao === 'loja' ? 'ao cadastro dos produtos' : def.permissao === 'estoque' ? 'ao lançamento do estoque' : def.permissao === 'vencimentos' ? 'a Vencimentos' : 'ao Delivery';
       return { feita: false, texto: `o seu perfil não dá mais acesso ${a}. Nada foi feito.` };
     }
     // Rodada 7, MIS-D-09 (ERR-655): a LOJA também é conferida de novo. O gerente que mudou de loja (ou ficou sem loja) entre a
@@ -2532,6 +2543,11 @@ export class MisterAcoesService implements OnModuleInit {
     if (parametros.acao === 'mudar_horario') return this.aplicarHorario(p, parametros as any, { id: quem, perfil: e.nivel });
     if (parametros.acao === 'pagar_conta') return this.aplicarBaixa(p, parametros as any, e, quem);
     if (ehDadoInformado(parametros.acao)) return this.guardarDado(p, parametros as any, e.nivel, quem);
+    // Vencimentos, fase V2: o papel da foto e o "Estou resolvendo", pelo MESMO serviço da tela (a régua do VD-2 fica lá).
+    if (ehAcaoDoPapel(parametros.acao)) {
+      if (!this.papeis) return { feita: false, texto: 'os vencimentos não estão disponíveis agora. Nada foi feito.' };
+      return this.papeis.executar(p, e);
+    }
     if (ehCadastro(parametros.acao)) return this.aplicarCadastro(p, parametros as any, e, quem);
     if (ehDaLoja(parametros.acao)) return this.aplicarDaLoja(p, parametros as any, e, quem);
     if (parametros.acao === 'classificar_banco') return this.aplicarClassificacao(p, parametros as any, e, quem);
