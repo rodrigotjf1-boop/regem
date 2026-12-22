@@ -89,6 +89,12 @@
   alíquota e ela desce à loja na `fiscal_config`; as colunas novas da `produto` e da `fiscal_config` entram no servidor da loja pela
   reconciliação do sync (sem mudar o daemon). **Pede o `.zip`** (a nota do servidor da loja é montada pelo código dele) **antes de
   01/03/2027**. Sem `.exe`. A migration é das duas pontas: na nuvem ANTES do merge; na loja, entra com o `.zip`.
+- **Vencimentos, fase V2: guardar o papel pela foto e a conversa com o Mister (21/12; sem migration) — depois do `.exe` 1.30.22;
+  vale na nuvem com o deploy do merge.** Em "Guardar um papel", a foto ou o PDF preenche os campos (a IA da empresa lê, a pessoa
+  confere antes de guardar; o papel de saúde para na leitura e a foto não fica). No WhatsApp, a foto do papel vira o "Guardar" do
+  Mister (ou a baixa do papel que a loja já tem), o Mister responde sobre os papéis da loja e marca "Estou resolvendo", e o aviso
+  do último dia seguro ganha "Estou resolvendo", "Já renovei" e "Ver o papel". Nada roda no servidor da loja (a tela de
+  Vencimentos e o Mister são da nuvem) e nenhuma tabela nova: **não pede `.zip` nem `.exe`**.
 - **Vencimentos, fase V3: as regras por cidade no console e a loja vendo o prazo e a norma dela (21/12; mig 605, só nuvem) —
   depois do `.exe` 1.30.22; vale na nuvem com o deploy do merge.** Aba nova "Regras por cidade" no console da distribuição (Diretoria
   e Técnico) com 13 regras de começo (Brasil, Rio de Janeiro e São Paulo); a loja passa a ver o prazo, a norma e quando foi
