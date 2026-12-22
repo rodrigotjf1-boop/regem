@@ -39,6 +39,7 @@ import {
   apurarFechamento,
   contadosDoFechamento,
   emReais,
+  formasSemContarDoTurno,
   formasSemContarEscolhidas,
   naoConferidasDoGravado,
   valorDeAbertura,
@@ -1462,7 +1463,8 @@ export class FinanceiroService {
       id: String(x.id),
       turnoNumero: x.turnoNumero == null ? null : Number(x.turnoNumero),
       fechadaEm: x.fechadaEm ?? null,
-      naoConferidas: naoConferidasDoGravado(x.informados, x.esperados).map((chave) => ({ chave, rotulo: rotuloDaFormaDoCaixa(chave) })),
+      // A hora do fechamento decide como ler o zero gravado: o fechamento novo grava o branco como `null` e o zero é digitado.
+      naoConferidas: naoConferidasDoGravado(x.informados, x.esperados, x.fechadaEm).map((chave) => ({ chave, rotulo: rotuloDaFormaDoCaixa(chave) })),
     };
   }
 
@@ -2033,8 +2035,17 @@ export class FinanceiroService {
     // e a forma em branco fica `null` — não conferida. Antes o branco virava R$ 0,00 e o fechamento registrava como falta todo
     // o esperado dela (o Pix de R$ 574 da loja-piloto, o turno de R$ 7.341 com tudo em branco). Texto que não é número: 400.
     const contados = contadosDoFechamento(dto.valoresInformados, dto.valorInformado);
-    const semContarEscolhidas = formasSemContarEscolhidas(dto.fecharSemContar);
+    const semContarPedidas = formasSemContarEscolhidas(dto.fecharSemContar);
     this.exigeDonoDoTurno(s, atorId, atorPerfil);
+    // Cada forma escolhida sem contar é DO TURNO (revisão de 22/12/2026, V74): as que a contagem pede (com as que já entraram nele)
+    // e as do próprio contado — conferida pela forma, não pelo tamanho do nome (o teto de 60 letras recusava a forma de nome
+    // longo do cadastro). A leitura só acontece quando há escolha; a recusa vem antes de qualquer gravação.
+    const semContarEscolhidas = semContarPedidas.length
+      ? formasSemContarDoTurno(semContarPedidas, [
+          ...(await this.formasParaContar(tenantId, s.id)).map((f) => f.chave),
+          ...Object.keys(contados),
+        ])
+      : [];
 
     // Turno do DELIVERY só fecha sem entrega pendente (decisão do dono, 02/10/2026). O operador é
     // barrado; gerente e presidente podem fechar mesmo assim ESCREVENDO o motivo, que vai para a

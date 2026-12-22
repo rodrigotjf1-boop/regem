@@ -51,6 +51,28 @@ export const formasNaoConferidas = (r: TurnoFechado): string[] =>
     .map(([f]) => f)
     .sort((a, b) => a.localeCompare(b, 'pt-BR'));
 
+/**
+ * O esperado das formas CONTADAS em centavos: é contra ele que o contado se compara — na mesma linha, Contado − Esperado =
+ * Diferença (revisão da frente do caixa, 22/12/2026: a lista e o CSV mostravam o esperado de TODAS as formas ao lado do contado
+ * só das contadas, e quem somava achava −R$ 199 onde a diferença era +R$ 375 — a mesma leitura errada que abriu a frente). É a
+ * régua do papel e da tela de resultado (`esperadoContado`). O turno sem o detalhe por forma (ou o de antes, sem forma em
+ * branco) fica com o esperado inteiro.
+ */
+export function esperadoContadoDoTurno(r: TurnoFechado): number {
+  const esp = r.esperadoPorForma && typeof r.esperadoPorForma === 'object' ? (r.esperadoPorForma as Record<string, unknown>) : null;
+  const dif = r.diferencaPorForma && typeof r.diferencaPorForma === 'object' ? (r.diferencaPorForma as Record<string, unknown>) : null;
+  if (!esp || !dif || !Object.keys(dif).length) return esperadoDoTurno(r);
+  return Object.entries(dif)
+    .filter(([, d]) => d !== null && d !== undefined)
+    .reduce<number>((s, [f]) => s + centavos(esp[f]), 0);
+}
+
+/** O esperado das formas NÃO CONFERIDAS em centavos — à parte, porque ninguém o contou (0 quando todas foram contadas). */
+export function esperadoNaoConferidoDoTurno(r: TurnoFechado): number {
+  const esp = r.esperadoPorForma && typeof r.esperadoPorForma === 'object' ? (r.esperadoPorForma as Record<string, unknown>) : {};
+  return formasNaoConferidas(r).reduce<number>((s, f) => s + centavos(esp[f]), 0);
+}
+
 /** Alguma forma com diferença — mesmo quando as diferenças se compensam no total (dinheiro +5, cartão −5). A não conferida não conta. */
 export const temDiferencaNaForma = (r: TurnoFechado): boolean =>
   Object.values((r.diferencaPorForma as Record<string, unknown> | null) ?? {}).some((v) => v !== null && centavos(v) !== 0);

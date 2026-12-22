@@ -2939,6 +2939,7 @@ export class DeliveryService {
     const origensEmUso = await this.origensEmUso(tenantId);
     const totemAposPagamento = await this.totemAposPagamento(tenantId);
     const totemConcluiAoFicarPronto = await this.totemConcluiAoFicarPronto(tenantId);
+    const fusosDasLojas = await this.fusosDasLojas(tenantId);
     // `totemAlertaMinutos`: a partir de quantos minutos sem pagar o cartão do totem fica em alerta.
     return {
       pedidos,
@@ -2947,7 +2948,26 @@ export class DeliveryService {
       totemConcluiAoFicarPronto,
       totemAlertaMinutos: MINUTOS_ALERTA_TOTEM,
       cheguei: ajusteCheguei ? { ativo: ajusteCheguei.ativo, deNovoMin: ajusteCheguei.deNovoMin } : null,
+      fusosDasLojas,
     };
+  }
+
+  /**
+   * O FUSO DE CADA LOJA da empresa (loja → fuso gravado), para a cobrança no balcão avisar "este pedido é de DD/MM" pela MESMA
+   * régua do fechamento (`lerRecebimentosDeOutroDia`): o dia do pedido e o da abertura do turno no fuso da loja do pedido, sem
+   * loja a do turno (revisão da frente do caixa, 22/12/2026 — V74, V46; a tela usava sempre o de São Paulo). Só o id e o fuso,
+   * da própria empresa. Leitura de apoio: falhando, `null` (a tela fica com o fuso da operação) e a lista segue.
+   */
+  private async fusosDasLojas(tenantId: string): Promise<Record<string, string> | null> {
+    try {
+      const r: any = await this.db.execute(sql`select id::text as id, timezone from unidade where tenant_id = ${tenantId}::uuid`);
+      const saida: Record<string, string> = {};
+      for (const x of r.rows ?? r) if (x?.timezone) saida[String(x.id)] = String(x.timezone);
+      return saida;
+    } catch (e: any) {
+      this.logger.warn(`retirada: o fuso das lojas não foi lido (${e?.code ?? ''} ${e?.message ?? e})`);
+      return null;
+    }
   }
 
   /**

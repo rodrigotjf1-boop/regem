@@ -62,13 +62,32 @@ export function contadosDoFechamento(valoresInformados: unknown, valorInformado?
 
 /**
  * As formas que a pessoa ESCOLHEU fechar sem contar ("Fechar sem contar Cartão e Pix" na tela), pela chave de conferência.
- * Ausente = nenhuma escolha (a tela antiga, o Mister antigo). Lista de textos de até 60 letras, até 30 formas; o resto é 400.
+ * Ausente = nenhuma escolha (a tela antiga, o Mister antigo). Uma lista de textos não vazios; o resto é 400. O tamanho do nome
+ * não é limitado aqui: a chave é o nome da forma do cadastro em minúsculas, e o cadastro não limita o nome (revisão de
+ * 22/12/2026 — o teto de 60 letras recusava a forma de nome longo, e o fechamento pelo Mister, que manda todas as formas, caía
+ * inteiro). Quem confere se cada chave é do turno é `formasSemContarDoTurno`.
  */
 export function formasSemContarEscolhidas(v: unknown): string[] {
   if (v == null) return [];
-  if (!Array.isArray(v) || v.length > 30 || v.some((f) => typeof f !== 'string' || !f.trim() || f.length > 60))
+  if (!Array.isArray(v) || v.some((f) => typeof f !== 'string' || !f.trim()))
     throw new BadRequestException('A lista das formas fechadas sem contar (fecharSemContar) chegou num formato inválido.');
   return [...new Set(v.map((f) => formaDoCaixa(f)))];
+}
+
+/**
+ * As escolhidas sem contar conferidas contra as formas DO TURNO (V74, V158): as que a contagem pede (`formasParaContar`, com as
+ * que já entraram no turno) e as que chegaram no próprio contado. A tela manda só formas que ela mostrou (e cada uma também vai
+ * no contado, em branco); o Mister manda as `formasParaContar` que acabou de ler. A que não é do turno é recusada com o nome —
+ * nunca vira uma forma inventada no registro do fechamento.
+ */
+export function formasSemContarDoTurno(escolhidas: readonly string[], doTurno: Iterable<string>): string[] {
+  const permitidas = new Set([...doTurno].map((f) => formaDoCaixa(f)));
+  const fora = escolhidas.filter((f) => !permitidas.has(f));
+  if (fora.length)
+    throw new BadRequestException(
+      `Fechar sem contar: ${listaDeFormas(fora.map((f) => `"${f}"`))} não ${fora.length === 1 ? 'é forma' : 'são formas'} deste turno. Atualize a tela e feche de novo.`,
+    );
+  return [...escolhidas];
 }
 
 /** Uma forma do fechamento, em centavos: o esperado e, se foi contada, o contado e a diferença. */
@@ -127,15 +146,35 @@ export function apurarFechamento(
 }
 
 /**
- * As formas NÃO CONFERIDAS de um fechamento GRAVADO (o jsonb do contado e o do esperado). A forma com o contado `null` é a que
- * ficou em branco (o fechamento desde 22/12/2026). O fechamento de antes gravava o branco como zero: quando NENHUMA forma foi
- * contada com valor (tudo zero ou em branco), as formas com esperado são as que ficaram sem contar — é a mesma leitura do aviso
- * "caixa fechando sem contagem" do Mister (`lerFechamento`).
+ * A partir de quando todo fechamento grava a forma em branco como `null` (frente do caixa, 22/12/2026): 23/12/2026, 06:00 em
+ * Brasília — depois da primeira noite em que a regra nova pode estar no ar (a loja-piloto fecha os turnos de madrugada). Antes
+ * dele, o fechamento gravava o branco como zero; depois, o zero gravado é zero DIGITADO. O fechamento feito no servidor da loja
+ * com a versão antiga (até o `.zip`) depois desta data não é lido como "sem contagem" — como antes desta frente, nada a mais.
  */
-export function naoConferidasDoGravado(informados: unknown, esperados: unknown): string[] {
+export const FECHAMENTO_COM_BRANCO_DESDE = Date.parse('2026-12-23T09:00:00Z');
+
+/** O fechamento foi gravado ANTES da regra do branco (ou não tem a data): o zero dele pode ser um branco. */
+function fechamentoDoFormatoAntigo(fechadaEm: unknown): boolean {
+  if (fechadaEm == null || fechadaEm === '') return true;
+  const t = fechadaEm instanceof Date ? fechadaEm.getTime() : Date.parse(String(fechadaEm));
+  return !Number.isFinite(t) || t < FECHAMENTO_COM_BRANCO_DESDE;
+}
+
+/**
+ * As formas NÃO CONFERIDAS de um fechamento GRAVADO (o jsonb do contado, o do esperado e a hora do fechamento). A forma com o
+ * contado `null` é a que ficou em branco (o fechamento desde 22/12/2026): com algum `null` no gravado, ele é do formato NOVO, e
+ * o zero dele foi digitado — é falta contada, nunca "não conferida" (revisão de 22/12/2026: a gaveta contada 0 com R$ 800
+ * esperados virava "fechou sem contar: Dinheiro" no aviso de abrir e na auditoria, e Relatórios › Turnos mostrava a falta).
+ *
+ * Sem nenhum `null`, o gravado é ambíguo: o fechamento de antes gravava o branco como zero. Só para ele (fechado antes de
+ * `FECHAMENTO_COM_BRANCO_DESDE`, ou sem a data), quando NENHUMA forma foi contada com valor (tudo zero), as formas com esperado
+ * são as que ficaram sem contar — a mesma leitura do aviso "caixa fechando sem contagem" do Mister (`lerFechamento`).
+ */
+export function naoConferidasDoGravado(informados: unknown, esperados: unknown, fechadaEm: unknown = null): string[] {
   const inf = informados && typeof informados === 'object' ? (informados as Record<string, unknown>) : {};
   const esp = esperados && typeof esperados === 'object' ? (esperados as Record<string, unknown>) : {};
   const emBranco = Object.entries(inf).filter(([, v]) => v === null).map(([f]) => f);
+  if (emBranco.length || !fechamentoDoFormatoAntigo(fechadaEm)) return emBranco.sort();
   const contouAlgo = Object.values(inf).some((v) => v !== null && Math.round(Number(v) * 100) !== 0);
   const zeradas = contouAlgo
     ? []

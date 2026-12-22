@@ -233,4 +233,170 @@ descrever('frente do caixa — em branco não é zero, a abertura conferida e os
     expect(impressos.slice(antesImp)[0][4].recebidosOutroDia).toEqual({ pedidos: 2, valor: 42.5 });
     expect(auditadosDe('fechou_caixa', s.id)[0].detalhe.recebidosOutroDia).toEqual({ pedidos: 2, valor: 42.5 });
   });
+
+  // ── Revisão do ramo (22/12/2026) ──────────────────────────────────────────────────────────────────────────────────────
+
+  it('o turno anterior com o zero DIGITADO no dinheiro e o resto em branco: só o cartão e o Pix ficaram sem contar', async () => {
+    // O fechamento NOVO grava o branco como `null`: o zero que sobra foi digitado. Antes, "nada contado acima de zero" punha
+    // também o dinheiro na lista — a tela de abrir pedia para conferir uma gaveta que foi contada (e deu zero).
+    const terminal = await novoTerminal('Caixa do zero digitado');
+    const s: any = await financeiro.abrirSessao(T, operador, { terminalId: terminal, valorAbertura: 0 });
+    await lancar(s.id, 'Dinheiro', 800);
+    await lancar(s.id, 'Pix', 30);
+    const r: any = await financeiro.fecharSessao(T, operador, 'execucao', {
+      valoresInformados: { dinheiro: 0, cartao: null, pix: null },
+      fecharSemContar: ['cartao', 'pix'],
+      terminalId: terminal,
+      sessaoId: s.id,
+    });
+    expect(r).toMatchObject({ esperadoContado: 800, informado: 0, diferenca: -800 });
+    const anterior: any = await financeiro.caixaAnterior(T, 'pdv', terminal);
+    expect(anterior.naoConferidas.map((f: any) => f.chave)).toEqual(['cartao', 'pix']); // antes: ['cartao', 'dinheiro', 'pix']
+    const s2: any = await financeiro.abrirSessao(T, operador, { terminalId: terminal, valorAbertura: 0 });
+    expect(auditadosDe('abriu_caixa', s2.id)[0].detalhe).toMatchObject({ anteriorNaoConferidas: ['cartao', 'pix'], anteriorId: s.id });
+    await financeiro.fecharSessao(T, operador, 'execucao', { valoresInformados: { dinheiro: 0 }, terminalId: terminal, sessaoId: s2.id });
+  });
+
+  it('"fechar sem contar": a forma do cadastro com nome longo fecha; a forma que não é do turno é recusada ANTES de gravar', async () => {
+    // O teto de 60 letras recusava a forma de nome longo do cadastro (a chave é o nome); agora cada chave é conferida contra
+    // as formas do turno — as que a contagem pede e as do contado.
+    const terminal = await novoTerminal('Caixa do convênio');
+    const nome = `Convênio ${'da associação dos comerciantes do bairro '.repeat(2)}`.trim();
+    const chave = nome.toLowerCase();
+    expect(chave.length).toBeGreaterThan(60);
+    await q(`insert into forma_pagamento (tenant_id, nome, tipo, ativo) values ($1, $2, 'outro', true)`, [T, nome]);
+    const s: any = await financeiro.abrirSessao(T, operador, { terminalId: terminal, valorAbertura: 0 });
+    await lancar(s.id, nome, 25);
+    const contado = { dinheiro: 0, cartao: null, pix: null, [chave]: null };
+    const e: any = await erroDe(
+      financeiro.fecharSessao(T, operador, 'execucao', { valoresInformados: contado, fecharSemContar: ['pix', 'inventada'], terminalId: terminal, sessaoId: s.id }),
+    );
+    expect(e?.getStatus?.()).toBe(400);
+    expect(String(e.message)).toContain('"inventada"');
+    expect((await q(`select status from caixa_sessao where id = $1`, [s.id]))[0].status).toBe('aberta');
+    const r: any = await financeiro.fecharSessao(T, operador, 'execucao', {
+      valoresInformados: contado,
+      fecharSemContar: ['cartao', 'pix', chave],
+      terminalId: terminal,
+      sessaoId: s.id,
+    });
+    expect(r.naoConferidas).toEqual(expect.arrayContaining([expect.objectContaining({ chave, esperado: 25 })]));
+    const sem = auditadosDe('fechou_caixa_sem_contar', s.id);
+    expect(sem).toHaveLength(1);
+    expect(sem[0].detalhe).toMatchObject({ escolhaExplicita: true });
+    expect((sem[0].detalhe.formas as any[]).map((f) => f.chave)).toContain(chave);
+  });
+
+  it('mig 611: o turno aberto lê os recebimentos de outro dia e as formas do turno pelo índice do TURNO, não pelo histórico da empresa', async () => {
+    // O `caixaAtual` é lido a cada 15 s por aparelho. Sem o índice (tenant_id, sessao_id), as duas leituras do turno desciam
+    // pelo (tenant_id, data) e liam TODOS os lançamentos da empresa (na nuvem: 17.284 descartados para achar 32). A prova
+    // (V166): o NOME do índice no plano, a condição pelo turno e as linhas tocadas — mais a equivalência com o banco sem índice.
+    const terminal = await novoTerminal('Caixa com histórico');
+    await q(
+      `insert into caixa_sessao (tenant_id, unidade_id, terminal_id, origem, status, turno_numero, valor_abertura, aberta_em, fechada_em)
+       select $1, $2, $3, 'pdv', 'fechada', 1, 0, now() - g * interval '1 day' - interval '8 hours', now() - g * interval '1 day'
+         from generate_series(1, 80) g`,
+      [T, loja, terminal],
+    );
+    await q(
+      `insert into lancamento_caixa (tenant_id, unidade_id, sessao_id, tipo, valor, categoria, forma, data)
+       select s.tenant_id, s.unidade_id, s.id, 'entrada', 10 + k % 7, 'venda', case when k % 3 = 0 then 'Pix' else 'Dinheiro' end,
+              (s.aberta_em at time zone 'America/Sao_Paulo')::date
+         from caixa_sessao s cross join generate_series(1, 50) k
+        where s.tenant_id = $1 and s.terminal_id = $2 and s.status = 'fechada'`,
+      [T, terminal],
+    );
+    const s: any = await financeiro.abrirSessao(T, operador, { terminalId: terminal, valorAbertura: 0 });
+    const pedido = async (criadoSql: string, valor: number) => {
+      const [{ id: comanda }] = await q(`insert into comanda (tenant_id, status, total, forma) values ($1, 'fechada', $2, 'dinheiro') returning id`, [T, valor]);
+      await q(
+        `insert into pedido_externo (tenant_id, unidade_id, canal, tipo, status, total, comanda_id, pago, criado_em) values ($1, $2, 'cardapio', 'retirada', 'concluido', $3, $4, true, ${criadoSql})`,
+        [T, loja, valor, comanda],
+      );
+      await lancar(s.id, 'Dinheiro', valor, comanda);
+    };
+    // O turno aberto: 5 lançamentos — 2 de pedidos de outros dias, 1 de hoje, a venda do balcão e um Pix.
+    await pedido(`now() - interval '3 days'`, 30);
+    await pedido(`now() - interval '4 days'`, 12.5);
+    await pedido('now()', 40);
+    await lancar(s.id, 'Dinheiro', 99);
+    await lancar(s.id, 'Pix', 18);
+    await q(`analyze lancamento_caixa`);
+    await q(`analyze caixa_sessao`);
+
+    type Leitura = { qual: string; linhas: number; indices: string[]; condicoes: string[] };
+    const leituraDa = (qual: string, plano: any): Leitura => {
+      // `condicoes`: só as do índice do turno (o par índice → condição; a do `caixa_sessao` também cita `sessao_id`).
+      const l: Leitura = { qual, linhas: 0, indices: [], condicoes: [] };
+      const andar = (n: any) => {
+        if (!n) return;
+        // Só os nós que leem a TABELA contam linhas; o "Bitmap Index Scan" filho traz o nome do índice e a condição.
+        if (n['Relation Name'] === 'lancamento_caixa') {
+          const voltas = Number(n['Actual Loops'] ?? 1);
+          l.linhas += (Number(n['Actual Rows'] ?? 0) + Number(n['Rows Removed by Filter'] ?? 0) + Number(n['Rows Removed by Index Recheck'] ?? 0)) * voltas;
+        }
+        if ((n['Relation Name'] === 'lancamento_caixa' || n['Node Type'] === 'Bitmap Index Scan') && n['Index Name']) {
+          l.indices.push(String(n['Index Name']));
+          if (n['Index Name'] === 'idx_lancamento_caixa_sessao' && n['Index Cond']) l.condicoes.push(String(n['Index Cond']));
+        }
+        for (const filho of n.Plans ?? []) andar(filho);
+      };
+      andar(plano[0]?.Plan ?? plano?.Plan);
+      return l;
+    };
+    // O paralelo desligado: as linhas de um plano paralelo se dividem entre os processos e a contagem deixaria de ser exata.
+    const OPCOES = '-c max_parallel_workers_per_gather=0';
+    const poolMedido = new Pool({ connectionString: URL_PG, max: 2, options: OPCOES });
+    const poolSemIndice = new Pool({
+      connectionString: URL_PG,
+      max: 2,
+      options: `${OPCOES} -c enable_indexscan=off -c enable_bitmapscan=off -c enable_indexonlyscan=off`,
+    });
+    const leituras: Leitura[] = [];
+    const medido = new Proxy(poolMedido, {
+      get(alvo, prop) {
+        if (prop !== 'query') {
+          const v = Reflect.get(alvo, prop, alvo);
+          return typeof v === 'function' ? v.bind(alvo) : v;
+        }
+        return async (a: any, b?: any) => {
+          const texto: string = typeof a === 'string' ? a : a?.text;
+          const valores: any[] = (typeof a === 'string' ? undefined : a?.values) ?? b ?? [];
+          const qual = !texto
+            ? null
+            : /from lancamento_caixa l\s+join caixa_sessao s/i.test(texto)
+              ? 'outroDia'
+              : /select distinct forma as nome from lancamento_caixa/i.test(texto)
+                ? 'formas'
+                : null;
+          if (qual) {
+            const r = await alvo.query(`explain (analyze, format json) ${texto}`, valores);
+            const bruto = r.rows[0]['QUERY PLAN'];
+            leituras.push(leituraDa(qual, typeof bruto === 'string' ? JSON.parse(bruto) : bruto));
+          }
+          return (alvo as any).query(a, b);
+        };
+      },
+    });
+    try {
+      const comIndice: any = await new FinanceiroService(drizzle(medido as any, { schema }) as any, auditoria, producaoFalsa).caixaAtual(T, 'pdv', terminal, true);
+      const semIndice: any = await new FinanceiroService(drizzle(poolSemIndice, { schema }) as any, auditoria, producaoFalsa).caixaAtual(T, 'pdv', terminal, true);
+      expect(comIndice.id).toBe(s.id);
+      expect(comIndice.recebidosOutroDia).toEqual({ pedidos: 2, valor: 42.5 });
+      // A equivalência: o mesmo resultado lendo a tabela inteira, sem índice nenhum.
+      expect(semIndice.recebidosOutroDia).toEqual(comIndice.recebidosOutroDia);
+      expect(semIndice.formasParaContar).toEqual(comIndice.formasParaContar);
+      expect(comIndice.formasParaContar.map((f: any) => f.chave)).toEqual(expect.arrayContaining(['dinheiro', 'cartao', 'pix']));
+      expect(leituras.map((l) => l.qual).sort()).toEqual(['formas', 'outroDia']);
+      for (const l of leituras) {
+        expect({ qual: l.qual, indices: l.indices }).toEqual({ qual: l.qual, indices: expect.arrayContaining(['idx_lancamento_caixa_sessao']) });
+        expect(l.condicoes.join(' ')).toMatch(/sessao_id/);
+        // As 5 linhas do turno — antes, os 4.005 lançamentos da empresa (mais os dos outros testes).
+        expect(l.linhas).toBeLessThanOrEqual(5);
+      }
+    } finally {
+      await poolMedido.end();
+      await poolSemIndice.end();
+    }
+  });
 });

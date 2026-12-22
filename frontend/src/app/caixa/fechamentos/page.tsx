@@ -7,7 +7,15 @@ import { api, getCategoria, getToken } from '@/lib/api';
 import { baixarCsv } from '@/lib/csv';
 import { dataHoraNaLoja } from '@/lib/hoje-na-loja';
 import { soAMaisNova } from '@/lib/leitura-mais-nova';
-import { contadoDoTurno, diferencaDoTurno, esperadoDoTurno, formasNaoConferidas, situacaoDoTurno, temDiferencaNaForma } from '@/lib/diferenca-do-turno';
+import {
+  contadoDoTurno,
+  diferencaDoTurno,
+  esperadoContadoDoTurno,
+  esperadoNaoConferidoDoTurno,
+  formasNaoConferidas,
+  situacaoDoTurno,
+  temDiferencaNaForma,
+} from '@/lib/diferenca-do-turno';
 import { Shell } from '@/components/app-shell/shell';
 import { Button } from '@/components/ui/button';
 import { SkeletonList } from '@/components/ui/skeleton';
@@ -33,7 +41,10 @@ const numero = (r: any) => String(r.turnoNumero ?? '—').padStart(2, '0');
 const origemDe = (r: any) => (r.origem === 'delivery' ? 'Delivery' : 'PDV');
 // FIN-R1-15: diferença, esperado e contado de TODAS as formas (a coluna antiga guarda só o dinheiro da gaveta).
 const dif = (r: any) => diferencaDoTurno(r) / 100;
-const esperado = (r: any) => esperadoDoTurno(r) / 100;
+// O esperado ao lado do contado é o das formas CONTADAS (na mesma linha, Contado − Esperado = Diferença); o das formas sem
+// contar vai à parte (revisão da frente do caixa, 22/12/2026 — a régua do papel e da tela de resultado do fechamento).
+const esperado = (r: any) => esperadoContadoDoTurno(r) / 100;
+const esperadoSemContar = (r: any) => esperadoNaoConferidoDoTurno(r) / 100;
 const contado = (r: any) => contadoDoTurno(r) / 100;
 // No fuso da LOJA, não no do computador (FIN-R2-35): a tela, o detalhe e o CSV usam este mesmo formatador.
 const quando = (iso: unknown) => dataHoraNaLoja(iso);
@@ -157,8 +168,10 @@ export default function TurnosPage() {
   const exportar = () =>
     baixarCsv('turnos', linhas.map((r) => ({
       turno: numero(r), origem: origemDe(r), operador: r.operador ?? '', 'fechado em': quando(r.fechadaEm),
-      abertura: Number(r.valorAbertura || 0), esperado: esperado(r), contado: contado(r), diferenca: dif(r),
-      'nao conferido': formasNaoConferidas(r).join(', '), observacao: r.obs ?? '',
+      abertura: Number(r.valorAbertura || 0), 'esperado (formas contadas)': esperado(r), contado: contado(r), diferenca: dif(r),
+      'nao conferido': formasNaoConferidas(r).join(', '),
+      'nao conferido (esperado)': formasNaoConferidas(r).length ? esperadoSemContar(r) : '',
+      observacao: r.obs ?? '',
     })));
 
   return (
@@ -198,7 +211,19 @@ export default function TurnosPage() {
                 colunas={[
                   { titulo: 'Turno', celula: (r) => <NomeComApoio nome={`Turno ${numero(r)}`} apoio={`fechado em ${quando(r.fechadaEm)}`}><Selo>{origemDe(r)}</Selo></NomeComApoio> },
                   { titulo: 'Operador', celula: (r) => r.operador ?? '—' },
-                  { titulo: 'Esperado', celula: (r) => <span className="whitespace-nowrap font-mono">{brl(esperado(r))}</span> },
+                  {
+                    titulo: 'Esperado',
+                    celula: (r) => (
+                      <>
+                        <span className="whitespace-nowrap font-mono">{brl(esperado(r))}</span>
+                        {formasNaoConferidas(r).length > 0 && (
+                          <span className={`mt-0.5 block text-xs ${texto2}`}>
+                            sem contar: <span className="whitespace-nowrap font-mono">{brl(esperadoSemContar(r))}</span>
+                          </span>
+                        )}
+                      </>
+                    ),
+                  },
                   { titulo: 'Contado', celula: (r) => <span className="whitespace-nowrap font-mono">{brl(contado(r))}</span> },
                   {
                     titulo: 'Diferença',
@@ -251,7 +276,7 @@ export default function TurnosPage() {
             </p>
             <Indicadores itens={[
               { rotulo: 'Abertura', valor: brl(vendo.valorAbertura) },
-              { rotulo: 'Esperado', valor: brl(esperado(vendo)) },
+              { rotulo: formasNaoConferidas(vendo).length > 0 ? 'Esperado (formas contadas)' : 'Esperado', valor: brl(esperado(vendo)) },
               { rotulo: 'Contado', valor: brl(contado(vendo)) },
               { rotulo: 'Diferença', valor: <SeloDiferenca valor={dif(vendo)} entreFormas={temDiferencaNaForma(vendo)} semContar={formasNaoConferidas(vendo).length > 0} /> },
             ]} />
@@ -259,8 +284,8 @@ export default function TurnosPage() {
               <div role="note" className="rounded-md border-l-4 border-l-warn bg-warn/10 px-3 py-2">
                 <p className="font-semibold">Ficou sem contar: {formasNaoConferidas(vendo).join(', ')}</p>
                 <p className={`mt-0.5 text-xs ${texto2}`}>
-                  Quem fechou deixou em branco. O contado e a diferença acima são só das formas contadas; o esperado de cada forma sem contar
-                  está abaixo.
+                  Quem fechou deixou em branco. O esperado, o contado e a diferença acima são só das formas contadas; o esperado de cada
+                  forma sem contar está abaixo.
                 </p>
                 <ul className="mt-1 space-y-0.5">
                   {formasNaoConferidas(vendo).map((f) => (

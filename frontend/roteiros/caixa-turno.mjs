@@ -250,4 +250,89 @@ export default async function roteiroCaixaTurno({ nav, base, ok, foto, larguras 
       await ctx.close();
     }
   }
+
+  // ── REVISÃO DA FRENTE (22/12/2026): o "Este pedido é de DD/MM" pela régua do SERVIDOR — o dia no fuso da loja do pedido (sem
+  //    loja, a do turno), nunca sempre o de São Paulo. A loja de Manaus: o pedido das 23:30 de 21/12 (00:30 de 22/12 em São
+  //    Paulo) cobrado no turno aberto às 08:00 de 22/12 conta como de outro dia no caixa e no papel; a tela tem de avisar. ──
+  const PEDIDO_MANAUS = {
+    id: 'ped-mao', numero: 55, displayId: '#55', canal: 'cardapio', grupoCanal: 'regem', tipo: 'retirada', retiradaTipo: 'retirada',
+    status: 'pronto', pago: false, total: 30, criadoEm: '2026-12-22T03:30:00.000Z', unidadeId: 'loja-mao', clienteNome: 'Cliente de teste', itens: [],
+  };
+  async function abrirCobranca(fusos) {
+    const ctx = await nav.newContext({ viewport: { width: 1280, height: 900 }, locale: 'pt-BR', timezoneId: 'America/Sao_Paulo' });
+    await ctx.addInitScript((jwt) => localStorage.setItem('regen_token', jwt), TOKEN);
+    const page = await ctx.newPage();
+    const erros = [];
+    page.on('pageerror', (e) => erros.push(String(e?.message ?? e)));
+    await page.route('**/socket.io/**', (r) => r.abort());
+    await page.route('**/api/v1/**', async (route) => {
+      const p = new URL(route.request().url()).pathname.replace(/^.*\/api\/v1/, '');
+      if (p === '/financeiro/caixa')
+        return responder(route, { ...caixa(3), abertaEm: '2026-12-22T12:00:00.000Z', unidadeId: 'loja-mao', formasParaContar: FORMAS, recebidosOutroDia: { pedidos: 0, valor: 0 } });
+      if (p === '/delivery/retirada') return responder(route, { pedidos: [PEDIDO_MANAUS], origensEmUso: { regem: true }, ...(fusos ? { fusosDasLojas: fusos } : {}) });
+      if (p === '/financeiro/formas-pagamento') return responder(route, []);
+      if (p === '/financeiro/caixa/pendencias') return responder(route, { total: 0, pedidos: [] });
+      return responder(route, {});
+    });
+    await page.goto(base + '/pdv/retirada');
+    await page.waitForSelector('text=Turno 03', { timeout: 20000 });
+    await page.locator('button:text-is("Cobrar e entregar")').first().click();
+    await page.waitForSelector('text=Cobrar retirada #55', { timeout: 8000 });
+    return { ctx, page, erros };
+  }
+  {
+    const { ctx, page, erros } = await abrirCobranca({ 'loja-mao': 'America/Manaus' });
+    const aviso = page.locator('[data-pedido-de-outro-dia]');
+    const texto = (await aviso.count()) ? await aviso.innerText() : '';
+    ok(
+      /Este pedido é de 21\/12/.test(texto) && /turno aberto em 22\/12/.test(texto),
+      `Manaus: o pedido das 23:30 de 21/12 avisa antes de cobrar, como o caixa e o papel contam (${umaLinha(texto) || 'sem aviso'})`,
+    );
+    await page.screenshot({ path: foto('1280-cobrar-outro-dia-manaus.png') });
+    ok(erros.length === 0, `Manaus: sem erro (${erros.join(' | ')})`);
+    await ctx.close();
+  }
+  {
+    // O servidor da loja antes do `.zip` não manda o fuso: a tela fica com o de São Paulo (22/12 nos dois) e não avisa.
+    const { ctx, page, erros } = await abrirCobranca(null);
+    ok((await page.locator('[data-pedido-de-outro-dia]').count()) === 0, 'sem o fuso das lojas: o dia pelo fuso da operação (sem aviso)');
+    ok(erros.length === 0, `sem o fuso: sem erro (${erros.join(' | ')})`);
+    await ctx.close();
+  }
+
+  // ── REVISÃO DA FRENTE (22/12/2026): Relatórios › Turnos — o "Esperado" ao lado do contado é o das formas CONTADAS (na mesma
+  //    linha, Contado − Esperado = Diferença) e o das formas sem contar sai à parte. O caso da loja-piloto: 1.478 / 1.853 / +375,
+  //    e "sem contar: R$ 574,00" (antes a linha dizia 2.052 / 1.853 / +375 e quem somava achava −199). ──
+  const TURNO_PILOTO = {
+    id: 'cx-piloto', turnoNumero: 4, origem: 'pdv', operador: 'Operador de teste', abertaEm: '2026-12-21T22:00:00.000Z', fechadaEm: '2026-12-22T06:24:00.000Z',
+    valorAbertura: 363, valorEsperado: 1405.5, valorInformado: 773.5, diferenca: -632, obs: null,
+    esperadoPorForma: { cartao: 72.5, dinheiro: 1405.5, pix: 574 },
+    valoresInformados: { cartao: 1079.5, dinheiro: 773.5, pix: null },
+    diferencaPorForma: { cartao: 1007, dinheiro: -632, pix: null },
+  };
+  for (const w of [1280, 375]) {
+    const ctx = await nav.newContext({ viewport: { width: w, height: w < 700 ? 820 : 900 }, locale: 'pt-BR', timezoneId: 'America/Sao_Paulo', hasTouch: w < 900 });
+    await ctx.addInitScript((jwt) => localStorage.setItem('regen_token', jwt), TOKEN);
+    const page = await ctx.newPage();
+    const erros = [];
+    page.on('pageerror', (e) => erros.push(String(e?.message ?? e)));
+    await page.route('**/socket.io/**', (r) => r.abort());
+    await page.route('**/api/v1/**', async (route) => {
+      const p = new URL(route.request().url()).pathname.replace(/^.*\/api\/v1/, '');
+      if (p === '/financeiro/caixa/fechamentos') return responder(route, [TURNO_PILOTO]);
+      return responder(route, {});
+    });
+    await page.goto(base + '/caixa/fechamentos');
+    await page.waitForSelector('text=Turno 04', { timeout: 20000 });
+    const tela = umaLinha(await page.locator('main').innerText(), 2000);
+    ok(
+      /R\$\s?1\.478,00/.test(tela) && /sem contar: R\$\s?574,00/.test(tela) && /R\$\s?1\.853,00/.test(tela) && /\+R\$\s?375,00/.test(tela) && !/R\$\s?2\.052,00/.test(tela),
+      `${w}: Turnos — esperado das contadas, contado e diferença fecham na linha, e o sem contar à parte (${tela.slice(0, 260)})`,
+    );
+    const m = await medir(page);
+    ok(m.length === 0, `${w}: Turnos sem barra lateral ${m.slice(0, 3).join(' | ')}`);
+    await page.screenshot({ path: foto(`${w}-turnos-esperado-das-contadas.png`) });
+    ok(erros.length === 0, `${w}: Turnos sem erro (${erros.join(' | ')})`);
+    await ctx.close();
+  }
 }

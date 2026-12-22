@@ -5,6 +5,8 @@ import {
   contadoDaForma,
   contadosDoFechamento,
   emReais,
+  FECHAMENTO_COM_BRANCO_DESDE,
+  formasSemContarDoTurno,
   formasSemContarEscolhidas,
   listaDeFormas,
   naoConferidasDoGravado,
@@ -59,8 +61,34 @@ describe('contagem do caixa (pura)', () => {
     expect(() => formasSemContarEscolhidas('pix')).toThrow(BadRequestException);
     expect(() => formasSemContarEscolhidas([1])).toThrow(BadRequestException);
     expect(() => formasSemContarEscolhidas([''])).toThrow(BadRequestException);
-    expect(() => formasSemContarEscolhidas(['x'.repeat(61)])).toThrow(BadRequestException);
-    expect(() => formasSemContarEscolhidas(Array.from({ length: 31 }, (_, i) => `f${i}`))).toThrow(BadRequestException);
+  });
+
+  // Revisão de 22/12/2026 (V74): o teto de 60 letras e de 30 formas recusava a forma de nome longo do cadastro (o nome não tem
+  // limite) e o fechamento pelo Mister, que manda TODAS as formas do turno. Agora a régua é a forma ser do turno.
+  it('as escolhidas sem contar: o nome longo do cadastro e muitas formas passam; a forma que não é do turno é 400 com o nome', () => {
+    // Forma própria da loja (nenhum dos tipos canônicos), com mais de 60 letras.
+    const longo = `Convênio ${'da associação dos comerciantes do bairro '.repeat(2)}`.trim();
+    expect(longo.length).toBeGreaterThan(60);
+    const chaveLonga = longo.toLowerCase();
+    expect(formasSemContarEscolhidas([longo])).toEqual([chaveLonga]);
+    const muitas = Array.from({ length: 31 }, (_, i) => `forma da loja ${i}`);
+    expect(formasSemContarEscolhidas(muitas)).toHaveLength(31);
+    const doTurno = ['dinheiro', 'cartao', 'pix', chaveLonga, ...muitas];
+    expect(formasSemContarDoTurno(['pix', chaveLonga], doTurno)).toEqual(['pix', chaveLonga]);
+    expect(formasSemContarDoTurno(formasSemContarEscolhidas(muitas), doTurno)).toHaveLength(31);
+    // A chave do turno pode chegar com outra grafia ("Pix", "Cartão de crédito"): vale pela chave de conferência.
+    expect(formasSemContarDoTurno(['pix', 'cartao'], ['Pix', 'Cartão de crédito'])).toEqual(['pix', 'cartao']);
+    const e = (() => {
+      try {
+        formasSemContarDoTurno(['pix', 'inventada'], doTurno);
+        return null;
+      } catch (x) {
+        return x as BadRequestException;
+      }
+    })();
+    expect(e).toBeInstanceOf(BadRequestException);
+    expect(String(e?.message)).toContain('"inventada"');
+    expect(formasSemContarDoTurno([], doTurno)).toEqual([]);
   });
 
   it('o fechamento da loja-piloto (03:24): o Pix em branco fica NÃO CONFERIDO e não entra na diferença', () => {
@@ -97,6 +125,26 @@ describe('contagem do caixa (pura)', () => {
     // O antigo com algo contado: o zero é zero (não se sabe se foi branco).
     expect(naoConferidasDoGravado({ dinheiro: 100, pix: 0 }, { dinheiro: 100, pix: 50 })).toEqual([]);
     expect(naoConferidasDoGravado(null, null)).toEqual([]);
+  });
+
+  // Revisão de 22/12/2026: a leitura do fechamento antigo valia também para o NOVO, e o zero DIGITADO virava "não conferido" no
+  // aviso de abrir e na auditoria — a gaveta vazia com R$ 800 esperados, que Relatórios › Turnos mostra como falta.
+  it('o fechamento NOVO: com algum null, o zero digitado é zero contado; sem null, a data do fechamento decide', () => {
+    // A gaveta contada 0, o Pix em branco: só o Pix ficou sem contar (antes: dinheiro e Pix).
+    expect(naoConferidasDoGravado({ dinheiro: 0, pix: null }, { dinheiro: 800, pix: 30 })).toEqual(['pix']);
+    expect(naoConferidasDoGravado({ dinheiro: 0, cartao: null, pix: null }, { dinheiro: 800, cartao: 50, pix: 30 }, '2026-12-22T06:24:00Z')).toEqual([
+      'cartao',
+      'pix',
+    ]);
+    // Tudo DIGITADO 0 depois da regra nova: nada ficou sem contar (é falta contada, não "sem contagem").
+    const depois = new Date(FECHAMENTO_COM_BRANCO_DESDE + 60_000);
+    expect(naoConferidasDoGravado({ dinheiro: 0, cartao: 0, pix: 0 }, { dinheiro: 800, pix: 30 }, depois)).toEqual([]);
+    expect(naoConferidasDoGravado({ dinheiro: 0, cartao: 0, pix: 0 }, { dinheiro: 800, pix: 30 }, depois.toISOString())).toEqual([]);
+    // O mesmo gravado ANTES da regra (o branco virava zero), ou sem a data: as formas com esperado ficaram sem contar.
+    const antes = new Date(FECHAMENTO_COM_BRANCO_DESDE - 60_000);
+    expect(naoConferidasDoGravado({ dinheiro: 0, cartao: 0, pix: 0 }, { dinheiro: 800, pix: 30 }, antes)).toEqual(['dinheiro', 'pix']);
+    expect(naoConferidasDoGravado({ dinheiro: 0, cartao: 0, pix: 0 }, { dinheiro: 800, pix: 30 }, null)).toEqual(['dinheiro', 'pix']);
+    expect(naoConferidasDoGravado({ dinheiro: 0, cartao: 0, pix: 0 }, { dinheiro: 800, pix: 30 }, 'torto')).toEqual(['dinheiro', 'pix']);
   });
 
   it('o valor de abertura: ausente = 0; número ou texto com até duas casas; negativo, texto e acima do teto são 400', () => {
