@@ -408,10 +408,12 @@ export class WhatsappProvedorService {
     return ((cfg?.provedor ?? 'evolution') as Provedor);
   }
 
-  async conversas(tenantId: string) {
+  // `busca` (22/12/2026): o nome ou o número procurado em TODO o histórico da loja, não só nas conversas da lista
+  // (`conversa-na-tela.ts`); vazio = a lista de sempre.
+  async conversas(tenantId: string, busca?: string) {
     return (await this.provedorDe(tenantId)) === 'cloud'
-      ? this.cloud.listarConversas(tenantId)
-      : this.evolution.listarConversas(tenantId);
+      ? this.cloud.listarConversas(tenantId, busca)
+      : this.evolution.listarConversas(tenantId, busca);
   }
 
   // Cada mensagem com `doRobo` (mig 385): a loja mandou e saiu da resposta do robô — a tela oferece "Corrigir" nela. Vale
@@ -424,12 +426,14 @@ export class WhatsappProvedorService {
     return comMarcaDoRobo(this.db, tenantId, lista, this.logger);
   }
 
-  // A foto de uma mensagem para a miniatura (caixa de conversas e caso do Atendimento), pela via da loja: na API oficial, a
-  // mídia que a Meta guardou para a mensagem DESTA empresa; na Evolution, como sempre (11/12/2026 — antes, só a Evolution).
+  // A mídia de uma mensagem para a tela (caixa de conversas e caso do Atendimento), pela via da loja: na API oficial, a
+  // mídia que a Meta guardou para a mensagem DESTA empresa; na Evolution, pela camada da tela (11/12/2026 — antes, só a
+  // Evolution). Desde 22/12/2026 a foto, a figurinha, o áudio, o vídeo e o documento, com o limite e o tipo pelos bytes
+  // (`conversa-na-tela.ts`); o robô continua no `evolution.midia` de sempre.
   async midia(tenantId: string, id: string, jid: string, fromMe: boolean) {
     return (await this.provedorDe(tenantId)) === 'cloud'
       ? this.cloud.midiaDaMensagem(tenantId, id)
-      : this.evolution.midia(tenantId, id, jid, fromMe);
+      : this.evolution.midiaParaTela(tenantId, id, jid, fromMe);
   }
 
   // Envio manual do painel (o humano assume a conversa do robo): enviado, o robô fica calado nesta conversa pelo

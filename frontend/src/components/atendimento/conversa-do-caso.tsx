@@ -91,7 +91,9 @@ export function ConversaDoCaso({
     setErro('');
     setJanela(null);
     api
-      .whatsappConversas()
+      // Pelo número do cliente em TODO o histórico (22/12/2026): a lista de sempre só traz as conversas recentes, e o
+      // cliente de um caso pode ter falado pela última vez há semanas (a busca acha também com ou sem o 9 e o 55).
+      .whatsappConversas(numero)
       .then((lista: any) => {
         if (!vivo) return;
         const achou = (Array.isArray(lista) ? lista : []).find((x: any) => mesmoNumero(x?.telefone, numero));

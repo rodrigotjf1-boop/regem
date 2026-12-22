@@ -15,10 +15,17 @@ import { MidiaMsg, mesmoNumero } from '@/components/whatsapp/midia-msg';
 import { MandarFoto, colarEArrastarFoto, type MandarFotoRef } from '@/components/whatsapp/mandar-foto';
 import { AVISO_FORA_DA_JANELA, foraDaJanela, motivoDaFalha } from '@/lib/whatsapp-entrega';
 import { textoDoCardapioEnviado } from '@/lib/cardapio-enviado';
+import { BUSCA_MAX, ESPERA_DA_BUSCA_MS, buscaParaOServidor, casaNaLista, juntarConversas } from '@/lib/busca-de-conversa';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 const hora = (ts: number) =>
   ts ? new Date(ts * 1000).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' }) : '';
+// Na lista: a hora para a conversa de hoje e o dia para a mais antiga (a busca traz conversas de meses atrás).
+const quandoNaLista = (ts: number) => {
+  if (!ts) return '';
+  const d = new Date(ts * 1000);
+  return d.toDateString() === new Date().toDateString() ? hora(ts) : d.toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit' });
+};
 // Rótulo do separador de dia no chat (Hoje / Ontem / dd/mm/aaaa).
 const rotuloDia = (d: Date) => {
   const hoje = new Date();
@@ -83,6 +90,11 @@ export default function WhatsappPage() {
   const [msgs, setMsgs] = useState<any[]>([]);
   const [texto, setTexto] = useState('');
   const [busca, setBusca] = useState('');
+  // A busca em TODO o histórico (22/12/2026): a lista só traz as conversas das últimas mensagens; o contato antigo vem do
+  // servidor. A resposta guarda o texto a que responde (`de`): só a da busca de AGORA vale (V64), e a falha fica separada do
+  // "nenhuma" (V37).
+  const [resultadoBusca, setResultadoBusca] = useState<{ de: string; conversas: any[]; erro: string } | null>(null);
+  const [tentarBusca, setTentarBusca] = useState(0);
   const [enviando, setEnviando] = useState(false);
   const [pausando, setPausando] = useState(false);
   const [menuPausa, setMenuPausa] = useState(false);
@@ -132,11 +144,18 @@ export default function WhatsappPage() {
   const soltarFoto = colarEArrastarFoto(fotoRef);
 
   const conectado = status?.conectado;
+  // O texto que vai ao servidor (2 letras ou 3 algarismos); menos que isso, a tela filtra só o que já tem.
+  const buscaNoServidor = useMemo(() => buscaParaOServidor(busca), [busca]);
+  const daBusca = resultadoBusca && resultadoBusca.de === buscaNoServidor ? resultadoBusca : null;
+  const achadas = useMemo(() => daBusca?.conversas ?? [], [daBusca]);
+  const erroBusca = daBusca?.erro ?? '';
+  // "Buscando" desde a tecla (a espera conta): sem isso, a tela diria "nenhuma" antes de perguntar ao servidor.
+  const buscando = !!buscaNoServidor && !!conectado && !daBusca;
   const selJids = useMemo(() => (sel?.jids ?? []).join(','), [sel?.jids]);
   // A janela de 24 h da API oficial (ERR-1769): a da conversa aberta como a ÚLTIMA leitura da lista trouxe (relê a cada 8 s).
   const semJanela = useMemo(
-    () => foraDaJanela(sel ? (conversas.find((c) => cid(c) === cid(sel)) ?? sel) : null, msgs),
-    [conversas, sel, msgs],
+    () => foraDaJanela(sel ? (conversas.find((c) => cid(c) === cid(sel)) ?? achadas.find((c) => cid(c) === cid(sel)) ?? sel) : null, msgs),
+    [conversas, achadas, sel, msgs],
   );
 
   const carregarConversas = useCallback(async () => {
@@ -202,11 +221,19 @@ export default function WhatsappPage() {
   useEffect(() => {
     if (!alvo || sel || !carregou) return;
     const achou = conversas.find((c) => mesmoNumero(c.telefone, alvo));
-    // Sem conversa anterior com esse cliente, abre uma vazia — dá pra enviar assim mesmo.
-    setSel(
-      achou ?? { telefone: alvo, jids: [`${alvo}@s.whatsapp.net`], nome: null, foto: null, naoLidas: 0, pausada: false },
-    );
+    const vazia = { telefone: alvo, jids: [`${alvo}@s.whatsapp.net`], nome: null, foto: null, naoLidas: 0, pausada: false };
     setAlvo(null); // uma vez só: não reabre quando o gestor voltar para a lista
+    if (achou) {
+      setSel(achou);
+      return;
+    }
+    // Fora da lista (a conversa é antiga, ou o número veio sem o 9): procura no histórico; sem conversa anterior com esse
+    // cliente, abre uma vazia — dá pra enviar assim mesmo.
+    api
+      .whatsappConversas(alvo)
+      .then((r: any) => (Array.isArray(r) ? r.find((c: any) => mesmoNumero(c?.telefone, alvo)) : null))
+      .catch(() => null)
+      .then((velha: any) => setSel((s: any) => s ?? velha ?? vazia));
   }, [alvo, sel, carregou, conversas]);
 
   useEffect(() => {
@@ -231,7 +258,7 @@ export default function WhatsappPage() {
   // Sincroniza o estado do robô e o chamado da conversa aberta com o poll da lista.
   useEffect(() => {
     if (!sel) return;
-    const atual = conversas.find((c) => cid(c) === cid(sel));
+    const atual = conversas.find((c) => cid(c) === cid(sel)) ?? achadas.find((c) => cid(c) === cid(sel));
     if (!atual) return;
     const mudou =
       atual.pausada !== sel.pausada ||
@@ -248,7 +275,7 @@ export default function WhatsappPage() {
         pausaMotivo: atual.pausaMotivo ?? null,
         chamado: atual.chamado ?? null,
       }));
-  }, [conversas, sel]);
+  }, [conversas, achadas, sel]);
 
   // Fecha o menu do "Pausar robô" com Esc.
   useEffect(() => {
@@ -258,13 +285,34 @@ export default function WhatsappPage() {
     return () => window.removeEventListener('keydown', f);
   }, [menuPausa]);
 
+  // A busca no histórico: espera a pessoa parar de digitar; a busca seguinte cancela a anterior e só a resposta da busca
+  // de AGORA entra na tela (V64). Uma vez por texto — a lista de sempre continua se relendo a cada 8 s.
+  useEffect(() => {
+    if (!conectado || !buscaNoServidor) return;
+    const de = buscaNoServidor;
+    const ctrl = new AbortController();
+    const espera = setTimeout(() => {
+      api
+        .whatsappConversas(de, { signal: ctrl.signal })
+        .then((r: any) => {
+          if (!ctrl.signal.aborted) setResultadoBusca({ de, conversas: Array.isArray(r) ? r : [], erro: '' });
+        })
+        .catch((e: any) => {
+          if (!ctrl.signal.aborted) setResultadoBusca({ de, conversas: [], erro: e?.message || 'Não consegui buscar no histórico.' });
+        });
+    }, ESPERA_DA_BUSCA_MS);
+    return () => {
+      clearTimeout(espera);
+      ctrl.abort();
+    };
+  }, [conectado, buscaNoServidor, tentarBusca]);
+
+  // Antes (até 22/12/2026), um NOME casava todas as conversas: o filtro comparava os algarismos da busca ("") com o telefone.
   const filtradas = useMemo(() => {
-    const v = busca.trim().toLowerCase();
-    if (!v) return conversas;
-    return conversas.filter(
-      (c) => (c.nome ?? '').toLowerCase().includes(v) || (c.telefone ?? '').includes(v.replace(/\D/g, '')),
-    );
-  }, [conversas, busca]);
+    if (!busca.trim()) return conversas;
+    const daLista = conversas.filter((c) => casaNaLista(c, busca));
+    return buscaNoServidor ? juntarConversas(daLista, achadas, cid) : daLista;
+  }, [conversas, busca, buscaNoServidor, achadas]);
 
   async function enviar() {
     const t = texto.trim();
@@ -395,17 +443,52 @@ export default function WhatsappPage() {
           {/* ===== Lista ===== */}
           <div className={`flex w-full min-w-0 shrink-0 flex-col border-r border-border md:w-[340px] ${sel ? 'hidden md:flex' : 'flex'}`}>
             <div className="border-b border-border p-2">
-              <Input value={busca} onChange={(e) => setBusca(e.target.value)} placeholder="Buscar conversa…" className="h-9" />
+              <Input
+                type="search"
+                value={busca}
+                onChange={(e) => setBusca(e.target.value)}
+                maxLength={BUSCA_MAX}
+                placeholder="Buscar pelo nome ou número…"
+                aria-label="Buscar conversa pelo nome ou pelo número"
+                className="h-9"
+              />
             </div>
             {erroLista && (
               <p role="status" className="border-b border-border bg-warn/10 px-3 py-1.5 text-xs text-warn">
                 {erroLista} A lista pode estar desatualizada — tentando de novo.
               </p>
             )}
+            {busca.trim() && (buscando || erroBusca || !buscaNoServidor) && (
+              <div role="status" className="flex flex-wrap items-center gap-x-2 gap-y-1 border-b border-border px-3 py-1.5 text-xs text-muted-foreground">
+                {buscando ? (
+                  <span>Buscando em todo o histórico…</span>
+                ) : erroBusca ? (
+                  <>
+                    <span className="text-warn">Não consegui buscar no histórico ({erroBusca}). Mostrando só as conversas recentes.</span>
+                    <button
+                      type="button"
+                      className="font-semibold text-foreground underline"
+                      onClick={() => {
+                        setResultadoBusca(null);
+                        setTentarBusca((n) => n + 1);
+                      }}
+                    >
+                      Tentar de novo
+                    </button>
+                  </>
+                ) : (
+                  <span>Digite ao menos 2 letras do nome ou 3 números para buscar em todo o histórico.</span>
+                )}
+              </div>
+            )}
             <div className="min-h-0 flex-1 overflow-y-auto">
-              {filtradas.length === 0 && (
-                <p className="p-6 text-center text-sm text-muted-foreground">
-                  {erroLista && !conversas.length ? 'Não consegui carregar as conversas.' : 'Nenhuma conversa.'}
+              {filtradas.length === 0 && !(busca.trim() && buscando) && (
+                <p className="break-words p-6 text-center text-sm text-muted-foreground">
+                  {erroLista && !conversas.length
+                    ? 'Não consegui carregar as conversas.'
+                    : busca.trim()
+                      ? `Nenhuma conversa com “${busca.trim()}”.`
+                      : 'Nenhuma conversa.'}
                 </p>
               )}
               {filtradas.map((c) => (
@@ -418,7 +501,7 @@ export default function WhatsappPage() {
                   <span className="min-w-0 flex-1">
                     <span className="flex items-center justify-between gap-2">
                       <span className="truncate text-sm font-semibold">{nomeConversa(c)}</span>
-                      {c.timestamp > 0 && <span className="shrink-0 text-[10px] text-muted-foreground">{hora(c.timestamp)}</span>}
+                      {c.timestamp > 0 && <span className="shrink-0 text-[10px] text-muted-foreground">{quandoNaLista(c.timestamp)}</span>}
                     </span>
                     <span className="flex items-center justify-between gap-2">
                       <span className="truncate text-xs text-muted-foreground">

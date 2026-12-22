@@ -25,6 +25,12 @@ export type PedidoDeRepasse = {
 export const PRAZO_DO_REPASSE_DA_FOTO_MS = 60_000;
 
 /**
+ * O prazo do repasse da mídia que a tela abre (foto, áudio, vídeo, documento — 22/12/2026): a nuvem pede o endereço à
+ * Meta (até 20 s) e baixa o arquivo (até 30 s); com os 20 s de sempre, a loja desistia antes da nuvem responder.
+ */
+export const PRAZO_DO_REPASSE_DA_MIDIA_MS = 60_000;
+
+/**
  * Repassa uma chamada da caixa de conversas do WhatsApp à NUVEM (whatsapp/da-loja), com o token deste servidor. A
  * resposta volta como veio: o status e o corpo de erro da nuvem viram o erro desta chamada (a tela mostra a mesma
  * mensagem). Sem a nuvem (sem internet, nuvem fora do ar): 503 com texto que a tela entende, e o MOTIVO real no log.

@@ -72,8 +72,8 @@ export class WhatsappDaLojaController {
   }
 
   @Get('conversas')
-  conversas(@SyncCtx() ctx: SyncCtxData) {
-    return this.provedores.conversas(ctx.tenantId);
+  conversas(@SyncCtx() ctx: SyncCtxData, @Query('busca') busca?: string) {
+    return this.provedores.conversas(ctx.tenantId, busca);
   }
 
   @Get('mensagens')

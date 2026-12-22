@@ -22,6 +22,19 @@
 > inclusive o marcado "depois do `.exe` 1.30.21" — a loja que só atualiza pelo ícone não tem nada disto. O que entrar depois do
 > #1824 vai marcado "**depois do `.exe` 1.30.22**".
 
+- **Delivery › WhatsApp: a busca acha o contato pelo nome e pelo número em todo o histórico, e a conversa mostra o áudio, o vídeo,
+  o documento e a mensagem que a Meta não repassou (22/12; sem migration) — depois do `.exe` 1.30.22; vale na nuvem
+  (app.dmsregem.com) com o deploy do merge e, na loja, com o próximo `.zip` (as telas da loja são do servidor dela).** Pedido do
+  dono no primeiro dia de produção da Mister Burguer: "o filtro não pega a pesquisa de um contato por número ou nome" e "mídias
+  não estão aparecendo na conversa". (1) A busca: o nome casava com TODAS as conversas (o filtro comparava os algarismos da busca,
+  vazios num nome) e a lista só tinha as conversas das últimas 500 mensagens; agora a tela filtra certo e pergunta ao servidor,
+  que procura no histórico inteiro pelo nome do contato, pelo nome do cliente no cadastro e pelo número com e sem o 55 e o 9 (o
+  servidor da loja repassa a busca à nuvem; o servidor antigo, sem o `.zip`, devolve a lista de sempre). O caso do Atendimento
+  acha a conversa do cliente antigo pelo número, e a Central casa o número digitado com parênteses ou traço. (2) A mídia: o áudio
+  toca, o vídeo passa e o documento baixa (antes, só o rótulo), com o tipo conferido pelos bytes e até 16 MB; a fala com botão
+  deixa de aparecer como "[mídia]"; a mensagem que a Meta entrega sem conteúdo diz o que fazer; e o servidor da loja espera a
+  mídia até 60 s (antes 20). Sem `.exe`. Fica de fora: a mídia das conversas da ponte (o programa da ponte não captura a foto nem
+  o áudio do iFood e da 99 — pede um `.exe` da ponte) e o app de atendimento (Android).
 - **O atendente e o endereço: a rua que o mapa não acha, o bairro, o botão da localização, a loja aberta com a 99 fechada e
   a fila de quem quer pedir (22/12; sem migration) — depois do `.exe` 1.30.22; vale na nuvem com o deploy do merge (o
   atendente e o cardápio online rodam lá); o código vai no próximo `.zip` por ser do servidor.** Levantamento da primeira

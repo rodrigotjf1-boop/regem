@@ -34,7 +34,7 @@ import { AuditoriaService } from '../auditoria/auditoria.service';
 import { DRIZZLE, DrizzleDB } from '../../db/drizzle.module';
 import { cardapioConfig, empresa, whatsappMensagem, whatsappNumero, whatsappTemplate } from '../../db/schema';
 import { PEDE_SAIDA, PEDE_VOLTA, TEXTO_SAIU, TEXTO_VOLTOU, registrarSaida, registrarVolta } from '../../common/consentimento-marketing';
-import { buscarUrlPublica } from '../../common/ssrf-guard';
+import { buscarUrlPublica, lerCorpoAte } from '../../common/ssrf-guard';
 import { escolherNumeroDaWaba, pedirCopiaDoApp, type ResultadoDaCopia } from './coexistencia-meta';
 import { tierParaNumero } from './limite-meta';
 import { MisterEntradaService } from '../mister/mister-entrada.service';
@@ -43,7 +43,21 @@ import { respostaDePrivacidade } from '../perfil-cliente/privacidade-pelo-whatsa
 import { decidirSincronizacao, papelDoModelo, STATUS_DA_META, type PapelDoNumero } from './modelos-por-conta';
 import { JANELA_DE_ATENDIMENTO_S, janelaDaConversa } from './janela-de-atendimento';
 import { FOTO_FORA_DA_JANELA, FOTO_SEM_CONFIRMACAO, META_NAO_ACEITOU_A_FOTO, type FotoConferida } from './foto-para-mandar';
-import { chaveTelefone, formasDaChaveTelefone } from '../../common/telefone-chave';
+import { chaveTelefone, formasDaChaveTelefone, sqlChaveTelefone } from '../../common/telefone-chave';
+import {
+  ARQUIVO_NA_TELA,
+  BUSCA_LIMITE,
+  MAX_MIDIA_NA_TELA,
+  type BuscaDeConversa,
+  type MidiaParaATela,
+  entenderBusca,
+  midiaNaTela,
+  previaNaLista,
+  respostaDaMidia,
+  sqlCadastroPeloNome,
+  sqlSemAcento,
+  tipoParaATela,
+} from './conversa-na-tela';
 import { mandarAsMensagens, podeSerPedidoDeExplicacao, portaoNaEntrada } from '../vagas/pre-entrevista/portao';
 import { CORPO_DO_MODELO_CONVOCACAO, CORPO_DO_MODELO_CONVOCACAO_AVISO, CORPO_DO_MODELO_TURNO_DISPONIVEL } from '../convocacao/textos';
 import { enderecoDaPaginaDoTrabalhador } from '../convocacao/link-do-trabalhador';
@@ -101,10 +115,14 @@ const MAX_MIDIA = 20 * 1024 * 1024;
 // checagem, uma resposta adulterada transformaria o proxy num SSRF: o servidor
 // buscaria uma URL arbitraria COM o Bearer no header.
 const HOSTS_MIDIA = ['fbsbx.com', 'fbcdn.net', 'facebook.com', 'whatsapp.net'];
-/** O tipo da Meta → o nome que a caixa de conversas e o caso do Atendimento usam (o da Evolution, `tipoMidia`). */
-const MIDIA_NA_TELA: Record<string, string> = { image: 'imagem', sticker: 'figurinha', document: 'documento' };
 /** O motivo que a tela mostra quando a Meta já não guarda a foto (a doc "Media": "Media IDs in webhooks expire after 7 days"). */
 export const FOTO_FORA_DO_PRAZO = 'A Meta guarda a foto que o cliente manda por 7 dias, e esta já passou do prazo.';
+/** O mesmo motivo para o áudio, o vídeo e o documento (e para o que a loja mandou, que a Meta também não guarda para sempre). */
+export function foraDoPrazo(tipo: string, daLoja: boolean): string {
+  const a = ARQUIVO_NA_TELA[tipo] ?? ARQUIVO_NA_TELA.documento;
+  if (daLoja) return `A Meta já não guarda ${a.o} que a loja mandou — passou do prazo.`;
+  return tipo === 'imagem' ? FOTO_FORA_DO_PRAZO : `A Meta guarda ${a.o} que o cliente manda por 7 dias, e ${a.este} já passou do prazo.`;
+}
 /** A mídia que a Meta não tem mais (404, ou o erro 100 do objeto que não existe): a mesma resposta 400 de antes para o robô. */
 class MidiaForaDaMeta extends BadRequestException {}
 // Oferta por tempo limitado (LTO): duração padrão quando o lojista liga a oferta e não
@@ -1205,7 +1223,9 @@ export class WhatsappCloudService {
           const de = soDigitos(m?.from);
           const nome = contatos.find((c) => soDigitos(c?.wa_id) === de)?.profile?.name ?? null;
           // A mensagem que a API não entrega (`unsupported`): o tipo que ela diz e o código do erro vão ao log (ERR-1873 — na
-          // primeira noite em produção, 28 chegaram vazias e não dava para saber se eram a localização em tempo real).
+          // primeira noite em produção, 28 chegaram vazias e não dava para saber se eram a localização em tempo real). A tela
+          // só diz "não repassou" (`conversa-na-tela.ts`); o log diz por quê (131051 = tipo que a API não entrega; 131060 = a
+          // primeira mensagem de um contato num número ligado ao app WhatsApp Business — ERR-1872).
           const naoSuportada =
             m?.type === 'unsupported'
               ? ` (${[m?.unsupported?.type ? `original=${String(m.unsupported.type).slice(0, 40)}` : '', m?.errors?.[0]?.code ? `erro=${String(m.errors[0].code).slice(0, 12)}` : '', m?.errors?.[0]?.error_data?.details ? `detalhe=${String(m.errors[0].error_data.details).slice(0, 80)}` : ''].filter(Boolean).join(' ') || 'sem detalhe'})`
@@ -2101,37 +2121,55 @@ export class WhatsappCloudService {
    * A FOTO DE UMA MENSAGEM PARA A TELA (11/12/2026 — o dono: "até no WhatsApp não estava aparecendo as imagens"): a miniatura
    * da caixa de conversas e do caso do Atendimento na loja da API oficial. A tela manda o id da mensagem que ela mostrou (o
    * `wamid`, ou o id da linha quando não há); a mídia sai da linha DESTA empresa — o id da Meta nunca vem da tela (ERR-585).
-   * Só foto e figurinha (é o que a tela pede): vídeo e documento não viram texto na resposta.
+   * Desde 22/12/2026 (o dono: "mídias não estão aparecendo na conversa"), também o ÁUDIO (a tela toca), o VÍDEO e o DOCUMENTO
+   * (a tela baixa): até `MAX_MIDIA_NA_TELA`, conferido nos metadados ANTES de baixar e na leitura (V127), e com o tipo pelos
+   * BYTES (`tipoParaATela`) — a foto que não é imagem e o áudio que não é áudio não abrem; o documento vai com tipo seguro.
    */
-  async midiaDaMensagem(tenantId: string, mensagemId: string): Promise<{ dataUrl: string }> {
+  async midiaDaMensagem(tenantId: string, mensagemId: string): Promise<MidiaParaATela> {
     const chave = String(mensagemId ?? '').trim();
     if (!tenantId || !chave || chave.length > 200) throw new BadRequestException('Mídia inválida.');
     const [linha] = await this.db
-      .select({ midiaId: whatsappMensagem.midiaId, tipo: whatsappMensagem.tipo })
+      .select({ midiaId: whatsappMensagem.midiaId, tipo: whatsappMensagem.tipo, direcao: whatsappMensagem.direcao })
       .from(whatsappMensagem)
       .where(and(eq(whatsappMensagem.tenantId, tenantId), or(eq(whatsappMensagem.wamid, chave), sql`${whatsappMensagem.id}::text = ${chave}`)))
       .orderBy(sql`${whatsappMensagem.midiaId} is null`)
       .limit(1);
     if (!linha) throw new NotFoundException('Mensagem não encontrada.');
-    if (linha.tipo !== 'image' && linha.tipo !== 'sticker') throw new BadRequestException('Só a foto tem miniatura.');
+    const tipo = midiaNaTela(linha.tipo, null);
+    const a = tipo ? ARQUIVO_NA_TELA[tipo] : null;
+    if (!tipo || !a) throw new BadRequestException('Esta mensagem não tem arquivo para abrir.');
     const id = String(linha.midiaId ?? '').trim();
     // 404 = tentar de novo não muda nada (a tela só oferece "tentar de novo" fora do 404 — midia-msg.tsx e o app).
-    if (!/^[0-9]{5,32}$/.test(id)) throw new NotFoundException('Esta mensagem não guardou a foto.');
+    if (!/^[0-9]{5,32}$/.test(id)) throw new NotFoundException(`Esta mensagem não guardou ${a.o}.`);
     let arquivo: { buffer: Buffer; mime: string };
     try {
-      arquivo = await this.baixarDaMeta(id);
+      arquivo = await this.baixarDaMeta(id, MAX_MIDIA_NA_TELA);
     } catch (e: any) {
       // O motivo em português na tela (antes, a foto vencida mostrava o JSON da Meta); o detalhe fica no log.
-      this.logger.warn(`foto da conversa: a Meta não entregou a mídia ${id} (empresa ${tenantId.slice(0, 8)}): ${e?.message ?? e}`);
-      if (e instanceof MidiaForaDaMeta) throw new NotFoundException(FOTO_FORA_DO_PRAZO);
-      if (e?.message === 'Mídia maior que o limite aceito.') throw new BadRequestException('Foto grande demais para abrir aqui.');
-      throw new BadRequestException('A Meta não entregou a foto agora.');
+      this.logger.warn(`mídia da conversa: a Meta não entregou a mídia ${id} (${linha.tipo}, empresa ${tenantId.slice(0, 8)}): ${e?.message ?? e}`);
+      if (e instanceof MidiaForaDaMeta) throw new NotFoundException(foraDoPrazo(tipo, linha.direcao === 'saida'));
+      if (e?.message === 'Mídia maior que o limite aceito.')
+        throw new BadRequestException(
+          tipo === 'imagem'
+            ? 'Foto grande demais para abrir aqui.'
+            : `${a.O} passa de ${MAX_MIDIA_NA_TELA / (1024 * 1024)} MB e não abre aqui — veja no WhatsApp do celular da loja.`,
+        );
+      throw new BadRequestException(`A Meta não entregou ${a.o} agora.`);
     }
-    return { dataUrl: `data:${arquivo.mime};base64,${arquivo.buffer.toString('base64')}` };
+    const mime = tipoParaATela(arquivo.buffer, tipo, arquivo.mime);
+    if (!mime) {
+      this.logger.warn(`mídia da conversa: ${id} (${linha.tipo}) com bytes que não são do tipo (declarado ${arquivo.mime})`);
+      throw new BadRequestException(`${a.O} que chegou não é do tipo que a mensagem diz — não abre aqui.`);
+    }
+    return respostaDaMidia(arquivo.buffer, mime);
   }
 
-  /** Os dois passos da Meta (os metadados com a URL temporária e o binário, os dois com o Bearer), com os limites. `id` já conferido. */
-  private async baixarDaMeta(id: string): Promise<{ buffer: Buffer; mime: string }> {
+  /**
+   * Os dois passos da Meta (os metadados com a URL temporária e o binário, os dois com o Bearer), com os limites. `id` já
+   * conferido. `teto`: o tamanho aceito — conferido no `file_size` dos metadados ANTES de baixar e na leitura do binário, que
+   * para de ler ao passar (`lerCorpoAte`, V127).
+   */
+  private async baixarDaMeta(id: string, teto: number = MAX_MIDIA): Promise<{ buffer: Buffer; mime: string }> {
     const auth = { Authorization: `Bearer ${this.token()}` };
 
     // 1) Metadados: a Meta devolve uma URL temporária, não o arquivo.
@@ -2151,7 +2189,7 @@ export class WhatsappCloudService {
     const meta: any = await metaRes.json().catch(() => ({}));
     const url = String(meta?.url ?? '');
     const mime = String(meta?.mime_type ?? 'application/octet-stream');
-    if (Number(meta?.file_size ?? 0) > MAX_MIDIA)
+    if (Number(meta?.file_size ?? 0) > teto)
       throw new BadRequestException('Mídia maior que o limite aceito.');
 
     let host = '';
@@ -2171,8 +2209,13 @@ export class WhatsappCloudService {
     if (!binRes || !binRes.ok)
       throw new BadRequestException(`Falha ao baixar a mídia (${binRes?.status ?? 'sem resposta'}).`);
 
-    const buffer = Buffer.from(await binRes.arrayBuffer());
-    if (buffer.length > MAX_MIDIA) throw new BadRequestException('Mídia maior que o limite aceito.');
+    let buffer: Buffer | null;
+    try {
+      buffer = await lerCorpoAte(binRes, teto);
+    } catch (e: any) {
+      throw new BadRequestException(`Falha ao baixar a mídia (leitura interrompida: ${e?.message ?? e}).`);
+    }
+    if (!buffer) throw new BadRequestException('Mídia maior que o limite aceito.');
     this.logger.log(`midia entregue id=${id} tipo=${mime} bytes=${buffer.length}`);
     return { buffer, mime };
   }
@@ -2183,10 +2226,23 @@ export class WhatsappCloudService {
 
   // Quantas linhas varremos para montar a lista de conversas. Um limite alto
   // simplifica (agrupa em memoria, sem SQL exotico) e cobre com folga o volume de
-  // uma loja; conversas mais antigas que isso saem da lista, nao do historico.
+  // uma loja; conversas mais antigas que isso saem da lista, nao do historico —
+  // e se acham pela BUSCA (`busca`), que procura no historico inteiro.
   private static readonly JANELA_CONVERSAS = 500;
+  /** Na busca, as linhas de CADA conversa achada (as mais novas): a lista, as não lidas e a janela de 24 h saem delas. */
+  private static readonly LINHAS_POR_CONVERSA_DA_BUSCA = 200;
 
-  async listarConversas(tenantId: string) {
+  /**
+   * A lista de conversas da caixa. Com `busca` (22/12/2026 — o dono: "o filtro não pega a pesquisa de um contato por número ou
+   * nome"): as conversas do HISTÓRICO INTEIRO da empresa que casam — pelo número (os algarismos dentro do telefone, os 8
+   * últimos, as formas com e sem o 55 e o 9º dígito) ou pelo nome (o do contato no WhatsApp ou o do cliente no cadastro) —,
+   * as `BUSCA_LIMITE` mais recentes, no MESMO formato da lista. Antes a tela só filtrava a lista das últimas 500 mensagens (a
+   * Mister Burguer troca 1.100 em dois dias) e o nome sem algarismo casava com todas.
+   */
+  async listarConversas(tenantId: string, busca?: string) {
+    const procurar = entenderBusca(busca);
+    // A busca curta demais (uma letra, dois algarismos) não vai ao banco: a tela filtra o que já tem.
+    if (String(busca ?? '').trim() && !procurar) return [];
     const [cfg] = await this.db
       .select()
       .from(cardapioConfig)
@@ -2196,12 +2252,20 @@ export class WhatsappCloudService {
     );
     const pausas = await pausasDaLojaOuVazio(this.db, tenantId, (m) => this.logger.warn(m));
 
-    const linhas = await this.db
-      .select()
-      .from(whatsappMensagem)
-      .where(eq(whatsappMensagem.tenantId, tenantId))
-      .orderBy(desc(whatsappMensagem.criadoEm))
-      .limit(WhatsappCloudService.JANELA_CONVERSAS);
+    let achados: Array<{ telefone: string; nomeCadastro: string | null }> = [];
+    let linhas: any[];
+    if (procurar) {
+      achados = await this.telefonesDaBusca(tenantId, procurar);
+      if (!achados.length) return [];
+      linhas = await this.linhasDasConversas(tenantId, achados.map((a) => a.telefone));
+    } else {
+      linhas = await this.db
+        .select()
+        .from(whatsappMensagem)
+        .where(eq(whatsappMensagem.tenantId, tenantId))
+        .orderBy(desc(whatsappMensagem.criadoEm))
+        .limit(WhatsappCloudService.JANELA_CONVERSAS);
+    }
     // A janela de 24 h da Meta (`janela-de-atendimento.ts`) se conta pelo relógio do BANCO, o mesmo do `criado_em` (V144).
     // Sem o relógio, a lista sai assim mesmo e a janela vai como "não se sabe" (a tela não avisa) — nunca "fechada".
     let agora = NaN;
@@ -2230,19 +2294,34 @@ export class WhatsappCloudService {
         ...pausaDaConversa(pausas, pausados, tel),
         _ultimaSaida: 0,
         _ultimaEntrada: 0,
+        _linhas: 0,
+        _maisAntiga: null as number | null,
       };
       if (!g.nome && l.nomeContato) g.nome = l.nomeContato;
       if (ts > g.timestamp) {
         g.timestamp = ts;
-        g.ultimaMensagem = l.texto ?? (l.tipo !== 'text' ? `[${l.tipo}]` : null);
+        // A foto sem legenda, o áudio, a mensagem que o WhatsApp não repassou: o rótulo do tipo (antes, vazio ou "[unsupported]").
+        g.ultimaMensagem = previaNaLista(l.tipo, l.texto);
       }
       if (l.direcao === 'saida' && ts > g._ultimaSaida) g._ultimaSaida = ts;
       if (l.direcao === 'entrada' && ts > g._ultimaEntrada) g._ultimaEntrada = ts;
+      g._linhas += 1;
+      if (g._maisAntiga === null || ts < g._maisAntiga) g._maisAntiga = ts;
       grupos.set(tel, g);
+    }
+    // A conversa achada pela busca sem o nome do contato no WhatsApp leva o do cliente no cadastro (o que casou com a busca).
+    for (const a of achados) {
+      const g = grupos.get(soDigitos(a.telefone));
+      if (g && !g.nome && a.nomeCadastro) g.nome = a.nomeCadastro;
     }
     const varreduraCompleta = linhas.length < WhatsappCloudService.JANELA_CONVERSAS;
     const ultimaLinha = linhas[linhas.length - 1];
     const maisAntigaVista = ultimaLinha ? Math.floor(new Date(ultimaLinha.criadoEm as any).getTime() / 1000) : null;
+    // Na busca, cada conversa foi lida à parte (as `LINHAS_POR_CONVERSA_DA_BUSCA` mais novas): a cobertura é a DELA.
+    const coberturaDe = (g: any) =>
+      procurar
+        ? { varreduraCompleta: g._linhas < WhatsappCloudService.LINHAS_POR_CONVERSA_DA_BUSCA, maisAntigaVista: g._maisAntiga }
+        : { varreduraCompleta, maisAntigaVista };
 
     // "Nao lidas" = mensagens do cliente depois da ultima resposta nossa. Nao e o
     // contador do WhatsApp, mas responde a pergunta que o atendente faz: quem esta
@@ -2258,12 +2337,78 @@ export class WhatsappCloudService {
     // A janela de 24 h de cada conversa (ERR-1769): `janela` aberta/fechada/null (não se sabe), `janelaAte` (quando fecha)
     // e `ultimaEntrada` (a última mensagem do cliente que o servidor viu — a tela abre o aviso se chegar outra depois).
     return Array.from(grupos.values())
-      .map(({ _ultimaSaida, _ultimaEntrada, ...g }) => ({
+      .map(({ _ultimaSaida, _ultimaEntrada, _linhas, _maisAntiga, ...g }) => ({
         ...g,
         ultimaEntrada: _ultimaEntrada || null,
-        ...janelaDaConversa({ ultimaEntrada: _ultimaEntrada || null, agora, varreduraCompleta, maisAntigaVista }),
+        ...janelaDaConversa({ ultimaEntrada: _ultimaEntrada || null, agora, ...coberturaDe({ _linhas, _maisAntiga }) }),
       }))
       .sort((a, b) => (b.timestamp || 0) - (a.timestamp || 0));
+  }
+
+  /**
+   * Os telefones das conversas que casam com a busca, no HISTÓRICO INTEIRO da empresa (os `BUSCA_LIMITE` com a mensagem mais
+   * recente). A varredura é só das linhas DESTA empresa, pelo índice `whatsapp_mensagem_tenant_tel_idx` (tenant_id, telefone,
+   * criado_em): uma passada agrupada por telefone — a loja guarda o histórico pela retenção dela (`wa_retencao_dias`). Pelo
+   * nome, também o cliente do cadastro (`cliente`, da mesma empresa) cujo telefone é o da conversa, pela chave do número
+   * (`sqlChaveTelefone`: com ou sem o 55 e o 9º dígito).
+   */
+  private async telefonesDaBusca(tenantId: string, b: BuscaDeConversa): Promise<Array<{ telefone: string; nomeCadastro: string | null }>> {
+    const porTelefone = sql`
+      select w.telefone, max(w.criado_em) as ultima
+        from whatsapp_mensagem w
+       where w.tenant_id = ${tenantId}::uuid
+       group by w.telefone`;
+    const r: any =
+      b.tipo === 'numero'
+        ? await this.db.execute(sql`
+            with por_tel as (${porTelefone})
+            select p.telefone, null::text as "nomeCadastro"
+              from por_tel p
+             where p.telefone like ${`%${b.digitos}%`}
+                or (${b.digitos.length >= 8} and right(p.telefone, 8) = ${b.digitos.slice(-8)})
+                or p.telefone = any(${`{${b.formas.join(',')}}`}::text[])
+             order by p.ultima desc, p.telefone
+             limit ${BUSCA_LIMITE}`)
+        : await this.db.execute(sql`
+            with por_tel as (${porTelefone}),
+            pelo_whatsapp as materialized (
+              select distinct w.telefone
+                from whatsapp_mensagem w
+               where w.tenant_id = ${tenantId}::uuid
+                 and ${sqlSemAcento(sql`w.nome_contato`)} ilike ${`%${b.nome}%`}
+            ),
+            pelo_cadastro as materialized (${sqlCadastroPeloNome(tenantId, b.nome)})
+            select p.telefone, pc.nome as "nomeCadastro"
+              from por_tel p
+              left join pelo_cadastro pc on pc.chave = ${sqlChaveTelefone(sql`p.telefone`)}
+             where p.telefone in (select pw.telefone from pelo_whatsapp pw) or pc.chave is not null
+             order by p.ultima desc, p.telefone
+             limit ${BUSCA_LIMITE}`);
+    return ((r?.rows ?? r) as any[])
+      .filter((x) => typeof x?.telefone === 'string' && /^\d{1,20}$/.test(x.telefone))
+      .map((x) => ({ telefone: x.telefone as string, nomeCadastro: typeof x.nomeCadastro === 'string' && x.nomeCadastro.trim() ? x.nomeCadastro.trim() : null }));
+  }
+
+  /**
+   * As linhas das conversas achadas pela busca: as `LINHAS_POR_CONVERSA_DA_BUSCA` mais novas de CADA telefone, cada um pela
+   * igualdade no índice (`unnest` + `lateral`, V85 — nunca `= any` na 2ª coluna do índice, que só o Postgres 17+ usa), no
+   * formato do `select` do Drizzle que a lista agrupa.
+   */
+  private async linhasDasConversas(tenantId: string, telefones: string[]): Promise<any[]> {
+    const tels = telefones.filter((t) => /^\d{1,20}$/.test(t));
+    if (!tels.length) return [];
+    const r: any = await this.db.execute(sql`
+      select w.telefone, w.direcao, w.tipo, w.texto, w.nome_contato as "nomeContato", w.criado_em as "criadoEm"
+        from unnest(${`{${tels.join(',')}}`}::text[]) as f(tel)
+        cross join lateral (
+          select x.telefone, x.direcao, x.tipo, x.texto, x.nome_contato, x.criado_em
+            from whatsapp_mensagem x
+           where x.tenant_id = ${tenantId}::uuid and x.telefone = f.tel
+           order by x.criado_em desc
+           limit ${WhatsappCloudService.LINHAS_POR_CONVERSA_DA_BUSCA}
+        ) w
+       order by w.criado_em desc`);
+    return (r?.rows ?? r) as any[];
   }
 
   async mensagens(tenantId: string, telefones: string) {
@@ -2287,9 +2432,10 @@ export class WhatsappCloudService {
         fromMe: l.direcao === 'saida',
         texto: l.texto ?? '',
         // O tipo com o NOME da tela (o mesmo da Evolution, `tipoMidia`): a Meta grava "image"/"sticker"/"document" e a
-        // miniatura só aparece com "imagem"/"figurinha" (11/12/2026 — antes, a foto do cliente virava "[mídia]"). A foto
-        // abre pelo id da mensagem (`midiaDaMensagem`), por isso `midiaKey` segue vazio.
-        midia: l.tipo === 'text' ? null : (MIDIA_NA_TELA[l.tipo] ?? l.tipo),
+        // miniatura só aparece com "imagem"/"figurinha" (11/12/2026 — antes, a foto do cliente virava "[mídia]"). A fala com
+        // botão, o modelo e a lista são TEXTO (22/12/2026 — antes, "[mídia] · Ver cardápio"); o resto tem nome próprio
+        // (`conversa-na-tela.ts`). A mídia abre pelo id da mensagem (`midiaDaMensagem`), por isso `midiaKey` segue vazio.
+        midia: midiaNaTela(l.tipo, l.texto),
         midiaKey: null,
         status: l.status ?? null,
         timestamp: Math.floor(new Date(l.criadoEm as any).getTime() / 1000),
