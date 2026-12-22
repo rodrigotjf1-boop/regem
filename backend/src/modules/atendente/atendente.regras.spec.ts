@@ -1150,9 +1150,11 @@ describe('o "Prepara a resposta"', () => {
     const varias = prepararResposta({ bruto: 'Olha o nosso cardápio.\nCARDAPIO: imagem\nPRINT: carrinho\nLOCAL: loja', msg, pergunta: 'manda o cardápio', tomDoCliente: '' });
     expect(varias.falado).toBe('Olha o nosso cardápio.');
     expect(varias.textoJuntoDaVoz.split('\n')).toEqual(['PRINT: carrinho', 'LOCAL: loja', 'CARDAPIO: imagem']);
-    // Por escrito (pediu escrito ou a fala foi cortada), o texto inteiro já leva as linhas — não se repete.
+    // Pediu por escrito num áudio: a voz continua e o texto INTEIRO vai junto — ele já leva a linha, que não se repete.
     const escrito = prepararResposta({ bruto: 'Me manda a sua localização?\nLOCAL: pedir', msg, pergunta: 'responde por escrito', tomDoCliente: '' });
-    expect(escrito.falar).toBe(false);
+    expect(escrito.falar).toBe(true);
+    expect(escrito.falado).toBe('Me manda a sua localização?');
+    expect(escrito.textoJuntoDaVoz).toBe('Me manda a sua localização?\nLOCAL: pedir');
   });
   it('a fala longa é cortada no fim de uma frase e vai também por escrito', () => {
     const msg = { ...msgTexto, tipo: 'audio' };
