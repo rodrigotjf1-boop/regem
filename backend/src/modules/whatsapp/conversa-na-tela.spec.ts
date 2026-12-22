@@ -3,9 +3,13 @@ import {
   BUSCA_MAX,
   MIDIAS_DA_TELA,
   MIDIA_NA_TELA,
+  MAX_MIDIA_NA_TELA,
+  MIDIA_NAO_ABRE,
   casaComABusca,
+  casaPelosOitoUltimos,
   entenderBusca,
   lerDataUrl,
+  tetoDoBase64,
   midiaNaTela,
   previaNaLista,
   respostaDaMidia,
@@ -102,10 +106,27 @@ describe('a busca da caixa de conversas', () => {
     // o nome do cliente no cadastro: a chave do telefone (sem o 55, com o 9)
     expect(casaComABusca(semNome, nome, new Set(['21912345678']))).toBe(true);
     expect(casaComABusca(joao, entenderBusca('(21) 98765-4321')!, new Set())).toBe(true);
-    expect(casaComABusca(joao, entenderBusca('21 8765-4321')!, new Set())).toBe(true); // sem o 9: os 8 últimos
+    expect(casaComABusca(joao, entenderBusca('21 8765-4321')!, new Set())).toBe(true); // sem o 9: as formas do número
     expect(casaComABusca(joao, entenderBusca('98765')!, new Set())).toBe(true);
     expect(casaComABusca(semNome, entenderBusca('98765')!, new Set())).toBe(false);
     expect(casaComABusca({ nome: 'Sem número', telefone: '' }, entenderBusca('98765')!, new Set())).toBe(false);
+  });
+
+  it('com o DDD (10 algarismos ou mais), nunca os 8 últimos — casariam outro DDD; sem o DDD (8 ou 9), os 8 últimos valem', () => {
+    const outroDdd = { nome: 'Paulo', telefone: '5511987654321' };
+    const joao = { nome: 'João', telefone: '5521987654321' };
+    expect(casaPelosOitoUltimos('87654321')).toBe(true);
+    expect(casaPelosOitoUltimos('987654321')).toBe(true);
+    expect(casaPelosOitoUltimos('2187654321')).toBe(false);
+    expect(casaPelosOitoUltimos('21987654321')).toBe(false);
+    expect(casaPelosOitoUltimos('8765432')).toBe(false);
+    for (const t of ['(21) 98765-4321', '21 8765-4321', '+55 21 98765-4321']) {
+      expect(casaComABusca(joao, entenderBusca(t)!, new Set())).toBe(true);
+      expect(casaComABusca(outroDdd, entenderBusca(t)!, new Set())).toBe(false);
+    }
+    // sem o DDD: os dois (a pessoa não disse de onde é)
+    expect(casaComABusca(outroDdd, entenderBusca('8765-4321')!, new Set())).toBe(true);
+    expect(casaComABusca({ telefone: '552187654321' }, entenderBusca('98765-4321')!, new Set())).toBe(true); // a conversa sem o 9
   });
 });
 
@@ -171,6 +192,24 @@ describe('a mídia aberta na tela', () => {
     expect(lerDataUrl(`data:audio/ogg;base64,${Buffer.alloc(100, 1).toString('base64')}`, 100).buffer.length).toBe(100);
     for (const ruim of ['', 'data:audio/ogg,texto', 'https://x/y.ogg', 'data:audio/ogg;base64,', null])
       expect(() => lerDataUrl(ruim, 100)).toThrow('Mídia sem conteúdo.');
+    // As recusas são DEFINITIVAS: o código MIDIA_NAO_ABRE (a tela não oferece "tentar de novo").
+    for (const ruim of ['', `data:audio/ogg;base64,${Buffer.alloc(200).toString('base64')}`]) {
+      let e: any = null;
+      try {
+        lerDataUrl(ruim, 100);
+      } catch (x) {
+        e = x;
+      }
+      expect(e).toBeInstanceOf(BadRequestException);
+      expect(e.getResponse()).toMatchObject({ code: MIDIA_NAO_ABRE });
+    }
+  });
+
+  it('a leitura da Evolution para no base64 do teto mais o envelope: um arquivo de 16 MB cabe, 256 KB a mais não', () => {
+    const t = tetoDoBase64(MAX_MIDIA_NA_TELA);
+    const jsonDe = (bytes: number) => JSON.stringify({ mimetype: 'video/mp4', fileName: 'x'.repeat(200), base64: 'A'.repeat(Math.ceil(bytes / 3) * 4) }).length;
+    expect(jsonDe(MAX_MIDIA_NA_TELA)).toBeLessThanOrEqual(t);
+    expect(jsonDe(MAX_MIDIA_NA_TELA + 256 * 1024)).toBeGreaterThan(t);
   });
 
   it('a resposta à tela leva o arquivo, o tipo conferido e o tamanho', () => {

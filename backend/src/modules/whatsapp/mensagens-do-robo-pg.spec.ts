@@ -86,6 +86,10 @@ descrever('"Corrigir no WhatsApp": a marca da fala do robô (Postgres + Meta e E
   let chatsDaEvolution: any[] = [];
   const PNG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3]);
   let midiaDaEvolution: { bytes: Buffer; mime: string } = { bytes: PNG, mime: 'image/png' };
+  // A mídia GRANDE da Evolution (V127): o corpo sai em pedaços, e o teste confere que a leitura parou antes do fim.
+  let grandeDaEvolution: { total: number; enviado: number; fechou: boolean; terminou: boolean } | null = null;
+  // A Evolution que falha ao entregar a mídia agora (passageira).
+  let falhaDaMidiaDaEvolution = false;
   // A Meta recusa as mensagens depois de N aceitas (nulo = aceita todas).
   let metaAceitaAte: number | null = null;
   // A foto da equipe na Meta (Fase 2): as subidas a `/media` e a falha que o teste liga.
@@ -212,6 +216,32 @@ descrever('"Corrigir no WhatsApp": a marca da fala do robô (Postgres + Meta e E
           }
           if (u.pathname.startsWith('/evo/chat/getBase64FromMediaMessage/')) {
             aEvolution.push({ caminho: u.pathname, corpo: json, id: null });
+            if (falhaDaMidiaDaEvolution) return j(500, { message: 'erro passageiro da Evolution' });
+            const g = grandeDaEvolution;
+            if (g) {
+              // Sem Content-Length (em pedaços): só a leitura com corte para antes do fim.
+              res.statusCode = 200;
+              res.setHeader('content-type', 'application/json');
+              res.on('close', () => {
+                g.fechou = true;
+              });
+              res.write('{"mimetype":"video/mp4","base64":"');
+              const pedaco = Buffer.alloc(256 * 1024, 0x41);
+              const escrever = () => {
+                while (g.enviado < g.total) {
+                  if (res.destroyed) return;
+                  g.enviado += pedaco.length;
+                  if (!res.write(pedaco)) {
+                    res.once('drain', escrever);
+                    return;
+                  }
+                }
+                g.terminou = true;
+                res.end('"}');
+              };
+              escrever();
+              return;
+            }
             return j(200, { base64: midiaDaEvolution.bytes.toString('base64'), mimetype: midiaDaEvolution.mime });
           }
           // A lista de conversas da Evolution (o `findChats` devolve TODAS — a busca filtra no Regem).
@@ -230,7 +260,7 @@ descrever('"Corrigir no WhatsApp": a marca da fala do robô (Postgres + Meta e E
             const p = u.searchParams;
             return j(200, await daLoja.midia({ tenantId: req.headers['x-regem-empresa'] } as any, p.get('id') ?? '', p.get('jid') ?? '', p.get('fromMe') ?? ''));
           } catch (e: any) {
-            return j(Number(e?.status) || 500, { message: String(e?.message ?? e) });
+            return j(Number(e?.status) || 500, typeof e?.getResponse === 'function' && typeof e.getResponse() === 'object' ? e.getResponse() : { message: String(e?.message ?? e) });
           } finally {
             if (edge === undefined) delete process.env.EDGE_MODE;
             else process.env.EDGE_MODE = edge;
@@ -349,6 +379,8 @@ descrever('"Corrigir no WhatsApp": a marca da fala do robô (Postgres + Meta e E
     registrosDaEvolution = [];
     chatsDaEvolution = [];
     midiaDaEvolution = { bytes: PNG, mime: 'image/png' };
+    grandeDaEvolution = null;
+    falhaDaMidiaDaEvolution = false;
     metaAceitaAte = null;
     subidas.length = 0;
     fotoNaMeta = 'aceita';
@@ -634,6 +666,41 @@ descrever('"Corrigir no WhatsApp": a marca da fala do robô (Postgres + Meta e E
     }
   });
 
+  // Revisão de 22/12/2026: (1) o cadastro era cortado em 500 clientes ANTES de cruzar com as conversas — a busca curta ("ri")
+  // perdia a conversa do cliente que não estava entre os 500 mais atualizados (V39); (2) o número com o DDD casava OUTRO DDD
+  // pelos 8 últimos — o caso do Atendimento podia abrir (e mandar mensagem a) a conversa de outra pessoa.
+  it('API oficial: a busca pelo cadastro cruza com as conversas ANTES de qualquer corte (600 clientes casam, só um tem conversa) e o número com o DDD não casa outro DDD pelos 8 últimos', async () => {
+    const RITA = '5521987770385'; // a conversa da cliente do cadastro, atualizada há um ano
+    const OUTRO_DDD = '5511987770385'; // os mesmos 8 últimos, outra pessoa
+    await q(
+      `insert into whatsapp_mensagem (tenant_id, telefone, direcao, tipo, texto, nome_contato, wamid, criado_em) values
+         ($1, $2, 'entrada', 'text', 'Quero um lanche', null, 'wamid.RITA1', now() - interval '2 days'),
+         ($1, $3, 'entrada', 'text', 'Oi', 'Paulo', 'wamid.OUTRO1', now() - interval '1 day')`,
+      [TC, RITA, OUTRO_DDD],
+    );
+    // 600 clientes que casam com "ri", todos mais atualizados que a Rita e nenhum com conversa.
+    await q(
+      `insert into cliente (tenant_id, nome, telefone, atualizado_em)
+       select $1, 'Ricardo ' || g, '(31) 98' || lpad(g::text, 7, '0'), now() from generate_series(1, 600) g`,
+      [TC],
+    );
+    await q(`insert into cliente (tenant_id, nome, telefone, atualizado_em) values ($1, 'Rita Antiga', '(21) 98777-0385', now() - interval '1 year')`, [TC]);
+    try {
+      const busca = async (t: string) => ((await caixa.conversas(usuario(TC), t)) as any[]).map((c) => c.telefone);
+      const ri = (await caixa.conversas(usuario(TC), 'ri')) as any[];
+      expect(ri.map((c) => c.telefone)).toEqual([RITA]);
+      expect(ri[0].nome).toBe('Rita Antiga');
+      // Com o DDD: só o próprio número, em qualquer forma (com e sem o 55 e o 9) — nunca o 11 com o mesmo final.
+      expect(await busca('(21) 98777-0385')).toEqual([RITA]);
+      expect(await busca('21 8777-0385')).toEqual([RITA]); // sem o 9
+      expect(await busca('5521987770385')).toEqual([RITA]);
+      // Sem o DDD, os 8 últimos continuam valendo (é o que a pessoa digitou): os dois aparecem, da mais recente.
+      expect(await busca('8777-0385')).toEqual([OUTRO_DDD, RITA]);
+    } finally {
+      await q(`delete from cliente where tenant_id = $1`, [TC]);
+    }
+  });
+
   it('API oficial: a busca usa o índice (empresa, telefone, data) nas duas consultas, pelo nome e pelo número — nunca "= any" na 2ª coluna (V85); o plano conferido pelo nome', async () => {
     await q(
       `insert into whatsapp_mensagem (tenant_id, telefone, direcao, tipo, texto, nome_contato, wamid)
@@ -732,6 +799,31 @@ descrever('"Corrigir no WhatsApp": a marca da fala do robô (Postgres + Meta e E
     delete process.env.EDGE_MODE;
     expect(pelaLoja).toEqual(como(PDF, 'application/pdf'));
     expect(aNuvem.map((a) => a.caminho)).toEqual([`/nuvem/whatsapp/da-loja/midia?id=wamid.PDF385&jid=${encodeURIComponent(JID)}&fromMe=false`]);
+
+    // A recusa DEFINITIVA leva o código MIDIA_NAO_ABRE (a tela não oferece "tentar de novo" — revisão de 22/12/2026), também
+    // pela loja; a passageira (a Meta não entregou agora) vai sem ele, e a tela oferece.
+    await q(
+      `insert into whatsapp_mensagem (tenant_id, telefone, direcao, tipo, texto, wamid, midia_id) values ($1, $2, 'entrada', 'video', null, 'wamid.PASSAGEIRA385', '5555555555385')`,
+      [TC, TEL],
+    );
+    const recusa = async (id: string) => {
+      const e: any = await abrir(id).then(
+        () => null,
+        (x) => x,
+      );
+      const r = e?.getResponse?.();
+      return { status: e?.status ?? null, code: (r && typeof r === 'object' ? r.code : null) ?? null, message: e?.message ?? null };
+    };
+    expect(await recusa('wamid.AUDIOGRANDE385')).toMatchObject({ status: 400, code: 'MIDIA_NAO_ABRE' });
+    expect(await recusa('wamid.FOTOPDF385')).toMatchObject({ status: 400, code: 'MIDIA_NAO_ABRE' });
+    expect(await recusa('wamid.BOTAO385')).toMatchObject({ status: 400, code: 'MIDIA_NAO_ABRE' });
+    expect(await recusa('wamid.PASSAGEIRA385')).toEqual({ status: 400, code: null, message: 'A Meta não entregou o vídeo agora.' });
+    process.env.EDGE_MODE = 'true';
+    const pelaLojaDefinitiva = await recusa('wamid.AUDIOGRANDE385');
+    const pelaLojaPassageira = await recusa('wamid.PASSAGEIRA385');
+    delete process.env.EDGE_MODE;
+    expect(pelaLojaDefinitiva).toMatchObject({ status: 400, code: 'MIDIA_NAO_ABRE', message: 'O áudio passa de 16 MB e não abre aqui — veja no WhatsApp do celular da loja.' });
+    expect(pelaLojaPassageira).toMatchObject({ status: 400, code: null });
   });
 
   it('Evolution: a busca filtra a lista inteira (findChats) pelo nome, pelo nome do cadastro e pelo número; a mídia da tela vem com o tipo pelos bytes; o robô segue com a de sempre', async () => {
@@ -740,15 +832,30 @@ descrever('"Corrigir no WhatsApp": a marca da fala do robô (Postgres + Meta e E
       { remoteJid: '5521933330385@s.whatsapp.net', lastMessage: { messageTimestamp: 200, message: { audioMessage: {} } } },
       { remoteJid: '5521912340385@s.whatsapp.net', pushName: 'Beto', lastMessage: { messageTimestamp: 300, message: { conversation: 'tudo bem?' } } },
       { remoteJid: '120363000000000385@g.us', pushName: 'Grupo da Zélia', lastMessage: { messageTimestamp: 400, message: { conversation: 'oi' } } },
+      // A cliente do cadastro atualizada há um ano e outra pessoa com os mesmos 8 últimos noutro DDD (revisão de 22/12/2026).
+      { remoteJid: '5521987770385@s.whatsapp.net', lastMessage: { messageTimestamp: 50, message: { conversation: 'quero um lanche' } } },
+      { remoteJid: '5511987770385@s.whatsapp.net', pushName: 'Paulo', lastMessage: { messageTimestamp: 60, message: { conversation: 'oi' } } },
     ];
     await q(`insert into cliente (tenant_id, nome, telefone) values ($1, 'Joaquina Conceição', '21933330385')`, [TE]);
+    // 600 clientes que casam com "ri", mais atualizados que a Rita e sem conversa: o cadastro cruza com a lista ANTES de cortar.
+    await q(
+      `insert into cliente (tenant_id, nome, telefone, atualizado_em)
+       select $1, 'Ricardo ' || g, '(31) 98' || lpad(g::text, 7, '0'), now() from generate_series(1, 600) g`,
+      [TE],
+    );
+    await q(`insert into cliente (tenant_id, nome, telefone, atualizado_em) values ($1, 'Rita Antiga', '21987770385', now() - interval '1 year')`, [TE]);
     try {
       const busca = async (t?: string) => ((await caixa.conversas(usuario(TE), t)) as any[]).map((c) => c.telefone);
-      expect(await busca()).toEqual(['5521912340385', '5521933330385', '5521976540385']);
+      expect(await busca()).toEqual(['5521912340385', '5521933330385', '5521976540385', '5511987770385', '5521987770385']);
       expect(await busca('zé')).toEqual(['5521976540385']);
       expect(await busca('conceicao')).toEqual(['5521933330385']);
+      expect(await busca('ri')).toEqual(['5521987770385']);
       expect(await busca('(21) 9123')).toEqual(['5521912340385']);
-      expect(await busca('21 3333-0385')).toEqual(['5521933330385']); // sem o 9: os 8 últimos
+      expect(await busca('3333-0385')).toEqual(['5521933330385']); // sem o DDD: os 8 últimos
+      // Com o DDD: só o próprio número (com e sem o 9) — nunca o 11 com o mesmo final.
+      expect(await busca('(21) 98777-0385')).toEqual(['5521987770385']);
+      expect(await busca('21 8777-0385')).toEqual(['5521987770385']);
+      expect(await busca('8777-0385')).toEqual(['5511987770385', '5521987770385']);
       expect(await busca('a')).toEqual([]);
       await expect(caixa.conversas(usuario(TE), 'x'.repeat(61))).rejects.toMatchObject({ status: 400 });
 
@@ -763,6 +870,30 @@ descrever('"Corrigir no WhatsApp": a marca da fala do robô (Postgres + Meta e E
       expect(await caixa.midia(usuario(TE), '3EB0DOC385', JID, 'false')).toMatchObject({ mime: 'application/octet-stream', bytes: HTML.length });
       // O robô (a leitura do áudio e da foto pela IA) segue no `midia` de sempre, sem a camada da tela.
       expect(await evolution.midia(TE, '3EB0DOC385', JID, false)).toEqual({ dataUrl: `data:application/pdf;base64,${HTML.toString('base64')}` });
+
+      // O ARQUIVO GRANDE (V127, revisão de 22/12/2026): 48 MB em base64 — a leitura para ao passar do teto, ANTES de juntar o
+      // corpo inteiro na memória da nuvem; a recusa é definitiva (MIDIA_NAO_ABRE). Antes, o corpo era lido inteiro e só
+      // depois recusado.
+      const g = { total: 48 * 1024 * 1024, enviado: 0, fechou: false, terminou: false };
+      grandeDaEvolution = g;
+      const e: any = await caixa.midia(usuario(TE), '3EB0VIDEO385', JID, 'false').then(
+        () => null,
+        (x) => x,
+      );
+      expect(e?.status).toBe(400);
+      expect(e?.getResponse?.()).toMatchObject({ code: 'MIDIA_NAO_ABRE', message: 'O arquivo passa de 16 MB e não abre aqui — veja no WhatsApp do celular da loja.' });
+      for (let i = 0; i < 100 && !g.fechou; i++) await new Promise((ok) => setTimeout(ok, 20));
+      expect(g.terminou).toBe(false);
+      expect(g.enviado).toBeLessThan(40 * 1024 * 1024);
+      grandeDaEvolution = null;
+      // A Evolution que falhou agora: passageira, sem o código (a tela oferece tentar de novo).
+      falhaDaMidiaDaEvolution = true;
+      const passageira: any = await caixa.midia(usuario(TE), '3EB0FALHA385', JID, 'false').then(
+        () => null,
+        (x) => x,
+      );
+      expect(passageira?.status).toBe(400);
+      expect(passageira?.getResponse?.()?.code ?? null).toBeNull();
     } finally {
       await q(`delete from cliente where tenant_id = $1`, [TE]);
     }

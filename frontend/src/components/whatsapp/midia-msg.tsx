@@ -1,29 +1,27 @@
 'use client';
 
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { ApiError, api } from '@/lib/api';
 import {
   ARQUIVO_DA_CONVERSA,
+  ARQUIVOS_GUARDADOS,
   AVISO_DA_MIDIA,
   bytesDoDataUrl,
+  criarCacheDeArquivos,
   linkDoMapa,
   localizacaoDe,
+  naoTocaNoNavegador,
   nomeParaBaixar,
   textoDaLocalizacao,
+  valeTentarDeNovo,
 } from '@/lib/midia-da-conversa';
 import { FotoAmpliada } from './foto-ampliada';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
-// Peças da conversa do WhatsApp usadas pela caixa (Delivery › WhatsApp) e pelo caso da central (Atendimento).
-
-/** Mesmo cliente? Tolera o 55 e o 9º dígito comparando o final do número. */
-export const mesmoNumero = (a?: string, b?: string) => {
-  const x = String(a ?? '').replace(/\D/g, '');
-  const y = String(b ?? '').replace(/\D/g, '');
-  if (!x || !y) return false;
-  return x === y || x.endsWith(y) || y.endsWith(x) || x.slice(-8) === y.slice(-8);
-};
+// Peças da conversa do WhatsApp usadas pela caixa (Delivery › WhatsApp) e pelo caso da central (Atendimento). Escolher a
+// conversa de um número é pelo `mesmoTelefone` (`lib/busca-de-conversa.ts`) — o antigo `mesmoNumero` daqui casava os 8
+// últimos e abria outro DDD (revisão de 22/12/2026).
 
 // O texto que a conexão põe quando a mídia não tem legenda (Evolution: "📷 Imagem"; API oficial: vazio). Não é
 // legenda de verdade: some de baixo da foto e vira o rótulo do tipo.
@@ -38,8 +36,9 @@ export function legendaDe(texto: unknown): string {
 /** O motivo que o servidor deu (a Meta guarda a mídia por um tempo, a mídia não ficou guardada…), nunca um "erro" seco. */
 function motivoDoErro(e: unknown, o: string): { texto: string; tentarDeNovo: boolean } {
   if (e instanceof ApiError) {
-    // 404 = a mídia não existe mais para abrir (passou do prazo da Meta, não ficou guardada): tentar de novo não muda.
-    return { texto: e.message || `Não consegui abrir ${o}.`, tentarDeNovo: e.status !== 404 };
+    // A recusa definitiva (404, ou o código MIDIA_NAO_ABRE: passa de 16 MB, o tipo não confere, sem arquivo): tentar de novo
+    // não muda nada — e cada toque baixaria o arquivo de novo.
+    return { texto: e.message || `Não consegui abrir ${o}.`, tentarDeNovo: valeTentarDeNovo(e.status, e.code) };
   }
   return { texto: `Não consegui abrir ${o}.`, tentarDeNovo: true };
 }
@@ -140,16 +139,50 @@ function FotoMsg({ m, jid, auto, legenda }: { m: any; jid: string; auto: boolean
 }
 
 // O arquivo aberto vira um endereço `blob:` (o navegador toca e baixa por ele; a política de conteúdo não deixa ler o
-// `data:` pelo `fetch`), guardado por id enquanto a tela está aberta — rolar a conversa não baixa de novo.
-const arquivoCache = new Map<string, { url: string; mime: string }>();
+// `data:` pelo `fetch`), guardado por id — rolar a conversa não baixa de novo. Só os últimos `ARQUIVOS_GUARDADOS` ficam: o
+// mais antigo sai e o `blob:` dele é liberado (`URL.revokeObjectURL`), menos o que está na tela agora (revisão de
+// 22/12/2026 — antes, nada saía e o turno inteiro prendia cada arquivo, até 16 MB cada, na memória da aba).
+const arquivoCache = criarCacheDeArquivos(ARQUIVOS_GUARDADOS, (url) => URL.revokeObjectURL(url));
 
 function ArquivoMsg({ m, jid, legenda }: { m: any; jid: string; legenda: string }) {
   const a = ARQUIVO_DA_CONVERSA[m.midia];
   const chave = String(m.id);
-  const [arq, setArq] = useState<{ url: string; mime: string } | null>(arquivoCache.get(chave) ?? null);
+  const [arq, setArq] = useState<{ url: string; mime: string } | null>(() => arquivoCache.pegar(chave));
   const [carregando, setCarregando] = useState(false);
   const [erro, setErro] = useState<{ texto: string; tentarDeNovo: boolean } | null>(null);
   const [baixado, setBaixado] = useState(false);
+  // O áudio toca UMA vez, depois do toque em "Ouvir o áudio" — nunca sozinho: com o `autoPlay`, a bolha que voltava à tela
+  // (o arquivo já guardado) tocava de novo, e vários áudios juntos ao rolar a conversa (revisão de 22/12/2026).
+  const [pediuTocar, setPediuTocar] = useState(false);
+  // O navegador não toca este tipo (o AMR, o 3GP): o motivo e "Baixar" no lugar do tocador.
+  const [naoToca, setNaoToca] = useState(false);
+  const tocador = useRef<HTMLMediaElement | null>(null);
+
+  // Na tela, o arquivo não sai do cache (o `blob:` continua valendo); ao sair, pode sair.
+  useEffect(() => (arq ? arquivoCache.usar(chave) : undefined), [chave, arq]);
+
+  useEffect(() => {
+    const el = tocador.current;
+    if (!arq || !el) return;
+    // O tipo que o navegador diz que não toca nem chega a tentar.
+    if (el.canPlayType(arq.mime) === '') {
+      setNaoToca(true);
+      return;
+    }
+    if (pediuTocar) {
+      setPediuTocar(false);
+      el.play().catch(() => undefined); // o navegador pode pedir outro toque — os controles ficam na tela
+    }
+  }, [arq, pediuTocar]);
+
+  function naoTocou() {
+    // O `blob:` que saiu do cache (não devia, estando na tela) volta ao botão de abrir; o resto é o tipo que não toca.
+    if (!arquivoCache.pegar(chave)) {
+      setArq(null);
+      return;
+    }
+    setNaoToca(true);
+  }
 
   function baixar(x: { url: string; mime: string }) {
     const link = document.createElement('a');
@@ -176,8 +209,9 @@ function ArquivoMsg({ m, jid, legenda }: { m: any; jid: string; legenda: string 
         }
         // O tipo que o servidor conferiu pelos bytes (`mime`), não o que o arquivo diz de si.
         const mime = String(r?.mime ?? b.mime);
-        atual = { url: URL.createObjectURL(new Blob([b.bytes as BlobPart], { type: mime })), mime };
-        arquivoCache.set(chave, atual);
+        atual = arquivoCache.guardar(chave, URL.createObjectURL(new Blob([b.bytes as BlobPart], { type: mime })), mime);
+        setNaoToca(false);
+        if (m.midia === 'audio') setPediuTocar(true);
         setArq(atual);
       } catch (e) {
         setErro(motivoDoErro(e, a.o));
@@ -190,10 +224,37 @@ function ArquivoMsg({ m, jid, legenda }: { m: any; jid: string; legenda: string 
   }
 
   const quem = m.fromMe ? 'enviado pela loja' : 'enviado pelo cliente';
+  if (arq && naoToca && (m.midia === 'audio' || m.midia === 'video')) {
+    return (
+      <span className="block min-w-0">
+        <span className="block break-words rounded-md border border-current/20 px-3 py-2 text-xs" role="status">
+          {a.icone} {naoTocaNoNavegador(m.midia, arq.mime)}
+        </span>
+        <a
+          href={arq.url}
+          download={nomeParaBaixar(arq.mime, chave, m.midia)}
+          className="mt-1 inline-flex min-h-11 max-w-full items-center gap-2 rounded-md border border-current/20 px-3 py-2 text-xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        >
+          <span aria-hidden="true">⬇</span>
+          <span className="min-w-0 break-words">{m.midia === 'video' ? 'Baixar o vídeo' : 'Baixar o áudio'}</span>
+        </a>
+        {legenda && <span className="mt-1 block whitespace-pre-wrap break-words">{legenda}</span>}
+      </span>
+    );
+  }
   if (arq && m.midia === 'audio') {
     return (
       <span className="block min-w-0">
-        <audio controls autoPlay src={arq.url} className="block w-64 max-w-full" aria-label={`Áudio ${quem}`} />
+        <audio
+          ref={(el) => {
+            tocador.current = el;
+          }}
+          controls
+          src={arq.url}
+          onError={naoTocou}
+          className="block w-64 max-w-full"
+          aria-label={`Áudio ${quem}`}
+        />
         {legenda && <span className="mt-1 block whitespace-pre-wrap break-words">{legenda}</span>}
       </span>
     );
@@ -201,7 +262,16 @@ function ArquivoMsg({ m, jid, legenda }: { m: any; jid: string; legenda: string 
   if (arq && m.midia === 'video') {
     return (
       <span className="block min-w-0">
-        <video controls src={arq.url} className="block max-h-60 max-w-full rounded-md" aria-label={`Vídeo ${quem}`} />
+        <video
+          ref={(el) => {
+            tocador.current = el;
+          }}
+          controls
+          src={arq.url}
+          onError={naoTocou}
+          className="block max-h-60 max-w-full rounded-md"
+          aria-label={`Vídeo ${quem}`}
+        />
         {legenda && <span className="mt-1 block whitespace-pre-wrap break-words">{legenda}</span>}
       </span>
     );

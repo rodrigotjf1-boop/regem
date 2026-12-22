@@ -73,7 +73,7 @@ try {
   caso('o NÚMERO casa com sinais, sem o 55 e sem o 9º dígito; busca vazia mostra todas', () => {
     assert.equal(B.casaNaLista(joao, '(21) 98765-4321'), true);
     assert.equal(B.casaNaLista(joao, '+55 21 98765-4321'), true);
-    assert.equal(B.casaNaLista(joao, '2187654321'), true); // sem o 9: os 8 últimos
+    assert.equal(B.casaNaLista(joao, '2187654321'), true); // sem o 9, com o DDD: o mesmo número
     assert.equal(B.casaNaLista(joao, '98765'), true);
     assert.equal(B.casaNaLista(maria, '98765'), false);
     assert.equal(B.casaNaLista(semNome, '(21) 3333'), true);
@@ -104,6 +104,39 @@ try {
     assert.equal(B.casaPeloNumero('5521987654321', ''), false);
   });
 
+  caso('revisão de 22/12: com o DDD (10 algarismos ou mais), nunca os 8 últimos — outro DDD com o mesmo final não casa', () => {
+    const outroDdd = { nome: 'Outra pessoa', telefone: '5511987654321' };
+    assert.equal(B.casaNaLista(outroDdd, '(21) 98765-4321'), false);
+    assert.equal(B.casaNaLista(outroDdd, '21 8765-4321'), false);
+    assert.equal(B.casaNaLista(outroDdd, '+55 21 98765-4321'), false);
+    assert.equal(B.casaNaLista(outroDdd, '8765-4321'), true); // sem o DDD: os 8 últimos (as duas aparecem)
+    assert.equal(B.casaNaLista(joao, '8765-4321'), true);
+    assert.equal(B.casaNaLista({ telefone: '552187654321' }, '98765-4321'), true); // a conversa sem o 9, a busca com ele
+    assert.equal(B.casaPeloNumero('5511987654321', '21987654321'), false);
+    assert.equal(B.casaPeloNumero('552187654321', '21987654321'), true); // o mesmo número sem o 9º dígito
+    // o mesmo número para ESCOLHER a conversa (o caso do Atendimento, o ?numero= da caixa)
+    assert.equal(B.mesmoTelefone('5521987654321', '21987654321'), true);
+    assert.equal(B.mesmoTelefone('552187654321', '(21) 98765-4321'), true);
+    assert.equal(B.mesmoTelefone('5511987654321', '5521987654321'), false);
+    assert.equal(B.mesmoTelefone('552133334444', '2133334444'), true); // o fixo com e sem o 55
+    assert.equal(B.mesmoTelefone('2133334444', '21933334444'), false); // o fixo nunca ganha o 9
+    assert.equal(B.mesmoTelefone('', ''), false);
+    assert.equal(B.mesmoTelefone(null, undefined), false);
+  });
+
+  caso('V74: a chave do telefone e os "8 últimos só sem o DDD" são os do servidor, letra por letra', () => {
+    const corpo = (texto, nome) => {
+      const m = texto.match(new RegExp(`export function ${nome}\\(bruto: unknown\\): string \\| null \\{([\\s\\S]*?)\\n\\}`));
+      assert.ok(m, `a função ${nome} sumiu`);
+      return m[1].replace(/\s+/g, ' ').trim();
+    };
+    const doFront = corpo(ler('lib', 'busca-de-conversa.ts'), 'chaveTelefone');
+    assert.equal(doFront, corpo(doServidor('common', 'telefone-chave.ts'), 'chaveTelefone'));
+    assert.match(servidor, /export function casaPelosOitoUltimos\(digitos: string\): boolean \{\s*return digitos\.length >= 8 && digitos\.length < 10;/);
+    assert.match(ler('lib', 'busca-de-conversa.ts'), /if \(digitos\.length >= 8 && digitos\.length < 10\) return tel\.slice\(-8\) === digitos\.slice\(-8\);/);
+    assert.equal(M.MIDIA_NAO_ABRE, textoDoServidor('MIDIA_NAO_ABRE'));
+  });
+
   caso('a lista da busca junta a que a tela tem e a do servidor, sem repetir, da mais recente para a mais antiga', () => {
     const chave = (c) => c.telefone;
     const r = B.juntarConversas(
@@ -113,6 +146,53 @@ try {
     );
     assert.deepEqual(r.map((c) => c.telefone), ['2', '1', '3']);
     assert.equal(r.find((c) => c.telefone === '1').de, undefined); // a da tela vence (a mesma conversa)
+    // revisão de 22/12: a achada pelo servidor que está na leitura RECENTE (8 s) vai na versão de lá — não congela
+    const r2 = B.juntarConversas(
+      [],
+      [{ telefone: '2', timestamp: 90, naoLidas: 0 }, { telefone: '3', timestamp: 10, naoLidas: 0 }],
+      chave,
+      [{ telefone: '3', timestamp: 200, naoLidas: 2 }],
+    );
+    assert.deepEqual(r2.map((c) => [c.telefone, c.naoLidas]), [['3', 2], ['2', 0]]);
+  });
+
+  caso('revisão de 22/12: o cache dos arquivos abertos tem teto e libera o blob: de quem sai, nunca o que está na tela', () => {
+    const liberados = [];
+    const c = M.criarCacheDeArquivos(2, (u) => liberados.push(u));
+    c.guardar('a', 'blob:a', 'audio/ogg');
+    c.guardar('b', 'blob:b', 'audio/ogg');
+    c.guardar('c', 'blob:c', 'audio/ogg');
+    assert.deepEqual(liberados, ['blob:a']); // o mais antigo saiu e foi liberado
+    assert.equal(c.tamanho(), 2);
+    assert.equal(c.pegar('a'), null);
+    assert.deepEqual(c.pegar('b'), { url: 'blob:b', mime: 'audio/ogg' }); // pegar = usado agora
+    c.guardar('d', 'blob:d', 'video/mp4');
+    assert.deepEqual(liberados, ['blob:a', 'blob:c']);
+    const soltaB = c.usar('b');
+    const soltaD = c.usar('d');
+    const e = c.guardar('e', 'blob:e', 'application/pdf');
+    assert.equal(e.url, 'blob:e'); // o que acabou de entrar não sai na mesma hora
+    assert.equal(c.tamanho(), 3); // b e d estão na tela: ninguém sai
+    assert.deepEqual(liberados, ['blob:a', 'blob:c']);
+    soltaD();
+    soltaD(); // soltar duas vezes não conta duas
+    assert.deepEqual(liberados, ['blob:a', 'blob:c', 'blob:d']);
+    assert.equal(c.tamanho(), 2);
+    assert.deepEqual(c.guardar('e', 'blob:e2', 'application/pdf'), { url: 'blob:e', mime: 'application/pdf' });
+    assert.deepEqual(liberados, ['blob:a', 'blob:c', 'blob:d', 'blob:e2']); // a segunda abertura junta é liberada
+    soltaB();
+    assert.equal(c.tamanho(), 2);
+    assert.equal(typeof c.usar('nao-existe'), 'function');
+  });
+
+  caso('revisão de 22/12: a recusa definitiva não oferece "tentar de novo"; o tipo que não toca diz o motivo', () => {
+    assert.equal(M.valeTentarDeNovo(404, undefined), false);
+    assert.equal(M.valeTentarDeNovo(400, 'MIDIA_NAO_ABRE'), false);
+    assert.equal(M.valeTentarDeNovo(400, undefined), true); // a Meta ou a Evolution não entregou agora
+    assert.equal(M.valeTentarDeNovo(503, undefined), true);
+    assert.equal(M.valeTentarDeNovo(undefined, undefined), true);
+    assert.match(M.naoTocaNoNavegador('audio', 'audio/amr'), /não toca áudio AMR\. Baixe o áudio/);
+    assert.match(M.naoTocaNoNavegador('video', 'video/3gpp'), /não passa vídeo 3GPP\. Baixe o vídeo/);
   });
 
   caso('V74: a troca de acentos, os mínimos e o máximo são os do servidor', () => {
@@ -139,9 +219,20 @@ try {
     assert.doesNotMatch(comp, /\?\? '\[mídia\]'/, 'a conversa voltou a mostrar "[mídia]" para o tipo que não conhece');
     assert.match(comp, /AVISO_DA_MIDIA\[m\.midia\] \?\? AVISO_DA_MIDIA\.outro/);
     // o áudio toca, o vídeo passa e o documento baixa (antes, só o rótulo)
-    assert.match(comp, /<audio controls/);
-    assert.match(comp, /<video controls/);
+    assert.match(comp, /<audio\s[\s\S]*?\bcontrols\b[\s\S]*?\/>/);
+    assert.match(comp, /<video\s[\s\S]*?\bcontrols\b[\s\S]*?\/>/);
     assert.match(comp, /link\.download = nomeParaBaixar\(/);
+    // revisão de 22/12: o áudio só toca pelo toque (o autoPlay tocava de novo a bolha que voltava à tela)…
+    assert.doesNotMatch(comp.replace(/\/\/.*$/gm, ''), /autoPlay/);
+    assert.match(comp, /if \(m\.midia === 'audio'\) setPediuTocar\(true\);/);
+    // …o que o navegador não toca mostra o motivo e "Baixar"…
+    assert.equal((comp.match(/onError=\{naoTocou\}/g) ?? []).length, 2);
+    assert.match(comp, /naoTocaNoNavegador\(m\.midia, arq\.mime\)/);
+    assert.match(comp, /download=\{nomeParaBaixar\(arq\.mime, chave, m\.midia\)\}/);
+    // …o cache tem teto e libera o blob:, e a recusa definitiva não oferece "tentar de novo"
+    assert.match(comp, /criarCacheDeArquivos\(ARQUIVOS_GUARDADOS, \(url\) => URL\.revokeObjectURL\(url\)\)/);
+    assert.match(comp, /useEffect\(\(\) => \(arq \? arquivoCache\.usar\(chave\) : undefined\), \[chave, arq\]\);/);
+    assert.match(comp, /tentarDeNovo: valeTentarDeNovo\(e\.status, e\.code\)/);
   });
 
   caso('a mensagem que a Meta não repassa diz o que fazer, sem prometer o que a doc da Meta não diz', () => {
@@ -183,6 +274,13 @@ try {
     assert.match(pagina, /Não consegui buscar no histórico/); // a falha separada do vazio (V37)
     const doCaso = ler('components', 'atendimento', 'conversa-do-caso.tsx');
     assert.match(doCaso, /\.whatsappConversas\(numero\)/);
+    // revisão de 22/12: a conversa do caso e o ?numero= da caixa são do MESMO número, nunca os 8 últimos (outro DDD)
+    assert.match(doCaso, /mesmoTelefone\(x\?\.telefone, numero\)/);
+    assert.equal((pagina.match(/mesmoTelefone\(c\??\.?telefone, alvo\)/g) ?? []).length, 2);
+    assert.match(pagina, /juntarConversas\(daLista, achadas, cid, conversas\)/);
+    for (const [nome, texto] of [['page.tsx', pagina], ['conversa-do-caso.tsx', doCaso], ['midia-msg.tsx', ler('components', 'whatsapp', 'midia-msg.tsx')]]) {
+      assert.doesNotMatch(texto.replace(/\/\/.*$/gm, ''), /mesmoNumero\(/, `${nome} voltou a escolher a conversa pelos 8 últimos`);
+    }
     const central = ler('app', 'atendimento', 'page.tsx');
     assert.equal((central.match(/casaPeloNumero\(c\.telefone, qd\)/g) ?? []).length, 2);
     const api = ler('lib', 'api.ts');

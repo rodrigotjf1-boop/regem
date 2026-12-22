@@ -109,3 +109,84 @@ export function nomeParaBaixar(mime: string, id: string, midia: string): string 
   const ext = EXTENSAO[String(mime ?? '').toLowerCase()] ?? 'bin';
   return `${NOME_DO_TIPO[midia] ?? 'arquivo'}-whatsapp-${pedaco}.${ext}`;
 }
+
+/** O `code` da recusa definitiva do servidor (`MIDIA_NAO_ABRE`, em `conversa-na-tela.ts`) — o check compara os dois lados. */
+export const MIDIA_NAO_ABRE = 'MIDIA_NAO_ABRE';
+
+/**
+ * Vale oferecer "tentar de novo"? Não quando a recusa é DEFINITIVA: o 404 (a mídia não ficou guardada, passou do prazo da
+ * Meta) e a recusa com o código `MIDIA_NAO_ABRE` (passa de 16 MB, o tipo não confere, a mensagem não tem arquivo) — cada
+ * toque baixaria o arquivo de novo para dar o mesmo "não". O resto (a Meta ou a Evolution não entregou agora, sem conexão,
+ * 5xx) é passageiro.
+ */
+export function valeTentarDeNovo(status: number | undefined, code: string | undefined): boolean {
+  return status !== 404 && code !== MIDIA_NAO_ABRE;
+}
+
+/** O áudio ou o vídeo que o navegador não toca (AMR, 3GP): o motivo e o que fazer — baixar e ouvir/ver no computador. */
+export function naoTocaNoNavegador(midia: string, mime: string): string {
+  const tipo = String(mime ?? '').split('/')[1]?.toUpperCase() || 'deste tipo';
+  return midia === 'video'
+    ? `Este navegador não passa vídeo ${tipo}. Baixe o vídeo para ver no computador.`
+    : `Este navegador não toca áudio ${tipo}. Baixe o áudio para ouvir no computador.`;
+}
+
+/**
+ * Quantos arquivos abertos (áudio, vídeo, documento — até 16 MB cada) a aba guarda para não baixar de novo ao rolar a
+ * conversa. Os mais antigos saem, e o endereço `blob:` deles é liberado (`URL.revokeObjectURL`) — sem isso, o turno inteiro
+ * com o Regem aberto prendia cada arquivo na memória da aba.
+ */
+export const ARQUIVOS_GUARDADOS = 8;
+
+/**
+ * O cache dos arquivos abertos, com teto: guarda os `teto` mais recentes; o que passa sai e é liberado (`liberar`), MENOS o
+ * que está na tela agora (`usar` marca; a função que ele devolve desmarca, e só então o arquivo pode sair). Sem DOM: o
+ * `check:conversa-whatsapp` prova com um `liberar` de mentira.
+ */
+export function criarCacheDeArquivos(teto: number, liberar: (url: string) => void) {
+  type Item = { url: string; mime: string; usos: number };
+  const itens = new Map<string, Item>(); // a ordem do Map = o uso mais recente por último
+  // `manter`: o que acabou de entrar não sai na mesma hora (com todos os outros na tela, ele sairia antes de aparecer).
+  const podar = (manter?: string) => {
+    for (const [k, v] of Array.from(itens.entries())) {
+      if (itens.size <= teto) break;
+      if (v.usos > 0 || k === manter) continue;
+      itens.delete(k);
+      liberar(v.url);
+    }
+  };
+  return {
+    pegar(chave: string): { url: string; mime: string } | null {
+      const v = itens.get(chave);
+      if (!v) return null;
+      itens.delete(chave);
+      itens.set(chave, v);
+      return { url: v.url, mime: v.mime };
+    },
+    /** Guarda o arquivo aberto agora. Se a chave já tinha outro (duas aberturas juntas), fica o primeiro e o novo é liberado. */
+    guardar(chave: string, url: string, mime: string): { url: string; mime: string } {
+      const ja = itens.get(chave);
+      if (ja) {
+        if (ja.url !== url) liberar(url);
+        return { url: ja.url, mime: ja.mime };
+      }
+      itens.set(chave, { url, mime, usos: 0 });
+      podar(chave);
+      return { url, mime };
+    },
+    /** Marca o arquivo como na tela; devolve a função que desmarca (chamada ao sair da tela). */
+    usar(chave: string): () => void {
+      const v = itens.get(chave);
+      if (!v) return () => undefined;
+      v.usos += 1;
+      let solto = false;
+      return () => {
+        if (solto) return;
+        solto = true;
+        v.usos -= 1;
+        podar();
+      };
+    },
+    tamanho: () => itens.size,
+  };
+}

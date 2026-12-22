@@ -66,7 +66,21 @@ export async function repassarParaNuvem(p: PedidoDeRepasse, buscar: typeof fetch
     throw new ServiceUnavailableException(`Sem conexão com a nuvem agora — ${p.oQue ?? 'a caixa de conversas'} volta quando a internet voltar.`);
   }
 
-  const texto = await res.text().catch(() => '');
+  // O prazo vale também para a LEITURA do corpo (o `AbortSignal` do fetch): vencido no meio — a mídia de até 21 MB numa
+  // internet lenta —, a resposta não chegou inteira. Isso é "não li", nunca uma resposta vazia (V37): antes, o `catch` dava
+  // '' e a loja devolvia 200 sem corpo e sem log (V11).
+  let texto: string;
+  try {
+    texto = await res.text();
+  } catch (e: any) {
+    const causa = causaDeRede(e);
+    log.warn(
+      `caixa de conversas: ${p.metodo} ${p.caminho} → a resposta da nuvem (${res.status}) não chegou inteira: ${e?.name ?? ''} ${e?.message ?? e}${causa ? ` — ${causa}` : ''}`,
+    );
+    throw new ServiceUnavailableException(
+      `A resposta da nuvem não chegou inteira (internet lenta ou instável) — ${p.oQue ?? 'a caixa de conversas'} volta quando a internet melhorar; tente de novo.`,
+    );
+  }
   let corpo: any = texto;
   try {
     corpo = texto ? JSON.parse(texto) : null;

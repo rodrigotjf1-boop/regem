@@ -55,6 +55,9 @@ import {
   previaNaLista,
   respostaDaMidia,
   sqlCadastroPeloNome,
+  casaPelosOitoUltimos,
+  midiaNaoAbre,
+  passaDoTeto,
   sqlSemAcento,
   tipoParaATela,
 } from './conversa-na-tela';
@@ -2127,7 +2130,7 @@ export class WhatsappCloudService {
    */
   async midiaDaMensagem(tenantId: string, mensagemId: string): Promise<MidiaParaATela> {
     const chave = String(mensagemId ?? '').trim();
-    if (!tenantId || !chave || chave.length > 200) throw new BadRequestException('Mídia inválida.');
+    if (!tenantId || !chave || chave.length > 200) throw midiaNaoAbre('Mídia inválida.');
     const [linha] = await this.db
       .select({ midiaId: whatsappMensagem.midiaId, tipo: whatsappMensagem.tipo, direcao: whatsappMensagem.direcao })
       .from(whatsappMensagem)
@@ -2137,7 +2140,7 @@ export class WhatsappCloudService {
     if (!linha) throw new NotFoundException('Mensagem não encontrada.');
     const tipo = midiaNaTela(linha.tipo, null);
     const a = tipo ? ARQUIVO_NA_TELA[tipo] : null;
-    if (!tipo || !a) throw new BadRequestException('Esta mensagem não tem arquivo para abrir.');
+    if (!tipo || !a) throw midiaNaoAbre('Esta mensagem não tem arquivo para abrir.');
     const id = String(linha.midiaId ?? '').trim();
     // 404 = tentar de novo não muda nada (a tela só oferece "tentar de novo" fora do 404 — midia-msg.tsx e o app).
     if (!/^[0-9]{5,32}$/.test(id)) throw new NotFoundException(`Esta mensagem não guardou ${a.o}.`);
@@ -2148,18 +2151,16 @@ export class WhatsappCloudService {
       // O motivo em português na tela (antes, a foto vencida mostrava o JSON da Meta); o detalhe fica no log.
       this.logger.warn(`mídia da conversa: a Meta não entregou a mídia ${id} (${linha.tipo}, empresa ${tenantId.slice(0, 8)}): ${e?.message ?? e}`);
       if (e instanceof MidiaForaDaMeta) throw new NotFoundException(foraDoPrazo(tipo, linha.direcao === 'saida'));
+      // Grande demais: definitivo (`midiaNaoAbre` — a tela não oferece tentar de novo). A Meta que não entregou agora é
+      // passageira: 400 sem o código, e a tela oferece tentar de novo.
       if (e?.message === 'Mídia maior que o limite aceito.')
-        throw new BadRequestException(
-          tipo === 'imagem'
-            ? 'Foto grande demais para abrir aqui.'
-            : `${a.O} passa de ${MAX_MIDIA_NA_TELA / (1024 * 1024)} MB e não abre aqui — veja no WhatsApp do celular da loja.`,
-        );
+        throw midiaNaoAbre(tipo === 'imagem' ? 'Foto grande demais para abrir aqui.' : passaDoTeto(MAX_MIDIA_NA_TELA, a.O));
       throw new BadRequestException(`A Meta não entregou ${a.o} agora.`);
     }
     const mime = tipoParaATela(arquivo.buffer, tipo, arquivo.mime);
     if (!mime) {
       this.logger.warn(`mídia da conversa: ${id} (${linha.tipo}) com bytes que não são do tipo (declarado ${arquivo.mime})`);
-      throw new BadRequestException(`${a.O} que chegou não é do tipo que a mensagem diz — não abre aqui.`);
+      throw midiaNaoAbre(`${a.O} que chegou não é do tipo que a mensagem diz — não abre aqui.`);
     }
     return respostaDaMidia(arquivo.buffer, mime);
   }
@@ -2350,7 +2351,8 @@ export class WhatsappCloudService {
    * recente). A varredura é só das linhas DESTA empresa, pelo índice `whatsapp_mensagem_tenant_tel_idx` (tenant_id, telefone,
    * criado_em): uma passada agrupada por telefone — a loja guarda o histórico pela retenção dela (`wa_retencao_dias`). Pelo
    * nome, também o cliente do cadastro (`cliente`, da mesma empresa) cujo telefone é o da conversa, pela chave do número
-   * (`sqlChaveTelefone`: com ou sem o 55 e o 9º dígito).
+   * (`sqlChaveTelefone`: com ou sem o 55 e o 9º dígito), cruzado DENTRO da consulta, sem corte antes (V39). Pelo número com
+   * o DDD (10 algarismos ou mais), só o próprio número em qualquer forma — nunca os 8 últimos, que casam outro DDD.
    */
   private async telefonesDaBusca(tenantId: string, b: BuscaDeConversa): Promise<Array<{ telefone: string; nomeCadastro: string | null }>> {
     const porTelefone = sql`
@@ -2365,22 +2367,25 @@ export class WhatsappCloudService {
             select p.telefone, null::text as "nomeCadastro"
               from por_tel p
              where p.telefone like ${`%${b.digitos}%`}
-                or (${b.digitos.length >= 8} and right(p.telefone, 8) = ${b.digitos.slice(-8)})
+                or (${casaPelosOitoUltimos(b.digitos)} and right(p.telefone, 8) = ${b.digitos.slice(-8)})
                 or p.telefone = any(${`{${b.formas.join(',')}}`}::text[])
              order by p.ultima desc, p.telefone
              limit ${BUSCA_LIMITE}`)
         : await this.db.execute(sql`
-            with por_tel as (${porTelefone}),
+            with por_tel as materialized (
+              select t.telefone, t.ultima, ${sqlChaveTelefone(sql`t.telefone`)} as chave
+                from (${porTelefone}) t
+            ),
             pelo_whatsapp as materialized (
               select distinct w.telefone
                 from whatsapp_mensagem w
                where w.tenant_id = ${tenantId}::uuid
                  and ${sqlSemAcento(sql`w.nome_contato`)} ilike ${`%${b.nome}%`}
             ),
-            pelo_cadastro as materialized (${sqlCadastroPeloNome(tenantId, b.nome)})
+            pelo_cadastro as materialized (${sqlCadastroPeloNome(tenantId, b.nome, sql`por_tel`)})
             select p.telefone, pc.nome as "nomeCadastro"
               from por_tel p
-              left join pelo_cadastro pc on pc.chave = ${sqlChaveTelefone(sql`p.telefone`)}
+              left join pelo_cadastro pc on pc.chave = p.chave
              where p.telefone in (select pw.telefone from pelo_whatsapp pw) or pc.chave is not null
              order by p.ultima desc, p.telefone
              limit ${BUSCA_LIMITE}`);

@@ -104,23 +104,30 @@ export function sqlSemAcento(expr: SQL): SQL {
 }
 
 /**
- * Os clientes do CADASTRO desta empresa com o texto no nome (até 500): a chave do telefone (`sqlChaveTelefone`, para casar
- * com o número da conversa em qualquer forma) e um nome por chave. `nome` já vem do `entenderBusca` (sem acento, sem curinga).
+ * As chaves das CONVERSAS (`chavesDasConversas`: uma relação com a coluna `chave`, a `sqlChaveTelefone` do telefone de cada
+ * conversa) cujo cliente do CADASTRO desta empresa tem o texto no nome, com um nome por chave. `nome` já vem do
+ * `entenderBusca` (sem acento, sem curinga).
+ *
+ * O cruzamento com as conversas fica DENTRO da consulta, sem `limit` antes dele (V39): até 22/12/2026 os clientes eram
+ * cortados em 500 ANTES de cruzar, e a busca curta ("ri": 2.653 clientes na empresa principal) perdia a conversa do cliente
+ * que não estava entre os 500. O resultado é limitado pelas próprias conversas.
  */
-export function sqlCadastroPeloNome(tenantId: string, nome: string): SQL {
+export function sqlCadastroPeloNome(tenantId: string, nome: string, chavesDasConversas: SQL): SQL {
   return sql`
-    select x.chave, min(x.nome) as nome
-      from (
-        select ${sqlChaveTelefone(sql`c.telefone`)} as chave, c.nome
-          from cliente c
-         where c.tenant_id = ${tenantId}::uuid
-           and c.telefone is not null
-           and ${sqlSemAcento(sql`c.nome`)} ilike ${`%${nome}%`}
-         order by c.atualizado_em desc nulls last, c.id
-         limit 500
-      ) x
-     where x.chave is not null
-     group by x.chave`;
+    select k.chave, min(c.nome) as nome
+      from (select distinct kk.chave from ${chavesDasConversas} kk where kk.chave is not null) k
+      join cliente c
+        on c.tenant_id = ${tenantId}::uuid
+       and c.telefone is not null
+       and ${sqlChaveTelefone(sql`c.telefone`)} = k.chave
+     where ${sqlSemAcento(sql`c.nome`)} ilike ${`%${nome}%`}
+     group by k.chave`;
+}
+
+/** As chaves de uma lista de telefones já em memória (a lista da Evolution), como a relação que `sqlCadastroPeloNome` lê. */
+export function sqlChavesDaLista(telefones: Iterable<unknown>): SQL {
+  const chaves = [...new Set([...telefones].map((t) => chaveTelefone(t)).filter((k): k is string => !!k && /^\d{1,20}$/.test(k)))];
+  return sql`(select unnest(${`{${chaves.join(',')}}`}::text[]) as chave)`;
 }
 
 export type BuscaDeConversa =
@@ -148,9 +155,18 @@ export function entenderBusca(bruto: unknown): BuscaDeConversa | null {
 }
 
 /**
+ * Os "8 últimos iguais" só valem para o número digitado SEM o DDD (8 ou 9 algarismos: "98765-4321"). Com 10 ou mais, o
+ * número já tem o DDD e as formas (`formasDaChaveTelefone`: com e sem o 55 e o 9º dígito) cobrem o mesmo número — os 8
+ * últimos casariam OUTRO DDD com o mesmo final (o caso do Atendimento abriria a conversa de outra pessoa).
+ */
+export function casaPelosOitoUltimos(digitos: string): boolean {
+  return digitos.length >= 8 && digitos.length < 10;
+}
+
+/**
  * A conversa casa com a busca? Para a lista que já veio inteira (a da Evolution): o nome (sem acento), o número (os
- * algarismos dentro do telefone, os 8 últimos iguais — o mesmo que o `mesmoNumero` da tela, que tolera o 55 e o 9º dígito
- * — ou uma das formas) e, pelo nome, o telefone de um cliente do cadastro com esse nome (`chavesDoCadastro`).
+ * algarismos dentro do telefone, os 8 últimos iguais só sem o DDD — `casaPelosOitoUltimos` — ou uma das formas) e, pelo
+ * nome, o telefone de um cliente do cadastro com esse nome (`chavesDoCadastro`).
  */
 export function casaComABusca(c: { nome?: unknown; telefone?: unknown }, b: BuscaDeConversa, chavesDoCadastro: Set<string>): boolean {
   const tel = String(c?.telefone ?? '').replace(/\D/g, '');
@@ -161,7 +177,7 @@ export function casaComABusca(c: { nome?: unknown; telefone?: unknown }, b: Busc
   }
   if (!tel) return false;
   if (tel.includes(b.digitos)) return true;
-  if (b.digitos.length >= 8 && tel.slice(-8) === b.digitos.slice(-8)) return true;
+  if (casaPelosOitoUltimos(b.digitos) && tel.slice(-8) === b.digitos.slice(-8)) return true;
   return b.formas.includes(tel);
 }
 
@@ -243,21 +259,48 @@ export function tipoParaATela(b: Buffer, tipo: string | null, declarado: string)
 }
 
 /**
+ * O `code` da recusa DEFINITIVA da mídia (passa do tamanho, o tipo não confere, a mensagem não tem arquivo): tentar de novo
+ * não muda nada, e a tela não oferece (`midia-msg.tsx`). A falha passageira (a Meta ou a Evolution não entregou agora) vai
+ * sem ele — a tela oferece tentar de novo. O 404 (não guardou, passou do prazo) já é definitivo pelo status.
+ */
+export const MIDIA_NAO_ABRE = 'MIDIA_NAO_ABRE';
+
+/** A recusa definitiva da mídia (400 com `code: MIDIA_NAO_ABRE`). O corpo passa inteiro pelo repasse da loja. */
+export function midiaNaoAbre(message: string): BadRequestException {
+  return new BadRequestException({ statusCode: 400, message, code: MIDIA_NAO_ABRE });
+}
+
+/** A frase do arquivo grande demais (as duas vias). */
+export function passaDoTeto(teto: number, quem = 'O arquivo'): string {
+  return `${quem} passa de ${Math.round(teto / (1024 * 1024))} MB e não abre aqui — veja no WhatsApp do celular da loja.`;
+}
+
+/**
  * O arquivo de um data URL em base64 (o que a Evolution devolve), com o limite conferido pelo TAMANHO DO TEXTO antes de
  * montar o arquivo (4 letras a cada 3 bytes — V127). Lança 400 com o motivo: sem conteúdo, ou maior que `teto`.
+ * O texto em si já chega limitado: a Evolution é lida com `lerCorpoAte` (`tetoDoBase64`).
  */
 export function lerDataUrl(dataUrl: unknown, teto: number): { buffer: Buffer; declarado: string } {
   const texto = String(dataUrl ?? '');
   const virgula = texto.indexOf(',');
   const cabeca = virgula > 0 ? texto.slice(0, virgula) : '';
-  if (!cabeca.startsWith('data:') || !/;base64$/i.test(cabeca)) throw new BadRequestException('Mídia sem conteúdo.');
+  if (!cabeca.startsWith('data:') || !/;base64$/i.test(cabeca)) throw midiaNaoAbre('Mídia sem conteúdo.');
   const corpo = texto.slice(virgula + 1);
-  const grande = () => new BadRequestException(`O arquivo passa de ${Math.round(teto / (1024 * 1024))} MB e não abre aqui — veja no WhatsApp do celular da loja.`);
+  const grande = () => midiaNaoAbre(passaDoTeto(teto));
   if (Math.floor((corpo.length * 3) / 4) > teto + 2) throw grande();
   const buffer = Buffer.from(corpo, 'base64');
-  if (!buffer.length) throw new BadRequestException('Mídia sem conteúdo.');
+  if (!buffer.length) throw midiaNaoAbre('Mídia sem conteúdo.');
   if (buffer.length > teto) throw grande();
   return { buffer, declarado: cabeca.slice(5).split(';')[0].trim().toLowerCase() };
+}
+
+/**
+ * Quanto ler, no máximo, da resposta da Evolution com o arquivo em base64 (JSON): o arquivo de `teto` bytes vira
+ * `4 × teto / 3` letras, mais o envelope (o tipo, o nome do arquivo, a legenda) — passou disso, o arquivo passa do teto e a
+ * leitura para ANTES de juntar tudo na memória (V127).
+ */
+export function tetoDoBase64(teto: number): number {
+  return Math.ceil((teto * 4) / 3) + 256 * 1024;
 }
 
 /** A resposta da mídia à tela (as duas vias): o arquivo em data URL, o tipo conferido pelos bytes e o tamanho. */

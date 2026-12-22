@@ -33,8 +33,13 @@
   acha a conversa do cliente antigo pelo número, e a Central casa o número digitado com parênteses ou traço. (2) A mídia: o áudio
   toca, o vídeo passa e o documento baixa (antes, só o rótulo), com o tipo conferido pelos bytes e até 16 MB; a fala com botão
   deixa de aparecer como "[mídia]"; a mensagem que a Meta entrega sem conteúdo diz o que fazer; e o servidor da loja espera a
-  mídia até 60 s (antes 20). Sem `.exe`. Fica de fora: a mídia das conversas da ponte (o programa da ponte não captura a foto nem
-  o áudio do iFood e da 99 — pede um `.exe` da ponte) e o app de atendimento (Android).
+  mídia até 60 s (antes 20). Com a revisão do mesmo dia: o número com o DDD nunca casa outro DDD pelos 8 últimos (o caso do
+  Atendimento abre a conversa do MESMO número); o nome do cadastro procura nas conversas antes de qualquer limite; o áudio toca
+  só depois do toque (a conversa que volta à tela não toca sozinha), o que o navegador não toca (AMR) diz o motivo e "Baixar o
+  áudio", e a recusa definitiva (mais de 16 MB, tipo errado) não oferece "tentar de novo"; a aba guarda só os 8 últimos arquivos
+  abertos; a Evolution para de ler o arquivo no limite; e a resposta da nuvem que chega pela metade dá 503 com o motivo (antes,
+  200 vazio). Sem `.exe`. Fica de fora: a mídia das conversas da ponte (o programa da ponte não captura a foto nem o áudio do
+  iFood e da 99 — pede um `.exe` da ponte) e o app de atendimento (Android: a mídia e a escolha da conversa pelos 8 últimos).
 - **O atendente e o endereço: a rua que o mapa não acha, o bairro, o botão da localização, a loja aberta com a 99 fechada e
   a fila de quem quer pedir (22/12; sem migration) — depois do `.exe` 1.30.22; vale na nuvem com o deploy do merge (o
   atendente e o cardápio online rodam lá); o código vai no próximo `.zip` por ser do servidor.** Levantamento da primeira

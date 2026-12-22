@@ -11,11 +11,11 @@ import { Card } from '@/components/ui/card';
 import { Button, buttonVariants } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { ArrowLeft, Send, Bot, Play, FileText, Image as ImageIcon, ImageOff, Settings } from 'lucide-react';
-import { MidiaMsg, mesmoNumero } from '@/components/whatsapp/midia-msg';
+import { MidiaMsg } from '@/components/whatsapp/midia-msg';
 import { MandarFoto, colarEArrastarFoto, type MandarFotoRef } from '@/components/whatsapp/mandar-foto';
 import { AVISO_FORA_DA_JANELA, foraDaJanela, motivoDaFalha } from '@/lib/whatsapp-entrega';
 import { textoDoCardapioEnviado } from '@/lib/cardapio-enviado';
-import { BUSCA_MAX, ESPERA_DA_BUSCA_MS, buscaParaOServidor, casaNaLista, juntarConversas } from '@/lib/busca-de-conversa';
+import { BUSCA_MAX, ESPERA_DA_BUSCA_MS, buscaParaOServidor, casaNaLista, juntarConversas, mesmoTelefone } from '@/lib/busca-de-conversa';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 const hora = (ts: number) =>
@@ -220,7 +220,7 @@ export default function WhatsappPage() {
 
   useEffect(() => {
     if (!alvo || sel || !carregou) return;
-    const achou = conversas.find((c) => mesmoNumero(c.telefone, alvo));
+    const achou = conversas.find((c) => mesmoTelefone(c.telefone, alvo));
     const vazia = { telefone: alvo, jids: [`${alvo}@s.whatsapp.net`], nome: null, foto: null, naoLidas: 0, pausada: false };
     setAlvo(null); // uma vez só: não reabre quando o gestor voltar para a lista
     if (achou) {
@@ -231,7 +231,7 @@ export default function WhatsappPage() {
     // cliente, abre uma vazia — dá pra enviar assim mesmo.
     api
       .whatsappConversas(alvo)
-      .then((r: any) => (Array.isArray(r) ? r.find((c: any) => mesmoNumero(c?.telefone, alvo)) : null))
+      .then((r: any) => (Array.isArray(r) ? r.find((c: any) => mesmoTelefone(c?.telefone, alvo)) : null))
       .catch(() => null)
       .then((velha: any) => setSel((s: any) => s ?? velha ?? vazia));
   }, [alvo, sel, carregou, conversas]);
@@ -311,7 +311,7 @@ export default function WhatsappPage() {
   const filtradas = useMemo(() => {
     if (!busca.trim()) return conversas;
     const daLista = conversas.filter((c) => casaNaLista(c, busca));
-    return buscaNoServidor ? juntarConversas(daLista, achadas, cid) : daLista;
+    return buscaNoServidor ? juntarConversas(daLista, achadas, cid, conversas) : daLista;
   }, [conversas, busca, buscaNoServidor, achadas]);
 
   async function enviar() {
