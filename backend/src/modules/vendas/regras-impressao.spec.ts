@@ -43,7 +43,7 @@ descrever('onde cada documento sai (regras por documento)', () => {
     if (edgeAntes === undefined) delete process.env.EDGE_MODE;
     else process.env.EDGE_MODE = edgeAntes;
     if (empresas.length) {
-      for (const t of ['impressao_job', 'comanda_item', 'comanda', 'mesa', 'delivery_config', 'equipamento', 'unidade'])
+      for (const t of ['impressao_job', 'lancamento_caixa', 'caixa_sessao', 'comanda_item', 'comanda', 'mesa', 'delivery_config', 'equipamento', 'unidade'])
         await pool.query(`delete from ${t} where tenant_id = any($1::uuid[])`, [empresas]).catch(() => undefined);
       await pool.query('delete from empresa where id = any($1::uuid[])', [empresas]).catch(() => undefined);
     }
@@ -661,5 +661,91 @@ descrever('onde cada documento sai (regras por documento)', () => {
     await q(`update equipamento set ativo = false where id = $1`, [l.imp.servidor]);
     await fechamento();
     expect(await papelDoCaixa(l)).toEqual(['Caixa deliv']);
+  });
+
+  // Revisão de 22/12/2026 (achado 1): a tela de UMA loja (o gerente; o presidente com a loja escolhida) gravava o "Caixa do
+  // delivery" na linha dela, e o fechamento, a sangria e o suprimento do caixa do delivery (sem loja) liam a da rede — o papel
+  // continuava saindo no lugar de antes, com a tela mostrando a escolha como salva.
+  it('achado 1: o "Caixa do delivery" salvo pela tela de uma loja vale para a empresa inteira — sem loja e em qualquer loja', async () => {
+    const l = await loja();
+    const lojaB = await um(`insert into unidade (tenant_id, nome) values ($1, 'Loja B') returning id`, [l.t]);
+    const linhas = async () =>
+      (await q(`select unidade_id, impressao_regras as r from delivery_config where tenant_id = $1 order by unidade_id nulls first`, [l.t]))
+        .map((x: any) => [x.unidade_id, Object.keys(x.r ?? {}).sort()]);
+    const caixaNaTela = async (u: string | null) => ((await delivery.getConfig(l.t, u)) as any).impressaoRegras?.caixa_delivery?.impressoras;
+    const fechamento = (u: string | null) =>
+      producao.imprimirCupomCaixa(l.t, u, l.pdvDelivery, 'fechamento', { operador: 'Operador de teste' }, null, { documento: 'caixa_delivery' });
+
+    await delivery.setConfig(l.t, l.u, { impressaoRegras: { caixa_delivery: { impressoras: [{ id: l.imp.servidor, vias: 2 }] } } });
+    // Só ele na gravação: vai à linha da rede, e a linha da loja nem nasce (V59, ERR-450).
+    expect(await linhas()).toEqual([[null, ['caixa_delivery']]]);
+    for (const u of [l.u, lojaB, null]) expect(await caixaNaTela(u)).toEqual([{ id: l.imp.servidor, vias: 2 }]);
+    // O fechamento do caixa do delivery (sem loja — antes: no PC que pediu) e o de cada loja saem na escolhida.
+    for (const u of [null, l.u, lojaB]) {
+      await fechamento(u);
+      expect(await papelDoCaixa(l)).toEqual(['Caixa Regem ×2']);
+      await limpar(l);
+    }
+
+    // Junto com outro documento: o outro na linha da loja (que nasce agora), o caixa do delivery na rede.
+    await delivery.setConfig(l.t, l.u, {
+      impressaoRegras: { balcao: { pdv: true }, caixa_delivery: { impressoras: [{ id: l.imp.antiga, vias: 1 }] } },
+    });
+    expect(await linhas()).toEqual([[null, ['caixa_delivery']], [l.u, ['balcao']]]);
+    for (const u of [l.u, lojaB, null]) expect(await caixaNaTela(u)).toEqual([{ id: l.imp.antiga, vias: 1 }]);
+
+    // A cópia que a versão anterior deixou na linha da loja não vale: a tela e o papel seguem a da rede; o próximo salvamento
+    // da loja a tira.
+    await q(
+      `update delivery_config set impressao_regras = impressao_regras || jsonb_build_object('caixa_delivery',
+         jsonb_build_object('impressoras', jsonb_build_array(jsonb_build_object('id', $2::text, 'vias', 1))))
+        where tenant_id = $1 and unidade_id = $3`,
+      [l.t, l.imp.usbDelivery, l.u],
+    );
+    expect(await caixaNaTela(l.u)).toEqual([{ id: l.imp.antiga, vias: 1 }]);
+    await fechamento(l.u);
+    expect(await papelDoCaixa(l)).toEqual(['Caixa deliv ×1']);
+    await limpar(l);
+    await delivery.setConfig(l.t, l.u, { impressaoRegras: { balcao: { pdv: false } } });
+    expect(await linhas()).toEqual([[null, ['caixa_delivery']], [l.u, ['balcao']]]);
+
+    // Tirar pela tela da loja tira da empresa: o fechamento volta ao caminho de sempre (o PC que pediu).
+    await delivery.setConfig(l.t, l.u, { impressaoRegras: { caixa_delivery: null } });
+    expect(await linhas()).toEqual([[null, []], [l.u, ['balcao']]]);
+    expect(await caixaNaTela(lojaB)).toBeUndefined();
+    await fechamento(null);
+    expect(await papelDoCaixa(l)).toEqual(['Caixa delivery']);
+  });
+
+  // Revisão de 22/12/2026 (achado 5): a mesa ABERTA no ponto de salão (do PDV1) e PAGA no PDV do delivery saía na impressora do
+  // PDV1 — o terminal gravado na venda é o de quem abriu; o caixa que RECEBEU está no lançamento da venda.
+  it('achado 5: a conta de mesa paga noutro PDV sai na impressora do PDV que recebeu; sem lançamento, como antes', async () => {
+    const l = await loja();
+    const salao = await um(
+      `insert into equipamento (tenant_id, unidade_id, tipo, nome, token, pdv_main_id) values ($1, $2, 'salao', 'Salão', $3, $4) returning id`,
+      [l.t, l.u, `tok-${randomUUID()}`, l.pdv1],
+    );
+    const mesa = await um(`insert into mesa (tenant_id, unidade_id, numero) values ($1, $2, '8') returning id`, [l.t, l.u]);
+    await q(`update comanda set mesa_id = $2, origem_equipamento_id = $3 where id = $1`, [l.comanda, mesa, salao]);
+    await regras(l, { balcao: { pdv: true } });
+    const sessao = (terminal: string | null) =>
+      um(`insert into caixa_sessao (tenant_id, unidade_id, terminal_id, status) values ($1, $2, $3, 'fechada') returning id`, [l.t, l.u, terminal]);
+    const doDelivery = await sessao(l.pdvDelivery);
+    const pago = await um(
+      `insert into lancamento_caixa (tenant_id, unidade_id, tipo, valor, forma, sessao_id, comanda_id) values ($1, $2, 'entrada', 30, 'pix', $3, $4) returning id`,
+      [l.t, l.u, doDelivery, l.comanda],
+    );
+    await vendas.materializarImpressaoLocal(l.t, l.comanda);
+    expect(await saiuNoCaixa(l.comanda)).toEqual(['Caixa delivery ×1']); // antes: 'Caixa Regem ×1' (o PDV1 do salão)
+    // O lançamento estornado não vale como "quem recebeu": sem outro, o caixa de quem abriu, como antes.
+    await limpar(l);
+    await q(`update lancamento_caixa set estorno_de = $2 where id = $1`, [pago, randomUUID()]);
+    await vendas.materializarImpressaoLocal(l.t, l.comanda);
+    expect(await saiuNoCaixa(l.comanda)).toEqual(['Caixa Regem ×1']);
+    // Sem lançamento nenhum (a mesa fechada no salão, o acerto do sub-PDV): o caixa de quem abriu, como antes.
+    await limpar(l);
+    await q(`delete from lancamento_caixa where comanda_id = $1`, [l.comanda]);
+    await vendas.materializarImpressaoLocal(l.t, l.comanda);
+    expect(await saiuNoCaixa(l.comanda)).toEqual(['Caixa Regem ×1']);
   });
 });

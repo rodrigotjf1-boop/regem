@@ -777,7 +777,7 @@ export const GUIA_DE_USO: SecaoDoGuia[] = [
     imagem: ['Configurações › Impressoras e cupons, no menu', 'a parte "Onde cada documento sai"'],
     notas: [
       'Documento sem escolha sai em todas as impressoras de cupom.',
-      'O caixa do delivery é o comprovante do cancelamento, do fechamento do turno, da sangria e do suprimento, e o acerto do entregador; sem escolha, sai como antes: no computador que pediu ou nas impressoras de cupom.',
+      'O caixa do delivery é o comprovante do cancelamento do pedido de entrega, do fechamento do turno, da sangria e do suprimento, e o acerto do entregador; vale para a empresa inteira (o caixa do delivery é um só); sem escolha, sai como antes: no computador que pediu ou nas impressoras de cupom.',
       'Só o presidente e o gerente mudam.',
     ],
   },

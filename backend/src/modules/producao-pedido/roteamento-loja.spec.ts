@@ -217,7 +217,8 @@ descrever('roteamento da impressão por loja (Postgres com todas as migrations)'
       await q(`delete from edge_comando where tenant_id=$1`, [T]);
       // Loja B (servidor vivo): a de cupom da loja B, pelo servidor B — nada na fila da nuvem.
       const r: any = await svc.imprimirTextoNoCaixa(T, B, null, ['@CB ACERTO DE TESTE B']);
-      expect(r).toEqual({ enfileirados: 1, aviso: null });
+      // A resposta diz que FOI AO SERVIDOR, não que saiu (achado 3 da revisão de 22/12: quem imprime — e pode recusar — é ele).
+      expect(r).toEqual({ enfileirados: 1, aviso: 'Enviado ao servidor da loja para imprimir na impressora "Cupom B": confira se o papel saiu.' });
       expect((await q(`select comando, equipamento_id, dados from edge_comando where tenant_id=$1`, [T])).rows).toEqual([
         { comando: 'imprimir', equipamento_id: SRV_B, dados: expect.objectContaining({ equipamentoId: CUPOM_B, via: 'caixa', conteudo: expect.stringContaining('ACERTO DE TESTE B') }) },
       ]);
@@ -238,13 +239,72 @@ descrever('roteamento da impressão por loja (Postgres com todas as migrations)'
       ]);
       const f: any = await svc.imprimirCupomCaixa(T, null, null, 'fechamento', { operador: 'Operador de teste' }, null, { documento: 'caixa_delivery' });
       expect(f).toMatchObject({ enfileirados: 2, peloServidorDaLoja: 1, impressoras: ['Cupom A', 'Cupom B'] });
-      expect((await q(`select equipamento_id, dados->>'equipamentoId' as impressora from edge_comando where tenant_id=$1`, [T])).rows).toEqual([
-        { equipamento_id: SRV_B, impressora: CUPOM_B },
+      // As vias da regra vão no comando (achado 4: o servidor imprimia as do cadastro da impressora).
+      expect((await q(`select equipamento_id, dados->>'equipamentoId' as impressora, (dados->>'vias')::int as vias from edge_comando where tenant_id=$1`, [T])).rows).toEqual([
+        { equipamento_id: SRV_B, impressora: CUPOM_B, vias: 1 },
       ]);
       expect((await q(`select equipamento_id, vias from impressao_job where tenant_id=$1 and via='caixa' and vias is not null`, [T])).rows).toEqual([
         { equipamento_id: CUPOM_A, vias: 2 },
       ]);
+      expect(f.aviso).toBe('Enviado ao servidor da loja para imprimir na impressora "Cupom B": confira se o papel saiu.');
       await q(`delete from delivery_config where tenant_id=$1`, [T]);
+    });
+
+    // Revisão de 22/12/2026 (achado 6): UM servidor por impressora. A impressora sem loja no caixa do delivery (também sem loja)
+    // virava um comando para CADA servidor da empresa — cada um gravava o trabalho e o papel saía uma vez em cada; e a impressora
+    // da loja B ia também ao servidor sem loja.
+    it('achado 6: nunca o papel em dobro — a impressora sem loja com servidor em duas lojas fica na nuvem; com loja, só o servidor dela', async () => {
+      const SRV_A = randomUUID();
+      const SRV_REDE = randomUUID();
+      const CUPOM_REDE = randomUUID();
+      const comandos = async () =>
+        (await q(`select equipamento_id, dados->>'equipamentoId' as impressora, (dados->>'vias')::int as vias
+                    from edge_comando where tenant_id=$1 order by 1`, [T])).rows;
+      const fechar = (): Promise<any> =>
+        svc.imprimirCupomCaixa(T, null, null, 'fechamento', { operador: 'Operador de teste' }, null, { documento: 'caixa_delivery' });
+      await q(`delete from edge_comando where tenant_id=$1`, [T]);
+      await q(`insert into equipamento (id, tenant_id, unidade_id, nome, token, tipo, conexao, host, faz_cupom, faz_producao, ativo)
+               values ($1,$2,null,'Cupom Rede',$3,'impressora','rede','10.0.0.8',true,false,true)`, [CUPOM_REDE, T, 'tok-' + CUPOM_REDE]);
+      await q(`insert into equipamento (id, tenant_id, unidade_id, nome, token, tipo, conexao, ativo)
+               values ($1,$2,$3,'Servidor A',$4,'servidor_local','rede',true)`, [SRV_A, T, A, 'tok-' + SRV_A]);
+      await q(`insert into edge_status (equipamento_id, tenant_id, unidade_id, recebido_em) values ($1,$2,$3,now())`, [SRV_A, T, A]);
+      await q(`insert into delivery_config (tenant_id, impressao_regras) values ($1,$2::jsonb)`, [
+        T,
+        JSON.stringify({ caixa_delivery: { impressoras: [{ id: CUPOM_REDE, vias: 2 }] } }),
+      ]);
+      try {
+        // Servidor nas lojas A e B e a impressora sem loja: nada diz em que rede ela está — nenhum comando (antes: um para cada
+        // servidor); vai à fila da nuvem, com o aviso de escolher a loja dela.
+        const duas = await fechar();
+        expect(duas.enfileirados).toBe(1);
+        expect(duas.aviso).toMatch(/^A impressora "Cupom Rede" não tem loja no cadastro e há servidor da loja ligado em mais de uma loja/);
+        expect(await comandos()).toEqual([]);
+        expect((await q(`select vias from impressao_job where tenant_id=$1 and equipamento_id=$2`, [T, CUPOM_REDE])).rows).toEqual([{ vias: 2 }]);
+        await q(`delete from impressao_job where tenant_id=$1 and equipamento_id=$2`, [T, CUPOM_REDE]);
+
+        // Só o servidor B vivo (o A continua cadastrado): UM comando, ao servidor B, com as vias da regra.
+        await q(`update edge_status set recebido_em = now() - interval '1 hour' where equipamento_id=$1`, [SRV_A]);
+        expect(await fechar()).toMatchObject({ enfileirados: 1, peloServidorDaLoja: 1 });
+        expect(await comandos()).toEqual([{ equipamento_id: SRV_B, impressora: CUPOM_REDE, vias: 2 }]);
+        await q(`delete from edge_comando where tenant_id=$1`, [T]);
+
+        // A impressora da loja B com o servidor B e um servidor SEM loja vivos: só o da loja B.
+        await q(`insert into equipamento (id, tenant_id, unidade_id, nome, token, tipo, conexao, ativo)
+                 values ($1,$2,null,'Servidor da empresa',$3,'servidor_local','rede',true)`, [SRV_REDE, T, 'tok-' + SRV_REDE]);
+        await q(`insert into edge_status (equipamento_id, tenant_id, unidade_id, recebido_em) values ($1,$2,null,now())`, [SRV_REDE, T]);
+        await q(`update delivery_config set impressao_regras = $2::jsonb where tenant_id=$1`, [
+          T,
+          JSON.stringify({ caixa_delivery: { impressoras: [{ id: CUPOM_B, vias: 1 }] } }),
+        ]);
+        expect(await fechar()).toMatchObject({ enfileirados: 1, peloServidorDaLoja: 1 });
+        expect(await comandos()).toEqual([{ equipamento_id: SRV_B, impressora: CUPOM_B, vias: 1 }]);
+      } finally {
+        await q(`delete from edge_comando where tenant_id=$1`, [T]);
+        await q(`delete from edge_status where equipamento_id = any($1::uuid[])`, [[SRV_A, SRV_REDE]]);
+        await q(`delete from delivery_config where tenant_id=$1`, [T]);
+        await q(`delete from impressao_job where tenant_id=$1 and via='caixa'`, [T]);
+        await q(`delete from equipamento where id = any($1::uuid[])`, [[SRV_A, SRV_REDE, CUPOM_REDE]]);
+      }
     });
 
     it('venda feita na nuvem: cria o pedido de produção, mas NÃO grava vias (o servidor local gera as dele)', async () => {

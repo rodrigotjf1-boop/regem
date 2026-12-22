@@ -281,10 +281,12 @@ export const SQL_DANFE_INSERIR = `
 // Sem a impressora neste banco não grava nada (0 linhas): quem chama confere `SQL_IMPRESSORA_DO_COMANDO`.
 // Rodada 5 (IMP-R4-09): a impressora DESATIVADA ou de OUTRA loja também não grava — o comando (a etiqueta de validade feita na
 // nuvem) respondia "enfileirado" e o trabalho ficava na fila de um equipamento desativado; o teste já recusava o mesmo destino.
-//  $1 = impressora; $2 = loja; $3 = pedido; $4 = comanda; $5 = via; $6 = texto; $7 = id do job.
+// As VIAS (revisão de 22/12/2026, achado 4): o papel do caixa feito na nuvem com a regra "Onde cada documento sai" (ex.: o caixa
+// do delivery com 2 vias) leva as vias da regra no comando; sem elas (null), valem as do cadastro da impressora, como sempre.
+//  $1 = impressora; $2 = loja; $3 = pedido; $4 = comanda; $5 = via; $6 = texto; $7 = id do job; $8 = vias da regra (ou null).
 export const SQL_JOB_DO_COMANDO = `
-  insert into impressao_job (id, tenant_id, unidade_id, equipamento_id, pedido_id, comanda_id, via, conteudo)
-  select $7::uuid, e.tenant_id, $2::uuid, e.id, $3::uuid, $4::uuid, $5, $6
+  insert into impressao_job (id, tenant_id, unidade_id, equipamento_id, pedido_id, comanda_id, via, conteudo, vias)
+  select $7::uuid, e.tenant_id, $2::uuid, e.id, $3::uuid, $4::uuid, $5, $6, $8::int
     from equipamento e
    where e.id = $1::uuid
      and e.ativo is not false

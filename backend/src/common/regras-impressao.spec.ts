@@ -1,4 +1,6 @@
-import { alvosDoDocumento, conferirRegras, normalizarRegras, VIAS_MAX } from './regras-impressao';
+import {
+  alvosDoDocumento, comOCaixaDaRede, conferirRegras, documentoDoCancelamento, lojaDaRegra, normalizarRegras, VIAS_MAX,
+} from './regras-impressao';
 
 // Onde cada documento sai (mig 327) — a parte sem banco: o formato guardado e para onde vai cada
 // documento. `null` = sem regra (o caminho de sempre, decisão 1A).
@@ -98,5 +100,40 @@ describe('conferirRegras', () => {
     await expect(conferirRegras(db, 'empresa', { caixa_delivery: { impressoras: [{ id: B }] } })).rejects.toThrow(/fora de uso/);
     expect(consultas).toHaveLength(1);
     await expect(conferirRegras(db, 'empresa', { caixa_delivery: { impressoras: [{ id: 'lixo' }] } })).rejects.toThrow('Impressora inválida.');
+  });
+});
+
+// Revisão de 22/12/2026 (achados 1 e 2).
+describe('o caixa do delivery é da empresa (achado 1)', () => {
+  it('a regra do caixa do delivery se lê sempre da rede; as outras, da loja da operação', () => {
+    expect(lojaDaRegra('caixa_delivery', 'loja-a')).toBeNull();
+    expect(lojaDaRegra('caixa_delivery', null)).toBeNull();
+    expect(lojaDaRegra('delivery', 'loja-a')).toBe('loja-a');
+    expect(lojaDaRegra('balcao', 'loja-a')).toBe('loja-a');
+    expect(lojaDaRegra(undefined, 'loja-a')).toBe('loja-a');
+  });
+
+  it('a tela da loja vê o caixa do delivery da rede — a cópia velha da linha da loja não vale', () => {
+    const daLoja = { balcao: { pdv: true }, caixa_delivery: { impressoras: [{ id: A, vias: 1 }] } };
+    const daRede = { delivery: { impressoras: [] }, caixa_delivery: { impressoras: [{ id: B, vias: 2 }] } };
+    expect(comOCaixaDaRede(daLoja, daRede)).toEqual({ balcao: { pdv: true }, caixa_delivery: { impressoras: [{ id: B, vias: 2 }] } });
+    // Sem a regra na rede: sem o documento (nunca a cópia da loja).
+    expect(comOCaixaDaRede(daLoja, { delivery: {} })).toEqual({ balcao: { pdv: true } });
+    expect(comOCaixaDaRede(daLoja, null)).toEqual({ balcao: { pdv: true } });
+    expect(comOCaixaDaRede(null, daRede)).toEqual({ caixa_delivery: { impressoras: [{ id: B, vias: 2 }] } });
+  });
+});
+
+describe('o documento do comprovante do cancelamento (achado 2)', () => {
+  it('só o pedido de ENTREGA é do caixa do delivery; retirada, encomenda, consumo no local e totem seguem o caminho de antes', () => {
+    expect(documentoDoCancelamento({ tipo: 'entrega', canal: 'ifood' })).toBe('caixa_delivery');
+    expect(documentoDoCancelamento({ tipo: 'entrega', canal: 'cardapio' })).toBe('caixa_delivery');
+    expect(documentoDoCancelamento({ tipo: null, canal: '99food' })).toBe('caixa_delivery'); // a coluna nasce 'entrega'
+    expect(documentoDoCancelamento({ tipo: ' ENTREGA ', canal: 'manual' })).toBe('caixa_delivery');
+    expect(documentoDoCancelamento({ tipo: 'retirada', canal: 'ifood' })).toBeUndefined();
+    expect(documentoDoCancelamento({ tipo: 'retirada', canal: 'cardapio' })).toBeUndefined();
+    expect(documentoDoCancelamento({ tipo: 'consumo_local', canal: '99food' })).toBeUndefined();
+    expect(documentoDoCancelamento({ tipo: 'entrega', canal: 'totem' })).toBeUndefined();
+    expect(documentoDoCancelamento({ tipo: 'entrega', canal: 'GoGeM' })).toBeUndefined();
   });
 });

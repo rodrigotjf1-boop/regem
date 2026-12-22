@@ -362,7 +362,7 @@ descrever('fila de impressão (Postgres real)', () => {
 
     it('comando "imprimir" da nuvem: grava na impressora certa, não repete, ignora impressora inexistente', async () => {
       const idDoJob = randomUUID(); // o id que o servidor tira do comando + impressora (comando-imprimir.mjs)
-      const args = (eq: string, id = idDoJob) => [eq, LOJA_A, null, null, 'etiqueta', 'ETIQUETA 123', id];
+      const args = (eq: string, id = idDoJob) => [eq, LOJA_A, null, null, 'etiqueta', 'ETIQUETA 123', id, null];
       expect((await q(edge.SQL_JOB_DO_COMANDO, args(IMP_A))).rowCount).toBe(1);
       expect((await q(edge.SQL_JOB_DO_COMANDO, args(IMP_A))).rowCount).toBe(0); // reexecução do MESMO comando
       const semImpressora = randomUUID();
@@ -373,11 +373,26 @@ descrever('fila de impressão (Postgres real)', () => {
       expect(r.rows).toEqual([{ tenant_id: T, via: 'etiqueta', status: 'pendente' }]);
     });
 
+    // Revisão de 22/12 (achado 4): o papel do caixa do delivery mandado da nuvem ao servidor da loja saía com as vias
+    // do CADASTRO da impressora — o comando não levava as vias da regra e o SQL não gravava a coluna `vias`.
+    it('comando "imprimir" da nuvem com as vias da regra: o job guarda as vias e a reserva as usa', async () => {
+      await q(`update equipamento set vias = 3 where id = $1`, [IMP_A]);
+      const comRegra = randomUUID();
+      const semRegra = randomUUID();
+      await q(edge.SQL_JOB_DO_COMANDO, [IMP_A, LOJA_A, null, null, 'cliente', 'caixa com regra', comRegra, 2]);
+      await q(edge.SQL_JOB_DO_COMANDO, [IMP_A, LOJA_A, null, null, 'cliente', 'caixa sem regra', semRegra, null]);
+      const gravadas = await q(`select conteudo, vias from impressao_job where equipamento_id = $1 order by conteudo`, [IMP_A]);
+      expect(gravadas.rows).toEqual([{ conteudo: 'caixa com regra', vias: 2 }, { conteudo: 'caixa sem regra', vias: null }]);
+      const r = await q(edge.SQL_RESERVAR, ['w1', LOJA_A, []]);
+      expect(Object.fromEntries(r.rows.map((x) => [x.conteudo, x.vias]))).toEqual({ 'caixa com regra': 2, 'caixa sem regra': 3 });
+      await q(`update equipamento set vias = 1 where id = $1`, [IMP_A]);
+    });
+
     // IMP-R1-05 (auditoria de Impressão, 28/11/2026): a conferência era pelo TEXTO em 10 min — duas ordens de produção
     // diferentes com o mesmo texto viravam uma; e o mesmo comando repetido depois de 11 min entrava de novo.
     it('IMP-R1-05: dois comandos de texto igual são dois trabalhos; o mesmo comando, mesmo 11 min depois, é um só', async () => {
       const texto = 'ORDEM DE PRODUCAO\n12 x Pao de alho';
-      const cmd = (id: string) => [IMP_A, LOJA_A, null, null, 'producao', texto, id];
+      const cmd = (id: string) => [IMP_A, LOJA_A, null, null, 'producao', texto, id, null];
       const ordem1 = randomUUID();
       const ordem2 = randomUUID();
       expect((await q(edge.SQL_JOB_DO_COMANDO, cmd(ordem1))).rowCount).toBe(1);

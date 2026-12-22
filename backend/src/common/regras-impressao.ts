@@ -1,5 +1,6 @@
 import { BadRequestException } from '@nestjs/common';
 import { sql } from 'drizzle-orm';
+import { grupoDoCanal } from './grupo-do-canal';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -16,11 +17,15 @@ import { sql } from 'drizzle-orm';
 //                 Pedido do dono (20/10/2026): "direcionar a impressão desse à parte e não tratar
 //                 somente como delivery".
 //  • entregador — comanda do entregador: as mesmas do delivery (padrão, decisão 2A) ou a sua lista.
-//  • caixa_delivery — o papel do CAIXA DO DELIVERY: o comprovante do cancelamento de pedido, o fechamento do turno, a sangria
+//  • caixa_delivery — o papel do CAIXA DO DELIVERY: o comprovante do cancelamento de pedido de entrega, o fechamento do turno, a sangria
 //                 e o suprimento do caixa do delivery, e o acerto do entregador. Pedido do dono (22/12/2026): "via que cancela no
 //                 pdv delivery e de fechamento no pdv delivery saia no pdv atendimento 1". O caixa do delivery não tem terminal
 //                 (é da empresa) e os perfis do comprovante valem também para o balcão — por isso um documento próprio. Sem a
 //                 lista, o caminho de sempre (as impressoras do perfil → a do PC que pediu → as de cupom), nunca "não imprime".
+//                 A regra MORA NA LINHA DA REDE (revisão de 22/12/2026, achado 1): o caixa do delivery é um só por empresa e
+//                 nasce sem loja; a tela de uma loja gravava na linha DELA e o fechamento (loja nula) lia a da rede — a escolha
+//                 valia no cancelamento e não no fechamento. Agora lê-se (`lojaDaRegra`) e grava-se (`setConfig`) só na rede.
+//                 O cancelamento só é deste documento no pedido de ENTREGA (`documentoDoCancelamento`, achado 2).
 //
 // A reimpressão NÃO passa por aqui: sai num lugar só (ERR-247).
 
@@ -101,6 +106,37 @@ export async function conferirRegras(db: any, tenantId: string, bruto: unknown):
   if (fora.length === 1) throw new BadRequestException(`A impressora ${fora[0]} está fora de uso (revogada ou desligada): desmarque-a para salvar.`);
   if (fora.length > 1) throw new BadRequestException(`As impressoras ${fora.join(', ')} estão fora de uso (revogadas ou desligadas): desmarque-as para salvar.`);
   return regras;
+}
+
+/**
+ * A loja de onde se lê a regra de um documento: a da operação; o "Caixa do delivery", SEMPRE a rede (`null`) — o caixa do
+ * delivery é um só por empresa, e o `setConfig` grava essa chave só na linha da rede (achado 1 da revisão de 22/12/2026: a
+ * tela de uma loja gravava na linha dela, o fechamento lia a da rede e o papel saía no lugar de antes).
+ */
+export function lojaDaRegra(documento: DocumentoImpressao | undefined, unidadeId: string | null): string | null {
+  return documento === 'caixa_delivery' ? null : unidadeId;
+}
+
+/**
+ * O que a tela de uma loja vê das regras: as da linha dela, com o "Caixa do delivery" da linha da REDE (a cópia velha que a
+ * linha da loja herdou ao nascer não vale — nunca é lida). Sem a regra na rede, sem o documento.
+ */
+export function comOCaixaDaRede(daLinha: unknown, daRede: unknown): Record<string, unknown> {
+  const { caixa_delivery: _velha, ...resto } = objeto(daLinha) ?? {};
+  const daEmpresa = objeto(daRede)?.caixa_delivery;
+  return daEmpresa !== undefined && daEmpresa !== null ? { ...resto, caixa_delivery: daEmpresa } : resto;
+}
+
+/**
+ * O documento do comprovante do cancelamento de um pedido de canal (achado 2 da revisão de 22/12/2026): só o pedido de ENTREGA é
+ * do caixa do delivery. A retirada, a encomenda para retirar e o consumo no local são cobrados no caixa do BALCÃO (o aceite já os
+ * manda à produção do balcão) e a tela PDV · Balcão › Retirada cancela por esta mesma rota; o totem também é do balcão. Esses
+ * seguem o caminho de antes (o perfil do cancelamento → o PC que cancelou → as de cupom).
+ */
+export function documentoDoCancelamento(ped: { tipo?: string | null; canal?: string | null }): DocumentoImpressao | undefined {
+  const tipo = String(ped?.tipo ?? '').trim().toLowerCase() || 'entrega'; // a coluna nasce 'entrega' (o `tipoDoPedido` também)
+  if (grupoDoCanal(String(ped?.canal ?? '').trim()) === 'totem') return undefined; // 'totem' e 'gogem' — a régua da via
+  return tipo === 'entrega' ? 'caixa_delivery' : undefined;
 }
 
 /** As regras da loja: a da unidade; sem ela, a da rede (unidade nula) — como os perfis de cupom. */

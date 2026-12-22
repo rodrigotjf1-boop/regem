@@ -60,8 +60,8 @@ import { AUMENTO_MAXIMO, AVISO_NAO_FISCAL, perfilEfetivo, subirNivelDaFonte } fr
 import { edgeAtivo, lojasComEdgeAtivo, type LojasComEdgeAtivo } from '../../common/edge-ativo';
 import { canaisDosKds, canalDaOrigem, cartoesDoCanal, equipamentoRecebeAOrigem, kdsRecebeAOrigem, sqlCanalDoKds, type CanalDaCozinha } from '../../common/canal-do-kds';
 import { COMUM, PAPEL, planejarTrocaDeCanal, semelhancaDasMarcas, type CartaoNaTroca } from './troca-de-canal';
-import { alvosDoDocumento, regrasDaLoja, type DocumentoImpressao } from '../../common/regras-impressao';
-import { enfileirarComandoEdge } from '../../common/edge-comando';
+import { alvosDoDocumento, lojaDaRegra, regrasDaLoja, type DocumentoImpressao } from '../../common/regras-impressao';
+import { destinoDoPapel, enfileirarComandoEdge, servidorDoPapel } from '../../common/edge-comando';
 import { garantirImpressoraDaLoja } from '../../common/impressora-da-loja';
 import { documentoDoTrabalho, impressoraServeAoDocumento, motivoDaImpressoraQueNaoServe, type LinguagemDaImpressora } from './documento-da-impressora';
 import { conferirDestinosDeProducao } from '../../common/destino-producao';
@@ -277,6 +277,18 @@ const MOTIVO_DO_QUE_NAO_SERVE = sql`(case when j.via = 'producao' then ${motivoN
 // Status válidos, em ordem de avanço.
 const JANELA_ACAO_MIN = 30; // atendente pode agir até 30min após "pronto"
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/** Os nomes entre aspas, ligados com "e": "A" · "A" e "B" · "A", "B" e "C" (o aviso do papel do caixa). */
+function nomesEmTexto(nomes: string[]): string {
+  const xs = nomes.map((n) => `"${String(n ?? '').trim() || 'sem nome'}"`);
+  return xs.length <= 1 ? (xs[0] ?? '') : `${xs.slice(0, -1).join(', ')} e ${xs[xs.length - 1]}`;
+}
+
+/** Os avisos de uma resposta juntos (o de antes e o novo), sem perder nenhum; nenhum = null. */
+function juntarAvisos(...avisos: (string | null | undefined)[]): string | null {
+  const xs = avisos.map((a) => String(a ?? '').trim()).filter(Boolean);
+  return xs.length ? xs.join(' ') : null;
+}
 /** Quantas opções do produto o simulador da Rota confere (KDS-R1-50); as de fora são contadas em `opcoesDeFora`. */
 const LIMITE_DE_OPCOES_NO_SIMULADOR = 60;
 // A fila do KDS mostra só os cartões abertos das últimas 12 horas (menos encomenda ainda por fazer): sem o corte, os
@@ -2144,7 +2156,9 @@ export class ProducaoPedidoService {
     // Regra do documento: as impressoras escolhidas (em uso, desta empresa), com as vias de cada uma.
     // A impressora do PDV entra no balcão quando a regra pede ("Impressora do PDV que vendeu").
     if (!printers.length && opcoes.documento && !opcoes.reimpressao) {
-      const regras = await regrasDaLoja(this.db, tenantId, unidadeId);
+      // O "Caixa do delivery" lê-se SEMPRE da linha da rede (`lojaDaRegra`, achado 1 da revisão de 22/12/2026): a mesma onde a
+      // tela grava, qualquer que seja a loja da operação (o fechamento sem loja, o cancelamento e o acerto com a loja do pedido).
+      const regras = await regrasDaLoja(this.db, tenantId, lojaDaRegra(opcoes.documento, unidadeId));
       const doPdv = opcoes.documento === 'balcao' && regras.balcao?.pdv ? (await doTerminal(opcoes.terminalDoPdv ?? terminalId))[0]?.id ?? null : null;
       const alvos = alvosDoDocumento(regras, opcoes.documento, doPdv);
       if (alvos) {
@@ -2163,7 +2177,8 @@ export class ProducaoPedidoService {
     // via original levou. Antes, com a lista, a regra nem era lida e a via saía com as da impressora — o caixa com 2 na regra
     // recebia 1.
     if (Array.isArray(alvoPreferido) && printers.length && opcoes.documento && !opcoes.reimpressao) {
-      for (const a of alvosDoDocumento(await regrasDaLoja(this.db, tenantId, unidadeId), opcoes.documento, null) ?? []) viasDaRegra.set(a.id, a.vias);
+      for (const a of alvosDoDocumento(await regrasDaLoja(this.db, tenantId, lojaDaRegra(opcoes.documento, unidadeId)), opcoes.documento, null) ?? [])
+        viasDaRegra.set(a.id, a.vias);
       const semRegra = printers.filter((p) => !viasDaRegra.has(p.id)).map((p) => p.id);
       if (semRegra.length && comandaId) {
         const antes = await this.db
@@ -2262,29 +2277,60 @@ export class ProducaoPedidoService {
       aviso = `Reimpressão enviada só para a ${validos[0].nome}. Para sair na impressora deste PC, pareie o PC como terminal de PDV e escolha a impressora de cupom dele.`;
     }
 
-    // O papel do caixa feito na nuvem: a impressora cuja loja tem o servidor ligado (ou, sem loja, a empresa — ERR-697) recebe
-    // por comando; a de loja sem servidor, na fila da nuvem (o agente dos caixas). Tudo numa transação: ou vão todos, ou nenhum.
+    // O papel do caixa feito na nuvem: a impressora com servidor ligado na loja dela recebe por comando, e a UM servidor só
+    // (`destinoDoPapel` + `servidorDoPapel` — achado 6 da revisão de 22/12/2026: a impressora sem loja virava um comando por
+    // servidor da empresa e o papel saía uma vez em cada); a de loja sem servidor, na fila da nuvem (o agente dos caixas). Tudo
+    // numa transação: ou vão todos, ou nenhum.
+    // As VIAS da regra vão no comando (achado 4: o servidor gravava a quantidade do cadastro da impressora); o servidor da loja
+    // ainda sem o `.zip` ignora o campo e imprime as do cadastro, como antes.
+    // A resposta diz que FOI AO SERVIDOR, não que saiu (achado 3): quem imprime — e pode recusar (a impressora desativada lá, a
+    // que ainda não desceu) — é ele; a tela mostra o aviso, nunca "impresso".
     if (comServidor?.ativo) {
-      const temServidor = (p: Imp) =>
-        p.unidadeId ? comServidor!.unidades.includes(String(p.unidadeId)) || comServidor!.semUnidade : comServidor!.ativo;
-      const peloServidor = validos.filter(temServidor);
+      const servidorDe = new Map<string, string>();
+      const semLojaNoCadastro: string[] = [];
+      for (const p of validos) {
+        const destino = destinoDoPapel(p.unidadeId, unidadeId, comServidor);
+        if (!destino) continue;
+        if ('ambigua' in destino) {
+          semLojaNoCadastro.push(p.nome);
+          continue;
+        }
+        const servidor = await servidorDoPapel(this.db, tenantId, destino.loja);
+        if (servidor) servidorDe.set(p.id, servidor);
+      }
+      if (semLojaNoCadastro.length)
+        aviso = juntarAvisos(
+          aviso,
+          `${semLojaNoCadastro.length === 1 ? 'A impressora' : 'As impressoras'} ${nomesEmTexto(semLojaNoCadastro)} ${
+            semLojaNoCadastro.length === 1 ? 'não tem' : 'não têm'
+          } loja no cadastro e há servidor da loja ligado em mais de uma loja: escolha a loja em Equipamentos para o papel sair pelo servidor dela.`,
+        );
+      const peloServidor = validos.filter((p) => servidorDe.has(p.id));
       if (peloServidor.length) {
-        const naNuvem = validos.filter((p) => !temServidor(p));
+        const naNuvem = validos.filter((p) => !servidorDe.has(p.id));
         await this.db.transaction(async (tx: any) => {
-          for (const p of peloServidor)
-            await enfileirarComandoEdge(tx, tenantId, 'imprimir', {
-              unidadeId: p.unidadeId ?? unidadeId,
+          for (const p of peloServidor) {
+            const n = await enfileirarComandoEdge(tx, tenantId, 'imprimir', {
+              equipamentoId: servidorDe.get(p.id)!,
+              exato: true,
               solicitadoPor: 'nuvem',
-              dados: { equipamentoId: p.id, via, conteudo, comandaId: comandaId ?? null, pedidoId: null },
+              dados: { equipamentoId: p.id, via, conteudo, comandaId: comandaId ?? null, pedidoId: null, vias: viasDaRegra.get(p.id) ?? null },
             });
+            // O servidor escolhido saiu do cadastro entre a escolha e a gravação: nada vai (a transação desfaz) e quem chamou avisa.
+            if (n !== 1) throw new Error('o servidor da loja mudou durante o envio do papel — tente de novo');
+          }
           if (naNuvem.length)
             await tx.insert(impressaoJob).values(
               naNuvem.map((p) => ({ tenantId, unidadeId, equipamentoId: p.id, pedidoId: null, comandaId: comandaId ?? null, via, conteudo, vias: viasDaRegra.get(p.id) ?? null })),
             );
         });
+        const nomes = peloServidor.map((p) => p.nome);
         return {
           enfileirados: validos.length,
-          aviso,
+          aviso: juntarAvisos(
+            aviso,
+            `Enviado ao servidor da loja para imprimir ${nomes.length === 1 ? 'na impressora' : 'nas impressoras'} ${nomesEmTexto(nomes)}: confira se o papel saiu.`,
+          ),
           impressoras: validos.map((p) => p.nome),
           equipamentos: validos.map((p) => p.id),
           peloServidorDaLoja: peloServidor.length,
