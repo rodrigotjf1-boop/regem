@@ -22,6 +22,15 @@
 > inclusive o marcado "depois do `.exe` 1.30.21" — a loja que só atualiza pelo ícone não tem nada disto. O que entrar depois do
 > #1824 vai marcado "**depois do `.exe` 1.30.22**".
 
+- **O Balcão abre para o operador de caixa de nível execução (22/12; sem migration; ERR-1884) — depois do `.exe` 1.30.22;
+  vale na nuvem com o deploy do merge; no servidor da loja, só com o próximo `.zip`.** O perfil com "PDV · Balcão" e sem
+  "Loja (perfil)" levava 403 na leitura dos produtos e o Balcão não abria ("Seu perfil de acesso não permite esta ação."):
+  a lista, as categorias e o produto (`/produtos`) passam a aceitar `loja`, `pdv`, `mesas` ou `delivery` — o mesmo seletor
+  da Mesa, do Garçom e do Novo pedido do Delivery —, e quem entra sem a `loja` e sem "Ver valores em R$" recebe o produto
+  sem o custo manual. **Até o `.zip`, na loja:** ligar "Loja (perfil)" no perfil Execução (Configurações › Acessos &
+  perfis) e recarregar o Balcão em 1 a 2 minutos (a sincronização desce o perfil e o guarda relê as permissões a cada
+  30 s) — e desligar depois do `.zip`.
+
 - **Delivery › WhatsApp: a busca acha o contato pelo nome e pelo número em todo o histórico, e a conversa mostra o áudio, o vídeo,
   o documento e a mensagem que a Meta não repassou (22/12; sem migration) — depois do `.exe` 1.30.22; vale na nuvem
   (app.dmsregem.com) com o deploy do merge e, na loja, com o próximo `.zip` (as telas da loja são do servidor dela).** Pedido do
