@@ -175,6 +175,26 @@ export type CamposDoPapel = Partial<{
   colaboradorId: string;
 }>;
 
+/**
+ * O que a leitura da foto devolve (fase V2). Nada é gravado: os campos lidos só preenchem a gaveta. O papel de saúde e o
+ * reservado (para quem não é o presidente) voltam sem nenhum campo.
+ */
+export type PapelLido =
+  | {
+      situacao: 'lido';
+      tipo: string;
+      numero: string | null;
+      orgao: string | null;
+      venceEm: string | null;
+      dataEscrita: string | null;
+      ondeLeu: string | null;
+      motivo: string | null;
+    }
+  | { situacao: 'saude' }
+  | { situacao: 'so_presidente'; motivo: string }
+  | { situacao: 'nao_e_papel'; motivo: string | null }
+  | { situacao: 'sem_leitura'; motivo: string };
+
 function formulario(campos: Record<string, string | undefined>, arquivo?: File | null): FormData {
   const f = new FormData();
   for (const [k, v] of Object.entries(campos)) if (v !== undefined) f.append(k, v);
@@ -190,6 +210,9 @@ export const apiVencimentos = {
   },
   opcoes: (): Promise<OpcoesDeVencimentos> => pedir('/vencimentos/opcoes'),
   detalhe: (id: string): Promise<PapelDetalhe> => pedir(`/vencimentos/${encodeURIComponent(id)}`),
+  /** Lê a foto ou o PDF para preencher a gaveta (só `unidadeId` e o arquivo — V158). Nada é gravado. */
+  ler: (unidadeId: string | undefined, arquivo: File): Promise<PapelLido> =>
+    pedir('/vencimentos/ler', { method: 'POST', body: formulario({ unidadeId }, arquivo) }) as Promise<PapelLido>,
   guardar: (campos: CamposDoPapel, arquivo?: File | null) =>
     pedir('/vencimentos', { method: 'POST', body: formulario(campos, arquivo) }) as Promise<{ id: string; venceEm: string | null; diaSeguro: string | null; folgaDias: number; nome: string; avisoEm: string | null }>,
   editar: (id: string, campos: CamposDoPapel, arquivo?: File | null) =>

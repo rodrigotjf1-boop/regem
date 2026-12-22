@@ -929,6 +929,13 @@ export class MisterFerramentasService {
   registrarPinFalado(f: (e: EscopoDoMister, en: Record<string, unknown>) => Promise<ResultadoDaFerramenta>): void {
     this.pinFalado = f;
   }
+  // Vencimentos, fase V2: os papéis da loja na consulta `vencimentos_e_versoes`, pelo `MisterVencimentosService`.
+  private papeis:
+    | ((e: EscopoDoMister, loja: { atual: string | null; nome: string }) => Promise<{ dados: Record<string, unknown>; atencao: string[] } | null>)
+    | null = null;
+  registrarPapeis(f: (e: EscopoDoMister, loja: { atual: string | null; nome: string }) => Promise<{ dados: Record<string, unknown>; atencao: string[] } | null>): void {
+    this.papeis = f;
+  }
   // Versão 10, C4: a tarefa pelo mapa (a porta `fazer_no_regem`), pelo `MisterTarefasService`.
   private tarefas: ((e: EscopoDoMister, en: Record<string, unknown>, loja: { atual: string | null; nome: string }) => Promise<ResultadoDaFerramenta>) | null = null;
   registrarTarefas(f: (e: EscopoDoMister, en: Record<string, unknown>, loja: { atual: string | null; nome: string }) => Promise<ResultadoDaFerramenta>): void {
@@ -1902,6 +1909,20 @@ export class MisterFerramentasService {
         if (ig) dados.instagram = juntar(ig);
       } catch (err: any) {
         if (!semTabela(err)) throw err;
+      }
+    }
+
+    // 5) Os papéis da loja em Vencimentos (fase V2): a lista da tela, pela régua do VD-2 (o gerente sem os reservados).
+    if (this.papeis) {
+      try {
+        const p = await this.papeis(e, loja);
+        if (p) {
+          dados.papeisDaLoja = p.dados;
+          atencao.push(...p.atencao);
+        }
+      } catch (err: any) {
+        if (!semTabela(err)) this.logger.warn(`os papéis de Vencimentos não foram lidos: ${String(err?.message ?? err).slice(0, 200)}`);
+        dados.papeisDaLoja = { aviso: 'Não consegui ler os papéis de Vencimentos agora.' };
       }
     }
 

@@ -131,6 +131,7 @@ import { botoesDoPlanoAcabando } from './mister-pedido-plano';
 import { PontoService } from '../ponto/ponto.service';
 import { lerRotinaDaLoja } from './mister-rotina-da-loja.leitura';
 import { TIPOS_DE_VENCIMENTO, situacaoDoVencimento, vencimentoPodeIrA } from './mister-avisos-vencimentos';
+import { botoesDoVencimento } from './mister-acoes-vencimentos';
 import { marcoDoConsignado, semanaDoDet, situacaoDoConsignado, situacaoDoDet } from './mister-lembretes-do-trabalho';
 import {
   FechamentoDoMes,
@@ -540,6 +541,10 @@ export class MisterAvisosService implements OnModuleInit {
       case 'ponto_oficial_parou':
         return botoesDaSenhaDaSecullum();
       // P55 (mig 603): "Pedir um igual" — só o presidente e só com a marca `MISTER_PEDIDO_DE_PLANO` (o toque confere o resto).
+      // Vencimentos (fase V2): "Estou resolvendo", "Já renovei" e "Ver o papel" — quem toca é conferido de novo (VD-2).
+      case 'vencimento_da_lei':
+      case 'vencimento_dia_seguro':
+        return typeof a.dados?.papelId === 'string' ? botoesDoVencimento(a.dados.papelId) : [];
       case 'marketing_plano_acabando':
         return botoesDoPlanoAcabando(a.id, nivel);
       default:

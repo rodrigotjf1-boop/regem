@@ -14,6 +14,7 @@ export function tipoPelosBytes(buf: Buffer, declarado: string): string {
   return declarado;
 }
 import { semDadoPessoal } from '../graph/graph.regras';
+import { pareceSaude } from '../vencimentos/leitura-do-papel';
 
 // A FOTO NO MISTER (versão 5, fase M5a; protótipo `mockups/regem-mister-ouve-ve-mostra.html`, aprovado em 19/11/2026).
 // A foto (ou o PDF) que o presidente ou o gerente manda ao Mister vai primeiro ao DMS Graph; se ele não ler, à IA da
@@ -184,7 +185,16 @@ export type OQueViu = {
   financeiro: boolean;
   /** O texto inteiro que o Graph transcreveu: a segunda opinião de quem copia as linhas de uma lista. */
   transcricao?: string;
+  /** Vencimentos (fase V2): um papel da loja com validade (alvará, licença, certificado) — a leitura dos campos vem depois. */
+  papel?: boolean;
+  /** VD-9: um papel de saúde de uma pessoa (exame, atestado, ASO). Nada do que foi lido segue: só a recusa. */
+  saude?: boolean;
 };
+
+/** VD-9: o que fica do papel de saúde — nada do texto dele. */
+const VISTO_DE_SAUDE: OQueViu = { resumo: 'um papel de saúde', descricao: 'papel de saúde (nada foi copiado)', financeiro: false, saude: true };
+/** Os papéis da loja com validade, pelo nome que o Graph dá ao documento (a leitura de reserva diz pelo TIPO). */
+const DE_PAPEL_DA_LOJA = /\b(alvara|licenca (sanitaria|de funcionamento|ambiental)|avcb|clcb|corpo de bombeiros|auto de vistoria|dedetizacao|controle de pragas|caixa d.?agua|extintor(es)?|pmoc|apolice|ecad)\b/;
 
 const normal = (t: unknown): string => String(t ?? '').normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
 const textoDe = (v: unknown): string => (typeof v === 'string' ? v.replace(/\s+/g, ' ').trim() : '');
@@ -225,12 +235,16 @@ export function oQueOGraphViu(dados: unknown): OQueViu | null {
   if (!Array.isArray(d.resultados)) return null;
   const docs = (d.resultados as unknown[]).filter((x): x is Record<string, unknown> => !!x && typeof x === 'object' && !Array.isArray(x));
   if (!docs.length) return { resumo: 'uma imagem que não deu para ler', descricao: 'imagem ilegível', financeiro: false };
+  // VD-9: o papel de saúde para aqui — nada do texto dele segue para a conversa.
+  if (docs.slice(0, 3).some((doc) => pareceSaude(textoDe(doc.tipo), textoDe(doc.titulo), textoDe(doc.contexto)))) return { ...VISTO_DE_SAUDE };
   let financeiro = false;
+  let papel = false;
   const partes: string[] = [];
   const todasAsLinhas: string[] = [];
   for (const doc of docs.slice(0, 3)) {
     const capa = [textoDe(doc.tipo), textoDe(doc.titulo)].filter(Boolean).join(' · ');
     if (DE_FINANCEIRO.test(normal(capa))) financeiro = true;
+    else if (DE_PAPEL_DA_LOJA.test(normal(capa))) papel = true;
     const secoes = (Array.isArray(doc.secoes) ? (doc.secoes as unknown[]) : [])
       .map((s) => (s && typeof s === 'object' ? textoDe((s as Record<string, unknown>).texto) : ''))
       .filter(Boolean);
@@ -250,6 +264,7 @@ export function oQueOGraphViu(dados: unknown): OQueViu | null {
     resumo: resumo || 'a imagem',
     descricao: descricao || 'imagem ilegível',
     financeiro,
+    ...(papel && !financeiro ? { papel: true } : {}),
     ...(todasAsLinhas.length ? { transcricao: semDadoPessoal(todasAsLinhas.join('\n')).slice(0, TRANSCRICAO_MAX) } : {}),
   };
 }
@@ -260,7 +275,8 @@ export function instrucoesDaFotoDoMister(): string {
     'Você descreve fotos e arquivos para o Mister, o administrador virtual de um restaurante. Quem mandou é o dono ou o gerente.',
     'Responda SÓ neste formato, em português, sem nada antes nem depois:',
     'RESUMO: <uma frase curta: o que é a imagem e o que ela mostra>',
-    'TIPO: boleto | nota | outro   (boleto bancário = boleto; nota fiscal de fornecedor = nota; o resto = outro)',
+    'TIPO: boleto | nota | papel | saude | outro   (boleto bancário = boleto; nota fiscal de fornecedor = nota; documento da loja com validade — alvará, licença, AVCB dos bombeiros, certificado de dedetização, de limpeza da caixa-d\'água ou de recarga de extintores, apólice, contrato — = papel; exame, atestado, ASO, receita ou qualquer papel de saúde de uma pessoa = saude; o resto = outro)',
+    'Se o TIPO for saude, não copie nada do papel: RESUMO: papel de saúde, e DESCRICAO vazia.',
     'DESCRICAO: <o que aparece e TODOS os textos e números legíveis, linha por linha e na ordem, sem resumir e sem inventar>',
     'Onde não der para ler com certeza, não chute: escreva [ilegível] no lugar, ou [dúvida: 2 ou 7] com as opções que você enxerga.',
     'Não copie e-mail, telefone, CPF, CNPJ, número de cartão, de conta nem a linha digitável. Se não der para ver nada, RESUMO: ilegível.',
@@ -275,11 +291,15 @@ export function lerOQueAIaViu(texto: unknown): OQueViu | null {
   if (!resumo) return null;
   const tipo = normal(/^\s*TIPO:\s*(.+)$/im.exec(t)?.[1] ?? '');
   const desc = /^\s*DESCRICAO:\s*([\s\S]*)$/im.exec(t)?.[1]?.trim() ?? '';
+  // VD-9: o papel de saúde (pelo TIPO ou pelo resumo) para aqui — nada do texto dele segue para a conversa.
+  if (/^saude\b/.test(tipo) || pareceSaude(resumo)) return { ...VISTO_DE_SAUDE };
   if (/^ilegivel\b/.test(normal(resumo))) return { resumo: 'uma imagem que não deu para ler', descricao: 'imagem ilegível', financeiro: false };
+  const financeiro = /^(boleto|nota)\b/.test(tipo);
   return {
     resumo: primeiraFrase(semDadoPessoal(resumo), RESUMO_MAX),
     descricao: cortar(semDadoPessoal(desc.replace(/\s*\n\s*/g, ' / ')), DESCRICAO_MAX) || primeiraFrase(semDadoPessoal(resumo), RESUMO_MAX),
-    financeiro: /^(boleto|nota)\b/.test(tipo),
+    financeiro,
+    ...(!financeiro && /^papel\b/.test(tipo) ? { papel: true } : {}),
   };
 }
 

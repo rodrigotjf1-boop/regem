@@ -58,6 +58,8 @@ const RECURSO: Record<string, string> = {
   mister_foto: 'Mister · fotos (reserva do DMS Graph)',
   // A conferência dos números da imagem gerada pelo DMS Graph (versão 10, C10a; `RECURSO_DA_CONFERENCIA_DA_IMAGEM`).
   mister_imagem_conferida: 'Mister · conferência das imagens',
+  // A foto do papel em Vencimentos, na tela e na conversa (fase V2; `RECURSO_DA_LEITURA_DO_PAPEL` do servidor).
+  vencimento_papel: 'Vencimentos · leitura do papel pela foto',
   // O "feito" e o "não deu" das ações escritos pela IA (versão 10, C9; `RECURSO_DA_RESPOSTA_ESCRITA`).
   mister_resposta_escrita: 'Mister · respostas escritas',
   // A IA que escolhe o que vira mensagem, em teste (AG2, passo 3, mig 595; `RECURSO_DA_DECISAO` do servidor).
