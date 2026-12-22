@@ -12,7 +12,7 @@ function rotaInicial() {
     loja: 'u1',
     etapas: [{ nome: 'Preparo', kds: ['chapa', 'frita'] }, { nome: '', kds: ['mont'] }, { nome: 'Saída', kds: ['desp'] }],
     kds: [
-      K('chapa', 'Chapa', { proximoKdsId: 'mont', produtos: 14 }),
+      K('chapa', 'Chapa', { proximoKdsId: 'mont', produtos: 14, canal: 'balcao' }),
       K('frita', 'Fritadeira', { ativo: false, proximoKdsId: 'desp', produtos: 6 }),
       K('mont', 'Montagem', { proximoKdsId: 'desp', produtos: 3, imprimeAoAvancar: true, imprimeNoStatus: 'pronto', impressora: 'Impressora do balcão' }),
       K('desp', 'Despacho', { escopo: 'despacho', produtos: 5, imprimeAoAvancar: true, imprimeNoStatus: 'entregue', impressora: 'Impressora do balcão' }),
@@ -30,6 +30,7 @@ const PRODUTOS = [
   { id: 'p1', nome: 'X-Burger', vaiParaProducao: true, categoriaNome: 'Lanches' },
   { id: 'p2', nome: 'Petit gâteau', vaiParaProducao: true, categoriaNome: 'Sobremesas' },
   { id: 'p3', nome: 'Água', vaiParaProducao: false, categoriaNome: 'Bebidas' },
+  { id: 'p4', nome: 'Batata frita', vaiParaProducao: true, categoriaNome: 'Lanches' },
 ];
 
 // Barra lateral, corte e toque pequeno (só o que está visível e não esmaecido).
@@ -77,6 +78,15 @@ export default async function roteiroRotaCozinha({ nav, base, ok, foto, larguras
       }
       if (p === '/producao/kds/rota/simular') {
         S.simulou = u.searchParams.get('produtoId');
+        // Cada KDS recebe só o canal dele (21/12/2026): o balcão em estações pela Chapa, a entrega no modo comum pelas Sobremesas.
+        if (S.simulou === 'p4')
+          return responder(route, {
+            produto: { id: 'p4', nome: 'Batata frita' }, vaiParaProducao: true, estacoes: true, caminhos: [{ inicio: 'chapa', passos: ['chapa', 'mont', 'desp'] }], impressoras: [],
+            porCanal: [
+              { canal: 'balcao', estacoes: true, caminhos: [{ inicio: 'chapa', passos: ['chapa', 'mont', 'desp'] }], impressoras: [], porOpcao: [] },
+              { canal: 'delivery', estacoes: false, caminhos: [{ inicio: 'sobre', passos: ['sobre'] }], impressoras: [], porOpcao: [] },
+            ],
+          });
         if (S.simulou === 'p1')
           return responder(route, { produto: { id: 'p1', nome: 'X-Burger' }, vaiParaProducao: true, estacoes: true, caminhos: [{ inicio: 'chapa', passos: ['chapa', 'mont', 'desp'] }, { inicio: 'mont', passos: ['mont', 'desp'] }], impressoras: [] });
         return responder(route, { produto: { id: 'p2', nome: 'Petit gâteau' }, vaiParaProducao: true, estacoes: true, caminhos: [], impressoras: [{ id: 'imp1', nome: 'Impressora da cozinha', padrao: true }] });
@@ -106,6 +116,11 @@ export default async function roteiroRotaCozinha({ nav, base, ok, foto, larguras
   ok(/Fritadeira desligado:.*passa direto para Despacho/.test(t), 'nota do desligado pulado');
   ok(/Fora da rota:.*Sobremesas/.test(t), 'nota dos ligados fora da rota');
   ok(/Vai para Montagem/.test(t) && /Sim, ao ficar pronto, na Impressora do balcão/.test(t) && /Recebe de\s*Chapa/.test(t), 'cada KDS: vai para, imprime, recebe de');
+  ok(
+    /Pedidos\s*Só balcão, salão, totem e retirada/.test(await page.locator('article[aria-label^="Chapa"]').innerText()) &&
+      /Pedidos\s*Balcão e entregas/.test(await page.locator('article[aria-label^="Montagem"]').innerText()),
+    'cada KDS: o canal dos pedidos que recebe',
+  );
   ok(/Impressora do balcão\s*Imprime ao avançar: Montagem \(ao ficar pronto\), Despacho \(ao despachar\)/.test(t), 'impressoras da rota');
   const ys = await page.locator('main h3').evaluateAll((hs) => hs.filter((h) => /^\d · |^Cliente/.test(h.textContent.trim())).map((h) => Math.round(h.getBoundingClientRect().top)));
   ok(ys.length === 4 && new Set(ys).size === 1, `1280: as 4 colunas lado a lado (${ys.join(',')})`);
@@ -119,6 +134,18 @@ export default async function roteiroRotaCozinha({ nav, base, ok, foto, larguras
   await page.getByLabel('Produto', { exact: true }).selectOption('p2');
   await page.waitForSelector('text=Nenhum KDS marcou este produto: sai em papel.');
   ok(true, 'simulador: o papel na padrão');
+  await page.getByLabel('Produto', { exact: true }).selectOption('p4');
+  await page.waitForSelector('text=O caminho muda com o canal do pedido');
+  t = await texto(page);
+  ok(
+    S.simulou === 'p4' && /Balcão, salão, totem e retirada/.test(t) && /Entregas/.test(t) && /Modo comum: o pedido inteiro aparece no começo da rota \(Sobremesas/.test(t) &&
+      (await page.locator('section[aria-label="Entregas"] >> text=TV: Pronto').count()) === 1,
+    'simulador: o caminho de cada canal quando os dois diferem',
+  );
+  {
+    const m = await medir(page);
+    ok(m.length === 0, `simulador por canal sem barra lateral, corte ou toque pequeno ${m.slice(0, 4).join(' | ')}`);
+  }
 
   // ── gaveta do KDS ──
   await page.click('button:has-text("Editar Chapa")');
@@ -195,6 +222,16 @@ export default async function roteiroRotaCozinha({ nav, base, ok, foto, larguras
   ({ ctx, page, erros } = await abrir(1024, 800, (r) => ({ ...r, editavel: false, motivo: 'Com o servidor da loja ligado, a rota se ajusta no próprio servidor (abra o Regem pela rede da loja).' })));
   ok(await page.locator('button:has-text("Editar a ordem")').isDisabled(), 'servidor da loja ligado: "Editar a ordem" desligado');
   ok(/a rota se ajusta no próprio servidor/.test(await texto(page)) && (await page.locator('button:has-text("Editar Chapa")').count()) === 0, 'servidor da loja ligado: o motivo aparece e os KDS não se editam');
+  await ctx.close();
+
+  // ── as estações só no balcão (cada KDS recebe só o canal dele, 21/12/2026) ──
+  ({ ctx, page, erros } = await abrir(1024, 800, (r) => ({ ...r, estacoesPorCanal: { balcao: true, delivery: false } })));
+  {
+    const tx = await texto(page);
+    ok(/Estações ligadas só no balcão/.test(tx) && /As entregas seguem no modo comum/.test(tx), 'a nota das estações só num canal');
+    ok(/Pedidos\s*Balcão e entregas/.test(await page.locator('article[aria-label^="Sobremesas"]').innerText()), 'o KDS dos dois canais continua "Balcão e entregas"');
+  }
+  ok(erros.length === 0, `estações só no balcão: sem erro (${erros.join(' | ')})`);
   await ctx.close();
 
   // ── cada largura: a rota, a edição, o diálogo de salvar e a gaveta ──
