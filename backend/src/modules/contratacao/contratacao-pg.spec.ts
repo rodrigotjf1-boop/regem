@@ -244,7 +244,7 @@ descrever('contratação · ajustes, pisos e acordo coletivo (Postgres)', () => 
     expect((await q(`select uniforme is null as vazio from contratacao_ajuste where tenant_id = $1 and unidade_id = $2`, [T, lojaB]))[0].vazio).toBe(true);
     // Reaplicar a migration não mexe no que a loja escreveu.
     await svc.salvarAjustes(gerente(), lojaB, { uniforme });
-    await aplicar('607_uniforme_da_loja.sql');
+    await aplicar('607_uniforme_da_loja.sql', true); // forçada: a pergunta do ERR-1870 pularia o arquivo já rodado
     expect((await svc.ajustes(T, lojaB)).uniforme).toEqual(uniforme);
     await svc.salvarAjustes(gerente(), lojaB, { uniforme: { ...uniforme, pecas: [] } });
     expect((await svc.ajustes(T, lojaB)).uniforme).toBeNull();
