@@ -22,6 +22,14 @@
 > inclusive o marcado "depois do `.exe` 1.30.21" — a loja que só atualiza pelo ícone não tem nada disto. O que entrar depois do
 > #1824 vai marcado "**depois do `.exe` 1.30.22**".
 
+- **O pedido do Anota AI e o do iFood não ganham mais o cashback do Regem, e o saldo da loja-piloto foi zerado (21/12; mig 608,
+  só nuvem) — depois do `.exe` 1.30.22; vale na nuvem com o deploy do merge e, na loja, com o próximo `.zip`.** Pedido do dono:
+  "o Regem não pode pegar o uso de cashback dos pedidos do Anota AI, zere o cashback de todos os clientes". O iFood entra junto
+  porque o telefone do pedido dele é sempre o 0800 da central (ERR-1868). Quem credita é quem aceita o pedido — na loja com servidor,
+  o servidor da loja: até o `.zip`, ele ainda credita esses pedidos, e a nuvem tira o crédito a cada 10 minutos pelo mesmo estorno do
+  cancelamento, que desce à loja pelo extrato. A 608 lançou o "zerado pela loja" em cada telefone com saldo da empresa da
+  loja-piloto. Sem `.exe`.
+
 - **O Mister, o leitor de fotos e o atendente virtual contam o que gastam e param sozinhos (21/12; sem migration) — depois do `.exe`
   1.30.22; vale na nuvem com o deploy do merge e não muda nada no servidor da loja.** Param no limite do dia, na chamada repetida, na
   rajada de recusas e quando a DMS manda. Com o Mister parado, os avisos obrigatórios continuam no WhatsApp e o resto fica em Mister ›
