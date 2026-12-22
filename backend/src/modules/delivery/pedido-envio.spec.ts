@@ -6,7 +6,9 @@ import * as schema from '../../db/schema';
 import { DeliveryService } from './delivery.service';
 import { fetchExterno } from '../../common/fetch-externo';
 import * as ssrf from '../../common/ssrf-guard';
-import { enviosDoPedido, expurgarEnvios, falhasDeEnvio, gravarEnvio, NaoEnviado, resumirEnvio } from './pedido-envio';
+import { DesfechoNoCanal, enviosDoPedido, expurgarEnvios, falhasDeEnvio, gravarEnvio, NaoEnviado, resumirEnvio } from './pedido-envio';
+import { AnotaAiService } from '../integracoes/anotaai/anotaai.service';
+import { desfechoDoAnotaAi, mensagemDoAnotaAi } from '../integracoes/anotaai/anotaai-desfecho';
 import type { ChamadaExterna, Observacao } from '../../common/chamadas-externas';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -63,6 +65,20 @@ describe('resultado observado → registro', () => {
   it('quem decide não enviar explica — e pode dizer que nem vale registro', () => {
     expect(resumirEnvio(obs({ valor: new NaoEnviado('adiado: pedido agendado') }))).toMatchObject({ resultado: 'nao_enviado', motivo: 'adiado: pedido agendado' });
     expect(resumirEnvio(obs({ valor: new NaoEnviado('entrega feita pela 99', false) }))).toBeNull();
+  });
+
+  it('o canal respondeu e quem enviou leu a resposta (22/12/2026): o desfecho e o motivo são os dele, o HTTP é o da resposta', () => {
+    const fin = chamada({ status: 400, ok: false, trecho: '{"success":false,"message":"O pedido 1 já está finalizado."}' });
+    expect(resumirEnvio(obs({ valor: new DesfechoNoCanal('enviado', 'o pedido já estava finalizado no Anota Aí'), chamadas: [fin] }))).toEqual({
+      resultado: 'enviado',
+      motivo: 'o pedido já estava finalizado no Anota Aí',
+      httpStatus: 400,
+      duracaoMs: 10,
+    });
+    expect(resumirEnvio(obs({ valor: new DesfechoNoCanal('nao_enviado', 'x'), chamadas: [chamada({ status: 410, ok: false })] }))).toMatchObject({
+      resultado: 'nao_enviado',
+      httpStatus: 410,
+    });
   });
 });
 
@@ -287,6 +303,75 @@ descrever('registro dos envios do pedido (Postgres real)', () => {
       const rc = await registros(t, c.id);
       expect(rc.map((x) => `${x.destino}/${x.acao}/${x.resultado}`)).toEqual(['cardapio_web/ready/enviado', 'cardapio_web/finalize/falhou']);
       expect(rc[1].motivo).toBe('HTTP 500 — nope');
+    });
+
+    // Pedido do dono (22/12/2026): o aviso vermelho do topo do Delivery acendia com respostas do Anota Aí que não são falha
+    // do envio. O serviço DE VERDADE, com a rede simulada respondendo o que o Anota Aí respondeu na nuvem (30 dias).
+    it('Anota Aí de verdade: "já está finalizado" é enviado; o 410 e o "já foi cancelado" não enviados; a recusa de verdade continua falha — e só ela acende o aviso', async () => {
+      const { t, u } = await empresa();
+      const fin = await pedido(t, u, 'anotaai');
+      const gone = await pedido(t, u, 'anotaai');
+      const canc = await pedido(t, u, 'anotaai');
+      const inval = await pedido(t, u, 'anotaai');
+      const anotaai: any = new AnotaAiService({} as any, {} as any, { emit: () => true } as any);
+      anotaai.logger = { log: () => undefined, warn: () => undefined, error: () => undefined };
+      anotaai.integracaoDoTenant = async () => ({ id: 'ig', tenantId: t, unidadeId: u, token: 'tok', lojaId: 'l', config: {} });
+      const json = (status: number, corpo: unknown) => new Response(JSON.stringify(corpo), { status, headers: { 'content-type': 'application/json' } });
+      const urls = rede((url) => {
+        if (url.endsWith(`/${fin.externalId}`)) return json(400, { success: false, message: `O pedido ${fin.externalId} já está finalizado.` });
+        if (url.endsWith(`/${gone.externalId}`)) return new Response(null, { status: 410 });
+        if (url.endsWith(`/${canc.externalId}`)) return json(400, { sucess: false, message: 'Esse pedido já foi cancelado' });
+        return json(400, { success: false, message: 'Pedido em estado inválido' });
+      });
+      const svc = servico({ anotaai });
+      for (const p of [fin, gone, canc, inval]) await svc.statusBackAnotaAi(t, p, 'finalizar');
+      expect(urls.map((x) => x.replace(/^.*\/order\//, '/order/'))).toEqual([fin, gone, canc, inval].map((p) => `/order/finalize/${p.externalId}`)); // o canal foi chamado como sempre
+
+      expect(await registros(t, fin.id)).toMatchObject([{ destino: 'anotaai', acao: 'finalizar', resultado: 'enviado', httpStatus: 400, motivo: 'o pedido já estava finalizado no Anota Aí' }]);
+      expect(await registros(t, gone.id)).toMatchObject([{ resultado: 'nao_enviado', httpStatus: 410, motivo: 'o Anota Aí não aceita mais mudança neste pedido (HTTP 410)' }]);
+      expect(await registros(t, canc.id)).toMatchObject([{ resultado: 'nao_enviado', httpStatus: 400, motivo: expect.stringContaining('confira a venda no Regem') }]);
+      expect(await registros(t, inval.id)).toMatchObject([{ resultado: 'falhou', httpStatus: 400, motivo: expect.stringContaining('Pedido em estado inválido') }]);
+
+      const f = await falhasDeEnvio(db, t, u);
+      expect(f).toMatchObject({ total: 1, pedidos: 1 });
+      expect(f.itens.map((i: any) => i.pedidoId)).toEqual([inval.id]);
+    });
+
+    // As linhas gravadas como "falhou" ANTES da correção (na loja, até 24 h) saem do aviso pela MESMA regra (V74): cada resposta
+    // medida, gravada como era gravada, aparece no aviso só se `desfechoDoAnotaAi` disser que continua falha.
+    it('as falhas antigas do Anota Aí: a leitura do aviso usa a mesma regra do envio', async () => {
+      const { t, u } = await empresa();
+      const FINALIZADO = { success: false, message: 'O pedido 6761a0b2c3d4e5f6a7b8c9d0 já está finalizado.' };
+      const CANCELADO = { sucess: false, message: 'Esse pedido já foi cancelado' };
+      const DUPLICADA = { success: false, message: 'Requisição duplicada: o status deste pedido (ready) já está sendo atualizado ou foi atualizado há pouco. Aguarde alguns segundos.' };
+      const casos: { destino?: string; acao: string; http: number | null; corpo?: unknown; motivo?: string }[] = [
+        { acao: 'finalizar', http: 400, corpo: FINALIZADO },
+        { acao: 'ready', http: 400, corpo: FINALIZADO },
+        { acao: 'cancel', http: 400, corpo: FINALIZADO }, // continua
+        { acao: 'finalizar', http: 410 },
+        { acao: 'ready', http: 410 },
+        { acao: 'cancel', http: 410 }, // continua
+        { acao: 'finalizar', http: 400, corpo: CANCELADO },
+        { acao: 'ready', http: 400, corpo: CANCELADO },
+        { acao: 'cancel', http: 400, corpo: CANCELADO },
+        { acao: 'ready', http: 400, corpo: DUPLICADA }, // continua
+        { acao: 'finalizar', http: 500, motivo: 'HTTP 500 — nope' }, // continua
+        { acao: 'finalizar', http: null, motivo: 'o canal não respondeu a tempo' }, // continua: sem HTTP, a conta não pode dar nulo
+        { destino: 'ifood', acao: 'ready', http: 409, motivo: 'HTTP 409 — o pedido já foi cancelado' }, // outro canal: continua
+      ];
+      const esperados: string[] = [];
+      for (const c of casos) {
+        const destino = c.destino ?? 'anotaai';
+        const p = await pedido(t, u, destino);
+        const motivo = c.motivo ?? `HTTP ${c.http}${c.corpo ? ` — ${JSON.stringify(c.corpo)}` : ''}`;
+        await gravarEnvio(db, { tenantId: t, pedidoId: p.id, destino, acao: c.acao, resultado: 'falhou', motivo, httpStatus: c.http });
+        const continua = destino !== 'anotaai' || desfechoDoAnotaAi(c.acao, c.http, mensagemDoAnotaAi(c.corpo)) === null;
+        if (continua) esperados.push(p.id);
+      }
+      expect(esperados).toHaveLength(6); // a conta à mão: os seis marcados "continua"
+      const f = await falhasDeEnvio(db, t, u);
+      expect(f).toMatchObject({ total: 6, pedidos: 6 });
+      expect(f.itens.map((i: any) => i.pedidoId).sort()).toEqual([...esperados].sort());
     });
 
     it('sem credencial do canal: nada sai e fica registrado "não enviado" — na loja, o motivo é a loja', async () => {

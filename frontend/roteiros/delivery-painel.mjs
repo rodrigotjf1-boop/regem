@@ -367,4 +367,35 @@ export default async function roteiroDeliveryPainel({ nav, base, ok, foto, largu
     ok(erros.length === 0, `presidente: sem erro (${erros.join(' | ')})`);
     await ctx.close();
   }
+
+  // ── A FAIXA "Não deu para atualizar o painel" (pedido do dono, 22/12/2026: "sumir com avisos vermelhos de erros no delivery
+  // que ficam no topo da página"): a leitura dos pedidos que falha acende a faixa com o motivo, o que fazer e o "Tentar
+  // agora"; a leitura que volta bem a apaga — antes o texto vermelho ficava no topo até recarregar a página. ──
+  for (const w of [375, 1280]) {
+    const S = { falhar: true, leituras: 0 };
+    const rotas = async (route, p) => {
+      if (p !== '/delivery/pedidos') return false;
+      S.leituras++;
+      if (!S.falhar) return false;
+      await responder(route, { message: 'O servidor não respondeu' }, 503);
+      return true;
+    };
+    const { ctx, page, erros } = await abrir(w, w < 700 ? 820 : 900, { rotas });
+    const faixa = page.locator('[data-teste="erro-da-leitura"]');
+    await faixa.waitFor({ timeout: 8000 }).catch(() => {});
+    ok(await faixa.isVisible(), `${w}: a leitura dos pedidos que falha acende a faixa (${S.leituras} leitura(s))`);
+    const texto = umaLinha(await faixa.textContent().catch(() => ''));
+    ok(/Não deu para atualizar o painel/.test(texto) && /este aviso some sozinho/.test(texto), `${w}: a faixa diz o que houve e o que fazer (${texto})`);
+    const m = await procurarBarras(page);
+    ok(m.length === 0, `${w}: com a faixa, nenhuma barra lateral ${m.slice(0, 3).join(' | ')}`);
+    if (w === 375) await page.screenshot({ path: foto(`${w}-faixa-erro-da-leitura.png`) });
+    S.falhar = false;
+    const antes = S.leituras;
+    await faixa.getByRole('button', { name: 'Tentar agora' }).click();
+    await faixa.waitFor({ state: 'hidden', timeout: 8000 }).catch(() => {});
+    ok(S.leituras > antes, `${w}: o "Tentar agora" lê de novo (${antes} → ${S.leituras})`);
+    ok(!(await faixa.isVisible()), `${w}: a leitura que volta bem apaga a faixa`);
+    ok(erros.length === 0, `${w}: faixa: sem erro (${erros.join(' | ')})`);
+    await ctx.close();
+  }
 }

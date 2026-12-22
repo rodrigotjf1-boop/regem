@@ -4,6 +4,7 @@ import type { DrizzleDB } from '../../db/drizzle.module';
 import type { Observacao } from '../../common/chamadas-externas';
 import { trechoSeguro } from '../../common/chamadas-externas';
 import { ehServidorLocal } from '../../common/modo';
+import { sqlRespostaQueNaoEhFalhaDoAnotaAi } from '../integracoes/anotaai/anotaai-desfecho';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -28,6 +29,17 @@ export class NaoEnviado {
     readonly registrar = true,
     /** true = não saiu porque ESTA máquina não tem a credencial do canal. */
     readonly semCredencial = false,
+  ) {}
+}
+/**
+ * Devolvido pelo trecho que envia quando o canal RESPONDEU, mas a resposta não é falha do envio: o pedido já estava no estado
+ * pedido ("já está finalizado" ao finalizar → enviado) ou o canal não aceita mais mudança nele ("já foi cancelado", o 410 do
+ * Anota Aí → não enviado). Pedido do dono (22/12/2026): o aviso vermelho do painel acendia com essas respostas.
+ */
+export class DesfechoNoCanal {
+  constructor(
+    readonly resultado: 'enviado' | 'nao_enviado',
+    readonly motivo: string,
   ) {}
 }
 export const SEM_CREDENCIAL = () =>
@@ -70,6 +82,8 @@ export function resumirEnvio(obs: Observacao<unknown>): ResumoEnvio | null {
       ? { resultado: 'nao_enviado', motivo: obs.valor.motivo, httpStatus: null, duracaoMs, ...(obs.valor.semCredencial ? { semCredencial: true } : {}) }
       : null;
   }
+  // O canal respondeu e quem enviou já leu o que a resposta quer dizer: o motivo é o dele, o HTTP é o da resposta.
+  if (obs.valor instanceof DesfechoNoCanal) return { resultado: obs.valor.resultado, motivo: obs.valor.motivo, httpStatus, duracaoMs };
   if (obs.lancou) {
     const e = obs.erro as { message?: string } | null;
     return { resultado: 'falhou', motivo: doCanal() ?? trechoSeguro(String(e?.message ?? 'erro ao enviar')), httpStatus, duracaoMs };
@@ -173,11 +187,14 @@ export function falhasDeEnvio(db: DrizzleDB, tenantId: string, unidadeId: string
 async function lerFalhas(db: DrizzleDB, tenantId: string, unidadeId: string | null, horas: number, limite: number) {
   const desde = new Date(Date.now() - horas * 3_600_000);
   const daLoja = unidadeId ? sql`and (e.unidade_id = ${unidadeId} or e.unidade_id is null)` : sql``;
+  // As linhas gravadas como "falhou" antes da correção de 22/12/2026, que pela regra de agora não são falha (o pedido já
+  // estava finalizado/cancelado no Anota Aí, o 410): a MESMA regra da gravação (`anotaai-desfecho.ts`), na contagem e na lista.
+  const naoEhFalha = sql`and not ${sqlRespostaQueNaoEhFalhaDoAnotaAi('e')}`;
   const [conta] = await rows(
     db,
     sql`select count(*)::int as total, count(distinct e.pedido_id)::int as pedidos
           from pedido_envio e
-         where e.tenant_id = ${tenantId} and e.resultado = 'falhou' and e.criado_em >= ${desde} ${daLoja}`,
+         where e.tenant_id = ${tenantId} and e.resultado = 'falhou' and e.criado_em >= ${desde} ${daLoja} ${naoEhFalha}`,
   );
   const itens = await rows(
     db,
@@ -185,7 +202,7 @@ async function lerFalhas(db: DrizzleDB, tenantId: string, unidadeId: string | nu
                e.criado_em as "criadoEm", p.numero, p.display_id as "displayId", p.canal, p.status
           from pedido_envio e
           join pedido_externo p on p.id = e.pedido_id
-         where e.tenant_id = ${tenantId} and e.resultado = 'falhou' and e.criado_em >= ${desde} ${daLoja}
+         where e.tenant_id = ${tenantId} and e.resultado = 'falhou' and e.criado_em >= ${desde} ${daLoja} ${naoEhFalha}
          order by e.criado_em desc
          limit ${Math.min(Math.max(Math.trunc(limite) || 30, 1), 100)}`,
   );
