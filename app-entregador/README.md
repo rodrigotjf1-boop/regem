@@ -50,6 +50,55 @@ Windows (`FONTES_WINDOWS`, padrão `C:/Windows/Fonts`). Abra cada imagem antes d
 desenho. O ícone de 512 e a imagem de destaque saem da arte de `arte/` (`bash arte/todos.sh` e `bash arte/destaque.sh`,
 em `arte/saida/`, fora do git; ver o `arte/LEIAME.md`).
 
+## iPhone (fase I1 — plano aprovado em 22/12/2026, IOS-1 a IOS-5)
+
+O mesmo app, o mesmo `lib/`, a mesma versão do `pubspec.yaml` (a primeira do iPhone sai como a do Android). O PC é
+Windows e não compila para o iPhone: quem gera o app é o **Mac do GitHub**, pelo workflow
+`.github/workflows/ios-entregador.yml` ("App do entregador no iPhone"), grátis no repositório público e só quando chamado.
+
+**O que o iPhone tem de diferente**
+
+- **Localização só "durante o uso"** (IOS-4): o app nunca pede "sempre". Começada com o app na tela, a entrega segue com a
+  tela apagada pelo modo de segundo plano `location` do `ios/Runner/Info.plist`, e o iPhone mostra o **indicador azul**
+  no alto da tela (o lugar do aviso "Entrega em andamento" do Android). Se a pessoa fechar o app de vez (arrastar para
+  cima), o envio para até ela abrir de novo.
+- As frases dos pedidos do sistema ficam no `Info.plist`: a câmera (o QR code do pedido) e a localização (as entregas e
+  cada leitura de uma vez no toque — o `test/aviso_cobre_cada_leitura_test.dart` cobra as duas listas juntas, V172).
+- **Avisos com o app aberto ou em segundo plano**, como no Android; com o app fechado, só na fase 2 (o push da Apple,
+  IOS-5).
+- iOS 15 ou mais novo (o mínimo do Flutter 3.50; os pacotes pedem até o 13), só iPhone (sem as telas do iPad).
+- Os pacotes entram pelo Swift Package Manager (o padrão do Flutter 3.50; **não há `Podfile`**). As permissões que o
+  `permission_handler` e o `geolocator` compilam vêm das variáveis do workflow (`PERMISSION_CAMERA=1`, o "sempre"
+  cortado com `BYPASS_PERMISSION_LOCATION_ALWAYS=1`, as outras em 0), e o `ios/ci/conferir-o-app.sh` confere no app
+  gerado. Para compilar num Mac à mão, exporte as mesmas variáveis antes do `flutter build ios` e apague
+  `~/Library/Developer/Xcode/DerivedData` quando mudar alguma.
+
+**Gerar o app**
+
+- **Compilar** (sozinho, a cada envio que muda `app-entregador/`): `flutter pub get --enforce-lockfile`, `flutter
+  analyze`, `flutter test` e `flutter build ios --release --no-codesign`, e a conferência do app gerado. Não usa segredo.
+- **Enviar ao TestFlight** (à mão): GitHub › Actions › "App do entregador no iPhone" › **Run workflow**, ramo `main`,
+  marcar **enviar_testflight**. Arquiva, assina pela nuvem da Apple (`xcodebuild -allowProvisioningUpdates` com a chave
+  da API) e envia com a versão do `pubspec.yaml` — cada envio precisa de um número novo (`+25`, `+26`…).
+
+**O que o dono precisa ter na Apple antes do primeiro envio** (IOS-1)
+
+1. A conta do **Apple Developer Program** em nome da empresa (organização, com o D-U-N-S).
+2. No **App Store Connect** › Apps › "+", o app: nome "Regem Entregador", idioma português (Brasil), o identificador
+   **`com.dmsregem.regemEntregador`** (se não aparecer na lista, criar antes em developer.apple.com › Certificates,
+   Identifiers & Profiles › Identifiers) e um SKU qualquer (ex.: `regem-entregador`).
+3. Em **Usuários e acesso › Integrações › App Store Connect API**, uma **chave de equipe** com acesso **Admin** (a
+   assinatura pela nuvem cria o certificado e o perfil sozinha, e isso pede Admin). O arquivo `.p8` baixa **uma vez só**;
+   anotar o **Key ID** e o **Issuer ID** da mesma página.
+4. O **Team ID** (developer.apple.com › Account › Membership details).
+5. No GitHub, **Settings › Environments › New environment** `testflight` (sugestão: "Deployment branches" só `main`) e,
+   nele, quatro **secrets**: `APP_STORE_CONNECT_KEY_ID`, `APP_STORE_CONNECT_ISSUER_ID`, `APP_STORE_CONNECT_KEY_P8` (o
+   conteúdo inteiro do `.p8`, da linha BEGIN à END) e `APPLE_TEAM_ID`. Sem eles, o job para dizendo qual falta.
+6. Depois do envio: TestFlight › testadores internos (gente da própria conta, sem revisão) ou externos (passa pela revisão
+   do TestFlight). Para a App Store (depois, IOS-3): a "Privacidade do app" (localização precisa, ligada à pessoa, para o
+   funcionamento do app, sem rastreamento), a mesma política (`https://app.dmsregem.com/privacidade`), uma conta de
+   entregador para a revisão e, nas notas da revisão, o porquê da localização em segundo plano.
+
 ## Configuração
 
 - **API:** `lib/api.dart` → `Api.base` (padrão: produção `https://api.dmsregem.com/api/v1`).

@@ -32,6 +32,22 @@ const _leiturasDeUmaVez = <String, List<String>>{
   'lib/screens/rota_screen.dart': ['abre a rota de um pedido'],
 };
 
+/// A mesma lista na frase do pedido de localização do iPhone (o `NSLocationWhenInUseUsageDescription` do Info.plist, que
+/// o iPhone mostra no pedido do sistema — 22/12/2026): cada leitura de uma vez com a frase que a cobre lá.
+const _leiturasNoPedidoDoIphone = <String, List<String>>{
+  'lib/screens/home_screen.dart': ['ao entrar na fila'],
+  'lib/screens/pedido_screen.dart': ['mandar a sua posição', 'mandar a sua posição', 'concluir uma entrega sem código'],
+  'lib/screens/rota_screen.dart': ['abrir a rota'],
+};
+
+String _fraseDoPedidoDoIphone() {
+  final plist = File('ios/Runner/Info.plist').readAsStringSync();
+  final m = RegExp(r'<key>NSLocationWhenInUseUsageDescription</key>\s*<string>(.*?)</string>', dotAll: true)
+      .firstMatch(plist);
+  expect(m, isNotNull, reason: 'o Info.plist sem a frase da localização');
+  return m!.group(1)!;
+}
+
 // Linhas de comentário não contam: um comentário que cita a chamada não é leitura.
 String _semComentarios(String codigo) =>
     codigo.split('\n').where((l) => !l.trimLeft().startsWith('//')).join('\n');
@@ -74,6 +90,21 @@ void main() {
     expect(textoForaDessesMomentos, 'Fora desses momentos, o app não lê nem envia a sua localização.');
   });
 
+  test('no iPhone, a frase do pedido do sistema cobre as duas formas e cada leitura de uma vez', () {
+    final frase = _fraseDoPedidoDoIphone();
+    expect(_leiturasNoPedidoDoIphone.map((k, v) => MapEntry(k, v.length)),
+        {for (final e in _leiturasDeUmaVez.entries) e.key: e.value.length},
+        reason: 'as duas listas andam juntas: leitura nova ganha a frase no aviso e no Info.plist');
+    for (final parte in _leiturasNoPedidoDoIphone.values.expand((l) => l)) {
+      expect(frase, contains(parte));
+    }
+    expect(frase, contains('Durante as entregas'));
+    expect(frase, contains('também com a tela apagada'));
+    expect(frase, contains('só a lê uma vez quando você toca'));
+    // O aviso do app (antes do pedido) cita o que o iPhone mostra com o app fora da tela.
+    expect(textoDuranteAsEntregas, contains('no iPhone, o indicador azul no alto da tela'));
+  });
+
   test('o GPS só é chamado pelo location.dart, e a notificação que o aviso cita é a do serviço', () {
     expect(_contar(_gpsDireto, fora: {'lib/location.dart'}), isEmpty,
         reason: 'leitura da posição fora do LocationSender escapa desta lista e do aviso');
@@ -89,6 +120,7 @@ void main() {
       'Durante as entregas:',
       'inclusive com a tela apagada ou o app em segundo plano',
       '“Entrega em andamento”',
+      'no iPhone, o indicador azul no alto da tela',
       'Nos pedidos da 99 que a loja entrega, a 99 recebe a posição',
       'Uma vez, no toque, com o app aberto:',
       'ao entrar na fila de entregas da loja',
