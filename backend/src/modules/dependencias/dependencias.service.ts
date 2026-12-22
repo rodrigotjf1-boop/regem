@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { BadRequestException, Inject, Injectable, Logger } from '@nestjs/common';
+import { BadRequestException, Inject, Injectable, Logger, Optional } from '@nestjs/common';
 import { Cron } from '@nestjs/schedule';
 import { sql } from 'drizzle-orm';
 import { DRIZZLE, DrizzleDB } from '../../db/drizzle.module';
@@ -9,6 +9,7 @@ import { ehServidorLocal } from '../../common/modo';
 import { buscarUrlPublica } from '../../common/ssrf-guard';
 import { INTEGRACOES_EM_USO } from '../../common/integracoes-em-uso';
 import { StatusIbptUf, hojeNaUf, statusIbpt } from '../fiscal/ibpt/ibpt-tabela';
+import { VencimentoRegrasService } from '../vencimento-regras/vencimento-regras.service';
 import { Achado, FONTES_VIGIADAS, FonteVigiada, achadosDaFonte, hashDoTrecho, linhasQueMudaram, trechoDaFonte } from './dependencias-fontes';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -96,7 +97,10 @@ export function emailDasVencidas(vencidas: Array<DependenciaVencida & { desde: s
 export class DependenciasService {
   private readonly logger = new Logger('Dependencias');
 
-  constructor(@Inject(DRIZZLE) private readonly db: DrizzleDB) {}
+  constructor(
+    @Inject(DRIZZLE) private readonly db: DrizzleDB,
+    @Optional() private readonly regrasDeVencimento?: VencimentoRegrasService,
+  ) {}
 
   /** Lê uma fonte (os testes trocam). Nunca lança: falha de rede = null. */
   protected async buscar(url: string): Promise<RespostaDaFonte> {
@@ -372,7 +376,42 @@ export class DependenciasService {
       mudanca: null,
       decisao: null,
     });
+    const regras = await this.regrasPorCidade();
+    if (regras) itens.push(regras as (typeof itens)[number]);
     return { semMigration, itens };
+  }
+
+  /**
+   * As regras por cidade dos Vencimentos (mig 605): a norma conferida há mais de 180 dias é uma dependência "a conferir". É
+   * só a conta da data na hora de abrir a tela — nenhuma leitura de rede, nenhuma rotina, e nunca "vencida" (o e-mail da
+   * Diretoria é das dependências que param de funcionar; aqui a loja só volta a usar a data do papel).
+   */
+  private async regrasPorCidade() {
+    const regras = (await this.regrasDeVencimento?.paraAsDependencias()) ?? null;
+    if (!regras?.length) return null;
+    const dia = (iso: string) => `${iso.slice(8, 10)}/${iso.slice(5, 7)}/${iso.slice(0, 4)}`;
+    return {
+      id: 'vencimentos-regras',
+      nome: 'Vencimentos · regras por cidade',
+      tipo: 'norma',
+      usamos: 'o prazo, a folga sugerida e a norma que a loja vê em Vencimentos',
+      versao: null,
+      modelos: null,
+      situacao: (regras.some((r) => r.situacao === 'conferir_de_novo') ? 'a_conferir' : 'em_dia') as SituacaoDaDependencia,
+      achados: regras.map((r) => ({
+        integracao: 'vencimentos-regras',
+        usamos: `${r.papel} · ${r.onde}`,
+        situacao: r.situacao === 'conferir_de_novo' ? 'a_conferir' : 'em_dia',
+        texto: `${r.papel} · ${r.onde}: ${r.norma}. Conferida em ${dia(r.conferidaEm)}; vale para as lojas até ${dia(r.valeAte)}.`,
+        data: r.valeAte,
+      })) as Achado[],
+      fonte: null,
+      conferidaEm: null,
+      lidaEm: null,
+      falha: null,
+      mudanca: null,
+      decisao: null,
+    };
   }
 
   /** A decisão sobre a mudança vista numa fonte ("conferida" ou "não se aplica"), com a nota. */

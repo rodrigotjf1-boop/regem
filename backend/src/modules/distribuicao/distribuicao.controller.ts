@@ -35,6 +35,7 @@ import { MisterQrService } from '../mister/mister-qr.service';
 import { MisterVinculoSegurancaService } from '../mister/mister-vinculo-seguranca.service';
 import { AvaliacaoDoAtendenteService } from '../atendente/avaliacao/avaliacao-do-atendente.service';
 import { VigiaCodigoService } from '../vigia-codigo/vigia-codigo.service';
+import { VencimentoRegrasService } from '../vencimento-regras/vencimento-regras.service';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -61,6 +62,7 @@ export class DistribuicaoController {
     private readonly segurancaDoVinculo: MisterVinculoSegurancaService,
     private readonly avaliacaoDoAtendente: AvaliacaoDoAtendenteService,
     private readonly vigiaCodigo: VigiaCodigoService,
+    private readonly regrasPorCidade: VencimentoRegrasService,
   ) {}
 
   // iFood pelo Orzuni (R2a; mig 370) — só Diretoria. A chave `orz_live_` da loja entra aqui UMA vez e é trocada
@@ -405,6 +407,47 @@ export class DistribuicaoController {
   @PerfilDist('diretoria')
   gerarChaveDoVigia(@DistUser() u: DistCtx, @Body() dto: unknown) {
     return this.vigiaCodigo.gerarChave(dto, u);
+  }
+
+  // As regras por cidade dos Vencimentos (protótipo `mockups/regem-vencimentos.html`, aprovado em 21/12/2026, fase V3; mig
+  // 605): o prazo, a folga sugerida e a norma de cada papel, por lugar. Diretoria e Técnico, como o Vigia de código. Criar,
+  // mudar e "Conferi a norma hoje" vão à auditoria na transação do efeito (V128), com a versão que a tela leu (409).
+  @Get('regras-por-cidade')
+  @UseGuards(DistribuicaoGuard, PerfilDistGuard)
+  @PerfilDist('diretoria', 'tecnico')
+  regrasDeVencimento(@Query('situacao') situacao?: string, @Query('busca') busca?: string) {
+    return this.regrasPorCidade.painel({ situacao, busca });
+  }
+
+  @Get('regras-por-cidade/:id')
+  @UseGuards(DistribuicaoGuard, PerfilDistGuard)
+  @PerfilDist('diretoria', 'tecnico')
+  regraDeVencimento(@Param('id', ParseUUIDPipe) id: string) {
+    return this.regrasPorCidade.uma(id);
+  }
+
+  @Post('regras-por-cidade')
+  @Throttle({ default: { ttl: 60000, limit: 30 } })
+  @UseGuards(DistribuicaoGuard, PerfilDistGuard)
+  @PerfilDist('diretoria', 'tecnico')
+  criarRegraDeVencimento(@DistUser() u: DistCtx, @Body() dto: unknown) {
+    return this.regrasPorCidade.criar(dto, u);
+  }
+
+  @Post('regras-por-cidade/:id')
+  @Throttle({ default: { ttl: 60000, limit: 30 } })
+  @UseGuards(DistribuicaoGuard, PerfilDistGuard)
+  @PerfilDist('diretoria', 'tecnico')
+  mudarRegraDeVencimento(@DistUser() u: DistCtx, @Param('id', ParseUUIDPipe) id: string, @Body() dto: unknown) {
+    return this.regrasPorCidade.editar(id, dto, u);
+  }
+
+  @Post('regras-por-cidade/:id/conferir')
+  @Throttle({ default: { ttl: 60000, limit: 30 } })
+  @UseGuards(DistribuicaoGuard, PerfilDistGuard)
+  @PerfilDist('diretoria', 'tecnico')
+  conferirRegraDeVencimento(@DistUser() u: DistCtx, @Param('id', ParseUUIDPipe) id: string, @Body() dto: unknown) {
+    return this.regrasPorCidade.conferir(id, dto, u);
   }
 
   // A qualidade do Mister (F5, parte 1 — a linha de base): só números das perguntas de todas as empresas (respondidas,
