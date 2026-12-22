@@ -103,9 +103,10 @@ async function herdarDasAntecessoras(tx: any, tenantId: string, ids: readonly st
               or (nullif(btrim(nv.codigo), '') is not null and btrim(s.codigo) = btrim(nv.codigo)))
          and (not exists (select 1 from novas x where x.id = s.id) or s.created_at < nv.created_at)
          -- A que nasceu na transação que apagou ESTA (ou depois) é a sucessora dela, nunca a antecessora — a viva que já está aqui
-         -- de outra página do envio (item 3) não pode vencer por ser viva. O instante da transação é o `updated_at` da apagada (o
-         -- gatilho da loja põe o `now()` do início dela, o MESMO `created_at` da que nasceu ali); o `deleted_at` sai do relógio do
-         -- JS, milissegundos DEPOIS (4ª revisão de 22/12/2026, achado 1) — por isso o menor dos dois.
+         -- de outra página do envio (item 3) não pode vencer por ser viva. O instante da transação é o updated_at da apagada (o
+         -- gatilho da loja põe o now() do início dela, o MESMO created_at da que nasceu ali); o deleted_at sai do relógio do
+         -- JS, milissegundos DEPOIS (4ª revisão de 22/12/2026, achado 1) — por isso o menor dos dois. (Sem crase aqui: dentro
+         -- do sql de crases, ela fecha o texto — V6, ERR-1481.)
          and (nv.deleted_at is null or s.created_at < least(nv.updated_at, nv.deleted_at))
        order by nv.id,
                 -- coalesce: o código em branco de um lado dá nulo, e o nulo viria PRIMEIRO no "desc"
