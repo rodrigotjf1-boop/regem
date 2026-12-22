@@ -1,4 +1,4 @@
-import type { AgenteDoProduto } from '../../dms/integracao-dms';
+import { ErroMcp, ErroPorta, type AgenteDoProduto } from '../../dms/integracao-dms';
 
 // OS AGENTES DO REGEM NO HUB DA DMS (fase 3; protótipo `prototipos/agentes.html` do hub, aprovado em 21/12/2026, AU-1 a
 // AU-8). O Regem declara TRÊS agentes de IA, e é o código daqui, nunca a IA, que conta o gasto deles e os para:
@@ -53,6 +53,8 @@ export const AGENTE_DO_RECURSO: Readonly<Record<string, AgenteDoRegem>> = {
   mister_aviso_escrito: AGENTE_MISTER,
   mister_decisao: AGENTE_MISTER,
   mister_resposta_escrita: AGENTE_MISTER,
+  // A leitura das regras da escala quando é o Mister que pede (fase E5 da escala pela conversa).
+  mister_escala: AGENTE_MISTER,
   // A leitura de foto e documento.
   mister_foto: AGENTE_DAS_FOTOS,
   mister_documento: AGENTE_DAS_FOTOS,
@@ -73,6 +75,7 @@ export const RECURSOS_SEM_AGENTE: Readonly<Record<string, string>> = {
   // Uma pessoa pede na tela e vê o resultado: não é um agente que age.
   copiloto: 'sugestão de resposta que o atendente humano pede na Central',
   'banner-melhorar-pedido': 'o texto do banner que a pessoa pede na tela',
+  escala: 'a conversa das regras da escala que a pessoa pede na tela (Escalas › Montar escala)',
   // A pré-entrevista do candidato tem o próprio portão, e não está entre os agentes aprovados.
   pre_entrevista_ia: 'pré-entrevista do candidato (portão próprio)',
   pre_entrevista_resumo: 'resumo da pré-entrevista (portão próprio)',
@@ -108,6 +111,27 @@ export function emOrdem(v: unknown): string {
       .join(',')}}`;
   }
   return JSON.stringify(v) ?? 'null';
+}
+
+/** Como um pedido a outro produto terminou, para o registro do hub (fase 4). `status` nulo: não houve resposta. */
+export type DesfechoDoPedido = { status: number | null; semResposta?: boolean; problema?: string | null };
+
+/**
+ * O desfecho de um pedido a outro produto que terminou em erro do cliente da porta (fase 4, quem pediu a quem): a falta de
+ * resposta (queda ou prazo), a recusa da ferramenta MCP (`isError`: conta como recusa) ou o status e o problema do Padrão.
+ * Qualquer outro erro (o token que não veio, a falha antes de pedir) é falha do lado de quem pediu.
+ */
+export function desfechoDoErro(e: unknown): DesfechoDoPedido {
+  if (e instanceof ErroMcp) {
+    if (e.tipo === 'sem-resposta') return { status: null, semResposta: true, problema: 'sem-resposta' };
+    if (e.tipo === 'ferramenta') return { status: 422, problema: e.problema || null };
+    return { status: e.status >= 400 ? e.status : null, problema: e.problema || null };
+  }
+  if (e instanceof ErroPorta) {
+    if (!e.status) return { status: null, semResposta: true, problema: e.problema || null };
+    return { status: e.status >= 400 ? e.status : null, problema: e.problema || null };
+  }
+  return { status: null };
 }
 
 /** O que a loja lê com o leitor de fotos parado (protótipo do hub, "O que a loja lê"). */

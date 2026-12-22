@@ -29,6 +29,13 @@
   do item anterior, com a quantidade dele e com vaga no grupo, entra como escolha (ERR-1866). (2) A via de produção abre com
   `MESA` (o "Comer aqui" do totem) ou `VIAGEM`, no maior tamanho da impressora (4x), centralizado e em negrito; antes só a
   viagem saía, e em letra dupla (ERR-1867). Sem `.exe`.
+- **Quem pediu a quem: o Regem conta ao hub da DMS os pedidos que os agentes fazem a outros produtos (22/12; sem migration) —
+  depois do `.exe` 1.30.22; vale na nuvem com o deploy do merge e não muda nada no servidor da loja.** Quando o Mister lê o Pulso
+  ou usa o DMS Graph (fotos, áudios e imagens), o pedido sai com o nome do agente e um rastro, e o hub recebe só os nomes, a hora,
+  o resultado e a loja — nunca o conteúdo. O pedido que o agente de outro produto da DMS faz à porta de integração do Regem também
+  é contado. Nada atrasa nem derruba o pedido: com o hub desligado, ou com o hub ainda sem a aba nova, nada muda. A cópia do pacote
+  comum vai para a 0.17.0. O código vai no próximo `.zip` por ser do servidor, sem efeito na loja. Nada de `.exe`.
+
 - **O complemento e a referência do endereço na via do caixa e na comanda do entregador (21/12; sem migration) — depois do `.exe`
   1.30.22; vale na loja com o próximo `.zip` (a via sai no servidor da loja) e na nuvem com o deploy do merge.** Pedido do dono:
   "só sai endereço sem complemento". O pedido do Anota AI, do iFood e da 99 saía só com a rua, o número e o bairro; agora a via
@@ -73,6 +80,21 @@
   nuvem com o deploy do merge e não muda nada na loja.** O número vira "••••" antes de a pergunta ser gravada: não fica no banco,
   não vai à IA nem à memória, e não volta na resposta. O Mister avisa que o PIN só se digita na página do Regem.
 
+- **As regras da escala e o "Conferir" (21/12; mig 604, só nuvem) — depois do `.exe` 1.30.22; vale na nuvem com o deploy do merge.**
+  Escalas ganha "Regras da escala" (o que vale na loja, por loja) e "Conferir" (a lei e as regras, para todas as pessoas do
+  período); gerar ou remover na Escala confere na hora. Presidente e gerente, pela nuvem: no servidor da loja a tela só diz onde
+  ver. **Pede o `.exe`** no próximo corte só por causa da linha nova no `sync-daemon.mjs` (a tabela classificada como só da
+  nuvem, a V21): nada muda no sincronismo da loja, e a loja que ainda não atualizou não perde nada.
+- **Montar a escala de um período (21/12; mig 606, só nuvem) — depois do `.exe` 1.30.22; vale na nuvem com o deploy do merge.**
+  Escalas › "Montar escala": o Regem monta o período com a lei e as regras da loja, mostra a prévia (os turnos sem gente com o
+  motivo, o que muda, os domingos) e publica com o PIN de aprovação; quando não cabe, diz o que trava e as saídas. Com escala
+  no período, muda só o necessário. A conversa com IA (desligada em cada loja; o presidente liga, com o preço ao lado) escreve
+  as regras a partir da frase, e nada vale sem o "Está certo". No Mister (desligado de fábrica: `MISTER_ESCALA=1` no
+  `regem-api` depois da avaliação de regressão), a mesma escala pela conversa: quem folga, quanta gente falta, quem cobre a
+  falta, guardar uma regra pelo "Autorizar", montar com a prévia pelo link e publicar com o PIN. Só pela
+  nuvem: a escala publicada desce à loja pelo caminho de sempre. **Pede o `.exe`** pela mesma razão da linha de cima (a
+  `escala_montagem` e a `escala_conversa` classificadas como só da nuvem). O pacote da API cresce uns 4,6 MB com o otimizador (`highs`, MIT), que o
+  servidor da loja não usa.
 - **O IBS e a CBS na NFC-e do Simples (21/12; mig 601, das duas pontas) — depois do `.exe` 1.30.22; vale na nuvem com o deploy
   do merge e, na loja, com o próximo `.zip`.** A loja do Simples (CRT 1, sem o regime regular) passa a mandar na nota o IBS e a
   CBS de cada item (o grupo do Simples, com a alíquota do Anexo I pela RBT12), a atividade e o total; em produção, a partir de

@@ -1,7 +1,8 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { Injectable, Logger, Optional } from '@nestjs/common';
 import { ErroMcp, montarChaveIdempotencia } from '../../dms/integracao-dms';
 import { ehServidorLocal } from '../../common/modo';
-import { GraphFotoService } from './graph-foto.service';
+import { AgentesService } from '../agentes/agentes.service';
+import { GraphFotoService, chamarNoGraph } from './graph-foto.service';
 import {
   FERRAMENTA_ANIMAR_IMAGEM,
   FERRAMENTA_CRIAR_IMAGEM,
@@ -70,7 +71,10 @@ const falha = (motivo: MotivoDaImagem): ResultadoDaImagem => ({ ok: false, motiv
 export class GraphImagemService {
   private readonly log = new Logger('GraphImagem');
 
-  constructor(private readonly graph: GraphFotoService) {}
+  constructor(
+    private readonly graph: GraphFotoService,
+    @Optional() private readonly agentes?: AgentesService,
+  ) {}
 
   criarImagem(tenantId: string, p: PedidoDeCriarImagem): Promise<ResultadoDaImagem> {
     return this.chamar(tenantId, FERRAMENTA_CRIAR_IMAGEM, p.chave, {
@@ -110,9 +114,13 @@ export class GraphImagemService {
     const lig = await this.graph.ligacaoParaFoto(tenantId);
     if (!lig) return falhou('sem-ligacao');
     try {
-      const r: any = await this.graph
-        .cliente(cfg, lig.segredo, PRAZO_DO_GIF_MS)
-        .chamar(FERRAMENTA_ANIMAR_IMAGEM, { foto: { mimeType, arquivoBase64: foto.buffer.toString('base64') } }, { leitura: true });
+      const r: any = await chamarNoGraph(
+        this.agentes,
+        this.graph.cliente(cfg, lig.segredo, PRAZO_DO_GIF_MS),
+        FERRAMENTA_ANIMAR_IMAGEM,
+        { foto: { mimeType, arquivoBase64: foto.buffer.toString('base64') } },
+        { leitura: true },
+      );
       const bytes = r?.mimeType === 'image/gif' && typeof r?.imagemBase64 === 'string' ? Buffer.from(r.imagemBase64, 'base64') : null;
       if (!bytes?.length || bytes.length > GIF_MAX_BYTES || bytes.toString('ascii', 0, 3) !== 'GIF') {
         this.log.warn(`o DMS Graph respondeu fora do formato em ${FERRAMENTA_ANIMAR_IMAGEM}`);
@@ -165,7 +173,7 @@ export class GraphImagemService {
     const lig = await this.graph.ligacaoParaFoto(tenantId);
     if (!lig) return falha('sem-ligacao');
     try {
-      const r: any = await this.graph.cliente(cfg, lig.segredo, PRAZO_MS).chamar(ferramenta, {
+      const r: any = await chamarNoGraph(this.agentes, this.graph.cliente(cfg, lig.segredo, PRAZO_MS), ferramenta, {
         ...argumentos,
         chaveIdempotencia: montarChaveIdempotencia('regem-graph-imagem', tenantId, ferramenta, chave),
       });

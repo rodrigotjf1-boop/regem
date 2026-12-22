@@ -2,9 +2,19 @@ import { Inject, Injectable, Logger, ServiceUnavailableException } from '@nestjs
 import { sql } from 'drizzle-orm';
 import { DRIZZLE, DrizzleDB } from '../../db/drizzle.module';
 import { ehServidorLocal } from '../../common/modo';
-import { ContasDosAgentes } from '../../dms/integracao-dms';
-import { comoAgente } from './agentes.contexto';
-import { AGENTES_DO_REGEM, AGENTE_ATENDENTE, AGENTE_MISTER, AgenteDoRegem, assinaturaDaChamada, microDeDolar } from './agentes.regras';
+import { dentroDaAvaliacao } from '../../common/avaliacao-do-atendente';
+import {
+  ContasDosAgentes,
+  novoRastro,
+  pedidoDeUmaIda,
+  type CodigoDoPedido,
+  type PedidoRegistrado,
+  type Produto,
+  type QuemComecou,
+  type QuemPediu,
+} from '../../dms/integracao-dms';
+import { agenteAgindo, comoAgente } from './agentes.contexto';
+import { AGENTES_DO_REGEM, AGENTE_ATENDENTE, AGENTE_MISTER, AgenteDoRegem, assinaturaDaChamada, desfechoDoErro, microDeDolar } from './agentes.regras';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -45,6 +55,8 @@ export class AgentesService {
   /** O nome comercial de cada loja (ou da empresa), para a tela do hub: o pacote o pede de forma síncrona. */
   private readonly nomes = new Map<string, string>();
   private readonly falhas = new Map<string, number>();
+  /** Para onde vão os pedidos a outros produtos (fase 4): o `HubDmsService` liga com o hub ligado. */
+  private saidaDosPedidos: ((p: PedidoRegistrado) => void) | null = null;
   /** O relógio (o teste troca). */
   relogio: () => number = Date.now;
 
@@ -161,9 +173,98 @@ export class AgentesService {
     await this.contar('a recusa de outra porta', onde, (contas, loja) => contas.recusa(agente, loja));
   }
 
-  /** Roda uma ação em nome do agente: a recusa da porta de outro produto, lá dentro, vai para a conta dele. */
+  /**
+   * Roda uma ação em nome do agente: a recusa da porta de outro produto, lá dentro, vai para a conta dele, e o pedido a outro
+   * produto (`pedirAOutro`) sai com o ator e é contado em nome dele.
+   */
   emNome<T>(agente: AgenteDoRegem, onde: OndeAge, fazer: () => Promise<T>): Promise<T> {
-    return comoAgente(() => void this.recusa(agente, onde), fazer);
+    return comoAgente(() => void this.recusa(agente, onde), fazer, { agente, tenantId: onde.tenantId, unidadeId: onde.unidadeId ?? null });
+  }
+
+  // ───────────────────────────── quem pediu a quem (fase 4) ─────────────────────────────
+
+  /** Liga (ou desliga, com null) a saída dos pedidos para o hub. Quem liga é o `HubDmsService`, quando o hub está ligado. */
+  ligarPedidos(saida: ((p: PedidoRegistrado) => void) | null): void {
+    this.saidaDosPedidos = saida;
+  }
+
+  /**
+   * Um pedido a outro produto da DMS, feito por um agente: `fazer` recebe o ator e o rastro (para os cabeçalhos ou o `_meta`
+   * da chamada) e, quando termina, o pedido é contado ao hub — o caminho, a hora e o resultado, nunca o conteúdo (AU-7).
+   *
+   *  • O agente: o de `o.agente` (a rotina diz de quem é) ou o que está agindo neste fluxo (`emNome`). Sem nenhum, a chamada
+   *    sai como antes, sem ator e sem registro (a pessoa na tela não é agente).
+   *  • O resultado: pela resposta (`statusDe` e o nome do problema em `problemaDe`; sem eles, deu certo) ou pelo erro do
+   *    cliente da porta. `fora`: a resposta que não conta como pedido (o boletim do dia que ainda não saiu).
+   *  • O registro nunca atrasa nem derruba o pedido (V3): o resultado e o erro de `fazer` passam intactos; a conta sai depois,
+   *    só na nuvem, só com o hub ligado e nunca de dentro da avaliação do atendente.
+   */
+  async pedirAOutro<T>(
+    o: { destino: Produto; pedido: CodigoDoPedido; agente?: AgenteDoRegem; comecou?: QuemComecou; statusDe?: (r: T) => number; problemaDe?: (r: T) => string | null; fora?: (r: T) => boolean },
+    fazer: (quemPediu: QuemPediu) => Promise<T>,
+  ): Promise<T> {
+    const agindo = agenteAgindo();
+    const agente = o.agente ?? agindo?.agente;
+    if (!agente) return fazer({});
+    // A loja é a da ação do agente; a rotina (o agente dito por quem chama) não é de loja nenhuma.
+    const onde: OndeAge | null = agindo && agindo.agente === agente ? { tenantId: agindo.tenantId, unidadeId: agindo.unidadeId } : null;
+    const rastro = novoRastro();
+    const ator = { produto: 'regem' as const, agente };
+    const inicio = this.relogio();
+    const contar = (r: { status: number | null; semResposta?: boolean; problema?: string | null }) =>
+      void this.contarPedido({ destino: o.destino, pedido: o.pedido, comecou: o.comecou, agente, onde, rastro, inicio, fim: this.relogio(), ...r });
+    let resposta: T;
+    try {
+      resposta = await fazer({ ator, rastro });
+    } catch (e: any) {
+      contar(desfechoDoErro(e));
+      throw e;
+    }
+    try {
+      if (!o.fora?.(resposta)) contar({ status: o.statusDe ? o.statusDe(resposta) : 200, problema: o.problemaDe?.(resposta) ?? null });
+    } catch (e: any) {
+      this.falhou('o pedido a outro produto não foi contado', e);
+    }
+    return resposta;
+  }
+
+  /** Monta o registro e o entrega à saída do hub. Nunca rejeita (V3). */
+  private async contarPedido(p: {
+    destino: Produto;
+    pedido: CodigoDoPedido;
+    agente: string;
+    comecou?: QuemComecou;
+    onde: OndeAge | null;
+    rastro: string;
+    inicio: number;
+    fim: number;
+    status: number | null;
+    semResposta?: boolean;
+    problema?: string | null;
+  }): Promise<void> {
+    try {
+      if (!this.saidaDosPedidos || ehServidorLocal() || dentroDaAvaliacao()) return;
+      const loja = p.onde ? await this.loja(p.onde) : null;
+      const registro = pedidoDeUmaIda({
+        rastro: p.rastro,
+        ator: { produto: 'regem', agente: p.agente },
+        destino: p.destino,
+        pedido: p.pedido,
+        comecou: p.comecou ?? 'pessoa',
+        inicio: p.inicio,
+        fim: p.fim,
+        status: p.status,
+        semResposta: p.semResposta,
+        problema: p.problema,
+        loja,
+        lojaNome: loja ? (this.nomes.get(loja) ?? null) : null,
+        conta: 'origem',
+      });
+      if (registro) this.saidaDosPedidos?.(registro);
+      else this.falhou('o pedido a outro produto ficou fora do formato do hub', new Error(`${p.pedido} → ${p.destino}`));
+    } catch (e: any) {
+      this.falhou('o pedido a outro produto não foi contado', e);
+    }
   }
 
   /** Uma chamada do laço de ferramentas: a mesma, na mesma conversa e com o mesmo resultado, conta como repetida. */

@@ -4837,6 +4837,9 @@ export function testesDoMisterComPostgres(): void {
             agrupar: false,
           },
         },
+        // E5 da escala pela conversa: montar pede o período (de amanhã em diante na loja de teste); publicar, só a ação.
+        c161: { acao: 'montar', de: '2026-12-01', ate: '2026-12-31' },
+        c162: { acao: 'publicar' },
         // AG2, passo 5: os avisos da própria pessoa.
         c149: { acao: 'por_que', trecho: 'impressora' },
         c150: { acao: 'por_que_nao', trecho: 'iFood fora do ar' },

@@ -6,10 +6,12 @@ import {
   lerConfigHub,
   montarAviso,
   montarChamada,
+  pedidoRecebido,
   semCredencialDoRegem,
   versaoNoAr,
 } from './hub.regras';
 import { buscarSoNoHub } from './hub-dms.service';
+import { problemaDoPedidoRegistrado, rastroValido } from '../../dms/integracao-dms';
 
 // O hub da DMS no Regem (Hub DMS, F3, parte A2): as regras puras. O caminho inteiro, com o hub de mentira por HTTP, a
 // lista de parada e o registro, está em `hub-dms.http.spec.ts`.
@@ -213,5 +215,56 @@ describe('hub da DMS — regras', () => {
     const buscar = buscarSoNoHub('https://hub.exemplo.test');
     await expect(buscar('https://outro.exemplo.test/api/v1/registro')).rejects.toThrow(/fora do hub/);
     await expect(buscar('https://hub.exemplo.test/console')).rejects.toThrow(/fora do hub/);
+  });
+
+  describe('quem pediu a quem (fase 4): o pedido que chega', () => {
+    const RASTRO = `00-${'12'.repeat(16)}-${'34'.repeat(8)}-01`;
+    const c = { inicio: Date.parse('2026-12-21T12:00:00.000Z'), aplicativo: 'liame', conta: 'loja-1', contaNome: 'Loja Centro', tenantId: 'empresa-1' };
+    const veio = (o: Partial<Parameters<typeof pedidoRecebido>[1]> = {}, chamada: any = c) =>
+      pedidoRecebido(chamada, { ator: 'produto=liame;agente=plano-conteudo', rastro: RASTRO, metodo: 'POST', status: 202, terminou: true, agora: c.inicio + 340, ...o });
+
+    it('o agente de outro produto da DMS: o caminho até o Regem, a escrita, a loja e o resultado, no formato do hub', () => {
+      const { pedido, divergente } = veio();
+      expect(divergente).toBe(false);
+      expect(problemaDoPedidoRegistrado(pedido, 'regem')).toBeNull();
+      expect(pedido).toEqual({
+        rastro: RASTRO,
+        caminho: ['liame/plano-conteudo', 'liame', 'regem'],
+        pedido: 'porta.gravar',
+        comecou: 'rotina',
+        resultado: 'ok',
+        comecou_em: '2026-12-21T12:00:00.000Z',
+        loja: 'loja-1',
+        loja_nome: 'Loja Centro',
+        passos: [
+          { em: '2026-12-21T12:00:00.000Z', passo: 'pediu', de: 'liame', para: 'regem' },
+          { em: '2026-12-21T12:00:00.340Z', passo: 'respondeu', de: 'regem', ms: 340 },
+        ],
+      });
+      expect(veio({ metodo: 'GET' }).pedido?.pedido).toBe('porta.ler');
+      expect(veio({ terminou: false }).pedido?.resultado).toBe('falha');
+      expect(veio({ status: 429 }).pedido?.resultado).toBe('falha');
+      expect(veio({ status: 403 }, { ...c, problema: 'escopo-insuficiente' }).pedido?.passos.at(-1)).toMatchObject({ passo: 'recusou', problema: 'escopo-insuficiente' });
+    });
+
+    it('sem ator, de parceiro, do próprio Regem ou com o ator de outro produto: não vira pedido (o de outro produto é anotado)', () => {
+      expect(veio({ ator: undefined })).toEqual({ pedido: null, divergente: false });
+      expect(veio({ ator: 'produto=liame;agente=Plano Conteudo' })).toEqual({ pedido: null, divergente: false });
+      expect(veio({}, { ...c, aplicativo: 'client-id-de-parceiro' })).toEqual({ pedido: null, divergente: false });
+      expect(veio({}, { ...c, aplicativo: undefined })).toEqual({ pedido: null, divergente: false });
+      expect(veio({ ator: 'produto=regem;agente=mister' }, { ...c, aplicativo: 'regem' })).toEqual({ pedido: null, divergente: false });
+      expect(veio({ ator: 'produto=farol;agente=vigia' })).toEqual({ pedido: null, divergente: true });
+    });
+
+    it('o rastro torto vira um novo; o nome da loja com dado pessoal sai, e o resto fica; nunca o resumo da pessoa', () => {
+      const torto = veio({ rastro: 'nao-e-rastro' }).pedido!;
+      expect(rastroValido(torto.rastro)).toBe(true);
+      expect(torto.rastro).not.toBe('nao-e-rastro');
+      const comPessoa = veio({ ator: `produto=liame;agente=plano-conteudo;pessoa=${'f'.repeat(64)}` }, { ...c, contaNome: 'dono@exemplo.com' }).pedido!;
+      expect(comPessoa.comecou).toBe('pessoa');
+      expect(comPessoa.loja).toBe('loja-1');
+      expect(comPessoa.loja_nome).toBeUndefined();
+      expect(JSON.stringify(comPessoa)).not.toContain('f'.repeat(64));
+    });
   });
 });
