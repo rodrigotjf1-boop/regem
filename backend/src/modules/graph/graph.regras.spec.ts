@@ -31,9 +31,57 @@ import {
   semDadoPessoal,
   tipoDoDocumento,
   voltaDoGraph,
+  pedidoDaFerramenta,
 } from './graph.regras';
+import { chamarNoGraph } from './graph-foto.service';
+import { AgentesService } from '../agentes/agentes.service';
+import { rastroValido, type PedidoRegistrado } from '../../dms/integracao-dms';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
+
+describe('quem pediu a quem (fase 4): a chamada à porta do Graph', () => {
+  const EMPRESA = '4b324104-f283-4685-96c0-add58e362391';
+  const LOJA = '11111111-1111-4111-8111-111111111111';
+  const antes = process.env.EDGE_MODE;
+  beforeEach(() => delete process.env.EDGE_MODE);
+  afterEach(() => {
+    if (antes === undefined) delete process.env.EDGE_MODE;
+    else process.env.EDGE_MODE = antes;
+  });
+
+  it('o que cada ferramenta pede, no catálogo do hub; as capacidades não são pedido', () => {
+    expect(['analisar_arquivo', 'ouvir_audio', 'falar', 'criar_imagem', 'editar_imagem', 'animar_imagem', 'capacidades'].map(pedidoDaFerramenta)).toEqual([
+      'graph.ler_foto',
+      'graph.ouvir_audio',
+      'graph.falar',
+      'graph.criar_imagem',
+      'graph.editar_imagem',
+      'graph.animar_imagem',
+      null,
+    ]);
+  });
+
+  it('dentro da ação do agente, o ator e o rastro vão no _meta e o pedido vai ao hub; fora dela (a pessoa na tela), a chamada de antes', async () => {
+    const agentes = new AgentesService({ execute: async () => ({ rows: [{ empresa: 'Rede de teste', id: LOJA, nome: 'Loja 1' }] }) } as any);
+    const saiu: PedidoRegistrado[] = [];
+    agentes.ligarPedidos((p) => saiu.push(p));
+    const chamar = jest.fn(async () => ({ ok: true }));
+    const cliente = { chamar } as any;
+    expect(await chamarNoGraph(agentes, cliente, 'criar_imagem', { a: 1 })).toEqual({ ok: true });
+    expect(chamar).toHaveBeenLastCalledWith('criar_imagem', { a: 1 }, {});
+    const onde = { tenantId: EMPRESA, unidadeId: LOJA };
+    await agentes.emNome('mister', onde, () => chamarNoGraph(agentes, cliente, 'ouvir_audio', { b: 2 }, { leitura: true }));
+    const opcoes: any = (chamar.mock.calls.at(-1) as any[])[2];
+    expect(opcoes.leitura).toBe(true);
+    expect(opcoes.quemPediu.ator).toEqual({ produto: 'regem', agente: 'mister' });
+    expect(rastroValido(opcoes.quemPediu.rastro)).toBe(true);
+    await agentes.emNome('mister', onde, () => chamarNoGraph(agentes, cliente, 'capacidades', {}, { leitura: true }));
+    expect((chamar.mock.calls.at(-1) as any[])[2]).toEqual({ leitura: true });
+    for (let i = 0; i < 5; i++) await new Promise((r) => setImmediate(r));
+    expect(saiu.map((p) => [p.pedido, p.caminho.join(' > '), p.loja, p.loja_nome])).toEqual([['graph.ouvir_audio', 'regem/mister > regem > graph', LOJA, 'Loja 1']]);
+    expect(saiu[0].rastro).toBe(opcoes.quemPediu.rastro);
+  });
+});
 
 describe('os recursos do DMS Graph (contrato 1.4.0)', () => {
   const TUDO = ['arquivos.analisar', 'audio.ouvir', 'audio.falar', 'imagens.editar', 'imagens.criar'];

@@ -1,6 +1,7 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import { join, relative } from 'node:path';
-import { LIMITES_DOS_AGENTES } from '../../dms/integracao-dms';
+import { ErroMcp, ErroPorta, LIMITES_DOS_AGENTES, problemaDoPedidoRegistrado, rastroValido, type PedidoRegistrado } from '../../dms/integracao-dms';
+import { comColetorDaAvaliacao } from '../../common/avaliacao-do-atendente';
 import { RECURSO_DO_RELATORIO } from '../mister/mister-relatorios.regras';
 import { comoAgente, contandoRecusas } from './agentes.contexto';
 import { AgentesController } from './agentes.controller';
@@ -13,6 +14,7 @@ import {
   RECURSOS_SEM_AGENTE,
   agenteDoRecurso,
   assinaturaDaChamada,
+  desfechoDoErro,
   emOrdem,
   microDeDolar,
 } from './agentes.regras';
@@ -254,6 +256,125 @@ describe('a recusa da porta de outro produto', () => {
     await s.emNome(AGENTE_MISTER, B, async () => void (await responder(409)('https://exemplo.com')));
     await new Promise((r) => setImmediate(r));
     expect(s.doHub()!.relatorio().numeros).toEqual([expect.objectContaining({ agente: 'mister', loja: LOJA_B, recusas: 1 })]);
+  });
+});
+
+describe('quem pediu a quem (fase 4): o pedido a outro produto', () => {
+  /** O serviço com a saída do hub ligada, anotando o que sai. */
+  const ligado = () => {
+    const m = montar();
+    const saiu: PedidoRegistrado[] = [];
+    m.s.ligarPedidos((p) => saiu.push(p));
+    return { ...m, saiu };
+  };
+  const depois = async () => {
+    for (let i = 0; i < 5; i++) await new Promise((r) => setImmediate(r));
+  };
+
+  it('dentro da ação do agente: o ator e o rastro vão na chamada, e o pedido sai com o caminho, a loja e o resultado — nunca o conteúdo', async () => {
+    const { s, saiu } = ligado();
+    let veio: any = null;
+    const r = await s.emNome(AGENTE_DAS_FOTOS, B, () =>
+      s.pedirAOutro({ destino: 'graph', pedido: 'graph.ler_foto' }, async (q) => ((veio = q), { texto: 'NOTA 123 do fornecedor' })),
+    );
+    expect(r).toEqual({ texto: 'NOTA 123 do fornecedor' });
+    expect(veio.ator).toEqual({ produto: 'regem', agente: 'mister-fotos' });
+    expect(rastroValido(veio.rastro)).toBe(true);
+    await depois();
+    expect(saiu).toHaveLength(1);
+    expect(problemaDoPedidoRegistrado(saiu[0], 'regem')).toBeNull();
+    expect(saiu[0]).toMatchObject({
+      rastro: veio.rastro,
+      caminho: ['regem/mister-fotos', 'regem', 'graph'],
+      pedido: 'graph.ler_foto',
+      comecou: 'pessoa',
+      resultado: 'ok',
+      loja: LOJA_B,
+      loja_nome: 'Loja B',
+    });
+    expect(saiu[0].passos.map((x) => x.passo)).toEqual(['comecou', 'pediu', 'respondeu']);
+    expect(JSON.stringify(saiu[0])).not.toContain('NOTA');
+  });
+
+  it('fora de um agente (a pessoa na tela), a chamada sai como antes: sem ator, sem rastro e sem registro', async () => {
+    const { s, saiu } = ligado();
+    let veio: any = null;
+    await s.pedirAOutro({ destino: 'graph', pedido: 'graph.criar_imagem' }, async (q) => void (veio = q));
+    await depois();
+    expect(veio).toEqual({});
+    expect(saiu).toEqual([]);
+  });
+
+  it('a rotina diz o agente: sem loja, "uma rotina", e o status da resposta decide o resultado e o problema dela vai no passo; o que não é pedido não conta', async () => {
+    const { s, saiu, leituras } = ligado();
+    const pulso = (status: number) =>
+      s.pedirAOutro(
+        { destino: 'pulso', pedido: 'pulso.clima', agente: AGENTE_MISTER, comecou: 'rotina', statusDe: (x: any) => x.status, problemaDe: (x: any) => x.problema, fora: (x: any) => x.status === 404 },
+        async () => ({ status, problema: 'integracao-parada' }),
+      );
+    for (const st of [200, 404, 409, 503]) expect((await pulso(st)).status).toBe(st);
+    await depois();
+    expect(saiu.map((p) => [p.comecou, p.resultado, p.loja ?? null, p.caminho.join(' > ')])).toEqual([
+      ['rotina', 'ok', null, 'regem/mister > regem > pulso'],
+      ['rotina', 'recusa', null, 'regem/mister > regem > pulso'],
+      ['rotina', 'falha', null, 'regem/mister > regem > pulso'],
+    ]);
+    // O problema do Padrão só vai no passo que não deu certo.
+    expect(saiu.map((p) => p.passos.at(-1)?.problema ?? null)).toEqual([null, 'integracao-parada', 'integracao-parada']);
+    expect(leituras.n).toBe(0); // a rotina não é de loja: nada foi lido do banco
+  });
+
+  it('o erro da porta (sem resposta, recusa da ferramenta, produto parado, falha antes de pedir) passa intacto a quem chamou e conta como tal', async () => {
+    const { s, saiu } = ligado();
+    const erros = [
+      new ErroMcp({ tipo: 'sem-resposta', ferramenta: 'analisar_arquivo' }),
+      new ErroMcp({ tipo: 'ferramenta', ferramenta: 'analisar_arquivo', status: 200, problema: 'franquia-esgotada' }),
+      new ErroPorta(503, 'integracao-parada'),
+      new Error('o token não veio'),
+    ];
+    for (const e of erros) {
+      await expect(
+        s.emNome(AGENTE_ATENDENTE, A, () =>
+          s.pedirAOutro({ destino: 'graph', pedido: 'graph.ler_foto' }, async () => {
+            throw e;
+          }),
+        ),
+      ).rejects.toBe(e);
+    }
+    await depois();
+    expect(saiu.map((p) => [p.resultado, p.passos.at(-1)])).toEqual([
+      ['falha', expect.objectContaining({ passo: 'sem_resposta', de: 'graph' })],
+      ['recusa', expect.objectContaining({ passo: 'recusou', de: 'graph', problema: 'franquia-esgotada' })],
+      ['falha', expect.objectContaining({ passo: 'falhou', de: 'graph', problema: 'integracao-parada' })],
+      ['falha', expect.objectContaining({ passo: 'falhou', de: 'regem' })],
+    ]);
+    expect(saiu.every((p) => p.caminho[0] === 'regem/atendente' && p.loja === LOJA_A)).toBe(true);
+  });
+
+  it('o hub desligado, a saída que lança, o servidor da loja e a avaliação do atendente não atrapalham o pedido nem viram registro', async () => {
+    const { s } = montar();
+    const pedir = (resposta: string) => s.emNome(AGENTE_MISTER, A, () => s.pedirAOutro({ destino: 'pulso', pedido: 'pulso.eventos' }, async () => resposta));
+    expect(await pedir('sem o hub')).toBe('sem o hub');
+    s.ligarPedidos(() => {
+      throw new Error('a fila caiu');
+    });
+    expect(await pedir('a fila caiu')).toBe('a fila caiu');
+    await depois();
+    const saiu: PedidoRegistrado[] = [];
+    s.ligarPedidos((p) => saiu.push(p));
+    expect(await comColetorDaAvaliacao([], () => pedir('na avaliação'))).toBe('na avaliação');
+    process.env.EDGE_MODE = 'true';
+    expect(await pedir('na loja')).toBe('na loja');
+    await depois();
+    expect(saiu).toEqual([]);
+  });
+
+  it('o desfecho do erro: o status, a falta de resposta e o problema do Padrão', () => {
+    expect(desfechoDoErro(new ErroMcp({ tipo: 'permissao', ferramenta: 'falar', status: 403, problema: 'sem-permissao' }))).toEqual({ status: 403, problema: 'sem-permissao' });
+    expect(desfechoDoErro(new ErroMcp({ tipo: 'resposta-invalida', ferramenta: 'falar', status: 200 }))).toEqual({ status: null, problema: null });
+    expect(desfechoDoErro(new ErroPorta(0, 'sem-resposta'))).toEqual({ status: null, semResposta: true, problema: 'sem-resposta' });
+    expect(desfechoDoErro(new ErroPorta(429, 'limite-de-chamadas'))).toEqual({ status: 429, problema: 'limite-de-chamadas' });
+    expect(desfechoDoErro('qualquer coisa')).toEqual({ status: null });
   });
 });
 

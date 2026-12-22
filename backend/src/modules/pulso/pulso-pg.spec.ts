@@ -12,6 +12,8 @@ import { lerChuvaNaVespera, lerCidadeDaLoja, lerClimaDaCidade, lerDiaDaAgenda, l
 import { DIAS_DE_BOLETIM, lerConfigPulso, pausaEntreMunicipios } from './pulso.regras';
 import { PulsoService } from './pulso.service';
 import { apagarEsquemaDeTeste } from '../../common/corrida-de-catalogo';
+import { AgentesService } from '../agentes/agentes.service';
+import { problemaDoPedidoRegistrado, rastroValido, type PedidoRegistrado } from '../../dms/integracao-dms';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -335,6 +337,47 @@ descrever('o Regem lê o Pulso (Postgres)', () => {
       expect(await svc.lerBoletimDoRamo(CFG, pulsoFalso({ status: 403 }).buscar)).toBe(false);
       expect((await q(`select erro from pulso_estado`))[0].erro).toMatch(/^boletim/);
       expect(await q(`select 1 from pulso_boletim`)).toEqual([]);
+    });
+
+    it('quem pediu a quem (fase 4): cada pedido leva o ator e um rastro próprio e vai ao hub como rotina do Mister; o que ainda não saiu não conta; o hub fora não muda a leitura', async () => {
+      const agentes = new AgentesService({ execute: async () => ({ rows: [] }) } as any);
+      (agentes as any).log = { warn: () => undefined };
+      const saiu: PedidoRegistrado[] = [];
+      agentes.ligarPedidos((p) => saiu.push(p));
+      const svc = new PulsoService(drizzle(pool as any) as any, agentes);
+      const ontem = somarDias(hojeISO(), -1);
+      const f = pulsoFalso({ boletim: (d) => (d === ontem ? boletimDe(ontem, [noticia('1')]) : null) });
+      expect(await svc.lerBoletimDoRamo(CFG, f.buscar)).toBe(true);
+      const doPulso = f.chamadas.filter((c) => c.caminho === '/v1/ramo/boletim');
+      expect(doPulso).toHaveLength(3);
+      for (const c of doPulso) {
+        expect(c.cab['DMS-Ator']).toBe('produto=regem;agente=mister');
+        expect(rastroValido(c.cab.traceparent)).toBe(true);
+      }
+      expect(new Set(doPulso.map((c) => c.cab.traceparent)).size).toBe(3);
+      await new Promise((r) => setImmediate(r));
+      // Só o de ontem (200) conta: o de hoje e o de anteontem (404, ainda não saíram) não são pedido recusado.
+      expect(saiu).toHaveLength(1);
+      expect(saiu[0]).toMatchObject({ caminho: ['regem/mister', 'regem', 'pulso'], pedido: 'pulso.boletim', comecou: 'rotina', resultado: 'ok' });
+      expect(saiu[0].rastro).toBe(doPulso.find((c) => c.consulta.data === ontem).cab.traceparent);
+      expect(saiu[0].loja).toBeUndefined();
+      expect(problemaDoPedidoRegistrado(saiu[0], 'regem')).toBeNull();
+      expect(JSON.stringify(saiu[0])).not.toContain('Notícia');
+
+      // O hub fora (a saída lança): a leitura e o erro do Pulso anotado são os de antes.
+      agentes.ligarPedidos(() => {
+        throw new Error('hub fora');
+      });
+      await liberar();
+      expect(await svc.lerBoletimDoRamo(CFG, pulsoFalso({ status: 503 }).buscar)).toBe(false);
+      expect((await q(`select erro from pulso_estado`))[0].erro).toMatch(/^boletim.*503/);
+      // De volta: o Pulso parado conta como falha, com o problema do Padrão.
+      saiu.length = 0;
+      agentes.ligarPedidos((p) => saiu.push(p));
+      await liberar();
+      expect(await svc.lerBoletimDoRamo(CFG, pulsoFalso({ status: 503 }).buscar)).toBe(false);
+      await new Promise((r) => setImmediate(r));
+      expect(saiu.map((p) => [p.resultado, p.passos.at(-1)])).toEqual([['falha', expect.objectContaining({ passo: 'falhou', de: 'pulso', problema: 'integracao-parada' })]]);
     });
 
     it(`a cópia fica ${DIAS_DE_BOLETIM} dias: a mais velha sai quando entra a de hoje`, async () => {

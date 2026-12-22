@@ -20,6 +20,7 @@ import { Escopos, IntegracaoTokenGuard } from './integracao-token.guard';
 import { HubDmsService } from './hub-dms.service';
 import { ROTAS_FORA_DO_PREFIXO } from './ligacao.regras';
 import { BASE_TIPO_PROBLEMA, ProblemaFilter } from './problema';
+import { problemaDoPedidoRegistrado, rastroValido } from '../../dms/integracao-dms';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -56,7 +57,7 @@ async function subirFalsos(recurso: () => string) {
   const { privateKey, publicKey } = generateKeyPairSync('ec', { namedCurve: 'P-384' });
   const jwk = { ...publicKey.export({ format: 'jwk' }), kid: KID, use: 'sig', alg: 'ES384' };
   const pedidos: Pedido[] = [];
-  const estado = { lista: { versao: 1, itens: [] } as Lista, fora: false };
+  const estado = { lista: { versao: 1, itens: [] } as Lista, fora: false, semPedidos: false };
   const servidor: Server = createServer((req, res) => {
     let texto = '';
     req.on('data', (d) => (texto += d));
@@ -83,6 +84,8 @@ async function subirFalsos(recurso: () => string) {
       }
       if (req.url === '/api/v1/registro') return responder(202, { recebidas: corpo?.chamadas?.length ?? 0, novas: 0, repetidas: 0 });
       if (req.url === '/api/v1/erros') return responder(202, { recebidos: corpo?.erros?.length ?? 0, contados: 0, grupos: [] });
+      // Fase 4 (quem pediu a quem): o hub de antes da rota responde 404.
+      if (req.url === '/api/v1/pedidos' && !estado.semPedidos) return responder(202, { recebidos: corpo?.pedidos?.length ?? 0, ignorados: 0 });
       return responder(404, {});
     });
   });
@@ -349,6 +352,67 @@ descrever('API de integração — o hub da DMS (Hub DMS, F3 A2)', () => {
     for (const s of segredos) {
       expect(tudo).not.toContain(s);
       expect(tudo).not.toContain(s.slice(13, 40));
+    }
+  });
+
+  it('quem pediu a quem (fase 4): o agente de outro produto com o DMS-Ator vira pedido no hub, do lado de quem recebeu; sem o ator, ou com o de outro produto, não; o hub de antes não atrapalha', async () => {
+    await esvaziarFila();
+    const pedidosNoHub = () => falsos.pedidos.filter((p) => p.caminho === '/api/v1/pedidos').flatMap((p) => p.corpo?.pedidos ?? []);
+    const RASTRO = `00-${'ab'.repeat(16)}-${'cd'.repeat(8)}-01`;
+    const PESSOA = 'e'.repeat(64);
+    const pedir = (caminho: string, cab: Record<string, string>) => fetch(`${origem}/api/v1/integracao/${caminho}`, { headers: cab });
+    const doLiame = { authorization: `Bearer ${liame.token}` };
+    const pelaLigacao = { authorization: `Bearer ${falsos.emitir()}`, 'DMS-Ligacao': ligacao };
+    expect((await pedir('loja', { ...doLiame, 'DMS-Ator': 'produto=liame;agente=plano-conteudo', traceparent: RASTRO })).status).toBe(200);
+    expect((await pedir('loja', doLiame)).status).toBe(200); // sem o ator: só o registro da chamada
+    expect((await pedir('loja', { ...doLiame, 'DMS-Ator': 'produto=farol;agente=vigia', traceparent: RASTRO })).status).toBe(200); // o ator de outro produto
+    expect((await pedir('teste-escopo', { ...pelaLigacao, 'DMS-Ator': `produto=liame;agente=plano-conteudo;pessoa=${PESSOA}` })).status).toBe(403);
+    const ate = Date.now() + 5_000;
+    while (Date.now() < ate && (pedidosNoHub().length < 2 || registradas().length < 4)) {
+      await hub.enviarAgora();
+      await new Promise((r) => setTimeout(r, 25));
+    }
+    const p = pedidosNoHub();
+    expect(p).toHaveLength(2);
+    for (const x of p) expect(problemaDoPedidoRegistrado(x, 'regem')).toBeNull();
+    const ok = p.find((x: any) => x.resultado === 'ok');
+    expect(ok).toMatchObject({
+      rastro: RASTRO,
+      caminho: ['liame/plano-conteudo', 'liame', 'regem'],
+      pedido: 'porta.ler',
+      comecou: 'rotina',
+      loja: A.lojas[0],
+      loja_nome: 'A1 matriz',
+    });
+    expect(ok.passos.map((s: any) => [s.passo, s.de, s.para ?? null])).toEqual([
+      ['pediu', 'liame', 'regem'],
+      ['respondeu', 'regem', null],
+    ]);
+    const recusa = p.find((x: any) => x.resultado === 'recusa');
+    expect(recusa).toMatchObject({ caminho: ['liame/plano-conteudo', 'liame', 'regem'], comecou: 'pessoa', loja: A.lojas[0] });
+    expect(rastroValido(recusa.rastro)).toBe(true); // sem rastro na chamada: um novo
+    expect(recusa.rastro).not.toBe(RASTRO);
+    expect(recusa.passos.at(-1)).toMatchObject({ passo: 'recusou', de: 'regem', problema: 'escopo-insuficiente' });
+    expect(JSON.stringify(p)).not.toContain(PESSOA); // o resumo da pessoa não vai ao registro
+    for (const s of segredos) expect(JSON.stringify(p)).not.toContain(s);
+
+    // O hub de antes (sem a rota): a chamada segue e o registro dela também.
+    falsos.estado.semPedidos = true;
+    try {
+      await esvaziarFila();
+      expect((await pedir('loja', { ...doLiame, 'DMS-Ator': 'produto=liame;agente=plano-conteudo', traceparent: RASTRO })).status).toBe(200);
+      await esperarNoHub(1);
+      await hub.enviarAgora();
+      expect(registradas().some((c: any) => c.ferramenta === 'GET /integracao/loja' && c.resultado === 'aceita')).toBe(true);
+      // O pacote tentou uma vez, ouviu o 404 e parou os pedidos (sem tentar de novo a cada envio).
+      const tentativas = falsos.pedidos.filter((x) => x.caminho === '/api/v1/pedidos').length;
+      expect(tentativas).toBeLessThanOrEqual(1);
+      expect((await pedir('loja', { ...doLiame, 'DMS-Ator': 'produto=liame;agente=plano-conteudo' })).status).toBe(200);
+      await esperarNoHub(2);
+      await hub.enviarAgora();
+      expect(falsos.pedidos.filter((x) => x.caminho === '/api/v1/pedidos')).toHaveLength(tentativas);
+    } finally {
+      falsos.estado.semPedidos = false;
     }
   });
 

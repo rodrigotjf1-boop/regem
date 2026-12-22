@@ -1,5 +1,5 @@
 import { createHash } from 'crypto';
-import { ErroMcp, lerChave, montarChaveIdempotencia } from '../../dms/integracao-dms';
+import { ErroMcp, lerChave, montarChaveIdempotencia, type CodigoDoPedido } from '../../dms/integracao-dms';
 import { AnaliseDaFoto, TipoDaFoto, limparDescricao } from '../../common/foto-do-cliente';
 import { ipPrivadoOuLocal } from '../../common/ssrf-guard';
 import { trocarCnpjComLetrasNoTexto } from '../../common/cnpj';
@@ -353,6 +353,29 @@ export const FERRAMENTA_EDITAR_IMAGEM = 'editar_imagem';
 export const FERRAMENTA_CRIAR_IMAGEM = 'criar_imagem';
 /** Contrato 1.5.0: o GIF a partir de uma imagem pronta, sem IA e sem franquia; a permissão é a de editar. */
 export const FERRAMENTA_ANIMAR_IMAGEM = 'animar_imagem';
+
+/**
+ * O que o agente pediu ao Graph, no catálogo do hub (fase 4, quem pediu a quem), pela ferramenta da porta. Nulo: a chamada
+ * não é um pedido do agente (as `capacidades`, que só dizem o que o Graph sabe fazer) e não entra no registro.
+ */
+export function pedidoDaFerramenta(ferramenta: string): CodigoDoPedido | null {
+  switch (ferramenta) {
+    case FERRAMENTA:
+      return 'graph.ler_foto';
+    case FERRAMENTA_OUVIR:
+      return 'graph.ouvir_audio';
+    case FERRAMENTA_FALAR:
+      return 'graph.falar';
+    case FERRAMENTA_CRIAR_IMAGEM:
+      return 'graph.criar_imagem';
+    case FERRAMENTA_EDITAR_IMAGEM:
+      return 'graph.editar_imagem';
+    case FERRAMENTA_ANIMAR_IMAGEM:
+      return 'graph.animar_imagem';
+    default:
+      return null;
+  }
+}
 
 export type MotivoDaImagem =
   | 'desligado'

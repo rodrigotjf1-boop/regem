@@ -14,6 +14,7 @@ import {
   type ErroDoProduto,
   type ItemDeParada,
   type ListaDeAprovados,
+  type PedidoRegistrado,
   type ResultadoDaEntrega,
   type VoltaDoVigia,
 } from '../../dms/integracao-dms';
@@ -42,6 +43,9 @@ import { lerParceirosLigados, parceirosQueValem } from './parceiros.regras';
 //
 // - Agentes (fase 3; pacote 0.16.0): as contas do Mister, do leitor de fotos e do atendente (`AgentesService`) vão com o
 //   cliente: a lista de parada passa a trazer a parada de agente e o limite de gasto, e os números do dia vão ao hub.
+// - Quem pediu a quem (fase 4; pacote 0.17.0): os pedidos que os agentes fazem a outro produto (`AgentesService.pedirAOutro`)
+//   e os que chegam de um agente de outro produto pela API de integração (o middleware) vão ao hub em lote, com o rastro:
+//   só os nomes, a hora e o resultado, nunca o conteúdo.
 //
 // Nasce DESLIGADO (`HUB_LIGADO`): sem ele, nada sai daqui e nada é parado pelo hub. A chave própria
 // (`ACEITAR_INTEGRACOES`) vale com ou sem o hub. Nada aqui espera o hub nem falha a chamada de quem integra: o hub fora
@@ -115,9 +119,11 @@ export class HubDmsService implements OnModuleInit, OnApplicationShutdown {
       ...(lerParceirosLigados() ? { aprovados: { aoMudar: (lista: ListaDeAprovados) => this.guardarParceiros(lista) } } : {}),
     });
     this.cliente.iniciar();
+    // Fase 4: os pedidos que os agentes do Regem fazem a outros produtos vão ao hub pela mesma fila.
+    this.agentes?.ligarPedidos((p) => this.registrarPedido(p));
     this.log.log(
       `hub ligado (${c.url}): registro da API de integração, erros, batida e lista de parada` +
-        `${lerParceirosLigados() ? ', e a lista de aplicativos de parceiro' : ''}${contas ? ', e as contas dos agentes' : ''}.`,
+        `${lerParceirosLigados() ? ', e a lista de aplicativos de parceiro' : ''}${contas ? ', e as contas e os pedidos dos agentes' : ''}.`,
     );
   }
 
@@ -158,6 +164,7 @@ export class HubDmsService implements OnModuleInit, OnApplicationShutdown {
   async onApplicationShutdown(): Promise<void> {
     const cliente = this.cliente;
     this.cliente = null;
+    this.agentes?.ligarPedidos(null);
     if (cliente) await cliente.parar();
   }
 
@@ -182,6 +189,20 @@ export class HubDmsService implements OnModuleInit, OnApplicationShutdown {
   /** Anota um aviso mandado para o registro do hub. Desligado: nada. */
   registrarAviso(aviso: AvisoRegistrado): void {
     if (this.cliente) this.cliente.registrarAviso(aviso);
+  }
+
+  /**
+   * Anota um pedido entre produtos de que o Regem fez parte (fase 4, quem pediu a quem; pacote 0.17.0): só os nomes, a hora e
+   * o resultado. O pacote confere o formato e descarta o que não cabe; o hub de antes (404) faz o pacote parar de mandar
+   * pedidos por 30 min, sem tocar nas chamadas. Desligado: nada.
+   */
+  registrarPedido(p: PedidoRegistrado): void {
+    if (this.cliente) this.cliente.registrarPedido(p);
+  }
+
+  /** O ator disse ser de um produto e o token é de outro: o pedido não conta, e o caso vai ao log (sem repetir a cada chamada). */
+  atorDivergente(aplicativo: string): void {
+    this.avisar(`o aplicativo ${aplicativo.slice(0, 80)} mandou o DMS-Ator de outro produto: o pedido não entrou em "quem pediu a quem"`);
   }
 
   /** Anota um erro para a lista de erros do hub (sem as credenciais do Regem; o pacote limpa o resto). Desligado: nada. */
