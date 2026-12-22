@@ -1,0 +1,948 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Regem — Preço no balcão e preço no cardápio digital (protótipo)</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Archivo:wght@600;700;800&family=Figtree:wght@400;500;600;700&family=JetBrains+Mono:wght@500;700&display=swap" rel="stylesheet">
+<style>
+/* PROTÓTIPO — "Preço no balcão e preço no cardápio digital" (pedido do dono em 22/12/2026, no primeiro dia do Mister
+   Burguer só com o Regem: "tem que ter um preço balcão e um preço do delivery, preço do cardápio digital, uma forma de
+   diferenciar"). Versão 1, com as recomendadas (P-1 a P-11), aprovadas pela regra do dono. Plano em
+   docs/plano-preco-balcao-cardapio.md; migration 609 (`preco_cardapio` no produto e na variação, roda também no servidor
+   da loja). Continua o regem-conciliacao-ifood.html (Gestão do catálogo, versão 8) e MUDA a decisão 14 dele (o preço
+   volta a mudar em Cadastros depois de criado). Dados de exemplo; nada aqui fala com o Regem. Tokens do Regem
+   (.app-light). As listas viram cartões pelo ESPAÇO delas (@container) — nenhuma barra de rolagem horizontal. */
+:root{
+  --bg:#F1F4F8; --card:#FFFFFF; --ink:#132536; --ink-2:#43586C; --ink-3:#5F7286; --line:#DEE5EC; --line-2:#C8D2DC;
+  --gold:#E8A845; --on-gold:#281B06; --navy:#0F2230; --ok:#157F5A; --ok-bg:#E3F4EC; --crit:#B93232; --crit-bg:#FBE9E9;
+  --warn:#9A4B1C; --warn-bg:#FCEDE4; --info:#2C6699; --info-bg:#E6F0F8; --ifood:#C8102E; --n99:#B88A00; --totem:#5B3FA8;
+  --tv:#0E6E78; --radius:12px; --soft:#F7F9FB; --chip:#EEF2F6; --foco:#3A7FB8;
+  --display:'Archivo',system-ui,sans-serif; --body:'Figtree',system-ui,sans-serif; --mono:'JetBrains Mono',ui-monospace,monospace;
+}
+*{box-sizing:border-box}
+html,body{margin:0}
+body{font-family:var(--body);background:var(--bg);color:var(--ink);font-size:15px;line-height:1.45}
+button,input,select,textarea{font:inherit;color:inherit}
+button{cursor:pointer}
+:focus-visible{outline:3px solid var(--foco);outline-offset:2px}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+[hidden]{display:none!important}
+
+.app{display:grid;grid-template-columns:232px minmax(0,1fr);min-height:100vh}
+.lado{background:var(--navy);color:#C9D6E2;padding:16px 10px}
+.lado .marca{display:flex;align-items:center;gap:10px;padding:4px 8px 16px;color:#fff;font-family:var(--display);font-weight:700;font-size:18px}
+.lado .marca svg{width:30px;height:30px}
+.lado a{display:block;padding:9px 12px;border-radius:10px;color:inherit;text-decoration:none;font-weight:600;font-size:14px}
+.lado a.sub{padding-left:26px;font-weight:500}
+.lado a[aria-current]{background:rgba(232,168,69,.18);color:#fff;box-shadow:inset 3px 0 0 var(--gold)}
+main{min-width:0;padding:20px 24px 80px;container-type:inline-size}
+.trilha{font-family:var(--display);font-size:11px;font-weight:700;letter-spacing:.14em;text-transform:uppercase;color:#9A6A12}
+h1{font-family:var(--display);font-size:26px;margin:2px 0 14px;text-wrap:balance}
+.prot{display:flex;flex-wrap:wrap;align-items:center;gap:6px;background:#FFF8EA;border:1px dashed #D9A649;border-radius:10px;padding:8px 10px;margin-bottom:14px;font-size:13px}
+.prot b{color:#6B4505}
+.prot button{min-height:32px;padding:0 10px;border-radius:8px;border:1px solid #D9A649;background:var(--card);font-weight:600;font-size:13px}
+.prot button[aria-pressed="true"]{background:#6B4505;border-color:#6B4505;color:#fff}
+.versao{display:inline-flex;align-items:center;gap:6px;background:var(--ok-bg);color:var(--ok);border-radius:10px;padding:3px 10px;font-weight:700;font-size:12.5px}
+
+.abas{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:16px}
+.aba{flex:none;min-height:40px;padding:8px 14px;border-radius:10px;border:1px solid var(--line-2);background:var(--card);color:var(--ink-2);font-weight:600;font-size:14px;white-space:nowrap}
+.aba[aria-selected="true"]{background:var(--gold);border-color:var(--gold);color:var(--on-gold);font-weight:700}
+
+.barra{display:flex;flex-wrap:wrap;align-items:flex-end;justify-content:space-between;gap:12px;margin-bottom:12px}
+.barra h2{font-family:var(--display);font-size:20px;margin:0;text-wrap:balance}
+.barra .resumo{color:var(--ink-2);font-size:13.5px;margin:2px 0 0;max-width:80ch}
+.acoes{display:flex;flex-wrap:wrap;gap:8px}
+.bt{display:inline-flex;align-items:center;justify-content:center;gap:7px;min-height:40px;padding:0 14px;border-radius:10px;border:1px solid var(--line-2);background:var(--card);font-weight:600;font-size:14px;text-align:center}
+.bt:hover{border-color:var(--ink-3)}
+.bt.pri{background:var(--gold);border-color:var(--gold);color:var(--on-gold);font-weight:700}
+.bt[disabled]{opacity:.5;cursor:not-allowed}
+.bt.peq{min-height:36px;padding:0 10px;font-size:13.5px}
+
+.sits{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:12px;align-items:center}
+.sit{display:inline-flex;align-items:center;gap:8px;min-height:40px;padding:0 12px;border-radius:10px;border:1px solid var(--line-2);background:var(--card);font-weight:600;font-size:14px;color:var(--ink-2)}
+.sit b{font-family:var(--mono);font-size:13px;background:var(--chip);color:var(--ink);border-radius:999px;padding:1px 8px}
+.sit[aria-pressed="true"]{background:var(--navy);border-color:var(--navy);color:#fff}
+.sit[aria-pressed="true"] b{background:rgba(255,255,255,.18);color:#fff}
+
+.filtros{display:grid;grid-template-columns:minmax(0,1.6fr) minmax(0,1fr);gap:10px;background:var(--card);border:1px solid var(--line);border-radius:var(--radius);padding:12px;margin-bottom:12px}
+.campo{display:flex;flex-direction:column;gap:4px;min-width:0}
+.campo label,.campo .rot{font-size:12.5px;font-weight:700;color:var(--ink-2)}
+.campo input,.campo select{min-height:40px;border:1px solid var(--line-2);border-radius:10px;padding:0 12px;background:var(--card);width:100%;min-width:0}
+.campo input.mono{font-family:var(--mono);font-size:14px}
+.campo input[disabled]{background:var(--chip);color:var(--ink-2);cursor:not-allowed}
+.campo .dica{font-size:12.5px;color:var(--ink-2)}
+.campo .erro-campo{font-size:12.5px;color:var(--crit);font-weight:700}
+.campo input[aria-invalid="true"]{border-color:var(--crit);box-shadow:inset 0 0 0 1px var(--crit)}
+
+.aviso{border-left:4px solid var(--warn);background:var(--warn-bg);padding:10px 12px;border-radius:8px;font-size:14px;margin-bottom:12px}
+.aviso.info{border-color:var(--info);background:var(--info-bg)}
+.aviso.ok{border-color:var(--ok);background:var(--ok-bg)}
+.aviso.crit{border-color:var(--crit);background:var(--crit-bg)}
+.aviso p{margin:0} .aviso p + p{margin-top:4px}
+.aviso ul{margin:4px 0 0;padding-left:18px}
+
+.tabela{background:var(--card);border:1px solid var(--line);border-radius:var(--radius)}
+table{width:100%;border-collapse:collapse}
+caption{text-align:left}
+th{font-size:12px;letter-spacing:.06em;text-transform:uppercase;text-align:left;color:var(--ink-2);background:var(--soft);padding:10px 12px;border-bottom:1px solid var(--line);vertical-align:bottom}
+th .sub{display:block;text-transform:none;letter-spacing:0;font-weight:500}
+th .marca-canal{display:inline-flex;align-items:center;gap:6px}
+th .marca-canal i{width:9px;height:9px;border-radius:50%;display:inline-block}
+td{padding:10px 12px;border-bottom:1px solid var(--line);vertical-align:top}
+tr:last-child td{border-bottom:none}
+tr.grupo-cat th{background:#EAF0F5;color:var(--ink);font-size:12.5px}
+.nome{font-weight:700}
+.sub{font-size:12.5px;color:var(--ink-2)}
+.num{font-family:var(--mono);font-size:13.5px;white-space:nowrap;font-variant-numeric:tabular-nums}
+.selo{display:inline-flex;align-items:center;gap:5px;padding:3px 9px;border-radius:999px;font-weight:700;font-size:12.5px}
+.selo.ok{background:var(--ok-bg);color:var(--ok)} .selo.crit{background:var(--crit-bg);color:var(--crit)}
+.selo.warn{background:var(--warn-bg);color:var(--warn)} .selo.neutro{background:var(--chip);color:var(--ink-2)} .selo.info{background:var(--info-bg);color:var(--info)}
+.selo.balcao{background:#E7EBF0;color:var(--navy)}
+.canal-cel{display:flex;flex-direction:column;align-items:flex-start;gap:6px;min-width:0}
+.preco-ro{font-family:var(--mono);font-size:13.5px}
+.preco-lapis{display:inline-flex;align-items:center;gap:6px;min-height:32px;padding:0 8px;border-radius:8px;border:1px dashed var(--line-2);background:var(--card);font-family:var(--mono);font-size:13px}
+.preco-lapis .igual{font-family:var(--body);font-style:italic;color:var(--ink-2);font-size:13px}
+.dois-precos{display:grid;gap:6px;width:100%}
+.linha-preco{display:flex;flex-wrap:wrap;align-items:center;gap:4px 8px;min-width:0}
+.rot-preco{font-size:12px;font-weight:700;color:var(--ink-2);min-width:7.6em}
+.ed-inline{display:grid;gap:6px;width:100%;border:1px solid var(--line-2);border-radius:10px;padding:8px;background:var(--soft)}
+.ed-inline label{font-size:12px;font-weight:700;color:var(--ink-2)}
+.ed-inline .lin{display:flex;flex-wrap:wrap;gap:6px}
+.ed-inline input{flex:1 1 7em;min-width:0;min-height:36px;border:1px solid var(--line-2);border-radius:8px;padding:0 10px;font-family:var(--mono);font-size:13.5px;background:var(--card)}
+.ed-inline input[aria-invalid="true"]{border-color:var(--crit)}
+.ed-inline .dica{font-size:12.5px;color:var(--ink-2)}
+.ed-inline .erro-campo{font-size:12.5px;color:var(--crit);font-weight:700}
+.chip{display:inline-flex;align-items:center;gap:6px;min-height:32px;padding:0 10px;border-radius:999px;border:1px solid var(--line-2);background:var(--card);font-weight:700;font-size:12.5px}
+.chip .bol{width:8px;height:8px;border-radius:50%;background:var(--ok)}
+.chip[aria-pressed="true"]{background:var(--warn-bg);border-color:var(--warn);color:var(--warn)} .chip[aria-pressed="true"] .bol{background:var(--warn)}
+.chip[disabled]{opacity:.55;cursor:not-allowed}
+.linha-acoes{display:flex;flex-wrap:wrap;gap:6px;justify-content:flex-end}
+.vazio{padding:36px 16px;text-align:center;color:var(--ink)}
+.vazio p{margin:6px 0 0;color:var(--ink-2)}
+.carregando{display:grid;gap:8px;padding:12px}
+.carregando div{height:44px;border-radius:10px;background:linear-gradient(90deg,var(--chip),#F7F9FB,var(--chip));background-size:200% 100%;animation:brilho 1.2s linear infinite}
+@keyframes brilho{to{background-position:-200% 0}}
+
+/* gaveta e diálogo (fora do main) */
+.fundo{position:fixed;inset:0;background:rgba(15,34,48,.45);z-index:40}
+.gaveta{position:fixed;top:0;right:0;bottom:0;width:min(560px,100%);background:var(--card);z-index:50;display:flex;flex-direction:column;box-shadow:-12px 0 30px rgba(0,0,0,.2)}
+.gaveta header{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:16px 20px;border-bottom:1px solid var(--line)}
+.gaveta h3{font-family:var(--display);font-size:19px;margin:0;min-width:0;text-wrap:balance}
+.gaveta .corpo{padding:16px 20px;overflow-y:auto;display:grid;gap:12px;align-content:start;container-type:inline-size;flex:1 1 auto;min-height:0}
+.gaveta footer{display:flex;flex-wrap:wrap;gap:8px;justify-content:flex-end;padding:14px 20px;border-top:1px solid var(--line);background:var(--soft)}
+.gaveta footer .bt{flex:1 1 160px}
+.ic{display:inline-flex;align-items:center;justify-content:center;min-width:40px;min-height:40px;border-radius:10px;border:1px solid transparent;background:transparent;font-size:16px;color:var(--ink-2)}
+.ic:hover{background:var(--chip)}
+fieldset{border:1px solid var(--line);border-radius:12px;padding:10px 12px 12px;margin:0;display:grid;gap:10px;min-width:0}
+legend{font-family:var(--display);font-weight:700;font-size:14px;padding:0 4px}
+.duas{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+.var-linha{display:grid;grid-template-columns:minmax(0,1.2fr) minmax(0,1fr) minmax(0,1fr) auto;gap:8px;align-items:end;border-top:1px dashed var(--line);padding-top:8px}
+.var-linha:first-of-type{border-top:none;padding-top:0}
+.marcar{display:flex;align-items:flex-start;gap:10px;font-size:14px}
+.marcar input{width:20px;height:20px;margin-top:1px;flex:none}
+.ao-salvar{border:1px solid var(--line);border-radius:12px;background:var(--soft);padding:12px;display:grid;gap:8px}
+.ao-salvar h4{margin:0;font-family:var(--display);font-size:14px}
+.ao-salvar ul{margin:0;padding:0;list-style:none;display:grid;gap:8px}
+.ao-salvar li{display:grid;grid-template-columns:auto minmax(0,1fr);gap:2px 10px;align-items:start;background:var(--card);border:1px solid var(--line);border-radius:10px;padding:8px 10px}
+.ao-salvar li i{width:10px;height:10px;border-radius:50%;margin-top:6px}
+.ao-salvar li b{display:block}
+.ao-salvar li span{font-size:13px;color:var(--ink-2)}
+.ao-salvar li.muda{border-color:var(--ok);box-shadow:inset 3px 0 0 var(--ok)}
+.ao-salvar p{margin:0;font-size:13.5px;color:var(--ink-2)}
+#toast{position:fixed;left:0;right:0;margin:0 auto;width:fit-content;bottom:22px;background:var(--navy);color:#fff;padding:11px 18px;border-radius:12px;font-weight:600;z-index:60;box-shadow:0 10px 26px rgba(0,0,0,.25);max-width:calc(100% - 24px)}
+
+/* partes estáticas */
+.quadro{background:var(--card);border:1px solid var(--line);border-radius:var(--radius);padding:16px 18px;display:grid;gap:12px;margin-bottom:16px;min-width:0}
+.quadro h2{font-family:var(--display);font-size:18px;margin:0;text-wrap:balance}
+.quadro h3{font-family:var(--display);font-size:15px;margin:4px 0 0}
+.quadro p{margin:0;max-width:82ch}
+.quadro ul,.quadro ol{margin:0;padding-left:20px;display:grid;gap:6px;max-width:90ch}
+.citacao{margin:0;border-left:4px solid var(--gold);background:#FFF8EA;padding:10px 14px;border-radius:8px;font-style:italic;max-width:82ch}
+.lados{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,320px),1fr));gap:12px}
+.lado-q{border:1px solid var(--line);border-radius:12px;padding:12px 14px;display:grid;gap:8px;align-content:start;background:var(--soft);min-width:0}
+.lado-q > b{font-family:var(--display);font-size:14px;display:flex;flex-wrap:wrap;align-items:center;gap:8px}
+.lado-q > b i{width:10px;height:10px;border-radius:50%}
+.lado-q ul{margin:0;padding-left:18px;display:grid;gap:6px;font-size:14px}
+.lado-q p{margin:0;font-size:14px}
+.vitrine{display:grid;gap:8px}
+.item-v{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:baseline;gap:4px 10px;border:1px solid var(--line);border-radius:10px;padding:10px 12px;background:var(--card)}
+.item-v .valor{display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 8px}
+.de{text-decoration:line-through;color:var(--ink-3);font-family:var(--mono);font-size:12.5px}
+.conta{display:grid;gap:4px;font-size:14px;background:var(--card);border:1px solid var(--line);border-radius:10px;padding:10px 12px}
+.conta div{display:flex;flex-wrap:wrap;justify-content:space-between;gap:2px 10px}
+.conta .total{border-top:1px solid var(--line);padding-top:6px;margin-top:2px;font-weight:700}
+.conversa{display:grid;gap:8px}
+.bolha{max-width:88%;padding:8px 11px;border-radius:12px;font-size:14px}
+.bolha.cli{justify-self:start;background:var(--card);border:1px solid var(--line)}
+.bolha.at{justify-self:end;background:var(--info-bg);border:1px solid #C9DCEC}
+.bolha small{display:block;color:var(--ink-2);font-size:12px;margin-top:2px}
+.segmento{display:flex;flex-wrap:wrap;gap:6px}
+.segmento button{min-height:36px;padding:0 12px;border-radius:999px;border:1px solid var(--line-2);background:var(--card);font-weight:600;font-size:13.5px}
+.segmento button[aria-pressed="true"]{background:var(--navy);border-color:var(--navy);color:#fff}
+.notas{background:var(--card);border:1px solid var(--line);border-radius:var(--radius);padding:16px 18px;margin-bottom:16px}
+.notas h2{font-family:var(--display);font-size:18px;margin:0 0 8px}
+.notas h3{font-family:var(--display);font-size:15px;margin:16px 0 4px}
+.notas ol,.notas ul{margin:4px 0;padding-left:20px;display:grid;gap:8px}
+.notas p{margin:4px 0;max-width:80ch}
+.notas li{max-width:90ch}
+.notas .rec{display:inline-block;background:var(--ok-bg);color:var(--ok);font-weight:700;font-size:12px;border-radius:999px;padding:1px 8px;margin-left:4px}
+.notas code,.quadro code,.lado-q code{font-family:var(--mono);font-size:12.5px;background:var(--chip);border-radius:6px;padding:0 4px;overflow-wrap:anywhere}
+
+@media (max-width:1000px){ .app{grid-template-columns:1fr} .lado{display:none} main{padding:16px 16px 80px} }
+/* As listas viram cartões pelo espaço do main, cada uma no seu limite (nunca rolam para o lado). */
+@container (max-width:900px){
+  main .tabela.t-gestao{border:none;background:none} main .t-gestao thead{display:none}
+  main .t-gestao tbody tr{display:block;background:var(--card);border:1px solid var(--line);border-radius:var(--radius);padding:12px;margin-bottom:10px}
+  main .t-gestao tbody tr.grupo-cat{background:none;border:none;padding:8px 2px 2px;margin:0}
+  main .t-gestao tbody tr.grupo-cat th{display:block;background:none;padding:0;border:none}
+  main .t-gestao td{display:grid;grid-template-columns:minmax(0,7.5em) minmax(0,1fr);gap:4px 12px;border:none;padding:8px 0;border-top:1px dashed var(--line)}
+  main .t-gestao td::before{content:attr(data-rot);font-size:12.5px;font-weight:700;color:var(--ink-2);padding-top:6px}
+  main .t-gestao td.c-item{display:block;border-top:none;padding-top:0} main .t-gestao td.c-item::before,main .t-gestao td.c-acoes::before{content:none}
+  main .t-gestao td.c-acoes{display:block;margin-top:6px} main .t-gestao .linha-acoes{justify-content:stretch} main .t-gestao .linha-acoes .bt{flex:1 1 150px}
+}
+@container (max-width:760px){
+  main .tabela.t-cad{border:none;background:none} main .t-cad thead{display:none}
+  main .t-cad tbody tr{display:block;background:var(--card);border:1px solid var(--line);border-radius:var(--radius);padding:12px;margin-bottom:10px}
+  main .t-cad td{display:grid;grid-template-columns:minmax(0,11em) minmax(0,1fr);gap:4px 12px;border:none;padding:6px 0;border-top:1px dashed var(--line)}
+  main .t-cad td::before{content:attr(data-rot);font-size:12.5px;font-weight:700;color:var(--ink-2)}
+  main .t-cad td.c-item{display:block;border-top:none;padding-top:0} main .t-cad td.c-item::before,main .t-cad td.c-acoes::before{content:none}
+  main .t-cad td.c-acoes{display:block;margin-top:6px} main .t-cad .linha-acoes{justify-content:stretch} main .t-cad .linha-acoes .bt{flex:1 1 130px}
+}
+@container (max-width:680px){
+  main .tabela.t-achei{border:none;background:none} main .t-achei thead{display:none}
+  main .t-achei tbody tr{display:block;background:var(--card);border:1px solid var(--line);border-radius:var(--radius);padding:12px;margin-bottom:10px}
+  main .t-achei td{display:grid;grid-template-columns:minmax(0,6.5em) minmax(0,1fr);gap:4px 12px;border:none;padding:6px 0;border-top:1px dashed var(--line)}
+  main .t-achei td::before{content:attr(data-rot);font-size:12.5px;font-weight:700;color:var(--ink-2)}
+  main .t-achei td.c-item{display:block;border-top:none;padding-top:0} main .t-achei td.c-item::before{content:none}
+}
+@container (max-width:420px){
+  .filtros{grid-template-columns:1fr} .duas{grid-template-columns:1fr}
+  main td{grid-template-columns:1fr!important} main td::before{padding-top:0!important}
+  .var-linha{grid-template-columns:1fr}
+}
+@container (max-width:520px){ .var-linha{grid-template-columns:repeat(2,minmax(0,1fr))} .var-linha .campo-nome{grid-column:1 / -1} }
+@container (max-width:340px){ .var-linha{grid-template-columns:1fr} }
+@media (prefers-reduced-motion:reduce){ *{scroll-behavior:auto!important;transition:none!important;animation:none!important} }
+</style>
+</head>
+<body>
+<div class="app">
+  <nav class="lado" aria-label="Menu principal">
+    <div class="marca"><svg viewBox="0 0 80 80" aria-hidden="true"><circle cx="40" cy="40" r="29" fill="none" stroke="#E2A340" stroke-width="4.5"/><path d="M33 28V54M33 28H42A7.5 7 0 0 1 42 42H33M36 42L49 54" fill="none" stroke="#fff" stroke-width="6" stroke-linecap="round" stroke-linejoin="round"/></svg>Regem</div>
+    <a href="#">Dashboard</a><a href="#">PDV · Balcão</a><a href="#">Delivery</a>
+    <a href="#" class="sub">Painel</a><a href="#" class="sub" id="menu-gestao">Gestão do catálogo</a><a href="#" class="sub">Configurações</a>
+    <a href="#">Atendimento</a><a href="#">Estoque</a><a href="#">Cadastros</a>
+    <a href="#" class="sub" id="menu-cardapio">Cardápio</a>
+  </nav>
+
+  <main id="principal">
+    <div class="trilha">Protótipo · Cadastros › Cardápio e Delivery › Gestão do catálogo</div>
+    <h1>Preço no balcão e preço no cardápio digital</h1>
+
+    <div class="prot" role="group" aria-label="Controles do protótipo">
+      <span class="versao">Versão 1 · as recomendadas, aprovadas pela regra do dono — 22/12/2026</span>
+      <b>Ver como:</b>
+      <button type="button" data-perfil="presidente" aria-pressed="true">Presidente</button>
+      <button type="button" data-perfil="sem-valores" aria-pressed="false">Sem "Ver valores em R$"</button>
+    </div>
+
+    <div class="abas" role="tablist" aria-label="Partes do protótipo">
+      <button type="button" class="aba" role="tab" id="aba-achei" aria-controls="painel-achei" aria-selected="true">O que achei</button>
+      <button type="button" class="aba" role="tab" id="aba-cad" aria-controls="painel-cad" aria-selected="false" tabindex="-1">Cadastros</button>
+      <button type="button" class="aba" role="tab" id="aba-gestao" aria-controls="painel-gestao" aria-selected="false" tabindex="-1">Gestão do catálogo</button>
+      <button type="button" class="aba" role="tab" id="aba-pedido" aria-controls="painel-pedido" aria-selected="false" tabindex="-1">No pedido</button>
+      <button type="button" class="aba" role="tab" id="aba-notas" aria-controls="painel-notas" aria-selected="false" tabindex="-1">Notas e decisões</button>
+    </div>
+
+    <!-- ===================== O QUE ACHEI ===================== -->
+    <section id="painel-achei" role="tabpanel" aria-labelledby="aba-achei">
+      <div class="quadro">
+        <h2>O caso do primeiro dia do Mister Burguer só com o Regem</h2>
+        <blockquote class="citacao">"Tem que ter um preço balcão e um preço do delivery, preço do cardápio digital, uma forma de diferenciar. Ao duplicar e criar produto não conseguia alterar os preços em Cadastros, somente na Gestão do catálogo no Delivery, porém lá alterava o preço também no PDV." — o dono, 22/12/2026</blockquote>
+        <div class="lados">
+          <div class="lado-q">
+            <b>1 · Um preço só para tudo</b>
+            <p>O produto tem um preço (<code>preco_venda</code>, e o da variação). O PDV, a comanda, a mesa, o totem, o cardápio digital, o atendente do WhatsApp e o pedido lançado à mão leem o mesmo número.</p>
+          </div>
+          <div class="lado-q">
+            <b>2 · Cadastros não muda o preço depois de criado</b>
+            <p>Ao criar, Cadastros › Cardápio pede o "Preço de venda". Ao editar — e a cópia do "Duplicar" é um produto já criado —, o preço fica só para ler, com "Muda em Delivery › Gestão do catálogo". É a decisão 14 do protótipo da Gestão do catálogo (um lugar só para mudar preço).</p>
+          </div>
+          <div class="lado-q">
+            <b>3 · A Gestão muda o PDV junto</b>
+            <p>Na Gestão do catálogo, o lápis da coluna "Regem" diz "Balcão e cardápio digital": muda o mesmo <code>preco_venda</code>. Quem sobe o preço do delivery sobe o do balcão.</p>
+          </div>
+          <div class="lado-q">
+            <b>4 · Defeito achado: o QR da mesa</b>
+            <p>A vitrine do cardápio aberto pelo QR da mesa mostra a promoção ("de R$ 30,00 por R$ 20,00"), mas o pedido da mesa vai à comanda, que cobra R$ 30,00 — o PDV nunca cobrou promoção. O cliente lê um preço e paga outro.</p>
+          </div>
+        </div>
+      </div>
+
+      <div class="quadro">
+        <h2>Onde cada lugar lê o preço — hoje e como fica</h2>
+        <p>"Balcão" é o <code>preco_venda</code> de hoje, com o nome novo. "Cardápio digital" é o preço novo (<code>preco_cardapio</code>): em branco, vale o do balcão — quem não preencher não vê diferença nenhuma.</p>
+        <div class="tabela t-achei">
+          <table>
+            <caption class="sr">Onde cada lugar lê o preço, hoje e como fica</caption>
+            <thead><tr><th scope="col">Lugar</th><th scope="col">Hoje</th><th scope="col">Como fica</th></tr></thead>
+            <tbody id="tb-achei"></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- ===================== CADASTROS ===================== -->
+    <section id="painel-cad" role="tabpanel" aria-labelledby="aba-cad" hidden>
+      <div class="barra">
+        <div>
+          <h2>Cadastros › Cardápio · Produtos <span class="num" id="cad-conta"></span></h2>
+          <p class="resumo">Os dois preços ao criar, ao editar e na cópia do "Duplicar". O preço do iFood e o da 99 continuam só na Gestão do catálogo.</p>
+        </div>
+        <div class="acoes"><button type="button" class="bt pri" id="cad-novo" data-medir="novo">＋ Novo produto</button></div>
+      </div>
+      <div class="prot" role="group" aria-label="Estado da lista de produtos">
+        <b>Estado da lista:</b>
+        <button type="button" data-cad-estado="lista" aria-pressed="true">Com produtos</button>
+        <button type="button" data-cad-estado="vazia" aria-pressed="false">Nenhum produto</button>
+        <button type="button" data-cad-estado="erro" aria-pressed="false">Não carregou</button>
+      </div>
+      <div id="cad-lista"></div>
+    </section>
+
+    <!-- ===================== GESTÃO DO CATÁLOGO ===================== -->
+    <section id="painel-gestao" role="tabpanel" aria-labelledby="aba-gestao" hidden>
+      <div class="barra">
+        <div>
+          <h2>Delivery › Gestão do catálogo · Produtos e preços</h2>
+          <p class="resumo">A coluna "Regem" mostra os dois preços, cada um com o lápis. A pausa do Regem continua uma só (balcão e cardápio digital juntos), no chip embaixo dos dois.</p>
+        </div>
+      </div>
+      <div class="prot" role="group" aria-label="Estado da lista da Gestão">
+        <b>Estado da lista:</b>
+        <button type="button" data-ges-estado="lista" aria-pressed="true">Com produtos</button>
+        <button type="button" data-ges-estado="carregando" aria-pressed="false">Carregando</button>
+        <button type="button" data-ges-estado="erro" aria-pressed="false">Não carregou</button>
+      </div>
+      <div class="filtros">
+        <div class="campo">
+          <label for="ges-busca">Buscar produto</label>
+          <input id="ges-busca" type="search" placeholder="Nome ou código PDV" autocomplete="off">
+        </div>
+        <div class="campo">
+          <label for="ges-cat">Categoria</label>
+          <select id="ges-cat"><option value="">Todas</option><option>Lanches</option><option>Bebidas</option><option>Porções</option></select>
+        </div>
+      </div>
+      <div id="ges-lista"></div>
+    </section>
+
+    <!-- ===================== NO PEDIDO ===================== -->
+    <section id="painel-pedido" role="tabpanel" aria-labelledby="aba-pedido" hidden>
+      <div class="aviso info"><p>Mesma loja, mesmos produtos: <b>X-Burguer</b> com R$ 32,00 no balcão e o cardápio digital "igual ao balcão" até a loja preencher; <b>Smash duplo</b> com R$ 35,00 no balcão, R$ 39,90 no cardápio digital e a promoção "por R$ 34,90".</p></div>
+      <div class="lados">
+        <div class="lado-q">
+          <b><i style="background:var(--info)"></i>Cardápio digital · entrega</b>
+          <div class="vitrine">
+            <div class="item-v"><span class="nome">X-Burguer</span><span class="valor"><span class="num">R$ 32,00</span></span></div>
+            <div class="item-v"><span class="nome">Smash duplo</span><span class="valor"><span class="de">R$ 39,90</span><span class="num">R$ 34,90</span></span></div>
+          </div>
+          <p class="sub">O X-Burguer está "igual ao balcão". A promoção do Smash se mede contra o preço do cardápio digital (R$ 39,90).</p>
+        </div>
+        <div class="lado-q">
+          <b><i style="background:var(--navy)"></i>Mesma loja · QR da mesa 12</b>
+          <div class="vitrine">
+            <div class="item-v"><span class="nome">X-Burguer</span><span class="valor"><span class="num">R$ 32,00</span></span></div>
+            <div class="item-v"><span class="nome">Smash duplo</span><span class="valor"><span class="num">R$ 35,00</span></span></div>
+          </div>
+          <p class="sub">O cardápio aberto com o número da mesa mostra o preço do balcão, sem promoção — é o que a comanda cobra. Antes mostrava "de R$ 39,90 por R$ 34,90" e a comanda cobrava R$ 35,00.</p>
+        </div>
+        <div class="lado-q">
+          <b><i style="background:var(--navy)"></i>PDV · Balcão</b>
+          <div class="conta">
+            <div><span>1× X-Burguer</span><span class="num">R$ 32,00</span></div>
+            <div><span>1× Smash duplo</span><span class="num">R$ 35,00</span></div>
+            <div class="total"><span>Total</span><span class="num">R$ 67,00</span></div>
+          </div>
+          <p class="sub">A comanda, o garçom e o totem (GoGeM) cobram o mesmo preço do balcão.</p>
+        </div>
+        <div class="lado-q">
+          <b><i style="background:var(--info)"></i>Atendente do WhatsApp</b>
+          <div class="conversa">
+            <div class="bolha cli">Quanto tá o smash duplo?<small>19:42</small></div>
+            <div class="bolha at">O Smash duplo está em promoção: de R$ 39,90 por R$ 34,90 no delivery. Quer que eu coloque no seu pedido?<small>19:42</small></div>
+          </div>
+          <p class="sub">O atendente lê o cardápio digital — o mesmo preço que o cliente vê no link.</p>
+        </div>
+      </div>
+
+      <div class="quadro" style="margin-top:16px">
+        <h2>Pedido lançado à mão no Painel do Delivery</h2>
+        <p>O pedido de entrega lançado pela equipe cobra o preço do cardápio digital (é o mesmo cliente do delivery). O de retirada é balcão.</p>
+        <div class="segmento" role="group" aria-label="Tipo do pedido lançado à mão">
+          <button type="button" data-manual="entrega" aria-pressed="true">Entrega</button>
+          <button type="button" data-manual="retirada" aria-pressed="false">Retirada</button>
+        </div>
+        <div class="conta" id="manual-conta" aria-live="polite"></div>
+        <p class="sub">O item que a equipe acrescenta depois num pedido do cardápio digital ou de entrega lançado à mão também vai pelo preço do cardápio digital.</p>
+      </div>
+
+      <div class="quadro">
+        <h2>A promoção se mede contra o preço do cardápio digital</h2>
+        <p>A promoção ("de/por") só vale no cardápio digital — o PDV nunca cobrou promoção.</p>
+        <div class="lados">
+          <div class="lado-q">
+            <b>Cardápio em branco</b>
+            <p>Balcão R$ 35,00 · cardápio digital em branco · "por" R$ 30,00</p>
+            <p>No cardápio: <span class="de">R$ 35,00</span> <span class="num">R$ 30,00</span></p>
+          </div>
+          <div class="lado-q">
+            <b>Cardápio com preço próprio</b>
+            <p>Balcão R$ 35,00 · cardápio digital R$ 39,90 · "por" R$ 34,90</p>
+            <p>No cardápio: <span class="de">R$ 39,90</span> <span class="num">R$ 34,90</span></p>
+          </div>
+          <div class="lado-q">
+            <b>"Por" que não é menor</b>
+            <p>Balcão R$ 35,00 · cardápio digital R$ 39,90 · "por" R$ 39,90</p>
+            <div class="aviso crit" style="margin:0"><p>O preço promocional "por" precisa ser menor que o preço do cardápio digital (R$ 39,90).</p></div>
+          </div>
+        </div>
+      </div>
+
+      <div class="quadro">
+        <h2>Outros lugares que usam o preço do cardápio digital</h2>
+        <ul>
+          <li><b>"Peça também"</b> (as sugestões do fechamento do cardápio) — o preço do cardápio digital.</li>
+          <li><b>O PDF e as imagens do cardápio</b> mandados pelo WhatsApp — o preço do cardápio digital.</li>
+          <li><b>O vale do cashback por pontos</b> ("vale um X-Burguer") — vale o preço do cardápio digital, porque é no cardápio que ele é usado.</li>
+          <li><b>O Mister</b> — "mudar o preço no Regem" muda o do balcão. Se o produto tem preço próprio no cardápio, o resumo antes do PIN avisa: "O preço do cardápio digital (R$ 39,90) não muda — ele muda em Cadastros ou na Gestão do catálogo."</li>
+        </ul>
+      </div>
+    </section>
+
+    <!-- ===================== NOTAS E DECISÕES ===================== -->
+    <section id="painel-notas" role="tabpanel" aria-labelledby="aba-notas" hidden>
+      <div class="notas">
+        <h2>Decisões (versão 1 · as recomendadas, aprovadas pela regra do dono em 22/12/2026)</h2>
+        <ol>
+          <li><b>P-1 · Preço no balcão</b> = o <code>preco_venda</code> de hoje: PDV (balcão), comanda e mesa, garçom, QR da mesa (o cardápio aberto com o número da mesa, loja em modo mesa) e totem (GoGeM). A TV (RegeMBoard) e o Farol não mudam. <span class="rec">recomendada</span></li>
+          <li><b>P-2 · Preço no cardápio digital</b> = <code>preco_cardapio</code>, novo (mig 609), no produto e em cada variação, opcional. Vale no pedido do cardápio digital (entrega, retirada e consumo no local sem mesa), no atendente do WhatsApp, no pedido de ENTREGA lançado à mão no Painel do Delivery (o de retirada à mão é balcão), no item acrescentado pela equipe num pedido do cardápio digital ou de entrega à mão, no "Peça também" e no PDF e nas imagens do cardápio mandados pelo WhatsApp. <span class="rec">recomendada</span></li>
+          <li><b>P-3 · Em branco = o do balcão</b> (na variação, o balcão da variação). Nada muda para quem não preencher. <span class="rec">recomendada</span></li>
+          <li><b>P-4 · Complementos e opções</b> seguem com um preço só nesta fase. <span class="rec">recomendada</span></li>
+          <li><b>P-5 · A promoção</b> ("de/por") vale só no cardápio digital e se mede contra o preço do cardápio digital (o próprio ou, em branco, o do balcão). No QR da mesa, a vitrine passa a mostrar o preço do balcão, sem promoção — o que a comanda cobra. O defeito de hoje (a vitrine com "de R$ 30 por R$ 20" e a comanda cobrando R$ 30) vira um registro no ERROS-CONHECIDOS. <span class="rec">recomendada</span></li>
+          <li><b>P-6 · Cadastros › Cardápio › produto</b>: "Preço no balcão" e "Preço no cardápio digital (opcional)" ao criar, ao editar e na cópia (o "Duplicar" copia os dois e a cópia se edita); as variações com os dois. Ao editar, só o preço que a pessoa mudou vai ao servidor, com a auditoria de → para (a mesma da Gestão). O iFood e a 99 seguem só na Gestão do catálogo. <b>Muda a decisão 14</b> do <code>regem-conciliacao-ifood.html</code> ("depois de criado, o preço muda só na Gestão do catálogo"). <span class="rec">recomendada</span></li>
+          <li><b>P-7 · Gestão do catálogo › Produtos e preços</b>: a coluna "Regem" mostra DOIS preços com rótulo — "Balcão" e "Cardápio digital" —, cada um com o lápis; o cardápio em branco mostra "igual ao balcão" e o lápis aceita branco. A pausa do Regem continua UMA (decisão 12), no chip embaixo dos dois — por isso não viraram duas colunas. A gaveta de editar ganha os dois campos e o "Ao salvar" diz cada um. <span class="rec">recomendada</span></li>
+          <li><b>P-8 · iFood, 99, GoGeM, RegeMBoard e Farol não mudam</b>: o totem segue o balcão; a 99 sem preço próprio segue mandando o do balcão no "Exportar catálogo"; o Farol não lê preço (<code>docs/integracao-farol.md</code> §4: nada muda). <span class="rec">recomendada</span></li>
+          <li><b>P-9 · O vale do cashback por pontos</b> vale o preço do cardápio digital (é no cardápio que ele é usado). <span class="rec">recomendada</span></li>
+          <li><b>P-10 · O Mister</b>: "mudar o preço no Regem" muda o do balcão; com preço próprio no cardápio, o resumo antes do PIN avisa que o do cardápio não muda (muda em Cadastros ou na Gestão). <span class="rec">recomendada</span></li>
+          <li><b>P-11 · O preço do cardápio digital</b>: maior que zero, até R$ 999.999,99, 2 casas; o zero é recusado ("sairia de graça para o cliente: informe o preço ou deixe em branco — vale o do balcão"). Conferido no servidor (DTO, serviço e restrição no banco). <span class="rec">recomendada</span></li>
+        </ol>
+
+        <h3>Por que a decisão 14 mudou</h3>
+        <p>A decisão 14 (versão 8 da Gestão do catálogo, 11/11/2026) pôs o preço num lugar só para ter a auditoria de → para e não desfazer o que a Gestão mudou no meio. Com dois preços, o dono precisa ajustar o produto que acabou de criar ou duplicar sem sair de Cadastros. A auditoria continua (o editar de Cadastros usa a mesma gravação da Gestão) e só o preço que a pessoa mudou vai ao servidor — o que foi mudado na Gestão no meio não é desfeito.</p>
+
+        <h3>O que NÃO muda</h3>
+        <ul>
+          <li>O iFood e a 99 com o preço deles, mudados só na Gestão do catálogo; a 99 sem preço próprio recebe o do balcão no "Exportar catálogo".</li>
+          <li>O totem (GoGeM) lê o preço do balcão, como hoje; a TV (RegeMBoard) só recebe "à venda / esgotado"; o Farol não lê preço.</li>
+          <li>A pausa do Regem é uma só para o balcão e o cardápio digital.</li>
+          <li>Os complementos e as opções com um preço só.</li>
+          <li>O custo, a ficha técnica e o CMV.</li>
+        </ul>
+
+        <h3>Migration 609</h3>
+        <p><code>preco_cardapio numeric(12,2)</code> em <code>produto</code> e em <code>produto_variacao</code>, nulo = o do balcão, com a restrição "maior que zero e até 999.999,99". NÃO é só-nuvem: roda também no servidor da loja, e as duas tabelas já sincronizam nos dois sentidos — a coluna nova passa pela reconciliação de colunas do sincronismo enquanto a loja não tem a 609.</p>
+        <p>A loja com servidor precisa do <code>.zip</code> com a 609 para que o PC da loja cobre o preço do cardápio digital no que ele mesmo monta (o pedido de entrega lançado à mão e o item acrescentado); até lá, esses saem com o preço do balcão.</p>
+
+        <h3>Fases</h3>
+        <p>Uma PR só: a migration e o servidor (os preços de cada canal, a promoção, o QR da mesa, o pedido à mão, o vale, o Mister), as telas (Cadastros e Gestão) e os testes.</p>
+
+        <h3>Fica de fora (para depois)</h3>
+        <ul>
+          <li>Complementos e opções com dois preços.</li>
+          <li>O Mister mudar o preço do cardápio digital pela conversa (um canal próprio na ação "mudar preço").</li>
+        </ul>
+      </div>
+    </section>
+  </main>
+</div>
+
+<!-- gaveta e fundo: fora do main (o @container do main não chega aqui) -->
+<div class="fundo" id="fundo" hidden></div>
+<aside class="gaveta" id="gaveta" role="dialog" aria-modal="true" aria-labelledby="gaveta-titulo" hidden>
+  <header><h3 id="gaveta-titulo"></h3><button type="button" class="ic" id="gaveta-fechar" aria-label="Fechar">✕</button></header>
+  <div class="corpo" id="gaveta-corpo"></div>
+  <footer id="gaveta-rodape"></footer>
+</aside>
+<div id="toast" role="status" aria-live="polite" hidden></div>
+
+<script>
+(function () {
+  'use strict';
+  const $ = (s, r) => (r || document).querySelector(s);
+  const $$ = (s, r) => Array.from((r || document).querySelectorAll(s));
+  const brl = (n) => n.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
+  const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+  const dinheiro = (txt) => (txt == null ? '' : String(txt));
+
+  const est = {
+    perfil: 'presidente', cadEstado: 'lista', gesEstado: 'lista', busca: '', cat: '', manual: 'entrega',
+    editando: null, // { id, campo } no lápis da Gestão
+    produtos: [
+      { id: 1, nome: 'X-Burguer', cod: '101', cat: 'Lanches', balcao: 32, cardapio: null, promo: null, ifood: 38.9, n99: 36.9, pausa: false, variacoes: [] },
+      { id: 2, nome: 'Smash duplo', cod: '102', cat: 'Lanches', balcao: 35, cardapio: 39.9, promo: 34.9, ifood: 44.9, n99: null, pausa: false, variacoes: [] },
+      { id: 3, nome: 'X-Bacon', cod: '103', cat: 'Lanches', balcao: 36, cardapio: 39, promo: null, ifood: 42.9, n99: 41.9, pausa: true, variacoes: [] },
+      { id: 4, nome: 'Suco natural', cod: '201', cat: 'Bebidas', balcao: 9, cardapio: 10, promo: null, ifood: 12.9, n99: null, pausa: false,
+        variacoes: [{ nome: '300 ml', balcao: 9, cardapio: 10 }, { nome: '500 ml', balcao: 12, cardapio: null }] },
+      { id: 5, nome: 'Batata frita', cod: '301', cat: 'Porções', balcao: 18, cardapio: 21, promo: null, ifood: 24.9, n99: 23.9, pausa: false, variacoes: [] },
+    ],
+  };
+  const podeValores = () => est.perfil === 'presidente';
+
+  // ---------- conferência do preço (P-11) ----------
+  // Devolve { valor: número | null, erro: texto | null }. `opcional` = o preço do cardápio digital (em branco vale).
+  function lerPreco(txt, opcional) {
+    const t = String(txt || '').trim().replace(/\s/g, '').replace(/^R\$/, '');
+    if (t === '') return opcional ? { valor: null, erro: null } : { valor: null, erro: 'Informe o preço no balcão.' };
+    if (!/^\d{1,6}([.,]\d+)?$/.test(t)) return { valor: null, erro: 'Informe um valor em reais, como 36,90.' };
+    const partes = t.split(/[.,]/);
+    if (partes[1] && partes[1].length > 2) return { valor: null, erro: 'Use até 2 casas depois da vírgula.' };
+    const n = Number(t.replace(',', '.'));
+    if (n === 0 && opcional) return { valor: null, erro: 'Sairia de graça para o cliente: informe o preço ou deixe em branco — vale o do balcão.' };
+    if (n > 999999.99) return { valor: null, erro: 'O preço vai até R$ 999.999,99.' };
+    return { valor: n, erro: null };
+  }
+  const paraCampo = (n) => (n == null ? '' : n.toFixed(2).replace('.', ','));
+  const doCardapio = (p) => (p.cardapio == null ? p.balcao : p.cardapio);
+
+  // ---------- abas ----------
+  const ABAS = ['achei', 'cad', 'gestao', 'pedido', 'notas'];
+  function mostrarAba(nome) {
+    for (const a of ABAS) {
+      const bt = $('#aba-' + a); const pn = $('#painel-' + a); const sim = a === nome;
+      bt.setAttribute('aria-selected', String(sim)); bt.tabIndex = sim ? 0 : -1; pn.hidden = !sim;
+    }
+    $('#menu-gestao').toggleAttribute('aria-current', nome === 'gestao');
+    $('#menu-cardapio').toggleAttribute('aria-current', nome === 'cad');
+    if ($('#menu-gestao').hasAttribute('aria-current')) $('#menu-gestao').setAttribute('aria-current', 'page');
+    if ($('#menu-cardapio').hasAttribute('aria-current')) $('#menu-cardapio').setAttribute('aria-current', 'page');
+  }
+
+  // ---------- O que achei ----------
+  const ACHEI = [
+    ['PDV · Balcão', 'O preço do produto (<code>preco_venda</code>).', '<span class="selo balcao">Balcão</span>'],
+    ['Comanda, mesa e garçom', 'O mesmo preço.', '<span class="selo balcao">Balcão</span>'],
+    ['QR da mesa (o cardápio aberto com o número da mesa, loja em modo mesa)', 'A vitrine mostra a promoção ("de R$ 30 por R$ 20"); a comanda cobra R$ 30.', '<span class="selo balcao">Balcão</span> sem promoção — o que a comanda cobra.'],
+    ['Totem (GoGeM)', 'O mesmo preço, lido a cada 5 min ou pelo "Publicar nas integrações".', '<span class="selo balcao">Balcão</span> (nada muda no GoGeM).'],
+    ['Cardápio digital (entrega, retirada e consumo no local sem mesa)', 'O mesmo preço, com a promoção.', '<span class="selo info">Cardápio digital</span> — em branco, o do balcão; a promoção se mede contra ele.'],
+    ['Atendente do WhatsApp', 'Lê o cardápio: o mesmo preço.', '<span class="selo info">Cardápio digital</span>'],
+    ['Pedido de entrega lançado à mão (Painel do Delivery)', 'O mesmo preço.', '<span class="selo info">Cardápio digital</span>'],
+    ['Pedido de retirada lançado à mão', 'O mesmo preço.', '<span class="selo balcao">Balcão</span>'],
+    ['Item acrescentado pela equipe num pedido do cardápio ou de entrega à mão', 'O mesmo preço.', '<span class="selo info">Cardápio digital</span>'],
+    ['"Peça também", PDF e imagens do cardápio no WhatsApp', 'O mesmo preço.', '<span class="selo info">Cardápio digital</span>'],
+    ['Vale do cashback por pontos', 'O mesmo preço.', '<span class="selo info">Cardápio digital</span>'],
+    ['iFood e 99', 'Preço próprio na Gestão do catálogo; a 99 sem ele recebe o do produto no "Exportar catálogo".', '<span class="selo neutro">Não muda</span> — a 99 sem preço próprio recebe o do balcão.'],
+    ['TV (RegeMBoard) e Farol', 'A TV só recebe "à venda / esgotado"; o Farol não lê preço.', '<span class="selo neutro">Não muda</span>'],
+    ['Mister — "mudar o preço no Regem"', 'Muda o preço do produto (o de todos os lugares acima).', '<span class="selo balcao">Balcão</span> — com preço próprio no cardápio, o resumo antes do PIN avisa que ele não muda.'],
+    ['Cadastros › Cardápio', 'Preço ao criar; ao editar e na cópia, só para ler.', 'Os dois preços ao criar, ao editar e na cópia.'],
+    ['Delivery › Gestão do catálogo', 'Um lápis "Regem": balcão e cardápio juntos.', 'Dois lápis, "Balcão" e "Cardápio digital"; a pausa continua uma.'],
+  ];
+  function desenharAchei() {
+    $('#tb-achei').innerHTML = ACHEI.map(([l, h, c]) =>
+      `<tr><td class="c-item" data-rot="Lugar"><span class="nome">${l}</span></td><td data-rot="Hoje"><div>${h}</div></td><td data-rot="Como fica"><div>${c}</div></td></tr>`).join('');
+  }
+
+  // ---------- Cadastros ----------
+  function precoTexto(p) { return p.cardapio == null ? '<span class="sub">igual ao balcão</span>' : `<span class="num">${brl(p.cardapio)}</span>`; }
+  function desenharCad() {
+    const alvo = $('#cad-lista');
+    $('#cad-conta').textContent = est.cadEstado === 'lista' ? `(${est.produtos.length})` : '';
+    if (est.cadEstado === 'erro') {
+      alvo.innerHTML = '<div class="aviso crit" role="alert"><p><b>Não foi possível carregar os produtos.</b> Confira a internet e tente de novo.</p><p><button type="button" class="bt peq" data-cad-estado="lista">Tentar de novo</button></p></div>';
+      return;
+    }
+    if (est.cadEstado === 'vazia') {
+      alvo.innerHTML = '<div class="tabela"><div class="vazio"><b>Nenhum produto no cardápio ainda.</b><p>Comece pelo "＋ Novo produto": o preço no balcão é obrigatório; o do cardápio digital, se ficar em branco, é o mesmo.</p></div></div>';
+      return;
+    }
+    const linhas = est.produtos.map((p) => {
+      const vars = p.variacoes.length
+        ? `<div class="sub">${p.variacoes.map((v) => `${esc(v.nome)}: ${brl(v.balcao)} · cardápio ${v.cardapio == null ? 'igual' : brl(v.cardapio)}`).join(' — ')}</div>` : '';
+      return `<tr>
+        <td class="c-item" data-rot="Produto"><div class="nome">${esc(p.nome)}</div><div class="sub">${esc(p.cat)} · código PDV ${esc(p.cod)}</div>${vars}</td>
+        <td data-rot="Preço no balcão"><span class="num">${brl(p.balcao)}</span></td>
+        <td data-rot="Preço no cardápio digital">${precoTexto(p)}</td>
+        <td class="c-acoes" data-rot="Ações"><div class="linha-acoes">
+          <button type="button" class="bt peq" data-cad-editar="${p.id}" ${p.id === 1 ? 'data-medir="editar"' : ''} aria-label="Editar ${esc(p.nome)}">Editar</button>
+          <button type="button" class="bt peq" data-cad-duplicar="${p.id}" ${p.id === 1 ? 'data-medir="duplicar"' : ''} aria-label="Duplicar ${esc(p.nome)}">Duplicar</button>
+        </div></td></tr>`;
+    }).join('');
+    alvo.innerHTML = `<div class="tabela t-cad"><table><caption class="sr">Produtos do cardápio com os dois preços</caption>
+      <thead><tr><th scope="col">Produto</th><th scope="col">Preço no balcão</th><th scope="col">Preço no cardápio digital</th><th scope="col"><span class="sr">Ações</span></th></tr></thead>
+      <tbody>${linhas}</tbody></table></div>`;
+  }
+
+  // A gaveta do produto em Cadastros: modo 'novo' | 'editar' | 'copia'.
+  let form = null;
+  function abrirCad(modo, p) {
+    const base = p ? JSON.parse(JSON.stringify(p)) : { id: null, nome: '', cod: '', cat: 'Lanches', balcao: null, cardapio: null, promo: null, variacoes: [] };
+    form = {
+      modo, antes: p ? JSON.parse(JSON.stringify(p)) : null, id: base.id,
+      nome: base.nome, cat: base.cat, balcao: paraCampo(base.balcao), cardapio: paraCampo(base.cardapio), promo: paraCampo(base.promo),
+      variacoes: base.variacoes.map((v) => ({ nome: v.nome, balcao: paraCampo(v.balcao), cardapio: paraCampo(v.cardapio) })),
+      tentou: false,
+    };
+    $('#gaveta-titulo').textContent = modo === 'novo' ? 'Novo produto' : modo === 'copia' ? `Editar ${base.nome}` : `Editar ${base.nome}`;
+    desenharFormCad();
+    abrirGaveta();
+  }
+  function errosDoForm() {
+    const e = {};
+    if (!form.nome.trim()) e.nome = 'Informe o nome do produto.';
+    const pode = podeValores() || form.modo === 'novo';
+    if (pode) {
+      const b = lerPreco(form.balcao, false); if (b.erro) e.balcao = b.erro;
+      const c = lerPreco(form.cardapio, true); if (c.erro) e.cardapio = c.erro;
+      const pr = lerPreco(form.promo, true);
+      if (form.promo.trim() !== '' && pr.erro) e.promo = pr.erro.replace('Sairia de graça para o cliente: informe o preço ou deixe em branco — vale o do balcão.', 'O preço "por" precisa ser maior que zero.');
+      else if (pr.valor != null && !b.erro && !c.erro) {
+        const ref = c.valor == null ? b.valor : c.valor;
+        if (pr.valor >= ref) e.promo = `O preço promocional "por" precisa ser menor que o preço do cardápio digital (${brl(ref)}).`;
+      }
+      form.variacoes.forEach((v, i) => {
+        if (!v.nome.trim()) e['vn' + i] = 'Informe o nome da variação.';
+        const vb = lerPreco(v.balcao, false); if (vb.erro) e['vb' + i] = vb.erro;
+        const vc = lerPreco(v.cardapio, true); if (vc.erro) e['vc' + i] = vc.erro;
+      });
+    }
+    return e;
+  }
+  function campoPreco(id, rotulo, valor, chave, dica, erro, desligado) {
+    const ids = [dica ? id + '-dica' : '', erro ? id + '-erro' : ''].filter(Boolean).join(' ');
+    return `<div class="campo"><label for="${id}">${rotulo}</label>
+      <input id="${id}" class="mono" inputmode="decimal" autocomplete="off" placeholder="0,00" value="${esc(valor)}" data-f="${chave}"
+        ${desligado ? 'disabled' : ''} ${erro ? 'aria-invalid="true"' : ''} ${ids ? `aria-describedby="${ids}"` : ''}>
+      ${dica ? `<span class="dica" id="${id}-dica">${dica}</span>` : ''}${erro ? `<span class="erro-campo" id="${id}-erro">${erro}</span>` : ''}</div>`;
+  }
+  function aoSalvarCad() {
+    if (form.modo === 'novo' || !form.antes) return '';
+    const a = form.antes; const itens = [];
+    const b = lerPreco(form.balcao, false); const c = lerPreco(form.cardapio, true);
+    if (!b.erro && b.valor !== a.balcao) {
+      itens.push(`<li class="muda"><i style="background:var(--navy)"></i><div><b>Preço no balcão: ${brl(a.balcao)} → ${brl(b.valor)}</b><span>PDV, comanda e mesa, QR da mesa e totem (o GoGeM publica em até 5 min).${a.cardapio == null && c.valor == null ? ` O cardápio digital está "igual ao balcão" e passa junto a ${brl(b.valor)} — para manter ${brl(a.balcao)} lá, informe o preço do cardápio digital.` : ''}</span></div></li>`);
+    }
+    if (!c.erro && c.valor !== a.cardapio) {
+      const de = a.cardapio == null ? 'igual ao balcão' : brl(a.cardapio);
+      const para = c.valor == null ? 'igual ao balcão' : brl(c.valor);
+      itens.push(`<li class="muda"><i style="background:var(--info)"></i><div><b>Preço no cardápio digital: ${de} → ${para}</b><span>Cardápio digital, atendente do WhatsApp e pedido de entrega lançado à mão.</span></div></li>`);
+    }
+    if (!itens.length) return '<div class="ao-salvar"><h4>Ao salvar</h4><p>Nenhum preço mudou ainda.</p></div>';
+    itens.push('<li><i style="background:var(--ifood)"></i><div><b>iFood e 99</b><span>Não mudam: o preço deles muda em Delivery › Gestão do catálogo.</span></div></li>');
+    return `<div class="ao-salvar"><h4>Ao salvar</h4><ul>${itens.join('')}</ul><p>Vai só o preço que mudou, com o registro de quem mudou, de → para.</p></div>`;
+  }
+  function desenharFormCad() {
+    const e = form.tentou ? errosDoForm() : {};
+    const desligado = !podeValores() && form.modo !== 'novo';
+    const nErros = Object.keys(e).length;
+    const topo = form.modo === 'copia'
+      ? '<div class="aviso ok" style="margin:0"><p><b>Cópia criada com os dois preços.</b> Mude o que precisar e salve.</p></div>' : '';
+    const semValores = desligado ? '<div class="aviso info" style="margin:0"><p>Seu perfil não muda preço: pede "Ver valores em R$".</p></div>' : '';
+    const resumoErros = nErros ? `<div class="aviso crit" role="alert" style="margin:0"><p><b>Confira ${nErros === 1 ? 'o campo marcado' : `os ${nErros} campos marcados`}.</b></p></div>` : '';
+    const vars = form.variacoes.map((v, i) => `<div class="var-linha">
+        <div class="campo campo-nome"><label for="v-nome-${i}">Nome da variação</label><input id="v-nome-${i}" value="${esc(v.nome)}" data-v="${i}" data-vf="nome" ${e['vn' + i] ? `aria-invalid="true" aria-describedby="v-nome-${i}-erro"` : ''}>${e['vn' + i] ? `<span class="erro-campo" id="v-nome-${i}-erro">${e['vn' + i]}</span>` : ''}</div>
+        <div class="campo"><label for="v-balcao-${i}">Preço no balcão</label><input id="v-balcao-${i}" class="mono" inputmode="decimal" autocomplete="off" placeholder="0,00" value="${esc(v.balcao)}" data-v="${i}" data-vf="balcao" ${desligado ? 'disabled' : ''} ${e['vb' + i] ? `aria-invalid="true" aria-describedby="v-balcao-${i}-erro"` : ''}>${e['vb' + i] ? `<span class="erro-campo" id="v-balcao-${i}-erro">${e['vb' + i]}</span>` : ''}</div>
+        <div class="campo"><label for="v-cardapio-${i}">Preço no cardápio digital</label><input id="v-cardapio-${i}" class="mono" inputmode="decimal" autocomplete="off" placeholder="igual ao balcão" value="${esc(v.cardapio)}" data-v="${i}" data-vf="cardapio" ${desligado ? 'disabled' : ''} ${e['vc' + i] ? `aria-invalid="true" aria-describedby="v-cardapio-${i}-erro"` : ''}>${e['vc' + i] ? `<span class="erro-campo" id="v-cardapio-${i}-erro">${e['vc' + i]}</span>` : ''}</div>
+        <button type="button" class="bt peq" data-v-remover="${i}" aria-label="Remover a variação ${esc(v.nome || String(i + 1))}">Remover</button>
+      </div>`).join('');
+    $('#gaveta-corpo').innerHTML = `${topo}${semValores}${resumoErros}
+      <fieldset><legend>Identificação</legend>
+        <div class="duas">
+          <div class="campo"><label for="cad-nome">Nome</label><input id="cad-nome" value="${esc(form.nome)}" data-f="nome" autocomplete="off" ${e.nome ? 'aria-invalid="true" aria-describedby="cad-nome-erro"' : ''}>${e.nome ? `<span class="erro-campo" id="cad-nome-erro">${e.nome}</span>` : ''}</div>
+          <div class="campo"><label for="cad-cat">Categoria</label><select id="cad-cat" data-f="cat">${['Lanches', 'Bebidas', 'Porções'].map((c) => `<option ${c === form.cat ? 'selected' : ''}>${c}</option>`).join('')}</select></div>
+        </div>
+      </fieldset>
+      <fieldset><legend>Preço</legend>
+        <div class="duas">
+          ${campoPreco('cad-balcao', 'Preço no balcão (R$)', form.balcao, 'balcao', 'PDV, comanda e mesa, QR da mesa e totem.', e.balcao, desligado)}
+          ${campoPreco('cad-cardapio', 'Preço no cardápio digital (R$, opcional)', form.cardapio, 'cardapio', 'Em branco: o mesmo do balcão. Vale no cardápio digital, no atendente do WhatsApp e no pedido de entrega lançado à mão.', e.cardapio, desligado)}
+        </div>
+        ${campoPreco('cad-promo', 'Preço promocional "por" (R$, opcional)', form.promo, 'promo', 'Só no cardápio digital; menor que o preço do cardápio digital (em branco, o do balcão).', e.promo, desligado)}
+      </fieldset>
+      <fieldset role="group" aria-labelledby="var-rotulo"><legend id="var-rotulo">Variações (tamanho ou unidade)</legend>
+        ${form.variacoes.length ? vars : '<p class="sub" style="margin:0">Nenhuma variação. Ex.: 300 ml e 500 ml, cada uma com os dois preços.</p>'}
+        <div><button type="button" class="bt peq" id="v-mais" ${desligado ? 'disabled' : ''}>＋ variação</button></div>
+      </fieldset>
+      ${aoSalvarCad()}`;
+    $('#gaveta-rodape').innerHTML = '<button type="button" class="bt" data-fechar>Cancelar</button><button type="button" class="bt pri" id="cad-salvar">Salvar produto</button>';
+  }
+  function salvarCad() {
+    form.tentou = true;
+    const e = errosDoForm();
+    if (Object.keys(e).length) {
+      desenharFormCad();
+      const primeiro = $('#gaveta-corpo [aria-invalid="true"]'); if (primeiro) primeiro.focus();
+      return;
+    }
+    const pode = podeValores() || form.modo === 'novo';
+    const dados = { nome: form.nome.trim(), cat: form.cat };
+    if (pode) {
+      Object.assign(dados, { balcao: lerPreco(form.balcao).valor, cardapio: lerPreco(form.cardapio, true).valor, promo: lerPreco(form.promo, true).valor,
+        variacoes: form.variacoes.map((v) => ({ nome: v.nome.trim(), balcao: lerPreco(v.balcao).valor, cardapio: lerPreco(v.cardapio, true).valor })) });
+    }
+    if (form.modo === 'novo') {
+      const id = Math.max(...est.produtos.map((p) => p.id), 0) + 1;
+      est.produtos.push(Object.assign({ id, cod: String(400 + id), ifood: null, n99: null, pausa: false }, dados));
+    } else {
+      Object.assign(est.produtos.find((p) => p.id === form.id), dados);
+    }
+    const p = est.produtos.find((x) => x.nome === dados.nome) || dados;
+    fecharGaveta(); desenharCad(); desenharGestao();
+    toast(`Produto salvo. Balcão: ${brl(p.balcao)} · Cardápio digital: ${p.cardapio == null ? 'igual ao balcão' : brl(p.cardapio)}.`);
+  }
+  function duplicar(id) {
+    const o = est.produtos.find((p) => p.id === id);
+    const novo = JSON.parse(JSON.stringify(o));
+    novo.id = Math.max(...est.produtos.map((p) => p.id)) + 1; novo.nome = o.nome + ' (cópia)'; novo.cod = '';
+    est.produtos.push(novo);
+    desenharCad(); desenharGestao();
+    abrirCad('copia', novo);
+  }
+
+  // ---------- Gestão do catálogo ----------
+  function lapis(p, campo, rotulo, valor, vazioTexto) {
+    if (est.editando && est.editando.id === p.id && est.editando.campo === campo) return edicaoInline(p, campo, rotulo);
+    const mostra = valor == null ? `<span class="igual">${vazioTexto}</span>` : brl(valor);
+    if (!podeValores()) return `<span class="preco-ro">${valor == null ? `<span class="sub">${vazioTexto}</span>` : brl(valor)}</span>`;
+    return `<button type="button" class="preco-lapis" data-lapis="${campo}" data-id="${p.id}" ${p.id === 1 ? `data-medir="lapis-${campo}"` : ''}
+      aria-label="Mudar o ${rotulo} de ${esc(p.nome)} (${valor == null ? vazioTexto : brl(valor)})">${mostra} ✎</button>`;
+  }
+  function edicaoInline(p, campo, rotulo) {
+    const ed = est.editando; const id = `ed-${p.id}-${campo}`;
+    const r = campo === 'cardapio' ? lerPreco(ed.texto, true) : campo === 'balcao' ? lerPreco(ed.texto, false) : lerPreco(ed.texto, true);
+    const erro = ed.tentou ? r.erro : null;
+    let dica = '';
+    if (campo === 'cardapio') dica = `Em branco: o mesmo do balcão (${brl(p.balcao)}).`;
+    if (campo === 'balcao') dica = p.cardapio == null ? 'O cardápio digital está "igual ao balcão" e muda junto.' : `O cardápio digital fica em ${brl(p.cardapio)}.`;
+    if (campo === 'ifood' || campo === 'n99') dica = 'Em branco: o Regem não mexe.';
+    return `<div class="ed-inline"><label for="${id}">${rotulo[0].toUpperCase() + rotulo.slice(1)}</label>
+      <div class="lin"><input id="${id}" inputmode="decimal" autocomplete="off" placeholder="Ex.: 39,90" value="${esc(ed.texto)}" data-ed-input ${erro ? `aria-invalid="true" aria-describedby="${id}-erro"` : `aria-describedby="${id}-dica"`}>
+      <button type="button" class="bt peq pri" data-ed-salvar>Salvar</button><button type="button" class="bt peq" data-ed-cancelar>Cancelar</button></div>
+      ${erro ? `<span class="erro-campo" id="${id}-erro">${erro}</span>` : `<span class="dica" id="${id}-dica">${dica}</span>`}</div>`;
+  }
+  const ROTULO = { balcao: 'preço no balcão', cardapio: 'preço no cardápio digital', ifood: 'preço no iFood', n99: 'preço na 99' };
+  function desenharGestao() {
+    const alvo = $('#ges-lista');
+    if (est.gesEstado === 'carregando') { alvo.innerHTML = '<div class="tabela carregando" aria-busy="true" aria-label="Carregando os produtos"><div></div><div></div><div></div></div>'; return; }
+    if (est.gesEstado === 'erro') {
+      alvo.innerHTML = '<div class="aviso crit" role="alert"><p><b>Não foi possível carregar os produtos e preços.</b> Nada foi mudado.</p><p><button type="button" class="bt peq" data-ges-estado="lista">Tentar de novo</button></p></div>';
+      return;
+    }
+    const b = est.busca.trim().toLowerCase();
+    const lista = est.produtos.filter((p) => (!est.cat || p.cat === est.cat) && (!b || p.nome.toLowerCase().includes(b) || p.cod.includes(b)));
+    if (!lista.length) {
+      alvo.innerHTML = `<div class="tabela"><div class="vazio"><b>Nenhum produto com "${esc(est.busca)}".</b><p>Confira o nome ou o código PDV, ou limpe a busca.</p><p><button type="button" class="bt peq" id="ges-limpar">Limpar a busca</button></p></div></div>`;
+      return;
+    }
+    const cats = [...new Set(lista.map((p) => p.cat))];
+    const corpo = cats.map((c) => {
+      const ps = lista.filter((p) => p.cat === c);
+      return `<tr class="grupo-cat"><th colspan="5" scope="colgroup">${c} <span class="sub">${ps.length} ${ps.length === 1 ? 'produto' : 'produtos'}</span></th></tr>` + ps.map((p) => `<tr>
+        <td class="c-item" data-rot="Produto"><div class="nome">${esc(p.nome)}</div><div class="sub">código PDV ${esc(p.cod || '—')}${p.promo != null ? ` · promoção "por" ${brl(p.promo)} no cardápio` : ''}</div></td>
+        <td data-rot="Regem"><div class="canal-cel"><div class="dois-precos">
+          <div class="linha-preco"><span class="rot-preco">Balcão</span>${lapis(p, 'balcao', ROTULO.balcao, p.balcao, '')}</div>
+          <div class="linha-preco"><span class="rot-preco">Cardápio digital</span>${lapis(p, 'cardapio', ROTULO.cardapio, p.cardapio, 'igual ao balcão')}</div>
+        </div>
+        <button type="button" class="chip" data-pausa="${p.id}" aria-pressed="${p.pausa}" aria-label="${p.pausa ? 'Pausado' : 'No ar'} no Regem (balcão e cardápio digital): ${esc(p.nome)}"><span class="bol"></span>${p.pausa ? 'Pausado no Regem' : 'No ar no Regem'}</button></div></td>
+        <td data-rot="iFood"><div class="canal-cel">${lapis(p, 'ifood', ROTULO.ifood, p.ifood, 'sem preço')}</div></td>
+        <td data-rot="99"><div class="canal-cel">${lapis(p, 'n99', ROTULO.n99, p.n99, 'sem preço')}${p.n99 == null ? '<span class="sub">Exportar: vai o do balcão</span>' : ''}</div></td>
+        <td class="c-acoes" data-rot="Ações"><div class="linha-acoes"><button type="button" class="bt peq" data-ges-editar="${p.id}" ${p.id === 1 ? 'data-medir="gestao-editar"' : ''} aria-label="Editar ${esc(p.nome)}">Editar</button></div></td>
+      </tr>`).join('');
+    }).join('');
+    alvo.innerHTML = `${!podeValores() ? '<div class="aviso info"><p>Seu perfil não muda preço: pede "Ver valores em R$". A pausa continua com você.</p></div>' : ''}
+      <div class="tabela t-gestao"><table><caption class="sr">Produtos e preços de cada canal</caption>
+      <thead><tr><th scope="col">Produto</th>
+        <th scope="col"><span class="marca-canal"><i style="background:var(--gold)"></i>Regem</span><span class="sub">Balcão · Cardápio digital · pausa</span></th>
+        <th scope="col"><span class="marca-canal"><i style="background:var(--ifood)"></i>iFood</span><span class="sub">pelo Orzuni</span></th>
+        <th scope="col"><span class="marca-canal"><i style="background:var(--n99)"></i>99</span></th>
+        <th scope="col"><span class="sr">Ações</span></th></tr></thead>
+      <tbody>${corpo}</tbody></table></div>`;
+  }
+  function salvarInline() {
+    const ed = est.editando; const p = est.produtos.find((x) => x.id === ed.id);
+    const r = lerPreco(ed.texto, ed.campo !== 'balcao');
+    if (r.erro) { ed.tentou = true; desenharGestao(); const i = $('[data-ed-input]'); if (i) i.focus(); return; }
+    const antes = p[ed.campo];
+    p[ed.campo] = r.valor; est.editando = null;
+    desenharGestao(); desenharCad();
+    const fmt = (v) => (v == null ? (ed.campo === 'cardapio' ? 'igual ao balcão' : 'sem preço') : brl(v));
+    let extra = '';
+    if (ed.campo === 'balcao' && p.cardapio == null) extra = ' O cardápio digital, igual ao balcão, foi junto.';
+    toast(`${p.nome}: ${ROTULO[ed.campo]} ${fmt(antes)} → ${fmt(r.valor)}.${extra}`);
+  }
+
+  // A gaveta de editar da Gestão.
+  let fg = null;
+  function abrirGestao(id) {
+    const p = est.produtos.find((x) => x.id === id);
+    fg = { id, antes: JSON.parse(JSON.stringify(p)), balcao: paraCampo(p.balcao), cardapio: paraCampo(p.cardapio), ifood: paraCampo(p.ifood), n99: paraCampo(p.n99), pausa: p.pausa, tentou: false };
+    $('#gaveta-titulo').textContent = `Editar ${p.nome}`;
+    desenharFormGestao(); abrirGaveta();
+  }
+  function errosGestao() {
+    const e = {};
+    if (!podeValores()) return e;
+    const b = lerPreco(fg.balcao, false); if (b.erro) e.balcao = b.erro;
+    const c = lerPreco(fg.cardapio, true); if (c.erro) e.cardapio = c.erro;
+    for (const k of ['ifood', 'n99']) { const r = lerPreco(fg[k], true); if (r.erro) e[k] = r.erro.startsWith('Sairia') ? 'Informe o preço ou deixe em branco — em branco, o Regem não mexe.' : r.erro; }
+    return e;
+  }
+  function desenharFormGestao() {
+    const e = fg.tentou ? errosGestao() : {};
+    const des = !podeValores(); const a = fg.antes;
+    const b = lerPreco(fg.balcao, false); const c = lerPreco(fg.cardapio, true);
+    const itens = [];
+    if (!des) {
+      if (!b.erro && b.valor !== a.balcao) itens.push(`<li class="muda"><i style="background:var(--navy)"></i><div><b>Regem · balcão: ${brl(a.balcao)} → ${brl(b.valor)}</b><span>PDV, comanda e mesa, QR da mesa.</span></div></li>`,
+        `<li class="muda"><i style="background:var(--totem)"></i><div><b>Totem (GoGeM)</b><span>Publicado agora com ${brl(b.valor)} (o totem segue o balcão).</span></div></li>`);
+      const balcaoMudou = !b.erro && b.valor !== a.balcao;
+      if (!c.erro && (c.valor !== a.cardapio || (a.cardapio == null && c.valor == null && balcaoMudou))) {
+        const de = a.cardapio == null ? `igual ao balcão (${brl(a.balcao)})` : brl(a.cardapio);
+        const para = c.valor == null ? `igual ao balcão (${brl(b.erro ? a.balcao : b.valor)})` : brl(c.valor);
+        itens.push(`<li class="muda"><i style="background:var(--info)"></i><div><b>Regem · cardápio digital: ${de} → ${para}</b><span>Cardápio digital, atendente do WhatsApp e pedido de entrega lançado à mão.</span></div></li>`);
+      }
+      const ri = lerPreco(fg.ifood, true); if (!ri.erro && ri.valor !== a.ifood) itens.push(`<li class="muda"><i style="background:var(--ifood)"></i><div><b>iFood: ${a.ifood == null ? 'sem preço' : brl(a.ifood)} → ${ri.valor == null ? 'o Regem não mexe' : brl(ri.valor)}</b><span>Vai agora pelo Orzuni.</span></div></li>`);
+      const rn = lerPreco(fg.n99, true); if (!rn.erro && rn.valor !== a.n99) itens.push(`<li class="muda"><i style="background:var(--n99)"></i><div><b>99: ${a.n99 == null ? 'sem preço' : brl(a.n99)} → ${rn.valor == null ? 'sem preço próprio' : brl(rn.valor)}</b><span>${rn.valor == null ? 'No "Exportar catálogo", vai o do balcão.' : 'Vai à 99 na hora.'}</span></div></li>`);
+    }
+    if (fg.pausa !== a.pausa) itens.push(`<li class="muda"><i style="background:var(--warn)"></i><div><b>Regem: ${fg.pausa ? 'pausado' : 'de volta ao ar'}</b><span>No balcão e no cardápio digital (a pausa do Regem é uma só).</span></div></li>`);
+    const aoSalvar = itens.length ? `<div class="ao-salvar"><h4>Ao salvar</h4><ul>${itens.join('')}</ul></div>` : '<div class="ao-salvar"><h4>Ao salvar</h4><p>Nada mudou ainda.</p></div>';
+    const n = Object.keys(e).length;
+    $('#gaveta-corpo').innerHTML = `${n ? `<div class="aviso crit" role="alert" style="margin:0"><p><b>Confira ${n === 1 ? 'o campo marcado' : `os ${n} campos marcados`}.</b></p></div>` : ''}
+      <fieldset><legend>Preço em cada canal</legend>
+        ${des ? '<p class="sub" style="margin:0">Seu perfil não muda preço: pede "Ver valores em R$".</p>' : ''}
+        <div class="duas">
+          ${campoPreco('ep-balcao', 'Preço no balcão', fg.balcao, 'g-balcao', 'PDV, comanda e mesa, QR da mesa e totem.', e.balcao, des)}
+          ${campoPreco('ep-cardapio', 'Preço no cardápio digital', fg.cardapio, 'g-cardapio', 'Em branco: o mesmo do balcão.', e.cardapio, des)}
+          ${campoPreco('ep-ifood', 'Preço no iFood', fg.ifood, 'g-ifood', 'Vai ao iFood pelo Orzuni. Em branco: o Regem não mexe.', e.ifood, des)}
+          ${campoPreco('ep-99', 'Preço na 99', fg.n99, 'g-n99', 'Vai à 99 na hora. Em branco: no "Exportar catálogo", vai o do balcão.', e.n99, des)}
+        </div>
+        <p class="sub" style="margin:0">As variações têm os dois preços em Cadastros › Cardápio.</p>
+      </fieldset>
+      <fieldset><legend>Onde vende e pausa</legend>
+        <label class="marcar" for="ep-pausa"><input type="checkbox" id="ep-pausa" ${fg.pausa ? 'checked' : ''}> <span><b>Pausado no Regem</b><br><span class="sub">Balcão e cardápio digital juntos.</span></span></label>
+      </fieldset>
+      ${aoSalvar}`;
+    $('#gaveta-rodape').innerHTML = '<button type="button" class="bt" data-fechar>Cancelar</button><button type="button" class="bt pri" id="ges-salvar">Salvar</button>';
+  }
+  function salvarGestao() {
+    fg.tentou = true;
+    if (Object.keys(errosGestao()).length) { desenharFormGestao(); const i = $('#gaveta-corpo [aria-invalid="true"]'); if (i) i.focus(); return; }
+    const p = est.produtos.find((x) => x.id === fg.id);
+    if (podeValores()) Object.assign(p, { balcao: lerPreco(fg.balcao).valor, cardapio: lerPreco(fg.cardapio, true).valor, ifood: lerPreco(fg.ifood, true).valor, n99: lerPreco(fg.n99, true).valor });
+    p.pausa = fg.pausa;
+    fecharGaveta(); desenharGestao(); desenharCad();
+    toast(`${p.nome} salvo.`);
+  }
+
+  // ---------- No pedido: o pedido lançado à mão ----------
+  function desenharManual() {
+    const x = est.produtos.find((p) => p.id === 1);
+    const entrega = est.manual === 'entrega';
+    const preco = entrega ? doCardapio(x) : x.balcao;
+    const sm = est.produtos.find((p) => p.id === 2);
+    const precoSm = entrega ? doCardapio(sm) : sm.balcao;
+    const taxa = entrega ? 6 : 0;
+    const total = 2 * preco + precoSm + taxa;
+    $('#manual-conta').innerHTML = `
+      <div><span>2× X-Burguer <span class="sub">(${entrega ? (x.cardapio == null ? 'cardápio digital, igual ao balcão' : 'cardápio digital') : 'balcão'})</span></span><span class="num">${brl(2 * preco)}</span></div>
+      <div><span>1× Smash duplo <span class="sub">(${entrega ? 'cardápio digital' : 'balcão'})</span></span><span class="num">${brl(precoSm)}</span></div>
+      ${entrega ? `<div><span>Taxa de entrega</span><span class="num">${brl(taxa)}</span></div>` : ''}
+      <div class="total"><span>Total · ${entrega ? 'entrega' : 'retirada'}</span><span class="num">${brl(total)}</span></div>`;
+  }
+
+  // ---------- gaveta, pilha do Esc, toast ----------
+  let ultimoFoco = null;
+  function abrirGaveta() { ultimoFoco = document.activeElement; $('#fundo').hidden = false; $('#gaveta').hidden = false; const f = $('#gaveta-corpo input:not([disabled]), #gaveta-corpo select'); (f || $('#gaveta-fechar')).focus(); }
+  function fecharGaveta() { $('#fundo').hidden = true; $('#gaveta').hidden = true; form = null; fg = null; if (ultimoFoco && document.contains(ultimoFoco)) ultimoFoco.focus(); }
+  let tt = null;
+  function toast(msg) { const t = $('#toast'); t.textContent = msg; t.hidden = false; clearTimeout(tt); tt = setTimeout(() => { t.hidden = true; }, 4200); }
+
+  // ---------- eventos ----------
+  document.addEventListener('click', (ev) => {
+    const el = ev.target.closest('button, #fundo');
+    if (!el) return;
+    if (el.id === 'fundo') { fecharGaveta(); return; }
+    if (el.matches('.aba')) { mostrarAba(el.id.replace('aba-', '')); return; }
+    if (el.dataset.perfil) {
+      est.perfil = el.dataset.perfil; $$('[data-perfil]').forEach((b) => b.setAttribute('aria-pressed', String(b === el)));
+      est.editando = null; desenharCad(); desenharGestao(); if (form) desenharFormCad(); if (fg) desenharFormGestao(); return;
+    }
+    if (el.dataset.cadEstado) { est.cadEstado = el.dataset.cadEstado; $$('.prot [data-cad-estado]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.cadEstado === est.cadEstado))); desenharCad(); return; }
+    if (el.dataset.gesEstado) { est.gesEstado = el.dataset.gesEstado; $$('.prot [data-ges-estado]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.gesEstado === est.gesEstado))); desenharGestao(); return; }
+    if (el.id === 'cad-novo') { abrirCad('novo', null); return; }
+    if (el.dataset.cadEditar) { abrirCad('editar', est.produtos.find((p) => p.id === Number(el.dataset.cadEditar))); return; }
+    if (el.dataset.cadDuplicar) { duplicar(Number(el.dataset.cadDuplicar)); return; }
+    if (el.id === 'cad-salvar') { salvarCad(); return; }
+    if (el.id === 'v-mais') { form.variacoes.push({ nome: '', balcao: '', cardapio: '' }); desenharFormCad(); const i = $(`#v-nome-${form.variacoes.length - 1}`); if (i) i.focus(); return; }
+    if (el.dataset.vRemover) { form.variacoes.splice(Number(el.dataset.vRemover), 1); desenharFormCad(); return; }
+    if (el.dataset.lapis) {
+      const p = est.produtos.find((x) => x.id === Number(el.dataset.id));
+      est.editando = { id: p.id, campo: el.dataset.lapis, texto: paraCampo(p[el.dataset.lapis]), tentou: false };
+      desenharGestao(); const i = $('[data-ed-input]'); if (i) { i.focus(); i.select(); } return;
+    }
+    if (el.matches('[data-ed-salvar]')) { salvarInline(); return; }
+    if (el.matches('[data-ed-cancelar]')) { const id = est.editando && est.editando.id; const c = est.editando && est.editando.campo; est.editando = null; desenharGestao(); const b = $(`[data-lapis="${c}"][data-id="${id}"]`); if (b) b.focus(); return; }
+    if (el.dataset.pausa) {
+      const p = est.produtos.find((x) => x.id === Number(el.dataset.pausa)); p.pausa = !p.pausa; desenharGestao();
+      toast(`${p.nome}: ${p.pausa ? 'pausado' : 'de volta ao ar'} no Regem (balcão e cardápio digital).`);
+      const b = $(`[data-pausa="${p.id}"]`); if (b) b.focus(); return;
+    }
+    if (el.dataset.gesEditar) { abrirGestao(Number(el.dataset.gesEditar)); return; }
+    if (el.id === 'ges-salvar') { salvarGestao(); return; }
+    if (el.id === 'ges-limpar') { est.busca = ''; $('#ges-busca').value = ''; desenharGestao(); $('#ges-busca').focus(); return; }
+    if (el.dataset.manual) { est.manual = el.dataset.manual; $$('[data-manual]').forEach((b) => b.setAttribute('aria-pressed', String(b === el))); desenharManual(); return; }
+    if (el.id === 'gaveta-fechar' || el.matches('[data-fechar]')) { fecharGaveta(); }
+  });
+  document.addEventListener('input', (ev) => {
+    const t = ev.target;
+    if (t.id === 'ges-busca') { est.busca = t.value; desenharGestao(); return; }
+    if (t.matches('[data-ed-input]')) { est.editando.texto = t.value; return; }
+    if (form && t.dataset.f && !t.dataset.f.startsWith('g-')) { form[t.dataset.f] = t.value; if (t.dataset.f !== 'nome' && t.dataset.f !== 'cat') atualizarAoSalvarCad(); return; }
+    if (form && t.dataset.v) { form.variacoes[Number(t.dataset.v)][t.dataset.vf] = t.value; return; }
+    if (fg && t.dataset.f && t.dataset.f.startsWith('g-')) { fg[t.dataset.f.slice(2)] = t.value; atualizarAoSalvarGestao(); }
+  });
+  document.addEventListener('change', (ev) => {
+    const t = ev.target;
+    if (t.id === 'ges-cat') { est.cat = t.value; desenharGestao(); return; }
+    if (form && t.id === 'cad-cat') { form.cat = t.value; return; }
+    if (fg && t.id === 'ep-pausa') { fg.pausa = t.checked; atualizarAoSalvarGestao(); }
+  });
+  // O "Ao salvar" acompanha a digitação: em Cadastros só a caixa dele muda; na Gestão, a gaveta se refaz e o cursor volta ao lugar.
+  function atualizarAoSalvarCad() { const box = $('#gaveta-corpo .ao-salvar'); if (!box || form.modo === 'novo') return; const tmp = document.createElement('div'); tmp.innerHTML = aoSalvarCad(); box.replaceWith(tmp.firstElementChild); }
+  function atualizarAoSalvarGestao() {
+    const box = $('#gaveta-corpo .ao-salvar'); if (!box) return;
+    const foco = document.activeElement && document.activeElement.id; const pos = document.activeElement && document.activeElement.selectionStart;
+    desenharFormGestao();
+    if (foco) { const i = document.getElementById(foco); if (i) { i.focus(); try { if (pos != null) i.setSelectionRange(pos, pos); } catch (_) { /* checkbox */ } } }
+  }
+  document.addEventListener('keydown', (ev) => {
+    if (ev.key === 'Escape') {
+      // Esc fecha só o de cima: a edição no lugar, senão a gaveta.
+      if (est.editando && !$('#painel-gestao').hidden && document.activeElement && document.activeElement.matches('[data-ed-input]')) { $('[data-ed-cancelar]').click(); return; }
+      if (!$('#gaveta').hidden) { fecharGaveta(); return; }
+      if (est.editando) { $('[data-ed-cancelar]') && $('[data-ed-cancelar]').click(); }
+      return;
+    }
+    if (ev.key === 'Enter' && ev.target.matches('[data-ed-input]')) { ev.preventDefault(); salvarInline(); return; }
+    if ((ev.key === 'ArrowRight' || ev.key === 'ArrowLeft') && ev.target.matches('.aba')) {
+      const i = ABAS.indexOf(ev.target.id.replace('aba-', '')); const n = (i + (ev.key === 'ArrowRight' ? 1 : ABAS.length - 1)) % ABAS.length;
+      mostrarAba(ABAS[n]); $('#aba-' + ABAS[n]).focus();
+    }
+  });
+
+  desenharAchei(); desenharCad(); desenharGestao(); desenharManual(); mostrarAba('achei');
+})();
+</script>
+</body>
+</html>
