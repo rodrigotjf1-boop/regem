@@ -3447,6 +3447,9 @@ export class DeliveryService {
           totalGeral: valorInformado(ped.valorPagoCliente ?? ped.total) ?? undefined,
         },
         ped.comandaId ?? null,
+        // O papel do caixa do delivery (pedido do dono, 22/12/2026): a lista de "Onde cada documento sai" vem antes do perfil e do
+        // PC; sem ela, como sempre.
+        { documento: 'caixa_delivery' },
       );
     } catch (e: any) {
       this.logger.warn(`pedido ${ped.id}: o comprovante do cancelamento não saiu (${e?.message ?? e})`);

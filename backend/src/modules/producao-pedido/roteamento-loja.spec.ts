@@ -111,7 +111,7 @@ descrever('roteamento da impressão por loja (Postgres com todas as migrations)'
     if (!pool) return;
     await q(`delete from edge_comando where tenant_id=$1`, [T]);
     await q(`delete from edge_status where tenant_id=$1`, [T]);
-    for (const t of ['impressao_job', 'producao_pedido_item', 'producao_pedido', 'comanda', 'produto_destino_producao',
+    for (const t of ['impressao_job', 'delivery_config', 'producao_pedido_item', 'producao_pedido', 'comanda', 'produto_destino_producao',
       'setor_destino_producao', 'produto', 'equipamento', 'setor', 'unidade'])
       await q(`delete from ${t} where tenant_id=$1`, [T]);
     await q(`delete from empresa where id=$1`, [T]);
@@ -208,6 +208,43 @@ descrever('roteamento da impressão por loja (Postgres com todas as migrations)'
       });
       expect(onde).toBe('local');
       expect((await q(`select 1 from impressao_job where tenant_id=$1 and conteudo='ETIQUETA A'`, [T])).rowCount).toBe(1);
+    });
+
+    // Pedido do dono (22/12/2026): o PC do caixa passou a usar a nuvem e o comprovante do fechamento não saiu — a nuvem
+    // respondia "sai pelo servidor" e nada descia (a venda desce e é refeita lá; o papel do caixa, não). Agora o papel do
+    // caixa vai por COMANDO ao servidor da loja de cada impressora; a impressora de loja sem servidor, na fila da nuvem.
+    it('papel do caixa feito na nuvem: por COMANDO ao servidor da loja da impressora; a de loja sem servidor, na fila da nuvem', async () => {
+      await q(`delete from edge_comando where tenant_id=$1`, [T]);
+      // Loja B (servidor vivo): a de cupom da loja B, pelo servidor B — nada na fila da nuvem.
+      const r: any = await svc.imprimirTextoNoCaixa(T, B, null, ['@CB ACERTO DE TESTE B']);
+      expect(r).toEqual({ enfileirados: 1, aviso: null });
+      expect((await q(`select comando, equipamento_id, dados from edge_comando where tenant_id=$1`, [T])).rows).toEqual([
+        { comando: 'imprimir', equipamento_id: SRV_B, dados: expect.objectContaining({ equipamentoId: CUPOM_B, via: 'caixa', conteudo: expect.stringContaining('ACERTO DE TESTE B') }) },
+      ]);
+      expect((await q(`select 1 from impressao_job where tenant_id=$1 and conteudo like '%ACERTO DE TESTE B%'`, [T])).rowCount).toBe(0);
+
+      // Loja A (sem servidor): na fila da nuvem, como sempre.
+      await q(`delete from edge_comando where tenant_id=$1`, [T]);
+      expect((await svc.imprimirTextoNoCaixa(T, A, null, ['@CB ACERTO DE TESTE A'])).enfileirados).toBe(1);
+      expect((await q(`select equipamento_id from impressao_job where tenant_id=$1 and conteudo like '%ACERTO DE TESTE A%'`, [T])).rows).toEqual([
+        { equipamento_id: CUPOM_A },
+      ]);
+      expect((await q(`select 1 from edge_comando where tenant_id=$1`, [T])).rowCount).toBe(0);
+
+      // O caixa do delivery (da empresa, sem loja) com o "Caixa do delivery" nas duas: uma por comando, a outra na fila (com as vias).
+      await q(`insert into delivery_config (tenant_id, impressao_regras) values ($1,$2::jsonb)`, [
+        T,
+        JSON.stringify({ caixa_delivery: { impressoras: [{ id: CUPOM_A, vias: 2 }, { id: CUPOM_B, vias: 1 }] } }),
+      ]);
+      const f: any = await svc.imprimirCupomCaixa(T, null, null, 'fechamento', { operador: 'Operador de teste' }, null, { documento: 'caixa_delivery' });
+      expect(f).toMatchObject({ enfileirados: 2, peloServidorDaLoja: 1, impressoras: ['Cupom A', 'Cupom B'] });
+      expect((await q(`select equipamento_id, dados->>'equipamentoId' as impressora from edge_comando where tenant_id=$1`, [T])).rows).toEqual([
+        { equipamento_id: SRV_B, impressora: CUPOM_B },
+      ]);
+      expect((await q(`select equipamento_id, vias from impressao_job where tenant_id=$1 and via='caixa' and vias is not null`, [T])).rows).toEqual([
+        { equipamento_id: CUPOM_A, vias: 2 },
+      ]);
+      await q(`delete from delivery_config where tenant_id=$1`, [T]);
     });
 
     it('venda feita na nuvem: cria o pedido de produção, mas NÃO grava vias (o servidor local gera as dele)', async () => {

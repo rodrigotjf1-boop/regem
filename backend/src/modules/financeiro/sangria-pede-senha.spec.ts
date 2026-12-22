@@ -144,6 +144,49 @@ descrever('sangria que pede a senha de quem libera (Postgres real)', () => {
     expect(papel.join('\n')).not.toMatch(/Motivo|Terminal|Turno|Autorizado/);
   });
 
+  // Pedido do dono (22/12/2026): "via que cancela no pdv delivery e de fechamento no pdv delivery saia no pdv atendimento 1".
+  // O caixa do delivery (um para a empresa, sem loja) sai na impressora escolhida em Onde cada documento sai › "Caixa do
+  // delivery" — também quando o PC que pede tem impressora própria. E o fechamento que não imprime avisa (era `catch {}` mudo).
+  it('caixa do delivery: sangria, suprimento e fechamento saem na impressora escolhida; o fechamento sem papel avisa e fecha', async () => {
+    const l = await loja();
+    const escolhida = await um(
+      `insert into equipamento (tenant_id, unidade_id, tipo, nome, token, ativo, conexao, host, porta, faz_cupom)
+       values ($1,$2,'impressora','PDV atendimento',$3,true,'rede','10.0.0.31',9100,true) returning id`,
+      [l.t, l.u, 'tok-' + randomUUID()],
+    );
+    await q(`insert into delivery_config (tenant_id, impressao_regras) values ($1,$2::jsonb)`, [
+      l.t,
+      JSON.stringify({ caixa_delivery: { impressoras: [{ id: escolhida, vias: 1 }] } }),
+    ]);
+    const abrir = () =>
+      q(`insert into caixa_sessao (tenant_id, unidade_id, terminal_id, origem, status, valor_abertura, aberta_por_id, turno_numero) values ($1,null,null,'delivery','aberta',100,$2,1)`, [
+        l.t, l.presidente,
+      ]);
+    await abrir();
+    const ondeSaiu = async () =>
+      (await q(`select equipamento_id as eq from impressao_job where tenant_id = $1 and via = 'caixa' order by criado_em, id`, [l.t])).map((j: any) => j.eq);
+    for (const tipo of ['sangria', 'suprimento'] as const) {
+      const r: any = await fin.movimentarCaixa(l.t, l.presidente, 'presidente', { tipo, valor: 10, descricao: 'teste', origem: 'delivery', terminalId: l.pdv });
+      expect(r.comprovante).toMatchObject({ enfileirados: 1, aviso: null });
+    }
+    const f: any = await fin.fecharSessao(l.t, l.presidente, 'presidente', { origem: 'delivery', terminalId: l.pdv, valoresInformados: { dinheiro: 100 } });
+    expect(f.comprovante).toMatchObject({ enfileirados: 1, aviso: null });
+    expect(await ondeSaiu()).toEqual([escolhida, escolhida, escolhida]);
+
+    // O caixa do BALCÃO não usa a escolha do delivery: a impressora do PC, como sempre.
+    await q(`delete from impressao_job where tenant_id = $1`, [l.t]);
+    expect((await sangria(l, l.presidente, 'presidente')).comprovante.enfileirados).toBe(1);
+    expect(await ondeSaiu()).toEqual([l.imp]);
+
+    // Sem nenhuma impressora em uso: o turno fecha e a resposta diz que o papel não saiu (a tela avisa).
+    await abrir();
+    await q(`update equipamento set ativo = false where tenant_id = $1 and tipo = 'impressora'`, [l.t]);
+    const sem: any = await fin.fecharSessao(l.t, l.presidente, 'presidente', { origem: 'delivery', valoresInformados: { dinheiro: 100 } });
+    expect(sem.comprovante.enfileirados).toBe(0);
+    expect(sem.comprovante.aviso).toBeTruthy();
+    expect((await q(`select count(*)::int as n from caixa_sessao where tenant_id = $1 and origem = 'delivery' and status = 'aberta'`, [l.t]))[0].n).toBe(0);
+  });
+
   it('o papel que não sai não desfaz a sangria, e a resposta avisa', async () => {
     const l = await loja();
     await q(`update equipamento set ativo = false where tenant_id = $1 and tipo = 'impressora'`, [l.t]);

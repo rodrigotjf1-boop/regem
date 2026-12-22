@@ -300,6 +300,33 @@ try {
     });
   }
 
+  // Onde cada documento sai (22/12/2026, o "Caixa do delivery"): a tela lê, mostra e grava cada documento pela lista DOCUMENTOS
+  // da página — o documento que o servidor conhece e a lista esquece nunca aparece para escolher (nem volta da gravação).
+  const docsDe = (texto, re, onde) => {
+    const m = texto.match(re);
+    assert.ok(m, `não achei a lista de documentos em ${onde}`);
+    return [...m[1].matchAll(/'([a-z_]+)'/g)].map((x) => x[1]).sort();
+  };
+  const pagina = readFileSync(join(src, 'app', 'impressao', 'page.tsx'), 'utf8');
+  const componente = readFileSync(join(src, 'components', 'impressao', 'onde-cada-documento.tsx'), 'utf8');
+  const daPagina = docsDe(pagina, /const DOCUMENTOS = \[([^\]]*)\] as const;/, 'app/impressao/page.tsx');
+  caso('Onde cada documento sai: a página e o componente têm os mesmos documentos, com o "Caixa do delivery"', () => {
+    assert.deepEqual(docsDe(componente, /export type Documento = ([^;]*);/, 'onde-cada-documento.tsx'), daPagina);
+    assert.ok(daPagina.includes('caixa_delivery'));
+    assert.match(componente, /id: 'caixa_delivery',\s*rotulo: 'Caixa do delivery',/);
+  });
+  let regrasDoServidor = null;
+  try {
+    regrasDoServidor = readFileSync(join(aqui, '..', '..', 'backend', 'src', 'common', 'regras-impressao.ts'), 'utf8');
+  } catch {
+    // Imagem só do frontend (Docker): o arquivo do servidor não está aqui; o CI (repositório inteiro) confere.
+  }
+  if (regrasDoServidor) {
+    caso('Onde cada documento sai: a tela tem todos os documentos do servidor (`DocumentoImpressao`), nem mais nem menos', () => {
+      assert.deepEqual(docsDe(regrasDoServidor, /export type DocumentoImpressao = ([^;]*);/, 'regras-impressao.ts'), daPagina);
+    });
+  }
+
   console.log(`\ncheck:impressao-telas — ${n} casos, tudo certo`);
 } finally {
   rmSync(tmp, { recursive: true, force: true });

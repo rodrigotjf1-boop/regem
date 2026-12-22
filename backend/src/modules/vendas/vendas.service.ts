@@ -1905,8 +1905,16 @@ export class VendasService {
       });
     }
 
-    // Cupom (via do cliente) — sem terminal → a regra do balcão (as impressoras da lista); sem
-    // regra, a impressora de cupom (faz_cupom) da unidade/rede.
+    // Cupom (via do cliente) com o TERMINAL que vendeu (pedido do dono, 22/12/2026: o PDV 2 passou a vender pela nuvem e a via
+    // saía em todas as impressoras de cupom — nas estações —, não na do PDV 2, a USB do servidor). A venda grava o PDV em
+    // `origem_equipamento_id` (o mesmo id nos dois bancos); aqui ele volta a valer como na venda feita no servidor (`vendaBalcao`):
+    // a regra do balcão com "a impressora do PDV que vendeu" e, sem regra, a impressora deste terminal. A conta da MESA segue o
+    // fechamento da mesa no servidor: sem o terminal direto, e "a impressora do PDV" é a do caixa (o ponto de salão que abriu a
+    // mesa vale pelo PDV principal dele, `terminalCaixa`). Sem terminal gravado (venda antiga) ou terminal que não é PDV (totem),
+    // como antes: as de cupom.
+    const origem = c.origemEquipamentoId ?? null;
+    const terminal = c.mesaId ? null : origem;
+    const terminalDoPdv = c.mesaId ? await this.terminalCaixa(tenantId, origem) : origem;
     const cupom = await this.imprimirViaCliente(
       tenantId,
       comandaId,
@@ -1920,10 +1928,10 @@ export class VendasService {
         total: Number(c.total),
         forma: c.forma ?? null,
       },
+      terminal,
       null,
       null,
-      null,
-      { documento: 'balcao' },
+      { documento: 'balcao', terminalDoPdv },
     );
 
     // Vias de PRODUÇÃO (cozinha/setores) — best-effort, não derruba o cupom.

@@ -43,7 +43,7 @@ descrever('onde cada documento sai (regras por documento)', () => {
     if (edgeAntes === undefined) delete process.env.EDGE_MODE;
     else process.env.EDGE_MODE = edgeAntes;
     if (empresas.length) {
-      for (const t of ['impressao_job', 'comanda_item', 'comanda', 'delivery_config', 'equipamento', 'unidade'])
+      for (const t of ['impressao_job', 'comanda_item', 'comanda', 'mesa', 'delivery_config', 'equipamento', 'unidade'])
         await pool.query(`delete from ${t} where tenant_id = any($1::uuid[])`, [empresas]).catch(() => undefined);
       await pool.query('delete from empresa where id = any($1::uuid[])', [empresas]).catch(() => undefined);
     }
@@ -82,6 +82,16 @@ descrever('onde cada documento sai (regras por documento)', () => {
       .map((j: any) => (j.vias ? `${j.nome} ×${j.vias}` : j.nome))
       .sort(porNome);
   const limpar = (l: Loja) => q(`delete from impressao_job where tenant_id = $1`, [l.t]);
+  // Só a via do cliente (a materialização no servidor também refaz a produção da venda).
+  const saiuNoCaixa = async (comanda: string) =>
+    (await q(`select e.nome, j.vias from impressao_job j join equipamento e on e.id = j.equipamento_id where j.comanda_id = $1 and j.via = 'cliente'`, [comanda]))
+      .map((j: any) => (j.vias ? `${j.nome} ×${j.vias}` : j.nome))
+      .sort(porNome);
+  // O papel do caixa (fechamento, sangria, suprimento, cancelamento, acerto): sem venda ligada.
+  const papelDoCaixa = async (l: Loja) =>
+    (await q(`select e.nome, j.vias from impressao_job j join equipamento e on e.id = j.equipamento_id where j.tenant_id = $1 and j.via = 'caixa'`, [l.t]))
+      .map((j: any) => (j.vias ? `${j.nome} ×${j.vias}` : j.nome))
+      .sort(porNome);
 
   it('sem regra, a via do delivery sai em todas as de cupom, como hoje (decisão 1A)', async () => {
     const l = await loja();
@@ -582,5 +592,74 @@ descrever('onde cada documento sai (regras por documento)', () => {
     await delivery.setConfig(l.t, l.u, { impressaoRegras: { delivery: { impressoras: [{ id: l.imp.usbDelivery }] } } }); // loja
     await vendas.materializarCupomCaixa(l.t, l.comanda, null, 'delivery');
     expect(await saiu(l.comanda)).toEqual(['Caixa delivery ×1']);
+  });
+
+  // Pedido do dono (22/12/2026): o PDV 2 passou a vender pela nuvem e a via saía em TODAS as de cupom (nas estações de
+  // impressão), não na impressora do PDV 2 (a USB do servidor). A venda desce com o terminal (`origem_equipamento_id`) e o
+  // servidor da loja refaz a via com ele, como na venda feita nele mesmo.
+  it('venda feita na nuvem e refeita no servidor da loja: a via sai na impressora do PDV que vendeu', async () => {
+    const l = await loja();
+    await q(`update comanda set origem_equipamento_id = $2 where id = $1`, [l.comanda, l.pdv1]);
+    const r: any = await vendas.materializarImpressaoLocal(l.t, l.comanda);
+    expect(r.enfileirados).toBeGreaterThanOrEqual(1);
+    expect(await saiuNoCaixa(l.comanda)).toEqual(['Caixa Regem']); // antes: as 4 de cupom
+    // Com a regra do balcão: "a impressora do PDV que vendeu" é a do PDV1, mais a lista.
+    await limpar(l);
+    await regras(l, { balcao: { pdv: true, pdvVias: 1, impressoras: [{ id: l.imp.usbDelivery, vias: 1 }] } });
+    await vendas.materializarImpressaoLocal(l.t, l.comanda);
+    expect(await saiuNoCaixa(l.comanda)).toEqual(['Caixa delivery ×1', 'Caixa Regem ×1']);
+    // Venda antiga, sem o terminal gravado: como antes — a regra sem o PDV; sem regra, as de cupom.
+    await limpar(l);
+    await q(`update comanda set origem_equipamento_id = null where id = $1`, [l.comanda]);
+    await vendas.materializarImpressaoLocal(l.t, l.comanda);
+    expect(await saiuNoCaixa(l.comanda)).toEqual(['Caixa delivery ×1']);
+    await limpar(l);
+    await regras(l, { balcao: null });
+    await vendas.materializarImpressaoLocal(l.t, l.comanda);
+    expect((await saiuNoCaixa(l.comanda)).length).toBe(4);
+  });
+
+  it('conta de mesa refeita no servidor da loja: como o fechamento da mesa — "a impressora do PDV" é a do caixa do ponto de salão', async () => {
+    const l = await loja();
+    const salao = await um(
+      `insert into equipamento (tenant_id, unidade_id, tipo, nome, token, pdv_main_id) values ($1, $2, 'salao', 'Salão', $3, $4) returning id`,
+      [l.t, l.u, `tok-${randomUUID()}`, l.pdv1],
+    );
+    const mesa = await um(`insert into mesa (tenant_id, unidade_id, numero) values ($1, $2, '7') returning id`, [l.t, l.u]);
+    await q(`update comanda set mesa_id = $2, origem_equipamento_id = $3 where id = $1`, [l.comanda, mesa, salao]);
+    await vendas.materializarImpressaoLocal(l.t, l.comanda);
+    expect((await saiuNoCaixa(l.comanda)).length).toBe(4); // sem regra: as de cupom, como o fechamento da mesa no servidor
+    await limpar(l);
+    await regras(l, { balcao: { pdv: true } });
+    await vendas.materializarImpressaoLocal(l.t, l.comanda);
+    expect(await saiuNoCaixa(l.comanda)).toEqual(['Caixa Regem ×1']); // o PDV1, caixa principal do ponto de salão
+  });
+
+  // Pedido do dono (22/12/2026): "via que cancela no pdv delivery e de fechamento no pdv delivery saia no pdv atendimento 1".
+  it('papel do caixa do delivery: com o "Caixa do delivery" escolhido, só nele (vence o perfil e o PC); sem escolha, como sempre', async () => {
+    const l = await loja();
+    const fechamento = (opcoes: any = { documento: 'caixa_delivery' }) =>
+      producao.imprimirCupomCaixa(l.t, l.u, l.pdvDelivery, 'fechamento', { operador: 'Operador de teste' }, null, opcoes) as Promise<any>;
+    // Sem escolha: a impressora do PC que pediu (o perfil do fechamento sem impressoras), como sempre.
+    expect((await fechamento()).enfileirados).toBe(1);
+    expect(await papelDoCaixa(l)).toEqual(['Caixa delivery']);
+    await limpar(l);
+    // Escolhida a do PDV de atendimento (com 2 vias): só nela, mesmo pedido do PC do delivery e com o perfil marcado.
+    await regras(l, { caixa_delivery: { impressoras: [{ id: l.imp.servidor, vias: 2 }] } });
+    await delivery.setConfig(l.t, null, { cupomPerfis: { fechamento: { impressoras: [l.imp.antiga] } } });
+    expect((await fechamento()).enfileirados).toBe(1);
+    expect(await papelDoCaixa(l)).toEqual(['Caixa Regem ×2']);
+    await limpar(l);
+    await producao.imprimirTextoNoCaixa(l.t, l.u, l.pdvDelivery, ['ACERTO DE TESTE'], { documento: 'caixa_delivery' });
+    expect(await papelDoCaixa(l)).toEqual(['Caixa Regem ×2']);
+    // O caixa do balcão (sem o documento) não usa a regra do delivery: o perfil marcado, como sempre.
+    await limpar(l);
+    await fechamento({});
+    expect(await papelDoCaixa(l)).toEqual(['Caixa deliv']);
+    // A escolhida saiu de uso: o caminho de sempre (o perfil).
+    await limpar(l);
+    await q(`update equipamento set ativo = false where id = $1`, [l.imp.servidor]);
+    await fechamento();
+    expect(await papelDoCaixa(l)).toEqual(['Caixa deliv']);
   });
 });

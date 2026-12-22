@@ -1,4 +1,4 @@
-import { alvosDoDocumento, normalizarRegras, VIAS_MAX } from './regras-impressao';
+import { alvosDoDocumento, conferirRegras, normalizarRegras, VIAS_MAX } from './regras-impressao';
 
 // Onde cada documento sai (mig 327) — a parte sem banco: o formato guardado e para onde vai cada
 // documento. `null` = sem regra (o caminho de sempre, decisão 1A).
@@ -71,5 +71,32 @@ describe('alvosDoDocumento', () => {
     expect(alvosDoDocumento(r, 'delivery', null)).toEqual([{ id: A, vias: 1 }]);
     expect(alvosDoDocumento(r, 'entregador', null)).toEqual([{ id: A, vias: 1 }]);
     expect(normalizarRegras({ retirada: {} })).toEqual({ retirada: { mesmasDoDelivery: true, impressoras: [] } });
+  });
+
+  // Pedido do dono (22/12/2026): o papel do caixa do delivery (cancelamento, fechamento, sangria, suprimento, acerto do
+  // entregador) numa impressora escolhida. Sem escolha, nada muda: `null` = o caminho de sempre (perfil, PC que pediu, cupom).
+  it('caixa do delivery: a lista dele, sem herdar a do delivery; sem regra ou vazia = null', () => {
+    const delivery = { impressoras: [{ id: A, vias: 1 }] };
+    expect(alvosDoDocumento({}, 'caixa_delivery', null)).toBeNull();
+    expect(alvosDoDocumento(normalizarRegras({ delivery }), 'caixa_delivery', null)).toBeNull();
+    expect(alvosDoDocumento(normalizarRegras({ delivery, caixa_delivery: {} }), 'caixa_delivery', null)).toBeNull();
+    const r = normalizarRegras({ delivery, caixa_delivery: { impressoras: [{ id: B, vias: 2 }, { id: B, vias: 1 }] } });
+    expect(r.caixa_delivery).toEqual({ impressoras: [{ id: B, vias: 3 }] });
+    expect(alvosDoDocumento(r, 'caixa_delivery', PDV)).toEqual([{ id: B, vias: 3 }]); // o PDV não entra
+    // A regra do caixa não mexe nos outros documentos.
+    expect(alvosDoDocumento(r, 'delivery', null)).toEqual([{ id: A, vias: 1 }]);
+    expect(alvosDoDocumento(r, 'entregador', null)).toEqual([{ id: A, vias: 1 }]);
+    expect(alvosDoDocumento(r, 'balcao', PDV)).toBeNull();
+    expect(normalizarRegras({ caixa_delivery: 'x' })).toEqual({});
+  });
+});
+
+describe('conferirRegras', () => {
+  it('confere também as impressoras do caixa do delivery (desta empresa, em uso)', async () => {
+    const consultas: unknown[] = [];
+    const db = { execute: async (q: unknown) => (consultas.push(q), { rows: [{ id: B, nome: 'Caixa', tipo: 'impressora', ativo: false }] }) };
+    await expect(conferirRegras(db, 'empresa', { caixa_delivery: { impressoras: [{ id: B }] } })).rejects.toThrow(/fora de uso/);
+    expect(consultas).toHaveLength(1);
+    await expect(conferirRegras(db, 'empresa', { caixa_delivery: { impressoras: [{ id: 'lixo' }] } })).rejects.toThrow('Impressora inválida.');
   });
 });

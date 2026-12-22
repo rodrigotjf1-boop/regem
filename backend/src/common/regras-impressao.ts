@@ -16,16 +16,22 @@ import { sql } from 'drizzle-orm';
 //                 Pedido do dono (20/10/2026): "direcionar a impressão desse à parte e não tratar
 //                 somente como delivery".
 //  • entregador — comanda do entregador: as mesmas do delivery (padrão, decisão 2A) ou a sua lista.
+//  • caixa_delivery — o papel do CAIXA DO DELIVERY: o comprovante do cancelamento de pedido, o fechamento do turno, a sangria
+//                 e o suprimento do caixa do delivery, e o acerto do entregador. Pedido do dono (22/12/2026): "via que cancela no
+//                 pdv delivery e de fechamento no pdv delivery saia no pdv atendimento 1". O caixa do delivery não tem terminal
+//                 (é da empresa) e os perfis do comprovante valem também para o balcão — por isso um documento próprio. Sem a
+//                 lista, o caminho de sempre (as impressoras do perfil → a do PC que pediu → as de cupom), nunca "não imprime".
 //
 // A reimpressão NÃO passa por aqui: sai num lugar só (ERR-247).
 
-export type DocumentoImpressao = 'balcao' | 'delivery' | 'retirada' | 'entregador';
+export type DocumentoImpressao = 'balcao' | 'delivery' | 'retirada' | 'entregador' | 'caixa_delivery';
 export type AlvoDaRegra = { id: string; vias: number };
 export type RegrasDeImpressao = {
   balcao?: { pdv: boolean; pdvVias: number; impressoras: AlvoDaRegra[] };
   delivery?: { impressoras: AlvoDaRegra[] };
   retirada?: { mesmasDoDelivery: boolean; impressoras: AlvoDaRegra[] };
   entregador?: { mesmasDoDelivery: boolean; impressoras: AlvoDaRegra[] };
+  caixa_delivery?: { impressoras: AlvoDaRegra[] };
 };
 
 export const VIAS_MAX = 5;
@@ -61,6 +67,8 @@ export function normalizarRegras(bruto: unknown): RegrasDeImpressao {
   if (ret) saida.retirada = { mesmasDoDelivery: ret.mesmasDoDelivery !== false, impressoras: lista(ret.impressoras) };
   const e = objeto(r.entregador);
   if (e) saida.entregador = { mesmasDoDelivery: e.mesmasDoDelivery !== false, impressoras: lista(e.impressoras) };
+  const cx = objeto(r.caixa_delivery);
+  if (cx) saida.caixa_delivery = { impressoras: lista(cx.impressoras) };
   return saida;
 }
 
@@ -77,6 +85,7 @@ export async function conferirRegras(db: any, tenantId: string, bruto: unknown):
         ...(regras.delivery?.impressoras ?? []),
         ...(regras.retirada?.impressoras ?? []),
         ...(regras.entregador?.impressoras ?? []),
+        ...(regras.caixa_delivery?.impressoras ?? []),
       ].map((a) => a.id),
     ),
   ];
@@ -115,6 +124,8 @@ export function alvosDoDocumento(regras: RegrasDeImpressao, documento: Documento
     return e.impressoras.length ? e.impressoras : null;
   }
   if (documento === 'delivery') return regras.delivery?.impressoras.length ? regras.delivery.impressoras : null;
+  // O caixa do delivery tem a lista dele, sem herdar a do delivery: a via do pedido e o papel do caixa saem em lugares diferentes.
+  if (documento === 'caixa_delivery') return regras.caixa_delivery?.impressoras.length ? regras.caixa_delivery.impressoras : null;
   const b = regras.balcao;
   if (!b) return null;
   const todos = lista([...(b.pdv && impressoraDoPdv ? [{ id: impressoraDoPdv, vias: b.pdvVias }] : []), ...b.impressoras]);

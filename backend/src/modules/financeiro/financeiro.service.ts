@@ -1892,15 +1892,24 @@ export class FinanceiroService {
     let comprovante: { enfileirados: number; aviso: string | null };
     try {
       const { operador, terminal } = await this.dadosOperadorTerminal(atorId, dto.terminalId);
-      comprovante = await this.producao.imprimirCupomCaixa(tenantId, s.unidadeId, dto.terminalId ?? null, dto.tipo, {
-        tipoMovimento: dto.tipo === 'sangria' ? 'SANGRIA' : 'SUPRIMENTO',
-        valorMovimento: Number(dto.valor),
-        motivo: dto.descricao,
-        operador,
-        terminal,
-        turno: (s as any).turnoNumero,
-        autorizadoPor: liberou?.nome,
-      });
+      comprovante = await this.producao.imprimirCupomCaixa(
+        tenantId,
+        s.unidadeId,
+        dto.terminalId ?? null,
+        dto.tipo,
+        {
+          tipoMovimento: dto.tipo === 'sangria' ? 'SANGRIA' : 'SUPRIMENTO',
+          valorMovimento: Number(dto.valor),
+          motivo: dto.descricao,
+          operador,
+          terminal,
+          turno: (s as any).turnoNumero,
+          autorizadoPor: liberou?.nome,
+        },
+        null,
+        // O caixa do delivery tem o lugar dele em "Onde cada documento sai" (pedido do dono, 22/12/2026).
+        { documento: s.origem === 'delivery' ? 'caixa_delivery' : undefined },
+      );
     } catch (e: any) {
       this.logger.warn(`caixa ${s.id}: o comprovante de ${dto.tipo} não saiu (${e?.message ?? e})`);
       comprovante = { enfileirados: 0, aviso: `O comprovante de ${dto.tipo} não foi impresso.` };
@@ -2240,7 +2249,9 @@ export class FinanceiroService {
       });
     }
 
-    // Cupom de fechamento (Fase 3) — best-effort.
+    // Cupom de fechamento (Fase 3). A falha não desfaz o fechamento, mas volta na resposta (pedido do dono, 22/12/2026: o
+    // comprovante do fechamento não saiu e ninguém soube — era um `catch {}` mudo, o defeito do ERR-289): a tela avisa.
+    let comprovante: { enfileirados: number; aviso: string | null };
     try {
       const { operador, terminal } = await this.dadosOperadorTerminal(atorId, dto.terminalId);
       const mov: any = await this.db.execute(sql`
@@ -2249,31 +2260,42 @@ export class FinanceiroService {
         from lancamento_caixa where sessao_id=${s.id}`);
       const mr = (mov.rows ?? mov)[0] ?? {};
       // O PAPEL DO FECHAMENTO POR FORMA (frente do caixa, 22/12/2026): antes saía só o esperado de cada forma e o total — a
-      // diferença de −R$ 199 da loja-piloto não dizia que eram +R$ 1.007 no cartão, −R$ 632 no dinheiro e o Pix sem contar.
+      // diferença da loja-piloto não dizia que o cartão tinha sobrado, o dinheiro faltado e o Pix ficado sem contar.
       // Agora cada forma traz o esperado, o contado e a diferença, e a forma em branco sai "NAO CONFERIDO". É o mesmo
       // comparativo que a tela de resultado mostra a quem fecha, só deste turno (V48): nenhum dado de outra loja ou turno.
-      await this.producao.imprimirCupomCaixa(tenantId, s.unidadeId, dto.terminalId ?? null, 'fechamento', {
-        tipoMovimento: 'FECHAMENTO DE CAIXA',
-        operador,
-        terminal,
-        turno: (s as any).turnoNumero,
-        aberturaValor: Number(s.valorAbertura),
-        porForma: ap.formas.map(emReais),
-        sangriasTotal: Number(mr.sangrias) || 0,
-        suprimentosTotal: Number(mr.suprimentos) || 0,
-        esperado: esperadoContado,
-        informado,
-        diferenca,
-        naoConferidoValor: naoConferidas.length ? paraReais(ap.esperadoTotal - ap.esperadoContado) : null,
-        recebidosOutroDia: recebidosOutroDia.pedidos
-          ? { pedidos: recebidosOutroDia.pedidos, valor: paraReais(recebidosOutroDia.valor) }
-          : null,
-      });
-    } catch {
-      /* impressão é best-effort */
+      comprovante = await this.producao.imprimirCupomCaixa(
+        tenantId,
+        s.unidadeId,
+        dto.terminalId ?? null,
+        'fechamento',
+        {
+          tipoMovimento: 'FECHAMENTO DE CAIXA',
+          operador,
+          terminal,
+          turno: (s as any).turnoNumero,
+          aberturaValor: Number(s.valorAbertura),
+          porForma: ap.formas.map(emReais),
+          sangriasTotal: Number(mr.sangrias) || 0,
+          suprimentosTotal: Number(mr.suprimentos) || 0,
+          esperado: esperadoContado,
+          informado,
+          diferenca,
+          naoConferidoValor: naoConferidas.length ? paraReais(ap.esperadoTotal - ap.esperadoContado) : null,
+          recebidosOutroDia: recebidosOutroDia.pedidos
+            ? { pedidos: recebidosOutroDia.pedidos, valor: paraReais(recebidosOutroDia.valor) }
+            : null,
+        },
+        null,
+        // O caixa do delivery tem o lugar dele em "Onde cada documento sai" (pedido do dono, 22/12/2026).
+        { documento: s.origem === 'delivery' ? 'caixa_delivery' : undefined },
+      );
+    } catch (e: any) {
+      this.logger.warn(`caixa ${s.id}: o comprovante do fechamento não saiu (${e?.message ?? e})`);
+      comprovante = { enfileirados: 0, aviso: 'O comprovante do fechamento não foi impresso.' };
     }
 
     return {
+      comprovante,
       esperado, esperadoContado, informado, diferenca,
       esperadoPorForma, informadoPorForma, diferencaPorForma,
       // A forma em branco (frente do caixa, 22/12/2026): quais ficaram sem contar, com o esperado de cada uma.

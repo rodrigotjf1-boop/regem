@@ -20,7 +20,9 @@ type Balcao = { pdv: boolean; pdvVias: number; impressoras: Alvo[] };
 type Delivery = { impressoras: Alvo[] };
 /** Retirada e comanda do entregador: nas mesmas do delivery (o padrão) ou numa lista própria. */
 type MesmasOuLista = { mesmasDoDelivery: boolean; impressoras: Alvo[] };
-export type Documento = 'balcao' | 'delivery' | 'retirada' | 'entregador';
+/** Caixa do delivery (22/12/2026): a lista dele, sem herdar a do delivery; vazia = o caminho de sempre. */
+type CaixaDelivery = { impressoras: Alvo[] };
+export type Documento = 'balcao' | 'delivery' | 'retirada' | 'entregador' | 'caixa_delivery';
 export const SEM = 'sem';
 const VIAS_MAX = 5;
 
@@ -32,8 +34,8 @@ export function valorDaRegra(doc: Documento, r: any): string {
     const b: Balcao = { pdv: r.pdv !== false, pdvVias: lista([{ id: 'x', vias: r.pdvVias }])[0].vias, impressoras: lista(r.impressoras) };
     return !b.pdv && !b.impressoras.length ? SEM : JSON.stringify(b);
   }
-  if (doc === 'delivery') {
-    const d: Delivery = { impressoras: lista(r.impressoras) };
+  if (doc === 'delivery' || doc === 'caixa_delivery') {
+    const d: Delivery | CaixaDelivery = { impressoras: lista(r.impressoras) };
     return d.impressoras.length ? JSON.stringify(d) : SEM;
   }
   const e: MesmasOuLista = { mesmasDoDelivery: r.mesmasDoDelivery !== false, impressoras: lista(r.impressoras) };
@@ -145,6 +147,7 @@ export function OndeCadaDocumento({
   const delivery = ler<Delivery>(valores.delivery, { impressoras: [] });
   const retirada = ler<MesmasOuLista>(valores.retirada, { mesmasDoDelivery: true, impressoras: [] });
   const entregador = ler<MesmasOuLista>(valores.entregador, { mesmasDoDelivery: true, impressoras: [] });
+  const caixaDelivery = ler<CaixaDelivery>(valores.caixa_delivery, { impressoras: [] });
   const guardar = (doc: Documento, r: any) => aoMudar(doc, valorDaRegra(doc, r));
 
   const resumoBalcao =
@@ -156,6 +159,11 @@ export function OndeCadaDocumento({
     valores.retirada === SEM ? 'Nas mesmas da via do delivery.' : retirada.impressoras.length ? `Sai em: ${nomes(retirada.impressoras)}.` : `Sem impressora escolhida: sai em todas as de cupom (${todasDeCupom}).`;
   const resumoEntregador =
     valores.entregador === SEM ? 'Nas mesmas da via do delivery.' : entregador.impressoras.length ? `Sai em: ${nomes(entregador.impressoras)}.` : 'Sem impressora escolhida: sai no PDV que pediu ou em todas as de cupom.';
+  // O servidor (`alvosDoDocumento`, 'caixa_delivery'): sem a lista, o caminho de sempre do comprovante — o perfil, o PC, as de cupom.
+  const resumoCaixaDelivery =
+    valores.caixa_delivery === SEM
+      ? 'Sem impressora escolhida: como hoje — nas impressoras marcadas no perfil do comprovante; sem elas, na do PC que pediu; sem ele, nas de cupom.'
+      : `Sai em: ${nomes(caixaDelivery.impressoras)}.`;
 
   if (!pode)
     return (
@@ -167,6 +175,7 @@ export function OndeCadaDocumento({
             <dt className="font-bold">Via do delivery</dt><dd>{resumoDelivery}</dd>
             <dt className="font-bold">Via da retirada</dt><dd>{resumoRetirada}</dd>
             <dt className="font-bold">Comanda do entregador</dt><dd>{resumoEntregador}</dd>
+            <dt className="font-bold">Caixa do delivery</dt><dd>{resumoCaixaDelivery}</dd>
           </dl>
         </Card>
         <p className={`text-sm ${texto2}`}>Só o presidente e o gerente mudam onde cada documento sai.</p>
@@ -205,7 +214,7 @@ export function OndeCadaDocumento({
     },
     {
       titulo: 'Delivery',
-      nota: 'Pedidos do iFood, 99, cardápio e telefone. O pedido do totem segue como hoje.',
+      nota: 'Pedidos do iFood, 99, cardápio e telefone, e o papel do caixa do delivery. O pedido do totem segue como hoje.',
       itens: [
         {
           id: 'delivery',
@@ -294,6 +303,30 @@ export function OndeCadaDocumento({
                 />
               )}
             </div>
+          ),
+        },
+        {
+          // Pedido do dono (22/12/2026): "via que cancela no pdv delivery e de fechamento no pdv delivery saia no pdv atendimento 1".
+          // O caixa do delivery não tem terminal e os perfis do comprovante valem também para o balcão: por isso a lista própria.
+          id: 'caixa_delivery',
+          rotulo: 'Caixa do delivery',
+          ajuda: (
+            <>
+              O comprovante do cancelamento de pedido, o fechamento do turno, a sangria e o suprimento do caixa do delivery, o acerto
+              do entregador e a lista dos pedidos de entrega. {resumoCaixaDelivery}
+            </>
+          ),
+          tipo: 'livre',
+          palavras: 'caixa do delivery cancelamento fechamento turno sangria suprimento acerto entregador comprovante',
+          desenhar: () => (
+            <Marcar
+              id="onde-caixa-delivery"
+              rotulo="Caixa do delivery sai em"
+              impressoras={deCupom}
+              estacoes={estacoes}
+              marcadas={caixaDelivery.impressoras}
+              aoMudar={(l) => guardar('caixa_delivery', { impressoras: l })}
+            />
           ),
         },
       ],
