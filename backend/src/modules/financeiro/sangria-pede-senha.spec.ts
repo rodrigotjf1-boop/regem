@@ -88,7 +88,7 @@ descrever('sangria que pede a senha de quem libera (Postgres real)', () => {
     await q(`insert into caixa_sessao (tenant_id, unidade_id, terminal_id, origem, status, valor_abertura, aberta_por_id, turno_numero) values ($1,$2,$3,'pdv','aberta',100,$4,1)`, [
       t, u, pdv, ana,
     ]);
-    return { t, u, imp, pdv, perfil, ana, presidente };
+    return { t, u, imp, pdv, perfil, ana, presidente, pessoa };
   }
   type Loja = Awaited<ReturnType<typeof loja>>;
   const sangria = (l: Loja, ator: string, perfil: string, extra: any = {}) =>
@@ -119,8 +119,10 @@ descrever('sangria que pede a senha de quem libera (Postgres real)', () => {
     const l = await loja();
     // Desligada no editor = gravada como `false` (não some do perfil): tem de valer como desligada.
     await q(`update perfil_acesso set permissoes = $2::jsonb where id = $1`, [l.perfil, JSON.stringify({ pdv: true, sangria_pede_senha: false })]);
-    // Sem a chave e sem o caixa livre: a atendente não faz sangria (como antes).
-    await expect(sangria(l, l.ana, 'execucao')).rejects.toThrow(/requer autorização de um gerente/);
+    // Sem a chave e sem o caixa livre: a atendente não faz a sangria sozinha — pede a senha de quem libera (desde 23/12/2026;
+    // antes a recusa "requer autorização de um gerente" não tinha onde pôr a senha).
+    await expect(sangria(l, l.ana, 'execucao')).rejects.toThrow('Informe a senha de autorização.');
+    expect(await sangrias(l)).toBe(0);
     await q(`insert into entitlement (tenant_id, modulo, ativo) values ($1,'pdv_caixa_livre',true)`, [l.t]);
     expect((await sangria(l, l.ana, 'execucao')).ok).toBe(true);
     expect((await comprovantes(l))[0].join('\n')).not.toContain('Autorizado por');
@@ -129,7 +131,65 @@ descrever('sangria que pede a senha de quem libera (Postgres real)', () => {
     await expect(sangria(l, l.ana, 'execucao')).rejects.toThrow('Informe a senha de autorização.');
   });
 
-  it('o presidente nunca é travado pela chave; o suprimento não pede senha e o papel traz só valor, horário e quem fez', async () => {
+  // Pedido do dono (23/12/2026): "pedidos de sangria e suprimentos não tinha onde colocar a senha, feitos pelos perfis de
+  // execução". Sem o caixa livre, o suprimento de quem não é gestor era recusado ("requer autorização de um gerente") e a tela
+  // não tinha o campo: só um gestor logado lançava. Agora sai com a senha de quem libera, e o turno diz à tela que pede.
+  it('sem o caixa livre: o suprimento do Execução pede a senha de quem libera e sai com a do gerente (quem liberou na auditoria)', async () => {
+    const l = await loja();
+    await l.pessoa('Gina', 'gerente', 'gina-123');
+    await q(`update perfil_acesso set permissoes = $2::jsonb where id = $1`, [l.perfil, JSON.stringify({ pdv: true })]); // sem a chave da sangria
+    const suprimento = (extra: any = {}) =>
+      fin.movimentarCaixa(l.t, l.ana, 'execucao', { tipo: 'suprimento', valor: 30, descricao: 'troco', terminalId: l.pdv, ...extra }) as Promise<any>;
+    const suprimentos = async () => Number((await q(`select count(*)::int as n from lancamento_caixa where tenant_id = $1 and categoria = 'suprimento'`, [l.t]))[0].n);
+
+    // A tela sabe antes de confirmar: o turno de quem está no caixa diz que os dois pedem a senha.
+    const turno: any = await fin.caixaAtual(l.t, 'pdv', l.pdv, false, { id: l.ana, perfil: 'execucao' });
+    expect(turno.pedeSenha).toEqual({ sangria: true, suprimento: true });
+
+    await expect(suprimento()).rejects.toThrow('Informe a senha de autorização.');
+    await expect(suprimento({ senhaAutorizacao: 'ana-123' })).rejects.toThrow(/Senha de gestor inválida/); // a dela não libera
+    expect(await suprimentos()).toBe(0);
+    expect(auditado).toEqual([]);
+
+    const r = await suprimento({ senhaAutorizacao: 'gina-123' });
+    expect(r).toMatchObject({ ok: true, comprovante: { enfileirados: 1, aviso: null } });
+    expect(await suprimentos()).toBe(1);
+    expect(auditado).toEqual([
+      expect.objectContaining({ acao: 'suprimento', atorId: l.ana, detalhe: expect.objectContaining({ valor: 30, autorizadoPor: 'Gina' }) }),
+    ]);
+    // O papel do suprimento continua como o dono pediu em 22/10/2026: só valor, horário e quem fez ("Autorizado por" desligado
+    // no modelo do cupom — a loja liga em Impressão se quiser). Quem liberou fica na auditoria.
+    const [papel] = await comprovantes(l);
+    expect(papel).toEqual(expect.arrayContaining(['@CB SUPRIMENTO', '@B Valor: R$ 30,00', 'Operador: Ana']));
+    expect(papel.join('\n')).not.toContain('Autorizado');
+
+    // A supervisão também libera (a mesma régua da sangria — presidente, gerente ou supervisão).
+    expect((await suprimento({ senhaAutorizacao: 'sara-123' })).ok).toBe(true);
+    expect(await suprimentos()).toBe(2);
+  });
+
+  it('o turno diz à tela, por quem abre, se a sangria e o suprimento pedem a senha — a mesma regra da gravação', async () => {
+    const l = await loja();
+    const gerente = await l.pessoa('Gina', 'gerente', 'gina-123');
+    const pede = async (id: string, perfil: string) => ((await fin.caixaAtual(l.t, 'pdv', l.pdv, false, { id, perfil })) as any).pedeSenha;
+    // A Ana tem a chave da sangria; sem o caixa livre, os dois pedem.
+    expect(await pede(l.ana, 'execucao')).toEqual({ sangria: true, suprimento: true });
+    // O presidente nunca; o gerente só se o perfil dele tiver a chave da sangria (aqui não tem).
+    expect(await pede(l.presidente, 'presidente')).toEqual({ sangria: false, suprimento: false });
+    expect(await pede(gerente, 'gerente')).toEqual({ sangria: false, suprimento: false });
+    // O técnico do suporte (`sup:<id>`, sem perfil de acesso) não quebra a leitura do turno (antes o id ia ao `uuid` e dava 500).
+    expect(await pede('sup:' + randomUUID(), 'suporte')).toEqual({ sangria: false, suprimento: false });
+    // Com o caixa livre: o suprimento não pede; a sangria segue a chave do perfil.
+    await q(`insert into entitlement (tenant_id, modulo, ativo) values ($1,'pdv_caixa_livre',true)`, [l.t]);
+    expect(await pede(l.ana, 'execucao')).toEqual({ sangria: true, suprimento: false });
+    expect((await fin.movimentarCaixa(l.t, l.ana, 'execucao', { tipo: 'suprimento', valor: 5, terminalId: l.pdv })).ok).toBe(true);
+    // Sem quem abre (chamada antiga), o turno não diz nada — a tela cai na regra do login.
+    expect(((await fin.caixaAtual(l.t, 'pdv', l.pdv)) as any).pedeSenha).toBeNull();
+    // Tipo que não é sangria nem suprimento: recusado antes de tudo (antes virava um suprimento calado).
+    await expect(fin.movimentarCaixa(l.t, l.presidente, 'presidente', { tipo: 'retirada' as any, valor: 5, terminalId: l.pdv })).rejects.toThrow('Tipo de movimento inválido.');
+  });
+
+  it('o presidente nunca é travado pela chave; com o caixa livre o suprimento não pede senha e o papel traz só valor, horário e quem fez', async () => {
     const l = await loja();
     await q(`update colaborador set perfil_acesso_id = $2 where id = $1`, [l.presidente, l.perfil]); // mesmo com a chave no perfil
     expect((await sangria(l, l.presidente, 'presidente')).ok).toBe(true);

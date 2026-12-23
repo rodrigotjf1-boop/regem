@@ -133,6 +133,8 @@ export class FinanceiroController {
       terminalId,
       // O valor dos pedidos de dias anteriores recebidos no turno só com "Ver valores em R$" (V48); a quantidade, para todos.
       !!user.permissoes?.ver_financeiro,
+      // Se a sangria e o suprimento DE QUEM ABRE pedem a senha de quem libera — a regra da gravação (`pedeSenhaNoCaixa`).
+      { id: user.colaboradorId, perfil: user.categoria },
     );
   }
 
