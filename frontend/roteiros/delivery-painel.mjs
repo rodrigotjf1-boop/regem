@@ -368,6 +368,35 @@ export default async function roteiroDeliveryPainel({ nav, base, ok, foto, largu
     ok(erros.length === 0, `presidente: sem erro (${erros.join(' | ')})`);
     await ctx.close();
   }
+  // O caso da loja-piloto (22/12/2026, ERR-1886): o GERENTE com o pedido MARCADO na caixinha — o "FINALIZAR (1)" abre o
+  // diálogo do código (antes só avisava "finalize um a um" e nada abria; só o presidente finalizava); confirmada pela senha,
+  // o Finalizar conclui e a marca sai.
+  for (const w of [375, 1280]) {
+    const chamadas = [];
+    const { ctx, page, erros } = await abrir(w, w < 700 ? 820 : 900, { rotas: rotasDoCodigo(chamadas) });
+    const caixa = page.getByLabel('Selecionar pedido 286').first();
+    await caixa.waitFor({ timeout: 8000 });
+    await caixa.check();
+    const botao = page.locator('main button:has-text("FINALIZAR (1)")').first();
+    ok(await botao.isVisible(), `${w}: marcado, o botão diz "FINALIZAR (1)"`);
+    await botao.click();
+    const dlg = page.getByRole('dialog', { name: /Código de entrega/ });
+    await dlg.waitFor({ timeout: 5000 }).catch(() => {});
+    ok(await dlg.isVisible(), `${w}: o gerente com o pedido marcado — o FINALIZAR (1) abre o diálogo do código (ERR-1886)`);
+    ok((await page.getByText(/finalize um a um/).count()) === 0, `${w}: o aviso que não abria nada não aparece`);
+    ok(!chamadas.some(([q]) => q === 'finalizar'), `${w}: marcado, nada foi concluído sem o código`);
+    await dlg.getByRole('button', { name: 'O cliente está sem o código?' }).click();
+    await dlg.getByLabel('Senha de um gerente').fill('senha-do-gerente');
+    await dlg.getByRole('button', { name: 'Finalizar sem código' }).click();
+    await dlg.waitFor({ state: 'hidden', timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(200);
+    const ordem = chamadas.map(([q]) => q).join(' → ');
+    ok(ordem === 'sem-codigo → finalizar', `${w}: marcado — a entrega pela senha do gerente e o Finalizar (${ordem})`);
+    ok((await page.locator('main button:has-text("FINALIZAR (")').count()) === 0, `${w}: depois, a marca saiu (o botão volta a "FINALIZAR")`);
+    if (w === 375) await page.screenshot({ path: foto(`${w}-codigo-marcado.png`) });
+    ok(erros.length === 0, `${w}: marcado: sem erro (${erros.join(' | ')})`);
+    await ctx.close();
+  }
 
   // ── A FAIXA "Não deu para atualizar o painel" (pedido do dono, 22/12/2026: "sumir com avisos vermelhos de erros no delivery
   // que ficam no topo da página"): a leitura dos pedidos que falha acende a faixa com o motivo, o que fazer e o "Tentar
