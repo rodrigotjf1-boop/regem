@@ -98,6 +98,16 @@ export class CardapioPublicoController {
     return this.service.receberPedido(token, corpo);
   }
 
+  // A rua que o navegador não achou no mapa (C8, 22/12/2026): o checkout confere a entrega pela rua e pelo BAIRRO que o
+  // cliente diz — a mesma conta do pedido (`taxaDeEntrega`) e a mesma regra do atendente. Só leitura; o pedido confere de
+  // novo ao chegar. Só os três textos do corpo valem (V158); o ponto achado no mapa não volta.
+  @Post(':token/entrega')
+  @Throttle({ default: { ttl: 60000, limit: 20 } })
+  entrega(@Param('token') token: string, @Body() dto: any) {
+    const texto = (v: unknown, max: number) => (typeof v === 'string' ? v.trim().slice(0, max) : '');
+    return this.service.conferirEntregaPublica(token, { rua: texto(dto?.rua, 120), numero: texto(dto?.numero, 20), bairro: texto(dto?.bairro, 80) });
+  }
+
   @Post(':token/cupom')
   @Throttle({ default: { ttl: 60000, limit: 30 } })
   cupom(@Param('token') token: string, @Body() dto: any) {

@@ -1465,6 +1465,7 @@ export const MAPA_DO_REGEM: readonly FuncaoDoMapa[] = [
   { rota: 'POST /api/v1/publico/cardapio/{token}/cliente/privacidade', marca: 'interna', frase: 'cliente publico: definir privacidade' },
   { rota: 'POST /api/v1/publico/cardapio/{token}/cliente/promocoes', marca: 'interna', frase: 'cliente publico: promocoes' },
   { rota: 'POST /api/v1/publico/cardapio/{token}/cupom', marca: 'interna', frase: 'cardapio publico: cupom' },
+  { rota: 'POST /api/v1/publico/cardapio/{token}/entrega', marca: 'interna', frase: 'cardapio publico: conferir a entrega pelo bairro' },
   { rota: 'POST /api/v1/publico/cardapio/{token}/evento', marca: 'interna', frase: 'cardapio publico: evento' },
   { rota: 'POST /api/v1/publico/cardapio/{token}/fidelidade/resgatar', marca: 'interna', frase: 'cardapio publico: resgatar' },
   { rota: 'POST /api/v1/publico/cardapio/{token}/interacoes', marca: 'interna', frase: 'interacoes do cardapio: registrar' },

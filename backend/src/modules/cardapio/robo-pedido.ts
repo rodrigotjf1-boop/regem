@@ -26,7 +26,32 @@ export type Linha = {
   observacao: string | null;
   /** F5: o robô já ofereceu os adicionais e a observação deste item (ou o cliente já pediu com eles). */
   extras?: boolean;
+  /**
+   * Quando o item entrou no carrinho (ISO), carimbado pelo `mudar` do serviço (D3 da noite de 22/12/2026: o pedido que
+   * começou antes do fechamento termina até 10 min depois). O item mexido continua com o dele; não entra na conferência
+   * do "nada mudou" nem no pedido gravado.
+   */
+  em?: string;
 };
+
+/**
+ * As linhas que `mudar` vai gravar, com o carimbo de quando cada uma entrou: a que já estava no carrinho (mesma `linha` e
+ * mesmo produto) leva o dela; a nova, o `agora`. Função pura, para o teste.
+ */
+export function carimbarLinhas(novas: readonly Linha[], antes: readonly Linha[] | null | undefined, agora: Date): Linha[] {
+  const deAntes = new Map((antes ?? []).map((l) => [`${l.linha}|${l.produtoId}`, l.em] as const));
+  return novas.map((l) => (l.em ? l : { ...l, em: deAntes.get(`${l.linha}|${l.produtoId}`) ?? agora.toISOString() }));
+}
+
+/** Quando cada item entrou (o carimbo `em` das linhas que têm): o que a regra do fechamento (D3) confere. */
+export function quandoEntraram(itens: readonly Linha[] | null | undefined): string[] {
+  return (itens ?? []).map((l) => l?.em).filter((v): v is string => typeof v === 'string' && !!v);
+}
+
+/** As linhas sem o carimbo (`em`): a conferência do "nada mudou" não pode ver diferença só nele. */
+export function semCarimbo(itens: unknown): unknown {
+  return Array.isArray(itens) ? itens.map((l) => (l && typeof l === 'object' ? { ...(l as any), em: undefined } : l)) : itens;
+}
 
 export type EntregaDoCarrinho =
   | { tipo: 'retirada' }
@@ -166,6 +191,8 @@ export function acharVariacao(
   const opcoes = vs.map((v) => ({ nome: String(v.nome), preco: reais(v.precoVenda) }));
   if (!vs.length) return { ok: true, variacao: null };
   const t = texto(pedido, 80);
+  // Uma versão só (C7 da primeira noite do atendente, 22/12/2026): não há o que perguntar — ela entra sozinha.
+  if (!t && vs.length === 1) return { ok: true, variacao: vs[0] };
   if (!t) return { ok: false, motivo: 'falta', opcoes };
   const q = compacto(t);
   const achada =
@@ -182,6 +209,23 @@ const obrigatorio = (g: any) => g?.obrigatorio === true || Number(g?.min) > 0;
 const minimoDo = (g: any) => (obrigatorio(g) ? Math.max(1, Number(g?.min) || 0) : 0);
 const maximoDo = (g: any) => (g?.max != null && Number(g.max) > 0 ? Number(g.max) : null);
 const opcoesDoGrupo = (g: any): any[] => (Array.isArray(g?.opcoes) ? g.opcoes : []);
+
+/**
+ * A etapa OBRIGATÓRIA com uma opção só à venda (C7 da primeira noite do atendente, 22/12/2026: o atendente perguntava
+ * "qual você quer?" com uma resposta possível): ela entra sozinha. `ids` = o que a etapa já tem; volta o que ela fica tendo.
+ * Só completa o que dá sem escolher: faltando uma, a opção; faltando mais, só na etapa que repete a mesma opção. As
+ * opções do menu já são só as à venda (`opcaoEmVenda`), então "uma só" é a única que o cliente poderia escolher.
+ */
+function comAUnicaOpcao(g: any, ids: string[]): string[] {
+  const ops = opcoesDoGrupo(g);
+  const falta = minimoDo(g) - ids.length;
+  if (falta <= 0 || ops.length !== 1) return ids;
+  const id = ops[0].id;
+  if (falta === 1 && (!ids.includes(id) || g?.regra === REGRA_COM_REPETICAO)) return [...ids, id];
+  if (g?.regra === REGRA_COM_REPETICAO) return [...ids, ...Array.from({ length: falta }, () => id)];
+  return ids;
+}
+
 const rotuloDaOpcao = (o: any) => {
   const d = Number(o?.precoDelta) || 0;
   return d > 0 ? `${o.nome} (+${reais(d)})` : String(o?.nome ?? '');
@@ -204,12 +248,14 @@ export function montarEscolhas(
   passouDoLimite: { grupo: string; maximo: number }[];
   faltaEscolher: FaltaEscolher[];
   naoRepete: string[];
+  entrouSozinha: string[];
 } {
   const grupos: any[] = Array.isArray(produto?.grupos) ? produto.grupos : [];
   const lista = abrirQuantidades(grupos, nomesDe(nomes));
   const escolhidas = new Map<string, string[]>(); // grupo.id → ids das opções, na ordem
   const naoAchei: string[] = [];
   const naoRepete = new Set<string>();
+  const entrouSozinha: string[] = []; // "Bacon (a única opção de Adicional)" — o robô avisa (ERR-340)
   for (const nome of lista) {
     const candidatas = opcaoPeloNome(grupos, nome);
     // A mesma opção em duas etapas: a primeira que ainda tem lugar.
@@ -239,12 +285,15 @@ export function montarEscolhas(
       const padrao = opcoesDoGrupo(g).filter((o) => o.padraoMarcada).map((o) => o.id);
       ids = max != null ? padrao.slice(0, max) : padrao;
     }
+    const antes = ids.length;
+    ids = comAUnicaOpcao(g, ids);
+    if (ids.length > antes) entrouSozinha.push(`${opcoesDoGrupo(g)[0].nome} (a única opção de ${g.nome})`);
     if (max != null && ids.length > max) passouDoLimite.push({ grupo: String(g.nome), maximo: max });
     if (ids.length < minimoDo(g))
       faltaEscolher.push({ grupo: String(g.nome), minimo: minimoDo(g), maximo: max, opcoes: opcoesDoGrupo(g).slice(0, 25).map(rotuloDaOpcao) });
     complementos.push(...ids);
   }
-  return { complementos, naoAchei, passouDoLimite, faltaEscolher, naoRepete: [...naoRepete] };
+  return { complementos, naoAchei, passouDoLimite, faltaEscolher, naoRepete: [...naoRepete], entrouSozinha };
 }
 
 /** Algum dos nomes é ADICIONAL opcional do produto (não é escolha obrigatória nem "sem cebola")? O cliente já disse. */
@@ -333,10 +382,12 @@ export function alterarEscolhas(
   passouDoLimite: { grupo: string; maximo: number }[];
   faltaEscolher: FaltaEscolher[];
   naoRepete: string[];
+  entrouSozinha: string[];
 } {
   const grupos: any[] = Array.isArray(produto?.grupos) ? produto.grupos : [];
   const lista = (v: unknown) => abrirQuantidades(grupos, nomesDe(v));
   const naoRepete = new Set<string>();
+  const entrouSozinha: string[] = []; // "Bacon (a única opção de Adicional)" — o robô avisa (ERR-340)
   const doGrupo = new Map<string, string>(); // opção → etapa
   for (const g of grupos) for (const o of opcoesDoGrupo(g)) doGrupo.set(o.id, g.id);
   // O que estava e ainda existe no produto (opção que saiu do cardápio cai aqui).
@@ -365,6 +416,16 @@ export function alterarEscolhas(
     }
     ids = [...ids, alvo.o.id];
   }
+  // A etapa obrigatória de uma opção só entra sozinha também aqui (a etapa que o cliente esvaziou, ou a que nasceu
+  // depois no cadastro) — a mesma regra do `montarEscolhas`.
+  for (const g of grupos) {
+    const daEtapa = ids.filter((x) => doGrupo.get(x) === g.id);
+    const completa = comAUnicaOpcao(g, daEtapa);
+    if (completa.length > daEtapa.length) {
+      ids = [...ids, ...completa.slice(daEtapa.length)];
+      entrouSozinha.push(`${opcoesDoGrupo(g)[0].nome} (a única opção de ${g.nome})`);
+    }
+  }
   const passouDoLimite: { grupo: string; maximo: number }[] = [];
   const faltaEscolher: FaltaEscolher[] = [];
   for (const g of grupos) {
@@ -378,7 +439,7 @@ export function alterarEscolhas(
   const ordem = new Map<string, number>();
   grupos.forEach((g, i) => ordem.set(g.id, i));
   const complementos = [...ids].sort((a, b) => (ordem.get(doGrupo.get(a)!) ?? 0) - (ordem.get(doGrupo.get(b)!) ?? 0));
-  return { complementos, naoAchei, passouDoLimite, faltaEscolher, naoRepete: [...naoRepete] };
+  return { complementos, naoAchei, passouDoLimite, faltaEscolher, naoRepete: [...naoRepete], entrouSozinha };
 }
 
 /** O que falta escolher numa linha já guardada (o produto pode ter mudado no cadastro depois). */

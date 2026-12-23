@@ -19,7 +19,17 @@ import { areaDoPonto, type AreaNoMapa } from '@/lib/area-entrega';
 import { secoesDoCardapio } from '@/lib/secoes-do-cardapio';
 import { capturarOrigem, desfazerRecusa, origemParaPedido, origemRecusada, recusarOrigem } from '@/components/loja/origem-clique';
 import type { OrigemClique } from '@/components/loja/origem-clique-regras';
-import { etapasAtivas, falta as faltaDaEtapa, foraDaAreaDoRaio, type Etapa, type EstadoFalta, type Falta } from './etapas';
+import {
+  chaveDoBairro,
+  consultaDaRua,
+  etapasAtivas,
+  falta as faltaDaEtapa,
+  foraDaAreaDoRaio,
+  pedeBairro,
+  type Etapa,
+  type EstadoFalta,
+  type Falta,
+} from './etapas';
 import { templateDe, type TemplateChave } from './tipos-template';
 import { useInteresseDoCardapio } from './interesse-do-cardapio';
 import { chaveDaConferencia, codigoDoCupom, conferirNoEnvio, cupomNoEnvio, guardadoNoCampo, type CupomConferido } from './cupom-na-tela';
@@ -59,6 +69,10 @@ const CHK_INICIAL = {
   cpf: '',
   // A observação GERAL do pedido (mig 346 — "interfone ruim, ligar ao chegar"). Opcional; não vai para o cadastro.
   observacao: '',
+  // Distância ou mapa, a rua não achada no mapa (C8, 22/12/2026): o bairro que o cliente diz — o servidor confere a entrega
+  // por ele, como o atendente. `pontoPelaRua`: o ponto veio da busca da rua (não do GPS nem do endereço salvo).
+  bairroDito: '',
+  pontoPelaRua: false,
 };
 
 /** Camadas abertas sobre a vitrine, em pilha (o "voltar" do aparelho fecha a de cima). */
@@ -388,18 +402,33 @@ export function useCardapio(token: string, mesa: string, search: { get(nome: str
 
   // Modo raio ou mapa: se o endereço não tem coordenadas, geocodifica o endereço
   // digitado (CEP/rua) para calcular o frete (pela distância ou pela área).
+  // C8 (22/12/2026): a última rua procurada e se foi achada — a não achada abre a saída pelo bairro no checkout; o ponto achado
+  // pela rua só vale para a rua que o achou (mudou a rua ou o número, procura de novo; antes, o ponto velho ficava).
+  const [buscaDaRua, setBuscaDaRua] = useState<{ q: string; achou: boolean } | null>(null);
+  const cidadeDaLoja = loja?.endereco?.cidade ?? '';
+  const qDaRua = consultaDaRua(chk.rua, chk.numero, cidadeDaLoja);
   useEffect(() => {
-    if (!checkoutAberto || !menu || !precisaPonto || chk.tipo !== 'entrega') return;
-    if (chk.lat && chk.lng) return; // já tem coordenadas (endereço salvo/GPS)
-    if (!chk.rua?.trim()) return;
-    const cidade = loja?.endereco?.cidade ?? '';
-    const q = [chk.rua, chk.numero, cidade, 'Brasil'].filter(Boolean).join(', ');
+    if (!checkoutAberto || !menu || !precisaPonto || chk.tipo !== 'entrega' || !qDaRua) return;
+    // O ponto do GPS ou do endereço salvo vale (é da casa); o achado pela rua vale enquanto a rua for a mesma.
+    if (chk.lat && chk.lng && !(chk.pontoPelaRua && buscaDaRua?.q !== qDaRua)) return;
+    if (buscaDaRua?.q === qDaRua) return; // esta rua já foi procurada
+    const q = qDaRua;
     const t = setTimeout(() => {
-      geocodificar(q).then((c) => { if (c) setChk((s: any) => ({ ...s, lat: c.lat, lng: c.lng })); }).catch(() => {});
+      geocodificar(q)
+        .then((c) => {
+          setBuscaDaRua({ q, achou: !!c });
+          // A resposta de uma rua que o cliente já trocou não vale.
+          setChk((s: any) => {
+            if (consultaDaRua(s.rua, s.numero, cidadeDaLoja) !== q) return s;
+            if (c) return { ...s, lat: c.lat, lng: c.lng, pontoPelaRua: true };
+            return s.pontoPelaRua ? { ...s, lat: '', lng: '', pontoPelaRua: false } : s;
+          });
+        })
+        .catch(() => setBuscaDaRua({ q, achou: false }));
     }, 600);
     return () => clearTimeout(t);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [checkoutAberto, menu, precisaPonto, chk.rua, chk.numero, chk.tipo, chk.lat, chk.lng]);
+  }, [checkoutAberto, menu, precisaPonto, qDaRua, chk.tipo, chk.lat, chk.lng, chk.pontoPelaRua, buscaDaRua]);
 
   // Prefill do nome pelo telefone (se a fidelidade estiver ativa).
   useEffect(() => {
@@ -689,31 +718,73 @@ export function useCardapio(token: string, mesa: string, search: { get(nome: str
     () => (entregaSel && areaMapa && temPonto ? areaDoPonto(areasMapa, Number(chk.lat), Number(chk.lng)) : null),
     [entregaSel, areaMapa, temPonto, areasMapa, chk.lat, chk.lng],
   );
-  // Frete grátis só se o limite for > 0 (0/vazio = função desligada). No modo mapa, o da ÁREA vence o da loja.
-  const limiteGratis = areaDaEntrega?.freteGratisAcima ?? loja?.freteGratisAcima;
-  const freteGratisAcima = limiteGratis != null && Number(limiteGratis) > 0 ? Number(limiteGratis) : null;
-  const gratisAcima = freteGratisAcima != null && total >= freteGratisAcima;
   const km = useMemo(
     () => (areaRaio ? distanciaKm(loja?.lojaLat, loja?.lojaLng, chk.lat, chk.lng) : null),
     [areaRaio, loja, chk.lat, chk.lng],
   );
   const bairroSel = bairros.find((b) => b.id === chk.bairroId);
-  // Além da maior faixa (ERR-470) ou fora de todas as áreas desenhadas: o pedido não sai — antes até do frete grátis e do
-  // cupom (o servidor recusa igual).
-  const foraDaArea = useMemo(() => {
+  // Além da maior faixa (ERR-470) ou fora de todas as áreas desenhadas, pelo PONTO: o pedido não sai — antes até do frete
+  // grátis e do cupom (o servidor recusa igual).
+  const foraPeloPonto = useMemo(() => {
     if (!entregaSel) return null;
     if (areaRaio) return foraDaAreaDoRaio(loja?.raios, km);
     if (areaMapa && temPonto && !areaDaEntrega) return { mapa: true as const };
     return null;
   }, [entregaSel, areaRaio, areaMapa, temPonto, areaDaEntrega, loja, km]);
+  // C8 (22/12/2026, a primeira noite do Mister Burguer só no Regem): a rua que o mapa do navegador não acha (ou que achou
+  // fora da área sem o bairro) abre a saída pelo BAIRRO — o servidor confere pela MESMA conta do pedido e pela regra do
+  // atendente (o bairro inteiro numa área, ou o da lista da loja; o cortado pelas áreas pede a localização).
+  const ofereceBairro = pedeBairro({
+    entrega: entregaSel,
+    precisaPonto,
+    temPonto,
+    pontoPelaRua: !!chk.pontoPelaRua,
+    foraPeloPonto: !!foraPeloPonto,
+    ruaProcurada: !!qDaRua && buscaDaRua?.q === qDaRua,
+  });
+  const chaveBairro = chaveDoBairro(chk.rua, chk.numero, chk.bairroDito);
+  const [conferenciaDoBairro, setConferenciaDoBairro] = useState<{ chave: string; r: any; erro?: string } | null>(null);
+  const [conferindoBairro, setConferindoBairro] = useState(false);
+  const bairroDitoTexto = String(chk.bairroDito ?? '').trim();
+  useEffect(() => {
+    if (!ofereceBairro || bairroDitoTexto.length < 2) return;
+    // A falha de passagem (rede, limite) não prende: mexer no campo e voltar ao mesmo texto confere de novo.
+    if (conferenciaDoBairro?.chave === chaveBairro && !conferenciaDoBairro.erro) return;
+    const chave = chaveBairro;
+    const t = setTimeout(() => {
+      setConferindoBairro(true);
+      api
+        .cardapioConferirEntrega(token, { rua: String(chk.rua ?? '').trim(), numero: String(chk.numero ?? '').trim() || undefined, bairro: bairroDitoTexto })
+        .then((r: any) => setConferenciaDoBairro({ chave, r }))
+        .catch((e: unknown) => setConferenciaDoBairro({ chave, r: null, erro: e instanceof Error ? e.message : 'Não deu para conferir o bairro agora.' }))
+        .finally(() => setConferindoBairro(false));
+    }, 700);
+    return () => clearTimeout(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [ofereceBairro, chaveBairro, bairroDitoTexto, token]);
+  // Só a resposta DESTA rua, número e bairro vale (V64); o ponto do GPS, quando chega, vence.
+  const conferenciaAtual = ofereceBairro && conferenciaDoBairro?.chave === chaveBairro ? conferenciaDoBairro : null;
+  const entregaPeloBairro = conferenciaAtual?.r?.situacao === 'ok' ? conferenciaAtual.r : null;
+  const foraDaArea = useMemo(() => {
+    if (entregaPeloBairro) return null; // o bairro decidiu: o ponto achado pela rua (sem o bairro) não vale
+    if (conferenciaAtual?.r?.situacao === 'fora' && !temPonto) return { mapa: true as const };
+    return foraPeloPonto;
+  }, [entregaPeloBairro, conferenciaAtual, temPonto, foraPeloPonto]);
+  // A área que decide a taxa: a do ponto ou a do bairro (o pedido mínimo, o "frete grátis acima de" e o tempo dela).
+  const areaDecidida = entregaPeloBairro ?? areaDaEntrega;
+  // Frete grátis só se o limite for > 0 (0/vazio = função desligada). No modo mapa, o da ÁREA vence o da loja.
+  const limiteGratis = areaDecidida?.freteGratisAcima ?? loja?.freteGratisAcima;
+  const freteGratisAcima = limiteGratis != null && Number(limiteGratis) > 0 ? Number(limiteGratis) : null;
+  const gratisAcima = freteGratisAcima != null && total >= freteGratisAcima;
   // O pedido mínimo da área (só os itens; a taxa não conta) — o servidor recusa igual.
   const minimoDaArea =
-    areaDaEntrega?.pedidoMinimo != null && total + 0.005 < Number(areaDaEntrega.pedidoMinimo) ? { minimo: Number(areaDaEntrega.pedidoMinimo) } : null;
+    areaDecidida?.pedidoMinimo != null && total + 0.005 < Number(areaDecidida.pedidoMinimo) ? { minimo: Number(areaDecidida.pedidoMinimo) } : null;
   // A taxa SEM o cupom (com o "frete grátis acima de" já aplicado) — a que o servidor confere no cupom de frete grátis
   // (PROMO-R1-45) e a que a conferência do cupom guardado leva (PROMO-R1-41). O cupom de frete só zera a que existe.
   const freteSemCupom = useMemo(() => {
     if (!entregaSel) return { taxa: 0, pendente: false };
     if (foraDaArea) return { taxa: 0, pendente: true };
+    if (entregaPeloBairro) return { taxa: gratisAcima ? 0 : Number(entregaPeloBairro.taxa ?? 0), pendente: false };
     if (areaMapa && !areaDaEntrega) return { taxa: 0, pendente: true }; // sem localização ainda
     if (gratisAcima) return { taxa: 0, pendente: false };
     if (areaMapa) return { taxa: Number(areaDaEntrega?.taxa ?? 0), pendente: false };
@@ -723,13 +794,13 @@ export function useCardapio(token: string, mesa: string, search: { get(nome: str
     }
     if (!bairroSel) return { taxa: 0, pendente: true }; // sem bairro ainda
     return { taxa: Number(bairroSel.taxa ?? 0), pendente: false };
-  }, [entregaSel, foraDaArea, areaMapa, areaDaEntrega, gratisAcima, areaRaio, km, loja, bairroSel]);
+  }, [entregaSel, foraDaArea, entregaPeloBairro, areaMapa, areaDaEntrega, gratisAcima, areaRaio, km, loja, bairroSel]);
   const freteInfo = useMemo(() => {
     // Fora da área e sem localização no mapa: o pedido não sai — nem com o cupom de frete grátis.
-    if (!entregaSel || foraDaArea || (areaMapa && !areaDaEntrega)) return freteSemCupom;
+    if (!entregaSel || foraDaArea || (areaMapa && !areaDaEntrega && !entregaPeloBairro)) return freteSemCupom;
     if (cupomOk?.valido && cupomOk.freteGratis) return { taxa: 0, pendente: false }; // cupom de frete grátis
     return freteSemCupom;
-  }, [entregaSel, foraDaArea, areaMapa, areaDaEntrega, cupomOk, freteSemCupom]);
+  }, [entregaSel, foraDaArea, areaMapa, areaDaEntrega, entregaPeloBairro, cupomOk, freteSemCupom]);
   const taxa = freteInfo.taxa;
   /** Entrega sem bairro (ou sem localização, no modo raio): o frete ainda não se conhece. */
   const taxaPendente = freteInfo.pendente;
@@ -902,6 +973,7 @@ export function useCardapio(token: string, mesa: string, search: { get(nome: str
       bairroId: e.bairroId || s.bairroId, // já traz o frete da área de atendimento
       lat: e.lat ?? s.lat,
       lng: e.lng ?? s.lng,
+      pontoPelaRua: false, // o ponto do endereço salvo é da casa (C8)
     }));
   }
   // Cadastra um novo endereço a partir do checkout (mesmo processo do Perfil). Falhou: o motivo
@@ -956,6 +1028,9 @@ export function useCardapio(token: string, mesa: string, search: { get(nome: str
     areaRaio: precisaPonto,
     foraDaArea,
     minimoDaArea,
+    // C8: a entrega pelo bairro conferida no servidor vale como a localização; a saída aparece com a rua não achada.
+    entregaPeloBairro,
+    pedeBairro: ofereceBairro,
     temBairros: bairros.length > 0,
     fechadaSemAgenda,
     horarioLabel: menu?.horarioLabel ?? null,
@@ -1080,8 +1155,11 @@ export function useCardapio(token: string, mesa: string, search: { get(nome: str
         numero: entrega ? chk.numero || undefined : undefined,
         referencia: entrega ? chk.referencia || undefined : undefined,
         bairroId: entrega ? chk.bairroId || undefined : undefined,
-        lat: entrega && chk.lat ? Number(chk.lat) : undefined,
-        lng: entrega && chk.lng ? Number(chk.lng) : undefined,
+        // C8: a entrega decidida pelo BAIRRO vai sem o ponto achado pela rua (o servidor decide pela rua e pelo bairro, a
+        // mesma conta da conferência); o ponto do GPS e o do endereço salvo vão como sempre.
+        lat: entrega && chk.lat && !entregaPeloBairro ? Number(chk.lat) : undefined,
+        lng: entrega && chk.lng && !entregaPeloBairro ? Number(chk.lng) : undefined,
+        bairro: entrega && precisaPonto && String(chk.bairroDito ?? '').trim() ? String(chk.bairroDito).trim().slice(0, 80) : undefined,
         formaPagamento: chk.forma || undefined,
         bandeira: chk.forma === 'cartao' ? chk.bandeira || undefined : undefined,
         trocoPara: chk.forma === 'entrega' && chk.troco ? Number(String(chk.troco).replace(',', '.')) : undefined,
@@ -1325,6 +1403,8 @@ export function useCardapio(token: string, mesa: string, search: { get(nome: str
     // Pedido agendado (mig 455): ligado, os dados do menu e o modo escolhido.
     agAtivo, agendado, modoAgenda, pagamentosDoPedido, soPix,
     taxa, taxaPendente, foraDaArea, areaDaEntrega, minimoDaArea, desc, cupomOk, cupomGuardado, aplicarCupom, tirarCupom, cuponsSugeridos,
+    // C8: a saída pelo bairro (a rua não achada no mapa) e a conferência dele no servidor.
+    pedeBairro: ofereceBairro, entregaPeloBairro, conferenciaDoBairro: conferenciaAtual, conferindoBairro,
     premios, premioSel, setPremioSel, premioDesc, premioNome,
     cashbackSaldo, cashbackDesc, usarCashback, setUsarCashback,
     totalFinal, pontosPrevistos,

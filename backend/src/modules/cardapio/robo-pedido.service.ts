@@ -80,6 +80,7 @@ import {
   adicionaisDoItem,
   alterarEscolhas,
   beneficiosDe,
+  carimbarLinhas,
   comBeneficios,
   conducaoDoPedido,
   itemQueCompletaOMinimo,
@@ -98,6 +99,7 @@ import {
   referenciaDoPedido,
   referenciaParaOPedido,
   SEM_REFERENCIA,
+  semCarimbo,
   semTrocoNoTexto,
   temAdicionalOpcional,
   temOpcao,
@@ -105,6 +107,7 @@ import {
   valorDoTroco,
   ditoNaFerramenta,
   primeiroDito,
+  quandoEntraram,
   formaDitaNaPorta,
 } from './robo-pedido';
 import {
@@ -226,7 +229,7 @@ import { prazoParaOAcompanhar } from '../../common/prazo-do-pedido';
 import { ruaPeloMapa } from '../../common/rua-pelo-mapa';
 import { modoEntrega } from '../entregador/modo-entrega';
 import { estaNaVez } from '../delivery/vez-do-cliente';
-import { horarioDoTexto, instanteDeSaoPaulo, quandoDoAgendado, rotuloDaJanela } from '../../common/pedido-agendado';
+import { emSaoPaulo, horarioDoTexto, instanteDeSaoPaulo, quandoDoAgendado, rotuloDaJanela } from '../../common/pedido-agendado';
 import {
   type EnderecoDoCaso,
   enderecoEmUmaLinha,
@@ -290,6 +293,19 @@ export function formasDaChave(chave: string): string[] {
     f.add(`55${sem9}`);
   }
   return [...f];
+}
+
+/**
+ * O pedido que começou antes do fechamento (D3 da noite de 22/12/2026): o que o atendente diz ao cliente — a hora em que a
+ * loja fechou e o último minuto para terminar (`fechouEm` é o fim do minuto do fechamento; `ate`, o fim da tolerância).
+ */
+export function textoDoFechamento(t: { fechouEm: Date; ate: Date }): string {
+  const fechou = emSaoPaulo(new Date(t.fechouEm.getTime() - 60_000)).hora;
+  const ultimo = emSaoPaulo(new Date(t.ate.getTime() - 60_000)).hora;
+  return (
+    `A loja fechou às ${fechou}, mas este pedido começou antes: dá para terminar até ${ultimo}. ` +
+    'Diga isso ao cliente numa frase e siga sem demora para fechar o pedido.'
+  );
 }
 
 /** JSON com as chaves em ordem: o jsonb do banco devolve as chaves em outra ordem, e "igual" tem de dar igual. */
@@ -803,11 +819,17 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
       const atual = this.carrinhoDaLinha(c);
       const r = mudanca(atual);
       if ((r as Recusa).ok === false) return { carrinho: atual, recusa: r as Recusa, mudou: false };
-      const igual = Object.entries(r as Mudanca).every(([k, v]) => estavel(v) === estavel((atual as any)[k]));
+      // O carimbo de quando cada item entrou (`em`, D3) não é mudança: a conferência do "nada mudou" não o vê.
+      const igual = Object.entries(r as Mudanca).every(([k, v]) =>
+        k === 'itens' ? estavel(semCarimbo(v)) === estavel(semCarimbo(atual.itens)) : estavel(v) === estavel((atual as any)[k]),
+      );
       if (igual) return { carrinho: atual, recusa: null, mudou: false };
+      const dados: any = Array.isArray((r as any).itens)
+        ? { ...(r as any), itens: carimbarLinhas((r as any).itens, (atual.itens ?? []) as Linha[], new Date()) }
+        : r;
       const [novo] = await tx
         .update(roboCarrinho)
-        .set({ ...(r as any), versao: sql`${roboCarrinho.versao} + 1`, atualizadoEm: new Date() })
+        .set({ ...dados, versao: sql`${roboCarrinho.versao} + 1`, atualizadoEm: new Date() })
         .where(eq(roboCarrinho.id, atual.id))
         .returning();
       return { carrinho: novo as Carrinho, recusa: null, mudou: true };
@@ -851,10 +873,15 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
    * O adicional que o cliente pediu mais de uma vez numa etapa que não repete (caminho A, 31/10/2026): entrou uma vez — o
    * robô avisa, em vez de dizer "2 ovos" com o pedido indo com 1.
    */
-  private avisoDoQueNaoRepete(produto: any, naoRepete: string[]): string | null {
-    if (!naoRepete?.length) return null;
+  private avisoDoQueNaoRepete(produto: any, naoRepete: string[], entrouSozinha: string[] = []): string | null {
+    // A etapa obrigatória de uma opção só entrou sem perguntar (C7, 22/12/2026): o cliente sabe pelo aviso, não calado.
+    const sozinha = entrouSozinha?.length
+      ? `No ${produto?.nome ?? 'item'}, já pus ${entrouSozinha.join(' e ')} — não precisa perguntar; diga isso numa frase junto do resto.`
+      : null;
+    if (!naoRepete?.length) return sozinha;
     const nomes = naoRepete.join(', ');
-    return `Avise o cliente: no ${produto?.nome ?? 'item'}, ${nomes} ${naoRepete.length > 1 ? 'vão' : 'vai'} uma vez só (a loja não deixa repetir ${naoRepete.length > 1 ? 'esses adicionais' : 'esse adicional'}). Entrou uma vez.`;
+    const repete = `Avise o cliente: no ${produto?.nome ?? 'item'}, ${nomes} ${naoRepete.length > 1 ? 'vão' : 'vai'} uma vez só (a loja não deixa repetir ${naoRepete.length > 1 ? 'esses adicionais' : 'esse adicional'}). Entrou uma vez.`;
+    return sozinha ? `${repete} ${sozinha}` : repete;
   }
 
   /**
@@ -1369,7 +1396,7 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
           if (esc.passouDoLimite.length)
             return recusa('limite', esc.passouDoLimite.map((g) => `${g.grupo}: no máximo ${g.maximo} (tire um antes)`).join('; '));
           mudou.complementos = esc.complementos;
-          aviso = this.avisoDoQueNaoRepete(p, esc.naoRepete);
+          aviso = this.avisoDoQueNaoRepete(p, esc.naoRepete, esc.entrouSozinha);
         }
         // Observação vazia não apaga a que havia; "nenhuma"/"sem observação" apaga. "Não, obrigado" (a resposta à pergunta
         // dos extras que veio como observação) não vira observação: só conclui o item. Observação dada também conclui.
@@ -3706,7 +3733,7 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
       const n = linhas.reduce((m, l) => Math.max(m, Number(l.linha) || 0), 0) + 1;
       return { itens: [...linhas, { linha: n, ...nova, quantidade: qtd, extras }] };
     });
-    return this.responder(ctx, menu, r, `adicionado: ${qtd}x ${p.nome}`, juntarAvisos(this.avisoDoQueNaoRepete(p, esc.naoRepete), avisoDoHorario));
+    return this.responder(ctx, menu, r, `adicionado: ${qtd}x ${p.nome}`, juntarAvisos(this.avisoDoQueNaoRepete(p, esc.naoRepete, esc.entrouSozinha), avisoDoHorario));
   }
 
   /**
@@ -3747,7 +3774,7 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
         if (esc.passouDoLimite.length)
           return recusa('limite', esc.passouDoLimite.map((g) => `${g.grupo}: no máximo ${g.maximo} (tire um antes)`).join('; '));
         mudou = { ...mudou, complementos: esc.complementos };
-        aviso = this.avisoDoQueNaoRepete(p, esc.naoRepete);
+        aviso = this.avisoDoQueNaoRepete(p, esc.naoRepete, esc.entrouSozinha);
       }
       return { itens: linhas.map((x) => (x === l ? mudou : x)) };
     });
@@ -3967,7 +3994,14 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
         );
       }
     }
-    if (!abertos.includes(tipo) && !agendadoAqui) {
+    // O pedido que começou antes do fechamento (D3 da noite de 22/12/2026): os itens entraram antes de a loja fechar pelo
+    // horário — termina até 10 min depois, pela MESMA regra do registro (`receberPedido`). A pausa e a loja fechada à mão
+    // não têm tolerância.
+    const tolerancia =
+      !abertos.includes(tipo) && !agendadoAqui && !menu?.pausa
+        ? await this.cardapio.terminaDepoisDoFechamento(ctx.token, tipo, quandoEntraram((await this.carrinhoAberto(ctx))?.itens as Linha[]))
+        : null;
+    if (!abertos.includes(tipo) && !agendadoAqui && !tolerancia) {
       const volta = menu?.proximaAbertura?.[tipo];
       // Pausa do painel (mig 392): o motivo e a volta, o mesmo texto que o cardápio recusa.
       const texto = menu?.pausa
@@ -3975,9 +4009,10 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
         : `${tipo === 'entrega' ? 'A entrega' : 'A retirada'} está fechada agora${volta ? ` (volta ${String(volta).includes(' ') ? volta : `às ${volta}`})` : ''}.`;
       return this.semMudar(ctx, menu, recusa('fechado', texto));
     }
+    const avisoDoFechamento = tolerancia ? textoDoFechamento(tolerancia) : null;
     if (tipo === 'retirada') {
       const r = await this.mudar(ctx, (c) => ({ entrega: { tipo: 'retirada', ...comAgendamento(c) }, ...this.fechaSeSoFaltaOMaisAlgo(c, menu) }));
-      return this.responder(ctx, menu, r, 'retirada na loja');
+      return this.responder(ctx, menu, r, 'retirada na loja', avisoDoFechamento);
     }
 
     // Entrega: o endereço salvo escolhido, ou o que já estava no pedido com o que veio agora por cima.
@@ -3992,7 +4027,7 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
     const peloBairro = conferido.peloBairro
       ? ` (a rua não aparece no mapa: a entrega vai pela área do bairro ${conferido.peloBairro} e o pedido sai marcado para a equipe conferir o endereço — diga ao cliente que, se precisar, a loja liga para achar a casa)`
       : '';
-    return this.responder(ctx, menu, r, `entrega: ${textoDoEndereco(e)}${peloBairro}`);
+    return this.responder(ctx, menu, r, `entrega: ${textoDoEndereco(e)}${peloBairro}`, avisoDoFechamento);
   }
 
   /**
@@ -4427,7 +4462,12 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
     const en: any = c?.entrega ?? null;
     let tipo: 'entrega' | 'retirada' | null = en?.tipo === 'entrega' || en?.tipo === 'retirada' ? en.tipo : null;
     if (!tipo && oferecidos.length === 1) tipo = oferecidos[0];
-    if (tipo && !abertos.includes(tipo)) {
+    // O pedido que começou antes do fechamento (D3): o resumo segue até 10 min depois, pela MESMA regra do registro.
+    const tolerancia =
+      tipo && !abertos.includes(tipo) && !menu?.pausa
+        ? await this.cardapio.terminaDepoisDoFechamento(ctx.token, tipo, quandoEntraram(c?.itens as Linha[]))
+        : null;
+    if (tipo && !abertos.includes(tipo) && !tolerancia) {
       avisos.push(menu?.pausa ? textoDaRecusa(menu.pausa) : `${tipo === 'entrega' ? 'A entrega' : 'A retirada'} está fechada agora.`);
       bloqueado = true;
     }
@@ -4897,7 +4937,7 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
         // O número é o da conversa: o WhatsApp prova (o cupom pessoal e o "só aniversariantes" — mig 357).
         // `avisoNoResumo`: o aceite na hora não manda o "em produção" nem o código à parte — o resumo abaixo é o aviso (um
         // aviso só no aceite, regra do dono de 05/12/2026).
-      }, { telefoneVerificado: true, avisoNoResumo: true }).catch((e: any) => {
+      }, { telefoneVerificado: true, avisoNoResumo: true, itensEm: quandoEntraram(c.itens as Linha[]) }).catch((e: any) => {
         // Recusa do pedido (loja fechou, item esgotou no meio): o carrinho fica aberto e o robô explica.
         if (e instanceof BadRequestException) {
           falha.msg = e.message;

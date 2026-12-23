@@ -145,6 +145,53 @@ export function minutosAteFechar(
 }
 
 /**
+ * O PEDIDO QUE COMEÇOU ANTES DO FECHAMENTO (D3 da noite de 22/12/2026, a recomendada): o cliente que já tinha itens no
+ * pedido quando a loja fechou termina até `TOLERANCIA_DO_FECHAMENTO_MIN` minutos depois. Quem começa depois do fechamento
+ * não entra — "a loja está fechada" de sempre. Os itens contam se entraram na hora antes do fechamento
+ * (`MONTAGEM_ANTES_DO_FECHAMENTO_MIN`): o carrinho largado à tarde não ganha a tolerância à meia-noite.
+ */
+export const TOLERANCIA_DO_FECHAMENTO_MIN = 10;
+export const MONTAGEM_ANTES_DO_FECHAMENTO_MIN = 60;
+
+/**
+ * A abertura que valia `toleranciaMin` minutos atrás e já fechou: o instante em que ela fechou (o fim do minuto do
+ * `fecha` — a abertura vale até HH:MM:59). Aberta agora, sem horário cadastrado (o dia inteiro) ou fechada há mais
+ * tempo: null. A hora de São Paulo é fixa em −03:00 (sem horário de verão desde 2019), como em `pedido-agendado.ts`.
+ */
+export function fechouHaPouco(
+  semana: readonly any[] | null | undefined,
+  especiais: readonly DiaEspecialDoHorario[] | null | undefined,
+  agora: Date = new Date(),
+  toleranciaMin: number = TOLERANCIA_DO_FECHAMENTO_MIN,
+): Date | null {
+  if (aberturaDeAgora(semana, especiais, agora)) return null;
+  const antes = new Date(agora.getTime() - toleranciaMin * 60_000);
+  const a = aberturaDeAgora(semana, especiais, antes);
+  if (!a || a === 'dia_inteiro') return null;
+  const { dia, hhmm } = agoraEmSaoPaulo(antes);
+  // A que vira a meia-noite e foi achada antes dela (hhmm depois da abertura) fecha no dia seguinte.
+  const diaDoFecho = vira(a) && hhmm >= a.abre ? somarDias(dia, 1) : dia;
+  const fechou = new Date(new Date(`${diaDoFecho}T${a.fecha}:00-03:00`).getTime() + 60_000);
+  return isNaN(fechou.getTime()) || fechou.getTime() > agora.getTime() ? null : fechou;
+}
+
+/**
+ * O carrinho termina depois do fechamento? Só com a loja fechada há pouco (`fechouHaPouco`) e algum item que entrou no
+ * pedido na hora ANTES de ela fechar (`itensEm`: quando cada item entrou). O item posto depois do fechamento não conta, nem
+ * o do carrinho largado horas antes. A MESMA regra no atendente (o tipo, o resumo) e no registro do pedido
+ * (`receberPedido`), V74.
+ */
+export function terminaDepoisDoFechamento(fechouEm: Date | null, itensEm: readonly (Date | string | null | undefined)[] | null | undefined): boolean {
+  if (!fechouEm || !Array.isArray(itensEm)) return false;
+  const fim = fechouEm.getTime();
+  const inicio = fim - MONTAGEM_ANTES_DO_FECHAMENTO_MIN * 60_000;
+  return itensEm.some((v) => {
+    const t = v instanceof Date ? v.getTime() : v ? Date.parse(String(v)) : NaN;
+    return Number.isFinite(t) && t <= fim && t >= inicio;
+  });
+}
+
+/**
  * A próxima abertura: "18:00" (hoje mais tarde), "sex 18:00" (nos próximos 6 dias) ou "15/01 18:00" (mais longe — um
  * período fechado pode passar de uma semana). Olha até 21 dias; nada = `null`. O mesmo formato do "Abre às…" de antes.
  */
