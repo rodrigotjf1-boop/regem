@@ -22,6 +22,29 @@
 > inclusive o marcado "depois do `.exe` 1.30.21" — a loja que só atualiza pelo ícone não tem nada disto. O que entrar depois do
 > #1824 vai marcado "**depois do `.exe` 1.30.22**".
 
+- **Impressão: o papel do caixa do delivery na impressora escolhida, e a venda feita pela nuvem na USB do PDV que vendeu (22/12;
+  sem migration; ERR-1888; #1871) — depois do `.exe` 1.30.22; parte na nuvem com o deploy do merge, parte só com o
+  próximo `.zip` (que troca `backend/edge/impressao-fila.mjs` e `edge/comando-imprimir.mjs`; não pede `.exe`).** Pedido do dono:
+  "o servidor que tem uma impressora USB não estava imprimindo, as vias estão saindo nas estações" e "via que cancela no PDV
+  delivery e de fechamento no PDV delivery saia no PDV atendimento 1". **Na nuvem, com o deploy:** o documento novo "Caixa do
+  delivery" em Configurações › Impressoras e cupons › Onde cada documento sai (cancelamento do pedido de ENTREGA, fechamento,
+  sangria, suprimento, acerto do entregador e a lista dos pedidos), da empresa inteira; o papel do caixa feito pela nuvem com o
+  servidor da loja ligado vai por comando a UM servidor por impressora, com o aviso "enviado ao servidor da loja… confira se o
+  papel saiu"; o fechamento que não imprimiu avisa. **Só com o `.zip`:** a via da venda feita pela nuvem na impressora do PDV que
+  vendeu (o servidor da loja refaz a via com o terminal), a conta da mesa no PDV do caixa que recebeu, e as vias da regra no papel
+  que vem por comando (o servidor antigo imprime as do cadastro). **Da sua parte, na loja:** escolher a impressora do PDV
+  ATENDIMENTO 1 na linha "Caixa do delivery". E a dica de Delivery › Configurações › Cashback diz que só o pedido do Regem ganha.
+
+- **Caixa: em branco não é zero, o papel do fechamento por forma e o pedido de outro dia avisado (22/12; mig 611, das duas
+  pontas, aplicada na nuvem antes do merge; ERR-1887; #1869) — depois do `.exe` 1.30.22; vale na nuvem com o deploy do
+  merge e, na loja, com o próximo `.zip` (que aplica a 611 no banco da loja).** Pedido do dono, com a foto do papel do
+  fechamento: "verificar se pedidos de retiradas estão entrando no caixa… deu uma diferença". A forma deixada em branco no
+  fechamento fica não conferida (antes, virava zero contado e a falta inteira); a tela pergunta "Fechar sem contar Pix" e a
+  auditoria guarda a escolha. O papel, Relatórios › Turnos e o CSV mostram esperado · contado · diferença por forma. A abertura do
+  caixa num diálogo que avisa quando o turno anterior fechou sem contar. O "Cobrar retirada" avisa antes quando o pedido é de outro
+  dia, e o caixa e o papel contam esses recebimentos à parte. A retirada de total zero lança zero (o #93). A 611 é o índice dos
+  lançamentos pelo turno (as leituras do caixa aberto liam o histórico inteiro). Sem `.exe`.
+
 - **Delivery: os avisos vermelhos que não eram falha do envio (22/12; sem migration; ERR-1879; #1860) — depois do `.exe`
   1.30.22; vale na nuvem com o deploy do merge e, na loja, com o próximo `.zip`.** Pedido do dono: "sumir com avisos vermelhos
   de erros no delivery que ficam no topo da página". O "⚠ N envios falharam nas últimas 24 h" acendia com respostas do Anota Aí
