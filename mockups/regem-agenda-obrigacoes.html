@@ -1,0 +1,1548 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Regem — Agenda de impostos e obrigações (protótipo)</title>
+<meta name="claude:search" content="Protótipo navegável de um sistema de gestão de restaurantes: a agenda de impostos e obrigações da empresa do Simples Nacional, com o salário, o FGTS, o INSS e o IR descontados, o consignado, o DAS, as declarações do contador e as janelas de escolha, cada data com a regra do dia sem banco e a fonte. Mostra a guia que não chegou, a guia lida e lançada com o PIN, a conferência de pago pelo extrato ou pela consulta oficial, o mês em que o caixa não cobre a folha, quanto guardar para o 13º e as conversas com o administrador virtual no WhatsApp.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Archivo:wght@600;700;800&family=Figtree:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;700&display=swap" rel="stylesheet">
+<style>
+/* PROTÓTIPO (23/12/2026) — AGENDA DE IMPOSTOS E OBRIGAÇÕES (`agenda-obrigacoes`), a terceira peça da AG8 do plano dos agentes
+   (docs/plano-agentes.md do hub: a ficha do agente, o portão da AG8, a seção 12.6 e a D-AG-26; o calendário do anexo 06a, cap. 13,
+   e os itens 3.10, 4.11, 4.16, 4.17, 4.19, 5.11, 5.13 e 5.16 do anexo 09). Para o dono aprovar ANTES do código.
+   Nada aqui fala com o Regem nem com banco nenhum; a empresa, as pessoas, o contador, os CNPJs e os valores são inventados, e cada
+   data tem a fonte. A situação de cada obrigação é CONTA (a data contra o "hoje" do protótipo), e o caixa de janeiro e a reserva do
+   13º saem da conta, nunca escritos à mão. Estilo dos irmãos regem-notas-de-compra-sefaz.html e regem-contas-a-pagar.html; os
+   ajustes no modelo de regem-configuracoes.html. */
+:root{
+  --bg:#F1F4F8; --card:#FFFFFF; --ink:#132536; --ink-2:#43586C; --line:#DEE5EC; --line-2:#C8D2DC;
+  --gold:#E8A845; --on-gold:#281B06; --navy:#0F2230; --ok:#0F6647; --ok-bg:#E3F4EC; --crit:#B93232; --crit-bg:#FBE9E9;
+  --warn:#9A4B1C; --warn-bg:#FCEDE4; --info:#2C6699; --info-bg:#E6F0F8; --ouro:#7A5209; --ouro-bg:#FCF1DD; --radius:12px;
+  --wa:#075E54; --wa-fundo:#ECE5DD; --wa-meu:#DCF8C6; --wa-dele:#FFFFFF;
+  --display:'Archivo',sans-serif; --body:'Figtree',sans-serif; --mono:'JetBrains Mono',monospace;
+}
+*{box-sizing:border-box}
+html,body{margin:0}
+body{font-family:var(--body);background:var(--bg);color:var(--ink);font-size:15px;line-height:1.45;overflow-wrap:break-word}
+button,input,select,textarea{font:inherit;color:inherit}
+button{cursor:pointer}
+button:disabled{cursor:not-allowed}
+:focus-visible{outline:3px solid #3A7FB8;outline-offset:2px}
+[hidden]{display:none!important}
+@media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+img,svg{max-width:100%}
+code{font-family:var(--mono);font-size:.9em;overflow-wrap:anywhere}
+
+/* ── faixa do protótipo (fora do app) e abas ── */
+.proto{background:#0B1822;color:#D5E0EA;padding:10px 16px;display:flex;flex-wrap:wrap;gap:10px 16px;align-items:center}
+.proto strong{font-family:var(--display);color:#fff;font-size:14px}
+.proto .obs{font-size:12.5px;color:#9FB2C4;min-width:0}
+.abas{display:flex;flex-wrap:wrap;gap:8px}
+.aba{display:inline-flex;align-items:center;gap:8px;min-height:38px;padding:6px 14px;border-radius:10px;border:1px solid #2E4456;background:#13283A;color:#D5E0EA;font-weight:600;font-size:14px}
+.aba[aria-pressed="true"]{background:var(--gold);border-color:var(--gold);color:var(--on-gold);font-weight:700}
+
+main{max-width:1500px;margin:0 auto;padding:16px 16px 110px}
+.vista > h1{font-family:var(--display);font-size:clamp(20px,2.4vw,26px);margin:4px 0 6px}
+.intro{color:var(--ink-2);max-width:920px;margin:0 0 14px}
+.sub-h{font-family:var(--display);font-size:17px;margin:22px 0 10px}
+.mono{font-family:var(--mono)}
+.lado-a-lado{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,340px),1fr));gap:18px;align-items:start}
+.ref{white-space:nowrap;font-family:var(--mono);font-size:11.5px;color:var(--info);font-weight:700}
+.conf{font-weight:700;color:var(--warn)}
+.neg{color:var(--crit);font-weight:800}
+
+/* ── barra de estados do protótipo ── */
+.ctls{background:var(--card);border:1px solid var(--line);border-radius:var(--radius);padding:10px 12px;margin:0 0 16px;display:grid;gap:8px}
+.ctl{display:flex;flex-wrap:wrap;align-items:center;gap:6px 8px;font-size:13px}
+.ctl > span{font-weight:700;color:var(--ink-2);margin-right:2px}
+.ctl button{min-height:36px;padding:0 12px;border-radius:9px;border:1px solid var(--line-2);background:var(--card);font-weight:600;font-size:13px;max-width:100%}
+.ctl button[aria-pressed="true"]{background:var(--navy);border-color:var(--navy);color:#fff}
+
+/* ── chips, faixas e botões ── */
+.chip{display:inline-flex;align-items:center;gap:6px;border-radius:999px;padding:3px 10px;font-size:12.5px;font-weight:700;background:var(--info-bg);color:var(--info);max-width:100%}
+.chip.ok{background:var(--ok-bg);color:var(--ok)} .chip.warn{background:var(--warn-bg);color:var(--warn)} .chip.crit{background:var(--crit-bg);color:var(--crit)} .chip.neu{background:#EEF2F6;color:var(--ink-2)} .chip.ouro{background:var(--ouro-bg);color:var(--ouro)} .chip.info{background:var(--info-bg);color:var(--info)}
+.aviso-faixa{display:flex;flex-direction:column;gap:4px;border-radius:12px;padding:12px 14px;font-weight:600;margin:0 0 12px;min-width:0}
+.aviso-faixa b{font-size:15px}
+.aviso-faixa span,.aviso-faixa p{font-weight:500;margin:0}
+.aviso-faixa.ok{background:var(--ok-bg);color:var(--ok)}
+.aviso-faixa.warn{background:var(--warn-bg);color:var(--warn)}
+.aviso-faixa.crit{background:var(--crit-bg);color:var(--crit)}
+.aviso-faixa.info{background:var(--info-bg);color:var(--info)}
+.aviso-faixa.ouro{background:var(--ouro-bg);color:var(--ouro)}
+.aviso-faixa .acoes-l{margin-top:6px}
+.bt-a{min-height:40px;padding:0 14px;border-radius:10px;font-weight:700;font-size:14px;border:1.5px solid var(--line-2);background:#fff;color:var(--ink);max-width:100%}
+.bt-a.pri{background:var(--gold);border-color:var(--gold);color:var(--on-gold)}
+.bt-a.pri:disabled{background:#F1DDB8;border-color:#F1DDB8;color:#6B5A3A}
+.bt-a.crit{border-color:var(--crit);color:var(--crit)}
+.bt-a.peq{min-height:34px;font-size:13px;padding:0 10px}
+.acoes-l{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}
+
+/* ── a tela do app (recorte com o caminho do menu) ── */
+.tela{background:var(--card);border:1px solid var(--line);border-radius:14px;min-width:0;overflow:hidden;container-type:inline-size}
+.tela-topo{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:6px 12px;padding:10px 14px;background:var(--navy);color:#fff}
+.tela-topo b{font-family:var(--display);font-size:15px}
+.tela-topo small{color:#BFD0DE;font-size:12.5px}
+.tela-corpo{padding:14px;min-width:0}
+.tela-abas{display:flex;flex-wrap:wrap;gap:2px 4px;padding:8px 14px 0;border-bottom:1px solid var(--line)}
+.tela-abas span{padding:8px 8px;font-weight:700;font-size:13.5px;color:var(--ink-2);border-bottom:3px solid transparent}
+.tela-abas .at{color:var(--ink);border-bottom-color:var(--gold)}
+.titulo-lista{font-family:var(--display);font-size:20px;margin:0 0 8px;display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 10px}
+.titulo-lista .n{font-family:var(--mono);font-size:16px;color:var(--ink-2)}
+.sits{display:flex;flex-wrap:wrap;gap:6px;margin:0 0 10px}
+.sits button{display:inline-flex;align-items:center;gap:6px;min-height:34px;padding:2px 12px;border-radius:999px;border:1.5px solid var(--line-2);background:#fff;font-weight:700;font-size:13px;max-width:100%;text-align:left}
+.sits button[aria-pressed="true"]{background:var(--navy);border-color:var(--navy);color:#fff}
+.sits .n{font-family:var(--mono)}
+.busca{display:flex;flex-wrap:wrap;gap:8px;margin:0 0 10px}
+.busca input,.busca select{min-height:40px;border:1.5px solid var(--line-2);border-radius:10px;padding:0 10px;background:#fff;font-size:14px;flex:1 1 180px;min-width:0;max-width:100%}
+.busca .fixa{display:inline-flex;align-items:center;min-height:40px;padding:0 12px;border-radius:10px;background:#EEF2F6;font-weight:700;font-size:13.5px;color:var(--ink-2)}
+.leitura{display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px;font-size:13px;color:var(--ink-2);margin:0 0 10px;font-weight:600}
+.leitura .bol{width:9px;height:9px;border-radius:50%;background:var(--ok);flex:none}
+.leitura .bol.des{background:var(--line-2)}
+.leitura span{min-width:0}
+
+/* ── linhas de lista (cartões que quebram) ── */
+.linhas{list-style:none;margin:0;padding:0;display:grid;gap:8px}
+.linha{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px 12px;align-items:start;border:1px solid var(--line);border-radius:12px;padding:10px 12px;background:#fff}
+.linha .l-corpo{min-width:0;display:grid;gap:3px}
+.linha .l-nome{font-weight:700}
+.linha .l-meta{font-size:12.5px;color:var(--ink-2)}
+.linha .l-chips{display:flex;flex-wrap:wrap;gap:4px 6px}
+.linha .l-acao{display:flex;flex-wrap:wrap;gap:6px;justify-content:flex-end;align-items:center}
+@container (max-width:520px){ .linha{grid-template-columns:minmax(0,1fr)} .linha .l-acao{justify-content:flex-start} }
+/* No largo, a lista é tabela no modelo do Estoque (mockups/regem-estoque-produtos.html); no estreito, os cartões. Decide pelo ESPAÇO
+   da tela (a .tela é o contêiner), no mesmo limite do Estoque (880 px). */
+.tab-larga{background:#fff;border:1px solid var(--line);border-radius:12px;overflow:hidden;min-width:0}
+.tab-larga table{width:100%;border-collapse:collapse;font-size:14px}
+.tab-larga th{font-size:12px;letter-spacing:.06em;text-transform:uppercase;text-align:left;color:var(--ink-2);background:#F7F9FB;padding:10px;border-bottom:1px solid var(--line);vertical-align:bottom;font-weight:800}
+.tab-larga td{padding:10px;border-bottom:1px solid var(--line);vertical-align:middle}
+.tab-larga tbody tr:last-child td{border-bottom:0}
+.tab-larga tbody tr:hover{background:#FAFBFD}
+.tab-larga .t-nome{display:block;font-weight:700}
+.tab-larga .t-sub{display:block;font-size:12.5px;color:var(--ink-2)}
+.tab-larga .t-num{font-family:var(--mono);font-size:13.5px;white-space:nowrap}
+.tab-larga .t-chips{display:flex;flex-wrap:wrap;gap:4px 6px}
+.tab-larga td.t-acao{width:1%;text-align:right;white-space:nowrap}
+.linhas.so-estreito{display:none}
+@container (max-width:880px){ .tab-larga{display:none} .linhas.so-estreito{display:grid} }
+
+/* ── os blocos acima da lista ── */
+.blocos{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,360px),1fr));gap:12px;margin:0 0 14px}
+.bloco{border:1px solid var(--line);border-radius:12px;padding:12px 14px;background:#FAFBFD;min-width:0}
+.bloco h3{font-family:var(--display);font-size:15.5px;margin:0 0 4px}
+.bloco > p{margin:0 0 8px;font-size:13.5px;color:var(--ink-2)}
+.bloco.largo{margin:0 0 14px}
+.ordem{list-style:none;margin:0;padding:0;display:grid;gap:6px;counter-reset:ordem}
+.ordem li{display:grid;grid-template-columns:26px minmax(0,1fr);gap:2px 10px;align-items:start;counter-increment:ordem;font-size:14px}
+.ordem li::before{content:counter(ordem);width:24px;height:24px;border-radius:50%;background:var(--navy);color:#fff;display:grid;place-items:center;font-family:var(--mono);font-weight:700;font-size:12px}
+.ordem li > div{min-width:0}
+.ordem small{display:block;color:var(--ink-2);font-size:12.5px}
+
+/* ── a gaveta desenhada na cena (aba "A guia e o pagamento") ── */
+.cena{background:rgba(15,34,48,.10);border-radius:16px;padding:14px;display:flex;justify-content:flex-end;min-width:0;margin:12px 0 0}
+.gaveta{background:#fff;border-radius:16px;width:100%;max-width:640px;box-shadow:0 12px 34px rgba(15,34,48,.22);display:flex;flex-direction:column;min-width:0;container-type:inline-size}
+.g-topo{display:flex;flex-wrap:wrap;align-items:center;gap:8px 10px;padding:16px 18px;border-bottom:1px solid var(--line)}
+.g-topo h2{font-family:var(--display);font-size:19px;margin:0;flex:1 1 200px;min-width:0}
+.g-topo small{display:block;font-family:var(--body);font-size:13px;color:var(--ink-2);font-weight:500}
+.fecha{width:36px;height:36px;border-radius:9px;border:1px solid var(--line-2);background:#fff;font-size:16px;flex:none}
+.g-sec{padding:14px 18px;border-bottom:1px solid var(--line);min-width:0}
+.g-sec h3{font-size:12px;letter-spacing:.1em;text-transform:uppercase;color:var(--ink-2);margin:0 0 10px;font-family:var(--display)}
+.g-sec p{margin:0 0 8px;font-size:14px}
+.rodape{position:sticky;bottom:0;background:#fff;border-top:1px solid var(--line);padding:12px 18px;display:flex;flex-wrap:wrap;gap:8px 12px;align-items:center;justify-content:flex-end;border-radius:0 0 16px 16px}
+.rodape .rot{flex:1 1 200px;font-size:13px;color:var(--ink-2);min-width:0}
+/* Na gaveta desenhada na cena (não rola por cima da página), o rodapé fica no fim, sem grudar. */
+.cena .rodape{position:static}
+.campo{display:block;font-size:13px;font-weight:700;color:var(--ink-2);margin:10px 0 4px}
+.inp{display:block;width:100%;min-height:40px;border:1.5px solid var(--line-2);border-radius:10px;padding:0 12px;font:inherit;font-size:14.5px;background:#fff;color:var(--ink);min-width:0}
+.inp[readonly]{background:#F3F6F9;color:var(--ink-2)}
+textarea.inp{min-height:96px;padding:8px 12px}
+.pin-inp{font-family:var(--mono);letter-spacing:.35em;-webkit-text-security:disc;max-width:240px}
+.dica{font-size:12.5px;color:var(--ink-2);margin:4px 0 0}
+.erro-pin{color:var(--crit);font-weight:700;font-size:13.5px;margin:6px 0 0}
+.frase{background:var(--ouro-bg);color:var(--ouro);border-radius:10px;padding:10px 12px;font-size:14px;margin:8px 0 0}
+.frase small{display:block;font-size:12.5px;color:#6B4A0E}
+.marca-caixa{display:flex;align-items:flex-start;gap:10px;font-weight:600;font-size:14px;margin:8px 0 0}
+.marca-caixa input{width:20px;height:20px;flex:none;margin:2px 0 0}
+.marca-caixa span{min-width:0}
+.trava{display:inline-flex;align-items:center;gap:6px;font-size:12.5px;font-weight:700;color:var(--ink-2)}
+
+/* ── estados comuns ── */
+.esqueleto{display:grid;gap:10px}
+.esqueleto span{display:block;height:14px;border-radius:7px;background:linear-gradient(90deg,#EEF2F6,#E2E8EE,#EEF2F6)}
+.vazio{text-align:center;padding:26px 16px;color:var(--ink-2)}
+.vazio b{display:block;font-family:var(--display);font-size:17px;color:var(--ink);margin-bottom:4px}
+.vazio .acoes-l{justify-content:center}
+.erro-bloco{display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;background:var(--crit-bg);color:var(--crit);border-radius:12px;padding:12px 14px;font-weight:600}
+.erro-bloco span{flex:1 1 220px;min-width:0}
+
+/* ── cartões, pares de chave e valor ── */
+.cartao{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:14px 16px;min-width:0;container-type:inline-size}
+.mt-cartao{margin-top:10px}
+.cartao h2,.cartao h3{font-family:var(--display);font-size:16px;margin:6px 0 8px}
+.cartao > p{margin:0 0 10px;font-size:14px}
+.kvp{display:grid;grid-template-columns:minmax(0,2fr) minmax(0,3fr);gap:6px 12px;margin:0;font-size:14px}
+.kvp dt{color:var(--ink-2);min-width:0}
+.kvp dd{margin:0;font-weight:700;min-width:0}
+.kvp dd small{display:block;font-weight:500;color:var(--ink-2);font-size:12.5px;font-family:var(--body);letter-spacing:0}
+.kvp.marcas{grid-template-columns:minmax(0,1fr) minmax(0,3fr)}
+.kvp.marcas dd{font-weight:500}
+.kvp + .dica,.kvp + .lista-pontos{margin-top:10px}
+.lista-pontos{margin:0;padding-left:20px;display:grid;gap:6px;font-size:14px}
+.lista-pontos li{min-width:0}
+.passos{list-style:none;margin:0;padding:0;display:grid;gap:10px;counter-reset:passo}
+.passos > li{display:grid;grid-template-columns:32px minmax(0,1fr);gap:4px 12px;align-items:start;counter-increment:passo;font-size:14px}
+.passos > li::before{content:counter(passo);width:30px;height:30px;border-radius:50%;background:var(--navy);color:#fff;display:grid;place-items:center;font-family:var(--mono);font-weight:700;font-size:13px}
+.passos > li > div{min-width:0}
+.passos small{display:block;color:var(--ink-2);font-size:12.5px}
+.linha-dig{font-family:var(--mono);font-size:12.5px;letter-spacing:.02em;word-spacing:.25em}
+.bolha .linha-dig{font-size:11px;letter-spacing:0;word-spacing:0}
+
+/* ── tabela que vira cartões no estreito ── */
+.tab-caixa{container-type:inline-size;min-width:0}
+.tab{width:100%;border-collapse:collapse;font-size:14px}
+.tab th,.tab td{text-align:left;padding:9px 10px;border-top:1px solid var(--line);vertical-align:top}
+.tab th{font-size:12px;text-transform:uppercase;letter-spacing:.04em;color:var(--ink-2);border-top:0}
+.tab td small{display:block;color:var(--ink-2);font-size:12.5px}
+.tab td.num{font-family:var(--mono);font-size:13.5px}
+@container (max-width:760px){
+  .tab:not(.itens) thead{display:none}
+  .tab:not(.itens) tr{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,180px),1fr));gap:2px 10px;border-top:1px solid var(--line);padding:8px 0}
+  .tab:not(.itens) td{border-top:0;padding:3px 4px}
+  .tab:not(.itens) td::before{content:attr(data-rotulo);display:block;font-family:var(--body);font-size:11.5px;font-weight:800;letter-spacing:.06em;text-transform:uppercase;color:var(--ink-2)}
+}
+/* A guia contra a agenda, na gaveta: tabela enquanto cabe (620 px), cartões abaixo disso. */
+.tab.itens td.dif{background:var(--crit-bg);color:var(--crit);font-weight:700}
+.tab.itens td.mono{font-family:var(--mono);font-size:13px}
+@container (max-width:620px){
+  .tab.itens thead{display:none}
+  .tab.itens tr{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,150px),1fr));gap:2px 10px;border-top:1px solid var(--line);padding:8px 0}
+  .tab.itens td{border-top:0;padding:3px 4px}
+  .tab.itens td.largo{grid-column:1 / -1}
+  .tab.itens td::before{content:attr(data-rotulo);display:block;font-family:var(--body);font-size:11.5px;font-weight:800;letter-spacing:.06em;text-transform:uppercase;color:var(--ink-2)}
+  .tab.itens td.dif{border-radius:8px}
+}
+
+/* ── a gaveta de verdade (por cima da tela) e o diálogo ── */
+.ov-fundo{position:fixed;inset:0;background:rgba(15,34,48,.45)}
+.ov-gaveta{position:fixed;top:0;right:0;bottom:0;width:min(760px,100%);background:#fff;display:flex;flex-direction:column;box-shadow:-12px 0 32px rgba(15,34,48,.18);container-type:inline-size}
+.ov-gaveta > header{display:flex;align-items:flex-start;gap:10px;padding:16px 18px;border-bottom:1px solid var(--line)}
+.ov-tit{flex:1 1 auto;min-width:0}
+.ov-tit h2{font-family:var(--display);font-size:19px;margin:0}
+.ov-tit small{display:block;color:var(--ink-2);font-size:13px}
+.ov-corpo{flex:1;overflow-y:auto;min-height:0}
+.ov-gaveta > footer{display:flex;flex-wrap:wrap;gap:8px;justify-content:flex-end;padding:12px 18px;border-top:1px solid var(--line);background:#F7F9FB}
+.ov-gaveta .g-sec:last-child{border-bottom:0}
+.ov-dialogo{position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);width:min(540px,calc(100% - 24px));max-height:calc(100% - 24px);overflow-y:auto;background:#fff;border-radius:16px;box-shadow:0 20px 50px rgba(15,34,48,.3);padding:18px 16px 16px;container-type:inline-size}
+.ov-dialogo h2{font-family:var(--display);font-size:18px;margin:0 0 8px}
+.ov-dialogo p{margin:0 0 10px;font-size:14.5px}
+.ov-dialogo .bts{display:flex;flex-wrap:wrap;gap:8px;justify-content:flex-end;margin-top:12px}
+.ov-dialogo .lista-pontos,.ov-dialogo .passos{margin:0 0 10px}
+#toast{position:fixed;left:50%;bottom:22px;transform:translateX(-50%);background:var(--navy);color:#fff;padding:11px 18px;border-radius:12px;font-weight:600;z-index:200;box-shadow:0 10px 26px rgba(0,0,0,.25);width:max-content;max-width:calc(100% - 32px)}
+
+/* ── os ajustes: grupos, linha de ajuste, chave liga/desliga e a barra de salvar (modelo de regem-configuracoes.html) ── */
+.resumo{font-size:13.5px;color:var(--ink-2);margin:0 0 8px;font-weight:600}
+.grupo{background:var(--card);border:1px solid var(--line);border-radius:var(--radius);margin:0 0 12px;min-width:0}
+.grupo > header{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:baseline;gap:4px 8px;padding:12px 16px;border-bottom:1px solid var(--line)}
+.grupo > header h3{font-family:var(--display);font-size:16px;margin:0}
+.grupo > header span{font-size:12.5px;color:var(--ink-2)}
+.aj{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,280px);gap:6px 16px;align-items:center;padding:12px 16px;border-bottom:1px solid var(--line)}
+.aj:last-child{border-bottom:0}
+.aj .rot-aj{font-weight:700;display:block;margin:0}
+.aj .ajuda{display:block;font-size:12.5px;color:var(--ink-2);margin-top:2px}
+.aj.mudou{background:#FFF9EC;box-shadow:inset 3px 0 0 var(--gold)}
+.aj .ctrl{display:flex;flex-wrap:wrap;justify-content:flex-end;align-items:center;gap:8px;min-width:0}
+.aj .ctrl .inp{flex:1 1 160px}
+.aj .ctrl .suf{font-size:13px;color:var(--ink-2)}
+.liga{position:relative;flex:none;width:52px;height:40px;border:none;background:transparent;padding:0}
+.liga::before{content:"";position:absolute;left:2px;right:2px;top:8px;bottom:8px;border-radius:999px;background:#B4C0CC}
+.liga::after{content:"";position:absolute;left:5px;top:11px;width:18px;height:18px;border-radius:50%;background:#fff;box-shadow:0 1px 3px rgba(0,0,0,.3)}
+.liga[aria-checked="true"]::before{background:var(--ok)}
+.liga[aria-checked="true"]::after{transform:translateX(24px)}
+.liga-txt{font-size:13px;font-weight:700;color:var(--ink-2)}
+@container (max-width:600px){ .aj{grid-template-columns:minmax(0,1fr)} .aj .ctrl{justify-content:flex-start} }
+.barra-salvar{position:fixed;left:0;right:0;bottom:0;z-index:30;display:flex;flex-wrap:wrap;gap:8px 12px;justify-content:space-between;align-items:center;padding:10px 16px;background:var(--navy);color:#fff;box-shadow:0 -8px 24px rgba(15,34,48,.2)}
+.barra-salvar > span{font-weight:700;min-width:0}
+.barra-salvar .acoes-l{margin:0}
+.barra-salvar .bt-a{background:transparent;border-color:rgba(255,255,255,.45);color:#fff}
+.barra-salvar .bt-a.pri{background:var(--gold);border-color:var(--gold);color:var(--on-gold)}
+
+/* ── celular e WhatsApp ── */
+.fones{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),380px));justify-content:center;gap:18px;align-items:start}
+.fone{width:100%;border-radius:28px;background:#0F2230;padding:10px;box-shadow:0 16px 40px rgba(15,34,48,.25);min-width:0}
+.fone .vidro{border-radius:20px;background:#F4F6F9;overflow:hidden;display:flex;flex-direction:column;min-width:0}
+.fone .leg{font-size:13px;color:#C9D6E2;margin:8px 4px 2px;text-align:center}
+.wa-topo{background:var(--wa);color:#fff;padding:10px 12px;display:flex;align-items:center;gap:10px;min-width:0}
+.wa-topo .av{width:32px;height:32px;border-radius:50%;background:#1F7065;display:grid;place-items:center;font-weight:800;flex:none}
+.wa-topo div{min-width:0}
+.wa-topo b{font-size:14.5px;display:block}
+.wa-topo small{font-size:12px;color:#CFE7E2;display:block}
+.bolhas{background:var(--wa-fundo);padding:12px 10px;display:grid;gap:8px;align-content:start;min-height:160px}
+.bolha{max-width:92%;padding:7px 10px;border-radius:10px;font-size:14px;line-height:1.4;box-shadow:0 1px 1px rgba(0,0,0,.12)}
+.bolha p{margin:0 0 6px}
+.bolha p:last-of-type{margin:0}
+.bolha.dele{background:var(--wa-dele);justify-self:start;border-top-left-radius:2px}
+.bolha.meu{background:var(--wa-meu);justify-self:end;border-top-right-radius:2px}
+.bolha .hora{display:block;text-align:right;font-size:11px;color:#5E6E7A;margin-top:2px}
+.bolha .foto{display:block;background:#E3E8EE;border-radius:8px;padding:18px 10px;text-align:center;font-size:12.5px;color:var(--ink-2);margin:0 0 6px}
+.botoes-wa{display:grid;gap:4px;margin-top:6px}
+.botoes-wa span{display:block;text-align:center;background:#fff;border-radius:8px;padding:7px 8px;color:#0B7A66;font-weight:700;font-size:13.5px;box-shadow:0 1px 1px rgba(0,0,0,.12)}
+.sistema{justify-self:center;background:#FFF5C4;color:#5B4A10;font-size:12px;border-radius:8px;padding:4px 10px;text-align:center;max-width:96%}
+
+/* ── fontes, notas e decisões ── */
+.fontes{list-style:none;margin:0;padding:0;display:grid;gap:8px}
+.fontes li{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:10px 12px;font-size:13.5px;min-width:0}
+.fontes a{color:var(--info);overflow-wrap:anywhere}
+.fontes .id{font-family:var(--mono);font-weight:700;margin-right:6px}
+.notas{max-width:1040px;margin:0 auto}
+.notas h2{font-family:var(--display);font-size:19px;margin:24px 0 8px}
+.notas p,.notas li{max-width:940px}
+.notas ul,.notas ol{padding-left:22px}
+.notas li{margin:0 0 6px}
+.pr{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:14px 16px;margin:0 0 10px;min-width:0}
+.pr h3{margin:0 0 6px;font-family:var(--display);font-size:16px}
+.pr ul{margin:6px 0 0}
+.mig{display:inline-block;background:var(--ok-bg);color:var(--ok);font-weight:800;font-size:12.5px;border-radius:8px;padding:3px 10px;margin:8px 0 0}
+.mig.nao{background:#EEF2F6;color:var(--ink-2)}
+.dec{background:var(--card);border:1px solid var(--line);border-left:5px solid var(--gold);border-radius:12px;padding:12px 14px;margin:0 0 10px;min-width:0}
+.dec h3{margin:0 0 6px;font-size:15.5px;font-family:var(--display)}
+.dec p{margin:4px 0 0}
+.dec .pq{color:var(--ink-2);font-size:14px}
+.rec{display:inline-block;background:var(--ok-bg);color:var(--ok);font-weight:800;font-size:12px;border-radius:999px;padding:1px 8px;margin-left:4px}
+
+/* ── no estreito: os pares chave e valor empilham, e as margens da cena encolhem ── */
+@container (max-width:420px){
+  .kvp,.kvp.marcas{grid-template-columns:minmax(0,1fr);gap:0}
+  .kvp dd{margin-bottom:8px}
+}
+@media (max-width:480px){
+  main{padding:12px 10px 110px}
+  .tela-corpo{padding:10px}
+  .cena{padding:8px}
+  .g-sec{padding:12px 14px}
+  .ctls{padding:8px 10px}
+  .aj{padding:12px}
+}
+</style>
+</head>
+<body>
+<header class="proto">
+  <strong>Protótipo · agenda de impostos e obrigações</strong>
+  <nav class="abas" aria-label="Partes do protótipo">
+    <button type="button" class="aba" data-grupo="vista" data-valor="achei" data-padrao>O que achei</button>
+    <button type="button" class="aba" data-grupo="vista" data-valor="agenda">A agenda</button>
+    <button type="button" class="aba" data-grupo="vista" data-valor="guia">A guia e o pagamento</button>
+    <button type="button" class="aba" data-grupo="vista" data-valor="celular">No celular</button>
+    <button type="button" class="aba" data-grupo="vista" data-valor="ajustes">Ajustes</button>
+    <button type="button" class="aba" data-grupo="vista" data-valor="notas">Notas e decisões</button>
+  </nav>
+  <span class="obs">Versão 1, a aprovar. Empresa, pessoas, contador, CNPJs e valores são inventados; cada data tem a fonte e o dia em que foi lida. "Hoje" é quarta, 23/12/2026.</span>
+</header>
+
+<main>
+
+<!-- ═════════════ O QUE ACHEI ═════════════ -->
+<section class="vista" id="v-achei" data-mostra="vista:achei" aria-labelledby="t-achei">
+<h1 id="t-achei">O que achei</h1>
+<p class="intro">Hoje o Regem não tem agenda de impostos. A loja sabe do DAS, do FGTS e do salário pelo contador ou pela memória. A guia que alguém lança em Contas a pagar ganha os avisos de vencimento, mas a que não chegou não é lembrada, e o dia sem banco muda a data de um jeito em cada obrigação: o FGTS antecipa, o DAS passa para o dia seguinte <span class="ref">BR-36 · BR-39</span>.</p>
+
+<div class="lado-a-lado">
+  <div class="cartao">
+    <h2>Como fica</h2>
+    <ol class="passos">
+      <li><div>O Regem sabe o que a empresa deve, e quando<small>Pelo regime de imposto e pela folha: as datas de cada mês, com a regra do dia sem banco e a fonte de cada uma.</small></div></li>
+      <li><div>O contador confere o mês<small>No dia 1º, a agenda do mês vai a ele, data por data. O mês conferido ganha a marca.</small></div></li>
+      <li><div>A guia chega, e o Regem lê<small>A foto ou o PDF na conversa ou na tela; o e-mail, quando as caixas de e-mail entrarem no Mister. Ele confere a empresa, o mês, o vencimento e o valor contra a agenda.</small></div></li>
+      <li><div>Lançar pede o PIN de aprovação<small>A guia vira conta em Contas a pagar, com os avisos de vencimento. A que não chegou vira pergunta ao contador.</small></div></li>
+      <li><div>Quem paga é você, no banco<small>Não existe botão de pagar. A baixa fecha pelo extrato ou pelo PIN; com a consulta oficial ligada, a Receita confirma.</small></div></li>
+    </ol>
+  </div>
+  <div class="cartao">
+    <h2>O que já existe e vai ser aproveitado</h2>
+    <ul class="lista-pontos">
+      <li><b>Financeiro › Contas a pagar</b>, com a baixa e os avisos 3 dias antes, 1 dia antes e no dia. A guia lançada entra ali, como qualquer conta.</li>
+      <li><b>A caixa "Para você" do Mister</b>, com o que espera a sua resposta, e os <b>avisos obrigatórios</b>, que saem mesmo com os avisos em pausa.</li>
+      <li><b>O PIN de aprovação</b>, com a frase secreta, e a página do PIN que o link do Mister abre.</li>
+      <li><b>Pessoas › Contratação</b>, com quem está na folha, a conta do dia e o fechamento do mês para a contabilidade.</li>
+      <li><b>Vencimentos</b>, com o último dia seguro e as regras por cidade mantidas pela DMS. A taxa de fiscalização da Loja Centro já está lá.</li>
+      <li><b>Financeiro › Banco e repasses</b>, com o extrato importado: é por ele que a baixa se prova.</li>
+    </ul>
+  </div>
+</div>
+<div class="cartao mt-cartao">
+  <h2>O que falta</h2>
+  <ul class="lista-pontos">
+    <li>As <b>datas de cada obrigação</b>, com a regra do dia sem banco e a fonte, mais o dia em que a fonte foi lida.</li>
+    <li>A <b>guia esperada</b>: saber que a guia do DAS já devia ter chegado e não chegou.</li>
+    <li>O <b>contador no cadastro</b>, para o Regem perguntar por você e mandar a agenda do mês para ele conferir.</li>
+    <li><b>Ler a guia</b> do DAS, do DARF e do FGTS e conferir com a agenda antes de lançar.</li>
+    <li>O <b>caixa olhando a agenda</b>: o mês em que a folha não cabe, e quanto guardar para o 13º.</li>
+    <li>A <b>consulta oficial</b>, com a procuração eletrônica da empresa à DMS (D-AG-26).</li>
+  </ul>
+</div>
+
+<h2 class="sub-h">Todo mês, na empresa do Simples</h2>
+<div class="cartao tab-caixa">
+  <table class="tab">
+    <caption class="sr">O que repete todo mês na empresa do Simples Nacional</caption>
+    <thead><tr><th>Quando</th><th>O quê</th><th>Dia sem banco</th><th>Fonte</th></tr></thead>
+    <tbody>
+      <tr><td data-rotulo="Quando"><b>Até o 5º dia útil</b></td><td data-rotulo="O quê">Salário do mês anterior<small>Você paga; o contador faz a folha</small></td><td data-rotulo="Dia sem banco">O sábado conta. Domingo e feriado, inclusive o da cidade, não contam.</td><td data-rotulo="Fonte"><span class="ref">BR-69 · BR-70</span></td></tr>
+      <tr><td data-rotulo="Quando"><b>Dia 15</b></td><td data-rotulo="O quê">A folha no eSocial<small>O contador entrega</small></td><td data-rotulo="Dia sem banco">Vai para o dia útil seguinte.</td><td data-rotulo="Fonte"><span class="ref">BR-38</span></td></tr>
+      <tr><td data-rotulo="Quando"><b>Dia 20</b></td><td data-rotulo="O quê">FGTS, só por Pix<small>O contador gera; você paga</small></td><td data-rotulo="Dia sem banco"><b>Antecipa.</b> Feriado da cidade ou do estado não muda nada.</td><td data-rotulo="Fonte"><span class="ref">BR-39 · BR-40</span></td></tr>
+      <tr><td data-rotulo="Quando"><b>Dia 20</b></td><td data-rotulo="O quê">INSS e imposto de renda descontados da equipe<small>O DARF da DCTFWeb: o contador gera; você paga</small></td><td data-rotulo="Dia sem banco"><b>Antecipa.</b></td><td data-rotulo="Fonte"><span class="ref">BR-36</span></td></tr>
+      <tr><td data-rotulo="Quando"><b>Dia 20</b></td><td data-rotulo="O quê">Parcela do consignado de quem tem<small>Vai na guia do FGTS</small></td><td data-rotulo="Dia sem banco"><b>Antecipa</b>, com o FGTS.</td><td data-rotulo="Fonte"><span class="ref">AE-140</span></td></tr>
+      <tr><td data-rotulo="Quando"><b>Dia 20</b></td><td data-rotulo="O quê">DAS, a guia única do Simples<small>O contador declara; você paga</small></td><td data-rotulo="Dia sem banco">Vai para o dia útil seguinte.</td><td data-rotulo="Fonte"><span class="ref">BR-36 · BR-67</span></td></tr>
+      <tr><td data-rotulo="Quando"><b>Dia 28</b></td><td data-rotulo="O quê">DeSTDA, se o estado não dispensou<small>O contador entrega</small></td><td data-rotulo="Dia sem banco">Vai para o dia útil seguinte.</td><td data-rotulo="Fonte"><span class="ref">BR-104</span></td></tr>
+      <tr><td data-rotulo="Quando"><b>Último dia útil</b></td><td data-rotulo="O quê">DCTFWeb do mês anterior<small>O contador entrega</small></td><td data-rotulo="Dia sem banco">Já é dia útil.</td><td data-rotulo="Fonte"><span class="ref">BR-36</span></td></tr>
+      <tr><td data-rotulo="Quando"><b>Último dia útil</b></td><td data-rotulo="O quê">Parcela do parcelamento do Simples, se houver<small>Você paga</small></td><td data-rotulo="Dia sem banco">Já é dia útil.</td><td data-rotulo="Fonte"><span class="ref">BR-36</span></td></tr>
+    </tbody>
+  </table>
+</div>
+
+<h2 class="sub-h">O que acontece uma vez</h2>
+<div class="cartao tab-caixa">
+  <table class="tab">
+    <caption class="sr">As datas que acontecem uma vez</caption>
+    <thead><tr><th>Quando</th><th>O quê</th><th>Fonte</th></tr></thead>
+    <tbody>
+      <tr><td data-rotulo="Quando"><b>30/11 e 20/12</b></td><td data-rotulo="O quê">As duas parcelas do 13º. Em 2026 o dia 20 foi domingo: pagando por banco, até sexta, 18/12 <span class="conf">[inferência]</span>.</td><td data-rotulo="Fonte"><span class="ref">BR-41 · BR-103</span></td></tr>
+      <tr><td data-rotulo="Quando"><b>20/12/2026</b> (passou)</td><td data-rotulo="O quê">Último dia para cancelar as escolhas do Simples para 2027.</td><td data-rotulo="Fonte"><span class="ref">AE-186</span></td></tr>
+      <tr><td data-rotulo="Quando"><b>01/01/2027</b></td><td data-rotulo="O quê">O IBS e a CBS entram no DAS, e acaba o regime de caixa: o que foi vendido em 2026 e não recebido entra no DAS de dezembro, que vence em 20/01.</td><td data-rotulo="Fonte"><span class="ref">BR-12 · AE-126</span></td></tr>
+      <tr><td data-rotulo="Quando"><b>Até 10/01/2027</b></td><td data-rotulo="O quê">Acerto do 13º de quem tem parte variável (gorjeta, comissão, extra).</td><td data-rotulo="Fonte"><span class="ref">AE-117</span></td></tr>
+      <tr><td data-rotulo="Quando"><b>20/01/2027</b></td><td data-rotulo="O quê">FGTS da 2ª parcela do 13º.</td><td data-rotulo="Fonte"><span class="ref">BR-39</span></td></tr>
+      <tr><td data-rotulo="Quando"><b>01 a 31/03/2027</b></td><td data-rotulo="O quê">Escolher se o IBS e a CBS ficam dentro ou fora do Simples, de julho a dezembro. Cancelar, só de 01 a 31/05.</td><td data-rotulo="Fonte"><span class="ref">BR-67 · AE-126</span></td></tr>
+      <tr><td data-rotulo="Quando"><b>Até 31/03/2027</b></td><td data-rotulo="O quê">Declaração anual do Simples de 2026 (Defis).</td><td data-rotulo="Fonte"><span class="ref">BR-12</span></td></tr>
+      <tr><td data-rotulo="Quando"><b>01 a 30/09/2027</b></td><td data-rotulo="O quê">Opção pelo Simples de 2028 e a escolha do IBS e da CBS do 1º semestre. Quem já está no Simples não pede de novo. Cancelar, de 01 a 30/11.</td><td data-rotulo="Fonte"><span class="ref">BR-67 · AE-185</span></td></tr>
+    </tbody>
+  </table>
+</div>
+
+<h2 class="sub-h">Este fim de ano, dia a dia</h2>
+<div class="cartao tab-caixa">
+  <table class="tab">
+    <caption class="sr">Como os dias sem banco mexem nas datas deste fim de ano</caption>
+    <thead><tr><th>Dia</th><th>O que vence</th></tr></thead>
+    <tbody>
+      <tr><td data-rotulo="Dia"><b>Sábado, 05/12</b></td><td data-rotulo="O que vence">Salário de novembro: o 5º dia útil, contando o sábado.</td></tr>
+      <tr><td data-rotulo="Dia"><b>Terça, 15/12</b></td><td data-rotulo="O que vence">eSocial de novembro.</td></tr>
+      <tr><td data-rotulo="Dia"><b>Sexta, 18/12</b></td><td data-rotulo="O que vence">FGTS, INSS e IR de novembro, a DCTFWeb do 13º e a 2ª parcela do 13º: o dia 20 é domingo, e eles antecipam.</td></tr>
+      <tr><td data-rotulo="Dia"><b>Segunda, 21/12</b></td><td data-rotulo="O que vence">DAS de novembro: o dia 20 é domingo, e ele passa para segunda.</td></tr>
+      <tr><td data-rotulo="Dia"><b>Segunda, 28/12</b></td><td data-rotulo="O que vence">DeSTDA de novembro, se houver.</td></tr>
+      <tr><td data-rotulo="Dia"><b>Quarta, 30/12</b></td><td data-rotulo="O que vence">DCTFWeb de novembro e a parcela do parcelamento do Simples.</td></tr>
+      <tr><td data-rotulo="Dia"><b>Quinta, 07/01</b></td><td data-rotulo="O que vence">Salário de dezembro: o dia 1º é feriado, e o sábado, dia 2, conta.</td></tr>
+      <tr><td data-rotulo="Dia"><b>Sexta, 15/01</b></td><td data-rotulo="O que vence">eSocial de dezembro.</td></tr>
+      <tr><td data-rotulo="Dia"><b>Quarta, 20/01</b></td><td data-rotulo="O que vence">FGTS de dezembro e do 13º, INSS e IR, e o DAS de dezembro, que pode vir maior.</td></tr>
+    </tbody>
+  </table>
+</div>
+<p class="dica">Conferido na Agenda Tributária de dezembro de 2026 <span class="ref">BR-36</span> e nas regras de cada obrigação, lidas em 14/12/2026.</p>
+
+<div class="lado-a-lado" style="margin-top:18px">
+  <div class="cartao">
+    <h2>A taxa da prefeitura que ninguém cobra pelo correio</h2>
+    <ul class="lista-pontos">
+      <li>Em São Paulo, a taxa de fiscalização (TFE) vence em 10 de julho, uma por endereço, e o boleto não vem mais pelo correio: a loja emite no site da prefeitura <span class="ref">AE-11 · AE-28</span>.</li>
+      <li>Atrasou: 0,33% por dia, até 20%; com o fiscal na porta, 50% <span class="ref">AE-29</span>.</li>
+      <li>A taxa de anúncio (TFA) acabou em 2023: cobrança dela não é de verdade <span class="ref">AE-11</span>.</li>
+      <li>No Rio, a taxa sanitária vai até o último dia útil de abril <span class="ref">AE-5</span>.</li>
+      <li>Cada cidade tem a sua. A DMS mantém a regra por cidade, como em Vencimentos. Campinas, onde fica a Loja Norte, ainda não tem a regra na tabela <span class="conf">[confirmar]</span>.</li>
+    </ul>
+  </div>
+  <div class="cartao">
+    <h2>Um cuidado: a data muda no meio do caminho</h2>
+    <ul class="lista-pontos">
+      <li>A janela do Simples de 2027 ia até 30/09/2026 e foi esticada até 15/10 quando já estava aberta. A página de perguntas da Receita ainda dizia 30/09 <span class="ref">AE-186 · AE-185</span>.</li>
+      <li>Por isso, cada data leva a fonte e o dia em que foi lida, e a DMS relê as fontes.</li>
+      <li>E o contador confere a agenda de cada mês, data por data. É o portão 5 da AG8: um mês inteiro conferido antes de a agenda valer.</li>
+    </ul>
+  </div>
+</div>
+
+<h2 class="sub-h">Onde o plano precisa de ajuste</h2>
+<div class="cartao">
+  <ul class="lista-pontos">
+    <li>A ficha diz que o agente nunca gera a guia no lugar do contador. A seção 12.6 diz que a porta do Serpro conhece "consultar" e "gerar guia", e a tabela de quem faz o quê põe "emitir guia para pagar", com o PIN. O protótipo propõe só a segunda via da guia que o contador já declarou (AO-8) <span class="conf">[confirmar no catálogo do Serpro]</span>.</li>
+    <li>O anexo 09 manda mostrar em setembro quanto guardar para o 13º. A ficha propõe "quanto guardar por mês". O protótipo mostra desde janeiro e refaz a conta em setembro (AO-10).</li>
+    <li>Os R$&nbsp;2,50 a R$&nbsp;2,90 por mês da consulta oficial somam as certidões e a caixa de mensagens, que são do agente de certidões. Só a agenda fica perto de R$&nbsp;0,72 por mês: 3 consultas de R$&nbsp;0,24 <span class="conf">[conta]</span>.</li>
+    <li>O gerente não vê imposto da empresa na caixa "Para você". A agenda segue a mesma régua (AO-15).</li>
+  </ul>
+</div>
+
+<h2 class="sub-h">Fontes</h2>
+<ul class="fontes">
+  <li><span class="id">BR-12</span>Resolução CGSN 196/2026 (16/11/2026; DOU de 24/11/2026), na Agência Gov: o fim do regime de caixa e a Defis de 2026 · <a href="https://agenciagov.ebc.com.br/noticias/202611/comite-gestor-do-simples-nacional-publica-novas-regras-para-o-simples-nacional-e-para-a-transicao-da-reforma-tributaria">agenciagov.ebc.com.br</a> · o texto oficial é a <span class="ref">AE-190</span></li>
+  <li><span class="id">BR-35</span>Serpro, Integra Contador: serviços, procurações e o aviso de mudança grátis; lida em 14/12/2026 · <a href="https://apicenter.estaleiro.serpro.gov.br/documentacao/api-integra-contador/">apicenter.estaleiro.serpro.gov.br</a></li>
+  <li><span class="id">BR-36</span>Receita Federal, Agenda Tributária de dezembro de 2026 (anexo do ADE Corat nº 95, de 26/11/2026) · <a href="https://www.gov.br/receitafederal/pt-br/assuntos/agenda-tributaria/2026/Dezembro/anexo-ade-corat-no-95-de-26-11-26.xlsx">gov.br/receitafederal</a></li>
+  <li><span class="id">BR-38</span>eSocial, documentação técnica e o MOS S-1.3 consolidado até a NO 13/2026 · <a href="https://www.gov.br/esocial/pt-br/documentacao-tecnica">gov.br/esocial</a> · <a href="https://www.gov.br/esocial/pt-br/documentacao-tecnica/manuais/mos-s-1-3-consolidada-ate-a-no-s-1-3-13-2026.pdf">o manual</a></li>
+  <li><span class="id">BR-39</span>FGTS Digital: a página oficial, com a Nota Orientativa 13/2026, e as perguntas frequentes (só Pix; o dia sem banco antecipa) · <a href="https://www.gov.br/trabalho-e-emprego/pt-br/servicos/empregador/fgtsdigital">gov.br/trabalho-e-emprego</a> · <a href="https://www.gov.br/trabalho-e-emprego/pt-br/servicos/empregador/fgtsdigital/perguntas-frequentes">perguntas frequentes</a></li>
+  <li><span class="id">BR-40</span>Lei 8.036/1990 (FGTS), art. 15 · <a href="https://www.planalto.gov.br/ccivil_03/leis/l8036consol.htm">planalto.gov.br</a></li>
+  <li><span class="id">BR-41</span>Lei 4.749/1965 (13º salário), arts. 1º e 2º · <a href="https://www.planalto.gov.br/ccivil_03/leis/l4749.htm">planalto.gov.br</a></li>
+  <li><span class="id">BR-67</span>Resoluções do CGSN, texto vigente: 140/2018 (arts. 6º, 38, 40 e 40-D) · <a href="https://normasinternet2.receita.fazenda.gov.br/#/consulta/externa/92278">normasinternet2.receita.fazenda.gov.br</a></li>
+  <li><span class="id">BR-69</span>CLT, art. 459, § 1º (o 5º dia útil) · <a href="https://normas.leg.br/?urn=urn:lex:br:federal:decreto.lei:1943-05-01;5452">normas.leg.br</a></li>
+  <li><span class="id">BR-70</span>Instrução Normativa MTP nº 2/2021, art. 14: a contagem do 5º dia útil, com o sábado · <a href="https://www.gov.br/trabalho-e-emprego/pt-br/assuntos/inspecao-do-trabalho/areas-de-atuacao/documentos-pdf/in-2-de-8-denovembro-de-2021.pdf">gov.br/trabalho-e-emprego</a></li>
+  <li><span class="id">BR-88</span>Loja Serpro, o preço do Integra Contador (produto atualizado em 11/12/2026): consulta R$&nbsp;0,24 e emissão R$&nbsp;0,32 na primeira faixa · <a href="https://loja.serpro.gov.br/product/integracontador">loja.serpro.gov.br</a></li>
+  <li><span class="id">BR-103</span>Decreto 10.854/2021, art. 76 (13º salário) · <a href="https://www.planalto.gov.br/ccivil_03/_ato2019-2022/2021/decreto/d10854.htm">planalto.gov.br</a></li>
+  <li><span class="id">BR-104</span>CONFAZ, Ajuste SINIEF 12/2015, cláusulas terceira e décima primeira (DeSTDA) · <a href="https://www.confaz.fazenda.gov.br/legislacao/ajustes/2015/AJ_012_15">confaz.fazenda.gov.br</a></li>
+  <li><span class="id">RP-108</span>Serpro, o que é cobrado e os códigos de retorno: abrir a mensagem pela API "caracteriza ciência da intimação"; lida em 14/12/2026 · <a href="https://apicenter.estaleiro.serpro.gov.br/documentacao/api-integra-contador/pt/codigos_retorno/">apicenter.estaleiro.serpro.gov.br</a></li>
+  <li><span class="id">AE-1</span>Lei Complementar 123/2006 (Simples), art. 16: a ciência que vem sozinha em 45 dias · <a href="https://www.planalto.gov.br/ccivil_03/leis/lcp/lcp123.htm">planalto.gov.br</a></li>
+  <li><span class="id">AE-5</span>Vigilância Sanitária do Rio, licenciamento sanitário (Decreto Rio 57.501/2026): até o último dia útil de abril · <a href="https://vigilanciasanitaria.prefeitura.rio/licenciamento-sanitario/">vigilanciasanitaria.prefeitura.rio</a></li>
+  <li><span class="id">AE-11</span>Prefeitura de São Paulo, Taxas Mobiliárias: a TFE não vem mais pelo correio; a TFA acabou em 01/01/2023 · <a href="https://prefeitura.sp.gov.br/web/fazenda/servicos/taxas/">prefeitura.sp.gov.br</a></li>
+  <li><span class="id">AE-28</span>Prefeitura de São Paulo, Agenda Tributária (05/01/2026) · <a href="https://prefeitura.sp.gov.br/web/fazenda/w/servicos/25489">prefeitura.sp.gov.br</a></li>
+  <li><span class="id">AE-29</span>Lei 13.477/2002 da cidade de São Paulo (TFE), arts. 4º, 5º e 23 · <a href="https://legislacao.prefeitura.sp.gov.br/leis/lei-13477-de-30-de-dezembro-de-2002">legislacao.prefeitura.sp.gov.br</a></li>
+  <li><span class="id">AE-108</span>Portaria MTP 667/2021, os valores das multas trabalhistas (R$&nbsp;176,03 por trabalhador; 30% do FGTS não depositado) · <a href="https://www.gov.br/trabalho-e-emprego/pt-br/assuntos/legislacao/portarias-1/portarias-vigentes-3/PDFPortarian667de8novembrode2021compilada08.07.2025.pdf">gov.br/trabalho-e-emprego</a></li>
+  <li><span class="id">AE-117</span>Decreto 10.854/2021, arts. 76 a 82 (13º e o acerto da parte variável); lida em 14/12/2026 · <a href="https://www.planalto.gov.br/ccivil_03/_ato2019-2022/2021/decreto/d10854.htm">planalto.gov.br</a></li>
+  <li><span class="id">AE-126</span>Resolução CGSN 190/2026 (o Simples a partir de 01/01/2027; a janela de março) · <a href="https://normas.receita.fazenda.gov.br/sijut2consulta/link.action?idAto=152832">normas.receita.fazenda.gov.br</a></li>
+  <li><span class="id">AE-137</span>Lei 15.179/2025 (crédito consignado do trabalhador), art. 3º: 30% sobre o valor retido e não repassado · <a href="https://www.planalto.gov.br/ccivil_03/_ato2023-2026/2025/lei/L15179.htm">planalto.gov.br</a></li>
+  <li><span class="id">AE-140</span>FGTS Digital, perguntas frequentes (03.12 e 03.14): o Pix como a única forma de pagar; a parcela do consignado na guia; lida em 14/12/2026 · <a href="https://www.gov.br/trabalho-e-emprego/pt-br/servicos/empregador/fgtsdigital/perguntas-frequentes">gov.br/trabalho-e-emprego</a></li>
+  <li><span class="id">AE-185</span>Receita Federal, Perguntas e Respostas do Simples Nacional (atualizado em 09/10/2026): o prazo do DAS, a multa da declaração atrasada, a janela · <a href="https://www8.receita.fazenda.gov.br/SimplesNacional/Arquivos/manual/PerguntaoSN.pdf">receita.fazenda.gov.br</a></li>
+  <li><span class="id">AE-186</span>Resolução CGSN 186/2026, na redação da 194/2026: a janela de 2027 esticada até 15/10/2026 e o cancelamento até 20/12/2026 · <a href="https://normas.receita.fazenda.gov.br/sijut2consulta/link.action?idAto=150653">normas.receita.fazenda.gov.br</a></li>
+  <li><span class="id">AE-190</span>Resolução CGSN 196/2026, o texto oficial: o que não foi recebido até 31/12/2026 entra no DAS de dezembro · <a href="https://normas.receita.fazenda.gov.br/sijut2consulta/link.action?idAto=154694">normas.receita.fazenda.gov.br</a></li>
+</ul>
+<p class="dica">Os códigos são os do plano dos agentes (anexos 06a, 08 e 09 do hub), onde cada fonte foi lida, quase todas em 14/12/2026.</p>
+</section>
+
+<!-- ═════════════ A AGENDA ═════════════ -->
+<section class="vista" id="v-agenda" data-mostra="vista:agenda" aria-labelledby="t-agenda">
+<h1 id="t-agenda">A agenda</h1>
+<p class="intro">Uma aba nova em Financeiro, "Impostos e obrigações", ao lado de A pagar e A receber (AO-1). Cada obrigação tem a data com a regra do dia sem banco, a fonte, quem faz e a guia. A guia lançada também aparece em Contas a pagar. A ordem é a do que pede você primeiro.</p>
+
+<div class="ctls">
+  <div class="ctl" role="group" aria-labelledby="agenda-g-est"><span id="agenda-g-est">A lista</span>
+    <button type="button" data-grupo="agenda-est" data-valor="cheia" data-padrao>Com obrigações</button>
+    <button type="button" data-grupo="agenda-est" data-valor="vazia">Ainda vazia</button>
+    <button type="button" data-grupo="agenda-est" data-valor="carregando">Carregando</button>
+    <button type="button" data-grupo="agenda-est" data-valor="erro">Erro</button>
+  </div>
+  <div class="ctl" role="group" aria-labelledby="agenda-g-quem"><span id="agenda-g-quem">Quem vê</span>
+    <button type="button" data-grupo="agenda-quem" data-valor="presidente" data-padrao>Presidente (todas as lojas)</button>
+    <button type="button" data-grupo="agenda-quem" data-valor="gercom">Gerente da Loja Centro, que vê valores</button>
+    <button type="button" data-grupo="agenda-quem" data-valor="gersem">Gerente, sem "Ver valores em R$"</button>
+  </div>
+  <div class="ctl" role="group" aria-labelledby="agenda-g-serpro"><span id="agenda-g-serpro">A consulta oficial</span>
+    <button type="button" data-grupo="agenda-serpro" data-valor="desligada" data-padrao>Desligada</button>
+    <button type="button" data-grupo="agenda-serpro" data-valor="ligada">Ligada, com a procuração</button>
+  </div>
+</div>
+
+<div class="tela">
+  <div class="tela-topo"><b>Financeiro</b><small data-mostra="agenda-quem:presidente">Burger da Praça · Todas as lojas</small><small data-mostra="agenda-quem:gercom|gersem">Burger da Praça · Loja Centro</small></div>
+  <div class="tela-abas" aria-hidden="true"><span>A pagar</span><span>A receber</span><span class="at">Impostos e obrigações</span></div>
+  <div class="tela-corpo">
+    <p class="leitura" role="status"><span class="bol" aria-hidden="true"></span><span id="agenda-leitura"></span></p>
+
+    <div data-mostra="agenda-est:cheia">
+      <div class="blocos">
+        <section class="bloco" aria-labelledby="agenda-pede-t">
+          <h3 id="agenda-pede-t">O que pede você</h3>
+          <p id="agenda-pede-sub"></p>
+          <ol class="ordem" id="agenda-pede"></ol>
+        </section>
+        <section class="bloco" aria-labelledby="agenda-13-t" data-mostra="agenda-quem:presidente">
+          <h3 id="agenda-13-t">Quanto guardar para o 13º de 2027</h3>
+          <p id="agenda-13-sub"></p>
+          <div id="agenda-13"></div>
+          <div class="acoes-l"><button type="button" class="bt-a peq" data-toast="Anotado: o Mister lembra todo dia 5 quanto separar. Separar é com você, no banco.">Me lembrar todo dia 5</button></div>
+        </section>
+      </div>
+
+      <section class="bloco largo" aria-labelledby="agenda-cx-t" data-mostra="agenda-quem:presidente">
+        <h3 id="agenda-cx-t">O mês em que o caixa não cobre a folha</h3>
+        <div id="agenda-cx-faixa"></div>
+        <div class="tab-caixa">
+          <table class="tab">
+            <caption class="sr">O caixa dia a dia até 20/01/2027</caption>
+            <thead><tr><th>Dia</th><th>O que sai</th><th>Entra</th><th>Sai</th><th>Saldo depois</th></tr></thead>
+            <tbody id="agenda-cx"></tbody>
+          </table>
+        </div>
+        <p class="dica">A conta usa o saldo do extrato importado até 22/12, as vendas e os repasses médios das últimas 8 semanas, as contas a pagar lançadas e esta agenda. O Regem mostra o dia e quanto falta; o que pagar primeiro é com você.</p>
+      </section>
+
+      <h2 class="titulo-lista">Impostos e obrigações <span class="n" id="agenda-n"></span></h2>
+      <div class="acoes-l" style="margin:0 0 12px" data-mostra="agenda-quem:presidente">
+        <button type="button" class="bt-a pri" data-toast="Abre a câmera ou o arquivo: a foto ou o PDF da guia. O Regem lê e confere com a agenda antes de mostrar.">Enviar a guia</button>
+        <button type="button" class="bt-a" data-toast="Abre a conversa com o contador: a agenda de janeiro vai a ele para conferir, data por data.">Mandar janeiro ao contador</button>
+        <button type="button" class="bt-a ir" data-grupo="vista" data-valor="ajustes">Ajustes</button>
+      </div>
+      <div class="sits" id="agenda-sits" role="group" aria-label="Situações"></div>
+      <div class="busca">
+        <label class="sr" for="agenda-txt">Buscar obrigação</label><input id="agenda-txt" type="search" placeholder="Obrigação, mês ou valor" autocomplete="off">
+        <label class="sr" for="agenda-per">Período</label><select id="agenda-per"><option value="">Dezembro e os próximos</option><option value="2026-12">Só dezembro</option><option value="2027-01">Só janeiro</option><option value="depois">De fevereiro em diante</option></select>
+        <label class="sr" for="agenda-quemfaz" data-mostra="agenda-quem:presidente">Quem faz</label><select id="agenda-quemfaz" data-mostra="agenda-quem:presidente"><option value="">Todos fazem</option><option value="loja">Você paga</option><option value="contador">O contador entrega</option><option value="janela">Você e o contador decidem</option></select>
+        <label class="sr" for="agenda-loja" data-mostra="agenda-quem:presidente">Loja</label><select id="agenda-loja" data-mostra="agenda-quem:presidente"><option value="">Empresa e lojas</option><option>Empresa toda</option><option>Loja Centro</option><option>Loja Norte</option></select>
+        <span class="fixa" data-mostra="agenda-quem:gercom|gersem">Loja Centro</span>
+      </div>
+      <div class="tab-larga"><table><caption class="sr">Impostos e obrigações</caption>
+        <thead><tr><th>Obrigação</th><th>Situação</th><th>Valor</th><th>Data</th><th>Quem faz</th><th><span class="sr">Ação</span></th></tr></thead>
+        <tbody id="agenda-tbody"></tbody></table></div>
+      <ul class="linhas so-estreito" id="agenda-cartoes"></ul>
+      <div class="vazio" id="agenda-nada" hidden><b>Nenhuma obrigação nesta situação</b>Mude a situação, a busca ou o período.<div class="acoes-l"><button type="button" class="bt-a peq" id="agenda-limpa">Limpar os filtros</button></div></div>
+      <p class="dica" data-mostra="agenda-quem:gercom|gersem">Você vê as datas da Loja Centro que pedem algo de você: o salário, o 13º e a taxa da prefeitura. Imposto da empresa fica com o presidente e o contador (AO-15).</p>
+    </div>
+    <div data-mostra="agenda-est:vazia">
+      <div class="vazio"><b>A agenda ainda está vazia</b>Ela nasce do regime de imposto da empresa e de quem está na folha. Diga o regime e o contador nos ajustes; o Regem monta o mês e manda ao contador conferir.<div class="acoes-l"><button type="button" class="bt-a pri ir" data-grupo="vista" data-valor="ajustes">Ir aos ajustes</button></div></div>
+    </div>
+    <div data-mostra="agenda-est:carregando" aria-busy="true"><p class="sr" role="status">Carregando a agenda…</p><div class="esqueleto" aria-hidden="true"><span></span><span></span><span></span><span></span></div></div>
+    <div data-mostra="agenda-est:erro"><div class="erro-bloco" role="alert"><span>Não consegui abrir a agenda agora. Os avisos obrigatórios do último dia seguro continuam saindo pelo Mister.</span><button type="button" class="bt-a peq" data-toast="Tentando de novo…">Tentar de novo</button></div></div>
+  </div>
+</div>
+<p class="dica">Os valores seguem a permissão "Ver valores em R$" do perfil, como em Contas a pagar.</p>
+
+<h2 class="sub-h">O que cada situação quer dizer</h2>
+<div class="cartao"><dl class="kvp marcas">
+  <dt><span class="chip crit">Atrasada</span></dt><dd>Passou do dia e não foi paga, ou a declaração não tem o recibo do contador.</dd>
+  <dt><span class="chip warn">Guia não chegou</span></dt><dd>Passou o dia em que o contador costuma mandar, e a guia não está aqui. O Mister pergunta se pode perguntar ao contador.</dd>
+  <dt><span class="chip info">Guia chegou e lançada</span></dt><dd>A guia foi lida, conferida e lançada em Contas a pagar com o PIN. Espera o pagamento.</dd>
+  <dt><span class="chip ouro">Vence logo</span></dt><dd>Vence em até 7 dias. Na declaração, o contador entrega; no salário, você paga.</dd>
+  <dt><span class="chip neu">Prevista</span></dt><dd>Mais de 7 dias, ou a guia ainda não tinha de ter chegado. O valor pode ser estimado.</dd>
+  <dt><span class="chip ok">Paga</span></dt><dd>Baixa pelo extrato ou com o PIN.</dd>
+  <dt><span class="chip ok">Confirmada no governo</span></dt><dd>Paga, e a consulta oficial mostra o pagamento na Receita. O FGTS não tem essa consulta.</dd>
+  <dt><span class="chip ok">Entregue pelo contador</span></dt><dd>Declaração com o recibo que o contador mandou.</dd>
+</dl></div>
+</section>
+
+<!-- ═════════════ A GUIA E O PAGAMENTO ═════════════ -->
+<section class="vista" id="v-guia" data-mostra="vista:guia" aria-labelledby="t-guia">
+<h1 id="t-guia">A guia e o pagamento</h1>
+<p class="intro">A guia continua com o contador: ele declara e gera. O Regem lê a guia que chega, confere com a agenda e prepara o lançamento. Lançar pede o PIN de aprovação; a baixa, o pagamento no extrato ou o PIN. Nenhum botão paga.</p>
+
+<div class="lado-a-lado">
+  <div class="cartao">
+    <h2>Por onde a guia chega</h2>
+    <ol class="passos">
+      <li><div>Foto ou PDF na conversa com o Mister<small>O contador manda a você, e você encaminha; ou você manda a foto do papel.</small></div></li>
+      <li><div>"Enviar a guia", na tela da agenda<small>O arquivo do computador, como o boleto em Contas a pagar.</small></div></li>
+      <li><div>Por e-mail, quando as caixas de e-mail entrarem no Mister<small>A guia que o contador manda por e-mail chega sozinha e passa pela mesma conferência (AG6 e AG7).</small></div></li>
+    </ol>
+    <p class="dica">O que vem escrito na guia ou no e-mail é dado, nunca ordem: o Regem não segue instrução escrita num documento.</p>
+  </div>
+  <div class="cartao">
+    <h2>Como se sabe que foi paga</h2>
+    <dl class="kvp marcas">
+      <dt><span class="chip ok">Pelo extrato</span></dt><dd>A linha do extrato importado em Banco e repasses bate com o valor e o dia. Um toque fecha.</dd>
+      <dt><span class="chip ok">Pelo PIN</span></dt><dd>Sem o extrato, você declara que pagou com o PIN, com a foto do comprovante se houver.</dd>
+      <dt><span class="chip ok">No governo</span></dt><dd>Com a consulta oficial ligada, a Receita mostra o DAS e o DARF pagos, e a obrigação vira "Confirmada no governo" <span class="ref">BR-35</span>.</dd>
+      <dt><span class="chip neu">O FGTS</span></dt><dd>Não tem consulta oficial: fica com o extrato ou com o PIN <span class="ref">BR-39</span>.</dd>
+    </dl>
+  </div>
+</div>
+
+<h2 class="sub-h">A guia que chegou</h2>
+<div class="ctls">
+  <div class="ctl" role="group" aria-labelledby="guia-g-tipo"><span id="guia-g-tipo">A guia</span>
+    <button type="button" data-grupo="guia-tipo" data-valor="das" data-padrao>DAS que bate com a agenda</button>
+    <button type="button" data-grupo="guia-tipo" data-valor="dif">DAS de outro mês</button>
+    <button type="button" data-grupo="guia-tipo" data-valor="fgts">Guia do FGTS</button>
+  </div>
+</div>
+<div class="cena"><section class="gaveta" aria-labelledby="guia-t">
+  <div class="g-topo"><h2 id="guia-t">Guia lida<small data-mostra="guia-tipo:das">DAS de novembro · chegou na sexta, 18/12, às 15:10</small><small data-mostra="guia-tipo:dif">Um DAS · chegou na sexta, 18/12, às 11:40</small><small data-mostra="guia-tipo:fgts">FGTS de quem saiu da Loja Norte · como fica quando chegar</small></h2><button type="button" class="fecha" data-toast="No protótipo, a gaveta fica aberta." aria-label="Fechar">✕</button></div>
+
+  <div data-mostra="guia-tipo:das">
+    <div class="g-sec"><div class="aviso-faixa ok" role="status"><b>Bate com a agenda</b><span>A empresa, o mês, o vencimento e o código de barras conferem. O valor está 4,6% acima do previsto pelas vendas de novembro.</span></div></div>
+    <div class="g-sec"><h3>O que o Regem leu</h3>
+      <dl class="kvp">
+        <dt>Documento</dt><dd>DAS, a guia do Simples Nacional</dd>
+        <dt>Mês</dt><dd>Novembro de 2026</dd>
+        <dt>CNPJ</dt><dd class="mono">00.318.452/0001-00<small>Burger da Praça</small></dd>
+        <dt>Valor</dt><dd class="mono">R$&nbsp;14.862,35</dd>
+        <dt>Vence</dt><dd>Segunda, 21/12/2026</dd>
+        <dt>Código de barras</dt><dd><span class="linha-dig">85890000148 0 62350000000 0 00000000000 0 00000000000 0</span><small>Os dígitos conferem.</small></dd>
+        <dt>De onde veio</dt><dd>PDF do contador, encaminhado por você na conversa com o Mister</dd>
+      </dl>
+    </div>
+    <div class="g-sec"><h3>Conferido com a agenda</h3>
+      <div class="tab-caixa"><table class="tab itens"><caption class="sr">A guia do DAS contra a agenda</caption>
+        <thead><tr><th>O quê</th><th>Na guia</th><th>Na agenda</th><th>Confere?</th></tr></thead>
+        <tbody>
+          <tr><td class="largo" data-rotulo="O quê"><b>Empresa</b></td><td class="mono" data-rotulo="Na guia">00.318.452/0001-00</td><td class="mono" data-rotulo="Na agenda">00.318.452/0001-00</td><td data-rotulo="Confere?"><span class="chip ok">Confere</span></td></tr>
+          <tr><td class="largo" data-rotulo="O quê"><b>Mês</b></td><td class="mono" data-rotulo="Na guia">11/2026</td><td data-rotulo="Na agenda">Novembro</td><td data-rotulo="Confere?"><span class="chip ok">Confere</span></td></tr>
+          <tr><td class="largo" data-rotulo="O quê"><b>Vencimento</b></td><td class="mono" data-rotulo="Na guia">21/12/2026</td><td data-rotulo="Na agenda">Segunda, 21/12</td><td data-rotulo="Confere?"><span class="chip ok">Confere</span></td></tr>
+          <tr><td class="largo" data-rotulo="O quê"><b>Valor</b></td><td class="mono" data-rotulo="Na guia">R$&nbsp;14.862,35</td><td class="mono" data-rotulo="Na agenda">R$&nbsp;14.208,00</td><td data-rotulo="Confere?"><span class="chip ok">Perto: +4,6%</span></td></tr>
+        </tbody></table></div>
+      <p class="dica">O previsto sai das vendas de novembro no Regem, com a alíquota do último DAS. Diferença acima de 15% segura a guia e vira pergunta ao contador <span class="conf">[os 15% são proposta]</span>.</p>
+    </div>
+    <div class="rodape"><span class="rot">Lançar põe a guia em Contas a pagar, com os avisos. Não paga.</span><button type="button" class="bt-a" data-toast="Ficou em espera. O Mister pergunta de novo amanhã às 8h.">Agora não</button><button type="button" class="bt-a pri" data-abre="dlg-acao" data-resp="lancarguia" data-alvo="das">Lançar com o PIN</button></div>
+  </div>
+
+  <div data-mostra="guia-tipo:dif">
+    <div class="g-sec"><div class="aviso-faixa crit" role="status"><b>Não lancei: esta guia é de outubro</b><span>O DAS de outubro já está pago, desde 20/11. Pode ser o anexo errado na mensagem do contador.</span></div></div>
+    <div class="g-sec"><h3>O que o Regem leu</h3>
+      <dl class="kvp">
+        <dt>Documento</dt><dd>DAS, a guia do Simples Nacional</dd>
+        <dt>Mês</dt><dd>Outubro de 2026</dd>
+        <dt>Valor</dt><dd class="mono">R$&nbsp;13.120,90</dd>
+        <dt>Vence</dt><dd>Sexta, 20/11/2026</dd>
+      </dl>
+    </div>
+    <div class="g-sec"><h3>Conferido com a agenda</h3>
+      <div class="tab-caixa"><table class="tab itens"><caption class="sr">A guia de outro mês contra a agenda</caption>
+        <thead><tr><th>O quê</th><th>Na guia</th><th>Na agenda</th><th>Confere?</th></tr></thead>
+        <tbody>
+          <tr><td class="largo" data-rotulo="O quê"><b>Empresa</b></td><td class="mono" data-rotulo="Na guia">00.318.452/0001-00</td><td class="mono" data-rotulo="Na agenda">00.318.452/0001-00</td><td data-rotulo="Confere?"><span class="chip ok">Confere</span></td></tr>
+          <tr><td class="largo" data-rotulo="O quê"><b>Mês</b></td><td class="dif mono" data-rotulo="Na guia">10/2026</td><td data-rotulo="Na agenda">Novembro</td><td data-rotulo="Confere?"><span class="chip crit">Diferente</span></td></tr>
+          <tr><td class="largo" data-rotulo="O quê"><b>Vencimento</b></td><td class="dif mono" data-rotulo="Na guia">20/11/2026</td><td data-rotulo="Na agenda">Segunda, 21/12</td><td data-rotulo="Confere?"><span class="chip crit">Diferente</span></td></tr>
+          <tr><td class="largo" data-rotulo="O quê"><b>Já paga?</b></td><td data-rotulo="Na guia">—</td><td data-rotulo="Na agenda">Paga em 20/11</td><td data-rotulo="Confere?"><span class="chip crit">Repetida</span></td></tr>
+        </tbody></table></div>
+    </div>
+    <div class="rodape"><span class="rot">Guia de outro mês nunca vira conta.</span><button type="button" class="bt-a" data-toast="Descartada. Ela fica guardada, com o motivo.">Descartar</button><button type="button" class="bt-a pri" data-abre="dlg-acao" data-resp="pergunta" data-alvo="guia-dif">Perguntar ao contador</button></div>
+  </div>
+
+  <div data-mostra="guia-tipo:fgts">
+    <div class="g-sec"><div class="aviso-faixa ok" role="status"><b>Bate com a agenda</b><span>A empresa, o vencimento e o valor conferem. O FGTS só se paga por Pix: o código copia e cola e o QR estão na guia <span class="ref">BR-39</span>.</span></div></div>
+    <div class="g-sec"><h3>O que o Regem leu</h3>
+      <dl class="kvp">
+        <dt>Documento</dt><dd>Guia do FGTS Digital</dd>
+        <dt>De quê</dt><dd>Quem saiu da Loja Norte em 18/12<small>O FGTS do mês da saída e o do 13º, que antecipa para o prazo da rescisão</small></dd>
+        <dt>Valor</dt><dd class="mono">R$&nbsp;1.936,48</dd>
+        <dt>Vence</dt><dd>Segunda, 28/12/2026 <span class="conf">[confirmar com o contador]</span></dd>
+        <dt>Como pagar</dt><dd>Só Pix</dd>
+      </dl>
+    </div>
+    <div class="g-sec"><h3>Conferido com a agenda</h3>
+      <div class="tab-caixa"><table class="tab itens"><caption class="sr">A guia do FGTS contra a agenda</caption>
+        <thead><tr><th>O quê</th><th>Na guia</th><th>Na agenda</th><th>Confere?</th></tr></thead>
+        <tbody>
+          <tr><td class="largo" data-rotulo="O quê"><b>Empresa</b></td><td class="mono" data-rotulo="Na guia">00.318.452/0001-00</td><td class="mono" data-rotulo="Na agenda">00.318.452/0001-00</td><td data-rotulo="Confere?"><span class="chip ok">Confere</span></td></tr>
+          <tr><td class="largo" data-rotulo="O quê"><b>Vencimento</b></td><td class="mono" data-rotulo="Na guia">28/12/2026</td><td data-rotulo="Na agenda">Segunda, 28/12</td><td data-rotulo="Confere?"><span class="chip ok">Confere</span></td></tr>
+          <tr><td class="largo" data-rotulo="O quê"><b>Valor</b></td><td class="mono" data-rotulo="Na guia">R$&nbsp;1.936,48</td><td class="mono" data-rotulo="Na agenda">≈&nbsp;R$&nbsp;1.900,00</td><td data-rotulo="Confere?"><span class="chip ok">Perto: +1,9%</span></td></tr>
+          <tr><td class="largo" data-rotulo="O quê"><b>Forma</b></td><td data-rotulo="Na guia">Pix</td><td data-rotulo="Na agenda">Só Pix</td><td data-rotulo="Confere?"><span class="chip ok">Confere</span></td></tr>
+        </tbody></table></div>
+      <p class="dica">O FGTS não tem consulta oficial: a baixa fica com o extrato ou com o PIN.</p>
+    </div>
+    <div class="rodape"><span class="rot">Lançar põe a guia em Contas a pagar. Não paga.</span><button type="button" class="bt-a pri" data-abre="dlg-acao" data-resp="lancarguia" data-alvo="fgts">Lançar com o PIN</button></div>
+  </div>
+</section></div>
+
+<h2 class="sub-h">A consulta oficial pelo Serpro</h2>
+<div class="ctls">
+  <div class="ctl" role="group" aria-labelledby="guia-g-serpro"><span id="guia-g-serpro">A consulta</span>
+    <button type="button" data-grupo="guia-serpro" data-valor="desligada" data-padrao>Desligada</button>
+    <button type="button" data-grupo="guia-serpro" data-valor="ligada">Ligada</button>
+    <button type="button" data-grupo="guia-serpro" data-valor="vencendo">A procuração vencendo</button>
+  </div>
+</div>
+<div class="cartao">
+  <div data-mostra="guia-serpro:desligada">
+    <div class="aviso-faixa info"><b>Desligada: você ou o contador confere no site, como hoje</b><span>Com a procuração eletrônica da empresa à DMS, o Regem vê no Serpro se a guia saiu e se foi paga (D-AG-26).</span></div>
+    <dl class="kvp">
+      <dt>O preço</dt><dd>Consulta R$&nbsp;0,24 · guia R$&nbsp;0,32<small>Na primeira faixa <span class="ref">BR-88</span></small></dd>
+      <dt>Por mês</dt><dd>Perto de R$&nbsp;0,72, só a agenda<small>Com tudo o que a procuração cobre, de R$&nbsp;2,50 a R$&nbsp;2,90 <span class="ref">RP-108</span> <span class="conf">[conta]</span></small></dd>
+      <dt>O aviso de mudança</dt><dd>Grátis, todo dia<small>A consulta paga só roda quando o aviso acusa mudança <span class="ref">BR-35</span></small></dd>
+      <dt>O que precisa</dt><dd>A procuração eletrônica, no e-CAC<small>Ao CNPJ da DMS, só com os 5 serviços da lista</small></dd>
+      <dt>O FGTS</dt><dd>Não tem essa porta <span class="ref">BR-39</span></dd>
+    </dl>
+    <div class="acoes-l"><button type="button" class="bt-a" data-abre="dlg-acao" data-resp="procuracao">Como dar a procuração</button><button type="button" class="bt-a pri ir" data-grupo="vista" data-valor="ajustes">Ligar nos ajustes</button></div>
+  </div>
+  <div data-mostra="guia-serpro:ligada">
+    <div class="aviso-faixa ok" role="status"><b>Ligada desde 01/12 · R$&nbsp;0,72 de R$&nbsp;5,00 em dezembro</b><span>A procuração vale até 05/12/2027. Cada chamada aparece aqui, com o dia, o serviço e o custo.</span></div>
+    <div class="tab-caixa">
+      <table class="tab">
+        <caption class="sr">As chamadas ao Serpro em dezembro</caption>
+        <thead><tr><th>Dia</th><th>Serviço</th><th>O que viu</th><th>Custo</th></tr></thead>
+        <tbody>
+          <tr><td data-rotulo="Dia">Todo dia</td><td data-rotulo="Serviço">Aviso de mudança</td><td data-rotulo="O que viu">23 avisos, 3 com mudança</td><td class="num" data-rotulo="Custo">R$&nbsp;0,00</td></tr>
+          <tr><td data-rotulo="Dia">18/12</td><td data-rotulo="Serviço">Simples (PGDAS-D)</td><td data-rotulo="O que viu">A declaração de novembro foi transmitida.</td><td class="num" data-rotulo="Custo">R$&nbsp;0,24</td></tr>
+          <tr><td data-rotulo="Dia">19/12</td><td data-rotulo="Serviço">Pagamentos</td><td data-rotulo="O que viu">O DARF de novembro, pago em 18/12.</td><td class="num" data-rotulo="Custo">R$&nbsp;0,24</td></tr>
+          <tr><td data-rotulo="Dia">22/12</td><td data-rotulo="Serviço">Pagamentos</td><td data-rotulo="O que viu">O DAS de novembro, pago em 21/12.</td><td class="num" data-rotulo="Custo">R$&nbsp;0,24</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <p class="dica">A porta do Regem só conhece consultar e a segunda via da guia. Transmitir declaração e abrir mensagem são recusados, e um teste prova isso. Bateu no teto, a parte paga para, e fica só o aviso grátis.</p>
+  </div>
+  <div data-mostra="guia-serpro:vencendo">
+    <div class="aviso-faixa warn" role="status"><b>A procuração vence em 05/01/2027</b><span>Sem ela, a consulta para. O Regem confere a procuração antes de cada chamada, porque chamar sem procuração também é cobrado <span class="ref">BR-35 · RP-108</span>.</span></div>
+    <ol class="passos">
+      <li><div>Entre no e-CAC com a conta gov.br da empresa, prata ou ouro<small>É você quem entra; o Regem nunca usa a sua senha.</small></div></li>
+      <li><div>Renove a procuração ao CNPJ da DMS por mais um ano<small>Os mesmos 5 serviços: situação fiscal, caixa postal, Simples, DCTFWeb e pagamentos.</small></div></li>
+      <li><div>Pronto: o Regem vê a procuração nova no dia seguinte<small>E volta a consultar sozinho.</small></div></li>
+    </ol>
+    <div class="acoes-l"><button type="button" class="bt-a" data-abre="dlg-acao" data-resp="procuracao" data-alvo="renovar">Ver o passo a passo</button></div>
+  </div>
+</div>
+
+<h2 class="sub-h">O que ele nunca faz</h2>
+<div class="cartao">
+  <ul class="lista-pontos">
+    <li><b>Transmitir declaração</b>: PGDAS-D, DCTFWeb, eSocial e DeSTDA são do contador.</li>
+    <li><b>Gerar a guia no lugar do contador</b>: no máximo, a segunda via do que ele já declarou, se você pedir com o PIN (AO-8).</li>
+    <li><b>Escolher o regime de imposto</b> ou pedir a opção pelo Simples. Ele leva as perguntas e os números; quem decide é você com o contador.</li>
+    <li><b>Pagar</b>. Nenhum agente tem ferramenta de pagar, e um teste prova isso. Quem paga é você, no banco.</li>
+    <li><b>Entrar no gov.br, no e-CAC ou no FGTS Digital com a sua senha.</b></li>
+    <li><b>Abrir mensagem do governo</b>, nem com o PIN. Abrir vale como "recebi", e o prazo de defesa começa <span class="ref">RP-108 · AE-1</span>. Quem avisa que chegou, sem abrir, é o agente de certidões.</li>
+  </ul>
+</div>
+</section>
+
+<!-- ═════════════ NO CELULAR ═════════════ -->
+<section class="vista" id="v-celular" data-mostra="vista:celular" aria-labelledby="t-celular">
+<h1 id="t-celular">No celular</h1>
+<p class="intro">A conversa com o Mister, no WhatsApp. Quem escolhe a hora de falar é a IA do Mister, com o que a agenda leva à caixa "Para você". O aviso do último dia seguro é obrigatório: sai mesmo com os avisos em pausa, e a primeira linha é texto fixo.</p>
+<div class="fones">
+  <div class="fone"><div class="vidro"><div class="wa-topo"><span class="av">M</span><div><b>Mister</b><small>administrador virtual</small></div></div><div class="bolhas">
+    <div class="sistema">Sexta, 18/12</div>
+    <div class="bolha dele"><p>O <b>DAS de novembro</b> vence segunda, dia 21, porque o dia 20 é domingo. A guia ainda não chegou. Pergunto ao contador?</p><div class="botoes-wa"><span>Pergunta</span><span>Eu cuido</span></div><span class="hora">09:10</span></div>
+    <div class="bolha meu"><p>Pergunta</p><span class="hora">09:11</span></div>
+    <div class="bolha dele"><p>Mandei à Rita, da Contábil Horizonte: "Bom dia! A guia do DAS de novembro já saiu? Vence segunda, 21/12."</p><p>Quando ela responder, eu te conto.</p><span class="hora">09:12</span></div>
+  </div></div><p class="leg">O DAS que passa para segunda</p></div>
+
+  <div class="fone"><div class="vidro"><div class="wa-topo"><span class="av">M</span><div><b>Mister</b><small>administrador virtual</small></div></div><div class="bolhas">
+    <div class="sistema">Terça, 15/12</div>
+    <div class="bolha meu"><span class="foto">📄 FGTS novembro.pdf</span><p>do contador</p><span class="hora">16:02</span></div>
+    <div class="bolha dele"><p>É a guia do <b>FGTS de novembro</b>, R$&nbsp;4.932,80, com o consignado de 2 pessoas.</p><p>Vence <b>sexta, 18/12</b>, e não domingo: no FGTS, o dia sem banco antecipa. E só se paga por Pix; o código copia e cola está na guia.</p><p>Lanço nas contas a pagar?</p><div class="botoes-wa"><span>Lançar</span><span>Agora não</span></div><span class="hora">16:02</span></div>
+  </div></div><p class="leg">O FGTS que antecipa</p></div>
+
+  <div class="fone"><div class="vidro"><div class="wa-topo"><span class="av">M</span><div><b>Mister</b><small>administrador virtual</small></div></div><div class="bolhas">
+    <div class="sistema">Sexta, 18/12</div>
+    <div class="bolha meu"><span class="foto">📄 DAS 11-2026.pdf</span><p>chegou</p><span class="hora">15:10</span></div>
+    <div class="bolha dele"><p>Li a guia: <b>DAS de novembro</b>, R$&nbsp;14.862,35, vence segunda, 21/12.</p><p>Confere com a agenda: o CNPJ da empresa, o mês de novembro e o código de barras. O valor está 4,6% acima do previsto pelas vendas.</p><p>Lanço nas contas a pagar?</p><div class="botoes-wa"><span>Lançar</span><span>Agora não</span></div><span class="hora">15:10</span></div>
+    <div class="bolha meu"><p>Lançar</p><span class="hora">15:12</span></div>
+    <div class="bolha dele"><p>Lançar pede o seu PIN de aprovação.</p><div class="botoes-wa"><span>🔒 Abrir a página do PIN</span></div><span class="hora">15:12</span></div>
+    <div class="bolha dele"><p>✅ Lançado. Aviso segunda às 8h, que é o dia. Lançar não paga: quem paga é você, no banco.</p><span class="hora">15:13</span></div>
+  </div></div><p class="leg">A guia lida e o lançar com o PIN</p></div>
+
+  <div class="fone"><div class="vidro"><div class="wa-topo"><span class="av">M</span><div><b>Mister</b><small>administrador virtual</small></div></div><div class="bolhas">
+    <div class="sistema">Terça, 22/12, depois do extrato</div>
+    <div class="bolha dele"><p>Achei no extrato: <b>PAGTO DAS · RECEITA FEDERAL</b>, R$&nbsp;14.862,35, em 21/12. Bate com o DAS de novembro. Dou a baixa?</p><div class="botoes-wa"><span>Dar a baixa</span><span>Não é este</span></div><span class="hora">08:30</span></div>
+    <div class="bolha meu"><p>Dar a baixa</p><span class="hora">08:41</span></div>
+    <div class="bolha dele"><p>Baixa feita.</p><span class="hora">08:41</span></div>
+    <div class="sistema">Com a consulta oficial ligada</div>
+    <div class="bolha dele"><p>A Receita também mostra o DAS de novembro pago em 21/12. Marquei como confirmado no governo. A consulta custou R$&nbsp;0,24.</p><span class="hora">10:05</span></div>
+  </div></div><p class="leg">A conferência de pago</p></div>
+
+  <div class="fone"><div class="vidro"><div class="wa-topo"><span class="av">M</span><div><b>Mister</b><small>administrador virtual</small></div></div><div class="bolhas">
+    <div class="sistema">Hoje, quarta, 23/12</div>
+    <div class="bolha dele"><p>Olhei o caixa de janeiro. Na <b>quinta, 07/01</b>, saem os salários de dezembro, R$&nbsp;53.200,00, e o caixa fica <b>R$&nbsp;8.100,00 negativo</b>.</p><p>É que o cartão do fim do ano cai depois, e o DAS de dezembro deve vir maior, perto de R$&nbsp;21.300,00: o regime de caixa acabou, e o que foi vendido até 31/12 e ainda não foi recebido entra na conta de dezembro.</p><p>No dia 08/01 o saldo volta a ficar positivo. Quer ver a conta dia a dia?</p><div class="botoes-wa"><span>Ver a conta</span><span>Me lembra em 04/01</span></div><span class="hora">08:30</span></div>
+    <div class="bolha meu"><p>o que dá pra fazer?</p><span class="hora">08:44</span></div>
+    <div class="bolha dele"><p>Os números mostram três caminhos: separar a diferença agora, deixar para depois do dia 7 uma conta que vence antes, ou adiantar um recebível do cartão, que tem custo. A escolha é sua; eu não mexo em nada.</p><span class="hora">08:44</span></div>
+  </div></div><p class="leg">O caixa que não cobre a folha</p></div>
+
+  <div class="fone"><div class="vidro"><div class="wa-topo"><span class="av">M</span><div><b>Mister</b><small>administrador virtual</small></div></div><div class="bolhas">
+    <div class="sistema">Terça, 05/01/2027</div>
+    <div class="bolha dele"><p>O <b>13º de 2027</b> deve dar perto de R$&nbsp;65.318,40, com o FGTS: R$&nbsp;60.480,00 das duas parcelas e R$&nbsp;4.838,40 do FGTS.</p><p>Separando <b>R$&nbsp;5.938,04 por mês</b>, de janeiro a novembro, o dinheiro está lá em 30/11, quando vence a 1ª parcela.</p><p>Em setembro refaço a conta com a folha de agosto.</p><div class="botoes-wa"><span>Me lembra todo dia 5</span><span>Agora não</span></div><span class="hora">08:30</span></div>
+  </div></div><p class="leg">Quanto guardar para o 13º</p></div>
+
+  <div class="fone"><div class="vidro"><div class="wa-topo"><span class="av">M</span><div><b>Mister</b><small>administrador virtual</small></div></div><div class="bolhas">
+    <div class="sistema">Segunda, 15/02/2027</div>
+    <div class="bolha dele"><p>Em março abre uma janela: de <b>01 a 31/03</b> dá para escolher se o IBS e a CBS ficam dentro ou fora do Simples, de julho a dezembro.</p><p>Quem escolhe é você com o contador. Perdeu a janela, fica como está até setembro.</p><p>Montei as perguntas com os números da loja: comida, bebida sem álcool, bebida alcoólica, gorjeta repassada, comissão dos apps e venda para empresas.</p><div class="botoes-wa"><span>Ver as perguntas</span><span>Mandar ao contador</span></div><span class="hora">08:30</span></div>
+    <div class="bolha meu"><p>Mandar ao contador</p><span class="hora">09:02</span></div>
+    <div class="bolha dele"><p>Mandar os números da loja pede o seu PIN de aprovação.</p><div class="botoes-wa"><span>🔒 Abrir a página do PIN</span></div><span class="hora">09:02</span></div>
+    <div class="bolha dele"><p>Mandei à Rita. Se ela não responder até 20/03, eu pergunto de novo.</p><span class="hora">09:04</span></div>
+  </div></div><p class="leg">A janela do IBS e da CBS</p></div>
+
+  <div class="fone"><div class="vidro"><div class="wa-topo"><span class="av">M</span><div><b>Mister</b><small>administrador virtual</small></div></div><div class="bolhas">
+    <div class="sistema">Para o presidente · aviso obrigatório · texto fixo</div>
+    <div class="bolha dele"><p>⚠️ <b>FGTS de quem saiu da Loja Norte · a guia não chegou</b></p><p>Vence segunda, 28/12. Último dia seguro: quinta, 24/12.</p><div class="botoes-wa"><span>Perguntar ao contador</span><span>A guia está comigo</span></div><span class="hora">08:00</span></div>
+    <div class="bolha dele"><p>O dia 25 é feriado e o fim de semana não tem banco: a guia precisa chegar amanhã para o Pix sair a tempo. Pergunto à Rita?</p><span class="hora">08:00</span></div>
+    <div class="bolha meu"><p>pergunta</p><span class="hora">08:20</span></div>
+    <div class="bolha dele"><p>Mandei. Te aviso assim que ela responder.</p><span class="hora">08:20</span></div>
+  </div></div><p class="leg">O aviso do último dia seguro</p></div>
+
+  <div class="fone"><div class="vidro"><div class="wa-topo"><span class="av">M</span><div><b>Mister</b><small>administrador virtual</small></div></div><div class="bolhas">
+    <div class="sistema">Marina, gerente da Loja Centro</div>
+    <div class="bolha meu"><p>quanto deu o DAS desse mês?</p><span class="hora">14:15</span></div>
+    <div class="bolha dele"><p>Imposto da empresa fica com o presidente e o contador.</p><p>Da Loja Centro, posso dizer: os salários de dezembro saem <b>quinta, 07/01</b>, e o acerto do 13º de quem tem parte variável vai até <b>sexta, 08/01</b>.</p><span class="hora">14:15</span></div>
+    <div class="bolha meu"><p>e a taxa da prefeitura?</p><span class="hora">14:16</span></div>
+    <div class="bolha dele"><p>A TFE da Loja Centro vence em 10/07/2027. A guia não vem pelo correio: eu aviso 30 dias antes.</p><span class="hora">14:16</span></div>
+  </div></div><p class="leg">O gerente: as datas da loja dele, sem o imposto da empresa</p></div>
+</div>
+</section>
+
+<!-- ═════════════ AJUSTES ═════════════ -->
+<section class="vista" id="v-ajustes" data-mostra="vista:ajustes" aria-labelledby="t-ajustes">
+<h1 id="t-ajustes">Ajustes</h1>
+<p class="intro">Financeiro › Impostos e obrigações › Ajustes, só do presidente, no modelo dos ajustes das Configurações: os grupos, a busca e a barra das alterações que ainda não foram salvas. Mudar o contato do contador e ligar a consulta oficial pedem o PIN de aprovação ao salvar.</p>
+<div class="ctls">
+  <div class="ctl" role="group" aria-labelledby="ajustes-g-quem"><span id="ajustes-g-quem">Quem vê</span>
+    <button type="button" data-grupo="ajustes-quem" data-valor="presidente" data-padrao>Presidente</button>
+    <button type="button" data-grupo="ajustes-quem" data-valor="gerente">Gerente</button>
+  </div>
+  <div class="ctl" role="group" aria-labelledby="ajustes-g-mud"><span id="ajustes-g-mud">As alterações</span>
+    <button type="button" data-grupo="ajustes-mud" data-valor="sem" data-padrao>Nada mudado</button>
+    <button type="button" data-grupo="ajustes-mud" data-valor="com">2 alterações, uma pede o PIN</button>
+  </div>
+</div>
+
+<div class="tela">
+  <div class="tela-topo"><b>Financeiro › Impostos e obrigações › Ajustes</b><small>Burger da Praça</small></div>
+  <div class="tela-corpo">
+    <div data-mostra="ajustes-quem:gerente"><div class="vazio"><b>Os ajustes da agenda são do presidente</b>Você vê as datas da sua loja em Financeiro › Impostos e obrigações.</div></div>
+    <div data-mostra="ajustes-quem:presidente">
+      <p class="resumo" role="status" id="ajustes-resumo"></p>
+      <div class="sits" id="ajustes-sits" role="group" aria-label="Situações dos ajustes"></div>
+      <div class="busca"><label class="sr" for="ajustes-busca">Buscar ajuste</label><input id="ajustes-busca" type="search" placeholder="Buscar ajuste" autocomplete="off"></div>
+
+      <section class="grupo" aria-labelledby="ajustes-g1"><header><h3 id="ajustes-g1">O contador</h3><span class="ajustes-cont"></span></header>
+        <div class="aj"><div><label class="rot-aj" for="ajustes-escr">Escritório</label></div><div class="ctrl"><input class="inp" id="ajustes-escr" data-aj value="Contábil Horizonte" data-v0="Contábil Horizonte" autocomplete="off"></div></div>
+        <div class="aj"><div><label class="rot-aj" for="ajustes-atende">Quem atende</label></div><div class="ctrl"><input class="inp" id="ajustes-atende" data-aj value="Rita Moraes" data-v0="Rita Moraes" autocomplete="off"></div></div>
+        <div class="aj"><div><label class="rot-aj" for="ajustes-tel">Telefone do WhatsApp</label><span class="ajuda">É para este número que o Mister manda as perguntas e os números da loja. Mudar pede o PIN ao salvar.</span></div><div class="ctrl"><input class="inp mono" id="ajustes-tel" data-aj data-pin value="21 5555-0188" data-v0="21 5555-0188" autocomplete="off"></div></div>
+        <div class="aj"><div><label class="rot-aj" for="ajustes-email">E-mail</label><span class="ajuda">Mudar pede o PIN ao salvar.</span></div><div class="ctrl"><input class="inp" id="ajustes-email" data-aj data-pin value="fiscal@horizonte.exemplo" data-v0="fiscal@horizonte.exemplo" autocomplete="off"></div></div>
+        <div class="aj"><div><span class="rot-aj" id="ajustes-r-perg">O Mister pergunta ao contador por você</span><span class="ajuda">Com o seu toque, a cada pergunta, e com o texto à vista. Desligado, ele só monta o texto, e você manda do seu WhatsApp.</span></div><div class="ctrl"><span class="liga-txt"></span><button type="button" class="liga" role="switch" aria-checked="true" data-aj data-v0="true" aria-labelledby="ajustes-r-perg"></button></div></div>
+      </section>
+
+      <section class="grupo" aria-labelledby="ajustes-g2"><header><h3 id="ajustes-g2">As datas que a loja confirma</h3><span class="ajustes-cont"></span></header>
+        <div class="aj"><div><span class="rot-aj">Regime de imposto</span><span class="ajuda">Confirmado pelo contador em 10/12/2026. Muda com ele; o Regem refaz a agenda.</span></div><div class="ctrl"><span class="chip ok">Simples Nacional</span></div></div>
+        <div class="aj"><div><label class="rot-aj" for="ajustes-diaguia">Quando o contador costuma mandar as guias</label><span class="ajuda">Passou o dia e a guia não chegou, a obrigação vira "Guia não chegou".</span></div><div class="ctrl"><select class="inp" id="ajustes-diaguia" data-aj data-v0="15"><option value="10">Até o dia 10</option><option value="15" selected>Até o dia 15</option><option value="18">Até o dia 18</option></select></div></div>
+        <div class="aj"><div><span class="rot-aj">Feriados da cidade</span><span class="ajuda">São Paulo e Campinas, da tabela da DMS. Contam no 5º dia útil do salário; no FGTS, feriado da cidade não muda nada.</span></div><div class="ctrl"><span class="trava"><span aria-hidden="true">🔒</span> A DMS mantém</span></div></div>
+        <div class="aj"><div><span class="rot-aj" id="ajustes-r-conf">Conferir o mês com o contador</span><span class="ajuda">No dia 1º, a agenda do mês vai a ele, data por data. Dezembro: conferido em 10/12. Janeiro: espera a resposta.</span></div><div class="ctrl"><span class="liga-txt"></span><button type="button" class="liga" role="switch" aria-checked="true" data-aj data-v0="true" aria-labelledby="ajustes-r-conf"></button></div></div>
+        <div class="aj"><div><span class="rot-aj" id="ajustes-r-var">13º com parte variável</span><span class="ajuda">3 pessoas da Loja Centro ganham gorjeta ou extra. O acerto vai até 10 de janeiro.</span></div><div class="ctrl"><span class="liga-txt"></span><button type="button" class="liga" role="switch" aria-checked="true" data-aj data-v0="true" aria-labelledby="ajustes-r-var"></button></div></div>
+      </section>
+
+      <section class="grupo" aria-labelledby="ajustes-g3"><header><h3 id="ajustes-g3">A consulta oficial (Serpro)</h3><span class="ajustes-cont"></span></header>
+        <div class="aj"><div><span class="rot-aj" id="ajustes-r-serpro">Ver no Serpro se a guia saiu e se foi paga</span><span class="ajuda">Consulta R$&nbsp;0,24 e guia R$&nbsp;0,32, na primeira faixa <span class="ref">BR-88</span>. Só a agenda fica perto de R$&nbsp;0,72 por mês <span class="conf">[conta]</span>. O aviso de mudança é grátis. Nunca transmite declaração nem abre mensagem. Ligar pede o PIN ao salvar.</span></div><div class="ctrl"><span class="liga-txt"></span><button type="button" class="liga" role="switch" aria-checked="false" data-aj data-pin data-v0="false" aria-labelledby="ajustes-r-serpro"></button></div></div>
+        <div class="aj"><div><label class="rot-aj" for="ajustes-teto">Teto por mês</label><span class="ajuda">Bateu no teto, a parte paga para, e fica só o aviso grátis.</span></div><div class="ctrl"><span class="suf">R$</span><input class="inp mono" id="ajustes-teto" data-aj inputmode="decimal" value="5,00" data-v0="5,00" autocomplete="off"></div></div>
+        <div class="aj"><div><span class="rot-aj">A procuração eletrônica</span><span class="ajuda">Ao CNPJ da DMS, no e-CAC, com os 5 serviços. Sem ela, o Regem não chama e nada é cobrado.</span></div><div class="ctrl"><span class="chip warn">Ainda não dada</span><button type="button" class="bt-a peq" data-abre="dlg-acao" data-resp="procuracao">Como dar</button></div></div>
+      </section>
+
+      <section class="grupo" aria-labelledby="ajustes-g4"><header><h3 id="ajustes-g4">Quando avisar</h3><span class="ajustes-cont"></span></header>
+        <div class="aj"><div><label class="rot-aj" for="ajustes-das">DAS</label><span class="ajuda">A proposta da ficha do agente <span class="conf">[proposta]</span>.</span></div><div class="ctrl"><select class="inp" id="ajustes-das" data-aj data-v0="10-15-18"><option value="10-15-18" selected>Dias 10, 15 e 18</option><option value="15-18">Dias 15 e 18</option><option value="18">Só no dia 18</option></select></div></div>
+        <div class="aj"><div><label class="rot-aj" for="ajustes-fgts">FGTS, INSS e IR</label></div><div class="ctrl"><select class="inp" id="ajustes-fgts" data-aj data-v0="5"><option value="5" selected>5 dias antes e no dia</option><option value="3">3 dias antes e no dia</option></select></div></div>
+        <div class="aj"><div><label class="rot-aj" for="ajustes-sal">Salário</label><span class="ajuda">Com o total da folha que o contador mandou e se o caixa cobre.</span></div><div class="ctrl"><select class="inp" id="ajustes-sal" data-aj data-v0="5"><option value="5" selected>5 dias antes</option><option value="3">3 dias antes</option></select></div></div>
+        <div class="aj"><div><label class="rot-aj" for="ajustes-sem">Guia que não chegou</label></div><div class="ctrl"><select class="inp" id="ajustes-sem" data-aj data-v0="2"><option value="2" selected>No dia e a cada 2 dias úteis</option><option value="1">No dia e todo dia útil</option></select></div></div>
+        <div class="aj"><div><label class="rot-aj" for="ajustes-jan">Janelas de escolha</label><span class="ajuda">No mês antes de abrir (fevereiro e agosto) ou quando abre; e sempre 10 dias antes de fechar.</span></div><div class="ctrl"><select class="inp" id="ajustes-jan" data-aj data-v0="antes"><option value="antes" selected>No mês antes de abrir</option><option value="abre">Quando abre</option></select></div></div>
+        <div class="aj"><div><span class="rot-aj" id="ajustes-r-13">Quanto guardar para o 13º</span><span class="ajuda">Todo dia 5, de janeiro a novembro. Em setembro, a conta é refeita.</span></div><div class="ctrl"><span class="liga-txt"></span><button type="button" class="liga" role="switch" aria-checked="true" data-aj data-v0="true" aria-labelledby="ajustes-r-13"></button></div></div>
+        <div class="aj"><div><span class="rot-aj" id="ajustes-r-cx">O mês em que o caixa não cobre a folha</span><span class="ajuda">Olha até o dia 20 do mês seguinte, uma vez por semana.</span></div><div class="ctrl"><span class="liga-txt"></span><button type="button" class="liga" role="switch" aria-checked="true" data-aj data-v0="true" aria-labelledby="ajustes-r-cx"></button></div></div>
+        <div class="aj"><div><span class="rot-aj">O último dia seguro</span><span class="ajuda">Aviso obrigatório: sai mesmo com os avisos em pausa, com a primeira linha em texto fixo.</span></div><div class="ctrl"><span class="trava"><span aria-hidden="true">🔒</span> Sempre</span></div></div>
+      </section>
+
+      <section class="grupo" aria-labelledby="ajustes-g5"><header><h3 id="ajustes-g5">A taxa da prefeitura</h3><span class="ajustes-cont"></span></header>
+        <div class="aj"><div><span class="rot-aj">Loja Centro · São Paulo</span><span class="ajuda">TFE, 10 de julho. A guia não vem pelo correio. Da tabela da DMS, conferida em 14/12/2026 <span class="ref">AE-11 · AE-28</span>.</span></div><div class="ctrl"><span class="trava"><span aria-hidden="true">🔒</span> A DMS mantém</span></div></div>
+        <div class="aj"><div><label class="rot-aj" for="ajustes-campnome">Loja Norte · Campinas: o nome da taxa</label><span class="ajuda">Campinas ainda não tem a regra na tabela da DMS <span class="conf">[confirmar]</span>. Até lá, vale o que você informar.</span></div><div class="ctrl"><input class="inp" id="ajustes-campnome" data-aj value="" data-v0="" placeholder="Como vem no boleto" autocomplete="off"></div></div>
+        <div class="aj"><div><label class="rot-aj" for="ajustes-campdia">Loja Norte: o vencimento do último boleto</label></div><div class="ctrl"><input class="inp" id="ajustes-campdia" type="date" data-aj value="" data-v0=""></div></div>
+      </section>
+      <div class="vazio" id="ajustes-nada" hidden><b>Nenhum ajuste com esse filtro</b>Mude a busca ou a situação.</div>
+    </div>
+  </div>
+</div>
+<div class="barra-salvar" id="ajustes-barra" hidden><span role="status" id="ajustes-barra-n"></span><span class="acoes-l"><button type="button" class="bt-a" id="ajustes-descartar">Descartar</button><button type="button" class="bt-a pri" data-abre="dlg-acao" data-resp="salvar">Salvar alterações</button></span></div>
+</section>
+
+<!-- ═════════════ NOTAS ═════════════ -->
+<section class="vista" id="v-notas" data-mostra="vista:notas" aria-labelledby="t-notas">
+<h1 id="t-notas">Notas e decisões</h1>
+<div class="notas">
+<p>É a terceira peça da AG8 do plano dos agentes (a ficha "Agenda de impostos e obrigações", o portão da AG8, a seção 12.6 e a D-AG-26), depois das notas de compra pela SEFAZ e das contas a pagar. Em cada decisão, a recomendada vem primeiro.</p>
+
+<h2>As decisões</h2>
+<div class="dec"><h3>AO-1 · Onde fica na tela?</h3><p><b>A)</b> Uma aba nova em Financeiro, "Impostos e obrigações", ao lado de A pagar e A receber. A guia lançada aparece também em Contas a pagar. <span class="rec">recomendada</span></p><p><b>B)</b> Só no Mister, na caixa "Para você".</p><p><b>C)</b> Dentro de Vencimentos.</p><p class="pq">A guia vira conta, e a conta mora em Financeiro. Vencimentos guarda papel com validade; imposto é dinheiro todo mês.</p></div>
+<div class="dec"><h3>AO-2 · Quem faz o quê?</h3><p><b>A)</b> Você paga. O contador declara e gera a guia. O Regem lembra a data, lê a guia, confere com a agenda e prepara o lançamento. <span class="rec">recomendada · ficha do agente</span></p><p><b>B)</b> O Regem também apura o imposto.</p><p class="pq">Apurar e declarar é trabalho e responsabilidade do contador. O Regem ajuda com os números da loja, nunca no lugar dele.</p></div>
+<div class="dec"><h3>AO-3 · A guia que não chegou</h3><p><b>A)</b> No dia em que o contador costuma mandar, o Mister pergunta a você se pode perguntar a ele. Com o sim, manda o texto pronto. De novo a cada 2 dias úteis, até o último dia seguro. <span class="rec">recomendada</span> <span class="conf">[os 2 dias são proposta]</span></p><p><b>B)</b> O Mister pergunta ao contador sozinho.</p><p><b>C)</b> Só avisa você.</p><p class="pq">O contador é da loja: falar com ele em nome dela pede o seu sim. Esperar o vencimento para perguntar é tarde.</p></div>
+<div class="dec"><h3>AO-4 · Como se pergunta ao contador?</h3><p><b>A)</b> O texto à vista e um toque, pelo número do Mister, ao contato cadastrado. O contato do contador só muda com o PIN. Os números da loja (vendas, folha) vão com o PIN, como o pacote do mês (D-AG-53). <span class="rec">recomendada</span></p><p><b>B)</b> O Mister monta o texto, e você manda do seu WhatsApp.</p><p class="pq">É o contato do contador que recebe os números da loja. Por isso o PIN fica no contato e nos números, e a pergunta do dia a dia sai com um toque.</p></div>
+<div class="dec"><h3>AO-5 · Quem lança a guia?</h3><p><b>A)</b> Só o presidente, com o PIN de aprovação. O gerente não vê nem lança imposto da empresa. <span class="rec">recomendada · portão 3 da AG8</span></p><p><b>B)</b> Presidente e gerente, cada um com o seu PIN.</p><p class="pq">Nas contas a pagar o gerente lança (CB-4), porque recebe o boleto na porta. A guia de imposto vem do contador para o presidente.</p></div>
+<div class="dec"><h3>AO-6 · A baixa e a confirmação</h3><p><b>A)</b> A baixa fecha pelo extrato, com um toque, ou pelo PIN. Com a consulta oficial ligada, vira "Confirmada no governo" quando a Receita mostra o pagamento. <span class="rec">recomendada</span></p><p><b>B)</b> Sempre o PIN.</p><p class="pq">O extrato prova que o dinheiro saiu; a Receita prova que chegou. O FGTS fica só com o extrato ou o PIN <span class="ref">BR-39</span>.</p></div>
+<div class="dec"><h3>AO-7 · A consulta oficial pelo Serpro</h3><p><b>A)</b> Nasce desligada, com o preço ao lado e um teto por mês. Liga com o PIN do presidente e a procuração eletrônica da empresa à DMS. Cada chamada aparece na tela, com o dia, o serviço e o custo. <span class="rec">recomendada · D-AG-26</span></p><p><b>B)</b> Ligada para todas as lojas.</p><p><b>C)</b> Nunca.</p><p class="pq">O aviso de mudança é grátis; a consulta paga só roda quando ele acusa mudança <span class="ref">BR-35 · BR-88</span>. Custo mínimo de início: o pago nasce desligado.</p></div>
+<div class="dec"><h3>AO-8 · A guia pelo Serpro</h3><p><b>A)</b> Só a segunda via da guia que o contador já declarou, quando a guia não chegou até o último dia seguro e você pede com o PIN. R$&nbsp;0,32. Nunca apura nem declara. <span class="rec">recomendada</span> <span class="conf">[confirmar no catálogo do Serpro que a guia só sai da declaração transmitida]</span></p><p><b>B)</b> Nunca gerar: só consultar.</p><p class="pq">Resolve a tensão do plano: a ficha diz "nunca gera a guia no lugar do contador", e a seção 12.6 põe "gerar guia" na porta. A segunda via do que ele declarou não o substitui. O contador fica sabendo.</p></div>
+<div class="dec"><h3>AO-9 · O último dia seguro</h3><p><b>A)</b> Aviso obrigatório ao presidente, com a primeira linha em texto fixo do código. Sai mesmo com os avisos em pausa. Para o que se paga, é o dia útil antes do vencimento. <span class="rec">recomendada · seção 5.13 do plano</span> <span class="conf">[o dia útil antes é proposta]</span></p><p><b>B)</b> Aviso comum, que respeita a pausa.</p><p class="pq">O resto da conversa é da IA do Mister. O piso é do código: nenhuma data passa em branco.</p></div>
+<div class="dec"><h3>AO-10 · Quanto guardar para o 13º</h3><p><b>A)</b> Desde janeiro, dividido pelos meses até novembro, e refeito em setembro com a folha de agosto. <span class="rec">recomendada</span></p><p><b>B)</b> Só em setembro, como no anexo 09.</p><p class="pq">Em janeiro, R$&nbsp;5.938,04 por mês; em setembro, o mesmo dinheiro em 3 meses fica perto de R$&nbsp;21.800 por mês <span class="conf">[conta]</span>.</p></div>
+<div class="dec"><h3>AO-11 · O mês em que o caixa não cobre a folha</h3><p><b>A)</b> A conta dia a dia até o dia 20 do mês seguinte: o saldo do extrato, as vendas médias, as contas lançadas e esta agenda. Mostra o dia e quanto falta, e nunca escolhe o que deixa de pagar. <span class="rec">recomendada</span></p><p><b>B)</b> Só o total do mês.</p><p class="pq">No total, janeiro fecha positivo. É no dia 07/01 que falta, e é esse dia que importa para o salário.</p></div>
+<div class="dec"><h3>AO-12 · O mês conferido com o contador</h3><p><b>A)</b> No dia 1º, a agenda do mês vai ao contador para conferir data por data. O mês conferido ganha a marca. O primeiro mês conferido abre o portão 5 da AG8. <span class="rec">recomendada</span></p><p><b>B)</b> Só as fontes oficiais.</p><p class="pq">A data muda no caminho, como a janela do Simples de 2027 <span class="ref">AE-186</span>. E o contador sabe da loja o que a fonte não diz: a DeSTDA, o parcelamento, quem saiu.</p></div>
+<div class="dec"><h3>AO-13 · A taxa da prefeitura</h3><p><b>A)</b> A regra de cada cidade mantida pela DMS, como em Vencimentos, conferida a cada 180 dias. Cidade sem regra: a loja informa a data do último boleto. <span class="rec">recomendada</span></p><p><b>B)</b> A loja informa tudo.</p><p class="pq">A regra da cidade vale para todas as lojas dali. Em São Paulo a guia não vem pelo correio <span class="ref">AE-11</span>.</p></div>
+<div class="dec"><h3>AO-14 · As janelas de escolha</h3><p><b>A)</b> Avisar no mês antes de abrir (fevereiro e agosto) e 10 dias antes de fechar, com as perguntas prontas e os números da loja. Nunca escolhe. <span class="rec">recomendada</span></p><p><b>B)</b> Só avisar a data.</p><p class="pq">Perdeu a janela, fica como está até a próxima, mesmo que a conta tenha piorado <span class="ref">AE-126</span>.</p></div>
+<div class="dec"><h3>AO-15 · A vista do gerente</h3><p><b>A)</b> Só as datas da loja dele que pedem algo dele: o salário, o 13º e a taxa da prefeitura. Os valores, só com "Ver valores em R$". Imposto da empresa não aparece, nem na API. <span class="rec">recomendada</span></p><p><b>B)</b> A agenda inteira, sem valores.</p><p><b>C)</b> Nada.</p><p class="pq">É a régua da caixa "Para você": o gerente vê a loja dele, sem dinheiro da empresa nem fisco.</p></div>
+<div class="dec"><h3>AO-16 · Loja sem internet</h3><p><b>A)</b> A agenda fica só na nuvem; o servidor da loja não a recebe. A guia já lançada continua em Contas a pagar, como hoje. <span class="rec">recomendada</span></p><p><b>B)</b> Copiar a agenda para o servidor da loja.</p><p class="pq">A agenda não muda a venda do dia, e o contato do contador e os valores da folha não precisam de mais um lugar para ficar.</p></div>
+
+<h2>As fases</h2>
+<div class="pr"><h3>O1 · O calendário e a conta (servidor)</h3><ul>
+  <li>As obrigações de cada regime, com a regra do dia sem banco (antecipa ou passa para o dia seguinte), os feriados nacionais e os da cidade, a fonte e o dia da leitura; começa pelo Simples.</li>
+  <li>As obrigações de cada mês com a situação, a guia esperada, o último dia seguro e a ligação com Contas a pagar.</li>
+  <li>O contador no cadastro, a conferência do mês e o caixa dia a dia com a reserva do 13º.</li>
+  <li>Nenhuma ferramenta de pagar, transmitir declaração ou abrir mensagem, e um teste prova isso.</li>
+</ul><span class="mig">1 migration, só na nuvem · o número é o próximo livre na hora de construir</span><p class="dica">As tabelas novas entram no sync como só da nuvem (V21) e levam a separação por empresa dentro do banco (portão 11 da AG8).</p></div>
+<div class="pr"><h3>O2 · A tela</h3><ul>
+  <li>Financeiro › Impostos e obrigações: a lista, as situações, a gaveta, "O que pede você", o 13º e o caixa.</li>
+  <li>"Enviar a guia", a leitura e o "Lançar com o PIN"; a baixa pelo extrato ou pelo PIN.</li>
+  <li>Os ajustes e a vista do gerente.</li>
+</ul><span class="mig nao">sem migration</span></div>
+<div class="pr"><h3>O3 · O Mister</h3><ul>
+  <li>As propostas na caixa "Para você", nas áreas Contabilidade e Financeiro; a hora de falar é da IA.</li>
+  <li>Ler a guia do DAS, do DARF e do FGTS pela foto ou pelo PDF; perguntar ao contador; as perguntas da janela com os números.</li>
+  <li>O aviso obrigatório do último dia seguro.</li>
+</ul><span class="mig nao">sem migration <span class="conf">[confirmar na hora de construir]</span></span></div>
+<div class="pr"><h3>O4 · A consulta oficial pelo Serpro</h3><ul>
+  <li>Depende da procuração da empresa piloto e do contrato da DMS com o Serpro (D-AG-26).</li>
+  <li>O aviso de mudança grátis todo dia; a consulta paga só quando ele acusa mudança; cada chamada gravada com o custo e o teto.</li>
+  <li>A segunda via da guia (AO-8), se aprovada.</li>
+</ul><span class="mig">1 migration, só na nuvem, se a O1 não trouxer o registro das chamadas <span class="conf">[confirmar]</span></span></div>
+<div class="pr"><h3>O5 · Depois, com o seu sim</h3><ul>
+  <li>A guia por e-mail, quando as caixas de e-mail entrarem no Mister (AG6 e AG7).</li>
+  <li>O Lucro Presumido, com as datas próprias.</li>
+</ul><span class="mig nao">a definir</span></div>
+
+<h2>O que fica de fora desta vez</h2>
+<ul>
+  <li>Pagar. Nenhum agente tem ferramenta de pagar: quem paga é você, no banco.</li>
+  <li>Transmitir declaração, apurar imposto, escolher o regime ou pedir a opção pelo Simples.</li>
+  <li>Entrar no gov.br, no e-CAC ou no FGTS Digital com a senha de alguém.</li>
+  <li>Abrir mensagem do governo, mesmo com PIN (portão 10 da AG8). Avisar que chegou é do agente de certidões.</li>
+  <li>O ICMS pago fora do DAS, que muda em cada estado <span class="conf">[confirmar por estado]</span>.</li>
+  <li>O Lucro Presumido: as datas dele estão no anexo 06a e entram na O5.</li>
+  <li>O boleto de fornecedor e o golpe do boleto: são do agente das contas a pagar.</li>
+</ul>
+
+<h2>A confirmar</h2>
+<ul>
+  <li><span class="conf">[confirmar com o contador]</span> Se a empresa entrega a DeSTDA, e o prazo do FGTS de quem saiu (o protótipo usa os 10 dias da rescisão, segunda, 28/12).</li>
+  <li><span class="conf">[confirmar no catálogo do Serpro]</span> Que a guia do DAS pela porta oficial só sai de declaração já transmitida (AO-8).</li>
+  <li><span class="conf">[confirmar com a prefeitura]</span> Se a TFE de 10/07/2027, um sábado, passa para segunda, 12/07. E a regra da taxa de Campinas.</li>
+  <li><span class="conf">[inferência]</span> O 13º de 2026 pago por banco até sexta, 18/12, e o acerto da parte variável até sexta, 08/01/2027: a lei não diz o que fazer quando o dia cai sem banco.</li>
+  <li><span class="conf">[conta]</span> Os R$&nbsp;0,72 por mês da consulta oficial só da agenda; o 13º de 2027 sem o reajuste da convenção; o DAS de dezembro estimado.</li>
+  <li>Os dias 10, 15 e 18 do DAS, os 2 dias úteis da nova pergunta, os 15% da guia segurada, o último dia seguro e o teto de R$&nbsp;5,00 são propostas.</li>
+</ul>
+</div>
+</section>
+</main>
+
+<!-- ═════════════ GAVETA E DIÁLOGO ═════════════ -->
+<aside class="ov-gaveta" id="gav-obrig" role="dialog" aria-modal="true" aria-labelledby="go-t" hidden>
+  <header><div class="ov-tit"><h2 id="go-t"></h2><small id="go-s"></small></div><button type="button" class="fecha" data-fecha aria-label="Fechar">✕</button></header>
+  <div class="ov-corpo" id="go-corpo"></div>
+  <footer id="go-pe"></footer>
+</aside>
+
+<div class="ov-dialogo" id="dlg-acao" role="dialog" aria-modal="true" aria-labelledby="da-t" hidden>
+  <h2 id="da-t"></h2>
+  <div id="da-corpo"></div>
+  <div class="bts" id="da-bts"></div>
+</div>
+
+<script>
+(function () {
+  'use strict';
+  var HOJE = '2026-12-23';
+  var FERIADOS = ['2026-12-25', '2027-01-01'];
+  function dia(iso) { var p = iso.split('-').map(Number); return Date.UTC(p[0], p[1] - 1, p[2]) / 864e5; }
+  function isoDe(n) { return new Date(n * 864e5).toISOString().slice(0, 10); }
+  function mais(iso, n) { return isoDe(dia(iso) + n); }
+  function br(iso) { return iso.slice(8, 10) + '/' + iso.slice(5, 7) + '/' + iso.slice(0, 4); }
+  function brc(iso) { return iso.slice(8, 10) + '/' + iso.slice(5, 7); }
+  var DSEM = ['domingo', 'segunda', 'terça', 'quarta', 'quinta', 'sexta', 'sábado'];
+  function semana(iso) { return DSEM[new Date(dia(iso) * 864e5).getUTCDay()]; }
+  function brs(iso) { return semana(iso) + ', ' + (iso.slice(0, 4) === '2026' ? brc(iso) : br(iso)); }
+  function Brs(iso) { var t = brs(iso); return t.charAt(0).toUpperCase() + t.slice(1); }
+  function util(iso) { var d = new Date(dia(iso) * 864e5).getUTCDay(); return d !== 0 && d !== 6 && FERIADOS.indexOf(iso) < 0; }
+  function utilAntes(iso) { var x = mais(iso, -1); while (!util(x)) x = mais(x, -1); return x; }
+  function esc(t) { return String(t).replace(/[&<>"]/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]; }); }
+  function reais(c) { var neg = c < 0; c = Math.abs(c); var s = 'R$\u00a0' + (c / 100).toFixed(2).replace('.', ',').replace(/\B(?=(\d{3})+(?!\d))/g, '.'); return neg ? '−' + s : s; }
+  function faltam(iso) { var n = dia(iso) - dia(HOJE); return n === 0 ? 'hoje' : n > 0 ? 'em ' + n + (n === 1 ? ' dia' : ' dias') : 'há ' + (-n) + (n === -1 ? ' dia' : ' dias'); }
+
+  /* O contador (inventado). */
+  var CONT = { esc: 'Contábil Horizonte', nome: 'Rita Moraes', tel: '21 5555-0188', email: 'fiscal@horizonte.exemplo' };
+
+  /* As obrigações. kind: pagar | declara | janela. area: folha | imposto | taxa | janela. As datas de evento (guia que chegou,
+     lançamento, pagamento, confirmação, recibo) decidem a situação contra o HOJE; nada é escrito à mão. */
+  var O = [
+    { id: 'consig', nome: 'Consignado de novembro', sub: '1 parcela ficou fora da guia do FGTS', esc: 'Empresa toda', kind: 'pagar', area: 'imposto', v: 21430, venc: '2026-12-18',
+      oque: 'A parcela do empréstimo consignado que a loja desconta do salário vai na guia do FGTS Digital, até o dia 20. A de novembro de 1 pessoa da Loja Centro foi descontada e não foi na guia.',
+      regra: 'Até o dia 20 do mês seguinte, na guia do FGTS. Antecipa como o FGTS.', diaTxt: 'O dia 20 era domingo: venceu na sexta, 18/12, com o FGTS.',
+      quem: 'O contador inclui a parcela na guia do FGTS Digital; você paga por Pix.', quemCurto: 'Você paga', semGuia: true, refs: 'AE-140 · AE-137', conferida: true,
+      atrasoTxt: 'A parcela foi descontada do salário e não foi repassada. O contador gera a guia que falta; se já foi paga por outro caminho, dê baixa com o PIN.',
+      multa: 'Descontar e não repassar dá multa de 30% sobre o valor retido; a primeira visita do fiscal só orienta.', multaRef: 'AE-137',
+      perg: 'Bom dia, Rita! Nos holerites de novembro, o consignado soma R$\u00a0612,40 de 2 pessoas, mas a guia do FGTS paga em 17/12 levou R$\u00a0398,10. Falta a parcela de R$\u00a0214,30 de 1 pessoa da Loja Centro. Você gera a guia que falta?',
+      hist: ['01/12: a folha de novembro chegou do contador, só com o total.', '15/12: a guia do FGTS chegou, com R$\u00a0398,10 de consignado, e foi lançada com o seu PIN.', '17/12: a guia foi paga por Pix, achada no extrato.', '21/12: os holerites de novembro chegaram. O Regem viu que a parcela de 1 pessoa foi descontada e não foi na guia.'] },
+    { id: 'fgtssaida', nome: 'FGTS de quem saiu da Loja Norte', sub: 'O mês da saída e o 13º proporcional', esc: 'Loja Norte', kind: 'pagar', area: 'imposto', v: 190000, est: true, venc: '2026-12-28', guiaAte: '2026-12-22',
+      oque: 'Quem sai da loja tem o FGTS do mês da saída pago no prazo da rescisão. O FGTS do 13º, que venceria em 20/01, antecipa junto.',
+      regra: 'No prazo da rescisão: 10 dias depois da saída.', diaTxt: 'A saída foi em 18/12: vence segunda, 28/12.', diaConf: 'confirmar com o contador',
+      quem: 'O contador gera a guia no FGTS Digital; você paga por Pix.', quemCurto: 'Você paga', refs: 'BR-39', conferida: false,
+      perg: 'Bom dia, Rita! A guia do FGTS de quem saiu da Loja Norte em 18/12 ainda não chegou. Vence segunda, 28/12, e o último dia útil antes é quinta, 24/12. Consegue mandar até amanhã?',
+      hist: ['18/12: a saída de 1 pessoa da Loja Norte entrou pela rescisão do contador.', '22/12: passou o dia em que a Rita disse que mandava a guia.', '23/12: aviso obrigatório do último dia seguro, às 8h.'] },
+    { id: 'parc', nome: 'Parcelamento do Simples', sub: 'Parcela 10 de 60, de dezembro', esc: 'Empresa toda', kind: 'pagar', area: 'imposto', v: 128640, venc: '2026-12-30', guiaAte: '2026-12-20', guiaEm: '2026-12-21', lanc: '2026-12-21',
+      oque: 'A parcela do mês do parcelamento do Simples que a empresa fez com a Receita.',
+      regra: 'Último dia útil do mês.', diaTxt: 'Quarta, 30/12.', quem: 'O contador manda a guia da parcela; você paga.', quemCurto: 'Você paga', refs: 'BR-36', conferida: true,
+      guiaComo: 'PDF que a Rita mandou ao seu WhatsApp e você encaminhou ao Mister.',
+      hist: ['21/12: a guia chegou e foi lida: a parcela 10, R$\u00a01.286,40, vence 30/12. Confere com a agenda.', '21/12: lançada em Contas a pagar com o seu PIN.'] },
+    { id: 'destda', nome: 'DeSTDA de novembro', sub: 'A declaração do ICMS de substituição e diferencial', esc: 'Empresa toda', kind: 'declara', area: 'imposto', v: null, venc: '2026-12-28',
+      oque: 'A declaração do ICMS de substituição tributária e de diferencial de alíquota da empresa do Simples, se o estado não dispensou.',
+      regra: 'Dia 28 do mês seguinte. Em dia sem expediente, vai para o dia útil seguinte.', diaTxt: 'Segunda, 28/12.', diaConf: 'confirmar com o contador se a empresa entrega',
+      quem: 'O contador entrega. Quando ele mandar o recibo, a obrigação fecha aqui.', quemCurto: 'O contador', refs: 'BR-104', conferida: true,
+      perg: 'Bom dia, Rita! A DeSTDA de novembro vence segunda, 28/12. A empresa entrega? Se sim, me manda o recibo quando sair?',
+      hist: ['10/12: dezembro conferido com o contador.'] },
+    { id: 'dctfnov', nome: 'DCTFWeb de novembro', sub: 'A declaração das contribuições da folha', esc: 'Empresa toda', kind: 'declara', area: 'imposto', v: null, venc: '2026-12-30',
+      oque: 'A declaração que fecha o INSS e o IR descontados da folha de novembro.',
+      regra: 'Último dia útil do mês seguinte.', diaTxt: 'Quarta, 30/12.', quem: 'O contador entrega.', quemCurto: 'O contador', refs: 'BR-36', conferida: true,
+      perg: 'Bom dia, Rita! A DCTFWeb de novembro vence quarta, 30/12. Me manda o recibo quando sair?',
+      hist: ['10/12: dezembro conferido com o contador.'] },
+    { id: 'salnovc', nome: 'Salários de novembro', sub: '12 pessoas', esc: 'Loja Centro', kind: 'pagar', area: 'folha', v: 3184000, venc: '2026-12-05', noGuia: true,
+      oque: 'O salário do mês, pelo total da folha que o contador manda. O Regem não calcula salário.',
+      regra: 'Até o 5º dia útil do mês seguinte. O sábado conta; domingo e feriado, não.', diaTxt: 'Sábado, 05/12: o 5º dia útil, contando o sábado. Pago por banco, mandar na sexta, 04/12.', diaConf: 'inferência',
+      quem: 'Você paga, no banco. O contador faz a folha.', quemCurto: 'Você paga', refs: 'BR-69 · BR-70', conferida: true,
+      paga: { dia: '2026-12-04', txt: 'Pelo extrato: 12 transferências da folha, R$\u00a031.840,00, em 04/12.' },
+      multa: 'Salário atrasado: multa de R$\u00a0176,03 por pessoa e 30% do valor atrasado.', multaRef: 'AE-108 · AE-137',
+      hist: ['01/12: a folha de novembro chegou do contador.', '04/12: paga, achada no extrato.'] },
+    { id: 'salnovn', nome: 'Salários de novembro', sub: '8 pessoas', esc: 'Loja Norte', kind: 'pagar', area: 'folha', v: 2136000, venc: '2026-12-05', noGuia: true,
+      oque: 'O salário do mês, pelo total da folha que o contador manda. O Regem não calcula salário.',
+      regra: 'Até o 5º dia útil do mês seguinte. O sábado conta; domingo e feriado, não.', diaTxt: 'Sábado, 05/12: o 5º dia útil, contando o sábado.',
+      quem: 'Você paga, no banco. O contador faz a folha.', quemCurto: 'Você paga', refs: 'BR-69 · BR-70', conferida: true,
+      paga: { dia: '2026-12-04', txt: 'Pelo extrato: 8 transferências da folha, R$\u00a021.360,00, em 04/12.' },
+      hist: ['01/12: a folha de novembro chegou do contador.', '04/12: paga, achada no extrato.'] },
+    { id: 'esocnov', nome: 'eSocial de novembro', sub: 'A folha do mês no eSocial', esc: 'Empresa toda', kind: 'declara', area: 'imposto', v: null, venc: '2026-12-15',
+      oque: 'A folha de novembro informada no eSocial.', regra: 'Dia 15 do mês seguinte. Em dia sem expediente, vai para o dia útil seguinte.', diaTxt: 'Terça, 15/12.',
+      quem: 'O contador entrega.', quemCurto: 'O contador', refs: 'BR-38', conferida: true,
+      entregue: { dia: '2026-12-14', txt: 'A Rita mandou o recibo em 14/12.' }, hist: ['14/12: o recibo chegou do contador.'] },
+    { id: 'fgtsnov', nome: 'FGTS de novembro', sub: 'Com o consignado de 2 pessoas', esc: 'Empresa toda', kind: 'pagar', area: 'imposto', v: 493280, venc: '2026-12-18', guiaAte: '2026-12-15', guiaEm: '2026-12-15', lanc: '2026-12-15', fgts: true,
+      oque: 'O FGTS da folha de novembro, com a 1ª parcela do 13º, e a parcela do consignado de quem tem.',
+      regra: 'Dia 20 do mês seguinte, só por Pix. Sábado, domingo e feriado nacional ou bancário antecipam; feriado da cidade ou do estado não muda nada.', diaTxt: 'O dia 20 era domingo: antecipou para sexta, 18/12.',
+      quem: 'O contador gera a guia no FGTS Digital; você paga por Pix.', quemCurto: 'Você paga', refs: 'BR-39 · BR-40', conferida: true,
+      paga: { dia: '2026-12-17', txt: 'Pelo extrato: PIX FGTS DIGITAL, R$\u00a04.932,80, em 17/12.' },
+      multa: 'FGTS não depositado: multa de 30% sobre o débito.', multaRef: 'AE-108',
+      hist: ['15/12: a guia chegou e foi lida: vence sexta, 18/12.', '15/12: lançada com o seu PIN.', '17/12: paga por Pix, achada no extrato.'] },
+    { id: 'darfnov', nome: 'INSS e IR descontados de novembro', sub: 'O DARF da DCTFWeb', esc: 'Empresa toda', kind: 'pagar', area: 'imposto', v: 518460, venc: '2026-12-18', guiaAte: '2026-12-15', guiaEm: '2026-12-16', lanc: '2026-12-16',
+      oque: 'O INSS e o imposto de renda descontados da equipe em novembro.', regra: 'Dia 20 do mês seguinte. Antecipa em dia sem banco.', diaTxt: 'O dia 20 era domingo: antecipou para sexta, 18/12.',
+      quem: 'O contador gera o DARF; você paga.', quemCurto: 'Você paga', refs: 'BR-36', conferida: true,
+      paga: { dia: '2026-12-18', txt: 'Pelo extrato: PAGTO DARF, R$\u00a05.184,60, em 18/12.' },
+      conf: { dia: '2026-12-19', txt: 'A Receita mostra o DARF pago em 18/12 (consulta de 19/12, R$\u00a00,24).' },
+      hist: ['16/12: o DARF chegou e foi lançado com o seu PIN.', '18/12: pago, achado no extrato.'] },
+    { id: 'dctfanual', nome: 'DCTFWeb do 13º de 2026', sub: 'A declaração anual do 13º', esc: 'Empresa toda', kind: 'declara', area: 'imposto', v: null, venc: '2026-12-18',
+      oque: 'A declaração das contribuições sobre o 13º de 2026.', regra: 'Até 20 de dezembro. Antecipa.', diaTxt: 'O dia 20 era domingo: antecipou para sexta, 18/12.',
+      quem: 'O contador entrega.', quemCurto: 'O contador', refs: 'BR-36', conferida: true,
+      entregue: { dia: '2026-12-17', txt: 'A Rita mandou o recibo em 17/12.' }, hist: ['17/12: o recibo chegou do contador.'] },
+    { id: '13c', nome: '13º salário, 2ª parcela', sub: '12 pessoas', esc: 'Loja Centro', kind: 'pagar', area: 'folha', v: 1512000, venc: '2026-12-18', noGuia: true,
+      oque: 'A 2ª parcela do 13º, pelo total que o contador mandou.', regra: 'Até 20 de dezembro.', diaTxt: 'O dia 20 era domingo. A lei não diz o que fazer em dia sem banco: pagando por banco, até sexta, 18/12.', diaConf: 'inferência',
+      quem: 'Você paga, no banco. O contador faz a folha do 13º.', quemCurto: 'Você paga', refs: 'BR-41 · BR-103', conferida: true,
+      paga: { dia: '2026-12-18', txt: 'Pelo extrato: 12 transferências, R$\u00a015.120,00, em 18/12.' },
+      multa: '13º atrasado: multa de R$\u00a0176,03 por pessoa.', multaRef: 'AE-108', hist: ['18/12: paga, achada no extrato.'] },
+    { id: '13n', nome: '13º salário, 2ª parcela', sub: '8 pessoas', esc: 'Loja Norte', kind: 'pagar', area: 'folha', v: 1008000, venc: '2026-12-18', noGuia: true,
+      oque: 'A 2ª parcela do 13º, pelo total que o contador mandou.', regra: 'Até 20 de dezembro.', diaTxt: 'O dia 20 era domingo: pagando por banco, até sexta, 18/12.', diaConf: 'inferência',
+      quem: 'Você paga, no banco. O contador faz a folha do 13º.', quemCurto: 'Você paga', refs: 'BR-41 · BR-103', conferida: true,
+      paga: { dia: '2026-12-17', txt: 'Pelo extrato: 8 transferências, R$\u00a010.080,00, em 17/12.' }, hist: ['17/12: paga, achada no extrato.'] },
+    { id: 'dasnov', nome: 'DAS de novembro', sub: 'A guia única do Simples', esc: 'Empresa toda', kind: 'pagar', area: 'imposto', v: 1486235, venc: '2026-12-21', guiaAte: '2026-12-17', guiaEm: '2026-12-18', lanc: '2026-12-18',
+      oque: 'O imposto do Simples Nacional sobre as vendas de novembro.', regra: 'Dia 20 do mês seguinte. Em dia sem banco, vai para o dia útil seguinte.', diaTxt: 'O dia 20 era domingo: passou para segunda, 21/12.',
+      quem: 'O contador declara no PGDAS-D e manda a guia; você paga.', quemCurto: 'Você paga', refs: 'BR-36 · BR-67 · AE-185', conferida: true,
+      paga: { dia: '2026-12-21', txt: 'Pelo extrato: PAGTO DAS · RECEITA FEDERAL, R$\u00a014.862,35, em 21/12. Você deu a baixa com um toque em 22/12.' },
+      conf: { dia: '2026-12-22', txt: 'A Receita mostra o DAS pago em 21/12 (consulta de 22/12, R$\u00a00,24).' },
+      multa: 'Declaração atrasada: 2% ao mês sobre o imposto, até 20%, no mínimo R$\u00a050. Pago fora do prazo, o DAS leva multa e juros.', multaRef: 'AE-185',
+      hist: ['18/12: a guia não tinha chegado; com o seu sim, o Mister perguntou à Rita às 09:12.', '18/12: a guia chegou às 15:10, conferida com a agenda, e foi lançada com o seu PIN.', '22/12: paga, achada no extrato; baixa com um toque.'] },
+    { id: 'saldezc', nome: 'Salários de dezembro', sub: '12 pessoas', esc: 'Loja Centro', kind: 'pagar', area: 'folha', v: 3184000, est: true, venc: '2027-01-07', noGuia: true, caixa: true,
+      oque: 'O salário de dezembro. O valor é o de novembro até a folha de dezembro chegar do contador.', regra: 'Até o 5º dia útil do mês seguinte. O sábado conta; domingo e feriado, não.', diaTxt: 'O dia 1º é feriado, e o sábado, dia 2, conta: o 5º dia útil é quinta, 07/01.',
+      quem: 'Você paga, no banco. O contador faz a folha.', quemCurto: 'Você paga', refs: 'BR-69 · BR-70', conferida: false,
+      multa: 'Salário atrasado: multa de R$\u00a0176,03 por pessoa e 30% do valor atrasado.', multaRef: 'AE-108 · AE-137', hist: ['Prevista pela folha de novembro.'] },
+    { id: 'saldezn', nome: 'Salários de dezembro', sub: '8 pessoas', esc: 'Loja Norte', kind: 'pagar', area: 'folha', v: 2136000, est: true, venc: '2027-01-07', noGuia: true, caixa: true,
+      oque: 'O salário de dezembro. O valor é o de novembro até a folha de dezembro chegar do contador.', regra: 'Até o 5º dia útil do mês seguinte. O sábado conta; domingo e feriado, não.', diaTxt: 'O 5º dia útil é quinta, 07/01.',
+      quem: 'Você paga, no banco. O contador faz a folha.', quemCurto: 'Você paga', refs: 'BR-69 · BR-70', conferida: false, hist: ['Prevista pela folha de novembro.'] },
+    { id: '13var', nome: 'Acerto do 13º da parte variável', sub: '3 pessoas com gorjeta ou extra', esc: 'Loja Centro', kind: 'pagar', area: 'folha', v: 118000, est: true, venc: '2027-01-08', noGuia: true,
+      oque: 'Quem ganha parte variável recebe o 13º pela média, e a diferença é acertada no começo do ano.', regra: 'Até 10 de janeiro.', diaTxt: 'O dia 10 é domingo: pagando por banco, até sexta, 08/01.', diaConf: 'inferência, como o 13º',
+      quem: 'Você paga, no banco. O contador faz a conta.', quemCurto: 'Você paga', refs: 'AE-117', conferida: false, hist: ['Estimado pela média da gorjeta e dos extras de 2026.'] },
+    { id: 'esocdez', nome: 'eSocial de dezembro', sub: 'A folha do mês no eSocial', esc: 'Empresa toda', kind: 'declara', area: 'imposto', v: null, venc: '2027-01-15',
+      oque: 'A folha de dezembro informada no eSocial.', regra: 'Dia 15 do mês seguinte. Em dia sem expediente, vai para o dia útil seguinte.', diaTxt: 'Sexta, 15/01.',
+      quem: 'O contador entrega.', quemCurto: 'O contador', refs: 'BR-38', conferida: false, hist: ['Janeiro vai ao contador para conferir em 01/01.'] },
+    { id: 'fgtsdez', nome: 'FGTS de dezembro e do 13º', sub: 'Com a 2ª parcela do 13º', esc: 'Empresa toda', kind: 'pagar', area: 'imposto', v: 996000, est: true, venc: '2027-01-20', guiaAte: '2027-01-15', fgts: true,
+      oque: 'O FGTS da folha de dezembro e o da 2ª parcela do 13º, com o consignado de quem tem.', regra: 'Dia 20, só por Pix. Antecipa em dia sem banco.', diaTxt: 'Quarta, 20/01: dia útil, não muda.',
+      quem: 'O contador gera a guia no FGTS Digital; você paga por Pix.', quemCurto: 'Você paga', refs: 'BR-39 · BR-40', conferida: false, hist: ['Estimado pela folha de novembro e pelo 13º.'] },
+    { id: 'darfdez', nome: 'INSS e IR descontados de dezembro', sub: 'O DARF da DCTFWeb', esc: 'Empresa toda', kind: 'pagar', area: 'imposto', v: 542000, est: true, venc: '2027-01-20', guiaAte: '2027-01-15',
+      oque: 'O INSS e o imposto de renda descontados da equipe em dezembro.', regra: 'Dia 20 do mês seguinte. Antecipa em dia sem banco.', diaTxt: 'Quarta, 20/01.',
+      quem: 'O contador gera o DARF; você paga.', quemCurto: 'Você paga', refs: 'BR-36', conferida: false, hist: ['Estimado pela folha de novembro.'] },
+    { id: 'dasdez', nome: 'DAS de dezembro', sub: 'Pode vir maior: acaba o regime de caixa', esc: 'Empresa toda', kind: 'pagar', area: 'imposto', v: 2130000, est: true, venc: '2027-01-20', guiaAte: '2027-01-15', maior: true,
+      oque: 'O imposto do Simples sobre dezembro. A partir de 2027 acaba o regime de caixa: o que foi vendido até 31/12 e ainda não foi recebido, quase sempre o cartão que só cai em janeiro, entra na conta de dezembro.',
+      regra: 'Dia 20 do mês seguinte. Em dia sem banco, vai para o dia útil seguinte.', diaTxt: 'Quarta, 20/01.',
+      quem: 'O contador declara no PGDAS-D e manda a guia; você paga.', quemCurto: 'Você paga', refs: 'BR-12 · AE-190', conferida: false,
+      perg: 'Bom dia, Rita! O DAS de dezembro vence em 20/01, com o fim do regime de caixa. Pelas vendas e pelo cartão a receber, o Regem estima perto de R$\u00a021.300,00. Bate com a sua conta?',
+      hist: ['Estimado pelas vendas de dezembro até hoje e pelo cartão a receber em 31/12.'] },
+    { id: 'dctfdez', nome: 'DCTFWeb de dezembro', sub: 'A declaração das contribuições da folha', esc: 'Empresa toda', kind: 'declara', area: 'imposto', v: null, venc: '2027-01-29',
+      oque: 'A declaração que fecha o INSS e o IR descontados da folha de dezembro.', regra: 'Último dia útil do mês seguinte.', diaTxt: 'Sexta, 29/01: o dia 31 é domingo.',
+      quem: 'O contador entrega.', quemCurto: 'O contador', refs: 'BR-36', conferida: false, hist: ['Janeiro vai ao contador para conferir em 01/01.'] },
+    { id: 'janibs', nome: 'IBS e CBS dentro ou fora do Simples', sub: 'A escolha para julho a dezembro de 2027', esc: 'Empresa toda', kind: 'janela', area: 'janela', v: null, ini: '2027-03-01', venc: '2027-03-31',
+      oque: 'A empresa pode escolher pagar o IBS e a CBS por fora do DAS, no regime regular, de julho a dezembro. A escolha continua até ser cancelada numa janela.',
+      regra: 'De 01 a 31 de março. Cancelar, só de 01 a 31 de maio.', diaTxt: 'Abre segunda, 01/03/2027, e fecha quarta, 31/03/2027.',
+      quem: 'Você decide com o contador. O Regem leva as perguntas e os números da loja.', quemCurto: 'Você e o contador', refs: 'BR-67 · AE-126', conferida: false,
+      hist: ['O Mister avisa em fevereiro e 10 dias antes de fechar.'] },
+    { id: 'defis', nome: 'Declaração anual do Simples de 2026', sub: 'A Defis', esc: 'Empresa toda', kind: 'declara', area: 'imposto', v: null, venc: '2027-03-31',
+      oque: 'A declaração anual do Simples, com as informações de 2026.', regra: 'Até 31 de março de 2027.', diaTxt: 'Quarta, 31/03/2027.',
+      quem: 'O contador entrega.', quemCurto: 'O contador', refs: 'BR-12', conferida: false, hist: ['O Mister pede o recibo à Rita em março.'] },
+    { id: 'tfe', nome: 'Taxa de fiscalização da prefeitura (TFE)', sub: 'São Paulo, uma por endereço', esc: 'Loja Centro', kind: 'pagar', area: 'taxa', v: 106752, est: true, venc: '2027-07-10', guiaAte: '2027-06-10',
+      oque: 'A taxa anual de fiscalização da prefeitura de São Paulo. A guia não vem pelo correio: a loja emite no site da prefeitura.',
+      regra: '10 de julho, todo ano.', diaTxt: '10/07/2027 é um sábado.', diaConf: 'confirmar na agenda da prefeitura se passa para segunda, 12/07',
+      quem: 'Você emite a guia no site da prefeitura, com o login da empresa, e paga. O Regem nunca entra com a sua senha.', quemCurto: 'Você paga', refs: 'AE-11 · AE-28', conferida: false,
+      multa: 'Atrasou: 0,33% por dia, até 20%; com o fiscal na porta, 50%.', multaRef: 'AE-29',
+      hist: ['O valor é o de 2026. O Mister avisa 30, 15, 7 e 1 dia antes.'] },
+    { id: 'jansn', nome: 'Janela do Simples de 2028', sub: 'E o IBS e a CBS do 1º semestre de 2028', esc: 'Empresa toda', kind: 'janela', area: 'janela', v: null, ini: '2027-09-01', venc: '2027-09-30',
+      oque: 'A empresa já está no Simples e não precisa pedir de novo. O risco é a dívida: imposto em aberto, até IPTU e IPVA, tira do Simples, e o Termo de Exclusão dá 90 dias para regularizar. Na mesma janela, a escolha do IBS e da CBS para o 1º semestre.',
+      regra: 'De 01 a 30 de setembro. Cancelar, de 01 a 30 de novembro.', diaTxt: 'Abre quarta, 01/09/2027, e fecha quinta, 30/09/2027.',
+      quem: 'Você decide com o contador. O Mister pergunta em agosto se há imposto em aberto.', quemCurto: 'Você e o contador', refs: 'BR-67 · AE-185', conferida: false,
+      hist: ['O Mister avisa em agosto e 10 dias antes de fechar.'] }
+  ];
+
+  /* O caixa de janeiro: o saldo do extrato importado até 22/12 e os dias que pesam (os salários e as guias saem da agenda). */
+  var CX = { saldo: 4820000, dias: [
+    { d: '2026-12-30', o: 'Contas lançadas e a parcela do parcelamento', ent: 2730000, sai: 2390000 },
+    { d: '2027-01-05', o: 'Aluguel e fornecedores', ent: 1130000, sai: 1780000 },
+    { d: '2027-01-07', o: 'Salários de dezembro, as duas lojas', ent: 0, sai: 0, ids: ['saldezc', 'saldezn'] },
+    { d: '2027-01-08', o: 'Acerto do 13º da parte variável', ent: 1460000, sai: 0, ids: ['13var'] },
+    { d: '2027-01-20', o: 'FGTS, INSS e IR, DAS de dezembro e contas', ent: 8810000, sai: 3120000, ids: ['fgtsdez', 'darfdez', 'dasdez'] }
+  ] };
+  /* O 13º de 2027: a folha bruta de dezembro (sem o reajuste da convenção) e o FGTS de 8%, guardados de janeiro a novembro. */
+  var D13 = { folha: 6048000, meses: 11 };
+
+  var estado = {}, f = { sit: 'todas', txt: '', per: '', quem: '', loja: '' };
+  var $ = function (id) { return document.getElementById(id); };
+  function chip(c, t) { return '<span class="chip ' + c + '">' + t + '</span>'; }
+  function ref(t) { return '<span class="ref">' + t + '</span>'; }
+  function conf(t) { return '<span class="conf">[' + t + ']</span>'; }
+  function ger() { return estado['agenda-quem'] !== 'presidente'; }
+  function veValor() { return estado['agenda-quem'] !== 'gersem'; }
+  function serpro() { return estado['agenda-serpro'] === 'ligada'; }
+  function porId(id) { return O.filter(function (x) { return x.id === id; })[0]; }
+  function sit(o) {
+    var d = dia(o.venc) - dia(HOJE);
+    if (o.kind === 'janela') return 'prevista';
+    if (o.kind === 'declara') { if (o.entregue) return 'entregue'; return d < 0 ? 'atrasada' : d <= 7 ? 'vencelogo' : 'prevista'; }
+    if (o.conf && serpro()) return 'confirmada';
+    if (o.paga) return 'paga';
+    if (d < 0) return 'atrasada';
+    if (o.lanc) return 'lancada';
+    if (o.guiaAte && dia(o.guiaAte) <= dia(HOJE)) return 'semguia';
+    return d <= 7 ? 'vencelogo' : 'prevista';
+  }
+  var SIT = [['todas', 'Todas'], ['atrasada', 'Atrasadas'], ['semguia', 'Guia não chegou'], ['lancada', 'Guia chegou e lançada'], ['vencelogo', 'Vencem logo'], ['prevista', 'Previstas'], ['paga', 'Pagas'], ['confirmada', 'Confirmadas no governo'], ['entregue', 'Entregues pelo contador']];
+  var ORDEM = { atrasada: 0, semguia: 1, lancada: 2, vencelogo: 3, prevista: 4, paga: 5, confirmada: 6, entregue: 7 };
+  var CH = { atrasada: ['crit', 'Atrasada'], semguia: ['warn', 'Guia não chegou'], lancada: ['info', 'Guia chegou e lançada'], vencelogo: ['ouro', 'Vence logo'], prevista: ['neu', 'Prevista'], paga: ['ok', 'Paga'], confirmada: ['ok', 'Confirmada no governo'], entregue: ['ok', 'Entregue pelo contador'] };
+  function chips(o) {
+    var s = sit(o), h = chip(CH[s][0], CH[s][1]);
+    if (o.kind === 'janela') h += chip('info', 'Janela de escolha');
+    if (o.maior) h += chip('warn', 'Pode vir maior');
+    if (o.caixa && !ger()) h += chip('crit', 'O caixa não cobre');
+    return h;
+  }
+  function visiveis() { return O.filter(function (o) { return !ger() || (o.esc === 'Loja Centro' && (o.area === 'folha' || o.area === 'taxa')); }); }
+  function noPeriodo(o) {
+    if (!f.per) return true;
+    var m = o.venc.slice(0, 7);
+    if (f.per === 'depois') return m >= '2027-02';
+    return m === f.per;
+  }
+  function quemFaz(o) { return o.kind === 'janela' ? 'janela' : o.kind === 'declara' ? 'contador' : 'loja'; }
+  function filtrados(comSit) {
+    var b = f.txt.trim().toLowerCase();
+    return visiveis().filter(function (o) {
+      var texto = (o.nome + ' ' + o.sub + ' ' + o.esc + ' ' + br(o.venc) + ' ' + (o.v && veValor() ? reais(o.v) : '')).toLowerCase().replace(/\u00a0/g, ' ');
+      return (!b || texto.indexOf(b) >= 0) && noPeriodo(o) && (ger() || !f.quem || quemFaz(o) === f.quem) && (ger() || !f.loja || o.esc === f.loja) && (!comSit || f.sit === 'todas' || sit(o) === f.sit);
+    }).sort(function (a, d) {
+      var ka = ORDEM[sit(a)], kd = ORDEM[sit(d)];
+      if (ka !== kd) return ka - kd;
+      return a.venc < d.venc ? -1 : a.venc > d.venc ? 1 : 0;
+    });
+  }
+  function celValor(o, curto) {
+    if (o.kind !== 'pagar') return curto ? 'Sem valor' : '<span class="t-sub">sem valor</span>';
+    if (!veValor()) return curto ? 'Valor oculto' : '<span class="t-sub">oculto</span>';
+    var v = (o.est ? '≈\u00a0' : '') + reais(o.v);
+    return curto ? v + (o.est ? ' (estimado)' : '') : '<span class="t-num">' + v + '</span>' + (o.est ? '<span class="t-sub">estimado</span>' : '');
+  }
+  function celData(o, curto) {
+    var s = sit(o), sub;
+    if (o.kind === 'janela') return curto ? 'De ' + brc(o.ini) + ' a ' + br(o.venc) : '<span class="t-num">' + brc(o.ini) + ' a ' + br(o.venc) + '</span><span class="t-sub">abre ' + faltam(o.ini) + '</span>';
+    if (s === 'paga' || s === 'confirmada') sub = 'paga em ' + brc(o.paga.dia);
+    else if (s === 'entregue') sub = 'entregue em ' + brc(o.entregue.dia);
+    else sub = faltam(o.venc);
+    return curto ? 'Vence ' + br(o.venc) + ' (' + sub + ')' : '<span class="t-num">' + br(o.venc) + '</span><span class="t-sub">' + sub + '</span>';
+  }
+
+  /* ── os blocos acima da lista ── */
+  function renderPede() {
+    var L = visiveis().filter(function (o) { var s = sit(o); return s === 'atrasada' || s === 'semguia' || s === 'lancada' || (s === 'vencelogo' && o.kind === 'pagar'); });
+    L.sort(function (a, d) { var ka = ORDEM[sit(a)], kd = ORDEM[sit(d)]; return ka !== kd ? ka - kd : (a.venc < d.venc ? -1 : 1); });
+    var decl = visiveis().filter(function (o) { return o.kind === 'declara' && sit(o) === 'vencelogo'; });
+    $('agenda-pede-sub').textContent = L.length ? L.length + (L.length === 1 ? ' coisa pede você' : ' coisas pedem você') + (decl.length ? '. E ' + decl.length + ' do contador vencem logo; o Mister pede o recibo a ele.' : '.') : 'Nada pede você agora.';
+    $('agenda-pede').innerHTML = L.map(function (o) {
+      var s = sit(o), por = s === 'atrasada' ? 'Venceu ' + brs(o.venc) + ' · pergunte ao contador' : s === 'semguia' ? 'A guia não chegou · vence ' + brs(o.venc) + ' · último dia seguro ' + brs(utilAntes(o.venc)) : s === 'lancada' ? 'Lançada · vence ' + brs(o.venc) : 'Vence ' + brs(o.venc);
+      return '<li><div><b>' + esc(o.nome) + '</b>' + (veValor() && o.v ? ' · ' + (o.est ? '≈\u00a0' : '') + reais(o.v) : '') + '<small>' + esc(o.esc + ' · ' + por) + '</small></div></li>';
+    }).join('');
+  }
+  function render13() {
+    var fg = Math.round(D13.folha * 0.08), tot = D13.folha + fg, mes = Math.round(tot / D13.meses);
+    $('agenda-13-sub').textContent = 'Separando ' + reais(mes) + ' por mês, de janeiro a novembro, o dinheiro está lá em 30/11/2027, quando vence a 1ª parcela.';
+    $('agenda-13').innerHTML = '<dl class="kvp"><dt>As duas parcelas</dt><dd>' + reais(D13.folha) + '<small>A folha bruta de dezembro, sem o reajuste da convenção ' + conf('confirmar') + '</small></dd><dt>O FGTS do 13º</dt><dd>' + reais(fg) + '<small>8%</small></dd><dt>Total</dt><dd>' + reais(tot) + '</dd><dt>Por mês</dt><dd>' + reais(mes) + '<small>Em setembro, a conta é refeita com a folha de agosto.</small></dd></dl>';
+    return { total: tot, mes: mes };
+  }
+  function renderCaixa() {
+    var s = CX.saldo, menor = null, rows = '<tr><td data-rotulo="Dia"><b>Hoje, ' + brc(HOJE) + '</b></td><td data-rotulo="O que sai">Saldo do extrato importado até 22/12</td><td class="num" data-rotulo="Entra">—</td><td class="num" data-rotulo="Sai">—</td><td class="num" data-rotulo="Saldo depois">' + reais(s) + '</td></tr>';
+    CX.dias.forEach(function (x) {
+      var sai = x.sai + (x.ids || []).reduce(function (t, id) { return t + porId(id).v; }, 0);
+      s = s + x.ent - sai;
+      if (!menor || s < menor.s) menor = { s: s, d: x.d, o: x.o, sai: sai };
+      rows += '<tr><td data-rotulo="Dia"><b>' + esc(brs(x.d)) + '</b></td><td data-rotulo="O que sai">' + esc(x.o) + '</td><td class="num" data-rotulo="Entra">' + (x.ent ? reais(x.ent) : '—') + '</td><td class="num" data-rotulo="Sai">' + reais(sai) + '</td><td class="num' + (s < 0 ? ' neg' : '') + '" data-rotulo="Saldo depois">' + reais(s) + '</td></tr>';
+    });
+    $('agenda-cx').innerHTML = rows;
+    $('agenda-cx-faixa').innerHTML = menor.s < 0 ? '<div class="aviso-faixa crit"><b>Janeiro: na ' + esc(brs(menor.d)) + ', faltam ' + reais(-menor.s) + ' para os salários</b><span>O cartão do fim do ano cai depois, e o DAS de dezembro deve vir maior. No dia seguinte o saldo volta a ficar positivo.</span></div>' : '<div class="aviso-faixa ok"><b>O caixa cobre a folha até 20/01</b></div>';
+    return { menor: menor.s, dia: menor.d, fim: s };
+  }
+  function renderLista() {
+    var base = filtrados(false), L = filtrados(true);
+    $('agenda-n').textContent = L.length;
+    $('agenda-sits').innerHTML = SIT.map(function (s) {
+      var n = base.filter(function (x) { return s[0] === 'todas' || sit(x) === s[0]; }).length;
+      return '<button type="button" data-sit="' + s[0] + '" aria-pressed="' + (f.sit === s[0]) + '">' + s[1] + ' <span class="n">' + n + '</span></button>';
+    }).join('');
+    $('agenda-tbody').innerHTML = L.map(function (o) {
+      return '<tr><td><span class="t-nome">' + esc(o.nome) + '</span><span class="t-sub">' + esc(o.sub + ' · ' + o.esc) + '</span></td><td><span class="t-chips">' + chips(o) + '</span></td><td>' + celValor(o) + '</td><td>' + celData(o) + '</td><td><span class="t-sub">' + esc(o.quemCurto) + '</span></td><td class="t-acao"><button type="button" class="bt-a peq" data-abre="gav-obrig" data-alvo="' + o.id + '">Abrir<span class="sr"> ' + esc(o.nome + ', ' + o.esc) + '</span></button></td></tr>';
+    }).join('');
+    $('agenda-cartoes').innerHTML = L.map(function (o) {
+      return '<li class="linha"><div class="l-corpo"><span class="l-nome">' + esc(o.nome) + '</span><span class="l-meta">' + esc(o.sub + ' · ' + o.esc) + '</span><span class="l-chips">' + chips(o) + '</span><span class="l-meta">' + esc(celData(o, true) + ' · ' + celValor(o, true) + ' · ' + o.quemCurto) + '</span></div><div class="l-acao"><button type="button" class="bt-a peq" data-abre="gav-obrig" data-alvo="' + o.id + '">Abrir<span class="sr"> ' + esc(o.nome + ', ' + o.esc) + '</span></button></div></li>';
+    }).join('');
+    $('agenda-nada').hidden = L.length > 0;
+    $('agenda-leitura').textContent = 'Empresa no Simples Nacional · datas lidas nas fontes oficiais em 14/12/2026 · dezembro conferido com o contador em 10/12 · ' + (serpro() ? 'consulta oficial ligada: R$\u00a00,72 em dezembro' : 'consulta oficial desligada');
+    renderPede();
+  }
+
+  /* ── a gaveta da obrigação ── */
+  function kvp(L) { return '<dl class="kvp">' + L.map(function (x) { return '<dt>' + esc(x[0]) + '</dt><dd>' + x[1] + '</dd>'; }).join('') + '</dl>'; }
+  function sec(t, h) { return '<div class="g-sec"><h3>' + esc(t) + '</h3>' + h + '</div>'; }
+  function faixa(c, b, t) { return '<div class="aviso-faixa ' + c + '"><b>' + esc(b) + '</b><span>' + esc(t) + '</span></div>'; }
+  function extra(o) {
+    if (o.id === 'consig') return sec('Como o Regem viu', kvp([['Nos holerites de novembro', veValor() ? reais(61240) + '<small>De 2 pessoas; chegaram do contador em 21/12</small>' : 'Oculto'], ['Na guia paga em 17/12', veValor() ? reais(39810) : 'Oculto'], ['Ficou de fora', (veValor() ? reais(21430) : 'Oculto') + '<small>De 1 pessoa da Loja Centro. O nome fica na tela, nunca na conversa do WhatsApp.</small>']]));
+    if (o.id === 'fgtssaida') return sec('Quem saiu', kvp([['Saída', '1 pessoa da Loja Norte, em 18/12<small>Pela rescisão que o contador lançou</small>'], ['O que vai na guia', 'O FGTS do mês da saída e o do 13º proporcional<small>O do 13º antecipa para o prazo da rescisão ' + ref('BR-39') + '</small>'], ['O valor', (veValor() ? '≈\u00a0' + reais(o.v) : 'Oculto') + '<small>Estimado pela folha ' + conf('conta') + '</small>']]));
+    if (o.id === 'dasdez') return sec('Por que pode vir maior', '<p>Quem estava no regime de caixa em 2026 soma, na conta de dezembro, tudo o que vendeu até 31/12 e ainda não recebeu ' + ref('BR-12 · AE-190') + '.</p>' + kvp([['Média dos últimos 6 DAS', reais(1470000)], ['Estimado para dezembro', '≈\u00a0' + reais(o.v) + '<small>As vendas de dezembro até hoje e o cartão a receber em 31/12 ' + conf('conta') + '</small>']]));
+    if (o.id === 'tfe') return sec('Como pagar', '<p>A guia não vem pelo correio: emita no site da prefeitura com o login da empresa. Quando emitir, mande a guia ao Mister ou em "Enviar a guia": o Regem lê e prepara o lançamento.</p><p class="dica">A taxa já está em Vencimentos, com o papel da Loja Centro. Aqui fica o dinheiro; lá, o papel.</p>');
+    if (o.id === 'janibs') return sec('O que pesa na escolha', '<ul class="lista-pontos"><li>No regime regular, bar e restaurante têm alíquota 40% menor na comida e na bebida sem álcool preparada na casa ' + ref('AE-125') + '.</li><li>A gorjeta repassada e a comissão dos apps saem da base ' + ref('AE-125') + '.</li><li>Perdeu a janela, fica como está até setembro ' + ref('AE-126') + '.</li><li>Qual custa menos para a loja, só o contador diz ' + conf('confirmar') + '.</li></ul>');
+    if (o.id === 'jansn') return sec('O que o Mister faz', '<ul class="lista-pontos"><li>Em agosto, pergunta se há imposto em aberto e pede ao contador as certidões.</li><li>Em setembro, avisa a janela e leva as perguntas do IBS e da CBS.</li><li>Nunca pede a opção nem parcela dívida.</li></ul>');
+    if (o.id === 'parc') return sec('O parcelamento', '<p>O Regem não adere, não muda nem cancela parcelamento: só lembra a parcela, lê a guia e confere se foi paga.</p>');
+    return '';
+  }
+  function guiaSec(o, s) {
+    if (o.kind !== 'pagar') return '';
+    if (o.noGuia) return sec('A guia', '<p>Não tem guia: é o pagamento da folha, pelo total que o contador manda.</p>');
+    if (o.semGuia) return sec('A guia', '<p>A parcela devia ter ido na guia do FGTS de novembro. Falta uma guia só para ela, que o contador gera.</p>');
+    var h;
+    if (o.guiaEm) h = '<p>Chegou em ' + brs(o.guiaEm) + ' e foi lida e conferida com a agenda.' + (o.guiaComo ? ' ' + esc(o.guiaComo) : '') + '</p><div class="acoes-l"><button type="button" class="bt-a peq" data-toast="A guia abre aqui, e a abertura fica anotada.">Ver a guia</button></div>';
+    else if (s === 'semguia') h = '<p>O contador costuma mandar até ' + brs(o.guiaAte) + '. Ainda não chegou.</p><div class="acoes-l"><button type="button" class="bt-a peq" data-toast="Abre a câmera ou o arquivo: a foto ou o PDF da guia.">Enviar a guia</button></div>';
+    else h = '<p>Esperada até ' + brs(o.guiaAte) + '.</p>';
+    return sec('A guia', h);
+  }
+  function pagoSec(o, s) {
+    if (o.kind !== 'pagar') return '';
+    var L = [['Em Contas a pagar', o.lanc ? 'Lançada em ' + brs(o.lanc) + '<small>Com o seu PIN de aprovação</small>' : o.noGuia ? 'Não precisa<small>O salário sai da folha</small>' : 'Ainda não']];
+    L.push(['Paga', o.paga ? esc(o.paga.txt) : 'Ainda não']);
+    if (o.fgts) L.push(['No governo', 'O FGTS não tem consulta oficial<small>Fica com o extrato ou com o PIN ' + ref('BR-39') + '</small>']);
+    else if (o.area === 'imposto' && !o.semGuia) L.push(['No governo', s === 'confirmada' ? esc(o.conf.txt) : serpro() ? 'A consulta oficial ainda não viu o pagamento' : 'A consulta oficial está desligada<small>Liga em Ajustes, com o preço ao lado</small>']);
+    return sec('O lançamento e o pagamento', kvp(L));
+  }
+  function abrirObrig(id) {
+    var o = porId(id), s = sit(o), h = '', fx;
+    $('go-t').textContent = o.nome;
+    $('go-s').textContent = o.sub + ' · ' + o.esc;
+    if (o.kind === 'janela') fx = ['info', 'Janela de ' + br(o.ini) + ' a ' + br(o.venc), 'Quem escolhe é você com o contador. O Regem leva as perguntas e os números da loja.'];
+    else if (s === 'atrasada') fx = ['crit', 'Venceu ' + brs(o.venc) + ' e não foi paga', o.atrasoTxt || 'Se já foi paga, dê baixa com o PIN.'];
+    else if (s === 'semguia') fx = ['warn', 'A guia não chegou', 'Vence ' + brs(o.venc) + '. O último dia seguro é ' + brs(utilAntes(o.venc)) + ': o aviso deste dia é obrigatório.'];
+    else if (s === 'lancada') fx = ['info', 'A guia chegou e está em Contas a pagar', 'Vence ' + brs(o.venc) + '. Lançar não paga: quem paga é você, no banco.'];
+    else if (s === 'vencelogo') fx = ['ouro', 'Vence ' + brs(o.venc), o.kind === 'declara' ? 'O contador entrega. Quando ele mandar o recibo, fecha aqui.' : 'Você paga, no banco.'];
+    else if (s === 'prevista') fx = ['info', 'Prevista para ' + brs(o.venc), o.est ? 'O valor é estimado até a guia ou a folha chegar.' : 'Nada a fazer por enquanto.'];
+    else if (s === 'paga') fx = ['ok', 'Paga em ' + br(o.paga.dia), o.paga.txt];
+    else if (s === 'confirmada') fx = ['ok', 'Confirmada no governo em ' + br(o.conf.dia), o.conf.txt];
+    else fx = ['ok', 'Entregue pelo contador em ' + br(o.entregue.dia), o.entregue.txt];
+    h += '<div class="g-sec">' + faixa(fx[0], fx[1], fx[2]) + '<p>' + chips(o).replace(/<\/span><span/g, '</span> <span') + '</p></div>';
+    h += sec('O que é', '<p>' + esc(o.oque) + '</p>');
+    var dt = [['Data', o.kind === 'janela' ? 'De ' + esc(brs(o.ini)) + ' a ' + esc(brs(o.venc)) + '<small>Abre ' + faltam(o.ini) + '</small>' : esc(Brs(o.venc)) + (o.venc.slice(0, 4) === '2026' ? '/2026' : '') + '<small>' + faltam(o.venc) + '</small>'], ['A regra', esc(o.regra)], ['Desta vez', esc(o.diaTxt) + (o.diaConf ? ' ' + conf(o.diaConf) : '')]];
+    if (o.kind !== 'janela' && (s === 'semguia' || s === 'lancada' || s === 'vencelogo' || s === 'prevista')) dt.push(['Último dia seguro', esc(Brs(utilAntes(o.venc))) + '<small>O aviso deste dia é obrigatório: sai mesmo com os avisos em pausa.</small>']);
+    h += sec('A data', kvp(dt));
+    if (o.kind === 'pagar') h += sec('Quanto', kvp([['Valor', veValor() ? (o.est ? '≈\u00a0' : '') + reais(o.v) + '<small>' + (o.est ? 'Estimado' : o.noGuia ? 'Da folha que o contador mandou' : o.semGuia ? 'Dos holerites' : 'Da guia') + '</small>' : 'Oculto<small>Sem a permissão "Ver valores em R$"</small>']]));
+    else if (o.kind === 'declara') h += sec('Quanto', '<p>Sem valor: é uma declaração.</p>');
+    h += sec('Quem faz', '<p>' + esc(o.quem) + '</p>');
+    h += guiaSec(o, s);
+    h += pagoSec(o, s);
+    h += extra(o);
+    if (o.multa) h += sec('Se atrasar', '<p>' + esc(o.multa) + ' ' + ref(o.multaRef) + '</p>');
+    h += sec('De onde vem a data', kvp([['Fonte', ref(o.refs) + '<small>Lida em 14/12/2026</small>'], ['Com o contador', o.conferida ? 'Conferida em 10/12<small>Dezembro, data por data</small>' : 'Ainda não<small>O mês vai a ele no dia 1º</small>']]));
+    h += sec('O que aconteceu', '<ul class="lista-pontos">' + o.hist.map(function (x) { return '<li>' + esc(x) + '</li>'; }).join('') + '</ul>');
+    $('go-corpo').innerHTML = h;
+
+    var bt = function (resp, rot, cls) { return '<button type="button" class="bt-a' + (cls ? ' ' + cls : '') + '" data-abre="dlg-acao" data-resp="' + resp + '" data-alvo="' + o.id + '">' + rot + '</button>'; };
+    var fechar = '<button type="button" class="bt-a" data-fecha>Fechar</button>', pe;
+    if (ger()) pe = (s === 'vencelogo' || s === 'prevista' ? '<button type="button" class="bt-a" data-fecha data-toast="Avisei o presidente que você olhou esta data.">Avisar o presidente</button>' : '') + fechar;
+    else if (o.kind === 'janela') pe = fechar + bt('perguntas', 'As perguntas para o contador', 'pri');
+    else if (s === 'atrasada') pe = bt('baixapin', 'Já foi paga: dar baixa') + bt('pergunta', 'Perguntar ao contador', 'pri');
+    else if (s === 'semguia') pe = '<button type="button" class="bt-a" data-toast="Abre a câmera ou o arquivo: a foto ou o PDF da guia.">Enviar a guia</button>' + bt('pergunta', 'Perguntar ao contador', 'pri');
+    else if (s === 'lancada') pe = '<button type="button" class="bt-a" data-toast="Abre Financeiro › Contas a pagar nesta conta.">Ver em Contas a pagar</button>' + bt('baixapin', 'Dar baixa', 'pri');
+    else if (o.kind === 'declara' && (s === 'vencelogo' || s === 'prevista')) pe = '<button type="button" class="bt-a" data-toast="Abre o arquivo: o recibo que o contador mandou.">Juntar o recibo</button>' + bt('pergunta', 'Perguntar ao contador', 'pri');
+    else if (s === 'paga') pe = bt('desfazerb', 'Desfazer a baixa') + fechar;
+    else if (o.perg) pe = fechar + bt('pergunta', 'Perguntar ao contador', 'pri');
+    else pe = fechar;
+    $('go-pe').innerHTML = pe;
+  }
+
+  /* ── o diálogo de cada ação ── */
+  var PIN = '<div class="frase">A sua frase: <b>"pão na chapa às seis"</b><small>Se esta não for a sua frase, não digite o PIN.</small></div><label class="campo" for="da-pin">Seu PIN de aprovação</label><input class="inp pin-inp" id="da-pin" inputmode="numeric" maxlength="8" autocomplete="off"><p class="erro-pin" hidden>O PIN não confere. Restam 4 tentativas.</p><p class="dica">No protótipo: 000000 mostra o erro; qualquer outro de 6 a 8 números vale.</p>';
+  function lista(L) { return '<ul class="lista-pontos">' + L.map(function (x) { return '<li>' + x + '</li>'; }).join('') + '</ul>'; }
+  var G = {
+    das: { nome: 'DAS de novembro', v: 1486235, venc: '2026-12-21' },
+    fgts: { nome: 'FGTS de quem saiu da Loja Norte', v: 193648, venc: '2026-12-28' }
+  };
+  function mudancasAj() {
+    return Array.prototype.filter.call(document.querySelectorAll('#v-ajustes [data-aj]'), mudouAj).map(function (el) {
+      var rot = el.getAttribute('aria-labelledby') ? $(el.getAttribute('aria-labelledby')).textContent : document.querySelector('label[for="' + el.id + '"]').textContent;
+      var txt = function (v) { return el.classList.contains('liga') ? (v === 'true' ? 'ligado' : 'desligado') : el.tagName === 'SELECT' ? el.querySelector('option[value="' + v + '"]').textContent : (v || 'em branco'); };
+      return { rot: rot, de: txt(el.dataset.v0), para: txt(valAj(el)), pin: el.hasAttribute('data-pin') };
+    });
+  }
+  /* A pergunta que sai da guia de outro mês, na aba "A guia e o pagamento". */
+  var EXTRA = { 'guia-dif': { nome: 'DAS de novembro', esc: 'Empresa toda', kind: 'pagar', venc: '2026-12-21', v: null,
+    perg: 'Bom dia, Rita! A guia que chegou hoje é o DAS de outubro, que já foi pago em 20/11. Você manda a de novembro? Vence segunda, 21/12.' } };
+  function montarAcao(origem) {
+    var r = origem.dataset.resp, id = origem.dataset.alvo, o = id ? (porId(id) || EXTRA[id] || null) : null;
+    var t = '', corpo = '', ok = '', cab = o ? '<p><b>' + esc(o.nome) + '</b> · ' + esc(o.esc) + (o.v && veValor() ? ' · ' + (o.est ? '≈\u00a0' : '') + reais(o.v) : '') + '</p>' : '';
+    var voltar = '<button type="button" class="bt-a" data-fecha>Voltar</button>';
+    if (r === 'pergunta') {
+      t = 'Perguntar ao contador';
+      corpo = cab + kvp([['Para', esc(CONT.nome) + ', da ' + esc(CONT.esc) + '<small>' + CONT.tel + ' · ' + CONT.email + '</small>'], ['Por onde', 'WhatsApp, pelo número do Mister, com o seu nome']]) +
+        '<label class="campo" for="da-msg">A mensagem</label><textarea class="inp" id="da-msg" maxlength="600">' + esc(o.perg || ('Bom dia, Rita! Sobre: ' + o.nome + ', que vence ' + brs(o.venc) + '. ' + (o.kind === 'declara' ? 'Me manda o recibo quando sair?' : 'Já saiu a guia?'))) + '</textarea>' +
+        '<p class="dica">A resposta volta para o Mister. Se vier uma guia, ele lê, confere com a agenda e te pede o PIN para lançar.</p>';
+      ok = '<button type="button" class="bt-a pri" data-faz data-feito="Mandado à Rita. Te aviso quando ela responder.">Mandar</button>';
+    } else if (r === 'baixapin') {
+      t = 'Dar baixa com o PIN';
+      corpo = cab + '<p>Não achei este pagamento no extrato, que foi importado até 22/12. Com o PIN, você declara que pagou.</p>' +
+        '<label class="campo" for="da-dia">Pago em</label><input class="inp" type="date" id="da-dia" value="' + HOJE + '" max="' + HOJE + '">' +
+        '<div class="acoes-l"><button type="button" class="bt-a peq" data-toast="Abre a câmera ou o arquivo para a foto do comprovante.">Juntar o comprovante (opcional)</button></div>' + PIN;
+      ok = '<button type="button" class="bt-a pri" data-pin-ok data-feito="Baixa feita. Quando o extrato chegar, o Regem confere o pagamento.">Dar a baixa</button>';
+    } else if (r === 'desfazerb') {
+      t = 'Desfazer a baixa?';
+      corpo = cab + '<p>A obrigação volta para a agenda, com o vencimento de ' + brs(o.venc) + ', e o caixa volta a contar com ela. Use quando a baixa foi dada por engano.</p>';
+      ok = '<button type="button" class="bt-a crit" data-faz data-feito="Baixa desfeita. A obrigação voltou para a agenda.">Desfazer a baixa</button>';
+    } else if (r === 'perguntas') {
+      t = 'As perguntas para o contador';
+      var ibs = o.id === 'janibs';
+      corpo = cab + '<p>' + (ibs ? 'A escolha é sua com o contador. Vão as perguntas e os números de 12 meses da loja:' : 'Vão as perguntas de agosto, antes da janela:') + '</p>' +
+        lista(ibs ? ['Para nós, o IBS e a CBS por fora do DAS custam menos de julho a dezembro?', 'A comida e a bebida sem álcool preparadas na casa entram na alíquota 40% menor?', 'A gorjeta repassada e a comissão dos apps saem da base, como diz a lei?', 'Vender para empresas muda a conta?'] : ['Há imposto em aberto, até IPTU e IPVA?', 'As certidões estão em dia?', 'Vale escolher o IBS e a CBS por fora no 1º semestre de 2028?']) +
+        (ibs ? '<div class="tab-caixa"><table class="tab"><caption class="sr">Os números de 12 meses da loja</caption><thead><tr><th>O quê</th><th>12 meses</th></tr></thead><tbody>' +
+          [['Comida', 168420000], ['Bebida sem álcool preparada na casa', 18730000], ['Bebida alcoólica e produto comprado pronto', 31260000], ['Gorjeta repassada à equipe', 9840000], ['Comissão dos apps de entrega', 14310000], ['Venda para empresas', 2150000]].map(function (x) { return '<tr><td data-rotulo="O quê">' + x[0] + '</td><td class="num" data-rotulo="12 meses">' + reais(x[1]) + '</td></tr>'; }).join('') + '</tbody></table></div>' : '') +
+        '<p class="dica">Mandar os números da loja pede o PIN, como o pacote do mês (D-AG-53).</p>' + PIN;
+      ok = '<button type="button" class="bt-a pri" data-pin-ok data-feito="Mandado à Rita. Se ela não responder em 5 dias úteis, o Mister pergunta de novo.">Mandar ao contador</button>';
+    } else if (r === 'lancarguia') {
+      var g = G[id];
+      t = 'Lançar a guia?';
+      corpo = '<p><b>' + esc(g.nome) + '</b> · ' + reais(g.v) + ' · vence ' + esc(brs(g.venc)) + '</p>' + lista(['Entra em Contas a pagar, com os avisos de vencimento.', 'O Mister avisa no último dia seguro, ' + esc(brs(utilAntes(g.venc))) + ', e no dia.', 'Lançar não paga: quem paga é você, no aplicativo do banco.']) + PIN;
+      ok = '<button type="button" class="bt-a pri" data-pin-ok data-feito="Lançada. Os avisos de vencimento estão ligados.">Lançar</button>';
+    } else if (r === 'procuracao') {
+      t = id === 'renovar' ? 'Renovar a procuração' : 'Como dar a procuração';
+      corpo = '<ol class="passos"><li><div>Entre no e-CAC com a conta gov.br da empresa, prata ou ouro<small>Quem tem bronze usa a "Solicitação de Procuração", fora do e-CAC.</small></div></li><li><div>Procuração eletrônica ao CNPJ da DMS<small>Só os 5 serviços: situação fiscal (00002), caixa postal (00006), Simples (00146), DCTFWeb (00103) e pagamentos (00004).</small></div></li><li><div>Validade de um ano<small>O Regem avisa 30 dias antes de vencer.</small></div></li></ol>' +
+        '<p class="dica">Três desses serviços abrem mais do que o Regem usa: o 00146 e o 00103 deixam transmitir, e o 00006 deixa abrir mensagem. A porta do Regem só conhece consultar e a segunda via da guia: transmitir e abrir mensagem ela recusa, e um teste prova isso ' + ref('BR-35') + '.</p>';
+      ok = '';
+    } else if (r === 'salvar') {
+      var M = mudancasAj(), pin = M.some(function (m) { return m.pin; });
+      t = 'Salvar ' + M.length + (M.length === 1 ? ' alteração?' : ' alterações?');
+      corpo = lista(M.map(function (m) { return '<b>' + esc(m.rot) + '</b>: ' + esc(m.de) + ' → ' + esc(m.para); })) +
+        (M.some(function (m) { return /Serpro/.test(m.rot); }) ? '<div class="aviso-faixa info"><b>A consulta oficial liga quando a procuração aparecer no Serpro</b><span>Até lá, o Regem não chama, e nada é cobrado. Consulta R$\u00a00,24 e guia R$\u00a00,32, com o teto de R$\u00a05,00 por mês.</span></div>' : '') +
+        (pin ? PIN : '');
+      ok = pin ? '<button type="button" class="bt-a pri" data-pin-ok data-salva data-feito="Salvo com o PIN.">Salvar com o PIN</button>' : '<button type="button" class="bt-a pri" data-faz data-salva data-feito="Salvo.">Salvar</button>';
+    }
+    $('da-t').textContent = t;
+    $('da-corpo').innerHTML = corpo;
+    $('da-bts').innerHTML = voltar + ok;
+  }
+
+  /* ── gaveta e diálogo: a pilha, e o Esc fecha só o de cima ── */
+  var pilha = [];
+  function abrir(id, origem) {
+    var el = $(id), n = pilha.length, fundo = document.createElement('div');
+    if (id === 'gav-obrig') abrirObrig(origem.dataset.alvo);
+    if (id === 'dlg-acao') montarAcao(origem);
+    el.querySelectorAll('.pin-inp').forEach(function (i) { i.value = ''; });
+    el.querySelectorAll('.erro-pin').forEach(function (x) { x.hidden = true; });
+    el.querySelectorAll('[data-pin-ok]').forEach(function (b) { b.disabled = true; });
+    fundo.className = 'ov-fundo'; fundo.style.zIndex = String(40 + n * 10); el.style.zIndex = String(41 + n * 10);
+    document.body.appendChild(fundo); el.hidden = false; pilha.push({ el: el, fundo: fundo, origem: origem }); fundo.addEventListener('click', fechar);
+    var foco = el.querySelector('textarea, input, select, [data-fecha]'); if (foco) foco.focus();
+  }
+  function fechar() { var t = pilha.pop(); if (!t) return; t.el.hidden = true; t.fundo.remove(); if (t.origem && document.body.contains(t.origem)) t.origem.focus(); }
+  document.addEventListener('keydown', function (e) { if (e.key === 'Escape' && pilha.length) { e.preventDefault(); fechar(); } });
+  var toastEl = document.createElement('div'); toastEl.id = 'toast'; toastEl.setAttribute('role', 'status'); toastEl.hidden = true; document.body.appendChild(toastEl);
+  function toast(t) { toastEl.textContent = t; toastEl.hidden = false; clearTimeout(toast.t); toast.t = setTimeout(function () { toastEl.hidden = true; }, 2800); }
+
+  /* O PIN: o botão só fica pronto com 6 a 8 números. */
+  function conferirPin(caixa) {
+    var pin = caixa.querySelector('.pin-inp'), ok = caixa.querySelector('[data-pin-ok]');
+    if (!pin || !ok) return;
+    pin.value = pin.value.replace(/\D/g, '').slice(0, 8);
+    ok.disabled = pin.value.length < 6;
+  }
+  document.addEventListener('input', function (e) { var c = e.target.closest('.ov-dialogo'); if (c) conferirPin(c); });
+
+  /* ── os ajustes: o que mudou, a contagem, os filtros e a barra ── */
+  var ajSit = 'todos', ajTxt = '';
+  function valAj(el) { return el.classList.contains('liga') ? el.getAttribute('aria-checked') : el.value; }
+  function mudouAj(el) { return valAj(el) !== el.dataset.v0; }
+  function plural(n, um, varios) { return n + ' ' + (n === 1 ? um : varios); }
+  function desenharAj() {
+    var els = Array.prototype.slice.call(document.querySelectorAll('#v-ajustes [data-aj]'));
+    var n = 0, ligados = 0, desligados = 0;
+    els.forEach(function (el) {
+      var m = mudouAj(el); if (m) n++;
+      el.closest('.aj').classList.toggle('mudou', m);
+      if (el.classList.contains('liga')) { var on = el.getAttribute('aria-checked') === 'true'; if (on) ligados++; else desligados++; el.previousElementSibling.textContent = on ? 'Ligado' : 'Desligado'; }
+    });
+    var vis = 0;
+    document.querySelectorAll('#v-ajustes .grupo').forEach(function (g) {
+      var algum = 0;
+      g.querySelectorAll('.aj').forEach(function (row) {
+        var el = row.querySelector('[data-aj]'), txt = row.textContent.toLowerCase(), ok = !ajTxt || txt.indexOf(ajTxt) >= 0;
+        if (ajSit !== 'todos') ok = ok && !!el && (ajSit === 'mudou' ? mudouAj(el) : el.classList.contains('liga') && (el.getAttribute('aria-checked') === 'true') === (ajSit === 'ligados'));
+        row.hidden = !ok; if (ok && el) { algum++; vis++; } else if (ok) algum++;
+      });
+      g.hidden = !algum;
+      var lg = g.querySelectorAll('.liga[data-aj]'), on = Array.prototype.filter.call(lg, function (b) { return b.getAttribute('aria-checked') === 'true'; }).length;
+      g.querySelector('.ajustes-cont').textContent = lg.length ? on + ' de ' + lg.length + (lg.length === 1 ? ' ligado' : ' ligados') : plural(g.querySelectorAll('[data-aj]').length, 'ajuste', 'ajustes');
+    });
+    $('ajustes-nada').hidden = vis > 0 || (ajSit === 'todos' && !ajTxt);
+    $('ajustes-resumo').textContent = (vis === els.length ? plural(els.length, 'ajuste', 'ajustes') : vis + ' de ' + plural(els.length, 'ajuste', 'ajustes')) + ' em 5 grupos' + (n ? ' · ' + plural(n, 'alteração ainda não salva', 'alterações ainda não salvas') : '');
+    $('ajustes-sits').innerHTML = [['todos', 'Todos', els.length], ['ligados', 'Ligados', ligados], ['desligados', 'Desligados', desligados], ['mudou', 'Alterados, sem salvar', n]].map(function (s) { return '<button type="button" data-ajsit="' + s[0] + '" aria-pressed="' + (ajSit === s[0]) + '">' + s[1] + ' <span class="n">' + s[2] + '</span></button>'; }).join('');
+    var barra = $('ajustes-barra');
+    barra.hidden = !n || estado['ajustes-quem'] !== 'presidente';
+    $('ajustes-barra-n').textContent = plural(n, 'alteração ainda não salva', 'alterações ainda não salvas');
+  }
+  function prepararAj(v) {
+    document.querySelectorAll('#v-ajustes [data-aj]').forEach(function (el) { if (el.classList.contains('liga')) el.setAttribute('aria-checked', el.dataset.v0); else el.value = el.dataset.v0; });
+    if (v === 'com') {
+      document.querySelector('#ajustes-g3').closest('.grupo').querySelector('.liga').setAttribute('aria-checked', 'true');
+      $('ajustes-das').value = '15-18';
+    }
+    desenharAj();
+  }
+  function salvarAj() { document.querySelectorAll('#v-ajustes [data-aj]').forEach(function (el) { el.dataset.v0 = valAj(el); }); desenharAj(); }
+
+  function aplicar() {
+    document.querySelectorAll('[data-grupo]').forEach(function (b) { if (b.classList.contains('ir')) return; b.setAttribute('aria-pressed', String(estado[b.dataset.grupo] === b.dataset.valor)); });
+    document.querySelectorAll('[data-mostra]').forEach(function (el) { el.hidden = !el.getAttribute('data-mostra').trim().split(/\s+/).every(function (c) { var i = c.indexOf(':'); return c.slice(i + 1).split('|').indexOf(estado[c.slice(0, i)]) !== -1; }); });
+    if (ger()) { f.quem = ''; f.loja = ''; }
+    renderLista(); render13(); renderCaixa(); desenharAj();
+  }
+  document.querySelectorAll('[data-padrao]').forEach(function (b) { estado[b.dataset.grupo] = b.dataset.valor; });
+  var h = location.hash.slice(1); if (h && document.querySelector('.aba[data-valor="' + h + '"]')) estado.vista = h;
+  document.addEventListener('click', function (e) {
+    var a = e.target.closest ? e.target : null; if (!a) return; var x;
+    if ((x = a.closest('[data-pin-ok]')) && !x.disabled) {
+      var caixa = x.closest('.ov-dialogo'), pin = caixa.querySelector('.pin-inp');
+      if (pin && pin.value === '000000') { var er = caixa.querySelector('.erro-pin'); if (er) er.hidden = false; pin.value = ''; x.disabled = true; pin.focus(); return; }
+      if (x.hasAttribute('data-salva')) salvarAj();
+      toast(x.dataset.feito); while (pilha.length) fechar(); return;
+    }
+    if ((x = a.closest('[data-faz]'))) { if (x.hasAttribute('data-salva')) salvarAj(); toast(x.dataset.feito); while (pilha.length) fechar(); return; }
+    if ((x = a.closest('[data-sit]'))) { f.sit = x.dataset.sit; renderLista(); document.querySelector('[data-sit="' + f.sit + '"]').focus(); return; }
+    if ((x = a.closest('[data-ajsit]'))) { ajSit = x.dataset.ajsit; desenharAj(); document.querySelector('[data-ajsit="' + ajSit + '"]').focus(); return; }
+    if ((x = a.closest('button.liga[data-aj]'))) { x.setAttribute('aria-checked', String(x.getAttribute('aria-checked') !== 'true')); desenharAj(); return; }
+    if (a.closest('#ajustes-descartar')) { document.querySelectorAll('#v-ajustes [data-aj]').forEach(function (el) { if (el.classList.contains('liga')) el.setAttribute('aria-checked', el.dataset.v0); else el.value = el.dataset.v0; }); desenharAj(); toast('Alterações descartadas.'); return; }
+    if (a.closest('#agenda-limpa')) { f = { sit: 'todas', txt: '', per: '', quem: '', loja: '' }; $('agenda-txt').value = ''; $('agenda-per').value = ''; $('agenda-quemfaz').value = ''; $('agenda-loja').value = ''; renderLista(); return; }
+    if ((x = a.closest('[data-abre]')) && !x.disabled) { abrir(x.dataset.abre, x); return; }
+    if ((x = a.closest('[data-toast]')) && !x.disabled) toast(x.dataset.toast);
+    if ((x = a.closest('[data-fecha]')) && !x.disabled) fechar();
+    if ((x = a.closest('[data-grupo][data-valor]'))) {
+      while (pilha.length) fechar();
+      estado[x.dataset.grupo] = x.dataset.valor;
+      if (x.dataset.grupo === 'ajustes-mud') prepararAj(x.dataset.valor);
+      aplicar();
+      if (x.dataset.grupo === 'vista') { if (history.replaceState) history.replaceState(null, '', '#' + x.dataset.valor); window.scrollTo(0, 0); }
+    }
+  });
+  $('agenda-txt').addEventListener('input', function (e) { f.txt = e.target.value; renderLista(); });
+  $('agenda-per').addEventListener('change', function (e) { f.per = e.target.value; renderLista(); });
+  $('agenda-quemfaz').addEventListener('change', function (e) { f.quem = e.target.value; renderLista(); });
+  $('agenda-loja').addEventListener('change', function (e) { f.loja = e.target.value; renderLista(); });
+  $('ajustes-busca').addEventListener('input', function (e) { ajTxt = e.target.value.trim().toLowerCase(); desenharAj(); });
+  document.querySelectorAll('#v-ajustes input[data-aj], #v-ajustes select[data-aj]').forEach(function (el) { el.addEventListener('input', desenharAj); el.addEventListener('change', desenharAj); });
+  aplicar();
+  window.__prototipo = {
+    situacoes: O.reduce(function (o, x) { o[x.id] = sit(x); return o; }, {}),
+    ultimoDiaSeguro: { fgtssaida: utilAntes('2026-12-28'), parc: utilAntes('2026-12-30'), saldez: utilAntes('2027-01-07') },
+    caixa: renderCaixa(),
+    decimoTerceiro: render13()
+  };
+})();
+</script>
+</body>
+</html>
