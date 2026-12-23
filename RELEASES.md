@@ -22,6 +22,15 @@
 > inclusive o marcado "depois do `.exe` 1.30.21" — a loja que só atualiza pelo ícone não tem nada disto. O que entrar depois do
 > #1824 vai marcado "**depois do `.exe` 1.30.22**".
 
+- **A senha de quem libera no SUPRIMENTO (e na sangria) do perfil Execução (23/12; sem migration) — depois do `.exe` 1.30.22;
+  vale na nuvem com o deploy do merge; no servidor da loja (o modo local), com o próximo `.zip`.** Pedido do dono: "pedidos de
+  sangria e suprimentos não tinha onde colocar a senha, feitos pelos perfis de execução". Sem o caixa livre, o suprimento de quem
+  não é gestor era recusado ("requer autorização de um gerente") e o diálogo não tinha o campo. Agora o turno diz à tela se cada
+  movimento pede a senha, o diálogo mostra "Senha de quem libera (presidente, gerente ou supervisão)" no suprimento também, e o
+  servidor aceita a senha nos dois (quem liberou vai à auditoria; o papel do suprimento segue só com valor, horário e quem fez).
+  **Até o `.zip`, na loja:** o suprimento do Execução continua recusado no modo local — o gerente (ou o presidente) entra com o
+  login dele no PC do caixa e lança. ERR-1901.
+
 - **A noite de 22/12: o "Pedido entregue" em dobro e o que sai horas depois, o pedido de outro canal no atendente, o número
   do pedido e a localização mandada (23/12; sem migration) — depois do `.exe` 1.30.22; vale na nuvem com o deploy do merge; o
   código vai no próximo `.zip` por ser também do servidor.** (1) O "Pedido entregue" sai UMA vez: o `entregue` e o `concluido`
@@ -38,6 +47,7 @@
   (o acerto do fechamento) não manda "Pedido cancelado" pelo WhatsApp de madrugada — a página do pedido mostra (ERR-1899; vale
   na nuvem com o deploy); (8) o aviso automático de atraso sai só com o pedido ainda na loja — 29 dos 30 da noite saíram com
   o pedido já na rua (ERR-1900; rotina só da nuvem: vale com o deploy). Sem `.exe`.
+
 - **O preço no balcão e o preço no cardápio digital (22/12; mig 609, sincroniza) — depois do `.exe` 1.30.22; vale na nuvem com
   o deploy do merge (a mig 609 aplicada antes): o cardápio digital e o atendente, que cobram na nuvem, e as telas em
   app.dmsregem.com. No servidor da loja, com o próximo `.zip` (a migration entra pela atualização): até lá, as telas abertas pelo

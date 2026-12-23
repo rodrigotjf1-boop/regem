@@ -1469,7 +1469,14 @@ export class FinanceiroService {
   }
 
   // Caixa aberto + nome do operador (p/ o PDV mostrar "Turno N · Operador X").
-  async caixaAtual(tenantId: string, origem = 'pdv', terminalId?: string | null, verValores = false) {
+  async caixaAtual(
+    tenantId: string,
+    origem = 'pdv',
+    terminalId?: string | null,
+    verValores = false,
+    // Quem abre a tela: com ele, o turno diz se a sangria e o suprimento DELE pedem a senha de quem libera (`pedeSenha`).
+    ator?: { id: string; perfil: string } | null,
+  ) {
     const s = await this.sessaoAberta(tenantId, origem, terminalId);
     if (!s) return null;
     // Os pedidos de DIAS ANTERIORES recebidos neste turno (frente do caixa, 22/12/2026): a tela avisa "N recebimentos de pedidos
@@ -1492,6 +1499,8 @@ export class FinanceiroService {
       limiteHoras: TURNO_LIMITE_HORAS,
       formasParaContar: await this.formasParaContar(tenantId, s.id),
       recebidosOutroDia: { pedidos: deOutroDia.pedidos, valor: verValores ? paraReais(deOutroDia.valor) : null },
+      // A MESMA regra da gravação (pedido do dono, 23/12/2026): o campo da senha aparece antes de confirmar, nos dois tipos.
+      pedeSenha: ator ? await this.pedeSenhaNoCaixa(tenantId, ator.id, ator.perfil) : null,
     };
   }
 
@@ -1724,12 +1733,32 @@ export class FinanceiroService {
   // A sangria de quem tem este perfil pede a senha de quem libera? (`sangria_pede_senha`, ligada pelo presidente em
   // Acessos & perfis). Lida do perfil ATUAL — desligar ou ligar a chave vale na próxima sangria, sem novo login.
   private async sangriaPedeSenha(tenantId: string, atorId: string): Promise<boolean> {
+    // A sessão de suporte (`sup:<id>`) não tem perfil de acesso: comparar o texto com o `uuid` da coluna dava erro (500).
+    if (!UUID_RE.test(String(atorId ?? ''))) return false;
     const r: any = await this.db.execute(sql`
       select (p.permissoes ->> 'sangria_pede_senha') = 'true' as pede
         from colaborador c
         join perfil_acesso p on p.id = c.perfil_acesso_id
        where c.tenant_id = ${tenantId} and c.id = ${atorId}`);
     return (r.rows ?? r)[0]?.pede === true;
+  }
+
+  /**
+   * A sangria e o suprimento de quem está no caixa pedem a senha de quem libera? (pedido do dono, 23/12/2026: "pedidos de
+   * sangria e suprimentos não tinha onde colocar a senha, feitos pelos perfis de execução"). UMA regra, lida na gravação
+   * (`movimentarCaixa`) e no turno que a tela abre (`caixaAtual` → `pedeSenha`), para o campo aparecer ANTES de confirmar:
+   * - o presidente, nunca;
+   * - a sangria do perfil com `sangria_pede_senha` (Acessos & perfis), sempre — lida do perfil ATUAL;
+   * - quem não é gestor com o caixa livre desligado: os dois. Antes era a recusa "Sangria/suprimento requer autorização de um
+   *   gerente", sem lugar para a senha: o suprimento do perfil Execução só saía pelo login de um gestor. Agora a senha de quem
+   *   libera (presidente, gerente ou supervisão — `NIVEIS_QUE_LIBERAM`, a mesma da sangria) faz o movimento, e quem liberou
+   *   vai à auditoria e ao comprovante.
+   */
+  async pedeSenhaNoCaixa(tenantId: string, atorId: string, atorPerfil: string): Promise<{ sangria: boolean; suprimento: boolean }> {
+    if (atorPerfil === 'presidente') return { sangria: false, suprimento: false };
+    const semLiberacao = !ehGestor(atorPerfil) && !(await this.caixaLivre(tenantId));
+    if (semLiberacao) return { sangria: true, suprimento: true };
+    return { sangria: await this.sangriaPedeSenha(tenantId, atorId), suprimento: false };
   }
 
   // Sangria (retira dinheiro) / suprimento (coloca dinheiro) — sempre em dinheiro.
@@ -1743,24 +1772,20 @@ export class FinanceiroService {
       descricao?: string;
       origem?: string;
       terminalId?: string | null;
-      senhaAutorizacao?: string | null; // a de quem libera, quando o perfil pede (sangria)
+      senhaAutorizacao?: string | null; // a de quem libera, quando `pedeSenhaNoCaixa` pede (sangria ou suprimento)
       /** O turno que a tela mostrou (V112): a sangria/o suprimento só entra NESTE turno. */
       sessaoId?: string | null;
       /** A intenção da tela (FIN-R2-02): a mesma no reenvio — o movimento nasce com o id dela e não entra duas vezes. */
       chave?: string | null;
     },
   ) {
-    // SANGRIA DO PERFIL QUE PEDE SENHA (decisão do dono, 23/10/2026): só com a senha de quem libera (presidente, gerente
-    // ou supervisão, com acesso), e quem liberou vai para o comprovante e a auditoria. Sem a chave no perfil, como sempre:
-    // o gestor, ou o caixa quando o presidente deixou o caixa livre. O presidente nunca é travado pela chave.
+    // A SENHA DE QUEM LIBERA (decisão do dono, 23/10/2026; o suprimento desde 23/12/2026): quando `pedeSenhaNoCaixa` pede, o
+    // movimento só sai com a senha de presidente, gerente ou supervisão com acesso, e quem liberou vai para o comprovante e a
+    // auditoria. Sem pedir: o presidente, o gestor, ou o caixa quando o presidente deixou o caixa livre.
+    if (dto.tipo !== 'sangria' && dto.tipo !== 'suprimento') throw new BadRequestException('Tipo de movimento inválido.');
     let liberou: { id: string; nome: string } | null = null;
-    if (dto.tipo === 'sangria' && atorPerfil !== 'presidente' && (await this.sangriaPedeSenha(tenantId, atorId))) {
+    if ((await this.pedeSenhaNoCaixa(tenantId, atorId, atorPerfil))[dto.tipo]) {
       liberou = await autorizarPorSenhaDeGestor(this.db, tenantId, dto.senhaAutorizacao, atorId);
-    } else if (!ehGestor(atorPerfil) && !(await this.caixaLivre(tenantId))) {
-      // Autorização: atendente só sangra/supre se o presidente liberou.
-      throw new ForbiddenException(
-        'Sangria/suprimento requer autorização de um gerente.',
-      );
     }
     if (!(Number(dto.valor) > 0))
       throw new BadRequestException('Informe um valor válido.');

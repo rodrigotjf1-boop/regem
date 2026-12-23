@@ -213,6 +213,49 @@ try {
     assert.notEqual(c.de('titulo-1'), primeira); // depois do sucesso, outro estorno
   });
 
+  // A SENHA DE QUEM LIBERA na sangria e no suprimento (pedido do dono, 23/12/2026: "pedidos de sangria e suprimentos não tinha
+  // onde colocar a senha, feitos pelos perfis de execução"): o campo segue o turno do servidor, nos dois tipos.
+  const M = await carregar(join(aqui, '..', 'src', 'lib', 'senha-do-movimento.ts'), 'senha-do-movimento.mjs');
+  caso('a senha do movimento: o turno do servidor decide, nos dois tipos (o suprimento do Execução pede)', () => {
+    const turno = { sangria: true, suprimento: true };
+    const execucao = { doTurno: turno, categoria: 'execucao', permissoes: { pdv: true } };
+    assert.equal(M.movimentoPedeSenha('suprimento', execucao), true); // o caso da loja: antes não havia onde pôr a senha
+    assert.equal(M.movimentoPedeSenha('sangria', execucao), true);
+    // O gerente (ou o caixa livre): o servidor diz que não pede, mesmo com a chave da sangria no perfil do login.
+    const livre = { doTurno: { sangria: false, suprimento: false }, categoria: 'execucao', permissoes: { sangria_pede_senha: true } };
+    assert.equal(M.movimentoPedeSenha('sangria', livre), false);
+    assert.equal(M.movimentoPedeSenha('suprimento', livre), false);
+    // Só a sangria do perfil com a chave e o caixa livre ligado.
+    const soSangria = { doTurno: { sangria: true, suprimento: false }, categoria: 'execucao', permissoes: {} };
+    assert.equal(M.movimentoPedeSenha('sangria', soSangria), true);
+    assert.equal(M.movimentoPedeSenha('suprimento', soSangria), false);
+  });
+  caso('a senha do movimento: o servidor antigo da loja (sem pedeSenha) cai na regra do login; a recusa mostra o campo do tipo', () => {
+    const antigo = { doTurno: undefined, categoria: 'execucao', permissoes: { sangria_pede_senha: true } };
+    assert.equal(M.movimentoPedeSenha('sangria', antigo), true);
+    assert.equal(M.movimentoPedeSenha('suprimento', antigo), false); // o servidor antigo nem aceita a senha no suprimento
+    assert.equal(M.movimentoPedeSenha('sangria', { ...antigo, categoria: 'presidente' }), false);
+    assert.equal(M.movimentoPedeSenha('sangria', { ...antigo, permissoes: { sangria_pede_senha: false } }), false);
+    assert.equal(M.movimentoPedeSenha('sangria', { ...antigo, doTurno: null, permissoes: null }), false);
+    // O perfil mudou depois de a tela abrir: o servidor recusa pedindo a senha e o campo aparece só para aquele tipo.
+    const recusado = { doTurno: { sangria: false, suprimento: false }, categoria: 'execucao', permissoes: {}, pediuNaRecusa: { suprimento: true } };
+    assert.equal(M.movimentoPedeSenha('suprimento', recusado), true);
+    assert.equal(M.movimentoPedeSenha('sangria', recusado), false);
+    assert.equal(M.recusaPedeSenha('Informe a senha de autorização.'), true);
+    assert.equal(M.recusaPedeSenha('Senha de gestor inválida.'), false);
+    assert.equal(M.recusaPedeSenha('Nenhum caixa aberto.'), false);
+  });
+  caso('a senha do movimento: o painel do caixa usa a regra para os dois tipos e manda a senha no suprimento', () => {
+    const painel = readFileSync(join(aqui, '..', 'src', 'components', 'pdv', 'caixa-panel.tsx'), 'utf8').split('\r\n').join('\n');
+    assert.match(painel, /movimentoPedeSenha\(mov, \{ doTurno: caixa\?\.pedeSenha,/);
+    assert.doesNotMatch(painel, /mov === 'sangria' && pedeSenha/, 'o campo da senha voltou a ser só da sangria');
+    assert.doesNotMatch(painel, /mov === 'sangria' && \/senha de autoriza/, 'a recusa que pede a senha voltou a valer só na sangria');
+    const corpo = painel.slice(painel.indexOf('async function confirmarMov('), painel.indexOf('\n  }\n', painel.indexOf('async function confirmarMov(')));
+    assert.match(corpo, /const comSenha = pedeSenha;/);
+    assert.match(corpo, /senhaAutorizacao: movSenha/);
+    assert.match(corpo, /recusaPedeSenha\(msg\)/);
+  });
+
   console.log(`\ncheck:turno — ${n} casos, tudo certo`);
 } finally {
   rmSync(tmp, { recursive: true, force: true });
