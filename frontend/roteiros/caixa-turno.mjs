@@ -300,6 +300,88 @@ export default async function roteiroCaixaTurno({ nav, base, ok, foto, larguras 
     await ctx.close();
   }
 
+  // ── A SENHA DE QUEM LIBERA NO SUPRIMENTO (pedido do dono, 23/12/2026: "pedidos de sangria e suprimentos não tinha onde colocar
+  //    a senha, feitos pelos perfis de execução"). O operador Execução sem o caixa livre: o turno diz que o suprimento pede a
+  //    senha e o diálogo mostra o campo antes de confirmar; a senha vai no pedido. O servidor da loja antes do `.zip` (sem
+  //    `pedeSenha`): o campo aparece quando ele recusa pedindo a senha. Com o caixa livre: nenhum campo e nenhuma senha. ──
+  const TOKEN_EXECUCAO = tokenFalso({ cat: 'execucao', perfil: 'execucao', perm: { delivery: { ver: true }, pedidos: { ver: true }, pdv: true } });
+  async function abrirMovimento(w, pedeSenha, recusaSemSenha) {
+    const S = { mov: [] };
+    const ctx = await nav.newContext({ viewport: { width: w, height: w < 700 ? 820 : 900 }, locale: 'pt-BR', timezoneId: 'America/Sao_Paulo', hasTouch: w < 900 });
+    await ctx.addInitScript((jwt) => localStorage.setItem('regen_token', jwt), TOKEN_EXECUCAO);
+    const page = await ctx.newPage();
+    const erros = [];
+    page.on('pageerror', (e) => erros.push(String(e?.message ?? e)));
+    await page.route('**/socket.io/**', (r) => r.abort());
+    await page.route('**/api/v1/**', async (route) => {
+      const p = new URL(route.request().url()).pathname.replace(/^.*\/api\/v1/, '');
+      if (p === '/financeiro/caixa')
+        return responder(route, { ...caixa(3), formasParaContar: FORMAS, recebidosOutroDia: { pedidos: 0, valor: 0 }, ...(pedeSenha === undefined ? {} : { pedeSenha }) });
+      if (p === '/financeiro/caixa/movimentar') {
+        const corpo = JSON.parse(route.request().postData() || '{}');
+        S.mov.push(corpo);
+        if (recusaSemSenha && !corpo.senhaAutorizacao) return responder(route, { statusCode: 400, message: 'Informe a senha de autorização.' }, 400);
+        return responder(route, { ok: true, comprovante: { enfileirados: 1, aviso: null } });
+      }
+      if (p === '/financeiro/caixa/pendencias') return responder(route, { total: 0, pedidos: [] });
+      if (p === '/delivery/retirada') return responder(route, { pedidos: [], origensEmUso: {} });
+      if (p === '/financeiro/formas-pagamento') return responder(route, []);
+      return responder(route, {});
+    });
+    await page.goto(base + '/pdv/retirada');
+    await page.waitForSelector('text=Turno 03', { timeout: 20000 });
+    await page.locator('button:text-is("Suprimento")').first().click();
+    await page.locator('#caixa-mov-valor').waitFor({ timeout: 8000 });
+    await page.fill('#caixa-mov-valor', '30');
+    return { ctx, page, erros, S };
+  }
+  const campoDaSenha = (page) => page.locator('label[for="caixa-mov-senha"]');
+  const confirmar = (page) => page.locator('button:text-is("Confirmar")').last().click();
+  {
+    const { ctx, page, erros, S } = await abrirMovimento(1280, { sangria: true, suprimento: true }, true);
+    ok((await campoDaSenha(page).count()) === 1 && /Senha de quem libera \(presidente, gerente ou supervisão\)/.test(await campoDaSenha(page).innerText()), 'Execução sem o caixa livre: o suprimento mostra "Senha de quem libera" antes de confirmar');
+    await page.fill('#caixa-mov-senha', 'senha-do-gerente');
+    await page.screenshot({ path: foto('1280-suprimento-com-senha.png') });
+    await confirmar(page);
+    await page.waitForSelector('text=Suprimento registrado.', { timeout: 8000 });
+    ok(S.mov.length === 1 && S.mov[0].tipo === 'suprimento' && S.mov[0].senhaAutorizacao === 'senha-do-gerente', `a senha vai no suprimento (${JSON.stringify(S.mov.map((m) => ({ tipo: m.tipo, senha: !!m.senhaAutorizacao })))})`);
+    ok(erros.length === 0, `suprimento com senha: sem erro (${erros.join(' | ')})`);
+    await ctx.close();
+  }
+  {
+    // O servidor da loja antes do `.zip` não manda `pedeSenha`: sem a chave da sangria no login, o suprimento abre sem o campo;
+    // a recusa que pede a senha mostra o campo e o segundo envio leva a senha.
+    const { ctx, page, erros, S } = await abrirMovimento(1280, undefined, true);
+    ok((await campoDaSenha(page).count()) === 0, 'servidor antigo: o suprimento abre sem o campo (a regra do login)');
+    await confirmar(page);
+    await campoDaSenha(page).waitFor({ timeout: 8000 });
+    ok(S.mov.length === 1 && !S.mov[0].senhaAutorizacao, 'servidor antigo: a recusa "Informe a senha de autorização." mostra o campo da senha');
+    await page.fill('#caixa-mov-senha', 'senha-da-supervisao');
+    await confirmar(page);
+    await page.waitForSelector('text=Suprimento registrado.', { timeout: 8000 });
+    ok(S.mov.length === 2 && S.mov[1].senhaAutorizacao === 'senha-da-supervisao', 'servidor antigo: o segundo envio leva a senha');
+    ok(erros.length === 0, `servidor antigo: sem erro (${erros.join(' | ')})`);
+    await ctx.close();
+  }
+  {
+    const { ctx, page, erros, S } = await abrirMovimento(1280, { sangria: false, suprimento: false }, false);
+    ok((await campoDaSenha(page).count()) === 0, 'com o caixa livre: o suprimento não mostra o campo da senha');
+    await confirmar(page);
+    await page.waitForSelector('text=Suprimento registrado.', { timeout: 8000 });
+    ok(S.mov.length === 1 && !('senhaAutorizacao' in S.mov[0]), 'com o caixa livre: nenhuma senha no pedido');
+    ok(erros.length === 0, `caixa livre: sem erro (${erros.join(' | ')})`);
+    await ctx.close();
+  }
+  for (const w of [320, 375]) {
+    const { ctx, page, erros } = await abrirMovimento(w, { sangria: true, suprimento: true }, false);
+    await campoDaSenha(page).waitFor({ timeout: 8000 });
+    const m = await medir(page);
+    ok(m.length === 0, `${w}: o diálogo do suprimento com a senha sem barra lateral ${m.slice(0, 3).join(' | ')}`);
+    if (w === 375) await page.screenshot({ path: foto('375-suprimento-com-senha.png') });
+    ok(erros.length === 0, `${w}: suprimento com senha sem erro (${erros.join(' | ')})`);
+    await ctx.close();
+  }
+
   // ── REVISÃO DA FRENTE (22/12/2026): Relatórios › Turnos — o "Esperado" ao lado do contado é o das formas CONTADAS (na mesma
   //    linha, Contado − Esperado = Diferença) e o das formas sem contar sai à parte. O caso da loja-piloto: 1.478 / 1.853 / +375,
   //    e "sem contar: R$ 574,00" (antes a linha dizia 2.052 / 1.853 / +375 e quem somava achava −199). ──

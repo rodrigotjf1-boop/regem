@@ -10,6 +10,7 @@ import { avisarComprovante } from '@/lib/comprovante';
 import { lerValorDigitado, valorDigitadoValido } from '@/lib/valor-digitado';
 import { intencaoValeParaOTurno, novaIntencao, rascunhoServeParaOTurno, type IntencaoDoCaixa } from '@/lib/intencao-do-caixa';
 import { uuid } from '@/lib/uuid';
+import { movimentoPedeSenha, recusaPedeSenha, type TipoDoMovimento } from '@/lib/senha-do-movimento';
 import { Card } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -73,11 +74,13 @@ export function CaixaPanel({
   const [mov, setMov] = useState<null | 'sangria' | 'suprimento'>(null);
   const [movValor, setMovValor] = useState('');
   const [movDesc, setMovDesc] = useState('');
-  // Sangria do perfil que pede senha (o presidente liga em Acessos & perfis): a senha de quem libera. O servidor confere
-  // pelo perfil ATUAL; se ele pedir a senha e a tela não sabia (chave ligada depois do login), o campo aparece.
+  // A senha de quem libera na sangria E no suprimento (pedido do dono, 23/12/2026): o turno diz se o movimento de quem está
+  // no caixa pede a senha (`caixa.pedeSenha`, a regra da gravação). Se o servidor pedir e a tela não sabia (perfil mudado
+  // depois de a tela abrir), o campo aparece para aquele tipo.
   const [movSenha, setMovSenha] = useState('');
   const campoSenha = useSenhaSemSalvar();
-  const [pedeSenha, setPedeSenha] = useState(() => getCategoria() !== 'presidente' && !!(getPermissoes() as any)?.sangria_pede_senha);
+  const [pediuNaRecusa, setPediuNaRecusa] = useState<Partial<Record<TipoDoMovimento, boolean>>>({});
+  const pedeSenha = !!mov && movimentoPedeSenha(mov, { doTurno: caixa?.pedeSenha, categoria: getCategoria(), permissoes: getPermissoes(), pediuNaRecusa });
   const [fechar, setFechar] = useState(false);
   // AE-11 (só o caixa de entregas): o que ainda está com os entregadores ao fechar o turno — `false` = não deu para ler (V37).
   const [naRua, setNaRua] = useState<{ titulo: string; texto: string } | null | false>(null);
@@ -255,7 +258,7 @@ export function CaixaPanel({
   async function confirmarMov() {
     const valor = lerValorDigitado(movValor);
     if (!valorDigitadoValido(valor) || valor <= 0) return toast.error('Informe um valor válido, como 50 ou 1.200,00.');
-    const comSenha = mov === 'sangria' && pedeSenha;
+    const comSenha = pedeSenha;
     if (comSenha && !movSenha) return toast.error('Informe a senha de quem libera.');
     // O turno de quando o diálogo abriu (FIN-R2-01): se ele já não é o da tela, não manda nada.
     const intencao = movIntencao.current;
@@ -295,8 +298,8 @@ export function CaixaPanel({
         setDivergente({ original: ((e as any)?.details as any)?.original ?? null, valor });
         return;
       }
-      // O perfil passou a pedir a senha depois do login: mostra o campo em vez de só recusar.
-      if (mov === 'sangria' && /senha de autoriza/i.test(msg)) setPedeSenha(true);
+      // O servidor pediu a senha e a tela não sabia (o perfil mudou depois de a tela abrir): mostra o campo em vez de só recusar.
+      if (mov && recusaPedeSenha(msg)) setPediuNaRecusa((antes) => ({ ...antes, [mov]: true }));
       toast.error(msg);
       // O turno da tela fechou (e outro pode ter aberto): sai do movimento e atualiza, sem lançar em outro turno.
       if ((e as any)?.code === 'CAIXA_JA_FECHADO') {
@@ -579,10 +582,10 @@ export function CaixaPanel({
                 <Label htmlFor="caixa-mov-descricao" className="text-xs">{mov === 'sangria' ? 'Motivo (opcional)' : 'Descrição (opcional)'}</Label>
                 <Input id="caixa-mov-descricao" value={movDesc} onChange={(e) => setMovDesc(e.target.value)} placeholder={mov === 'sangria' ? 'Ex.: retirada p/ cofre' : 'Ex.: troco extra'} />
               </div>
-              {mov === 'sangria' && pedeSenha && (
+              {pedeSenha && (
                 <div className="space-y-1">
-                  <Label className="text-xs" htmlFor="sangria-senha">Senha de quem libera (presidente, gerente ou supervisão)</Label>
-                  <Input id="sangria-senha" {...campoSenha} value={movSenha} onChange={(e) => setMovSenha(e.target.value)} />
+                  <Label className="text-xs" htmlFor="caixa-mov-senha">Senha de quem libera (presidente, gerente ou supervisão)</Label>
+                  <Input id="caixa-mov-senha" {...campoSenha} value={movSenha} onChange={(e) => setMovSenha(e.target.value)} />
                 </div>
               )}
             </div>
