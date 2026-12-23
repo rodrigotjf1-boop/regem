@@ -177,6 +177,8 @@ import {
   devolucaoDaMudanca,
   textoDaConferenciaPelaDevolucao,
   vaiPelaDevolucao,
+  semPedidoFeitoPorAqui,
+  type PedidoDeOutroCanal,
 } from './robo-mudanca';
 import { DevolucaoPixService } from './devolucao-pix.service';
 import {
@@ -1037,11 +1039,8 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
   private async cancelarPedidoFeito(ctx: Contexto, dto: any) {
     const cli = await this.clienteDaConversa(ctx);
     const f = await this.pedidoFeitoDaConversa(ctx, cli);
-    if (!f)
-      return recusa(
-        'sem_pedido',
-        'Não achei pedido em andamento deste número no cardápio da loja. Se o pedido foi pelo iFood ou pela 99, o cancelamento é pelo app da plataforma.',
-      );
+    // Sem pedido do cardápio online: o de outro canal (Anota Aí, iFood, 99…) tem o motivo certo (ERR-1892).
+    if (!f) return this.semPedidoFeito(ctx, cli, 'cancelar');
     if (f.ped.retiradaTipo === 'agendado' && f.ped.agendamento) return this.cancelarAgendadoRegistrado(ctx, { ...dto, linha: f.p.numero });
     const tenantId = ctx.cfg.tenantId;
     const numero = f.p.numero ?? '';
@@ -1454,6 +1453,38 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
     }
   }
 
+  /**
+   * Sem pedido do cardápio online em andamento para cancelar ou mudar: o motivo exato, com o pedido desta conversa feito por
+   * OUTRO canal nas mesmas 12 horas, se houver (ERR-1892, `semPedidoFeitoPorAqui`). A leitura que falha: o motivo de sempre.
+   */
+  private async semPedidoFeito(ctx: Contexto, cli: ClienteDaConversa, quer: 'cancelar' | 'mudar') {
+    let outro: PedidoDeOutroCanal | null = null;
+    try {
+      const peloTelefone = sql`${sqlChaveTelefone(sql`${pedidoExterno.clienteTelefone}`)} = ${ctx.conversa.chave}`;
+      const doCliente = cli?.id ? or(peloTelefone, eq(pedidoExterno.clienteId, cli.id)) : peloTelefone;
+      const [p] = await this.db
+        .select({ canal: pedidoExterno.canal, displayId: pedidoExterno.displayId, numero: pedidoExterno.numero })
+        .from(pedidoExterno)
+        .where(
+          and(
+            eq(pedidoExterno.tenantId, ctx.cfg.tenantId),
+            sql`${pedidoExterno.canal} <> 'cardapio'`,
+            gte(pedidoExterno.criadoEm, sql`now() - interval '12 hours'`),
+            sql`${pedidoExterno.status} not in ('concluido', 'entregue', 'cancelado')`,
+            isNull(pedidoExterno.deletedAt),
+            doCliente,
+          ),
+        )
+        .orderBy(desc(pedidoExterno.criadoEm))
+        .limit(1);
+      outro = p ?? null;
+    } catch (e: any) {
+      this.logger.warn(`[robo-pedido] o pedido de outro canal não foi lido — vai o motivo de sempre (${e?.message ?? e})`);
+    }
+    const m = semPedidoFeitoPorAqui(outro, quer);
+    return quer === 'cancelar' && !m.chamaEquipe ? recusa(m.motivo, m.mensagem) : this.naoMuda(m);
+  }
+
   private async pedidoFeitoDaConversa(ctx: Contexto, cli: ClienteDaConversa): Promise<{ p: PedidoFeito; ped: any } | null> {
     const tenantId = ctx.cfg.tenantId;
     const peloTelefone = sql`${sqlChaveTelefone(sql`${pedidoExterno.clienteTelefone}`)} = ${ctx.conversa.chave}`;
@@ -1733,12 +1764,7 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
     if (!this.delivery)
       return this.naoMuda({ motivo: 'indisponivel', mensagem: 'A mudança do pedido não está disponível agora.', chamaEquipe: true });
     const f = await this.pedidoFeitoDaConversa(ctx, await this.clienteDaConversa(ctx));
-    if (!f)
-      return this.naoMuda({
-        motivo: 'sem_pedido_feito',
-        mensagem: 'Não achei pedido em andamento deste número nas últimas 12 horas.',
-        chamaEquipe: true,
-      });
+    if (!f) return this.semPedidoFeito(ctx, await this.clienteDaConversa(ctx), 'mudar'); // o de outro canal: o motivo certo (ERR-1892)
     const antes = motivoParaNaoMudar(f.p);
     if (antes) return this.naoMuda(antes);
     const op = await this.operacaoDoRobo(ctx, menu, tipo, dto, f.p, produtos);
@@ -2534,8 +2560,7 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
     if (!this.delivery)
       return this.naoMuda({ motivo: 'indisponivel', mensagem: 'A mudança do pedido não está disponível agora.', chamaEquipe: true });
     const f = await this.pedidoFeitoDaConversa(ctx, await this.clienteDaConversa(ctx));
-    if (!f)
-      return this.naoMuda({ motivo: 'sem_pedido_feito', mensagem: 'Não achei pedido em andamento deste número nas últimas 12 horas.', chamaEquipe: true });
+    if (!f) return this.semPedidoFeito(ctx, await this.clienteDaConversa(ctx), 'mudar'); // o de outro canal: o motivo certo (ERR-1892)
     // C9: o pedido de RETIRADA que o cliente quer receber em casa vira entrega — também quando a IA pediu "mudar o endereço"
     // (a retirada não tem endereço para mudar). O pedido que já é de entrega, pela ação de virar entrega: nada a trocar.
     if (o.virarEntrega && f.p.tipo === 'entrega')
@@ -2620,8 +2645,7 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
     if (!this.delivery)
       return this.naoMuda({ motivo: 'indisponivel', mensagem: 'A mudança do pedido não está disponível agora.', chamaEquipe: true });
     const f = await this.pedidoFeitoDaConversa(ctx, await this.clienteDaConversa(ctx));
-    if (!f)
-      return this.naoMuda({ motivo: 'sem_pedido_feito', mensagem: 'Não achei pedido em andamento deste número nas últimas 12 horas.', chamaEquipe: true });
+    if (!f) return this.semPedidoFeito(ctx, await this.clienteDaConversa(ctx), 'mudar'); // o de outro canal: o motivo certo (ERR-1892)
     const n = noPedido(f.p.numero);
     if (f.p.status === 'despachado') {
       if (f.p.desligado) return this.naoMuda({ motivo: 'desligado', mensagem: `A mudança no ${n} é feita pela equipe da loja.`, chamaEquipe: true });
@@ -2833,8 +2857,7 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
     if (!this.delivery)
       return this.naoMuda({ motivo: 'indisponivel', mensagem: 'A mudança do pedido não está disponível agora.', chamaEquipe: true });
     const f = await this.pedidoFeitoDaConversa(ctx, await this.clienteDaConversa(ctx));
-    if (!f)
-      return this.naoMuda({ motivo: 'sem_pedido_feito', mensagem: 'Não achei pedido em andamento deste número nas últimas 12 horas.', chamaEquipe: true });
+    if (!f) return this.semPedidoFeito(ctx, await this.clienteDaConversa(ctx), 'mudar'); // o de outro canal: o motivo certo (ERR-1892)
     const motivo = motivoParaNaoMudar(f.p, null, 'forma');
     if (motivo) return this.naoMuda(motivo);
     // P1b (FP-2, FP-7b): o Pix AGORA vale com o pedido na loja, "O robô cobra no Pix" ligado e o serviço do Pix do item novo.
@@ -2998,8 +3021,7 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
     if (!this.delivery)
       return this.naoMuda({ motivo: 'indisponivel', mensagem: 'A mudança do pedido não está disponível agora.', chamaEquipe: true });
     const f = await this.pedidoFeitoDaConversa(ctx, await this.clienteDaConversa(ctx));
-    if (!f)
-      return this.naoMuda({ motivo: 'sem_pedido_feito', mensagem: 'Não achei pedido em andamento deste número nas últimas 12 horas.', chamaEquipe: true });
+    if (!f) return this.semPedidoFeito(ctx, await this.clienteDaConversa(ctx), 'mudar'); // o de outro canal: o motivo certo (ERR-1892)
     if (f.p.tipo === 'retirada') return recusa('ja_e_retirada', `O ${noPedido(f.p.numero)} já é para retirar na loja.`);
     const motivo = motivoParaNaoMudar(f.p, null, 'tipo');
     if (motivo) return this.naoMuda(motivo);

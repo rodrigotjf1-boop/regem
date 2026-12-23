@@ -4,6 +4,7 @@ import { sugestoesDeTroco } from './robo-pedido';
 import { STATUS_ALTERAVEL, valoresDepois, type RecusaDosValores } from '../pedido-alterado/pedido-alterado';
 import { OPCAO_MANDAR_PIX, VALIDADE_DO_PIX_DO_ADICIONAL_MIN, avisoDoPixNaConferencia } from './adicional-pix';
 import { type BaseDaDevolucao, type MotivoDaDevolucao, devolucaoDaSaida, motivoDaBase, reaisDe } from '../pedido-alterado/devolucao-pix';
+import { numeroParaOCliente, pediuPorDoCanal } from '../whatsapp/pedidos-do-robo';
 
 // O ROBÔ MUDA O PEDIDO JÁ FEITO (PR 3 do pedido repetido/alterado; pedido do dono de 03/11/2026 — protótipo
 // `mockups/regem-alteracao-pedido.html`, vista "Robô do WhatsApp"; decisões 3A, 4A, 7 e 8 aprovadas no mesmo dia).
@@ -245,6 +246,56 @@ export type MotivoParaNaoMudar = {
   /** Oferecer a equipe ("Sim, quero ajuda | Não, obrigado") — a mudança que o robô não faz, a equipe faz. */
   chamaEquipe: boolean;
 };
+
+/** Os canais em que o próprio cliente cancela ou fala do pedido pelo app da plataforma — a loja não muda o pedido por aqui. */
+const CANAIS_DO_APP = new Set(['ifood', '99food', 'keeta', 'rappi']);
+
+/** O pedido em andamento desta conversa feito FORA do cardápio online (Anota Aí, iFood, 99, lançado na loja…). */
+export type PedidoDeOutroCanal = { canal?: unknown; displayId?: unknown; numero?: unknown };
+
+/**
+ * Sem pedido do cardápio online em andamento para cancelar ou mudar: o motivo EXATO (V131). Noite de 22/12/2026 (ERR-1892):
+ * o cliente quis cancelar o pedido do Anota Aí pelo WhatsApp; a ferramenta só olhava o cardápio online e respondia "não achei,
+ * se foi pelo iFood ou pela 99 é pelo app" — e a IA, sem o motivo certo, se contradisse ("foi pelo nosso cardápio"). Com o
+ * pedido de outro canal achado, diz qual é, de onde veio e quem resolve: o app (iFood, 99, Keeta, Rappi) ou a equipe da loja.
+ */
+export function semPedidoFeitoPorAqui(outro: PedidoDeOutroCanal | null, quer: 'cancelar' | 'mudar'): MotivoParaNaoMudar {
+  if (!outro) {
+    return quer === 'cancelar'
+      ? {
+          motivo: 'sem_pedido',
+          mensagem:
+            'Não achei pedido em andamento deste número no cardápio da loja. Se o pedido foi pelo iFood ou pela 99, o cancelamento é pelo app da plataforma.',
+          chamaEquipe: false,
+        }
+      : { motivo: 'sem_pedido_feito', mensagem: 'Não achei pedido em andamento deste número nas últimas 12 horas.', chamaEquipe: true };
+  }
+  const canal = String(outro.canal ?? '').trim().toLowerCase();
+  const origem = pediuPorDoCanal(canal);
+  const codigo = numeroParaOCliente(outro);
+  const senha = String(outro.numero ?? '').trim();
+  const oPedido = codigo ? `O pedido ${codigo}${senha && senha !== codigo ? ` (senha ${senha} na loja)` : ''}` : 'O pedido em andamento';
+  const fazer = quer === 'cancelar' ? 'cancelar' : 'mudar';
+  if (CANAIS_DO_APP.has(canal)) {
+    return {
+      motivo: 'pedido_de_outro_canal',
+      mensagem: `${oPedido} foi feito ${pelo(origem)}: para ${fazer}, o cliente usa o app onde pediu, no chat do pedido. Por aqui não dá para ${fazer} esse pedido — diga isso, sem acrescentar outro motivo.`,
+      chamaEquipe: false,
+    };
+  }
+  return {
+    motivo: 'pedido_de_outro_canal',
+    mensagem: `${oPedido} veio ${pelo(origem)}, não pelo cardápio online, e por aqui eu não consigo ${fazer} esse pedido: quem faz é a equipe da loja. Diga isso, sem acrescentar outro motivo, e ofereça a equipe.`,
+    chamaEquipe: true,
+  };
+}
+
+/** "pelo Anota Aí", "pela 99", "por novo_canal" — a origem com o artigo (`pediuPorDoCanal`) contraída. */
+function pelo(origem: string): string {
+  if (origem.startsWith('o ')) return `pelo ${origem.slice(2)}`;
+  if (origem.startsWith('a ')) return `pela ${origem.slice(2)}`;
+  return `por ${origem}`;
+}
 
 /**
  * O pedido PAGO aceita a mudança pelo Pix do adicional (mig 373)? Só pôr item, no pedido pago no Pix do cardápio, com o

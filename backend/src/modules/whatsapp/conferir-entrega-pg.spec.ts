@@ -151,6 +151,20 @@ descrever('"chegou tudo certo?" (Postgres)', () => {
     for (const fora of [ifood, n99, anotaai, retirada, cedo, tarde, aCaminho, semConversa, daQr, daDesligada]) expect(ids).not.toContain(fora.id);
   });
 
+  it('ERR-1891: a entrega marcada mais de 2 h depois da saída (no acerto) não recebe a pergunta; marcada na hora, recebe', async () => {
+    const t = await loja();
+    await escreveu(t);
+    const naHora = await pedido(t);
+    const noAcerto = await pedido(t);
+    const semSaida = await pedido(t);
+    await q(`update pedido_externo set despachado_em = concluido_em - interval '40 minutes', entregue_em = concluido_em where id = $1`, [naHora.id]);
+    await q(`update pedido_externo set despachado_em = concluido_em - interval '3 hours', entregue_em = concluido_em where id = $1`, [noAcerto.id]);
+    const ids = (await rotina.candidatos()).map((c) => c.id);
+    expect(ids).toContain(naHora.id);
+    expect(ids).toContain(semSaida.id);
+    expect(ids).not.toContain(noAcerto.id);
+  });
+
   it('ERR-360: 210 pedidos de quem não escreveu à loja não tomam a vez — o pedido mais novo, com a conversa aberta, recebe a pergunta', async () => {
     const t = await loja();
     await q(

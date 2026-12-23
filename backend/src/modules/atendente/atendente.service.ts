@@ -62,6 +62,7 @@ import {
   tirarOSePassarRepetido,
   tirarOConviteRepetido,
   tirarSobraDoMenu,
+  comALocalizacaoDoCliente,
 } from './atendente.regras';
 import { ConversaDaFerramenta, ferramentasDoCanal } from './atendente-ferramentas';
 import { AtendenteFerramentasService } from './atendente-ferramentas.service';
@@ -542,7 +543,11 @@ export class AtendenteService implements OnApplicationBootstrap, OnModuleDestroy
       if (nome === 'chamar_atendente' && chamado?.ok) return chamado;
       if (!SO_LEEM.has(nome)) contextoVale = false;
       // O horário: como o Regem ofereceu, quando escolhido pelo número (B11 da 10ª rodada), e com o período que o cliente disse (B11 da 14ª).
-      const daVez = nome === 'mexer_no_pedido' ? horarioComOPeriodoDoCliente(horarioDaOpcaoEscolhida(entrada, escolhida), lida.pergunta) : entrada;
+      // A localização que o cliente acabou de mandar vai à taxa e ao endereço mesmo quando a IA não a repassa (ERR-1894).
+      const daVez =
+        nome === 'mexer_no_pedido'
+          ? horarioComOPeriodoDoCliente(horarioDaOpcaoEscolhida(entrada, escolhida), lida.pergunta)
+          : comALocalizacaoDoCliente(nome, entrada, pergunta);
       const feito = await this.ferramentas.executar(nome, daVez, c);
       const mandado = textoQueOSistemaMandou(feito?.dados);
       if (mandado) mandados.push(mandado);

@@ -425,6 +425,25 @@ descrever('o robô muda o pedido já feito (Postgres)', () => {
     expect(await carrinhosDoAtendente(db, l.t, j)).toMatchObject({ comecados: car.n, registrados: car.r });
   });
 
+  it('ERR-1892: sem pedido do cardápio online, o pedido do Anota Aí desta conversa dá o motivo certo (a equipe); o de outro número, não', async () => {
+    const l = await loja();
+    const c = await l.ctx();
+    const anotaAi = (telefone: string) =>
+      q(
+        `insert into pedido_externo (tenant_id, unidade_id, canal, external_id, display_id, numero, tipo, status, cliente_nome, cliente_telefone, total)
+         values ($1,$2,'anotaai',$3,'243',19,'entrega','confirmado','Cliente de teste',$4,40)`,
+        [l.t, l.u, `e2e-${randomUUID()}`, telefone],
+      );
+    // O pedido do Anota Aí de OUTRO número: esta conversa não o vê — o motivo de sempre.
+    await anotaAi(umCelular().slice(2));
+    expect(await robo.mexerNosItens(c, { acao: 'pedido_tirar', linha: 1 })).toMatchObject({ ok: false, motivo: 'sem_pedido_feito' });
+    // O desta conversa: qual é (o código e a senha), de onde veio, quem faz — e a equipe oferecida.
+    await anotaAi(l.celular.slice(2));
+    const r: any = await robo.mexerNosItens(c, { acao: 'pedido_tirar', linha: 1 });
+    expect(r).toMatchObject({ ok: false, motivo: 'pedido_de_outro_canal', chamaEquipe: true, opcoes: expect.any(Array) });
+    expect(r.mensagem).toContain('O pedido 243 (senha 19 na loja) veio pelo Anota Aí');
+  });
+
   it('os itens do pedido feito vêm na ordem do resumo do cliente (não na do id); o pedido de OUTRO cliente nunca aparece', async () => {
     const l = await loja();
     const c = await l.ctx();

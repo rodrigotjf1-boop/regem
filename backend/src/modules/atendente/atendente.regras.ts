@@ -1562,6 +1562,38 @@ export function chamadoDoAtendenteParado(msg: any, falas: string, jaFez: readonl
   };
 }
 
+/** A ÚLTIMA localização que o cliente mandou NESTA vez ("[localização] -22.8,-43.2"), no formato que as ferramentas leem; ou null. */
+export function localizacaoDaVez(pergunta: unknown): string | null {
+  const achadas = [...String(pergunta ?? '').matchAll(/\[localização\][^\d\n-]*(-?\d{1,2}(?:\.\d+)?)\s*,\s*(-?\d{1,3}(?:\.\d+)?)/gi)];
+  const ultima = achadas[achadas.length - 1];
+  if (!ultima) return null;
+  const lat = Number(ultima[1]);
+  const lng = Number(ultima[2]);
+  if (!Number.isFinite(lat) || !Number.isFinite(lng) || Math.abs(lat) > 90 || Math.abs(lng) > 180 || (lat === 0 && lng === 0)) return null;
+  return `[localização] ${ultima[1]},${ultima[2]}`;
+}
+
+/**
+ * A LOCALIZAÇÃO QUE O CLIENTE ACABOU DE MANDAR vai à taxa_de_entrega e ao definir_entrega mesmo quando a IA não a repassa
+ * (noite de 22/12/2026, ERR-1894): o cliente mandou a localização duas vezes, a IA chamou a taxa só com o bairro — o bairro
+ * cortado pelas áreas desenhadas — e respondeu "não bateu com nenhum bairro", com o ponto DENTRO de uma área de entrega. Só
+ * quando a IA não mandou coordenadas, nem um endereço salvo, nem a rua com o número (o endereço escrito vence), e só com a
+ * localização chegada NESTA vez (a de antes pode ser de outro lugar). As outras ferramentas passam sem mudança.
+ */
+export function comALocalizacaoDoCliente<T>(nome: string, entrada: T, pergunta: unknown): T {
+  if (nome !== 'taxa_de_entrega' && nome !== 'definir_entrega') return entrada;
+  if (!entrada || typeof entrada !== 'object') return entrada;
+  const i = entrada as Record<string, unknown>;
+  const dito = (v: unknown) => String(v ?? '').trim() !== '';
+  if (pontoNoTexto(i.localizacao)) return entrada;
+  if (nome === 'definir_entrega' && (Number(i.endereco) > 0 || String(i.tipo ?? '').trim().toLowerCase() === 'retirada')) return entrada;
+  if (dito(i.rua) && dito(i.numero)) return entrada;
+  const local = localizacaoDaVez(pergunta);
+  return local ? ({ ...i, localizacao: local } as T) : entrada;
+}
+
+const pontoNoTexto = (v: unknown): boolean => /-?\d{1,2}(?:\.\d+)?\s*,\s*-?\d{1,3}(?:\.\d+)?/.test(String(v ?? ''));
+
 /** HH:MM em Brasília (a hora que a memória mostra ao modelo). */
 export function horaEmBrasilia(d: Date): string {
   return new Intl.DateTimeFormat('pt-BR', { timeZone: 'America/Sao_Paulo', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(d);

@@ -250,6 +250,18 @@ descrever('"pedir avaliação" depois da entrega (Postgres)', () => {
       expect(ids).not.toContain(fora);
   });
 
+  it('ERR-1891: a entrega marcada mais de 2 h depois da saída (no acerto) não recebe o pedido de nota; marcada na hora, recebe', async () => {
+    const naHora = await cenario();
+    const noAcerto = await cenario();
+    const semSaida = await cenario();
+    await q(`update pedido_externo set despachado_em = concluido_em - interval '40 minutes', entregue_em = concluido_em where id = $1`, [naHora.id]);
+    await q(`update pedido_externo set despachado_em = concluido_em - interval '3 hours', entregue_em = concluido_em where id = $1`, [noAcerto.id]);
+    const ids = (await rotina.candidatos()).map((c) => c.id);
+    expect(ids).toContain(naHora.id);
+    expect(ids).toContain(semSaida.id);
+    expect(ids).not.toContain(noAcerto.id);
+  });
+
   it('manda UMA vez, pelo número da conversa, com o link do Regem; o toque anota uma vez e leva ao link da loja', async () => {
     const { t, id: p } = await cenario();
     expect(await rotina.pedir()).toBeGreaterThanOrEqual(1);

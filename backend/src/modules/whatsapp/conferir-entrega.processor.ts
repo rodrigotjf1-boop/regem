@@ -4,6 +4,7 @@ import { sql, SQL } from 'drizzle-orm';
 import { DRIZZLE, DrizzleDB } from '../../db/drizzle.module';
 import { ehServidorLocal } from '../../common/modo';
 import { sqlChaveTelefone } from '../../common/telefone-chave';
+import { sqlEntregaMarcadaNaHora } from '../../common/entrega-marcada-tarde';
 import { estadoDaPausa } from './robo-pausa';
 import { WhatsappCloudService } from './whatsapp-cloud.service';
 import { sqlConversaNaJanela } from './janela-da-conversa';
@@ -94,6 +95,8 @@ export class ConferirEntregaProcessor {
            and coalesce(trim(p.cliente_telefone), '') <> ''
            and p.concluido_em < now() - make_interval(mins => ${DEPOIS_MIN})
            and p.concluido_em > now() - make_interval(hours => ${ATE_HORAS})
+           -- A entrega marcada mais de 2 h depois da saída (no acerto): o cliente já comeu — a pergunta não sai (ERR-1891).
+           and ${sqlEntregaMarcadaNaHora('p')}
            and not exists (select 1 from pedido_envio e where e.pedido_id = p.id and e.acao = ${ACAO_PERGUNTA})
       )
       select b.id, b.tenant_id, b.unidade_id, b.numero, b.cliente_nome, b.cliente_telefone, conversa.para

@@ -37,6 +37,12 @@ import { type CpfNaNota, type MotivoDaEquipe, documentoEscondido, passoDaNota } 
 import { gravarAvisoCancelamentoTotem, resultadoDoAviso } from '../gogem/aviso-gogem';
 import { GogemAvisoService } from '../gogem/gogem-aviso.service';
 import { ehServidorLocal } from '../../common/modo';
+import {
+  MOTIVO_CANCELADO_TARDE,
+  MOTIVO_ENTREGA_MARCADA_TARDE,
+  canceladoTardeDepoisDoPronto,
+  entregaMarcadaTarde,
+} from '../../common/entrega-marcada-tarde';
 import { ehEmpresaDeAvaliacao } from '../../common/avaliacao-do-atendente';
 import { sinalParaAFilaDoEstorno, temSinalNaFila } from '../../common/fila-do-sinal';
 import { dataNoFuso, horaNoFuso } from '../../common/data';
@@ -234,6 +240,7 @@ import { sqlVistoCobreAlteracao } from '../../common/visto-do-kds';
 import { canalAvisaPeloWhatsapp, grupoDoCanal, type GrupoDoCanal } from '../../common/grupo-do-canal';
 import {
   ACOES_DO_CANAL,
+  destinosJaAvisados,
   enviadoHaPouco,
   enviosDoPedido,
   falhasDeEnvio,
@@ -2427,7 +2434,10 @@ export class DeliveryService {
       await this.reconciliarDinheiro(tenantId, row);
     }
     void this.flash.flashPedidos([row.id]); // push IMEDIATO p/ a nuvem (app do entregador vê em segundos)
-    void this.dispararWebhook(tenantId, row);
+    // Do "entregue" para o "concluído" não há o que dizer ao cliente: os dois dão o MESMO aviso ("Pedido entregue"), e ele já
+    // saiu no "entregue" (`marcarEntregue`). O acerto do entregador marca os dois, às vezes no mesmo segundo — o cliente recebia
+    // o aviso duas vezes (ERR-1890).
+    if (!(antes === 'entregue' && novo === 'concluido')) void this.dispararWebhook(tenantId, row);
     // Despacho ÚNICO (scan do app, /e/ web, "avançar" do painel): manda o link de
     // rastreio+código ao cliente. O módulo entregador (cloud-only) ouve este evento.
     // Multi-parada passa skipRastreio (envia por parada ativa, não de uma vez só).
@@ -3325,14 +3335,19 @@ export class DeliveryService {
     if (ped.status === 'cancelado' || ped.status === 'concluido')
       throw new BadRequestException('Pedido não está em preparo.');
     // Ainda em produção? avança para "pronto" (isso já dispara os canais).
-    if (ped.status === 'confirmado') await this.avancar(tenantId, id, { de: 'confirmado' });
+    const avancou = ped.status === 'confirmado';
+    if (avancou) await this.avancar(tenantId, id, { de: 'confirmado' });
     const [row] = await this.db
       .update(pedidoExterno)
       .set({ avisadoProntoEm: new Date() })
       .where(eq(pedidoExterno.id, id))
       .returning();
-    // Cardápio próprio (Regem): dispara a notificação ao cliente pelo robô.
-    if (DeliveryService.grupoCanal(row.canal) === 'regem')
+    // Cardápio próprio (Regem): dispara a notificação ao cliente pelo robô. O avanço de agora já pediu o MESMO aviso (o "pronto
+    // para retirar" da retirada): o botão não pede outro no mesmo segundo — o cliente recebia dois (noite de 22/12/2026,
+    // ERR-1898). O "Avisar pronto" de um pedido que JÁ estava pronto é o lembrete de propósito: esse sai.
+    const mesmoAvisoDoAvanco =
+      avancou && DeliveryService.acaoDoAviso(row, 'status') === DeliveryService.acaoDoAviso(row, 'pronto');
+    if (DeliveryService.grupoCanal(row.canal) === 'regem' && !mesmoAvisoDoAvanco)
       void this.dispararWebhook(tenantId, row, 'pronto');
     return row;
   }
@@ -5611,8 +5626,10 @@ export class DeliveryService {
     if (!row) throw new ConflictException('Pedido ainda não chegou à nuvem — tente de novo.');
     const evento = typeof dto?.evento === 'string' ? dto.evento.slice(0, 40) : 'status';
     const status = typeof dto?.status === 'string' ? dto.status.slice(0, 40) : row.status;
-    // O código vai uma vez por pedido, seja qual for o status em que a loja pediu.
-    const chave = evento === EVENTO_CODIGO ? `${id}:${evento}` : `${id}:${status}:${evento}`;
+    // O código vai uma vez por pedido, seja qual for o status em que a loja pediu. O resto, pelo AVISO que o status dá, não pelo
+    // status cru: o "entregue" e o "concluído" dão o mesmo "Pedido entregue" — o acerto do entregador marca os dois, e a loja pede
+    // os dois avisos no mesmo segundo (ERR-1890). Sem `await` entre a conferência e a marca: o pedido que chega junto vê a marca.
+    const chave = evento === EVENTO_CODIGO ? `${id}:${evento}` : `${id}:${DeliveryService.acaoDoAviso({ status, tipo: row.tipo }, evento)}:${evento}`;
     const agora = Date.now();
     for (const [k, em] of this.avisosRecentes) if (agora - em > 10 * 60_000) this.avisosRecentes.delete(k);
     if (this.avisosRecentes.has(chave)) return { ok: true, repetido: true };
@@ -5671,6 +5688,23 @@ export class DeliveryService {
       }
     }
     const eventoStatus = DeliveryService.eventoDeStatus(ped.status, ped.tipo, eventoFinal);
+    // O "PEDIDO ENTREGUE" É UM SÓ (ERR-1890): o "entregue" e o "concluído" dão o mesmo aviso, e a loja que ainda não tem a correção
+    // no servidor dela pede os dois — às vezes minutos depois. O que já chegou ao cliente (WhatsApp, cardápio online) não sai de
+    // novo. E a ENTREGA MARCADA TARDE (ERR-1891, `entrega-marcada-tarde.ts`): marcada no acerto, horas depois da saída, o cliente
+    // já recebeu — o WhatsApp não sai; o aviso no cardápio online fica (é o histórico).
+    let jaAvisado = new Set<string>();
+    let marcadaTarde = false;
+    let motivoDoTarde = MOTIVO_ENTREGA_MARCADA_TARDE;
+    if (eventoStatus === 'entregue') {
+      jaAvisado = await destinosJaAvisados(this.db, tenantId, String(ped.id), 'entregue');
+      if (jaAvisado.has('cliente_whatsapp') && jaAvisado.has('cliente_cardapio')) return;
+      marcadaTarde = entregaMarcadaTarde(ped.despachadoEm ?? ped.despachado_em, new Date());
+    } else if (eventoStatus === 'cancelado') {
+      // O CANCELAMENTO DO ACERTO (ERR-1899): a retirada que ninguém buscou, cancelada no fechamento horas depois do pronto — o
+      // "Pedido cancelado" não sai de madrugada pelo WhatsApp; o cardápio online fica.
+      marcadaTarde = canceladoTardeDepoisDoPronto(ped.prontoEm ?? ped.pronto_em, ped.canceladoEm ?? ped.cancelado_em ?? new Date());
+      motivoDoTarde = MOTIVO_CANCELADO_TARDE;
+    }
     // O resumo do atendente já avisou (com a situação e o código): nem o n8n nem o WhatsApp oficial mandam de novo.
     if (opcoes.soNoCardapio) {
       if (eventoStatus) await this.gravarNotificacaoPedido(tenantId, ped, eventoStatus);
@@ -5725,6 +5759,12 @@ export class DeliveryService {
     const provedor = (cfg?.provedor ?? 'evolution') as string;
 
     if (provedor !== 'cloud') {
+      // O "entregue" que já saiu, ou a marca tardia (ERR-1890/1891/1899): o robô da loja não manda de novo nem de madrugada.
+      if (jaAvisado.has('cliente_whatsapp')) return;
+      if (marcadaTarde) {
+        this.registrarAviso(tenantId, ped.id, 'cliente_whatsapp', eventoStatus ?? eventoFinal, 'nao_enviado', motivoDoTarde);
+        return;
+      }
       await this.notificarN8n(tenantId, payload);
       await this.registrarEsperaDaVez(tenantId, ped, eventoStatus, aguardaAVez);
       return;
@@ -5742,7 +5782,12 @@ export class DeliveryService {
     // (com o 55) por igualdade: nunca casava, e NENHUM aviso de status da loja oficial saía por WhatsApp (só no cardápio).
     // O aviso no cardápio online fica sempre (é o histórico do cliente); o WhatsApp vai junto quando dá.
     if (!eventoStatus) return; // status sem aviso ao cliente ('novo'; 'pronto' de entrega — o aviso é o "saiu")
-    await this.gravarNotificacaoPedido(tenantId, ped, eventoStatus);
+    if (!jaAvisado.has('cliente_cardapio')) await this.gravarNotificacaoPedido(tenantId, ped, eventoStatus);
+    if (jaAvisado.has('cliente_whatsapp')) return;
+    if (marcadaTarde) {
+      this.registrarAviso(tenantId, ped.id, 'cliente_whatsapp', eventoStatus, 'nao_enviado', motivoDoTarde);
+      return;
+    }
     await this.avisoPelaOficial(tenantId, ped, eventoStatus, { cheguei });
     await this.registrarEsperaDaVez(tenantId, ped, eventoStatus, aguardaAVez);
   }
