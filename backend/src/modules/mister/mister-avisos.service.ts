@@ -699,39 +699,8 @@ export class MisterAvisosService implements OnModuleInit {
     //     D-AG-63 (mig 598): o PIN de aprovação criado ou trocado nas últimas 24 horas — aos presidentes, sem botão.
     for (const l of await this.pinsDeAprovacao(soEmpresas)) fora.push(situacaoDoPinDeAprovacao({ ...l, loja: l.loja ?? null, trocou: l.trocou === true }));
 
-    // 4) O certificado digital da nota perto de vencer, só onde a emissão está LIGADA. A mesma régua do fiscal: a
-    //    configuração da loja (senão a da empresa — `configRaw`) e o certificado da loja (senão o da empresa —
-    //    `obterCredencial`). O mesmo certificado em várias lojas vira um aviso só (a chave é a do certificado).
-    const certificados = linhas(
-      await this.db.execute(sql`
-        with lojas as (
-          select u.tenant_id, u.id as unidade_id from unidade u
-            join empresa emp on emp.id = u.tenant_id and emp.deleted_at is null
-           where u.deleted_at is null ${so('u.tenant_id')}
-          union all
-          select emp.id, null::uuid from empresa emp where emp.deleted_at is null ${so('emp.id')}
-        )
-        select distinct on (cred.id) l.tenant_id::text as "tenantId", cred.unidade_id::text as "unidadeId",
-               cred.id::text as "credencialId", cred.cert_valido_ate as "validoAte", coalesce(uc.nome, emp.nome) as loja
-          from lojas l
-          join empresa emp on emp.id = l.tenant_id
-          join lateral (
-            select f.ativo from fiscal_config f
-             where f.tenant_id = l.tenant_id and (f.unidade_id = l.unidade_id or f.unidade_id is null)
-             order by (f.unidade_id is null) limit 1) cfg on cfg.ativo
-          join lateral (
-            select c.id, c.unidade_id, c.cert_valido_ate from fiscal_credencial c
-             where c.tenant_id = l.tenant_id and (c.unidade_id is not distinct from l.unidade_id or c.unidade_id is null)
-             order by (c.unidade_id is null) limit 1) cred on true
-          left join unidade uc on uc.id = cred.unidade_id and uc.tenant_id = l.tenant_id
-         where cred.cert_valido_ate is not null
-           and cred.cert_valido_ate < now() + make_interval(days => ${MARCOS_DO_CERTIFICADO[0] + 1})
-         order by cred.id`),
-    );
-    for (const c of certificados) {
-      const s = situacaoDoCertificadoDaLoja({ ...c, unidadeId: c.unidadeId ?? null, validoAte: new Date(c.validoAte) }, String(c.loja ?? ''), agora);
-      if (s) fora.push(s);
-    }
+    // 4) O certificado digital da nota perto de vencer (a emissão ou a busca das notas de compra ligada).
+    fora.push(...(await this.certificadosNasSituacoes(so, agora)));
 
     // 5) A nota fiscal que gastou todas as reconsultas (o MESMO número do fiscal) e segue sem resposta. O índice parcial das
     //    pendentes (`idx_nota_pendente_consulta`) faz a consulta ler só as pendentes.
@@ -904,6 +873,67 @@ export class MisterAvisosService implements OnModuleInit {
     // 18) Vencimentos (V1; protótipo `regem-vencimentos.html`, VD-4): o papel guardado que chegou ao último dia seguro (o
     //     vencimento menos a folga), a partir das 9h da loja, e o que venceu sem a baixa. Banco sem a 602: nada.
     fora.push(...(await this.vencimentosNasSituacoes(so, agora)));
+    return fora;
+  }
+
+  /**
+   * A parte 4 das situações: o certificado digital da nota perto de vencer, onde a emissão está LIGADA ou onde a busca das notas
+   * de compra pela SEFAZ está ligada (mig 612 — o mesmo certificado; a emissão pode estar desligada). A mesma régua do fiscal: a
+   * configuração da loja (senão a da empresa — `configRaw`) e o certificado da loja (senão o da empresa — `obterCredencial`). O
+   * mesmo certificado em várias lojas vira um aviso só (a chave é a do certificado), com o que ele faz em todas elas.
+   */
+  private async certificadosNasSituacoes(so: (col: string) => ReturnType<typeof sql>, agora: Date): Promise<Situacao[]> {
+    const fora: Situacao[] = [];
+    let comBuscaDasNotas: string[] = [];
+    try {
+      comBuscaDasNotas = linhas(
+        await this.db.execute(sql`
+          select f.unidade_id::text as id from nota_compra_fila f
+            join empresa emp on emp.id = f.tenant_id and emp.deleted_at is null
+           where f.ligada ${so('f.tenant_id')}`),
+      ).map((l) => String(l.id));
+    } catch (e: any) {
+      if (!semTabela(e)) throw e; // o banco sem a 612: só a emissão conta
+    }
+    const certificados = linhas(
+      await this.db.execute(sql`
+        with lojas as (
+          select u.tenant_id, u.id as unidade_id from unidade u
+            join empresa emp on emp.id = u.tenant_id and emp.deleted_at is null
+           where u.deleted_at is null ${so('u.tenant_id')}
+          union all
+          select emp.id, null::uuid from empresa emp where emp.deleted_at is null ${so('emp.id')}
+        )
+        select l.tenant_id::text as "tenantId", cred.unidade_id::text as "unidadeId",
+               cred.id::text as "credencialId", cred.cert_valido_ate as "validoAte", coalesce(uc.nome, emp.nome) as loja,
+               bool_or(coalesce(cfg.ativo, false)) as emite,
+               bool_or(coalesce(l.unidade_id = any(${`{${comBuscaDasNotas.join(',')}}`}::uuid[]), false)) as "buscaNotas"
+          from lojas l
+          join empresa emp on emp.id = l.tenant_id
+          left join lateral (
+            select f.ativo from fiscal_config f
+             where f.tenant_id = l.tenant_id and (f.unidade_id = l.unidade_id or f.unidade_id is null)
+             order by (f.unidade_id is null) limit 1) cfg on true
+          join lateral (
+            select c.id, c.unidade_id, c.cert_valido_ate from fiscal_credencial c
+             where c.tenant_id = l.tenant_id and (c.unidade_id is not distinct from l.unidade_id or c.unidade_id is null)
+             order by (c.unidade_id is null) limit 1) cred on true
+          left join unidade uc on uc.id = cred.unidade_id and uc.tenant_id = l.tenant_id
+         where cred.cert_valido_ate is not null
+           and cred.cert_valido_ate < now() + make_interval(days => ${MARCOS_DO_CERTIFICADO[0] + 1})
+           and (coalesce(cfg.ativo, false) or coalesce(l.unidade_id = any(${`{${comBuscaDasNotas.join(',')}}`}::uuid[]), false))
+         group by l.tenant_id, cred.unidade_id, cred.id, cred.cert_valido_ate, uc.nome, emp.nome
+         order by cred.id`),
+    );
+    for (const c of certificados) {
+      const s = situacaoDoCertificadoDaLoja(
+        { ...c, unidadeId: c.unidadeId ?? null, validoAte: new Date(c.validoAte) },
+        String(c.loja ?? ''),
+        agora,
+        { emite: c.emite === true, buscaNotas: c.buscaNotas === true },
+      );
+      if (s) fora.push(s);
+    }
     return fora;
   }
 

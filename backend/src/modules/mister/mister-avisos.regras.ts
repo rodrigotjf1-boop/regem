@@ -1156,29 +1156,38 @@ export function marcoDoCertificado(dias: number): string | null {
 const diaMesNoFuso = (d: Date): string => d.toLocaleDateString('pt-BR', { timeZone: FUSO_OPERACAO, day: '2-digit', month: '2-digit' });
 
 /**
- * O certificado digital da nota perto de vencer (ou vencido), numa loja com a emissão ligada. A chave é a do certificado —
- * a troca de marco não abre outro episódio: vira um lembrete (`dados.marco`). O título leva a DATA, não os dias, para não
- * mudar todo dia (o desfecho repete o título).
+ * O certificado digital da nota perto de vencer (ou vencido), numa loja com a emissão ligada ou com a busca das notas de compra
+ * pela SEFAZ ligada (mig 612 — o mesmo certificado; `usos` diz o que ele faz). A chave é a do certificado — a troca de marco não
+ * abre outro episódio: vira um lembrete (`dados.marco`). O título leva a DATA, não os dias, para não mudar todo dia (o desfecho
+ * repete o título); o que muda com o uso é só o detalhe.
  */
 export function situacaoDoCertificadoDaLoja(
   c: { tenantId: string; unidadeId: string | null; credencialId: string; validoAte: Date },
   loja: string,
   agora: Date,
+  usos: { emite: boolean; buscaNotas: boolean } = { emite: true, buscaNotas: false },
 ): Situacao | null {
+  if (!usos.emite && !usos.buscaNotas) return null;
   const dias = diasParaVencer(c.validoAte, agora);
   const marco = marcoDoCertificado(dias);
   if (!marco) return null;
   const data = diaMesNoFuso(c.validoAte);
   const falta = dias === 0 ? 'Vence hoje.' : dias === 1 ? 'Vence amanhã.' : `Faltam ${dias} dias.`;
+  const vencido = marco === 'vencido';
+  const efeito = usos.emite
+    ? vencido
+      ? `Nenhuma nota fiscal sai, nem em contingência${usos.buscaNotas ? ', e o Regem não busca as notas de compra na SEFAZ' : ''}, até o certificado novo. `
+      : `${falta} Sem certificado válido, nenhuma nota fiscal sai, nem em contingência${usos.buscaNotas ? ', e o Regem não busca as notas de compra na SEFAZ' : ''}. `
+    : vencido
+      ? 'O Regem não busca as notas de compra na SEFAZ nem responde a elas até o certificado novo. '
+      : `${falta} Sem certificado válido, o Regem não busca as notas de compra na SEFAZ nem responde a elas. `;
   return {
     tenantId: c.tenantId,
     unidadeId: c.unidadeId,
     tipo: 'certificado',
     chave: `certificado:${c.credencialId}`,
-    titulo: marco === 'vencido' ? `${loja} · certificado digital da nota venceu em ${data}` : `${loja} · certificado digital da nota vence em ${data}`,
-    detalhe:
-      (marco === 'vencido' ? 'Nenhuma nota fiscal sai, nem em contingência, até o certificado novo. ' : `${falta} Sem certificado válido, nenhuma nota fiscal sai, nem em contingência. `) +
-      `Renove com a certificadora e envie o novo ${noGuia('configurar-nota', 'Certificado A1 (.pfx)')}.`,
+    titulo: vencido ? `${loja} · certificado digital da nota venceu em ${data}` : `${loja} · certificado digital da nota vence em ${data}`,
+    detalhe: efeito + `Renove com a certificadora e envie o novo ${noGuia('configurar-nota', 'Certificado A1 (.pfx)')}.`,
     dados: { marco, dias, venceEm: data },
   };
 }

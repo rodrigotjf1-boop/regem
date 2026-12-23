@@ -1,0 +1,91 @@
+import { Body, Controller, Get, HttpCode, Param, Post, Query, UseGuards } from '@nestjs/common';
+import { Throttle } from '@nestjs/throttler';
+import { CloudOnly } from '../../common/cloud-only.decorator';
+import { JwtAuthGuard } from '../../auth/jwt-auth.guard';
+import { RolesGuard } from '../../auth/roles.guard';
+import { Roles } from '../../auth/roles.decorator';
+import { CurrentUser } from '../../auth/current-user.decorator';
+import { AuthUser } from '../../auth/auth-user';
+import { UnidadeAtual } from '../../auth/unidade-atual.decorator';
+import { NotasCompraService } from './notas-compra.service';
+
+/* eslint-disable @typescript-eslint/no-explicit-any */
+
+// Notas de compra pela SEFAZ (fase N1; protótipo `mockups/regem-notas-de-compra-sefaz.html`, NS-1 a NS-13; mig 612). Só NUVEM
+// (NS-12): registrado em CLOUD_ONLY_IMPORTS do `app.module.ts` — no servidor da loja a rota nem existe. O presidente e o gerente
+// leem (o gerente, a loja dele — a régua é do serviço); só o presidente liga, autoriza e responde (o `@Roles` do método vence o
+// da classe, e o serviço confere de novo). Os corpos são conferidos campo a campo pela porta (`lerPelaPorta`, V100/V158).
+@Controller('notas-compra')
+@CloudOnly()
+@UseGuards(JwtAuthGuard, RolesGuard)
+@Roles('presidente', 'gerente')
+export class NotasCompraController {
+  constructor(private readonly notas: NotasCompraService) {}
+
+  @Get()
+  listar(@CurrentUser() user: AuthUser, @UnidadeAtual() unidade: string | null, @Query() q: any) {
+    return this.notas.listar(user, unidade, q);
+  }
+
+  // As rotas fixas vêm antes das de `:id`.
+  @Get('situacao')
+  situacao(@CurrentUser() user: AuthUser, @UnidadeAtual() unidade: string | null) {
+    return this.notas.situacao(user, unidade);
+  }
+
+  @Get('pin')
+  @Roles('presidente')
+  pin(@CurrentUser() user: AuthUser) {
+    return this.notas.pinParaResponder(user);
+  }
+
+  // NS-10: o limite de 20 por hora é da SEFAZ e se reserva no banco (o serviço); este é só o freio da porta.
+  @Post('buscar-pela-chave')
+  @HttpCode(200)
+  @Throttle({ default: { ttl: 60000, limit: 10 } })
+  buscarPelaChave(@CurrentUser() user: AuthUser, @UnidadeAtual() unidade: string | null, @Body() dto: any) {
+    return this.notas.buscarPelaChave(user, unidade, dto);
+  }
+
+  @Post('lojas/:unidadeId/ligar')
+  @HttpCode(200)
+  @Roles('presidente')
+  ligar(@CurrentUser() user: AuthUser, @UnidadeAtual() unidade: string | null, @Param('unidadeId') lojaId: string, @Body() dto: any) {
+    return this.notas.ligarLoja(user, unidade, lojaId, dto);
+  }
+
+  @Post('lojas/:unidadeId/desligar')
+  @HttpCode(200)
+  @Roles('presidente')
+  desligar(@CurrentUser() user: AuthUser, @UnidadeAtual() unidade: string | null, @Param('unidadeId') lojaId: string) {
+    return this.notas.desligarLoja(user, unidade, lojaId);
+  }
+
+  @Post('ciencia/autorizar')
+  @HttpCode(200)
+  @Roles('presidente')
+  @Throttle({ default: { ttl: 60000, limit: 10 } })
+  autorizarCiencia(@CurrentUser() user: AuthUser, @Body() dto: any) {
+    return this.notas.autorizarCiencia(user, dto);
+  }
+
+  @Post('ciencia/desligar')
+  @HttpCode(200)
+  @Roles('presidente')
+  desligarCiencia(@CurrentUser() user: AuthUser) {
+    return this.notas.desligarCiencia(user);
+  }
+
+  @Get(':id')
+  detalhe(@CurrentUser() user: AuthUser, @UnidadeAtual() unidade: string | null, @Param('id') id: string) {
+    return this.notas.detalhe(user, unidade, id);
+  }
+
+  @Post(':id/responder')
+  @HttpCode(200)
+  @Roles('presidente')
+  @Throttle({ default: { ttl: 60000, limit: 10 } })
+  responder(@CurrentUser() user: AuthUser, @UnidadeAtual() unidade: string | null, @Param('id') id: string, @Body() dto: any) {
+    return this.notas.responder(user, unidade, id, dto);
+  }
+}

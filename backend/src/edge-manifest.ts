@@ -31,6 +31,7 @@ export const CLOUD_ONLY_MODULES = [
   'EsocialModule', // o S-2190 e o S-2200 pelo e-CNPJ da DMS por procuração, e a aba do console (tabelas só-nuvem, mig 585)
   'ConvocacaoModule', // o turno oferecido aos intermitentes e a página `/t/` do trabalhador (avisos e links só-nuvem, mig 590; as contagens da 589 descem)
   'ContaDoDiaModule', // a conta do dia, o pagamento lançado, o recibo e o vale do turno do intermitente (tabelas só-nuvem, mig 591)
+  'NotasCompraModule', // as notas de compra pela SEFAZ: a busca no Ambiente Nacional, as respostas e o uso do certificado (tabelas só-nuvem, mig 612)
   'PerfilClienteModule', // o perfil do cliente: cálculo, ficha e o calendário da loja (tabelas só-nuvem, mig 459 e 461)
   'ClubeModule', // o Clube de recompra: a configuração e o catálogo de prêmios (tabelas só-nuvem, mig 471)
   'VigiaModule', // vigia do servidor da loja: episódios de incidente a partir do sinal dos servidores (tabela só-nuvem, mig 414)

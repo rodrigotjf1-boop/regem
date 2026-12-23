@@ -420,6 +420,20 @@ describe('Mister — os avisos, parte 2: fiscal', () => {
     expect(situacaoDoCertificadoDaLoja({ tenantId: 't', unidadeId: 'u', credencialId: 'c1', validoAte: em(90) }, 'L', agora)).toBeNull();
   });
 
+  it('o certificado da busca das notas de compra (mig 612): avisa também com a emissão desligada, a mesma chave e o mesmo título', () => {
+    const c = { tenantId: 't', unidadeId: 'u', credencialId: 'c1', validoAte: em(10) };
+    const soEmissao = situacaoDoCertificadoDaLoja(c, 'Loja Centro', agora)!;
+    const soNotas = situacaoDoCertificadoDaLoja(c, 'Loja Centro', agora, { emite: false, buscaNotas: true })!;
+    expect(soNotas).toMatchObject({ tipo: 'certificado', chave: soEmissao.chave, titulo: soEmissao.titulo, dados: soEmissao.dados });
+    expect(soNotas.detalhe).toBe('Faltam 10 dias. Sem certificado válido, o Regem não busca as notas de compra na SEFAZ nem responde a elas. Renove com a certificadora e envie o novo em Financeiro › Configuração, em "Certificado A1 (.pfx)".');
+    const as2 = situacaoDoCertificadoDaLoja(c, 'Loja Centro', agora, { emite: true, buscaNotas: true })!;
+    expect(as2.detalhe).toMatch(/^Faltam 10 dias\. Sem certificado válido, nenhuma nota fiscal sai, nem em contingência, e o Regem não busca as notas de compra na SEFAZ\. /);
+    const vencido = situacaoDoCertificadoDaLoja({ ...c, validoAte: em(-3) }, 'L', agora, { emite: false, buscaNotas: true })!;
+    expect(vencido.detalhe).toMatch(/^O Regem não busca as notas de compra na SEFAZ nem responde a elas até o certificado novo\./);
+    // Sem a emissão e sem a busca, nenhum aviso (a consulta já filtra; a regra também).
+    expect(situacaoDoCertificadoDaLoja(c, 'L', agora, { emite: false, buscaNotas: false })).toBeNull();
+  });
+
   it('a nota sem resposta: número, série, as tentativas e o caminho do guia com o botão', () => {
     const s = situacaoDaNotaSemResposta({ tenantId: 't', unidadeId: 'u', id: 'n1', numero: 77, serie: 2, tentativas: 12, emitidaEm: new Date('2026-11-13T23:10:00Z') }, 'Loja Centro');
     expect(s).toEqual({

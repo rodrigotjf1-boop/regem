@@ -94,9 +94,40 @@ export interface ChamadaSefaz {
 
 /** Faz a chamada e devolve o XML do elemento de resposta. */
 export function chamarSefaz(p: ChamadaSefaz): Promise<string> {
-  const envelope = envelopeSoap(p.servico, p.corpoXml);
-  const acao = `${NS_WSDL(p.servico)}/${METODO_SOAP[p.servico]}`;
-  const corpo = Buffer.from(envelope, 'utf8');
+  return postarNaSefaz({
+    url: p.url,
+    envelope: envelopeSoap(p.servico, p.corpoXml),
+    acao: `${NS_WSDL(p.servico)}/${METODO_SOAP[p.servico]}`,
+    cert: p.cert,
+    ca: p.ca,
+    timeoutMs: p.timeoutMs,
+    prazoTotalMs: p.prazoTotalMs,
+    extrair: extrairResultado,
+  });
+}
+
+/**
+ * A postagem SOAP 1.2 com o certificado de cliente, para um envelope já montado. É o MESMO caminho do `chamarSefaz` (as três
+ * regras do topo do arquivo), aberto para o serviço que não segue o molde do `nfeDadosMsg` → `nfeResultMsg` — a distribuição das
+ * notas do Ambiente Nacional (`nfeDistDFeInteresse`, NT 2014.002). `extrair` lê o elemento de resposta do corpo e lança
+ * `SefazRecusouChamada` no SOAP Fault; `limiteBytes` corta a resposta grande demais antes de crescer na memória.
+ */
+export interface PostagemSefaz {
+  url: string;
+  envelope: string;
+  /** A ação SOAP (vai no `action` do Content-Type). */
+  acao: string;
+  cert: CertificadoCliente;
+  ca?: string[];
+  timeoutMs?: number;
+  prazoTotalMs?: number;
+  extrair: (respostaSoap: string) => string;
+  limiteBytes?: number;
+}
+
+export function postarNaSefaz(p: PostagemSefaz): Promise<string> {
+  const acao = p.acao;
+  const corpo = Buffer.from(p.envelope, 'utf8');
   const timeoutMs = p.timeoutMs ?? 30_000;
 
   return new Promise((resolveChamada, rejectChamada) => {
@@ -129,15 +160,25 @@ export function chamarSefaz(p: ChamadaSefaz): Promise<string> {
       },
       (res) => {
         const partes: Buffer[] = [];
-        res.on('data', (d) => partes.push(d));
+        let recebidos = 0;
+        res.on('data', (d: Buffer) => {
+          recebidos += d.length;
+          if (p.limiteBytes && recebidos > p.limiteBytes) {
+            // Maior que o limite: decide agora (a resposta não é lida) e derruba a conexão.
+            reject(new SefazRecusouChamada(`resposta maior que ${p.limiteBytes} bytes`));
+            res.destroy();
+            return;
+          }
+          partes.push(d);
+        });
         res.on('end', () => {
           const texto = Buffer.concat(partes).toString('utf8');
           const status = res.statusCode ?? 0;
           try {
             // SOAP Fault costuma vir com HTTP 500 — o motivo está no corpo, então tenta ler.
-            if (status >= 200 && status < 300) return resolve(extrairResultado(texto));
+            if (status >= 200 && status < 300) return resolve(p.extrair(texto));
             try {
-              extrairResultado(texto);
+              p.extrair(texto);
             } catch (e) {
               if (e instanceof SefazRecusouChamada) return reject(e);
             }
