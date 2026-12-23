@@ -22,6 +22,45 @@
 > inclusive o marcado "depois do `.exe` 1.30.21" — a loja que só atualiza pelo ícone não tem nada disto. O que entrar depois do
 > #1824 vai marcado "**depois do `.exe` 1.30.22**".
 
+- **Delivery: os avisos vermelhos que não eram falha do envio (22/12; sem migration; ERR-1879; #1860) — depois do `.exe`
+  1.30.22; vale na nuvem com o deploy do merge e, na loja, com o próximo `.zip`.** Pedido do dono: "sumir com avisos vermelhos
+  de erros no delivery que ficam no topo da página". O "⚠ N envios falharam nas últimas 24 h" acendia com respostas do Anota Aí
+  que não são falha (na nuvem, em 30 dias, 320 das 321): "já está finalizado" ao finalizar vira "enviado"; o HTTP 410 e o "já foi
+  cancelado" viram "não enviado" com o motivo (o último pede para conferir a venda no Regem). A mesma regra lê as linhas antigas.
+  E o erro de uma leitura do Painel do Delivery some quando a leitura seguinte dá certo, com "Tentar agora". **Na loja:** o envio
+  ao Anota Aí sai pela nuvem e a loja grava o que a nuvem responde — as linhas novas já saem certas com o deploy; a regra na
+  leitura das linhas antigas (até 24 h) e a faixa nova do painel, com o `.zip`. Sem `.exe`.
+
+- **Cashback: só o pedido do Regem ganha (22/12; sem migration; ERR-1875; #1859) — depois do `.exe` 1.30.22; vale na nuvem com
+  o deploy do merge e, na loja, com o próximo `.zip`.** Regra do dono: "cashback do cardápio Regem é só para compras no Regem,
+  pedidos de outras plataformas não geram cashback". A lista de 21/12 (os que NÃO ganham: Anota AI e iFood) vira a lista dos que
+  ganham — cardápio (com o atendente do WhatsApp), pedido manual do painel e totem. A 99, o Keeta, o Cardápio Web, o Rappi e todo
+  canal novo ficam de fora. A rotina da nuvem tira, a cada 10 minutos, o crédito que o servidor da loja ainda der a outro canal até
+  o `.zip`. A dica de Delivery › Configurações › Cashback acompanha no PR da impressão do caixa do delivery. Sem `.exe`.
+
+- **O número do pedido procura o do Regem primeiro e o código da outra plataforma depois (22/12; sem migration; ERR-1876;
+  #1858) — depois do `.exe` 1.30.22; vale na nuvem com o deploy do merge e, na loja, com o próximo `.zip`.** Regra do dono:
+  "pedido Regem procura o código, não achou vai para o pedido externo". O "pedido 22" do cliente achava o pedido do Anota AI de
+  código 22 (o mais novo) em vez do pedido 22 do Regem, e o "0189" do iFood virava o pedido 189 do dia. Agora (`common/
+  pedido-pelo-numero.ts`): 1º o número do dia (últimos 3 dias) ou o código do pedido feito no Regem; só sem nada, o código do
+  iFood, da 99, do Keeta, do Anota AI, do Cardápio Web ou do Rappi. Vale no robô do WhatsApp (o telefone dentro da consulta), no
+  pedido do caso do atendente e nas ferramentas do Mister. Sem `.exe`.
+
+- **PDV › Balcão: letra e botões maiores e o botão Mesa ao lado do Viagem (22/12; sem migration; #1856) — depois do `.exe`
+  1.30.22; vale na nuvem com o deploy do merge e, na loja, com o próximo `.zip` (as telas da loja são do servidor dela).** Pedido
+  do dono: "adicionar outro botão de mesa", "aumentar as fontes", "os botões estão pequenos", "botões de pagamento pix dinheiro
+  cartão maiores". Mesa e Viagem lado a lado (um exclui o outro); Mesa grava a venda como consumo na loja (a cozinha e a via
+  mostram "Mesa"), com o número da mesa só com o módulo Mesas e comandas. As formas de pagamento com 56 px, letra de 16 px em
+  negrito e o ícone; Receber com 56 px; o total com 30 px; o nome do item com 16 px; −, + e a lixeira com 44 px. O cinza do texto
+  secundário do Balcão passa a #5B6B7B (contraste de 3,3:1 para 5,5:1), só no Balcão. Sem `.exe`.
+
+- **App do entregador no iPhone, fase I1 (22/12; sem migration; ERR-1878; #1857) — fora do edge: não vai no `.zip` nem no
+  `.exe`.** O app pronto para o iPhone (as frases da câmera e da localização, o modo de segundo plano só de localização, iOS 15)
+  e gerado no Mac do GitHub pelo workflow `ios-entregador.yml` (o job "compilar" a cada push; o "enviar ao TestFlight" só à mão,
+  esperando a conta da Apple da empresa e os 4 segredos no ambiente `testflight` — com o dono). O código em Dart que mudou (os
+  ajustes do iOS nos avisos locais e o espaço de ~10 s entre os envios da posição) entra também no próximo APK do Android, onde
+  não muda o comportamento (lá o envio já era a cada 10 s).
+
 - **O Balcão abre para o operador de caixa de nível execução (22/12; sem migration; ERR-1884) — depois do `.exe` 1.30.22;
   vale na nuvem com o deploy do merge; no servidor da loja, só com o próximo `.zip`.** O perfil com "PDV · Balcão" e sem
   "Loja (perfil)" levava 403 na leitura dos produtos e o Balcão não abria ("Seu perfil de acesso não permite esta ação."):
