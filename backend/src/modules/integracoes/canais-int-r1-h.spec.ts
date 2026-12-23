@@ -153,7 +153,7 @@ describe('INT-R1-15 e a venda antes do status — Anota Aí', () => {
     expect(svc.aceitar).toHaveBeenCalledTimes(1);
   });
 
-  it('a venda não nasceu (materialização falhou): o status "em rota" NÃO é refletido neste ciclo', async () => {
+  it('a venda não nasceu (materialização falhou): o status "pronto" NÃO é refletido neste ciclo', async () => {
     const delivery = { ingest: jest.fn(), materializarSeNovoExterno: jest.fn(async () => 'falhou'), refletirStatusExterno: jest.fn(async () => 'aplicado') };
     const svc = montar([{ _id: 'ord-2', check: 2 }], ['ord-2'], delivery);
     await svc.sincronizar('t1');
@@ -165,6 +165,7 @@ describe('INT-R1-15 e a venda antes do status — Anota Aí', () => {
     const delivery = { ingest: jest.fn(), materializarSeNovoExterno: jest.fn(async () => 'aceito'), refletirStatusExterno: jest.fn(async () => 'aplicado') };
     const svc = montar([{ _id: 'ord-3', check: 2 }], ['ord-3'], delivery);
     await svc.sincronizar('t1');
-    expect(delivery.refletirStatusExterno).toHaveBeenCalledWith('t1', 'anotaai', 'ord-3', 'despachado');
+    // O 2 do Anota Aí ("pronto para entrega") é pronto, nunca "Em rota" (ERR-1885).
+    expect(delivery.refletirStatusExterno).toHaveBeenCalledWith('t1', 'anotaai', 'ord-3', 'pronto');
   });
 });

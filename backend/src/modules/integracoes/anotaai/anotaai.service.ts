@@ -390,10 +390,12 @@ export class AnotaAiService {
         }
         // 2) Reflete o status vindo DA Anota Aí (bidirecional; vale p/ já ingeridos).
         //    A Anota Aí só expõe o `check` numérico (a LIST não traz status textual):
-        //    1 = EM PRODUÇÃO · 2 = "PRONTOS PARA ENTREGA" (na operação da loja = EM ROTA,
-        //    é o último passo antes de finalizar) · 3 = finalizado · 4 = cancelado ·
+        //    1 = EM PRODUÇÃO · 2 = "PRONTOS PARA ENTREGA" · 3 = finalizado · 4 = cancelado ·
         //    5 = negado · 6 = CLIENTE PEDIU CANCELAMENTO (loja aprova → sino).
-        //    Por isso check 2 → 'despachado' (Entregas em andamento), não 'pronto'.
+        //    Check 2 → 'pronto', NUNCA 'despachado' (ERR-1885, 22/12/2026): o "pronto" do KDS do Regem vai ao Anota Aí
+        //    (`/order/ready`), o Anota Aí passa o pedido a 2 e a leitura seguinte trazia esse eco como "Em rota" — sem
+        //    entregador e sem o "Quem leva?" (AE-1: o pedido a receber só sai com um entregador). O Anota Aí não tem
+        //    situação de "saiu para entrega": quem diz que saiu é o despacho no Regem (Painel ou KDS de despacho).
         let alvo: 'pronto' | 'despachado' | 'concluido' | 'cancelado' | null = null;
         if (check === 6) {
           // Não auto-cancela: abre um chamado no sino p/ a loja aceitar/recusar.
@@ -409,7 +411,7 @@ export class AnotaAiService {
           }
         } else if (check === 4 || check === 5) alvo = 'cancelado';
         else if (check === 3) alvo = 'concluido';
-        else if (check === 2) alvo = 'despachado';
+        else if (check === 2) alvo = 'pronto';
         // A partir de "aceito na Anota Aí" (check ≥ 1), garante que o pedido está
         // MATERIALIZADO localmente (vira 'confirmado' = coluna Produção). Sem isso o
         // pedido fica preso em "Em análise" e parece que "não atualiza".

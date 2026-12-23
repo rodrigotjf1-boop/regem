@@ -311,6 +311,10 @@ A fila da cozinha da loja do token — o que o KDS mostra, sem o histórico.
   diferentes, as duas ficam com a etapa mais adiantada. O formato do retrato não muda.
 - **Retirada finalizada pelo canal** (desde 11/11/2026; ex.: a loja finaliza na Anota Aí): o pedido da cozinha sai como
   `entregue` mesmo quando a cobrança ainda fica no balcão do Regem (retirada a pagar) — antes ficava `recebido` para sempre.
+- **Entrega do Anota Aí: "pronto para entrega" é pronto** (desde 22/12/2026, ERR-1885): o "Prontos para entrega" do Anota Aí
+  deixou de levar o pedido do canal a "Em rota" — o eco do próprio "pronto" do KDS o despachava em segundos, sem
+  entregador. Agora o pedido da cozinha de uma entrega do Anota Aí fica `pronto` até o despacho no Regem (Painel ou KDS de
+  despacho) e só então vira `entregue` — antes virava `entregue` logo depois do "Pronto". O formato do retrato não muda.
 - **Pedido que já saiu da loja, em qualquer ordem** (desde 29/11/2026, mig 521): o pedido da cozinha que nasce DEPOIS de
   o pedido do canal ter saído (despachado, entregue ou concluído) já vem `entregue` — não passa por `recebido`; e o pedido
   que chega ao Regem já concluído (ou é ligado à venda depois de sair) fecha os seus como `entregue`. O totem (`Totem`,
