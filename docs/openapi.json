@@ -11760,6 +11760,73 @@
         ]
       }
     },
+    "/api/v1/produtos/copias-para-juntar": {
+      "get": {
+        "operationId": "ProdutoController_copiasParaJuntar",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Produto"
+        ]
+      }
+    },
+    "/api/v1/produtos/{id}/juntar-ao-original": {
+      "post": {
+        "operationId": "ProdutoController_juntarAoOriginal",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "201": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Produto"
+        ]
+      }
+    },
+    "/api/v1/produtos/{id}/reativar": {
+      "post": {
+        "operationId": "ProdutoController_reativar",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Produto"
+        ]
+      }
+    },
     "/api/v1/produtos/{id}": {
       "get": {
         "operationId": "ProdutoController_getOne",
@@ -23874,6 +23941,14 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "name": "mesa",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -23965,6 +24040,36 @@
     "/api/v1/publico/cardapio/{token}/pedido": {
       "post": {
         "operationId": "CardapioPublicoController_pedido",
+        "parameters": [
+          {
+            "name": "token",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "201": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "CardapioPublico"
+        ]
+      }
+    },
+    "/api/v1/publico/cardapio/{token}/entrega": {
+      "post": {
+        "operationId": "CardapioPublicoController_entrega",
         "parameters": [
           {
             "name": "token",
@@ -24101,6 +24206,14 @@
           },
           {
             "name": "produtos",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "mesa",
             "required": false,
             "in": "query",
             "schema": {
@@ -38854,6 +38967,10 @@
       "VariacaoDto": {
         "type": "object",
         "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
           "nome": {
             "type": "string",
             "minLength": 1
@@ -38862,7 +38979,15 @@
             "type": "string"
           },
           "precoVenda": {
-            "type": "number"
+            "type": "number",
+            "minimum": 0,
+            "maximum": 999999.99
+          },
+          "precoCardapio": {
+            "type": "number",
+            "nullable": true,
+            "maximum": 999999.99,
+            "minimum": 1
           },
           "fatorFicha": {
             "type": "number"
@@ -38936,7 +39061,15 @@
             "type": "string"
           },
           "precoVenda": {
-            "type": "number"
+            "type": "number",
+            "minimum": 0,
+            "maximum": 999999.99
+          },
+          "precoCardapio": {
+            "type": "number",
+            "nullable": true,
+            "maximum": 999999.99,
+            "minimum": 1
           },
           "precoCusto": {
             "type": "number"
@@ -39084,6 +39217,14 @@
             }
           },
           "sugestoes": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          "categoriasExtras": {
+            "uniqueItems": true,
             "type": "array",
             "items": {
               "type": "string",
@@ -39138,7 +39279,15 @@
             "type": "string"
           },
           "precoVenda": {
-            "type": "number"
+            "type": "number",
+            "minimum": 0,
+            "maximum": 999999.99
+          },
+          "precoCardapio": {
+            "type": "number",
+            "nullable": true,
+            "maximum": 999999.99,
+            "minimum": 1
           },
           "precoCusto": {
             "type": "number"
@@ -39292,9 +39441,26 @@
               "format": "uuid"
             }
           },
+          "categoriasExtras": {
+            "uniqueItems": true,
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
           "versao": {
             "type": "string",
             "description": "updatedAt do produto lido pela tela (conferência da versão ao trocar o combo)"
+          },
+          "categoriasExtrasAntes": {
+            "maxItems": 100,
+            "description": "\"Também aparece em\" lido pela tela (conferência ao trocar a lista)",
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            }
           }
         }
       },
