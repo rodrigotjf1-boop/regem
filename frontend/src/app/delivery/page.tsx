@@ -40,6 +40,7 @@ import { centavosAReceber } from '@/lib/valor-na-porta';
 import { aguardaAgendado, horaDe, rotuloDoAgendado } from '@/lib/agendado-aguarda';
 import { textoDoTelefone } from '@/lib/telefone-do-pedido';
 import { QuemLevaDialogo } from '@/components/delivery/quem-leva-dialogo';
+import { avisoDosQuePedemCodigo, planoDoFinalizar, semOsMarcados } from '@/lib/finalizar-marcados';
 import { OfertaNoPedido } from '@/components/delivery/oferta-ao-mei';
 import { RecadoDaEntrega } from '@/components/delivery/recado-da-entrega';
 import { useOfertasNoPainel } from '@/components/delivery/use-ofertas';
@@ -647,15 +648,20 @@ export default function DeliveryPage() {
 
   // Finaliza em massa os "em andamento" marcados. Pagos online concluem direto; os
   // a-receber entram na FILA de conferência (abre a tela p/ cada um antes de concluir).
+  // Em rota com o código pedido: só o presidente finaliza sem ele (07/12/2026); para os outros, um a um pelo diálogo do
+  // código — o código do cliente ou a senha de um gerente. Eles continuam marcados e o diálogo do primeiro abre já (ERR-1886:
+  // antes o lote só avisava "finalize um a um" e nada abria — com o pedido marcado, o gerente não tinha por onde finalizar).
   async function finalizarEmMassa() {
-    const marcados = andamento.filter((p) => marcadosAnd.has(p.id) && ['despachado', 'entregue'].includes(p.status));
-    // Em rota com o código pedido: só o presidente finaliza sem ele (07/12/2026); para os outros, um a um, pelo código.
-    const pedemCodigo = cat === 'presidente' ? [] : marcados.filter((p) => p.status === 'despachado' && pedeOCodigo(p));
-    if (pedemCodigo.length)
-      toast.error(
-        `${pedemCodigo.length} pedido(s) em rota pedem o código do cliente: finalize um a um, com o código ou a senha de um gerente.`,
-      );
-    const alvos = marcados.filter((p) => !pedemCodigo.includes(p));
+    const marcados = andamento.filter((p) => marcadosAnd.has(p.id));
+    const plano = planoDoFinalizar(marcados, cat, pedeOCodigo);
+    setMarcadosAnd(new Set(plano.pedemCodigo.map((p) => p.id)));
+    if (plano.abrirCodigo) {
+      setSel(plano.abrirCodigo);
+      setCodigoEntrega({ pedido: plano.abrirCodigo, codigo: '' });
+    }
+    const aviso = avisoDosQuePedemCodigo(plano);
+    if (aviso) toast.info(aviso);
+    const alvos = plano.noLote;
     if (!alvos.length) return;
     const online = alvos.filter((p) => p.pago);
     const aReceber = alvos.filter((p) => !p.pago);
@@ -663,7 +669,6 @@ export default function DeliveryPage() {
     if (aReceber.length) {
       setFilaConferencia(aReceber); // abre a conferência de cada a-receber
     } else {
-      setMarcadosAnd(new Set());
       await reload();
       toast.success(`${online.length} pedido(s) finalizado(s).`);
     }
@@ -1136,7 +1141,13 @@ export default function DeliveryPage() {
         <ConferenciaModal
           pedido={filaConferencia[0]}
           restantes={filaConferencia.length}
-          onFechar={async () => { setFilaConferencia([]); setMarcadosAnd(new Set()); await reload(); }}
+          // A seleção perde só os pedidos desta conferência: os em rota que pedem o código continuam marcados (ERR-1886).
+          onFechar={async () => {
+            const ids = filaConferencia.map((p) => p.id);
+            setFilaConferencia([]);
+            setMarcadosAnd((s) => semOsMarcados(s, ids));
+            await reload();
+          }}
           onConfirmar={async (forma, valorRecebido, pagamentos) => {
             const atual = filaConferencia[0];
             try {
@@ -1145,10 +1156,10 @@ export default function DeliveryPage() {
               toast.error(e instanceof Error ? e.message : 'Erro ao finalizar');
               return;
             }
+            setMarcadosAnd((s) => semOsMarcados(s, [atual.id]));
             const resto = filaConferencia.slice(1);
             setFilaConferencia(resto);
             if (resto.length === 0) {
-              setMarcadosAnd(new Set());
               await reload();
               toast.success('Recebimento(s) registrado(s) — finalizado(s).');
             }
@@ -1216,6 +1227,8 @@ export default function DeliveryPage() {
           onFechar={() => setCodigoEntrega(null)}
           onEntregue={(p) => {
             setCodigoEntrega(null);
+            // Saiu da seleção: o próximo "Finalizar" abre o código do seguinte que ainda está marcado (ERR-1886).
+            setMarcadosAnd((s) => semOsMarcados(s, [p.id]));
             // A entrega ficou confirmada ("entregue"): o Finalizar conclui na hora (pago) ou abre a conferência (a receber).
             void finalizarDireto(p);
           }}

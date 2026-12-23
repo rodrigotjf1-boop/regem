@@ -32,7 +32,13 @@
   "Pedidos · produção" sem "Delivery" via a lista sempre vazia); a tela diz "Não consegui ler os pedidos…" com o motivo
   em vez de "Nenhum pedido". **Até o `.zip`, na loja:** ligar "Loja (perfil)" no perfil Execução (Configurações › Acessos &
   perfis) e recarregar o Balcão em 1 a 2 minutos (a sincronização desce o perfil e o guarda relê as permissões a cada
-  30 s) — e desligar depois do `.zip`; a Retirada, pelo endereço `/pdv/retirada` (favorito), com "Delivery" no perfil.
+  30 s) — e desligar depois do `.zip`; para o item da Retirada aparecer, ligar também "Pedidos · produção" e sair e entrar
+  de novo (o menu lê as permissões no login; a janela do ícone não tem barra de endereço). **E o Finalizar do pedido em
+  rota sem o código (ERR-1886):** com o pedido MARCADO na caixinha, o "FINALIZAR (1)" do Painel do Delivery só avisava
+  "finalize um a um" e a janela do código nunca abria para o gerente (só o presidente finalizava); agora abre a janela do
+  código do primeiro marcado (o código do cliente ou "O cliente está sem o código?" com a senha do gerente) e os outros
+  seguem marcados para o próximo Finalizar. **Até o `.zip`, na loja:** desmarcar a caixinha, tocar no pedido e depois em
+  Finalizar — a janela abre.
 
 - **Delivery › WhatsApp: a busca acha o contato pelo nome e pelo número em todo o histórico, e a conversa mostra o áudio, o vídeo,
   o documento e a mensagem que a Meta não repassou (22/12; sem migration) — depois do `.exe` 1.30.22; vale na nuvem
