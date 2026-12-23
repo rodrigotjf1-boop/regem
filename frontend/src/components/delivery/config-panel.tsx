@@ -849,7 +849,7 @@ export function ConfigPanel({
 
                 {/* CASHBACK */}
                 {sec === 'cashback' && (
-                  <Secao dica="Cashback do cardápio: retorno em valor (% do pedido vira saldo) ou em pontos (troca por produtos). Creditado após a confirmação do pedido; estornado se o pedido for cancelado. Concorre com a fidelidade — a loja escolhe a estratégia.">
+                  <Secao dica="Cashback do cardápio: retorno em valor (% do pedido vira saldo) ou em pontos (troca por produtos). Vale só nos pedidos do Regem — o cardápio digital (também o pedido feito pelo atendente do WhatsApp), o pedido lançado no painel e o totem; os pedidos do iFood, da 99, do Anota AI e de outras plataformas não geram cashback. Creditado após a confirmação do pedido; estornado se o pedido for cancelado. Concorre com a fidelidade — a loja escolhe a estratégia.">
                     <CashbackPanel pode={isGestor} />
                   </Secao>
                 )}

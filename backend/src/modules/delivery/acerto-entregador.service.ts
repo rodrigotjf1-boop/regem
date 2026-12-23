@@ -612,7 +612,8 @@ export class AcertoEntregadorService {
       impressoPor: await this.nomeDe(tenantId, quem.colaboradorId),
       agora: new Date(),
     });
-    return this.producao.imprimirTextoNoCaixa(tenantId, atual ?? row.unidade_id ?? null, terminalId, linhas);
+    // Papel do caixa do delivery: sai onde "Onde cada documento sai › Caixa do delivery" manda (22/12/2026); sem a lista, como sempre.
+    return this.producao.imprimirTextoNoCaixa(tenantId, atual ?? row.unidade_id ?? null, terminalId, linhas, { documento: 'caixa_delivery' });
   }
 
   // ── Os pedidos do dia e do turno (AE-15) ──────────────────────────────────────────────────────────────────────────────────
@@ -799,6 +800,6 @@ export class AcertoEntregadorService {
       agora: new Date(),
       comValores: verFin,
     });
-    return this.producao.imprimirTextoNoCaixa(tenantId, atual, terminalId, linhas);
+    return this.producao.imprimirTextoNoCaixa(tenantId, atual, terminalId, linhas, { documento: 'caixa_delivery' });
   }
 }

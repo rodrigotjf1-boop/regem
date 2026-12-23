@@ -1905,8 +1905,21 @@ export class VendasService {
       });
     }
 
-    // Cupom (via do cliente) — sem terminal → a regra do balcão (as impressoras da lista); sem
-    // regra, a impressora de cupom (faz_cupom) da unidade/rede.
+    // Cupom (via do cliente) com o TERMINAL que vendeu (pedido do dono, 22/12/2026: o PDV 2 passou a vender pela nuvem e a via
+    // saía em todas as impressoras de cupom — nas estações —, não na do PDV 2, a USB do servidor). A venda grava o PDV em
+    // `origem_equipamento_id` (o mesmo id nos dois bancos); aqui ele volta a valer como na venda feita no servidor (`vendaBalcao`):
+    // a regra do balcão com "a impressora do PDV que vendeu" e, sem regra, a impressora deste terminal. A conta da MESA segue o
+    // fechamento da mesa no servidor: sem o terminal direto, e "a impressora do PDV" é a do caixa (o ponto de salão que abriu a
+    // mesa vale pelo PDV principal dele, `terminalCaixa`). Sem terminal gravado (venda antiga) ou terminal que não é PDV (totem),
+    // como antes: as de cupom.
+    // A mesa ABERTA num PDV e PAGA noutro (achado 5 da revisão de 22/12/2026): o `origem_equipamento_id` é de quem abriu (o ponto
+    // de salão); o caixa que RECEBEU está no lançamento da venda — o terminal da sessão dele (`caixa_sessao` e `lancamento_caixa`
+    // descem ao servidor). Sem lançamento (a mesa fechada no salão, o acerto do sub-PDV), o caixa de quem abriu, como antes.
+    const origem = c.origemEquipamentoId ?? null;
+    const terminal = c.mesaId ? null : origem;
+    const terminalDoPdv = c.mesaId
+      ? (await this.terminalDoCaixaQueRecebeu(tenantId, comandaId)) ?? (await this.terminalCaixa(tenantId, origem))
+      : origem;
     const cupom = await this.imprimirViaCliente(
       tenantId,
       comandaId,
@@ -1920,10 +1933,10 @@ export class VendasService {
         total: Number(c.total),
         forma: c.forma ?? null,
       },
+      terminal,
       null,
       null,
-      null,
-      { documento: 'balcao' },
+      { documento: 'balcao', terminalDoPdv },
     );
 
     // Vias de PRODUÇÃO (cozinha/setores) — best-effort, não derruba o cupom.
@@ -3801,6 +3814,24 @@ export class VendasService {
       .where(and(eq(equipamento.id, terminalId), eq(equipamento.tenantId, tenantId)));
     if (!e || e.tipo !== 'salao') return null;
     return { id: e.id, nome: e.nome, pdvMainId: e.pdvMainId, unidadeId: e.unidadeId };
+  }
+
+  // O terminal do caixa que RECEBEU a venda (achado 5 da revisão de 22/12/2026): o da sessão do 1º lançamento de entrada da
+  // comanda (o pagamento), na ordem em que entraram. Sem lançamento numa sessão com terminal: null (quem chama decide).
+  // A entrada ESTORNADA não conta: o estorno é uma linha nova de saída que aponta o original em `estorno_de` (o original fica
+  // com `estorno_de` vazio) — a mesma régua do `FORA_DE_PAR_DE_ESTORNO` do financeiro.
+  private async terminalDoCaixaQueRecebeu(tenantId: string, comandaId: string): Promise<string | null> {
+    const r: any = await this.db.execute(sql`
+      select s.terminal_id
+        from lancamento_caixa l
+        join caixa_sessao s on s.id = l.sessao_id and s.tenant_id = l.tenant_id
+       where l.tenant_id = ${tenantId} and l.comanda_id = ${comandaId}
+         and l.tipo = 'entrada' and l.estorno_de is null and s.terminal_id is not null
+         and not exists (select 1 from lancamento_caixa e where e.tenant_id = l.tenant_id and e.estorno_de = l.id)
+       order by l.created_at, l.id
+       limit 1`);
+    const id = (r.rows ?? r)[0]?.terminal_id;
+    return id ? String(id) : null;
   }
 
   // Terminal cujo caixa recebe o fechamento: o próprio PDV, ou — se for salão — o

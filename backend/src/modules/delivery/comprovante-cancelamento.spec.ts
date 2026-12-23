@@ -102,15 +102,15 @@ descrever('comprovante do cancelamento e quem libera (Postgres real)', () => {
   }
   type Loja = Awaited<ReturnType<typeof loja>>;
 
-  async function aceito(l: Loja) {
+  async function aceito(l: Loja, tipo: 'entrega' | 'retirada' = 'entrega') {
     display++;
     const [p] = await q(
       `insert into pedido_externo (tenant_id, unidade_id, canal, external_id, display_id, numero, cliente_nome, tipo, itens, total,
          forma_pagamento, status, pago)
-       values ($1,$2,'ifood',$3,$4,42,'Cliente de teste','entrega',
+       values ($1,$2,'ifood',$3,$4,42,'Cliente de teste',$5,
          '[{"codigo":"XT1","descricao":"Lanche de teste","quantidade":1,"precoUnitario":20}]'::jsonb,'20.00','online','novo',true)
        returning id`,
-      [l.t, l.u, randomUUID(), String(display)],
+      [l.t, l.u, randomUUID(), String(display), tipo],
     );
     await delivery.aceitar(l.t, l.atendente, p.id);
     return p.id as string;
@@ -172,6 +172,47 @@ descrever('comprovante do cancelamento e quem libera (Postgres real)', () => {
     const l2 = await loja();
     const r: any = await delivery.cancelar(l2.t, l2.atendente, 'execucao', await aceito(l2), 'x', SENHA.gerente, true, null);
     expect(r.comprovante.enfileirados).toBe(2); // sem o PC e sem impressora no perfil: as de cupom, como a sangria
+  });
+
+  // Pedido do dono (22/12/2026): "via que cancela no pdv delivery ... saia no pdv atendimento 1" — o documento "Caixa do
+  // delivery" de Onde cada documento sai. Escolhido, vence o PC que cancelou e o perfil; o cancelamento do balcão não muda.
+  it('com o "Caixa do delivery" escolhido, o comprovante sai SÓ nele, com as vias dele; o do balcão segue o perfil', async () => {
+    const l = await loja(({ caixaDelivery }: any) => ({ cancelamento: { impressoras: [caixaDelivery] } }));
+    await q(`update delivery_config set impressao_regras = $2::jsonb where tenant_id = $1`, [
+      l.t,
+      JSON.stringify({ caixa_delivery: { impressoras: [{ id: l.caixaBalcao, vias: 2 }] } }),
+    ]);
+    const r: any = await delivery.cancelar(l.t, l.atendente, 'execucao', await aceito(l), 'x', SENHA.gerente, true, l.pdv);
+    expect(r.comprovante).toEqual(expect.objectContaining({ enfileirados: 1, impressoras: ['Caixa balcão'] }));
+    expect(await q(`select equipamento_id as eq, vias from impressao_job where tenant_id = $1 and via = 'caixa'`, [l.t])).toEqual([
+      { eq: l.caixaBalcao, vias: 2 },
+    ]);
+
+    // A venda do balcão cancelada no PDV não é do caixa do delivery: o perfil do cancelamento, como sempre.
+    await q(`delete from impressao_job where tenant_id = $1`, [l.t]);
+    await q(`insert into caixa_sessao (tenant_id, unidade_id, terminal_id, origem, status, valor_abertura, aberta_por_id) values ($1,$2,$3,'pdv','aberta',0,$4)`, [
+      l.t, l.u, l.pdv, l.gerente,
+    ]);
+    const c = await um(`insert into comanda (tenant_id, unidade_id, status, senha, senha_prefixo, total, forma) values ($1,$2,'fechada',8,'B',30,'dinheiro') returning id`, [l.t, l.u]);
+    await q(`insert into lancamento_caixa (tenant_id, unidade_id, comanda_id, tipo, valor, data, categoria, forma) values ($1,$2,$3,'entrada',30,current_date,'venda','dinheiro')`, [l.t, l.u, c]);
+    await vendas.cancelar(l.t, l.gerente, 'gerente', c, { motivo: 'Lançado errado' }, l.pdv);
+    expect((await comprovantes(l)).map((x) => x.eq)).toEqual([l.caixaDelivery]);
+  });
+
+  // Revisão de 22/12/2026 (achado 2): o cancelamento da RETIRADA (o pedido que o cliente busca no balcão — a tela PDV · Balcão ›
+  // Retirada cancela pela mesma rota) saía no "Caixa do delivery"; é do caixa do balcão. Só o pedido de ENTREGA é do delivery.
+  it('achado 2: o cancelamento da retirada não usa o "Caixa do delivery" — sai no PC que cancelou; o da entrega, na escolhida', async () => {
+    const l = await loja();
+    await q(`update delivery_config set impressao_regras = $2::jsonb where tenant_id = $1`, [
+      l.t,
+      JSON.stringify({ caixa_delivery: { impressoras: [{ id: l.caixaBalcao, vias: 2 }] } }),
+    ]);
+    const vias = () => q(`select equipamento_id as eq, vias from impressao_job where tenant_id = $1 and via = 'caixa'`, [l.t]);
+    await delivery.cancelar(l.t, l.atendente, 'execucao', await aceito(l, 'retirada'), 'x', SENHA.gerente, true, l.pdv);
+    expect(await vias()).toEqual([{ eq: l.caixaDelivery, vias: null }]); // antes: o caixa do delivery (a escolhida, 2 vias)
+    await q(`delete from impressao_job where tenant_id = $1`, [l.t]);
+    await delivery.cancelar(l.t, l.atendente, 'execucao', await aceito(l), 'x', SENHA.gerente, true, l.pdv);
+    expect(await vias()).toEqual([{ eq: l.caixaBalcao, vias: 2 }]);
   });
 
   it('reabrir pedido: quem liberou fica na auditoria', async () => {

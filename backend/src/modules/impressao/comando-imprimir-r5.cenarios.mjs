@@ -80,6 +80,23 @@ try {
     await query(`delete from impressao_job where via = 'etiqueta'`);
   }
 
+  // ---- Revisão de 22/12/2026 (achado 4): as VIAS da regra do papel do caixa no comando "imprimir" ----
+  if (c.item === 'imprimir-vias') {
+    const criadoEm = new Date(agora - 60_000).toISOString();
+    r.gravadas = {};
+    for (const [nome, vias] of [['dois', 2], ['texto', '2'], ['nove', 9], ['letra', 'x'], ['nulo', null], ['sem', undefined]]) {
+      const dados = { equipamentoId: c.p1, via: 'cliente', conteudo: `CAIXA ${nome}` };
+      if (vias !== undefined) dados.vias = vias;
+      const resp = await cmd.enfileirarImprimirDoComando({
+        query, minha: c.loja, dados, comandoId: randomUUID(), criadoEm, agora, agoraLocal: agora, recibos: new Map(), vistoSemImpressora: new Map(),
+      });
+      const job = (await query(`select vias from impressao_job where conteudo = $1`, [`CAIXA ${nome}`])).rows[0];
+      r.gravadas[nome] = { ok: resp.ok, vias: job ? job.vias : 'sem trabalho' };
+    }
+    r.limites = [0, 1, 5, 6, 2.5, '', true].map((v) => cmd.viasDoComando({ vias: v }));
+    await query(`delete from impressao_job where conteudo like 'CAIXA %'`);
+  }
+
   // ---- IMP-R4-09 (2): a DANFE sem impressora de cupom — o serviço reiniciado no minuto 19 e a confirmação do erro perdida ----
   if (c.item === 'danfe-espera') {
     const min = 60_000;

@@ -764,15 +764,22 @@ export const GUIA_DE_USO: SecaoDoGuia[] = [
     caminho: ['Configurações', 'Impressoras e cupons'],
     rota: '/impressao',
     perm: 'impressoras',
-    palavras: ['onde sai', 'via do cliente', 'via do delivery', 'comanda do entregador', 'vias', 'impressora errada'],
+    palavras: [
+      'onde sai', 'via do cliente', 'via do delivery', 'comanda do entregador', 'vias', 'impressora errada',
+      'caixa do delivery', 'comprovante do cancelamento', 'comprovante do fechamento', 'sangria', 'suprimento', 'acerto do entregador',
+    ],
     passos: [
       'Abra a parte "Onde cada documento sai".',
-      'Para cada documento ("Via do cliente", "Via do delivery", "Via da retirada", "Comanda do entregador"), marque as impressoras e o número de vias.',
+      'Para cada documento ("Via do cliente", "Via do delivery", "Via da retirada", "Comanda do entregador", "Caixa do delivery"), marque as impressoras e o número de vias.',
       'Clique em "Salvar alterações".',
     ],
-    botoes: ['Onde cada documento sai', 'Via do cliente', 'Via do delivery', 'Via da retirada', 'Comanda do entregador', 'Salvar alterações'],
+    botoes: ['Onde cada documento sai', 'Via do cliente', 'Via do delivery', 'Via da retirada', 'Comanda do entregador', 'Caixa do delivery', 'Salvar alterações'],
     imagem: ['Configurações › Impressoras e cupons, no menu', 'a parte "Onde cada documento sai"'],
-    notas: ['Documento sem escolha sai em todas as impressoras de cupom.', 'Só o presidente e o gerente mudam.'],
+    notas: [
+      'Documento sem escolha sai em todas as impressoras de cupom.',
+      'O caixa do delivery é o comprovante do cancelamento do pedido de entrega, do fechamento do turno, da sangria e do suprimento, e o acerto do entregador; vale para a empresa inteira (o caixa do delivery é um só); sem escolha, sai como antes: no computador que pediu ou nas impressoras de cupom.',
+      'Só o presidente e o gerente mudam.',
+    ],
   },
   {
     id: 'rota-da-cozinha',

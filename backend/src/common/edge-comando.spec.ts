@@ -4,7 +4,7 @@ import { randomUUID } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import { Pool } from 'pg';
 import { drizzle } from 'drizzle-orm/node-postgres';
-import { comandosDoServidor, enfileirarComandoEdge } from './edge-comando';
+import { comandosDoServidor, destinoDoPapel, enfileirarComandoEdge } from './edge-comando';
 import { apagarEsquemaDeTeste } from './corrida-de-catalogo';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -197,6 +197,46 @@ descrever('edge_comando com destino (Postgres real)', () => {
     } finally {
       await q(`delete from equipamento where id = $1`, [SRV_A2]);
     }
+  });
+
+  // Revisão de 22/12/2026 (achado 6): o papel do caixa vai a UM servidor escolhido — com `exato`, o servidor que saiu do
+  // cadastro não vira "todos os servidores" (cada um gravava o trabalho e o papel saía uma vez em cada).
+  it('achado 6: com `exato`, só o servidor indicado; sumido, nenhum comando (nunca os outros, nunca a linha sem destino)', async () => {
+    expect(await enfileirarComandoEdge(db, T, 'imprimir', { equipamentoId: SRV_B, exato: true, dados: { conteudo: 'x' } })).toBe(1);
+    expect((await q(`select equipamento_id from edge_comando`)).rows.map((r: any) => r.equipamento_id)).toEqual([SRV_B]);
+    await q(`delete from edge_comando`);
+    expect(await enfileirarComandoEdge(db, T, 'imprimir', { equipamentoId: randomUUID(), exato: true, dados: { conteudo: 'x' } })).toBe(0);
+    expect((await q(`select count(*)::int as n from edge_comando`)).rows[0].n).toBe(0);
+    // Sem `exato`, o de sempre: o servidor que não existe cai nos servidores da empresa (as outras chamadas não mudam).
+    expect(await enfileirarComandoEdge(db, T, 'imprimir', { equipamentoId: randomUUID(), dados: { conteudo: 'x' } })).toBe(2);
+  });
+});
+
+// Revisão de 22/12/2026 (achado 6): para que servidor vai o papel de cada impressora — a regra pura.
+describe('destinoDoPapel (um servidor por impressora)', () => {
+  const vivos = (unidades: string[], semUnidade = false) => ({ ativo: unidades.length > 0 || semUnidade, unidades, semUnidade });
+
+  it('a impressora com loja vai ao servidor da loja dela; sem ele, ao servidor sem loja; sem nenhum, à fila da nuvem', () => {
+    expect(destinoDoPapel('A', null, vivos(['A', 'B']))).toEqual({ loja: 'A' });
+    expect(destinoDoPapel('A', 'B', vivos(['A', 'B']))).toEqual({ loja: 'A' }); // a da impressora vence a da operação
+    expect(destinoDoPapel('C', null, vivos(['A'], true))).toEqual({ loja: null });
+    expect(destinoDoPapel('C', null, vivos(['A']))).toBeNull(); // antes: o comando ia ao servidor de OUTRA loja
+    // Com servidor na loja e servidor sem loja: só o da loja (antes, os dois gravavam o trabalho).
+    expect(destinoDoPapel('A', null, vivos(['A'], true))).toEqual({ loja: 'A' });
+  });
+
+  it('a impressora sem loja segue a loja da operação; sem as duas (o caixa do delivery), a única loja com servidor', () => {
+    expect(destinoDoPapel(null, 'B', vivos(['A', 'B']))).toEqual({ loja: 'B' });
+    expect(destinoDoPapel(null, null, vivos([], true))).toEqual({ loja: null });
+    expect(destinoDoPapel(null, null, vivos(['A'], true))).toEqual({ loja: null });
+    expect(destinoDoPapel(null, null, vivos(['A']))).toEqual({ loja: 'A' });
+    // Servidor em duas lojas e nada diz onde a impressora está: nenhum comando (antes: um por servidor — o papel em dobro).
+    expect(destinoDoPapel(null, null, vivos(['A', 'B']))).toEqual({ ambigua: true });
+  });
+
+  it('sem servidor ligado: a fila da nuvem', () => {
+    expect(destinoDoPapel('A', null, vivos([]))).toBeNull();
+    expect(destinoDoPapel(null, null, vivos([]))).toBeNull();
   });
 });
 

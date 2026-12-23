@@ -376,6 +376,8 @@ export function CaixaPanel({
         agendadosMantidos: [...mantidos],
       });
       setResultado(r);
+      // O comprovante do fechamento que não saiu (pedido do dono, 22/12/2026): o servidor diz, e a tela avisa com o motivo.
+      avisarComprovante(r, 'O comprovante do fechamento');
     } catch (e) {
       toast.error(e instanceof Error ? e.message : 'Erro ao fechar o caixa');
       // Outro fechamento terminou antes (dois toques, dois aparelhos): este caixa já está fechado — sai e atualiza.

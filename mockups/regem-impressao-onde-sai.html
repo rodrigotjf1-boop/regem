@@ -60,6 +60,8 @@ p{margin:0}
 .regras select{width:100%;max-width:280px;border:1px solid var(--line-2);border-radius:10px;padding:8px 10px;background:var(--card);color:var(--ink)}
 .regras .fixo{color:var(--ink-2);font-size:13.5px}
 .regras .falta{margin-top:6px}
+/* O aviso "Ainda não escolhida…" quebra a linha: frase longa numa etiqueta sem quebra alargava a tabela (V45). */
+.regras .falta .pill{white-space:normal;border-radius:10px}
 @container (max-width:640px){
   .regras,.regras tbody,.regras tr,.regras td,.regras caption{display:block;width:100%}
   .regras thead{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
@@ -142,7 +144,7 @@ p{margin:0}
       <div class="cab"><b>Onde cada documento sai</b><span>Loja · servidor da loja</span></div>
       <div class="corpo">
         <table class="regras">
-          <caption>6 documentos · as impressoras de cupom da sua loja</caption>
+          <caption>7 documentos · as impressoras de cupom da sua loja</caption>
           <thead><tr><th scope="col">Documento</th><th scope="col">Quando sai</th><th scope="col">Sai em</th></tr></thead>
           <tbody>
             <tr>
@@ -176,6 +178,15 @@ p{margin:0}
               </td>
             </tr>
             <tr>
+              <!-- Pedido do dono (22/12/2026): o papel do caixa do delivery numa impressora escolhida (ex.: a do PDV de atendimento). -->
+              <td class="doc" data-r="Documento">Caixa do delivery<small>Cancelamento, fechamento do turno, sangria, suprimento e o acerto do entregador</small></td>
+              <td data-r="Quando sai">Ao cancelar, fechar o turno, tirar ou pôr dinheiro e receber do entregador</td>
+              <td data-r="Sai em">
+                <div class="multi" id="m-caixa_delivery" role="group" aria-label="Caixa do delivery sai em"></div>
+                <p class="falta" id="falta-caixa_delivery" hidden><span class="pill aviso">Ainda não escolhida: como hoje — na impressora do PC que pediu, ou nas de cupom</span></p>
+              </td>
+            </tr>
+            <tr>
               <td class="doc" data-r="Documento">Produção<small>Cozinha, bar e montagem</small></td>
               <td data-r="Quando sai">Ao vender ou aceitar</td>
               <td data-r="Sai em"><span class="fixo">Pelo direcionamento de cada produto e setor (sem mudança)</span></td>
@@ -198,6 +209,7 @@ p{margin:0}
         <button type="button" data-caso="reimp" aria-pressed="false">Reimprimir no PC do delivery</button>
         <button type="button" data-caso="pdv1" aria-pressed="false">Venda no PDV1</button>
         <button type="button" data-caso="entregador" aria-pressed="false">Cupom do entregador</button>
+        <button type="button" data-caso="caixa" aria-pressed="false">Fechar o caixa do delivery</button>
       </div>
       <div class="trajeto" id="trajeto" aria-live="polite"></div>
       <p class="nota">A estação só imprime o que o servidor manda para ela. Quem escolhe o lugar é a regra do documento, no servidor da loja.</p>
@@ -346,6 +358,7 @@ p{margin:0}
     delivery: { 'Caixa delivery': { on: true, vias: 1 }, 'Caixa Regem': { on: true, vias: 1 } },
     retirada: { 'Caixa delivery': { on: false, vias: 1 }, 'Caixa Regem': { on: true, vias: 1 } },
     entregador: { 'Caixa delivery': { on: true, vias: 1 }, 'Caixa Regem': { on: false, vias: 1 } },
+    caixa_delivery: { 'Caixa delivery': { on: false, vias: 1 }, 'Caixa Regem': { on: false, vias: 1 } },
   };
   let caso = 'ifood';
 
@@ -375,6 +388,8 @@ p{margin:0}
     $('#m-retirada').hidden = retiradaMesma;
     const delivery = marcadas('delivery');
     $('#falta-delivery').hidden = delivery.length > 0;
+    const caixaDelivery = marcadas('caixa_delivery');
+    $('#falta-caixa_delivery').hidden = caixaDelivery.length > 0;
     const todas = [{ chave: 'Caixa delivery', vias: 1 }, { chave: 'Caixa Regem', vias: 1 }];
     let titulo = '', onde = [], antes = '';
     if (caso === 'ifood') {
@@ -394,6 +409,10 @@ p{margin:0}
       titulo = 'Venda fechada no PDV1 → via do cliente';
       onde = marcadas('balcao').map((m) => (m.chave === 'pdv' ? { chave: PDV.PDV1, vias: m.vias } : m));
       antes = 'Hoje: a impressora do PDV1 (Caixa Regem), uma via.';
+    } else if (caso === 'caixa') {
+      titulo = 'Fechar o turno do caixa do delivery (no PC "Pdv delivery") → comprovante do fechamento';
+      onde = caixaDelivery.length ? caixaDelivery : [{ chave: PDV['Pdv delivery'], vias: 1 }];
+      antes = 'Hoje: a impressora do PC que pediu (ou as de cupom, se ele não tem). O cancelamento, a sangria, o suprimento e o acerto do entregador seguem a mesma escolha.';
     } else {
       titulo = 'Cupom do entregador';
       const lista = mesma ? delivery : marcadas('entregador');
@@ -416,7 +435,7 @@ p{margin:0}
   }));
   $('#entregador-mesma').addEventListener('change', desenhar);
   $('#retirada-mesma').addEventListener('change', desenhar);
-  ['balcao', 'delivery', 'retirada', 'entregador'].forEach(montar);
+  ['balcao', 'delivery', 'retirada', 'entregador', 'caixa_delivery'].forEach(montar);
   desenhar();
 
   // Pareamento em três passos
