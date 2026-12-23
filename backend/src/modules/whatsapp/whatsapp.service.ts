@@ -32,6 +32,7 @@ import { comNomeDoEntregadorParaOCliente, entregadorParaOAcompanhar } from '../.
 import { avisoDeChegadaDosPedidos } from '../../common/aviso-de-chegada';
 import { prazoParaOAcompanhar } from '../../common/prazo-do-pedido';
 import { caminhoDaAvaliacao, responderPelaAvaliacao } from '../../common/avaliacao-do-atendente';
+import { sqlPrecoDoCardapio } from '../../common/preco-do-canal';
 
 /**
  * O telefone das consultas do robô (16/11/2026 — o documento do dono, "separação de acesso: vincular ferramentas ao
@@ -1026,7 +1027,8 @@ export class WhatsappService {
     const cfg = (cfgRow?.rows ?? cfgRow)?.[0];
     if (!cfg) throw new NotFoundException('Cardápio não encontrado.');
 
-    // Categorias ativas + itens do cardápio digital (nome/descrição/foto/preço).
+    // Categorias ativas + itens do cardápio digital (nome/descrição/foto/preço). O preço é o do CARDÁPIO DIGITAL (mig 609; vazio =
+    // o do balcão), e a promoção se mede contra ele (P-5) — o PDF vai ao cliente do WhatsApp, que pede pelo cardápio.
     const catRows: any = await this.db.execute(sql`
       select id, nome from categoria_produto
        where tenant_id = ${tenantId} and coalesce(ativo, true) = true and deleted_at is null
@@ -1035,7 +1037,7 @@ export class WhatsappService {
     const categorias: any[] = [];
     for (const c of catRows?.rows ?? catRows) {
       const prods: any = await this.db.execute(sql`
-        select nome, descricao, preco_venda as "precoVenda",
+        select nome, descricao, ${sqlPrecoDoCardapio('produto')} as "precoVenda",
                preco_promocional as "precoPromocional", imagem_ref as "imagemUrl"
           from produto
          where tenant_id = ${tenantId} and categoria_id = ${c.id}
@@ -1048,7 +1050,7 @@ export class WhatsappService {
     // Produtos SEM categoria (ou em categoria inativa) ficavam de fora — vão numa
     // seção "Outros" no fim, para o cardápio não sair incompleto.
     const semCat: any = await this.db.execute(sql`
-      select p.nome, p.descricao, p.preco_venda as "precoVenda",
+      select p.nome, p.descricao, ${sqlPrecoDoCardapio('p')} as "precoVenda",
              p.preco_promocional as "precoPromocional", p.imagem_ref as "imagemUrl"
         from produto p
        where p.tenant_id = ${tenantId} and coalesce(p.ativo, true) = true

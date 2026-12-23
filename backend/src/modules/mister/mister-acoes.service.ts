@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { Inject, Injectable, Logger, OnModuleInit, Optional } from '@nestjs/common';
+import { HttpException, Inject, Injectable, Logger, OnModuleInit, Optional } from '@nestjs/common';
 import { sql } from 'drizzle-orm';
 import { DRIZZLE, DrizzleDB } from '../../db/drizzle.module';
 import { uuidDeChave } from '../../common/id-deterministico';
@@ -58,7 +58,15 @@ import {
   resumoDoPreco,
   reaisDaAcao,
   canaisComOPreco,
+  ondeOPreco,
+  paresGravados,
+  precosEOnde,
+  precosPedidos,
+  resolverPrecoPedido,
+  type CanalDoPreco,
+  type CanalPedidoDoPreco,
   type MudancaDePreco,
+  type PrecoPedido,
   resumoDoHorario,
   type MudancaDeHorario,
   linhaDaConta,
@@ -118,6 +126,7 @@ import { colunasDoApelido, numeroProcurado, procurarPeloNumero } from '../../com
 import { acharCampanha, gravarDadoInformado } from './mister-indicadores.leitura';
 import { ifoodPeloOrzuniLigado } from '../../common/ifood-pelo-orzuni';
 import { precosNa99Ligado } from '../../common/precos-na-99';
+import { recusaDaPromocaoNoCardapio, sqlPrecoDoCardapio } from '../../common/preco-do-canal';
 import {
   NOMES_DOS_DIAS,
   gravarHorariosDosDias,
@@ -368,11 +377,17 @@ export class MisterAcoesService implements OnModuleInit {
         alvo = `${it.id}:${c.parametros.tipo}:${c.parametros.quantidade ?? c.parametros.saldoContado}`;
       }
       if (c.parametros.acao === 'mudar_preco') {
-        // Lote 8: uma proposta por produto. Pedir outro preço troca a anterior, e o link dela para de valer.
+        // Lote 8: uma proposta por produto. Pedir outro preço troca a anterior, e o link dela para de valer — por isso o preço
+        // diferente em cada canal vem numa proposta só, um par por canal (2ª revisão de 22/12/2026, achado 4).
         const m = await this.prepararPreco(e, c.parametros, e.lojaUnica && !loja.atual ? null : lojas);
         if ('erro' in m) return recusa(m.erro);
         unidadeId = m.unidadeId ?? unidadeId;
         parametros.produtoId = m.id;
+        // Os canais já resolvidos pelo cadastro (o "no Regem" sem dizer qual vira o balcão — mig 609), cada um com o preço novo
+        // dele: o que o PIN autoriza é a `mudanca` inteira, par a par.
+        parametros.canais = m.mudanca.canais.map((x) => x.canal);
+        parametros.precoNovo = m.mudanca.para;
+        if (c.parametros.precos?.length) parametros.precos = m.mudanca.canais.map((x) => ({ canal: x.canal, precoNovo: x.para ?? m.mudanca.para }));
         parametros.mudanca = m.mudanca;
         resumo = resumoDoPreco(m.mudanca);
         alvo = m.id;
@@ -1203,7 +1218,8 @@ export class MisterAcoesService implements OnModuleInit {
     }
     const pr = await this.acharProduto(e.tenantId, x.produto, lojas);
     if ('erro' in pr) return pr;
-    const [p] = linhas(await this.db.execute(sql`select preco_venda::float8 as "precoVenda", preco_promocional::float8 as "precoPromocional" from produto where id = ${pr.id}::uuid`));
+    // A promoção vale no cardápio digital e se mede contra o preço DELE (mig 609, P-5; vazio = o do balcão) — o "de" do resumo.
+    const [p] = linhas(await this.db.execute(sql`select ${sqlPrecoDoCardapio('produto')}::float8 as "precoVenda", preco_promocional::float8 as "precoPromocional" from produto where id = ${pr.id}::uuid`));
     const atual = { nome: pr.nome, precoVenda: Number(p?.precoVenda ?? 0), precoPromocional: p?.precoPromocional == null ? null : Number(p.precoPromocional) };
     const nao = conferirPromocao(atual, x.precoPromocional);
     if (nao) return { erro: nao };
@@ -2092,7 +2108,7 @@ export class MisterAcoesService implements OnModuleInit {
    */
   private async prepararPreco(
     e: EscopoDoMister,
-    a: { produto: string; canais: CanalDoProduto[]; precoNovo: number },
+    a: { produto: string; canais: CanalPedidoDoPreco[]; precoNovo: number; precos?: PrecoPedido[] },
     lojas: string[] | null,
   ): Promise<{ id: string; unidadeId: string | null; mudanca: MudancaDePreco } | { erro: string }> {
     const pr = await this.acharProduto(e.tenantId, a.produto, lojas);
@@ -2100,7 +2116,7 @@ export class MisterAcoesService implements OnModuleInit {
     const [l] = linhas(
       await this.db.execute(sql`
         select p.unidade_id::text as "unidadeId", p.preco_venda::text as "precoVenda", p.preco_ifood::text as "precoIfood", p.preco_99::text as "preco99",
-               p.preco_promocional::text as promocao,
+               p.preco_promocional::text as promocao, p.preco_cardapio::text as "precoCardapio",
                exists (select 1 from produto_variacao v where v.tenant_id = p.tenant_id and v.produto_id = p.id and v.deleted_at is null and v.ativo) as "temVariacao",
                (select count(*)::int from unidade u where u.tenant_id = p.tenant_id and u.deleted_at is null) as "quantasLojas"
           from produto p
@@ -2108,80 +2124,160 @@ export class MisterAcoesService implements OnModuleInit {
     );
     if (!l) return { erro: TEXTOS_DAS_ACOES.produtoNaoAchado };
     if (l.temVariacao) return { erro: TEXTOS_DAS_ACOES.precoComVariacao(pr.nome) };
-    if (a.canais.includes('ifood')) {
+    // Mig 609 (achados 1, 6 e 8 da revisão): o "no Regem" sem dizer qual se resolve AQUI, pelo cadastro — com o cardápio digital
+    // em branco é o balcão (e o cardápio segue junto); com preço próprio no cardápio, nada é proposto e a IA pergunta qual.
+    const temPrecoNoCardapio = l.precoCardapio !== null && l.precoCardapio !== undefined;
+    // Achado 4 (2ª revisão): os pares — um preço por canal, numa proposta só — pela MESMA resolução da avaliação.
+    const resolvido = resolverPrecoPedido(precosPedidos(a), temPrecoNoCardapio, pr.nome);
+    if ('erro' in resolvido) return resolvido;
+    const pares = resolvido.pares;
+    const canais = pares.map((x) => x.canal);
+    const paraDe = (c: CanalDoPreco) => pares.find((x) => x.canal === c)!.para;
+    if (canais.includes('ifood')) {
       if (!(await ifoodPeloOrzuniLigado(this.db, e.tenantId))) return { erro: TEXTOS_DAS_ACOES.precoCanalDesligado('no iFood') };
       if (!pr.noIfood) return { erro: TEXTOS_DAS_ACOES.precoForaDoCanal(pr.nome, 'no iFood') };
     }
-    if (a.canais.includes('99food')) {
+    if (canais.includes('99food')) {
       if (!(await precosNa99Ligado(this.db, e.tenantId))) return { erro: TEXTOS_DAS_ACOES.precoCanalDesligado('na 99') };
       if (!pr.na99) return { erro: TEXTOS_DAS_ACOES.precoForaDoCanal(pr.nome, 'na 99') };
     }
-    const hoje = (c: CanalDoProduto): number | null => {
-      const v = c === 'regem' ? l.precoVenda : c === 'ifood' ? l.precoIfood : l.preco99;
+    // O de hoje de cada canal: o do cardápio digital é o que o cliente paga (o próprio, ou o do balcão quando em branco).
+    const hoje = (c: CanalDoPreco): number | null => {
+      const v = c === 'regem' ? l.precoVenda : c === 'cardapio' ? (temPrecoNoCardapio ? l.precoCardapio : l.precoVenda) : c === 'ifood' ? l.precoIfood : l.preco99;
       return v === null || v === undefined ? null : Number(v);
     };
     // Com o PIN da sessão vencido, o preço de hoje não aparece: nem na pergunta, nem na recusa de "já custa isso".
-    if (e.verValores && canaisComOPreco(l, a.canais, a.precoNovo).length === a.canais.length) return { erro: TEXTOS_DAS_ACOES.precoIgual(pr.nome, reaisDaAcao(a.precoNovo)) };
+    if (e.verValores && canaisComOPreco(l, canais, paraDe).length === canais.length) return { erro: TEXTOS_DAS_ACOES.precoIgual(pr.nome, '', precosEOnde(pares)) };
+    // 3ª revisão, achado 4 (V74): o par balcão × cardápio conferido no ESTADO FINAL — o que será GRAVADO (`paresGravados`, a mesma
+    // função da execução) sobre o de hoje —, pela MESMA função da tela. Recusado aqui, nada é proposto: o PIN não é gasto num
+    // par que a gravação recusaria. A gravação confere de novo, com a linha travada (`ProdutoService.precosDosCanais`).
+    const gravados = paresGravados(pares, !temPrecoNoCardapio);
+    if (gravados.some((x) => x.canal === 'regem' || x.canal === 'cardapio')) {
+      const final = (c: 'regem' | 'cardapio') => gravados.find((x) => x.canal === c)?.para ?? (c === 'regem' ? l.precoVenda : l.precoCardapio);
+      if (recusaDaPromocaoNoCardapio(final('regem'), final('cardapio'), l.promocao)) return { erro: TEXTOS_DAS_ACOES.precoContraAPromocao(pr.nome) };
+    }
     return {
       id: pr.id,
       unidadeId: l.unidadeId ?? null,
       mudanca: {
         nome: pr.nome,
-        para: a.precoNovo,
-        canais: a.canais.map((canal) => ({ canal, de: e.verValores ? hoje(canal) : null })),
+        para: pares[0].para,
+        canais: pares.map(({ canal, para }) => ({ canal, de: e.verValores ? hoje(canal) : null, para })),
         temPromocao: l.promocao !== null && l.promocao !== undefined,
         promocao: e.verValores && l.promocao !== null && l.promocao !== undefined ? Number(l.promocao) : null,
         todasAsLojas: !l.unidadeId && Number(l.quantasLojas) > 1,
+        // P-10 (mig 609): o "regem" é o balcão; o preço próprio do cardápio digital fica (sem ele, o cardápio segue o balcão).
+        temPrecoNoCardapio,
+        precoNoCardapio: e.verValores && l.precoCardapio !== null && l.precoCardapio !== undefined ? Number(l.precoCardapio) : null,
       },
     };
   }
 
   /**
-   * Lote 8: o preço pelo MESMO `ProdutoService.precoDoCanal` da Gestão do catálogo (ele audita o "de → para" e o gatilho põe o
-   * app na fila), um canal por vez. O desfecho sai do que ficou gravado, canal a canal.
+   * Lote 8: o preço pelo `ProdutoService.precosDosCanais` — as regras da Gestão do catálogo (a mesma conferência de cada valor e
+   * de cada canal, a auditoria do "de → para", o gatilho que põe o app na fila) com todos os canais numa gravação só, tudo ou nada
+   * (3ª revisão de 22/12/2026, achados 3 e 4). O desfecho sai do que ficou gravado, canal a canal.
    */
   private async aplicarPreco(
     p: { tenantId: string },
-    a: { produto: string; canais: CanalDoProduto[]; precoNovo: number; produtoId?: string; mudanca?: MudancaDePreco },
+    a: { produto: string; canais: CanalDoPreco[]; precoNovo: number; precos?: { canal: CanalDoPreco; precoNovo: number }[]; produtoId?: string; mudanca?: MudancaDePreco },
     ator: { id: string; perfil: string },
   ): Promise<{ feita: boolean; texto: string }> {
     if (!this.produtos || !a.produtoId) return { feita: false, texto: 'o cadastro dos produtos não está disponível agora. Nada foi feito.' };
     const nome = a.mudanca?.nome ?? a.produto;
+    // Achado 4 (2ª revisão): o preço novo de CADA canal é o que a mensagem e a página do PIN mostraram (a `mudanca`); a proposta
+    // guardada antes dos pares tem um preço só (`precoNovo`).
+    const alvoDe = (c: CanalDoPreco): number => {
+      const mostrado = a.mudanca?.canais?.find((x) => x.canal === c);
+      return mostrado?.para ?? a.precos?.find((x) => x.canal === c)?.precoNovo ?? a.mudanca?.para ?? a.precoNovo;
+    };
+    const pares = a.canais.map((canal) => ({ canal, para: alvoDe(canal) }));
+    const produtoId = a.produtoId;
+    const lerPrecos = () => this.lerPrecosDoProduto(p.tenantId, produtoId);
+    const agora = await lerPrecos();
+    if (!agora) return { feita: false, texto: 'o produto não foi encontrado. Nada foi feito.' };
+    const emBranco = (v: unknown) => v === null || v === undefined || v === '';
     // Rodada 7, MIS-D-07 (ERR-655): a pessoa autorizou "de R$ X para R$ Y". Se alguém mudou o preço pela tela entre a pergunta
     // e o PIN, o preço de agora não é o "de" que ela viu: nada é gravado por cima, e ela pergunta de novo com o preço novo.
     if (a.mudanca?.canais?.length) {
-      const [agora] = linhas(
-        await this.db.execute(sql`
-          select preco_venda::text as "precoVenda", preco_ifood::text as "precoIfood", preco_99::text as "preco99"
-            from produto where id = ${a.produtoId}::uuid and tenant_id = ${p.tenantId}::uuid and deleted_at is null`),
-      );
-      if (!agora) return { feita: false, texto: 'o produto não foi encontrado. Nada foi feito.' };
-      const centavos = (v: unknown) => (v === null || v === undefined || v === '' ? null : Math.round(Number(v) * 100));
-      const deAgora = (c: CanalDoProduto) => centavos(c === 'regem' ? agora.precoVenda : c === 'ifood' ? agora.precoIfood : agora.preco99);
+      const centavos = (v: unknown) => (emBranco(v) ? null : Math.round(Number(v) * 100));
+      const deAgora = (c: CanalDoPreco) =>
+        centavos(
+          c === 'regem' ? agora.precoVenda : c === 'cardapio' ? (emBranco(agora.precoCardapio) ? agora.precoVenda : agora.precoCardapio) : c === 'ifood' ? agora.precoIfood : agora.preco99,
+        );
+      // A releitura vale para CADA par (achado 4): qualquer canal da mudança que mexeu pela tela para a proposta inteira.
       const mudou = a.mudanca.canais.some((x) => a.canais.includes(x.canal) && deAgora(x.canal) !== centavos(x.de));
-      if (mudou) return { feita: false, texto: TEXTOS_DAS_ACOES.precoMudouDesdeAPergunta(nome) };
+      // Mig 609 (V125): a mensagem disse se o cardápio digital seguia o balcão ou ficava com o preço próprio — e, com o balcão na
+      // mudança, isso decide o que é gravado (`paresGravados`, achado 5 da 3ª revisão). Se mudou pela tela no meio, o efeito não é
+      // mais o que a pessoa viu: nada é gravado.
+      const disseOCardapio = a.mudanca.temPrecoNoCardapio !== undefined && a.canais.includes('regem');
+      const mudouOCardapio = disseOCardapio && a.mudanca.temPrecoNoCardapio !== !emBranco(agora.precoCardapio);
+      if (mudou || mudouOCardapio) return { feita: false, texto: TEXTOS_DAS_ACOES.precoMudouDesdeAPergunta(nome) };
     }
-    let motivo: string | null = null;
-    for (const canal of a.canais) {
-      try {
-        await this.produtos.precoDoCanal(p.tenantId, a.produtoId, canal, a.precoNovo, ator);
-      } catch (err: any) {
-        motivo = String(err?.response?.message ?? err?.message ?? 'o serviço recusou').slice(0, 200).replace(/[.\s]+$/, '');
-        this.logger.warn(`o preço do canal ${canal} não mudou: ${motivo}`);
-        break;
+    // O que é gravado sai da MESMA função das notas da proposta e da página do PIN (achado 5 da 3ª revisão, V125): o cardápio em
+    // branco com o mesmo preço do balcão continua seguindo o balcão (não ganha um preço próprio que ninguém pediu); com preços
+    // diferentes (achado 4), ele passa a ter o próprio, como a mensagem disse. O estado do cardápio é o que a mensagem mostrou
+    // (a releitura acima garante que é o de agora); a proposta guardada antes dele lê o de agora.
+    const cardapioEmBranco = a.mudanca?.temPrecoNoCardapio !== undefined ? !a.mudanca.temPrecoNoCardapio : emBranco(agora.precoCardapio);
+    const gravados = paresGravados(pares, cardapioEmBranco);
+    // Achados 3 e 4 da 3ª revisão (V118, V74): todos os pares numa gravação só, tudo ou nada, com o par balcão × cardápio conferido
+    // no ESTADO FINAL pela regra da tela — nunca um canal por vez (o balcão ficava gravado com o cardápio recusado, e o par válido
+    // era recusado pelo estado do meio).
+    try {
+      await this.produtos.precosDosCanais(p.tenantId, produtoId, gravados.map(({ canal, para }) => ({ canal, valor: para })), ator);
+    } catch (err: any) {
+      // 4ª revisão de 22/12/2026, achado 2 (V142): só a RECUSA do serviço (a `HttpException` que ele lança antes do `update` — a
+      // regra da promoção, o canal desligado, o valor, o produto que sumiu) prova que nada foi gravado: a transação voltou, e a
+      // resposta diz o motivo. Outra exceção pode ter chegado DEPOIS de o banco gravar (a conexão que cai no COMMIT já efetivado:
+      // o preço mudou e o app entrou na fila) — então a resposta sai do que está gravado, relido abaixo, nunca "nada foi feito".
+      const motivo = String(err?.response?.message ?? err?.message ?? 'o serviço recusou').slice(0, 200).replace(/[.\s]+$/, '');
+      if (err instanceof HttpException) {
+        this.logger.warn(`o preço não mudou (${gravados.map((x) => x.canal).join(', ')}): ${motivo}`);
+        return { feita: false, texto: TEXTOS_DAS_ACOES.precoNaoMudou(nome, motivo) };
       }
+      this.logger.warn(`a gravação do preço não respondeu (${gravados.map((x) => x.canal).join(', ')}): ${motivo} — confiro pelo que ficou gravado`);
     }
-    const [l] = linhas(
-      await this.db.execute(sql`
-        select preco_venda::text as "precoVenda", preco_ifood::text as "precoIfood", preco_99::text as "preco99"
-          from produto where id = ${a.produtoId}::uuid and tenant_id = ${p.tenantId}::uuid and deleted_at is null`),
-    );
+    let l: Awaited<ReturnType<typeof lerPrecos>>;
+    try {
+      l = await lerPrecos();
+    } catch (err: any) {
+      // Sem a releitura não há como saber o que ficou: nem "feito", nem "nada foi feito" (V142).
+      this.logger.warn(`a releitura do preço falhou: ${String(err?.message ?? err).slice(0, 200)}`);
+      return { feita: false, texto: TEXTOS_DAS_ACOES.precoNaoSeiSeMudou(nome) };
+    }
     if (!l) return { feita: false, texto: 'o produto não foi encontrado. Nada foi feito.' };
-    const certos = canaisComOPreco(l, a.canais, a.precoNovo);
-    const preco = reaisDaAcao(a.precoNovo);
-    if (certos.length === a.canais.length) return { feita: true, texto: TEXTOS_DAS_ACOES.precoFeito(nome, preco, ondeOProduto(a.canais), a.canais.some((c) => c !== 'regem')) };
-    if (!certos.length) return { feita: false, texto: TEXTOS_DAS_ACOES.precoNaoMudou(nome, motivo) };
-    return { feita: false, texto: TEXTOS_DAS_ACOES.precoEmParte(nome, preco, ondeOProduto(certos), ondeOProduto(a.canais.filter((c) => !certos.includes(c))), motivo) };
+    const certos = canaisComOPreco(l, a.canais, alvoDe);
+    // A confirmação diz onde o preço ficou, pelo que ficou GRAVADO: com o cardápio digital em branco, ele seguiu o balcão; com
+    // um preço por canal, os dois — cada um com o seu (achado 4).
+    const temApp = a.canais.some((c) => c === 'ifood' || c === '99food');
+    if (certos.length === a.canais.length) return { feita: true, texto: TEXTOS_DAS_ACOES.precoFeito(nome, '', precosEOnde(pares, emBranco(l.precoCardapio)), temApp) };
+    if (!certos.length) return { feita: false, texto: TEXTOS_DAS_ACOES.precoNaoMudou(nome, null) };
+    // Gravou, e a releitura não bate em todos (alguém mexeu logo depois): o que está gravado agora, canal a canal.
+    return {
+      feita: false,
+      texto: TEXTOS_DAS_ACOES.precoEmParte(
+        nome,
+        '',
+        precosEOnde(
+          pares.filter((x) => certos.includes(x.canal)),
+          emBranco(l.precoCardapio),
+        ),
+        ondeOPreco(a.canais.filter((c) => !certos.includes(c))),
+        null,
+      ),
+    };
+  }
+
+  /** Os preços de cada canal do produto, como estão gravados (o `aplicarPreco` lê antes e confere depois de gravar). */
+  private async lerPrecosDoProduto(
+    tenantId: string,
+    produtoId: string,
+  ): Promise<{ precoVenda: string | null; precoCardapio: string | null; precoIfood: string | null; preco99: string | null } | undefined> {
+    return linhas(
+      await this.db.execute(sql`
+        select preco_venda::text as "precoVenda", preco_cardapio::text as "precoCardapio", preco_ifood::text as "precoIfood", preco_99::text as "preco99"
+          from produto where id = ${produtoId}::uuid and tenant_id = ${tenantId}::uuid and deleted_at is null`),
+    )[0] as any;
   }
 
   /**

@@ -16,16 +16,22 @@ export function PrecoNoLugar({
   nome,
   permiteVazio = false,
   zeroVale = false,
+  textoDoVazio = 'sem preço',
+  conferir,
   podeEditar,
   aoSalvar,
 }: {
   valor: unknown;
-  /** "de venda" / "no iFood": entra no rótulo do leitor de tela. */
+  /** "no balcão" / "no iFood": entra no rótulo do leitor de tela. */
   qual: string;
   nome: string;
   permiteVazio?: boolean;
   /** O preço do complemento: zero vale (grátis). */
   zeroVale?: boolean;
+  /** O que se mostra sem preço: "sem preço"; no cardápio digital (mig 609), "igual ao balcão". */
+  textoDoVazio?: string;
+  /** A conferência própria do campo (o preço do cardápio digital: zero recusado com a frase da P-11). */
+  conferir?: (texto: string) => { valor: string | null } | { erro: string };
   podeEditar: boolean;
   /** Grava; erro = `throw` com a mensagem (fica no campo). */
   aoSalvar: (valor: string | null) => Promise<void>;
@@ -49,7 +55,7 @@ export function PrecoNoLugar({
   }, [editando]);
 
   if (!podeEditar)
-    return <span className="font-mono text-sm font-semibold">{tem ? brl(valor) : <span className="font-sans text-xs font-normal text-secondary-foreground">sem preço</span>}</span>;
+    return <span className="font-mono text-sm font-semibold">{tem ? brl(valor) : <span className="font-sans text-xs font-normal text-secondary-foreground">{textoDoVazio}</span>}</span>;
 
   const fechar = () => {
     voltarFoco.current = true;
@@ -57,7 +63,7 @@ export function PrecoNoLugar({
     setEditando(false);
   };
   async function salvar() {
-    const r = zeroVale ? precoDoComplementoDigitado(texto, permiteVazio) : precoDigitado(texto, permiteVazio);
+    const r = conferir ? conferir(texto) : zeroVale ? precoDoComplementoDigitado(texto, permiteVazio) : precoDigitado(texto, permiteVazio);
     if ('erro' in r) {
       setErro(r.erro);
       campo.current?.focus();
@@ -85,10 +91,17 @@ export function PrecoNoLugar({
           setErro('');
           setEditando(true);
         }}
-        aria-label={`Mudar o preço ${qual} de ${nome} (${tem ? brl(valor) : 'sem preço'})`}
+        aria-label={`Mudar o preço ${qual} de ${nome} (${tem ? brl(valor) : textoDoVazio})`}
         className="inline-flex min-h-10 items-center gap-1.5 rounded-md border border-transparent px-2 font-mono text-sm font-semibold hover:border-input hover:bg-secondary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
       >
-        {tem ? brl(valor) : <span className="font-sans text-xs font-semibold underline decoration-primary decoration-2 underline-offset-2">＋ pôr o preço</span>}
+        {tem ? (
+          brl(valor)
+        ) : conferir ? (
+          // O vazio que tem sentido (o cardápio digital "igual ao balcão"): diz o que vale, não pede o preço.
+          <span className="font-sans text-xs font-normal text-secondary-foreground">{textoDoVazio}</span>
+        ) : (
+          <span className="font-sans text-xs font-semibold underline decoration-primary decoration-2 underline-offset-2">＋ pôr o preço</span>
+        )}
         <Pencil className="h-3.5 w-3.5 text-secondary-foreground" aria-hidden="true" />
       </button>
     );

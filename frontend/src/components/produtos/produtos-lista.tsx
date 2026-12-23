@@ -4,6 +4,7 @@ import { Pencil, Copy, Eye, Trash2, Link2, Tag } from 'lucide-react';
 import { Skeleton } from '@/components/ui/skeleton';
 import { KebabMenu } from '@/components/ui/kebab-menu';
 import { brl } from '@/components/produtos/types';
+import { precoNoCardapioDigital } from '@/lib/preco-do-canal';
 import { CampoCodigoPdv } from '@/components/produtos/campo-codigo-pdv';
 import type { CodigosPdv } from '@/components/produtos/use-codigos-pdv';
 
@@ -131,6 +132,11 @@ function ProdutoRow({
   const off = pausado(p);
   const esgotado = p.pausadoEstoque && !p.permiteNegativo;
   const promo = p.precoPromocional != null && Number(p.precoPromocional) > 0;
+  // Os dois preços (mig 609): o do balcão e o do cardápio digital (em branco = o do balcão). A promoção ("de/por") só vale
+  // no cardápio digital e se mede contra o preço dele (P-5).
+  const balcao = Number(p.precoVenda ?? 0);
+  const cardapio = precoNoCardapioDigital(p.precoVenda, p.precoCardapio);
+  const cardapioProprio = cardapio !== balcao;
   const comCodigo = !!codigos?.ligado;
 
   return (
@@ -175,16 +181,23 @@ function ProdutoRow({
         <CampoCodigoPdv codigos={codigos} alvo={{ tipo: 'produto', id: p.id, nome: p.nome, de: p.codigo ?? null }} className="w-32 flex-none" />
       )}
 
-      {/* Preço (com "de/por" quando há promocional) */}
-      <div className={`flex-none text-right ${comCodigo ? 'ml-auto' : ''}`}>
-        {promo && (
-          <span className="block font-mono text-[11px] text-muted-foreground line-through">
-            {brl(Number(p.precoVenda))}
-          </span>
+      {/* Preço: o do balcão e, quando o cardápio digital cobra outro (o próprio ou a promoção "de/por"), o dele embaixo. */}
+      <div className={`flex-none text-right leading-tight ${comCodigo ? 'ml-auto' : ''}`}>
+        {cardapioProprio || promo ? (
+          <>
+            <span className="block whitespace-nowrap">
+              <span className="text-[10px] text-muted-foreground">balcão </span>
+              <span className="font-mono text-sm font-bold">{brl(balcao)}</span>
+            </span>
+            <span className="block whitespace-nowrap text-[11px] text-muted-foreground">
+              cardápio{' '}
+              {promo && <span className="font-mono line-through">{brl(cardapio)}</span>}{promo ? ' ' : ''}
+              <span className="font-mono font-semibold text-foreground">{brl(promo ? Number(p.precoPromocional) : cardapio)}</span>
+            </span>
+          </>
+        ) : (
+          <span className="font-mono text-sm font-bold">{brl(balcao)}</span>
         )}
-        <span className="font-mono text-sm font-bold">
-          {brl(Number(promo ? p.precoPromocional : p.precoVenda))}
-        </span>
       </div>
 
       <KebabMenu

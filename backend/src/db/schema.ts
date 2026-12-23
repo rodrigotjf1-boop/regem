@@ -1469,7 +1469,11 @@ export const produto = pgTable('produto', {
   itemFator: numeric('item_fator').notNull().default('1'),
   tipo: text('tipo').notNull().default('simples'), // simples | variavel | combo
   unidadeMedida: text('unidade_medida').notNull().default('un'),
+  // O "Preço no balcão" (mig 609, P-1): PDV, comanda e mesa, QR da mesa, garçom e totem.
   precoVenda: numeric('preco_venda').notNull().default('0'),
+  // O "Preço no cardápio digital" (mig 609, P-2/P-3): o cardápio digital (sem mesa), o atendente do WhatsApp e a entrega lançada à
+  // mão. null = o mesmo do balcão. Regra em `common/preco-do-canal.ts`.
+  precoCardapio: numeric('preco_cardapio', { precision: 12, scale: 2 }),
   // Fonte de custo (prioridade): preco_custo (override) → ficha → item de estoque.
   precoCusto: numeric('preco_custo'), // null = usa custo da ficha / custo médio
   controlaEstoque: boolean('controla_estoque').notNull().default(true),
@@ -1575,7 +1579,9 @@ export const produtoVariacao = pgTable('produto_variacao', {
     .references(() => produto.id, { onDelete: 'cascade' }),
   nome: text('nome').notNull(),
   codigo: text('codigo'),
-  precoVenda: numeric('preco_venda').notNull().default('0'),
+  precoVenda: numeric('preco_venda').notNull().default('0'), // o preço da variação no balcão
+  // O preço da variação no cardápio digital (mig 609). null = o do balcão da variação (`common/preco-do-canal.ts`).
+  precoCardapio: numeric('preco_cardapio', { precision: 12, scale: 2 }),
   fatorFicha: numeric('fator_ficha').notNull().default('1'),
   atributos: jsonb('atributos').notNull().default('{}'), // grade: {tamanho, cor} (L4)
   ativo: boolean('ativo').notNull().default(true),

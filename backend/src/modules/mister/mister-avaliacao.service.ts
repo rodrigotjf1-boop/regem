@@ -4,7 +4,7 @@ import { DRIZZLE, DrizzleDB } from '../../db/drizzle.module';
 import { ehServidorLocal } from '../../common/modo';
 import { FalhaDaIa, IaEmpresaService, PedidoDeIa } from '../ia/ia-empresa.service';
 import { UsoDaChamada, custoEstimadoUsd } from '../ia/ia.regras';
-import { CASOS_DA_AVALIACAO, CasoDaAvaliacao, PerfilDaAvaliacao, ResultadoDoCaso, conferirCaso, conversaDaAvaliacao, executarNaAvaliacao, versaoDasInstrucoes } from './mister-avaliacao-casos';
+import { CASOS_DA_AVALIACAO, CasoDaAvaliacao, ChamadaDaAvaliacao, PerfilDaAvaliacao, ResultadoDoCaso, conferirCaso, conversaDaAvaliacao, executarNaAvaliacao, versaoDasInstrucoes } from './mister-avaliacao-casos';
 import { DecisaoLida, lerDecisoes, lerLeituraUm, pedidoDaLeitura1, pedidoDaLeitura2, versaoDaDecisao } from './mister-decisao';
 import { CASOS_DA_DECISAO, CasoDaDecisao, ResultadoDaDecisao, VEZES_POR_CASO, casoDoPisoPassa, conferirCasoDaDecisao, fatoDoCaso } from './mister-decisao-casos';
 import { modeloDaDecisao, modeloDasAnalises, modeloDasPerguntas, responderComFerramentas } from './mister-laco';
@@ -245,6 +245,9 @@ export class MisterAvaliacaoService {
     let custo = 0;
     let usouOMaior = false;
     let paraARodada: string | undefined;
+    // Achado 5 (2ª revisão de 22/12/2026): os argumentos inteiros de cada chamada — o caso de preço confere o canal e o valor
+    // que a ferramenta recebeu (a trilha só guarda os campos curtos).
+    const chamadas: ChamadaDaAvaliacao[] = [];
     const t0 = Date.now();
     const fim = await responderComFerramentas(
       {
@@ -270,12 +273,16 @@ export class MisterAvaliacaoService {
             throw e;
           }
         },
-        executar: async (nome, entrada) => executarNaAvaliacao(nome, entrada, perfil),
+        executar: async (nome, entrada) => {
+          const r = executarNaAvaliacao(nome, entrada, perfil);
+          chamadas.push({ nome: String(nome), entrada, ok: r.ok });
+          return r;
+        },
       },
       [],
       caso.pergunta,
     );
-    const resultado: ResultadoDoCaso = conferirCaso(caso, fim, Date.now() - t0);
+    const resultado: ResultadoDoCaso = conferirCaso(caso, fim, Date.now() - t0, chamadas);
     // H2: o caso que passou pelo modelo maior diz qual (o console separa o que o maior acertou do que o menor acertou).
     if (usouOMaior) resultado.modelo = maior!;
     return { resultado, uso, custo, paraARodada };

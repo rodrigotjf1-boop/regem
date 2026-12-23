@@ -21,6 +21,7 @@ import { AlteracaoDoPedido } from './alteracao-do-pedido';
 import { MudarHorarioGaveta } from './mudar-horario-gaveta';
 import { ehPausaDeCancelar } from '@/lib/pausa-de-cancelar';
 import { textoDoTelefone } from '@/lib/telefone-do-pedido';
+import { canalDoPedidoDoDelivery } from '@/lib/preco-do-canal';
 
 // Os canais em que quem manda no pedido é a plataforma: o Regem não altera (a mesma lista do servidor,
 // `CANAIS_SEM_ALTERACAO` em `backend/src/modules/pedido-alterado/pedido-alterado.ts`).
@@ -754,7 +755,9 @@ export function PedidoDetalhe({
             <div className="mt-3" role="group" aria-labelledby="pedido-adicionar-item-rotulo">
               <Label id="pedido-adicionar-item-rotulo" className="text-xs">Adicionar item</Label>
               <div className="mt-1 max-h-64 overflow-y-auto rounded-lg border border-border p-2">
-                <SeletorProduto onAdd={addProduto} enviando={busy} />
+                {/* Mig 609: o item acrescentado a um pedido do cardápio digital (ou de entrega lançada à mão) cobra o preço do
+                    cardápio digital; o resto, o do balcão — a grade mostra o do canal deste pedido. */}
+                <SeletorProduto onAdd={addProduto} enviando={busy} canalDoPreco={canalDoPedidoDoDelivery(p.canal, p.tipo)} />
               </div>
             </div>
 

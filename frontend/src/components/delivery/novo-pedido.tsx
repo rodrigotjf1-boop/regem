@@ -9,6 +9,7 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { SeletorProduto, type SelecaoProduto } from '@/components/pdv/seletor-produto';
+import { canalDoPedidoDoDelivery } from '@/lib/preco-do-canal';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 const brl = (n: number) =>
@@ -16,7 +17,18 @@ const brl = (n: number) =>
 
 // `variacaoId` e `complementos` (ids das opções; repetida = mais de uma vez) vão para o servidor:
 // é ele que calcula o preço e a descrição do item — o `label` e o `preco` daqui são só a prévia.
-type ItemNovo = { produtoId: string; label: string; preco: number; quantidade: number; observacao?: string; variacaoId?: string; complementos?: string[] };
+// Mig 609 (P-2): a ENTREGA lançada à mão cobra o preço do cardápio digital; a retirada, o do balcão. O item guarda os dois e o
+// total segue o tipo escolhido (trocar o tipo depois de pôr os itens muda a prévia junto, como o servidor cobra).
+type ItemNovo = {
+  produtoId: string;
+  label: string;
+  preco: number;
+  precoCardapio: number;
+  quantidade: number;
+  observacao?: string;
+  variacaoId?: string;
+  complementos?: string[];
+};
 // Dois toques no MESMO item (produto, variação, adicionais e observação iguais) somam a quantidade.
 const chaveDoItem = (x: { produtoId: string; variacaoId?: string; complementos?: string[]; observacao?: string }) =>
   `${x.produtoId}:${x.variacaoId ?? ''}:${[...(x.complementos ?? [])].sort().join(',')}:${x.observacao ?? ''}`;
@@ -96,11 +108,24 @@ export function NovoPedido({ onFechar, onCriado }: { onFechar: () => void; onCri
         cp[i] = { ...cp[i], quantidade: cp[i].quantidade + 1 };
         return cp;
       }
-      return [...a, { produtoId: s.produtoId, label: s.label, preco: s.preco ?? 0, quantidade: 1, observacao: s.observacao, variacaoId: s.variacaoId, complementos: s.complementos }];
+      return [
+        ...a,
+        {
+          produtoId: s.produtoId,
+          label: s.label,
+          preco: s.preco ?? 0,
+          precoCardapio: s.precoCardapio ?? s.preco ?? 0,
+          quantidade: 1,
+          observacao: s.observacao,
+          variacaoId: s.variacaoId,
+          complementos: s.complementos,
+        },
+      ];
     });
   }
 
-  const total = itens.reduce((s, i) => s + i.preco * i.quantidade, 0);
+  const canalDoPreco = canalDoPedidoDoDelivery('manual', tipo);
+  const total = itens.reduce((s, i) => s + (canalDoPreco === 'cardapio' ? i.precoCardapio : i.preco) * i.quantidade, 0);
   const ehDinheiro = /dinheiro/i.test(forma);
 
   async function salvar() {
@@ -148,7 +173,7 @@ export function NovoPedido({ onFechar, onCriado }: { onFechar: () => void; onCri
             ))}
           </div>
           <div className="max-h-[64vh] min-h-[300px] overflow-y-auto rounded-lg border border-border p-2">
-            <SeletorProduto onAdd={addItem} enviando={busy} />
+            <SeletorProduto onAdd={addItem} enviando={busy} canalDoPreco={canalDoPreco} />
           </div>
         </div>
 
@@ -205,6 +230,11 @@ export function NovoPedido({ onFechar, onCriado }: { onFechar: () => void; onCri
               </div>
             ))}
             <div className="mt-1 flex justify-between font-mono text-sm font-bold"><span>Total</span><span>{brl(total)}</span></div>
+            {itens.length > 0 && (
+              <p className="text-[11px] text-muted-foreground">
+                {canalDoPreco === 'cardapio' ? 'Entrega: os preços do cardápio digital.' : 'Retirada: os preços do balcão.'}
+              </p>
+            )}
           </div>
 
           <div className="mt-auto flex gap-2">

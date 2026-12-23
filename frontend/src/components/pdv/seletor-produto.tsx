@@ -6,6 +6,7 @@ import { etapaQueFalta, textosDasEscolhas } from '@/lib/adicionais';
 import { Card } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { GrupoDeOpcoes } from '@/components/pdv/grupo-de-opcoes';
+import { precoNoCardapioDigital } from '@/lib/preco-do-canal';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 const brl = (n: number) =>
@@ -17,17 +18,26 @@ export type SelecaoProduto = {
   complementos?: string[];
   observacao?: string;
   label: string; // "X-Burger · sem alface + bacon" (para feedback)
-  preco?: number; // preço-base p/ preview (o servidor recalcula no fim)
+  preco?: number; // preço-base NO BALCÃO p/ preview (o servidor recalcula no fim)
+  precoCardapio?: number; // o mesmo no cardápio digital (mig 609): a entrega lançada à mão cobra este
 };
+
+/** O preço de um produto ou variação no canal (mig 609): o do balcão, ou o do cardápio digital (em branco = o do balcão). */
+const precoNoCanal = (x: any, canal: 'balcao' | 'cardapio') =>
+  canal === 'cardapio' ? precoNoCardapioDigital(x?.precoVenda, x?.precoCardapio) : Number(x?.precoVenda) || 0;
 
 // Grade de produtos + seletor de variação/opcionais/adicionais. Ao confirmar,
 // chama onAdd com a seleção (o chamador decide o que fazer — ex.: lançar na mesa).
+// `canalDoPreco` (mig 609): o preço que a grade MOSTRA — o do balcão (mesa, garçom, retirada à mão) ou o do cardápio digital
+// (a entrega lançada à mão, o item acrescentado a um pedido do cardápio). A seleção leva os dois; quem cobra é o servidor.
 export function SeletorProduto({
   onAdd,
   enviando,
+  canalDoPreco = 'balcao',
 }: {
   onAdd: (sel: SelecaoProduto) => void;
   enviando?: boolean;
+  canalDoPreco?: 'balcao' | 'cardapio';
 }) {
   const [produtos, setProdutos] = useState<any[]>([]);
   const [categorias, setCategorias] = useState<any[]>([]);
@@ -68,7 +78,7 @@ export function SeletorProduto({
     const complementos = full.complementos ?? [];
     // Produto simples entra em 1 toque (sem abrir o modal) — mais rápido no salão.
     if (variacoes.length === 0 && complementos.length === 0) {
-      onAdd({ produtoId: p.id, complementos: [], label: p.nome, preco: Number(p.precoVenda) || 0 });
+      onAdd({ produtoId: p.id, complementos: [], label: p.nome, preco: precoNoCanal(p, 'balcao'), precoCardapio: precoNoCanal(p, 'cardapio') });
       return;
     }
     setPickVar(undefined);
@@ -92,10 +102,11 @@ export function SeletorProduto({
     // Preço = base (da variação escolhida, senão do produto) + deltas dos
     // complementos marcados. Antes lia `v?.preco` (campo inexistente — a variação
     // usa `precoVenda`) e ignorava os deltas, mostrando sempre o preço-base.
-    let preco = v ? Number(v.precoVenda) : Number(produto.precoVenda);
+    // Os dois canais (mig 609): a base de cada um + os mesmos deltas (o complemento tem um preço só — P-4).
+    let deltas = 0;
     for (const id of pickOpc) {
       const o = todas.find((x) => x.id === id);
-      if (o) preco += Number(o.precoDelta) || 0;
+      if (o) deltas += Number(o.precoDelta) || 0;
     }
     onAdd({
       produtoId: produto.id,
@@ -103,7 +114,8 @@ export function SeletorProduto({
       complementos: pickOpc,
       observacao: obs,
       label,
-      preco: preco || 0,
+      preco: precoNoCanal(v ?? produto, 'balcao') + deltas || 0,
+      precoCardapio: precoNoCanal(v ?? produto, 'cardapio') + deltas || 0,
     });
     setPicker(null);
   }
@@ -180,7 +192,7 @@ export function SeletorProduto({
                 </div>
                 <div className="flex flex-1 flex-col gap-0.5 p-1.5">
                   <span className="line-clamp-2 text-[11px] font-bold leading-tight">{p.nome}</span>
-                  <span className="mt-auto font-mono text-xs font-bold text-primary">{brl(Number(p.precoVenda))}</span>
+                  <span className="mt-auto font-mono text-xs font-bold text-primary">{brl(precoNoCanal(p, canalDoPreco))}</span>
                   {p.tipo === 'variavel' && <span className="text-[10px] text-muted-foreground">escolher tamanho</span>}
                 </div>
               </button>
@@ -192,7 +204,7 @@ export function SeletorProduto({
       {/* Seletor de variação + opcionais/adicionais */}
       {picker && (() => {
         const v = picker.variacoes.find((x: any) => x.id === pickVar);
-        const base = v ? Number(v.precoVenda) : Number(picker.produto.precoVenda);
+        const base = precoNoCanal(v ?? picker.produto, canalDoPreco);
         const todas = (picker.complementos as any[]).flatMap((g) =>
           (g.opcoes ?? []).map((o: any) => ({ ...o, tipo: g.tipo })),
         );
@@ -219,7 +231,7 @@ export function SeletorProduto({
                         className={`flex w-full items-center justify-between rounded-lg border p-2.5 text-left ${pickVar === vr.id ? 'border-primary bg-primary/10' : 'border-border'}`}
                       >
                         <span className="font-medium">{vr.nome}</span>
-                        <span className="font-mono text-primary">{brl(Number(vr.precoVenda))}</span>
+                        <span className="font-mono text-primary">{brl(precoNoCanal(vr, canalDoPreco))}</span>
                       </button>
                     ))}
                   </div>

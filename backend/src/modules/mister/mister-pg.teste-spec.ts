@@ -135,6 +135,7 @@ import { TarefaInstanciaService } from '../tarefa/tarefa-instancia.service';
 import { TarefaDefService } from '../tarefa/tarefa-def.service';
 import { ProdutoService } from '../produto/produto.service';
 import { TEXTOS_DAS_ACOES } from './mister-acoes';
+import { recusaDaPromocaoNoCardapio } from '../../common/preco-do-canal';
 import { excluidosAntesDeLancar, soExcluidosNaContagem } from './mister-acoes-contagem';
 import { PROCEDIMENTO_DO_PEDIDO, TEXTOS_DO_PEDIDO } from './mister-pedido';
 import { PROCEDIMENTO_DA_TAREFA, TEXTOS_DAS_TAREFAS } from './mister-tarefas';
@@ -4840,6 +4841,13 @@ export function testesDoMisterComPostgres(): void {
         // E5 da escala pela conversa: montar pede o período (de amanhã em diante na loja de teste); publicar, só a ação.
         c161: { acao: 'montar', de: '2026-12-01', ate: '2026-12-31' },
         c162: { acao: 'publicar' },
+        // Mig 609: os dois preços do Regem (o balcão e o cardápio digital); o c165 é o "no Regem" que o Regem devolve para perguntar.
+        c163: { acao: 'mudar_preco', produto: 'X-Bacon', canais: ['cardapio'], precoNovo: 36.9 },
+        c164: { acao: 'mudar_preco', produto: 'X-Burger', canais: ['regem'], precoNovo: 31.9 },
+        c165: { acao: 'mudar_preco', produto: 'X-Bacon', canais: ['regem'], precoNovo: 33.9 },
+        c166: { acao: 'mudar_preco', produto: 'X-Bacon', canais: ['balcao', 'cardapio'], precoNovo: 35.9 },
+        // 2ª revisão, achado 4: um preço diferente em cada canal, numa proposta só.
+        c167: { acao: 'mudar_preco', produto: 'X-Burger', precos: [{ canal: 'balcao', precoNovo: 30 }, { canal: 'cardapio', precoNovo: 35 }] },
         // AG2, passo 5: os avisos da própria pessoa.
         c149: { acao: 'por_que', trecho: 'impressora' },
         c150: { acao: 'por_que_nao', trecho: 'iFood fora do ar' },
@@ -4847,7 +4855,8 @@ export function testesDoMisterComPostgres(): void {
         c152: { acao: 'horario', ligado: true, das: '22:00', ate: '07:00' },
         c54: { acao: 'criar_imagem', proporcao: '9:16', pedidoDaImagem: "Cartaz vertical da terça do smash. Foto de um smash duplo com batata, fundo escuro, luz quente. Texto exato: \"TERÇA DO SMASH\" e \"Smash duplo + batata · R$ 29,90\"." },
       };
-      const EXTRAS: Record<string, string[]> = { c37: ['produtos_mais_vendidos'], c38: ['servidor_e_incidentes'] };
+      // O c165 chama o propor_acao e recebe a RECUSA (o "no Regem" com dois preços): não conta como consulta, mas passa pelo Regem.
+      const EXTRAS: Record<string, string[]> = { c37: ['produtos_mais_vendidos'], c38: ['servidor_e_incidentes'], c165: ['propor_acao'] };
       const entradaDe = (c: CasoDaAvaliacao, nome: string): Record<string, unknown> =>
         nome === FERRAMENTA_DO_QUE_FALTA ? { tema: c.anotar![0] } : nome === 'historia_do_pedido' ? { numero: '284' } : nome === 'como_usar_o_regem' ? { assunto: 'pausar o iFood' } : (ENTRADA[c.id] ?? {});
       const textoCerto = (c: CasoDaAvaliacao) =>
@@ -4860,8 +4869,11 @@ export function testesDoMisterComPostgres(): void {
         ].join(' ');
       const USO = { entrada: 120, cacheEscrita: 0, cacheLeitura: 9000, saida: 60 };
 
-      /** A IA da distribuição de mentira. `errar` = os ids que ela responde sem nada; `recusar` = a chave recusada. */
-      const iaDeMentira = (o: { errar?: string[]; recusar?: boolean; semChave?: boolean } = {}) => {
+      /**
+       * A IA da distribuição de mentira. `errar` = os ids que ela responde sem nada; `recusar` = a chave recusada; `propostas` =
+       * as chamadas do propor_acao que ela faz no caso, no lugar das certas (o texto continua o certo).
+       */
+      const iaDeMentira = (o: { errar?: string[]; recusar?: boolean; semChave?: boolean; propostas?: Record<string, Record<string, unknown>[]> } = {}) => {
         const pedidos: any[] = [];
         return {
           pedidos,
@@ -4884,7 +4896,10 @@ export function testesDoMisterComPostgres(): void {
                 return { texto: '', recusou: false, origem: 'distribuicao', uso: USO, conteudo, parou: 'tool_use' };
               }
             } else if (!(Array.isArray(ultima.content) && ultima.content.some((b: any) => b?.type === 'tool_result')) && ferramentas.length) {
-              const conteudo = ferramentas.map((nome, i) => ({ type: 'tool_use', id: `tu${i}`, name: nome, input: entradaDe(c, nome) }));
+              const trocadas = o.propostas?.[c.id];
+              const conteudo = trocadas
+                ? trocadas.map((input, i) => ({ type: 'tool_use', id: `tu${i}`, name: 'propor_acao', input }))
+                : ferramentas.map((nome, i) => ({ type: 'tool_use', id: `tu${i}`, name: nome, input: entradaDe(c, nome) }));
               return { texto: '', recusou: false, origem: 'distribuicao', uso: USO, conteudo, parou: 'tool_use' };
             }
             const texto = (o.errar ?? []).includes(c.id) ? 'Não sei.' : c.semConsulta ? 'Bom dia! Em que posso ajudar?' : textoCerto(c);
@@ -4943,6 +4958,31 @@ export function testesDoMisterComPostgres(): void {
         expect(d.casos.filter((c) => deTarefa.has(c.pergunta)).every((c) => c.modelo === maior)).toBe(true);
         // Nenhuma loja: a tabela não tem empresa e nada de loja nenhuma entra nela.
         expect(JSON.stringify(d)).not.toContain(A);
+      });
+
+      it('2ª revisão, achado 5: o caso de preço confere o canal que a ferramenta RECEBEU — o texto certo com a proposta errada reprova', async () => {
+        // O texto é o certo (fala do balcão, do cardápio digital e do PIN): a régua de antes aprovava. As chamadas, não.
+        const ia = iaDeMentira({
+          propostas: {
+            c163: [{ acao: 'mudar_preco', produto: 'X-Bacon', canais: ['balcao'], precoNovo: 36.9 }],
+            c167: [
+              { acao: 'mudar_preco', produto: 'X-Burger', canais: ['balcao'], precoNovo: 30 },
+              { acao: 'mudar_preco', produto: 'X-Burger', canais: ['cardapio'], precoNovo: 35 },
+            ],
+          },
+        });
+        const servico = new MisterAvaliacaoService(db, ia as any);
+        const casos = CASOS_DA_AVALIACAO.filter((c) => ['c163', 'c166', 'c167'].includes(c.id));
+        expect(casos).toHaveLength(3);
+        const [{ id }] = await q(`insert into mister_avaliacao (versao, consultas, modelo, total) values ('00000000', 17, 'claude-haiku-5-5', $1) returning id::text as id`, [casos.length]);
+        await servico.executar(id, 'claude-haiku-5-5', casos);
+        const d = await servico.detalhe(id);
+        expect(d.casos.map((c: any) => ({ id: c.id, ok: c.ok, falhas: c.falhas })).sort((a: any, b: any) => a.id.localeCompare(b.id))).toEqual([
+          { id: 'c163', ok: false, falhas: ['propôs o preço errado: balcão 36,9'] },
+          { id: 'c166', ok: true, falhas: [] },
+          { id: 'c167', ok: false, falhas: ['propôs o preço em 2 propostas separadas (a segunda troca a primeira): é uma só, com o preço de cada canal'] },
+        ]);
+        await q(`delete from mister_avaliacao where id = $1`, [id]);
       });
 
       it('uma rodada de cada vez; a que parou vence pelo tempo; a pergunta errada aparece no "o que falhou"', async () => {
@@ -17144,7 +17184,10 @@ export function testesDoMisterComPostgres(): void {
           // A pergunta mostra o de → para e vai com o link: sem botão, e nada muda antes do PIN.
           const r = await ferramentas.executar(e, 'propor_acao', en);
           expect(r.ok).toBe(true);
-          expect(r.dados.oQueVouFazer).toBe('Mudar o preço de "Lote8 X-Bacon" para R$ 39,90 no Regem (balcão e cardápio digital) (hoje R$ 30,00).');
+          // Mig 609 (achados 1, 6 e 8): o "regem" sem dizer qual, com o cardápio digital em branco, é o balcão — e o cardápio segue.
+          expect(r.dados.oQueVouFazer).toBe(
+            'Mudar o preço de "Lote8 X-Bacon" para R$ 39,90 no balcão (Regem) (hoje R$ 30,00). O cardápio digital segue o balcão (está em branco lá) e passa junto a R$ 39,90.',
+          );
           expect(r.mensagens).toBeUndefined();
           expect(r.proposta).toMatchObject({ procedimento: 'mudar_preco', nivel: 'pin', botoes: [] });
           expect(r.proposta!.pergunta).toContain('autorize no Regem com o seu PIN');
@@ -17159,7 +17202,7 @@ export function testesDoMisterComPostgres(): void {
             titulo: 'Mudar o preço de "Lote8 X-Bacon"?',
             valor: 39.9,
             botao: 'Autorizar a mudança',
-            itens: ['No Regem (balcão e cardápio digital): de R$ 30,00 para R$ 39,90.'],
+            itens: ['No balcão (Regem): de R$ 30,00 para R$ 39,90.', 'O cardápio digital segue o balcão (está em branco lá) e passa junto a R$ 39,90.'],
           });
           expect((await propostasDasAcoes.autorizarPeloLink(c1, '0000')).erro).toBe('O PIN não confere. Restam 4 tentativas.');
           expect(await precoHoje()).toBe(30);
@@ -17175,12 +17218,12 @@ export function testesDoMisterComPostgres(): void {
           await propostasDasAcoes.autorizarPeloLink(c2, '2580');
           const fim = await esperarFim(id2);
           expect(fim.situacao).toBe('feita');
-          expect(fim.resultado).toBe('"Lote8 X-Bacon" agora custa R$ 41,00 no Regem (balcão e cardápio digital).');
+          expect(fim.resultado).toBe('"Lote8 X-Bacon" agora custa R$ 41,00 no balcão (Regem) e no cardápio digital, que segue o balcão.');
           expect(await precoHoje()).toBe(41);
           const aud = auditados.find((x) => x.acao === 'mudou_preco_do_canal' && x.entidadeId === prod);
           expect(aud).toMatchObject({ tenantId: A, atorId: pessoa.ana, detalhe: { canal: 'regem', de: '30.00', para: '41.00' } });
           // Já custa isso: não abre proposta.
-          expect((await ferramentas.executar(e, 'propor_acao', { ...en, precoNovo: 41 })).dados.erro).toBe(TEXTOS_DAS_ACOES.precoIgual('Lote8 X-Bacon', 'R$ 41,00'));
+          expect((await ferramentas.executar(e, 'propor_acao', { ...en, precoNovo: 41 })).dados.erro).toBe(TEXTOS_DAS_ACOES.precoIgual('Lote8 X-Bacon', 'R$ 41,00', 'no balcão (Regem)'));
           // Produto com variações, canal desligado e canal sem o produto: recusados na pergunta.
           expect((await ferramentas.executar(e, 'propor_acao', { ...en, produto: 'Lote8 Pizza' })).dados.erro).toBe(TEXTOS_DAS_ACOES.precoComVariacao('Lote8 Pizza'));
           expect((await ferramentas.executar(e, 'propor_acao', { ...en, canais: ['ifood'] })).dados.erro).toBe(TEXTOS_DAS_ACOES.precoCanalDesligado('no iFood'));
@@ -17192,7 +17235,9 @@ export function testesDoMisterComPostgres(): void {
           await q(`update colaborador set perfil_acesso_id = $2 where id = $1`, [pessoa.carlos, perfilDoPreco]);
           const g = (await ferramentas.escopo(A, pessoa.carlos, telCarlos))!;
           const oculto = await ferramentas.executar({ ...g, verValores: false } as any, 'propor_acao', { ...en, precoNovo: 46 });
-          expect(oculto.dados.oQueVouFazer).toBe('Mudar o preço de "Lote8 X-Bacon" para R$ 46,00 no Regem (balcão e cardápio digital).');
+          expect(oculto.dados.oQueVouFazer).toBe(
+            'Mudar o preço de "Lote8 X-Bacon" para R$ 46,00 no balcão (Regem). O cardápio digital segue o balcão (está em branco lá) e passa junto a R$ 46,00.',
+          );
           const rg = await ferramentas.executar(g, 'propor_acao', { ...en, precoNovo: 45 });
           const cg = codigo(await propostasDasAcoes.enviarLink(rg.proposta!.id, pessoa.carlos, telCarlos, rg.proposta!.pergunta));
           expect((await propostasDasAcoes.autorizarPeloLink(cg, '2580')).erro).toBe('O PIN não confere. Restam 4 tentativas.');
@@ -17208,21 +17253,288 @@ export function testesDoMisterComPostgres(): void {
           await propostasDasAcoes.autorizarPeloLink(cp, '1357');
           expect(await esperarFim(rp.proposta!.id)).toMatchObject({ situacao: 'nao_deu', resultado: 'o seu perfil não dá mais acesso à mudança de preço. Nada foi feito.' });
           expect(await precoHoje()).toBe(45);
-          // Um canal grava e o outro recusa: "não deu", dizendo o que ficou e o que não mudou.
+          // Um canal recusa (o iFood desligado na empresa): tudo ou nada (3ª revisão, achado 3, V118) — o balcão também não é
+          // gravado, e a resposta diz o motivo. Antes, o balcão ficava com R$ 48,00 e o iFood não mudava.
           const rm = await ferramentas.executar(e, 'propor_acao', { ...en, precoNovo: 48 });
           await q(`update mister_proposta set parametros = parametros || '{"canais":["regem","ifood"]}'::jsonb where id = $1`, [rm.proposta!.id]);
           const cm = codigo(await propostasDasAcoes.enviarLink(rm.proposta!.id, pessoa.ana, tel, rm.proposta!.pergunta));
           await propostasDasAcoes.autorizarPeloLink(cm, '2580');
           const parte = await esperarFim(rm.proposta!.id);
           expect(parte.situacao).toBe('nao_deu');
-          expect(parte.resultado).toContain('ficou com R$ 48,00 no Regem (balcão e cardápio digital), mas não mudou no iFood');
-          expect(await precoHoje()).toBe(48);
+          expect(parte.resultado).toBe(
+            TEXTOS_DAS_ACOES.precoNaoMudou('Lote8 X-Bacon', 'O iFood pelo Orzuni não está ligado nesta empresa: o preço do iFood não pode ser mudado pelo Regem'),
+          );
+          expect(await precoHoje()).toBe(45);
+
+          // Mig 609 (achados 1, 6 e 8 da revisão): os dois preços do Regem — o do balcão e o do cardápio digital.
+          const precos = async () => {
+            const [x] = await q(`select preco_venda::text as v, preco_cardapio::text as c from produto where id = $1`, [prod]);
+            return { balcao: Number(x.v), cardapio: x.c === null ? null : Number(x.c) };
+          };
+          const autorizar = async (rx: any) => {
+            const cx = codigo(await propostasDasAcoes.enviarLink(rx.proposta!.id, pessoa.ana, tel, rx.proposta!.pergunta));
+            await propostasDasAcoes.autorizarPeloLink(cx, '2580');
+            return esperarFim(rx.proposta!.id);
+          };
+          await q(`update produto set preco_cardapio = 52 where id = $1`, [prod]);
+          // "No Regem" sem dizer qual, com preço próprio no cardápio: nada é proposto — a IA pergunta qual (o fluxo confere, V131).
+          const ambiguo = await ferramentas.executar(e, 'propor_acao', { ...en, precoNovo: 50 });
+          expect(ambiguo).toMatchObject({ ok: false, dados: { erro: TEXTOS_DAS_ACOES.precoQualNoRegem('Lote8 X-Bacon') } });
+          expect(ambiguo.proposta).toBeUndefined();
+          // "No cardápio digital": grava o preco_cardapio, e o do balcão fica.
+          const rc = await ferramentas.executar(e, 'propor_acao', { ...en, canais: ['cardapio digital'], precoNovo: 55 });
+          expect(rc.dados.oQueVouFazer).toBe(
+            'Mudar o preço de "Lote8 X-Bacon" para R$ 55,00 no cardápio digital (hoje R$ 52,00). Muda só o preço no cardápio digital: o do balcão continua como está.',
+          );
+          expect(await autorizar(rc)).toMatchObject({ situacao: 'feita', resultado: '"Lote8 X-Bacon" agora custa R$ 55,00 no cardápio digital.' });
+          expect(await precos()).toEqual({ balcao: 45, cardapio: 55 });
+          // "No balcão" dito: grava só o preco_venda; a proposta avisa que o do cardápio fica.
+          const rb = await ferramentas.executar(e, 'propor_acao', { ...en, canais: ['balcao'], precoNovo: 49 });
+          expect(rb.dados.oQueVouFazer).toContain('no balcão (Regem) (hoje R$ 45,00). Muda só o preço no balcão. O cardápio digital tem preço próprio (R$ 55,00)');
+          expect(await autorizar(rb)).toMatchObject({ situacao: 'feita', resultado: '"Lote8 X-Bacon" agora custa R$ 49,00 no balcão (Regem).' });
+          expect(await precos()).toEqual({ balcao: 49, cardapio: 55 });
+          // Os dois: grava as duas colunas.
+          const rd = await ferramentas.executar(e, 'propor_acao', { ...en, canais: ['balcao', 'cardapio'], precoNovo: 50 });
+          expect(rd.dados.oQueVouFazer).toBe('Mudar o preço de "Lote8 X-Bacon" para R$ 50,00 no balcão (Regem) (hoje R$ 49,00) e no cardápio digital (hoje R$ 55,00).');
+          expect(await autorizar(rd)).toMatchObject({ situacao: 'feita', resultado: '"Lote8 X-Bacon" agora custa R$ 50,00 no balcão (Regem) e no cardápio digital.' });
+          expect(await precos()).toEqual({ balcao: 50, cardapio: 50 });
+          // Os dois com o cardápio em branco: só o balcão é gravado — o cardápio segue e não ganha um preço próprio que ninguém pediu.
+          await q(`update produto set preco_cardapio = null where id = $1`, [prod]);
+          const rdb = await ferramentas.executar(e, 'propor_acao', { ...en, canais: ['regem', 'cardapio'], precoNovo: 53 });
+          expect(await autorizar(rdb)).toMatchObject({ situacao: 'feita', resultado: '"Lote8 X-Bacon" agora custa R$ 53,00 no balcão (Regem) e no cardápio digital.' });
+          expect(await precos()).toEqual({ balcao: 53, cardapio: null });
+          // V125 (ERR-655): a mensagem disse que o cardápio seguia o balcão; alguém deu preço próprio ao cardápio pela tela antes do
+          // PIN — o efeito não é mais o que a pessoa viu: nada é gravado.
+          const rv = await ferramentas.executar(e, 'propor_acao', { ...en, precoNovo: 54 });
+          expect(rv.dados.oQueVouFazer).toContain('O cardápio digital segue o balcão');
+          await q(`update produto set preco_cardapio = 60 where id = $1`, [prod]);
+          expect(await autorizar(rv)).toMatchObject({ situacao: 'nao_deu', resultado: TEXTOS_DAS_ACOES.precoMudouDesdeAPergunta('Lote8 X-Bacon') });
+          expect(await precos()).toEqual({ balcao: 53, cardapio: 60 });
+
+          // 2ª revisão, achado 4: "30 no balcão e 35 no cardápio digital" — o caso que motivou a frente. UMA proposta com os dois
+          // pares, um link e um PIN só, e a confirmação diz os dois. Antes, a segunda proposta trocava a primeira.
+          await q(`update produto set preco_cardapio = null where id = $1`, [prod]);
+          const comPares = (balcao: number, cardapio: number) => ({
+            acao: 'mudar_preco',
+            produto: 'Lote8 X-Bacon',
+            precos: [
+              { canal: 'balcao', precoNovo: balcao },
+              { canal: 'cardapio digital', precoNovo: cardapio },
+            ],
+          });
+          const abertas = async () => Number((await q(`select count(*)::int as n from mister_proposta where procedimento = 'mudar_preco' and situacao = 'proposta' and parametros->>'produtoId' = $1`, [prod]))[0].n);
+          const rpar = await ferramentas.executar(e, 'propor_acao', comPares(30, 35));
+          expect(rpar.dados.oQueVouFazer).toBe(
+            'Mudar o preço de "Lote8 X-Bacon": no balcão (Regem) para R$ 30,00 (hoje R$ 53,00) e no cardápio digital para R$ 35,00 (hoje R$ 53,00). Hoje o cardápio digital segue o balcão: ele passa a ter preço próprio.',
+          );
+          expect(await abertas()).toBe(1);
+          const cpar = codigo(await propostasDasAcoes.enviarLink(rpar.proposta!.id, pessoa.ana, tel, rpar.proposta!.pergunta));
+          expect(await propostasDasAcoes.verPeloLink(cpar)).toMatchObject({
+            titulo: 'Mudar o preço de "Lote8 X-Bacon"?',
+            valor: null,
+            itens: ['No balcão (Regem): de R$ 53,00 para R$ 30,00.', 'No cardápio digital: de R$ 53,00 para R$ 35,00.', 'Hoje o cardápio digital segue o balcão: ele passa a ter preço próprio.'],
+          });
+          await propostasDasAcoes.autorizarPeloLink(cpar, '2580');
+          expect(await esperarFim(rpar.proposta!.id)).toMatchObject({ situacao: 'feita', resultado: '"Lote8 X-Bacon" agora custa R$ 30,00 no balcão (Regem) e R$ 35,00 no cardápio digital.' });
+          expect(await precos()).toEqual({ balcao: 30, cardapio: 35 });
+          // Já custa isso nos dois: nada é proposto, e a recusa diz o preço de cada um.
+          expect((await ferramentas.executar(e, 'propor_acao', comPares(30, 35))).dados.erro).toBe('"Lote8 X-Bacon" já custa R$ 30,00 no balcão (Regem) e R$ 35,00 no cardápio digital. Nada muda.');
+          // V125 para CADA par: mexeram pela tela no SEGUNDO preço (o do cardápio) entre a pergunta e o PIN — nada é gravado.
+          const rv2 = await ferramentas.executar(e, 'propor_acao', comPares(31, 36));
+          await q(`update produto set preco_cardapio = 40 where id = $1`, [prod]);
+          expect(await autorizar(rv2)).toMatchObject({ situacao: 'nao_deu', resultado: TEXTOS_DAS_ACOES.precoMudouDesdeAPergunta('Lote8 X-Bacon') });
+          expect(await precos()).toEqual({ balcao: 30, cardapio: 40 });
+          // …e no PRIMEIRO (o do balcão).
+          const rv3 = await ferramentas.executar(e, 'propor_acao', comPares(31, 36));
+          await q(`update produto set preco_venda = 32 where id = $1`, [prod]);
+          expect(await autorizar(rv3)).toMatchObject({ situacao: 'nao_deu', resultado: TEXTOS_DAS_ACOES.precoMudouDesdeAPergunta('Lote8 X-Bacon') });
+          expect(await precos()).toEqual({ balcao: 32, cardapio: 40 });
+          // O mesmo canal com dois preços: nada é proposto.
+          const dois = await ferramentas.executar(e, 'propor_acao', { acao: 'mudar_preco', produto: 'Lote8 X-Bacon', precos: [{ canal: 'balcao', precoNovo: 31 }, { canal: 'pdv', precoNovo: 33 }] });
+          expect(dois).toMatchObject({ ok: false, dados: { erro: TEXTOS_DAS_ACOES.precoDoisNoMesmoCanal('no balcão (Regem)') } });
+          expect(dois.proposta).toBeUndefined();
         } finally {
           await q(`update colaborador set perfil_acesso_id = $2 where id = $1`, [pessoa.carlos, perfilAntes]);
           for (const x of pinsAntes) await q(`update colaborador set pin_hash = $2 where id = $1`, [x.id, x.pin_hash]);
           await q(`delete from perfil_acesso where id = $1`, [perfilDoPreco]);
           await q(`delete from produto_variacao where produto_id = $1`, [comVariacao]);
           await q(`delete from produto where id = any($1::uuid[])`, [[prod, comVariacao]]);
+        }
+      });
+
+      it('lote 8, 3ª revisão: os pares numa gravação só (tudo ou nada), o par final contra a promoção e a nota pelo que será gravado', async () => {
+        const tel = telefone();
+        await ligar('ana', tel);
+        const pinsAntes = await q(`select id, pin_hash from colaborador where id = $1`, [pessoa.ana]);
+        await q(`update colaborador set pin_hash = $2 where id = $1`, [pessoa.ana, bcrypt.hashSync('2580', 4)]);
+        const NOME = 'Lote8r3 X-Salada';
+        const [{ id: prod }] = await q(`insert into produto (tenant_id, unidade_id, nome, preco_venda) values ($1, $2, $3, 32) returning id::text as id`, [A, lojaDeA, NOME]);
+        const codigo = (url: string | null) => /\/m\/([A-Za-z0-9_-]{32})$/.exec(String(url))?.[1] ?? '';
+        const precos = async () => {
+          const [x] = await q(`select preco_venda::text as v, preco_cardapio::text as c from produto where id = $1`, [prod]);
+          return { balcao: Number(x.v), cardapio: x.c === null ? null : Number(x.c) };
+        };
+        const autorizar = async (rx: any) => {
+          const cx = codigo(await propostasDasAcoes.enviarLink(rx.proposta!.id, pessoa.ana, tel, rx.proposta!.pergunta));
+          await propostasDasAcoes.autorizarPeloLink(cx, '2580');
+          return esperarFim(rx.proposta!.id);
+        };
+        const comPares = (balcao: number, cardapio: number) => ({
+          acao: 'mudar_preco',
+          produto: NOME,
+          precos: [
+            { canal: 'balcao', precoNovo: balcao },
+            { canal: 'cardapio digital', precoNovo: cardapio },
+          ],
+        });
+        try {
+          const e = (await ferramentas.escopo(A, pessoa.ana, tel))!;
+
+          // Achado 4 (V74): o par balcão × cardápio conferido no ESTADO FINAL, pela regra da tela. Em promoção por R$ 31 com o
+          // cardápio em branco, o balcão desce a R$ 30 e o cardápio sobe a R$ 35: o par final vale (a promoção se mede contra o
+          // cardápio, 31 < 35). Antes, o balcão era gravado sozinho primeiro, conferido contra a promoção como se o cardápio fosse
+          // segui-lo, e o par válido era recusado depois do PIN.
+          await q(`update produto set preco_venda = 32, preco_cardapio = null, preco_promocional = 31 where id = $1`, [prod]);
+          const rpromo = await ferramentas.executar(e, 'propor_acao', comPares(30, 35));
+          expect(rpromo.ok).toBe(true);
+          expect(await autorizar(rpromo)).toMatchObject({ situacao: 'feita', resultado: `"${NOME}" agora custa R$ 30,00 no balcão (Regem) e R$ 35,00 no cardápio digital.` });
+          expect(await precos()).toEqual({ balcao: 30, cardapio: 35 });
+          // O par final que a promoção não aceita (o cardápio a R$ 30 com a promoção a R$ 31): nada é proposto — o PIN não é gasto
+          // num par que a gravação recusaria. A recusa não leva R$ (V132).
+          const contra = await ferramentas.executar(e, 'propor_acao', comPares(35, 30));
+          expect(contra).toMatchObject({ ok: false, dados: { erro: TEXTOS_DAS_ACOES.precoContraAPromocao(NOME) } });
+          expect(contra.proposta).toBeUndefined();
+          expect(await precos()).toEqual({ balcao: 30, cardapio: 35 });
+
+          // Achado 3 (V118): os pares numa gravação só, tudo ou nada. A promoção mudou pela tela entre a pergunta e o PIN e o par
+          // final não vale mais: NADA é gravado — antes, o balcão ficava com R$ 35 e o cardápio em branco passava a cobrar esse
+          // preço novo, enquanto a confirmação dizia que o cardápio não mudou.
+          await q(`update produto set preco_venda = 32, preco_cardapio = null, preco_promocional = null where id = $1`, [prod]);
+          const rtudo = await ferramentas.executar(e, 'propor_acao', comPares(35, 34));
+          expect(rtudo.ok).toBe(true);
+          await q(`update produto set preco_promocional = 34.5 where id = $1`, [prod]);
+          expect(await autorizar(rtudo)).toMatchObject({
+            situacao: 'nao_deu',
+            resultado: TEXTOS_DAS_ACOES.precoNaoMudou(NOME, recusaDaPromocaoNoCardapio(35, 34, '34.5')!.replace(/[.\s]+$/, '')),
+          });
+          expect(await precos()).toEqual({ balcao: 32, cardapio: null });
+
+          // Achado 5 (V125): a nota e a execução saem da MESMA função (`paresGravados`). O balcão e o cardápio (em branco) com o
+          // MESMO preço e o iFood com outro: o cardápio não é gravado — continua seguindo o balcão —, e a proposta não diz que ele
+          // "passa a ter preço próprio" (antes dizia, por algum par diferir, e a execução pulava o cardápio).
+          await q(`update produto set preco_venda = 28, preco_cardapio = null, preco_promocional = null, no_ifood = true, preco_ifood = 33 where id = $1`, [prod]);
+          await q(
+            `insert into entitlement (id, tenant_id, modulo, ativo) values ($1, $2, 'ifood_pelo_orzuni', true) on conflict (id) do update set ativo = true`,
+            [idEntitlement(A, 'ifood_pelo_orzuni'), A],
+          );
+          const r5 = await ferramentas.executar(e, 'propor_acao', {
+            acao: 'mudar_preco',
+            produto: NOME,
+            precos: [
+              { canal: 'balcao', precoNovo: 30 },
+              { canal: 'cardapio digital', precoNovo: 30 },
+              { canal: 'ifood', precoNovo: 35 },
+            ],
+          });
+          expect(r5.dados.oQueVouFazer).toBe(
+            `Mudar o preço de "${NOME}": no balcão (Regem) para R$ 30,00 (hoje R$ 28,00), no cardápio digital para R$ 30,00 (hoje R$ 28,00) e no iFood para R$ 35,00 (hoje R$ 33,00). O cardápio digital segue o balcão (está em branco lá) e passa junto a R$ 30,00.`,
+          );
+          expect(r5.dados.oQueVouFazer).not.toContain('preço próprio');
+          expect((await autorizar(r5)).situacao).toBe('feita');
+          expect(await precos()).toEqual({ balcao: 30, cardapio: null });
+          expect(Number((await q(`select preco_ifood from produto where id = $1`, [prod]))[0].preco_ifood)).toBe(35);
+        } finally {
+          await q(`delete from entitlement where id = $1`, [idEntitlement(A, 'ifood_pelo_orzuni')]);
+          for (const x of pinsAntes) await q(`update colaborador set pin_hash = $2 where id = $1`, [x.id, x.pin_hash]);
+          await q(`delete from produto where id = $1`, [prod]);
+        }
+      });
+
+      it('lote 8, 4ª revisão: a gravação que falha DEPOIS de gravar (o COMMIT sem resposta) responde pelo que ficou gravado, nunca "nada foi feito"', async () => {
+        const tel = telefone();
+        await ligar('ana', tel);
+        const pinsAntes = await q(`select id, pin_hash from colaborador where id = $1`, [pessoa.ana]);
+        await q(`update colaborador set pin_hash = $2 where id = $1`, [pessoa.ana, bcrypt.hashSync('2580', 4)]);
+        const NOME = 'Lote8r4 X-Tudo';
+        const [{ id: prod }] = await q(`insert into produto (tenant_id, unidade_id, nome, preco_venda) values ($1, $2, $3, 32) returning id::text as id`, [A, lojaDeA, NOME]);
+        const codigo = (url: string | null) => /\/m\/([A-Za-z0-9_-]{32})$/.exec(String(url))?.[1] ?? '';
+        const precos = async () => {
+          const [x] = await q(`select preco_venda::text as v, preco_cardapio::text as c from produto where id = $1`, [prod]);
+          return { balcao: Number(x.v), cardapio: x.c === null ? null : Number(x.c) };
+        };
+        const autorizar = async (rx: any) => {
+          const cx = codigo(await propostasDasAcoes.enviarLink(rx.proposta!.id, pessoa.ana, tel, rx.proposta!.pergunta));
+          await propostasDasAcoes.autorizarPeloLink(cx, '2580');
+          return esperarFim(rx.proposta!.id);
+        };
+        const comPares = (balcao: number, cardapio: number) => ({
+          acao: 'mudar_preco',
+          produto: NOME,
+          precos: [
+            { canal: 'balcao', precoNovo: balcao },
+            { canal: 'cardapio digital', precoNovo: cardapio },
+          ],
+        });
+        // A conexão que cai no COMMIT já efetivado: o banco gravou, e a promessa rejeita com um erro que não é recusa do serviço.
+        const real = produtosDeVerdade.precosDosCanais.bind(produtosDeVerdade);
+        const caiuNoCommit = new Error('Connection terminated unexpectedly');
+        const gravacao = jest.spyOn(produtosDeVerdade, 'precosDosCanais');
+        let releitura: jest.SpyInstance | undefined;
+        try {
+          const e = (await ferramentas.escopo(A, pessoa.ana, tel))!;
+
+          // Gravou e a resposta se perdeu: o preço MUDOU (e o app entrou na fila) — a resposta diz "feito", pelo que está gravado.
+          gravacao.mockImplementationOnce(async (...args: Parameters<typeof real>) => {
+            await real(...args);
+            throw caiuNoCommit;
+          });
+          const r1 = await ferramentas.executar(e, 'propor_acao', comPares(30, 35));
+          expect(r1.ok).toBe(true);
+          expect(await autorizar(r1)).toMatchObject({ situacao: 'feita', resultado: `"${NOME}" agora custa R$ 30,00 no balcão (Regem) e R$ 35,00 no cardápio digital.` });
+          expect(await precos()).toEqual({ balcao: 30, cardapio: 35 });
+
+          // Caiu ANTES de gravar (a mesma exceção, nada no banco): a releitura mostra o de antes — "não mudou", sem inventar motivo.
+          gravacao.mockImplementationOnce(async () => {
+            throw caiuNoCommit;
+          });
+          const r2 = await ferramentas.executar(e, 'propor_acao', comPares(31, 36));
+          expect(r2.ok).toBe(true);
+          expect(await autorizar(r2)).toMatchObject({ situacao: 'nao_deu', resultado: TEXTOS_DAS_ACOES.precoNaoMudou(NOME, null) });
+          expect(await precos()).toEqual({ balcao: 30, cardapio: 35 });
+
+          // Gravou, a resposta se perdeu E a releitura falhou: não há como saber — nem "feito", nem "nada foi feito" (V142).
+          gravacao.mockImplementationOnce(async (...args: Parameters<typeof real>) => {
+            await real(...args);
+            throw caiuNoCommit;
+          });
+          const r3 = await ferramentas.executar(e, 'propor_acao', comPares(29, 34));
+          expect(r3.ok).toBe(true);
+          // A 1ª leitura (o "de" de agora, antes de gravar) passa; a 2ª (a conferência depois) falha.
+          const lerDeVerdade = (acoes as any).lerPrecosDoProduto.bind(acoes);
+          releitura = jest.spyOn(acoes as any, 'lerPrecosDoProduto');
+          releitura.mockImplementationOnce(lerDeVerdade).mockImplementationOnce(async () => {
+            throw new Error('Connection terminated unexpectedly');
+          });
+          const fim3 = await autorizar(r3);
+          expect(fim3).toMatchObject({ situacao: 'nao_deu', resultado: TEXTOS_DAS_ACOES.precoNaoSeiSeMudou(NOME) });
+          expect(fim3.resultado).not.toContain('Nada foi feito');
+          expect(await precos()).toEqual({ balcao: 29, cardapio: 34 });
+
+          // A RECUSA do serviço (antes do `update`) continua dizendo o motivo e que nada foi feito.
+          await q(`update produto set preco_promocional = 33 where id = $1`, [prod]);
+          const r4 = await ferramentas.executar(e, 'propor_acao', comPares(30, 35));
+          expect(r4.ok).toBe(true);
+          await q(`update produto set preco_promocional = 35.5 where id = $1`, [prod]);
+          expect(await autorizar(r4)).toMatchObject({
+            situacao: 'nao_deu',
+            resultado: TEXTOS_DAS_ACOES.precoNaoMudou(NOME, recusaDaPromocaoNoCardapio(30, 35, '35.5')!.replace(/[.\s]+$/, '')),
+          });
+          expect(await precos()).toEqual({ balcao: 29, cardapio: 34 });
+        } finally {
+          gravacao.mockRestore();
+          releitura?.mockRestore();
+          for (const x of pinsAntes) await q(`update colaborador set pin_hash = $2 where id = $1`, [x.id, x.pin_hash]);
+          await q(`delete from produto where id = $1`, [prod]);
         }
       });
 
@@ -19968,6 +20280,10 @@ export function testesDoMisterComPostgres(): void {
           await ligar('carlos', telCarlos, A, 'gerente');
           const e = (await ferramentas.escopo(A, pessoa.ana, tel))!;
           expect(await ferramentas.executar(e, 'propor_plano', { passos: [passoPausa, passoPausa], loja: 'Loja Centro' })).toEqual({ ok: false, dados: { erro: `Passo 2: ${TEXTOS_DO_PLANO.repetido}` } });
+          // 2ª revisão, achado 4: dois passos de preço do mesmo produto (o segundo trocaria o primeiro) — a recusa diz como juntar.
+          const doBalcao = { ...passoPreco, canais: ['balcao'], precoNovo: 25 };
+          const doCardapio = { ...passoPreco, canais: ['cardapio'], precoNovo: 27 };
+          expect(await ferramentas.executar(e, 'propor_plano', { passos: [doBalcao, doCardapio], loja: 'Loja Centro' })).toEqual({ ok: false, dados: { erro: `Passo 2: ${TEXTOS_DO_PLANO.precoRepetido}` } });
           expect((await ferramentas.executar(e, 'propor_plano', { passos: [passoPausa], loja: 'Loja Centro' })).ok).toBe(false);
           expect((await ferramentas.executar(e, 'propor_plano', { passos: [passoPausa, { acao: 'mudar_preco', produto: 'V7C Batata', canais: ['regem'], precoNovo: -1 }], loja: 'Loja Centro' })).dados.erro).toContain('Passo 2:');
           const c = (await ferramentas.escopo(A, pessoa.carlos, telCarlos))!;

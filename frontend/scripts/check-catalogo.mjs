@@ -202,7 +202,7 @@ try {
     assert.deepEqual(r.patch, { nome: 'X-Bacon duplo', categoriaId: 'b' });
     assert.deepEqual(r.precos, [{ canal: 'regem', valor: '42.90' }, { canal: 'ifood', valor: '49.90' }]);
     assert.equal(r.regem.length, 3);
-    assert.match(r.regem[2], /preço de venda R\$\s39,90 → R\$\s42,90/);
+    assert.match(r.regem[2], /preço no balcão R\$\s39,90 → R\$\s42,90 \(o cardápio digital, igual ao balcão, vai junto\)/);
     assert.deepEqual(r.ifoodVai.length, 2);
     assert.match(r.ifoodVai[0], /^preço R\$\s45,00 → R\$\s49,90$/);
     // R3 F1b (Orzuni 1.2.0): o nome vai ao iFood; nada fica para o Gestor
@@ -226,9 +226,46 @@ try {
     assert.equal(r.erros.length, 5);
     assert.match(r.erros[0], /nome/);
     assert.match(r.erros[1], /2052 já é do produto "X-Tudo"/);
-    assert.match(r.erros[3], /^Preço de venda:/);
+    assert.match(r.erros[3], /^Preço no balcão:/);
     assert.match(r.erros[4], /^Preço no iFood:/);
     assert.equal('codigo' in r.patch, false);
+  });
+
+  // ── os dois preços do Regem (mig 609, P-7 e P-11 do `regem-preco-balcao-cardapio.html`) ──
+  caso('o preço no cardápio digital: em branco = igual ao balcão; pôr, mudar e limpar vão pelo canal "cardapio"', () => {
+    assert.equal(c.edicaoInicial(P).precoCardapio, '');
+    assert.equal(c.edicaoInicial({ ...P, precoCardapio: '44.90' }).precoCardapio, '44,90');
+    const poe = plano({ precoCardapio: '44,9' });
+    assert.deepEqual(poe.precos, [{ canal: 'cardapio', valor: '44.90' }]);
+    assert.deepEqual(poe.regem, ['preço no cardápio digital igual ao balcão → R$\u00a044,90']);
+    const PC = { ...P, precoCardapio: '44.90' };
+    const limpa = plano({ precoCardapio: '' }, CTX, PC);
+    assert.deepEqual(limpa.precos, [{ canal: 'cardapio', valor: null }]);
+    assert.deepEqual(limpa.regem, ['preço no cardápio digital R$\u00a044,90 → igual ao balcão']);
+    // o balcão muda e o cardápio tem preço próprio: o "vai junto" não aparece
+    assert.deepEqual(plano({ precoRegem: '41' }, CTX, PC).regem, ['preço no balcão R$\u00a039,90 → R$\u00a041,00']);
+    // sem mexer: nada
+    assert.equal(plano({}, CTX, PC).mudou, false);
+  });
+
+  caso('o preço no cardápio digital: zero recusado com a frase da P-11; o inválido também, ANTES de gravar', () => {
+    const zero = plano({ precoCardapio: '0,00' });
+    assert.deepEqual(zero.erros, ['Preço no cardápio digital: Sairia de graça para o cliente: informe o preço ou deixe em branco — vale o do balcão.']);
+    assert.deepEqual(zero.precos, []);
+    assert.match(plano({ precoCardapio: 'abc' }).erros[0], /^Preço no cardápio digital: Use só números/);
+    assert.match(plano({ precoCardapio: '1,999' }).erros[0], /^Preço no cardápio digital: Use no máximo 2 casas/);
+    assert.deepEqual(c.precoDoCardapioDigitado(''), { valor: null });
+    assert.deepEqual(c.precoDoCardapioDigitado('R$ 12,5'), { valor: '12.50' });
+  });
+
+  caso('a ordem das duas gravações: o cardápio com preço vai antes do balcão; o cardápio esvaziado, depois', () => {
+    const PC = { ...P, precoCardapio: '44.90' };
+    assert.deepEqual(plano({ precoRegem: '30', precoCardapio: '35' }).precos.map((x) => x.canal), ['cardapio', 'regem']);
+    assert.deepEqual(plano({ precoRegem: '50', precoCardapio: '' }, CTX, PC).precos.map((x) => x.canal), ['regem', 'cardapio']);
+    // o balcão e o cardápio com preço: a frase do balcão não diz "vai junto"
+    assert.equal(plano({ precoRegem: '30', precoCardapio: '35' }).regem.some((f) => f.includes('vai junto')), false);
+    // sem "Ver valores em R$": nenhum dos dois entra
+    assert.deepEqual(plano({ precoRegem: '30', precoCardapio: '35' }, { ...CTX, podeMudarPreco: false }).precos, []);
   });
 
   caso('código novo: vai ao Regem e troca no iFood (antes do resto)', () => {

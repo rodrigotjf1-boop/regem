@@ -69,7 +69,14 @@ import { cnpjComLetras } from '../../common/cnpj';
 import { verificarCliente, assinarCliente } from '../cliente/cliente-token';
 import { RECUSA_DA_QUANTIDADE, quantidadeDoCardapio } from './quantidade-do-cardapio';
 import { paraCentavos, paraReais, somarCentavos } from '../../util/dinheiro';
-import { precoAnunciado, precoComPromocao } from '../../common/preco-promocional';
+import {
+  canalDoCardapio,
+  mesaInformada,
+  precoAnunciadoNoCanal,
+  precoBaseDoCanal,
+  precoDaLinhaNoCanal,
+  type CanalDoPreco,
+} from '../../common/preco-do-canal';
 import { conferirCupomDoGestor, cupomDeFreteSemEfeito, cupomForaDeVigor, descontoDoCupomCent, usoDoCupomNaoCabe } from './regras-do-cupom';
 import { lerPagamentoDaAlteracao, pagamentoNaPorta } from '../pedido-alterado/pedido-alterado';
 import { ratearCentavos } from '../../common/rateio';
@@ -2969,16 +2976,19 @@ export class CardapioService {
     }
   }
 
-  async menu(token: string, previaEvento?: string) {
+  async menu(token: string, previaEvento?: string, mesa?: string) {
     // A4 do atendente no Regem: dentro de uma resposta do atendente (`comMemoDaResposta`), o cardápio é montado UMA vez e as
-    // outras consultas da mesma resposta recebem uma cópia. Fora dela (cardápio público, telas, n8n), monta como sempre.
-    if (!previaEvento && memoAtivo()) return lembrado(`menu:${token}`, () => this.montarMenu(token));
-    return this.montarMenu(token, previaEvento);
+    // outras consultas da mesma resposta recebem uma cópia. Fora dela (cardápio público, telas, n8n), monta como sempre. O
+    // atendente nunca abre pela mesa: a cópia é sempre a do cardápio digital (mig 609).
+    if (!previaEvento && !mesaInformada(mesa) && memoAtivo()) return lembrado(`menu:${token}`, () => this.montarMenu(token));
+    return this.montarMenu(token, previaEvento, mesa);
   }
 
-  /** A montagem do cardápio (o que o `menu` sempre fez). */
-  private async montarMenu(token: string, previaEvento?: string) {
+  /** A montagem do cardápio (o que o `menu` sempre fez). `mesa` = o QR da mesa (no modo mesa, o preço é o do balcão — P-1). */
+  private async montarMenu(token: string, previaEvento?: string, mesa?: string) {
     const cfg = await this.resolver(token);
+    // O preço desta abertura (mig 609): o QR da mesa lança na comanda e cobra o do balcão; o resto é o cardápio digital.
+    const canalDoPreco = canalDoCardapio(cfg.modo, mesa);
     // A pausa do cardápio digital (mig 392), em paralelo com o resto. Sem conseguir ler, o cardápio segue como estaria
     // (o pedido confere de novo em `receberPedido`, e lá a falha recusa).
     const pausaDoCardapio = pausaVigenteDoCanal(this.db, cfg.tenantId, cfg.unidadeId ?? null, 'cardapio').catch((e) => {
@@ -3007,7 +3017,7 @@ export class CardapioService {
         .where(and(eq(categoriaProduto.tenantId, cfg.tenantId), isNull(categoriaProduto.deletedAt)))
         .orderBy(categoriaProduto.ordem),
       this.db.execute(sql`
-      select id, nome, descricao, preco_venda as "precoVenda",
+      select id, nome, descricao, preco_venda as "precoVenda", preco_cardapio as "precoCardapio",
              preco_promocional as "precoPromocional", categoria_id as "categoriaId",
              imagem_ref as "imagemRef", selos, duracao_min as "duracaoMin",
              tipo, ficha_id as "fichaId", controla_estoque as "controlaEstoque",
@@ -3349,8 +3359,9 @@ export class CardapioService {
         const variacoesAtivas = (variacoesDoProduto.get(p.id) ?? []).filter((v) => v.ativo !== false);
         // A promoção que vale (PROMO-R1-03/04): maior que zero e menor que o preço de venda — a mesma régua do checkout. Com
         // variação ativa (escolha obrigatória na tela), o preço anunciado é o menor dela, sem "de": é o que o fechamento
-        // cobra (PROMO-R1-33 — o "de R$ 30 por R$ 20" saía por R$ 35).
-        const { preco, precoDe } = precoAnunciado(p.precoVenda, p.precoPromocional, variacoesAtivas.map((v) => v.precoVenda));
+        // cobra (PROMO-R1-33 — o "de R$ 30 por R$ 20" saía por R$ 35). O preço do canal desta abertura (mig 609): o do cardápio
+        // digital (vazio = o do balcão) com a promoção sobre ele; no QR da mesa, o do balcão sem promoção — o que a comanda cobra.
+        const { preco, precoDe } = precoAnunciadoNoCanal(canalDoPreco, p, variacoesAtivas);
         return {
           id: p.id,
           nome: p.nome,
@@ -3383,7 +3394,8 @@ export class CardapioService {
             .map((v) => ({
               id: v.id,
               nome: v.nome,
-              precoVenda: Number(v.precoVenda),
+              // O preço da variação no canal desta abertura (mig 609) — o mesmo que o fechamento cobra.
+              precoVenda: precoBaseDoCanal(canalDoPreco, v.precoVenda, v.precoCardapio),
               atributos: v.atributos ?? {},
             })),
           grupos: (gruposDoProduto.get(p.id) ?? [])
@@ -5383,17 +5395,19 @@ export class CardapioService {
   // "Peça também": sugestões para o carrinho. Prioridade = manual (cadastro
   // vinculado aos produtos do carrinho); se não houver, cai no automático (mais
   // pedidos). Sempre exclui o que já está no carrinho e o indisponível.
-  async pecaTambem(token: string, produtosCsv?: string) {
+  async pecaTambem(token: string, produtosCsv?: string, mesa?: string) {
     const cfg = await this.resolver(token);
+    // O preço do canal desta abertura, a mesma régua do menu (mig 609): no QR da mesa, o do balcão.
+    const canalDoPreco: CanalDoPreco = canalDoCardapio(cfg.modo, mesa);
     const carrinho = (produtosCsv ?? '').split(',').map((s) => s.trim()).filter(Boolean);
     const excluir = new Set(carrinho);
     const disp = (p: any) => p.ativo !== false && p.disponivelCardapio !== false && !excluir.has(p.id);
-    const mapProd = (p: any, precosDasVariacoes: unknown[]) => ({
+    const mapProd = (p: any, variacoes: { precoVenda: unknown; precoCardapio: unknown }[]) => ({
       id: p.id,
       nome: p.nome,
       // O preço anunciado, a mesma régua do menu e do checkout: a promoção que vale (PROMO-R1-03/04) e, com variação ativa, o
-      // menor preço dela, sem "de" (PROMO-R1-33).
-      ...precoAnunciado(p.precoVenda, p.precoPromocional, precosDasVariacoes),
+      // menor preço dela, sem "de" (PROMO-R1-33) — no preço do canal (mig 609).
+      ...precoAnunciadoNoCanal(canalDoPreco, p, variacoes),
       imagem: p.imagemRef ?? null,
     });
     const out: any[] = [];
@@ -5412,6 +5426,7 @@ export class CardapioService {
           id: produto.id,
           nome: produto.nome,
           precoVenda: produto.precoVenda,
+          precoCardapio: produto.precoCardapio,
           precoPromocional: produto.precoPromocional,
           ativo: produto.ativo,
           disponivelCardapio: produto.disponivelCardapio,
@@ -5449,7 +5464,11 @@ export class CardapioService {
     // As variações ativas dos escolhidos, numa leitura só (o preço anunciado — PROMO-R1-33).
     const variacoes = escolhidos.length
       ? await this.db
-          .select({ produtoId: produtoVariacao.produtoId, precoVenda: produtoVariacao.precoVenda })
+          .select({
+            produtoId: produtoVariacao.produtoId,
+            precoVenda: produtoVariacao.precoVenda,
+            precoCardapio: produtoVariacao.precoCardapio,
+          })
           .from(produtoVariacao)
           .where(
             and(
@@ -5460,8 +5479,8 @@ export class CardapioService {
             ),
           )
       : [];
-    const precosPorProduto = new Map<string, unknown[]>();
-    for (const v of variacoes) precosPorProduto.set(v.produtoId, [...(precosPorProduto.get(v.produtoId) ?? []), v.precoVenda]);
+    const precosPorProduto = new Map<string, { precoVenda: unknown; precoCardapio: unknown }[]>();
+    for (const v of variacoes) precosPorProduto.set(v.produtoId, [...(precosPorProduto.get(v.produtoId) ?? []), v]);
     return escolhidos.map((p) => mapProd(p, precosPorProduto.get(p.id) ?? []));
   }
 
@@ -5547,6 +5566,7 @@ export class CardapioService {
         id: produto.id,
         nome: produto.nome,
         precoVenda: produto.precoVenda,
+        precoCardapio: produto.precoCardapio, // o preço do cardápio digital (mig 609), que o fechamento cobra
         precoPromocional: produto.precoPromocional,
         ativo: produto.ativo,
         disponivelCardapio: produto.disponivelCardapio,
@@ -5613,14 +5633,12 @@ export class CardapioService {
     for (const it of itens) {
       const p = porId.get(it.produtoId)!;
       // A promoção só vale maior que zero e menor que o preço de venda (PROMO-R1-03/04): a gravada negativa virava crédito e
-      // abatia o valor de outro item; a maior que o preço (o regular baixado depois) cobrava mais que o "de".
-      let base = precoComPromocao(p.precoVenda, p.precoPromocional).preco;
-      let desc = p.nome;
+      // abatia o valor de outro item; a maior que o preço (o regular baixado depois) cobrava mais que o "de". O preço é o do
+      // CARDÁPIO DIGITAL (mig 609; vazio = o do balcão), com a promoção sobre ele; na variação, o dela no cardápio — a mesma
+      // conta do anúncio do menu (`precoAnunciadoNoCanal`). O pedido da mesa não passa aqui: vai à comanda, pelo balcão.
       const v = await lote.variacaoDaLinha(p.id, it.variacaoId);
-      if (v) {
-        base = Number(v.precoVenda);
-        desc = `${p.nome} · ${v.nome}`;
-      }
+      const base = precoDaLinhaNoCanal('cardapio', p, v);
+      const desc = v ? `${p.nome} · ${v.nome}` : p.nome;
       const { precoDelta, labels } = await this.resolverOpcoes(
         cfg.tenantId,
         it.produtoId,

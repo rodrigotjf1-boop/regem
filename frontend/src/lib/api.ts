@@ -1033,7 +1033,8 @@ export const api = {
   // '99food' (vazio = "o Regem não mexe"; pede "Ver valores em R$"). Pausa: 'regem' desliga balcão e cardápio digital
   // juntos; 'ifood' e '99food' pausam só o seu canal. `mudou: false` = já estava assim. R3 F7: a pausa aceita também o
   // canal das outras integrações do Cadastros (anotaai, keeta…), um por vez — o formulário de editar não regrava a lista.
-  precoDoCanal: (id: string, canal: 'regem' | 'ifood' | '99food', valor: string | null) =>
+  // Mig 609: 'regem' = o preço no BALCÃO; 'cardapio' = o preço no cardápio digital (vazio = o mesmo do balcão).
+  precoDoCanal: (id: string, canal: 'regem' | 'cardapio' | 'ifood' | '99food', valor: string | null) =>
     req(`/produtos/${id}/preco-canal`, { method: 'PUT', body: JSON.stringify({ canal, valor }) }) as Promise<{
       canal: string;
       valor: string | null;
@@ -2518,8 +2519,15 @@ export const api = {
     return req(`/relatorios/producao${q ? `?${q}` : ''}`, daRede(todas));
   },
   // `previaEvento` (ex.: "natal") mostra o cardápio como fica naquele evento sazonal — a prévia do painel.
-  cardapioMenu: (token: string, previaEvento?: string | null) =>
-    pub(`/publico/cardapio/${token}${previaEvento ? `?evento=${encodeURIComponent(previaEvento)}` : ''}`),
+  // `mesa` (mig 609, P-5): o cardápio aberto pelo QR da mesa (loja em modo mesa) mostra o preço do BALCÃO, sem promoção — o
+  // que a comanda da mesa cobra. Sem mesa, o preço do cardápio digital.
+  cardapioMenu: (token: string, previaEvento?: string | null, mesa?: string | null) => {
+    const q = new URLSearchParams();
+    if (previaEvento) q.set('evento', previaEvento);
+    if (mesa) q.set('mesa', mesa);
+    const s = q.toString();
+    return pub(`/publico/cardapio/${token}${s ? `?${s}` : ''}`);
+  },
   cardapioPedido: (token: string, body: Record<string, unknown>) =>
     pub(`/publico/cardapio/${token}/pedido`, { method: 'POST', body: JSON.stringify(body) }),
   // Pedido agendado (mig 455): as janelas de 15 min do dia (o dia, os dias que dá para escolher e a esgotada marcada).
@@ -2582,8 +2590,10 @@ export const api = {
   cardapioPromos: (token: string) => pub(`/publico/cardapio/${token}/promos`),
   /** As regras do clube para o cliente (o banner "Regras do clube" — B3). */
   cardapioRegrasDoClube: (token: string) => pub(`/publico/cardapio/${token}/clube/regras`),
-  cardapioPecaTambem: (token: string, produtos: string[]) =>
-    pub(`/publico/cardapio/${token}/peca-tambem?produtos=${encodeURIComponent(produtos.join(','))}`),
+  cardapioPecaTambem: (token: string, produtos: string[], mesa?: string | null) =>
+    pub(
+      `/publico/cardapio/${token}/peca-tambem?produtos=${encodeURIComponent(produtos.join(','))}${mesa ? `&mesa=${encodeURIComponent(mesa)}` : ''}`,
+    ),
   // Beacon anônimo do funil do cardápio (F4) — best-effort.
   // Os cliques do cardápio (F4 do perfil do cliente, mig 466): em lotes; `keepalive` para o lote de quem está saindo.
   cardapioInteracoes: (token: string, body: Record<string, unknown>) =>

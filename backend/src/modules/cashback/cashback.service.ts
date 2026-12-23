@@ -17,6 +17,7 @@ import {
 } from '../../db/schema';
 import { uuidDeChave } from '../../common/id-deterministico';
 import { exigirBooleano } from '../../common/exigir';
+import { precoBaseDoCanal } from '../../common/preco-do-canal';
 import { cashbackDoPedido, type CashbackDoPedido } from './vales-do-pedido';
 import { sqlCanalGanhaCashback } from './canais-sem-cashback';
 
@@ -928,6 +929,7 @@ export class CashbackService {
             pontos: cashbackProdutoValor.pontos,
             nome: produto.nome,
             precoVenda: produto.precoVenda,
+            precoCardapio: produto.precoCardapio,
           })
           .from(cashbackProdutoValor)
           .leftJoin(produto, eq(produto.id, cashbackProdutoValor.produtoId))
@@ -945,7 +947,8 @@ export class CashbackService {
                 produtoId: v.produtoId,
                 pontos: v.pontos,
                 nome: v.nome,
-                precoVenda: v.precoVenda != null ? Number(v.precoVenda) : 0,
+                // O preço do vale = o do cardápio digital, onde ele é usado (mig 609, P-9; vazio = o do balcão).
+                precoVenda: v.precoVenda != null ? precoBaseDoCanal('cardapio', v.precoVenda, v.precoCardapio) : 0,
               }))
           : [],
     }));
@@ -1005,6 +1008,7 @@ export class CashbackService {
         .select({
           pontos: cashbackProdutoValor.pontos,
           precoVenda: produto.precoVenda,
+          precoCardapio: produto.precoCardapio,
           nome: produto.nome,
         })
         .from(cashbackProdutoValor)
@@ -1035,7 +1039,9 @@ export class CashbackService {
           telefone: tel,
           produtoId,
           descricao: pv.nome ?? 'Produto',
-          valor: String(Number(pv.precoVenda) || 0),
+          // O valor do vale = o preço do produto no cardápio digital, onde o vale é usado (mig 609, P-9; vazio = o do balcão) — o
+          // mesmo que `planosPublicos` mostra.
+          valor: String(pv.precoVenda != null ? precoBaseDoCanal('cardapio', pv.precoVenda, pv.precoCardapio) : 0),
         })
         .returning();
       return { ok: true, valeId: vale.id };

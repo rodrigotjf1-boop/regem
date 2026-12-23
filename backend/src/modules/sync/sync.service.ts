@@ -35,6 +35,7 @@ import { contarLojas, ponderarCustoDaEntrada } from '../../common/custo-loja';
 import { refazerCustoDasCorrecoesQueSubiram } from '../../common/custo-refeito';
 import { travarInsumos } from '../../common/trava-do-insumo';
 import { LoteSyncDto } from './dto/push.dto';
+import { herdarPrecoDoCardapioDasVariacoes } from './preco-do-cardapio-da-loja-antiga';
 import { assinarSync, ehSeqDoEnvioRapido } from './sync-sig';
 import {
   CODIGO_PONTO_NA_SECULLUM,
@@ -1631,8 +1632,11 @@ export class SyncService {
         const colsSql = sql.join(nomes.map((n) => sql.identifier(n)), sql`, `);
         // O que ENTROU agora (não o que já estava): o cadastro novo vindo da loja e o movimento novo — para ponderar só a
         // entrada que a nuvem ainda não conhecia (o reenvio do mesmo movimento não pondera de novo).
+        // A variação do servidor da loja ainda sem a mig 609 (sem a chave `preco_cardapio`): as que NASCERAM aqui herdam o preço do
+        // cardápio digital da que substituíram (`preco-do-cardapio-da-loja-antiga.ts`, achado 2 da revisão de 22/12/2026).
+        const variacaoDaLojaAntiga = lote.tabela === 'produto_variacao' && colunas.has('preco_cardapio') && !cols.includes('preco_cardapio');
         const devolve =
-          lote.tabela === 'item_estoque'
+          lote.tabela === 'item_estoque' || variacaoDaLojaAntiga
             ? sql` returning id, (xmax = 0) as novo`
             : lote.tabela === 'movimento_estoque'
               ? // + a loja e a linha corrigida (mig 554): a correção que subiu refaz o custo daqui (`refazerCustoDasCorrecoesQueSubiram`).
@@ -1746,6 +1750,11 @@ export class SyncService {
             );
           // EST-R2-01: o cadastro que NASCEU aqui pelo push traz o custo da loja já com as entradas dela; as entradas do mesmo
           // envio não ponderam de novo. As outras entradas novas que subiram ponderam o custo daqui, na MESMA transação.
+          if (variacaoDaLojaAntiga) {
+            const herdaram = await herdarPrecoDoCardapioDasVariacoes(tx, tenantId, entrou.filter((x) => x.novo).map((x) => String(x.id)));
+            if (herdaram.length)
+              this.logger.log(`push produto_variacao: ${herdaram.length} variação(ões) da loja sem a mig 609 herdaram o preço do cardápio digital`);
+          }
           if (lote.tabela === 'item_estoque') for (const x of entrou) if (x.novo) itensNovosDoEnvio.add(String(x.id));
           if (lote.tabela === 'item_estoque')
             for (const id of await retomarCustoDaLoja(tx, tenantId, linhas, itensComEntradaNoEnvio, itensNovosDoEnvio)) itensNovosDoEnvio.add(id);

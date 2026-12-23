@@ -1644,7 +1644,7 @@ export const MAPA_DO_REGEM: readonly FuncaoDoMapa[] = [
   { rota: 'PUT /api/v1/produtos/{id}/complementos-catalogo', marca: 'botao', frase: 'produto: definir produto complementos' },
   { rota: 'PUT /api/v1/produtos/{id}/faixas', marca: 'botao', frase: 'produto: definir faixas' },
   { rota: 'PUT /api/v1/produtos/{id}/pausa-canal', marca: 'botao', frase: 'produto: pausa do canal' },
-  { rota: 'PUT /api/v1/produtos/{id}/preco-canal', marca: 'pin', frase: 'produto: preco do canal' },
+  { rota: 'PUT /api/v1/produtos/{id}/preco-canal', marca: 'pin', frase: 'produto: preco do canal (balcao, cardapio digital, ifood ou 99), pela acao mudar_preco; um preco diferente em cada canal vai numa proposta so (precos)' },
   { rota: 'PUT /api/v1/produtos/complementos-catalogo/{id}/destinos', marca: 'botao', frase: 'produto: definir complemento destinos' },
   { rota: 'PUT /api/v1/produtos/complementos-catalogo/{id}/opcoes/{opcaoId}/preco', marca: 'pin', frase: 'produto: preco da opcao no grupo' },
   { rota: 'PUT /api/v1/produtos/direcionamento', marca: 'botao', frase: 'produto: definir direcionamento' },

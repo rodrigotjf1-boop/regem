@@ -86,6 +86,8 @@ export const TEXTOS_DO_PLANO = {
   deixado: 'Certo, ficou assim. O que entrou continua valendo.',
   tentativaNaoVale: 'Essa tentativa já foi feita ou passou do prazo. Se ainda precisar, me peça de novo.',
   repetido: 'Dois passos fazem a mesma coisa. Junte os dois em um.',
+  // 2ª revisão de 22/12/2026, achado 4: o preço do mesmo produto em dois passos — o segundo trocaria o primeiro.
+  precoRepetido: 'Dois passos mudam o preço do mesmo produto. Junte os dois num passo só, com precos: um canal e o preço de cada um.',
   semAcesso: 'o seu WhatsApp não está mais ligado ao Mister, ou o seu perfil mudou. Nada foi feito neste passo.',
   outraLoja: 'você não tem mais acesso a essa loja. Nada foi feito neste passo.',
   alvoMudou: 'o que este passo apontava mudou depois da pergunta. Nada foi feito: me peça de novo.',

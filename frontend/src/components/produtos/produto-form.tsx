@@ -196,34 +196,56 @@ export function ProdutoForm({
 
           <Secao titulo="Preço e custo">
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-              {criando ? (
-                <div className="space-y-1">
-                  <Label htmlFor="produto-preco-venda" className="text-xs">Preço de venda (R$)</Label>
-                  <Input id="produto-preco-venda" type="number" value={f.precoVenda} onChange={(e) => set({ precoVenda: e.target.value })} placeholder="0,00" required aria-describedby="produto-preco-venda-ajuda" />
-                  <p id="produto-preco-venda-ajuda" className="text-[11px] text-muted-foreground">
-                    Depois de criado, o preço (o do Regem e o de cada app) muda em Delivery › Gestão do catálogo.
-                  </p>
-                </div>
+              {/* Os dois preços (mig 609, P-6 do `regem-preco-balcao-cardapio.html` — muda a decisão 14 do
+                  `regem-conciliacao-ifood.html`): editáveis ao criar, ao editar e na cópia. Ao editar, só o que mudou vai ao
+                  servidor, com a auditoria de → para (a mesma da Gestão). Sem "Ver valores em R$", ao editar, só mostra. */}
+              {criando || verFin ? (
+                <>
+                  <div className="space-y-1">
+                    <Label htmlFor="produto-preco-venda" className="text-xs">Preço no balcão (R$)</Label>
+                    <Input id="produto-preco-venda" type="number" min="0" step="0.01" value={f.precoVenda} onChange={(e) => set({ precoVenda: e.target.value })} placeholder="0,00" required aria-describedby="produto-preco-venda-ajuda" />
+                    <p id="produto-preco-venda-ajuda" className="text-[11px] text-muted-foreground">PDV, comanda e mesa, QR da mesa e totem.</p>
+                  </div>
+                  <div className="space-y-1">
+                    <Label htmlFor="produto-preco-cardapio" className="text-xs">Preço no cardápio digital (R$, opcional)</Label>
+                    <Input id="produto-preco-cardapio" type="number" min="0" step="0.01" value={f.precoCardapio ?? ''} onChange={(e) => set({ precoCardapio: e.target.value })} placeholder="igual ao balcão" aria-describedby="produto-preco-cardapio-ajuda" />
+                    <p id="produto-preco-cardapio-ajuda" className="text-[11px] text-muted-foreground">
+                      Em branco: o mesmo do balcão. Vale no cardápio digital, no atendente do WhatsApp e no pedido de entrega lançado à mão.
+                    </p>
+                  </div>
+                </>
               ) : (
-                // R3 F7 (decisão 14 do protótipo): depois de criado, o preço muda só na Gestão do catálogo — um lugar só,
-                // com a auditoria de → para. O formulário mostra e não manda.
-                <div className="space-y-1">
-                  <p className="text-xs font-medium">Preço de venda</p>
-                  <p className="flex h-10 items-center rounded-md border border-dashed border-border px-3 font-mono text-sm">
-                    {String(f.precoVenda ?? '') !== '' ? brl(Number(String(f.precoVenda).replace(',', '.'))) : '—'}
-                  </p>
-                  <p className="text-[11px] text-muted-foreground">
-                    Muda em{' '}
-                    <Link href={linkDaGestao(f.nome)} className="font-semibold text-foreground underline underline-offset-2">
-                      Delivery › Gestão do catálogo
-                    </Link>
-                    .
-                  </p>
-                </div>
+                <>
+                  <div className="space-y-1">
+                    <p className="text-xs font-medium">Preço no balcão</p>
+                    <p className="flex h-10 items-center rounded-md border border-dashed border-border px-3 font-mono text-sm">
+                      {String(f.precoVenda ?? '') !== '' ? brl(Number(String(f.precoVenda).replace(',', '.'))) : '—'}
+                    </p>
+                  </div>
+                  <div className="space-y-1">
+                    <p className="text-xs font-medium">Preço no cardápio digital</p>
+                    <p className="flex h-10 items-center rounded-md border border-dashed border-border px-3 font-mono text-sm">
+                      {String(f.precoCardapio ?? '') !== '' ? brl(Number(String(f.precoCardapio).replace(',', '.'))) : 'igual ao balcão'}
+                    </p>
+                  </div>
+                  <p className="text-[11px] text-muted-foreground sm:col-span-2">Seu perfil não muda preço: pede &quot;Ver valores em R$&quot;.</p>
+                </>
+              )}
+              {!criando && (
+                <p className="text-[11px] text-muted-foreground sm:col-span-2">
+                  O preço no iFood e na 99 muda em{' '}
+                  <Link href={linkDaGestao(f.nome)} className="font-semibold text-foreground underline underline-offset-2">
+                    Delivery › Gestão do catálogo
+                  </Link>
+                  .
+                </p>
               )}
               <div className="space-y-1">
                 <Label htmlFor="produto-preco-promocional" className="text-xs">Preço promocional &quot;por&quot; (R$)</Label>
-                <Input id="produto-preco-promocional" type="number" value={f.precoPromocional} onChange={(e) => set({ precoPromocional: e.target.value })} placeholder="opcional (menor que o de venda)" />
+                <Input id="produto-preco-promocional" type="number" value={f.precoPromocional} onChange={(e) => set({ precoPromocional: e.target.value })} placeholder="opcional, só no cardápio digital" aria-describedby="produto-preco-promocional-ajuda" />
+                <p id="produto-preco-promocional-ajuda" className="text-[11px] text-muted-foreground">
+                  Só no cardápio digital; menor que o preço do cardápio digital (em branco, o do balcão).
+                </p>
               </div>
               {/* Custo derivado (read-only) — só p/ quem vê financeiro (o servidor
                   nula o valor pros demais). Prioridade override→ficha→estoque. */}
@@ -349,7 +371,7 @@ export function ProdutoForm({
             </div>
           </Secao>
 
-          <VariacoesEditor f={f} set={set} />
+          <VariacoesEditor f={f} set={set} podeMudarPreco={criando || verFin} />
 
           {f.tipo === 'combo' && (
             <ComboEditor f={f} set={set} produtos={produtos} editId={editId} />

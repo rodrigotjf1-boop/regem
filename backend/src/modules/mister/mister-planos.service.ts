@@ -94,7 +94,7 @@ export class MisterPlanosService implements OnModuleInit {
         const p = await this.acoes.preparar(e, entrada, loja);
         if ('erro' in p) return recusa(`Passo ${i + 1}: ${p.erro}`);
         const chave = `${p.acao}:${p.alvo}`;
-        if (alvos.has(chave)) return recusa(`Passo ${i + 1}: ${TEXTOS_DO_PLANO.repetido}`);
+        if (alvos.has(chave)) return recusa(`Passo ${i + 1}: ${p.acao === 'mudar_preco' ? TEXTOS_DO_PLANO.precoRepetido : TEXTOS_DO_PLANO.repetido}`);
         alvos.add(chave);
         passos.push({ n: i + 1, acao: p.acao, nivel: p.def.nivel, resumo: p.resumo, entrada, alvo: p.alvo });
       }

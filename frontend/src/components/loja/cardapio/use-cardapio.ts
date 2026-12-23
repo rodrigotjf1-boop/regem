@@ -186,11 +186,12 @@ export function useCardapio(token: string, mesa: string, search: { get(nome: str
   const previaEvento = search?.get('evento') ?? '';
   const carregar = useCallback(async () => {
     try {
-      setMenu(await api.cardapioMenu(token, previaEvento));
+      // A mesa do QR (mig 609, P-5): na loja em modo mesa, o servidor devolve o preço do balcão — o que a comanda cobra.
+      setMenu(await api.cardapioMenu(token, previaEvento, mesa || null));
     } catch (e) {
       setErro(e instanceof Error ? e.message : 'Cardápio indisponível');
     }
-  }, [token, previaEvento]);
+  }, [token, previaEvento, mesa]);
   useEffect(() => {
     carregar();
   }, [carregar]);
@@ -603,7 +604,7 @@ export function useCardapio(token: string, mesa: string, search: { get(nome: str
     let cancel = false;
     const ids = [...new Set(cart.map((c) => c.produtoId))];
     api
-      .cardapioPecaTambem(token, ids)
+      .cardapioPecaTambem(token, ids, mesa || null)
       .then((r: any) => {
         if (!cancel)
           setPecaTambem(
@@ -616,7 +617,7 @@ export function useCardapio(token: string, mesa: string, search: { get(nome: str
     return () => {
       cancel = true;
     };
-  }, [checkoutAberto, cart, token]);
+  }, [checkoutAberto, cart, token, mesa]);
   const upsellFinal = (pecaTambem.length ? pecaTambem : upsell).filter((p: any) => !cart.some((c) => c.produtoId === p.id));
 
   // ───────────────────────── situação da loja (base §5.5) ─────────────────────────

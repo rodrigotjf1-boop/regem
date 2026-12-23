@@ -118,7 +118,7 @@ export function EditarProduto({
         throw new Error(feito.length ? `Salvo: ${feito.join(', ')}. Não salvou ${oQue}: ${texto}` : texto);
       }
     };
-    const PRECO = { regem: 'o preço de venda', ifood: 'o preço no iFood', '99food': 'o preço na 99' } as const;
+    const PRECO = { regem: 'o preço no balcão', cardapio: 'o preço no cardápio digital', ifood: 'o preço no iFood', '99food': 'o preço na 99' } as const;
     const PAUSA = { regem: 'a pausa do Regem', ifood: 'a pausa do iFood', '99food': 'a pausa da 99' } as const;
     try {
       if (Object.keys(plano.patch).length) await passo('cadastro', () => api.atualizarProduto(p.id, plano.patch));
@@ -237,10 +237,26 @@ export function EditarProduto({
           <legend className="px-1 text-sm font-bold">Preço em cada canal</legend>
           {!podeMudarPreco && <p className={`text-xs ${texto2}`}>Seu perfil não muda preço: pede "Ver valores em R$".</p>}
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            {/* Os dois preços do Regem (mig 609, P-7): o do balcão e o do cardápio digital (em branco = o do balcão). */}
             <div className="space-y-1">
-              <Label htmlFor="ep-p-regem">Preço de venda (Regem)</Label>
-              <Input id="ep-p-regem" inputMode="decimal" autoComplete="off" value={e.precoRegem} disabled={!podeMudarPreco} onChange={(x) => mudar({ precoRegem: x.target.value })} className="font-mono" />
-              <p className={`text-xs ${texto2}`}>Balcão e cardápio digital.</p>
+              <Label htmlFor="ep-p-regem">Preço no balcão</Label>
+              <Input id="ep-p-regem" inputMode="decimal" autoComplete="off" value={e.precoRegem} disabled={!podeMudarPreco} onChange={(x) => mudar({ precoRegem: x.target.value })} className="font-mono" aria-describedby="ep-p-regem-ajuda" />
+              <p id="ep-p-regem-ajuda" className={`text-xs ${texto2}`}>PDV, comanda e mesa, QR da mesa e totem.</p>
+            </div>
+            <div className="space-y-1">
+              <Label htmlFor="ep-p-cardapio">Preço no cardápio digital</Label>
+              <Input
+                id="ep-p-cardapio"
+                inputMode="decimal"
+                autoComplete="off"
+                value={e.precoCardapio}
+                disabled={!podeMudarPreco}
+                onChange={(x) => mudar({ precoCardapio: x.target.value })}
+                placeholder="igual ao balcão"
+                className="font-mono"
+                aria-describedby="ep-p-cardapio-ajuda"
+              />
+              <p id="ep-p-cardapio-ajuda" className={`text-xs ${texto2}`}>Em branco: o mesmo do balcão. Vale no cardápio digital, no atendente do WhatsApp e na entrega lançada à mão.</p>
             </div>
             {comIfood && (
               <div className="space-y-1">

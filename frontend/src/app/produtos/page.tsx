@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { api, getToken, podeVerFinanceiro } from '@/lib/api';
 import { textoOpcionalDaEdicao, valorOpcionalDaEdicao } from '@/lib/campo-opcional';
+import { numeroDoPreco, precoNoCardapioDigital, precoQueMudou, recusaDoPrecoNoCardapio } from '@/lib/preco-do-canal';
 import { toast } from '@/lib/toast';
 import { destinosDepoisDaFalha } from '@/lib/kds-fila';
 import { Card } from '@/components/ui/card';
@@ -79,10 +80,20 @@ export default function ProdutosPage() {
   const [antesDeVenda, setAntesDeVenda] = useState<EstadoDeVenda | null>(null);
   // O custo manual e o preço promocional como vieram do servidor: esvaziar o campo LIMPA (manda null); vazio que já era
   // vazio não manda nada (ERR-636, `lib/campo-opcional.ts`).
-  const valoresAntes = useRef<{ precoCusto: string; precoPromocional: string; ibscbsCClassTrib: string }>({
+  // Os dois preços (mig 609, P-6) também: ao editar, só o que a pessoa mudou vai ao servidor — a Gestão do catálogo pode ter
+  // mudado o outro no meio.
+  const valoresAntes = useRef<{
+    precoCusto: string;
+    precoPromocional: string;
+    ibscbsCClassTrib: string;
+    precoVenda: string;
+    precoCardapio: string;
+  }>({
     precoCusto: '',
     precoPromocional: '',
     ibscbsCClassTrib: '',
+    precoVenda: '',
+    precoCardapio: '',
   });
   // A versão (o `updatedAt`) do produto que o formulário leu: o combo salvo confere com ela e, se outra pessoa salvou no meio,
   // o servidor recusa (409) em vez de gravar por cima (EST-R2-05).
@@ -127,7 +138,7 @@ export default function ProdutosPage() {
 
   function novo() {
     setEditId(null);
-    valoresAntes.current = { precoCusto: '', precoPromocional: '', ibscbsCClassTrib: '' };
+    valoresAntes.current = { precoCusto: '', precoPromocional: '', ibscbsCClassTrib: '', precoVenda: '', precoCardapio: '' };
     versaoLida.current = null;
     setF(vazio());
     setOndeVende(ONDE_VENDE_NOVO);
@@ -233,6 +244,8 @@ export default function ProdutosPage() {
         precoCusto: String(p.precoCusto ?? ''),
         precoPromocional: String(p.precoPromocional ?? ''),
         ibscbsCClassTrib: String(p.ibscbsCClassTrib ?? ''),
+        precoVenda: String(p.precoVenda ?? ''),
+        precoCardapio: String(p.precoCardapio ?? ''),
       };
       versaoLida.current = p.updatedAt ? String(p.updatedAt) : null;
       setEditId(id);
@@ -250,6 +263,7 @@ export default function ProdutosPage() {
         tipo: p.tipo ?? 'simples',
         unidadeMedida: p.unidadeMedida ?? 'unidade',
         precoVenda: p.precoVenda ?? '',
+        precoCardapio: p.precoCardapio ?? '', // vazio = igual ao balcão (mig 609)
         precoCusto: p.precoCusto ?? '',
         // Custo derivado (read-only, gateado no servidor por ver_financeiro).
         custoEfetivo: p.custoEfetivo ?? daLista?.custoEfetivo ?? null,
@@ -293,9 +307,11 @@ export default function ProdutosPage() {
         aliqCofins: p.aliqCofins ?? '',
         ibscbsCClassTrib: p.ibscbsCClassTrib ?? '', // vazio = a sugestão pela família (mig 601)
         variacoes: (p.variacoes ?? []).map((v: any) => ({
+          id: v.id ? String(v.id) : undefined,
           nome: v.nome,
           codigo: v.codigo ?? '',
           precoVenda: v.precoVenda,
+          precoCardapio: v.precoCardapio ?? '',
           fatorFicha: v.fatorFicha ?? '1',
           tamanho: v.atributos?.tamanho ?? '',
           cor: v.atributos?.cor ?? '',
@@ -306,17 +322,48 @@ export default function ProdutosPage() {
         })),
       });
       window.scrollTo({ top: 0, behavior: 'smooth' });
+      return true;
     } catch (e) {
       setErro(e instanceof Error ? e.message : 'Erro ao abrir');
+      return false;
     }
   }
 
   async function salvar(e?: React.FormEvent) {
     e?.preventDefault();
     setErro('');
-    // Preço promocional ("por") tem de ser menor que o preço de venda ("de") —
-    // senão o cardápio mostraria "de R$20 por R$30" (promoção mais cara).
-    const pv = Number(String(f.precoVenda).replace(',', '.')) || 0;
+    // Os dois preços (mig 609, P-11): o do balcão é obrigatório (zero vale) e não negativo; o do cardápio digital, em branco
+    // = o do balcão, senão maior que zero. O servidor confere de novo (DTO, serviço e a restrição do banco).
+    const balcao = numeroDoPreco(f.precoVenda);
+    if (balcao === null || Number.isNaN(balcao)) {
+      setErro('Informe o preço no balcão (ex.: 19,90).');
+      return;
+    }
+    if (balcao < 0) {
+      setErro('O preço no balcão não pode ser negativo.');
+      return;
+    }
+    const recusaDoCardapio = recusaDoPrecoNoCardapio(f.precoCardapio);
+    if (recusaDoCardapio) {
+      setErro(recusaDoCardapio);
+      return;
+    }
+    for (const v of f.variacoes as Variacao[]) {
+      const nomeDaVariacao = v.nome?.trim() || 'sem nome';
+      const balcaoDaVariacao = numeroDoPreco(v.precoVenda);
+      if (balcaoDaVariacao !== null && (Number.isNaN(balcaoDaVariacao) || balcaoDaVariacao < 0)) {
+        setErro(`O preço no balcão da variação "${nomeDaVariacao}" não pode ser negativo nem inválido.`);
+        return;
+      }
+      const recusa = recusaDoPrecoNoCardapio(v.precoCardapio, `O preço no cardápio digital da variação "${nomeDaVariacao}"`);
+      if (recusa) {
+        setErro(recusa);
+        return;
+      }
+    }
+    // Preço promocional ("por") tem de ser menor que o preço do cardápio digital ("de") — a promoção só vale lá (P-5);
+    // em branco, o do balcão. Senão o cardápio mostraria "de R$20 por R$30" (promoção mais cara).
+    const pv = precoNoCardapioDigital(f.precoVenda, f.precoCardapio);
     const pp = f.precoPromocional !== '' ? Number(String(f.precoPromocional).replace(',', '.')) : null;
     // Zero ou negativo não é promoção (PROMO-R1-03): o −5 virava crédito no cardápio. O servidor confere de novo.
     if (pp !== null && Number.isFinite(pp) && pp <= 0) {
@@ -324,7 +371,11 @@ export default function ProdutosPage() {
       return;
     }
     if (pp !== null && pp > 0 && pv > 0 && pp >= pv) {
-      setErro('O preço promocional deve ser menor que o preço de venda.');
+      setErro(
+        numeroDoPreco(f.precoCardapio) !== null
+          ? 'O preço promocional deve ser menor que o preço no cardápio digital.'
+          : 'O preço promocional deve ser menor que o preço no cardápio digital (em branco, o do balcão).',
+      );
       return;
     }
     setSalvando(true);
@@ -341,7 +392,9 @@ export default function ProdutosPage() {
         itemUnidade: f.itemId ? f.itemUnidade || null : null,
         tipo: f.tipo,
         unidadeMedida: f.unidadeMedida || 'unidade',
-        precoVenda: Number(String(f.precoVenda).replace(',', '.')) || 0,
+        precoVenda: balcao,
+        // O preço no cardápio digital (mig 609): em branco = null (vale o do balcão).
+        precoCardapio: numeroDoPreco(f.precoCardapio),
         // Esvaziar o custo manual volta ao custo calculado (null limpa no servidor; ausente mantinha o 0 — ERR-636).
         precoCusto: valorOpcionalDaEdicao(f.precoCusto, valoresAntes.current.precoCusto),
         controlaEstoque: f.controlaEstoque,
@@ -389,9 +442,13 @@ export default function ProdutosPage() {
           if (v.tamanho?.trim()) atributos.tamanho = v.tamanho.trim();
           if (v.cor?.trim()) atributos.cor = v.cor.trim();
           return {
+            // A variação de hoje vai com o id: o servidor muda ela NO LUGAR (mig 609, V171).
+            ...(v.id ? { id: v.id } : {}),
             nome: v.nome,
             codigo: v.codigo || undefined,
             precoVenda: Number(String(v.precoVenda).replace(',', '.')) || 0,
+            // Em branco = null: a variação no cardápio digital cobra o balcão dela (mig 609).
+            precoCardapio: numeroDoPreco(v.precoCardapio),
             fatorFicha: Number(String(v.fatorFicha).replace(',', '.')) || 1,
             atributos,
           };
@@ -408,10 +465,18 @@ export default function ProdutosPage() {
       };
       const canaisQueFalharam: string[] = [];
       if (editId) {
-        // R3 F7 (decisão 14 do protótipo): ao editar, o preço muda só na Gestão do catálogo — não vai daqui. A pausa e o
-        // "onde vende" vão só se a pessoa MUDOU (regravar o lido desfaria o que a Gestão ou o totem mudaram no meio), e os
-        // canais da lista um por vez, pela pausa por canal (a lista nunca é regravada inteira).
-        for (const k of ['precoVenda', 'precoIfood', 'disponivelBalcao', 'disponivelCardapio', 'noIfood', 'canaisPausados']) delete body[k];
+        // Ao editar (P-6 do `regem-preco-balcao-cardapio.html`, que muda a decisão 14 do `regem-conciliacao-ifood.html`): o
+        // preço no balcão e o do cardápio digital vão SÓ se a pessoa mudou — e só com "Ver valores em R$" (o servidor exige
+        // e audita de → para, como na Gestão); o do iFood e o da 99 seguem só na Gestão. A pausa e o "onde vende" vão só se
+        // a pessoa MUDOU (regravar o lido desfaria o que a Gestão ou o totem mudaram no meio), e os canais da lista um por
+        // vez, pela pausa por canal (a lista nunca é regravada inteira).
+        for (const k of ['precoVenda', 'precoCardapio', 'precoIfood', 'disponivelBalcao', 'disponivelCardapio', 'noIfood', 'canaisPausados']) delete body[k];
+        if (verFin) {
+          const balcaoMudou = precoQueMudou(f.precoVenda, valoresAntes.current.precoVenda);
+          if (balcaoMudou != null) body.precoVenda = balcaoMudou;
+          const cardapioMudou = precoQueMudou(f.precoCardapio, valoresAntes.current.precoCardapio);
+          if (cardapioMudou !== undefined) body.precoCardapio = cardapioMudou;
+        }
         const { patch, canais } = mudancasAoEditar(antesDeVenda ?? estadoDeVenda(f), estadoDeVenda(f), ifoodLigado, com99);
         Object.assign(body, patch);
         if (f.tipo === 'combo' && versaoLida.current) body.versao = versaoLida.current;
@@ -482,15 +547,25 @@ export default function ProdutosPage() {
     }
   }
 
-  // Duplicar o produto que está aberto no editor (botão do cabeçalho).
+  // Duplicar o produto que está aberto no editor (botão do cabeçalho): a cópia já abre no editor (P-6), com os dois preços
+  // copiados e editáveis — antes ela fechava o formulário e o preço da cópia só mudava na Gestão do catálogo.
   async function duplicarAtual() {
     if (!editId) return;
     try {
-      await api.duplicarProduto(editId);
-      toast.success('Produto duplicado.');
-      setFormAberto(false);
-      novo();
+      const copia: any = await api.duplicarProduto(editId);
       await reload();
+      if (copia?.id) {
+        // Só diz "esta é a cópia" se a cópia abriu: na falha, o formulário continua o do ORIGINAL (achado 4 da revisão).
+        if (await editar(String(copia.id))) toast.success('Produto duplicado: esta é a cópia. Mude o nome, os preços e o código PDV e salve.');
+        else
+          toast.error(
+            `A cópia foi criada, mas não abriu. Abra "${f.nome} (cópia)" na lista para mudar o nome e os preços — este formulário continua sendo o do original.`,
+          );
+      } else {
+        toast.success('Produto duplicado.');
+        setFormAberto(false);
+        novo();
+      }
     } catch (e) {
       toast.error(e instanceof Error ? e.message : 'Erro ao duplicar');
     }

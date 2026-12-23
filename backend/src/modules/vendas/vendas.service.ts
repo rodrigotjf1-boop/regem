@@ -115,6 +115,7 @@ import { exigirSemCobrancaSemVenda } from '../tef/cobranca-sem-venda';
 import { configTefEfetiva } from '../tef/config-efetiva';
 import { autorizarPorSenhaDeGestor } from '../../common/autorizacao-gestor';
 import { dataDaLoja } from '../../common/data-da-loja';
+import { precoBaseDoCanal, type CanalDoPreco } from '../../common/preco-do-canal';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -874,10 +875,13 @@ export class VendasService {
   // no formato do nosso cardápio: "Suco · Grande (2x Bacon, Sem gelo)". As escolhas voltam como
   // ids (já com a repetição que a etapa permite) para quem cria a venda gravá-las.
   // null = o produto não é desta empresa.
+  // `canalDoPreco` (mig 609): o pedido de ENTREGA lançado à mão e o item acrescentado a um pedido do cardápio digital cobram o
+  // preço do cardápio (vazio = o do balcão; sem promoção, como sempre foi aqui); o resto, o do balcão (`canalDoPedidoDoDelivery`).
   async itemDeOrigemInterna(
     tx: any,
     tenantId: string,
     pedido: { produtoId: string; variacaoId?: string | null; complementos?: string[] | null },
+    canalDoPreco: CanalDoPreco = 'balcao',
   ): Promise<{
     produto: any;
     variacaoId: string | null;
@@ -904,7 +908,7 @@ export class VendasService {
       produto: p,
       variacaoId: v?.id ?? null,
       descricao: rotulos.length ? `${base} (${rotulos.join(', ')})` : base,
-      precoUnitario: (v ? Number(v.precoVenda) : Number(p.precoVenda) || 0) + precoDelta,
+      precoUnitario: (v ? precoBaseDoCanal(canalDoPreco, v.precoVenda, v.precoCardapio) : precoBaseDoCanal(canalDoPreco, p.precoVenda, p.precoCardapio)) + precoDelta,
       opcaoIds: snapshots.map((s: any) => String(s.opcaoId)),
       snapshots,
     };
@@ -3588,6 +3592,8 @@ export class VendasService {
       }[];
       remover?: string[];
     },
+    // O preço do item posto (mig 609): o do cardápio digital no pedido do cardápio e na entrega lançada à mão; senão o do balcão.
+    canalDoPreco: CanalDoPreco = 'balcao',
   ): Promise<{
     total: number;
     // `produtoId`/`variacaoId` (mig 557): a devolução do Pix confere que a linha que volta com menos é a MESMA coisa que saiu.
@@ -3626,7 +3632,7 @@ export class VendasService {
       // A variação e os adicionais escolhidos no seletor entram no item: preço, descrição,
       // escolhas gravadas (é delas que a conclusão do pedido baixa o estoque). Antes só o
       // produto e o preço-base entravam.
-      const escolhido = await this.itemDeOrigemInterna(tx, tenantId, add);
+      const escolhido = await this.itemDeOrigemInterna(tx, tenantId, add, canalDoPreco);
       if (!escolhido) throw new BadRequestException('Produto não encontrado no cardápio da loja.');
       const p = escolhido.produto;
       const qtd = Number(add.quantidade) || 1;
