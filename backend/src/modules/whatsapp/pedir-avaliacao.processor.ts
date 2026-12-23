@@ -5,6 +5,7 @@ import { DRIZZLE, DrizzleDB } from '../../db/drizzle.module';
 import { ehServidorLocal } from '../../common/modo';
 import { hojeISO } from '../../common/data';
 import { sqlChaveTelefone } from '../../common/telefone-chave';
+import { sqlEntregaMarcadaNaHora } from '../../common/entrega-marcada-tarde';
 import { saiuDoMarketing } from '../../common/marketing-quem-recebe';
 import { estadoDaPausa } from './robo-pausa';
 import { WhatsappCloudService } from './whatsapp-cloud.service';
@@ -119,6 +120,8 @@ export class PedirAvaliacaoProcessor {
            and p.concluido_em < now() - make_interval(mins => rc.avaliacao_depois_min)
            and p.concluido_em > now() - make_interval(hours => ${ATE_HORAS})
            and not exists (select 1 from avaliacao_pedida a where a.pedido_id = p.id)
+           -- A entrega marcada mais de 2 h depois da saída (no acerto): nada de pedir nota de madrugada (ERR-1891).
+           and ${sqlEntregaMarcadaNaHora('p')}
            -- Quem deu NOTA pelo Regem (mig 453) não recebe esta mensagem: na nota 5 o link do Google foi junto com o
            -- obrigado; nas outras não vai (decisão do dono, 18/11/2026). No where (ERR-360): não toma a vez dos outros.
            and not exists (select 1 from pedido_avaliacao nd where nd.pedido_id = p.id)

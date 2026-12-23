@@ -3,6 +3,7 @@ import { Interval } from '@nestjs/schedule';
 import { sql } from 'drizzle-orm';
 import { DRIZZLE, DrizzleDB } from '../../db/drizzle.module';
 import { ehServidorLocal } from '../../common/modo';
+import { sqlAtrasoAindaNaLoja } from '../../common/prazo-do-pedido';
 import { DeliveryService } from './delivery.service';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -14,9 +15,11 @@ import { DeliveryService } from './delivery.service';
  *
  * Quem entra: a loja que LIGOU o aviso (`robo_config.aviso_atraso`, nasce desligado) e está na API oficial; o pedido do
  * cardápio próprio (`canal = 'cardapio'` — o robô do WhatsApp também grava assim; iFood e 99 avisam pelo app deles), sem
- * agendamento, com o telefone do cliente, ainda em andamento (entrega: em produção, pronto ou a caminho; retirada: em
- * produção — pronto, o cliente já foi avisado), que passou do tempo PROMETIDO (tempo de entrega ou de retirada da
- * loja, contado da entrada do pedido) mais a tolerância da loja. Só pedidos das últimas 6 horas.
+ * agendamento, com o telefone do cliente, ainda NA LOJA (entrega: em produção ou pronto; retirada: em produção — pronto, o
+ * cliente já foi avisado), que passou do tempo PROMETIDO (tempo de entrega ou de retirada da loja, contado da entrada do
+ * pedido) mais a tolerância da loja. Só pedidos das últimas 6 horas. O pedido a caminho saiu da lista em 23/12/2026
+ * (ERR-1900, `sqlAtrasoAindaNaLoja`): o cliente já tem o "saiu" com a previsão e o rastreio, e na loja que marca a entrega
+ * no acerto o "a caminho" dura horas — 29 dos 30 avisos da noite de 22/12 saíram com o pedido já na rua.
  *
  * Uma vez só por pedido: a linha de `pedido_aviso_atraso` é gravada ANTES do envio (`on conflict do nothing`) — duas
  * réplicas da API, ou duas voltas, nunca avisam duas vezes (V24, V42). Até 100 pedidos por volta, de 2 em 2 minutos.
@@ -68,8 +71,7 @@ export class AvisoDeAtrasoProcessor {
          and p.canal = 'cardapio'
          and p.agendamento is null
          and p.cliente_telefone is not null
-         and ((p.tipo = 'entrega' and p.status in ('confirmado', 'pronto', 'despachado'))
-              or (p.tipo = 'retirada' and p.status = 'confirmado'))
+         and ${sqlAtrasoAindaNaLoja('p')}
          and p.criado_em > now() - interval '6 hours'
          and coalesce(cfg.prometido, 0) > 0
          and p.criado_em + make_interval(mins => cfg.prometido + rc.aviso_atraso_tolerancia_min) < now()

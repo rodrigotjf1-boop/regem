@@ -22,6 +22,22 @@
 > inclusive o marcado "depois do `.exe` 1.30.21" — a loja que só atualiza pelo ícone não tem nada disto. O que entrar depois do
 > #1824 vai marcado "**depois do `.exe` 1.30.22**".
 
+- **A noite de 22/12: o "Pedido entregue" em dobro e o que sai horas depois, o pedido de outro canal no atendente, o número
+  do pedido e a localização mandada (23/12; sem migration) — depois do `.exe` 1.30.22; vale na nuvem com o deploy do merge; o
+  código vai no próximo `.zip` por ser também do servidor.** (1) O "Pedido entregue" sai UMA vez: o `entregue` e o `concluido`
+  davam o mesmo aviso e o acerto do entregador marca os dois; agora a passagem `entregue → concluído` não manda de novo, a
+  trava vai pela ação do aviso e, antes de mandar, o Regem lê em `pedido_envio` o que já saiu (ERR-1890). Na nuvem as duas
+  últimas camadas já resolvem; a primeira, no servidor da loja (o pedido que a loja finaliza), só com o `.zip`; (2) a entrega
+  marcada mais de 2 h depois da saída (o acerto no fim do turno) não manda o "Pedido entregue", o "Chegou tudo certo?" nem o
+  pedido de nota pelo WhatsApp — a página do pedido mostra "entregue" (ERR-1891); (3) o atendente, sem pedido do cardápio
+  online, acha o pedido em andamento de outro canal deste telefone e diz o motivo certo (Anota Aí, lançado na loja: com a
+  equipe; iFood, 99: pelo app) (ERR-1892); (4) o atendente chama o pedido pelo código que o cliente recebeu e diz de onde ele
+  pediu (ERR-1893); (5) a localização que o cliente mandou vai à taxa de entrega mesmo quando a IA esquece (ERR-1894); (6) o
+  "Avisar pronto" do PDV › Retirada com o pedido ainda em produção pede o "pronto para retirar" uma vez só — o avanço já avisava
+  (ERR-1898; o botão roda no servidor da loja: vale lá só com o `.zip`); (7) a retirada cancelada mais de 2 h depois do pronto
+  (o acerto do fechamento) não manda "Pedido cancelado" pelo WhatsApp de madrugada — a página do pedido mostra (ERR-1899; vale
+  na nuvem com o deploy); (8) o aviso automático de atraso sai só com o pedido ainda na loja — 29 dos 30 da noite saíram com
+  o pedido já na rua (ERR-1900; rotina só da nuvem: vale com o deploy). Sem `.exe`.
 - **O preço no balcão e o preço no cardápio digital (22/12; mig 609, sincroniza) — depois do `.exe` 1.30.22; vale na nuvem com
   o deploy do merge (a mig 609 aplicada antes): o cardápio digital e o atendente, que cobram na nuvem, e as telas em
   app.dmsregem.com. No servidor da loja, com o próximo `.zip` (a migration entra pela atualização): até lá, as telas abertas pelo

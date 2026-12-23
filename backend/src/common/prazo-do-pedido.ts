@@ -1,5 +1,5 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
-import { sql } from 'drizzle-orm';
+import { sql, type SQL } from 'drizzle-orm';
 import { camposDaPromessaSql, pedidoAgendadoSql, promessaDoCanal, type FonteDaPromessa } from './promessa-do-canal';
 
 // O PRAZO DO PEDIDO PARA O ATENDENTE (Q3 do `docs/plano-atendente-qualidade.md`, C3 do `docs/atendimento-situacoes.md` —
@@ -25,6 +25,20 @@ import { camposDaPromessaSql, pedidoAgendadoSql, promessaDoCanal, type FonteDaPr
 /** O padrão da mig 347 quando a empresa não tem `robo_config`. */
 export const TOLERANCIA_PADRAO_MIN = 10;
 
+/**
+ * O pedido que o aviso automático de atraso ainda alcança: o que está NA LOJA — a entrega em produção ou pronta, a retirada em
+ * produção (pronta, o cliente já foi avisado). Saiu com o entregador, o cliente já tem o "saiu" com a previsão e o rastreio; e na
+ * loja que só marca a entrega no acerto, o "a caminho" dura até de madrugada — 29 dos 30 "Pedido atrasando" da noite de
+ * 22/12/2026 saíram depois do "saiu", em mediana 32 min depois, com o cliente provavelmente já servido (ERR-1900). A MESMA
+ * condição na rotina (`delivery/aviso-de-atraso.processor.ts`) e no "eu aviso por aqui" do atendente (V74). `p` = o apelido de
+ * `pedido_externo` na consulta.
+ */
+export function sqlAtrasoAindaNaLoja(p: string): SQL {
+  if (!/^[a-z_][a-z0-9_]*$/.test(p)) throw new Error('apelido inválido');
+  const a = sql.raw(p);
+  return sql`((${a}.tipo = 'entrega' and ${a}.status in ('confirmado', 'pronto')) or (${a}.tipo = 'retirada' and ${a}.status = 'confirmado'))`;
+}
+
 /** A foto da loja vale como "agora" por até 12 min (a rotina fotografa a cada 5; uma volta perdida ainda vale). */
 export const FOTO_RECENTE_MIN = 12;
 
@@ -43,7 +57,8 @@ export type PrazoDoPedido = {
    * O aviso automático de atraso VAI sair para este pedido se ele passar do prometido + a tolerância (a 4ª rodada da avaliação,
    * 02/12/2026 — C2: o atendente prometeu "se atrasar eu aviso por aqui" e depois desdisse). A MESMA condição do
    * `delivery/aviso-de-atraso.processor.ts` (V74): pedido do cardápio próprio, a loja ligou o aviso (`robo_config.aviso_atraso`),
-   * está na API oficial (`provedor = 'cloud'`) e o pedido tem o telefone do cliente.
+   * está na API oficial (`provedor = 'cloud'`), o pedido tem o telefone do cliente e ainda está na loja (`sqlAtrasoAindaNaLoja`;
+   * saiu com o entregador, o aviso não sai mais — ERR-1900).
    */
   avisaSozinhoSeAtrasar: boolean;
   /**
@@ -93,7 +108,7 @@ export async function prazoParaOAcompanhar(
              coalesce(rc.aviso_atraso_tolerancia_min, ${TOLERANCIA_PADRAO_MIN}) as tolerancia,
              exists (select 1 from pedido_aviso_atraso a where a.pedido_id = p.id) as avisado,
              (p.canal = 'cardapio' and coalesce(rc.aviso_atraso, false) and coalesce(cfg.provedor = 'cloud', false)
-              and p.cliente_telefone is not null) as avisa_sozinho
+              and p.cliente_telefone is not null and ${sqlAtrasoAindaNaLoja('p')}) as avisa_sozinho
         from pedido_externo p
         left join lateral (
           select c.provedor,

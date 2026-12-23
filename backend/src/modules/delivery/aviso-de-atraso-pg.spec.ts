@@ -123,6 +123,10 @@ descrever('aviso automático de atraso (Postgres)', () => {
     await pedido(t, 45); // entrega, ainda no prazo
     const retirada = await pedido(t, 35, { tipo: 'retirada', display: 'R35' }); // retirada: 20 + 10 = 30 → atrasada
     await pedido(t, 40, { tipo: 'retirada', status: 'pronto' }); // pronta: o cliente já foi avisado
+    const prontaNaLoja = await pedido(t, 60, { status: 'pronto', display: 'P60' }); // entrega pronta, ainda na loja → atrasada
+    // Já saiu com o entregador: o cliente tem o "saiu" com a previsão e o rastreio — e a loja que marca a entrega no acerto
+    // deixa o pedido "a caminho" por horas (29 de 30 avisos da noite de 22/12 saíram assim — ERR-1900).
+    await pedido(t, 90, { status: 'despachado' });
     await pedido(t, 90, { status: 'concluido' }); // já entregue
     await pedido(t, 90, { canal: 'ifood' }); // o iFood avisa pelo app dele
     await pedido(t, 90, { agendado: true }); // agendado
@@ -133,20 +137,21 @@ descrever('aviso automático de atraso (Postgres)', () => {
     await pedido(qr, 90);
 
     const ids = (await rotina.pedidosAtrasados()).filter((p) => empresas.includes(p.tenantId)).map((p) => p.id);
-    expect(ids.sort()).toEqual([atrasado, retirada].sort());
-    expect(await rotina.avisarAtrasados()).toBeGreaterThanOrEqual(2);
+    expect(ids.sort()).toEqual([atrasado, retirada, prontaNaLoja].sort());
+    expect(await rotina.avisarAtrasados()).toBeGreaterThanOrEqual(3);
     const nossos = saidas.filter((s) => s.para === '5521987654321');
     expect(nossos.map((s) => s.texto).sort()).toEqual(
       [
         '*Pedido atrasando*\nSeu pedido #55 está levando mais tempo que o previsto. Pedimos desculpas — já estamos correndo para concluir. 🙏',
         '*Pedido atrasando*\nSeu pedido #R35 está levando mais tempo que o previsto. Pedimos desculpas — já estamos correndo para concluir. 🙏',
+        '*Pedido atrasando*\nSeu pedido #P60 está levando mais tempo que o previsto. Pedimos desculpas — já estamos correndo para concluir. 🙏',
       ].sort(),
     );
     // A segunda volta não avisa de novo.
     saidas.length = 0;
     await rotina.avisarAtrasados();
     expect(saidas.filter((s) => s.para === '5521987654321')).toEqual([]);
-    expect(await q(`select count(*)::int as n from pedido_aviso_atraso where tenant_id = $1`, [t])).toEqual([{ n: 2 }]);
+    expect(await q(`select count(*)::int as n from pedido_aviso_atraso where tenant_id = $1`, [t])).toEqual([{ n: 3 }]);
   });
 
   it('ERR-808: a loja sem config própria nem da rede NÃO pega o tempo prometido (nem o WhatsApp) de outra filial', async () => {
@@ -180,7 +185,7 @@ descrever('aviso automático de atraso (Postgres)', () => {
     await q(`update pedido_externo set status = 'concluido' where tenant_id = any($1::uuid[])`, [empresas]); // só o novo conta
     await q(
       `insert into pedido_externo (tenant_id, canal, display_id, cliente_nome, cliente_telefone, tipo, itens, total, status, criado_em)
-       values ($1,'cardapio','77','Ana','21976543210','entrega','[]'::jsonb,30,'despachado', now() - interval '80 minutes')`,
+       values ($1,'cardapio','77','Ana','21976543210','entrega','[]'::jsonb,30,'pronto', now() - interval '80 minutes')`,
       [t],
     );
     const outra = new AvisoDeAtrasoProcessor(db, delivery);
@@ -315,6 +320,12 @@ descrever('aviso automático de atraso (Postgres)', () => {
     const daLigada = await prazoParaOAcompanhar(db, ligada, [{ id: comTelefone }, { id: semTelefone }]);
     expect(daLigada.get(comTelefone)).toMatchObject({ avisaSozinhoSeAtrasar: true });
     expect(daLigada.get(semTelefone)).toMatchObject({ avisaSozinhoSeAtrasar: false });
+    // Já saiu com o entregador, ou a retirada já pronta: a rotina não avisa mais — o atendente não promete (V74, ERR-1900).
+    const naRua = await pedido(ligada, 10, { status: 'despachado', display: 'D10' });
+    const retiradaPronta = await pedido(ligada, 10, { tipo: 'retirada', status: 'pronto', display: 'RP10' });
+    const daRua = await prazoParaOAcompanhar(db, ligada, [{ id: naRua }, { id: retiradaPronta }]);
+    expect(daRua.get(naRua)).toMatchObject({ avisaSozinhoSeAtrasar: false });
+    expect(daRua.get(retiradaPronta)).toMatchObject({ avisaSozinhoSeAtrasar: false });
 
     const porQr = await loja('evolution', true, '5521977778888');
     const doQr = await pedido(porQr, 10);

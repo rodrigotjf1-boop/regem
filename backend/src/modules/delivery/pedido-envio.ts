@@ -123,6 +123,24 @@ export async function enviadoHaPouco(db: DrizzleDB, tenantId: string, pedidoId: 
   }
 }
 
+/**
+ * Por onde ESTE aviso deste pedido já chegou ao cliente — WhatsApp e/ou cardápio online —, em qualquer tempo. Para o aviso que é
+ * UM SÓ por pedido: o "entregue" (ERR-1890 — o "entregue" e o "concluído" davam o mesmo aviso, e o acerto do entregador marca os
+ * dois, às vezes no mesmo segundo, às vezes minutos depois: 43 de 75 pedidos em 14 dias receberam o "Pedido entregue" duas
+ * vezes). Sem a tabela não há como saber: vazio (envia).
+ */
+export async function destinosJaAvisados(db: DrizzleDB, tenantId: string, pedidoId: string, acao: string): Promise<Set<string>> {
+  try {
+    const r: any = await db.execute(sql`
+      select distinct destino from pedido_envio
+       where tenant_id = ${tenantId} and pedido_id = ${pedidoId} and acao = ${acao}
+         and resultado = 'enviado' and destino in ('cliente_whatsapp', 'cliente_cardapio')`);
+    return new Set(((r.rows ?? r) as any[]).map((x) => String(x.destino)));
+  } catch {
+    return new Set();
+  }
+}
+
 let avisouSemTabela = false;
 
 /** Grava UM registro. Nunca lança (V3): pode ser chamado com `void`. */

@@ -9,6 +9,7 @@ import { DeliveryService } from './delivery.service';
 import { EntregadorService } from '../entregador/entregador.service';
 import { pegarOAvisoDaVez } from './vez-do-cliente';
 import { comTravaDaEmpresa, repetirNaCorridaDeCatalogo } from '../../common/corrida-de-catalogo';
+import { MOTIVO_CANCELADO_TARDE, MOTIVO_ENTREGA_MARCADA_TARDE } from '../../common/entrega-marcada-tarde';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -67,6 +68,8 @@ descrever('avisos de status pela API oficial (Postgres)', () => {
     await repetirNaCorridaDeCatalogo(() => pool.query(comTravaDaEmpresa(readFileSync(MIG('208_entregador_preferencia.sql'), 'utf8'))));
     // Só da nuvem: o registro da vez do cliente (07/12/2026).
     await repetirNaCorridaDeCatalogo(() => pool.query(comTravaDaEmpresa(readFileSync(MIG('568_pedido_aviso_vez.sql'), 'utf8'))));
+    // Só da nuvem: o aviso no histórico do cardápio online (o "Pedido entregue" que já saiu não sai de novo — ERR-1890).
+    await repetirNaCorridaDeCatalogo(() => pool.query(comTravaDaEmpresa(readFileSync(MIG('237_pedido_notificacao.sql'), 'utf8'))));
   });
   beforeEach(() => {
     saidas.length = 0;
@@ -621,6 +624,219 @@ descrever('avisos de status pela API oficial (Postgres)', () => {
       await entregador.avancarSaida(t, antes2);
       expect(webhooks).toEqual([expect.objectContaining({ evento: 'rastreio', rastreioUrl: rastreio((await linha(minha2)).rastreioToken) })]);
       expect(saidas).toEqual([]);
+    });
+  });
+
+  // A noite de 22/12/2026: 43 de 75 pedidos em 14 dias receberam o "Pedido entregue" duas vezes — o "entregue" e o "concluído"
+  // dão o mesmo aviso, e o acerto do entregador marca os dois (ERR-1890). E 15 de 34 "Chegou tudo certo?" e 11 "Pedido entregue"
+  // saíram mais de 2 h depois da saída, de madrugada: a entrega marcada no acerto (ERR-1891).
+  describe('o "Pedido entregue" é um só e não sai horas depois (ERR-1890, ERR-1891)', () => {
+    /** O pedido do cliente de teste: saiu há `saiuHaMin` minutos e está `status`; com `cliente`, ele acompanha pelo cardápio online. */
+    async function naRua(t: string, status: string, o: { saiuHaMin?: number; cliente?: boolean } = {}): Promise<string> {
+      const clienteId = o.cliente
+        ? (await q(`insert into cliente (tenant_id, telefone, nome) values ($1,'21987654321','Rodrigo Teste') returning id`, [t]))[0].id
+        : null;
+      const r = await q(
+        `insert into pedido_externo (tenant_id, canal, display_id, cliente_nome, cliente_telefone, cliente_id, tipo, itens, total, status,
+           despachado_em, entregue_em)
+         values ($1,'cardapio','66','Rodrigo Teste','21987654321',$2,'entrega','[]'::jsonb,30,$3, now() - make_interval(mins => $4), now())
+         returning id::text as id`,
+        [t, clienteId, status, o.saiuHaMin ?? 20],
+      );
+      return r[0].id;
+    }
+    const linhaDe = async (id: string): Promise<any> => (await db.select().from(schema.pedidoExterno).where(eq(schema.pedidoExterno.id, id)))[0];
+    /** Os registros dos avisos do pedido — gravados sem esperar (`registrarAviso`): espera chegarem `n`. */
+    async function registros(id: string, n: number): Promise<any[]> {
+      let r: any[] = [];
+      for (let i = 0; i < 60; i++) {
+        r = await q(`select destino, acao, resultado, motivo from pedido_envio where pedido_id = $1 order by criado_em, destino`, [id]);
+        if (r.length >= n) return r;
+        await new Promise((ok) => setTimeout(ok, 50));
+      }
+      return r;
+    }
+    const doWhatsapp = (r: any[]) => r.filter((x) => x.destino === 'cliente_whatsapp');
+    const doCardapio = (r: any[]) => r.filter((x) => x.destino === 'cliente_cardapio');
+    afterAll(async () => {
+      if (empresas.length) {
+        await pool.query(`delete from pedido_notificacao where tenant_id = any($1::uuid[])`, [empresas]).catch(() => {});
+        await pool.query(`delete from pedido_envio where tenant_id = any($1::uuid[])`, [empresas]).catch(() => {});
+        await pool.query(`delete from pedido_externo where tenant_id = any($1::uuid[])`, [empresas]).catch(() => {});
+        await pool.query(`delete from cliente where tenant_id = any($1::uuid[])`, [empresas]).catch(() => {});
+      }
+    });
+
+    it('a loja pede o "entregue" e o "concluído" no mesmo segundo (o acerto): o cliente recebe UM "Pedido entregue"', async () => {
+      const t = await loja('cloud');
+      await conversa(t, 1);
+      const id = await naRua(t, 'concluido');
+      await Promise.all([
+        svc.avisoVindoDaLoja(t, { pedidoId: id, evento: 'status', status: 'entregue' }),
+        svc.avisoVindoDaLoja(t, { pedidoId: id, evento: 'status', status: 'concluido' }),
+      ]);
+      expect(saidas).toHaveLength(1);
+      expect(saidas[0].texto).toContain('foi entregue');
+    });
+
+    it('minutos depois (outro processo; a memória já esqueceu): o que já saiu — WhatsApp e cardápio online — não sai de novo', async () => {
+      const t = await loja('cloud');
+      await conversa(t, 1);
+      const id = await naRua(t, 'entregue', { cliente: true });
+      await svc.avisoVindoDaLoja(t, { pedidoId: id, evento: 'status', status: 'entregue' });
+      expect(saidas).toHaveLength(1);
+      await registros(id, 2);
+      svc.avisosRecentes.clear();
+      await q(`update pedido_externo set status = 'concluido', concluido_em = now() where id = $1`, [id]);
+      await svc.avisoVindoDaLoja(t, { pedidoId: id, evento: 'status', status: 'concluido' });
+      // A loja sem servidor: a nuvem avisa direto, pelo mesmo caminho — também nada.
+      await svc.enviarAvisoStatus(t, await linhaDe(id));
+      await new Promise((ok) => setTimeout(ok, 300));
+      const r = await registros(id, 2);
+      expect(saidas).toHaveLength(1);
+      expect(doWhatsapp(r)).toEqual([{ destino: 'cliente_whatsapp', acao: 'entregue', resultado: 'enviado', motivo: null }]);
+      expect(doCardapio(r)).toEqual([{ destino: 'cliente_cardapio', acao: 'entregue', resultado: 'enviado', motivo: null }]);
+      expect((await q(`select count(*)::int as n from pedido_notificacao where pedido_externo_id = $1`, [id]))[0].n).toBe(1);
+    });
+
+    it('do "entregue" para o "concluído" o avanço não pede aviso; de "em rota" direto para "concluído", pede (o único)', async () => {
+      const t = await loja('cloud');
+      const disparo = jest.spyOn(svc, 'dispararWebhook').mockResolvedValue(undefined);
+      try {
+        const row = { id: randomUUID(), canal: 'cardapio', tipo: 'entrega', status: 'concluido', comandaId: null };
+        await svc.depoisDoAvanco(t, 'entregue', row, 'concluido');
+        expect(disparo).not.toHaveBeenCalled();
+        await svc.depoisDoAvanco(t, 'despachado', row, 'concluido');
+        expect(disparo).toHaveBeenCalledTimes(1);
+      } finally {
+        disparo.mockRestore();
+      }
+    });
+
+    it('marcada mais de 2 h depois da saída: o WhatsApp não sai e o registro diz por quê; o cardápio online fica; na hora, sai', async () => {
+      const t = await loja('cloud');
+      await conversa(t, 1);
+      const tarde = await naRua(t, 'entregue', { saiuHaMin: 180, cliente: true });
+      await svc.enviarAvisoStatus(t, await linhaDe(tarde));
+      expect(saidas).toEqual([]);
+      const r = await registros(tarde, 2);
+      expect(doWhatsapp(r)).toEqual([{ destino: 'cliente_whatsapp', acao: 'entregue', resultado: 'nao_enviado', motivo: MOTIVO_ENTREGA_MARCADA_TARDE }]);
+      expect(doCardapio(r)).toEqual([{ destino: 'cliente_cardapio', acao: 'entregue', resultado: 'enviado', motivo: null }]);
+      const naHora = await naRua(t, 'entregue', { saiuHaMin: 100 });
+      await svc.enviarAvisoStatus(t, await linhaDe(naHora));
+      expect(saidas).toHaveLength(1);
+    });
+
+    it('loja na Evolution: o n8n não recebe o "entregue" que já saiu nem o marcado tarde', async () => {
+      const t = await loja('evolution');
+      await conversa(t, 1);
+      const n8n = jest.spyOn(svc, 'notificarN8n').mockImplementation(async (tt: any, p: any) => {
+        await q(
+          `insert into pedido_envio (tenant_id, pedido_id, destino, acao, resultado) values ($1,$2,'cliente_whatsapp',$3,'enviado')`,
+          [tt, p.pedidoId, p.eventoStatus],
+        );
+        return { saiu: true };
+      });
+      try {
+        const id = await naRua(t, 'entregue');
+        await svc.enviarAvisoStatus(t, await linhaDe(id));
+        await q(`update pedido_externo set status = 'concluido', concluido_em = now() where id = $1`, [id]);
+        await svc.enviarAvisoStatus(t, await linhaDe(id));
+        expect(n8n).toHaveBeenCalledTimes(1);
+        const tarde = await naRua(t, 'entregue', { saiuHaMin: 180 });
+        await svc.enviarAvisoStatus(t, await linhaDe(tarde));
+        expect(n8n).toHaveBeenCalledTimes(1);
+        expect(doWhatsapp(await registros(tarde, 1))).toEqual([
+          { destino: 'cliente_whatsapp', acao: 'entregue', resultado: 'nao_enviado', motivo: MOTIVO_ENTREGA_MARCADA_TARDE },
+        ]);
+      } finally {
+        n8n.mockRestore();
+      }
+    });
+
+    // A madrugada de 23/12/2026: três retiradas que ninguém buscou, prontas entre 23:00 e 03:17, canceladas às 05:43 no
+    // fechamento — e os três clientes receberam "Pedido cancelado" às 05:43 (ERR-1899, a mesma regra do ERR-1891).
+    /** A retirada cancelada agora, pronta há `prontoHaMin` minutos (null = cancelada ainda em produção, sem o pronto). */
+    const retiradaCancelada = async (t: string, clienteId: string | null, prontoHaMin: number | null) =>
+      (
+        await q(
+          `insert into pedido_externo (tenant_id, canal, display_id, cliente_nome, cliente_telefone, cliente_id, tipo, itens, total, status,
+             pronto_em, cancelado_em, motivo_cancelamento)
+           values ($1,'cardapio','66','Rodrigo Teste','21987654321',$2,'retirada','[]'::jsonb,30,'cancelado',
+             case when $3::int is null then null else now() - make_interval(mins => $3::int) end, now(),
+             'cliente nao retirou pedido (autorizado por Gerente Teste)')
+           returning id::text as id`,
+          [t, clienteId, prontoHaMin],
+        )
+      )[0].id as string;
+
+    it('retirada cancelada mais de 2 h depois do pronto (o acerto): o WhatsApp não sai e o registro diz por quê; o cardápio fica', async () => {
+      const t = await loja('cloud');
+      await conversa(t, 1);
+      const clienteId = (await q(`insert into cliente (tenant_id, telefone, nome) values ($1,'21987654321','Rodrigo Teste') returning id`, [t]))[0].id;
+      const tarde = await retiradaCancelada(t, clienteId, 398);
+      await svc.enviarAvisoStatus(t, await linhaDe(tarde));
+      expect(saidas).toEqual([]);
+      const r = await registros(tarde, 2);
+      expect(doWhatsapp(r)).toEqual([{ destino: 'cliente_whatsapp', acao: 'cancelado', resultado: 'nao_enviado', motivo: MOTIVO_CANCELADO_TARDE }]);
+      expect(doCardapio(r)).toEqual([{ destino: 'cliente_cardapio', acao: 'cancelado', resultado: 'enviado', motivo: null }]);
+      // Pronta há pouco, ou cancelada ainda em produção (sem o pronto): o "Pedido cancelado" sai, como sempre — sem quem autorizou.
+      await svc.enviarAvisoStatus(t, await linhaDe(await retiradaCancelada(t, null, 30)));
+      await svc.enviarAvisoStatus(t, await linhaDe(await retiradaCancelada(t, null, null)));
+      expect(saidas).toHaveLength(2);
+      expect(saidas[0].texto).toBe('*Pedido cancelado*\nSeu pedido #66 foi cancelado. Motivo: cliente nao retirou pedido.');
+    });
+
+    it('loja na Evolution: o n8n também não recebe o cancelamento do acerto', async () => {
+      const t = await loja('evolution');
+      const n8n = jest.spyOn(svc, 'notificarN8n').mockResolvedValue({ saiu: true });
+      try {
+        const tarde = await retiradaCancelada(t, null, 398);
+        await svc.enviarAvisoStatus(t, await linhaDe(tarde));
+        expect(n8n).not.toHaveBeenCalled();
+        expect(doWhatsapp(await registros(tarde, 1))).toEqual([
+          { destino: 'cliente_whatsapp', acao: 'cancelado', resultado: 'nao_enviado', motivo: MOTIVO_CANCELADO_TARDE },
+        ]);
+        await svc.enviarAvisoStatus(t, await linhaDe(await retiradaCancelada(t, null, 30)));
+        expect(n8n).toHaveBeenCalledTimes(1);
+      } finally {
+        n8n.mockRestore();
+      }
+    });
+
+    // O "Avisar pronto" (PDV › Retirada) com o pedido ainda em produção: o avanço para "pronto" já pedia o "pronto para retirar",
+    // e o botão pedia o mesmo aviso de novo — o cliente recebia dois no mesmo segundo (ERR-1898).
+    it('"Avisar pronto" com o pedido em produção: o avanço já avisa e o botão não repete; já pronto, é o lembrete', async () => {
+      const t = await loja('cloud');
+      const disparo = jest.spyOn(svc, 'dispararWebhook').mockResolvedValue(undefined);
+      // O avanço de verdade grava o "pronto" e pede o aviso (`depoisDoAvanco`, provado acima): aqui, só isso.
+      const avanco = jest.spyOn(svc, 'avancar').mockImplementation(async (tt: any, id: any) => {
+        await q(`update pedido_externo set status = 'pronto', pronto_em = now() where id = $1`, [id]);
+        await svc.dispararWebhook(tt, await linhaDe(id));
+      });
+      const novo = async (tipo: string, status: string) =>
+        (
+          await q(
+            `insert into pedido_externo (tenant_id, canal, display_id, cliente_nome, cliente_telefone, tipo, itens, total, status)
+             values ($1,'cardapio','66','Rodrigo Teste','21987654321',$2,'[]'::jsonb,30,$3) returning id::text as id`,
+            [t, tipo, status],
+          )
+        )[0].id as string;
+      const eventos = () => disparo.mock.calls.map((c: any[]) => c[2] ?? 'status');
+      try {
+        await svc.avisarPronto(t, await novo('retirada', 'confirmado'));
+        expect(eventos()).toEqual(['status']);
+        disparo.mockClear();
+        await svc.avisarPronto(t, await novo('retirada', 'pronto'));
+        expect(eventos()).toEqual(['pronto']);
+        disparo.mockClear();
+        // Na entrega o "pronto" do avanço não avisa o cliente (o aviso é o "saiu"): o do botão segue como era.
+        await svc.avisarPronto(t, await novo('entrega', 'confirmado'));
+        expect(eventos()).toEqual(['status', 'pronto']);
+      } finally {
+        disparo.mockRestore();
+        avanco.mockRestore();
+      }
     });
   });
 });

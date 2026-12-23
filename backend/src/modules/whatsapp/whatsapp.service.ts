@@ -12,7 +12,7 @@ import {
 import { lembrarEnvio } from './evolution-envios';
 import { FOTO_SEM_CONFIRMACAO, WHATSAPP_NAO_ACEITOU_A_FOTO, type FotoConferida } from './foto-para-mandar';
 import { anotarNaMemoria, chaveDaMemoria } from './robo-do-outro-lado';
-import { pedidosParaORobo } from './pedidos-do-robo';
+import { numeroParaOCliente, pediuPorDoCanal, pedidosParaORobo } from './pedidos-do-robo';
 import { situacaoDoAgendadoParaOAtendente } from '../../common/pedido-agendado';
 import { acompanharPedido, basePublicaDoApp, type Acompanhar } from './acompanhar-pedido';
 import { modoEntrega } from '../entregador/modo-entrega';
@@ -1341,7 +1341,8 @@ export class WhatsappService {
       // O que só servia à conta não segue para o robô (o token, o pedido cru, o id, o nome do pedido).
       const { id, canal: _c, raw: _r, rastreioToken: _t, confirmadoEm: _a, prontoEm: _p, despachadoEm: _d, agendamento: _g, retiradaTipo: _rt, unidadeId: _u, endereco: _e, enderecoReferencia: _er, clienteNome: _n, ...resto } = r;
       const a = acompanhar.get(String(id));
-      return { ...resto, statusTexto: this.textoStatusPedido(r, cfg), ...(a ? { acompanhar: a } : {}) };
+      // O número que o cliente recebeu e de onde ele pediu (ERR-1893): a senha do dia (`numero`) é da loja.
+      return { ...resto, numeroParaOCliente: numeroParaOCliente(r), pediuPor: pediuPorDoCanal(r.canal), statusTexto: this.textoStatusPedido(r, cfg), ...(a ? { acompanhar: a } : {}) };
     });
   }
 
