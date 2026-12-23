@@ -81,13 +81,18 @@ export type Motivo =
 export type Linha = {
   /**
    * A chave do "Ignorar" (estável entre leituras, uma por linha — `chavesDasLinhas`, com cada pedaço escapado): `pdv:<código>`,
-   * `pdv:<código>|<nome>` (opção) ou `pdv:<código>|<nome>|<categoria>` (item), `app:<id>`, `nome:<categoria>|<nome>`,
-   * `regem:<id>`. A linha AMBÍGUA (`ambigua`) leva `<chave>#1`, `#2`… só para a lista — não se ignora. A linha ignorada por uma
-   * chave de antes do INT-R1-42 leva a chave gravada.
+   * `pdv:<código>|<nome>` (a opção, e o item cujo código + nome é uma linha só) ou `pdv:<código>|<nome>|<categoria>` (o item
+   * duplicado no app, na mesma categoria), `app:<id>`, `nome:<categoria>|<nome>`, `regem:<id>`. A linha AMBÍGUA (`ambigua`) leva
+   * `<chave>#1`, `#2`… só para a lista — não se ignora. A linha ignorada só por uma chave de antes leva a chave gravada.
    */
   chave: string;
   /** INT-R1-42: a origem não deixa distinguir esta linha de outra da mesma leitura — não se ignora (a loja dá um código no app). */
   ambigua?: true;
+  /**
+   * Mig 610, revisão 2: as OUTRAS chaves gravadas que também escondem a linha (a juntada, ignorada antes por categoria, quando
+   * cada aparição era uma linha). O "Desfazer" tira todas — só o serviço lê; a tela não precisa.
+   */
+  outrasChavesDoIgnorar?: string[];
   tipo: TipoConferido;
   /** O nome no app (ou no Regem, na linha "só no Regem"). */
   nome: string;
@@ -275,23 +280,43 @@ export function leituraDa99(data: unknown): LeituraDoApp | null {
  *     recusa) — as duas aparecem até a loja dar um código a cada uma no app; a chave delas (`<chave>#1`, `#2`) só identifica a
  *     linha na lista (React, ações), nunca um "Ignorar". O "Ignorar" que já existia e ficou ambíguo sai na leitura seguinte
  *     (`ignoradosAmbiguos`): a escolha se refaz, nunca se reaplica sozinha a um dos dois.
+ *
+ * Mig 610, revisão 2 (22/12/2026) — o item de código repetido no app cujo código + nome é UMA linha (a linha juntada de
+ * `juntarAparicoes`: o mesmo item em várias categorias, ao lado de outro nome com o mesmo código) leva `pdv:<código>|<nome>`,
+ * SEM a categoria: o app mudar a ordem das categorias, tirar o item de uma delas ou criar uma categoria de nome menor não muda
+ * a chave, e o "Ignorar" continua valendo (antes ia a menor categoria, e a chave mudava com ela). A categoria só entra quando
+ * o código + nome tem mais de uma linha — o item duplicado no app de verdade, na mesma categoria —, e aí as aparições da mesma
+ * categoria são ambíguas (como acima). As chaves de antes (`antigas`) valem se apontam para UMA linha que não é ambígua e que
+ * nenhuma outra linha tem como chave nova: a de antes do INT-R1-42 (`pdv:<código>|<nome>`, `nome:<nome>`, `app:<id>`, sem
+ * escapar) e, na linha juntada, a do INT-R1-42 de cada categoria em que o item está (`pdv:<código>|<nome>|<categoria>` — a de
+ * quando cada aparição era uma linha). `antigasLidas`: todas as de antes da linha, valendo ou não (`ignoradosAmbiguos`).
  */
 export function chavesDasLinhas(
   tipo: TipoConferido,
   doApp: readonly DoApp[],
   nomesPorPdv: ReadonlyMap<string, string[]>,
-): { chave: string; base: string; antiga: string; antigaValeAinda: boolean; ambigua: boolean }[] {
+): { chave: string; base: string; antigas: string[]; antigasLidas: string[]; ambigua: boolean }[] {
+  const linhasDoCodigoENome = new Map<string, number>();
+  for (const a of doApp) {
+    if (!a.pdv) continue;
+    const k = `${a.pdv}\u0000${normalizar(a.nome)}`;
+    linhasDoCodigoENome.set(k, (linhasDoCodigoENome.get(k) ?? 0) + 1);
+  }
   const base = doApp.map((a) => {
     const nome = normalizar(a.nome);
-    const categoria = normalizar(a.grupos[0] ?? '');
+    const categoria = categoriaDaChave(a.grupos);
     if (!a.pdv) {
-      if (tipo === 'opcao') return { nova: `app:${pedaco(a.id)}`, antiga: `app:${a.id}` };
-      return { nova: `nome:${pedaco(categoria)}|${pedaco(nome)}`, antiga: `nome:${nome}` };
+      if (tipo === 'opcao') return { nova: `app:${pedaco(a.id)}`, antigas: [`app:${a.id}`] };
+      return { nova: `nome:${pedaco(categoria)}|${pedaco(nome)}`, antigas: [`nome:${nome}`] };
     }
-    if ((nomesPorPdv.get(a.pdv) ?? []).length <= 1) return { nova: `pdv:${pedaco(a.pdv)}`, antiga: `pdv:${a.pdv}` };
-    return tipo === 'item'
-      ? { nova: `pdv:${pedaco(a.pdv)}|${pedaco(nome)}|${pedaco(categoria)}`, antiga: `pdv:${a.pdv}|${nome}` }
-      : { nova: `pdv:${pedaco(a.pdv)}|${pedaco(nome)}`, antiga: `pdv:${a.pdv}|${nome}` };
+    if ((nomesPorPdv.get(a.pdv) ?? []).length <= 1) return { nova: `pdv:${pedaco(a.pdv)}`, antigas: [`pdv:${a.pdv}`] };
+    const doNome = `pdv:${pedaco(a.pdv)}|${pedaco(nome)}`;
+    const legado = `pdv:${a.pdv}|${nome}`;
+    if (tipo === 'opcao') return { nova: doNome, antigas: [legado] };
+    const daCategoria = (c: string) => `${doNome}|${pedaco(c)}`;
+    if ((linhasDoCodigoENome.get(`${a.pdv}\u0000${nome}`) ?? 0) <= 1)
+      return { nova: doNome, antigas: [legado, ...categoriasDaAparicao(a).map(daCategoria)] };
+    return { nova: daCategoria(categoria), antigas: [legado] };
   });
   const quantas = (lista: string[]) => {
     const m = new Map<string, number>();
@@ -299,31 +324,73 @@ export function chavesDasLinhas(
     return m;
   };
   const novas = quantas(base.map((b) => b.nova));
-  const antigas = quantas(base.map((b) => b.antiga));
+  // Cada linha conta uma vez por chave de antes (a linha juntada pode listar a mesma duas vezes — nunca conta como duas linhas).
+  const antigas = quantas(base.flatMap((b) => [...new Set(b.antigas)]));
   const vistas = new Map<string, number>();
   return base.map((b) => {
     const ambigua = (novas.get(b.nova) ?? 0) > 1;
     const n = (vistas.get(b.nova) ?? 0) + 1;
     vistas.set(b.nova, n);
+    const lidas = [...new Set(b.antigas)].filter((k) => k !== b.nova);
     return {
       chave: ambigua ? `${b.nova}#${n}` : b.nova,
       base: b.nova,
-      antiga: b.antiga,
-      antigaValeAinda: !ambigua && b.antiga !== b.nova && antigas.get(b.antiga) === 1,
+      antigas: ambigua ? [] : lidas.filter((k) => !novas.has(k) && antigas.get(k) === 1),
+      antigasLidas: lidas,
       ambigua,
     };
   });
 }
 
+/** A categoria que entra na chave da linha: a menor, normalizada, em ordem de código (estável — V168); sem nenhuma, ''. */
+export const categoriaDaChave = (grupos: readonly string[]): string =>
+  grupos.map(normalizar).reduce<string | null>((menor, g) => (menor == null || g < menor ? g : menor), null) ?? '';
+
+/** As categorias de uma aparição, normalizadas e sem repetir; sem nenhuma, a categoria '' (duas sem categoria são o duplicado). */
+const categoriasDaAparicao = (a: DoApp): string[] => [...new Set(a.grupos.length ? a.grupos.map(normalizar) : [''])];
+
 /** Um pedaço da chave com `%`, `|` e `#` escapados: o texto do item nunca imita o separador nem o desempate. */
 const pedaco = (s: string): string => s.replace(/%/g, '%25').replace(/\|/g, '%7C').replace(/#/g, '%23');
+
+/**
+ * Mig 610, revisão 3 (22/12/2026) — quais chaves gravadas escondem a MESMA linha que a chave pedida, para o "Desfazer". Pela
+ * IDENTIDADE da linha (código + nome), nunca pela chave que a tela mostrou: na linha juntada escondida por mais de um "Ignorar"
+ * de antes, a chave mostrada é a primeira gravada na ordem das categorias do app (`comparar`), e essa ordem muda entre a tela e
+ * o clique (o app reordenou as categorias, tirou o item de uma delas, outra leitura entrou). Com o código + nome da chave pedida
+ * UMA linha na leitura (a juntada), valem a chave de agora (`pdv:<código>|<nome>`), a de antes do INT-R1-42 (sem escapar) e a
+ * de cada categoria (`…|<categoria>`), de qualquer categoria e em qualquer ordem. Com MAIS de uma linha (o item duplicado no
+ * app de verdade: cada aparição tem a sua chave e o seu "Ignorar") ou fora da leitura, só a própria chave pedida. A chave que é
+ * de outra linha nunca entra (a de antes, sem escapar, de um nome com `|`).
+ */
+export function chavesDaMesmaLinha(tipo: TipoConferido, doAppLido: readonly DoApp[], pedida: string): (chave: string) => boolean {
+  const doApp = tipo === 'item' ? juntarAparicoes(doAppLido) : doAppLido;
+  // Os nomes de cada código, linha a linha — a mesma conta de `ignoradosAmbiguos` (só o código de mais de uma linha leva o nome).
+  const nomesPorPdv = new Map<string, number>();
+  for (const a of doApp) if (a.pdv) nomesPorPdv.set(a.pdv, (nomesPorPdv.get(a.pdv) ?? 0) + 1);
+  const porIdentidade = new Map<string, { legado: string; linhas: number }>();
+  for (const a of doApp) {
+    if (!a.pdv || (nomesPorPdv.get(a.pdv) ?? 0) <= 1) continue;
+    const nome = normalizar(a.nome);
+    const doNome = `pdv:${pedaco(a.pdv)}|${pedaco(nome)}`;
+    const x = porIdentidade.get(doNome);
+    if (x) x.linhas += 1;
+    else porIdentidade.set(doNome, { legado: `pdv:${a.pdv}|${nome}`, linhas: 1 });
+  }
+  const daIdentidade = (k: string, doNome: string, legado: string) => k === doNome || k === legado || k.startsWith(`${doNome}|`);
+  const achada = [...porIdentidade].find(([doNome, x]) => daIdentidade(pedida, doNome, x.legado));
+  if (!achada || achada[1].linhas !== 1) return (k) => k === pedida;
+  const [doNome, { legado }] = achada;
+  const deOutras = new Set([...porIdentidade].filter(([d]) => d !== doNome).flatMap(([d, x]) => [d, x.legado]));
+  return (k) => k === pedida || (!deOutras.has(k) && daIdentidade(k, doNome, legado));
+}
 
 /**
  * Os "Ignorar" gravados que a leitura NOVA tornou ambíguos (INT-R1-42): a chave de uma linha que agora tem um gêmeo (mesma
  * chave), ou a chave antiga que agora aponta para mais de uma linha. O serviço apaga esses registros ao guardar a leitura — a
  * escolha se refaz; nunca fica esperando para se reaplicar, sozinha, a um dos dois quando o gêmeo sumir.
  */
-export function ignoradosAmbiguos(tipo: TipoConferido, doApp: readonly DoApp[], gravadas: Iterable<string>): string[] {
+export function ignoradosAmbiguos(tipo: TipoConferido, doAppLido: readonly DoApp[], gravadas: Iterable<string>): string[] {
+  const doApp = tipo === 'item' ? juntarAparicoes(doAppLido) : doAppLido;
   const nomesPorPdv = new Map<string, string[]>();
   for (const a of doApp) {
     if (!a.pdv) continue;
@@ -334,14 +401,75 @@ export function ignoradosAmbiguos(tipo: TipoConferido, doApp: readonly DoApp[], 
   const ch = chavesDasLinhas(tipo, doApp, nomesPorPdv);
   const valem = new Set(ch.filter((c) => !c.ambigua).map((c) => c.base));
   const ambiguas = new Set(ch.filter((c) => c.ambigua).map((c) => c.base));
-  const contaAntigas = new Map<string, number>();
-  for (const c of ch) contaAntigas.set(c.antiga, (contaAntigas.get(c.antiga) ?? 0) + 1);
+  const antigasQueValem = new Set(ch.flatMap((c) => c.antigas));
+  const antigasLidas = new Set(ch.flatMap((c) => c.antigasLidas));
   const fora: string[] = [];
   for (const g of gravadas) {
     if (ambiguas.has(g)) fora.push(g);
-    else if (!valem.has(g) && (contaAntigas.get(g) ?? 0) > 1) fora.push(g);
+    // A chave de antes que a leitura ainda reconhece, mas que não vale para UMA linha só (aponta para duas, ou para a ambígua).
+    else if (!valem.has(g) && !antigasQueValem.has(g) && antigasLidas.has(g)) fora.push(g);
   }
   return fora;
+}
+
+/**
+ * O MESMO item em mais de uma categoria do app — o "Milk-shake" em Bebidas e em Sobremesas, com o mesmo código PDV e o mesmo
+ * nome (sem acento, sem caixa): no app são duas aparições; no Regem, UM produto com "Também aparece em" (mig 610, VC-9). Viram
+ * uma linha só, com as categorias juntas e o preço de cada aparição (preços diferentes = "preço diferente" entre os grupos);
+ * pausado só se estiver pausado em todas. O mesmo código com NOME diferente continua "código repetido no app" (V57: o aceite do
+ * pedido não sabe qual dos dois é). Só junta quando o código + nome NÃO se repete numa mesma categoria do app: a segunda
+ * aparição na MESMA categoria é o item duplicado no app de verdade, e aí nenhuma aparição desse código + nome se junta (revisão
+ * 2, 22/12/2026) — cada uma fica em linha própria, todas saem "código repetido no app", como antes, e as da mesma categoria são
+ * ambíguas (`chavesDasLinhas`). Antes, a primeira aparição que não cruzava levava a categoria nova ("Bebidas" + "Açaí" ao lado
+ * de outra "Bebidas"): as duas "Bebidas", que a origem não deixa distinguir, saíam com chaves diferentes e uma delas se
+ * ignorava sozinha, escolhida pela ordem da leitura (contra o INT-R1-42). Só nos itens — as opções já chegam juntadas por
+ * código e nome (`leituraDoIfood`).
+ */
+export function juntarAparicoes(doApp: readonly DoApp[]): DoApp[] {
+  const chaveDe = (a: DoApp) => `${a.pdv}\u0000${normalizar(a.nome)}`;
+  const porChave = new Map<string, DoApp[]>();
+  for (const a of doApp) {
+    if (!a.pdv) continue;
+    const lista = porChave.get(chaveDe(a)) ?? [];
+    lista.push(a);
+    porChave.set(chaveDe(a), lista);
+  }
+  // O código + nome que aparece duas vezes numa mesma categoria (ou duas vezes sem categoria) não se junta.
+  const temDuplicado = (lista: DoApp[]) => {
+    const vistas = new Set<string>();
+    for (const a of lista)
+      for (const c of categoriasDaAparicao(a)) {
+        if (vistas.has(c)) return true;
+        vistas.add(c);
+      }
+    return false;
+  };
+  const juntadas = new Map<string, DoApp>();
+  const saida: DoApp[] = [];
+  for (const a of doApp) {
+    if (!a.pdv) {
+      saida.push(a);
+      continue;
+    }
+    const lista = porChave.get(chaveDe(a))!;
+    if (lista.length === 1 || temDuplicado(lista)) {
+      saida.push({ ...a, grupos: [...a.grupos], precos: [...a.precos] });
+      continue;
+    }
+    const ja = juntadas.get(chaveDe(a));
+    if (!ja) {
+      const primeira: DoApp = { ...a, grupos: [...a.grupos], precos: [...a.precos] };
+      juntadas.set(chaveDe(a), primeira);
+      saida.push(primeira);
+      continue;
+    }
+    for (const g of a.grupos) if (!ja.grupos.includes(g)) ja.grupos.push(g);
+    ja.precos.push(...a.precos);
+    ja.pausado = ja.pausado && a.pausado;
+    if (ja.promoDe == null && a.promoDe != null) ja.promoDe = a.promoDe;
+    if (ja.imagem == null && a.imagem != null) ja.imagem = a.imagem;
+  }
+  return saida;
 }
 
 const ORDEM: Record<Situacao, number> = { naoLiga: 0, soApp: 1, semMarca: 2, soRegem: 3, preco: 4, igual: 5, ignorada: 6 };
@@ -365,6 +493,8 @@ export function comparar(o: {
   ignorados: ReadonlySet<string>;
 }): Linha[] {
   const { canal, tipo } = o;
+  // O mesmo item em duas categorias do app é UMA linha (mig 610, VC-9) — antes de contar o código repetido.
+  const doApp = tipo === 'item' ? juntarAparicoes(o.doApp) : o.doApp;
   const porCodigo = new Map<string, DoRegem[]>();
   const porId = new Map<string, DoRegem>();
   for (const r of o.doRegem) {
@@ -377,18 +507,18 @@ export function comparar(o: {
   }
   // O mesmo código em mais de uma linha do app = código repetido (as opções já vêm juntadas por código e nome).
   const nomesPorPdv = new Map<string, string[]>();
-  for (const a of o.doApp) {
+  for (const a of doApp) {
     if (!a.pdv) continue;
     const l = nomesPorPdv.get(a.pdv) ?? [];
     l.push(a.nome);
     nomesPorPdv.set(a.pdv, l);
   }
 
-  const chaves = chavesDasLinhas(tipo, o.doApp, nomesPorPdv);
+  const chaves = chavesDasLinhas(tipo, doApp, nomesPorPdv);
 
   const vistosNoRegem = new Set<string>();
   const linhas: Linha[] = [];
-  for (const [ia, a] of o.doApp.entries()) {
+  for (const [ia, a] of doApp.entries()) {
     const doMesmoCodigo = a.pdv ? nomesPorPdv.get(a.pdv) ?? [] : [];
     const repetido = doMesmoCodigo.length > 1;
     let chave = chaves[ia].chave;
@@ -441,14 +571,18 @@ export function comparar(o: {
     } else {
       situacao = 'igual';
     }
-    // A linha ambígua (INT-R1-42) nunca fica ignorada: nem por uma chave gravada, nem pela antiga.
+    // A linha ambígua (INT-R1-42) nunca fica ignorada: nem por uma chave gravada, nem por uma de antes.
+    let outrasChavesDoIgnorar: string[] = [];
     if (!chaves[ia].ambigua) {
-      if (o.ignorados.has(chave)) situacao = 'ignorada';
-      else if (chaves[ia].antigaValeAinda && o.ignorados.has(chaves[ia].antiga)) {
-        // O "Ignorar" gravado antes do INT-R1-42, com a chave antiga, vale enquanto ela aponta para UMA linha só; a linha leva
-        // a chave gravada para o "Desfazer" achar o registro (mesma loja, mesmo app e mesmo tipo: o conjunto já é esse).
+      // O "Ignorar" gravado com uma chave de antes vale enquanto ela aponta para UMA linha só; sem o da chave nova, a linha leva
+      // a gravada para o "Desfazer" achar o registro (mesma loja, mesmo app e mesmo tipo: o conjunto já é esse). A linha
+      // juntada pode estar escondida por mais de uma (uma por categoria, de quando eram linhas separadas): o "Desfazer" tira
+      // todas (`outrasChavesDoIgnorar`), senão a linha continuaria ignorada depois do clique.
+      const gravadas = [chave, ...chaves[ia].antigas].filter((k) => o.ignorados.has(k));
+      if (gravadas.length) {
         situacao = 'ignorada';
-        chave = chaves[ia].antiga;
+        chave = gravadas[0];
+        outrasChavesDoIgnorar = gravadas.slice(1);
       }
     }
     linhas.push({
@@ -467,6 +601,7 @@ export function comparar(o: {
       motivo,
       outros,
       ...(chaves[ia].ambigua ? { ambigua: true as const } : {}),
+      ...(outrasChavesDoIgnorar.length ? { outrasChavesDoIgnorar } : {}),
     });
   }
 

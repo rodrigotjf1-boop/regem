@@ -25,9 +25,10 @@ import { UltimoEnvioIfood } from '@/components/produtos/ultimo-envio-ifood';
 import { AtalhoOrzuni } from '@/components/integracoes/orzuni-clique';
 import {
   agruparPorCategoria, aplicarPausaDoCanal, avisoDaLeituraDoTotemETv, avisoDoTodosSemLeitura, CANAL_DA_TV, CANAL_DO_TOTEM, destinosDoTodos, esgotadoNaTv, esgotado,
-  pausaNoRegem, pausadoEmAlgumCanal, pausadoNa99, pausadoNoIfood, pausadoNoTotem, precoDoCardapioDigitado, semPrecoNa99, semPrecoNoIfood, totemETvDaLeitura, vaiAoTotem,
+  pausaNoRegem, pausadoEmAlgumCanal, pausadoNa99, pausadoNoIfood, pausadoNoTotem, precoDoCardapioDigitado, principalSeTambemAqui, semPrecoNa99, semPrecoNoIfood, totemETvDaLeitura, vaiAoTotem,
   type CanalDoPrecoDaGestao, type CanalDoTodos, type CategoriaDaGestao, type TotemETv,
 } from '@/lib/catalogo-gestao';
+import { fraseDosInativos, produtosQueVendem } from '@/lib/produto-varias-categorias';
 import { avisoDaLeituraDosApps, lerComFalha, ligadoDaLeitura, ligadoDepois, valorDepois, type Leitura, type OsTresApps } from '@/lib/leitura-dos-apps';
 import { horaDaPublicacao, publicarNoTotemDaTela } from '@/lib/publicar-no-totem';
 import { CelulaTotem, CelulaTv, type EnvioAoTotem } from '@/components/catalogo/celulas-totem-tv';
@@ -388,23 +389,36 @@ export default function CatalogoPage() {
 
   const existeCat = (id: unknown) => categorias.some((c) => c.id === id);
   const b = semAcento(busca.trim());
-  const base = produtos.filter(
+  // Só o que vende (mig 610): o produto inativo — a cópia que o "Juntar" inativou — sem a marca de app nenhum não tem preço nem
+  // pausa a mudar aqui; ele fica em Cadastros › Cardápio, marcado "inativo", com o "Reativar" (a frase abaixo do título diz
+  // quantos ficaram de fora). O inativo ainda marcado no iFood ou na 99 fica: o app pode vendê-lo (revisão 3).
+  const { lista: vendaveis, inativos: nInativos } = produtosQueVendem(produtos);
+  const base = vendaveis.filter(
     (p) =>
       (!b || semAcento(`${p.nome} ${p.codigo ?? ''} ${p.descricao ?? ''}`).includes(b)) &&
-      (!cat || (cat === '-' ? !existeCat(p.categoriaId) : p.categoriaId === cat)),
+      (!cat ||
+        (cat === '-'
+          ? !existeCat(p.categoriaId)
+          : p.categoriaId === cat || (Array.isArray(p.categoriasExtras) && p.categoriasExtras.includes(cat)))),
   );
   const filtrados = sit < 0 || !situacoes[sit] ? base : base.filter(situacoes[sit].filtro);
-  const grupos = agruparPorCategoria(filtrados, categorias);
-  const linhas = grupos.flatMap((g) => g.produtos);
-  const grupoDoProduto = new Map(grupos.flatMap((g) => g.produtos.map((p) => [p.id, g.nome] as const)));
+  // "Também aparece em" (mig 610): o produto aparece em cada categoria dele — uma linha por categoria, com a chave própria e a
+  // marca "também aqui · principal: X"; com uma categoria escolhida no filtro, só o grupo dela.
+  const grupos = agruparPorCategoria(filtrados, categorias).filter((g) => !cat || (cat === '-' ? g.id === '' : g.id === cat));
+  const linhas = grupos.flatMap((g) =>
+    g.produtos.map((p) => ({ ...p, _linha: `${p.id}|${g.id}`, _grupo: g.nome, _tambemAqui: principalSeTambemAqui(p, g.id, categorias) })),
+  );
+  const nProdutosNaLista = new Set(linhas.map((l) => l.id)).size;
+  // As ações abrem o produto como o servidor o mandou (sem os campos da linha).
+  const produtoDaLinha = (r: any) => produtos.find((x) => x.id === r.id) ?? r;
   const filtrando = !!(busca.trim() || cat || sit >= 0);
   const limpar = () => {
     setBusca('');
     setCat('');
     setSit(-1);
   };
-  const temSemCategoria = produtos.some((p) => !existeCat(p.categoriaId));
-  const nPausados = produtos.filter((p) => pausadoEmAlgumCanal(p, comIfood, com99, comTotem, comTv)).length;
+  const temSemCategoria = vendaveis.some((p) => !existeCat(p.categoriaId));
+  const nPausados = vendaveis.filter((p) => pausadoEmAlgumCanal(p, comIfood, com99, comTotem, comTv)).length;
   const jaLido: OsTresApps = { ifood: ligIfood !== null, n99: lig99 !== null, conferir: ligConferir !== null };
   const jaLidoTotemTv = { totem: ligTotem !== null, tv: ligTv !== null };
   // A faixa diz numa frase só o que não foi lido: os apps (INT-R1-54) e o totem e a TV (TT-1).
@@ -608,7 +622,7 @@ export default function CatalogoPage() {
       <div role="group" aria-label="O que mostrar" className="mb-3 flex flex-wrap gap-2">
         {(
           [
-            ['produtos', `Produtos · ${produtos.length}`],
+            ['produtos', `Produtos · ${vendaveis.length}`],
             ['complementos', 'Complementos'],
           ] as const
         ).map(([k, rotulo]) => (
@@ -624,8 +638,8 @@ export default function CatalogoPage() {
         <TituloLista
           id={ID_TITULO}
           titulo="Produtos e preços"
-          total={produtos.length}
-          mostrando={linhas.length}
+          total={vendaveis.length}
+          mostrando={nProdutosNaLista}
           um="produto"
           varios="produtos"
           extra={`${nPausados} pausado${nPausados === 1 ? '' : 's'} em algum canal${
@@ -653,7 +667,7 @@ export default function CatalogoPage() {
           >
             Cadastros › Cardápio
           </button>
-          .
+          .{nInativos > 0 && ` ${fraseDosInativos(nInativos)}`}
           {/* Só com a leitura CONFIRMANDO desligado (INT-R1-54): sem leitura, a faixa do topo diz que não leu. */}
           {ligIfood === false && ' A coluna do iFood aparece quando o iFood pelo Orzuni está ligado na sua empresa (a ligação é feita pela distribuição Regem: fale com o suporte).'}
           {lig99 === false && ' A coluna da 99 aparece quando o preço e a pausa na 99 estão ligados na sua empresa (quem liga é a distribuição Regem: fale com o suporte).'}
@@ -689,9 +703,9 @@ export default function CatalogoPage() {
               <ListaDados
                 legenda={`Produtos por categoria, com o preço e a pausa ${ondeTexto}`}
                 linhas={linhas}
-                chave={(p) => p.id}
+                chave={(p) => p._linha}
                 nome={(p) => p.nome}
-                grupoDe={(p) => grupoDoProduto.get(p.id) ?? ''}
+                grupoDe={(p) => p._grupo}
                 colunas={[
                   {
                     titulo: 'Produto',
@@ -711,6 +725,11 @@ export default function CatalogoPage() {
                             nome={p.nome}
                             apoio={`${(p.codigo ?? '').trim() ? `código ${p.codigo}` : 'sem código PDV'}${p.descricao ? ` · ${p.descricao}` : ''}`}
                           >
+                            {p._tambemAqui && (
+                              <Selo tom="info" quebrar>
+                                também aqui · principal: {p._tambemAqui}
+                              </Selo>
+                            )}
                             {esgotado(p) && <Selo tom="aviso">Esgotado pelo estoque</Selo>}
                           </NomeComApoio>
                         </span>
@@ -724,11 +743,11 @@ export default function CatalogoPage() {
                   ...(comTv ? [{ titulo: 'TV (RegeMBoard)', celula: colunaTv }] : []),
                 ]}
                 acoes={(p) => [
-                  { rotulo: 'Editar', icone: Pencil, aoClicar: setEditando, tom: 'primaria' as const },
+                  { rotulo: 'Editar', icone: Pencil, aoClicar: (r: any) => setEditando(produtoDaLinha(r)), tom: 'primaria' as const },
                   {
                     rotulo: tudoPausado(p) ? 'Reativar em todos' : 'Pausar em todos',
                     icone: tudoPausado(p) ? Play : Pause,
-                    aoClicar: (r: any) => void pausarTudo(r),
+                    aoClicar: (r: any) => void pausarTudo(produtoDaLinha(r)),
                     ocupada: (r: any) => canaisDe(r).some((k) => ocupado.has(`${r.id}|${k}`)),
                   },
                 ]}

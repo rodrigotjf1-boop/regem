@@ -26,6 +26,51 @@ export function vezesPorOpcao(
   return vezes;
 }
 
+// A regra de uma etapa do produto: `complemento_grupo` não a guarda — vem do complemento reutilizável de origem
+// (materializado); sem origem (ou sem regra nela), deriva do máximo.
+export function regraDaEtapa(regraDaOrigem: string | null | undefined, max: number | null | undefined): string {
+  return regraDaOrigem || (max === 1 ? 'uma' : 'varias_sem_repeticao');
+}
+
+export interface EtapaDaLinha {
+  id: string;
+  nome: string;
+  min: number | null;
+  max: number | null;
+  obrigatorio: boolean | null;
+  /** `regraDaEtapa`: só 'varias_com_repeticao' conta a mesma escolha mais de uma vez. */
+  regra: string | null | undefined;
+}
+
+/** A primeira etapa que não fecha, na ordem das etapas: o mínimo (`obrigatorio` = ao menos 1) ou o máximo. */
+export type EtapaQueNaoFecha = { tipo: 'minimo'; etapa: EtapaDaLinha; min: number } | { tipo: 'maximo'; etapa: EtapaDaLinha; max: number };
+
+// A conferência das escolhas de UMA linha nas etapas do produto — a ÚNICA conta: a venda pelo cardápio (`conferirEscolhas`,
+// que a rotina das encomendas recorrentes também usa) e o "Juntar a cópia ao original" (`trocaDaRecorrencia`). Quantas vezes
+// cada opção conta (a repetição só onde a etapa dela é 'varias_com_repeticao') e, em cada etapa, a SOMA dessas vezes contra o
+// mínimo e o máximo. `etapaDaOpcao`: o id da etapa de cada escolha (todas já conferidas como do produto).
+export function conferirEtapasDaLinha(
+  etapas: readonly EtapaDaLinha[],
+  escolhas: (string | null | undefined)[],
+  etapaDaOpcao: (id: string) => string | undefined,
+): { vezes: Map<string, number>; naoFecha: EtapaQueNaoFecha | null } {
+  const regraPorEtapa = new Map(etapas.map((g) => [g.id, g.regra]));
+  const vezes = vezesPorOpcao(escolhas, (id) => regraPorEtapa.get(etapaDaOpcao(id) ?? '') === REGRA_COM_REPETICAO);
+  // A soma de cada etapa sai de UMA passada pelas escolhas (DES-R1-35).
+  const somaDaEtapa = new Map<string, number>();
+  for (const [id, q] of vezes) {
+    const etapa = etapaDaOpcao(id) ?? '';
+    somaDaEtapa.set(etapa, (somaDaEtapa.get(etapa) ?? 0) + q);
+  }
+  for (const g of etapas) {
+    const n = somaDaEtapa.get(g.id) ?? 0;
+    const min = g.obrigatorio ? Math.max(1, g.min ?? 1) : (g.min ?? 0);
+    if (n < min) return { vezes, naoFecha: { tipo: 'minimo', etapa: g, min } };
+    if (g.max != null && n > g.max) return { vezes, naoFecha: { tipo: 'maximo', etapa: g, max: g.max } };
+  }
+  return { vezes, naoFecha: null };
+}
+
 // "2x Bacon" — o rótulo que o cardápio escreve na descrição do item e o cupom imprime.
 export function rotuloDaEscolha(nome: string, vezes: number): string {
   return vezes > 1 ? `${vezes}x ${nome}` : nome;

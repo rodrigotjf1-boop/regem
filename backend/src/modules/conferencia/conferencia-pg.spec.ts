@@ -549,6 +549,105 @@ descrever('Conferir com os apps (Postgres real, Orzuni e 99 falsos)', () => {
     expect((await combos())[0]).toMatchObject({ situacao: 'naoLiga', chave: 'nome:combos|combo' });
   });
 
+  it('(r2-7) o mesmo item em duas categorias do iFood: o "Ignorar" da linha segue com as categorias mudando; o "Desfazer" tira os de antes, por categoria', async () => {
+    const e = await empresa();
+    const ms = (categoria: string, ordem: number) => ({ pdv: 'MS1', nome: 'Milk-shake', categoria, preco: 18, promo: null, status: 'no_ar', ordem });
+    // Outro nome com o mesmo código: o código continua repetido no app, e a linha do Milk-shake é a juntada.
+    const morango = { pdv: 'MS1', nome: 'Milk-shake de morango', categoria: 'Bebidas', preco: 20, promo: null, status: 'no_ar', ordem: 30 };
+    const ler = async (...categorias: string[]) => {
+      cardapioIfood.itens = cardapioIfood.itens.filter((i: any) => i.pdv !== 'MS1').concat(categorias.map((c, i) => ms(c, 10 + i)), morango);
+      await envelhecer(e.t, '1 hour');
+      return milkshake(true);
+    };
+    const milkshake = async (lerAgora = false) => (await svc.conferir(e.t, null, 'ifood', lerAgora)).itens.find((l: any) => l.nome === 'Milk-shake');
+    const gravadas = async () => (await q(`select chave from conferencia_app_ignorado where tenant_id = $1 order by chave`, [e.t])).map((r) => r.chave);
+
+    expect(await ler('Bebidas', 'Sobremesas')).toMatchObject({ chave: 'pdv:MS1|milk-shake', situacao: 'naoLiga', grupos: ['Bebidas', 'Sobremesas'] });
+    // Os "Ignorar" de antes da mig 610, um por categoria (cada aparição era uma linha): os dois escondem a linha juntada.
+    const loja = (await q(`select id from unidade where tenant_id = $1`, [e.t]))[0].id;
+    for (const chave of ['pdv:MS1|milk-shake|bebidas', 'pdv:MS1|milk-shake|sobremesas'])
+      await q(`insert into conferencia_app_ignorado (tenant_id, unidade_id, canal, tipo, chave, nome) values ($1, $2, 'ifood', 'item', $3, 'Milk-shake')`, [e.t, loja, chave]);
+    expect(await milkshake()).toMatchObject({ situacao: 'ignorada', chave: 'pdv:MS1|milk-shake|bebidas', outrasChavesDoIgnorar: ['pdv:MS1|milk-shake|sobremesas'] });
+    // O "Desfazer" tira os dois — antes, tirava um e o outro ficava gravado.
+    await svc.desfazer(e.t, null, { canal: 'ifood', tipo: 'item', chave: 'pdv:MS1|milk-shake|bebidas' }, gestor);
+    expect(await gravadas()).toEqual([]);
+    expect(await milkshake()).toMatchObject({ situacao: 'naoLiga', chave: 'pdv:MS1|milk-shake' });
+    expect(auditados.at(-1)).toMatchObject({
+      acao: 'conferencia_desfez_ignorar',
+      detalhe: { chave: 'pdv:MS1|milk-shake|bebidas', chaves: ['pdv:MS1|milk-shake|bebidas', 'pdv:MS1|milk-shake|sobremesas'] },
+    });
+
+    // Ignorar agora (a chave da linha, sem a categoria) e o app mudar as categorias: reordenar, tirar de uma, criar uma de nome menor.
+    await svc.ignorar(e.t, null, { canal: 'ifood', tipo: 'item', chave: 'pdv:MS1|milk-shake', nome: 'Milk-shake' }, gestor);
+    for (const categorias of [['Sobremesas', 'Bebidas'], ['Sobremesas'], ['Bebidas', 'Sobremesas', 'Açaí']]) {
+      expect([categorias, await ler(...categorias)]).toEqual([categorias, expect.objectContaining({ situacao: 'ignorada', chave: 'pdv:MS1|milk-shake' })]);
+      expect(await gravadas()).toEqual(['pdv:MS1|milk-shake']);
+    }
+  });
+
+  it('(r3-5) o "Desfazer" com a tela de antes de o app reordenar (e tirar de uma categoria): tira TODOS os da mesma linha, e a resposta diz se ela ainda está escondida', async () => {
+    const e = await empresa();
+    const ms = (categoria: string, ordem: number) => ({ pdv: 'MS1', nome: 'Milk-shake', categoria, preco: 18, promo: null, status: 'no_ar', ordem });
+    const morango = { pdv: 'MS1', nome: 'Milk-shake de morango', categoria: 'Bebidas', preco: 20, promo: null, status: 'no_ar', ordem: 30 };
+    const ler = async (...categorias: string[]) => {
+      cardapioIfood.itens = cardapioIfood.itens.filter((i: any) => i.pdv !== 'MS1').concat(categorias.map((c, i) => ms(c, 10 + i)), morango);
+      await envelhecer(e.t, '1 hour');
+      return milkshake(true);
+    };
+    const milkshake = async (lerAgora = false) => (await svc.conferir(e.t, null, 'ifood', lerAgora)).itens.find((l: any) => l.nome === 'Milk-shake');
+    const gravadas = async () => (await q(`select chave from conferencia_app_ignorado where tenant_id = $1 order by chave`, [e.t])).map((r) => r.chave);
+    const loja = (await q(`select id from unidade where tenant_id = $1`, [e.t]))[0].id;
+    const deAntes = async (...chaves: string[]) => {
+      for (const chave of chaves)
+        await q(`insert into conferencia_app_ignorado (tenant_id, unidade_id, canal, tipo, chave, nome) values ($1, $2, 'ifood', 'item', $3, 'Milk-shake')`, [e.t, loja, chave]);
+    };
+
+    // A tela mostrou a linha com a chave de Bebidas (a 1ª categoria no app).
+    await ler('Bebidas', 'Sobremesas');
+    await deAntes('pdv:MS1|milk-shake|bebidas', 'pdv:MS1|milk-shake|sobremesas');
+    expect(await milkshake()).toMatchObject({ situacao: 'ignorada', chave: 'pdv:MS1|milk-shake|bebidas' });
+    // Antes do clique, o app reordenou: agora a linha mostra a de Sobremesas, e a de Bebidas é "a outra".
+    expect(await ler('Sobremesas', 'Bebidas')).toMatchObject({ situacao: 'ignorada', chave: 'pdv:MS1|milk-shake|sobremesas' });
+    // O "Desfazer" da tela antiga (a de Bebidas): tira as duas — antes, tirava uma e a linha seguia escondida.
+    await expect(svc.desfazer(e.t, null, { canal: 'ifood', tipo: 'item', chave: 'pdv:MS1|milk-shake|bebidas' }, gestor)).resolves.toEqual({ ok: true, ignorada: false });
+    expect(await gravadas()).toEqual([]);
+    expect(await milkshake()).toMatchObject({ situacao: 'naoLiga', chave: 'pdv:MS1|milk-shake' });
+
+    // O app tirou o item de Bebidas: a chave de Bebidas não aparece mais em linha nenhuma, e ainda assim acha a de Sobremesas.
+    await deAntes('pdv:MS1|milk-shake|bebidas', 'pdv:MS1|milk-shake|sobremesas');
+    expect(await ler('Sobremesas')).toMatchObject({ situacao: 'ignorada', chave: 'pdv:MS1|milk-shake|sobremesas' });
+    await expect(svc.desfazer(e.t, null, { canal: 'ifood', tipo: 'item', chave: 'pdv:MS1|milk-shake|bebidas' }, gestor)).resolves.toEqual({ ok: true, ignorada: false });
+    expect(await gravadas()).toEqual([]);
+    expect(await milkshake()).toMatchObject({ situacao: 'naoLiga' });
+
+    // O "Ignorar" do morango (outra linha, o mesmo código) fica.
+    const doMorango = (await svc.conferir(e.t, null, 'ifood', false)).itens.find((l: any) => l.nome === 'Milk-shake de morango')!;
+    await svc.ignorar(e.t, null, { canal: 'ifood', tipo: 'item', chave: doMorango.chave, nome: doMorango.nome }, gestor);
+    await deAntes('pdv:MS1|milk-shake|sobremesas');
+    await svc.desfazer(e.t, null, { canal: 'ifood', tipo: 'item', chave: 'pdv:MS1|milk-shake|sobremesas' }, gestor);
+    expect(await gravadas()).toEqual([doMorango.chave]);
+  });
+
+  it('(r3-4) ligar a um produto INATIVO: 409 com o motivo e o caminho para reativar, nada gravado; reativado, liga', async () => {
+    const e = await empresa();
+    const lida = await svc.conferir(e.t, null, 'ifood', false);
+    const pelaTela = (chave: string, produtoId: string) => {
+      const l = lida.itens.find((x: any) => x.chave === chave)!;
+      return { canal: 'ifood', chave, produtoId, lidoEm: lida.lidoEm, previa: previaDoLigar(l) };
+    };
+    // A cópia que o "Juntar" inativou (ou qualquer produto inativo): o Ligar daria a ela o código do app.
+    const inativo = (await q(`insert into produto (tenant_id, nome, preco_venda, ativo) values ($1, 'Combo (cópia)', 50, false) returning id`, [e.t]))[0].id;
+    auditados.length = 0;
+    await expect(svc.ligar(e.t, null, pelaTela('pdv:3000', inativo), gestor)).rejects.toMatchObject({
+      status: 409,
+      response: { code: 'PRODUTO_INATIVO', message: expect.stringContaining('ative o produto antes de ligar (Cadastros › Cardápio, "Reativar")') },
+    });
+    expect(await q(`select codigo, no_ifood, preco_ifood from produto where id = $1`, [inativo])).toEqual([{ codigo: null, no_ifood: false, preco_ifood: null }]);
+    expect(auditados.filter((a) => a.acao === 'conferencia_ligou_ao_app')).toEqual([]);
+    await q(`update produto set ativo = true where id = $1`, [inativo]);
+    await expect(svc.ligar(e.t, null, pelaTela('pdv:3000', inativo), gestor)).resolves.toMatchObject({ frase: expect.stringContaining('código 3000') });
+  });
+
   it('INT-R1-42 (rodada 2): os dois "Combo" iguais não se ignoram (409); o "Ignorar" que a leitura nova tornou ambíguo sai, com a trilha; o "Combo#2" só se esconde sozinho', async () => {
     const e = await empresa();
     cardapioIfood.itens.push(

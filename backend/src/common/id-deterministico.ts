@@ -52,3 +52,9 @@ export const idEntitlement = (tenantId: string, modulo: string) => uuidDeChave('
 // pausam cada um do seu lado; com o mesmo id, a pausa feita em um vira atualização da mesma linha no outro.
 export const idPausaDoCanal = (tenantId: string, unidadeId: string | null | undefined, canal: string) =>
   uuidDeChave('pausa_canal', tenantId, unidadeId ?? null, canal);
+
+// O produto que TAMBÉM aparece numa categoria (mig 610, "Também aparece em"): o produto e a categoria. A nuvem e o servidor
+// da loja editam o cadastro cada um do seu lado; com o mesmo id, pôr a mesma categoria nos dois vira a mesma linha, e tirar e
+// pôr de novo reaproveita a linha (o `deleted_at` volta a nulo) — nunca duas linhas do mesmo par brigando no índice único.
+export const idCategoriaExtra = (produtoId: string, categoriaId: string) =>
+  uuidDeChave('categoria_extra', produtoId, categoriaId);

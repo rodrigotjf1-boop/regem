@@ -119,6 +119,48 @@ export function rotuloDoPedidoGuardado(p: { naMesa: boolean; mesa?: string | nul
 /** A pílula dos produtos sem categoria (ou de categoria que não existe mais). */
 export const SEM_CATEGORIA = '_sem';
 
+/** O produto com a categoria principal e o "Também aparece em" (mig 610) — o que `GET /produtos` devolve. */
+export type ProdutoComCategorias = { categoriaId?: string | null; categoriasExtras?: string[] | null; categoriaNome?: string | null };
+
+/**
+ * As categorias em que o produto aparece no balcão (PDV, garçom, mesas, novo pedido): a principal primeiro e depois as do
+ * "Também aparece em" (mig 610) — o MESMO produto em cada uma (mesmo código, preço e estoque; a venda é dele).
+ */
+export function categoriasDoProduto(p: ProdutoComCategorias): (string | null)[] {
+  const principal = p.categoriaId ?? null;
+  const extras = Array.isArray(p.categoriasExtras) ? p.categoriasExtras.filter((c) => !!c && c !== principal) : [];
+  return [principal, ...extras];
+}
+
+/**
+ * A grade do balcão agrupada pela categoria em que cada produto aparece, na ordem dos produtos: o produto com "Também aparece
+ * em" entra no grupo de cada categoria dele que a pílula mostra (`naPilula`); o mesmo grupo nunca o repete.
+ */
+export function gruposPorCategoria<P extends ProdutoComCategorias>(
+  produtos: P[],
+  nomePorId: ReadonlyMap<string, string>,
+  naPilula: (categoriaId: string | null) => boolean,
+): { nome: string; itens: P[] }[] {
+  const grupos = new Map<string, { nome: string; itens: P[] }>();
+  for (const p of produtos) {
+    for (const c of categoriasDoProduto(p)) {
+      // A extra que esta tela não conhece (categoria desligada, fora da lista) não abre grupo nem cai em "Sem categoria":
+      // só a principal desconhecida vai para lá, como sempre foi.
+      if (c !== (p.categoriaId ?? null) && (!c || !nomePorId.has(c))) continue;
+      if (!naPilula(c)) continue;
+      const chave = c ?? SEM_CATEGORIA;
+      let g = grupos.get(chave);
+      if (!g) {
+        const nome = c ? nomePorId.get(c) ?? (c === p.categoriaId ? p.categoriaNome : null) ?? 'Categoria' : 'Sem categoria';
+        g = { nome, itens: [] };
+        grupos.set(chave, g);
+      }
+      if (!g.itens.includes(p)) g.itens.push(p);
+    }
+  }
+  return [...grupos.values()];
+}
+
 /**
  * As categorias do balcão SEM o "Todos" (pedido do dono, 16/11/2026): a tela abre na PRIMEIRA categoria — na ordem dada
  * (a ordem pessoal do PDV) — que tem produto, e a escolhida vale enquanto existir. O produto de SUBcategoria conta na
@@ -129,7 +171,7 @@ export const SEM_CATEGORIA = '_sem';
 export function categoriasDoBalcao(
   topo: { id: string }[],
   todas: { id: string; parentId?: string | null }[],
-  produtos: { categoriaId?: string | null }[],
+  produtos: ProdutoComCategorias[],
   escolhida: string,
 ): { atual: string; semCategoria: boolean; topoDe: (categoriaId: string | null | undefined) => string } {
   const idsDeTopo = new Set(topo.map((c) => c.id));
@@ -139,7 +181,14 @@ export function categoriasDoBalcao(
     for (let i = 0; i < 10 && atual && paiDe.get(atual); i++) atual = paiDe.get(atual) ?? null;
     return atual && idsDeTopo.has(atual) ? atual : SEM_CATEGORIA;
   };
-  const comProduto = new Set(produtos.map((p) => topoDe(p.categoriaId)));
+  // O produto conta em cada categoria em que aparece — a principal e as do "Também aparece em" (mig 610).
+  // A extra que não chega a uma categoria de cima desta tela não conta (nunca abre a pílula "Sem categoria").
+  const comProduto = new Set(
+    produtos.flatMap((p) => [
+      topoDe(p.categoriaId),
+      ...categoriasDoProduto(p).slice(1).map(topoDe).filter((t) => t !== SEM_CATEGORIA),
+    ]),
+  );
   const semCategoria = comProduto.has(SEM_CATEGORIA);
   const vale = escolhida === SEM_CATEGORIA ? semCategoria : idsDeTopo.has(escolhida);
   const atual = escolhida && vale

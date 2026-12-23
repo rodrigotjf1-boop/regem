@@ -64,6 +64,7 @@ import { randomBytes } from 'crypto';
 import { DRIZZLE, DrizzleDB } from '../../db/drizzle.module';
 import { FRASE_DE_CAUTELA_MAX, alergenosParaOCardapio, fraseDeCautela, selosSemContradicao } from '../../common/alergenos';
 import { lerAlergenosDoCardapio } from './alergenos-do-cardapio';
+import { categoriasExtrasDosProdutos, ondeApareceAgora } from '../produto/categorias-extras';
 import { documentoUtilizavel } from '../fiscal/destinatario';
 import { cnpjComLetras } from '../../common/cnpj';
 import { verificarCliente, assinarCliente } from '../cliente/cliente-token';
@@ -80,7 +81,7 @@ import {
 import { conferirCupomDoGestor, cupomDeFreteSemEfeito, cupomForaDeVigor, descontoDoCupomCent, usoDoCupomNaoCabe } from './regras-do-cupom';
 import { lerPagamentoDaAlteracao, pagamentoNaPorta } from '../pedido-alterado/pedido-alterado';
 import { ratearCentavos } from '../../common/rateio';
-import { REGRA_COM_REPETICAO, rotuloDaEscolha, vezesPorOpcao } from '../../common/adicionais';
+import { conferirEtapasDaLinha, regraDaEtapa, rotuloDaEscolha } from '../../common/adicionais';
 import { geocode, montarEndereco, pontoDoBairro, pontoDoEndereco } from '../../common/geocode';
 import { gravarEntitlement } from '../../common/gravar-entitlement';
 import { chaveTelefone, formasNoCadastro, sqlChaveTelefone, telefoneCadastro } from '../../common/telefone-chave';
@@ -3001,6 +3002,12 @@ export class CardapioService {
       this.logger.warn(`menu: os alérgenos não foram lidos (${e?.message ?? e}); segue sem eles`);
       return new Map() as Awaited<ReturnType<typeof lerAlergenosDoCardapio>>;
     });
+    // "Também aparece em" (mig 610): as outras categorias de cada produto, em paralelo. Sem conseguir ler, cada produto
+    // aparece só na principal — como era antes (o fechamento do pedido lê de novo, e lá a falha recusa).
+    const extrasDoMenu = categoriasExtrasDosProdutos(this.db, cfg.tenantId).catch((e) => {
+      this.logger.warn(`menu: o "Também aparece em" não foi lido (${e?.message ?? e}); cada produto só na principal`);
+      return new Map<string, string[]>();
+    });
     // ===== Consultas agrupadas por NIVEL DE DEPENDENCIA =====
     // Este e o cardapio que o cliente abre para pedir, e fazia ~14 idas e voltas ao
     // Postgres, uma de cada vez. Nenhuma delas e lenta: o custo e a viagem, que se
@@ -3044,7 +3051,15 @@ export class CardapioService {
     // O produto de categoria FECHADA (desligada ou fora da janela) sai junto com ela (CAR-A-04): antes a categoria sumia e os
     // produtos dela caíam em "Outros" na vitrine — e o pedido aceitava. Produto sem categoria (ou de categoria excluída) segue.
     const fechadas = new Set(catsRaw.filter((c: any) => c.ativo === false || !categoriaDisponivelAgora(c.disponibilidade)).map((c: any) => c.id));
-    const lista = (((prods as any).rows ?? prods) as any[]).filter((p: any) => !p.categoriaId || !fechadas.has(p.categoriaId));
+    // "Também aparece em" (mig 610, VC-4): o produto fica no menu enquanto ALGUMA categoria dele está aberta — a principal ou
+    // uma extra —, e aparece em cada uma das abertas (`categoriaId` + `categoriasExtras`). A regra é a do fechamento do pedido.
+    const extrasPorProduto = await extrasDoMenu;
+    const ondeAparece = new Map<string, { categoriaId: string | null; categoriasExtras: string[] }>();
+    const lista = (((prods as any).rows ?? prods) as any[]).filter((p: any) => {
+      const onde = ondeApareceAgora(p.categoriaId, extrasPorProduto.get(String(p.id)), (c) => fechadas.has(c));
+      if (onde) ondeAparece.set(String(p.id), onde);
+      return !!onde;
+    });
     const ids = lista.map((p) => p.id);
 
     // Esta loja mede anúncios (ferramenta conectada, mig 299)? Decide se a tela guarda de onde o
@@ -3368,7 +3383,10 @@ export class CardapioService {
           descricao: p.descricao,
           precoVenda: preco,
           precoDe,
-          categoriaId: p.categoriaId,
+          // A categoria em que aparece (a principal, ou a primeira extra aberta quando a principal está fechada) e as outras
+          // abertas do "Também aparece em" (mig 610) — o mesmo produto em cada seção.
+          categoriaId: ondeAparece.get(String(p.id))?.categoriaId ?? p.categoriaId,
+          categoriasExtras: ondeAparece.get(String(p.id))?.categoriasExtras ?? [],
           imagemRef: p.imagemRef,
           selos: selosSemContradicao(p.selos, alergs.get(String(p.id))),
           // Alérgenos (mig 454, A4): só o produto "informado"; null = a página fica como é hoje.
@@ -4716,13 +4734,16 @@ export class CardapioService {
   // Gera a ocorrência de cada recorrência ativa `antecedencia_dias` à frente,
   // reaproveitando o receberPedido (preço + sinal + cliente). Manda o LINK do sinal
   // por WhatsApp (n8n). Idempotente por (recorrencia_id, data). Só na nuvem.
+  // `soDaEmpresa`: só no teste (V32 — a spec roda só a empresa dela no banco dividido do CI); a rotina chama sem nada.
   @Cron('40 5 * * *')
-  async gerarEncomendasRecorrentes() {
+  async gerarEncomendasRecorrentes(soDaEmpresa?: string) {
     if (ehEdge()) return;
     const recs = await this.db
       .select()
       .from(encomendaRecorrencia)
-      .where(eq(encomendaRecorrencia.status, 'ativa'));
+      .where(
+        and(eq(encomendaRecorrencia.status, 'ativa'), soDaEmpresa ? eq(encomendaRecorrencia.tenantId, soDaEmpresa) : undefined),
+      );
     for (const rec of recs) {
       try {
         const antec = Math.max(0, Number(rec.antecedenciaDias) || 2);
@@ -5311,10 +5332,7 @@ export class CardapioService {
       if (!doProduto) continue;
       produtoDoGrupo.set(g.id, dono);
       doProduto.grupos.push(g);
-      doProduto.regraDoGrupoId.set(
-        g.id,
-        (g.origemComplementoId && regraPorOrigem.get(g.origemComplementoId)) || (g.max === 1 ? 'uma' : 'varias_sem_repeticao'),
-      );
+      doProduto.regraDoGrupoId.set(g.id, regraDaEtapa(g.origemComplementoId ? regraPorOrigem.get(g.origemComplementoId) : null, g.max));
     }
     for (const o of ops) out.get(produtoDoGrupo.get(o.grupoId) ?? '')?.porId.set(o.id, o);
     return out;
@@ -5338,7 +5356,6 @@ export class CardapioService {
     const brutas = (opcaoIds ?? []).filter(Boolean);
     const distintas = [...new Set(brutas)];
     const { grupos, porId, regraDoGrupoId } = etapas;
-    const regraDe = (id: string) => regraDoGrupoId.get(porId.get(id)?.grupoId ?? '');
 
     // 1) Pertencimento: toda opção escolhida tem de ser deste produto.
     const invalida = distintas.find((id) => !porId.has(id));
@@ -5355,28 +5372,20 @@ export class CardapioService {
 
     // Quantidade por opção (conta repetições). Fora de 'varias_com_repeticao' a
     // quantidade é travada em 1 — repetição só vale onde a loja liberou.
-    // A regra é a de `common/adicionais`: a mesma que a venda usa para baixar o estoque.
-    const qtdPorOpcao = vezesPorOpcao(brutas, (id) => regraDe(id) === REGRA_COM_REPETICAO);
-
-    // 2) Obrigatoriedade por etapa (min/max = SOMA das quantidades no grupo). A soma de cada etapa sai de UMA passada pelas
-    //    escolhas (DES-R1-35, auditoria de Desempenho R2 — antes, cada etapa varria todas as escolhas da linha: 12 etapas × 24
-    //    escolhas); as etapas seguem na ordem delas, com a mesma conferência e a mesma primeira mensagem.
-    const somaDaEtapa = new Map<string, number>();
-    for (const [id, q] of qtdPorOpcao) {
-      const grupoId = porId.get(id)!.grupoId;
-      somaDaEtapa.set(grupoId, (somaDaEtapa.get(grupoId) ?? 0) + q);
+    // 2) Obrigatoriedade por etapa (min/max = SOMA das quantidades no grupo), na ordem das etapas, com a mesma primeira
+    //    mensagem. A conta é a de `common/adicionais` (`conferirEtapasDaLinha`): a mesma que a venda usa para baixar o estoque e
+    //    a que o "Juntar a cópia ao original" usa para passar a encomenda recorrente ao original (V74).
+    const { vezes: qtdPorOpcao, naoFecha } = conferirEtapasDaLinha(
+      grupos.map((g) => ({ ...g, regra: regraDoGrupoId.get(g.id) })),
+      brutas,
+      (id) => porId.get(id)?.grupoId,
+    );
+    if (naoFecha?.tipo === 'minimo') {
+      const { min, etapa } = naoFecha;
+      throw new BadRequestException(`Escolha ${min === 1 ? 'uma opção' : `pelo menos ${min} opções`} em "${etapa.nome}".`);
     }
-    for (const g of grupos) {
-      const n = somaDaEtapa.get(g.id) ?? 0;
-      const min = g.obrigatorio ? Math.max(1, g.min ?? 1) : g.min ?? 0;
-      if (n < min) {
-        throw new BadRequestException(
-          `Escolha ${min === 1 ? 'uma opção' : `pelo menos ${min} opções`} em "${g.nome}".`,
-        );
-      }
-      if (g.max != null && n > g.max) {
-        throw new BadRequestException(`Escolha no máximo ${g.max} em "${g.nome}".`);
-      }
+    if (naoFecha?.tipo === 'maximo') {
+      throw new BadRequestException(`Escolha no máximo ${naoFecha.max} em "${naoFecha.etapa.nome}".`);
     }
 
     let precoDelta = 0;
@@ -5587,7 +5596,12 @@ export class CardapioService {
     const porId = new Map(prods.map((p) => [p.id, p]));
     // Categoria FECHADA agora (desligada ou fora da janela, no horário da loja): o produto dela não fecha pedido — a mesma
     // decisão do menu (CAR-A-04). Antes só o menu escondia a categoria, e o carrinho que ficou aberto passava.
-    const catIds = [...new Set(prods.map((p) => p.categoriaId).filter((c): c is string => !!c))];
+    // "Também aparece em" (mig 610, VC-4): o produto fecha pedido enquanto ALGUMA categoria dele está aberta — a regra do menu
+    // (`ondeApareceAgora`). Lida aqui sem `catch`: sem ela não dá para decidir, e o pedido não passa calado.
+    const extrasDoPedido = await categoriasExtrasDosProdutos(this.db, cfg.tenantId, prods.map((p) => p.id));
+    const catIds = [
+      ...new Set(prods.flatMap((p) => [p.categoriaId, ...(extrasDoPedido.get(p.id) ?? [])]).filter((c): c is string => !!c)),
+    ];
     const cats = catIds.length
       ? await this.db
           .select({ id: categoriaProduto.id, ativo: categoriaProduto.ativo, disponibilidade: categoriaProduto.disponibilidade })
@@ -5608,7 +5622,7 @@ export class CardapioService {
       // Só entra no cardápio produto ativo E marcado para o canal cardápio digital.
       if (!p || p.ativo === false || p.disponivelCardapio === false)
         throw new BadRequestException('Produto indisponível no pedido.');
-      if (p.categoriaId && categoriaFechada.has(p.categoriaId))
+      if (!ondeApareceAgora(p.categoriaId, extrasDoPedido.get(p.id), (c) => categoriaFechada.has(c)))
         throw new BadRequestException(`${p.nome} não está disponível neste horário. Tire do carrinho para continuar.`);
       // A auto-pausa por estoque era checada só na MONTAGEM do menu: quem estava com a
       // página aberta desde antes de esgotar — ou quem chama a API direto — passava

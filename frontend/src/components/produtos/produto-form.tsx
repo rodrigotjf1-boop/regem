@@ -1,5 +1,6 @@
 'use client';
 
+import { useCallback } from 'react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { SeletorDeUnidade } from '@/components/ui/seletor-de-unidade';
@@ -15,6 +16,7 @@ import { IfoodFields } from '@/components/produtos/ifood-fields';
 import { Campos99 } from '@/components/produtos/campos-99';
 import { OndeVendeCampos } from '@/components/produtos/onde-vende-campos';
 import { linkDaGestao, type OndeVende } from '@/lib/cadastro-onde-vende';
+import { AvisoCategoriasAlteradas, DicaDoDuplicar, TambemApareceEm } from '@/components/produtos/tambem-aparece-em';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -68,6 +70,13 @@ export function ProdutoForm({
   ondeVende,
   setOndeVende,
   onSubmit,
+  conflitoExtras = null,
+  aoUsarExtrasSalvas,
+  aoCriarCategoria,
+  dicaDuplicar = false,
+  aoReativar,
+  reativando = false,
+  principalSalva,
 }: {
   f: any;
   set: (patch: any) => void;
@@ -90,8 +99,21 @@ export function ProdutoForm({
   setOndeVende: (o: OndeVende) => void;
   onSubmit: (e: React.FormEvent) => void;
   onCancel: () => void;
+  // "Também aparece em" (mig 610): a lista salva por outra pessoa no meio (409), o "Usar o que está salvo", o "＋ cadastrar
+  // nova" e a dica do "Duplicar" (VC-7).
+  conflitoExtras?: string[] | null;
+  aoUsarExtrasSalvas?: () => void;
+  aoCriarCategoria?: (nome: string) => Promise<string | null>;
+  dicaDuplicar?: boolean;
+  // O produto INATIVO (o "Juntar a cópia ao original" inativa a cópia — mig 610): o aviso no alto e o "Reativar", que desfaz.
+  aoReativar?: () => void;
+  reativando?: boolean;
+  /** A principal SALVA do produto (como o servidor mandou; null = novo): o aviso da troca da principal é sobre ela. */
+  principalSalva?: string | null;
 }) {
   const criando = !editId;
+  const inativo = !!editId && f.ativo === false;
+  const aoMudarExtras = useCallback((lista: string[]) => set({ categoriasExtras: lista }), [set]);
   // "Ativo no <canal>" = o produto NÃO está na lista de canais pausados.
   const pausados: string[] = Array.isArray(f.canaisPausados) ? f.canaisPausados : [];
   const setCanal = (canal: string, ativo: boolean) => {
@@ -107,6 +129,20 @@ export function ProdutoForm({
   const canaisDaColuna = canaisAtivos.filter((c) => !(ifoodLigado && c.canal === 'ifood') && !(com99 && c.canal === '99food'));
   return (
     <form onSubmit={onSubmit} className="space-y-4">
+      {inativo && (
+        <div className="flex flex-wrap items-center gap-2 rounded-xl border border-warn/40 bg-warn/10 px-3 py-2 text-sm" role="status">
+          <p className="min-w-0 flex-1 basis-64">
+            <b>Este produto está inativo.</b> Não aparece no balcão, no garçom, no cardápio digital, no QR da mesa, no atendente nem no
+            totem; as vendas dele continuam nos relatórios. É assim que o &quot;Juntar ao original&quot; deixa a cópia. Para vender de
+            novo, reative.
+          </p>
+          {aoReativar && (
+            <Button type="button" size="sm" variant="outline" onClick={aoReativar} disabled={reativando}>
+              {reativando ? 'Reativando…' : 'Reativar'}
+            </Button>
+          )}
+        </div>
+      )}
       <div className="grid gap-4 lg:grid-cols-[minmax(0,240px)_1fr]">
         {/* ---------- Coluna esquerda: foto + status ---------- */}
         <div className="space-y-3">
@@ -186,6 +222,28 @@ export function ProdutoForm({
               <div className="space-y-1">
                 <Label htmlFor="produto-codigo" className="text-xs">Código / SKU (PDV)</Label>
                 <Input id="produto-codigo" value={f.codigo} onChange={(e) => set({ codigo: e.target.value })} placeholder="p/ integrações" />
+              </div>
+              {/* "Também aparece em" (mig 610): o MESMO produto, com o mesmo código PDV, em outras categorias além da principal. */}
+              <div className="space-y-2 sm:col-span-2">
+                <TambemApareceEm
+                  key={editId ?? 'novo'}
+                  categorias={categorias}
+                  principal={f.categoriaId || null}
+                  principalSalva={principalSalva}
+                  valor={Array.isArray(f.categoriasExtras) ? f.categoriasExtras : []}
+                  aoMudar={aoMudarExtras}
+                  catLabel={catLabel}
+                  aoCriarCategoria={aoCriarCategoria}
+                />
+                {conflitoExtras && (
+                  <AvisoCategoriasAlteradas
+                    atual={conflitoExtras}
+                    categorias={categorias}
+                    catLabel={catLabel}
+                    aoUsar={() => aoUsarExtrasSalvas?.()}
+                  />
+                )}
+                {dicaDuplicar && <DicaDoDuplicar />}
               </div>
               <div className="space-y-1 sm:col-span-2">
                 <Label htmlFor="produto-descricao" className="text-xs">Descrição</Label>

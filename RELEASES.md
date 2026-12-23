@@ -156,6 +156,24 @@
   a localização em tempo real não chega; (3) com o servidor da loja com sinal, um aplicativo fechado pela plataforma (a 99)
   não fecha mais o WhatsApp — a pausa do Regem, o horário e o servidor sem sinal continuam fechando; (4) quem quer pedir e
   travou entra na fila como Urgente, e como Muito urgente com a entrega fechando em até 30 min (ERR-1873). Sem `.exe`.
+- **O mesmo produto em várias categorias, com um código PDV só — "Também aparece em" (22/12; mig 610, que sincroniza com o
+  servidor da loja) — depois do `.exe` 1.30.22; PEDE `.zip` E `.exe`.** Na nuvem vale com o deploy do merge (a mig 610 aplicada
+  antes). No servidor da loja: o `.zip` leva a leitura (o PDV, o garçom e o cardápio pelo servidor mostram o produto em cada
+  categoria) e a migration; o `.exe` leva o `sync-daemon` com a tabela nova no envio (`PUSH_TABLES`) — sem ele, o "Também
+  aparece em" mexido NO servidor da loja não sobe à nuvem (o feito na nuvem desce pelo `.zip`, que traz o `sync-config`). A tabela
+  vem desde o zero (`TABELAS_DESDE_ZERO`), então a loja recebe as ligações que já existiam na nuvem na primeira consulta depois
+  do `.zip`. **O "Juntar a cópia ao original" fica recusado na nuvem enquanto o servidor da loja estiver abaixo da 1.30.23**
+  (`VERSAO_MINIMA_CATEGORIAS_EXTRAS`; 409 `SERVIDOR_DA_LOJA_ATRASADO` com o nome do servidor e a frase "ponha a categoria no
+  'Também aparece em' do original à mão"): o servidor antigo não conhece a tabela nova e a cópia inativada sumiria do balcão
+  sem o original aparecer na categoria dela. Por isso o corte da 1.30.23 tem de levar ESTE PR. O "Juntar" inativa a cópia
+  (`ativo = false`, os dois canais desligados), liga no original o canal em que só a cópia vendia, passa ao original a
+  encomenda recorrente de cliente que levava a cópia (a recorrência anda o `updated_at` e desce ao servidor da loja como
+  sempre — a rotina que gera o pedido roda só na nuvem), e o PDF do cardápio e o cardápio em imagem passam a pôr o produto em
+  cada categoria dele. **No servidor da loja o "Juntar" é sempre recusado** (409
+  `JUNTAR_SO_NA_NUVEM`, "é feito pelo Regem na internet (app.dmsregem.com)"): só a nuvem confere os servidores de todas as lojas
+  e os usos que vivem só nela; o `.zip` leva a recusa (o servidor antigo nem tem a rota). O "Reativar" da cópia inativa é a rota
+  própria `POST /produtos/:id/reativar` (auditada) — no servidor da loja, com o `.zip`.
+
 - **Totem: o combo pago não é mais recusado por valor, e a via da cozinha diz MESA ou VIAGEM em letra grande (21/12; sem
   migration) — depois do `.exe` 1.30.22; a venda vale na nuvem com o deploy do merge; o PAPEL só muda na loja com o próximo
   `.zip` (a via nasce no servidor da loja).** (1) A batata e a bebida do combo têm o mesmo código do produto avulso: a venda do

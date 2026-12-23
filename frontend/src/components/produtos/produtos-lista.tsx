@@ -27,9 +27,12 @@ export function ProdutosLista({
   onPrecoEPausa,
   onCopiarLink,
   codigos,
+  soNaCategoria,
 }: {
   produtos: any[] | null;
   categorias: any[];
+  /** A categoria escolhida na barra lateral: só o grupo dela (com os produtos que também aparecem nela — mig 610). */
+  soNaCategoria?: string;
   onEditar: (id: string) => void;
   onRemover: (id: string, nome: string) => void;
   onReativar?: (p: any, ativo: boolean) => void;
@@ -68,12 +71,23 @@ export function ProdutosLista({
   const idsConhecidos = new Set(ordenadas.map((c) => c.id));
   const grupoDoProduto = (p: any) =>
     p.categoriaId && idsConhecidos.has(p.categoriaId) ? p.categoriaId : SEM_CAT;
+  // "Também aparece em" (mig 610): o produto entra também no grupo de cada categoria extra que esta tela conhece, com a marca
+  // "também aqui · principal: X"; no grupo da principal, "também em Y". É o mesmo produto: editar numa linha muda nas duas.
+  const nomeDaCategoria = new Map(ordenadas.map((c) => [c.id, c.nome as string]));
+  const extrasDe = (p: any): string[] =>
+    (Array.isArray(p.categoriasExtras) ? p.categoriasExtras : []).filter((c: string) => c !== p.categoriaId && idsConhecidos.has(c));
   const grupos = ordem
     .map((c) => ({
       cat: c,
-      itens: produtos.filter((p) => grupoDoProduto(p) === c.id),
+      itens: produtos.filter((p) => grupoDoProduto(p) === c.id || (c.id !== SEM_CAT && extrasDe(p).includes(c.id))),
     }))
-    .filter((g) => g.itens.length > 0);
+    .filter((g) => g.itens.length > 0 && (!soNaCategoria || g.cat.id === soNaCategoria));
+  const marcaDe = (p: any, grupo: string): { texto: string; tambemAqui: boolean } | null => {
+    const extras = extrasDe(p);
+    if (!extras.length) return null;
+    if (grupo !== grupoDoProduto(p)) return { texto: `também aqui · principal: ${nomeDaCategoria.get(p.categoriaId) ?? '—'}`, tambemAqui: true };
+    return { texto: `também em ${extras.map((c) => nomeDaCategoria.get(c)).join(', ')}`, tambemAqui: false };
+  };
 
   return (
     <div className="space-y-6">
@@ -92,6 +106,7 @@ export function ProdutosLista({
                 key={p.id}
                 p={p}
                 primeiro={i === 0}
+                marca={marcaDe(p, cat.id)}
                 onEditar={onEditar}
                 onRemover={onRemover}
                 onReativar={onReativar}
@@ -118,9 +133,12 @@ function ProdutoRow({
   onPrecoEPausa,
   onCopiarLink,
   codigos,
+  marca,
 }: {
   p: any;
   primeiro: boolean;
+  /** "também em Sobremesas" (na principal) ou "também aqui · principal: Bebidas" (na extra) — mig 610. */
+  marca?: { texto: string; tambemAqui: boolean } | null;
   onEditar: (id: string) => void;
   onRemover: (id: string, nome: string) => void;
   onReativar?: (p: any, ativo: boolean) => void;
@@ -159,13 +177,20 @@ function ProdutoRow({
         )}
         <div className="mt-0.5 flex flex-wrap items-center gap-1.5">
           {p.codigo && !comCodigo && <span className="font-mono text-[11px] text-muted-foreground">#{p.codigo}</span>}
+          {marca && (
+            <span className="rounded bg-info/10 px-1.5 py-0.5 text-[10px] font-medium text-foreground">{marca.texto}</span>
+          )}
           {p.tipo !== 'simples' && (
             <span className="rounded bg-info/10 px-1.5 py-0.5 text-[10px] font-medium text-info">{p.tipo}</span>
           )}
           {!p.fichaId && !p.itemId && p.controlaEstoque && (
             <span className="rounded bg-warn/10 px-1.5 py-0.5 text-[10px] font-medium text-warn">sem ficha</span>
           )}
-          {off && (
+          {p.ativo === false && (
+            // A cópia que o "Juntar ao original" inativou (mig 610): fora de toda venda; o editar mostra o "Reativar".
+            <span className="rounded bg-secondary px-1.5 py-0.5 text-[10px] font-bold text-foreground">inativo</span>
+          )}
+          {off && p.ativo !== false && (
             <span className="rounded bg-secondary px-1.5 py-0.5 text-[10px] font-medium text-foreground">pausado no Regem</span>
           )}
           {esgotado && (

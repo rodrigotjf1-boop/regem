@@ -540,6 +540,31 @@ try {
     assert.ok(secoes > 4000, `os cardápios sorteados têm seções (${secoes})`);
   });
 
+  // "Também aparece em" (mig 610): o MESMO produto na seção de cada categoria extra que o menu manda — sem repetir, sem "Outros"
+  // por extra desconhecida, e ainda uma leitura do `categoriaId` por produto.
+  await caso('mig 610: o produto com categoriasExtras aparece em cada seção dele, na ordem dos produtos, ainda numa passagem', () => {
+    const resumo = (secoes) => secoes.map((s) => `${s.id}=${s.itens.map((p) => p.id).join(',')}`);
+    const categorias = [{ id: 'bebidas', nome: 'Bebidas' }, { id: 'sobremesas', nome: 'Sobremesas' }, { id: 'lanches', nome: 'Lanches' }];
+    const produtos = [
+      { id: 'pudim', categoriaId: 'sobremesas' },
+      { id: 'shake', categoriaId: 'bebidas', categoriasExtras: ['sobremesas', 'sobremesas', 'bebidas', 'fantasma'] },
+      { id: 'suco', categoriaId: 'bebidas', categoriasExtras: [] },
+      { id: 'xburger', categoriaId: 'lanches', categoriasExtras: null },
+    ];
+    const secoes = secoesDaTela({ categorias }, produtos);
+    assert.deepEqual(resumo(secoes), ['bebidas=shake,suco', 'sobremesas=pudim,shake', 'lanches=xburger']);
+    assert.equal(secoes[0].itens[0], secoes[1].itens[1], 'o mesmo objeto nas duas seções (o carrinho é do produto)');
+    // A extra que é a única categoria do cardápio em que o produto está: a seção dela; a principal fora do cardápio = "Outros".
+    assert.deepEqual(resumo(secoesDaTela({ categorias }, [{ id: 'cafe', categoriaId: 'apagada', categoriasExtras: ['bebidas'] }])), [
+      '_outros=cafe',
+      'bebidas=cafe',
+    ]);
+    // Uma leitura do `categoriaId` por produto, com ou sem extras.
+    const { conta, embrulhados } = contarCategoriaId(cardapioGrande().produtos.map((p, i) => (i % 3 ? p : { ...p, categoriasExtras: ['c1', 'c2'] })));
+    secoesDaTela({ categorias: cardapioGrande().categorias }, embrulhados);
+    assert.equal(conta.leituras, 800);
+  });
+
   // ═══ DES-R1-39 — o painel de Atendimento só baixa quando a aba abre ═════════════════════════════════════════════════════
   // Sem build (o build e a medida do pacote ficam na integração): a árvore do TypeScript do fonte de `config-panel.tsx` e o
   // carregador e o "Carregando…" rodados de verdade, com o `import()` e o React falsos.

@@ -34,6 +34,8 @@ type Produto = {
   descricao?: Valor;
   precoVenda?: Valor;
   categoriaId?: Valor;
+  /** "Também aparece em" (mig 610): as outras categorias abertas em que o mesmo produto aparece. */
+  categoriasExtras?: Valor[] | null;
   imagemRef?: Valor;
   esgotado?: Valor;
   alergenos?: { gluten?: Valor; lactose?: Valor } | null;
@@ -221,7 +223,7 @@ function cardapio(m: CardapioPublico) {
     const nome = texto(c?.nome, 120);
     if (!nome || c?.id == null) continue;
     const itens = produtos
-      .filter((p) => p?.categoriaId === c.id)
+      .filter((p) => p?.categoriaId === c.id || (Array.isArray(p?.categoriasExtras) && p.categoriasExtras.includes(c.id)))
       .map(item)
       .filter((x): x is Record<string, unknown> => !!x)
       .slice(0, restam);

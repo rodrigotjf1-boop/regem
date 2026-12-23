@@ -7,7 +7,11 @@
 //  • A TV: "À venda na TV" → "Esgotado na TV" grava o canal `regemboard`, sem publicar no totem.
 //  • "Pausar em todos" leva o totem e a TV, e o "Desfazer" volta só o que o clique mudou.
 //  • A leitura do totem e da TV que falha diz que não leu (sem as colunas); desligados, a frase de quem liga.
+//  • "Também aparece em" (mig 610): o produto da categoria de nome comprido também em Lanches leva a marca "também
+//    aqui · principal: …" na linha de Lanches, e a marca quebra a linha em cada largura (revisão 8).
 import { responder, tokenFalso } from './comum.mjs';
+
+const CATEGORIA_COMPRIDA = 'Sobremesas geladas da casa com um nome bem comprido para conferir a quebra da marca';
 
 // O título da coluna, exato: sem o `exact`, o Playwright ignora maiúsculas e acha "totem (GoGeM)" dentro da faixa.
 const colunaDoTotem = (page) => page.getByText('Totem (GoGeM)', { exact: true });
@@ -21,6 +25,10 @@ const novosProdutos = () => [
   produto({ id: 'p1', nome: 'X-Bacon', codigo: '2051', precoVenda: '39.90', noIfood: true, precoIfood: '45.00', na99: true, preco99: '44.00' }),
   produto({ id: 'p2', nome: 'Batata rústica G', codigo: '3002', precoVenda: '24.90', pausadoEstoque: true }),
   produto({ id: 'p3', nome: 'Suco de laranja natural de 500 ml com um nome comprido para conferir a quebra', codigo: '', precoVenda: '12.00', categoriaId: 'c2' }),
+  // O mesmo produto em duas categorias: a principal (c3, de nome comprido) e "Também aparece em" Lanches.
+  produto({ id: 'p4', nome: 'Milk-shake', codigo: 'MS1', precoVenda: '18.00', categoriaId: 'c3', categoriasExtras: ['c1'] }),
+  // A cópia que o "Juntar ao original" inativou (mig 610), sem a marca de app nenhum: fica fora da lista (só a frase diz).
+  produto({ id: 'p5', nome: 'Milk-shake (cópia)', codigo: null, precoVenda: '18.00', categoriaId: 'c2', ativo: false, disponivelBalcao: false, disponivelCardapio: false }),
 ];
 
 const medir = (page) =>
@@ -86,7 +94,8 @@ export default async function roteiroCatalogoTotemTv({ nav, base, ok, foto, larg
       }
       if (p === '/integracoes/publicar/canais') return S.canaisFalha ? responder(route, { message: 'Serviço indisponível' }, 503) : responder(route, S.canais);
       if (p === '/produtos') return responder(route, S.produtos);
-      if (p === '/produtos/categorias') return responder(route, [{ id: 'c1', nome: 'Lanches', ordem: 0 }, { id: 'c2', nome: 'Bebidas', ordem: 1 }]);
+      if (p === '/produtos/categorias')
+        return responder(route, [{ id: 'c1', nome: 'Lanches', ordem: 0 }, { id: 'c2', nome: 'Bebidas', ordem: 1 }, { id: 'c3', nome: CATEGORIA_COMPRIDA, ordem: 2 }]);
       if (p === '/produtos/ifood-pelo-orzuni' || p === '/produtos/precos-na-99') return responder(route, { ligado: true });
       if (p === '/catalogo/conferencia/ligada') return responder(route, { ligada: false });
       if (p.startsWith('/catalogo/conferencia')) return responder(route, { message: 'sem conferência' }, 404);
@@ -113,6 +122,15 @@ export default async function roteiroCatalogoTotemTv({ nav, base, ok, foto, larg
     ok((await page.getByRole('button', { name: 'Esgotado na TV: X-Bacon' }).innerText()).includes('À venda na TV'), `${w}: o chip da TV diz "À venda na TV"`);
     ok(t.includes('nas TVs em que ele aparece'), `${w}: a nota da TV`);
     ok((await page.getByRole('button', { name: 'Pausado no totem: Batata rústica G' }).count()) === 0, `${w}: o esgotado não tem o chip do totem`);
+    // "Também aparece em": a marca com a principal de nome comprido, uma vez (só na linha de Lanches), visível.
+    const marca = page.getByText(`também aqui · principal: ${CATEGORIA_COMPRIDA}`, { exact: true });
+    ok((await marca.count()) === 1 && (await marca.isVisible()), `${w}: a marca "também aqui" do Milk-shake em Lanches (${await marca.count()})`);
+    ok((await page.getByRole('button', { name: 'Pausar em todos: Milk-shake' }).count()) === 2, `${w}: o Milk-shake nas duas categorias dele`);
+    // A cópia inativa: nenhuma linha, nenhum "No ar" nem "Pausar em todos"; a contagem é só do que vende e a frase diz onde ela está.
+    ok((await page.getByRole('button', { name: /Milk-shake \(cópia\)/ }).count()) === 0, `${w}: a cópia inativa não tem ação de canal`);
+    ok(!t.includes('Milk-shake (cópia)'), `${w}: a cópia inativa fora da lista`);
+    ok(t.includes('1 produto inativo não aparece aqui: ele não está no balcão, no cardápio digital, no iFood nem na 99. Está em Cadastros › Cardápio, com o "Reativar".'), `${w}: a frase dos inativos`);
+    ok((await page.getByRole('button', { name: 'Produtos · 4' }).count()) === 1, `${w}: a contagem só do que vende`);
     const m = await medir(page);
     ok(!m.length, `${w}: com as cinco colunas de canal, nada fora (${m.join('; ')})`);
     if ([320, 375, 768, 1024, 1440, 1920].includes(w)) await page.screenshot({ path: foto(`${w}.png`), fullPage: true });
@@ -121,7 +139,8 @@ export default async function roteiroCatalogoTotemTv({ nav, base, ok, foto, larg
       const cartoes = page.locator('main li').filter({ has: page.getByRole('button', { name: /^Pausar em todos:/ }) });
       const n = await cartoes.count();
       // Em 768 a lista pode já ser a tabela (decide o espaço da peça); no celular, sempre cartão.
-      if (n || w < 700) ok(n === 3, `${w}: os três produtos em cartão (${n})`);
+      // Os quatro produtos, o Milk-shake nas duas categorias dele: cinco cartões.
+      if (n || w < 700) ok(n === 5, `${w}: os quatro produtos em cartão, o Milk-shake nas duas categorias (${n})`);
       for (let i = 0; i < n; i++) {
         await cartoes.nth(i).scrollIntoViewIfNeeded();
         await cartoes.nth(i).screenshot({ path: foto(`${w}-cartao-${i + 1}.png`) });

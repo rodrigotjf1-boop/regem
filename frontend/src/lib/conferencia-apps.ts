@@ -213,7 +213,18 @@ export type ProdutoParaLigar = {
   categoriaNome?: string | null;
   noIfood?: boolean;
   na99?: boolean;
+  /** `false` = inativo (a cópia que o "Juntar ao original" inativou): o "Ligar" o mostra marcado, sem poder escolher (mig 610). */
+  ativo?: boolean | null;
 };
+
+/**
+ * O produto que o "Ligar a um produto" deixa escolher: só o ATIVO — a mesma regra do servidor (`ligar` recusa com
+ * `PRODUTO_INATIVO`, como o "Marcar pelo código": `coalesce(ativo, true)` — V74). O que não veio é ativo.
+ */
+export const podeLigar = (p: Pick<ProdutoParaLigar, 'ativo'>): boolean => p.ativo !== false;
+
+/** A marca do produto inativo na lista do "Ligar" (a frase do servidor, sem o nome). */
+export const MARCA_DO_INATIVO_NO_LIGAR = 'inativo — ative em Cadastros › Cardápio ("Reativar") para ligar';
 
 /**
  * O que "Ligar a um produto" / "Corrigir o código" COPIA do item do app: o código, o preço (só quando o app tem UM) e a pausa.

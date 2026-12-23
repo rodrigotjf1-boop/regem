@@ -1,5 +1,5 @@
 import { ApiPropertyOptional, PartialType } from '@nestjs/swagger';
-import { IsISO8601, IsOptional } from 'class-validator';
+import { ArrayMaxSize, IsArray, IsISO8601, IsOptional, IsUUID } from 'class-validator';
 import { CreateProdutoDto } from './create-produto.dto';
 
 /**
@@ -18,4 +18,19 @@ export class UpdateProdutoDto extends PartialType(CreateProdutoDto) {
   @IsOptional()
   @IsISO8601()
   versao?: string;
+
+  /**
+   * O "Também aparece em" que a tela LEU (mig 610). Vale com `categoriasExtras`: se outra pessoa mudou a lista depois da
+   * leitura, a edição volta 409 com a lista de agora em vez de gravar por cima (V171). Ausente: grava a lista mandada.
+   */
+  @ApiPropertyOptional({ description: '"Também aparece em" lido pela tela (conferência ao trocar a lista)', type: [String] })
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(100)
+  @IsUUID('loose', { each: true })
+  categoriasExtrasAntes?: string[];
+
+  // Sem `ativo` de propósito (mig 610): inativar é só pelo "Juntar a cópia ao original" (que confere onde o produto é usado) e
+  // reativar é a ação própria e auditada `POST /produtos/:id/reativar`. O `ativo` que chegar aqui é descartado pelo
+  // `whitelist` da porta (o PATCH não inativa um produto calado).
 }

@@ -214,20 +214,28 @@ export function buscarNoCardapio(menu: any, busca: string, limite = 15) {
   const produtos: any[] = Array.isArray(menu?.produtos) ? menu.produtos : [];
   const cats = new Map<string, string>((Array.isArray(menu?.categorias) ? menu.categorias : []).map((c: any) => [c.id, c.nome]));
   const q = normalizar(busca);
+  // "Também aparece em" (mig 610): o produto aparece em cada categoria do menu — a principal e as extras abertas.
+  const categoriasDe = (p: any): string[] => [p.categoriaId, ...(Array.isArray(p.categoriasExtras) ? p.categoriasExtras : [])];
   if (!q) {
     const porCategoria = new Map<string, any[]>();
     for (const p of produtos) {
-      const nome = cats.get(p.categoriaId) ?? 'Outros';
-      const lista = porCategoria.get(nome) ?? [];
-      if (lista.length < 8) lista.push({ nome: p.nome, preco: reais(p.precoVenda), esgotado: !!p.esgotado });
-      porCategoria.set(nome, lista);
+      for (const c of categoriasDe(p)) {
+        const nome = cats.get(c) ?? 'Outros';
+        const lista = porCategoria.get(nome) ?? [];
+        if (lista.length < 8 && !lista.some((x) => x.id === p.id)) lista.push({ id: p.id, nome: p.nome, preco: reais(p.precoVenda), esgotado: !!p.esgotado });
+        porCategoria.set(nome, lista);
+      }
     }
-    return { busca: '', total: produtos.length, categorias: [...porCategoria].map(([nome, itens]) => ({ nome, itens })) };
+    return {
+      busca: '',
+      total: produtos.length,
+      categorias: [...porCategoria].map(([nome, itens]) => ({ nome, itens: itens.map(({ id: _id, ...item }) => item) })),
+    };
   }
   const palavras = q.split(' ').filter((w) => w.length > 1);
   const pontos = (p: any) => {
     const nome = normalizar(p.nome);
-    const cat = normalizar(cats.get(p.categoriaId));
+    const cat = normalizar(categoriasDe(p).map((c) => cats.get(c) ?? '').join(' '));
     const desc = normalizar(p.descricao);
     let s = 0;
     if (nome === q) s += 100;

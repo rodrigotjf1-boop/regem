@@ -1569,6 +1569,26 @@ export const produtoSugestao = pgTable('produto_sugestao', {
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
 });
 
+// "Também aparece em" (mig 610): as OUTRAS categorias em que o produto aparece — a principal continua em
+// `produto.categoria_id`. O mesmo produto (código, preço, estoque, pausa); id pela chave (`idCategoriaExtra`), sincroniza nos
+// dois sentidos, tirar = `deletedAt`. Regras em `modules/produto/categorias-extras.ts`.
+export const produtoCategoriaExtra = pgTable('produto_categoria_extra', {
+  id: uuid('id').primaryKey(),
+  tenantId: uuid('tenant_id')
+    .notNull()
+    .references(() => empresa.id, { onDelete: 'cascade' }),
+  produtoId: uuid('produto_id')
+    .notNull()
+    .references(() => produto.id, { onDelete: 'cascade' }),
+  categoriaId: uuid('categoria_id')
+    .notNull()
+    .references(() => categoriaProduto.id, { onDelete: 'cascade' }),
+  ordem: integer('ordem').notNull().default(0),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+  deletedAt: timestamp('deleted_at', { withTimezone: true }),
+});
+
 export const produtoVariacao = pgTable('produto_variacao', {
   id: uuid('id').primaryKey().defaultRandom(),
   tenantId: uuid('tenant_id')

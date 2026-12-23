@@ -35,6 +35,7 @@ export const vazio = () => ({
   nome: '',
   descricao: '',
   categoriaId: '',
+  categoriasExtras: [] as string[], // "Também aparece em" (mig 610): as categorias além da principal
   fichaId: '',
   itemId: '',
   itemUnidade: '', // unidade em que cada venda baixa o item do estoque ('' = a do estoque)

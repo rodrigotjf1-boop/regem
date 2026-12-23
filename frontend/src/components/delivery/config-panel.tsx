@@ -40,6 +40,7 @@ import { GavetaBannerIa } from '@/components/delivery/gaveta-banner-ia';
 import { comImagem, idsDosBanners, planoDoSalvarDosBanners, type PlanoDosBanners } from '@/components/delivery/banners-salvar';
 import { ListasPorSecao, podeGravarLista, type EstadoDaLista, type ListaDaSecao } from '@/lib/leituras-por-secao';
 import { soAMaisNova } from '@/lib/leitura-mais-nova';
+import { categoriasDosBanners } from '@/lib/produto-varias-categorias';
 import { AjustesDoTempo } from '@/components/delivery/tempo/ajustes-do-tempo';
 
 // O painel de Atendimento só baixa quando a aba abre (DES-R1-39, auditoria de Desempenho, rodada 2): antes vinha no pacote da
@@ -2532,6 +2533,7 @@ function Banners({
   const [lista, setLista] = useState<any[]>(banners);
   const [seg, setSeg] = useState<number>(intervalo);
   const [prods, setProds] = useState<any[]>([]);
+  const [catsDoCadastro, setCatsDoCadastro] = useState<{ id: string; nome: string }[]>([]);
   // "Ao tocar, abre…" de qual banner está aberto em gaveta (B3).
   const [destinoDe, setDestinoDe] = useState<number | null>(null);
   const [criandoComIa, setCriandoComIa] = useState(false);
@@ -2539,11 +2541,11 @@ function Banners({
   useEffect(() => { setSeg(intervalo); }, [intervalo]);
   useEffect(() => {
     api.produtos().then((p: any) => setProds(Array.isArray(p) ? p : [])).catch(() => {});
+    api.produtoCategorias().then((c: any) => setCatsDoCadastro(Array.isArray(c) ? c : [])).catch(() => {});
   }, []);
-  // Categorias derivadas dos produtos (id → nome), sem endpoint extra.
-  const cats = Array.from(
-    new Map(prods.filter((p) => p.categoriaId).map((p) => [p.categoriaId, p.categoriaNome ?? p.categoriaId])).entries(),
-  ).map(([id, nome]) => ({ id, nome }));
+  // As categorias com produto — pela principal OU pelo "Também aparece em" (mig 610): a que só tem produto pela lista também
+  // existe no cardápio e pode ser o destino do banner.
+  const cats = categoriasDosBanners(prods, catsDoCadastro);
 
   function up(i: number, patch: any) { setLista((l) => l.map((x, j) => (j === i ? { ...x, ...patch } : x))); }
   function rem(i: number) { setLista((l) => l.filter((_, j) => j !== i)); }

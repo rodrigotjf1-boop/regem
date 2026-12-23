@@ -233,7 +233,9 @@ export function procurarNoCardapio(menu: any, busca: string, dados: DadosDaBusca
   for (const p of produtos) {
     nomeW.set(p.id, palavrasDe(p.nome));
     numW.set(p.id, numerosDoNome(p.nome));
-    catW.set(p.id, palavrasDe(cats.get(p.categoriaId)));
+    // "Também aparece em" (mig 610): as palavras de todas as categorias em que o produto aparece.
+    const extras: string[] = Array.isArray(p.categoriasExtras) ? p.categoriasExtras : [];
+    catW.set(p.id, palavrasDe([p.categoriaId, ...extras].map((c) => cats.get(c) ?? '').join(' ')));
     const ficha = dados.ingredientes.get(p.id);
     // Combo: os ingredientes dos produtos que ele leva (o trio leva o bacon do X-Bacon).
     const doCombo = (dados.componentes.get(p.id) ?? []).flatMap((id) => [...(dados.ingredientes.get(id) ?? [])]);

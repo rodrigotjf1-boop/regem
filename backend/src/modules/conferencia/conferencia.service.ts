@@ -24,6 +24,7 @@ import { Food99Service, type IntegFood99 } from '../integracoes/food99/food99.se
 import {
   CANAIS_CONFERIDOS,
   VEZ_DE_LER_VENCE_MIN,
+  chavesDaMesmaLinha,
   comparar,
   ehCanalConferido,
   ehTipoConferido,
@@ -564,14 +565,48 @@ export class ConferenciaService {
     if (!ehCanalConferido(dto?.canal)) throw new BadRequestException('Escolha o app: iFood ou 99.');
     if (!ehTipoConferido(dto?.tipo)) throw new BadRequestException('Diga se é item ou opção.');
     const chave = this.chaveDoPedido(dto?.chave);
+    const canal: CanalConferido = dto.canal;
+    const tipo: TipoConferido = dto.tipo;
     const loja = await this.loja(tenantId, unidade);
+    // Mig 610, revisões 2 e 3: a linha juntada (o mesmo item em duas categorias do app) pode estar escondida por mais de um
+    // "Ignorar" de antes — um por categoria, de quando cada aparição era uma linha. O "Desfazer" tira TODOS os que escondem a
+    // mesma linha, achados pela identidade dela (código + nome — `chavesDaMesmaLinha`), nunca pela chave que a tela mostrou: essa
+    // muda com a ordem das categorias do app, e outra leitura pode ter entrado entre a tela e o clique.
+    const mesmaLinha = async () => {
+      const guardada = await this.leituraGuardada(tenantId, loja.id, canal);
+      if (!guardada?.lido_em) return { guardada: null, mesma: (k: string) => k === chave };
+      const doApp = (v: any): DoApp[] => (Array.isArray(v) ? (v as DoApp[]) : []);
+      return { guardada, mesma: chavesDaMesmaLinha(tipo, doApp(tipo === 'item' ? guardada.itens : guardada.opcoes), chave) };
+    };
+    const { mesma } = await mesmaLinha();
+    const gravadas = await this.rows(sql`
+      select chave from conferencia_app_ignorado
+       where tenant_id = ${tenantId} and unidade_id = ${loja.id} and canal = ${canal} and tipo = ${tipo}`);
+    const chaves = [...new Set([chave, ...gravadas.map((g: any) => String(g.chave)).filter(mesma)])];
     const feito = await this.rows(sql`
       delete from conferencia_app_ignorado
-       where tenant_id = ${tenantId} and unidade_id = ${loja.id} and canal = ${dto.canal} and tipo = ${dto.tipo} and chave = ${chave}
-      returning nome`);
-    if (feito.length)
-      await this.auditar(tenantId, loja, ator, 'conferencia_desfez_ignorar', { canal: dto.canal, tipo: dto.tipo, chave, nome: feito[0].nome ?? null });
-    return { ok: true, ignorada: false };
+       where tenant_id = ${tenantId} and unidade_id = ${loja.id} and canal = ${canal} and tipo = ${tipo}
+         and chave in (${sql.join(chaves.map((c) => sql`${c}`), sql`, `)})
+      returning chave, nome`);
+    if (feito.length) {
+      const principal = feito.find((f: any) => f.chave === chave) ?? feito[0];
+      await this.auditar(tenantId, loja, ator, 'conferencia_desfez_ignorar', {
+        canal,
+        tipo,
+        chave,
+        nome: principal.nome ?? null,
+        ...(feito.length > 1 ? { chaves: feito.map((f: any) => String(f.chave)) } : {}),
+      });
+    }
+    // A resposta sai de uma RELEITURA depois de apagar (com a leitura guardada de agora): a linha que ainda está escondida (um
+    // "Ignorar" gravado no meio, por outra tela) volta `ignorada: true` — a tela nunca diz "volta às contagens" sem ser verdade.
+    const depois = await mesmaLinha();
+    if (!depois.guardada) return { ok: true, ignorada: false };
+    const l = await this.linhas(tenantId, loja.id, canal, depois.guardada);
+    const ignorada = (tipo === 'item' ? l.itens : l.opcoes).some(
+      (x) => x.situacao === 'ignorada' && [x.chave, ...(x.outrasChavesDoIgnorar ?? [])].some(depois.mesma),
+    );
+    return { ok: true, ignorada };
   }
 
   /**
@@ -773,7 +808,7 @@ export class ConferenciaService {
       antes = await this.db.transaction(async (tx: any) => {
         await tx.execute(sql`select set_config('regem.ligando_ao_app', ${canal}, true)`);
         const r: any = await tx.execute(sql`
-          select id, nome, codigo, ${coluna}::text as preco, ${marca} as marcado,
+          select id, nome, codigo, coalesce(ativo, true) as ativo, ${coluna}::text as preco, ${marca} as marcado,
                  jsonb_exists(coalesce(canais_pausados, '[]'::jsonb), ${canal}) as pausado
             from produto
            where id = ${produtoId} and tenant_id = ${tenantId} and deleted_at is null
@@ -781,6 +816,16 @@ export class ConferenciaService {
            for update`);
         const p = (r.rows ?? r)[0];
         if (!p) throw new NotFoundException('Produto não encontrado nesta loja.');
+        // Mig 610, revisão 3: o produto INATIVO (a cópia que o "Juntar ao original" inativou) não se liga ao app — a mesma regra
+        // e a mesma frase do "Marcar pelo código" (`coalesce(ativo, true)` — V74). Ligado, ele voltaria a vender no app pelo
+        // código (o aceite do pedido e o envio ao app não olham o `ativo`) e a venda se dividiria de novo, sem a pausa do app
+        // na Gestão do catálogo, que não mostra o inativo.
+        if (p.ativo !== true)
+          throw new ConflictException({
+            statusCode: 409,
+            code: 'PRODUTO_INATIVO',
+            message: `"${p.nome}" ficou inativo no Regem: ative o produto antes de ligar (Cadastros › Cardápio, "Reativar").`,
+          });
         await tx.execute(sql`
           update produto
              set codigo = ${l.pdv},

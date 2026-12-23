@@ -1,5 +1,7 @@
 import { Type } from 'class-transformer';
 import {
+  ArrayMaxSize,
+  ArrayUnique,
   IsArray,
   IsBoolean,
   IsIn,
@@ -17,6 +19,7 @@ import {
   ValidateNested,
 } from 'class-validator';
 import { CCLASSTRIB_ACEITOS } from '../../fiscal/ibscbs-classificacao';
+import { FRASE_CATEGORIAS_EXTRAS_DEMAIS, MAX_CATEGORIAS_EXTRAS } from '../categorias-extras';
 
 /** O maior preço que a tela aceita (o mesmo teto do preço no iFood e da promoção). */
 const PRECO_MAXIMO = 999_999.99;
@@ -229,4 +232,13 @@ export class CreateProdutoDto {
   @IsArray()
   @IsUUID('loose', { each: true })
   sugestoes?: string[];
+
+  // "Também aparece em" (mig 610): as OUTRAS categorias em que o mesmo produto aparece — a principal é `categoriaId` e não
+  // entra aqui. Ausente = não mexe; lista vazia = nenhuma. O serviço confere o resto (`categorias-extras.ts`).
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(MAX_CATEGORIAS_EXTRAS, { message: FRASE_CATEGORIAS_EXTRAS_DEMAIS })
+  @ArrayUnique({ message: 'A mesma categoria apareceu duas vezes em "Também aparece em".' })
+  @IsUUID('loose', { each: true, message: '"Também aparece em" tem um item que não é uma categoria.' })
+  categoriasExtras?: string[];
 }
