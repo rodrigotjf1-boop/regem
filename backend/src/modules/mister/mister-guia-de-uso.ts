@@ -1166,7 +1166,8 @@ export const GUIA_DE_USO: SecaoDoGuia[] = [
     titulo: 'Entregar e cobrar um pedido de retirada ou encomenda no balcão',
     caminho: ['PDV · Balcão', 'Retirada / Encomendas'],
     rota: '/pdv/retirada',
-    perm: 'pedidos',
+    // A mesma das rotas do servidor e do item do menu (ERR-1884, 22/12/2026 — antes `pedidos`).
+    perm: 'delivery',
     palavras: ['retirada', 'retirar na loja', 'cliente veio buscar', 'entregar no balcão', 'cobrar retirada', 'avisar pronto', 'cheguei', 'clientes esperando', 'totem'],
     passos: [
       'Os pedidos ficam em colunas pela origem ("Cardápio Regem", "Marketplaces"…). Pedido novo: clique em "Aceitar".',
