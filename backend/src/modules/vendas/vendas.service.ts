@@ -3818,6 +3818,8 @@ export class VendasService {
 
   // O terminal do caixa que RECEBEU a venda (achado 5 da revisão de 22/12/2026): o da sessão do 1º lançamento de entrada da
   // comanda (o pagamento), na ordem em que entraram. Sem lançamento numa sessão com terminal: null (quem chama decide).
+  // A entrada ESTORNADA não conta: o estorno é uma linha nova de saída que aponta o original em `estorno_de` (o original fica
+  // com `estorno_de` vazio) — a mesma régua do `FORA_DE_PAR_DE_ESTORNO` do financeiro.
   private async terminalDoCaixaQueRecebeu(tenantId: string, comandaId: string): Promise<string | null> {
     const r: any = await this.db.execute(sql`
       select s.terminal_id
@@ -3825,6 +3827,7 @@ export class VendasService {
         join caixa_sessao s on s.id = l.sessao_id and s.tenant_id = l.tenant_id
        where l.tenant_id = ${tenantId} and l.comanda_id = ${comandaId}
          and l.tipo = 'entrada' and l.estorno_de is null and s.terminal_id is not null
+         and not exists (select 1 from lancamento_caixa e where e.tenant_id = l.tenant_id and e.estorno_de = l.id)
        order by l.created_at, l.id
        limit 1`);
     const id = (r.rows ?? r)[0]?.terminal_id;

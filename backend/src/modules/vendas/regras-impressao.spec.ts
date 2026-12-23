@@ -737,9 +737,15 @@ descrever('onde cada documento sai (regras por documento)', () => {
     );
     await vendas.materializarImpressaoLocal(l.t, l.comanda);
     expect(await saiuNoCaixa(l.comanda)).toEqual(['Caixa delivery ×1']); // antes: 'Caixa Regem ×1' (o PDV1 do salão)
-    // O lançamento estornado não vale como "quem recebeu": sem outro, o caixa de quem abriu, como antes.
+    // O lançamento estornado não vale como "quem recebeu": sem outro, o caixa de quem abriu, como antes. O estorno é como o Regem
+    // grava (`estornarEntradasDaVenda`): uma linha NOVA de saída que aponta o original em `estorno_de` — o original continua com
+    // `estorno_de` vazio, então "sem estorno" é "nenhuma linha aponta para ele".
     await limpar(l);
-    await q(`update lancamento_caixa set estorno_de = $2 where id = $1`, [pago, randomUUID()]);
+    await q(
+      `insert into lancamento_caixa (tenant_id, unidade_id, tipo, valor, forma, sessao_id, comanda_id, categoria, estorno_de)
+       values ($1, $2, 'saida', 30, 'pix', $3, $4, 'estorno', $5)`,
+      [l.t, l.u, doDelivery, l.comanda, pago],
+    );
     await vendas.materializarImpressaoLocal(l.t, l.comanda);
     expect(await saiuNoCaixa(l.comanda)).toEqual(['Caixa Regem ×1']);
     // Sem lançamento nenhum (a mesa fechada no salão, o acerto do sub-PDV): o caixa de quem abriu, como antes.
