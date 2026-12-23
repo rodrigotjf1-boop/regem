@@ -196,6 +196,22 @@ parte('3) "Juntar a cópia ao original"', () => {
   assert.ok(/recorrenciasTrocadas: \(par\.efeito\.recorrenciasTrocadas \?\? \[\]\)\.map/.test(juntar), 'a tela manda as recorrências que o diálogo mostrou (V141)');
   assert.ok(juntar.includes('fraseDasRecorrencias(confirmar)'), 'o diálogo do "Juntar" mostra as recorrências');
 
+  // Os preços que mudam na categoria da cópia (mig 609): o do balcão e o do cardápio digital (em branco = o do balcão), cada um
+  // só quando difere em centavos (V74: a tela diz o que acontece — a cópia que custava R$ 27 no cardápio passa ao do original).
+  const preco = (precoVenda, precoCardapio = null) => ({ precoVenda, precoCardapio });
+  assert.deepEqual(L.precosQueMudam(preco('20'), preco('20.00')), [], 'o mesmo preço escrito de outro jeito não muda');
+  assert.deepEqual(L.precosQueMudam(preco('20', '27.00'), preco('20')), [{ onde: 'cardápio digital', copia: '27.00', original: '20' }], 'só o do cardápio muda');
+  assert.deepEqual(L.precosQueMudam(preco('18'), preco('20', '18.00')), [{ onde: 'balcão', copia: '18', original: '20' }], 'só o do balcão muda (o cardápio fica 18 nos dois)');
+  assert.deepEqual(
+    L.precosQueMudam(preco('18'), preco('20')),
+    [{ onde: 'balcão', copia: '18', original: '20' }, { onde: 'cardápio digital', copia: '18', original: '20' }],
+    'o do balcão muda e, com os dois cardápios em branco, o do cardápio junto',
+  );
+  assert.ok(
+    (juntar.match(/precosQueMudam\((par|confirmar)\.copia, (par|confirmar)\.original\)/g) ?? []).length >= 2 && !juntar.includes('precoIgual('),
+    'a coluna "Diferenças" e o diálogo do "Juntar" mostram os dois preços pela mesma regra',
+  );
+
   assert.deepEqual(L.canaisDaCopia(par), ['cardapio']);
   assert.equal(L.emLista(['A']), 'A');
   assert.equal(L.emLista(['A', 'B', 'C']), 'A, B e C');

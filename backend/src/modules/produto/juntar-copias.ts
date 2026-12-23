@@ -122,6 +122,8 @@ export interface ProdutoDoCadastro {
   categoriaId: string | null;
   categoriaNome: string | null;
   precoVenda: string | null;
+  /** O preço no cardápio digital (mig 609; null = vale o do balcão): a tela mostra se ele muda na categoria da cópia (V74). */
+  precoCardapio: string | null;
   fichaId: string | null;
   tipo: string | null;
   ativo: boolean;
@@ -576,7 +578,7 @@ export async function lerParesParaJuntar(db: Executor, tenantId: string): Promis
 async function lerParesETrocas(db: Executor, tenantId: string): Promise<{ pares: ParParaJuntar[]; trocas: Map<string, RecorrenciaATrocar[]> }> {
   const rp = await db.execute(sql`
       select p.id::text as id, p.nome, p.codigo, p.categoria_id::text as "categoriaId", c.nome as "categoriaNome",
-             p.preco_venda::text as "precoVenda", p.ficha_id::text as "fichaId", p.tipo, p.ativo,
+             p.preco_venda::text as "precoVenda", p.preco_cardapio::text as "precoCardapio", p.ficha_id::text as "fichaId", p.tipo, p.ativo,
              p.disponivel_balcao as "disponivelBalcao", p.disponivel_cardapio as "disponivelCardapio"
         from produto p
         left join categoria_produto c on c.id = p.categoria_id and c.tenant_id = p.tenant_id and c.deleted_at is null

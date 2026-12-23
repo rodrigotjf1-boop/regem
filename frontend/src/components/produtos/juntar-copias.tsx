@@ -13,6 +13,7 @@ import {
   depoisDaReleitura,
   emLista,
   fraseDasRecorrencias,
+  precosQueMudam,
   textoDoUso,
   type ParParaJuntar,
   type UsoDaCopia,
@@ -27,7 +28,6 @@ import {
 
 export type { ParParaJuntar };
 
-const precoIgual = (a: string | null, b: string | null) => Math.round(Number(a ?? 0) * 100) === Math.round(Number(b ?? 0) * 100);
 const comCodigo = (p: ParParaJuntar['original']) => `${p.nome}${p.codigo ? ` (${p.codigo})` : ''}`;
 
 function Diferencas({ par }: { par: ParParaJuntar }) {
@@ -38,8 +38,7 @@ function Diferencas({ par }: { par: ParParaJuntar }) {
       </Selo>
     );
   const difs: string[] = [];
-  if (!precoIgual(par.copia.precoVenda, par.original.precoVenda))
-    difs.push(`preço: ${brl(par.copia.precoVenda)} × ${brl(par.original.precoVenda)}`);
+  for (const m of precosQueMudam(par.copia, par.original)) difs.push(`preço no ${m.onde}: ${brl(m.copia)} × ${brl(m.original)}`);
   if ((par.copia.fichaId ?? null) !== (par.original.fichaId ?? null)) difs.push('ficha técnica diferente');
   for (const c of par.efeito.canaisLigadosNoOriginal) difs.push(`o original não vende no ${ROTULO_DO_CANAL[c]}`);
   if (!difs.length)
@@ -301,10 +300,14 @@ export function JuntarCopias({ versao, aoJuntar }: { versao: number; aoJuntar: (
             </li>
             {fraseDasRecorrencias(confirmar) && <li>{fraseDasRecorrencias(confirmar)}</li>}
           </ol>
-          {!precoIgual(confirmar.copia.precoVenda, confirmar.original.precoVenda) && (
+          {precosQueMudam(confirmar.copia, confirmar.original).length > 0 && (
             <p className="mt-3 rounded-lg border border-warn/40 bg-warn/10 px-3 py-2 text-sm">
-              Na categoria {confirmar.copia.categoriaNome ?? 'da cópia'} o preço passa a ser <b>{brl(confirmar.original.precoVenda)}</b>, o do
-              original (a cópia custava {brl(confirmar.copia.precoVenda)}).
+              Na categoria {confirmar.copia.categoriaNome ?? 'da cópia'} o preço passa a ser o do original:{' '}
+              {precosQueMudam(confirmar.copia, confirmar.original).map((m, i, todos) => (
+                <span key={m.onde}>
+                  <b>{brl(m.original)}</b> no {m.onde} (a cópia custava {brl(m.copia)}){i < todos.length - 1 ? '; ' : '.'}
+                </span>
+              ))}
             </p>
           )}
           <p className="mt-3 text-xs text-secondary-foreground">{comoDesfazer(confirmar)}</p>

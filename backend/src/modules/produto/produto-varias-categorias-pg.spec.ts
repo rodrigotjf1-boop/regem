@@ -147,6 +147,7 @@ describe('as cópias para juntar (VC-8) — a regra sem banco', () => {
     categoriaId: A,
     categoriaNome: 'Lanches',
     precoVenda: '30.00',
+    precoCardapio: null,
     fichaId: null,
     tipo: 'simples',
     ativo: true,
@@ -964,6 +965,18 @@ descrever('o mesmo produto em várias categorias — cadastro, cardápio, pedido
       expect(((await produtos.copiasParaJuntar(l.t)) as any).pares).toEqual([]);
     });
 
+    it('(preços, mig 609) o par traz o preço no cardápio digital dos dois — o diálogo mostra o que muda na categoria da cópia (V74)', async () => {
+      const l = await loja();
+      const original = await l.produtoNovo('X-Salada', l.lanches, 'XS', 20);
+      const copia = await l.produtoNovo('X-Salada (cópia)', l.promocoes, null, 20);
+      await q(`update produto set preco_cardapio = 27 where id = $1`, [copia]);
+      const par = await parDe(l, copia);
+      expect(par.original.id).toBe(original);
+      // O texto do banco (`preco_venda` sem escala, `preco_cardapio` com 2 casas — a tela compara em centavos e mostra em R$); o
+      // original sem preço no cardápio = null (vale o do balcão).
+      expect([par.copia.precoVenda, par.copia.precoCardapio, par.original.precoVenda, par.original.precoCardapio]).toEqual(['20', '27.00', '20', null]);
+    });
+
     it('(revisão 2) a cópia inativa some do cardápio digital e do PDF (nada de "Esgotado" repetido) e continua no cadastro', async () => {
       const l = await loja();
       const original = await l.produtoNovo('X-Burger', l.lanches, 'XB');
@@ -1384,6 +1397,12 @@ descrever('o mesmo produto em várias categorias — cadastro, cardápio, pedido
       // Dois itens: o 1º leva o "Cheddar" que o original não tem; o 2º, sem o ponto, já é recusado — a recorrência inteira também.
       const doisItens = [{ produtoId: copia, quantidade: 1, complementos: [aoPontoCopia, cheddarCopia] }, { produtoId: copia, quantidade: 1 }];
       const recDoisItens = await recorrenciaDe(l, doisItens);
+      // A rotina das 05:40 já recusa as duas HOJE, na cópia (a mesma conta — `resolverOpcoes`, a do cardápio): o item sem o ponto.
+      // O 1º item da de dois passa na cópia (o "Cheddar" existe nela) — é o 2º que a recusa.
+      await expect((cardapio as any).resolverOpcoes(l.t, copia, [])).rejects.toThrow('Escolha uma opção em "Ponto da carne".');
+      await expect((cardapio as any).resolverOpcoes(l.t, copia, [aoPontoCopia, cheddarCopia])).resolves.toMatchObject({
+        labels: expect.arrayContaining(['Ao ponto', 'Cheddar']),
+      });
       const par = await parDe(l, copia);
       expect(par.usos).toEqual([]);
       expect(par.efeito.recorrenciasTrocadas).toBeUndefined();

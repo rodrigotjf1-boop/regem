@@ -147,6 +147,8 @@ export type ParteDoPar = {
   categoriaId: string | null;
   categoriaNome: string | null;
   precoVenda: string | null;
+  /** O preço no cardápio digital (mig 609); null = vale o do balcão. */
+  precoCardapio: string | null;
   fichaId: string | null;
   categoriasExtras: string[];
   disponivelBalcao: boolean;
@@ -159,6 +161,26 @@ export type EfeitoDoJuntar = {
   recorrenciasTrocadas?: { id: string; nome: string }[];
 };
 export type ParParaJuntar = { copia: ParteDoPar; original: ParteDoPar; usos: UsoDaCopia[]; efeito: EfeitoDoJuntar };
+
+const centavosDe = (v: string | null) => Math.round(Number(v ?? 0) * 100);
+
+/**
+ * Os preços que mudam na categoria da cópia ao juntar: depois do "Juntar" quem pede ali leva o original e paga o preço DELE — no
+ * balcão e no cardápio digital (mig 609; o do cardápio em branco = o do balcão, a mesma regra do servidor, `sqlPrecoDoCardapio`).
+ * Cada um só quando difere em centavos. O diálogo e a coluna "Diferenças" mostram os dois (V74: a tela diz o que acontece).
+ */
+export function precosQueMudam(
+  copia: Pick<ParteDoPar, 'precoVenda' | 'precoCardapio'>,
+  original: Pick<ParteDoPar, 'precoVenda' | 'precoCardapio'>,
+): { onde: 'balcão' | 'cardápio digital'; copia: string | null; original: string | null }[] {
+  const noCardapio = (p: Pick<ParteDoPar, 'precoVenda' | 'precoCardapio'>) => p.precoCardapio ?? p.precoVenda;
+  const muda: { onde: 'balcão' | 'cardápio digital'; copia: string | null; original: string | null }[] = [];
+  if (centavosDe(copia.precoVenda) !== centavosDe(original.precoVenda))
+    muda.push({ onde: 'balcão', copia: copia.precoVenda, original: original.precoVenda });
+  if (centavosDe(noCardapio(copia)) !== centavosDe(noCardapio(original)))
+    muda.push({ onde: 'cardápio digital', copia: noCardapio(copia), original: noCardapio(original) });
+  return muda;
+}
 
 /** "A", "A e B", "A, B e C". */
 export function emLista(itens: readonly string[]): string {
