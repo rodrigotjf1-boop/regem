@@ -25,6 +25,8 @@ export type ProdutoDaGestao = {
   codigo?: string | null;
   categoriaId?: string | null;
   categoriaNome?: string | null;
+  /** "Também aparece em" (mig 610): as categorias além da principal. */
+  categoriasExtras?: string[] | null;
   imagemRef?: string | null;
   /** O preço no balcão (PDV, comanda e mesa, QR da mesa, totem). */
   precoVenda?: string | number | null;
@@ -379,6 +381,9 @@ export function analisarEdicao(
     patch.categoriaId = e.categoriaId;
     const nomeCat = ctx.categorias.find((c) => c.id === e.categoriaId)?.nome ?? 'outra';
     regem.push(`categoria ${p.categoriaNome ?? '(sem categoria)'} → ${nomeCat}`);
+    // mig 610: a categoria extra que vira a principal sai do "Também aparece em" (o servidor tira na mesma gravação).
+    if (Array.isArray(p.categoriasExtras) && p.categoriasExtras.includes(e.categoriaId))
+      regem.push(`${nomeCat} sai de "Também aparece em" (vira a principal)`);
   }
   const foto = e.imagemRef.trim();
   if (foto !== (p.imagemRef ?? '').trim()) {
@@ -541,17 +546,41 @@ export function analisarEdicao(
 /**
  * Os produtos agrupados por categoria, na ordem do cardápio (a `ordem` da categoria; depois o nome); "Sem categoria" por
  * último (produto sem categoria ou com uma que não existe mais). Dentro do grupo, por nome.
+ * "Também aparece em" (mig 610): o produto entra também em cada categoria extra que existe — o MESMO objeto, sem cópia (o
+ * preço e a pausa de uma linha são os das outras). Uma passada pelos produtos (não um `filter` por categoria).
  */
 export function agruparPorCategoria<T extends ProdutoDaGestao>(produtos: T[], categorias: CategoriaDaGestao[]): { id: string; nome: string; produtos: T[] }[] {
   const ordem = [...categorias].sort((a, b) => (a.ordem ?? 9999) - (b.ordem ?? 9999) || a.nome.localeCompare(b.nome, 'pt-BR'));
   const existe = new Set(ordem.map((c) => c.id));
   const porNome = (a: T, b: T) => a.nome.localeCompare(b.nome, 'pt-BR');
+  const porCategoria = new Map<string, T[]>();
+  const sem: T[] = [];
+  const por = (c: string, p: T) => {
+    const lista = porCategoria.get(c);
+    if (lista) lista.push(p);
+    else porCategoria.set(c, [p]);
+  };
+  for (const p of produtos) {
+    const principal = p.categoriaId && existe.has(p.categoriaId) ? p.categoriaId : null;
+    if (principal) por(principal, p);
+    else sem.push(p);
+    const extras = Array.isArray(p.categoriasExtras) ? p.categoriasExtras : [];
+    extras.forEach((c, i) => {
+      if (c !== principal && existe.has(c) && extras.indexOf(c) === i) por(c, p);
+    });
+  }
   const grupos = ordem
-    .map((c) => ({ id: c.id, nome: c.nome, produtos: produtos.filter((p) => p.categoriaId === c.id).sort(porNome) }))
+    .map((c) => ({ id: c.id, nome: c.nome, produtos: (porCategoria.get(c.id) ?? []).sort(porNome) }))
     .filter((g) => g.produtos.length > 0);
-  const sem = produtos.filter((p) => !p.categoriaId || !existe.has(p.categoriaId)).sort(porNome);
-  if (sem.length) grupos.push({ id: '', nome: 'Sem categoria', produtos: sem });
+  if (sem.length) grupos.push({ id: '', nome: 'Sem categoria', produtos: sem.sort(porNome) });
   return grupos;
+}
+
+/** "Também aqui · principal: X" (mig 610): o nome da principal quando o produto está no grupo como categoria extra; senão null. */
+export function principalSeTambemAqui(p: ProdutoDaGestao, grupoId: string, categorias: CategoriaDaGestao[]): string | null {
+  if (!grupoId || grupoId === p.categoriaId) return null;
+  if (!(Array.isArray(p.categoriasExtras) && p.categoriasExtras.includes(grupoId))) return null;
+  return categorias.find((c) => c.id === p.categoriaId)?.nome ?? p.categoriaNome ?? 'outra categoria';
 }
 
 // ══ COMPLEMENTOS (R3, fase F3a; protótipo, "Produtos | Complementos") ═══════════════════════════════════════════════

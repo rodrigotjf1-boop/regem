@@ -128,18 +128,22 @@ export function corLegivel(cor: unknown): string {
 }
 
 /**
- * A folha a partir do cardápio público: as categorias na ordem do cardápio, os produtos de cada uma na ordem em que vêm
- * (os sem categoria conhecida, numa "Outros" no fim). O esgotado continua (a folha não acompanha o estoque; o pedido confere).
+ * A folha a partir do cardápio público: as categorias na ordem do cardápio, os produtos de cada uma na ordem em que vêm —
+ * pela principal e pelo "Também aparece em" (mig 610: o mesmo produto em cada categoria marcada, como no link — C-2) —, e os
+ * que não aparecem em nenhuma categoria conhecida numa "Outros" no fim. O esgotado continua (a folha não acompanha o estoque;
+ * o pedido confere). A impressão digital (`impressaoDaFolha`) muda junto: a categoria extra nova desenha as folhas de novo.
  */
 export function folhaDoMenu(menu: any, link: string): FolhaDoCardapio {
   const produtos: any[] = Array.isArray(menu?.produtos) ? menu.produtos : [];
   const cats: any[] = Array.isArray(menu?.categorias) ? menu.categorias : [];
   const item = (p: any): ItemDaFolha => ({ nome: textoDaFolha(p?.nome), desc: textoDaFolha(p?.descricao), ...precoDoItem(p) });
   const conhecidas = new Set(cats.map((c) => c?.id));
+  const extrasDe = (p: any): any[] => (Array.isArray(p?.categoriasExtras) ? p.categoriasExtras : []);
+  const estaEm = (p: any, id: unknown) => p?.categoriaId === id || extrasDe(p).includes(id);
   const categorias = cats
-    .map((c) => ({ nome: textoDaFolha(c?.nome), itens: produtos.filter((p) => p?.categoriaId === c?.id).map(item) }))
+    .map((c) => ({ nome: textoDaFolha(c?.nome), itens: produtos.filter((p) => estaEm(p, c?.id)).map(item) }))
     .filter((c) => c.itens.length);
-  const soltos = produtos.filter((p) => !conhecidas.has(p?.categoriaId)).map(item);
+  const soltos = produtos.filter((p) => !conhecidas.has(p?.categoriaId) && !extrasDe(p).some((c) => conhecidas.has(c))).map(item);
   if (soltos.length) categorias.push({ nome: 'Outros', itens: soltos });
   for (const c of categorias) for (const i of c.itens) if (!i.nome) i.nome = 'Item';
   return {

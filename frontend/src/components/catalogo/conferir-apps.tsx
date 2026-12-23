@@ -178,7 +178,12 @@ export function ConferirApps({
     });
   const desfazer = (l: LinhaConferida) =>
     agir(l, `${l.chave}|desfazer`, async () => {
-      await api.conferenciaDesfazer({ canal, tipo: l.tipo, chave: l.chave });
+      const r = await api.conferenciaDesfazer({ canal, tipo: l.tipo, chave: l.chave });
+      // O servidor relê depois de apagar (mig 610, revisão 3): ainda escondida (outra tela ignorou no meio) = não diz que voltou.
+      if (r?.ignorada === true) {
+        await carregar(canal, false);
+        throw new Error(`"${l.nome}" continua ignorado ${a.no}: alguém ignorou de novo enquanto isso. Confira na lista e desfaça de novo.`);
+      }
       return `"${l.nome}" volta às contagens.`;
     });
   // INT-R1-59: manda o preço que a linha MOSTRA (e a leitura dela); a frase sai do que o servidor gravou. O valor que mudou volta

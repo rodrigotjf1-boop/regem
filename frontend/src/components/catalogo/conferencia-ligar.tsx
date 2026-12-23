@@ -6,7 +6,16 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Gaveta } from '@/components/ui/sobreposto';
 import { texto2 } from '@/components/ui/lista';
-import { APP, efeitoDeLigar, precoNoApp, type CanalConferido, type LinhaConferida, type ProdutoParaLigar } from '@/lib/conferencia-apps';
+import {
+  APP,
+  MARCA_DO_INATIVO_NO_LIGAR,
+  efeitoDeLigar,
+  podeLigar,
+  precoNoApp,
+  type CanalConferido,
+  type LinhaConferida,
+  type ProdutoParaLigar,
+} from '@/lib/conferencia-apps';
 
 // "Conferir com os apps" (R3 F4b) — a gaveta "Ligar a um produto do Regem" da linha "só no app": escolher o produto, ver o
 // efeito antes (decisão 4: o código passa a ser o do app; quem usava o código antigo deixa de ligar) e ligar. O produto
@@ -36,7 +45,8 @@ export function ConferenciaLigar({
       .sort((x, y) => x.nome.localeCompare(y.nome, 'pt-BR'))
       .slice(0, 60);
   }, [busca, produtos]);
-  const p = produtos.find((x) => x.id === escolhido) ?? null;
+  // Só o ativo se escolhe (mig 610, revisão 3): o inativo aparece marcado, sem poder ligar — o servidor recusa do mesmo jeito.
+  const p = produtos.find((x) => x.id === escolhido && podeLigar(x)) ?? null;
   const efeito = p ? efeitoDeLigar(p, l, canal) : null;
 
   return (
@@ -84,25 +94,34 @@ export function ConferenciaLigar({
           {lista.length === 0 ? (
             <p className={`text-xs ${texto2}`}>Nenhum produto com esse nome.</p>
           ) : (
-            lista.map((x) => (
+            lista.map((x) => {
+              const inativo = !podeLigar(x);
+              return (
               <button
                 key={x.id}
                 type="button"
-                aria-pressed={escolhido === x.id}
-                onClick={() => setEscolhido(x.id)}
+                aria-pressed={escolhido === x.id && !inativo}
+                disabled={inativo}
+                onClick={() => !inativo && setEscolhido(x.id)}
                 className={`flex w-full min-w-0 items-center justify-between gap-3 rounded-md border px-3 py-2 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${
-                  escolhido === x.id ? 'border-primary bg-primary/10' : 'border-border hover:bg-secondary'
+                  inativo
+                    ? 'cursor-not-allowed border-dashed border-border opacity-70'
+                    : escolhido === x.id
+                      ? 'border-primary bg-primary/10'
+                      : 'border-border hover:bg-secondary'
                 }`}
               >
                 <span className="min-w-0">
                   <span className="block break-words font-semibold">{x.nome}</span>
                   <span className={`block text-xs ${texto2}`}>{x.categoriaNome || 'sem categoria'}</span>
+                  {inativo && <span className="block break-words text-xs font-semibold text-warn">{MARCA_DO_INATIVO_NO_LIGAR}</span>}
                 </span>
                 <span className={`shrink-0 font-mono text-xs ${(x.codigo ?? '').trim() ? '' : texto2}`}>
                   {(x.codigo ?? '').trim() ? `código ${x.codigo}` : 'sem código'}
                 </span>
               </button>
-            ))
+              );
+            })
           )}
         </div>
         {efeito && (

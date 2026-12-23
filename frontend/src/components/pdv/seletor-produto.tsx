@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { api } from '@/lib/api';
 import { etapaQueFalta, textosDasEscolhas } from '@/lib/adicionais';
+import { gruposPorCategoria } from '@/lib/balcao';
 import { Card } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { GrupoDeOpcoes } from '@/components/pdv/grupo-de-opcoes';
@@ -120,25 +121,10 @@ export function SeletorProduto({
     setPicker(null);
   }
 
-  const visiveis = catAtiva
-    ? produtos.filter((p) => p.categoriaId === catAtiva)
-    : produtos;
-
-  // Agrupa por categoria (com cabeçalho).
-  const nomePorId = new Map(categorias.map((c: any) => [c.id, c.nome]));
-  const grupos = (() => {
-    const m = new Map<string, { nome: string; itens: any[] }>();
-    for (const p of visiveis) {
-      const key = p.categoriaId ?? '_sem';
-      if (!m.has(key))
-        m.set(key, {
-          nome: p.categoriaId ? nomePorId.get(p.categoriaId) ?? p.categoriaNome ?? 'Categoria' : 'Sem categoria',
-          itens: [],
-        });
-      m.get(key)!.itens.push(p);
-    }
-    return [...m.values()];
-  })();
+  // Agrupa por categoria (com cabeçalho). O produto com "Também aparece em" (mig 610) entra também no grupo de cada categoria
+  // extra dele — e a pílula dela o mostra (`lib/balcao.ts`).
+  const nomePorId = new Map<string, string>(categorias.map((c: any) => [c.id, c.nome]));
+  const grupos = gruposPorCategoria(produtos, nomePorId, (c) => !catAtiva || c === catAtiva);
 
   return (
     <div className="space-y-3">

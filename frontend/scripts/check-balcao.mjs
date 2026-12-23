@@ -155,6 +155,37 @@ try {
     assert.equal(b.categoriasDoBalcao(TOPO, [{ id: 'x', parentId: 'y' }, { id: 'y', parentId: 'x' }], [{ categoriaId: 'x' }], '').atual, b.SEM_CATEGORIA);
   });
 
+  // "TAMBÉM APARECE EM" (mig 610): o mesmo produto em mais de uma categoria, com um código só.
+  caso('também aparece em: o produto conta na pílula de cada categoria dele; a extra desconhecida não abre "Sem categoria"', () => {
+    // Só o Milk-shake, principal em Bebidas (subcategoria Lata) e também em Porções: as duas pílulas têm produto.
+    const r = b.categoriasDoBalcao(TOPO, TODAS, [{ categoriaId: 'lata', categoriasExtras: ['porcoes'] }], '');
+    assert.equal(r.atual, 'porcoes');
+    const soNaExtra = b.categoriasDoBalcao([{ id: 'burger' }, { id: 'bebidas' }], TODAS, [{ categoriaId: 'porcoes', categoriasExtras: ['bebidas'] }], '');
+    assert.equal(soNaExtra.atual, 'bebidas'); // antes: "Sem categoria" — a extra não contava
+    const desconhecida = b.categoriasDoBalcao(TOPO, TODAS, [{ categoriaId: 'burger', categoriasExtras: ['apagada'] }], '');
+    assert.equal(desconhecida.semCategoria, false);
+  });
+
+  caso('também aparece em: a grade põe o MESMO produto no grupo de cada categoria, sem repetir no mesmo grupo', () => {
+    const nomes = new Map([['bebidas', 'Bebidas'], ['sobremesas', 'Sobremesas'], ['burger', 'Burger']]);
+    const shake = { id: 'p1', categoriaId: 'bebidas', categoriasExtras: ['sobremesas', 'bebidas', 'sobremesas'] };
+    const suco = { id: 'p2', categoriaId: 'bebidas' };
+    const tudo = b.gruposPorCategoria([shake, suco], nomes, () => true);
+    assert.deepEqual(tudo.map((g) => [g.nome, g.itens.map((p) => p.id)]), [['Bebidas', ['p1', 'p2']], ['Sobremesas', ['p1']]]);
+    assert.equal(tudo[1].itens[0], shake); // o mesmo objeto: a venda é dele (mesmo id, código e preço)
+    // A pílula Sobremesas mostra só o grupo dela — com o shake.
+    const naPilula = b.gruposPorCategoria([shake, suco], nomes, (c) => c === 'sobremesas');
+    assert.deepEqual(naPilula.map((g) => [g.nome, g.itens.map((p) => p.id)]), [['Sobremesas', ['p1']]]);
+    // A extra que a tela não conhece não abre grupo; a principal desconhecida continua indo para "Sem categoria".
+    const torto = b.gruposPorCategoria([{ id: 'p3', categoriaId: null, categoriasExtras: ['fantasma'] }], nomes, () => true);
+    assert.deepEqual(torto.map((g) => [g.nome, g.itens.map((p) => p.id)]), [['Sem categoria', ['p3']]]);
+    // Sem "Também aparece em": exatamente como antes (um grupo por principal, na ordem dos produtos).
+    assert.deepEqual(
+      b.gruposPorCategoria([suco, { id: 'p4', categoriaId: 'burger' }], nomes, () => true).map((g) => g.nome),
+      ['Bebidas', 'Burger'],
+    );
+  });
+
 
   // O TOTEM EM DINHEIRO A PAGAR (pedido do dono, 16/11/2026): o ícone desde a chegada, o pronto e não pago primeiro.
   writeFileSync(

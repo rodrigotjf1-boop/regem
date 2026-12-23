@@ -9,6 +9,7 @@ import { Label } from '@/components/ui/label';
 import { ImageUpload } from '@/components/ui/image-upload';
 import { api } from '@/lib/api';
 import { toast } from '@/lib/toast';
+import { fraseDeExcluirCategoria } from '@/lib/produto-varias-categorias';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -59,7 +60,8 @@ export function CategoriasCard({
   }
 
   async function excluir(c: any) {
-    if (!confirm(`Excluir a categoria "${c.nome}"? Os produtos dela ficam sem categoria.`)) return;
+    // A frase segue o servidor (`excluirCategoria` → `categoriaExcluida`, mig 610 — V39).
+    if (!confirm(fraseDeExcluirCategoria(c.nome))) return;
     try {
       await api.excluirCategoriaProduto(c.id);
       toast.success('Categoria excluída.');

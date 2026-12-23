@@ -1017,6 +1017,24 @@ export const api = {
     req(`/produtos/${id}`, { method: 'DELETE' }),
   duplicarProduto: (id: string) =>
     req(`/produtos/${id}/duplicar`, { method: 'POST' }),
+  // "Juntar cópias" (mig 610): as cópias sem código de um produto com código, em outra categoria, e juntar uma ao original
+  // (a categoria dela vira "Também aparece em" do original; ela fica INATIVA, nunca apagada). `juntarBloqueado` = a frase
+  // do servidor da loja atrasado (o "Juntar" espera a atualização). O juntar leva o que o diálogo mostrou (`esperado`):
+  // mudou no meio → 409 JUNTAR_MUDOU com o efeito de agora.
+  copiasParaJuntar: () =>
+    req('/produtos/copias-para-juntar') as Promise<{ pares: unknown[]; juntarBloqueado: string | null }>,
+  juntarAoOriginal: (
+    copiaId: string,
+    originalId: string,
+    esperado: { categoriasAcrescentadas: string[]; canaisLigadosNoOriginal: string[]; recorrenciasTrocadas: string[] },
+  ) =>
+    req(`/produtos/${copiaId}/juntar-ao-original`, {
+      method: 'POST',
+      body: JSON.stringify({ originalId, esperado }),
+    }) as Promise<{ repetido?: boolean; recorrenciasTrocadas?: string[] }>,
+  // "Reativar" o produto inativo (a cópia que o "Juntar" inativou): ação própria e auditada — o PATCH não aceita `ativo`.
+  reativarProduto: (id: string) =>
+    req(`/produtos/${id}/reativar`, { method: 'POST' }) as Promise<{ id: string; ativo: true; repetido: boolean }>,
   // iFood pelo Orzuni (mig 369): o preço no iFood e o "está no iFood" só aparecem com o direito ligado.
   ifoodPeloOrzuni: () => req('/produtos/ifood-pelo-orzuni') as Promise<{ ligado: boolean }>,
   // O "último envio ao iFood" do produto / da opção, por loja (mig 370). No servidor da loja vem da nuvem;
@@ -1087,7 +1105,7 @@ export const api = {
   conferenciaIgnorar: (dto: { canal: CanalConferido; tipo: TipoConferido; chave: string; nome: string }) =>
     req('/catalogo/conferencia/ignorar', { method: 'POST', body: JSON.stringify(dto) }) as Promise<{ ok: boolean }>,
   conferenciaDesfazer: (dto: { canal: CanalConferido; tipo: TipoConferido; chave: string }) =>
-    req('/catalogo/conferencia/desfazer', { method: 'POST', body: JSON.stringify(dto) }) as Promise<{ ok: boolean }>,
+    req('/catalogo/conferencia/desfazer', { method: 'POST', body: JSON.stringify(dto) }) as Promise<{ ok: boolean; ignorada?: boolean }>,
   // Usar o preço do app no Regem (uma linha ou várias; pede "Ver valores em R$"): o que não deu volta em `recusas`.
   // INT-R1-59: cada linha leva o preço do app que a tela MOSTROU, e `lidoEm` a leitura dela; o servidor só grava o que a pessoa
   // aprovou (o valor que mudou volta em `recusas` com `precoAgora`) e diz em `gravados` o que FOI gravado.

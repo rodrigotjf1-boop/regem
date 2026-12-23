@@ -193,6 +193,15 @@ try {
     assert.equal(secoes[0].hasMenuItem.length, 250);
   });
 
+  await caso('"Também aparece em" (mig 610): o mesmo produto na seção de cada categoria dele', () => {
+    const doisLugares = cardapio({
+      categorias: [{ id: 'a', nome: 'Bebidas' }, { id: 'b', nome: 'Sobremesas' }],
+      produtos: [{ nome: 'Milk-shake', precoVenda: 18, categoriaId: 'a', categoriasExtras: ['b'] }],
+    });
+    const secoes = C.dadosSchemaOrg(doisLugares, 'abc123def456').hasMenu.hasMenuSection;
+    assert.deepEqual(secoes.map((s) => [s.name, s.hasMenuItem.map((i) => i.name)]), [['Bebidas', ['Milk-shake']], ['Sobremesas', ['Milk-shake']]]);
+  });
+
   await caso('sem o nome da loja, nada de schema.org', () => {
     assert.equal(C.dadosSchemaOrg({ produtos: [] }, 'abc123def456'), null);
   });

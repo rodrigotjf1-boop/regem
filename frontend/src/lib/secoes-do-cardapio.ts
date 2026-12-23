@@ -5,6 +5,8 @@
 // O resultado é o de antes, nos casos de borda também: categoria vazia não aparece; categoria repetida mostra os mesmos produtos
 // nas duas seções; produto sem categoria ou com uma que não existe (órfão) vai para "Outros" ("Cardápio" quando a loja não tem
 // categorias); o produto casa com a categoria pelo mesmo `===` de antes. Conferido por `scripts/check-desempenho-telas.mjs`.
+// "Também aparece em" (mig 610): o produto com `categoriasExtras` entra também na seção de cada uma delas, na mesma ordem dos
+// produtos — o mesmo produto (mesmo id) nas duas seções; o carrinho e o pedido são dele.
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 export type SecaoDoCardapio = { id: string; nome: string; descricao: string | null; imagemRef: string | null; itens: any[] };
@@ -13,13 +15,19 @@ export function secoesDoCardapio(categorias: any[], produtos: any[]): SecaoDoCar
   const ids = new Set(categorias.map((c) => c.id));
   const soltos: any[] = [];
   const porCategoria = new Map<unknown, any[]>();
-  for (const p of produtos) {
-    const cat = p.categoriaId;
-    if (!cat || !ids.has(cat)) soltos.push(p);
-    if (cat !== cat) continue; // NaN: o `===` de antes nunca casava (o Map casaria)
+  const porNaSecao = (cat: unknown, p: any) => {
     const grupo = porCategoria.get(cat);
     if (grupo) grupo.push(p);
     else porCategoria.set(cat, [p]);
+  };
+  for (const p of produtos) {
+    const cat = p.categoriaId;
+    if (!cat || !ids.has(cat)) soltos.push(p);
+    if (cat === cat) porNaSecao(cat, p); // NaN: o `===` de antes nunca casava (o Map casaria)
+    // "Também aparece em" (mig 610): o MESMO produto também na seção de cada categoria extra aberta que o menu manda
+    // (`categoriasExtras`). Só nas categorias do cardápio — extra que não está nele não vira "Outros".
+    const extras = p.categoriasExtras;
+    if (Array.isArray(extras)) extras.forEach((c, i) => c !== cat && ids.has(c) && extras.indexOf(c) === i && porNaSecao(c, p));
   }
   const lista: SecaoDoCardapio[] = [];
   for (const c of categorias) {

@@ -287,6 +287,8 @@ const PUSH_TABLES = [
   // Ordem = pais antes dos filhos (FK na nuvem; daemon ainda tem retry de 23503).
   { tabela: 'categoria_produto', cursor: 'updated_at' },
   { tabela: 'produto', cursor: 'updated_at' },
+  // "Também aparece em" (mig 610): as outras categorias do produto, editadas aqui, sobem. Depois de produto e categoria (FK).
+  { tabela: 'produto_categoria_extra', cursor: 'updated_at' },
   // Variação e combo do produto (fase 3B): editados aqui, sobem. Depois de produto (FK).
   { tabela: 'produto_variacao', cursor: 'updated_at' },
   { tabela: 'produto_combo_item', cursor: 'updated_at' },

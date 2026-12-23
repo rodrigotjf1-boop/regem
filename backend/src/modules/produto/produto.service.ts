@@ -57,6 +57,17 @@ import { fraseDosAtrasados, servidoresAtrasados } from '../../common/servidores-
 import { codigoLimpo, codigosRecusados, lerTrocasDeCodigo, type RecusaDeCodigo, type TrocaDeCodigo } from './codigos-pdv';
 import { agruparProdutosDosCombos, criarResolvedorDeCusto, type ParteDoCombo } from './custo-do-combo';
 import { precoPromocionalDoPedido } from '../../common/preco-promocional';
+import {
+  categoriaExcluida,
+  categoriasExtrasDosProdutos,
+  conferirCategoriasExtrasLidas,
+  FRASE_JUNTAR_SO_NA_NUVEM,
+  lerListaDeCategorias,
+  tirarPrincipalDasExtras,
+  trocarCategoriasExtras,
+  VERSAO_MINIMA_CATEGORIAS_EXTRAS,
+} from './categorias-extras';
+import { juntarCopia, lerParesParaJuntar } from './juntar-copias';
 
 /** Quem fez a mudança (para a auditoria). */
 type Ator = { id: string | null; perfil: string | null };
@@ -782,15 +793,20 @@ export class ProdutoService {
   }
 
   async excluirCategoria(tenantId: string, id: string) {
-    // Solta os produtos da categoria (não apaga os produtos) e remove a categoria.
-    await this.db.execute(sql`
-      update produto set categoria_id = null, updated_at = now() where tenant_id = ${tenantId} and categoria_id = ${id}
-    `);
-    // Soft-delete p/ a exclusão propagar ao edge/nuvem pelo sync (P3).
-    await this.db
-      .update(categoriaProduto)
-      .set({ deletedAt: new Date(), updatedAt: new Date() })
-      .where(and(eq(categoriaProduto.id, id), eq(categoriaProduto.tenantId, tenantId)));
+    await this.db.transaction(async (tx) => {
+      // "Também aparece em" (mig 610): as ligações com esta categoria saem, e o produto que a tinha como PRINCIPAL passa à
+      // primeira categoria viva do "Também aparece em" dele (continua à venda onde a loja o pôs).
+      await categoriaExcluida(tx, tenantId, id);
+      // Solta os produtos que ficaram sem outra categoria (não apaga os produtos) e remove a categoria.
+      await tx.execute(sql`
+        update produto set categoria_id = null, updated_at = now() where tenant_id = ${tenantId} and categoria_id = ${id}
+      `);
+      // Soft-delete p/ a exclusão propagar ao edge/nuvem pelo sync (P3).
+      await tx
+        .update(categoriaProduto)
+        .set({ deletedAt: new Date(), updatedAt: new Date() })
+        .where(and(eq(categoriaProduto.id, id), eq(categoriaProduto.tenantId, tenantId)));
+    });
     return { ok: true };
   }
 
@@ -1761,8 +1777,15 @@ export class ProdutoService {
     // Pausa por estoque POR LOJA (mig 260). `pausadoEstoque` = pausado na loja escolhida; em
     // "todas as lojas", pausado em alguma delas, com `lojasPausadas` dizendo em quais.
     // Empresa sem loja cadastrada: o campo antigo do produto.
-    const [lojas, pausas] = await Promise.all([lojasAtivas(this.db, tenantId), pausasPorProduto(this.db, tenantId)]);
-    const rows = rows0.map((p) => {
+    // "Também aparece em" (mig 610): as outras categorias de cada produto, numa leitura só — o PDV, o garçom e a Gestão do
+    // catálogo mostram o produto também nelas.
+    const [lojas, pausas, extras] = await Promise.all([
+      lojasAtivas(this.db, tenantId),
+      pausasPorProduto(this.db, tenantId),
+      categoriasExtrasDosProdutos(this.db, tenantId),
+    ]);
+    const rows = rows0.map((p0) => {
+      const p = { ...p0, categoriasExtras: extras.get(String(p0.id)) ?? [] };
       if (!lojas.length) return { ...p, lojasPausadas: [] };
       const emQuais = pausas.get(p.id) ?? [];
       return {
@@ -2053,7 +2076,84 @@ export class ProdutoService {
       .where(eq(produtoFaixaPreco.produtoId, id))
       .orderBy(produtoFaixaPreco.ordem);
     const sugestoes = await this.sugestoesDe(tenantId, id);
-    return { ...p, ...(comCusto ? {} : { precoCusto: null }), variacoes, combo, complementos, faixas, sugestoes };
+    // "Também aparece em" (mig 610): o que a tela lê e devolve como `categoriasExtrasAntes` ao salvar.
+    const categoriasExtras = (await categoriasExtrasDosProdutos(this.db, tenantId, [id])).get(id) ?? [];
+    return { ...p, ...(comCusto ? {} : { precoCusto: null }), variacoes, combo, complementos, faixas, sugestoes, categoriasExtras };
+  }
+
+  /**
+   * O "Juntar a cópia" na nuvem só com TODOS os servidores de loja da empresa na versão que lê o "Também aparece em"
+   * (`VERSAO_MINIMA_CATEGORIAS_EXTRAS`): o servidor antigo recebe a cópia inativa (o `produto` desce desde sempre) e não recebe
+   * a linha extra — o produto sumiria da categoria da cópia no PDV e no garçom da loja até o `.zip`. Pôr o "Também aparece em"
+   * à mão segue valendo (só acrescenta). NO SERVIDOR DA LOJA o "Juntar" é recusado (`JUNTAR_SO_NA_NUVEM`): a inativação da
+   * cópia sobe à nuvem e desce aos servidores das OUTRAS lojas da empresa, e só a nuvem sabe a versão de cada um (a
+   * `edge_status` é dela); o prêmio do Clube, que a recusa dos usos confere, também só existe lá (V37: "não li" ≠ "ok").
+   * Não há pedido à nuvem aqui de propósito: o caminho pronto (o token do sync) fala pela MÁQUINA, e o "Juntar" é de uma
+   * pessoa, auditado com ela. Devolve o código e o motivo (ou null = pode).
+   */
+  private async juntarBloqueado(tenantId: string): Promise<{ code: string; message: string } | null> {
+    if (ehServidorLocal()) return { code: 'JUNTAR_SO_NA_NUVEM', message: FRASE_JUNTAR_SO_NA_NUVEM };
+    const atrasados = await servidoresAtrasados(this.db, tenantId, VERSAO_MINIMA_CATEGORIAS_EXTRAS);
+    return atrasados.length
+      ? {
+          code: 'SERVIDOR_DA_LOJA_ATRASADO',
+          message: `O "Juntar" precisa do servidor da loja atualizado: ${fraseDosAtrasados(atrasados, VERSAO_MINIMA_CATEGORIAS_EXTRAS)}. Até lá, ponha a categoria no "Também aparece em" do original à mão.`,
+        }
+      : null;
+  }
+
+  /**
+   * As cópias sem código que podem ser juntadas ao original (VC-8, `juntar-copias.ts`), cada uma com o efeito do "Juntar" e
+   * onde ainda é usada, e `juntarBloqueado` = o motivo de o "Juntar" não valer ainda nesta empresa (null = vale).
+   */
+  async copiasParaJuntar(tenantId: string) {
+    const [pares, bloqueio] = [await lerParesParaJuntar(this.db, tenantId), await this.juntarBloqueado(tenantId)];
+    return { pares, juntarBloqueado: bloqueio?.message ?? null };
+  }
+
+  /**
+   * Junta uma cópia ao original: a categoria dela vira "Também aparece em" do original, o canal em que só ela vendia passa ao
+   * original e ela é inativada (nunca apagada). `corpo` = `{ originalId, esperado }` (o efeito que o diálogo mostrou — V141).
+   */
+  async juntarCopia(tenantId: string, copiaId: string, corpo: unknown, ator: Ator) {
+    const bloqueio = await this.juntarBloqueado(tenantId);
+    if (bloqueio) throw new ConflictException(bloqueio);
+    const r = await juntarCopia(this.db as any, this.auditoria, tenantId, copiaId, corpo, ator);
+    if (!r.repetido) void this.flash.flashProdutos([r.original.id, r.copia.id]);
+    return r;
+  }
+
+  /**
+   * "Reativar" o produto inativo (a cópia que o "Juntar ao original" inativou — mig 610): ação PRÓPRIA, auditada com o "de →
+   * para" (V57) na mesma transação, e não o PATCH genérico — que não aceita `ativo`: inativar é só pelo "Juntar", que confere
+   * onde o produto é usado. Volta só o `ativo`; o "Onde vende" fica como o "Juntar" deixou (a loja marca onde ele volta a
+   * vender). Gravação condicional (`ativo = false`, a linha travada): dois toques, uma gravação; o já ativo devolve
+   * `repetido` sem gravar (a resposta do 1º se perdeu — V149).
+   */
+  async reativarProduto(tenantId: string, id: string, ator: Ator) {
+    const r = await this.db.transaction(async (tx: any) => {
+      const lidas: any = await tx.execute(sql`
+        select id::text as id, nome, codigo, ativo from produto
+         where tenant_id = ${tenantId} and id = ${id} and deleted_at is null
+         for update`);
+      const [p] = lidas?.rows ?? lidas ?? [];
+      if (!p) throw new NotFoundException('Produto não encontrado');
+      if (p.ativo !== false) return { id: p.id as string, ativo: true as const, repetido: true };
+      await tx.execute(sql`update produto set ativo = true, updated_at = now() where tenant_id = ${tenantId} and id = ${id} and ativo = false`);
+      await this.auditoria.registrarNaTransacao(tx, {
+        tenantId,
+        atorId: ator.id,
+        atorPerfil: ator.perfil,
+        tipo: 'cadastro',
+        acao: 'reativou_produto',
+        entidadeTipo: 'produto',
+        entidadeId: p.id,
+        detalhe: { nome: p.nome, codigo: p.codigo ?? null, de: { ativo: false }, para: { ativo: true } },
+      });
+      return { id: p.id as string, ativo: true as const, repetido: false };
+    });
+    if (!r.repetido) void this.flash.flashProdutos([id]);
+    return r;
   }
 
   // Duplica um produto: clona o registro + variações, combo, links de complemento,
@@ -2099,7 +2199,10 @@ export class ProdutoService {
     await clonar(produtoComplemento, produtoComplemento.produtoId, 'produtoId');
     await clonar(produtoFaixaPreco, produtoFaixaPreco.produtoId, 'produtoId');
     await clonar(produtoDestinoProducao, produtoDestinoProducao.produtoId, 'produtoId');
-    return novo;
+    // "Também aparece em" (mig 610, VC-7): a cópia aparece nas mesmas categorias — com o id da chave dela.
+    const extras = (await categoriasExtrasDosProdutos(this.db, tenantId, [id])).get(id) ?? [];
+    if (extras.length) await trocarCategoriasExtras(this.db, tenantId, novo.id, novo.categoriaId ?? null, extras);
+    return { ...novo, categoriasExtras: extras };
   }
 
   // IDs dos produtos sugeridos ("Peça também") vinculados a este produto.
@@ -2581,6 +2684,9 @@ export class ProdutoService {
     dto: CreateProdutoDto,
   ) {
     this.exigirCategoria(dto.categoriaId);
+    // "Também aparece em" (mig 610): conferida a forma antes de gravar; o resto (principal na lista, categoria de outra empresa)
+    // na transação, antes de qualquer outra coisa dela valer.
+    const categoriasExtras = lerListaDeCategorias(dto.categoriasExtras) ?? [];
     await this.conferirCodigosDasVariacoes(tenantId, null, { codigoDoProduto: dto.codigo, codigoMudou: true, variacoes: dto.variacoes });
     const vinculo = await this.vinculoComEstoque(tenantId, dto.itemId, dto.itemUnidade);
     // Preço no iFood e "está no iFood" (mig 369): só com o direito ligado; senão ficam no padrão.
@@ -2681,7 +2787,8 @@ export class ProdutoService {
           })),
         );
       }
-      return p;
+      if (categoriasExtras.length) await trocarCategoriasExtras(tx, tenantId, p.id, p.categoriaId ?? null, categoriasExtras);
+      return { ...p, categoriasExtras };
     });
 
     await this.auditoria.registrar({
@@ -2776,12 +2883,15 @@ export class ProdutoService {
   async atualizar(
     tenantId: string,
     id: string,
-    dto: Partial<CreateProdutoDto> & { versao?: string | null },
+    dto: Partial<CreateProdutoDto> & { versao?: string | null; categoriasExtrasAntes?: string[]; ativo?: boolean },
     ator?: Ator,
     podeValores = false,
   ) {
     // Se o campo veio no payload, não pode vir vazio (limpar categoria é proibido).
     if (dto.categoriaId !== undefined) this.exigirCategoria(dto.categoriaId);
+    // "Também aparece em" (mig 610): ausente = não mexe; com a lista que a tela leu, conferida na transação (409 se mudou).
+    const categoriasExtras = lerListaDeCategorias(dto.categoriasExtras);
+    const categoriasExtrasAntes = lerListaDeCategorias(dto.categoriasExtrasAntes, 'categoriasExtrasAntes');
     // Os dois preços (mig 609) conferidos ANTES de gravar qualquer coisa (V86): o do balcão sem negativo (V109), o do cardápio
     // digital maior que zero ou vazio (P-11: vazio = o do balcão; ausente mantém), e os das variações enviadas.
     conferirPrecoBalcao(dto.precoVenda);
@@ -2913,6 +3023,12 @@ export class ProdutoService {
             .where(and(eq(produto.id, id), eq(produto.tenantId, tenantId)))
             .for('update')
         : [null];
+      // "Também aparece em" (mig 610): a lista que a tela leu se confere com a linha do produto travada e a principal ainda a de
+      // antes (a leitura tira a principal da lista — conferir depois de trocá-la acusaria mudança onde não houve).
+      if (categoriasExtras !== undefined && categoriasExtrasAntes !== undefined) {
+        await tx.execute(sql`select id from produto where tenant_id = ${tenantId} and id = ${id} for update`);
+        await conferirCategoriasExtrasLidas(tx, tenantId, id, categoriasExtrasAntes);
+      }
       const [r] = await tx
         .update(produto)
         .set(patch)
@@ -2951,6 +3067,13 @@ export class ProdutoService {
       // antigo continuaria lá e a baixa da ficha sairia errada. As variações casam e mudam no lugar (V171, mig 609).
       const precosDasVariacoes = dto.variacoes ? await this.trocarVariacoes(tx, tenantId, id, dto.variacoes, podeValores) : [];
       if (dto.combo) await this.trocarComponentes(tx, tenantId, id, dto.combo);
+      // "Também aparece em" (mig 610), com a linha do produto travada pelo `update`: a lista mandada (conferida contra a lida),
+      // ou — só a principal mudou — a nova principal sai da lista.
+      if (categoriasExtras !== undefined) {
+        const gravadas = await trocarCategoriasExtras(tx, tenantId, id, r.categoriaId ?? null, categoriasExtras);
+        return { row: { ...r, categoriasExtras: gravadas }, pausasLiberadas: liberadas, precosAntes: antes, precosDasVariacoes };
+      }
+      if (dto.categoriaId !== undefined) await tirarPrincipalDasExtras(tx, tenantId, id, r.categoriaId ?? null);
       return { row: r, pausasLiberadas: liberadas, precosAntes: antes, precosDasVariacoes };
     });
     // Flash-sync: edição local reflete no cardápio ONLINE em segundos (edge → nuvem).

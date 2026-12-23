@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
-import { api, getToken, podeVerFinanceiro } from '@/lib/api';
+import { api, ApiError, getToken, podeVerFinanceiro } from '@/lib/api';
 import { textoOpcionalDaEdicao, valorOpcionalDaEdicao } from '@/lib/campo-opcional';
 import { numeroDoPreco, precoNoCardapioDigital, precoQueMudou, recusaDoPrecoNoCardapio } from '@/lib/preco-do-canal';
 import { toast } from '@/lib/toast';
@@ -23,6 +23,7 @@ import { DestinosCard } from '@/components/produtos/destinos-card';
 import { FaixasCard } from '@/components/produtos/faixas-card';
 import { ComplementosCard } from '@/components/produtos/complementos-card';
 import { ProdutosLista } from '@/components/produtos/produtos-lista';
+import { JuntarCopias } from '@/components/produtos/juntar-copias';
 import { PublicarIntegracoes } from '@/components/produtos/publicar-integracoes';
 import { AlergenosConferencia } from '@/components/produtos/alergenos-conferencia';
 import { AlergenosProdutoCard } from '@/components/produtos/alergenos-produto-card';
@@ -98,6 +99,16 @@ export default function ProdutosPage() {
   // A versão (o `updatedAt`) do produto que o formulário leu: o combo salvo confere com ela e, se outra pessoa salvou no meio,
   // o servidor recusa (409) em vez de gravar por cima (EST-R2-05).
   const versaoLida = useRef<string | null>(null);
+  // "Também aparece em" (mig 610): a lista que o formulário LEU vai junto no salvar (`categoriasExtrasAntes`) — se outra pessoa
+  // mudou no meio, o servidor recusa (409) e a tela mostra o que está salvo. A dica do "Duplicar" (VC-7) aparece no 1º toque.
+  const extrasLidas = useRef<string[]>([]);
+  // A principal SALVA do produto aberto (null = novo): o aviso da troca da principal é sobre ela (2ª revisão).
+  const [principalLida, setPrincipalLida] = useState<string | null>(null);
+  const [conflitoExtras, setConflitoExtras] = useState<string[] | null>(null);
+  const [dicaDuplicar, setDicaDuplicar] = useState(false);
+  // "Juntar cópias" (VC-8) relê os pares quando a lista de produtos muda.
+  const [versaoLista, setVersaoLista] = useState(0);
+  useEffect(() => setVersaoLista((v) => v + 1), [produtos]);
 
   // categoria rápida
   const [catNome, setCatNome] = useState('');
@@ -140,6 +151,10 @@ export default function ProdutosPage() {
     setEditId(null);
     valoresAntes.current = { precoCusto: '', precoPromocional: '', ibscbsCClassTrib: '', precoVenda: '', precoCardapio: '' };
     versaoLida.current = null;
+    extrasLidas.current = [];
+    setPrincipalLida(null);
+    setConflitoExtras(null);
+    setDicaDuplicar(false);
     setF(vazio());
     setOndeVende(ONDE_VENDE_NOVO);
     setAntesDeVenda(null);
@@ -161,8 +176,11 @@ export default function ProdutosPage() {
     setFormAberto(false);
     novo();
   }
+  // A categoria escolhida mostra também quem "também aparece" nela (mig 610), com a marca na linha.
   const produtosFiltrados = catSel
-    ? (produtos ?? []).filter((p: any) => p.categoriaId === catSel)
+    ? (produtos ?? []).filter(
+        (p: any) => p.categoriaId === catSel || (Array.isArray(p.categoriasExtras) && p.categoriasExtras.includes(catSel)),
+      )
     : (produtos ?? []);
 
   function toggleDestino(id: string) {
@@ -248,6 +266,10 @@ export default function ProdutosPage() {
         precoCardapio: String(p.precoCardapio ?? ''),
       };
       versaoLida.current = p.updatedAt ? String(p.updatedAt) : null;
+      extrasLidas.current = Array.isArray(p.categoriasExtras) ? [...p.categoriasExtras] : [];
+      setPrincipalLida(p.categoriaId ?? null);
+      setConflitoExtras(null);
+      setDicaDuplicar(false);
       setEditId(id);
       setModalAba('info');
       setFormAberto(true);
@@ -255,8 +277,11 @@ export default function ProdutosPage() {
       setF({
         codigo: p.codigo ?? '',
         nome: p.nome ?? '',
+        // Só para a faixa "Este produto está inativo" e o "Reativar" — o salvar não manda o ativo.
+        ativo: p.ativo !== false,
         descricao: p.descricao ?? '',
         categoriaId: p.categoriaId ?? '',
+        categoriasExtras: Array.isArray(p.categoriasExtras) ? [...p.categoriasExtras] : [],
         fichaId: p.fichaId ?? '',
         itemId: p.itemId ?? '',
         itemUnidade: p.itemUnidade ?? '',
@@ -463,6 +488,17 @@ export default function ProdutosPage() {
                 }))
             : [],
       };
+      // "Também aparece em" (mig 610): ao criar, vai se tiver alguma; ao editar, só se a pessoa MUDOU, com a lista que leu
+      // (regravar a lida desfaria a mudança de outra pessoa no meio — V16/V171).
+      const extras: string[] = Array.isArray(f.categoriasExtras) ? f.categoriasExtras : [];
+      if (editId) {
+        const mesmaLista =
+          extras.length === extrasLidas.current.length && extras.every((c) => extrasLidas.current.includes(c));
+        if (!mesmaLista) {
+          body.categoriasExtras = extras;
+          body.categoriasExtrasAntes = extrasLidas.current;
+        }
+      } else if (extras.length) body.categoriasExtras = extras;
       const canaisQueFalharam: string[] = [];
       if (editId) {
         // Ao editar (P-6 do `regem-preco-balcao-cardapio.html`, que muda a decisão 14 do `regem-conciliacao-ifood.html`): o
@@ -499,9 +535,56 @@ export default function ProdutosPage() {
       setFormAberto(false);
       await reload();
     } catch (err) {
-      setErro(err instanceof Error ? err.message : 'Erro ao salvar');
+      if (err instanceof ApiError && err.code === 'CATEGORIAS_EXTRAS_ALTERADAS') {
+        // Nada foi gravado: a tela mostra a lista salva agora e o "Usar o que está salvo".
+        const atual = (err.details as { atual?: unknown } | undefined)?.atual;
+        setConflitoExtras(Array.isArray(atual) ? atual.filter((x): x is string => typeof x === 'string') : []);
+        setModalAba('info');
+        toast.error(err.message);
+      } else setErro(err instanceof Error ? err.message : 'Erro ao salvar');
     } finally {
       setSalvando(false);
+    }
+  }
+
+  // "Usar o que está salvo" do 409: a lista do formulário e a lida passam a ser a do servidor.
+  function usarExtrasSalvas() {
+    const atual = conflitoExtras ?? [];
+    extrasLidas.current = [...atual];
+    set({ categoriasExtras: atual.filter((c) => c !== f.categoriaId) });
+    setConflitoExtras(null);
+  }
+
+  // "Reativar" do produto inativo (a cópia que o "Juntar ao original" inativou, mig 610): volta a ser ativo; o balcão e o
+  // cardápio continuam como estão (o "Onde vende" decide), e a versão lida passa a ser a de agora.
+  const [reativando, setReativando] = useState(false);
+  async function reativarProdutoInativo() {
+    if (!editId) return;
+    setReativando(true);
+    try {
+      await api.reativarProduto(editId);
+      const p: any = await api.produto(editId).catch(() => null);
+      if (p?.updatedAt) versaoLida.current = String(p.updatedAt);
+      set({ ativo: true });
+      toast.success('Produto reativado. Marque no "Onde vende" onde ele volta a vender.');
+      await reload();
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : 'Não foi possível reativar o produto.');
+    } finally {
+      setReativando(false);
+    }
+  }
+
+  // "＋ cadastrar nova" do "Também aparece em": cria a categoria, relê a lista e devolve o id para já marcar.
+  async function criarCategoriaDoForm(nome: string): Promise<string | null> {
+    try {
+      const c: any = await api.criarCategoriaProduto({ nome });
+      await reload();
+      toast.success(`Categoria "${nome}" criada.`);
+      return typeof c?.id === 'string' ? c.id : null;
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : 'Erro ao criar categoria');
+      return null;
     }
   }
 
@@ -540,7 +623,8 @@ export default function ProdutosPage() {
   async function duplicar(p: any) {
     try {
       await api.duplicarProduto(p.id);
-      toast.success(`"${p.nome}" duplicado.`);
+      // VC-7: a cópia é OUTRO produto, sem código PDV. Para o mesmo produto em outra categoria, "Também aparece em".
+      toast.success(`"${p.nome}" duplicado, sem código PDV. Para o mesmo produto em outra categoria, use "Também aparece em".`);
       await reload();
     } catch (e) {
       toast.error(e instanceof Error ? e.message : 'Erro ao duplicar');
@@ -676,8 +760,20 @@ export default function ProdutosPage() {
               </div>
               <div className="ml-auto flex gap-2">
                 {editId && (
-                  <Button type="button" variant="outline" size="sm" onClick={duplicarAtual}>
-                    Duplicar
+                  // VC-7: o 1º toque mostra a dica ("Também aparece em" para o MESMO produto); o 2º duplica.
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={() => {
+                      if (dicaDuplicar) void duplicarAtual();
+                      else {
+                        setDicaDuplicar(true);
+                        setModalAba('info');
+                      }
+                    }}
+                  >
+                    {dicaDuplicar ? 'Duplicar mesmo assim' : 'Duplicar'}
                   </Button>
                 )}
                 <Button type="button" size="sm" onClick={() => salvar()} disabled={salvando}>
@@ -729,6 +825,13 @@ export default function ProdutosPage() {
                   setOndeVende={setOndeVende}
                   onSubmit={salvar}
                   onCancel={fecharForm}
+                  conflitoExtras={conflitoExtras}
+                  aoUsarExtrasSalvas={usarExtrasSalvas}
+                  aoCriarCategoria={criarCategoriaDoForm}
+                  dicaDuplicar={dicaDuplicar}
+                  aoReativar={reativarProdutoInativo}
+                  reativando={reativando}
+                  principalSalva={editId ? principalLida : null}
                 />
               )}
               {/* Alérgenos do produto (mig 454): a situação e a gaveta de marcar — só no produto já salvo. */}
@@ -869,8 +972,11 @@ export default function ProdutosPage() {
                     </Link>{' '}
                     (&quot;Preço e pausa&quot; no menu ⋮ de cada produto).
                   </p>
+                  {/* VC-8: as cópias sem código com o nome de outro produto, com o "Juntar ao original". */}
+                  <JuntarCopias versao={versaoLista} aoJuntar={() => void reload()} />
                   <ProdutosLista
                     produtos={produtosFiltrados}
+                    soNaCategoria={catSel || undefined}
                     categorias={categorias}
                     onEditar={editar}
                     onRemover={remover}

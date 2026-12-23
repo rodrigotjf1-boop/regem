@@ -8,7 +8,7 @@ import { useSenhaSemSalvar } from '@/lib/use-senha-sem-salvar';
 import { dataHoraNaLoja, hojeNaLoja } from '@/lib/hoje-na-loja';
 import { rotuloSenha } from '@/lib/senha';
 import { textosDasEscolhas } from '@/lib/adicionais';
-import { SEM_CATEGORIA, buscarProdutos, categoriasDoBalcao, centavos, chaveDaCobranca, chaveDoItem, cobrancaSemVenda, conferirCobrancasDaVenda, consumoDoPedido, erroDaCobrancaSemVenda, donoDoRecebimento, formaDaMaquininha, guardarRecebimentos, juntarCobrancasDoServidor, notasSugeridas, partesForaQuePedemGestor, partesSemMaquininhaParaConfirmar, planoDaMaquininha, planoDoRecebidoFora, recebimentosGuardados, resumoDaSemVenda, rotuloDoPedidoGuardado, sessaoDaAba, vaiAMaquininha, valorDigitado, type CobrancaDaMaquininha, type RecebidoFora } from '@/lib/balcao';
+import { SEM_CATEGORIA, buscarProdutos, categoriasDoBalcao, gruposPorCategoria, centavos, chaveDaCobranca, chaveDoItem, cobrancaSemVenda, conferirCobrancasDaVenda, consumoDoPedido, erroDaCobrancaSemVenda, donoDoRecebimento, formaDaMaquininha, guardarRecebimentos, juntarCobrancasDoServidor, notasSugeridas, partesForaQuePedemGestor, partesSemMaquininhaParaConfirmar, planoDaMaquininha, planoDoRecebidoFora, recebimentosGuardados, resumoDaSemVenda, rotuloDoPedidoGuardado, sessaoDaAba, vaiAMaquininha, valorDigitado, type CobrancaDaMaquininha, type RecebidoFora } from '@/lib/balcao';
 import { toast } from '@/lib/toast';
 import { uuid } from '@/lib/uuid';
 import { centavosDaLinha, totalDaVenda } from '@/lib/total-da-venda';
@@ -885,23 +885,12 @@ export default function PdvPage() {
   // Com texto na busca, o resultado vale para o cardápio inteiro (a categoria deixa de filtrar).
   const textoBusca = busca.trim();
   const achados = textoBusca ? buscarProdutos(produtos, textoBusca) : null;
-  const visiveis = catEfetiva ? produtos.filter((p) => topoDe(p.categoriaId) === catEfetiva) : produtos;
-
-  // Agrupa por categoria (com cabeçalho), preservando a ordem dos produtos.
+  // Agrupa por categoria (com cabeçalho), preservando a ordem dos produtos. O produto com "Também aparece em" (mig 610) entra
+  // também na pílula e no grupo de cada categoria extra dele (`lib/balcao.ts`).
   const grupos = (() => {
     if (achados) return [{ nome: `Resultado da busca`, itens: achados }];
-    const nomePorId = new Map(categorias.map((c: any) => [c.id, c.nome]));
-    const m = new Map<string, { nome: string; itens: any[] }>();
-    for (const p of visiveis) {
-      const key = p.categoriaId ?? '_sem';
-      if (!m.has(key))
-        m.set(key, {
-          nome: p.categoriaId ? nomePorId.get(p.categoriaId) ?? p.categoriaNome ?? 'Categoria' : 'Sem categoria',
-          itens: [],
-        });
-      m.get(key)!.itens.push(p);
-    }
-    return [...m.values()];
+    const nomePorId = new Map<string, string>(categorias.map((c: any) => [c.id, c.nome]));
+    return gruposPorCategoria(produtos, nomePorId, (c) => !catEfetiva || topoDe(c) === catEfetiva);
   })();
   const noPedido = new Map<string, number>();
   for (const i of carrinho) noPedido.set(i.produtoId, (noPedido.get(i.produtoId) ?? 0) + i.qtd);

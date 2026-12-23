@@ -178,6 +178,38 @@ try {
     assert.deepEqual(c.agruparPorCategoria([], cats), []);
   });
 
+  caso('"Também aparece em" (mig 610): o produto em cada categoria dele, o mesmo objeto, e a marca "também aqui"', () => {
+    const cats = [
+      { id: 'b', nome: 'Bebidas', ordem: 1 },
+      { id: 's', nome: 'Sobremesas', ordem: 2 },
+    ];
+    const shake = { id: '1', nome: 'Milk-shake', categoriaId: 'b', categoriasExtras: ['s', 's', 'b', 'apagada'] };
+    const suco = { id: '2', nome: 'Suco', categoriaId: 'b' };
+    const g = c.agruparPorCategoria([shake, suco], cats);
+    assert.deepEqual(
+      g.map((x) => [x.nome, x.produtos.map((p) => p.nome)]),
+      [
+        ['Bebidas', ['Milk-shake', 'Suco']],
+        ['Sobremesas', ['Milk-shake']],
+      ],
+    );
+    // O mesmo objeto nas duas (o preço e a pausa de uma linha são os da outra); a extra repetida, a principal e a apagada não
+    // criam grupo nem linha a mais.
+    assert.equal(g[0].produtos[0], g[1].produtos[0]);
+    assert.equal(c.principalSeTambemAqui(shake, 's', cats), 'Bebidas');
+    assert.equal(c.principalSeTambemAqui(shake, 'b', cats), null);
+    assert.equal(c.principalSeTambemAqui(suco, 's', cats), null);
+    // Antes (o código antigo): o Milk-shake só em Bebidas — "Sobremesas" nem aparecia.
+  });
+
+  caso('mig 610: a extra que vira a principal no editar diz que sai do "Também aparece em"', () => {
+    const p = { id: 'p1', nome: 'Milk-shake', codigo: 'MS', categoriaId: 'b', categoriaNome: 'Bebidas', categoriasExtras: ['s'], precoVenda: '18.00' };
+    const ctx = { comIfood: false, podeMudarPreco: true, outros: [p], categorias: [{ id: 'b', nome: 'Bebidas' }, { id: 's', nome: 'Sobremesas' }] };
+    const r = c.analisarEdicao(p, { ...c.edicaoInicial(p), categoriaId: 's' }, ctx);
+    assert.deepEqual(r.patch, { categoriaId: 's' });
+    assert.ok(r.regem.some((t) => /Sobremesas sai de "Também aparece em"/.test(t)), r.regem.join(' | '));
+  });
+
   // ── a gaveta de editar ──
   const P = {
     id: 'p1', nome: 'X-Bacon', descricao: 'Pão e bacon', codigo: '2051', categoriaId: 'l', categoriaNome: 'Lanches',

@@ -72,6 +72,10 @@ export const TABELAS_SYNC: TabelaSync[] = [
   // no edge; disponibilidade/esgotado/preço SOBEM para o cardápio ONLINE (nuvem) por
   // LWW (updated_at, bumpado em atualizar/sincronizarEsgotados). Flash-sync acelera.
   { tabela: 'produto', direcao: 'ambos', cursor: 'updated_at' },
+  // "Também aparece em" (mig 610): as outras categorias do produto. 'ambos' como o produto (o cadastro também se edita na
+  // loja, e o PDV de lá mostra o produto em cada categoria); id = md5 do par (produto, categoria) — os dois lados criam a
+  // mesma linha; tirar = `deleted_at`. Depois de `produto` e `categoria_produto` (FK).
+  { tabela: 'produto_categoria_extra', direcao: 'ambos', cursor: 'updated_at' },
   // Pausa por falta de estoque POR LOJA (mig 260). 'ambos': o servidor local calcula a pausa
   // da própria loja; a nuvem, a das lojas sem servidor local. id = md5 do par. Depois de
   // `produto` e `unidade` (FK).
@@ -560,6 +564,9 @@ export const TABELAS_DESDE_ZERO = new Set<string>([
   'colaborador_regra_trabalho',
   // O turno oferecido (mig 589): o que a nuvem ofereceu antes de a loja receber o `.zip` desce (uma linha por turno oferecido).
   'turno_oferecido',
+  // O "Também aparece em" (mig 610): o que a nuvem gravou antes de a loja receber o `.zip` desce (uma linha por produto e
+  // categoria extra).
+  'produto_categoria_extra',
 ]);
 
 // RESTAURAÇÃO (nuvem → edge, SÓ sob demanda): tabelas TRANSACIONAIS que podem ter

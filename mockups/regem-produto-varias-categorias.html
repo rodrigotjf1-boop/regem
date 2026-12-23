@@ -1,0 +1,641 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Regem — O mesmo produto em várias categorias (protótipo)</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Archivo:wght@600;700;800&family=Figtree:wght@400;500;600;700&family=JetBrains+Mono:wght@500;700&display=swap" rel="stylesheet">
+<style>
+/* PROTÓTIPO — "O mesmo produto em várias categorias, com um código PDV só" (versão 1, com as recomendadas VC-1 a VC-12).
+   Pedido do dono em 22/12/2026, primeiro dia da Mister Burger só no Regem: "ter como colocar o código PDV no mesmo produto
+   que tem em categorias diferentes, como nos outros apps. Se não, ficamos com um produto sem código, e não vai ser contado
+   de forma correta nos relatórios." Hoje o produto tem UMA categoria (`produto.categoria_id`) e o código é único na empresa
+   (mig 021); para mostrar o produto em outra categoria a loja DUPLICA, e a cópia nasce sem código (o "Duplicar" zera).
+   Aqui: a categoria de hoje continua a PRINCIPAL e entra o "Também aparece em" (outras categorias da empresa); cada
+   aparição é o MESMO produto — mesmo código, preço, estoque, pausa e ficha. Dados de exemplo; nada aqui fala com o Regem.
+   Tokens do Regem (.app-light). Listas viram cartões pelo ESPAÇO da peça (@container): nenhuma barra de rolagem
+   horizontal em largura nenhuma (V45). As decisões estão na última aba. */
+:root{
+  --bg:#F1F4F8; --card:#FFFFFF; --ink:#132536; --ink-2:#43586C; --ink-3:#5F7286; --line:#DEE5EC; --line-2:#C8D2DC;
+  --gold:#E8A845; --on-gold:#281B06; --navy:#0F2230; --ok:#157F5A; --ok-bg:#E3F4EC; --crit:#B93232; --crit-bg:#FBE9E9;
+  --warn:#9A4B1C; --warn-bg:#FCEDE4; --info:#2C6699; --info-bg:#E6F0F8; --ifood:#C8102E; --radius:12px; --soft:#F7F9FB;
+  --chip:#EEF2F6; --foco:#3A7FB8;
+  --display:'Archivo',system-ui,sans-serif; --body:'Figtree',system-ui,sans-serif; --mono:'JetBrains Mono',ui-monospace,monospace;
+}
+*{box-sizing:border-box}
+html,body{margin:0}
+body{font-family:var(--body);background:var(--bg);color:var(--ink);font-size:15px;line-height:1.45;overflow-wrap:break-word}
+button,input,select,textarea{font:inherit;color:inherit}
+button{cursor:pointer}
+:focus-visible{outline:3px solid var(--foco);outline-offset:2px}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+[hidden]{display:none!important}
+
+.app{display:grid;grid-template-columns:232px minmax(0,1fr);min-height:100vh}
+.lado{background:var(--navy);color:#C9D6E2;padding:16px 10px}
+.lado .marca{display:flex;align-items:center;gap:10px;padding:4px 8px 16px;color:#fff;font-family:var(--display);font-weight:700;font-size:18px}
+.lado .marca svg{width:30px;height:30px}
+.lado a{display:block;padding:9px 12px;border-radius:10px;color:inherit;text-decoration:none;font-weight:600;font-size:14px}
+.lado a.sub{padding-left:26px;font-weight:500}
+.lado a[aria-current]{background:rgba(232,168,69,.18);color:#fff;box-shadow:inset 3px 0 0 var(--gold)}
+main{min-width:0;padding:20px 24px 80px;container-type:inline-size}
+.trilha{font-family:var(--display);font-size:11px;font-weight:700;letter-spacing:.14em;text-transform:uppercase;color:#9A6A12}
+h1{font-family:var(--display);font-size:26px;margin:2px 0 14px;text-wrap:balance}
+
+.abas{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:16px}
+.aba{flex:none;min-height:40px;padding:8px 14px;border-radius:10px;border:1px solid var(--line-2);background:var(--card);color:var(--ink-2);font-weight:600;font-size:14px;white-space:nowrap}
+.aba[aria-selected="true"]{background:var(--gold);border-color:var(--gold);color:var(--on-gold);font-weight:700}
+.prot{display:flex;flex-wrap:wrap;align-items:center;gap:6px;background:#FFF8EA;border:1px dashed #D9A649;border-radius:10px;padding:8px 10px;margin-bottom:14px;font-size:13px}
+.prot b{color:#6B4505}
+.prot button{min-height:32px;padding:0 10px;border-radius:8px;border:1px solid #D9A649;background:var(--card);font-weight:600;font-size:13px}
+.prot button[aria-pressed="true"]{background:#6B4505;border-color:#6B4505;color:#fff}
+
+.barra{display:flex;flex-wrap:wrap;align-items:flex-end;justify-content:space-between;gap:12px;margin-bottom:12px}
+.barra h2{font-family:var(--display);font-size:20px;margin:0}
+.barra .resumo{color:var(--ink-2);font-size:13.5px;margin:2px 0 0;max-width:80ch}
+.acoes{display:flex;flex-wrap:wrap;gap:8px}
+.bt{display:inline-flex;align-items:center;justify-content:center;gap:7px;min-height:40px;padding:0 14px;border-radius:10px;border:1px solid var(--line-2);background:var(--card);font-weight:600;font-size:14px;text-align:center}
+.bt:hover{border-color:var(--ink-3)}
+.bt.pri{background:var(--gold);border-color:var(--gold);color:var(--on-gold);font-weight:700}
+.bt[disabled]{opacity:.5;cursor:not-allowed}
+.bt.peq{min-height:36px;padding:0 10px;font-size:13.5px}
+
+.campo{display:flex;flex-direction:column;gap:4px;min-width:0}
+.campo label,.campo .rot{font-size:12.5px;font-weight:700;color:var(--ink-2)}
+.campo input,.campo select{min-height:40px;border:1px solid var(--line-2);border-radius:10px;padding:0 12px;background:var(--card);width:100%;min-width:0}
+.campo .dica{font-size:12.5px;color:var(--ink-2)}
+.aviso{border-left:4px solid var(--warn);background:var(--warn-bg);padding:10px 12px;border-radius:8px;font-size:14px;margin-bottom:12px}
+.aviso.info{border-color:var(--info);background:var(--info-bg)}
+.aviso.ok{border-color:var(--ok);background:var(--ok-bg)}
+.aviso.crit{border-color:var(--crit);background:var(--crit-bg)}
+.aviso p{margin:0} .aviso p + p{margin-top:4px}
+.aviso .acoes{margin-top:8px}
+
+.selo{display:inline-flex;align-items:center;gap:5px;padding:3px 9px;border-radius:999px;font-weight:700;font-size:12.5px;max-width:100%}
+.selo.ok{background:var(--ok-bg);color:var(--ok)} .selo.crit{background:var(--crit-bg);color:var(--crit)}
+.selo.warn{background:var(--warn-bg);color:var(--warn)} .selo.neutro{background:var(--chip);color:var(--ink-2)} .selo.info{background:var(--info-bg);color:var(--info)}
+.selos{display:flex;flex-wrap:wrap;gap:4px;align-items:flex-start}
+.num{font-family:var(--mono);font-size:13.5px;white-space:nowrap;font-variant-numeric:tabular-nums}
+.sub{font-size:12.5px;color:var(--ink-2)}
+.nome{font-weight:700}
+
+/* lista no modelo do Estoque (tabela → cartões pelo espaço) */
+.tabela{background:var(--card);border:1px solid var(--line);border-radius:var(--radius)}
+table{width:100%;border-collapse:collapse}
+th{font-size:12px;letter-spacing:.06em;text-transform:uppercase;text-align:left;color:var(--ink-2);background:var(--soft);padding:10px 12px;border-bottom:1px solid var(--line);vertical-align:bottom}
+td{padding:10px 12px;border-bottom:1px solid var(--line);vertical-align:top}
+tr:last-child td{border-bottom:none}
+tr.grupo-cat th{background:#EAF0F5;color:var(--ink);font-size:12.5px}
+tr.grupo-cat th .sub{margin-left:6px;text-transform:none;letter-spacing:0;font-weight:500}
+tr.tambem td{background:#FBFCFD}
+.linha-acoes{display:flex;flex-wrap:wrap;gap:6px;justify-content:flex-end}
+.ic{display:inline-flex;align-items:center;justify-content:center;min-width:40px;min-height:40px;border-radius:10px;border:1px solid transparent;background:transparent;font-size:16px;color:var(--ink-2)}
+.ic:hover{background:var(--chip)}
+
+/* quadros estáticos */
+.quadro{background:var(--card);border:1px solid var(--line);border-radius:var(--radius);padding:16px 18px;display:grid;gap:12px;margin-bottom:16px;min-width:0}
+.quadro h2{font-family:var(--display);font-size:18px;margin:0;text-wrap:balance}
+.quadro h3{font-family:var(--display);font-size:15px;margin:4px 0 0}
+.quadro p{margin:0;max-width:82ch}
+.lados{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr));gap:12px}
+.lado-q{border:1px solid var(--line);border-radius:12px;padding:12px 14px;display:grid;gap:8px;align-content:start;background:var(--soft);min-width:0}
+.lado-q > b{font-family:var(--display);font-size:14px}
+.lado-q ul{margin:0;padding-left:18px;display:grid;gap:6px;font-size:14px}
+.lado-q p{font-size:14px}
+code{font-family:var(--mono);font-size:12.5px;background:var(--chip);border-radius:6px;padding:0 4px;overflow-wrap:anywhere}
+.consumidores{margin:0;padding:0;list-style:none;display:grid;gap:8px}
+.consumidores li{display:grid;grid-template-columns:minmax(0,13em) minmax(0,1fr) auto;gap:4px 12px;align-items:start;border:1px solid var(--line);border-radius:10px;padding:10px 12px;background:var(--card)}
+.consumidores li b{font-family:var(--display);font-size:14px}
+.consumidores li span{font-size:14px;color:var(--ink-2)}
+
+/* gaveta do produto */
+.cena{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,560px);gap:16px;align-items:start}
+.cena > *{min-width:0}
+.cena > .lista{container-type:inline-size}
+.gaveta-vista{background:var(--card);border:1px solid var(--line);border-radius:16px;box-shadow:0 10px 30px rgba(15,34,48,.12);display:flex;flex-direction:column;min-width:0}
+.gaveta-vista header,.dialogo-vista header{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:14px 18px;border-bottom:1px solid var(--line)}
+.gaveta-vista h3,.dialogo-vista h3{font-family:var(--display);font-size:18px;margin:0;min-width:0;text-wrap:balance}
+.gaveta-vista .corpo,.dialogo-vista .corpo{padding:14px 18px;display:grid;gap:12px;align-content:start;container-type:inline-size;min-width:0}
+.gaveta-vista footer,.dialogo-vista footer{display:flex;flex-wrap:wrap;gap:8px;justify-content:flex-end;padding:12px 18px;border-top:1px solid var(--line);background:var(--soft);border-radius:0 0 16px 16px}
+.gaveta-vista footer .bt,.dialogo-vista footer .bt{flex:1 1 150px}
+.secao{border:1px solid var(--line);border-radius:12px;padding:12px;display:grid;gap:10px;min-width:0}
+.secao > h4{margin:0;font-family:var(--display);font-size:14px}
+.duas{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+.cats{display:flex;flex-wrap:wrap;gap:6px}
+.cat{display:inline-flex;align-items:center;gap:6px;min-height:36px;padding:0 12px;border-radius:999px;border:1px solid var(--line-2);background:var(--card);font-weight:600;font-size:13.5px;max-width:100%}
+.cat[aria-pressed="true"]{background:var(--navy);border-color:var(--navy);color:#fff}
+.cat[disabled]{opacity:.6;cursor:not-allowed;border-style:dashed}
+.cat .x{font-weight:800}
+.cat.nova{border-style:dashed;color:var(--info)}
+.dica-dup{display:grid;grid-template-columns:auto minmax(0,1fr);gap:4px 10px;align-items:start;background:var(--info-bg);border-radius:10px;padding:10px 12px;font-size:13.5px}
+.dica-dup b{display:block}
+
+/* diálogo estático */
+.dialogo-vista{background:var(--card);border:1px solid var(--line);border-radius:16px;box-shadow:0 20px 50px rgba(0,0,0,.18);display:flex;flex-direction:column;max-width:640px;min-width:0}
+.passos{margin:0;padding-left:20px;display:grid;gap:8px;font-size:14px}
+.difs{margin:0;padding:0;list-style:none;display:grid;gap:8px}
+.difs li{display:grid;grid-template-columns:minmax(0,9em) minmax(0,1fr) minmax(0,1fr);gap:4px 10px;border:1px solid var(--line);border-radius:10px;padding:8px 10px;font-size:13.5px;align-items:start}
+.difs li.cab{border:none;padding:0 10px;font-size:12px;font-weight:700;color:var(--ink-2);text-transform:uppercase;letter-spacing:.05em}
+.difs li.dif{border-color:var(--warn);box-shadow:inset 3px 0 0 var(--warn)}
+
+/* cardápio e PDV */
+.telas{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,330px),1fr));gap:14px}
+.tela{background:var(--card);border:1px solid var(--line);border-radius:16px;overflow:hidden;display:flex;flex-direction:column;min-width:0}
+.tela > header{background:var(--navy);color:#fff;padding:10px 14px;font-family:var(--display);font-weight:700;font-size:14px;display:flex;flex-wrap:wrap;justify-content:space-between;gap:6px}
+.tela > header span{font-family:var(--body);font-weight:500;font-size:12.5px;color:#C9D6E2}
+.tela .conteudo{padding:12px 14px;display:grid;gap:10px;min-width:0}
+.tela .conteudo > .selo{justify-self:start}
+.secao-cardapio h4{margin:6px 0 6px;font-family:var(--display);font-size:15px}
+.item-c{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:2px 10px;border:1px solid var(--line);border-radius:12px;padding:10px 12px;align-items:start}
+.item-c.mesmo{border-color:var(--gold);box-shadow:inset 3px 0 0 var(--gold)}
+.item-c .preco{font-family:var(--mono);font-weight:700}
+.pilulas{display:flex;flex-wrap:wrap;gap:6px}
+.pilula{min-height:36px;padding:0 12px;border-radius:999px;border:1px solid var(--line-2);background:var(--card);font-weight:600;font-size:13.5px}
+.pilula[aria-pressed="true"]{background:var(--gold);border-color:var(--gold);color:var(--on-gold)}
+.grade{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,130px),1fr));gap:8px}
+.cartao-p{border:1px solid var(--line);border-radius:12px;padding:10px;display:grid;gap:4px;min-width:0;background:var(--soft)}
+.cartao-p.mesmo{border-color:var(--gold);background:#FFF8EA}
+.cartao-p b{font-size:14px}
+.zap{background:#ECE5DD;padding:12px;display:grid;gap:8px}
+.bolha{max-width:85%;padding:8px 10px;border-radius:10px;font-size:14px;background:#fff;box-shadow:0 1px 1px rgba(0,0,0,.1)}
+.bolha.cli{justify-self:end;background:#DCF8C6}
+.bolha ul{margin:4px 0 0;padding-left:18px}
+.linha-conf{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px 10px;border:1px solid var(--line);border-radius:12px;padding:10px 12px;align-items:start}
+.linha-conf .cats-app{display:flex;flex-wrap:wrap;gap:4px;margin-top:4px}
+
+.notas{background:var(--card);border:1px solid var(--line);border-radius:var(--radius);padding:16px 18px}
+.notas h2{font-family:var(--display);font-size:18px;margin:0 0 8px}
+.notas h3{font-family:var(--display);font-size:15px;margin:16px 0 4px}
+.notas ol,.notas ul{margin:4px 0;padding-left:20px;display:grid;gap:8px}
+.notas p{margin:4px 0;max-width:80ch}
+.notas li{max-width:90ch}
+.notas .rec{display:inline-block;background:var(--ok-bg);color:var(--ok);font-weight:700;font-size:12px;border-radius:999px;padding:1px 8px;margin-left:4px}
+
+#toast{position:fixed;left:0;right:0;margin:0 auto;width:fit-content;bottom:22px;background:var(--navy);color:#fff;padding:11px 18px;border-radius:12px;font-weight:600;z-index:60;box-shadow:0 10px 26px rgba(0,0,0,.25);max-width:calc(100% - 24px)}
+
+@media (max-width:1000px){ .app{grid-template-columns:1fr} .lado{display:none} main{padding:16px 16px 80px} }
+@container (max-width:1080px){ .cena{grid-template-columns:minmax(0,1fr)} }
+/* 5 colunas: abaixo de 860 px de espaço, cada produto vira um cartão (a lista não rola para o lado) */
+@container (max-width:860px){
+  main .tabela{border:none;background:none} main thead{display:none}
+  main tbody tr{display:block;background:var(--card);border:1px solid var(--line);border-radius:var(--radius);padding:12px;margin-bottom:10px}
+  main tbody tr.tambem{background:#FBFCFD}
+  main tbody tr.grupo-cat{background:none;border:none;padding:8px 2px 2px;margin:0}
+  main tbody tr.grupo-cat th{display:block;background:none;padding:0;border:none}
+  main td{display:grid;grid-template-columns:minmax(0,8.5em) minmax(0,1fr);gap:4px 12px;border:none;padding:6px 0;border-top:1px dashed var(--line);background:none!important}
+  main td::before{content:attr(data-rot);font-size:12.5px;font-weight:700;color:var(--ink-2)}
+  main td.c-item{display:block;border-top:none;padding-top:0} main td.c-item::before,main td.c-acoes::before{content:none}
+  main td.c-acoes{display:block;margin-top:6px} main .linha-acoes{justify-content:stretch} main .linha-acoes .bt{flex:1 1 140px}
+  .consumidores li{grid-template-columns:minmax(0,1fr)}
+}
+@container (max-width:460px){ .duas{grid-template-columns:1fr} main td{grid-template-columns:1fr} .difs li{grid-template-columns:minmax(0,1fr)} .difs li.cab{display:none} .difs li span[data-rot]::before{content:attr(data-rot) ": ";font-weight:700;color:var(--ink-2)} }
+@media (prefers-reduced-motion:reduce){ *{scroll-behavior:auto!important;transition:none!important;animation:none!important} }
+</style>
+</head>
+<body>
+<div class="app">
+  <nav class="lado" aria-label="Menu principal">
+    <div class="marca"><svg viewBox="0 0 80 80" aria-hidden="true"><circle cx="40" cy="40" r="29" fill="none" stroke="#E2A340" stroke-width="4.5"/><path d="M33 28V54M33 28H42A7.5 7 0 0 1 42 42H33M36 42L49 54" fill="none" stroke="#fff" stroke-width="6" stroke-linecap="round" stroke-linejoin="round"/></svg>Regem</div>
+    <a href="#">Dashboard</a><a href="#">PDV · Balcão</a><a href="#">Delivery</a>
+    <a href="#" class="sub">Gestão do catálogo</a>
+    <a href="#">Estoque</a><a href="#">Cadastros</a><a href="#" class="sub" aria-current="page">Produtos</a>
+  </nav>
+
+  <main>
+    <div class="trilha">Cadastros</div>
+    <h1>O mesmo produto em várias categorias</h1>
+
+    <div class="abas" role="tablist" aria-label="Partes do protótipo">
+      <button class="aba" role="tab" id="t-achei" aria-selected="true" aria-controls="p-achei">O que achei</button>
+      <button class="aba" role="tab" id="t-cad" aria-selected="false" tabindex="-1" aria-controls="p-cad">Cadastros</button>
+      <button class="aba" role="tab" id="t-pdv" aria-selected="false" tabindex="-1" aria-controls="p-pdv">Cardápio e PDV</button>
+      <button class="aba" role="tab" id="t-juntar" aria-selected="false" tabindex="-1" aria-controls="p-juntar">Juntar cópias</button>
+      <button class="aba" role="tab" id="t-notas" aria-selected="false" tabindex="-1" aria-controls="p-notas">Notas e decisões</button>
+    </div>
+
+    <!-- ═════════════ O QUE ACHEI ═════════════ -->
+    <section id="p-achei" role="tabpanel" aria-labelledby="t-achei">
+      <div class="quadro">
+        <h2>O caso de 22/12: o mesmo produto em duas categorias vira dois produtos</h2>
+        <p>No primeiro dia da Mister Burger só no Regem, o <b>Milk-shake de Ovomaltine</b> precisava aparecer em <b>Bebidas</b> e em <b>Sobremesas</b>. O produto do Regem tem uma categoria só, então a loja usou <b>Duplicar</b>. A cópia nasceu sem código PDV — o "Duplicar" zera o código de propósito, porque o código é único na empresa — e virou outro produto.</p>
+        <div class="lados">
+          <div class="lado-q">
+            <b>O que a cópia sem código causa</b>
+            <ul>
+              <li><b>Venda dividida:</b> "Milk-shake" e "Milk-shake (cópia)" são dois produtos nos relatórios (Mais vendidos, Curva ABC, ranking). Nenhum dos dois mostra a venda inteira.</li>
+              <li><b>Nada liga nos apps:</b> o iFood e a 99 mandam o pedido com o código PDV; sem código, a cópia não casa com nada e não recebe preço nem pausa do Regem.</li>
+              <li><b>Dois cadastros para manter:</b> mudar o preço ou pausar num não muda o outro.</li>
+            </ul>
+          </div>
+          <div class="lado-q">
+            <b>O que existe hoje no Regem</b>
+            <ul>
+              <li><code>produto.categoria_id</code>: uma categoria por produto, escolhida no cadastro (o serviço não aceita produto sem ela).</li>
+              <li><code>idx_produto_codigo</code> (mig 021): o código é único na empresa — duas linhas não podem ter o mesmo.</li>
+              <li><b>Duplicar</b> copia variações, combo, complementos, faixas e destinos, e zera o código e as marcas "Está no iFood" e "Está na 99".</li>
+              <li>A venda grava o <b>produto</b> (o id), nunca a categoria: o que se vende de um produto soma num produto só.</li>
+            </ul>
+          </div>
+        </div>
+        <h3>A proposta, em uma frase</h3>
+        <p>A categoria de hoje continua a <b>principal</b> (obrigatória) e entra o campo <b>"Também aparece em"</b>, com outras categorias da empresa. Cada aparição é o MESMO produto: mesmo código, preço, estoque, pausa e ficha.</p>
+      </div>
+
+      <div class="quadro">
+        <h2>Quem mostra o produto por categoria, e o que muda em cada um</h2>
+        <ul class="consumidores">
+          <li><b>Cardápio digital e QR da mesa</b><span>Monta as seções pela categoria (<code>secoesDoCardapio</code>). Passa a pôr o produto também em cada categoria de "Também aparece em" que está aberta agora.</span><span class="selo ok">Muda</span></li>
+          <li><b>PDV · Balcão, Garçom e Comandas</b><span>Pílulas das categorias e o seletor do produto. A pílula da categoria extra mostra o produto.</span><span class="selo ok">Muda</span></li>
+          <li><b>Atendente do WhatsApp</b><span>Lê o mesmo cardápio digital. "O que tem de sobremesa?" passa a listar o milk-shake; a busca por "sobremesa" acha.</span><span class="selo ok">Muda</span></li>
+          <li><b>Conferir com os apps (iFood e 99)</b><span>O item do app com o MESMO código e o MESMO nome em duas categorias hoje fica "Código repetido". Passa a ser uma linha só, ligada ao produto, com as duas categorias.</span><span class="selo ok">Muda</span></li>
+          <li><b>Relatórios</b><span>Nenhum relatório de hoje agrupa venda por categoria: somam pelo produto. Com o produto único, a venda aparece inteira.</span><span class="selo neutro">Não muda</span></li>
+          <li><b>Totem (GoGeM) e TV (RegeMBoard)</b><span>Recebem o produto com a categoria principal. Mostrar nas outras pede mudança no app do totem e no da TV (fase 2).</span><span class="selo warn">Fase 2</span></li>
+          <li><b>Exportar para a 99, Cardápio Web e Anota AI</b><span>Mandam o produto na categoria principal. Mandar nas outras muda o que vai ao marketplace (fase 2, com a documentação de cada um).</span><span class="selo warn">Fase 2</span></li>
+          <li><b>Fidelidade por categoria</b><span>O plano que pontua uma categoria olha a principal do produto.</span><span class="selo neutro">Não muda</span></li>
+        </ul>
+      </div>
+    </section>
+
+    <!-- ═════════════ CADASTROS ═════════════ -->
+    <section id="p-cad" role="tabpanel" aria-labelledby="t-cad" hidden>
+      <div class="prot" role="group" aria-label="Estado do protótipo">
+        <b>Protótipo — ver:</b>
+        <button type="button" data-cad="normal" aria-pressed="true">editar</button>
+        <button type="button" data-cad="trocou" aria-pressed="false">trocou a principal</button>
+        <button type="button" data-cad="conflito" aria-pressed="false">outra pessoa salvou</button>
+        <button type="button" data-cad="duplicar" aria-pressed="false">"Duplicar"</button>
+      </div>
+
+      <div class="cena">
+        <div class="lista">
+          <div class="barra">
+            <div><h2>Produtos <span class="num">· 184</span></h2><p class="resumo">Agrupados pela categoria. O produto aparece em cada categoria marcada; a linha extra leva a marca "também aqui".</p></div>
+            <div class="acoes"><button type="button" class="bt pri">＋ Novo produto</button></div>
+          </div>
+          <div class="tabela">
+            <table>
+              <caption class="sr">Produtos de Cadastros, por categoria</caption>
+              <thead><tr><th scope="col">Produto</th><th scope="col">Código PDV</th><th scope="col">Preço</th><th scope="col">Categorias</th><th scope="col"><span class="sr">Ações</span></th></tr></thead>
+              <tbody>
+                <tr class="grupo-cat"><th colspan="5">Bebidas <span class="sub">12 produtos</span></th></tr>
+                <tr>
+                  <td class="c-item" data-rot="Produto"><span class="nome">Milk-shake de Ovomaltine</span><div class="sub">500 ml</div></td>
+                  <td data-rot="Código PDV"><span class="num">2051</span></td>
+                  <td data-rot="Preço"><span class="num">R$ 19,90</span></td>
+                  <td data-rot="Categorias"><div class="selos"><span class="selo neutro">principal</span><span class="selo info">também em Sobremesas</span></div></td>
+                  <td class="c-acoes"><div class="linha-acoes"><button type="button" class="bt peq">Editar</button></div></td>
+                </tr>
+                <tr>
+                  <td class="c-item" data-rot="Produto"><span class="nome">Refrigerante lata</span><div class="sub">350 ml</div></td>
+                  <td data-rot="Código PDV"><span class="num">3001</span></td>
+                  <td data-rot="Preço"><span class="num">R$ 6,00</span></td>
+                  <td data-rot="Categorias"><div class="selos"><span class="selo neutro">principal</span></div></td>
+                  <td class="c-acoes"><div class="linha-acoes"><button type="button" class="bt peq">Editar</button></div></td>
+                </tr>
+                <tr class="grupo-cat"><th colspan="5">Sobremesas <span class="sub">5 produtos</span></th></tr>
+                <tr class="tambem">
+                  <td class="c-item" data-rot="Produto"><span class="nome">Milk-shake de Ovomaltine</span><div class="sub">o mesmo produto de Bebidas</div></td>
+                  <td data-rot="Código PDV"><span class="num">2051</span></td>
+                  <td data-rot="Preço"><span class="num">R$ 19,90</span></td>
+                  <td data-rot="Categorias"><div class="selos"><span class="selo info">também aqui · principal: Bebidas</span></div></td>
+                  <td class="c-acoes"><div class="linha-acoes"><button type="button" class="bt peq">Editar</button></div></td>
+                </tr>
+                <tr>
+                  <td class="c-item" data-rot="Produto"><span class="nome">Petit gâteau</span><div class="sub">com sorvete</div></td>
+                  <td data-rot="Código PDV"><span class="num">4012</span></td>
+                  <td data-rot="Preço"><span class="num">R$ 24,00</span></td>
+                  <td data-rot="Categorias"><div class="selos"><span class="selo neutro">principal</span></div></td>
+                  <td class="c-acoes"><div class="linha-acoes"><button type="button" class="bt peq">Editar</button></div></td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+          <p class="sub" style="margin-top:10px">Na Gestão do catálogo (Delivery › Gestão do catálogo › Produtos e preços) a lista por categoria faz o mesmo: o produto aparece na categoria extra com "também aqui · principal: Bebidas", e o preço e a pausa de lá são os do produto — mudar numa linha muda nas duas.</p>
+        </div>
+
+        <!-- a gaveta do produto -->
+        <div class="gaveta-vista" role="region" aria-labelledby="g-tit">
+          <header><h3 id="g-tit">Editar produto · Milk-shake de Ovomaltine</h3><button type="button" class="ic" aria-label="Fechar">✕</button></header>
+          <div class="corpo">
+            <div id="cad-conflito" class="aviso crit" hidden>
+              <p><b>Outra pessoa mudou as categorias deste produto enquanto você editava.</b> Agora está salvo: principal <b>Bebidas</b>, também em <b>Sobremesas</b> e <b>Promoções</b>. Nada do que você mudou foi gravado.</p>
+              <div class="acoes"><button type="button" class="bt peq">Usar o que está salvo</button></div>
+            </div>
+            <div class="duas">
+              <div class="campo"><label for="f-nome">Nome</label><input id="f-nome" value="Milk-shake de Ovomaltine"></div>
+              <div class="campo"><label for="f-cod">Código PDV</label><input id="f-cod" value="2051"><span class="dica">O mesmo nas três: Regem, iFood e 99.</span></div>
+            </div>
+            <div class="secao">
+              <h4>Categoria</h4>
+              <div class="campo">
+                <label for="f-princ">Categoria principal</label>
+                <select id="f-princ"><option selected>Bebidas</option><option>Sobremesas</option><option>Lanches</option><option>Promoções</option></select>
+                <span class="dica">Obrigatória. É a categoria do produto no totem, na TV, no que vai para a 99 e na fidelidade.</span>
+              </div>
+              <div class="campo">
+                <span class="rot" id="r-tambem">Também aparece em</span>
+                <div class="cats" role="group" aria-labelledby="r-tambem" id="cats-extra">
+                  <button type="button" class="cat" data-cat="Bebidas" disabled aria-pressed="false" title="">Bebidas · é a principal</button>
+                  <button type="button" class="cat" data-cat="Sobremesas" aria-pressed="true">Sobremesas <span class="x" aria-hidden="true">✓</span></button>
+                  <button type="button" class="cat" data-cat="Lanches" aria-pressed="false">Lanches</button>
+                  <button type="button" class="cat" data-cat="Promoções" aria-pressed="false">Promoções</button>
+                  <button type="button" class="cat nova">＋ cadastrar nova</button>
+                </div>
+                <span class="dica" id="dica-extra">Mesmo produto em cada categoria marcada: mesmo código, preço, estoque, pausa e ficha. Os relatórios somam tudo no produto.</span>
+              </div>
+              <div id="cad-trocou" class="aviso info" hidden><p><b>Sobremesas</b> virou a principal e saiu de "Também aparece em". <b>Bebidas</b> pode entrar na lista, se o produto deve continuar lá.</p></div>
+            </div>
+            <div id="cad-dup" class="dica-dup" hidden>
+              <span aria-hidden="true">💡</span>
+              <div><b>Quer o MESMO produto em outra categoria?</b>Use "Também aparece em", aqui em cima. O "Duplicar" cria outro produto, sem código PDV, que vende e conta separado.</div>
+            </div>
+            <div class="duas">
+              <div class="campo"><label for="f-preco">Preço de venda</label><input id="f-preco" value="19,90"></div>
+              <div class="campo"><label for="f-ficha">Ficha técnica</label><input id="f-ficha" value="Milk-shake 500 ml"></div>
+            </div>
+          </div>
+          <footer><button type="button" class="bt" id="bt-dup">Duplicar</button><button type="button" class="bt">Cancelar</button><button type="button" class="bt pri" id="bt-salvar">Salvar produto</button></footer>
+        </div>
+      </div>
+    </section>
+
+    <!-- ═════════════ CARDÁPIO E PDV ═════════════ -->
+    <section id="p-pdv" role="tabpanel" aria-labelledby="t-pdv" hidden>
+      <div class="prot" role="group" aria-label="Estado do protótipo">
+        <b>Protótipo — ver:</b>
+        <button type="button" data-pdv="normal" aria-pressed="true">as duas abertas</button>
+        <button type="button" data-pdv="fechada" aria-pressed="false">Bebidas fora do horário</button>
+        <button type="button" data-pdv="esgotado" aria-pressed="false">esgotado</button>
+      </div>
+      <div id="pdv-fechada" class="aviso info" hidden><p><b>Bebidas está fora do horário</b> (só das 18h às 23h): a seção some, e o milk-shake continua em <b>Sobremesas</b>, que está aberta. O pedido passa — o produto vende enquanto alguma das categorias dele está aberta.</p></div>
+      <div id="pdv-esgotado" class="aviso" hidden><p><b>Esgotado é do produto</b>: o milk-shake aparece "esgotado" nas duas seções e no PDV, e o pedido recusa nas duas.</p></div>
+      <div class="telas">
+        <div class="tela">
+          <header>Cardápio digital · /c/mister<span>o mesmo no QR da mesa</span></header>
+          <div class="conteudo">
+            <div class="secao-cardapio" id="sec-bebidas">
+              <h4>Bebidas</h4>
+              <div class="item-c mesmo"><div><b>Milk-shake de Ovomaltine</b><div class="sub">500 ml</div></div><span class="preco" data-esg>R$ 19,90</span></div>
+              <div class="item-c"><div><b>Refrigerante lata</b><div class="sub">350 ml</div></div><span class="preco">R$ 6,00</span></div>
+            </div>
+            <div class="secao-cardapio">
+              <h4>Sobremesas</h4>
+              <div class="item-c mesmo"><div><b>Milk-shake de Ovomaltine</b><div class="sub">500 ml</div></div><span class="preco" data-esg>R$ 19,90</span></div>
+              <div class="item-c"><div><b>Petit gâteau</b><div class="sub">com sorvete</div></div><span class="preco">R$ 24,00</span></div>
+            </div>
+            <p class="sub">A borda dourada é só do protótipo: o cliente vê o produto igual nas duas seções. No carrinho é uma linha só.</p>
+          </div>
+        </div>
+        <div class="tela">
+          <header>PDV · Balcão<span>a pílula da categoria extra mostra o produto</span></header>
+          <div class="conteudo">
+            <div class="pilulas" role="group" aria-label="Categorias do balcão">
+              <button type="button" class="pilula" aria-pressed="false" id="pil-beb">Bebidas</button>
+              <button type="button" class="pilula" aria-pressed="false">Lanches</button>
+              <button type="button" class="pilula" aria-pressed="true">Sobremesas</button>
+            </div>
+            <div class="grade">
+              <div class="cartao-p mesmo"><b>Milk-shake de Ovomaltine</b><span class="num" data-esg>R$ 19,90</span></div>
+              <div class="cartao-p"><b>Petit gâteau</b><span class="num">R$ 24,00</span></div>
+              <div class="cartao-p"><b>Brownie</b><span class="num">R$ 12,00</span></div>
+            </div>
+            <p class="sub">Vender pela pílula de Sobremesas lança o produto 2051 — o mesmo do botão de Bebidas.</p>
+          </div>
+        </div>
+        <div class="tela">
+          <header>Atendente do WhatsApp<span>lê o mesmo cardápio digital</span></header>
+          <div class="zap">
+            <div class="bolha cli">Oi! Que sobremesas vocês têm?</div>
+            <div class="bolha">Temos estas sobremesas:<ul><li>Milk-shake de Ovomaltine — R$ 19,90</li><li>Petit gâteau — R$ 24,00</li><li>Brownie — R$ 12,00</li></ul>Quer alguma?</div>
+          </div>
+        </div>
+        <div class="tela">
+          <header>Delivery › Gestão do catálogo › Conferir com os apps<span>iFood</span></header>
+          <div class="conteudo">
+            <p class="sub"><b>Antes:</b> o item 2051 no iFood em Bebidas e em Sobremesas virava duas linhas "Código repetido", que não ligavam.</p>
+            <div class="linha-conf">
+              <div><b>Milk-shake de Ovomaltine</b> <span class="num">· 2051</span>
+                <div class="cats-app"><span class="selo neutro">Bebidas</span><span class="selo neutro">Sobremesas</span></div>
+                <div class="sub">Liga a: Milk-shake de Ovomaltine (2051)</div></div>
+              <span class="selo ok">Igual</span>
+            </div>
+            <p class="sub">O mesmo código com o MESMO nome em mais de uma categoria é o mesmo item: uma linha, com as categorias juntas. Código igual com nome diferente continua "Código repetido".</p>
+          </div>
+        </div>
+        <div class="tela">
+          <header>Relatórios › Mais vendidos<span>hoje</span></header>
+          <div class="conteudo">
+            <div class="item-c"><div><b>Milk-shake de Ovomaltine</b><div class="sub">Bebidas e Sobremesas, somados</div></div><span class="preco">42 un</span></div>
+            <p class="sub">A venda grava o produto, não a categoria em que ele foi tocado. Nenhum relatório de hoje agrupa por categoria; se um vier a agrupar, conta pela principal e diz isso na tela.</p>
+          </div>
+        </div>
+        <div class="tela">
+          <header>Totem (GoGeM) e TV (RegeMBoard)<span>fase 2</span></header>
+          <div class="conteudo">
+            <p>O totem e a TV recebem o produto com a <b>categoria principal</b> — continua como hoje. Para mostrar o milk-shake também em Sobremesas no totem, o app do totem precisa ler a lista nova; a TV escolhe os produtos no painel do RegeMBoard.</p>
+            <span class="selo warn">Só na principal, por enquanto</span>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ═════════════ JUNTAR CÓPIAS ═════════════ -->
+    <section id="p-juntar" role="tabpanel" aria-labelledby="t-juntar" hidden>
+      <div class="prot" role="group" aria-label="Estado do protótipo">
+        <b>Protótipo — ver:</b>
+        <button type="button" data-jun="lista" aria-pressed="true">a faixa e a lista</button>
+        <button type="button" data-jun="dialogo" aria-pressed="false">"Juntar ao original"</button>
+        <button type="button" data-jun="combo" aria-pressed="false">cópia num combo</button>
+        <button type="button" data-jun="feito" aria-pressed="false">juntado</button>
+        <button type="button" data-jun="vazio" aria-pressed="false">nenhuma cópia</button>
+      </div>
+
+      <div id="jun-faixa" class="aviso info">
+        <p><b>3 produtos sem código PDV têm o nome de um produto com código, em outra categoria.</b> Parecem cópias feitas para aparecer em mais de uma categoria — as vendas delas ficam fora do original.</p>
+        <div class="acoes"><button type="button" class="bt peq pri">Ver as cópias</button></div>
+      </div>
+      <div id="jun-vazio" class="aviso ok" hidden><p><b>Nenhuma cópia para juntar.</b> Todo produto sem código tem um nome que não é o de um produto com código.</p></div>
+      <div id="jun-feito" class="aviso ok" hidden><p><b>Juntado.</b> Sobremesas agora mostra o Milk-shake de Ovomaltine (2051). A cópia saiu do balcão e do cardápio digital e continua em Cadastros, com as vendas dela.</p></div>
+
+      <div id="jun-lista">
+        <div class="barra"><div><h2>Cópias para juntar <span class="num">· 3</span></h2><p class="resumo">Produto sem código, ainda à venda no balcão ou no cardápio digital, com o mesmo nome (sem "(cópia)", sem acento e sem caixa) de UM produto com código, em outra categoria.</p></div></div>
+        <div class="tabela">
+          <table>
+            <caption class="sr">Cópias sem código e o original de cada uma</caption>
+            <thead><tr><th scope="col">Cópia (sem código)</th><th scope="col">Categoria da cópia</th><th scope="col">Original</th><th scope="col">Diferenças</th><th scope="col"><span class="sr">Ações</span></th></tr></thead>
+            <tbody>
+              <tr>
+                <td class="c-item" data-rot="Cópia"><span class="nome">Milk-shake de Ovomaltine (cópia)</span></td>
+                <td data-rot="Categoria da cópia">Sobremesas</td>
+                <td data-rot="Original"><div><b>Milk-shake de Ovomaltine</b> <span class="num">· 2051</span><div class="sub">Bebidas</div></div></td>
+                <td data-rot="Diferenças"><div class="selos"><span class="selo warn">preço: R$ 18,00 × R$ 19,90</span></div></td>
+                <td class="c-acoes"><div class="linha-acoes"><button type="button" class="bt peq pri" data-abrir="dialogo">Juntar ao original</button></div></td>
+              </tr>
+              <tr>
+                <td class="c-item" data-rot="Cópia"><span class="nome">X-Bacon</span></td>
+                <td data-rot="Categoria da cópia">Promoções</td>
+                <td data-rot="Original"><div><b>X-Bacon</b> <span class="num">· 1002</span><div class="sub">Lanches</div></div></td>
+                <td data-rot="Diferenças"><div class="selos"><span class="selo ok">nenhuma</span></div></td>
+                <td class="c-acoes"><div class="linha-acoes"><button type="button" class="bt peq pri" data-abrir="dialogo">Juntar ao original</button></div></td>
+              </tr>
+              <tr>
+                <td class="c-item" data-rot="Cópia"><span class="nome">Batata frita (cópia)</span></td>
+                <td data-rot="Categoria da cópia">Porções</td>
+                <td data-rot="Original"><div><b>Batata frita</b> <span class="num">· 5001</span><div class="sub">Acompanhamentos</div></div></td>
+                <td data-rot="Diferenças"><div class="selos"><span class="selo crit">está no combo Trio Bacon</span></div></td>
+                <td class="c-acoes"><div class="linha-acoes"><button type="button" class="bt peq" data-abrir="combo">Por que não dá</button></div></td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      <div id="jun-dialogo" class="dialogo-vista" role="region" aria-labelledby="d-tit" hidden style="margin-top:16px">
+        <header><h3 id="d-tit">Juntar a cópia ao original?</h3><button type="button" class="ic" aria-label="Fechar">✕</button></header>
+        <div class="corpo">
+          <ol class="passos">
+            <li><b>Sobremesas</b> passa a ser "Também aparece em" do <b>Milk-shake de Ovomaltine (2051)</b>.</li>
+            <li>A cópia <b>Milk-shake de Ovomaltine (cópia)</b> fica <b>inativa</b> — sai do balcão, do garçom, do cardápio digital, do QR da mesa, do atendente e do totem — e <b>não é apagada</b>. As vendas dela continuam nos relatórios, com o nome dela. (Se só a cópia vendia num canal, o diálogo diz também que o original passa a vender nele.)</li>
+            <li>Daqui para frente, quem pede em Sobremesas leva o 2051: a venda soma no original e liga ao iFood e à 99.</li>
+          </ol>
+          <ul class="difs" aria-label="Cópia e original">
+            <li class="cab"><span>&nbsp;</span><span>Cópia</span><span>Original (vale depois)</span></li>
+            <li class="dif"><b>Preço</b><span data-rot="Cópia" class="num">R$ 18,00</span><span data-rot="Original" class="num">R$ 19,90</span></li>
+            <li><b>Código PDV</b><span data-rot="Cópia">—</span><span data-rot="Original" class="num">2051</span></li>
+            <li><b>Ficha técnica</b><span data-rot="Cópia">Milk-shake 500 ml</span><span data-rot="Original">Milk-shake 500 ml</span></li>
+          </ul>
+          <div class="aviso"><p>Na categoria Sobremesas o preço passa a ser <b>R$ 19,90</b>, o do original.</p></div>
+          <p class="sub">Para desfazer: na cópia, em Cadastros › Cardápio, toque em "Reativar" e marque de novo "Ativo no balcão (PDV)" e "Ativo no cardápio digital"; no original, tire Sobremesas do "Também aparece em". Fica registrado na auditoria, com como cada um estava.</p>
+        </div>
+        <footer><button type="button" class="bt">Cancelar</button><button type="button" class="bt pri" data-jun-ir="feito">Juntar</button></footer>
+      </div>
+
+      <div id="jun-combo" class="dialogo-vista" role="region" aria-labelledby="c-tit" hidden style="margin-top:16px">
+        <header><h3 id="c-tit">Esta cópia ainda não dá para juntar</h3><button type="button" class="ic" aria-label="Fechar">✕</button></header>
+        <div class="corpo">
+          <p><b>Batata frita (cópia)</b> faz parte do combo <b>Trio Bacon</b>. Inativar a cópia não a tira do combo: a venda do combo seguiria baixando o estoque pela cópia.</p>
+          <p>Troque a cópia pela <b>Batata frita (5001)</b> no combo, em Cadastros › Produtos › Trio Bacon, e volte aqui.</p>
+        </div>
+        <footer><button type="button" class="bt pri">Entendi</button></footer>
+      </div>
+    </section>
+
+    <!-- ═════════════ NOTAS E DECISÕES ═════════════ -->
+    <section id="p-notas" role="tabpanel" aria-labelledby="t-notas" hidden>
+      <div class="notas">
+        <h2>Decisões (a recomendada de cada uma)</h2>
+        <ol>
+          <li><b>VC-1 · Um produto, várias categorias.</b> A categoria de hoje continua a principal e obrigatória; "Também aparece em" guarda as outras numa tabela nova (<code>produto_categoria_extra</code>: empresa, produto, categoria, ordem), com índice único por (empresa, produto, categoria). A principal não entra na lista: o servidor recusa, e ao virar principal uma categoria da lista sai dela. Excluir a categoria principal em Cadastros › Cardápio › Categorias passa o produto à primeira do "Também aparece em" (continua à venda onde a loja o pôs); sem nenhuma, ele fica sem categoria, como hoje. <span class="rec">recomendada</span></li>
+          <li><b>VC-2 · A tabela sincroniza com o servidor da loja</b> nos dois sentidos (o PDV mostra a grade por categoria e o cadastro também se edita na loja), com o id pela chave (produto + categoria): a mesma ligação feita nos dois lados é a mesma linha. Tirar uma categoria grava a exclusão lógica. Pede <code>.exe</code> (o daemon muda). <span class="rec">recomendada</span></li>
+          <li><b>VC-3 · Onde aparece:</b> cardápio digital, QR da mesa, PDV do balcão, garçom e comandas, e o atendente do WhatsApp. Cada aparição é o mesmo produto: código, preço, estoque, pausa e ficha. <span class="rec">recomendada</span></li>
+          <li><b>VC-4 · Categoria fora do horário:</b> o produto aparece em cada categoria aberta e o pedido passa enquanto ALGUMA das categorias dele está aberta (antes: a da principal decidia). Sem nenhuma aberta, some e o pedido recusa, como hoje. <span class="rec">recomendada</span></li>
+          <li><b>VC-5 · Relatórios:</b> a venda grava o produto, então soma num produto só. Nenhum relatório de hoje agrupa por categoria; o que vier a agrupar conta pela principal e diz isso na tela. <span class="rec">recomendada</span></li>
+          <li><b>VC-6 · Cadastros › Produtos:</b> o campo "Também aparece em" ao criar e ao editar, com "＋ cadastrar nova"; a lista e a Gestão do catálogo mostram o produto também nas categorias extras, com "também aqui · principal: …". Salvar leva a lista que a tela leu: se outra pessoa mudou no meio, 409 com o que está salvo, nada gravado. <span class="rec">recomendada</span></li>
+          <li><b>VC-7 · "Duplicar" continua</b>, para produto parecido, e copia também as categorias extras. No editor, a dica aponta o "Também aparece em" para quem quer o mesmo produto em outra categoria. <span class="rec">recomendada</span></li>
+          <li><b>VC-8 · Juntar cópias:</b> a faixa em Cadastros lista o produto sem código, ainda à venda, com o mesmo nome (sem "(cópia)", acento e caixa) de UM produto com código, em outra categoria. "Juntar ao original" põe a categoria da cópia (e as outras dela) em "Também aparece em" e inativa a cópia (nunca apaga; "Reativar" desfaz). Sem senha — desmarcar os canais em Cadastros não pede senha hoje —, com auditoria. A cópia ainda usada em algum lugar (combo, opção de etapa, complemento, sugestão, fidelidade, cashback, clube, banner) não junta (o motivo e onde trocar). A encomenda recorrente de um cliente com a cópia passa a levar o original no mesmo "Juntar", com a mesma variação e as mesmas escolhas (o diálogo diz antes) — a loja não muda a recorrência do cliente; só a que escolheu o que o original não tem segura, dizendo o que falta cadastrar no original. O "Juntar" é feito pelo Regem na internet (app.dmsregem.com): no servidor da loja, a gaveta diz isso e não mostra o botão; na nuvem, com o servidor da loja abaixo da 1.30.23, ele espera o servidor atualizado. A cópia inativa não aparece na Gestão do catálogo (uma frase aponta Cadastros › Cardápio, onde fica o "Reativar"), nem pode ser escolhida no "Ligar a um produto" do Conferir com os apps (aparece marcada "inativo"). <span class="rec">recomendada</span></li>
+          <li><b>VC-9 · Conferir com os apps:</b> o item do app com o mesmo código e o mesmo nome em duas categorias é uma linha só, ligada ao produto, com as categorias juntas; pausado só se estiver pausado em todas. Código igual com nome diferente continua "Código repetido"; o mesmo item DUAS vezes na mesma categoria do app (duplicado de verdade) não se junta, e as duas não se ignoram até a loja dar um código a cada uma. O "Ignorar" da linha juntada não muda quando o app reordena, tira ou cria categorias, e o "Desfazer" tira todos os que a escondem, mesmo com a ordem mudada entre a tela e o clique. <span class="rec">recomendada</span></li>
+          <li><b>VC-10 · Totem, TV e o que se exporta aos marketplaces</b> ficam na categoria principal nesta fase: mudar o que o totem, a TV, a 99, o Cardápio Web e o Anota AI recebem pede mudança do outro lado. <span class="rec">recomendada</span></li>
+          <li><b>VC-11 · O Farol</b> não lê a categoria do produto (lê a cozinha e o catálogo pela porta de integração, que não muda): sem mudança no contrato dele. <span class="rec">recomendada</span></li>
+          <li><b>VC-12 · Fidelidade por categoria</b> conta pela principal (o plano de hoje não muda de efeito). <span class="rec">recomendada</span></li>
+        </ol>
+        <h3>Fases</h3>
+        <ul>
+          <li><b>F1 — servidor:</b> a migration (a próxima livre), o sync, o cardápio, o PDV, o atendente, a conferência com os apps e o "Juntar cópias" no servidor, com os testes contra o Postgres.</li>
+          <li><b>F2 — telas:</b> Cadastros › Produtos e a Gestão do catálogo, depois do PR do "preço do balcão × preço do cardápio digital", que mexe nas mesmas telas.</li>
+          <li><b>Depois:</b> totem, TV e exportação aos marketplaces (VC-10), se o dono pedir.</li>
+        </ul>
+      </div>
+    </section>
+  </main>
+</div>
+<div id="toast" role="status" aria-live="polite" hidden></div>
+
+<script>
+(function () {
+  const $ = (s, r = document) => r.querySelector(s);
+  const $$ = (s, r = document) => [...r.querySelectorAll(s)];
+  const toast = (t) => { const el = $('#toast'); el.textContent = t; el.hidden = false; clearTimeout(toast.h); toast.h = setTimeout(() => (el.hidden = true), 2600); };
+
+  // abas
+  const abas = $$('.abas .aba');
+  function ir(aba) {
+    abas.forEach((a) => {
+      const sim = a === aba;
+      a.setAttribute('aria-selected', String(sim));
+      a.tabIndex = sim ? 0 : -1;
+      $('#' + a.getAttribute('aria-controls')).hidden = !sim;
+    });
+  }
+  abas.forEach((a, i) => {
+    a.addEventListener('click', () => ir(a));
+    a.addEventListener('keydown', (e) => {
+      if (e.key !== 'ArrowRight' && e.key !== 'ArrowLeft') return;
+      const n = abas[(i + (e.key === 'ArrowRight' ? 1 : abas.length - 1)) % abas.length];
+      n.focus(); ir(n);
+    });
+  });
+
+  // grupos de estado do protótipo
+  function grupo(attr, aplicar) {
+    const bts = $$('[data-' + attr + ']');
+    bts.forEach((b) => b.addEventListener('click', () => {
+      bts.forEach((x) => x.setAttribute('aria-pressed', String(x === b)));
+      aplicar(b.dataset[attr]);
+    }));
+  }
+
+  // Cadastros
+  const extra = $$('#cats-extra .cat[data-cat]');
+  extra.forEach((b) => b.addEventListener('click', () => {
+    if (b.disabled) return;
+    const sim = b.getAttribute('aria-pressed') !== 'true';
+    b.setAttribute('aria-pressed', String(sim));
+    b.innerHTML = b.dataset.cat + (sim ? ' <span class="x" aria-hidden="true">✓</span>' : '');
+  }));
+  function principal(nome) {
+    $('#f-princ').value = nome;
+    extra.forEach((b) => {
+      const ehPrincipal = b.dataset.cat === nome;
+      b.disabled = ehPrincipal;
+      if (ehPrincipal) b.setAttribute('aria-pressed', 'false');
+      b.innerHTML = b.dataset.cat + (ehPrincipal ? ' · é a principal' : (b.getAttribute('aria-pressed') === 'true' ? ' <span class="x" aria-hidden="true">✓</span>' : ''));
+    });
+  }
+  grupo('cad', (v) => {
+    $('#cad-conflito').hidden = v !== 'conflito';
+    $('#cad-trocou').hidden = v !== 'trocou';
+    $('#cad-dup').hidden = v !== 'duplicar';
+    extra.forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.cat === 'Sobremesas' && v !== 'trocou')));
+    principal(v === 'trocou' ? 'Sobremesas' : 'Bebidas');
+  });
+  $('#f-princ').addEventListener('change', (e) => principal(e.target.value));
+  $('#bt-dup').addEventListener('click', () => { $('#cad-dup').hidden = false; });
+  $('#bt-salvar').addEventListener('click', () => toast('Produto salvo. Aparece em Bebidas e em Sobremesas.'));
+
+  // Cardápio e PDV
+  grupo('pdv', (v) => {
+    $('#pdv-fechada').hidden = v !== 'fechada';
+    $('#pdv-esgotado').hidden = v !== 'esgotado';
+    $('#sec-bebidas').hidden = v === 'fechada';
+    $('#pil-beb').hidden = v === 'fechada';
+    $$('[data-esg]').forEach((el) => (el.textContent = v === 'esgotado' ? 'Esgotado' : 'R$ 19,90'));
+  });
+
+  // Juntar cópias
+  function jun(v) {
+    $('#jun-faixa').hidden = v === 'vazio' || v === 'feito';
+    $('#jun-vazio').hidden = v !== 'vazio';
+    $('#jun-feito').hidden = v !== 'feito';
+    $('#jun-lista').hidden = v === 'vazio';
+    $('#jun-dialogo').hidden = v !== 'dialogo';
+    $('#jun-combo').hidden = v !== 'combo';
+    $$('[data-jun]').forEach((x) => x.setAttribute('aria-pressed', String(x.dataset.jun === v)));
+  }
+  grupo('jun', jun);
+  $$('[data-abrir]').forEach((b) => b.addEventListener('click', () => jun(b.dataset.abrir)));
+  $$('[data-jun-ir]').forEach((b) => b.addEventListener('click', () => jun(b.dataset.junIr)));
+})();
+</script>
+</body>
+</html>

@@ -1,4 +1,5 @@
 import {
+  chavesDaMesmaLinha,
   comparar,
   ignoradosAmbiguos,
   leituraDa99,
@@ -164,9 +165,10 @@ describe('comparar pelo código PDV', () => {
     expect(por('X-Salada')).toMatchObject({ situacao: 'preco', motivo: 'precoDiferente', precos: [29.9], regem: { preco: 32.9 } });
     expect(por('X-Tudo')).toMatchObject({ situacao: 'preco', motivo: 'semPrecoNoRegem', regem: { id: 'p3', preco: null } });
     expect(por('Combo do app')).toMatchObject({ situacao: 'soApp', regem: null, chave: 'pdv:3000' });
-    // INT-R1-42: o item sem código e o de código repetido levam a categoria na chave (o que a leitura do iFood dá de estável).
+    // INT-R1-42: o item sem código leva a categoria na chave (o que a leitura do iFood dá de estável). O de código repetido
+    // leva o nome — a categoria só entra quando o código + nome tem mais de uma linha (mig 610, revisão 2).
     expect(por('Molho extra')).toMatchObject({ situacao: 'naoLiga', motivo: 'semCodigo', chave: 'nome:adicionais|molho extra' });
-    expect(por('Smash Duplo')).toMatchObject({ situacao: 'naoLiga', motivo: 'repetidoNoApp', outros: ['Smash Duplo Cheddar'], chave: 'pdv:2060|smash duplo|burgers' });
+    expect(por('Smash Duplo')).toMatchObject({ situacao: 'naoLiga', motivo: 'repetidoNoApp', outros: ['Smash Duplo Cheddar'], chave: 'pdv:2060|smash duplo' });
     expect(por('Smash Duplo Cheddar')).toMatchObject({ situacao: 'naoLiga', outros: ['Smash Duplo'] });
     expect(por('Wrap')).toMatchObject({ situacao: 'naoLiga', motivo: 'repetidoNoRegem', outros: ['Wrap', 'Wrap (cópia)'], regem: null });
     // Só no Regem: marcado "Está no iFood", ativo e que o app não tem; sem código no Regem, o motivo diz isso.
@@ -333,7 +335,11 @@ describe('comparar pelo código PDV', () => {
       expect(linhas.filter((l) => l.situacao === 'ignorada')).toHaveLength(1);
     });
 
-    it('código repetido com o mesmo nome em duas categorias, e o mesmo nome na MESMA categoria sem código: ainda uma chave por linha', () => {
+    it('o mesmo código com o mesmo nome em duas categorias é UMA linha (mig 610); o mesmo nome na MESMA categoria sem código: ainda uma chave por linha', () => {
+      // Antes da mig 610 eram duas linhas "código repetido no app" (`pdv:500|combo|combos` e `…|promocoes`). Agora é o mesmo
+      // item em duas categorias do app = um produto do Regem com "Também aparece em" (VC-9): uma linha, a chave do código, as
+      // duas categorias e os dois preços. O "Ignorar" gravado pela chave de antes não a esconde — o motivo dele (o código
+      // repetido) deixou de existir, e a linha volta para a loja decidir de novo.
       const repetido = conferir(
         [
           app({ id: 'i0', pdv: '500', nome: 'Combo', grupos: ['Combos'], precos: [24] }),
@@ -341,10 +347,7 @@ describe('comparar pelo código PDV', () => {
         ],
         new Set(['pdv:500|combo|combos']),
       );
-      expect(repetido.map((l) => [l.chave, l.situacao]).sort()).toEqual([
-        ['pdv:500|combo|combos', 'ignorada'],
-        ['pdv:500|combo|promocoes', 'naoLiga'],
-      ]);
+      expect(repetido.map((l) => [l.chave, l.situacao, l.grupos, l.precos])).toEqual([['pdv:500', 'soApp', ['Combos', 'Promoções'], [24, 32]]]);
       const gemeos = conferir(
         [
           app({ id: 'i0', pdv: null, nome: 'Combo', grupos: ['Combos'], precos: [24] }),
@@ -409,6 +412,33 @@ describe('comparar pelo código PDV', () => {
       );
       expect(repetidoAntigo.find((l) => l.nome === 'Combo')).toMatchObject({ situacao: 'ignorada', chave: 'pdv:500|combo' });
       expect(repetidoAntigo.find((l) => l.nome === 'Combo da casa')).toMatchObject({ situacao: 'naoLiga' });
+    });
+  });
+
+  describe('(r3) as chaves que escondem a MESMA linha, para o "Desfazer" (pela identidade, nunca pela ordem das categorias)', () => {
+    const ms = (id: string, nome: string, grupo: string) => app({ id, pdv: 'MS1', nome, grupos: [grupo], precos: [18] });
+    // Juntada: o Milk-shake em Bebidas e em Sobremesas, e o de morango com o mesmo código (o código leva o nome na chave).
+    const juntada = [ms('i0', 'Milk-shake', 'Bebidas'), ms('i1', 'Milk-shake', 'Sobremesas'), ms('i2', 'Milk-shake|morango', 'Bebidas')];
+
+    it('a chave de qualquer categoria, em qualquer ordem, acha as outras da mesma linha; a de outro nome nunca entra', () => {
+      for (const leitura of [juntada, [juntada[1], juntada[0], juntada[2]], [juntada[1], juntada[2]]]) {
+        const mesma = chavesDaMesmaLinha('item', leitura, 'pdv:MS1|milk-shake|bebidas');
+        expect(['pdv:MS1|milk-shake', 'pdv:MS1|milk-shake|bebidas', 'pdv:MS1|milk-shake|sobremesas', 'pdv:MS1|milk-shake|acai'].every(mesma)).toBe(true);
+        // A do morango (com o `|` escapado na nova; a de antes, sem escapar, começa igual — e é de outra linha).
+        expect(mesma('pdv:MS1|milk-shake%7Cmorango')).toBe(false);
+        expect(mesma('pdv:MS1|milk-shake|morango')).toBe(false);
+        expect(mesma('pdv:MS2|milk-shake')).toBe(false);
+      }
+    });
+
+    it('o item duplicado no app de verdade (o mesmo nome repetido na mesma categoria): cada aparição é uma linha — só a chave pedida', () => {
+      const duplicada = [ms('i0', 'Milk-shake', 'Bebidas'), ms('i1', 'Milk-shake', 'Bebidas'), app({ id: 'i2', pdv: 'AC1', nome: 'Açaí', grupos: ['Sobremesas'] }), ms('i3', 'Milk-shake', 'Sobremesas')];
+      const mesma = chavesDaMesmaLinha('item', duplicada, 'pdv:MS1|milk-shake|bebidas');
+      expect(mesma('pdv:MS1|milk-shake|bebidas')).toBe(true);
+      expect(mesma('pdv:MS1|milk-shake|sobremesas')).toBe(false);
+      expect(mesma('pdv:MS1|milk-shake')).toBe(false);
+      // Fora da leitura (o item saiu do app): só a própria.
+      expect(chavesDaMesmaLinha('item', [], 'pdv:MS1|milk-shake|bebidas')('pdv:MS1|milk-shake|sobremesas')).toBe(false);
     });
   });
 });

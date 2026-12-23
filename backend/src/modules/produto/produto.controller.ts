@@ -322,6 +322,31 @@ export class ProdutoController {
     return this.service.listar(user.tenantId, !!user.permissoes?.ver_financeiro, atual);
   }
 
+  // "Juntar cópias" (mig 610, VC-8): os produtos sem código que são cópia de um produto com código, em outra categoria.
+  // Antes do `:id` (senão o Nest lê "copias-para-juntar" como id).
+  @Get('copias-para-juntar')
+  @Roles(...GESTOR)
+  copiasParaJuntar(@CurrentUser() user: AuthUser) {
+    return this.service.copiasParaJuntar(user.tenantId);
+  }
+
+  // Junta a cópia ao original: a categoria dela vira "Também aparece em" do original, o canal em que só ela vendia passa ao
+  // original e ela é inativada (nunca apagada — as vendas dela ficam nos relatórios). Auditado com o "de"; sem senha (desmarcar
+  // não pede senha). O corpo `{ originalId, esperado }` é conferido campo a campo no serviço (`lerPedidoDoJuntar`, V158).
+  @Post(':id/juntar-ao-original')
+  @Roles(...GESTOR)
+  juntarAoOriginal(@CurrentUser() user: AuthUser, @Param('id', ParseUUIDPipe) id: string, @Body() corpo: unknown) {
+    return this.service.juntarCopia(user.tenantId, id, corpo, { id: user.colaboradorId ?? null, perfil: user.categoria ?? null });
+  }
+
+  // "Reativar" o produto inativo (a cópia que o "Juntar" inativou): só o `ativo` volta, auditado com o "de → para". Sem corpo:
+  // o PATCH não aceita `ativo` (inativar é só pelo "Juntar", que confere onde o produto é usado).
+  @Post(':id/reativar')
+  @Roles(...GESTOR)
+  reativar(@CurrentUser() user: AuthUser, @Param('id', ParseUUIDPipe) id: string) {
+    return this.service.reativarProduto(user.tenantId, id, { id: user.colaboradorId ?? null, perfil: user.categoria ?? null });
+  }
+
   @Get(':id')
   @RequirePermUmaDe(...QUEM_VENDE_LE)
   getOne(@CurrentUser() user: AuthUser, @Param('id') id: string) {
