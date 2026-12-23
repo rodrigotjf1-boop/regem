@@ -1056,7 +1056,7 @@ textarea.inp{min-height:96px;padding:8px 12px}
   function celSeguro(c) {
     var s = sit(c);
     if (s === 'faltando') return duas('—', 'Ninguém guardou');
-    if (s === 'pendencia') return duas('—', 'Não saiu em ' + brc(c.pend.dia));
+    if (s === 'pendencia') return duas(br(seguroDe(c)), 'Não saiu em ' + brc(c.pend.dia));
     if (s === 'andamento') return duas(br(c.and.ate), 'Você tira até lá');
     if (s === 'pedir') return duas('—', 'Só quando pedirem');
     return duas(br(seguroDe(c)), faltam(seguroDe(c)));
