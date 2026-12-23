@@ -1,0 +1,1529 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Regem — Certidões e caixas do governo (protótipo)</title>
+<meta name="claude:search" content="Protótipo navegável de um sistema de gestão de restaurantes: as certidões da empresa (federal, trabalhista, FGTS, estado e cidade) guardadas com a validade e o último dia seguro, as caixas de mensagem do governo (Receita, Simples, Justiça e Ministério do Trabalho) que o sistema lembra de olhar sem nunca abrir, a busca diária no Diário da Justiça pelo nome da empresa e as conversas com o administrador virtual no WhatsApp.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Archivo:wght@600;700;800&family=Figtree:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;700&display=swap" rel="stylesheet">
+<style>
+/* PROTÓTIPO (23/12/2026) — CERTIDÕES E CAIXAS DO GOVERNO (`certidoes-pendencias`), a quarta peça da AG8 do plano dos agentes
+   (docs/plano-agentes.md do hub: a ficha do agente, a tabela das fontes do governo, o portão da AG8 — item 10 —, a seção 12.6, a
+   seção 5.13 e as decisões D-AG-26 e D-AG-29; os anexos 06a, 06b, 08 e 09). Para o dono aprovar ANTES do código.
+   Nada aqui fala com o Regem, com o governo nem com tribunal nenhum; a empresa, as pessoas, o contador, o advogado, o CNPJ, os
+   processos e os valores são inventados, e cada prazo tem a fonte. A situação de cada certidão e de cada caixa é CONTA (a data contra
+   o "hoje" do protótipo), nunca escrita à mão. Aproveita Vencimentos (regem-vencimentos.html): as certidões entram como um tipo de
+   papel, e as caixas e o Diário como duas abas dela. Estilo dos irmãos regem-notas-de-compra-sefaz.html, regem-contas-a-pagar.html e
+   regem-agenda-obrigacoes.html; os ajustes no modelo de regem-configuracoes.html. */
+:root{
+  --bg:#F1F4F8; --card:#FFFFFF; --ink:#132536; --ink-2:#43586C; --line:#DEE5EC; --line-2:#C8D2DC;
+  --gold:#E8A845; --on-gold:#281B06; --navy:#0F2230; --ok:#0F6647; --ok-bg:#E3F4EC; --crit:#B93232; --crit-bg:#FBE9E9;
+  --warn:#9A4B1C; --warn-bg:#FCEDE4; --info:#2C6699; --info-bg:#E6F0F8; --ouro:#7A5209; --ouro-bg:#FCF1DD; --radius:12px;
+  --wa:#075E54; --wa-fundo:#ECE5DD; --wa-meu:#DCF8C6; --wa-dele:#FFFFFF;
+  --display:'Archivo',sans-serif; --body:'Figtree',sans-serif; --mono:'JetBrains Mono',monospace;
+}
+*{box-sizing:border-box}
+html,body{margin:0}
+body{font-family:var(--body);background:var(--bg);color:var(--ink);font-size:15px;line-height:1.45;overflow-wrap:break-word}
+button,input,select,textarea{font:inherit;color:inherit}
+button{cursor:pointer}
+button:disabled{cursor:not-allowed}
+:focus-visible{outline:3px solid #3A7FB8;outline-offset:2px}
+[hidden]{display:none!important}
+@media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+img,svg{max-width:100%}
+code{font-family:var(--mono);font-size:.9em;overflow-wrap:anywhere}
+
+/* ── faixa do protótipo (fora do app) e abas ── */
+.proto{background:#0B1822;color:#D5E0EA;padding:10px 16px;display:flex;flex-wrap:wrap;gap:10px 16px;align-items:center}
+.proto strong{font-family:var(--display);color:#fff;font-size:14px}
+.proto .obs{font-size:12.5px;color:#9FB2C4;min-width:0}
+.abas{display:flex;flex-wrap:wrap;gap:8px}
+.aba{display:inline-flex;align-items:center;gap:8px;min-height:38px;padding:6px 14px;border-radius:10px;border:1px solid #2E4456;background:#13283A;color:#D5E0EA;font-weight:600;font-size:14px}
+.aba[aria-pressed="true"]{background:var(--gold);border-color:var(--gold);color:var(--on-gold);font-weight:700}
+
+main{max-width:1500px;margin:0 auto;padding:16px 16px 110px}
+.vista > h1{font-family:var(--display);font-size:clamp(20px,2.4vw,26px);margin:4px 0 6px}
+.intro{color:var(--ink-2);max-width:920px;margin:0 0 14px}
+.sub-h{font-family:var(--display);font-size:17px;margin:22px 0 10px}
+.mono{font-family:var(--mono)}
+.lado-a-lado{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,340px),1fr));gap:18px;align-items:start}
+.ref{white-space:nowrap;font-family:var(--mono);font-size:11.5px;color:var(--info);font-weight:700}
+.conf{font-weight:700;color:var(--warn)}
+
+/* ── barra de estados do protótipo ── */
+.ctls{background:var(--card);border:1px solid var(--line);border-radius:var(--radius);padding:10px 12px;margin:0 0 16px;display:grid;gap:8px}
+.ctl{display:flex;flex-wrap:wrap;align-items:center;gap:6px 8px;font-size:13px}
+.ctl > span{font-weight:700;color:var(--ink-2);margin-right:2px}
+.ctl button{min-height:36px;padding:0 12px;border-radius:9px;border:1px solid var(--line-2);background:var(--card);font-weight:600;font-size:13px;max-width:100%}
+.ctl button[aria-pressed="true"]{background:var(--navy);border-color:var(--navy);color:#fff}
+
+/* ── chips, faixas e botões ── */
+.chip{display:inline-flex;align-items:center;gap:6px;border-radius:999px;padding:3px 10px;font-size:12.5px;font-weight:700;background:var(--info-bg);color:var(--info);max-width:100%}
+.chip.ok{background:var(--ok-bg);color:var(--ok)} .chip.warn{background:var(--warn-bg);color:var(--warn)} .chip.crit{background:var(--crit-bg);color:var(--crit)} .chip.neu{background:#EEF2F6;color:var(--ink-2)} .chip.ouro{background:var(--ouro-bg);color:var(--ouro)} .chip.info{background:var(--info-bg);color:var(--info)}
+.aviso-faixa{display:flex;flex-direction:column;gap:4px;border-radius:12px;padding:12px 14px;font-weight:600;margin:0 0 12px;min-width:0}
+.aviso-faixa b{font-size:15px}
+.aviso-faixa span,.aviso-faixa p{font-weight:500;margin:0}
+.aviso-faixa.ok{background:var(--ok-bg);color:var(--ok)}
+.aviso-faixa.warn{background:var(--warn-bg);color:var(--warn)}
+.aviso-faixa.crit{background:var(--crit-bg);color:var(--crit)}
+.aviso-faixa.info{background:var(--info-bg);color:var(--info)}
+.aviso-faixa.ouro{background:var(--ouro-bg);color:var(--ouro)}
+.aviso-faixa .acoes-l{margin-top:6px}
+.bt-a{min-height:40px;padding:0 14px;border-radius:10px;font-weight:700;font-size:14px;border:1.5px solid var(--line-2);background:#fff;color:var(--ink);max-width:100%}
+.bt-a.pri{background:var(--gold);border-color:var(--gold);color:var(--on-gold)}
+.bt-a.pri:disabled{background:#F1DDB8;border-color:#F1DDB8;color:#6B5A3A}
+.bt-a.crit{border-color:var(--crit);color:var(--crit)}
+.bt-a.peq{min-height:34px;font-size:13px;padding:0 10px}
+.acoes-l{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}
+
+/* ── a tela do app (recorte com o caminho do menu) ── */
+.tela{background:var(--card);border:1px solid var(--line);border-radius:14px;min-width:0;overflow:hidden;container-type:inline-size}
+.tela-topo{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:6px 12px;padding:10px 14px;background:var(--navy);color:#fff}
+.tela-topo b{font-family:var(--display);font-size:15px}
+.tela-topo small{color:#BFD0DE;font-size:12.5px}
+.tela-corpo{padding:14px;min-width:0}
+.tela-abas{display:flex;flex-wrap:wrap;gap:2px 4px;padding:6px 14px 0;border-bottom:1px solid var(--line)}
+.tela-abas button{min-height:40px;background:none;border:0;padding:6px 8px;font-weight:700;font-size:13.5px;color:var(--ink-2);border-bottom:3px solid transparent;border-radius:0;max-width:100%;text-align:left}
+.tela-abas button[aria-pressed="true"]{color:var(--ink);border-bottom-color:var(--gold)}
+.titulo-lista{font-family:var(--display);font-size:20px;margin:0 0 8px;display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 10px}
+.titulo-lista .n{font-family:var(--mono);font-size:16px;color:var(--ink-2)}
+.sits{display:flex;flex-wrap:wrap;gap:6px;margin:0 0 10px}
+.sits button{display:inline-flex;align-items:center;gap:6px;min-height:34px;padding:2px 12px;border-radius:999px;border:1.5px solid var(--line-2);background:#fff;font-weight:700;font-size:13px;max-width:100%;text-align:left}
+.sits button[aria-pressed="true"]{background:var(--navy);border-color:var(--navy);color:#fff}
+.sits .n{font-family:var(--mono)}
+.busca{display:flex;flex-wrap:wrap;gap:8px;margin:0 0 10px}
+.busca input,.busca select{min-height:40px;border:1.5px solid var(--line-2);border-radius:10px;padding:0 10px;background:#fff;font-size:14px;flex:1 1 180px;min-width:0;max-width:100%}
+.busca .fixa{display:inline-flex;align-items:center;min-height:40px;padding:0 12px;border-radius:10px;background:#EEF2F6;font-weight:700;font-size:13.5px;color:var(--ink-2)}
+.leitura{display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px;font-size:13px;color:var(--ink-2);margin:0 0 10px;font-weight:600}
+.leitura .bol{width:9px;height:9px;border-radius:50%;background:var(--ok);flex:none}
+.leitura .bol.des{background:var(--line-2)}
+.leitura span{min-width:0}
+
+/* ── linhas de lista (cartões que quebram) ── */
+.linhas{list-style:none;margin:0;padding:0;display:grid;gap:8px}
+.linha{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px 12px;align-items:start;border:1px solid var(--line);border-radius:12px;padding:10px 12px;background:#fff}
+.linha .l-corpo{min-width:0;display:grid;gap:3px}
+.linha .l-nome{font-weight:700}
+.linha .l-meta{font-size:12.5px;color:var(--ink-2)}
+.linha .l-chips{display:flex;flex-wrap:wrap;gap:4px 6px}
+.linha .l-acao{display:flex;flex-wrap:wrap;gap:6px;justify-content:flex-end;align-items:center}
+@container (max-width:520px){ .linha{grid-template-columns:minmax(0,1fr)} .linha .l-acao{justify-content:flex-start} }
+/* No largo, a lista é tabela no modelo do Estoque (mockups/regem-estoque-produtos.html); no estreito, os cartões. Decide pelo ESPAÇO
+   da tela (a .tela é o contêiner), no mesmo limite do Estoque (880 px). */
+.tab-larga{background:#fff;border:1px solid var(--line);border-radius:12px;overflow:hidden;min-width:0}
+.tab-larga table{width:100%;border-collapse:collapse;font-size:14px}
+.tab-larga th{font-size:12px;letter-spacing:.06em;text-transform:uppercase;text-align:left;color:var(--ink-2);background:#F7F9FB;padding:10px;border-bottom:1px solid var(--line);vertical-align:bottom;font-weight:800}
+.tab-larga td{padding:10px;border-bottom:1px solid var(--line);vertical-align:middle}
+.tab-larga tbody tr:last-child td{border-bottom:0}
+.tab-larga tbody tr:hover{background:#FAFBFD}
+.tab-larga .t-nome{display:block;font-weight:700}
+.tab-larga .t-sub{display:block;font-size:12.5px;color:var(--ink-2)}
+.tab-larga .t-num{font-family:var(--mono);font-size:13.5px;white-space:nowrap}
+.tab-larga .t-chips{display:flex;flex-wrap:wrap;gap:4px 6px}
+.tab-larga td.t-acao{width:1%;text-align:right;white-space:nowrap}
+.linhas.so-estreito{display:none}
+@container (max-width:880px){ .tab-larga{display:none} .linhas.so-estreito{display:grid} }
+
+/* ── os blocos acima da lista ── */
+.blocos{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,360px),1fr));gap:12px;margin:0 0 14px}
+.bloco{border:1px solid var(--line);border-radius:12px;padding:12px 14px;background:#FAFBFD;min-width:0}
+.bloco h3{font-family:var(--display);font-size:15.5px;margin:0 0 4px}
+.bloco > p{margin:0 0 8px;font-size:13.5px;color:var(--ink-2)}
+.ordem{list-style:none;margin:0;padding:0;display:grid;gap:6px;counter-reset:ordem}
+.ordem li{display:grid;grid-template-columns:26px minmax(0,1fr);gap:2px 10px;align-items:start;counter-increment:ordem;font-size:14px}
+.ordem li::before{content:counter(ordem);width:24px;height:24px;border-radius:50%;background:var(--navy);color:#fff;display:grid;place-items:center;font-family:var(--mono);font-weight:700;font-size:12px}
+.ordem li > div{min-width:0}
+.ordem small{display:block;color:var(--ink-2);font-size:12.5px}
+.ordem .chip{margin-top:3px}
+
+/* ── a gaveta e os campos ── */
+.g-sec{padding:14px 18px;border-bottom:1px solid var(--line);min-width:0}
+.g-sec h3{font-size:12px;letter-spacing:.1em;text-transform:uppercase;color:var(--ink-2);margin:0 0 10px;font-family:var(--display)}
+.g-sec p{margin:0 0 8px;font-size:14px}
+.fecha{width:36px;height:36px;border-radius:9px;border:1px solid var(--line-2);background:#fff;font-size:16px;flex:none}
+.campo{display:block;font-size:13px;font-weight:700;color:var(--ink-2);margin:10px 0 4px}
+.inp{display:block;width:100%;min-height:40px;border:1.5px solid var(--line-2);border-radius:10px;padding:0 12px;font:inherit;font-size:14.5px;background:#fff;color:var(--ink);min-width:0}
+input[type="file"].inp{padding:6px 10px}
+textarea.inp{min-height:96px;padding:8px 12px}
+.pin-inp{font-family:var(--mono);letter-spacing:.35em;-webkit-text-security:disc;max-width:240px}
+.dica{font-size:12.5px;color:var(--ink-2);margin:4px 0 0}
+.erro-pin{color:var(--crit);font-weight:700;font-size:13.5px;margin:6px 0 0}
+.frase{background:var(--ouro-bg);color:var(--ouro);border-radius:10px;padding:10px 12px;font-size:14px;margin:8px 0 0}
+.frase small{display:block;font-size:12.5px;color:#6B4A0E}
+.opcoes{border:0;margin:0 0 6px;padding:0;min-width:0}
+.opcoes legend{font-weight:700;font-size:13px;color:var(--ink-2);padding:0;margin:0 0 2px}
+.marca-caixa{display:flex;align-items:flex-start;gap:10px;font-weight:600;font-size:14px;margin:8px 0 0}
+.marca-caixa input{width:20px;height:20px;flex:none;margin:2px 0 0}
+.marca-caixa span{min-width:0}
+.trava{display:inline-flex;align-items:center;gap:6px;font-size:12.5px;font-weight:700;color:var(--ink-2)}
+
+/* ── estados comuns ── */
+.esqueleto{display:grid;gap:10px}
+.esqueleto span{display:block;height:14px;border-radius:7px;background:linear-gradient(90deg,#EEF2F6,#E2E8EE,#EEF2F6)}
+.vazio{text-align:center;padding:26px 16px;color:var(--ink-2)}
+.vazio b{display:block;font-family:var(--display);font-size:17px;color:var(--ink);margin-bottom:4px}
+.vazio .acoes-l{justify-content:center}
+.erro-bloco{display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;background:var(--crit-bg);color:var(--crit);border-radius:12px;padding:12px 14px;font-weight:600}
+.erro-bloco span{flex:1 1 220px;min-width:0}
+
+/* ── cartões, pares de chave e valor ── */
+.cartao{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:14px 16px;min-width:0;container-type:inline-size}
+.mt-cartao{margin-top:10px}
+.cartao h2,.cartao h3{font-family:var(--display);font-size:16px;margin:6px 0 8px}
+.cartao > p{margin:0 0 10px;font-size:14px}
+.kvp{display:grid;grid-template-columns:minmax(0,2fr) minmax(0,3fr);gap:6px 12px;margin:0;font-size:14px}
+.kvp dt{color:var(--ink-2);min-width:0}
+.kvp dd{margin:0;font-weight:700;min-width:0}
+.kvp dd small{display:block;font-weight:500;color:var(--ink-2);font-size:12.5px;font-family:var(--body);letter-spacing:0}
+.kvp.marcas{grid-template-columns:minmax(0,1fr) minmax(0,3fr)}
+.kvp.marcas dd{font-weight:500}
+.kvp + .dica,.kvp + .lista-pontos{margin-top:10px}
+.lista-pontos{margin:0;padding-left:20px;display:grid;gap:6px;font-size:14px}
+.lista-pontos li{min-width:0}
+.passos{list-style:none;margin:0;padding:0;display:grid;gap:10px;counter-reset:passo}
+.passos > li{display:grid;grid-template-columns:32px minmax(0,1fr);gap:4px 12px;align-items:start;counter-increment:passo;font-size:14px}
+.passos > li::before{content:counter(passo);width:30px;height:30px;border-radius:50%;background:var(--navy);color:#fff;display:grid;place-items:center;font-family:var(--mono);font-weight:700;font-size:13px}
+.passos > li > div{min-width:0}
+.passos small{display:block;color:var(--ink-2);font-size:12.5px}
+
+/* ── tabela que vira cartões no estreito ── */
+.tab-caixa{container-type:inline-size;min-width:0}
+.tab{width:100%;border-collapse:collapse;font-size:14px}
+.tab th,.tab td{text-align:left;padding:9px 10px;border-top:1px solid var(--line);vertical-align:top}
+.tab th{font-size:12px;text-transform:uppercase;letter-spacing:.04em;color:var(--ink-2);border-top:0}
+.tab td small{display:block;color:var(--ink-2);font-size:12.5px}
+@container (max-width:760px){
+  .tab thead{display:none}
+  .tab tr{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,180px),1fr));gap:2px 10px;border-top:1px solid var(--line);padding:8px 0}
+  .tab td{border-top:0;padding:3px 4px}
+  .tab td::before{content:attr(data-rotulo);display:block;font-family:var(--body);font-size:11.5px;font-weight:800;letter-spacing:.06em;text-transform:uppercase;color:var(--ink-2)}
+}
+
+/* ── a gaveta de verdade (por cima da tela) e o diálogo ── */
+.ov-fundo{position:fixed;inset:0;background:rgba(15,34,48,.45)}
+.ov-gaveta{position:fixed;top:0;right:0;bottom:0;width:min(720px,100%);background:#fff;display:flex;flex-direction:column;box-shadow:-12px 0 32px rgba(15,34,48,.18);container-type:inline-size}
+.ov-gaveta > header{display:flex;align-items:flex-start;gap:10px;padding:16px 18px;border-bottom:1px solid var(--line)}
+.ov-tit{flex:1 1 auto;min-width:0}
+.ov-tit h2{font-family:var(--display);font-size:19px;margin:0}
+.ov-tit small{display:block;color:var(--ink-2);font-size:13px}
+.ov-corpo{flex:1;overflow-y:auto;min-height:0}
+.ov-gaveta > footer{display:flex;flex-wrap:wrap;gap:8px;justify-content:flex-end;padding:12px 18px;border-top:1px solid var(--line);background:#F7F9FB}
+.ov-gaveta .g-sec:last-child{border-bottom:0}
+.ov-dialogo{position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);width:min(540px,calc(100% - 24px));max-height:calc(100% - 24px);overflow-y:auto;background:#fff;border-radius:16px;box-shadow:0 20px 50px rgba(15,34,48,.3);padding:18px 16px 16px;container-type:inline-size}
+.ov-dialogo h2{font-family:var(--display);font-size:18px;margin:0 0 8px}
+.ov-dialogo p{margin:0 0 10px;font-size:14.5px}
+.ov-dialogo .bts{display:flex;flex-wrap:wrap;gap:8px;justify-content:flex-end;margin-top:12px}
+.ov-dialogo .lista-pontos,.ov-dialogo .passos{margin:0 0 10px}
+#toast{position:fixed;left:50%;bottom:22px;transform:translateX(-50%);background:var(--navy);color:#fff;padding:11px 18px;border-radius:12px;font-weight:600;z-index:200;box-shadow:0 10px 26px rgba(0,0,0,.25);width:max-content;max-width:calc(100% - 32px)}
+
+/* ── os ajustes: grupos, linha de ajuste, chave liga/desliga e a barra de salvar (modelo de regem-configuracoes.html) ── */
+.resumo{font-size:13.5px;color:var(--ink-2);margin:0 0 8px;font-weight:600}
+.grupo{background:var(--card);border:1px solid var(--line);border-radius:var(--radius);margin:0 0 12px;min-width:0}
+.grupo > header{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:baseline;gap:4px 8px;padding:12px 16px;border-bottom:1px solid var(--line)}
+.grupo > header h3{font-family:var(--display);font-size:16px;margin:0}
+.grupo > header span{font-size:12.5px;color:var(--ink-2)}
+.aj{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,280px);gap:6px 16px;align-items:center;padding:12px 16px;border-bottom:1px solid var(--line)}
+.aj:last-child{border-bottom:0}
+.aj .rot-aj{font-weight:700;display:block;margin:0}
+.aj .ajuda{display:block;font-size:12.5px;color:var(--ink-2);margin-top:2px}
+.aj.mudou{background:#FFF9EC;box-shadow:inset 3px 0 0 var(--gold)}
+.aj .ctrl{display:flex;flex-wrap:wrap;justify-content:flex-end;align-items:center;gap:8px;min-width:0}
+.aj .ctrl .inp{flex:1 1 160px}
+.aj .ctrl .suf{font-size:13px;color:var(--ink-2)}
+.liga{position:relative;flex:none;width:52px;height:40px;border:none;background:transparent;padding:0}
+.liga::before{content:"";position:absolute;left:2px;right:2px;top:8px;bottom:8px;border-radius:999px;background:#B4C0CC}
+.liga::after{content:"";position:absolute;left:5px;top:11px;width:18px;height:18px;border-radius:50%;background:#fff;box-shadow:0 1px 3px rgba(0,0,0,.3)}
+.liga[aria-checked="true"]::before{background:var(--ok)}
+.liga[aria-checked="true"]::after{transform:translateX(24px)}
+.liga-txt{font-size:13px;font-weight:700;color:var(--ink-2)}
+@container (max-width:600px){ .aj{grid-template-columns:minmax(0,1fr)} .aj .ctrl{justify-content:flex-start} }
+.barra-salvar{position:fixed;left:0;right:0;bottom:0;z-index:30;display:flex;flex-wrap:wrap;gap:8px 12px;justify-content:space-between;align-items:center;padding:10px 16px;background:var(--navy);color:#fff;box-shadow:0 -8px 24px rgba(15,34,48,.2)}
+.barra-salvar > span{font-weight:700;min-width:0}
+.barra-salvar .acoes-l{margin:0}
+.barra-salvar .bt-a{background:transparent;border-color:rgba(255,255,255,.45);color:#fff}
+.barra-salvar .bt-a.pri{background:var(--gold);border-color:var(--gold);color:var(--on-gold)}
+
+/* ── celular e WhatsApp ── */
+.fones{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),380px));justify-content:center;gap:18px;align-items:start}
+.fone{width:100%;border-radius:28px;background:#0F2230;padding:10px;box-shadow:0 16px 40px rgba(15,34,48,.25);min-width:0}
+.fone .vidro{border-radius:20px;background:#F4F6F9;overflow:hidden;display:flex;flex-direction:column;min-width:0}
+.fone .leg{font-size:13px;color:#C9D6E2;margin:8px 4px 2px;text-align:center}
+.wa-topo{background:var(--wa);color:#fff;padding:10px 12px;display:flex;align-items:center;gap:10px;min-width:0}
+.wa-topo .av{width:32px;height:32px;border-radius:50%;background:#1F7065;display:grid;place-items:center;font-weight:800;flex:none}
+.wa-topo div{min-width:0}
+.wa-topo b{font-size:14.5px;display:block}
+.wa-topo small{font-size:12px;color:#CFE7E2;display:block}
+.bolhas{background:var(--wa-fundo);padding:12px 10px;display:grid;gap:8px;align-content:start;min-height:160px}
+.bolha{max-width:92%;padding:7px 10px;border-radius:10px;font-size:14px;line-height:1.4;box-shadow:0 1px 1px rgba(0,0,0,.12)}
+.bolha p{margin:0 0 6px}
+.bolha p:last-of-type{margin:0}
+.bolha.dele{background:var(--wa-dele);justify-self:start;border-top-left-radius:2px}
+.bolha.meu{background:var(--wa-meu);justify-self:end;border-top-right-radius:2px}
+.bolha .hora{display:block;text-align:right;font-size:11px;color:#5E6E7A;margin-top:2px}
+.bolha .foto{display:block;background:#E3E8EE;border-radius:8px;padding:18px 10px;text-align:center;font-size:12.5px;color:var(--ink-2);margin:0 0 6px}
+.bolha .obrig{display:block;color:var(--crit);font-weight:800;margin:0 0 4px}
+.botoes-wa{display:grid;gap:4px;margin-top:6px}
+.botoes-wa span{display:block;text-align:center;background:#fff;border-radius:8px;padding:7px 8px;color:#0B7A66;font-weight:700;font-size:13.5px;box-shadow:0 1px 1px rgba(0,0,0,.12)}
+.sistema{justify-self:center;background:#FFF5C4;color:#5B4A10;font-size:12px;border-radius:8px;padding:4px 10px;text-align:center;max-width:96%}
+
+/* ── fontes, notas e decisões ── */
+.fontes{list-style:none;margin:0;padding:0;display:grid;gap:8px}
+.fontes li{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:10px 12px;font-size:13.5px;min-width:0}
+.fontes a{color:var(--info);overflow-wrap:anywhere}
+.fontes .id{font-family:var(--mono);font-weight:700;margin-right:6px}
+.notas{max-width:1040px;margin:0 auto}
+.notas h2{font-family:var(--display);font-size:19px;margin:24px 0 8px}
+.notas p,.notas li{max-width:940px}
+.notas ul,.notas ol{padding-left:22px}
+.notas li{margin:0 0 6px}
+.pr{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:14px 16px;margin:0 0 10px;min-width:0}
+.pr h3{margin:0 0 6px;font-family:var(--display);font-size:16px}
+.pr ul{margin:6px 0 0}
+.mig{display:inline-block;background:var(--ok-bg);color:var(--ok);font-weight:800;font-size:12.5px;border-radius:8px;padding:3px 10px;margin:8px 0 0}
+.mig.nao{background:#EEF2F6;color:var(--ink-2)}
+.dec{background:var(--card);border:1px solid var(--line);border-left:5px solid var(--gold);border-radius:12px;padding:12px 14px;margin:0 0 10px;min-width:0}
+.dec h3{margin:0 0 6px;font-size:15.5px;font-family:var(--display)}
+.dec p{margin:4px 0 0}
+.dec .pq{color:var(--ink-2);font-size:14px}
+.rec{display:inline-block;background:var(--ok-bg);color:var(--ok);font-weight:800;font-size:12px;border-radius:999px;padding:1px 8px;margin-left:4px}
+
+/* ── no estreito: os pares chave e valor empilham, e as margens encolhem ── */
+@container (max-width:420px){
+  .kvp,.kvp.marcas{grid-template-columns:minmax(0,1fr);gap:0}
+  .kvp dd{margin-bottom:8px}
+}
+@media (max-width:480px){
+  main{padding:12px 10px 110px}
+  .tela-corpo{padding:10px}
+  .g-sec{padding:12px 14px}
+  .ctls{padding:8px 10px}
+  .aj{padding:12px}
+}
+</style>
+</head>
+<body>
+<header class="proto">
+  <strong>Protótipo · certidões e caixas do governo</strong>
+  <nav class="abas" aria-label="Partes do protótipo">
+    <button type="button" class="aba" data-grupo="vista" data-valor="achei" data-padrao>O que achei</button>
+    <button type="button" class="aba" data-grupo="vista" data-valor="certidoes">Certidões</button>
+    <button type="button" class="aba" data-grupo="vista" data-valor="caixas">Caixas do governo</button>
+    <button type="button" class="aba" data-grupo="vista" data-valor="diario">Diário da Justiça</button>
+    <button type="button" class="aba" data-grupo="vista" data-valor="celular">No celular</button>
+    <button type="button" class="aba" data-grupo="vista" data-valor="ajustes">Ajustes</button>
+    <button type="button" class="aba" data-grupo="vista" data-valor="notas">Notas e decisões</button>
+  </nav>
+  <span class="obs">Versão 1, a aprovar. Empresa, pessoas, contador, advogado, CNPJ e processos são inventados; cada prazo tem a fonte. "Hoje" é quarta, 23/12/2026.</span>
+</header>
+
+<main>
+
+<!-- ═════════════ O QUE ACHEI ═════════════ -->
+<section class="vista" id="v-achei" data-mostra="vista:achei" aria-labelledby="t-achei">
+<h1 id="t-achei">O que achei</h1>
+<p class="intro">Hoje o Regem não guarda certidão nem lembra caixa do governo. A certidão vence sem ninguém ver, e só se descobre quando o banco pede. E a mensagem do governo que ninguém abre vale como lida depois de um tempo: o prazo de defesa corre sem a loja saber <span class="ref">AE-117</span> <span class="ref">AE-1</span>.</p>
+
+<div class="lado-a-lado">
+  <div class="cartao">
+    <h2>Como fica</h2>
+    <ol class="passos">
+      <li><div>A certidão vira um papel de Vencimentos<small>Você ou o contador tira no site oficial e manda o PDF. O Regem lê o tipo, o CNPJ e a validade, confere com a regra e guarda, com o último dia seguro.</small></div></li>
+      <li><div>O Regem lembra antes e mostra o caminho<small>Com o site oficial e o que ele pede. A federal pode sair sozinha pelo Serpro, que é pago e nasce desligado.</small></div></li>
+      <li><div>As caixas do governo: lembra de olhar e conta o prazo<small>Com a procuração da empresa, sabe no mesmo dia que chegou mensagem da Receita. Nunca abre: abrir vale como "recebi".</small></div></li>
+      <li><div>O Diário da Justiça, todo dia, de graça<small>Pelo nome da empresa. Nome parecido vira a pergunta "é a sua empresa?", nunca alarme.</small></div></li>
+      <li><div>O que é seu continua seu<small>Abrir a mensagem, responder, tirar a certidão no site com o "não sou robô", parcelar dívida. Nada disso tem botão no Regem.</small></div></li>
+    </ol>
+  </div>
+  <div class="cartao">
+    <h2>O que já existe e vai ser aproveitado</h2>
+    <ul class="lista-pontos">
+      <li><b>Vencimentos</b>, no ar: a lista no modelo do Estoque, o último dia seguro, a foto lida pela IA, quem cuida, quem abre o arquivo, as regras por cidade mantidas pela DMS e o papel que o presidente libera ao gerente. A certidão entra como mais um tipo de papel.</li>
+      <li><b>A caixa "Para você" do Mister</b>, com o que espera a sua resposta, e os <b>avisos obrigatórios</b>, que saem mesmo com os avisos em pausa.</li>
+      <li><b>Financeiro › Impostos e obrigações</b> (a peça 3): o contador no cadastro e a consulta oficial pelo Serpro, com a procuração da empresa à DMS.</li>
+      <li><b>O PIN de aprovação</b>, para ligar o que é pago e mudar o contato do advogado.</li>
+      <li><b>As caixas de e-mail do Mister</b>, quando entrarem: o e-mail da Justiça para quem não tem cadastro no Domicílio Judicial.</li>
+    </ul>
+  </div>
+</div>
+<div class="cartao mt-cartao">
+  <h2>O que falta</h2>
+  <ul class="lista-pontos">
+    <li>O tipo <b>"Certidão"</b> em Vencimentos, com a leitura do PDF e a marca "alguém depende dela" (o banco, um contrato).</li>
+    <li>As <b>caixas do governo</b>, com a marca "Já olhei" e a conta do pior caso: o dia em que uma mensagem que ninguém viu passaria a valer como lida.</li>
+    <li>A leitura diária do <b>Diário da Justiça</b> e a decisão de cada publicação: é ou não é a empresa.</li>
+    <li>O <b>advogado no cadastro</b>, para o Mister mandar a publicação a ele com um toque.</li>
+    <li>O <b>aviso grátis de mensagem nova</b> da Receita, com a mesma procuração da agenda.</li>
+  </ul>
+</div>
+
+<h2 class="sub-h">As certidões</h2>
+<div class="cartao tab-caixa">
+  <table class="tab">
+    <caption class="sr">As certidões que a empresa acompanha, com a validade e a fonte</caption>
+    <thead><tr><th>Certidão</th><th>Vale</th><th>Onde se tira</th><th>Vale para</th><th>Fonte</th></tr></thead>
+    <tbody>
+      <tr><td data-rotulo="Certidão"><b>Federal</b><small>Receita e Procuradoria (CND)</small></td><td data-rotulo="Vale">180 dias</td><td data-rotulo="Onde se tira">No site da Receita, sem conta, com o "não sou robô". Ou pela Consulta CND do Serpro, paga: R$&nbsp;0,8788 por consulta <span class="ref">RP-88</span></td><td data-rotulo="Vale para">A matriz e as filiais (art. 3º, conferido em 23/12/2026)</td><td data-rotulo="Fonte"><span class="ref">RP-89</span> <span class="ref">BR-72</span> <span class="ref">BR-37</span></td></tr>
+      <tr><td data-rotulo="Certidão"><b>Trabalhista</b><small>Justiça do Trabalho (CNDT)</small></td><td data-rotulo="Vale">180 dias</td><td data-rotulo="Onde se tira">No site do TST, com os caracteres de uma imagem</td><td data-rotulo="Vale para">Todos os estabelecimentos e as filiais (CLT, art. 642-A, § 3º, conferido em 23/12/2026)</td><td data-rotulo="Fonte"><span class="ref">RP-90</span> <span class="ref">RP-58</span> <span class="ref">BR-37</span></td></tr>
+      <tr><td data-rotulo="Certidão"><b>FGTS</b><small>Caixa (CRF)</small></td><td data-rotulo="Vale">30 dias. A nova sai a partir do 5º dia antes de vencer</td><td data-rotulo="Onde se tira">Na consulta pública da Caixa. O "não sou robô" ali <span class="conf">[confirmar]</span>: o endereço não abriu na nossa leitura, e três guias de uso dizem que sim. Há convênio para consulta em lote, a perguntar numa agência <span class="conf">[confirmar]</span></td><td data-rotulo="Vale para">A empresa inteira: <b>uma filial com pendência derruba a de todas</b></td><td data-rotulo="Fonte"><span class="ref">RP-91</span> <span class="ref">BR-84</span> <span class="ref">BR-105</span></td></tr>
+      <tr><td data-rotulo="Certidão"><b>Do estado</b><small>ICMS e dívida ativa</small></td><td data-rotulo="Vale">Muda em cada estado. No Rio, a conjunta vale 30 dias e sai na hora quando não há débito</td><td data-rotulo="Onde se tira">No site da Fazenda ou da Procuradoria de cada estado. A do Rio recusou a leitura feita da nuvem</td><td data-rotulo="Vale para"><span class="conf">[confirmar por estado]</span></td><td data-rotulo="Fonte"><span class="ref">RP-92</span></td></tr>
+      <tr><td data-rotulo="Certidão"><b>Da cidade</b><small>ISS e taxas da prefeitura</small></td><td data-rotulo="Vale">Muda em cada cidade. O Regem usa a validade escrita na certidão</td><td data-rotulo="Onde se tira">No site da prefeitura</td><td data-rotulo="Vale para"><span class="conf">[confirmar por cidade]</span></td><td data-rotulo="Fonte"><span class="ref">RP-92</span></td></tr>
+    </tbody>
+  </table>
+</div>
+<p class="dica">Nenhuma certidão sai por robô: o site da federal e o da trabalhista têm o "não sou robô" <span class="ref">BR-37</span>, e o termo de uso da Receita proíbe robô <span class="ref">RP-93</span>. O caminho de máquina é a Consulta CND do Serpro, só para a federal.</p>
+
+<h2 class="sub-h">As caixas do governo, e por que o Regem não abre</h2>
+<div class="cartao tab-caixa">
+  <table class="tab">
+    <caption class="sr">As caixas de mensagem do governo e o que acontece se ninguém abrir</caption>
+    <thead><tr><th>Caixa</th><th>Se ninguém abrir</th><th>O que o Regem sabe dela</th><th>Fonte</th></tr></thead>
+    <tbody>
+      <tr><td data-rotulo="Caixa"><b>Caixa postal da Receita</b><small>e-CAC</small></td><td data-rotulo="Se ninguém abrir">Para quem optou por receber por lá, vale como lida em 15 dias. Aberta antes, conta do dia em que abriu.</td><td data-rotulo="O que o Regem sabe">Com a procuração, sabe de graça, no mesmo dia, que chegou mensagem nova. Não sabe o assunto.</td><td data-rotulo="Fonte"><span class="ref">Dec. 70.235</span> <span class="ref">BR-35</span> <span class="ref">RP-56</span></td></tr>
+      <tr><td data-rotulo="Caixa"><b>Caixa do Simples</b><small>DTE-SN</small></td><td data-rotulo="Se ninguém abrir">Vale como lida em 45 dias. O aviso de exclusão do Simples dá 90 dias para acertar a dívida.</td><td data-rotulo="O que o Regem sabe">Pelo plano, o mesmo aviso do Serpro <span class="conf">[confirmar]</span>. Sem ele, a marca "Já olhei".</td><td data-rotulo="Fonte"><span class="ref">AE-1</span> <span class="ref">AE-185</span></td></tr>
+      <tr><td data-rotulo="Caixa"><b>Caixa da Justiça</b><small>Domicílio Judicial Eletrônico</small></td><td data-rotulo="Se ninguém abrir">Citação não confirmada em 3 dias úteis, sem motivo justo: multa de até 5% do valor da causa. A micro e a pequena com e-mail na Redesim são dispensadas do cadastro, e a Justiça usa esse e-mail.</td><td data-rotulo="O que o Regem sabe">Só a marca "Já olhei": não achamos aviso para sistema nas páginas lidas.</td><td data-rotulo="Fonte"><span class="ref">BC-166</span></td></tr>
+      <tr><td data-rotulo="Caixa"><b>Caixa do Ministério do Trabalho</b><small>DET</small></td><td data-rotulo="Se ninguém abrir">Depois de 15 dias sem abrir, vale como lido, e o prazo de defesa corre. Toda empresa, até a sem empregado, deve entrar e cadastrar o contato.</td><td data-rotulo="O que o Regem sabe">Só a marca "Já olhei" <span class="conf">[confirmar se há aviso oficial para sistema]</span>.</td><td data-rotulo="Fonte"><span class="ref">AE-117</span> <span class="ref">AE-171</span></td></tr>
+    </tbody>
+  </table>
+</div>
+
+<div class="lado-a-lado" style="margin-top:18px">
+  <div class="cartao">
+    <h2>Por que o Regem nunca abre</h2>
+    <ul class="lista-pontos">
+      <li>Abrir vale como "recebi", e o prazo de defesa começa naquele dia. Vale também pela API: a documentação do Serpro diz que abrir a mensagem por ali "caracteriza ciência da intimação" <span class="ref">RP-108</span>.</li>
+      <li>É o portão 10 da AG8: nenhum agente abre mensagem do governo, nem com PIN. Com o PIN, o prazo começaria sem ninguém da loja ter lido.</li>
+      <li>Deixar fechada também não resolve: a ciência vem sozinha, em 15 dias na Receita e no Trabalho e em 45 no Simples. Por isso o Regem lembra e conta o prazo.</li>
+      <li>Nada de robô nos sites da Receita, por prudência: o termo de uso proíbe, e a tela de entrada do e-CAC fala em robô <span class="ref">RP-93</span> <span class="ref">RP-107</span>.</li>
+    </ul>
+  </div>
+  <div class="cartao">
+    <h2>O Diário da Justiça</h2>
+    <ul class="lista-pontos">
+      <li>É a via aberta do CNJ: grátis, sem senha, com busca pelo <b>nome da parte</b>. Os 27 tribunais estaduais e todos os do trabalho publicam ali <span class="ref">BC-165</span>.</li>
+      <li>Traz intimação, edital e, em alguns tribunais, a lista de processos novos. Na amostra lida em 14/12, a lista de processos novos apareceu no Rio e na Justiça do Trabalho de São Paulo, e não nas outras amostras, o que não prova que falte.</li>
+      <li>O limite é de 20 chamadas por vez; recusou, espera 1 minuto. Fugir do limite trocando de endereço é abuso.</li>
+      <li>Busca por nome acha nome parecido: a pessoa confirma. E <b>"nada achado" não quer dizer "não há processo"</b>.</li>
+      <li>O DataJud, outra base do CNJ, fica de fora: o termo dele proíbe uso comercial <span class="ref">BC-66</span>. Escavador e Jusbrasil são pagos e ficam para depois <span class="ref">BC-67</span> <span class="ref">BC-68</span>.</li>
+    </ul>
+  </div>
+</div>
+
+<div class="lado-a-lado" style="margin-top:18px">
+  <div class="cartao">
+    <h2>O relatório do Banco Central</h2>
+    <ul class="lista-pontos">
+      <li>O Registrato mostra, de graça, todas as dívidas, contas e chaves Pix no nome da empresa <span class="ref">AE-211</span>.</li>
+      <li>No mesmo lugar, o BC Protege+ faz todo banco consultar antes de abrir conta: ligado, ninguém abre conta nova no nome da empresa <span class="ref">AE-212</span>.</li>
+      <li>Entra quem a empresa cadastrou no gov.br, com prata ou ouro e a verificação em duas etapas; o Regem nunca entra. Ele lembra a cada 3 meses e antes de pedir crédito, e lê o PDF que você mandar.</li>
+    </ul>
+  </div>
+  <div class="cartao">
+    <h2>Quanto custa</h2>
+    <dl class="kvp">
+      <dt>Lembrar, guardar e o Diário</dt><dd>R$&nbsp;0</dd>
+      <dt>Saber que chegou mensagem da Receita</dt><dd>R$&nbsp;0<small>O aviso de mudança do Serpro é grátis; precisa da procuração <span class="ref">RP-56</span></small></dd>
+      <dt>A situação fiscal pelo Serpro</dt><dd>R$&nbsp;0,32 por relatório<small>Só quando o aviso grátis acusa mudança <span class="ref">BR-88</span></small></dd>
+      <dt>A federal pelo Serpro</dt><dd>R$&nbsp;0,8788 por consulta<small>"Em processamento" também cobra: uma certidão nova pode gastar duas <span class="ref">RP-108</span></small></dd>
+      <dt>Tudo ligado</dt><dd>Até R$&nbsp;1,57 por mês<small>4 relatórios de situação e a federal 2 vezes por ano <span class="conf">[conta]</span></small></dd>
+    </dl>
+  </div>
+</div>
+
+<h2 class="sub-h">Onde o plano precisa de ajuste</h2>
+<div class="cartao">
+  <ul class="lista-pontos">
+    <li>A ficha diz que o agente percebe a "semana sem ninguém abrir a caixa do fiscal do trabalho". Ele não vê a caixa: não há aviso para sistema nas páginas lidas <span class="ref">AE-171</span>. O que ele sabe é a marca "Já olhei". O exemplo da ficha vira "faz 9 dias que ninguém marca que olhou" (CG-6).</li>
+    <li>A ficha manda avisar todo mês nas certidões de 30 dias. O protótipo propõe "só quando pedirem" de fábrica para a do FGTS e a do estado, e "sempre em dia" quando alguém depende delas (CG-4).</li>
+    <li>A ficha fala na "procuração da loja". A procuração é da empresa, uma só, a mesma da agenda. O protótipo põe a consulta oficial num grupo de ajustes que aparece igual nos dois lugares (CG-8).</li>
+    <li>"Pedir as certidões em agosto" já está nas perguntas de agosto da agenda (AO-14). O protótipo não manda outra mensagem: a pergunta da agenda aponta a lista das certidões.</li>
+    <li>A tabela das pendências diz "caixa da Justiça: só lembra a cada dois dias úteis", e a hora de falar é da IA. Sem data de chegada, o protótipo conta o pior caso a partir da última olhada e usa o item 8 do piso (CG-7). Mexe no piso, por isso a decisão é sua (seção 5.13, regra 4).</li>
+    <li>A ficha não fala do e-mail da Justiça, que é o caminho da micro e da pequena dispensadas do cadastro <span class="ref">BC-166</span>. Quando as caixas de e-mail entrarem no Mister, o protótipo propõe avisar sem abrir o link (CG-14).</li>
+    <li>Os R$&nbsp;2,50 a R$&nbsp;2,90 por mês da seção 12.6 contam 2 mensagens abertas pela API. Como nada se abre, a parte deste agente fica em até R$&nbsp;1,57 <span class="conf">[conta]</span>.</li>
+  </ul>
+</div>
+
+<h2 class="sub-h">Fontes</h2>
+<ul class="fontes">
+  <li><span class="id">BR-35</span>Serpro, Integra Contador: os serviços, as procurações e o aviso de mudança · <a href="https://apicenter.estaleiro.serpro.gov.br/documentacao/api-integra-contador/">apicenter.estaleiro.serpro.gov.br</a></li>
+  <li><span class="id">BR-37</span>Os portais com a pessoa na frente, conferidos em 14/12/2026: a certidão federal e o e-CAC com hCaptcha, a CNDT com os caracteres de uma imagem · <a href="https://servicos.receitafederal.gov.br/servico/certidoes/">servicos.receitafederal.gov.br</a> · <a href="https://cndt-certidao.tst.jus.br/gerarCertidao">cndt-certidao.tst.jus.br</a></li>
+  <li><span class="id">BR-52</span>Lei Complementar 105/2001 (sigilo bancário) · <a href="https://www.planalto.gov.br/ccivil_03/leis/lcp/lcp105.htm">planalto.gov.br</a></li>
+  <li><span class="id">BR-69</span>CLT, art. 642-A (a CNDT e os 180 dias) · <a href="https://normas.leg.br/?urn=urn:lex:br:federal:decreto.lei:1943-05-01;5452">normas.leg.br</a></li>
+  <li><span class="id">BR-72</span>Portaria Conjunta RFB/PGFN nº 1.751/2014: a validade (art. 10) e a matriz com as filiais (art. 3º, conferido em 23/12/2026) · <a href="https://normasinternet2.receita.fazenda.gov.br/#/consulta/externa/56753">normasinternet2.receita.fazenda.gov.br</a></li>
+  <li><span class="id">BR-84</span>CRF do FGTS: Decreto 99.684/1990, arts. 43 a 46, e o Manual de Regularidade do Empregador da Caixa, versão 19 · <a href="https://normas.leg.br/?urn=urn:lex:br:federal:decreto:1990-11-08;99684">normas.leg.br</a></li>
+  <li><span class="id">BR-88</span>Loja Serpro, o preço do Integra Contador (produto atualizado em 11/12/2026) · <a href="https://loja.serpro.gov.br/product/integracontador">loja.serpro.gov.br</a></li>
+  <li><span class="id">BR-105</span>O "não sou robô" na consulta do CRF, segundo guias de uso (fontes secundárias): meutudo, Contábeis e Mobills · <a href="https://www.contabeis.com.br/noticias/62594/fgts-como-consultar-a-regularidade/">contabeis.com.br</a></li>
+  <li><span class="id">RP-56</span>Serpro, documentação do Integra Contador: o que é cobrado e o que é grátis (o aviso de mensagem nova e o pedido do relatório de situação) · <a href="https://apicenter.estaleiro.serpro.gov.br/documentacao/api-integra-contador/">apicenter.estaleiro.serpro.gov.br</a></li>
+  <li><span class="id">RP-58</span>Lei 12.440/2011 (a CNDT; CLT, art. 642-A, § 3º, conferido em 23/12/2026) · <a href="https://www.planalto.gov.br/ccivil_03/_ato2011-2014/2011/lei/l12440.htm">planalto.gov.br</a></li>
+  <li><span class="id">RP-88</span>Serpro, Consulta CND: a loja, o preço e os retornos · <a href="https://loja.serpro.gov.br/product/consultacnd">loja.serpro.gov.br</a></li>
+  <li><span class="id">RP-89</span>gov.br, "Emitir certidão de regularidade fiscal" (24/07/2026; 180 dias; qualquer pessoa emite) · <a href="https://www.gov.br/pt-br/servicos/emitir-certidao-de-regularidade-fiscal">gov.br</a></li>
+  <li><span class="id">RP-90</span>TST, o formulário de emissão da CNDT · <a href="https://cndt-certidao.tst.jus.br/gerarCertidao">cndt-certidao.tst.jus.br</a></li>
+  <li><span class="id">RP-91</span>Caixa, Manual de Regularidade do Empregador, versão 19 (itens 2.2.3, 2.3.1, 2.5 e 2.7) · <a href="https://www.caixa.gov.br/Downloads/fgts-manuais-e-cartilhas-operacionais/Manual_de_Regularidade_do_Empregador_v19.pdf">caixa.gov.br</a></li>
+  <li><span class="id">RP-92</span>Estado do Rio: a certidão conjunta na Procuradoria e o bloqueio por endereço na Fazenda · <a href="https://pge.rj.gov.br/divida-ativa-certidao-conjunta-de-regularidade-fiscal-do-estado-do-rio-de-janeiro-ccrf">pge.rj.gov.br</a></li>
+  <li><span class="id">RP-93</span>Receita Federal, Termo de Uso (itens 7.1.3 e 7.2.2 a 7.2.4) e a tela de entrada do e-CAC · <a href="https://www.gov.br/receitafederal/pt-br/acesso-a-informacao/lgpd/termo-de-uso">gov.br/receitafederal</a></li>
+  <li><span class="id">RP-107</span>Receita, robôs no e-CAC: a regra de 2021 e o limite de sessões de 2023 · <a href="https://fenacon.org.br/noticias/receita-divulga-alteracoes-no-acesso-ao-ambiente-do-e-cac-visando-maior-estabilidade-do-sistema/">fenacon.org.br</a></li>
+  <li><span class="id">RP-108</span>Serpro, o que é cobrado, os códigos de retorno e a caixa postal: abrir a mensagem pela API "caracteriza ciência da intimação" · <a href="https://apicenter.estaleiro.serpro.gov.br/documentacao/api-integra-contador/pt/codigos_retorno/">apicenter.estaleiro.serpro.gov.br</a></li>
+  <li><span class="id">AE-1</span>Lei Complementar 123/2006 (Simples), art. 16, § 1º-C: a ciência em até 45 dias contados da disponibilização da mensagem · <a href="https://www.planalto.gov.br/ccivil_03/leis/lcp/lcp123.htm">planalto.gov.br</a></li>
+  <li><span class="id">AE-117</span>Decreto 10.854/2021, art. 11, § 5º: "a ausência de consulta das comunicações eletrônicas (...) configurará ciência tácita" · <a href="https://www.planalto.gov.br/ccivil_03/_ato2019-2022/2021/decreto/d10854.htm">planalto.gov.br</a></li>
+  <li><span class="id">AE-171</span>Ministério do Trabalho, utilização do DET: toda pessoa jurídica deve entrar e atualizar o cadastro · <a href="https://www.gov.br/trabalho-e-emprego/pt-br/servicos/empregador/domicilio-eletronico-trabalhista-det/comunicados/cadastro-de-contatos">gov.br/trabalho-e-emprego</a></li>
+  <li><span class="id">AE-185</span>Receita Federal, Perguntas e Respostas do Simples Nacional (09/10/2026): os 90 dias do Termo de Exclusão · <a href="https://www8.receita.fazenda.gov.br/SimplesNacional/Arquivos/manual/PerguntaoSN.pdf">receita.fazenda.gov.br</a></li>
+  <li><span class="id">AE-211</span>Banco Central, Registrato · <a href="https://www.bcb.gov.br/meubc/registrato">bcb.gov.br</a></li>
+  <li><span class="id">AE-212</span>Banco Central, BC Protege+ · <a href="https://www.bcb.gov.br/meubc/bcprotege">bcb.gov.br</a></li>
+  <li><span class="id">BC-66</span>DataJud, a API pública e o Termo de Uso (proíbe uso comercial) · <a href="https://datajud-wiki.cnj.jus.br/api-publica/">datajud-wiki.cnj.jus.br</a></li>
+  <li><span class="id">BC-67</span>Escavador, API v2 (a tabela de preços pede login) · <a href="https://api.escavador.com/v2/docs/">api.escavador.com</a></li>
+  <li><span class="id">BC-68</span>Jusbrasil Soluções · <a href="https://insight.jusbrasil.com.br/">insight.jusbrasil.com.br</a></li>
+  <li><span class="id">BC-165</span>CNJ, a API pública do Diário de Justiça Eletrônico Nacional (versão 1.0.4), lida e testada em 14/12/2026 · <a href="https://comunicaapi.pje.jus.br/swagger/index.html">comunicaapi.pje.jus.br</a></li>
+  <li><span class="id">BC-166</span>CNJ, Domicílio Judicial Eletrônico (perguntas frequentes), a Resolução CNJ 455/2022 e o CPC, art. 246 · <a href="https://www.cnj.jus.br/tecnologia-da-informacao-e-comunicacao/justica-4-0/domicilio-judicial-eletronico/perguntas-frequentes/">cnj.jus.br</a></li>
+  <li><span class="id">CPC 220</span>Código de Processo Civil (Lei 13.105/2015), art. 220: os prazos processuais ficam suspensos de 20 de dezembro a 20 de janeiro, inclusive (conferido em 23/12/2026) · <a href="https://www.planalto.gov.br/ccivil_03/_ato2015-2018/2015/lei/l13105.htm">planalto.gov.br</a></li>
+  <li><span class="id">Dec. 70.235</span>Decreto 70.235/1972, art. 23, § 2º: a intimação pela caixa postal da Receita · <a href="https://www.planalto.gov.br/ccivil_03/decreto/d70235cons.htm">planalto.gov.br</a></li>
+</ul>
+<p class="dica">Os códigos são os do plano dos agentes (anexos 06a, 06b, 08 e 09 do hub), onde cada fonte foi lida, quase todas em 14/12/2026. O art. 3º da Portaria 1.751 e o § 3º do art. 642-A da CLT foram conferidos de novo em 23/12/2026.</p>
+</section>
+
+<!-- ═════════════ CERTIDÕES (Vencimentos › Papéis e prazos) ═════════════ -->
+<section class="vista" id="v-certidoes" data-mostra="vista:certidoes" aria-labelledby="t-certidoes">
+<h1 id="t-certidoes">Certidões</h1>
+<p class="intro">Vencimentos › Papéis e prazos, com o tipo novo "Certidão" (CG-1). A certidão é um papel com validade: entra na mesma lista, com o último dia seguro, quem cuida e quem abre o arquivo. Aqui a lista está filtrada pelo tipo; sem o filtro, as certidões aparecem junto com os outros papéis, na ordem do último dia seguro.</p>
+
+<div class="ctls">
+  <div class="ctl" role="group" aria-labelledby="c-g-est"><span id="c-g-est">A lista</span>
+    <button type="button" data-grupo="c-est" data-valor="cheia" data-padrao>Com certidões</button>
+    <button type="button" data-grupo="c-est" data-valor="vazia">Primeira vez</button>
+    <button type="button" data-grupo="c-est" data-valor="carregando">Carregando</button>
+    <button type="button" data-grupo="c-est" data-valor="erro">Erro</button>
+  </div>
+  <div class="ctl" role="group" aria-labelledby="c-g-quem"><span id="c-g-quem">Quem vê</span>
+    <button type="button" data-grupo="quem" data-valor="presidente" data-padrao>Presidente (todas as lojas)</button>
+    <button type="button" data-grupo="quem" data-valor="gerente">Gerente (Loja Centro)</button>
+  </div>
+  <div class="ctl" role="group" aria-labelledby="c-g-cnd"><span id="c-g-cnd">A federal pelo Serpro</span>
+    <button type="button" data-grupo="cnd" data-valor="desligada" data-padrao>Desligada</button>
+    <button type="button" data-grupo="cnd" data-valor="ligada">Ligada</button>
+  </div>
+</div>
+
+<div class="tela">
+  <div class="tela-topo"><b>Vencimentos</b><small data-mostra="quem:presidente">Burger da Praça · Todas as lojas</small><small data-mostra="quem:gerente">Burger da Praça · Loja Centro</small></div>
+  <div class="tela-abas" role="group" aria-label="Partes de Vencimentos">
+    <button type="button" data-grupo="vista" data-valor="certidoes">Papéis e prazos</button>
+    <button type="button" data-grupo="vista" data-valor="caixas" data-mostra="quem:presidente">Caixas do governo</button>
+    <button type="button" data-grupo="vista" data-valor="diario" data-mostra="quem:presidente">Diário da Justiça</button>
+  </div>
+  <div class="tela-corpo">
+    <div data-mostra="c-est:cheia">
+      <p class="leitura" role="status"><span class="bol" aria-hidden="true"></span><span id="c-leitura"></span></p>
+      <div class="blocos" data-mostra="quem:presidente">
+        <section class="bloco" aria-labelledby="c-pede-t">
+          <h3 id="c-pede-t">O que pede você</h3>
+          <p id="c-pede-sub"></p>
+          <ol class="ordem" id="c-pede"></ol>
+        </section>
+        <section class="bloco" aria-labelledby="c-dep-t">
+          <h3 id="c-dep-t">Quem depende das certidões</h3>
+          <p>O pedido de crédito no banco precisa de quatro certidões valendo em 15/01/2027. Você marcou em 01/12.</p>
+          <ol class="ordem" id="c-dep"></ol>
+        </section>
+      </div>
+
+      <h2 class="titulo-lista"><span id="c-tit">Certidões</span> <span class="n" id="c-n"></span></h2>
+      <div class="acoes-l" style="margin:0 0 12px">
+        <button type="button" class="bt-a pri" data-abre="dlg" data-resp="enviar" data-mostra="quem:presidente">＋ Enviar a certidão</button>
+        <button type="button" class="bt-a" data-mostra="quem:presidente" data-toast="Abre a lista de Vencimentos do que uma empresa como a sua precisa ter, agora com as certidões: a federal, a trabalhista e a do FGTS valem para a empresa toda; a do estado e a da cidade, para cada loja.">O que a empresa precisa ter</button>
+        <button type="button" class="bt-a ir" data-grupo="vista" data-valor="ajustes" data-mostra="quem:presidente">Ajustes</button>
+      </div>
+      <div class="sits" id="c-sits" role="group" aria-label="Situações das certidões"></div>
+      <div class="busca">
+        <label class="sr" for="c-txt">Buscar certidão</label><input id="c-txt" type="search" placeholder="Buscar certidão, órgão ou loja" autocomplete="off">
+        <label class="sr" for="c-tipo">Tipo</label><select id="c-tipo"><option value="cert">Certidão (o tipo novo)</option><option value="todos">Todos os tipos de papel</option></select>
+        <label class="sr" for="c-loja" data-mostra="quem:presidente">Loja</label><select id="c-loja" data-mostra="quem:presidente"><option value="">Empresa e lojas</option><option>Empresa toda</option><option>Loja Centro</option><option>Loja Norte</option></select>
+        <span class="fixa" data-mostra="quem:gerente">Loja Centro</span>
+      </div>
+      <div class="tab-larga"><table><caption class="sr">Certidões</caption>
+        <thead><tr><th>Certidão</th><th>Situação</th><th>Último dia seguro</th><th>Vale até</th><th>Quem tira</th><th><span class="sr">Ação</span></th></tr></thead>
+        <tbody id="c-tbody"></tbody></table></div>
+      <ul class="linhas so-estreito" id="c-cartoes"></ul>
+      <div class="vazio" id="c-nada" hidden><b>Nenhuma certidão nesta situação</b>Mude a situação, a busca ou a loja.<div class="acoes-l"><button type="button" class="bt-a peq" id="c-limpa">Limpar os filtros</button></div></div>
+      <p class="dica" data-mostra="quem:gerente">As certidões, as caixas do governo e o Diário da Justiça ficam com o presidente (CG-12). Esta certidão da cidade foi liberada para você em 03/11, como se libera qualquer papel.</p>
+    </div>
+    <div data-mostra="c-est:vazia">
+      <div class="vazio"><b>Nenhuma certidão guardada ainda</b>Comece pelas três que valem para a empresa toda: a federal, a trabalhista e a do FGTS. Tire no site oficial e mande o PDF; o Regem lê o CNPJ e a validade.<div class="acoes-l"><button type="button" class="bt-a pri" data-abre="dlg" data-resp="enviar">Enviar a primeira certidão</button><button type="button" class="bt-a" data-abre="dlg" data-resp="caminho" data-tipo="cert" data-alvo="cnd">Como tirar a federal</button></div></div>
+    </div>
+    <div data-mostra="c-est:carregando" aria-busy="true"><p class="sr" role="status">Carregando as certidões…</p><div class="esqueleto" aria-hidden="true"><span></span><span></span><span></span><span></span></div></div>
+    <div data-mostra="c-est:erro"><div class="erro-bloco" role="alert"><span>Não consegui abrir as certidões agora. Os avisos do último dia seguro continuam saindo pelo Mister.</span><button type="button" class="bt-a peq" data-toast="Tentando de novo…">Tentar de novo</button></div></div>
+  </div>
+</div>
+
+<h2 class="sub-h">O que cada situação quer dizer</h2>
+<div class="cartao"><dl class="kvp marcas">
+  <dt><span class="chip crit">Com pendência</span></dt><dd>A última tentativa não saiu: o órgão não emitiu. A causa só o órgão e o contador sabem; o Regem mostra o que leu e chama a pessoa.</dd>
+  <dt><span class="chip crit">Vencida</span></dt><dd>Passou da validade, numa certidão que a empresa mantém sempre em dia.</dd>
+  <dt><span class="chip warn">Passou do dia seguro</span></dt><dd>Ainda vale, mas o tempo de tirar uma nova (e de resolver uma pendência) já não cabe com folga.</dd>
+  <dt><span class="chip ouro">Chegando</span></dt><dd>Faltam 30 dias ou menos para o último dia seguro; nas de 30 dias, 7 dias ou menos <span class="conf">[proposta]</span>.</dd>
+  <dt><span class="chip neu">Faltando</span></dt><dd>A empresa precisa ter, e ninguém guardou ainda.</dd>
+  <dt><span class="chip info">Em andamento</span></dt><dd>Alguém disse que está tirando. Continua contando até o PDF chegar.</dd>
+  <dt><span class="chip neu">Quando pedirem</span></dt><dd>Fica guardada a última, e o Regem não avisa até alguém pedir (CG-4).</dd>
+  <dt><span class="chip ok">Em dia</span></dt><dd>Vale, e há folga até o último dia seguro. Não quer dizer "a empresa está regular": quem diz é a certidão.</dd>
+  <dt><span class="chip ouro">Alguém depende</span></dt><dd>O banco ou um contrato pede esta certidão valendo numa data. Ela fica sempre em dia até lá, e o Mister avisa mais cedo, com a data de quem depende (CG-13).</dd>
+</dl></div>
+</section>
+
+<!-- ═════════════ CAIXAS DO GOVERNO ═════════════ -->
+<section class="vista" id="v-caixas" data-mostra="vista:caixas" aria-labelledby="t-caixas">
+<h1 id="t-caixas">Caixas do governo</h1>
+<p class="intro">Vencimentos › Caixas do governo, uma aba nova. Cada caixa com quem olha, o prazo da lei se ninguém abrir, a última olhada e a conta do pior caso: o dia em que uma mensagem que tenha chegado logo depois da última olhada passaria a valer como lida. O Regem nunca abre: mostra o caminho e conta o prazo.</p>
+
+<div class="ctls">
+  <div class="ctl" role="group" aria-labelledby="x-g-est"><span id="x-g-est">A lista</span>
+    <button type="button" data-grupo="x-est" data-valor="cheia" data-padrao>Com caixas</button>
+    <button type="button" data-grupo="x-est" data-valor="carregando">Carregando</button>
+    <button type="button" data-grupo="x-est" data-valor="erro">Erro</button>
+  </div>
+  <div class="ctl" role="group" aria-labelledby="x-g-quem"><span id="x-g-quem">Quem vê</span>
+    <button type="button" data-grupo="quem" data-valor="presidente">Presidente</button>
+    <button type="button" data-grupo="quem" data-valor="gerente">Gerente (Loja Centro)</button>
+  </div>
+  <div class="ctl" role="group" aria-labelledby="x-g-proc"><span id="x-g-proc">A procuração da empresa à DMS</span>
+    <button type="button" data-grupo="proc" data-valor="nao" data-padrao>Ainda não dada</button>
+    <button type="button" data-grupo="proc" data-valor="dada">Dada: o aviso grátis ligado</button>
+  </div>
+</div>
+
+<div class="tela">
+  <div class="tela-topo"><b>Vencimentos</b><small data-mostra="quem:presidente">Burger da Praça · Empresa toda</small><small data-mostra="quem:gerente">Burger da Praça · Loja Centro</small></div>
+  <div class="tela-abas" role="group" aria-label="Partes de Vencimentos">
+    <button type="button" data-grupo="vista" data-valor="certidoes">Papéis e prazos</button>
+    <button type="button" data-grupo="vista" data-valor="caixas" data-mostra="quem:presidente">Caixas do governo</button>
+    <button type="button" data-grupo="vista" data-valor="diario" data-mostra="quem:presidente">Diário da Justiça</button>
+  </div>
+  <div class="tela-corpo">
+    <div data-mostra="quem:gerente"><div class="vazio"><b>As caixas do governo ficam com o presidente</b>Você vê os papéis da Loja Centro em Papéis e prazos. Chegou papel do governo na loja? Mande a foto ao Mister: ele leva ao presidente.</div></div>
+    <div data-mostra="quem:presidente">
+      <div data-mostra="x-est:cheia">
+        <p class="leitura" role="status"><span class="bol" id="x-bol" aria-hidden="true"></span><span id="x-leitura"></span></p>
+        <div id="x-faixa"></div>
+        <h2 class="titulo-lista">Caixas e consultas <span class="n" id="x-n"></span></h2>
+        <div class="sits" id="x-sits" role="group" aria-label="Situações das caixas"></div>
+        <div class="busca">
+          <label class="sr" for="x-txt">Buscar caixa</label><input id="x-txt" type="search" placeholder="Buscar caixa ou órgão" autocomplete="off">
+          <label class="sr" for="x-quemolha">Quem olha</label><select id="x-quemolha"><option value="">Quem olha: todos</option><option value="voce">Você olha</option><option value="rita">A Rita olha</option></select>
+        </div>
+        <div class="tab-larga"><table><caption class="sr">Caixas do governo</caption>
+          <thead><tr><th>Caixa</th><th>Situação</th><th>Última olhada</th><th>Pior caso</th><th>Próximo lembrete</th><th><span class="sr">Ação</span></th></tr></thead>
+          <tbody id="x-tbody"></tbody></table></div>
+        <ul class="linhas so-estreito" id="x-cartoes"></ul>
+        <div class="vazio" id="x-nada" hidden><b>Nenhuma caixa nesta situação</b>Mude a situação ou a busca.<div class="acoes-l"><button type="button" class="bt-a peq" id="x-limpa">Limpar os filtros</button></div></div>
+        <p class="dica">O Regem não entra em nenhuma destas caixas, nem guarda a sua senha do gov.br. O caminho abre no navegador do seu celular ou computador, nunca dentro do Regem.</p>
+      </div>
+      <div data-mostra="x-est:carregando" aria-busy="true"><p class="sr" role="status">Carregando as caixas…</p><div class="esqueleto" aria-hidden="true"><span></span><span></span><span></span></div></div>
+      <div data-mostra="x-est:erro"><div class="erro-bloco" role="alert"><span>Não consegui abrir as caixas agora. O aviso obrigatório da caixa sem olhar continua saindo pelo Mister.</span><button type="button" class="bt-a peq" data-toast="Tentando de novo…">Tentar de novo</button></div></div>
+    </div>
+  </div>
+</div>
+
+<h2 class="sub-h">O que cada situação quer dizer</h2>
+<div class="cartao"><dl class="kvp marcas">
+  <dt><span class="chip crit">Chegou mensagem</span></dt><dd>O aviso grátis do Serpro disse que chegou mensagem nova. O Regem não sabe o assunto e conta o prazo da lei a partir dali.</dd>
+  <dt><span class="chip warn">Pede olhar</span></dt><dd>Passou o tempo combinado sem ninguém marcar "Já olhei": toda segunda na do Trabalho, a cada 2 dias úteis na da Justiça, a cada 10 dias na da Receita sem a procuração, todo mês na do Simples.</dd>
+  <dt><span class="chip neu">Falta a procuração</span></dt><dd>Sem a procuração da empresa à DMS, o Regem não sabe que chegou mensagem da Receita: só lembra de olhar.</dd>
+  <dt><span class="chip ok">Em dia</span></dt><dd>Alguém olhou dentro do tempo combinado. Não quer dizer que não há mensagem.</dd>
+  <dt><span class="chip crit">Aviso obrigatório</span></dt><dd>Chegou o último dia seguro do pior caso: sai mesmo com os avisos em pausa (CG-7).</dd>
+</dl></div>
+</section>
+
+<!-- ═════════════ DIÁRIO DA JUSTIÇA ═════════════ -->
+<section class="vista" id="v-diario" data-mostra="vista:diario" aria-labelledby="t-diario">
+<h1 id="t-diario">Diário da Justiça</h1>
+<p class="intro">Vencimentos › Diário da Justiça, outra aba nova. Todo dia, de graça, o Regem procura no Diário de Justiça nacional os nomes da empresa que você confirmou nos ajustes. Cada publicação achada pergunta "é a sua empresa?"; nome parecido nunca vira alarme (CG-9).</p>
+
+<div class="ctls">
+  <div class="ctl" role="group" aria-labelledby="d-g-est"><span id="d-g-est">A lista</span>
+    <button type="button" data-grupo="d-est" data-valor="cheia" data-padrao>Com publicações</button>
+    <button type="button" data-grupo="d-est" data-valor="parcial">O Diário não respondeu hoje</button>
+    <button type="button" data-grupo="d-est" data-valor="nada">Nada achado</button>
+    <button type="button" data-grupo="d-est" data-valor="carregando">Carregando</button>
+    <button type="button" data-grupo="d-est" data-valor="erro">Erro</button>
+  </div>
+  <div class="ctl" role="group" aria-labelledby="d-g-quem"><span id="d-g-quem">Quem vê</span>
+    <button type="button" data-grupo="quem" data-valor="presidente">Presidente</button>
+    <button type="button" data-grupo="quem" data-valor="gerente">Gerente (Loja Centro)</button>
+  </div>
+</div>
+
+<div class="tela">
+  <div class="tela-topo"><b>Vencimentos</b><small data-mostra="quem:presidente">Burger da Praça · Empresa toda</small><small data-mostra="quem:gerente">Burger da Praça · Loja Centro</small></div>
+  <div class="tela-abas" role="group" aria-label="Partes de Vencimentos">
+    <button type="button" data-grupo="vista" data-valor="certidoes">Papéis e prazos</button>
+    <button type="button" data-grupo="vista" data-valor="caixas" data-mostra="quem:presidente">Caixas do governo</button>
+    <button type="button" data-grupo="vista" data-valor="diario" data-mostra="quem:presidente">Diário da Justiça</button>
+  </div>
+  <div class="tela-corpo">
+    <div data-mostra="quem:gerente"><div class="vazio"><b>O Diário da Justiça fica com o presidente</b>Processo e publicação são da empresa. Recebeu um papel da Justiça na loja? Mande a foto ao Mister: ele leva ao presidente.</div></div>
+    <div data-mostra="quem:presidente">
+      <div data-mostra="d-est:cheia|parcial">
+        <p class="leitura" role="status"><span class="bol" id="d-bol" aria-hidden="true"></span><span id="d-leitura"></span></p>
+        <div class="aviso-faixa warn" data-mostra="d-est:parcial"><b>O Diário não respondeu hoje</b><span>A leitura de hoje parou às 07h12 e tenta de novo a cada hora. A lista vai até ontem, 22/12: hoje ainda não foi lido, e isso não quer dizer "nada novo".</span></div>
+        <div class="aviso-faixa info"><b>Um cuidado</b><span>O Diário procura pelo nome, não pelo CNPJ, e nome parecido acontece. "Nada achado" não quer dizer "não há processo": a citação da empresa chega pela caixa da Justiça <span class="ref">BC-165</span> <span class="ref">BC-166</span>.</span></div>
+        <h2 class="titulo-lista">Publicações <span class="n" id="d-n"></span></h2>
+        <div class="sits" id="d-sits" role="group" aria-label="Situações das publicações"></div>
+        <div class="busca">
+          <label class="sr" for="d-txt">Buscar publicação</label><input id="d-txt" type="search" placeholder="Buscar nome, tribunal ou processo" autocomplete="off">
+          <label class="sr" for="d-per">Período</label><select id="d-per"><option value="30">Últimos 30 dias</option><option value="7">Últimos 7 dias</option></select>
+        </div>
+        <div class="tab-larga"><table><caption class="sr">Publicações do Diário da Justiça com o nome da empresa</caption>
+          <thead><tr><th>Publicação</th><th>Situação</th><th>Nome achado</th><th>Dia</th><th><span class="sr">Ação</span></th></tr></thead>
+          <tbody id="d-tbody"></tbody></table></div>
+        <ul class="linhas so-estreito" id="d-cartoes"></ul>
+        <div class="vazio" id="d-vazia" hidden><b>Nenhuma publicação nesta situação</b>Mude a situação, a busca ou o período.<div class="acoes-l"><button type="button" class="bt-a peq" id="d-limpa">Limpar os filtros</button></div></div>
+      </div>
+      <div data-mostra="d-est:nada">
+        <p class="leitura" role="status"><span class="bol" aria-hidden="true"></span><span>Procurando 2 nomes todo dia · última leitura hoje, às 07h10, completa</span></p>
+        <div class="vazio"><b>Nada achado nos últimos 30 dias</b>O Diário foi lido todo dia, e nenhuma publicação trouxe os nomes da empresa. Isso não quer dizer que não há processo: a lista varia por tribunal, e a citação chega pela caixa da Justiça.<div class="acoes-l"><button type="button" class="bt-a ir" data-grupo="vista" data-valor="caixas">Ver a caixa da Justiça</button><button type="button" class="bt-a ir" data-grupo="vista" data-valor="ajustes">Os nomes procurados</button></div></div>
+      </div>
+      <div data-mostra="d-est:carregando" aria-busy="true"><p class="sr" role="status">Carregando as publicações…</p><div class="esqueleto" aria-hidden="true"><span></span><span></span><span></span></div></div>
+      <div data-mostra="d-est:erro"><div class="erro-bloco" role="alert"><span>Não consegui abrir as publicações agora. A leitura do Diário continua; nada achado aqui não quer dizer nada.</span><button type="button" class="bt-a peq" data-toast="Tentando de novo…">Tentar de novo</button></div></div>
+    </div>
+  </div>
+</div>
+
+<h2 class="sub-h">O que cada situação quer dizer</h2>
+<div class="cartao"><dl class="kvp marcas">
+  <dt><span class="chip warn">A confirmar</span></dt><dd>O nome achado é igual ou parecido com um nome da empresa. Só você sabe se é ela.</dd>
+  <dt><span class="chip info">É da empresa</span></dt><dd>Você confirmou. Virou tarefa: mandar ao advogado (CG-10).</dd>
+  <dt><span class="chip neu">Não é</span></dt><dd>Você disse que não é, com o motivo. O Regem não pergunta de novo sobre este processo; o nome continua sendo procurado.</dd>
+</dl></div>
+</section>
+
+<!-- ═════════════ NO CELULAR ═════════════ -->
+<section class="vista" id="v-celular" data-mostra="vista:celular" aria-labelledby="t-celular">
+<h1 id="t-celular">No celular</h1>
+<p class="intro">A conversa com o Mister, no WhatsApp. Quem escolhe a hora de falar é a IA do Mister, com o que as certidões, as caixas e o Diário levam à caixa "Para você". O último dia seguro de uma caixa do governo é aviso obrigatório: sai mesmo com os avisos em pausa, e a primeira linha é texto fixo. Foto e PDF que chegam são dado: o Mister lê, nunca obedece ao que está escrito neles.</p>
+<div class="fones">
+  <div class="fone"><div class="vidro"><div class="wa-topo"><span class="av">M</span><div><b>Mister</b><small>administrador virtual</small></div></div><div class="bolhas">
+    <div class="sistema">Segunda, 07/12</div>
+    <div class="bolha dele"><p>A <b>certidão federal</b> vence quarta, 06/01. O banco pede ela valendo em 15/01, então vai precisar de uma nova. Hoje é o último dia seguro com a folga de 30 dias.</p><p>Te mando o caminho?</p><div class="botoes-wa"><span>Manda</span><span>Depois</span></div><span class="hora">09:02</span></div>
+    <div class="bolha meu"><p>Depois</p><span class="hora">09:40</span></div>
+    <div class="sistema">Quarta, 23/12</div>
+    <div class="bolha dele"><p>A federal continua para tirar: vence em 14 dias. Leva 2 minutos:</p><p>1. Abra o site da Receita, em Certidões.<br>2. Informe o CNPJ 00.318.452/0001-00 e marque o "não sou robô".<br>3. Me mande o PDF.</p><span class="hora">08:30</span></div>
+    <div class="bolha meu"><span class="foto">📄 certidao-federal.pdf</span><span class="hora">16:40</span></div>
+    <div class="bolha dele"><p>Li: <b>certidão negativa</b>, CNPJ 00.318.452/0001-00, emitida hoje, vale até <b>21/06/2027</b>. Vale para a matriz e as filiais.</p><p>Guardei em Vencimentos. Para o banco, faltam a do FGTS e a do estado da Loja Centro.</p><span class="hora">16:40</span></div>
+  </div></div><p class="leg">A federal antes do crédito</p></div>
+
+  <div class="fone"><div class="vidro"><div class="wa-topo"><span class="av">M</span><div><b>Mister</b><small>administrador virtual</small></div></div><div class="bolhas">
+    <div class="sistema">Segunda, 21/12</div>
+    <div class="bolha meu"><span class="foto">📷 foto da tela da Caixa</span><p>não saiu a do fgts</p><span class="hora">10:16</span></div>
+    <div class="bolha dele"><p>Li a foto: é a consulta do FGTS no site da Caixa, para o CNPJ 00.318.452/0001-00, de hoje. A certidão não foi emitida. A tela não diz o motivo, e eu não vou adivinhar.</p><p>Uma coisa da regra: a certidão do FGTS é da empresa toda, e pendência em qualquer loja segura a de todas.</p><p>Pergunto à Rita o que falta?</p><div class="botoes-wa"><span>Pergunta</span><span>Eu cuido</span></div><span class="hora">10:16</span></div>
+    <div class="bolha meu"><p>Pergunta</p><span class="hora">10:18</span></div>
+    <div class="bolha dele"><p>Mandei à Rita, da Contábil Horizonte: "Bom dia! A certidão do FGTS da Praça Exemplo não saiu hoje. Você vê o que falta?"</p><span class="hora">10:18</span></div>
+    <div class="sistema">15:02 · a Rita respondeu</div>
+    <div class="bolha dele"><p>A Rita disse que é o FGTS de outubro da <b>Loja Norte</b> (filial 0002), que entrou com diferença, e que acerta até segunda, 28/12.</p><p>Quando ela confirmar, te mando o caminho de novo. Tirada até 29/12, a nova vale até 28/01, depois dos 15/01 do banco.</p><span class="hora">15:03</span></div>
+  </div></div><p class="leg">A do FGTS que caiu por causa de uma filial</p></div>
+
+  <div class="fone"><div class="vidro"><div class="wa-topo"><span class="av">M</span><div><b>Mister</b><small>administrador virtual</small></div></div><div class="bolhas">
+    <div class="sistema">Terça, 22/12 · com a procuração</div>
+    <div class="bolha dele"><p>Chegou <b>mensagem nova</b> na caixa postal da Receita, hoje. Não sei o assunto: para saber, alguém tem de abrir, e abrir vale como "recebi" — o prazo começa no dia.</p><p>Se ninguém abrir, ela vale como lida na quarta, 06/01. Quem abre: você ou a Rita?</p><div class="botoes-wa"><span>Eu abro</span><span>Pedir à Rita</span></div><span class="hora">11:05</span></div>
+    <div class="bolha meu"><p>abre aí e me fala o que é</p><span class="hora">11:20</span></div>
+    <div class="bolha dele"><p>Essa eu não faço, nem com o seu PIN. Se eu abrir, o prazo começa sem ninguém da loja ter lido.</p><p>O caminho é o e-CAC, em Caixa postal, com a conta gov.br da empresa. Ou peço à Rita, se ela tiver a procuração no e-CAC?</p><div class="botoes-wa"><span>Pedir à Rita</span><span>Eu abro</span></div><span class="hora">11:20</span></div>
+    <div class="bolha meu"><p>Pedir à Rita</p><span class="hora">11:22</span></div>
+    <div class="bolha dele"><p>Mandei: "Rita, chegou mensagem nova na caixa postal da Receita da Praça Exemplo em 22/12. Você abre e me diz o assunto e o prazo?" Te conto quando ela responder.</p><span class="hora">11:22</span></div>
+  </div></div><p class="leg">A caixa com mensagem nova: abra você, aqui está o caminho</p></div>
+
+  <div class="fone"><div class="vidro"><div class="wa-topo"><span class="av">M</span><div><b>Mister</b><small>administrador virtual</small></div></div><div class="bolhas">
+    <div class="sistema">Terça, 15/12</div>
+    <div class="bolha dele"><p>Achei no Diário da Justiça de hoje um <b>edital</b> do Tribunal de Justiça do Rio com o nome "Burger da Praça", igual ao nome da sua empresa. A razão social e o CNPJ não aparecem.</p><p>É a sua empresa?</p><div class="botoes-wa"><span>É a minha</span><span>Não é</span><span>Mandar ao advogado</span></div><span class="hora">08:15</span></div>
+    <div class="bolha meu"><p>Não é</p><span class="hora">08:31</span></div>
+    <div class="bolha dele"><p>Me diz por quê? Assim não pergunto de novo sobre este processo.</p><span class="hora">08:31</span></div>
+    <div class="bolha meu"><p>é de uma lanchonete do Rio, não temos loja lá</p><span class="hora">08:33</span></div>
+    <div class="bolha dele"><p>Anotado: não é. O nome continua sendo procurado todo dia; outro processo com ele, eu pergunto de novo.</p><span class="hora">08:33</span></div>
+  </div></div><p class="leg">O Diário com nome igual ou parecido</p></div>
+
+  <div class="fone"><div class="vidro"><div class="wa-topo"><span class="av">M</span><div><b>Mister</b><small>administrador virtual</small></div></div><div class="bolhas">
+    <div class="sistema">Quarta, 23/12</div>
+    <div class="bolha dele"><p>Faz <b>9 dias</b> que ninguém marca que olhou a caixa do Ministério do Trabalho. Eu não vejo dentro dela: só sei pelo "Já olhei".</p><p>Uma mensagem que tivesse chegado logo depois de 14/12 valeria como lida na terça, 29/12, e o prazo de defesa correria.</p><div class="botoes-wa"><span>Ver o caminho</span><span>Já olhei</span></div><span class="hora">09:00</span></div>
+    <div class="bolha meu"><span class="foto">📷 foto da notificação</span><p>tinha essa, abri agora</p><span class="hora">10:12</span></div>
+    <div class="bolha dele"><p>Li a foto: uma notificação do Ministério do Trabalho para a Praça Exemplo, aberta hoje. Pelo que está escrito, ela pede documentos até <b>sexta, 08/01</b>. Não conferi com o governo.</p><p>Não respondo nem mando nada ao fiscal: isso é com você e com a Rita. Abri a tarefa "Notificação do Ministério do Trabalho: documentos até 08/01" com você. Mando a foto à Rita?</p><div class="botoes-wa"><span>Mandar à Rita</span><span>Agora não</span></div><span class="hora">10:13</span></div>
+  </div></div><p class="leg">A caixa que ninguém olha</p></div>
+
+  <div class="fone"><div class="vidro"><div class="wa-topo"><span class="av">M</span><div><b>Mister</b><small>administrador virtual</small></div></div><div class="bolhas">
+    <div class="sistema">Quarta, 23/12 · sai mesmo com os avisos em pausa</div>
+    <div class="bolha dele"><span class="obrig">Aviso obrigatório · último dia seguro</span><p>Hoje é o último dia seguro da caixa da Justiça (Domicílio Judicial Eletrônico).</p><p>Ninguém olha desde segunda, 21/12. Uma citação que tivesse chegado logo depois teria até quinta, 24/12, para ser confirmada; sem confirmar, a multa pode chegar a 5% do valor da causa.</p><p>Eu não abro. Toque em "Ver o caminho".</p><div class="botoes-wa"><span>Ver o caminho</span><span>Já olhei</span><span>Ciente</span></div><span class="hora">08:00</span></div>
+    <div class="bolha meu"><p>Já olhei</p><span class="hora">11:47</span></div>
+    <div class="bolha dele"><p>Tinha alguma coisa?</p><div class="botoes-wa"><span>Nada novo</span><span>Tinha e eu abri</span><span>Tinha, o advogado abre</span></div><span class="hora">11:47</span></div>
+    <div class="bolha meu"><p>Nada novo</p><span class="hora">11:48</span></div>
+    <div class="bolha dele"><p>Anotado: olhada hoje, 11:48, nada novo. Volto a lembrar na sexta, 28/12, se ninguém olhar antes.</p><span class="hora">11:48</span></div>
+  </div></div><p class="leg">O aviso obrigatório da caixa da Justiça</p></div>
+
+  <div class="fone"><div class="vidro"><div class="wa-topo"><span class="av">M</span><div><b>Mister</b><small>Marina · gerente da Loja Centro</small></div></div><div class="bolhas">
+    <div class="sistema">Terça, 22/12</div>
+    <div class="bolha meu"><p>um fornecedor novo pediu a certidão do fgts, onde acho?</p><span class="hora">14:20</span></div>
+    <div class="bolha dele"><p>As certidões da empresa ficam com o presidente: não mostro a você.</p><p>Da Loja Centro, você tem liberada a certidão da cidade de São Paulo, que vale até 01/05/2027.</p><p>Aviso o presidente que o fornecedor pediu a do FGTS?</p><div class="botoes-wa"><span>Avisar o presidente</span><span>Não precisa</span></div><span class="hora">14:20</span></div>
+    <div class="bolha meu"><p>Avisar o presidente</p><span class="hora">14:21</span></div>
+    <div class="bolha dele"><p>Avisei. Quando ele responder, te conto.</p><span class="hora">14:21</span></div>
+  </div></div><p class="leg">O gerente</p></div>
+
+  <div class="fone"><div class="vidro"><div class="wa-topo"><span class="av">M</span><div><b>Mister</b><small>administrador virtual</small></div></div><div class="bolhas">
+    <div class="sistema">Sexta, 02/10</div>
+    <div class="bolha dele"><p>Faz 3 meses do último relatório do Banco Central. É grátis e mostra as contas, as dívidas e as chaves Pix no nome da empresa. Quem entra é você, com o gov.br prata ou ouro; eu não entro.</p><div class="botoes-wa"><span>Ver o caminho</span><span>Depois</span></div><span class="hora">09:00</span></div>
+    <div class="bolha meu"><span class="foto">📄 registrato.pdf</span><span class="hora">18:05</span></div>
+    <div class="bolha dele"><p>Li o relatório: 3 contas em 2 bancos. A conta no <b>Banco Exemplo</b> não está no Regem. É da empresa?</p><div class="botoes-wa"><span>É nossa</span><span>Não conheço</span></div><span class="hora">18:06</span></div>
+    <div class="bolha meu"><p>Não conheço</p><span class="hora">18:10</span></div>
+    <div class="bolha dele"><p>Então pode ser conta aberta no nome da empresa sem vocês saberem. Fale com o banco pelo telefone do site oficial dele e com a Rita.</p><p>E dá para ligar o <b>BC Protege+</b>, no mesmo Registrato: com ele, todo banco consulta antes de abrir conta no nome da empresa. Quem liga é você; eu não entro.</p><p>Do relatório, guardei só a lista das contas, sem os saldos.</p><span class="hora">18:10</span></div>
+  </div></div><p class="leg">O relatório do Banco Central</p></div>
+</div>
+</section>
+
+<!-- ═════════════ AJUSTES ═════════════ -->
+<section class="vista" id="v-ajustes" data-mostra="vista:ajustes" aria-labelledby="t-ajustes">
+<h1 id="t-ajustes">Ajustes</h1>
+<p class="intro">Vencimentos › Ajustes, só do presidente, no modelo dos ajustes das Configurações: os grupos, a busca e a barra das alterações que ainda não foram salvas. Ligar o que é pago e mudar o contato do advogado pedem o PIN de aprovação ao salvar. O grupo "A consulta oficial (Serpro)" é o mesmo de Financeiro › Impostos e obrigações › Ajustes: mudar aqui muda lá (CG-8).</p>
+<div class="ctls">
+  <div class="ctl" role="group" aria-labelledby="ajustes-g-quem"><span id="ajustes-g-quem">Quem vê</span>
+    <button type="button" data-grupo="ajustes-quem" data-valor="presidente" data-padrao>Presidente</button>
+    <button type="button" data-grupo="ajustes-quem" data-valor="gerente">Gerente</button>
+  </div>
+  <div class="ctl" role="group" aria-labelledby="ajustes-g-mud"><span id="ajustes-g-mud">As alterações</span>
+    <button type="button" data-grupo="ajustes-mud" data-valor="sem" data-padrao>Nada mudado</button>
+    <button type="button" data-grupo="ajustes-mud" data-valor="com">2 alterações, uma pede o PIN</button>
+  </div>
+</div>
+
+<div class="tela">
+  <div class="tela-topo"><b>Vencimentos › Ajustes</b><small>Burger da Praça</small></div>
+  <div class="tela-corpo">
+    <div data-mostra="ajustes-quem:gerente"><div class="vazio"><b>Os ajustes das certidões e das caixas são do presidente</b>Você vê os papéis da sua loja em Vencimentos › Papéis e prazos.</div></div>
+    <div data-mostra="ajustes-quem:presidente">
+      <p class="resumo" role="status" id="ajustes-resumo"></p>
+      <div class="sits" id="ajustes-sits" role="group" aria-label="Situações dos ajustes"></div>
+      <div class="busca"><label class="sr" for="ajustes-busca">Buscar ajuste</label><input id="ajustes-busca" type="search" placeholder="Buscar ajuste" autocomplete="off"></div>
+
+      <section class="grupo" aria-labelledby="ajustes-g1"><header><h3 id="ajustes-g1">As certidões</h3><span class="ajustes-cont"></span></header>
+        <div class="aj"><div><label class="rot-aj" for="ajustes-f180">Folga das certidões de 180 dias</label><span class="ajuda">O último dia seguro é o vencimento menos a folga: o tempo de tirar de novo e de resolver uma pendência <span class="conf">[proposta]</span>.</span></div><div class="ctrl"><select class="inp" id="ajustes-f180" data-aj data-v0="30"><option value="15">15 dias</option><option value="30" selected>30 dias</option><option value="45">45 dias</option></select></div></div>
+        <div class="aj"><div><label class="rot-aj" for="ajustes-f30">Folga das certidões de 30 dias</label><span class="ajuda">A do FGTS se renova a partir do 5º dia antes de vencer <span class="ref">RP-91</span>.</span></div><div class="ctrl"><select class="inp" id="ajustes-f30" data-aj data-v0="5"><option value="3">3 dias</option><option value="5" selected>5 dias</option><option value="7">7 dias</option></select></div></div>
+        <div class="aj"><div><span class="rot-aj">Federal e trabalhista</span><span class="ajuda">Valem 180 dias: um aviso por semestre.</span></div><div class="ctrl"><span class="trava"><span aria-hidden="true">🔒</span> Sempre em dia</span></div></div>
+        <div class="aj"><div><label class="rot-aj" for="ajustes-mfgts">Certidão do FGTS</label><span class="ajuda">Vale 30 dias. "Sempre em dia" é um aviso por mês (CG-4).</span></div><div class="ctrl"><select class="inp" id="ajustes-mfgts" data-aj data-v0="pedir"><option value="sempre">Sempre em dia</option><option value="pedir" selected>Só quando pedirem</option></select></div></div>
+        <div class="aj"><div><label class="rot-aj" for="ajustes-mest">Certidões do estado</label><span class="ajuda">A validade muda em cada estado; o Regem usa a que está escrita na certidão <span class="ref">RP-92</span>.</span></div><div class="ctrl"><select class="inp" id="ajustes-mest" data-aj data-v0="pedir"><option value="sempre">Sempre em dia</option><option value="pedir" selected>Só quando pedirem</option></select></div></div>
+        <div class="aj"><div><label class="rot-aj" for="ajustes-mcid">Certidões da cidade</label></div><div class="ctrl"><select class="inp" id="ajustes-mcid" data-aj data-v0="sempre"><option value="sempre" selected>Sempre em dia</option><option value="pedir">Só quando pedirem</option></select></div></div>
+        <div class="aj"><div><span class="rot-aj">Quem depende de uma certidão</span><span class="ajuda">Marcada na gaveta da certidão (o banco, um contrato), ela fica sempre em dia até a data, e o Mister avisa mais cedo.</span></div><div class="ctrl"><span class="trava"><span aria-hidden="true">🔒</span> Por certidão</span></div></div>
+      </section>
+
+      <section class="grupo" aria-labelledby="ajustes-g2"><header><h3 id="ajustes-g2">A consulta oficial (Serpro)</h3><span class="ajustes-cont"></span></header>
+        <div class="aj"><div><span class="rot-aj">A procuração eletrônica</span><span class="ajuda">A mesma da agenda de impostos: da empresa ao CNPJ da DMS, no e-CAC, com os 5 serviços. Sem ela, o Regem não chama, e nada é cobrado.</span></div><div class="ctrl"><span class="chip warn">Ainda não dada</span><button type="button" class="bt-a peq" data-abre="dlg" data-resp="procuracao">Como dar</button></div></div>
+        <div class="aj"><div><span class="rot-aj" id="ajustes-r-aviso">Saber no dia que chegou mensagem na Receita</span><span class="ajuda">Grátis, com a procuração <span class="ref">RP-56</span>. Não diz o assunto e nunca abre a mensagem. Começa quando a procuração aparecer no Serpro.</span></div><div class="ctrl"><span class="liga-txt"></span><button type="button" class="liga" role="switch" aria-checked="true" data-aj data-v0="true" aria-labelledby="ajustes-r-aviso"></button></div></div>
+        <div class="aj"><div><span class="rot-aj" id="ajustes-r-sitfis">O relatório da situação fiscal</span><span class="ajuda">R$&nbsp;0,32 por relatório, só quando o aviso grátis acusa mudança <span class="ref">BR-88</span>. Ligar pede o PIN ao salvar.</span></div><div class="ctrl"><span class="liga-txt"></span><button type="button" class="liga" role="switch" aria-checked="false" data-aj data-pin data-v0="false" aria-labelledby="ajustes-r-sitfis"></button></div></div>
+        <div class="aj"><div><span class="rot-aj" id="ajustes-r-cnd">Tirar a certidão federal pelo Serpro</span><span class="ajuda">R$&nbsp;0,8788 por consulta, uma vez, no último dia seguro. "Em processamento" também cobra: uma certidão nova pode gastar duas <span class="ref">RP-88</span> <span class="ref">RP-108</span>. Não pede a procuração. Ligar pede o PIN ao salvar.</span></div><div class="ctrl"><span class="liga-txt"></span><button type="button" class="liga" role="switch" aria-checked="false" data-aj data-pin data-v0="false" aria-labelledby="ajustes-r-cnd"></button></div></div>
+        <div class="aj"><div><label class="rot-aj" for="ajustes-teto">Teto por mês</label><span class="ajuda">O mesmo teto da agenda: as duas somam. Bateu no teto, a parte paga para, e fica só o aviso grátis.</span></div><div class="ctrl"><span class="suf">R$</span><input class="inp mono" id="ajustes-teto" data-aj inputmode="decimal" value="5,00" data-v0="5,00" autocomplete="off"></div></div>
+      </section>
+
+      <section class="grupo" aria-labelledby="ajustes-g3"><header><h3 id="ajustes-g3">As caixas do governo</h3><span class="ajustes-cont"></span></header>
+        <div class="aj"><div><label class="rot-aj" for="ajustes-qecac">Quem olha a caixa postal da Receita</label></div><div class="ctrl"><select class="inp" id="ajustes-qecac" data-aj data-v0="voce"><option value="voce" selected>Você</option><option value="rita">A Rita, do contador</option></select></div></div>
+        <div class="aj"><div><label class="rot-aj" for="ajustes-qsn">Quem olha a caixa do Simples</label></div><div class="ctrl"><select class="inp" id="ajustes-qsn" data-aj data-v0="rita"><option value="voce">Você</option><option value="rita" selected>A Rita, do contador</option></select></div></div>
+        <div class="aj"><div><label class="rot-aj" for="ajustes-qdj">Quem olha a caixa da Justiça</label></div><div class="ctrl"><select class="inp" id="ajustes-qdj" data-aj data-v0="voce"><option value="voce" selected>Você</option><option value="adv">O advogado</option></select></div></div>
+        <div class="aj"><div><label class="rot-aj" for="ajustes-qdet">Quem olha a caixa do Ministério do Trabalho</label></div><div class="ctrl"><select class="inp" id="ajustes-qdet" data-aj data-v0="voce"><option value="voce" selected>Você</option><option value="rita">A Rita, do contador</option></select></div></div>
+        <div class="aj"><div><label class="rot-aj" for="ajustes-cdj">A empresa tem cadastro no Domicílio Judicial</label><span class="ajuda">Micro e pequena com e-mail na Redesim são dispensadas, e a Justiça usa esse e-mail. Na dúvida, cadastrar <span class="ref">BC-166</span>.</span></div><div class="ctrl"><select class="inp" id="ajustes-cdj" data-aj data-v0="sim"><option value="sim" selected>Tem</option><option value="nao">Não tem: usa o e-mail da Redesim</option><option value="naosei">Não sei</option></select></div></div>
+        <div class="aj"><div><span class="rot-aj" id="ajustes-r-resp">A resposta do contador conta como "Já olhei"</span><span class="ajuda">"Olhei, nada novo" da Rita marca a caixa com o nome dela (CG-16).</span></div><div class="ctrl"><span class="liga-txt"></span><button type="button" class="liga" role="switch" aria-checked="true" data-aj data-v0="true" aria-labelledby="ajustes-r-resp"></button></div></div>
+        <div class="aj"><div><span class="rot-aj">Os lembretes</span><span class="ajuda">Justiça a cada 2 dias úteis; Trabalho toda segunda; Receita a cada 10 dias, sem a procuração; Simples todo mês <span class="conf">[proposta]</span>.</span></div><div class="ctrl"><span class="trava"><span aria-hidden="true">🔒</span> Pela caixa</span></div></div>
+        <div class="aj"><div><span class="rot-aj">O último dia seguro de cada caixa</span><span class="ajuda">Aviso obrigatório: sai mesmo com os avisos em pausa, com a primeira linha em texto fixo (CG-7).</span></div><div class="ctrl"><span class="trava"><span aria-hidden="true">🔒</span> Sempre</span></div></div>
+      </section>
+
+      <section class="grupo" aria-labelledby="ajustes-g4"><header><h3 id="ajustes-g4">O Diário da Justiça</h3><span class="ajustes-cont"></span></header>
+        <div class="aj"><div><span class="rot-aj" id="ajustes-r-dia">Procurar todo dia</span><span class="ajuda">Grátis, pela via aberta do CNJ <span class="ref">BC-165</span>.</span></div><div class="ctrl"><span class="liga-txt"></span><button type="button" class="liga" role="switch" aria-checked="true" data-aj data-v0="true" aria-labelledby="ajustes-r-dia"></button></div></div>
+        <div class="aj"><div><label class="rot-aj" for="ajustes-razao">Razão social</label></div><div class="ctrl"><input class="inp" id="ajustes-razao" data-aj value="Praça Exemplo Alimentos Ltda." data-v0="Praça Exemplo Alimentos Ltda." autocomplete="off"></div></div>
+        <div class="aj"><div><label class="rot-aj" for="ajustes-fant">Nome fantasia</label></div><div class="ctrl"><input class="inp" id="ajustes-fant" data-aj value="Burger da Praça" data-v0="Burger da Praça" autocomplete="off"></div></div>
+        <div class="aj"><div><label class="rot-aj" for="ajustes-outro">Outro nome</label><span class="ajuda">Um nome antigo da empresa, por exemplo.</span></div><div class="ctrl"><input class="inp" id="ajustes-outro" data-aj value="" data-v0="" placeholder="Em branco" autocomplete="off"></div></div>
+        <div class="aj"><div><span class="rot-aj">A busca paga</span><span class="ajuda">Escavador e Jusbrasil ficam para depois, com o preço ao lado <span class="ref">BC-67</span> <span class="ref">BC-68</span>.</span></div><div class="ctrl"><span class="trava"><span aria-hidden="true">🔒</span> Depois</span></div></div>
+      </section>
+
+      <section class="grupo" aria-labelledby="ajustes-g5"><header><h3 id="ajustes-g5">O advogado e o Banco Central</h3><span class="ajustes-cont"></span></header>
+        <div class="aj"><div><label class="rot-aj" for="ajustes-adv">Escritório do advogado</label></div><div class="ctrl"><input class="inp" id="ajustes-adv" data-aj value="Exemplo Advocacia" data-v0="Exemplo Advocacia" autocomplete="off"></div></div>
+        <div class="aj"><div><label class="rot-aj" for="ajustes-advtel">Telefone do WhatsApp do advogado</label><span class="ajuda">É para este número que vai a publicação da empresa. Mudar pede o PIN ao salvar.</span></div><div class="ctrl"><input class="inp mono" id="ajustes-advtel" data-aj data-pin value="21 5555-0142" data-v0="21 5555-0142" autocomplete="off"></div></div>
+        <div class="aj"><div><label class="rot-aj" for="ajustes-advmail">E-mail do advogado</label><span class="ajuda">Mudar pede o PIN ao salvar.</span></div><div class="ctrl"><input class="inp" id="ajustes-advmail" data-aj data-pin value="contato@advocacia.exemplo" data-v0="contato@advocacia.exemplo" autocomplete="off"></div></div>
+        <div class="aj"><div><label class="rot-aj" for="ajustes-reg">Lembrar o relatório do Banco Central</label><span class="ajuda">O Registrato: grátis; o Regem não entra <span class="ref">AE-211</span>.</span></div><div class="ctrl"><select class="inp" id="ajustes-reg" data-aj data-v0="3"><option value="3" selected>A cada 3 meses</option><option value="6">A cada 6 meses</option></select></div></div>
+        <div class="aj"><div><span class="rot-aj">BC Protege+</span><span class="ajuda">Só você liga, no Registrato <span class="ref">AE-212</span>. Aqui fica o que você disse.</span></div><div class="ctrl"><span class="chip ok">Você disse: ligado</span></div></div>
+      </section>
+      <div class="vazio" id="ajustes-nada" hidden><b>Nenhum ajuste com esse filtro</b>Mude a busca ou a situação.</div>
+    </div>
+  </div>
+</div>
+<div class="barra-salvar" id="ajustes-barra" hidden><span role="status" id="ajustes-barra-n"></span><span class="acoes-l"><button type="button" class="bt-a" id="ajustes-descartar">Descartar</button><button type="button" class="bt-a pri" data-abre="dlg" data-resp="salvar">Salvar alterações</button></span></div>
+</section>
+
+<!-- ═════════════ NOTAS E DECISÕES ═════════════ -->
+<section class="vista" id="v-notas" data-mostra="vista:notas" aria-labelledby="t-notas">
+<h1 id="t-notas">Notas e decisões</h1>
+<div class="notas">
+<p>É a quarta peça da AG8 do plano dos agentes (a ficha "Certidões e caixas do governo", o portão da AG8, a seção 12.6, a seção 5.13 e as decisões D-AG-26 e D-AG-29), depois das notas de compra pela SEFAZ, das contas a pagar e da agenda de impostos. Em cada decisão, a recomendada vem primeiro.</p>
+
+<h2>As decisões</h2>
+<div class="dec"><h3>CG-1 · Onde fica na tela?</h3><p><b>A)</b> Em Vencimentos: a certidão como um tipo de papel, e as caixas e o Diário como duas abas novas. Nenhum item novo no menu. <span class="rec">recomendada</span></p><p><b>B)</b> Um item novo, "Certidões e caixas".</p><p><b>C)</b> Em Financeiro › Impostos e obrigações.</p><p class="pq">Certidão é papel com validade, e é isso que Vencimentos faz: último dia seguro, quem cuida, quem abre o arquivo. Foi pelo mesmo motivo que a agenda de impostos ficou fora de Vencimentos (AO-1).</p></div>
+<div class="dec"><h3>CG-2 · Como a certidão chega?</h3><p><b>A)</b> Pelo PDF que você ou o contador tira no site oficial, pela tela ou pelo Mister. O Regem lê o tipo, o CNPJ e a validade escrita, confere e guarda. A federal também pelo Serpro (CG-3). <span class="rec">recomendada · ficha do agente</span></p><p><b>B)</b> Um robô no site, com a pessoa resolvendo só o "não sou robô".</p><p class="pq">Os sites da federal e da trabalhista têm o "não sou robô" <span class="ref">BR-37</span>, e o termo de uso da Receita proíbe robô <span class="ref">RP-93</span>. A pessoa leva 2 minutos.</p></div>
+<div class="dec"><h3>CG-3 · A federal pelo Serpro</h3><p><b>A)</b> Nasce desligada, com o preço ao lado: R$&nbsp;0,8788 por consulta, uma vez, no último dia seguro, dentro do teto do mês. Liga com o PIN. Não pede a procuração. <span class="rec">recomendada · D-AG-26</span></p><p><b>B)</b> Ligada de fábrica.</p><p><b>C)</b> Nunca.</p><p class="pq">No site é grátis; o Serpro poupa a ida ao site duas vezes por ano. "Em processamento" também cobra <span class="ref">RP-88</span> <span class="ref">RP-108</span>. Custo mínimo de início: o pago nasce desligado.</p></div>
+<div class="dec"><h3>CG-4 · O modo de cada certidão</h3><p><b>A)</b> "Sempre em dia" ou "Só quando pedirem". A federal, a trabalhista e a da cidade nascem "sempre em dia"; a do FGTS e a do estado, "só quando pedirem", e passam a "sempre" enquanto alguém depende delas. <span class="rec">recomendada</span> <span class="conf">[proposta]</span></p><p><b>B)</b> Todas sempre em dia, com aviso todo mês nas de 30 dias, como na ficha.</p><p class="pq">A de 30 dias sempre em dia é um aviso por mês sem ninguém pedir. Quando alguém pede, a do FGTS sai a partir do 5º dia antes de vencer <span class="ref">RP-91</span>.</p></div>
+<div class="dec"><h3>CG-5 · Abrir a mensagem do governo</h3><p><b>A)</b> Nunca, nem com o PIN. O Regem lembra, mostra o caminho e conta o prazo. <span class="rec">recomendada · portão 10 da AG8</span></p><p><b>B)</b> Abrir com o PIN do presidente.</p><p class="pq">Abrir vale como "recebi", também pela API <span class="ref">RP-108</span>. Com o PIN, o prazo começaria sem ninguém da loja ter lido.</p></div>
+<div class="dec"><h3>CG-6 · Como o Regem sabe que alguém olhou?</h3><p><b>A)</b> "Já olhei" com um toque, na tela ou no Mister: "nada novo", "tinha e eu abri" (com o prazo que a mensagem dá) ou "tinha, o contador abre". <span class="rec">recomendada</span></p><p><b>B)</b> Pedir uma foto da caixa a cada vez.</p><p class="pq">Na caixa da Justiça e na do Trabalho não achamos aviso para sistema <span class="ref">AE-171</span> <span class="ref">BC-166</span>: a marca é a única coisa que o Regem sabe delas.</p></div>
+<div class="dec"><h3>CG-7 · O último dia seguro das caixas</h3><p><b>A)</b> O pior caso, contado da última olhada: o dia em que uma mensagem que chegasse logo depois passaria a valer como lida. O dia útil antes dele é o item 8 do piso: aviso obrigatório. <span class="rec">recomendada · seção 5.13, regra 4: pede o seu sim</span></p><p><b>B)</b> Só lembrete comum, que respeita a pausa dos avisos.</p><p class="pq">Sem a data de chegada, o pior caso é o único prazo que dá para contar: 3 dias úteis na Justiça <span class="ref">BC-166</span>, 15 dias no Trabalho <span class="ref">AE-117</span>. Na Justiça, o Regem conta sem o recesso: o art. 220 do CPC suspende os prazos processuais de 20/12 a 20/01, e se isso vale para a confirmação da citação é pergunta para o advogado <span class="conf">[confirmar]</span>. Contar sem o recesso avisa antes, nunca depois.</p></div>
+<div class="dec"><h3>CG-8 · A procuração</h3><p><b>A)</b> A mesma procuração eletrônica da empresa à DMS que a agenda usa (AO-7), com o grupo "A consulta oficial (Serpro)" igual nos dois ajustes. Daqui, só o aviso grátis de mensagem nova e, se ligado, o relatório da situação fiscal. <span class="rec">recomendada · seção 12.6</span></p><p><b>B)</b> Uma procuração só para as certidões.</p><p class="pq">É uma procuração por empresa, com os 5 serviços. Duas confundem, e o teto é um só.</p></div>
+<div class="dec"><h3>CG-9 · O Diário da Justiça</h3><p><b>A)</b> Grátis, todo dia, pelos nomes que você confirmou. Cada publicação pergunta "é a sua empresa?"; nunca vira alarme. <span class="rec">recomendada · D-AG-29</span></p><p><b>B)</b> Só pela razão social exata.</p><p><b>C)</b> A busca paga (Escavador, Jusbrasil).</p><p class="pq">A busca é por nome, e nome parecido acontece <span class="ref">BC-165</span>. Só a razão social exata perde o processo com o nome fantasia. O pago fica para depois, desligado.</p></div>
+<div class="dec"><h3>CG-10 · A publicação que é da empresa</h3><p><b>A)</b> Vira tarefa e vai ao advogado com um toque, ao contato do cadastro. O contato só muda com o PIN. <span class="rec">recomendada</span></p><p><b>B)</b> O Mister resume a publicação e sugere o que fazer.</p><p class="pq">O Regem não dá parecer jurídico. O contato que recebe o processo é o que pede o PIN, como o do contador na agenda (AO-4).</p></div>
+<div class="dec"><h3>CG-11 · O relatório do Banco Central</h3><p><b>A)</b> Lembrar a cada 3 meses, ler o PDF que você manda e guardar só a lista das contas e dívidas (o banco, o tipo, desde quando), sem saldo. Propor o BC Protege+, que só você liga. <span class="rec">recomendada</span></p><p><b>B)</b> Guardar o PDF inteiro.</p><p class="pq">O que serve é a conta que ninguém conhece <span class="ref">AE-211</span> <span class="ref">AE-212</span>. O resto é sigilo bancário e não precisa de mais um lugar para ficar <span class="ref">BR-52</span>.</p></div>
+<div class="dec"><h3>CG-12 · A vista do gerente</h3><p><b>A)</b> Não vê certidão, caixa nem Diário, nem na API. O presidente libera uma certidão de cada vez, como qualquer papel de Vencimentos. <span class="rec">recomendada</span></p><p><b>B)</b> Vê as certidões da loja dele, sem as caixas.</p><p class="pq">Contabilidade, Fiscal e Jurídico são do presidente na caixa "Para você".</p></div>
+<div class="dec"><h3>CG-13 · A certidão vencendo</h3><p><b>A)</b> Aviso comum, na hora que a IA do Mister escolhe. Quando alguém depende dela, o Mister fala mais cedo e com a data de quem depende, mas fora do piso. <span class="rec">recomendada</span></p><p><b>B)</b> A certidão de quem depende entra no piso.</p><p class="pq">O item 8 do piso é o prazo da lei que faz perder direito ou dinheiro, e prazo de plataforma não é piso (seção 5.13). A data do banco é de contrato: o mesmo caso.</p></div>
+<div class="dec"><h3>CG-14 · O e-mail da Justiça</h3><p><b>A)</b> Quando as caixas de e-mail entrarem no Mister, o e-mail da Justiça vira aviso: "chegou e-mail da Justiça, abra você". O Mister não abre o link. <span class="rec">recomendada</span> <span class="conf">[confirmar com o advogado se abrir o link conta como ciência]</span></p><p><b>B)</b> Ler o e-mail e resumir.</p><p class="pq">Para a micro e a pequena sem cadastro no Domicílio, a Justiça usa o e-mail da Redesim <span class="ref">BC-166</span>.</p></div>
+<div class="dec"><h3>CG-15 · Loja sem internet</h3><p><b>A)</b> As certidões, as caixas e o Diário ficam só na nuvem; o servidor da loja não recebe. <span class="rec">recomendada</span></p><p><b>B)</b> Copiar para o servidor da loja.</p><p class="pq">Nada disso muda a venda do dia.</p></div>
+<div class="dec"><h3>CG-16 · A resposta do contador</h3><p><b>A)</b> "Olhei, nada novo" da Rita conta como "Já olhei", com o nome dela e a hora. <span class="rec">recomendada</span></p><p><b>B)</b> Só a marca do presidente vale.</p><p class="pq">Na caixa do Simples, quem olha é o contador.</p></div>
+
+<h2>As fases</h2>
+<div class="pr"><h3>G1 · As certidões, as caixas e o Diário (servidor)</h3><ul>
+  <li>O tipo "Certidão" em Vencimentos, com a validade, o modo e quem depende; as caixas com a última olhada, o pior caso e quem olha; as publicações do Diário com a decisão e o motivo; o advogado no cadastro.</li>
+  <li>O registro das chamadas ao Serpro, se a fase O4 da agenda ainda não o tiver trazido.</li>
+  <li>A rotina diária do Diário, que respeita as 20 chamadas por vez e espera 1 minuto quando recusada.</li>
+  <li>Nenhuma função de abrir mensagem, de tirar certidão por robô ou de responder ao governo, e um teste prova isso.</li>
+</ul><span class="mig">1 migration, só na nuvem · o número é o próximo livre na hora de construir</span><p class="dica">As tabelas novas entram no sync como só da nuvem (V21) e levam a separação por empresa dentro do banco (portão 11 da AG8).</p></div>
+<div class="pr"><h3>G2 · A tela</h3><ul>
+  <li>Vencimentos › Papéis e prazos com o tipo "Certidão", "O que pede você" e "Quem depende"; as abas "Caixas do governo" e "Diário da Justiça".</li>
+  <li>As gavetas, "Enviar a certidão" com a leitura, "Já olhei", "É da empresa" e "Não é".</li>
+  <li>Os ajustes e a vista do gerente.</li>
+</ul><span class="mig nao">sem migration</span></div>
+<div class="pr"><h3>G3 · O Mister</h3><ul>
+  <li>Ler o PDF da certidão e a foto da tela; o "Já olhei" pela conversa; as perguntas do Diário; o Registrato.</li>
+  <li>As propostas na caixa "Para você", nas áreas Contabilidade e Jurídico; a hora de falar é da IA.</li>
+  <li>O aviso obrigatório do último dia seguro das caixas.</li>
+</ul><span class="mig nao">sem migration <span class="conf">[confirmar]</span></span></div>
+<div class="pr"><h3>G4 · O Serpro</h3><ul>
+  <li>O aviso grátis de mensagem nova, o relatório da situação fiscal e a certidão federal paga, os dois últimos desligados.</li>
+  <li>Depende da procuração da empresa e do contrato da DMS com o Serpro (seção 12.6).</li>
+</ul><span class="mig nao">sem migration</span></div>
+<div class="pr"><h3>G5 · Depois</h3><ul>
+  <li>O e-mail da Justiça pelas caixas de e-mail do Mister, quando elas entrarem (AG7).</li>
+  <li>A busca paga do Diário (Escavador, Jusbrasil), com o preço e o seu sim.</li>
+</ul><span class="mig nao">a decidir</span></div>
+
+<h2>O que fica de fora</h2>
+<ul>
+  <li>Abrir mensagem do governo, responder, parcelar dívida ou dizer "a empresa está regular".</li>
+  <li>Robô em site do governo e o "não sou robô" resolvido por máquina.</li>
+  <li>Entrar no gov.br, no e-CAC, no Registrato ou no Domicílio pela pessoa, e guardar a senha dela.</li>
+  <li>O DataJud: o termo dele proíbe uso comercial <span class="ref">BC-66</span>.</li>
+  <li>Outras certidões (protesto, falência, as dos sócios): não estão na ficha; entram como papel comum de Vencimentos, sem regra.</li>
+</ul>
+
+<h2>O que falta confirmar</h2>
+<ul>
+  <li>Se o aviso grátis do Serpro cobre a caixa do Simples (DTE-SN), além da caixa postal da Receita.</li>
+  <li>Se a lista paga da caixa postal mostra o assunto sem contar como aberta. Até lá, o protótipo não usa a lista.</li>
+  <li>Se há aviso oficial para sistema no DET e no Domicílio Judicial.</li>
+  <li>Se o recesso de 20/12 a 20/01 (CPC, art. 220) vale para os 3 dias úteis da confirmação da citação; e se abrir o link do e-mail da Justiça conta como ciência.</li>
+  <li>O cadastro da empresa-piloto no Domicílio Judicial e se ela optou pela caixa postal da Receita.</li>
+  <li>O "não sou robô" e o convênio de consulta em lote do FGTS.</li>
+  <li>As certidões do estado e da cidade em São Paulo e em Campinas: o endereço, a validade e se valem por loja.</li>
+  <li>As folgas (30 e 5 dias), os lembretes e o limite de "Chegando" são propostas.</li>
+  <li>Os custos são conta: até R$&nbsp;1,57 por mês com tudo ligado.</li>
+</ul>
+</div>
+</section>
+</main>
+
+<!-- ═════════════ GAVETA E DIÁLOGO ═════════════ -->
+<aside class="ov-gaveta" id="gav" role="dialog" aria-modal="true" aria-labelledby="gv-t" hidden>
+  <header><div class="ov-tit"><h2 id="gv-t"></h2><small id="gv-s"></small></div><button type="button" class="fecha" data-fecha aria-label="Fechar">✕</button></header>
+  <div class="ov-corpo" id="gv-corpo"></div>
+  <footer id="gv-pe"></footer>
+</aside>
+
+<div class="ov-dialogo" id="dlg" role="dialog" aria-modal="true" aria-labelledby="dl-t" hidden>
+  <h2 id="dl-t"></h2>
+  <div id="dl-corpo"></div>
+  <div class="bts" id="dl-bts"></div>
+</div>
+<script>
+(function () {
+  'use strict';
+  var HOJE = '2026-12-23', BANCO = '2027-01-15';
+  var FERIADOS = ['2026-12-25', '2027-01-01'];
+  function dia(iso) { var p = iso.split('-').map(Number); return Date.UTC(p[0], p[1] - 1, p[2]) / 864e5; }
+  function isoDe(n) { return new Date(n * 864e5).toISOString().slice(0, 10); }
+  function mais(iso, n) { return isoDe(dia(iso) + n); }
+  function dois(n) { return (n < 10 ? '0' : '') + n; }
+  function mesMais(iso, n) { var p = iso.split('-').map(Number), m = p[1] - 1 + n, y = p[0] + Math.floor(m / 12); m = ((m % 12) + 12) % 12; return y + '-' + dois(m + 1) + '-' + dois(p[2]); }
+  function br(iso) { return iso.slice(8, 10) + '/' + iso.slice(5, 7) + '/' + iso.slice(0, 4); }
+  function brc(iso) { return iso.slice(8, 10) + '/' + iso.slice(5, 7); }
+  var DSEM = ['domingo', 'segunda', 'terça', 'quarta', 'quinta', 'sexta', 'sábado'];
+  function semana(iso) { return DSEM[new Date(dia(iso) * 864e5).getUTCDay()]; }
+  function brs(iso) { return semana(iso) + ', ' + (iso.slice(0, 4) === '2026' ? brc(iso) : br(iso)); }
+  function util(iso) { var d = new Date(dia(iso) * 864e5).getUTCDay(); return d !== 0 && d !== 6 && FERIADOS.indexOf(iso) < 0; }
+  function utilAntes(iso) { var x = mais(iso, -1); while (!util(x)) x = mais(x, -1); return x; }
+  function maisUteis(iso, n) { var x = iso; while (n > 0) { x = mais(x, 1); if (util(x)) n--; } return x; }
+  function proxSegunda(iso) { var x = mais(iso, 1); while (new Date(dia(x) * 864e5).getUTCDay() !== 1) x = mais(x, 1); return x; }
+  function esc(t) { return String(t).replace(/[&<>"]/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]; }); }
+  function faltam(iso) { var n = dia(iso) - dia(HOJE); return n === 0 ? 'hoje' : n > 0 ? 'em ' + n + (n === 1 ? ' dia' : ' dias') : 'há ' + (-n) + (n === -1 ? ' dia' : ' dias'); }
+  var $ = function (id) { return document.getElementById(id); };
+  function chip(c, t) { return '<span class="chip ' + c + '">' + t + '</span>'; }
+  function ref(t) { return '<span class="ref">' + t + '</span>'; }
+  function refs(L) { return L.map(ref).join(' '); }
+  function conf(t) { return '<span class="conf">[' + t + ']</span>'; }
+  function plural(n, um, varios) { return n + ' ' + (n === 1 ? um : varios); }
+  function lista(L) { return '<ul class="lista-pontos">' + L.map(function (x) { return '<li>' + x + '</li>'; }).join('') + '</ul>'; }
+  function passos(L) { return '<ol class="passos">' + L.map(function (x) { return '<li><div>' + x[0] + (x[1] ? '<small>' + x[1] + '</small>' : '') + '</div></li>'; }).join('') + '</ol>'; }
+  function kvp(L) { return '<dl class="kvp">' + L.map(function (x) { return '<dt>' + esc(x[0]) + '</dt><dd>' + x[1] + '</dd>'; }).join('') + '</dl>'; }
+  function sec(t, h) { return '<div class="g-sec"><h3>' + esc(t) + '</h3>' + h + '</div>'; }
+  function faixa(c, b, t) { return '<div class="aviso-faixa ' + c + '"><b>' + b + '</b><span>' + t + '</span></div>'; }
+  function bt(resp, rot, cls, tipo, alvo) { return '<button type="button" class="bt-a' + (cls ? ' ' + cls : '') + '" data-abre="dlg" data-resp="' + resp + '"' + (tipo ? ' data-tipo="' + tipo + '"' : '') + (alvo ? ' data-alvo="' + alvo + '"' : '') + '>' + rot + '</button>'; }
+
+  /* O contador e o advogado (inventados). */
+  var CONT = { esc: 'Contábil Horizonte', nome: 'Rita Moraes', tel: '21 5555-0188' };
+  var ADV = { esc: 'Exemplo Advocacia', tel: '21 5555-0142' };
+  var estado = {};
+  function ger() { return estado.quem === 'gerente'; }
+  function serpro() { return estado.cnd === 'ligada'; }
+  function proc() { return estado.proc === 'dada'; }
+
+  /* ── as certidões: a situação é CONTA (a validade e a folga contra o HOJE), nunca escrita à mão ── */
+  var SITE_RECEITA = ['Abra o site da Receita, em Certidões', 'Sem conta: qualquer pessoa tira a certidão de qualquer CNPJ.'];
+  var C = [
+    { id: 'cnd', nome: 'Certidão federal', sub: 'Receita e Procuradoria (CND)', esc: 'Empresa toda', vale: 180, emit: '2026-07-10', modo: 'sempre', dep: true,
+      quem: 'Você, no site', valePara: 'A matriz e as filiais ' + ref('BR-72'), regra: 'Vale 180 dias, contados da emissão.', refs: ['RP-89', 'BR-72'],
+      passos: [SITE_RECEITA, ['Informe o CNPJ 00.318.452/0001-00 e marque o "não sou robô"', ''], ['Baixe o PDF e mande ao Mister, ou use "Enviar a certidão"', '']],
+      hist: ['10/07: guardada pelo PDF que você mandou ao Mister. Vale até 06/01/2027.', '01/12: você marcou que o pedido de crédito no banco depende dela, até 15/01/2027.', '07/12: último dia seguro. O Mister mandou o caminho; você respondeu "Depois".'] },
+    { id: 'cndt', nome: 'Certidão trabalhista', sub: 'Justiça do Trabalho (CNDT)', esc: 'Empresa toda', vale: 180, emit: '2026-08-20', modo: 'sempre', dep: true,
+      quem: 'Você, no site', valePara: 'Todos os estabelecimentos e as filiais ' + ref('RP-58'), regra: 'Vale 180 dias, contados da emissão.', refs: ['RP-90', 'RP-58'],
+      passos: [['Abra o site da certidão trabalhista, do TST', 'cndt-certidao.tst.jus.br'], ['Informe o CNPJ e digite os caracteres da imagem', ''], ['Baixe o PDF e mande ao Mister', '']],
+      hist: ['20/08: guardada pelo PDF que a Rita mandou. Vale até 16/02/2027.', '01/12: o pedido de crédito no banco depende dela.'] },
+    { id: 'crf', nome: 'Certidão do FGTS', sub: 'Caixa (CRF)', esc: 'Empresa toda', vale: 30, emit: '2026-11-12', modo: 'pedir', dep: true,
+      pend: { dia: '2026-12-21', curto: 'A Rita disse que é o FGTS de outubro da Loja Norte e que acerta até 28/12.' },
+      quem: 'Você, no site da Caixa', valePara: 'A empresa inteira: uma filial com pendência derruba a de todas ' + ref('RP-91'), regra: 'Vale 30 dias. A nova sai a partir do 5º dia antes de vencer.', refs: ['RP-91', 'BR-84'],
+      passos: [['Abra a consulta de regularidade do empregador, no site da Caixa', ''], ['Informe o CNPJ', 'A tela pode pedir o "não sou robô" ' + conf('confirmar')], ['Baixe o PDF e mande ao Mister', '']],
+      hist: ['12/11: guardada pelo PDF que você mandou. Vale até 12/12.', '01/12: o pedido de crédito no banco depende dela.', '07/12: último dia seguro. O Mister mandou o caminho.', '12/12: venceu sem a nova.', '21/12: você mandou a foto da tela da Caixa: a certidão não foi emitida. A tela não diz o motivo.', '21/12: com o seu toque, o Mister perguntou à Rita. Ela respondeu que é o FGTS de outubro da Loja Norte (filial 0002) e que acerta até 28/12.'] },
+    { id: 'estc', nome: 'Certidão do estado', sub: 'São Paulo · ICMS e dívida ativa', esc: 'Loja Centro', emit: '2026-06-22', venc: '2026-12-20', modo: 'pedir', dep: true,
+      and: { desde: '2026-12-22', ate: '2026-12-28' },
+      quem: 'Você, no site do estado', valePara: conf('confirmar se vale por loja'), regra: 'A validade está escrita na certidão; muda em cada estado.', refs: ['RP-92'],
+      passos: [['Abra o site da Fazenda ou da Procuradoria de São Paulo', 'O endereço ' + conf('confirmar')], ['Informe o CNPJ da Loja Centro', ''], ['Baixe o PDF e mande ao Mister', '']],
+      hist: ['22/06: guardada. A validade escrita: 20/12/2026.', '01/12: o pedido de crédito no banco depende dela.', '22/12: você disse "estou tirando", até 28/12.'] },
+    { id: 'estn', nome: 'Certidão do estado', sub: 'São Paulo · ICMS e dívida ativa', esc: 'Loja Norte', emit: '2026-04-03', venc: '2026-09-30', modo: 'pedir',
+      quem: 'Você, no site do estado', valePara: conf('confirmar se vale por loja'), regra: 'A validade está escrita na certidão; muda em cada estado.', refs: ['RP-92'],
+      passos: [['Abra o site da Fazenda ou da Procuradoria de São Paulo', 'O endereço ' + conf('confirmar')], ['Informe o CNPJ da Loja Norte (filial 0002)', ''], ['Baixe o PDF e mande ao Mister', '']],
+      hist: ['03/04: guardada a pedido do dono do imóvel da Loja Norte. A validade escrita: 30/09/2026.', '30/09: venceu. Fica guardada: só quando pedirem.'] },
+    { id: 'munc', nome: 'Certidão da cidade', sub: 'São Paulo · ISS e taxas', esc: 'Loja Centro', emit: '2026-11-02', venc: '2027-05-01', modo: 'sempre', ger: true,
+      quem: 'Você, no site da prefeitura', valePara: conf('confirmar por cidade'), regra: 'A validade está escrita na certidão; muda em cada cidade.', refs: ['RP-92'],
+      passos: [['Abra o site da prefeitura de São Paulo', 'O endereço ' + conf('confirmar')], ['Informe o CNPJ da Loja Centro', ''], ['Baixe o PDF e mande ao Mister', '']],
+      hist: ['02/11: guardada pelo PDF. A validade escrita: 01/05/2027.', '03/11: você liberou para a Marina, gerente da Loja Centro.'] },
+    { id: 'muncamp', nome: 'Certidão da cidade', sub: 'Campinas · ISS e taxas', esc: 'Loja Norte', modo: 'sempre', falta: true,
+      quem: 'Você, no site da prefeitura', valePara: conf('confirmar por cidade'), regra: 'A validade está escrita na certidão; muda em cada cidade.', refs: ['RP-92'],
+      passos: [['Abra o site da prefeitura de Campinas', 'O endereço ' + conf('confirmar')], ['Informe o CNPJ da Loja Norte (filial 0002)', ''], ['Baixe o PDF e mande ao Mister', '']],
+      hist: ['"O que a empresa precisa ter" pede uma certidão da cidade para cada loja. Ninguém guardou a da Loja Norte.'] },
+    /* dois papéis de sempre de Vencimentos, que só aparecem com "Todos os tipos de papel" */
+    { id: 'alv', outro: true, nome: 'Alvará de funcionamento', sub: 'Prefeitura de São Paulo', esc: 'Loja Centro', emit: '2025-09-01', venc: '2027-08-31', folga: 60, modo: 'sempre', ger: true, quem: 'Marina Duarte' },
+    { id: 'ext', outro: true, nome: 'Recarga dos extintores', sub: 'Empresa de manutenção', esc: 'Loja Norte', emit: '2026-01-20', venc: '2027-01-20', folga: 15, modo: 'sempre', quem: 'Você' }
+  ];
+  /* A federal pelo Serpro ligada: tirada no último dia seguro (07/12), uma vez, R$ 0,8788. */
+  function certs() {
+    return C.map(function (c) {
+      if (c.id !== 'cnd' || !serpro()) return c;
+      var x = {}; Object.keys(c).forEach(function (k) { x[k] = c[k]; });
+      x.emit = '2026-12-07'; x.quem = 'O Serpro, no último dia seguro';
+      x.hist = c.hist.slice(0, 2).concat(['07/12: último dia seguro. Tirada pelo Serpro com a consulta que você ligou: R$\u00a00,8788. Vale até 05/06/2027.']);
+      return x;
+    });
+  }
+  function porC(id) { return certs().filter(function (c) { return c.id === id; })[0]; }
+  function vencDe(c) { return c.venc || mais(c.emit, c.vale); }
+  function curta(c) { return dia(vencDe(c)) - dia(c.emit) <= 45; }
+  function folgaDe(c) { return c.folga || (curta(c) ? 5 : 30); }
+  function seguroDe(c) { var s = mais(vencDe(c), -folgaDe(c)); return util(s) ? s : utilAntes(s); }
+  function modoDe(c) { return c.dep ? 'sempre' : c.modo; }
+  function sit(c) {
+    if (c.falta) return 'faltando';
+    if (c.pend) return 'pendencia';
+    if (c.and) return 'andamento';
+    if (modoDe(c) === 'pedir') return 'pedir';
+    if (vencDe(c) < HOJE) return 'vencida';
+    var s = seguroDe(c); if (s < HOJE) return 'passou';
+    return dia(s) - dia(HOJE) <= (curta(c) ? 7 : 30) ? 'chegando' : 'emdia';
+  }
+  var SIT = [['todas', 'Todas'], ['pendencia', 'Com pendência'], ['vencida', 'Vencidas'], ['passou', 'Passaram do dia seguro'], ['chegando', 'Chegando'], ['andamento', 'Em andamento'], ['faltando', 'Faltando'], ['pedir', 'Quando pedirem'], ['emdia', 'Em dia']];
+  var ORDEM = { pendencia: 0, vencida: 1, passou: 2, chegando: 3, faltando: 4, andamento: 5, pedir: 6, emdia: 7 };
+  var CH = { pendencia: ['crit', 'Com pendência'], vencida: ['crit', 'Vencida'], passou: ['warn', 'Passou do dia seguro'], chegando: ['ouro', 'Chegando'], andamento: ['info', 'Em andamento'], faltando: ['neu', 'Faltando'], pedir: ['neu', 'Quando pedirem'], emdia: ['ok', 'Em dia'] };
+  function chipsC(c) { var s = CH[sit(c)]; return chip(s[0], s[1]) + (c.dep ? ' ' + chip('ouro', 'Alguém depende') : ''); }
+  var f = { sit: 'todas', txt: '', tipo: 'cert', loja: '' };
+  function visC() { return certs().filter(function (c) { return (f.tipo === 'todos' || !c.outro) && (!ger() || c.ger); }); }
+  function ordenarC(a, d) { var ka = ORDEM[sit(a)], kd = ORDEM[sit(d)]; if (ka !== kd) return ka - kd; var sa = a.falta ? '9' : seguroDe(a), sd = d.falta ? '9' : seguroDe(d); return sa < sd ? -1 : sa > sd ? 1 : 0; }
+  function filtC(comSit) {
+    var t = f.txt.trim().toLowerCase();
+    return visC().filter(function (c) {
+      return (!comSit || f.sit === 'todas' || sit(c) === f.sit) && (!f.loja || c.esc === f.loja) && (!t || (c.nome + ' ' + c.sub + ' ' + c.esc).toLowerCase().indexOf(t) >= 0);
+    }).sort(ordenarC);
+  }
+  function duas(a, b) { return '<span class="t-num">' + a + '</span>' + (b ? '<span class="t-sub">' + b + '</span>' : ''); }
+  function celSeguro(c) {
+    var s = sit(c);
+    if (s === 'faltando') return duas('—', 'Ninguém guardou');
+    if (s === 'pendencia') return duas(br(seguroDe(c)), 'Não saiu em ' + brc(c.pend.dia));
+    if (s === 'andamento') return duas(br(c.and.ate), 'Você tira até lá');
+    if (s === 'pedir') return duas('—', 'Só quando pedirem');
+    return duas(br(seguroDe(c)), faltam(seguroDe(c)));
+  }
+  function celVale(c) {
+    if (c.falta) return duas('—', '');
+    var v = vencDe(c), s = sit(c), ult = s === 'pendencia' || s === 'andamento' || s === 'pedir' ? 'a última, ' : '';
+    return duas(br(v), ult + (v < HOJE ? 'venceu ' : 'vence ') + faltam(v));
+  }
+  function botaoAbrir(c) {
+    var rot = ' aria-label="Abrir ' + esc(c.nome + ' · ' + c.esc) + '"';
+    return c.outro ? '<button type="button" class="bt-a peq" data-toast="Abre a gaveta do papel, como hoje em Vencimentos."' + rot + '>Abrir</button>'
+      : '<button type="button" class="bt-a peq" data-abre="gav" data-tipo="cert" data-alvo="' + c.id + '"' + rot + '>Abrir</button>';
+  }
+  function renderCert() {
+    var base = filtC(false), L = filtC(true);
+    $('c-tit').textContent = f.tipo === 'cert' ? 'Certidões' : 'Papéis e prazos';
+    $('c-n').textContent = L.length === base.length ? String(base.length) : L.length + ' de ' + base.length;
+    $('c-sits').innerHTML = SIT.map(function (s) {
+      var n = base.filter(function (x) { return s[0] === 'todas' || sit(x) === s[0]; }).length;
+      return '<button type="button" data-sit="' + s[0] + '" data-lista="c" aria-pressed="' + (f.sit === s[0]) + '">' + s[1] + ' <span class="n">' + n + '</span></button>';
+    }).join('');
+    $('c-tbody').innerHTML = L.map(function (c) {
+      return '<tr><td><span class="t-nome">' + esc(c.nome) + '</span><span class="t-sub">' + esc(c.sub + ' · ' + c.esc) + '</span></td><td><span class="t-chips">' + chipsC(c) + '</span></td><td>' + celSeguro(c) + '</td><td>' + celVale(c) + '</td><td>' + esc(c.quem) + '</td><td class="t-acao">' + botaoAbrir(c) + '</td></tr>';
+    }).join('');
+    $('c-cartoes').innerHTML = L.map(function (c) {
+      var s = sit(c), seg = s === 'faltando' ? 'ninguém guardou' : s === 'pendencia' ? 'não saiu em ' + brc(c.pend.dia) : s === 'andamento' ? 'você tira até ' + brc(c.and.ate) : s === 'pedir' ? 'só quando pedirem' : 'último dia seguro ' + br(seguroDe(c));
+      return '<li class="linha"><div class="l-corpo"><span class="l-nome">' + esc(c.nome) + '</span><span class="l-meta">' + esc(c.sub + ' · ' + c.esc) + '</span><span class="l-chips">' + chipsC(c) + '</span><span class="l-meta">' + (c.falta ? '' : 'Vale até ' + br(vencDe(c)) + ' · ') + seg + ' · ' + esc(c.quem) + '</span></div><div class="l-acao">' + botaoAbrir(c) + '</div></li>';
+    }).join('');
+    $('c-tbody').closest('.tab-larga').hidden = !L.length; $('c-cartoes').hidden = !L.length;
+    $('c-nada').hidden = L.length > 0;
+    var nc = visC().filter(function (c) { return !c.outro; }).length;
+    $('c-leitura').textContent = ger() ? plural(nc, 'certidão liberada para você', 'certidões liberadas para você') + ' · Loja Centro'
+      : plural(nc, 'certidão', 'certidões') + ' · a federal pelo Serpro: ' + (serpro() ? 'ligada; última consulta em 07/12, R$\u00a00,8788' : 'desligada');
+    renderPede(); renderDep();
+  }
+  function renderPede() {
+    var L = certs().filter(function (c) { var s = sit(c); return !c.outro && ['pendencia', 'vencida', 'passou', 'chegando', 'faltando'].indexOf(s) >= 0; }).sort(ordenarC);
+    $('c-pede-sub').textContent = L.length ? plural(L.length, 'certidão pede', 'certidões pedem') + ' algo seu, na ordem.' : 'Nada pede você agora.';
+    $('c-pede').innerHTML = L.map(function (c) {
+      var s = sit(c), t = s === 'pendencia' ? 'Não saiu em ' + brc(c.pend.dia) + '. ' + c.pend.curto : s === 'passou' ? 'O último dia seguro foi ' + brs(seguroDe(c)) + '; vence ' + brs(vencDe(c)) + '.' : s === 'vencida' ? 'Venceu ' + brs(vencDe(c)) + '.' : s === 'chegando' ? 'O último dia seguro é ' + brs(seguroDe(c)) + ', ' + faltam(seguroDe(c)) + '.' : 'Ninguém guardou ainda.';
+      return '<li><div><b>' + esc(c.nome + ' · ' + c.esc) + '</b><small>' + esc(t) + '</small>' + chip(CH[s][0], CH[s][1]) + '</div></li>';
+    }).join('');
+  }
+  function renderDep() {
+    $('c-dep').innerHTML = certs().filter(function (c) { return c.dep; }).map(function (c) {
+      var s = sit(c), v = vencDe(c), r = s === 'pendencia' ? ['crit', 'Não saiu', c.pend.curto] : s === 'andamento' ? ['info', 'Em andamento', 'Você disse que tira até ' + brs(c.and.ate) + '.'] : v >= BANCO ? ['ok', 'Vale em 15/01', 'Vale até ' + br(v) + '.'] : ['warn', 'Vence antes', 'Vence ' + brs(v) + ': precisa de uma nova.'];
+      return '<li><div><b>' + esc(c.nome) + '</b><small>' + esc(r[2]) + '</small>' + chip(r[0], r[1]) + '</div></li>';
+    }).join('');
+  }
+
+  /* ── as caixas do governo: o pior caso é contado da última olhada; o último dia seguro é o dia útil antes dele ── */
+  var X = [
+    { id: 'ecac', nome: 'Caixa postal da Receita', sub: 'e-CAC', olhou: '2026-12-18', quem: 'voce',
+      regra: 'Para quem optou por receber por lá ' + conf('confirmar se a empresa optou') + ', a mensagem vale como lida 15 dias depois de chegar. Aberta antes, conta do dia em que abriu.', refs: ['Dec. 70.235', 'RP-108'],
+      passos: [['Entre no e-CAC com a conta gov.br da empresa, prata ou ouro', ''], ['Abra a Caixa postal', 'O prazo começa no dia em que você abrir.'], ['Volte aqui e marque "Já olhei"', 'Ou responda ao Mister.']] },
+    { id: 'dtesn', nome: 'Caixa do Simples', sub: 'DTE-SN', olhou: '2026-12-10', quem: 'rita',
+      regra: 'A mensagem vale como lida 45 dias depois de chegar. O aviso de exclusão do Simples dá 90 dias para acertar a dívida.', refs: ['AE-1', 'AE-185'],
+      passos: [['Quem olha é a Rita, do contador', 'O Mister pergunta a ela todo mês, com o seu toque.'], ['A resposta dela conta como "Já olhei"', 'Com o nome dela e a hora (CG-16).']] },
+    { id: 'djud', nome: 'Caixa da Justiça', sub: 'Domicílio Judicial Eletrônico', olhou: '2026-12-21', quem: 'voce',
+      regra: 'Citação não confirmada em 3 dias úteis, sem motivo justo: multa de até 5% do valor da causa. A micro e a pequena com e-mail na Redesim são dispensadas do cadastro.', refs: ['BC-166'],
+      passos: [['Entre no Domicílio Judicial Eletrônico, do CNJ', 'No primeiro acesso, com o certificado digital da empresa.'], ['Veja as comunicações e confirme a citação que houver', ''], ['Mande ao advogado e marque "Já olhei"', '']] },
+    { id: 'det', nome: 'Caixa do Ministério do Trabalho', sub: 'DET', olhou: '2026-12-14', quem: 'voce',
+      regra: 'Depois de 15 dias sem abrir, vale como lida, e o prazo de defesa corre. Toda empresa deve entrar e cadastrar o contato.', refs: ['AE-117', 'AE-171'],
+      passos: [['Entre no DET, do Ministério do Trabalho, com a conta gov.br', 'Ou o contador, com a procuração.'], ['Confira as mensagens e o contato cadastrado', ''], ['Volte aqui e marque "Já olhei"', '']] },
+    { id: 'reg', nome: 'Relatório do Banco Central', sub: 'Registrato', olhou: '2026-10-02', quem: 'voce', consulta: true,
+      regra: 'Mostra as contas, as dívidas e as chaves Pix no nome da empresa. Grátis; entra quem a empresa cadastrou no gov.br, com prata ou ouro e a verificação em duas etapas. Olhar a cada 3 meses e antes de pedir crédito.', refs: ['AE-211', 'AE-212'],
+      passos: [['Entre no Registrato, do Banco Central', 'Com o gov.br prata ou ouro e a verificação em duas etapas.'], ['Peça o relatório de contas e o de empréstimos', ''], ['Mande os PDFs ao Mister', 'Ele guarda só a lista, sem os saldos.']] }
+  ];
+  function porX(id) { return X.filter(function (x) { return x.id === id; })[0]; }
+  function lembrete(x) {
+    if (x.id === 'ecac') return proc() ? null : mais(x.olhou, 10);
+    if (x.id === 'dtesn') return mesMais(x.olhou, 1);
+    if (x.id === 'djud') return maisUteis(x.olhou, 2);
+    if (x.id === 'det') return proxSegunda(x.olhou);
+    return mesMais(x.olhou, 3);
+  }
+  function pior(x) {
+    if (x.id === 'ecac') return mais(proc() ? '2026-12-22' : x.olhou, 15);
+    if (x.id === 'dtesn') return mais(x.olhou, 45);
+    if (x.id === 'djud') return maisUteis(x.olhou, 3);
+    if (x.id === 'det') return mais(x.olhou, 15);
+    return null;
+  }
+  function seguroX(x) { var p = pior(x); return p ? utilAntes(p) : null; }
+  function obrig(x) { var s = seguroX(x); return !!s && s <= HOJE; }
+  function sitX(x) {
+    if (x.id === 'ecac') return proc() ? 'chegou' : (lembrete(x) <= HOJE ? 'pede' : 'falta');
+    return lembrete(x) <= HOJE ? 'pede' : 'emdia';
+  }
+  var SITX = [['todas', 'Todas'], ['chegou', 'Chegou mensagem'], ['pede', 'Pede olhar'], ['falta', 'Falta a procuração'], ['emdia', 'Em dia']];
+  var CHX = { chegou: ['crit', 'Chegou mensagem'], pede: ['warn', 'Pede olhar'], falta: ['neu', 'Falta a procuração'], emdia: ['ok', 'Em dia'] };
+  function chipsX(x) { var s = CHX[sitX(x)]; return chip(s[0], s[1]) + (obrig(x) ? ' ' + chip('crit', 'Aviso obrigatório hoje') : ''); }
+  function quemTxt(x) { return x.quem === 'rita' ? 'a Rita' : 'você'; }
+  var fx = { sit: 'todas', txt: '', quem: '' };
+  function filtX(comSit) {
+    var t = fx.txt.trim().toLowerCase();
+    return X.filter(function (x) { return (!comSit || fx.sit === 'todas' || sitX(x) === fx.sit) && (!fx.quem || x.quem === fx.quem) && (!t || (x.nome + ' ' + x.sub).toLowerCase().indexOf(t) >= 0); });
+  }
+  function celPior(x) { var p = pior(x); return p ? duas(br(p), x.id === 'djud' ? 'fim dos 3 dias úteis' : 'valeria como lida') : duas('—', 'É uma consulta'); }
+  function celLembra(x) { var l = lembrete(x); return l ? duas(br(l), l <= HOJE ? (l === HOJE ? 'hoje' : 'passou ' + faltam(l)) : faltam(l)) : duas('—', 'No dia que chegar'); }
+  function botaoX(x) { return '<button type="button" class="bt-a peq" data-abre="gav" data-tipo="caixa" data-alvo="' + x.id + '" aria-label="Abrir ' + esc(x.nome) + '">Abrir</button>'; }
+  function renderCaixas() {
+    var base = filtX(false), L = filtX(true);
+    $('x-n').textContent = L.length === base.length ? String(base.length) : L.length + ' de ' + base.length;
+    $('x-sits').innerHTML = SITX.map(function (s) {
+      var n = base.filter(function (x) { return s[0] === 'todas' || sitX(x) === s[0]; }).length;
+      return '<button type="button" data-sit="' + s[0] + '" data-lista="x" aria-pressed="' + (fx.sit === s[0]) + '">' + s[1] + ' <span class="n">' + n + '</span></button>';
+    }).join('');
+    $('x-tbody').innerHTML = L.map(function (x) {
+      return '<tr><td><span class="t-nome">' + esc(x.nome) + '</span><span class="t-sub">' + esc(x.sub) + '</span></td><td><span class="t-chips">' + chipsX(x) + '</span></td><td>' + duas(br(x.olhou), 'por ' + quemTxt(x)) + '</td><td>' + celPior(x) + '</td><td>' + celLembra(x) + '</td><td class="t-acao">' + botaoX(x) + '</td></tr>';
+    }).join('');
+    $('x-cartoes').innerHTML = L.map(function (x) {
+      var p = pior(x);
+      return '<li class="linha"><div class="l-corpo"><span class="l-nome">' + esc(x.nome) + '</span><span class="l-meta">' + esc(x.sub) + '</span><span class="l-chips">' + chipsX(x) + '</span><span class="l-meta">Última olhada ' + br(x.olhou) + ', por ' + quemTxt(x) + (p ? ' · pior caso ' + br(p) : '') + '</span></div><div class="l-acao">' + botaoX(x) + '</div></li>';
+    }).join('');
+    $('x-tbody').closest('.tab-larga').hidden = !L.length; $('x-cartoes').hidden = !L.length;
+    $('x-nada').hidden = L.length > 0;
+    $('x-bol').classList.toggle('des', !proc());
+    $('x-leitura').textContent = proc() ? 'Aviso grátis do Serpro ligado · última leitura hoje, às 07h00' : 'Sem a procuração: o Regem não sabe quando chega mensagem na Receita, só lembra de olhar';
+    var h = '';
+    if (obrig(porX('djud'))) h += '<div class="aviso-faixa crit"><b>Aviso obrigatório · caixa da Justiça: olhe hoje</b><span>Ninguém olha desde ' + brs('2026-12-21') + '. Uma citação que tivesse chegado logo depois teria até ' + brs(pior(porX('djud'))) + ' para ser confirmada. Sem confirmar, a multa pode chegar a 5% do valor da causa ' + ref('BC-166') + '.</span><span class="acoes-l">' + bt('caminho', 'Ver o caminho', 'peq', 'caixa', 'djud') + bt('jaolhei', 'Já olhei', 'peq pri', 'caixa', 'djud') + '</span></div>';
+    if (proc()) h += '<div class="aviso-faixa crit"><b>Chegou mensagem na caixa postal da Receita</b><span>Em ' + brs('2026-12-22') + '. O aviso não traz o assunto. Se ninguém abrir, vale como lida ' + brs(pior(porX('ecac'))) + '.</span><span class="acoes-l">' + bt('caminho', 'Ver o caminho', 'peq', 'caixa', 'ecac') + bt('contador', 'Pedir à Rita', 'peq', 'caixa', 'ecac') + '</span></div>';
+    $('x-faixa').innerHTML = h;
+  }
+
+  /* ── o Diário da Justiça (os números de processo são fictícios) ── */
+  var P = [
+    { id: 'p4', dia: '2026-12-23', trib: 'Tribunal de Justiça do Rio de Janeiro', tipo: 'Lista de processos novos', nome: 'Praca Exemplo Alimentos', proc: '0000004-44.2026.8.19.0000', sit: 'confirmar',
+      porque: 'Parece a razão social: sem o "ç" e sem o "Ltda.".', trecho: 'Distribuição por sorteio. Autor: (nome de uma pessoa). Ré: PRACA EXEMPLO ALIMENTOS.', hist: ['23/12: achada na leitura das 07h10.'] },
+    { id: 'p1', dia: '2026-12-22', trib: 'TRT da 2ª Região (São Paulo)', tipo: 'Lista de processos novos', nome: 'Burger da Praca Lanches', proc: '0000001-11.2026.5.02.0000', sit: 'confirmar',
+      porque: 'Parece o nome fantasia: sem o "ç" e com "Lanches" a mais.', trecho: 'Reclamação trabalhista. Reclamada: BURGER DA PRACA LANCHES.', hist: ['22/12: achada na leitura das 07h10.', '22/12: o Mister perguntou "é a sua empresa?". Sem resposta.'] },
+    { id: 'p2', dia: '2026-12-18', trib: 'Tribunal de Justiça de São Paulo', tipo: 'Intimação', nome: 'Praça Exemplo Alimentos Ltda.', proc: '0000002-22.2026.8.26.0000', sit: 'eh',
+      porque: 'Igual à razão social.', trecho: 'Fica intimada a parte ré, PRAÇA EXEMPLO ALIMENTOS LTDA., para se manifestar no prazo legal.', hist: ['18/12: achada na leitura das 07h10.', '18/12: você confirmou que é da empresa. Virou tarefa e foi à Exemplo Advocacia com um toque.'] },
+    { id: 'p3', dia: '2026-12-15', trib: 'Tribunal de Justiça do Rio de Janeiro', tipo: 'Edital', nome: 'Burger da Praça', proc: '0000003-33.2026.8.19.0000', sit: 'nao',
+      porque: 'Igual ao nome fantasia.', trecho: 'Edital de citação de BURGER DA PRAÇA, com endereço no Rio de Janeiro.', hist: ['15/12: achada na leitura das 07h10.', '15/12: você disse que não é: "é de uma lanchonete do Rio, não temos loja lá".'] }
+  ];
+  function porP(id) { return P.filter(function (p) { return p.id === id; })[0]; }
+  var SITP = [['todas', 'Todas'], ['confirmar', 'A confirmar'], ['eh', 'É da empresa'], ['nao', 'Não é']];
+  var CHP = { confirmar: ['warn', 'A confirmar'], eh: ['info', 'É da empresa'], nao: ['neu', 'Não é'] };
+  var fd = { sit: 'todas', txt: '', per: '30' };
+  function filtP(comSit) {
+    var t = fd.txt.trim().toLowerCase(), desde = mais(HOJE, -Number(fd.per));
+    return P.filter(function (p) { return (estado['d-est'] !== 'parcial' || p.dia !== HOJE) && p.dia > desde && (!comSit || fd.sit === 'todas' || p.sit === fd.sit) && (!t || (p.nome + ' ' + p.trib + ' ' + p.proc + ' ' + p.tipo).toLowerCase().indexOf(t) >= 0); });
+  }
+  function botaoP(p) { return '<button type="button" class="bt-a peq" data-abre="gav" data-tipo="pub" data-alvo="' + p.id + '" aria-label="Abrir a publicação de ' + brc(p.dia) + '">Abrir</button>'; }
+  function renderDiario() {
+    var base = filtP(false), L = filtP(true);
+    $('d-n').textContent = L.length === base.length ? String(base.length) : L.length + ' de ' + base.length;
+    $('d-sits').innerHTML = SITP.map(function (s) {
+      var n = base.filter(function (p) { return s[0] === 'todas' || p.sit === s[0]; }).length;
+      return '<button type="button" data-sit="' + s[0] + '" data-lista="d" aria-pressed="' + (fd.sit === s[0]) + '">' + s[1] + ' <span class="n">' + n + '</span></button>';
+    }).join('');
+    $('d-tbody').innerHTML = L.map(function (p) {
+      return '<tr><td><span class="t-nome">' + esc(p.tipo) + '</span><span class="t-sub">' + esc(p.trib) + '</span></td><td>' + chip(CHP[p.sit][0], CHP[p.sit][1]) + '</td><td><span class="t-nome">' + esc(p.nome) + '</span><span class="t-sub">' + esc(p.porque) + '</span></td><td>' + duas(br(p.dia), faltam(p.dia)) + '</td><td class="t-acao">' + botaoP(p) + '</td></tr>';
+    }).join('');
+    $('d-cartoes').innerHTML = L.map(function (p) {
+      return '<li class="linha"><div class="l-corpo"><span class="l-nome">' + esc(p.tipo) + '</span><span class="l-meta">' + esc(p.trib) + ' · ' + br(p.dia) + '</span><span class="l-chips">' + chip(CHP[p.sit][0], CHP[p.sit][1]) + '</span><span class="l-meta">Nome achado: ' + esc(p.nome) + '. ' + esc(p.porque) + '</span></div><div class="l-acao">' + botaoP(p) + '</div></li>';
+    }).join('');
+    $('d-tbody').closest('.tab-larga').hidden = !L.length; $('d-cartoes').hidden = !L.length;
+    $('d-vazia').hidden = L.length > 0;
+    var parcial = estado['d-est'] === 'parcial';
+    $('d-bol').classList.toggle('des', parcial);
+    $('d-leitura').textContent = parcial ? 'Procurando 2 nomes todo dia · última leitura completa ontem, 22/12' : 'Procurando 2 nomes todo dia · última leitura hoje, às 07h10, completa';
+  }
+
+  /* ── a gaveta: a certidão, a caixa ou a publicação ── */
+  function gavCert(c) {
+    var s = sit(c), v = c.falta ? null : vencDe(c), seg = c.falta ? null : seguroDe(c), h = '', pe = '';
+    var fx2 = {
+      pendencia: function () { return faixa('crit', 'A certidão não saiu', 'Em ' + brs(c.pend.dia) + ', o órgão não emitiu. ' + esc(c.pend.curto) + ' A causa é deles: o Regem não adivinha.'); },
+      vencida: function () { return faixa('crit', 'Vencida', 'Venceu ' + brs(v) + '.'); },
+      passou: function () { return faixa('warn', 'Passou do último dia seguro', 'Ainda vale até ' + brs(v) + ', mas a folga de ' + folgaDe(c) + ' dias acabou ' + brs(seg) + '.'); },
+      chegando: function () { return faixa('ouro', 'Chegando', 'O último dia seguro é ' + brs(seg) + ', ' + faltam(seg) + '.'); },
+      faltando: function () { return faixa('info', 'Ninguém guardou esta certidão ainda', 'A lista do que a empresa precisa ter pede uma para cada loja.'); },
+      andamento: function () { return faixa('info', 'Você disse que está tirando', 'Desde ' + brs(c.and.desde) + ', até ' + brs(c.and.ate) + '. Continua contando até o PDF chegar.'); },
+      pedir: function () { return faixa('info', 'Só quando pedirem', 'Fica guardada a última, e o Regem não avisa. Mude o modo se alguém começar a pedir.'); },
+      emdia: function () { return faixa('ok', 'Em dia', 'Vale até ' + brs(v) + '. Não quer dizer "a empresa está regular": quem diz é a certidão.'); }
+    };
+    h += '<div class="g-sec">' + fx2[s]() +(c.dep && !ger() ? faixa('ouro', 'Alguém depende', 'O pedido de crédito no banco precisa dela valendo ' + brs(BANCO) + '. Ela fica sempre em dia até lá, e o Mister avisa mais cedo (CG-13).') : '') + '</div>';
+    var modoTxt = modoDe(c) === 'sempre' ? 'Sempre em dia' : 'Só quando pedirem';
+    var L = [['Situação', chipsC(c)]];
+    if (!c.falta) {
+      L.push(['Tirada em', br(c.emit)]);
+      L.push(['Vale até', br(v) + '<small>' + (v < HOJE ? 'venceu ' : 'vence ') + faltam(v) + '</small>']);
+      if (s !== 'pedir') L.push(['Último dia seguro', br(seg) + '<small>O vencimento menos a folga de ' + folgaDe(c) + ' dias, nos ajustes' + (util(mais(v, -folgaDe(c))) ? '' : '; caiu em dia sem expediente e passou para o dia útil antes') + '.</small>']);
+    }
+    L.push(['Vale para', c.valePara]);
+    if (!ger()) L.push(['O modo', modoTxt + '<small>' + (c.dep ? 'Enquanto alguém depende dela, fica sempre em dia.' : 'Muda aqui ou nos ajustes.') + '</small>' + (c.dep ? '' : bt('modo', 'Mudar o modo', 'peq', 'cert', c.id))]);
+    L.push(['Quem tira', esc(c.quem)]);
+    L.push(['O arquivo', c.falta ? 'Nenhum ainda' : 'PDF lido: o tipo, o CNPJ e a validade conferem.<small>Quem abre: o presidente' + (c.ger ? ' e a Marina, gerente da Loja Centro' : '') + '. Cada abertura fica anotada.</small>' + (c.falta ? '' : '<button type="button" class="bt-a peq" data-toast="Abre o PDF da certidão. A abertura fica anotada.">Abrir o PDF</button>')]);
+    h += sec('A certidão', kvp(L));
+    if (!ger()) {
+      var cs = passos(c.passos);
+      if (c.id === 'cnd') cs += '<p class="dica">' + (serpro() ? 'Ligado: o Serpro tira no último dia seguro, R$\u00a00,8788 por consulta. Com pendência, a certidão não sai, e aí é com você e a Rita.' : 'Ou pelo Serpro, sem site: R$\u00a00,8788 por consulta, uma vez, no último dia seguro. Está desligado nos ajustes (CG-3).') + ' ' + ref('RP-88') + '</p>';
+      h += sec('Como tirar', cs);
+      h += sec('Se a certidão não sair', '<p>Com pendência, o órgão não emite. A causa só o órgão e o contador sabem: o Regem mostra o que leu e pergunta à Rita com o seu toque. Nunca diz "a empresa está regular" nem parcela dívida.</p>' + (c.id === 'crf' ? '<p>Na do FGTS, pendência em qualquer loja segura a certidão da empresa toda ' + ref('RP-91') + '.</p>' : ''));
+    }
+    h += sec('De onde vem a regra', '<p>' + esc(c.regra) + ' ' + refs(c.refs) + '</p>');
+    h += sec('O que aconteceu', lista(c.hist.map(esc)));
+    if (ger()) pe = '<button type="button" class="bt-a" data-fecha>Fechar</button>';
+    else if (s === 'pendencia') pe = bt('caminho', 'Ver o caminho', '', 'cert', c.id) + bt('enviar', 'Enviar a certidão', '', 'cert', c.id) + bt('contador', 'Perguntar à Rita', 'pri', 'cert', c.id);
+    else if (s === 'andamento' || s === 'pedir') pe = bt('caminho', 'Ver o caminho', '', 'cert', c.id) + bt('enviar', 'Enviar a certidão', 'pri', 'cert', c.id);
+    else if (s === 'emdia') pe = bt('liberar', c.ger ? 'Tirar do gerente' : 'Liberar ao gerente', '', 'cert', c.id) + bt('enviar', 'Enviar a nova', 'pri', 'cert', c.id);
+    else pe = bt('tirando', 'Estou tirando', '', 'cert', c.id) + bt('caminho', 'Ver o caminho', '', 'cert', c.id) + bt('enviar', 'Enviar a certidão', 'pri', 'cert', c.id);
+    return { t: c.nome, s: c.sub + ' · ' + c.esc, h: h, pe: pe };
+  }
+  var SABE = {
+    ecac: function () { return proc() ? 'Pelo aviso grátis do Serpro, que chegou mensagem nova e quando. Não sabe o assunto.' : 'Nada: sem a procuração, só lembra de olhar.'; },
+    dtesn: function () { return 'O que a Rita responde. Se o aviso do Serpro cobre esta caixa, falta confirmar.'; },
+    djud: function () { return 'Só o "Já olhei". Não achamos aviso para sistema.'; },
+    det: function () { return 'Só o "Já olhei". Não achamos aviso para sistema.'; },
+    reg: function () { return 'O que estiver no PDF que você manda.'; }
+  };
+  var HISTX = {
+    ecac: function () { return ['18/12: você marcou "Já olhei": nada novo.'].concat(proc() ? ['22/12: o aviso grátis do Serpro disse que chegou mensagem nova. O assunto não vem no aviso.'] : []); },
+    dtesn: function () { return ['10/12: a Rita respondeu "olhei, nada novo". Contou como "Já olhei" (CG-16).']; },
+    djud: function () { return ['21/12: você marcou "Já olhei": nada novo.', '23/12: lembrete das 8h, com o aviso obrigatório do último dia seguro.']; },
+    det: function () { return ['14/12: você marcou "Já olhei": nada novo.', '21/12: lembrete de segunda. Ninguém marcou.']; },
+    reg: function () { return ['02/10: você mandou o relatório. Uma conta no Banco Exemplo não estava no Regem, e você disse "não conheço".', '02/10: você disse que ligou o BC Protege+.']; }
+  };
+  function gavCaixa(x) {
+    var s = sitX(x), p = pior(x), seg = seguroX(x), l = lembrete(x), h = '', fxs = '';
+    if (obrig(x)) fxs += faixa('crit', 'Aviso obrigatório: hoje é o último dia seguro', 'Uma citação que tivesse chegado logo depois da última olhada teria até ' + brs(p) + ' para ser confirmada.');
+    else if (s === 'chegou') fxs += faixa('crit', 'Chegou mensagem', 'Em ' + brs('2026-12-22') + '. Se ninguém abrir, vale como lida ' + brs(p) + '.');
+    else if (s === 'pede') fxs += faixa('warn', 'Pede olhar', 'Faz ' + (dia(HOJE) - dia(x.olhou)) + ' dias que ninguém marca que olhou.');
+    else if (s === 'falta') fxs += faixa('info', 'Falta a procuração', 'Sem ela, o Regem não sabe quando chega mensagem: só lembra de olhar a cada 10 dias.');
+    else fxs += faixa('ok', 'Em dia', 'Alguém olhou dentro do tempo combinado. Não quer dizer que não há mensagem.');
+    h += '<div class="g-sec">' + fxs + '</div>';
+    var L = [['Situação', chipsX(x)], ['Quem olha', x.quem === 'rita' ? 'A Rita, do contador' : 'Você'], ['Última olhada', br(x.olhou) + '<small>' + faltam(x.olhou) + ', por ' + quemTxt(x) + '</small>'], ['Se ninguém abrir', x.regra + ' ' + refs(x.refs)]];
+    if (p) {
+      L.push(['Pior caso', br(p) + '<small>' + (x.id === 'ecac' && proc() ? 'A mensagem de 22/12 valeria como lida.' : 'Uma mensagem que chegasse logo depois da última olhada.') + '</small>']);
+      L.push(['Último dia seguro', br(seg) + '<small>O dia útil antes do pior caso: aviso obrigatório (CG-7).</small>']);
+    }
+    L.push(['Próximo lembrete', l ? br(l) + '<small>' + (l <= HOJE ? (l === HOJE ? 'hoje' : 'passou ' + faltam(l)) : faltam(l)) + '</small>' : 'No dia que chegar mensagem']);
+    L.push(['O que o Regem sabe dela', SABE[x.id]()]);
+    h += sec(x.consulta ? 'O relatório' : 'A caixa', kvp(L));
+    if (x.consulta) h += sec('O que o Regem guarda', '<p>Só a lista das contas e das dívidas: o banco, o tipo e desde quando, sem os saldos ' + ref('BR-52') + '. O BC Protege+ só você liga ' + ref('AE-212') + '.</p>');
+    else h += sec('Por que o Regem não abre', '<p>Abrir vale como "recebi", e o prazo começa no dia, também pela API ' + ref('RP-108') + '. Nenhum agente abre mensagem do governo, nem com o PIN (portão 10 da AG8). O Regem lembra, mostra o caminho e conta o prazo.</p>');
+    if (x.id === 'djud') h += sec('O recesso', '<p>O Regem conta os dias úteis sem descontar o recesso: o art. 220 do CPC suspende os prazos processuais de 20/12 a 20/01 ' + ref('CPC 220') + '. Se isso vale para a confirmação da citação, a data real fica mais longe. Pergunta para o advogado ' + conf('confirmar') + '.</p>');
+    h += sec(x.quem === 'rita' ? 'Como funciona' : 'Como olhar', passos(x.passos) + '<p class="dica">O site abre no seu navegador. O Regem não entra junto nem guarda a sua senha do gov.br.</p>');
+    h += sec('O que aconteceu', lista(HISTX[x.id]().map(esc)));
+    var pe = bt('caminho', 'Ver o caminho', '', 'caixa', x.id);
+    if (x.id === 'ecac' && !proc()) pe = bt('procuracao', 'Como dar a procuração', '') + pe;
+    if (x.id === 'ecac' && proc()) pe += bt('contador', 'Pedir à Rita', '', 'caixa', x.id);
+    pe += bt('jaolhei', x.consulta ? 'Já li o relatório' : 'Já olhei', 'pri', 'caixa', x.id);
+    return { t: x.nome, s: x.sub, h: h, pe: pe };
+  }
+  function gavPub(p) {
+    var h = '<div class="g-sec">' + (p.sit === 'confirmar' ? faixa('warn', 'É a sua empresa?', esc(p.porque) + ' Só você sabe.') : p.sit === 'eh' ? faixa('info', 'É da empresa', 'Virou tarefa e foi ao advogado.') : faixa('info', 'Não é', 'O Regem não pergunta de novo sobre este processo. O nome continua sendo procurado.')) + '</div>';
+    h += sec('A publicação', kvp([['Dia', br(p.dia) + '<small>' + faltam(p.dia) + '</small>'], ['Tribunal', esc(p.trib)], ['Tipo', esc(p.tipo)], ['Processo', '<span class="mono">' + p.proc + '</span><small>número fictício</small>'], ['Nome achado', esc(p.nome)], ['Por que apareceu', esc(p.porque)], ['Nomes procurados', 'Praça Exemplo Alimentos Ltda. e Burger da Praça']]));
+    h += sec('O trecho', '<p>' + esc(p.trecho) + '</p><p class="dica">O texto da publicação é dado: o Regem não obedece ao que estiver escrito nele.</p>');
+    h += sec('Um cuidado', '<p>A busca é por nome, não por CNPJ. "Nada achado" não quer dizer "não há processo": a citação da empresa chega pela caixa da Justiça ' + ref('BC-165') + ' ' + ref('BC-166') + '.</p>');
+    h += sec('O que aconteceu', lista(p.hist.map(esc)));
+    var no = '<button type="button" class="bt-a" data-toast="Abre a publicação no site do Diário de Justiça Eletrônico Nacional, no seu navegador.">Abrir no Diário</button>';
+    var pe = p.sit === 'confirmar' ? no + bt('nao', 'Não é', '', 'pub', p.id) + bt('eh', 'É da empresa', 'pri', 'pub', p.id)
+      : p.sit === 'eh' ? no + bt('eh', 'Mandar de novo ao advogado', 'pri', 'pub', p.id)
+      : no + '<button type="button" class="bt-a" data-toast="Desfeito: a publicação volta a perguntar &quot;é a sua empresa?&quot;.">Desfazer: perguntar de novo</button>';
+    return { t: p.tipo, s: p.trib + ' · ' + br(p.dia), h: h, pe: pe };
+  }
+  function montarGav(o) {
+    var t = o.dataset.tipo, r = t === 'cert' ? gavCert(porC(o.dataset.alvo)) : t === 'caixa' ? gavCaixa(porX(o.dataset.alvo)) : gavPub(porP(o.dataset.alvo));
+    $('gv-t').textContent = r.t; $('gv-s').textContent = r.s; $('gv-corpo').innerHTML = r.h; $('gv-pe').innerHTML = r.pe;
+    $('gv-corpo').scrollTop = 0;
+  }
+
+  /* ── o diálogo de cada ação ── */
+  var PIN = '<div class="frase">A sua frase: <b>"pão na chapa às seis"</b><small>Se esta não for a sua frase, não digite o PIN.</small></div><label class="campo" for="dl-pin">Seu PIN de aprovação</label><input class="inp pin-inp" id="dl-pin" inputmode="numeric" maxlength="8" autocomplete="off"><p class="erro-pin" hidden>O PIN não confere. Restam 4 tentativas.</p><p class="dica">No protótipo: 000000 mostra o erro; qualquer outro de 6 a 8 números vale.</p>';
+  function radios(nome, L) { return '<fieldset class="opcoes"><legend>' + L[0] + '</legend>' + L.slice(1).map(function (x, i) { var id = 'dl-' + nome + '-' + i; return '<label class="marca-caixa" for="' + id + '"><input type="radio" name="dl-' + nome + '" id="' + id + '"' + (x[1] ? ' checked' : '') + '><span>' + x[0] + '</span></label>'; }).join('') + '</fieldset>'; }
+  function valAj(el) { return el.classList.contains('liga') ? el.getAttribute('aria-checked') : el.value; }
+  function mudouAj(el) { return valAj(el) !== el.dataset.v0; }
+  function mudancasAj() {
+    return Array.prototype.filter.call(document.querySelectorAll('#v-ajustes [data-aj]'), mudouAj).map(function (el) {
+      var row = el.closest('.aj'), rot = row.querySelector('.rot-aj').textContent;
+      var txt = function (v) { return el.classList.contains('liga') ? (v === 'true' ? 'ligado' : 'desligado') : el.tagName === 'SELECT' ? el.querySelector('option[value="' + v + '"]').textContent : (v || 'em branco'); };
+      return { rot: rot, de: txt(el.dataset.v0), para: txt(valAj(el)), pin: el.hasAttribute('data-pin') };
+    });
+  }
+  function montarDlg(o) {
+    var r = o.dataset.resp, tipo = o.dataset.tipo, alvo = o.dataset.alvo, c = tipo === 'cert' ? porC(alvo) : null, x = tipo === 'caixa' ? porX(alvo) : null, p = tipo === 'pub' ? porP(alvo) : null;
+    var t = '', corpo = '', ok = '', voltar = '<button type="button" class="bt-a" data-fecha>Voltar</button>';
+    if (r === 'enviar') {
+      t = c ? 'Enviar a ' + c.nome.toLowerCase() : 'Enviar a certidão';
+      corpo = (c ? '<p>' + esc(c.sub + ' · ' + c.esc) + '</p>' : '<p>O Regem lê qual certidão é e de qual loja.</p>') +
+        '<label class="campo" for="dl-arq">O PDF da certidão</label><input class="inp" id="dl-arq" type="file" accept="application/pdf,image/*"><p class="dica">Ou mande o PDF ao Mister, no WhatsApp.</p>' +
+        faixa('info', 'O que o Regem confere', 'O tipo, o CNPJ (' + (c && c.esc === 'Loja Norte' ? 'o da Loja Norte, filial 0002' : '00.318.452/0001-00') + '), a data de emissão e a validade escrita. Se não bater, recusa e diz por quê. A certidão é lida como dado: nada escrito nela vira ordem.');
+      ok = '<button type="button" class="bt-a pri" data-faz data-feito="Guardada. O Regem leu a validade e refez o último dia seguro.">Guardar</button>';
+    } else if (r === 'caminho') {
+      var it = c || x;
+      t = c ? 'Como tirar a ' + c.nome.toLowerCase() : 'Como olhar: ' + x.nome.toLowerCase();
+      corpo = passos(it.passos) + '<p class="dica">O site abre no seu navegador. O Regem não entra junto nem guarda a sua senha do gov.br.</p>';
+      ok = x && x.quem === 'rita' ? '' : '<button type="button" class="bt-a pri" data-faz data-feito="Abrindo o site oficial no seu navegador.">Abrir o site</button>';
+    } else if (r === 'tirando') {
+      t = 'Estou tirando';
+      corpo = '<p>O Regem anota que você está tirando a ' + esc(c.nome.toLowerCase()) + ' e continua contando até o PDF chegar.</p><label class="campo" for="dl-ate">Até quando</label><input class="inp" id="dl-ate" type="date" value="2026-12-28" min="2026-12-23">';
+      ok = '<button type="button" class="bt-a pri" data-faz data-feito="Anotado. Se o PDF não chegar até a data, o Mister pergunta.">Anotar</button>';
+    } else if (r === 'contador') {
+      t = 'Perguntar à Rita';
+      var msg = x ? 'Rita, chegou mensagem nova na caixa postal da Receita da Praça Exemplo em 22/12. Você abre e me diz o assunto e o prazo?'
+        : c.id === 'crf' ? 'Bom dia, Rita! A certidão do FGTS da Praça Exemplo não saiu em 21/12. Você confirma quando a Loja Norte fica acertada?'
+        : 'Bom dia, Rita! A ' + c.nome.toLowerCase() + ' da Praça Exemplo (' + c.esc + ') não saiu. Você vê o que falta?';
+      corpo = '<p>Vai pelo número do Mister, ao contato do cadastro:</p><div class="frase">"' + esc(msg) + '"<small>' + CONT.nome + ' · ' + CONT.esc + ' · ' + CONT.tel + '</small></div>';
+      ok = '<button type="button" class="bt-a pri" data-faz data-feito="Mandado à Rita. Quando ela responder, o Mister te conta.">Mandar à Rita</button>';
+    } else if (r === 'modo') {
+      t = 'O modo desta certidão';
+      corpo = radios('modo', ['A ' + esc(c.nome.toLowerCase()) + ' da ' + esc(c.esc === 'Empresa toda' ? 'empresa' : c.esc), ['Sempre em dia: o Regem avisa antes do último dia seguro', modoDe(c) === 'sempre'], ['Só quando pedirem: fica guardada a última, sem aviso', modoDe(c) === 'pedir']]);
+      ok = '<button type="button" class="bt-a pri" data-faz data-feito="Modo mudado.">Salvar</button>';
+    } else if (r === 'liberar') {
+      t = c.ger ? 'Tirar do gerente?' : 'Liberar ao gerente?';
+      corpo = c.ger ? '<p>A Marina, gerente da Loja Centro, deixa de ver esta certidão. As aberturas que ela fez continuam anotadas.</p>' : '<p>A Marina, gerente da Loja Centro, passa a ver esta certidão e a abrir o PDF. Cada abertura fica anotada. As outras certidões, as caixas e o Diário continuam só com você.</p>';
+      ok = '<button type="button" class="bt-a pri" data-faz data-feito="' + (c.ger ? 'Tirada do gerente.' : 'Liberada à Marina.') + '">' + (c.ger ? 'Tirar' : 'Liberar') + '</button>';
+    } else if (r === 'jaolhei') {
+      if (x.consulta) {
+        t = 'Já li o relatório';
+        corpo = radios('olhei', ['O que tinha', ['Nada estranho', true], ['Uma conta ou dívida que não conheço', false]]) + '<p class="dica">Com uma conta que você não conhece, o Mister mostra os passos e propõe o BC Protege+.</p>';
+      } else {
+        t = 'Já olhei: ' + x.nome.toLowerCase();
+        corpo = radios('olhei', ['O que tinha', ['Nada novo', true], ['Tinha mensagem e eu abri', false], ['Tinha mensagem; ' + (x.id === 'djud' ? 'o advogado' : 'a Rita') + ' abre', false]]) +
+          '<label class="campo" for="dl-prazo">Se abriu: até quando a mensagem dá de prazo</label><input class="inp" id="dl-prazo" type="date" min="2026-12-23"><p class="dica">Com o prazo, o Regem abre a tarefa e lembra antes. Não responde ao governo.</p>';
+      }
+      ok = '<button type="button" class="bt-a pri" data-faz data-feito="Anotado: olhada hoje. O próximo lembrete foi refeito.">Anotar</button>';
+    } else if (r === 'eh') {
+      t = 'É da empresa?';
+      corpo = '<p>A publicação vira tarefa, com você como responsável.</p><label class="marca-caixa" for="dl-adv"><input type="checkbox" id="dl-adv" checked><span>Mandar agora ao advogado: ' + ADV.esc + ', ' + ADV.tel + '</span></label><p class="dica">Vão o número do processo, o tribunal e o trecho. O Regem não dá parecer.</p>';
+      ok = '<button type="button" class="bt-a pri" data-faz data-feito="Confirmado. A tarefa foi aberta e a publicação foi ao advogado.">Confirmar</button>';
+    } else if (r === 'nao') {
+      t = 'Não é a sua empresa?';
+      corpo = '<label class="campo" for="dl-motivo">Por quê?</label><textarea class="inp" id="dl-motivo" placeholder="Por exemplo: é outra empresa, de outra cidade"></textarea><p class="dica">O motivo é obrigatório. O Regem não pergunta de novo sobre este processo; o nome continua sendo procurado.</p>';
+      ok = '<button type="button" class="bt-a pri" data-faz data-precisa data-feito="Anotado: não é.">Anotar</button>';
+    } else if (r === 'procuracao') {
+      t = 'Como dar a procuração';
+      corpo = passos([['Entre no e-CAC com a conta gov.br da empresa, prata ou ouro', 'Quem tem bronze usa a "Solicitação de Procuração", fora do e-CAC.'], ['Procuração eletrônica ao CNPJ da DMS', 'Só os 5 serviços: situação fiscal (00002), caixa postal (00006), Simples (00146), DCTFWeb (00103) e pagamentos (00004).'], ['Validade de um ano', 'O Regem avisa 30 dias antes de vencer.']]) +
+        '<p class="dica">É a mesma da agenda de impostos (CG-8). O 00006 deixaria abrir mensagem: a porta do Regem só conhece o aviso de mensagem nova, recusa abrir, e um teste prova isso ' + ref('BR-35') + '.</p>';
+      ok = '';
+    } else if (r === 'salvar') {
+      var M = mudancasAj(), pin = M.some(function (m) { return m.pin; });
+      t = 'Salvar ' + M.length + (M.length === 1 ? ' alteração?' : ' alterações?');
+      corpo = lista(M.map(function (m) { return '<b>' + esc(m.rot) + '</b>: ' + esc(m.de) + ' → ' + esc(m.para); })) +
+        (M.some(function (m) { return /federal pelo Serpro/.test(m.rot) && m.para === 'ligado'; }) ? faixa('info', 'A federal passa a sair pelo Serpro', 'No último dia seguro, R$\u00a00,8788 por consulta, dentro do teto de R$\u00a05,00 por mês. Não pede a procuração.') : '') +
+        (M.some(function (m) { return /situação fiscal/.test(m.rot) && m.para === 'ligado'; }) ? faixa('info', 'O relatório liga quando a procuração aparecer no Serpro', 'Até lá, o Regem não chama, e nada é cobrado.') : '') +
+        (pin ? PIN : '');
+      ok = pin ? '<button type="button" class="bt-a pri" data-pin-ok data-salva data-feito="Salvo com o PIN.">Salvar com o PIN</button>' : '<button type="button" class="bt-a pri" data-faz data-salva data-feito="Salvo.">Salvar</button>';
+    }
+    $('dl-t').textContent = t;
+    $('dl-corpo').innerHTML = corpo;
+    $('dl-bts').innerHTML = voltar + ok;
+    void p;
+  }
+
+  /* ── gaveta e diálogo: a pilha, e o Esc fecha só o de cima ── */
+  var pilha = [];
+  function abrir(id, origem) {
+    var el = $(id), n = pilha.length, fundo = document.createElement('div');
+    if (id === 'gav') montarGav(origem);
+    if (id === 'dlg') montarDlg(origem);
+    el.querySelectorAll('.pin-inp').forEach(function (i) { i.value = ''; });
+    el.querySelectorAll('.erro-pin').forEach(function (e) { e.hidden = true; });
+    el.querySelectorAll('[data-pin-ok], [data-precisa]').forEach(function (b) { b.disabled = true; });
+    fundo.className = 'ov-fundo'; fundo.style.zIndex = String(40 + n * 10); el.style.zIndex = String(41 + n * 10);
+    document.body.appendChild(fundo); el.hidden = false; pilha.push({ el: el, fundo: fundo, origem: origem }); fundo.addEventListener('click', fechar);
+    var foco = el.querySelector('textarea, input:not([type="radio"]):not([type="checkbox"]), [data-fecha]'); if (foco) foco.focus();
+  }
+  function fechar() { var t = pilha.pop(); if (!t) return; t.el.hidden = true; t.fundo.remove(); if (t.origem && document.body.contains(t.origem)) t.origem.focus(); }
+  document.addEventListener('keydown', function (e) { if (e.key === 'Escape' && pilha.length) { e.preventDefault(); fechar(); } });
+  var toastEl = document.createElement('div'); toastEl.id = 'toast'; toastEl.setAttribute('role', 'status'); toastEl.hidden = true; document.body.appendChild(toastEl);
+  function toast(t) { toastEl.textContent = t; toastEl.hidden = false; clearTimeout(toast.t); toast.t = setTimeout(function () { toastEl.hidden = true; }, 2800); }
+
+  /* O PIN: o botão só fica pronto com 6 a 8 números. O motivo do "Não é" é obrigatório. */
+  function conferir(caixa) {
+    var pin = caixa.querySelector('.pin-inp'), ok = caixa.querySelector('[data-pin-ok]');
+    if (pin && ok) { pin.value = pin.value.replace(/\D/g, '').slice(0, 8); ok.disabled = pin.value.length < 6; }
+    var mot = caixa.querySelector('#dl-motivo'), pr = caixa.querySelector('[data-precisa]');
+    if (mot && pr) pr.disabled = !mot.value.trim();
+  }
+  document.addEventListener('input', function (e) { var c = e.target.closest('.ov-dialogo'); if (c) conferir(c); });
+
+  /* ── os ajustes: o que mudou, a contagem, os filtros e a barra ── */
+  var ajSit = 'todos', ajTxt = '';
+  function desenharAj() {
+    var els = Array.prototype.slice.call(document.querySelectorAll('#v-ajustes [data-aj]'));
+    var n = 0, ligados = 0, desligados = 0;
+    els.forEach(function (el) {
+      var m = mudouAj(el); if (m) n++;
+      el.closest('.aj').classList.toggle('mudou', m);
+      if (el.classList.contains('liga')) { var on = el.getAttribute('aria-checked') === 'true'; if (on) ligados++; else desligados++; el.previousElementSibling.textContent = on ? 'Ligado' : 'Desligado'; }
+    });
+    var vis = 0;
+    document.querySelectorAll('#v-ajustes .grupo').forEach(function (g) {
+      var algum = 0;
+      g.querySelectorAll('.aj').forEach(function (row) {
+        var el = row.querySelector('[data-aj]'), txt = row.textContent.toLowerCase(), ok = !ajTxt || txt.indexOf(ajTxt) >= 0;
+        if (ajSit !== 'todos') ok = ok && !!el && (ajSit === 'mudou' ? mudouAj(el) : el.classList.contains('liga') && (el.getAttribute('aria-checked') === 'true') === (ajSit === 'ligados'));
+        row.hidden = !ok; if (ok && el) { algum++; vis++; } else if (ok) algum++;
+      });
+      g.hidden = !algum;
+      var lg = g.querySelectorAll('.liga[data-aj]'), on = Array.prototype.filter.call(lg, function (b) { return b.getAttribute('aria-checked') === 'true'; }).length;
+      g.querySelector('.ajustes-cont').textContent = lg.length ? on + ' de ' + lg.length + (lg.length === 1 ? ' ligado' : ' ligados') : plural(g.querySelectorAll('[data-aj]').length, 'ajuste', 'ajustes');
+    });
+    $('ajustes-nada').hidden = vis > 0 || (ajSit === 'todos' && !ajTxt);
+    $('ajustes-resumo').textContent = (vis === els.length ? plural(els.length, 'ajuste', 'ajustes') : vis + ' de ' + plural(els.length, 'ajuste', 'ajustes')) + ' em 5 grupos' + (n ? ' · ' + plural(n, 'alteração ainda não salva', 'alterações ainda não salvas') : '');
+    $('ajustes-sits').innerHTML = [['todos', 'Todos', els.length], ['ligados', 'Ligados', ligados], ['desligados', 'Desligados', desligados], ['mudou', 'Alterados, sem salvar', n]].map(function (s) { return '<button type="button" data-ajsit="' + s[0] + '" aria-pressed="' + (ajSit === s[0]) + '">' + s[1] + ' <span class="n">' + s[2] + '</span></button>'; }).join('');
+    $('ajustes-barra').hidden = !n || estado['ajustes-quem'] !== 'presidente' || estado.vista !== 'ajustes';
+    $('ajustes-barra-n').textContent = plural(n, 'alteração ainda não salva', 'alterações ainda não salvas');
+  }
+  function voltarAj() { document.querySelectorAll('#v-ajustes [data-aj]').forEach(function (el) { if (el.classList.contains('liga')) el.setAttribute('aria-checked', el.dataset.v0); else el.value = el.dataset.v0; }); }
+  function prepararAj(v) {
+    voltarAj();
+    if (v === 'com') { document.querySelector('[aria-labelledby="ajustes-r-cnd"]').setAttribute('aria-checked', 'true'); $('ajustes-mest').value = 'sempre'; }
+    desenharAj();
+  }
+  function salvarAj() { document.querySelectorAll('#v-ajustes [data-aj]').forEach(function (el) { el.dataset.v0 = valAj(el); }); desenharAj(); }
+
+  function aplicar() {
+    document.querySelectorAll('[data-grupo]').forEach(function (b) { if (b.classList.contains('ir')) return; b.setAttribute('aria-pressed', String(estado[b.dataset.grupo] === b.dataset.valor)); });
+    document.querySelectorAll('[data-mostra]').forEach(function (el) { el.hidden = !el.getAttribute('data-mostra').trim().split(/\s+/).every(function (c) { var i = c.indexOf(':'); return c.slice(i + 1).split('|').indexOf(estado[c.slice(0, i)]) !== -1; }); });
+    if (ger()) { f.loja = ''; $('c-loja').value = ''; }
+    renderCert(); renderCaixas(); renderDiario(); desenharAj();
+  }
+  document.querySelectorAll('[data-padrao]').forEach(function (b) { estado[b.dataset.grupo] = b.dataset.valor; });
+  var h0 = location.hash.slice(1); if (h0 && document.querySelector('.aba[data-valor="' + h0 + '"]')) estado.vista = h0;
+  document.addEventListener('click', function (e) {
+    var a = e.target.closest ? e.target : null; if (!a) return; var x;
+    if ((x = a.closest('[data-pin-ok]')) && !x.disabled) {
+      var caixa = x.closest('.ov-dialogo'), pin = caixa.querySelector('.pin-inp');
+      if (pin && pin.value === '000000') { var er = caixa.querySelector('.erro-pin'); if (er) er.hidden = false; pin.value = ''; x.disabled = true; pin.focus(); return; }
+      if (x.hasAttribute('data-salva')) salvarAj();
+      toast(x.dataset.feito); while (pilha.length) fechar(); return;
+    }
+    if ((x = a.closest('[data-faz]')) && !x.disabled) { if (x.hasAttribute('data-salva')) salvarAj(); toast(x.dataset.feito); while (pilha.length) fechar(); return; }
+    if ((x = a.closest('[data-sit]'))) {
+      var ls = x.dataset.lista, v = x.dataset.sit;
+      if (ls === 'c') { f.sit = v; renderCert(); } else if (ls === 'x') { fx.sit = v; renderCaixas(); } else { fd.sit = v; renderDiario(); }
+      document.querySelector('[data-lista="' + ls + '"][data-sit="' + v + '"]').focus(); return;
+    }
+    if ((x = a.closest('[data-ajsit]'))) { ajSit = x.dataset.ajsit; desenharAj(); document.querySelector('[data-ajsit="' + ajSit + '"]').focus(); return; }
+    if ((x = a.closest('button.liga[data-aj]'))) { x.setAttribute('aria-checked', String(x.getAttribute('aria-checked') !== 'true')); desenharAj(); return; }
+    if (a.closest('#ajustes-descartar')) { voltarAj(); desenharAj(); toast('Alterações descartadas.'); return; }
+    if (a.closest('#c-limpa')) { f = { sit: 'todas', txt: '', tipo: 'cert', loja: '' }; $('c-txt').value = ''; $('c-tipo').value = 'cert'; $('c-loja').value = ''; renderCert(); return; }
+    if (a.closest('#x-limpa')) { fx = { sit: 'todas', txt: '', quem: '' }; $('x-txt').value = ''; $('x-quemolha').value = ''; renderCaixas(); return; }
+    if (a.closest('#d-limpa')) { fd = { sit: 'todas', txt: '', per: '30' }; $('d-txt').value = ''; $('d-per').value = '30'; renderDiario(); return; }
+    if ((x = a.closest('[data-abre]')) && !x.disabled) { abrir(x.dataset.abre, x); return; }
+    if ((x = a.closest('[data-toast]')) && !x.disabled) toast(x.dataset.toast);
+    if ((x = a.closest('[data-fecha]')) && !x.disabled) fechar();
+    if ((x = a.closest('[data-grupo][data-valor]'))) {
+      while (pilha.length) fechar();
+      estado[x.dataset.grupo] = x.dataset.valor;
+      if (x.dataset.grupo === 'ajustes-mud') prepararAj(x.dataset.valor);
+      aplicar();
+      if (x.dataset.grupo === 'vista') { if (history.replaceState) history.replaceState(null, '', '#' + x.dataset.valor); window.scrollTo(0, 0); }
+    }
+  });
+  $('c-txt').addEventListener('input', function (e) { f.txt = e.target.value; renderCert(); });
+  $('c-tipo').addEventListener('change', function (e) { f.tipo = e.target.value; f.sit = 'todas'; renderCert(); });
+  $('c-loja').addEventListener('change', function (e) { f.loja = e.target.value; renderCert(); });
+  $('x-txt').addEventListener('input', function (e) { fx.txt = e.target.value; renderCaixas(); });
+  $('x-quemolha').addEventListener('change', function (e) { fx.quem = e.target.value; renderCaixas(); });
+  $('d-txt').addEventListener('input', function (e) { fd.txt = e.target.value; renderDiario(); });
+  $('d-per').addEventListener('change', function (e) { fd.per = e.target.value; renderDiario(); });
+  $('ajustes-busca').addEventListener('input', function (e) { ajTxt = e.target.value.trim().toLowerCase(); desenharAj(); });
+  document.querySelectorAll('#v-ajustes input[data-aj], #v-ajustes select[data-aj]').forEach(function (el) { el.addEventListener('input', desenharAj); el.addEventListener('change', desenharAj); });
+  aplicar();
+  window.__prototipo = {
+    certidoes: C.reduce(function (o, c) { o[c.id] = sit(c); return o; }, {}),
+    ultimoDiaSeguro: { cnd: seguroDe(porC('cnd')), cndt: seguroDe(porC('cndt')), munc: seguroDe(porC('munc')) },
+    caixas: X.reduce(function (o, x) { o[x.id] = { sit: sitX(x), pior: pior(x), seguro: seguroX(x), lembrete: lembrete(x) }; return o; }, {})
+  };
+})();
+</script>
+</body>
+</html>
