@@ -579,6 +579,28 @@ describe('o atendente do WhatsApp acha o produto em cada categoria (C-2)', () =>
     const r: any = buscarNoCardapio(menu, 'sobremesas');
     expect(JSON.stringify(r)).toContain('Milk-shake');
   });
+
+  it('o menu sem `id` e a extra repetida: cada produto UMA vez em cada categoria, e o 2º da categoria não some', () => {
+    const semId = {
+      categorias: [
+        { id: A, nome: 'Bebidas' },
+        { id: B, nome: 'Sobremesas' },
+      ],
+      produtos: [
+        { nome: 'Milk-shake', precoVenda: 18, categoriaId: A, categoriasExtras: [B, B] },
+        { nome: 'Suco', precoVenda: 9, categoriaId: A },
+        { nome: 'Avulso', precoVenda: 5, categoriaId: null, categoriasExtras: ['outra-que-sumiu'] },
+      ],
+    };
+    const r: any = buscarNoCardapio(semId, '');
+    expect(r.categorias.map((c: any) => [c.nome, c.itens.map((i: any) => i.nome)])).toEqual([
+      ['Bebidas', ['Milk-shake', 'Suco']],
+      ['Sobremesas', ['Milk-shake']],
+      ['Outros', ['Avulso']],
+    ]);
+    // O item do "o que tem aí?" é só nome, preço e esgotado (o que a IA recebe), como antes da mig 610.
+    expect(r.categorias[0].itens[1]).toEqual({ nome: 'Suco', preco: 'R$ 9,00', esgotado: false });
+  });
 });
 
 describe('(revisão 16) o cardápio em imagem do "Enviar cardápio" mostra o produto em cada categoria (C-2)', () => {
