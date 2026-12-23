@@ -298,10 +298,13 @@ descrever('frente do caixa — em branco não é zero, a abertura conferida e os
          from generate_series(1, 80) g`,
       [T, loja, terminal],
     );
+    // Cada lançamento antigo é a venda de uma comanda, como na loja (quase todo lançamento tem a comanda): com o histórico sem
+    // comanda, o `comanda_id is not null` da leitura ficava seletivo e o banco descia pelo índice da comanda — um plano que só
+    // existe no teste.
     await q(
-      `insert into lancamento_caixa (tenant_id, unidade_id, sessao_id, tipo, valor, categoria, forma, data)
+      `insert into lancamento_caixa (tenant_id, unidade_id, sessao_id, tipo, valor, categoria, forma, comanda_id, data)
        select s.tenant_id, s.unidade_id, s.id, 'entrada', 10 + k % 7, 'venda', case when k % 3 = 0 then 'Pix' else 'Dinheiro' end,
-              (s.aberta_em at time zone 'America/Sao_Paulo')::date
+              gen_random_uuid(), (s.aberta_em at time zone 'America/Sao_Paulo')::date
          from caixa_sessao s cross join generate_series(1, 50) k
         where s.tenant_id = $1 and s.terminal_id = $2 and s.status = 'fechada'`,
       [T, terminal],
