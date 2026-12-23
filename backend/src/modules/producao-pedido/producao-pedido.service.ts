@@ -1828,12 +1828,40 @@ export class ProducaoPedidoService {
       turno: () => (dados.turno != null ? [`Turno ${dados.turno}`] : []),
       terminal: () => (dados.terminal ? [`Terminal: ${dados.terminal}`] : []),
       aberturaValor: () => (dados.aberturaValor != null ? [`Abertura: ${money(dados.aberturaValor)}`] : []),
-      totalPorForma: () => (Array.isArray(dados.totalPorForma) ? dados.totalPorForma : []),
+      // O FECHAMENTO POR FORMA (frente do caixa, 22/12/2026): cada forma com o esperado, o contado e a diferença; a que ficou
+      // em branco sai "NAO CONFERIDO" (nunca contado R$ 0,00). O nome da forma própria da loja passa por `textoNaVia`.
+      // `totalPorForma` (as linhas prontas de antes) segue para quem ainda manda assim.
+      totalPorForma: () =>
+        Array.isArray(dados.porForma)
+          ? dados.porForma.flatMap((f: any) => [
+              `${textoNaVia(f?.rotulo ?? f?.chave ?? '')}:`,
+              `  Esperado: ${money(f?.esperado)}`,
+              ...(f?.contado == null
+                ? ['  NAO CONFERIDO']
+                : [`  Contado: ${money(f.contado)}`, `  Diferenca: ${Number(f.diferenca) > 0 ? '+' : ''}${money(f.diferenca)}`]),
+            ])
+          : Array.isArray(dados.totalPorForma)
+            ? dados.totalPorForma
+            : [],
+      // Os pedidos de DIAS ANTERIORES recebidos neste turno (frente do caixa, 22/12/2026): quantos e quanto entrou por eles.
+      recebidosOutroDia: () =>
+        dados.recebidosOutroDia && Number(dados.recebidosOutroDia.pedidos) > 0
+          ? [
+              'Pedidos de dias anteriores:',
+              `${Number(dados.recebidosOutroDia.pedidos)} recebido${Number(dados.recebidosOutroDia.pedidos) === 1 ? '' : 's'} - ${money(dados.recebidosOutroDia.valor)}`,
+            ]
+          : [],
       sangriasTotal: () => (dados.sangriasTotal != null ? [`Sangrias: -${money(dados.sangriasTotal)}`] : []),
       suprimentosTotal: () => (dados.suprimentosTotal != null ? [`Suprimentos: +${money(dados.suprimentosTotal)}`] : []),
-      esperado: () => (dados.esperado != null ? [`Esperado: ${money(dados.esperado)}`] : []),
-      informado: () => (dados.informado != null ? [`Informado: ${money(dados.informado)}`] : []),
-      diferenca: () => (dados.diferenca != null ? [`Diferenca: ${money(dados.diferenca)}`] : []),
+      // Com o detalhe por forma, o total compara só as formas CONTADAS (o esperado delas, o contado e a diferença); o esperado
+      // das que ficaram em branco sai à parte, em "Nao conferido".
+      esperado: () => (dados.esperado != null ? [`${Array.isArray(dados.porForma) ? 'Esperado contado' : 'Esperado'}: ${money(dados.esperado)}`] : []),
+      informado: () =>
+        dados.informado != null ? [`${Array.isArray(dados.porForma) ? 'Contado' : 'Informado'}: ${money(dados.informado)}`] : [],
+      diferenca: () => [
+        ...(dados.diferenca != null ? [`Diferenca: ${Number(dados.diferenca) > 0 && Array.isArray(dados.porForma) ? '+' : ''}${money(dados.diferenca)}`] : []),
+        ...(dados.naoConferidoValor != null ? [`Nao conferido: ${money(dados.naoConferidoValor)}`] : []),
+      ],
       assinatura: () => ['', '______________________', 'Assinatura'],
     };
     const out: string[] = [];

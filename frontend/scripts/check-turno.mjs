@@ -80,6 +80,91 @@ try {
     assert.equal(D.contadoDoTurno(r), 28750);
     assert.equal(D.situacaoDoTurno({ diferenca: '0', diferencaPorForma: {} }), 'bateu');
   });
+  // Frente do caixa (22/12/2026): a forma em BRANCO no fechamento fica não conferida (o contado e a diferença `null`).
+  caso('a forma não conferida não infla o contado nem vira diferença; o turno sem contagem nunca "bateu"', () => {
+    // O caso da loja-piloto: dinheiro e cartão contados, o Pix em branco.
+    const r = {
+      esperadoPorForma: { dinheiro: 1405.5, cartao: 72.5, pix: 574 },
+      diferencaPorForma: { dinheiro: -632, cartao: 1007, pix: null },
+      valoresInformados: { dinheiro: 773.5, cartao: 1079.5, pix: null },
+    };
+    assert.equal(D.contadoDoTurno(r), 185300); // 773,50 + 1.079,50 — sem os R$ 574 do Pix que ninguém contou
+    assert.equal(D.diferencaDoTurno(r), 37500); // só as contadas: −632 + 1.007
+    assert.equal(D.esperadoDoTurno(r), 205200); // o esperado do turno continua o de todas as formas
+    assert.deepEqual(D.formasNaoConferidas(r), ['pix']);
+    assert.equal(D.situacaoDoTurno(r), 'sobrou');
+    // Tudo em branco: diferença zero, mas "não conferido", nunca "bateu".
+    const nada = { esperadoPorForma: { dinheiro: 7341, pix: 0 }, diferencaPorForma: { dinheiro: null, pix: null } };
+    assert.equal(D.contadoDoTurno(nada), 0);
+    assert.equal(D.diferencaDoTurno(nada), 0);
+    assert.equal(D.temDiferencaNaForma(nada), false);
+    assert.equal(D.situacaoDoTurno(nada), 'nao-conferido');
+    assert.deepEqual(D.formasNaoConferidas(nada), ['dinheiro', 'pix']);
+    // O zero DIGITADO vale zero: a forma contada com 0 é falta, não "não conferida".
+    const zero = { esperadoPorForma: { dinheiro: 100 }, diferencaPorForma: { dinheiro: -100 } };
+    assert.equal(D.situacaoDoTurno(zero), 'faltou');
+    assert.deepEqual(D.formasNaoConferidas(zero), []);
+  });
+  caso('o painel do caixa: o branco vai como null com a escolha "Fechar sem contar"; o troco num diálogo, nunca prompt()', () => {
+    const painel = readFileSync(join(aqui, '..', 'src', 'components', 'pdv', 'caixa-panel.tsx'), 'utf8').split('\r\n').join('\n');
+    assert.doesNotMatch(painel, /\bprompt\(/, 'caixa-panel.tsx: o troco de abertura voltou ao prompt()');
+    assert.match(painel, /valoresInformados\[f\.chave\] = null;/, 'a forma em branco não vai como null');
+    assert.match(painel, /if \(emBranco\.length && !semContarEscolhidas\) \{\s*setSemContar\(emBranco\);\s*return;/, 'fecha com forma em branco sem perguntar');
+    assert.match(painel, /fecharSemContar: semContarEscolhidas \?\? emBranco\.map\(\(f\) => f\.chave\)/, 'a escolha não vai ao servidor');
+    assert.match(painel, /`Fechar sem contar \$\{listaDeRotulos\(semContar\)\}`/, 'o botão não diz quais formas ficam sem contar');
+    assert.match(painel, /api\.caixaAnterior\(origem\)/, 'o diálogo de abrir não lê o turno anterior');
+    const retirada = readFileSync(join(aqui, '..', 'src', 'app', 'pdv', 'retirada', 'page.tsx'), 'utf8');
+    assert.match(retirada, /<b>Este pedido é de \{diaEMes\(diaDoPedido\)\}<\/b>; o valor entra no caixa de agora/, 'a retirada de outro dia não avisa antes de cobrar');
+    assert.match(retirada, /caixaAbertaEm=\{caixa\?\.abertaEm \?\? null\}/, 'a cobrança não recebe o dia em que o turno abriu');
+  });
+
+  // Revisão do ramo (22/12/2026): o "Esperado" de Turnos e do CSV só das formas CONTADAS — ao lado do contado, a conta fecha
+  // na mesma linha (antes: esperado R$ 2.052 × contado R$ 1.853 = −R$ 199, onde a diferença era +R$ 375).
+  caso('Turnos: o esperado das contadas (R$ 1.478) e o das não conferidas à parte (R$ 574); contado − esperado = diferença', () => {
+    const piloto = { esperadoPorForma: { cartao: 72.5, dinheiro: 1405.5, pix: 574 }, diferencaPorForma: { cartao: 1007, dinheiro: -632, pix: null } };
+    assert.equal(D.esperadoContadoDoTurno(piloto), 147800);
+    assert.equal(D.esperadoNaoConferidoDoTurno(piloto), 57400);
+    assert.equal(D.contadoDoTurno(piloto), 185300);
+    assert.equal(D.contadoDoTurno(piloto) - D.esperadoContadoDoTurno(piloto), D.diferencaDoTurno(piloto));
+    // Tudo contado: o esperado inteiro, nada à parte. O turno antigo (sem o detalhe): a coluna antiga.
+    const contado = { esperadoPorForma: { dinheiro: 100, pix: 50 }, diferencaPorForma: { dinheiro: 0, pix: -5 } };
+    assert.equal(D.esperadoContadoDoTurno(contado), 15000);
+    assert.equal(D.esperadoNaoConferidoDoTurno(contado), 0);
+    assert.equal(D.esperadoContadoDoTurno({ valorEsperado: '320.40' }), 32040);
+    const turnos = readFileSync(join(aqui, '..', 'src', 'app', 'caixa', 'fechamentos', 'page.tsx'), 'utf8');
+    assert.match(turnos, /const esperado = \(r: [^)]*\) => esperadoContadoDoTurno\(r\) \/ 100/, 'Turnos: o "Esperado" voltou a somar todas as formas');
+    assert.doesNotMatch(turnos, /\besperadoDoTurno\(/, 'Turnos: o esperado de todas as formas ao lado do contado só das contadas');
+    assert.match(turnos, /'nao conferido \(esperado\)': formasNaoConferidas\(r\)\.length \? esperadoSemContar\(r\) : ''/, 'o CSV não traz o esperado das não conferidas à parte');
+    assert.match(turnos, /sem contar:\s*<span[^>]*>\{brl\(esperadoSemContar\(r\)\)\}<\/span>/, 'a célula não mostra o esperado das não conferidas');
+  });
+
+  // Revisão do ramo (22/12/2026, V74/V46): o aviso "Este pedido é de DD/MM" da Retirada pela régua do SERVIDOR — o fuso gravado
+  // da loja do pedido (senão a do turno; sem nenhuma, o da operação), nunca São Paulo fixo.
+  const P = await carregar(join(aqui, '..', 'src', 'lib', 'pedido-de-outro-dia.ts'), 'pedido-de-outro-dia.mjs');
+  caso('o pedido de outro dia pelo fuso da loja: Manaus 23:30 de 21/12 no turno das 08:00 de 22/12 avisa; em São Paulo, não', () => {
+    const pedido = '2026-12-22T03:30:00.000Z'; // 23:30 de 21/12 em Manaus; 00:30 de 22/12 em São Paulo
+    const turno = '2026-12-22T12:00:00.000Z'; // 08:00 de 22/12 em Manaus
+    assert.deepEqual(P.pedidoDeOutroDia({ instanteDoPedido: pedido, aberturaDoTurno: turno, fuso: 'America/Manaus' }), {
+      diaDoPedido: '2026-12-21',
+      diaDoTurno: '2026-12-22',
+      deOutroDia: true,
+    });
+    assert.equal(P.pedidoDeOutroDia({ instanteDoPedido: pedido, aberturaDoTurno: turno, fuso: 'America/Sao_Paulo' }).deOutroDia, false);
+    // O fuso que o navegador não conhece cai no da operação; sem o instante, nada a avisar.
+    assert.equal(P.pedidoDeOutroDia({ instanteDoPedido: pedido, aberturaDoTurno: turno, fuso: 'Fuso/Inventado' }).deOutroDia, false);
+    assert.equal(P.pedidoDeOutroDia({ instanteDoPedido: null, aberturaDoTurno: turno, fuso: 'America/Manaus' }).deOutroDia, false);
+  });
+  caso('o fuso da régua: a loja do pedido, senão a do turno; a loja fora do mapa (ou o mapa que não veio) = o da operação', () => {
+    const fusos = { 'loja-mao': 'America/Manaus', 'loja-rb': 'America/Rio_Branco' };
+    assert.equal(P.fusoDoPedidoNoTurno('loja-mao', 'loja-rb', fusos), 'America/Manaus');
+    assert.equal(P.fusoDoPedidoNoTurno(null, 'loja-rb', fusos), 'America/Rio_Branco');
+    assert.equal(P.fusoDoPedidoNoTurno('loja-nova', 'loja-rb', fusos), 'America/Sao_Paulo');
+    assert.equal(P.fusoDoPedidoNoTurno('loja-mao', null, null), 'America/Sao_Paulo');
+    assert.equal(P.fusoDoPedidoNoTurno(null, null, fusos), P.FUSO_DA_OPERACAO);
+    const retirada = readFileSync(join(aqui, '..', 'src', 'app', 'pdv', 'retirada', 'page.tsx'), 'utf8');
+    assert.match(retirada, /fusoDoPedidoNoTurno\(pedido\.unidadeId, caixaUnidadeId, fusosDasLojas\)/, 'a Retirada não usa o fuso da loja do pedido');
+    assert.doesNotMatch(retirada, /hojeNaLoja/, 'a Retirada voltou ao dia de São Paulo fixo');
+  });
 
   // FIN-R2-01 e 02 (auditoria do Financeiro, rodada 2): a intenção guarda o turno e a chave de QUANDO o diálogo abriu.
   const I = await carregar(join(aqui, '..', 'src', 'lib', 'intencao-do-caixa.ts'), 'intencao-do-caixa.mjs');

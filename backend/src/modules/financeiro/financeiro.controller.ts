@@ -131,7 +131,21 @@ export class FinanceiroController {
       user.tenantId,
       origem === 'delivery' ? 'delivery' : 'pdv',
       terminalId,
+      // O valor dos pedidos de dias anteriores recebidos no turno só com "Ver valores em R$" (V48); a quantidade, para todos.
+      !!user.permissoes?.ver_financeiro,
     );
+  }
+
+  // O último turno fechado deste caixa (frente do caixa, 22/12/2026): a tela de abrir avisa que ele fechou sem contar alguma
+  // forma. Só o número, a hora e quais formas — nenhum valor. O do balcão é o do terminal; o do delivery, o da empresa.
+  @Get('caixa/anterior')
+  @OperadorDeCaixa()
+  caixaAnterior(
+    @CurrentUser() user: AuthUser,
+    @TerminalAtual() terminalId: string | null,
+    @Query('origem') origem?: string,
+  ) {
+    return this.service.caixaAnterior(user.tenantId, origem === 'delivery' ? 'delivery' : 'pdv', terminalId);
   }
 
   @Post('caixa/abrir')
@@ -141,10 +155,13 @@ export class FinanceiroController {
     @TerminalAtual() terminalId: string | null,
     @Body() dto: any,
   ) {
-    return this.service.abrirSessao(user.tenantId, user.colaboradorId, {
-      ...dto,
-      terminalId,
-    });
+    // Só o que a tela manda (V158): o troco e a origem. O terminal vem do contexto de quem abre, nunca do corpo.
+    return this.service.abrirSessao(
+      user.tenantId,
+      user.colaboradorId,
+      { valorAbertura: dto?.valorAbertura, origem: dto?.origem, terminalId },
+      user.categoria,
+    );
   }
 
   @Post('caixa/movimentar')

@@ -3088,6 +3088,14 @@ export const api = {
     req(`/impressao/impressoras/${id}/teste`, { method: 'POST', body: '{}' }),
   abrirCaixa: (body: Record<string, unknown>) =>
     req('/financeiro/caixa/abrir', { method: 'POST', body: JSON.stringify(body) }),
+  // O último turno fechado deste caixa, para o diálogo de abrir avisar das formas que ficaram sem contar (sem valores).
+  caixaAnterior: (origem: string) =>
+    req(`/financeiro/caixa/anterior?origem=${encodeURIComponent(origem)}`) as Promise<{
+      id: string;
+      turnoNumero: number | null;
+      fechadaEm: string | null;
+      naoConferidas: { chave: string; rotulo: string }[];
+    } | null>,
   movimentarCaixa: (body: Record<string, unknown>) =>
     req('/financeiro/caixa/movimentar', { method: 'POST', body: JSON.stringify(body) }),
   // Pedidos do turno ainda sem baixa (entregas no delivery, retiradas no balcão) e a baixa

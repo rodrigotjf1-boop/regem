@@ -209,7 +209,9 @@ descrever('pendências do turno (Postgres real)', () => {
       const r = await fechar(t, operador, 'execucao');
       expect(r.sessao.status).toBe('fechada');
       expect(await statusCaixa(caixa)).toBe('fechada');
-      expect(auditoria.registrar).toHaveBeenCalledTimes(1); // só o "fechou_caixa" de sempre
+      // O "fechou_caixa" de sempre, sem o "fechou_turno_com_pendencias". A contagem foi em branco (`valoresInformados: {}`): desde
+      // a frente do caixa (22/12/2026, em branco não é zero), o dinheiro fica não conferido e isso também vai à trilha.
+      expect(auditoria.registrar.mock.calls.map(([a]: any[]) => a.acao)).toEqual(['fechou_caixa', 'fechou_caixa_sem_contar']);
     });
 
     it('G8 (mig 455): agendado para depois — o turno não fecha sem "manter" em cada um; cancelado e encomenda não perguntam', async () => {

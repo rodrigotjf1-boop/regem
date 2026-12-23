@@ -465,6 +465,7 @@ export const MAPA_DO_REGEM: readonly FuncaoDoMapa[] = [
   { rota: 'GET /api/v1/fidelidade/relatorio', marca: 'le', frase: 'Fidelidade: o relatório de participantes, pontos dados e prêmios trocados', consulta: ['periodo'] },
   { rota: 'GET /api/v1/fidelidade/relatorio/periodo', marca: 'le', frase: 'fidelidade: relatorio periodo', pessoal: true },
   { rota: 'GET /api/v1/financeiro/caixa', marca: 'le', frase: 'O caixa aberto agora: o saldo, as entradas por forma de pagamento, sangrias e suprimentos', consulta: ['origem'], valores: true },
+  { rota: 'GET /api/v1/financeiro/caixa/anterior', marca: 'le', frase: 'O último turno fechado deste caixa: o número, a hora e as formas que ficaram sem contar', consulta: ['origem'] },
   { rota: 'GET /api/v1/financeiro/caixa/config', marca: 'le', frase: 'Ajustes do caixa (se o atendente pode fazer sangria e suprimento)' },
   { rota: 'GET /api/v1/financeiro/caixa/fechamentos', marca: 'le', frase: 'Fechamentos de caixa do período: o esperado, o contado e a diferença de cada turno', consulta: ['inicio', 'fim'], valores: true },
   { rota: 'GET /api/v1/financeiro/caixa/pendencias', marca: 'le', frase: 'O que falta baixar antes de fechar o turno (entregas e retiradas não baixadas)', consulta: ['origem'] },

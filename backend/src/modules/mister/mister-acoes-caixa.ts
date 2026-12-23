@@ -60,7 +60,7 @@ export function nomeDoCaixa(c: { caixa: CaixaDaLoja; terminal: string | null; ab
 
 export function resumoDoFechamento(nome: string, p: Extract<ParametrosDoCaixa, { acao: 'fechar_caixa' }>, pendencias: number): string {
   const contagem = p.semContagem
-    ? 'sem contagem: tudo o que não foi contado fica como diferença no relatório de turnos'
+    ? 'sem contagem: as formas ficam como não conferidas no relatório de turnos (não viram diferença)'
     : `com ${reais(p.dinheiroContado as number)} de dinheiro contado na gaveta; as outras formas ficam como não contadas`;
   const pend = pendencias > 0 ? ` Há ${pendencias === 1 ? '1 entrega pendente' : `${pendencias} entregas pendentes`}: fecha mesmo assim, com o motivo "${p.motivo}" na auditoria.` : '';
   return `Fechar ${nome}, ${contagem}.${pend} O comprovante sai na impressora do caixa.`;

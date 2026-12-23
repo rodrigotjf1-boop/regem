@@ -17912,13 +17912,18 @@ export function testesDoMisterComPostgres(): void {
           // 4) Fechar o caixa da Ana sem contagem: a página do PIN sem o esperado (cego); fechado pelo serviço do PDV.
           const f = await ferramentas.executar(e, 'propor_acao', { ...fecharSem, operadorDoCaixa: 'PDV E1 1' });
           expect(f.ok).toBe(true);
-          expect(f.dados.oQueVouFazer).toContain('sem contagem: tudo o que não foi contado fica como diferença no relatório de turnos');
+          expect(f.dados.oQueVouFazer).toContain('sem contagem: as formas ficam como não conferidas no relatório de turnos (não viram diferença)');
           const pf = await pin(f);
           expect(pf.vista).toMatchObject({ titulo: 'Fechar o caixa', valor: null, botao: 'Fechar o caixa' });
           expect(JSON.stringify(pf.vista)).not.toMatch(/esperad[oa]: R\$/i);
           await propostasDasAcoes.autorizarPeloLink(pf.c, '2580');
-          expect(await esperarFim(f.proposta!.id)).toMatchObject({ situacao: 'feita', resultado: expect.stringMatching(/^Fechei o caixa do balcão \(PDV E1 1.*, sem contagem\. A diferença, se houver, está no relatório de turnos\.$/) });
+          expect(await esperarFim(f.proposta!.id)).toMatchObject({ situacao: 'feita', resultado: expect.stringMatching(/^Fechei o caixa do balcão \(PDV E1 1.*, sem contagem: as formas ficaram como não conferidas\. A diferença, se houver, está no relatório de turnos\.$/) });
           expect((await q(`select status, obs from caixa_sessao where id = $1`, [s1]))[0]).toMatchObject({ status: 'fechada', obs: expect.stringContaining('Fechado pelo Mister (WhatsApp), sem contagem') });
+          // Em branco não é zero (frente do caixa, 22/12/2026): nada contado = cada forma NÃO CONFERIDA (null), sem diferença.
+          const [fechadoSem] = await q(`select valores_informados as inf, valor_informado as vi, diferenca as dif from caixa_sessao where id = $1`, [s1]);
+          expect(Object.keys(fechadoSem.inf).length).toBeGreaterThan(0);
+          expect(Object.values(fechadoSem.inf).every((v) => v === null)).toBe(true);
+          expect(fechadoSem).toMatchObject({ vi: null, dif: null });
 
           // 5) O caixa mudou entre a pergunta e o PIN (fechado pela tela): nada é feito.
           const f2 = await ferramentas.executar(e, 'propor_acao', { acao: 'fechar_caixa', caixaDaLoja: 'balcão', dinheiroContado: 120 });

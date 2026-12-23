@@ -55,7 +55,7 @@ describe('o caixa à distância pela conversa (etapa 1 de 24/11)', () => {
     expect(nomeDoCaixa({ caixa: 'delivery', terminal: null, abertoPor: null, abertoEm: '24/11 10:00', abertoHaHoras: 2 })).toBe('o caixa do delivery (aberto em 24/11 10:00, há 2 h)');
     const fechar = { acao: 'fechar_caixa' as const, caixa: 'pdv' as const, operador: null, dinheiroContado: null, semContagem: true, motivo: null };
     expect(resumoDoFechamento(nome, fechar, 0)).toBe(
-      'Fechar o caixa do balcão (PDV 1, aberto por Bruna em 23/11 18:02, há 26,4 h), sem contagem: tudo o que não foi contado fica como diferença no relatório de turnos. O comprovante sai na impressora do caixa.',
+      'Fechar o caixa do balcão (PDV 1, aberto por Bruna em 23/11 18:02, há 26,4 h), sem contagem: as formas ficam como não conferidas no relatório de turnos (não viram diferença). O comprovante sai na impressora do caixa.',
     );
     expect(resumoDoFechamento('o caixa do delivery (aberto em 24/11 10:00, há 2 h)', { ...fechar, caixa: 'delivery', motivo: 'pedido preso no iFood' }, 2)).toContain(
       'Há 2 entregas pendentes: fecha mesmo assim, com o motivo "pedido preso no iFood" na auditoria.',

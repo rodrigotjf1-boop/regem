@@ -2939,6 +2939,7 @@ export class DeliveryService {
     const origensEmUso = await this.origensEmUso(tenantId);
     const totemAposPagamento = await this.totemAposPagamento(tenantId);
     const totemConcluiAoFicarPronto = await this.totemConcluiAoFicarPronto(tenantId);
+    const fusosDasLojas = await this.fusosDasLojas(tenantId);
     // `totemAlertaMinutos`: a partir de quantos minutos sem pagar o cartão do totem fica em alerta.
     return {
       pedidos,
@@ -2947,7 +2948,26 @@ export class DeliveryService {
       totemConcluiAoFicarPronto,
       totemAlertaMinutos: MINUTOS_ALERTA_TOTEM,
       cheguei: ajusteCheguei ? { ativo: ajusteCheguei.ativo, deNovoMin: ajusteCheguei.deNovoMin } : null,
+      fusosDasLojas,
     };
+  }
+
+  /**
+   * O FUSO DE CADA LOJA da empresa (loja → fuso gravado), para a cobrança no balcão avisar "este pedido é de DD/MM" pela MESMA
+   * régua do fechamento (`lerRecebimentosDeOutroDia`): o dia do pedido e o da abertura do turno no fuso da loja do pedido, sem
+   * loja a do turno (revisão da frente do caixa, 22/12/2026 — V74, V46; a tela usava sempre o de São Paulo). Só o id e o fuso,
+   * da própria empresa. Leitura de apoio: falhando, `null` (a tela fica com o fuso da operação) e a lista segue.
+   */
+  private async fusosDasLojas(tenantId: string): Promise<Record<string, string> | null> {
+    try {
+      const r: any = await this.db.execute(sql`select id::text as id, timezone from unidade where tenant_id = ${tenantId}::uuid`);
+      const saida: Record<string, string> = {};
+      for (const x of r.rows ?? r) if (x?.timezone) saida[String(x.id)] = String(x.timezone);
+      return saida;
+    } catch (e: any) {
+      this.logger.warn(`retirada: o fuso das lojas não foi lido (${e?.code ?? ''} ${e?.message ?? e})`);
+      return null;
+    }
   }
 
   /**
@@ -3258,10 +3278,17 @@ export class DeliveryService {
       patch.pagoOnline = true;
     }
     // A cobrar: a divisão, a conclusão e o lançamento no caixa entram juntos, uma vez só (ERR-579).
+    const lancado = { centavosNoTurno: 0 };
     const row = sessaoId
-      ? await this.gravarRecebimento(tenantId, id, { sessaoId, forma: formaCobrada, pagamentos: dados?.pagamentos, patch })
+      ? await this.gravarRecebimento(tenantId, id, { sessaoId, forma: formaCobrada, pagamentos: dados?.pagamentos, patch, lancado })
       : (await this.db.update(pedidoExterno).set(patch).where(eq(pedidoExterno.id, id)).returning())[0];
     if (!row) throw new ConflictException('O pedido já foi pago ou mudou agora. A tela vai atualizar.');
+    // O RECEBIMENTO NO CAIXA NA AUDITORIA (frente do caixa, 22/12/2026): as 105 retiradas do Anota AI de 11/12 a 21/12
+    // entraram no turno 1 de 21/12 pelo "Cobrar e entregar" sem nenhuma linha na trilha — ninguém sabia quem cobrou nem que
+    // eram pedidos de outros dias. Agora cada cobrança no balcão registra o turno, a forma, o valor que entrou, o pedido e o
+    // dia dele (`deOutroDia` pela mesma régua do fechamento: o dia do pedido antes do dia em que o turno abriu, no fuso da
+    // loja). Depois do commit: a auditoria nunca desfaz a cobrança.
+    if (sessaoId) await this.auditarRecebimentoNoCaixa(tenantId, atorId, dados?.quem?.nivel ?? null, row, sessaoId, formaCobrada, lancado.centavosNoTurno);
     if (presidenteSemCodigo && dados?.quem)
       await this.auditarSemCodigo(tenantId, ped, dados.quem, 'concluiu_sem_codigo', {
         id: dados.quem.colaboradorId ?? null,
@@ -3783,7 +3810,15 @@ export class DeliveryService {
   private gravarRecebimento(
     tenantId: string,
     id: string,
-    o: { sessaoId: string; forma: string; pagamentos?: any[] | null; patch?: Record<string, unknown>; valorRecebido?: number | null },
+    o: {
+      sessaoId: string;
+      forma: string;
+      pagamentos?: any[] | null;
+      patch?: Record<string, unknown>;
+      valorRecebido?: number | null;
+      /** Preenchido com o que entrou no turno (centavos), para a auditoria do recebimento — da tentativa que gravou. */
+      lancado?: { centavosNoTurno: number };
+    },
   ): Promise<any | null> {
     return repetirNoImpasse(() =>
       this.db.transaction(async (tx: any) => {
@@ -3830,11 +3865,66 @@ export class DeliveryService {
           })
           .where(and(eq(pedidoExterno.id, id), eq(pedidoExterno.tenantId, tenantId)))
           .returning();
-        if (row.comandaId)
-          await this.lancarRecebimentoNoCaixa(tx, tenantId, row.comandaId, o.sessaoId, o.forma, devidoCent, linhas, centavosPrePagos(atual.pagamentos));
+        if (row.comandaId) {
+          const lancado = await this.lancarRecebimentoNoCaixa(tx, tenantId, row.comandaId, o.sessaoId, o.forma, devidoCent, linhas, centavosPrePagos(atual.pagamentos));
+          if (o.lancado) o.lancado.centavosNoTurno = lancado.centavosNoTurno;
+        }
         return row;
       }),
     );
+  }
+
+  /**
+   * A cobrança no balcão na trilha (frente do caixa, 22/12/2026): `recebeu_pedido_no_caixa` com o turno, a forma, o valor que
+   * entrou nele, o pedido (número e canal) e o dia do pedido — `deOutroDia` quando ele é de antes do dia em que o turno abriu,
+   * no fuso da loja (a régua de `lerRecebimentosDeOutroDia`, a do fechamento). A leitura do dia que falha não impede o registro.
+   */
+  private async auditarRecebimentoNoCaixa(
+    tenantId: string,
+    atorId: string | null,
+    atorPerfil: string | null,
+    row: any,
+    sessaoId: string,
+    forma: string,
+    centavosNoTurno: number,
+  ) {
+    if (!this.auditoria) return;
+    let dia: string | null = null;
+    let diaDoTurno: string | null = null;
+    try {
+      const r: any = await this.db.execute(sql`
+        select to_char((coalesce(p.agendamento, p.criado_em) at time zone coalesce(u.timezone, 'America/Sao_Paulo'))::date, 'YYYY-MM-DD') as dia,
+               to_char((s.aberta_em at time zone coalesce(u.timezone, 'America/Sao_Paulo'))::date, 'YYYY-MM-DD') as "diaDoTurno"
+          from pedido_externo p
+          join caixa_sessao s on s.id = ${sessaoId}::uuid and s.tenant_id = p.tenant_id
+          left join unidade u on u.id = coalesce(p.unidade_id, s.unidade_id) and u.tenant_id = p.tenant_id
+         where p.id = ${row.id}::uuid and p.tenant_id = ${tenantId}::uuid`);
+      const x = (r.rows ?? r)[0];
+      dia = x?.dia ?? null;
+      diaDoTurno = x?.diaDoTurno ?? null;
+    } catch (e: any) {
+      this.logger.warn(`recebimento no caixa ${sessaoId}: o dia do pedido ${row.id} não foi lido para a auditoria (${e?.code ?? ''} ${e?.message ?? e})`);
+    }
+    await this.auditoria.registrar({
+      tenantId,
+      atorId,
+      atorPerfil: atorPerfil ?? '',
+      tipo: 'financeiro',
+      acao: 'recebeu_pedido_no_caixa',
+      unidadeId: row.unidadeId ?? null,
+      entidadeTipo: 'pedido_externo',
+      entidadeId: row.id,
+      detalhe: {
+        sessaoId,
+        forma: forma || 'dinheiro',
+        valorNoTurno: centavosNoTurno / 100,
+        pedido: row.numero ?? null,
+        canal: row.canal ?? null,
+        diaDoPedido: dia,
+        diaDoTurno,
+        deOutroDia: !!(dia && diaDoTurno && dia < diaDoTurno),
+      },
+    });
   }
 
   /**
@@ -3854,7 +3944,7 @@ export class DeliveryService {
     devidoCent: number,
     linhas: { forma: string; valor: number }[],
     prePagoCent = 0,
-  ) {
+  ): Promise<{ centavosNoTurno: number }> {
     const daVenda = and(
       eq(lancamentoCaixa.tenantId, tenantId),
       eq(lancamentoCaixa.comandaId, comandaId),
@@ -3867,11 +3957,28 @@ export class DeliveryService {
     // Pix, conferida com "R$ 0,00 em dinheiro", punha R$ 100 de dinheiro na gaveta que nunca entrou nela.
     if (vendas.length === 1 && devidoCent <= 0 && prePagoCent > 0) {
       await tx.update(lancamentoCaixa).set({ forma: 'online', sessaoId: null }).where(eq(lancamentoCaixa.id, vendas[0].id));
-      return;
+      return { centavosNoTurno: 0 };
+    }
+    // NADA A RECEBER E NADA PAGO ANTES (o #93 da loja-piloto, 22/12/2026): a retirada de total R$ 0,00 (o desconto cobriu tudo)
+    // caía no ramo abaixo e entrava no turno com o valor de quando a venda foi criada — a soma dos itens, R$ 28 —, e a gaveta
+    // esperava um dinheiro que o cliente nunca deu. A venda entra no turno com R$ 0,00: o cliente não pagou nada na porta.
+    // Só a venda que ainda não está em outro turno (ERR-760: o que já entrou num caixa não se regrava).
+    if (devidoCent <= 0 && prePagoCent <= 0) {
+      await tx
+        .update(lancamentoCaixa)
+        .set({ sessaoId, forma: forma || 'dinheiro', valor: '0.00' })
+        .where(
+          and(
+            daVenda,
+            isNull(lancamentoCaixa.estornoDe),
+            or(isNull(lancamentoCaixa.sessaoId), eq(lancamentoCaixa.sessaoId, sessaoId)),
+          ),
+        );
+      return { centavosNoTurno: 0 };
     }
     if (vendas.length !== 1 || devidoCent <= 0) {
       await tx.update(lancamentoCaixa).set({ sessaoId, forma: forma || 'dinheiro' }).where(daVenda);
-      return;
+      return { centavosNoTurno: vendas.reduce((s: number, v: any) => s + Math.round(Number(v.valor || 0) * 100), 0) };
     }
     const base = vendas[0];
     if (prePagoCent > 0)
@@ -3908,12 +4015,13 @@ export class DeliveryService {
           sessaoId,
         })),
       );
-      return;
+      return { centavosNoTurno: linhas.reduce((s, l) => s + Math.round(l.valor * 100), 0) };
     }
     await tx
       .update(lancamentoCaixa)
       .set({ sessaoId, forma: linhas[0]?.forma || forma || 'dinheiro', valor: (devidoCent / 100).toFixed(2) })
       .where(eq(lancamentoCaixa.id, base.id));
+    return { centavosNoTurno: devidoCent };
   }
 
   // ===== Alterar / reimprimir / entregadores =====

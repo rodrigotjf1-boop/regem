@@ -120,6 +120,39 @@ export function apurarPorFormaDoCaixa(linhas: MovimentoDaFormaCrua[]): ApuracaoD
   return [...porChave.values()];
 }
 
+/** Os recebimentos de pedidos de DIAS ANTERIORES num turno: quantos pedidos e quanto entrou no turno por eles (centavos). */
+export type RecebidosDeOutroDia = { pedidos: number; valor: number };
+
+/**
+ * Os pedidos de DIAS ANTERIORES recebidos neste turno (frente do caixa, 22/12/2026): no turno 1 de 21/12 da loja-piloto
+ * entraram, entre 19:22 e 19:25, 105 retiradas do Anota AI de 11/12 a 21/12 (R$ 4.765,49) — a cobrança no balcão
+ * ("Cobrar e entregar", PDV › Retirada) lança o valor no turno aberto AGORA, e nada no fechamento dizia que parte do
+ * esperado era de pedidos antigos. O dinheiro lançado fica como está (ele entrou mesmo neste turno); isto só conta.
+ *
+ * Pedido de outro dia = o dia do pedido (o agendamento da encomenda, senão a criação) ANTES do dia em que o turno abriu, os
+ * dois no fuso gravado da loja do pedido (sem loja, a do turno; sem nenhuma, o fuso da operação). O turno que passa da
+ * meia-noite não conta como "de outro dia" o pedido feito na mesma noite. Só as entradas de venda da sessão (sem estorno,
+ * sangria e suprimento), de pedidos da MESMA empresa (a junção confere o `tenant_id` — V130). Dentro de uma transação, o `tx`.
+ */
+export async function lerRecebimentosDeOutroDia(db: any, tenantId: string, sessaoId: string): Promise<RecebidosDeOutroDia> {
+  const r: any = await db.execute(sql`
+    select count(distinct l.comanda_id)::int as pedidos, coalesce(sum(l.valor), 0) as valor
+      from lancamento_caixa l
+      join caixa_sessao s on s.id = l.sessao_id and s.tenant_id = l.tenant_id
+     where l.tenant_id = ${tenantId} and l.sessao_id = ${sessaoId}
+       and l.tipo = 'entrada' and l.estorno_de is null and l.comanda_id is not null
+       and coalesce(l.categoria, '') not in ('sangria', 'suprimento')
+       and exists (
+         select 1
+           from pedido_externo p
+           left join unidade u on u.id = coalesce(p.unidade_id, s.unidade_id) and u.tenant_id = p.tenant_id
+          where p.tenant_id = l.tenant_id and p.comanda_id = l.comanda_id
+            and (coalesce(p.agendamento, p.criado_em) at time zone coalesce(u.timezone, 'America/Sao_Paulo'))::date
+                < (s.aberta_em at time zone coalesce(u.timezone, 'America/Sao_Paulo'))::date)`);
+  const x = (r.rows ?? r)[0] ?? {};
+  return { pedidos: Number(x.pedidos) || 0, valor: paraCentavos(x.valor) };
+}
+
 /** O nome de cada chave de conferência para a tela ("cartao" → "Cartão"); a forma própria da loja segue como gravada. */
 export function rotuloDaFormaDoCaixa(chave: string): string {
   const fixos: Record<string, string> = {
