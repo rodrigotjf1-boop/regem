@@ -272,6 +272,19 @@ export function faltaNoComandoImprimir(d) {
   return { ok: false, resultado: `não impresso: o comando veio sem ${d?.equipamentoId ? 'o texto' : 'a impressora'} — confira e mande de novo` };
 }
 
+/**
+ * As vias que a nuvem mandou no comando (revisão de 22/12/2026, achado 4: a regra "Onde cada documento sai" do papel do caixa —
+ * "2 vias" — não chegava, e saía a quantidade do cadastro): um inteiro de 1 a 5 (o `VIAS_MAX` de `common/regras-impressao.ts`),
+ * também em texto ("2"). Ausente, vazio ou fora disso: null — valem as do cadastro da impressora, como antes. Nunca recusa o
+ * comando por causa das vias (V158: o comando da nuvem de outra versão manda o que manda).
+ */
+export function viasDoComando(d) {
+  const bruto = d?.vias;
+  if (typeof bruto !== 'number' && !(typeof bruto === 'string' && /^\s*\d+\s*$/.test(bruto))) return null;
+  const n = Number(bruto);
+  return Number.isInteger(n) && n >= 1 && n <= 5 ? n : null;
+}
+
 const nomeDe = (a) => String(a?.nome ?? '').trim() || '(sem nome)';
 const plural = (n, um, varios) => (n === 1 ? um : varios);
 
@@ -568,6 +581,7 @@ export async function enfileirarImprimirDoComando({ query, minha, dados, comando
   for (let volta = 1; volta <= VOLTAS_DO_COMANDO_IMPRIMIR; volta++) {
     const r = await query(SQL_JOB_DO_COMANDO, [
       d.equipamentoId, minha ?? null, d.pedidoId ?? null, d.comandaId ?? null, String(d.via || 'producao'), String(d.conteudo), id,
+      viasDoComando(d),
     ]);
     if (r.rowCount) return respostaDoComandoImprimir({ ...base, gravou: true, impressoraExiste: true });
     // O trabalho DESTE comando já está na fila (a repetição, ou gravado por outro no meio): só aqui é "já estava na fila".

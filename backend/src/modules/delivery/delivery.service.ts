@@ -63,7 +63,7 @@ import {
 } from './acerto-entregador';
 import type { EntregaNoDespacho, ResultadoDoDespachoNoKds } from '../producao-pedido/despachante-do-kds';
 import { rawDoPagamento } from './raw-do-pagamento';
-import { acrescentarNasRegras, conferirRegras, DocumentoImpressao, lerAcrescimo, regrasDoAcrescimo } from '../../common/regras-impressao';
+import { acrescentarNasRegras, comOCaixaDaRede, conferirRegras, documentoDoCancelamento, DocumentoImpressao, lerAcrescimo, regrasDoAcrescimo } from '../../common/regras-impressao';
 import { logisticaDosPedidos } from './logistica-canal';
 import { destinosDaAlteracao, gravarJuntoComOCaixa } from './destinos-da-alteracao';
 import { EVENTO_CANCELADOS_NA_BAIXA } from './pendencias-turno';
@@ -3447,6 +3447,10 @@ export class DeliveryService {
           totalGeral: valorInformado(ped.valorPagoCliente ?? ped.total) ?? undefined,
         },
         ped.comandaId ?? null,
+        // O papel do caixa do delivery (pedido do dono, 22/12/2026): a lista de "Onde cada documento sai" vem antes do perfil e do
+        // PC; sem ela, como sempre. Só o pedido de ENTREGA (`documentoDoCancelamento`, achado 2 da revisão de 22/12/2026): a
+        // retirada, o consumo no local e o totem são do caixa do balcão (PDV · Balcão › Retirada cancela por aqui) — como antes.
+        { documento: documentoDoCancelamento(ped) },
       );
     } catch (e: any) {
       this.logger.warn(`pedido ${ped.id}: o comprovante do cancelamento não saiu (${e?.message ?? e})`);
@@ -7340,9 +7344,20 @@ export class DeliveryService {
         pausadoAte: null,
         pausaMotivo: null,
       };
+    // O "Caixa do delivery" mora na linha da REDE (achado 1 da revisão de 22/12/2026): o caixa do delivery é um só por empresa,
+    // e a impressão lê a regra dele só lá (`lojaDaRegra`). A loja com linha própria mostra a da rede — a tela relê o que gravou.
+    let impressaoRegras: unknown = base.impressaoRegras;
+    if (row?.unidadeId) {
+      const [rede] = await this.db
+        .select({ regras: deliveryConfig.impressaoRegras })
+        .from(deliveryConfig)
+        .where(and(eq(deliveryConfig.tenantId, tenantId), isNull(deliveryConfig.unidadeId)))
+        .limit(1); // uma linha da rede por empresa (o índice único `uq_delivery_config_tenant_unidade`)
+      impressaoRegras = comOCaixaDaRede(row.impressaoRegras, rede?.regras);
+    }
     // Pausa reativa sozinha: 'pausado' é computado (janela ainda válida?).
     const pausado = !!base.pausadoAte && new Date(base.pausadoAte) > new Date();
-    return { ...base, pausado, pausadoAte: pausado ? base.pausadoAte : null };
+    return { ...base, impressaoRegras, pausado, pausadoAte: pausado ? base.pausadoAte : null };
   }
 
   // ===== QR do entregador (Fase 4) — despacho self-service pelo cupom =====
@@ -7842,6 +7857,22 @@ export class DeliveryService {
       }
       regrasEnviadas = { removidas, conferidas: await conferirRegras(this.db, tenantId, postas) };
     }
+    // O "Caixa do delivery" mora na linha da REDE (achado 1 da revisão de 22/12/2026): o caixa do delivery é um só por empresa e
+    // a impressão lê a regra dele só lá (`lojaDaRegra`). A tela de uma loja (o gerente; o presidente com a loja escolhida) manda o
+    // documento junto com os outros: ele vai para a linha da rede, na MESMA transação, e sai da linha da loja (a cópia que ela
+    // herdou ao nascer não vale). Só ele na gravação: a linha da loja nem nasce por ele (V59, ERR-450).
+    let caixaNaRede: { valor: unknown } | null = null;
+    if (unidadeId != null && regrasEnviadas) {
+      const conferidas: Record<string, unknown> = { ...regrasEnviadas.conferidas };
+      if (regrasEnviadas.removidas.includes('caixa_delivery') || Object.prototype.hasOwnProperty.call(conferidas, 'caixa_delivery'))
+        caixaNaRede = { valor: conferidas.caixa_delivery ?? null };
+      delete conferidas.caixa_delivery;
+      regrasEnviadas = { removidas: [...regrasEnviadas.removidas.filter((d) => d !== 'caixa_delivery'), 'caixa_delivery'], conferidas };
+    }
+    const soOCaixa =
+      !!caixaNaRede &&
+      Object.keys(dto).every((k) => k === 'impressaoRegras' || k === 'unidadeId') &&
+      Object.keys(dto.impressaoRegras).every((d) => d === 'caixa_delivery');
     // O assistente "Novo PC com impressora" manda só o que ACRESCENTA (IMP-R4-02): a união por id é feita sobre a regra travada.
     const acrescimo = dto.impressaoAcrescentar !== undefined ? lerAcrescimo(dto.impressaoAcrescentar) : null;
     if (acrescimo) await conferirRegras(this.db, tenantId, regrasDoAcrescimo(acrescimo));
@@ -7856,12 +7887,18 @@ export class DeliveryService {
     // IMP-R1-10 (rodada 3): a loja SEM linha própria herda a da rede — a linha da rede só muda na escolha da rede; para a loja,
     // nasce a linha DELA, com a herdada por base (os campos que não vieram ficam como ela via) — V59.
     const herdada = !!row && unidadeId != null && row.unidadeId !== unidadeId;
-    await this.db.transaction(async (tx: any) => {
+    // A linha da escolha (a da loja, ou a da rede), como sempre.
+    const gravarALinha = async (tx: any): Promise<void> => {
       if (!row || herdada) {
         const base: any = {};
         if (herdada) {
           const { id: _id, tenantId: _t, unidadeId: _u, createdAt: _c, updatedAt: _a, ...daRede } = row as any;
           Object.assign(base, daRede);
+          // O "Caixa do delivery" da rede não vira cópia na linha da loja que nasce (achado 1: ele só vale na rede).
+          if (base.impressaoRegras && typeof base.impressaoRegras === 'object') {
+            const { caixa_delivery: _cx, ...semOCaixa } = base.impressaoRegras;
+            base.impressaoRegras = semOCaixa;
+          }
         }
         // id pela chave (mig 339): a linha que a nuvem e o servidor da loja criam é a MESMA. Outro salvamento pode criá-la ao
         // mesmo tempo (dois únicos — ERR-391): "não faz nada" e segue para a gravação sobre a linha travada.
@@ -7884,8 +7921,41 @@ export class DeliveryService {
         .update(deliveryConfig)
         .set({ ...this.valoresDaConfig(atual, dto, regrasEnviadas, acrescimo, perfilOp), updatedAt: new Date() })
         .where(eq(deliveryConfig.id, atual.id));
+    };
+    await this.db.transaction(async (tx: any) => {
+      if (!soOCaixa) await gravarALinha(tx);
+      if (caixaNaRede) await this.gravarCaixaDoDeliveryNaRede(tx, tenantId, caixaNaRede.valor);
     });
     return this.getConfig(tenantId, unidadeId);
+  }
+
+  /**
+   * O "Caixa do delivery" na linha da REDE (achado 1 da revisão de 22/12/2026), mesclado sobre a linha TRAVADA (V82: só a chave
+   * dele muda). Sem a linha da rede, ela nasce pela chave (a mesma na nuvem e no servidor da loja — mig 339) só com a regra: os
+   * outros campos ficam com os padrões do banco, os mesmos do código para quem não tinha linha — a loja que herdava o padrão
+   * continua igual. `null` tira o documento ("sem regra": o caminho de sempre).
+   */
+  private async gravarCaixaDoDeliveryNaRede(tx: any, tenantId: string, valor: unknown): Promise<void> {
+    const travar = () =>
+      tx
+        .select()
+        .from(deliveryConfig)
+        .where(and(eq(deliveryConfig.tenantId, tenantId), isNull(deliveryConfig.unidadeId)))
+        .limit(1) // uma linha da rede por empresa (`uq_delivery_config_tenant_unidade`)
+        .for('update');
+    let [rede] = await travar();
+    if (!rede) {
+      await tx
+        .insert(deliveryConfig)
+        .values({ id: idConfigDaLoja('delivery_config', tenantId, null), tenantId, unidadeId: null })
+        .onConflictDoNothing();
+      [rede] = await travar();
+    }
+    if (!rede) throw new ConflictException('A configuração mudou durante a gravação. Atualize a tela e tente de novo.');
+    const regras: Record<string, unknown> = { ...((rede.impressaoRegras as any) ?? {}) };
+    if (valor === null || valor === undefined) delete regras.caixa_delivery;
+    else regras.caixa_delivery = valor;
+    await tx.update(deliveryConfig).set({ impressaoRegras: regras, updatedAt: new Date() }).where(eq(deliveryConfig.id, rede.id));
   }
 
   /** Os valores a gravar: o que veio sobre a linha `row` (a travada; na linha que nasce, a herdada). Sem efeito — só a conta. */

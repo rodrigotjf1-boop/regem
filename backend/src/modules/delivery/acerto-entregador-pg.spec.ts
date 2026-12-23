@@ -90,7 +90,7 @@ descrever('o acerto do entregador, o "Quem leva?" e os pedidos do dia (Postgres 
   /** As comandas que tiveram o estoque baixado (a conclusão chama a baixa — aqui ela só anota). */
   const baixas: string[] = [];
   /** O que foi para a impressora do caixa. */
-  const impressos: { unidade: string | null; linhas: string[] }[] = [];
+  const impressos: { unidade: string | null; linhas: string[]; documento?: string }[] = [];
   const q = async (s: string, p: any[] = []) => (await repetirNaCorridaDeCatalogo(() => pool.query(s, p))).rows as any[];
 
   beforeAll(async () => {
@@ -108,8 +108,8 @@ descrever('o acerto do entregador, o "Quem leva?" e os pedidos do dia (Postgres 
     });
     auditoria = new AuditoriaService(db);
     producao = new ProducaoPedidoService(db, auditoria, { emit: () => true } as any);
-    (producao as any).imprimirTextoNoCaixa = async (_t: string, unidade: string | null, _terminal: string | null, linhas: string[]) => {
-      impressos.push({ unidade, linhas });
+    (producao as any).imprimirTextoNoCaixa = async (_t: string, unidade: string | null, _terminal: string | null, linhas: string[], opcoes: any = {}) => {
+      impressos.push({ unidade, linhas, documento: opcoes.documento });
       return { enfileirados: 1, aviso: null };
     };
     const travas = new PedidoTravaService(db, undefined, { emit: () => true } as any);
@@ -783,6 +783,7 @@ descrever('o acerto do entregador, o "Quem leva?" e os pedidos do dia (Postgres 
       // A folha do acerto na impressora do caixa da loja dele; de outra loja, não (V130).
       impressos.length = 0;
       await acerto.imprimirAcerto(T, U, null, ana, r.lote as string);
+      expect(impressos[0].documento).toBe('caixa_delivery'); // sai onde o "Caixa do delivery" foi escolhido (22/12/2026)
       expect(impressos[0].linhas).toEqual(
         expect.arrayContaining([
           '@CB ACERTO DO ENTREGADOR',
@@ -1114,6 +1115,7 @@ descrever('o acerto do entregador, o "Quem leva?" e os pedidos do dia (Postgres 
 
       impressos.length = 0;
       await acerto.imprimirLista(T, U, null, { colaboradorId: null, nivel: 'gerente' }, consulta({ forma: 'credito' }), true);
+      expect(impressos[0].documento).toBe('caixa_delivery');
       expect(impressos[0].linhas).toEqual(expect.arrayContaining(['Forma: Crédito', linhaComValor('TOTAL 1 pedido', '58,50')]));
     });
 

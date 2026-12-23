@@ -5,6 +5,7 @@ import { spawnSync } from 'node:child_process';
 import { Pool } from 'pg';
 import { ehDeEtiqueta as ehDeEtiquetaNaApi, etiquetaDeTeste as etiquetaDeTesteNaApi } from '../producao-pedido/fila-impressao-regras';
 import { apagarEsquemaDeTeste } from '../../common/corrida-de-catalogo';
+import { VIAS_MAX } from '../../common/regras-impressao';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -150,6 +151,23 @@ descrever('comandos de impressão da nuvem no servidor da loja — rodada 5 (Pos
     expect(r.desativadaDepois).toEqual({ ok: true, resultado: 'já estava na fila (o mesmo comando)' });
     expect(r.outroComandoDesativada).toEqual({ ok: false, resultado: expect.stringMatching(/a impressora Zebra está desativada/) });
     expect(r.trabalhos).toEqual([{ imp: ETQ, n: 1 }]);
+  });
+
+  // Revisão de 22/12/2026 (achado 4): o papel do caixa do delivery que a nuvem manda ao servidor da loja saía com as vias do
+  // cadastro da impressora — o comando não levava as vias da regra "Onde cada documento sai", nem o SQL as gravava.
+  it('achado 4 (22/12): o comando "imprimir" grava as vias da regra (1 a 5, também em texto); fora disso, as do cadastro', () => {
+    const r = cenario('imprimir-vias');
+    expect(r.gravadas).toEqual({
+      dois: { ok: true, vias: 2 },
+      texto: { ok: true, vias: 2 },
+      nove: { ok: true, vias: null }, // fora do limite: nunca recusa o comando — valem as do cadastro
+      letra: { ok: true, vias: null },
+      nulo: { ok: true, vias: null },
+      sem: { ok: true, vias: null }, // o comando da nuvem de antes (sem o campo) segue como sempre
+    });
+    // O limite do servidor da loja é o MESMO da API (VIAS_MAX de common/regras-impressao.ts — ERR-1120: regra copiada no .mjs).
+    expect(VIAS_MAX).toBe(5);
+    expect(r.limites).toEqual([null, 1, VIAS_MAX, null, null, null, null]);
   });
 
   // O auditor (2): sem impressora de cupom, o processo contínuo devolveu erro aos 21 min, mas o REINICIADO no minuto 19 continuou

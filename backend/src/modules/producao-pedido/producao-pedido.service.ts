@@ -57,11 +57,11 @@ import {
 } from '../../db/schema';
 import { AuditoriaService } from '../auditoria/auditoria.service';
 import { AUMENTO_MAXIMO, AVISO_NAO_FISCAL, perfilEfetivo, subirNivelDaFonte } from '../delivery/cupom-perfis';
-import { edgeAtivo } from '../../common/edge-ativo';
+import { edgeAtivo, lojasComEdgeAtivo, type LojasComEdgeAtivo } from '../../common/edge-ativo';
 import { canaisDosKds, canalDaOrigem, cartoesDoCanal, equipamentoRecebeAOrigem, kdsRecebeAOrigem, sqlCanalDoKds, type CanalDaCozinha } from '../../common/canal-do-kds';
 import { COMUM, PAPEL, planejarTrocaDeCanal, semelhancaDasMarcas, type CartaoNaTroca } from './troca-de-canal';
-import { alvosDoDocumento, regrasDaLoja, type DocumentoImpressao } from '../../common/regras-impressao';
-import { enfileirarComandoEdge } from '../../common/edge-comando';
+import { alvosDoDocumento, lojaDaRegra, regrasDaLoja, type DocumentoImpressao } from '../../common/regras-impressao';
+import { destinoDoPapel, enfileirarComandoEdge, servidorDoPapel } from '../../common/edge-comando';
 import { garantirImpressoraDaLoja } from '../../common/impressora-da-loja';
 import { documentoDoTrabalho, impressoraServeAoDocumento, motivoDaImpressoraQueNaoServe, type LinguagemDaImpressora } from './documento-da-impressora';
 import { conferirDestinosDeProducao } from '../../common/destino-producao';
@@ -277,6 +277,18 @@ const MOTIVO_DO_QUE_NAO_SERVE = sql`(case when j.via = 'producao' then ${motivoN
 // Status válidos, em ordem de avanço.
 const JANELA_ACAO_MIN = 30; // atendente pode agir até 30min após "pronto"
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/** Os nomes entre aspas, ligados com "e": "A" · "A" e "B" · "A", "B" e "C" (o aviso do papel do caixa). */
+function nomesEmTexto(nomes: string[]): string {
+  const xs = nomes.map((n) => `"${String(n ?? '').trim() || 'sem nome'}"`);
+  return xs.length <= 1 ? (xs[0] ?? '') : `${xs.slice(0, -1).join(', ')} e ${xs[xs.length - 1]}`;
+}
+
+/** Os avisos de uma resposta juntos (o de antes e o novo), sem perder nenhum; nenhum = null. */
+function juntarAvisos(...avisos: (string | null | undefined)[]): string | null {
+  const xs = avisos.map((a) => String(a ?? '').trim()).filter(Boolean);
+  return xs.length ? xs.join(' ') : null;
+}
 /** Quantas opções do produto o simulador da Rota confere (KDS-R1-50); as de fora são contadas em `opcoesDeFora`. */
 const LIMITE_DE_OPCOES_NO_SIMULADOR = 60;
 // A fila do KDS mostra só os cartões abertos das últimas 12 horas (menos encomenda ainda por fazer): sem o corte, os
@@ -1501,6 +1513,8 @@ export class ProducaoPedidoService {
   // Cupom de operação de CAIXA (sangria/suprimento/fechamento; o comprovante de cancelamento) — Fase 3. Renderiza
   // pelo perfil da loja (padrão se não customizado) e enfileira nas impressoras do perfil; sem elas, na de cupom do
   // terminal. Quem chama trata a falha sem quebrar a operação — e devolve o resultado para a tela avisar.
+  // `documento` (pedido do dono, 22/12/2026): 'caixa_delivery' no papel do caixa do delivery — a lista de "Onde cada documento
+  // sai" vem antes do perfil; sem ela, o caminho de sempre. Feito na nuvem numa loja com servidor, vai por comando a ele.
   async imprimirCupomCaixa(
     tenantId: string,
     unidadeId: string | null,
@@ -1508,6 +1522,7 @@ export class ProducaoPedidoService {
     perfilId: 'sangria' | 'suprimento' | 'fechamento' | 'cancelamento',
     dados: any,
     comandaId: string | null = null,
+    opcoes: { documento?: DocumentoImpressao } = {},
   ): Promise<{ enfileirados: number; aviso: string | null }> {
     const cfg = await this.carregarConfigCupom(this.db, tenantId, unidadeId);
     const perfil = perfilEfetivo(perfilId, cfg.override[perfilId]);
@@ -1518,18 +1533,23 @@ export class ProducaoPedidoService {
       undefined,
       cfg.rodape,
     );
-    return this.enfileirarViaCliente(tenantId, unidadeId, comandaId, conteudo, terminalId, null, 'caixa', perfil.impressoras);
+    return this.enfileirarViaCliente(tenantId, unidadeId, comandaId, conteudo, terminalId, null, 'caixa', perfil.impressoras, {
+      documento: opcoes.documento,
+      peloServidorDaLoja: true,
+    });
   }
 
   // Papel do caixa montado fora daqui — o acerto do entregador e a lista de pedidos do relatório (frente 2, AE-12 e AE-15):
   // quem monta já passou cada texto de fora por `textoNaVia`; aqui entra só o nome da loja no alto (a 1ª linha do cabeçalho
   // do layout, também por `textoNaVia`). Sai onde sai o FECHAMENTO do turno (as impressoras do perfil "fechamento"; sem
   // elas, a de cupom do terminal — a regra de sempre). Quem chama devolve o resultado para a tela avisar.
+  // `documento`: o acerto do entregador e a lista do relatório são papel do caixa do DELIVERY ('caixa_delivery', 22/12/2026).
   async imprimirTextoNoCaixa(
     tenantId: string,
     unidadeId: string | null,
     terminalId: string | null,
     linhas: string[],
+    opcoes: { documento?: DocumentoImpressao } = {},
   ): Promise<{ enfileirados: number; aviso: string | null }> {
     const cfg = await this.carregarConfigCupom(this.db, tenantId, unidadeId);
     const perfil = perfilEfetivo('fechamento', cfg.override['fechamento']);
@@ -1538,7 +1558,10 @@ export class ProducaoPedidoService {
       .map((s) => textoNaVia(s).trim())
       .find(Boolean);
     const conteudo = [...(loja ? [`@C ${loja}`] : []), ...linhas].join('\n');
-    const r = await this.enfileirarViaCliente(tenantId, unidadeId, null, conteudo, terminalId, null, 'caixa', perfil.impressoras);
+    const r = await this.enfileirarViaCliente(tenantId, unidadeId, null, conteudo, terminalId, null, 'caixa', perfil.impressoras, {
+      documento: opcoes.documento,
+      peloServidorDaLoja: true,
+    });
     return { enfileirados: r.enfileirados, aviso: r.aviso };
   }
 
@@ -2004,14 +2027,32 @@ export class ProducaoPedidoService {
     impressorasPerfil?: string[] | null, // S5 — impressoras direcionadas ao perfil deste cupom
     // `junto`: outras vias que entram na MESMA gravação (a cozinha do pedido alterado — IMP-R1-31, rodada 4); `juntoGravado` diz
     // que entraram (nas saídas antes da gravação, não entram: quem pediu grava sozinho).
-    opcoes: { reimpressao?: boolean; documento?: DocumentoImpressao; terminalDoPdv?: string | null; junto?: (typeof impressaoJob.$inferInsert)[] } = {},
-  ): Promise<{ enfileirados: number; aviso: string | null; impressoras: string[]; equipamentos?: string[]; juntoGravado?: boolean }> {
+    // `peloServidorDaLoja`: o papel do CAIXA (fechamento, sangria, suprimento, cancelamento, acerto do entregador) — nada desce
+    // da nuvem que o refaça no servidor da loja (a venda desce e é refeita lá; o comprovante não).
+    opcoes: {
+      reimpressao?: boolean;
+      documento?: DocumentoImpressao;
+      terminalDoPdv?: string | null;
+      junto?: (typeof impressaoJob.$inferInsert)[];
+      peloServidorDaLoja?: boolean;
+    } = {},
+  ): Promise<{ enfileirados: number; aviso: string | null; impressoras: string[]; equipamentos?: string[]; juntoGravado?: boolean; peloServidorDaLoja?: number }> {
     // Loja com servidor local ATIVO: a impressora está na rede dela e quem imprime é o worker
     // do servidor (a venda feita na nuvem desce e o EdgeImpressaoProcessor gera o cupom lá).
     // O job da nuvem ficava 'pendente' até o expurgo de 2 dias sem ninguém consumir — e, se a
     // loja tivesse também um agente de nuvem instalado, a mesma venda saía DUAS vezes (duas
     // filas, sem nada que as ligue). No próprio servidor local `edgeAtivo` é sempre false.
-    if (await edgeAtivo(this.db, tenantId, unidadeId)) {
+    //
+    // O papel do CAIXA feito na nuvem (pedido do dono, 22/12/2026: o PC do caixa passou a usar a nuvem e o comprovante do
+    // fechamento não saiu) não tem quem o refaça no servidor: aqui ele devolvia "sai pelo servidor" e nada saía. Agora a escolha
+    // da impressora é a de sempre (os ids são os mesmos nos dois bancos) e o trabalho vai por COMANDO ao servidor da loja de cada
+    // impressora (`enfileirarComandoEdge` 'imprimir', como a etiqueta — `gravarOuEncaminharImpressao`); o servidor grava com o id
+    // do comando + a impressora e confere a impressora de novo (ativa e da loja dele) antes de aceitar (V155). A impressora de uma
+    // loja sem servidor ligado fica na fila da nuvem, como sempre.
+    let comServidor: LojasComEdgeAtivo | null = null;
+    if (opcoes.peloServidorDaLoja && !opcoes.reimpressao) {
+      comServidor = await lojasComEdgeAtivo(this.db, tenantId);
+    } else if (await edgeAtivo(this.db, tenantId, unidadeId)) {
       return {
         enfileirados: 0,
         aviso: 'Esta loja imprime pelo servidor local — o cupom sai por ele (para reimprimir, use o app da loja).',
@@ -2027,6 +2068,7 @@ export class ProducaoPedidoService {
       fazProducao: equipamento.fazProducao, // P3 — não jogar cupom do cliente na cozinha
       fazCupom: equipamento.fazCupom,
       linguagemEtiqueta: equipamento.linguagemEtiqueta, // IMP-R5-01: a etiquetadora ZPL/EPL não imprime o cupom
+      unidadeId: equipamento.unidadeId, // a loja da impressora: o servidor dela recebe o papel do caixa feito na nuvem
     };
     type Imp = {
       id: string;
@@ -2037,6 +2079,7 @@ export class ProducaoPedidoService {
       fazProducao?: boolean | null;
       fazCupom?: boolean | null;
       linguagemEtiqueta?: string | null;
+      unidadeId?: string | null;
     };
     // IMP-R5-01 (auditoria da Impressão, rodada 5, 01/12/2026): o cupom (texto ESC/POS) nunca vai para uma etiquetadora ZPL/EPL —
     // a Zebra/Argox não imprime nada e o painel dizia "enviado". A MESMA regra do "Reimprimir" da fila (`documento-da-impressora.ts`)
@@ -2113,7 +2156,9 @@ export class ProducaoPedidoService {
     // Regra do documento: as impressoras escolhidas (em uso, desta empresa), com as vias de cada uma.
     // A impressora do PDV entra no balcão quando a regra pede ("Impressora do PDV que vendeu").
     if (!printers.length && opcoes.documento && !opcoes.reimpressao) {
-      const regras = await regrasDaLoja(this.db, tenantId, unidadeId);
+      // O "Caixa do delivery" lê-se SEMPRE da linha da rede (`lojaDaRegra`, achado 1 da revisão de 22/12/2026): a mesma onde a
+      // tela grava, qualquer que seja a loja da operação (o fechamento sem loja, o cancelamento e o acerto com a loja do pedido).
+      const regras = await regrasDaLoja(this.db, tenantId, lojaDaRegra(opcoes.documento, unidadeId));
       const doPdv = opcoes.documento === 'balcao' && regras.balcao?.pdv ? (await doTerminal(opcoes.terminalDoPdv ?? terminalId))[0]?.id ?? null : null;
       const alvos = alvosDoDocumento(regras, opcoes.documento, doPdv);
       if (alvos) {
@@ -2132,7 +2177,8 @@ export class ProducaoPedidoService {
     // via original levou. Antes, com a lista, a regra nem era lida e a via saía com as da impressora — o caixa com 2 na regra
     // recebia 1.
     if (Array.isArray(alvoPreferido) && printers.length && opcoes.documento && !opcoes.reimpressao) {
-      for (const a of alvosDoDocumento(await regrasDaLoja(this.db, tenantId, unidadeId), opcoes.documento, null) ?? []) viasDaRegra.set(a.id, a.vias);
+      for (const a of alvosDoDocumento(await regrasDaLoja(this.db, tenantId, lojaDaRegra(opcoes.documento, unidadeId)), opcoes.documento, null) ?? [])
+        viasDaRegra.set(a.id, a.vias);
       const semRegra = printers.filter((p) => !viasDaRegra.has(p.id)).map((p) => p.id);
       if (semRegra.length && comandaId) {
         const antes = await this.db
@@ -2229,6 +2275,67 @@ export class ProducaoPedidoService {
     if (opcoes.reimpressao && validos.length > 1) {
       validos = [...validos].sort((a, b) => String(a.nome).localeCompare(String(b.nome), 'pt-BR')).slice(0, 1);
       aviso = `Reimpressão enviada só para a ${validos[0].nome}. Para sair na impressora deste PC, pareie o PC como terminal de PDV e escolha a impressora de cupom dele.`;
+    }
+
+    // O papel do caixa feito na nuvem: a impressora com servidor ligado na loja dela recebe por comando, e a UM servidor só
+    // (`destinoDoPapel` + `servidorDoPapel` — achado 6 da revisão de 22/12/2026: a impressora sem loja virava um comando por
+    // servidor da empresa e o papel saía uma vez em cada); a de loja sem servidor, na fila da nuvem (o agente dos caixas). Tudo
+    // numa transação: ou vão todos, ou nenhum.
+    // As VIAS da regra vão no comando (achado 4: o servidor gravava a quantidade do cadastro da impressora); o servidor da loja
+    // ainda sem o `.zip` ignora o campo e imprime as do cadastro, como antes.
+    // A resposta diz que FOI AO SERVIDOR, não que saiu (achado 3): quem imprime — e pode recusar (a impressora desativada lá, a
+    // que ainda não desceu) — é ele; a tela mostra o aviso, nunca "impresso".
+    if (comServidor?.ativo) {
+      const servidorDe = new Map<string, string>();
+      const semLojaNoCadastro: string[] = [];
+      for (const p of validos) {
+        const destino = destinoDoPapel(p.unidadeId, unidadeId, comServidor);
+        if (!destino) continue;
+        if ('ambigua' in destino) {
+          semLojaNoCadastro.push(p.nome);
+          continue;
+        }
+        const servidor = await servidorDoPapel(this.db, tenantId, destino.loja);
+        if (servidor) servidorDe.set(p.id, servidor);
+      }
+      if (semLojaNoCadastro.length)
+        aviso = juntarAvisos(
+          aviso,
+          `${semLojaNoCadastro.length === 1 ? 'A impressora' : 'As impressoras'} ${nomesEmTexto(semLojaNoCadastro)} ${
+            semLojaNoCadastro.length === 1 ? 'não tem' : 'não têm'
+          } loja no cadastro e há servidor da loja ligado em mais de uma loja: escolha a loja em Equipamentos para o papel sair pelo servidor dela.`,
+        );
+      const peloServidor = validos.filter((p) => servidorDe.has(p.id));
+      if (peloServidor.length) {
+        const naNuvem = validos.filter((p) => !servidorDe.has(p.id));
+        await this.db.transaction(async (tx: any) => {
+          for (const p of peloServidor) {
+            const n = await enfileirarComandoEdge(tx, tenantId, 'imprimir', {
+              equipamentoId: servidorDe.get(p.id)!,
+              exato: true,
+              solicitadoPor: 'nuvem',
+              dados: { equipamentoId: p.id, via, conteudo, comandaId: comandaId ?? null, pedidoId: null, vias: viasDaRegra.get(p.id) ?? null },
+            });
+            // O servidor escolhido saiu do cadastro entre a escolha e a gravação: nada vai (a transação desfaz) e quem chamou avisa.
+            if (n !== 1) throw new Error('o servidor da loja mudou durante o envio do papel — tente de novo');
+          }
+          if (naNuvem.length)
+            await tx.insert(impressaoJob).values(
+              naNuvem.map((p) => ({ tenantId, unidadeId, equipamentoId: p.id, pedidoId: null, comandaId: comandaId ?? null, via, conteudo, vias: viasDaRegra.get(p.id) ?? null })),
+            );
+        });
+        const nomes = peloServidor.map((p) => p.nome);
+        return {
+          enfileirados: validos.length,
+          aviso: juntarAvisos(
+            aviso,
+            `Enviado ao servidor da loja para imprimir ${nomes.length === 1 ? 'na impressora' : 'nas impressoras'} ${nomesEmTexto(nomes)}: confira se o papel saiu.`,
+          ),
+          impressoras: validos.map((p) => p.nome),
+          equipamentos: validos.map((p) => p.id),
+          peloServidorDaLoja: peloServidor.length,
+        };
+      }
     }
 
     // Um comando para todas (a regra pode ter várias impressoras) — e, na via do pedido ALTERADO, também as da cozinha (`junto`,
