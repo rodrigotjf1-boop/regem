@@ -2548,6 +2548,9 @@ export const api = {
   },
   cardapioPedido: (token: string, body: Record<string, unknown>) =>
     pub(`/publico/cardapio/${token}/pedido`, { method: 'POST', body: JSON.stringify(body) }),
+  // A rua que o mapa do navegador não achou (C8): a entrega conferida no servidor pela rua e pelo bairro — a conta do pedido.
+  cardapioConferirEntrega: (token: string, body: { rua: string; numero?: string; bairro: string }) =>
+    pub(`/publico/cardapio/${token}/entrega`, { method: 'POST', body: JSON.stringify(body) }),
   // Pedido agendado (mig 455): as janelas de 15 min do dia (o dia, os dias que dá para escolher e a esgotada marcada).
   cardapioJanelasAgendado: (token: string, dia: string, tipo: string) =>
     pub(`/publico/cardapio/${token}/agendado/janelas?dia=${encodeURIComponent(dia)}&tipo=${encodeURIComponent(tipo)}`),

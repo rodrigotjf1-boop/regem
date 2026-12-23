@@ -151,6 +151,29 @@ describe('a versão e as escolhas (como a tela do produto do cardápio)', () => 
     expect(montarEscolhas(trio, ['coca zero']).complementos).toEqual(['o-coca-zero']);
     expect(montarEscolhas(trio, ['fanta']).naoAchei).toEqual(['fanta']);
   });
+  it('C7: a etapa obrigatória com UMA opção só entra sozinha e é avisada; com duas, continua faltando; a versão única também', () => {
+    const ponto = { id: 'g-ponto', nome: 'Ponto da carne', min: 1, max: 1, obrigatorio: true, regra: 'uma', opcoes: [{ id: 'o-ponto', nome: 'Ao ponto', precoDelta: 0 }] };
+    const molhos = { id: 'g-molho', nome: 'Molhos', min: 2, max: 2, obrigatorio: true, regra: 'varias_com_repeticao', opcoes: [{ id: 'o-maio', nome: 'Maionese', precoDelta: 0 }] };
+    const semRepetir = { ...molhos, id: 'g-molho2', regra: 'varias' };
+    const burger: any = { id: 'p-b', nome: 'Burger', grupos: [ponto, adicionais] };
+    const r = montarEscolhas(burger, ['bacon']);
+    expect(r).toMatchObject({ faltaEscolher: [], complementos: ['o-ponto', 'o-bacon'], entrouSozinha: ['Ao ponto (a única opção de Ponto da carne)'] });
+    // O que o cliente já escolheu não muda nem é avisado.
+    expect(montarEscolhas(burger, ['ao ponto']).entrouSozinha).toEqual([]);
+    // Duas iguais numa etapa que repete: completa; na que não repete, uma opção não completa duas — continua faltando.
+    expect(montarEscolhas({ id: 'p-m', nome: 'M', grupos: [molhos] }, []).complementos).toEqual(['o-maio', 'o-maio']);
+    expect(montarEscolhas({ id: 'p-m2', nome: 'M2', grupos: [semRepetir] }, []).faltaEscolher).toHaveLength(1);
+    // Com mais de uma opção (o refri do trio), nada entra sozinho.
+    expect(montarEscolhas(trio, [])).toMatchObject({ entrouSozinha: [], faltaEscolher: [{ grupo: 'Escolha o refri' }] });
+    // Mudar um item que não tinha a etapa (nasceu depois no cadastro): ela entra sozinha também.
+    const alt = alterarEscolhas(burger, ['o-bacon'], [], []);
+    expect(alt).toMatchObject({ faltaEscolher: [], entrouSozinha: ['Ao ponto (a única opção de Ponto da carne)'] });
+    expect(alt.complementos).toEqual(['o-ponto', 'o-bacon']);
+    // A versão única: entra sem o cliente dizer; com duas, falta.
+    const umaVersao = { id: 'p-v', nome: 'Suco', variacoes: [{ id: 'v-u', nome: 'Único', precoVenda: 8 }] };
+    expect(acharVariacao(umaVersao, '')).toEqual({ ok: true, variacao: umaVersao.variacoes[0] });
+    expect(acharVariacao(suco, '')).toMatchObject({ ok: false, motivo: 'falta' });
+  });
   it('mudar um item: na etapa de uma escolha só, TROCA; "tirar" sai uma vez; o resto fica', () => {
     expect(alterarEscolhas(trio, ['o-guarana'], ['coca'], []).complementos).toEqual(['o-coca']);
     const r = alterarEscolhas(xbacon, ['o-bacon', 'o-bacon', 'o-talher'], [], ['bacon']);

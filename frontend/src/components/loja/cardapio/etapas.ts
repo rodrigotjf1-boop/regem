@@ -56,6 +56,14 @@ export type EstadoFalta = {
   foraDaArea?: { km: number; ateKm: number } | { mapa: true } | null;
   /** Modo mapa: a área do endereço tem pedido mínimo e os itens ainda não chegam nele. */
   minimoDaArea?: { minimo: number } | null;
+  /**
+   * A rua não foi achada no mapa do navegador (ou o ponto achado pela rua caiu fora da área) e o servidor conferiu a entrega
+   * pelo BAIRRO (C8, 22/12/2026): vale como a localização. `peloBairro` = a rua não está no mapa — o ponto de referência é
+   * obrigatório (o `REFERENCIA_OBRIGATORIA` do servidor).
+   */
+  entregaPeloBairro?: { peloBairro: boolean } | null;
+  /** O checkout mostra a saída pelo bairro (`pedeBairro`): a mensagem diz as duas saídas. */
+  pedeBairro?: boolean;
   temBairros: boolean;
   /** Loja fechada e este pedido não pode ser agendado: nada sai. */
   fechadaSemAgenda: boolean;
@@ -86,6 +94,36 @@ export function foraDaAreaDoRaio(raios: unknown, km: number | null | undefined):
   return km > ateKm ? { km, ateKm } : null;
 }
 
+/** A busca da rua no mapa do navegador: a rua, o número e a cidade da loja (C8: a mesma chave diz se ESTA rua já foi procurada). */
+export function consultaDaRua(rua: unknown, numero: unknown, cidade: unknown): string {
+  const r = String(rua ?? '').trim();
+  if (!r) return '';
+  return [r, String(numero ?? '').trim(), String(cidade ?? '').trim(), 'Brasil'].filter(Boolean).join(', ');
+}
+
+/** A chave da conferência pelo bairro: a resposta só vale para a rua, o número e o bairro que a pediram (V64). */
+export function chaveDoBairro(rua: unknown, numero: unknown, bairro: unknown): string {
+  return [rua, numero, bairro].map((v) => String(v ?? '').trim().replace(/\s+/g, ' ').toLowerCase()).join('|');
+}
+
+/**
+ * C8 (22/12/2026): o checkout oferece o BAIRRO quando a rua procurada no mapa do navegador não foi achada, ou quando o ponto
+ * achado pela rua (procurada sem o bairro — pode ser a rua de mesmo nome noutro lugar) caiu fora da área. O ponto do GPS e o
+ * do endereço salvo nunca abrem a saída: são da casa.
+ */
+export function pedeBairro(p: {
+  entrega: boolean;
+  precisaPonto: boolean;
+  temPonto: boolean;
+  pontoPelaRua: boolean;
+  foraPeloPonto: boolean;
+  ruaProcurada: boolean;
+}): boolean {
+  if (!p.entrega || !p.precisaPonto) return false;
+  if (!p.temPonto) return p.ruaProcurada;
+  return p.pontoPelaRua && p.foraPeloPonto;
+}
+
 function faltaDados(s: EstadoFalta): Falta {
   if (s.mesaDireta) return null;
   if (!String(s.chk.nome ?? '').trim()) return { campo: 'nome', mensagem: 'Informe seu nome' };
@@ -104,7 +142,17 @@ function faltaEntrega(s: EstadoFalta): Falta {
         return { campo: 'bairroId', mensagem: s.temBairros ? 'Escolha o bairro' : 'Esta loja ainda não tem área de entrega' };
       }
       if (!String(c.rua ?? '').trim()) return { campo: 'rua', mensagem: 'Informe a rua' };
-      if (s.areaRaio && !(c.lat && c.lng)) return { campo: 'localizacao', mensagem: 'Use sua localização para calcular o frete' };
+      if (s.areaRaio && !(c.lat && c.lng) && !s.entregaPeloBairro) {
+        if (s.pedeBairro)
+          return {
+            campo: String(c.bairroDito ?? '').trim() ? 'localizacao' : 'bairroDito',
+            mensagem: 'Use sua localização ou informe o bairro',
+          };
+        return { campo: 'localizacao', mensagem: 'Use sua localização para calcular o frete' };
+      }
+      // O ponto achado pela rua (procurada sem o bairro) caiu fora: pode ser a rua de mesmo nome noutro lugar (C8).
+      if (s.areaRaio && s.foraDaArea && s.pedeBairro && !String(c.bairroDito ?? '').trim())
+        return { campo: 'bairroDito', mensagem: 'Esse endereço apareceu fora da nossa área: se não for aí, informe o bairro ou use sua localização' };
       if (s.areaRaio && s.foraDaArea) {
         if ('mapa' in s.foraDaArea) return { campo: 'localizacao', mensagem: 'Não entregamos nesse endereço: ele fica fora da nossa área de entrega' };
         return {
@@ -116,6 +164,9 @@ function faltaEntrega(s: EstadoFalta): Falta {
         const reais = s.minimoDaArea.minimo.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
         return { campo: 'localizacao', mensagem: `Para este endereço, o pedido mínimo é ${reais} em itens` };
       }
+      // A rua fora do mapa, entregue pelo bairro: sem o ponto da casa, o entregador precisa da referência (a regra do servidor).
+      if (s.entregaPeloBairro?.peloBairro && !String(c.referencia ?? '').trim())
+        return { campo: 'referencia', mensagem: 'Informe um ponto de referência para o entregador achar a casa' };
     }
   }
   if (s.precisaAgendar && !c.agendamento) {

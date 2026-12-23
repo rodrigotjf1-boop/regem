@@ -203,6 +203,7 @@ export const ROTAS_ABERTAS: readonly GrupoDeRotasAbertas[] = [
       'POST /api/v1/publico/cardapio/{token}/cliente/privacidade',
       'POST /api/v1/publico/cardapio/{token}/cliente/promocoes',
       'POST /api/v1/publico/cardapio/{token}/cupom',
+      'POST /api/v1/publico/cardapio/{token}/entrega',
       'POST /api/v1/publico/cardapio/{token}/evento',
       'POST /api/v1/publico/cardapio/{token}/fidelidade/resgatar',
       'POST /api/v1/publico/cardapio/{token}/interacoes',

@@ -844,6 +844,48 @@ descrever('pedido pelo WhatsApp (Postgres)', () => {
     expect((await q(`select feriado_chave from horario_especial where tenant_id = $1 and data = $2`, [l.t, d8]))[0].feriado_chave).toBe(d8chave);
   });
 
+  // D3 da noite de 22/12/2026 (a recomendada do levantamento): o cliente que já tinha itens quando a loja fechou termina o
+  // pedido até 10 min depois — o tipo, o resumo e o registro pela MESMA regra; quem começou depois do fechamento, não; o
+  // cardápio online (sem como provar quando o pedido começou) segue recusando.
+  it('D3: o pedido que começou antes do fechamento termina até 10 min depois; o que começou depois, não', async () => {
+    const l = await loja();
+    const c = await l.ctx();
+    // A loja fechou há 5 min — o mesmo horário todos os dias, para não depender do dia da semana nem da meia-noite.
+    const agora = Date.now();
+    const fecha = emSaoPaulo(new Date(agora - 5 * 60_000)).hora;
+    const abre = emSaoPaulo(new Date(agora - 3 * 3600_000)).hora;
+    const semana = JSON.stringify([0, 1, 2, 3, 4, 5, 6].map((dia) => ({ dia, abre, fecha, ativo: true })));
+    await q(`update cardapio_config set horarios = $2::jsonb, horarios_retirada = $2::jsonb where tenant_id = $1`, [l.t, semana]);
+    expect(((await cardapio.menu(l.token)) as any).abertoPorTipo.retirada).toBe(false);
+
+    // Começou DEPOIS do fechamento (o item acabou de entrar, com o carimbo de agora): fechou, fechou.
+    await robo.mexerNosItens(c, { acao: 'adicionar', produto: 'Coca lata', quantidade: 1 });
+    const [car] = await q(`select itens from robo_carrinho where tenant_id = $1 and status = 'aberto'`, [l.t]);
+    expect(Date.parse(car.itens[0].em)).toBeGreaterThan(agora - 60_000);
+    expect((await robo.definirEntrega(c, { tipo: 'retirada' })) as any).toMatchObject({ ok: false, motivo: 'fechado' });
+
+    // O item entrou há 8 min (antes de fechar): termina — o tipo com o aviso, o resumo sem a trava e o registro.
+    await q(`update robo_carrinho set itens = jsonb_set(itens, '{0,em}', to_jsonb($2::text)) where tenant_id = $1 and status = 'aberto'`, [
+      l.t,
+      new Date(agora - 8 * 60_000).toISOString(),
+    ]);
+    const r: any = await robo.definirEntrega(c, { tipo: 'retirada' });
+    expect(r).toMatchObject({ ok: true, aviso: expect.stringContaining(`A loja fechou às ${fecha}, mas este pedido começou antes`) });
+    await robo.definirNome(c, { nome: 'Ana Maria' });
+    // O troco dito pelo cliente (o "sem troco" que a IA marca sozinha não vale — o teste de ponta a ponta).
+    const pago: any = await robo.definirPagamento(c, { forma: 'Dinheiro', troco: 'não preciso' });
+    expect(pago.pedido).toMatchObject({ falta: [], podeRegistrar: true });
+    expect(await l.responder('Pode registrar')).toBe(true); // o resumo foi para conferir: não ficou travado
+    expect((await robo.registrar(c, {})) as any).toMatchObject({ ok: true });
+    const [ped] = await q(`select tipo, canal from pedido_externo where tenant_id = $1`, [l.t]);
+    expect(ped).toEqual({ tipo: 'retirada', canal: 'cardapio' });
+
+    // O cardápio online, na mesma hora: a regra de sempre (não manda quando os itens entraram).
+    await expect(
+      cardapio.receberPedido(l.token, { tipo: 'retirada', cliente: 'Cliente', telefone: '21987650000', formaPagamento: 'entrega', itens: [{ produtoId: car.itens[0].produtoId, quantidade: 1 }] } as any),
+    ).rejects.toThrow(/fechada no momento/);
+  });
+
   // ERR-629 (teste do dono, 27/11): o atendente seguiu com o horário e as formas de pagamento que tinha na memória. As
   // instruções passam a trazer a situação de AGORA, lida do menu — até que horas cada tipo recebe, pelo conjunto do tipo.
   it('a situação de agora: até que horas a entrega e a retirada recebem (cada uma pelo seu horário) e o Pix nas formas', async () => {

@@ -24,7 +24,7 @@ for (const [nome, caminho] of arquivos) {
     .replace("'@/lib/br'", "'./br.mjs'");
   writeFileSync(join(tmp, `${nome}.mjs`), js);
 }
-const { etapasAtivas, falta, faltaNoPedido, rotuloAvancar, tituloEtapa, foraDaAreaDoRaio } = await import(pathToFileURL(join(tmp, 'etapas.mjs')).href);
+const { etapasAtivas, falta, faltaNoPedido, rotuloAvancar, tituloEtapa, foraDaAreaDoRaio, consultaDaRua, chaveDoBairro, pedeBairro } = await import(pathToFileURL(join(tmp, 'etapas.mjs')).href);
 const { templateDe, ehTemplate, dadosNaEntrega } = await import(pathToFileURL(join(tmp, 'tipos-template.mjs')).href);
 
 let n = 0;
@@ -198,6 +198,45 @@ try {
     assert.equal(tituloEtapa('entrega', { template: 'fluxo', isServico: false, tipo: 'entrega' }), 'Entrega e contato');
     assert.equal(tituloEtapa('entrega', { template: 'balcao', isServico: false, tipo: 'retirada' }), 'Retirada');
     assert.equal(tituloEtapa('entrega', { template: 'fluxo', isServico: true, tipo: 'retirada' }), 'Atendimento');
+  });
+
+  // C8 (22/12/2026): a rua que o mapa do navegador não acha abre a saída pelo BAIRRO, conferida no servidor.
+  caso('C8: a busca da rua e a chave da conferência pelo bairro', () => {
+    assert.equal(consultaDaRua('', '10', 'Rio'), '');
+    assert.equal(consultaDaRua('  Rua das Flores ', ' 10 ', 'Rio de Janeiro'), 'Rua das Flores, 10, Rio de Janeiro, Brasil');
+    assert.equal(consultaDaRua('Rua das Flores', '', ''), 'Rua das Flores, Brasil');
+    assert.equal(chaveDoBairro(' Rua  A ', '10', 'Centro '), chaveDoBairro('rua a', '10', 'centro'));
+    assert.notEqual(chaveDoBairro('Rua A', '10', 'Centro'), chaveDoBairro('Rua A', '12', 'Centro'));
+  });
+
+  caso('C8: a saída pelo bairro só com a rua procurada e não achada, ou achada fora sem o bairro', () => {
+    const base = { entrega: true, precisaPonto: true, temPonto: false, pontoPelaRua: false, foraPeloPonto: false, ruaProcurada: true };
+    assert.equal(pedeBairro(base), true); // procurou e não achou
+    assert.equal(pedeBairro({ ...base, ruaProcurada: false }), false); // ainda procurando
+    assert.equal(pedeBairro({ ...base, temPonto: true, pontoPelaRua: true, foraPeloPonto: true }), true); // achou fora, sem o bairro
+    assert.equal(pedeBairro({ ...base, temPonto: true, pontoPelaRua: true, foraPeloPonto: false }), false); // achou dentro
+    assert.equal(pedeBairro({ ...base, temPonto: true, pontoPelaRua: false, foraPeloPonto: true }), false); // o GPS é da casa
+    assert.equal(pedeBairro({ ...base, entrega: false }), false);
+    assert.equal(pedeBairro({ ...base, precisaPonto: false }), false); // modo bairro: a lista
+  });
+
+  caso('C8: a entrega pelo bairro vale como a localização e pede o ponto de referência', () => {
+    const semPonto = { bairroId: '', lat: '', lng: '', referencia: '' };
+    // Sem a conferência: as duas saídas, e o foco no bairro enquanto ele está vazio.
+    const f1 = falta('entrega', est({ areaRaio: true, pedeBairro: true }, semPonto));
+    assert.equal(f1.campo, 'bairroDito');
+    assert.match(f1.mensagem, /localização ou informe o bairro/);
+    assert.equal(falta('entrega', est({ areaRaio: true, pedeBairro: true }, { ...semPonto, bairroDito: 'Centro' })).campo, 'localizacao');
+    // Conferida pelo bairro (a rua fora do mapa): a referência é obrigatória.
+    const f2 = falta('entrega', est({ areaRaio: true, entregaPeloBairro: { peloBairro: true } }, { ...semPonto, bairroDito: 'Centro' }));
+    assert.equal(f2.campo, 'referencia');
+    assert.equal(falta('entrega', est({ areaRaio: true, entregaPeloBairro: { peloBairro: true } }, { ...semPonto, referencia: 'Portão azul' })), null);
+    // O servidor achou o endereço com o bairro (não "pelo bairro"): sem a referência obrigatória.
+    assert.equal(falta('entrega', est({ areaRaio: true, entregaPeloBairro: { peloBairro: false } }, semPonto)), null);
+    // O ponto achado pela rua caiu fora: pede o bairro antes de dizer "não entregamos".
+    const f3 = falta('entrega', est({ areaRaio: true, pedeBairro: true, foraDaArea: { mapa: true } }, { bairroId: '' }));
+    assert.equal(f3.campo, 'bairroDito');
+    assert.match(falta('entrega', est({ areaRaio: true, pedeBairro: true, foraDaArea: { mapa: true } }, { bairroId: '', bairroDito: 'Centro' })).mensagem, /fora da nossa área/);
   });
 
   console.log(`\n${n} grupos de casos: tudo certo.`);

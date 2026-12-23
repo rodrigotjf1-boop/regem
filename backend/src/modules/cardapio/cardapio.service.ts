@@ -14,6 +14,7 @@ import { metaDoFunil } from '../perfil-cliente/interacoes-do-cardapio';
 import { segredoDoRoboOk } from '../../common/segredo-robo';
 import { comNomeDoEntregadorParaOCliente } from '../../common/entregador-para-o-cliente';
 import { areaDaLinha, areaDoPonto, bairroDaLista, coberturaDoBairro, conferirAreas, marcaDoBairro, pontoNoContorno, recusaDaArea, type AreaDesenhada } from './area-de-entrega';
+import { entregaConferidaParaOCliente } from './entrega-pelo-bairro';
 import {
   ajusteRepetidoDaLinha,
   clientePeloTelefone,
@@ -185,7 +186,16 @@ import { atrasoDaCozinha, tempoAgoraDoTipo, type AmostraDaCozinha, type TempoAgo
 import { gravarOrigemPedido, medicaoDeAnuncios } from './origem-pedido';
 import { escolhaNoCheckout, promocoesDaLoja } from './promocoes-cardapio';
 import { TIPOS_EVENTO_FUNIL, ehTemplateCardapio, templateDoCardapio } from './menu-themes';
-import { aberturaDeAgora, especiaisDoTipo, minutosAteFechar, proximaAberturaDaData, type DiaEspecialDoHorario } from '../../common/horario-da-data';
+import {
+  aberturaDeAgora,
+  especiaisDoTipo,
+  fechouHaPouco,
+  minutosAteFechar,
+  proximaAberturaDaData,
+  terminaDepoisDoFechamento,
+  TOLERANCIA_DO_FECHAMENTO_MIN,
+  type DiaEspecialDoHorario,
+} from '../../common/horario-da-data';
 import { sinal, type Sinal } from '../../common/triagem';
 import { faixaDoCardapio, lerDiasEspeciais, situacaoDosDiasEspeciais } from './dias-especiais';
 import { ehEventoCardapio, eventoEmPrevia, eventoNoAr, lerEventos } from './eventos-cardapio';
@@ -2301,6 +2311,29 @@ export class CardapioService {
   /** A loja está aberta agora? A MESMA regra do cardápio online (o interruptor da loja e os horários). */
   lojaAbertaAgora(cfg: any): boolean {
     return this.estaAberta(cfg);
+  }
+
+  /**
+   * O pedido que começou antes do fechamento (D3 da noite de 22/12/2026): com a loja fechada há pouco PELO HORÁRIO e algum
+   * item que entrou no pedido antes dela fechar (`itensEm`), o instante em que fechou; senão null. Fechada à mão
+   * (`aberto = false`) não tem tolerância — nem a pausa, que o `receberPedido` e o atendente conferem à parte. A MESMA
+   * regra no atendente e no registro do pedido (V74): `terminaDepoisDoFechamento`.
+   */
+  private fechouParaOCarrinho(cfg: any, tipo: string | undefined, itensEm: readonly (Date | string | null | undefined)[] | null | undefined): Date | null {
+    if (!cfg || cfg.aberto === false || !Array.isArray(itensEm) || !itensEm.length) return null;
+    const fechou = fechouHaPouco(this.horariosDoTipo(cfg, tipo), this.especiaisDoTipo(cfg, tipo));
+    return terminaDepoisDoFechamento(fechou, itensEm) ? fechou : null;
+  }
+
+  /** Para o atendente: a loja fechou há pouco e o pedido dele começou antes? O fechamento e até quando dá para terminar. */
+  async terminaDepoisDoFechamento(
+    token: string,
+    tipo: string,
+    itensEm: readonly (Date | string | null | undefined)[],
+  ): Promise<{ fechouEm: Date; ate: Date } | null> {
+    if (!itensEm.length) return null;
+    const fechouEm = this.fechouParaOCarrinho(await this.resolver(token), tipo, itensEm);
+    return fechouEm ? { fechouEm, ate: new Date(fechouEm.getTime() + TOLERANCIA_DO_FECHAMENTO_MIN * 60_000) } : null;
   }
 
   /**
@@ -5826,6 +5859,21 @@ export class CardapioService {
   }
 
   /**
+   * O checkout do cardápio online confere a entrega pela rua e pelo BAIRRO quando o navegador não acha a rua no mapa (C8,
+   * 22/12/2026): a MESMA conta do pedido (`taxaDeEntrega`, sem o ponto) e a mesma regra do atendente. Só no modo mapa e no
+   * modo distância (no modo bairro, o cliente escolhe na lista). Só leitura — o pedido confere tudo de novo ao chegar.
+   */
+  async conferirEntregaPublica(token: string, dto: { rua: string; numero: string; bairro: string }) {
+    const cfg = await this.resolver(token);
+    if (cfg.areaModo !== 'mapa' && cfg.areaModo !== 'raio')
+      throw new BadRequestException({ statusCode: 400, code: 'ENTREGA_POR_BAIRRO', message: 'A entrega desta loja é pelo bairro: escolha o bairro na lista.' });
+    if (dto.rua.length < 2) throw new BadRequestException({ statusCode: 400, code: 'RUA_OBRIGATORIA', message: 'Informe a rua.' });
+    if (dto.bairro.length < 2) throw new BadRequestException({ statusCode: 400, code: 'BAIRRO_OBRIGATORIO', message: 'Informe o bairro.' });
+    const t = await this.taxaDeEntrega(cfg, { rua: dto.rua, numero: dto.numero || undefined, bairro: dto.bairro }, 0);
+    return entregaConferidaParaOCliente(cfg, t, dto.bairro);
+  }
+
+  /**
    * MODO MAPA, PELO BAIRRO (ERR-1873): o bairro INTEIRO dentro das áreas no ar → a área (e a taxa dela) — desde 22/12/2026
    * o centro numa área não basta (o bairro cortado pelas áreas, `coberturaDoBairro`); senão o bairro na lista de bairros da
    * loja → a taxa da lista; senão nada. Usado pelo `taxaDeEntrega` (a rua que o mapa não conhece) e pela
@@ -6110,7 +6158,10 @@ export class CardapioService {
     // pública nunca passa este parâmetro (mig 357: o cupom pessoal e o "só aniversariantes" dependem disto).
     // `avisoNoResumo`: o robô manda o resumo do registro com a situação e o código de entrega — o aceite na hora não manda
     // o "em produção" nem o código pelo WhatsApp (um aviso só no aceite, regra do dono de 05/12/2026; `OpcoesDoAceite`).
-    interno: { telefoneVerificado?: boolean; avisoNoResumo?: boolean } = {},
+    // `itensEm` (D3 da noite de 22/12/2026): quando cada item entrou no carrinho do atendente — o pedido que começou
+    // antes do fechamento termina até 10 min depois (`fechouParaOCarrinho`). O cardápio online não manda: lá não há como
+    // provar desde quando o cliente monta o pedido, e a regra de sempre vale.
+    interno: { telefoneVerificado?: boolean; avisoNoResumo?: boolean; itensEm?: string[] } = {},
   ) {
     const cfg = await this.resolver(token);
     // Idempotência: se este client_ref já virou pedido, devolve o mesmo (200) —
@@ -6179,7 +6230,9 @@ export class CardapioService {
       dto.agendamento = conf.instante.toISOString();
     }
     // Loja fechada (para o TIPO do pedido): bloqueia (pedidos agendados passam).
-    if (!dto.agendamento && !this.estaAberta(cfg, dto.tipo))
+    // O pedido do atendente que começou antes do fechamento termina até 10 min depois (D3): a MESMA regra que o atendente
+    // usou para seguir (V74), conferida de novo aqui.
+    if (!dto.agendamento && !this.estaAberta(cfg, dto.tipo) && !this.fechouParaOCarrinho(cfg, dto.tipo, interno.itensEm))
       throw new BadRequestException('A loja está fechada no momento. Volte no horário de funcionamento.');
     // O cardápio digital pausado no painel (mig 392): o site, o QR da mesa e o atendente (que pede por aqui) — com o
     // motivo e a volta. O pedido agendado passa, como na loja fechada pelo horário.

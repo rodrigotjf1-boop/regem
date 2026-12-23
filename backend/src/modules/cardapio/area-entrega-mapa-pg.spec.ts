@@ -225,6 +225,20 @@ descrever('área de entrega desenhada no mapa (Postgres)', () => {
       ]);
       // a rua foi buscada com o bairro do CLIENTE (nunca o da loja), e depois sem ele
       expect(buscas.slice(0, 3)).toEqual(['Rua Sem Mapa, 10, Jardim Um', 'Rua Sem Mapa, 10', 'Jardim Um']);
+      // C8 (22/12): o checkout do cardápio confere ANTES pela mesma conta — a mesma resposta do pedido, sem o ponto achado.
+      const conferir = (bairro: string) => cardapio.conferirEntregaPublica(l.token, { rua: 'Rua Sem Mapa', numero: '10', bairro });
+      const peloBairroDaArea = await conferir('Jardim Um');
+      expect(peloBairroDaArea).toMatchObject({ situacao: 'ok', taxa: 7, nome: 'Jardim Um', peloBairro: true, pedidoMinimo: 30, freteGratisAcima: 50 });
+      expect(peloBairroDaArea.mensagem).toMatch(/ponto de referência/);
+      for (const k of ['ponto', 'lat', 'lng', 'area']) expect(peloBairroDaArea).not.toHaveProperty(k);
+      expect(await conferir('jardim dois')).toMatchObject({ situacao: 'ok', taxa: 8.5, nome: 'Jardim Dois', peloBairro: true, pedidoMinimo: null });
+      expect(await conferir('Bairro Longe')).toMatchObject({ situacao: 'sem_localizacao', taxa: 0, peloBairro: false });
+      await expect(conferir(' ')).rejects.toMatchObject({ response: expect.objectContaining({ code: 'BAIRRO_OBRIGATORIO' }) });
+      // A loja com a entrega pela lista de bairros: o checkout mostra a lista, não pede a conferência.
+      const porBairro = await loja();
+      await expect(cardapio.conferirEntregaPublica(porBairro.token, { rua: 'Rua A', numero: '1', bairro: 'Centro' })).rejects.toMatchObject({
+        response: expect.objectContaining({ code: 'ENTREGA_POR_BAIRRO' }),
+      });
     } finally {
       (global as any).fetch = fetchAntes;
       relogioDaBusca.esperar = esperarAntes;
@@ -323,6 +337,17 @@ descrever('área de entrega desenhada no mapa (Postgres)', () => {
       await expect(pedir('Rua Longe', '9', 'Jardim Cinco')).rejects.toMatchObject({ response: expect.objectContaining({ code: 'ENDERECO_NAO_ENCONTRADO' }) });
       await pedir('Rua Dentro', '8', 'Jardim Cinco'); // dentro do bairro e da área: vale o ponto
       expect((await pedidos(l)).map((p) => [p.taxa, p.endereco_bairro])).toEqual([[7, 'Olaria']]);
+      // C8: a conferência do checkout diz o mesmo — o bairro cortado pede a localização, com a frase do atendente.
+      const cortado = await cardapio.conferirEntregaPublica(l.token, { rua: 'Rua Sem Mapa', numero: '10', bairro: 'Jardim Cinco' });
+      expect(cortado).toMatchObject({ situacao: 'sem_localizacao', peloBairro: false });
+      expect(cortado.mensagem).toMatch(/só uma parte do bairro "Jardim Cinco"/);
+      expect(cortado.mensagem).toMatch(/Usar minha localização/);
+      expect(await cardapio.conferirEntregaPublica(l.token, { rua: 'Rua Dentro', numero: '8', bairro: 'Jardim Cinco' })).toMatchObject({
+        situacao: 'ok',
+        taxa: 7,
+        nome: 'Olaria',
+        peloBairro: false,
+      });
     } finally {
       (global as any).fetch = fetchAntes;
       relogioDaBusca.esperar = esperarAntes;

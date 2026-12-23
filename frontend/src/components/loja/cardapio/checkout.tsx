@@ -636,7 +636,10 @@ function Endereco({ c }: { c: Cardapio }) {
   const [apelido, setApelido] = useState('');
   const [querSalvar, setQuerSalvar] = useState(false);
   const salvos: any[] = c.enderecosSalvos ?? [];
-  const localOk = c.areaRaio ? !!(c.chk.lat && c.chk.lng) : !!c.chk.bairroId;
+  // A entrega pelo bairro conferida no servidor (C8) vale como a localização.
+  const localOk = c.areaRaio ? !!(c.chk.lat && c.chk.lng) || !!c.entregaPeloBairro : !!c.chk.bairroId;
+  // A rua fora do mapa, entregue pelo bairro: o ponto de referência deixa de ser opcional (a regra do servidor).
+  const referenciaObrigatoria = !!c.entregaPeloBairro?.peloBairro;
   const completo = !!String(c.chk.rua ?? '').trim() && localOk;
   // Regem Fluxo: endereço já conhecido aparece resumido, com "Trocar".
   const resumido = c.template === 'fluxo' && completo && !editar && c.temCliente;
@@ -647,7 +650,7 @@ function Endereco({ c }: { c: Cardapio }) {
     setGeo('Obtendo localização…');
     try {
       const p = await localizacaoAtual();
-      set({ lat: p.lat, lng: p.lng });
+      set({ lat: p.lat, lng: p.lng, pontoPelaRua: false }); // o ponto do GPS é da casa (C8)
       setGeo('Localização definida: frete calculado pela distância.');
     } catch (e) {
       setGeo(e instanceof Error ? e.message : 'Não foi possível obter a localização.');
@@ -689,7 +692,7 @@ function Endereco({ c }: { c: Cardapio }) {
           <Ic n="pin" />
           <div>
             <b>{[c.chk.rua, c.chk.numero].filter(Boolean).join(', ')}</b>
-            <small>{[c.bairroSel?.nome, c.chk.referencia].filter(Boolean).join(' · ')}</small>
+            <small>{[c.bairroSel?.nome ?? c.entregaPeloBairro?.nome, c.chk.referencia].filter(Boolean).join(' · ')}</small>
           </div>
           <button type="button" className="lk" onClick={() => setEditar(true)}>
             Trocar
@@ -755,11 +758,15 @@ function Endereco({ c }: { c: Cardapio }) {
         />
       </div>
       <div className="c-2">
-        <div className="c-f">
-          <label htmlFor="lp-ref">
-            Complemento <em>(opcional)</em>
-          </label>
-          <input id="lp-ref" className="c-in" value={c.chk.referencia ?? ''} onChange={(e) => set({ referencia: e.target.value })} placeholder="Apto, bloco, referência" />
+        <div className="c-f" data-campo="referencia">
+          <label htmlFor="lp-ref">{referenciaObrigatoria ? 'Ponto de referência' : <>Complemento <em>(opcional)</em></>}</label>
+          <input
+            id="lp-ref"
+            className="c-in"
+            value={c.chk.referencia ?? ''}
+            onChange={(e) => set({ referencia: e.target.value })}
+            placeholder={referenciaObrigatoria ? 'Perto de quê? Cor do portão, comércio ao lado' : 'Apto, bloco, referência'}
+          />
         </div>
         <div className="c-f">
           <label htmlFor="lp-num">Número</label>
@@ -784,6 +791,7 @@ function Endereco({ c }: { c: Cardapio }) {
           <Ic n="search" s={16} /> Buscar a rua pelo CEP
         </button>
       )}
+      {c.pedeBairro && <BairroDaEntrega c={c} />}
       <NotaFrete c={c} />
       {c.temCliente && completo && !jaSalvo && (
         querSalvar ? (
@@ -810,21 +818,64 @@ function Endereco({ c }: { c: Cardapio }) {
 
 /** O tempo da entrega em texto: o da ÁREA do endereço no modo mapa (mig 425); senão o da loja (`tempo`, em minutos). */
 function tempoTexto(c: Cardapio, tempo: number | null | undefined): string | null {
-  if (c.chk.tipo === 'entrega' && c.areaDaEntrega) {
-    const t = tempoDaArea(c.areaDaEntrega);
+  const area = c.entregaPeloBairro ?? c.areaDaEntrega; // a área do bairro (C8) ou a do ponto
+  if (c.chk.tipo === 'entrega' && area) {
+    const t = tempoDaArea(area);
     if (t) return t;
   }
   return tempo != null ? `~${tempo} min` : null;
 }
 
+/**
+ * A rua que o mapa não achou (C8, 22/12/2026 — a primeira noite do Mister Burguer só no Regem): o cliente diz o BAIRRO e o
+ * servidor confere a entrega pela mesma conta do pedido e pela regra do atendente. A outra saída é "Usar minha localização",
+ * no alto do bloco.
+ */
+function BairroDaEntrega({ c }: { c: Cardapio }) {
+  const conf = c.conferenciaDoBairro;
+  const situacao = conf?.r?.situacao as 'ok' | 'fora' | 'sem_localizacao' | undefined;
+  const texto = c.conferindoBairro
+    ? 'Conferindo o bairro…'
+    : conf?.erro
+      ? conf.erro
+      : conf?.r?.mensagem
+        ? String(conf.r.mensagem)
+        : '';
+  return (
+    <div className="c-f" data-campo="bairroDito">
+      <p className="c-msg" role="status">
+        {c.chk.pontoPelaRua
+          ? 'Esse endereço apareceu fora da nossa área. Se não for aí, diga o bairro ou toque em "Usar minha localização".'
+          : 'Não achamos a sua rua no mapa. Diga o bairro ou toque em "Usar minha localização".'}
+      </p>
+      <label htmlFor="lp-bairro-dito">Bairro</label>
+      <input
+        id="lp-bairro-dito"
+        className="c-in"
+        value={c.chk.bairroDito ?? ''}
+        onChange={(e) => c.setChk((s: any) => ({ ...s, bairroDito: e.target.value }))}
+        autoComplete="address-level3"
+        maxLength={80}
+      />
+      {texto && (
+        <p className={`c-msg ${situacao === 'ok' && !c.conferindoBairro && !conf?.erro ? 'ok' : ''}`} role="status" aria-live="polite">
+          {texto}
+        </p>
+      )}
+    </div>
+  );
+}
+
 function NotaFrete({ c }: { c: Cardapio }) {
   if (c.taxaPendente) return null;
+  // Pelo bairro (C8): o nome da área ou do bairro que decidiu a taxa.
+  const peloBairro = c.entregaPeloBairro?.nome ? `em ${c.entregaPeloBairro.nome}` : null;
   const onde = c.areaMapa
-    ? 'no seu endereço'
+    ? peloBairro ?? 'no seu endereço'
     : c.areaRaio
       ? c.km != null
         ? `a ${c.km.toFixed(1).replace('.', ',')} km`
-        : ''
+        : peloBairro ?? ''
       : c.bairroSel
         ? `em ${c.bairroSel.nome}`
         : '';
