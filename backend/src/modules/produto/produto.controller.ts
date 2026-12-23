@@ -15,7 +15,7 @@ import { JwtAuthGuard } from '../../auth/jwt-auth.guard';
 import { RolesGuard } from '../../auth/roles.guard';
 import { Roles } from '../../auth/roles.decorator';
 import { PermissoesGuard } from '../../auth/permissoes.guard';
-import { RequirePerm } from '../../auth/require-perm.decorator';
+import { RequirePerm, RequirePermUmaDe } from '../../auth/require-perm.decorator';
 import { CurrentUser } from '../../auth/current-user.decorator';
 import { AuthUser } from '../../auth/auth-user';
 import { ProdutoService } from './produto.service';
@@ -26,6 +26,17 @@ import { UpdateProdutoDto } from './dto/update-produto.dto';
 import { CreateCategoriaDto } from './dto/create-categoria.dto';
 
 const GESTOR = ['presidente', 'gerente', 'supervisao'];
+
+// Quem VENDE lê o cardápio: o Balcão (`pdv`), a Mesa e o Garçom (`mesas`) e o Novo pedido do Delivery (`delivery`) montam
+// o pedido pelo mesmo seletor, com a lista, as categorias e o produto (variações e complementos). Antes só a `loja`
+// (o cadastro) abria essas leituras, e o operador de caixa de nível execução — com o "PDV · Balcão" ligado no perfil —
+// recebia 403 e o Balcão não abria (22/12/2026). A escrita continua com `@Roles(GESTOR)` e a `loja` da classe.
+const QUEM_VENDE_LE = ['loja', 'pdv', 'mesas', 'delivery'] as const;
+
+/** O custo do produto só vai a quem vê valores ou cuida do cadastro (o editor de Cadastros lê o custo manual daqui). */
+function veCustoDoProduto(user: AuthUser): boolean {
+  return user.categoria === 'presidente' || !!user.permissoes?.ver_financeiro || podeAcessar(user.permissoes, 'loja');
+}
 
 /** Mudar preço pede "Ver valores em R$" (o presidente sempre) — a regra da tela, no servidor. */
 function exigirVerValores(user: AuthUser) {
@@ -41,6 +52,7 @@ export class ProdutoController {
   constructor(private readonly service: ProdutoService) {}
 
   @Get('categorias')
+  @RequirePermUmaDe(...QUEM_VENDE_LE)
   listarCategorias(@CurrentUser() user: AuthUser) {
     return this.service.listarCategorias(user.tenantId);
   }
@@ -300,13 +312,15 @@ export class ProdutoController {
   }
 
   @Get()
+  @RequirePermUmaDe(...QUEM_VENDE_LE)
   listar(@CurrentUser() user: AuthUser, @UnidadeAtual() atual: string | null) {
     return this.service.listar(user.tenantId, !!user.permissoes?.ver_financeiro, atual);
   }
 
   @Get(':id')
+  @RequirePermUmaDe(...QUEM_VENDE_LE)
   getOne(@CurrentUser() user: AuthUser, @Param('id') id: string) {
-    return this.service.getOne(user.tenantId, id);
+    return this.service.getOne(user.tenantId, id, { comCusto: veCustoDoProduto(user) });
   }
 
   @Post()

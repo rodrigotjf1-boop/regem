@@ -73,6 +73,9 @@ export default function RetiradaPage() {
   const [caixa, setCaixa] = useState<any>(null);
   const [formas, setFormas] = useState<any[]>([]);
   const [carregando, setCarregando] = useState(true);
+  // A leitura da lista recusada ou sem resposta (V37): a tela diz o motivo em vez de "Nenhum pedido" — antes o perfil sem
+  // "Delivery" via a lista sempre vazia, calada (ERR-1884). A leitura seguinte que der certo limpa.
+  const [semLeitura, setSemLeitura] = useState<string | null>(null);
   const [cobrar, setCobrar] = useState<any>(null); // pedido a-pagar em cobrança
   const [cancelar, setCancelar] = useState<any>(null); // pedido em cancelamento
   const [detalhe, setDetalhe] = useState<any>(null); // pedido aberto no painel de detalhe
@@ -121,8 +124,10 @@ export default function RetiradaPage() {
       setAgora(Date.now());
       setCaixa(c);
       setFormas(Array.isArray(f) ? f : []);
-    } catch {
-      /* silencioso — poll tenta de novo */
+      setSemLeitura(null);
+    } catch (e: any) {
+      // A leitura periódica tenta de novo; até lá, a tela diz que não leu (a lista que já estava fica, marcada).
+      setSemLeitura(e?.message || 'Não foi possível ler os pedidos de retirada.');
     } finally {
       setCarregando(false);
     }
@@ -266,8 +271,22 @@ export default function RetiradaPage() {
         onEntregar={entregar}
       />
 
+      {semLeitura && pedidos.length > 0 && (
+        <p role="alert" className="mb-3 rounded-md border border-warn/40 bg-warn/10 px-3 py-2 text-sm">
+          Não consegui ler os pedidos agora: {semLeitura} A lista abaixo é a da última leitura.
+        </p>
+      )}
+
       {carregando ? (
         <p className="text-sm text-muted-foreground">Carregando…</p>
+      ) : semLeitura && pedidos.length === 0 ? (
+        <Card role="alert" className="p-8 text-center">
+          <p className="text-lg font-semibold">Não consegui ler os pedidos de retirada.</p>
+          <p className="mt-1 text-sm text-muted-foreground">{semLeitura}</p>
+          <Button className="mt-4" variant="outline" onClick={() => void reload()}>
+            Tentar de novo
+          </Button>
+        </Card>
       ) : abertos === 0 && pedidos.length === 0 ? (
         <Card className="p-8 text-center text-muted-foreground">
           <p className="text-lg">Nenhum pedido de retirada ou encomenda por enquanto.</p>

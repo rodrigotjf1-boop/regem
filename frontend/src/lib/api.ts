@@ -341,7 +341,7 @@ export function podePerm(modulo: string, acao?: string): boolean {
 const ROTAS_MENU: { href: string; perm: string }[] = [
   { href: '/painel', perm: 'dashboard' },
   { href: '/pdv', perm: 'pdv' },
-  { href: '/pdv/retirada', perm: 'pedidos' },
+  { href: '/pdv/retirada', perm: 'delivery' }, // a do menu e a das rotas do servidor (ERR-1884)
   { href: '/mesas', perm: 'mesas' },
   { href: '/cupons', perm: 'cupons' },
   { href: '/delivery', perm: 'delivery' },

@@ -108,6 +108,19 @@ descrever('complemento por canal (Postgres real)', () => {
   const opcoesDeVenda = async (t: string, p: string) =>
     ((await produtos.getOne(t, p)) as any).complementos.flatMap((g: any) => g.opcoes.map((o: any) => o.nome));
 
+  it('22/12 — a leitura de um produto para quem só vende (Balcão sem "Ver valores em R$"): sem o custo, o resto igual', async () => {
+    const l = await loja();
+    await q(`update produto set preco_custo = 12.34 where id = $1`, [l.p]);
+    const cheio: any = await produtos.getOne(l.t, l.p);
+    expect(Number(cheio.precoCusto)).toBe(12.34); // o padrão segue como antes (o editor de Cadastros)
+    const deQuemVende: any = await produtos.getOne(l.t, l.p, { comCusto: false });
+    expect(deQuemVende.precoCusto).toBeNull();
+    const { precoCusto: _a, ...restoCheio } = cheio;
+    const { precoCusto: _b, ...restoDeQuemVende } = deQuemVende;
+    expect(restoDeQuemVende).toEqual(restoCheio); // o preço, as variações e os complementos para vender são os mesmos
+    expect(deQuemVende.complementos.flatMap((g: any) => g.opcoes.map((o: any) => o.nome))).toEqual(['Bacon extra']);
+  });
+
   it('a leitura da aba: o grupo, a opção (preço no grupo, código, pausas, preços dos apps) e os produtos que o usam', async () => {
     const l = await loja();
     const r: any = await produtos.gestaoDosComplementos(l.t);

@@ -1882,7 +1882,10 @@ export class ProdutoService {
     return { codigo, canal, pausado: pausar, canaisPausados };
   }
 
-  async getOne(tenantId: string, id: string) {
+  // `comCusto: false` (quem só vende — Balcão, Mesa, Delivery — sem "Ver valores em R$"): o custo manual não sai. Os outros
+  // campos são os mesmos. Padrão `true`: os chamadores internos e o editor do cadastro seguem como antes.
+  async getOne(tenantId: string, id: string, opcoes: { comCusto?: boolean } = {}) {
+    const comCusto = opcoes.comCusto !== false;
     const [p] = await this.db
       .select()
       .from(produto)
@@ -1904,7 +1907,7 @@ export class ProdutoService {
       .where(eq(produtoFaixaPreco.produtoId, id))
       .orderBy(produtoFaixaPreco.ordem);
     const sugestoes = await this.sugestoesDe(tenantId, id);
-    return { ...p, variacoes, combo, complementos, faixas, sugestoes };
+    return { ...p, ...(comCusto ? {} : { precoCusto: null }), variacoes, combo, complementos, faixas, sugestoes };
   }
 
   // Duplica um produto: clona o registro + variações, combo, links de complemento,

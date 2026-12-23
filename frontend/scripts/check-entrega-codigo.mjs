@@ -8,7 +8,9 @@
 //   3) o painel do Delivery: o Finalizar do pedido em rota que pede o código abre o diálogo do código; sem o código, o
 //      presidente finaliza direto e os outros só com a senha de um gerente (`entregue-sem-codigo`) — nunca mais o
 //      "Finalizar sem código" que concluía direto; a senha é o campo que o PC da loja não guarda; o 403 do servidor
-//      (`CODIGO_DE_ENTREGA`) abre o diálogo; o "finalizar todos" não leva o pedido com código de quem não é presidente.
+//      (`CODIGO_DE_ENTREGA`) abre o diálogo; o "finalizar todos" não leva o pedido com código de quem não é presidente;
+//   4) o "Finalizar" com pedidos MARCADOS (`src/lib/finalizar-marcados.ts`, ERR-1886): o pedido com código de quem não é o
+//      presidente sai do lote E abre o diálogo do código (o primeiro; os outros continuam marcados) — antes só avisava.
 // Uso: npm run check:entrega-codigo
 import assert from 'node:assert/strict';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -106,11 +108,70 @@ assert.match(modal, /<label htmlFor=\{codigoId\}[^>]*>\s*Código do cliente/, 'd
 assert.doesNotMatch(painel, /Finalizar sem código<\/button>|finalizarDireto\(p\); \}\} className/, 'painel: o "Finalizar sem código" antigo (concluía direto) voltou');
 // A entrega confirmada segue no Finalizar (pago conclui; a receber abre a conferência).
 assert.match(painel, /onEntregue=\{\(p\) => \{\s*setCodigoEntrega\(null\);[\s\S]*?void finalizarDireto\(p\);/, 'painel: a entrega confirmada não segue no Finalizar');
-// O "finalizar todos" não leva o pedido com código de quem não é presidente.
-assert.match(
-  painel,
-  /const pedemCodigo = cat === 'presidente' \? \[\] : marcados\.filter\(\(p\) => p\.status === 'despachado' && pedeOCodigo\(p\)\)/,
-  'painel: o "finalizar todos" leva o pedido em rota com código',
+// ── 4) o "Finalizar" com pedidos MARCADOS (ERR-1886, 22/12/2026) ───────────────────────────────────────────────────
+// O gerente, no servidor da loja, com o pedido marcado na caixinha ("FINALIZAR (1)"): o lote só avisava "finalize um a um" e
+// nenhum diálogo abria. Agora o lote não leva o pedido com código de quem não é presidente E abre o diálogo dele.
+const tmp2 = mkdtempSync(join(tmpdir(), 'check-finalizar-marcados-'));
+writeFileSync(
+  join(tmp2, 'finalizar-marcados.mjs'),
+  ts.transpileModule(ler('lib', 'finalizar-marcados.ts'), {
+    compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2020 },
+  }).outputText,
 );
+const { planoDoFinalizar, avisoDosQuePedemCodigo, semOsMarcados } = await import(
+  pathToFileURL(join(tmp2, 'finalizar-marcados.mjs')).href
+);
+rmSync(tmp2, { recursive: true, force: true });
+
+const pede = (p) => !!p.codigo;
+const emRotaComCodigo = { id: 'a', status: 'despachado', pago: true, codigo: true, displayId: '#22' };
+const emRotaComCodigo2 = { id: 'b', status: 'despachado', pago: false, codigo: true, displayId: '#23' };
+const emRotaSemCodigoPago = { id: 'c', status: 'despachado', pago: true, codigo: false };
+const entregueAReceber = { id: 'd', status: 'entregue', pago: false, codigo: true };
+const emProducao = { id: 'e', status: 'confirmado', pago: true, codigo: true };
+const ids = (l) => l.map((p) => p.id);
+
+// O caso da foto: o gerente, um pedido marcado, em rota, que pede o código → o diálogo dele abre; nada no lote; nada a avisar.
+for (const nivel of ['gerente', 'supervisao', 'execucao', null]) {
+  const um = planoDoFinalizar([emRotaComCodigo], nivel, pede);
+  assert.equal(um.abrirCodigo?.id, 'a', `${nivel}: o pedido marcado que pede o código não abre o diálogo (ERR-1886)`);
+  assert.deepEqual(ids(um.noLote), [], `${nivel}: o pedido com código entrou no lote`);
+  assert.deepEqual(ids(um.pedemCodigo), ['a']);
+  assert.equal(avisoDosQuePedemCodigo(um), '', `${nivel}: um pedido só abre o diálogo sem aviso`);
+}
+// O presidente finaliza sem o código: tudo no lote, nenhum diálogo.
+const pres = planoDoFinalizar([emRotaComCodigo, emRotaSemCodigoPago], 'presidente', pede);
+assert.deepEqual(ids(pres.noLote), ['a', 'c']);
+assert.equal(pres.abrirCodigo, null);
+assert.deepEqual(ids(pres.pedemCodigo), []);
+// Dois que pedem o código: abre o primeiro; o aviso diz que o outro continua marcado.
+const dois = planoDoFinalizar([emRotaComCodigo, emRotaComCodigo2, emRotaSemCodigoPago], 'gerente', pede);
+assert.equal(dois.abrirCodigo?.id, 'a');
+assert.deepEqual(ids(dois.noLote), ['c']);
+assert.match(avisoDosQuePedemCodigo(dois), /^Abri o código do pedido #22\. Os outros 1 pedido\(s\) .* continuam marcados/);
+// O lote abre a conferência (um a receber) → o diálogo do código espera (dois diálogos juntos, não); o aviso diz o que fazer.
+const comConferencia = planoDoFinalizar([emRotaComCodigo, entregueAReceber], 'gerente', pede);
+assert.equal(comConferencia.abrirCodigo, null, 'o diálogo do código abriu junto com a conferência');
+assert.deepEqual(ids(comConferencia.noLote), ['d'], 'o entregue (o código já conferido) finaliza no lote');
+assert.match(avisoDosQuePedemCodigo(comConferencia), /^1 pedido\(s\) em rota pedem o código do cliente e continuam marcados/);
+// Fora de rota não finaliza.
+assert.deepEqual(ids(planoDoFinalizar([emProducao], 'gerente', pede).noLote), []);
+assert.equal(planoDoFinalizar([emProducao], 'gerente', pede).abrirCodigo, null);
+// A seleção perde só os pedidos que saíram; sem nenhum deles, o mesmo conjunto (o React não redesenha à toa).
+const sel = new Set(['a', 'b']);
+assert.deepEqual([...semOsMarcados(sel, ['a'])], ['b']);
+assert.equal(semOsMarcados(sel, ['z']), sel);
+
+// A tela usa a regra: o lote abre o diálogo do primeiro e deixa marcados os que pedem o código.
+const ini2 = painel.indexOf('async function finalizarEmMassa(');
+assert.ok(ini2 > 0, 'painel: falta o finalizarEmMassa');
+const lote = painel.slice(ini2, painel.indexOf('\n  }\n', ini2));
+assert.match(lote, /planoDoFinalizar\(marcados, cat, pedeOCodigo\)/, 'painel: o "Finalizar" em lote não usa a regra');
+assert.match(lote, /setMarcadosAnd\(new Set\(plano\.pedemCodigo\.map\(\(p\) => p\.id\)\)\)/, 'painel: os que pedem o código não continuam marcados');
+assert.match(lote, /setCodigoEntrega\(\{ pedido: plano\.abrirCodigo/, 'painel: o lote não abre o diálogo do código (ERR-1886)');
+assert.doesNotMatch(painel, /finalize um a um, com o código ou a senha de um gerente/, 'painel: o aviso que não abria nada voltou (ERR-1886)');
+// A entrega confirmada e a conferência tiram da seleção só o que saiu.
+assert.match(painel, /onEntregue=\{\(p\) => \{[\s\S]*?setMarcadosAnd\(\(s\) => semOsMarcados\(s, \[p\.id\]\)\)/, 'painel: a entrega confirmada não sai da seleção');
+assert.doesNotMatch(painel, /setFilaConferencia\(\[\]\); setMarcadosAnd\(new Set\(\)\)/, 'painel: fechar a conferência apaga os marcados que pedem o código');
 
 console.log('check:entrega-codigo OK — o rastreio com a loja, o texto certo e a vez do cliente; o painel pede o código ou a senha de um gerente.');

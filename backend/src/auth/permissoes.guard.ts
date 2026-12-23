@@ -33,6 +33,15 @@ export class PermissoesGuard implements CanActivate {
 
     const perm: Permissoes | undefined = user?.permissoes;
 
+    // `@RequirePermUmaDe(...)`: basta uma das áreas. Lista vazia não abre a ninguém (fail-closed).
+    if ('umaDe' in spec) {
+      const umaDe = Array.isArray(spec.umaDe) ? spec.umaDe : [];
+      if (!umaDe.some((m) => podeAcessar(perm, m as keyof Permissoes))) {
+        throw new ForbiddenException('Seu perfil de acesso não permite esta ação.');
+      }
+      return true;
+    }
+
     // Checa o VALOR de `acao`, não a presença da chave: `@RequirePerm('escalas')`
     // gera { modulo, acao: undefined }, e `'acao' in spec` seria true mesmo sem
     // ação — caindo em pode(..., undefined) = sempre false (barrava a leitura).

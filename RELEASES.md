@@ -22,6 +22,24 @@
 > inclusive o marcado "depois do `.exe` 1.30.21" — a loja que só atualiza pelo ícone não tem nada disto. O que entrar depois do
 > #1824 vai marcado "**depois do `.exe` 1.30.22**".
 
+- **O Balcão abre para o operador de caixa de nível execução (22/12; sem migration; ERR-1884) — depois do `.exe` 1.30.22;
+  vale na nuvem com o deploy do merge; no servidor da loja, só com o próximo `.zip`.** O perfil com "PDV · Balcão" e sem
+  "Loja (perfil)" levava 403 na leitura dos produtos e o Balcão não abria ("Seu perfil de acesso não permite esta ação."):
+  a lista, as categorias e o produto (`/produtos`) passam a aceitar `loja`, `pdv`, `mesas` ou `delivery` — o mesmo seletor
+  da Mesa, do Garçom e do Novo pedido do Delivery —, e quem entra sem a `loja` e sem "Ver valores em R$" recebe o produto
+  sem o custo manual. E o item **PDV · Balcão › Retirada / Encomendas** do menu (e a tela inicial) segue a MESMA
+  permissão das rotas do servidor, a `delivery` (pedia `pedidos`: o perfil com "Delivery" não via o item, e o com
+  "Pedidos · produção" sem "Delivery" via a lista sempre vazia); a tela diz "Não consegui ler os pedidos…" com o motivo
+  em vez de "Nenhum pedido". **Até o `.zip`, na loja:** ligar "Loja (perfil)" no perfil Execução (Configurações › Acessos &
+  perfis) e recarregar o Balcão em 1 a 2 minutos (a sincronização desce o perfil e o guarda relê as permissões a cada
+  30 s) — e desligar depois do `.zip`; para o item da Retirada aparecer, ligar também "Pedidos · produção" e sair e entrar
+  de novo (o menu lê as permissões no login; a janela do ícone não tem barra de endereço). **E o Finalizar do pedido em
+  rota sem o código (ERR-1886):** com o pedido MARCADO na caixinha, o "FINALIZAR (1)" do Painel do Delivery só avisava
+  "finalize um a um" e a janela do código nunca abria para o gerente (só o presidente finalizava); agora abre a janela do
+  código do primeiro marcado (o código do cliente ou "O cliente está sem o código?" com a senha do gerente) e os outros
+  seguem marcados para o próximo Finalizar. **Até o `.zip`, na loja:** desmarcar a caixinha, tocar no pedido e depois em
+  Finalizar — a janela abre.
+
 - **Delivery › WhatsApp: a busca acha o contato pelo nome e pelo número em todo o histórico, e a conversa mostra o áudio, o vídeo,
   o documento e a mensagem que a Meta não repassou (22/12; sem migration) — depois do `.exe` 1.30.22; vale na nuvem
   (app.dmsregem.com) com o deploy do merge e, na loja, com o próximo `.zip` (as telas da loja são do servidor dela).** Pedido do
