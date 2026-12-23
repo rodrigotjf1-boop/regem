@@ -273,6 +273,57 @@ descrever('Anota Aí — rodada 4 de Integrações (Postgres)', () => {
     });
   });
 
+  // ERR-1885 (22/12/2026, a loja-piloto): o "pronto" do KDS vai ao Anota Aí (`/order/ready`), ele passa o pedido a 2 ("pronto
+  // para entrega") e a leitura seguinte levava o pedido a "Em rota" em 2 a 30 s — sem entregador e sem o "Quem leva?".
+  describe('ERR-1885 — o 2 do Anota Aí ("pronto para entrega") é pronto, nunca "Em rota"', () => {
+    const situacao = async (t: string, ext: string) =>
+      (
+        await q(
+          `select status, despachado_em is not null as "temSaida", entregador_id is not null as "temEntregador"
+             from pedido_externo where tenant_id = $1 and canal = 'anotaai' and external_id = $2`,
+          [t, ext],
+        )
+      )[0] ?? null;
+    /** Um pedido do Anota Aí em produção no Regem (a venda criada), com o Anota Aí de mentira para mudar o `check`. */
+    async function emProducao(prefixo: string) {
+      const ig = await loja(false);
+      const ext = `${prefixo}-${randomUUID().slice(0, 8)}`;
+      const docs = [{ id: ext, check: 1 }];
+      const c = anota(delivery(), docs);
+      await c.svc.sincronizar(ig.tenantId);
+      expect(await pedido(ig.tenantId, ext)).toEqual({ status: 'confirmado', temVenda: true });
+      return { ig, ext, docs, c };
+    }
+
+    it('o eco do "pronto" do KDS: o Regem já está pronto e o Anota Aí diz 2 — continua pronto, sem saída (antes: Em rota)', async () => {
+      const { ig, ext, docs, c } = await emProducao('eco');
+      // O KDS marcou "pronto" no Regem; o Regem avisou o Anota Aí e ele passou o pedido a 2.
+      await q(`update pedido_externo set status = 'pronto', pronto_em = now() where tenant_id = $1 and external_id = $2`, [ig.tenantId, ext]);
+      docs[0].check = 2;
+      await c.svc.sincronizar(ig.tenantId);
+      await c.svc.sincronizar(ig.tenantId);
+      expect(await situacao(ig.tenantId, ext)).toEqual({ status: 'pronto', temSaida: false, temEntregador: false });
+    });
+
+    it('a loja marcou "pronto para entrega" no painel do Anota Aí com o pedido em produção no Regem: vira pronto, não Em rota', async () => {
+      const { ig, ext, docs, c } = await emProducao('painel');
+      docs[0].check = 2;
+      await c.svc.sincronizar(ig.tenantId);
+      expect(await situacao(ig.tenantId, ext)).toEqual({ status: 'pronto', temSaida: false, temEntregador: false });
+    });
+
+    it('controles: o pedido já despachado no Regem não volta com o 2; o finalizado (3) do Anota Aí continua concluindo', async () => {
+      const { ig, ext, docs, c } = await emProducao('saiu');
+      await q(`update pedido_externo set status = 'despachado', despachado_em = now() where tenant_id = $1 and external_id = $2`, [ig.tenantId, ext]);
+      docs[0].check = 2;
+      await c.svc.sincronizar(ig.tenantId);
+      expect((await situacao(ig.tenantId, ext))?.status).toBe('despachado');
+      docs[0].check = 3;
+      await c.svc.sincronizar(ig.tenantId);
+      expect((await situacao(ig.tenantId, ext))?.status).toBe('concluido');
+    });
+  });
+
   describe('INT-R1-76 — a regra da situação vigente (lista × detalhe)', () => {
     it('o detalhe mais novo vale; o encerramento definitivo não volta; campo ausente ou desconhecido não muda nada', async () => {
       // `any`: a mesma spec roda contra o serviço antigo (V137), em que a regra ainda não existe.

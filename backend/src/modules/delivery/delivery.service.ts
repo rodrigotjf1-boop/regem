@@ -618,9 +618,9 @@ export class DeliveryService {
       this.logger.debug(`reflexo ${canal} ${externalId.slice(0, 8)} → ${novoStatus} adiado: o servidor da loja ainda vai aceitar`);
       return 'adiado';
     }
-    // Retirada não tem "em rota" (não há entregador). Um reflexo de 'despachado'
-    // (ex.: "Prontos para entrega" da Anota, que acumula retirada pronta + delivery
-    // em rota) vira 'pronto' quando o pedido é retirada — aguardando o cliente buscar.
+    // Retirada não tem "em rota" (não há entregador). Um reflexo de 'despachado' vira
+    // 'pronto' quando o pedido é retirada — aguardando o cliente buscar. (O "Prontos para
+    // entrega" do Anota Aí já chega como 'pronto' desde o ERR-1885.)
     if (novoStatus === 'despachado' && row.tipo === 'retirada') novoStatus = 'pronto';
     // RETIRADA FINALIZADA PELO CANAL (ex.: Anota Aí check 3, "finalizado" = o cliente já levou). Auditoria do KDS
     // (11/11/2026): a loja finaliza a retirada no painel do canal e não no balcão do Regem — 610 retiradas da Anota Aí em
