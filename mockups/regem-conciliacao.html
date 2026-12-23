@@ -1,0 +1,1512 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Regem — Conciliação de vendas, taxas e banco (protótipo)</title>
+<meta name="claude:search" content="Protótipo navegável de um sistema de gestão de restaurantes: a conciliação do que foi vendido em cada forma de pagamento e canal com a taxa combinada, a taxa cobrada, o repasse das plataformas de entrega e o que caiu no extrato do banco, com a diferença explicada, o mês fechado e as conversas com o administrador virtual no WhatsApp.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Archivo:wght@600;700;800&family=Figtree:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;700&display=swap" rel="stylesheet">
+<style>
+/* PROTÓTIPO (23/12/2026) — CONCILIAÇÃO DE VENDAS, TAXAS E BANCO (`conciliacao`), a quinta peça da AG8 do plano dos agentes
+   (docs/plano-agentes.md do hub: a ficha do agente, o portão da AG8 — item 6: um mês da conciliação bate com o extrato —, e os
+   anexos 06a, 06b e 09). Para o dono aprovar ANTES do código. Nada aqui fala com o Regem, com banco, com maquininha nem com
+   plataforma; a empresa, as lojas, as pessoas, o CNPJ, as contas e os valores são inventados. A situação de cada recebível é CONTA
+   (o que devia cair contra o que caiu, e o previsto contra o extrato), nunca escrita à mão. Aproveita Financeiro › Banco e
+   repasses (regem-mister-v8.html) e Formas de pagamento. Estilo dos irmãos regem-notas-de-compra-sefaz.html,
+   regem-contas-a-pagar.html, regem-agenda-obrigacoes.html e regem-certidoes-e-caixas.html; os ajustes no modelo de
+   regem-configuracoes.html. */
+:root{
+  --bg:#F1F4F8; --card:#FFFFFF; --ink:#132536; --ink-2:#43586C; --line:#DEE5EC; --line-2:#C8D2DC;
+  --gold:#E8A845; --on-gold:#281B06; --navy:#0F2230; --ok:#0F6647; --ok-bg:#E3F4EC; --crit:#B93232; --crit-bg:#FBE9E9;
+  --warn:#9A4B1C; --warn-bg:#FCEDE4; --info:#2C6699; --info-bg:#E6F0F8; --ouro:#7A5209; --ouro-bg:#FCF1DD; --radius:12px;
+  --wa:#075E54; --wa-fundo:#ECE5DD; --wa-meu:#DCF8C6; --wa-dele:#FFFFFF;
+  --display:'Archivo',sans-serif; --body:'Figtree',sans-serif; --mono:'JetBrains Mono',monospace;
+}
+*{box-sizing:border-box}
+html,body{margin:0}
+body{font-family:var(--body);background:var(--bg);color:var(--ink);font-size:15px;line-height:1.45;overflow-wrap:break-word}
+button,input,select,textarea{font:inherit;color:inherit}
+button{cursor:pointer}
+button:disabled{cursor:not-allowed}
+:focus-visible{outline:3px solid #3A7FB8;outline-offset:2px}
+[hidden]{display:none!important}
+@media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+img,svg{max-width:100%}
+code{font-family:var(--mono);font-size:.9em;overflow-wrap:anywhere}
+
+/* ── faixa do protótipo (fora do app) e abas ── */
+.proto{background:#0B1822;color:#D5E0EA;padding:10px 16px;display:flex;flex-wrap:wrap;gap:10px 16px;align-items:center}
+.proto strong{font-family:var(--display);color:#fff;font-size:14px}
+.proto .obs{font-size:12.5px;color:#9FB2C4;min-width:0}
+.abas{display:flex;flex-wrap:wrap;gap:8px}
+.aba{display:inline-flex;align-items:center;gap:8px;min-height:38px;padding:6px 14px;border-radius:10px;border:1px solid #2E4456;background:#13283A;color:#D5E0EA;font-weight:600;font-size:14px}
+.aba[aria-pressed="true"]{background:var(--gold);border-color:var(--gold);color:var(--on-gold);font-weight:700}
+
+main{max-width:1500px;margin:0 auto;padding:16px 16px 110px}
+.vista > h1{font-family:var(--display);font-size:clamp(20px,2.4vw,26px);margin:4px 0 6px}
+.intro{color:var(--ink-2);max-width:920px;margin:0 0 14px}
+.sub-h{font-family:var(--display);font-size:17px;margin:22px 0 10px}
+.mono{font-family:var(--mono)}
+.lado-a-lado{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,340px),1fr));gap:18px;align-items:start}
+.ref{white-space:nowrap;font-family:var(--mono);font-size:11.5px;color:var(--info);font-weight:700}
+.conf{font-weight:700;color:var(--warn)}
+
+/* ── barra de estados do protótipo ── */
+.ctls{background:var(--card);border:1px solid var(--line);border-radius:var(--radius);padding:10px 12px;margin:0 0 16px;display:grid;gap:8px}
+.ctl{display:flex;flex-wrap:wrap;align-items:center;gap:6px 8px;font-size:13px}
+.ctl > span{font-weight:700;color:var(--ink-2);margin-right:2px}
+.ctl button{min-height:36px;padding:0 12px;border-radius:9px;border:1px solid var(--line-2);background:var(--card);font-weight:600;font-size:13px;max-width:100%}
+.ctl button[aria-pressed="true"]{background:var(--navy);border-color:var(--navy);color:#fff}
+
+/* ── chips, faixas e botões ── */
+.chip{display:inline-flex;align-items:center;gap:6px;border-radius:999px;padding:3px 10px;font-size:12.5px;font-weight:700;background:var(--info-bg);color:var(--info);max-width:100%}
+.chip.ok{background:var(--ok-bg);color:var(--ok)} .chip.warn{background:var(--warn-bg);color:var(--warn)} .chip.crit{background:var(--crit-bg);color:var(--crit)} .chip.neu{background:#EEF2F6;color:var(--ink-2)} .chip.ouro{background:var(--ouro-bg);color:var(--ouro)} .chip.info{background:var(--info-bg);color:var(--info)}
+.aviso-faixa{display:flex;flex-direction:column;gap:4px;border-radius:12px;padding:12px 14px;font-weight:600;margin:0 0 12px;min-width:0}
+.aviso-faixa b{font-size:15px}
+.aviso-faixa span,.aviso-faixa p{font-weight:500;margin:0}
+.aviso-faixa.ok{background:var(--ok-bg);color:var(--ok)}
+.aviso-faixa.warn{background:var(--warn-bg);color:var(--warn)}
+.aviso-faixa.crit{background:var(--crit-bg);color:var(--crit)}
+.aviso-faixa.info{background:var(--info-bg);color:var(--info)}
+.aviso-faixa.ouro{background:var(--ouro-bg);color:var(--ouro)}
+.aviso-faixa .acoes-l{margin-top:6px}
+.bt-a{min-height:40px;padding:0 14px;border-radius:10px;font-weight:700;font-size:14px;border:1.5px solid var(--line-2);background:#fff;color:var(--ink);max-width:100%}
+.bt-a.pri{background:var(--gold);border-color:var(--gold);color:var(--on-gold)}
+.bt-a.pri:disabled{background:#F1DDB8;border-color:#F1DDB8;color:#6B5A3A}
+.bt-a.crit{border-color:var(--crit);color:var(--crit)}
+.bt-a.peq{min-height:34px;font-size:13px;padding:0 10px}
+.acoes-l{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}
+
+/* ── a tela do app (recorte com o caminho do menu) ── */
+.tela{background:var(--card);border:1px solid var(--line);border-radius:14px;min-width:0;overflow:hidden;container-type:inline-size}
+.tela-topo{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:6px 12px;padding:10px 14px;background:var(--navy);color:#fff}
+.tela-topo b{font-family:var(--display);font-size:15px}
+.tela-topo small{color:#BFD0DE;font-size:12.5px}
+.tela-corpo{padding:14px;min-width:0}
+.tela-abas{display:flex;flex-wrap:wrap;gap:2px 4px;padding:6px 14px 0;border-bottom:1px solid var(--line)}
+.tela-abas button{min-height:40px;background:none;border:0;padding:6px 8px;font-weight:700;font-size:13.5px;color:var(--ink-2);border-bottom:3px solid transparent;border-radius:0;max-width:100%;text-align:left}
+.tela-abas button[aria-pressed="true"]{color:var(--ink);border-bottom-color:var(--gold)}
+.titulo-lista{font-family:var(--display);font-size:20px;margin:0 0 8px;display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 10px}
+.titulo-lista .n{font-family:var(--mono);font-size:16px;color:var(--ink-2)}
+.sits{display:flex;flex-wrap:wrap;gap:6px;margin:0 0 10px}
+.sits button{display:inline-flex;align-items:center;gap:6px;min-height:34px;padding:2px 12px;border-radius:999px;border:1.5px solid var(--line-2);background:#fff;font-weight:700;font-size:13px;max-width:100%;text-align:left}
+.sits button[aria-pressed="true"]{background:var(--navy);border-color:var(--navy);color:#fff}
+.sits .n{font-family:var(--mono)}
+.busca{display:flex;flex-wrap:wrap;gap:8px;margin:0 0 10px}
+.busca input,.busca select{min-height:40px;border:1.5px solid var(--line-2);border-radius:10px;padding:0 10px;background:#fff;font-size:14px;flex:1 1 180px;min-width:0;max-width:100%}
+.busca .fixa{display:inline-flex;align-items:center;min-height:40px;padding:0 12px;border-radius:10px;background:#EEF2F6;font-weight:700;font-size:13.5px;color:var(--ink-2)}
+.leitura{display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px;font-size:13px;color:var(--ink-2);margin:0 0 10px;font-weight:600}
+.leitura .bol{width:9px;height:9px;border-radius:50%;background:var(--ok);flex:none}
+.leitura .bol.des{background:var(--line-2)}
+.leitura span{min-width:0}
+
+/* ── linhas de lista (cartões que quebram) ── */
+.linhas{list-style:none;margin:0;padding:0;display:grid;gap:8px}
+.linha{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px 12px;align-items:start;border:1px solid var(--line);border-radius:12px;padding:10px 12px;background:#fff}
+.linha .l-corpo{min-width:0;display:grid;gap:3px}
+.linha .l-nome{font-weight:700}
+.linha .l-meta{font-size:12.5px;color:var(--ink-2)}
+.linha .l-chips{display:flex;flex-wrap:wrap;gap:4px 6px}
+.linha .l-acao{display:flex;flex-wrap:wrap;gap:6px;justify-content:flex-end;align-items:center}
+@container (max-width:520px){ .linha{grid-template-columns:minmax(0,1fr)} .linha .l-acao{justify-content:flex-start} }
+/* No largo, a lista é tabela no modelo do Estoque (mockups/regem-estoque-produtos.html); no estreito, os cartões. Decide pelo ESPAÇO
+   da tela (a .tela é o contêiner), no mesmo limite do Estoque (880 px). */
+.tab-larga{background:#fff;border:1px solid var(--line);border-radius:12px;overflow:hidden;min-width:0}
+.tab-larga table{width:100%;border-collapse:collapse;font-size:14px}
+.tab-larga th{font-size:12px;letter-spacing:.06em;text-transform:uppercase;text-align:left;color:var(--ink-2);background:#F7F9FB;padding:10px;border-bottom:1px solid var(--line);vertical-align:bottom;font-weight:800}
+.tab-larga td{padding:10px;border-bottom:1px solid var(--line);vertical-align:middle}
+.tab-larga tbody tr:last-child td{border-bottom:0}
+.tab-larga tbody tr:hover{background:#FAFBFD}
+.tab-larga .t-nome{display:block;font-weight:700}
+.tab-larga .t-sub{display:block;font-size:12.5px;color:var(--ink-2)}
+.tab-larga .t-num{font-family:var(--mono);font-size:13.5px;white-space:nowrap}
+.tab-larga .t-chips{display:flex;flex-wrap:wrap;gap:4px 6px}
+.tab-larga td.t-acao{width:1%;text-align:right;white-space:nowrap}
+.linhas.so-estreito{display:none}
+@container (max-width:880px){ .tab-larga{display:none} .linhas.so-estreito{display:grid} }
+
+/* ── os blocos acima da lista ── */
+.blocos{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,360px),1fr));gap:12px;margin:0 0 14px}
+.bloco{border:1px solid var(--line);border-radius:12px;padding:12px 14px;background:#FAFBFD;min-width:0}
+.bloco h3{font-family:var(--display);font-size:15.5px;margin:0 0 4px}
+.bloco > p{margin:0 0 8px;font-size:13.5px;color:var(--ink-2)}
+.ordem{list-style:none;margin:0;padding:0;display:grid;gap:6px;counter-reset:ordem}
+.ordem li{display:grid;grid-template-columns:26px minmax(0,1fr);gap:2px 10px;align-items:start;counter-increment:ordem;font-size:14px}
+.ordem li::before{content:counter(ordem);width:24px;height:24px;border-radius:50%;background:var(--navy);color:#fff;display:grid;place-items:center;font-family:var(--mono);font-weight:700;font-size:12px}
+.ordem li > div{min-width:0}
+.ordem small{display:block;color:var(--ink-2);font-size:12.5px}
+.ordem .chip{margin-top:3px}
+
+/* ── a gaveta e os campos ── */
+.g-sec{padding:14px 18px;border-bottom:1px solid var(--line);min-width:0}
+.g-sec h3{font-size:12px;letter-spacing:.1em;text-transform:uppercase;color:var(--ink-2);margin:0 0 10px;font-family:var(--display)}
+.g-sec p{margin:0 0 8px;font-size:14px}
+.fecha{width:36px;height:36px;border-radius:9px;border:1px solid var(--line-2);background:#fff;font-size:16px;flex:none}
+.campo{display:block;font-size:13px;font-weight:700;color:var(--ink-2);margin:10px 0 4px}
+.inp{display:block;width:100%;min-height:40px;border:1.5px solid var(--line-2);border-radius:10px;padding:0 12px;font:inherit;font-size:14.5px;background:#fff;color:var(--ink);min-width:0}
+input[type="file"].inp{padding:6px 10px}
+textarea.inp{min-height:96px;padding:8px 12px}
+.pin-inp{font-family:var(--mono);letter-spacing:.35em;-webkit-text-security:disc;max-width:240px}
+.dica{font-size:12.5px;color:var(--ink-2);margin:4px 0 0}
+.erro-pin{color:var(--crit);font-weight:700;font-size:13.5px;margin:6px 0 0}
+.frase{background:var(--ouro-bg);color:var(--ouro);border-radius:10px;padding:10px 12px;font-size:14px;margin:8px 0 0}
+.frase small{display:block;font-size:12.5px;color:#6B4A0E}
+.opcoes{border:0;margin:0 0 6px;padding:0;min-width:0}
+.opcoes legend{font-weight:700;font-size:13px;color:var(--ink-2);padding:0;margin:0 0 2px}
+.marca-caixa{display:flex;align-items:flex-start;gap:10px;font-weight:600;font-size:14px;margin:8px 0 0}
+.marca-caixa input{width:20px;height:20px;flex:none;margin:2px 0 0}
+.marca-caixa span{min-width:0}
+.trava{display:inline-flex;align-items:center;gap:6px;font-size:12.5px;font-weight:700;color:var(--ink-2)}
+
+/* ── estados comuns ── */
+.esqueleto{display:grid;gap:10px}
+.esqueleto span{display:block;height:14px;border-radius:7px;background:linear-gradient(90deg,#EEF2F6,#E2E8EE,#EEF2F6)}
+.vazio{text-align:center;padding:26px 16px;color:var(--ink-2)}
+.vazio b{display:block;font-family:var(--display);font-size:17px;color:var(--ink);margin-bottom:4px}
+.vazio .acoes-l{justify-content:center}
+.erro-bloco{display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;background:var(--crit-bg);color:var(--crit);border-radius:12px;padding:12px 14px;font-weight:600}
+.erro-bloco span{flex:1 1 220px;min-width:0}
+
+/* ── cartões, pares de chave e valor ── */
+.cartao{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:14px 16px;min-width:0;container-type:inline-size}
+.mt-cartao{margin-top:10px}
+.cartao h2,.cartao h3{font-family:var(--display);font-size:16px;margin:6px 0 8px}
+.cartao > p{margin:0 0 10px;font-size:14px}
+.kvp{display:grid;grid-template-columns:minmax(0,2fr) minmax(0,3fr);gap:6px 12px;margin:0;font-size:14px}
+.kvp dt{color:var(--ink-2);min-width:0}
+.kvp dd{margin:0;font-weight:700;min-width:0}
+.kvp dd small{display:block;font-weight:500;color:var(--ink-2);font-size:12.5px;font-family:var(--body);letter-spacing:0}
+.kvp.marcas{grid-template-columns:minmax(0,1fr) minmax(0,3fr)}
+.kvp.marcas dd{font-weight:500}
+.kvp + .dica,.kvp + .lista-pontos{margin-top:10px}
+.lista-pontos{margin:0;padding-left:20px;display:grid;gap:6px;font-size:14px}
+.lista-pontos li{min-width:0}
+.passos{list-style:none;margin:0;padding:0;display:grid;gap:10px;counter-reset:passo}
+.passos > li{display:grid;grid-template-columns:32px minmax(0,1fr);gap:4px 12px;align-items:start;counter-increment:passo;font-size:14px}
+.passos > li::before{content:counter(passo);width:30px;height:30px;border-radius:50%;background:var(--navy);color:#fff;display:grid;place-items:center;font-family:var(--mono);font-weight:700;font-size:13px}
+.passos > li > div{min-width:0}
+.passos small{display:block;color:var(--ink-2);font-size:12.5px}
+
+/* ── tabela que vira cartões no estreito ── */
+.tab-caixa{container-type:inline-size;min-width:0}
+.tab{width:100%;border-collapse:collapse;font-size:14px}
+.tab th,.tab td{text-align:left;padding:9px 10px;border-top:1px solid var(--line);vertical-align:top}
+.tab th{font-size:12px;text-transform:uppercase;letter-spacing:.04em;color:var(--ink-2);border-top:0}
+.tab td small{display:block;color:var(--ink-2);font-size:12.5px}
+@container (max-width:760px){
+  .tab thead{display:none}
+  .tab tr{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,180px),1fr));gap:2px 10px;border-top:1px solid var(--line);padding:8px 0}
+  .tab td{border-top:0;padding:3px 4px}
+  .tab td::before{content:attr(data-rotulo);display:block;font-family:var(--body);font-size:11.5px;font-weight:800;letter-spacing:.06em;text-transform:uppercase;color:var(--ink-2)}
+}
+
+/* ── a gaveta de verdade (por cima da tela) e o diálogo ── */
+.ov-fundo{position:fixed;inset:0;background:rgba(15,34,48,.45)}
+.ov-gaveta{position:fixed;top:0;right:0;bottom:0;width:min(720px,100%);background:#fff;display:flex;flex-direction:column;box-shadow:-12px 0 32px rgba(15,34,48,.18);container-type:inline-size}
+.ov-gaveta > header{display:flex;align-items:flex-start;gap:10px;padding:16px 18px;border-bottom:1px solid var(--line)}
+.ov-tit{flex:1 1 auto;min-width:0}
+.ov-tit h2{font-family:var(--display);font-size:19px;margin:0}
+.ov-tit small{display:block;color:var(--ink-2);font-size:13px}
+.ov-corpo{flex:1;overflow-y:auto;min-height:0}
+.ov-gaveta > footer{display:flex;flex-wrap:wrap;gap:8px;justify-content:flex-end;padding:12px 18px;border-top:1px solid var(--line);background:#F7F9FB}
+.ov-gaveta .g-sec:last-child{border-bottom:0}
+.ov-dialogo{position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);width:min(540px,calc(100% - 24px));max-height:calc(100% - 24px);overflow-y:auto;background:#fff;border-radius:16px;box-shadow:0 20px 50px rgba(15,34,48,.3);padding:18px 16px 16px;container-type:inline-size}
+.ov-dialogo h2{font-family:var(--display);font-size:18px;margin:0 0 8px}
+.ov-dialogo p{margin:0 0 10px;font-size:14.5px}
+.ov-dialogo .bts{display:flex;flex-wrap:wrap;gap:8px;justify-content:flex-end;margin-top:12px}
+.ov-dialogo .lista-pontos,.ov-dialogo .passos{margin:0 0 10px}
+#toast{position:fixed;left:50%;bottom:22px;transform:translateX(-50%);background:var(--navy);color:#fff;padding:11px 18px;border-radius:12px;font-weight:600;z-index:200;box-shadow:0 10px 26px rgba(0,0,0,.25);width:max-content;max-width:calc(100% - 32px)}
+
+/* ── os ajustes: grupos, linha de ajuste, chave liga/desliga e a barra de salvar (modelo de regem-configuracoes.html) ── */
+.resumo{font-size:13.5px;color:var(--ink-2);margin:0 0 8px;font-weight:600}
+.grupo{background:var(--card);border:1px solid var(--line);border-radius:var(--radius);margin:0 0 12px;min-width:0}
+.grupo > header{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:baseline;gap:4px 8px;padding:12px 16px;border-bottom:1px solid var(--line)}
+.grupo > header h3{font-family:var(--display);font-size:16px;margin:0}
+.grupo > header span{font-size:12.5px;color:var(--ink-2)}
+.aj{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,280px);gap:6px 16px;align-items:center;padding:12px 16px;border-bottom:1px solid var(--line)}
+.aj:last-child{border-bottom:0}
+.aj .rot-aj{font-weight:700;display:block;margin:0}
+.aj .ajuda{display:block;font-size:12.5px;color:var(--ink-2);margin-top:2px}
+.aj.mudou{background:#FFF9EC;box-shadow:inset 3px 0 0 var(--gold)}
+.aj .ctrl{display:flex;flex-wrap:wrap;justify-content:flex-end;align-items:center;gap:8px;min-width:0}
+.aj .ctrl .inp{flex:1 1 160px}
+.aj .ctrl .suf{font-size:13px;color:var(--ink-2)}
+.liga{position:relative;flex:none;width:52px;height:40px;border:none;background:transparent;padding:0}
+.liga::before{content:"";position:absolute;left:2px;right:2px;top:8px;bottom:8px;border-radius:999px;background:#B4C0CC}
+.liga::after{content:"";position:absolute;left:5px;top:11px;width:18px;height:18px;border-radius:50%;background:#fff;box-shadow:0 1px 3px rgba(0,0,0,.3)}
+.liga[aria-checked="true"]::before{background:var(--ok)}
+.liga[aria-checked="true"]::after{transform:translateX(24px)}
+.liga-txt{font-size:13px;font-weight:700;color:var(--ink-2)}
+@container (max-width:600px){ .aj{grid-template-columns:minmax(0,1fr)} .aj .ctrl{justify-content:flex-start} }
+.barra-salvar{position:fixed;left:0;right:0;bottom:0;z-index:30;display:flex;flex-wrap:wrap;gap:8px 12px;justify-content:space-between;align-items:center;padding:10px 16px;background:var(--navy);color:#fff;box-shadow:0 -8px 24px rgba(15,34,48,.2)}
+.barra-salvar > span{font-weight:700;min-width:0}
+.barra-salvar .acoes-l{margin:0}
+.barra-salvar .bt-a{background:transparent;border-color:rgba(255,255,255,.45);color:#fff}
+.barra-salvar .bt-a.pri{background:var(--gold);border-color:var(--gold);color:var(--on-gold)}
+
+/* ── celular e WhatsApp ── */
+.fones{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),380px));justify-content:center;gap:18px;align-items:start}
+.fone{width:100%;border-radius:28px;background:#0F2230;padding:10px;box-shadow:0 16px 40px rgba(15,34,48,.25);min-width:0}
+.fone .vidro{border-radius:20px;background:#F4F6F9;overflow:hidden;display:flex;flex-direction:column;min-width:0}
+.fone .leg{font-size:13px;color:#C9D6E2;margin:8px 4px 2px;text-align:center}
+.wa-topo{background:var(--wa);color:#fff;padding:10px 12px;display:flex;align-items:center;gap:10px;min-width:0}
+.wa-topo .av{width:32px;height:32px;border-radius:50%;background:#1F7065;display:grid;place-items:center;font-weight:800;flex:none}
+.wa-topo div{min-width:0}
+.wa-topo b{font-size:14.5px;display:block}
+.wa-topo small{font-size:12px;color:#CFE7E2;display:block}
+.bolhas{background:var(--wa-fundo);padding:12px 10px;display:grid;gap:8px;align-content:start;min-height:160px}
+.bolha{max-width:92%;padding:7px 10px;border-radius:10px;font-size:14px;line-height:1.4;box-shadow:0 1px 1px rgba(0,0,0,.12)}
+.bolha p{margin:0 0 6px}
+.bolha p:last-of-type{margin:0}
+.bolha.dele{background:var(--wa-dele);justify-self:start;border-top-left-radius:2px}
+.bolha.meu{background:var(--wa-meu);justify-self:end;border-top-right-radius:2px}
+.bolha .hora{display:block;text-align:right;font-size:11px;color:#5E6E7A;margin-top:2px}
+.bolha .foto{display:block;background:#E3E8EE;border-radius:8px;padding:18px 10px;text-align:center;font-size:12.5px;color:var(--ink-2);margin:0 0 6px}
+.bolha .obrig{display:block;color:var(--crit);font-weight:800;margin:0 0 4px}
+.botoes-wa{display:grid;gap:4px;margin-top:6px}
+.botoes-wa span{display:block;text-align:center;background:#fff;border-radius:8px;padding:7px 8px;color:#0B7A66;font-weight:700;font-size:13.5px;box-shadow:0 1px 1px rgba(0,0,0,.12)}
+.sistema{justify-self:center;background:#FFF5C4;color:#5B4A10;font-size:12px;border-radius:8px;padding:4px 10px;text-align:center;max-width:96%}
+
+/* ── fontes, notas e decisões ── */
+.fontes{list-style:none;margin:0;padding:0;display:grid;gap:8px}
+.fontes li{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:10px 12px;font-size:13.5px;min-width:0}
+.fontes a{color:var(--info);overflow-wrap:anywhere}
+.fontes .id{font-family:var(--mono);font-weight:700;margin-right:6px}
+.notas{max-width:1040px;margin:0 auto}
+.notas h2{font-family:var(--display);font-size:19px;margin:24px 0 8px}
+.notas p,.notas li{max-width:940px}
+.notas ul,.notas ol{padding-left:22px}
+.notas li{margin:0 0 6px}
+.pr{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:14px 16px;margin:0 0 10px;min-width:0}
+.pr h3{margin:0 0 6px;font-family:var(--display);font-size:16px}
+.pr ul{margin:6px 0 0}
+.mig{display:inline-block;background:var(--ok-bg);color:var(--ok);font-weight:800;font-size:12.5px;border-radius:8px;padding:3px 10px;margin:8px 0 0}
+.mig.nao{background:#EEF2F6;color:var(--ink-2)}
+.dec{background:var(--card);border:1px solid var(--line);border-left:5px solid var(--gold);border-radius:12px;padding:12px 14px;margin:0 0 10px;min-width:0}
+.dec h3{margin:0 0 6px;font-size:15.5px;font-family:var(--display)}
+.dec p{margin:4px 0 0}
+.dec .pq{color:var(--ink-2);font-size:14px}
+.rec{display:inline-block;background:var(--ok-bg);color:var(--ok);font-weight:800;font-size:12px;border-radius:999px;padding:1px 8px;margin-left:4px}
+
+/* ── no estreito: os pares chave e valor empilham, e as margens encolhem ── */
+@container (max-width:420px){
+  .kvp,.kvp.marcas{grid-template-columns:minmax(0,1fr);gap:0}
+  .kvp dd{margin-bottom:8px}
+}
+@media (max-width:480px){
+  main{padding:12px 10px 110px}
+  .tela-corpo{padding:10px}
+  .g-sec{padding:12px 14px}
+  .ctls{padding:8px 10px}
+  .aj{padding:12px}
+}
+/* ── o mês em números e o gráfico esperado × caiu (os números sempre escritos) ── */
+.numeros{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,140px),1fr));gap:8px;margin:0 0 10px}
+.numero{background:#fff;border:1px solid var(--line);border-radius:10px;padding:8px 10px;min-width:0}
+.numero small{display:block;font-size:12px;color:var(--ink-2);font-weight:700}
+.numero b{display:block;font-family:var(--mono);font-size:16px}
+.neg{color:var(--crit)}
+.grafico{list-style:none;margin:0;padding:0;display:grid;gap:12px}
+.grafico > li{display:grid;gap:4px;min-width:0}
+.g-cab{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:baseline;gap:2px 10px;font-size:13.5px}
+.g-cab b{font-weight:700}
+.g-num{font-family:var(--mono);font-size:12.5px;color:var(--ink-2)}
+.g-num.neg{color:var(--crit);font-weight:700}
+.g-trilho{display:block;height:10px;border-radius:5px;background:#EEF2F6;overflow:hidden}
+.g-barra{display:block;height:100%;border-radius:5px}
+.g-barra.esp{background:#6F879C}
+.g-barra.cai{background:var(--ok)}
+.g-leg{display:flex;flex-wrap:wrap;gap:4px 14px;font-size:12.5px;color:var(--ink-2);margin:0 0 10px}
+.g-leg span{display:inline-flex;align-items:center;gap:6px}
+.g-leg i{display:inline-block;width:12px;height:12px;border-radius:3px;flex:none}
+.g-fora{font-size:13px;color:var(--ink-2)}
+.partes{list-style:none;margin:6px 0 0;padding:0;display:grid;gap:4px;font-size:13.5px}
+.partes li{display:flex;flex-wrap:wrap;justify-content:space-between;gap:0 10px;min-width:0}
+.partes li b{font-family:var(--mono);font-size:13px;white-space:nowrap}
+/* ── a conta da gaveta: rótulo à esquerda, valor à direita ── */
+.conta{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:6px 12px;margin:0;font-size:14px}
+.conta dt{min-width:0}
+.conta dt small{display:block;color:var(--ink-2);font-size:12.5px}
+.conta dd{margin:0;font-family:var(--mono);font-size:13.5px;text-align:right;white-space:nowrap}
+.conta .tot{font-weight:800;border-top:1px solid var(--line-2);padding-top:6px}
+.meses{list-style:none;margin:0;padding:0;display:grid;gap:10px}
+.meses li{display:grid;gap:4px;font-size:14px;min-width:0}
+.meses .m-cab{display:flex;flex-wrap:wrap;align-items:center;gap:4px 8px}
+/* ── o topo da conciliação: a coluna do mês (com os meses embaixo), o que pede você e o gráfico; em duas colunas, o gráfico na largura toda ── */
+.blocos.tres{grid-template-columns:minmax(0,1fr)}
+.pilha{display:grid;gap:12px;grid-template-rows:auto 1fr;min-width:0}
+@container (min-width:760px){ .blocos.tres{grid-template-columns:repeat(2,minmax(0,1fr))} .blocos.tres > .larga{grid-column:1/-1} }
+@container (min-width:1130px){ .blocos.tres{grid-template-columns:repeat(3,minmax(0,1fr))} .blocos.tres > .larga{grid-column:auto} }
+.ordem .o-pe{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:4px 10px;margin-top:3px}
+.ordem .o-pe .chip{margin-top:0}
+</style>
+</head>
+<body>
+<header class="proto">
+  <strong>Protótipo · conciliação de vendas, taxas e banco</strong>
+  <nav class="abas" aria-label="Partes do protótipo">
+    <button type="button" class="aba" data-grupo="vista" data-valor="achei" data-padrao>O que achei</button>
+    <button type="button" class="aba" data-grupo="vista" data-valor="conciliacao">Conciliação</button>
+    <button type="button" class="aba" data-grupo="vista" data-valor="taxas">Taxas</button>
+    <button type="button" class="aba" data-grupo="vista" data-valor="celular">No celular</button>
+    <button type="button" class="aba" data-grupo="vista" data-valor="ajustes">Ajustes</button>
+    <button type="button" class="aba" data-grupo="vista" data-valor="notas">Notas e decisões</button>
+  </nav>
+  <span class="obs">Versão 1, a aprovar. Empresa, lojas, pessoas, CNPJ, contas e valores são inventados. "Hoje" é quarta, 23/12/2026, e o extrato importado vai até terça, 22/12.</span>
+</header>
+
+<main>
+
+<!-- ═════════════ O QUE ACHEI ═════════════ -->
+<section class="vista" id="v-achei" data-mostra="vista:achei" aria-labelledby="t-achei">
+<h1 id="t-achei">O que achei</h1>
+<p class="intro">Hoje o Regem já casa o extrato do banco com o que a 99 informa, em Financeiro › Banco e repasses. Mas ninguém confere se cada forma de pagamento caiu inteira, se a taxa cobrada é a combinada, nem o que o iFood pagou: o iFood ainda não conta ao Regem o que paga. A conciliação junta os três lados — a venda, a taxa e o banco — e mostra a diferença, explicada ou não.</p>
+
+<div class="lado-a-lado">
+  <div class="cartao">
+    <h2>Como fica, em 5 passos</h2>
+    <ol class="passos">
+      <li><div>A venda, por forma e por canal<small>Sai do Regem, pela mesma régua dos relatórios e do caixa.</small></div></li>
+      <li><div>O que cada um descontou<small>O que o iFood, a 99, a maquininha e o provedor do Pix informam. Nunca uma conta pela tabela (CN-3).</small></div></li>
+      <li><div>O que caiu<small>O extrato em OFX que você importa, como hoje.</small></div></li>
+      <li><div>A diferença, com o que explica<small>Cancelamento, taxa acima do combinado, repasse retido, Pix devolvido por golpe. O que sobra fica "a explicar".</small></div></li>
+      <li><div>Você decide<small>Perguntar ao canal com a prova pronta, ou aceitar a diferença com o motivo e o PIN de aprovação. No fim do mês, fechar com o PIN.</small></div></li>
+    </ol>
+  </div>
+  <div class="cartao">
+    <h2>O que ele nunca faz</h2>
+    <ul class="lista-pontos">
+      <li>Não paga, não transfere, não antecipa: nenhuma ferramenta da conciliação mexe em dinheiro (o portão da AG8).</li>
+      <li>Não entra no internet banking com a sua senha.</li>
+      <li>Não calcula a comissão nem a taxa pela tabela: sem o dado, diz "falta o dado" (V8-6).</li>
+      <li>Não abre contestação: monta a prova, e quem manda é você, pelo canal oficial.</li>
+      <li>Não manda o extrato a outro produto da DMS <span class="ref">BR-52</span>.</li>
+    </ul>
+  </div>
+</div>
+
+<h2 class="sub-h">O que já existe e é aproveitado</h2>
+<div class="cartao"><dl class="kvp marcas">
+  <dt><b>Banco e repasses</b></dt><dd>Financeiro › Banco e repasses: a lista do extrato no modelo do Estoque (Casado, A conferir, Só no banco, Esperado, Não é da loja), só do presidente e só na nuvem (mig 499). Lê o extrato em OFX (até 5 MB e 20.000 linhas, em reais), uma conta por loja, com o "Isso é o quê?" e o "Lembrar para os próximos". Vira a aba "Extrato", sem mudar.</dd>
+  <dt><b>Casar sozinho</b></dt><dd>Só com o valor exato, de 2 dias antes a 5 dias depois do previsto, um par de cada lado (V8-7). A conciliação usa a mesma regra (CN-5).</dd>
+  <dt><b>A 99</b></dt><dd>Os repasses pela API financeira da 99, lidos a cada 6 horas, com as partes de cada pedido (comissão, taxa de pagamento, promoção da loja) e os "Outros ajustes da 99" (mig 549) <span class="ref">BC-20</span>. É o lado da 99, pronto.</dd>
+  <dt><b>Taxas e margem</b></dt><dd>Delivery › Gestão do catálogo: o iFood (12% + 3,2% e 23% + 3,2%) e a 99 (10,9% + 3,2% e 8,9% + 3,2%), por plano, para a calculadora de preço (mig 407). Vira o combinado do iFood e da 99. A maquininha ali é um número só (2,9%), sem forma nem loja.</dd>
+  <dt><b>Formas de pagamento</b></dt><dd>O cadastro das formas, por loja (migs 049 e 096). A taxa que existe nele é a que se cobra do cliente, não a que a maquininha cobra da loja: o combinado é campo novo (CN-4).</dd>
+  <dt><b>A venda por forma</b></dt><dd><code>vendas-que-contam.ts</code>, <code>forma-do-caixa.ts</code> e <code>apuracao-do-caixa.ts</code>: a régua dos relatórios e do caixa. O lado da venda sai daí, sem conta nova.</dd>
+  <dt><b>O Pix do cardápio</b></dt><dd>Pelo provedor (Mercado Pago ou PagBank), com a devolução até 90 dias (<code>prazo-estorno-pix.ts</code>). A devolução por golpe ainda não tem marca.</dd>
+  <dt><b>A maquininha</b></dt><dd>TEF / maquininha guarda a cobrança de cada venda, com o NSU (mig 535). O relatório de recebimentos da maquininha o Regem não lê.</dd>
+  <dt><b>O dinheiro</b></dt><dd>A sangria do caixa e o acerto do entregador: o dinheiro que a loja guarda e deposita. O depósito casa com o extrato.</dd>
+  <dt><b>O Mister</b></dt><dd>A consulta <code>conciliacao_do_periodo</code>, os indicadores financeiros e a proposta de classificar uma linha do banco, que pede o PIN. O PIN de aprovação e a caixa "Para você" levam os avisos.</dd>
+</dl></div>
+
+<h2 class="sub-h">O que falta</h2>
+<div class="cartao"><ul class="lista-pontos">
+  <li>A taxa combinada de cada forma, em cada loja, com a data de quando vale e o contrato (CN-4).</li>
+  <li>O recebível: a venda, a parte de cada canal e o que caiu numa linha só (CN-2). Hoje a lista é lançamento por lançamento do extrato.</li>
+  <li>A porta financeira do iFood: espera a homologação (V8-4, CN-8) <span class="ref">BC-10</span> <span class="ref">BC-105</span>.</li>
+  <li>O relatório da maquininha, a planilha do iFood Pago e o arquivo da operadora de vale (CN-9).</li>
+  <li>A marca do Pix devolvido por golpe e a do repasse retido (CN-10 e CN-11).</li>
+  <li>"Aceitar a diferença" e "Desfazer", com o motivo e o PIN, e o mês fechado (CN-6 e CN-12).</li>
+</ul></div>
+
+<h2 class="sub-h">O que muda na tela</h2>
+<div class="cartao"><ul class="lista-pontos">
+  <li>Financeiro › Banco e repasses ganha a aba "Conciliação", a primeira. A lista de hoje vira a aba "Extrato", sem mudar.</li>
+  <li>Financeiro › Formas de pagamento ganha a aba "Taxas do mês", e a gaveta da forma ganha "O combinado".</li>
+  <li>O Mister passa a avisar o repasse que não caiu, a taxa acima do combinado, o Pix devolvido por golpe, o repasse retido e o mês que bateu.</li>
+  <li>Nenhum item novo no menu.</li>
+</ul></div>
+
+<h2 class="sub-h">De onde vem cada número</h2>
+<div class="cartao tab-caixa"><table class="tab"><caption class="sr">De onde vem cada número</caption>
+  <thead><tr><th>Número</th><th>De onde vem</th><th>Quando chega</th><th>Sem ele</th></tr></thead>
+  <tbody>
+    <tr><td data-rotulo="Número"><b>A venda</b></td><td data-rotulo="De onde vem">O Regem: cada venda pela forma e pelo canal, pela régua dos relatórios.</td><td data-rotulo="Quando chega">Na hora.</td><td data-rotulo="Sem ele">Sempre há.</td></tr>
+    <tr><td data-rotulo="Número"><b>A taxa combinada</b></td><td data-rotulo="De onde vem">O que você informa em Formas de pagamento; a do iFood e a da 99, em Taxas e margem.</td><td data-rotulo="Quando chega">Quando você muda.</td><td data-rotulo="Sem ele">"Sem o combinado": mostra o cobrado, sem dizer se está acima.</td></tr>
+    <tr><td data-rotulo="Número"><b>A taxa cobrada e o repasse</b></td><td data-rotulo="De onde vem">O que cada um informa: a 99 pela API <span class="ref">BC-20</span>, o iFood pela porta financeira <span class="ref">BC-10</span>, a maquininha e o iFood Pago pelo relatório que você importa, o Pix pelo provedor <span class="ref">BR-94</span>.</td><td data-rotulo="Quando chega">A 99, a cada 6 horas; o iFood, depois da CN3; os relatórios, quando você importa.</td><td data-rotulo="Sem ele">"Falta o dado". Nunca uma conta pela tabela (CN-3).</td></tr>
+    <tr><td data-rotulo="Número"><b>O que caiu</b></td><td data-rotulo="De onde vem">O extrato em OFX que você importa <span class="ref">BR-22</span>. O Open Finance fica desligado (CN-15).</td><td data-rotulo="Quando chega">Quando você importa; o Mister lembra toda segunda.</td><td data-rotulo="Sem ele">"A caminho" até o extrato cobrir o dia.</td></tr>
+    <tr><td data-rotulo="Número"><b>O dinheiro</b></td><td data-rotulo="De onde vem">As sangrias do caixa e o acerto do entregador, contra o depósito no extrato.</td><td data-rotulo="Quando chega">No fechamento do caixa.</td><td data-rotulo="Sem ele">Fica "A caminho".</td></tr>
+  </tbody>
+</table></div>
+
+<h2 class="sub-h">Onde o plano precisa de ajuste</h2>
+<div class="cartao"><ol class="lista-pontos">
+  <li>O anexo 09 (§5.19) diz que o Regem já lê a API financeira do iFood. Não lê: só a da 99 (mig 549). O iFood espera a homologação (V8-4).</li>
+  <li>A ficha lista OFX, camt.053 e CNAB 240 <span class="ref">BR-22</span> <span class="ref">BR-80</span>; o Regem só lê OFX. A CN1 não muda isso: os outros formatos entram quando uma loja pedir.</li>
+  <li>"O Pix traz essa marca" <span class="ref">BR-34</span> vale para a API padrão do Banco Central. O Mercado Pago e o PagBank têm API própria: falta ver se a devolução por golpe vem marcada <span class="conf">[confirmar]</span>.</li>
+  <li>A taxa combinada por forma está no agente <code>custos-taxas</code>, na AG11. Sem ela, a conciliação não diz "acima do combinado". Entra aqui, na CN1, e o <code>custos-taxas</code> usa depois (CN-16).</li>
+  <li>"Mostra a taxa de verdade de cada venda" é a que a plataforma ou a maquininha informa, não uma conta do Regem (V8-6, CN-3).</li>
+  <li>A ficha não diz quem vê. O Regem já decidiu que o gerente não vê o banco nem a contagem (V8-2). Fica escrito (CN-13).</li>
+  <li>O iFood Pago (o pagamento online do Anota AI) não está nos lados da ficha. Entra pelo arquivo, na CN4 <span class="conf">[confirmar se a API financeira do iFood cobre]</span>.</li>
+</ol></div>
+
+<h2 class="sub-h">Fontes</h2>
+<ul class="fontes">
+  <li><span class="id">BC-10</span>iFood · conciliação sob demanda da API financeira (conferida em 14/12/2026): <a href="https://developer.ifood.com.br/pt-BR/docs/guides/modules/financial/api-reconciliation-ondemand.md">developer.ifood.com.br/…/api-reconciliation-ondemand.md</a></li>
+  <li><span class="id">BC-105</span>iFood · homologação do aplicativo: <a href="https://developer.ifood.com.br/pt-BR/docs/getting-started/homologation/overview.md">a homologação, no portal do desenvolvedor do iFood</a></li>
+  <li><span class="id">BC-15</span>iFood · contestar um cancelamento, pelo Portal ou pelo App, em até 7 dias: <a href="https://blog-parceiros.ifood.com.br/contestacao-cancelamento/">blog-parceiros.ifood.com.br/contestacao-cancelamento</a></li>
+  <li><span class="id">AE-198</span>iFood · quando o repasse cai e quando fica retido: <a href="https://blog-parceiros.ifood.com.br/repasse-ifood/">blog-parceiros.ifood.com.br/repasse-ifood</a></li>
+  <li><span class="id">MK-984</span>iFood · as taxas dos planos: <a href="https://blog-parceiros.ifood.com.br/taxas-ifood/">blog-parceiros.ifood.com.br/taxas-ifood</a></li>
+  <li><span class="id">BC-20</span>99 · a API financeira, como o Regem já lê (leitura do código, mig 549).</li>
+  <li><span class="id">AE-131</span>Decreto 12.712/2025 · o vale: 3,6% e 15 dias: <a href="https://www.planalto.gov.br/ccivil_03/_ato2023-2026/2025/decreto/D12712.htm">planalto.gov.br/…/D12712.htm</a></li>
+  <li><span class="id">AE-191</span>Banco Central · o desconto médio do cartão por trimestre: <a href="https://olinda.bcb.gov.br/olinda/servico/MPV_DadosAbertos/versao/v1/odata/DESCONTODA(trimestre=@trimestre)?@trimestre='20262'&amp;$format=json">olinda.bcb.gov.br/…/DESCONTODA</a></li>
+  <li><span class="id">AE-205</span>Banco Central · as taxas de juros, a antecipação: <a href="https://olinda.bcb.gov.br/olinda/servico/taxaJuros/versao/v2/odata/ConsultaUnificada">olinda.bcb.gov.br/…/taxaJuros</a></li>
+  <li><span class="id">BR-34</span>Banco Central · a API Pix: <a href="https://github.com/bacen/pix-api">github.com/bacen/pix-api</a></li>
+  <li><span class="id">BR-76</span>Regulamento do Pix e Manual do DICT (a devolução por golpe; a contestação da loja em até 80 dias, item 20.1.9): <a href="https://www.bcb.gov.br/estabilidadefinanceira/exibenormativo?tipo=Resolu%C3%A7%C3%A3o%20BCB&amp;numero=1">bcb.gov.br/…/exibenormativo</a> e <a href="https://www.bcb.gov.br/content/estabilidadefinanceira/pix/Regulamento_Pix/X_ManualOperacionaldoDICT.pdf">bcb.gov.br/…/X_ManualOperacionaldoDICT.pdf</a></li>
+  <li><span class="id">BR-109</span>Banco Central · o Pix e a segurança: <a href="https://www.bcb.gov.br/estabilidadefinanceira/pix-seguranca">bcb.gov.br/estabilidadefinanceira/pix-seguranca</a></li>
+  <li><span class="id">BR-94</span>Os relatórios do provedor do Pix: <a href="https://www.mercadopago.com.br/developers/pt/docs/reports/introduction">mercadopago.com.br/developers/…/reports</a> e <a href="https://developer.pagbank.com.br/docs/edi">developer.pagbank.com.br/docs/edi</a></li>
+  <li><span class="id">23/12</span>Busca nossa de 23/12/2026 · o MED no Mercado Pago (não achamos a marca na documentação para sistemas): <a href="https://www.mercadopago.com.br/ajuda/funcionamento-med-pix_30537">mercadopago.com.br/ajuda/funcionamento-med-pix</a> e <a href="https://www.mercadopago.com.br/developers/pt/support/devolucao-de-pix-em-caso-de-golpe_26182">a devolução de Pix em caso de golpe, no Mercado Pago</a></li>
+  <li><span class="id">BR-22</span>O extrato em OFX e em camt.053 (anexo 06a do plano). <span class="id">BR-80</span>FEBRABAN · CNAB 240: <a href="https://cmsarquivos.febraban.org.br/Arquivos/documentos/PDF/Layout%20padrao%20CNAB240%20V%2011_0%20-%202026_09_11.pdf">cmsarquivos.febraban.org.br/…/CNAB240</a></li>
+  <li><span class="id">BR-31</span>Open Finance · o preço de um agregador, desde R$&nbsp;2.500 por mês: <a href="https://www.pluggy.ai/precos">pluggy.ai/precos</a>. <span class="id">BR-29</span>Resolução Conjunta nº 1/2020: <a href="https://normativos.bcb.gov.br/Lists/Normativos/Attachments/51028/Res_Conj_0001_v10_L.pdf">normativos.bcb.gov.br/…/Res_Conj_0001</a></li>
+  <li><span class="id">BR-52</span>Lei Complementar 105/2001 · o sigilo bancário: <a href="https://www.planalto.gov.br/ccivil_03/leis/lcp/lcp105.htm">planalto.gov.br/ccivil_03/leis/lcp/lcp105.htm</a></li>
+  <li><span class="id">BR-8</span>Decreto 12.955/2026, art. 33, e <span class="id">BR-82</span>o comitê gestor do IBS · o split payment: <a href="https://www.planalto.gov.br/ccivil_03/_ato2023-2026/2026/decreto/D12955.htm">planalto.gov.br/…/D12955.htm</a> e <a href="https://www.cgibs.gov.br/split-payment">cgibs.gov.br/split-payment</a></li>
+  <li><span class="id">MK-976</span>O mercado · finanças para restaurante: <a href="https://f360.com.br/financas-para-restaurante/">f360.com.br/financas-para-restaurante</a></li>
+</ul>
+</section>
+
+<!-- ═════════════ CONCILIAÇÃO ═════════════ -->
+<section class="vista" id="v-conciliacao" data-mostra="vista:conciliacao" aria-labelledby="t-conc">
+<h1 id="t-conc">Conciliação</h1>
+<p class="intro">Financeiro › Banco e repasses ganha a aba "Conciliação", a primeira (CN-1). Cada linha é um recebível: o que devia cair no banco e o que caiu, no mês do extrato (CN-2). A lista de hoje, lançamento por lançamento, continua na aba "Extrato".</p>
+
+<div class="ctls">
+  <div class="ctl" role="group" aria-labelledby="c-g-est"><span id="c-g-est">A lista</span>
+    <button type="button" data-grupo="c-est" data-valor="cheia" data-padrao>Com recebíveis</button>
+    <button type="button" data-grupo="c-est" data-valor="semextrato">Sem extrato</button>
+    <button type="button" data-grupo="c-est" data-valor="vazia">Primeira vez</button>
+    <button type="button" data-grupo="c-est" data-valor="carregando">Carregando</button>
+    <button type="button" data-grupo="c-est" data-valor="erro">Erro</button>
+  </div>
+  <div class="ctl" role="group" aria-labelledby="c-g-quem"><span id="c-g-quem">Quem vê</span>
+    <button type="button" data-grupo="c-quem" data-valor="presidente" data-padrao>Presidente (todas as lojas)</button>
+    <button type="button" data-grupo="c-quem" data-valor="gerente">Gerente (Loja Centro)</button>
+  </div>
+  <div class="ctl" role="group" aria-labelledby="c-g-if"><span id="c-g-if">O iFood</span>
+    <button type="button" data-grupo="ifood" data-valor="porta" data-padrao>Com a porta financeira (depois da CN3)</button>
+    <button type="button" data-grupo="ifood" data-valor="hoje">Hoje, sem a porta</button>
+  </div>
+</div>
+
+<div class="tela">
+  <div class="tela-topo"><b>Financeiro › Banco e repasses</b><small>Burger da Praça · Todas as lojas</small></div>
+  <div class="tela-abas" role="group" aria-label="Partes de Banco e repasses" data-mostra="c-quem:presidente">
+    <button type="button" data-grupo="vista" data-valor="conciliacao">Conciliação</button>
+    <button type="button" data-toast="A lista de hoje, lançamento por lançamento (Casado, A conferir, Só no banco, Esperado, Não é da loja), continua nesta aba, sem mudar.">Extrato</button>
+    <button type="button" class="ir" data-grupo="vista" data-valor="ajustes">Ajustes</button>
+  </div>
+  <div class="tela-corpo">
+    <div data-mostra="c-quem:gerente">
+      <div class="vazio"><b>Banco e repasses fica com o presidente</b>O gerente não vê este item no menu, e o servidor não manda nem a contagem (V8-2, CN-13). As taxas do mês da sua loja ficam em Financeiro › Formas de pagamento › Taxas do mês.<div class="acoes-l"><button type="button" class="bt-a ir" data-grupo="vista" data-valor="taxas">Ver as taxas do mês</button></div></div>
+    </div>
+    <div data-mostra="c-quem:presidente">
+      <div data-mostra="c-est:cheia">
+        <p class="leitura" role="status"><span class="bol" aria-hidden="true"></span><span id="c-leitura"></span></p>
+        <div class="busca">
+          <label class="sr" for="c-mes">Mês do extrato</label><select id="c-mes"><option value="dez">Dezembro (em aberto)</option><option value="nov">Novembro (fechado)</option></select>
+          <label class="sr" for="c-loja">Loja</label><select id="c-loja"><option value="">Todas as lojas</option><option>Loja Centro</option><option>Loja Norte</option></select>
+        </div>
+        <div id="c-dez">
+          <div class="blocos tres">
+            <div class="pilha">
+            <section class="bloco" aria-labelledby="c-mes-t">
+              <h3 id="c-mes-t">Dezembro, até o extrato de 22/12</h3>
+              <p id="c-mes-sub"></p>
+              <div class="numeros" id="c-numeros"></div>
+              <ul class="partes" id="c-partes"></ul>
+            </section>
+            <section class="bloco" aria-labelledby="c-meses-t">
+              <h3 id="c-meses-t">Os meses</h3>
+              <ul class="meses">
+                <li><div class="m-cab"><b>Novembro</b><span class="chip ok">Fechado</span></div><span>Fechado por você na sexta, 04/12, com o PIN: 41 recebíveis, R$&nbsp;52.318,40 deviam cair e R$&nbsp;52.299,70 caíram. A diferença de R$&nbsp;18,70 são 2 ajustes que você aceitou.</span><div class="acoes-l"><button type="button" class="bt-a peq" data-abre="dlg" data-resp="reabrir">Reabrir novembro</button></div></li>
+                <li><div class="m-cab"><b>Dezembro</b><span class="chip ouro">Em aberto</span></div><span>O extrato vai até 22/12. Fecha quando cobrir até 31/12; o que estiver "a explicar" pede você antes.</span><div class="acoes-l"><button type="button" class="bt-a peq pri" disabled aria-describedby="c-fechar-pq">Fechar dezembro</button></div><small class="dica" id="c-fechar-pq">Ainda não dá: falta o extrato de 23 a 31/12.</small></li>
+              </ul>
+            </section>
+            </div>
+            <section class="bloco" aria-labelledby="c-pede-t">
+              <h3 id="c-pede-t">O que pede você</h3>
+              <p id="c-pede-sub"></p>
+              <ol class="ordem" id="c-pede"></ol>
+            </section>
+            <section class="bloco larga" aria-labelledby="c-graf-t">
+              <h3 id="c-graf-t">Devia cair × caiu, por canal</h3>
+              <p class="g-leg"><span><i style="background:#6F879C" aria-hidden="true"></i>Devia cair</span><span><i style="background:var(--ok)" aria-hidden="true"></i>Caiu</span></p>
+              <ul class="grafico" id="c-grafico"></ul>
+            </section>
+          </div>
+
+          <h2 class="titulo-lista"><span>Recebíveis de dezembro</span> <span class="n" id="c-n"></span></h2>
+          <div class="acoes-l" style="margin:0 0 12px">
+            <button type="button" class="bt-a pri" data-toast="Abre a importação de hoje, em 3 passos: o arquivo OFX do banco, a conferência e a gravação.">＋ Importar o extrato</button>
+            <button type="button" class="bt-a" data-abre="dlg" data-resp="importar">Importar um relatório</button>
+            <button type="button" class="bt-a ir" data-grupo="vista" data-valor="ajustes">Ajustes</button>
+          </div>
+          <div class="sits" id="c-sits" role="group" aria-label="Situações dos recebíveis"></div>
+          <div class="busca">
+            <label class="sr" for="c-txt">Buscar recebível</label><input id="c-txt" type="search" placeholder="Buscar canal, loja ou pedido" autocomplete="off">
+            <label class="sr" for="c-canal">Canal</label><select id="c-canal"><option value="">Todos os canais</option><option value="ifood">iFood</option><option value="99">99</option><option value="maq">Maquininha</option><option value="pix">Pix do cardápio</option><option value="vale">Vale refeição</option><option value="dep">Dinheiro depositado</option><option value="anota">Anota AI · iFood Pago</option><option value="fora">Sem venda</option></select>
+          </div>
+          <div class="tab-larga"><table><caption class="sr">Recebíveis de dezembro</caption>
+            <thead><tr><th>Recebível</th><th>Situação</th><th>Devia cair</th><th>Caiu</th><th>Diferença</th><th><span class="sr">Ação</span></th></tr></thead>
+            <tbody id="c-tbody"></tbody></table></div>
+          <ul class="linhas so-estreito" id="c-cartoes"></ul>
+          <div class="vazio" id="c-nada" hidden><b>Nenhum recebível nesta situação</b>Mude a situação, a busca, o canal ou a loja.<div class="acoes-l"><button type="button" class="bt-a peq" id="c-limpa">Limpar os filtros</button></div></div>
+        </div>
+        <div id="c-nov" hidden>
+          <div class="vazio"><b>Novembro está fechado</b>Fechado por você na sexta, 04/12, com o PIN: 41 recebíveis bateram ou foram aceitos. Nada de novembro muda sem reabrir; reabrir pede o motivo e o PIN.<div class="acoes-l"><button type="button" class="bt-a" data-abre="dlg" data-resp="reabrir">Reabrir novembro</button></div></div>
+        </div>
+      </div>
+      <div data-mostra="c-est:semextrato">
+        <div class="aviso-faixa warn"><b>Sem o extrato, falta um dos três lados</b><span>O Regem mostra o que devia cair — a venda e o que a 99 informou —, mas não sabe o que caiu. Nada vira "Não caiu" sem o extrato.</span></div>
+        <div class="vazio"><b>Importe o extrato de dezembro</b>Baixe o extrato em OFX no site do seu banco, conta por conta, e importe aqui. O Regem não entra no banco com a sua senha.<div class="acoes-l"><button type="button" class="bt-a pri" data-toast="Abre a importação de hoje, em 3 passos: o arquivo OFX do banco, a conferência e a gravação.">Importar o extrato</button><button type="button" class="bt-a" data-toast="No site do banco: Extrato › escolher o período › Exportar › OFX (o nome muda de banco para banco).">Como baixar o OFX</button></div></div>
+      </div>
+      <div data-mostra="c-est:vazia">
+        <div class="vazio"><b>Comece pelos três lados</b>A venda o Regem já tem. Faltam o banco e o combinado.</div>
+        <ol class="passos">
+          <li><div>Importe o extrato em OFX<small>Uma conta por loja, como em Banco e repasses hoje.</small></div></li>
+          <li><div>Informe a taxa combinada de cada forma<small>Em Financeiro › Formas de pagamento. A do iFood e a da 99 já estão em Taxas e margem.</small></div></li>
+          <li><div>Importe o relatório da maquininha<small>Sem ele, a conciliação mostra o que caiu, mas não diz a taxa cobrada.</small></div></li>
+        </ol>
+        <div class="acoes-l"><button type="button" class="bt-a pri" data-toast="Abre a importação de hoje, em 3 passos: o arquivo OFX do banco, a conferência e a gravação.">Importar o extrato</button><button type="button" class="bt-a ir" data-grupo="vista" data-valor="taxas">Informar as taxas</button></div>
+      </div>
+      <div data-mostra="c-est:carregando" aria-busy="true"><p class="sr" role="status">Carregando a conciliação…</p><div class="esqueleto" aria-hidden="true"><span></span><span></span><span></span><span></span></div></div>
+      <div data-mostra="c-est:erro"><div class="erro-bloco" role="alert"><span>Não consegui abrir a conciliação agora. O extrato importado continua guardado, e os avisos do Mister continuam saindo.</span><button type="button" class="bt-a peq" data-toast="Tentando de novo…">Tentar de novo</button></div></div>
+    </div>
+  </div>
+</div>
+
+<h2 class="sub-h">O que cada situação quer dizer</h2>
+<div class="cartao"><dl class="kvp marcas">
+  <dt><span class="chip crit">Retido</span></dt><dd>A plataforma informou o repasse, mas segurou o dinheiro, com o motivo (um contrato de crédito ou uma negociação de recebíveis ligada ao CNPJ) <span class="ref">AE-198</span>. Pede "você reconhece?" no dia (CN-11).</dd>
+  <dt><span class="chip crit">Devolvido por golpe</span></dt><dd>O provedor do Pix devolveu um Pix porque quem pagou disse ao banco dele que foi golpe. Não é erro de caixa; dá para contestar <span class="ref">BR-76</span> (CN-10).</dd>
+  <dt><span class="chip crit">Não caiu</span></dt><dd>Passou o previsto mais os dias de espera (5, de fábrica), e nada parecido no extrato das contas da empresa.</dd>
+  <dt><span class="chip warn">Diferença a explicar</span></dt><dd>Caiu, mas diferente do que devia cair, e uma parte ninguém explicou ainda.</dd>
+  <dt><span class="chip warn">Acima do combinado</span></dt><dd>A taxa ou o prazo cobrado passa do combinado em Formas de pagamento ou em Taxas e margem.</dd>
+  <dt><span class="chip ouro">Sem venda</span></dt><dd>Entrou dinheiro sem venda que explique. Pede o "Isso é o quê?", como em Banco e repasses hoje.</dd>
+  <dt><span class="chip neu">Falta o dado</span></dt><dd>Falta o relatório, a planilha ou a porta da plataforma. O Regem mostra o que tem e não estima (CN-3).</dd>
+  <dt><span class="chip info">A caminho</span></dt><dd>O previsto ainda não passou do extrato importado.</dd>
+  <dt><span class="chip ok">Ajuste aceito</span></dt><dd>A diferença ficou, com o motivo e o PIN de quem aceitou. Dá para desfazer, também com o PIN.</dd>
+  <dt><span class="chip ok">Bateu</span></dt><dd>O que caiu é o que devia cair, no prazo.</dd>
+</dl></div>
+</section>
+
+<!-- ═════════════ TAXAS ═════════════ -->
+<section class="vista" id="v-taxas" data-mostra="vista:taxas" aria-labelledby="t-taxas">
+<h1 id="t-taxas">Taxas</h1>
+<p class="intro">Financeiro › Formas de pagamento ganha a aba "Taxas do mês": cada forma, em cada loja, com a taxa combinada, a cobrada e o que passou no mês (CN-4). O combinado do cartão, do Pix e do vale fica na gaveta da forma; o do iFood e o da 99 continua em Delivery › Gestão do catálogo › Taxas e margem, onde a calculadora de preço já usa. Comparar com a média do mercado e propor outra maquininha fica com o agente <code>custos-taxas</code> (CN-16).</p>
+
+<div class="ctls">
+  <div class="ctl" role="group" aria-labelledby="t-g-est"><span id="t-g-est">A lista</span>
+    <button type="button" data-grupo="t-est" data-valor="cheia" data-padrao>Com taxas</button>
+    <button type="button" data-grupo="t-est" data-valor="vazia">Nenhum combinado ainda</button>
+    <button type="button" data-grupo="t-est" data-valor="carregando">Carregando</button>
+    <button type="button" data-grupo="t-est" data-valor="erro">Erro</button>
+  </div>
+  <div class="ctl" role="group" aria-labelledby="t-g-quem"><span id="t-g-quem">Quem vê</span>
+    <button type="button" data-grupo="t-quem" data-valor="presidente" data-padrao>Presidente (todas as lojas)</button>
+    <button type="button" data-grupo="t-quem" data-valor="gerval">Gerente com "Ver valores em R$"</button>
+    <button type="button" data-grupo="t-quem" data-valor="gersem">Gerente sem "Ver valores em R$"</button>
+  </div>
+  <div class="ctl" role="group" aria-labelledby="t-g-if"><span id="t-g-if">O iFood</span>
+    <button type="button" data-grupo="ifood" data-valor="porta">Com a porta financeira (depois da CN3)</button>
+    <button type="button" data-grupo="ifood" data-valor="hoje">Hoje, sem a porta</button>
+  </div>
+</div>
+
+<div class="tela">
+  <div class="tela-topo"><b>Financeiro › Formas de pagamento</b><small data-mostra="t-quem:presidente">Burger da Praça · Todas as lojas</small><small data-mostra="t-quem:gerval|gersem">Burger da Praça · Loja Centro</small></div>
+  <div class="tela-abas" role="group" aria-label="Partes de Formas de pagamento">
+    <button type="button" data-toast="A lista das formas de pagamento de cada loja, como hoje. A gaveta da forma ganha a parte &quot;O combinado&quot;.">Formas</button>
+    <button type="button" data-grupo="vista" data-valor="taxas">Taxas do mês</button>
+  </div>
+  <div class="tela-corpo">
+    <div data-mostra="t-est:cheia">
+      <p class="leitura" role="status"><span class="bol" aria-hidden="true"></span><span id="t-leitura"></span></p>
+      <div class="aviso-faixa info" id="t-resumo"></div>
+      <h2 class="titulo-lista"><span>Taxas de dezembro</span> <span class="n" id="t-n"></span></h2>
+      <div class="sits" id="t-sits" role="group" aria-label="Situações das taxas"></div>
+      <div class="busca">
+        <label class="sr" for="t-txt">Buscar forma</label><input id="t-txt" type="search" placeholder="Buscar forma ou quem cobra" autocomplete="off">
+        <label class="sr" for="t-loja" data-mostra="t-quem:presidente">Loja</label><select id="t-loja" data-mostra="t-quem:presidente"><option value="">Todas as lojas</option><option>Loja Centro</option><option>Loja Norte</option></select>
+        <span class="fixa" data-mostra="t-quem:gerval|gersem">Loja Centro</span>
+      </div>
+      <div class="tab-larga"><table><caption class="sr">Taxas de dezembro</caption>
+        <thead id="t-thead"></thead><tbody id="t-tbody"></tbody></table></div>
+      <ul class="linhas so-estreito" id="t-cartoes"></ul>
+      <div class="vazio" id="t-nada" hidden><b>Nenhuma forma nesta situação</b>Mude a situação, a busca ou a loja.<div class="acoes-l"><button type="button" class="bt-a peq" id="t-limpa">Limpar os filtros</button></div></div>
+      <p class="dica" data-mostra="t-quem:gersem">Sem "Ver valores em R$", o servidor não manda a taxa nem os valores: só a forma, quem cobra e a situação (CN-13).</p>
+      <p class="dica" data-mostra="t-quem:gerval">Você vê a Loja Centro. Mudar o combinado é do presidente.</p>
+    </div>
+    <div data-mostra="t-est:vazia">
+      <div class="vazio"><b>Nenhuma taxa combinada ainda</b>Informe a taxa e o prazo que o contrato de cada forma diz. Sem o combinado, a conciliação mostra o que foi cobrado, sem dizer se está acima.<div class="acoes-l"><button type="button" class="bt-a pri" data-abre="dlg" data-resp="taxa" data-tipo="taxa" data-alvo="t-va">Informar o primeiro combinado</button></div></div>
+    </div>
+    <div data-mostra="t-est:carregando" aria-busy="true"><p class="sr" role="status">Carregando as taxas…</p><div class="esqueleto" aria-hidden="true"><span></span><span></span><span></span></div></div>
+    <div data-mostra="t-est:erro"><div class="erro-bloco" role="alert"><span>Não consegui abrir as taxas do mês agora. O combinado de cada forma continua guardado.</span><button type="button" class="bt-a peq" data-toast="Tentando de novo…">Tentar de novo</button></div></div>
+  </div>
+</div>
+
+<h2 class="sub-h">O que cada situação quer dizer</h2>
+<div class="cartao"><dl class="kvp marcas">
+  <dt><span class="chip warn">Acima do combinado</span></dt><dd>A taxa cobrada passa da combinada. A diferença do mês aparece em reais e na conciliação.</dd>
+  <dt><span class="chip warn">Prazo acima</span></dt><dd>A taxa é a combinada, mas o dinheiro caiu depois do prazo combinado (no vale, até 15 dias <span class="ref">AE-131</span>).</dd>
+  <dt><span class="chip ouro">Sem o combinado</span></dt><dd>Ninguém informou o contrato desta forma.</dd>
+  <dt><span class="chip neu">Falta o dado</span></dt><dd>Falta o relatório ou a porta de quem cobra. O Regem não calcula a taxa pelo que caiu (CN-9).</dd>
+  <dt><span class="chip ok">Igual ao combinado</span></dt><dd>A taxa e o prazo conferem.</dd>
+</dl></div>
+</section>
+
+<!-- ═════════════ NO CELULAR ═════════════ -->
+<section class="vista" id="v-celular" data-mostra="vista:celular" aria-labelledby="t-celular">
+<h1 id="t-celular">No celular</h1>
+<p class="intro">A conversa com o Mister, no WhatsApp (a fase CN5). Quem escolhe a hora de falar é a IA do Mister, com o que a conciliação leva à caixa "Para você"; o repasse retido sai no dia. O Mister lê e propõe; o que mexe num registro de dinheiro passa pelo PIN de aprovação, e nada paga nem transfere.</p>
+<div class="fones">
+  <div class="fone"><div class="vidro"><div class="wa-topo"><span class="av">M</span><div><b>Mister</b><small>administrador virtual</small></div></div><div class="bolhas">
+    <div class="sistema">Terça, 22/12</div>
+    <div class="bolha dele"><p>Li o relatório da maquininha da <b>Loja Centro</b>. No <b>crédito à vista</b>, ela cobrou <b>2,79%</b> no que caiu de 01 a 22/12 (as vendas de 01 a 22/11). O combinado em Formas de pagamento é <b>2,49%</b>.</p><p>São <b>R$&nbsp;55,20 a mais</b> em R$&nbsp;18.400,00 de vendas.</p><div class="botoes-wa"><span>Texto para a maquininha</span><span>Ver na tela</span></div><span class="hora">18:10</span></div>
+    <div class="bolha meu"><p>Texto para a maquininha</p><span class="hora">18:31</span></div>
+    <div class="bolha dele"><p>Pronto para você mandar pelo canal da maquininha:</p><p>"Loja Centro, CNPJ 12.345.678/0001-95. No crédito à vista, a taxa combinada é 2,49%. De 01 a 22/12 foi cobrado 2,79%: R$&nbsp;55,20 a mais em R$&nbsp;18.400,00. Peço a revisão e a devolução da diferença."</p><p>Eu não falo com a maquininha por você.</p><span class="hora">18:31</span></div>
+  </div></div><p class="leg">A maquininha cobrou mais</p></div>
+
+  <div class="fone"><div class="vidro"><div class="wa-topo"><span class="av">M</span><div><b>Mister</b><small>administrador virtual</small></div></div><div class="bolhas">
+    <div class="sistema">Terça, 15/12</div>
+    <div class="bolha dele"><p>O repasse da <b>99</b> da <b>Loja Norte</b> não caiu: <b>R$&nbsp;1.206,89</b>, da semana de 30/11 a 06/12, previsto para quarta, 09/12.</p><p>Procurei no extrato até ontem, nas contas final 4821 e 7730. A 99 não informou retenção nem ajuste.</p><div class="botoes-wa"><span>Texto para a 99</span><span>Ver na tela</span></div><span class="hora">08:40</span></div>
+    <div class="bolha meu"><p>manda o texto</p><span class="hora">09:12</span></div>
+    <div class="bolha dele"><p>"Loja Norte (filial 0002). O repasse da semana de 30/11 a 06/12, R$&nbsp;1.206,89, previsto para 09/12/2026, não caiu na conta cadastrada. Peço a data do pagamento e o comprovante."</p><p>É pelo suporte da 99 para lojas. Volto a olhar a cada extrato novo.</p><span class="hora">09:12</span></div>
+  </div></div><p class="leg">O repasse que não caiu</p></div>
+
+  <div class="fone"><div class="vidro"><div class="wa-topo"><span class="av">M</span><div><b>Mister</b><small>administrador virtual</small></div></div><div class="bolhas">
+    <div class="sistema">Sexta, 04/12</div>
+    <div class="bolha dele"><p><b>Novembro bateu</b> com o extrato: 41 recebíveis, R$&nbsp;52.318,40 deviam cair e R$&nbsp;52.299,70 caíram. A diferença de R$&nbsp;18,70 são 2 ajustes que você aceitou.</p><p>Quer fechar novembro? Fechado, nada dele muda sem você reabrir.</p><div class="botoes-wa"><span>Fechar novembro</span><span>Agora não</span></div><span class="hora">17:55</span></div>
+    <div class="bolha meu"><p>Fechar novembro</p><span class="hora">18:40</span></div>
+    <div class="bolha dele"><p>Vou fazer: fechar novembro, nas duas lojas.</p><div class="botoes-wa"><span>🔐 Aprovar com o PIN</span></div><span class="hora">18:40</span></div>
+    <div class="bolha dele"><p>Fechado às 18:42. ✅</p><span class="hora">18:42</span></div>
+  </div></div><p class="leg">O mês que bateu</p></div>
+
+  <div class="fone"><div class="vidro"><div class="wa-topo"><span class="av">M</span><div><b>Mister</b><small>administrador virtual</small></div></div><div class="bolhas">
+    <div class="sistema">Terça, 22/12</div>
+    <div class="bolha dele"><p>Entrou um <b>Pix de R$&nbsp;250,00</b> na conta final 4821, na segunda, 21/12, e não achei venda desse valor. Isso é o quê?</p><div class="botoes-wa"><span>Pix de cliente</span><span>Não é da loja</span><span>Outra coisa</span></div><span class="hora">08:20</span></div>
+    <div class="bolha meu"><p>acho que é uma encomenda, vou ver com a Marina</p><span class="hora">08:47</span></div>
+    <div class="bolha dele"><p>Combinado. Deixo como "Sem venda" na tela. Quando souber, me diga, ou use "Isso é o quê?" em Banco e repasses.</p><p>Se for encomenda, ela entra no faturamento quando for lançada no PDV; eu não lanço venda.</p><span class="hora">08:47</span></div>
+  </div></div><p class="leg">O Pix que entrou sem venda</p></div>
+
+  <div class="fone"><div class="vidro"><div class="wa-topo"><span class="av">M</span><div><b>Mister</b><small>administrador virtual</small></div></div><div class="bolhas">
+    <div class="sistema">Sábado, 19/12</div>
+    <div class="bolha dele"><p>Saiu <b>R$&nbsp;86,50</b>: o provedor do Pix devolveu o Pix do <b>pedido 1187</b> (quarta, 02/12), porque quem pagou disse ao banco dele que foi golpe.</p><p>Não é erro de caixa. O pedido foi entregue, e dá para contestar até <b>09/03/2027</b>, pelo provedor do Pix.</p><div class="botoes-wa"><span>Texto para contestar</span><span>Ver na tela</span></div><span class="hora">11:05</span></div>
+    <div class="bolha meu"><p>Texto para contestar</p><span class="hora">11:30</span></div>
+    <div class="bolha dele"><p>"Pedido 1187, pago no Pix em 02/12/2026, R$&nbsp;86,50, entregue no mesmo dia. Devolvido em 19/12/2026 por suspeita de golpe. Peço a análise da contestação; o registro da entrega vai junto."</p><p>Quem manda é você, pelo provedor do Pix.</p><span class="hora">11:30</span></div>
+  </div></div><p class="leg">O Pix devolvido por golpe</p></div>
+
+  <div class="fone"><div class="vidro"><div class="wa-topo"><span class="av">M</span><div><b>Mister</b><small>administrador virtual · Marina, gerente</small></div></div><div class="bolhas">
+    <div class="sistema">Quarta, 23/12</div>
+    <div class="bolha meu"><p>o ifood já pagou essa semana?</p><span class="hora">10:02</span></div>
+    <div class="bolha dele"><p>Marina, os repasses e o banco ficam com o presidente: não consigo te mostrar.</p><p>Na tela, você vê as taxas do mês da Loja Centro, em Financeiro › Formas de pagamento › Taxas do mês.</p><p>Quer que eu avise o presidente que você perguntou?</p><div class="botoes-wa"><span>Avisar</span><span>Não precisa</span></div><span class="hora">10:02</span></div>
+    <div class="bolha meu"><p>Avisar</p><span class="hora">10:03</span></div>
+    <div class="bolha dele"><p>Avisei. ✅</p><span class="hora">10:03</span></div>
+  </div></div><p class="leg">A gerente pergunta</p></div>
+
+  <div class="fone"><div class="vidro"><div class="wa-topo"><span class="av">M</span><div><b>Mister</b><small>administrador virtual</small></div></div><div class="bolhas">
+    <div class="sistema">Quarta, 16/12</div>
+    <div class="bolha dele"><p>O repasse do <b>iFood</b> de hoje, da Loja Centro, veio <b>R$&nbsp;120,00 menor</b> que a soma dos pedidos: caiu R$&nbsp;3.142,00, e os pedidos davam R$&nbsp;3.262,00. Dois cancelamentos explicam R$&nbsp;85,00. Falta entender R$&nbsp;35,00. Quer ver?</p><div class="botoes-wa"><span>Quero</span><span>Depois</span></div><span class="hora">09:30</span></div>
+    <div class="bolha meu"><p>Quero</p><span class="hora">09:41</span></div>
+    <div class="bolha dele"><p>Os pedidos 4410 (R$&nbsp;47,00) e 4427 (R$&nbsp;38,00) foram cancelados pelo iFood depois de entregues. Dá para contestar no Portal do Parceiro até 7 dias depois de cada um: o 4410 até sábado, 19/12, e o 4427 até domingo, 20/12.</p><p>Os R$&nbsp;35,00 o iFood chama só de "ajuste", sem descrição. Monto o texto para perguntar?</p><span class="hora">09:41</span></div>
+  </div></div><p class="leg">O exemplo do plano (depois da CN3)</p></div>
+
+  <div class="fone"><div class="vidro"><div class="wa-topo"><span class="av">M</span><div><b>Mister</b><small>administrador virtual</small></div></div><div class="bolhas">
+    <div class="sistema">Quarta, 09/12</div>
+    <div class="bolha dele"><p>O iFood informou que o repasse de hoje da <b>Loja Norte</b>, <b>R$&nbsp;2.356,96</b>, ficou <b>retido</b>. O motivo que ele dá: um contrato de crédito ou uma negociação de recebíveis ligada ao CNPJ.</p><p>Você reconhece esse contrato?</p><div class="botoes-wa"><span>Reconheço</span><span>Não reconheço</span></div><span class="hora">08:15</span></div>
+    <div class="bolha meu"><p>Não reconheço</p><span class="hora">08:22</span></div>
+    <div class="bolha dele"><p>Então ligue para o iFood e para o seu banco pelo telefone do site oficial de cada um, nunca por um número que chegou por mensagem.</p><p>Montei o texto com o repasse, a data e a loja: está em Banco e repasses › Conciliação. Eu não pago, não transfiro e não mexo em conta.</p><span class="hora">08:22</span></div>
+  </div></div><p class="leg">O repasse retido (depois da CN3)</p></div>
+</div>
+</section>
+
+<!-- ═════════════ AJUSTES ═════════════ -->
+<section class="vista" id="v-ajustes" data-mostra="vista:ajustes" aria-labelledby="t-ajustes">
+<h1 id="t-ajustes">Ajustes</h1>
+<p class="intro">Banco e repasses › Ajustes, só do presidente, no modelo dos ajustes das Configurações: os grupos, a busca e a barra das alterações que ainda não foram salvas. Mandar o resumo à contadora pede o PIN de aprovação ao salvar. O que protege o dinheiro fica com cadeado.</p>
+<div class="ctls">
+  <div class="ctl" role="group" aria-labelledby="ajustes-g-quem"><span id="ajustes-g-quem">Quem vê</span>
+    <button type="button" data-grupo="ajustes-quem" data-valor="presidente" data-padrao>Presidente</button>
+    <button type="button" data-grupo="ajustes-quem" data-valor="gerente">Gerente</button>
+  </div>
+  <div class="ctl" role="group" aria-labelledby="ajustes-g-mud"><span id="ajustes-g-mud">As alterações</span>
+    <button type="button" data-grupo="ajustes-mud" data-valor="sem" data-padrao>Nada mudado</button>
+    <button type="button" data-grupo="ajustes-mud" data-valor="com">2 alterações, uma pede o PIN</button>
+  </div>
+</div>
+
+<div class="tela">
+  <div class="tela-topo"><b>Banco e repasses › Ajustes</b><small>Burger da Praça</small></div>
+  <div class="tela-corpo">
+    <div data-mostra="ajustes-quem:gerente"><div class="vazio"><b>Os ajustes da conciliação são do presidente</b>As taxas do mês da sua loja ficam em Financeiro › Formas de pagamento › Taxas do mês.</div></div>
+    <div data-mostra="ajustes-quem:presidente">
+      <p class="resumo" role="status" id="ajustes-resumo"></p>
+      <div class="sits" id="ajustes-sits" role="group" aria-label="Situações dos ajustes"></div>
+      <div class="busca"><label class="sr" for="ajustes-busca">Buscar ajuste</label><input id="ajustes-busca" type="search" placeholder="Buscar ajuste" autocomplete="off"></div>
+
+      <section class="grupo" aria-labelledby="ajustes-g1"><header><h3 id="ajustes-g1">O que conta como bateu</h3><span class="ajustes-cont"></span></header>
+        <div class="aj"><div><span class="rot-aj">Casar sozinho</span><span class="ajuda">Só com o valor exato, de 2 dias antes a 5 dias depois do previsto, um par de cada lado (V8-7, CN-5).</span></div><div class="ctrl"><span class="trava"><span aria-hidden="true">🔒</span> Só valor exato</span></div></div>
+        <div class="aj"><div><label class="rot-aj" for="aj-dias">Dias de espera depois do previsto</label><span class="ajuda">Passou disso sem cair, vira "Não caiu" e o Mister avisa.</span></div><div class="ctrl"><select class="inp" id="aj-dias" data-aj data-v0="5"><option value="3">3 dias</option><option value="5" selected>5 dias</option><option value="7">7 dias</option></select></div></div>
+        <div class="aj"><div><label class="rot-aj" for="aj-aviso">Diferença que vale aviso</label><span class="ajuda">Abaixo disso, a diferença fica na lista e não vai ao Mister. Não é aceita sozinha.</span></div><div class="ctrl"><select class="inp" id="aj-aviso" data-aj data-v0="500"><option value="100">R$ 1,00</option><option value="500" selected>R$ 5,00</option><option value="2000">R$ 20,00</option></select></div></div>
+        <div class="aj"><div><span class="rot-aj">Aceitar uma diferença</span><span class="ajuda">Sempre uma pessoa, com o motivo e o PIN de aprovação; nunca sozinho (CN-6).</span></div><div class="ctrl"><span class="trava"><span aria-hidden="true">🔒</span> Com você e o PIN</span></div></div>
+      </section>
+
+      <section class="grupo" aria-labelledby="ajustes-g2"><header><h3 id="ajustes-g2">De onde vem cada lado</h3><span class="ajustes-cont"></span></header>
+        <div class="aj"><div><span class="rot-aj">Repasses da 99</span><span class="ajuda">Pela API financeira da 99, a cada 6 horas <span class="ref">BC-20</span>.</span></div><div class="ctrl"><span class="chip ok">Lendo · hoje, 06:00</span></div></div>
+        <div class="aj"><div><span class="rot-aj">Repasses do iFood</span><span class="ajuda">Pela porta financeira, depois da homologação (CN-8) <span class="ref">BC-10</span>.</span></div><div class="ctrl"><span class="chip warn">Espera a homologação</span></div></div>
+        <div class="aj"><div><span class="rot-aj">Relatório da maquininha · Loja Centro</span><span class="ajuda">O arquivo de recebimentos, baixado no site da maquininha (CN-9).</span></div><div class="ctrl"><span class="chip ok">Último: 22/12</span><button type="button" class="bt-a peq" data-abre="dlg" data-resp="importar">Importar</button></div></div>
+        <div class="aj"><div><span class="rot-aj">Relatório da maquininha · Loja Norte</span></div><div class="ctrl"><span class="chip warn">Nunca importado</span><button type="button" class="bt-a peq" data-abre="dlg" data-resp="importar">Importar</button></div></div>
+        <div class="aj"><div><label class="rot-aj" for="aj-ofx">Lembrar de importar o extrato</label><span class="ajuda">O extrato em OFX, conta por conta. Sem ele, nada vira "Não caiu".</span></div><div class="ctrl"><select class="inp" id="aj-ofx" data-aj data-v0="seg"><option value="seg" selected>Toda segunda</option><option value="util">Todo dia útil</option><option value="nao">Não lembrar</option></select></div></div>
+        <div class="aj"><div><span class="rot-aj">Pix devolvido por golpe</span><span class="ajuda">Pela marca que o provedor do Pix manda <span class="conf">[confirmar]</span>; sem ela, pelo débito com o número do Pix.</span></div><div class="ctrl"><span class="trava"><span aria-hidden="true">🔒</span> Sempre separado</span></div></div>
+      </section>
+
+      <section class="grupo" aria-labelledby="ajustes-g3"><header><h3 id="ajustes-g3">Avisos pelo Mister</h3><span class="ajustes-cont"></span></header>
+        <div class="aj"><div><span class="rot-aj" id="aj-r-naocaiu">Repasse que não caiu</span><span class="ajuda">Depois dos dias de espera, com o texto pronto para o canal.</span></div><div class="ctrl"><span class="liga-txt"></span><button type="button" class="liga" role="switch" aria-checked="true" data-aj data-v0="true" aria-labelledby="aj-r-naocaiu"></button></div></div>
+        <div class="aj"><div><span class="rot-aj" id="aj-r-taxa">Taxa acima do combinado</span><span class="ajuda">Quando o relatório chega, e no resumo da semana.</span></div><div class="ctrl"><span class="liga-txt"></span><button type="button" class="liga" role="switch" aria-checked="true" data-aj data-v0="true" aria-labelledby="aj-r-taxa"></button></div></div>
+        <div class="aj"><div><span class="rot-aj" id="aj-r-golpe">Pix devolvido por golpe</span><span class="ajuda">No dia, com o prazo para contestar <span class="ref">BR-76</span>.</span></div><div class="ctrl"><span class="liga-txt"></span><button type="button" class="liga" role="switch" aria-checked="true" data-aj data-v0="true" aria-labelledby="aj-r-golpe"></button></div></div>
+        <div class="aj"><div><span class="rot-aj" id="aj-r-mes">O mês que bateu, para fechar</span><span class="ajuda">Quando o extrato cobre o mês inteiro e nada pede você.</span></div><div class="ctrl"><span class="liga-txt"></span><button type="button" class="liga" role="switch" aria-checked="true" data-aj data-v0="true" aria-labelledby="aj-r-mes"></button></div></div>
+        <div class="aj"><div><span class="rot-aj">Repasse retido</span><span class="ajuda">Sempre no dia, com o "você reconhece?" (CN-11).</span></div><div class="ctrl"><span class="trava"><span aria-hidden="true">🔒</span> Sempre avisa</span></div></div>
+        <div class="aj"><div><span class="rot-aj" id="aj-r-cont">Mandar o resumo do mês fechado à contadora</span><span class="ajuda">Rita Moraes, da Contábil Horizonte: só os totais por canal e as diferenças, sem o extrato <span class="ref">BR-52</span>. Ligar pede o PIN ao salvar.</span></div><div class="ctrl"><span class="liga-txt"></span><button type="button" class="liga" role="switch" aria-checked="false" data-aj data-pin data-v0="false" aria-labelledby="aj-r-cont"></button></div></div>
+      </section>
+
+      <section class="grupo" aria-labelledby="ajustes-g4"><header><h3 id="ajustes-g4">Fechar o mês</h3><span class="ajustes-cont"></span></header>
+        <div class="aj"><div><label class="rot-aj" for="aj-fechar">Lembrar de fechar o mês</label><span class="ajuda">Só lembra quando o extrato já cobre o mês inteiro.</span></div><div class="ctrl"><select class="inp" id="aj-fechar" data-aj data-v0="5"><option value="5" selected>No dia 5</option><option value="10">No dia 10</option><option value="nao">Não lembrar</option></select></div></div>
+        <div class="aj"><div><span class="rot-aj">Quem fecha</span><span class="ajuda">Fechado, nada do mês muda (CN-12).</span></div><div class="ctrl"><span class="trava"><span aria-hidden="true">🔒</span> O presidente, com o PIN</span></div></div>
+        <div class="aj"><div><span class="rot-aj">Reabrir um mês fechado</span></div><div class="ctrl"><span class="trava"><span aria-hidden="true">🔒</span> Com o motivo e o PIN</span></div></div>
+      </section>
+
+      <section class="grupo" aria-labelledby="ajustes-g5"><header><h3 id="ajustes-g5">Open Finance</h3><span class="ajustes-cont"></span></header>
+        <div class="aj"><div><span class="rot-aj">Ler o extrato sozinho pelo Open Finance</span><span class="ajuda">Desde R$&nbsp;2.500 por mês por um agregador <span class="ref">BR-31</span>, com auditoria todo ano <span class="ref">BR-29</span>. Fica desligado (D-AG-28, CN-15); o OFX não custa nada.</span></div><div class="ctrl"><span class="trava"><span aria-hidden="true">🔒</span> Desligado</span></div></div>
+      </section>
+      <div class="vazio" id="ajustes-nada" hidden><b>Nenhum ajuste com esse filtro</b>Mude a busca ou a situação.</div>
+    </div>
+  </div>
+</div>
+<div class="barra-salvar" id="ajustes-barra" hidden><span role="status" id="ajustes-barra-n"></span><span class="acoes-l"><button type="button" class="bt-a" id="ajustes-descartar">Descartar</button><button type="button" class="bt-a pri" data-abre="dlg" data-resp="salvar">Salvar alterações</button></span></div>
+</section>
+
+<!-- ═════════════ NOTAS E DECISÕES ═════════════ -->
+<section class="vista" id="v-notas" data-mostra="vista:notas" aria-labelledby="t-notas">
+<h1 id="t-notas">Notas e decisões</h1>
+<div class="notas">
+<p>É a quinta peça da AG8 do plano dos agentes (a ficha "Conciliação de vendas, taxas e banco" e o portão da AG8, item 6: um mês da conciliação bate com o extrato), depois das notas de compra pela SEFAZ, das contas a pagar, da agenda de impostos e das certidões. Em cada decisão, a recomendada vem primeiro.</p>
+
+<h2>As decisões</h2>
+<div class="dec"><h3>CN-1 · Onde fica na tela?</h3><p><b>A)</b> Banco e repasses ganha a aba "Conciliação", a primeira, e a lista de hoje vira a aba "Extrato"; Formas de pagamento ganha a aba "Taxas do mês". Nenhum item novo no menu. <span class="rec">recomendada</span></p><p><b>B)</b> Um item novo, "Conciliação", no Financeiro.</p><p><b>C)</b> Em Relatórios.</p><p class="pq">O extrato, os repasses da 99 e o "Isso é o quê?" já moram em Banco e repasses (V8); a taxa combinada é da forma de pagamento. Um lugar novo separaria o que se confere junto.</p></div>
+<div class="dec"><h3>CN-2 · O que é uma linha da lista?</h3><p><b>A)</b> O recebível: o repasse de uma semana, o que caiu da maquininha no mês por modalidade, um Pix devolvido, um depósito. No mês do banco: entra em dezembro o que caiu ou devia cair no extrato de dezembro. <span class="rec">recomendada</span></p><p><b>B)</b> O pedido.</p><p><b>C)</b> O lançamento do extrato, como hoje.</p><p class="pq">O banco paga em lotes, e a venda é por pedido. O recebível é o que casa com uma linha do extrato; os pedidos aparecem dentro da gaveta. O lançamento solto continua na aba "Extrato".</p></div>
+<div class="dec"><h3>CN-3 · A comissão e a taxa: ler ou calcular?</h3><p><b>A)</b> Ler o que a plataforma, a maquininha ou o provedor informa, pedido por pedido ou dia por dia. Sem o dado, "Falta o dado", nunca a tabela. <span class="rec">recomendada · V8-6</span></p><p><b>B)</b> Calcular pela tabela quando faltar.</p><p class="pq">A decisão de 13/09/2026 vale aqui: a tabela diz o que devia ser, e a conciliação existe justamente para achar quando não foi. Um número calculado no lugar do informado esconde a diferença.</p></div>
+<div class="dec"><h3>CN-4 · Onde fica a taxa combinada?</h3><p><b>A)</b> Em Formas de pagamento, por forma e por loja, numa tabela nova só na nuvem: quem cobra, a taxa, o prazo, desde quando vale e o contrato em PDF (opcional). A do iFood e a da 99 continuam em Taxas e margem, por empresa, como hoje. Mudar pede o PIN; o mês fechado não muda. <span class="rec">recomendada</span></p><p><b>B)</b> Dentro da conciliação.</p><p><b>C)</b> No campo de taxa que já existe na forma.</p><p class="pq">O campo de hoje é a taxa cobrada do cliente, não a da loja: usá-lo misturaria as duas. Taxas e margem já alimenta a calculadora de preço, e duas fontes para o iFood dariam dois números.</p></div>
+<div class="dec"><h3>CN-5 · Casar sozinho</h3><p><b>A)</b> Só com o valor exato e a data de 2 dias antes a 5 dias depois do previsto, um par de cada lado. Na maquininha, o lote do dia do relatório contra o crédito do dia. <span class="rec">recomendada · V8-7</span> <span class="conf">[proposta para a maquininha]</span></p><p><b>B)</b> Com tolerância de alguns centavos.</p><p class="pq">A tolerância é exatamente onde a diferença se esconde. O que não casa sozinho vai para a lista com a situação.</p></div>
+<div class="dec"><h3>CN-6 · Aceitar uma diferença</h3><p><b>A)</b> Só uma pessoa, com o motivo e o PIN de aprovação. Lança um "Ajuste de conciliação", e o mês mostra o explicado separado do a explicar. Nunca sozinho, nem centavos. <span class="rec">recomendada</span></p><p><b>B)</b> Aceitar sozinho abaixo de um valor.</p><p class="pq">Aceitar é decidir que o dinheiro não vem. Mesmo pequeno, repetido toda semana vira dinheiro; o ajuste "Diferença que vale aviso" só cala o Mister, não aceita.</p></div>
+<div class="dec"><h3>CN-7 · Casar à mão</h3><p><b>A)</b> Com o PIN, e o valor diferente pede o motivo; desfazer também. O "Isso é o quê?" continua como hoje: na tela sem o PIN, pelo Mister com o PIN. <span class="rec">recomendada</span></p><p><b>B)</b> Sem o PIN, como o "Isso é o quê?".</p><p class="pq">Casar diz que um dinheiro chegou; classificar só diz o que é uma linha que já chegou.</p></div>
+<div class="dec"><h3>CN-8 · O iFood</h3><p><b>A)</b> Pela porta financeira, depois da homologação; até lá, "Falta o dado", e o crédito continua "A conferir" na aba Extrato. <span class="rec">recomendada · V8-4</span></p><p><b>B)</b> Pelo arquivo de conciliação que a loja baixa no portal, enquanto a homologação não sai.</p><p><b>C)</b> Estimar pela tabela.</p><p class="pq">A API financeira do iFood tem a conciliação por pedido e as retenções <span class="ref">BC-10</span>, e a homologação não é automática <span class="ref">BC-105</span>. O arquivo do portal vem por um link que expira, e o C esbarra na CN-3.</p></div>
+<div class="dec"><h3>CN-9 · A maquininha</h3><p><b>A)</b> Pelo relatório de recebimentos que a loja baixa no site da maquininha; depois, pela API de cada uma, quando houver. Sem o relatório, mostra o que caiu e não diz a taxa. <span class="rec">recomendada</span></p><p><b>B)</b> Deduzir a taxa dividindo o que caiu pela venda.</p><p class="pq">O crédito do dia junta vendas de dias, bandeiras e antecipações diferentes <span class="ref">AE-205</span>: a divisão dá um número que parece certo e não é.</p></div>
+<div class="dec"><h3>CN-10 · O Pix devolvido por golpe</h3><p><b>A)</b> Situação própria, aviso no dia, fora do "erro de caixa", com o prazo para contestar e o texto pronto. A loja contesta em até 80 dias. <span class="rec">recomendada</span></p><p><b>B)</b> Uma diferença comum.</p><p class="pq">Quem pagou pode pedir a devolução por golpe, e o banco da loja bloqueia e devolve; a loja contesta em até 80 dias (Manual do DICT, 20.1.9) <span class="ref">BR-76</span> <span class="ref">BR-109</span>. Como diferença comum, a pessoa procuraria o erro no caixa.</p></div>
+<div class="dec"><h3>CN-11 · O repasse retido</h3><p><b>A)</b> Situação "Retido", aviso no dia com "Você reconhece?". "Reconheço" pede o PIN; "Não reconheço" monta a prova e aponta o telefone do site oficial do iFood e do banco. <span class="rec">recomendada</span></p><p><b>B)</b> Uma diferença comum.</p><p class="pq">O repasse pode ficar retido por um contrato de crédito ou uma negociação de recebíveis ligada ao CNPJ <span class="ref">AE-198</span>. Se a loja não fez esse contrato, cada dia conta.</p></div>
+<div class="dec"><h3>CN-12 · Fechar o mês</h3><p><b>A)</b> Só o presidente, com o PIN, quando o extrato cobre o mês inteiro. Fechado, nada muda; reabrir pede o motivo e o PIN, e fica no histórico. <span class="rec">recomendada</span></p><p><b>B)</b> Fechar sozinho no dia 10.</p><p class="pq">O mês fechado é o que vai ao contador e ao resumo; mudar depois sem rastro desfaz a conferência.</p></div>
+<div class="dec"><h3>CN-13 · Quem vê</h3><p><b>A)</b> A conciliação e o extrato, só o presidente: o gerente não recebe nem a contagem. As taxas do mês, o gerente vê na loja dele, com a taxa e os reais só com "Ver valores em R$". <span class="rec">recomendada · V8-2</span></p><p><b>B)</b> O gerente vê a conciliação da loja dele.</p><p class="pq">O banco é da empresa; a taxa da maquininha ajuda o gerente a cobrar a forma certa no balcão.</p></div>
+<div class="dec"><h3>CN-14 · Perguntar ao canal</h3><p><b>A)</b> O Regem monta a prova (os pedidos, os valores, as datas) e o texto; a pessoa manda pelo canal oficial. <span class="rec">recomendada</span></p><p><b>B)</b> Abrir a contestação pela API.</p><p class="pq">No iFood, contestar um cancelamento é só pelo Portal ou pelo App, em até 7 dias, e não há API para isso <span class="ref">BC-15</span>; na 99, o Regem não tem rota de contestação <span class="ref">BC-20</span>.</p></div>
+<div class="dec"><h3>CN-15 · O Open Finance</h3><p><b>A)</b> Desligado; o extrato chega pelo OFX, sem custo. <span class="rec">recomendada · D-AG-28</span></p><p><b>B)</b> Ligar já, por um agregador.</p><p class="pq">Desde R$&nbsp;2.500 por mês <span class="ref">BR-31</span>, com auditoria anual <span class="ref">BR-29</span>. Custo mínimo de início: o pago nasce desligado.</p></div>
+<div class="dec"><h3>CN-16 · Onde para a conciliação</h3><p><b>A)</b> A conciliação compara o combinado com o cobrado. Comparar com a média do mercado <span class="ref">AE-191</span> e propor outra maquininha fica com o agente <code>custos-taxas</code>, na AG11, que usa o combinado guardado aqui. <span class="rec">recomendada</span></p><p><b>B)</b> Fazer tudo aqui.</p><p class="pq">Conferir é fato; propor troca é conselho. Juntar os dois atrasaria o portão da AG8.</p></div>
+<div class="dec"><h3>CN-17 · A loja sem internet</h3><p><b>A)</b> Só na nuvem: o extrato, os repasses e os relatórios já são da nuvem. O servidor da loja não muda e não pede <code>.zip</code>. <span class="rec">recomendada</span></p><p><b>B)</b> Levar também ao servidor da loja.</p><p class="pq">Nada da conciliação acontece no balcão; a venda já sobe da loja como hoje.</p></div>
+<div class="dec"><h3>CN-18 · O dado do banco não sai do Regem</h3><p><b>A)</b> O extrato e a conciliação não vão a outro produto da DMS. O Mister lê só o que a pergunta pede, e o resumo à contadora leva os totais, sem o extrato. <span class="rec">recomendada · a ficha do agente</span></p><p><b>B)</b> Mandar o extrato ao contador todo mês.</p><p class="pq">É dado sob sigilo bancário <span class="ref">BR-52</span>: quanto menos lugares, menos risco.</p></div>
+
+<h2>As fases</h2>
+<div class="pr"><h3>CN1 · O servidor</h3><ul><li>A taxa combinada por forma e por loja (com "vale desde" e o contrato), o recebível, o ajuste de conciliação, o mês fechado e as marcas (devolvido por golpe, retido).</li><li>O casar dos três lados com a regra de hoje (V8-7); aceitar, desfazer, casar à mão, fechar e reabrir com o PIN.</li><li>Os testes, entre eles: nenhuma ferramenta paga ou move dinheiro; uma empresa não vê o recebível de outra; o mês fechado recusa mudança.</li><li>A classificação das tabelas no sincronismo: só na nuvem.</li></ul><span class="mig">1 migration, só na nuvem · o número é o próximo livre na hora de construir</span></div>
+<div class="pr"><h3>CN2 · As telas</h3><ul><li>Banco e repasses › Conciliação: a lista, a gaveta, os diálogos e os estados; o "Extrato" de hoje vira aba.</li><li>Formas de pagamento › Taxas do mês e "O combinado" na gaveta da forma; os ajustes.</li></ul><span class="mig nao">Sem migration</span></div>
+<div class="pr"><h3>CN3 · O iFood pela porta financeira</h3><ul><li>Depois da homologação (V8-4): os repasses, as partes de cada pedido e as retenções, gravados nas tabelas da CN1.</li></ul><span class="mig nao">Sem migration</span></div>
+<div class="pr"><h3>CN4 · Os arquivos</h3><ul><li>O relatório da maquininha, a planilha do iFood Pago e o arquivo da operadora de vale, lidos como dado.</li></ul><span class="mig nao">Sem migration</span></div>
+<div class="pr"><h3>CN5 · O Mister</h3><ul><li>A consulta <code>conciliacao_do_periodo</code> com as situações; as propostas com o PIN; os avisos pela caixa "Para você".</li><li>O portão: rodar novembro da loja-piloto e bater com o extrato (item 6 da AG8).</li></ul><span class="mig nao">Sem migration</span></div>
+
+<h2>O que fica de fora</h2>
+<ul>
+  <li>Pagar, transferir ou antecipar: nenhuma ferramenta da conciliação mexe em dinheiro.</li>
+  <li>Entrar no internet banking com senha; o Open Finance (CN-15).</li>
+  <li>Abrir contestação pela API (CN-14).</li>
+  <li>Comparar com o mercado e propor outra maquininha: o <code>custos-taxas</code>, na AG11 (CN-16).</li>
+  <li>O split payment da reforma <span class="ref">BR-8</span> <span class="ref">BR-82</span>: quando chegar, muda o que cai no banco, e pede plano próprio.</li>
+  <li>Os formatos camt.053 e CNAB 240 do extrato, até uma loja pedir.</li>
+</ul>
+
+<h2>O que falta confirmar</h2>
+<ul>
+  <li>Se a API financeira do iFood cobre o iFood Pago do Anota AI, e se o escopo financeiro pede homologação à parte <span class="conf">[confirmar]</span>.</li>
+  <li>Se a API do iFood marca a retenção com o motivo, como o Portal mostra <span class="conf">[confirmar]</span>.</li>
+  <li>Qual maquininha a loja-piloto usa, o relatório dela e o caminho para baixar <span class="conf">[confirmar]</span>.</li>
+  <li>Se o Mercado Pago e o PagBank marcam a devolução por golpe <span class="conf">[confirmar]</span>, e se devolvem a taxa do Pix devolvido.</li>
+  <li>A taxa combinada do contrato da loja-piloto, forma por forma, e o do iFood Pago <span class="conf">[confirmar]</span>.</li>
+  <li>Se o repasse semanal do iFood é a opção do contrato da loja-piloto, e o dia do repasse da 99 <span class="conf">[confirmar]</span>.</li>
+  <li>Se a soma das partes da 99 sempre bate com o valor do repasse <span class="conf">[confirmar com novembro]</span>.</li>
+  <li>Se os 7 dias para contestar um cancelamento no iFood contam do cancelamento <span class="conf">[confirmar]</span>.</li>
+  <li>A janela de 2 dias antes a 5 depois também para a maquininha <span class="conf">[proposta]</span>.</li>
+  <li>A conta do plano de contas em que cai o "Ajuste de conciliação" <span class="conf">[confirmar com a contadora]</span>.</li>
+</ul>
+</div>
+</section>
+</main>
+
+<!-- ═════════════ GAVETA E DIÁLOGO ═════════════ -->
+<aside class="ov-gaveta" id="gav" role="dialog" aria-modal="true" aria-labelledby="gv-t" hidden>
+  <header><div class="ov-tit"><h2 id="gv-t"></h2><small id="gv-s"></small></div><button type="button" class="fecha" data-fecha aria-label="Fechar">✕</button></header>
+  <div class="ov-corpo" id="gv-corpo"></div>
+  <footer id="gv-pe"></footer>
+</aside>
+
+<div class="ov-dialogo" id="dlg" role="dialog" aria-modal="true" aria-labelledby="dl-t" hidden>
+  <h2 id="dl-t"></h2>
+  <div id="dl-corpo"></div>
+  <div class="bts" id="dl-bts"></div>
+</div>
+<script>
+(function () {
+  'use strict';
+  var HOJE = '2026-12-23', FIM = '2026-12-22';
+  function dia(iso) { var p = iso.split('-').map(Number); return Date.UTC(p[0], p[1] - 1, p[2]) / 864e5; }
+  function isoDe(n) { return new Date(n * 864e5).toISOString().slice(0, 10); }
+  function mais(iso, n) { return isoDe(dia(iso) + n); }
+  function dois(n) { return (n < 10 ? '0' : '') + n; }
+  function br(iso) { return iso.slice(8, 10) + '/' + iso.slice(5, 7) + '/' + iso.slice(0, 4); }
+  function brc(iso) { return iso.slice(8, 10) + '/' + iso.slice(5, 7); }
+  var DSEM = ['domingo', 'segunda', 'terça', 'quarta', 'quinta', 'sexta', 'sábado'];
+  function semana(iso) { return DSEM[new Date(dia(iso) * 864e5).getUTCDay()]; }
+  function brs(iso) { return semana(iso) + ', ' + (iso.slice(0, 4) === '2026' ? brc(iso) : br(iso)); }
+  function esc(t) { return String(t).replace(/[&<>"]/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]; }); }
+  var $ = function (id) { return document.getElementById(id); };
+  function chip(c, t) { return '<span class="chip ' + c + '">' + t + '</span>'; }
+  function ref(t) { return '<span class="ref">' + t + '</span>'; }
+  function conf(t) { return '<span class="conf">[' + t + ']</span>'; }
+  function plural(n, um, varios) { return n + ' ' + (n === 1 ? um : varios); }
+  function lista(L) { return '<ul class="lista-pontos">' + L.map(function (x) { return '<li>' + x + '</li>'; }).join('') + '</ul>'; }
+  function passos(L) { return '<ol class="passos">' + L.map(function (x) { return '<li><div>' + x[0] + (x[1] ? '<small>' + x[1] + '</small>' : '') + '</div></li>'; }).join('') + '</ol>'; }
+  function kvp(L) { return '<dl class="kvp">' + L.map(function (x) { return '<dt>' + esc(x[0]) + '</dt><dd>' + x[1] + '</dd>'; }).join('') + '</dl>'; }
+  function sec(t, h) { return '<div class="g-sec"><h3>' + esc(t) + '</h3>' + h + '</div>'; }
+  function faixa(c, b, t) { return '<div class="aviso-faixa ' + c + '"><b>' + b + '</b><span>' + t + '</span></div>'; }
+  function bt(resp, rot, cls, tipo, alvo) { return '<button type="button" class="bt-a' + (cls ? ' ' + cls : '') + '" data-abre="dlg" data-resp="' + resp + '"' + (tipo ? ' data-tipo="' + tipo + '"' : '') + (alvo ? ' data-alvo="' + alvo + '"' : '') + '>' + rot + '</button>'; }
+  var FECHAR = '<button type="button" class="bt-a" data-fecha>Fechar</button>';
+  /* Dinheiro em centavos, sempre inteiro. */
+  function rs(c) { var a = Math.abs(Math.round(c)); return String(Math.floor(a / 100)).replace(/\B(?=(\d{3})+(?!\d))/g, '.') + ',' + dois(a % 100); }
+  function R(c) { return (c < 0 ? '−' : '') + 'R$\u00a0' + rs(c); }
+  function soma(L, f) { return L.reduce(function (s, x) { return s + f(x); }, 0); }
+
+  var CNPJ = '12.345.678/0001-95';
+  var CONTA = { 'Loja Centro': '4821', 'Loja Norte': '7730' };
+  var CANAL = { ifood: 'iFood', '99': '99', maq: 'Maquininha', pix: 'Pix do cardápio', vale: 'Vale refeição', dep: 'Dinheiro depositado', anota: 'Anota AI · iFood Pago', fora: 'Sem venda' };
+  var estado = {};
+  function semPorta() { return estado.ifood === 'hoje'; }
+
+  /* ── os recebíveis de dezembro (inventados). O "devia cair" é a venda menos o que cada um informou; a situação é CONTA. ──
+     partes: [rótulo, detalhe, centavos] — o que a plataforma, a maquininha ou o provedor informou, ou a taxa combinada.
+     deb: [rótulo, detalhe, centavos, tipo] — o que tirou do repasse depois: exp (explicado), falta (a explicar), taxa (acima do
+     combinado), aceito (aceito com o PIN), golpe (Pix devolvido por golpe), retido (repasse retido). */
+  var REC = [
+    { id: 'if16', canal: 'ifood', loja: 'Loja Centro', nome: 'Repasse do iFood', per: 'semana de 07 a 13/12 · 64 pedidos', vend: 418000, quem: 'o iFood',
+      partes: [['Pagos na entrega', 'ficaram com a loja, 5 pedidos', 23000], ['Comissão', '12,0% dos pedidos', 50160], ['Pagamento online', '3,2% do pago no app', 12640], ['Promoção paga pela loja', '', 6000]],
+      deb: [['Pedido 4410 cancelado pelo iFood depois de entregue', 'sábado, 12/12', 4700, 'exp'], ['Pedido 4427 cancelado pelo iFood depois de entregue', 'domingo, 13/12', 3800, 'exp'], ['"Ajuste", sem descrição', 'o iFood não diz o que é', 3500, 'falta']],
+      prev: '2026-12-16', caiu: [['2026-12-16', 314200, '']], busca: '4410 4427 ajuste',
+      hist: ['16/12, 06:00: o iFood informou o repasse da semana, com cada pedido e os débitos.', '16/12: caiu R$\u00a03.142,00 na conta 4821, casado sozinho (o valor exato, no dia).', '16/12: o Mister avisou: R$\u00a0120,00 a menos, R$\u00a085,00 explicados.', '17/12: você anotou que contestou os pedidos 4410 e 4427 no Portal do iFood.', '21/12: você anotou que o iFood manteve os dois cancelamentos.'] },
+    { id: 'if23', canal: 'ifood', loja: 'Loja Centro', nome: 'Repasse do iFood', per: 'semana de 14 a 20/12 · 69 pedidos', vend: 451200, quem: 'o iFood',
+      partes: [['Pagos na entrega', 'ficaram com a loja, 4 pedidos', 19200], ['Comissão', '12,0% dos pedidos', 54144], ['Pagamento online', '3,2% do pago no app', 13824], ['Promoção paga pela loja', '', 4000]],
+      deb: [], prev: '2026-12-23', caiu: [], busca: '',
+      hist: ['23/12, 06:00: o iFood informou o repasse de hoje.', 'O extrato importado vai até 22/12: o crédito de hoje entra no próximo.'] },
+    { id: 'if09ln', canal: 'ifood', loja: 'Loja Norte', nome: 'Repasse do iFood', per: 'semana de 30/11 a 06/12 · 45 pedidos', vend: 290500, quem: 'o iFood',
+      partes: [['Pagos na entrega', 'ficaram com a loja, 3 pedidos', 11000], ['Comissão', '12,0% dos pedidos', 34860], ['Pagamento online', '3,2% do pago no app', 8944]],
+      deb: [['Retido pelo iFood', 'contrato de crédito ou negociação de recebíveis ligada ao CNPJ', 235696, 'retido']], prev: '2026-12-09', caiu: [], busca: 'retido contrato',
+      hist: ['09/12, 06:00: o iFood informou o repasse como retido, com o motivo.', '09/12: o Mister avisou no dia. Você respondeu "Não reconheço".', '09/12: o Mister mandou o caminho: o telefone do site oficial do iFood e o do banco.'] },
+    { id: 'n99a', canal: '99', loja: 'Loja Centro', nome: 'Repasse da 99', per: 'semana de 07 a 13/12 · 31 pedidos', vend: 194000, quem: 'a 99',
+      partes: [['Comissão', '10,9% dos pedidos', 21146], ['Taxa de pagamento', '3,2%', 6208], ['Promoção paga pela loja', '', 4000]],
+      deb: [], prev: '2026-12-16', caiu: [['2026-12-16', 162646, '']], busca: '',
+      hist: ['16/12, 06:00: a 99 informou o repasse da semana.', '16/12: caiu na conta 4821, casado sozinho.'] },
+    { id: 'n99b', canal: '99', loja: 'Loja Centro', nome: 'Repasse da 99', per: 'semana de 14 a 20/12 · 29 pedidos', vend: 178800, quem: 'a 99',
+      partes: [['Comissão', '10,9% dos pedidos', 19489], ['Taxa de pagamento', '3,2%', 5722]],
+      deb: [], prev: '2026-12-23', caiu: [], busca: '',
+      hist: ['23/12, 06:00: a 99 informou o repasse de hoje.'] },
+    { id: 'n99ln09', canal: '99', loja: 'Loja Norte', nome: 'Repasse da 99', per: 'semana de 30/11 a 06/12 · 22 pedidos', vend: 140500, quem: 'a 99',
+      partes: [['Comissão', '10,9% dos pedidos', 15315], ['Taxa de pagamento', '3,2%', 4496]],
+      deb: [], prev: '2026-12-09', caiu: [], busca: '',
+      hist: ['09/12, 06:00: a 99 informou o repasse.', '15/12: o extrato até 14/12 chegou sem ele; o Mister avisou e mandou o texto para a 99.', '23/12: o extrato até 22/12 também não tem.'] },
+    { id: 'n99ln02', canal: '99', loja: 'Loja Norte', nome: 'Repasse da 99', per: 'semana de 23 a 29/11 · 20 pedidos', vend: 127600, quem: 'a 99',
+      partes: [['Comissão', '10,9% dos pedidos', 13908], ['Taxa de pagamento', '3,2%', 4083]],
+      deb: [['"Outros ajustes da 99"', 'a reclamação do pedido de 27/11, conferida no app da 99', 1240, 'aceito']], prev: '2026-12-02', caiu: [['2026-12-02', 108369, '']], busca: 'outros ajustes 27/11',
+      aceito: { dia: '2026-12-04', motivo: 'Conferi no app da 99: é a reclamação do pedido de 27/11.' },
+      hist: ['02/12: caiu na conta 7730. A soma dos pedidos dava R$\u00a01.096,09.', '02/12: a 99 informou R$\u00a012,40 em "Outros ajustes da 99", sem pedido.', '04/12: você conferiu no app da 99 e aceitou com o PIN.'] },
+    { id: 'maqcr', canal: 'maq', loja: 'Loja Centro', nome: 'Maquininha · crédito à vista', per: 'vendas de 01 a 22/11, em 30 dias', vend: 1840000, quem: 'a maquininha',
+      partes: [['Taxa combinada', '2,49%, desde 01/08/2026', 45816]],
+      deb: [['Taxa acima do combinado', 'cobrou 2,79%', 5520, 'taxa']], prev: '2026-12-22', caiu: [['2026-12-22', 1788664, '16 créditos, de 01 a 22/12']], busca: 'cartão crédito',
+      taxa: ['2,49%', '2,79%'],
+      hist: ['22/12: você importou o relatório da maquininha da Loja Centro (01 a 22/12).', '22/12: o Regem leu 2,79% no crédito à vista; o combinado é 2,49%.', '22/12: o Mister avisou e mandou o texto para a maquininha.'] },
+    { id: 'maqdb', canal: 'maq', loja: 'Loja Centro', nome: 'Maquininha · débito', per: 'vendas de 30/11 a 21/12, em 1 dia', vend: 930000, quem: 'a maquininha',
+      partes: [['Taxa combinada', '1,10%, desde 01/08/2026', 10230]],
+      deb: [], prev: '2026-12-22', caiu: [['2026-12-22', 919770, '16 créditos, de 01 a 22/12']], busca: 'cartão débito',
+      hist: ['22/12: o relatório da maquininha confere: 1,10%, em 1 dia.'] },
+    { id: 'pix', canal: 'pix', loja: 'Loja Centro', nome: 'Pix do cardápio', per: 'pagos de 01 a 22/12, fora o pedido 1187', vend: 633350, quem: 'o provedor do Pix',
+      partes: [['Taxa do Pix', '0,99%, desde 15/06/2026', 6270]],
+      deb: [], prev: '2026-12-22', caiu: [['2026-12-22', 627080, 'pelo provedor do Pix, de 01 a 22/12']], busca: '',
+      hist: ['De 01 a 22/12: cada Pix do cardápio casado com o pedido, pelo relatório do provedor.'] },
+    { id: 'med1187', canal: 'pix', loja: 'Loja Centro', nome: 'Pix do pedido 1187', per: 'pago na quarta, 02/12', vend: 8650, quem: 'o provedor do Pix',
+      partes: [['Taxa do Pix', '0,99%', 86]],
+      deb: [['Devolvido por suspeita de golpe', 'sábado, 19/12', 8650, 'golpe']], prev: '2026-12-02', caiu: [['2026-12-02', 8564, ''], ['2026-12-19', -8650, 'devolvido a quem pagou']], busca: '1187 golpe med',
+      hist: ['02/12: o Pix do pedido 1187 caiu, R$\u00a085,64 depois da taxa.', '19/12: o provedor devolveu R$\u00a086,50 a quem pagou, por suspeita de golpe.', '19/12: o Mister avisou no dia, com o prazo para contestar.'] },
+    { id: 'vale', canal: 'vale', loja: 'Loja Centro', nome: 'Vale refeição · operadora de vale A', per: 'vendas de 01 a 15/11, em 15 dias', vend: 215000, quem: 'a operadora',
+      partes: [['Taxa combinada', '3,6%', 7740]],
+      deb: [], prev: '2026-11-30', caiu: [['2026-12-04', 207260, '']], busca: 'vale refeição', prazo: [15, 19],
+      hist: ['30/11: o previsto, 15 dias depois da última venda.', '04/12: caiu na conta 4821, 19 dias depois.'] },
+    { id: 'dep', canal: 'dep', loja: 'Loja Centro', nome: 'Depósito do caixa', per: 'sangrias de 14 a 20/12', vend: 312000, quem: '',
+      partes: [], deb: [], prev: '2026-12-21', caiu: [['2026-12-21', 312000, 'depósito']], busca: 'sangria dinheiro',
+      hist: ['14 a 20/12: as sangrias do caixa somaram R$\u00a03.120,00.', '21/12: o depósito caiu na conta 4821, casado sozinho.'] },
+    { id: 'semvenda', canal: 'fora', loja: 'Loja Centro', nome: 'Pix recebido', per: 'segunda, 21/12 · pessoa física', vend: 0, quem: '',
+      partes: [], deb: [], prev: '2026-12-21', caiu: [['2026-12-21', 25000, 'Pix de pessoa física']], busca: 'pix', semvenda: true,
+      hist: ['21/12: entrou um Pix de R$\u00a0250,00 na conta 4821, de pessoa física.', '22/12: nenhuma venda desse valor de 14 a 22/12. O Mister perguntou; você vai ver com a Marina.'] },
+    { id: 'anota', canal: 'anota', loja: 'Loja Centro', nome: 'Anota AI · iFood Pago', per: 'pedidos de 01 a 21/12', vend: 1486000, quem: '',
+      partes: [], deb: [], prev: '2026-12-21', caiu: [['2026-12-21', 1421235, '15 créditos "iFood Pago", de 01 a 21/12']], busca: 'anota ifood pago', falta: 'a planilha do portal do iFood Pago: sem ela, o Regem não sabe quais pedidos cada crédito paga nem a taxa',
+      hist: ['De 01 a 21/12: 15 créditos "iFood Pago" na conta 4821.', 'A planilha do portal nunca foi importada.'] },
+    { id: 'maqln', canal: 'maq', loja: 'Loja Norte', nome: 'Maquininha · crédito e débito', per: 'vendas de novembro e dezembro', vend: 911200, quem: '',
+      partes: [], deb: [], prev: '2026-12-22', caiu: [['2026-12-22', 894030, '29 créditos, de 01 a 22/12']], busca: 'cartão', falta: 'o relatório da maquininha da Loja Norte: sem ele, o Regem sabe o que caiu, mas não a taxa nem de quais vendas',
+      hist: ['De 01 a 22/12: 29 créditos da maquininha na conta 7730.', 'O relatório da maquininha da Loja Norte nunca foi importado.'] }
+  ];
+  function porR(id) { return REC.filter(function (r) { return r.id === id; })[0]; }
+  function devia(r) { return (r.semvenda || r.falta) ? null : r.vend - soma(r.partes, function (p) { return p[2]; }); }
+  function informou(r) { var d = devia(r); return d === null ? null : d - soma(r.deb, function (x) { return x[3] === 'retido' ? 0 : x[2]; }); }
+  function caiuT(r) { return soma(r.caiu, function (c) { return c[1]; }); }
+  function difDe(r) { var d = devia(r); return d === null ? null : caiuT(r) - d; }
+  function tem(r, tipo) { return r.deb.some(function (x) { return x[3] === tipo; }); }
+  function debDe(r, tipo) { return soma(r.deb.filter(function (x) { return x[3] === tipo; }), function (x) { return x[2]; }); }
+  function sit(r) {
+    if (r.canal === 'ifood' && semPorta()) return 'faltadado';
+    if (tem(r, 'retido')) return 'retido';
+    if (tem(r, 'golpe')) return 'golpe';
+    if (r.semvenda) return 'semvenda';
+    if (r.falta) return 'faltadado';
+    if (r.aceito) return 'aceito';
+    if (!r.caiu.length) return mais(r.prev, 5) < FIM ? 'naocaiu' : 'caminho';
+    if (difDe(r) !== 0) return tem(r, 'taxa') ? 'acima' : 'diferenca';
+    if (r.prazo && r.prazo[1] > r.prazo[0]) return 'acima';
+    return 'bateu';
+  }
+  var SIT = [['todas', 'Todos'], ['retido', 'Retido'], ['golpe', 'Devolvido por golpe'], ['naocaiu', 'Não caiu'], ['diferenca', 'Diferença a explicar'], ['acima', 'Acima do combinado'], ['semvenda', 'Sem venda'], ['faltadado', 'Falta o dado'], ['caminho', 'A caminho'], ['aceito', 'Ajuste aceito'], ['bateu', 'Bateu']];
+  var CH = { retido: ['crit', 'Retido'], golpe: ['crit', 'Devolvido por golpe'], naocaiu: ['crit', 'Não caiu'], diferenca: ['warn', 'Diferença a explicar'], acima: ['warn', 'Acima do combinado'], semvenda: ['ouro', 'Sem venda'], faltadado: ['neu', 'Falta o dado'], caminho: ['info', 'A caminho'], aceito: ['ok', 'Ajuste aceito'], bateu: ['ok', 'Bateu'] };
+  var ORDEM = {}; SIT.slice(1).forEach(function (s, i) { ORDEM[s[0]] = i; });
+  function contaNoMes(r) { return ['caminho', 'faltadado', 'semvenda'].indexOf(sit(r)) < 0; }
+  function aExplicar(r) { return debDe(r, 'falta'); }
+  function prazoTxt(r) { return r.prazo ? 'Caiu ' + (r.prazo[1] - r.prazo[0]) + ' dias depois do combinado.' : ''; }
+
+  /* ── o mês: o que devia cair, o que caiu e de que é feita a diferença ── */
+  function mes(loja) {
+    var L = REC.filter(function (r) { return (!loja || r.loja === loja) && contaNoMes(r); });
+    var p = { retido: 0, naocaiu: 0, golpe: 0, taxa: 0, exp: 0, falta: 0 };
+    L.forEach(function (r) {
+      if (sit(r) === 'naocaiu') { p.naocaiu += devia(r); return; }
+      r.deb.forEach(function (x) { p[x[3] === 'aceito' ? 'exp' : x[3]] += x[2]; });
+    });
+    var dv = soma(L, devia), cai = soma(L, caiuT);
+    return { recebiveis: L.length, devia: dv, caiu: cai, dif: cai - dv, partes: p };
+  }
+  var CANAIS = [['ifood', 'iFood'], ['99', '99'], ['maq', 'Maquininha'], ['pix', 'Pix do cardápio'], ['vale', 'Vale refeição'], ['dep', 'Dinheiro depositado']];
+  function porCanal(loja) {
+    return CANAIS.map(function (c) {
+      var L = REC.filter(function (r) { return r.canal === c[0] && (!loja || r.loja === loja) && contaNoMes(r); });
+      return { canal: c[0], nome: c[1], n: L.length, devia: soma(L, devia), caiu: soma(L, caiuT) };
+    });
+  }
+
+  /* ── a lista de recebíveis ── */
+  var f = { sit: 'todas', txt: '', canal: '', loja: '', mes: 'dez' };
+  function filtR(comSit) {
+    var t = f.txt.trim().toLowerCase();
+    return REC.filter(function (r) {
+      return (!comSit || f.sit === 'todas' || sit(r) === f.sit) && (!f.canal || r.canal === f.canal) && (!f.loja || r.loja === f.loja) &&
+        (!t || [r.nome, r.per, r.loja, CANAL[r.canal], r.busca].join(' ').toLowerCase().indexOf(t) >= 0);
+    }).sort(function (a, b) { var ka = ORDEM[sit(a)], kb = ORDEM[sit(b)]; return ka !== kb ? ka - kb : a.prev < b.prev ? -1 : a.prev > b.prev ? 1 : 0; });
+  }
+  function duas(a, b, cls) { return '<span class="t-num' + (cls ? ' ' + cls : '') + '">' + a + '</span>' + (b ? '<span class="t-sub">' + b + '</span>' : ''); }
+  function celDevia(r) {
+    var d = devia(r);
+    if (r.canal === 'ifood' && semPorta()) return duas('—', 'o iFood não informa ainda');
+    if (d === null) return duas('—', r.semvenda ? 'sem venda' : 'falta o dado');
+    return duas(R(d), 'previsto ' + brs(r.prev));
+  }
+  function celCaiu(r) {
+    if (!r.caiu.length) return duas('—', 'nada até ' + brc(FIM));
+    var u = r.caiu[r.caiu.length - 1];
+    if (r.caiu.length > 1) return duas(R(caiuT(r)), r.caiu.map(function (c) { return (c[1] < 0 ? 'saiu ' : 'caiu ') + R(Math.abs(c[1])) + ' em ' + brc(c[0]); }).join(' · ') + ' · conta ' + CONTA[r.loja]);
+    return duas(R(caiuT(r)), (u[2] ? u[2] : brs(u[0])) + ' · conta ' + CONTA[r.loja]);
+  }
+  function celDif(r) {
+    var d = difDe(r);
+    if (d === null || (r.canal === 'ifood' && semPorta())) return duas('—', '');
+    if (sit(r) === 'caminho') return duas('—', 'ainda não caiu');
+    if (d === 0) return duas(R(0), r.prazo ? prazoTxt(r).toLowerCase().replace('.', '') : '');
+    var sub = sit(r) === 'diferenca' ? R(aExplicar(r)) + ' a explicar' : sit(r) === 'aceito' ? 'aceita com o PIN' : '';
+    return duas(R(d), sub, d < 0 ? 'neg' : '');
+  }
+  function botaoR(r) { return '<button type="button" class="bt-a peq" data-abre="gav" data-tipo="rec" data-alvo="' + r.id + '" aria-label="Abrir ' + esc(r.nome + ', ' + r.loja + ', ' + r.per) + '">Abrir</button>'; }
+  function chipR(r) { var s = CH[sit(r)]; return chip(s[0], s[1]); }
+  function curto(r) {
+    var s = sit(r);
+    return {
+      retido: function () { return R(debDe(r, 'retido')) + ' retido pelo iFood. Você reconhece o contrato?'; },
+      golpe: function () { return R(debDe(r, 'golpe')) + ' devolvido por suspeita de golpe. Contestar até ' + br(mais('2026-12-19', 80)) + '.'; },
+      naocaiu: function () { return R(devia(r)) + ', previsto para ' + brs(r.prev) + ', não caiu.'; },
+      diferenca: function () { return R(difDe(r)) + ' no repasse; falta entender ' + R(aExplicar(r)) + '.'; },
+      acima: function () { return r.prazo ? prazoTxt(r) : R(debDe(r, 'taxa')) + ' a mais na taxa (' + r.taxa[1] + ' × ' + r.taxa[0] + ').'; },
+      semvenda: function () { return R(caiuT(r)) + ' em ' + brs(r.caiu[0][0]) + ', sem venda.'; }
+    }[s]();
+  }
+  function leituraC() {
+    return '<b>Extrato</b> até ' + brs(FIM) + ', nas contas 4821 e 7730, importado hoje, 08:15 · 99 lida hoje, 06:00 · ' +
+      (semPorta() ? 'iFood: não lido (sem a porta financeira)' : 'iFood lido hoje, 06:00') + ' · relatório da maquininha: Loja Centro até 22/12, Loja Norte nunca';
+  }
+  function renderConc() {
+    $('c-leitura').innerHTML = leituraC();
+    $('c-dez').hidden = f.mes !== 'dez'; $('c-nov').hidden = f.mes !== 'nov';
+    var m = mes(f.loja);
+    $('c-mes-sub').textContent = plural(m.recebiveis, 'recebível', 'recebíveis') + ' com o prazo dentro do extrato' + (f.loja ? ', na ' + f.loja : ', nas duas lojas') + '. Ficam fora o que está a caminho, o que não tem venda e o que falta o dado.';
+    $('c-numeros').innerHTML = [['Devia cair', R(m.devia), ''], ['Caiu', R(m.caiu), ''], ['Diferença', R(m.dif), m.dif < 0 ? 'neg' : '']].map(function (x) { return '<div class="numero"><small>' + x[0] + '</small><b class="' + x[2] + '">' + x[1] + '</b></div>'; }).join('');
+    var P = [['retido', 'Retido pelo iFood'], ['naocaiu', 'Não caiu'], ['golpe', 'Devolvido por golpe'], ['taxa', 'Taxa acima do combinado'], ['exp', 'Explicado ou aceito'], ['falta', 'A explicar']];
+    $('c-partes').innerHTML = P.filter(function (x) { return m.partes[x[0]]; }).map(function (x) { return '<li><span>' + x[1] + '</span><b class="neg">' + R(-m.partes[x[0]]) + '</b></li>'; }).join('') || '<li><span>Nenhuma diferença.</span></li>';
+    var C = porCanal(f.loja), mx = Math.max.apply(null, C.map(function (c) { return Math.max(c.devia, c.caiu, 1); }));
+    $('c-grafico').innerHTML = C.map(function (c) {
+      if (c.canal === 'ifood' && semPorta()) return '<li class="g-fora"><div class="g-cab"><b>iFood</b><span>sem a porta financeira, o Regem não sabe o que devia cair</span></div></li>';
+      if (!c.n) return '';
+      var d = c.caiu - c.devia;
+      return '<li><div class="g-cab"><b>' + c.nome + '</b><span class="g-num' + (d ? ' neg' : '') + '">' + (d ? R(d) : 'igual') + '</span></div>' +
+        '<div class="g-cab g-num"><span>devia ' + R(c.devia) + '</span><span>caiu ' + R(c.caiu) + '</span></div>' +
+        '<span class="g-trilho" aria-hidden="true"><span class="g-barra esp" style="width:' + (c.devia / mx * 100).toFixed(1) + '%"></span></span>' +
+        '<span class="g-trilho" aria-hidden="true"><span class="g-barra cai" style="width:' + (Math.max(c.caiu, 0) / mx * 100).toFixed(1) + '%"></span></span></li>';
+    }).join('');
+    var pede = REC.filter(function (r) { return (!f.loja || r.loja === f.loja) && ['retido', 'golpe', 'naocaiu', 'diferenca', 'acima', 'semvenda'].indexOf(sit(r)) >= 0; })
+      .sort(function (a, b) { return ORDEM[sit(a)] - ORDEM[sit(b)]; });
+    $('c-pede-sub').textContent = pede.length ? 'Na ordem do que custa mais esperar.' : 'Nada pede você agora.';
+    $('c-pede').innerHTML = pede.map(function (r) { return '<li><div><b>' + esc(r.nome) + '</b> · ' + r.loja + '<small>' + curto(r) + '</small><div class="o-pe">' + chipR(r) + botaoR(r) + '</div></div></li>'; }).join('');
+    var base = filtR(false), L = filtR(true);
+    $('c-sits').innerHTML = SIT.map(function (s) {
+      var n = base.filter(function (r) { return s[0] === 'todas' || sit(r) === s[0]; }).length;
+      if (!n && s[0] !== 'todas' && f.sit !== s[0]) return '';
+      return '<button type="button" data-lista="c" data-sit="' + s[0] + '" aria-pressed="' + (f.sit === s[0]) + '">' + s[1] + ' <span class="n">' + n + '</span></button>';
+    }).join('');
+    $('c-tbody').innerHTML = L.map(function (r) {
+      return '<tr><td><span class="t-nome">' + esc(r.nome) + '</span><span class="t-sub">' + r.loja + ' · ' + esc(r.per) + '</span></td><td><div class="t-chips">' + chipR(r) + '</div></td><td>' + celDevia(r) + '</td><td>' + celCaiu(r) + '</td><td>' + celDif(r) + '</td><td class="t-acao">' + botaoR(r) + '</td></tr>';
+    }).join('');
+    $('c-cartoes').innerHTML = L.map(function (r) {
+      var d = difDe(r), dv = devia(r), ifh = r.canal === 'ifood' && semPorta();
+      var meta = (ifh || dv === null ? 'Devia cair: falta o dado' : 'Devia cair ' + R(dv) + ', previsto ' + brs(r.prev)) + ' · ' + (r.caiu.length > 1 ? r.caiu.map(function (c) { return (c[1] < 0 ? 'saiu ' : 'caiu ') + R(Math.abs(c[1])) + ' em ' + brc(c[0]); }).join(', ') : r.caiu.length ? 'caiu ' + R(caiuT(r)) : 'nada caiu até ' + brc(FIM)) +
+        (!ifh && d !== null && d !== 0 && sit(r) !== 'caminho' ? ' · diferença ' + R(d) : '');
+      return '<li class="linha"><div class="l-corpo"><span class="l-nome">' + esc(r.nome) + '</span><span class="l-meta">' + r.loja + ' · ' + esc(r.per) + '</span><span class="l-meta">' + meta + '</span><div class="l-chips">' + chipR(r) + '</div></div><div class="l-acao">' + botaoR(r) + '</div></li>';
+    }).join('');
+    $('c-nada').hidden = L.length > 0;
+    $('c-n').textContent = String(base.length);
+  }
+
+  /* ── as taxas do mês, por forma e por loja ── */
+  var T = [
+    { id: 't-cr', forma: 'Cartão de crédito à vista', quem: 'A maquininha', loja: 'Loja Centro', comb: ['2,49%', 'em 30 dias'], desde: '2026-08-01', contrato: true, cob: ['2,79%', 'em 30 dias'], de: 'o relatório da maquininha, importado em 22/12', base: 1840000, amais: 5520, sit: 'acima', rec: 'maqcr', nov: '2,49%: igual' },
+    { id: 't-db', forma: 'Cartão de débito', quem: 'A maquininha', loja: 'Loja Centro', comb: ['1,10%', 'em 1 dia'], desde: '2026-08-01', contrato: true, cob: ['1,10%', 'em 1 dia'], de: 'o relatório da maquininha, importado em 22/12', base: 930000, amais: 0, sit: 'igual', rec: 'maqdb', nov: '1,10%: igual' },
+    { id: 't-pix', forma: 'Pix do cardápio', quem: 'O provedor do Pix', loja: 'Loja Centro', comb: ['0,99%', 'na hora'], desde: '2026-06-15', cob: ['0,99%', 'na hora'], de: 'o relatório do provedor do Pix', base: 642000, amais: 0, sit: 'igual', rec: 'pix', nov: '0,99%: igual' },
+    { id: 't-vr', forma: 'Vale refeição', quem: 'Operadora de vale A', loja: 'Loja Centro', comb: ['3,6%', 'em 15 dias'], desde: '2026-02-10', cob: ['3,6%', 'em 19 dias'], de: 'o extrato: o crédito de 04/12', base: 215000, amais: 0, sit: 'prazo', rec: 'vale', nov: '3,6%, em 15 dias: igual' },
+    { id: 't-va', forma: 'Vale alimentação', quem: 'Operadora de vale B', loja: 'Loja Centro', comb: null, cob: null, de: '', base: 64000, amais: 0, sit: 'semcomb', nov: 'sem o combinado' },
+    { id: 't-if', forma: 'iFood', quem: 'iFood · entrega da loja', loja: 'Loja Centro', mk: 'ifood', comb: ['12% + 3,2%', 'toda semana'], cob: ['12,0% + 3,2%', 'toda semana'], de: 'o que o iFood informa de cada pedido', base: 869200, amais: 0, sit: 'igual', rec: 'if16', nov: '12,0% + 3,2%: igual' },
+    { id: 't-ifn', forma: 'iFood', quem: 'iFood · entrega da loja', loja: 'Loja Norte', mk: 'ifood', comb: ['12% + 3,2%', 'toda semana'], cob: ['12,0% + 3,2%', 'toda semana'], de: 'o que o iFood informa de cada pedido', base: 290500, amais: 0, sit: 'igual', rec: 'if09ln', nov: '12,0% + 3,2%: igual' },
+    { id: 't-99', forma: '99', quem: '99 · entrega da loja', loja: 'Loja Centro', mk: '99', comb: ['10,9% + 3,2%', 'toda semana'], cob: ['10,9% + 3,2%', 'toda semana'], de: 'o que a 99 informa de cada pedido', base: 372800, amais: 0, sit: 'igual', rec: 'n99a', nov: '10,9% + 3,2%: igual' },
+    { id: 't-99n', forma: '99', quem: '99 · entrega da loja', loja: 'Loja Norte', mk: '99', comb: ['10,9% + 3,2%', 'toda semana'], cob: ['10,9% + 3,2%', 'toda semana'], de: 'o que a 99 informa de cada pedido', base: 268100, amais: 0, sit: 'igual', rec: 'n99ln02', nov: '10,9% + 3,2%: igual' },
+    { id: 't-ln', forma: 'Cartão de crédito e débito', quem: 'A maquininha', loja: 'Loja Norte', comb: ['2,49% e 1,10%', 'em 30 dias e 1 dia'], desde: '2026-08-01', cob: null, de: '', base: 911200, amais: 0, sit: 'falta', faltaTxt: 'o relatório da maquininha da Loja Norte', rec: 'maqln', nov: 'falta o dado' },
+    { id: 't-an', forma: 'Anota AI · iFood Pago', quem: 'iFood Pago', loja: 'Loja Centro', comb: null, cob: null, de: '', base: 1486000, amais: 0, sit: 'falta', faltaTxt: 'a planilha do portal do iFood Pago, e o combinado do contrato', rec: 'anota', nov: 'falta o dado' }
+  ];
+  function porT(id) { return T.filter(function (t) { return t.id === id; })[0]; }
+  function sitT(t) { return t.mk === 'ifood' && semPorta() ? 'falta' : t.sit; }
+  var SITT = [['todas', 'Todas'], ['acima', 'Acima do combinado'], ['prazo', 'Prazo acima'], ['semcomb', 'Sem o combinado'], ['falta', 'Falta o dado'], ['igual', 'Igual ao combinado']];
+  var CHT = { acima: ['warn', 'Acima do combinado'], prazo: ['warn', 'Prazo acima'], semcomb: ['ouro', 'Sem o combinado'], falta: ['neu', 'Falta o dado'], igual: ['ok', 'Igual ao combinado'] };
+  var ft = { sit: 'todas', txt: '', loja: '' };
+  function quemT() { return estado['t-quem']; }
+  function semVal() { return quemT() === 'gersem'; }
+  function visT() { return T.filter(function (t) { return quemT() === 'presidente' || t.loja === 'Loja Centro'; }); }
+  function filtT(comSit) {
+    var x = ft.txt.trim().toLowerCase();
+    return visT().filter(function (t) { return (!comSit || ft.sit === 'todas' || sitT(t) === ft.sit) && (!ft.loja || t.loja === ft.loja) && (!x || (t.forma + ' ' + t.quem + ' ' + t.loja).toLowerCase().indexOf(x) >= 0); })
+      .sort(function (a, b) { var o = ['acima', 'prazo', 'semcomb', 'falta', 'igual']; return o.indexOf(sitT(a)) - o.indexOf(sitT(b)); });
+  }
+  function chipT(t) { var s = CHT[sitT(t)]; return chip(s[0], s[1]); }
+  function celComb(t) { return t.comb ? duas(t.comb[0], t.comb[1]) : duas('—', t.mk ? 'em Taxas e margem' : 'informe o combinado'); }
+  function celCob(t) {
+    if (t.mk === 'ifood' && semPorta()) return duas('—', 'o iFood não informa ainda');
+    return t.cob ? duas(t.cob[0], t.cob[1]) : duas('—', 'falta o dado');
+  }
+  function botaoT(t) { return '<button type="button" class="bt-a peq" data-abre="gav" data-tipo="taxa" data-alvo="' + t.id + '" aria-label="Abrir ' + esc(t.forma + ', ' + t.loja) + '">Abrir</button>'; }
+  function renderTaxas() {
+    var V = visT();
+    var amais = soma(V, function (t) { return t.amais; }), nf = V.filter(function (t) { return sitT(t) === 'falta'; }).length, ns = V.filter(function (t) { return sitT(t) === 'semcomb'; }).length;
+    var np = V.filter(function (t) { return sitT(t) === 'prazo'; }).length, na = V.filter(function (t) { return sitT(t) === 'acima'; }).length;
+    $('t-leitura').innerHTML = '<b>Dezembro</b>, até o extrato de ' + brs(FIM) + ' · relatório da maquininha da Loja Centro de 22/12 · 99 lida hoje, 06:00 · ' + (semPorta() ? 'iFood: não lido' : 'iFood lido hoje, 06:00');
+    $('t-resumo').innerHTML = semVal()
+      ? '<b>Dezembro, até 22/12</b><span>' + plural(na, 'forma acima do combinado', 'formas acima do combinado') + ', ' + plural(np, 'com o prazo acima', 'com o prazo acima') + ', ' + plural(nf, 'sem o dado', 'sem o dado') + ' e ' + plural(ns, 'sem o combinado', 'sem o combinado') + '.</span>'
+      : '<b>Dezembro, até 22/12: ' + R(amais) + ' a mais</b><span>No crédito à vista da Loja Centro. ' + (np ? 'O vale refeição caiu 4 dias depois do combinado. ' : '') + plural(nf, 'forma sem o dado', 'formas sem o dado') + ' e ' + plural(ns, 'sem o combinado', 'sem o combinado') + '.</span>';
+    var base = filtT(false), L = filtT(true);
+    $('t-sits').innerHTML = SITT.map(function (s) {
+      var n = base.filter(function (t) { return s[0] === 'todas' || sitT(t) === s[0]; }).length;
+      if (!n && s[0] !== 'todas' && ft.sit !== s[0]) return '';
+      return '<button type="button" data-lista="t" data-sit="' + s[0] + '" aria-pressed="' + (ft.sit === s[0]) + '">' + s[1] + ' <span class="n">' + n + '</span></button>';
+    }).join('');
+    $('t-thead').innerHTML = semVal()
+      ? '<tr><th>Forma</th><th>Quem cobra</th><th>Situação</th><th><span class="sr">Ação</span></th></tr>'
+      : '<tr><th>Forma</th><th>Situação</th><th>Combinado</th><th>Cobrado</th><th>Vendas conferidas</th><th>A mais no mês</th><th><span class="sr">Ação</span></th></tr>';
+    $('t-tbody').innerHTML = L.map(function (t) {
+      var nome = '<td><span class="t-nome">' + esc(t.forma) + '</span><span class="t-sub">' + t.loja + (semVal() ? '' : ' · ' + esc(t.quem)) + '</span></td>';
+      if (semVal()) return '<tr>' + nome + '<td>' + esc(t.quem) + '</td><td><div class="t-chips">' + chipT(t) + '</div></td><td class="t-acao">' + botaoT(t) + '</td></tr>';
+      var conferida = ['falta', 'semcomb'].indexOf(sitT(t)) < 0;
+      return '<tr>' + nome + '<td><div class="t-chips">' + chipT(t) + '</div></td><td>' + celComb(t) + '</td><td>' + celCob(t) + '</td><td>' + duas(R(t.base), conferida ? '' : 'não conferidas') + '</td><td>' + (t.amais ? duas(R(t.amais), '', 'neg') : duas('—', '')) + '</td><td class="t-acao">' + botaoT(t) + '</td></tr>';
+    }).join('');
+    $('t-cartoes').innerHTML = L.map(function (t) {
+      var meta = semVal() ? esc(t.quem) : 'Combinado ' + (t.comb ? t.comb[0] + ', ' + t.comb[1] : '—') + ' · cobrado ' + ((t.mk === 'ifood' && semPorta()) || !t.cob ? '— (falta o dado)' : t.cob[0] + ', ' + t.cob[1]) + (t.amais ? ' · ' + R(t.amais) + ' a mais' : '');
+      return '<li class="linha"><div class="l-corpo"><span class="l-nome">' + esc(t.forma) + '</span><span class="l-meta">' + t.loja + (semVal() ? '' : ' · ' + esc(t.quem)) + '</span><span class="l-meta">' + meta + '</span><div class="l-chips">' + chipT(t) + '</div></div><div class="l-acao">' + botaoT(t) + '</div></li>';
+    }).join('');
+    $('t-nada').hidden = L.length > 0;
+    $('t-n').textContent = String(base.length);
+  }
+
+  /* ── a gaveta do recebível ── */
+  function linhaConta(rot, sub, v, tot) { return '<dt' + (tot ? ' class="tot"' : '') + '>' + rot + (sub ? '<small>' + sub + '</small>' : '') + '</dt><dd class="' + (tot ? 'tot' : '') + (v < 0 ? ' neg' : '') + '">' + (typeof v === 'number' ? R(v) : v) + '</dd>'; }
+  function contaHtml(r) {
+    var h = linhaConta('Vendas', r.per, r.vend);
+    if (r.canal === 'ifood' && semPorta()) {
+      h += linhaConta('O que o iFood descontou', 'o iFood ainda não conta ao Regem', '—');
+      h += r.caiu.length ? linhaConta('Caiu', brs(r.caiu[0][0]) + ' · conta ' + CONTA[r.loja] + ' · "A conferir" na aba Extrato', caiuT(r)) : linhaConta('Caiu', 'nenhum crédito do iFood na conta ' + CONTA[r.loja] + ' desde ' + brc(r.prev), '—');
+      return '<dl class="conta">' + h + '</dl>';
+    }
+    if (r.semvenda) return '<dl class="conta">' + linhaConta('Caiu', brs(r.caiu[0][0]) + ' · conta ' + CONTA[r.loja] + ' · ' + r.caiu[0][2], caiuT(r)) + linhaConta('Venda desse valor', 'de 14 a 22/12', 'nenhuma') + '</dl>';
+    if (r.falta) return '<dl class="conta">' + linhaConta('Vendas', r.per, r.vend) + linhaConta('As taxas e o prazo', 'falta o dado', '—') + linhaConta('Caiu', r.caiu[0][2] + ' · conta ' + CONTA[r.loja], caiuT(r)) + '</dl>';
+    h = linhaConta('Vendas', r.per, r.vend);
+    r.partes.forEach(function (p) { h += linhaConta(p[0], p[1], -p[2]); });
+    h += linhaConta('Devia cair', r.quem ? 'pelo que ' + r.quem + ' informou de cada ' + (r.canal === 'ifood' || r.canal === '99' ? 'pedido' : 'venda') : 'as sangrias', devia(r), true);
+    if (r.deb.length) {
+      r.deb.forEach(function (x) { h += linhaConta(x[0], x[1], -x[2]); });
+      if (r.canal === 'ifood' || r.canal === '99') h += linhaConta(r.quem.charAt(0).toUpperCase() + r.quem.slice(1) + ' informou no repasse', tem(r, 'retido') ? 'retido: nada a pagar agora' : '', tem(r, 'retido') ? 0 : informou(r), true);
+    }
+    if (r.caiu.length) r.caiu.forEach(function (c) { h += linhaConta(c[1] < 0 ? 'Saiu' : 'Caiu', brs(c[0]) + ' · conta ' + CONTA[r.loja] + (c[2] ? ' · ' + c[2] : ''), c[1]); });
+    else h += linhaConta('Caiu', 'nada até ' + brs(FIM), 0);
+    var d = difDe(r);
+    if (sit(r) !== 'caminho') h += linhaConta('Diferença', '', d, true);
+    return '<dl class="conta">' + h + '</dl>';
+  }
+  function faixaR(r) {
+    var s = sit(r);
+    if (r.canal === 'ifood' && semPorta()) {
+      if (r.id === 'if09ln') return faixa('info', 'Falta o dado: o iFood não conta ao Regem o que paga', 'O Regem vê ' + R(r.vend) + ' de vendas e nenhum crédito do iFood na conta 7730 desde ' + brs(r.prev) + '. Sem a porta financeira, não sabe se o iFood pagou, reteve ou atrasou (CN-8).');
+      if (r.caiu.length) return faixa('info', 'Falta o dado: o iFood não conta ao Regem o que paga', 'O Regem vê ' + R(r.vend) + ' de vendas e um crédito de ' + R(caiuT(r)) + ' que o extrato chama de iFood, mas não sabe o que o iFood descontou. Não estima pela tabela (CN-3).');
+      return faixa('info', 'Falta o dado: o iFood não conta ao Regem o que paga', 'O Regem vê ' + R(r.vend) + ' de vendas. Sem a porta financeira, não sabe quanto o iFood vai pagar nem quando.');
+    }
+    return {
+      retido: function () { return faixa('crit', 'O iFood reteve este repasse', 'Informou ' + R(debDe(r, 'retido')) + ' para ' + brs(r.prev) + ', com o motivo: um contrato de crédito ou uma negociação de recebíveis ligada ao CNPJ ' + ref('AE-198') + '. Se você não reconhece, fale com o iFood e com o seu banco pelo telefone do site oficial deles.'); },
+      golpe: function () { return faixa('crit', 'Devolvido por suspeita de golpe', 'Saiu ' + R(debDe(r, 'golpe')) + ' ' + brs('2026-12-19') + ': quem pagou disse ao banco dele que foi golpe. Não é erro de caixa. Dá para contestar até ' + br(mais('2026-12-19', 80)) + ' ' + ref('BR-76') + '.'); },
+      naocaiu: function () { return faixa('crit', 'Não caiu', r.quem.charAt(0).toUpperCase() + r.quem.slice(1) + ' informou ' + R(devia(r)) + ' para ' + brs(r.prev) + '. Procurei de ' + brc(mais(r.prev, -2)) + ' a ' + brc(FIM) + ' nas contas 4821 e 7730: nada parecido.'); },
+      diferenca: function () { return faixa('warn', 'Veio ' + R(-difDe(r)) + ' menor que a soma dos pedidos', 'Os cancelamentos explicam ' + R(debDe(r, 'exp')) + '. Falta entender ' + R(aExplicar(r)) + '.'); },
+      acima: function () { return r.prazo ? faixa('warn', 'Caiu depois do prazo combinado', 'O combinado é ' + r.prazo[0] + ' dias; caiu em ' + r.prazo[1] + ' ' + ref('AE-131') + '. A taxa confere.') : faixa('warn', 'A maquininha cobrou acima do combinado', r.taxa[1] + ' no lugar de ' + r.taxa[0] + ': ' + R(debDe(r, 'taxa')) + ' a mais em ' + R(r.vend) + '.'); },
+      semvenda: function () { return faixa('ouro', 'Entrou dinheiro sem venda', 'Diga o que é. O Regem lembra para os próximos parecidos, se você quiser.'); },
+      faltadado: function () { return faixa('info', 'Falta o dado para conferir', 'Falta ' + esc(r.falta) + '.'); },
+      caminho: function () { return faixa('info', 'A caminho', 'Previsto para ' + brs(r.prev) + '. O extrato importado vai até ' + brs(FIM) + '.'); },
+      aceito: function () { return faixa('ok', 'Diferença aceita', R(debDe(r, 'aceito')) + ', aceita por você na ' + brs(r.aceito.dia) + ', com o PIN: "' + esc(r.aceito.motivo) + '"'); },
+      bateu: function () { return faixa('ok', 'Bateu', 'O que caiu é o que devia cair, no prazo.'); }
+    }[s]();
+  }
+  function origem(r) {
+    var ext = ['Caiu', 'O extrato em OFX da conta ' + CONTA[r.loja] + ', importado hoje.'];
+    var M = {
+      ifood: [['Vendas', 'O Regem: os pedidos do iFood da semana, pela régua dos relatórios.'], ['Cada parte', semPorta() ? 'Falta: o iFood ainda não informa ao Regem.' : 'O que o iFood informa de cada pedido, pela porta financeira ' + ref('BC-10') + '. Nunca a tabela (CN-3).'], ext],
+      '99': [['Vendas', 'O Regem: os pedidos da 99 da semana.'], ['Cada parte', 'O que a 99 informa de cada pedido, pela API financeira, a cada 6 horas ' + ref('BC-20') + '.'], ext],
+      maq: [['Vendas', 'As vendas no cartão, pela forma, no Regem.'], ['Taxa combinada', r.partes.length ? 'O que você informou em Formas de pagamento.' : 'Informada em Formas de pagamento.'], ['Taxa cobrada', r.falta ? 'Falta: o relatório da maquininha.' : 'O relatório da maquininha que você importou em 22/12.'], ext],
+      pix: [['Vendas', 'Os pedidos pagos no Pix do cardápio.'], ['Taxa e devolução', 'O relatório do provedor do Pix ' + ref('BR-94') + '.'], ['Caiu', 'O relatório do provedor e a retirada para a conta ' + CONTA[r.loja] + ', casada como transferência entre contas.']],
+      vale: [['Vendas', 'As vendas no vale refeição, pela forma.'], ['Taxa e prazo combinados', 'O que você informou em Formas de pagamento; a regra: até 3,6% e 15 dias ' + ref('AE-131') + '.'], ext],
+      dep: [['Sangrias', 'O caixa da Loja Centro, de 14 a 20/12.'], ext],
+      anota: [['Vendas', 'Os pedidos do Anota AI pagos no iFood Pago.'], ['Cada parte', 'Falta: a planilha do portal.'], ext],
+      fora: [['Venda', 'Nenhuma do mesmo valor de 14 a 22/12.'], ext]
+    }[r.canal];
+    return '<dl class="kvp marcas">' + M.map(function (x) { return '<dt>' + x[0] + '</dt><dd>' + x[1] + '</dd>'; }).join('') + '</dl>';
+  }
+  function prova(r) {
+    return {
+      if16: ['Os 64 pedidos da semana, com o valor e o que o iFood informou de cada um.', 'Os pedidos 4410 e 4427: a hora da entrega e o cancelamento depois dela.', 'O repasse informado e o crédito no extrato de 16/12.'],
+      n99ln09: ['Os 22 pedidos da semana e o repasse que a 99 informou.', 'O extrato das duas contas, de 07 a 22/12, sem o crédito.'],
+      if09ln: ['O repasse informado como retido, com o motivo e a data.', 'Os 45 pedidos da semana.'],
+      maqcr: ['O contrato com 2,49%, guardado em Formas de pagamento.', 'O relatório da maquininha com 2,79%, dia por dia.'],
+      vale: ['As vendas de 01 a 15/11 e o crédito de 04/12.'],
+      med1187: ['O pedido 1187: o pagamento, a entrega e a hora.', 'A devolução de 19/12 no relatório do provedor.']
+    }[r.id];
+  }
+  function gavRec(r) {
+    var s = sit(r), ifh = r.canal === 'ifood' && semPorta(), h = faixaR(r) ? '<div class="g-sec">' + faixaR(r) + '</div>' : '';
+    h += sec('A conta', contaHtml(r));
+    if (!ifh && s === 'diferenca') h += sec('O que explica a diferença', lista(r.deb.map(function (x) { return (x[3] === 'falta' ? '<b>Falta entender</b>: ' : '') + esc(x[0]) + ' (' + esc(x[1]) + '): ' + R(x[2]); })) + '<p class="dica">Contestar um cancelamento é no Portal do iFood, até 7 dias depois dele ' + ref('BC-15') + ': o do 4410 foi até ' + brs('2026-12-19') + ', o do 4427 até ' + brs('2026-12-20') + ' ' + conf('confirmar se conta do cancelamento') + '.</p>');
+    if (!ifh && r.taxa) h += sec('A taxa: combinada × cobrada', kvp([['Combinada', r.taxa[0] + ' <small>Formas de pagamento, desde 01/08/2026</small>'], ['Cobrada', r.taxa[1] + ' <small>o relatório da maquininha de 22/12</small>'], ['A mais no mês', R(debDe(r, 'taxa'))]]));
+    h += sec('De onde vem cada número', origem(r));
+    if (!ifh && prova(r)) h += sec('A prova pronta', lista(prova(r)) + '<p class="dica">Vai junto do texto que você manda. O Regem não abre contestação (CN-14).</p>');
+    h += sec('O que aconteceu', lista(r.hist.map(esc)));
+    var nome = { ifood: 'ao iFood', '99': 'à 99', maq: 'à maquininha', vale: 'à operadora', pix: 'ao provedor' }[r.canal];
+    var pe = {
+      retido: bt('retido-sim', 'Reconheço', '', 'rec', r.id) + bt('retido-nao', 'Não reconheço', 'pri', 'rec', r.id),
+      golpe: bt('aceitar', 'Aceitar a perda', '', 'rec', r.id) + bt('med', 'Contestar a devolução', 'pri', 'rec', r.id),
+      naocaiu: bt('perguntar', 'Perguntar ' + nome, 'pri', 'rec', r.id),
+      diferenca: bt('aceitar', 'Aceitar ' + R(aExplicar(r)), '', 'rec', r.id) + bt('perguntar', 'Perguntar ' + nome, 'pri', 'rec', r.id),
+      acima: r.prazo ? '<button type="button" class="bt-a" data-faz data-feito="Anotado: ciente do prazo. Continua na lista de dezembro.">Ciente do prazo</button>' + bt('perguntar', 'Perguntar ' + nome, 'pri', 'rec', r.id)
+        : '<button type="button" class="bt-a ir" data-grupo="vista" data-valor="taxas">Ver a taxa</button>' + bt('aceitar', 'Aceitar ' + R(debDe(r, 'taxa')), '', 'rec', r.id) + bt('perguntar', 'Texto para a maquininha', 'pri', 'rec', r.id),
+      semvenda: bt('classificar', 'Isso é o quê?', 'pri', 'rec', r.id),
+      faltadado: bt('importar', 'Importar o relatório', 'pri'),
+      aceito: bt('desfazer', 'Desfazer o ajuste', 'crit', 'rec', r.id),
+      caminho: FECHAR, bateu: FECHAR
+    }[s];
+    if (ifh) pe = '<button type="button" class="bt-a" data-toast="A porta financeira do iFood espera a homologação (CN-8). Até lá, o crédito fica &quot;A conferir&quot; na aba Extrato.">Por que falta</button>' + FECHAR;
+    return { t: r.nome + ' · ' + r.loja, s: r.per, h: h, pe: pe };
+  }
+  function gavTaxa(t) {
+    var s = sitT(t), h;
+    var fx = {
+      acima: function () { return faixa('warn', 'Acima do combinado', semVal() ? 'Em dezembro, até 22/12.' : t.cob[0] + ' no lugar de ' + t.comb[0] + ': ' + R(t.amais) + ' a mais em ' + R(t.base) + '.'); },
+      prazo: function () { return faixa('warn', 'Prazo acima do combinado', semVal() ? 'Em dezembro, até 22/12.' : 'Caiu ' + t.cob[1] + '; o combinado é ' + t.comb[1] + ' ' + ref('AE-131') + '.'); },
+      semcomb: function () { return faixa('ouro', 'Sem o combinado', 'Ninguém informou o contrato desta forma.'); },
+      falta: function () { return faixa('info', 'Falta o dado', t.mk === 'ifood' && semPorta() ? 'O iFood ainda não informa ao Regem o que desconta (CN-8).' : 'Falta ' + esc(t.faltaTxt) + '.'); },
+      igual: function () { return faixa('ok', 'Igual ao combinado', 'A taxa e o prazo conferem.'); }
+    }[s]();
+    h = '<div class="g-sec">' + fx + '</div>';
+    if (semVal()) {
+      h += sec('Quem cuida', '<p>O presidente cuida do combinado. Sem "Ver valores em R$", o servidor não manda a taxa nem os valores (CN-13).</p>');
+      return { t: t.forma + ' · ' + t.loja, s: t.quem, h: h, pe: FECHAR };
+    }
+    h += sec('O combinado', kvp([['Quem cobra', esc(t.quem)], ['Taxa', t.comb ? t.comb[0] : '—'], ['Prazo', t.comb ? t.comb[1] : '—'], ['Vale desde', t.desde ? br(t.desde) : '—'], ['Contrato', t.contrato ? 'PDF guardado' : 'Nenhum guardado (é opcional)'], ['Onde muda', t.mk ? 'Delivery › Gestão do catálogo › Taxas e margem, por empresa' : 'Aqui, com o PIN de aprovação']]));
+    var cobrado = t.mk === 'ifood' && semPorta() ? null : t.cob;
+    h += sec('O cobrado em dezembro', kvp([['Taxa', cobrado ? cobrado[0] : '— <small>falta o dado</small>'], ['Prazo', cobrado ? cobrado[1] : '—'], ['De onde vem', cobrado ? esc(t.de) : '—'], ['Vendas', R(t.base) + (cobrado ? '' : ' <small>não conferidas</small>')], ['A mais', t.amais ? R(t.amais) : '—']]));
+    h += sec('Os meses', kvp([['Novembro', esc(t.nov)], ['Dezembro, até 22/12', CHT[s][1]]]));
+    var pe = '';
+    if (quemT() === 'presidente') {
+      if (t.mk) pe += '<button type="button" class="bt-a" data-toast="Muda em Delivery › Gestão do catálogo › Taxas e margem, onde a calculadora de preço já usa.">Mudar em Taxas e margem</button>';
+      else pe += bt('taxa', t.comb ? 'Mudar o combinado' : 'Informar o combinado', s === 'semcomb' ? 'pri' : '', 'taxa', t.id);
+      if (s === 'acima') pe += bt('perguntar', 'Texto para a maquininha', 'pri', 'rec', t.rec);
+      if (s === 'falta' && !t.mk) pe += bt('importar', 'Importar o relatório', 'pri');
+    }
+    return { t: t.forma + ' · ' + t.loja, s: t.quem, h: h, pe: pe || FECHAR };
+  }
+  function montarGav(o) {
+    var r = o.dataset.tipo === 'taxa' ? gavTaxa(porT(o.dataset.alvo)) : gavRec(porR(o.dataset.alvo));
+    $('gv-t').textContent = r.t; $('gv-s').textContent = r.s; $('gv-corpo').innerHTML = r.h; $('gv-pe').innerHTML = r.pe;
+    $('gv-corpo').scrollTop = 0;
+  }
+
+  /* ── o diálogo de cada ação ── */
+  var PIN = '<div class="frase">A sua frase: <b>"pão na chapa às seis"</b><small>Se esta não for a sua frase, não digite o PIN.</small></div><label class="campo" for="dl-pin">Seu PIN de aprovação</label><input class="inp pin-inp" id="dl-pin" inputmode="numeric" maxlength="8" autocomplete="off"><p class="erro-pin" hidden>O PIN não confere. Restam 4 tentativas.</p><p class="dica">No protótipo: 000000 mostra o erro; qualquer outro de 6 a 8 números vale.</p>';
+  function MOTIVO(rot, ph) { return '<label class="campo" for="dl-motivo">' + rot + '</label><textarea class="inp" id="dl-motivo" placeholder="' + esc(ph) + '"></textarea>'; }
+  function TEXTO(t) { return '<label class="campo" for="dl-texto">O texto</label><textarea class="inp" id="dl-texto" readonly rows="6">' + esc(t) + '</textarea>'; }
+  var COPIAR = '<button type="button" class="bt-a" data-toast="Texto copiado.">Copiar o texto</button>';
+  function radios(nome, L) { return '<fieldset class="opcoes"><legend>' + L[0] + '</legend>' + L.slice(1).map(function (x, i) { var id = 'dl-' + nome + '-' + i; return '<label class="marca-caixa" for="' + id + '"><input type="radio" name="dl-' + nome + '" id="' + id + '"' + (x[1] ? ' checked' : '') + '><span>' + x[0] + '</span></label>'; }).join('') + '</fieldset>'; }
+  function textoPronto(r) {
+    return {
+      if16: 'Olá, iFood. Burger da Praça, Loja Centro, CNPJ ' + CNPJ + '. No repasse de 16/12/2026 (semana de 07 a 13/12), recebi R$ 3.142,00; a soma dos pedidos dá R$ 3.262,00. Os pedidos 4410 (R$ 47,00) e 4427 (R$ 38,00) foram cancelados depois de entregues, e há um "ajuste" de R$ 35,00 sem descrição. Peço o detalhe desse ajuste.',
+      n99ln09: 'Olá, 99. Burger da Praça, Loja Norte (filial 0002). O repasse da semana de 30/11 a 06/12, R$ 1.206,89, previsto para 09/12/2026, não caiu na conta cadastrada. Peço a data do pagamento e o comprovante.',
+      maqcr: 'Loja Centro, CNPJ ' + CNPJ + '. No crédito à vista, a taxa combinada é 2,49%. De 01 a 22/12 foi cobrado 2,79%: R$ 55,20 a mais em R$ 18.400,00. Peço a revisão e a devolução da diferença.',
+      vale: 'Loja Centro, CNPJ ' + CNPJ + '. As vendas no vale refeição de 01 a 15/11/2026 (R$ 2.150,00) caíram em 04/12/2026, 19 dias depois; o combinado é de até 15 dias. Peço a explicação.',
+      med1187: 'Pedido 1187, pago no Pix em 02/12/2026, R$ 86,50, entregue no mesmo dia. Devolvido em 19/12/2026 por suspeita de golpe. Peço a análise da contestação; o registro da entrega vai junto.',
+      if09ln: 'Burger da Praça, Loja Norte (filial 0002). O repasse do iFood de 09/12/2026, R$ 2.356,96, foi informado como retido por um contrato de crédito ou negociação de recebíveis ligada ao CNPJ. Não reconheço esse contrato. Peço o número do contrato, a instituição e a data.'
+    }[r.id];
+  }
+  function valorAceitar(r) { var s = sit(r); return s === 'golpe' ? debDe(r, 'golpe') : s === 'acima' ? debDe(r, 'taxa') : aExplicar(r); }
+  function mudancasAj() {
+    return Array.prototype.filter.call(document.querySelectorAll('#v-ajustes [data-aj]'), mudouAj).map(function (el) {
+      var row = el.closest('.aj'), rot = row.querySelector('.rot-aj').textContent;
+      var txt = function (v) { return el.classList.contains('liga') ? (v === 'true' ? 'ligado' : 'desligado') : el.tagName === 'SELECT' ? el.querySelector('option[value="' + v + '"]').textContent : (v || 'em branco'); };
+      return { rot: rot, de: txt(el.dataset.v0), para: txt(valAj(el)), pin: el.hasAttribute('data-pin') };
+    });
+  }
+  function montarDlg(o) {
+    var resp = o.dataset.resp, r = o.dataset.tipo === 'rec' ? porR(o.dataset.alvo) : null, tx = o.dataset.tipo === 'taxa' ? porT(o.dataset.alvo) : null;
+    var t = '', corpo = '', ok = '', voltar = '<button type="button" class="bt-a" data-fecha>Voltar</button>';
+    if (resp === 'aceitar') {
+      var v = valorAceitar(r);
+      t = sit(r) === 'golpe' ? 'Aceitar a perda de ' + R(v) + '?' : 'Aceitar ' + R(v) + '?';
+      corpo = kvp([['O quê', esc(r.nome + ' · ' + r.loja + ' · ' + r.per)], ['Lança', '"Ajuste de conciliação" em Financeiro, com a data de hoje ' + conf('confirmar a conta com a contadora')], ['No mês', 'Sai de "a explicar" e entra em "explicado ou aceito"']]) +
+        (sit(r) === 'golpe' ? faixa('info', 'Aceitar não tira o direito de contestar', 'O prazo continua até ' + br(mais('2026-12-19', 80)) + '. Se a contestação der certo, o crédito volta e casa com este ajuste.') : '') +
+        MOTIVO('Por que aceitar?', 'Por exemplo: conferi no portal; é a reclamação do pedido de 27/11') + PIN + '<p class="dica">Nenhum dinheiro se move: fica registrado que a diferença não vem.</p>';
+      ok = '<button type="button" class="bt-a pri" data-pin-ok data-feito="Aceito com o PIN. O ajuste foi lançado e fica no histórico.">Aceitar com o PIN</button>';
+    } else if (resp === 'desfazer') {
+      t = 'Desfazer o ajuste de ' + R(debDe(r, 'aceito')) + '?';
+      corpo = '<p>Volta a "Diferença a explicar". O ajuste é estornado por um lançamento novo, nunca apagado; o histórico guarda os dois.</p>' + MOTIVO('Por que desfazer?', 'Por exemplo: a 99 devolveu o valor') + PIN;
+      ok = '<button type="button" class="bt-a pri" data-pin-ok data-feito="Desfeito com o PIN. O estorno foi lançado.">Desfazer com o PIN</button>';
+    } else if (resp === 'perguntar') {
+      var onde = { ifood: 'O Portal do Parceiro do iFood ' + conf('confirmar o caminho da ajuda'), '99': 'O suporte da 99 para lojas ' + conf('confirmar o caminho'), maq: 'O canal da maquininha que está no contrato', vale: 'O canal da operadora que está no contrato' }[r.canal];
+      t = { ifood: 'Perguntar ao iFood', '99': 'Perguntar à 99', maq: 'Texto para a maquininha', vale: 'Perguntar à operadora' }[r.canal];
+      corpo = '<p>Montei o texto com o que mostra a diferença. Quem manda é você, pelo canal oficial; o Regem não abre contestação (CN-14).</p>' + TEXTO(textoPronto(r)) + kvp([['Onde mandar', onde], ['A prova', 'Vai como anexo: ' + prova(r).length + (prova(r).length === 1 ? ' arquivo' : ' arquivos')]]);
+      ok = COPIAR + '<button type="button" class="bt-a pri" data-faz data-feito="Anotado. O Mister lembra em 3 dias se não houver resposta.">Anotar que perguntei</button>';
+    } else if (resp === 'retido-sim') {
+      t = 'Reconhecer o contrato?';
+      corpo = '<p>' + esc(r.nome + ' · ' + r.loja) + ': ' + R(debDe(r, 'retido')) + ' retido pelo iFood.</p>' + faixa('info', 'O que muda', 'O Regem anota "retido por um contrato que você reconhece" e deixa de pedir você; o recebível sai da diferença do mês como explicado. Nada é pago nem transferido.') + PIN;
+      ok = '<button type="button" class="bt-a pri" data-pin-ok data-feito="Reconhecido com o PIN.">Reconhecer com o PIN</button>';
+    } else if (resp === 'retido-nao') {
+      t = 'Não reconheço o contrato';
+      corpo = passos([['Ligue para o iFood pelo telefone do Portal do Parceiro', 'Peça o número do contrato, a instituição e a data.'], ['Ligue para o seu banco pelo número do site oficial ou do cartão', 'Diga que não reconhece a negociação dos recebíveis.'], ['Nunca use um telefone que chegou por mensagem', 'Nem pelo WhatsApp, nem por e-mail.']]) + TEXTO(textoPronto(r));
+      ok = COPIAR + '<button type="button" class="bt-a pri" data-faz data-feito="Anotado: não reconheço. O Mister pergunta de novo amanhã.">Anotar "não reconheço"</button>';
+    } else if (resp === 'med') {
+      t = 'Contestar a devolução';
+      corpo = kvp([['O Pix', 'Pedido 1187, ' + R(r.vend) + ', ' + brs('2026-12-02')], ['A devolução', brs('2026-12-19')], ['Contestar até', br(mais('2026-12-19', 80)) + ' ' + ref('BR-76')]]) + TEXTO(textoPronto(r)) + '<p class="dica">É pelo provedor do Pix. O provedor e o banco de quem pagou analisam; o Regem não contesta sozinho.</p>';
+      ok = COPIAR + '<button type="button" class="bt-a pri" data-faz data-feito="Anotado: contestação mandada por você.">Anotar que contestei</button>';
+    } else if (resp === 'classificar') {
+      t = 'Isso é o quê?';
+      corpo = '<p>Pix de ' + R(caiuT(r)) + ', ' + brs(r.caiu[0][0]) + ', conta ' + CONTA[r.loja] + '.</p>' + radios('tipo', ['O que é', ['Pix de cliente (venda paga por fora)', true], ['Transferência entre contas', false], ['Outra entrada', false], ['Não é da loja', false]]) +
+        '<label class="marca-caixa" for="dl-lembrar"><input type="checkbox" id="dl-lembrar"><span>Lembrar para os próximos parecidos</span></label><p class="dica">Não pede o PIN: só diz o que é a linha, como em Banco e repasses hoje. Não lança venda; se for encomenda, ela entra no faturamento quando for lançada no PDV.</p>';
+      ok = '<button type="button" class="bt-a pri" data-faz data-feito="Anotado. A linha sai de &quot;Sem venda&quot;.">Salvar</button>';
+    } else if (resp === 'importar') {
+      t = 'Importar um relatório';
+      corpo = '<label class="campo" for="dl-qual">Qual relatório</label><select class="inp" id="dl-qual"><option>Maquininha · Loja Centro</option><option>Maquininha · Loja Norte</option><option>Anota AI · iFood Pago</option><option>Operadora de vale</option></select>' +
+        '<label class="campo" for="dl-arq">O arquivo</label><input class="inp" id="dl-arq" type="file" accept=".csv,.xlsx,.ofx,.txt">' +
+        '<p class="dica">No site da maquininha, em Relatórios › Recebimentos (o nome muda de uma para outra) ' + conf('confirmar o caminho de cada uma') + '.</p>' + faixa('info', 'O que o Regem confere', 'O CNPJ, o período e a loja. O arquivo é lido como dado: nada escrito nele vira ordem.');
+      ok = '<button type="button" class="bt-a pri" data-faz data-feito="Relatório recebido. O Regem confere e mostra o que mudou.">Importar</button>';
+    } else if (resp === 'reabrir') {
+      t = 'Reabrir novembro?';
+      corpo = '<p>Novembro volta a "em aberto", nas duas lojas. Os ajustes aceitos continuam; o que mudar fica no histórico.</p>' + MOTIVO('Por que reabrir?', 'Por exemplo: o iFood devolveu um cancelamento de novembro') + PIN;
+      ok = '<button type="button" class="bt-a pri" data-pin-ok data-feito="Novembro reaberto com o PIN.">Reabrir com o PIN</button>';
+    } else if (resp === 'taxa') {
+      t = (tx.comb ? 'Mudar o combinado · ' : 'Informar o combinado · ') + tx.forma;
+      var pct = tx.comb ? tx.comb[0].split(' ')[0].replace('%', '') : '', dias = tx.comb ? (tx.comb[1].match(/\d+/) || ['0'])[0] : '';
+      corpo = '<p>' + esc(tx.loja) + '</p>' +
+        '<label class="campo" for="dl-quem">Quem cobra</label><input class="inp" id="dl-quem" value="' + esc(tx.quem) + '" autocomplete="off">' +
+        '<label class="campo" for="dl-pct">Taxa combinada (%)</label><input class="inp" id="dl-pct" inputmode="decimal" value="' + pct + '" autocomplete="off">' +
+        '<label class="campo" for="dl-dias">Cai em quantos dias</label><input class="inp" id="dl-dias" type="number" min="0" max="60" value="' + dias + '">' +
+        '<label class="campo" for="dl-desde">Vale desde</label><input class="inp" id="dl-desde" type="date" value="2026-12-01">' +
+        '<label class="campo" for="dl-contrato">O contrato (PDF, opcional)</label><input class="inp" id="dl-contrato" type="file" accept="application/pdf">' +
+        faixa('info', 'O mês fechado não muda', 'Novembro continua com o combinado de antes. Dezembro, em aberto, é conferido de novo.') + PIN;
+      ok = '<button type="button" class="bt-a pri" data-pin-ok data-feito="Combinado salvo com o PIN.">Salvar com o PIN</button>';
+    } else if (resp === 'salvar') {
+      var M = mudancasAj(), pin = M.some(function (m) { return m.pin; });
+      t = 'Salvar ' + M.length + (M.length === 1 ? ' alteração?' : ' alterações?');
+      corpo = lista(M.map(function (m) { return '<b>' + esc(m.rot) + '</b>: ' + esc(m.de) + ' → ' + esc(m.para); })) +
+        (M.some(function (m) { return /contadora/.test(m.rot) && m.para === 'ligado'; }) ? faixa('info', 'A contadora passa a receber o resumo de cada mês fechado', 'Pelo e-mail do cadastro dela: os totais por canal e as diferenças. O extrato não sai do Regem.') : '') +
+        (pin ? PIN : '');
+      ok = pin ? '<button type="button" class="bt-a pri" data-pin-ok data-salva data-feito="Salvo com o PIN.">Salvar com o PIN</button>' : '<button type="button" class="bt-a pri" data-faz data-salva data-feito="Salvo.">Salvar</button>';
+    }
+    $('dl-t').textContent = t;
+    $('dl-corpo').innerHTML = corpo;
+    $('dl-bts').innerHTML = voltar + ok;
+  }
+
+  /* ── gaveta e diálogo: a pilha, e o Esc fecha só o de cima ── */
+  var pilha = [];
+  function abrir(id, origemEl) {
+    var el = $(id), n = pilha.length, fundo = document.createElement('div');
+    if (id === 'gav') montarGav(origemEl);
+    if (id === 'dlg') montarDlg(origemEl);
+    el.querySelectorAll('.pin-inp').forEach(function (i) { i.value = ''; });
+    el.querySelectorAll('.erro-pin').forEach(function (e) { e.hidden = true; });
+    el.querySelectorAll('[data-pin-ok], [data-precisa]').forEach(function (b) { b.disabled = true; });
+    fundo.className = 'ov-fundo'; fundo.style.zIndex = String(40 + n * 10); el.style.zIndex = String(41 + n * 10);
+    document.body.appendChild(fundo); el.hidden = false; pilha.push({ el: el, fundo: fundo, origem: origemEl }); fundo.addEventListener('click', fechar);
+    var foco = el.querySelector('textarea:not([readonly]), input:not([type="radio"]):not([type="checkbox"]):not([type="file"]), [data-fecha]'); if (foco) foco.focus();
+  }
+  function fechar() { var t = pilha.pop(); if (!t) return; t.el.hidden = true; t.fundo.remove(); if (t.origem && document.body.contains(t.origem)) t.origem.focus(); }
+  document.addEventListener('keydown', function (e) { if (e.key === 'Escape' && pilha.length) { e.preventDefault(); fechar(); } });
+  var toastEl = document.createElement('div'); toastEl.id = 'toast'; toastEl.setAttribute('role', 'status'); toastEl.hidden = true; document.body.appendChild(toastEl);
+  function toast(t) { toastEl.textContent = t; toastEl.hidden = false; clearTimeout(toast.t); toast.t = setTimeout(function () { toastEl.hidden = true; }, 2800); }
+
+  /* O botão só fica pronto com o que o diálogo pede: o PIN (6 a 8 números) e, se houver, o motivo. */
+  function conferir(caixa) {
+    var pin = caixa.querySelector('.pin-inp'), mot = caixa.querySelector('#dl-motivo');
+    if (pin) pin.value = pin.value.replace(/\D/g, '').slice(0, 8);
+    var pronto = (!pin || pin.value.length >= 6) && (!mot || !!mot.value.trim());
+    caixa.querySelectorAll('[data-pin-ok], [data-precisa]').forEach(function (b) { b.disabled = !pronto; });
+  }
+  document.addEventListener('input', function (e) { var c = e.target.closest('.ov-dialogo'); if (c) conferir(c); });
+
+  /* ── os ajustes: o que mudou, a contagem, os filtros e a barra ── */
+  var ajSit = 'todos', ajTxt = '';
+  function valAj(el) { return el.classList.contains('liga') ? el.getAttribute('aria-checked') : el.value; }
+  function mudouAj(el) { return valAj(el) !== el.dataset.v0; }
+  function desenharAj() {
+    var els = Array.prototype.slice.call(document.querySelectorAll('#v-ajustes [data-aj]'));
+    var n = 0, ligados = 0, desligados = 0;
+    els.forEach(function (el) {
+      var m = mudouAj(el); if (m) n++;
+      el.closest('.aj').classList.toggle('mudou', m);
+      if (el.classList.contains('liga')) { var on = el.getAttribute('aria-checked') === 'true'; if (on) ligados++; else desligados++; el.previousElementSibling.textContent = on ? 'Ligado' : 'Desligado'; }
+    });
+    var vis = 0, grupos = document.querySelectorAll('#v-ajustes .grupo');
+    grupos.forEach(function (g) {
+      var algum = 0;
+      g.querySelectorAll('.aj').forEach(function (row) {
+        var el = row.querySelector('[data-aj]'), txt = row.textContent.toLowerCase(), ok = !ajTxt || txt.indexOf(ajTxt) >= 0;
+        if (ajSit !== 'todos') ok = ok && !!el && (ajSit === 'mudou' ? mudouAj(el) : el.classList.contains('liga') && (el.getAttribute('aria-checked') === 'true') === (ajSit === 'ligados'));
+        row.hidden = !ok; if (ok && el) { algum++; vis++; } else if (ok) algum++;
+      });
+      g.hidden = !algum;
+      var lg = g.querySelectorAll('.liga[data-aj]'), on = Array.prototype.filter.call(lg, function (b) { return b.getAttribute('aria-checked') === 'true'; }).length;
+      var nAj = g.querySelectorAll('[data-aj]').length;
+      g.querySelector('.ajustes-cont').textContent = lg.length ? on + ' de ' + lg.length + (lg.length === 1 ? ' ligado' : ' ligados') : nAj ? plural(nAj, 'ajuste', 'ajustes') : 'só para ler';
+    });
+    $('ajustes-nada').hidden = vis > 0 || (ajSit === 'todos' && !ajTxt);
+    $('ajustes-resumo').textContent = (vis === els.length ? plural(els.length, 'ajuste', 'ajustes') : vis + ' de ' + plural(els.length, 'ajuste', 'ajustes')) + ' em ' + grupos.length + ' grupos' + (n ? ' · ' + plural(n, 'alteração ainda não salva', 'alterações ainda não salvas') : '');
+    $('ajustes-sits').innerHTML = [['todos', 'Todos', els.length], ['ligados', 'Ligados', ligados], ['desligados', 'Desligados', desligados], ['mudou', 'Alterados, sem salvar', n]].map(function (s) { return '<button type="button" data-ajsit="' + s[0] + '" aria-pressed="' + (ajSit === s[0]) + '">' + s[1] + ' <span class="n">' + s[2] + '</span></button>'; }).join('');
+    $('ajustes-barra').hidden = !n || estado['ajustes-quem'] !== 'presidente' || estado.vista !== 'ajustes';
+    $('ajustes-barra-n').textContent = plural(n, 'alteração ainda não salva', 'alterações ainda não salvas');
+  }
+  function voltarAj() { document.querySelectorAll('#v-ajustes [data-aj]').forEach(function (el) { if (el.classList.contains('liga')) el.setAttribute('aria-checked', el.dataset.v0); else el.value = el.dataset.v0; }); }
+  function prepararAj(v) {
+    voltarAj();
+    if (v === 'com') { $('aj-dias').value = '7'; document.querySelector('[aria-labelledby="aj-r-cont"]').setAttribute('aria-checked', 'true'); }
+    desenharAj();
+  }
+  function salvarAj() { document.querySelectorAll('#v-ajustes [data-aj]').forEach(function (el) { el.dataset.v0 = valAj(el); }); desenharAj(); }
+
+  function aplicar() {
+    document.querySelectorAll('[data-grupo]').forEach(function (b) { if (b.classList.contains('ir')) return; b.setAttribute('aria-pressed', String(estado[b.dataset.grupo] === b.dataset.valor)); });
+    document.querySelectorAll('[data-mostra]').forEach(function (el) { el.hidden = !el.getAttribute('data-mostra').trim().split(/\s+/).every(function (c) { var i = c.indexOf(':'); return c.slice(i + 1).split('|').indexOf(estado[c.slice(0, i)]) !== -1; }); });
+    if (quemT() !== 'presidente') { ft.loja = ''; $('t-loja').value = ''; }
+    renderConc(); renderTaxas(); desenharAj();
+  }
+  document.querySelectorAll('[data-padrao]').forEach(function (b) { estado[b.dataset.grupo] = b.dataset.valor; });
+  var h0 = location.hash.slice(1); if (h0 && document.querySelector('.aba[data-valor="' + h0 + '"]')) estado.vista = h0;
+  document.addEventListener('click', function (e) {
+    var a = e.target.closest ? e.target : null; if (!a) return; var x;
+    if ((x = a.closest('[data-pin-ok]')) && !x.disabled) {
+      var caixa = x.closest('.ov-dialogo'), pin = caixa.querySelector('.pin-inp');
+      if (pin && pin.value === '000000') { var er = caixa.querySelector('.erro-pin'); if (er) er.hidden = false; pin.value = ''; x.disabled = true; pin.focus(); return; }
+      if (x.hasAttribute('data-salva')) salvarAj();
+      toast(x.dataset.feito); while (pilha.length) fechar(); return;
+    }
+    if ((x = a.closest('[data-faz]')) && !x.disabled) { if (x.hasAttribute('data-salva')) salvarAj(); toast(x.dataset.feito); while (pilha.length) fechar(); return; }
+    if ((x = a.closest('[data-sit]'))) {
+      var ls = x.dataset.lista, v = x.dataset.sit;
+      if (ls === 'c') { f.sit = v; renderConc(); } else { ft.sit = v; renderTaxas(); }
+      document.querySelector('[data-lista="' + ls + '"][data-sit="' + v + '"]').focus(); return;
+    }
+    if ((x = a.closest('[data-ajsit]'))) { ajSit = x.dataset.ajsit; desenharAj(); document.querySelector('[data-ajsit="' + ajSit + '"]').focus(); return; }
+    if ((x = a.closest('button.liga[data-aj]'))) { x.setAttribute('aria-checked', String(x.getAttribute('aria-checked') !== 'true')); desenharAj(); return; }
+    if (a.closest('#ajustes-descartar')) { voltarAj(); desenharAj(); toast('Alterações descartadas.'); return; }
+    if (a.closest('#c-limpa')) { f = { sit: 'todas', txt: '', canal: '', loja: '', mes: 'dez' }; $('c-txt').value = ''; $('c-canal').value = ''; $('c-loja').value = ''; $('c-mes').value = 'dez'; renderConc(); return; }
+    if (a.closest('#t-limpa')) { ft = { sit: 'todas', txt: '', loja: '' }; $('t-txt').value = ''; $('t-loja').value = ''; renderTaxas(); return; }
+    if ((x = a.closest('[data-abre]')) && !x.disabled) { abrir(x.dataset.abre, x); return; }
+    if ((x = a.closest('[data-toast]')) && !x.disabled) toast(x.dataset.toast);
+    if ((x = a.closest('[data-fecha]')) && !x.disabled) fechar();
+    if ((x = a.closest('[data-grupo][data-valor]'))) {
+      while (pilha.length) fechar();
+      estado[x.dataset.grupo] = x.dataset.valor;
+      if (x.dataset.grupo === 'ajustes-mud') prepararAj(x.dataset.valor);
+      aplicar();
+      if (x.dataset.grupo === 'vista') { if (history.replaceState) history.replaceState(null, '', '#' + x.dataset.valor); window.scrollTo(0, 0); }
+    }
+  });
+  $('c-txt').addEventListener('input', function (e) { f.txt = e.target.value; renderConc(); });
+  $('c-canal').addEventListener('change', function (e) { f.canal = e.target.value; renderConc(); });
+  $('c-loja').addEventListener('change', function (e) { f.loja = e.target.value; renderConc(); });
+  $('c-mes').addEventListener('change', function (e) { f.mes = e.target.value; renderConc(); });
+  $('t-txt').addEventListener('input', function (e) { ft.txt = e.target.value; renderTaxas(); });
+  $('t-loja').addEventListener('change', function (e) { ft.loja = e.target.value; renderTaxas(); });
+  $('ajustes-busca').addEventListener('input', function (e) { ajTxt = e.target.value.trim().toLowerCase(); desenharAj(); });
+  document.querySelectorAll('#v-ajustes input[data-aj], #v-ajustes select[data-aj]').forEach(function (el) { el.addEventListener('input', desenharAj); el.addEventListener('change', desenharAj); });
+  aplicar();
+  /* As contas, para conferir de fora (lista, gaveta e conversas com os mesmos números). */
+  function retrato() {
+    return {
+      ifood: estado.ifood,
+      recebiveis: REC.reduce(function (o, r) { o[r.id] = { sit: sit(r), devia: devia(r), caiu: caiuT(r), dif: difDe(r), aExplicar: aExplicar(r) }; return o; }, {}),
+      mes: mes(''), porCanal: porCanal(''),
+      taxas: T.reduce(function (o, t) { o[t.id] = sitT(t); return o; }, {}),
+      contestarAte: br(mais('2026-12-19', 80))
+    };
+  }
+  window.__prototipo = retrato();
+  window.__prototipo.agora = retrato;
+})();
+</script>
+</body>
+</html>
