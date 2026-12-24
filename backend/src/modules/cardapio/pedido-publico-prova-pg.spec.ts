@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { Pool } from 'pg';
 import { drizzle } from 'drizzle-orm/node-postgres';
+import { telefoneCadastro } from '../../common/telefone-chave';
 import * as schema from '../../db/schema';
 import { CashbackService } from '../cashback/cashback.service';
 import { assinarCliente, verificarCliente } from '../cliente/cliente-token';
@@ -173,10 +174,12 @@ descrever('pedido público do cardápio: credencial só com prova e quantidade c
   });
 
   describe('S1-02 — o cashback só sai de quem provou quem é', () => {
+    // O saldo mora na chave do cadastro (sem o 55), venha o número como vier: gravado com o 55, ninguém o acharia, e os testes de
+    // "não gasta o saldo" passariam à toa (ERR-1916).
     const comSaldo = (l: Loja, telefone: string) =>
-      q(`insert into cashback_saldo (tenant_id, telefone, tipo, saldo) values ($1,$2,'valor',20)`, [l.t, telefone]);
+      q(`insert into cashback_saldo (tenant_id, telefone, tipo, saldo) values ($1,$2,'valor',20)`, [l.t, telefoneCadastro(telefone)]);
     const saldo = async (l: Loja, telefone: string) =>
-      Number((await q(`select saldo from cashback_saldo where tenant_id = $1 and telefone = $2 and tipo = 'valor'`, [l.t, telefone]))[0]?.saldo);
+      Number((await q(`select saldo from cashback_saldo where tenant_id = $1 and telefone = $2 and tipo = 'valor'`, [l.t, telefoneCadastro(telefone)]))[0]?.saldo);
 
     it('digitar o telefone de quem tem saldo não dá desconto nem gasta o saldo', async () => {
       const l = await loja();
