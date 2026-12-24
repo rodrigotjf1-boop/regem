@@ -10,6 +10,7 @@
 import { BadRequestException } from '@nestjs/common';
 import { createHash } from 'node:crypto';
 import { sql, type SQL } from 'drizzle-orm';
+import { ehLadoDaTela, type LadoDaTela } from '../../common/fluxo-kds';
 
 /** A mensagem do 409 quando o conteúdo mudou depois da leitura: a tela relê e a cozinha confirma de novo. */
 export const CARTAO_ALTERADO = 'O pedido foi alterado depois que a tela leu (item novo, tirado ou troca de tipo). A tela vai atualizar: confira e toque de novo.';
@@ -49,6 +50,17 @@ export function lerRevisaoDoCartao(dto: unknown): string | null | undefined {
   const v = (dto as Record<string, unknown>).revisao;
   if (v === null) return null;
   if (typeof v !== 'string' || v.length > 40 || ms(v) == null) throw new BadRequestException('Revisão do cartão inválida.');
+  return v;
+}
+
+/**
+ * O lado da tela dividida em que o cartão estava no toque (`lado`: 'par' ou 'impar'). Ausente ou nulo = a tela inteira, ou a
+ * tela antiga, que não manda. Outro valor: 400 (V158 — só o que a tela manda de fato).
+ */
+export function lerLadoDoToque(dto: unknown): LadoDaTela | undefined {
+  const v = dto && typeof dto === 'object' ? (dto as Record<string, unknown>).lado : undefined;
+  if (v === undefined || v === null) return undefined;
+  if (!ehLadoDaTela(v)) throw new BadRequestException('Lado da tela inválido.');
   return v;
 }
 

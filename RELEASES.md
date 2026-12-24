@@ -22,6 +22,13 @@
 > inclusive o marcado "depois do `.exe` 1.30.21" — a loja que só atualiza pelo ícone não tem nada disto. O que entrar depois do
 > #1824 vai marcado "**depois do `.exe` 1.30.22**".
 
+- **O lado da tela dividida no "Pronto" do KDS, e por onde cada pedido passou na fila do Farol (23/12; sem migration) — depois
+  do `.exe` 1.30.22.** Na nuvem, com o deploy do merge, a fila que o Farol lê passa a dizer os KDS da loja (com o canal e para
+  onde cada um manda o pedido), em qual KDS cada pedido está e a hora do "Pronto" em cada KDS por onde ele já passou — isso já
+  vem da loja como ela está hoje. **O lado (pares ou ímpares) só com o próximo `.zip`:** quem o grava é o servidor da loja, com a
+  tela que ele mesmo serve. Até lá, o Farol lê o pedido montado com a tela dividida como se ela estivesse inteira. Nada muda para
+  quem usa o KDS. Sem `.exe`.
+
 - **O texto da gorjeta do Simples com a regra de 2027 (23/12; sem migration) — depois do `.exe` 1.30.22; vale na nuvem com o
   deploy do merge; no servidor da loja, com o próximo `.zip`.** A Configuração fiscal › Taxa de serviço e as duas recusas da
   emissão diziam que, no Simples, a taxa de serviço sempre integra a receita da loja. A partir de 01/01/2027, só integra a que

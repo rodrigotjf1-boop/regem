@@ -1,3 +1,6 @@
+import type { CanalDaCozinha } from '../../common/canal-do-kds';
+import { ehLadoDaTela, lerEstacoes, type LadoDaTela } from '../../common/fluxo-kds';
+
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
 // A FILA DE PRODUÇÃO para a API de integração (Farol — contrato em docs/integracao-farol.md): as
@@ -5,7 +8,10 @@
 // RETRATO que a rota devolve (a versão dele sai de `versaoDoRetrato`, como no catálogo).
 //
 // O QUE SAI: o que a cozinha vê — o pedido com a etapa e os horários, e cada item com o produto, a
-// variação, as escolhas (adicionais e retiradas) e a observação.
+// variação, as escolhas (adicionais e retiradas) e a observação. Desde 23/12/2026, também POR ONDE o
+// pedido passou: o KDS em que ele está, a hora do "Pronto" em cada KDS anterior e de que lado da tela
+// dividida ele estava — a câmera filma UMA bancada, e quem confere por ela precisa saber quais pedidos
+// foram feitos ali.
 //
 // O QUE NÃO SAI, POR CONSTRUÇÃO: quem é o cliente (nome, telefone, CPF), a mesa, a senha de
 // retirada, o motivo do cancelamento (texto livre de quem cancelou) e qualquer valor — nenhuma
@@ -17,12 +23,32 @@ export const HORAS_DOS_ABERTOS = 24;
 /** Pedido concluído (pronto ou entregue) ou cancelado: sai por este tempo depois de concluído. */
 export const HORAS_DOS_CONCLUIDOS = 2;
 
+/**
+ * Um KDS da loja: o nome que ela deu, se ainda recebe pedido (falso = desligado ou revogado), o canal que atende (nulo = os
+ * dois) e o KDS para onde o pedido segue quando fica pronto nele (nulo = termina ali). Os dois últimos dizem de quem é o pedido
+ * SEM KDS: no canal que não separa a cozinha por estações ele aparece em todos os KDS do canal, e ninguém grava qual o terminou.
+ */
+export type KdsDaLoja = { id: string; nome: string; ativo: boolean; canal: CanalDaCozinha | null; vai_para: string | null };
+
+/** O "Pronto" de um pedido num KDS que já ficou para trás. `lado` só com a tela dividida; `forcado` = quem deu foi o despacho. */
+export type PassagemDoPedido = { kds_id: string; pronto_em: string; lado: LadoDaTela | null; forcado: boolean };
+
 export type RetratoProducao = {
   loja_id: string | null;
+  kds: KdsDaLoja[];
   pedidos: any[];
 };
 
 const iso = (v: unknown): string | null => (v == null ? null : new Date(v as any).toISOString());
+
+/** As passagens do pedido, na ordem em que aconteceram. A de hora torta sai: uma passagem ruim não derruba a fila inteira. */
+function passagensDoPedido(estacoes: unknown): PassagemDoPedido[] {
+  return lerEstacoes(estacoes).flatMap((e) => {
+    const quando = new Date(e.pronto);
+    if (Number.isNaN(quando.getTime())) return [];
+    return [{ kds_id: e.kds, pronto_em: quando.toISOString(), lado: ehLadoDaTela(e.lado) ? e.lado : null, forcado: e.forcado === true }];
+  });
+}
 
 function agrupar<T extends Record<string, any>>(linhas: T[], chave: string): Map<string, T[]> {
   const mapa = new Map<string, T[]>();
@@ -90,15 +116,22 @@ function escolhasDoItem(linhas: any[]) {
   return [...grupos.values()];
 }
 
-/** O retrato da fila: os pedidos na ordem em que entraram, cada um com os seus itens. */
+/** O retrato da fila: os KDS da loja e os pedidos na ordem em que entraram, cada um com por onde passou e os seus itens. */
 export function montarProducao(
   lojaId: string | null,
-  l: { pedidos: any[]; itens: any[]; escolhas: any[] },
+  l: { kds: any[]; pedidos: any[]; itens: any[]; escolhas: any[] },
 ): RetratoProducao {
   const itensDe = agrupar(l.itens, 'pedido_id');
   const escolhasDe = agrupar(l.escolhas, 'comanda_item_id');
   return {
     loja_id: lojaId,
+    kds: l.kds.map((k) => ({
+      id: k.id as string,
+      nome: k.nome as string,
+      ativo: k.ativo === true,
+      canal: k.canal === 'balcao' || k.canal === 'delivery' ? (k.canal as CanalDaCozinha) : null,
+      vai_para: (k.vai_para ?? null) as string | null,
+    })),
     pedidos: l.pedidos.map((p) => ({
       id: p.id as string,
       numero: p.numero == null ? null : Number(p.numero),
@@ -114,6 +147,8 @@ export function montarProducao(
       pronto_em: iso(p.pronto_em),
       entregue_em: iso(p.entregue_em),
       cancelado_em: iso(p.cancelado_em),
+      kds_id: (p.kds_id ?? null) as string | null,
+      passagens: passagensDoPedido(p.estacoes),
       itens: (itensDe.get(p.id) ?? []).map((i) => ({
         id: i.id as string,
         produto_id: (i.produto_id ?? null) as string | null,

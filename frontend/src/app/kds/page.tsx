@@ -74,6 +74,7 @@ import {
   formaDeUso,
   grupoPedido,
   identPedido,
+  ladoDaSenha,
   ordenarAlertas,
   passarUmSegundo,
   pedidoTemItem,
@@ -1287,9 +1288,12 @@ export default function KdsPage() {
       const aparelho = getToken() ? null : tokenDoAparelho();
       // E o CONTEÚDO que esta tela mostra (KDS-R6-01): a batata posta no cartão depois da leitura não sai pronta calada.
       const revisao = revisaoDoCartao(p);
+      // Com a tela dividida, o lado em que o cartão está (pares ou ímpares): cada metade é uma bancada, e o "Pronto" fica
+      // gravado com ele. A tela inteira não manda nada.
+      const lado = divididaRef.current ? ladoDaSenha(p) : undefined;
       const r: any = aparelho
-        ? await api.kdsAparelhoAvancar(aparelho, id, de, revisao)
-        : await api.producaoAvancar(id, kdsSel || undefined, de, modoEntrega ? 'entrega' : undefined, revisao);
+        ? await api.kdsAparelhoAvancar(aparelho, id, de, revisao, lado)
+        : await api.producaoAvancar(id, kdsSel || undefined, de, modoEntrega ? 'entrega' : undefined, revisao, lado);
       mostrarToque(textoDoToque(identPedido(p), r, nomeKds));
       await carregarFila();
     } catch (e: any) {
@@ -1420,6 +1424,10 @@ export default function KdsPage() {
   // A tela dividida (pares à esquerda, ímpares à direita): vale na visão por pedido, por item e no despacho; nunca na entrega
   // (só as senhas) nem no mapa.
   const dividir = view.dividir && !modoEntrega && !mostrarMapa;
+  // Num ref, para o toque dizer de que lado o cartão estava: a senha + Enter chega pelo ouvinte do teclado, que não acompanha
+  // cada desenho da tela.
+  const divididaRef = useRef(dividir);
+  divididaRef.current = dividir;
   const [pares, impares] = dividir && !modoDespacho ? dividirEmLados(pedidosVisiveis) : [[], []];
   const grupos = ver === 'item' && !dividir ? agruparPorItem(pedidosVisiveis, nowMs) : [];
   const gruposPares = ver === 'item' ? agruparPorItem(pares, nowMs) : [];
