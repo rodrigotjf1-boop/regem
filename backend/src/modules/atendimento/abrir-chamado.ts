@@ -98,7 +98,7 @@ export type DadosDoChamado = {
 };
 
 /** O nível do caso novo pela regra da triagem (Q-4): a proposta da IA, os sinais de quem chama e a prioridade (o irritado). */
-function triagemDoCasoNovo(dto: DadosDoChamado, tipo: string | undefined) {
+export function triagemDoCasoNovo(dto: DadosDoChamado, tipo: string | undefined) {
   const sinais = lerSinais([...(dto.sinais ?? []), ...sinaisDaPrioridade(dto.prioridade)]);
   const nivelIa = ehNivel(dto.nivel) ? Number(dto.nivel) : null;
   const motivo = typeof dto.nivelMotivo === 'string' ? dto.nivelMotivo.trim().slice(0, 300) || null : null;
@@ -166,7 +166,7 @@ export type RespostaDoChamado = {
  * `avaliacao`: a nota baixa do pedido do Regem (mig 453) — quem abre é o Regem, pela página do pedido (o placar a conta com
  * os casos do robô; a avaliação do iFood tem a entrada própria, `registrarAvaliacao`).
  */
-const TIPOS_DO_CHAMADO = ['mudanca', 'erro', 'humano', 'outro', 'cancelamento', 'avaliacao'];
+export const TIPOS_DO_CHAMADO = ['mudanca', 'erro', 'humano', 'outro', 'cancelamento', 'avaliacao'];
 
 /**
  * Abre um chamado (handoff do robô → humano) e avisa a tela em tempo real.

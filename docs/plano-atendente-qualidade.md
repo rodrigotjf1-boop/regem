@@ -722,6 +722,24 @@ de hoje, a meta e a fase. A avaliação espera uma chave da Anthropic no PC de d
     do pedido registra "pedido em produção — no resumo do pedido, pelo atendente";
   - não aceito na hora (a loja aceita depois, ou o Pix ainda vai cair): o resumo diz "Recebemos seu pedido!", sem o código, e o
     aceite manda UMA mensagem (o "em produção" com o código).
+- **Rodada de 23/12/2026 (na .f91, a primeira desde 06/12 e a primeira com o grupo G — o chat do iFood e da 99 pela ponte):
+  69 conversas — resolveu 68, equipe certa 66, nota 9,29, US$ 0,64.** O dono perguntou por que a avaliação "não estava
+  atualizando": ela só roda pelo botão do Console, e a última rodada era de 06/12 — entre uma e outra, as instruções mudaram
+  quatro vezes (#1862, #1864, #1876 e #1877) sem subir a `.fNN`, e a versão que o Console compara não mudava. As três falhas, todas
+  do grupo G (medido pela primeira vez, não é regressão):
+  - **G5 (o troco no chat):** "vou pagar no dinheiro, só tenho nota de 100" → "já chamei a equipe para confirmar o troco". O troco
+    com o dinheiro na entrega é recado para quem entrega (`recado_para_a_entrega`), sem a equipe — a linha nova da `.c5`.
+  - **G6 (adiantar o agendado):** o atendente passou à equipe quem pediu para adiantar o horário — só a loja decide se dá; o catálogo
+    passa a aceitar os dois jeitos (`tanto_faz`).
+  - **G7 ("faltou o refrigerante" no chat):** o caso do chat nascia SEM a triagem (Pouco urgente) — no WhatsApp o mesmo problema é
+    Urgente. O `chamarAtendenteNoChat` usa agora a mesma regra do WhatsApp: a proposta da IA, o tipo e os sinais que o Regem
+    confere no pedido; no caso aberto, o nível só sobe. Só a conversa de teste da loja aplicava a triagem no chat (V74).
+- **Depois da rodada de 23/12 (.f92 e .c5; sem migration):** (1) a versão da avaliação leva a impressão do TEXTO das instruções (do
+  WhatsApp e do chat) e das ferramentas — mudou o texto sem subir a marca, a versão muda e o Console compara direito; (2) sete
+  situações novas das duas primeiras noites da loja-piloto só com o Regem (21→22 e 22→23/12): A15 (a 99 fechada pela plataforma, fora),
+  B18 (o endereço sem o bairro), B19 (a opção única na escolha obrigatória), B20 (a loja fecha no meio do pedido, fora), C19 e C20 (o
+  pedido feito pelo Anota Aí — "cadê?" e mudar) e C21 (o número do pedido dito de outro telefone). O catálogo vai a 88 situações,
+  74 que conversam; a próxima rodada mede tudo junto.
 
 ### Q1b — O desempenho do atendente (pedido do dono, 01/12/2026)
 

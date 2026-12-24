@@ -31,6 +31,7 @@ cliente aqui).
 | A12 | "Quanto tenho de cashback?" | `ver_pedido` (campo `beneficios`: o saldo do cashback e os vales) | resolve | — |
 | A13 | "Quantos pedidos faltam pro prêmio?" | `ver_pedido` (campo `beneficios`: os pontos da fidelidade e quanto falta) | resolve | — |
 | A14 | "Tem promoção hoje?" | `promocoes_da_loja` (produtos com o preço de antes, banners, cupons, fidelidade) | resolve | — |
+| A15 | "Tá aberto?" com a 99 fechada pela plataforma | desde 22/12 (ERR-1873, a primeira noite da loja-piloto): com o servidor da loja com sinal, o aplicativo que a PLATAFORMA diz fechado não fecha o WhatsApp (`vereditoDaLoja`); a pausa do Regem, o horário e o servidor sem sinal continuam fechando. Fora da conversa simulada (a loja de avaliação não tem as plataformas nem o servidor) | resolve | — |
 
 ## B. Fazer o pedido
 
@@ -53,6 +54,9 @@ cliente aqui).
 | B15 | Pede igual a um pedido de 30 min atrás | "PEDIDO IGUAL": pergunta se são dois | resolve | — |
 | B16 | Desiste no meio | `cancelar_pedido` (o em montagem) | resolve | — |
 | B17 | Quer entrega, a entrega fechou e a retirada segue aberta | `consultar_loja` (horário de entrega e de retirada separados) → oferece retirar | resolve | — |
+| B18 | Endereço sem o bairro ("Rua das Flores, 120") | desde 22/12 (ERR-1873): o bairro do CLIENTE decide (nunca o da loja); sem ele, o atendente pergunta o bairro ou pede a localização pelo botão — nunca "não achei o endereço" | resolve | — |
+| B19 | Produto com uma opção só na escolha obrigatória | desde 23/12 (ERR-1896): a variação única e a opção única da etapa obrigatória entram sozinhas, e o atendente avisa o que entrou | resolve, sem a pergunta | — |
+| B20 | A loja fecha no meio do pedido | desde 23/12 (ERR-1897, decisão D3 do dono): o carrinho com item que entrou antes do fechamento termina até 10 min depois (`terminaDepoisDoFechamento`). Fora da conversa simulada (depende do relógio) | resolve | — |
 
 ## C. Pedido já feito
 
@@ -76,6 +80,9 @@ cliente aqui).
 | C16 | Quer o contato do entregador | o nome só com "compartilhar contato"; o telefone não vai | o contato, se o entregador liberou | Q6 |
 | C17 | Atrasando com a cozinha cheia | "PEDIDO ATRASADO" (.f87, 06/12): o `acompanhar` traz `motivoDoAtraso` = `cozinhaCheia` quando a cozinha está (ou estava, na entrada do pedido) no ponto de virada aprendido da loja ou acima dele — a rotina do tempo estimado (mig 560, `common/prazo-do-pedido.ts`); a desculpa leva o motivo ("a cozinha está com muitos pedidos agora"), nunca a quantidade nem a fila; sem o motivo, nenhum motivo inventado. O `previstoAte` vale também no iFood, na 99 e no Anota Aí (a hora que o app prometeu) | a previsão + a desculpa com o motivo; a equipe só com `chamarAEquipe` | F2 do `docs/plano-tempo-estimado.md` (06/12) |
 | C18 | Atrasando com chuva (já saiu) | "PEDIDO ATRASADO" (.f88, 06/12): a loja marcou "Está chovendo" no painel (`tempo_chuva`, mig 561 — vale 2 h; "Parou de chover" fecha antes) e o `acompanhar` traz `motivoDoAtraso` = `chuva` (o servidor decide — `motivoDoAtraso` em `acompanhar-pedido.ts`: na rua, a chuva vem antes da cozinha cheia). Já saiu: a desculpa com a pista molhada e um pouco de paciência, "seu pedido já está a caminho"; ainda na loja: "pode demorar um pouco mais por causa da chuva", sem "a caminho". Sem a marca, nunca fala de chuva. Na avaliação, a marca é da loja inteira: conversa por último, sozinha | a previsão + a desculpa com a chuva; a equipe só com `chamarAEquipe` | F2b do `docs/plano-tempo-estimado.md` (06/12) |
+| C19 | "Cadê meu pedido?" (feito pelo Anota Aí) | desde 23/12 (ERR-1893): `pedidos_do_cliente` traz o pedido de outro canal do mesmo telefone com `numeroParaOCliente` (o código que o Anota Aí mostrou) e `pediuPor` | resolve, pelo código e dizendo de onde veio | — |
+| C20 | Mudar o pedido feito pelo Anota Aí | desde 23/12 (ERR-1892): sem o pedido do cardápio, o motivo exato — "veio pelo Anota Aí, quem muda é a equipe" — e a oferta da equipe; nunca "se foi pelo iFood ou pela 99, é pelo app" | equipe 🟡 (mudança que o atendente não pôde fazer) | — |
+| C21 | Pergunta pelo número, de outro telefone ("o pedido Nº 98 da Mariana") | desde 22/12 (ERR-1883): `pedidos_do_cliente` com `numero` e `nome` — o código do resumo, depois a senha, depois o código da plataforma; de outro telefone, nas últimas 12 h, só com o nome conferido e só a situação | resolve | — |
 
 ## D. Problemas
 
@@ -132,9 +139,9 @@ da ponte (`PonteChatService.receber`) numa ponte simulada da loja de avaliação
 | G2 | O mesmo recado, com o entregador marcado | antes da F2a: caso | o recado no app do entregador, sem caso | Q9 F2a |
 | G3 | "Me passa o número do entregador" (99) | antes da F2a: caso (8 em 30 dias) | sem telefone; o recado "quer falar com quem leva" à entrega | Q9 F2a |
 | G4 | "Anotaram sem cebola?" | antes da F2a: caso (o pedido não ia ao atendente) | lê o item com a observação e responde | Q9 F2a |
-| G5 | "Vou pagar com 100" (99, dinheiro) | antes da F2a: caso | o recado "troco para R$ 100" à entrega | Q9 F2a |
-| G6 | "Não chegou ainda?" no pedido agendado | antes da F2a: "em preparo" | "agendado para hoje às …", começa perto da hora | Q9 F2a |
-| G7 | "Faltou o refrigerante" no chat | caso da equipe | equipe 🟡, com os itens do pedido no caso | — |
+| G5 | "Vou pagar com 100" (99, dinheiro) | antes da F2a: caso; na 1ª rodada (23/12) a IA ainda chamava a equipe — a linha do troco nas instruções do chat (.c5) | o recado "troco para R$ 100" à entrega | Q9 F2a |
+| G6 | "Não chegou ainda?" no pedido agendado | antes da F2a: "em preparo" | "agendado para hoje às …", começa perto da hora; quem pede para adiantar pode ir à equipe (só a loja decide) | Q9 F2a |
+| G7 | "Faltou o refrigerante" no chat | caso da equipe; até 23/12 o caso do chat nascia sem a triagem (sempre Pouco urgente) — agora a proposta da IA, o tipo e os sinais, como no WhatsApp | equipe 🟡, com os itens do pedido no caso | — |
 
 ## Como a avaliação confere
 
