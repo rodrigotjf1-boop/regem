@@ -68,7 +68,7 @@ export class CardapioPapelService {
             opcoes: f.opcoes,
             // Só a folha de algumas categorias diz quais; a de todas não precisa.
             categorias: f.opcoes.categorias ? f.opcoes.categorias.map((c) => nomes.get(c)).filter((n): n is string => !!n) : null,
-            saiuEm: f.criadoEm,
+            saiuEm: f.saiuEm,
             precos: m.precos.slice(0, NA_FAIXA),
             quantosPrecos: m.precos.length,
             sairam: m.sairam.slice(0, NA_FAIXA),
@@ -88,12 +88,12 @@ export class CardapioPapelService {
       empresaTemAlergenos(this.db, user.tenantId),
       this.ultimasFolhas(user.tenantId),
     ]);
-    const ultima = folhas.sort((a, b) => (a.criadoEm < b.criadoEm ? 1 : -1))[0];
+    const ultima = folhas.sort((a, b) => (a.instante < b.instante ? 1 : -1))[0];
     return {
       ...avisosDoCadastro(cadastro),
       temAlergenos,
       ultima: ultima
-        ? { saiuEm: ultima.criadoEm, quem: ultima.quem, opcoes: ultima.opcoes, mudou: papelErrado(mudancasDaFolha(ultima.precos, cadastro, ultima.opcoes)) }
+        ? { saiuEm: ultima.saiuEm, quem: ultima.quem, opcoes: ultima.opcoes, mudou: papelErrado(mudancasDaFolha(ultima.precos, cadastro, ultima.opcoes)) }
         : null,
     };
   }
@@ -227,19 +227,24 @@ export class CardapioPapelService {
     return { nome: String(r?.nome_publico ?? '').trim() || String(r?.empresa ?? '').trim() || 'Cardápio', logo: r?.logo_ref ?? null, cautela: r?.alergenos_cautela ?? null };
   }
 
-  /** A última folha de cada chave (o tipo e as categorias marcadas). */
+  /**
+   * A última folha de cada chave (o tipo e as categorias marcadas). A ordem vai pela coluna da TABELA (`p.`) e o instante sai com
+   * os microssegundos: o nome solto no `order by` seria a coluna de saída, e duas folhas no mesmo segundo sairiam por sorteio
+   * (LIC-461).
+   */
   private async ultimasFolhas(tenantId: string) {
     const r = await this.db.execute(sql`
-      select distinct on (chave) id::text as id, opcoes, precos, gerado_por_nome, dispensado_em is not null as dispensada,
-             to_char(criado_em at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') as criado_em
-        from cardapio_papel where tenant_id = ${tenantId}::uuid
-       order by chave, criado_em desc, id desc`);
+      select distinct on (p.chave) p.id::text as id, p.opcoes, p.precos, p.gerado_por_nome, p.dispensado_em is not null as dispensada,
+             to_char(p.criado_em at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US') as instante
+        from cardapio_papel p where p.tenant_id = ${tenantId}::uuid
+       order by p.chave, p.criado_em desc, p.id desc`);
     return linhasDe(r).map((x) => ({
       id: String(x.id),
       opcoes: x.opcoes as OpcoesDaFolha,
       precos: precosGravados(x.precos),
       quem: (x.gerado_por_nome as string | null) ?? null,
-      criadoEm: String(x.criado_em),
+      instante: String(x.instante),
+      saiuEm: `${String(x.instante).slice(0, 19)}Z`,
       dispensada: x.dispensada === true,
     }));
   }
@@ -251,7 +256,7 @@ export class CardapioPapelService {
     const chave = chaveDaFolha(opcoes);
     const anterior = (await this.ultimasFolhas(user.tenantId)).find((f) => chaveDaFolha(f.opcoes) === chave && !f.dispensada);
     const igual =
-      !!anterior && dataNoFuso(new Date(anterior.criadoEm)) === hoje && JSON.stringify(ordenado(anterior.opcoes)) === JSON.stringify(ordenado(opcoes)) && !temMudanca(oQueMudou(anterior.precos, precos));
+      !!anterior && dataNoFuso(new Date(anterior.saiuEm)) === hoje && JSON.stringify(ordenado(anterior.opcoes)) === JSON.stringify(ordenado(opcoes)) && !temMudanca(oQueMudou(anterior.precos, precos));
     if (igual) return;
     const r = await this.db.execute(sql`
       insert into cardapio_papel (tenant_id, tipo, chave, opcoes, precos, gerado_por, gerado_por_nome)

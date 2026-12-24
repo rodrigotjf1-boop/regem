@@ -89,8 +89,8 @@ descrever('cardápio de papel (Postgres)', () => {
     await q(`insert into empresa (id, nome) values ($1, 'Rede de teste do papel'), ($2, 'Outra empresa do papel')`, [T, T2]);
     lojaA = await um(`insert into unidade (tenant_id, nome) values ($1, 'Loja A') returning id`, [T]);
     lojaB = await um(`insert into unidade (tenant_id, nome) values ($1, 'Loja B') returning id`, [T]);
-    const categoria = (nome: string, ordem: number, ativo = true, janelas: unknown = null, t = T) =>
-      um(`insert into categoria_produto (tenant_id, nome, ordem, ativo, disponibilidade) values ($1, $2, $3, $4, $5::jsonb) returning id`, [t, nome, ordem, ativo, janelas === null ? null : JSON.stringify(janelas)]);
+    const categoria = (nome: string, ordem: number, ativo = true, janelas: unknown[] = [], t = T) =>
+      um(`insert into categoria_produto (tenant_id, nome, ordem, ativo, disponibilidade) values ($1, $2, $3, $4, $5::jsonb) returning id`, [t, nome, ordem, ativo, JSON.stringify(janelas)]);
     lanches = await categoria('Lanches', 1, true, [{ dias: [1, 2, 3, 4, 5], inicio: '11:00', fim: '15:00' }]);
     bebidas = await categoria('Bebidas', 2);
     doces = await categoria('Doces', 3);
@@ -123,7 +123,7 @@ descrever('cardápio de papel (Postgres)', () => {
       await q(`insert into complemento_opcao (tenant_id, grupo_id, nome, preco_delta, codigo_pdv, origem_opcao_id) values ($1, $2, $3, $4, $5, $6)`, [T, grupo, nome, preco, codigo, origem]);
     }
     // A outra empresa, com um produto de nome igual.
-    await produto('X-Burger', 99, await categoria('Lanches', 1, true, null, T2), {}, T2);
+    await produto('X-Burger', 99, await categoria('Lanches', 1, true, [], T2), {}, T2);
   });
   afterAll(async () => {
     if (!pool) return;
@@ -261,6 +261,23 @@ descrever('cardápio de papel (Postgres)', () => {
     await q(`update cardapio_papel set criado_em = criado_em - interval '2 days' where tenant_id = $1`, [T]);
     await svc.gerar(pessoa(), lojaA, { ...MESA, letra: 'grande' });
     expect(await folhas()).toHaveLength(3);
+  });
+
+  it('duas folhas no mesmo segundo: a última é a que saiu depois, nunca a do desempate pelo id (LIC-461)', async () => {
+    const gerarEm = async (opcoes: Record<string, unknown>, comecoDoId: string, fracao: string) => {
+      const jaTinha = new Set((await q(`select id from cardapio_papel where tenant_id = $1`, [T])).map((x) => x.id));
+      await svc.gerar(pessoa(), lojaA, opcoes);
+      const nova = (await q(`select id from cardapio_papel where tenant_id = $1`, [T])).find((x) => !jaTinha.has(x.id));
+      const id = comecoDoId + randomUUID().slice(8);
+      await q(`update cardapio_papel set id = $2, criado_em = $3::timestamptz where id = $1`, [nova.id, id, `2026-01-10 12:00:00.${fracao}-03`]);
+    };
+    // A mais velha fica com o id maior: no desempate por ele, a última seria ela.
+    await gerarEm(MESA, 'ffffffff', '100000');
+    await gerarEm({ ...MESA, letra: 'grande' }, '00000000', '900000');
+    expect((await svc.opcoes(pessoa())).ultima).toMatchObject({ saiuEm: '2026-01-10T15:00:00Z', opcoes: { tipo: 'mesa', letra: 'grande' } });
+    // Entre folhas de tipos diferentes também: a da porta saiu antes da mesa, no mesmo segundo.
+    await gerarEm({ ...MESA, tipo: 'porta' }, 'ffffffff', '500000');
+    expect((await svc.opcoes(pessoa())).ultima).toMatchObject({ opcoes: { tipo: 'mesa', letra: 'grande' } });
   });
 
   it('cada conjunto de categorias é uma folha: a das bebidas não cobra o preço dos lanches', async () => {
