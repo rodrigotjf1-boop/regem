@@ -278,7 +278,7 @@ export default async function roteiroBanners({ nav, base, ok, foto: arquivoFoto,
       if (p === raiz) return responder(route, { ...MENU, banners: Array.isArray(banner) ? banner : [banner] });
       if (p === `${raiz}/clube/regras`) return responder(route, { regras });
       if (p === `${raiz}/cliente`)
-        return responder(route, { nome: 'Ana Souza', telefone: '21900000000', cliente: { nome: 'Ana Souza', telefone: '21900000000' }, enderecos: [], historico: [] });
+        return responder(route, { cliente: { id: 'c1', nome: 'Ana Souza', telefone: '21900000000' }, enderecos: [], historico: [] });
       if (p === `${raiz}/cliente/presentes`) return responder(route, { presentes: [], paraRevelar: [], album: { ativo: false }, meta: { ativo: false } });
       if (p === `${raiz}/promos`) return responder(route, { cupons: [], fidelidadeAtiva: false });
       if (req.method() === 'POST') return responder(route, { ok: true });

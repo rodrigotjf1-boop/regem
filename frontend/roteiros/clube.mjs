@@ -704,7 +704,7 @@ export default async function roteiroClube({ nav, base, ok, foto: arquivoFoto, l
       const raiz = `/publico/cardapio/${TOKEN_CARDAPIO}`;
       if (p === raiz) return responder(route, MENU);
       if (p === `${raiz}/cliente`)
-        return responder(route, { nome: 'Ana Souza', telefone: '21900000000', cliente: { nome: 'Ana Souza', telefone: '21900000000' }, enderecos: [], historico: [] });
+        return responder(route, { cliente: { id: 'c1', nome: 'Ana Souza', telefone: '21900000000' }, enderecos: [], historico: [] });
       if (p === `${raiz}/cliente/presentes`) return responder(route, { presentes: [], paraRevelar: [], album: atual, meta: metaAtual });
       if (p === `${raiz}/cliente/clube/meta` && req.method() === 'POST') {
         const corpo = JSON.parse(req.postData() || '{}');

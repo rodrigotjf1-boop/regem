@@ -64,7 +64,7 @@ export default async function roteiroAvisoDoPerfil({ nav, base, ok, foto, largur
         }
         return responder(route, atual);
       }
-      if (p === `/publico/cardapio/${TOKEN}/cliente`) return responder(route, { nome: 'Ana Souza', telefone: '21900000000', enderecos: [], promocoes: null });
+      if (p === `/publico/cardapio/${TOKEN}/cliente`) return responder(route, { cliente: { id: 'c1', nome: 'Ana Souza', telefone: '21900000000' }, enderecos: [], promocoes: null, historico: [] });
       if (metodo === 'POST') return responder(route, { ok: true });
       return responder(route, {});
     });

@@ -488,8 +488,8 @@ function PedidoDetalhe({ c, pedido, onFechar, onMudou }: { c: Cardapio; pedido: 
     setErro('');
     try {
       const r: any = await api.clientePedirDeNovo(token, pedido.id, ct);
-      c.reordenar(r.itens ?? []);
-      c.fecharTudo();
+      const motivo = c.reordenar(r.itens);
+      if (motivo) setErro(motivo);
     } catch (e) {
       setErro(e instanceof Error ? e.message : 'Não foi possível repetir o pedido.');
     } finally {
