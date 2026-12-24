@@ -104,7 +104,7 @@ descrever('Contas a pagar — os cadastros que a conferência usa (Postgres)', (
       expect(await fim(b.recebe.mudar(outra.paulo, id, { ...corpo, versao: feito.versao }))).toBe('FORNECEDOR_NAO_ENCONTRADO');
     });
 
-    it('mudou o banco: as contas abertas comparadas com o de antes voltam para "A conferir", menos a que já espera o comprovante', async () => {
+    it('mudou o banco: as contas abertas comparadas com o de antes voltam, já comparadas com o de agora, menos a que espera o comprovante', async () => {
       const e = await b.novaEmpresa();
       const { id, cnpj } = await cadastro(e, 2);
       await b.recebe.mudar(e.paulo, id, corpoDe(cnpj, (await b.recebe.ver(e.paulo, id)).versao));
@@ -117,25 +117,48 @@ descrever('Contas a pagar — os cadastros que a conferência usa (Postgres)', (
 
       const r: any = await b.recebe.mudar(e.paulo, id, { ...corpoDe(cnpj, (await b.recebe.ver(e.paulo, id)).versao), banco: '341', agencia: '4321', conta: '9988776-5' });
       expect(r).toMatchObject({ voltaram: 1, recebe: { conta: 'Banco 341 · agência 4321 · conta terminada em 76-5', contaDeAntes: 'Antes: banco 001, conta terminada em 45-6' } });
-      expect(await b.conta(aberta.conta.id)).toMatchObject({ situacao: 'conferir', porque: 'cadastro_mudou', titulo_id: aberta.conta.titulo_id });
+      const voltou = await b.conta(aberta.conta.id);
+      expect(voltou).toMatchObject({ situacao: 'conferir', porque: 'cadastro_mudou', motivos: [], titulo_id: aberta.conta.titulo_id });
+      // A tabela "Quem recebe" já é a do cadastro novo, e não a de quando ela entrou.
+      expect(voltou.comparacao).toContainEqual({ oQue: 'banco', naCobranca: '001', comoDeveSer: '341 (do cadastro)', confere: 'outro' });
+      expect((await b.trilha(aberta.conta.id)).at(-1)).toBe('conferida');
       expect((await b.conta(paguei.conta.id)).situacao).toBe('lancada');
-      // Conferida de novo, ela não bate com o cadastro de agora: fica segurada, e a conta continua a mesma.
+      // É boleto de antes da troca: pede uma olhada, e o PIN devolve às contas a mesma, sem criar outra.
       const versao = await b.versao(e.paulo, aberta.conta.id);
-      expect(await fim(b.contas.lancar(e.paulo, null, aberta.conta.id, { categoria: 'fornecedor', versao, pin: PIN }))).toBe('CONTA_SEGURADA');
-      expect(tipos(await b.conta(aberta.conta.id))).toEqual(['banco_nunca_usado']);
-      const liberada = await b.contas.liberar(e.paulo, null, aberta.conta.id, { liguei: true, motivo: 'É boleto emitido antes da troca.', versao: await b.versao(e.paulo, aberta.conta.id), pin: PIN });
-      expect(liberada.tituloId).toBe(aberta.conta.titulo_id);
+      expect(await fim(b.contas.lancar(e.paulo, null, aberta.conta.id, { categoria: 'fornecedor', versao, pin: PIN }))).toBe('vencelogo');
+      expect(await b.conta(aberta.conta.id)).toMatchObject({ situacao: 'lancada', titulo_id: aberta.conta.titulo_id });
       expect(await b.titulos(e.t)).toHaveLength(2);
-      // O boleto do banco novo passa; o do antigo, não.
+      // O boleto do banco novo passa; o do banco de antes pede uma olhada; o de um banco que não é dele fica segurado.
       expect((await foto(e, { nome: 'Frigorífico Sul', cnpj, boleto: boleto('341', 11_000) })).resposta.como).toBe('lancada');
-      const doAntigo = await foto(e, { nome: 'Frigorífico Sul', cnpj, boleto: boleto('001', 12_000) });
-      expect(doAntigo.resposta.texto).toContain('O banco 001 não é o do cadastro de Frigorífico Sul, que é o 341.');
+      expect((await foto(e, { nome: 'Frigorífico Sul', cnpj, boleto: boleto('001', 12_000) })).conta).toMatchObject({ situacao: 'conferir', porque: 'banco_de_antes', motivos: [] });
+      const deOutro = await foto(e, { nome: 'Frigorífico Sul', cnpj, boleto: boleto('237', 13_000) });
+      expect(tipos(deOutro.conta)).toEqual(['banco_nunca_usado']);
+      expect(deOutro.resposta.texto).toContain('O banco 237 não é o do cadastro de Frigorífico Sul, que é o 341.');
+    });
+
+    it('mudou o CNPJ: a conta aberta no CNPJ de antes não confere mais e fica segurada na hora, com o título que já tinha', async () => {
+      const e = await b.novaEmpresa();
+      const { id, cnpj } = await cadastro(e, 10);
+      await b.pagou(e, id, { banco: '001', centavos: 30_000 });
+      const aberta = await foto(e, { nome: 'Frigorífico Sul', cnpj, boleto: boletoDeTeste({ banco: '001', centavos: 28_000, vencimento: emDias(5) }) });
+      expect(aberta.resposta.como).toBe('lancada');
+      const { versao } = await b.recebe.ver(e.paulo, id);
+      expect(await b.recebe.mudar(e.paulo, id, { cnpj: cnpjDeTeste(11), banco: '', agencia: '', pixTipo: '', liguei: true, falouCom: 'Marina', versao, pin: PIN })).toMatchObject({ voltaram: 1 });
+      const voltou = await b.conta(aberta.conta.id);
+      expect(voltou).toMatchObject({ situacao: 'segurada', porque: null, titulo_id: aberta.conta.titulo_id });
+      expect(tipos(voltou)).toEqual(['cnpj_diferente']);
+      expect((await b.trilha(aberta.conta.id)).slice(-2)).toEqual(['conferida', 'segurada']);
+      expect(b.auditados.filter((a) => a.tenantId === e.t && a.acao === 'conta_pagar_segurada')).toEqual([expect.objectContaining({ entidadeId: aberta.conta.id, detalhe: { motivos: ['cnpj_diferente'] } })]);
+      // Segurada, ela não pede para ser paga; e a que já foi paga não volta.
+      expect(((await b.leitura.primeiro(e.paulo, null)) as any).contas).toEqual([]);
+      expect((await b.titulos(e.t)).map((t) => t.status).sort()).toEqual(['aberto', 'pago']);
     });
 
     it('o que mudou no cadastro sem o PIN não vale: aparece como diferença, e o boleto com o CNPJ novo fica segurado', async () => {
       const e = await b.novaEmpresa();
       const { id, cnpj } = await cadastro(e, 3);
       await b.pagou(e, id, { banco: '001', centavos: 30_000 });
+      await b.volta.volta(e.t); // o fornecedor cadastrado depois ganha o retrato dele: é o que vale até alguém mudar com o PIN
       const novo = cnpjDeTeste(4);
       // O computador da loja grava no cadastro de sempre (na nuvem, a porta dele já recusa).
       await b.q(`update fornecedor set cnpj = $2, telefone = $3 where id = $1`, [id, novo, OUTRO_FONE]);
@@ -228,7 +251,8 @@ descrever('Contas a pagar — os cadastros que a conferência usa (Postgres)', (
       expect(await fim(b.quemCobra.incluir(e.pedro, corpo))).toBe('JA_TEM');
 
       const { versao } = await minha();
-      const mudanca = { ...corpo, banco: '', canal: 'boleto_email', versao: versao as string };
+      // Sem o banco no corpo, a linha deixa de dizer qual é.
+      const mudanca = { ...corpo, banco: undefined, canal: 'boleto_email', versao: versao as string };
       expect(await fim(b.quemCobra.mudar(outra.paulo, id, mudanca))).toBe('LINHA_NAO_ENCONTRADA');
       expect(await b.quemCobra.mudar(e.paulo, id, mudanca)).toEqual({ ok: true, id });
       expect(await b.quemCobra.mudar(e.paulo, id, { ...mudanca, pin: PIN_ERRADO })).toEqual({ ok: true, id, repetido: true });
@@ -246,7 +270,7 @@ descrever('Contas a pagar — os cadastros que a conferência usa (Postgres)', (
       const pix = { tipo: 'conta' as const, nome: 'Associação do Bairro', centavos: 9_000, vencimento: emDias(5), dados: { pix: pixDeTeste('caixa@bairro.test', 'ASSOCIACAO DO BAIRRO') } };
       const aqui = await foto(e, pix);
       expect(aqui.resposta.como).toBe('segurada');
-      expect(tipos(aqui.conta)).toContain('nunca_por_aqui');
+      expect(tipos(aqui.conta)).toContain('outro_canal');
       expect((await foto(outra, pix)).resposta.como).toBe('conferir');
     });
 
@@ -325,12 +349,17 @@ descrever('Contas a pagar — os cadastros que a conferência usa (Postgres)', (
       expect(chegou.resposta.como).toBe('conferir');
       expect(chegou.conta).toMatchObject({ categoria: 'luz', todo_mes_id: luz.id, tipo_cobranca: 'arrecadacao' });
       expect(await b.leitura.naoChegaram(e.paulo, null)).toEqual({ contas: [] });
-      // Lançada com o PIN, o Regem guarda de quem ela é: a próxima com outro código de empresa fica segurada.
+      // Lançada com o PIN, o Regem guarda de quem ela é: a próxima com outro código de empresa, e sem o CNPJ, fica segurada.
       await b.contas.lancar(e.paulo, null, chegou.conta.id, { categoria: 'luz', versao: await b.versao(e.paulo, chegou.conta.id), pin: PIN });
       expect((await b.deTodoMes.listar(e.paulo, e.centro)).contas.find((c) => c.id === luz.id)?.empresa).toBe('Energia Alfa');
-      const outroCodigo = await foto(e, { tipo: 'conta', nome: 'Energia Alfa', cnpj: cnpjDeTeste(30), boleto: contaDeConsumo({ segmento: 3, empresa: '9876', centavos: 48_500 }), vencimento: emDias(8) });
-      expect(outroCodigo.resposta.como).toBe('segurada');
-      expect(tipos(outroCodigo.conta)).toContain('codigo_diferente');
+      const comOutroCodigo = (cnpj: string | null, centavos: number) => foto(e, { tipo: 'conta', nome: 'Energia Alfa', cnpj, boleto: contaDeConsumo({ segmento: 3, empresa: '9876', centavos }), vencimento: emDias(8) });
+      const semCnpj = await comOutroCodigo(null, 48_500);
+      expect(semCnpj.resposta.como).toBe('segurada');
+      expect(tipos(semCnpj.conta)).toContain('codigo_diferente');
+      // Com o CNPJ igual dos dois lados é ele que diz de quem é a conta: o código diferente aparece na tabela, sem segurar.
+      const comCnpj = await comOutroCodigo(cnpjDeTeste(30), 48_700);
+      expect(comCnpj.resposta.como).toBe('conferir');
+      expect(comCnpj.conta.comparacao).toContainEqual(expect.objectContaining({ oQue: 'codigo', confere: 'outro' }));
     });
 
     it('o dia se aprende com as contas que chegaram, e a que se repete sozinha não é esperada', async () => {

@@ -15,6 +15,7 @@ import { QuemRecebeService, type Lugar } from './quem-recebe.service';
 //
 //  1. A empresa começa: grava desde quando a conferência vale nela (`conta_pagar_ajuste.ligada_em`), tira o retrato do cadastro de cada
 //     fornecedor (o que vale até alguém mudar com o PIN) e põe luz, água, gás e internet em cada loja. Nada de antes disso é julgado.
+//     O fornecedor cadastrado depois ganha o retrato dele na volta seguinte.
 //  2. O que o servidor da loja lançou, corrigiu ou deu baixa sem o PIN chega pelo sync e passa pela conferência (`acompanhar`).
 //  3. O pagamento da baixa feita com o PIN aparece no extrato: a prova ganha a linha do banco.
 //
@@ -46,6 +47,7 @@ export class VoltaDasContasService {
     for (const [id, ate] of this.descanso) if (ate <= Date.now()) this.descanso.delete(id);
     const v: Volta = { empresas: 0, daLoja: 0, noExtrato: 0, falhas: 0 };
     await this.comecar(v, soDaEmpresa);
+    await this.osFornecedoresNovos(v, soDaEmpresa);
     await this.oQueVeioDaLoja(v, soDaEmpresa);
     await this.oQueApareceuNoExtrato(v, soDaEmpresa);
     return v;
@@ -90,6 +92,26 @@ export class VoltaDasContasService {
         }));
       if (comecou) v.empresas += 1;
     }
+  }
+
+  /**
+   * O fornecedor que entrou no cadastro depois (na tela, ou vindo da loja): o retrato é o de agora. Sem ele, o CNPJ e o telefone trocados
+   * no computador da loja, sem o PIN, passariam a valer sem ninguém saber.
+   */
+  private async osFornecedoresNovos(v: Volta, soDaEmpresa?: string): Promise<void> {
+    const empresas = linhas(
+      await this.db.execute(sql`
+        select distinct f.tenant_id::text as id
+          from conta_pagar_ajuste a join fornecedor f on f.tenant_id = a.tenant_id and f.deleted_at is null
+         where not exists (select 1 from fornecedor_recebe r where r.tenant_id = f.tenant_id and r.fornecedor_id = f.id)
+           ${soDaEmpresa ? sql`and f.tenant_id = ${soDaEmpresa}::uuid` : sql``} ${this.foraDoDescanso(sql`f.tenant_id`)}
+         limit ${LOTE}`),
+    );
+    for (const { id } of empresas)
+      await this.cada(v, id, 'O retrato dos fornecedores novos não foi tirado', async () => {
+        await retratar(this.db, id, null);
+        return true;
+      });
   }
 
   // ── 2. o que o servidor da loja fez ───────────────────────────────────────────────────────────────────────────────────────

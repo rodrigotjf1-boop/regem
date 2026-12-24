@@ -394,6 +394,7 @@ export function conferirQuemRecebe(c: CobrancaParaConferir, k: Conhecido): Resul
     if (!pix) return;
     const cadastro = f.pixTipo;
     const deveSer = cadastro === 'nao_tem' ? 'Não tem' : cadastro ? [NOME_DO_PIX[cadastro], cadastro === 'cnpj' ? null : mascaraDoPix(cadastro, f.pix)].filter(Boolean).join(', ') : null;
+    const doNome = pix.nome ? pixDoBeneficiario({ nome: pix.nome, chave: null }, `${f.nome} ${c.nome ?? ''}`, null) : false;
     if (!pix.lida) {
       // O Pix de cobrança não traz a chave: sobra o nome de quem recebe, que é o que o banco mostra.
       if (cadastro === 'nao_tem') {
@@ -401,7 +402,6 @@ export function conferirQuemRecebe(c: CobrancaParaConferir, k: Conhecido): Resul
         comparacao.push({ oQue: 'pix', naCobranca: pix.nome, comoDeveSer: deveSer, confere: 'diferente' });
         return;
       }
-      const doNome = pix.nome ? pixDoBeneficiario({ nome: pix.nome, chave: null }, `${f.nome} ${c.nome ?? ''}`, null) : false;
       if (!doNome) alertas.add('pix_em_outro_nome');
       comparacao.push({ oQue: 'pix', naCobranca: pix.nome, comoDeveSer: deveSer ?? f.nome, confere: doNome ? 'confere' : 'outro' });
       return;
@@ -419,10 +419,16 @@ export function conferirQuemRecebe(c: CobrancaParaConferir, k: Conhecido): Resul
       if (chave === f.pix) { comparacao.push({ oQue: 'pix', naCobranca, comoDeveSer: deveSer, confere: 'confere' }); return; }
       return diferente();
     }
-    // Sem o Pix no cadastro: o CPF e o CNPJ de outro dizem que não é dele; as outras chaves não dizem de quem são.
+    // Sem o Pix no cadastro: o CPF e o CNPJ de outro dizem que não é dele.
     if (tipo === 'cpf' || (tipo === 'cnpj' && f.cnpj && raizDoCnpj(chave) !== raizDoCnpj(f.cnpj))) return diferente();
-    alertas.add(tipo === 'cnpj' && f.cnpj ? 'filial' : 'pix_sem_cadastro');
-    comparacao.push({ oQue: 'pix', naCobranca, comoDeveSer: null, confere: 'sem_comparacao' });
+    const daRaizDele = tipo === 'cnpj' && !!f.cnpj;
+    alertas.add(daRaizDele ? 'filial' : 'pix_sem_cadastro');
+    // As outras chaves não dizem de quem são, e sobra o nome escrito no Pix: em nome de outro, o conselho nunca é "ponha esta chave no cadastro".
+    const deOutro = !daRaizDele && !!pix.nome && !doNome;
+    if (deOutro) alertas.add('pix_em_outro_nome');
+    comparacao.push(deOutro
+      ? { oQue: 'pix', naCobranca: `${naCobranca}, em nome de ${pix.nome}`, comoDeveSer: f.nome, confere: 'outro' }
+      : { oQue: 'pix', naCobranca, comoDeveSer: null, confere: 'sem_comparacao' });
   }
 
   // ── luz, água, gás e internet: contra as contas dela que já chegaram ──

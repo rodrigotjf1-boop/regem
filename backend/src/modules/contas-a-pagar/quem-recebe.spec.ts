@@ -205,6 +205,15 @@ describe('quem recebe: o Pix (CB-2)', () => {
     expect(conferirQuemRecebe(comPix('+5521999991234'), sabe({ fornecedor: fornecedor() }))).toMatchObject({ veredito: 'conferir', porque: 'pix_sem_cadastro' });
   });
 
+  it('sem o Pix no cadastro, a chave em nome de outro diz isso, e não "preencha a chave no cadastro"', () => {
+    const r = conferirQuemRecebe(comPix('recebe@golpe.example', 'FULANO DE TAL'), sabe({ fornecedor: fornecedor() }));
+    expect(r).toMatchObject({ veredito: 'conferir', porque: 'pix_em_outro_nome' });
+    expect(r.comparacao).toContainEqual({ oQue: 'pix', naCobranca: 'Um e-mail, r***@golpe.example, em nome de FULANO DE TAL', comoDeveSer: 'Frigorífico Boa Carne', confere: 'outro' });
+    // Sem nome escrito não há o que comparar; e a chave com o CNPJ de outra loja dele é "filial", com qualquer nome.
+    expect(conferirQuemRecebe(comPix('recebe@golpe.example', null), sabe({ fornecedor: fornecedor() }))).toMatchObject({ veredito: 'conferir', porque: 'pix_sem_cadastro' });
+    expect(conferirQuemRecebe(comPix(FILIAL, 'BC MATRIZ'), sabe({ fornecedor: fornecedor() }))).toMatchObject({ veredito: 'conferir', porque: 'filial' });
+  });
+
   it('o cadastro diz que ele não recebe por Pix: qualquer Pix segura, também o de cobrança', () => {
     const f = fornecedor({ pixTipo: 'nao_tem' });
     expect(textos(conferirQuemRecebe(comPix(FRIG), sabe({ fornecedor: f })))).toEqual(['O cadastro diz que Frigorífico Boa Carne não recebe por Pix, e esta cobrança pede um Pix.']);

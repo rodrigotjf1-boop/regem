@@ -45,7 +45,8 @@ descrever('Contas a pagar — as portas de antes com a conferência ligada (Post
     const [antes, caixa] = [await b.titulos(e.t), await b.caixa(e.t)];
     const nova = { tipo: 'pagar', descricao: 'Outra', valor: 50 } as any;
     await expect(b.financeiro.criar(...quem, nova, e.centro)).rejects.toMatchObject({ status: 409, ...codigo('CONTA_PEDE_CONFERENCIA') });
-    for (const mudanca of [{ valor: 101 }, { valor: 100, fornecedorId: randomUUID() }, { valor: 100, fotoRef: 'https://exemplo.test/x.jpg' }, { valor: 100, tipo: 'receber' }])
+    const outroFornecedor = await b.fornecedor(e, { nome: 'Gelo Norte' });
+    for (const mudanca of [{ valor: 101 }, { valor: 100, fornecedorId: outroFornecedor }, { valor: 100, fotoRef: 'https://exemplo.test/x.jpg' }, { valor: 100, tipo: 'receber' }])
       await expect(b.financeiro.atualizar(...quem, tituloId as string, { descricao: 'Conserto da porta', ...mudanca } as any, e.centro)).rejects.toMatchObject({ status: 409, ...codigo('CONTA_CONFERIDA_NAO_MUDA') });
     await expect(b.financeiro.pagar(...quem, tituloId as string, { forma: 'pix' } as any, e.centro)).rejects.toMatchObject({ status: 409, ...codigo('BAIXA_PEDE_PROVA') });
     await expect(b.financeiro.cancelar(...quem, tituloId as string, e.centro)).rejects.toMatchObject({ status: 409, ...codigo('CONTA_PEDE_O_PRESIDENTE') });
@@ -71,7 +72,7 @@ descrever('Contas a pagar — as portas de antes com a conferência ligada (Post
     expect(await b.financeiro.pagar(...quem, t.id, { forma: 'pix' } as any, e.centro)).toMatchObject({ ok: true, quitado: true });
     await b.financeiro.estornar(...quem, t.id, e.centro);
     await b.financeiro.cancelar(...quem, t.id, e.centro);
-    expect(await b.q(`select status, valor::text as valor from titulo_financeiro where id = $1`, [t.id])).toEqual([{ status: 'cancelado', valor: '350.00' }]);
+    expect(await b.q(`select status, valor::numeric(14, 2)::text as valor from titulo_financeiro where id = $1`, [t.id])).toEqual([{ status: 'cancelado', valor: '350.00' }]);
     // E virar "a pagar" por aqui seria um lançamento sem conferência.
     const outra: any = await b.financeiro.criar(...quem, { tipo: 'receber', descricao: 'Outro evento', valor: 80 } as any, e.centro);
     await expect(b.financeiro.atualizar(...quem, outra.id, { tipo: 'pagar', descricao: 'Outro evento', valor: 80 } as any, e.centro)).rejects.toMatchObject(codigo('CONTA_CONFERIDA_NAO_MUDA'));
@@ -111,7 +112,7 @@ descrever('Contas a pagar — as portas de antes com a conferência ligada (Post
     const nota = async (e: EmpresaDeTeste, fornecedorId: string, item: string, custo: number): Promise<string> =>
       ((await servicos().recebimentos.create(e.t, { fornecedorId, notaRef: '909', vencimento: emDias(10), itens: [{ itemId: item, qtdEsperada: 1, qtdRecebida: 1, custoUnitario: custo }] } as any, e.centro)) as any).id;
     const contasDe = (origemId: string) => b.q(`select id::text as id, situacao, origem, titulo_id::text as titulo_id, valor_centavos::int as centavos, mandada_por_nome from conta_pagar where origem_id = $1 order by criado_em, id`, [origemId]);
-    const titulosDe = (origemId: string) => b.q(`select id::text as id, valor::text as valor, status, origem from titulo_financeiro where origem_id = $1 order by created_at, id`, [origemId]);
+    const titulosDe = (origemId: string) => b.q(`select id::text as id, valor::numeric(14, 2)::text as valor, status, origem from titulo_financeiro where origem_id = $1 order by created_at, id`, [origemId]);
 
     it('a nota avulsa acima do dobro da média: a mercadoria entra no estoque, e a conta fica segurada até o presidente liberar', async () => {
       const e = await b.novaEmpresa();
@@ -146,7 +147,8 @@ descrever('Contas a pagar — as portas de antes com a conferência ligada (Post
         const [{ id }] = await b.q(`insert into compra_lista (tenant_id, unidade_id, nome) values ($1, $2, 'Compras da semana') returning id::text as id`, [e.t, e.centro]);
         const linha = async (item: string, custo: number, fornecedorId: string) =>
           (await b.q(`insert into compra_item (tenant_id, lista_id, item_id, quantidade, custo_unitario, fornecedor_id) values ($1, $2, $3, 1, $4, $5) returning id::text as id`, [e.t, id, item, custo, fornecedorId]))[0].id;
-        const itens = [{ compraItemId: await linha(tomate, 900, vale), qtdRecebida: 1 }, { compraItemId: await linha(saco, 120, gelo), qtdRecebida: 1 }];
+        // De onde veio cada item, como a pessoa diz ao receber.
+        const itens = [{ compraItemId: await linha(tomate, 900, vale), qtdRecebida: 1, fornecedorId: vale }, { compraItemId: await linha(saco, 120, gelo), qtdRecebida: 1, fornecedorId: gelo }];
         return { id, r: (await servicos().compras.receber(e.t, id, e.gerson.colaboradorId, { itens } as any, e.centro)) as any };
       };
       const ligada = await receber();
@@ -185,7 +187,7 @@ descrever('Contas a pagar — as portas de antes com a conferência ligada (Post
       const [conta] = await contasDe(id);
 
       const doc = { tipo: 'nota' as const, id };
-      const avisos = async (): Promise<string> => ((await movimentacoes.desfazerRecebimento(e.t, doc, { motivo: 'nota errada', previa: true }, null, e.gerson as any)) as any).avisos.join(' ');
+      const avisos = async (): Promise<string> => ((await movimentacoes.desfazerRecebimento(e.t, doc, { motivo: 'nota errada', previa: true }, e.centro, e.gerson as any)) as any).avisos.join(' ');
       const comAConferencia = await avisos();
       expect(comAConferencia).toContain('A conta a pagar desta nota está segurada em Financeiro › Contas a pagar.');
       expect(comAConferencia).toContain('o presidente pode descartá-la lá');
@@ -195,7 +197,7 @@ descrever('Contas a pagar — as portas de antes com a conferência ligada (Post
       expect(await avisos()).toContain('Esta nota não tem conta a pagar ligada');
       delete process.env.EDGE_MODE;
 
-      await movimentacoes.desfazerRecebimento(e.t, doc, { motivo: 'nota errada', senha: 'senha-do-gerente', chave: `chave-${randomUUID()}` }, null, e.gerson as any);
+      await movimentacoes.desfazerRecebimento(e.t, doc, { motivo: 'nota errada', senha: 'senha-do-gerente', chave: `chave-${randomUUID()}` }, e.centro, e.gerson as any);
       expect(await saldo(tomate)).toBe(0);
       expect(await recebimentos.confirmar(e.t, e.gerson.colaboradorId, 'gerente', id, e.centro)).toMatchObject({ ok: true, contaMantida: true });
       expect(await contasDe(id)).toEqual([conta]);

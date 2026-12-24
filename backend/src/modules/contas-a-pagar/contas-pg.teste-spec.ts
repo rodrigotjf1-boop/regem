@@ -102,12 +102,18 @@ export interface EmpresaDeTeste {
   greta: AuthUser;
 }
 
-/** Os serviços de verdade, montados à mão, num schema só desta spec. */
-export function montarContas(nome: string) {
+/**
+ * Os serviços de verdade, montados à mão, num schema só desta spec. Com `conexoes: 1`, o que consultar ou auditar por fora da transação
+ * enquanto ela está aberta não acha conexão livre e falha em 3 segundos (V136): em produção isso só aparece com o pool cheio.
+ */
+export function montarContas(nome: string, { conexoes = 8 }: { conexoes?: number } = {}) {
   const SCHEMA = `teste_${nome}_${randomUUID().replace(/-/g, '').slice(0, 12)}`;
   const admin = new Pool({ connectionString: URL_PG });
   // O `PGOPTIONS` entra junto: rodar também com PGOPTIONS="-c timezone=UTC", o fuso do banco do CI (V46).
-  const pool = new Pool({ connectionString: URL_PG, options: `${process.env.PGOPTIONS ?? ''} -c search_path=${SCHEMA},public`.trim(), max: 8, application_name: `${nome}-${process.pid}` });
+  const pool = new Pool({
+    connectionString: URL_PG, options: `${process.env.PGOPTIONS ?? ''} -c search_path=${SCHEMA},public`.trim(), application_name: `${nome}-${process.pid}`,
+    max: conexoes, ...(conexoes === 1 ? { connectionTimeoutMillis: 3_000 } : {}),
+  });
   const db = drizzle(pool, { schema }) as any;
   const q = async (texto: string, params: unknown[] = []): Promise<any[]> => (await pool.query(texto, params)).rows;
   const auditados: any[] = [];
@@ -212,7 +218,7 @@ export function montarContas(nome: string) {
       return e;
     },
 
-    /** Um fornecedor do cadastro (o retrato dele nasce na primeira conferência). */
+    /** Um fornecedor do cadastro, posto direto no banco: o retrato dele nasce na volta seguinte da rotina. */
     async fornecedor(e: EmpresaDeTeste, o: { nome: string; cnpj?: string | null; telefone?: string | null; email?: string | null }): Promise<string> {
       const [f] = await q(`insert into fornecedor (tenant_id, nome, cnpj, telefone, email) values ($1, $2, $3, $4, $5) returning id::text as id`, [e.t, o.nome, o.cnpj ?? null, o.telefone ?? null, o.email ?? null]);
       return f.id;
@@ -315,7 +321,8 @@ export function montarContas(nome: string) {
     contaDoDocumento: async (documentoId: string): Promise<any> => (await q(`select * from conta_pagar where documento_id = $1`, [documentoId]))[0],
     conta: async (id: string): Promise<any> => (await q(`select * from conta_pagar where id = $1`, [id]))[0],
     contaDoTitulo: async (tituloId: string): Promise<any> => (await q(`select * from conta_pagar where titulo_id = $1`, [tituloId]))[0],
-    titulos: (t: string) => q(`select id::text as id, status, valor::text as valor, vencimento::text as vencimento, descricao, categoria, fornecedor_id::text as fornecedor_id, unidade_id::text as unidade_id, origem from titulo_financeiro where tenant_id = $1 and tipo = 'pagar' order by created_at, id`, [t]),
+    // A coluna do valor não tem casas fixas: "480" e "480.00" são o mesmo dinheiro.
+    titulos: (t: string) => q(`select id::text as id, status, valor::numeric(14, 2)::text as valor, vencimento::text as vencimento, descricao, categoria, fornecedor_id::text as fornecedor_id, unidade_id::text as unidade_id, origem from titulo_financeiro where tenant_id = $1 and tipo = 'pagar' order by created_at, id`, [t]),
     caixa: (t: string) => q(`select titulo_id::text as titulo_id, tipo, forma, round(valor * 100)::int as centavos, estorno_de is not null as estorno from lancamento_caixa where tenant_id = $1 order by created_at, id`, [t]),
     trilha: async (contaId: string): Promise<string[]> => (await q(`select acao from conta_pagar_evento where conta_id = $1 order by criado_em, id`, [contaId])).map((l) => l.acao),
     baixas: (contaId: string) => q(`select situacao, prova, banco_lancamento_id::text as linha, valor_centavos::int as centavos, pago_em::text as dia from conta_pagar_baixa where conta_id = $1 order by criado_em, id`, [contaId]),

@@ -119,6 +119,24 @@ descrever('Contas a pagar — a volta da rotina (Postgres)', () => {
     expect((await b.q(`select cnpj from fornecedor_recebe where fornecedor_id = $1`, [f]))[0].cnpj).toBe(cnpj);
   });
 
+  it('o fornecedor cadastrado depois ganha o retrato na volta seguinte: a troca feita na loja, sem o PIN, não vira o que vale', async () => {
+    const [e, outra] = [await b.novaEmpresa(), await b.novaEmpresa()];
+    const cnpj = cnpjDeTeste(66);
+    const f = await b.fornecedor(e, { nome: 'Gelo Norte', cnpj, telefone: '(11) 3000-0000' });
+    const daOutra = await b.fornecedor(outra, { nome: 'Gelo Norte', cnpj });
+    const retrato = (id: string) => b.q(`select cnpj, telefone, confirmado_em from fornecedor_recebe where fornecedor_id = $1`, [id]);
+    expect(await retrato(f)).toEqual([]);
+    expect(await b.volta.volta(e.t)).toEqual(NADA);
+    const deQuandoChegou = [{ cnpj, telefone: '(11) 3000-0000', confirmado_em: null }];
+    expect(await retrato(f)).toEqual(deQuandoChegou);
+    expect(await retrato(daOutra)).toEqual([]);
+
+    await b.q(`update fornecedor set cnpj = $2, telefone = $3 where id = $1`, [f, cnpjDeTeste(67), '(11) 3000-0001']);
+    await b.volta.volta(e.t);
+    expect(await retrato(f)).toEqual(deQuandoChegou);
+    expect((await b.recebe.ver(e.paulo, f)).mudouSemPin.map((m) => m.campo)).toEqual(['cnpj', 'telefone']);
+  });
+
   it('a conta lançada no computador da loja sem o PIN aparece em "A conferir", e o PIN lança a mesma', async () => {
     const e = await b.novaEmpresa();
     const titulo = await lancouNaLoja(e, { centavos: 10_000 });

@@ -8,14 +8,14 @@ import { hojeISO } from '../../common/data';
 import { DRIZZLE, DrizzleDB } from '../../db/drizzle.module';
 import { AuditoriaService } from '../auditoria/auditoria.service';
 import { lerPelaPorta } from '../convocacao/dto/oferta.dto';
-import { micros, STATUS_DO_TITULO } from './conta-agora';
+import { lojaOuUnica, micros, STATUS_DO_TITULO } from './conta-agora';
 import { conflito, cortar, ehPresidente, exigirLigada, exigirPresidente, linhas, naoAchei, quemFaz, recusar, retratar, UUID, type Executor } from './contas.comum';
 import { pessoaNaTela, quandoFoi } from './contas-na-tela';
 import { ComoRecebeDto, ContatoDoFornecedorDto } from './dto/contas-a-pagar.dto';
 import { GravacaoDasContas } from './gravacao-das-contas.service';
 import { PinDasContasService } from './pin-das-contas.service';
 import { agenciaDoBanco, chaveDoCadastro, contaDoBanco, mascaraDaConta, mascaraDoPix, type PixNoCadastro } from './quem-recebe';
-import { abrir, QuemRecebeService } from './quem-recebe.service';
+import { abrir, QuemRecebeService, type Lugar } from './quem-recebe.service';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -146,8 +146,8 @@ export class FornecedorRecebeService {
   // ── mudar como ele recebe: só o presidente ────────────────────────────────────────────────────────────────────────────────
 
   /**
-   * O CNPJ, a conta e o Pix (portão da AG8). Os boletos abertos com os dados de antes voltam para "A conferir": eles foram comparados
-   * com um cadastro que não vale mais.
+   * O CNPJ, a conta e o Pix (portão da AG8). Os boletos abertos com os dados de antes voltam para "A conferir", já comparados com o
+   * cadastro novo — e o que não confere com ele fica segurado. `voltaram` conta os dois.
    */
   async mudar(user: AuthUser, id: string, corpo: unknown) {
     exigirLigada();
@@ -163,6 +163,7 @@ export class FornecedorRecebeService {
     exigirAMesma(antes, d.versao);
     comoFica(antes, pedido);
     await this.pin.conferir(user, `fornecedor:${antes.id}`, d.pin, ['presidente']);
+    const lugares = await this.lugaresDasContas(tenantId, antes.id);
     const voltaram = await this.gravacao.emTransacao(async (tx, depois): Promise<number | null> => {
       const agora = await this.doCadastro(tx, tenantId, id, true);
       if (await this.jaMudei(tx, user, agora, d.versao, 'recebe', igualAoPedido(agora, pedido), falouCom)) return null;
@@ -177,7 +178,7 @@ export class FornecedorRecebeService {
          where fornecedor_id = ${agora.id}::uuid and tenant_id = ${tenantId}::uuid`);
       await tx.execute(sql`update fornecedor set cnpj = ${novo.cnpj} where id = ${agora.id}::uuid and tenant_id = ${tenantId}::uuid and cnpj is distinct from ${novo.cnpj}`);
       await this.escrever(tx, quem, agora.id, 'recebe', mudancas, { liguei: true, telefone: agora.telefone, falouCom });
-      const n = await this.voltarParaConferir(tx, tenantId, agora, mudancas);
+      const n = await this.gravacao.voltarPeloCadastro(tx, quem, await this.comparadasComODeAntes(tx, tenantId, agora, mudancas), lugares, depois);
       depois(() => this.auditoria.registrar({
         tenantId, atorId: quem.colaboradorId, atorPerfil: quem.categoria, tipo: 'financeiro', acao: 'fornecedor_recebe_mudou', entidadeTipo: 'fornecedor', entidadeId: agora.id,
         detalhe: { campos: mudancas.map((m) => m.campo), contasParaConferir: n },
@@ -187,29 +188,33 @@ export class FornecedorRecebeService {
     return { ...(await this.ver(user, id)), voltaram: voltaram ?? 0, ...(voltaram === null ? { repetido: true } : {}) };
   }
 
-  /** As contas abertas que foram comparadas com o que acabou de mudar. A que já espera o comprovante fica: o dinheiro já saiu. */
-  private async voltarParaConferir(tx: Executor, tenantId: string, antes: Cadastro, mudancas: readonly MudancaDoCadastro[]): Promise<number> {
+  /** As contas abertas dele que foram comparadas com o que acabou de mudar, com o título travado (sempre na mesma ordem). */
+  private async comparadasComODeAntes(tx: Executor, tenantId: string, antes: Cadastro, mudancas: readonly MudancaDoCadastro[]): Promise<string[]> {
     const mexeu = (...campos: CampoDoCadastro[]) => mudancas.some((m) => campos.includes(m.campo));
     const comOsDeAntes = [
       ...(antes.banco && mexeu('banco', 'agencia', 'conta') ? [sql`c.banco = ${antes.banco}`] : []),
       ...(antes.cnpj && mexeu('cnpj') ? [sql`c.recebe_cnpj = ${antes.cnpj}`] : []),
       ...(antes.pixTipo && antes.pixMascara && mexeu('pix') ? [sql`(c.recebe_pix_tipo = ${antes.pixTipo} and c.recebe_pix_mascara = ${antes.pixMascara})`] : []),
     ];
-    if (!comOsDeAntes.length) return 0;
+    if (!comOsDeAntes.length) return [];
     return linhas(
       await tx.execute(sql`
-        with voltam as (
-          update conta_pagar c set situacao = 'conferir', porque = 'cadastro_mudou', updated_at = clock_timestamp()
-            from titulo_financeiro t
-           where t.id = c.titulo_id and t.tenant_id = c.tenant_id and c.tenant_id = ${tenantId}::uuid and c.fornecedor_id = ${antes.id}::uuid and c.situacao = 'lancada'
-             and ${STATUS_DO_TITULO} = 'aberto' and (${sql.join(comOsDeAntes, sql` or `)})
-             and not exists (select 1 from conta_pagar_baixa b where b.tenant_id = t.tenant_id and b.titulo_id = t.id and b.situacao = 'esperando')
-          returning c.id
-        )
-        insert into conta_pagar_evento (tenant_id, conta_id, acao, detalhe)
-        select ${tenantId}::uuid, id, 'conferida', '{"porque": "cadastro_mudou"}'::jsonb from voltam
-        returning conta_id`),
-    ).length;
+        select c.id::text as id from conta_pagar c join titulo_financeiro t on t.id = c.titulo_id and t.tenant_id = c.tenant_id
+         where c.tenant_id = ${tenantId}::uuid and c.fornecedor_id = ${antes.id}::uuid and c.situacao = 'lancada' and ${STATUS_DO_TITULO} = 'aberto' and (${sql.join(comOsDeAntes, sql` or `)})
+         order by t.id for update of t`),
+    ).map((c) => String(c.id));
+  }
+
+  /** A cidade da loja de cada conta lançada dele: lida antes da transação (`lugarDaLoja`), para a conferência de novo. */
+  private async lugaresDasContas(tenantId: string, fornecedorId: string): Promise<Map<string | null, Lugar | null>> {
+    const lojas = linhas(
+      await this.db.execute(sql`
+        select distinct ${lojaOuUnica(sql`c.unidade_id`, tenantId)}::text as id from conta_pagar c
+         where c.tenant_id = ${tenantId}::uuid and c.fornecedor_id = ${fornecedorId}::uuid and c.situacao = 'lancada'`),
+    );
+    const lugares = new Map<string | null, Lugar | null>();
+    for (const { id } of lojas) lugares.set(id ?? null, await this.quemRecebe.lugarDaLoja(tenantId, id ?? null));
+    return lugares;
   }
 
   // ── mudar o telefone e o e-mail: o presidente ou o gerente ────────────────────────────────────────────────────────────────

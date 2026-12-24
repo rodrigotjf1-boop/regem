@@ -173,7 +173,8 @@ describe('nada aqui paga (portão da AG8)', () => {
         expect(Reflect.getMetadata(ROLES_KEY, cls)).toEqual(['presidente', 'gerente']);
         expect(Reflect.getMetadata(REQUIRE_PERM, cls)).toMatchObject({ modulo: permissao.get(cls) });
         // Nenhum método afrouxa a permissão da classe.
-        for (const nome of Object.getOwnPropertyNames(cls.prototype)) expect([nome, Reflect.getMetadata(REQUIRE_PERM, (cls.prototype as any)[nome])]).toEqual([nome, undefined]);
+        const metodos = Object.getOwnPropertyNames(cls.prototype).filter((nome) => nome !== 'constructor'); // o construtor é a própria classe
+        for (const nome of metodos) expect([nome, Reflect.getMetadata(REQUIRE_PERM, (cls.prototype as any)[nome])]).toEqual([nome, undefined]);
       }
     });
 

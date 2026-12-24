@@ -438,18 +438,53 @@ export class GravacaoDasContas {
         return 'paga_na_loja';
       }
       if (c.gravada === 'lancada' && c.tituloStatus === 'aberto' && c.valorConferido !== (c.valorCentavos || null)) {
-        const k = await this.quemRecebe.conferir(tx, tenantId, cobrancaDoTitulo(c), lugar, { contaId, tituloId });
-        const segura = k.resultado.veredito === 'segurar';
-        await this.mudar(tx, tenantId, contaId, {
-          ...daConferencia(k), situacao: texto(segura ? 'segurada' : 'conferir'), porque: segura ? NULO : texto('mudou_na_loja'), valor_centavos: sql`${c.valorCentavos || null}::bigint`,
-        });
-        await anotar(tx, contaId, { tenantId }, 'mudou_na_loja', { deCentavos: c.valorConferido, paraCentavos: c.valorCentavos });
         depois(() => this.auditar(autor, 'mudou_na_loja', { contaId, lojaId: c.lojaId }, { titulo: tituloId, de: (c.valorConferido ?? 0) / 100, para: (c.valorCentavos ?? 0) / 100 }));
-        if (segura) await this.anotarQueSegurou(tx, autor, c, k, depois);
+        await this.voltar(tx, autor, c, lugar, {
+          porque: 'mudou_na_loja', acao: 'mudou_na_loja', detalhe: { deCentavos: c.valorConferido, paraCentavos: c.valorCentavos }, mais: { valor_centavos: sql`${c.valorCentavos || null}::bigint` },
+        }, depois);
         return 'mudou_na_loja';
       }
       return null;
     });
+  }
+
+  // ── a conta lançada que volta ─────────────────────────────────────────────────────────────────────────────────────────────
+
+  /**
+   * O cadastro de quem recebe mudou, com o PIN (CB-7): as contas abertas que foram comparadas com o de antes voltam. A que já espera o
+   * comprovante fica: o dinheiro já saiu. As contas vêm com o título travado, e `lugares` é a cidade de cada loja. Devolve quantas voltaram.
+   */
+  async voltarPeloCadastro(tx: Executor, quem: QuemFaz, contas: readonly string[], lugares: ReadonlyMap<string | null, Lugar | null>, depois: Depois): Promise<number> {
+    let voltaram = 0;
+    for (const id of contas) {
+      const vista = await lerConta(tx, quem.tenantId, id);
+      const c = vista && (await this.travar(tx, quem.tenantId, vista));
+      if (!c || c.gravada !== 'lancada' || c.base !== 'aberta') continue;
+      await this.voltar(tx, quem, c, lugares.get(c.lojaId) ?? null, { porque: 'cadastro_mudou', acao: 'conferida', detalhe: { porque: 'cadastro_mudou' } }, depois);
+      voltaram += 1;
+    }
+    return voltaram;
+  }
+
+  /**
+   * Ela volta já comparada com o que vale agora, e não com o que a tela mostrava antes: a que não confere fica segurada; a outra espera
+   * alguém olhar. `c` vem travada.
+   */
+  private async voltar(
+    tx: Executor,
+    autor: Autor,
+    c: ContaAgora,
+    lugar: Lugar | null,
+    o: { porque: 'mudou_na_loja' | 'cadastro_mudou'; acao: AcaoDaConta; detalhe: Record<string, unknown>; mais?: Campos },
+    depois: Depois,
+  ): Promise<void> {
+    const { tenantId } = autor;
+    const contaId = c.contaId as string;
+    const k = await this.quemRecebe.conferir(tx, tenantId, cobrancaDoTitulo(c), lugar, { contaId, tituloId: c.tituloId });
+    const segura = k.resultado.veredito === 'segurar';
+    await this.mudar(tx, tenantId, contaId, { ...daConferencia(k), ...o.mais, situacao: texto(segura ? 'segurada' : 'conferir'), porque: segura ? NULO : texto(o.porque) });
+    await anotar(tx, contaId, { tenantId }, o.acao, o.detalhe);
+    if (segura) await this.anotarQueSegurou(tx, autor, c, k, depois);
   }
 
   /** O título que nasceu com a conferência ligada e sem passar por ela. Vem travado. */

@@ -28,7 +28,7 @@ import {
   ocorrencia,
   tipoOcorrencia,
 } from '../../db/schema';
-import { AuditoriaService } from '../auditoria/auditoria.service';
+import { AuditoriaService, type AuditEntry } from '../auditoria/auditoria.service';
 import { ProducaoPedidoService } from '../producao-pedido/producao-pedido.service';
 import { ocorrenciasDaSerie, proximaData } from '../../common/regras-negocio';
 import { SALDO_DEVIDO, SALDO_DO_TITULO } from '../../common/saldo-do-titulo';
@@ -759,6 +759,20 @@ export class FinanceiroService {
     return { ok: true };
   }
 
+  /**
+   * A transação, e a auditoria só DEPOIS de confirmar (V136): a trilha tem conexão própria. Gravada com a transação aberta, a transação
+   * esperava a trilha e a trilha podia esperar uma conexão livre ou uma trava que só a transação soltaria — e o que voltava atrás
+   * ficava na trilha como feito.
+   */
+  private async auditandoDepois<T>(
+    fazer: (tx: Parameters<Parameters<DrizzleDB['transaction']>[0]>[0], auditar: (e: AuditEntry) => void) => Promise<T>,
+  ): Promise<T> {
+    const trilha: AuditEntry[] = [];
+    const feito = await this.db.transaction((tx) => fazer(tx, (e) => void trilha.push(e)));
+    for (const e of trilha) await this.auditoria.registrar(e);
+    return feito;
+  }
+
   // Baixa: gera o lançamento de caixa. Baixa PARCIAL é permitida (docs/logica-negocio.md §2.1: saldo = valor − Σ baixas): a
   // conta só passa a "pago" quando a baixa quita o saldo — e só então a recorrente cria a próxima. FIN-R1-02 da auditoria de
   // 28/11/2026: antes, uma baixa de R$ 40 numa conta de R$ 100 fechava a conta e os R$ 60 sumiam das contas abertas.
@@ -771,7 +785,7 @@ export class FinanceiroService {
     atual: string | null = null,
     opcoes: OpcoesDaPorta = {},
   ) {
-    return this.db.transaction(async (tx) => {
+    return this.auditandoDepois(async (tx, auditar) => {
       // Uma vez só (M3a parte 4: o "Já paguei" do Mister e a tela chamam este mesmo método): a linha do título é travada
       // ANTES de ler a situação e o saldo. Dois pedidos ao mesmo tempo: o segundo espera a trava e relê — a conta quitada
       // não está mais "aberto" (nada lança) e a baixa parcial seguinte enxerga o saldo que a primeira deixou.
@@ -860,7 +874,7 @@ export class FinanceiroService {
           .set({ status: 'pago' })
           .where(and(eq(tituloFinanceiro.id, t.id), eq(tituloFinanceiro.tenantId, tenantId), eq(tituloFinanceiro.status, 'aberto')));
         const prox = await this.criarProximaRecorrente(tx, t, atorId);
-        await this.auditoria.registrar({
+        auditar({
           tenantId,
           atorId,
           atorPerfil,
@@ -905,7 +919,7 @@ export class FinanceiroService {
       }
       await opcoes.antesDeConfirmar?.(tx, { tituloId: t.id, lancamentoId, centavos, quitado: quita });
 
-      await this.auditoria.registrar({
+      auditar({
         tenantId,
         atorId,
         atorPerfil,
@@ -948,7 +962,7 @@ export class FinanceiroService {
   ) {
     if (opcoes.lancamentoId != null && !UUID_RE.test(String(opcoes.lancamentoId)))
       throw new BadRequestException('Pagamento inválido.');
-    return this.db.transaction(async (tx) => {
+    return this.auditandoDepois(async (tx, auditar) => {
       // Uma vez só: a linha do título é travada ANTES de achar a baixa. O segundo pedido ao mesmo tempo espera, e a baixa
       // que ele acharia já tem o inverso gravado — nada lança (antes, os dois estornavam o mesmo pagamento).
       const [t] = await tx
@@ -1037,7 +1051,7 @@ export class FinanceiroService {
       }
       await opcoes.antesDeConfirmar?.(tx, { tituloId: t.id, lancamentoId: String(lanc.id), centavos: Math.round(Number(lanc.valor) * 100), quitado });
 
-      await this.auditoria.registrar({
+      auditar({
         tenantId,
         atorId,
         atorPerfil,
