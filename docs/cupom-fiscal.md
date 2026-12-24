@@ -640,6 +640,14 @@ partilha de 2027–2028 da **LC 214/2025**.
   itens); antes da data, nada muda. Em **homologação**, o grupo vai sempre que está completo e, faltando algo, a nota sai sem
   ele.
 
+### PIS e Cofins a partir de 01/01/2027 (conferido em 23/12/2026)
+
+Com a CBS, o PIS e a Cofins deixam de existir em 01/01/2027 (LC 214/2025). **A nota do Simples não muda por isso nem é recusada:**
+na **NT 2025.002-RTC v1.61** (09/12/2026), as regras que recusam o grupo do PIS e o da Cofins na nota emitida a partir de 2027
+(Q01-20 → 745 e S01-20 → 748) valem para o **modelo 55**, e nenhuma recusa a NFC-e que ainda leva `PISNT`/`COFINSNT` com CST 07, que é
+o que o emissor manda. Reler a cada versão nova da NT: se a regra passar a valer para o modelo 65, o grupo sai do XML pela data da
+emissão, com teste das duas datas. Fonte: [NT 2025.002-RTC v1.61](https://www.cgibs.gov.br/upload/arquivos/202612/18063654-acesse-a-nt-2025-002-v1-61-rtc-nf-e-ibs-cbs-is-atc-16-cgibs-e-rfb-1.pdf).
+
 ---
 
 ### 5.1 D9 — número não se reaproveita (decisão revista em 22/09/2026)
@@ -676,7 +684,7 @@ por inutilização — nunca reusado.
 | ~~A0.4~~ | ~~**Rodapé PROCON-RJ e CODECON** no campo de interesse do contribuinte~~ — **RESOLVIDO 24/09/2026** (#570 no XML e #572 impresso no DANFE) | Não sai. **Lei estadual 5.817/10**: PROCON-RJ **151**, Av. Rio Branco, 25, 5º andar, Centro · CODECON **0800 282 7060**, R. da Alfândega, 8, Centro | Manual SEFAZ-RJ §A2 |
 | ~~A0.5~~ | ~~**Cancelamento comum (evento 110111)**~~ — **RESOLVIDO 24/09/2026** (#571: evento 110111, 30 minutos, botão mostra quanto resta) | **Não existe** — `SefazDiretoTransmitter.cancelar()` recusa. Só existe o cancelamento por substituição (110112). No RJ o prazo é **30 minutos** da autorização, e só se a mercadoria não circulou: venda errada, desistência ou item trocado ficam **autorizados para sempre** | `transmitter.ts`; manual SEFAZ-RJ §A5 |
 | **A0.6** | **Cadastro fiscal dos produtos conferido pelo contador** — NCM, CFOP e CSOSN de cada item | Sem CFOP no produto, o emissor usa **5102** (revenda) — mas prato **produzido** na casa é **5101**, e item com ST é **5405** com CSOSN 500. O RJ tem **lista fechada**: CFOP 5101/5102/5103/5104/5115/5405 e CSOSN 102/300/500 | Ficha RJ, listas fechadas; o PDV não deveria oferecer código fora delas |
-| ~~A0.7~~ | ~~**Gorjeta / taxa de serviço** na nota — decidir com o contador~~ — **CONFIGURAÇÃO PRONTA 24/09/2026** (Parte 2): fora da nota, linha tributada (Simples) ou linha CST 41 (regime normal, até 10%). Falta só o contador escolher; sem escolha, a nota de comanda com taxa é recusada | No **Simples**, a gorjeta **integra a receita bruta** (Res. CGSN 140/18, art. 2º, §4º, II); a exclusão com CST 41 do manual do RJ **não vale** para o Simples. Hoje a nota sai só com os itens da comanda — se o cliente paga os 10%, o `vNF` não bate com o que ele pagou | Ficha RJ; ver também a GOTCHA de `comanda.total` embutir a taxa |
+| ~~A0.7~~ | ~~**Gorjeta / taxa de serviço** na nota — decidir com o contador~~ — **CONFIGURAÇÃO PRONTA 24/09/2026** (Parte 2): fora da nota, linha tributada (Simples) ou linha CST 41 (regime normal, até 10%). Falta só o contador escolher; sem escolha, a nota de comanda com taxa é recusada | No **Simples**, até 31/12/2026, a gorjeta **integra a receita bruta** (Res. CGSN 140/18, art. 2º, §4º, II); **a partir de 01/01/2027** (Res. CGSN 190/26, nova redação do mesmo artigo e §5º, IX), só integra a que **não** é repassada inteira aos trabalhadores. As opções na nota são as mesmas (o emissor não sabe se a loja repassa tudo): o contador diz se a escolha continua. A exclusão com CST 41 do manual do RJ **não vale** para o Simples. Hoje a nota sai só com os itens da comanda — se o cliente paga os 10%, o `vNF` não bate com o que ele pagou | Ficha RJ; ver também a GOTCHA de `comanda.total` embutir a taxa |
 
 ### A. Bloqueia a virada para PRODUÇÃO (configuração)
 

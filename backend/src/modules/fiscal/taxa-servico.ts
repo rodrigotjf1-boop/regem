@@ -12,9 +12,13 @@ import { NfceItem } from './nfce-xml.builder';
 //    conta (15% em SP desde 19/02/2026, Conv. 8/26). No RJ ela entra como ITEM da NFC-e com
 //    **CST 41** (não tributada), sem base nem alíquota, com CFOP da lista 5101–5115 (manual da
 //    SEFAZ-RJ, Resolução SEFAZ 588/13).
-//  • Simples Nacional: a exclusão NÃO vale — "as gorjetas, sejam elas compulsórias ou não,
-//    integram a receita bruta que serve de base de cálculo do Simples" (Res. CGSN 140/18,
+//  • Simples Nacional, até 31/12/2026: a exclusão NÃO vale — "as gorjetas, sejam elas compulsórias
+//    ou não, integram a receita bruta que serve de base de cálculo do Simples" (Res. CGSN 140/18,
 //    art. 2º, §4º, II). Se ela vai na nota, vai TRIBUTADA (CSOSN 102).
+//  • Simples Nacional, a partir de 01/01/2027 (Res. CGSN 190/26, nova redação do mesmo artigo): só
+//    integra a receita a gorjeta que NÃO é "integralmente repassada aos trabalhadores"; a repassada
+//    inteira fica fora dela (§5º, IX). O emissor não sabe se a loja repassa tudo: por isso as opções
+//    são as mesmas ("fora da nota" ou "linha tributada"), e quem escolhe continua sendo o contador.
 //
 // A escolha da loja fica em `fiscal_config.taxa_servico_nfce`. NULO quer dizer "ainda não
 // escolhido": a nota de uma comanda COM taxa é recusada até a loja escolher, em vez de o
@@ -54,7 +58,8 @@ export function linhaTaxaServico(p: {
     throw new TaxaServicoBloqueada(
       `A comanda tem taxa de serviço de ${pct}%, e a loja ainda não definiu como ela entra na NFC-e ` +
         '(Configuração fiscal → Taxa de serviço). É decisão do contador: no Simples ela integra a ' +
-        'receita bruta; no regime normal, sai da base do ICMS como item não tributado.',
+        'receita bruta (a partir de 01/01/2027, só a que não vai inteira à equipe); no regime normal, ' +
+        'sai da base do ICMS como item não tributado.',
     );
   if (modo === 'fora_da_nota') return null;
 
@@ -92,9 +97,10 @@ export function linhaTaxaServico(p: {
   if (modo === 'item_nao_tributado') {
     if (crt === 1)
       throw new TaxaServicoBloqueada(
-        'No Simples Nacional a taxa de serviço NÃO sai da base: "as gorjetas, sejam elas compulsórias ' +
-          'ou não, integram a receita bruta" (Res. CGSN 140/18, art. 2º, §4º, II). Escolha "linha ' +
-          'tributada" ou "fora da nota" com o contador.',
+        'No Simples Nacional não há linha "não tributada" para a taxa de serviço: até 31/12/2026, toda ' +
+          'gorjeta integra a receita bruta; a partir de 01/01/2027, só a que não vai inteira à equipe ' +
+          '(Res. CGSN 140/18, art. 2º, §4º, II, com a redação da 190/26). Escolha "linha tributada" ou ' +
+          '"fora da nota" com o contador.',
       );
     const teto = tetoGorjetaIcms(p.uf);
     if (pct > teto)
