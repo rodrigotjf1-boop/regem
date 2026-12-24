@@ -22,6 +22,17 @@ const espera = () => {
 const chave = (m: any) => `${m?.tenantId}:${m?.de}`;
 const ehTexto = (m: any) => m?.tipo === 'text' || m?.tipo === 'interactive' || m?.tipo === 'poll';
 
+/**
+ * A REAÇÃO (👍, ❤️) a uma mensagem — `reaction` na API oficial, `reactionMessage` na conexão por QR Code (24/12/2026, ERR-1910): fica
+ * na conversa da tela ("Reação a uma mensagem") e NÃO vai ao atendente. Sem texto, ele não tinha o que responder; a resposta vazia
+ * virava "Desculpa, tive um problema aqui…" com um caso aberto para a equipe (2 das 9 reações desde 20/12). Também não conta como
+ * resposta do cliente (a fila do caso e a triagem): não é mensagem.
+ */
+export function ehReacao(m: { tipo?: unknown } | null | undefined): boolean {
+  const tipo = String(m?.tipo ?? '');
+  return tipo === 'reaction' || tipo === 'reactionMessage';
+}
+
 async function soltar(k: string, entregar: (m: any) => Promise<any>): Promise<void> {
   const p = pendentes.get(k);
   if (!p) return;
@@ -124,6 +135,8 @@ async function passarPeloPorteiroDaMidia(msg: any, k: string): Promise<'respondi
 /** Entrega ao robô juntando o texto das mensagens seguidas da mesma conversa. Nunca lança. */
 export async function entregarJuntando(msgQueChegou: any, entregar: (m: any) => Promise<any> = entregarComPorteiro): Promise<void> {
   let msg = msgQueChegou;
+  // A reação não vai ao atendente (ERR-1910) — a guarda das duas entradas; aqui, a de qualquer outra que venha a chamar.
+  if (ehReacao(msg)) return;
   // Antes de juntar: "sim" + "tira a cebola" em duas mensagens — o "sim" anota, e a mudança sobe a versão (não vale mais).
   await anotarConfirmacao(msg);
   const ms = espera();

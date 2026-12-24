@@ -52,6 +52,7 @@ import {
   tirarFalaDeBastidor,
   tirarOSePassarRepetido,
   tirarOConviteRepetido,
+  SO_LEEM,
 } from './atendente.regras';
 import {
   FERRAMENTAS_DO_ATENDENTE,
@@ -1187,6 +1188,7 @@ describe('as ferramentas', () => {
       'buscar_no_cardapio',
       'taxa_de_entrega',
       'pedidos_do_cliente',
+      'resumo_do_pedido',
       'link_personalizado',
       'chamar_atendente',
       'ver_pedido',
@@ -1208,6 +1210,18 @@ describe('as ferramentas', () => {
     expect(pedidoDaFerramenta('iniciar_pre_entrevista', { telefone: '5500000000000', loja: 'outra' }, c)).toEqual({ rota: 'pre_entrevista' });
     expect(FERRAMENTAS_DO_CHAT.map((x) => x.name)).not.toContain('iniciar_pre_entrevista');
     expect(NOMES_DAS_FERRAMENTAS.has('iniciar_pre_entrevista')).toBe(true);
+  });
+  it('o resumo do pedido feito (24/12/2026): só o número vai ao corpo, a chegada só quando o atendente manda true; fora do chat', () => {
+    const c = { instancia: 'inst', phoneNumberId: 'pn', de: '5521999990000', nome: 'Ana', cardapioToken: 'tok', ficha: 'f' };
+    expect(pedidoDaFerramenta('resumo_do_pedido', { numero: ' 98 ', telefone: '5500000000000' }, c)).toEqual({
+      rota: 'resumo',
+      query: { instancia: 'inst', phoneNumberId: 'pn' },
+      corpo: { numero: '98' },
+    });
+    expect((pedidoDaFerramenta('resumo_do_pedido', { numero: '', chegada: true }, c) as any).corpo).toEqual({ numero: '', chegada: true });
+    expect((pedidoDaFerramenta('resumo_do_pedido', { numero: '9'.repeat(50), chegada: 'sim' }, c) as any).corpo).toEqual({ numero: '9'.repeat(30) });
+    expect(FERRAMENTAS_DO_CHAT.map((x) => x.name)).not.toContain('resumo_do_pedido');
+    expect(SO_LEEM.has('resumo_do_pedido')).toBe(false); // manda mensagem ao cliente: é ação, não leitura
   });
   it('Q9: o chat do iFood e da 99 recebe só as dele — as quatro que servem lá e o recado; os outros canais, as 14 de sempre', () => {
     expect(FERRAMENTAS_DO_CHAT).toHaveLength(5);

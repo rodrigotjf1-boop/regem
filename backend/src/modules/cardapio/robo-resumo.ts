@@ -1,7 +1,9 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
+import { BadRequestException } from '@nestjs/common';
 import { paraCentavos, paraReais } from '../../util/dinheiro';
 import { inicioDoPreparo, preparoDoTipo, quandoDaCozinha, quandoDoAgendado } from '../../common/pedido-agendado';
 import { reais } from './robo-consultas';
+import { nomeDaForma } from '../../common/via-paga-no-caixa';
 
 // O RESUMO DO PEDIDO REGISTRADO PELO ROBÔ (Fase 5, F4 — pedido do dono de 30/10/2026): o texto que o cliente recebe no
 // WhatsApp quando o pedido entra no Regem. Sai do pedido GRAVADO (`pedido_externo`), nunca do que a IA lembra: número,
@@ -23,6 +25,7 @@ const SITUACAO: Record<string, { texto: string; aceito: boolean }> = {
   pronto: { texto: 'pronto', aceito: true },
   despachado: { texto: 'saiu para entrega', aceito: true },
   concluido: { texto: 'entregue', aceito: true },
+  entregue: { texto: 'entregue', aceito: true },
   cancelado: { texto: 'cancelado', aceito: false },
 };
 
@@ -352,6 +355,223 @@ export function resumoDoPedido(
     // O aviso de aceite que este resumo levou (para a linha do tempo do pedido): o "agendado" ou o "em produção".
     aviso: sit.aceito ? (agendado ? 'agendado' : 'confirmado') : null,
   };
+}
+
+// O RESUMO DO PEDIDO JÁ FEITO (o dono, 24/12/2026: "assim que o cliente faz o pedido e vem para o whatsapp, enviar o resumo do
+// pedido dele"). O cliente que pediu pelo cardápio toca em "Falar com a loja no WhatsApp" e chega com "acabei de fazer o pedido
+// Nº 98 e queria saber sobre o pedido"; na terceira noite em produção ele recebia "seu pedido está em produção" sem os itens — e
+// um "Onde vejo os itens do meu pedido?" ouviu que o atendente não via os itens. Este texto sai do pedido GRAVADO (os itens já com
+// as mudanças aplicadas), de qualquer canal que casou pelo telefone da conversa (o cardápio, o Anota Aí, o pedido lançado na loja),
+// e nunca do que a IA lembra.
+
+/** Os canais em que o cliente pediu no próprio Regem (o resumo não diz "feito pelo…"). */
+const CANAIS_DO_REGEM = new Set(['cardapio', 'n8n', 'manual', 'totem', 'gogem']);
+
+/** De onde o pedido veio, quando não foi pelo Regem ("Pedido feito pelo Anota Aí"). */
+const CANAL_PARA_O_CLIENTE: Record<string, string> = {
+  anotaai: 'Pedido feito pelo Anota Aí',
+  ifood: 'Pedido feito pelo iFood',
+  '99food': 'Pedido feito pela 99',
+  keeta: 'Pedido feito pelo Keeta',
+  rappi: 'Pedido feito pelo Rappi',
+  cardapio_web: 'Pedido feito pelo Cardápio Web',
+};
+
+/**
+ * A forma de pagamento como o cliente lê, a partir do que o canal gravou ("dinheiro", "Cartão de débito", "cartao + dinheiro",
+ * "Ifood-online-pix-payin", "OTHER"): o pago online diz que está pago, o Pix diz se caiu, o código cru nunca aparece.
+ */
+export function formaDoPedidoParaOCliente(ped: any): string {
+  const f = String(ped?.formaPagamento ?? '').trim();
+  if (!f) return 'a combinar';
+  // O online que ainda não caiu (o Pix automático do Cardápio Web) não está pago.
+  if (/online/i.test(f) && esperaOPagamentoOnline(ped)) return 'Pagamento online — aguardando a confirmação';
+  if (/online/i.test(f)) return /pix/i.test(f) ? 'Pago online (Pix)' : 'Pago online';
+  if (/^other$/i.test(f)) return 'Pago pelo aplicativo';
+  if (/^pix$/i.test(f)) {
+    if (ped?.pago === true || ped?.statusPagamento === 'aprovado') return 'Pix — pago ✅';
+    if (ped?.statusPagamento === 'aguardando') return 'Pix — aguardando o pagamento';
+    return 'Pix';
+  }
+  return f
+    .split(/\s*\+\s*/)
+    .filter(Boolean)
+    .map((p) => nomeDaForma(p))
+    .join(' + ');
+}
+
+/** O pedido ainda espera o pagamento online — o Pix ou o sinal da encomenda (a régua do `sqlEsperaOPagamentoOnline`, V170). */
+function esperaOPagamentoOnline(ped: any): boolean {
+  return ped?.pago !== true && (ped?.statusPagamento === 'aguardando' || ped?.sinalStatus === 'pendente');
+}
+
+/**
+ * A situação do pedido JÁ FEITO, nos mesmos casos do `textoStatusPedido` (o "cadê meu pedido?"). O "novo" que ainda espera o
+ * pagamento online NÃO chegou à loja: "a loja vai aceitar em instantes" era falso — ele entra quando o Pix cair, e o que vence sem
+ * pagar é cancelado sozinho. O cancelado diz o que houve com o dinheiro; a retirada não "sai para entrega".
+ */
+function situacaoDoPedidoFeito(ped: any, agendado: { quando: string; situacao: string } | null): string {
+  const status = String(ped?.status ?? 'novo');
+  const entrega = ped?.tipo === 'entrega';
+  if (status === 'cancelado') {
+    // Só o Pix que o REGEM cobrou volta sozinho (`estorno-pix.service.ts`); o pago no aplicativo é com o aplicativo.
+    if (ped?.pago === true && ped?.statusPagamento === 'aprovado' && ped?.gatewayPaymentId) return 'cancelado — o valor pago no Pix volta sozinho para a mesma conta';
+    // "No prazo" só quando foi o prazo do Pix que cancelou (`expirarPixNaoPagos` grava o motivo).
+    return esperaOPagamentoOnline(ped) && /no prazo/i.test(String(ped?.motivoCancelamento ?? '')) ? 'cancelado — o Pix não foi pago no prazo' : SITUACAO.cancelado.texto;
+  }
+  if (status === 'novo' && esperaOPagamentoOnline(ped)) {
+    const oQue =
+      ped?.sinalStatus === 'pendente' ? 'o pagamento do sinal' : /^pix$/i.test(String(ped?.formaPagamento ?? '').trim()) ? 'o pagamento do Pix' : 'o pagamento online';
+    return `aguardando ${oQue} — ${agendado ? `assim que ele cair, fica garantido para ${agendado.quando}` : 'assim que ele cair, o pedido vai para a loja'}`;
+  }
+  if (agendado) return agendado.situacao;
+  if (status === 'pronto') return entrega ? 'pronto — logo sai para a entrega' : 'pronto para retirada';
+  if (status === 'despachado' && !entrega) return 'aguardando a retirada no balcão';
+  return (SITUACAO[status] ?? SITUACAO.novo).texto;
+}
+
+/**
+ * O texto do resumo do pedido já feito: o número que o cliente recebeu, de onde veio (fora do Regem), os itens com as escolhas e as
+ * observações, os valores, a entrega ou a retirada, o pagamento com o troco, a observação do pedido, a situação de agora e — no
+ * pedido de entrega do Regem já aceito — o código de entrega. O mesmo jeito do resumo do registro (uma informação por linha, o que
+ * importa em negrito). `situacao` = a frase da situação, para a IA (`situacaoDoPedidoFeito`).
+ */
+export function textoDoPedidoFeito(ped: any, opts: { tempoMin?: number | null; agora?: Date } = {}): { texto: string; situacao: string; numero: string | null } {
+  const agora = opts.agora ?? new Date();
+  const itens: any[] = Array.isArray(ped?.itens) ? ped.itens : [];
+  const sit = SITUACAO[String(ped?.status ?? 'novo')] ?? SITUACAO.novo;
+  const agendado = agendadoDoResumo(ped, opts.tempoMin, agora);
+  const situacao = situacaoDoPedidoFeito(ped, agendado);
+  const numero = String(ped?.displayId ?? '').trim().replace(/^#+/, '') || String(ped?.numero ?? '').trim() || null;
+  const canal = String(ped?.canal ?? '').trim().toLowerCase();
+  const l: string[] = [`🧾 *Resumo do seu pedido${numero ? ` nº ${numero}` : ''}*`];
+  if (!CANAIS_DO_REGEM.has(canal) && CANAL_PARA_O_CLIENTE[canal]) l.push(CANAL_PARA_O_CLIENTE[canal]);
+  l.push('');
+  let somaCent = 0;
+  for (const it of itens) {
+    const qtd = Number(it?.quantidade) || 1;
+    const linhaCent = paraCentavos(Number(it?.precoUnitario) || 0) * qtd;
+    somaCent += linhaCent;
+    const { nome, escolhas } = partesDoItem(it?.descricao);
+    l.push(`*${qtd}x ${nome}*${linhaCent > 0 ? ` — ${reais(paraReais(linhaCent))}` : ''}`);
+    for (const e of escolhas) l.push(`   + ${e}`);
+    if (it?.observacao) l.push(`   📝 _${String(it.observacao).trim()}_`);
+  }
+  if (!itens.length) l.push('_(os itens não estão no pedido gravado)_');
+  l.push('');
+  const subtotal = ped?.valorBruto != null ? Number(ped.valorBruto) : paraReais(somaCent);
+  const taxa = Number(ped?.taxaEntrega) || 0;
+  const desconto = Number(ped?.desconto) || 0;
+  const total = Number(ped?.total) || 0;
+  if (subtotal > 0) l.push(`Subtotal: ${reais(subtotal)}`);
+  if (ped?.tipo === 'entrega') l.push(taxa > 0 ? `Taxa de entrega: ${reais(taxa)}` : 'Entrega: *grátis* 🎉');
+  if (desconto > 0) l.push(`Desconto: −${reais(desconto)}`);
+  l.push(`💰 *Total: ${reais(total)}*`);
+  l.push('');
+  if (ped?.tipo === 'entrega') {
+    l.push('🛵 *Entrega*');
+    const rua = [ped?.enderecoRua, ped?.enderecoNumero].filter(Boolean).join(', ');
+    if (rua) l.push(rua);
+    if (ped?.enderecoBairro && !String(ped.enderecoBairro).startsWith('~')) l.push(String(ped.enderecoBairro));
+    if (!rua && ped?.endereco) l.push(String(ped.endereco));
+    if (ped?.enderecoReferencia) l.push(`Ref.: ${ped.enderecoReferencia}`);
+  } else {
+    l.push('🏪 *Retirada na loja*');
+  }
+  if (agendado) l.push(`🕒 *Agendado para ${agendado.quando}*`);
+  l.push('');
+  l.push('💳 *Pagamento*');
+  l.push(formaDoPedidoParaOCliente(ped));
+  const troco = ped?.trocoPara != null ? Number(ped.trocoPara) : null;
+  if (troco != null && troco > 0) l.push(linhaDoTroco(troco, total));
+  const obs = String(ped?.observacao ?? '').trim();
+  if (obs) {
+    l.push('');
+    l.push('📝 *Observação do pedido*');
+    l.push(obs);
+  }
+  l.push('');
+  l.push(`📍 *Situação:* ${situacao}`);
+  // O código de entrega só no pedido do PRÓPRIO Regem (o do Anota Aí e o das plataformas é do canal: ele avisa o dele).
+  const codigo = CANAIS_DO_REGEM.has(canal) ? codigoDoResumo(ped, sit.aceito) : null;
+  if (codigo) l.push(`🔑 Código de entrega: *${codigo}*. Informe ao entregador quando ele chegar.`);
+  return { texto: l.join('\n'), situacao, numero };
+}
+
+/**
+ * A ação do registro de envio (`pedido_envio`) do resumo do pedido já feito — a mesma chave do "já mandei há pouco". O nome por
+ * extenso: a linha do tempo do pedido escreve a ação que não conhece trocando o sublinhado por espaço ("resumo do pedido").
+ */
+export const ACAO_DO_RESUMO = 'resumo_do_pedido';
+
+const CAMPOS_DO_CORPO_DO_RESUMO = new Set(['numero', 'chegada', 'instancia', 'phoneNumberId']);
+
+/**
+ * O corpo da rota do resumo (V158): só o que a ferramenta `resumo_do_pedido` manda — o `numero` ("" = o pedido mais recente do
+ * telefone), a `chegada` (true só pela mensagem pronta do cardápio, que o atendente trata antes da IA) e a loja (`instancia`,
+ * `phoneNumberId`). Campo a mais, tipo errado ou número comprido demais = 400 antes de ler.
+ */
+export function conferirCorpoDoResumo(dto: unknown): { numero: string; chegada: boolean } {
+  if (dto != null && (typeof dto !== 'object' || Array.isArray(dto))) throw new BadRequestException('Corpo do resumo inválido.');
+  const b: Record<string, unknown> = (dto as Record<string, unknown>) ?? {};
+  const demais = Object.keys(b).filter((k) => !CAMPOS_DO_CORPO_DO_RESUMO.has(k));
+  if (demais.length) throw new BadRequestException(`Campos que o resumo não aceita: ${demais.join(', ')}.`);
+  if (b.numero != null && typeof b.numero !== 'string' && typeof b.numero !== 'number')
+    throw new BadRequestException('numero: tem de ser o número do pedido.');
+  if (b.chegada != null && typeof b.chegada !== 'boolean') throw new BadRequestException('chegada: tem de ser sim ou não (true/false).');
+  if (b.instancia != null && typeof b.instancia !== 'string') throw new BadRequestException('instancia: tem de ser texto.');
+  if (b.phoneNumberId != null && typeof b.phoneNumberId !== 'string') throw new BadRequestException('phoneNumberId: tem de ser texto.');
+  const numero = b.numero == null ? '' : String(b.numero).trim();
+  if (numero.length > 30) throw new BadRequestException('numero: no máximo 30 letras.');
+  return { numero, chegada: b.chegada === true };
+}
+
+const ARTIGO = '(?: (?:o|um|meu|o meu))?(?: (?:novo|outro))?';
+/** O número do pedido com a marca dele: "nº 98", "nº #98", "n. 98", "no 98", "numero 0189", "#T5". */
+const NUMERO_MARCADO = '(?:(?:de )?(?:numero|num|nro|n[oº°]?)\\.? ?#?|# ?)([a-z]?\\d[a-z0-9-]{0,19})\\b';
+/** O número solto ("o pedido 98 e queria…"): só quando depois dele a frase acaba ou segue — "10 minutos atrás" e "2x bacon" não são. */
+const NUMERO_SOLTO =
+  '([a-z]?\\d{1,12})(?=$|[.,;:!?)](?!\\d)| (?:e|agora|ainda|pelo|pela|no|na|aqui|mas|que|queria|quero|gostaria|pra|para|hoje|ja|por)\\b)';
+
+/**
+ * As frases de quem ACABOU de pedir. O "agora" vem colado no pedido ("fiz o pedido 98 agora"): em "fiz um pedido e até agora não
+ * chegou", o pedido já está atrasado — é o "cadê meu pedido?". "Ainda não acabei de fazer o pedido" e "acabei de pedir para mudar"
+ * também não são a chegada.
+ */
+const FRASES_DA_CHEGADA = [
+  new RegExp(`(?<!\\bnao )\\b(?:acabei|acabo) de (?:fazer|finalizar|mandar|enviar|realizar|concluir|fechar|confirmar)${ARTIGO} pedido\\b`),
+  /(?<!\bnao )\bacabei de pedir\b(?! (?:para|pra|pro|que|ajuda|informac))/,
+  new RegExp(`(?<!\\bnao )\\bfiz agora(?: mesmo)?${ARTIGO} pedido\\b`),
+  new RegExp(`(?<!\\bnao )\\bfiz${ARTIGO} pedido\\b(?=(?: (?:${NUMERO_MARCADO}|[a-z]?\\d{1,12}))?,? agora\\b)`),
+];
+
+/**
+ * O pedido feito num aplicativo que não passa o telefone do cliente (o iFood dá o da central; a 99, um número virtual): por este
+ * telefone só se acharia OUTRO pedido dele. "no 99" fica de fora: é também "nº 99". O do Anota Aí traz o telefone.
+ */
+const PELO_APLICATIVO = /\b(?:i ?food|99 ?food|keeta|rappi|aiq ?fome|(?:pela|na|da|pelo|app|aplicativo) 99)\b/;
+
+/**
+ * A MENSAGEM PRONTA DO CARDÁPIO (o botão "Falar com a loja no WhatsApp" da confirmação — `confirmacao.tsx`): "Olá, acabei de fazer
+ * o pedido Nº 98 e queria saber sobre o pedido." — e as variações de quem escreve à mão ("acabei de fazer um pedido", "fiz o
+ * pedido 98 agora"). Devolve o número dito ("" = sem número: o mais recente do telefone) ou null quando a fala não é a chegada
+ * de quem acabou de pedir. Só a FRASE da chegada: "quero fazer um pedido" e "posso fazer o pedido?" não são.
+ */
+export function chegadaDeQuemAcabouDePedir(texto: unknown): { numero: string } | null {
+  const t = String(texto ?? '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!t || t.length > 400 || PELO_APLICATIVO.test(t)) return null;
+  const m = FRASES_DA_CHEGADA.map((f) => f.exec(t)).find(Boolean);
+  if (!m) return null;
+  const depois = t.slice(m.index + m[0].length).trimStart();
+  // O número solto só logo depois de "pedido": em "acabei de pedir 2", o 2 é a quantidade.
+  const solto = m[0].endsWith('pedido') ? new RegExp(`^${NUMERO_SOLTO}`).exec(depois) : null;
+  const n = new RegExp(`^${NUMERO_MARCADO}`).exec(depois) ?? solto;
+  return { numero: n ? n[1].toUpperCase() : '' };
 }
 
 /**

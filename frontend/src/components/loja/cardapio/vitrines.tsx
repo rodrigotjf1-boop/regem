@@ -297,23 +297,22 @@ function Banners({ c, classe, onAbrir }: { c: Cardapio; classe: string; onAbrir:
   );
 }
 
-/** "Peça de novo": o último pedido do cliente volta para a sacola com um toque. */
+/** "Peça de novo": o que dá para repetir do último pedido, com o preço de hoje, volta para a sacola com um toque. */
 function PecaDeNovo({ c, classe, botao }: { c: Cardapio; classe: string; botao: (total: number) => ReactNode }) {
-  const u = c.ultimoPedido;
-  if (!c.showUltimos || !u || !(u.itens ?? []).length) return null;
-  const nomes = u.itens.map((i: any) => i.nome);
+  const p = c.pecaDeNovo;
+  if (!c.showUltimos || !p) return null;
   return (
     <div className={classe}>
       <div className="a">
-        <Foto src={u.itens.find((i: any) => i.imagemRef)?.imagemRef} />
+        <Foto src={p.imagemRef} />
       </div>
       <div>
         <small>Peça de novo</small>
-        <b>{nomes[0]}</b>
-        {nomes.length > 1 && <span className="s">{nomes.slice(1).join(' · ')}</span>}
+        <b>{p.nomes[0]}</b>
+        {p.nomes.length > 1 && <span className="s">{p.nomes.slice(1).join(' · ')}</span>}
       </div>
-      <button type="button" onClick={() => void c.reordenarUltimo()}>
-        {botao(Number(u.total) || 0)}
+      <button type="button" onClick={() => void c.reordenarUltimo()} disabled={c.repetindo}>
+        {c.repetindo ? 'Adicionando…' : botao(p.total)}
       </button>
     </div>
   );

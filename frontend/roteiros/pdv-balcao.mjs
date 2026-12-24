@@ -294,6 +294,8 @@ export default async function roteiroPdvBalcao({ nav, base, ok, foto: arquivoFot
     const noPedido = await page.locator('#pedido-balcao').innerText();
     ok(/TRIO 01/.test(noPedido) && /Batata rústica/i.test(noPedido) && /Bacon/i.test(noPedido), `o combo entra no pedido com as escolhas (${umaLinha(noPedido, 120)})`);
     ok((await page.evaluate(() => document.querySelector('[data-produto="p1"] .rounded-full.bg-primary')?.textContent)) === '1', 'o cartão mostra 1 no pedido');
+    // O navegador preenchendo um campo sozinho dispara `keydown` sem dizer a tecla: os atalhos quebravam (ERR-1918).
+    await page.evaluate(() => document.querySelector('input').dispatchEvent(new Event('keydown', { bubbles: true })));
     ok(erros.length === 0, `sem erro na página (${umaLinha(erros.join(' | '))})`);
     await ctx.close();
   }

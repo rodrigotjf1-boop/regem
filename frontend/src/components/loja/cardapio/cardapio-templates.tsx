@@ -113,7 +113,7 @@ export function CardapioTemplates({
           {c.qtdItens > 0 && <Barra c={c} />}
           {camadas.map((camada, i) => {
             if (camada === 'produto')
-              return c.sel ? <ProdutoTela key={`produto-${c.sel.id}-${i}`} sel={c.sel} template={c.template} loja={c.loja} onFechar={c.voltar} onAdd={c.adicionarDoProduto} /> : null;
+              return c.sel ? <ProdutoTela key={`produto-${c.sel.id}-${c.sel.vez ?? 0}-${i}`} sel={c.sel} template={c.template} loja={c.loja} onFechar={c.voltar} onAdd={c.adicionarDoProduto} /> : null;
             if (camada === 'busca') return <Busca key="busca" c={c} />;
             if (camada === 'info') return <InfoLoja key="info" c={c} />;
             if (camada === 'conta') return <Conta key="conta" c={c} />;

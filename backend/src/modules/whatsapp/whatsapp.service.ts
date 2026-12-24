@@ -17,6 +17,7 @@ import { situacaoDoAgendadoParaOAtendente } from '../../common/pedido-agendado';
 import { acompanharPedido, basePublicaDoApp, type Acompanhar } from './acompanhar-pedido';
 import { modoEntrega } from '../entregador/modo-entrega';
 import { pedidosForaDaVez } from '../delivery/vez-do-cliente';
+import { aceitesJaAvisados } from '../delivery/pedido-envio';
 import { ehChaveDeTeste, ehChaveDoChat, ehChaveDoComentario, ehChaveDoDirect, ehChaveDoMessenger, lerConversa } from '../../common/conversa-do-robo';
 import { chaveTelefone, sqlChaveTelefone } from '../../common/telefone-chave';
 import { colunasDaTabela, numeroProcurado, procurarPeloNumero } from '../../common/pedido-pelo-numero';
@@ -1333,7 +1334,11 @@ export class WhatsappService {
   }
 
   /** Os pedidos como o atendente os lê: a situação, o acompanhar e o entregador com a permissão dele — sem o que é só da conta. */
-  private async pedidosParaOAtendente(cfg: { tenantId: string; tempoEntregaMin?: number | null; tempoRetiradaMin?: number | null }, rows: any[]) {
+  private async pedidosParaOAtendente(cfg: { tenantId: string; tempoEntregaMin?: number | null; tempoRetiradaMin?: number | null }, lidos: any[]) {
+    // ERR-1909: o "novo" que a loja já aceitou — o aviso do aceite passou por aqui, a situação só sobe no ciclo do sync. O cliente
+    // acabou de receber "pedido aceito": o "cadê meu pedido?" não responde "recebemos, ele entra em preparo já já".
+    const aceitos = await aceitesJaAvisados(this.db, cfg.tenantId, lidos.filter((r) => r.status === 'novo').map((r) => String(r.id)));
+    const rows = aceitos.size ? lidos.map((r) => (aceitos.has(String(r.id)) ? { ...r, status: 'confirmado' } : r)) : lidos;
     const acompanhar = await this.acompanharDosPedidos(cfg.tenantId, rows);
     // O nome do entregador da loja só com a permissão dele (a regra do rastreio — `common/entregador-para-o-cliente.ts`).
     const comNome = await comNomeDoEntregadorParaOCliente(this.db, cfg.tenantId, rows);

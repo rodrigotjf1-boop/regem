@@ -22,6 +22,15 @@
 > inclusive o marcado "depois do `.exe` 1.30.21" — a loja que só atualiza pelo ícone não tem nada disto. O que entrar depois do
 > #1824 vai marcado "**depois do `.exe` 1.30.22**".
 
+- **O cashback de quem digita o telefone com "+55" (24/12; sem migration) — depois do `.exe` 1.30.22; vale na nuvem com o deploy
+  do merge; no servidor da loja, com o próximo `.zip`.** O cliente que digita "+55 21 9…" no cardápio tinha o cashback gravado numa
+  conta à parte, que nem a "Sua conta" nem o atendente liam. Agora vai para a conta do cadastro dele. Na loja com servidor, quem
+  credita é o servidor, na hora do aceite: até o `.zip`, o crédito de quem digitar assim continua na conta à parte (ERR-1916). Do
+  mesmo PR, só na nuvem e sem nada a empacotar: o resumo do pedido no WhatsApp, o pedido já aceito que o atendente dizia "chegando à
+  loja", a mudança que o servidor já tinha feito, a reação do cliente, o motivo do ponto que falta e o ponto do pedido barrado por um
+  Pix que não foi pago, e o "Pedir de novo" do cardápio (ERR-1917). No mesmo `.zip` vai o atalho de teclado do balcão, que quebrava — só
+  no registro de erros, sem atrapalhar a venda — quando o navegador preenchia um campo sozinho (ERR-1918). Sem `.exe`.
+
 - **O turno de 23/12: a senha do totem com série própria, a via da retirada na entrega e o pedido achado pelo número que o
   cliente traz (24/12; sem migration) — depois do `.exe` 1.30.22; a série T vale na nuvem com o deploy do merge; o resto é
   também do servidor da loja e, na loja com servidor, só vale com o próximo `.zip`.** Pedido do dono de 24/12. (1) A venda do

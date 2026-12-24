@@ -75,7 +75,7 @@ export default async function roteiroCardapioParaVoce({ nav, base, ok, foto: arq
       consultas.push(p + u.search);
       if (p === `/publico/cardapio/${TOKEN}`) return responder(route, MENU);
       if (p === `/publico/cardapio/${TOKEN}/para-voce`) return responder(route, PARA_VOCE);
-      if (p === `/publico/cardapio/${TOKEN}/cliente`) return responder(route, { nome: 'Ana Souza', telefone: '21900000000', enderecos: [] });
+      if (p === `/publico/cardapio/${TOKEN}/cliente`) return responder(route, { cliente: { id: 'c1', nome: 'Ana Souza', telefone: '21900000000' }, enderecos: [], historico: [] });
       if (route.request().method() === 'POST') return responder(route, { ok: true });
       return responder(route, {});
     });

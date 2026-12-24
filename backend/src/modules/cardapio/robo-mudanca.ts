@@ -96,6 +96,12 @@ export type PedidoFeito = {
    */
   pixAguardando?: boolean;
   pixCancelavel?: boolean;
+  /**
+   * ERR-1909 (24/12/2026): a situação na nuvem ainda é "novo", mas o servidor da loja JÁ ACEITOU — o aviso do aceite passou pela
+   * nuvem (`aceiteJaAvisado`) e a situação, a venda e os itens sobem no ciclo do sync. Não está "chegando à loja": está entrando
+   * no sistema. A mudança espera a venda chegar (a conferência e a gravação leem os itens dela).
+   */
+  aceitoNaLoja?: boolean;
   /** Há outro pedido em andamento deste número (o pedido igual, por exemplo): qual mudar, a equipe confere com o cliente. */
   outroEmAndamento: boolean;
   /**
@@ -363,6 +369,13 @@ export function vaiPelaDevolucao(p: PedidoFeito, op: OperacaoDoRobo): boolean {
 }
 
 /**
+ * ERR-1909: o pedido que a loja JÁ ACEITOU e ainda sobe pelo sync (`aceitoNaLoja`). Nunca "está chegando à loja" (o cliente acabou de
+ * receber "pedido aceito") nem "ainda não aceita mudanças"; a mudança é por aqui, daqui a pouco — sem chamar a equipe.
+ */
+const registrando = (n: string) =>
+  `A loja já aceitou o ${n} e ele está entrando no sistema agora: em 1 ou 2 minutos dá para mudar por aqui. Peça ao cliente para mandar de novo o que quer mudar daqui a pouquinho.`;
+
+/**
  * Por que o robô NÃO muda este pedido agora (null = muda). Com a operação, também o item pronto. `quer`: a mudança de
  * itens, a de endereço ou a troca de tipo (a da operação, quando vem) — quantas vezes o cliente pedir, uma de cada vez (C15,
  * 01/12/2026); o endereço só no pedido de entrega. A troca de tipo (C9, RE-1): retirada → entrega até o cliente retirar e entrega → retirada até o
@@ -382,6 +395,7 @@ export function motivoParaNaoMudar(p: PedidoFeito, op?: OperacaoDoRobo | null, q
     return nao('dois_pedidos', 'Há mais de um pedido em andamento deste número: para não mudar o pedido errado, alguém da equipe confere com você.');
   if (!STATUS_ALTERAVEL.includes(p.status)) {
     if (p.status === 'cancelado') return nao('cancelado', `O ${n} foi cancelado.`, false);
+    if (p.status === 'novo' && p.aceitoNaLoja) return nao('registrando', registrando(n), false);
     // P1b-2: o pedido no Pix ainda não pago não está "chegando" — ele espera o pagamento para ir à loja.
     if (p.status === 'novo' && p.pixAguardando)
       return nao('pix_esperando', `O ${n} está esperando o pagamento do Pix: assim que ele cair, o pedido vai para a loja e dá para mudar por aqui.`, false);
@@ -477,6 +491,7 @@ function motivoParaNaoMudarAForma(p: PedidoFeito, n: string, nao: (motivo: strin
   if (p.lojaSemVersao || p.lojaSemVersaoDoTipo) return nao('loja_sem_versao', `A forma de pagamento do ${n} é mudada pela equipe da loja.`);
   if (!STATUS_ALTERAVEL.includes(p.status) && p.status !== 'despachado') {
     if (p.status === 'cancelado') return nao('cancelado', `O ${n} foi cancelado.`, false);
+    if (p.status === 'novo' && p.aceitoNaLoja) return nao('registrando', registrando(n), false);
     if (p.status === 'novo') return nao('chegando', `O ${n} está chegando à loja agora: em 1 minuto dá para mudar por aqui.`, false);
     if (p.status === 'concluido' || p.status === 'entregue') return nao('entregue', `O ${n} já foi entregue.`);
     return nao('situacao', `O ${n} não dá para mudar por aqui agora.`);
@@ -501,6 +516,7 @@ export function motivoDoPixAgora(p: PedidoFeito): MotivoParaNaoMudar | null {
   const n = noPedido(p.numero);
   if (p.status === 'despachado')
     return { motivo: 'pix_na_rua', mensagem: `O ${n} já saiu para a entrega: o pagamento fica na entrega (dinheiro ou cartão).`, chamaEquipe: false };
+  if (p.status === 'novo' && p.aceitoNaLoja) return { motivo: 'registrando', mensagem: registrando(n), chamaEquipe: false };
   if (!STATUS_ALTERAVEL.includes(p.status)) return { motivo: 'situacao', mensagem: `O ${n} não dá para mudar por aqui agora.`, chamaEquipe: true };
   if (!p.cobraNoPix) return { motivo: 'pix_agora', mensagem: `O Pix agora do ${n} é com a equipe da loja.`, chamaEquipe: true };
   if (p.pixDoAdicionalAberto)

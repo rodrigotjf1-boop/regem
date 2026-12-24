@@ -120,6 +120,18 @@ export class RoboPedidoController {
   }
 
   /**
+   * O RESUMO DO PEDIDO JÁ FEITO (pedido do dono de 24/12/2026): o Regem manda ao cliente o resumo do pedido DESTE telefone — os
+   * itens, o total, a entrega e o pagamento gravados (`resumoDoPedidoFeito`). Corpo: `numero` ("" = o mais recente). Na conversa
+   * de teste, no chat do iFood e da 99 e nos comentários, a recusa de sempre.
+   */
+  @Post('pedido/resumo')
+  @HttpCode(200)
+  @Throttle(LIMITE)
+  async resumo(@Body() b: any, @Query() q: any, @Headers(CABECALHO_SEGREDO_ROBO) segredo?: string, @Headers(CABECALHO_CONVERSA) ficha?: string) {
+    return (await this.recusaNoTeste(segredo, q, b)) ?? this.service.resumoDoPedidoFeito(await this.contexto(segredo, ficha, q, b), b ?? {});
+  }
+
+  /**
    * O recado do cliente à entrega (F2a/F2b da Q9 — `ponte-chat/recado-da-entrega.ts`): SÓ no chat do iFood e da 99 (chave
    * `chat:` na instância); a conversa, a loja e o pedido saem da chave. Corpo: `recado`, `querFalar` e `pedido` (o número
    * que o cliente disse, só com dois pedidos dele). Não passa pela `recusaNoTeste`: no chat ele É o caminho.

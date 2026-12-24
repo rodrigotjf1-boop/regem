@@ -5,6 +5,7 @@ import { sql } from 'drizzle-orm';
 import { DRIZZLE, DrizzleDB } from '../../db/drizzle.module';
 import { DeliveryService } from '../delivery/delivery.service';
 import { VALIDADE_DA_PEDIDA_MIN } from '../pedido-alterado/pedido-alterado';
+import { ESPERA_DA_DECISAO_EXECUTADA_MIN, sqlServidorExecutouAPedida } from '../pedido-alterado/servidor-executou';
 import { WhatsappService } from '../whatsapp/whatsapp.service';
 import { WhatsappCloudService } from '../whatsapp/whatsapp-cloud.service';
 import { CardapioService } from './cardapio.service';
@@ -221,7 +222,8 @@ export class AdicionalPixService {
     }
     for (const row of linhasDe(
       await this.db.execute(sql`
-        select a.*, pa.situacao as decisao, pa.depois, pa.created_at as pedida_em
+        select a.*, pa.situacao as decisao, pa.depois, pa.created_at as pedida_em,
+               ${sqlServidorExecutouAPedida(sql`a.tenant_id`, sql`a.id`)} as executada_no_servidor
           from pedido_adicional_pix a
           left join pedido_alteracao pa on pa.id = a.id and pa.tenant_id = a.tenant_id
          where a.situacao = 'pedido_a_loja'
@@ -398,7 +400,9 @@ export class AdicionalPixService {
       await this.enviar(ok, textoDaLojaConfirmou(this.numero(ok), ok.descricao, total));
       return;
     }
-    const prazo = (VALIDADE_DA_PEDIDA_MIN + MARGEM_DA_DECISAO_MIN) * 60_000;
+    // O servidor da loja já executou a pedida: a decisão está subindo pelo sincronismo — devolver o Pix agora seria devolver a
+    // mudança que ele pode ter APLICADO (a noite de 23/12: o sincronismo passou dos 8 minutos no pico). Espera por ela.
+    const prazo = (row.executada_no_servidor === true ? ESPERA_DA_DECISAO_EXECUTADA_MIN : VALIDADE_DA_PEDIDA_MIN + MARGEM_DA_DECISAO_MIN) * 60_000;
     const venceu = !row.pedida_em || new Date(row.pedida_em).getTime() < Date.now() - prazo;
     if (row.decisao === 'recusada' || venceu)
       await this.paraDevolver(row, row.decisao === 'recusada' ? 'o servidor da loja recusou a mudança' : 'o servidor da loja não respondeu à mudança', 'pedido_a_loja');

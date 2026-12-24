@@ -1,12 +1,14 @@
 import { BadRequestException, Inject, Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { Cron } from '@nestjs/schedule';
-import { and, desc, eq, gte, inArray, sql, type SQL } from 'drizzle-orm';
+import { and, desc, eq, inArray, sql, type SQL } from 'drizzle-orm';
 import { DRIZZLE, DrizzleDB } from '../../db/drizzle.module';
 import { ehServidorLocal } from '../../common/modo';
 import { uuidDeChave } from '../../common/id-deterministico';
 import { noFuso, noPeriodoAte } from '../../common/fuso-sql';
 import { periodoDaTela } from '../../common/periodo';
+import { chaveTelefone, formasDaChaveTelefone, telefoneCadastro } from '../../common/telefone-chave';
 import { paraCentavos, paraReais, percentualCentavos } from '../../util/dinheiro';
+import { sqlEsperaOPagamentoOnline } from '../delivery/deve-materializar';
 import {
   categoriaProduto,
   fidelidadeAjuste,
@@ -16,9 +18,18 @@ import {
   fidelidadeResgate,
   produto,
 } from '../../db/schema';
+import {
+  CANAL_QUE_PONTUA,
+  alvosDoPlano,
+  contaNoPlano,
+  contasDeFora,
+  motivoDeFora,
+  produtosDosItens,
+  regraDoPonto,
+  type ProdutosDoPedido,
+} from './quem-conta-ponto';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
-const soDigitos = (s?: string) => (s ?? '').replace(/\D/g, '');
 const RECOMPENSAS = ['percentual_proximo', 'percentual_produtos', 'valor_fixo'];
 const QUALIFICADORES = ['qualquer', 'categoria', 'produto'];
 
@@ -43,6 +54,7 @@ export function planoValendo(p: { ativo?: boolean | null; status?: string | null
 export class FidelidadeService {
   private readonly logger = new Logger(FidelidadeService.name);
   private zerando = false;
+  private refazendo = false;
 
   constructor(@Inject(DRIZZLE) private readonly db: DrizzleDB) {}
 
@@ -229,7 +241,7 @@ export class FidelidadeService {
 
   // Participantes de um plano (saldo por telefone), com busca opcional.
   async participantes(tenantId: string, planoId: string, telefone?: string) {
-    const tel = soDigitos(telefone);
+    const tel = telefoneCadastro(telefone);
     const cond = [eq(fidelidadeCliente.tenantId, tenantId), eq(fidelidadeCliente.planoId, planoId)];
     if (tel) cond.push(sql`${fidelidadeCliente.telefone} like ${'%' + tel + '%'}`);
     return this.db
@@ -247,7 +259,7 @@ export class FidelidadeService {
   // segurava o saldo em zero e a resposta fazia a conta à parte: o acréscimo seguinte "informava" 1 e o banco tinha 0 (os −3
   // ainda pesavam no extrato). Um ajuste por vez no saldo deste telefone neste plano (a trava da transação).
   async ajustarPontos(tenantId: string, planoId: string, dto: any) {
-    const tel = soDigitos(dto?.telefone);
+    const tel = telefoneCadastro(dto?.telefone);
     if (!tel) throw new BadRequestException('Informe o telefone.');
     const delta = Math.trunc(Number(dto?.delta) || 0);
     if (!delta) throw new BadRequestException('Informe quantos pontos adicionar ou retirar.');
@@ -309,7 +321,7 @@ export class FidelidadeService {
 
   // Relatório detalhado de resgates por período (data início/fim) + cliente.
   async relatorioPeriodo(tenantId: string, inicio?: string, fim?: string, telefone?: string) {
-    const tel = soDigitos(telefone);
+    const tel = telefoneCadastro(telefone);
     // A irmã do PROMO-R1-12 (a mesma aba de Relatórios): o período no fuso da operação, fim exclusivo (V46). Com a faixa de
     // horário da tela, as pontas levam a hora como nas outras abas (D2 da auditoria de Relatórios, REL-R1-06): a data pura vai
     // até a meia-noite do dia seguinte; a hora final entra inteira (o fim é o início do minuto seguinte).
@@ -344,73 +356,57 @@ export class FidelidadeService {
   }
 
   // ===== Motor de pontos (chamado no checkout) =====
+  /** O ponto do pedido no fechamento do cardápio: um por plano que ele atende, respeitando o intervalo da loja (padrão 3 h). */
   async pontuarPedido(
     tenantId: string,
     dados: { telefone?: string; clienteId?: string; nome?: string; pedidoId: string; produtoIds: string[] },
     intervaloHoras = 3,
   ) {
-    const tel = soDigitos(dados.telefone);
-    if (!tel) return { pontosGanhos: 0, premios: [] as any[], aguardeIntervalo: false };
-    const planos = await this.planosQueValem(tenantId);
-    if (!planos.length) return { pontosGanhos: 0, premios: [] as any[], aguardeIntervalo: false };
+    return this.pontuar(tenantId, dados, intervaloHoras, null);
+  }
+
+  /**
+   * O ponto de um pedido — o MESMO caminho no fechamento e na rotina do barrado (V74). `feitoEm`: a hora do pedido, quando o ponto é
+   * dado depois dele (a rotina); `null` = agora (o fechamento).
+   */
+  private async pontuar(
+    tenantId: string,
+    dados: { telefone?: string; clienteId?: string; nome?: string; pedidoId: string; produtoIds: string[] },
+    intervaloHoras: number,
+    feitoEm: Date | null,
+  ) {
+    const nenhum = { pontosGanhos: 0, premios: [] as any[], aguardeIntervalo: false };
+    // O telefone como o CADASTRO guarda (sem o 55), como em todo este serviço: o cliente que digitava "+55 21 9…" no cardápio ganhava
+    // o ponto noutra conta, que nem o atendente nem o "Minha conta" leem (ERR-1916).
+    const tel = telefoneCadastro(dados.telefone);
+    if (!tel) return nenhum;
+    const planos = (await this.planosQueValem(tenantId)).filter((p) => !feitoEm || p.criadoEm.getTime() <= feitoEm.getTime());
+    if (!planos.length) return nenhum;
 
     // Anti-abuso: exige um intervalo mínimo entre pedidos que pontuam (o lojista
     // configura; padrão 3h). Sem isso, o cliente fatia pedidos p/ acumular rápido.
     const horas = Math.max(0, Number(intervaloHoras) || 0);
-    let aguardeIntervalo = false;
-    if (horas > 0) {
-      const desde = new Date(Date.now() - horas * 3600000);
-      const [recente] = await this.db
-        .select({ id: fidelidadePonto.id })
-        .from(fidelidadePonto)
-        .where(
-          and(
-            eq(fidelidadePonto.tenantId, tenantId),
-            eq(fidelidadePonto.telefone, tel),
-            eq(fidelidadePonto.estornado, false),
-            gte(fidelidadePonto.criadoEm, desde),
-            sql`${fidelidadePonto.pedidoId} <> ${dados.pedidoId}`,
-          ),
-        )
-        .limit(1);
-      if (recente) {
-        // Pontuou há menos que o intervalo → não credita agora (informa o cliente).
-        return { pontosGanhos: 0, premios: [] as any[], aguardeIntervalo: true, intervaloHoras: horas };
-      }
-    }
+    const barrado = { pontosGanhos: 0, premios: [] as any[], aguardeIntervalo: true, intervaloHoras: horas };
+    // Pontuou há menos que o intervalo → não credita agora (informa o cliente).
+    if (horas > 0 && (await this.pontuouPerto(this.db, tenantId, tel, dados.pedidoId, horas, feitoEm))) return barrado;
 
-    // Categorias dos produtos do pedido (para qualificador 'categoria').
-    const ids = [...new Set(dados.produtoIds)].filter(Boolean);
-    const prods = ids.length
-      ? await this.db
-          .select({ id: produto.id, categoriaId: produto.categoriaId })
-          .from(produto)
-          .where(and(eq(produto.tenantId, tenantId), inArray(produto.id, ids)))
-      : [];
-    const prodSet = new Set(prods.map((p) => p.id));
-    const catSet = new Set(prods.map((p) => p.categoriaId).filter(Boolean) as string[]);
-
+    const doPedido = await this.produtosDoPedido(tenantId, dados.produtoIds);
     let pontosGanhos = 0;
     const premios: any[] = [];
     for (const plano of planos) {
-      // Alvos: multi-categoria/produto (qualificadorIds), com fallback ao legado.
-      const alvos: string[] =
-        Array.isArray(plano.qualificadorIds) && plano.qualificadorIds.length
-          ? (plano.qualificadorIds as string[])
-          : plano.qualificadorId
-            ? [plano.qualificadorId]
-            : [];
-      const qualifica =
-        plano.qualificadorTipo === 'qualquer'
-          ? true
-          : plano.qualificadorTipo === 'categoria'
-            ? alvos.some((id) => catSet.has(id))
-            : alvos.some((id) => prodSet.has(id));
-      if (!qualifica) continue;
+      if (!contaNoPlano(plano, doPedido)) continue;
       // O ponto, a leitura do saldo e o prêmio numa transação, sob a trava do saldo deste telefone neste plano (a mesma do ajuste
       // manual e do estorno). Antes eram gravações soltas: dois pedidos do mesmo telefone juntos liam o mesmo saldo na meta e os
       // DOIS geravam o prêmio — a conta ficava negativa e a dívida escondida comia os próximos pontos (ERR-1546).
-      const premio = await this.db.transaction(async (tx: any) => {
+      const r = await this.db.transaction(async (tx: any) => {
+        // O intervalo conferido DE NOVO, um pedido deste telefone por vez (V98): dois pedidos juntos — ou a rotina do barrado e um
+        // pedido novo — liam "nenhum ponto perto" ao mesmo tempo e os dois pontuavam.
+        if (horas > 0) {
+          await this.travarIntervalo(tx, tenantId, tel);
+          if (await this.pontuouPerto(tx, tenantId, tel, dados.pedidoId, horas, feitoEm)) return 'perto' as const;
+        }
+        // O ponto dado depois do pedido: só se o pedido segue de pé agora (o cancelado no meio não pontua).
+        if (feitoEm && !(await this.pedidoDePe(tx, tenantId, dados.pedidoId))) return null;
         await this.travarSaldo(tx, tenantId, plano.id, tel);
         // Dedupe: 1 ponto por pedido por plano (índice único pedido+plano).
         const ins = await tx
@@ -421,6 +417,8 @@ export class FidelidadeService {
             telefone: tel,
             clienteId: dados.clienteId,
             pedidoId: dados.pedidoId,
+            // A hora do PEDIDO, também no ponto dado depois: é por ela que o intervalo do próximo pedido se conta.
+            ...(feitoEm ? { criadoEm: feitoEm } : {}),
           })
           .onConflictDoNothing()
           .returning({ id: fidelidadePonto.id });
@@ -432,11 +430,217 @@ export class FidelidadeService {
         await this.marcarCliente(tenantId, plano.id, tel, dados.nome, dados.clienteId, tx);
         return { resg };
       });
-      if (!premio) continue;
+      if (r === 'perto') {
+        if (!pontosGanhos) return barrado;
+        break;
+      }
+      if (!r) continue;
       pontosGanhos++;
-      if (premio.resg) premios.push({ plano: plano.nome, recompensa: descreverRecompensa(plano), resgateId: premio.resg.id });
+      if (r.resg) premios.push({ plano: plano.nome, recompensa: descreverRecompensa(plano), resgateId: r.resg.id });
     }
     return { pontosGanhos, premios, aguardeIntervalo: false };
+  }
+
+  /** Os produtos do pedido e as categorias deles (para o plano por categoria), só os da empresa. */
+  private async produtosDoPedido(tenantId: string, produtoIds: string[]): Promise<ProdutosDoPedido> {
+    const ids = [...new Set(produtoIds)].filter(Boolean);
+    const lidos = ids.length
+      ? await this.db
+          .select({ id: produto.id, categoriaId: produto.categoriaId })
+          .from(produto)
+          .where(and(eq(produto.tenantId, tenantId), inArray(produto.id, ids)))
+      : [];
+    return {
+      produtos: new Set(lidos.map((p) => p.id)),
+      categorias: new Set(lidos.map((p) => p.categoriaId).filter(Boolean) as string[]),
+    };
+  }
+
+  /** Um pedido por vez deste telefone na conferência do intervalo (a trava da transação). Vem sempre ANTES da trava do saldo. */
+  private async travarIntervalo(tx: any, tenantId: string, tel: string) {
+    await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${`fidelidade-intervalo:${tenantId}`}), hashtext(${tel}))`);
+  }
+
+  /**
+   * Há ponto de pé de OUTRO pedido deste telefone, em qualquer plano da empresa, a menos de `horas` do pedido? Dos dois lados: o
+   * ponto dado depois (a rotina do barrado) também não pode ficar colado no pedido seguinte. A hora de agora é a do banco (V144). A
+   * busca parte dos planos da empresa, para usar o índice do saldo (empresa, plano, telefone).
+   */
+  private async pontuouPerto(q: any, tenantId: string, tel: string, pedidoId: string, horas: number, feitoEm: Date | null): Promise<boolean> {
+    const quando = sql`coalesce(${feitoEm}::timestamptz, now())`;
+    const r: any = await q.execute(sql`
+      select 1
+        from fidelidade_plano pl
+        join fidelidade_ponto pt on pt.tenant_id = pl.tenant_id and pt.plano_id = pl.id and pt.telefone = ${tel} and pt.estornado = false
+       where pl.tenant_id = ${tenantId}::uuid
+         and pt.pedido_id <> ${pedidoId}::uuid
+         and pt.criado_em > ${quando} - ${horas}::float8 * interval '1 hour'
+         and pt.criado_em < ${quando} + ${horas}::float8 * interval '1 hour'
+       limit 1`);
+    return (r.rows ?? r).length > 0;
+  }
+
+  /**
+   * O pedido segue de pé? Com a linha presa até o fim da transação: o cancelamento que chega agora espera, e o estorno dele (que
+   * roda depois) acha o ponto que esta transação gravou.
+   */
+  private async pedidoDePe(tx: any, tenantId: string, pedidoId: string): Promise<boolean> {
+    const r: any = await tx.execute(sql`
+      select 1 from pedido_externo
+       where id = ${pedidoId}::uuid and tenant_id = ${tenantId}::uuid and status <> 'cancelado' and deleted_at is null
+         for share`);
+    return (r.rows ?? r).length > 0;
+  }
+
+  // ===== O ponto do pedido barrado por um pedido que caiu (24/12/2026, ERR-1915) =====
+  //
+  // O ponto sai na gravação do pedido, mesmo com o Pix ainda por pagar, e o intervalo da loja barra o ponto do pedido seguinte. Na
+  // noite de 23/12/2026 um cliente fez o pedido no Pix, não pagou, refez 4 minutos depois e pagou: o segundo não pontuou ("aguarde
+  // 3 h"), o primeiro venceu e o ponto dele foi estornado — o cliente pagou e ficou sem ponto nenhum. O intervalo só vale contra
+  // pedido que FICOU de pé: quando o que barrou cai, o ponto do barrado é dado depois, com a hora do pedido.
+
+  /**
+   * A cada 10 minutos (no relógio, V104): o ponto do pedido que o intervalo barrou por causa de um pedido cancelado depois.
+   * ONDE RODA: só na nuvem — o ponto desce à loja pelo sincronismo (dois lados dando o mesmo ponto brigariam no índice único).
+   */
+  @Cron('0 */10 * * * *')
+  async rotinaDosBarrados(): Promise<void> {
+    if (ehServidorLocal() || this.refazendo) return;
+    this.refazendo = true;
+    try {
+      const n = await this.pontuarBarrados();
+      if (n) this.logger.log(`fidelidade: ${n} pedido(s) barrado(s) por um pedido cancelado ganharam o ponto`);
+    } catch (e: any) {
+      this.logger.warn(`fidelidade: a rotina dos pedidos barrados não rodou agora: ${e?.message ?? e}`);
+    } finally {
+      this.refazendo = false;
+    }
+  }
+
+  /**
+   * A rotina acima, uma volta. Parte dos pontos estornados nos últimos 3 dias nas empresas com plano valendo (pelo índice (empresa,
+   * atualizado_em)) e acha, no mesmo cadastro, os pedidos do cardápio feitos DEPOIS deles dentro do intervalo da loja, de pé, já na
+   * loja (o que espera o Pix não conta) e sem ponto. Cada um passa pelo mesmo motor do fechamento, na ordem em que foi feito: a régua
+   * do plano e o intervalo — contra os pedidos que ficaram de pé, antes e depois — decidem. O que não ganha é conferido de novo na
+   * volta seguinte (o conjunto é pequeno e some em 3 dias). Um pedido que falha não para os outros. Devolve quantos ganharam.
+   * `tenantId`: só para os testes (V32).
+   */
+  async pontuarBarrados(tenantId?: string): Promise<number> {
+    if (ehServidorLocal()) return 0;
+    const r: any = await this.db.execute(sql`
+      select distinct on (p.criado_em, p.id)
+             p.id, p.tenant_id, p.cliente_telefone, p.cliente_id, p.cliente_nome, p.criado_em, p.itens, g.horas
+        from (select distinct tenant_id from fidelidade_plano
+               where ativo and status = 'ativo' ${tenantId ? sql`and tenant_id = ${tenantId}::uuid` : sql``}) e
+        join fidelidade_ponto pt on pt.tenant_id = e.tenant_id and pt.atualizado_em > now() - interval '3 days' and pt.estornado
+        join pedido_externo p on p.cliente_id = pt.cliente_id and p.tenant_id = pt.tenant_id and p.id <> pt.pedido_id
+        -- O ajuste da loja do pedido; sem linha dela, o da empresa (V59).
+        cross join lateral (
+          select c.fidelidade_ativa, c.fidelidade_intervalo_horas as horas
+            from cardapio_config c
+           where c.tenant_id = p.tenant_id and (c.unidade_id = p.unidade_id or c.unidade_id is null)
+           order by (c.unidade_id is null)
+           limit 1) g
+       where p.canal = ${CANAL_QUE_PONTUA} and p.status <> 'cancelado' and p.deleted_at is null
+         and not ${sqlEsperaOPagamentoOnline('p')}
+         and g.fidelidade_ativa
+         and p.criado_em > pt.criado_em and p.criado_em < pt.criado_em + g.horas * interval '1 hour'
+         and not exists (select 1 from fidelidade_ponto x where x.pedido_id = p.id and x.tenant_id = p.tenant_id)
+       order by p.criado_em, p.id`);
+    let ganharam = 0;
+    for (const p of (r.rows ?? r) as any[]) {
+      try {
+        const feito = await this.pontuar(
+          String(p.tenant_id),
+          {
+            telefone: p.cliente_telefone,
+            clienteId: p.cliente_id ?? undefined,
+            nome: p.cliente_nome ?? undefined,
+            pedidoId: String(p.id),
+            produtoIds: produtosDosItens(p.itens),
+          },
+          Number(p.horas) || 0,
+          new Date(p.criado_em),
+        );
+        if (feito.pontosGanhos) ganharam++;
+      } catch (e: any) {
+        this.logger.warn(`fidelidade: o pedido barrado ${p.id} não ganhou o ponto agora: ${e?.message ?? e}`);
+      }
+    }
+    return ganharam;
+  }
+
+  /**
+   * "CADÊ OS MEUS PONTOS?" (24/12/2026, ERR-1914): os pedidos deste cliente que não estão na conta, contados pelo motivo, e a regra em uma
+   * frase — para o atendente explicar pelo que é, nunca por palpite. Pelo cadastro e pelo telefone (até 500: o telefone genérico
+   * do balcão não traz a loja inteira); o Pix que venceu sem pagar nunca chegou à loja e não entra; dos outros canais, só os que
+   * ficaram de pé. `null` = nada de fora (ou sem plano).
+   */
+  async pedidosForaDaConta(
+    tenantId: string,
+    quem: { telefone: string; clienteId?: string | null },
+    intervaloHoras = 3,
+  ): Promise<{ pedidos: Record<string, number>; regra: string } | null> {
+    const tel = telefoneCadastro(quem.telefone);
+    if (!tel) return null;
+    const planos = await this.planosQueValem(tenantId);
+    if (!planos.length) return null;
+    const horas = Math.max(0, Number(intervaloHoras) || 0);
+    const formas = formasDaChaveTelefone(chaveTelefone(tel));
+    if (!formas.length) return null;
+    const doTelefone = sql`(p.cliente_telefone in (${sql.join(formas.map((f) => sql`${f}`), sql`, `)})
+                             and p.cliente_telefone is not null and p.cliente_telefone <> '')`;
+    const r: any = await this.db.execute(sql`
+      select p.id, p.canal, p.status, p.criado_em, case when p.canal = ${CANAL_QUE_PONTUA} then p.itens end as itens
+        from pedido_externo p
+       where p.tenant_id = ${tenantId}::uuid and p.deleted_at is null
+         and ${quem.clienteId ? sql`(p.cliente_id = ${quem.clienteId}::uuid or ${doTelefone})` : doTelefone}
+         and (p.canal = ${CANAL_QUE_PONTUA} or p.status <> 'cancelado')
+         and not ${sqlEsperaOPagamentoOnline('p')}
+         and not exists (select 1 from fidelidade_ponto x
+                          where x.pedido_id = p.id and x.tenant_id = p.tenant_id and x.telefone = ${tel} and x.estornado = false)
+       order by p.criado_em desc
+       limit 500`);
+    const lidos = (r.rows ?? r) as any[];
+    if (!lidos.length) return null;
+    const categoriaDe = new Map<string, string | null>();
+    const ids = [...new Set(lidos.flatMap((p) => produtosDosItens(p.itens)))];
+    if (ids.length)
+      for (const p of await this.db
+        .select({ id: produto.id, categoriaId: produto.categoriaId })
+        .from(produto)
+        .where(and(eq(produto.tenantId, tenantId), inArray(produto.id, ids))))
+        categoriaDe.set(p.id, p.categoriaId);
+    const lista: Parameters<typeof contasDeFora>[0] = [];
+    for (const p of lidos) {
+      const criadoEm = new Date(p.criado_em);
+      const produtos = produtosDosItens(p.itens).filter((id) => categoriaDe.has(id));
+      const doPedido = { produtos: new Set(produtos), categorias: new Set(produtos.map((id) => categoriaDe.get(id)).filter(Boolean) as string[]) };
+      const motivo = motivoDeFora({ canal: p.canal, status: p.status, criadoEm, pontoPerto: true }, planos, doPedido);
+      // Só o que a régua deixaria contar pergunta ao extrato se havia outro ponto perto (são poucos).
+      const perto = motivo !== 'intervalo' || (horas > 0 && (await this.pontuouPerto(this.db, tenantId, tel, String(p.id), horas, criadoEm)));
+      lista.push({ motivo: perto ? motivo : 'sem_motivo', canal: p.canal });
+    }
+    return { pedidos: contasDeFora(lista, horas), regra: regraDoPonto(await this.nomesDosAlvos(tenantId, planos), horas) };
+  }
+
+  /** Os nomes do que os planos pedem (categorias ou produtos, até 8); `null` = algum plano conta qualquer pedido. */
+  private async nomesDosAlvos(tenantId: string, planos: (typeof fidelidadePlano.$inferSelect)[]): Promise<string[] | null> {
+    if (planos.some((p) => p.qualificadorTipo === 'qualquer')) return null;
+    const alvos = (tipo: string) => [...new Set(planos.filter((p) => p.qualificadorTipo === tipo).flatMap(alvosDoPlano))];
+    const [cats, prods] = [alvos('categoria'), alvos('produto')];
+    const [c, p] = await Promise.all([
+      cats.length
+        ? this.db
+            .select({ nome: categoriaProduto.nome })
+            .from(categoriaProduto)
+            .where(and(eq(categoriaProduto.tenantId, tenantId), inArray(categoriaProduto.id, cats)))
+        : [],
+      prods.length
+        ? this.db.select({ nome: produto.nome }).from(produto).where(and(eq(produto.tenantId, tenantId), inArray(produto.id, prods)))
+        : [],
+    ]);
+    return [...c, ...p].map((x) => String(x.nome).trim()).slice(0, 8);
   }
 
   // Estorno da fidelidade num pedido cancelado (perda FIXA — a loja não configura):
@@ -539,7 +743,7 @@ export class FidelidadeService {
   }
 
   async statusCliente(tenantId: string, telefone: string) {
-    const tel = soDigitos(telefone);
+    const tel = telefoneCadastro(telefone);
     if (!tel) return { planos: [], resgates: [] };
     await this.expirarVencidos(tenantId, tel);
     const planos = await this.db
@@ -588,7 +792,7 @@ export class FidelidadeService {
 
   // Prêmios já resgatados (status 'resgatado') prontos para abater no pedido.
   async premiosParaUsar(tenantId: string, telefone: string) {
-    const tel = soDigitos(telefone);
+    const tel = telefoneCadastro(telefone);
     if (!tel) return [];
     const agora = new Date();
     await this.expirarVencidos(tenantId, tel, agora);
@@ -659,12 +863,12 @@ export class FidelidadeService {
     subtotal: number,
   ): Promise<{ desconto: number; resgateId?: string; plano?: string }> {
     if (!resgateId) return { desconto: 0 };
-    const tel = soDigitos(telefone);
+    const tel = telefoneCadastro(telefone);
     const [r] = await this.db
       .select()
       .from(fidelidadeResgate)
       .where(and(eq(fidelidadeResgate.id, resgateId), eq(fidelidadeResgate.tenantId, tenantId)));
-    if (!r || r.telefone !== tel || r.status !== 'resgatado') return { desconto: 0 };
+    if (!r || telefoneCadastro(r.telefone) !== tel || r.status !== 'resgatado') return { desconto: 0 };
     if (FidelidadeService.premioVencido(r.prazoEm)) return { desconto: 0 };
     const [plano] = await this.db
       .select()
@@ -698,12 +902,12 @@ export class FidelidadeService {
   }
 
   async resgatar(tenantId: string, resgateId: string, telefone: string) {
-    const tel = soDigitos(telefone);
+    const tel = telefoneCadastro(telefone);
     const [r] = await this.db
       .select()
       .from(fidelidadeResgate)
       .where(and(eq(fidelidadeResgate.id, resgateId), eq(fidelidadeResgate.tenantId, tenantId)));
-    if (!r || r.telefone !== tel) throw new NotFoundException('Prêmio não encontrado.');
+    if (!r || telefoneCadastro(r.telefone) !== tel) throw new NotFoundException('Prêmio não encontrado.');
     if (r.status !== 'disponivel')
       throw new BadRequestException(r.status === 'expirado' ? 'Prêmio expirado.' : 'Prêmio já resgatado.');
     if (FidelidadeService.premioVencido(r.prazoEm)) {

@@ -70,6 +70,7 @@ import { documentoUtilizavel } from '../fiscal/destinatario';
 import { cnpjComLetras } from '../../common/cnpj';
 import { verificarCliente, assinarCliente } from '../cliente/cliente-token';
 import { RECUSA_DA_QUANTIDADE, quantidadeDoCardapio } from './quantidade-do-cardapio';
+import { RECUSA_DO_ITEM_SEM_PRODUTO, ehUuid, itensParaPedirDeNovo } from './pedir-de-novo';
 import { paraCentavos, paraReais, somarCentavos } from '../../util/dinheiro';
 import {
   canalDoCardapio,
@@ -3569,26 +3570,13 @@ export class CardapioService {
       .orderBy(desc(pedidoExterno.criadoEm))
       .limit(1);
     if (!ped) return null;
-    const itens = Array.isArray(ped.itens) ? (ped.itens as any[]) : [];
-    const ids = [...new Set(itens.map((i) => i.produtoId).filter(Boolean))];
-    const imgs = ids.length
-      ? await this.db
-          .select({ id: produto.id, imagemRef: produto.imagemRef, nome: produto.nome })
-          .from(produto)
-          .where(and(eq(produto.tenantId, cfg.tenantId), inArray(produto.id, ids)))
-      : [];
-    const byId = new Map(imgs.map((p) => [p.id, p]));
     return {
       id: ped.id,
       displayId: ped.displayId,
       total: Number(ped.total),
       criadoEm: ped.criadoEm,
-      itens: itens.map((i) => ({
-        produtoId: i.produtoId,
-        nome: i.descricao ?? byId.get(i.produtoId)?.nome ?? 'Item',
-        quantidade: Number(i.quantidade) || 1,
-        imagemRef: byId.get(i.produtoId)?.imagemRef ?? null,
-      })),
+      // Já ligados ao cardápio de hoje: o cartão só oferece o que dá para repetir (ERR-1917).
+      itens: await itensParaPedirDeNovo(this.db, cfg.tenantId, ped.itens),
     };
   }
 
@@ -5602,6 +5590,9 @@ export class CardapioService {
   }
 
   async conferirProdutosDoPedido(cfg: any, itens: { produtoId: string }[]) {
+    // O item sem produto (ERR-1917): o "Peça de novo" punha na sacola o pedido do Anota AI, que não traz `produtoId`, e a lista
+    // com `undefined` virava `in ()` — erro 500 no fechamento. A recusa vem antes de qualquer consulta.
+    if (itens.some((i) => !ehUuid(i?.produtoId))) throw new BadRequestException(RECUSA_DO_ITEM_SEM_PRODUTO);
     const ids = [...new Set(itens.map((i) => i.produtoId))];
     const prods = await this.db
       .select({
@@ -6031,9 +6022,10 @@ export class CardapioService {
    * Os benefícios do cliente para o robô (Bloco 1b): quanto de cashback (saldo + vales) dá para usar sobre `base` — o
    * que sobra do pedido depois do cupom e do prêmio, a mesma base do `descontosDoPedido` — e os prêmios da fidelidade
    * que ele pode usar (ganhos ou já resgatados, no prazo). `saldo: true` traz também o saldo inteiro (a pergunta "quanto
-   * tenho de cashback?"). Só leitura (a não ser a expiração do saldo vencido, que a consulta do cashback já faz).
+   * tenho de cashback?") e os pedidos que ficaram fora da conta dos pontos, com o motivo ("cadê os meus pontos?", ERR-1914 —
+   * `clienteId`: o cadastro da conversa, para achar também o pedido ligado a ele). Só leitura (a não ser a expiração do saldo vencido, que a consulta do cashback já faz).
    */
-  async beneficiosDoCliente(cfg: any, telefone: string, base: number, opts: { saldo?: boolean } = {}) {
+  async beneficiosDoCliente(cfg: any, telefone: string, base: number, opts: { saldo?: boolean; clienteId?: string | null } = {}) {
     const tel = String(telefone ?? '').replace(/\D/g, '');
     if (!tel)
       return {
@@ -6044,11 +6036,21 @@ export class CardapioService {
         pontosCashback: null as number | null,
         premios: [] as any[],
         fidelidade: [] as { plano: string; pontos: number; meta: number; faltam: number; recompensa: string }[],
+        fidelidadeNaoContou: null as { pedidos: Record<string, number>; regra: string } | null,
       };
-    const [usar, fid, saldo] = await Promise.all([
+    const [usar, fid, saldo, fidelidadeNaoContou] = await Promise.all([
       this.cashback.avaliarDescontos(cfg.tenantId, tel, Math.max(0, Number(base) || 0)),
       cfg.fidelidadeAtiva ? this.fidelidade.statusCliente(cfg.tenantId, tel) : Promise.resolve(null),
       opts.saldo ? this.cashback.saldoCliente(cfg.tenantId, tel) : Promise.resolve(null),
+      opts.saldo && cfg.fidelidadeAtiva
+        ? this.fidelidade
+            .pedidosForaDaConta(cfg.tenantId, { telefone: tel, clienteId: opts.clienteId }, cfg.fidelidadeIntervaloHoras ?? 3)
+            .catch((e: any) => {
+              // A explicação que não se leu não tira o saldo do cliente: o atendente só fica sem o motivo (e passa à equipe).
+              this.logger.warn(`fidelidade: os pedidos fora da conta não foram lidos: ${e?.message ?? e}`);
+              return null;
+            })
+        : Promise.resolve(null),
     ]);
     const agora = Date.now();
     const premios = ((fid as any)?.resgates ?? [])
@@ -6074,6 +6076,8 @@ export class CardapioService {
               return { plano: String(p.nome), pontos, meta, faltam: Math.max(0, meta - pontos), recompensa: String(p.recompensa ?? '') };
             })
         : [],
+      // Os pedidos dele que não estão nesses pontos, contados pelo motivo, e a regra em uma frase (`quem-conta-ponto.ts`).
+      fidelidadeNaoContou,
     };
   }
 
