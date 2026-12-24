@@ -7,7 +7,8 @@ import { FiscalController } from './fiscal.controller';
 // TAXA DE SERVIÇO NA NFC-e — cada caminho amarrado à norma (ver `taxa-servico.ts`):
 //   CLT 457 §4º/§6º — gorjeta não é receita da casa e vai "na respectiva nota de consumo";
 //   Conv. ICMS 125/11 — regime normal tira da base até 10% (SP 15%), no RJ como item CST 41;
-//   Res. CGSN 140/18, art. 2º, §4º, II — no Simples ela INTEGRA a receita bruta.
+//   Res. CGSN 140/18, art. 2º, §4º, II — no Simples ela INTEGRA a receita bruta; a partir de 01/01/2027
+//   (redação da Res. CGSN 190/26), só a que não é integralmente repassada aos trabalhadores.
 
 const itens = [
   { quantidade: 2, precoUnitario: 32.9 },
@@ -44,6 +45,12 @@ describe('linha da taxa de serviço', () => {
 
   it('Simples NÃO pode tirar a gorjeta da base — "não tributado" é recusado com o motivo', () => {
     expect(() => linhaTaxaServico({ pct: 10, itens, modo: 'item_nao_tributado', crt: 1 })).toThrow(/CGSN 140/);
+  });
+
+  it('Simples, a partir de 01/01/2027: as recusas dizem a regra nova (só a que não vai inteira à equipe)', () => {
+    const regra = /a partir de 01\/01\/2027, só a que não vai inteira à equipe/;
+    expect(() => linhaTaxaServico({ pct: 10, itens, modo: null, crt: 1 })).toThrow(regra);
+    expect(() => linhaTaxaServico({ pct: 10, itens, modo: 'item_nao_tributado', crt: 1 })).toThrow(regra);
   });
 
   it('regime normal: item NÃO tributado com CST 41, até o teto do Convênio 125/11', () => {

@@ -22,6 +22,12 @@
 > inclusive o marcado "depois do `.exe` 1.30.21" — a loja que só atualiza pelo ícone não tem nada disto. O que entrar depois do
 > #1824 vai marcado "**depois do `.exe` 1.30.22**".
 
+- **O texto da gorjeta do Simples com a regra de 2027 (23/12; sem migration) — depois do `.exe` 1.30.22; vale na nuvem com o
+  deploy do merge; no servidor da loja, com o próximo `.zip`.** A Configuração fiscal › Taxa de serviço e as duas recusas da
+  emissão diziam que, no Simples, a taxa de serviço sempre integra a receita da loja. A partir de 01/01/2027, só integra a que
+  não é repassada inteira à equipe (Resolução CGSN 190/2026). Muda só o texto: o que a loja pode escolher e a nota que sai
+  continuam iguais. Até o `.zip`, o modo local mostra o texto antigo.
+
 - **A senha de quem libera no SUPRIMENTO (e na sangria) do perfil Execução (23/12; sem migration) — depois do `.exe` 1.30.22;
   vale na nuvem com o deploy do merge; no servidor da loja (o modo local), com o próximo `.zip`.** Pedido do dono: "pedidos de
   sangria e suprimentos não tinha onde colocar a senha, feitos pelos perfis de execução". Sem o caixa livre, o suprimento de quem

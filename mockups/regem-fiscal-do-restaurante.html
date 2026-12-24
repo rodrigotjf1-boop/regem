@@ -1,0 +1,1268 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Regem — Fiscal do restaurante (protótipo)</title>
+<meta name="claude:search" content="Protótipo navegável de um sistema de gestão de restaurantes: a conferência dos códigos fiscais de todos os produtos (NCM, CFOP, CSOSN e a classificação do IBS e da CBS) antes da venda, o que falta por loja para a nota de março de 2027 com os impostos novos, a correção com PIN depois da resposta do contador, a nota de teste no ambiente da SEFAZ com a conta linha por linha, a bebida que perde o desconto do PIS e da Cofins em janeiro e a conta do IBS e da CBS por dentro ou por fora do Simples Nacional, com as conversas no WhatsApp e as decisões a aprovar.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Archivo:wght@600;700;800&family=Figtree:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;700&display=swap" rel="stylesheet">
+<style>
+/* PROTÓTIPO (23/12/2026) — FISCAL DO RESTAURANTE (`vigia-reforma`), a sexta peça da AG8 do plano dos agentes (docs/plano-agentes.md
+   do hub: a ficha do agente, o portão da AG8 — item 8: a nota com IBS e CBS passa no ambiente de teste da SEFAZ — e os anexos 06a e
+   09). Para o dono aprovar ANTES do código. Nada aqui fala com o Regem, com a SEFAZ nem com o contador; a empresa, as lojas, as
+   pessoas, os produtos e os valores são inventados, e os códigos fiscais são exemplos. A situação de cada produto é CONTA, pela mesma
+   regra da emissão (regras-uf.ts) e da sugestão da família (ibscbs-classificacao.ts), nunca escrita à mão; a alíquota, o imposto de
+   cada linha e a conta "por dentro × por fora" também. Aproveita Financeiro › Notas fiscais e a mig 601. Estilo dos irmãos
+   regem-notas-de-compra-sefaz.html, regem-contas-a-pagar.html, regem-agenda-obrigacoes.html, regem-certidoes-e-caixas.html e
+   regem-conciliacao.html; os ajustes no modelo de regem-configuracoes.html. */
+:root{
+  --bg:#F1F4F8; --card:#FFFFFF; --ink:#132536; --ink-2:#43586C; --line:#DEE5EC; --line-2:#C8D2DC;
+  --gold:#E8A845; --on-gold:#281B06; --navy:#0F2230; --ok:#0F6647; --ok-bg:#E3F4EC; --crit:#B93232; --crit-bg:#FBE9E9;
+  --warn:#9A4B1C; --warn-bg:#FCEDE4; --info:#2C6699; --info-bg:#E6F0F8; --ouro:#7A5209; --ouro-bg:#FCF1DD; --radius:12px;
+  --wa:#075E54; --wa-fundo:#ECE5DD; --wa-meu:#DCF8C6; --wa-dele:#FFFFFF;
+  --display:'Archivo',sans-serif; --body:'Figtree',sans-serif; --mono:'JetBrains Mono',monospace;
+}
+*{box-sizing:border-box}
+html,body{margin:0}
+body{font-family:var(--body);background:var(--bg);color:var(--ink);font-size:15px;line-height:1.45;overflow-wrap:break-word}
+button,input,select,textarea{font:inherit;color:inherit}
+button{cursor:pointer}
+button:disabled{cursor:not-allowed}
+:focus-visible{outline:3px solid #3A7FB8;outline-offset:2px}
+[hidden]{display:none!important}
+@media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+img,svg{max-width:100%}
+code{font-family:var(--mono);font-size:.9em;overflow-wrap:anywhere}
+
+/* ── faixa do protótipo (fora do app) e abas ── */
+.proto{background:#0B1822;color:#D5E0EA;padding:10px 16px;display:flex;flex-wrap:wrap;gap:10px 16px;align-items:center}
+.proto strong{font-family:var(--display);color:#fff;font-size:14px}
+.proto .obs{font-size:12.5px;color:#9FB2C4;min-width:0}
+.abas{display:flex;flex-wrap:wrap;gap:8px}
+.aba{display:inline-flex;align-items:center;gap:8px;min-height:38px;padding:6px 14px;border-radius:10px;border:1px solid #2E4456;background:#13283A;color:#D5E0EA;font-weight:600;font-size:14px}
+.aba[aria-pressed="true"]{background:var(--gold);border-color:var(--gold);color:var(--on-gold);font-weight:700}
+
+main{max-width:1500px;margin:0 auto;padding:16px 16px 110px}
+.vista > h1{font-family:var(--display);font-size:clamp(20px,2.4vw,26px);margin:4px 0 6px}
+.intro{color:var(--ink-2);max-width:920px;margin:0 0 14px}
+.sub-h{font-family:var(--display);font-size:17px;margin:22px 0 10px}
+.mono{font-family:var(--mono)}
+.lado-a-lado{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,340px),1fr));gap:18px;align-items:start}
+.ref{white-space:nowrap;font-family:var(--mono);font-size:11.5px;color:var(--info);font-weight:700}
+.conf{font-weight:700;color:var(--warn)}
+
+/* ── barra de estados do protótipo ── */
+.ctls{background:var(--card);border:1px solid var(--line);border-radius:var(--radius);padding:10px 12px;margin:0 0 16px;display:grid;gap:8px}
+.ctl{display:flex;flex-wrap:wrap;align-items:center;gap:6px 8px;font-size:13px}
+.ctl > span{font-weight:700;color:var(--ink-2);margin-right:2px}
+.ctl button{min-height:36px;padding:0 12px;border-radius:9px;border:1px solid var(--line-2);background:var(--card);font-weight:600;font-size:13px;max-width:100%}
+.ctl button[aria-pressed="true"]{background:var(--navy);border-color:var(--navy);color:#fff}
+
+/* ── chips, faixas e botões ── */
+.chip{display:inline-flex;align-items:center;gap:6px;border-radius:999px;padding:3px 10px;font-size:12.5px;font-weight:700;background:var(--info-bg);color:var(--info);max-width:100%}
+.chip.ok{background:var(--ok-bg);color:var(--ok)} .chip.warn{background:var(--warn-bg);color:var(--warn)} .chip.crit{background:var(--crit-bg);color:var(--crit)} .chip.neu{background:#EEF2F6;color:var(--ink-2)} .chip.ouro{background:var(--ouro-bg);color:var(--ouro)} .chip.info{background:var(--info-bg);color:var(--info)}
+.aviso-faixa{display:flex;flex-direction:column;gap:4px;border-radius:12px;padding:12px 14px;font-weight:600;margin:0 0 12px;min-width:0}
+.aviso-faixa b{font-size:15px}
+.aviso-faixa span,.aviso-faixa p{font-weight:500;margin:0}
+.aviso-faixa.ok{background:var(--ok-bg);color:var(--ok)}
+.aviso-faixa.warn{background:var(--warn-bg);color:var(--warn)}
+.aviso-faixa.crit{background:var(--crit-bg);color:var(--crit)}
+.aviso-faixa.info{background:var(--info-bg);color:var(--info)}
+.aviso-faixa.ouro{background:var(--ouro-bg);color:var(--ouro)}
+.aviso-faixa .acoes-l{margin-top:6px}
+.bt-a{min-height:40px;padding:0 14px;border-radius:10px;font-weight:700;font-size:14px;border:1.5px solid var(--line-2);background:#fff;color:var(--ink);max-width:100%}
+.bt-a.pri{background:var(--gold);border-color:var(--gold);color:var(--on-gold)}
+.bt-a.pri:disabled{background:#F1DDB8;border-color:#F1DDB8;color:#6B5A3A}
+.bt-a.crit{border-color:var(--crit);color:var(--crit)}
+.bt-a.peq{min-height:34px;font-size:13px;padding:0 10px}
+.acoes-l{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}
+
+/* ── a tela do app (recorte com o caminho do menu) ── */
+.tela{background:var(--card);border:1px solid var(--line);border-radius:14px;min-width:0;overflow:hidden;container-type:inline-size}
+.tela-topo{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:6px 12px;padding:10px 14px;background:var(--navy);color:#fff}
+.tela-topo b{font-family:var(--display);font-size:15px}
+.tela-topo small{color:#BFD0DE;font-size:12.5px}
+.tela-corpo{padding:14px;min-width:0}
+.tela-abas{display:flex;flex-wrap:wrap;gap:2px 4px;padding:6px 14px 0;border-bottom:1px solid var(--line)}
+.tela-abas button{min-height:40px;background:none;border:0;padding:6px 8px;font-weight:700;font-size:13.5px;color:var(--ink-2);border-bottom:3px solid transparent;border-radius:0;max-width:100%;text-align:left}
+.tela-abas button[aria-pressed="true"]{color:var(--ink);border-bottom-color:var(--gold)}
+.titulo-lista{font-family:var(--display);font-size:20px;margin:0 0 8px;display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 10px}
+.titulo-lista .n{font-family:var(--mono);font-size:16px;color:var(--ink-2)}
+.sits{display:flex;flex-wrap:wrap;gap:6px;margin:0 0 10px}
+.sits button{display:inline-flex;align-items:center;gap:6px;min-height:34px;padding:2px 12px;border-radius:999px;border:1.5px solid var(--line-2);background:#fff;font-weight:700;font-size:13px;max-width:100%;text-align:left}
+.sits button[aria-pressed="true"]{background:var(--navy);border-color:var(--navy);color:#fff}
+.sits .n{font-family:var(--mono)}
+.busca{display:flex;flex-wrap:wrap;gap:8px;margin:0 0 10px}
+.busca input,.busca select{min-height:40px;border:1.5px solid var(--line-2);border-radius:10px;padding:0 10px;background:#fff;font-size:14px;flex:1 1 180px;min-width:0;max-width:100%}
+.busca .fixa{display:inline-flex;align-items:center;min-height:40px;padding:0 12px;border-radius:10px;background:#EEF2F6;font-weight:700;font-size:13.5px;color:var(--ink-2)}
+.leitura{display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px;font-size:13px;color:var(--ink-2);margin:0 0 10px;font-weight:600}
+.leitura .bol{width:9px;height:9px;border-radius:50%;background:var(--ok);flex:none}
+.leitura .bol.des{background:var(--line-2)}
+.leitura span{min-width:0}
+
+/* ── linhas de lista (cartões que quebram) ── */
+.linhas{list-style:none;margin:0;padding:0;display:grid;gap:8px}
+.linha{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px 12px;align-items:start;border:1px solid var(--line);border-radius:12px;padding:10px 12px;background:#fff}
+.linha .l-corpo{min-width:0;display:grid;gap:3px}
+.linha .l-nome{font-weight:700}
+.linha .l-meta{font-size:12.5px;color:var(--ink-2)}
+.linha .l-chips{display:flex;flex-wrap:wrap;gap:4px 6px}
+.linha .l-acao{display:flex;flex-wrap:wrap;gap:6px;justify-content:flex-end;align-items:center}
+@container (max-width:520px){ .linha{grid-template-columns:minmax(0,1fr)} .linha .l-acao{justify-content:flex-start} }
+/* No largo, a lista é tabela no modelo do Estoque (mockups/regem-estoque-produtos.html); no estreito, os cartões. Decide pelo ESPAÇO
+   da tela (a .tela é o contêiner), no mesmo limite do Estoque (880 px). */
+.tab-larga{background:#fff;border:1px solid var(--line);border-radius:12px;overflow:hidden;min-width:0}
+.tab-larga table{width:100%;border-collapse:collapse;font-size:14px}
+.tab-larga th{font-size:12px;letter-spacing:.06em;text-transform:uppercase;text-align:left;color:var(--ink-2);background:#F7F9FB;padding:10px;border-bottom:1px solid var(--line);vertical-align:bottom;font-weight:800}
+.tab-larga td{padding:10px;border-bottom:1px solid var(--line);vertical-align:middle}
+.tab-larga tbody tr:last-child td{border-bottom:0}
+.tab-larga tbody tr:hover{background:#FAFBFD}
+.tab-larga .t-nome{display:block;font-weight:700}
+.tab-larga .t-sub{display:block;font-size:12.5px;color:var(--ink-2)}
+.tab-larga .t-num{font-family:var(--mono);font-size:13.5px;white-space:nowrap}
+.tab-larga .t-chips{display:flex;flex-wrap:wrap;gap:4px 6px}
+.tab-larga td.t-acao{width:1%;text-align:right;white-space:nowrap}
+.linhas.so-estreito{display:none}
+@container (max-width:880px){ .tab-larga{display:none} .linhas.so-estreito{display:grid} }
+
+/* ── os blocos acima da lista ── */
+.blocos{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,360px),1fr));gap:12px;margin:0 0 14px}
+.bloco{border:1px solid var(--line);border-radius:12px;padding:12px 14px;background:#FAFBFD;min-width:0}
+.bloco h3{font-family:var(--display);font-size:15.5px;margin:0 0 4px}
+.bloco > p{margin:0 0 8px;font-size:13.5px;color:var(--ink-2)}
+.ordem{list-style:none;margin:0;padding:0;display:grid;gap:6px;counter-reset:ordem}
+.ordem li{display:grid;grid-template-columns:26px minmax(0,1fr);gap:2px 10px;align-items:start;counter-increment:ordem;font-size:14px}
+.ordem li::before{content:counter(ordem);width:24px;height:24px;border-radius:50%;background:var(--navy);color:#fff;display:grid;place-items:center;font-family:var(--mono);font-weight:700;font-size:12px}
+.ordem li > div{min-width:0}
+.ordem small{display:block;color:var(--ink-2);font-size:12.5px}
+.ordem .chip{margin-top:3px}
+
+/* ── a gaveta e os campos ── */
+.g-sec{padding:14px 18px;border-bottom:1px solid var(--line);min-width:0}
+.g-sec h3{font-size:12px;letter-spacing:.1em;text-transform:uppercase;color:var(--ink-2);margin:0 0 10px;font-family:var(--display)}
+.g-sec p{margin:0 0 8px;font-size:14px}
+.fecha{width:36px;height:36px;border-radius:9px;border:1px solid var(--line-2);background:#fff;font-size:16px;flex:none}
+.campo{display:block;font-size:13px;font-weight:700;color:var(--ink-2);margin:10px 0 4px}
+.inp{display:block;width:100%;min-height:40px;border:1.5px solid var(--line-2);border-radius:10px;padding:0 12px;font:inherit;font-size:14.5px;background:#fff;color:var(--ink);min-width:0}
+input[type="file"].inp{padding:6px 10px}
+textarea.inp{min-height:96px;padding:8px 12px}
+.pin-inp{font-family:var(--mono);letter-spacing:.35em;-webkit-text-security:disc;max-width:240px}
+.dica{font-size:12.5px;color:var(--ink-2);margin:4px 0 0}
+.erro-pin{color:var(--crit);font-weight:700;font-size:13.5px;margin:6px 0 0}
+.frase{background:var(--ouro-bg);color:var(--ouro);border-radius:10px;padding:10px 12px;font-size:14px;margin:8px 0 0}
+.frase small{display:block;font-size:12.5px;color:#6B4A0E}
+.opcoes{border:0;margin:0 0 6px;padding:0;min-width:0}
+.opcoes legend{font-weight:700;font-size:13px;color:var(--ink-2);padding:0;margin:0 0 2px}
+.marca-caixa{display:flex;align-items:flex-start;gap:10px;font-weight:600;font-size:14px;margin:8px 0 0}
+.marca-caixa input{width:20px;height:20px;flex:none;margin:2px 0 0}
+.marca-caixa span{min-width:0}
+.trava{display:inline-flex;align-items:center;gap:6px;font-size:12.5px;font-weight:700;color:var(--ink-2)}
+
+/* ── estados comuns ── */
+.esqueleto{display:grid;gap:10px}
+.esqueleto span{display:block;height:14px;border-radius:7px;background:linear-gradient(90deg,#EEF2F6,#E2E8EE,#EEF2F6)}
+.vazio{text-align:center;padding:26px 16px;color:var(--ink-2)}
+.vazio b{display:block;font-family:var(--display);font-size:17px;color:var(--ink);margin-bottom:4px}
+.vazio .acoes-l{justify-content:center}
+.erro-bloco{display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;background:var(--crit-bg);color:var(--crit);border-radius:12px;padding:12px 14px;font-weight:600}
+.erro-bloco span{flex:1 1 220px;min-width:0}
+
+/* ── cartões, pares de chave e valor ── */
+.cartao{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:14px 16px;min-width:0;container-type:inline-size}
+.mt-cartao{margin-top:10px}
+.cartao h2,.cartao h3{font-family:var(--display);font-size:16px;margin:6px 0 8px}
+.cartao > p{margin:0 0 10px;font-size:14px}
+.kvp{display:grid;grid-template-columns:minmax(0,2fr) minmax(0,3fr);gap:6px 12px;margin:0;font-size:14px}
+.kvp dt{color:var(--ink-2);min-width:0}
+.kvp dd{margin:0;font-weight:700;min-width:0}
+.kvp dd small{display:block;font-weight:500;color:var(--ink-2);font-size:12.5px;font-family:var(--body);letter-spacing:0}
+.kvp.marcas{grid-template-columns:minmax(0,1fr) minmax(0,3fr)}
+.kvp.marcas dd{font-weight:500}
+.kvp + .dica,.kvp + .lista-pontos{margin-top:10px}
+.lista-pontos{margin:0;padding-left:20px;display:grid;gap:6px;font-size:14px}
+.lista-pontos li{min-width:0}
+.passos{list-style:none;margin:0;padding:0;display:grid;gap:10px;counter-reset:passo}
+.passos > li{display:grid;grid-template-columns:32px minmax(0,1fr);gap:4px 12px;align-items:start;counter-increment:passo;font-size:14px}
+.passos > li::before{content:counter(passo);width:30px;height:30px;border-radius:50%;background:var(--navy);color:#fff;display:grid;place-items:center;font-family:var(--mono);font-weight:700;font-size:13px}
+.passos > li > div{min-width:0}
+.passos small{display:block;color:var(--ink-2);font-size:12.5px}
+
+/* ── tabela que vira cartões no estreito ── */
+.tab-caixa{container-type:inline-size;min-width:0}
+.tab{width:100%;border-collapse:collapse;font-size:14px}
+.tab th,.tab td{text-align:left;padding:9px 10px;border-top:1px solid var(--line);vertical-align:top}
+.tab th{font-size:12px;text-transform:uppercase;letter-spacing:.04em;color:var(--ink-2);border-top:0}
+.tab td small{display:block;color:var(--ink-2);font-size:12.5px}
+@container (max-width:760px){
+  .tab thead{display:none}
+  .tab tr{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,180px),1fr));gap:2px 10px;border-top:1px solid var(--line);padding:8px 0}
+  .tab td{border-top:0;padding:3px 4px}
+  .tab td::before{content:attr(data-rotulo);display:block;font-family:var(--body);font-size:11.5px;font-weight:800;letter-spacing:.06em;text-transform:uppercase;color:var(--ink-2)}
+}
+
+/* ── a gaveta de verdade (por cima da tela) e o diálogo ── */
+.ov-fundo{position:fixed;inset:0;background:rgba(15,34,48,.45)}
+.ov-gaveta{position:fixed;top:0;right:0;bottom:0;width:min(720px,100%);background:#fff;display:flex;flex-direction:column;box-shadow:-12px 0 32px rgba(15,34,48,.18);container-type:inline-size}
+.ov-gaveta > header{display:flex;align-items:flex-start;gap:10px;padding:16px 18px;border-bottom:1px solid var(--line)}
+.ov-tit{flex:1 1 auto;min-width:0}
+.ov-tit h2{font-family:var(--display);font-size:19px;margin:0}
+.ov-tit small{display:block;color:var(--ink-2);font-size:13px}
+.ov-corpo{flex:1;overflow-y:auto;min-height:0}
+.ov-gaveta > footer{display:flex;flex-wrap:wrap;gap:8px;justify-content:flex-end;padding:12px 18px;border-top:1px solid var(--line);background:#F7F9FB}
+.ov-gaveta .g-sec:last-child{border-bottom:0}
+.ov-dialogo{position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);width:min(540px,calc(100% - 24px));max-height:calc(100% - 24px);overflow-y:auto;background:#fff;border-radius:16px;box-shadow:0 20px 50px rgba(15,34,48,.3);padding:18px 16px 16px;container-type:inline-size}
+.ov-dialogo h2{font-family:var(--display);font-size:18px;margin:0 0 8px}
+.ov-dialogo p{margin:0 0 10px;font-size:14.5px}
+.ov-dialogo .bts{display:flex;flex-wrap:wrap;gap:8px;justify-content:flex-end;margin-top:12px}
+.ov-dialogo .lista-pontos,.ov-dialogo .passos{margin:0 0 10px}
+#toast{position:fixed;left:50%;bottom:22px;transform:translateX(-50%);background:var(--navy);color:#fff;padding:11px 18px;border-radius:12px;font-weight:600;z-index:200;box-shadow:0 10px 26px rgba(0,0,0,.25);width:max-content;max-width:calc(100% - 32px)}
+
+/* ── os ajustes: grupos, linha de ajuste, chave liga/desliga e a barra de salvar (modelo de regem-configuracoes.html) ── */
+.resumo{font-size:13.5px;color:var(--ink-2);margin:0 0 8px;font-weight:600}
+.grupo{background:var(--card);border:1px solid var(--line);border-radius:var(--radius);margin:0 0 12px;min-width:0}
+.grupo > header{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:baseline;gap:4px 8px;padding:12px 16px;border-bottom:1px solid var(--line)}
+.grupo > header h3{font-family:var(--display);font-size:16px;margin:0}
+.grupo > header span{font-size:12.5px;color:var(--ink-2)}
+.aj{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,280px);gap:6px 16px;align-items:center;padding:12px 16px;border-bottom:1px solid var(--line)}
+.aj:last-child{border-bottom:0}
+.aj .rot-aj{font-weight:700;display:block;margin:0}
+.aj .ajuda{display:block;font-size:12.5px;color:var(--ink-2);margin-top:2px}
+.aj.mudou{background:#FFF9EC;box-shadow:inset 3px 0 0 var(--gold)}
+.aj .ctrl{display:flex;flex-wrap:wrap;justify-content:flex-end;align-items:center;gap:8px;min-width:0}
+.aj .ctrl .inp{flex:1 1 160px}
+.aj .ctrl .suf{font-size:13px;color:var(--ink-2)}
+.liga{position:relative;flex:none;width:52px;height:40px;border:none;background:transparent;padding:0}
+.liga::before{content:"";position:absolute;left:2px;right:2px;top:8px;bottom:8px;border-radius:999px;background:#B4C0CC}
+.liga::after{content:"";position:absolute;left:5px;top:11px;width:18px;height:18px;border-radius:50%;background:#fff;box-shadow:0 1px 3px rgba(0,0,0,.3)}
+.liga[aria-checked="true"]::before{background:var(--ok)}
+.liga[aria-checked="true"]::after{transform:translateX(24px)}
+.liga-txt{font-size:13px;font-weight:700;color:var(--ink-2)}
+@container (max-width:600px){ .aj{grid-template-columns:minmax(0,1fr)} .aj .ctrl{justify-content:flex-start} }
+.barra-salvar{position:fixed;left:0;right:0;bottom:0;z-index:30;display:flex;flex-wrap:wrap;gap:8px 12px;justify-content:space-between;align-items:center;padding:10px 16px;background:var(--navy);color:#fff;box-shadow:0 -8px 24px rgba(15,34,48,.2)}
+.barra-salvar > span{font-weight:700;min-width:0}
+.barra-salvar .acoes-l{margin:0}
+.barra-salvar .bt-a{background:transparent;border-color:rgba(255,255,255,.45);color:#fff}
+.barra-salvar .bt-a.pri{background:var(--gold);border-color:var(--gold);color:var(--on-gold)}
+
+/* ── celular e WhatsApp ── */
+.fones{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),380px));justify-content:center;gap:18px;align-items:start}
+.fone{width:100%;border-radius:28px;background:#0F2230;padding:10px;box-shadow:0 16px 40px rgba(15,34,48,.25);min-width:0}
+.fone .vidro{border-radius:20px;background:#F4F6F9;overflow:hidden;display:flex;flex-direction:column;min-width:0}
+.fone .leg{font-size:13px;color:#C9D6E2;margin:8px 4px 2px;text-align:center}
+.wa-topo{background:var(--wa);color:#fff;padding:10px 12px;display:flex;align-items:center;gap:10px;min-width:0}
+.wa-topo .av{width:32px;height:32px;border-radius:50%;background:#1F7065;display:grid;place-items:center;font-weight:800;flex:none}
+.wa-topo div{min-width:0}
+.wa-topo b{font-size:14.5px;display:block}
+.wa-topo small{font-size:12px;color:#CFE7E2;display:block}
+.bolhas{background:var(--wa-fundo);padding:12px 10px;display:grid;gap:8px;align-content:start;min-height:160px}
+.bolha{max-width:92%;padding:7px 10px;border-radius:10px;font-size:14px;line-height:1.4;box-shadow:0 1px 1px rgba(0,0,0,.12)}
+.bolha p{margin:0 0 6px}
+.bolha p:last-of-type{margin:0}
+.bolha.dele{background:var(--wa-dele);justify-self:start;border-top-left-radius:2px}
+.bolha.meu{background:var(--wa-meu);justify-self:end;border-top-right-radius:2px}
+.bolha .hora{display:block;text-align:right;font-size:11px;color:#5E6E7A;margin-top:2px}
+.bolha .foto{display:block;background:#E3E8EE;border-radius:8px;padding:18px 10px;text-align:center;font-size:12.5px;color:var(--ink-2);margin:0 0 6px}
+.bolha .obrig{display:block;color:var(--crit);font-weight:800;margin:0 0 4px}
+.botoes-wa{display:grid;gap:4px;margin-top:6px}
+.botoes-wa span{display:block;text-align:center;background:#fff;border-radius:8px;padding:7px 8px;color:#0B7A66;font-weight:700;font-size:13.5px;box-shadow:0 1px 1px rgba(0,0,0,.12)}
+.sistema{justify-self:center;background:#FFF5C4;color:#5B4A10;font-size:12px;border-radius:8px;padding:4px 10px;text-align:center;max-width:96%}
+
+/* ── fontes, notas e decisões ── */
+.fontes{list-style:none;margin:0;padding:0;display:grid;gap:8px}
+.fontes li{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:10px 12px;font-size:13.5px;min-width:0}
+.fontes a{color:var(--info);overflow-wrap:anywhere}
+.fontes .id{font-family:var(--mono);font-weight:700;margin-right:6px}
+.notas{max-width:1040px;margin:0 auto}
+.notas h2{font-family:var(--display);font-size:19px;margin:24px 0 8px}
+.notas p,.notas li{max-width:940px}
+.notas ul,.notas ol{padding-left:22px}
+.notas li{margin:0 0 6px}
+.pr{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:14px 16px;margin:0 0 10px;min-width:0}
+.pr h3{margin:0 0 6px;font-family:var(--display);font-size:16px}
+.pr ul{margin:6px 0 0}
+.mig{display:inline-block;background:var(--ok-bg);color:var(--ok);font-weight:800;font-size:12.5px;border-radius:8px;padding:3px 10px;margin:8px 0 0}
+.mig.nao{background:#EEF2F6;color:var(--ink-2)}
+.dec{background:var(--card);border:1px solid var(--line);border-left:5px solid var(--gold);border-radius:12px;padding:12px 14px;margin:0 0 10px;min-width:0}
+.dec h3{margin:0 0 6px;font-size:15.5px;font-family:var(--display)}
+.dec p{margin:4px 0 0}
+.dec .pq{color:var(--ink-2);font-size:14px}
+.rec{display:inline-block;background:var(--ok-bg);color:var(--ok);font-weight:800;font-size:12px;border-radius:999px;padding:1px 8px;margin-left:4px}
+
+/* ── no estreito: os pares chave e valor empilham, e as margens encolhem ── */
+@container (max-width:420px){
+  .kvp,.kvp.marcas{grid-template-columns:minmax(0,1fr);gap:0}
+  .kvp dd{margin-bottom:8px}
+}
+@media (max-width:480px){
+  main{padding:12px 10px 110px}
+  .tela-corpo{padding:10px}
+  .g-sec{padding:12px 14px}
+  .ctls{padding:8px 10px}
+  .aj{padding:12px}
+}
+/* ── os números em destaque ── */
+.numeros{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,140px),1fr));gap:8px;margin:0 0 10px}
+.numero{background:#fff;border:1px solid var(--line);border-radius:10px;padding:8px 10px;min-width:0}
+.numero small{display:block;font-size:12px;color:var(--ink-2);font-weight:700}
+.numero b{display:block;font-family:var(--mono);font-size:16px}
+/* ── a conta da gaveta: rótulo à esquerda, valor à direita ── */
+.conta{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:6px 12px;margin:0;font-size:14px}
+.conta dt{min-width:0}
+.conta dt small{display:block;color:var(--ink-2);font-size:12.5px}
+.conta dd{margin:0;font-family:var(--mono);font-size:13.5px;text-align:right;white-space:nowrap}
+.conta .tot{font-weight:800;border-top:1px solid var(--line-2);padding-top:6px}
+/* ── o topo da conferência: três blocos; em duas colunas, o terceiro na largura toda ── */
+.blocos.tres{grid-template-columns:minmax(0,1fr)}
+.pilha{display:grid;gap:12px;grid-template-rows:auto 1fr;min-width:0}
+@container (min-width:760px){ .blocos.tres{grid-template-columns:repeat(2,minmax(0,1fr))} .blocos.tres > .larga{grid-column:1/-1} }
+@container (min-width:1130px){ .blocos.tres{grid-template-columns:repeat(3,minmax(0,1fr))} .blocos.tres > .larga{grid-column:auto} }
+.ordem .o-pe{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:4px 10px;margin-top:3px}
+.ordem .o-pe .chip{margin-top:0}
+/* ── o que falta para a nota, item por item ── */
+.pronta{list-style:none;margin:0;padding:0;display:grid;gap:8px}
+.pronta li{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:flex-start;gap:4px 10px;font-size:14px;border-top:1px solid var(--line);padding-top:8px;min-width:0}
+.pronta li:first-child{border-top:0;padding-top:0}
+.pronta .p-nome{flex:1 1 170px;min-width:0;font-weight:600}
+.pronta small{display:block;font-weight:500;color:var(--ink-2);font-size:12.5px}
+.pronta .p-lado{display:flex;flex-wrap:wrap;align-items:center;gap:6px}
+.cod{display:block;font-family:var(--mono);font-size:13px;overflow-wrap:break-word}
+.cod b{font-family:var(--body);font-weight:700}
+.conta dd.tot{font-weight:800}
+</style>
+</head>
+<body>
+<header class="proto">
+  <strong>Protótipo · fiscal do restaurante</strong>
+  <nav class="abas" aria-label="Partes do protótipo">
+    <button type="button" class="aba" data-grupo="vista" data-valor="achei" data-padrao>O que achei</button>
+    <button type="button" class="aba" data-grupo="vista" data-valor="conferencia">Conferência</button>
+    <button type="button" class="aba" data-grupo="vista" data-valor="nota">A nota de teste</button>
+    <button type="button" class="aba" data-grupo="vista" data-valor="dentro">Por dentro × por fora</button>
+    <button type="button" class="aba" data-grupo="vista" data-valor="celular">No celular</button>
+    <button type="button" class="aba" data-grupo="vista" data-valor="ajustes">Ajustes</button>
+    <button type="button" class="aba" data-grupo="vista" data-valor="notas">Notas e decisões</button>
+  </nav>
+  <span class="obs">Versão 1, a aprovar. Empresa, lojas, pessoas, produtos e valores são inventados; os códigos fiscais são exemplos, e quem confirma é o contador. "Hoje" é quarta, 23/12/2026.</span>
+</header>
+
+<main>
+
+<!-- ═════════════ O QUE ACHEI ═════════════ -->
+<section class="vista" id="v-achei" data-mostra="vista:achei" aria-labelledby="t-achei">
+<h1 id="t-achei">O que achei</h1>
+<p class="intro">Hoje o Regem só descobre o código errado na hora de emitir: o produto sem NCM trava a nota no balcão, com o cliente esperando. Ninguém confere o cadastro inteiro antes, nem diz o que falta para 01/03/2027, quando a nota do Simples passa a levar os impostos novos (IBS e CBS) <span class="ref">BR-66</span>. O fiscal do restaurante confere todo dia e deixa pronto o que é de cada um: o que você corrige, o que o contador responde.</p>
+
+<div class="lado-a-lado">
+  <div class="cartao">
+    <h2>Como fica, em 5 passos</h2>
+    <ol class="passos">
+      <li><div>O Regem confere cada produto à venda<small>Todo dia, com regras fixas. Sem IA e sem custo.</small></div></li>
+      <li><div>Mostra primeiro o que trava a nota<small>Depois, o que não combina: cerveja como comida da casa, prato da casa como revenda.</small></div></li>
+      <li><div>O contador responde<small>Vai a ele uma planilha com o antes, o depois e a regra de cada produto.</small></div></li>
+      <li><div>Você corrige<small>Um produto, com o PIN. Vários de uma vez, só digitando "enviar" e o número, depois da resposta do contador.</small></div></li>
+      <li><div>A nota de teste passa na SEFAZ<small>Antes de 01/03/2027, com os impostos novos e a conta conferida linha por linha.</small></div></li>
+    </ol>
+  </div>
+  <div class="cartao">
+    <h2>O que ele nunca faz</h2>
+    <ul class="lista-pontos">
+      <li>Não escolhe o regime do imposto. A escolha é sua, com o contador, no portal do Simples.</li>
+      <li>Não cancela nem refaz nota.</li>
+      <li>Não mexe em regime, série e certificado: isso é só em Financeiro › Configuração.</li>
+      <li>Não troca código sozinho, nem com a IA. Sempre uma pessoa, com o PIN.</li>
+      <li>Não diz que a nota está certa só porque a SEFAZ aceitou: por enquanto ela não recusa a falta dos campos novos <span class="ref">BR-61</span>.</li>
+    </ul>
+  </div>
+</div>
+
+<h2 class="sub-h">O que já existe e é aproveitado</h2>
+<div class="cartao"><dl class="kvp marcas">
+  <dt><b>Notas fiscais</b></dt><dd>Financeiro › Notas fiscais: as últimas notas, a contingência, a venda com duas notas e a numeração sem nota. Vira a aba "Notas", sem mudar.</dd>
+  <dt><b>A conferência na hora</b></dt><dd>O Regem já recusa, antes de gastar número, o produto sem NCM, o código fora da lista do Rio e o ICMS já pago com o CFOP errado (<code>regras-uf.ts</code>). A conferência usa a mesma regra em todos os produtos, antes da venda.</dd>
+  <dt><b>Os códigos do produto</b></dt><dd>NCM, CFOP, CSOSN e a "Classificação do IBS/CBS", com o "Automático" pela família do produto (mig 601).</dd>
+  <dt><b>A conta dos impostos novos</b></dt><dd>A alíquota pela receita dos 12 meses e o valor de cada linha, pela mesma conta da calculadora oficial do Simples <span class="ref">BR-9</span>. No ar desde 21/12/2026.</dd>
+  <dt><b>A nota de teste</b></dt><dd>Financeiro › Configuração › "Emitir NFC-e de teste (homologação)": um item de R$&nbsp;1,00, sem valor fiscal.</dd>
+  <dt><b>A tabela do NCM</b></dt><dd>A do IBPT, com o código e a descrição, que já chega todo mês. Vira a busca do NCM.</dd>
+  <dt><b>Os papéis que não são nota</b></dt><dd>"NÃO É DOCUMENTO FISCAL" já sai em maiúsculas e em destaque nos cupons do cliente <span class="ref">BR-65</span>.</dd>
+  <dt><b>O número que ficou sem nota</b></dt><dd>Em São Paulo, na Bahia e no Acre, que pararam de aceitar a inutilização em 11/11/2026 <span class="ref">MK-914</span>, o botão já não aparece.</dd>
+  <dt><b>O Mister</b></dt><dd>A caixa "Para você", o PIN de aprovação e o "enviar" com o número.</dd>
+</dl></div>
+
+<h2 class="sub-h">O que falta</h2>
+<div class="cartao"><ul class="lista-pontos">
+  <li>Conferir todos os produtos antes da venda, e não um por um no balcão.</li>
+  <li>Dizer, loja por loja, o que falta para a nota de 01/03/2027.</li>
+  <li>Guardar a resposta do contador, o "não se aplica" e quem corrigiu o quê.</li>
+  <li>A nota de teste com um produto de cada tipo e os impostos novos, e a marca de quando passou.</li>
+  <li>A conta "por dentro × por fora" com os números da loja.</li>
+</ul></div>
+
+<h2 class="sub-h">O que muda na tela</h2>
+<div class="cartao"><ul class="lista-pontos">
+  <li>Financeiro › Notas fiscais ganha três abas: "Conferência", "Por dentro × por fora" e "Ajustes". A lista de hoje fica na aba "Notas".</li>
+  <li>No cadastro do produto, o bloco "Fiscal" ganha a frase do que não combina, com "Ver na Conferência".</li>
+  <li>Nenhum item novo no menu.</li>
+</ul></div>
+
+<h2 class="sub-h">As datas</h2>
+<div class="cartao tab-caixa"><table class="tab"><caption class="sr">As datas da nota e dos impostos novos</caption>
+  <thead><tr><th>Data</th><th>O que muda</th><th>Quem cuida</th><th>Fonte</th></tr></thead>
+  <tbody>
+    <tr><td data-rotulo="Data"><b>01/01/2027</b></td><td data-rotulo="O que muda">Refrigerante, energético e cerveja perdem o desconto do PIS e da Cofins no Simples. A gorjeta repassada inteira à equipe sai da receita.</td><td data-rotulo="Quem cuida">Contador e você</td><td data-rotulo="Fonte"><span class="ref">AE-125</span> <span class="ref">AE-126</span></td></tr>
+    <tr><td data-rotulo="Data"><b>02/02/2027</b></td><td data-rotulo="O que muda">Imposto Seletivo na bebida: cerveja 4,2%, bebida açucarada 2,6%. Vem no custo, pelo fabricante. É medida provisória e ainda pode mudar.</td><td data-rotulo="Quem cuida">Você, no preço de compra</td><td data-rotulo="Fonte"><span class="ref">BR-15</span></td></tr>
+    <tr><td data-rotulo="Data"><b>01/03/2027</b></td><td data-rotulo="O que muda">A nota da loja do Simples passa a levar o IBS e a CBS. Sem os campos completos, o Regem recusa a nota antes de mandar.</td><td data-rotulo="Quem cuida">Este agente, você e o contador</td><td data-rotulo="Fonte"><span class="ref">BR-66</span> <span class="ref">BR-68</span></td></tr>
+    <tr><td data-rotulo="Data"><b>01 a 31/03/2027</b></td><td data-rotulo="O que muda">Janela para pagar o IBS e a CBS por fora do Simples de julho a dezembro. Cancelar, só de 01 a 31/05/2027.</td><td data-rotulo="Quem cuida">Você e o contador</td><td data-rotulo="Fonte"><span class="ref">BR-67</span></td></tr>
+    <tr><td data-rotulo="Data"><b>22/03 e 26/04/2027</b></td><td data-rotulo="O que muda">Regras novas de conferência da nota na SEFAZ.</td><td data-rotulo="Quem cuida">A DMS</td><td data-rotulo="Fonte"><span class="ref">BR-61</span></td></tr>
+    <tr><td data-rotulo="Data"><b>01 a 30/09/2027</b></td><td data-rotulo="O que muda">Opção pelo Simples de 2028, para quem está fora, e a outra janela do "por fora".</td><td data-rotulo="Quem cuida">Você e o contador</td><td data-rotulo="Fonte"><span class="ref">BR-67</span></td></tr>
+  </tbody>
+</table></div>
+
+<h2 class="sub-h">Onde o plano precisa de ajuste</h2>
+<div class="cartao"><ol class="lista-pontos">
+  <li>O exemplo da ficha diz "corrigir muda o imposto delas". No Simples, a classificação do IBS e da CBS não muda o valor: o percentual é o mesmo nos dois códigos. Muda o que a nota declara. No regime regular, aí sim, muda o imposto <span class="ref">BR-7</span>.</li>
+  <li>"Compara com a calculadora oficial, que roda no nosso servidor": ela é grátis, mas é um programa à parte, em Java, com banco próprio <span class="ref">BR-9</span>. A conta do Regem já segue a do Simples, e os testes conferem com os exemplos dela. Instalar a calculadora fica para quando houver loja no regime regular (FR-10).</li>
+  <li>"Conferir a numeração em São Paulo, na Bahia e no Acre" já está feito: nesses estados o Regem não oferece a inutilização.</li>
+  <li>"Água mineral separada como cerveja": quem separa é o contador, na declaração do Simples. O Regem mostra a lista da bebida com a água à parte (FR-9). O envio de todo mês é do pacote do contador, na AG10.</li>
+  <li>A tela da Configuração dizia que, no Simples, a taxa de serviço sempre entra na receita. A partir de 01/01/2027, a repassada inteira à equipe sai <span class="ref">AE-126</span>. O texto já foi corrigido, junto com este protótipo.</li>
+</ol></div>
+
+<h2 class="sub-h">Fontes</h2>
+<ul class="fontes">
+  <li><span class="id">BR-66</span>Ato Conjunto RFB/CGIBS nº 4/2026, mudado pelo nº 7/2026 · a nota do Simples com IBS e CBS em 01/03/2027: <a href="https://normasinternet2.receita.fazenda.gov.br/#/consulta/externa/152616">normas da Receita, 152616</a> e <a href="https://normasinternet2.receita.fazenda.gov.br/#/consulta/externa/154548">154548</a></li>
+  <li><span class="id">BR-68</span>NT 2026.005, versão 1.01 · os campos do Simples na nota: <a href="https://www.nfe.fazenda.gov.br/portal/exibirArquivo.aspx?conteudo=zSgnErINMF8=">Portal da NF-e</a></li>
+  <li><span class="id">BR-61</span>NT 2025.002-RTC, versão 1.61 · as conferências e as datas de 22/03 e 26/04/2027: <a href="https://www.nfe.fazenda.gov.br/portal/exibirArquivo.aspx?conteudo=YtdheW9Fohk=">Portal da NF-e</a></li>
+  <li><span class="id">BR-65</span>Ato Conjunto RFB/CGIBS nº 12/2026 · o papel que não é nota: <a href="https://normasinternet2.receita.fazenda.gov.br/#/consulta/externa/155101">normas da Receita, 155101</a></li>
+  <li><span class="id">BR-7</span>Lei Complementar 214/2025, arts. 273 a 276 (bares e restaurantes), 344 e 347: <a href="https://www.planalto.gov.br/ccivil_03/leis/lcp/lcp214.htm">planalto.gov.br/…/lcp214.htm</a></li>
+  <li><span class="id">BR-10</span>Resolução do Senado 61/2026 · a CBS de referência, 10,5%: <a href="https://legis.senado.leg.br/norma/44612226/publicacao/44616287">legis.senado.leg.br</a></li>
+  <li><span class="id">BR-15</span>Medida Provisória 1.399/2026 · o Imposto Seletivo: <a href="https://www.planalto.gov.br/ccivil_03/_ato2023-2026/2026/mpv/mpv1399.htm">planalto.gov.br/…/mpv1399.htm</a></li>
+  <li><span class="id">BR-67</span>Resoluções do Comitê Gestor do Simples 140/2018, 190/2026 e 196/2026 · as janelas: <a href="https://normasinternet2.receita.fazenda.gov.br/#/consulta/externa/152832">normas da Receita, 152832</a> e <a href="https://normasinternet2.receita.fazenda.gov.br/#/consulta/externa/154694">154694</a></li>
+  <li><span class="id">BR-9</span>Receita Federal · a calculadora de tributos (código aberto): <a href="https://github.com/ReceitaFederal">github.com/ReceitaFederal</a></li>
+  <li><span class="id">BR-42</span>Lei Complementar 123/2006 · a tabela do Simples (Anexo I): <a href="https://www.planalto.gov.br/ccivil_03/leis/lcp/lcp123.htm">planalto.gov.br/…/lcp123.htm</a></li>
+  <li><span class="id">AE-125</span>Lei Complementar 214/2025, art. 542 · o fim do PIS e da Cofins da bebida. <span class="id">AE-126</span>Resolução CGSN 190/2026 · a gorjeta e as janelas: <a href="https://normas.receita.fazenda.gov.br/sijut2consulta/link.action?idAto=152832">normas.receita.fazenda.gov.br</a></li>
+  <li><span class="id">AE-189</span>Lei 13.097/2015 · as bebidas com PIS e Cofins já pagos: <a href="https://www.planalto.gov.br/ccivil_03/_ato2015-2018/2015/lei/l13097.htm">planalto.gov.br/…/l13097.htm</a>. <span class="id">AE-308</span>Lei 12.715/2012 · a água mineral: <a href="https://www.planalto.gov.br/ccivil_03/_ato2011-2014/2012/lei/l12715.htm">planalto.gov.br/…/l12715.htm</a></li>
+  <li><span class="id">AE-185</span>Receita Federal · Perguntas e Respostas do Simples (a separação do imposto já pago): <a href="https://www8.receita.fazenda.gov.br/SimplesNacional/Arquivos/manual/PerguntaoSN.pdf">PerguntaoSN.pdf</a></li>
+  <li><span class="id">MOC</span>Regras de conferência da nota, texto vigente mantido pela SEFAZ do Paraná (rejeições 383 e 386): <a href="https://moc.sped.fazenda.pr.gov.br/NFe_NFCe/">moc.sped.fazenda.pr.gov.br</a></li>
+  <li><span class="id">RJ</span>SEFAZ do Rio de Janeiro · Manual da NFC-e, versão de 16/07/2026: as listas de CFOP e CSOSN aceitos (lido na base interna sobre nota fiscal).</li>
+  <li><span class="id">MK-914</span>NT 2023.002, versão 1.02 · o fim da inutilização em SP, BA e AC: <a href="https://www.nfe.fazenda.gov.br/portal/exibirArquivo.aspx?conteudo=DCFRgnlk4g8=">Portal da NF-e</a></li>
+</ul>
+</section>
+
+<!-- ═════════════ CONFERÊNCIA ═════════════ -->
+<section class="vista" id="v-conferencia" data-mostra="vista:conferencia" aria-labelledby="t-conf">
+<h1 id="t-conf">Conferência</h1>
+<p class="intro">Financeiro › Notas fiscais ganha a aba "Conferência" (FR-1). Em cima, o que falta para a nota de 01/03/2027 e o que pede você. Embaixo, só os produtos com algo a conferir, com o código de hoje e o proposto.</p>
+
+<div class="ctls">
+  <div class="ctl" role="group" aria-labelledby="c-g-est"><span id="c-g-est">A lista</span>
+    <button type="button" data-grupo="c-est" data-valor="cheia" data-padrao>Com produtos a conferir</button>
+    <button type="button" data-grupo="c-est" data-valor="certa">Tudo certo</button>
+    <button type="button" data-grupo="c-est" data-valor="carregando">Carregando</button>
+    <button type="button" data-grupo="c-est" data-valor="erro">Erro</button>
+  </div>
+  <div class="ctl" role="group" aria-labelledby="c-g-quem"><span id="c-g-quem">Quem vê</span>
+    <button type="button" data-grupo="c-quem" data-valor="presidente" data-padrao>Presidente</button>
+    <button type="button" data-grupo="c-quem" data-valor="gerente">Gerente (Loja Centro)</button>
+  </div>
+</div>
+
+<div class="tela">
+  <div class="tela-topo"><b>Financeiro › Notas fiscais</b><small>Burger da Praça · Rio de Janeiro · Simples Nacional</small></div>
+  <div class="tela-abas" role="group" aria-label="Partes de Notas fiscais">
+    <button type="button" data-toast="A tela de hoje: as últimas notas, a contingência, a venda com duas notas e a numeração sem nota. Não muda.">Notas</button>
+    <button type="button" data-grupo="vista" data-valor="conferencia">Conferência</button>
+    <button type="button" class="ir" data-grupo="vista" data-valor="dentro" data-mostra="c-quem:presidente">Por dentro × por fora</button>
+    <button type="button" class="ir" data-grupo="vista" data-valor="ajustes" data-mostra="c-quem:presidente">Ajustes</button>
+  </div>
+  <div class="tela-corpo">
+    <div data-mostra="c-est:cheia|certa">
+      <p class="leitura" role="status"><span class="bol" aria-hidden="true"></span><span id="c-leitura"></span></p>
+      <div class="blocos tres">
+        <section class="bloco" aria-labelledby="c-pronta-t">
+          <h3 id="c-pronta-t">A nota de 01/03/2027</h3>
+          <p id="c-pronta-sub"></p>
+          <div class="sits" id="c-lojas" role="group" aria-label="Loja"></div>
+          <ul class="pronta" id="c-pronta"></ul>
+        </section>
+        <section class="bloco" aria-labelledby="c-pede-t">
+          <h3 id="c-pede-t">O que pede você</h3>
+          <p id="c-pede-sub"></p>
+          <ol class="ordem" id="c-pede"></ol>
+        </section>
+        <section class="bloco larga" aria-labelledby="c-beb-t" data-mostra="c-quem:presidente">
+          <h3 id="c-beb-t">A bebida em janeiro</h3>
+          <div id="c-bebida"></div>
+        </section>
+      </div>
+    </div>
+    <div data-mostra="c-est:cheia">
+      <h2 class="titulo-lista"><span>Produtos a conferir</span> <span class="n" id="c-n"></span></h2>
+      <div class="acoes-l" style="margin:0 0 12px" data-mostra="c-quem:presidente">
+        <button type="button" class="bt-a pri" data-abre="dlg" data-resp="mandar">Mandar ao contador</button>
+        <button type="button" class="bt-a" data-abre="dlg" data-resp="enviarn">Corrigir os que ele confirmou</button>
+        <button type="button" class="bt-a ir" data-grupo="vista" data-valor="ajustes">Ajustes</button>
+      </div>
+      <div class="sits" id="c-sits" role="group" aria-label="Situações dos produtos"></div>
+      <div class="busca">
+        <label class="sr" for="c-txt">Buscar produto</label><input id="c-txt" type="search" placeholder="Buscar produto ou código" autocomplete="off">
+        <label class="sr" for="c-regra">O que não confere</label><select id="c-regra"><option value="">Tudo o que não confere</option><option value="ncm">NCM</option><option value="cfop">CFOP</option><option value="csosn">CSOSN</option><option value="cc">Classificação do IBS e da CBS</option></select>
+      </div>
+      <div class="tab-larga"><table><caption class="sr">Produtos a conferir</caption>
+        <thead><tr><th>Produto</th><th>Situação</th><th>Hoje → proposto</th><th>Vendeu em dezembro</th><th><span class="sr">Ação</span></th></tr></thead>
+        <tbody id="c-tbody"></tbody></table></div>
+      <ul class="linhas so-estreito" id="c-cartoes"></ul>
+      <div class="vazio" id="c-nada" hidden><b>Nenhum produto nesta situação</b>Mude a situação, a busca ou o filtro.<div class="acoes-l"><button type="button" class="bt-a peq" id="c-limpa">Limpar os filtros</button></div></div>
+    </div>
+    <div data-mostra="c-est:certa">
+      <div class="vazio"><b>Os 148 produtos à venda estão certos</b>Nenhum trava a nota, e todos combinam com a família deles. O Regem confere de novo amanhã, às 06:10, e na hora em que alguém cadastra ou muda um produto.</div>
+    </div>
+    <div data-mostra="c-est:carregando" aria-busy="true"><p class="sr" role="status">Conferindo os produtos…</p><div class="esqueleto" aria-hidden="true"><span></span><span></span><span></span></div></div>
+    <div data-mostra="c-est:erro"><div class="erro-bloco" role="alert"><span>Não consegui abrir a conferência agora. A emissão das notas não depende dela e continua funcionando.</span><button type="button" class="bt-a peq" data-toast="Tentando de novo…">Tentar de novo</button></div></div>
+  </div>
+</div>
+
+<h2 class="sub-h">O que cada situação quer dizer</h2>
+<div class="cartao"><dl class="kvp marcas">
+  <dt><span class="chip crit">A nota não sai</span></dt><dd>Com este produto na conta, a nota é recusada hoje. Vem primeiro na lista.</dd>
+  <dt><span class="chip warn">Não combina</span></dt><dd>A nota sai, mas o código diz uma coisa e o cadastro diz outra: cerveja como comida da casa, prato com ficha técnica como revenda.</dd>
+  <dt><span class="chip">Com o contador</span></dt><dd>Foi na lista e espera a resposta.</dd>
+  <dt><span class="chip ouro">O contador confirmou</span></dt><dd>Pronto para corrigir, um a um ou todos juntos.</dd>
+  <dt><span class="chip neu">Não se aplica</span></dt><dd>Alguém disse por que fica como está. Volta à lista se o código mudar.</dd>
+  <dt><span class="chip ok">Corrigido</span></dt><dd>Fica 30 dias na lista, com quem corrigiu e o que havia antes.</dd>
+</dl></div>
+
+<h2 class="sub-h">O que é cada código</h2>
+<div class="cartao"><dl class="kvp marcas">
+  <dt><b>NCM</b></dt><dd>O que o produto é. Sem ele, não há nota.</dd>
+  <dt><b>CFOP</b></dt><dd>O tipo da venda: 5101, feito na casa; 5102, comprado para revender; 5405, revenda com o ICMS já pago pelo fabricante <span class="ref">RJ</span>.</dd>
+  <dt><b>CSOSN</b></dt><dd>Como o ICMS entra no Simples: 102, no DAS; 500, já pago antes. O 500 só anda com o CFOP 5405 <span class="ref">MOC</span>.</dd>
+  <dt><b>Classificação do IBS e da CBS</b></dt><dd>200047, comida e bebida sem álcool feitas na casa; 000001, o resto: bebida alcoólica, industrializado e revenda <span class="ref">BR-7</span>.</dd>
+</dl></div>
+</section>
+
+<!-- ═════════════ A NOTA DE TESTE ═════════════ -->
+<section class="vista" id="v-nota" data-mostra="vista:nota" aria-labelledby="t-nota">
+<h1 id="t-nota">A nota de teste</h1>
+<p class="intro">Abre em "A nota de 01/03/2027", na Conferência. Uma nota no ambiente de teste da SEFAZ, sem valor fiscal, com um produto de cada tipo e os impostos novos (FR-8). É o portão desta peça no plano: a nota com IBS e CBS passa no teste da SEFAZ.</p>
+
+<div class="ctls">
+  <div class="ctl" role="group" aria-labelledby="n-g-est"><span id="n-g-est">A última nota de teste</span>
+    <button type="button" data-grupo="n-est" data-valor="nunca" data-padrao>Nenhuma ainda</button>
+    <button type="button" data-grupo="n-est" data-valor="passou">Passou</button>
+    <button type="button" data-grupo="n-est" data-valor="parou">Parou antes de mandar</button>
+    <button type="button" data-grupo="n-est" data-valor="fora">SEFAZ sem resposta</button>
+  </div>
+</div>
+
+<div class="tela">
+  <div class="tela-topo"><b>Notas fiscais › Conferência › Nota de teste</b><small>Loja Centro</small></div>
+  <div class="tela-corpo">
+    <div data-mostra="n-est:nunca"><div class="aviso-faixa warn"><b>Nenhuma nota de teste com os impostos novos ainda</b><span>Faça uma antes de 01/03/2027. Se algo faltar, aparece aqui, e não no balcão.</span></div></div>
+    <div data-mostra="n-est:passou"><div class="aviso-faixa ok"><b>Passou na SEFAZ, e a conta bate nas 4 linhas</b><span>Terça, 22/12, às 15:10. Autorizada no ambiente de teste, sem valor fiscal. Refaça se mudar o regime, a receita dos 12 meses ou a versão da nota.</span></div></div>
+    <div data-mostra="n-est:parou"><div class="aviso-faixa crit"><b>O Regem parou antes de mandar</b><span>A Cerveja puro malte 600 ml está com o ICMS já pago (CSOSN 500) e o CFOP 5102: a SEFAZ recusaria. Corrija o produto e teste de novo.</span><div class="acoes-l"><button type="button" class="bt-a peq" data-abre="gav" data-tipo="prod" data-alvo="puro">Abrir o produto</button></div></div></div>
+    <div data-mostra="n-est:fora"><div class="aviso-faixa info"><b>A SEFAZ não respondeu</b><span>Nada foi emitido. Tente de novo em alguns minutos; as vendas não dependem do teste.</span></div></div>
+
+    <div class="lado-a-lado">
+      <div class="cartao tab-caixa">
+        <h3>O que vai na nota</h3>
+        <table class="tab"><caption class="sr">A nota de teste, linha por linha</caption>
+          <thead><tr><th>Item</th><th>Valor</th><th>Classificação</th><th>CBS</th><th>IBS</th><th>Regra oficial</th></tr></thead>
+          <tbody id="n-tbody"></tbody></table>
+        <p class="dica">O IBS e a CBS já estão dentro do DAS: a nota só mostra quanto é. O cliente não paga nada a mais.</p>
+        <div class="acoes-l"><button type="button" class="bt-a pri" data-abre="dlg" data-resp="testar">Fazer a nota de teste</button></div>
+      </div>
+      <div class="pilha">
+        <div class="cartao">
+          <h3>De onde sai a alíquota</h3>
+          <dl class="kvp" id="n-aliq"></dl>
+        </div>
+        <div class="cartao">
+          <h3>Duas perguntas, e as duas precisam de sim</h3>
+          <ul class="lista-pontos">
+            <li><b>A SEFAZ aceita?</b> Ela confere o formato, a assinatura e os códigos.</li>
+            <li><b>A conta está certa?</b> O Regem refaz a conta pela regra oficial, linha por linha. A SEFAZ ainda não recusa a falta dos campos novos <span class="ref">BR-61</span>, então o "aceita" sozinho não basta.</li>
+          </ul>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+</section>
+
+<!-- ═════════════ POR DENTRO × POR FORA ═════════════ -->
+<section class="vista" id="v-dentro" data-mostra="vista:dentro" aria-labelledby="t-dentro">
+<h1 id="t-dentro">Por dentro × por fora</h1>
+<p class="intro">A partir de 2027, a loja do Simples pode pagar o IBS e a CBS dentro do DAS, como hoje, ou por fora, no regime regular. O Regem monta a conta com os números da loja; quem escolhe é você com o contador, no portal do Simples (FR-7).</p>
+
+<div class="ctls">
+  <div class="ctl" role="group" aria-labelledby="d-g-est"><span id="d-g-est">A conta</span>
+    <button type="button" data-grupo="d-est" data-valor="pronta" data-padrao>Pronta</button>
+    <button type="button" data-grupo="d-est" data-valor="falta">Falta a receita dos 12 meses</button>
+  </div>
+  <div class="ctl" role="group" aria-labelledby="d-g-cred"><span id="d-g-cred">Compras que dão crédito</span>
+    <button type="button" data-grupo="d-cred" data-valor="0">Nenhuma</button>
+    <button type="button" data-grupo="d-cred" data-valor="50">Metade</button>
+    <button type="button" data-grupo="d-cred" data-valor="100" data-padrao>Todas (o máximo)</button>
+  </div>
+</div>
+
+<div class="tela">
+  <div class="tela-topo"><b>Notas fiscais › Por dentro × por fora</b><small>Burger da Praça · as duas lojas · só o presidente vê</small></div>
+  <div class="tela-corpo">
+    <div class="aviso-faixa info"><b>Próxima janela: 01 a 31/03/2027</b><span>Vale de julho a dezembro de 2027. Cancelar, só de 01 a 31/05/2027. A escolha não acaba sozinha: continua até a loja renunciar <span class="ref">BR-67</span>.</span></div>
+    <div data-mostra="d-est:pronta">
+      <div class="blocos">
+        <section class="bloco" aria-labelledby="d-dentro-t"><h3 id="d-dentro-t">Por dentro, como hoje</h3><p>Tudo no DAS.</p><dl class="conta" id="d-dentro"></dl></section>
+        <section class="bloco" aria-labelledby="d-fora-t"><h3 id="d-fora-t">Por fora, no regime regular</h3><p>O DAS menor, e o IBS e a CBS à parte.</p><dl class="conta" id="d-fora"></dl></section>
+      </div>
+      <div id="d-result"></div>
+      <h2 class="sub-h">Os números da loja, na média de um mês</h2>
+      <div class="cartao tab-caixa"><table class="tab"><caption class="sr">Os números usados na conta</caption>
+        <thead><tr><th>Número</th><th>Valor</th><th>De onde vem</th><th>Por fora, o que acontece</th></tr></thead>
+        <tbody id="d-tbody"></tbody></table></div>
+      <div class="acoes-l"><button type="button" class="bt-a pri" data-abre="dlg" data-resp="conta">Mandar a conta ao contador</button><button type="button" class="bt-a" data-toast="No protótipo, nada é baixado. A planilha leva os números, as contas e as fontes.">Baixar a planilha</button></div>
+      <h2 class="sub-h">O que a conta não sabe</h2>
+      <div class="cartao"><ul class="lista-pontos">
+        <li>Quanto de cada compra dá crédito. O imposto novo só aparece na nota de compra em 2027, e muito alimento da cesta básica tem alíquota zero. Por isso a conta mostra o máximo.</li>
+        <li>Quanto do ICMS sai da base do IBS e da CBS <span class="conf">[confirmar com o contador]</span>.</li>
+        <li>O Imposto Seletivo e o ICMS já pago da bebida, que pesam igual nos dois lados.</li>
+      </ul></div>
+    </div>
+    <div data-mostra="d-est:falta">
+      <div class="vazio"><b>Falta a receita dos 12 meses</b>A alíquota do Simples sai dela. O número está no PGDAS-D, a declaração que o contador faz até o dia 20.<div class="acoes-l"><button type="button" class="bt-a" data-toast="Abre Financeiro › Configuração, em &quot;IBS e CBS do Simples&quot;.">Informar na Configuração</button></div></div>
+    </div>
+  </div>
+</div>
+</section>
+
+<!-- ═════════════ NO CELULAR ═════════════ -->
+<section class="vista" id="v-celular" data-mostra="vista:celular" aria-labelledby="t-celular">
+<h1 id="t-celular">No celular</h1>
+<p class="intro">A conversa com o Mister, no WhatsApp (a fase FR4). A conferência leva o que achou à caixa "Para você", e a IA do Mister escolhe a hora de falar. Os números saem da mesma conferência da tela.</p>
+<div class="fones">
+  <div class="fone"><div class="vidro"><div class="wa-topo"><span class="av">M</span><div><b>Mister</b><small>administrador virtual</small></div></div><div class="bolhas">
+    <div class="sistema">Quarta, 23/12</div>
+    <div class="bolha dele"><p>Conferi os 148 produtos à venda. Com <b><span id="z-trava"></span></b> deles, a nota não sai:</p><p id="z-trava-l"></p><p>O Smash duplo entrou na segunda e já vendeu <b id="z-smash"></b>.</p><div class="botoes-wa"><span>Ver na tela</span><span>Agora não</span></div><span class="hora">08:20</span></div>
+    <div class="bolha meu"><p>arruma a cerveja</p><span class="hora">08:24</span></div>
+    <div class="bolha dele"><p>Vou mudar só a <b>Cerveja puro malte 600 ml</b>: CFOP de 5102 para <b>5405</b>. Ela está como ICMS já pago (CSOSN 500), e esse código só anda com o 5405.</p><p>Vale para as próximas notas. As já emitidas não mudam.</p><div class="botoes-wa"><span>🔐 Aprovar com o PIN</span></div><span class="hora">08:24</span></div>
+    <div class="bolha dele"><p>Mudado às 08:26. ✅</p><span class="hora">08:26</span></div>
+  </div></div><p class="leg">O que trava a nota</p></div>
+
+  <div class="fone"><div class="vidro"><div class="wa-topo"><span class="av">M</span><div><b>Mister</b><small>administrador virtual</small></div></div><div class="bolhas">
+    <div class="sistema">Quarta, 23/12</div>
+    <div class="bolha dele"><p>A Rita respondeu ontem a lista de sexta. Dos 9 produtos, ela confirmou <b id="z-conf"></b>: são bebida e doce comprados prontos que estavam como comida da casa.</p><p>No Simples, isso não muda o valor do imposto. Muda o que a nota declara a partir de 01/03.</p><p>Para corrigir de uma vez, responda <b id="z-enviar"></b>.</p><div class="botoes-wa"><span>Ver a lista</span></div><span class="hora">17:05</span></div>
+    <div class="bolha meu"><p id="z-enviar2"></p><span class="hora">17:30</span></div>
+    <div class="bolha dele"><p>Certo. Falta o seu PIN.</p><div class="botoes-wa"><span>🔐 Aprovar com o PIN</span></div><span class="hora">17:30</span></div>
+    <div class="bolha dele"><p>Corrigidos às 17:32. ✅ Os outros 3 ainda esperam a Rita.</p><span class="hora">17:32</span></div>
+  </div></div><p class="leg">Vários de uma vez</p></div>
+
+  <div class="fone"><div class="vidro"><div class="wa-topo"><span class="av">M</span><div><b>Mister</b><small>administrador virtual</small></div></div><div class="bolhas">
+    <div class="sistema">Quarta, 23/12</div>
+    <div class="bolha meu"><p>minha nota tá certa?</p><span class="hora">07:50</span></div>
+    <div class="bolha dele"><p>Ainda não. <b id="z-trava2"></b> produtos travam a nota, e <b id="z-comb"></b> têm um código que não combina com o produto.</p><p>A SEFAZ aceitar não quer dizer que está certa: ela ainda não recusa a falta dos impostos novos. Por isso eu confiro a conta também.</p><p>Para 01/03, falta também a nota de teste.</p><div class="botoes-wa"><span>Ver na tela</span><span>Mandar ao contador</span></div><span class="hora">07:50</span></div>
+  </div></div><p class="leg">A pergunta direta</p></div>
+
+  <div class="fone"><div class="vidro"><div class="wa-topo"><span class="av">M</span><div><b>Mister</b><small>administrador virtual</small></div></div><div class="bolhas">
+    <div class="sistema">Quarta, 23/12</div>
+    <div class="bolha dele"><p>A partir de sexta, 01/01, refrigerante, energético e cerveja perdem o desconto do PIS e da Cofins no Simples.</p><p>De 01 a 22/12, você vendeu <b id="z-beb"></b> dessas bebidas. Com a regra de janeiro, seriam <b id="z-beb-imp"></b> a mais de imposto.</p><p>Água, vinho e destilado já não tinham esse desconto.</p><div class="botoes-wa"><span>Ver a lista</span><span>Perguntar à contadora</span></div><span class="hora">18:15</span></div>
+    <div class="bolha meu"><p>Perguntar à contadora</p><span class="hora">18:22</span></div>
+    <div class="bolha dele"><p>Pronto para mandar à Rita:</p><p>"Em janeiro, a bebida perde a separação do PIS e da Cofins. Segue a venda de dezembro por produto. O que muda no nosso DAS, e o que ainda se separa de ICMS?"</p><div class="botoes-wa"><span>Mandar</span><span>Mudar o texto</span></div><span class="hora">18:22</span></div>
+  </div></div><p class="leg">A bebida em janeiro</p></div>
+
+  <div class="fone"><div class="vidro"><div class="wa-topo"><span class="av">M</span><div><b>Mister</b><small>administrador virtual</small></div></div><div class="bolhas">
+    <div class="sistema">Segunda, 01/03/2027</div>
+    <div class="bolha dele"><p>Abriu hoje a janela para pagar o IBS e a CBS por fora do Simples. Vai até 31/03 e vale de julho a dezembro.</p><p>Com os seus números, por fora custaria <b id="z-fora"></b> a mais por mês, mesmo se toda compra desse crédito.</p><p>Quem escolhe é você com a Rita. Se não fizer nada, continua como está.</p><div class="botoes-wa"><span>Mandar a conta à Rita</span><span>Ver a conta</span></div><span class="hora">09:10</span></div>
+    <div class="bolha meu"><p>Mandar a conta à Rita</p><span class="hora">09:31</span></div>
+    <div class="bolha dele"><p>Mandei. ✅ Volto a falar disso em 20/03, se ela não responder.</p><span class="hora">09:31</span></div>
+  </div></div><p class="leg">A janela de março</p></div>
+
+  <div class="fone"><div class="vidro"><div class="wa-topo"><span class="av">M</span><div><b>Mister</b><small>administrador virtual</small></div></div><div class="bolhas">
+    <div class="sistema">Sábado, 19/12</div>
+    <div class="bolha dele"><p>Saíram regras novas de conferência da nota, para 22/03 e 26/04/2027.</p><p>Comparei com os seus produtos e com a sua configuração: nada seu é atingido. Não precisa fazer nada.</p><span class="hora">11:40</span></div>
+  </div></div><p class="leg">A norma que mudou</p></div>
+
+  <div class="fone"><div class="vidro"><div class="wa-topo"><span class="av">M</span><div><b>Mister</b><small>administrador virtual · Marina, gerente</small></div></div><div class="bolhas">
+    <div class="sistema">Quarta, 23/12</div>
+    <div class="bolha meu"><p>o cupom do smash não sai, dá erro de ncm</p><span class="hora">12:41</span></div>
+    <div class="bolha dele"><p>O Smash duplo da casa está sem NCM desde segunda. Quem corrige é o presidente. Já pedi a ele agora, com o código do X-burger da casa como sugestão.</p><p>A venda não para. Assim que ele corrigir, dá para emitir a nota do pedido.</p><span class="hora">12:41</span></div>
+    <div class="bolha dele"><p>Corrigido. ✅ Pode emitir a nota do pedido.</p><span class="hora">12:49</span></div>
+  </div></div><p class="leg">A gerente no balcão</p></div>
+</div>
+</section>
+
+<!-- ═════════════ AJUSTES ═════════════ -->
+<section class="vista" id="v-ajustes" data-mostra="vista:ajustes" aria-labelledby="t-ajustes">
+<h1 id="t-ajustes">Ajustes</h1>
+<p class="intro">Notas fiscais › Ajustes, no modelo de Configurações: grupos contados, busca e a barra do que ainda não foi salvo. Regime, série e certificado continuam em Financeiro › Configuração.</p>
+
+<div class="ctls">
+  <div class="ctl" role="group" aria-labelledby="ajustes-g-quem"><span id="ajustes-g-quem">Quem vê</span>
+    <button type="button" data-grupo="ajustes-quem" data-valor="presidente" data-padrao>Presidente</button>
+    <button type="button" data-grupo="ajustes-quem" data-valor="gerente">Gerente</button>
+  </div>
+  <div class="ctl" role="group" aria-labelledby="ajustes-g-mud"><span id="ajustes-g-mud">Alterações</span>
+    <button type="button" data-grupo="ajustes-mud" data-valor="sem" data-padrao>Nenhuma</button>
+    <button type="button" data-grupo="ajustes-mud" data-valor="com">Com alterações a salvar</button>
+  </div>
+</div>
+
+<div class="tela">
+  <div class="tela-topo"><b>Notas fiscais › Ajustes</b><small>Burger da Praça</small></div>
+  <div class="tela-corpo">
+    <div data-mostra="ajustes-quem:gerente"><div class="vazio"><b>Os ajustes do fiscal são do presidente</b>Você vê a lista dos produtos a conferir na aba "Conferência".</div></div>
+    <div data-mostra="ajustes-quem:presidente">
+      <p class="resumo" role="status" id="ajustes-resumo"></p>
+      <div class="sits" id="ajustes-sits" role="group" aria-label="Situações dos ajustes"></div>
+      <div class="busca"><label class="sr" for="ajustes-busca">Buscar ajuste</label><input id="ajustes-busca" type="search" placeholder="Buscar ajuste" autocomplete="off"></div>
+
+      <section class="grupo" aria-labelledby="ajustes-g1"><header><h3 id="ajustes-g1">O que conferir</h3><span class="ajustes-cont"></span></header>
+        <div class="aj"><div><span class="rot-aj">Todos os produtos à venda</span><span class="ajuda">E na hora em que alguém cadastra ou muda um produto.</span></div><div class="ctrl"><span class="trava"><span aria-hidden="true">🔒</span> Todo dia, 06:10</span></div></div>
+        <div class="aj"><div><span class="rot-aj" id="aj-r-novo">Avisar o produto novo que trava a nota</span><span class="ajuda">No mesmo dia, antes da primeira nota recusada.</span></div><div class="ctrl"><span class="liga-txt"></span><button type="button" class="liga" role="switch" aria-checked="true" data-aj data-v0="true" aria-labelledby="aj-r-novo"></button></div></div>
+        <div class="aj"><div><span class="rot-aj" id="aj-r-comb">Avisar o que não combina</span><span class="ajuda">Junto, uma vez por semana. Não trava a nota.</span></div><div class="ctrl"><span class="liga-txt"></span><button type="button" class="liga" role="switch" aria-checked="true" data-aj data-v0="true" aria-labelledby="aj-r-comb"></button></div></div>
+      </section>
+
+      <section class="grupo" aria-labelledby="ajustes-g2"><header><h3 id="ajustes-g2">O contador</h3><span class="ajustes-cont"></span></header>
+        <div class="aj"><div><span class="rot-aj">Quem recebe a lista</span><span class="ajuda">Rita Moraes, da Contábil Horizonte. O mesmo contato de Impostos e obrigações; mudar pede o PIN, lá.</span></div><div class="ctrl"><button type="button" class="bt-a peq" data-toast="Abre Financeiro › Impostos e obrigações › Ajustes.">Ver o contato</button></div></div>
+        <div class="aj"><div><label class="rot-aj" for="aj-dias">Lembrar quando ele não responde</label><span class="ajuda">O Mister pergunta a você se quer mandar de novo.</span></div><div class="ctrl"><select class="inp" id="aj-dias" data-aj data-v0="5"><option value="3">Em 3 dias úteis</option><option value="5" selected>Em 5 dias úteis</option><option value="nao">Não lembrar</option></select></div></div>
+      </section>
+
+      <section class="grupo" aria-labelledby="ajustes-g3"><header><h3 id="ajustes-g3">As datas</h3><span class="ajustes-cont"></span></header>
+        <div class="aj"><div><label class="rot-aj" for="aj-marco">Lembrar do que falta para 01/03/2027</label><span class="ajuda">Só se faltar alguma coisa.</span></div><div class="ctrl"><select class="inp" id="aj-marco" data-aj data-v0="sem"><option value="sem" selected>Toda semana, a partir de janeiro</option><option value="mes">Uma vez por mês</option><option value="nao">Não lembrar</option></select></div></div>
+        <div class="aj"><div><span class="rot-aj" id="aj-r-janela">Montar a conta "por dentro × por fora"</span><span class="ajuda">Em fevereiro e em agosto, antes de cada janela.</span></div><div class="ctrl"><span class="liga-txt"></span><button type="button" class="liga" role="switch" aria-checked="true" data-aj data-v0="true" aria-labelledby="aj-r-janela"></button></div></div>
+        <div class="aj"><div><span class="rot-aj" id="aj-r-norma">Contar quando uma norma muda</span><span class="ajuda">Mesmo quando não atinge a sua loja. O que atinge avisa sempre.</span></div><div class="ctrl"><span class="liga-txt"></span><button type="button" class="liga" role="switch" aria-checked="false" data-aj data-v0="false" aria-labelledby="aj-r-norma"></button></div></div>
+      </section>
+
+      <section class="grupo" aria-labelledby="ajustes-g4"><header><h3 id="ajustes-g4">Quem corrige</h3><span class="ajustes-cont"></span></header>
+        <div class="aj"><div><span class="rot-aj">Um produto</span></div><div class="ctrl"><span class="trava"><span aria-hidden="true">🔒</span> O presidente, com o PIN</span></div></div>
+        <div class="aj"><div><span class="rot-aj">Vários de uma vez</span><span class="ajuda">Só os que o contador confirmou.</span></div><div class="ctrl"><span class="trava"><span aria-hidden="true">🔒</span> "enviar", o número e o PIN</span></div></div>
+        <div class="aj"><div><span class="rot-aj">Regime, série e certificado</span></div><div class="ctrl"><span class="trava"><span aria-hidden="true">🔒</span> Só na Configuração</span></div></div>
+      </section>
+
+      <section class="grupo" aria-labelledby="ajustes-g5"><header><h3 id="ajustes-g5">As regras que ele usa</h3><span class="ajustes-cont"></span></header>
+        <div id="aj-regras"></div>
+        <div class="aj"><div><span class="rot-aj">Quem cuida das regras</span><span class="ajuda">A DMS relê as normas toda semana. Quando uma muda, a data ao lado dela muda aqui.</span></div><div class="ctrl"><span class="trava"><span aria-hidden="true">🔒</span> A DMS</span></div></div>
+      </section>
+      <div class="vazio" id="ajustes-nada" hidden><b>Nenhum ajuste com esse filtro</b>Mude a busca ou a situação.</div>
+    </div>
+  </div>
+</div>
+<div class="barra-salvar" id="ajustes-barra" hidden><span role="status" id="ajustes-barra-n"></span><span class="acoes-l"><button type="button" class="bt-a" id="ajustes-descartar">Descartar</button><button type="button" class="bt-a pri" data-abre="dlg" data-resp="salvar">Salvar alterações</button></span></div>
+</section>
+
+<!-- ═════════════ NOTAS E DECISÕES ═════════════ -->
+<section class="vista" id="v-notas" data-mostra="vista:notas" aria-labelledby="t-notas">
+<h1 id="t-notas">Notas e decisões</h1>
+<div class="notas">
+<p>É a sexta peça da AG8 do plano dos agentes: a ficha "Fiscal do restaurante" e o portão da AG8, item 8 (a nota com IBS e CBS passa no ambiente de teste da SEFAZ). Em cada decisão, a recomendada vem primeiro.</p>
+
+<h2>As decisões</h2>
+<div class="dec"><h3>FR-1 · Onde fica na tela?</h3><p><b>A)</b> Em Financeiro › Notas fiscais, com a aba "Conferência", e a lista de hoje na aba "Notas". <span class="rec">recomendada</span></p><p><b>B)</b> Um item novo no Financeiro.</p><p><b>C)</b> Dentro de Cadastros › Cardápio.</p><p class="pq">Quem abre Notas fiscais quer saber se a nota sai. O cadastro do produto ganha só a frase do que não combina, com o caminho para cá.</p></div>
+<div class="dec"><h3>FR-2 · Quem acha o erro: regra fixa ou IA?</h3><p><b>A)</b> Regra fixa, cada uma com a norma e a data em que foi lida. Sem custo. <span class="rec">recomendada</span></p><p><b>B)</b> A IA lê o nome do produto e sugere o código.</p><p class="pq">Um código sugerido por IA parece certo e pode não ser, e quem responde pela nota é a loja. Sem o NCM, a tela oferece a busca na tabela oficial e o código do produto parecido.</p></div>
+<div class="dec"><h3>FR-3 · Quem corrige?</h3><p><b>A)</b> Só o presidente, com o PIN de aprovação. O gerente vê a lista e pede. <span class="rec">recomendada</span></p><p><b>B)</b> O gerente também, na loja dele.</p><p class="pq">O produto é da empresa inteira: mudar o código muda a nota de todas as lojas. O cadastro do produto continua como hoje; o PIN vale para a correção feita aqui e pelo Mister.</p></div>
+<div class="dec"><h3>FR-4 · Vários de uma vez</h3><p><b>A)</b> Só os que o contador confirmou, digitando "enviar" e o número, com o PIN. <span class="rec">recomendada · a ficha do agente</span></p><p><b>B)</b> Um botão "Corrigir todos", com o PIN.</p><p class="pq">Um toque errado em 40 produtos vira 40 códigos errados na nota. Digitar o número obriga a ler quantos são.</p></div>
+<div class="dec"><h3>FR-5 · Como o contador responde?</h3><p><b>A)</b> Ele recebe a planilha pelo WhatsApp ou e-mail, e você marca a resposta na tela, com o dia. <span class="rec">recomendada</span></p><p><b>B)</b> Uma página por link, com código, em que ele marca item por item.</p><p class="pq">A planilha é o que o escritório já usa e não pede nada dele. A página entra depois, se a loja mandar lista todo mês.</p></div>
+<div class="dec"><h3>FR-6 · A classificação do IBS e da CBS no Simples</h3><p><b>A)</b> Mostrar o que não combina e dizer com todas as letras que o valor do imposto não muda. <span class="rec">recomendada</span></p><p><b>B)</b> Deixar para quando a loja for para o regime regular.</p><p class="pq">A nota declara a classificação a partir de 01/03/2027 <span class="ref">BR-68</span>. Se um dia a loja sair do Simples ou escolher "por fora", o cadastro já está certo.</p></div>
+<div class="dec"><h3>FR-7 · A conta "por dentro × por fora"</h3><p><b>A)</b> Pronta em fevereiro e em agosto, com o crédito das compras no máximo possível, e a escolha com você e o contador. <span class="rec">recomendada</span></p><p><b>B)</b> O Regem recomenda um lado.</p><p class="pq">O crédito de cada compra só aparece na nota a partir de 2027. Com o máximo, a conta dá uma resposta segura: se por fora perde até no melhor caso, não compensa.</p></div>
+<div class="dec"><h3>FR-8 · A nota de teste</h3><p><b>A)</b> Só no ambiente de teste, só quando o presidente toca, com um produto de cada tipo. <span class="rec">recomendada</span></p><p><b>B)</b> Uma por semana, sozinha.</p><p class="pq">A SEFAZ bloqueia quem consulta e testa demais. O que muda a nota (regime, receita, versão) pede um teste novo; o tempo, não.</p></div>
+<div class="dec"><h3>FR-9 · A bebida de janeiro</h3><p><b>A)</b> Mostrar a venda de dezembro das bebidas que perdem o desconto e o valor aproximado, e oferecer a pergunta ao contador. <span class="rec">recomendada</span></p><p><b>B)</b> Propor o preço novo.</p><p class="pq">O quanto pesa é conta; o preço é decisão da loja, e a calculadora de preço já existe em Delivery › Gestão do catálogo.</p></div>
+<div class="dec"><h3>FR-10 · A calculadora oficial</h3><p><b>A)</b> Os testes do Regem conferem com os exemplos dela; ela só é instalada quando houver loja no regime regular. <span class="rec">recomendada</span></p><p><b>B)</b> Instalar já no servidor.</p><p class="pq">No Simples, a conta tem dois percentuais e o Regem já a faz igual. Um programa a mais no servidor é mais um para atualizar toda semana.</p></div>
+<div class="dec"><h3>FR-11 · Os avisos</h3><p><b>A)</b> Nenhum aviso obrigatório novo. O que trava a nota vai no dia; o resto, uma vez por semana, pela caixa "Para você". <span class="rec">recomendada</span></p><p><b>B)</b> "A nota não sai" vira aviso obrigatório, que não se desliga.</p><p class="pq">A lista dos obrigatórios é curta de propósito. No balcão, a nota recusada já aparece na tela de quem vende.</p></div>
+<div class="dec"><h3>FR-12 · Quem vê</h3><p><b>A)</b> O presidente vê tudo. O gerente vê a lista e o que falta na loja dele, sem os valores e sem a conta "por dentro × por fora". <span class="rec">recomendada</span></p><p><b>B)</b> Só o presidente.</p><p class="pq">Quem cadastra produto é o gerente: ele precisa saber que o produto novo está sem NCM.</p></div>
+<div class="dec"><h3>FR-13 · A nota que já saiu</h3><p><b>A)</b> A correção vale para as próximas. A nota emitida não muda; se preocupar, a pergunta vai ao contador. <span class="rec">recomendada · a ficha do agente</span></p><p><b>B)</b> Oferecer cancelar e emitir de novo.</p><p class="pq">Cancelar tem prazo curto (30 minutos no Rio) e só vale se a mercadoria não saiu.</p></div>
+<div class="dec"><h3>FR-14 · Só na nuvem</h3><p><b>A)</b> A conferência roda na nuvem; o código corrigido desce para o servidor da loja como qualquer mudança de produto. <span class="rec">recomendada</span></p><p><b>B)</b> Levar também ao servidor da loja.</p><p class="pq">O cadastro já desce sozinho. A loja sem internet continua vendendo e emitindo com o que tem.</p></div>
+
+<h2>As fases</h2>
+<div class="pr"><h3>FR1 · O servidor</h3><ul><li>As regras fixas, cada uma com a norma e a data, sobre todos os produtos à venda; a mesma regra da emissão, sem cópia.</li><li>O que falta por loja para 01/03/2027.</li><li>A resposta do contador, o "não se aplica", a correção com o PIN, vários com o número digitado e o histórico.</li><li>Os testes, entre eles: a conferência e a emissão dizem o mesmo; uma empresa não vê a outra; sem a resposta do contador, "vários" é recusado; nada muda nota emitida nem a configuração fiscal.</li></ul><span class="mig">1 migration, só na nuvem</span></div>
+<div class="pr"><h3>FR2 · As telas</h3><ul><li>A Conferência, a gaveta do produto, os diálogos, os ajustes e a frase no cadastro do produto.</li></ul><span class="mig nao">Sem migration</span></div>
+<div class="pr"><h3>FR3 · A nota de teste e a conta</h3><ul><li>A nota de teste com um produto de cada tipo e a conferência da conta, linha por linha.</li><li>"Por dentro × por fora", com a planilha para o contador.</li></ul><span class="mig nao">Sem migration</span></div>
+<div class="pr"><h3>FR4 · O Mister</h3><ul><li>As consultas, as propostas com o PIN e o "enviar" com o número.</li><li>O portão: a nota com IBS e CBS da loja-piloto passa no teste da SEFAZ (item 8 da AG8).</li></ul><span class="mig nao">Sem migration</span></div>
+
+<h2>O que fica de fora</h2>
+<ul>
+  <li>Emitir em produção, cancelar, refazer ou inutilizar nota.</li>
+  <li>Escolher o regime ou entrar no portal do Simples.</li>
+  <li>Calcular ou gerar o DAS: é do contador, e a guia chega pela agenda de impostos.</li>
+  <li>O pacote do mês para o contador, com os arquivos das notas: é a AG10.</li>
+  <li>A nota da loja no regime regular, com o crédito e a separação do restaurante: pede plano próprio quando houver uma.</li>
+</ul>
+
+<h2>O que falta confirmar</h2>
+<ul>
+  <li>Se o contador da loja-piloto quer 5101 no prato feito na casa, como diz o manual do Rio <span class="conf">[confirmar com o contador]</span>.</li>
+  <li>Quais bebidas chegam com o ICMS já pago no Rio <span class="conf">[confirmar com o contador]</span>.</li>
+  <li>Como o programa do Simples vai tratar a bebida a partir de janeiro: as perguntas e respostas da Receita, de 09/10/2026, ainda não falam disso <span class="conf">[confirmar]</span>.</li>
+  <li>A classificação do combo com refrigerante ou cerveja, que hoje sai numa linha só na nota <span class="conf">[confirmar com o contador]</span>.</li>
+  <li>Se a medida provisória do Imposto Seletivo vira lei com os mesmos percentuais <span class="conf">[acompanhar]</span>.</li>
+</ul>
+</div>
+</section>
+</main>
+
+<!-- ═════════════ GAVETA E DIÁLOGO ═════════════ -->
+<aside class="ov-gaveta" id="gav" role="dialog" aria-modal="true" aria-labelledby="gv-t" hidden>
+  <header><div class="ov-tit"><h2 id="gv-t"></h2><small id="gv-s"></small></div><button type="button" class="fecha" data-fecha aria-label="Fechar">✕</button></header>
+  <div class="ov-corpo" id="gv-corpo"></div>
+  <footer id="gv-pe"></footer>
+</aside>
+
+<div class="ov-dialogo" id="dlg" role="dialog" aria-modal="true" aria-labelledby="dl-t" hidden>
+  <h2 id="dl-t"></h2>
+  <div id="dl-corpo"></div>
+  <div class="bts" id="dl-bts"></div>
+</div>
+<script>
+(function () {
+  'use strict';
+  var HOJE = '2026-12-23';
+  function dia(iso) { var p = iso.split('-').map(Number); return Date.UTC(p[0], p[1] - 1, p[2]) / 864e5; }
+  function isoDe(n) { return new Date(n * 864e5).toISOString().slice(0, 10); }
+  function mais(iso, n) { return isoDe(dia(iso) + n); }
+  function dois(n) { return (n < 10 ? '0' : '') + n; }
+  function br(iso) { return iso.slice(8, 10) + '/' + iso.slice(5, 7) + '/' + iso.slice(0, 4); }
+  function brc(iso) { return iso.slice(8, 10) + '/' + iso.slice(5, 7); }
+  var DSEM = ['domingo', 'segunda', 'terça', 'quarta', 'quinta', 'sexta', 'sábado'];
+  function semana(iso) { return DSEM[new Date(dia(iso) * 864e5).getUTCDay()]; }
+  function brs(iso) { return semana(iso) + ', ' + (iso.slice(0, 4) === '2026' ? brc(iso) : br(iso)); }
+  function esc(t) { return String(t).replace(/[&<>"]/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]; }); }
+  var $ = function (id) { return document.getElementById(id); };
+  function chip(c, t) { return '<span class="chip ' + c + '">' + t + '</span>'; }
+  function ref(t) { return '<span class="ref">' + t + '</span>'; }
+  function conf(t) { return '<span class="conf">[' + t + ']</span>'; }
+  function plural(n, um, varios) { return n + ' ' + (n === 1 ? um : varios); }
+  function lista(L) { return '<ul class="lista-pontos">' + L.map(function (x) { return '<li>' + x + '</li>'; }).join('') + '</ul>'; }
+  function passos(L) { return '<ol class="passos">' + L.map(function (x) { return '<li><div>' + x[0] + (x[1] ? '<small>' + x[1] + '</small>' : '') + '</div></li>'; }).join('') + '</ol>'; }
+  function kvp(L) { return '<dl class="kvp">' + L.map(function (x) { return '<dt>' + esc(x[0]) + '</dt><dd>' + x[1] + '</dd>'; }).join('') + '</dl>'; }
+  function sec(t, h) { return '<div class="g-sec"><h3>' + esc(t) + '</h3>' + h + '</div>'; }
+  function faixa(c, b, t) { return '<div class="aviso-faixa ' + c + '"><b>' + b + '</b><span>' + t + '</span></div>'; }
+  function bt(resp, rot, cls, tipo, alvo) { return '<button type="button" class="bt-a' + (cls ? ' ' + cls : '') + '" data-abre="dlg" data-resp="' + resp + '"' + (tipo ? ' data-tipo="' + tipo + '"' : '') + (alvo ? ' data-alvo="' + alvo + '"' : '') + '>' + rot + '</button>'; }
+  var FECHAR = '<button type="button" class="bt-a" data-fecha>Fechar</button>';
+  /* Dinheiro em centavos, sempre inteiro. */
+  function rs(c) { var a = Math.abs(Math.round(c)); return String(Math.floor(a / 100)).replace(/\B(?=(\d{3})+(?!\d))/g, '.') + ',' + dois(a % 100); }
+  function R(c) { return (c < 0 ? '−' : '') + 'R$\u00a0' + rs(c); }
+  function soma(L, f) { return L.reduce(function (s, x) { return s + f(x); }, 0); }
+
+  var estado = {};
+  var SMASH_DIA = '2026-12-21', ENVIO = '2026-12-18', RESPOSTA = '2026-12-22', NORMA = '2026-12-19', MARCO = '2027-03-01';
+  function gerente() { return estado['c-quem'] === 'gerente'; }
+  /* Quatro casas, vírgula: 9,1375. */
+  function n4(x) { return x.toFixed(4).replace('.', ','); }
+
+  /* ── os produtos (inventados). O que não confere é CONTA, pela mesma regra da emissão e da sugestão da família. ──
+     ficha: feito na casa (tem ficha técnica); rev: ligado a um item de estoque comprado pronto; cc: a classificação escolhida
+     no cadastro ('' = Automático). env/resp: foi ao contador, e ele confirmou. v: vendido de 01 a 22/12, em centavos. */
+  var P = [
+    { id: 'smash', n: 'Smash duplo da casa', cat: 'Lanches', ncm: '', cfop: '5101', csosn: '102', cc: '', ficha: 1, v: 114800, nota: 'Cadastrado por Marina na segunda, 21/12.' },
+    { id: 'molho', n: 'Molho especial 50 ml', cat: 'Adicionais', ncm: '', cfop: '5101', csosn: '102', cc: '', ficha: 1, v: 18600 },
+    { id: 'puro', n: 'Cerveja puro malte 600 ml', cat: 'Bebidas', ncm: '2203.00.00', cfop: '5102', csosn: '500', cc: '', rev: 1, v: 294000 },
+    { id: 'cafe', n: 'Café expresso', cat: 'Bebidas', ncm: '2101.12.00', cfop: '5101', csosn: '101', cc: '', ficha: 1, v: 61200 },
+    { id: 'long', n: 'Cerveja long neck 330 ml', cat: 'Bebidas', ncm: '2203.00.00', cfop: '5405', csosn: '500', cc: '200047', rev: 1, v: 312000, env: ENVIO, resp: RESPOSTA },
+    { id: 'caipi', n: 'Caipirinha de limão', cat: 'Bebidas', ncm: '2208.90.00', cfop: '5101', csosn: '102', cc: '200047', ficha: 1, v: 176400 },
+    { id: 'lata', n: 'Refrigerante lata 350 ml', cat: 'Bebidas', ncm: '2202.10.00', cfop: '5405', csosn: '500', cc: '200047', rev: 1, v: 567000, env: ENVIO, resp: RESPOSTA },
+    { id: 'dois', n: 'Refrigerante 2 litros', cat: 'Bebidas', ncm: '2202.10.00', cfop: '5405', csosn: '500', cc: '200047', rev: 1, v: 228000, env: ENVIO, resp: RESPOSTA },
+    { id: 'energ', n: 'Energético 250 ml', cat: 'Bebidas', ncm: '2202.99.00', cfop: '5405', csosn: '102', cc: '200047', rev: 1, v: 121000 },
+    { id: 'agua', n: 'Água mineral 500 ml', cat: 'Bebidas', ncm: '2201.10.00', cfop: '5405', csosn: '500', cc: '200047', rev: 1, v: 136000, env: ENVIO, resp: RESPOSTA },
+    { id: 'picole', n: 'Picolé de frutas', cat: 'Sobremesas', ncm: '2105.00.10', cfop: '5405', csosn: '500', cc: '200047', rev: 1, v: 54000, env: ENVIO, resp: RESPOSTA },
+    { id: 'brownie', n: 'Brownie', cat: 'Sobremesas', ncm: '1905.90.90', cfop: '5102', csosn: '102', cc: '200047', rev: 1, v: 88000, env: ENVIO, resp: RESPOSTA, nota: 'Comprado pronto de um fornecedor.' },
+    { id: 'vinho', n: 'Vinho tinto, taça', cat: 'Bebidas', ncm: '2204.21.00', cfop: '5102', csosn: '102', cc: '200047', rev: 1, v: 69000 },
+    { id: 'xburger', n: 'X-burger da casa', cat: 'Lanches', ncm: '2106.90.90', cfop: '5102', csosn: '102', cc: '', ficha: 1, v: 2148000, env: ENVIO },
+    { id: 'xsalada', n: 'X-salada da casa', cat: 'Lanches', ncm: '2106.90.90', cfop: '5102', csosn: '102', cc: '', ficha: 1, v: 1792000, env: ENVIO },
+    { id: 'batata', n: 'Batata frita média', cat: 'Porções', ncm: '2005.20.00', cfop: '5102', csosn: '102', cc: '', ficha: 1, v: 983000, env: ENVIO },
+    { id: 'suco', n: 'Suco de laranja 400 ml', cat: 'Bebidas', ncm: '2009.12.00', cfop: '5101', csosn: '102', cc: '000001', ficha: 1, v: 214000 },
+    { id: 'combo', n: 'Combo kids', cat: 'Combos', ncm: '2106.90.90', cfop: '5102', csosn: '102', cc: '', ficha: 1, v: 396000, na: ['2026-12-10', 'A Rita pediu para manter 5102 no combo com brinde.'] },
+    { id: 'chope', n: 'Chope 300 ml', cat: 'Bebidas', ncm: '2203.00.00', cfop: '5405', csosn: '500', cc: '', rev: 1, v: 196000, corr: ['2026-12-17', 'cfop', '5102', '5405', 'st-cfop'] },
+    { id: 'pudim', n: 'Pudim da casa', cat: 'Sobremesas', ncm: '2106.90.90', cfop: '5101', csosn: '102', cc: '200047', ficha: 1, v: 73000, corr: ['2026-12-19', 'cc', '000001', '200047', 'casa'] }
+  ];
+  var TOTAL_A_VENDA = 148;
+  function porP(id) { return P.filter(function (p) { return p.id === id; })[0]; }
+
+  /* ── as regras: a lista do Rio (Manual da NFC-e), o par CSOSN 500 com 5405 (MOC) e a sugestão da família (mig 601) ── */
+  var RJ_CFOP = ['5101', '5102', '5103', '5104', '5115', '5405', '5656', '5667'], RJ_CSOSN = ['102', '300', '500'], ST = ['5405', '5656', '5667'];
+  var CAMPO = { ncm: 'NCM', cfop: 'CFOP', csosn: 'CSOSN', cc: 'Classificação do IBS e da CBS' };
+  var CURTO = { ncm: 'NCM', cfop: 'CFOP', csosn: 'CSOSN', cc: 'IBS/CBS' };
+  var CC = { '200047': 'feito na casa', '000001': 'tributação integral' };
+  function pos4(n) { return +String(n).slice(0, 4) || 0; }
+  function alcool(n) { return pos4(n) >= 2203 && pos4(n) <= 2208; }
+  function sugere(p) {
+    if (alcool(p.ncm)) return '000001';
+    if (p.ficha) return '200047';
+    if (p.rev || p.csosn === '500' || String(p.ncm).slice(0, 2) === '22') return '000001';
+    return '200047';
+  }
+  var REGRA = {
+    ncm: { trava: 1, t: 'Sem NCM', pq: 'O NCM diz o que o produto é. Sem ele, a nota é recusada antes de ir à SEFAZ.', muda: 'A nota com este produto volta a sair.', fonte: 'O campo é obrigatório na nota', ids: ['MOC'] },
+    'st-cfop': { trava: 1, t: 'ICMS já pago, com o CFOP errado', pq: 'O CSOSN 500 diz que o ICMS foi pago antes, pelo fabricante. Ele só anda com o CFOP 5405; com outro, a SEFAZ recusa (rejeição 386).', muda: 'A nota com este produto volta a sair.', fonte: 'O CSOSN 500 pede o CFOP 5405', ids: ['MOC', 'RJ'] },
+    lista: { trava: 1, t: 'Código que o Rio não aceita', pq: 'A nota ao consumidor tem lista fechada de códigos no Rio. O que está no cadastro não faz parte dela.', muda: 'A nota com este produto volta a sair.', fonte: 'Só os códigos da lista do estado', ids: ['RJ', 'MOC'] },
+    'st-csosn': { t: 'CFOP de ICMS já pago, sem o CSOSN 500', pq: 'O CFOP 5405 diz que o ICMS já foi pago pelo fabricante, e o CSOSN 102 diz que não. Um dos dois está errado.', muda: 'Se o ICMS já veio pago, o contador separa esta venda no Simples; sem separar, a loja paga de novo.', fonte: 'O CFOP 5405 anda com o CSOSN 500', ids: ['RJ', 'AE-185'] },
+    'casa-cfop': { t: 'Prato da casa como revenda', pq: 'O produto tem ficha técnica: é feito na casa. O CFOP 5102 é o da mercadoria comprada pronta; o do que a casa faz é o 5101.', muda: 'Não muda o valor do imposto. Muda o que a nota declara.', fonte: 'O que a casa faz sai com 5101', ids: ['RJ'] },
+    alcool: { t: 'Bebida alcoólica como comida da casa', pq: 'Cerveja, vinho e destilado ficam fora da regra do restaurante, mesmo preparados na casa, como a caipirinha.', cc: 1, fonte: 'Bebida alcoólica fora da regra do restaurante', ids: ['BR-7'] },
+    revenda: { t: 'Revenda como comida da casa', pq: 'A regra do restaurante vale para o que a casa prepara. Este produto é comprado pronto.', cc: 1, fonte: 'Produto comprado pronto fora da regra do restaurante', ids: ['BR-7'] },
+    casa: { t: 'Feito na casa como revenda', pq: 'O produto tem ficha técnica e não tem álcool: entra na regra do restaurante.', cc: 1, fonte: 'Comida e bebida sem álcool feitas na casa', ids: ['BR-7'] }
+  };
+  var MUDA_CC = 'No Simples, não muda o valor: o percentual do IBS e da CBS é o mesmo nos dois códigos. Muda o que a nota declara a partir de 01/03/2027. No regime regular, mudaria o imposto: 6,30% no que a casa faz, 10,50% no resto ' + ref('BR-7') + ' ' + ref('BR-10') + '.';
+  function achados(p) {
+    var A = [];
+    if (!p.ncm) A.push(['ncm', 'ncm', '', '']);
+    if (p.csosn === '500' && ST.indexOf(p.cfop) < 0) A.push(['st-cfop', 'cfop', p.cfop, '5405']);
+    else if (RJ_CFOP.indexOf(p.cfop) < 0) A.push(['lista', 'cfop', p.cfop, '']);
+    if (RJ_CSOSN.indexOf(p.csosn) < 0) A.push(['lista', 'csosn', p.csosn, '102']);
+    else if (p.csosn !== '500' && ST.indexOf(p.cfop) >= 0) A.push(['st-csosn', 'csosn', p.csosn, '500']);
+    if (p.ficha && p.cfop === '5102') A.push(['casa-cfop', 'cfop', '5102', '5101']);
+    if (p.cc && p.cc !== sugere(p)) A.push([alcool(p.ncm) ? 'alcool' : p.ficha ? 'casa' : 'revenda', 'cc', p.cc, sugere(p)]);
+    return A;
+  }
+  function sitP(p) {
+    if (p.corr) return 'corrigido';
+    var A = achados(p);
+    if (A.some(function (a) { return REGRA[a[0]].trava; })) return 'trava';
+    if (p.na) return 'naplica';
+    if (!A.length) return 'certo';
+    return p.resp ? 'confirmou' : p.env ? 'contador' : 'combina';
+  }
+  var SIT = [['todos', 'Todos'], ['trava', 'A nota não sai'], ['combina', 'Não combina'], ['confirmou', 'O contador confirmou'], ['contador', 'Com o contador'], ['naplica', 'Não se aplica'], ['corrigido', 'Corrigidos']];
+  var CH = { trava: ['crit', 'A nota não sai'], combina: ['warn', 'Não combina'], confirmou: ['ouro', 'O contador confirmou'], contador: ['', 'Com o contador'], naplica: ['neu', 'Não se aplica'], corrigido: ['ok', 'Corrigido'] };
+  var ORDEM = {}; SIT.slice(1).forEach(function (s, i) { ORDEM[s[0]] = i; });
+  function em(s) { return P.filter(function (p) { return sitP(p) === s; }); }
+  function chipP(p) { var c = CH[sitP(p)]; return chip(c[0], c[1]); }
+  function nomes(L) { var N = L.map(function (p) { return p.n; }); return N.length < 2 ? N.join('') : N.slice(0, -1).join(', ') + ' e ' + N[N.length - 1]; }
+
+  /* ── a alíquota do Simples (Anexo I de 2027 e 2028) e a conta da linha, em inteiros, com o meio para o par ── */
+  var RBT12 = 1440000, FAIXA = { n: 4, nominal: 10.7, deduzir: 22500 };
+  var EFETIVA = (RBT12 * FAIXA.nominal / 100 - FAIXA.deduzir) / RBT12 * 100;
+  var P_CBS = Math.round(EFETIVA * 0.1533 * 1e4), P_IBS = Math.round(EFETIVA * 0.0017 * 1e4);
+  function linhaImp(c, p) { var x = c * p, q = Math.floor(x / 1e6), r = x - q * 1e6; return r > 5e5 || (r === 5e5 && q % 2) ? q + 1 : q; }
+  var NOTA = [['X-burger da casa', 1, 3290, '200047'], ['Batata frita média', 1, 1800, '200047'], ['Refrigerante lata 350 ml', 2, 700, '000001'], ['Cerveja long neck 330 ml', 1, 1290, '000001']]
+    .map(function (x) { var t = x[1] * x[2]; return { n: x[0], q: x[1], t: t, cc: x[3], cbs: linhaImp(t, P_CBS), ibs: linhaImp(t, P_IBS) }; });
+
+  /* ── a bebida que perde o desconto do PIS e da Cofins: 2202 e 2203; a água (2201), o vinho e o destilado nunca tiveram ── */
+  function bebidas() { return P.filter(function (p) { return pos4(p.ncm) >= 2201 && pos4(p.ncm) <= 2208; }).map(function (p) { return { p: p, perde: pos4(p.ncm) === 2202 || pos4(p.ncm) === 2203 }; }); }
+  function bebVend() { return soma(bebidas().filter(function (b) { return b.perde; }), function (b) { return b.p.v; }); }
+  function bebImp() { return Math.round(bebVend() * EFETIVA / 100 * 0.155); }
+
+  /* ── por dentro × por fora: a média de um mês, em centavos ── */
+  var M = { casa: 9120000, alcool: 840000, revenda: 2040000, app: 590000, gorjeta: 230000, compras: 4320000 };
+  function porFora(v, aliq) { return Math.round(v * aliq / (100 + aliq)); }
+  function contaD(pct) {
+    var receita = M.casa + M.alcool + M.revenda, das = Math.round(receita * EFETIVA / 100), parte = Math.round(das * 0.155);
+    var casa = porFora(M.casa - M.app, 6.3), alc = porFora(M.alcool, 10.5), rev = porFora(M.revenda, 10.5);
+    var cred = Math.round(porFora(M.compras, 10.5) * pct / 100), fora = das - parte + casa + alc + rev - cred;
+    return { receita: receita, das: das, parte: parte, casa: casa, alc: alc, rev: rev, cred: cred, fora: fora, dif: fora - das };
+  }
+
+  /* ── o que falta, loja por loja, para a nota de 01/03/2027 ── */
+  var loja = 'Loja Centro';
+  function pronta(l) {
+    var trava = em('trava'), semNcm = trava.filter(function (p) { return !p.ncm; }).length, outros = trava.length - semNcm;
+    var pend = em('combina').length + em('confirmou').length + em('contador').length, centro = l === 'Loja Centro';
+    return [
+      ['NCM em todos os produtos', semNcm ? 'crit' : 'ok', semNcm ? 'Falta' : 'Pronto', semNcm ? plural(semNcm, 'produto sem NCM', 'produtos sem NCM') + '.' : ''],
+      ['Códigos que o Rio aceita', outros ? 'crit' : 'ok', outros ? 'Falta' : 'Pronto', outros ? plural(outros, 'produto', 'produtos') + ' com código recusado.' : ''],
+      ['Classificação do IBS e da CBS', pend ? 'warn' : 'ok', pend ? 'Conferir' : 'Pronto', pend ? plural(pend, 'produto que não combina', 'produtos que não combinam') + '. Não trava a nota.' : ''],
+      ['Receita dos 12 meses', 'ouro', 'Todo mês', 'Vale a do mês da nota. Até o Regem ter 12 meses de vendas, informe a do PGDAS-D.'],
+      ['Certificado digital', 'ok', 'Pronto', 'Vale até 14/09/2027.'],
+      ['Taxa de serviço na nota', centro ? 'ok' : 'crit', centro ? 'Pronto' : 'Falta', centro ? 'Fora da nota, como o contador escolheu.' : 'Ninguém escolheu: a conta com taxa é recusada.'],
+      ['CNPJ dos aplicativos', centro ? 'ok' : 'warn', centro ? 'Pronto' : 'Falta', centro ? 'iFood e 99.' : 'O da 99. Sem ele, o pedido da 99 sai sem nota.'],
+      ['Nota de teste com os impostos novos', estado['n-est'] === 'passou' && centro ? 'ok' : 'warn', estado['n-est'] === 'passou' && centro ? 'Passou' : 'Falta', '']
+    ];
+  }
+
+  /* ── a lista ── */
+  var f = { sit: 'todos', txt: '', campo: '' };
+  function filt(comSit) {
+    var t = f.txt.trim().toLowerCase();
+    return P.filter(function (p) {
+      var s = sitP(p); if (s === 'certo') return false;
+      if (comSit && f.sit !== 'todos' && s !== f.sit) return false;
+      if (t && (p.n + ' ' + p.cat + ' ' + p.ncm + ' ' + p.cfop + ' ' + p.csosn + ' ' + p.cc).toLowerCase().indexOf(t) < 0) return false;
+      if (f.campo && !mudancas(p).some(function (m) { return m[1] === f.campo; })) return false;
+      return true;
+    }).sort(function (a, b) { return ORDEM[sitP(a)] - ORDEM[sitP(b)] || b.v - a.v; });
+  }
+  function mudancas(p) { return p.corr ? [[p.corr[4], p.corr[1], p.corr[2], p.corr[3]]] : achados(p); }
+  function deParaTxt(m) { return '<span class="cod"><b>' + CURTO[m[1]] + '</b> ' + (m[2] || 'em branco') + ' → ' + (m[3] || 'escolher') + '</span>'; }
+  function vendeu(p) { return gerente() ? '—' : R(p.v); }
+  function botaoP(p) { return '<button type="button" class="bt-a peq" data-abre="gav" data-tipo="prod" data-alvo="' + p.id + '" aria-label="Abrir ' + esc(p.n) + '">Abrir</button>'; }
+  function render() {
+    var certa = estado['c-est'] === 'certa', dias = dia(MARCO) - dia(HOJE);
+    $('c-leitura').innerHTML = '<b>Conferido</b> hoje, 06:10 · ' + TOTAL_A_VENDA + ' produtos à venda · regras lidas em ' + brc(NORMA);
+    $('c-pronta-sub').textContent = 'Faltam ' + dias + ' dias. O que cada loja precisa ter até lá:';
+    $('c-lojas').innerHTML = ['Loja Centro'].concat(gerente() ? [] : ['Loja Norte']).map(function (l) { return '<button type="button" data-loja="' + l + '" aria-pressed="' + (loja === l) + '">' + l + '</button>'; }).join('');
+    $('c-pronta').innerHTML = pronta(loja).map(function (x, i) {
+      if (certa && i < 3) x = [x[0], 'ok', 'Pronto', ''];
+      var teste = i === 7 && !gerente() ? '<button type="button" class="bt-a peq ir" data-grupo="vista" data-valor="nota">Abrir</button>' : '';
+      return '<li><span class="p-nome">' + x[0] + (x[3] ? '<small>' + x[3] + '</small>' : '') + '</span><span class="p-lado">' + chip(x[1], x[2]) + teste + '</span></li>';
+    }).join('');
+    var tr = certa ? [] : em('trava'), cb = certa ? [] : em('combina'), cf = certa ? [] : em('confirmou'), ct = certa ? [] : em('contador'), O = [];
+    if (tr.length) O.push(['<b>' + plural(tr.length, 'produto trava', 'produtos travam') + ' a nota</b><small>' + esc(nomes(tr)) + '.</small>', 'trava', 'Ver ' + (tr.length === 1 ? 'o produto' : 'os ' + tr.length)]);
+    if (cf.length) O.push(['<b>O contador confirmou ' + cf.length + '</b><small>Terça, ' + brc(RESPOSTA) + '. Prontos para corrigir de uma vez.</small>', 'confirmou', 'Ver os ' + cf.length]);
+    if (cb.length) O.push(['<b>' + plural(cb.length, 'produto não combina', 'produtos não combinam') + '</b><small>' + esc(nomes(cb)) + '. Ainda não foram ao contador.</small>', 'combina', 'Ver os ' + cb.length]);
+    if (ct.length) O.push(['<b>' + plural(ct.length, 'espera', 'esperam') + ' o contador</b><small>Na lista de sexta, ' + brc(ENVIO) + '. Se ele não responder, o Mister lembra em 5 dias úteis.</small>', 'contador', 'Ver os ' + ct.length]);
+    $('c-pede-t').textContent = gerente() ? 'O que está em aberto' : 'O que pede você';
+    $('c-pede-sub').textContent = O.length ? (gerente() ? 'Quem corrige é o presidente.' : 'Primeiro, o que faz a nota ser recusada.') : 'Nada pede você agora.';
+    $('c-pede').innerHTML = O.map(function (x) { return '<li><div>' + x[0] + '<div class="acoes-l"><button type="button" class="bt-a peq" data-ver="' + x[1] + '">' + x[2] + '</button></div></div></li>'; }).join('');
+    $('c-bebida').innerHTML = '<p>Refrigerante, energético e cerveja perdem, em 01/01, o desconto do PIS e da Cofins no Simples ' + ref('AE-125') + '.</p>' +
+      '<div class="numeros"><div class="numero"><small>Vendeu de 01 a 22/12</small><b>' + R(bebVend()) + '</b></div><div class="numero"><small>Imposto a mais, com a regra de janeiro</small><b>' + R(bebImp()) + '</b></div></div>' +
+      '<p class="dica">15,5% do DAS dessa venda. É uma conta aproximada; o contador confirma.</p><div class="acoes-l"><button type="button" class="bt-a peq" data-abre="dlg" data-resp="bebida">Ver a lista</button></div>';
+
+    var base = filt(false), L = filt(true);
+    $('c-n').textContent = String(base.length);
+    $('c-sits').innerHTML = SIT.map(function (s) {
+      var n = s[0] === 'todos' ? base.length : base.filter(function (p) { return sitP(p) === s[0]; }).length;
+      if (!n && s[0] !== 'todos' && f.sit !== s[0]) return '';
+      return '<button type="button" data-sit="' + s[0] + '" aria-pressed="' + (f.sit === s[0]) + '">' + s[1] + ' <span class="n">' + n + '</span></button>';
+    }).join('');
+    $('c-tbody').innerHTML = L.map(function (p) {
+      return '<tr><td><span class="t-nome">' + esc(p.n) + '</span><span class="t-sub">' + p.cat + '</span></td><td><div class="t-chips">' + chipP(p) + '</div></td><td>' + mudancas(p).map(deParaTxt).join('') + '</td><td><span class="t-num">' + vendeu(p) + '</span></td><td class="t-acao">' + botaoP(p) + '</td></tr>';
+    }).join('');
+    $('c-cartoes').innerHTML = L.map(function (p) {
+      return '<li class="linha"><div class="l-corpo"><span class="l-nome">' + esc(p.n) + '</span><span class="l-meta">' + p.cat + (gerente() ? '' : ' · vendeu ' + R(p.v)) + '</span><div class="l-meta">' + mudancas(p).map(deParaTxt).join('') + '</div><div class="l-chips">' + chipP(p) + '</div></div><div class="l-acao">' + botaoP(p) + '</div></li>';
+    }).join('');
+    $('c-nada').hidden = L.length > 0;
+  }
+
+  /* ── a nota de teste ── */
+  function renderNota() {
+    $('n-tbody').innerHTML = NOTA.map(function (x) {
+      return '<tr><td data-rotulo="Item"><b>' + x.q + ' × ' + esc(x.n) + '</b></td><td data-rotulo="Valor">' + R(x.t) + '</td><td data-rotulo="Classificação"><span class="mono">' + x.cc + '</span><small>' + CC[x.cc] + '</small></td><td data-rotulo="CBS">' + R(x.cbs) + '</td><td data-rotulo="IBS">' + R(x.ibs) + '</td><td data-rotulo="Regra oficial">' + chip('ok', 'Igual') + '</td></tr>';
+    }).join('') + '<tr><td data-rotulo="Item"><b>Total</b></td><td data-rotulo="Valor"><b>' + R(soma(NOTA, function (x) { return x.t; })) + '</b></td><td data-rotulo="Classificação">—</td><td data-rotulo="CBS"><b>' + R(soma(NOTA, function (x) { return x.cbs; })) + '</b></td><td data-rotulo="IBS"><b>' + R(soma(NOTA, function (x) { return x.ibs; })) + '</b></td><td data-rotulo="Regra oficial">' + chip('ok', 'Igual') + '</td></tr>';
+    $('n-aliq').innerHTML = [['Receita dos 12 meses', R(RBT12 * 100) + '<small>De dezembro de 2025 a novembro de 2026, do PGDAS-D.</small>'], ['Faixa do Simples', FAIXA.n + 'ª, no Anexo I ' + ref('BR-42')], ['Alíquota da loja', n4(EFETIVA) + '%'], ['A parte da CBS', n4(P_CBS / 1e4) + '%<small>15,33% da alíquota.</small>'], ['A parte do IBS', n4(P_IBS / 1e4) + '%<small>0,17% da alíquota.</small>']]
+      .map(function (x) { return '<dt>' + x[0] + '</dt><dd>' + x[1] + '</dd>'; }).join('');
+  }
+
+  /* ── por dentro × por fora ── */
+  function linhaC(rot, sub, v, tot) { return '<dt' + (tot ? ' class="tot"' : '') + '>' + rot + (sub ? '<small>' + sub + '</small>' : '') + '</dt><dd' + (tot ? ' class="tot"' : '') + '>' + v + '</dd>'; }
+  function renderDentro() {
+    var pct = Number(estado['d-cred']), c = contaD(pct), max = contaD(100);
+    $('d-dentro').innerHTML = linhaC('Venda do mês', 'sem a gorjeta', R(c.receita)) + linhaC('DAS', n4(EFETIVA) + '% da venda', R(c.das)) + linhaC('Dele, IBS e CBS', '15,5% do DAS', R(c.parte)) + linhaC('Total', '', R(c.das), 1);
+    $('d-fora').innerHTML = linhaC('DAS sem o IBS e a CBS', '', R(c.das - c.parte)) + linhaC('Feito na casa', '6,30%, sem a comissão do aplicativo', R(c.casa)) + linhaC('Bebida alcoólica', '10,50%', R(c.alc)) + linhaC('Revenda', '10,50%', R(c.rev)) +
+      linhaC('Crédito das compras', pct === 100 ? 'todas, com o imposto cheio' : pct ? 'metade das compras' : 'nenhuma compra', R(-c.cred)) + linhaC('Total', '', R(c.fora), 1);
+    $('d-result').innerHTML = faixa('ouro', 'Por fora custaria ' + R(c.dif) + ' a mais por mês', (pct === 100 ? 'Este já é o melhor caso, com crédito em todas as compras. ' : 'No melhor caso, com crédito em todas as compras, seriam ' + R(max.dif) + ' a mais. ') + 'Com estes números, por fora não compensa. A escolha é sua, com o contador.');
+    var T = [['Comida e bebida sem álcool feitas na casa', M.casa, 'As vendas do Regem, pela ficha técnica', 'Alíquota 40% menor: 6,30% ' + ref('BR-7')], ['Bebida alcoólica', M.alcool, 'As vendas do Regem, pelo NCM', 'Alíquota cheia: 10,50% ' + ref('BR-10')], ['Revenda', M.revenda, 'As vendas do Regem, pelo item de estoque', 'Alíquota cheia: 10,50%'],
+      ['Comissão dos aplicativos', M.app, 'O que o iFood e a 99 descontaram', 'Sai da conta, se a nota separar ' + ref('BR-7')], ['Gorjeta repassada à equipe', M.gorjeta, 'A taxa de serviço do salão', 'Fora da conta nos dois lados, até 15% da venda'], ['Compras', M.compras, 'Recebimento e Notas de compra', 'Viram crédito, se a nota trouxer o imposto']];
+    $('d-tbody').innerHTML = T.map(function (x) { return '<tr><td data-rotulo="Número"><b>' + x[0] + '</b></td><td data-rotulo="Valor">' + R(x[1]) + '</td><td data-rotulo="De onde vem">' + x[2] + '</td><td data-rotulo="Por fora, o que acontece">' + x[3] + '</td></tr>'; }).join('');
+  }
+
+  /* ── os números das conversas e as regras dos ajustes ── */
+  function renderFixos() {
+    var tr = em('trava'), cf = em('confirmou').length;
+    $('z-trava').textContent = $('z-trava2').textContent = String(tr.length); $('z-comb').textContent = String(P.filter(function (p) { return ['combina', 'confirmou', 'contador'].indexOf(sitP(p)) >= 0; }).length);
+    $('z-trava-l').innerHTML = tr.filter(function (p) { return !p.ncm; }).map(function (p) { return '<b>' + esc(p.n) + '</b>'; }).join(' e ') + ', sem NCM. ' + tr.filter(function (p) { return p.ncm; }).map(function (p) { return '<b>' + esc(p.n) + '</b>'; }).join(' e ') + ', com um código que a SEFAZ do Rio recusa.';
+    $('z-smash').textContent = R(porP('smash').v); $('z-conf').textContent = String(cf); $('z-enviar').textContent = $('z-enviar2').textContent = 'enviar ' + cf;
+    $('z-beb').textContent = R(bebVend()); $('z-beb-imp').textContent = R(bebImp()); $('z-fora').textContent = R(contaD(100).dif);
+    $('aj-regras').innerHTML = Object.keys(REGRA).map(function (k) { var r = REGRA[k]; return '<div class="aj"><div><span class="rot-aj">' + r.t + '</span><span class="ajuda">' + r.fonte + ' ' + r.ids.map(ref).join(' ') + '</span></div><div class="ctrl"><span class="trava">Lida em ' + br(NORMA) + '</span></div></div>'; }).join('');
+  }
+
+  /* ── a gaveta do produto ── */
+  function valorCod(campo, v) { return v ? '<span class="mono">' + v + '</span>' + (campo === 'cc' ? '<small>' + CC[v] + '</small>' : '') : campo === 'cc' ? 'Automático' : 'em branco'; }
+  function montarGav(o) {
+    var p = porP(o.dataset.alvo), s = sitP(p), m = mudancas(p), g = gerente();
+    var topo = { trava: ['crit', 'A nota com este produto não sai', 'O Regem recusa antes de mandar, para não gastar número.'], combina: ['warn', 'A nota sai, mas declara errado', 'Mande ao contador ou corrija, se já souber a resposta.'], confirmou: ['ouro', 'O contador confirmou na terça, ' + brc(RESPOSTA), 'Falta só corrigir.'], contador: ['info', 'Com o contador desde sexta, ' + brc(ENVIO), 'Sem resposta ainda. A nota continua saindo.'], naplica: ['info', 'Fica como está', p.na ? esc(p.na[1]) : ''], corrigido: ['ok', 'Corrigido em ' + (p.corr ? brc(p.corr[0]) : ''), 'Vale para as notas emitidas depois.'] }[s];
+    var linhas = ['ncm', 'cfop', 'csosn', 'cc'].map(function (k) {
+      var x = m.filter(function (y) { return y[1] === k; })[0], hoje = p.corr && x ? x[2] : p[k], novo = x ? (x[3] ? valorCod(k, x[3]) : 'escolher') : 'fica igual';
+      return '<tr><td data-rotulo="Código"><b>' + CAMPO[k] + '</b></td><td data-rotulo="' + (p.corr ? 'Antes' : 'Hoje') + '">' + valorCod(k, hoje) + '</td><td data-rotulo="' + (p.corr ? 'Depois' : 'Proposto') + '">' + (x ? '<b>' + novo + '</b>' : novo) + '</td></tr>';
+    }).join('');
+    var hist = [];
+    if (p.nota) hist.push([p.nota, '']);
+    if (p.env) hist.push(['Foi ao contador na lista de 9 produtos', 'Sexta, ' + brc(ENVIO) + ', por você, pelo WhatsApp']);
+    if (p.resp) hist.push(['O contador confirmou', 'Terça, ' + brc(RESPOSTA) + '. Quem marcou: você']);
+    if (p.na) hist.push(['Marcado como "não se aplica"', brs(p.na[0]) + ', por você']);
+    if (p.corr) hist.push(['Corrigido com o PIN', brs(p.corr[0]) + ', por você']);
+    if (!hist.length) hist.push(['Achado na conferência de hoje, 06:10', '']);
+    $('gv-t').textContent = p.n; $('gv-s').textContent = p.cat + (g ? '' : ' · vendeu ' + R(p.v) + ' de 01 a 22/12');
+    $('gv-corpo').innerHTML = '<div class="g-sec">' + faixa(topo[0], topo[1], topo[2]) + '</div>' +
+      sec(p.corr ? 'Antes e depois' : 'Hoje e proposto', '<div class="tab-caixa"><table class="tab"><caption class="sr">Os códigos do produto</caption><thead><tr><th>Código</th><th>' + (p.corr ? 'Antes' : 'Hoje') + '</th><th>' + (p.corr ? 'Depois' : 'Proposto') + '</th></tr></thead><tbody>' + linhas + '</tbody></table></div>') +
+      sec('Por quê', m.map(function (x) { var r = REGRA[x[0]]; return '<p><b>' + r.t + '.</b> ' + r.pq + ' ' + r.ids.map(ref).join(' ') + '</p>'; }).join('') + '<p class="dica">Normas lidas em ' + br(NORMA) + '.</p>') +
+      sec('O que muda', m.map(function (x) { return '<p>' + (REGRA[x[0]].cc ? MUDA_CC : REGRA[x[0]].muda) + '</p>'; }).filter(function (t, i, L) { return L.indexOf(t) === i; }).join('') + '<p class="dica">Vale para as próximas notas, nas duas lojas. A nota já emitida não muda.</p>') +
+      sec('O que aconteceu', passos(hist));
+    var A = '';
+    if (g) A = s === 'trava' || s === 'combina' ? bt('pedir', 'Pedir ao presidente', 'pri', 'prod', p.id) : '';
+    else if (s === 'naplica') A = bt('voltar', 'Voltar a conferir', '', 'prod', p.id);
+    else if (s !== 'corrigido') A = bt('corrigir', 'Corrigir com o PIN', 'pri', 'prod', p.id) + (s === 'trava' || s === 'combina' ? bt('mandar1', 'Mandar ao contador', '', 'prod', p.id) : '') + (s === 'contador' ? bt('resposta', 'Ele respondeu', '', 'prod', p.id) : '') + (s === 'trava' ? '' : bt('naplica', 'Não se aplica', '', 'prod', p.id));
+    $('gv-pe').innerHTML = A + FECHAR; $('gv-corpo').scrollTop = 0;
+  }
+
+  /* ── o diálogo de cada ação ── */
+  var PIN = '<div class="frase">A sua frase: <b>"pão na chapa às seis"</b><small>Se esta não for a sua frase, não digite o PIN.</small></div><label class="campo" for="dl-pin">Seu PIN de aprovação</label><input class="inp pin-inp" id="dl-pin" inputmode="numeric" maxlength="8" autocomplete="off"><p class="erro-pin" hidden>O PIN não confere. Restam 4 tentativas.</p><p class="dica">No protótipo: 000000 mostra o erro; qualquer outro de 6 a 8 números vale.</p>';
+  function MOTIVO(rot, ph) { return '<label class="campo" for="dl-motivo">' + rot + '</label><textarea class="inp" id="dl-motivo" placeholder="' + esc(ph) + '"></textarea>'; }
+  function TEXTO(t) { return '<label class="campo" for="dl-texto">A mensagem</label><textarea class="inp" id="dl-texto" readonly rows="6">' + esc(t) + '</textarea>'; }
+  var CONTADOR = kvp([['Para', 'Rita Moraes, Contábil Horizonte'], ['Vai junto', 'A planilha: produto, código de hoje, proposto e a regra. Sem os valores de venda']]);
+  var MANDAR = '<button type="button" class="bt-a" data-toast="No protótipo, nada é baixado.">Baixar a planilha</button><button type="button" class="bt-a pri" data-faz data-feito="Mandado ao contador. Quando ele responder, marque aqui.">Mandar pelo WhatsApp</button>';
+  function listaProd(L) { return lista(L.map(function (p) { return '<b>' + esc(p.n) + '</b><br>' + mudancas(p).map(deParaTxt).join(''); })); }
+  function montarDlg(o) {
+    var resp = o.dataset.resp, p = o.dataset.alvo ? porP(o.dataset.alvo) : null, t = '', c = '', ok = '', voltar = '<button type="button" class="bt-a" data-fecha>Voltar</button>';
+    if (resp === 'corrigir') {
+      var m = mudancas(p);
+      t = 'Corrigir ' + p.n + '?';
+      c = (p.ncm ? '<p>' + m.map(deParaTxt).join('') + '</p>' : '<label class="campo" for="dl-ncm">Qual é o NCM?</label><select class="inp" id="dl-ncm" data-obriga><option value="">Escolha</option><option>2106.90.90 · preparação alimentícia (o do X-burger da casa)</option><option>1602.50.00 · preparação de carne bovina</option><option>2103.90.91 · molho ou condimento, até 1 kg</option><option>2005.20.00 · batata preparada, não congelada</option></select><p class="dica">Os códigos vêm da tabela oficial. Em dúvida, mande ao contador antes.</p>') +
+        (sitP(p) === 'contador' ? faixa('warn', 'O contador ainda não respondeu', 'Você pode corrigir um produto sem esperar. Fica escrito no histórico.') : '') + PIN;
+      ok = '<button type="button" class="bt-a pri" data-pin-ok data-feito="Corrigido com o PIN. Vale para as próximas notas.">Corrigir</button>';
+    } else if (resp === 'enviarn') {
+      var cf = em('confirmou'), frase = 'enviar ' + cf.length;
+      t = 'Corrigir os ' + cf.length + ' que o contador confirmou?';
+      c = listaProd(cf) + '<label class="campo" for="dl-digitado">Para continuar, digite <b>' + frase + '</b></label><input class="inp" id="dl-digitado" data-espera="' + frase + '" autocomplete="off">' + PIN;
+      ok = '<button type="button" class="bt-a pri" data-pin-ok data-feito="' + cf.length + ' produtos corrigidos com o PIN.">Corrigir os ' + cf.length + '</button>';
+    } else if (resp === 'mandar' || resp === 'mandar1') {
+      var L = resp === 'mandar1' ? [p] : em('trava').concat(em('combina'));
+      t = 'Mandar ' + (L.length === 1 ? '1 produto' : L.length + ' produtos') + ' ao contador?';
+      c = CONTADOR + TEXTO('Olá, Rita. Segue a lista de códigos fiscais da Burger da Praça para conferir: ' + nomes(L) + '. Em cada um, o código de hoje, o proposto e a regra. Pode responder na própria planilha: certo, ou qual é o código.');
+      ok = MANDAR;
+    } else if (resp === 'conta') {
+      t = 'Mandar a conta ao contador?';
+      c = kvp([['Para', 'Rita Moraes, Contábil Horizonte'], ['Vai junto', 'A planilha com os números da loja, as duas contas e as fontes']]) + TEXTO('Olá, Rita. Segue a conta do IBS e da CBS por dentro e por fora do Simples, com os números da Burger da Praça. A janela é de 01 a 31/03/2027 e vale de julho a dezembro. O que você recomenda?');
+      ok = MANDAR;
+    } else if (resp === 'resposta') {
+      t = 'O que o contador respondeu?';
+      c = '<fieldset class="opcoes"><legend>' + esc(p.n) + '</legend>' + ['Está certo corrigir', 'O código é outro', 'Fica como está'].map(function (x, i) { return '<label class="marca-caixa" for="dl-r' + i + '"><input type="radio" name="dl-r" id="dl-r' + i + '"' + (i ? '' : ' checked') + '><span>' + x + '</span></label>'; }).join('') + '</fieldset><label class="campo" for="dl-obs">Observação (opcional)</label><input class="inp" id="dl-obs" autocomplete="off">';
+      ok = '<button type="button" class="bt-a pri" data-faz data-feito="Resposta guardada. Agora dá para corrigir.">Guardar a resposta</button>';
+    } else if (resp === 'naplica') {
+      t = 'Deixar como está?';
+      c = '<p>O produto sai da lista e volta se alguém mudar o código dele.</p>' + MOTIVO('Por quê?', 'Por exemplo: o contador pediu para manter');
+      ok = '<button type="button" class="bt-a pri" data-faz data-precisa data-feito="Guardado com o motivo.">Deixar como está</button>';
+    } else if (resp === 'voltar') {
+      t = 'Voltar a conferir ' + p.n + '?'; c = '<p>O produto volta à lista, com o que não combina.</p>';
+      ok = '<button type="button" class="bt-a pri" data-faz data-feito="Voltou à lista.">Voltar a conferir</button>';
+    } else if (resp === 'pedir') {
+      t = 'Pedir ao presidente?'; c = '<p>O pedido vai pela caixa "Para você" do Mister, com o produto e o que falta.</p>';
+      ok = '<button type="button" class="bt-a pri" data-faz data-feito="Pedido feito.">Pedir</button>';
+    } else if (resp === 'bebida') {
+      t = 'A bebida vendida de 01 a 22/12';
+      c = '<div class="tab-caixa"><table class="tab"><caption class="sr">Bebidas vendidas e o desconto do PIS e da Cofins</caption><thead><tr><th>Bebida</th><th>Vendeu</th><th>PIS e Cofins em janeiro</th></tr></thead><tbody>' +
+        bebidas().sort(function (a, b) { return b.perde - a.perde || b.p.v - a.p.v; }).map(function (b) { return '<tr><td data-rotulo="Bebida"><b>' + esc(b.p.n) + '</b><small>NCM ' + b.p.ncm + '</small></td><td data-rotulo="Vendeu">' + R(b.p.v) + '</td><td data-rotulo="PIS e Cofins em janeiro">' + (b.perde ? chip('warn', 'Perde o desconto') : chip('neu', 'Não tinha')) + '</td></tr>'; }).join('') + '</tbody></table></div><p class="dica">A água mineral, o vinho e o destilado não estão na lista da lei ' + ref('AE-189') + ' ' + ref('AE-308') + '. O último DAS com a separação é o de dezembro, pago em 20/01/2027. O ICMS já pago continua separado.</p>';
+      ok = '<button type="button" class="bt-a pri" data-faz data-feito="Pergunta mandada ao contador, com a lista.">Perguntar ao contador</button>';
+    } else if (resp === 'testar') {
+      t = 'Fazer a nota de teste?';
+      c = lista(['Vai ao ambiente de teste da SEFAZ do Rio. Não tem valor fiscal e não mexe no caixa.', 'Leva um produto de cada tipo: feito na casa, revenda e bebida alcoólica.', 'Usa a série de teste. A numeração das notas de verdade não anda.']);
+      ok = '<button type="button" class="bt-a pri" data-faz data-feito="No protótipo, nada é emitido. Veja o resultado em &quot;Passou&quot;.">Fazer a nota de teste</button>';
+    } else if (resp === 'salvar') {
+      t = 'Salvar as alterações?'; c = lista(mudancasAj());
+      ok = '<button type="button" class="bt-a pri" data-faz data-salva data-feito="Ajustes salvos.">Salvar</button>';
+    }
+    $('dl-t').textContent = t; $('dl-corpo').innerHTML = c; $('dl-bts').innerHTML = voltar + ok;
+  }
+  function mudancasAj() {
+    return Array.prototype.filter.call(document.querySelectorAll('#v-ajustes [data-aj]'), mudouAj).map(function (el) {
+      var nome = el.closest('.aj').querySelector('.rot-aj').textContent, liga = el.classList.contains('liga');
+      return '<b>' + esc(nome) + '</b>: ' + (liga ? (valAj(el) === 'true' ? 'ligado' : 'desligado') : esc(el.options[el.selectedIndex].text));
+    });
+  }
+
+  /* O botão só fica pronto com o que o diálogo pede: o PIN, o motivo, a escolha ou a frase digitada. */
+  function conferir(caixa) {
+    var pin = caixa.querySelector('.pin-inp'), mot = caixa.querySelector('#dl-motivo'), dig = caixa.querySelector('[data-espera]'), esc1 = caixa.querySelector('[data-obriga]');
+    if (pin) pin.value = pin.value.replace(/\D/g, '').slice(0, 8);
+    var pronto = (!pin || pin.value.length >= 6) && (!mot || !!mot.value.trim()) && (!esc1 || !!esc1.value) && (!dig || dig.value.trim().toLowerCase() === dig.dataset.espera);
+    caixa.querySelectorAll('[data-pin-ok], [data-precisa]').forEach(function (b) { b.disabled = !pronto; });
+  }
+  document.addEventListener('input', function (e) { var c = e.target.closest('.ov-dialogo'); if (c) conferir(c); });
+  document.addEventListener('change', function (e) { var c = e.target.closest('.ov-dialogo'); if (c) conferir(c); });
+
+  /* ── gaveta e diálogo: a pilha, e o Esc fecha só o de cima ── */
+  var pilha = [];
+  function abrir(id, origemEl) {
+    var el = $(id), n = pilha.length, fundo = document.createElement('div');
+    if (id === 'gav') montarGav(origemEl);
+    if (id === 'dlg') montarDlg(origemEl);
+    el.querySelectorAll('.pin-inp').forEach(function (i) { i.value = ''; });
+    el.querySelectorAll('.erro-pin').forEach(function (e) { e.hidden = true; });
+    el.querySelectorAll('[data-pin-ok], [data-precisa]').forEach(function (b) { b.disabled = true; });
+    fundo.className = 'ov-fundo'; fundo.style.zIndex = String(40 + n * 10); el.style.zIndex = String(41 + n * 10);
+    document.body.appendChild(fundo); el.hidden = false; pilha.push({ el: el, fundo: fundo, origem: origemEl }); fundo.addEventListener('click', fechar);
+    var foco = el.querySelector('textarea:not([readonly]), input:not([type="radio"]):not([type="checkbox"]):not([type="file"]), [data-fecha]'); if (foco) foco.focus();
+  }
+  function fechar() { var t = pilha.pop(); if (!t) return; t.el.hidden = true; t.fundo.remove(); if (t.origem && document.body.contains(t.origem)) t.origem.focus(); }
+  document.addEventListener('keydown', function (e) { if (e.key === 'Escape' && pilha.length) { e.preventDefault(); fechar(); } });
+  var toastEl = document.createElement('div'); toastEl.id = 'toast'; toastEl.setAttribute('role', 'status'); toastEl.hidden = true; document.body.appendChild(toastEl);
+  function toast(t) { toastEl.textContent = t; toastEl.hidden = false; clearTimeout(toast.t); toast.t = setTimeout(function () { toastEl.hidden = true; }, 2800); }
+  /* ── os ajustes: o que mudou, a contagem, os filtros e a barra ── */
+  var ajSit = 'todos', ajTxt = '';
+  function valAj(el) { return el.classList.contains('liga') ? el.getAttribute('aria-checked') : el.value; }
+  function mudouAj(el) { return valAj(el) !== el.dataset.v0; }
+  function desenharAj() {
+    var els = Array.prototype.slice.call(document.querySelectorAll('#v-ajustes [data-aj]'));
+    var n = 0, ligados = 0, desligados = 0;
+    els.forEach(function (el) {
+      var m = mudouAj(el); if (m) n++;
+      el.closest('.aj').classList.toggle('mudou', m);
+      if (el.classList.contains('liga')) { var on = el.getAttribute('aria-checked') === 'true'; if (on) ligados++; else desligados++; el.previousElementSibling.textContent = on ? 'Ligado' : 'Desligado'; }
+    });
+    var vis = 0, grupos = document.querySelectorAll('#v-ajustes .grupo');
+    grupos.forEach(function (g) {
+      var algum = 0;
+      g.querySelectorAll('.aj').forEach(function (row) {
+        var el = row.querySelector('[data-aj]'), txt = row.textContent.toLowerCase(), ok = !ajTxt || txt.indexOf(ajTxt) >= 0;
+        if (ajSit !== 'todos') ok = ok && !!el && (ajSit === 'mudou' ? mudouAj(el) : el.classList.contains('liga') && (el.getAttribute('aria-checked') === 'true') === (ajSit === 'ligados'));
+        row.hidden = !ok; if (ok && el) { algum++; vis++; } else if (ok) algum++;
+      });
+      g.hidden = !algum;
+      var lg = g.querySelectorAll('.liga[data-aj]'), on = Array.prototype.filter.call(lg, function (b) { return b.getAttribute('aria-checked') === 'true'; }).length;
+      var nAj = g.querySelectorAll('[data-aj]').length;
+      g.querySelector('.ajustes-cont').textContent = lg.length ? on + ' de ' + lg.length + (lg.length === 1 ? ' ligado' : ' ligados') : nAj ? plural(nAj, 'ajuste', 'ajustes') : 'só para ler';
+    });
+    $('ajustes-nada').hidden = vis > 0 || (ajSit === 'todos' && !ajTxt);
+    $('ajustes-resumo').textContent = (vis === els.length ? plural(els.length, 'ajuste', 'ajustes') : vis + ' de ' + plural(els.length, 'ajuste', 'ajustes')) + ' em ' + grupos.length + ' grupos' + (n ? ' · ' + plural(n, 'alteração ainda não salva', 'alterações ainda não salvas') : '');
+    $('ajustes-sits').innerHTML = [['todos', 'Todos', els.length], ['ligados', 'Ligados', ligados], ['desligados', 'Desligados', desligados], ['mudou', 'Alterados, sem salvar', n]].map(function (s) { return '<button type="button" data-ajsit="' + s[0] + '" aria-pressed="' + (ajSit === s[0]) + '">' + s[1] + ' <span class="n">' + s[2] + '</span></button>'; }).join('');
+    $('ajustes-barra').hidden = !n || estado['ajustes-quem'] !== 'presidente' || estado.vista !== 'ajustes';
+    $('ajustes-barra-n').textContent = plural(n, 'alteração ainda não salva', 'alterações ainda não salvas');
+  }
+  function voltarAj() { document.querySelectorAll('#v-ajustes [data-aj]').forEach(function (el) { if (el.classList.contains('liga')) el.setAttribute('aria-checked', el.dataset.v0); else el.value = el.dataset.v0; }); }
+  function salvarAj() { document.querySelectorAll('#v-ajustes [data-aj]').forEach(function (el) { el.dataset.v0 = valAj(el); }); desenharAj(); }
+  function prepararAj(v) {
+    voltarAj();
+    if (v === 'com') { $('aj-dias').value = '3'; document.querySelector('[aria-labelledby="aj-r-norma"]').setAttribute('aria-checked', 'true'); }
+    desenharAj();
+  }
+
+  function aplicar() {
+    if (gerente()) loja = 'Loja Centro';
+    document.querySelectorAll('[data-grupo]').forEach(function (b) { if (b.classList.contains('ir')) return; b.setAttribute('aria-pressed', String(estado[b.dataset.grupo] === b.dataset.valor)); });
+    document.querySelectorAll('[data-mostra]').forEach(function (el) { el.hidden = !el.getAttribute('data-mostra').trim().split(/\s+/).every(function (c) { var i = c.indexOf(':'); return c.slice(i + 1).split('|').indexOf(estado[c.slice(0, i)]) !== -1; }); });
+    render(); renderNota(); renderDentro(); desenharAj();
+  }
+  document.querySelectorAll('[data-padrao]').forEach(function (b) { estado[b.dataset.grupo] = b.dataset.valor; });
+  var h0 = location.hash.slice(1); if (h0 && document.querySelector('.aba[data-valor="' + h0 + '"]')) estado.vista = h0;
+  renderFixos();
+  document.addEventListener('click', function (e) {
+    var a = e.target.closest ? e.target : null; if (!a) return; var x;
+    if ((x = a.closest('[data-pin-ok]')) && !x.disabled) {
+      var caixa = x.closest('.ov-dialogo'), pin = caixa.querySelector('.pin-inp');
+      if (pin && pin.value === '000000') { var er = caixa.querySelector('.erro-pin'); if (er) er.hidden = false; pin.value = ''; x.disabled = true; pin.focus(); return; }
+      toast(x.dataset.feito); while (pilha.length) fechar(); return;
+    }
+    if ((x = a.closest('[data-faz]')) && !x.disabled) { if (x.hasAttribute('data-salva')) salvarAj(); toast(x.dataset.feito); while (pilha.length) fechar(); return; }
+    if ((x = a.closest('[data-sit]'))) { f.sit = x.dataset.sit; render(); document.querySelector('[data-sit="' + f.sit + '"]').focus(); return; }
+    if ((x = a.closest('[data-ver]'))) { f = { sit: x.dataset.ver, txt: '', campo: '' }; $('c-txt').value = ''; $('c-regra').value = ''; render(); var b = document.querySelector('[data-sit="' + f.sit + '"]'); b.scrollIntoView({ block: 'center' }); b.focus({ preventScroll: true }); return; }
+    if ((x = a.closest('[data-loja]'))) { loja = x.dataset.loja; render(); document.querySelector('[data-loja="' + loja + '"]').focus(); return; }
+    if ((x = a.closest('[data-ajsit]'))) { ajSit = x.dataset.ajsit; desenharAj(); document.querySelector('[data-ajsit="' + ajSit + '"]').focus(); return; }
+    if ((x = a.closest('button.liga[data-aj]'))) { x.setAttribute('aria-checked', String(x.getAttribute('aria-checked') !== 'true')); desenharAj(); return; }
+    if (a.closest('#ajustes-descartar')) { voltarAj(); desenharAj(); toast('Alterações descartadas.'); return; }
+    if (a.closest('#c-limpa')) { f = { sit: 'todos', txt: '', campo: '' }; $('c-txt').value = ''; $('c-regra').value = ''; render(); return; }
+    if ((x = a.closest('[data-abre]')) && !x.disabled) { abrir(x.dataset.abre, x); return; }
+    if ((x = a.closest('[data-toast]')) && !x.disabled) toast(x.dataset.toast);
+    if ((x = a.closest('[data-fecha]')) && !x.disabled) fechar();
+    if ((x = a.closest('[data-grupo][data-valor]'))) {
+      while (pilha.length) fechar();
+      estado[x.dataset.grupo] = x.dataset.valor;
+      if (x.dataset.grupo === 'ajustes-mud') prepararAj(x.dataset.valor);
+      aplicar();
+      if (x.dataset.grupo === 'vista') { if (history.replaceState) history.replaceState(null, '', '#' + x.dataset.valor); window.scrollTo(0, 0); }
+    }
+  });
+  $('c-txt').addEventListener('input', function (e) { f.txt = e.target.value; render(); });
+  $('c-regra').addEventListener('change', function (e) { f.campo = e.target.value; render(); });
+  $('ajustes-busca').addEventListener('input', function (e) { ajTxt = e.target.value.trim().toLowerCase(); desenharAj(); });
+  document.querySelectorAll('#v-ajustes input[data-aj], #v-ajustes select[data-aj]').forEach(function (el) { el.addEventListener('input', desenharAj); el.addEventListener('change', desenharAj); });
+  aplicar();
+  /* As contas, para conferir de fora. */
+  function retrato() {
+    return {
+      sits: P.reduce(function (o, p) { o[p.id] = sitP(p) + ' ' + mudancas(p).map(function (m) { return m[0] + ':' + m[2] + '>' + m[3]; }).join(','); return o; }, {}),
+      efetiva: n4(EFETIVA), pCBS: P_CBS, pIBS: P_IBS, nota: NOTA, bebVend: bebVend(), bebImp: bebImp(),
+      dentro: { nenhuma: contaD(0), metade: contaD(50), todas: contaD(100) }, dias: dia(MARCO) - dia(HOJE)
+    };
+  }
+  window.__prototipo = retrato();
+  window.__prototipo.agora = retrato;
+})();
+</script>
+</body>
+</html>
