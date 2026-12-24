@@ -32,6 +32,10 @@
   o KDS não aceita mais uma impressora de cupom; a loja sem nenhuma de produção imprime na que tem. (3) O produto novo nasce no
   setor da maioria dos produtos ativos da categoria dele. Até a 1.30.23 no servidor da loja: a senha continua da série D própria,
   e a via de produção marcada para uma impressora de caixa continua saindo nela.
+- **O cardápio de papel (24/12; mig 616, só nuvem; `mockups/regem-cardapio-de-papel.html`) — depois do `.exe` 1.30.22; vale na nuvem
+  com o deploy do merge.** A folha da mesa, a lista de preços da porta e o texto para a gráfica de braile saem de Cadastros › Cardápio, na
+  nuvem. No servidor da loja o botão aparece e aponta o endereço da nuvem (com o `.zip`). A tabela nova (`cardapio_papel`) é
+  `@cloud-only` e entra no `SO_NUVEM` do `backend/edge/sync-daemon.mjs` (V21): **pede o `.zip` e o próximo `.exe`**, só por essa linha.
 
 - **O cashback de quem digita o telefone com "+55" (24/12; sem migration) — depois do `.exe` 1.30.22; vale na nuvem com o deploy
   do merge; no servidor da loja, com o próximo `.zip`.** O cliente que digita "+55 21 9…" no cardápio tinha o cashback gravado numa

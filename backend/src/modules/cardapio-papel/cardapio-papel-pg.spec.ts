@@ -143,15 +143,14 @@ descrever('cardápio de papel (Postgres)', () => {
   it('a gaveta: as categorias com produto, na ordem do cadastro, e o que fica de fora com o nome', async () => {
     expect(await svc.opcoes(pessoa())).toEqual({
       categorias: [
-        { id: lanches, nome: 'Lanches', produtos: 2 },
-        { id: bebidas, nome: 'Bebidas', produtos: 2 },
-        { id: doces, nome: 'Doces', produtos: 2 },
-        { id: 'outros', nome: 'Outros', produtos: 1 },
+        { id: lanches, nome: 'Lanches' },
+        { id: bebidas, nome: 'Bebidas' },
+        { id: doces, nome: 'Doces' },
+        { id: 'outros', nome: 'Outros' },
       ],
       pausados: ['Milk-shake'],
-      quantosPausados: 1,
+      adicionaisPausados: ['Cheddar'],
       semPreco: ['Sem preço'],
-      quantosSemPreco: 1,
       temAlergenos: false,
       ultima: null,
     });
@@ -215,13 +214,11 @@ descrever('cardápio de papel (Postgres)', () => {
       const { folhas: velhas } = await svc.situacao(pessoa());
       expect(velhas).toHaveLength(1);
       expect(velhas[0]).toMatchObject({
-        tipo: 'mesa',
-        titulo: 'Cardápio da mesa',
+        opcoes: MESA,
         categorias: null,
-        quem: 'Pessoa de teste',
         precos: [
           { nome: 'X-Burger', de: [2000], para: [2150] },
-          { nome: 'Bacon', de: [500], para: [600] },
+          { nome: 'Bacon (adicional)', de: [500], para: [600] },
         ],
         quantosPrecos: 2,
         sairam: [],
@@ -230,9 +227,10 @@ descrever('cardápio de papel (Postgres)', () => {
         quantosEntraram: 1,
       });
       expect(velhas[0].saiuEm).toMatch(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/);
+      expect((await svc.opcoes(pessoa())).ultima).toMatchObject({ mudou: true });
       await svc.gerar(pessoa(), lojaA, MESA);
       expect(await svc.situacao(pessoa())).toEqual({ folhas: [] });
-      expect((await svc.opcoes(pessoa())).ultima).toMatchObject({ titulo: 'Cardápio da mesa', quem: 'Pessoa de teste', opcoes: MESA });
+      expect((await svc.opcoes(pessoa())).ultima).toMatchObject({ quem: 'Pessoa de teste', opcoes: MESA, mudou: false });
     } finally {
       await q(`update produto set preco_venda = 20 where id = $1`, [xBurger]);
       await q(`update complemento_opcao set preco_delta = 5 where grupo_id = $1 and nome = 'Bacon'`, [grupoDoBurger]);
@@ -247,7 +245,7 @@ descrever('cardápio de papel (Postgres)', () => {
     try {
       expect(await svc.situacao(pessoa())).toEqual({ folhas: [] });
       await q(`update produto set disponivel_balcao = true, disponivel_cardapio = true, ativo = false where id = $1`, [xBurger]);
-      expect((await svc.situacao(pessoa())).folhas[0]).toMatchObject({ quantosPrecos: 0, sairam: ['X-Burger', 'Bacon'], entraram: ['Batata'] });
+      expect((await svc.situacao(pessoa())).folhas[0]).toMatchObject({ quantosPrecos: 0, sairam: ['X-Burger', 'Bacon (adicional)'], entraram: ['Batata'] });
     } finally {
       await q(`update produto set disponivel_balcao = true, disponivel_cardapio = true, ativo = true where id = $1`, [xBurger]);
       await q(`delete from produto where id = $1`, [novo]);
@@ -274,6 +272,10 @@ descrever('cardápio de papel (Postgres)', () => {
       expect(velhas.map((f) => f.categorias)).toEqual([null]);
       await q(`update produto_variacao set preco_venda = 9 where produto_id = $1 and nome = '300 ml'`, [suco]);
       expect((await svc.situacao(pessoa())).folhas.map((f) => [f.categorias, f.quantosPrecos]).sort()).toEqual([[['Bebidas'], 1], [null, 2]].sort());
+      // A seção dos produtos sem categoria também tem nome na faixa.
+      await svc.gerar(pessoa(), lojaA, { ...MESA, categorias: [bebidas, 'outros'] });
+      await q(`update produto_variacao set preco_venda = 10 where produto_id = $1 and nome = '300 ml'`, [suco]);
+      expect((await svc.situacao(pessoa())).folhas.map((f) => f.categorias)).toContainEqual(['Bebidas', 'Outros']);
     } finally {
       await q(`update produto set preco_venda = 20 where id = $1`, [xBurger]);
       await q(`update produto_variacao set preco_venda = 8 where produto_id = $1 and nome = '300 ml'`, [suco]);
@@ -306,7 +308,7 @@ descrever('cardápio de papel (Postgres)', () => {
     const a = await svc.gerar(pessoa(T2), null, { ...MESA, tipo: 'braile' });
     expect(a.bytes.toString('utf8')).toContain('X-Burger. R$ 99,00.');
     expect(a.bytes.toString('utf8')).not.toContain('X-Salada');
-    expect((await svc.opcoes(pessoa(T2))).ultima).toMatchObject({ titulo: 'Texto para a gráfica de braile' });
+    expect((await svc.opcoes(pessoa(T2))).ultima).toMatchObject({ opcoes: { tipo: 'braile' } });
     expect(await folhas(T2)).toHaveLength(1);
   });
 

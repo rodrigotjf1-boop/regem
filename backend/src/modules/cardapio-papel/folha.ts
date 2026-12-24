@@ -20,11 +20,6 @@ import { opcaoForaDeVenda } from '../cardapio/opcao-fora-de-venda';
 
 export const TIPOS_DA_FOLHA = ['mesa', 'porta', 'braile'] as const;
 export type TipoDaFolha = (typeof TIPOS_DA_FOLHA)[number];
-export const NOME_DA_FOLHA: Readonly<Record<TipoDaFolha, string>> = {
-  mesa: 'Cardápio da mesa',
-  porta: 'Lista de preços da porta',
-  braile: 'Texto para a gráfica de braile',
-};
 export const LETRAS_DA_FOLHA = ['normal', 'grande'] as const;
 export type LetraDaFolha = (typeof LETRAS_DA_FOLHA)[number];
 
@@ -107,6 +102,7 @@ export type ProdutoLido = {
 };
 export type CategoriaLida = { id: string; nome: string; horario: string | null };
 export type CadastroLido = { categorias: CategoriaLida[]; produtos: ProdutoLido[] };
+export const CATEGORIA_OUTROS: CategoriaLida = { id: OUTROS, nome: 'Outros', horario: null };
 
 /** As linhas do banco (as quatro consultas do serviço). */
 export type LinhasDoCadastro = {
@@ -308,7 +304,7 @@ export function montarFolha(c: CadastroLido, o: OpcoesDaFolha, alergenos: Readon
   const secoes: SecaoDaFolha[] = [];
   const precos = new Map<string, PrecoNaFolha>();
   const escritos = new Set<string>();
-  for (const cat of [...c.categorias, { id: OUTROS, nome: 'Outros', horario: null }]) {
+  for (const cat of [...c.categorias, CATEGORIA_OUTROS]) {
     const produtos = porCategoria.get(cat.id);
     if (!produtos || (marcadas && !marcadas.has(cat.id))) continue;
     const itens = produtos.map((p): ItemDaFolha => {
@@ -355,23 +351,30 @@ export function montarFolha(c: CadastroLido, o: OpcoesDaFolha, alergenos: Readon
 
 /** O que a tela precisa saber antes de imprimir: as categorias com produto e o que fica de fora, com o nome. */
 export function avisosDoCadastro(c: CadastroLido): {
-  categorias: Array<{ id: string; nome: string; produtos: number }>;
+  categorias: Array<{ id: string; nome: string }>;
   pausados: string[];
+  adicionaisPausados: string[];
   semPreco: string[];
 } {
-  const contagem = new Map<string, number>();
-  const nomes = { pausados: [] as string[], semPreco: [] as string[] };
+  const comProduto = new Set<string>();
+  const pausados: string[] = [];
+  const semPreco: string[] = [];
+  const adicionais = new Map<string, string>();
   for (const p of c.produtos) {
     if (!temPreco(p)) {
-      if (!p.pausado) nomes.semPreco.push(p.nome);
+      if (!p.pausado) semPreco.push(p.nome);
       continue;
     }
-    if (p.pausado) nomes.pausados.push(p.nome);
-    for (const id of p.categorias.length ? p.categorias : [OUTROS]) contagem.set(id, (contagem.get(id) ?? 0) + 1);
+    if (p.pausado) pausados.push(p.nome);
+    for (const id of p.categorias.length ? p.categorias : [OUTROS]) comProduto.add(id);
+    // O mesmo adicional em vários produtos aparece uma vez.
+    for (const g of p.grupos) for (const x of g.opcoes) if (x.pausada) adicionais.set(x.nome.toLowerCase(), x.nome);
   }
   return {
-    categorias: [...c.categorias, { id: OUTROS, nome: 'Outros' }].filter((x) => contagem.has(x.id)).map((x) => ({ id: x.id, nome: x.nome, produtos: contagem.get(x.id) ?? 0 })),
-    ...nomes,
+    categorias: [...c.categorias, CATEGORIA_OUTROS].filter((x) => comProduto.has(x.id)).map((x) => ({ id: x.id, nome: x.nome })),
+    pausados,
+    adicionaisPausados: [...adicionais.values()],
+    semPreco,
   };
 }
 
@@ -386,6 +389,9 @@ export type MudancasDaFolha = {
 /** O produto de uma chave de preço ("p:<produto>", "v:<produto>:<variação>"); o adicional não é produto. */
 const produtoDaChave = (c: string) => (c.startsWith('o:') ? null : c.split(':')[1]);
 
+/** Na faixa, o adicional não pode passar por produto. */
+const nomeNaFaixa = (x: PrecoNaFolha) => (x.c.startsWith('o:') ? `${x.n} (adicional)` : x.n);
+
 /** O que mudou entre os preços que a folha escreveu e os de agora. */
 export function oQueMudou(antes: PrecoNaFolha[], agora: PrecoNaFolha[]): MudancasDaFolha {
   const deAntes = new Map(antes.map((x) => [x.c, x]));
@@ -393,7 +399,7 @@ export function oQueMudou(antes: PrecoNaFolha[], agora: PrecoNaFolha[]): Mudanca
   const precos: MudancasDaFolha['precos'] = [];
   for (const [c, x] of deAgora) {
     const a = deAntes.get(c);
-    if (a && JSON.stringify(a.p) !== JSON.stringify(x.p)) precos.push({ nome: x.n, de: a.p, para: x.p });
+    if (a && JSON.stringify(a.p) !== JSON.stringify(x.p)) precos.push({ nome: nomeNaFaixa(x), de: a.p, para: x.p });
   }
   // O produto que entrou (ou saiu) inteiro conta uma vez, pelo nome dele; a variação nova de um produto que já estava, pelo
   // nome completo.
@@ -403,7 +409,7 @@ export function oQueMudou(antes: PrecoNaFolha[], agora: PrecoNaFolha[]): Mudanca
     for (const [c, x] of de) {
       if (contra.has(c)) continue;
       const produto = produtoDaChave(c);
-      nomes.add(x.g && produto && !doOutro.has(produto) ? x.g : x.n);
+      nomes.add(x.g && produto && !doOutro.has(produto) ? x.g : nomeNaFaixa(x));
     }
     return [...nomes];
   };

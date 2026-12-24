@@ -229,12 +229,21 @@ describe('montarFolha', () => {
     expect(nomes(montarFolha(c, { ...TUDO, pausados: true }))[1]).toEqual(['Bebidas', ['Suco', 'Água']]);
     expect(avisosDoCadastro(c)).toEqual({
       categorias: [
-        { id: C1, nome: 'Lanches', produtos: 2 },
-        { id: C2, nome: 'Bebidas', produtos: 2 },
+        { id: C1, nome: 'Lanches' },
+        { id: C2, nome: 'Bebidas' },
       ],
       pausados: ['Suco'],
+      adicionaisPausados: [],
       semPreco: ['Promoção antiga'],
     });
+  });
+
+  it('o adicional pausado à mão também fica de fora com o nome, uma vez só', () => {
+    const pausado = { origem_id: 'o1', origem_ativo: true, origem_esgotado: true, origem_apagada: false };
+    const c = cadastro({ ...linhas, opcoes: [opcao('p1', 'Bacon', '5', pausado), opcao('p2', 'bacon', '5', pausado), opcao('p2', 'Ovo', '3')] });
+    expect(avisosDoCadastro(c).adicionaisPausados).toEqual(['bacon']);
+    expect(montarFolha(c, TUDO).precos.map((x) => x.n)).not.toContain('Bacon');
+    expect(montarFolha(c, { ...TUDO, pausados: true }).precos.map((x) => x.n)).toContain('Bacon');
   });
 
   it('só as categorias marcadas entram, na ordem do cadastro', () => {
@@ -345,7 +354,7 @@ describe('o que mudou desde a folha que saiu (PA-7)', () => {
     expect(mudancasDaFolha(antes, agora, TUDO)).toEqual({
       precos: [
         { nome: 'X-Burger', de: [2000], para: [2150] },
-        { nome: 'Bacon', de: [500], para: [600] },
+        { nome: 'Bacon (adicional)', de: [500], para: [600] },
         { nome: 'Açaí · 500 ml', de: [2000], para: [2200] },
       ],
       sairam: [],
@@ -371,7 +380,7 @@ describe('o que mudou desde a folha que saiu (PA-7)', () => {
   });
 
   it('o produto apagado ou sem preço saiu; a categoria desmarcada na folha não é cobrada', () => {
-    expect(mudancasDaFolha(antes, cadastro({ ...base, produtos: [produto('p1', 'X-Burger', '0'), base.produtos[1], base.produtos[2]] }), TUDO).sairam).toEqual(['X-Burger', 'Bacon']);
+    expect(mudancasDaFolha(antes, cadastro({ ...base, produtos: [produto('p1', 'X-Burger', '0'), base.produtos[1], base.produtos[2]] }), TUDO).sairam).toEqual(['X-Burger', 'Bacon (adicional)']);
     const soLanches = { ...TUDO, categorias: [C1] };
     const folha = montarFolha(cadastro(base), soLanches).precos;
     expect(mudancasDaFolha(folha, cadastro({ ...base, produtos: [base.produtos[0], base.produtos[1], produto('p3', 'Suco', '9', { categoria_id: C2 })] }), soLanches)).toEqual({

@@ -12,17 +12,18 @@ import {
   alergenosNoPapel,
   avisosDoCadastro,
   cadastroDasLinhas,
+  CATEGORIA_OUTROS,
   chaveDaFolha,
   lerOpcoesDaFolha,
   montarFolha,
   mudancasDaFolha,
-  NOME_DA_FOLHA,
   oQueMudou,
   peDosAlergenos,
   precosGravados,
   textoParaBraile,
   type CadastroLido,
   type LinhasDoCadastro,
+  type MudancasDaFolha,
   type OpcoesDaFolha,
   type PrecoNaFolha,
   type TipoDaFolha,
@@ -36,8 +37,8 @@ import { desenharFolha } from './pdf-da-folha';
 // folha também; só o nome, o logotipo e a frase de cautela saem da loja em uso.
 
 const linhasDe = (r: any): any[] => (Array.isArray(r) ? r : (r?.rows ?? []));
-/** Quantos nomes a tela recebe de cada lista; o total vai ao lado. */
-const NA_TELA = 12;
+/** Quantas linhas da faixa a tela recebe de cada lista; o total vai ao lado. */
+const NA_FAIXA = 5;
 const NOME_DO_ARQUIVO: Readonly<Record<TipoDaFolha, string>> = { mesa: 'cardapio-de-papel', porta: 'lista-de-precos', braile: 'cardapio-para-braile' };
 
 export type ArquivoDaFolha = { nome: string; tipo: string; bytes: Buffer };
@@ -57,30 +58,26 @@ export class CardapioPapelService {
     const folhas = (await this.ultimasFolhas(user.tenantId)).filter((f) => !f.dispensada);
     if (!folhas.length) return { folhas: [] };
     const cadastro = await this.lerCadastro(user.tenantId);
-    const nomes = new Map(cadastro.categorias.map((c) => [c.id, c.nome]));
+    const nomes = new Map([...cadastro.categorias, CATEGORIA_OUTROS].map((c) => [c.id, c.nome]));
     return {
       folhas: folhas
         .map((f) => {
           const m = mudancasDaFolha(f.precos, cadastro, f.opcoes);
           return {
             id: f.id,
-            tipo: f.tipo,
-            titulo: NOME_DA_FOLHA[f.tipo],
             opcoes: f.opcoes,
             // Só a folha de algumas categorias diz quais; a de todas não precisa.
             categorias: f.opcoes.categorias ? f.opcoes.categorias.map((c) => nomes.get(c)).filter((n): n is string => !!n) : null,
             saiuEm: f.criadoEm,
-            quem: f.quem,
-            precos: m.precos.slice(0, NA_TELA),
+            precos: m.precos.slice(0, NA_FAIXA),
             quantosPrecos: m.precos.length,
-            sairam: m.sairam.slice(0, NA_TELA),
+            sairam: m.sairam.slice(0, NA_FAIXA),
             quantosSairam: m.sairam.length,
-            entraram: m.entraram.slice(0, NA_TELA),
+            entraram: m.entraram.slice(0, NA_FAIXA),
             quantosEntraram: m.entraram.length,
           };
         })
-        // Só produto novo não acende a faixa: o papel está incompleto, não errado. Ele aparece junto do que mudou.
-        .filter((f) => f.quantosPrecos > 0 || f.quantosSairam > 0),
+        .filter((f) => papelErrado(f)),
     };
   }
 
@@ -91,16 +88,13 @@ export class CardapioPapelService {
       empresaTemAlergenos(this.db, user.tenantId),
       this.ultimasFolhas(user.tenantId),
     ]);
-    const { categorias, pausados, semPreco } = avisosDoCadastro(cadastro);
     const ultima = folhas.sort((a, b) => (a.criadoEm < b.criadoEm ? 1 : -1))[0];
     return {
-      categorias,
-      pausados: pausados.slice(0, NA_TELA),
-      quantosPausados: pausados.length,
-      semPreco: semPreco.slice(0, NA_TELA),
-      quantosSemPreco: semPreco.length,
+      ...avisosDoCadastro(cadastro),
       temAlergenos,
-      ultima: ultima ? { titulo: NOME_DA_FOLHA[ultima.tipo], saiuEm: ultima.criadoEm, quem: ultima.quem, opcoes: ultima.opcoes } : null,
+      ultima: ultima
+        ? { saiuEm: ultima.criadoEm, quem: ultima.quem, opcoes: ultima.opcoes, mudou: papelErrado(mudancasDaFolha(ultima.precos, cadastro, ultima.opcoes)) }
+        : null,
     };
   }
 
@@ -236,13 +230,12 @@ export class CardapioPapelService {
   /** A última folha de cada chave (o tipo e as categorias marcadas). */
   private async ultimasFolhas(tenantId: string) {
     const r = await this.db.execute(sql`
-      select distinct on (chave) id::text as id, tipo, opcoes, precos, gerado_por_nome, dispensado_em is not null as dispensada,
+      select distinct on (chave) id::text as id, opcoes, precos, gerado_por_nome, dispensado_em is not null as dispensada,
              to_char(criado_em at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') as criado_em
         from cardapio_papel where tenant_id = ${tenantId}::uuid
        order by chave, criado_em desc, id desc`);
     return linhasDe(r).map((x) => ({
       id: String(x.id),
-      tipo: x.tipo as TipoDaFolha,
       opcoes: x.opcoes as OpcoesDaFolha,
       precos: precosGravados(x.precos),
       quem: (x.gerado_por_nome as string | null) ?? null,
@@ -284,6 +277,8 @@ export class CardapioPapelService {
   }
 }
 
-const temMudanca = (m: ReturnType<typeof oQueMudou>) => m.precos.length + m.sairam.length + m.entraram.length > 0;
+/** Só produto novo não conta: o papel está incompleto, não errado. Ele aparece na faixa junto do que mudou. */
+const papelErrado = (m: Pick<MudancasDaFolha, 'precos' | 'sairam'>) => m.precos.length + m.sairam.length > 0;
+const temMudanca = (m: MudancasDaFolha) => papelErrado(m) || m.entraram.length > 0;
 /** As opções com as chaves em ordem: o `jsonb` devolve em outra ordem. */
 const ordenado = (o: OpcoesDaFolha) => Object.fromEntries(Object.entries(o).sort(([a], [b]) => (a < b ? -1 : 1)));
