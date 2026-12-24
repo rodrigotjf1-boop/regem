@@ -70,6 +70,7 @@ import { documentoUtilizavel } from '../fiscal/destinatario';
 import { cnpjComLetras } from '../../common/cnpj';
 import { verificarCliente, assinarCliente } from '../cliente/cliente-token';
 import { RECUSA_DA_QUANTIDADE, quantidadeDoCardapio } from './quantidade-do-cardapio';
+import { RECUSA_DO_ITEM_SEM_PRODUTO, ehUuid, itensParaPedirDeNovo } from './pedir-de-novo';
 import { paraCentavos, paraReais, somarCentavos } from '../../util/dinheiro';
 import {
   canalDoCardapio,
@@ -3569,26 +3570,13 @@ export class CardapioService {
       .orderBy(desc(pedidoExterno.criadoEm))
       .limit(1);
     if (!ped) return null;
-    const itens = Array.isArray(ped.itens) ? (ped.itens as any[]) : [];
-    const ids = [...new Set(itens.map((i) => i.produtoId).filter(Boolean))];
-    const imgs = ids.length
-      ? await this.db
-          .select({ id: produto.id, imagemRef: produto.imagemRef, nome: produto.nome })
-          .from(produto)
-          .where(and(eq(produto.tenantId, cfg.tenantId), inArray(produto.id, ids)))
-      : [];
-    const byId = new Map(imgs.map((p) => [p.id, p]));
     return {
       id: ped.id,
       displayId: ped.displayId,
       total: Number(ped.total),
       criadoEm: ped.criadoEm,
-      itens: itens.map((i) => ({
-        produtoId: i.produtoId,
-        nome: i.descricao ?? byId.get(i.produtoId)?.nome ?? 'Item',
-        quantidade: Number(i.quantidade) || 1,
-        imagemRef: byId.get(i.produtoId)?.imagemRef ?? null,
-      })),
+      // Já ligados ao cardápio de hoje: o cartão só oferece o que dá para repetir (ERR-1917).
+      itens: await itensParaPedirDeNovo(this.db, cfg.tenantId, ped.itens),
     };
   }
 
@@ -5602,6 +5590,9 @@ export class CardapioService {
   }
 
   async conferirProdutosDoPedido(cfg: any, itens: { produtoId: string }[]) {
+    // O item sem produto (ERR-1917): o "Peça de novo" punha na sacola o pedido do Anota AI, que não traz `produtoId`, e a lista
+    // com `undefined` virava `in ()` — erro 500 no fechamento. A recusa vem antes de qualquer consulta.
+    if (itens.some((i) => !ehUuid(i?.produtoId))) throw new BadRequestException(RECUSA_DO_ITEM_SEM_PRODUTO);
     const ids = [...new Set(itens.map((i) => i.produtoId))];
     const prods = await this.db
       .select({
