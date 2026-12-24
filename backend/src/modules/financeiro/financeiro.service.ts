@@ -9,9 +9,11 @@ import {
   Optional,
 } from '@nestjs/common';
 import { EventEmitter2 } from '@nestjs/event-emitter';
+import { randomUUID } from 'node:crypto';
 import { and, desc, eq, getTableColumns, isNull, sql } from 'drizzle-orm';
 import { ehGestor } from '../../auth/niveis';
 import { autorizarPorSenhaDeGestor } from '../../common/autorizacao-gestor';
+import { exigirContaConferida, type OpcoesDaPorta } from '../../common/contas-conferidas';
 import { DRIZZLE, DrizzleDB } from '../../db/drizzle.module';
 import {
   tituloFinanceiro,
@@ -232,14 +234,18 @@ export class FinanceiroService {
     dto: CreateTituloDto,
     atual: string | null = null,
     // M3a: quem lança por fora da tela diz de onde veio (o Mister lança o boleto por foto com `origem: 'mister'`).
-    opcoes: { origem?: string } = {},
+    // Com `tx` (as contas conferidas, `common/contas-conferidas.ts`), a conta nasce na transação de quem conferiu quem recebe — as
+    // duas linhas juntas, ou nenhuma — e a trilha é de quem chama, depois de confirmar.
+    opcoes: OpcoesDaPorta & { origem?: string; origemId?: string | null; tx?: any } = {},
   ) {
-    await this.exigirFornecedorDaEmpresa(tenantId, dto.fornecedorId);
+    exigirContaConferida(dto.tipo, opcoes, 'lancar');
+    const ex: DrizzleDB = opcoes.tx ?? this.db;
+    await this.exigirFornecedorDaEmpresa(tenantId, dto.fornecedorId, ex);
     // A chave da intenção (FIN-R3-06 da auditoria de 29/11/2026): uma por formulário aberto. O "Cadastrar conta" de novo depois
     // de a resposta se perder criava uma SEGUNDA conta igual (a mesma obrigação duas vezes no resumo e na projeção). Com a
     // chave, a conta nasce com o id dela e o reenvio devolve a que já existe.
     const idDaChave = chaveDaIntencao(dto.chave) ? uuidDeChave('criar-titulo', tenantId, dto.chave) : null;
-    const [row] = await this.db
+    const [row] = await ex
       .insert(tituloFinanceiro)
       .values({
         ...(idDaChave ? { id: idDaChave } : {}),
@@ -253,6 +259,7 @@ export class FinanceiroService {
         vencimento: dto.vencimento,
         recorrencia: dto.recorrencia ?? 'nenhuma',
         origem: opcoes.origem ?? 'manual',
+        ...(opcoes.origemId ? { origemId: opcoes.origemId } : {}),
         fotoRef: dto.fotoRef,
         criadoPorId: atorId,
       })
@@ -260,7 +267,7 @@ export class FinanceiroService {
       .returning();
     if (!row) {
       const [ja] = idDaChave
-        ? await this.db.select().from(tituloFinanceiro).where(and(eq(tituloFinanceiro.id, idDaChave), eq(tituloFinanceiro.tenantId, tenantId)))
+        ? await ex.select().from(tituloFinanceiro).where(and(eq(tituloFinanceiro.id, idDaChave), eq(tituloFinanceiro.tenantId, tenantId)))
         : [];
       if (!ja) throw new ConflictException('Não foi possível cadastrar a conta. Tente de novo.');
       // O reenvio com OUTRO conteúdo (mudou o valor depois da falha) não vira "cadastrei": diz o que ficou gravado. TODOS os
@@ -287,6 +294,7 @@ export class FinanceiroService {
         });
       return { ...ja, repetido: true };
     }
+    if (opcoes.tx) return row;
     await this.auditoria.registrar({
       tenantId,
       atorId,
@@ -305,9 +313,9 @@ export class FinanceiroService {
    * Rodada 7, MIS-I-03 (ERR-661): o fornecedor da conta é da MESMA empresa (e não apagado). O DTO só conferia o formato do id, e o
    * banco liga só pelo id: a conta com o id do fornecedor de outra empresa mostrava o nome dele na lista e no Mister.
    */
-  private async exigirFornecedorDaEmpresa(tenantId: string, fornecedorId: string | null | undefined): Promise<void> {
+  private async exigirFornecedorDaEmpresa(tenantId: string, fornecedorId: string | null | undefined, ex: Pick<DrizzleDB, 'execute'> = this.db): Promise<void> {
     if (!fornecedorId) return;
-    const r: any = await this.db.execute(sql`select 1 from fornecedor where id = ${fornecedorId}::uuid and tenant_id = ${tenantId}::uuid and deleted_at is null`);
+    const r: any = await ex.execute(sql`select 1 from fornecedor where id = ${fornecedorId}::uuid and tenant_id = ${tenantId}::uuid and deleted_at is null`);
     if (!(r?.rows ?? r ?? []).length) throw new BadRequestException('Fornecedor não encontrado.');
   }
 
@@ -334,9 +342,16 @@ export class FinanceiroService {
       // que ela quitou não se edita mais (estorne antes).
       if (t.status !== 'aberto')
         throw new BadRequestException('Só é possível editar contas em aberto.');
-      const pagoCent = await this.centavosBaixados(tx, tenantId, t.id, t.tipo);
       const novoTipo = dto.tipo ?? t.tipo;
       const novoValorCent = Math.round(Number(dto.valor) * 100);
+      // Contas conferidas (`common/contas-conferidas.ts`): o que foi conferido — o tipo, o valor, o fornecedor e a foto — não muda por
+      // aqui. O vencimento, a descrição, a categoria e a repetição seguem como sempre.
+      if (
+        novoTipo !== t.tipo || novoValorCent !== Math.round(Number(t.valor) * 100) ||
+        (dto.fornecedorId ?? null) !== (t.fornecedorId ?? null) || (dto.fotoRef ?? null) !== (t.fotoRef ?? null)
+      )
+        exigirContaConferida(t.tipo === 'pagar' ? 'pagar' : novoTipo, undefined, 'mudar');
+      const pagoCent = await this.centavosBaixados(tx, tenantId, t.id, t.tipo);
       if (pagoCent !== 0 && novoTipo !== t.tipo)
         throw new BadRequestException(
           `Esta conta já tem ${formatarReais(pagoCent)} ${t.tipo === 'pagar' ? 'pago' : 'recebido'}. Estorne as baixas antes de trocar entre "a pagar" e "a receber".`,
@@ -701,7 +716,7 @@ export class FinanceiroService {
   }
 
   // "Excluir" = cancela a conta em aberto (mantém o registro para auditoria).
-  async cancelar(tenantId: string, atorId: string, atorPerfil: string, id: string, atual: string | null = null) {
+  async cancelar(tenantId: string, atorId: string, atorPerfil: string, id: string, atual: string | null = null, opcoes: OpcoesDaPorta = {}) {
     // Com a linha TRAVADA e as baixas conferidas na mesma transação (FIN-R2-21 da auditoria de 29/11/2026): a conta com
     // baixa parcial (R$ 40 de R$ 100) "excluída" sumia do resumo com os R$ 60 que faltavam, e a saída de R$ 40 ficava no
     // caixa sem estorno possível (conta cancelada não se estorna). Agora: estorne as baixas antes de excluir.
@@ -712,6 +727,8 @@ export class FinanceiroService {
         .where(and(eq(tituloFinanceiro.id, id), eq(tituloFinanceiro.tenantId, tenantId), condUnidade(tituloFinanceiro.unidadeId, atual)))
         .for('update');
       if (!t) throw new NotFoundException('Título não encontrado');
+      exigirContaConferida(t.tipo, opcoes, 'desfazer');
+      await opcoes.aoTravar?.(tx, t.id);
       if (t.status !== 'aberto')
         throw new BadRequestException('Só é possível excluir contas em aberto.');
       const pagoCent = await this.centavosBaixados(tx, tenantId, t.id, t.tipo);
@@ -726,6 +743,7 @@ export class FinanceiroService {
         .where(and(eq(tituloFinanceiro.id, id), eq(tituloFinanceiro.tenantId, tenantId), eq(tituloFinanceiro.status, 'aberto')))
         .returning({ id: tituloFinanceiro.id });
       if (!cancelou) throw new BadRequestException('Só é possível excluir contas em aberto.');
+      await opcoes.antesDeConfirmar?.(tx, { tituloId: t.id, lancamentoId: null, centavos: 0, quitado: false });
       return t;
     });
     await this.auditoria.registrar({
@@ -751,6 +769,7 @@ export class FinanceiroService {
     id: string,
     dto: PagarTituloDto,
     atual: string | null = null,
+    opcoes: OpcoesDaPorta = {},
   ) {
     return this.db.transaction(async (tx) => {
       // Uma vez só (M3a parte 4: o "Já paguei" do Mister e a tela chamam este mesmo método): a linha do título é travada
@@ -762,6 +781,8 @@ export class FinanceiroService {
         .where(and(eq(tituloFinanceiro.id, id), eq(tituloFinanceiro.tenantId, tenantId), condUnidade(tituloFinanceiro.unidadeId, atual)))
         .for('update');
       if (!t) throw new NotFoundException('Título não encontrado');
+      exigirContaConferida(t.tipo, opcoes, 'baixar');
+      await opcoes.aoTravar?.(tx, t.id);
 
       // A MESMA baixa repetida (FIN-R2-05 da auditoria de 29/11/2026): a tela manda a chave da intenção (uma por diálogo de
       // pagar) e o lançamento nasce com o id dela. A resposta que se perdeu e volta pelo "Pagar" de novo devolve o resultado
@@ -857,8 +878,10 @@ export class FinanceiroService {
       const quita = centavos >= saldo;
       const saldoRestante = quita ? 0 : (saldo - centavos) / 100;
       const valor = centavos / 100;
+      // A prova (`antesDeConfirmar`) aponta para este lançamento: o id é conhecido antes de gravar.
+      const lancamentoId = idBaixa ?? (opcoes.antesDeConfirmar ? randomUUID() : null);
       await tx.insert(lancamentoCaixa).values({
-        ...(idBaixa ? { id: idBaixa } : {}),
+        ...(lancamentoId ? { id: lancamentoId } : {}),
         tenantId,
         unidadeId: t.unidadeId,
         tituloId: t.id,
@@ -880,6 +903,7 @@ export class FinanceiroService {
           .where(and(eq(tituloFinanceiro.id, t.id), eq(tituloFinanceiro.tenantId, tenantId)));
         prox = await this.criarProximaRecorrente(tx, t, atorId);
       }
+      await opcoes.antesDeConfirmar?.(tx, { tituloId: t.id, lancamentoId, centavos, quitado: quita });
 
       await this.auditoria.registrar({
         tenantId,
@@ -920,7 +944,7 @@ export class FinanceiroService {
      * estorno de sempre: a última baixa ainda não estornada. Antes, o reenvio do estorno de R$ 25 em dinheiro desfazia
      * também os R$ 30 em Pix da baixa anterior.
      */
-    opcoes: { chave?: string | null; lancamentoId?: string | null } = {},
+    opcoes: OpcoesDaPorta & { chave?: string | null; lancamentoId?: string | null } = {},
   ) {
     if (opcoes.lancamentoId != null && !UUID_RE.test(String(opcoes.lancamentoId)))
       throw new BadRequestException('Pagamento inválido.');
@@ -933,6 +957,8 @@ export class FinanceiroService {
         .where(and(eq(tituloFinanceiro.id, id), eq(tituloFinanceiro.tenantId, tenantId), condUnidade(tituloFinanceiro.unidadeId, atual)))
         .for('update');
       if (!t) throw new NotFoundException('Título não encontrado');
+      exigirContaConferida(t.tipo, opcoes, 'desfazer');
+      await opcoes.aoTravar?.(tx, t.id);
       const idInverso = chaveDaIntencao(opcoes.chave) ? uuidDeChave('estorno-titulo', tenantId, t.id, String(opcoes.chave)) : null;
       if (idInverso) {
         const [ja] = await tx
@@ -1009,6 +1035,7 @@ export class FinanceiroService {
           .set({ status: novaSituacao })
           .where(and(eq(tituloFinanceiro.id, t.id), eq(tituloFinanceiro.tenantId, tenantId)));
       }
+      await opcoes.antesDeConfirmar?.(tx, { tituloId: t.id, lancamentoId: String(lanc.id), centavos: Math.round(Number(lanc.valor) * 100), quitado });
 
       await this.auditoria.registrar({
         tenantId,

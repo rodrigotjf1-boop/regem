@@ -75,8 +75,9 @@ export async function conferirPinDoMister(
   return { id: quem.id, nome: quem.nome };
 }
 
-/** As ações da auditoria que contam como PIN errado da pessoa: pelo Mister (link, voz, "Para você") e ao publicar a escala. */
+/** As ações da auditoria que contam como PIN errado da pessoa: pelo Mister (link, voz, "Para você"), ao publicar a escala e nas contas a pagar. */
 export const ACAO_PIN_ERRADO_NA_ESCALA = 'escala_publicar_pin_errado';
+export const ACAO_PIN_ERRADO_NA_CONTA = 'conta_pagar_pin_errado';
 
 /**
  * Rodada 7, MIS-D-04 (ERR-655): o teto de PIN errado POR PESSOA nas últimas 24 horas, somando todo lugar em que ela digita o PIN de
@@ -88,7 +89,7 @@ export async function pinTravadoNoDia(db: any, tenantId: string, colaboradorId: 
     await db.execute(sql`
       select count(*)::int as n from audit_log
        where tenant_id = ${tenantId}::uuid and created_at > now() - interval '24 hours'
-         and actor_id = ${colaboradorId}::uuid and acao in ('mister_proposta_pin_errado', ${ACAO_PIN_ERRADO_NA_ESCALA})`),
+         and actor_id = ${colaboradorId}::uuid and acao in ('mister_proposta_pin_errado', ${ACAO_PIN_ERRADO_NA_ESCALA}, ${ACAO_PIN_ERRADO_NA_CONTA})`),
   );
   return Number(l?.n ?? 0) >= PIN_ERRADOS_NO_DIA;
 }

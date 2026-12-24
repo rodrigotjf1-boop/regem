@@ -4,6 +4,7 @@ import { DRIZZLE, DrizzleDB } from '../../db/drizzle.module';
 import { fornecedor } from '../../db/schema';
 import { uuidDeChave } from '../../common/id-deterministico';
 import { cnpjLimpo } from '../../common/cnpj';
+import { contasConferidasLigada, RECUSAS_DA_CONTA } from '../../common/contas-conferidas';
 import { sqlCnpjLimpo } from '../../common/cnpj-sql';
 import { CreateFornecedorDto } from './dto/create-fornecedor.dto';
 
@@ -48,11 +49,12 @@ function mesmoFornecedorOuConflito(ja: typeof fornecedor.$inferSelect | undefine
 export class FornecedorService {
   constructor(@Inject(DRIZZLE) private readonly db: DrizzleDB) {}
 
-  async create(tenantId: string, dto: CreateFornecedorDto) {
+  /** Dentro de uma transação de quem chama (o "Cadastrar e lançar" das contas a pagar), `ex` é ela (V136). */
+  async create(tenantId: string, dto: CreateFornecedorDto, ex: DrizzleDB = this.db) {
     // Com a chave da intenção (EST-R2-21): o fornecedor nasce com o id dela e o 2º clique/reenvio cai no conflito e
     // devolve o primeiro — antes o duplo clique em "Criar" na ficha do produto gravava dois e a ficha ligava os dois.
     const id = chaveValida(dto.chave) ? uuidDeChave('fornecedor', tenantId, dto.chave) : null;
-    const [row] = await this.db
+    const [row] = await ex
       .insert(fornecedor)
       .values({
         ...(id ? { id } : {}),
@@ -67,7 +69,7 @@ export class FornecedorService {
       .onConflictDoNothing({ target: fornecedor.id })
       .returning();
     if (row || !id) return row;
-    const [ja] = await this.db.select().from(fornecedor).where(and(eq(fornecedor.id, id), eq(fornecedor.tenantId, tenantId)));
+    const [ja] = await ex.select().from(fornecedor).where(and(eq(fornecedor.id, id), eq(fornecedor.tenantId, tenantId)));
     return mesmoFornecedorOuConflito(ja, dto);
   }
 
@@ -112,25 +114,37 @@ export class FornecedorService {
     return Number.isFinite(limite) && limite > 0 ? consulta.limit(Math.min(200, Math.floor(limite))) : consulta;
   }
 
+  /**
+   * Com as contas conferidas (CB-7, `common/contas-conferidas.ts`), o CNPJ, o telefone e o e-mail são o que se usa para saber se uma
+   * cobrança é de verdade: mudam só com o PIN de aprovação, em "Como ele recebe". O formulário que manda os mesmos de antes passa e
+   * não regrava os três (a troca feita com o PIN ao mesmo tempo não se perde); com qualquer um diferente, 409 com o caminho.
+   */
+  private async semMudarOQueConfere(tenantId: string, id: string, dto: CreateFornecedorDto): Promise<Partial<CreateFornecedorDto>> {
+    if (!contasConferidasLigada()) return { cnpj: cnpjGuardado(dto.cnpj) as string, telefone: dto.telefone, email: dto.email };
+    const [ja] = await this.db
+      .select({ cnpj: fornecedor.cnpj, telefone: fornecedor.telefone, email: fornecedor.email })
+      .from(fornecedor)
+      .where(and(eq(fornecedor.id, id), eq(fornecedor.tenantId, tenantId), isNull(fornecedor.deletedAt)));
+    const digitos = (v: unknown) => String(v ?? '').replace(/\D/g, '');
+    const minusculo = (v: unknown) => String(v ?? '').trim().toLowerCase();
+    const mudou =
+      !!ja &&
+      ((dto.cnpj !== undefined && cnpjLimpo(dto.cnpj) !== cnpjLimpo(ja.cnpj)) ||
+        (dto.telefone !== undefined && digitos(dto.telefone) !== digitos(ja.telefone)) ||
+        (dto.email !== undefined && minusculo(dto.email) !== minusculo(ja.email)));
+    if (mudou) throw new ConflictException({ ...RECUSAS_DA_CONTA.fornecedor });
+    return {};
+  }
+
   async update(tenantId: string, id: string, dto: CreateFornecedorDto) {
-    const [row] = await this.db
-      .update(fornecedor)
-      .set({
-        nome: dto.nome,
-        cnpj: cnpjGuardado(dto.cnpj),
-        contato: dto.contato,
-        telefone: dto.telefone,
-        email: dto.email,
-        obs: dto.obs,
-      })
-      .where(
-        and(
-          eq(fornecedor.id, id),
-          eq(fornecedor.tenantId, tenantId),
-          isNull(fornecedor.deletedAt),
-        ),
-      )
-      .returning();
+    const conferem = await this.semMudarOQueConfere(tenantId, id, dto);
+    const daEmpresa = and(eq(fornecedor.id, id), eq(fornecedor.tenantId, tenantId), isNull(fornecedor.deletedAt));
+    const campos = { nome: dto.nome, contato: dto.contato, obs: dto.obs, ...conferem };
+    // Com as contas conferidas, o pedido que só trazia o CNPJ, o telefone ou o e-mail de antes não tem o que gravar.
+    const nadaMudou = contasConferidasLigada() && Object.values(campos).every((v) => v === undefined);
+    const [row] = nadaMudou
+      ? await this.db.select().from(fornecedor).where(daEmpresa)
+      : await this.db.update(fornecedor).set(campos).where(daEmpresa).returning();
     if (!row) throw new NotFoundException('Fornecedor não encontrado.');
     return row;
   }
