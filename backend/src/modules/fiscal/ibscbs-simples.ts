@@ -98,6 +98,8 @@ const ANEXO_I_2027_2028 = [
 /** Parte da efetiva que é CBS e IBS nas faixas 1 a 5 (% × 100: 15,33% e 0,17%). */
 const PARTE_CBS = 1_533n;
 const PARTE_IBS = 17n;
+/** As duas juntas (% × 100: 15,50%) — a fatia do DAS que até 2026 é o PIS e a Cofins. */
+export const PARTE_CBS_E_IBS = PARTE_CBS + PARTE_IBS;
 
 /** A última competência coberta pela tabela (o Anexo XVIII vale para 2027 e 2028). */
 export const ULTIMA_COMPETENCIA_DA_TABELA = '2028-12';

@@ -128,6 +128,33 @@ export async function gravarTabelaIbpt(
   });
 }
 
+/**
+ * A DESCRIÇÃO de cada NCM (mig 614, só nuvem): a busca do NCM na conferência fiscal. Uma lista só para o país (a descrição é a
+ * mesma em toda UF). O NCM que saiu da tabela fica: quem diz se o código vale hoje é a versão vigente (`ibpt_aliquota`), não
+ * esta lista. Só grava o que mudou, para o envio de todo mês não reescrever onze mil linhas iguais.
+ */
+export async function gravarDescricoesDoNcm(
+  db: any,
+  descricoes: Map<string, string>,
+  origem: { versao: string; fonte: string },
+): Promise<number> {
+  const todas = [...descricoes].map(([n, d]) => ({ n, d }));
+  let gravadas = 0;
+  for (let i = 0; i < todas.length; i += LOTE) {
+    // Em JSON, e não no literal de array das alíquotas: a descrição tem aspas, vírgula e barra.
+    const r: any = await db.execute(sql`
+      insert into fiscal_ncm as f (ncm, descricao, versao, fonte)
+      select x.n, x.d, ${origem.versao}, ${origem.fonte}
+        from jsonb_to_recordset(${JSON.stringify(todas.slice(i, i + LOTE))}::jsonb) as x(n text, d text)
+      on conflict (ncm) do update
+        set descricao = excluded.descricao, versao = excluded.versao, fonte = excluded.fonte, atualizada_em = clock_timestamp()
+        where f.descricao is distinct from excluded.descricao
+      returning f.ncm`);
+    gravadas += linhasDe(r).length;
+  }
+  return gravadas;
+}
+
 /** Tira as versões da UF vencidas há mais de `dias` (as linhas saem junto, em cascata). */
 export async function podarVersoesIbpt(db: any, uf: string, hoje: string, dias = DIAS_GUARDAR_VENCIDA) {
   const r: any = await db.execute(sql`

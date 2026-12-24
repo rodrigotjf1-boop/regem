@@ -33,6 +33,8 @@ import { origensForaDeVenda } from '../cardapio/opcao-fora-de-venda';
 import { ifoodPeloOrzuniLigado, precoIfoodDoPedido } from '../../common/ifood-pelo-orzuni';
 import { VERSAO_MINIMA_PRECOS_NA_99, preco99DoPedido, precosNa99Ligado } from '../../common/precos-na-99';
 import { ehServidorLocal } from '../../common/modo';
+import { codigosDoCadastro, mesmosCodigos, type Codigos, type CorrecaoFiscal } from '../../common/codigos-fiscais';
+import { repetirNoImpasse } from '../../common/repetir-no-impasse';
 import { AlvoIfood, RespostaEnvios, ehIdDoAlvo, enviosDoAlvo, enviosDoAlvoPelaNuvem } from '../orzuni/envios-do-alvo';
 import { RespostaEnviosDa99, ehIdDoProduto99, enviosDa99, enviosDa99PelaNuvem } from '../integracoes/food99/food99-envios';
 import { CreateCategoriaDto } from './dto/create-categoria.dto';
@@ -1739,6 +1741,64 @@ export class ProdutoService {
       detalhe: { origem: 'cadastros_cardapio', trocas: trocas.map((t) => ({ ...t, nome: nomes.get(`${t.tipo}:${t.id}`) ?? null })) },
     });
     return { ok: true, alterados: trocas.length, produtos: deProduto.length, opcoes: deOpcao.length };
+  }
+
+  /**
+   * Os códigos fiscais (NCM, CFOP, CSOSN e a classificação do IBS e da CBS) de um ou mais produtos — a porta da conferência fiscal. A
+   * gravação mora aqui para levar o que toda mudança do cadastro leva: o `updated_at`, por onde ela desce à loja, e o aviso rápido.
+   *
+   * O que a tela mostrou (`de`) é conferido com os produtos JÁ travados: um que mudou recusa a operação inteira, com os códigos de
+   * agora. `antes` abre a transação: pega a vez de quem chama e devolve o resultado se a mesma tentativa já foi feita (nada muda).
+   * `depois` grava o que acompanha a correção (o histórico, a auditoria): entra junto ou volta tudo. No impasse a transação se repete
+   * inteira, então os dois só mexem no banco, e só pelo `tx`.
+   */
+  async corrigirCodigosFiscais<T>(
+    tenantId: string,
+    correcoes: CorrecaoFiscal[],
+    passos: { antes: (tx: any) => Promise<T | null>; depois: (tx: any) => Promise<T> },
+  ): Promise<{ feito: T; repetido: boolean }> {
+    const linhas = (r: any): any[] => (Array.isArray(r) ? r : (r?.rows ?? []));
+    const ids = correcoes.map((c) => c.id);
+    const novos = correcoes.map((c) => ({
+      id: c.id, ncm: c.para.ncm ?? null, cfop: c.para.cfop ?? null, csosn: c.para.csosn ?? null, cclasstrib: c.para.cClassTrib ?? null,
+    }));
+
+    const r = await repetirNoImpasse(() =>
+      this.db.transaction(async (tx) => {
+        const jaFeito = await passos.antes(tx);
+        if (jaFeito) return { feito: jaFeito, repetido: true };
+
+        const atuais = linhas(await tx.execute(sql`
+          select id::text as id, nome, ncm, cfop, csosn, ibscbs_cclass_trib as "cClassTrib" from produto
+           where tenant_id = ${tenantId} and deleted_at is null and id in (${sql.join(ids.map((id) => sql`${id}::uuid`), sql`, `)})
+           order by id for update`));
+        const agoraEm = new Map(atuais.map((a) => [a.id as string, { nome: String(a.nome), codigos: codigosDoCadastro(a as Codigos) }]));
+        const mudaram = correcoes.filter((c) => {
+          const a = agoraEm.get(c.id);
+          return !a || !mesmosCodigos(a.codigos, c.de);
+        });
+        if (mudaram.length)
+          throw new ConflictException({
+            message:
+              mudaram.length === 1
+                ? 'O produto mudou depois que você abriu. Nada foi corrigido: confira os códigos de agora.'
+                : `${mudaram.length} produtos mudaram depois que você abriu. Nada foi corrigido: confira os códigos de agora.`,
+            code: 'PRODUTO_MUDOU',
+            // Sem os códigos = o produto não existe mais.
+            details: { produtos: mudaram.map((c) => ({ id: c.id, nome: agoraEm.get(c.id)?.nome ?? null, codigos: agoraEm.get(c.id)?.codigos ?? null })) },
+          });
+
+        await tx.execute(sql`
+          update produto p
+             set ncm = coalesce(v.ncm, p.ncm), cfop = coalesce(v.cfop, p.cfop), csosn = coalesce(v.csosn, p.csosn),
+                 ibscbs_cclass_trib = coalesce(v.cclasstrib, p.ibscbs_cclass_trib), updated_at = ${new Date()}
+            from jsonb_to_recordset(${JSON.stringify(novos)}::jsonb) as v(id uuid, ncm text, cfop text, csosn text, cclasstrib text)
+           where p.id = v.id and p.tenant_id = ${tenantId}`);
+        return { feito: await passos.depois(tx), repetido: false };
+      }),
+    );
+    if (!r.repetido) void this.flash.flashProdutos(ids);
+    return r;
   }
 
   // ----- Produtos -----

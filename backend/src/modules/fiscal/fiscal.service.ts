@@ -46,7 +46,7 @@ import { DanfeItem, montarDanfeTexto } from './danfe-texto';
 import { hojeNaUf, tabelaIbptDaNota } from './ibpt/ibpt-tabela';
 import type { TabelaIbptDaNota } from './tributos-aproximados';
 import { MODOS_TAXA_SERVICO, TaxaServicoBloqueada, linhaTaxaServico } from './taxa-servico';
-import { CadastroFiscalIncompativel } from './regras-uf';
+import { CadastroFiscalIncompativel, recusaPorNcm } from './regras-uf';
 import {
   ATIVIDADES_SN,
   IbsCbsSimplesBloqueado,
@@ -704,12 +704,10 @@ export class FiscalService {
       .leftJoin(produto, eq(produto.id, comandaItem.produtoId))
       .where(eq(comandaItem.comandaId, c.id));
     if (!itensDb.length) throw new BadRequestException('Comanda sem itens.');
-    // NCM é obrigatório para emitir. Barra a emissão com mensagem clara.
-    const semNcm = itensDb.filter((it) => !it.ncm).map((it) => it.descricao);
-    if (semNcm.length)
-      throw new BadRequestException(
-        `Produto(s) sem NCM (obrigatório p/ NFC-e): ${semNcm.slice(0, 3).join(', ')}`,
-      );
+    // NCM é obrigatório para emitir, com os 8 números. Barra a emissão com mensagem clara. A MESMA função da conferência
+    // fiscal (Notas fiscais › Conferência): o produto que ela mostra como "a nota não sai" é o que para aqui.
+    const semNcm = recusaPorNcm(itensDb);
+    if (semNcm) throw new BadRequestException(semNcm);
 
     const itens: NfceItem[] = itensDb.map((it, i) => ({
       codigo: it.codigo || String(i + 1),
