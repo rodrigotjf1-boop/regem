@@ -37,8 +37,11 @@ async function chamar(caminho: string, corpo?: unknown): Promise<Response> {
 }
 
 export const apiCardapioDePapel = {
-  /** As folhas que saíram e estão com preço antigo. */
-  situacao: async (): Promise<{ folhas: FolhaVelha[] }> => (await chamar('')).json(),
+  /** As folhas que saíram e estão com preço antigo. A faixa é um aviso à parte: resposta sem a lista nunca derruba Cadastros. */
+  situacao: async (): Promise<{ folhas: FolhaVelha[] }> => {
+    const r: any = await (await chamar('')).json();
+    return { folhas: Array.isArray(r?.folhas) ? r.folhas : [] };
+  },
   opcoes: async (): Promise<DadosDaGaveta> => (await chamar('/opcoes')).json(),
   /** Pede a folha e entrega o arquivo ao navegador. */
   baixar: async (o: OpcoesDaFolha): Promise<void> => baixarAnexo(await (await chamar('/folha', o)).blob(), nomeDoArquivo(o.tipo)),
