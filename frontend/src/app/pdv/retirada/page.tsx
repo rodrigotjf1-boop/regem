@@ -12,7 +12,7 @@ import { CaixaPanel } from '@/components/pdv/caixa-panel';
 import { PedidoDetalhe } from '@/components/delivery/pedido-detalhe';
 import { SplitPagamento, montarPagamentos } from '@/components/pdv/split-pagamento';
 import { useSenhaSemSalvar } from '@/lib/use-senha-sem-salvar';
-import { avisarComprovante } from '@/lib/comprovante';
+import { avisarComprovante, avisarViaDaRetirada } from '@/lib/comprovante';
 import { ItensDaPerda, type MarcaDaPerda } from '@/components/delivery/itens-da-perda';
 import { ClientesEsperando, minutosDesde, ondeDaChegada } from '@/components/pdv/clientes-esperando';
 import { avisarTotemMudou } from '@/components/pdv/totem-a-pagar-dados';
@@ -20,6 +20,7 @@ import { aguardaAgendado, esperaPagamentoOnline, horaDe } from '@/lib/agendado-a
 import { textoDoTelefone } from '@/lib/telefone-do-pedido';
 import { lerComAbaVisivel } from '@/lib/leitura-com-aba-visivel';
 import { fusoDoPedidoNoTurno, pedidoDeOutroDia } from '@/lib/pedido-de-outro-dia';
+import { numeroDoCliente, numerosDoCartao, pedidoCasaNaBusca } from '@/lib/numero-do-pedido';
 
 /* "Cheguei" na retirada (mig 354): o pedido que ainda espera o cliente e já tem a chegada dele. */
 const esperandoCliente = (p: any) => !!p?.chegada && p.status !== 'concluido' && p.status !== 'cancelado';
@@ -100,6 +101,10 @@ export default function RetiradaPage() {
   const [agora, setAgora] = useState(0);
   const [cat, setCat] = useState<string | null>(null);
   const ehGestor = ['presidente', 'gerente', 'supervisao'].includes(cat ?? '');
+  // "Buscar pedido" (pedido do dono, 24/12/2026): o cliente chega com o nº do app; a busca acha pelo nº do app, pelo nº do
+  // Regem, pela senha (a do papel e do KDS), pelo código da 99 ou pelo nome (`lib/numero-do-pedido.ts`).
+  const [busca, setBusca] = useState('');
+  const buscando = busca.trim() !== '';
 
   // O ícone e a faixa do totem relêem na hora quando a lista do totem muda aqui (pagou, cancelou, entregou).
   const totemVisto = useRef<string | null>(null);
@@ -154,14 +159,15 @@ export default function RetiradaPage() {
   const porGrupo = useMemo(() => {
     const m: Record<string, any[]> = { regem: [], integrado: [], marketplace: [], totem: [] };
     const aguarda = (p: any) => !esperandoCliente(p) && aguardaAgendado(p, agora);
+    const daBusca = busca.trim() ? pedidos.filter((p) => pedidoCasaNaBusca(p, busca)) : pedidos;
     const ordem = [
-      ...pedidos.filter(esperandoCliente).sort((a, b) => Date.parse(a.chegada.chegouEm) - Date.parse(b.chegada.chegouEm)),
-      ...pedidos.filter((p) => !esperandoCliente(p) && !aguarda(p)),
-      ...pedidos.filter(aguarda).sort((a, b) => Date.parse(a.agendadoComeca) - Date.parse(b.agendadoComeca)),
+      ...daBusca.filter(esperandoCliente).sort((a, b) => Date.parse(a.chegada.chegouEm) - Date.parse(b.chegada.chegouEm)),
+      ...daBusca.filter((p) => !esperandoCliente(p) && !aguarda(p)),
+      ...daBusca.filter(aguarda).sort((a, b) => Date.parse(a.agendadoComeca) - Date.parse(b.agendadoComeca)),
     ];
     for (const p of ordem) (m[p.grupoCanal] ?? m.regem).push(p);
     return m;
-  }, [pedidos, agora]);
+  }, [pedidos, agora, busca]);
 
   // "Clientes esperando": de quem esperou mais para quem chegou agora.
   const esperando = useMemo(
@@ -172,9 +178,11 @@ export default function RetiradaPage() {
   // Coluna visível: origem EM USO (integração conectada) OU tem pedido agora — nunca
   // esconde uma coluna que tenha pedido. Fallback: se o backend não informou origens
   // (edge sem as tabelas de config), mostra só as que têm pedido.
+  // Com a busca, só as colunas que têm o pedido procurado (uma coluna "Vazio" ao lado confundiria).
   const gruposVisiveis = GRUPOS.filter(
-    (g) => origensEmUso[g.key] || porGrupo[g.key].length > 0,
+    (g) => (!buscando && origensEmUso[g.key]) || porGrupo[g.key].length > 0,
   );
+  const achados = GRUPOS.reduce((s, g) => s + porGrupo[g.key].length, 0);
 
   const abertos = pedidos.filter((p) => p.status !== 'concluido' && p.status !== 'cancelado').length;
 
@@ -213,8 +221,9 @@ export default function RetiradaPage() {
     }
     setBusy(p.id);
     try {
-      await api.entregarBalcao(p.id);
+      const r = await api.entregarBalcao(p.id);
       toast.success('Pedido entregue.');
+      avisarViaDaRetirada(r); // a via da retirada "na entrega" sai aqui, na impressora deste PDV (24/12/2026)
       await reload();
     } catch (e: any) {
       toast.error(e?.message || 'Falha ao entregar.');
@@ -285,6 +294,30 @@ export default function RetiradaPage() {
         </p>
       )}
 
+      {!carregando && pedidos.length > 0 && (
+        <div className="mb-4 flex w-full max-w-md flex-col gap-1">
+          <label htmlFor="busca-da-retirada" className="text-xs font-semibold text-muted-foreground">
+            Buscar pedido
+          </label>
+          <Input
+            id="busca-da-retirada"
+            type="search"
+            value={busca}
+            onChange={(e) => setBusca(e.target.value)}
+            placeholder="Nº do pedido, senha ou nome do cliente"
+            autoComplete="off"
+            maxLength={60}
+          />
+          {buscando && (
+            <p className="text-xs text-muted-foreground" role="status">
+              {achados === 0
+                ? 'Nenhum pedido encontrado.'
+                : `${achados} pedido${achados === 1 ? '' : 's'} encontrado${achados === 1 ? '' : 's'}.`}
+            </p>
+          )}
+        </div>
+      )}
+
       {carregando ? (
         <p className="text-sm text-muted-foreground">Carregando…</p>
       ) : semLeitura && pedidos.length === 0 ? (
@@ -299,6 +332,14 @@ export default function RetiradaPage() {
         <Card className="p-8 text-center text-muted-foreground">
           <p className="text-lg">Nenhum pedido de retirada ou encomenda por enquanto.</p>
           <p className="mt-1 text-sm">Pedidos do seu cardápio e das integrações aparecem aqui.</p>
+        </Card>
+      ) : buscando && achados === 0 ? (
+        <Card className="p-8 text-center text-muted-foreground">
+          <p className="break-words text-lg">Nenhum pedido com “{busca.trim()}”.</p>
+          <p className="mt-1 text-sm">Vale o nº que o cliente recebeu, a senha do papel, o nº do Regem ou o nome do cliente.</p>
+          <Button className="mt-4" variant="outline" onClick={() => setBusca('')}>
+            Limpar a busca
+          </Button>
         </Card>
       ) : (
         <div className={`grid grid-cols-1 gap-4 md:grid-cols-2 ${GRID_COLS[gruposVisiveis.length] ?? 'lg:grid-cols-3'}`}>
@@ -470,6 +511,9 @@ function PedidoCard({
   // "Cheguei" (mig 354): o cliente já está na loja — o cartão ganha a marca e o contorno dourado.
   const chegou = esperandoCliente(p);
   const chegouMin = chegou ? minutosDesde(p.chegada.chegouEm, agora) : 0;
+  // O número em destaque é o que o CLIENTE traz (o do app; no totem, a senha impressa); a senha da venda (a do papel no saco e
+  // do KDS) e o nº do Regem vão embaixo, pequenos (pedido do dono, 24/12/2026).
+  const nums = numerosDoCartao(p);
   return (
     <Card
       className={`cursor-pointer p-3 transition-colors hover:bg-secondary/40 ${chegou ? 'ring-2 ring-primary' : ''}`}
@@ -482,7 +526,10 @@ function PedidoCard({
       <div className="flex items-start justify-between gap-2">
         <div className="min-w-0">
           <div className="flex flex-wrap items-center gap-1.5">
-            <span className="font-mono text-sm font-bold">#{p.numero ?? p.displayId ?? '—'}</span>
+            <span className="break-all font-mono text-lg font-bold leading-tight" title="O número que o cliente recebeu">
+              {nums.rotulo === 'Senha' ? 'Senha ' : '#'}
+              {nums.principal || '—'}
+            </span>
             <ChipCanal canal={p.canal} />
             <span className="rounded-full bg-muted px-2 py-0.5 text-[11px] font-medium">
               {p.retiradaTipo === 'agendado' ? '🗓 Agendado' : p.retiradaTipo === 'encomenda' ? '📅 Encomenda' : '🏪 Retirada'}
@@ -496,14 +543,12 @@ function PedidoCard({
                 Código {p.codigoRetirada}
               </span>
             )}
-            {/* Senha do TOTEM (a que o cliente leva) — vem no displayId; o operador casa
-                o pedido por ela, não pelo nº sequencial do Regem. Esconde o fallback (#nº). */}
-            {p.grupoCanal === 'totem' && p.displayId && p.displayId !== `#${p.numero}` && (
-              <span className="rounded-full bg-primary/15 px-2 py-0.5 text-[11px] font-bold text-primary">
-                Senha #{String(p.displayId).replace(/^#/, '')}
-              </span>
-            )}
           </div>
+          {nums.apoio.length > 0 && (
+            <p className="mt-0.5 break-words font-mono text-[11px] text-muted-foreground" title="A senha do papel e do KDS e o nº do pedido no Regem">
+              {nums.apoio.join(' · ')}
+            </p>
+          )}
           {chegou && (
             <span className="mt-1 inline-block max-w-full break-words rounded-full bg-primary/15 px-2 py-0.5 text-[11px] font-bold text-foreground">
               {chegouMin < 1 ? 'Chegou agora' : `Chegou há ${chegouMin} min`} · {ondeDaChegada(p.chegada)}
@@ -655,8 +700,9 @@ function CobrarModal({
         await api.receberPagamentoTotem(pedido.id, forma, pags);
         toast.success('Pagamento recebido. Pedido foi pra produção.');
       } else {
-        await api.entregarBalcao(pedido.id, forma, pags);
+        const r = await api.entregarBalcao(pedido.id, forma, pags);
         toast.success('Cobrado e entregue. Valor no seu caixa.');
+        avisarViaDaRetirada(r);
       }
       onDone();
     } catch (e: any) {
@@ -668,7 +714,7 @@ function CobrarModal({
   return (
     <Modal
       onClose={onClose}
-      titulo={`${modo === 'receber' ? 'Receber pagamento' : 'Cobrar retirada'} #${pedido.numero ?? ''}`}
+      titulo={`${modo === 'receber' ? 'Receber pagamento' : 'Cobrar retirada'} #${numeroDoCliente(pedido)}`}
     >
       <p className="text-sm text-muted-foreground">
         Total <span className="font-mono font-bold text-foreground">{brl(Number(pedido.total))}</span> —
@@ -738,7 +784,7 @@ function CancelarModal({
   }
 
   return (
-    <Modal onClose={onClose} titulo={`Cancelar pedido #${pedido.numero ?? ''}`}>
+    <Modal onClose={onClose} titulo={`Cancelar pedido #${numeroDoCliente(pedido)}`}>
       <label htmlFor="retirada-motivo" className="block text-sm font-medium">Motivo</label>
       <Input id="retirada-motivo" value={motivo} onChange={(e) => setMotivo(e.target.value)} placeholder="Motivo do cancelamento" />
 

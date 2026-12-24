@@ -20,6 +20,12 @@ type Balcao = { pdv: boolean; pdvVias: number; impressoras: Alvo[] };
 type Delivery = { impressoras: Alvo[] };
 /** Retirada e comanda do entregador: nas mesmas do delivery (o padrão) ou numa lista própria. */
 type MesmasOuLista = { mesmasDoDelivery: boolean; impressoras: Alvo[] };
+/**
+ * A retirada também escolhe QUANDO sai (pedido do dono, 24/12/2026: "a via só sai depois que o atendente de qualquer PDV clica em
+ * entregue ou recebe o pagamento"): `naEntrega` = na impressora do PDV que entrega ou cobra, e nada na chegada. A lista fica
+ * guardada, sem uso, para voltar a ela (`viaDaRetiradaNaEntrega` no servidor; a chave só existe ligada).
+ */
+type Retirada = MesmasOuLista & { naEntrega?: true };
 /** Caixa do delivery (22/12/2026): a lista dele, sem herdar a do delivery; vazia = o caminho de sempre. */
 type CaixaDelivery = { impressoras: Alvo[] };
 export type Documento = 'balcao' | 'delivery' | 'retirada' | 'entregador' | 'caixa_delivery';
@@ -39,6 +45,8 @@ export function valorDaRegra(doc: Documento, r: any): string {
     return d.impressoras.length ? JSON.stringify(d) : SEM;
   }
   const e: MesmasOuLista = { mesmasDoDelivery: r.mesmasDoDelivery !== false, impressoras: lista(r.impressoras) };
+  // "Na entrega" (só a retirada) nunca é "sem regra": a chave vai no fim, sempre na mesma ordem.
+  if (doc === 'retirada' && r.naEntrega === true) return JSON.stringify({ ...e, naEntrega: true } satisfies Retirada);
   return e.mesmasDoDelivery ? SEM : JSON.stringify(e); // "nas mesmas do delivery" é o padrão (2A; retirada, 20/10)
 }
 /** O valor do ajuste → o que vai para o servidor (`null` = volta a "sem regra"). */
@@ -145,7 +153,8 @@ export function OndeCadaDocumento({
 
   const balcao = ler<Balcao>(valores.balcao, { pdv: false, pdvVias: 1, impressoras: [] });
   const delivery = ler<Delivery>(valores.delivery, { impressoras: [] });
-  const retirada = ler<MesmasOuLista>(valores.retirada, { mesmasDoDelivery: true, impressoras: [] });
+  const retirada = ler<Retirada>(valores.retirada, { mesmasDoDelivery: true, impressoras: [] });
+  const retiradaNaEntrega = retirada.naEntrega === true;
   const entregador = ler<MesmasOuLista>(valores.entregador, { mesmasDoDelivery: true, impressoras: [] });
   const caixaDelivery = ler<CaixaDelivery>(valores.caixa_delivery, { impressoras: [] });
   const guardar = (doc: Documento, r: any) => aoMudar(doc, valorDaRegra(doc, r));
@@ -155,8 +164,14 @@ export function OndeCadaDocumento({
       ? 'Sem regra: no PDV sai na impressora dele; na conta da mesa, em todas as de cupom.'
       : `Sai em: ${[balcao.pdv ? `impressora do PDV que vendeu${balcao.pdvVias > 1 ? ` (${balcao.pdvVias} vias)` : ''}` : '', nomes(balcao.impressoras)].filter(Boolean).join(', ')}.`;
   const resumoDelivery = valores.delivery === SEM ? `Sem impressora escolhida: sai em todas as de cupom (${todasDeCupom}), como hoje.` : `Sai em: ${nomes(delivery.impressoras)}.`;
-  const resumoRetirada =
-    valores.retirada === SEM ? 'Nas mesmas da via do delivery.' : retirada.impressoras.length ? `Sai em: ${nomes(retirada.impressoras)}.` : `Sem impressora escolhida: sai em todas as de cupom (${todasDeCupom}).`;
+  // O servidor (`enfileirarViaCliente`, a retirada "na entrega"): só a impressora de cupom do PDV que entregou ou cobrou.
+  const resumoRetirada = retiradaNaEntrega
+    ? 'Sai na entrega ao cliente, na impressora do PDV que clica em “Entregar” ou cobra; na chegada do pedido, nada sai no caixa.'
+    : valores.retirada === SEM
+      ? 'Sai ao aceitar o pedido, nas mesmas da via do delivery.'
+      : retirada.impressoras.length
+        ? `Sai ao aceitar o pedido, em: ${nomes(retirada.impressoras)}.`
+        : `Sai ao aceitar o pedido. Sem impressora escolhida: sai em todas as de cupom (${todasDeCupom}).`;
   const resumoEntregador =
     valores.entregador === SEM ? 'Nas mesmas da via do delivery.' : entregador.impressoras.length ? `Sai em: ${nomes(entregador.impressoras)}.` : 'Sem impressora escolhida: sai no PDV que pediu ou em todas as de cupom.';
   // O servidor (`alvosDoDocumento`, 'caixa_delivery'): sem a lista, o caminho de sempre do comprovante — o perfil, o PC, as de cupom.
@@ -246,30 +261,81 @@ export function OndeCadaDocumento({
           // parte do delivery — ex.: na impressora do caixa, que entrega o pedido.
           id: 'retirada',
           rotulo: 'Via da retirada',
-          ajuda: <>Pedido de canal para o cliente buscar no balcão. Sai ao aceitar o pedido, sem o QR do entregador. {resumoRetirada}</>,
+          ajuda: <>Pedido de canal para o cliente buscar no balcão, sem o QR do entregador. {resumoRetirada}</>,
           tipo: 'livre',
-          palavras: 'retirada retirar buscar balcão caixa viagem takeout encomenda',
+          palavras: 'retirada retirar buscar balcão caixa viagem takeout encomenda quando sai entrega entregar cobrar pdv',
           desenhar: () => (
-            <div className="space-y-2">
-              <label htmlFor="onde-retirada-mesmas" className="flex items-center gap-2 text-sm font-semibold">
-                <input
-                  id="onde-retirada-mesmas"
-                  type="checkbox"
-                  className="h-4 w-4 accent-primary"
-                  checked={valores.retirada === SEM}
-                  onChange={(e) => guardar('retirada', e.target.checked ? null : { mesmasDoDelivery: false, impressoras: delivery.impressoras })}
-                />
-                Nas mesmas da via do delivery
-              </label>
-              {valores.retirada !== SEM && (
-                <Marcar
-                  id="onde-retirada"
-                  rotulo="Via da retirada sai em"
-                  impressoras={deCupom}
-                  estacoes={estacoes}
-                  marcadas={retirada.impressoras}
-                  aoMudar={(l) => guardar('retirada', { mesmasDoDelivery: false, impressoras: l })}
-                />
+            <div className="space-y-3">
+              {/* QUANDO sai (24/12/2026): a escolha muda só a hora e o lugar — a lista de impressoras fica guardada para a volta. */}
+              <fieldset className="space-y-1.5">
+                <legend className="text-sm font-semibold">Quando sai</legend>
+                <div className="grid gap-1.5 sm:grid-cols-2">
+                  <label
+                    htmlFor="onde-retirada-chegada"
+                    className={cn('flex items-start gap-2 rounded-lg border px-3 py-2 text-sm', !retiradaNaEntrega ? 'border-primary bg-primary/10' : 'border-border')}
+                  >
+                    <input
+                      id="onde-retirada-chegada"
+                      type="radio"
+                      name="onde-retirada-quando"
+                      className="mt-1 h-4 w-4 flex-none accent-primary"
+                      checked={!retiradaNaEntrega}
+                      onChange={() => guardar('retirada', { mesmasDoDelivery: retirada.mesmasDoDelivery, impressoras: retirada.impressoras })}
+                    />
+                    <span className="min-w-0">
+                      <span className="block font-semibold">Na chegada do pedido</span>
+                      <span className={`block text-xs ${texto2}`}>ao aceitar, como sempre</span>
+                    </span>
+                  </label>
+                  <label
+                    htmlFor="onde-retirada-entrega"
+                    className={cn('flex items-start gap-2 rounded-lg border px-3 py-2 text-sm', retiradaNaEntrega ? 'border-primary bg-primary/10' : 'border-border')}
+                  >
+                    <input
+                      id="onde-retirada-entrega"
+                      type="radio"
+                      name="onde-retirada-quando"
+                      className="mt-1 h-4 w-4 flex-none accent-primary"
+                      checked={retiradaNaEntrega}
+                      onChange={() => guardar('retirada', { mesmasDoDelivery: retirada.mesmasDoDelivery, impressoras: retirada.impressoras, naEntrega: true })}
+                    />
+                    <span className="min-w-0">
+                      <span className="block font-semibold">Na entrega ao cliente</span>
+                      <span className={`block text-xs ${texto2}`}>no PDV que clica em “Entregar” ou “Cobrar e entregar”</span>
+                    </span>
+                  </label>
+                </div>
+              </fieldset>
+              {retiradaNaEntrega ? (
+                // O que o servidor faz com a escolha (`enfileirarViaCliente`, `completaDaRetiradaEsperaOKds`), sem prometer além dele.
+                <p role="note" className="rounded-md border-l-4 border-primary bg-primary/10 px-2.5 py-1.5 text-sm text-foreground">
+                  A via sai na impressora de cupom do PDV que entrega ou cobra, em PDV · Balcão › Retirada / Encomendas. No PC que não é
+                  um PDV com impressora de cupom ela não sai, e a tela avisa. Com um KDS do balcão que imprime ao avançar, o papel do pedido
+                  inteiro também espera: sai quando o pedido avança nesse KDS (como o “Pronto” do despacho), e não na chegada.
+                </p>
+              ) : (
+                <>
+                  <label htmlFor="onde-retirada-mesmas" className="flex items-center gap-2 text-sm font-semibold">
+                    <input
+                      id="onde-retirada-mesmas"
+                      type="checkbox"
+                      className="h-4 w-4 accent-primary"
+                      checked={retirada.mesmasDoDelivery}
+                      onChange={(e) => guardar('retirada', e.target.checked ? null : { mesmasDoDelivery: false, impressoras: delivery.impressoras })}
+                    />
+                    Nas mesmas da via do delivery
+                  </label>
+                  {!retirada.mesmasDoDelivery && (
+                    <Marcar
+                      id="onde-retirada"
+                      rotulo="Via da retirada sai em"
+                      impressoras={deCupom}
+                      estacoes={estacoes}
+                      marcadas={retirada.impressoras}
+                      aoMudar={(l) => guardar('retirada', { mesmasDoDelivery: false, impressoras: l })}
+                    />
+                  )}
+                </>
               )}
             </div>
           ),

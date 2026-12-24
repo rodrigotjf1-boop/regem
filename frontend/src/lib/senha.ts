@@ -1,4 +1,4 @@
-// SENHA POR ORIGEM (mig 275) — balcão `B-12`, delivery `D-07`.
+// SENHA POR ORIGEM (mig 275) — balcão `B-12`, delivery `D-07`, totem `T-03` (série própria desde 24/12/2026).
 //
 // A senha era um contador só por loja. Com a internet da loja fora, os dois lados seguem
 // atendendo (o PDV local no balcão, a nuvem no delivery) e cada um incrementa o seu até

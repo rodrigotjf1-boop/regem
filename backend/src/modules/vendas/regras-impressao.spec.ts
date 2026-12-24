@@ -2,8 +2,9 @@ import { randomUUID } from 'node:crypto';
 import { Pool } from 'pg';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import * as schema from '../../db/schema';
+import { hojeISO } from '../../common/data';
 import { FiscalService } from '../fiscal/fiscal.service';
-import { ProducaoPedidoService } from '../producao-pedido/producao-pedido.service';
+import { AVISO_DA_RETIRADA_SEM_PDV, ProducaoPedidoService } from '../producao-pedido/producao-pedido.service';
 import { DeliveryService } from '../delivery/delivery.service';
 import { VendasService } from './vendas.service';
 
@@ -33,6 +34,7 @@ descrever('onde cada documento sai (regras por documento)', () => {
   const beneficio = () => new Proxy({}, { get: () => async () => undefined }) as any;
   const delivery = new DeliveryService(db, vendas, producao, beneficio(), beneficio(), eventos, { flashPedidos: () => undefined } as any);
   const empresas: string[] = [];
+  const pedidosDaEntrega: string[] = [];
   const q = (s: string, p: any[] = []) => pool.query(s, p).then((r) => r.rows);
   const um = async (s: string, p: any[] = []) => (await q(s, p))[0].id as string;
   const edgeAntes = process.env.EDGE_MODE;
@@ -43,7 +45,12 @@ descrever('onde cada documento sai (regras por documento)', () => {
     if (edgeAntes === undefined) delete process.env.EDGE_MODE;
     else process.env.EDGE_MODE = edgeAntes;
     if (empresas.length) {
-      for (const t of ['impressao_job', 'lancamento_caixa', 'caixa_sessao', 'comanda_item', 'comanda', 'mesa', 'delivery_config', 'equipamento', 'unidade'])
+      if (pedidosDaEntrega.length)
+        await pool.query('delete from impressao_edge_feito where comanda_id = any($1::uuid[])', [pedidosDaEntrega]).catch(() => undefined);
+      for (const t of [
+        'impressao_job', 'pedido_externo_pagamento', 'pedido_externo', 'producao_pedido', 'lancamento_caixa', 'caixa_sessao', 'comanda_item',
+        'comanda', 'produto', 'mesa', 'delivery_config', 'equipamento', 'unidade',
+      ])
         await pool.query(`delete from ${t} where tenant_id = any($1::uuid[])`, [empresas]).catch(() => undefined);
       await pool.query('delete from empresa where id = any($1::uuid[])', [empresas]).catch(() => undefined);
     }
@@ -753,5 +760,130 @@ descrever('onde cada documento sai (regras por documento)', () => {
     await q(`delete from lancamento_caixa where comanda_id = $1`, [l.comanda]);
     await vendas.materializarImpressaoLocal(l.t, l.comanda);
     expect(await saiuNoCaixa(l.comanda)).toEqual(['Caixa Regem ×1']);
+  });
+
+  // A VIA DA RETIRADA NA ENTREGA (pedido do dono, 24/12/2026: "a via só sai depois que o atendente de qualquer PDV clica em
+  // entregue ou recebe o pagamento … não deve sair uma via no servidor caixa"). Com "Quando sai: na entrega", a chegada — o
+  // aceite e o "aceito fora" — não imprime a via do caixa da retirada; o "Entregar" e o "Cobrar e entregar" imprimem SÓ na
+  // impressora de cupom do PDV que entregou, nunca a lista da regra nem as de cupom da loja. Provado pelo trabalho gravado (V67).
+  describe('a via da retirada na entrega (24/12/2026)', () => {
+    // O serviço sem os avisos aos canais (nada sai para fora no teste); o resto é o de verdade.
+    const entregas = new DeliveryService(db, vendas, producao, beneficio(), beneficio(), eventos, { flashPedidos: () => undefined } as any) as any;
+    for (const m of ['dispararWebhook', 'statusBackCw', 'statusBackCwEmOrdem', 'statusBackIfood', 'statusBackFood99', 'statusBackAnotaAi'])
+      entregas[m] = async () => undefined;
+    // A lista da retirada na "Caixa deliv" (a antiga): a via que sai no PDV prova que a lista ficou de fora.
+    const naEntrega = (l: Loja, ligado = true) =>
+      regras(l, { retirada: { mesmasDoDelivery: false, impressoras: [{ id: l.imp.antiga, vias: 1 }], ...(ligado ? { naEntrega: true } : {}) } });
+    // Uma retirada do Anota AI com a venda dela; o lanche não vai para a cozinha (o "aceito fora" não espera o cartão).
+    async function retirada(l: Loja, pago: boolean) {
+      const produto = await um(`insert into produto (tenant_id, codigo, nome, preco_venda, vai_para_producao) values ($1, $2, 'X-burger', '30', false) returning id`, [
+        l.t,
+        `XB-${randomUUID().slice(0, 8)}`,
+      ]);
+      const comanda = await um(`insert into comanda (tenant_id, unidade_id, status, total, forma) values ($1, $2, 'fechada', 30, $3) returning id`, [
+        l.t,
+        l.u,
+        pago ? 'pix' : 'a_receber',
+      ]);
+      await q(`insert into comanda_item (tenant_id, comanda_id, produto_id, descricao, quantidade, preco_unitario) values ($1, $2, $3, 'X-burger', 1, 30)`, [
+        l.t,
+        comanda,
+        produto,
+      ]);
+      if (!pago)
+        await q(
+          `insert into lancamento_caixa (tenant_id, unidade_id, tipo, valor, categoria, forma, comanda_id, data) values ($1, $2, 'entrada', 30, 'venda', 'a_receber', $3, $4)`,
+          [l.t, l.u, comanda, hojeISO()],
+        );
+      const pedido = await um(
+        `insert into pedido_externo (tenant_id, unidade_id, canal, external_id, tipo, itens, total, status, comanda_id, pago)
+         values ($1, $2, 'anotaai', $3, 'retirada', $4::jsonb, 30, 'pronto', $5, $6) returning id`,
+        [l.t, l.u, `ext-${randomUUID()}`, JSON.stringify([{ descricao: 'X-burger', quantidade: 1, precoUnitario: 30 }]), comanda, pago],
+      );
+      pedidosDaEntrega.push(pedido);
+      return { comanda, pedido, ped: { id: pedido, canal: 'anotaai', tipo: 'retirada', unidadeId: l.u, comandaId: comanda } };
+    }
+    const viaDoCaixa = async (comanda: string) =>
+      (await q(`select e.nome, j.conteudo from impressao_job j join equipamento e on e.id = j.equipamento_id where j.comanda_id = $1 and j.via = 'cliente'`, [comanda])).map(
+        (j: any) => ({ nome: j.nome as string, linhas: String(j.conteudo).split('\n') }),
+      );
+    const marcado = async (pedido: string) => (await q(`select 1 as um from impressao_edge_feito where comanda_id = $1`, [pedido])).length === 1;
+
+    it('na chegada não sai: o aceite e o "aceito fora" deixam a via para o PDV (e marcam o pedido); sem "na entrega", como antes', async () => {
+      const l = await loja();
+      await naEntrega(l);
+      const r = await retirada(l, true);
+      await (delivery as any).imprimirCupomCaixaExterno(l.t, r.ped);
+      expect(await saiuNoCaixa(r.comanda)).toEqual([]); // antes: a da lista, no servidor, longe de quem entrega
+      const fora: any = await delivery.imprimirPedidoAceitoFora(l.t, r.ped);
+      expect(fora.enfileirados).toBe(0);
+      expect(await saiuNoCaixa(r.comanda)).toEqual([]);
+      expect(await marcado(r.pedido)).toBe(true); // sem a marca, o servidor da loja tentava de novo a cada ciclo
+      // A regra sem "na entrega": a via sai na chegada, na lista da retirada, como sempre.
+      await naEntrega(l, false);
+      const s = await retirada(l, true);
+      await (delivery as any).imprimirCupomCaixaExterno(l.t, s.ped);
+      expect(await saiuNoCaixa(s.comanda)).toEqual(['Caixa deliv ×1']);
+      const f = await retirada(l, true);
+      expect(((await delivery.imprimirPedidoAceitoFora(l.t, f.ped)) as any).enfileirados).toBe(1);
+      expect(await saiuNoCaixa(f.comanda)).toEqual(['Caixa deliv ×1']);
+      expect(await marcado(f.pedido)).toBe(true);
+    });
+
+    it('"Entregar" (já pago): só na impressora do PDV que entregou, sem "PAGO NO CAIXA" — nem a lista da regra, nem as de cupom', async () => {
+      const l = await loja();
+      await naEntrega(l);
+      const r = await retirada(l, true);
+      const feito: any = await entregas.entregarBalcao(l.t, null, r.pedido, l.pdvDelivery);
+      expect(feito.status).toBe('concluido');
+      expect(feito.via).toEqual({ enfileirados: 1, aviso: null });
+      const vias = await viaDoCaixa(r.comanda);
+      expect(vias.map((v) => v.nome)).toEqual(['Caixa delivery']); // a do PDV que entregou
+      expect(vias[0].linhas).toContain('@CB RETIRADA'); // a via do pedido (o modelo do delivery), não a do balcão
+      expect(vias[0].linhas.join('\n')).not.toContain('PAGO NO CAIXA');
+    });
+
+    it('"Cobrar e entregar": a via sai no PDV que cobrou, com "PAGO NO CAIXA", a forma e a hora no alto', async () => {
+      const l = await loja();
+      await naEntrega(l);
+      const r = await retirada(l, false);
+      await q(`insert into caixa_sessao (tenant_id, unidade_id, terminal_id, status, origem) values ($1, $2, $3, 'aberta', 'pdv')`, [l.t, l.u, l.pdv1]);
+      const feito: any = await entregas.entregarBalcao(l.t, null, r.pedido, l.pdv1, { forma: 'dinheiro' });
+      expect(feito.status).toBe('concluido');
+      expect(feito.via).toEqual({ enfileirados: 1, aviso: null });
+      const vias = await viaDoCaixa(r.comanda);
+      expect(vias.map((v) => v.nome)).toEqual(['Caixa Regem']); // a impressora do PDV1
+      expect(vias[0].linhas.slice(0, 2)).toEqual(['@CBD PAGO NO CAIXA', expect.stringMatching(/^@CB Dinheiro - \d{2}:\d{2}$/)]);
+    });
+
+    it('sem PDV com impressora de cupom nada sai, com o motivo; a do PDV sem endereço não cai em outra; a reimpressão segue a dela', async () => {
+      const l = await loja();
+      await naEntrega(l);
+      const r = await retirada(l, true);
+      const sem: any = await producao.enfileirarViaCliente(l.t, l.u, r.comanda, 'via', null, null, 'cliente', null, { documento: 'retirada' });
+      expect(sem).toEqual({ enfileirados: 0, aviso: AVISO_DA_RETIRADA_SEM_PDV, impressoras: [] });
+      const semIp = await um(
+        `insert into equipamento (tenant_id, unidade_id, tipo, nome, token, conexao, faz_cupom) values ($1, $2, 'impressora', 'Sem endereço', $3, 'rede', true) returning id`,
+        [l.t, l.u, `tok-${randomUUID()}`],
+      );
+      const pdvSemIp = await um(`insert into equipamento (tenant_id, unidade_id, tipo, nome, token, impressora_padrao_id) values ($1, $2, 'pdv', 'PDV sem IP', $3, $4) returning id`, [
+        l.t,
+        l.u,
+        `tok-${randomUUID()}`,
+        semIp,
+      ]);
+      const semEndereco: any = await producao.enfileirarViaCliente(l.t, l.u, r.comanda, 'via', pdvSemIp, null, 'cliente', null, { documento: 'retirada' });
+      expect(semEndereco.enfileirados).toBe(0);
+      expect(semEndereco.aviso).toMatch(/^A impressora deste PDV \(Sem endereço\) está sem o endereço/);
+      expect(await saiu(r.comanda)).toEqual([]); // nem a lista da regra, nem a 1ª impressora disponível
+      // O "Entregar" num PC que não é PDV conclui e diz por que a via não saiu.
+      const feito: any = await entregas.entregarBalcao(l.t, null, r.pedido, null);
+      expect(feito.status).toBe('concluido');
+      expect(feito.via).toEqual({ enfileirados: 0, aviso: AVISO_DA_RETIRADA_SEM_PDV });
+      expect(await saiu(r.comanda)).toEqual([]);
+      // A reimpressão não segue esta regra: sai num lugar só, como sempre (ERR-247).
+      const re: any = await producao.enfileirarViaCliente(l.t, l.u, r.comanda, 'via', null, null, 'cliente', null, { documento: 'retirada', reimpressao: true });
+      expect(re.enfileirados).toBe(1);
+    });
   });
 });

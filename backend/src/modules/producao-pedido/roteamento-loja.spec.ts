@@ -307,6 +307,38 @@ descrever('roteamento da impressão por loja (Postgres com todas as migrations)'
       }
     });
 
+    // A VIA DA RETIRADA NA ENTREGA feita na nuvem (pedido do dono, 24/12/2026): o "Entregar" no PDV que usa a nuvem, numa loja
+    // com servidor — nada desce que refaça a via lá (a venda já desceu e foi impressa na chegada, ou não saiu de propósito). A via
+    // vai por COMANDO ao servidor da loja, na impressora do PDV que entregou — nunca a lista da regra, nunca a fila da nuvem.
+    it('via da retirada na entrega feita na nuvem: por COMANDO ao servidor da loja, só na impressora do PDV que entregou', async () => {
+      const PDV_B = randomUUID();
+      await q(`delete from edge_comando where tenant_id=$1`, [T]);
+      await q(`insert into equipamento (id, tenant_id, unidade_id, nome, token, tipo, impressora_padrao_id, ativo)
+               values ($1,$2,$3,'PDV B',$4,'pdv',$5,true)`, [PDV_B, T, B, 'tok-' + PDV_B, CUPOM_B]);
+      // A lista da retirada no "Cupom A": a via na "Cupom B" (a do PDV) prova que a lista ficou de fora.
+      await q(`insert into delivery_config (tenant_id, impressao_regras) values ($1,$2::jsonb)`, [
+        T,
+        JSON.stringify({ retirada: { mesmasDoDelivery: false, impressoras: [{ id: CUPOM_A, vias: 1 }], naEntrega: true } }),
+      ]);
+      try {
+        const r: any = await svc.enfileirarViaCliente(T, B, null, '@CB VIA DA RETIRADA B', PDV_B, null, 'cliente', null, {
+          documento: 'retirada',
+          terminalDoPdv: PDV_B,
+          peloServidorDaLoja: true,
+        });
+        expect(r).toMatchObject({ enfileirados: 1, peloServidorDaLoja: 1, impressoras: ['Cupom B'] });
+        expect(r.aviso).toBe('Enviado ao servidor da loja para imprimir na impressora "Cupom B": confira se o papel saiu.');
+        expect(
+          (await q(`select comando, equipamento_id, dados->>'equipamentoId' as impressora, dados->>'via' as via from edge_comando where tenant_id=$1`, [T])).rows,
+        ).toEqual([{ comando: 'imprimir', equipamento_id: SRV_B, impressora: CUPOM_B, via: 'cliente' }]);
+        expect((await q(`select 1 from impressao_job where tenant_id=$1 and conteudo like '%VIA DA RETIRADA B%'`, [T])).rowCount).toBe(0);
+      } finally {
+        await q(`delete from edge_comando where tenant_id=$1`, [T]);
+        await q(`delete from delivery_config where tenant_id=$1`, [T]);
+        await q(`delete from equipamento where id=$1`, [PDV_B]);
+      }
+    });
+
     it('venda feita na nuvem: cria o pedido de produção, mas NÃO grava vias (o servidor local gera as dele)', async () => {
       const p = await produto('Lasanha', null, [FORNO_B]);
       expect(await vender(B, p)).toEqual([]);

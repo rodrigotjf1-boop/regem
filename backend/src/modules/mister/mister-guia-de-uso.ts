@@ -767,17 +767,22 @@ export const GUIA_DE_USO: SecaoDoGuia[] = [
     palavras: [
       'onde sai', 'via do cliente', 'via do delivery', 'comanda do entregador', 'vias', 'impressora errada',
       'caixa do delivery', 'comprovante do cancelamento', 'comprovante do fechamento', 'sangria', 'suprimento', 'acerto do entregador',
+      'quando sai', 'retirada na entrega', 'via da retirada no caixa',
     ],
     passos: [
       'Abra a parte "Onde cada documento sai".',
       'Para cada documento ("Via do cliente", "Via do delivery", "Via da retirada", "Comanda do entregador", "Caixa do delivery"), marque as impressoras e o número de vias.',
       'Clique em "Salvar alterações".',
     ],
-    botoes: ['Onde cada documento sai', 'Via do cliente', 'Via do delivery', 'Via da retirada', 'Comanda do entregador', 'Caixa do delivery', 'Salvar alterações'],
+    botoes: [
+      'Onde cada documento sai', 'Via do cliente', 'Via do delivery', 'Via da retirada', 'Comanda do entregador', 'Caixa do delivery', 'Salvar alterações',
+      'Quando sai', 'Na entrega ao cliente', 'Entregar', 'Cobrar e entregar',
+    ],
     imagem: ['Configurações › Impressoras e cupons, no menu', 'a parte "Onde cada documento sai"'],
     notas: [
       'Documento sem escolha sai em todas as impressoras de cupom.',
       'O caixa do delivery é o comprovante do cancelamento do pedido de entrega, do fechamento do turno, da sangria e do suprimento, e o acerto do entregador; vale para a empresa inteira (o caixa do delivery é um só); sem escolha, sai como antes: no computador que pediu ou nas impressoras de cupom.',
+      'Na via da retirada, "Quando sai" escolhe a hora: com "Na entrega ao cliente", nada sai no caixa quando o pedido chega, e a via sai na impressora do PDV que clica em "Entregar" ou em "Cobrar e entregar".',
       'Só o presidente e o gerente mudam.',
     ],
   },
@@ -1175,15 +1180,16 @@ export const GUIA_DE_USO: SecaoDoGuia[] = [
     rota: '/pdv/retirada',
     // A mesma das rotas do servidor e do item do menu (ERR-1884, 22/12/2026 — antes `pedidos`).
     perm: 'delivery',
-    palavras: ['retirada', 'retirar na loja', 'cliente veio buscar', 'entregar no balcão', 'cobrar retirada', 'avisar pronto', 'cheguei', 'clientes esperando', 'totem'],
+    palavras: ['retirada', 'retirar na loja', 'cliente veio buscar', 'entregar no balcão', 'cobrar retirada', 'avisar pronto', 'cheguei', 'clientes esperando', 'totem', 'buscar pedido', 'número do pedido', 'achar o pedido'],
     passos: [
       'Os pedidos ficam em colunas pela origem ("Cardápio Regem", "Marketplaces"…). Pedido novo: clique em "Aceitar".',
+      'O cliente chegou com o número do pedido: digite em "Buscar pedido" o número que ele mostra, a senha do papel ou o nome. O cartão mostra em destaque o número que o cliente recebeu, com a senha e o nº do Regem embaixo.',
       'Quando ficar pronto, clique em "Avisar pronto": o pedido fica pronto e, se veio do cardápio Regem, o cliente recebe o aviso no WhatsApp.',
       'Na retirada, clique em "Entregar" (pedido já pago) ou em "Cobrar e entregar": escolha a forma de pagamento e clique em "Confirmar". O valor entra no turno aberto do seu caixa.',
       'Quem avisou que está na loja aparece em "Clientes esperando", no topo: quem espera há mais tempo vem primeiro.',
       'Para cancelar, "Cancelar": escreva o "Motivo" e a "Senha de quem libera" e clique em "Cancelar pedido".',
     ],
-    botoes: ['Cardápio Regem', 'Marketplaces', 'Aceitar', 'Avisar pronto', 'Entregar', 'Cobrar e entregar', 'Confirmar', 'Clientes esperando', 'Cancelar', 'Motivo', 'Senha de quem libera', 'Cancelar pedido', 'Abrir turno'],
+    botoes: ['Cardápio Regem', 'Marketplaces', 'Aceitar', 'Buscar pedido', 'Avisar pronto', 'Entregar', 'Cobrar e entregar', 'Confirmar', 'Clientes esperando', 'Cancelar', 'Motivo', 'Senha de quem libera', 'Cancelar pedido', 'Abrir turno'],
     imagem: ['PDV · Balcão › Retirada / Encomendas, no menu', 'o botão "Aceitar" do pedido novo', 'o botão "Avisar pronto" do pedido pronto', 'o botão "Cobrar e entregar" (o pedido já pago mostra "Entregar")'],
     notas: ['Para cobrar, o turno do caixa precisa estar aberto: "Abrir turno", no alto da tela.', 'Na 99, confira com o cliente o código de retirada antes de entregar.'],
     veja: ['abrir-caixa', 'encomendas-agenda'],

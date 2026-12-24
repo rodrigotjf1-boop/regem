@@ -100,7 +100,9 @@ descrever('as vias do pedido: via do delivery e via de produção completa (Post
   type Loja = Awaited<ReturnType<typeof loja>>;
 
   // Pedido do cardápio, entrega, dinheiro com troco para R$ 100: itens 2×10 + 10 + 2×5 = 40, taxa 6, desconto 2 → 44.
-  async function aceitar(l: Loja, tipo: 'entrega' | 'retirada' = 'entrega') {
+  // `esperarVia = false`: a via do caixa não vai sair (a retirada "na entrega"); espera só o tempo de a saída de depois do aceite
+  // terminar, para conferir que nada saiu.
+  async function aceitar(l: Loja, tipo: 'entrega' | 'retirada' = 'entrega', esperarVia = true) {
     const [p] = await q(
       `insert into pedido_externo (tenant_id, unidade_id, canal, external_id, display_id, numero, cliente_nome, cliente_telefone, tipo,
          endereco, endereco_rua, endereco_numero, endereco_bairro, endereco_referencia, status, itens, total, valor_pago_cliente,
@@ -118,7 +120,8 @@ descrever('as vias do pedido: via do delivery e via de produção completa (Post
     await delivery.aceitar(l.t, null, p.id);
     const comanda = (await q('select comanda_id from pedido_externo where id = $1', [p.id]))[0].comanda_id as string;
     // A via do caixa sai logo depois do aceite (sem segurar a resposta): espera o trabalho aparecer.
-    for (let i = 0; i < 50 && !(await jobs(comanda, 'cliente')).length; i++) await espera(100);
+    if (esperarVia) for (let i = 0; i < 50 && !(await jobs(comanda, 'cliente')).length; i++) await espera(100);
+    else await espera(600);
     return { pedido: p.id as string, comanda };
   }
   const jobs = async (comanda: string, via: string) =>
@@ -206,6 +209,50 @@ descrever('as vias do pedido: via do delivery e via de produção completa (Post
     expect(via.join('\n')).not.toContain('Rua Fictícia');
     const completa = (await jobs(comanda, 'producao')).find((j) => j.eq === l.caixa)!;
     expect(completa.linhas).toContain('@CBD RETIRADA');
+  });
+
+  // Pedido do dono (24/12/2026): a retirada "entra no KDS montagem balcão e só vai imprimir depois de pronto e apertado no KDS
+  // despacho". Com a via da retirada "na entrega" e um KDS do balcão que imprime ao avançar NUMA impressora, a via COMPLETA de
+  // produção não sai na chegada — quem imprime a ficha é o KDS, no pronto (`fichasDaEtapa`). Sem esse KDS, ou com ele sem
+  // impressora, sai na chegada, como sempre: o pacote nunca fica sem papel. A direcionada (o lanche da cozinha) não muda. A mesma
+  // regra na venda refeita no servidor da loja (ERR-436: quem adia e quem imprime depois decidem pelos mesmos dados).
+  it('retirada "na entrega" com o KDS do balcão que imprime: a via completa não sai na chegada; sem o KDS com papel, sai', async () => {
+    const l = await loja(({ caixa }: any) => ({ producao_delivery: { impressoras: [caixa] } }));
+    const naEntrega = (ligado: boolean) =>
+      q(`update delivery_config set impressao_regras = $2::jsonb where tenant_id = $1`, [
+        l.t,
+        JSON.stringify({ retirada: { mesmasDoDelivery: true, impressoras: [], ...(ligado ? { naEntrega: true } : {}) } }),
+      ]);
+    await naEntrega(true);
+    // O KDS do balcão que imprime no pronto, ainda sem impressora: a via completa sai na chegada (ninguém imprimiria a ficha).
+    const kds = await um(
+      `insert into equipamento (tenant_id, unidade_id, tipo, nome, token, ativo, imprime_ao_avancar, imprime_no_status) values ($1,$2,'kds','KDS despacho',$3,true,true,'pronto') returning id`,
+      [l.t, l.u, 'tok-' + randomUUID()],
+    );
+    const semPapel = await aceitar(l, 'retirada', false);
+    expect((await jobs(semPapel.comanda, 'producao')).map((j) => j.eq).sort()).toEqual([l.caixa, l.cozinha].sort());
+    expect(await jobs(semPapel.comanda, 'cliente')).toEqual([]); // a via do caixa espera o PDV que entregar
+
+    // Com a impressora no KDS: só a direcionada; a completa fica para a ficha do KDS no pronto.
+    await q(`update equipamento set impressora_destino_id = $2 where id = $1`, [kds, l.cozinha]);
+    const comPapel = await aceitar(l, 'retirada', false);
+    const prod = await jobs(comPapel.comanda, 'producao');
+    expect(prod.map((j) => j.eq)).toEqual([l.cozinha]);
+    expect(prod[0].linhas.join('\n')).toContain('2x Burger Fictício');
+    expect(prod[0].linhas.join('\n')).not.toContain(TITULO_OUTROS_ITENS); // a direcionada, não a completa
+    // A venda refeita no servidor da loja segue a mesma regra.
+    await q(`delete from impressao_job where comanda_id = $1`, [comPapel.comanda]);
+    expect(await producao.materializarProducaoLocal(l.t, comPapel.comanda)).toBe(1);
+    expect((await jobs(comPapel.comanda, 'producao')).map((j) => j.eq)).toEqual([l.cozinha]);
+
+    // Sem "na entrega": a completa volta a sair na chegada; e a entrega nem lê a regra da retirada.
+    await naEntrega(false);
+    const naChegada = await aceitar(l, 'retirada');
+    expect((await jobs(naChegada.comanda, 'producao')).map((j) => j.eq).sort()).toEqual([l.caixa, l.cozinha].sort());
+    await naEntrega(true);
+    const entrega = await aceitar(l, 'entrega');
+    expect((await jobs(entrega.comanda, 'producao')).map((j) => j.eq).sort()).toEqual([l.caixa, l.cozinha].sort());
+    expect((await jobs(entrega.comanda, 'cliente')).map((j) => j.eq)).toEqual([l.caixa]);
   });
 
   it('a venda que desce da nuvem (servidor da loja) e a reimpressão saem iguais', async () => {
