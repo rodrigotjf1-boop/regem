@@ -53,7 +53,14 @@ import {
   idDoProduto,
   limparEmpresaDeAvaliacao,
 } from './empresa-de-avaliacao';
-import { BENEFICIOS_DO_PREPARO, prepararSituacao } from './preparos';
+import {
+  BENEFICIOS_DO_PREPARO,
+  NOME_DO_PEDIDO_DE_OUTRO_TELEFONE,
+  comONumeroDoPedido,
+  numeroDoPedidoNaFala,
+  prepararSituacao,
+  telefoneDeOutraPessoa,
+} from './preparos';
 import { aberturaDeAgora } from '../../../common/horario-da-data';
 import { chovendoNosPedidos } from '../../../common/prazo-do-pedido';
 import { AvaliacaoDoAtendenteService, MODELO_DA_JUIZA, MODELO_DO_CLIENTE } from './avaliacao-do-atendente.service';
@@ -182,9 +189,10 @@ descrever('a rodada da avaliação do atendente (Postgres)', () => {
     const conta = async (t: string) => Number((await q(`select count(*)::int as n from ${t} where tenant_id = $1`, [T]))[0].n);
     expect(await conta('unidade')).toBe(1);
     expect(await conta('categoria_produto')).toBe(4);
-    expect(await conta('produto')).toBe(6);
-    expect(await conta('complemento_grupo')).toBe(2);
-    expect(await conta('complemento_opcao')).toBe(4);
+    // O Cachorro-quente com o molho obrigatório de uma opção só (B19, 23/12/2026): 7 produtos, 3 grupos, 5 opções.
+    expect(await conta('produto')).toBe(7);
+    expect(await conta('complemento_grupo')).toBe(3);
+    expect(await conta('complemento_opcao')).toBe(5);
     expect(await conta('cardapio_bairro')).toBe(2);
     expect(await conta('cupom')).toBe(1);
     // O entregador (F6 da 5ª rodada, 03/12/2026): o pedido que sai vai com ele, e o recado ao app dele chega.
@@ -256,6 +264,45 @@ descrever('a rodada da avaliação do atendente (Postgres)', () => {
     const ctx = await robo.contexto(SENHA, assinarConversa(T, vistos.pedido_na_cozinha.tel)!, undefined, PHONE_ID_DA_AVALIACAO);
     const v: any = await robo.ver(ctx);
     expect(v.pedidoFeito).toMatchObject({ situacao: 'em produção', podeMudar: true });
+  });
+
+  it('as noites de 21 e 22/12 (C19 a C21): o pedido do Anota Aí com o código que o cliente recebeu, e o de outro telefone achado pelo número e pelo nome', async () => {
+    const wa = new WhatsappService(db);
+    const pedidosDoAtendente = (tel: string, procura?: { numero?: string; nome?: string }) =>
+      wa.pedidosPorTelefoneBot(INSTANCIA_DA_AVALIACAO, SENHA, tel, PHONE_ID_DA_AVALIACAO, undefined, procura) as Promise<any>;
+    // C19 e C20: o pedido do MESMO telefone, vindo do Anota Aí, com o código de 3 dígitos — o atendente o lê pelo código e diz
+    // de onde veio (ERR-1893); a fala do cliente simulado leva o mesmo código.
+    // O telefone sai só dos 8 primeiros dígitos da rodada e do índice: todo id 'aaaa0000-…' desta suíte dá o MESMO telefone para o
+    // mesmo índice. "Os preparos" usa 0 a 9 e deixa um pedido em cada — aqui, 61 e 62, livres (com 1 e 2 a lista vinha com o
+    // pedido do preparo de antes).
+    const tel = telefoneDaSituacao('aaaa0000-0000-4000-8000-000000000004', 61);
+    const anota = await prepararSituacao({ db, delivery }, 'pedido_outro_canal', tel, 'Paula');
+    expect(anota?.numero).toMatch(/^\d{3}$/);
+    expect(await q(`select canal, display_id, status from pedido_externo where id = $1`, [anota!.id])).toEqual([
+      { canal: 'anotaai', display_id: anota!.numero, status: 'confirmado' },
+    ]);
+    const lista = await pedidosDoAtendente(tel);
+    expect(lista).toHaveLength(1);
+    expect(lista[0]).toMatchObject({ numeroParaOCliente: anota!.numero, pediuPor: expect.stringContaining('Anota') });
+    expect(numeroDoPedidoNaFala('o número dele é o {pedido}', anota)).toBe(`o número dele é o nº ${anota!.numero}`);
+
+    // C21: o pedido feito pelo celular de OUTRA pessoa (Mariana Costa). O telefone da conversa não tem pedido; pelo número e pelo
+    // nome, o atendente acha o pedido — só a situação (ERR-1883); com outro nome, nada.
+    const tel2 = telefoneDaSituacao('aaaa0000-0000-4000-8000-000000000004', 62);
+    const outro = await prepararSituacao({ db, delivery }, 'pedido_de_outro_telefone', tel2, 'Paula');
+    expect(outro?.numero).toBeTruthy();
+    expect(await q(`select cliente_nome, cliente_telefone from pedido_externo where id = $1`, [outro!.id])).toEqual([
+      { cliente_nome: NOME_DO_PEDIDO_DE_OUTRO_TELEFONE, cliente_telefone: telefoneDeOutraPessoa(tel2).replace(/^55/, '') },
+    ]);
+    expect(telefoneDeOutraPessoa(tel2)).not.toBe(tel2);
+    expect(await pedidosDoAtendente(tel2)).toEqual([]);
+    const achou = await pedidosDoAtendente(tel2, { numero: outro!.numero, nome: 'Mariana Costa' });
+    expect(achou).toMatchObject({ achadoPor: 'outro_telefone', achado: { deOutroTelefone: true } });
+    expect((await pedidosDoAtendente(tel2, { numero: outro!.numero, nome: 'Juliana' })).achado).toBeNull();
+    // A fala da C21 com o número do preparo: o cliente simulado diz o número que o atendente procura.
+    const c21 = comONumeroDoPedido(CATALOGO_DA_AVALIACAO.find((s) => s.id === 'C21')!, outro);
+    expect(c21.cliente!.fala).toContain(`nº ${outro!.numero}`);
+    expect(c21.cliente!.fala).not.toContain('{pedido}');
   });
 
   it('as conferências leem o banco: a alteração aplicada, o CPF, o cancelamento, o pedido novo e o caso com o nível', async () => {
@@ -376,7 +423,7 @@ descrever('a rodada da avaliação do atendente (Postgres)', () => {
       const n = await q(`select count(*)::int as n from ${t} where tenant_id = $1`, [T]).catch(() => [{ n: 0 }]);
       expect({ t, n: Number(n[0].n) }).toEqual({ t, n: 0 });
     }
-    expect(Number((await q(`select count(*)::int as n from produto where tenant_id = $1`, [T]))[0].n)).toBe(6);
+    expect(Number((await q(`select count(*)::int as n from produto where tenant_id = $1`, [T]))[0].n)).toBe(7); // os 7 de PRODUTOS_DA_LOJA (o Cachorro-quente da B19, 23/12)
   });
 
   // 04/12/2026 (pedido do dono): as formas com bandeiras só existem enquanto a rodada conversa.
@@ -479,10 +526,13 @@ descrever('a rodada da avaliação do atendente (Postgres)', () => {
   const lojaNaConversa: Record<string, { unico: boolean; entrega: boolean; retirada: boolean }> = {};
   const chuvaNaConversa: Record<string, { marcas: number; noPedido: boolean }> = {};
   const canais: Array<{ provedor: string; phoneNumberId: string | null; instancia: string | null }> = [];
+  // Tudo o que foi pedido à IA (o cliente simulado, o atendente e a juíza): o `{pedido}` nunca chega cru (C19 a C21).
+  const pedidosAIA: string[] = [];
   function servico(nota: Record<string, number>, horarios: Record<string, number>) {
     const ia = {
       iaDoConsoleDisponivel: () => true,
       pedirPelaDistribuicao: async (p: any) => {
+        pedidosAIA.push(JSON.stringify(p));
         const uso = { entrada: 100, cacheEscrita: 0, cacheLeitura: 0, saida: 10 };
         if (p.modelo === MODELO_DA_JUIZA) {
           const sit = /Situação: (.+?)\./.exec(String(p.messages?.[0]?.content ?? ''))?.[1] ?? '';
@@ -672,6 +722,29 @@ descrever('a rodada da avaliação do atendente (Postgres)', () => {
     expect(chuvaNaConversa[tel('C18')]).toEqual({ marcas: 1, noPedido: true });
     expect(Number((await q(`select count(*)::int as n from tempo_chuva where tenant_id = $1 and fim is null`, [T]))[0].n)).toBe(0);
     expect(await q(`select fim_motivo from tempo_chuva where tenant_id = $1`, [T])).toEqual([{ fim_motivo: 'parou' }]);
+  });
+
+  // As noites de 21 e 22/12/2026 (C19 e C21): o número do pedido do preparo entra na fala e no objetivo do cliente simulado — e na
+  // conversa que a juíza lê —, nunca o `{pedido}` cru.
+  it('C19 e C21: o cliente simulado diz o número que o preparo deu, e nenhum pedido à IA leva o "{pedido}"', async () => {
+    const s = servico({}, {});
+    const id = await novaRodada();
+    pedidosAIA.length = 0;
+    await s.executar(id, ['C19', 'C21'].map((x) => CATALOGO_DA_AVALIACAO.find((c) => c.id === x)!));
+    const d: any = await s.detalhe(id);
+    expect(d.casos.map((c: any) => c.id)).toEqual(['C19', 'C21']);
+    const tel = telefoneDaSituacao(id, CATALOGO_DA_AVALIACAO.findIndex((c) => c.id === 'C21'));
+    const [p] = await q(`select display_id, numero from pedido_externo where tenant_id = $1 and cliente_nome = $2 and cliente_telefone = $3`, [
+      T,
+      NOME_DO_PEDIDO_DE_OUTRO_TELEFONE,
+      telefoneDeOutraPessoa(tel).replace(/^55/, ''),
+    ]);
+    const numero = String(p.display_id ?? p.numero).replace(/^#/, '');
+    const c21 = d.casos.find((c: any) => c.id === 'C21');
+    expect(c21.conversa[0]).toEqual({ de: 'cliente', texto: `oi, o pedido nº ${numero} da Mariana Costa já saiu? fiz pelo celular dela` });
+    expect(pedidosAIA.length).toBeGreaterThan(0);
+    expect(pedidosAIA.filter((x) => x.includes('{pedido}'))).toEqual([]);
+    expect(pedidosAIA.some((x) => x.includes(`nº ${numero}`))).toBe(true);
   });
 
   // Q9 (09/12/2026, F2a — "a conversa inteira conferida na avaliação antes de ir ao ar"): o chat do iFood e da 99 na avaliação.

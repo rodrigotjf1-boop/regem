@@ -409,6 +409,25 @@ describe('a avaliação do atendente — as regras', () => {
     expect(c.fora).toContain('DMS Graph');
     expect(versaoDoAtendente()).toMatch(/^\.f\d+ · fluxo \d+\.\d+ · [0-9a-f]{6}$/);
   });
+
+  // 23/12/2026: as quatro correções das noites de 21 e 22/12 mudaram o texto das instruções e a marca ficou na .f91 — a versão
+  // avaliada só mudou porque as ferramentas também mudaram. Agora a impressão leva o texto (o do WhatsApp e o do chat).
+  it('a versão muda com o TEXTO das instruções (o do chat também), mesmo com a marca .fNN igual', () => {
+    const antes = versaoDoAtendente();
+    expect(versaoDoAtendente()).toBe(antes); // sem hora nem sorteio: a mesma em toda chamada
+    let depois = '';
+    jest.isolateModules(() => {
+      jest.doMock('../../cardapio/robo-instrucoes', () => {
+        const real = jest.requireActual('../../cardapio/robo-instrucoes');
+        return { ...real, instrucoesDoChat: (d: any, f?: any) => ({ ...real.instrucoesDoChat(d, f), texto: `${real.instrucoesDoChat(d, f).texto}\n- uma linha nova` }) };
+      });
+      // eslint-disable-next-line @typescript-eslint/no-require-imports
+      depois = require('./avaliacao-do-atendente.service').versaoDoAtendente();
+    });
+    jest.dontMock('../../cardapio/robo-instrucoes');
+    expect(depois.split(' · ').slice(0, 2)).toEqual(antes.split(' · ').slice(0, 2));
+    expect(depois).not.toBe(antes);
+  });
 });
 
 describe('as bandeiras da loja de avaliação (pedido do dono, 04/12/2026: cadastra no começo da rodada, apaga no fim)', () => {

@@ -358,7 +358,12 @@ import { MARCA_DA_RESPOSTA_SEGURADA } from '../whatsapp/resposta-em-andamento';
 // .f91 (11/12, pedido do dono — o cardápio em PNG "para pessoas com dificuldades de acesso a internet", PC-4: "quando cliente pede e
 // diz que não abre"): a seção CARDÁPIO EM IMAGEM nos dois fluxos do WhatsApp — a linha `CARDAPIO: imagem` vira as folhas do
 // cardápio depois do texto; no fluxo 2, depois delas, o pedido pela conversa; no fluxo 1, a equipe para quem quer pedir.
-export const VERSAO_INSTRUCOES = '2026-12-11.f91';
+// .f92 (23/12, a marca das duas primeiras noites da loja-piloto só com o Regem — #1862, #1864, #1876 e #1877 mudaram o texto sem
+// subir a versão): o endereço pelo bairro do cliente e o botão da localização, a loja aberta com a 99 fechada, o pedido pelo
+// número (também de outro telefone, com o nome), o pedido de outro canal (o Anota Aí, quem muda é a equipe), a opção única que
+// entra sozinha e o pedido que começou antes do fechamento. Desde aqui a versão da avaliação leva a impressão do TEXTO das
+// instruções (`versaoDoAtendente`): mudar o texto sem subir a marca ainda muda a versão avaliada.
+export const VERSAO_INSTRUCOES = '2026-12-23.f92';
 
 /** O fluxo do n8n que pede é a 2.6 ou mais nova ("2.6", "2.10")? Só ela tem `promocoes_da_loja` e a taxa por endereço. */
 export function fluxoComFerramentas26(versao: unknown): boolean {
@@ -1223,7 +1228,9 @@ export function instrucoesDoMessenger(dados: DadosDasInstrucoes, fluxo?: unknown
 // nova (sem caso na Central; "avisei" só com ok), o "quero falar com o entregador" sem telefone, o "vai atrasar?" pela hora
 // prometida (a equipe só com o cliente chateado ou perguntando de novo depois da hora), o agendado, os dois pedidos da 99 e o
 // que continua com a equipe com o item no resumo.
-export const VERSAO_DO_CHAT = '2026-12-09.c4';
+// .c5 (23/12, a 1ª rodada da avaliação com o grupo G — G5): o TROCO ("vou pagar com 100") com o pagamento em dinheiro na entrega
+// é recado à entrega ("Troco para R$ 100,00"), como o protótipo CH já mostrava — a IA chamava a equipe "para confirmar o troco".
+export const VERSAO_DO_CHAT = '2026-12-23.c5';
 
 export type DadosDoChat = DadosDasInstrucoes & {
   /** A plataforma da conversa (o nome que o texto usa). */
@@ -1282,6 +1289,7 @@ function oRecadoNoChat(n: ReturnType<typeof nomesDaPlataforma>): string {
     'RECADO PARA QUEM ENTREGA (recado_para_a_entrega)',
     '- "Moro nos fundos", "o portão é azul", "estou na portaria", "pode deixar com o porteiro", "toca o interfone 12": é um recado para quem entrega. Passe com recado_para_a_entrega, com as palavras do cliente — sem chamar a equipe.',
     `- "Me passa o número do entregador", "quero falar com o entregador": aqui nunca vai telefone (${n.nome === 'iFood' ? 'o iFood proíbe' : 'a 99 proíbe'}). Use recado_para_a_entrega com querFalar = true (e o recado, se ele disse algo) e diga que avisou que ele quer falar.`,
+    '- O TROCO ("vou pagar com 100", "só tenho nota de 50", "precisa levar troco para 100"): com o pagamento em dinheiro na entrega (o campo pagamento), também é recado para quem entrega — recado_para_a_entrega com recado = "Troco para R$ 100,00" (o valor que ele disse), sem chamar a equipe; com ok = true, diga que está anotado o dinheiro e que avisou que precisa de troco para aquele valor. Pago pelo app: diga que já está pago e não precisa de troco. Trocar a forma de pagar é com a equipe.',
     '- recadoVaiPara, no campo pedido, diz para onde o recado vai: entregador (o app do entregador da loja) ou loja (a tela da loja, que passa a quem for levar). Vazio: o recado não dá, e a ferramenta diz o motivo.',
     '- doisPedidos = true: o cliente tem dois pedidos em andamento. Antes de passar recado ou falar da entrega, pergunte de qual pedido é; depois chame a ferramenta com o número que ele disser no campo pedido.',
     '- Diga que avisou SÓ quando a ferramenta devolver ok = true, como a mensagem dela manda. Com ok = false, diga ao cliente o que a mensagem dela manda, sem acrescentar outro motivo.',

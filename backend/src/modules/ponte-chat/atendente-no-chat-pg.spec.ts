@@ -168,6 +168,12 @@ descrever('o atendente virtual no chat do iFood e da 99 (Postgres + n8n de menti
       await aplicar(m);
     // a 383 de novo: idempotente, e a conferência dela linha a linha
     await aplicar('383_atendente_no_chat.sql');
+    // A TRIAGEM (mig 534 — o nível do caso): não é só da nuvem, o banco do CI já a tem; aplicada só se faltar (ERR-539).
+    const [triagem] = await q(
+      `select exists (select 1 from information_schema.columns
+                       where table_schema = current_schema() and table_name = 'atendimento_chamado' and column_name = 'nivel') as ok`,
+    );
+    if (!triagem.ok) await aplicar('534_triagem_do_atendimento.sql');
     servidor = createServer((req, res) => {
       let corpo = '';
       req.on('data', (c) => (corpo += c));
@@ -507,6 +513,40 @@ descrever('o atendente virtual no chat do iFood e da 99 (Postgres + n8n de menti
     expect((await casosDo('ch-1'))[0].detalhe.chat.avisoLiberado).toBe(false);
     expect(await responder(chave, 'Já chamei de novo!')).toEqual({ ok: true, enviado: false, motivo: 'conversa_com_a_equipe' });
     expect((await doRobo('ch-1')).map((d) => d.roboIa)).toEqual([true]);
+  });
+
+  // A 1ª rodada da avaliação com o grupo G (23/12/2026, G7): o caso do chat nascia SEM a triagem — "faltou o refrigerante" ficava
+  // Pouco urgente, enquanto no WhatsApp o mesmo problema é Urgente. Agora a mesma regra: a proposta da IA, o tipo e os sinais.
+  it('`chamar_atendente` com chat: o caso nasce com a TRIAGEM (o tipo erro = Urgente, a proposta da IA, o irritado); no aberto, o nível só sobe', async () => {
+    await pedido('ch-nivel', { status: 'concluido' });
+    await fala('ch-nivel', 'Faltou o refrigerante');
+    const chave = await chaveDe('ch-nivel');
+    const resumo = 'Motivo: faltou 1× Coca lata do pedido 4821\nQuer: a Coca\nJá fiz: pedi desculpas';
+    const r: any = await cardapio.abrirAtendimento(TOK, { telefone: chave, tipo: 'erro', mensagem: resumo }, SENHA);
+    let [caso] = await casosDo('ch-nivel');
+    expect(caso).toMatchObject({ id: r.id, tipo: 'chat', nivel: 3, nivel_ia: null, nivel_desde: null });
+    // A proposta MENOS urgente não baixa o caso aberto.
+    await cardapio.abrirAtendimento(TOK, { telefone: chave, tipo: 'erro', nivel: 4, porque: 'só um refrigerante', mensagem: 'Motivo: de novo' }, SENHA);
+    [caso] = await casosDo('ch-nivel');
+    expect(caso).toMatchObject({ nivel: 3, nivel_ia: null, nivel_desde: null });
+    // A MAIS urgente sobe, com o porquê da IA e o relógio do alvo contando da subida.
+    await cardapio.abrirAtendimento(TOK, { telefone: chave, tipo: 'erro', nivel: 2, porque: 'esperando a troca há 1 hora', mensagem: 'Motivo: de novo' }, SENHA);
+    [caso] = await casosDo('ch-nivel');
+    expect(caso).toMatchObject({ nivel: 2, nivel_ia: 2, nivel_ia_motivo: 'esperando a troca há 1 hora' });
+    expect(caso.nivel_desde).not.toBeNull();
+    expect(await casosDo('ch-nivel')).toHaveLength(1);
+
+    // Sem tipo nem proposta (quer falar com alguém): Pouco urgente. O cliente chateado (urgente): Muito urgente, pelo sinal.
+    await pedido('ch-nivel-2', { status: 'concluido' });
+    await fala('ch-nivel-2', 'Quero falar com alguém da loja');
+    await cardapio.abrirAtendimento(TOK, { telefone: await chaveDe('ch-nivel-2'), mensagem: 'Motivo: quer falar com a loja' }, SENHA);
+    expect((await casosDo('ch-nivel-2'))[0]).toMatchObject({ nivel: 4 });
+    await pedido('ch-nivel-3', { status: 'concluido' });
+    await fala('ch-nivel-3', 'Que absurdo, veio tudo errado');
+    await cardapio.abrirAtendimento(TOK, { telefone: await chaveDe('ch-nivel-3'), tipo: 'erro', urgente: true, mensagem: 'Motivo: veio errado' }, SENHA);
+    const [irritado] = await casosDo('ch-nivel-3');
+    expect(irritado).toMatchObject({ nivel: 2, prioridade: 'urgente' });
+    expect(irritado.sinais.map((s: any) => s.codigo)).toContain('cliente_irritado');
   });
 
   it('`chamar_atendente` com chat: de outra empresa (o token do cardápio) ou fala que não existe = 401; sem a senha = 401', async () => {
