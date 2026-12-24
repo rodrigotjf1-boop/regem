@@ -65,6 +65,11 @@ export interface Conferida {
   banco: string | null;
 }
 
+/** O que fica fora da comparação: a própria conta e, com `soAsDeAntes`, as que nasceram depois do título dela. */
+interface Menos { contaId?: string | null; tituloId?: string | null; soAsDeAntes?: boolean }
+/** A conta liberada com suspeita (ou a suspeita que a loja pagou) não ensina nada: nem o banco, nem a média (CB-3). O apelido é `c`. */
+const SEM_SUSPEITA = sql`(c.liberada_em is null and c.motivos = '[]'::jsonb)`;
+
 export interface Lugar { uf: string; codigoMunicipio: number | null; municipio: string | null }
 interface LinhaDeQuemCobra extends QuemCobraConhecido { termos: string[]; uf: string | null; codigoMunicipio: number | null; municipio: string | null }
 interface LinhaDeTodoMes { id: string; unidadeId: string; tipo: TipoDeTodoMes; nome: string; empresa: string | null; cnpj: string | null; codigoEmpresa: string | null }
@@ -102,7 +107,7 @@ export class QuemRecebeService implements PortaDasContas {
    * A conferência de uma cobrança. `menos` = a própria conta (na conferência de novo), que não entra na comparação com ela mesma.
    * Dentro de uma transação, `ex` é ela (V136) e a cidade já vem lida.
    */
-  async conferir(ex: Executor, tenantId: string, c: Cobranca, lugar: Lugar | null, menos: { contaId?: string | null; tituloId?: string | null } = {}): Promise<Conferida> {
+  async conferir(ex: Executor, tenantId: string, c: Cobranca, lugar: Lugar | null, menos: Menos = {}): Promise<Conferida> {
     const banco = c.tipo === 'boleto' ? bancoDoCodigo(c.codigoDeBarras) : null;
     const identidade = identidadeDaCobranca({ codigoDeBarras: c.codigoDeBarras, pix: c.pix });
     const achado = await this.acharFornecedor(ex, tenantId, c, menos);
@@ -155,7 +160,7 @@ export class QuemRecebeService implements PortaDasContas {
     const lidos = linhas(
       await ex.execute(sql`
         select f.id::text as id, f.nome, ${sqlCnpjLimpo(sql`f.cnpj`)} as cadastro, coalesce(r.cnpj, '') as vale
-          from fornecedor f left join fornecedor_recebe r on r.fornecedor_id = f.id
+          from fornecedor f left join fornecedor_recebe r on r.fornecedor_id = f.id and r.tenant_id = f.tenant_id
          where f.tenant_id = ${tenantId}::uuid and f.deleted_at is null
          order by f.created_at, f.id`),
     ) as { id: string; nome: string; cadastro: string; vale: string }[];
@@ -192,7 +197,7 @@ export class QuemRecebeService implements PortaDasContas {
     const lidas = linhas(
       await ex.execute(sql`
         select t.id::text as id, t.fornecedor_id::text as "fornecedorId", to_char(t.vencimento, 'YYYY-MM-DD') as vencimento
-          from titulo_financeiro t left join conta_pagar c on c.titulo_id = t.id
+          from titulo_financeiro t left join conta_pagar c on c.titulo_id = t.id and c.tenant_id = t.tenant_id
          where t.tenant_id = ${tenantId}::uuid and t.tipo = 'pagar' and t.status = 'aberto' and t.fornecedor_id is not null
            and round(t.valor * 100)::bigint = ${c.valorCentavos}::bigint
            and (t.unidade_id = ${c.lojaId}::uuid or t.unidade_id is null)
@@ -218,9 +223,9 @@ export class QuemRecebeService implements PortaDasContas {
       await ex.execute(sql`
         select ${sqlCnpjLimpo(sql`f.cnpj`)} as hoje, r.fornecedor_id is not null as tem, r.cnpj, r.banco, r.pix_tipo as "pixTipo", r.pix,
                (select m->>'de' from fornecedor_recebe_historico h, jsonb_array_elements(h.mudancas) m
-                 where h.fornecedor_id = f.id and h.o_que = 'recebe' and m->>'campo' = 'banco'
+                 where h.tenant_id = f.tenant_id and h.fornecedor_id = f.id and h.o_que = 'recebe' and m->>'campo' = 'banco'
                  order by h.criado_em desc, h.id desc limit 1) as "bancoDeAntes"
-          from fornecedor f left join fornecedor_recebe r on r.fornecedor_id = f.id
+          from fornecedor f left join fornecedor_recebe r on r.fornecedor_id = f.id and r.tenant_id = f.tenant_id
          where f.id = ${f.id}::uuid and f.tenant_id = ${tenantId}::uuid`),
     );
     // Sem o retrato ainda (o fornecedor acabou de nascer), o cadastro de agora é o que se sabe.
@@ -254,15 +259,15 @@ export class QuemRecebeService implements PortaDasContas {
         select b.banco, count(*)::int as n, to_char(min(b.quando) at time zone 'America/Sao_Paulo', 'YYYY-MM-DD') as desde
           from (
             select c.banco, c.mandada_em as quando
-              from conta_pagar c join titulo_financeiro t on t.id = c.titulo_id
+              from conta_pagar c join titulo_financeiro t on t.id = c.titulo_id and t.tenant_id = c.tenant_id
              where c.tenant_id = ${tenantId}::uuid and c.fornecedor_id = ${fornecedorId}::uuid and c.banco is not null
-               and c.situacao = 'lancada' and c.liberada_em is null and t.status = 'pago'
+               and c.situacao = 'lancada' and ${SEM_SUSPEITA} and t.status = 'pago'
             union all
             select left(d.codigo_barras, 3), d.criado_em
-              from mister_documento d join titulo_financeiro t on t.id = d.titulo_id
+              from mister_documento d join titulo_financeiro t on t.id = d.titulo_id and t.tenant_id = d.tenant_id
              where d.tenant_id = ${tenantId}::uuid and coalesce(t.fornecedor_id, d.fornecedor_id) = ${fornecedorId}::uuid
                and d.situacao = 'lancado' and d.codigo_barras ~ '^[0-79][0-9]{43}$' and t.status = 'pago'
-               and not exists (select 1 from conta_pagar c where c.titulo_id = d.titulo_id)
+               and not exists (select 1 from conta_pagar c where c.tenant_id = d.tenant_id and c.titulo_id = d.titulo_id)
           ) b
          group by b.banco order by b.banco`),
     );
@@ -274,21 +279,22 @@ export class QuemRecebeService implements PortaDasContas {
   }
 
   /** As últimas contas de quem cobra, da mais nova para a mais antiga: sem a cancelada, a segurada e a liberada com suspeita. */
-  private async ultimasContas(ex: Executor, tenantId: string, de: ReturnType<typeof sql>, menos: { contaId?: string | null; tituloId?: string | null }): Promise<{ valor: number; categoria: string | null }[]> {
+  private async ultimasContas(ex: Executor, tenantId: string, de: ReturnType<typeof sql>, menos: Menos): Promise<{ valor: number; categoria: string | null }[]> {
     const L = linhas(
       await ex.execute(sql`
         select round(t.valor * 100)::bigint as valor, t.categoria
-          from titulo_financeiro t left join conta_pagar c on c.titulo_id = t.id
+          from titulo_financeiro t left join conta_pagar c on c.titulo_id = t.id and c.tenant_id = t.tenant_id
          where t.tenant_id = ${tenantId}::uuid and t.tipo = 'pagar' and t.status <> 'cancelado' and ${de}
-           and (c.id is null or (c.situacao = 'lancada' and c.liberada_em is null))
+           and (c.id is null or (c.situacao = 'lancada' and ${SEM_SUSPEITA}))
            ${menos.contaId ? sql`and c.id is distinct from ${menos.contaId}::uuid` : sql``}
            ${menos.tituloId ? sql`and t.id <> ${menos.tituloId}::uuid` : sql``}
-         order by coalesce(t.vencimento, t.created_at::date) desc, t.created_at desc, t.id
+           ${menos.tituloId && menos.soAsDeAntes ? sql`and t.created_at < (select x.created_at from titulo_financeiro x where x.id = ${menos.tituloId}::uuid and x.tenant_id = ${tenantId}::uuid)` : sql``}
+         order by coalesce(t.vencimento, (t.created_at at time zone 'America/Sao_Paulo')::date) desc, t.created_at desc, t.id
          limit ${CONTAS_DA_MEDIA}`),
     );
     return L.map((l) => ({ valor: Number(l.valor), categoria: l.categoria ?? null }));
   }
-  private async ultimosValores(ex: Executor, tenantId: string, de: ReturnType<typeof sql>, menos: { contaId?: string | null; tituloId?: string | null }): Promise<number[]> {
+  private async ultimosValores(ex: Executor, tenantId: string, de: ReturnType<typeof sql>, menos: Menos): Promise<number[]> {
     return (await this.ultimasContas(ex, tenantId, de, menos)).map((u) => u.valor);
   }
 
@@ -315,12 +321,12 @@ export class QuemRecebeService implements PortaDasContas {
     ) as LinhaDeTodoMes[];
   }
 
-  private async contasDela(ex: Executor, tenantId: string, m: LinhaDeTodoMes, menos: { contaId?: string | null; tituloId?: string | null }) {
+  private async contasDela(ex: Executor, tenantId: string, m: LinhaDeTodoMes, menos: Menos) {
     const [n] = linhas(
       await ex.execute(sql`
-        select count(*)::int as chegadas, count(*) filter (where c.banco is not null and t.status = 'pago' and c.liberada_em is null)::int as boletos,
-               coalesce(array_agg(distinct c.banco) filter (where c.banco is not null and t.status = 'pago' and c.liberada_em is null), '{}') as bancos
-          from conta_pagar c join titulo_financeiro t on t.id = c.titulo_id
+        select count(*)::int as chegadas, count(*) filter (where c.banco is not null and t.status = 'pago' and ${SEM_SUSPEITA})::int as boletos,
+               coalesce(array_agg(distinct c.banco) filter (where c.banco is not null and t.status = 'pago' and ${SEM_SUSPEITA}), '{}') as bancos
+          from conta_pagar c join titulo_financeiro t on t.id = c.titulo_id and t.tenant_id = c.tenant_id
          where c.tenant_id = ${tenantId}::uuid and c.todo_mes_id = ${m.id}::uuid and c.situacao = 'lancada'
            ${menos.contaId ? sql`and c.id <> ${menos.contaId}::uuid` : sql``}`),
     );
@@ -357,29 +363,44 @@ export class QuemRecebeService implements PortaDasContas {
   // ── a conta que nasce da mercadoria ───────────────────────────────────────────────────────────────────────────────────────
 
   /**
-   * A porta do Recebimento e dos Pedidos (`PORTA_DAS_CONTAS`): a mercadoria já foi conferida por uma pessoa, e a cobrança não veio
-   * junto — só o valor se compara. Passou do dobro da média das últimas do fornecedor: a conta nasce SEGURADA, na mesma transação do
-   * recebimento, e nada entra nas contas até o presidente liberar.
+   * A mercadoria já foi conferida por uma pessoa, e a cobrança não veio junto: só o valor se compara. `null` = não há com o que
+   * comparar. Com o título que já existe (o que veio do servidor da loja, ou o que a nuvem acabou de lançar), as últimas são as de
+   * antes dele: a resposta é a mesma, seja na hora do recebimento, seja minutos depois.
    */
-  async segurarAContaDaMercadoria(tx: any, conta: ContaDaMercadoria): Promise<boolean> {
-    const [f] = linhas(await tx.execute(sql`select nome from fornecedor where id = ${conta.fornecedorId}::uuid and tenant_id = ${conta.tenantId}::uuid`));
-    if (!f || !(conta.valorCentavos > 0)) return false;
-    const ultimos = await this.ultimosValores(tx, conta.tenantId, sql`t.fornecedor_id = ${conta.fornecedorId}::uuid`, {});
-    const r = conferirQuemRecebe(
+  async conferirAMercadoria(ex: Executor, tenantId: string, conta: { fornecedorId: string | null; valorCentavos: number; origem: OrigemDaConta }, tituloId: string | null = null): Promise<Conferida | null> {
+    if (!conta.fornecedorId || !(conta.valorCentavos > 0)) return null;
+    const [f] = linhas(await ex.execute(sql`select nome from fornecedor where id = ${conta.fornecedorId}::uuid and tenant_id = ${tenantId}::uuid`));
+    if (!f) return null;
+    const ultimos = await this.ultimosValores(ex, tenantId, sql`t.fornecedor_id = ${conta.fornecedorId}::uuid`, tituloId ? { tituloId, soAsDeAntes: true } : {});
+    const resultado = conferirQuemRecebe(
       { origem: conta.origem, tipo: 'sem_codigo', banco: null, codigoDeBarras: null, nome: f.nome, documento: null, pix: null, valorCentavos: conta.valorCentavos },
       {
         fornecedor: { nome: f.nome, achadoPor: 'escolhido', cnpj: null, cnpjSemPin: null, banco: null, bancoDeAntes: null, pixTipo: null, pix: null, bancosUsados: [], boletosPagos: 0, ultimos },
         quemCobra: [], todoMes: null, ultimosDeQuemCobra: [], golpeEm: null,
       },
     );
-    if (r.veredito !== 'segurar') return false;
+    return {
+      resultado, quem: cortar(f.nome, 120), fornecedor: { id: conta.fornecedorId, nome: f.nome, achadoPor: 'escolhido' }, quemCobraId: null, todoMesId: null, categoria: 'fornecedor', identidade: null, banco: null,
+    };
+  }
+
+  /**
+   * A porta do Recebimento e dos Pedidos (`PORTA_DAS_CONTAS`): a mercadoria já foi conferida por uma pessoa, e a cobrança não veio
+   * junto — só o valor se compara. Passou do dobro da média das últimas do fornecedor: a conta nasce SEGURADA, na mesma transação do
+   * recebimento, e nada entra nas contas até o presidente liberar.
+   */
+  async segurarAContaDaMercadoria(tx: any, conta: ContaDaMercadoria): Promise<boolean> {
+    const k = await this.conferirAMercadoria(tx, conta.tenantId, conta);
+    if (!k?.fornecedor || k.resultado.veredito !== 'segurar') return false;
+    const f = k.fornecedor;
+    const r = k.resultado;
     const [c] = linhas(
       await tx.execute(sql`
         insert into conta_pagar (tenant_id, unidade_id, situacao, origem, origem_id, quem, descricao, categoria, valor_centavos, vencimento, fornecedor_id, achado_por,
-                                 motivos, comparacao, conferida_em, mandada_por, mandada_por_nome, mandada_perfil)
+                                 motivos, comparacao, conferida_em, foto_ref, mandada_por, mandada_por_nome, mandada_perfil)
         values (${conta.tenantId}::uuid, ${conta.unidadeId}::uuid, 'segurada', ${conta.origem}, ${conta.origemId}::uuid, ${cortar(f.nome, 120)}, ${cortar(conta.descricao, 200)}, 'fornecedor',
                 ${conta.valorCentavos}::bigint, ${conta.vencimento}::date, ${conta.fornecedorId}::uuid, 'escolhido', ${JSON.stringify(r.motivos)}::jsonb, ${JSON.stringify(r.comparacao)}::jsonb, clock_timestamp(),
-                ${conta.atorId}::uuid, (select nome from colaborador where id = ${conta.atorId}::uuid and tenant_id = ${conta.tenantId}::uuid), null)
+                ${conta.fotoRef ?? null}, ${conta.atorId}::uuid, (select nome from colaborador where id = ${conta.atorId}::uuid and tenant_id = ${conta.tenantId}::uuid), null)
         returning id::text as id`),
     );
     // Quem conferiu a mercadoria mandou a conta; quem segurou foi o Regem.

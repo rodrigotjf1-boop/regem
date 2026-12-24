@@ -22,7 +22,7 @@ export const micros = (coluna: SQL): SQL => sql`coalesce((extract(epoch from ${c
 export const STATUS_DO_TITULO = sql`(case when t.status = 'aberto' and ${SALDO_DO_TITULO} <= 0 then 'pago' else t.status end)`;
 
 /** A loja da conta: a gravada; sem ela, a única da empresa. A coluna vem com o apelido dado. */
-export const lojaOuUnica = (coluna: SQL, tenantId: string): SQL => sql`coalesce(${coluna}, (
+export const lojaOuUnica = (coluna: SQL, tenantId: string | SQL): SQL => sql`coalesce(${coluna}, (
   select min(lu.id::text)::uuid from unidade lu where lu.tenant_id = ${tenantId}::uuid and lu.deleted_at is null having count(*) = 1))`;
 
 /** De onde veio o título que não passou pela conferência. */
@@ -47,6 +47,8 @@ export interface ContaAgora {
   descricao: string;
   categoria: Categoria;
   valorCentavos: number | null;
+  /** O valor gravado na cobrança, o que foi conferido: diferente do de cima, o título mudou depois. */
+  valorConferido: number | null;
   /** O que falta pagar do título (nulo antes de lançar). */
   saldoCentavos: number | null;
   vencimento: string | null;
@@ -160,12 +162,12 @@ export async function lerConta(ex: Executor, tenantId: string, id: string): Prom
              coalesce(c.criado_em = c.updated_at, false) as intocada,
              ${micros(sql`c.updated_at`)} || '.' || ${micros(sql`t.updated_at`)} as versao
         from par p
-        left join conta_pagar c on c.id = p.conta_id
+        left join conta_pagar c on c.id = p.conta_id and c.tenant_id = ${tenantId}::uuid
         left join titulo_financeiro t on t.id = p.titulo_id and t.tenant_id = ${tenantId}::uuid and t.tipo = 'pagar'
         left join lateral (select ${lojaOuUnica(sql`coalesce(c.unidade_id, t.unidade_id)`, tenantId)} as id) l on true
         left join unidade lj on lj.id = l.id and lj.tenant_id = ${tenantId}::uuid
         left join fornecedor f on f.id = coalesce(c.fornecedor_id, t.fornecedor_id) and f.tenant_id = ${tenantId}::uuid
-        left join conta_pagar_baixa e on e.titulo_id = t.id and e.situacao = 'esperando'
+        left join conta_pagar_baixa e on e.titulo_id = t.id and e.tenant_id = ${tenantId}::uuid and e.situacao = 'esperando'
        where c.id is not null or t.id is not null`),
   );
   return l ? montar(l) : null;
@@ -206,6 +208,7 @@ function montar(l: any): ContaAgora {
     // Depois de lançada, vale o que está no título: a categoria e o vencimento podem ter sido corrigidos nele.
     categoria: temTitulo ? categoriaDe(l.tituloCategoria) : ((l.categoria ?? 'outra') as Categoria),
     valorCentavos: temTitulo ? centavos(l.tituloValor) : inteiro(l.valorCentavos),
+    valorConferido: inteiro(l.valorCentavos),
     saldoCentavos: temTitulo ? Math.max(0, centavos(l.saldo)) : null,
     vencimento: temTitulo ? texto(l.tituloVencimento) : texto(l.vencimento),
     recorrencia: String((temTitulo ? l.tituloRecorrencia : l.recorrencia) ?? 'nenhuma'),

@@ -110,6 +110,28 @@ describe('quem recebe: o fornecedor do cadastro (CB-2)', () => {
     expect(conferirQuemRecebe(cobranca({ documento: '12.345.678/0001-99' }), sabe({ fornecedor: fornecedor({ achadoPor: 'nome' }) }))).toMatchObject({ veredito: 'conferir', porque: 'cnpj_ilegivel' });
   });
 
+  it('achado só pelo VALOR de uma conta aberta e sem o CNPJ na cobrança: nunca "bateu", mesmo com o banco que ele já usou', () => {
+    const doValor = sabe({ fornecedor: fornecedor({ achadoPor: 'conta' }) });
+    // Sem nome nenhum: o banco é o dele, e ainda assim ninguém comparou quem recebe.
+    const semNome = conferirQuemRecebe(cobranca({ nome: null, documento: null }), doValor);
+    expect(semNome).toMatchObject({ veredito: 'conferir', porque: 'pelo_valor', motivos: [] });
+    expect(semNome.comparacao.map((l) => [l.oQue, l.confere])).toEqual([['banco', 'ja_usado']]);
+    // O código de arrecadação nem banco tem para comparar.
+    const guia = conferirQuemRecebe(cobranca({ tipo: 'arrecadacao', banco: null, codigoDeBarras: `83${'0'.repeat(42)}`, nome: null, documento: null }), doValor);
+    expect(guia).toMatchObject({ veredito: 'conferir', porque: 'pelo_valor', comparacao: [] });
+    // Com outro nome escrito, a frase não diz que achou pelo nome.
+    const outroNome = conferirQuemRecebe(cobranca({ nome: 'BC Carnes Ltda', documento: null }), doValor);
+    expect(outroNome).toMatchObject({ veredito: 'conferir', porque: 'pelo_valor' });
+    expect(outroNome.comparacao[0]).toEqual({ oQue: 'quem', naCobranca: 'BC Carnes Ltda', comoDeveSer: 'Frigorífico Boa Carne', confere: 'outro' });
+    expect(FAIXA_DO_PORQUE.pelo_valor).toEqual({
+      titulo: 'Achei o fornecedor só pelo valor', texto: 'A cobrança não traz o CNPJ de quem recebe. O valor é o de uma conta aberta dele, e isso não prova quem é.',
+    });
+  });
+
+  it('com o CNPJ igual ao do cadastro, o motivo do valor não entra: quem recebe foi comparado', () => {
+    expect(conferirQuemRecebe(cobranca(), sabe({ fornecedor: fornecedor({ achadoPor: 'conta' }) }))).toMatchObject({ veredito: 'bateu', porque: null, motivos: [] });
+  });
+
   it('fornecedor que não está no cadastro: a conferir, com o que veio na cobrança', () => {
     const r = conferirQuemRecebe(cobranca({ nome: 'Embalagens Nova Era Ltda', documento: OUTRO, banco: '104' }), sabe());
     expect(r).toMatchObject({ veredito: 'conferir', porque: 'fornecedor_novo', motivos: [] });

@@ -4,6 +4,7 @@ import { hojeISO, somarDias } from '../../common/data';
 import { sqlUnidade } from '../../common/filtro-unidade';
 import { cnpjLimpo } from '../../common/cnpj';
 import { sqlCnpjLimpo } from '../../common/cnpj-sql';
+import { uuidDeChave } from '../../common/id-deterministico';
 import { tipoPelosBytes } from './mister-midia.regras';
 import {
   DadosDoLancamento,
@@ -24,6 +25,8 @@ import { MAX_BYTES_DA_FOTO, mimeDaFoto } from '../../common/foto-do-cliente';
 import { NotaNoMister, destinosDosItens } from '../../common/nota-por-foto';
 import { DRIZZLE, DrizzleDB } from '../../db/drizzle.module';
 import { AuditoriaService } from '../auditoria/auditoria.service';
+import { NAO_CONFERI, OUTRA_FOTO_NA_SEGURADA } from '../contas-a-pagar/contas-na-conversa';
+import { ContasPeloMisterService, pixLidoParaGuardar, semOsDados } from '../contas-a-pagar/contas-pelo-mister.service';
 import { FinanceiroService } from '../financeiro/financeiro.service';
 import { AGENTE_DAS_FOTOS } from '../agentes/agentes.regras';
 import { AgentesService } from '../agentes/agentes.service';
@@ -161,7 +164,14 @@ export class MisterDocumentosService implements OnModuleInit {
     @Optional() private readonly propostas?: MisterPropostasService,
     // A parada do leitor de fotos (fase 3 dos agentes). Sem ele (os testes antigos), nunca parado.
     @Optional() private readonly agentes?: AgentesService,
+    // As contas a pagar conferidas (C1, `CONTAS_CONFERIDAS`): ligadas, quem recebe é conferido antes de qualquer lançamento.
+    @Optional() private readonly contas?: ContasPeloMisterService,
   ) {}
+
+  /** A conferência de quem recebe, quando ligada. Desligada (o padrão), o caminho é o de sempre. */
+  private get conferidas(): ContasPeloMisterService | null {
+    return this.contas?.ligada() ? this.contas : null;
+  }
 
   /**
    * ERR-641 (rodada 7 de segurança, MIS-A-04): com a sessão com PIN ligada e o PIN desta pessoa vencido, o documento espera
@@ -307,6 +317,17 @@ export class MisterDocumentosService implements OnModuleInit {
     // MIS-F-02 (ERR-658): a nota guarda a foto só depois da segunda leitura valer (a função vai ao serviço das notas).
     const fotoRef =
       decisao.acao === 'perguntar' || decisao.acao === 'confirmar' || decisao.acao === 'lancar' ? await this.guardarFoto(quem.tenantId, arquivo.buffer, tipo) : null;
+    // Para a conferência de quem recebe: o Pix como a foto trouxe (também o que está em outro nome) e se a mensagem é de outra pessoa.
+    const mais = this.conferidas ? { ...pixLidoParaGuardar(leitura.pix), ...(midia.encaminhada ? { encaminhada: true } : {}) } : undefined;
+    // Com ela ligada, a foto não lança nem pergunta "Lanço?": a conta entra (se tudo confere), espera na tela ou fica segurada.
+    if (this.conferidas && (decisao.acao === 'confirmar' || decisao.acao === 'lancar')) {
+      const id = await this.registrar(quem, wamid, {
+        tipo: decisao.dados.tipo, situacao: 'confirmar', motivo: decisao.acao === 'lancar' ? 'sozinho' : decisao.porque, dados: decisao.dados, fornecedorId: fornecedor, fotoRef, mais,
+      });
+      if (id) await this.falar(quem.telefone, await this.respostaDaConta(quem, id));
+      else await this.descartarFoto(fotoRef);
+      return true;
+    }
 
     switch (decisao.acao) {
       case 'nota':
@@ -326,7 +347,7 @@ export class MisterDocumentosService implements OnModuleInit {
         await this.falar(quem.telefone, { texto: FRASES_DO_DOCUMENTO.outraFoto(decisao.porque) });
         return true;
       case 'perguntar':
-        if (!(await this.registrar(quem, wamid, { tipo: decisao.dados.tipo, situacao: 'falta', motivo: decisao.falta.join(','), dados: decisao.dados, fornecedorId: fornecedor, fotoRef })))
+        if (!(await this.registrar(quem, wamid, { tipo: decisao.dados.tipo, situacao: 'falta', motivo: decisao.falta.join(','), dados: decisao.dados, fornecedorId: fornecedor, fotoRef, mais })))
           await this.descartarFoto(fotoRef);
         await this.falar(quem.telefone, { texto: FRASES_DO_DOCUMENTO.perguntar(decisao.falta) });
         return true;
@@ -358,6 +379,29 @@ export class MisterDocumentosService implements OnModuleInit {
         await this.falar(quem.telefone, { texto: FRASES_DO_DOCUMENTO.lancado(decisao.dados), botoes: botoesDoLancado(id) });
         return true;
       }
+    }
+  }
+
+  /**
+   * O que a conferência de quem recebe fez com este documento, para dizer à pessoa. Só a conta que entrou tem "Desfazer" e "Ver o PDF"; a
+   * que espera a conferência ainda aceita outra foto; a segurada não tem botão: o que a resolve está na tela, com o PIN.
+   */
+  private async respostaDaConta(p: { tenantId: string; colaboradorId: string }, documentoId: string): Promise<Resposta> {
+    try {
+      const r = await this.contas!.conferirODocumento(
+        { tenantId: p.tenantId, colaboradorId: p.colaboradorId },
+        documentoId,
+        uuidDeChave('criar-titulo', p.tenantId, chaveDoDocumento(documentoId)),
+      );
+      if (r.como === 'respondido') return { texto: FRASES_DO_DOCUMENTO.jaRespondido };
+      if (r.como === 'lancada') {
+        await this.auditar(p.tenantId, p.colaboradorId, 'mister_documento_lancado', documentoId, { titulo: r.tituloId, valor: (r.valorCentavos ?? 0) / 100 });
+        return { texto: r.texto, botoes: botoesDoLancado(documentoId) };
+      }
+      return r.como === 'conferir' && r.dele ? { texto: r.texto, botoes: [botao('outra', documentoId, 'Mandar outra foto')] } : { texto: r.texto };
+    } catch (e: any) {
+      this.logger.error(`documento ${documentoId}: a conferência de quem recebe falhou — ${semOsDados(e)}`);
+      return { texto: NAO_CONFERI, botoes: [botao('lancar', documentoId, 'Tentar de novo')] };
     }
   }
 
@@ -430,6 +474,11 @@ export class MisterDocumentosService implements OnModuleInit {
         await this.falar(quem.telefone, { texto: FRASES_DO_DOCUMENTO.jaRespondido });
         return true;
       }
+      // O "Lançar" de uma mensagem de antes, ou o "Tentar de novo": com a conferência ligada, quem recebe se confere primeiro.
+      if (this.conferidas) {
+        await this.falar(quem.telefone, await this.respostaDaConta({ tenantId: d.tenantId, colaboradorId: v.colaboradorId }, d.id));
+        return true;
+      }
       const titulo = await this.lancar(d.id, d.tenantId, v.colaboradorId, d.unidadeId ?? null);
       if (!titulo || titulo === JA_LANCADO || titulo === JA_FEITO) {
         await this.falar(quem.telefone, { texto: titulo === JA_LANCADO ? FRASES_DO_DOCUMENTO.jaNasContas : FRASES_DO_DOCUMENTO.jaRespondido });
@@ -461,11 +510,20 @@ export class MisterDocumentosService implements OnModuleInit {
     }
 
     if (b.acao === 'outra') {
-      const [mudou] = linhas(
-        await this.db.execute(sql`
-          update mister_documento set situacao = 'recusado', motivo = 'outra_foto', respondido_em = now(), atualizado_em = clock_timestamp()
-           where id = ${d.id}::uuid and situacao = 'confirmar' returning id`),
-      );
+      // A cobrança que já virou conta (a conferir) sai junto, para a foto nova entrar no lugar; a segurada fica.
+      const daConta = this.conferidas && d.situacao === 'confirmar' ? await this.conferidas.outraFoto({ tenantId: d.tenantId, colaboradorId: v.colaboradorId }, d.id) : 'sem_conta';
+      if (daConta === 'segurada') {
+        await this.falar(quem.telefone, { texto: OUTRA_FOTO_NA_SEGURADA });
+        return true;
+      }
+      const [mudou] =
+        daConta === 'sem_conta'
+          ? linhas(
+              await this.db.execute(sql`
+                update mister_documento set situacao = 'recusado', motivo = 'outra_foto', respondido_em = now(), atualizado_em = clock_timestamp()
+                 where id = ${d.id}::uuid and situacao = 'confirmar' returning id`),
+            )
+          : [daConta === 'saiu'];
       await this.falar(quem.telefone, { texto: mudou ? 'Certo: manda a outra foto, com o documento inteiro, de perto e com luz.' : FRASES_DO_DOCUMENTO.jaRespondido });
       return true;
     }
@@ -536,6 +594,8 @@ export class MisterDocumentosService implements OnModuleInit {
         },
       };
     }
+    // Com a conferência ligada, completar o documento já o põe em "A conferir": só quem ainda é o presidente.
+    if (this.conferidas && e.nivel !== 'presidente') return recusa(FRASES_DO_DOCUMENTO.soPresidente);
     const dito = lerInformado(en, hojeISO());
     if ('erro' in dito) return recusa(dito.erro);
     const valor = dito.valorCentavos ?? (d.valorCentavos != null ? Number(d.valorCentavos) : null);
@@ -569,6 +629,17 @@ export class MisterDocumentosService implements OnModuleInit {
         dados: { gravado: true, feito, falta: resta, lancado: false, siga: 'Diga em uma frase o que foi gravado e peça o que ainda falta, do jeito da conversa. Nada foi lançado.' },
       };
     }
+    if (this.conferidas)
+      return {
+        ok: true,
+        dados: {
+          gravado: true,
+          feito,
+          lancado: false,
+          siga: 'Diga em uma frase o que foi gravado. O resultado da conferência de quem recebe sai sozinho logo depois da sua resposta: não repita nem pergunte. Nada foi lançado.',
+        },
+        mensagens: [{ ...(await this.respostaDaConta({ tenantId: e.tenantId, colaboradorId: e.colaboradorId }, d.id)), chave: `documento:${d.id}` }],
+      };
     const dados: DadosDoLancamento = {
       tipo: d.tipo === 'conta' ? 'conta' : 'boleto',
       valorCentavos: valor,
@@ -794,7 +865,7 @@ export class MisterDocumentosService implements OnModuleInit {
     const cupomDespesa = d.tipo === 'nota' && d.especie === 'cupom' && d.comoLancar === 'despesa';
     if (d.tipo === 'nota' && !cupomDespesa)
       throw new BadRequestException(`A nota entrou pelo ${d.peloPedido ? 'Estoque › Pedidos' : 'Estoque › Recebimento'}: o que mudar nela é por lá.`);
-    const r = cupomDespesa && this.notas ? await this.notas.desfazerCupom(d, atorId, atorPerfil) : await this.desfazer(d, atorId, atorPerfil, atual);
+    const r = cupomDespesa && this.notas ? await this.notas.desfazerCupom(d, atorId, atorPerfil, 'pela_tela') : await this.desfazer(d, atorId, atorPerfil, atual, 'pela_tela');
     if (r === 'nao_da') throw new BadRequestException(FRASES_DO_DOCUMENTO.naoDaParaDesfazer);
     if (r === 'ja_respondido') throw new BadRequestException(d.situacao === 'desfeito' ? 'Este lançamento já foi desfeito.' : 'Este documento não foi lançado.');
     return { resultado: r };
@@ -842,6 +913,16 @@ export class MisterDocumentosService implements OnModuleInit {
   /** "Já paguei": dá baixa na conta a pagar do documento hoje, com o "Desfazer". O aviso de vencimento fecha na volta. */
   private async marcarPago(d: { id: string; tenantId: string; situacao: string; tituloId: string | null }, atorId: string): Promise<Resposta> {
     if (d.situacao !== 'lancado' || !d.tituloId) return { texto: 'Este boleto não está nas contas a pagar.' };
+    // Com a conferência ligada, a palavra não é prova (CB-6): a conta para de avisar e espera o extrato ou o PIN.
+    if (this.conferidas) {
+      try {
+        const r = await this.conferidas.jaPaguei({ tenantId: d.tenantId, colaboradorId: atorId }, d.tituloId);
+        return r.esperando ? { texto: r.texto, botoes: [botao('reabrir', d.id, 'Desfazer')] } : { texto: r.texto };
+      } catch (e: any) {
+        this.logger.warn(`documento ${d.id}: o "Já paguei" falhou — ${semOsDados(e)}`);
+        return { texto: 'Não consegui anotar agora. Tente de novo em instantes.' };
+      }
+    }
     try {
       await this.financeiro.pagar(d.tenantId, atorId, 'presidente', d.tituloId, {} as any, null);
     } catch (e: any) {
@@ -861,6 +942,14 @@ export class MisterDocumentosService implements OnModuleInit {
   /** O "Desfazer" do "Já paguei": estorna o pagamento (a conta volta a aberta e à lista de vencimentos). */
   private async reabrir(d: { id: string; tenantId: string; tituloId: string | null }, atorId: string): Promise<Resposta> {
     if (!d.tituloId) return { texto: 'Este boleto não está nas contas a pagar.' };
+    if (this.conferidas) {
+      try {
+        return { texto: await this.conferidas.desfazerJaPaguei({ tenantId: d.tenantId, colaboradorId: atorId }, d.tituloId) };
+      } catch (e: any) {
+        this.logger.warn(`documento ${d.id}: o "Desfazer" do "Já paguei" falhou — ${semOsDados(e)}`);
+        return { texto: 'Não consegui desfazer agora. Tente de novo em instantes.' };
+      }
+    }
     try {
       await this.financeiro.estornar(d.tenantId, atorId, 'presidente', d.tituloId, null);
     } catch (e: any) {
@@ -881,12 +970,17 @@ export class MisterDocumentosService implements OnModuleInit {
     atorId: string,
     atorPerfil: string,
     atual: string | null = null,
+    onde: 'pela_conversa' | 'pela_tela' = 'pela_conversa',
   ): Promise<'feito' | 'nao_da' | 'ja_respondido'> {
     if (d.situacao !== 'lancado' || !d.tituloId) return 'ja_respondido';
-    try {
-      await this.financeiro.cancelar(d.tenantId, atorId, atorPerfil, d.tituloId, atual);
-    } catch {
-      return 'nao_da';
+    if (this.conferidas) {
+      if ((await this.conferidas.desfazerLancamento({ tenantId: d.tenantId, colaboradorId: atorId }, d.tituloId, onde)) !== 'feito') return 'nao_da';
+    } else {
+      try {
+        await this.financeiro.cancelar(d.tenantId, atorId, atorPerfil, d.tituloId, atual);
+      } catch {
+        return 'nao_da';
+      }
     }
     await this.db.execute(sql`
       update mister_documento set situacao = 'desfeito', respondido_em = now(), atualizado_em = clock_timestamp()
@@ -1017,7 +1111,8 @@ export class MisterDocumentosService implements OnModuleInit {
   private async registrar(
     quem: QuemMandou,
     wamid: string | null,
-    r: { tipo: string; situacao: string; motivo: string; dados?: DadosDoLancamento; fornecedorId?: string | null; fotoRef?: string | null },
+    // `mais` = o que só a conferência de quem recebe usa (o Pix como a foto trouxe, a mensagem encaminhada).
+    r: { tipo: string; situacao: string; motivo: string; dados?: DadosDoLancamento; fornecedorId?: string | null; fotoRef?: string | null; mais?: Record<string, unknown> },
   ): Promise<string | null> {
     const d = r.dados;
     const [linha] = linhas(
@@ -1027,7 +1122,7 @@ export class MisterDocumentosService implements OnModuleInit {
         values (${quem.tenantId}::uuid, ${quem.unidadeId}::uuid, ${quem.colaboradorId}::uuid, ${quem.telefone.slice(-4)}, ${wamid},
                 ${r.tipo}, ${r.situacao}, ${r.motivo}, ${d?.valorCentavos ?? null}, ${d?.vencimento ?? null}::date, ${d?.beneficiario ?? null},
                 ${r.fornecedorId ?? null}::uuid, ${d?.boleto?.linhaDigitavel ?? null}, ${d?.boleto?.codigoDeBarras ?? null},
-                ${JSON.stringify(d ? { origem: d.origem, vencimento: d.vencimento, cnpj: d.cnpj, ...(d.pix ? { pix: d.pix } : {}), ...(r.fotoRef ? { fotoRef: r.fotoRef } : {}) } : {})}::jsonb)
+                ${JSON.stringify(d ? { origem: d.origem, vencimento: d.vencimento, cnpj: d.cnpj, ...(d.pix ? { pix: d.pix } : {}), ...(r.fotoRef ? { fotoRef: r.fotoRef } : {}), ...(r.mais ?? {}) } : {})}::jsonb)
         on conflict (wamid) where wamid is not null do nothing
         returning id::text as id`),
     );

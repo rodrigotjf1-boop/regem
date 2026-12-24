@@ -177,7 +177,7 @@ export function esperaDoPagamento(o: { achada: boolean; extratoAte: string | nul
 // ─────────────────────────────── o que aconteceu ───────────────────────────────
 
 const MOTIVO_DE_SAIR: Record<string, string> = {
-  golpe: 'é golpe', paga_por_outro_caminho: 'já foi paga por outro caminho', nao_e_desta_empresa: 'não é desta empresa', repetida: 'chegou repetida',
+  golpe: 'é golpe', paga_por_outro_caminho: 'já foi paga por outro caminho', nao_e_desta_empresa: 'não é desta empresa', repetida: 'chegou repetida', outra_foto: 'vem outra foto',
 };
 
 export interface EventoDaConta { acao: string; quem_id: string | null; quem_nome: string | null; perfil: string | null; detalhe: Record<string, any> | null; em: string }
@@ -211,6 +211,9 @@ export function eventoNaTela(e: EventoDaConta, o: { eu: string; hoje: string; ve
       case 'abriu_a_foto': return d.qual === 'comprovante' ? 'Abriu a foto do comprovante.' : 'Abriu a foto.';
       case 'mudou_o_vencimento': return `O vencimento passou a ser ${typeof d.para === 'string' ? diaBr(d.para) : 'o do boleto'}${typeof d.de === 'string' ? ` (era ${diaBr(d.de)})` : ''}.`;
       case 'adotada': return 'Lançada antes de o Regem conferir quem recebe.';
+      case 'repetiu': return 'Nasceu da conta que se repete. Avisos de vencimento ligados.';
+      case 'paga_na_loja': return 'A baixa entrou pelo computador da loja, sem o PIN e sem o comprovante.';
+      case 'mudou_na_loja': return `O valor mudou no computador da loja, sem o PIN${o.veValores && d.deCentavos != null && d.paraCentavos != null ? `: de R$ ${reais(Number(d.deCentavos))} para R$ ${reais(Number(d.paraCentavos))}` : ''}.`;
       default: return 'A conta mudou.';
     }
   })();

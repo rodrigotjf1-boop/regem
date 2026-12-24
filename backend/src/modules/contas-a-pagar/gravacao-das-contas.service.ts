@@ -45,7 +45,9 @@ const uuid = (v: string | null | undefined): SQL => sql`${v ?? null}::uuid`;
 const json = (v: unknown): SQL => sql`${JSON.stringify(v)}::jsonb`;
 const AGORA = sql`clock_timestamp()`;
 const NULO = sql`null`;
-const nomeDe = (q: QuemFaz): SQL => sql`coalesce(${q.nome}::text, (select nome from colaborador where id = ${q.colaboradorId}::uuid and tenant_id = ${q.tenantId}::uuid))`;
+/** Quem fez: nas contas que chegam do servidor da loja, só se sabe quem lançou o título — às vezes, nem isso. */
+type Autor = { [K in keyof QuemFaz]: K extends 'tenantId' ? string : QuemFaz[K] | null };
+const nomeDe = (q: Autor): SQL => sql`coalesce(${q.nome}::text, (select nome from colaborador where id = ${q.colaboradorId}::uuid and tenant_id = ${q.tenantId}::uuid))`;
 
 /** A cobrança como fica gravada: o CPF só mascarado, a chave Pix só cifrada (sem a chave dos segredos, só a máscara). */
 function daCobranca(c: Cobranca, k: Conferida): Campos {
@@ -108,6 +110,9 @@ export function cobrancaDe(c: ContaAgora, categoria: Categoria | null = null): C
   };
 }
 
+/** A mesma, de uma conta que já tem título: o fornecedor e a categoria são os que alguém pôs nele. */
+const cobrancaDoTitulo = (c: ContaAgora): Cobranca => ({ ...cobrancaDe(c, c.categoria === 'outra' ? null : c.categoria), fornecedorId: c.fornecedorId });
+
 const ehGrave = (l: LinhaDaComparacao): boolean => ['diferente', 'nunca_usado', 'acima'].includes(l.confere);
 /** A mesma cobrança voltou por outro caminho: o que a segurou da primeira vez continua, e o que apareceu agora se soma. */
 function juntarOQueNaoConfere(antes: Pick<ContaAgora, 'motivos' | 'comparacao'>, agora: Conferida['resultado']): Campos {
@@ -140,6 +145,8 @@ export interface Guardada {
   /** Já estava guardada e viva (a conferir, segurada ou nas contas). `false` = nasceu agora, ou voltou depois de descartada ou desfeita. */
   jaEstava: boolean;
   nova: boolean;
+  /** Voltou: por que tinha saído (o motivo do descarte ou de quem desfez). */
+  saiuAntes: string | null;
   conferida: Conferida;
 }
 
@@ -202,9 +209,9 @@ export class GravacaoDasContas {
     return agora;
   }
 
-  async mudar(tx: Executor, contaId: string, campos: Campos): Promise<void> {
+  async mudar(tx: Executor, tenantId: string, contaId: string, campos: Campos): Promise<void> {
     const partes = (Object.keys(campos) as Coluna[]).map((c) => sql`${sql.raw(c)} = ${campos[c]}`);
-    await tx.execute(sql`update conta_pagar set ${sql.join([...partes, sql`updated_at = clock_timestamp()`], sql`, `)} where id = ${contaId}::uuid`);
+    await tx.execute(sql`update conta_pagar set ${sql.join([...partes, sql`updated_at = clock_timestamp()`], sql`, `)} where id = ${contaId}::uuid and tenant_id = ${tenantId}::uuid`);
   }
 
   private async inserir(tx: Executor, tenantId: string, campos: Campos): Promise<string | null> {
@@ -219,7 +226,7 @@ export class GravacaoDasContas {
     return l?.id ?? null;
   }
 
-  auditar(quem: QuemFaz, acao: AcaoDaConta, c: { contaId: string; lojaId: string | null }, detalhe: Record<string, unknown> = {}): Promise<unknown> {
+  auditar(quem: Autor, acao: AcaoDaConta, c: { contaId: string; lojaId: string | null }, detalhe: Record<string, unknown> = {}): Promise<unknown> {
     return this.auditoria.registrar({
       tenantId: quem.tenantId, atorId: quem.colaboradorId, atorPerfil: quem.categoria, tipo: 'financeiro', acao: `conta_pagar_${acao}`,
       entidadeTipo: 'conta_pagar', entidadeId: c.contaId, unidadeId: c.lojaId ?? undefined, detalhe,
@@ -257,7 +264,7 @@ export class GravacaoDasContas {
     });
     if (id) {
       await this.anotarAChegada(tx, quem, id, c, k, situacao, depois);
-      return { id, situacao, jaNasContas: false, jaEstava: false, nova: true, conferida: k };
+      return { id, situacao, jaNasContas: false, jaEstava: false, nova: true, saiuAntes: null, conferida: k };
     }
     const [ja] = linhas(
       await tx.execute(sql`
@@ -269,7 +276,7 @@ export class GravacaoDasContas {
     return this.voltou(tx, quem, c, k, ja, o, depois);
   }
 
-  private async anotarAChegada(tx: Executor, quem: QuemFaz, id: string, c: Cobranca, k: Conferida, situacao: 'segurada' | 'conferir', depois: Depois): Promise<void> {
+  private async anotarAChegada(tx: Executor, quem: Autor, id: string, c: Cobranca, k: Conferida, situacao: 'segurada' | 'conferir', depois: Depois): Promise<void> {
     await anotar(tx, id, quem, 'chegou', { origem: c.origem });
     // Quem conferiu foi o Regem, não a pessoa.
     if (situacao === 'segurada') await anotar(tx, id, { tenantId: quem.tenantId }, 'segurada', { motivos: k.resultado.motivos.map((m) => m.tipo) });
@@ -285,22 +292,25 @@ export class GravacaoDasContas {
       ...(o.fotoRef && !agora.fotoRef ? { foto_ref: texto(o.fotoRef) } : {}),
       ...(o.documentoId && !agora.documentoId ? { documento_id: uuid(o.documentoId) } : {}),
     };
-    const saiu = (situacao: Guardada['situacao'], jaEstava: boolean): Guardada => ({ id: ja.id, situacao, jaNasContas: situacao === 'lancada', jaEstava, nova: false, conferida: k });
+    const resposta = (situacao: Guardada['situacao'], jaEstava: boolean): Guardada => ({
+      id: ja.id, situacao, jaNasContas: situacao === 'lancada', jaEstava, nova: false, saiuAntes: jaEstava ? null : (agora.saiu?.motivo ?? null), conferida: k,
+    });
 
     if (agora.base !== 'fora' && agora.gravada === 'lancada') {
-      if (Object.keys(oQueFaltava).length) await this.mudar(tx, ja.id, oQueFaltava);
+      if (Object.keys(oQueFaltava).length) await this.mudar(tx, quem.tenantId, ja.id, oQueFaltava);
+      if (oQueFaltava.documento_id && agora.tituloId) await this.fecharODocumento(tx, quem.tenantId, { documentoId: o.documentoId as string, codigoDeBarras: c.codigoDeBarras }, agora.tituloId);
       await anotar(tx, ja.id, quem, 'chegou', { origem: c.origem, jaNasContas: true });
-      return saiu('lancada', true);
+      return resposta('lancada', true);
     }
     if (agora.base === 'segurada' || agora.base === 'conferir') {
-      await this.mudar(tx, ja.id, { ...oQueFaltava, ...(segura ? { situacao: texto('segurada'), porque: NULO, ...juntarOQueNaoConfere(agora, k.resultado) } : {}) });
+      await this.mudar(tx, quem.tenantId, ja.id, { ...oQueFaltava, ...(segura ? { situacao: texto('segurada'), porque: NULO, ...juntarOQueNaoConfere(agora, k.resultado) } : {}) });
       await anotar(tx, ja.id, quem, 'chegou', { origem: c.origem });
       if (segura && agora.gravada === 'conferir') await this.anotarQueSegurou(tx, quem, agora, k, depois);
-      return saiu(segura || agora.gravada === 'segurada' ? 'segurada' : 'conferir', true);
+      return resposta(segura || agora.gravada === 'segurada' ? 'segurada' : 'conferir', true);
     }
     // Descartada, desfeita ou com o título cancelado: a cobrança voltou, e tudo se confere outra vez.
     const situacao = segura ? 'segurada' : 'conferir';
-    await this.mudar(tx, ja.id, {
+    await this.mudar(tx, quem.tenantId, ja.id, {
       ...daCobranca(c, k),
       ...daConferencia(k),
       situacao: texto(situacao),
@@ -321,16 +331,16 @@ export class GravacaoDasContas {
     });
     await anotar(tx, ja.id, quem, 'voltou', { origem: c.origem, de: agora.gravada === 'descartada' || agora.gravada === 'desfeita' ? agora.gravada : 'cancelada' });
     if (segura) await this.anotarQueSegurou(tx, quem, { ...agora, lojaId: c.lojaId }, k, depois);
-    return saiu(situacao, false);
+    return resposta(situacao, false);
   }
 
   /** Na hora de lançar, a conferência de novo achou alguma coisa: a conta fica segurada, e nada é lançado. */
   async segurar(tx: Executor, quem: QuemFaz, agora: ContaAgora, k: Conferida, depois: Depois): Promise<void> {
-    await this.mudar(tx, agora.contaId as string, { ...daConferencia(k), situacao: texto('segurada') });
+    await this.mudar(tx, quem.tenantId, agora.contaId as string, { ...daConferencia(k), situacao: texto('segurada') });
     await this.anotarQueSegurou(tx, quem, agora, k, depois);
   }
 
-  private async anotarQueSegurou(tx: Executor, quem: QuemFaz, c: Pick<ContaAgora, 'contaId' | 'lojaId'>, k: Conferida, depois: Depois): Promise<void> {
+  private async anotarQueSegurou(tx: Executor, quem: Autor, c: Pick<ContaAgora, 'contaId' | 'lojaId'>, k: Conferida, depois: Depois): Promise<void> {
     const motivos = k.resultado.motivos.map((m) => m.tipo);
     await anotar(tx, c.contaId as string, { tenantId: quem.tenantId }, 'segurada', { motivos });
     depois(() => this.auditar(quem, 'segurada', { contaId: c.contaId as string, lojaId: c.lojaId }, { motivos }));
@@ -341,9 +351,9 @@ export class GravacaoDasContas {
   /**
    * O título que não tem a linha da conferência ganha uma, com o que já se sabe dele — sem julgar: ele entrou nas contas antes. A data,
    * quem lançou e a foto são os do título; o código do boleto, o do documento que o Mister guardou. `criado_em = updated_at` diz que
-   * ninguém mexeu nela ainda (`mesmaVersao`).
+   * ninguém mexeu nela ainda (`mesmaVersao`). `nasceu` = o que se conta dela em "O que aconteceu".
    */
-  async adotar(tx: Executor, tenantId: string, c: Pick<ContaAgora, 'tituloId' | 'origem' | 'categoria'>): Promise<string> {
+  async adotar(tx: Executor, tenantId: string, c: Pick<ContaAgora, 'tituloId' | 'origem' | 'categoria'>, nasceu: { acao: AcaoDaConta; detalhe?: Record<string, unknown> } = { acao: 'adotada' }): Promise<string> {
     const gravar = async (comIdentidade: boolean): Promise<string | null> => {
       const [l] = linhas(
         await tx.execute(sql`
@@ -373,13 +383,18 @@ export class GravacaoDasContas {
     const daLinha = async (): Promise<string | null> =>
       linhas(await tx.execute(sql`select id::text as id from conta_pagar where titulo_id = ${c.tituloId}::uuid and tenant_id = ${tenantId}::uuid`))[0]?.id ?? null;
     // Não entrou: ou o título já ganhou a linha dele, ou o código está em outra (e então a linha nasce sem ele).
-    const nova = await gravar(true);
-    const id = nova ?? (await daLinha()) ?? (await gravar(false)) ?? (await daLinha());
+    let nova = await gravar(true);
+    let id = nova ?? (await daLinha());
+    if (!id) {
+      nova = await gravar(false);
+      id = nova ?? (await daLinha());
+    }
     if (!id) throw naoAchei(TEXTOS_DAS_CONTAS.naoAchei, 'CONTA_NAO_ENCONTRADA');
     if (nova)
       await tx.execute(sql`
-        insert into conta_pagar_evento (tenant_id, conta_id, acao, quem_id, quem_nome, criado_em)
-        select tenant_id, id, 'adotada', lancada_por, lancada_por_nome, lancada_em from conta_pagar where id = ${id}::uuid`);
+        insert into conta_pagar_evento (tenant_id, conta_id, acao, quem_id, quem_nome, detalhe, criado_em)
+        select tenant_id, id, ${nasceu.acao}::text, lancada_por, lancada_por_nome, ${JSON.stringify(nasceu.detalhe ?? {})}::jsonb, lancada_em
+          from conta_pagar where id = ${id}::uuid and tenant_id = ${tenantId}::uuid`);
     return id;
   }
 
@@ -391,12 +406,103 @@ export class GravacaoDasContas {
         select t.id::text as id from mister_documento d
           join titulo_financeiro t on t.id = d.titulo_id and t.tenant_id = d.tenant_id and t.tipo = 'pagar' and t.status <> 'cancelado'
          where d.tenant_id = ${tenantId}::uuid and d.codigo_barras = ${identidade.slice(4)} and d.situacao = 'lancado'
-           and not exists (select 1 from conta_pagar c where c.titulo_id = t.id)
+           and not exists (select 1 from conta_pagar c where c.tenant_id = t.tenant_id and c.titulo_id = t.id)
          limit 1`),
     );
     if (!d) return;
     const c = await lerConta(tx, tenantId, d.id);
     if (c) await this.adotar(tx, tenantId, c);
+  }
+
+  // ── o que mudou no servidor da loja ───────────────────────────────────────────────────────────────────────────────────────
+
+  /**
+   * O servidor da loja lança, corrige e dá baixa sem o PIN (lá não há esta conferência), e o título chega pelo sync. A conta lançada à mão
+   * se confere como qualquer outra e espera alguém confirmar; a da mercadoria, só pelo valor; a que mudou de valor volta a conferir; e a
+   * paga aparece sem o comprovante. Nada some, e nada do que a loja fez se desfaz aqui. `null` = não havia o que fazer.
+   */
+  async acompanhar(tenantId: string, tituloId: string, lugar: Lugar | null): Promise<AcaoDaConta | null> {
+    return this.emTransacao(async (tx, depois) => {
+      const vista = await lerConta(tx, tenantId, tituloId);
+      if (!vista?.tituloId) return null;
+      const c = await this.travar(tx, tenantId, vista);
+      if (c.base === 'fora') return null;
+      const autor: Autor = { tenantId, colaboradorId: c.tituloPor, categoria: null, nome: c.tituloPorNome };
+      if (!c.contaId) return this.nasceuNaLoja(tx, autor, c, lugar, depois);
+      const contaId = c.contaId;
+      if ((c.gravada === 'segurada' || c.gravada === 'conferir') && c.tituloStatus === 'pago') {
+        // Os motivos ficam na linha: a conta suspeita que a loja pagou não ensina nada (nem a média, nem o banco).
+        await this.mudar(tx, tenantId, contaId, { situacao: texto('lancada'), porque: NULO });
+        await anotar(tx, contaId, { tenantId }, 'paga_na_loja');
+        depois(() => this.auditar(autor, 'paga_na_loja', { contaId, lojaId: c.lojaId }, { titulo: tituloId, estava: c.gravada, suspeitas: c.motivos.map((m) => m.tipo) }));
+        return 'paga_na_loja';
+      }
+      if (c.gravada === 'lancada' && c.tituloStatus === 'aberto' && c.valorConferido !== (c.valorCentavos || null)) {
+        const k = await this.quemRecebe.conferir(tx, tenantId, cobrancaDoTitulo(c), lugar, { contaId, tituloId });
+        const segura = k.resultado.veredito === 'segurar';
+        await this.mudar(tx, tenantId, contaId, {
+          ...daConferencia(k), situacao: texto(segura ? 'segurada' : 'conferir'), porque: segura ? NULO : texto('mudou_na_loja'), valor_centavos: sql`${c.valorCentavos || null}::bigint`,
+        });
+        await anotar(tx, contaId, { tenantId }, 'mudou_na_loja', { deCentavos: c.valorConferido, paraCentavos: c.valorCentavos });
+        depois(() => this.auditar(autor, 'mudou_na_loja', { contaId, lojaId: c.lojaId }, { titulo: tituloId, de: (c.valorConferido ?? 0) / 100, para: (c.valorCentavos ?? 0) / 100 }));
+        if (segura) await this.anotarQueSegurou(tx, autor, c, k, depois);
+        return 'mudou_na_loja';
+      }
+      return null;
+    });
+  }
+
+  /** O título que nasceu com a conferência ligada e sem passar por ela. Vem travado. */
+  private async nasceuNaLoja(tx: DrizzleDB, autor: Autor, c: ContaAgora, lugar: Lugar | null, depois: Depois): Promise<AcaoDaConta> {
+    const { tenantId } = autor;
+    const nasceu = NASCEU_DE[c.tituloOrigem ?? ''];
+    const daMercadoria = c.origem === 'recebimento' || c.origem === 'compra';
+    if (c.base === 'aberta' && c.valorCentavos && (daMercadoria || !nasceu)) {
+      const origem = daMercadoria ? c.origem : 'servidor_da_loja';
+      const cobranca: Cobranca = { ...cobrancaDoTitulo(c), origem };
+      const k = daMercadoria
+        ? await this.quemRecebe.conferirAMercadoria(tx, tenantId, { fornecedorId: c.fornecedorId, valorCentavos: c.valorCentavos, origem }, c.tituloId)
+        : await this.quemRecebe.conferir(tx, tenantId, cobranca, lugar, { tituloId: c.tituloId });
+      const segura = k?.resultado.veredito === 'segurar';
+      if (k && (segura || !daMercadoria)) {
+        const situacao = segura ? 'segurada' : 'conferir';
+        const id = await this.inserir(tx, tenantId, {
+          unidade_id: uuid(c.lojaId), situacao: texto(situacao), origem: texto(origem), origem_id: uuid(daMercadoria ? c.origemId : null), recorrencia: texto(c.recorrencia),
+          ...daCobranca(cobranca, k), ...daConferencia(k), ...(segura ? {} : { porque: texto('sem_pin') }),
+          titulo_id: uuid(c.tituloId), foto_ref: texto(c.fotoRef),
+          mandada_por: uuid(c.tituloPor), mandada_por_nome: nomeDe(autor), mandada_em: sql`${c.tituloEm}::timestamptz`,
+        });
+        if (!id) throw conflito(TEXTOS_DAS_CONTAS.mudou, 'CONTA_MUDOU');
+        await this.anotarAChegada(tx, autor, id, cobranca, segura ? k : { ...k, resultado: { ...k.resultado, porque: 'sem_pin' } }, situacao, depois);
+        return segura ? 'segurada' : 'conferida';
+      }
+    }
+    const acao = nasceu ?? 'chegou';
+    await this.adotar(tx, tenantId, nasceu ? c : { ...c, origem: 'servidor_da_loja' }, nasceu ? { acao } : { acao, detalhe: { origem: 'servidor_da_loja' } });
+    return acao;
+  }
+
+  /** O pagamento da baixa feita com o PIN (ou com o cupom) apareceu no extrato: a prova ganha a linha do banco. `false` = não serve mais. */
+  async juntarOExtrato(tenantId: string, b: { id: string; contaId: string }, l: LinhaDoExtrato): Promise<boolean> {
+    try {
+      return await this.emTransacao(async (tx) => {
+        await tx.execute(sql`select 1 from conta_pagar where id = ${b.contaId}::uuid and tenant_id = ${tenantId}::uuid for update`);
+        const [juntou] = linhas(
+          await tx.execute(sql`
+            update conta_pagar_baixa set banco_lancamento_id = ${l.id}::uuid, extrato_descricao = ${l.descricao}, extrato_data = ${l.data}::date, extrato_valor_centavos = ${l.centavos}::bigint,
+                                         extrato_achado_em = clock_timestamp(), updated_at = clock_timestamp()
+             where id = ${b.id}::uuid and tenant_id = ${tenantId}::uuid and conta_id = ${b.contaId}::uuid and situacao = 'feita' and banco_lancamento_id is null
+            returning id`),
+        );
+        if (!juntou) return false;
+        await this.mudar(tx, tenantId, b.contaId, {});
+        await anotar(tx, b.contaId, { tenantId }, 'apareceu_no_extrato', { dia: l.data });
+        return true;
+      });
+    } catch (e) {
+      if (repetiuChave(e, 'uq_conta_pagar_baixa_extrato')) return false;
+      throw e;
+    }
   }
 
   // ── a cobrança vira conta a pagar ─────────────────────────────────────────────────────────────────────────────────────────
@@ -450,10 +556,12 @@ export class GravacaoDasContas {
       } as any));
     }
     const liberada = o.como === 'liberada';
-    await this.mudar(tx, id, {
+    await this.mudar(tx, tenantId, id, {
       ...(o.conferida ? daConferencia(o.conferida) : {}),
       situacao: texto('lancada'),
       titulo_id: uuid(tituloId),
+      // O valor que a pessoa confirmou: o do título, se a loja o mudou depois de a cobrança chegar.
+      valor_centavos: sql`${centavos}::bigint`,
       categoria: texto(o.categoria),
       fornecedor_id: uuid(o.fornecedorId),
       lancada_como: texto(o.como), lancada_por: uuid(quem.colaboradorId), lancada_por_nome: nomeDe(quem), lancada_em: AGORA,
@@ -486,7 +594,7 @@ export class GravacaoDasContas {
     const [velha] = linhas(await tx.execute(sql`select id::text as id, situacao, identidade from conta_pagar where titulo_id = ${tituloId}::uuid and tenant_id = ${tenantId}::uuid for update`));
     if (velha && (velha.situacao !== 'lancada' || velha.identidade)) return false;
     if (velha) {
-      await this.mudar(tx, velha.id, { situacao: texto('descartada'), titulo_id: NULO, saiu_motivo: texto('repetida'), saiu_em: AGORA, saiu_por: uuid(quem.colaboradorId), saiu_por_nome: nomeDe(quem) });
+      await this.mudar(tx, tenantId, velha.id, { situacao: texto('descartada'), titulo_id: NULO, saiu_motivo: texto('repetida'), saiu_em: AGORA, saiu_por: uuid(quem.colaboradorId), saiu_por_nome: nomeDe(quem) });
       await anotar(tx, velha.id, quem, 'descartada', { motivo: 'repetida', conta: conta.contaId });
       await tx.execute(sql`update conta_pagar_baixa set conta_id = ${conta.contaId}::uuid, updated_at = clock_timestamp() where titulo_id = ${tituloId}::uuid and tenant_id = ${tenantId}::uuid`);
     }
@@ -508,7 +616,7 @@ export class GravacaoDasContas {
       await tx.execute(sql`
         update mister_documento d set situacao = 'desfeito', atualizado_em = clock_timestamp()
          where d.tenant_id = ${tenantId}::uuid and d.codigo_barras = ${conta.codigoDeBarras} and d.situacao = 'lancado' and d.id <> ${conta.documentoId}::uuid
-           and not exists (select 1 from titulo_financeiro t where t.id = d.titulo_id and t.status <> 'cancelado')`);
+           and not exists (select 1 from titulo_financeiro t where t.id = d.titulo_id and t.tenant_id = d.tenant_id and t.status <> 'cancelado')`);
     await tx.execute(sql`
       update mister_documento d set situacao = 'lancado', titulo_id = ${tituloId}::uuid, respondido_em = coalesce(d.respondido_em, now()), atualizado_em = clock_timestamp()
        where d.id = ${conta.documentoId}::uuid and d.tenant_id = ${tenantId}::uuid
@@ -543,15 +651,18 @@ export class GravacaoDasContas {
     let contaId = '';
     const gravar = async (tx: Executor, agora: ContaAgora): Promise<void> => {
       contaId = agora.contaId ?? (await this.adotar(tx, tenantId, agora));
-      await this.mudar(tx, contaId, { situacao: texto(o.situacao), saiu_por: uuid(quem.colaboradorId), saiu_por_nome: nomeDe(quem), saiu_em: AGORA, saiu_motivo: texto(o.motivo) });
+      await this.mudar(tx, quem.tenantId, contaId, { situacao: texto(o.situacao), saiu_por: uuid(quem.colaboradorId), saiu_por_nome: nomeDe(quem), saiu_em: AGORA, saiu_motivo: texto(o.motivo) });
       await tx.execute(sql`
         update conta_pagar_baixa set situacao = 'desfeita', desfeita_por = ${quem.colaboradorId}::uuid, desfeita_por_nome = ${nomeDe(quem)}, desfeita_em = clock_timestamp(), updated_at = clock_timestamp()
-         where conta_id = ${contaId}::uuid and situacao = 'esperando'`);
-      if (agora.documentoId)
-        await tx.execute(sql`
-          update mister_documento set situacao = ${o.situacao === 'descartada' ? 'recusado' : 'desfeito'}, respondido_em = coalesce(respondido_em, now()), atualizado_em = clock_timestamp(),
-                                      motivo = ${o.situacao === 'descartada' ? 'descartado' : sql`motivo`}
-           where id = ${agora.documentoId}::uuid and tenant_id = ${tenantId}::uuid and situacao in ('confirmar', 'falta', 'lancado')`);
+         where conta_id = ${contaId}::uuid and tenant_id = ${tenantId}::uuid and situacao = 'esperando'`);
+      // O documento é o da linha agora: o da conta de antes da conferência só se acha quando ela é adotada. Só o boleto e a conta: tirar
+      // UMA conta não desfaz a nota, que tem estoque e outras parcelas.
+      const motivo = o.situacao === 'desfeita' ? sql`motivo` : sql`${o.motivo === 'outra_foto' ? 'outra_foto' : 'descartado'}::text`;
+      await tx.execute(sql`
+        update mister_documento set situacao = ${o.situacao === 'descartada' ? 'recusado' : 'desfeito'}, respondido_em = coalesce(respondido_em, now()), atualizado_em = clock_timestamp(),
+                                    motivo = ${motivo}
+         where id = (select documento_id from conta_pagar where id = ${contaId}::uuid and tenant_id = ${tenantId}::uuid)
+           and tenant_id = ${tenantId}::uuid and tipo in ('boleto', 'conta') and situacao in ('confirmar', 'falta', 'lancado')`);
       await anotar(tx, contaId, quem, o.situacao, { motivo: o.motivo });
     };
     if (vista.tituloId && vista.tituloStatus !== 'cancelado') {
@@ -628,7 +739,7 @@ export class GravacaoDasContas {
     const [esperava] = linhas(
       await tx.execute(sql`
         update conta_pagar_baixa set situacao = 'feita', conta_id = ${contaId}::uuid, ${prova}, updated_at = clock_timestamp()
-         where titulo_id = ${tituloId}::uuid and situacao = 'esperando' returning id`),
+         where titulo_id = ${tituloId}::uuid and tenant_id = ${quem.tenantId}::uuid and situacao = 'esperando' returning id`),
     );
     if (!esperava)
       await tx.execute(sql`
@@ -636,7 +747,7 @@ export class GravacaoDasContas {
                                        banco_lancamento_id, extrato_descricao, extrato_data, extrato_valor_centavos, extrato_achado_em)
         values (${quem.tenantId}::uuid, ${contaId}::uuid, ${tituloId}::uuid, 'feita', ${o.prova}, ${lancamentoId}::uuid, ${centavos}::bigint, ${o.pagoEm}::date, ${o.comprovanteRef ?? null},
                 ${quem.colaboradorId}::uuid, ${nomeDe(quem)}, clock_timestamp(), ${l?.id ?? null}::uuid, ${l?.descricao ?? null}, ${l?.data ?? null}::date, ${l?.centavos ?? null}::bigint, ${l ? AGORA : NULO})`);
-    await this.mudar(tx, contaId, {});
+    await this.mudar(tx, quem.tenantId, contaId, {});
   }
 
   /** A última baixa que ainda vale é desfeita (o estorno de sempre), e a prova dela junto. A conta volta a dever. */
@@ -668,7 +779,7 @@ export class GravacaoDasContas {
         await tx.execute(sql`
           update conta_pagar_baixa set situacao = 'desfeita', desfeita_por = ${quem.colaboradorId}::uuid, desfeita_por_nome = ${nomeDe(quem)}, desfeita_em = clock_timestamp(), updated_at = clock_timestamp()
            where lancamento_id = ${feito.lancamentoId}::uuid and tenant_id = ${tenantId}::uuid and situacao = 'feita'`);
-        await this.mudar(tx, contaId, {});
+        await this.mudar(tx, quem.tenantId, contaId, {});
         await anotar(tx, contaId, quem, 'desfez_baixa', { valorCentavos: feito.centavos });
       },
     }));
@@ -687,7 +798,7 @@ export class GravacaoDasContas {
         insert into conta_pagar_baixa (tenant_id, conta_id, titulo_id, situacao, ja_paguei_por, ja_paguei_por_nome, ja_paguei_em, ja_paguei_onde)
         values (${tenantId}::uuid, ${contaId}::uuid, ${agora.tituloId}::uuid, 'esperando', ${quem.colaboradorId}::uuid, ${nomeDe(quem)}, clock_timestamp(), ${onde})
         on conflict do nothing`);
-      await this.mudar(tx, contaId, {});
+      await this.mudar(tx, quem.tenantId, contaId, {});
       await anotar(tx, contaId, quem, 'ja_paguei', { onde });
       depois(() => this.auditar(quem, 'ja_paguei', { contaId, lojaId: agora.lojaId }, { titulo: agora.tituloId, onde }));
       return true;
@@ -704,12 +815,15 @@ export class GravacaoDasContas {
       await tx.execute(sql`
         update conta_pagar_baixa set situacao = 'desfeita', desfeita_por = ${quem.colaboradorId}::uuid, desfeita_por_nome = ${nomeDe(quem)}, desfeita_em = clock_timestamp(), updated_at = clock_timestamp()
          where titulo_id = ${agora.tituloId}::uuid and tenant_id = ${tenantId}::uuid and situacao = 'esperando'`);
-      await this.mudar(tx, contaId, {});
+      await this.mudar(tx, quem.tenantId, contaId, {});
       await anotar(tx, contaId, quem, 'desfez_ja_paguei');
       depois(() => this.auditar(quem, 'desfez_ja_paguei', { contaId, lojaId: agora.lojaId }, { titulo: agora.tituloId }));
     });
   }
 }
+
+/** O título que nasce sem o PIN por ter outra origem conferida: a mercadoria que alguém recebeu, a nota que o Mister lançou e a conta que se repete. */
+const NASCEU_DE: Record<string, AcaoDaConta | undefined> = { recebimento: 'lancada_do_recebimento', compra: 'lancada_do_recebimento', mister: 'lancada_do_recebimento', recorrencia: 'repetiu' };
 
 /** De onde o título diz que veio, para as outras telas do Financeiro. */
 const ORIGEM_NO_TITULO: Partial<Record<ContaAgora['origem'], string>> = { foto: 'mister', mensagem: 'mister', recebimento: 'recebimento', compra: 'compra' };

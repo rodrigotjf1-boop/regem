@@ -364,7 +364,8 @@ export function diaComSemana(iso: string): string {
   return `${iso.slice(8, 10)}/${iso.slice(5, 7)} (${DIAS[d.getUTCDay()]})`;
 }
 
-function cabecalho(d: DadosDoLancamento): string {
+/** As duas primeiras linhas de toda mensagem sobre um boleto ou uma conta: quem, quanto e quando vence. */
+export function cabecalho(d: Pick<DadosDoLancamento, 'tipo' | 'beneficiario' | 'valorCentavos' | 'vencimento'>): string {
   const quem = d.beneficiario ?? (d.tipo === 'conta' ? 'conta' : 'boleto');
   const partes = [`📄 ${d.tipo === 'conta' ? 'Conta' : 'Boleto'} · ${quem}`];
   const linha2: string[] = [];

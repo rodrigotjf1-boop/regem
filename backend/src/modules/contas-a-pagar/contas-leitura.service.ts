@@ -127,11 +127,11 @@ export class ContasLeituraService {
       left join lateral (select ${lojaOuUnica(sql`coalesce(c.unidade_id, t.unidade_id)`, tenantId)} as id) l on true
       left join unidade lj on lj.id = l.id and lj.tenant_id = ${tenantId}::uuid
       left join fornecedor f on f.id = coalesce(c.fornecedor_id, t.fornecedor_id) and f.tenant_id = ${tenantId}::uuid
-      left join fornecedor_recebe rc on rc.fornecedor_id = f.id
-      left join conta_pagar_baixa e on e.titulo_id = t.id and e.situacao = 'esperando'
+      left join fornecedor_recebe rc on rc.fornecedor_id = f.id and rc.tenant_id = f.tenant_id
+      left join conta_pagar_baixa e on e.titulo_id = t.id and e.tenant_id = t.tenant_id and e.situacao = 'esperando'
       left join lateral (
         select round(sum(b.valor) * 100)::bigint as centavos, max(b.data) as dia,
-               bool_or(b.created_at >= ${ligadaEm} and not exists (select 1 from conta_pagar_baixa x where x.lancamento_id = b.id and x.situacao = 'feita')) as "semProva"
+               bool_or(b.created_at >= ${ligadaEm} and not exists (select 1 from conta_pagar_baixa x where x.tenant_id = b.tenant_id and x.lancamento_id = b.id and x.situacao = 'feita')) as "semProva"
           from lancamento_caixa b
          where b.tenant_id = ${tenantId}::uuid and b.titulo_id = t.id and b.tipo = 'saida' and b.estorno_de is null
            and not exists (select 1 from lancamento_caixa x where x.tenant_id = b.tenant_id and x.estorno_de = b.id)) p on true`;
@@ -145,7 +145,7 @@ export class ContasLeituraService {
            where b.tenant_id = ${tenantId}::uuid and b.data >= ${doMes}::date and b.titulo_id is not null and b.tipo = 'saida' and b.estorno_de is null and ${ate}::text is null
         )
         select ${colunas}
-          from titulo_financeiro t left join conta_pagar c on c.titulo_id = t.id ${juncoes}
+          from titulo_financeiro t left join conta_pagar c on c.titulo_id = t.id and c.tenant_id = t.tenant_id ${juncoes}
          where t.tenant_id = ${tenantId}::uuid and t.tipo = 'pagar' and (c.id is null or c.situacao = 'lancada')
            and (${ate ? sql`t.status = 'aberto' and t.vencimento <= ${ate}::date` : sql`t.status = 'aberto' or (t.status = 'pago' and t.id in (select titulo_id from pagas))`}) ${naLoja}
          order by t.id limit ${TETO_DA_LISTA + 1}`),
@@ -234,7 +234,7 @@ export class ContasLeituraService {
     const conferidas = linhas(
       await this.db.execute(sql`
         select c.todo_mes_id::text as id, c.mandada_em as em, coalesce(t.recorrencia, c.recorrencia) <> 'nenhuma' as repete, t.status
-          from conta_pagar c left join titulo_financeiro t on t.id = c.titulo_id
+          from conta_pagar c left join titulo_financeiro t on t.id = c.titulo_id and t.tenant_id = c.tenant_id
          where c.tenant_id = ${tenantId}::uuid and c.todo_mes_id = any(${listaPg(mensais.map((m) => m.id))}::uuid[]) and c.situacao in ('segurada', 'conferir', 'lancada')
            and (t.id is null or t.status <> 'cancelado')
            and (c.mandada_em >= now() - make_interval(days => ${DIAS_PARA_APRENDER}::int) or (t.status = 'aberto' and t.recorrencia <> 'nenhuma'))`),
@@ -250,7 +250,7 @@ export class ContasLeituraService {
         select l.id::text as "lojaId", t.categoria, t.descricao, f.nome as fornecedor, t.created_at as em, t.status,
                (coalesce(t.recorrencia, 'nenhuma') <> 'nenhuma' or t.origem = 'recorrencia') as repete
           from titulo_financeiro t
-          left join conta_pagar c on c.titulo_id = t.id
+          left join conta_pagar c on c.titulo_id = t.id and c.tenant_id = t.tenant_id
           left join lateral (select ${lojaOuUnica(sql`t.unidade_id`, tenantId)} as id) l on true
           left join fornecedor f on f.id = t.fornecedor_id and f.tenant_id = t.tenant_id
          where t.tenant_id = ${tenantId}::uuid and t.tipo = 'pagar' and t.status <> 'cancelado' and c.todo_mes_id is null and coalesce(t.origem, 'manual') not in ('recebimento', 'compra')
@@ -366,7 +366,7 @@ export class ContasLeituraService {
         baixas: baixas.map((b, i) => ({ dia: b.pagoEm, valorCentavos: valores ? b.centavos : null, texto: provas[i].texto, comFoto: b.comFoto && valores })),
       },
       deOndeVeio: { texto: `${deOndeVeio(c, eu, hoje)}.`, foto: c.fotoRef && valores ? (c.origem === 'mensagem' ? 'Ver a mensagem' : 'Ver a foto') : null },
-      oQueAconteceu: await this.oQueAconteceu(c, baixas, { eu, hoje, veValores: valores }),
+      oQueAconteceu: await this.oQueAconteceu(tenantId, c, baixas, { eu, hoje, veValores: valores }),
       acoes,
       lancar: acoes.includes('lancar') ? { cadastra: podeCadastrar(c), semValor: !c.valorCentavos } : null,
       liberar: acoes.includes('liberar') ? { telefone, marca: marcaDoLiguei(telefone), temCadastro: !!c.fornecedorId, semValor: !c.valorCentavos } : null,
@@ -384,7 +384,7 @@ export class ContasLeituraService {
                to_char(x.extrato_data, 'YYYY-MM-DD') as "extratoData", x.extrato_valor_centavos as "extratoCentavos", (x.prova <> 'extrato' and x.extrato_achado_em is not null) as "achadoDepois",
                coalesce(b.created_at >= (select a.ligada_em from conta_pagar_ajuste a where a.tenant_id = b.tenant_id), false) as "depoisDeLigada"
           from lancamento_caixa b
-          left join conta_pagar_baixa x on x.lancamento_id = b.id and x.situacao = 'feita'
+          left join conta_pagar_baixa x on x.lancamento_id = b.id and x.tenant_id = b.tenant_id and x.situacao = 'feita'
           left join colaborador p on p.id = b.criado_por_id and p.tenant_id = b.tenant_id
          where b.tenant_id = ${tenantId}::uuid and b.titulo_id = ${tituloId}::uuid and b.tipo = 'saida' and b.estorno_de is null
            and not exists (select 1 from lancamento_caixa e where e.tenant_id = b.tenant_id and e.estorno_de = b.id)
@@ -398,12 +398,12 @@ export class ContasLeituraService {
   }
 
   /** "O que aconteceu", na ordem. A conta de antes da conferência conta o que o Financeiro sabe dela: quem lançou e as baixas. */
-  private async oQueAconteceu(c: ContaAgora, baixas: readonly { pagoEm: string; em: string; por: string | null; porNome: string | null; prova: string | null }[], o: { eu: string; hoje: string; veValores: boolean }) {
+  private async oQueAconteceu(tenantId: string, c: ContaAgora, baixas: readonly { pagoEm: string; em: string; por: string | null; porNome: string | null; prova: string | null }[], o: { eu: string; hoje: string; veValores: boolean }) {
     const gravados: EventoDaConta[] = c.contaId
       ? linhas(
           await this.db.execute(sql`
             select acao, quem_id::text as quem_id, quem_nome, perfil, detalhe, criado_em as em from conta_pagar_evento
-             where conta_id = ${c.contaId}::uuid order by criado_em desc, id desc limit 100`),
+             where tenant_id = ${tenantId}::uuid and conta_id = ${c.contaId}::uuid order by criado_em desc, id desc limit 100`),
         ).map((e) => ({ ...e, em: new Date(e.em).toISOString() })).reverse()
       : c.mandada.em ? [{ acao: 'chegou', quem_id: c.mandada.por, quem_nome: c.mandada.nome, perfil: null, detalhe: { origem: c.origem }, em: c.mandada.em }] : [];
     const semProva: EventoDaConta[] = baixas.filter((b) => !b.prova).map((b) => ({ acao: 'baixa_sem_prova', quem_id: b.por, quem_nome: b.porNome, perfil: null, detalhe: { dia: b.pagoEm }, em: b.em }));

@@ -50,7 +50,7 @@ export async function procurarNoExtrato(ex: Executor, tenantId: string, contas: 
          and l.data between ${procuram.map((c) => c.de).sort()[0]}::date and ${procuram.map((c) => c.ate).sort().at(-1)}::date
          and -l.valor_centavos = any(${listaPg([...new Set(procuram.map((c) => String(c.centavos)))])}::bigint[])
          and l.retificado_em is null and l.situacao in ('so_no_banco', 'a_conferir') ${linhaId ? sql`and l.id = ${linhaId}::uuid` : sql``}
-         and not exists (select 1 from conta_pagar_baixa b where b.banco_lancamento_id = l.id and b.situacao = 'feita')
+         and not exists (select 1 from conta_pagar_baixa b where b.tenant_id = l.tenant_id and b.banco_lancamento_id = l.id and b.situacao = 'feita')
        order by l.data, l.id`),
   );
   return acharNoExtrato(procuram, lidas.map((l) => ({ id: String(l.id), lojaId: l.lojaId ?? null, centavos: Number(l.centavos), data: String(l.data), descricao: String(l.descricao ?? '') })));

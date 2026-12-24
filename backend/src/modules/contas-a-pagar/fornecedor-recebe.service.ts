@@ -80,7 +80,7 @@ export class FornecedorRecebeService {
                    r.fornecedor_id is not null as retrato, r.cnpj, r.telefone, r.email, r.banco, r.agencia, r.conta, r.conta_mascara as "contaMascara",
                    r.pix_tipo as "pixTipo", r.pix, r.pix_mascara as "pixMascara",
                    case when r.fornecedor_id is null or r.criado_em = r.updated_at then '0' else ${micros(sql`r.updated_at`)} end || '.' || ${micros(sql`f.updated_at`)} as versao
-              from fornecedor f left join fornecedor_recebe r on r.fornecedor_id = f.id
+              from fornecedor f left join fornecedor_recebe r on r.fornecedor_id = f.id and r.tenant_id = f.tenant_id
              where f.id = ${id}::uuid and f.tenant_id = ${tenantId}::uuid and f.deleted_at is null
              ${travar ? sql`for no key update of f` : sql``}`),
         )
@@ -203,7 +203,7 @@ export class FornecedorRecebeService {
             from titulo_financeiro t
            where t.id = c.titulo_id and t.tenant_id = c.tenant_id and c.tenant_id = ${tenantId}::uuid and c.fornecedor_id = ${antes.id}::uuid and c.situacao = 'lancada'
              and ${STATUS_DO_TITULO} = 'aberto' and (${sql.join(comOsDeAntes, sql` or `)})
-             and not exists (select 1 from conta_pagar_baixa b where b.titulo_id = t.id and b.situacao = 'esperando')
+             and not exists (select 1 from conta_pagar_baixa b where b.tenant_id = t.tenant_id and b.titulo_id = t.id and b.situacao = 'esperando')
           returning c.id
         )
         insert into conta_pagar_evento (tenant_id, conta_id, acao, detalhe)

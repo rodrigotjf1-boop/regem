@@ -216,10 +216,10 @@ export interface LinhaDaComparacao {
 
 export type Porque =
   | 'cnpj_ilegivel' | 'filial' | 'banco_de_antes' | 'pix_em_outro_nome' | 'pix_sem_cadastro' | 'nao_vem_pelo_correio'
-  | 'quem_cobra' | 'fornecedor_novo' | 'pelo_nome' | 'cadastro_sem_cnpj' | 'sem_historico' | 'sem_codigo'
+  | 'quem_cobra' | 'fornecedor_novo' | 'pelo_valor' | 'pelo_nome' | 'cadastro_sem_cnpj' | 'sem_historico' | 'sem_codigo'
   | 'conta_de_consumo' | 'conta_nova'
-  // Os três que quem chama decide (a conferência bateu, e ainda assim falta alguém dizer "sim").
-  | 'pede_pin' | 'sem_pin' | 'cadastro_mudou';
+  // Os quatro que quem chama decide (a conferência bateu, e ainda assim falta alguém dizer "sim").
+  | 'pede_pin' | 'sem_pin' | 'mudou_na_loja' | 'cadastro_mudou';
 
 export interface ResultadoDaConferencia {
   /** `segurar` = alguma coisa não confere; `conferir` = nada errado, mas falta o "sim" de uma pessoa; `bateu` = tudo igual ao cadastro. */
@@ -232,7 +232,7 @@ export interface ResultadoDaConferencia {
 // A ordem em que os alertas importam: o primeiro é o que a tela diz.
 const ORDEM_DO_PORQUE: readonly Porque[] = [
   'cnpj_ilegivel', 'filial', 'banco_de_antes', 'pix_em_outro_nome', 'pix_sem_cadastro', 'nao_vem_pelo_correio', 'fornecedor_novo',
-  'pelo_nome', 'cadastro_sem_cnpj', 'quem_cobra', 'conta_nova', 'conta_de_consumo', 'sem_codigo', 'sem_historico',
+  'pelo_valor', 'pelo_nome', 'cadastro_sem_cnpj', 'quem_cobra', 'conta_nova', 'conta_de_consumo', 'sem_codigo', 'sem_historico',
 ];
 
 /** O valor passou do dobro da média das últimas contas de quem cobra? `null` = não passou, ou não há contas bastantes para dizer. */
@@ -355,10 +355,12 @@ export function conferirQuemRecebe(c: CobrancaParaConferir, k: Conhecido): Resul
       alertas.add('cadastro_sem_cnpj');
       comparacao.push({ oQue: 'quem', naCobranca: c.nome, comoDeveSer: f.nome, confere: f.achadoPor === 'conta' ? 'outro' : 'confere' });
       comparacao.push({ oQue: 'cnpj', naCobranca: documentoNaTela(doc), comoDeveSer: null, confere: 'sem_comparacao' });
-    } else if (c.nome) {
-      // Achado pelo nome (ou escolhido pela pessoa): o nome igual não prova quem recebe.
-      if (f.achadoPor !== 'escolhido') alertas.add('pelo_nome');
-      comparacao.push({ oQue: 'quem', naCobranca: c.nome, comoDeveSer: f.nome, confere: f.achadoPor === 'conta' ? 'outro' : 'confere' });
+    } else {
+      // A cobrança não diz o CNPJ de quem recebe. Achado pelo VALOR de uma conta aberta dele, ninguém comparou quem recebe — com ou sem
+      // um nome escrito, e mesmo com o banco certo: nunca "bateu". Achado pelo nome, o nome igual também não prova quem é.
+      if (f.achadoPor === 'conta') alertas.add('pelo_valor');
+      else if (c.nome && f.achadoPor !== 'escolhido') alertas.add('pelo_nome');
+      if (c.nome) comparacao.push({ oQue: 'quem', naCobranca: c.nome, comoDeveSer: f.nome, confere: f.achadoPor === 'conta' ? 'outro' : 'confere' });
     }
     conferirOBanco(f, f.banco, f.bancoDeAntes);
     conferirOPix(f);
@@ -603,6 +605,7 @@ export const FAIXA_DO_PORQUE: Record<Porque, { titulo: string; texto: string }> 
   nao_vem_pelo_correio: { titulo: 'Se veio pelo correio, não é de verdade', texto: 'Esta cobrança não é mandada pelo correio. Confira no site da prefeitura antes de lançar.' },
   quem_cobra: { titulo: 'Bate com o jeito certo de cobrar', texto: 'Quem cobra não é fornecedor do cadastro, por isso o Regem pergunta antes de lançar.' },
   fornecedor_novo: { titulo: 'Fornecedor novo', texto: 'Não está no cadastro. Lançar cadastra o nome e o CNPJ; como ele recebe fica para você preencher em Cadastros › Fornecedores.' },
+  pelo_valor: { titulo: 'Achei o fornecedor só pelo valor', texto: 'A cobrança não traz o CNPJ de quem recebe. O valor é o de uma conta aberta dele, e isso não prova quem é.' },
   pelo_nome: { titulo: 'Achei o fornecedor só pelo nome', texto: 'A cobrança não traz o CNPJ de quem recebe, e o nome igual não prova quem é.' },
   cadastro_sem_cnpj: { titulo: 'O cadastro não tem o CNPJ dele', texto: 'Não há com o que comparar. Preencha em Cadastros › Fornecedores › Como ele recebe.' },
   sem_historico: { titulo: 'O CNPJ confere, e o banco ainda não apareceu', texto: 'Nenhum boleto deste fornecedor foi pago pelo Regem. Depois do primeiro, o banco dele também é conferido.' },
@@ -611,5 +614,6 @@ export const FAIXA_DO_PORQUE: Record<Porque, { titulo: string; texto: string }> 
   conta_nova: { titulo: 'É a primeira conta desta empresa', texto: 'Não há outra para comparar. A partir desta, o Regem confere as próximas.' },
   pede_pin: { titulo: 'Quem recebe confere com o cadastro', texto: 'Lançar pede o PIN de aprovação.' },
   sem_pin: { titulo: 'Foi lançada na loja, sem o PIN', texto: 'A conta entrou pelo computador da loja. Confira quem recebe e confirme com o PIN de aprovação.' },
+  mudou_na_loja: { titulo: 'O valor mudou na loja, sem o PIN', texto: 'A conta já estava lançada com outro valor. Confira com quem cobra e confirme com o PIN de aprovação.' },
   cadastro_mudou: { titulo: 'O cadastro do fornecedor mudou', texto: 'Esta conta foi conferida com os dados de antes. Confira de novo antes de lançar.' },
 };

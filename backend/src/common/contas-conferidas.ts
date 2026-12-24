@@ -1,4 +1,5 @@
 import { ConflictException } from '@nestjs/common';
+import { sql, type SQL } from 'drizzle-orm';
 import { ehServidorLocal } from './modo';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -16,6 +17,15 @@ import { ehServidorLocal } from './modo';
  * servidor da loja é sempre não (CB-15): a tela diz que precisa de internet.
  */
 export const contasConferidasLigada = (): boolean => !ehServidorLocal() && process.env.CONTAS_CONFERIDAS === '1';
+
+/**
+ * Para o `where` de quem avisa dos vencimentos: a conta que a pessoa já disse que pagou espera o comprovante e para de avisar (CB-6).
+ * Com a chave desligada a consulta não muda (a tabela é só da nuvem).
+ */
+export const semAsQueEsperamOComprovante = (tituloId: SQL, tenantId: SQL): SQL =>
+  contasConferidasLigada()
+    ? sql`and not exists (select 1 from conta_pagar_baixa cpb where cpb.tenant_id = ${tenantId} and cpb.titulo_id = ${tituloId} and cpb.situacao = 'esperando')`
+    : sql``;
 
 /** O que cada caminho antigo responde com a chave ligada: o motivo e por onde se faz. */
 export const RECUSAS_DA_CONTA = {
@@ -81,6 +91,8 @@ export interface ContaDaMercadoria {
   origem: 'recebimento' | 'compra';
   origemId: string;
   atorId: string | null;
+  /** A foto do papel, quando a conta veio de uma. */
+  fotoRef?: string | null;
 }
 
 /** A porta para os módulos que sobem dos dois lados. */

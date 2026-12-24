@@ -42,6 +42,7 @@ import { cnpjLimpo } from '../../common/cnpj';
 import { sqlCnpjLimpo } from '../../common/cnpj-sql';
 import { DRIZZLE, DrizzleDB } from '../../db/drizzle.module';
 import { AuditoriaService } from '../auditoria/auditoria.service';
+import { ContasPeloMisterService, semOsDados } from '../contas-a-pagar/contas-pelo-mister.service';
 import { EstoqueService } from '../estoque/estoque.service';
 import { normalizarUnidade } from '../estoque/unidades';
 import { FinanceiroService } from '../financeiro/financeiro.service';
@@ -189,7 +190,14 @@ export class MisterNotasService implements OnModuleInit {
     @Optional() private readonly compras?: ComprasService,
     // Versão 10, C1b-2: o fornecedor novo do "veio de outro lugar", pelo MESMO serviço de Cadastros › Fornecedores.
     @Optional() private readonly fornecedores?: FornecedorService,
+    // As contas a pagar conferidas (C1, `CONTAS_CONFERIDAS`): ligadas, a conta da nota nasce conferida ou segurada.
+    @Optional() private readonly contas?: ContasPeloMisterService,
   ) {}
+
+  /** A conferência das contas a pagar, quando ligada. Desligada (o padrão), a conta da nota nasce como sempre. */
+  private get conferidas(): ContasPeloMisterService | null {
+    return this.contas?.ligada() ? this.contas : null;
+  }
 
   /**
    * "Esquece as duas primeiras" (24/11): os documentos EM ABERTO desta pessoa saem da conversa — ficam em Mister › Documentos como
@@ -803,15 +811,24 @@ export class MisterNotasService implements OnModuleInit {
    * desfaz pela conversa): o pagamento estornado e a conta cancelada, pelos MESMOS serviços da tela; depois, a passagem
    * condicional "lancado" → "desfeito".
    */
-  async desfazerCupom(d: { id: string; tenantId: string; situacao: string; tituloId: string | null }, atorId: string, atorPerfil = 'presidente'): Promise<'feito' | 'nao_da' | 'ja_respondido'> {
+  async desfazerCupom(
+    d: { id: string; tenantId: string; situacao: string; tituloId: string | null },
+    atorId: string,
+    atorPerfil = 'presidente',
+    onde: 'pela_conversa' | 'pela_tela' = 'pela_conversa',
+  ): Promise<'feito' | 'nao_da' | 'ja_respondido'> {
     if (d.situacao !== 'lancado' || !d.tituloId) return 'ja_respondido';
-    try {
-      const [t] = linhas(await this.db.execute(sql`select status from titulo_financeiro where id = ${d.tituloId}::uuid and tenant_id = ${d.tenantId}::uuid`));
-      if (t?.status === 'pago') await this.financeiro.estornar(d.tenantId, atorId, atorPerfil, d.tituloId, null);
-      await this.financeiro.cancelar(d.tenantId, atorId, atorPerfil, d.tituloId, null);
-    } catch (e: any) {
-      this.logger.warn(`cupom ${d.id}: o desfazer não passou — ${e?.message ?? e}`);
-      return 'nao_da';
+    if (this.conferidas) {
+      if ((await this.conferidas.desfazerOCupom({ tenantId: d.tenantId, colaboradorId: atorId }, d.tituloId, onde)) !== 'feito') return 'nao_da';
+    } else {
+      try {
+        const [t] = linhas(await this.db.execute(sql`select status from titulo_financeiro where id = ${d.tituloId}::uuid and tenant_id = ${d.tenantId}::uuid`));
+        if (t?.status === 'pago') await this.financeiro.estornar(d.tenantId, atorId, atorPerfil, d.tituloId, null);
+        await this.financeiro.cancelar(d.tenantId, atorId, atorPerfil, d.tituloId, null);
+      } catch (e: any) {
+        this.logger.warn(`cupom ${d.id}: o desfazer não passou — ${e?.message ?? e}`);
+        return 'nao_da';
+      }
     }
     await this.db.execute(sql`
       update mister_documento set situacao = 'desfeito', respondido_em = now(), atualizado_em = clock_timestamp()
@@ -1451,6 +1468,9 @@ export class MisterNotasService implements OnModuleInit {
     // Frente I: a etapa em que o lançamento parou (o pedido e o estoque; o que veio a mais pelo avulso; a despesa).
     let parouEm: 'estoque' | 'avulso' | 'despesa' = 'estoque';
     const titulos: string[] = [];
+    // Com a conferência das contas ligada: a parcela acima do dobro da média do fornecedor fica segurada, fora das contas.
+    const conferidas = this.conferidas;
+    let seguradas = 0;
     // Versão 6, M6h: o cupom fiscal de compra — a conta entra JÁ PAGA (a compra foi paga no caixa da loja que vendeu), com a
     // forma do cupom e no dia dele; o estoque só com "Estoque e despesa".
     const cupom = nota.especie === 'cupom';
@@ -1536,21 +1556,32 @@ export class MisterNotasService implements OnModuleInit {
           // o recebimento segue, e a resposta diz qual conta lançar à mão.
           for (const c of contasDeOutroLugar) {
             let pagoLa = false;
+            let situacao: 'esperando' | 'segurada' | 'aberta' | undefined;
+            const descricao = `${c.item} · ${c.fornecedor}`.slice(0, 200);
             try {
-              const t: any = await this.financeiro.criar(
-                tenantId,
-                colaboradorId,
-                'presidente',
-                { tipo: 'pagar', descricao: `${c.item} · ${c.fornecedor}`.slice(0, 200), valor: c.valorCentavos / 100, vencimento: hojeISO(), fornecedorId: c.fornecedorId, categoria: 'fornecedor' } as any,
-                loja,
-                { origem: 'mister' },
-              );
-              await this.financeiro.pagar(tenantId, colaboradorId, 'presidente', t.id, { data: hojeISO(), ...(c.forma ? { forma: c.forma } : {}) } as any, loja);
-              pagoLa = true;
+              if (conferidas) {
+                // A pessoa disse que pagou, e a palavra não é prova (CB-6): a conta espera o extrato ou o PIN.
+                situacao = await conferidas.lancarDeOutroLugar(
+                  { tenantId, colaboradorId },
+                  { lojaId: loja, fornecedorId: c.fornecedorId, categoria: 'fornecedor', pedidoId: pedido.listaId },
+                  { descricao, valorCentavos: c.valorCentavos, vencimento: hojeDaLoja },
+                );
+              } else {
+                const t: any = await this.financeiro.criar(
+                  tenantId,
+                  colaboradorId,
+                  'presidente',
+                  { tipo: 'pagar', descricao, valor: c.valorCentavos / 100, vencimento: hojeISO(), fornecedorId: c.fornecedorId, categoria: 'fornecedor' } as any,
+                  loja,
+                  { origem: 'mister' },
+                );
+                await this.financeiro.pagar(tenantId, colaboradorId, 'presidente', t.id, { data: hojeISO(), ...(c.forma ? { forma: c.forma } : {}) } as any, loja);
+                pagoLa = true;
+              }
             } catch (err: any) {
-              this.logger.warn(`nota ${documentoId}: a conta de ${c.item} (${c.fornecedor}) não entrou — ${err?.message ?? err}`);
+              this.logger.warn(`nota ${documentoId}: a conta de ${c.item} (${c.fornecedor}) não entrou — ${conferidas ? semOsDados(err) : (err?.message ?? err)}`);
             }
-            (doPedido.deOutroLugar ??= []).push({ item: c.item, fornecedor: c.fornecedor, valorCentavos: c.valorCentavos, pago: pagoLa });
+            (doPedido.deOutroLugar ??= []).push({ item: c.item, fornecedor: c.fornecedor, valorCentavos: c.valorCentavos, pago: pagoLa, ...(situacao ? { situacao } : {}) });
           }
           const depois = dif ? dif.faltas.filter((f) => dec?.faltas?.[f.itemId]?.decisao === 'chega_depois') : [];
           const cancelados = dif ? dif.faltas.filter((f) => dec?.faltas?.[f.itemId]?.decisao === 'cancelado').map((f) => f.nome) : [];
@@ -1614,29 +1645,48 @@ export class MisterNotasService implements OnModuleInit {
           ? nota.duplicatas
           : [{ vencimento: null as string | null, valorCentavos: nota.valorTotalCentavos }];
       const categoria = cupom ? ((await this.categoriaDoEmitente(tenantId, nota.emitenteCnpj)) ?? (comEstoque ? 'fornecedor' : 'compras')) : 'fornecedor';
-      for (const [k, p] of parcelas.entries()) {
-        const t: any = await this.financeiro.criar(
-          tenantId,
-          colaboradorId,
-          'presidente',
-          {
-            tipo: 'pagar',
-            descricao: `${cupom ? 'Cupom' : 'NF'} ${nota.numero ?? 's/n'} · ${nota.emitenteNome ?? 'fornecedor'}${parcelas.length > 1 ? ` (${k + 1}/${parcelas.length})` : ''}`.slice(0, 200),
-            valor: p.valorCentavos / 100,
-            vencimento: p.vencimento ?? undefined,
-            fornecedorId: d.fornecedorId ?? undefined,
-            ...(nota.fotoRef ? { fotoRef: nota.fotoRef } : {}),
-            categoria,
-          } as any,
-          loja,
-          { origem: 'mister' },
-        );
-        titulos.push(t.id);
-      }
-      if (cupom) {
-        // A baixa pelo MESMO pagamento da tela (o lançamento no fluxo, com a forma do cupom e o dia dele).
-        await this.financeiro.pagar(tenantId, colaboradorId, 'presidente', titulos[0], { data: dia, forma: formaDoPagamento(nota.formaPagamento) } as any, loja);
-        pago = true;
+      const descricaoDa = (k: number) =>
+        `${cupom ? 'Cupom' : 'NF'} ${nota.numero ?? 's/n'} · ${nota.emitenteNome ?? 'fornecedor'}${parcelas.length > 1 ? ` (${k + 1}/${parcelas.length})` : ''}`.slice(0, 200);
+      if (conferidas) {
+        const quem = { tenantId, colaboradorId };
+        const daNota = { lojaId: loja, fornecedorId: d.fornecedorId ?? null, categoria, fotoRef: nota.fotoRef ?? null };
+        const contas = parcelas.map((p, k) => ({ descricao: descricaoDa(k), valorCentavos: p.valorCentavos, vencimento: p.vencimento ?? null }));
+        const pedidoId = pedido?.listaId ?? pedidoCriado?.listaId ?? null;
+        if (cupom) {
+          titulos.push(await conferidas.lancarOCupom(quem, { ...daNota, origemId: pedidoId ?? recebimentoId ?? documentoId }, contas[0]));
+          // O cupom fiscal é a prova: a compra foi paga no caixa de quem vendeu, na forma e no dia dele.
+          await conferidas.pagarOCupom(quem, titulos[0], { documentoId, dia, forma: formaDoPagamento(nota.formaPagamento), fotoRef: nota.fotoRef ?? null });
+          pago = true;
+        } else {
+          const r = await conferidas.lancarAsParcelas(quem, { ...daNota, origem: pedidoId ? 'compra' : 'recebimento', origemId: pedidoId ?? recebimentoId ?? documentoId }, contas);
+          titulos.push(...r.titulos);
+          seguradas = r.seguradas;
+        }
+      } else {
+        for (const [k, p] of parcelas.entries()) {
+          const t: any = await this.financeiro.criar(
+            tenantId,
+            colaboradorId,
+            'presidente',
+            {
+              tipo: 'pagar',
+              descricao: descricaoDa(k),
+              valor: p.valorCentavos / 100,
+              vencimento: p.vencimento ?? undefined,
+              fornecedorId: d.fornecedorId ?? undefined,
+              ...(nota.fotoRef ? { fotoRef: nota.fotoRef } : {}),
+              categoria,
+            } as any,
+            loja,
+            { origem: 'mister' },
+          );
+          titulos.push(t.id);
+        }
+        if (cupom) {
+          // A baixa pelo MESMO pagamento da tela (o lançamento no fluxo, com a forma do cupom e o dia dele).
+          await this.financeiro.pagar(tenantId, colaboradorId, 'presidente', titulos[0], { data: dia, forma: formaDoPagamento(nota.formaPagamento) } as any, loja);
+          pago = true;
+        }
       }
     } catch (e: any) {
       // Frente I da auditoria do Estoque R2 (V125/V131): a RECUSA da tela (4xx — o produto excluído no meio, a loja que falta, o
@@ -1721,6 +1771,7 @@ export class MisterNotasService implements OnModuleInit {
         detalhe: {
           recebimento: recebimentoId,
           titulos,
+          ...(seguradas ? { seguradas } : {}),
           ...(cupom || pedido ? { comoLancar: nota.comoLancar ?? null } : {}),
           ...(pedido ? { pedido: pedido.listaId, pedidoComEstoque: comEstoque } : {}),
           ...(pedidoCriado ? { pedidoCriado: pedidoCriado.listaId } : {}),
@@ -1760,7 +1811,7 @@ export class MisterNotasService implements OnModuleInit {
         ...(comEstoque ? {} : { botoes: [{ id: `doc:desfazer:${documentoId}`, titulo: 'Desfazer' }] }),
       };
     }
-    return { texto: doPedidoNaResposta + FRASES_DA_NOTA.lancada(nota, titulos.length, custosQueMudaram(mudancas), onde) };
+    return { texto: doPedidoNaResposta + FRASES_DA_NOTA.lancada(nota, titulos.length, custosQueMudaram(mudancas), onde, seguradas) };
   }
 
   /**

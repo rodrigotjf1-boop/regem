@@ -150,7 +150,7 @@ export class ContasAPagarService {
     const { tenantId } = user;
     const [l] = linhas(
       await this.db.execute(sql`
-        select c.id::text as id from conta_pagar c left join titulo_financeiro t on t.id = c.titulo_id
+        select c.id::text as id from conta_pagar c left join titulo_financeiro t on t.id = c.titulo_id and t.tenant_id = c.tenant_id
          where c.tenant_id = ${tenantId}::uuid and c.identidade = ${`cod:${codigo}`} and (c.situacao in ('segurada', 'conferir') or (c.situacao = 'lancada' and t.status <> 'cancelado'))
         union all
         select t.id::text from mister_documento d join titulo_financeiro t on t.id = d.titulo_id and t.tenant_id = d.tenant_id and t.status <> 'cancelado'

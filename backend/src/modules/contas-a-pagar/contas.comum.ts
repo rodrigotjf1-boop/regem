@@ -110,7 +110,7 @@ export async function retratar(ex: Executor, tenantId: string, fornecedorId: str
     select f.id, f.tenant_id, case when ${limpo} ~ '^[0-9A-Z]{12}[0-9]{2}$' then ${limpo} end, nullif(btrim(f.telefone), ''), nullif(btrim(f.email), ''), now(), now()
       from fornecedor f
      where f.tenant_id = ${tenantId}::uuid and f.deleted_at is null ${fornecedorId ? sql`and f.id = ${fornecedorId}::uuid` : sql``}
-       and not exists (select 1 from fornecedor_recebe r where r.fornecedor_id = f.id)
+       and not exists (select 1 from fornecedor_recebe r where r.tenant_id = f.tenant_id and r.fornecedor_id = f.id)
     on conflict do nothing`);
 }
 
@@ -122,7 +122,7 @@ export async function garantirDeTodoMes(ex: Executor, tenantId: string, lojaId: 
     select u.tenant_id, u.id, d.tipo, d.nome, d.corta, true
       from unidade u cross join (values ${deFabrica}) as d(tipo, nome, corta)
      where u.tenant_id = ${tenantId}::uuid and u.deleted_at is null ${lojaId ? sql`and u.id = ${lojaId}::uuid` : sql``}
-       and not exists (select 1 from conta_todo_mes m where m.unidade_id = u.id and m.tipo = d.tipo and m.de_fabrica)
+       and not exists (select 1 from conta_todo_mes m where m.tenant_id = u.tenant_id and m.unidade_id = u.id and m.tipo = d.tipo and m.de_fabrica)
     on conflict do nothing`);
 }
 
@@ -132,7 +132,7 @@ export async function telefoneDoCadastro(ex: Executor, tenantId: string, fornece
   const [l] = linhas(
     await ex.execute(sql`
       select nullif(btrim(case when r.fornecedor_id is not null then r.telefone else f.telefone end), '') as telefone
-        from fornecedor f left join fornecedor_recebe r on r.fornecedor_id = f.id
+        from fornecedor f left join fornecedor_recebe r on r.fornecedor_id = f.id and r.tenant_id = f.tenant_id
        where f.id = ${fornecedorId}::uuid and f.tenant_id = ${tenantId}::uuid`),
   );
   return l?.telefone ?? null;
@@ -157,6 +157,7 @@ export function fotoDaEmpresa(ref: string | null | undefined, tenantId: string):
 export const ACOES_DA_CONTA = [
   'chegou', 'segurada', 'conferida', 'lancada', 'lancada_sozinha', 'lancada_do_recebimento', 'liberada', 'descartada', 'desfeita', 'voltou',
   'ja_paguei', 'desfez_ja_paguei', 'baixa_extrato', 'baixa_pin', 'baixa_cupom', 'desfez_baixa', 'apareceu_no_extrato', 'abriu_a_foto', 'mudou_o_vencimento', 'adotada',
+  'repetiu', 'paga_na_loja', 'mudou_na_loja',
 ] as const;
 export type AcaoDaConta = (typeof ACOES_DA_CONTA)[number];
 

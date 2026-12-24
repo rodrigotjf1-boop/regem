@@ -1,5 +1,6 @@
 import { sql } from 'drizzle-orm';
 import type { DrizzleDB } from '../../db/drizzle.module';
+import { contasConferidasLigada } from '../../common/contas-conferidas';
 import { FUSO_SQL } from '../../common/fuso-sql';
 import { semDadoPessoal } from '../graph/graph.regras';
 import { DOCUMENTO_ABERTO_H, linhaCurtaDoItem } from './mister-documento-conversa';
@@ -68,6 +69,15 @@ function perguntaDaNota(d: DocumentoEmAndamento): string | null {
   return tipo === 'item' ? `qual insumo do estoque é "${item}"` : null;
 }
 
+// Com as contas a pagar conferidas (`CONTAS_CONFERIDAS`), o boleto e a conta que não entraram sozinhos se resolvem na tela, com o PIN.
+const ehCobrancaConferida = (d: DocumentoEmAndamento): boolean => (d.tipo === 'boleto' || d.tipo === 'conta') && contasConferidasLigada();
+const esperaNaTela = (d: DocumentoEmAndamento): boolean => d.situacao === 'confirmar' && ehCobrancaConferida(d);
+const NAO_ENTROU: Record<string, string> = {
+  descartado: 'a cobrança foi descartada em Financeiro › Contas a pagar',
+  repetido: 'a mesma cobrança já estava no Regem',
+  outra_foto: 'a pessoa ficou de mandar outra foto',
+};
+
 function linhaDoDocumento(d: DocumentoEmAndamento, verValores: boolean): string | null {
   const partes: string[] = [];
   const quem = limpo(d.nota?.emitenteNome ?? d.beneficiario, 40);
@@ -80,8 +90,11 @@ function linhaDoDocumento(d: DocumentoEmAndamento, verValores: boolean): string 
     const q = d.tipo === 'nota' ? perguntaDaNota(d) : null;
     return `${cabeca}: lido e parado esperando resposta. ${q ? `Pergunta em aberto: ${q}` : 'Falta um dado para lançar.'}`;
   }
+  if (esperaNaTela(d))
+    return `${cabeca}: lido, e NÃO entrou nas contas a pagar. Espera em Financeiro › Contas a pagar: lançar, liberar ou descartar é lá, com o PIN de aprovação do presidente.`;
   if (d.situacao === 'confirmar') return `${cabeca}: lido e pronto, esperando o toque em "Lançar".`;
   if (d.situacao === 'lancado') return `${cabeca}: já lançado no Regem.`;
+  if (ehCobrancaConferida(d) && d.situacao === 'recusado' && NAO_ENTROU[d.motivo ?? '']) return `${cabeca}: NÃO lançado: ${NAO_ENTROU[d.motivo ?? '']}.`;
   // Frente I (V125/V131): o "Lançar" que a tela recusou fecha como "não deu" — o motivo EXATO vai junto (sem ele, a IA inventava).
   if (d.situacao === 'recusado' && d.motivo === 'nao_deu')
     return `${cabeca}: NÃO lançado — o Regem recusou o lançamento: "${limpo(d.nota?.naoDeu, 300) || 'sem o motivo'}". Nada entrou no estoque nem nas contas. Diga isso com este motivo, sem acrescentar outro; para lançar depois de resolver, a pessoa manda a foto de novo.`;
@@ -133,9 +146,9 @@ function linhasDoAberto(documentos: DocumentoEmAndamento[], verValores: boolean)
   ];
 }
 
-/** Versão 9, O6: há um cupom, uma nota ou uma lista esperando a pessoa (a tarefa que pede o modelo maior). */
+/** Versão 9, O6: há um cupom, uma nota ou uma lista esperando a pessoa (a tarefa que pede o modelo maior). O que espera na tela, não. */
 export function temTarefaAberta(documentos: DocumentoEmAndamento[], listas: ListaEmAndamento[]): boolean {
-  return documentos.some((d) => d.situacao === 'falta' || d.situacao === 'confirmar') || listas.some((l) => ['lida', 'montando', 'confirmar'].includes(l.situacao));
+  return documentos.some((d) => (d.situacao === 'falta' || d.situacao === 'confirmar') && !esperaNaTela(d)) || listas.some((l) => ['lida', 'montando', 'confirmar'].includes(l.situacao));
 }
 
 /** As linhas do bloco "Esta conversa". Sem nada em andamento, nenhuma. */

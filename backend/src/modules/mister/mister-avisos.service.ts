@@ -9,6 +9,7 @@ import { MisterRegrasService } from './mister-regras.service';
 import { EventEmitter2 } from '@nestjs/event-emitter';
 import { sql } from 'drizzle-orm';
 import { DRIZZLE, DrizzleDB } from '../../db/drizzle.module';
+import { semAsQueEsperamOComprovante } from '../../common/contas-conferidas';
 import { EDGE_JANELA_MIN } from '../../common/edge-ativo';
 import { uuidDeChave } from '../../common/id-deterministico';
 import { ehServidorLocal } from '../../common/modo';
@@ -815,7 +816,7 @@ export class MisterAvisosService implements OnModuleInit {
             join empresa emp on emp.id = t.tenant_id and emp.deleted_at is null
            where t.status = 'aberto' and t.tipo = 'pagar' and t.vencimento is not null
              and t.vencimento between ${dia}::date - ${BOLETO_VENCIDO_ATE_DIAS}::int and ${dia}::date + ${ANTECEDENCIAS_DO_BOLETO[0]}::int
-             ${so('t.tenant_id')}`),
+             ${semAsQueEsperamOComprovante(sql`t.id`, sql`t.tenant_id`)} ${so('t.tenant_id')}`),
       );
       for (const b of boletos)
         fora.push(situacaoDoBoleto({ ...b, unidadeId: b.unidadeId ?? null, valorCentavos: Number(b.valorCentavos), dias: Number(b.dias) }));
