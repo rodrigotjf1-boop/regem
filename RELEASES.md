@@ -41,6 +41,12 @@
   o KDS não aceita mais uma impressora de cupom; a loja sem nenhuma de produção imprime na que tem. (3) O produto novo nasce no
   setor da maioria dos produtos ativos da categoria dele. Até a 1.30.23 no servidor da loja: a senha continua da série D própria,
   e a via de produção marcada para uma impressora de caixa continua saindo nela.
+- **A política completa da tela vale na nuvem, e a foto de outro endereço vai ao iFood pela cópia (24/12; sem migration) — depois
+  do `.exe` 1.30.22; vale na nuvem com o deploy do merge.** Em `app.dmsregem.com`, o navegador barra o programa, a leitura e a
+  moldura de endereço fora da lista do `next.config.mjs` (até aqui a política só relatava). No servidor da loja os cabeçalhos não
+  mudam: com o próximo `.zip`, só o botão "Mandar esta foto ao iFood" (Delivery › Gestão do catálogo) passa a ler a foto de fora do
+  armazenamento do Regem pela própria imagem e a mandar a cópia enquadrada. O `check:cabecalhos` confere também as leituras e as
+  molduras, e os roteiros de tela rodam com a política valendo.
 
 - **O cashback de quem digita o telefone com "+55" (24/12; sem migration) — depois do `.exe` 1.30.22; vale na nuvem com o deploy
   do merge; no servidor da loja, com o próximo `.zip`.** O cliente que digita "+55 21 9…" no cardápio tinha o cashback gravado numa
