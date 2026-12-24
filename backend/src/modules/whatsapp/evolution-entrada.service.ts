@@ -9,7 +9,7 @@ import { WhatsappService } from './whatsapp.service';
 import { MsgNormalizada } from './whatsapp-cloud.service';
 import { estadoDaPausa, pausarPeloAtendente } from './robo-pausa';
 import { foiEnviadoPeloRegem } from './evolution-envios';
-import { entregarJuntando } from './juntar-mensagens';
+import { ehReacao, entregarJuntando } from './juntar-mensagens';
 import { anotarNaMemoria, chaveDaMemoria, conversaNaMemoria, portaoDoRoboDoOutroLado } from './robo-do-outro-lado';
 import { portaoDaRespostaAoSemContato, registrarConfirmacao } from './resposta-ao-sem-contato';
 import { ChegadaService } from '../chegada/chegada.service';
@@ -103,6 +103,8 @@ function conteudoDaEvolution(data: any): { tipo: string; texto: string; opcaoId:
   if (m.stickerMessage) return { tipo: 'sticker', texto: '', opcaoId: null };
   if (m.locationMessage)
     return { tipo: 'location', texto: `[localização] ${m.locationMessage.degreesLatitude},${m.locationMessage.degreesLongitude}`, opcaoId: null };
+  // A reação (ERR-1910): pelo conteúdo, não só pelo `messageType` (que a Evolution pode não mandar).
+  if (m.reactionMessage) return { tipo: 'reactionMessage', texto: '', opcaoId: null };
   return { tipo: String(data?.messageType ?? 'desconhecido'), texto: '', opcaoId: null };
 }
 
@@ -255,6 +257,8 @@ export class EvolutionEntradaService {
     }
 
     const lida = lerMensagemEvolution(data);
+    // A reação (👍, ❤️) não vai ao atendente nem conta como resposta do cliente (ERR-1910, `ehReacao`) — a mesma regra da API oficial.
+    if (ehReacao(lida)) return;
     // O gestor respondendo aos avisos do atendimento (mig 375): o código de ligar, PARAR/VOLTAR AVISOS. Não vai ao robô;
     // falhou, segue o caminho de sempre.
     try {

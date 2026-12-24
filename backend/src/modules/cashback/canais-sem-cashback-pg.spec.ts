@@ -121,6 +121,22 @@ descrever('canais sem cashback (Postgres real)', () => {
     expect(await saldo(t, '21966661102')).toBe(0);
   });
 
+  it('ERR-1916: o telefone digitado com o +55 credita na conta do cadastro (no aceite e na alteração), e o saldo se lê pelas duas formas', async () => {
+    const t = await empresa('o +55');
+    const tel = '21966661301';
+    await delivery.creditarCashbackDoPedido(t, await pedido(t, 'cardapio', '+55 (21) 96666-1301'));
+    expect([await saldo(t, tel), await saldo(t, `55${tel}`)]).toEqual([10, 0]); // antes, o contrário: a conta que ninguém lê
+    for (const forma of [tel, '+55 21 96666-1301']) expect((await svc.saldoCliente(t, forma)).valor).toBe(10);
+    // O pedido seguinte, sem o 55, soma na mesma conta; e a alteração de um pedido que ainda não creditou também cai nela.
+    await delivery.creditarCashbackDoPedido(t, await pedido(t, 'cardapio', tel));
+    expect(await saldo(t, tel)).toBe(20);
+    const alterado = await pedido(t, 'cardapio', '+55 (21) 96666-1301', 50);
+    expect(
+      await svc.ajustarPedidoAlterado(db, t, { pedidoId: alterado.id, alteracaoId: randomUUID(), total: 50, taxaEntrega: 0, telefone: alterado.clienteTelefone }),
+    ).toEqual({ antes: 0, depois: 5 });
+    expect(await saldo(t, tel)).toBe(25);
+  });
+
   it('a regra em SQL é a mesma da função, linha a linha, contra o Postgres', async () => {
     const canais = ['cardapio', 'Cardapio', ' manual ', 'totem', 'gogem', ...DE_OUTRA_PLATAFORMA, 'iFood', '', null];
     for (const canal of canais) {

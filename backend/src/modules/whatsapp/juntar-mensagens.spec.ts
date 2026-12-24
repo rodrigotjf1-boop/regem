@@ -1,4 +1,4 @@
-import { entregarJuntando, esquecerPendentes } from './juntar-mensagens';
+import { ehReacao, entregarJuntando, esquecerPendentes } from './juntar-mensagens';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -63,5 +63,18 @@ describe('juntar as mensagens seguidas do cliente', () => {
     await entregarJuntando(m('a'), entregar);
     await entregarJuntando(m('b'), entregar);
     expect(entregues.map((x) => x.texto)).toEqual(['a', 'b']);
+  });
+
+  it('ERR-1910: a reação (👍) não vai ao atendente, nas duas vias, e não segura nem solta o texto que estava juntando', async () => {
+    expect([ehReacao({ tipo: 'reaction' }), ehReacao({ tipo: 'reactionMessage' }), ehReacao({ tipo: 'text' }), ehReacao(null)]).toEqual([true, true, false, false]);
+    await entregarJuntando(m('', { tipo: 'reaction', mensagemId: 'r-1' }), entregar);
+    await jest.advanceTimersByTimeAsync(3100);
+    expect(entregues).toEqual([]);
+    await entregarJuntando(m('tem coca?'), entregar);
+    await jest.advanceTimersByTimeAsync(1000);
+    await entregarJuntando(m('', { tipo: 'reactionMessage', mensagemId: 'r-2' }), entregar);
+    expect(entregues).toEqual([]); // a reação não solta o texto antes da hora
+    await jest.advanceTimersByTimeAsync(2100);
+    expect(entregues.map((x) => x.texto)).toEqual(['tem coca?']);
   });
 });

@@ -412,6 +412,89 @@ describe('Q3 (o jeito): a mensagem do passo que o Regem já mandou — a 3ª rod
   });
 });
 
+// Pedido do dono de 24/12/2026: "assim que o cliente faz o pedido e vem para o whatsapp, enviar o resumo do pedido dele". O botão
+// da confirmação do cardápio abre a conversa com a frase pronta: o Regem manda o resumo ANTES da IA, pela ferramenta dela.
+describe('o resumo na chegada: quem acabou de pedir no cardápio recebe o resumo antes da resposta da IA', () => {
+  const CHEGADA = 'Olá, acabei de fazer o pedido Nº 98 e queria saber sobre o pedido.';
+  const RESUMO = '🧾 *Resumo do seu pedido nº 98*\n\n*1x X-Bacon* — R$ 25,90\n\n💰 *Total: R$ 25,90*\n\n📍 *Situação:* aceito e em produção';
+  const mandou = (nome: string) => (nome === 'resumo_do_pedido' ? { ok: true, numero: '98', situacao: 'aceito e em produção', jaMandou: RESUMO } : { de: nome });
+  const falaParaAIa = (p: any) => String(p.messages[p.messages.length - 1].content[0].text);
+
+  it('o resumo sai antes da IA, ela fica sabendo, e a resposta vazia dela não vira "tive um problema"', async () => {
+    const m = montar([texto('')], { dados: mandou });
+    const ordem: string[] = [];
+    const executar = m.ferramentas.executar;
+    m.ferramentas.executar = async (nome: string, e: any) => (ordem.push(`${nome} com ${m.perguntas.length} pedidos à IA`), executar(nome, e));
+    const trilha = await m.servico.responder({ ...msg, texto: CHEGADA });
+    expect(ordem).toEqual(['resumo_do_pedido com 0 pedidos à IA']);
+    expect(m.entradas).toEqual([['resumo_do_pedido', { numero: '98', chegada: true }]]);
+    const dita = falaParaAIa(m.perguntas[0]);
+    expect(dita).toContain('JÁ MANDOU a ele o resumo completo');
+    expect(dita).toContain('aceito e em produção');
+    expect(dita).toContain(CHEGADA);
+    // Nada a mais: uma pergunta à IA (sem a 2ª tentativa), nenhuma mensagem de falha, ninguém chamado, a vez encerrada.
+    expect(m.perguntas).toHaveLength(1);
+    expect(m.respondidos).toEqual([]);
+    expect(m.chamados).toEqual([]);
+    expect(m.encerradas).toHaveLength(1);
+    expect(trilha.falha).toBeNull();
+    // A memória guarda a fala como veio e que o resumo saiu.
+    expect(m.guardados[0][2]).toMatchObject({ pergunta: CHEGADA, consultas: ['resumo_do_pedido'] });
+  });
+
+  it('o que o cliente perguntou além disso é respondido', async () => {
+    const m = montar([texto('Fica pronto em até 40 minutos 😊')], { dados: mandou });
+    await m.servico.responder({ ...msg, texto: 'acabei de fazer o pedido Nº 98, demora muito?' });
+    expect(m.entradas[0]).toEqual(['resumo_do_pedido', { numero: '98', chegada: true }]);
+    expect(m.respondidos.map((d: any) => d.texto)).toEqual(['Fica pronto em até 40 minutos 😊']);
+  });
+
+  it('não achou o pedido neste telefone: a IA sabe que nada foi mandado e responde', async () => {
+    const m = montar([texto('Não achei esse pedido neste número. Foi feito por outro telefone?')], {
+      dados: (nome) => (nome === 'resumo_do_pedido' ? { ok: false, motivo: 'sem_pedido', mensagem: 'Não há pedido nº 98 deste telefone nos últimos 3 dias: nada foi mandado.' } : { de: nome }),
+    });
+    await m.servico.responder({ ...msg, texto: CHEGADA });
+    const dita = falaParaAIa(m.perguntas[0]);
+    expect(dita).toContain('não achou esse pedido neste telefone — nenhum resumo foi mandado');
+    expect(dita).toContain('Não há pedido nº 98 deste telefone');
+    expect(m.respondidos).toHaveLength(1);
+    expect(m.guardados[0][2].consultas).toEqual([]);
+  });
+
+  it('a ferramenta falhou: a IA segue como antes, sem aviso nenhum, e responde', async () => {
+    const m = montar([texto('Oi! Já vou ver o seu pedido.')], { recusa: ['resumo_do_pedido'] });
+    await m.servico.responder({ ...msg, texto: CHEGADA });
+    expect(falaParaAIa(m.perguntas[0])).toBe(CHEGADA);
+    expect(m.respondidos).toHaveLength(1);
+  });
+
+  it('só no WhatsApp e só por escrito: o chat da plataforma, o Direct e o áudio não mandam o resumo sozinhos', async () => {
+    const noChat = montar([texto('Oi!')], { dados: mandou });
+    await noChat.servico.responder({ ...msg, provedor: 'interno', instancia: 'chat:ifood:abc', texto: CHEGADA });
+    expect(noChat.perguntas).toHaveLength(1); // a IA foi ouvida: não é que a conversa nem chegou a ela
+    expect(noChat.executadas).toEqual([]);
+    const noDirect = montar([texto('Oi!')], { dados: mandou });
+    await noDirect.servico.responder({ ...msg, provedor: 'interno', instancia: 'ig:123', texto: CHEGADA });
+    expect(noDirect.perguntas).toHaveLength(1);
+    expect(noDirect.executadas).toEqual([]);
+    const emAudio = montar([texto('Oi!')], { dados: mandou, ouvido: { transcricao: 'acabei de fazer o pedido 98', inaudivel: false } });
+    await emAudio.servico.responder({ ...msg, tipo: 'audio', texto: '', midiaId: 'm1' });
+    expect(falaParaAIa(emAudio.perguntas[0])).toBe('acabei de fazer o pedido 98');
+    expect(emAudio.executadas).toEqual([]);
+  });
+
+  it('quem ainda vai pedir, ou reclama do pedido, não recebe o resumo; a fala delicada é da equipe', async () => {
+    for (const fala of ['quero fazer um pedido', 'fiz um pedido e até agora não chegou']) {
+      const m = montar([texto('Oi!')], { dados: mandou });
+      await m.servico.responder({ ...msg, texto: fala });
+      expect([fala, m.executadas]).toEqual([fala, []]);
+    }
+    const delicada = montar([texto('Sinto muito. Já chamei a equipe.')], { dados: (nome) => (nome === 'chamar_atendente' ? { ok: true, id: 'caso-1' } : mandou(nome)) });
+    await delicada.servico.responder({ ...msg, texto: 'acabei de fazer o pedido 98 e passei mal' });
+    expect(delicada.executadas).toEqual(['chamar_atendente']);
+  });
+});
+
 describe('o menu repetido não sai de novo (6ª rodada, 03/12/2026)', () => {
   it('a mesma linha OPCOES da resposta anterior sai do envio; a memória guarda o menu (o número seguinte ainda acha a opção)', async () => {
     const memoria = [{ pergunta: 'vocês tão abertos?', resposta: 'Sim, até as 23:59.\nOPCOES: Ver o cardápio | Não, obrigada', consultas: ['consultar_loja'], hora: '03:18', em: new Date(Date.now() - 60_000) }];

@@ -6031,9 +6031,10 @@ export class CardapioService {
    * Os benefícios do cliente para o robô (Bloco 1b): quanto de cashback (saldo + vales) dá para usar sobre `base` — o
    * que sobra do pedido depois do cupom e do prêmio, a mesma base do `descontosDoPedido` — e os prêmios da fidelidade
    * que ele pode usar (ganhos ou já resgatados, no prazo). `saldo: true` traz também o saldo inteiro (a pergunta "quanto
-   * tenho de cashback?"). Só leitura (a não ser a expiração do saldo vencido, que a consulta do cashback já faz).
+   * tenho de cashback?") e os pedidos que ficaram fora da conta dos pontos, com o motivo ("cadê os meus pontos?", ERR-1914 —
+   * `clienteId`: o cadastro da conversa, para achar também o pedido ligado a ele). Só leitura (a não ser a expiração do saldo vencido, que a consulta do cashback já faz).
    */
-  async beneficiosDoCliente(cfg: any, telefone: string, base: number, opts: { saldo?: boolean } = {}) {
+  async beneficiosDoCliente(cfg: any, telefone: string, base: number, opts: { saldo?: boolean; clienteId?: string | null } = {}) {
     const tel = String(telefone ?? '').replace(/\D/g, '');
     if (!tel)
       return {
@@ -6044,11 +6045,21 @@ export class CardapioService {
         pontosCashback: null as number | null,
         premios: [] as any[],
         fidelidade: [] as { plano: string; pontos: number; meta: number; faltam: number; recompensa: string }[],
+        fidelidadeNaoContou: null as { pedidos: Record<string, number>; regra: string } | null,
       };
-    const [usar, fid, saldo] = await Promise.all([
+    const [usar, fid, saldo, fidelidadeNaoContou] = await Promise.all([
       this.cashback.avaliarDescontos(cfg.tenantId, tel, Math.max(0, Number(base) || 0)),
       cfg.fidelidadeAtiva ? this.fidelidade.statusCliente(cfg.tenantId, tel) : Promise.resolve(null),
       opts.saldo ? this.cashback.saldoCliente(cfg.tenantId, tel) : Promise.resolve(null),
+      opts.saldo && cfg.fidelidadeAtiva
+        ? this.fidelidade
+            .pedidosForaDaConta(cfg.tenantId, { telefone: tel, clienteId: opts.clienteId }, cfg.fidelidadeIntervaloHoras ?? 3)
+            .catch((e: any) => {
+              // A explicação que não se leu não tira o saldo do cliente: o atendente só fica sem o motivo (e passa à equipe).
+              this.logger.warn(`fidelidade: os pedidos fora da conta não foram lidos: ${e?.message ?? e}`);
+              return null;
+            })
+        : Promise.resolve(null),
     ]);
     const agora = Date.now();
     const premios = ((fid as any)?.resgates ?? [])
@@ -6074,6 +6085,8 @@ export class CardapioService {
               return { plano: String(p.nome), pontos, meta, faltam: Math.max(0, meta - pontos), recompensa: String(p.recompensa ?? '') };
             })
         : [],
+      // Os pedidos dele que não estão nesses pontos, contados pelo motivo, e a regra em uma frase (`quem-conta-ponto.ts`).
+      fidelidadeNaoContou,
     };
   }
 

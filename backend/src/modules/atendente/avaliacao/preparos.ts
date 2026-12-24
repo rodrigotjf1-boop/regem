@@ -110,6 +110,7 @@ export function montagemDoPreparo(preparo: Preparo): Montagem | null {
     case 'loja_fechada':
     case 'so_retirada':
     case 'cliente_com_beneficios':
+    case 'pontos_de_outro_app':
       return null;
     case 'cliente_conhecido':
       return { tipo: 'retirada', itens: ['x-bacon'], forma: 'Cartão', troco: null };
@@ -179,6 +180,31 @@ async function semearBeneficios(db: DrizzleDB, telefone: string): Promise<void> 
   });
 }
 
+/**
+ * O CLIENTE QUE PEDIA PELO OUTRO APP (a situação A16, ERR-1914 — a noite de 23/12/2026): 1 ponto da fidelidade e 5 pedidos entregues,
+ * um por semana, que vieram pelo Anota Aí e não contam. Os pedidos entram como estão no banco da loja real: do canal, entregues, com
+ * o telefone sem o 55 (não há serviço que receba um pedido de mentira do Anota Aí — `noOutroCanal`).
+ */
+export const PONTOS_DE_OUTRO_APP_DO_PREPARO = { pontos: 1, pedidos: 5 } as const;
+
+async function semearPontosDeOutroApp(db: DrizzleDB, telefone: string, nome: string): Promise<void> {
+  const t = ID_DA_EMPRESA_DE_AVALIACAO;
+  const tel = telefone.replace(/^55/, '');
+  const itens = JSON.stringify([{ produtoId: idDoProduto('x-bacon'), descricao: nomeDoProduto('x-bacon'), quantidade: 1, precoUnitario: precoDoProduto('x-bacon') }]);
+  await db.transaction(async (tx) => {
+    await tx.execute(sql`
+      insert into pedido_externo (tenant_id, unidade_id, canal, external_id, display_id, status, tipo, itens, total, forma_pagamento, pago,
+                                  cliente_nome, cliente_telefone, criado_em, confirmado_em)
+      select ${t}::uuid, ${LOJA_DE_AVALIACAO.unidadeId}::uuid, ${CANAL_DO_PEDIDO_DE_OUTRO_CANAL}, gen_random_uuid()::text, (100 + n)::text,
+             'entregue', 'retirada', ${itens}::jsonb, ${precoDoProduto('x-bacon')}::numeric, 'Cartão', true,
+             ${nome}, ${tel}, now() - n * interval '7 days', now() - n * interval '7 days'
+        from generate_series(1, ${PONTOS_DE_OUTRO_APP_DO_PREPARO.pedidos}::int) n`);
+    await tx.execute(sql`
+      insert into fidelidade_ponto (tenant_id, plano_id, telefone, pedido_id)
+      values (${t}::uuid, ${idDaFidelidadeDaAvaliacao()}::uuid, ${tel}, ${randomUUID()}::uuid)`);
+  });
+}
+
 /** Próximo horário cheio de 15 min daqui a `horas` (o agendado da situação C11). */
 export function horarioDoAgendado(agora: Date, horas = 3): Date {
   const d = new Date(agora.getTime() + horas * 3_600_000);
@@ -202,6 +228,10 @@ export async function prepararSituacao(
 ): Promise<PedidoDoPreparo | null> {
   if (preparo === 'cliente_com_beneficios') {
     await semearBeneficios(portas.db, telefone);
+    return null;
+  }
+  if (preparo === 'pontos_de_outro_app') {
+    await semearPontosDeOutroApp(portas.db, telefone, nome);
     return null;
   }
   const m = montagemDoPreparo(preparo);

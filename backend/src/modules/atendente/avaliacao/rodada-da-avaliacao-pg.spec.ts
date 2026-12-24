@@ -55,6 +55,7 @@ import {
 } from './empresa-de-avaliacao';
 import {
   BENEFICIOS_DO_PREPARO,
+  PONTOS_DE_OUTRO_APP_DO_PREPARO,
   NOME_DO_PEDIDO_DE_OUTRO_TELEFONE,
   comONumeroDoPedido,
   numeroDoPedidoNaFala,
@@ -480,6 +481,16 @@ descrever('a rodada da avaliação do atendente (Postgres)', () => {
       expect(v.beneficios.fidelidade).toHaveLength(1);
       expect(v.beneficios.fidelidade[0]).toMatchObject({ plano: VITRINE_DA_AVALIACAO.fidelidade.nome, pontos: 7, meta: 10, faltam: 3 });
       expect(v.beneficios.fidelidade[0].recompensa).toBeTruthy();
+      expect(v.beneficios.fidelidadeNaoContou).toBeUndefined(); // nenhum pedido de fora: nada a explicar
+
+      // O preparo da A16 (ERR-1914): 1 ponto e 5 pedidos entregues do Anota Aí — o atendente lê quantos não contam e a regra.
+      const telA16 = telefoneDaSituacao('aaaa0000-0000-4000-8000-000000000003', 2);
+      expect(await prepararSituacao({ db, delivery }, 'pontos_de_outro_app', telA16, 'Ana')).toBeNull();
+      const v16: any = await robo.ver(await robo.contexto(SENHA, assinarConversa(T, telA16)!, undefined, PHONE_ID_DA_AVALIACAO));
+      expect(v16.beneficios.fidelidade[0]).toMatchObject({ pontos: PONTOS_DE_OUTRO_APP_DO_PREPARO.pontos, faltam: 9 });
+      expect(v16.beneficios.fidelidadeNaoContou.pedidos).toEqual({ 'feitos pelo Anota Aí (outro app)': PONTOS_DE_OUTRO_APP_DO_PREPARO.pedidos });
+      expect(v16.beneficios.fidelidadeNaoContou.regra).toContain('Conta o pedido feito neste cardápio ou aqui pelo WhatsApp');
+      expect(v16.pedidoFeito).toBeUndefined(); // os cinco são de semanas atrás: nenhum em andamento
 
       // "Tem promoção hoje?" (A14): a Batata com o preço de antes, o banner com o que abre, o cupom e a fidelidade.
       const p: any = await robo.promocoes(ctx);

@@ -111,6 +111,7 @@ export const ROTAS_ABERTAS: readonly GrupoDeRotasAbertas[] = [
       'POST /api/v1/publico/bot/pedido/pagamento',
       'POST /api/v1/publico/bot/pedido/recado-da-entrega',
       'POST /api/v1/publico/bot/pedido/registrar',
+      'POST /api/v1/publico/bot/pedido/resumo',
       'POST /api/v1/publico/bot/responder',
       'POST /api/v1/publico/bot/voz',
     ],

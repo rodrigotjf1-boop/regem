@@ -18,11 +18,11 @@ import {
 import { uuidDeChave } from '../../common/id-deterministico';
 import { exigirBooleano } from '../../common/exigir';
 import { precoBaseDoCanal } from '../../common/preco-do-canal';
+import { telefoneCadastro } from '../../common/telefone-chave';
 import { cashbackDoPedido, type CashbackDoPedido } from './vales-do-pedido';
 import { sqlCanalGanhaCashback } from './canais-sem-cashback';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
-const soDigitos = (s?: string) => (s ?? '').replace(/\D/g, '');
 
 /** Um lançamento do extrato como a conta da parte vencida o lê (`parteVencidaDoCredito`), na ordem de `criado_em` e `id`. */
 export type LancamentoDoExtrato = { delta: unknown; origem: string; pedidoId: string | null };
@@ -500,7 +500,7 @@ export class CashbackService {
 
   // Relatório de resgates (uso de saldo/pontos/vale) por período + cliente.
   async relatorioResgates(tenantId: string, inicio?: string, fim?: string, telefone?: string) {
-    const tel = soDigitos(telefone);
+    const tel = telefoneCadastro(telefone);
     // O período no fuso da operação (PROMO-R1-12, V46): da meia-noite de Brasília do início à do dia seguinte ao fim. Com a
     // faixa de horário da tela, as pontas levam a hora como nas outras abas de Relatórios (D2, REL-R1-06): a hora final entra
     // inteira — o fim é o início do minuto seguinte.
@@ -606,7 +606,9 @@ export class CashbackService {
       desconto?: number;
     },
   ) {
-    const tel = soDigitos(dados.telefone);
+    // O telefone como o CADASTRO guarda (sem o 55), como em todo este serviço: o cliente que digitava "+55 21 9…" no cardápio ganhava
+    // o cashback noutra conta, que nem o atendente nem o "Minha conta" leem (24/12/2026, ERR-1916).
+    const tel = telefoneCadastro(dados.telefone);
     if (!tel) return;
     const planos = CashbackService.planosQueValem(await this.planosAtivos(tenantId), dados.total, dados.taxaEntrega, dados.gorjeta);
     for (const plano of planos) {
@@ -785,7 +787,7 @@ export class CashbackService {
     const atual = new Map<string, number>();
     for (const m of movs) if (m.origem === 'credito' || m.origem === 'estorno') atual.set(m.tipo, (atual.get(m.tipo) ?? 0) + Number(m.delta));
     const antes = Number((atual.get('valor') ?? 0).toFixed(2));
-    const tel = movs.find((m) => m.origem === 'credito')?.telefone ?? soDigitos(d.telefone ?? undefined);
+    const tel = movs.find((m) => m.origem === 'credito')?.telefone ?? telefoneCadastro(d.telefone);
     if (!tel) return { antes, depois: antes };
     // Um plano por tipo, o MESMO critério do crédito e da previsão (`planosQueValem`), sobre a mesma base (sem gorjeta).
     const planos = CashbackService.planosQueValem(await this.planosAtivos(tenantId, q), d.total, d.taxaEntrega, d.gorjeta);
@@ -879,7 +881,7 @@ export class CashbackService {
 
   // ===== Público (cardápio) =====
   async saldoCliente(tenantId: string, telefone: string) {
-    const tel = soDigitos(telefone);
+    const tel = telefoneCadastro(telefone);
     if (!tel) return { valor: 0, pontos: 0, vales: [], planos: [] };
     const [valor, pontos] = await Promise.all([
       this.saldoTipo(tenantId, tel, 'valor'),
@@ -980,7 +982,7 @@ export class CashbackService {
    * ainda grava espera a trava e acha o vale dela.
    */
   async resgatarProduto(tenantId: string, telefone: string, produtoId: string, chave?: unknown) {
-    const tel = soDigitos(telefone);
+    const tel = telefoneCadastro(telefone);
     if (!tel) throw new BadRequestException('Telefone obrigatório.');
     const chaveOk = CashbackService.chaveDoResgate(chave);
     // O id do vale: da chave da intenção (o mesmo nos dois lados do sincronismo — V42) ou novo.
@@ -1055,7 +1057,7 @@ export class CashbackService {
    * `vales` são exatamente os que o `consumir` marca como usados; vale que não abateu nada fica com o cliente.
    */
   async avaliarDescontos(tenantId: string, telefone: string, subtotal: number): Promise<CashbackDoPedido> {
-    const tel = soDigitos(telefone);
+    const tel = telefoneCadastro(telefone);
     if (!tel) return { saldoUsado: 0, vales: [], desconto: 0 };
     const vales = await this.db
       .select({ id: cashbackVale.id, descricao: cashbackVale.descricao, valor: cashbackVale.valor, criadoEm: cashbackVale.criadoEm })
@@ -1087,7 +1089,7 @@ export class CashbackService {
     valeIds: string[],
     tx: any = this.db,
   ): Promise<boolean> {
-    const tel = soDigitos(telefone);
+    const tel = telefoneCadastro(telefone);
     const pedeSaldo = saldoUsado > 0;
     const pedeVales = !!valeIds?.length;
     if (!pedeSaldo && !pedeVales) return true;

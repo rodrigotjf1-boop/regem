@@ -8,7 +8,7 @@ import { assinarConversa, ehChaveDeTeste, ehChaveDoChat, ehChaveDoComentario, eh
 import { ecoDeAvisoAutomatico } from '../../common/avisos-automaticos';
 import { dentroDaAvaliacao, enderecoDaGraph, enderecoDaGraphDaAvaliacao, responderPelaGraphDaAvaliacao } from '../../common/avaliacao-do-atendente';
 import { estadoDaPausa, pausaDaConversa, pausarPeloAtendente, pausasDaLojaOuVazio } from './robo-pausa';
-import { entregarJuntando } from './juntar-mensagens';
+import { ehReacao, entregarJuntando } from './juntar-mensagens';
 import { renovarDigitando } from './digitando-renovado';
 import { estaCalada } from './conversa-calada';
 import { conversaRecenteOficial, portaoDoRoboDoOutroLado, type MensagemDaConversa } from './robo-do-outro-lado';
@@ -1260,6 +1260,9 @@ export class WhatsappCloudService {
             this.logger.log(`mensagem repetida (reenvio da Meta) de=${mascarar(de)} id=${m?.id} — já tratada`);
             continue;
           }
+          // A reação (👍, ❤️) fica gravada na conversa e para aqui (ERR-1910, `ehReacao`): nem atendente, nem "digitando", nem
+          // resposta do cliente para a fila do caso e a triagem.
+          if (ehReacao({ tipo: m?.type })) continue;
 
           // Opt-out por palavra-chave: cliente responde SAIR/PARAR → entra na lista de
           // exclusão de marketing (LGPD) + AVISO de confirmação. VOLTAR desfaz. Não

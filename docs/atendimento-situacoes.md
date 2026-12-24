@@ -32,6 +32,7 @@ cliente aqui).
 | A13 | "Quantos pedidos faltam pro prêmio?" | `ver_pedido` (campo `beneficios`: os pontos da fidelidade e quanto falta) | resolve | — |
 | A14 | "Tem promoção hoje?" | `promocoes_da_loja` (produtos com o preço de antes, banners, cupons, fidelidade) | resolve | — |
 | A15 | "Tá aberto?" com a 99 fechada pela plataforma | desde 22/12 (ERR-1873, a primeira noite da loja-piloto): com o servidor da loja com sinal, o aplicativo que a PLATAFORMA diz fechado não fecha o WhatsApp (`vereditoDaLoja`); a pausa do Regem, o horário e o servidor sem sinal continuam fechando. Fora da conversa simulada (a loja de avaliação não tem as plataformas nem o servidor) | resolve | — |
+| A16 | "Cadê os meus pontos?" | desde 24/12 (ERR-1914, a terceira noite da loja-piloto): `ver_pedido` traz em `beneficios.fidelidadeNaoContou` os pedidos deste cliente que ficaram fora da conta, por motivo (de outro app, cancelado, sem item do plano, a menos de 3 h de outro), e a regra — o atendente explica por ele, nunca por palpite; sem motivo conhecido, ou se o cliente contestar, a equipe | resolve, com o motivo | — |
 
 ## B. Fazer o pedido
 
@@ -83,6 +84,8 @@ cliente aqui).
 | C19 | "Cadê meu pedido?" (feito pelo Anota Aí) | desde 23/12 (ERR-1893): `pedidos_do_cliente` traz o pedido de outro canal do mesmo telefone com `numeroParaOCliente` (o código que o Anota Aí mostrou) e `pediuPor` | resolve, pelo código e dizendo de onde veio | — |
 | C20 | Mudar o pedido feito pelo Anota Aí | desde 23/12 (ERR-1892): sem o pedido do cardápio, o motivo exato — "veio pelo Anota Aí, quem muda é a equipe" — e a oferta da equipe; nunca "se foi pelo iFood ou pela 99, é pelo app" | equipe 🟡 (mudança que o atendente não pôde fazer) | — |
 | C21 | Pergunta pelo número, de outro telefone ("o pedido Nº 98 da Mariana") | desde 22/12 (ERR-1883): `pedidos_do_cliente` com `numero` e `nome` — o código do resumo, depois a senha, depois o código da plataforma; de outro telefone, nas últimas 12 h, só com o nome conferido e só a situação | resolve | — |
+| C22 | Chega do cardápio: "acabei de fazer meu pedido" | desde 24/12 (pedido do dono, ERR-1908): o Regem manda ele mesmo o resumo do pedido feito (os itens, a entrega ou a retirada, o pagamento e a situação) antes da IA, uma vez em 10 min; a IA responde só ao que faltar. Sem o número na frase, só o pedido da última hora; o que espera o Pix diz isso, não "a loja vai aceitar"; o feito no iFood ou na 99 não se acha pelo telefone (pede o número) | resolve, com o resumo | — |
+| C23 | "Quais itens estão no meu pedido?" / "qual endereço ficou?" | desde 24/12 (ERR-1908): `resumo_do_pedido` — o Regem manda o resumo do pedido deste telefone; nunca "não consigo ver os itens" | resolve | — |
 
 ## D. Problemas
 
