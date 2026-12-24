@@ -60,6 +60,24 @@ caso('o cartão: o nº do app grande, a senha da venda e o nº do Regem embaixo 
   assert.deepEqual(numerosDoCartao({ numero: 3, displayId: '9', senha: 7 }).apoio, ['senha 7', 'nº 3']);
 });
 
+// Pedido do dono, 24/12/2026: "no delivery o NUMERO DO PEDIDO … ja se torna a SENHA DO DELIVERY … nao tem logica ter dois
+// numeros". Desde então a senha D é o nº do Regem: o cartão mostra o número uma vez só.
+caso('a senha que é o nº do pedido não repete o número (o pedido feito depois de 24/12)', () => {
+  const anotaNovo = { numero: 21, displayId: '306', senha: 21, senhaPrefixo: 'D', clienteNome: 'Ana Exemplo', grupoCanal: 'integrado' };
+  assert.deepEqual(numerosDoCartao(anotaNovo), { rotulo: '#', principal: '306', apoio: ['senha D-21'] });
+  const cardapioNovo = { numero: 22, displayId: '237', senha: 22, senhaPrefixo: 'D', grupoCanal: 'regem' };
+  assert.deepEqual(numerosDoCartao(cardapioNovo), { rotulo: '#', principal: '237', apoio: ['senha D-22'] });
+  // o número em destaque já é o do pedido (o canal sem número próprio): nada embaixo
+  const daRedeNovo = { numero: 23, displayId: '#23', senha: 23, senhaPrefixo: 'D', grupoCanal: 'regem' };
+  assert.deepEqual(numerosDoCartao(daRedeNovo), { rotulo: '#', principal: '23', apoio: [] });
+  // outra série (o totem tem a T): não se confunde com o número do pedido
+  assert.deepEqual(numerosDoCartao({ numero: 30, displayId: '9', senha: 30, senhaPrefixo: 'B' }).apoio, ['senha B-30', 'nº 30']);
+  // e a busca acha pelo número de qualquer jeito
+  assert.equal(pedidoCasaNaBusca(anotaNovo, '21'), true);
+  assert.equal(pedidoCasaNaBusca(anotaNovo, 'D21'), true);
+  assert.equal(pedidoCasaNaBusca(anotaNovo, '306'), true);
+});
+
 caso('no totem, o destaque é a senha que o cliente leva impressa (antes e depois de pagar), sem números de apoio', () => {
   assert.deepEqual(numerosDoCartao(totem), { rotulo: 'Senha', principal: '12', apoio: [] });
   assert.deepEqual(numerosDoCartao(totemAPagar), { rotulo: 'Senha', principal: '13', apoio: [] });

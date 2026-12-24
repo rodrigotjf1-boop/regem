@@ -134,14 +134,16 @@ descrever('comprovante do cancelamento e quem libera (Postgres real)', () => {
       expect.arrayContaining([
         '@CBD CANCELAMENTO',
         `@CB iFood ${display}`, // o número no canal sem "#"; o "#" é do número do painel (dono, 28/10/2026)
-        '@C PEDIDO #42',
         '@B Motivo: Cliente desistiu',
         'Atendente: Atendente Teste',
         '@B Autorizado por: Supervisora Teste', // a supervisão também libera (dono, 23/10/2026)
         '@B Insumos: PERDA (saem do estoque)',
       ]),
     );
-    expect(c.linhas.join('\n')).toMatch(/@CB \d+ - DELIVERY/);
+    // A senha do delivery É o número do pedido (dono, 24/12/2026: "nao tem logica ter dois numeros"): o 42 sai uma vez, na senha
+    // em destaque — o "PEDIDO #42" menor, que repetia o mesmo número, não sai.
+    // (A linha da data e da hora fica de fora: "16:42:05" também tem um 42.)
+    expect(c.linhas.filter((s) => /\b42\b/.test(s) && !/\d{2}:\d{2}/.test(s))).toEqual(['@CB 42 - DELIVERY']);
     expect(c.linhas.some((s) => /^\d{2}\/\d{2}\/\d{4}, \d{2}:\d{2}:\d{2}$/.test(s))).toBe(true);
     expect((await q(`select motivo_cancelamento from pedido_externo where id = $1`, [id]))[0].motivo_cancelamento).toBe(
       'Cliente desistiu (autorizado por Supervisora Teste)',

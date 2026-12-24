@@ -539,7 +539,7 @@ h1{font-family:var(--display);font-size:26px;margin:2px 0 4px;overflow-wrap:anyw
     <main id="v-loja" hidden>
       <div class="trilha">PDV · Balcão</div>
       <h1>Retirada / Encomendas</h1>
-      <p class="resumo">O protótipo mostra só o que muda: o quadro "Clientes esperando" e a marca "Chegou" nos pedidos. O resto da tela fica como hoje. (Ajustado na implementação, 03/11: o pedido de retirada não aparece no painel do delivery. E em 24/12: o cartão destaca o nº que o cliente recebeu, com a senha do papel e o nº do Regem embaixo, e "Buscar pedido" acha por qualquer um deles ou pelo nome.)</p>
+      <p class="resumo">O protótipo mostra só o que muda: o quadro "Clientes esperando" e a marca "Chegou" nos pedidos. O resto da tela fica como hoje. (Ajustado na implementação, 03/11: o pedido de retirada não aparece no painel do delivery. E em 24/12: o cartão destaca o nº que o cliente recebeu, com a senha do papel embaixo — a senha do delivery é o próprio nº do pedido no Regem, então o número aparece uma vez —, e "Buscar pedido" acha por qualquer um deles ou pelo nome.)</p>
       <section class="esperando" id="esperando" aria-labelledby="t-esp">
         <h2 id="t-esp">🙋 Clientes esperando <span class="selo warn" id="n-esp">2</span></h2>
         <p class="ajuda">Quem esperou mais aparece primeiro. Também toca o som e aparece um aviso em qualquer tela do Regem.</p>
@@ -924,11 +924,13 @@ h1{font-family:var(--display);font-size:26px;margin:2px 0 4px;overflow-wrap:anyw
 
   // ---------- loja: clientes esperando, retirada, painel e KDS ----------
   const PEDIDOS = [
-    { id: '1187', senha: 'D-31', regem: '41', nome: 'Marina', status: 'pronto', pago: true, itens: '1 X-Tudo · 1 Milkshake', total: 'R$ 54,90' },
-    { id: '1189', senha: 'D-32', regem: '42', nome: 'Paulo', status: 'preparo', pago: false, itens: '1 X-Bacon · 1 Batata média', total: 'R$ 38,00' },
-    { id: '1191', senha: 'D-33', regem: '43', nome: 'Caio', status: 'preparo', pago: true, itens: '1 Combo Smash', total: 'R$ 42,50' },
+    // A senha do delivery É o nº do pedido no Regem (pedido do dono, 24/12/2026: "como pedidos não têm números iguais, não tem
+    // lógica ter dois números"): o D-41 é o pedido 41. A Júlia ainda não foi aceita: sem senha, só o nº.
+    { id: '1187', senha: 'D-41', regem: '41', nome: 'Marina', status: 'pronto', pago: true, itens: '1 X-Tudo · 1 Milkshake', total: 'R$ 54,90' },
+    { id: '1189', senha: 'D-42', regem: '42', nome: 'Paulo', status: 'preparo', pago: false, itens: '1 X-Bacon · 1 Batata média', total: 'R$ 38,00' },
+    { id: '1191', senha: 'D-43', regem: '43', nome: 'Caio', status: 'preparo', pago: true, itens: '1 Combo Smash', total: 'R$ 42,50' },
     { id: '1192', senha: '', regem: '44', nome: 'Júlia', status: 'novo', pago: true, itens: '2 X-Salada · 1 Refri lata', total: 'R$ 61,80' },
-    { id: '1185', senha: 'D-30', regem: '40', nome: 'Renata', status: 'pronto', pago: false, itens: '1 Combo Duplo', total: 'R$ 47,00' },
+    { id: '1185', senha: 'D-40', regem: '40', nome: 'Renata', status: 'pronto', pago: false, itens: '1 Combo Duplo', total: 'R$ 47,00' },
   ];
   // A busca (a mesma regra de `frontend/src/lib/numero-do-pedido.ts`): algarismos casam com o começo do nº do app, do nº do
   // Regem ou da senha; letra e algarismos ("D32"), com a senha daquela série; o resto, com o nome, sem acento.
@@ -963,7 +965,9 @@ h1{font-family:var(--display);font-size:26px;margin:2px 0 4px;overflow-wrap:anyw
   }
   function cartaoHub(p) {
     const c = chegadaDe(p.id);
-    const apoio = [p.senha ? `senha ${p.senha}` : '', `nº ${p.regem}`].filter(Boolean).join(' · ');
+    // Um número só aparece uma vez (24/12/2026, a regra de `numerosDoCartao`): a senha D que é o próprio nº do Regem leva o nº junto.
+    const mesmo = !!p.senha && p.senha.replace(/^D-/, '') === p.regem;
+    const apoio = [p.senha ? `senha ${p.senha}` : '', mesmo ? '' : `nº ${p.regem}`].filter(Boolean).join(' · ');
     return `<article class="hcard${c ? ' chegou' : ''}" aria-label="Pedido ${p.id}"><div class="l1"><b class="num" title="O número que o cliente recebeu">#${p.id}</b><span class="selo ${p.status === 'pronto' ? 'ok' : 'neutro'}">${STATUS[p.status]}</span><span class="dir">${p.total}</span></div>
       <span class="apoio" title="A senha do papel e do KDS e o nº do pedido no Regem">${esc(apoio)}</span>
       ${c ? `<span class="marca-chegou">🙋 Chegou há ${minDesde(c.desde)} min · ${esc(ondeTxt(c))}</span>` : ''}

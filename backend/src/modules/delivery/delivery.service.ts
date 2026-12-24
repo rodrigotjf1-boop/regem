@@ -2143,9 +2143,9 @@ export class DeliveryService {
       tipoPedido: tipoDoPedido(ped), // DELIVERY/RETIRADA/ENCOMENDA na via de produção
       pedidoNumero: ped.numero ?? null, // "PEDIDO #10" na via de produção — o número do painel
       repetido: repetido ? { deNumero: repetido.deNumero, deEm: repetido.deEm } : null,
-      // R6 — totem sai na série do BALCÃO e reaproveita a senha já impressa no cupom
-      // do cliente. Regra em `serie-da-senha.ts` (com teste).
-      ...serieDaSenha(ped.canal, ped.displayId),
+      // R6 — o totem sai na série dele (T) e reaproveita a senha já impressa no cupom do cliente; os outros canais saem na
+      // série D com o NÚMERO DO PEDIDO como senha (pedido do dono, 24/12/2026). Regra em `serie-da-senha.ts` (com teste).
+      ...serieDaSenha(ped.canal, ped.displayId, ped.numero),
       itens: itens.map((it, i) => {
         return {
           // Código do produto > código de UMA variação (o produto é o pai dela) > nome igual (`ligarItemDoCanal`).

@@ -29,6 +29,7 @@ import { AlergenosConferencia } from '@/components/produtos/alergenos-conferenci
 import { AlergenosProdutoCard } from '@/components/produtos/alergenos-produto-card';
 import { BarraCodigosPdv } from '@/components/produtos/barra-codigos-pdv';
 import { useCodigosPdv } from '@/components/produtos/use-codigos-pdv';
+import { setorDoProdutoNovo } from '@/lib/setor-do-produto-novo';
 import Link from 'next/link';
 import {
   ONDE_VENDE_NOVO,
@@ -139,7 +140,19 @@ export default function ProdutosPage() {
     reload();
   }, [reload, router]);
 
-  const set = (patch: any) => setF((s: any) => ({ ...s, ...patch }));
+  // O produto NOVO abre com o setor dos outros (pedido do dono, 24/12/2026 — `lib/setor-do-produto-novo.ts`); trocar a categoria
+  // leva o setor dos outros DELA, enquanto a pessoa não escolheu outro setor.
+  const setorAutomatico = useRef<string>('');
+  const set = (patch: any) =>
+    setF((s: any) => {
+      const prox = { ...s, ...patch };
+      if (!editId && 'categoriaId' in patch && !('setorProducaoId' in patch) && s.setorProducaoId === setorAutomatico.current) {
+        const auto = setorDoProdutoNovo(produtos ?? [], setores, prox.categoriaId || null);
+        setorAutomatico.current = auto;
+        prox.setorProducaoId = auto;
+      }
+      return prox;
+    });
   // Categorias são planas (sem subcategoria) — o rótulo é só o nome.
   const catLabel = (c: any) => c.nome;
   // Só os canais de delivery ATIVOS e em uso viram toggle no cadastro.
@@ -155,7 +168,8 @@ export default function ProdutosPage() {
     setPrincipalLida(null);
     setConflitoExtras(null);
     setDicaDuplicar(false);
-    setF(vazio());
+    setorAutomatico.current = setorDoProdutoNovo(produtos ?? [], setores);
+    setF({ ...vazio(), setorProducaoId: setorAutomatico.current });
     setOndeVende(ONDE_VENDE_NOVO);
     setAntesDeVenda(null);
     setComps([]);
@@ -428,7 +442,8 @@ export default function ProdutosPage() {
         validadeFechadoDias: f.validadeFechadoDias !== '' ? Number(f.validadeFechadoDias) : undefined,
         validadeAbertoDias: f.validadeAbertoDias !== '' ? Number(f.validadeAbertoDias) : undefined,
         vaiParaProducao: f.vaiParaProducao,
-        setorProducaoId: f.setorProducaoId || undefined,
+        // No produto novo, "— nenhum —" vai como null (escolhido): ausente, o servidor põe o setor dos outros (24/12/2026).
+        setorProducaoId: f.setorProducaoId || (editId ? undefined : null),
         tempoPreparoMin: f.tempoPreparoMin !== '' ? Number(f.tempoPreparoMin) : undefined,
         imagemRef: f.imagemRef || undefined,
         precoPromocional: valorOpcionalDaEdicao(f.precoPromocional, valoresAntes.current.precoPromocional),

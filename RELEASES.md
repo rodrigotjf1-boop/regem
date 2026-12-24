@@ -22,6 +22,17 @@
 > inclusive o marcado "depois do `.exe` 1.30.21" — a loja que só atualiza pelo ícone não tem nada disto. O que entrar depois do
 > #1824 vai marcado "**depois do `.exe` 1.30.22**".
 
+- **A senha do delivery é o nº do pedido, a via de produção só em impressora de produção e o setor do produto novo (24/12; sem
+  migration) — depois do `.exe` 1.30.22; vale na nuvem com o deploy do merge; na loja com servidor, quem aceita os pedidos e
+  imprime é ele: só com o `.exe` 1.30.23 (ou o próximo `.zip`).** Pedido do dono de 24/12. (1) O pedido de canal vira comanda
+  com a senha D igual ao nº do pedido do Regem, em vez de tirar outro número da série D no aceite — no turno de 24/12 saíram
+  duas "D-2" (o contador da nuvem e o do servidor da loja) e a "D-147" no pedido nº 151. O nº do app fica só para achar o pedido
+  no app de onde veio, e a via, o KDS e a Retirada mostram o número uma vez. (2) A via de produção só sai nas impressoras com
+  "Faz produção" — na venda, na ficha do "pronto" do KDS, na via completa do delivery e na reimpressão (recusada com o motivo);
+  o KDS não aceita mais uma impressora de cupom; a loja sem nenhuma de produção imprime na que tem. (3) O produto novo nasce no
+  setor da maioria dos produtos ativos da categoria dele. Até a 1.30.23 no servidor da loja: a senha continua da série D própria,
+  e a via de produção marcada para uma impressora de caixa continua saindo nela.
+
 - **O cashback de quem digita o telefone com "+55" (24/12; sem migration) — depois do `.exe` 1.30.22; vale na nuvem com o deploy
   do merge; no servidor da loja, com o próximo `.zip`.** O cliente que digita "+55 21 9…" no cardápio tinha o cashback gravado numa
   conta à parte, que nem a "Sua conta" nem o atendente liam. Agora vai para a conta do cadastro dele. Na loja com servidor, quem

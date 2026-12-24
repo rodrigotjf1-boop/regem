@@ -31,6 +31,18 @@ function rotuloDaSenha(senha: unknown, prefixo: unknown): string {
   return p ? `${p}-${s}` : s;
 }
 
+/**
+ * A senha é este número? Desde 24/12/2026 a senha do delivery (série D) É o número do pedido (pedido do dono: "nao tem logica ter
+ * dois numeros" — `backend/src/modules/delivery/serie-da-senha.ts`). Só na série D ou sem série; o totem (T) é outra série.
+ */
+function senhaEhONumero(senha: unknown, prefixo: unknown, numero: unknown): boolean {
+  const p = texto(prefixo).toUpperCase();
+  if (p && p !== 'D') return false;
+  const s = texto(senha);
+  const n = texto(numero).replace(/^#+/, '');
+  return /^\d+$/.test(s) && /^\d+$/.test(n) && Number(s) === Number(n);
+}
+
 /** O nº que o cliente traz (o do app ou do canal), sem o "#"; sem ele, o nº do Regem; sem nenhum, vazio. */
 export function numeroDoCliente(p: PedidoComNumeros): string {
   const d = texto(p.displayId).replace(/^#+/, '');
@@ -50,9 +62,11 @@ export function numerosDoCartao(p: PedidoComNumeros): { rotulo: 'Senha' | '#'; p
   const principal = numeroDoCliente(p);
   const apoio: string[] = [];
   const senha = rotuloDaSenha(p.senha, p.senhaPrefixo);
-  if (senha) apoio.push(`senha ${senha}`);
+  // Um número só aparece uma vez: a senha que é o próprio número em destaque não repete, e o nº do Regem que é a senha
+  // (a senha do delivery é o número do pedido desde 24/12/2026) também não.
+  if (senha && !senhaEhONumero(p.senha, p.senhaPrefixo, principal)) apoio.push(`senha ${senha}`);
   const regem = texto(p.numero);
-  if (regem && regem !== principal) apoio.push(`nº ${regem}`);
+  if (regem && regem !== principal && !senhaEhONumero(p.senha, p.senhaPrefixo, regem)) apoio.push(`nº ${regem}`);
   return { rotulo: '#', principal, apoio };
 }
 
