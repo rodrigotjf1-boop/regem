@@ -1,12 +1,11 @@
-import { PREFIXO_BALCAO } from '../../common/senha-origem';
+import { PREFIXO_TOTEM } from '../../common/senha-origem';
 
 // R6 — de que SÉRIE sai a senha quando um pedido externo vira comanda.
 //
-// O balcão tem UMA série (B): PDV, mesa avulsa e totem bebem do mesmo contador, então
-// nunca saem dois pedidos com o mesmo número para o cliente. Delivery tem a sua (D).
-// O totem é venda de balcão — antes ele exibia o sequencial do `pedido_externo` e, ao
-// ser cobrado, ganhava uma senha D: dois números para o mesmo pedido, e ambos podendo
-// repetir um do PDV.
+// O totem tem a SUA série (T); o PDV e a mesa avulsa, a do balcão (B); delivery, a dele (D). Antes o totem bebia do
+// mesmo contador B do PDV, com a ideia de que um contador só nunca repete — mas o totem vende pela NUVEM e o PDV pelo
+// servidor da loja, cada um com o seu contador (que não sincroniza): no pico os dois chegavam ao mesmo B-163 (turno de
+// 23/12/2026). Com a letra própria, a repetição fica impossível por construção (ver `common/senha-origem.ts`).
 //
 // `senhaReservada` existe porque a senha do totem é tirada na CRIAÇÃO do pedido — o
 // cliente já saiu com ela impressa. Tirar outra no aceite faria a cozinha chamar um
@@ -23,7 +22,7 @@ export function serieDaSenha(
   if ((canal ?? '').toLowerCase() !== 'totem') return {};
   const n = Number(displayId);
   return {
-    senhaPrefixo: PREFIXO_BALCAO,
+    senhaPrefixo: PREFIXO_TOTEM,
     senhaReservada: Number.isFinite(n) && n > 0 ? n : null,
   };
 }

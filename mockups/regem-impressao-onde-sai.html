@@ -117,6 +117,14 @@ p{margin:0}
 .chip .vias{display:flex;align-items:center;gap:6px;font-size:13px;color:var(--ink-2)}
 .chip .vias select{border:1px solid var(--line-2);border-radius:8px;padding:3px 6px;background:var(--card);color:var(--ink)}
 .mesma{display:flex;gap:8px;align-items:center;font-weight:600;margin-bottom:6px}
+/* "Quando sai" da retirada (pedido do dono, 24/12/2026): duas escolhas que quebram a linha no estreito (V45). */
+.quando{display:grid;gap:6px;border:0;margin:0;padding:0;min-width:0}
+.quando label{display:flex;gap:8px;align-items:flex-start;border:1px solid var(--line-2);border-radius:10px;padding:6px 10px;background:var(--card);font-weight:700;font-size:13.5px}
+.quando label.on{border-color:var(--gold);box-shadow:inset 0 0 0 1px var(--gold)}
+.quando label span{display:block;font-weight:500;color:var(--ink-2);font-size:12.5px}
+.quando input{margin-top:3px;flex:none}
+.na-entrega{border-left:4px solid var(--gold);border-radius:8px;background:var(--card);padding:6px 10px;font-size:13.5px;color:var(--ink)}
+.sr-only{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap;border:0}
 .trajeto .impr b{font-family:var(--mono);font-weight:700}
 /* ---- decisões ---- */
 .decisoes{display:grid;gap:12px}
@@ -164,10 +172,19 @@ p{margin:0}
             </tr>
             <tr>
               <!-- Pedido do dono (20/10/2026): a retirada à parte do delivery (ex.: no caixa, que entrega o pedido). -->
+              <!-- Pedido do dono (24/12/2026): "a via só sai depois que o atendente de qualquer PDV clica em entregue ou recebe o
+                   pagamento" — o "Quando sai" escolhe a chegada (como sempre) ou a entrega, na impressora do PDV que entrega ou cobra. -->
               <td class="doc" data-r="Documento">Via da retirada<small>Pedido de canal para o cliente buscar no balcão · sem o QR</small></td>
-              <td data-r="Quando sai">Ao aceitar o pedido</td>
+              <td data-r="Quando sai">
+                <fieldset class="quando">
+                  <legend class="sr-only">Quando sai a via da retirada</legend>
+                  <label for="retirada-chegada" id="l-retirada-chegada"><input type="radio" name="retirada-quando" id="retirada-chegada"><div>Na chegada do pedido<span>ao aceitar, como sempre</span></div></label>
+                  <label for="retirada-entrega" id="l-retirada-entrega" class="on"><input type="radio" name="retirada-quando" id="retirada-entrega" checked><div>Na entrega ao cliente<span>no PDV que clica em “Entregar” ou “Cobrar e entregar”</span></div></label>
+                </fieldset>
+              </td>
               <td data-r="Sai em">
-                <label class="mesma"><input type="checkbox" id="retirada-mesma"> Nas mesmas da via do delivery</label><div class="multi" id="m-retirada" role="group" aria-label="Via da retirada sai em"></div>
+                <p class="na-entrega" id="retirada-na-entrega">Na impressora de cupom do PDV que entrega ou cobra (PDV · Balcão › Retirada / Encomendas). Na chegada, nada sai no caixa; com um KDS do balcão que imprime ao avançar, o papel do pedido inteiro sai quando ele avança nesse KDS (o “Pronto” do despacho). No PC que não é um PDV com impressora de cupom, não sai, e a tela avisa.</p>
+                <div id="retirada-lista" hidden><label class="mesma"><input type="checkbox" id="retirada-mesma"> Nas mesmas da via do delivery</label><div class="multi" id="m-retirada" role="group" aria-label="Via da retirada sai em"></div></div>
               </td>
             </tr>
             <tr>
@@ -206,6 +223,7 @@ p{margin:0}
       <div class="botoes" role="group" aria-label="Situação">
         <button type="button" data-caso="ifood" aria-pressed="true">Chega um pedido do iFood</button>
         <button type="button" data-caso="retirada" aria-pressed="false">Chega um pedido para retirar</button>
+        <button type="button" data-caso="entregar" aria-pressed="false">Entregar a retirada no PDV1</button>
         <button type="button" data-caso="reimp" aria-pressed="false">Reimprimir no PC do delivery</button>
         <button type="button" data-caso="pdv1" aria-pressed="false">Venda no PDV1</button>
         <button type="button" data-caso="entregador" aria-pressed="false">Cupom do entregador</button>
@@ -386,21 +404,39 @@ p{margin:0}
     $('#m-entregador').hidden = mesma;
     const retiradaMesma = $('#retirada-mesma').checked;
     $('#m-retirada').hidden = retiradaMesma;
+    // "Quando sai" (24/12/2026): na entrega, a lista fica guardada e escondida — sai no PDV que entrega ou cobra.
+    const naEntrega = $('#retirada-entrega').checked;
+    $('#retirada-lista').hidden = naEntrega;
+    $('#retirada-na-entrega').hidden = !naEntrega;
+    $('#l-retirada-entrega').classList.toggle('on', naEntrega);
+    $('#l-retirada-chegada').classList.toggle('on', !naEntrega);
     const delivery = marcadas('delivery');
     $('#falta-delivery').hidden = delivery.length > 0;
     const caixaDelivery = marcadas('caixa_delivery');
     $('#falta-caixa_delivery').hidden = caixaDelivery.length > 0;
     const todas = [{ chave: 'Caixa delivery', vias: 1 }, { chave: 'Caixa Regem', vias: 1 }];
-    let titulo = '', onde = [], antes = '';
+    let titulo = '', onde = [], antes = '', vazio = '';
     if (caso === 'ifood') {
       titulo = 'Pedido do iFood aceito → via do delivery';
       onde = delivery.length ? delivery : todas;
       antes = 'Hoje: <b>todas as de cupom</b> (4 na sua loja, inclusive a de etiquetas).';
+    } else if (caso === 'retirada' && naEntrega) {
+      titulo = 'Pedido para retirar (Anota Aí) aceito → nada sai no caixa';
+      onde = [];
+      vazio = '<span class="pill info">Nada sai agora</span>';
+      antes = 'A via sai quando um PDV clicar em “Entregar” ou “Cobrar e entregar”. O pedido entra no KDS do balcão; o papel do pedido inteiro sai quando ele avança no KDS que imprime ao avançar (o “Pronto” do despacho).';
     } else if (caso === 'retirada') {
       titulo = 'Pedido para retirar (Anota Aí) aceito → via da retirada';
       const lista = retiradaMesma ? delivery : marcadas('retirada');
       onde = lista.length ? lista : todas;
       antes = 'Antes: saía na mesma da via do delivery (e sem o QR do entregador).';
+    } else if (caso === 'entregar') {
+      titulo = 'Retirada cobrada no PDV1 (“Cobrar e entregar”) → via da retirada';
+      onde = naEntrega ? [{ chave: PDV.PDV1, vias: 1 }] : [];
+      vazio = '<span class="pill info">Nada sai de novo</span>';
+      antes = naEntrega
+        ? 'Sai com “PAGO NO CAIXA”, a forma e a hora no alto. No “Entregar” do pedido já pago, sai sem essa faixa. Num PC que não é um PDV com impressora de cupom, não sai e a tela avisa.'
+        : 'Com “Na chegada do pedido”, a via já saiu ao aceitar: a entrega não imprime de novo.';
     } else if (caso === 'reimp') {
       titulo = 'Reimprimir no PC do delivery (terminal "Pdv delivery")';
       onde = [{ chave: PDV['Pdv delivery'], vias: 1 }];
@@ -425,7 +461,7 @@ p{margin:0}
     const html = [...juntas].map(([nome, vias]) => impr(nome, vias)).join('');
     $('#trajeto').innerHTML =
       `<b>${titulo}</b>` +
-      `<div class="linha"><span class="seta" aria-hidden="true">→</span>${html || '<span class="pill aviso">Nenhuma marcada</span>'}</div>` +
+      `<div class="linha"><span class="seta" aria-hidden="true">→</span>${html || (vazio || '<span class="pill aviso">Nenhuma marcada</span>')}</div>` +
       `<p class="antes">${antes}</p>`;
   }
   $$('.botoes button').forEach((b) => b.addEventListener('click', () => {
@@ -435,6 +471,8 @@ p{margin:0}
   }));
   $('#entregador-mesma').addEventListener('change', desenhar);
   $('#retirada-mesma').addEventListener('change', desenhar);
+  $('#retirada-chegada').addEventListener('change', desenhar);
+  $('#retirada-entrega').addEventListener('change', desenhar);
   ['balcao', 'delivery', 'retirada', 'entregador', 'caixa_delivery'].forEach(montar);
   desenhar();
 

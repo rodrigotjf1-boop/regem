@@ -169,6 +169,27 @@ descrever('venda do totem com adicional (Postgres real)', () => {
     expect((await itensDaVenda(r.comandaId)).map((i: any) => [i.descricao, i.preco])).toEqual([['Lanche de teste', 20], ['Suco de teste', 8]]);
   });
 
+  // Turno de 23/12/2026 (ERR-1912): o totem vende pela NUVEM e o PDV pelo servidor da loja, cada um com o seu contador. Os dois
+  // na série B deram o mesmo "B-163" na mesma noite (33 s de diferença). O totem tem a série dele, que o PDV não usa.
+  it('a senha do totem sai na série T — a mesma na venda e no pedido da cozinha — e não anda a série B do PDV', async () => {
+    const l = await loja();
+    await q(`update produto set vai_para_producao = true where id = $1`, [l.suco]);
+    const r1 = await vender(l, [{ codigoPdv: 'SU1', quantidade: 1 }], 8);
+    const r2 = await vender(l, [{ codigoPdv: 'SU1', quantidade: 1 }], 8);
+    const ids = [r1.comandaId, r2.comandaId];
+    const vendidas = await q(`select senha, senha_prefixo as prefixo from comanda where id = any($1::uuid[]) order by senha`, [ids]);
+    expect(vendidas).toEqual([{ senha: 1, prefixo: 'T' }, { senha: 2, prefixo: 'T' }]);
+    const cozinha = await q(
+      `select c.senha as venda, p.senha as cozinha, p.senha_prefixo as prefixo
+         from producao_pedido p join comanda c on c.id = p.comanda_id
+        where p.comanda_id = any($1::uuid[]) order by p.senha`,
+      [ids],
+    );
+    expect(cozinha).toEqual([{ venda: 1, cozinha: 1, prefixo: 'T' }, { venda: 2, cozinha: 2, prefixo: 'T' }]);
+    const contadores = await q(`select prefixo, valor from senha_contador where tenant_id = $1 order by prefixo`, [l.t]);
+    expect(contadores).toEqual([{ prefixo: 'T', valor: 2 }]); // o B do PDV nem nasceu
+  });
+
   it('o pagamento tem de bater com o total COM os adicionais', async () => {
     const l = await loja();
     await expect(vender(l, [{ codigoPdv: 'LT1', quantidade: 1 }, { codigoPdv: 'AD1', quantidade: 1 }], 20)).rejects.toThrow('O valor cobrado (R$ 20,00) não é o total da venda (R$ 23,00).');

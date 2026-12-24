@@ -112,6 +112,11 @@ h1{font-family:var(--display);font-size:26px;margin:2px 0 4px;overflow-wrap:anyw
 .hcard.chegou{border-color:var(--gold);box-shadow:inset 4px 0 0 var(--gold)}
 .hcard .l1{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
 .hcard .l1 .dir{margin-left:auto;font-family:var(--mono);font-size:12.5px;color:var(--ink-2)}
+.hcard .num{font-family:var(--mono);font-size:18px;font-weight:800;overflow-wrap:anywhere}
+.hcard .apoio{font-family:var(--mono);font-size:11.5px;color:var(--ink-2);overflow-wrap:anywhere}
+.busca-hub{max-width:28rem;margin:6px 0 2px}
+.busca-hub .achados{font-size:12.5px;color:var(--ink-2)}
+.sem-achado{background:var(--card);border:1px dashed var(--line-2);border-radius:var(--radius);padding:18px;text-align:center;color:var(--ink-2);overflow-wrap:anywhere}
 .hcard .nome{font-weight:700;overflow-wrap:anywhere}
 .hcard .itens-p{font-size:13px;color:var(--ink-2);overflow-wrap:anywhere}
 .hcard .bt{width:100%;margin-top:4px}
@@ -534,12 +539,20 @@ h1{font-family:var(--display);font-size:26px;margin:2px 0 4px;overflow-wrap:anyw
     <main id="v-loja" hidden>
       <div class="trilha">PDV · Balcão</div>
       <h1>Retirada / Encomendas</h1>
-      <p class="resumo">O protótipo mostra só o que muda: o quadro "Clientes esperando" e a marca "Chegou" nos pedidos. O resto da tela fica como hoje. (Ajustado na implementação, 03/11: o pedido de retirada não aparece no painel do delivery.)</p>
+      <p class="resumo">O protótipo mostra só o que muda: o quadro "Clientes esperando" e a marca "Chegou" nos pedidos. O resto da tela fica como hoje. (Ajustado na implementação, 03/11: o pedido de retirada não aparece no painel do delivery. E em 24/12: o cartão destaca o nº que o cliente recebeu, com a senha do papel e o nº do Regem embaixo, e "Buscar pedido" acha por qualquer um deles ou pelo nome.)</p>
       <section class="esperando" id="esperando" aria-labelledby="t-esp">
         <h2 id="t-esp">🙋 Clientes esperando <span class="selo warn" id="n-esp">2</span></h2>
         <p class="ajuda">Quem esperou mais aparece primeiro. Também toca o som e aparece um aviso em qualquer tela do Regem.</p>
         <div id="lista-esp"></div>
       </section>
+      <!-- 24/12/2026 (pedido do dono: "cliente chega com a numeração do pedido e está difícil encontrar"): o cartão mostra
+           em destaque o nº que o CLIENTE recebeu (o do app) e, embaixo e pequenos, a senha do papel e do KDS e o nº do
+           Regem; "Buscar pedido" acha por qualquer um deles, pelo código da 99 ou pelo nome. -->
+      <div class="campo busca-hub">
+        <label for="busca-hub">Buscar pedido</label>
+        <input id="busca-hub" type="search" maxlength="60" autocomplete="off" placeholder="Nº do pedido, senha ou nome do cliente">
+        <span class="achados" id="achados-hub" role="status"></span>
+      </div>
       <div class="origem-t">🟡 Cardápio Regem <span>pedidos do seu cardápio</span></div>
       <div class="hub" id="hub"></div>
 
@@ -911,12 +924,25 @@ h1{font-family:var(--display);font-size:26px;margin:2px 0 4px;overflow-wrap:anyw
 
   // ---------- loja: clientes esperando, retirada, painel e KDS ----------
   const PEDIDOS = [
-    { id: '1187', nome: 'Marina', status: 'pronto', pago: true, itens: '1 X-Tudo · 1 Milkshake', total: 'R$ 54,90' },
-    { id: '1189', nome: 'Paulo', status: 'preparo', pago: false, itens: '1 X-Bacon · 1 Batata média', total: 'R$ 38,00' },
-    { id: '1191', nome: 'Caio', status: 'preparo', pago: true, itens: '1 Combo Smash', total: 'R$ 42,50' },
-    { id: '1192', nome: 'Júlia', status: 'novo', pago: true, itens: '2 X-Salada · 1 Refri lata', total: 'R$ 61,80' },
-    { id: '1185', nome: 'Renata', status: 'pronto', pago: false, itens: '1 Combo Duplo', total: 'R$ 47,00' },
+    { id: '1187', senha: 'D-31', regem: '41', nome: 'Marina', status: 'pronto', pago: true, itens: '1 X-Tudo · 1 Milkshake', total: 'R$ 54,90' },
+    { id: '1189', senha: 'D-32', regem: '42', nome: 'Paulo', status: 'preparo', pago: false, itens: '1 X-Bacon · 1 Batata média', total: 'R$ 38,00' },
+    { id: '1191', senha: 'D-33', regem: '43', nome: 'Caio', status: 'preparo', pago: true, itens: '1 Combo Smash', total: 'R$ 42,50' },
+    { id: '1192', senha: '', regem: '44', nome: 'Júlia', status: 'novo', pago: true, itens: '2 X-Salada · 1 Refri lata', total: 'R$ 61,80' },
+    { id: '1185', senha: 'D-30', regem: '40', nome: 'Renata', status: 'pronto', pago: false, itens: '1 Combo Duplo', total: 'R$ 47,00' },
   ];
+  // A busca (a mesma regra de `frontend/src/lib/numero-do-pedido.ts`): algarismos casam com o começo do nº do app, do nº do
+  // Regem ou da senha; letra e algarismos ("D32"), com a senha daquela série; o resto, com o nome, sem acento.
+  const semAc = (s) => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+  function casaNaBusca(p, busca) {
+    const q = String(busca || '').trim().toUpperCase().replace(/[\s#-]/g, '');
+    if (!q) return true;
+    const senha = p.senha.replace(/^[A-Z]-/, '');
+    const serie = (p.senha.match(/^([A-Z])-/) || [])[1] || '';
+    if (/^\d+$/.test(q)) return [p.id, p.regem, senha].some((n) => !!n && n.startsWith(q));
+    const m = /^([A-Z])(\d+)$/.exec(q);
+    if (m) return !!senha && serie === m[1] && senha.startsWith(m[2]);
+    return semAc(p.nome).includes(semAc(busca.trim()));
+  }
   const iniciais = () => [
     { pedido: '1187', onde: 'balcao', obs: '', desde: Date.now() - 6 * MIN },
     { pedido: '1189', onde: 'porta', obs: 'moto vermelha', desde: Date.now() - 1 * MIN },
@@ -937,7 +963,9 @@ h1{font-family:var(--display);font-size:26px;margin:2px 0 4px;overflow-wrap:anyw
   }
   function cartaoHub(p) {
     const c = chegadaDe(p.id);
-    return `<article class="hcard${c ? ' chegou' : ''}" aria-label="Pedido ${p.id}"><div class="l1"><b>#${p.id}</b><span class="selo ${p.status === 'pronto' ? 'ok' : 'neutro'}">${STATUS[p.status]}</span><span class="dir">${p.total}</span></div>
+    const apoio = [p.senha ? `senha ${p.senha}` : '', `nº ${p.regem}`].filter(Boolean).join(' · ');
+    return `<article class="hcard${c ? ' chegou' : ''}" aria-label="Pedido ${p.id}"><div class="l1"><b class="num" title="O número que o cliente recebeu">#${p.id}</b><span class="selo ${p.status === 'pronto' ? 'ok' : 'neutro'}">${STATUS[p.status]}</span><span class="dir">${p.total}</span></div>
+      <span class="apoio" title="A senha do papel e do KDS e o nº do pedido no Regem">${esc(apoio)}</span>
       ${c ? `<span class="marca-chegou">🙋 Chegou há ${minDesde(c.desde)} min · ${esc(ondeTxt(c))}</span>` : ''}
       <div class="nome">${esc(p.nome)} · ${p.pago ? 'pago online' : 'paga na retirada'}</div><div class="itens-p">${esc(p.itens)}</div>${acaoDe(p)}</article>`;
   }
@@ -952,8 +980,17 @@ h1{font-family:var(--display);font-size:26px;margin:2px 0 4px;overflow-wrap:anyw
       const situacao = p.status === 'pronto' ? '✓ Pronto' : 'Em preparo · a cozinha foi avisada';
       return `<div class="chegada"><div class="quem-c"><b>Pedido ${p.id} · ${esc(p.nome)}</b><span>${esc(ondeTxt(c))} · ${situacao}</span></div>${espera}${acaoDe(p)}</div>`;
     }).join('');
-    const ordem = [...vivos].sort((a, b) => Number(!!chegadaDe(b.id)) - Number(!!chegadaDe(a.id)));
-    $('#hub').innerHTML = ordem.map(cartaoHub).join('');
+    const busca = $('#busca-hub').value;
+    const ordem = [...vivos].filter((p) => casaNaBusca(p, busca)).sort((a, b) => Number(!!chegadaDe(b.id)) - Number(!!chegadaDe(a.id)));
+    const buscando = busca.trim() !== '';
+    $('#achados-hub').textContent = buscando
+      ? (ordem.length ? `${ordem.length} pedido${ordem.length === 1 ? '' : 's'} encontrado${ordem.length === 1 ? '' : 's'}.` : 'Nenhum pedido encontrado.')
+      : '';
+    $('#hub').innerHTML = buscando && !ordem.length
+      ? `<div class="sem-achado"><p>Nenhum pedido com “${esc(busca.trim())}”.</p><p>Vale o nº que o cliente recebeu, a senha do papel, o nº do Regem ou o nome do cliente.</p><button type="button" class="bt" id="limpar-busca-hub">Limpar a busca</button></div>`
+      : ordem.map(cartaoHub).join('');
+    const limpar = $('#limpar-busca-hub');
+    if (limpar) limpar.addEventListener('click', () => { $('#busca-hub').value = ''; desenharLoja(); $('#busca-hub').focus(); });
     const k = chegadaDe('1189');
     $('#kds-tag').hidden = !k || !!ped('1189').entregue;
     $('#kds-rodape').innerHTML = k && !ped('1189').entregue ? `<small>Alertas</small>🙋 <b>Cliente chegou</b> · pedido 1189 · ${esc(ondeTxt(k))}` : '<small>Alertas</small>Sem alertas agora.';
@@ -977,6 +1014,7 @@ h1{font-family:var(--display);font-size:26px;margin:2px 0 4px;overflow-wrap:anyw
     desenharLoja();
   }
   $$('#ctl-loja [data-espera]').forEach((b) => b.addEventListener('click', () => estadoEspera(b.dataset.espera)));
+  $('#busca-hub').addEventListener('input', () => desenharLoja());
   $('#simular').addEventListener('click', () => {
     if (!chegadaDe('1191')) chegadas.push({ pedido: '1191', onde: 'porta', obs: 'carro prata', desde: Date.now() });
     desenharLoja();

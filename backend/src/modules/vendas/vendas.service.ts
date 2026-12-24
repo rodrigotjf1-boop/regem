@@ -1,5 +1,5 @@
 import { ehServidorLocal } from '../../common/modo';
-import { PREFIXO_BALCAO, PREFIXO_DELIVERY, rotuloSenha } from '../../common/senha-origem';
+import { PREFIXO_BALCAO, PREFIXO_DELIVERY, PREFIXO_TOTEM, rotuloSenha } from '../../common/senha-origem';
 import {
   JUSTIFICATIVA_CUPOM_NAO_IMPRESSO,
   NfceDoTotem,
@@ -1804,7 +1804,14 @@ export class VendasService {
     alvoPreferido?: string | string[] | null, // a lista: a via do pedido alterado numa gravação só (IMP-R1-31, rodada 3)
     qrData?: string | null,
     // `cabecalho`: texto pronto que vai no ALTO da via (o destaque do pedido alterado, mig 362).
-    opcoes: { reimpressao?: boolean; documento?: DocumentoImpressao; terminalDoPdv?: string | null; cabecalho?: string; junto?: any[] } = {},
+    opcoes: {
+      reimpressao?: boolean;
+      documento?: DocumentoImpressao;
+      terminalDoPdv?: string | null;
+      cabecalho?: string;
+      junto?: any[];
+      peloServidorDaLoja?: boolean;
+    } = {},
     // O pedido de CANAL da venda (`pedidoDeCanalDaComanda`): com ele, sai a via do DELIVERY — o perfil "Cliente —
     // delivery", com os dados do pedido —, não a do balcão.
     pedidoDeCanal?: any | null,
@@ -1975,7 +1982,17 @@ export class VendasService {
     // `forma`: a que sai na via no lugar da gravada na venda (o totem cobrado no balcão, "PAGO NO CAIXA" — 16/11/2026).
     // `alvo` pode ser a LISTA das impressoras que já imprimiram a via (IMP-R1-31, rodada 3): uma gravação só para todas.
     // `junto`: as vias da cozinha do pedido alterado, na MESMA gravação da via do caixa (IMP-R1-31, rodada 4).
-    alterado?: { cabecalho: string; novos?: Set<string>; alvo?: string | string[] | null; forma?: string; junto?: any[] },
+    // `terminal` e `peloServidorDaLoja`: a via da RETIRADA na entrega (pedido do dono, 24/12/2026) sai na impressora do PDV que
+    // entregou ou cobrou; feita na nuvem numa loja com servidor, vai por comando a ele (nada desce que a refaça lá).
+    alterado?: {
+      cabecalho: string;
+      novos?: Set<string>;
+      alvo?: string | string[] | null;
+      forma?: string;
+      junto?: any[];
+      terminal?: string | null;
+      peloServidorDaLoja?: boolean;
+    },
   ): Promise<{ enfileirados: number; aviso: string | null }> {
     const [c] = await this.db
       .select()
@@ -1997,11 +2014,17 @@ export class VendasService {
       c.unidadeId ?? null,
       c.abertaPorId ?? null,
       { senha: c.senha, senhaPrefixo: c.senhaPrefixo ?? null, mesa: c.mesa, itens: viaClienteItens, total: Number(c.total), forma: alterado?.forma ?? c.forma ?? null },
-      null,
+      alterado?.terminal ?? null,
       alterado?.alvo ?? null,
       qrData,
       // Com a lista das que já imprimiram (o destino), o documento ainda dá a QUANTIDADE de vias de cada uma (IMP-R4-05, rodada 4).
-      { documento, cabecalho: alterado?.cabecalho, junto: alterado?.junto },
+      {
+        documento,
+        cabecalho: alterado?.cabecalho,
+        junto: alterado?.junto,
+        ...(alterado?.terminal ? { terminalDoPdv: alterado.terminal } : {}),
+        ...(alterado?.peloServidorDaLoja ? { peloServidorDaLoja: true } : {}),
+      },
       pedCanal,
     );
   }
@@ -2381,11 +2404,12 @@ export class VendasService {
     try {
       res = await this.db.transaction(async (tx) => {
         const taxa = Number(dto.taxaServicoPct) || 0;
-        // Senha do BALCÃO (série B). Quando o pedido já ficou retido aguardando o
-        // pagamento, ele JÁ tem senha impressa no cupom do cliente — reaproveita.
+        // Senha do TOTEM (série T, só dele — `common/senha-origem.ts`: na série B do PDV, o contador da nuvem e o do
+        // servidor da loja chegavam ao mesmo número). Quando o pedido já ficou retido aguardando o pagamento, ele JÁ tem
+        // senha impressa no cupom do cliente — reaproveita.
         const senha =
           (dto as any).senhaReservada ??
-          (await this.producao.proximaSenha(tx, tenantId, unidadeId, PREFIXO_BALCAO));
+          (await this.producao.proximaSenha(tx, tenantId, unidadeId, PREFIXO_TOTEM));
         const formaResumo =
           dto.pagamentos.length > 1 ? 'multiplo' : dto.pagamentos[0].forma;
         const [cmd] = await tx
@@ -2397,7 +2421,7 @@ export class VendasService {
             cpf: dto.cpf ?? null,
             consumo: dto.consumo ?? null,
             senha,
-            senhaPrefixo: PREFIXO_BALCAO,
+            senhaPrefixo: PREFIXO_TOTEM,
             status: 'fechada',
             idempotencyKey: dto.idempotencyKey,
             taxaServicoPct: String(taxa),
@@ -2478,7 +2502,7 @@ export class VendasService {
                 setorId: null,
                 mesa: null,
                 senha,
-                senhaPrefixo: PREFIXO_BALCAO,
+                senhaPrefixo: PREFIXO_TOTEM,
                 plataforma: dto.plataforma ?? 'Totem',
                 senhaPlataforma: dto.senhaPlataforma ?? null,
                 consumo: dto.consumo ?? null,
@@ -2527,7 +2551,7 @@ export class VendasService {
         return {
           comandaId: cmd.id,
           senha,
-          senhaPrefixo: PREFIXO_BALCAO,
+          senhaPrefixo: PREFIXO_TOTEM,
           subtotal: contaDoTotem.subtotalCentavos / 100,
           taxaServicoPct: taxa,
           total: contaDoTotem.totalCentavos / 100,
@@ -2682,7 +2706,7 @@ export class VendasService {
           setorId: null,
           mesa: null,
           senha: c.senha ?? null,
-          senhaPrefixo: c.senhaPrefixo ?? PREFIXO_BALCAO,
+          senhaPrefixo: c.senhaPrefixo ?? PREFIXO_TOTEM,
           plataforma: producao?.plataforma ?? 'Totem',
           senhaPlataforma: producao?.senhaPlataforma ?? null,
           consumo: c.consumo ?? null,

@@ -22,7 +22,7 @@ import { createHmac, randomBytes, randomUUID } from 'crypto';
 import { and, desc, eq, gte, ilike, inArray, isNotNull, isNull, ne, notInArray, or, sql, type SQL } from 'drizzle-orm';
 import { OnEvent, EventEmitter2 } from '@nestjs/event-emitter';
 import { DRIZZLE, DrizzleDB } from '../../db/drizzle.module';
-import { PREFIXO_BALCAO } from '../../common/senha-origem';
+import { PREFIXO_TOTEM } from '../../common/senha-origem';
 import { MENSAGEM_PRAZO_DO_PIX, pagoNoPixOnline, podeCancelarPagoNoPix } from '../../common/prazo-estorno-pix';
 import { textoDasEscolhas } from '../../common/adicionais';
 import { serieDaSenha } from './serie-da-senha';
@@ -69,7 +69,18 @@ import {
 } from './acerto-entregador';
 import type { EntregaNoDespacho, ResultadoDoDespachoNoKds } from '../producao-pedido/despachante-do-kds';
 import { rawDoPagamento } from './raw-do-pagamento';
-import { acrescentarNasRegras, comOCaixaDaRede, conferirRegras, documentoDoCancelamento, DocumentoImpressao, lerAcrescimo, regrasDoAcrescimo } from '../../common/regras-impressao';
+import {
+  acrescentarNasRegras,
+  comOCaixaDaRede,
+  conferirRegras,
+  documentoDoCancelamento,
+  DocumentoImpressao,
+  lerAcrescimo,
+  lojaDaRegra,
+  regrasDaLoja,
+  regrasDoAcrescimo,
+  viaDaRetiradaNaEntrega,
+} from '../../common/regras-impressao';
 import { logisticaDosPedidos } from './logistica-canal';
 import { destinosDaAlteracao, gravarJuntoComOCaixa } from './destinos-da-alteracao';
 import { EVENTO_CANCELADOS_NA_BAIXA } from './pendencias-turno';
@@ -2235,7 +2246,10 @@ export class DeliveryService {
     const ja = (naFila.rows ?? naFila)[0] ?? {};
     let enfileirados = 0;
     let aviso: string | null = null;
-    if (!ja.cliente) {
+    // A via da RETIRADA "na entrega" (pedido do dono, 24/12/2026) não sai na chegada: sai no PDV que entregar ou cobrar
+    // (`imprimirViaDaRetiradaNaEntrega`). Conta como tratada — sem ela, o pedido ficava sem marca e voltava a cada ciclo.
+    const naEntrega = await this.viaDaRetiradaSaiNaEntrega(tenantId, ped);
+    if (!ja.cliente && !naEntrega) {
       const qrData = await this.qrDespacho(tenantId, ped);
       const cupom = await this.vendas.materializarCupomCaixa(tenantId, ped.comandaId, qrData, this.documentoDoPedido(ped));
       enfileirados += cupom.enfileirados || 0;
@@ -2249,8 +2263,16 @@ export class DeliveryService {
       if (await this.producao.cozinhaEsperaOCartao(tenantId, ped.comandaId)) esperaCartao = true;
       else enfileirados += await this.producao.materializarProducaoLocal(tenantId, ped.comandaId);
     }
-    if (!esperaCartao && (enfileirados > 0 || ja.cliente || ja.producao)) await this.marcarImpressoNoServidor(ped.id);
+    if (!esperaCartao && (enfileirados > 0 || ja.cliente || ja.producao || naEntrega)) await this.marcarImpressoNoServidor(ped.id);
     return { enfileirados, aviso, ...(esperaCartao ? { esperaCartao } : {}) };
+  }
+
+  // A via da retirada sai NA ENTREGA (a escolha "Quando sai" de Configurações › Impressoras e cupons, pedido do dono de
+  // 24/12/2026): não na chegada (o aceite e o "aceito fora"), só no PDV que clica em "Entregar" ou cobra. A mesma leitura nos dois
+  // lados (ERR-436).
+  private async viaDaRetiradaSaiNaEntrega(tenantId: string, ped: any): Promise<boolean> {
+    if (this.documentoDoPedido(ped) !== 'retirada') return false;
+    return viaDaRetiradaNaEntrega(await regrasDaLoja(this.db, tenantId, lojaDaRegra('retirada', ped.unidadeId ?? null)));
   }
 
   // O documento da via de um pedido de canal (mig 327): a retirada no balcão tem a sua (pedido do
@@ -2277,8 +2299,38 @@ export class DeliveryService {
   // (iFood, 99, cardápio, telefone) sai nas impressoras da "via do delivery" (mig 327); o do totem
   // fica fora da regra (retirada no balcão), como sempre.
   private async imprimirCupomCaixaExterno(tenantId: string, ped: any) {
+    // A retirada "na entrega" (24/12/2026): a via sai no PDV que entregar ou cobrar, não aqui.
+    if (await this.viaDaRetiradaSaiNaEntrega(tenantId, ped)) return;
     const qrData = await this.qrDespacho(tenantId, ped);
     await this.vendas.materializarCupomCaixa(tenantId, ped.comandaId, qrData, this.documentoDoPedido(ped));
+  }
+
+  // A VIA DA RETIRADA NA ENTREGA (pedido do dono, 24/12/2026: "a via só sai depois que o atendente de qualquer PDV clica em
+  // entregue ou recebe o pagamento"). Sai na impressora de cupom do PDV que entregou (o `terminalId` da tela), com "PAGO NO
+  // CAIXA", a forma e a hora quando cobrou ali. Feita na nuvem numa loja com servidor, vai por comando a ele (o papel do caixa
+  // — nada desce que a refaça lá). Nunca desfaz a entrega: o resultado volta na resposta, para a tela avisar.
+  private async imprimirViaDaRetiradaNaEntrega(
+    tenantId: string,
+    row: any,
+    terminalId: string | null,
+    formaCobrada: string | null,
+  ): Promise<{ enfileirados: number; aviso: string | null } | null> {
+    if (!row?.comandaId || this.documentoDoPedido(row) !== 'retirada') return null;
+    try {
+      // A leitura da regra também fica aqui dentro: a entrega já foi gravada e nunca volta como erro por causa do papel.
+      if (!(await this.viaDaRetiradaSaiNaEntrega(tenantId, row))) return null;
+      const res = await this.vendas.materializarCupomCaixa(tenantId, row.comandaId, undefined, 'retirada', {
+        cabecalho: formaCobrada ? linhasDaViaPagaNoCaixa(formaCobrada, horaNoFuso(new Date())) : '',
+        ...(formaCobrada ? { forma: nomeDaForma(formaCobrada) } : {}),
+        terminal: terminalId,
+        peloServidorDaLoja: true,
+      });
+      if (!res?.enfileirados) this.logger.warn(`retirada ${row.id}: a via da entrega não saiu (${res?.aviso ?? 'sem impressora'})`);
+      return { enfileirados: res?.enfileirados ?? 0, aviso: res?.aviso ?? null };
+    } catch (e: any) {
+      this.logger.warn(`retirada ${row.id}: a via da entrega não saiu (${e?.message ?? e})`);
+      return { enfileirados: 0, aviso: 'A via da retirada não saiu: reimprima pelo Delivery › Painel (o pedido › 🖨 Reimprimir).' };
+    }
   }
 
   // TOTEM EM DINHEIRO COBRADO NO BALCÃO (pedido do dono, 16/11/2026): a via do caixa com a MESMA senha e "PAGO NO CAIXA" no
@@ -2930,10 +2982,15 @@ export class DeliveryService {
       this.chegada.mapaDaLoja(tenantId, atual),
       this.chegada.ajusteDaLoja(tenantId, atual).catch(() => null),
     ]);
-    const pedidos = rows
-      .filter((r) => r.tipo === 'retirada' || r.agendamento != null)
+    const daRetirada = rows.filter((r) => r.tipo === 'retirada' || r.agendamento != null);
+    // A SENHA de cada pedido (pedido do dono, 24/12/2026: "cliente chega com a numeração do pedido e está difícil encontrar"): o
+    // cliente traz o nº do app, e o papel no saco e o KDS mostram a senha — o cartão mostra os dois e a busca acha por qualquer um.
+    const senhas = await this.senhasDasVendas(tenantId, daRetirada.map((r) => r.comandaId));
+    const pedidos = daRetirada
       .map((r) => ({
         ...r,
+        senha: (r.comandaId ? senhas.get(String(r.comandaId))?.senha : null) ?? null,
+        senhaPrefixo: (r.comandaId ? senhas.get(String(r.comandaId))?.senhaPrefixo : null) ?? null,
         chegada: chegadas.get(String(r.id)) ?? null,
         grupoCanal: DeliveryService.grupoCanal(r.canal),
         // O pedido AGENDADO (mig 455) continua "agendado": a tela mostra "Agendado · começa HH:MM" (o `agendadoComeca` do
@@ -2961,6 +3018,31 @@ export class DeliveryService {
       cheguei: ajusteCheguei ? { ativo: ajusteCheguei.ativo, deNovoMin: ajusteCheguei.deNovoMin } : null,
       fusosDasLojas,
     };
+  }
+
+  /**
+   * A SENHA DA VENDA de cada pedido da retirada (a da comanda — a mesma do cartão do KDS, da TV e do papel da produção), numa
+   * consulta só para a lista inteira (V39, V85). Leitura de apoio: falhando, a lista segue sem a senha, com o motivo no log (V11) —
+   * a tela mostra só o que leu.
+   */
+  private async senhasDasVendas(
+    tenantId: string,
+    comandaIds: (string | null | undefined)[],
+  ): Promise<Map<string, { senha: number | null; senhaPrefixo: string | null }>> {
+    const mapa = new Map<string, { senha: number | null; senhaPrefixo: string | null }>();
+    const ids = [...new Set(comandaIds.filter((x): x is string => typeof x === 'string' && /^[0-9a-f-]{36}$/i.test(x)))];
+    if (!ids.length) return mapa;
+    try {
+      const r: any = await this.db.execute(sql`
+        select id::text as id, senha, senha_prefixo as "senhaPrefixo"
+          from comanda
+         where tenant_id = ${tenantId}::uuid and id = any(${`{${ids.join(',')}}`}::uuid[])`);
+      for (const x of r.rows ?? r)
+        mapa.set(String(x.id), { senha: x.senha == null ? null : Number(x.senha), senhaPrefixo: x.senhaPrefixo ?? null });
+    } catch (e: any) {
+      this.logger.warn(`retirada: a senha dos pedidos não foi lida (${e?.code ?? ''} ${e?.message ?? e})`);
+    }
+    return mapa;
   }
 
   /**
@@ -3325,7 +3407,10 @@ export class DeliveryService {
     void this.statusBackCwEmOrdem(tenantId, row, acoesDoCardapioWeb(row.tipo, ped.status, 'concluido', agendadoNoCardapioWeb(row)));
     void this.statusBackFood99(tenantId, row, 'delivered');
     void this.statusBackAnotaAi(tenantId, row, 'finalizar');
-    return row;
+    // A via da RETIRADA na entrega (pedido do dono, 24/12/2026): sai agora, na impressora do PDV que entregou ou cobrou, com
+    // "PAGO NO CAIXA" e a forma quando cobrou aqui. A resposta leva o resultado, para a tela avisar; a entrega já está feita.
+    const via = await this.imprimirViaDaRetiradaNaEntrega(tenantId, row, terminalId, sessaoId ? formaCobrada || 'dinheiro' : null);
+    return via ? { ...row, via } : row;
   }
 
   // "Avisar pronto": marca o pedido como pronto (dispara os status-backs dos canais
@@ -7663,15 +7748,14 @@ export class DeliveryService {
     const eletronico = forma !== 'dinheiro';
     const aposPagamento = eletronico || (await this.totemAposPagamento(tenantId));
 
-    // R6 — SENHA DO BALCÃO, tirada aqui. O balcão tem UMA série (B): PDV, mesa avulsa e
-    // totem bebem do mesmo contador, então nunca saem dois pedidos com o mesmo número.
-    // Antes o totem em dinheiro exibia o sequencial do `pedido_externo` (série do
-    // delivery) e, ao ser cobrado, ganhava uma senha D — dois números diferentes para o
-    // mesmo pedido, e ambos passíveis de repetir um do PDV.
+    // R6 — SENHA DO TOTEM, tirada aqui, na série T (só dele — `common/senha-origem.ts`). Antes o totem em dinheiro
+    // exibia o sequencial do `pedido_externo` (série do delivery) e, ao ser cobrado, ganhava uma senha D — dois números
+    // diferentes para o mesmo pedido; depois passou à série B do PDV, que repetia no pico (o totem vende pela nuvem e o
+    // PDV pelo servidor da loja, cada um com o seu contador — turno de 23/12/2026).
     // Sai numa transação própria porque o contador é ler-somar-gravar: fora dela, dois
     // totens pedindo ao mesmo tempo levariam o mesmo número.
     const senha = await this.db.transaction((tx) =>
-      this.producao.proximaSenha(tx, tenantId, ctx.unidadeId ?? null, PREFIXO_BALCAO),
+      this.producao.proximaSenha(tx, tenantId, ctx.unidadeId ?? null, PREFIXO_TOTEM),
     );
 
     // canal 'totem' → grupoCanal 'totem'; pago=false → "A pagar" (cobra no balcão).
@@ -7696,7 +7780,7 @@ export class DeliveryService {
       { naoAutoAceitar: aposPagamento, documentoCliente: dto.cpf },
     );
     // `senha` explícita na resposta: o totem imprime ESTE número no cupom.
-    return { ...pedido, senha, senhaPrefixo: PREFIXO_BALCAO };
+    return { ...pedido, senha, senhaPrefixo: PREFIXO_TOTEM };
   }
 
   /**

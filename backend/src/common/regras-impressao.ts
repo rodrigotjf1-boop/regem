@@ -16,6 +16,10 @@ import { grupoDoCanal } from './grupo-do-canal';
 //                 mesmas do delivery (padrão — nada muda até a loja escolher) ou a sua lista.
 //                 Pedido do dono (20/10/2026): "direcionar a impressão desse à parte e não tratar
 //                 somente como delivery".
+//                 NA ENTREGA (`naEntrega`, pedido do dono de 24/12/2026: "a via só sai depois que o atendente de qualquer
+//                 PDV clica em entregue ou recebe o pagamento"): nada sai na chegada do pedido — a via sai na impressora do
+//                 PDV que entregou ou cobrou (PDV › Balcão › Retirada / Encomendas) e a via completa da produção espera o KDS
+//                 do balcão que imprime ao avançar (`completaDaRetiradaEsperaOKds`). Com ela, a lista não é usada.
 //  • entregador — comanda do entregador: as mesmas do delivery (padrão, decisão 2A) ou a sua lista.
 //  • caixa_delivery — o papel do CAIXA DO DELIVERY: o comprovante do cancelamento de pedido de entrega, o fechamento do turno, a sangria
 //                 e o suprimento do caixa do delivery, e o acerto do entregador. Pedido do dono (22/12/2026): "via que cancela no
@@ -34,7 +38,8 @@ export type AlvoDaRegra = { id: string; vias: number };
 export type RegrasDeImpressao = {
   balcao?: { pdv: boolean; pdvVias: number; impressoras: AlvoDaRegra[] };
   delivery?: { impressoras: AlvoDaRegra[] };
-  retirada?: { mesmasDoDelivery: boolean; impressoras: AlvoDaRegra[] };
+  // `naEntrega` só existe ligado (a regra de antes, sem a chave, continua igual — o formato guardado não muda).
+  retirada?: { mesmasDoDelivery: boolean; impressoras: AlvoDaRegra[]; naEntrega?: true };
   entregador?: { mesmasDoDelivery: boolean; impressoras: AlvoDaRegra[] };
   caixa_delivery?: { impressoras: AlvoDaRegra[] };
 };
@@ -69,7 +74,12 @@ export function normalizarRegras(bruto: unknown): RegrasDeImpressao {
   const d = objeto(r.delivery);
   if (d) saida.delivery = { impressoras: lista(d.impressoras) };
   const ret = objeto(r.retirada);
-  if (ret) saida.retirada = { mesmasDoDelivery: ret.mesmasDoDelivery !== false, impressoras: lista(ret.impressoras) };
+  if (ret)
+    saida.retirada = {
+      mesmasDoDelivery: ret.mesmasDoDelivery !== false,
+      impressoras: lista(ret.impressoras),
+      ...(ret.naEntrega === true ? { naEntrega: true as const } : {}),
+    };
   const e = objeto(r.entregador);
   if (e) saida.entregador = { mesmasDoDelivery: e.mesmasDoDelivery !== false, impressoras: lista(e.impressoras) };
   const cx = objeto(r.caixa_delivery);
@@ -137,6 +147,15 @@ export function documentoDoCancelamento(ped: { tipo?: string | null; canal?: str
   const tipo = String(ped?.tipo ?? '').trim().toLowerCase() || 'entrega'; // a coluna nasce 'entrega' (o `tipoDoPedido` também)
   if (grupoDoCanal(String(ped?.canal ?? '').trim()) === 'totem') return undefined; // 'totem' e 'gogem' — a régua da via
   return tipo === 'entrega' ? 'caixa_delivery' : undefined;
+}
+
+/**
+ * A via da RETIRADA sai na ENTREGA (pedido do dono, 24/12/2026)? Com ela, nada da retirada de canal sai na chegada do pedido: a via
+ * do caixa sai na impressora do PDV que entregou ou cobrou (`enfileirarViaCliente`) e a via completa da produção espera o KDS do
+ * balcão que imprime ao avançar. Sem ela, como sempre (a via sai ao aceitar o pedido).
+ */
+export function viaDaRetiradaNaEntrega(regras: RegrasDeImpressao): boolean {
+  return regras.retirada?.naEntrega === true;
 }
 
 /** As regras da loja: a da unidade; sem ela, a da rede (unidade nula) — como os perfis de cupom. */
@@ -208,7 +227,8 @@ export function acrescentarNasRegras(vigente: unknown, acrescimo: AcrescimoDeImp
   if (acrescimo.delivery?.length) saida.delivery = { impressoras: unir(regras.delivery?.impressoras ?? [], acrescimo.delivery) };
   if (acrescimo.retirada?.length) {
     const antes = regras.retirada && !regras.retirada.mesmasDoDelivery ? regras.retirada.impressoras : [];
-    saida.retirada = { mesmasDoDelivery: false, impressoras: unir(antes, acrescimo.retirada) };
+    // A escolha "na entrega" fica: o assistente só acrescenta impressoras, nunca muda QUANDO a via sai.
+    saida.retirada = { mesmasDoDelivery: false, impressoras: unir(antes, acrescimo.retirada), ...(regras.retirada?.naEntrega ? { naEntrega: true as const } : {}) };
   }
   if (acrescimo.balcao?.length) {
     const base = regras.balcao ?? { pdv: true, pdvVias: 1, impressoras: [] };

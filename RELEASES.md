@@ -22,6 +22,26 @@
 > inclusive o marcado "depois do `.exe` 1.30.21" — a loja que só atualiza pelo ícone não tem nada disto. O que entrar depois do
 > #1824 vai marcado "**depois do `.exe` 1.30.22**".
 
+- **O turno de 23/12: a senha do totem com série própria, a via da retirada na entrega e o pedido achado pelo número que o
+  cliente traz (24/12; sem migration) — depois do `.exe` 1.30.22; a série T vale na nuvem com o deploy do merge; o resto é
+  também do servidor da loja e, na loja com servidor, só vale com o próximo `.zip`.** Pedido do dono de 24/12. (1) A venda do
+  totem tira a senha da série **T** (T-01, T-02…), separada da **B** do PDV e da mesa avulsa. Em 23/12 o PDV (pelo servidor da
+  loja) e o totem (pela nuvem, que é por onde o GoGeM vende) tiraram a MESMA B-163 com 33 s de diferença, e a mesma B-164 com 5 s
+  — cada lado tem o seu contador e o maior número usado só chega ao outro pelo sincronismo. O totem que vende pela nuvem passa à
+  série T com o deploy; o que vende pelo servidor da loja (o modo edge do totem), com o `.zip`. A TV de senhas mostra
+  "B balcão · D retirada · T totem" (a TV antiga já mostra o T-5, só a legenda fica sem o T até o `.zip`). O recibo do GoGeM mostra
+  só o número, sem a letra (mudar isso é no GoGeM). (2) Configurações ›
+  Impressoras e cupons › "Onde cada documento sai" › Via da retirada ganha **"Quando sai"**: "Na chegada do pedido" (como hoje,
+  o padrão) ou "Na entrega ao cliente" — a via sai na impressora de cupom do PDV que clica "Entregar" ou "Cobrar e entregar" em
+  PDV · Balcão › Retirada / Encomendas, com "PAGO NO CAIXA" quando foi cobrada ali; na chegada não sai nada, e a via completa da
+  produção da retirada fica para o KDS do balcão que imprime ao avançar (o "pronto" do despacho). As fichas dos setores continuam
+  saindo na chegada. **Ligar o "Na entrega ao cliente" só DEPOIS do `.zip`:** o servidor antigo ignora a escolha e segue
+  imprimindo na chegada, e o pedido que a nuvem aceitar enquanto o servidor estiver fora do ar poderia ficar sem via. (3) PDV ·
+  Balcão › Retirada /
+  Encomendas: o cartão destaca o número que o cliente recebeu (o do app ou do cardápio), com a senha do papel e o nº do Regem
+  embaixo, e o campo novo "Buscar pedido" acha por qualquer um deles ou pelo nome do cliente; o "Pedido ##252" do aviso de
+  cliente esperando vira "Pedido #252". A tela da loja com servidor é servida por ele: muda com o `.zip`. Sem `.exe`.
+
 - **O lado da tela dividida no "Pronto" do KDS, e por onde cada pedido passou na fila do Farol (23/12; sem migration) — depois
   do `.exe` 1.30.22.** Na nuvem, com o deploy do merge, a fila que o Farol lê passa a dizer os KDS da loja (com o canal e para
   onde cada um manda o pedido), em qual KDS cada pedido está e a hora do "Pronto" em cada KDS por onde ele já passou — isso já
