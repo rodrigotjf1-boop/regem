@@ -686,6 +686,22 @@
                   "atualizado": true,
                   "gerado_em": "2026-10-23T12:00:00.000Z",
                   "loja_id": "1f0c2a3b-0000-4000-8000-000000000001",
+                  "kds": [
+                    {
+                      "id": "1f0c2a3b-0000-4000-8000-000000000015",
+                      "nome": "KDS Montagem",
+                      "ativo": true,
+                      "canal": "balcao",
+                      "vai_para": "1f0c2a3b-0000-4000-8000-000000000016"
+                    },
+                    {
+                      "id": "1f0c2a3b-0000-4000-8000-000000000016",
+                      "nome": "KDS Despacho",
+                      "ativo": true,
+                      "canal": null,
+                      "vai_para": null
+                    }
+                  ],
                   "pedidos": [
                     {
                       "id": "1f0c2a3b-0000-4000-8000-000000000013",
@@ -702,6 +718,15 @@
                       "pronto_em": null,
                       "entregue_em": null,
                       "cancelado_em": null,
+                      "kds_id": "1f0c2a3b-0000-4000-8000-000000000016",
+                      "passagens": [
+                        {
+                          "kds_id": "1f0c2a3b-0000-4000-8000-000000000015",
+                          "pronto_em": "2026-10-23T12:00:00.000Z",
+                          "lado": "impar",
+                          "forcado": false
+                        }
+                      ],
                       "itens": [
                         {
                           "id": "1f0c2a3b-0000-4000-8000-000000000014",

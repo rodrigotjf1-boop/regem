@@ -1479,10 +1479,12 @@ export const api = {
   // de entrega — o servidor novo ignora; o servidor da loja ainda sem o `.zip` precisa dele para concluir.
   // `revisao` = o conteúdo que a tela mostrava (o `alteradoEm` do cartão; null = sem alteração — KDS-R6-01): o cartão alterado
   // depois da leitura volta 409 e a tela relê.
-  producaoAvancar: (id: string, equipamentoId?: string, de?: string, escopo?: 'entrega', revisao?: string | null) =>
+  // `lado` = a metade da tela dividida em que o cartão estava (23/12/2026): cada metade é uma bancada, e ele fica gravado na
+  // passagem do cartão. Só vai com a tela dividida; o servidor da loja ainda sem o `.zip` ignora.
+  producaoAvancar: (id: string, equipamentoId?: string, de?: string, escopo?: 'entrega', revisao?: string | null, lado?: 'par' | 'impar') =>
     req(`/producao/pedidos/${id}/avancar`, {
       method: 'POST',
-      body: JSON.stringify({ equipamentoId, de, escopo, ...(revisao !== undefined ? { revisao } : {}) }),
+      body: JSON.stringify({ equipamentoId, de, escopo, ...(revisao !== undefined ? { revisao } : {}), ...(lado ? { lado } : {}) }),
     }),
   // Pedido alterado (mig 362): "Visto" no cartão — o aviso grande e o som param, o item tirado sai do cartão.
   producaoVisto: (id: string, evento?: string) =>
@@ -1491,10 +1493,10 @@ export const api = {
   // traz também `aparelho` (17/11/2026): o nome do cadastro e o IP com que o aparelho chegou ao servidor (cabeçalho).
   kdsAparelhoFila: (tokenAparelho: string, canal?: string): Promise<{ pedidos?: any[]; cores?: any; aparelho?: AparelhoDaFila }> =>
     reqAparelho(`/producao/aparelho/fila${canal ? `?canal=${encodeURIComponent(canal)}` : ''}`, tokenAparelho),
-  kdsAparelhoAvancar: (tokenAparelho: string, id: string, de?: string, revisao?: string | null) =>
+  kdsAparelhoAvancar: (tokenAparelho: string, id: string, de?: string, revisao?: string | null, lado?: 'par' | 'impar') =>
     reqAparelho(`/producao/aparelho/pedidos/${encodeURIComponent(id)}/avancar`, tokenAparelho, {
       method: 'POST',
-      body: JSON.stringify({ de, ...(revisao !== undefined ? { revisao } : {}) }),
+      body: JSON.stringify({ de, ...(revisao !== undefined ? { revisao } : {}), ...(lado ? { lado } : {}) }),
     }),
   // "Liberar com a senha do gerente" no KDS físico (mig 547): o KDS sai do token.
   kdsAparelhoLiberarTela: (tokenAparelho: string, senha: string) =>

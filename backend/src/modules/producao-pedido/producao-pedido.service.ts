@@ -92,7 +92,16 @@ import { TIPOS_DE_AVISO, avisosDoKds, lerAvisosDoKds } from '../../common/avisos
 import { aberturaDoKds, lerAberturaDoKds, mudancasDaAbertura, semCarimbo } from '../../common/abertura-do-kds';
 import { codigoRepetido, codigosDoKds, lerCodigosDoKds, mudancasDosCodigos, type CodigosDoKds } from '../../common/codigos-do-kds';
 import { chaveDaRota, chaveDoVaiDaLoja, conferirRota, diferencasDaRota, rotaDaLoja } from '../../common/rota-kds';
-import { comVaiDaLoja, conferirProximoKds, kdsQueChegamA, lerEstacoes, proximoEfetivo, recebeDeOutroKds, type TelaDaCorrente } from '../../common/fluxo-kds';
+import {
+  comVaiDaLoja,
+  conferirProximoKds,
+  kdsQueChegamA,
+  lerEstacoes,
+  proximoEfetivo,
+  recebeDeOutroKds,
+  type LadoDaTela,
+  type TelaDaCorrente,
+} from '../../common/fluxo-kds';
 import {
   correnteDosKds as correnteDosKdsComum,
   correntesDasLojas,
@@ -4764,6 +4773,8 @@ export class ProducaoPedidoService {
   // `destinoVisto` = a ESTAÇÃO em que a tela viu o cartão (o `destinoEquipamentoId` lido; null = sem estação) — o
   // "Finalizar todos" a manda (KDS-R1-43): a tela sem "Este KDS" não tem o `equipamentoId` para conferir, e o cartão que
   // outra tela passou à estação seguinte (de novo "recebido") casava com a etapa vista. Ausente, como antes.
+  // `lado` = a metade da tela dividida em que o cartão estava ('par' ou 'impar'; ausente = a tela inteira ou a tela antiga):
+  // fica na passagem gravada no "Pronto", para dizer em qual das duas bancadas ele foi feito. Não decide nada aqui.
   // Tudo o que é conferido aqui contra a LEITURA vale na gravação: a condição exige a etapa, a estação e a revisão lidas.
   async avancar(
     tenantId: string,
@@ -4774,6 +4785,7 @@ export class ProducaoPedidoService {
     de?: string,
     revisao?: string | null,
     destinoVisto?: string | null,
+    lado?: LadoDaTela,
   ) {
     const p = await this.carregar(tenantId, pedidoId);
     if (p.status === 'cancelado')
@@ -4816,7 +4828,7 @@ export class ProducaoPedidoService {
     const estacao = p.destinoEquipamentoId ?? equipamentoId ?? null;
     if (novo === 'pronto' && estacao) {
       const proximo = await this.proximoDaEstacao(tenantId, estacao, p.unidadeId ?? null);
-      if (proximo) return this.passarAdiante(tenantId, p, estacao, proximo);
+      if (proximo) return this.passarAdiante(tenantId, p, estacao, proximo, lado);
     }
     const patch: any = { status: novo };
     // O começo do preparo é o PRIMEIRO: o cartão que passou de estação não perde a hora em que a cozinha começou.
@@ -4985,9 +4997,10 @@ export class ProducaoPedidoService {
 
   // A estação marcou PRONTO e tem "próximo KDS": o cartão passa para lá e começa como recebido, e a passagem fica no
   // cartão (`estacoes`, mig 334) para o despacho mostrar o andamento. Não é o pronto do PEDIDO: nada vai ao canal nem ao
-  // painel de delivery — o aviso de pronto sai quando o pedido termina (no último KDS ou no despacho).
-  private async passarAdiante(tenantId: string, p: any, estacao: string, proximoLido: string) {
-    const passagens = [...lerEstacoes(p.estacoes), { kds: estacao, pronto: new Date().toISOString() }];
+  // painel de delivery — o aviso de pronto sai quando o pedido termina (no último KDS ou no despacho). `lado` (a metade da tela
+  // dividida em que o cartão estava) vai junto na passagem: diz em qual das duas bancadas ele foi feito.
+  private async passarAdiante(tenantId: string, p: any, estacao: string, proximoLido: string, lado?: LadoDaTela) {
+    const passagens = [...lerEstacoes(p.estacoes), { kds: estacao, pronto: new Date().toISOString(), ...(lado ? { lado } : {}) }];
     // A estação imprime ao marcar pronto, se o ajuste DELA pede (a etapa é dela). IMP-R4-01 (rodada 4): a ficha é preparada aqui e
     // gravada NA transação da passagem — antes ela era gravada depois e a falha deixava o cartão na estação seguinte sem a ficha.
     const fichas = await this.fichasDaEtapa(tenantId, { ...p, destinoEquipamentoId: estacao }, 'pronto').catch((e) => {
