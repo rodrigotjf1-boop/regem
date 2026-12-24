@@ -57,8 +57,8 @@ async function baixaBuf(url: string): Promise<{ buf: Buffer; ct: string } | null
   }
 }
 
-// Baixa uma imagem já pequena (miniatura). Só PNG/JPEG (pdfkit não lê webp).
-async function baixarImagem(url?: string | null, lado = 160): Promise<Buffer | null> {
+// Baixa uma imagem já pequena (miniatura). Só PNG/JPEG (pdfkit não lê webp). Usada também pelo cardápio de papel (o logotipo).
+export async function baixarImagem(url?: string | null, lado = 160): Promise<Buffer | null> {
   if (!url) return null;
   // 1ª tentativa: versão redimensionada pelo Supabase.
   let r = await baixaBuf(urlMiniatura(url, lado));

@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { minimoDasEscolhas } from '../../../common/minimo-das-escolhas';
 import { AtlasDeLetras, Tela } from '../../mister/grafico/tela';
 import { BYTES_DO_CARDAPIO, DADOS_DO_CARDAPIO, INDICE_DO_CARDAPIO, TamanhoDoCardapio } from './fonte-do-cardapio';
 
@@ -97,16 +98,7 @@ export function precoDoItem(p: any): { preco: string; de: string | null } {
     return { preco: brl(venda), de: de !== null && de > venda ? brl(de) : null };
   }
   const grupos = Array.isArray(p?.grupos) ? p.grupos : [];
-  let minimo = 0;
-  for (const g of grupos) {
-    const precisa = Math.max(Number(g?.min) || 0, g?.obrigatorio ? 1 : 0);
-    if (!precisa) continue;
-    const precos = (Array.isArray(g?.opcoes) ? g.opcoes : [])
-      .filter((o: any) => !o?.informativa)
-      .map((o: any) => numero(o?.precoDelta) ?? 0)
-      .sort((a: number, b: number) => a - b);
-    minimo += precos.slice(0, precisa).reduce((s: number, n: number) => s + Math.max(0, n), 0);
-  }
+  const minimo = minimoDasEscolhas(grupos);
   if (minimo > 0) return { preco: `a partir de ${brl(minimo)}`, de: null };
   return { preco: grupos.length ? 'Monte o seu' : 'Consulte', de: null };
 }

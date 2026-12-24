@@ -1,0 +1,380 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Regem — Cardápio de papel (protótipo)</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Archivo:wght@600;700;800&family=Figtree:wght@400;500;600;700&family=JetBrains+Mono:wght@500;700&display=swap" rel="stylesheet">
+<style>
+/* PROTÓTIPO — "Cardápio de papel" (versão 1, PA-1 a PA-12, com a recomendada primeiro). Item 3.27 do plano do ecossistema de
+   agentes (AG11, puxado para a frente): no estado do Rio, em Goiás, no Ceará e em Santa Catarina, e em cidades como Campinas e
+   Belo Horizonte, a lei pede o cardápio impresso — o QR code sozinho não basta. O Regem já tem o PDF que vai pelo WhatsApp, com
+   o preço do cardápio digital e as fotos; falta o da loja, com o preço do balcão, pronto para imprimir, e o aviso de que o papel
+   ficou com preço antigo. Dados de exemplo; nada aqui fala com o Regem. Tokens do Regem (.app-light). Nenhuma barra de rolagem
+   horizontal em largura nenhuma (V45). */
+:root{
+  --bg:#F1F4F8; --card:#FFFFFF; --ink:#132536; --ink-2:#43586C; --ink-3:#5F7286; --line:#DEE5EC; --line-2:#C8D2DC;
+  --gold:#E8A845; --on-gold:#281B06; --navy:#0F2230; --ok:#157F5A; --ok-bg:#E3F4EC; --crit:#B93232; --crit-bg:#FBE9E9;
+  --warn:#9A4B1C; --warn-bg:#FCEDE4; --info:#2C6699; --info-bg:#E6F0F8; --radius:12px; --soft:#F7F9FB; --chip:#EEF2F6; --foco:#3A7FB8;
+  --display:'Archivo',system-ui,sans-serif; --body:'Figtree',system-ui,sans-serif; --mono:'JetBrains Mono',ui-monospace,monospace;
+}
+*{box-sizing:border-box}
+html,body{margin:0}
+body{font-family:var(--body);background:var(--bg);color:var(--ink);font-size:15px;line-height:1.45;overflow-wrap:break-word}
+button,input,select{font:inherit;color:inherit}
+button{cursor:pointer}
+:focus-visible{outline:3px solid var(--foco);outline-offset:2px}
+[hidden]{display:none!important}
+.app{display:grid;grid-template-columns:232px minmax(0,1fr);min-height:100vh}
+.lado{background:var(--navy);color:#C9D6E2;padding:16px 10px}
+.lado .marca{padding:4px 8px 16px;color:#fff;font-family:var(--display);font-weight:700;font-size:18px}
+.lado a{display:block;padding:9px 12px;border-radius:10px;color:inherit;text-decoration:none;font-weight:600;font-size:14px}
+.lado a.sub{padding-left:26px;font-weight:500}
+.lado a[aria-current]{background:rgba(232,168,69,.18);color:#fff;box-shadow:inset 3px 0 0 var(--gold)}
+main{min-width:0;padding:20px 24px 80px;container-type:inline-size}
+.trilha{font-family:var(--display);font-size:11px;font-weight:700;letter-spacing:.14em;text-transform:uppercase;color:#8A5E0E}
+h1{font-family:var(--display);font-size:26px;margin:2px 0 14px;text-wrap:balance}
+.abas{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:16px}
+.aba{min-height:40px;padding:8px 14px;border-radius:10px;border:1px solid var(--line-2);background:var(--card);color:var(--ink-2);font-weight:600;font-size:14px}
+.aba[aria-selected="true"]{background:var(--gold);border-color:var(--gold);color:var(--on-gold);font-weight:700}
+.prot{display:flex;flex-wrap:wrap;align-items:center;gap:6px;background:#FFF8EA;border:1px dashed #D9A649;border-radius:10px;padding:8px 10px;margin-bottom:14px;font-size:13px}
+.prot b{color:#6B4505}
+.prot button{min-height:32px;padding:4px 10px;border-radius:8px;border:1px solid #D9A649;background:var(--card);font-weight:600;font-size:13px}
+.prot button[aria-pressed="true"]{background:#6B4505;border-color:#6B4505;color:#fff}
+.bt{display:inline-flex;align-items:center;justify-content:center;gap:7px;min-height:40px;padding:6px 14px;border-radius:10px;border:1px solid var(--line-2);background:var(--card);font-weight:600;font-size:14px;text-align:center}
+.bt:hover{border-color:var(--ink-3)}
+.bt.pri{background:var(--gold);border-color:var(--gold);color:var(--on-gold);font-weight:700}
+.bt[disabled]{opacity:.5;cursor:not-allowed}
+.acoes{display:flex;flex-wrap:wrap;gap:8px}
+.aviso{border-left:4px solid var(--warn);background:var(--warn-bg);padding:10px 12px;border-radius:8px;font-size:14px;margin-bottom:12px}
+.aviso.info{border-color:var(--info);background:var(--info-bg)}
+.aviso.crit{border-color:var(--crit);background:var(--crit-bg)}
+.aviso p{margin:0} .aviso p + p{margin-top:4px} .aviso .acoes{margin-top:8px}
+.sub{font-size:13px;color:var(--ink-2)}
+.quadro{background:var(--card);border:1px solid var(--line);border-radius:var(--radius);padding:16px 18px;display:grid;gap:10px;margin-bottom:16px;min-width:0}
+.quadro h2{font-family:var(--display);font-size:18px;margin:0;text-wrap:balance}
+.quadro p{margin:0;max-width:82ch}
+.quadro ul,.quadro ol{margin:0;padding-left:20px;display:grid;gap:8px}
+.quadro li{max-width:88ch}
+.rec{display:inline-block;background:var(--ok-bg);color:#116A4A;font-weight:700;font-size:12px;border-radius:999px;padding:1px 8px;margin-left:4px}
+.lados{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr));gap:12px}
+.lado-q{border:1px solid var(--line);border-radius:12px;padding:12px 14px;display:grid;gap:8px;align-content:start;background:var(--soft);min-width:0}
+.lado-q > b{font-family:var(--display);font-size:14px}
+
+/* Cadastros › Cardápio */
+.cena{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,520px);gap:16px;align-items:start}
+.cena > *{min-width:0}
+.sub-abas{display:flex;flex-wrap:wrap;align-items:center;gap:6px;border-bottom:1px solid var(--line);padding-bottom:8px;margin-bottom:12px}
+.sub-abas span{padding:6px 10px;font-weight:600;font-size:14px;color:var(--ink-2)}
+.sub-abas span.sim{color:#8A5E0E;box-shadow:inset 0 -2px 0 var(--gold)}
+.sub-abas .acoes{margin-left:auto}
+.itens{list-style:none;margin:0;padding:0;background:var(--card);border:1px solid var(--line);border-radius:var(--radius)}
+.itens li{display:flex;flex-wrap:wrap;justify-content:space-between;gap:4px 12px;padding:10px 14px;border-bottom:1px solid var(--line)}
+.itens li:last-child{border-bottom:none}
+.itens .cat{background:var(--soft);font-family:var(--display);font-weight:700;font-size:13px}
+.num{font-family:var(--mono);font-size:13.5px;font-variant-numeric:tabular-nums}
+.gaveta{background:var(--card);border:1px solid var(--line);border-radius:16px;box-shadow:0 10px 30px rgba(15,34,48,.12);display:flex;flex-direction:column}
+.gaveta header{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:14px 18px;border-bottom:1px solid var(--line)}
+.gaveta h3{font-family:var(--display);font-size:18px;margin:0}
+.gaveta .corpo{padding:14px 18px;display:grid;gap:14px}
+.gaveta footer{display:flex;flex-wrap:wrap;gap:8px;justify-content:flex-end;padding:12px 18px;border-top:1px solid var(--line);background:var(--soft);border-radius:0 0 16px 16px}
+.gaveta footer .bt{flex:1 1 150px}
+fieldset{border:0;margin:0;padding:0;display:grid;gap:8px;min-width:0}
+legend{font-family:var(--display);font-weight:700;font-size:14px;padding:0;margin-bottom:6px}
+.op{display:grid;grid-template-columns:auto minmax(0,1fr);gap:2px 10px;align-items:start;border:1px solid var(--line-2);border-radius:12px;padding:10px 12px}
+.op input{margin-top:3px;width:18px;height:18px;accent-color:#9A6A12}
+.op b{font-size:14.5px}
+.op small{grid-column:2;color:var(--ink-2);font-size:13px}
+.op:has(input:checked){border-color:var(--gold);background:#FFF8EA}
+.chips{display:flex;flex-wrap:wrap;gap:6px}
+.chip{min-height:36px;padding:4px 12px;border-radius:999px;border:1px solid var(--line-2);background:var(--card);font-weight:600;font-size:13.5px}
+.chip[aria-pressed="true"]{background:var(--navy);border-color:var(--navy);color:#fff}
+.mudou{list-style:none;margin:6px 0 0;padding:0;display:grid;gap:4px;font-size:14px}
+.mudou li{display:flex;flex-wrap:wrap;justify-content:space-between;gap:2px 12px}
+
+/* as folhas */
+.folhas{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,420px),1fr));gap:18px;align-items:start}
+figure{margin:0;display:grid;gap:8px;min-width:0}
+figcaption{font-size:13.5px;color:var(--ink-2)}
+figcaption b{display:block;color:var(--ink);font-family:var(--display);font-size:15px}
+.folha{background:#fff;border:1px solid var(--line-2);box-shadow:0 6px 18px rgba(15,34,48,.12);padding:26px 24px 16px;color:#000;font-family:Arial,Helvetica,sans-serif;font-size:12.5px;line-height:1.35;container-type:inline-size}
+.folha .topo{display:flex;align-items:center;gap:12px;border-bottom:2px solid var(--gold);padding-bottom:10px;margin-bottom:12px}
+.folha .logo{width:42px;height:42px;border-radius:8px;background:var(--navy);color:#fff;display:grid;place-items:center;font-weight:700;flex:none}
+.folha .topo strong{font-size:19px;display:block}
+.folha h4{font-size:13.5px;letter-spacing:.04em;margin:0 0 6px;border-bottom:1px solid #999;padding-bottom:3px;text-transform:uppercase}
+.colunas{columns:2;column-gap:20px}
+.bloco{break-inside:avoid;margin:0 0 12px}
+.linha{display:flex;gap:6px;align-items:baseline;font-weight:700}
+.linha span:first-child{min-width:0}
+.linha i{flex:1 1 10px;border-bottom:1px dotted #777;transform:translateY(-3px)}
+.linha .p{white-space:nowrap}
+.linha.var{font-weight:400}
+.folha p{margin:0 0 6px}
+.desc{color:#333;font-size:11.5px}
+.alerg{color:#333;font-size:10.5px}
+.rodape{border-top:1px solid #999;margin-top:8px;padding-top:6px;font-size:10.5px;color:#333}
+.grande{font-size:18px}
+.grande .colunas{columns:1}
+.grande .desc{font-size:16px}
+.grande .alerg{font-size:14.5px}
+.grande h4{font-size:19px}
+.grande .rodape{font-size:12.5px}
+.texto{white-space:pre-wrap;font-family:var(--mono);font-size:12.5px;background:#fff;border:1px solid var(--line-2);border-radius:8px;padding:14px;margin:0;overflow-wrap:anywhere}
+@container (max-width:340px){.colunas{columns:1}}
+@container (max-width:900px){.cena{grid-template-columns:minmax(0,1fr)}}
+#toast{position:fixed;left:0;right:0;margin:0 auto;width:fit-content;bottom:22px;background:var(--navy);color:#fff;padding:11px 18px;border-radius:12px;font-weight:600;z-index:60;max-width:calc(100% - 32px)}
+@media (max-width:900px){.app{grid-template-columns:minmax(0,1fr)}.lado{display:none}main{padding:16px 14px 80px}}
+@media (prefers-reduced-motion:reduce){*{transition:none!important}}
+</style>
+</head>
+<body>
+<div class="app">
+  <nav class="lado" aria-label="Menu do Regem">
+    <div class="marca">Regem</div>
+    <a href="#">Painel</a><a href="#">Vendas</a><a href="#">Estoque</a><a href="#">Cadastros</a>
+    <a href="#" class="sub" aria-current="page">Cardápio</a>
+    <a href="#">Delivery</a><a href="#">Configurações</a>
+  </nav>
+  <main>
+    <div class="trilha">Cadastros › Cardápio</div>
+    <h1>Cardápio de papel</h1>
+    <div class="abas" role="tablist" aria-label="Partes do protótipo">
+      <button class="aba" role="tab" id="t1" aria-controls="p1" aria-selected="true">O que achei</button>
+      <button class="aba" role="tab" id="t2" aria-controls="p2" aria-selected="false" tabindex="-1">Na tela</button>
+      <button class="aba" role="tab" id="t3" aria-controls="p3" aria-selected="false" tabindex="-1">As folhas</button>
+      <button class="aba" role="tab" id="t4" aria-controls="p4" aria-selected="false" tabindex="-1">Notas e decisões</button>
+    </div>
+
+    <section id="p1" role="tabpanel" aria-labelledby="t1">
+      <div class="quadro">
+        <h2>Por que o papel</h2>
+        <p>A lei de alguns lugares pede o cardápio impresso na loja, com o nome e o preço de cada prato. O QR code vale só como um extra.</p>
+        <ul>
+          <li><b>Estados inteiros:</b> Rio de Janeiro (Lei 10.032/2023), Goiás (Lei 22.517/2023), Santa Catarina (Lei 19.688/2026) e Ceará (Lei 18.543/2023, que aceita também um aparelho da loja).</li>
+          <li><b>Cidades:</b> Campinas (Decreto 22.605/2023) e Belo Horizonte (Lei 11.945, impresso ou tablet).</li>
+          <li><b>No país inteiro:</b> a lista de preços também fica do lado de fora, na entrada (Decreto 5.903/2006).</li>
+        </ul>
+        <p class="sub">Fontes lidas em 14/12/2026: as páginas dos governos e da prefeitura; a do Rio, pela notícia da publicação. O Regem mostra a regra e não diz que a loja está em dia com a lei.</p>
+      </div>
+      <div class="lados">
+        <div class="lado-q"><b>Hoje</b>
+          <p>O Regem monta um PDF do cardápio para mandar pelo WhatsApp: com fotos e com o preço do <b>cardápio digital</b>.</p>
+          <p>Para ter o papel na mesa, a loja faz a arte por fora. Quando o preço muda, ninguém avisa que o papel ficou velho.</p>
+        </div>
+        <div class="lado-q"><b>Como fica</b>
+          <p>Cadastros › Cardápio ganha o botão <b>Cardápio de papel</b>: escolher a folha, baixar e imprimir, com o preço do <b>balcão</b>.</p>
+          <p>O Regem guarda os preços da folha que saiu. Mudou um deles, a tela mostra quais e oferece a folha nova.</p>
+        </div>
+      </div>
+    </section>
+
+    <section id="p2" role="tabpanel" aria-labelledby="t2" hidden>
+      <div class="prot" role="group" aria-label="Estado mostrado">
+        <b>Ver:</b>
+        <button type="button" data-estado="mudou" aria-pressed="true">preços mudaram</button>
+        <button type="button" data-estado="primeira" aria-pressed="false">primeira vez</button>
+        <button type="button" data-estado="igual" aria-pressed="false">papel em dia</button>
+        <button type="button" data-estado="vazio" aria-pressed="false">nada para imprimir</button>
+        <button type="button" data-estado="erro" aria-pressed="false">não carregou</button>
+        <button type="button" data-estado="loja" aria-pressed="false">no servidor da loja</button>
+      </div>
+      <div class="cena">
+        <div>
+          <div class="sub-abas">
+            <span class="sim">Produtos</span><span>Complementos</span><span>Opções</span><span>Alérgenos</span>
+            <div class="acoes"><button type="button" class="bt">＋ Novo produto</button><button type="button" class="bt" id="abre-papel">🖨 Cardápio de papel</button></div>
+          </div>
+          <div class="aviso" id="faixa">
+            <p><b>O cardápio de papel está com 2 preços antigos.</b> A última folha saiu em 12/12/2026.</p>
+            <ul class="mudou">
+              <li><span>X-Burger</span><span class="num">R$ 20,00 → R$ 22,00</span></li>
+              <li><span>Suco de laranja · 500 ml</span><span class="num">R$ 9,00 → R$ 10,00</span></li>
+            </ul>
+            <p class="sub">Também entrou no cardápio: Milk-shake de morango.</p>
+            <div class="acoes"><button type="button" class="bt pri">Baixar a folha nova</button><button type="button" class="bt">Não uso mais o papel</button></div>
+          </div>
+          <ul class="itens">
+            <li class="cat">Lanches</li>
+            <li><span>X-Burger</span><span class="num">R$ 22,00</span></li>
+            <li><span>X-Bacon</span><span class="num">R$ 26,00</span></li>
+            <li class="cat">Bebidas</li>
+            <li><span>Suco de laranja</span><span class="num">300 ml R$ 7,00 · 500 ml R$ 10,00</span></li>
+            <li><span>Refrigerante lata</span><span class="num">R$ 6,00</span></li>
+          </ul>
+        </div>
+        <div class="gaveta" role="region" aria-labelledby="g-titulo">
+          <header><h3 id="g-titulo">Cardápio de papel</h3><button type="button" class="bt" aria-label="Fechar">✕</button></header>
+          <div class="corpo" id="g-corpo">
+            <p class="sub" id="g-ultima">Última folha: cardápio da mesa, 12/12/2026 às 15:10, por Ana.</p>
+            <fieldset><legend>O que imprimir</legend>
+              <label class="op"><input type="radio" name="tipo" checked><b>Cardápio da mesa</b><small>Folha A4 com as categorias, a descrição e o preço.</small></label>
+              <label class="op"><input type="radio" name="tipo"><b>Lista de preços da porta</b><small>Só o nome e o preço, para o lado de fora.</small></label>
+              <label class="op"><input type="radio" name="tipo"><b>Texto para a gráfica de braile</b><small>Um arquivo de texto com o nome, a descrição e o preço.</small></label>
+            </fieldset>
+            <fieldset><legend>Tamanho da letra</legend>
+              <div class="chips"><button type="button" class="chip" aria-pressed="true">Normal, duas colunas</button><button type="button" class="chip" aria-pressed="false">Grande, uma coluna</button></div>
+            </fieldset>
+            <fieldset><legend>O que vai na folha</legend>
+              <label class="op"><input type="checkbox" checked><b>A descrição</b></label>
+              <label class="op"><input type="checkbox" checked><b>Os adicionais pagos</b><small>Uma linha por categoria quando são os mesmos.</small></label>
+              <label class="op"><input type="checkbox" checked><b>Os alérgenos</b><small>Só dos produtos informados, com o recado da loja.</small></label>
+              <label class="op"><input type="checkbox"><b>"A taxa de serviço de 10% é opcional"</b></label>
+            </fieldset>
+            <fieldset><legend>Categorias</legend>
+              <div class="chips"><button type="button" class="chip" aria-pressed="true">Lanches</button><button type="button" class="chip" aria-pressed="true">Bebidas</button><button type="button" class="chip" aria-pressed="true">Sobremesas</button></div>
+            </fieldset>
+            <p class="sub">O preço da folha é o do balcão. No estado do Rio, em Goiás, no Ceará e em Santa Catarina, e em cidades como Campinas e Belo Horizonte, a lei pede o cardápio de papel além do QR code.</p>
+          </div>
+          <div class="corpo" id="g-outro" hidden></div>
+          <footer><button type="button" class="bt">Fechar</button><button type="button" class="bt pri" id="baixar">Baixar o PDF</button></footer>
+        </div>
+      </div>
+    </section>
+
+    <section id="p3" role="tabpanel" aria-labelledby="t3" hidden>
+      <div class="prot" role="group" aria-label="Tamanho da letra das folhas">
+        <b>Letra:</b>
+        <button type="button" data-letra="normal" aria-pressed="true">normal</button>
+        <button type="button" data-letra="grande" aria-pressed="false">grande</button>
+      </div>
+      <div class="folhas">
+        <figure>
+          <figcaption><b>Cardápio da mesa</b>A4, preto no branco, sem foto: gasta pouca tinta e sai em qualquer impressora.</figcaption>
+          <div class="folha" data-folha>
+            <div class="topo"><div class="logo">LE</div><div><strong>Lanchonete Exemplo</strong>Cardápio</div></div>
+            <div class="colunas">
+              <div class="bloco"><h4>Lanches</h4>
+                <p class="alerg">Adicionais: bacon + R$ 4,00 · queijo + R$ 3,00 · ovo + R$ 2,50</p>
+                <div class="linha"><span>X-Burger</span><i></i><span class="p">R$ 22,00</span></div>
+                <p><span class="desc">Pão, hambúrguer de 120 g, queijo e molho da casa.</span><br><span class="alerg">Contém trigo (glúten) e leite.</span></p>
+                <div class="linha"><span>X-Bacon</span><i></i><span class="p">R$ 26,00</span></div>
+                <p><span class="desc">Pão, hambúrguer de 120 g, queijo e bacon.</span></p>
+              </div>
+              <div class="bloco"><h4>Bebidas</h4>
+                <div class="linha"><span>Suco de laranja</span></div>
+                <div class="linha var"><span>300 ml</span><i></i><span class="p">R$ 7,00</span></div>
+                <div class="linha var"><span>500 ml</span><i></i><span class="p">R$ 10,00</span></div>
+                <div class="linha" style="margin-top:6px"><span>Refrigerante lata</span><i></i><span class="p">R$ 6,00</span></div>
+              </div>
+              <div class="bloco"><h4>Sobremesas</h4>
+                <div class="linha"><span>Pudim</span><i></i><span class="p">R$ 9,00</span></div>
+                <p><span class="alerg">Contém leite e ovos.</span></p>
+              </div>
+            </div>
+            <div class="rodape">Sem indicação ao lado do produto, pergunte à equipe sobre os alérgenos. Nossa cozinha prepara alimentos com leite, trigo, ovos, soja, amendoim e castanhas.<br>Preços de 24/12/2026 · página 1 de 1</div>
+          </div>
+        </figure>
+        <figure>
+          <figcaption><b>Lista de preços da porta</b>Só o nome e o preço, na ordem do cardápio.</figcaption>
+          <div class="folha" data-folha>
+            <div class="topo"><div class="logo">LE</div><div><strong>Lanchonete Exemplo</strong>Lista de preços</div></div>
+            <div class="colunas">
+              <div class="bloco"><h4>Lanches</h4>
+                <div class="linha"><span>X-Burger</span><i></i><span class="p">R$ 22,00</span></div>
+                <div class="linha"><span>X-Bacon</span><i></i><span class="p">R$ 26,00</span></div></div>
+              <div class="bloco"><h4>Bebidas</h4>
+                <div class="linha"><span>Suco de laranja, 300 ml</span><i></i><span class="p">R$ 7,00</span></div>
+                <div class="linha"><span>Suco de laranja, 500 ml</span><i></i><span class="p">R$ 10,00</span></div>
+                <div class="linha"><span>Refrigerante lata</span><i></i><span class="p">R$ 6,00</span></div></div>
+              <div class="bloco"><h4>Sobremesas</h4>
+                <div class="linha"><span>Pudim</span><i></i><span class="p">R$ 9,00</span></div></div>
+            </div>
+            <div class="rodape">Preços de 24/12/2026 · página 1 de 1</div>
+          </div>
+        </figure>
+        <figure>
+          <figcaption><b>Texto para a gráfica de braile</b>Um arquivo .txt corrido, sem tabela nem desenho.</figcaption>
+          <pre class="texto">LANCHONETE EXEMPLO
+Cardápio com os preços de 24/12/2026
+
+LANCHES
+Adicionais: bacon, mais R$ 4,00; queijo, mais R$ 3,00; ovo, mais R$ 2,50.
+X-Burger. R$ 22,00. Pão, hambúrguer de 120 g, queijo e molho da casa. Contém trigo (glúten) e leite.
+X-Bacon. R$ 26,00. Pão, hambúrguer de 120 g, queijo e bacon.
+
+BEBIDAS
+Suco de laranja. 300 ml: R$ 7,00. 500 ml: R$ 10,00.
+Refrigerante lata. R$ 6,00.</pre>
+        </figure>
+      </div>
+    </section>
+
+    <section id="p4" role="tabpanel" aria-labelledby="t4" hidden>
+      <div class="quadro">
+        <h2>Decisões (a recomendada primeiro)</h2>
+        <ol>
+          <li><b>PA-1 · Qual preço.</b> O do balcão, sem a promoção do cardápio digital: é o que a pessoa paga na loja. <span class="rec">recomendada</span></li>
+          <li><b>PA-2 · O que entra.</b> O produto ativo que a loja vende no balcão, nas categorias ligadas e na ordem do cadastro, também onde ele "também aparece". O esgotado de hoje continua na folha: papel não muda por dia. <span class="rec">recomendada</span></li>
+          <li><b>PA-3 · Três folhas.</b> Cardápio da mesa, lista de preços da porta e texto para a gráfica de braile. <span class="rec">recomendada</span></li>
+          <li><b>PA-4 · Letra grande</b> como opção, em uma coluna, para quem enxerga pouco. <span class="rec">recomendada</span></li>
+          <li><b>PA-5 · Alérgenos.</b> Só o do produto informado, com o recado de cautela da loja no pé. O produto sem informação manda perguntar à equipe, e o papel nunca diz "não contém". <span class="rec">recomendada</span></li>
+          <li><b>PA-6 · Sem foto,</b> preto no branco. O PDF com foto continua no WhatsApp. <span class="rec">recomendada</span></li>
+          <li><b>PA-7 · O papel velho.</b> O Regem guarda os preços de cada folha e mostra em Cadastros › Cardápio o que mudou, de quanto para quanto. "Baixar a folha nova" resolve; "Não uso mais o papel" cala. <span class="rec">recomendada</span></li>
+          <li><b>PA-8 · A data dos preços</b> no pé de cada página: dá para conferir na mesa se a folha é a de agora. <span class="rec">recomendada</span></li>
+          <li><b>PA-9 · Quem baixa.</b> Presidente, gerente e supervisão com o cadastro no perfil, a mesma régua de mudar o produto. <span class="rec">recomendada</span></li>
+          <li><b>PA-10 · Só na nuvem.</b> No servidor da loja o botão explica e aponta o endereço da nuvem. <span class="rec">recomendada</span></li>
+          <li><b>PA-11 · Os adicionais pagos.</b> Uma linha por categoria quando todos os produtos dela têm os mesmos; se não, no próprio produto. <span class="rec">recomendada</span></li>
+          <li><b>PA-12 · A lei na tela.</b> Uma frase com os lugares que pedem o papel. O Regem não diz que a loja está em dia. <span class="rec">recomendada</span></li>
+        </ol>
+      </div>
+      <div class="quadro">
+        <h2>Como entra</h2>
+        <ul>
+          <li>Uma entrega só: a folha, a tela e o aviso do preço antigo. Uma tabela nova, só na nuvem (a folha que saiu e os preços dela).</li>
+          <li>Fora desta entrega: avisar pelo Mister quando o papel ficou velho e comparar a foto do papel com o cadastro.</li>
+          <li>A confirmar: a cidade de cada loja pode ter lei própria.</li>
+        </ul>
+      </div>
+    </section>
+  </main>
+</div>
+<div id="toast" role="status" hidden></div>
+<script>
+(function () {
+  const $ = (s, r = document) => r.querySelector(s);
+  const $$ = (s, r = document) => [...r.querySelectorAll(s)];
+  const toast = (t) => { const el = $('#toast'); el.textContent = t; el.hidden = false; clearTimeout(toast.h); toast.h = setTimeout(() => (el.hidden = true), 2600); };
+  const abas = $$('.aba');
+  const ir = (aba) => abas.forEach((a) => {
+    const sim = a === aba;
+    a.setAttribute('aria-selected', String(sim));
+    a.tabIndex = sim ? 0 : -1;
+    $('#' + a.getAttribute('aria-controls')).hidden = !sim;
+  });
+  abas.forEach((a, i) => {
+    a.addEventListener('click', () => ir(a));
+    a.addEventListener('keydown', (e) => {
+      if (e.key !== 'ArrowRight' && e.key !== 'ArrowLeft') return;
+      const n = abas[(i + (e.key === 'ArrowRight' ? 1 : abas.length - 1)) % abas.length];
+      n.focus(); ir(n);
+    });
+  });
+  const grupo = (attr, aplicar) => {
+    const bts = $$('[data-' + attr + ']');
+    bts.forEach((b) => b.addEventListener('click', () => { bts.forEach((x) => x.setAttribute('aria-pressed', String(x === b))); aplicar(b.dataset[attr]); }));
+  };
+  const OUTROS = {
+    vazio: '<div class="aviso info"><p><b>Nada para imprimir.</b> Nenhum produto ativo está à venda no balcão. Ligue "Balcão" no produto, em Cadastros › Cardápio.</p></div>',
+    erro: '<div class="aviso crit"><p><b>Não deu para ler o cardápio agora.</b> A folha não saiu.</p><div class="acoes"><button type="button" class="bt">Tentar de novo</button></div></div>',
+    loja: '<div class="aviso info"><p><b>O cardápio de papel sai pela nuvem.</b> Abra app.dmsregem.com, em Cadastros › Cardápio, e baixe a folha de lá.</p></div>',
+  };
+  grupo('estado', (v) => {
+    const outro = OUTROS[v];
+    $('#faixa').hidden = v !== 'mudou';
+    $('#g-corpo').hidden = !!outro;
+    $('#g-outro').hidden = !outro;
+    $('#g-outro').innerHTML = outro || '';
+    $('#baixar').disabled = !!outro;
+    $('#g-ultima').textContent = v === 'primeira' ? 'Nenhuma folha saiu ainda.' : v === 'igual' ? 'Última folha: cardápio da mesa, 12/12/2026 às 15:10, por Ana. Os preços continuam os mesmos.' : 'Última folha: cardápio da mesa, 12/12/2026 às 15:10, por Ana.';
+  });
+  grupo('letra', (v) => $$('[data-folha]').forEach((f) => f.classList.toggle('grande', v === 'grande')));
+  $$('.gaveta .chip').forEach((c) => c.addEventListener('click', () => {
+    if (c.closest('fieldset').querySelector('legend').textContent.startsWith('Tamanho')) $$('.chip', c.parentElement).forEach((x) => x.setAttribute('aria-pressed', String(x === c)));
+    else c.setAttribute('aria-pressed', String(c.getAttribute('aria-pressed') !== 'true'));
+  }));
+  $('#baixar').addEventListener('click', () => toast('Folha pronta. Confira e imprima.'));
+})();
+</script>
+</body>
+</html>
