@@ -14,7 +14,13 @@ import {
 } from '@/components/ui/lista';
 import { alvoValido, daLoja } from './equipamento';
 import { resumoDaFila, type TotaisDaFila } from '@/lib/resumo-da-fila';
-import { impressoraServeAoDocumento, motivoDaImpressoraQueNaoServe, nomeDoDocumento } from '@/lib/documento-da-impressora';
+import {
+  impressoraRecebeProducao,
+  impressoraServeAoDocumento,
+  motivoDaImpressoraQueNaoServe,
+  motivoDaImpressoraSemProducao,
+  nomeDoDocumento,
+} from '@/lib/documento-da-impressora';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 const ID_TITULO = 'fila-titulo';
@@ -124,11 +130,18 @@ function Reimprimir({ job, impressoras, aoFechar, aoEnviar }: { job: any; impres
   const doc: string | null = typeof job.documento === 'string' ? job.documento : null;
   const serve = (e: any) => !doc || impressoraServeAoDocumento(doc, e.linguagemEtiqueta);
   const daLojaAtivas = impressoras.filter((e) => e.ativo && alvoValido(e) && daLoja(job.unidadeId)(e));
-  const opcoes = daLojaAtivas.filter(serve);
-  const foraPeloFormato = daLojaAtivas.length - opcoes.length;
-  // A impressora em que falhou também pode não servir (o cupom foi parar na etiquetadora): "a mesma" fica de fora.
+  // A via de produção só em impressora de produção (pedido do dono, 24/12/2026): a do caixa não aparece para ela — a mesma
+  // regra do servidor (`impressoraRecebeProducao`, que recusa com 409); a loja sem nenhuma de produção oferece todas.
+  const lojaTemProducao = impressoras.some((e) => e.ativo && e.tipo === 'impressora' && daLoja(job.unidadeId)(e) && e.fazProducao === true);
+  const recebe = (e: any) => doc !== 'producao' || impressoraRecebeProducao(e.fazProducao, lojaTemProducao);
+  const peloFormato = daLojaAtivas.filter(serve);
+  const opcoes = peloFormato.filter(recebe);
+  const foraPeloFormato = daLojaAtivas.length - peloFormato.length;
+  const foraPorSerDeCaixa = peloFormato.length - opcoes.length;
+  // A impressora em que falhou também pode não servir (o cupom foi parar na etiquetadora; a via de produção, no caixa): "a mesma"
+  // fica de fora.
   const atual = job.equipamentoId ? impressoras.find((e) => e.id === job.equipamentoId) : null;
-  const atualNaoServe = !!atual && !serve(atual);
+  const atualNaoServe = !!atual && (!serve(atual) || !recebe(atual));
   const [destino, setDestino] = useState(() => (atualNaoServe ? opcoes[0]?.id ?? '' : ''));
   const [enviando, setEnviando] = useState(false);
   const [erro, setErro] = useState('');
@@ -173,7 +186,11 @@ function Reimprimir({ job, impressoras, aoFechar, aoEnviar }: { job: any; impres
       }>
       <div className="space-y-3 text-sm">
         <p>Via de <b>{job.via}</b>, de {quando(job.criadoEm)}, que falhou na <b>{impressoraDe(job)}</b>.</p>
-        {atualNaoServe && <p role="note" className="rounded-md bg-muted px-3 py-2">{motivoDaImpressoraQueNaoServe(doc, atual.nome, atual.linguagemEtiqueta)}</p>}
+        {atualNaoServe && (
+          <p role="note" className="rounded-md bg-muted px-3 py-2">
+            {serve(atual) ? motivoDaImpressoraSemProducao(atual.nome) : motivoDaImpressoraQueNaoServe(doc, atual.nome, atual.linguagemEtiqueta)}
+          </p>
+        )}
         <div className="space-y-1.5">
           <Label htmlFor={idSel}>Enviar para</Label>
           <Select id={idSel} data-foco-inicial value={destino} onChange={(e) => setDestino(e.target.value)} disabled={semDestino}>
@@ -182,8 +199,15 @@ function Reimprimir({ job, impressoras, aoFechar, aoEnviar }: { job: any; impres
           </Select>
           {semDestino ? (
             <p className={texto2}>Nenhuma impressora ativa desta loja imprime {nomeDoDocumento(doc)}. Cadastre uma impressora de cupom (ESC/POS) em “Novo equipamento”.</p>
-          ) : foraPeloFormato > 0 && (
-            <p className={texto2}>Só aparecem as que imprimem {nomeDoDocumento(doc)}: {foraPeloFormato === 1 ? 'a etiquetadora (ZPL/EPL) desta loja fica' : `${foraPeloFormato} etiquetadoras (ZPL/EPL) desta loja ficam`} de fora.</p>
+          ) : (
+            <>
+              {foraPeloFormato > 0 && (
+                <p className={texto2}>Só aparecem as que imprimem {nomeDoDocumento(doc)}: {foraPeloFormato === 1 ? 'a etiquetadora (ZPL/EPL) desta loja fica' : `${foraPeloFormato} etiquetadoras (ZPL/EPL) desta loja ficam`} de fora.</p>
+              )}
+              {foraPorSerDeCaixa > 0 && (
+                <p className={texto2}>A via de produção sai só nas impressoras de produção: {foraPorSerDeCaixa === 1 ? 'a de caixa desta loja fica' : `${foraPorSerDeCaixa} de caixa desta loja ficam`} de fora.</p>
+              )}
+            </>
           )}
         </div>
         {erro && <p role="alert" className="rounded-md bg-destructive/10 px-3 py-2 font-medium">{erro}</p>}
