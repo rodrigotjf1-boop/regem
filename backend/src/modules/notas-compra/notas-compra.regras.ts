@@ -1,5 +1,6 @@
 import { cnpjLimpo } from '../../common/cnpj';
 import { dataNoFuso, somarDias } from '../../common/data';
+import { ehServidorLocal } from '../../common/modo';
 
 // AS NOTAS DE COMPRA PELA SEFAZ — as regras puras (fase N1; protótipo `mockups/regem-notas-de-compra-sefaz.html`, NS-1 a NS-13,
 // todas na opção A; mig 612). Nada aqui fala com a rede nem com o banco: os prazos, a espera da fila, o teto da busca pela chave,
@@ -27,6 +28,11 @@ export const EVENTO = {
 export type TipoDeResposta = keyof typeof EVENTO;
 export const RESPOSTAS_COM_PIN = ['confirmacao', 'desconhecimento', 'nao_realizada'] as const;
 export type RespostaComPin = (typeof RESPOSTAS_COM_PIN)[number];
+/**
+ * O que o diálogo da nota manda (fase N2): as três respostas e a Ciência desta nota, a que o presidente registra na mão (com o
+ * PIN) quando a automática não está autorizada ou não saiu.
+ */
+export const RESPOSTAS_DA_TELA = ['ciencia', ...RESPOSTAS_COM_PIN] as const;
 
 /** O `descEvento` de cada um: o valor é FIXO no schema, sem acento (NT 2020.001, leiaute do `detEvento`). */
 export const DESC_DO_EVENTO: Record<string, string> = {
@@ -164,6 +170,16 @@ export function situacaoDoEvento(cStat: string): SituacaoDoEvento {
 export function notasSefazLigada(env: NodeJS.ProcessEnv = process.env): boolean {
   const v = String(env.NOTAS_SEFAZ ?? '').trim().toLowerCase();
   return v === '1' || v === 'true' || v === 'sim';
+}
+
+/**
+ * As notas de compra pela SEFAZ EXISTEM neste ambiente: só na nuvem (NS-12 — o servidor da loja não fala com a SEFAZ por aqui) e
+ * só com `NOTAS_SEFAZ=1`. A régua ÚNICA da rotina, da tela (sem ela a aba do Estoque nem aparece — `GET /notas-compra/disponivel`
+ * e o `disponivel` da situação) e das portas que falam com a SEFAZ: ligar a busca, autorizar a Ciência, responder, confirmar em
+ * lote e buscar pela chave recusam com 409 (`NOTAS_INDISPONIVEIS`). Ler o que já foi guardado e desligar continuam valendo.
+ */
+export function notasSefazDisponivel(env: NodeJS.ProcessEnv = process.env): boolean {
+  return !ehServidorLocal() && notasSefazLigada(env);
 }
 
 /**

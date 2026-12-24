@@ -1,7 +1,6 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { Cron } from '@nestjs/schedule';
-import { ehServidorLocal } from '../../common/modo';
-import { notasSefazLigada } from './notas-compra.regras';
+import { notasSefazDisponivel } from './notas-compra.regras';
 import { NotasCompraService } from './notas-compra.service';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -16,11 +15,12 @@ export class NotasCompraRotina {
 
   constructor(private readonly notas: NotasCompraService) {}
 
-  // ONDE RODA: só na nuvem (as tabelas são só nuvem, mig 612, e o certificado é aberto só lá; a guarda abaixo sai cedo no
-  // servidor da loja e sem a variável `NOTAS_SEFAZ`). A cada minuto pelo relógio; cada fila busca só quando a hora dela chega.
+  // ONDE RODA: só na nuvem (as tabelas são só nuvem, mig 612, e o certificado é aberto só lá; a guarda abaixo — a régua única
+  // `notasSefazDisponivel`, a mesma da tela e das portas — sai cedo no servidor da loja e sem a variável `NOTAS_SEFAZ`). A cada
+  // minuto pelo relógio; cada fila busca só quando a hora dela chega.
   @Cron('40 * * * * *', { timeZone: 'America/Sao_Paulo' })
   async rodar(): Promise<void> {
-    if (ehServidorLocal() || !notasSefazLigada() || this.rodando) return;
+    if (!notasSefazDisponivel() || this.rodando) return;
     this.rodando = true;
     try {
       const r = await this.notas.volta();

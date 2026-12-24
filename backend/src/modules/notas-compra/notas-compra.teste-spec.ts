@@ -13,6 +13,9 @@ import type { CertificadoA1 } from '../fiscal/certificado';
 
 export const CNPJ_DA_LOJA = '12345678000195';
 export const CNPJ_DO_FORNECEDOR = '11222333000181';
+/** O fornecedor do cadastro no teste do casamento (fase N2) e um emitente que ninguém da empresa conhece. */
+export const CNPJ_DO_ATACADO = '11444777000161';
+export const CNPJ_SEM_CADASTRO = '98765432000198';
 export const NS = 'http://www.portalfiscal.inf.br/nfe';
 
 const AC = (() => {
@@ -65,6 +68,8 @@ export interface ItemDeTeste {
   descricao: string;
   quantidade: number;
   valorUnitario: number;
+  /** A unidade impressa (`uCom`); sem ela, "UN". */
+  unidade?: string;
 }
 
 /** A NF-e assinada pelo emitente e autorizada (`nfeProc` com o `protNFe` e o `digVal` = DigestValue). */
@@ -78,13 +83,15 @@ export function notaAutorizada(p: {
   itens?: ItemDeTeste[];
   cStat?: string;
   digVal?: string;
+  /** O que o fornecedor escreveu na nota (`infAdic/infCpl`). */
+  recado?: string;
 }): string {
   const itens = p.itens ?? [{ codigo: 'P1', descricao: 'Pao de hamburguer', quantidade: 24, valorUnitario: 1.5 }];
   const det = itens
     .map(
       (it, i) =>
         `<det nItem="${i + 1}"><prod><cProd>${it.codigo}</cProd><cEAN>SEM GTIN</cEAN><xProd>${it.descricao}</xProd><NCM>19059090</NCM>` +
-        `<CFOP>5102</CFOP><uCom>UN</uCom><qCom>${it.quantidade.toFixed(4)}</qCom><vUnCom>${it.valorUnitario.toFixed(10)}</vUnCom>` +
+        `<CFOP>5102</CFOP><uCom>${it.unidade ?? 'UN'}</uCom><qCom>${it.quantidade.toFixed(4)}</qCom><vUnCom>${it.valorUnitario.toFixed(10)}</vUnCom>` +
         `<vProd>${(it.quantidade * it.valorUnitario).toFixed(2)}</vProd></prod></det>`,
     )
     .join('');
@@ -94,7 +101,9 @@ export function notaAutorizada(p: {
     `<dhEmi>${p.emitidaEm ?? '2026-12-20T10:00:00-03:00'}</dhEmi><tpNF>1</tpNF></ide>` +
     `<emit><CNPJ>${p.emitente ?? CNPJ_DO_FORNECEDOR}</CNPJ><xNome>FORNECEDOR DE TESTE LTDA</xNome><IE>111111111111</IE></emit>` +
     `<dest><CNPJ>${p.destinatario ?? CNPJ_DA_LOJA}</CNPJ><xNome>LOJA DE TESTE</xNome></dest>${det}` +
-    `<total><ICMSTot><vNF>${valor.toFixed(2)}</vNF></ICMSTot></total></infNFe></NFe>`;
+    `<total><ICMSTot><vNF>${valor.toFixed(2)}</vNF></ICMSTot></total>` +
+    (p.recado ? `<infAdic><infCpl>${p.recado}</infCpl></infAdic>` : '') +
+    `</infNFe></NFe>`;
   const assinada = assinarNfe(nfe, p.certDoEmitente);
   const digest = /<DigestValue>([^<]+)<\/DigestValue>/.exec(assinada)?.[1] ?? '';
   return (

@@ -17,11 +17,21 @@
 -- conferida (assinatura e autorização) antes de usar — a que não confere fica em `xml_recusado`, com o motivo. As duas datas
 -- (NS-7): o prazo da resposta (90 dias da emissão) e o último dia seguro (5 dias antes). `somos_destinatario`: só a destinatária
 -- responde. `pin_erros`/`pin_erros_em`: o teto de PIN errado desta nota em 24 horas (V98). A Ciência automática que a SEFAZ
--- recusou não tenta de novo (`ciencia_recusada_em`, V84).
+-- recusou não tenta de novo (`ciencia_recusada_em`, V84). `itens` (jsonb): os itens da nota inteira e conferida, lidos do XML UMA
+-- vez, na MESMA instrução que grava a nota (`itensDaNota`); nulo = só o resumo, ou a nota que não passou na conferência. A lista e
+-- o casamento leem a coluna, nunca o XML (ler o XML de cada nota aberta a cada abertura da lista prendia a API: 300 notas de 20
+-- itens = 4,2 s de leitura síncrona). A nota inteira que ainda não a tem é lida uma vez e grava (fase N2). `cobrado` (jsonb): o
+-- que a nota CONFIRMADA no Regem cobrou de cada linha do pedido, como o casamento a via quando a pessoa confirmou — a lista
+-- `[{ "linha": <compra_item.id>, "q": <quantidade na unidade do estoque> }]`, gravada junto com `resposta = 'confirmacao'`. A nota
+-- confirmada segura a QUANTIDADE que cobrou (não o pedido inteiro: a entrega em duas notas continua casando), e a segunda nota
+-- com a mesma compra não casa "pronta". Nulo = não se sabe: a nota sem confirmação e a confirmada FORA do Regem (pelo contador,
+-- por outro programa) — essa não segura nada, como antes.
 --
 -- nota_compra_resposta — cada resposta mandada à SEFAZ (a Ciência e as três com PIN): enviando → registrada | rejeitada |
 -- incerta (a SEFAZ não respondeu: reenviada igual — a repetição volta 573, "duplicidade", e vale como registrada) | nao_enviada.
--- Uma em andamento por nota (índice único parcial). O evento assinado fica guardado para o reenvio.
+-- Uma em andamento por nota (índice único parcial). O evento assinado fica guardado para o reenvio. `cobrado` (jsonb, só na
+-- confirmação): o casamento do momento em que a pessoa confirmou, guardado com a resposta — a nota só o recebe quando a SEFAZ
+-- registra (a rejeitada não segura nada), também no reenvio da incerta pela rotina.
 --
 -- nota_compra_evento — os eventos da nota que chegam pela fila (o cancelamento pelo emitente, a resposta registrada por outro
 -- programa), pela chave: chegam também antes da nota.
@@ -94,6 +104,7 @@ create table if not exists nota_compra (
   forma                text not null default 'resumo',
   xml_resumo           text,
   xml_completo         text,
+  itens                jsonb,
   xml_recusado         text,
   conferencia          text,
   conferencia_motivo   text,
@@ -107,12 +118,16 @@ create table if not exists nota_compra (
   respondida_em        timestamptz,
   respondida_por       uuid,
   respondida_por_nome  text,
+  cobrado              jsonb,
   pin_erros            integer not null default 0,
   pin_erros_em         timestamptz,
   criado_em            timestamptz not null default clock_timestamp(),
   updated_at           timestamptz not null default clock_timestamp()
 );
 alter table nota_compra enable row level security;
+-- O banco que já rodou a versão anterior desta migration (o de teste) ganha as colunas também.
+alter table nota_compra add column if not exists itens jsonb;
+alter table nota_compra add column if not exists cobrado jsonb;
 
 -- A identidade da nota é a chave (V24): a mesma nota que chega de novo (pela fila, pela chave, em outro NSU) é a mesma linha.
 create unique index if not exists uq_nota_compra_chave on nota_compra (tenant_id, chave);
@@ -121,6 +136,11 @@ create index if not exists ix_nota_compra_loja on nota_compra (tenant_id, unidad
 -- A Ciência automática: só as que ainda pedem (V84 — o pulo está no where).
 create index if not exists ix_nota_compra_ciencia_devida on nota_compra (tenant_id, autorizada_em)
   where forma = 'resumo' and ciencia_em is null and resposta is null and ciencia_recusada_em is null and cancelada_em is null;
+-- O casamento: o que as notas confirmadas no Regem já cobraram, desde o pedido mais antigo da leitura. Pelo `updated_at` (o
+-- relógio do Regem, que só anda para a frente depois de gravado o `cobrado`), nunca pelo `respondida_em`: ele vem da SEFAZ
+-- (`dhRegEvento`) ou do outro programa, e pode ser de antes do pedido.
+create index if not exists ix_nota_compra_cobrado on nota_compra (tenant_id, updated_at)
+  where resposta = 'confirmacao' and cobrado is not null;
 
 create table if not exists nota_compra_resposta (
   id                 uuid primary key default gen_random_uuid(),
@@ -144,10 +164,12 @@ create table if not exists nota_compra_resposta (
   registrada_em      timestamptz,
   xml_evento         text,
   xml_comprovante    text,
+  cobrado            jsonb,
   criado_em          timestamptz not null default clock_timestamp(),
   updated_at         timestamptz not null default clock_timestamp()
 );
 alter table nota_compra_resposta enable row level security;
+alter table nota_compra_resposta add column if not exists cobrado jsonb;
 
 -- Uma resposta em andamento por nota (V151): a segunda pessoa (ou a rotina) recebe 409.
 create unique index if not exists uq_nota_compra_resposta_andamento on nota_compra_resposta (nota_id)

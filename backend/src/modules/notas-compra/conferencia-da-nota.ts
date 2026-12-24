@@ -186,8 +186,27 @@ export function conferirNotaCompleta(xml: string): ResultadoDaConferencia {
 }
 
 /**
- * Os itens da nota guardada (já conferida na chegada). Até 990, o máximo do leiaute. Só os `det` de dentro do `infNFe` — a
- * parte que a assinatura cobre; um `det` posto fora dele (no protocolo, por exemplo) não é item da nota.
+ * O que o fornecedor escreveu na nota (as informações complementares, `infAdic/infCpl`), da nota inteira JÁ conferida (um `<infNFe>`
+ * só). É DADO, nunca instrução (protótipo, NS-9): a tela mostra como só leitura e nada daqui vira ação no Regem nem no Mister. Uma
+ * linha só, sem os caracteres de controle, até 500 letras.
+ */
+export function recadoDaNota(xml: string): string | null {
+  const doc = abrirXml(xml);
+  const inf = doc ? todos(doc, 'infNFe') : [];
+  if (inf.length !== 1) return null;
+  const adic = todos(inf[0], 'infAdic')[0];
+  const t = adic ? textoDe(adic, 'infCpl') : null;
+  const limpo = String(t ?? '')
+    .replace(/[\u0000-\u001f\u007f]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  return limpo ? limpo.slice(0, 500) : null;
+}
+
+/**
+ * Os itens da nota inteira (já conferida na chegada). Até 990, o máximo do leiaute. Só os `det` de dentro do `infNFe` — a
+ * parte que a assinatura cobre; um `det` posto fora dele (no protocolo, por exemplo) não é item da nota. Lê o XML inteiro: roda
+ * UMA vez por nota, quando ela chega (`nota_compra.itens`, mig 612) — nunca a cada leitura da lista (`itensGuardados`).
  */
 export function itensDaNota(xml: string): ItemDaNota[] {
   const doc = abrirXml(xml);
@@ -211,4 +230,39 @@ export function itensDaNota(xml: string): ItemDaNota[] {
         valorTotal: numeroOuNulo(t('vProd')),
       };
     });
+}
+
+const textoGuardado = (v: unknown): string | null => (typeof v === 'string' ? v : null);
+const numeroGuardado = (v: unknown): number | null => (typeof v === 'number' && Number.isFinite(v) ? v : null);
+
+/**
+ * Os itens como a nota os guardou (`nota_compra.itens`, o jsonb gravado por `itensDaNota` na mesma instrução que grava a nota
+ * inteira e conferida). `null` = ainda não guardados (a nota só com o resumo, ou a guardada antes da coluna): quem lê decide se
+ * lê o XML UMA vez e grava (`itensDasNotas`, `leitura-do-casamento.ts`). Cada campo volta do tipo certo; o que não é, fica nulo.
+ */
+export function itensGuardados(v: unknown): ItemDaNota[] | null {
+  let lista = v;
+  if (typeof lista === 'string')
+    try {
+      lista = JSON.parse(lista);
+    } catch {
+      return null;
+    }
+  if (!Array.isArray(lista)) return null;
+  return lista
+    .filter((o) => o != null && typeof o === 'object' && !Array.isArray(o))
+    .slice(0, 990)
+    .map((o: any, i: number) => ({
+      // A mesma regra de `itensDaNota` (`Number(nItem) || i + 1`): o guardado volta igual ao lido.
+      numero: numeroGuardado(o.numero) || i + 1,
+      codigo: textoGuardado(o.codigo),
+      ean: textoGuardado(o.ean),
+      descricao: textoGuardado(o.descricao),
+      ncm: textoGuardado(o.ncm),
+      cfop: textoGuardado(o.cfop),
+      unidade: textoGuardado(o.unidade),
+      quantidade: numeroGuardado(o.quantidade),
+      valorUnitario: numeroGuardado(o.valorUnitario),
+      valorTotal: numeroGuardado(o.valorTotal),
+    }));
 }

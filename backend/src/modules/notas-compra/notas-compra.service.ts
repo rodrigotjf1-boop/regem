@@ -5,7 +5,8 @@ import { DRIZZLE, DrizzleDB } from '../../db/drizzle.module';
 import type { AuthUser } from '../../auth/auth-user';
 import { PIN_INVALIDO } from '../../common/autorizacao-gestor';
 import { cnpjLimpo, cnpjValido, raizDoCnpj } from '../../common/cnpj';
-import { hojeISO, somarDias } from '../../common/data';
+import { dataNoFuso, hojeISO, somarDias } from '../../common/data';
+import { diaDaLojaDoEstoque } from '../../common/dia-do-estoque';
 import { noPeriodoDeDias } from '../../common/fuso-sql';
 import { ehServidorLocal } from '../../common/modo';
 import { ehDia } from '../../common/regras-escala';
@@ -19,9 +20,21 @@ import { dhEmiSefaz } from '../fiscal/fuso-fiscal';
 import { SefazInalcancavel, SefazRecusouChamada } from '../fiscal/sefaz/soap';
 import { ehPinDeAprovacao, TEXTOS_DA_APROVACAO, type PinDaPagina } from '../mister/mister-aprovacao';
 import { ACAO_PIN_ERRADO_NA_NOTA, conferirPinDoMister, pinDaPagina, pinTravadoNoDia } from '../mister/mister-aprovacao.service';
-import { conferirNotaCompleta, itensDaNota, type NotaConferida } from './conferencia-da-nota';
+import { fraseDasDiferencas, numeroDaChave, type Casamento, type CobradoDaNota, type ItemCasado } from './casamento';
+import { conferirNotaCompleta, itensDaNota, recadoDaNota, type NotaConferida } from './conferencia-da-nota';
 import { lerDocumento, lerRetornoDaDistribuicao, montarPedidoPelaChave, montarPedidoPeloNsu, type DocumentoDistribuido, type DocumentoLido } from './distribuicao';
-import { AutorizarCienciaDto, BuscarPelaChaveDto, LigarLojaDto, ListarNotasDto, ResponderNotaDto, type SituacaoDaLista } from './dto/notas-compra.dto';
+import {
+  AutorizarCienciaDto,
+  BuscarPelaChaveDto,
+  ConfirmarLoteDto,
+  LigarLojaDto,
+  ListarNotasDto,
+  MAX_NOTAS_DO_LOTE,
+  ResponderNotaDto,
+  SITUACOES_DA_LISTA,
+  type SituacaoDaLista,
+} from './dto/notas-compra.dto';
+import { casarDaEmpresa, itensDasNotas, type CasamentoDaEmpresa } from './leitura-do-casamento';
 import { lerRetornoDaManifestacao, montarEventoDeManifestacao } from './manifestacao';
 import {
   ambienteDasNotas,
@@ -37,7 +50,7 @@ import {
   fraseDaConsultaPelaChave,
   modeloNaChave,
   NOME_DA_RESPOSTA,
-  notasSefazLigada,
+  notasSefazDisponivel,
   nsuMaior,
   nsuValido,
   NSU_ZERO,
@@ -86,6 +99,7 @@ export const abrirCertificadoDaLoja: AbrirCertificado = async (db, tenantId, uni
 };
 
 export const TEXTOS_DAS_NOTAS = {
+  indisponivel: 'As notas de compra pela SEFAZ ainda não estão ligadas nesta conta. Nada foi enviado à SEFAZ.',
   soPresidente: 'Só o presidente responde à SEFAZ e liga a busca das notas.',
   semCnpj: 'Cadastre o CNPJ da loja em Financeiro › Configuração antes de ligar a busca das notas.',
   semCertificado: 'Envie o certificado digital A1 da empresa em Financeiro › Configuração antes de ligar a busca das notas.',
@@ -142,6 +156,24 @@ const conflito = (message: string, code: string) => new ConflictException({ mess
 const horaCurta = (d: Date) => d.toLocaleTimeString('pt-BR', { timeZone: 'America/Sao_Paulo', hour: '2-digit', minute: '2-digit' });
 const veValores = (user: AuthUser) => user.categoria === 'presidente' || !!user.permissoes?.ver_financeiro;
 const listaPg = (ids: string[]) => `{${ids.join(',')}}`;
+/** A Ciência na mão (com o PIN): até 10 dias da autorização (a automática para 1 dia antes — `cienciaNoPrazo`). */
+function limiteDaCiencia(autorizadaEm: unknown): Date | null {
+  const d = autorizadaEm instanceof Date ? autorizadaEm : autorizadaEm ? new Date(String(autorizadaEm)) : null;
+  return d && !Number.isNaN(d.getTime()) ? new Date(d.getTime() + PRAZO_DA_CIENCIA_DIAS * 86_400_000) : null;
+}
+const cienciaCabe = (autorizadaEm: unknown, agora: Date) => {
+  const l = limiteDaCiencia(autorizadaEm);
+  return !!l && agora.getTime() < l.getTime();
+};
+/** A versão da nota que a tela viu (V141): o `updated_at` em microssegundos, em texto (V66 — o µs do banco). */
+const VERSAO_SQL = sql`(extract(epoch from n.updated_at) * 1000000)::bigint::text`;
+/** Teto da lista em memória (as situações saem do casamento, que é calculado aqui, não no banco). */
+const MAX_DA_LISTA = 3000;
+/** O lote manda até 4 respostas ao mesmo tempo e para de começar novas depois de 40 segundos. */
+const LOTE_AO_MESMO_TEMPO = 4;
+const LOTE_ORCAMENTO_MS = 40_000;
+/** "Prazo chegando": faltam 15 dias ou menos para o último dia seguro (ou ele já passou). */
+const PRAZO_CHEGANDO_DIAS = 15;
 
 @Injectable()
 export class NotasCompraService {
@@ -173,6 +205,15 @@ export class NotasCompraService {
     if (user.categoria !== 'presidente') throw new ForbiddenException({ message: TEXTOS_DAS_NOTAS.soPresidente, code: 'SO_PRESIDENTE' });
   }
 
+  /**
+   * As portas que FALAM com a SEFAZ (ligar a busca, autorizar a Ciência, responder, confirmar em lote, buscar pela chave) só com as
+   * notas disponíveis neste ambiente (`notasSefazDisponivel`, a régua da rotina e da tela). A recusa vem antes de qualquer leitura
+   * do corpo ou do banco: nada se grava, nenhum PIN se gasta. Ler o que já foi guardado e desligar continuam valendo.
+   */
+  private exigirDisponivel() {
+    if (!notasSefazDisponivel()) throw conflito(TEXTOS_DAS_NOTAS.indisponivel, 'NOTAS_INDISPONIVEIS');
+  }
+
   /** A loja da escrita: a do caminho, conferida entre as que a pessoa vê. */
   private async lojaDaEscrita(user: AuthUser, unidade: string | null, lojaId: string | null | undefined): Promise<{ id: string; nome: string }> {
     const lojas = await this.lojasVisiveis(user, unidade);
@@ -186,7 +227,18 @@ export class NotasCompraService {
 
   // ── Situação e ligação ────────────────────────────────────────────────────────────────────────────────────────────────────
 
-  /** GET /notas-compra/situacao — cada loja que a pessoa vê, com o CNPJ, o certificado, a fila, e a autorização da Ciência. */
+  /**
+   * GET /notas-compra/disponivel — a leitura LEVE da faixa de abas do Estoque (sem banco): a aba "Notas de compra" só aparece com
+   * as notas disponíveis neste ambiente. A tela lê uma vez por sessão e guarda; sem a resposta, a aba não aparece.
+   */
+  disponibilidade(): { disponivel: boolean } {
+    return { disponivel: notasSefazDisponivel() };
+  }
+
+  /**
+   * GET /notas-compra/situacao — cada loja que a pessoa vê, com o CNPJ, o certificado, a fila, e a autorização da Ciência; e se
+   * as notas existem neste ambiente (`disponivel`: sem elas, a tela mostra só o aviso, sem botão).
+   */
   async situacao(user: AuthUser, unidade: string | null) {
     const lojas = await this.lojasVisiveis(user, unidade);
     const ids = lojas.map((l) => l.id);
@@ -225,7 +277,7 @@ export class NotasCompraService {
           from nota_compra_ciencia where tenant_id = ${user.tenantId}::uuid`),
     );
     return {
-      buscaLiberada: notasSefazLigada(),
+      disponivel: notasSefazDisponivel(),
       ciencia: {
         ligada: ciencia?.ligada === true,
         autorizadaPorNome: ciencia?.autorizadaPorNome ?? null,
@@ -250,6 +302,8 @@ export class NotasCompraService {
           ultimaBuscaEm: f?.ultimaBuscaEm ?? null,
           proximaBuscaEm: f?.ligada ? (f?.proximaBuscaEm ?? null) : null,
           bloqueadaAte: f?.bloqueadaAte && new Date(f.bloqueadaAte).getTime() > Date.now() ? f.bloqueadaAte : null,
+          // O desfecho da última busca (a tela escolhe a faixa: a SEFAZ sem resposta, o certificado que ela recusou…).
+          desfecho: f?.desfecho ?? null,
           frase: f ? fraseDaBusca(f.desfecho ?? null, f.motivo ?? null) : null,
           consultasPelaChaveRestam: Math.max(CONSULTAS_PELA_CHAVE_POR_HORA - Number(f?.consultasNaHora ?? 0), 0),
         };
@@ -272,6 +326,7 @@ export class NotasCompraService {
   /** POST /notas-compra/lojas/:unidadeId/ligar — só o presidente, depois de confirmar que só o Regem busca (NS-6). */
   async ligarLoja(user: AuthUser, unidade: string | null, lojaId: string, corpo: unknown) {
     this.exigirPresidente(user);
+    this.exigirDisponivel();
     lerPelaPorta(LigarLojaDto, corpo);
     if (!UUID.test(String(lojaId))) throw new NotFoundException({ message: 'Loja não encontrada.', code: 'LOJA_NAO_ENCONTRADA' });
     const loja = await this.lojaDaEscrita(user, unidade, lojaId);
@@ -369,6 +424,7 @@ export class NotasCompraService {
   /** POST /notas-compra/ciencia/autorizar — o presidente, com o PIN de aprovação, uma vez para a empresa. */
   async autorizarCiencia(user: AuthUser, corpo: unknown) {
     this.exigirPresidente(user);
+    this.exigirDisponivel();
     const d = lerPelaPorta(AutorizarCienciaDto, corpo);
     await this.db.execute(sql`insert into nota_compra_ciencia (tenant_id) values (${user.tenantId}::uuid) on conflict (tenant_id) do nothing`);
     const [atual] = linhas(await this.db.execute(sql`select ligada from nota_compra_ciencia where tenant_id = ${user.tenantId}::uuid`));
@@ -497,7 +553,7 @@ export class NotasCompraService {
     const [n] = lojas.length
       ? linhas(
           await this.db.execute(sql`
-            select n.*, u.nome as loja, to_char(n.prazo_resposta_em, 'YYYY-MM-DD') as prazo_dia,
+            select n.*, u.nome as loja, ${VERSAO_SQL} as versao, to_char(n.prazo_resposta_em, 'YYYY-MM-DD') as prazo_dia,
                    to_char(n.ultimo_dia_seguro, 'YYYY-MM-DD') as ultimo_dia_seguro_dia
               from nota_compra n join unidade u on u.id = n.unidade_id
              where n.id = ${idBruto}::uuid and n.tenant_id = ${user.tenantId}::uuid
@@ -514,6 +570,9 @@ export class NotasCompraService {
     if (!n.somos_destinatario) return { message: TEXTOS_DAS_NOTAS.naoDestinataria, code: 'NAO_DESTINATARIA' };
     if (n.cancelada_em || (n.situacao_sefaz && n.situacao_sefaz !== '1')) return { message: TEXTOS_DAS_NOTAS.cancelada, code: 'NOTA_CANCELADA' };
     if (tipo === 'ciencia' && n.ciencia_em) return { message: 'A Ciência desta nota já foi registrada.', code: 'JA_COM_CIENCIA' };
+    if (tipo === 'ciencia' && n.forma === 'completa') return { message: 'A nota inteira já chegou: a Ciência não é mais necessária.', code: 'JA_COMPLETA' };
+    if (tipo === 'ciencia' && !cienciaCabe(n.autorizada_em ?? n.emitida_em, new Date()))
+      return { message: `A Ciência só cabe até ${PRAZO_DA_CIENCIA_DIAS} dias depois da nota. Responda com Confirmar, Não conheço ou Não aconteceu.`, code: 'CIENCIA_FORA_DO_PRAZO' };
     if (!chaveSoDeDigitos(String(n.chave))) return { message: TEXTOS_DAS_NOTAS.chaveComLetras, code: 'CHAVE_COM_LETRAS' };
     if (!/^\d{14}$/.test(String(n.cnpj_destinatario))) return { message: TEXTOS_DAS_NOTAS.cnpjComLetras, code: 'CNPJ_COM_LETRAS' };
     return null;
@@ -522,11 +581,16 @@ export class NotasCompraService {
   /** POST /notas-compra/:id/responder — só o presidente, com o PIN de aprovação, na hora. */
   async responder(user: AuthUser, unidade: string | null, idBruto: string, corpo: unknown): Promise<ResultadoDaResposta> {
     this.exigirPresidente(user);
+    this.exigirDisponivel();
     const d = lerPelaPorta(ResponderNotaDto, corpo);
     const tipo = d.resposta as TipoDeResposta;
     if (tipo !== 'nao_realizada' && d.justificativa !== undefined) recusar(TEXTOS_DAS_NOTAS.justificativaSo, 'JUSTIFICATIVA_SO_NA_NAO_REALIZADA');
     if (tipo === 'nao_realizada' && (!d.justificativa || /[\r\n\t]/.test(d.justificativa) || d.justificativa.trim().length < 15))
       recusar(TEXTOS_DAS_NOTAS.justificativaFalta, 'JUSTIFICATIVA');
+    // O motivo do "Não conheço" fica no Regem, junto da resposta (o evento da SEFAZ não leva texto — `montarEventoDeManifestacao`).
+    if (d.motivo !== undefined && tipo !== 'desconhecimento') recusar('O motivo vai só no "Não conheço esta compra".', 'MOTIVO_SO_NO_DESCONHECIMENTO');
+    const motivo = d.motivo?.replace(/\s+/g, ' ').trim() || null;
+    if (d.motivo !== undefined && (!motivo || motivo.length < 5)) recusar('Escreva o motivo (de 5 a 255 letras).', 'MOTIVO');
     const n = await this.linhaDaNota(user, unidade, idBruto);
     const impedimento = this.impedimentoDaResposta(n, tipo);
     if (impedimento) throw conflito(impedimento.message, impedimento.code);
@@ -543,7 +607,11 @@ export class NotasCompraService {
       throw conflito(aberto.problema, 'CERTIFICADO');
     }
     await this.conferirPin(user, { alvo: 'nota', id: n.id }, d.pin, n.unidade_id);
-    const r = await this.enviarResposta(n, tipo, { origem: 'pin', quem, justificativa: d.justificativa?.trim() ?? null }, aberto);
+    // A confirmação guarda o que a nota cobra de cada linha do pedido, pelo casamento de AGORA (o que a pessoa confirmou): a nota
+    // confirmada segura essa quantidade, e a mesma compra cobrada de novo não casa "pronta".
+    const cobrado =
+      tipo === 'confirmacao' ? ((await casarDaEmpresa(this.db, user.tenantId, hojeISO(), String(n.id))).casamentos.get(String(n.id))?.cobra ?? null) : null;
+    const r = await this.enviarResposta(n, tipo, { origem: 'pin', quem, justificativa: d.justificativa?.trim() ?? motivo, cobrado }, aberto);
     await this.auditoria.registrar({
       tenantId: user.tenantId,
       atorId: user.colaboradorId,
@@ -566,7 +634,13 @@ export class NotasCompraService {
   async enviarResposta(
     n: any,
     tipo: TipoDeResposta,
-    o: { origem: 'automatica' | 'pin'; quem: { id: string; nome: string | null } | null; justificativa: string | null },
+    o: {
+      origem: 'automatica' | 'pin';
+      quem: { id: string; nome: string | null } | null;
+      justificativa: string | null;
+      /** Só na confirmação: o que a nota cobra de cada linha do pedido (o casamento do momento) — vai à nota quando a SEFAZ registra. */
+      cobrado?: CobradoDaNota | null;
+    },
     jaAberto?: { credencialId: string; cert: CertificadoA1 },
   ): Promise<ResultadoDaResposta> {
     const tenantId = String(n.tenant_id);
@@ -583,10 +657,11 @@ export class NotasCompraService {
       const [r] = linhas(
         await this.db.execute(sql`
           insert into nota_compra_resposta (tenant_id, unidade_id, nota_id, tipo, tipo_evento, justificativa, origem, pedida_por, pedida_por_nome,
-                                            situacao, enviando_ate, tentativas, proxima_tentativa_em)
+                                            situacao, enviando_ate, tentativas, proxima_tentativa_em, cobrado)
           select n.tenant_id, n.unidade_id, n.id, ${tipo}, ${EVENTO[tipo]}, ${o.justificativa}, ${o.origem},
                  ${o.quem?.id ?? null}::uuid, ${o.quem?.nome ?? null},
-                 'enviando', clock_timestamp() + make_interval(secs => ${REENVIO_MS / 1000}), 1, clock_timestamp() + make_interval(secs => ${REENVIO_MS / 1000})
+                 'enviando', clock_timestamp() + make_interval(secs => ${REENVIO_MS / 1000}), 1, clock_timestamp() + make_interval(secs => ${REENVIO_MS / 1000}),
+                 ${tipo === 'confirmacao' && o.cobrado ? JSON.stringify(o.cobrado) : null}::jsonb
             from nota_compra n
            where n.id = ${n.id}::uuid and n.tenant_id = ${tenantId}::uuid and n.resposta is null and n.cancelada_em is null
              and (n.situacao_sefaz is null or n.situacao_sefaz = '1') and n.somos_destinatario
@@ -686,12 +761,22 @@ export class NotasCompraService {
               update nota_compra set ciencia_em = coalesce(ciencia_em, ${registradaEm ? registradaEm.toISOString() : null}::timestamptz, clock_timestamp()),
                      updated_at = clock_timestamp()
                where id = ${n.id}::uuid and tenant_id = ${tenantId}::uuid`);
-          else
+          else {
             await tx.execute(sql`
               update nota_compra set resposta = ${tipo},
                      respondida_em = coalesce(${registradaEm ? registradaEm.toISOString() : null}::timestamptz, clock_timestamp()),
                      respondida_por = ${o.quem?.id ?? null}::uuid, respondida_por_nome = ${o.quem?.nome ?? null}, updated_at = clock_timestamp()
                where id = ${n.id}::uuid and tenant_id = ${tenantId}::uuid and resposta is null`);
+            // O que a nota cobrou de cada linha (guardado com a resposta, no primeiro envio): vai à nota JUNTO com a confirmação
+            // registrada — também no reenvio da incerta e quando a fila trouxe antes o próprio evento (a resposta já gravada pela
+            // distribuição). A rejeitada e a que não saiu não chegam aqui: não seguram nada.
+            if (tipo === 'confirmacao')
+              await tx.execute(sql`
+                update nota_compra n set cobrado = r.cobrado, updated_at = clock_timestamp()
+                  from nota_compra_resposta r
+                 where r.id = ${respostaId}::uuid and r.nota_id = n.id and r.cobrado is not null
+                   and n.id = ${n.id}::uuid and n.tenant_id = ${tenantId}::uuid and n.resposta = 'confirmacao' and n.cobrado is null`);
+          }
         } else if (d.situacao === 'rejeitada' && tipo === 'ciencia' && o.origem === 'automatica') {
           // A Ciência que a SEFAZ recusou não tenta de novo sozinha (V84): a nota pede a resposta final, com o PIN.
           await tx.execute(sql`
@@ -756,6 +841,7 @@ export class NotasCompraService {
 
   /** POST /notas-compra/buscar-pela-chave — o presidente e o gerente da loja, até 20 por hora por CNPJ (o limite da SEFAZ). */
   async buscarPelaChave(user: AuthUser, unidade: string | null, corpo: unknown) {
+    this.exigirDisponivel();
     const d = lerPelaPorta(BuscarPelaChaveDto, corpo);
     const chave = chaveLimpa(d.chave);
     if (!chaveValida(chave)) recusar(TEXTOS_DAS_NOTAS.chaveInvalida, 'CHAVE_INVALIDA');
@@ -1079,17 +1165,19 @@ export class NotasCompraService {
   private async guardarCompleta(tx: any, fila: { tenantId: string; unidadeId: string; cnpj: string; ambiente: string }, n: NotaConferida, doc: DocumentoDistribuido) {
     const datas = n.emitidaEm ? datasDoPrazo(n.emitidaEm) : null;
     const destinataria = cnpjLimpo(n.destinatarioDocumento) === cnpjLimpo(fila.cnpj);
+    // Os itens lidos do XML UMA vez, aqui, e gravados junto com a nota (`itens`, mig 612): a lista e o casamento leem a coluna.
+    const itens = JSON.stringify(itensDaNota(doc.xml));
     await tx.execute(sql`
       insert into nota_compra (tenant_id, unidade_id, ambiente, chave, cnpj_destinatario, somos_destinatario, emitente_documento, emitente_nome,
                                emitente_ie, tipo_nf, valor, emitida_em, autorizada_em, protocolo, dig_val, situacao_sefaz, forma,
-                               xml_completo, conferencia, nsu, prazo_resposta_em, ultimo_dia_seguro)
+                               xml_completo, itens, conferencia, nsu, prazo_resposta_em, ultimo_dia_seguro)
       values (${fila.tenantId}::uuid, ${fila.unidadeId}::uuid, ${fila.ambiente}, ${n.chave}, ${fila.cnpj}, ${destinataria},
               ${n.emitenteDocumento}, ${n.emitenteNome}, ${n.emitenteIe}, ${n.tipoNf}, ${n.valor},
               ${n.emitidaEm ? n.emitidaEm.toISOString() : null}::timestamptz, ${n.autorizadaEm ? n.autorizadaEm.toISOString() : null}::timestamptz,
-              ${n.protocolo}, ${n.digVal}, '1', 'completa', ${doc.xml}, 'ok', ${doc.nsu},
+              ${n.protocolo}, ${n.digVal}, '1', 'completa', ${doc.xml}, ${itens}::jsonb, 'ok', ${doc.nsu},
               ${datas?.prazo ?? null}::date, ${datas?.ultimoDiaSeguro ?? null}::date)
       on conflict (tenant_id, chave) do update set
-        forma = 'completa', xml_completo = excluded.xml_completo, conferencia = 'ok', conferencia_motivo = null,
+        forma = 'completa', xml_completo = excluded.xml_completo, itens = excluded.itens, conferencia = 'ok', conferencia_motivo = null,
         somos_destinatario = excluded.somos_destinatario,
         emitente_documento = excluded.emitente_documento, emitente_nome = excluded.emitente_nome, emitente_ie = excluded.emitente_ie,
         tipo_nf = excluded.tipo_nf, valor = excluded.valor, emitida_em = excluded.emitida_em, autorizada_em = excluded.autorizada_em,
@@ -1208,105 +1296,158 @@ export class NotasCompraService {
 
   // ── Leitura ───────────────────────────────────────────────────────────────────────────────────────────────────────────────
 
-  /** GET /notas-compra — a lista da loja (ou das lojas), com as situações contadas. Filtro e contagem no where (V39). */
+  /**
+   * GET /notas-compra — a lista de Estoque › Notas de compra. As situações (Casou com o pedido, Com diferença, Sem pedido, Fornecedor
+   * desconhecido) saem do CASAMENTO (`casamento.ts`, lido para a empresa inteira por `casarDaEmpresa`), que não cabe num `where`: o
+   * recorte do filtro (loja, período, busca) é lido INTEIRO, até 3.000 notas (passou disso, 400 pedindo um período menor), e as
+   * situações, a contagem e a página saem dele (V39: o recorte inteiro, nunca a página). A ordem é a do último dia seguro; as
+   * canceladas e as de outra destinatária depois; as respondidas no fim. O presidente recebe também as notas PRONTAS para a
+   * confirmação em lote (NS-4), da loja do filtro, sem o período nem a busca.
+   */
   async listar(user: AuthUser, unidade: string | null, consulta: unknown) {
     const q = lerPelaPorta(ListarNotasDto, consulta ?? {});
     // A data pela ida e volta (V158): o 30/02 passa no formato e o banco daria 500.
     for (const d of [q.de, q.ate]) if (d !== undefined && !ehDia(d)) recusar('Escolha uma data que existe no calendário.', 'DATA_INVALIDA');
+    if (q.periodo && (q.de !== undefined || q.ate !== undefined))
+      recusar('Período: use os últimos dias (ou este mês) ou as datas do início e do fim, não os dois.', 'PERIODO_DUPLO');
     const lojas = await this.lojasVisiveis(user, unidade);
     const situacao: SituacaoDaLista = q.situacao ?? 'todas';
     const pagina = q.pagina ? Number(q.pagina) : 1;
-    const vazia = { total: 0, pagina, porPagina: POR_PAGINA, contagens: Object.fromEntries(['todas', 'sem_resposta', 'prazo_chegando', 'respondidas', 'canceladas', 'com_problema'].map((s) => [s, 0])), itens: [] as any[] };
+    const contagens = Object.fromEntries(SITUACOES_DA_LISTA.map((s) => [s, 0])) as Record<SituacaoDaLista, number>;
+    const presidente = user.categoria === 'presidente';
     const ids = q.unidadeId ? lojas.filter((l) => l.id === q.unidadeId).map((l) => l.id) : lojas.map((l) => l.id);
-    if (!ids.length) return vazia;
+    if (!ids.length) return { total: 0, pagina, porPagina: POR_PAGINA, contagens, itens: [] as any[], lote: presidente ? { prontas: [], fora: [], alemDoLote: 0 } : null };
     const hoje = hojeISO();
-    const chegando = somarDias(hoje, 7);
-    const semResposta = sql`(n.resposta is null and n.cancelada_em is null and n.somos_destinatario and coalesce(n.situacao_sefaz, '1') = '1')`;
-    const cond: Record<SituacaoDaLista, any> = {
-      todas: sql`true`,
-      sem_resposta: semResposta,
-      prazo_chegando: sql`(${semResposta} and n.ultimo_dia_seguro <= ${chegando}::date)`,
-      respondidas: sql`(n.resposta is not null)`,
-      canceladas: sql`(n.cancelada_em is not null or n.situacao_sefaz in ('2', '3'))`,
-      com_problema: sql`(n.conferencia = 'recusada')`,
-    };
+    let de = q.de ?? null;
+    let ate = q.ate ?? null;
+    if (q.periodo) {
+      // "Últimos N dias" e "Este mês" no dia da LOJA (V46, ERR-1760): a conta é do servidor, nunca do navegador.
+      const dia = await diaDaLojaDoEstoque(this.db, user.tenantId, ids.length === 1 ? ids[0] : null);
+      de = q.periodo === 'mes' ? `${dia.slice(0, 8)}01` : somarDias(dia, -(Number(q.periodo) - 1));
+      ate = dia;
+    }
     const busca = q.busca?.trim();
     const termo = busca ? `%${busca.replace(/[%_\\]/g, (c) => `\\${c}`)}%` : null;
     const docDaBusca = busca ? cnpjLimpo(busca) : '';
-    const base = sql`
-      from nota_compra n join unidade u on u.id = n.unidade_id
-     where n.tenant_id = ${user.tenantId}::uuid and n.unidade_id = any(${listaPg(ids)}::uuid[])
-       and ${noPeriodoDeDias(sql`n.emitida_em`, q.de ?? null, q.ate ?? null)}
-       ${
-         termo
-           ? sql`and (n.emitente_nome ilike ${termo} or n.chave like ${docDaBusca ? `%${docDaBusca}%` : termo}
-                      ${docDaBusca ? sql`or n.emitente_documento like ${`%${docDaBusca}%`}` : sql``})`
-           : sql``
-       }`;
-    const [cont] = linhas(
-      await this.db.execute(sql`
-        select count(*)::int as todas,
-               count(*) filter (where ${cond.sem_resposta})::int as sem_resposta,
-               count(*) filter (where ${cond.prazo_chegando})::int as prazo_chegando,
-               count(*) filter (where ${cond.respondidas})::int as respondidas,
-               count(*) filter (where ${cond.canceladas})::int as canceladas,
-               count(*) filter (where ${cond.com_problema})::int as com_problema
-        ${base}`),
-    );
-    const itens = linhas(
+    const lidas = linhas(
       await this.db.execute(sql`
         select n.id::text as id, n.unidade_id::text as "unidadeId", u.nome as loja, n.chave, n.emitente_documento as "emitenteDocumento",
                n.emitente_nome as "emitenteNome", n.valor, n.emitida_em as "emitidaEm", n.autorizada_em as "autorizadaEm",
                to_char(n.prazo_resposta_em, 'YYYY-MM-DD') as prazo, to_char(n.ultimo_dia_seguro, 'YYYY-MM-DD') as "ultimoDiaSeguro",
                n.forma, n.ciencia_em as "cienciaEm", n.resposta, n.respondida_em as "respondidaEm", n.situacao_sefaz as "situacaoSefaz",
-               n.cancelada_em as "canceladaEm", n.conferencia, n.somos_destinatario as "somosDestinatario",
+               n.cancelada_em as "canceladaEm", n.conferencia, n.somos_destinatario as "somosDestinatario", ${VERSAO_SQL} as versao,
                exists (select 1 from nota_compra_resposta r where r.nota_id = n.id and r.situacao in ('enviando', 'incerta')) as "emAndamento"
-        ${base} and ${cond[situacao]}
+          from nota_compra n join unidade u on u.id = n.unidade_id
+         where n.tenant_id = ${user.tenantId}::uuid and n.unidade_id = any(${listaPg(ids)}::uuid[])
+           and ${noPeriodoDeDias(sql`n.emitida_em`, de, ate)}
+           ${
+             termo
+               ? sql`and (n.emitente_nome ilike ${termo} or n.chave like ${docDaBusca ? `%${docDaBusca}%` : termo}
+                          ${docDaBusca ? sql`or n.emitente_documento like ${`%${docDaBusca}%`}` : sql``})`
+               : sql``
+           }
          order by n.emitida_em desc nulls last, n.id
-         limit ${POR_PAGINA} offset ${(pagina - 1) * POR_PAGINA}`),
+         limit ${MAX_DA_LISTA + 1}`),
     );
+    if (lidas.length > MAX_DA_LISTA) recusar('São notas demais para este filtro. Escolha um período menor ou busque pelo fornecedor.', 'LISTA_GRANDE');
+    const casa = await casarDaEmpresa(this.db, user.tenantId, hoje);
     const valores = veValores(user);
+    const chegando = somarDias(hoje, PRAZO_CHEGANDO_DIAS);
+    const daTela = lidas.map((i) => {
+      const tela = this.paraATela(i, valores, hoje, casa.casamentos.get(String(i.id)) ?? null);
+      const sits: SituacaoDaLista[] = ['todas'];
+      if (tela.resposta) sits.push('respondidas');
+      else if (tela.aberta) {
+        if (tela.casamento) sits.push(tela.casamento.situacao === 'sem_pedido' ? 'sem_pedido' : tela.casamento.situacao);
+        if (tela.ultimoDiaSeguro && tela.ultimoDiaSeguro <= chegando) sits.push('prazo_chegando');
+      }
+      return { tela, sits };
+    });
+    for (const l of daTela) for (const s of l.sits) contagens[s]++;
+    const filtradas = daTela.filter((l) => l.sits.includes(situacao)).map((l) => l.tela);
+    filtradas.sort(ordemDaLista);
     return {
-      total: Number(cont?.[situacao] ?? 0),
+      total: filtradas.length,
       pagina,
       porPagina: POR_PAGINA,
-      contagens: cont ?? vazia.contagens,
-      itens: itens.map((i) => this.paraATela(i, valores, hoje)),
+      contagens,
+      itens: filtradas.slice((pagina - 1) * POR_PAGINA, pagina * POR_PAGINA),
+      lote: presidente ? await this.notasDoLote(user.tenantId, ids, casa) : null,
     };
   }
 
-  private paraATela(i: any, valores: boolean, hoje: string) {
+  /** As notas prontas para a confirmação em lote (NS-4), as primeiras pelo último dia seguro, e as que casaram e ficam de fora. */
+  private async notasDoLote(tenantId: string, lojaIds: string[], casa: CasamentoDaEmpresa) {
+    const casadas = [...casa.casamentos.entries()].filter(([, c]) => c.situacao === 'casou').map(([id]) => id);
+    if (!casadas.length) return { prontas: [], fora: [], alemDoLote: 0 };
+    const lidas = linhas(
+      await this.db.execute(sql`
+        select n.id::text as id, n.unidade_id::text as "unidadeId", u.nome as loja, n.emitente_nome as "emitenteNome", n.chave, n.valor,
+               n.cnpj_destinatario as cnpj, to_char(n.ultimo_dia_seguro, 'YYYY-MM-DD') as "ultimoDiaSeguro", ${VERSAO_SQL} as versao,
+               exists (select 1 from nota_compra_resposta r where r.nota_id = n.id and r.situacao in ('enviando', 'incerta')) as "emAndamento"
+          from nota_compra n join unidade u on u.id = n.unidade_id
+         where n.tenant_id = ${tenantId}::uuid and n.unidade_id = any(${listaPg(lojaIds)}::uuid[]) and n.id = any(${listaPg(casadas)}::uuid[])
+           and n.resposta is null
+         order by n.ultimo_dia_seguro nulls last, n.emitida_em, n.id`),
+    );
+    const prontas: any[] = [];
+    const fora: any[] = [];
+    for (const n of lidas) {
+      const c = casa.casamentos.get(String(n.id))!;
+      const resumo = { id: String(n.id), versao: String(n.versao), fornecedor: n.emitenteNome ?? null, numero: numeroDaChave(String(n.chave)), loja: n.loja, valor: n.valor != null ? Number(n.valor) : null };
+      const travada = n.emAndamento ? TEXTOS_DAS_NOTAS.emAndamento : !chaveSoDeDigitos(String(n.chave)) ? TEXTOS_DAS_NOTAS.chaveComLetras : !/^\d{14}$/.test(String(n.cnpj)) ? TEXTOS_DAS_NOTAS.cnpjComLetras : null;
+      if (c.pronta && !travada) prontas.push(resumo);
+      else fora.push({ ...resumo, motivo: travada ?? motivoForaDoLote(c) });
+    }
+    return { prontas: prontas.slice(0, MAX_NOTAS_DO_LOTE), fora, alemDoLote: Math.max(prontas.length - MAX_NOTAS_DO_LOTE, 0) };
+  }
+
+  private paraATela(i: any, valores: boolean, hoje: string, c: Casamento | null = null) {
     const situacaoSefaz = i.canceladaEm || i.situacaoSefaz === '3' ? 'cancelada' : i.situacaoSefaz === '2' ? 'denegada' : 'autorizada';
+    const aberta = !i.resposta && situacaoSefaz === 'autorizada' && i.somosDestinatario !== false;
+    const soResumo = !(i.forma === 'completa' && i.conferencia === 'ok');
+    const ultimoDiaSeguro: string | null = i.ultimoDiaSeguro ?? null;
     return {
       id: i.id,
       unidadeId: i.unidadeId,
       loja: i.loja,
       chave: i.chave,
+      numero: numeroDaChave(String(i.chave ?? '')),
+      versao: i.versao != null ? String(i.versao) : null,
       emitente: { documento: i.emitenteDocumento ?? null, nome: i.emitenteNome ?? null },
       valor: valores && i.valor != null ? Number(i.valor) : null,
       emitidaEm: i.emitidaEm ?? null,
       autorizadaEm: i.autorizadaEm ?? null,
       prazo: i.prazo ?? null,
-      ultimoDiaSeguro: i.ultimoDiaSeguro ?? null,
-      passouDoDiaSeguro: !i.resposta && !!i.ultimoDiaSeguro && i.ultimoDiaSeguro < hoje,
+      ultimoDiaSeguro,
+      passouDoDiaSeguro: aberta && !!ultimoDiaSeguro && ultimoDiaSeguro < hoje,
+      prazoChegando: aberta && !!ultimoDiaSeguro && ultimoDiaSeguro >= hoje && ultimoDiaSeguro <= somarDias(hoje, PRAZO_CHEGANDO_DIAS),
+      aberta,
       forma: i.forma,
+      soResumo,
       cienciaEm: i.cienciaEm ?? null,
       resposta: i.resposta ? { tipo: i.resposta, nome: NOME_DA_RESPOSTA[i.resposta as TipoDeResposta] ?? i.resposta, em: i.respondidaEm ?? null } : null,
       situacaoSefaz,
       conferencia: i.conferencia ?? null,
       somosDestinatario: i.somosDestinatario !== false,
       emAndamento: i.emAndamento === true,
+      // O casamento só da nota que ainda pede resposta (a respondida e a cancelada não disputam pedido).
+      casamento:
+        aberta && c
+          ? { situacao: c.situacao, pedido: c.pedido?.nome ?? null, recebido: !!c.pedido?.recebido, pelo: c.pelo, pronta: c.pronta }
+          : null,
     };
   }
 
-  /** GET /notas-compra/:id — a nota, os itens (da nota inteira conferida), as respostas e os eventos. */
+  /** GET /notas-compra/:id — a nota, o prazo, o casamento item a item, o fornecedor, o recado dele, as respostas e os eventos. */
   async detalhe(user: AuthUser, unidade: string | null, idBruto: string) {
     const n = await this.linhaDaNota(user, unidade, idBruto);
     const valores = veValores(user);
+    const hoje = hojeISO();
     const respostas = linhas(
       await this.db.execute(sql`
         select tipo, origem, situacao, pedida_por_nome as "pedidaPorNome", cstat, motivo, protocolo, registrada_em as "registradaEm",
-               criado_em as "criadoEm"
+               justificativa, criado_em as "criadoEm"
           from nota_compra_resposta where nota_id = ${n.id}::uuid and tenant_id = ${user.tenantId}::uuid order by criado_em`),
     );
     const eventos = linhas(
@@ -1314,12 +1455,15 @@ export class NotasCompraService {
         select tipo_evento as "tipoEvento", seq, descricao, quando, protocolo from nota_compra_evento
          where tenant_id = ${user.tenantId}::uuid and chave = ${n.chave} order by quando nulls last, criado_em`),
     );
+    const casa = await casarDaEmpresa(this.db, user.tenantId, hoje, String(n.id));
+    const c = casa.casamentos.get(String(n.id)) ?? null;
     const base = this.paraATela(
       {
         id: n.id,
         unidadeId: n.unidade_id,
         loja: n.loja,
         chave: n.chave,
+        versao: n.versao,
         emitenteDocumento: n.emitente_documento,
         emitenteNome: n.emitente_nome,
         valor: n.valor,
@@ -1339,17 +1483,76 @@ export class NotasCompraService {
         emAndamento: respostas.some((r) => r.situacao === 'enviando' || r.situacao === 'incerta'),
       },
       valores,
-      hojeISO(),
+      hoje,
+      c,
     );
-    const itens = n.forma === 'completa' && n.conferencia === 'ok' && n.xml_completo ? itensDaNota(String(n.xml_completo)) : [];
+    const completa = n.forma === 'completa' && n.conferencia === 'ok' && !!n.xml_completo;
+    // Os itens pela coluna (`itens`, mig 612): os que o casamento já leu, senão os da linha (a nota que ficou fora da leitura dele).
+    const id = String(n.id);
+    const itens = completa ? (casa.itens.get(id) ?? (await itensDasNotas(this.db, user.tenantId, [{ id, itens: n.itens }])).get(id) ?? []) : [];
+    const limite = limiteDaCiencia(n.autorizada_em ?? n.emitida_em);
+    const emitente = cnpjLimpo(String(n.emitente_documento ?? ''));
+    const doCadastro = casa.fornecedores.get(emitente) ?? [];
+    const [compras] = doCadastro.length
+      ? linhas(
+          await this.db.execute(sql`
+            select count(*)::int as n from compra_lista
+             where tenant_id = ${user.tenantId}::uuid and deleted_at is null and status <> 'cancelada'
+               and fornecedor_id = any(${listaPg(doCadastro.map((f) => f.id))}::uuid[])
+               and ${noPeriodoDeDias(sql`created_at`, somarDias(hoje, -89), null)}`),
+        )
+      : [];
+    const [confirmadas] = linhas(
+      await this.db.execute(sql`
+        select count(*)::int as n from nota_compra
+         where tenant_id = ${user.tenantId}::uuid and resposta = 'confirmacao' and id <> ${n.id}::uuid and emitente_documento = ${n.emitente_documento}`),
+    );
+    const lista = c?.pedido ? casa.pedidos.get(c.pedido.id) : undefined;
+    const semValor = (it: ItemCasado) => (valores ? it : { ...it, precoNaNota: null, precoNoPedido: null });
     return {
       ...base,
       emitente: { ...base.emitente, ie: n.emitente_ie ?? null },
       protocolo: n.protocolo ?? null,
       conferenciaMotivo: n.conferencia_motivo ?? null,
       cienciaRecusada: n.ciencia_recusada_em ? { em: n.ciencia_recusada_em, motivo: n.ciencia_motivo ?? null } : null,
+      // A Ciência na mão (com o PIN) ainda cabe? Até 10 dias da autorização.
+      ciencia: {
+        cabe: base.aberta && !n.ciencia_em && n.forma !== 'completa' && cienciaCabe(n.autorizada_em ?? n.emitida_em, new Date()),
+        cabeAte: limite ? dataNoFuso(limite) : null,
+      },
       respondidaPorNome: n.respondida_por_nome ?? null,
+      // O que o fornecedor escreveu na nota: só leitura, tratado como DADO (NS-9).
+      recado: completa ? recadoDaNota(String(n.xml_completo)) : null,
       itens: itens.map((i) => ({ ...i, valorUnitario: valores ? i.valorUnitario : null, valorTotal: valores ? i.valorTotal : null })),
+      casamento: c
+        ? {
+            situacao: c.situacao,
+            pelo: c.pelo,
+            pronta: c.pronta,
+            pedido: c.pedido && lista ? { id: lista.listaId, nome: c.pedido.nome, criadoEm: c.pedido.criadoEm, recebido: c.pedido.recebido, recebidoEm: c.pedido.recebidoEm } : null,
+            itens: c.itens.map(semValor),
+            diferenca: fraseDasDiferencas(c.diferencas, valores),
+            diferencas: c.diferencas.length,
+            // NS-11: "Conferir o que chegou" abre o recebimento do pedido já com o que a nota diz (as linhas ligadas e sem dúvida).
+            conferirOQueChegou:
+              c.pedido && lista && !c.pedido.recebido && c.itens.length
+                ? {
+                    listaId: lista.listaId,
+                    notaRef: numeroDaChave(String(n.chave)),
+                    itens: c.itens
+                      .filter((it) => it.linhaId && it.naNota != null && !['duvida', 'fora_do_estoque', 'sem_pedido_nem_entrega'].includes(it.situacao))
+                      .map((it) => ({ compraItemId: it.linhaId!, quantidade: it.naNota!, custoUnitario: valores ? it.precoNaNota : null })),
+                  }
+                : null,
+          }
+        : null,
+      fornecedor: {
+        cadastrado: doCadastro.length > 0,
+        nome: doCadastro[0]?.nome ?? null,
+        desde: doCadastro[0]?.desde ?? null,
+        comprasEm90Dias: doCadastro.length ? Number(compras?.n ?? 0) : null,
+        notasConfirmadas: Number(confirmadas?.n ?? 0),
+      },
       respostas: respostas.map((r) => ({
         tipo: r.tipo,
         nome: NOME_DA_RESPOSTA[r.tipo as TipoDeResposta] ?? r.tipo,
@@ -1358,6 +1561,8 @@ export class NotasCompraService {
         pedidaPorNome: r.pedidaPorNome ?? null,
         cStat: r.cstat ?? null,
         motivo: r.motivo ?? null,
+        // O texto de quem respondeu: a justificativa da "não realizada" (foi à SEFAZ) ou o motivo do "não conheço" (só no Regem).
+        justificativa: r.justificativa ?? null,
         protocolo: r.protocolo ?? null,
         registradaEm: r.registradaEm ?? null,
         criadoEm: r.criadoEm,
@@ -1365,4 +1570,216 @@ export class NotasCompraService {
       eventos: eventos.map((e) => ({ tipoEvento: e.tipoEvento, seq: Number(e.seq), descricao: e.descricao ?? null, quando: e.quando ?? null, protocolo: e.protocolo ?? null })),
     };
   }
+
+  // ── A confirmação em lote (NS-4) ──────────────────────────────────────────────────────────────────────────────────────────
+
+  /**
+   * POST /notas-compra/confirmar-lote — "Confirmar as que bateram": só o presidente, UM PIN para todas, só as que o casamento diz
+   * PRONTAS agora (casou inteira com o pedido recebido e todo item batendo com o que chegou). Cada nota vem com a versão que a tela
+   * mostrou (V141): a que mudou volta com o motivo, sem resposta. Tudo o que impede vem ANTES do PIN (nada se gasta à toa); o PIN é
+   * reservado em todas numa instrução só (V98) e conferido uma vez; cada resposta sai pelo MESMO `enviarResposta` da resposta de
+   * uma nota, com a própria gravação. Repetir o pedido depois de feito devolve "já confirmada" em cada uma (idempotente).
+   */
+  async confirmarLote(user: AuthUser, unidade: string | null, corpo: unknown): Promise<{ confirmadas: number; resultados: ResultadoDoLote[] }> {
+    this.exigirPresidente(user);
+    this.exigirDisponivel();
+    const d = lerPelaPorta(ConfirmarLoteDto, corpo);
+    const pedidas = lerNotasDoLote(d.notas);
+    if (!ehPinDeAprovacao(d.pin)) recusar(TEXTOS_DA_APROVACAO.digite, 'PIN_FORMATO');
+    const lojas = await this.lojasVisiveis(user, unidade);
+    const ids = pedidas.map((p) => p.id);
+    const lidas = lojas.length
+      ? linhas(
+          await this.db.execute(sql`
+            select n.*, u.nome as loja, ${VERSAO_SQL} as versao,
+                   exists (select 1 from nota_compra_resposta r where r.nota_id = n.id and r.situacao in ('enviando', 'incerta')) as em_andamento
+              from nota_compra n join unidade u on u.id = n.unidade_id
+             where n.tenant_id = ${user.tenantId}::uuid and n.id = any(${listaPg(ids)}::uuid[])
+               and n.unidade_id = any(${listaPg(lojas.map((l) => l.id))}::uuid[])`),
+        )
+      : [];
+    const casa = await casarDaEmpresa(this.db, user.tenantId, hojeISO());
+    const resultados = new Map<string, ResultadoDoLote>();
+    const fora = (id: string, situacao: ResultadoDoLote['situacao'], frase: string) => resultados.set(id, { id, situacao, frase, cStat: null });
+    let aptas: any[] = [];
+    for (const p of pedidas) {
+      const n = lidas.find((x) => String(x.id) === p.id);
+      if (!n) fora(p.id, 'nao_encontrada', 'Nota não encontrada.');
+      else if (n.resposta === 'confirmacao') fora(p.id, 'ja_confirmada', 'Já estava confirmada na SEFAZ.');
+      else if (String(n.versao) !== p.versao) fora(p.id, 'mudou', 'A nota mudou depois que a lista foi aberta. Abra a nota de novo.');
+      else {
+        const impedimento = this.impedimentoDaResposta(n, 'confirmacao');
+        const c = casa.casamentos.get(p.id);
+        if (impedimento) fora(p.id, 'fora', impedimento.message);
+        else if (n.em_andamento) fora(p.id, 'fora', TEXTOS_DAS_NOTAS.emAndamento);
+        else if (!c?.pronta) fora(p.id, 'fora', motivoForaDoLote(c));
+        else aptas.push(n);
+      }
+    }
+    const naOrdem = () => pedidas.map((p) => resultados.get(p.id)!);
+    if (!aptas.length) {
+      if (pedidas.every((p) => resultados.get(p.id)?.situacao === 'ja_confirmada')) return { confirmadas: 0, resultados: naOrdem() };
+      throw new ConflictException({ message: 'Nenhuma destas notas pode ser confirmada agora.', code: 'NADA_PARA_CONFIRMAR', details: { resultados: naOrdem() } });
+    }
+    // O certificado de cada loja ANTES do PIN (ERR-099): o que já se sabe que não vai sair não gasta tentativa.
+    const quem = { id: user.colaboradorId, nome: user.nome ?? null };
+    const abertos = new Map<string, { credencialId: string; cert: CertificadoA1 } | { problema: string }>();
+    for (const n of aptas) {
+      const chave = `${n.unidade_id}|${n.cnpj_destinatario}`;
+      if (abertos.has(chave)) continue;
+      const aberto = await this.certificadoQueServe(String(n.tenant_id), String(n.unidade_id), String(n.cnpj_destinatario));
+      abertos.set(chave, aberto);
+      if ('problema' in aberto)
+        await this.anotarUso({ tenantId: user.tenantId, unidadeId: n.unidade_id, credencialId: null, para: 'confirmacao', quem, cnpj: String(n.cnpj_destinatario), ambiente: n.ambiente, resultado: 'certificado_invalido', motivo: aberto.problema, referencia: n.chave });
+    }
+    const doCertificado = (n: any) => abertos.get(`${n.unidade_id}|${n.cnpj_destinatario}`)!;
+    for (const n of aptas) {
+      const a = doCertificado(n);
+      if ('problema' in a) fora(String(n.id), 'fora', a.problema);
+    }
+    aptas = aptas.filter((n) => !('problema' in doCertificado(n)));
+    if (!aptas.length) throw new ConflictException({ message: 'O certificado digital não serve para responder agora.', code: 'CERTIFICADO', details: { resultados: naOrdem() } });
+
+    // O PIN: o teto do dia, a tentativa reservada em TODAS as notas numa instrução só (o teto de cada uma em 24 horas, V98), e o PIN.
+    const { tenantId, colaboradorId } = user;
+    if (await pinTravadoNoDia(this.db, tenantId, colaboradorId)) throw new ForbiddenException({ message: TEXTOS_DAS_NOTAS.travadoNoDia, code: 'PIN_TRAVADO' });
+    const janela = sql`(pin_erros_em is null or pin_erros_em < now() - interval '24 hours')`;
+    const reservadas = linhas(
+      await this.db.execute(sql`
+        update nota_compra set pin_erros = case when ${janela} then 1 else pin_erros + 1 end,
+               pin_erros_em = case when ${janela} then now() else pin_erros_em end
+         where tenant_id = ${tenantId}::uuid and id = any(${listaPg(aptas.map((n) => String(n.id)))}::uuid[])
+           and (pin_erros < ${PIN_TENTATIVAS} or ${janela})
+        returning id::text as id, pin_erros`),
+    );
+    const reservada = new Set(reservadas.map((r) => String(r.id)));
+    for (const n of aptas) if (!reservada.has(String(n.id))) fora(String(n.id), 'fora', TEXTOS_DAS_NOTAS.bloqueadaPeloPin);
+    aptas = aptas.filter((n) => reservada.has(String(n.id)));
+    if (!aptas.length) throw new ConflictException({ message: TEXTOS_DAS_NOTAS.bloqueadaPeloPin, code: 'PIN_BLOQUEADO', details: { resultados: naOrdem() } });
+    const devolver = () =>
+      this.db.execute(sql`
+        update nota_compra set pin_erros = greatest(pin_erros - 1, 0)
+         where tenant_id = ${tenantId}::uuid and id = any(${listaPg(aptas.map((n) => String(n.id)))}::uuid[])`);
+    try {
+      await conferirPinDoMister(this.db, tenantId, colaboradorId, d.pin, ['presidente'], 'tela');
+    } catch (e: any) {
+      if (e?.message !== PIN_INVALIDO) {
+        await devolver();
+        if (e?.message === TEXTOS_DA_APROVACAO.crieAntes) throw new ForbiddenException({ message: 'Crie antes o seu PIN de aprovação.', code: 'SEM_PIN' });
+        throw e;
+      }
+      const restam = Math.max(PIN_TENTATIVAS - Math.max(...reservadas.map((r) => Number(r.pin_erros))), 0);
+      await this.auditoria.registrar({
+        tenantId,
+        atorId: colaboradorId,
+        atorPerfil: user.categoria,
+        tipo: 'fiscal',
+        acao: ACAO_PIN_ERRADO_NA_NOTA,
+        entidadeTipo: 'nota_compra',
+        entidadeId: String(aptas[0].id),
+        detalhe: { restam, lote: aptas.map((n) => String(n.id)) },
+      });
+      throw new ForbiddenException({
+        message: restam ? `PIN incorreto. ${restam === 1 ? 'Resta 1 tentativa' : `Restam ${restam} tentativas`}.` : TEXTOS_DAS_NOTAS.bloqueadaPeloPin,
+        code: restam ? 'PIN_ERRADO' : 'PIN_BLOQUEADO',
+        details: { restam },
+      });
+    }
+    await devolver();
+
+    // As respostas: até 4 ao mesmo tempo; depois de 40 segundos, as que não começaram voltam para confirmar de novo.
+    const inicio = Date.now();
+    const fila = [...aptas];
+    const trabalhar = async () => {
+      for (let n = fila.shift(); n; n = fila.shift()) {
+        const id = String(n.id);
+        if (Date.now() - inicio > LOTE_ORCAMENTO_MS) {
+          fora(id, 'nao_tentada', 'Não deu tempo de mandar esta. Confirme de novo.');
+          continue;
+        }
+        try {
+          // O casamento que a pessoa viu pronto (o `casa` desta chamada): o que cada nota cobra fica com a confirmação.
+          const cobrado = casa.casamentos.get(id)?.cobra ?? null;
+          const r = await this.enviarResposta(n, 'confirmacao', { origem: 'pin', quem, justificativa: null, cobrado }, doCertificado(n) as { credencialId: string; cert: CertificadoA1 });
+          resultados.set(id, { id, situacao: r.situacao, frase: r.frase, cStat: r.cStat });
+        } catch (e: any) {
+          if (e instanceof HttpException) {
+            const resp: any = e.getResponse();
+            fora(id, 'fora', typeof resp?.message === 'string' ? resp.message : 'A nota mudou. Abra a nota de novo.');
+          } else {
+            this.log.error(`Uma confirmação do lote falhou: ${String(e?.message ?? e).slice(0, 200)}`);
+            fora(id, 'nao_enviada', 'A resposta não saiu. Tente de novo.');
+          }
+        }
+      }
+    };
+    await Promise.all(Array.from({ length: Math.min(LOTE_AO_MESMO_TEMPO, fila.length) }, trabalhar));
+    const lista = naOrdem();
+    await this.auditoria.registrar({
+      tenantId,
+      atorId: colaboradorId,
+      atorPerfil: user.categoria,
+      tipo: 'fiscal',
+      acao: 'notas_compra_confirmar_lote',
+      entidadeTipo: 'nota_compra',
+      entidadeId: String(aptas[0].id),
+      detalhe: { notas: lista.map((r) => ({ id: r.id, situacao: r.situacao, cStat: r.cStat ?? null })) },
+    });
+    return { confirmadas: lista.filter((r) => r.situacao === 'registrada').length, resultados: lista };
+  }
+}
+
+/** A frase de por que uma nota que casou fica fora da confirmação em lote. */
+function motivoForaDoLote(c: Casamento | null | undefined): string {
+  if (!c || c.situacao === 'sem_pedido' || c.situacao === 'desconhecido') return 'O Regem não achou o pedido desta nota.';
+  if (c.situacao === 'diferenca') return 'Tem diferença com o pedido ou com o que chegou.';
+  if (!c.itens.length) return 'Chegou só o resumo, sem os itens.';
+  if (!c.pedido?.recebido) return 'A mercadoria ainda não foi conferida.';
+  return 'Falta conferir um item do pedido.';
+}
+
+/** Os elementos do lote, um a um (V158): só `id` (uuid) e `versao` (números), nada mais, e nenhuma nota repetida. */
+function lerNotasDoLote(notas: unknown[]): { id: string; versao: string }[] {
+  const vistas = new Set<string>();
+  return notas.map((x, i) => {
+    const o = x as Record<string, unknown>;
+    if (!o || typeof o !== 'object' || Array.isArray(o)) recusar(`notas[${i}]: cada nota vem como { id, versao }.`, 'CORPO_INVALIDO');
+    const fora = Object.keys(o).filter((k) => k !== 'id' && k !== 'versao');
+    if (fora.length) recusar(`notas[${i}]: o campo ${fora.join(', ')} não existe.`, 'CORPO_INVALIDO');
+    if (typeof o.id !== 'string' || !UUID.test(o.id)) recusar(`notas[${i}].id: a nota vem pelo id dela.`, 'CORPO_INVALIDO');
+    if (typeof o.versao !== 'string' || !/^\d{1,20}$/.test(o.versao)) recusar(`notas[${i}].versao: a versão que a lista mostrou.`, 'CORPO_INVALIDO');
+    const id = (o.id as string).toLowerCase();
+    if (vistas.has(id)) recusar(`notas[${i}]: a mesma nota veio duas vezes.`, 'CORPO_INVALIDO');
+    vistas.add(id);
+    return { id, versao: o.versao as string };
+  });
+}
+
+export interface ResultadoDoLote {
+  id: string;
+  situacao: ResultadoDaResposta['situacao'] | 'nao_tentada' | 'ja_confirmada' | 'mudou' | 'fora' | 'nao_encontrada';
+  frase: string;
+  cStat: string | null;
+}
+
+/** A ordem da lista: as que pedem resposta pelo último dia seguro; as canceladas e as de outra destinatária; as respondidas no fim. */
+function ordemDaLista(a: { aberta: boolean; resposta: unknown; ultimoDiaSeguro: string | null; emitidaEm: unknown; autorizadaEm: unknown; id: string }, b: typeof a): number {
+  const grupo = (x: typeof a) => (x.aberta ? 0 : x.resposta ? 2 : 1);
+  const ga = grupo(a);
+  const gb = grupo(b);
+  if (ga !== gb) return ga - gb;
+  if (ga === 0) {
+    const sa = a.ultimoDiaSeguro ?? '9999-12-31';
+    const sb = b.ultimoDiaSeguro ?? '9999-12-31';
+    if (sa !== sb) return sa < sb ? -1 : 1;
+  }
+  const quando = (x: typeof a) => {
+    const v = x.autorizadaEm ?? x.emitidaEm;
+    const t = v ? new Date(v as any).getTime() : 0;
+    return Number.isFinite(t) ? t : 0;
+  };
+  const qa = quando(a);
+  const qb = quando(b);
+  if (qa !== qb) return qb - qa;
+  return a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
 }

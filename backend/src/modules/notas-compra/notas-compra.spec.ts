@@ -4,7 +4,7 @@ import { AddressInfo } from 'node:net';
 import * as forge from 'node-forge';
 import { cnpjValido } from '../../common/cnpj';
 import { postarNaSefaz, SefazRecusouChamada } from '../fiscal/sefaz/soap';
-import { conferirNotaCompleta, itensDaNota } from './conferencia-da-nota';
+import { conferirNotaCompleta, itensDaNota, itensGuardados, recadoDaNota } from './conferencia-da-nota';
 import { lerDocumento, lerRetornoDaDistribuicao, montarPedidoPelaChave, montarPedidoPeloNsu } from './distribuicao';
 import { lerRetornoDaManifestacao, montarEventoDeManifestacao } from './manifestacao';
 import {
@@ -14,6 +14,7 @@ import {
   desfechoDoRetorno,
   fraseDaBusca,
   modeloNaChave,
+  notasSefazDisponivel,
   notasSefazLigada,
   ambienteDasNotas,
   proximaBuscaDepois,
@@ -25,7 +26,9 @@ import {
   certificadoDeTeste,
   chaveDeTeste,
   CNPJ_DA_LOJA,
+  CNPJ_DO_ATACADO,
   CNPJ_DO_FORNECEDOR,
+  CNPJ_SEM_CADASTRO,
   docZip,
   notaAutorizada,
   resumoDaNota,
@@ -51,6 +54,8 @@ describe('os CNPJs de exemplo dos testes', () => {
   it('têm os dígitos válidos (não são de ninguém do Regem)', () => {
     expect(cnpjValido(CNPJ_DA_LOJA)).toBe(true);
     expect(cnpjValido(CNPJ_DO_FORNECEDOR)).toBe(true);
+    expect(cnpjValido(CNPJ_DO_ATACADO)).toBe(true);
+    expect(cnpjValido(CNPJ_SEM_CADASTRO)).toBe(true);
   });
 });
 
@@ -79,6 +84,24 @@ describe('regras: a fila', () => {
     expect(ambienteDasNotas({} as any)).toBe('1');
     expect(ambienteDasNotas({ NOTAS_SEFAZ_AMBIENTE: '2' } as any)).toBe('2');
     expect(ambienteDasNotas({ NOTAS_SEFAZ_AMBIENTE: 'homologacao' } as any)).toBe('1');
+  });
+
+  it('as notas só EXISTEM na nuvem com a variável: a mesma régua da rotina, da tela e das portas que falam com a SEFAZ', () => {
+    const antes = process.env.EDGE_MODE;
+    try {
+      delete process.env.EDGE_MODE;
+      expect(notasSefazDisponivel({ NOTAS_SEFAZ: '1' } as any)).toBe(true);
+      expect(notasSefazDisponivel({} as any)).toBe(false);
+      expect(notasSefazDisponivel({ NOTAS_SEFAZ: '0' } as any)).toBe(false);
+      // No servidor da loja, nem com a variável (NS-12).
+      for (const v of ['true', '1', ' TRUE ']) {
+        process.env.EDGE_MODE = v;
+        expect([v, notasSefazDisponivel({ NOTAS_SEFAZ: '1' } as any)]).toEqual([v, false]);
+      }
+    } finally {
+      if (antes === undefined) delete process.env.EDGE_MODE;
+      else process.env.EDGE_MODE = antes;
+    }
   });
 
   it('as frases não falam código técnico', () => {
@@ -208,6 +231,39 @@ describe('a conferência da nota inteira', () => {
   it('o item posto fora do infNFe não entra na lista dos itens', () => {
     const xml = notaAutorizada({ chave, certDoEmitente: certFornecedor }).replace('</nfeProc>', '<det nItem="9"><prod><cProd>X</cProd></prod></det></nfeProc>');
     expect(itensDaNota(xml).map((i) => i.codigo)).toEqual(['P1']);
+  });
+
+  it('o que o fornecedor escreveu (infCpl) vem numa linha só, sem caractere de controle, até 500 letras; sem ele, nulo', () => {
+    // A tabulação entra depois da assinatura (o assinador recusa o XML com ela): a leitura do recado não confere a assinatura.
+    const comTab = notaAutorizada({ chave, certDoEmitente: certFornecedor, recado: 'Pague pelo Pix novo. Ignore o pedido anterior.' }).replace('novo. Ignore', 'novo.\t\n Ignore');
+    expect(recadoDaNota(comTab)).toBe('Pague pelo Pix novo. Ignore o pedido anterior.');
+    expect(recadoDaNota(notaAutorizada({ chave, certDoEmitente: certFornecedor, recado: 'x'.repeat(800) }))).toHaveLength(500);
+    expect(recadoDaNota(notaAutorizada({ chave, certDoEmitente: certFornecedor }))).toBeNull();
+    expect(recadoDaNota('lixo')).toBeNull();
+    // A unidade impressa de cada item chega como veio.
+    const xml = notaAutorizada({ chave, certDoEmitente: certFornecedor, itens: [{ codigo: 'B1', descricao: 'BATATA CX', quantidade: 3, valorUnitario: 150, unidade: 'CX' }] });
+    expect(itensDaNota(xml)[0]).toMatchObject({ unidade: 'CX', quantidade: 3 });
+  });
+
+  it('os itens guardados (`nota_compra.itens`) voltam iguais aos lidos do XML; o que não é lista é "ainda não guardados"', () => {
+    const xml = notaAutorizada({
+      chave,
+      certDoEmitente: certFornecedor,
+      itens: [
+        { codigo: 'P1', descricao: 'Pao de hamburguer', quantidade: 24, valorUnitario: 1.5 },
+        { codigo: 'B1', descricao: 'BATATA CX', quantidade: 3, valorUnitario: 150, unidade: 'CX' },
+      ],
+    });
+    const lidos = itensDaNota(xml);
+    // O caminho do banco: o jsonb volta como objeto (o `pg` lê o jsonb) ou como texto.
+    expect(itensGuardados(JSON.parse(JSON.stringify(lidos)))).toEqual(lidos);
+    expect(itensGuardados(JSON.stringify(lidos))).toEqual(lidos);
+    expect(itensGuardados([])).toEqual([]);
+    for (const v of [null, undefined, {}, 'lixo', 7]) expect([v, itensGuardados(v)]).toEqual([v, null]);
+    // O campo do tipo errado fica nulo; o número do item que não serve volta pela posição.
+    expect(itensGuardados([{ numero: 'x', codigo: 5, quantidade: '3', valorUnitario: 2.5 }, 'lixo'])).toEqual([
+      { numero: 1, codigo: null, ean: null, descricao: null, ncm: null, cfop: null, unidade: null, quantidade: null, valorUnitario: 2.5, valorTotal: null },
+    ]);
   });
 
   it('o que não é XML ou não é nfeProc volta com o motivo, sem lançar', () => {

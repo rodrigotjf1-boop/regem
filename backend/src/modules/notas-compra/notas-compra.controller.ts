@@ -11,10 +11,12 @@ import { NotasCompraService } from './notas-compra.service';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
-// Notas de compra pela SEFAZ (fase N1; protótipo `mockups/regem-notas-de-compra-sefaz.html`, NS-1 a NS-13; mig 612). Só NUVEM
+// Notas de compra pela SEFAZ (fases N1 e N2; protótipo `mockups/regem-notas-de-compra-sefaz.html`, NS-1 a NS-13; mig 612). Só NUVEM
 // (NS-12): registrado em CLOUD_ONLY_IMPORTS do `app.module.ts` — no servidor da loja a rota nem existe. O presidente e o gerente
 // leem (o gerente, a loja dele — a régua é do serviço); só o presidente liga, autoriza e responde (o `@Roles` do método vence o
-// da classe, e o serviço confere de novo). Os corpos são conferidos campo a campo pela porta (`lerPelaPorta`, V100/V158).
+// da classe, e o serviço confere de novo). Os corpos são conferidos campo a campo pela porta (`lerPelaPorta`, V100/V158). Sem
+// `NOTAS_SEFAZ=1` as notas não existem neste ambiente (`notasSefazDisponivel`): a tela esconde a aba e as portas que falam com a
+// SEFAZ recusam com 409; ler o que já foi guardado continua.
 @Controller('notas-compra')
 @CloudOnly()
 @UseGuards(JwtAuthGuard, RolesGuard)
@@ -31,6 +33,12 @@ export class NotasCompraController {
   @Get('situacao')
   situacao(@CurrentUser() user: AuthUser, @UnidadeAtual() unidade: string | null) {
     return this.notas.situacao(user, unidade);
+  }
+
+  // A leitura leve da faixa de abas do Estoque (sem banco): a aba só aparece com as notas disponíveis neste ambiente.
+  @Get('disponivel')
+  disponivel() {
+    return this.notas.disponibilidade();
   }
 
   @Get('pin')
@@ -74,6 +82,15 @@ export class NotasCompraController {
   @Roles('presidente')
   desligarCiencia(@CurrentUser() user: AuthUser) {
     return this.notas.desligarCiencia(user);
+  }
+
+  // NS-4 (fase N2): "Confirmar as que bateram" — uma rota, um PIN, cada nota com a própria resposta e o próprio resultado.
+  @Post('confirmar-lote')
+  @HttpCode(200)
+  @Roles('presidente')
+  @Throttle({ default: { ttl: 60000, limit: 5 } })
+  confirmarLote(@CurrentUser() user: AuthUser, @UnidadeAtual() unidade: string | null, @Body() dto: any) {
+    return this.notas.confirmarLote(user, unidade, dto);
   }
 
   @Get(':id')
