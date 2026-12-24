@@ -20,7 +20,7 @@ import { dhEmiSefaz } from '../fiscal/fuso-fiscal';
 import { SefazInalcancavel, SefazRecusouChamada } from '../fiscal/sefaz/soap';
 import { ehPinDeAprovacao, TEXTOS_DA_APROVACAO, type PinDaPagina } from '../mister/mister-aprovacao';
 import { ACAO_PIN_ERRADO_NA_NOTA, conferirPinDoMister, pinDaPagina, pinTravadoNoDia } from '../mister/mister-aprovacao.service';
-import { fraseDasDiferencas, numeroDaChave, type Casamento, type CobradoDaNota, type ItemCasado } from './casamento';
+import { fraseDaDiferenca, fraseDasDiferencas, numeroDaChave, type Casamento, type CobradoDaNota, type ItemCasado } from './casamento';
 import { conferirNotaCompleta, itensDaNota, recadoDaNota, type NotaConferida } from './conferencia-da-nota';
 import { lerDocumento, lerRetornoDaDistribuicao, montarPedidoPelaChave, montarPedidoPeloNsu, type DocumentoDistribuido, type DocumentoLido } from './distribuicao';
 import {
@@ -58,9 +58,12 @@ import {
   proximaBuscaDepois,
   PRAZO_DA_CIENCIA_DIAS,
   FOLGA_DA_CIENCIA_DIAS,
+  recadoPedeConfirmar,
   tipoDoEvento,
   VEZ_DA_FILA_MS,
   type DesfechoDaBusca,
+  type NotaParaOMister,
+  type NotasParaOMister,
   type TipoDeResposta,
 } from './notas-compra.regras';
 import { TRANSPORTE_DA_SEFAZ_NACIONAL, type TransporteDaSefazNacional } from './transporte-sefaz-nacional';
@@ -89,6 +92,11 @@ const FILAS_POR_VOLTA = 20;
 const CIENCIAS_POR_VOLTA = 50;
 const ORCAMENTO_DA_VOLTA_MS = 50_000;
 const POR_PAGINA = 50;
+/** N3: o que o Mister lê de cada empresa nos avisos — guardado até 5 minutos, as 500 primeiras pelo último dia seguro, e o recado
+ * de até 30 notas de fornecedor desconhecido. */
+const GUARDADO_DO_MISTER_MS = 5 * 60_000;
+const MAX_DO_MISTER = 500;
+const RECADOS_DO_MISTER = 30;
 
 /** Abre o certificado da loja (o da loja, senão o da empresa). O teste põe um falso no lugar — nunca um certificado real. */
 export type AbrirCertificado = (db: any, tenantId: string, unidadeId: string) => Promise<{ credencialId: string; cert: CertificadoA1 }>;
@@ -124,6 +132,9 @@ export const TEXTOS_DAS_NOTAS = {
   travadoNoDia: 'O PIN de aprovação foi errado vezes demais hoje. Tente de novo amanhã.',
   bloqueadaPeloPin: 'O PIN foi errado 5 vezes nesta nota. Tente de novo em 24 horas.',
   bloqueadaPeloPinCiencia: 'O PIN foi errado 5 vezes nesta autorização. Tente de novo em 24 horas.',
+  // N3: a resposta pelo Mister vale só com a autorização dele que está sendo feita agora (o PIN conferido na página do link).
+  semAutorizacao: 'A autorização pelo Mister não vale mais para esta resposta. Nada foi enviado à SEFAZ; peça de novo.',
+  notaMudou: 'A nota mudou depois que o Mister mostrou. Nada foi enviado à SEFAZ; abra a nota de novo.',
 } as const;
 
 export interface ResultadoDaResposta {
@@ -172,6 +183,8 @@ const MAX_DA_LISTA = 3000;
 /** O lote manda até 4 respostas ao mesmo tempo e para de começar novas depois de 40 segundos. */
 const LOTE_AO_MESMO_TEMPO = 4;
 const LOTE_ORCAMENTO_MS = 40_000;
+/** Pelo Mister, uma nota de cada vez: ninguém espera a página, e o prazo cabe nos 10 minutos em que a autorização vale. */
+const LOTE_DO_MISTER_ORCAMENTO_MS = 5 * 60_000;
 /** "Prazo chegando": faltam 15 dias ou menos para o último dia seguro (ou ele já passou). */
 const PRAZO_CHEGANDO_DIAS = 15;
 
@@ -591,9 +604,67 @@ export class NotasCompraService {
     if (d.motivo !== undefined && tipo !== 'desconhecimento') recusar('O motivo vai só no "Não conheço esta compra".', 'MOTIVO_SO_NO_DESCONHECIMENTO');
     const motivo = d.motivo?.replace(/\s+/g, ' ').trim() || null;
     if (d.motivo !== undefined && (!motivo || motivo.length < 5)) recusar('Escreva o motivo (de 5 a 255 letras).', 'MOTIVO');
+    return this.responderUmaNota(user, unidade, idBruto, tipo, { justificativa: d.justificativa?.trim() ?? motivo }, { pin: d.pin });
+  }
+
+  /**
+   * N3 — o "Não conheço esta compra" pelo Mister (NS-8): a MESMA resposta da tela, com o PIN conferido pela página do link do
+   * Mister (a proposta `nao_conheco_nota` sendo feita agora, autorizada por esta pessoa — `propostaAutorizada`). A nota, a versão
+   * que a mensagem mostrou e o motivo saem da PRÓPRIA proposta, nunca de quem chama: a nota que mudou volta sem resposta (409).
+   */
+  async responderPelaProposta(user: AuthUser, propostaId: string): Promise<ResultadoDaResposta> {
+    this.exigirPresidente(user);
+    this.exigirDisponivel();
+    const p = await this.propostaAutorizada(user, propostaId, 'nao_conheco_nota');
+    const notaId = typeof p.notaId === 'string' && UUID.test(p.notaId) ? p.notaId : null;
+    const versao = typeof p.versao === 'string' && /^\d{1,20}$/.test(p.versao) ? p.versao : null;
+    const motivo = typeof p.motivo === 'string' ? p.motivo.replace(/\s+/g, ' ').trim() : '';
+    if (!notaId || !versao || motivo.length < 5 || motivo.length > 255) throw new ForbiddenException({ message: TEXTOS_DAS_NOTAS.semAutorizacao, code: 'SEM_AUTORIZACAO' });
+    return this.responderUmaNota(user, null, notaId, 'desconhecimento', { justificativa: motivo }, { proposta: propostaId, versao });
+  }
+
+  /**
+   * A autorização do Mister que vale como o PIN: a proposta deste procedimento, desta empresa, de PIN, que a página do link acabou
+   * de autorizar com o PIN DESTA pessoa e está sendo feita agora (`executando`, há menos de 10 minutos). Sem ela, 403 — nada sai
+   * à SEFAZ. Os parâmetros voltam para quem chamou ler a nota (ou as notas) e a versão de lá.
+   * O PIN é o de APROVAÇÃO, como na tela (V169): a pessoa já o tinha criado quando autorizou. Quem só tem o do dia a dia passa no
+   * link do Mister nas outras ações, e aqui não — a confirmação na SEFAZ não volta.
+   */
+  private async propostaAutorizada(user: AuthUser, idBruto: string, procedimento: 'confirmar_notas' | 'nao_conheco_nota'): Promise<Record<string, unknown>> {
+    const negar = () => new ForbiddenException({ message: TEXTOS_DAS_NOTAS.semAutorizacao, code: 'SEM_AUTORIZACAO' });
+    if (!UUID.test(String(idBruto)) || !UUID.test(String(user.colaboradorId ?? ''))) throw negar();
+    let p: any = null;
+    try {
+      [p] = linhas(
+        await this.db.execute(sql`
+          select p.parametros from mister_proposta p
+           where p.id = ${idBruto}::uuid and p.tenant_id = ${user.tenantId}::uuid and p.procedimento = ${procedimento} and p.nivel = 'pin'
+             and p.situacao = 'executando' and p.autorizada_por = ${user.colaboradorId}::uuid
+             and p.executada_em > now() - interval '10 minutes'
+             and exists (select 1 from mister_aprovacao a
+                          where a.tenant_id = p.tenant_id and a.colaborador_id = p.autorizada_por and a.criado_em <= p.respondida_em)`),
+      );
+    } catch (e: any) {
+      if (e?.code !== '42P01') throw e; // o banco sem as tabelas do Mister: não há autorização
+    }
+    if (!p) throw negar();
+    return (p.parametros ?? {}) as Record<string, unknown>;
+  }
+
+  /** A resposta de UMA nota, da tela (com o PIN) ou do Mister (a proposta autorizada e a versão que a mensagem mostrou). */
+  private async responderUmaNota(
+    user: AuthUser,
+    unidade: string | null,
+    idBruto: string,
+    tipo: TipoDeResposta,
+    texto: { justificativa: string | null },
+    aut: { pin: string } | { proposta: string; versao: string },
+  ): Promise<ResultadoDaResposta> {
     const n = await this.linhaDaNota(user, unidade, idBruto);
     const impedimento = this.impedimentoDaResposta(n, tipo);
     if (impedimento) throw conflito(impedimento.message, impedimento.code);
+    // A nota que mudou depois que o Mister a mostrou (V141): sem resposta, com o motivo.
+    if ('proposta' in aut && String(n.versao) !== aut.versao) throw conflito(TEXTOS_DAS_NOTAS.notaMudou, 'NOTA_MUDOU');
     // A resposta em andamento também antes do PIN (a reserva de verdade continua no índice único, dentro de `enviarResposta`).
     const [andando] = linhas(
       await this.db.execute(sql`select 1 from nota_compra_resposta where nota_id = ${n.id}::uuid and situacao in ('enviando', 'incerta') limit 1`),
@@ -606,12 +677,14 @@ export class NotasCompraService {
       await this.anotarUso({ tenantId: user.tenantId, unidadeId: n.unidade_id, credencialId: null, para: tipo, quem, cnpj: String(n.cnpj_destinatario), ambiente: n.ambiente, resultado: 'certificado_invalido', motivo: aberto.problema, referencia: n.chave });
       throw conflito(aberto.problema, 'CERTIFICADO');
     }
-    await this.conferirPin(user, { alvo: 'nota', id: n.id }, d.pin, n.unidade_id);
+    // O PIN da tela, conferido aqui; pelo Mister, a página do link já conferiu o PIN desta pessoa (a proposta autorizada).
+    if ('pin' in aut) await this.conferirPin(user, { alvo: 'nota', id: n.id }, aut.pin, n.unidade_id);
     // A confirmação guarda o que a nota cobra de cada linha do pedido, pelo casamento de AGORA (o que a pessoa confirmou): a nota
     // confirmada segura essa quantidade, e a mesma compra cobrada de novo não casa "pronta".
     const cobrado =
       tipo === 'confirmacao' ? ((await casarDaEmpresa(this.db, user.tenantId, hojeISO(), String(n.id))).casamentos.get(String(n.id))?.cobra ?? null) : null;
-    const r = await this.enviarResposta(n, tipo, { origem: 'pin', quem, justificativa: d.justificativa?.trim() ?? motivo, cobrado }, aberto);
+    // A origem continua "pin": a resposta saiu com o PIN de aprovação (o da página do Mister é o mesmo PIN).
+    const r = await this.enviarResposta(n, tipo, { origem: 'pin', quem, justificativa: texto.justificativa, cobrado }, aberto);
     await this.auditoria.registrar({
       tenantId: user.tenantId,
       atorId: user.colaboradorId,
@@ -621,7 +694,7 @@ export class NotasCompraService {
       unidadeId: n.unidade_id,
       entidadeTipo: 'nota_compra',
       entidadeId: n.id,
-      detalhe: { resposta: tipo, situacao: r.situacao, cStat: r.cStat },
+      detalhe: { resposta: tipo, situacao: r.situacao, cStat: r.cStat, ...('proposta' in aut ? { porOnde: 'mister', proposta: aut.proposta } : {}) },
     });
     return r;
   }
@@ -1303,8 +1376,9 @@ export class NotasCompraService {
    * situações, a contagem e a página saem dele (V39: o recorte inteiro, nunca a página). A ordem é a do último dia seguro; as
    * canceladas e as de outra destinatária depois; as respondidas no fim. O presidente recebe também as notas PRONTAS para a
    * confirmação em lote (NS-4), da loja do filtro, sem o período nem a busca.
+   * `tudo` (só o Mister, nunca a rota): o recorte inteiro numa página, sem o lote — ele procura a nota pelo nome do fornecedor.
    */
-  async listar(user: AuthUser, unidade: string | null, consulta: unknown) {
+  async listar(user: AuthUser, unidade: string | null, consulta: unknown, { tudo = false }: { tudo?: boolean } = {}) {
     const q = lerPelaPorta(ListarNotasDto, consulta ?? {});
     // A data pela ida e volta (V158): o 30/02 passa no formato e o banco daria 500.
     for (const d of [q.de, q.ate]) if (d !== undefined && !ehDia(d)) recusar('Escolha uma data que existe no calendário.', 'DATA_INVALIDA');
@@ -1371,8 +1445,8 @@ export class NotasCompraService {
       pagina,
       porPagina: POR_PAGINA,
       contagens,
-      itens: filtradas.slice((pagina - 1) * POR_PAGINA, pagina * POR_PAGINA),
-      lote: presidente ? await this.notasDoLote(user.tenantId, ids, casa) : null,
+      itens: tudo ? filtradas : filtradas.slice((pagina - 1) * POR_PAGINA, pagina * POR_PAGINA),
+      lote: presidente && !tudo ? await this.notasDoLote(user.tenantId, ids, casa) : null,
     };
   }
 
@@ -1571,6 +1645,144 @@ export class NotasCompraService {
     };
   }
 
+  // ── O Mister (fase N3) ───────────────────────────────────────────────────────────────────────────────────────────────────
+
+  /** O casamento de cada empresa, guardado para os avisos do Mister (a volta é a cada minuto; o casamento lê a empresa inteira). */
+  private readonly doMister = new Map<string, { em: number; marca: string; notas: NotaParaOMister[] }>();
+
+  /**
+   * N3 — as notas que pedem resposta, para os avisos do Mister (`mister/mister-avisos-notas-compra.ts`): só com `NOTAS_SEFAZ`
+   * ligada, só das lojas com a busca LIGADA (a fila) e de empresa viva. A MESMA régua da tela: "aberta" pelo `paraATela`, o
+   * casamento pelo `casarDaEmpresa` (a empresa inteira), "pronta" como no lote (`notasDoLote`) e a nota com resposta em andamento
+   * fica de fora. O resultado de cada empresa fica guardado até 5 minutos e é refeito antes se alguma nota sem resposta da empresa
+   * mudou (a marca: quantas são e a última mudança). A empresa que não deu para ler volta em `naoLidas` — nunca como "nenhuma".
+   */
+  async paraOMister(soEmpresas?: string[]): Promise<NotasParaOMister> {
+    if (!notasSefazDisponivel()) return { notas: [], naoLidas: [] };
+    const lojas = linhas(
+      await this.db.execute(sql`
+        select f.tenant_id::text as "tenantId", f.unidade_id::text as "unidadeId"
+          from nota_compra_fila f
+          join empresa emp on emp.id = f.tenant_id and emp.deleted_at is null
+          join unidade u on u.id = f.unidade_id and u.tenant_id = f.tenant_id and u.deleted_at is null
+         where f.ligada ${soEmpresas?.length ? sql`and f.tenant_id = any(${listaPg(soEmpresas)}::uuid[])` : sql``}
+         order by f.tenant_id, f.unidade_id`),
+    );
+    const porEmpresa = new Map<string, string[]>();
+    for (const l of lojas) porEmpresa.set(String(l.tenantId), [...(porEmpresa.get(String(l.tenantId)) ?? []), String(l.unidadeId)]);
+    for (const t of [...this.doMister.keys()]) if (!porEmpresa.has(t) && (!soEmpresas?.length || soEmpresas.includes(t))) this.doMister.delete(t);
+    const notas: NotaParaOMister[] = [];
+    const naoLidas: string[] = [];
+    for (const [tenantId, lojaIds] of porEmpresa) {
+      try {
+        notas.push(...(await this.notasDoMister(tenantId, lojaIds, null)));
+      } catch (e: any) {
+        this.log.warn(`notas de compra para o Mister: não li a empresa ${tenantId} nesta volta — ${String(e?.message ?? e).slice(0, 200)}`);
+        naoLidas.push(tenantId);
+      }
+    }
+    return { notas, naoLidas };
+  }
+
+  /**
+   * N3 — as notas pedidas, lidas AGORA (sem o guardado), para o toque num botão do Mister: a nota que já tem resposta, que foi
+   * cancelada ou que saiu da busca não volta. Só das lojas com a busca ligada.
+   */
+  async notasAgoraParaOMister(tenantId: string, ids: string[]): Promise<NotaParaOMister[]> {
+    if (!notasSefazDisponivel()) return [];
+    const pedidas = ids.filter((id) => UUID.test(id));
+    if (!pedidas.length) return [];
+    const lojas = linhas(
+      await this.db.execute(sql`
+        select f.unidade_id::text as id from nota_compra_fila f
+          join unidade u on u.id = f.unidade_id and u.tenant_id = f.tenant_id and u.deleted_at is null
+         where f.tenant_id = ${tenantId}::uuid and f.ligada`),
+    ).map((l) => String(l.id));
+    return lojas.length ? this.notasDoMister(tenantId, lojas, pedidas) : [];
+  }
+
+  /** As notas sem resposta das lojas, com o casamento: todas (guardadas até 5 minutos) ou só as pedidas (lidas agora). */
+  private async notasDoMister(tenantId: string, lojaIds: string[], soEstas: string[] | null): Promise<NotaParaOMister[]> {
+    const hoje = hojeISO();
+    if (!soEstas) {
+      const [m] = linhas(
+        await this.db.execute(sql`
+          select count(*)::int as n, coalesce(max(updated_at)::text, '') as em from nota_compra
+           where tenant_id = ${tenantId}::uuid and unidade_id = any(${listaPg(lojaIds)}::uuid[]) and resposta is null`),
+      );
+      const marca = `${hoje}|${lojaIds.join(',')}|${m?.n ?? 0}|${m?.em ?? ''}`;
+      const guardado = this.doMister.get(tenantId);
+      if (guardado && guardado.marca === marca && Date.now() - guardado.em < GUARDADO_DO_MISTER_MS) return guardado.notas;
+      const notas = await this.lerNotasDoMister(tenantId, lojaIds, null, hoje);
+      this.doMister.set(tenantId, { em: Date.now(), marca, notas });
+      return notas;
+    }
+    return this.lerNotasDoMister(tenantId, lojaIds, soEstas, hoje);
+  }
+
+  private async lerNotasDoMister(tenantId: string, lojaIds: string[], soEstas: string[] | null, hoje: string): Promise<NotaParaOMister[]> {
+    const lidas = linhas(
+      await this.db.execute(sql`
+        select n.id::text as id, n.tenant_id::text as tenant_id, n.unidade_id::text as "unidadeId", u.nome as loja, u.timezone as fuso,
+               n.chave, n.cnpj_destinatario, n.emitente_nome as "emitenteNome", n.valor,
+               to_char(n.prazo_resposta_em, 'YYYY-MM-DD') as prazo, to_char(n.ultimo_dia_seguro, 'YYYY-MM-DD') as "ultimoDiaSeguro",
+               n.resposta, n.situacao_sefaz, n.cancelada_em, n.somos_destinatario, n.forma, n.ciencia_em, ${VERSAO_SQL} as versao,
+               exists (select 1 from nota_compra_resposta r where r.nota_id = n.id and r.situacao in ('enviando', 'incerta')) as em_andamento
+          from nota_compra n join unidade u on u.id = n.unidade_id and u.tenant_id = n.tenant_id and u.deleted_at is null
+         where n.tenant_id = ${tenantId}::uuid and n.unidade_id = any(${listaPg(lojaIds)}::uuid[]) and n.resposta is null
+           and (n.prazo_resposta_em is null or n.prazo_resposta_em >= ${hoje}::date)
+           ${soEstas ? sql`and n.id = any(${listaPg(soEstas)}::uuid[])` : sql``}
+         order by n.ultimo_dia_seguro nulls last, n.id
+         limit ${MAX_DO_MISTER}`),
+    );
+    if (!lidas.length) return [];
+    const casa = await casarDaEmpresa(this.db, tenantId, hoje);
+    const fora: NotaParaOMister[] = [];
+    for (const n of lidas) {
+      const id = String(n.id);
+      const c = casa.casamentos.get(id) ?? null;
+      // "Aberta" pela régua da tela (o `paraATela`), e a resposta em andamento fica de fora.
+      const tela = this.paraATela(
+        { id, chave: n.chave, resposta: n.resposta, situacaoSefaz: n.situacao_sefaz, canceladaEm: n.cancelada_em, somosDestinatario: n.somos_destinatario },
+        false,
+        hoje,
+        c,
+      );
+      if (!tela.aberta || n.em_andamento) continue;
+      fora.push({
+        id,
+        tenantId,
+        unidadeId: String(n.unidadeId),
+        loja: String(n.loja ?? ''),
+        fuso: n.fuso ?? null,
+        numero: tela.numero,
+        fornecedor: String(n.emitenteNome ?? ''),
+        valor: n.valor != null ? Number(n.valor) : null,
+        prazo: n.prazo ?? null,
+        ultimoDiaSeguro: n.ultimoDiaSeguro ?? null,
+        versao: String(n.versao),
+        situacao: c?.situacao ?? null,
+        // "Pronta" como no lote: o casamento pronto e nada que impeça a confirmação (a mesma conferência da porta).
+        pronta: !!c?.pronta && !this.impedimentoDaResposta(n, 'confirmacao'),
+        faltas: c?.situacao === 'diferenca' ? c.diferencas.filter((d) => d.tipo === 'a_mais' || d.tipo === 'voltou').map((d) => fraseDaDiferenca(d, false)) : [],
+        recadoPedeConfirmar: false,
+      });
+    }
+    // O recado do fornecedor só da nota de fornecedor desconhecido (o caso do golpe), lido pela MESMA função da gaveta.
+    const desconhecidas = fora.filter((n) => n.situacao === 'desconhecido').slice(0, RECADOS_DO_MISTER);
+    if (desconhecidas.length) {
+      const recados = linhas(
+        await this.db.execute(sql`
+          select id::text as id, xml_completo as xml from nota_compra
+           where tenant_id = ${tenantId}::uuid and id = any(${listaPg(desconhecidas.map((n) => n.id))}::uuid[])
+             and forma = 'completa' and conferencia = 'ok' and xml_completo is not null`),
+      );
+      const pedem = new Set(recados.filter((r) => recadoPedeConfirmar(recadoDaNota(String(r.xml)))).map((r) => String(r.id)));
+      for (const n of desconhecidas) n.recadoPedeConfirmar = pedem.has(n.id);
+    }
+    return fora;
+  }
+
   // ── A confirmação em lote (NS-4) ──────────────────────────────────────────────────────────────────────────────────────────
 
   /**
@@ -1586,6 +1798,31 @@ export class NotasCompraService {
     const d = lerPelaPorta(ConfirmarLoteDto, corpo);
     const pedidas = lerNotasDoLote(d.notas);
     if (!ehPinDeAprovacao(d.pin)) recusar(TEXTOS_DA_APROVACAO.digite, 'PIN_FORMATO');
+    return this.confirmarAsNotas(user, unidade, pedidas, { pin: d.pin });
+  }
+
+  /**
+   * N3 — "Confirmar as N" pelo Mister (NS-4): a MESMA confirmação em lote da tela, com o PIN conferido pela página do link do
+   * Mister (a proposta `confirmar_notas` sendo feita agora, autorizada por esta pessoa). As notas e as versões saem da PRÓPRIA
+   * proposta (o que a mensagem mostrou), nunca de quem chama; a que mudou volta com o motivo, e a resposta diz o que foi feito em
+   * cada uma.
+   */
+  async confirmarPelaProposta(user: AuthUser, propostaId: string): Promise<{ confirmadas: number; resultados: ResultadoDoLote[] }> {
+    this.exigirPresidente(user);
+    this.exigirDisponivel();
+    const p = await this.propostaAutorizada(user, propostaId, 'confirmar_notas');
+    const notas = Array.isArray(p.notas) ? p.notas : [];
+    if (!notas.length || notas.length > MAX_NOTAS_DO_LOTE) throw new ForbiddenException({ message: TEXTOS_DAS_NOTAS.semAutorizacao, code: 'SEM_AUTORIZACAO' });
+    return this.confirmarAsNotas(user, null, lerNotasDoLote(notas), { proposta: propostaId });
+  }
+
+  /** A confirmação de várias notas: da tela (um PIN para todas) ou do Mister (a proposta autorizada com o PIN). */
+  private async confirmarAsNotas(
+    user: AuthUser,
+    unidade: string | null,
+    pedidas: { id: string; versao: string }[],
+    aut: { pin: string } | { proposta: string },
+  ): Promise<{ confirmadas: number; resultados: ResultadoDoLote[] }> {
     const lojas = await this.lojasVisiveis(user, unidade);
     const ids = pedidas.map((p) => p.id);
     const lidas = lojas.length
@@ -1606,7 +1843,8 @@ export class NotasCompraService {
       const n = lidas.find((x) => String(x.id) === p.id);
       if (!n) fora(p.id, 'nao_encontrada', 'Nota não encontrada.');
       else if (n.resposta === 'confirmacao') fora(p.id, 'ja_confirmada', 'Já estava confirmada na SEFAZ.');
-      else if (String(n.versao) !== p.versao) fora(p.id, 'mudou', 'A nota mudou depois que a lista foi aberta. Abra a nota de novo.');
+      else if (String(n.versao) !== p.versao)
+        fora(p.id, 'mudou', 'proposta' in aut ? TEXTOS_DAS_NOTAS.notaMudou : 'A nota mudou depois que a lista foi aberta. Abra a nota de novo.');
       else {
         const impedimento = this.impedimentoDaResposta(n, 'confirmacao');
         const c = casa.casamentos.get(p.id);
@@ -1640,7 +1878,23 @@ export class NotasCompraService {
     aptas = aptas.filter((n) => !('problema' in doCertificado(n)));
     if (!aptas.length) throw new ConflictException({ message: 'O certificado digital não serve para responder agora.', code: 'CERTIFICADO', details: { resultados: naOrdem() } });
 
-    // O PIN: o teto do dia, a tentativa reservada em TODAS as notas numa instrução só (o teto de cada uma em 24 horas, V98), e o PIN.
+    // Pelo Mister, a página do link já conferiu o PIN desta pessoa: nada a reservar nem a conferir aqui.
+    if ('pin' in aut) aptas = await this.pinDoLote(user, aptas, aut.pin, fora, naOrdem);
+    return this.mandarOLote(user, aptas, casa, quem, doCertificado, resultados, fora, naOrdem, aut);
+  }
+
+  /**
+   * O PIN da confirmação em lote da tela: o teto do dia, a tentativa reservada em TODAS as notas numa instrução só (o teto de cada
+   * uma em 24 horas, V98), e o PIN. Devolve as notas que seguem (a bloqueada pelo PIN fica de fora, com o motivo).
+   */
+  private async pinDoLote(
+    user: AuthUser,
+    aptasAntes: any[],
+    pin: string,
+    fora: (id: string, situacao: ResultadoDoLote['situacao'], frase: string) => void,
+    naOrdem: () => ResultadoDoLote[],
+  ): Promise<any[]> {
+    let aptas = aptasAntes;
     const { tenantId, colaboradorId } = user;
     if (await pinTravadoNoDia(this.db, tenantId, colaboradorId)) throw new ForbiddenException({ message: TEXTOS_DAS_NOTAS.travadoNoDia, code: 'PIN_TRAVADO' });
     const janela = sql`(pin_erros_em is null or pin_erros_em < now() - interval '24 hours')`;
@@ -1661,7 +1915,7 @@ export class NotasCompraService {
         update nota_compra set pin_erros = greatest(pin_erros - 1, 0)
          where tenant_id = ${tenantId}::uuid and id = any(${listaPg(aptas.map((n) => String(n.id)))}::uuid[])`);
     try {
-      await conferirPinDoMister(this.db, tenantId, colaboradorId, d.pin, ['presidente'], 'tela');
+      await conferirPinDoMister(this.db, tenantId, colaboradorId, pin, ['presidente'], 'tela');
     } catch (e: any) {
       if (e?.message !== PIN_INVALIDO) {
         await devolver();
@@ -1686,14 +1940,32 @@ export class NotasCompraService {
       });
     }
     await devolver();
+    return aptas;
+  }
 
-    // As respostas: até 4 ao mesmo tempo; depois de 40 segundos, as que não começaram voltam para confirmar de novo.
+  /**
+   * As respostas do lote: até 4 ao mesmo tempo; depois de 40 segundos, as que não começaram voltam para confirmar de novo. Pelo
+   * Mister, uma de cada vez e com 5 minutos.
+   */
+  private async mandarOLote(
+    user: AuthUser,
+    aptas: any[],
+    casa: CasamentoDaEmpresa,
+    quem: { id: string; nome: string | null },
+    doCertificado: (n: any) => { credencialId: string; cert: CertificadoA1 } | { problema: string },
+    resultados: Map<string, ResultadoDoLote>,
+    fora: (id: string, situacao: ResultadoDoLote['situacao'], frase: string) => void,
+    naOrdem: () => ResultadoDoLote[],
+    aut: { pin: string } | { proposta: string },
+  ): Promise<{ confirmadas: number; resultados: ResultadoDoLote[] }> {
+    const { tenantId, colaboradorId } = user;
     const inicio = Date.now();
     const fila = [...aptas];
+    const [juntas, orcamento] = 'proposta' in aut ? [1, LOTE_DO_MISTER_ORCAMENTO_MS] : [LOTE_AO_MESMO_TEMPO, LOTE_ORCAMENTO_MS];
     const trabalhar = async () => {
       for (let n = fila.shift(); n; n = fila.shift()) {
         const id = String(n.id);
-        if (Date.now() - inicio > LOTE_ORCAMENTO_MS) {
+        if (Date.now() - inicio > orcamento) {
           fora(id, 'nao_tentada', 'Não deu tempo de mandar esta. Confirme de novo.');
           continue;
         }
@@ -1713,7 +1985,7 @@ export class NotasCompraService {
         }
       }
     };
-    await Promise.all(Array.from({ length: Math.min(LOTE_AO_MESMO_TEMPO, fila.length) }, trabalhar));
+    await Promise.all(Array.from({ length: Math.min(juntas, fila.length) }, trabalhar));
     const lista = naOrdem();
     await this.auditoria.registrar({
       tenantId,
@@ -1723,7 +1995,10 @@ export class NotasCompraService {
       acao: 'notas_compra_confirmar_lote',
       entidadeTipo: 'nota_compra',
       entidadeId: String(aptas[0].id),
-      detalhe: { notas: lista.map((r) => ({ id: r.id, situacao: r.situacao, cStat: r.cStat ?? null })) },
+      detalhe: {
+        notas: lista.map((r) => ({ id: r.id, situacao: r.situacao, cStat: r.cStat ?? null })),
+        ...('proposta' in aut ? { porOnde: 'mister', proposta: aut.proposta } : {}),
+      },
     });
     return { confirmadas: lista.filter((r) => r.situacao === 'registrada').length, resultados: lista };
   }

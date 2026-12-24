@@ -2,6 +2,8 @@ import { Inject, Injectable, Logger, OnModuleInit, Optional } from '@nestjs/comm
 import { ModuleRef } from '@nestjs/core';
 import { Cron, CronExpression } from '@nestjs/schedule';
 import { DiasEspeciaisService } from '../cardapio/dias-especiais.service';
+import { notasSefazDisponivel } from '../notas-compra/notas-compra.regras';
+import { NotasCompraService } from '../notas-compra/notas-compra.service';
 import { PontoOficialLeituraService } from '../ponto-oficial/ponto-oficial-leitura.service';
 import { MARCA_DO_PONTO_OFICIAL } from '../../common/ponto-na-secullum';
 import { MisterTarefasService } from './mister-tarefas.service';
@@ -131,6 +133,14 @@ import { botoesDoPlanoAcabando } from './mister-pedido-plano';
 import { PontoService } from '../ponto/ponto.service';
 import { lerRotinaDaLoja } from './mister-rotina-da-loja.leitura';
 import { TIPOS_DE_VENCIMENTO, situacaoDoVencimento, vencimentoPodeIrA } from './mister-avisos-vencimentos';
+import {
+  type AvisoDaNotaVisto,
+  TIPOS_DE_NOTA_DE_COMPRA,
+  avisoPelaConexao,
+  botoesDaNota,
+  notaPodeIrA,
+  situacoesDasNotas,
+} from './mister-avisos-notas-compra';
 import { botoesDoVencimento } from './mister-acoes-vencimentos';
 import { marcoDoConsignado, semanaDoDet, situacaoDoConsignado, situacaoDoDet } from './mister-lembretes-do-trabalho';
 import {
@@ -221,6 +231,8 @@ const SEM_RESOLVIDO: string[] = [
   'ponto_oficial_parou',
   // Vencimentos (V1): o papel renovado, apagado ou com a data mudada sai calado — a baixa foi feita por alguém na tela.
   ...TIPOS_DE_VENCIMENTO,
+  // Notas de compra (N3): a nota respondida, a que mudou e a que chegou ao último dia seguro também saem caladas.
+  ...TIPOS_DE_NOTA_DE_COMPRA,
 ];
 /** Pedido "esperando" para o aviso do servidor sem sinal: aceito ou por aceitar, das últimas 3 horas. */
 const PEDIDO_ESPERANDO_H = 3;
@@ -316,6 +328,15 @@ export class MisterAvisosService implements OnModuleInit {
   private diasEspeciais(): DiasEspeciaisService | null {
     try {
       return this.moduleRef?.get(DiasEspeciaisService, { strict: false }) ?? null;
+    } catch {
+      return null;
+    }
+  }
+
+  /** O serviço de Estoque › Notas de compra, achado na hora: o módulo é só da nuvem e não entra no do Mister (ERR-321). */
+  private notasDeCompra(): NotasCompraService | null {
+    try {
+      return this.moduleRef?.get(NotasCompraService, { strict: false }) ?? null;
     } catch {
       return null;
     }
@@ -491,6 +512,8 @@ export class MisterAvisosService implements OnModuleInit {
       const ajustes = await lerAjustesDoMarketing(this.db, a.tenantId).catch(() => AJUSTES_DO_MARKETING_PADRAO);
       if (!recebeOAvisoDoMarketing(a.tipo, String(v!.nivel), ajustes.gerente)) return false;
     }
+    // Notas de compra (N3): o que é só do presidente não se mostra a quem deixou de ser.
+    if (!notaPodeIrA(a, String(v!.nivel ?? ''))) return false;
     const fim =a.resolvidoEm ? new Date(a.resolvidoEm).getTime() : Date.now();
     const texto =
       a.situacao === 'aberto' ? textoDoAviso(a) : textoDoDesfecho(a, Math.max(1, Math.round((fim - new Date(a.abertoEm).getTime()) / 60_000)));
@@ -545,6 +568,13 @@ export class MisterAvisosService implements OnModuleInit {
       case 'vencimento_da_lei':
       case 'vencimento_dia_seguro':
         return typeof a.dados?.papelId === 'string' ? botoesDoVencimento(a.dados.papelId) : [];
+      // Notas de compra (N3): responder à SEFAZ só o presidente; o gerente anota o que chegou (`mister-notas-compra.service.ts`).
+      case 'nota_compra_prontas':
+      case 'nota_compra_diferenca':
+      case 'nota_compra_faltou':
+      case 'nota_compra_desconhecido':
+      case 'nota_compra_dia_seguro':
+        return botoesDaNota(a, nivel);
       case 'marketing_plano_acabando':
         return botoesDoPlanoAcabando(a.id, nivel);
       default:
@@ -873,7 +903,49 @@ export class MisterAvisosService implements OnModuleInit {
     // 18) Vencimentos (V1; protótipo `regem-vencimentos.html`, VD-4): o papel guardado que chegou ao último dia seguro (o
     //     vencimento menos a folga), a partir das 9h da loja, e o que venceu sem a baixa. Banco sem a 602: nada.
     fora.push(...(await this.vencimentosNasSituacoes(so, agora)));
+    // 19) As notas de compra pela SEFAZ (N3; protótipo `regem-notas-de-compra-sefaz.html`): as que bateram, a diferença, o "não
+    //     chegou", o fornecedor fora do cadastro e o último dia seguro. Só das lojas com a busca ligada.
+    fora.push(...(await this.notasNasSituacoes(soEmpresas, agora)));
     return fora;
+  }
+
+  /**
+   * As notas de compra que ainda pedem resposta, lidas pelo MESMO serviço da tela (`NotasCompraService.paraOMister`, a régua do
+   * casamento); as regras de cada aviso estão em `mister-avisos-notas-compra.ts`. Com a busca desligada, nada — e o que estava
+   * aberto fecha calado. A empresa que não deu para ler continua com os avisos como estão (V37): não fecham nem lembram.
+   */
+  private async notasNasSituacoes(soEmpresas: string[] | undefined, agora: Date): Promise<Situacao[]> {
+    const s = notasSefazDisponivel() ? this.notasDeCompra() : null;
+    if (!s) return [];
+    const tipos = sql.join(TIPOS_DE_NOTA_DE_COMPRA.map((t) => sql`${t}`), sql`, `);
+    const dasEmpresas = (empresas: string[]) => sql`and tenant_id = any(${`{${empresas.join(',')}}`}::uuid[])`;
+    const comoEstao = async (empresas: string[] | undefined): Promise<Situacao[]> =>
+      linhas(
+        await this.db.execute(sql`
+          select tenant_id::text as "tenantId", unidade_id::text as "unidadeId", tipo, chave, titulo, detalhe,
+                 coalesce(dados, '{}'::jsonb) - 'marcoAnterior' - 'cientes' as dados
+            from mister_aviso
+           where situacao = 'aberto' and tipo in (${tipos}) ${empresas?.length ? dasEmpresas(empresas) : sql``}`),
+      ).map((a) => ({ ...a, unidadeId: a.unidadeId ?? null }) as Situacao);
+    try {
+      const { notas, naoLidas } = await s.paraOMister(soEmpresas);
+      const lidas = [...new Set(notas.map((n) => n.tenantId))];
+      // Os que já existiram: a pergunta respondida não volta, o lote aberto só encolhe e o "Pode avisar" sai uma vez.
+      const vistos = lidas.length
+        ? linhas(
+            await this.db.execute(sql`
+              select tenant_id::text as "tenantId", tipo, chave, situacao = 'aberto' as aberto, coalesce(dados, '{}'::jsonb) as dados,
+                     to_char(aberto_em at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') as "abertoEm"
+                from mister_aviso
+               where tipo in (${tipos}) and aberto_em > now() - interval '120 days' ${dasEmpresas(lidas)}`),
+          )
+        : [];
+      return [...situacoesDasNotas(notas, vistos as AvisoDaNotaVisto[], agora), ...(naoLidas.length ? await comoEstao(naoLidas) : [])];
+    } catch (e: any) {
+      if (semTabela(e)) return [];
+      this.logger.warn(`notas de compra: não li nesta volta — ${e?.message ?? e}`);
+      return comoEstao(soEmpresas);
+    }
   }
 
   /**
@@ -1933,6 +2005,11 @@ export class MisterAvisosService implements OnModuleInit {
           select x."tenantId", x."unidadeId", x.tipo, x.chave, x.titulo, x.detalhe, coalesce(x.dados, '{}'::jsonb)
             from jsonb_to_recordset(${JSON.stringify(valendo.map((v) => v.s))}::jsonb)
                  as x("tenantId" uuid, "unidadeId" uuid, tipo text, chave text, titulo text, detalhe text, dados jsonb)
+           -- Notas de compra (N3): a pergunta respondida DURANTE esta volta (a leitura foi antes do toque) não abre de novo.
+           where not (x.tipo in (${sql.join(TIPOS_DE_NOTA_DE_COMPRA.map((t) => sql`${t}`), sql`, `)})
+                      and exists (select 1 from mister_aviso r
+                                   where r.tenant_id = x."tenantId" and r.tipo = x.tipo and r.chave = x.chave
+                                     and r.situacao = 'resolvido' and r.dados ->> 'respondidoEm' is not null))
           on conflict (tenant_id, tipo, chave) where situacao = 'aberto'
           do update set visto_em = clock_timestamp(), titulo = excluded.titulo, detalhe = excluded.detalhe,
                         -- A renovação guarda o marco anterior (o lembrete) e quem já deu "Ciente" na tela da loja (F1.4).
@@ -2084,7 +2161,8 @@ export class MisterAvisosService implements OnModuleInit {
       // PC11c: os do marketing também (o gerente pode não ver o marketing — D-PC-43).
       // Os SÓ DA DISTRIBUIÇÃO (o segredo tirado, o relatório que não saiu) são relato técnico da DMS: nunca no texto da loja.
       // Vencimentos (V1, VD-2): o papel da loja também (contrato e seguro só o presidente vê).
-      const sensiveis = [...Object.keys(PERMISSAO_DO_AVISO), 'ponto_do_mes', ...TIPOS_DO_MARKETING, ...TIPOS_DA_DISTRIBUICAO, ...TIPOS_DE_VENCIMENTO];
+      // Notas de compra (N3): também — o que é só do presidente, e o nome que o fornecedor escreveu na nota (texto de fora).
+      const sensiveis = [...Object.keys(PERMISSAO_DO_AVISO), 'ponto_do_mes', ...TIPOS_DO_MARKETING, ...TIPOS_DA_DISTRIBUICAO, ...TIPOS_DE_VENCIMENTO, ...TIPOS_DE_NOTA_DE_COMPRA];
       const abertos = linhas(
         await this.db.execute(sql`
           select id::text as id, titulo, to_char(aberto_em at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') as "abertoEm"
@@ -2181,7 +2259,8 @@ export class MisterAvisosService implements OnModuleInit {
     const podeVer = (l: any) =>
       (!permissao || l.nivel === 'presidente' || podeAcessar((l.permissoes ?? perfilPadrao(l.nivel).permissoes) as any, permissao)) &&
       recebeOAvisoDoMarketing(a.tipo, l.nivel, gerenteVeOMarketing) &&
-      vencimentoPodeIrA(a, l.nivel);
+      vencimentoPodeIrA(a, l.nivel) &&
+      notaPodeIrA(a, l.nivel);
     const alvo = new Map<string, { destino: Destino; l: any; motivo?: string }>();
     const pausados = new Map<string, any>();
     for (const papel of papeis) {
@@ -2260,13 +2339,14 @@ export class MisterAvisosService implements OnModuleInit {
       try {
         // M4c: o texto escrito pelo Mister (ou o fixo, com o motivo) — o mesmo para todos que recebem nesta fase.
         const t: TextoDoWhatsapp = escrever && !parado ? await escrever() : { texto: fixo };
-        const texto = t.texto;
         const comProposta = proposta && l.nivel === 'presidente';
         // Parte 2 do ponto oficial: o "Como religar?" só pergunta (a IA responde); pela conexão por QR, sem o botão.
         // O servidor sem sinal: a pausa dos canais, ao abrir ou ao escalar, a quem tem o Delivery no perfil.
         const podePausar = l.nivel === 'presidente' || podeAcessar((l.permissoes ?? perfilPadrao(l.nivel).permissoes) as any, 'delivery');
         const daPausa = !parado && a.tipo === 'servidor_sem_sinal' && (fase === 'abriu' || fase === 'escalou') && !semJanela && podePausar ? botoesDoServidorSemSinal() : [];
-        const botoes = daPausa.length ? daPausa : !valeComOMisterParado(a.tipo, parado) || (a.tipo === 'ponto_oficial_parou' && semJanela) ? [] : this.botoesDoAviso(a, String(l.nivel ?? ''));
+        const doAviso = daPausa.length ? daPausa : !valeComOMisterParado(a.tipo, parado) || (a.tipo === 'ponto_oficial_parou' && semJanela) ? [] : this.botoesDoAviso(a, String(l.nivel ?? ''));
+        // Notas de compra (N3): pela conexão por QR, sem os botões e com o lugar de responder.
+        const { texto, botoes } = avisoPelaConexao(a, t.texto, doAviso, semJanela);
         await this.numero.enviar(
           l.telefone,
           comProposta ? { texto: `${texto}\n\n${proposta.pergunta}`, botoes: proposta.botoes } : botoes.length ? { texto: daPausa.length ? `${texto}\n\n${OFERTA_DA_PAUSA}` : texto, botoes } : { texto },

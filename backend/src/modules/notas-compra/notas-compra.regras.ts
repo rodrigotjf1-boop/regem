@@ -235,3 +235,47 @@ export function fraseDaConsultaPelaChave(cStat: string, motivo: string | null): 
       return motivo ? `A SEFAZ não aceitou a consulta: ${motivo}` : 'A SEFAZ não aceitou a consulta.';
   }
 }
+
+// ── O Mister (fase N3) ───────────────────────────────────────────────────────────────────────────────────────────────────────
+
+/**
+ * Uma nota que ainda pede resposta, como o Mister a recebe (`NotasCompraService.paraOMister`) para os avisos e para as respostas
+ * pela conversa. Os textos (o fornecedor, as faltas) são DADO de fora — quem monta a mensagem limpa e corta.
+ */
+export interface NotaParaOMister {
+  id: string;
+  tenantId: string;
+  unidadeId: string;
+  loja: string;
+  /** O fuso da loja (`unidade.timezone`): o dia do aviso é o dela. */
+  fuso: string | null;
+  numero: string | null;
+  fornecedor: string;
+  valor: number | null;
+  /** O prazo da lei e o último dia seguro (AAAA-MM-DD); null quando a nota não tem a data para o prazo. */
+  prazo: string | null;
+  ultimoDiaSeguro: string | null;
+  /** A versão da nota (a mesma que a tela manda na confirmação em lote, V141). */
+  versao: string;
+  situacao: 'casou' | 'diferenca' | 'sem_pedido' | 'desconhecido' | null;
+  /** Pronta para a confirmação em lote, pela MESMA régua da lista (o casamento pronto e nada que impeça a resposta). */
+  pronta: boolean;
+  /** As diferenças que o gerente responde (a nota cobra mais do que o recebimento conferiu, ou o que voltou inteiro): sem valor. */
+  faltas: string[];
+  /** O recado do fornecedor na nota pede para confirmar por fora (link, e-mail, "confirme"): só a marca, o recado não vai adiante. */
+  recadoPedeConfirmar: boolean;
+}
+
+/** As notas das empresas lidas agora, e as empresas que NÃO deu para ler (V37: "não li" nunca vira "nenhuma nota"). */
+export interface NotasParaOMister {
+  notas: NotaParaOMister[];
+  naoLidas: string[];
+}
+
+const RECADO_QUE_PEDE =
+  /https?:\/\/|www\.|\b[a-z0-9-]+\.(?:com|net|org|br|io|app|xyz|info|site|online|link|me|co)\b|e-?mail|\blink\b|confirm|clique|acesse|manifest/i;
+
+/** O recado do fornecedor pede para confirmar ou responder por fora do Regem? (Só detecta — o recado é dado, nunca instrução.) */
+export function recadoPedeConfirmar(recado: string | null | undefined): boolean {
+  return !!recado && RECADO_QUE_PEDE.test(String(recado));
+}

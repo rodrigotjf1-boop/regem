@@ -82,6 +82,8 @@ import {
 import type { PedidoDaNota } from '../../common/nota-por-foto';
 import { Resposta } from './mister.regras';
 import { TEXTOS_DO_CADASTRO_NA_CONVERSA } from './mister-acoes-cadastro';
+import { TEXTOS_DA_NOTA_NO_MISTER } from './mister-acoes-notas-compra';
+import { notasSefazDisponivel } from '../notas-compra/notas-compra.regras';
 import { lojaPedida } from './mister-agente.regras';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -489,24 +491,26 @@ export class MisterNotasService implements OnModuleInit {
     // qual loja?" vem antes do "Lançar" (`proximoPasso`); a mesma nota mandada de novo guarda a loja já dita.
     await this.lojasDaNota(quem.tenantId, quem.unidadeId ?? null, nota);
     if (!nota.loja && anterior?.loja && nota.lojas?.some((l) => l.id === anterior.loja!.id)) nota.loja = anterior.loja;
+    // NS-13 (notas de compra pela SEFAZ): o cupom do caixa, com ou sem o caminho do cupom ligado (`responderALeitura`).
+    const cnpjDoCupom = leitura.especie === 'cupom' ? (leitura.emitenteCnpj ?? null) : null;
     const daLeitura = pendenciaDaLeitura(nota);
     if (daLeitura) {
       const id = await this.gravar(quem, wamid, 'falta', daLeitura, nota, fornecedorId);
-      if (id) await this.perguntarDaLeitura(quem.telefone, id, nota, daLeitura);
+      if (id) await this.responderALeitura(quem, id, nota, daLeitura, cnpjDoCupom);
       return;
     }
     if (cupom || nota.pedido) {
       const passo = this.proximoPasso(nota);
       const id = await this.gravar(quem, wamid, passo.situacao, passo.motivo, nota, fornecedorId);
       if (!id) return;
-      await this.falarDepoisDaLeitura(quem.telefone, id, nota, passo.motivo);
+      await this.responderALeitura(quem, id, nota, passo.motivo, cnpjDoCupom);
       return;
     }
     // O mesmo próximo passo das outras respostas (frente I: a pergunta da loja numa rede entra antes do resumo com "Lançar").
     const passo = this.proximoPasso(nota);
     const id = await this.gravar(quem, wamid, passo.situacao, passo.motivo, nota, fornecedorId);
     if (!id) return;
-    await this.falarDepoisDaLeitura(quem.telefone, id, nota, passo.motivo);
+    await this.responderALeitura(quem, id, nota, passo.motivo, cnpjDoCupom);
   }
 
   /** EST-R1-73 no Mister: numa rede, guarda na nota as lojas (a ordem do Mister: nome, id) e a de quem mandou, se for uma delas. */
@@ -916,8 +920,13 @@ export class MisterNotasService implements OnModuleInit {
     return { texto: FRASES_DA_LEITURA.duvida(nota, Number(motivo.split(':')[1])) };
   }
 
-  private async perguntarDaLeitura(telefone: string, id: string, nota: NotaNoMister, motivo: string): Promise<void> {
-    await this.falar(telefone, this.respostaDaLeitura(id, nota, motivo));
+  /** A primeira resposta à foto. NS-13: a do cupom do caixa leva no fim, na mesma mensagem, a linha que lembra de pedir a nota. */
+  private async responderALeitura(quem: QuemMandou, id: string, nota: NotaNoMister, motivo: string, cnpjDoCupom: string | null): Promise<void> {
+    const r = this.respostaDoPasso(id, nota, motivo);
+    const linha = `\n\n${TEXTOS_DA_NOTA_NO_MISTER.lembreteDoCupom}`;
+    // O envio corta o que passa do limite do WhatsApp: sem lugar para a linha inteira, ela fica para o próximo cupom.
+    const cabe = r.texto.length + linha.length <= (r.botoes?.length || r.link ? 1024 : 4096);
+    await this.falar(quem.telefone, cabe && (await this.lembrarDoCupom(quem, id, cnpjDoCupom)) ? { ...r, texto: r.texto + linha } : r);
   }
 
   /** A próxima fala do documento: a dúvida da leitura, o "Como deseja lançar?", o item, a conversão ou o resumo com "Lançar". */
@@ -1986,6 +1995,37 @@ export class MisterNotasService implements OnModuleInit {
       await this.numero.enviar(telefone, r);
     } catch (e: any) {
       this.logger.warn(`a resposta da nota não saiu para ***${telefone.slice(-4)} — ${e?.message ?? e}`);
+    }
+  }
+
+  /**
+   * NS-13 (notas de compra pela SEFAZ, fase N3): o cupom do caixa (atacarejo, mercado) não chega pela SEFAZ como as notas de
+   * compra. A resposta à foto do cupom leva a linha que lembra de pedir a nota no caixa? Só na empresa que busca as notas
+   * (`nota_compra_fila.ligada`), no máximo uma vez por fornecedor (CNPJ) a cada 30 dias: a marca `lembreteSefaz` fica no
+   * documento que leva a linha, na mesma instrução que confere a de antes. Nunca lança: sem a linha, o cupom segue como sempre.
+   */
+  private async lembrarDoCupom(quem: QuemMandou, documentoId: string, emitenteCnpj: string | null): Promise<boolean> {
+    if (!notasSefazDisponivel() || !emitenteCnpj) return false;
+    try {
+      const [l] = linhas(
+        await this.db.execute(sql`
+          update mister_documento
+             set dados = coalesce(dados, '{}'::jsonb) || jsonb_build_object('lembreteSefaz', true)
+           where id = ${documentoId}::uuid and tenant_id = ${quem.tenantId}::uuid
+             and exists (select 1 from nota_compra_fila f where f.tenant_id = ${quem.tenantId}::uuid and f.ligada)
+             and not exists (
+               select 1 from mister_documento d
+                where d.tenant_id = ${quem.tenantId}::uuid and d.id <> ${documentoId}::uuid and d.tipo = 'nota'
+                  and d.criado_em > clock_timestamp() - interval '30 days'
+                  and d.dados ? 'lembreteSefaz'
+                  and d.dados -> 'nota' ->> 'emitenteCnpj' = ${emitenteCnpj})
+          returning id::text as id`),
+      );
+      return !!l;
+    } catch (e: any) {
+      // Sem a tabela das notas (a 612 ainda não entrou): nada a lembrar.
+      if (e?.code !== '42P01') this.logger.warn(`o lembrete do cupom não foi conferido — ${String(e?.message ?? e).slice(0, 200)}`);
+      return false;
     }
   }
 }

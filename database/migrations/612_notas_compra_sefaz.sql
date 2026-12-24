@@ -232,3 +232,10 @@ create table if not exists fiscal_certificado_uso (
 alter table fiscal_certificado_uso enable row level security;
 
 create index if not exists ix_fiscal_certificado_uso_empresa on fiscal_certificado_uso (tenant_id, em desc);
+
+-- A regra da separação por empresa nas tabelas novas (mig 615). No banco onde a função ainda não existe, não faz nada.
+do $$ begin
+  if to_regprocedure('public.barreira_por_empresa(text,text)') is not null then
+    perform public.barreira_por_empresa();
+  end if;
+end $$;
