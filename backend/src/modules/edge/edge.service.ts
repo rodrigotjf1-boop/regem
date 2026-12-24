@@ -22,6 +22,7 @@ import { closeSync, existsSync, fstatSync, mkdirSync, openSync, readFileSync, re
 import { join } from 'path';
 import { createHash, randomUUID } from 'crypto';
 import { DRIZZLE, DrizzleDB } from '../../db/drizzle.module';
+import { foraDaEmpresa } from '../../db/pool-com-empresa';
 import { MIN_CLIENT_VERSION, MIN_SERVER_VERSION } from './versao';
 import { TelemetriaBridge } from '../../common/telemetria-bridge';
 import { fetchExterno } from '../../common/fetch-externo';
@@ -939,14 +940,16 @@ export class EdgeService implements OnApplicationBootstrap, OnModuleDestroy {
 
     let primeira = false;
     try {
-      const r: any = await this.db.execute(sql`
+      // A telemetria é da DISTRIBUIÇÃO, e o erro da API entra sem empresa: no caminho com a separação no banco (A18) o banco recusaria a
+      // linha, e o erro do pedido sumiria calado.
+      const r: any = await foraDaEmpresa(this.db, this.db, (db) => db.execute(sql`
         insert into telemetria_evento (tenant_id, unidade_id, origem, nivel, tipo, mensagem, hash, stack, contexto, versao, fingerprint)
         values (${tenantId ?? null}, ${unidadeId}, ${origem}, ${nivel}, ${tipo}, ${mensagem}, ${hash}, ${stack}, ${JSON.stringify(contexto)}::jsonb, ${versao}, ${fingerprint})
         on conflict (coalesce(tenant_id, '00000000-0000-0000-0000-000000000000'::uuid), hash) do update
           set ocorrencias = telemetria_evento.ocorrencias + 1, ultimo_em = now(), resolvido = false,
               versao = coalesce(excluded.versao, telemetria_evento.versao),
               stack = coalesce(excluded.stack, telemetria_evento.stack)
-        returning (xmax = 0) as inserido`);
+        returning (xmax = 0) as inserido`));
       primeira = (r.rows ?? r)[0]?.inserido === true;
     } catch (e: any) {
       this.logger.warn(`telemetria: falha ao persistir: ${e?.message ?? e}`);

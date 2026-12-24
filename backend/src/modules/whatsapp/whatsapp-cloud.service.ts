@@ -32,6 +32,7 @@ import { portaoDaPortaria } from '../../common/aviso-da-portaria';
 import { portaoDoGestor } from '../atendimento/gestor-whatsapp-entrada';
 import { AuditoriaService } from '../auditoria/auditoria.service';
 import { DRIZZLE, DrizzleDB } from '../../db/drizzle.module';
+import { foraDaEmpresa } from '../../db/pool-com-empresa';
 import { cardapioConfig, empresa, whatsappMensagem, whatsappNumero, whatsappTemplate } from '../../db/schema';
 import { PEDE_SAIDA, PEDE_VOLTA, TEXTO_SAIU, TEXTO_VOLTOU, registrarSaida, registrarVolta } from '../../common/consentimento-marketing';
 import { buscarUrlPublica, lerCorpoAte } from '../../common/ssrf-guard';
@@ -3864,17 +3865,21 @@ export class WhatsappCloudService {
 
     // O número decide de qual loja é a mensagem que chega e por quem a campanha sai: em duas empresas, não, em nenhum papel
     // (S2-05: como marketing, outra loja enviava pelo número e travava o SAIR de quem é dono dele).
-    const [outra] = await this.db
-      .select({ nome: cardapioConfig.nomePublico })
-      .from(cardapioConfig)
-      .where(and(eq(cardapioConfig.waCloudPhoneId, phone), ne(cardapioConfig.tenantId, tenantId)));
+    const [outra] = await foraDaEmpresa(this.db, this.db, (db) =>
+      db
+        .select({ nome: cardapioConfig.nomePublico })
+        .from(cardapioConfig)
+        .where(and(eq(cardapioConfig.waCloudPhoneId, phone), ne(cardapioConfig.tenantId, tenantId))),
+    );
     if (outra) throw new BadRequestException(`Esse número já é o Principal de outra loja (${outra.nome ?? 'sem nome'}).`);
     let noutraEmpresa: unknown[] = [];
     try {
-      noutraEmpresa = await this.db
-        .select({ tenantId: whatsappNumero.tenantId })
-        .from(whatsappNumero)
-        .where(and(eq(whatsappNumero.phoneId, phone), ne(whatsappNumero.tenantId, tenantId)));
+      noutraEmpresa = await foraDaEmpresa(this.db, this.db, (db) =>
+        db
+          .select({ tenantId: whatsappNumero.tenantId })
+          .from(whatsappNumero)
+          .where(and(eq(whatsappNumero.phoneId, phone), ne(whatsappNumero.tenantId, tenantId))),
+      );
     } catch (e: any) {
       if (e?.code !== '42P01' && e?.cause?.code !== '42P01') throw e;
     }

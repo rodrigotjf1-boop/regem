@@ -8,6 +8,7 @@ import {
 import { and, eq, inArray, isNull, sql } from 'drizzle-orm';
 import * as bcrypt from 'bcryptjs';
 import { DRIZZLE, DrizzleDB } from '../../db/drizzle.module';
+import { foraDaEmpresa } from '../../db/pool-com-empresa';
 import {
   colaborador,
   colaboradorFuncao,
@@ -97,10 +98,12 @@ export class ColaboradorService {
   // único no sistema. Rejeita se já usado por outro colaborador.
   // `conn` = a conexão de quem chama (o `tx` do `criarNaTransacao` — V136; nada de pool no meio da transação).
   private async emailLivre(email: string, exceptId?: string, conn: any = this.db) {
-    const rows = await conn
-      .select({ id: colaborador.id })
-      .from(colaborador)
-      .where(and(eq(colaborador.email, email), isNull(colaborador.deletedAt)));
+    const rows: { id: string }[] = await foraDaEmpresa<any, { id: string }[]>(this.db, conn, (c) =>
+      c
+        .select({ id: colaborador.id })
+        .from(colaborador)
+        .where(and(eq(colaborador.email, email), isNull(colaborador.deletedAt))),
+    );
     if (rows.some((r) => r.id !== exceptId))
       throw new BadRequestException('Este e-mail já está em uso por outro colaborador.');
   }

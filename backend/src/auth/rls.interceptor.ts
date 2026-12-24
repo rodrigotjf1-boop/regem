@@ -12,14 +12,17 @@ import { comEmpresaNoBanco } from '../db/pool-com-empresa';
  * contexto: cada consulta do Drizzle vai pelo `PoolComEmpresa`, numa transação CURTA com a empresa fixada. Nenhuma
  * transação fica aberta pelo pedido inteiro (a chamada à IA, à Meta ou ao iFood nunca acontece com transação aberta).
  *
- * Fora do caminho (as variáveis desligadas, a empresa fora da lista, o pedido sem empresa no token: cardápio público,
- * webhooks, aparelhos, console da distribuição), passa reto — o caminho de sempre.
+ * Fora do caminho (a variável vazia, a empresa fora da lista, o pedido sem empresa no token: cardápio público,
+ * webhooks, aparelhos, console da distribuição, rota do distribuidor), passa reto — o caminho de sempre.
  */
 @Injectable()
 export class RlsInterceptor implements NestInterceptor {
   intercept(context: ExecutionContext, next: CallHandler): Observable<any> {
     if (context.getType() !== 'http') return next.handle();
-    const tenantId = context.switchToHttp().getRequest()?.user?.tenantId;
+    const req = context.switchToHttp().getRequest();
+    // A rota da distribuição (`DistribuidorGuard`) lê e grava outras empresas com o token da empresa dela.
+    if (req?.agePelaDistribuicao) return next.handle();
+    const tenantId = req?.user?.tenantId;
     if (!caminhoComEmpresaPara(tenantId)) return next.handle();
     // A assinatura dentro do contexto: o tratador do pedido (e o que ele dispara) herda a empresa.
     return new Observable((assinante) => {

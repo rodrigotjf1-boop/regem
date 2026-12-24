@@ -289,7 +289,7 @@ const CLOUD_ONLY_IMPORTS = IS_EDGE
     // A separação por empresa dentro do banco (AG0, A18) — MAIS EXTERNO: guarda a empresa do
     // token no contexto do pedido, e cada consulta dele sai pelo caminho sem bypass numa
     // transação curta com `app.tenant` (nada de transação no pedido inteiro). Só liga com
-    // DATABASE_URL_RLS e a empresa em RLS_EMPRESAS; sem elas, passa direto. Ver docs/rls-multitenant.md.
+    // a empresa em RLS_EMPRESAS, na nuvem; sem ela, passa direto. Ver docs/rls-multitenant.md.
     { provide: APP_INTERCEPTOR, useClass: RlsInterceptor },
     // Conta o rate limit pelo IP real do cliente atrás da Cloudflare (ver guard).
     { provide: APP_GUARD, useClass: CfThrottlerGuard },

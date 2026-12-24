@@ -2,6 +2,7 @@ import { BadRequestException, Inject, Injectable, Logger } from '@nestjs/common'
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { sql } from 'drizzle-orm';
 import { DRIZZLE, DrizzleDB } from '../../db/drizzle.module';
+import { dbForaDaEmpresa } from '../../db/pool-com-empresa';
 import { exigirBooleano } from '../../common/exigir';
 import { lerCorpoAte } from '../../common/ssrf-guard';
 import { inserirAuditoriaDaDistribuicao } from '../distribuicao/distribuicao-auditoria';
@@ -172,7 +173,11 @@ export function aMetaNaoReconheceONumero(erro: any): boolean {
 export class MisterNumeroService {
   private readonly logger = new Logger(MisterNumeroService.name);
 
-  constructor(@Inject(DRIZZLE) private readonly db: DrizzleDB) {}
+  private readonly db: DrizzleDB;
+  constructor(@Inject(DRIZZLE) db: DrizzleDB) {
+    // O número é da DISTRIBUIÇÃO: lido e marcado ("caiu") também de dentro do pedido de uma empresa, sempre pela conexão de sempre (A18).
+    this.db = dbForaDaEmpresa(db);
+  }
 
   /** A chamada à Meta. Separada para o teste trocar por uma resposta montada (nenhum teste fala com a Meta). */
   protected buscar(url: string, init?: { method?: string; headers?: Record<string, string>; body?: string | FormData; signal?: AbortSignal }): Promise<RespostaHttp> {
