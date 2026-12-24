@@ -6,25 +6,30 @@ import { APP_GUARD, APP_INTERCEPTOR, NestFactory } from '@nestjs/core';
 import { defer, lastValueFrom, of } from 'rxjs';
 import { RlsInterceptor } from './rls.interceptor';
 import { empresaNoBanco } from '../db/pool-com-empresa';
-import { caminhoComEmpresaPara, empresasDoCaminhoComEmpresa } from '../db/tenant-context';
+import { caminhoComEmpresaPara, caminhoLigado, empresasDoCaminhoComEmpresa } from '../db/tenant-context';
+import { DistribuidorGuard } from './distribuidor.guard';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
 const A = '0b7a1c2e-3f4d-4a5b-8c6d-7e8f9a0b1c2d';
 const B = '1c8b2d3f-4a5e-4b6c-9d7e-8f9a0b1c2d3e';
-const LIGADO = { DATABASE_URL_RLS: 'postgres://papel@banco/x' };
 
 describe('o caminho com a separação por empresa no banco (A18, E1)', () => {
-  it('desligado sem as duas variáveis; liga pela lista de empresas ou por "*"', () => {
+  it('desligado sem a variável; liga pela lista de empresas ou por "*"; no servidor da loja não existe', () => {
     expect(caminhoComEmpresaPara(A, {})).toBe(false);
-    expect(caminhoComEmpresaPara(A, { RLS_EMPRESAS: '*' })).toBe(false); // sem a conexão do papel sem bypass
-    expect(caminhoComEmpresaPara(A, { ...LIGADO })).toBe(false); // sem a lista
-    expect(caminhoComEmpresaPara(A, { ...LIGADO, RLS_EMPRESAS: '   ' })).toBe(false);
-    expect(caminhoComEmpresaPara(A, { ...LIGADO, RLS_EMPRESAS: '*' })).toBe(true);
-    expect(caminhoComEmpresaPara(A, { ...LIGADO, RLS_EMPRESAS: ` ${A.toUpperCase()} , lixo` })).toBe(true);
-    expect(caminhoComEmpresaPara(B, { ...LIGADO, RLS_EMPRESAS: A })).toBe(false);
-    expect(caminhoComEmpresaPara(undefined, { ...LIGADO, RLS_EMPRESAS: '*' })).toBe(false);
-    expect(caminhoComEmpresaPara('nao-e-uuid', { ...LIGADO, RLS_EMPRESAS: '*' })).toBe(false);
+    expect(caminhoComEmpresaPara(A, { RLS_EMPRESAS: '   ' })).toBe(false);
+    expect(caminhoComEmpresaPara(A, { RLS_EMPRESAS: '*' })).toBe(true);
+    expect(caminhoComEmpresaPara(A, { RLS_EMPRESAS: ` ${A.toUpperCase()} , lixo` })).toBe(true);
+    expect(caminhoComEmpresaPara(B, { RLS_EMPRESAS: A })).toBe(false);
+    expect(caminhoComEmpresaPara(undefined, { RLS_EMPRESAS: '*' })).toBe(false);
+    expect(caminhoComEmpresaPara('nao-e-uuid', { RLS_EMPRESAS: '*' })).toBe(false);
+    // o segundo db só nasce com alguma empresa de verdade na lista
+    expect([{}, { RLS_EMPRESAS: ' lixo ,' }, { RLS_EMPRESAS: A }, { RLS_EMPRESAS: '*' }].map((e) => caminhoLigado(e))).toEqual([false, false, true, true]);
+    // o servidor da loja tem uma empresa só e não tem o papel no banco: a variável posta ali não liga nada
+    for (const loja of ['true', '1', ' TRUE ']) {
+      expect(caminhoComEmpresaPara(A, { RLS_EMPRESAS: '*', EDGE_MODE: loja })).toBe(false);
+      expect(caminhoLigado({ RLS_EMPRESAS: '*', EDGE_MODE: loja })).toBe(false);
+    }
     expect(empresasDoCaminhoComEmpresa('lixo, ,')).toEqual(new Set());
     expect(empresasDoCaminhoComEmpresa('*')).toBe('*');
   });
@@ -32,17 +37,18 @@ describe('o caminho com a separação por empresa no banco (A18, E1)', () => {
   describe('o interceptador', () => {
     const antes = { ...process.env };
     beforeAll(() => {
-      process.env.DATABASE_URL_RLS = LIGADO.DATABASE_URL_RLS;
+      delete process.env.EDGE_MODE;
       process.env.RLS_EMPRESAS = A;
     });
     afterAll(() => {
-      for (const k of ['DATABASE_URL_RLS', 'RLS_EMPRESAS']) {
+      for (const k of ['EDGE_MODE', 'RLS_EMPRESAS']) {
         if (antes[k] === undefined) delete process.env[k];
         else process.env[k] = antes[k];
       }
     });
 
-    const contexto = (user: any, tipo = 'http') => ({ getType: () => tipo, switchToHttp: () => ({ getRequest: () => ({ user }) }) }) as any;
+    const contexto = (user: any, tipo = 'http', resto: any = {}) =>
+      ({ getType: () => tipo, switchToHttp: () => ({ getRequest: () => ({ user, ...resto }) }) }) as any;
     // o tratador lê a empresa DEPOIS de um await: o contexto acompanha o que o pedido dispara
     const tratador = { handle: () => defer(async () => (await new Promise((r) => setTimeout(r, 5)), empresaNoBanco() ?? null)) };
     const rodar = (user: any, tipo?: string) => lastValueFrom(new RlsInterceptor().intercept(contexto(user, tipo), tratador));
@@ -54,6 +60,21 @@ describe('o caminho com a separação por empresa no banco (A18, E1)', () => {
       expect(await rodar({ tenantId: A }, 'ws')).toBeNull();
       // e nada fica no contexto depois do pedido
       expect(empresaNoBanco()).toBeUndefined();
+    });
+
+    it('a rota da distribuição age sobre outras empresas com o token da dela: a marca do guarda tira o pedido do caminho', async () => {
+      const guarda = (dist: boolean) =>
+        new DistribuidorGuard({ select: () => ({ from: () => ({ where: () => ({ limit: async () => [{ dist }] }) }) }) } as any);
+      const req: any = { user: { tenantId: A } };
+      const ctx = { getType: () => 'http', switchToHttp: () => ({ getRequest: () => req }) } as any;
+      const passar = () => lastValueFrom(new RlsInterceptor().intercept(ctx, tratador));
+      expect(await passar()).toBe(A); // sem o guarda, a empresa da lista vai pelo caminho
+      await expect(guarda(false).canActivate(ctx)).rejects.toThrow('distribuição');
+      expect(await passar()).toBe(A); // o guarda que recusa não marca nada
+      await expect(guarda(true).canActivate(ctx)).resolves.toBe(true);
+      expect(await passar()).toBeNull();
+      // e a marca é do pedido: o seguinte, sem o guarda, volta ao caminho
+      expect(await lastValueFrom(new RlsInterceptor().intercept(contexto({ tenantId: A }), tratador))).toBe(A);
     });
 
     it('a resposta do tratador passa inteira (vários valores, na ordem)', async () => {
@@ -106,7 +127,7 @@ describe('o interceptador pela pilha de verdade do Nest (A18, E1)', () => {
   let porta = 0;
 
   beforeAll(async () => {
-    process.env.DATABASE_URL_RLS = LIGADO.DATABASE_URL_RLS;
+    delete process.env.EDGE_MODE;
     process.env.RLS_EMPRESAS = `${A},${B}`;
     app = await NestFactory.create(ModuloDoTeste, { logger: false });
     await app.listen(0, '127.0.0.1');
@@ -114,7 +135,7 @@ describe('o interceptador pela pilha de verdade do Nest (A18, E1)', () => {
   });
   afterAll(async () => {
     await app?.close();
-    for (const k of ['DATABASE_URL_RLS', 'RLS_EMPRESAS']) {
+    for (const k of ['EDGE_MODE', 'RLS_EMPRESAS']) {
       if (antes[k] === undefined) delete process.env[k];
       else process.env[k] = antes[k];
     }

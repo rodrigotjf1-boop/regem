@@ -2,6 +2,7 @@ import { Inject, Injectable, Logger, Optional } from '@nestjs/common';
 import { EventEmitter2 } from '@nestjs/event-emitter';
 import { and, eq, sql } from 'drizzle-orm';
 import { DRIZZLE, DrizzleDB } from '../../../db/drizzle.module';
+import { foraDaEmpresa } from '../../../db/pool-com-empresa';
 import { integracao } from '../../../db/schema';
 import { fetchExterno } from '../../../common/fetch-externo';
 import { registrarDisputa, registrarEncerramentoDaDisputa } from './ifood-disputa';
@@ -357,8 +358,8 @@ export class IfoodService {
       if (!hook) return;
       const emp: any = await this.db.execute(sql`select nome, cnpj from empresa where id = ${tenantId} limit 1`);
       const row = (emp?.rows ?? emp)?.[0] ?? {};
-      const dst: any = await this.db.execute(
-        sql`select email from usuario_distribuicao where perfil in ('diretoria','tecnico') and ativo = true`,
+      const dst: any = await foraDaEmpresa(this.db, this.db, (db) =>
+        db.execute(sql`select email from usuario_distribuicao where perfil in ('diretoria','tecnico') and ativo = true`),
       );
       const destinatarios = (dst?.rows ?? dst).map((x: any) => x.email).filter(Boolean);
       await fetchExterno(hook, {

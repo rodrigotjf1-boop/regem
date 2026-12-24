@@ -1,6 +1,7 @@
 import { BadRequestException, Inject, Injectable, Logger, NotFoundException, ServiceUnavailableException } from '@nestjs/common';
 import { and, desc, eq, or, sql, type SQL } from 'drizzle-orm';
 import { DRIZZLE, DrizzleDB } from '../../db/drizzle.module';
+import { foraDaEmpresa } from '../../db/pool-com-empresa';
 import { cardapioConfig, pedidoExterno } from '../../db/schema';
 import { gerarCardapioPdf } from './cardapio-pdf';
 import { fetchExterno } from '../../common/fetch-externo';
@@ -214,10 +215,12 @@ export class WhatsappService {
   // Sem isto, uma loja poderia "vincular" a instância de outra e ler as conversas
   // dela. Vale tanto no vincular manual quanto na criação automática.
   private async garantirInstanciaLivre(tenantId: string, instancia: string) {
-    const donos = await this.db
-      .select({ tenantId: cardapioConfig.tenantId })
-      .from(cardapioConfig)
-      .where(or(eq(cardapioConfig.evolutionInstancia, instancia), eq(cardapioConfig.marketingInstancia, instancia)));
+    const donos = await foraDaEmpresa(this.db, this.db, (db) =>
+      db
+        .select({ tenantId: cardapioConfig.tenantId })
+        .from(cardapioConfig)
+        .where(or(eq(cardapioConfig.evolutionInstancia, instancia), eq(cardapioConfig.marketingInstancia, instancia))),
+    );
     if (donos.some((d) => d.tenantId !== tenantId))
       throw new BadRequestException('Esta conexão de WhatsApp já pertence a outra loja.');
   }

@@ -1,8 +1,10 @@
 // A SEPARAÇÃO POR EMPRESA DENTRO DO BANCO (AG0, A18, etapa E1). Ver docs/rls-multitenant.md.
 //
-// O pool do caminho sem bypass: cada consulta roda com a empresa do pedido fixada no banco (`app.tenant`), e as
-// políticas da mig 191 (papel `regem_rls`) só deixam ver e gravar as linhas dela. O pooler da Supabase está em modo
-// transação: a variável só vale dentro de uma transação (`set_config(..., true)`). Por isso:
+// O pool do caminho com a barreira: cada consulta roda com a empresa do pedido fixada no banco (`app.tenant`) e com o papel
+// SEM bypass (`regem_rls`), e as regras da mig 615 só deixam ver e gravar as linhas dela. A conexão é a de sempre (E3): o login
+// da API troca de papel dentro da transação (`set_config('role', …, true)`, o mesmo jeito do PostgREST) — nenhuma senha a mais,
+// nenhum segundo grupo de conexões no pooler. O pooler da Supabase está em modo transação: a empresa e o papel só valem dentro
+// de uma transação. Por isso:
 //  • a consulta solta vai NUMA IDA SÓ (E2): o `set_config` e a consulta no mesmo lote do protocolo estendido, com um
 //    `Sync` só no fim — o lote inteiro é uma transação implícita, a empresa vale para a consulta e acaba com ela. A
 //    consulta com nome preparado ou com mais de um comando no texto (o protocolo estendido não aceita) vai pelo jeito
@@ -13,12 +15,16 @@
 // Sem a empresa no contexto, a consulta RECUSA antes de pegar a conexão — nunca roda sem a empresa e a recusa nunca
 // deixa uma conexão emprestada: a conferência mora no `connect()`, antes de o Drizzle receber a conexão.
 import { AsyncLocalStorage } from 'node:async_hooks';
-import { Pool, PoolClient, Query } from 'pg';
+import { Pool, PoolClient, PoolConfig, Query } from 'pg';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const contexto = new AsyncLocalStorage<{ empresa: string }>();
+
+/** O papel do banco que a barreira usa (mig 615): sem login, sem bypass, só com as tabelas que têm regra. */
+export const PAPEL_DA_BARREIRA = 'regem_rls';
+const NOME_DE_PAPEL = /^[a-z_][a-z0-9_]{0,62}$/;
 
 /** A empresa do pedido em curso, se ele está no caminho com a separação no banco. */
 export function empresaNoBanco(): string | undefined {
@@ -46,10 +52,30 @@ export function comEmpresaNoBanco<T>(empresa: string, fn: () => T): T {
 /**
  * Roda `fn` FORA da empresa do pedido. O contexto é herdado por tudo o que o pedido dispara — também por um cache
  * preguiçoso (`this.x ??= this.carregar()`), um `setInterval` ou um aviso de evento iniciados dentro dele, que passariam
- * a rodar para sempre com a empresa daquele primeiro pedido. Esses pontos começam por aqui (a conferência é da E3).
+ * a rodar para sempre com a empresa daquele primeiro pedido. Esses pontos começam por aqui. (Conferido na E3: hoje nenhum precisa —
+ * os caches do código são por empresa ou de conteúdo igual para todas, e nenhum temporizador nasce no pedido para ficar.)
  */
 export function semEmpresaNoBanco<T>(fn: () => T): T {
   return contexto.exit(fn);
+}
+
+/**
+ * A leitura que olha OUTRAS empresas de propósito: o e-mail de entrada (único no sistema), a loja da 99 já ligada a outra
+ * empresa, as vagas do parceiro. No caminho com a empresa o banco só mostra as linhas dela, e a conferência passaria sempre. Aqui
+ * ela vai pela conexão de sempre (`db`); fora do caminho nada muda: roda com o executor de quem chamou (a transação dele, se houver).
+ */
+export async function foraDaEmpresa<E, T>(db: E, executor: E, fn: (conexao: E) => PromiseLike<T>): Promise<T> {
+  if (!empresaNoBanco()) return await fn(executor);
+  return await semEmpresaNoBanco(async () => await fn(db));
+}
+
+/**
+ * O db de um serviço que é da DISTRIBUIÇÃO (o número do Mister, o certificado da DMS): mesmo chamado de dentro do pedido de uma
+ * empresa no caminho, ele vai pela conexão de sempre. O `db` do Nest escolhe o caminho na hora em que o método é lido
+ * (`comCaminhoPorEmpresa`); aqui essa leitura acontece fora da empresa.
+ */
+export function dbForaDaEmpresa<E extends object>(db: E): E {
+  return new Proxy(db, { get: (alvo, prop) => semEmpresaNoBanco(() => Reflect.get(alvo, prop, alvo)) });
 }
 
 export class SemEmpresaNoBanco extends Error {
@@ -65,25 +91,28 @@ function empresaOuRecusa(): string {
   return e;
 }
 
-// O UUID foi conferido pela expressão acima (só hexadecimal e hífen): vai no texto com segurança, e o `begin` e o
-// `set_config` saem numa ida só (protocolo simples, sem parâmetros).
-const beginComEmpresa = (empresa: string) => `begin; select set_config('app.tenant', '${empresa}', true)`;
+// O UUID e o nome do papel foram conferidos pelas expressões acima (só letra, número, hífen e sublinhado): vão no texto com
+// segurança, e o `begin` e os dois `set_config` saem numa ida só (protocolo simples, sem parâmetros).
+const empresaEPapel = (empresa: string, papel: string) => `select set_config('app.tenant', '${empresa}', true), set_config('role', '${papel}', true)`;
 
 // A CONSULTA SOLTA NUMA IDA SÓ (A18, E2). O laboratório da E2 mediu o jeito da E1 (begin, consulta, commit: três idas)
 // deixando o pedido duas vezes mais lento quando a ida ao banco pesa. No protocolo estendido, tudo o que vai antes do
 // `Sync` é UMA transação implícita (a mesma conexão do pooler em modo transação): o Parse/Bind/Execute do `set_config`
 // vai antes dos da consulta, sem `Sync` no meio, e as duas respostas dele (a linha e o fim do comando) não chegam a quem
-// pediu. A empresa vale só até o `Sync`. A falha da consulta desfaz o lote inteiro — o `set_config` junto.
-const PRELUDIO = `select set_config('app.tenant', $1, true)`;
+// pediu. A empresa e o papel valem só até o `Sync`. A falha da consulta desfaz o lote inteiro — os `set_config` junto. Se o papel
+// não pode ser assumido (a mig 615 não rodou neste banco), o preâmbulo falha e a consulta não roda: nunca segue sem a barreira.
+const PRELUDIO = `select set_config('app.tenant', $1, true), set_config('role', $2, true)`;
 const QueryDoPg = Query as any;
 
 class ConsultaComEmpresa extends QueryDoPg {
   private preludioAberto = true;
   private readonly empresaDaConsulta: string;
+  private readonly papelDaConsulta: string;
 
-  constructor(config: any, empresa: string, callback: (erro: any, resultado: any) => void) {
+  constructor(config: any, empresa: string, papel: string, callback: (erro: any, resultado: any) => void) {
     super(config, undefined, callback);
     this.empresaDaConsulta = empresa;
+    this.papelDaConsulta = papel;
   }
 
   /** Sempre o protocolo estendido: é ele que deixa dois comandos na mesma transação implícita. */
@@ -95,7 +124,7 @@ class ConsultaComEmpresa extends QueryDoPg {
    * O `submit` do pg chama isto com o envio represado: sai tudo numa escrita só. */
   prepare(connection: any) {
     connection.parse({ text: PRELUDIO, name: '', types: [] });
-    connection.bind({ portal: '', statement: '', values: [this.empresaDaConsulta] });
+    connection.bind({ portal: '', statement: '', values: [this.empresaDaConsulta, this.papelDaConsulta] });
     connection.execute({ portal: '', rows: 0 });
     super.prepare(connection);
   }
@@ -144,7 +173,7 @@ const ORIGINAL = Symbol('regem.queryOriginal');
 type Marcado = PoolClient & { [EMPRESA]?: string; [ORIGINAL]?: (...a: any[]) => any };
 
 /** O `begin` da transação do Drizzle (texto exato "begin", com ou sem a configuração dela) leva a empresa junto. */
-function marcar(client: PoolClient, empresa: string): PoolClient {
+function marcar(client: PoolClient, empresa: string, papel: string): PoolClient {
   const c = client as Marcado;
   c[EMPRESA] = empresa;
   if (!c[ORIGINAL]) {
@@ -156,7 +185,7 @@ function marcar(client: PoolClient, empresa: string): PoolClient {
       const semParametros = typeof cfg === 'string' ? !resto[0]?.length : !cfg?.values?.length && !resto[0]?.length && !cfg?.name;
       const semCallback = !resto.some((x) => typeof x === 'function');
       if (typeof texto === 'string' && semParametros && semCallback && /^\s*begin(\s+[a-z ]+)?\s*$/i.test(texto) && c[EMPRESA]) {
-        const novo = `${texto.trim()}; select set_config('app.tenant', '${c[EMPRESA]}', true)`;
+        const novo = `${texto.trim()}; ${empresaEPapel(c[EMPRESA] as string, papel)}`;
         // O `begin` da transação do Drizzle roda antes do `try` dela: se ele falha, quem pegou a conexão não a devolve.
         // A devolução sai daqui, descartando a conexão (ela é de uma vez só: nunca devolve duas vezes).
         return Promise.resolve(original(typeof cfg === 'string' ? novo : { ...cfg, text: novo }, ...resto)).catch((erro: unknown) => {
@@ -180,6 +209,14 @@ function marcar(client: PoolClient, empresa: string): PoolClient {
 }
 
 export class PoolComEmpresa extends Pool {
+  private readonly papel: string;
+
+  constructor(config?: PoolConfig, papel: string = PAPEL_DA_BARREIRA) {
+    super(config);
+    if (!NOME_DE_PAPEL.test(papel)) throw new Error('papel inválido para a separação no banco');
+    this.papel = papel;
+  }
+
   /** A conexão para a transação do Drizzle: só com a empresa no contexto (senão recusa sem pegar conexão). */
   connect(): Promise<PoolClient>;
   connect(callback: (err: Error | undefined, client: PoolClient | undefined, done: (release?: any) => void) => void): void;
@@ -195,7 +232,7 @@ export class PoolComEmpresa extends Pool {
       // O `done` entregue é a devolução embrulhada (a que tira a marca da empresa), não a de dentro do pg-pool.
       return super.connect((err: any, client: any, done: any) => {
         if (!client) return callback(err, client, done);
-        const marcado = marcar(client, empresa);
+        const marcado = marcar(client, empresa, this.papel);
         return callback(err, marcado, (erro?: any) => (marcado as any).release(erro));
       });
     }
@@ -205,7 +242,7 @@ export class PoolComEmpresa extends Pool {
     } catch (e) {
       return Promise.reject(e);
     }
-    return super.connect().then((client) => marcar(client, empresa));
+    return super.connect().then((client) => marcar(client, empresa, this.papel));
   }
 
   /** A consulta solta: numa ida só, com a empresa na transação implícita do lote; a que não cabe (ver `cabeNumaIda`),
@@ -233,7 +270,7 @@ export class PoolComEmpresa extends Pool {
             return true;
           };
           // O pg pode chamar duas vezes (a falha no `bind` e depois o `ReadyForQuery`): vale a primeira.
-          const consulta = new ConsultaComEmpresa(config, empresa, (erro: any, resultado: any) => {
+          const consulta = new ConsultaComEmpresa(config, empresa, this.papel, (erro: any, resultado: any) => {
             if (erro) {
               if (devolver(conexaoQuebrou(erro) ? (erro instanceof Error ? erro : new Error(String(erro))) : undefined)) falha(erro);
             } else if (devolver()) {
@@ -253,7 +290,7 @@ export class PoolComEmpresa extends Pool {
       const q = c(client);
       let quebrou: unknown;
       try {
-        await q(beginComEmpresa(empresa));
+        await q(`begin; ${empresaEPapel(empresa, this.papel)}`);
         const r = await q(cfg, values);
         await q('commit');
         return r;
@@ -269,6 +306,29 @@ export class PoolComEmpresa extends Pool {
       }
     })();
   }
+}
+
+/**
+ * A conferência ao ligar o caminho: o papel da barreira existe, a API pode assumi-lo e toda tabela com empresa tem a regra. Só lê o
+ * catálogo; quem chama decide o que fazer com a resposta (o módulo do banco avisa no log).
+ */
+export async function conferirBarreira(
+  pool: Pool,
+  papel: string = PAPEL_DA_BARREIRA,
+  esquema = 'public',
+): Promise<{ existe: boolean; pode: boolean; semRegra: string[] }> {
+  const { rows } = await pool.query(
+    `select r.oid is not null as existe,
+            case when r.oid is null then false else pg_has_role(current_user, r.oid, 'SET') end as pode,
+            array(select c.relname::text from pg_class c join pg_namespace n on n.oid = c.relnamespace
+                   where n.nspname = $2 and c.relkind in ('r', 'p')
+                     and exists (select 1 from pg_attribute a where a.attrelid = c.oid and a.attname = 'tenant_id' and not a.attisdropped)
+                     and not exists (select 1 from pg_policy p where p.polrelid = c.oid and r.oid = any (p.polroles))
+                   order by 1) as sem_regra
+       from (select 1) um left join pg_roles r on r.rolname = $1`,
+    [papel, esquema],
+  );
+  return { existe: rows[0].existe === true, pode: rows[0].pode === true, semRegra: rows[0].sem_regra ?? [] };
 }
 
 // A consulta crua da conexão (sem a troca do `begin` do Drizzle), para a transação curta da consulta solta.

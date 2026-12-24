@@ -1,61 +1,10 @@
 -- @cloud-only
--- =====================================================================================
--- RLS por tenant — defesa em profundidade (Fase 3: policies).
--- =====================================================================================
--- Cria, para toda tabela do schema public:
---   • com coluna tenant_id  → policy `tenant_isolation` (TO regem_rls): só enxerga/grava
---     linhas cujo tenant_id = current_setting('app.tenant'). GUC ausente → NULL → nada.
---   • sem tenant_id (tabelas globais/referência) → policy `app_global_read` (TO regem_rls):
---     liberadas para o app (protegidas por RBAC na aplicação). Escopadas ao role regem_rls,
---     então a API REST anônima (role anon) continua BLOQUEADA (RLS on, sem policy p/ anon).
+-- 191 — RLS por tenant (Fase 3: policies). SUBSTITUÍDA pela 615 em 23/12/2026: este arquivo não faz mais nada.
 --
--- INERTE por padrão: as policies são `TO regem_rls`. Enquanto o app conectar como
--- regem_app (BYPASSRLS), nada muda. Só passam a valer quando DATABASE_URL apontar para
--- regem_rls (NOBYPASSRLS) E RLS_ENABLED=true no backend. Ver docs/rls-multitenant.md.
+-- Ela criava as regras do papel `regem_rls` só quando o papel já existia, e ele não existiu em banco nenhum até a 615: nunca teve
+-- efeito. O papel é do servidor inteiro, não de um banco. Num banco montado do zero num servidor que já o tem, as regras daqui
+-- entrariam primeiro e a 615 as deixaria como estão, com dois defeitos: `current_setting('app.tenant', true)::uuid` dá erro com a
+-- variável vazia (é como fica a conexão que volta ao pool), e as tabelas da distribuição ficavam abertas para ler e gravar.
 --
--- ORDEM: rode DEPOIS de criar o role regem_rls (o bloco checa e sai com aviso se faltar).
--- Idempotente: pode rodar quantas vezes quiser.
--- =====================================================================================
-do $$
-declare
-  r record;
-begin
-  if not exists (select 1 from pg_roles where rolname = 'regem_rls') then
-    raise notice 'Role regem_rls não existe ainda — crie-o antes de ativar (docs/rls-multitenant.md). Nenhuma policy criada.';
-    return;
-  end if;
-
-  for r in
-    select c.relname as tbl,
-           exists (
-             select 1 from information_schema.columns col
-             where col.table_schema = 'public'
-               and col.table_name = c.relname
-               and col.column_name = 'tenant_id'
-           ) as tem_tenant
-    from pg_class c
-    join pg_namespace n on n.oid = c.relnamespace
-    where n.nspname = 'public'
-      and c.relkind = 'r'                        -- só tabelas comuns
-      and c.relname not like 'drizzle%'           -- ignora meta de migrations
-  loop
-    execute format('alter table public.%I enable row level security', r.tbl);
-    if r.tem_tenant then
-      execute format('drop policy if exists tenant_isolation on public.%I', r.tbl);
-      execute format(
-        $f$create policy tenant_isolation on public.%I to regem_rls
-             using (tenant_id = current_setting('app.tenant', true)::uuid)
-             with check (tenant_id = current_setting('app.tenant', true)::uuid)$f$,
-        r.tbl
-      );
-    else
-      execute format('drop policy if exists app_global_read on public.%I', r.tbl);
-      execute format(
-        'create policy app_global_read on public.%I to regem_rls using (true) with check (true)',
-        r.tbl
-      );
-    end if;
-  end loop;
-
-  raise notice 'RLS: policies (re)criadas para o role regem_rls.';
-end $$;
+-- Hoje: `615_barreira_por_empresa.sql` e `docs/rls-multitenant.md`.
+select 1;

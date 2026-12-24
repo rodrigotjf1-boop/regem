@@ -2,6 +2,7 @@ import { BadRequestException, ConflictException, Inject, Injectable, Logger, Not
 import { and, desc, eq, inArray, isNull, sql } from 'drizzle-orm';
 import { createHash, randomBytes, randomInt, timingSafeEqual } from 'crypto';
 import { DRIZZLE, DrizzleDB } from '../../db/drizzle.module';
+import { foraDaEmpresa } from '../../db/pool-com-empresa';
 import { equipamento } from '../../db/schema';
 import { AuditoriaService } from '../auditoria/auditoria.service';
 import { CreateEquipamentoDto } from './dto/create-equipamento.dto';
@@ -202,6 +203,15 @@ export class EquipamentoService {
       );
   }
 
+  // O código de parear é único no sistema (o aparelho o digita sem dizer de que empresa é; índice da mig 142): a conferência olha as
+  // outras empresas também no caminho com a separação no banco (A18).
+  private async codigoEmUso(codigo: string): Promise<boolean> {
+    const achados = await foraDaEmpresa(this.db, this.db, (db) =>
+      db.select({ id: equipamento.id }).from(equipamento).where(eq(equipamento.pareamentoCodigo, codigo)).limit(1),
+    );
+    return achados.length > 0;
+  }
+
   // Código de 6 dígitos, fácil de ditar por telefone no suporte.
   async gerarCodigo(tenantId: string, id: string, atorId: string | null, atorPerfil: string | null, via?: ViaDaAcao) {
     const [alvo] = await this.db
@@ -218,11 +228,7 @@ export class EquipamentoService {
     let codigo = '';
     for (let i = 0; i < 5; i++) {
       codigo = String(100000 + Math.floor(randomInt(900000)));
-      const [existe] = await this.db
-        .select({ id: equipamento.id })
-        .from(equipamento)
-        .where(eq(equipamento.pareamentoCodigo, codigo));
-      if (!existe) break;
+      if (!(await this.codigoEmUso(codigo))) break;
       codigo = '';
     }
     if (!codigo) throw new BadRequestException('Não consegui gerar um código agora. Tente de novo.');
@@ -265,11 +271,7 @@ export class EquipamentoService {
     let codigo = '';
     for (let i = 0; i < 5; i++) {
       codigo = String(100000 + Math.floor(randomInt(900000)));
-      const [existe] = await this.db
-        .select({ id: equipamento.id })
-        .from(equipamento)
-        .where(eq(equipamento.pareamentoCodigo, codigo));
-      if (!existe) break;
+      if (!(await this.codigoEmUso(codigo))) break;
       codigo = '';
     }
     if (!codigo) throw new BadRequestException('Não consegui gerar um código agora. Tente de novo.');
@@ -1233,8 +1235,7 @@ export class EquipamentoService {
     if (comCodigo) {
       for (let i = 0; i < 5 && !codigo; i++) {
         const c = String(100000 + Math.floor(randomInt(900000)));
-        const [existe] = await this.db.select({ id: equipamento.id }).from(equipamento).where(eq(equipamento.pareamentoCodigo, c));
-        if (!existe) codigo = c;
+        if (!(await this.codigoEmUso(c))) codigo = c;
       }
       if (!codigo) throw new BadRequestException('Não consegui gerar um código agora. Tente de novo.');
     }

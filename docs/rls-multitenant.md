@@ -1,44 +1,91 @@
 # Separação por empresa dentro do banco (Row-Level Security)
 
-> Status: **o mecanismo das etapas E1 e E2 está no código e desligado**, e o laboratório da E2 aprovou o portão (AG0,
-> A18; decisão D-AG-57: por etapas, com teste em cada uma). Nada muda em produção enquanto as duas variáveis abaixo não
-> estiverem preenchidas. Objetivo: o filtro por
-> empresa que o código faz em toda consulta ganha uma segunda conferência, no próprio banco.
+> Status: **as etapas E1 a E3 estão no código, e o caminho continua desligado** até a variável `RLS_EMPRESAS` ter uma
+> empresa (AG0, A18; decisão D-AG-57: por etapas, com teste em cada uma). Objetivo: o filtro por empresa que o código faz
+> em toda consulta ganha uma segunda conferência, no próprio banco.
 
 ## Contexto
 
 O app conecta pelo pooler da Supabase em **modo transação** (Supavisor). Nesse modo, uma variável de sessão (`SET`) não
 gruda entre comandos: a empresa só pode ser fixada **dentro de uma transação**, com `set_config('app.tenant', …, true)`.
 
-## Como funciona (E1)
+## Como funciona
 
-1. **Duas variáveis ligam o caminho**, as duas obrigatórias:
-   - `DATABASE_URL_RLS`: a conexão do papel **sem bypass** (`regem_rls`). Sem ela, o caminho nem existe — é sempre
-     assim no servidor da loja.
-   - `RLS_EMPRESAS`: as empresas que passam pelo caminho, ids separados por vírgula, ou `*` para todas. Voltar uma
-     empresa é tirá-la da lista.
+1. **Uma variável liga o caminho:** `RLS_EMPRESAS`, as empresas que passam por ele, ids separados por vírgula, ou `*` para
+   todas. Voltar uma empresa é tirá-la da lista. No servidor da loja o caminho não existe: é uma empresa só, e o banco
+   dela não tem o papel.
 2. **O interceptador** [`rls.interceptor.ts`](../backend/src/auth/rls.interceptor.ts) põe a empresa do token no contexto
    do pedido (um `AsyncLocalStorage`) quando ela está na lista. Ele **não abre transação**: nenhuma transação fica
-   aberta pelo pedido inteiro, e a chamada à IA, à Meta ou ao iFood nunca acontece com transação aberta (V167).
+   aberta pelo pedido inteiro, e a chamada à IA, à Meta ou ao iFood nunca acontece com transação aberta (V167). A rota da
+   distribuição (`DistribuidorGuard`) fica sempre no caminho de sempre: ela age sobre outras empresas com o token da dela.
 3. **O proxy do DRIZZLE** [`drizzle.module.ts`](../backend/src/db/drizzle.module.ts) manda a consulta do pedido com a
-   empresa no contexto para o db do papel sem bypass, e todo o resto (rotinas, console da distribuição, sync do servidor
+   empresa no contexto para o db da separação, e todo o resto (rotinas, console da distribuição, sync do servidor
    da loja, webhooks, portas de aparelho, guardas) para o db de sempre. Nenhum serviço muda.
-4. **O pool com a empresa** [`pool-com-empresa.ts`](../backend/src/db/pool-com-empresa.ts):
+4. **O pool com a empresa** [`pool-com-empresa.ts`](../backend/src/db/pool-com-empresa.ts) entra no banco com o **login de
+   sempre** e, dentro da transação de cada consulta, fixa a empresa e assume o papel `regem_rls`
+   (`set_config('role', …, true)`, o jeito do PostgREST). Não há senha a mais, nem um segundo grupo de conexões no pooler:
    - a consulta solta vai **numa ida só** (desde a E2): o `set_config` e a consulta no mesmo lote do protocolo
-     estendido, com um `Sync` só no fim. Tudo o que vem antes do `Sync` é uma transação implícita: a empresa vale para a
-     consulta e acaba com ela, e a falha da consulta desfaz o lote inteiro. A consulta com nome preparado, com mais de
-     um comando no texto (o protocolo estendido não aceita), que abre ou fecha transação ou que lê em páginas vai pelo
-     jeito da E1: `begin; set_config(...)` numa ida, a consulta e o `commit`;
+     estendido, com um `Sync` só no fim. Tudo o que vem antes do `Sync` é uma transação implícita: a empresa e o papel
+     valem para a consulta e acabam com ela, e a falha da consulta desfaz o lote inteiro. A consulta com nome preparado,
+     com mais de um comando no texto (o protocolo estendido não aceita), que abre ou fecha transação ou que lê em páginas
+     vai pelo jeito da E1: `begin; set_config(...)` numa ida, a consulta e o `commit`;
    - a transação do Drizzle (`db.transaction`) recebe o `set_config` na mesma ida do `begin` dela;
    - sem a empresa no contexto, a consulta recusa **antes** de pegar a conexão (nunca roda sem a empresa, e a recusa
      nunca deixa uma conexão emprestada);
-   - a empresa vale só até o fim do lote ou o `commit`: a próxima entrega da mesma conexão não herda a anterior.
-5. **As políticas** (mig 191, `TO regem_rls`): `tenant_isolation` nas tabelas com `tenant_id`, `app_global_read` nas
-   sem. A etapa E3 as refaz com `nullif(current_setting('app.tenant', true), '')::uuid` (a conexão que volta ao pool
-   fica com a variável vazia, e `''::uuid` dá erro) e com a lista das tabelas que a tela lê sem empresa.
+   - se o papel não pode ser assumido (a migration não rodou naquele banco), o começo do lote falha e a consulta não roda:
+     nunca segue sem a separação;
+   - a empresa e o papel valem só até o fim do lote ou o `commit`: a próxima entrega da mesma conexão não herda a anterior.
+5. **As regras** estão na migration 615 (abaixo). A 191, de um desenho anterior que não chegou a ser usado, deu lugar a ela.
 
-A prova está em [`pool-com-empresa-pg.spec.ts`](../backend/src/db/pool-com-empresa-pg.spec.ts) (Postgres, com um papel
-sem bypass do próprio teste) e em [`rls.interceptor.spec.ts`](../backend/src/auth/rls.interceptor.spec.ts).
+A prova está em [`barreira-por-empresa.spec.ts`](../backend/src/db/barreira-por-empresa.spec.ts) (a migration de verdade
+num banco à parte e as varreduras do código), [`pool-com-empresa-pg.spec.ts`](../backend/src/db/pool-com-empresa-pg.spec.ts)
+e [`rls.interceptor.spec.ts`](../backend/src/auth/rls.interceptor.spec.ts).
+
+## As regras de cada tabela (migration 615)
+
+A função `public.barreira_por_empresa()` põe a regra do papel `regem_rls` em cada tabela que ainda não tem:
+
+| Tabela | O que o pedido da empresa pode |
+|---|---|
+| Com `tenant_id` | Ler e gravar só as linhas dela. A linha sem empresa não aparece |
+| `empresa` | Ler e mudar a própria linha (criar e apagar empresa é da distribuição) |
+| `ibpt_versao`, `ibpt_aliquota`, `quem_cobra` | Ler a da distribuição (sem empresa) e a própria; mudar só a própria |
+| `clima_municipio_dia`, `edge_release`, `mister_instrucao_troca`, `pulso_boletim`, `pulso_evento`, `vencimento_regra` | Só ler: é conteúdo da distribuição que toda loja vê |
+| `senha_tentativa`, `sessao_encerrada`, `integracao_pedido` | Só os comandos que as portas usam |
+| As demais sem `tenant_id` | Nada: são da distribuição |
+
+A tabela sem regra ou fechada responde **erro de permissão (42501)**, nunca uma lista vazia calada.
+
+### Tabela nova
+
+A migration que cria tabela termina com este bloco (no servidor da loja a função não existe, por isso a pergunta antes):
+
+```sql
+do $$ begin
+  if to_regprocedure('public.barreira_por_empresa(text,text)') is not null then
+    perform public.barreira_por_empresa();
+  end if;
+end $$;
+```
+
+- Com `tenant_id`, a regra sai sozinha.
+- Sem `tenant_id`, decida: ela é da distribuição (fica fechada e entra na lista `FECHADAS` de
+  `barreira-por-empresa.spec.ts`, com os arquivos que a usam) ou o pedido de uma loja precisa dela (a migration cria a
+  regra `to regem_rls` e o `grant` antes do bloco; a função não toca em tabela que já tem regra do papel).
+
+A varredura do teste reprova a migration sem o bloco e a tabela sem decisão.
+
+### Quem lê fora da empresa do pedido
+
+Algumas conferências olham de propósito as outras empresas: o e-mail de entrada e o código do equipamento, únicos no
+sistema; a loja de um canal já ligada a outra empresa; o certificado e o número da DMS. No caminho com a empresa o banco
+só mostra as linhas dela, e a conferência passaria sempre. Elas usam:
+
+- `foraDaEmpresa(db, executor, fn)`: no caminho, `fn` roda na conexão de sempre; fora dele nada muda, roda com o executor
+  de quem chamou (a transação dele, se houver);
+- `dbForaDaEmpresa(db)`: o db do serviço que é inteiro da distribuição, mesmo chamado no pedido de uma loja.
+
+A varredura do teste reprova a comparação com outra empresa sem a saída e a tabela fechada usada num arquivo novo.
 
 ## As etapas
 
@@ -46,25 +93,27 @@ sem bypass do próprio teste) e em [`rls.interceptor.spec.ts`](../backend/src/au
 |---|---|---|
 | **E1** | O mecanismo acima, desligado | Não |
 | **E2** | O laboratório (abaixo): o app inteiro pelo caminho novo num banco como o do CI, as gravações de dinheiro, documento e pessoa, toda rota GET sem parâmetro e a latência medida; a consulta solta numa ida só. **Feita em 19/12/2026, portão aprovado** | Não |
-| **E3** | O papel `regem_rls`, a mig nova das políticas e as duas variáveis, só com a empresa de avaliação na lista | Só a empresa de avaliação |
+| **E3** | O papel `regem_rls`, a migration 615 com as regras, as saídas explícitas no código e a variável só com uma empresa de teste. **Código feito em 23/12/2026** (relatório abaixo) | Só a empresa de teste, depois da variável |
 | **E4** | A loja piloto e depois todas (`RLS_EMPRESAS`) | Sim, por empresa |
 | **E5** | As rotinas e o sync por empresa, uma área por vez | Sim, por área |
 
-O portão entre a E2 e a E3: o pedido sem piora maior que 10% no p95 e nenhuma falha de permissão aberta.
+O portão entre uma etapa e a seguinte: o pedido sem piora maior que 10% no p95 e nenhuma falha de permissão aberta.
 
-As conferências da E2, antes de pôr qualquer empresa na lista:
+O que vale para qualquer código novo no caminho com a empresa:
 
 - **O que o pedido dispara e fica vivo depois dele.** O contexto da empresa é herdado por tudo o que o pedido inicia:
   um cache preguiçoso (`this.x ??= this.carregar()`), um `setInterval` ou um aviso de evento iniciados dentro de um
   pedido passariam a rodar para sempre com a empresa daquele primeiro pedido. Cada um desses pontos começa por
-  `semEmpresaNoBanco(...)` (de `pool-com-empresa.ts`); a varredura procura `setInterval`, `setTimeout` de longa
-  duração, `??=` com promessa e `emit`/`@OnEvent` chamados a partir de um controlador.
-- **Quem entra com a empresa no token mas age sobre mais de uma.** O caminho sai do `tenantId` do token; um perfil que
-  precise ver outra empresa (suporte) não pode depender disso — confirmar que ele usa o console da distribuição, que
-  fica no caminho de sempre.
+  `semEmpresaNoBanco(...)` (de `pool-com-empresa.ts`).
+- **Quem entra com a empresa no token mas age sobre mais de uma.** O caminho sai do `tenantId` do token. A rota da
+  distribuição já fica fora; outra que precise ver outra empresa usa `foraDaEmpresa`.
 - **`this.db` dentro de `db.transaction`.** Fora a regra de sempre (tudo pelo `tx`), no caminho com a empresa a consulta
-  solta de dentro da transação pega OUTRA conexão do mesmo pool; o tamanho do pool do papel sem bypass segue o do
-  pool de sempre.
+  solta de dentro da transação pega OUTRA conexão do mesmo pool; o tamanho dele segue o do pool de sempre.
+
+Antes da E4 (a loja piloto), medir com o banco grande: com a regra ligada, o Postgres só usa no índice a condição cuja
+função é marcada como segura contra vazamento (`leakproof`). As de igualdade e de intervalo comuns são; o índice por
+expressão (`coalesce(unidade_id, …)`, `upper(codigo)`, `lower(usuario)`) passa a valer só pela parte do `tenant_id`. Com
+poucas linhas por empresa não se nota.
 
 ## Relatório da E2 (19/12/2026)
 
@@ -126,42 +175,91 @@ Limites da medida:
   conexão. Por isso a rota com muitas leituras em paralelo aparece com idas a mais no caminho novo (no máximo 14); as
   consultas são as mesmas.
 
+## Relatório da E3 (24/12/2026)
+
+O mesmo laboratório da E2, agora com o papel e as regras **de verdade** (a migration 615 aplicada junto com todas as outras num
+banco local vazio) e a API assumindo o papel dentro da transação da consulta.
+
+### O que deu
+
+| Item | Resultado |
+|---|---|
+| Rotas GET chamadas | 511 (de 658; as 147 com parâmetro ficam para as suítes de cada área) |
+| Mesma resposta nos dois caminhos | 496 |
+| Instáveis (mudam entre as duas rodadas **sem** a separação) | 15, as da porta de integração: não são do caminho |
+| Situação diferente / erro 5xx só com a separação | 0 / 0 |
+| Leitura que dependia de linha de outra empresa | 0 |
+| Recusa do banco (permissão, regra) | 0 |
+| Consulta sem a empresa dentro de um pedido com ela | 0 |
+| Assistente e as 13 gravações | 2xx em todas, nos dois caminhos |
+| Leituras não repetidas (travam, gravam ou mexem em algo) | 16 |
+
+### O tempo
+
+Com 2 ms de ida simulada em cada consulta, em 302 pedidos de cada lado:
+
+| | p50 | p95 |
+|---|---|---|
+| sem a separação | 31,5 ms | 124,6 ms |
+| com a separação | 31,4 ms | 123,4 ms |
+
+A razão por rota ficou em 1,00 no p50 e 1,04 no p95, e as idas extras por pedido em 0 no p50 e no p95. **Portão aprovado**: a
+piora no p95 fica abaixo de 10% e não há recusa aberta. Os limites da medida são os mesmos da E2.
+
+### A função nas tabelas
+
+Num banco com o esquema inteiro (416 tabelas), a primeira passada pôs 393 regras em 391 tabelas em 0,28 s; a segunda, sem nada a
+fazer, levou 10 ms.
+
+### Na nuvem
+
+A migration 615 foi aplicada em 24/12/2026, com a loja fechada: as quatro linhas da conferência vieram com `ok = true` e nenhuma
+tabela estava ocupada. Nada mudou na API: ninguém usa o papel até o passo 2 do roteiro.
+
 ### Medir de novo
 
 ```bash
-# um banco local vazio, com todas as migrations (como o do CI), e depois:
-LAB_RLS_URL=postgres://…/regem_lab LAB_RLS_SAIDA=/caminho/relatorio.json \
+# um banco local vazio, com todas as migrations como na nuvem (apply-all-local.mjs sem EDGE_MODE), e depois:
+LAB_RLS_URL=postgres://…/regem_lab LAB_RLS_SAIDA=/caminho/relatorio.json LAB_RLS_ATRASOS=0,2,5 \
   npm test -- src/db/laboratorio-rls.lab.spec.ts --runInBand --forceExit
 ```
 
-O laboratório recusa um banco que não seja local nem chamado `regem_…`.
+O laboratório recusa um banco que não seja local nem chamado `regem_…`. `LAB_RLS_ATRASOS` vazio deixa só as respostas e as
+recusas, sem a medida do tempo.
 
-## Runbook da E3 (encenado, reversível)
+## Runbook da E3 (reversível)
 
-### 1. Criar o papel sem bypass (Supabase → SQL Editor)
+### 1. Aplicar a migration 615 (Supabase, antes do merge)
+
+Com a loja fechada: a regra pede a tabela inteira por um instante. O arquivo termina com a conferência, e as quatro linhas
+têm de vir com `ok = true`. Se alguma tabela estava em uso, o aviso diz qual; rodar de novo completa:
 
 ```sql
-create role regem_rls login password 'TROQUE_por_senha_forte_alfanumerica' nobypassrls;
-grant usage on schema public to regem_rls;
-grant select, insert, update, delete on all tables in schema public to regem_rls;
-grant usage, select on all sequences in schema public to regem_rls;
-alter default privileges in schema public grant select, insert, update, delete on tables to regem_rls;
-alter default privileges in schema public grant usage, select on sequences to regem_rls;
+select * from public.barreira_por_empresa();
 ```
 
-### 2. Aplicar a migration das políticas (a da E3, depois do passo 1)
+Sem nenhuma linha, está tudo com a regra. Nada muda na API até o passo 2.
 
-### 3. Ligar só a empresa de avaliação
+### 2. Ligar só uma empresa de teste
+
+Uma que tenha login de pessoa: o caminho vale para o pedido de quem entrou na tela. A empresa de avaliação do atendente não
+serve sozinha, porque não tem login (as rodadas dela correm como rotina, fora do caminho).
 
 ```text
 Onde: Dokploy → serviço regem-api → aba Environment
-DATABASE_URL_RLS = a mesma conexão do pooler da DATABASE_URL, com o usuário regem_rls.<id-do-projeto> e a senha do passo 1
-RLS_EMPRESAS     = <o id da empresa de avaliação>
-Salvar → Deploy. A DATABASE_URL de sempre NÃO muda.
+RLS_EMPRESAS = <o id da empresa de teste>
+Salvar → Deploy
 ```
-O log do boot diz `Separação por empresa no banco: caminho pronto`.
+
+O log do início diz `Separação por empresa no banco: caminho pronto`. Se disser que o papel não existe ou que falta regra
+em alguma tabela, volte ao passo 1.
+
+### 3. Conferir
+
+Entrar com a empresa de teste e usar as telas do dia: abrir e fechar o caixa, lançar uma venda, um pedido, uma conta a
+pagar, uma contagem e uma escala. No log da API, nenhuma linha com `42501` (permissão) nem `SemEmpresaNoBanco`.
 
 ### Voltar
 
-Esvaziar `RLS_EMPRESAS` (ou apagar `DATABASE_URL_RLS`) → Deploy. As políticas podem ficar: o papel da API de sempre não
-as usa.
+Esvaziar `RLS_EMPRESAS` → Deploy. O papel e as regras podem ficar: o login da API tem o atalho das regras e segue como
+hoje.

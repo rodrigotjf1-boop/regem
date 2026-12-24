@@ -1,5 +1,6 @@
 import { sql } from 'drizzle-orm';
 import { ChaveSegredosAusente, decifrar, decifrarBytes } from '../../common/cifra-segredo';
+import { foraDaEmpresa } from '../../db/pool-com-empresa';
 import { CertificadoInvalido, lerCertificadoA1, problemasDoCertificado } from '../fiscal/certificado';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -23,7 +24,8 @@ export type AberturaDoCertificado =
 
 /** Abre o certificado da DMS para assinar AGORA (decifra, lê o `.pfx`, confere a validade). */
 export async function abrirCertificadoDaDms(conn: any, agora: Date = new Date()): Promise<AberturaDoCertificado> {
-  const r = await conn.execute(sql`select pfx_cifrado, senha_cifrada from esocial_certificado_dms where id = 1`);
+  // O certificado é da DISTRIBUIÇÃO: fora do caminho com a separação por empresa no banco (A18), que não o enxerga.
+  const r: any = await foraDaEmpresa(conn, conn, (c: any) => c.execute(sql`select pfx_cifrado, senha_cifrada from esocial_certificado_dms where id = 1`));
   const x = (r?.rows ?? r ?? [])[0];
   if (!x) return { ok: false, motivo: 'sem_certificado' };
   try {
@@ -58,8 +60,8 @@ export async function situacaoDoCertificadoDaDms(conn: any): Promise<{
   enviadoPor: string | null;
   enviadoEm: string | null;
 }> {
-  const r = await conn.execute(sql`
-    select cnpj, titular, valido_de, valido_ate, enviado_por, enviado_em from esocial_certificado_dms where id = 1`);
+  const r: any = await foraDaEmpresa(conn, conn, (c: any) => c.execute(sql`
+    select cnpj, titular, valido_de, valido_ate, enviado_por, enviado_em from esocial_certificado_dms where id = 1`));
   const x = (r?.rows ?? r ?? [])[0];
   const iso = (v: any) => (v ? new Date(v).toISOString() : null);
   if (!x) return { enviado: false, cnpj: null, titular: null, validoDe: null, validoAte: null, enviadoPor: null, enviadoEm: null };

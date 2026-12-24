@@ -1,5 +1,6 @@
 import { sql } from 'drizzle-orm';
 import { DrizzleDB } from '../../db/drizzle.module';
+import { foraDaEmpresa } from '../../db/pool-com-empresa';
 import { DIAS_SEM_CONVERSA } from './mister.regras';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -80,9 +81,13 @@ export async function desligarVinculo(
       if (!semTabela(e)) throw e;
     });
   if (d.telefone) {
-    await db.execute(sql`
+    // A conversa é do TELEFONE (a linha pode estar sem empresa, ou na outra em que a mesma pessoa trabalha): no caminho com a separação
+    // no banco, ela sai da empresa — senão o celular perdido continuaria conversando.
+    await foraDaEmpresa(db, db, (c) =>
+      c.execute(sql`
       update mister_conversa set desligado_em = clock_timestamp(), desligado_motivo = ${p.motivo}, atualizado_em = now()
-       where telefone = ${d.telefone}`);
+       where telefone = ${d.telefone}`),
+    );
     // ERR-642 (rodada 7, ao lado do MIS-A-10): os links públicos que esta pessoa pediu chegaram ao telefone que saiu — o celular
     // perdido ainda os abriria por até 7 dias. Deixam de valer junto.
     await db

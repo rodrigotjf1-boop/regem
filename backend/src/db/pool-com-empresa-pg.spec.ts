@@ -2,15 +2,16 @@ import { randomUUID } from 'node:crypto';
 import { Connection, Pool } from 'pg';
 import { sql } from 'drizzle-orm';
 import { drizzle } from 'drizzle-orm/node-postgres';
-import { PoolComEmpresa, SemEmpresaNoBanco, comEmpresaNoBanco } from './pool-com-empresa';
+import { PoolComEmpresa, SemEmpresaNoBanco, comEmpresaNoBanco, conferirBarreira } from './pool-com-empresa';
 import { comCaminhoPorEmpresa } from './drizzle.module';
 import { apagarEsquemaDeTeste } from '../common/corrida-de-catalogo';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
-// A separação por empresa dentro do banco (AG0, A18, E1) contra o Postgres de verdade: um papel SEM bypass deste teste,
-// uma tabela com a política da mig 191 num esquema próprio (nada das tabelas do Regem), e o `PoolComEmpresa` com UMA
-// conexão — assim a prova de que a empresa não passa para a próxima entrega usa a mesma conexão física.
+// A separação por empresa dentro do banco (AG0, A18, E1 e E3) contra o Postgres de verdade: como na nuvem, um LOGIN com o
+// atalho das regras (o da API) que assume, dentro da transação, um papel SEM login e SEM atalho (o da barreira). Os dois são
+// deste teste, com uma tabela com a regra da mig 615 num esquema próprio (nada das tabelas do Regem), e o `PoolComEmpresa` com
+// UMA conexão — assim a prova de que a empresa e o papel não passam para a próxima entrega usa a mesma conexão física.
 const URL_PG = process.env.TEST_PG_URL;
 const descrever = URL_PG ? describe : describe.skip;
 if (!URL_PG) console.warn('pool-com-empresa-pg.spec: sem TEST_PG_URL — PULADO');
@@ -20,42 +21,45 @@ const A = randomUUID();
 const B = randomUUID();
 const SUFIXO = randomUUID().replace(/-/g, '').slice(0, 12);
 const PAPEL = `regem_rls_teste_${SUFIXO}`;
+const LOGIN = `regem_api_teste_${SUFIXO}`;
 const ESQUEMA = `teste_rls_${SUFIXO}`;
-const SENHA = `s${SUFIXO}`; // só deste teste; o papel some no fim
+const SENHA = `s${SUFIXO}`; // só deste teste; os dois papéis somem no fim
 const T = `${ESQUEMA}.lancamento`;
 
-descrever('a separação por empresa dentro do banco (A18, E1 e E2)', () => {
+descrever('a separação por empresa dentro do banco (A18, E1 a E3)', () => {
   const admin = new Pool({ connectionString: URL_PG });
   let poolRls: PoolComEmpresa;
   const db = () => drizzle(poolRls) as any;
   const soma = (d: any) => d.execute(sql.raw(`select coalesce(sum(valor), 0)::int as s, count(*)::int as n from ${T}`));
 
   beforeAll(async () => {
-    await admin.query(`create role ${PAPEL} login password '${SENHA}' nobypassrls`);
+    await admin.query(`create role ${PAPEL} nologin`);
+    await admin.query(`create role ${LOGIN} login password '${SENHA}' bypassrls`);
+    await admin.query(`grant ${PAPEL} to ${LOGIN} with inherit false`);
     await admin.query(`create schema ${ESQUEMA}`);
     await admin.query(`create table ${T} (id serial primary key, tenant_id uuid not null, valor int not null)`);
     await admin.query(`alter table ${T} enable row level security`);
-    // A expressão da E3 (a migration nova que refaz a 191): com `nullif`, a conexão sem a empresa vê NADA. A da 191
-    // (`current_setting(...)::uuid`, sem `nullif`) dá erro 22P02 com o valor vazio que o `set_config` local deixa
-    // depois do commit — também fecha, mas por erro; a E3 troca para esta.
+    // A expressão da mig 615: com `nullif`, a conexão sem a empresa vê NADA. A da 191 (`current_setting(...)::uuid`, sem
+    // `nullif`) dá erro 22P02 com o valor vazio que o `set_config` local deixa depois do commit — também fecha, mas por erro.
     await admin.query(
       `create policy tenant_isolation on ${T} to ${PAPEL}
          using (tenant_id = nullif(current_setting('app.tenant', true), '')::uuid)
          with check (tenant_id = nullif(current_setting('app.tenant', true), '')::uuid)`,
     );
-    await admin.query(`grant usage on schema ${ESQUEMA} to ${PAPEL}`);
-    await admin.query(`grant select, insert, update, delete on ${T} to ${PAPEL}`);
+    await admin.query(`grant usage on schema ${ESQUEMA} to ${PAPEL}, ${LOGIN}`);
+    await admin.query(`grant select, insert, update, delete on ${T} to ${PAPEL}, ${LOGIN}`);
     await admin.query(`grant usage, select on sequence ${ESQUEMA}.lancamento_id_seq to ${PAPEL}`);
     await admin.query(`insert into ${T} (tenant_id, valor) values ($1, 10), ($1, 20), ($2, 700)`, [A, B]);
     const u = new URL(URL_PG!);
-    u.username = PAPEL;
+    u.username = LOGIN;
     u.password = SENHA;
-    poolRls = new PoolComEmpresa({ connectionString: u.toString(), max: 1 });
+    poolRls = new PoolComEmpresa({ connectionString: u.toString(), max: 1 }, PAPEL);
   });
 
   afterAll(async () => {
     await poolRls?.end();
     await admin.query(apagarEsquemaDeTeste(ESQUEMA));
+    await admin.query(`drop role if exists ${LOGIN}`);
     await admin.query(`drop role if exists ${PAPEL}`);
     await admin.end();
   });
@@ -64,6 +68,7 @@ descrever('a separação por empresa dentro do banco (A18, E1 e E2)', () => {
     await expect(poolRls.query('select 1')).rejects.toBeInstanceOf(SemEmpresaNoBanco);
     await expect(db().transaction(async (tx: any) => tx.execute(sql`select 1`))).rejects.toBeInstanceOf(SemEmpresaNoBanco);
     expect(() => comEmpresaNoBanco('nao-e-uuid', () => 1)).toThrow('empresa inválida');
+    expect(() => new PoolComEmpresa({ connectionString: URL_PG }, `x'; reset role; --`)).toThrow('papel inválido');
     // com uma conexão só: se alguma tivesse ficado presa, esta esperaria para sempre
     expect((await comEmpresaNoBanco(A, () => soma(db()))).rows[0]).toEqual({ s: 30, n: 2 });
     expect(poolRls.waitingCount).toBe(0);
@@ -86,12 +91,12 @@ descrever('a separação por empresa dentro do banco (A18, E1 e E2)', () => {
   it('a transação do Drizzle leva a empresa desde o begin, e a transação de dentro (savepoint) também', async () => {
     const r = await comEmpresaNoBanco(B, () =>
       db().transaction(async (tx: any) => {
-        const dentro = await tx.execute(sql`select current_setting('app.tenant', true) as e`);
+        const dentro = await tx.execute(sql`select current_setting('app.tenant', true) as e, current_user::text as papel`);
         const aninhada = await tx.transaction(async (t2: any) => t2.execute(sql.raw(`select count(*)::int as n from ${T}`)));
-        return { e: dentro.rows[0].e, n: aninhada.rows[0].n };
+        return { e: dentro.rows[0].e, papel: dentro.rows[0].papel, n: aninhada.rows[0].n };
       }),
     );
-    expect(r).toEqual({ e: B, n: 1 });
+    expect(r).toEqual({ e: B, papel: PAPEL, n: 1 });
   });
 
   it('a transação que falha volta inteira e a conexão volta ao pool', async () => {
@@ -113,9 +118,12 @@ descrever('a separação por empresa dentro do banco (A18, E1 e E2)', () => {
     // a mesma conexão (o pool tem uma), pega por fora da troca: a empresa acabou com o commit
     const cru = await (Pool.prototype.connect as any).call(poolRls);
     try {
-      const { rows } = await cru.query(`select current_setting('app.tenant', true) as e, count(*)::int as n from ${T}`);
+      const { rows } = await cru.query(`select current_setting('app.tenant', true) as e, current_user::text as papel`);
       expect([null, '']).toContain(rows[0].e);
-      expect(rows[0].n).toBe(0); // sem a empresa, a política não deixa ver nada
+      expect(rows[0].papel).toBe(LOGIN); // e o papel da barreira também: a conexão volta a ser a do login
+      await cru.query(`set role ${PAPEL}`);
+      expect((await cru.query(`select count(*)::int as n from ${T}`)).rows[0].n).toBe(0); // sem a empresa, a regra não deixa ver nada
+      await cru.query('reset role');
     } finally {
       cru.release();
     }
@@ -194,9 +202,9 @@ descrever('a separação por empresa dentro do banco (A18, E1 e E2)', () => {
     const { rows: contagem } = await admin.query(`select tenant_id::text as e, count(*)::int as n from ${T} group by 1`);
     const esperado: Record<string, number> = Object.fromEntries(contagem.map((r: any) => [r.e, r.n]));
     const u = new URL(URL_PG!);
-    u.username = PAPEL;
+    u.username = LOGIN;
     u.password = SENHA;
-    const varias = new PoolComEmpresa({ connectionString: u.toString(), max: 3 });
+    const varias = new PoolComEmpresa({ connectionString: u.toString(), max: 3 }, PAPEL);
     try {
       for (const p of [poolRls, varias]) {
         const d = drizzle(p) as any;
@@ -239,9 +247,9 @@ descrever('a separação por empresa dentro do banco (A18, E1 e E2)', () => {
   const conexaoSemEmpresa = async () => {
     const cru = await semTravar<any>((Pool.prototype.connect as any).call(poolRls));
     try {
-      const { rows } = await cru.query(`select current_setting('app.tenant', true) as e, count(*)::int as n from ${T}`);
+      const { rows } = await cru.query(`select current_setting('app.tenant', true) as e, current_user::text as papel`);
       expect([null, '']).toContain(rows[0].e);
-      expect(rows[0].n).toBe(0);
+      expect(rows[0].papel).toBe(LOGIN);
     } finally {
       cru.release();
     }
@@ -250,10 +258,10 @@ descrever('a separação por empresa dentro do banco (A18, E1 e E2)', () => {
   it('a consulta solta vai numa ida só, com a empresa valendo nela e acabando com ela (E2)', async () => {
     const nA = await contarDe(A);
     const solta = await idasDe<any>(() =>
-      comEmpresaNoBanco(A, () => poolRls.query(`select current_setting('app.tenant', true) as e, count(*)::int as n from ${T}`)),
+      comEmpresaNoBanco(A, () => poolRls.query(`select current_setting('app.tenant', true) as e, current_user::text as papel, count(*)::int as n from ${T}`)),
     );
     expect(solta.idas).toBe(1);
-    expect(solta.r.rows[0]).toEqual({ e: A, n: nA });
+    expect(solta.r.rows[0]).toEqual({ e: A, papel: PAPEL, n: nA });
     // a do Drizzle com parâmetro, também numa ida
     const drz = await idasDe(() => comEmpresaNoBanco(B, () => db().execute(sql`select count(*)::int as n from ${sql.raw(T)} where valor > ${0}`)));
     expect(drz.idas).toBe(1);
@@ -272,7 +280,7 @@ descrever('a separação por empresa dentro do banco (A18, E1 e E2)', () => {
     expect(nomeada.r.rows[0].n).toBe(await contarDe(B));
     // o begin cru não deixa a conexão devolvida no meio de uma transação
     await comEmpresaNoBanco(A, () => poolRls.query('begin'));
-    const { rows } = await admin.query(`select state from pg_stat_activity where usename = $1`, [PAPEL]);
+    const { rows } = await admin.query(`select state from pg_stat_activity where usename = $1`, [LOGIN]);
     expect(rows.map((r: any) => r.state)).not.toContain('idle in transaction');
     await conexaoSemEmpresa();
   });
@@ -290,6 +298,31 @@ descrever('a separação por empresa dentro do banco (A18, E1 e E2)', () => {
     for (let i = 0; i < 3; i++) expect((await semTravar<any>(comEmpresaNoBanco(B, () => soma(db())))).rows[0].n).toBe(await contarDe(B));
     expect(poolRls.waitingCount).toBe(0);
     await conexaoSemEmpresa();
+  });
+
+  it('o papel que não pode ser assumido recusa a consulta e a transação (nunca segue sem a barreira), e a conferência diz o que falta', async () => {
+    const u = new URL(URL_PG!);
+    u.username = LOGIN;
+    u.password = SENHA;
+    const alheio = `regem_rls_alheio_${SUFIXO}`;
+    await admin.query(`create role ${alheio} nologin`);
+    const daApi = new Pool({ connectionString: u.toString(), max: 1 });
+    const semPapel = new PoolComEmpresa({ connectionString: u.toString(), max: 1 }, alheio);
+    const semExistir = new PoolComEmpresa({ connectionString: u.toString(), max: 1 }, `nao_existe_${SUFIXO}`);
+    try {
+      for (const p of [semPapel, semExistir]) {
+        await expect(comEmpresaNoBanco(A, () => p.query(`select count(*)::int as n from ${T}`))).rejects.toMatchObject({ code: expect.stringMatching(/^(42501|22023|42704)$/) });
+        await expect(comEmpresaNoBanco(A, () => (drizzle(p) as any).transaction(async (tx: any) => soma(tx)))).rejects.toMatchObject({
+          code: expect.stringMatching(/^(42501|22023|42704)$/),
+        });
+      }
+      expect(await conferirBarreira(daApi, `nao_existe_${SUFIXO}`, ESQUEMA)).toEqual({ existe: false, pode: false, semRegra: ['lancamento'] });
+      expect(await conferirBarreira(daApi, alheio, ESQUEMA)).toEqual({ existe: true, pode: false, semRegra: ['lancamento'] });
+      expect(await conferirBarreira(daApi, PAPEL, ESQUEMA)).toEqual({ existe: true, pode: true, semRegra: [] });
+    } finally {
+      await Promise.all([daApi.end(), semPapel.end(), semExistir.end()]);
+      await admin.query(`drop role ${alheio}`);
+    }
   });
 
   it('o modo em lista, os conversores de tipo e o objeto de quem chama seguem como na consulta comum', async () => {

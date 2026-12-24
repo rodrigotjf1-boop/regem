@@ -15,6 +15,7 @@ import { Cron } from '@nestjs/schedule';
 import { EventEmitter2 } from '@nestjs/event-emitter';
 import { sql } from 'drizzle-orm';
 import { DRIZZLE, DrizzleDB } from '../../db/drizzle.module';
+import { foraDaEmpresa } from '../../db/pool-com-empresa';
 import { AuthUser } from '../../auth/auth-user';
 import { ehServidorLocal } from '../../common/modo';
 import { exigirBooleano } from '../../common/exigir';
@@ -390,7 +391,9 @@ export class MessengerService {
    * trocar de página substitui — a fila, o robô e o cardápio ficam); a página antiga, se era outra, deixa de avisar.
    */
   private async ligarPagina(quem: { tenantId: string; atorId: string; atorPerfil: string }, p: PaginaDoLogin, permissoes: string | null) {
-    const [outra] = linhas(await this.db.execute(sql`select 1 from messenger_conta where pagina_id = ${p.id} and tenant_id <> ${quem.tenantId}`));
+    const [outra] = linhas(
+      await foraDaEmpresa(this.db, this.db, (db) => db.execute(sql`select 1 from messenger_conta where pagina_id = ${p.id} and tenant_id <> ${quem.tenantId}`)),
+    );
     if (outra) throw paginaDeOutraEmpresa();
     const [antiga] = linhas(await this.db.execute(sql`select pagina_id, token_cifrado from messenger_conta where tenant_id = ${quem.tenantId}`));
     await meta.assinarAvisos(p.id, p.token);

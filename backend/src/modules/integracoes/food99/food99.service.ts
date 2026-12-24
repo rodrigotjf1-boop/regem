@@ -28,6 +28,7 @@ import {
 } from './food99-posse';
 import { and, eq, sql } from 'drizzle-orm';
 import { DRIZZLE, DrizzleDB } from '../../../db/drizzle.module';
+import { foraDaEmpresa } from '../../../db/pool-com-empresa';
 import { integracao } from '../../../db/schema';
 import { DeliveryService } from '../../delivery/delivery.service';
 import { fetchExterno } from '../../../common/fetch-externo';
@@ -515,10 +516,12 @@ export class Food99Service {
   // A loja da 99 é de UMA empresa: o app é global e o id basta para pegar o token dela (S2-02).
   private async recusarLojaDeOutraEmpresa(tenantId: string, appShopId: string) {
     if (!appShopId) return;
-    const linhas = await this.db
-      .select({ tenantId: integracao.tenantId })
-      .from(integracao)
-      .where(and(eq(integracao.canal, CANAL), eq(integracao.merchantId, appShopId)));
+    const linhas = await foraDaEmpresa(this.db, this.db, (db) =>
+      db
+        .select({ tenantId: integracao.tenantId })
+        .from(integracao)
+        .where(and(eq(integracao.canal, CANAL), eq(integracao.merchantId, appShopId))),
+    );
     if (linhas.some((l: any) => l.tenantId !== tenantId))
       throw new BadRequestException('Esta loja da 99 já está ligada a outra empresa.');
   }
@@ -527,10 +530,13 @@ export class Food99Service {
   // (o lojista escolhe a dele). Enriquecemos o nome via shop/detail se faltar.
   async lojasAutorizadas(_tenantId: string): Promise<{ lojas: Array<{ appShopId: string; nome: string | null }> }> {
     const todas = await this.getAuthorizedShops();
-    const claimed = await this.db
-      .select()
-      .from(integracao)
-      .where(and(eq(integracao.canal, CANAL), eq(integracao.ativo, true)));
+    // As já ligadas de TODAS as empresas: a loja de outra empresa nunca aparece como livre.
+    const claimed = await foraDaEmpresa(this.db, this.db, (db) =>
+      db
+        .select()
+        .from(integracao)
+        .where(and(eq(integracao.canal, CANAL), eq(integracao.ativo, true))),
+    );
     const claimedIds = new Set(claimed.map((r: any) => String(r.merchantId)));
     const livres = todas.filter((s) => !claimedIds.has(s.appShopId));
     for (const s of livres) {

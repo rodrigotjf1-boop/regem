@@ -23,6 +23,7 @@ import { and, desc, eq, gte, ilike, inArray, isNotNull, isNull, ne, notInArray, 
 import { OnEvent, EventEmitter2 } from '@nestjs/event-emitter';
 import { DRIZZLE, DrizzleDB } from '../../db/drizzle.module';
 import { PREFIXO_TOTEM } from '../../common/senha-origem';
+import { foraDaEmpresa } from '../../db/pool-com-empresa';
 import { MENSAGEM_PRAZO_DO_PIX, pagoNoPixOnline, podeCancelarPagoNoPix } from '../../common/prazo-estorno-pix';
 import { textoDasEscolhas } from '../../common/adicionais';
 import { serieDaSenha } from './serie-da-senha';
@@ -6728,10 +6729,12 @@ export class DeliveryService {
     const fluxoProprio = canal === 'ifood';
     // A loja da 99 é de UMA empresa: o app é global e o id basta para pegar o token dela (S2-02).
     if (canal === '99food' && dto.merchantId) {
-      const [outra] = await this.db
-        .select({ id: integracao.id })
-        .from(integracao)
-        .where(and(eq(integracao.canal, canal), eq(integracao.merchantId, String(dto.merchantId)), ne(integracao.tenantId, tenantId)));
+      const [outra] = await foraDaEmpresa(this.db, this.db, (db) =>
+        db
+          .select({ id: integracao.id })
+          .from(integracao)
+          .where(and(eq(integracao.canal, canal), eq(integracao.merchantId, String(dto.merchantId)), ne(integracao.tenantId, tenantId))),
+      );
       if (outra) throw new BadRequestException('Esta loja da 99 já está ligada a outra empresa.');
     }
     const vals: any = {
