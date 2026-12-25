@@ -28,7 +28,8 @@ describe('mister — os avisos escritos: os grupos e quando', () => {
       // H2b: o "Feriado chegando" fica no texto fixo (o protótipo: "Sem IA").
       'Na loja': ['loja', 'null'],
       'Servidor da loja': ['servidor'],
-      Fiscal: ['fiscal'],
+      // FR4: os três da conferência fiscal ficam no texto fixo (os códigos e os valores são os da conferência — V132).
+      Fiscal: ['fiscal', 'null'],
       'O próprio Mister': ['mister'],
       'Documentos e dinheiro': ['null'],
       'Pessoas e ponto': ['null'],

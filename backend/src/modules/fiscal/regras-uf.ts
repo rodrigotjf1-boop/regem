@@ -70,30 +70,100 @@ export class CadastroFiscalIncompativel extends Error {
   }
 }
 
+// ─── O PRODUTO QUE NÃO SAI NA NOTA ────────────────────────────────────────────────────────────────
+//
+// As funções daqui para baixo têm DOIS usos: a emissão, que para antes de gastar número, e a
+// conferência fiscal (Financeiro › Notas fiscais › Conferência), que mostra o produto antes da
+// venda. É a mesma regra, nunca uma cópia: mudou aqui, mudou nas duas.
+
+/** O CSOSN e o CFOP como vão na nota: sem código no cadastro, a emissão usa 102 e 5102. */
+export function codigosNaNota(item: { csosn?: string | null; cfop?: string | null }): { csosn: string; cfop: string } {
+  return {
+    csosn: String(item.csosn || '102'),
+    cfop: String(item.cfop ?? '').replace(/[^0-9]/g, '') || '5102',
+  };
+}
+
+export type MotivoDoCodigo = 'csosn_nacional' | 'csosn_uf' | 'cfop_do_500' | 'cfop_uf';
+
+export interface ProblemaDoCodigo {
+  motivo: MotivoDoCodigo;
+  campo: 'csosn' | 'cfop';
+  /** O código como iria na nota. */
+  valor: string;
+  /** Os códigos que valeriam no lugar dele. */
+  aceitos: string[];
+  /** A frase da recusa, sem o nome do produto. */
+  frase: string;
+}
+
+/**
+ * O CSOSN e o CFOP de UM item, pelas regras nacionais e pelas listas fechadas da UF. Só vale para
+ * o Simples (CRT 1); o regime normal usa CST e tem outra lista.
+ */
+export function problemasDosCodigos(
+  uf: string | null | undefined,
+  crt: number,
+  item: { csosn?: string | null; cfop?: string | null },
+): ProblemaDoCodigo[] {
+  if (Number(crt) !== 1) return [];
+  const r = regrasDaUf(uf);
+  const { csosn, cfop } = codigosNaNota(item);
+  const probs: ProblemaDoCodigo[] = [];
+  if (!CSOSN_NFCE_NACIONAL.has(csosn))
+    probs.push({
+      motivo: 'csosn_nacional', campo: 'csosn', valor: csosn, aceitos: [...(r.csosn ?? CSOSN_NFCE_NACIONAL)],
+      frase: `CSOSN ${csosn} não é aceito na NFC-e (rejeição 383)`,
+    });
+  else if (r.csosn && !r.csosn.has(csosn))
+    probs.push({
+      motivo: 'csosn_uf', campo: 'csosn', valor: csosn, aceitos: [...r.csosn],
+      frase: `CSOSN ${csosn} fora da lista da UF (${[...r.csosn].join(', ')})`,
+    });
+  if (csosn === '500' && !CFOP_DO_CSOSN_500.has(cfop))
+    probs.push({
+      motivo: 'cfop_do_500', campo: 'cfop', valor: cfop, aceitos: [...CFOP_DO_CSOSN_500].filter((c) => !r.cfop || r.cfop.has(c)),
+      frase: `com CSOSN 500 o CFOP tem de ser 5405 (rejeição 386) — está ${cfop}`,
+    });
+  else if (r.cfop && !r.cfop.has(cfop))
+    probs.push({
+      motivo: 'cfop_uf', campo: 'cfop', valor: cfop, aceitos: [...r.cfop],
+      frase: `CFOP ${cfop} fora da lista da UF (${[...r.cfop].join(', ')})`,
+    });
+  return probs;
+}
+
 /**
  * Confere CSOSN e CFOP de cada item ANTES de gastar número. Devolve a lista de problemas em
  * português, para a mensagem da venda dizer exatamente qual produto está com o cadastro errado.
- * Só vale para o Simples (CRT 1); o regime normal usa CST e tem outra lista.
  */
 export function problemasDosItens(
   uf: string | null | undefined,
   crt: number,
   itens: { descricao: string; csosn?: string; cfop?: string }[],
 ): string[] {
-  if (Number(crt) !== 1) return [];
-  const r = regrasDaUf(uf);
-  const probs: string[] = [];
-  for (const it of itens) {
-    const csosn = String(it.csosn || '102');
-    const cfop = String(it.cfop ?? '').replace(/[^0-9]/g, '') || '5102';
-    if (!CSOSN_NFCE_NACIONAL.has(csosn))
-      probs.push(`${it.descricao}: CSOSN ${csosn} não é aceito na NFC-e (rejeição 383)`);
-    else if (r.csosn && !r.csosn.has(csosn))
-      probs.push(`${it.descricao}: CSOSN ${csosn} fora da lista da UF (${[...r.csosn].join(', ')})`);
-    if (csosn === '500' && !CFOP_DO_CSOSN_500.has(cfop))
-      probs.push(`${it.descricao}: com CSOSN 500 o CFOP tem de ser 5405 (rejeição 386) — está ${cfop}`);
-    else if (r.cfop && !r.cfop.has(cfop))
-      probs.push(`${it.descricao}: CFOP ${cfop} fora da lista da UF (${[...r.cfop].join(', ')})`);
-  }
-  return probs;
+  return itens.flatMap((it) => problemasDosCodigos(uf, crt, it).map((p) => `${it.descricao}: ${p.frase}`));
+}
+
+export type ProblemaDoNcm = 'sem_ncm' | 'ncm_incompleto';
+
+/**
+ * O NCM que não dá para mandar. A nota ao consumidor leva os 8 números: o leiaute só aceita 2 ou 8,
+ * e com 2 a SEFAZ devolve a rejeição 777 ("Obrigatória a informação do NCM completo"). A pontuação
+ * do cadastro ("2106.90.90") não conta.
+ */
+export function problemaDoNcm(ncm: string | null | undefined): ProblemaDoNcm | null {
+  const digitos = String(ncm ?? '').replace(/[^0-9]/g, '');
+  if (!digitos) return 'sem_ncm';
+  return digitos.length === 8 ? null : 'ncm_incompleto';
+}
+
+/** A recusa da nota pelos produtos sem NCM, ou com ele incompleto (até três nomes). `null` = todos têm. */
+export function recusaPorNcm(itens: { descricao: string; ncm?: string | null }[]): string | null {
+  const nomes = (p: ProblemaDoNcm) => itens.filter((it) => problemaDoNcm(it.ncm) === p).map((it) => it.descricao);
+  const sem = nomes('sem_ncm');
+  if (sem.length) return `Produto(s) sem NCM (obrigatório p/ NFC-e): ${sem.slice(0, 3).join(', ')}`;
+  const incompleto = nomes('ncm_incompleto');
+  if (incompleto.length) return `Produto(s) com o NCM incompleto (são 8 números): ${incompleto.slice(0, 3).join(', ')}`;
+  return null;
 }

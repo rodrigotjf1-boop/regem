@@ -134,6 +134,9 @@ export const SO_QUANDO_FALTA_A_TABELA: Readonly<Record<string, string>> = {
   // Contratação, frente 5: a 594 cria as tabelas do entregador e mexe na `convocacao`, na `conta_do_dia` e na
   // `entregador_config`; as specs da convocação, da conta do dia e do entregador aplicam a mesma no banco dividido do CI.
   '594_entregador_motofrete.sql': 'entregador_cadastro',
+  // Fiscal do restaurante: a 614 cria seis tabelas, cada uma com os índices, os gatilhos e a RLS por cima, e duas specs a aplicam no
+  // banco dividido do CI (a da conferência e a do Mister). A última tabela do arquivo é a que responde.
+  '614_fiscal_conferencia.sql': 'fiscal_ncm',
 };
 
 // ── A migration que só ACRESCENTA colunas a tabelas que já existem (ERR-1870) ─────────────────────────────────────────

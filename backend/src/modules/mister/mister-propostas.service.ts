@@ -60,6 +60,8 @@ import { apresentacaoDoEntregador } from './mister-acoes-entregador';
 import { apresentacaoDoPonto } from './mister-acoes-ponto';
 import { apresentacaoDaPromocao } from './mister-acoes-cardapio';
 import { apresentacaoDaCampanha } from './mister-acoes-campanha';
+import { apresentacaoDoFiscal, BOTOES_DO_CONTADOR, ehAcaoFiscal, TEXTOS_DO_FISCAL_NO_MISTER } from './mister-acoes-fiscal';
+import { ONDE_FICA_A_CONFERENCIA } from './mister-avisos-fiscal';
 import { ACOES_DE_PIN, BOTOES_DA_IMAGEM, BOTOES_DO_DADO, TEXTOS_DAS_ACOES, apresentacaoDaBaixa, apresentacaoDoHorario, apresentacaoDoPreco, ehAcaoDoMister, ehDadoInformado } from './mister-acoes';
 import { BOTOES_DO_PAPEL, TEXTOS_DO_VENCIMENTO } from './mister-acoes-vencimentos';
 import { PROCEDIMENTO_DO_PLANO, RESULTADO_DO_PLANO_TROCADO, TEXTOS_DO_PLANO, botoesDoPlano, textoDoPlano } from './mister-plano';
@@ -524,6 +526,8 @@ export class MisterPropostasService implements OnModuleInit {
         : TEXTOS_DO_PLANO.mudar
       : b.autorizar
         ? TEXTOS_DA_PROPOSTA.autorizada(p.procedimento)
+        : p.procedimento === 'mandar_ao_contador'
+          ? TEXTOS_DO_FISCAL_NO_MISTER.mudarOTexto
         : p.procedimento === 'criar_imagem'
           ? TEXTOS_DAS_ACOES.imagemMudar
           : p.procedimento === 'guardar_papel'
@@ -583,9 +587,10 @@ export class MisterPropostasService implements OnModuleInit {
     );
     if (!v) return 'quem autorizou não fala mais com o Mister. Nada foi feito.';
     // O gerente decide só o que é dele (a ação, o plano, o pedido, a tarefa, a sessão, o PIN falado); o resto é do presidente —
-    // e a resposta à SEFAZ também, mesmo sendo uma ação.
+    // e a resposta à SEFAZ e as do fiscal (corrigir o código e mandar ao contador, FR-3) também, mesmo sendo ações.
     const doGerente =
       !ehAcaoDaNota(p.procedimento) &&
+      !ehAcaoFiscal(p.procedimento) &&
       (ehAcaoDoMister(p.procedimento) ||
         ([PROCEDIMENTO_DO_PLANO, PROCEDIMENTO_DO_PEDIDO, PROCEDIMENTO_DA_TAREFA, ...PROCEDIMENTOS_DA_ESCALA] as readonly string[]).includes(p.procedimento) ||
         PROCEDIMENTOS_DO_GERENTE.includes(p.procedimento));
@@ -672,7 +677,7 @@ export class MisterPropostasService implements OnModuleInit {
         return this.concluir(p, r.feita, r.texto);
       } catch (e: any) {
         this.logger.error(`a ação ${p.procedimento} da proposta ${p.id} falhou — ${e?.message ?? e}`, e?.stack);
-        return this.concluir(p, false, 'a ação falhou no Regem. Confira no painel do Delivery.');
+        return this.concluir(p, false, `a ação falhou no Regem. Confira ${ehAcaoFiscal(p.procedimento) ? `em ${ONDE_FICA_A_CONFERENCIA}` : 'no painel do Delivery'}.`);
       }
     }
     if (p.procedimento === 'consultar_nota') {
@@ -894,8 +899,9 @@ export class MisterPropostasService implements OnModuleInit {
       : [];
     if (quem?.telefone) {
       const fixo = textoDoDesfecho(feita, resultado, horaNoFuso(new Date(fechou.concluidaEm)));
-      // A resposta à SEFAZ sai sempre com a frase do Regem: ela traz o nome que o fornecedor escreveu na nota, e esse texto não vai à IA.
-      await this.falar(quem.telefone, ehAcaoDaNota(p.procedimento) ? fixo : await this.escreverDesfecho(p, fixo));
+      // A resposta à SEFAZ e as do fiscal saem sempre com a frase do Regem: elas trazem o nome que o fornecedor escreveu na nota ou o do
+      // produto no cadastro, e esse texto não vai à IA que reescreve.
+      await this.falar(quem.telefone, ehAcaoDaNota(p.procedimento) || ehAcaoFiscal(p.procedimento) ? fixo : await this.escreverDesfecho(p, fixo));
     }
     // C6b: a ação era um pedido do gerente — ele recebe o desfecho também.
     await this.avisarQuemPediu(p.tenantId, p.parametros, (nome) => (feita ? TEXTOS_DO_PEDIDO.presidenteFez(nome, resultado) : TEXTOS_DO_PEDIDO.presidenteNaoDeu(nome, resultado)), p.autorizadaPor);
@@ -1091,6 +1097,7 @@ export class MisterPropostasService implements OnModuleInit {
     if ((p.procedimento === 'incluir_marcacao' || p.procedimento === 'desconsiderar_marcacao') && p.parametros?.colaboradorAlvo) apresentacao = apresentacaoDoPonto(p.parametros);
     if (p.procedimento === 'promocao_do_produto' && p.parametros?.produtoId) apresentacao = apresentacaoDaPromocao(p.parametros);
     if (p.procedimento === 'repetir_campanha' && p.parametros?.campanhaId) apresentacao = apresentacaoDaCampanha(p.parametros);
+    apresentacao = apresentacaoDoFiscal(p) ?? apresentacao;
     // C4 Onda 1: a tarefa de PIN pelo mapa mostra o "Vou fazer" montado pelo Regem.
     if (p.procedimento === PROCEDIMENTO_DA_TAREFA && p.parametros?.resumo) apresentacao = apresentacaoDaTarefa(p.parametros);
     if (p.procedimento === PROCEDIMENTO_DE_PUBLICAR) apresentacao = apresentacaoDaEscala(p.parametros ?? {});
@@ -1337,6 +1344,8 @@ export class MisterPropostasService implements OnModuleInit {
       const a = await this.apresentacaoDe(p);
       return [a.titulo, ...a.itens, a.detalhe].filter(Boolean).join('\n');
     }
+    const doFiscal = apresentacaoDoFiscal(p);
+    if (doFiscal) return [doFiscal.titulo, ...doFiscal.itens, doFiscal.detalhe].filter(Boolean).join('\n');
     const par = p.parametros ?? {};
     if (p.procedimento === PROCEDIMENTO_DO_PLANO) return textoDoPlano(Array.isArray(par.passos) ? par.passos : []);
     if (p.procedimento === PROCEDIMENTO_DO_PEDIDO) return `Pedir ao presidente: ${resumoGuardado(par)}`;
@@ -1350,6 +1359,7 @@ export class MisterPropostasService implements OnModuleInit {
     if (p.procedimento === PROCEDIMENTO_DO_PLANO) return botoesDoPlano(p.id, Array.isArray(p.parametros?.passos) ? p.parametros.passos.length : 0);
     if (p.procedimento === PROCEDIMENTO_DO_PEDIDO) return botoesDaProposta(p.id, BOTOES_DO_PEDIDO);
     if (p.procedimento === 'criar_imagem') return botoesDaProposta(p.id, BOTOES_DA_IMAGEM);
+    if (p.procedimento === 'mandar_ao_contador') return botoesDaProposta(p.id, BOTOES_DO_CONTADOR);
     // Vencimentos (fase V2): o papel lido da foto. Sem a loja, ainda não dá para guardar: a pessoa responde na conversa.
     if (p.procedimento === 'guardar_papel') return p.parametros?.lojaId ? botoesDaProposta(p.id, BOTOES_DO_PAPEL) : [];
     return ehDadoInformado(p.procedimento) ? botoesDaProposta(p.id, BOTOES_DO_DADO) : botoesDaProposta(p.id);
@@ -1446,7 +1456,7 @@ export class MisterPropostasService implements OnModuleInit {
     // D-AG-63: o áudio com números demais ou de menos para o PIN desta pessoa não é um PIN errado: não gasta a tentativa.
     const porOnde = porDoPin(p.procedimento, 'voz');
     const qual = await pinDaPagina(this.db, tenantId, colaboradorId, porOnde);
-    // A resposta à SEFAZ sem o PIN de aprovação criado: o do dia a dia, falado, não responde.
+    // A resposta à SEFAZ e a correção fiscal, sem o PIN de aprovação criado: o do dia a dia, falado, não responde.
     if (qual.tipo === 'criar') return { r: 'sem_proposta' };
     if (qual.tipo === 'aprovacao' ? !ehPinDeAprovacao(pin) : !ehPinValido(pin)) return { r: 'outro_tamanho' };
     const [nivel] = linhas(
@@ -1558,14 +1568,16 @@ export class MisterPropostasService implements OnModuleInit {
 /** Os procedimentos de PIN que o gerente autoriza, com o PIN dele: a sessão e as ações de PIN que ele mesmo pediu. */
 // C4 Onda 1: a tarefa de PIN pelo mapa (o gerente pode pedir; a API confere o perfil dele de novo na escrita).
 // E5: publicar a escala, com o PIN do gerente (EC-8), só na loja dele — a execução confere a loja de novo.
-// A resposta a uma nota de compra à SEFAZ (NS-5) é só do presidente, mesmo sendo uma ação de PIN.
-const PROCEDIMENTOS_DO_GERENTE: readonly string[] = ['abrir_sessao', 'ligar_pin_falado', PROCEDIMENTO_DA_TAREFA, PROCEDIMENTO_DE_PUBLICAR, ...ACOES_DE_PIN.filter((a) => !ehAcaoDaNota(a))];
+// A resposta a uma nota de compra à SEFAZ (NS-5) e a correção do código fiscal (FR-3) são só do presidente, mesmo sendo ações de PIN.
+const PROCEDIMENTOS_DO_GERENTE: readonly string[] = [
+  'abrir_sessao', 'ligar_pin_falado', PROCEDIMENTO_DA_TAREFA, PROCEDIMENTO_DE_PUBLICAR, ...ACOES_DE_PIN.filter((a) => !ehAcaoDaNota(a) && !ehAcaoFiscal(a)),
+];
 
 /**
- * A resposta à SEFAZ sai só com o PIN de APROVAÇÃO, em qualquer lugar em que a pessoa confirme (NS-2; a mesma régua da tela das
- * notas): no link e na voz, quem ainda não criou o dele não passa com o do dia a dia.
+ * A resposta à SEFAZ e a correção do código fiscal saem só com o PIN de APROVAÇÃO, em qualquer lugar em que a pessoa confirme (NS-2 e
+ * V169; a mesma régua das telas delas): no link e na voz, quem ainda não criou o dele não passa com o do dia a dia.
  */
-const porDoPin = (procedimento: string, por: PorOndeConfirma): PorOndeConfirma => (ehAcaoDaNota(procedimento) ? 'tela' : por);
+const porDoPin = (procedimento: string, por: PorOndeConfirma): PorOndeConfirma => (ehAcaoDaNota(procedimento) || ehAcaoFiscal(procedimento) ? 'tela' : por);
 /** ERR-644: a autorização que ficou parada (reinício, deploy) além disto não executa — a pessoa pede de novo. */
 const EXECUCAO_PARADA_MAX_MIN = 10;
 /** MIS-D-05 (ERR-655): a execução parada há mais que isto (acima dos 10 min da régua e de qualquer chamada normal) fecha como "não deu". */

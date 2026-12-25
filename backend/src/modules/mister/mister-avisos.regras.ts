@@ -15,6 +15,7 @@ import { POLLER_ERRO_APOS_MS } from '../../common/falhas-do-poller';
 import { type EmailPronto, escaparHtml } from '../../common/email-a-diretoria';
 import { recebedorDoPix } from '../../common/documento-por-foto';
 import { diasParaVencer } from '../fiscal/certificado';
+import { ehAvisoDoFiscal } from './mister-avisos-fiscal';
 import { pedidoComoNoQuadro } from './mister-agente.regras';
 import { RELATORIO_NA_TELA, TEXTO_CORTADO, diaMesDoRelatorio, ehSemanal, ehTipoDeRelatorio } from './mister-relatorios.regras';
 import { GUIA_DE_USO } from './mister-guia-de-uso';
@@ -25,6 +26,9 @@ import { ANTECEDENCIA_MINIMA_DIAS, APessoa, diaCurto, funcaoNaFrase, horaNoFusoD
 import { listaComE } from '../contrato/textos/comum';
 import { type ChatMudo, caixaNaFrente, chaveDoMudo } from '../ponte-chat/canal-mudo';
 import { TELA_DA_PLATAFORMA, doChat } from '../ponte-chat/robo-do-chat';
+
+/** O Mister manda avisos por conta própria neste servidor? (a chave da distribuição) */
+export const avisosLigados = (): boolean => ['1', 'true'].includes(String(process.env.MISTER_AVISOS_LIGADOS ?? '').trim().toLowerCase());
 
 export const DESTINOS = ['presidente', 'gerente', 'tela', 'kds', 'atendimento', 'dms'] as const;
 export type Destino = (typeof DESTINOS)[number];
@@ -83,6 +87,11 @@ export type TipoDeAviso =
   | 'servidor_tecnico'
   | 'nota_sem_resposta'
   | 'certificado'
+  // Fiscal do restaurante, fase FR4 (protótipo `regem-fiscal-do-restaurante.html`, FR-11; `mister-avisos-fiscal.ts`): o produto que
+  // trava a nota, os códigos e o contador, e as datas do fiscal. Só ao presidente; nenhum é obrigatório.
+  | 'fiscal_trava'
+  | 'fiscal_contador'
+  | 'fiscal_datas'
   | 'chave_ia'
   | 'boleto_vencendo'
   | 'ponto_esquecido'
@@ -231,6 +240,35 @@ export const TIPOS_DE_AVISO: TipoDoAviso[] = [
     grupo: 'Fiscal',
     titulo: 'Certificado digital perto de vencer',
     descricao: 'A 60, 30, 15, 7 e 1 dia do vencimento, e quando vence. Só nas lojas com a emissão da nota ligada.',
+    padrao: regra(['presidente']),
+    jaFunciona: true,
+  },
+  // Fiscal do restaurante, fase FR4 (FR-11): só o presidente corrige, manda ao contador e escolhe; texto fixo, sem IA. O que avisar e
+  // de quanto em quanto fica na tela da conferência.
+  {
+    tipo: 'fiscal_trava',
+    grupo: 'Fiscal',
+    titulo: 'Produto que trava a nota',
+    descricao:
+      'No dia em que um produto à venda fica com um código que a SEFAZ recusa, das 9:00 às 21:00, e quando o gerente pede para corrigir. Ligar e desligar o aviso do dia também fica em Financeiro › Notas fiscais › Ajustes. Só nas empresas com a emissão da nota ligada.',
+    padrao: regra(['presidente']),
+    jaFunciona: true,
+  },
+  {
+    tipo: 'fiscal_contador',
+    grupo: 'Fiscal',
+    titulo: 'Códigos fiscais e o contador',
+    descricao:
+      'Uma vez por semana, os produtos com um código que não combina. Também o que o contador confirmou e falta corrigir, e a lista que ele ainda não respondeu. O que avisar e em quantos dias lembrar ficam em Financeiro › Notas fiscais › Ajustes.',
+    padrao: regra(['presidente']),
+    jaFunciona: true,
+  },
+  {
+    tipo: 'fiscal_datas',
+    grupo: 'Fiscal',
+    titulo: 'Datas do fiscal',
+    descricao:
+      'O que falta para a nota de 01/03/2027, a bebida em janeiro, a conta por dentro e por fora do Simples e a janela para escolher. De quanto em quanto lembrar fica em Financeiro › Notas fiscais › Ajustes.',
     padrao: regra(['presidente']),
     jaFunciona: true,
   },
@@ -657,6 +695,7 @@ export function destinosAceitos(tipo: TipoDeAviso): Destino[] {
   if (ehAvisoDoMarketing(tipo)) return [...DESTINOS_DO_MARKETING];
   if (ehAvisoDeCandidato(tipo)) return [...DESTINOS_DE_CANDIDATO];
   if (ehAvisoDaRotina(tipo)) return [...DESTINOS_DA_ROTINA];
+  if (ehAvisoDoFiscal(tipo)) return ['presidente'];
   return [...DESTINOS];
 }
 
@@ -772,6 +811,9 @@ export function conferirRegras(dto: unknown): { tipo: TipoDeAviso; regra: RegraD
       return {
         erro: `"${tipoDoAviso(tipo).titulo}" vai pelo WhatsApp ou para o suporte da DMS: a tela da loja, o KDS e o Atendimento não recebem aviso de marketing.`,
       };
+    // Fiscal do restaurante (FR4): quem corrige e manda ao contador é o presidente, e o aviso não tem a quem mais subir.
+    if (ehAvisoDoFiscal(tipo) && (destinos.some((d) => d !== 'presidente') || escalaMin !== null))
+      return { erro: `"${tipoDoAviso(tipo).titulo}" vai só pelo WhatsApp do presidente, sem "se ninguém resolver": quem corrige os códigos é ele.` };
     // Frente 1 da contratação: o nome do candidato só no WhatsApp de quem pode ver os candidatos.
     if (ehAvisoDeCandidato(tipo) && destinos.some((d) => !(DESTINOS_DE_CANDIDATO as string[]).includes(d)))
       return {
@@ -2060,6 +2102,9 @@ export const textoDoAviso = (s: { titulo: string; detalhe?: string | null; tipo?
 /** O sinal de cada aviso que não é alerta (o resto vai com ⚠️). PC11c: a aprovação vencendo e o plano acabando, como no P49. */
 const EMOJI_DO_AVISO: Record<string, string> = {
   ponto_do_mes: '📁',
+  // Fiscal do restaurante (FR4): o que trava a nota é alerta (⚠️).
+  fiscal_contador: '🧾',
+  fiscal_datas: '📅',
   pedido_atrasado: '📦',
   feriado_chegando: '📅',
   marketing_aprovacao_vencendo: '⏱️',

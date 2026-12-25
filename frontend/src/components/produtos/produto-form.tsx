@@ -11,6 +11,7 @@ import { chaveUnidade, comoFoiCadastrada, unidadesDoCadastro } from '@/lib/conve
 import { VariacoesEditor } from '@/components/produtos/variacoes-editor';
 import { ComboEditor } from '@/components/produtos/combo-editor';
 import Link from 'next/link';
+import { AvisoFiscalDoProduto } from '@/components/produtos/aviso-fiscal-do-produto';
 import { FiscalFields } from '@/components/produtos/fiscal-fields';
 import { IfoodFields } from '@/components/produtos/ifood-fields';
 import { Campos99 } from '@/components/produtos/campos-99';
@@ -513,6 +514,7 @@ export function ProdutoForm({
             </select>
           </SecaoDobravel>
 
+          {editId && <AvisoFiscalDoProduto produtoId={editId} />}
           <SecaoDobravel titulo="Fiscal (NCM, CFOP, PIS/COFINS…)">
             <FiscalFields f={f} set={set} />
           </SecaoDobravel>

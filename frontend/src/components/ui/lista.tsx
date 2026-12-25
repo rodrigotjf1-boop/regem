@@ -323,7 +323,13 @@ export function useModoDaLista(forma: string): { caixa: React.RefObject<HTMLDivE
 }
 
 // ── a lista: tabela (≥ 1280 px, se couber) ou cartões ───────────────────────────────────────
-export type Coluna<T> = { titulo: string; celula: (r: T) => React.ReactNode; classe?: string };
+export type Coluna<T> = {
+  titulo: string;
+  celula: (r: T) => React.ReactNode;
+  classe?: string;
+  /** No cartão, o valor ocupa a linha inteira, embaixo do rótulo: para o texto que ao lado dele sairia uma palavra por linha. */
+  inteira?: boolean;
+};
 export type Acao<T> = {
   rotulo: string;
   icone: LucideIcon;
@@ -455,8 +461,8 @@ export function ListaDados<T>({
                   <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-1.5 text-sm">
                     {colunas.slice(1).map((c) => (
                       <div key={c.titulo} className="contents">
-                        <dt className={`text-xs font-bold ${texto2}`}>{c.titulo}</dt>
-                        <dd className="min-w-0 text-right">{c.celula(r)}</dd>
+                        <dt className={cn('text-xs font-bold', texto2, c.inteira && 'col-span-2')}>{c.titulo}</dt>
+                        <dd className={cn('min-w-0', c.inteira ? 'col-span-2' : 'text-right')}>{c.celula(r)}</dd>
                       </div>
                     ))}
                   </dl>
