@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { ApiError, handleApiError } from '@/lib/api';
 import { apiCompras } from '@/lib/api-compras-prontas';
-import { faltamMarcas, mudancasDoPedido, pedidoDaRecusa, rotuloDeAbrir, semMarcaDaRecusa, vaiNoPedido, type PedidoNaGaveta } from '@/lib/compras-prontas';
+import { comAsMarcasDeAgora, faltamMarcas, mudancasDoPedido, pedidoDaRecusa, rotuloDeAbrir, semMarcaDaRecusa, vaiNoPedido, type PedidoNaGaveta } from '@/lib/compras-prontas';
 import { soAMaisNova } from '@/lib/leitura-mais-nova';
 import { toast } from '@/lib/toast';
 import { Button } from '@/components/ui/button';
@@ -98,7 +98,10 @@ export function GavetaDoPronto({ id, podePedir, voltarPara, aoFechar, aoMudar, a
       return agora.fechado ? pararDeMudar() : avisar({ tom: 'aviso', titulo: handleApiError(e, 'Este pedido mudou. Confira as quantidades de agora.') });
     }
     const semMarca = recusa?.code === 'ESCOLHA_A_MARCA' ? semMarcaDaRecusa(recusa.details) : [];
-    if (semMarca.length) return pedirMarcas(semMarca);
+    if (p && semMarca.length) {
+      setEstado({ tipo: 'pronto', p: comAsMarcasDeAgora(p, semMarca) });
+      return pedirMarcas(semMarca.map((i) => i.itemId));
+    }
     if (recusa && (recusa.status === 404 || recusa.status === 409)) aoMudar();
     avisar({ tom: 'critico', titulo: handleApiError(e, 'Não deu certo agora.'), texto: 'Nada foi mandado ao fornecedor.' });
   }

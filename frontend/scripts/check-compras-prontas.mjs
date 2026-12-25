@@ -275,7 +275,13 @@ export const api = { get: chamar('GET'), post: chamar('POST') };`,
     const p = { itens: [] };
     assert.equal(c.pedidoDaRecusa({ pedido: p }), p);
     for (const outro of [undefined, null, {}, { pedido: 'x' }, { pedido: {} }]) assert.equal(c.pedidoDaRecusa(outro), null);
-    assert.deepEqual([c.semMarcaDaRecusa({ itens: [{ itemId: 'a' }, {}] }), c.semMarcaDaRecusa(undefined)], [['a'], []]);
+    const semMarca = c.semMarcaDaRecusa({ itens: [{ itemId: 'a', nome: 'Gin', marcas: ['Azul', 'Verde'] }, { itemId: 'b', marcas: [] }, {}] });
+    assert.deepEqual([semMarca, c.semMarcaDaRecusa(undefined)], [[{ itemId: 'a', marcas: ['Azul', 'Verde'] }], []]);
+    // O campo da marca sai com as de agora, e só o produto da recusa muda.
+    assert.deepEqual(
+      c.comAsMarcasDeAgora({ versao: 3, itens: [{ itemId: 'a', marcas: [] }, { itemId: 'c', marcas: ['Rosa'] }] }, semMarca),
+      { versao: 3, itens: [{ itemId: 'a', marcas: ['Azul', 'Verde'] }, { itemId: 'c', marcas: ['Rosa'] }] },
+    );
   });
 
   // ── Estoque › Preços ──

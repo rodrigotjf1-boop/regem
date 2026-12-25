@@ -97,7 +97,7 @@ function ListaDePrecos({ lista, aoAbrir }: { lista: ListaDosPrecos; aoAbrir: (p:
             <FiltroBusca id="precos-busca" valor={busca} aoMudar={setBusca} placeholder="Insumo ou fornecedor" />
           </Filtros>
           {linhas.length === 0 ? (
-            <Vazio aoLimpar={limpar}>Nenhum insumo com esse filtro. Mude a busca ou a situação.</Vazio>
+            <Vazio aoLimpar={limpar} />
           ) : (
             <ListaDados
               legenda="Preço de cada insumo na última nota"

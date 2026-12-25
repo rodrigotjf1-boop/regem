@@ -280,11 +280,17 @@ export function pedidoDaRecusa(details: unknown): PedidoNaGaveta | null {
   const p = (details as { pedido?: PedidoNaGaveta } | null | undefined)?.pedido;
   return p && typeof p === 'object' && Array.isArray(p.itens) ? p : null;
 }
-/** Os produtos que a porta diz que estão sem marca. */
-export function semMarcaDaRecusa(details: unknown): string[] {
-  const itens = (details as { itens?: { itemId?: unknown }[] } | null | undefined)?.itens;
-  return Array.isArray(itens) ? itens.map((i) => String(i?.itemId ?? '')).filter(Boolean) : [];
+/** Os produtos que a porta diz que estão sem marca, com as marcas que o cadastro tem agora. */
+export function semMarcaDaRecusa(details: unknown): MarcasDeAgora[] {
+  const itens = (details as { itens?: Partial<MarcasDeAgora>[] } | null | undefined)?.itens;
+  return Array.isArray(itens) ? itens.flatMap((i) => (i?.itemId && Array.isArray(i.marcas) && i.marcas.length ? [{ itemId: i.itemId, marcas: i.marcas }] : [])) : [];
 }
+export type MarcasDeAgora = { itemId: string; marcas: string[] };
+/** O cadastro ganhou marcas depois de a gaveta abrir: sem elas, a tela pediria uma escolha sem mostrar o campo. */
+export const comAsMarcasDeAgora = (p: PedidoNaGaveta, deAgora: readonly MarcasDeAgora[]): PedidoNaGaveta => ({
+  ...p,
+  itens: p.itens.map((i) => ({ ...i, marcas: deAgora.find((x) => x.itemId === i.itemId)?.marcas ?? i.marcas })),
+});
 
 // ─── Estoque › Preços ────────────────────────────────────────────────────────
 

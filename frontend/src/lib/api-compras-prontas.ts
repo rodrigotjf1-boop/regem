@@ -31,20 +31,22 @@ const ler = <T>(caminho: string) => pedir<T>(api.get(`${BASE}${caminho}`));
 const mandar = <T>(caminho: string, corpo: Record<string, unknown> = {}) => pedir<T>(api.post(`${BASE}${caminho}`, corpo));
 const no = (id: string) => encodeURIComponent(id);
 
-// A resposta boa vale até recarregar a página, e quem pergunta junto espera a mesma leitura. A falha não fica guardada: por ora, a
-// tela segue como sempre foi, e a próxima abertura pergunta de novo.
+// A resposta boa vale até recarregar a página, e quem pergunta junto espera a mesma leitura. A falha não fica guardada: a próxima
+// abertura pergunta de novo.
 let guardada: boolean | null = null;
 let emCurso: Promise<boolean> | null = null;
-export function lerComprasDisponiveis(): Promise<boolean> {
+/** A chave está ligada? A pergunta que não deu certo vira erro: só a página dos ajustes diz isso à pessoa. */
+export function perguntarPelasCompras(): Promise<boolean> {
   if (guardada !== null) return Promise.resolve(guardada);
   emCurso ??= ler<{ ligado?: boolean } | null>('/disponivel')
     .then((r) => (guardada = r?.ligado === true))
-    .catch(() => false)
     .finally(() => {
       emCurso = null;
     });
   return emCurso;
 }
+/** Para as outras telas, sem resposta é como desligada: elas seguem como sempre foram. */
+export const lerComprasDisponiveis = (): Promise<boolean> => perguntarPelasCompras().catch(() => false);
 
 export const apiCompras = {
   pedidos: () => ler<ListaDosProntos>('/pedidos'),

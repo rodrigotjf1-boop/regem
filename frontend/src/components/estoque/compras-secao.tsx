@@ -89,6 +89,18 @@ export function ComprasSecao({ itens, fornecedores, aoMudarEstoque, aoIrPara }: 
   const leituraDosProntos = useLeitura(apiCompras.pedidos, 'prontos', prontas);
   const [pronto, setPronto] = useState<string | null>(null);
   const [refazendo, setRefazendo] = useState(false);
+  // O que a pessoa acabou de resolver sai da tela quando os prontos releem: o foco que estava ali vai ao título, em vez de se perder.
+  const resolveu = useRef(false);
+  const lendoProntos = leituraDosProntos.carregando;
+  const relerProntos = () => {
+    resolveu.current = true;
+    leituraDosProntos.recarregar();
+  };
+  useEffect(() => {
+    if (lendoProntos || !resolveu.current) return;
+    resolveu.current = false;
+    if (document.activeElement === document.body) document.getElementById(ID_TITULO)?.focus();
+  }, [lendoProntos]);
 
   const carregar = useCallback(async () => {
     const meu = ++pedido.current; // trocar o período depressa: só a última resposta vale
@@ -128,7 +140,7 @@ export function ComprasSecao({ itens, fornecedores, aoMudarEstoque, aoIrPara }: 
       toast.error(handleApiError(e, 'Não consegui refazer a conta agora.'));
     } finally {
       setRefazendo(false);
-      leituraDosProntos.recarregar();
+      relerProntos();
     }
   }
   async function confirmarExclusao() {
@@ -279,7 +291,7 @@ export function ComprasSecao({ itens, fornecedores, aoMudarEstoque, aoIrPara }: 
           }} />
       )}
       {pronto && (
-        <GavetaDoPronto key={pronto} id={pronto} podePedir={podeCriar} voltarPara={ID_TITULO} aoFechar={() => setPronto(null)} aoMudar={leituraDosProntos.recarregar}
+        <GavetaDoPronto key={pronto} id={pronto} podePedir={podeCriar} voltarPara={ID_TITULO} aoFechar={() => setPronto(null)} aoMudar={relerProntos}
           aoEscrever={(feito) => { setPronto(null); setEnviando(feito); carregar(); }} />
       )}
       {conferindo && (

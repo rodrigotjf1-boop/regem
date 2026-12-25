@@ -3,7 +3,7 @@
 import { useEffect, useState } from 'react';
 import { PackageCheck } from 'lucide-react';
 import { getCategoria, handleApiError } from '@/lib/api';
-import { apiCompras, lerComprasDisponiveis } from '@/lib/api-compras-prontas';
+import { apiCompras, perguntarPelasCompras } from '@/lib/api-compras-prontas';
 import { OPCOES_DAS_ALTAS, OPCOES_DA_JANELA, OPCOES_DOS_PONTOS, ajustesNaTela, corpoDosAjustes, type AjustesLidos } from '@/lib/compras-prontas';
 import { toast } from '@/lib/toast';
 import { Ajustes, alterados, type GrupoDeAjustes, type Valores } from '@/components/ui/ajustes';
@@ -17,7 +17,6 @@ import { useLeitura } from '@/components/relatorios/leitura';
 // olha e quando a tela de Preços pede atenção. Nenhum destes ajustes manda nada a ninguém. Só o que mudou vai à porta (V16).
 
 const ID = 'compras-ajustes';
-type Quem = 'lendo' | 'presidente' | 'outro' | 'desligada';
 
 const GRUPOS: GrupoDeAjustes[] = [
   {
@@ -46,41 +45,41 @@ const GRUPOS: GrupoDeAjustes[] = [
 ];
 
 export function AjustesDasCompras() {
-  // O perfil vem do token e a chave, do servidor: os dois só depois de montar.
-  const [quem, setQuem] = useState<Quem>('lendo');
-  useEffect(() => {
-    if (NO_SERVIDOR_DA_LOJA) return;
-    if (getCategoria() !== 'presidente') return setQuem('outro');
-    let viva = true;
-    void lerComprasDisponiveis().then((d) => viva && setQuem(d ? 'presidente' : 'desligada'));
-    return () => {
-      viva = false;
-    };
-  }, []);
+  // O perfil vem do token, que só existe no navegador: lido depois de montar.
+  const [presidente, setPresidente] = useState<boolean | null>(null);
+  useEffect(() => setPresidente(getCategoria() === 'presidente'), []);
 
-  const icone = <PackageCheck className="h-6 w-6" aria-hidden="true" />;
   if (NO_SERVIDOR_DA_LOJA)
-    return <EmptyState icon={icone} title="Os ajustes de compras ficam na nuvem" description="A conta do pedido e os preços saem do Regem na nuvem. Abra esta mesma tela por lá." />;
-  if (quem === 'outro')
-    return <EmptyState icon={icone} title="Estes ajustes são do presidente" description="Você vê os pedidos prontos da sua loja em Estoque › Pedidos." />;
-  if (quem === 'desligada')
-    return <EmptyState icon={icone} title="O pedido pronto não está ligado nesta conta" description="Estoque › Pedidos funciona como sempre: você escolhe o produto e a quantidade." />;
-  if (quem === 'lendo')
-    return (
-      <div aria-busy="true">
-        <p className="sr-only" role="status">Carregando os ajustes…</p>
-        <SkeletonList rows={5} />
-      </div>
-    );
+    return <EmptyState icon={ICONE} title="Os ajustes de compras ficam na nuvem" description="A conta do pedido e os preços saem do Regem na nuvem. Abra esta mesma tela por lá." />;
+  if (presidente === null) return <Lendo />;
+  if (!presidente) return <EmptyState icon={ICONE} title="Estes ajustes são do presidente" description="Você vê os pedidos prontos da sua loja em Estoque › Pedidos." />;
   return <DoPresidente />;
 }
 
+const ICONE = <PackageCheck className="h-6 w-6" aria-hidden="true" />;
+const Lendo = () => (
+  <div aria-busy="true">
+    <p className="sr-only" role="status">Carregando os ajustes…</p>
+    <SkeletonList rows={5} />
+  </div>
+);
+
+/** Nulo = a chave está desligada, e a porta dos ajustes nem é chamada. A pergunta que falhou é falha, e não "desligado" (V37). */
+const lerAjustes = async (): Promise<{ lidos: AjustesLidos | null }> => ({ lidos: (await perguntarPelasCompras()) ? await apiCompras.ajustes() : null });
+
 function DoPresidente() {
-  const leitura = useLeitura<AjustesLidos>(apiCompras.ajustes, 'ajustes');
+  const leitura = useLeitura(lerAjustes, 'ajustes');
   const [gravados, setGravados] = useState<AjustesLidos | null>(null);
+  if (leitura.carregando && !leitura.dados) return <Lendo />;
   return (
     <Parte leitura={leitura} oQue="os ajustes de compras">
-      {(lidos) => <Formulario dados={gravados ?? lidos} aoSalvo={setGravados} />}
+      {({ lidos }) =>
+        lidos ? (
+          <Formulario dados={gravados ?? lidos} aoSalvo={setGravados} />
+        ) : (
+          <EmptyState icon={ICONE} title="O pedido pronto não está ligado nesta conta" description="Estoque › Pedidos funciona como sempre: você escolhe o produto e a quantidade." />
+        )
+      }
     </Parte>
   );
 }
