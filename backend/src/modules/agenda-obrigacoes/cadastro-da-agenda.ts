@@ -20,6 +20,9 @@ import { OBRIGACOES, TEXTO_DA_PERGUNTA, type Pergunta, type Tipo } from './obrig
 // prefeitura, os ajustes e o que se perguntou uma vez. Nada disto é digitado aqui: vem da configuração fiscal, dos colaboradores, das
 // admissões e de Vencimentos, pelas mesmas leituras das outras telas.
 
+/** O nome da empresa, quando é a única da conta. */
+export const EMPRESA_TODA = 'Empresa toda';
+
 export type LojaLida = { id: string; nome: string; fuso: string | null; hoje: string; saiu: boolean };
 export type LojaDaAgenda = {
   id: string;
@@ -167,7 +170,7 @@ export async function lerCadastro(
       const dela = lojas.filter((l) => l.empresa === lugar);
       return {
         lugar,
-        escopo: lugaresDaEmpresa.length === 1 ? 'Empresa toda' : `Empresa de ${lojasEscritas(dela.map((l) => l.nome))}`,
+        escopo: lugaresDaEmpresa.length === 1 ? EMPRESA_TODA : `Empresa de ${lojasEscritas(dela.map((l) => l.nome))}`,
         cnpj: dela.find((l) => l.cnpj)?.cnpj ?? null,
         regime: regimeDaEmpresa(dela.map((l) => fiscal.get(l.id)?.crt ?? null)),
         fuso: dela[0].fuso,

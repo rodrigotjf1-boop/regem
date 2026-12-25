@@ -1,6 +1,6 @@
 import { boletoDeTeste, contaDeConsumo, pixDeTeste } from '../contas-a-pagar/contas-pg.teste-spec';
 import { pixDeCobranca } from './agenda-pg.teste-spec';
-import { conferirGuia, ehAMesmaDivida, identidadeDaGuia, lerGuia, type Esperado, type GuiaDigitada, type GuiaLida } from './guia.regras';
+import { conferirGuia, ehAMesmaDivida, identidadeDaGuia, juntarAsGuias, lerGuia, type Esperado, type GuiaDigitada, type GuiaLida } from './guia.regras';
 
 // A guia que chegou × a agenda. Os casos são os da aba "A guia e o pagamento" do protótipo.
 const CNPJ = '12.345.678/0001-95';
@@ -59,6 +59,10 @@ describe('a guia que chegou × a agenda', () => {
     expect(motivos(vazia, esperado(), true)[0]).toBe('confere');
     // Um CNPJ que não fecha é "não deu para ler", nunca "outra empresa".
     expect(motivos(guia({ documento: '12.345.678/0001-99' }))).toEqual(['segurada', 'sem_empresa']);
+    // Só o ano, numa guia de todo mês, não diz qual é; o ano errado é outro mês.
+    const soOAno = conferirGuia(guia({ mes: '2026' }), esperado());
+    expect([soOAno.situacao, soOAno.motivos.map((m) => m.motivo), soOAno.comparacao.find((l) => l.oQue === 'mes')?.naGuia]).toEqual(['segurada', ['sem_mes'], 'Só o ano: 2026']);
+    expect(motivos(guia({ mes: '2025' }), esperado(), true)).toEqual(['nunca', 'outro_mes']);
   });
 
   it('o código e o Pix de golpe não passam: boleto de banco, código de outra conta, CPF de alguém e valor que não é o do código', () => {
@@ -102,9 +106,31 @@ describe('a guia que chegou × a agenda', () => {
     // Sem código nenhum, vale o que ela diz.
     const semCodigo = guia({ linhaDigitavel: undefined, valorCentavos: 1_486_235 });
     expect(identidadeDaGuia(semCodigo, o)).toBe(identidadeDaGuia(guia({ linhaDigitavel: undefined, valorCentavos: 1_486_235, documento: null }), o));
-    expect(identidadeDaGuia(semCodigo, o)).not.toBe(identidadeDaGuia(semCodigo, { ...o, competencia: '2026-12' }));
+    // Posta em dezembro por engano, é a mesma: o mês está escrito nela. Sem o mês escrito, a parcela de todo mês é uma por mês.
+    const semMes = { ...semCodigo, mes: null };
+    const emDezembro = { ...o, competencia: '2026-12' };
+    expect([identidadeDaGuia(semCodigo, o) === identidadeDaGuia(semCodigo, emDezembro), identidadeDaGuia(semMes, o) === identidadeDaGuia(semMes, emDezembro)]).toEqual([true, false]);
     // Uma pela foto e outra digitada sem o código: a mesma dívida.
     expect([ehAMesmaDivida(guia(), semCodigo), ehAMesmaDivida(guia(), { ...semCodigo, valorCentavos: 1 })]).toEqual([true, false]);
+  });
+
+  it('mandada de novo, completa a que está; o jeito de pagar não se troca pelo que chega depois', () => {
+    const digitada = guia({ linhaDigitavel: undefined, valorCentavos: 1_486_235, documento: null, quemRecebe: null });
+    const comCodigo = guia({ mes: null });
+    const comPix = guia({ linhaDigitavel: undefined, quemRecebe: null, pixCopiaECola: pixDeCobranca('pix.exemplo.gov.br/cobranca/1', 1_486_235) });
+    const outroPix = guia({ linhaDigitavel: undefined, quemRecebe: 'Outra Receita', pixCopiaECola: pixDeCobranca('pix.golpe.com.br/cobranca/9', 1_486_235, 'OUTRA RECEITA') });
+    const como = (g: GuiaLida) => [g.mes, g.documento, g.quemRecebe, g.linhaDigitavel !== null, g.pix?.url ?? null];
+    // A que não tinha como pagar ganha o código; o que a de agora não diz (o mês) fica.
+    expect(como(juntarAsGuias(digitada, comCodigo, false))).toEqual(['2026-11', CNPJ, 'Receita Federal', true, null]);
+    // A guia certa com o Pix de outro: fica o código, e quem recebe continua quem era.
+    expect(como(juntarAsGuias(comCodigo, outroPix, false))).toEqual(['2026-11', CNPJ, 'Receita Federal', true, null]);
+    expect(como(juntarAsGuias(comPix, outroPix, false))).toEqual(['2026-11', CNPJ, 'RECEITA FEDERAL', false, 'pix.exemplo.gov.br/cobranca/1']);
+    // O código de arrecadação toma o lugar do Pix; o boleto de banco, não.
+    expect(como(juntarAsGuias(outroPix, comCodigo, false))).toEqual(['2026-11', CNPJ, 'Receita Federal', true, null]);
+    expect(como(juntarAsGuias(comPix, guia({ linhaDigitavel: boletoDeTeste({ centavos: 1_486_235, vencimento: '2026-12-21' }).linhaDigitavel }), false))[3]).toBe(false);
+    // O mesmo código outra vez, sem o Pix que a primeira trazia: os dois ficam.
+    const osDois = guia({ pixCopiaECola: pixDeCobranca('pix.exemplo.gov.br/cobranca/1', 1_486_235) });
+    expect(como(juntarAsGuias(osDois, comCodigo, true))).toEqual(['2026-11', CNPJ, 'Receita Federal', true, 'pix.exemplo.gov.br/cobranca/1']);
   });
 
   it('o que vem escrito na guia é texto: nada de link nem formatação', () => {

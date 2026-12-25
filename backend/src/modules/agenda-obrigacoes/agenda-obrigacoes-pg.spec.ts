@@ -1,5 +1,5 @@
-import { codigo, PIN, PIN_DO_GERENTE, PIN_ERRADO, URL_PG } from '../contas-a-pagar/contas-pg.teste-spec';
-import { CNPJ, HOJE, montarAgenda, type EmpresaDaAgendaDeTeste } from './agenda-pg.teste-spec';
+import { boletoDeTeste, codigo, contaDeConsumo, PIN, PIN_DO_GERENTE, PIN_ERRADO, URL_PG } from '../contas-a-pagar/contas-pg.teste-spec';
+import { CNPJ, HOJE, montarAgenda, pixDeCobranca, type EmpresaDaAgendaDeTeste } from './agenda-pg.teste-spec';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -9,7 +9,7 @@ import { CNPJ, HOJE, montarAgenda, type EmpresaDaAgendaDeTeste } from './agenda-
 (URL_PG ? describe : describe.skip)('a agenda de impostos e obrigações (Postgres)', () => {
   const m = montarAgenda('agenda');
   const { q, agenda } = m;
-  const { leitura, base, obrigacoes } = agenda;
+  const { leitura, base, obrigacoes, guias } = agenda;
   let e: EmpresaDaAgendaDeTeste;
 
   beforeAll(async () => {
@@ -293,6 +293,257 @@ import { CNPJ, HOJE, montarAgenda, type EmpresaDaAgendaDeTeste } from './agenda-
       ];
       for (const porta of portas) await expect(porta()).rejects.toMatchObject(codigo('SO_PRESIDENTE'));
       expect(await q(`select 1 from obrigacao where tenant_id = $1`, [n.t])).toEqual([]);
+    });
+  });
+
+  describe('a guia: chega, confere com a agenda e vira conta a pagar com o PIN', () => {
+    let n: EmpresaDaAgendaDeTeste;
+    beforeEach(async () => {
+      n = await m.empresaDaAgenda({ umaLojaSo: true });
+    });
+    const DAS = 'das.2026-11.empresa';
+    const DEZEMBRO = 'das.2026-12.empresa';
+    const abrir = async (id: string): Promise<any> => leitura.abrir(n.paulo, null, id);
+    const codigoDoDas = (centavos: number): string => contaDeConsumo({ segmento: 5, empresa: '0328', centavos }).linhaDigitavel;
+    /** A guia do DAS de novembro como sai do site: o vencimento escrito é o domingo da regra. */
+    const doDas = (mais: object = {}) => ({ obrigacaoId: DAS, mes: '2026-11', documento: CNPJ, quemRecebe: 'Receita Federal', vencimento: '2026-12-20', linhaDigitavel: codigoDoDas(1_486_235), ...mais });
+    const mandar = async (corpo: object, quem = n.paulo): Promise<any> => guias.registrar(quem, null, corpo);
+    const lancar = async (g: any, mais: object = {}, quem = n.paulo): Promise<any> => guias.lancar(quem, null, g.id, { versao: g.versao, pin: PIN, ...mais });
+    const daAgenda = () => q(`select id::text as id, situacao from obrigacao_guia where tenant_id = $1 order by mandada_em`, [n.t]);
+    /** Os PINs errados que contam para a trava. */
+    const erros = async (): Promise<number> => (await q(`select coalesce(sum(erros), 0)::int as n from conta_pagar_pin where tenant_id = $1`, [n.t]))[0].n;
+
+    it('a que bate entra conferida; o PIN errado conta a tentativa e não lança; o certo faz dela uma conta, e uma só', async () => {
+      const corpo = doDas();
+      const { guia, ...r } = await mandar(corpo);
+      expect(r).toMatchObject({ ok: true, guardada: true, jaEstava: false, pertenceA: null, obrigacao: { situacao: 'atrasada', valorCentavos: 1_486_235, estimado: false, chips: [{ tipo: 'guia_para_lancar' }] } });
+      expect(guia).toMatchObject({ situacao: 'chegou', confere: 'confere', titulo: 'Bate com a agenda', motivos: [], temCodigo: true, temPix: false, paraPagar: null, acoes: ['lancar', 'descartar'] });
+      await expect(lancar(guia, { pin: PIN_ERRADO })).rejects.toMatchObject(codigo('PIN_ERRADO'));
+      expect([await m.titulos(n.t), await erros()]).toEqual([[], 1]);
+
+      const feito = await lancar(guia);
+      // O domingo da guia vira a segunda, o dia que vale no banco; o nome diz o ano.
+      expect(await m.titulos(n.t)).toMatchObject([
+        { status: 'aberto', valor: '14862.35', vencimento: '2026-12-21', descricao: 'DAS de novembro de 2026', categoria: 'imposto da empresa', unidade_id: n.centro, fornecedor_id: null },
+      ]);
+      expect(feito).toMatchObject({ ok: true, conta: { jaEstava: false }, obrigacao: { acoes: ['ver_em_contas', 'perguntar'], valorCentavos: 1_486_235 } });
+      expect(feito.obrigacao.guia.guias).toMatchObject([
+        { id: guia.id, situacao: 'lancada', titulo: 'Em Contas a pagar', contaId: feito.conta.id, acoes: ['ver_em_contas'], paraPagar: { linhaDigitavel: expect.stringMatching(/^8/), pixCopiaECola: null } },
+      ]);
+      // Outra vez, com a versão velha e o PIN errado: devolve o que está feito, sem gastar tentativa.
+      expect(await lancar(guia, { pin: PIN_ERRADO }, n.pedro)).toMatchObject({ repetido: true, conta: { id: feito.conta.id, jaEstava: true } });
+      expect([(await m.titulos(n.t)).length, await m.caixa(n.t), await m.eventos(n.t), await erros()]).toEqual([1, [], ['guia_chegou', 'guia_lancada'], 1]);
+      // A mesma guia mandada de novo mostra a conta que já existe.
+      expect(await mandar(corpo)).toMatchObject({ jaEstava: true, guia: { id: guia.id, situacao: 'lancada' } });
+    });
+
+    it('dois presidentes mandam e lançam juntos: uma guia, uma conta', async () => {
+      const corpo = doDas();
+      const mandadas = await m.juntos(...m.vez(n.t), [() => mandar(corpo), () => mandar(corpo, n.pedro)]);
+      expect(mandadas.map((x: any) => x.value?.jaEstava).sort()).toEqual([false, true]);
+      const guia = (await abrir(DAS)).guia.guias[0];
+      const lancadas = await m.juntos(...m.vez(n.t), [() => lancar(guia), () => lancar(guia, {}, n.pedro)]);
+      expect(lancadas.map((x: any) => x.value?.repetido ?? false).sort()).toEqual([false, true]);
+      expect([(await daAgenda()).length, (await m.titulos(n.t)).length, await m.eventos(n.t)]).toEqual([1, 1, ['guia_chegou', 'guia_lancada']]);
+    });
+
+    it('a mesma guia por dois caminhos é uma linha: a segunda leitura completa a primeira, e nada se grava à toa', async () => {
+      const digitada = { obrigacaoId: DAS, mes: '2026-11', vencimento: '2026-12-21', valorCentavos: 1_486_235 };
+      const um = await mandar(digitada);
+      expect(um.guia).toMatchObject({ confere: 'segurada', motivos: ['sem_empresa'], temCodigo: false });
+      const pelaFoto = doDas({ mes: undefined, vencimento: '2026-12-21' });
+      const dois = await mandar(pelaFoto);
+      expect(dois).toMatchObject({ jaEstava: true, guia: { id: um.guia.id, confere: 'confere', temCodigo: true } });
+      expect(await mandar(pelaFoto)).toMatchObject({ jaEstava: true, guia: { versao: dois.guia.versao } });
+      const fotoRef = `https://fotos.exemplo/m/${n.t}/00000000-0000-4000-8000-000000000003.jpg`;
+      const tres = await mandar({ ...digitada, fotoRef });
+      expect(tres.guia).toMatchObject({ id: um.guia.id, fotoRef, temCodigo: true, confere: 'confere' });
+      expect(tres.obrigacao.oQueAconteceu.map((x: any) => x.texto.replace(/^[\d/]+: /, ''))).toEqual([
+        'a guia chegou, R$ 14.862,35, e ficou segurada (você).', 'a guia foi corrigida, e bate com a agenda (você).', 'a foto da guia foi guardada (você).',
+      ]);
+      // Um Pix que chega depois não entra na guia que já tinha como pagar.
+      const comPix = await mandar({ ...digitada, pixCopiaECola: pixDeCobranca('pix.exemplo.com.br/cobranca/9', 1_486_235, 'OUTRO NOME') });
+      expect(comPix.guia).toMatchObject({ id: um.guia.id, temPix: false, quemRecebe: 'Receita Federal', versao: tres.guia.versao });
+      expect((await daAgenda()).length).toBe(1);
+    });
+
+    it('a descartada não aparece mais, e mandada de novo reabre a mesma linha', async () => {
+      const corpo = doDas();
+      const { guia } = await mandar(corpo);
+      await expect(guias.descartar(n.paulo, null, guia.id, { versao: '1' })).rejects.toMatchObject(codigo('GUIA_MUDOU'));
+      const fora: any = await guias.descartar(n.paulo, null, guia.id, { versao: guia.versao });
+      expect(fora.obrigacao).toMatchObject({ guia: { guias: [] }, chips: [] });
+      expect(await guias.descartar(n.pedro, null, guia.id, { versao: guia.versao })).toMatchObject({ repetido: true });
+      await expect(lancar(guia)).rejects.toMatchObject(codigo('GUIA_MUDOU'));
+      const volta = await mandar(corpo, n.pedro);
+      expect(volta).toMatchObject({ guardada: true, jaEstava: false, guia: { id: guia.id, confere: 'confere', mandada: { nome: 'Pedro' }, acoes: ['lancar', 'descartar'] } });
+      expect([await daAgenda(), await m.eventos(n.t)]).toEqual([[{ id: guia.id, situacao: 'aberta' }], ['guia_chegou', 'guia_descartada', 'guia_voltou']]);
+      await lancar(volta.guia);
+      expect((await m.titulos(n.t)).length).toBe(1);
+    });
+
+    it('a de outro mês não vira conta nem com o contador confirmando, e diz de quem é; mandada para a certa, muda de lugar', async () => {
+      const deDezembro = doDas({ mes: '2026-12', vencimento: '2027-01-20' });
+      const errada = await mandar(deDezembro);
+      expect(errada).toMatchObject({ guardada: true, pertenceA: { id: DEZEMBRO, nome: 'DAS de dezembro' }, guia: { confere: 'nunca', titulo: 'Não lancei: esta guia é de dezembro de 2026', acoes: ['descartar'] } });
+      // A guia que não é dela não faz a obrigação parecer resolvida, nem dá um valor a ela.
+      expect(errada.obrigacao).toMatchObject({ situacao: 'atrasada', semValor: 'falta', chips: [{ tipo: 'guia_segurada' }] });
+      await expect(lancar(errada.guia, { contadorConfirmou: true })).rejects.toMatchObject({ response: { code: 'GUIA_SEGURADA', details: { confere: 'nunca', motivos: ['outro_mes', 'outro_vencimento'] } } });
+      const certa = await mandar({ ...deDezembro, obrigacaoId: DEZEMBRO });
+      expect(certa).toMatchObject({ guardada: true, pertenceA: null, guia: { id: errada.guia.id, confere: 'confere' }, obrigacao: { id: DEZEMBRO } });
+      expect([(await abrir(DAS)).guia.guias, (await daAgenda()).length, await m.eventos(n.t)]).toEqual([[], 1, ['guia_segurada', 'guia_mudou', 'guia_chegou']]);
+      await lancar(certa.guia);
+      expect(await m.titulos(n.t)).toMatchObject([{ descricao: 'DAS de dezembro de 2026', vencimento: '2027-01-20' }]);
+      await expect(mandar(deDezembro)).rejects.toMatchObject({ response: { code: 'GUIA_DE_OUTRA', details: { obrigacaoId: DEZEMBRO } } });
+      expect(await erros()).toBe(0);
+    });
+
+    it('a que a agenda segura só vai com o contador tendo confirmado, e isso fica escrito', async () => {
+      const { guia } = await mandar(doDas({ documento: undefined, vencimento: '2026-12-28' }));
+      expect(guia).toMatchObject({ confere: 'segurada', motivos: ['sem_empresa', 'outro_vencimento'], acoes: ['lancar_com_o_contador', 'descartar'] });
+      for (const semEle of [{}, { contadorConfirmou: false }])
+        await expect(lancar(guia, { ...semEle, pin: PIN_ERRADO })).rejects.toMatchObject({ response: { code: 'GUIA_SEGURADA', details: { confere: 'segurada' } } });
+      const feito = await lancar(guia, { contadorConfirmou: true });
+      expect(feito.obrigacao.guia.guias[0]).toMatchObject({ situacao: 'lancada', confirmada: { nome: 'Paulo' }, texto: expect.stringContaining('depois que o contador confirmou') });
+      expect(feito.obrigacao.oQueAconteceu[1].texto).toContain('com o PIN, com a confirmação do contador (você).');
+      // O dia que o contador confirmou é o da guia.
+      expect(await m.titulos(n.t)).toMatchObject([{ vencimento: '2026-12-28' }]);
+      expect(await erros()).toBe(0);
+    });
+
+    it('de outra empresa, em boleto de banco ou repetida: nunca vira conta; da obrigação já paga, nem se guarda', async () => {
+      const deOutra = await mandar(doDas({ documento: '11222333000181' }));
+      const boleto = await mandar(doDas({ linhaDigitavel: boletoDeTeste({ centavos: 1_500_000, vencimento: '2026-12-21' }).linhaDigitavel, vencimento: '2026-12-21' }));
+      expect([deOutra.guia.motivos, boleto.guia.motivos]).toEqual([['outra_empresa'], ['outro_codigo']]);
+      for (const { guia } of [deOutra, boleto]) await expect(lancar(guia, { contadorConfirmou: true })).rejects.toMatchObject(codigo('GUIA_SEGURADA'));
+      // As duas que nunca poderiam valer não fazem a certa parecer repetida; a segunda que poderia, sim.
+      const certa = await mandar(doDas());
+      const segunda = await mandar(doDas({ linhaDigitavel: codigoDoDas(1_499_000) }));
+      expect([certa.guia.confere, segunda.guia.motivos]).toEqual(['confere', ['outra_guia']]);
+      expect(await m.titulos(n.t)).toEqual([]);
+
+      const { obrigacao } = await mandar({ obrigacaoId: DEZEMBRO, mes: '2026-12', valorCentavos: 100 });
+      await obrigacoes.darBaixa(n.paulo, null, DEZEMBRO, { versao: obrigacao.versao, pagoEm: '2026-12-22', pin: PIN });
+      const antes = await daAgenda();
+      const tarde = await mandar(doDas({ obrigacaoId: DEZEMBRO, mes: '2026-12', vencimento: '2027-01-20' }));
+      expect(tarde).toMatchObject({ guardada: false, jaEstava: false, guia: { id: null, versao: null, confere: 'nunca', titulo: 'Não lancei: esta já foi paga', acoes: [] }, obrigacao: { situacao: 'paga' } });
+      expect(await daAgenda()).toEqual(antes);
+    });
+
+    it('o FGTS é só por Pix: o copia e cola fica cifrado, e só aparece inteiro depois do PIN', async () => {
+      const pixCopiaECola = pixDeCobranca('pix.exemplo.gov.br/cobranca/7', 70_000);
+      const doFgts = { obrigacaoId: 'fgts.2026-11.empresa', mes: '2026-11', documento: CNPJ, vencimento: '2026-12-18', pixCopiaECola };
+      const chave = process.env.SEGREDOS_CHAVE;
+      try {
+        delete process.env.SEGREDOS_CHAVE;
+        await expect(mandar(doFgts)).rejects.toMatchObject({ status: 503, ...codigo('SEM_CHAVE_DOS_SEGREDOS') });
+      } finally {
+        process.env.SEGREDOS_CHAVE = chave;
+      }
+      const r = await mandar(doFgts);
+      expect(r.guia).toMatchObject({ confere: 'confere', temPix: true, temCodigo: false, paraPagar: null, quemRecebe: 'RECEITA FEDERAL' });
+      expect(JSON.stringify(r)).not.toContain('br.gov.bcb.pix');
+      const [gravada] = await q(`select pix, pix_nome from obrigacao_guia where tenant_id = $1`, [n.t]);
+      expect([gravada.pix.startsWith('v1:'), gravada.pix_nome]).toEqual([true, 'RECEITA FEDERAL']);
+      const feito = await lancar(r.guia);
+      expect(feito.obrigacao.guia.guias[0].paraPagar).toEqual({ linhaDigitavel: null, pixCopiaECola });
+      expect(await m.titulos(n.t)).toMatchObject([{ descricao: 'FGTS de novembro de 2026', vencimento: '2026-12-18', valor: '700.00' }]);
+    });
+
+    it('segurada em Contas a pagar: liberada lá, aparece lançada sozinha; descartada lá, volta para a agenda', async () => {
+      // A mesma cobrança já tinha sido descartada como golpe.
+      const ateSegurar = async (obrigacaoId: string, corpo: object): Promise<{ guia: any; contaId: string }> => {
+        const { guia } = await mandar({ ...corpo, obrigacaoId });
+        const { conta } = await lancar(guia);
+        await m.contas.desfazerLancamento(n.paulo, null, conta.id, { versao: await m.versao(n.paulo, conta.id) });
+        const voltou = (await abrir(obrigacaoId)).guia.guias[0];
+        expect(voltou).toMatchObject({ id: guia.id, situacao: 'chegou', acoes: ['lancar', 'descartar'], paraPagar: null });
+        await q(`update conta_pagar set situacao = 'descartada', saiu_motivo = 'golpe' where id = $1`, [conta.id]);
+        await expect(lancar(voltou)).rejects.toMatchObject({ response: { code: 'CONTA_SEGURADA', details: { contaId: conta.id, motivos: [expect.stringContaining('golpe')] } } });
+        const segurada = await abrir(obrigacaoId);
+        expect(segurada).toMatchObject({ acoes: expect.arrayContaining(['ver_em_contas']), guia: { guias: [{ situacao: 'segurada_nas_contas', contaId: conta.id, acoes: ['ver_em_contas'], paraPagar: null }] } });
+        const g = segurada.guia.guias[0];
+        await expect(lancar(g)).rejects.toMatchObject(codigo('CONTA_SEGURADA'));
+        await expect(guias.descartar(n.paulo, null, g.id, { versao: g.versao })).rejects.toMatchObject(codigo('NAS_CONTAS'));
+        return { guia: g, contaId: conta.id };
+      };
+
+      const um = await ateSegurar(DAS, doDas());
+      await m.contas.liberar(n.paulo, null, um.contaId, { versao: await m.versao(n.paulo, um.contaId), motivo: 'Liguei no escritório e confirmei.', liguei: true, pin: PIN });
+      expect((await abrir(DAS)).guia.guias).toMatchObject([{ id: um.guia.id, situacao: 'lancada', contaId: um.contaId, paraPagar: { linhaDigitavel: expect.stringMatching(/^8/) } }]);
+
+      const dois = await ateSegurar(DEZEMBRO, doDas({ mes: '2026-12', vencimento: '2027-01-20' }));
+      await m.contas.descartar(n.paulo, null, dois.contaId, { versao: await m.versao(n.paulo, dois.contaId), motivo: 'repetida' });
+      expect(await abrir(DEZEMBRO)).toMatchObject({ chips: [{ tipo: 'guia_para_lancar' }], guia: { guias: [{ id: dois.guia.id, situacao: 'chegou', acoes: ['lancar', 'descartar'] }] } });
+      expect((await m.titulos(n.t)).filter((t) => t.status === 'aberto').length).toBe(1);
+    });
+
+    it('a cobrança que já era conta a pagar só é ligada à agenda; e sem a conferência das contas, nasce pelo Financeiro de sempre', async () => {
+      const corpo = doDas({ vencimento: '2026-12-21' });
+      const ja: any = await m.lancar(n.paulo, null, { descricao: 'DAS', categoria: 'taxa', valor: 14_862.35, vencimento: '2026-12-21', linhaDigitavel: corpo.linhaDigitavel, lojaId: n.centro });
+      const { guia } = await mandar(corpo);
+      expect(await lancar(guia)).toMatchObject({ conta: { id: ja.id, jaEstava: true }, obrigacao: { oQueAconteceu: [{}, { texto: expect.stringContaining('a guia já estava em Contas a pagar') }] } });
+      expect((await m.titulos(n.t)).length).toBe(1);
+
+      delete process.env.CONTAS_CONFERIDAS;
+      try {
+        const outra = (await mandar(doDas({ obrigacaoId: DEZEMBRO, mes: '2026-12', vencimento: '2027-01-20' }))).guia;
+        const feito = await lancar(outra);
+        const titulo = (await m.titulos(n.t)).find((t) => t.descricao === 'DAS de dezembro de 2026');
+        expect(titulo).toMatchObject({ status: 'aberto', valor: '14862.35', vencimento: '2027-01-20', categoria: 'imposto da empresa', unidade_id: null });
+        expect(feito).toMatchObject({ conta: { id: titulo.id, jaEstava: false }, obrigacao: { guia: { guias: [{ situacao: 'lancada', contaId: titulo.id }] } } });
+        expect(await m.contaDoTitulo(titulo.id)).toBeUndefined();
+      } finally {
+        process.env.CONTAS_CONFERIDAS = '1';
+      }
+    });
+
+    it('com duas empresas na conta, a guia da empresa vai sem loja, e o nome diz de qual é; a taxa da prefeitura é da loja', async () => {
+      const d = await m.empresaDaAgenda();
+      await q(`update fiscal_config set cnpj = '11222333000181' where tenant_id = $1 and unidade_id = $2`, [d.t, d.praia]);
+      const r: any = await leitura.listar(d.paulo, null, { periodo: '2026-12' });
+      const daPraia = r.itens.find((i: any) => i.nome === 'DAS de novembro' && i.escopo === 'Empresa de Praia');
+      const { guia }: any = await guias.registrar(d.paulo, null, doDas({ obrigacaoId: daPraia.id, documento: '11222333000181' }));
+      expect(await guias.lancar(d.paulo, null, guia.id, { versao: guia.versao, pin: PIN })).toMatchObject({ ok: true, obrigacao: { id: daPraia.id } });
+      expect(await m.titulos(d.t)).toMatchObject([{ descricao: 'DAS de novembro de 2026 (Empresa de Praia)', unidade_id: null }]);
+
+      const taxa = `taxa_prefeitura.2027.${d.praia}`;
+      const { data }: any = await leitura.abrir(d.paulo, null, taxa);
+      const daTaxa: any = await guias.registrar(d.paulo, null, {
+        obrigacaoId: taxa, mes: '2027', documento: '11222333000181', vencimento: '2027-07-10', linhaDigitavel: contaDeConsumo({ segmento: 1, empresa: '3550', centavos: 52_340 }).linhaDigitavel,
+      });
+      expect([data.regra.length > 0, daTaxa.guia]).toMatchObject([true, { confere: 'confere', acoes: ['lancar', 'descartar'] }]);
+      await guias.lancar(d.paulo, d.praia, daTaxa.guia.id, { versao: daTaxa.guia.versao, pin: PIN });
+      expect((await m.titulos(d.t)).find((x) => x.categoria === 'taxa')).toMatchObject({ descricao: 'Taxa da prefeitura de 2027', valor: '523.40', unidade_id: d.praia });
+    });
+
+    it('o que não é desta pessoa, desta empresa ou desta obrigação não entra, e nada fica gravado', async () => {
+      const recusas: [object, string][] = [
+        [doDas({ obrigacaoId: `salario.2026-12.${n.centro}` }), 'SEM_GUIA'],
+        [doDas({ obrigacaoId: 'esocial.2026-11.empresa' }), 'SEM_GUIA'],
+        [doDas({ obrigacaoId: 'das.2020-01.empresa' }), 'OBRIGACAO_NAO_ENCONTRADA'],
+        [doDas({ mes: '2026-13' }), 'CORPO_INVALIDO'],
+        [doDas({ valor: 1 }), 'CORPO_INVALIDO'],
+        [doDas({ linhaDigitavel: `${codigoDoDas(100).slice(0, -1)}${(Number(codigoDoDas(100).slice(-1)) + 1) % 10}` }), 'CODIGO_NAO_CONFERE'],
+        [doDas({ linhaDigitavel: undefined }), 'GUIA_SEM_VALOR'],
+        [doDas({ linhaDigitavel: undefined, pixCopiaECola: pixDeCobranca('pix.exemplo.gov.br/cobranca/7', 70_000).slice(0, -2) }), 'PIX_NAO_CONFERE'],
+        [doDas({ fotoRef: `https://fotos.exemplo/m/${e.t}/00000000-0000-4000-8000-000000000001.jpg` }), 'FOTO_INVALIDA'],
+      ];
+      for (const [corpo, code] of recusas) await expect(mandar(corpo)).rejects.toMatchObject(codigo(code));
+      expect([await q(`select 1 from obrigacao where tenant_id = $1`, [n.t]), await daAgenda()]).toEqual([[], []]);
+
+      const { guia } = await mandar(doDas());
+      const deOutraEmpresa = (id: string) => [() => guias.lancar(e.paulo, null, id, { versao: guia.versao, pin: PIN }), () => guias.descartar(e.paulo, null, id, { versao: guia.versao })];
+      for (const porta of [...deOutraEmpresa(guia.id), ...deOutraEmpresa('nao-e-um-id')]) await expect(porta()).rejects.toMatchObject(codigo('GUIA_NAO_ENCONTRADA'));
+      const doGerente = [
+        () => guias.registrar(n.gerson, n.centro, doDas()),
+        () => guias.lancar(n.gerson, n.centro, guia.id, { versao: guia.versao, pin: PIN_DO_GERENTE }),
+        () => guias.descartar(n.gerson, n.centro, guia.id, { versao: guia.versao }),
+      ];
+      for (const porta of doGerente) await expect(porta()).rejects.toMatchObject(codigo('SO_PRESIDENTE'));
+      await expect(lancar(guia, { versao: '1' })).rejects.toMatchObject(codigo('GUIA_MUDOU'));
+      await expect(lancar(guia, { pin: undefined })).rejects.toMatchObject(codigo('CORPO_INVALIDO'));
+      expect([await m.titulos(n.t), await q(`select 1 from conta_pagar_pin where tenant_id = $1`, [n.t])]).toEqual([[], []]);
     });
   });
 

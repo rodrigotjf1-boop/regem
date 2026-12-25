@@ -132,7 +132,10 @@ export function acoesDaGuia(g: Pick<GuiaConferida, 'agora' | 'resultado'>): Acao
   return g.resultado.situacao === 'confere' ? ['lancar', 'descartar'] : g.resultado.situacao === 'segurada' ? ['lancar_com_o_contador', 'descartar'] : ['descartar'];
 }
 
-/** O código e o Pix só saem em Contas a pagar, depois do PIN: aqui, só se diz se a guia os traz. */
+/**
+ * Antes do PIN, a tela só sabe SE a guia traz o código ou o Pix. Depois dele, recebe os dois para a pessoa colar no banco: Contas a pagar
+ * guarda o código, mas não o Pix copia e cola, e o FGTS só se paga por ele.
+ */
 export function guiaNaTela(g: GuiaConferida, fuso: string | null) {
   const [titulo, texto] = g.agora === 'segurada_nas_contas'
     ? ['Segurada em Contas a pagar', 'A conferência de quem recebe a segurou. É de lá que se libera ou se descarta.']
@@ -142,6 +145,7 @@ export function guiaNaTela(g: GuiaConferida, fuso: string | null) {
   return {
     id: g.id, versao: g.versao, situacao: g.agora, confere: g.resultado.situacao, titulo, texto, motivos: g.resultado.motivos.map((m) => m.motivo), comparacao: g.resultado.comparacao,
     valorCentavos: g.lida.valorCentavos, vencimento: g.lida.vencimento, quemRecebe: g.lida.quemRecebe, temCodigo: g.lida.linhaDigitavel !== null, temPix: g.lida.pix !== null,
+    paraPagar: g.agora === 'lancada' ? { linhaDigitavel: g.lida.linhaDigitavel, pixCopiaECola: g.lida.pix?.copiaECola ?? null } : null,
     origem: g.origem, fotoRef: g.fotoRef, mandada: g.mandada, confirmada: g.confirmada, contaId: g.contaId ?? g.tituloId, acoes: acoesDaGuia(g),
   };
 }

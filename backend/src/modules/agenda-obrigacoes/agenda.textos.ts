@@ -125,11 +125,11 @@ export function eventoNaTela(e: EventoDaAgenda, o: { eu: string; veValores: bool
   const FRASE: Record<AcaoDaAgenda, () => string> = {
     guia_chegou: () => `a guia chegou${valor(d.valorCentavos)}${d.vencimento ? `, com vencimento em ${dia(d.vencimento)}` : ''}, e bate com a agenda`,
     guia_segurada: () => `a guia chegou${valor(d.valorCentavos)}, e ficou segurada`,
-    guia_reconferida: () => (d.confere ? 'a guia foi corrigida, e bate com a agenda' : 'a guia foi corrigida, e segue segurada'),
+    guia_reconferida: () => (d.soAFoto ? 'a foto da guia foi guardada' : `a guia foi corrigida, e ${d.confere ? 'bate com a agenda' : 'segue segurada'}`),
     guia_voltou: () => `a guia descartada chegou de novo${valor(d.valorCentavos)}, e ${d.confere ? 'bate com a agenda' : 'ficou segurada'}`,
     guia_mudou: () => 'a guia era de outra obrigação, e saiu daqui',
     guia_descartada: () => 'a guia foi descartada',
-    guia_lancada: () => `a guia foi lançada em Contas a pagar com o PIN${d.contadorConfirmou ? ', com a confirmação do contador' : ''}`,
+    guia_lancada: () => `${d.jaEstava ? 'a guia já estava em Contas a pagar, e foi ligada a esta obrigação' : 'a guia foi lançada em Contas a pagar'} com o PIN${d.contadorConfirmou ? ', com a confirmação do contador' : ''}`,
     guia_na_conferencia: () => 'a guia foi para Contas a pagar e ficou segurada lá, na conferência de quem recebe',
     folha: () => (d.liquidaCentavos ?? d.brutaCentavos ? `o total da folha chegou${valor(d.liquidaCentavos ?? d.brutaCentavos)}` : 'o total da folha foi tirado'),
     baixa: () => `paga em ${dia(d.pagoEm)}${valor(d.valorCentavos)}, declarado com o PIN`,

@@ -45,7 +45,7 @@ export type Obrigacao = Prevista & LinhaDaAgenda & {
   fora: boolean;
 };
 
-const nasContas = (g: GuiaNaAgenda): boolean => g.agora !== 'chegou' && g.agora !== 'descartada';
+export const nasContas = (g: GuiaNaAgenda): boolean => g.agora !== 'chegou' && g.agora !== 'descartada';
 
 export function montarObrigacao(p: Prevista, linha: LinhaGravada | null, gravadas: readonly GuiaNaAgenda[]): Obrigacao {
   const { especie } = OBRIGACOES[p.tipo];
@@ -58,7 +58,7 @@ export function montarObrigacao(p: Prevista, linha: LinhaGravada | null, gravada
     const e: Esperado = {
       obrigacao: p, nome: p.nome, cnpj: p.cnpj, vence, naRegra: linha?.contadorData ? p.daRegra.vence : p.daRegra.naRegra,
       valorCentavos: p.esperado?.compara ? p.esperado.centavos : null, podeVirAcima: p.podeVirAcima,
-      pagaEm: pagaAqui ?? (outra?.agora === 'paga' ? outra.pagaEm : null),
+      pagaEm: pagaAqui ?? (outra?.agora === 'paga' ? outra.pagaEm : null) ?? linha?.confirmadaEm ?? null,
       outra: outra && { valorCentavos: outra.lida.valorCentavos, vencimento: outra.lida.vencimento, lancada: nasContas(outra) },
     };
     return conferirGuia(g.lida, e, !!g.confirmada, g.fechada);

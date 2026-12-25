@@ -4,7 +4,7 @@ import { lerBoleto, lerPixCopiaECola, type PixLido } from '../../common/boleto';
 import { diaBr, identidadeDaCobranca } from '../contas-a-pagar/contas.regras';
 import { documentoLido, lerChavePix } from '../contas-a-pagar/quem-recebe';
 import { comMaiuscula, deFora, emReais } from '../fiscal-conferencia/fiscal-conferencia.textos';
-import { idDaObrigacao, type Identidade } from './agenda.regras';
+import type { Identidade } from './agenda.regras';
 import { diaEscrito, mesEscrito } from './datas-das-obrigacoes';
 import { OBRIGACOES, type Tipo } from './obrigacoes';
 
@@ -64,14 +64,34 @@ export function lerGuia(d: GuiaDigitada): LeituraDaGuia {
   };
 }
 
-/** A mesma guia, por qualquer caminho: o código de barras, o Pix de cobrança ou, sem os dois, o que ela diz. */
+/**
+ * A mesma guia, por qualquer caminho: o código de barras, o Pix de cobrança ou, sem os dois, o que ela diz. Posta no mês errado por engano,
+ * continua a mesma: o mês é o que está escrito nela.
+ */
 export const identidadeDaGuia = (g: GuiaLida, o: Identidade): string =>
   identidadeDaCobranca({ codigoDeBarras: g.codigoDeBarras, pix: g.pix })
-  ?? `guia:${createHash('sha256').update([idDaObrigacao(o), g.mes, g.vencimento, g.valorCentavos].join('|')).digest('hex')}`;
+  ?? `guia:${createHash('sha256').update([o.tipo, o.lugar, g.mes ?? o.competencia, g.vencimento, g.valorCentavos].join('|')).digest('hex')}`;
 
 /** A mesma dívida: a foto trouxe o código, e o PDF, o Pix. Pagar as duas seria pagar duas vezes. */
 export const ehAMesmaDivida = (a: Pick<GuiaLida, 'valorCentavos' | 'vencimento'>, b: Pick<GuiaLida, 'valorCentavos' | 'vencimento'>): boolean =>
   a.valorCentavos === b.valorCentavos && a.vencimento === b.vencimento;
+
+const temComoPagar = (g: GuiaLida): boolean => g.codigoDeBarras !== null || g.pix !== null;
+/**
+ * Mandada de novo, a guia completa a que já está: vale o que a de agora diz, e fica o que ela não traz. `aMesma`: é o mesmo código, ou o
+ * mesmo Pix; sem isso, é a mesma dívida por outro caminho, e o jeito de pagar (o código, o Pix e quem recebe) não se troca pelo que chega
+ * depois: o golpe manda a guia certa com o Pix dele. Só o código de arrecadação toma o lugar de um Pix, porque diz sozinho de quem é.
+ */
+export function juntarAsGuias(antes: GuiaLida, agora: GuiaLida, aMesma: boolean): GuiaLida {
+  const troca = temComoPagar(agora) && (aMesma || !temComoPagar(antes) || (!antes.codigoDeBarras && typeof agora.segmento === 'number'));
+  const [paga, outra] = troca ? [agora, antes] : [antes, agora];
+  const l = lerGuia({
+    mes: agora.mes ?? antes.mes, documento: agora.documento ?? antes.documento, vencimento: agora.vencimento ?? antes.vencimento,
+    valorCentavos: agora.valorCentavos ?? antes.valorCentavos, quemRecebe: paga.quemRecebe ?? outra.quemRecebe,
+    linhaDigitavel: paga.linhaDigitavel ?? (aMesma ? outra.linhaDigitavel : null), pixCopiaECola: (paga.pix ?? (aMesma ? outra.pix : null))?.copiaECola,
+  });
+  return l.ok ? l.guia : agora;
+}
 
 // ─── A conferência ──────────────────────────────────────────────────────────────────────────────────────────────────
 
@@ -163,8 +183,9 @@ export function conferirGuia(g: GuiaLida, e: Esperado, contadorConfirmou = false
   }
 
   const daVez = mesDaGuia(competencia);
-  if (!g.mes) {
-    linha('mes', 'Mês', semDado, comMaiuscula(daVez), 'sem_dado', 'Não dá para comparar');
+  // Só o ano, numa obrigação de todo mês, não diz qual é.
+  if (!g.mes || (g.mes.length === 4 && competencia.startsWith(`${g.mes}-`))) {
+    linha('mes', 'Mês', g.mes ? `Só o ano: ${g.mes}` : semDado, comMaiuscula(daVez), 'sem_dado', 'Não dá para comparar');
     nao('sem_mes', 'A guia não diz de que mês é.');
   } else {
     const bate = doMesmoMes(g.mes, competencia);

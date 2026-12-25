@@ -1,11 +1,13 @@
 import { crc16Pix } from '../../common/boleto';
 import { montarContas, type EmpresaDeTeste } from '../contas-a-pagar/contas-pg.teste-spec';
+import { GuiaNasContasService } from '../contas-a-pagar/guia-nas-contas.service';
 import { RelatoriosService } from '../relatorios/relatorios.service';
 import { VencimentoRegrasService } from '../vencimento-regras/vencimento-regras.service';
 import { AgendaLeituraService } from './agenda-leitura.service';
 import { AgendaObrigacoesService } from './agenda-obrigacoes.service';
 import { BaseDaAgenda } from './base-da-agenda.service';
 import { GravacaoDaAgenda } from './gravacao-da-agenda.service';
+import { GuiasDaAgendaService } from './guias.service';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -51,12 +53,14 @@ export function montarAgenda(nome: string, o: { conexoes?: number } = {}) {
   const leitura = new AgendaLeituraService(db, base);
   const gravacao = new GravacaoDaAgenda(db, base, leitura, contas.auditoria);
   const obrigacoes = new AgendaObrigacoesService(db, base, gravacao, contas.pin);
+  const nasContas = new GuiaNasContasService(contas.quemRecebe, contas.gravacao, contas.financeiro, contas.auditoria);
+  const guias = new GuiasDaAgendaService(db, base, gravacao, contas.pin, nasContas);
   const antes = process.env.AGENDA_OBRIGACOES;
   const empresas: string[] = [];
 
   return {
     ...contas,
-    agenda: { base, leitura, obrigacoes },
+    agenda: { base, leitura, obrigacoes, guias },
 
     async subir(): Promise<void> {
       await contas.subir();
