@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { Pool } from 'pg';
 import { drizzle } from 'drizzle-orm/node-postgres';
+import { semSorteio } from '../../common/sem-sorteio.teste-spec';
 import * as schema from '../../db/schema';
 import { FinanceiroService } from './financeiro.service';
 
@@ -118,7 +119,7 @@ descrever('auditoria do Financeiro, rodada 2 — caixa e turnos (Postgres)', () 
     const caixa: any = await financeiro.caixaAtual(T, 'pdv', terminal);
     expect(caixa.formasParaContar.map((f: any) => f.chave)).toEqual(expect.arrayContaining(['dinheiro', 'cartao', 'pix', 'vr']));
     // Só os nomes: o valor esperado nunca vai para a tela da contagem cega.
-    expect(JSON.stringify(caixa.formasParaContar)).not.toContain('42');
+    expect(semSorteio(caixa.formasParaContar)).not.toContain('42');
     const r: any = await financeiro.fecharSessao(T, operador, 'execucao', { valoresInformados: { dinheiro: 0, vr: 42 }, terminalId: terminal, sessaoId: s.id });
     expect(r.diferenca).toBe(0);
     expect(r.diferencaPorForma.vr).toBe(0);
