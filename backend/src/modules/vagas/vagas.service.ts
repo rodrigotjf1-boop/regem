@@ -18,6 +18,9 @@ import { WhatsappProvedorService } from '../whatsapp/whatsapp-provedor.service';
 import { WhatsappCloudService } from '../whatsapp/whatsapp-cloud.service';
 import { WhatsappService } from '../whatsapp/whatsapp.service';
 import { contratarComVinculo, MODULO_CONTRATACAO, type DepsDoContratar } from '../admissao/contratar';
+import { soDaFicha } from '../dados-da-loja/a-pessoa';
+import { apagarPeloMapa } from '../dados-da-loja/apagar-pelo-mapa';
+import { linhasDaLimpeza } from '../dados-da-loja/mapa-dos-dados';
 import { pendenciasDoCandidato } from './pendencias';
 import { entraNaNoite, telefoneMascarado, travadoPelaIdade } from './decisao/decisao';
 import { lerDadosDoRetorno, linkDaLinha } from './decisao/decisao.service';
@@ -759,11 +762,15 @@ export class VagasService {
     return { lida: true, guardaDias: VagasService.DIAS_DA_CONVERSA, mensagens };
   }
 
-  /** "Apagar dados" (LGPD): a ficha e tudo dela some; a auditoria guarda só que uma ficha foi apagada, por quem e quando. */
+  /**
+   * "Apagar dados" (LGPD): a ficha DESTA loja e tudo dela some, pelo mapa dos dados (a entrevista, os avisos de vaga e o aviso do Mister com o
+   * nome); a auditoria guarda só que uma ficha foi apagada, por quem e quando. A ficha da outra loja e o cadastro de cliente ficam: a pessoa
+   * inteira sai por Configurações › Dados e câmeras.
+   */
   async apagar(user: AuthUser, unidade: string | null, id: string) {
     const c = await this.db.transaction(async (tx: any) => {
       const f = await this.daLoja(tx, user.tenantId, unidade, id, true);
-      await tx.execute(sql`delete from candidato where id = ${f.id}`);
+      await apagarPeloMapa(tx, soDaFicha(user.tenantId, f.id), linhasDaLimpeza('candidato'));
       return f;
     });
     await this.auditoria.registrar({

@@ -2,7 +2,7 @@ import { readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 
 // AS TABELAS E COLUNAS QUE AS MIGRATIONS CRIAM, lidas do texto delas (sem banco): é o que deixa a varredura do mapa dos dados de pessoa ver a
-// tabela só da nuvem, que o banco do CI não tem. `esquecer-cliente-nuvem.spec.ts` monta um banco com todas elas e confere que esta leitura e o
+// tabela só da nuvem, que o banco do CI não tem. `apagar-pelo-mapa.spec.ts` monta um banco com todas elas e confere que esta leitura e o
 // banco dão as MESMAS tabelas e colunas: se uma migration nova usar uma forma que esta leitura não conhece, é lá que aparece.
 
 export const PASTA_DAS_MIGRATIONS = join(__dirname, '..', '..', '..', '..', 'database', 'migrations');

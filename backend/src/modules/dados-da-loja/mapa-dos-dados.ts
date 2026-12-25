@@ -8,8 +8,8 @@
 // UM LUGAR SÓ, e ele DIRIGE a limpeza: `apagar-pelo-mapa.ts` executa as linhas do cliente e do candidato na ORDEM escrita aqui, e a lista
 // "O que a loja tem desta pessoa" conta pelas mesmas linhas (V74: a tela e o servidor nunca contam por réguas diferentes).
 //
-// A ordem importa em dois pontos: o saldo sai DEPOIS do extrato dele (o gatilho do extrato refaz o saldo), e o cadastro por ÚLTIMO (o
-// pedido em andamento o segura pela chave estrangeira, e então nada muda).
+// A ordem importa em três pontos: o PEDIDO primeiro (o que está em andamento segura tudo, e então nada muda), o saldo DEPOIS do extrato
+// dele (o gatilho do extrato refaz o saldo) e o cadastro por ÚLTIMO (o pedido que chegou no mesmo instante o segura pela chave estrangeira).
 //
 // Tabela nova com coluna de pessoa, ou ligada a um pedido, a uma venda, a um caso ou a uma pessoa e com texto: a varredura
 // (`mapa-dos-dados.spec.ts`) reprova até ela entrar aqui ou em `SEM_PESSOA`. Coluna de texto nova numa tabela que fica 'sem_nome': idem, até
@@ -27,10 +27,10 @@ export type Destino = 'sai' | 'sem_nome' | 'fica';
  *  • cadastro   o id de um dos cadastros dela na empresa;
  *  • telefone   o telefone escrito de qualquer jeito (com ou sem +55, com ou sem o 9);
  *  • chave      a chave do telefone já calculada (`chaveTelefone`);
- *  • pedido, comanda, cozinha (o cartão), caso, candidato   o id do que é dela;
+ *  • pedido, comanda, cozinha (o cartão), candidato   o id do que é dela (quem é dela: `a-pessoa.ts`);
  *  • conversa   a conversa do atendente: "empresa:telefone", com ou sem o sufixo do assunto.
  */
-export type Meio = 'cadastro' | 'telefone' | 'chave' | 'pedido' | 'comanda' | 'cozinha' | 'caso' | 'candidato' | 'conversa';
+export type Meio = 'cadastro' | 'telefone' | 'chave' | 'pedido' | 'comanda' | 'cozinha' | 'candidato' | 'conversa';
 
 /** A linha da lista "O que a loja tem" em que a tabela entra. */
 export type Parte = 'cadastro' | 'conversas' | 'pedidos' | 'cashback' | 'pontos' | 'avaliacoes' | 'casos' | 'notas' | 'promocao' | 'vaga' | 'decisao';
@@ -77,7 +77,7 @@ const FECHA = "feito_em is null and quer <> 'gravacao'";
 
 const CLIENTE: LinhaDoMapa[] = [
   // ── O PEDIDO e o que anda com ele: a venda fica, a pessoa sai ─────────────────────────────────────────────────────────────────────
-  semNome('pedidos', 'pedido_externo', { cadastro: 'cliente_id' }, {
+  semNome('pedidos', 'pedido_externo', { pedido: 'id' }, {
     cliente_id: 'null', cliente_nome: 'null', cliente_telefone: 'null', cliente_telefone2: 'null', endereco: 'null', endereco_rua: 'null',
     endereco_numero: 'null', endereco_referencia: 'null', endereco_bairro: 'null', endereco_cidade: 'null', endereco_municipio_ibge: 'null',
     endereco_uf: 'null', endereco_cep: 'null', cnpj: 'null', observacao: 'null', raw: 'null', itens: ITENS_SEM_RECADO,
