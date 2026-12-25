@@ -51,12 +51,20 @@ descrever('os avisos ao entregador (Postgres)', () => {
     undefined, undefined, undefined, undefined, undefined, undefined, undefined, qr);
   const entregador: any = new EntregadorService(db, delivery, {} as any);
   const avisos = new AvisosDoEntregadorService(db, entregador, chat, delivery, { emit: () => true } as any);
-  const atendimento = new AvisarOEntregadorService(db, { emit: () => true } as any);
+  const auditados: any[] = [];
+  const atendimento = new AvisarOEntregadorService(db, { emit: () => true } as any, { registrar: async (e: any) => void auditados.push(e) } as any);
   const T = randomUUID();
   let carlos: string;
   let outro: string;
   let ana: string;
   const eu = (id = carlos) => ({ tenantId: T, colaboradorId: id, funcaoNome: 'Entregador', categoria: 'execucao', nome: 'Carlos' }) as any;
+  /** O app do entregador mandou a posição há tantos minutos: até 10, está ligado (`appDoEntregadorLigadoSql`, ERR-1943). */
+  const appHa = (id: string, min: number) =>
+    q(
+      `insert into entregador_posicao (colaborador_id, tenant_id, lat, lng, atualizado_em) values ($1, $2, -22.9, -43.2, now() - make_interval(mins => $3::int))
+       on conflict (colaborador_id) do update set atualizado_em = excluded.atualizado_em`,
+      [id, T, min],
+    );
   const antes = { edge: process.env.EDGE_MODE, cardapio: process.env.CARDAPIO_PUBLIC_URL };
 
   beforeAll(async () => {
@@ -77,17 +85,19 @@ descrever('os avisos ao entregador (Postgres)', () => {
     [{ id: outro }] = await q(`insert into colaborador (tenant_id, nome, status) values ($1, 'Outro Moto', 'ativo') returning id`, [T]);
     [{ id: ana }] = await q(`insert into colaborador (tenant_id, nome, status) values ($1, 'Ana Atendente', 'ativo') returning id`, [T]);
   });
-  beforeEach(() => {
+  beforeEach(async () => {
     noChat.length = 0;
     peloQr.length = 0;
+    auditados.length = 0;
     chatFalha = null;
+    await appHa(carlos, 0); // o Carlos com o app aberto; o "app fechado" é provado à parte
   });
   afterAll(async () => {
     if (antes.edge !== undefined) process.env.EDGE_MODE = antes.edge;
     else delete process.env.EDGE_MODE;
     if (antes.cardapio !== undefined) process.env.CARDAPIO_PUBLIC_URL = antes.cardapio;
     else delete process.env.CARDAPIO_PUBLIC_URL;
-    for (const tab of ['entregador_aviso', 'atendimento_chamado', 'pedido_envio', 'pedido_notificacao', 'pedido_externo', 'cardapio_config', 'colaborador'])
+    for (const tab of ['entregador_aviso', 'entregador_posicao', 'atendimento_chamado', 'pedido_envio', 'pedido_notificacao', 'pedido_externo', 'cardapio_config', 'colaborador'])
       await q(`delete from ${tab} where tenant_id = $1`, [T]).catch(() => {});
     await q(`delete from empresa where id = $1`, [T]).catch(() => {});
     await pool.end();
@@ -146,6 +156,30 @@ descrever('os avisos ao entregador (Postgres)', () => {
     expect(await avisarEntregador(db, { tenantId: randomUUID(), pedidoId: entregue, origem: 'atendimento', motivo: 'outro' })).toEqual({ estado: 'fora' });
   });
 
+  // ERR-1943 (25/12/2026): em seis semanas, 28 avisos gravados e nenhum visto — o app de ninguém estava aberto, e o atendente
+  // dizia ao cliente "já avisei o entregador".
+  it('com o app dele FECHADO o aviso fica gravado (aparece quando ele abrir), mas não conta como avisado: vale a posição dos últimos 10 minutos', async () => {
+    const id = await pedido();
+    const avisar = () => avisarEntregador(db, { tenantId: T, pedidoId: id, origem: 'atendimento', motivo: 'outro', texto: 'Recado' });
+    await appHa(carlos, 11);
+    const fechado = await avisar();
+    expect(fechado).toEqual({ estado: 'sem_app', id: expect.any(String) });
+    expect((await avisos.meus(eu())).some((x: any) => x.id === fechado.id)).toBe(true);
+    // o app de OUTRO entregador ligado não fala por ele; nem a posição dele em outra empresa
+    await q(`delete from entregador_posicao where colaborador_id = $1`, [carlos]);
+    await appHa(outro, 0);
+    expect((await avisar()).estado).toBe('sem_app');
+    await appHa(carlos, 0);
+    await q(`update entregador_posicao set tenant_id = $2 where colaborador_id = $1`, [carlos, randomUUID()]);
+    expect((await avisar()).estado).toBe('sem_app');
+    await q(`update entregador_posicao set tenant_id = $2 where colaborador_id = $1`, [carlos, T]);
+    await appHa(carlos, 9);
+    expect((await avisar()).estado).toBe('avisado');
+    // o automático do robô, a mesma régua
+    await appHa(carlos, 11);
+    expect(await avisarEntregador(db, { tenantId: T, pedidoId: id, origem: 'robo', motivo: 'demora' })).toMatchObject({ estado: 'sem_app' });
+  });
+
   it('o app: os avisos abertos DELE com o pedido; "vi"; a resposta pelo chat do iFood, uma vez só; depois, o robô avisa de novo', async () => {
     const id = await pedido({ canal: 'ifood', raw: IFOOD_LOJA, tel: '08007050000' });
     const [{ id: avisoId }] = [await avisarEntregador(db, { tenantId: T, pedidoId: id, origem: 'robo', motivo: 'demora', texto: 'demorando' })] as any;
@@ -200,11 +234,11 @@ descrever('os avisos ao entregador (Postgres)', () => {
     const id = await pedido();
     const [{ id: caso }] = await q(`insert into atendimento_chamado (tenant_id, tipo, pedido_id, mensagem) values ($1,'outro',$2,'cadê?') returning id`, [T, id]);
     let s = await atendimento.situacaoNaEmpresa(T, caso);
-    expect(s).toMatchObject({ entregador: { id: carlos, nome: 'Carlos Moto' }, podeAvisar: true, porQueNao: null, avisos: [] });
+    expect(s).toMatchObject({ entregador: { id: carlos, nome: 'Carlos Moto' }, appLigado: true, podeAvisar: true, porQueNao: null, avisos: [] });
     expect(s.motivos.map((m) => m.valor)).toEqual(['onde_esta', 'demora', 'faltou_item', 'faltou_troco', 'outro']);
     await expect(atendimento.avisarNaEmpresa(T, caso, { motivo: 'xyz' }, { id: ana, perfil: 'gerente' }, 'web')).rejects.toThrow('Escolha o motivo');
     await expect(atendimento.avisarNaEmpresa(T, caso, { motivo: 'outro', nota: 'x'.repeat(301) }, { id: ana, perfil: 'gerente' }, 'web')).rejects.toThrow('cabe em 300');
-    expect(await atendimento.avisarNaEmpresa(T, caso, { motivo: 'faltou_troco', nota: 'Levar R$ 10 de troco' }, { id: ana, perfil: 'gerente' }, 'web')).toMatchObject({ ok: true });
+    expect(await atendimento.avisarNaEmpresa(T, caso, { motivo: 'faltou_troco', nota: 'Levar R$ 10 de troco' }, { id: ana, perfil: 'gerente' }, 'web')).toMatchObject({ ok: true, appLigado: true });
     s = await atendimento.situacaoNaEmpresa(T, caso);
     expect(s.avisos).toEqual([
       expect.objectContaining({ origem: 'atendimento', motivo: 'faltou_troco', rotulo: 'Faltou o troco', texto: 'Levar R$ 10 de troco', enviadoPor: 'Ana Atendente', resposta: null }),
@@ -212,13 +246,21 @@ descrever('os avisos ao entregador (Postgres)', () => {
     // o entregador responde no app: o caso vê
     await avisos.responder(eu(), s.avisos[0].id, { acao: 'a_caminho' });
     expect((await atendimento.situacaoNaEmpresa(T, caso)).avisos[0]).toMatchObject({ resposta: 'a_caminho', respostaSaiu: true });
+    // com o app dele fechado: grava do mesmo jeito, e a tela sabe (pede para ligar para ele); a auditoria também
+    await appHa(carlos, 30);
+    expect((await atendimento.situacaoNaEmpresa(T, caso)).appLigado).toBe(false);
+    auditados.length = 0;
+    const semVer = await atendimento.avisarNaEmpresa(T, caso, { motivo: 'outro', nota: 'Volte à loja' }, { id: ana, perfil: 'gerente' }, 'web');
+    expect(semVer).toEqual({ ok: true, id: expect.any(String), appLigado: false });
+    expect((await doPedido(id)).some((a: any) => a.id === semVer.id)).toBe(true);
+    expect(auditados).toEqual([expect.objectContaining({ acao: 'avisou_o_entregador', detalhe: expect.objectContaining({ avisoId: semVer.id, appLigado: false }) })]);
     // caso resolvido: não avisa mais
     await q(`update atendimento_chamado set status = 'resolvido' where id = $1`, [caso]);
     await expect(atendimento.avisarNaEmpresa(T, caso, { motivo: 'outro' }, { id: ana, perfil: 'gerente' }, 'web')).rejects.toThrow('já foi resolvido');
     // pedido sem entregador pelo app: o bloco nem aparece
     const semEntregador = await pedido({ entregador: null });
     const [{ id: caso2 }] = await q(`insert into atendimento_chamado (tenant_id, tipo, pedido_id) values ($1,'outro',$2) returning id`, [T, semEntregador]);
-    expect(await atendimento.situacaoNaEmpresa(T, caso2)).toMatchObject({ entregador: null, podeAvisar: false });
+    expect(await atendimento.situacaoNaEmpresa(T, caso2)).toMatchObject({ entregador: null, appLigado: null, podeAvisar: false });
     await expect(atendimento.avisarNaEmpresa(T, caso2, { motivo: 'outro' }, { id: ana, perfil: 'gerente' }, 'web')).rejects.toThrow('entregador pelo app');
   });
 
@@ -280,6 +322,14 @@ descrever('os avisos ao entregador (Postgres)', () => {
       const semPermissao = await acompanhar();
       expect(semPermissao.a).toMatchObject({ contatoDoEntregador: null, entregadorAvisado: true });
       expect(semPermissao.json).not.toContain('77776666'); // o telefone não sai sem a permissão
+
+      // com o app dele fechado e o aviso sem ver, o atendente não diz "o entregador já foi avisado" (ERR-1943); ele viu: diz
+      await appHa(carlos, 11);
+      expect((await acompanhar()).a.entregadorAvisado).toBe(false);
+      await q(`update entregador_aviso set visto_em = now() where pedido_id = $1`, [id]);
+      expect((await acompanhar()).a.entregadorAvisado).toBe(true);
+      await q(`update entregador_aviso set visto_em = null where pedido_id = $1`, [id]);
+      await appHa(carlos, 0);
 
       // com a permissão: o nome e o telefone como o cliente lê
       await permitir(true);

@@ -119,6 +119,7 @@ Loja que desliga o PC à noite abre um episódio de "sem sinal" por noite e o fe
 | Pedido parado (15, 20 ou 30 min; nasce desligado) | KDS, tela da loja, WhatsApp do gerente | — |
 | Caixa aberto há mais de 24 horas | WhatsApp do gerente | — |
 | iFood ou 99 desconectado | WhatsApp do gerente, tela da loja | — |
+| Chat do iFood ou da 99 que parou de enviar (25/12/2026, ERR-1942) | WhatsApp do gerente, tela da loja (pelo mesmo ajuste do "desconectado"); suporte da DMS, com e-mail à Diretoria | — |
 | Servidor da loja sem sinal (só com pedido esperando) | WhatsApp do gerente, suporte da DMS | — |
 | Serviço parado, disco cheio, cópia de segurança atrasada | suporte da DMS | 2 horas → WhatsApp do gerente |
 | Nota fiscal sem resposta | caso no Atendimento, WhatsApp do presidente | — |

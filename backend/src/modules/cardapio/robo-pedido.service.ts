@@ -1206,7 +1206,8 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
 
   /**
    * EM ROTA: o atendente diz que já saiu, a previsão e — só com a permissão do entregador (ERR-623) — o nome e o contato.
-   * "Não vou receber": o entregador é avisado no app para segurar e aguardar a loja, e o caso vai urgente para a equipe.
+   * "Não vou receber": o entregador é avisado no app para segurar e aguardar a loja, e o caso vai urgente para a equipe. O aviso
+   * vem ANTES do caso: o caso diz à equipe o que aconteceu de verdade — com o app dele fechado, é ela quem liga (ERR-1943).
    */
   private async cancelarEmRota(ctx: Contexto, f: { p: PedidoFeito; ped: any }, cli: ClienteDaConversa, dito: string) {
     const tenantId = ctx.cfg.tenantId;
@@ -1226,6 +1227,22 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
       );
     }
     const motivo = `o cliente diz que não vai receber o pedido nº ${numero}, que já saiu para entrega`;
+    const aviso = await avisarEntregador(this.db, {
+      tenantId,
+      pedidoId: f.p.id,
+      origem: 'atendimento',
+      motivo: 'outro',
+      texto: textoDoNaoVaiReceber(numero),
+    }).catch((e: any) => {
+      this.logger.warn(`aviso "não vai receber" ao entregador do pedido ${f.p.id}: ${e?.message ?? e}`);
+      return { estado: 'fora' as const, id: undefined };
+    });
+    const avisou = aviso.estado === 'avisado';
+    const jaFez = avisou
+      ? 'avisei o entregador pelo app para segurar e aguardar a loja'
+      : aviso.estado === 'sem_app'
+        ? 'deixei o recado no app do entregador, mas o app dele não está aberto. Falta ligar para ele segurar e aguardar a loja'
+        : 'só passei para a equipe. Falta avisar quem está levando para segurar e aguardar a loja';
     const chamado: any = this.atendimento
       ? await this.atendimento
           .abrirPeloRobo(tenantId, f.ped.unidadeId ?? null, {
@@ -1235,26 +1252,19 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
             telefone: ctx.conversa.telefone,
             pedidoNumero: numero || undefined,
             pedidoId: f.p.id,
-            mensagem: `Motivo: ${motivo}\nQuer: cancelar\nJá fiz: avisei o entregador pelo app para segurar e aguardar a loja`,
-            resumo: { motivo, quer: 'cancelar', jaFez: 'avisei o entregador pelo app para segurar e aguardar a loja', humor: null },
+            mensagem: `Motivo: ${motivo}\nQuer: cancelar\nJá fiz: ${jaFez}`,
+            resumo: { motivo, quer: 'cancelar', jaFez, humor: null },
           })
           .catch((e: any) => {
             this.logger.warn(`caso do pedido em rota ${f.p.id}: não abriu — ${e?.message ?? e}`);
             return null;
           })
       : null;
-    const aviso = await avisarEntregador(this.db, {
-      tenantId,
-      pedidoId: f.p.id,
-      origem: 'atendimento',
-      motivo: 'outro',
-      texto: textoDoNaoVaiReceber(numero),
-      chamadoId: chamado?.id ?? null,
-    }).catch((e: any) => {
-      this.logger.warn(`aviso "não vai receber" ao entregador do pedido ${f.p.id}: ${e?.message ?? e}`);
-      return { estado: 'fora' as const };
-    });
-    const avisou = aviso.estado === 'avisado';
+    // O aviso ligado ao caso: a tela do caso muda na hora em que o entregador abrir ou responder.
+    if (chamado?.id && aviso.id)
+      await this.db
+        .execute(sql`update entregador_aviso set chamado_id = ${chamado.id}::uuid where id = ${aviso.id}::uuid and tenant_id = ${tenantId}::uuid`)
+        .catch((e: any) => this.logger.warn(`aviso "não vai receber" do pedido ${f.p.id}: não liguei ao caso — ${e?.message ?? e}`));
     return {
       ok: true,
       numero,
@@ -2571,7 +2581,7 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
 
   /**
    * O recado da forma nova ao app do entregador (FP-1) — chamado SÓ com a forma gravada no pedido (FIN-R14-06). Nunca rejeita:
-   * 'nao_foi' (sem o app, sem entregador da loja, erro) leva ao caso da equipe.
+   * 'nao_foi' (o app dele fechado, sem entregador da loja, erro) leva ao caso da equipe.
    */
   private async recadoDaFormaAoEntregador(tenantId: string, m: MudancaDoRobo): Promise<'foi' | 'nao_foi'> {
     if (m.op.tipo !== 'forma') return 'nao_foi';
@@ -2688,7 +2698,8 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
    * A OBSERVAÇÃO PARA O ENTREGADOR DEPOIS DE PEDIR (C9, RE-7 — protótipo `mockups/regem-retirada-entrega.html`, recomendada e
    * aprovada): com o pedido ainda na loja, entra na observação do pedido pela MESMA alteração (a conferência e o "Pode
    * alterar"; a via de quem leva com "OBS PARA O ENTREGADOR"; a cozinha nem a trava são chamadas — não muda nada para ela).
-   * Já saiu: vai como recado ao app do entregador da loja; sem o app (entregador da plataforma, sem entregador), a equipe.
+   * Já saiu: vai como recado ao app do entregador da loja; sem o app (fechado agora, entregador da plataforma, sem entregador), a
+   * equipe avisa.
    */
   private async observacaoDoPedidoFeito(ctx: Contexto, dito: unknown) {
     const texto = String(dito ?? '').replace(/\s+/g, ' ').trim();

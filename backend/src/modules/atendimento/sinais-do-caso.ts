@@ -271,6 +271,16 @@ export async function somarSinaisAoCaso(db: any, emitir: Emitir, tenantId: strin
   return subido != null;
 }
 
+/** O caso ABERTO como a soma de sinais lê (`somarSinaisAoCaso`), ou nada. */
+async function casoAbertoParaSomar(db: any, tenantId: string, id: string): Promise<any | null> {
+  const q: any = await db.execute(sql`
+    select id::text as id, tenant_id as "tenantId", unidade_id as "unidadeId", tipo, canal, cliente, mensagem, prioridade, status,
+           nivel, nivel_manual as "nivelManual", sinais, criado_em as "criadoEm"
+      from atendimento_chamado
+     where tenant_id = ${tenantId}::uuid and id = ${id}::uuid and status = 'aberto'`);
+  return ((q?.rows ?? q) ?? [])[0] ?? null;
+}
+
 /**
  * A fala delicada no caso dos OUTROS canais (Direct, Messenger, comentário, chat do iFood e da 99): eles abrem o caso pelo
  * caminho deles, sem a triagem do WhatsApp — o sinal entra aqui, depois de aberto, e o nível sobe pela mesma regra da soma.
@@ -281,15 +291,37 @@ export async function somarAFalaDelicada(db: any, emitir: Emitir, tenantId: stri
   const id = String(chamadoId ?? '');
   if (!fala || !/^[0-9a-f-]{36}$/i.test(id)) return;
   try {
-    const q: any = await db.execute(sql`
-      select id::text as id, tenant_id as "tenantId", unidade_id as "unidadeId", tipo, canal, cliente, mensagem, prioridade, status,
-             nivel, nivel_manual as "nivelManual", sinais, criado_em as "criadoEm"
-        from atendimento_chamado
-       where tenant_id = ${tenantId}::uuid and id = ${id}::uuid and status = 'aberto'`);
-    const caso = ((q?.rows ?? q) ?? [])[0];
+    const caso = await casoAbertoParaSomar(db, tenantId, id);
     if (caso) await somarSinaisAoCaso(db, emitir, tenantId, caso, [sinal(SINAL_DA_FALA[fala])]);
   } catch (e: any) {
     logger.warn(`a fala delicada não somou ao caso (ele segue na fila): ${String(e?.code ?? e?.message ?? e).slice(0, 160)}`);
+  }
+}
+
+/**
+ * TODOS os sinais no caso que ACABOU de nascer na conversa do chat do iFood e da 99 (24/12/2026): ele abre pelo caminho da
+ * ponte (`casosDoChat`), sem ninguém conferir o pedido — "cadê meu pedido?" com o pedido atrasado ficava Pouco urgente, e no
+ * WhatsApp a mesma pergunta é Muito urgente (V74, a mesma lição do ERR-1903). Aqui o Regem confere os mesmos sinais
+ * (`sinaisConferidosPeloRegem`: o atraso, a alergia com o pedido na cozinha, a cobrança em dobro, o entregador na porta, o item
+ * faltando com ele por perto, a fala delicada) e o nível sobe pela regra da soma. NÃO avisa a tela: quem abriu o caso avisa uma
+ * vez só, depois, já com o nível certo. Devolve se subiu. Nunca rejeita: o caso já está na fila.
+ */
+export async function conferirSinaisDoCasoNovo(
+  db: any,
+  tenantId: string,
+  chamadoId: unknown,
+  o: { pedidoId?: string | null; textos: readonly (string | null | undefined)[]; agora?: Date },
+): Promise<boolean> {
+  const id = String(chamadoId ?? '');
+  if (!/^[0-9a-f-]{36}$/i.test(id)) return false;
+  try {
+    const sinais = await sinaisConferidosPeloRegem(db, tenantId, o);
+    if (!sinais.length) return false;
+    const caso = await casoAbertoParaSomar(db, tenantId, id);
+    return caso ? await somarSinaisAoCaso(db, () => undefined, tenantId, caso, sinais) : false;
+  } catch (e: any) {
+    logger.warn(`sinais do caso novo não conferidos (ele segue na fila): ${String(e?.code ?? e?.message ?? e).slice(0, 160)}`);
+    return false;
   }
 }
 
