@@ -143,4 +143,16 @@ export class RoboPedidoController {
     const instancia = String(q?.instancia ?? (b && typeof b === 'object' ? b.instancia : '') ?? '');
     return this.service.recadoDaEntrega(String(segredo ?? '').trim(), instancia, b ?? {});
   }
+
+  /**
+   * O que o cliente pede a quem prepara ("sem cebola"), pelo chat do iFood e da 99 (CH-9 — `ponte-chat/recado-da-cozinha.ts`): a
+   * mesma porta do recado à entrega. Corpo: `recado`, `item` (o item de que ele falou) e `pedido` (só com dois pedidos dele).
+   */
+  @Post('pedido/recado-da-cozinha')
+  @HttpCode(200)
+  @Throttle(LIMITE)
+  recadoDaCozinha(@Body() b: any, @Query() q: any, @Headers(CABECALHO_SEGREDO_ROBO) segredo?: string) {
+    const instancia = String(q?.instancia ?? (b && typeof b === 'object' ? b.instancia : '') ?? '');
+    return this.service.recadoDaCozinha(String(segredo ?? '').trim(), instancia, b ?? {});
+  }
 }

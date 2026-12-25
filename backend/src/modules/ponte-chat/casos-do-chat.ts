@@ -65,6 +65,14 @@ export const chaveSql = (alias: string) =>
            when ${alias}.pedido_numero is not null then 'num:' || ${alias}.pedido_numero end)`,
   );
 
+/**
+ * SQL (boolean): o caso `a` está COM A CONVERSA do chat (`detalhe.chat.chave`) — o "Mensagem no chat", e o pedido de mudança feito
+ * pelo app do iFood (`mudanca-pelo-app.ts`) depois que uma pessoa o pega ou responde por ele. Sem ninguém, o de mudança é um aviso
+ * com prazo, e a conversa segue com o robô. Uma regra só para quem pergunta "a conversa já é de alguém?": o robô (`casoQueCalaSql`),
+ * a soma das falas novas (`casosDoChat`), "Conversas agora" e a rotina "o atendente não respondeu". A situação (aberto) é de quem usa.
+ */
+export const estaComAConversaSql = (a: string) => sql.raw(`(${a}.tipo = 'chat' or (${a}.tipo = 'mudanca' and ${a}.responsavel_id is not null))`);
+
 export type MensagemDoCliente = {
   /** O id da fala em `chat_plataforma_msg` (o atendente virtual usa o da última fala na chave `chat:` — F5, mig 383). */
   id?: string;
@@ -142,6 +150,7 @@ export const chaveDoMapa = (c: { canal: string; chave: string }) => `${c.canal}|
  * ATENDENTE VIRTUAL (F5, mig 383): `opcoes.sempreAbre` = abre mesmo quando as falas são só agradecimento (quem chama já
  * decidiu que é da equipe: o "chamar atendente", a trava da plataforma, a rotina "não respondeu"); `robo.id` = o id do caso
  * novo (o mesmo id não abre dois — `on conflict`).
+ * PEDIDO DE MUDANÇA PEGO (CH-12): a fala nova soma no caso de quem o pegou, e o texto dele fica — é o que o cliente pediu ao app.
  */
 export async function casosDoChat(
   tx: any,
@@ -179,11 +188,11 @@ export async function casosDoChat(
              c.aguardando_desde is not null as aguardava
         from atendimento_chamado c
         join g on g.canal = c.canal and g.chave = c.detalhe #>> '{chat,chave}'
-       where c.tenant_id = ${tenantId}::uuid and c.tipo = 'chat' and c.status = 'aberto'
-       order by c.canal, c.detalhe #>> '{chat,chave}', c.criado_em desc
+       where c.tenant_id = ${tenantId}::uuid and ${estaComAConversaSql('c')} and c.status = 'aberto'
+       order by c.canal, c.detalhe #>> '{chat,chave}', (c.tipo = 'chat') desc, c.criado_em desc
     ), somados as (
       update atendimento_chamado c
-         set mensagem = g.texto,
+         set mensagem = case when c.tipo = 'chat' then g.texto else c.mensagem end,
              aguardando_desde = null,
              cliente = coalesce(c.cliente, g.cliente),
              pedido_id = coalesce(c.pedido_id, g.pedido_id),

@@ -8,7 +8,8 @@
 > (mesmo `numero`) e, entre KDS, o `status` volta a `recebido`; os campos não mudaram. **03/12/2026**: §6 — o pedido numa
 > etapa que a loja desligou anda para a próxima ligada (antes ficava preso); os campos não mudaram. **v2.2** (23/12/2026):
 > §6 — por qual KDS cada pedido passou e quando (`kds`, `kds_id` e `passagens`, com o lado da tela dividida) — só
-> acrescenta.
+> acrescenta. **25/12/2026**: §6 — o que o cliente pede à cozinha depois de pedir entra no fim da `observacao` do item; os campos
+> não mudaram.
 
 O Farol confere, pela câmera da bancada, se o lanche foi montado como a ficha manda. Para isso ele
 precisa saber **o que a loja vende, do que cada produto é feito e o que a cozinha tem para fazer
@@ -342,6 +343,11 @@ A fila da cozinha da loja do token — o que o KDS mostra, sem o histórico.
   todos retirados (um de cada lado) passa a `cancelado` depois do sincronismo; depois de uma alteração, o
   `tempo_preparo_min` é o do maior item que ficou; e o "Visto" de uma alteração antiga não cobre mais a alteração ou o
   cancelamento novos da outra ponta. O formato do retrato não muda.
+- **O recado do cliente à cozinha** (desde 25/12/2026): "sem cebola", pedido pelo chat do iFood ou da 99 com o pedido já em
+  produção, entra no FIM da `observacao` do item, depois do que já estava lá e separado por "; " — `bem passado; CLIENTE PEDIU
+  20:41: sem cebola` (a hora é a da loja). Quando o cliente não diz de qual item fala, a nota vai em todos os itens do pedido, com
+  `(pedido todo)` depois da hora. Pode haver mais de uma. O `alterado` vem `true`, nenhum item entra nem sai, e a `versao` do retrato
+  muda. O formato do retrato não muda.
 - **Primeiro item de cozinha numa venda que só tinha bebida** (desde 29/11/2026): o pedido que nasce pela alteração traz a
   `origem` e a senha da venda (a retirada vem `balcao`, não mais `delivery`).
 - **Retirada ↔ entrega depois do pedido feito** (desde 01/12/2026, C9 do atendente): o pedido de canal que troca de tipo
@@ -391,7 +397,8 @@ A fila da cozinha da loja do token — o que o KDS mostra, sem o histórico.
 - `origem`: `balcao`, `mesa`, `comanda`, `delivery` ou `totem`. `canal`: de onde veio o pedido de
   fora ("iFood", "Cardápio", "Totem"…), ou `null`. `consumo`: `local`, `viagem` ou `null`.
 - `numero`: o número do pedido na fila da loja, no dia.
-- `alterado`: o pedido mudou depois de entrar na fila (item acrescentado ou retirado). **Desde 04/11/2026 (pedido
+- `alterado`: o pedido mudou depois de entrar na fila (item acrescentado ou retirado; desde 25/12/2026, também o recado do
+  cliente à cozinha). **Desde 04/11/2026 (pedido
   alterado, mig 362):** o item acrescentado entra no MESMO pedido enquanto ele está em produção (`recebido`/`preparo`);
   se o pedido de antes já ficou pronto, nasce outro pedido com o **mesmo `numero`** (antes nascia com outro número). O
   item retirado continua saindo com `removido: true` — inclusive enquanto a cozinha ainda não tocou em "Visto".
@@ -404,7 +411,8 @@ A fila da cozinha da loja do token — o que o KDS mostra, sem o histórico.
 - `itens[].adicionais`: as escolhas do item, com o mesmo formato de `acrescenta` e `retira` do
   catálogo (§4) e o mesmo `opcao_id` (fixo). `vezes` = quantas vezes a escolha foi feita naquele
   item; `quantidade_estoque` é de **uma** vez. `opcao_id: null` = opção criada só naquele produto.
-- `itens[].observacao`: o que foi escrito para a cozinha, como veio.
+- `itens[].observacao`: o que foi escrito para a cozinha, como veio. Desde 25/12/2026, o que o cliente pediu depois vem no fim dela,
+  em notas que começam com `CLIENTE PEDIU HH:MM` (ver "O recado do cliente à cozinha", acima).
 - **Atraso:** na loja que tem servidor próprio, a fila chega à nuvem pelo sincronismo — até um
   minuto depois. Na loja que roda só na nuvem, é na hora.
 - **Não sai:** quem é o cliente (nome, telefone, CPF), a mesa, a senha de retirada, o motivo do

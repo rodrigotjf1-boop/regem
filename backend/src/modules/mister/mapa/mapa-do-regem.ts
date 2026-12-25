@@ -1486,6 +1486,7 @@ export const MAPA_DO_REGEM: readonly FuncaoDoMapa[] = [
   { rota: 'POST /api/v1/publico/bot/pedido/itens', marca: 'interna', frase: 'robo pedido: itens' },
   { rota: 'POST /api/v1/publico/bot/pedido/nome', marca: 'interna', frase: 'robo pedido: nome' },
   { rota: 'POST /api/v1/publico/bot/pedido/pagamento', marca: 'interna', frase: 'robo pedido: pagamento' },
+  { rota: 'POST /api/v1/publico/bot/pedido/recado-da-cozinha', marca: 'interna', frase: 'robo pedido: recado da cozinha no chat' },
   { rota: 'POST /api/v1/publico/bot/pedido/recado-da-entrega', marca: 'interna', frase: 'robo pedido: recado da entrega no chat' },
   { rota: 'POST /api/v1/publico/bot/pedido/registrar', marca: 'interna', frase: 'robo pedido: registrar' },
   { rota: 'POST /api/v1/publico/bot/pedido/resumo', marca: 'interna', frase: 'robo pedido: resumo do pedido feito' },

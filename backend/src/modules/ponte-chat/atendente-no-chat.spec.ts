@@ -246,6 +246,9 @@ describe('o pedido que vai ao atendente (campo `pedido`)', () => {
       motivoDoAtraso: null,
       motivoCancelamento: null,
       recadoVaiPara: 'loja',
+      // CH-9 a CH-12: já saiu — a cozinha não tem mais o que mudar; e o cliente não pediu nada pelo app do iFood
+      recadoParaACozinha: null,
+      mudancaPedidaNoApp: null,
       doisPedidos: false,
     });
   });
@@ -339,7 +342,8 @@ describe('as instruções do chat do iFood e da 99', () => {
   it('chama a pessoa direto: reclamação, item faltando, troca, cancelamento, chateado — com o resumo nas três linhas', () => {
     const t = texto();
     expect(t).toContain('faltou item, veio errado, frio, estragado ou violado');
-    expect(t).toContain('quer trocar um item, mudar o endereço, cancelar ou ser reembolsado');
+    expect(t).toContain('quer cancelar ou ser reembolsado; quer mudar o pedido e não conseguiu pelo app do iFood'); // CH-12
+    expect(texto({ plataforma: '99food' })).toContain('quer pôr, tirar ou trocar um item, mudar o endereço, cancelar ou ser reembolsado');
     expect(t).toContain('perguntar de novo pelo atraso depois que já passou da hora'); // CH-5
     expect(t).toMatch(/Motivo: .*\n {2}Quer: .*\n {2}Já fiz: /);
     expect(t).toContain('o item como está nos itens do pedido'); // CH-7: o item no resumo
@@ -386,6 +390,35 @@ describe('as instruções do chat do iFood e da 99', () => {
       expect(t).toContain('sem chamar a equipe; com ok = true');
       expect(t).toContain('Pago pelo app: diga que já está pago e não precisa de troco');
     }
+  });
+
+  it('.c6 — o recado à cozinha pela ferramenta, sem caso; "avisei" só com ok; a alergia chama também a equipe (CH-9 a CH-11)', () => {
+    expect(VERSAO_DO_CHAT >= '2026-12-25.c6').toBe(true);
+    for (const t of [texto(), texto({ plataforma: '99food' })]) {
+      for (const campo of ['recadoParaACozinha', 'mudancaPedidaNoApp']) expect(t).toContain(campo);
+      expect(t).toContain('RECADO PARA A COZINHA (recado_para_a_cozinha)');
+      expect(t).toContain('sem chamar a equipe. Se já está nos itens ou na observacao do pedido, só confirme que a loja já tem');
+      expect(t).toContain('recadoParaACozinha, no campo pedido, diz para onde o recado vai: cozinha (o pedido está sendo feito) ou loja');
+      expect(t).toContain('Diga que avisou SÓ quando a ferramenta devolver ok = true, como a mensagem dela manda');
+      expect(t).toContain('Nunca diga que o pedido já mudou nem prometa que ainda dá tempo');
+      expect(t).toContain('passe o recado E chame também a equipe na hora (chamar_atendente, tipo mudanca)');
+      expect(t).toContain('falar de alergia ou restrição alimentar (além do recado para a cozinha)');
+      expect(t).toContain('O recado para a cozinha também não: use recado_para_a_cozinha');
+      expect(t).toContain('- recado_para_a_cozinha: passa à cozinha o que o cliente pede no preparo');
+    }
+  });
+
+  it('.c6 — mudar item ou endereço: no iFood, o cliente pede pela tela do pedido e a loja tem 5 minutos; na 99, a equipe (CH-12)', () => {
+    const ifood = texto();
+    expect(ifood).toContain('ele pede a mudança pela tela do pedido, no app do iFood, e que a loja tem até 5 minutos para responder por lá');
+    expect(ifood).toContain('mudancaPedidaNoApp, no campo pedido: o que o cliente JÁ pediu pela tela do pedido no app do iFood');
+    expect(ifood).toContain('Nunca diga que a loja aceitou nem que o pedido mudou, não passe o mesmo recado de novo e não chame a equipe por causa dele');
+    // o caminho que não foi conferido não se inventa: nenhum nome de botão nem de menu do app
+    expect(ifood).not.toMatch(/toque em|clique em|menu do app|botão/i);
+    const da99 = texto({ plataforma: '99food' });
+    expect(da99).toContain('por aqui você não muda: chame a equipe (tipo mudanca) com o que ele quer. Item a mais, ele também pode fazer em outro pedido pelo app da 99.');
+    expect(da99).not.toContain('tela do pedido'); // o caminho é do iFood
+    expect(da99).not.toContain('5 minutos');
   });
 
   it('o teste do atendente: diz que não há pedido', () => {

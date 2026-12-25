@@ -18,7 +18,7 @@ import { AuditoriaService } from '../auditoria/auditoria.service';
 import { PonteChatService } from '../ponte-chat/ponte-chat.service';
 import { TEXTO_MAX, temContatoProibido } from '../ponte-chat/texto-do-chat';
 import { ehCanalDaPonte } from '../ponte-chat/lideranca';
-import { chaveSql } from '../ponte-chat/casos-do-chat';
+import { chaveSql, estaComAConversaSql } from '../ponte-chat/casos-do-chat';
 import { WhatsappProvedorService } from '../whatsapp/whatsapp-provedor.service';
 import { pausarPeloAtendente } from '../whatsapp/robo-pausa';
 import { chaveTelefone, sqlChaveTelefone } from '../../common/telefone-chave';
@@ -427,7 +427,7 @@ export class ChatDoCasoService {
                  group by canal, chave) g
          where g.ultima > now() - interval '60 minutes'
            and not exists (select 1 from atendimento_chamado c
-                            where c.tenant_id = ${tenantId}::uuid and c.tipo = 'chat' and c.status = 'aberto'
+                            where c.tenant_id = ${tenantId}::uuid and ${estaComAConversaSql('c')} and c.status = 'aberto'
                               and c.canal = g.canal and c.detalhe #>> '{chat,chave}' = g.chave)
          order by g.ultima desc
          limit 50
@@ -452,7 +452,7 @@ export class ChatDoCasoService {
   /**
    * "ASSUMIR A CONVERSA": o caso "Mensagem no chat" nasce JÁ com quem assumiu (o robô fica quieto com o caso aberto). Com a
    * trava da empresa (a mesma dos casos do chat): se a conversa já tem caso aberto — sem ninguém, ele fica com quem
-   * assumiu; com outra pessoa, 409 com o nome.
+   * assumiu; com outra pessoa, 409 com o nome. O pedido de mudança feito pelo app do iFood conta: quem assume fica com ele.
    */
   async assumir(
     user: AuthUser,
@@ -487,9 +487,9 @@ export class ChatDoCasoService {
         await tx.execute(sql`
           select c.id, c.responsavel_id, col.nome from atendimento_chamado c
             left join colaborador col on col.id = c.responsavel_id and col.tenant_id = c.tenant_id
-           where c.tenant_id = ${user.tenantId}::uuid and c.tipo = 'chat' and c.status = 'aberto'
+           where c.tenant_id = ${user.tenantId}::uuid and c.tipo in ('chat', 'mudanca') and c.status = 'aberto'
              and c.canal = ${canal} and c.detalhe #>> '{chat,chave}' = ${chave}
-           order by c.criado_em desc limit 1`),
+           order by (c.tipo = 'chat') desc, c.criado_em desc limit 1`),
       );
       if (aberto) {
         if (aberto.responsavel_id && aberto.responsavel_id !== eu) throw new ConflictException(`${aberto.nome ?? 'Outra pessoa'} já está com esta conversa.`);

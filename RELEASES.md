@@ -33,6 +33,13 @@
   incompleto antes de gastar número (ERR-1925), e quem emite na loja é o servidor dela.** Depois do deploy, enviar de novo o ZIP do
   IBPT no Console (enche a descrição da tabela do NCM) e rodar a avaliação do Mister no Console (8 casos novos). Sem APK.
 
+- **O recado do cliente à cozinha pelo chat do iFood e da 99, e o pedido de mudança feito pelo app do iFood (25/12; sem migration) —
+  depois do `.exe` 1.30.23; vale na nuvem com o deploy do merge, sem nada a instalar.** "Sem cebola", dito no chat, vai ao cartão da
+  cozinha, a uma via "PEDIDO ALTERADO" e ao Painel; o pedido de mudança que o cliente faz pela tela do pedido no app do iFood vira caso
+  com o relógio dos 5 minutos (ERR-1961). O servidor 1.30.23 já mostra o aviso no KDS e já imprime a via que a nuvem manda. **O
+  `.zip` acrescenta:** a via "PEDIDO ALTERADO" que o próprio servidor da loja monta passa a levar as notas do cliente (até lá, elas
+  ficam no cartão e na via da nuvem), e a Central aberta pelo servidor da loja mostra a conversa dentro do caso. **App de
+  atendimento:** a conversa dentro do caso de mudança entra com o próximo APK; até lá, o caso aparece com o texto e o prazo.
 - **A taxa de serviço em linha própria na via do cliente, com "(opcional)" (24/12; sem migration) — depois do `.exe` 1.30.23.
   ⚠️ Pede `.zip`: o papel sai do servidor da loja.** Na nuvem, vale com o deploy do merge. Sem APK.
 

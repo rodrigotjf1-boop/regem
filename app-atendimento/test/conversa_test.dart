@@ -25,6 +25,20 @@ void main() {
     expect(direct.rotuloCanal, 'Instagram');
   });
 
+  test('o pedido de mudança feito pelo app do iFood traz a conversa, e diz quem fica com ela (ERR-1961)', () {
+    Caso mudanca(Map<String, dynamic> o) => Caso({'id': 'm1', 'tipo': 'mudanca', 'canal': 'ifood', 'cliente': 'Joana R.', 'situacao': 'fila', ...o});
+    expect(conversaDoCaso(mudanca({})), CanalDaConversa.chat);
+    expect(tituloDaConversa(CanalDaConversa.chat, mudanca({})), 'Chat do iFood');
+    expect(conversaDoCaso(mudanca({'canal': 'whatsapp'})), isNull); // o endereço depois que saiu segue pelo WhatsApp
+
+    String rodape(Caso c) => lerConversa(CanalDaConversa.chat, c, {'disponivel': true, 'ponte': {'ligada': true, 'responde': true}, 'mensagens': []}).rodape!;
+    const quemPega = 'Quem pega este caso, ou escreve por aqui, fica com a conversa: o robô se cala até o caso ser resolvido.';
+    expect(rodape(mudanca({})), '$quemPega ${rodape(chatIfood)}');
+    expect(rodape(mudanca({'responsavelId': 'eu', 'situacao': 'com_alguem'})), rodape(chatIfood)); // já é de alguém
+    expect(rodape(mudanca({'situacao': 'resolvido'})), rodape(chatIfood));
+    expect(rodape(chatIfood), startsWith('Sai pela ponte do PC da loja'));
+  });
+
   test('o chat: quem falou e como está cada envio — como o computador', () {
     MensagemDaConversa ler(Map<String, dynamic> m, {bool responde = true}) => lerMensagem(CanalDaConversa.chat, m, ponteResponde: responde);
     final cliente = ler({'id': '1', 'direcao': 'entrada', 'autor': 'cliente', 'texto': 'estou indo', 'estado': 'recebida', 'em': '2026-11-10T03:10:00Z'});
