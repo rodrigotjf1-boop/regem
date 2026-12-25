@@ -683,7 +683,11 @@ export function enderecoEmLinha(e: { rua?: string | null; numero?: string | null
 
 const qtd = (n: number) => String(Number(n) || 1);
 
-/** "+ 1 Batata frita média", "troca de 1 Coca-Cola lata por 1 Guaraná", "tirar 1 Coca-Cola lata", "endereço novo: …". */
+/**
+ * O resumo da mudança PARA A TRILHA (`alterou_pedido`): "+ 1 Batata frita média", "troca de 1 Coca-Cola lata por 1
+ * Guaraná", "tirar 1 Coca-Cola lata", "endereço novo". A trilha não se apaga: do endereço e do recado ao entregador vai só
+ * que mudaram, e o texto fica no `pedido_alteracao`, de onde o painel e o app leem.
+ */
 export function resumoDaMudanca(m: Mudanca): string {
   const postos = m.itens.filter((i) => i.acao === 'por');
   const tirados = m.itens.filter((i) => i.acao === 'tirar');
@@ -695,8 +699,8 @@ export function resumoDaMudanca(m: Mudanca): string {
     for (const p of postos) partes.push(`+ ${qtd(p.quantidade)} ${p.descricao}`);
     for (const t of tirados) partes.push(`tirar ${qtd(t.quantidade)} ${t.descricao}`);
   }
-  if (m.endereco) partes.push(`endereço novo: ${m.endereco.para}`);
-  if (m.observacao) partes.push(`para o entregador: ${m.observacao.nova}`);
+  if (m.endereco) partes.push('endereço novo');
+  if (m.observacao) partes.push('recado para o entregador');
   // C14: a forma na porta (o troco dela já vai no texto)
   if (m.pagamento) partes.push(`pagamento: ${m.pagamento.para}`);
   if (m.troco && !m.itens.length && !m.endereco && !m.tipo && !m.observacao && !m.pagamento)
