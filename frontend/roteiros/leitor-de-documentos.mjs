@@ -922,6 +922,8 @@ export default async function roteiroLeitorDeDocumentos({ nav, base, ok, foto, l
     await g.getByLabel('Que papel é este?', { exact: true }).selectOption('auto_infracao');
     await botao(g, 'Continuar').click();
     await mostra(g, ['O que está escrito no papel', 'Preencha os campos: a conta é minha.'], 'e abre os campos que decidem o prazo');
+    // O texto aparece na hora; o pedido da conta sai logo depois, num efeito da tela.
+    await ate(() => envios(S, CONTA).length > 0);
     foi(envios(S, CONTA), [{ unidadeId: CENTRO.id, tipo: 'auto_infracao', ficha: { versao: 1, campos: [], perguntas: [], mandaFazer: false, paginasLidas: null } }], 'a primeira conta sai com a ficha em branco');
     await campo(g, 'ciencia').locator('input[type="date"]').fill('2026-12-21');
     await campo(g, 'prazo').getByLabel('Quantos dias', { exact: true }).fill('15');
