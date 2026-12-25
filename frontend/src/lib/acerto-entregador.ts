@@ -48,6 +48,8 @@ export interface AReceberDoPedido {
   aReceber: number;
   troco: number;
   partes: ParteNoDespacho[];
+  /** Saiu de graça (o prêmio do plano, o cupom ou o cashback cobriu tudo): "sem custo", nunca "pago online" (25/12/2026). */
+  semCusto?: boolean;
 }
 
 export interface ResultadoDoDespacho {
@@ -135,7 +137,15 @@ export interface AcertoDoEntregador {
   comandas: ComandaDoAcerto[];
   soma: SomaDoAcerto;
   semEntregador: ComandaDoAcerto[];
-  pagosComEle: { pedidoId: string; numero: number | null; status: string; entregueEm: string | null; finalizaSozinhoEm: string | null }[];
+  pagosComEle: {
+    pedidoId: string;
+    numero: number | null;
+    status: string;
+    entregueEm: string | null;
+    finalizaSozinhoEm: string | null;
+    /** Não foi pago: saiu de graça. */
+    semCusto?: boolean;
+  }[];
   entregadores: { id: string; nome: string | null; comandas: number; apresentar: number }[];
   caixaAberto: boolean;
   incompleto: boolean;
@@ -193,6 +203,8 @@ export interface PedidoDoRelatorio {
   status: string;
   situacao: SituacaoDoRelatorio;
   pago: boolean;
+  /** Saiu de graça: não tem forma de pagamento, e a coluna diz "Sem custo". */
+  semCusto?: boolean;
   entregadorId: string | null;
   entregadorNome: string | null;
   entregaDoCanal: string | null;
@@ -315,19 +327,19 @@ export function fraseDasPartes(partes: ParteNoDespacho[]): string {
     .join(' + ');
 }
 
-/** O pedido não tem nada a receber na porta (pago antes, ou a parte paga no canal cobre o total). */
+/** O pedido não tem nada a receber na porta (pago antes, saiu de graça, ou a parte paga no canal cobre o total). */
 export const nadaAReceber = (a: Pick<AReceberDoPedido, 'pago' | 'aReceber'>) => a.pago || a.aReceber <= 0;
 
 /** A linha do diálogo de um pedido: "A receber na porta: R$ 55,00 em dinheiro · troco para R$ 100,00 · levar troco: R$ 45,00". */
 export function fraseDoAReceber(a: AReceberDoPedido): string {
-  if (nadaAReceber(a)) return 'Pago online: nada a receber na porta.';
+  if (nadaAReceber(a)) return `${a.semCusto ? 'Sem custo' : 'Pago online'}: nada a receber na porta.`;
   const troco = a.troco > 0 ? ` · levar troco: ${brl(a.troco)}` : '';
   return `A receber na porta: ${fraseDasPartes(a.partes)}${troco}`;
 }
 
-/** A linha de cada pedido no despacho de vários: "a receber R$ 55,00 em dinheiro · levar troco R$ 45,00" · "pago online". */
+/** A linha de cada pedido no despacho de vários: "a receber R$ 55,00 em dinheiro · levar troco R$ 45,00" · "pago online" · "sem custo". */
 export function fraseCurtaDoAReceber(a: AReceberDoPedido): string {
-  if (nadaAReceber(a)) return 'pago online';
+  if (nadaAReceber(a)) return a.semCusto ? 'sem custo' : 'pago online';
   const troco = a.troco > 0 ? ` · levar troco ${brl(a.troco)}` : '';
   return `a receber ${fraseDasPartes(a.partes)}${troco}`;
 }
@@ -351,11 +363,13 @@ export interface EntregaNoCartao {
   aReceber: number;
   troco: number;
   formas: string[];
+  /** Saiu de graça: o cartão diz "Sem custo". */
+  semCusto?: boolean;
 }
 
 /** A linha do cartão: "A receber: R$ 55,00 · dinheiro · levar troco R$ 45,00" · "Pago online: nada a receber na porta." */
-export function aReceberNoCartao(e: Pick<EntregaNoCartao, 'aReceber' | 'troco' | 'formas'>): string {
-  if (!(Number(e.aReceber) > 0)) return 'Pago online: nada a receber na porta.';
+export function aReceberNoCartao(e: Pick<EntregaNoCartao, 'aReceber' | 'troco' | 'formas' | 'semCusto'>): string {
+  if (!(Number(e.aReceber) > 0)) return `${e.semCusto ? 'Sem custo' : 'Pago online'}: nada a receber na porta.`;
   const formas = e.formas.length ? ` · ${e.formas.map((f) => f.toLowerCase()).join(' + ')}` : '';
   const troco = e.troco > 0 ? ` · levar troco ${brl(e.troco)}` : '';
   return `A receber: ${brl(e.aReceber)}${formas}${troco}`;
@@ -427,9 +441,10 @@ export const SITUACOES: { valor: 'todos' | SituacaoDoRelatorio; rotulo: string }
  * O pagamento na linha: "💵 Dinheiro · troco para R$ 60,00", "🧾 Pago online · Pix no cardápio", "Dividido: …". `comValores`:
  * "Ver valores em R$" (a permissão E o que o servidor disse — V48 c); sem ela, as formas sem nenhum valor ("Dividido: 💵 em
  * dinheiro + 💳 no crédito"). O valor que vem nulo também não aparece: nunca "R$ 0,00" no lugar do que o servidor ocultou.
+ * O pedido que saiu de graça não tem forma nenhuma: "Sem custo" (25/12/2026).
  */
-export function pagamentoNaLinha(p: Pick<PedidoDoRelatorio, 'partes' | 'detalheOnline'>, comValores = true): string {
-  if (!p.partes.length) return '—';
+export function pagamentoNaLinha(p: Pick<PedidoDoRelatorio, 'partes' | 'detalheOnline' | 'semCusto'>, comValores = true): string {
+  if (!p.partes.length) return p.semCusto ? 'Sem custo' : '—';
   const emReais = (v: number | null) => (comValores && v != null ? brl(v) : null);
   if (p.partes.length === 1) {
     const x = p.partes[0];
@@ -475,7 +490,7 @@ const ETAPA_NA_LOJA: Record<string, string> = { novo: 'em análise', confirmado:
 export type TomDaSituacao = 'neutro' | 'info' | 'aviso' | 'ok' | 'critico';
 
 /** A situação na linha: "Na loja · pronto", "Entregue · finaliza sozinho às 22:14", "Finalizado · recebido 21:10"… */
-export function situacaoNaLinha(p: Pick<PedidoDoRelatorio, 'situacao' | 'status' | 'pago' | 'recebidoEm' | 'finalizaSozinhoEm' | 'finalizouSozinho'>): {
+export function situacaoNaLinha(p: Pick<PedidoDoRelatorio, 'situacao' | 'status' | 'recebidoEm' | 'finalizaSozinhoEm' | 'finalizouSozinho'>): {
   texto: string;
   tom: TomDaSituacao;
 } {
@@ -487,7 +502,8 @@ export function situacaoNaLinha(p: Pick<PedidoDoRelatorio, 'situacao' | 'status'
     case 'em_rota':
       return { texto: 'Em rota', tom: 'aviso' };
     case 'entregue':
-      return p.pago && p.finalizaSozinhoEm
+      // O servidor só manda a hora no que finaliza sozinho: o pago e o que saiu de graça.
+      return p.finalizaSozinhoEm
         ? { texto: `Entregue · finaliza sozinho às ${horaNaLoja(p.finalizaSozinhoEm)}`, tom: 'info' }
         : { texto: 'Entregue · a conferir', tom: 'aviso' };
     case 'finalizado':
@@ -746,9 +762,14 @@ export function fraseDoEmAberto(formas: { grupo: GrupoDaForma; apresentar: numbe
     .join(' · ');
 }
 
+/** O que são os pedidos que não entram no acerto: pagos antes, os que saíram de graça ou dos dois. */
+const oQueNaoEntra = (pagos: AcertoDoEntregador['pagosComEle']): string =>
+  pagos.every((p) => p.semCusto) ? 'Sem custo' : pagos.some((p) => p.semCusto) ? 'Pago online ou sem custo' : 'Pago online';
+
 /** "🧾 Pago online com Carlos: 1 (#312, entregue às 21:44). Não entra no acerto: finaliza sozinho às 22:14, …" (nenhum = `null`). */
 export function fraseDosPagos(pagos: AcertoDoEntregador['pagosComEle'], nome: string): string | null {
   if (!pagos.length) return null;
+  const oQue = oQueNaoEntra(pagos);
   const um = (p: AcertoDoEntregador['pagosComEle'][number]) =>
     `${numeroDoPedido(p)}, ${p.status === 'entregue' && p.entregueEm ? `entregue às ${horaNaLoja(p.entregueEm)}` : 'em rota'}`;
   const lista = pagos.slice(0, 5).map(um).join('; ') + (pagos.length > 5 ? `; e mais ${pagos.length - 5}` : '');
@@ -757,9 +778,9 @@ export function fraseDosPagos(pagos: AcertoDoEntregador['pagosComEle'], nome: st
     const quando = p.finalizaSozinhoEm
       ? `finaliza sozinho às ${horaNaLoja(p.finalizaSozinhoEm)}, 30 minutos depois de entregue`
       : 'finaliza sozinho 30 minutos depois de entregue';
-    return `🧾 Pago online com ${nome}: 1 (${lista}). Não entra no acerto: ${quando}.`;
+    return `🧾 ${oQue} com ${nome}: 1 (${lista}). Não entra no acerto: ${quando}.`;
   }
-  return `🧾 Pago online com ${nome}: ${pagos.length} (${lista}). Não entram no acerto: finalizam sozinhos 30 minutos depois de entregues.`;
+  return `🧾 ${oQue} com ${nome}: ${pagos.length} (${lista}). Não entram no acerto: finalizam sozinhos 30 minutos depois de entregues.`;
 }
 
 /**
@@ -789,11 +810,13 @@ export function fraseDoAgora(
   if (pagos.length === 1) {
     const p = pagos[0];
     const quando = p.finalizaSozinhoEm ? `, às ${horaNaLoja(p.finalizaSozinhoEm)}` : ', 30 minutos depois de entregue';
-    if (n) return `${aberto} ${conta}, e o ${numeroDoPedido(p)} (pago online) entra quando finalizar sozinho${quando}.`;
-    return `${aberto} O ${numeroDoPedido(p)} (pago online) entra no pagamento quando finalizar sozinho${quando}.`;
+    const deQue = p.semCusto ? 'sem custo' : 'pago online';
+    if (n) return `${aberto} ${conta}, e o ${numeroDoPedido(p)} (${deQue}) entra quando finalizar sozinho${quando}.`;
+    return `${aberto} O ${numeroDoPedido(p)} (${deQue}) entra no pagamento quando finalizar sozinho${quando}.`;
   }
-  if (n) return `${aberto} ${conta}, e os ${pagos.length} pagos online entram quando finalizarem sozinhos, 30 minutos depois de entregues.`;
-  return `${aberto} Os ${pagos.length} pagos online entram no pagamento quando finalizarem sozinhos, 30 minutos depois de entregues.`;
+  const varios = `${pagos.length} ${pagos.some((p) => p.semCusto) ? 'pedidos sem nada a receber' : 'pagos online'}`;
+  if (n) return `${aberto} ${conta}, e os ${varios} entram quando finalizarem sozinhos, 30 minutos depois de entregues.`;
+  return `${aberto} Os ${varios} entram no pagamento quando finalizarem sozinhos, 30 minutos depois de entregues.`;
 }
 
 /** "Acerto de Carlos · 22:04" — o título do resultado (a hora do servidor, no fuso da loja). */

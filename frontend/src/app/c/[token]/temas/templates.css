@@ -178,8 +178,8 @@ body.tema-escuro .p-root.tpl-fluxo{--p-bg:#0B1620;--p-surf:#12212E;--p-card:#0F1
 .p-root .c-msg{font-size:13px;margin:0}
 .p-root .c-msg.ok{color:var(--p-ok)}.p-root .c-msg.err{color:var(--p-err)}
 .p-root .c-sum{display:grid;gap:6px}
-.p-root .c-sum div{display:flex;justify-content:space-between;font-size:14px;color:var(--p-mut)}
-.p-root .c-sum div span:last-child{font-family:var(--p-num)}
+.p-root .c-sum div{display:flex;justify-content:space-between;gap:12px;font-size:14px;color:var(--p-mut)}
+.p-root .c-sum div span:last-child{font-family:var(--p-num);white-space:nowrap}
 .p-root .c-sum .tt{color:var(--p-ink);font-weight:700;font-size:16px;padding-top:8px;border-top:1px solid var(--p-line)}
 .p-root .c-sum .gr{color:var(--p-ok)}
 .p-root .c-pts{display:flex;align-items:center;gap:8px;font-size:13px;padding:10px 12px;border-radius:var(--p-rs);background:var(--p-pts-bg);color:var(--p-pts-ink)}

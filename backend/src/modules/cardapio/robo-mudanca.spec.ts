@@ -42,6 +42,8 @@ import {
   MAX_LETRAS_DA_ABERTURA,
   aberturaDaConferencia,
   comAbertura,
+  comAPerguntaDaForma,
+  perguntaAFormaDepois,
 } from './robo-mudanca';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -629,6 +631,33 @@ describe('a forma de pagar na porta pelo robô (C14)', () => {
     expect(motivoParaNaoMudar(pedido({ comNota: true }), forma())).toBeNull();
     expect(deltaDaMudanca(forma())).toBe(0);
     expect(ACOES_DA_MUDANCA.forma).toContain('pedido_pagamento');
+  });
+
+  // O PEDIDO SEM CUSTO (o dono, 25/12/2026: "como não tem custo, não tem forma de pagamento nesses casos, só se ele adicionar algo à
+  // parte"). Ele também vem `quitado` (não há nada a receber), e o atendente dizia "já está pago… a equipe devolve o valor".
+  const deGraca = (o: Partial<PedidoFeito> = {}) => pedido({ tipo: 'retirada', total: 0, trocoPara: null, trocoPossivel: false, taxaEntrega: 0, semCusto: true, quitado: true, ...o });
+
+  it('sem custo: não há forma para mudar, e não é "já pago" nem caso para a equipe; os itens mudam como sempre', () => {
+    const r = motivoParaNaoMudar(deGraca(), null, 'forma')!;
+    expect(r).toMatchObject({ motivo: 'sem_custo', chamaEquipe: false });
+    expect(r.mensagem).toContain('saiu sem custo: não há nada a pagar');
+    // Vale antes do ajuste da loja e da versão do servidor dela; com dois pedidos, antes a equipe confere qual é.
+    expect(motivoParaNaoMudar(deGraca({ mudaForma: false }), null, 'forma')).toMatchObject({ motivo: 'sem_custo' });
+    expect(motivoParaNaoMudar(deGraca({ lojaSemVersaoDoTipo: true }), null, 'forma')).toMatchObject({ motivo: 'sem_custo' });
+    expect(motivoParaNaoMudar(deGraca({ outroEmAndamento: true }), null, 'forma')).toMatchObject({ motivo: 'dois_pedidos' });
+    expect(motivoParaNaoMudar(deGraca())).toBeNull();
+    expect(visaoDoPedidoFeito(deGraca(), 'em produção', null)).toMatchObject({ podeMudar: true, podeMudarPagamento: false, motivoPagamento: 'sem_custo' });
+  });
+
+  it('algo à parte no pedido sem custo: a confirmação pergunta como pagar — só com valor a pagar e quando o atendente pode gravar', () => {
+    expect(perguntaAFormaDepois(deGraca())).toBe(true);
+    expect(perguntaAFormaDepois(pedido())).toBe(false); // já tem a forma dele
+    expect(perguntaAFormaDepois(deGraca({ mudaForma: false }))).toBe(false); // a forma é com a equipe
+    expect(perguntaAFormaDepois(deGraca({ lojaSemVersaoDoTipo: true }))).toBe(false);
+    const feito = textoDoFeito('57', 7, null);
+    expect(comAPerguntaDaForma(feito, true, 7)).toBe(`${feito}\n\nAgora tem um valor a pagar: como você quer pagar?`);
+    expect(comAPerguntaDaForma(feito, undefined, 7)).toBe(feito);
+    for (const nada of [0, '0.00', 0.004, null, undefined]) expect(comAPerguntaDaForma(feito, true, nada)).toBe(feito);
   });
 
   it('o que a IA vê: podeMudarPagamento com o jeito de pedir; o pago diz o motivo', () => {

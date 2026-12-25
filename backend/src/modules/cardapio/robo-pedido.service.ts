@@ -52,7 +52,8 @@ import { definirAnotadorDaConfirmacao } from '../whatsapp/juntar-mensagens';
 import { DeliveryService } from '../delivery/delivery.service';
 import { AtendimentoService } from '../atendimento/atendimento.service';
 import { pagamentoNaPorta, pagoAntes, pedidaVencida, quitadoNaPorta, TAMANHO_DA_OBSERVACAO_NOVA, VALIDADE_DA_PEDIDA_MIN } from '../pedido-alterado/pedido-alterado';
-import { centavosDevidosNaPorta } from '../delivery/valor-na-porta';
+import { centavosDevidosNaPorta, pedidoSemCusto } from '../delivery/valor-na-porta';
+import { DESCONTO_DA_FIDELIDADE } from '../../common/desconto-da-fidelidade';
 import { ESPERA_DA_DECISAO_EXECUTADA_MIN, sqlServidorExecutouAPedida } from '../pedido-alterado/servidor-executou';
 import { aceiteJaAvisado, enviadoHaPouco, gravarEnvio } from '../delivery/pedido-envio';
 import { pedidoNaLojaDesde } from '../delivery/pedido-na-loja';
@@ -159,6 +160,8 @@ import {
   ordemDoPedido,
   opcoesDoTroco,
   r2,
+  comAPerguntaDaForma,
+  perguntaAFormaDepois,
   textoDaConferencia,
   textoDaConferenciaPeloPix,
   textoDaDecisao,
@@ -1650,6 +1653,7 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
       mudaForma,
       // FIN-R14-01: a quitação pelo SALDO reconciliado (o mesmo do recebimento), não pelas parcelas cruas.
       quitado: quitadoNaPorta(ped, centavosDevidosNaPorta(ped.total, ped.pagamentos, ped)),
+      semCusto: pedidoSemCusto(ped),
       // P1b-2 (FP-3): o Pix ainda não pago (o pedido espera o Pix para ir à loja) — a MESMA condição de `trocarPixPelaEntrega`.
       pixAguardando: ped.status === 'novo' && ped.statusPagamento === 'aguardando' && !ped.pago && (!ped.sinalStatus || ped.sinalStatus === 'nao'),
       pixCancelavel: !ped.gatewayPaymentId || ped.gatewayProvider === 'mercadopago',
@@ -2427,7 +2431,13 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
     }
     const pedida = r?.pedida === true || r?.alteracao?.situacao === 'pedida';
     const agora = new Date().toISOString();
-    await this.gravarMudanca(ctx, { ...m, situacao: pedida ? 'pedida' : 'aplicada', pedidaEm: pedida ? agora : null, avisada: !pedida }, (a) => a?.id === m.id);
+    // O pedido que tinha saído sem custo (25/12/2026): se a mudança pôs um valor a pagar, a confirmação pergunta a forma.
+    const perguntaAForma = perguntaAFormaDepois(f.p);
+    await this.gravarMudanca(
+      ctx,
+      { ...m, situacao: pedida ? 'pedida' : 'aplicada', pedidaEm: pedida ? agora : null, avisada: !pedida, ...(perguntaAForma ? { perguntaAForma } : {}) },
+      (a) => a?.id === m.id,
+    );
     // A mudança entrou: a cozinha segue (mig 517). "Pedida" (loja com servidor): a trava para de segurar assim que o
     // servidor decide (a conferência da trava olha a alteração), e a rotina da decisão grava o fim.
     if (!pedida) await this.fimDaTrava(ctx.cfg.tenantId, m.id, 'confirmada');
@@ -2446,9 +2456,13 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
       ? TEXTO_DA_PEDIDA
       : op.tipo === 'obs'
         ? textoDaObservacaoAnotada(m.numero, op.texto)
-        : trocaOTipo(op)
-          ? textoDoFeitoDoTipo(m.numero, op, Number(r?.total ?? 0), troco)
-          : textoDoFeito(m.numero, Number(r?.total ?? 0), troco, enderecoNovo);
+        : comAPerguntaDaForma(
+            trocaOTipo(op)
+              ? textoDoFeitoDoTipo(m.numero, op, Number(r?.total ?? 0), troco)
+              : textoDoFeito(m.numero, Number(r?.total ?? 0), troco, enderecoNovo),
+            perguntaAForma,
+            r?.total,
+          );
     // O endereço novo vai para o cadastro do cliente (sem repetir o que ele já tem): o próximo pedido já o oferece.
     if (enderecoNovo) await this.guardarEndereco(ctx, f.ped, enderecoNovo);
     const enviado = await this.enviarAoCliente(ctx, texto, null);
@@ -3452,12 +3466,16 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
               })
             : m.op.tipo === 'forma' && situacao === 'aplicada'
             ? textoDoFeitoDaForma(m.numero, m.op, { confirmou: true, recado })
-            : textoDaDecisao(m.numero, situacao, {
-                total: depois.total != null ? Number(depois.total) : null,
-                troco: depois.trocoPara != null && Number(depois.trocoPara) > 0 ? Number(depois.trocoPara) : null,
-                endereco: m.op.tipo === 'endereco' ? m.op.para : null,
-                op: m.op, // C9: a troca de tipo confirmada diz o tipo novo
-              });
+            : comAPerguntaDaForma(
+                textoDaDecisao(m.numero, situacao, {
+                  total: depois.total != null ? Number(depois.total) : null,
+                  troco: depois.trocoPara != null && Number(depois.trocoPara) > 0 ? Number(depois.trocoPara) : null,
+                  endereco: m.op.tipo === 'endereco' ? m.op.para : null,
+                  op: m.op, // C9: a troca de tipo confirmada diz o tipo novo
+                }),
+                situacao === 'aplicada' && m.op.tipo !== 'obs' && m.perguntaAForma, // o pedido que tinha saído sem custo
+                depois.total,
+              );
         await this.enviarDaRotina(tenantId, String(x.telefone), texto, situacao === 'recusada' ? OPCOES_DE_AJUDA : null, m.via ?? null);
         if (recado === 'nao_foi') await this.casoDoRecadoDaForma(tenantId, x.unidade_id ?? null, String(x.telefone), m);
         n++;
@@ -4722,7 +4740,7 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
         const partes = [
           { rotulo: `Cupom ${String(d.cup.codigo ?? ben.cupom ?? '').toUpperCase()}`.trim(), cent: d.cup.valido ? paraCentavos(d.cup.desconto || 0) : 0 },
           // O que saiu por conta da loja, e não o nome do plano: ele chega a uma frase inteira (ERR-1977).
-          { rotulo: d.premio.produto ? `Prêmio da fidelidade (${d.premio.produto})` : 'Prêmio da fidelidade', cent: paraCentavos(d.premio.desconto || 0) },
+          { rotulo: d.premio.produto ? `${DESCONTO_DA_FIDELIDADE} (${d.premio.produto})` : DESCONTO_DA_FIDELIDADE, cent: paraCentavos(d.premio.desconto || 0) },
           { rotulo: 'Cashback', cent: paraCentavos(d.cb.desconto || 0) },
         ].filter((p) => p.cent > 0);
         const rateio = ratearCentavos(

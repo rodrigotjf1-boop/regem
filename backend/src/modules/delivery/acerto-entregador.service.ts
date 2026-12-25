@@ -13,7 +13,7 @@ import { modoEntrega } from '../entregador/modo-entrega';
 import { DeliveryService } from './delivery.service';
 import { sqlEsperaOPagamentoOnline } from './deve-materializar';
 import { rawDoPagamento } from './raw-do-pagamento';
-import { centavosDevidosNaPorta } from './valor-na-porta';
+import { centavosDevidosNaPorta, pedidoSemCusto, sqlPagoOuSemCusto } from './valor-na-porta';
 import type { QuemConclui } from './codigo-na-conclusao';
 import {
   comandaDoAcerto,
@@ -272,8 +272,9 @@ export class AcertoEntregadorService {
 
   /**
    * A GAVETA DO ACERTO de um entregador: as comandas dele (abertas desmarcadas na tela — o posicionamento do dono), a soma por
-   * forma com as bandeiras, as que saíram sem entregador, o pago que está com ele (não entra: finaliza sozinho 30 minutos depois
-   * de entregue — AE-14), o seletor dos entregadores e se o caixa de entregas está aberto. Nunca o código do cliente (V169).
+   * forma com as bandeiras, as que saíram sem entregador, o pago — ou o que saiu de graça (o prêmio cobriu tudo) — que está com ele
+   * (não entra: finaliza sozinho 30 minutos depois de entregue — AE-14), o seletor dos entregadores e se o caixa de entregas está
+   * aberto. Nunca o código do cliente (V169).
    */
   async doEntregador(tenantId: string, atual: string | null, entregadorId: string) {
     const ent = await this.entregadorDaEmpresa(tenantId, entregadorId);
@@ -284,13 +285,21 @@ export class AcertoEntregadorService {
       this.delivery.entregadoresParaDespacho(tenantId),
       this.delivery.caixaDeEntregasAberto(tenantId),
       this.db
-        .select({ id: pedidoExterno.id, numero: pedidoExterno.numero, status: pedidoExterno.status, entregueEm: pedidoExterno.entregueEm })
+        .select({
+          id: pedidoExterno.id,
+          numero: pedidoExterno.numero,
+          status: pedidoExterno.status,
+          entregueEm: pedidoExterno.entregueEm,
+          total: pedidoExterno.total,
+          desconto: pedidoExterno.desconto,
+          descontos: pedidoExterno.descontos,
+        })
         .from(pedidoExterno)
         .where(
           and(
             eq(pedidoExterno.tenantId, tenantId),
             inArray(pedidoExterno.status, ['despachado', 'entregue']),
-            eq(pedidoExterno.pago, true),
+            sqlPagoOuSemCusto(),
             eq(pedidoExterno.entregadorId, ent.id),
             isNull(pedidoExterno.deletedAt),
             condUnidadeOuRede(pedidoExterno.unidadeId, atual),
@@ -315,6 +324,8 @@ export class AcertoEntregadorService {
         status: String(p.status),
         entregueEm: iso(p.entregueEm),
         finalizaSozinhoEm: p.status === 'entregue' ? finalizaSozinhoEm(p.entregueEm) : null,
+        // Só no que saiu de graça: a gaveta diz "Sem custo", e não "Pago online".
+        ...(pedidoSemCusto(p) ? { semCusto: true as const } : {}),
       })),
       entregadores: [...seletor.values()].sort(
         (a, b) => String(a.nome ?? '').localeCompare(String(b.nome ?? ''), 'pt-BR') || a.id.localeCompare(b.id),

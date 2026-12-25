@@ -11,7 +11,9 @@
 //      "Finalizar sem código" que concluía direto; a senha é o campo que o PC da loja não guarda; o 403 do servidor
 //      (`CODIGO_DE_ENTREGA`) abre o diálogo; o "finalizar todos" não leva o pedido com código de quem não é presidente;
 //   4) o "Finalizar" com pedidos MARCADOS (`src/lib/finalizar-marcados.ts`, ERR-1886): o pedido com código de quem não é o
-//      presidente sai do lote E abre o diálogo do código (o primeiro; os outros continuam marcados) — antes só avisava.
+//      presidente sai do lote E abre o diálogo do código (o primeiro; os outros continuam marcados) — antes só avisava; o pedido que o
+//      prêmio, o cupom ou o cashback cobriu inteiro conclui direto, como o pago (25/12/2026); e o resultado do lote sai do que o
+//      servidor respondeu a CADA pedido — antes a tela dizia "N finalizado(s)" também quando um deles era recusado.
 // Uso: npm run check:entrega-codigo
 import assert from 'node:assert/strict';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -122,13 +124,13 @@ assert.match(painel, /onEntregue=\{\(p\) => \{\s*setCodigoEntrega\(null\);[\s\S]
 // O gerente, no servidor da loja, com o pedido marcado na caixinha ("FINALIZAR (1)"): o lote só avisava "finalize um a um" e
 // nenhum diálogo abria. Agora o lote não leva o pedido com código de quem não é presidente E abre o diálogo dele.
 const tmp2 = mkdtempSync(join(tmpdir(), 'check-finalizar-marcados-'));
-writeFileSync(
-  join(tmp2, 'finalizar-marcados.mjs'),
-  ts.transpileModule(ler('lib', 'finalizar-marcados.ts'), {
-    compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2020 },
-  }).outputText,
-);
-const { planoDoFinalizar, avisoDosQuePedemCodigo, semOsMarcados } = await import(
+const emJs = (texto) =>
+  ts.transpileModule(texto, { compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2020 } }).outputText;
+writeFileSync(join(tmp2, 'valor-na-porta.mjs'), emJs(ler('lib', 'valor-na-porta.ts')));
+const finalizarJs = emJs(ler('lib', 'finalizar-marcados.ts')).replace(/from (['"])\.\/valor-na-porta\1/, "from './valor-na-porta.mjs'");
+assert.match(finalizarJs, /\.\/valor-na-porta\.mjs/, 'finalizar-marcados: o que abre a conferência não sai da conta do que falta receber');
+writeFileSync(join(tmp2, 'finalizar-marcados.mjs'), finalizarJs);
+const { planoDoFinalizar, avisoDosQuePedemCodigo, semOsMarcados, resultadoDoFinalizar } = await import(
   pathToFileURL(join(tmp2, 'finalizar-marcados.mjs')).href
 );
 rmSync(tmp2, { recursive: true, force: true });
@@ -164,6 +166,14 @@ const comConferencia = planoDoFinalizar([emRotaComCodigo, entregueAReceber], 'ge
 assert.equal(comConferencia.abrirCodigo, null, 'o diálogo do código abriu junto com a conferência');
 assert.deepEqual(ids(comConferencia.noLote), ['d'], 'o entregue (o código já conferido) finaliza no lote');
 assert.match(avisoDosQuePedemCodigo(comConferencia), /^1 pedido\(s\) em rota pedem o código do cliente e continuam marcados/);
+// O pedido que o prêmio do plano cobriu inteiro (o dono, 25/12/2026: "como não tem custo, não tem forma de pagamento"): não abre a
+// conferência — e por isso o diálogo do código, que não divide a tela com ela, abre no mesmo toque.
+const semCusto = { id: 'f', status: 'entregue', pago: false, total: '0.00', desconto: '42.90', codigo: false };
+const comSemCusto = planoDoFinalizar([emRotaComCodigo, semCusto], 'gerente', pede);
+assert.deepEqual(ids(comSemCusto.noLote), ['f']);
+assert.equal(comSemCusto.abrirCodigo?.id, 'a', 'o pedido sem custo segurou o diálogo do código como se fosse abrir a conferência');
+// R$ 0,00 sem desconto nenhum (o canal que não mandou o valor) NÃO é de graça: a conferência continua.
+assert.equal(planoDoFinalizar([emRotaComCodigo, { ...semCusto, desconto: '0.00' }], 'gerente', pede).abrirCodigo, null);
 // Fora de rota não finaliza.
 assert.deepEqual(ids(planoDoFinalizar([emProducao], 'gerente', pede).noLote), []);
 assert.equal(planoDoFinalizar([emProducao], 'gerente', pede).abrirCodigo, null);
@@ -172,6 +182,31 @@ const sel = new Set(['a', 'b']);
 assert.deepEqual([...semOsMarcados(sel, ['a'])], ['b']);
 assert.equal(semOsMarcados(sel, ['z']), sel);
 
+// O resultado do lote pelo que o servidor respondeu a cada um: só conta o que finalizou, a recusa diz o pedido e o motivo, e o que o
+// servidor achou que ainda tem o que receber (a lista estava velha) vai para a conferência.
+const doLote = [{ ...semCusto, numero: 301 }, { id: 'g', numero: 302, status: 'entregue', pago: true }, { id: 'h', numero: 303, status: 'entregue', pago: true }];
+const respondeu = (value) => ({ status: 'fulfilled', value });
+const recusou = (reason) => ({ status: 'rejected', reason });
+assert.deepEqual(resultadoDoFinalizar(doLote, [respondeu({ status: 'concluido' }), respondeu(null), respondeu(undefined)]), {
+  finalizados: 3,
+  conferir: [],
+  recusas: [],
+});
+const misto = resultadoDoFinalizar(doLote, [
+  respondeu({ precisaConferencia: true }),
+  recusou(new Error('Este pedido já foi cancelado.')),
+  respondeu({ status: 'concluido' }),
+]);
+assert.equal(misto.finalizados, 1, 'o recusado e o que foi para a conferência não contam como finalizados');
+assert.deepEqual(ids(misto.conferir), ['f']);
+assert.deepEqual(misto.recusas, ['O pedido #302 não foi finalizado: Este pedido já foi cancelado.']);
+// A recusa sem motivo legível e a resposta que não veio: nunca contam como finalizado.
+assert.deepEqual(resultadoDoFinalizar([doLote[1], doLote[2]], [recusou('caiu')]), {
+  finalizados: 0,
+  conferir: [],
+  recusas: ['O pedido #302 não foi finalizado: erro', 'O pedido #303 não foi finalizado: erro'],
+});
+
 // A tela usa a regra: o lote abre o diálogo do primeiro e deixa marcados os que pedem o código.
 const ini2 = painel.indexOf('async function finalizarEmMassa(');
 assert.ok(ini2 > 0, 'painel: falta o finalizarEmMassa');
@@ -179,6 +214,7 @@ const lote = painel.slice(ini2, painel.indexOf('\n  }\n', ini2));
 assert.match(lote, /planoDoFinalizar\(marcados, cat, pedeOCodigo\)/, 'painel: o "Finalizar" em lote não usa a regra');
 assert.match(lote, /setMarcadosAnd\(new Set\(plano\.pedemCodigo\.map\(\(p\) => p\.id\)\)\)/, 'painel: os que pedem o código não continuam marcados');
 assert.match(lote, /setCodigoEntrega\(\{ pedido: plano\.abrirCodigo/, 'painel: o lote não abre o diálogo do código (ERR-1886)');
+assert.match(lote, /resultadoDoFinalizar\(/, 'painel: o lote diz "finalizado" sem ler o que o servidor respondeu a cada pedido');
 assert.doesNotMatch(painel, /finalize um a um, com o código ou a senha de um gerente/, 'painel: o aviso que não abria nada voltou (ERR-1886)');
 // A entrega confirmada e a conferência tiram da seleção só o que saiu.
 assert.match(painel, /onEntregue=\{\(p\) => \{[\s\S]*?setMarcadosAnd\(\(s\) => semOsMarcados\(s, \[p\.id\]\)\)/, 'painel: a entrega confirmada não sai da seleção');

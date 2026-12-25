@@ -37,6 +37,8 @@ export interface EntregaNoDespacho {
   troco: number;
   /** As formas na porta, na ordem ("Dinheiro", "Crédito"). */
   formas: string[];
+  /** O pedido saiu de graça (o prêmio do plano, o cupom ou o cashback cobriu tudo): "Sem custo", nunca "Pago online". */
+  semCusto?: true;
 }
 
 /** Um entregador no "Quem leva?": "na loja" (nada em rota) ou "em rota com 2 pedidos (saiu 18:30)". */

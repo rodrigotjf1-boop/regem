@@ -12,7 +12,8 @@ import {
   forwardRef,
 } from '@nestjs/common';
 import { repetirNoImpasse } from '../../common/repetir-no-impasse';
-import { centavosDevidosNaPorta, centavosPrePagos, parcelasReconciliadas, reaisDeCentavos } from './valor-na-porta';
+import { centavosDevidosNaPorta, centavosPrePagos, nadaAReceberNaPorta, parcelasReconciliadas, reaisDeCentavos, sqlPagoOuSemCusto } from './valor-na-porta';
+import { linhasDeDesconto } from '../../common/desconto-da-fidelidade';
 import { enfileirarComandoEdge } from '../../common/edge-comando';
 import { CANAL_REDE, PV_VALIDO, abrirChaveRede, cifrarChaveRede } from '../../common/credencial-rede';
 import { validarCredencialRede } from '../../common/erede';
@@ -699,13 +700,14 @@ export class DeliveryService {
     // RETIRADA FINALIZADA PELO CANAL (ex.: Anota Aí check 3, "finalizado" = o cliente já levou). Auditoria do KDS
     // (11/11/2026): a loja finaliza a retirada no painel do canal e não no balcão do Regem — 610 retiradas da Anota Aí em
     // 60 dias ficaram "pronto" para sempre, com o cartão da cozinha aberto e o estoque sem baixar.
-    //  · JÁ PAGA (online): conclui de verdade — baixa o estoque, concilia, e o gatilho da mig 330 fecha o cartão;
+    //  · JÁ PAGA (online) ou SEM NADA A RECEBER (o prêmio cobriu tudo — pedido do dono, 25/12/2026): conclui de verdade — baixa
+    //    o estoque, concilia, e o gatilho da mig 330 fecha o cartão;
     //  · A PAGAR NA RETIRADA: continua 'pronto' no Regem, porque concluir aqui lançaria um dinheiro que ninguém recebeu
     //    em caixa nenhum — a cobrança fica no balcão ("Cobrar e entregar", entregarBalcao). Mas a COZINHA terminou: o
     //    cartão sai do KDS como entregue.
     // O 'cancelado' da plataforma continua encerrando (não é rebaixado).
     const retiradaFinalizadaPeloCanal = novoStatus === 'concluido' && row.tipo === 'retirada';
-    if (retiradaFinalizadaPeloCanal && !DeliveryService.retiradaPaga(row)) {
+    if (retiradaFinalizadaPeloCanal && !DeliveryService.retiradaPaga(row) && !nadaAReceberNaPorta(row)) {
       novoStatus = 'pronto';
       // Só os cartões ABERTOS fecham (o cancelado fica cancelado — `fecharCartoesEntregues`).
       // O fechamento é o EFEITO que o "finalizado" do canal pede (INT-R1-80, auditoria de Integrações d8e23ffe, V20/V43): antes a
@@ -793,6 +795,8 @@ export class DeliveryService {
       try {
         [upd] = await this.db.transaction(async (tx: any) => {
           const r = await gravar(tx);
+          // Sem nada a receber, o pedido já sai quitado, com a venda no que o cliente pagou (a mesma conta do balcão e do painel).
+          if (r[0]) r[0] = await this.quitarSemReceber(tx, tenantId, r[0]);
           if (r[0]?.comandaId) await this.vendas.baixarEstoqueExterno(tenantId, r[0].comandaId, true, tx);
           return r;
         });
@@ -2067,6 +2071,8 @@ export class DeliveryService {
       clientePedidosCount: r.clienteTelefone ? counts.get(r.clienteTelefone) ?? 1 : 1,
       // Forma de pagamento unificada (rótulo do Regem) — o campo cru fica em formaPagamento.
       formaPagamentoLabel: normalizarFormaPagamento(r.formaPagamento, r.raw).label,
+      // O desconto em linhas com o nome de cada uma ("Desconto plano fidelidade" separado do cupom), prontas para a gaveta e a conferência.
+      descontoLinhas: linhasDeDesconto(r),
     }));
   }
 
@@ -2651,7 +2657,7 @@ export class DeliveryService {
     const novo = ped.tipo === 'retirada' && proximo === 'despachado' ? 'concluido' : proximo;
     // Totem em DINHEIRO ainda não pago não sai da lista pelo "avançar" (pedido do dono, 16/11/2026: "pode sumir da tela de
     // retiradas/encomendas, porém somente quando pago"): a cobrança é o "Cobrar e entregar" da Retirada (`entregarBalcao`).
-    if (novo === 'concluido' && !ped.pago && DeliveryService.grupoCanal(ped.canal ?? '') === 'totem')
+    if (novo === 'concluido' && !nadaAReceberNaPorta(ped) && DeliveryService.grupoCanal(ped.canal ?? '') === 'totem')
       throw new BadRequestException(
         'Pedido do totem ainda não foi pago: cobre em PDV · Balcão › Retirada / Encomendas, no "Cobrar e entregar".',
       );
@@ -2683,11 +2689,17 @@ export class DeliveryService {
     // Gravação CONDICIONAL à etapa lida (V43): dois "pronto" ao mesmo tempo (duas estações terminando juntas, o "Finalizar
     // todos" com 8 em paralelo, dois cliques) faziam o segundo reler 'pronto' e avançar para despachado — mandando o
     // dispatch ao canal e o rastreio ao cliente (auditoria do KDS, 11/11/2026). Só um avança; o outro recebe 409.
-    const [row] = await this.db
-      .update(pedidoExterno)
-      .set(patch)
-      .where(and(eq(pedidoExterno.id, id), eq(pedidoExterno.status, ped.status)))
-      .returning();
+    // O que conclui SEM NADA A RECEBER (o prêmio cobriu tudo) sai quitado na mesma gravação, sem forma e sem caixa.
+    const semReceber = novo === 'concluido' && !ped.pago && nadaAReceberNaPorta(ped);
+    const row = semReceber
+      ? await this.concluirSemReceber(tenantId, id, ped.status, patch)
+      : (
+          await this.db
+            .update(pedidoExterno)
+            .set(patch)
+            .where(and(eq(pedidoExterno.id, id), eq(pedidoExterno.status, ped.status)))
+            .returning()
+        )[0];
     if (!row) {
       // Perdeu a corrida da gravação. Com `de`: se o outro levou o pedido exatamente para onde este queria, é a mesma
       // intenção — devolve o pedido como ficou, sem repetir os avisos aos canais.
@@ -3029,7 +3041,8 @@ export class DeliveryService {
     return row;
   }
 
-  // Finaliza a entrega (Painel de controle, Fase 5). Pago online conclui direto;
+  // Finaliza a entrega (Painel de controle, Fase 5). Pago online — ou sem nada a receber, com o
+  // prêmio cobrindo tudo — conclui direto, sem forma e sem caixa;
   // a-receber exige a CONFERÊNCIA (forma recebida) e registra o valor no caixa de
   // entregas (turno 'delivery' aberto) antes de concluir. Sem forma no a-receber,
   // devolve { precisaConferencia } para o front abrir o modal.
@@ -3064,8 +3077,9 @@ export class DeliveryService {
         });
       return row;
     };
-    // Pago online (ou já quitado): conclui direto, sem conferência.
-    if (ped.pago) return concluido(await this.avancar(tenantId, id));
+    // Pago online, já quitado ou SEM NADA A RECEBER (pedido do dono, 25/12/2026: "como não tem custo, não tem forma de pagamento"):
+    // conclui direto, sem conferência e sem caixa. A forma que uma tela antiga ainda mande é ignorada — não há o que receber.
+    if (nadaAReceberNaPorta(ped)) return concluido(await this.avancar(tenantId, id));
     // A-receber: precisa da forma recebida (conferência). Split → rótulo combinado.
     let formaFinal = String(opts.forma ?? '').trim().toLowerCase();
     if (opts.pagamentos?.length) {
@@ -3568,6 +3582,7 @@ export class DeliveryService {
   // Entrega no balcão: conclui um pedido de retirada/encomenda. Se for A-PAGAR
   // (não pago online), joga o valor no caixa (turno) ABERTO do atendente (origem
   // 'pdv' do terminal). Pago online → só conclui (não entra no caixa). mig 132.
+  // Sem nada a receber (o prêmio cobriu tudo, 25/12/2026) → só conclui também: não pede forma nem caixa aberto.
   async entregarBalcao(
     tenantId: string,
     atorId: string | null,
@@ -3600,7 +3615,10 @@ export class DeliveryService {
     // A-pagar: precisa do caixa do atendente aberto para receber o valor.
     let sessaoId: string | null = null;
     let formaCobrada = '';
-    if (!ped.pago) {
+    const semReceber = !ped.pago && nadaAReceberNaPorta(ped);
+    if (ped.pago) {
+      patch.pagoOnline = true;
+    } else if (!semReceber) {
       const [sessao] = await this.db
         .select({ id: caixaSessao.id })
         .from(caixaSessao)
@@ -3623,14 +3641,14 @@ export class DeliveryService {
         const { formaLabel } = this.linhasDoSplit(dados.pagamentos);
         if (formaLabel) formaCobrada = formaLabel;
       }
-    } else {
-      patch.pagoOnline = true;
     }
     // A cobrar: a divisão, a conclusão e o lançamento no caixa entram juntos, uma vez só (ERR-579).
     const lancado = { centavosNoTurno: 0 };
     const row = sessaoId
       ? await this.gravarRecebimento(tenantId, id, { sessaoId, forma: formaCobrada, pagamentos: dados?.pagamentos, patch, lancado })
-      : (await this.db.update(pedidoExterno).set(patch).where(eq(pedidoExterno.id, id)).returning())[0];
+      : semReceber
+        ? await this.concluirSemReceber(tenantId, id, ped.status, patch)
+        : (await this.db.update(pedidoExterno).set(patch).where(eq(pedidoExterno.id, id)).returning())[0];
     if (!row) throw new ConflictException('O pedido já foi pago ou mudou agora. A tela vai atualizar.');
     // O RECEBIMENTO NO CAIXA NA AUDITORIA (frente do caixa, 22/12/2026): as 105 retiradas do Anota AI de 11/12 a 21/12
     // entraram no turno 1 de 21/12 pelo "Cobrar e entregar" sem nenhuma linha na trilha — ninguém sabia quem cobrou nem que
@@ -4236,6 +4254,42 @@ export class DeliveryService {
   }
 
   /**
+   * Conclui o pedido que NÃO tem nada a receber (`nadaAReceberNaPorta`): o prêmio, o cupom ou o cashback cobriu tudo, ou o sinal de
+   * 100% já foi pago. Não pede forma nem caixa. O pedido é relido TRAVADO: `null` = ele mudou de etapa ou ganhou algo a cobrar (o
+   * cliente acrescentou um item) entre a leitura e a gravação — quem chama avisa que mudou, e a tela relê com o valor novo.
+   * A trava segue a ordem do recebimento (o pedido e depois o lançamento da venda), sem caixa nenhum no meio.
+   */
+  private concluirSemReceber(tenantId: string, id: string, de: string, patch: Record<string, unknown>): Promise<any | null> {
+    return repetirNoImpasse(() =>
+      this.db.transaction(async (tx: any) => {
+        const esteAqui = and(eq(pedidoExterno.id, id), eq(pedidoExterno.tenantId, tenantId));
+        const [atual] = await tx.select().from(pedidoExterno).where(esteAqui).for('update');
+        if (!atual || atual.status !== de || !nadaAReceberNaPorta(atual)) return null;
+        const [row] = await tx.update(pedidoExterno).set({ ...patch, updatedAt: new Date() }).where(esteAqui).returning();
+        return this.quitarSemReceber(tx, tenantId, row);
+      }),
+    );
+  }
+
+  /**
+   * O pedido concluído sem nada a receber fica QUITADO, na transação de quem o concluiu: não vira "a receber" de ninguém, e a venda
+   * passa a valer o que o cliente pagou — R$ 0,00, ou "online" no sinal de 100% — fora de qualquer turno. Sem isto, a soma dos itens
+   * (o valor de quando a venda nasceu) seguia no saldo do Financeiro como se o cliente tivesse pago. A forma do pedido não muda:
+   * ninguém escolheu uma. Com algo a receber, ou já pago, devolve a linha como está.
+   */
+  private async quitarSemReceber(tx: any, tenantId: string, row: any): Promise<any> {
+    if (!row || row.pago || !nadaAReceberNaPorta(row)) return row;
+    const [quitado] = await tx
+      .update(pedidoExterno)
+      .set({ pago: true, statusPagamento: 'aprovado' })
+      .where(and(eq(pedidoExterno.id, row.id), eq(pedidoExterno.tenantId, tenantId)))
+      .returning();
+    if (row.comandaId)
+      await this.lancarRecebimentoNoCaixa(tx, tenantId, row.comandaId, null, '', 0, [], centavosPrePagos(row.pagamentos, row.total, row));
+    return quitado;
+  }
+
+  /**
    * A cobrança no balcão na trilha (frente do caixa, 22/12/2026): `recebeu_pedido_no_caixa` com o turno, a forma, o valor que
    * entrou nele, o pedido (número e canal) e o dia do pedido — `deOutroDia` quando ele é de antes do dia em que o turno abriu,
    * no fuso da loja (a régua de `lerRecebimentosDeOutroDia`, a do fechamento). A leitura do dia que falha não impede o registro.
@@ -4295,12 +4349,13 @@ export class DeliveryService {
    * sobra; e o pagamento dividido ia como uma linha só, "dinheiro + pix", que não casava com o contado por forma.
    * A parte que o cliente já pagou no canal (CAR-D-04) vira uma entrada "online" SEM turno: é receita, mas não passa pela gaveta.
    * A venda com mais de um lançamento (caso antigo) segue como era: só ganha o turno e a forma.
+   * `sessaoId` nulo = o pedido sem nada a receber (`quitarSemReceber`): nenhum caixa recebeu nada, então não há turno nem forma.
    */
   private async lancarRecebimentoNoCaixa(
     tx: any,
     tenantId: string,
     comandaId: string,
-    sessaoId: string,
+    sessaoId: string | null,
     forma: string,
     devidoCent: number,
     linhas: { forma: string; valor: number }[],
@@ -4327,16 +4382,17 @@ export class DeliveryService {
     if (devidoCent <= 0 && prePagoCent <= 0) {
       await tx
         .update(lancamentoCaixa)
-        .set({ sessaoId, forma: forma || 'dinheiro', valor: '0.00' })
+        .set(sessaoId ? { sessaoId, forma: forma || 'dinheiro', valor: '0.00' } : { valor: '0.00' })
         .where(
           and(
             daVenda,
             isNull(lancamentoCaixa.estornoDe),
-            or(isNull(lancamentoCaixa.sessaoId), eq(lancamentoCaixa.sessaoId, sessaoId)),
+            sessaoId ? or(isNull(lancamentoCaixa.sessaoId), eq(lancamentoCaixa.sessaoId, sessaoId)) : isNull(lancamentoCaixa.sessaoId),
           ),
         );
       return { centavosNoTurno: 0 };
     }
+    if (!sessaoId) return { centavosNoTurno: 0 }; // já pago antes, com a venda em mais de um lançamento: fica como está
     if (vendas.length !== 1 || devidoCent <= 0) {
       await tx.update(lancamentoCaixa).set({ sessaoId, forma: forma || 'dinheiro' }).where(daVenda);
       return { centavosNoTurno: vendas.reduce((s: number, v: any) => s + Math.round(Number(v.valor || 0) * 100), 0) };
@@ -7270,6 +7326,7 @@ export class DeliveryService {
       aReceber: number;
       troco: number;
       partes: ParteNoDespacho[];
+      semCusto?: true;
     }[];
   }> {
     const unicos = [...new Set(ids.filter(Boolean).map(String))];
@@ -7284,6 +7341,8 @@ export class DeliveryService {
         status: pedidoExterno.status,
         pago: pedidoExterno.pago,
         total: pedidoExterno.total,
+        desconto: pedidoExterno.desconto,
+        descontos: pedidoExterno.descontos,
         valorPagoCliente: pedidoExterno.valorPagoCliente,
         trocoPara: pedidoExterno.trocoPara,
         pagamentos: pedidoExterno.pagamentos,
@@ -7342,6 +7401,8 @@ export class DeliveryService {
         entregadorId: pedidoExterno.entregadorId,
         pago: pedidoExterno.pago,
         total: pedidoExterno.total,
+        desconto: pedidoExterno.desconto,
+        descontos: pedidoExterno.descontos,
         valorPagoCliente: pedidoExterno.valorPagoCliente,
         trocoPara: pedidoExterno.trocoPara,
         pagamentos: pedidoExterno.pagamentos,
@@ -7613,7 +7674,9 @@ export class DeliveryService {
 
   /**
    * O PAGO ENTREGUE HÁ 30 MINUTOS FINALIZA SOZINHO (AE-14, pedido do dono de 07/12/2026): não há o que conferir, então a rotina
-   * chama o MESMO "Finalizar" da tela (a baixa do estoque, a venda e o aviso ao canal). Só o pago e só o "entregue": o em rota
+   * chama o MESMO "Finalizar" da tela (a baixa do estoque, a venda e o aviso ao canal). O que saiu DE GRAÇA também (o prêmio cobriu
+   * tudo, 25/12/2026): não há o que receber, e sem isto a entrega sem custo ficava "entregue" para sempre, esperando uma
+   * conferência de R$ 0,00. Só o pago (ou de graça) e só o "entregue": o em rota
    * não, porque o código do cliente continua valendo. Os 30 minutos se contam pela hora do banco (V144). Na NUVEM, a loja com o
    * servidor ligado fica com ele (V53) — o pulo vai no `where` (V84), a mesma régua do `edgeAtivo`. A empresa vai na frente da
    * consulta: o índice dos pedidos começa por ela (`idx_pedext_tenant_status`). Na ordem da entrega, até `limite` por volta;
@@ -7632,7 +7695,7 @@ export class DeliveryService {
       select p.tenant_id::text as tenant_id, p.id::text as id, p.unidade_id::text as unidade_id, p.numero
         from empresa e
         join pedido_externo p on p.tenant_id = e.id and p.status = 'entregue'
-       where p.pago = true
+       where ${sqlPagoOuSemCusto('p')}
          and p.deleted_at is null
          and p.entregue_em is not null
          and p.entregue_em <= now() - make_interval(mins => ${MINUTOS_PARA_FINALIZAR_O_PAGO})
@@ -7658,11 +7721,14 @@ export class DeliveryService {
       try {
         // A gravação do "Finalizar" do pago (`finalizar` → `avancar`: entregue → concluído, condicional à etapa lida), feita
         // aqui para saber se foi ESTA volta que concluiu — o pedido concluído por alguém no meio não vira "finalizou sozinho".
-        const [row] = await this.db
+        const concluir = { status: 'concluido', concluidoEm: new Date(), updatedAt: new Date() };
+        const [pago] = await this.db
           .update(pedidoExterno)
-          .set({ status: 'concluido', concluidoEm: new Date(), updatedAt: new Date() })
+          .set(concluir)
           .where(and(eq(pedidoExterno.id, id), eq(pedidoExterno.tenantId, tenantId), eq(pedidoExterno.status, 'entregue'), eq(pedidoExterno.pago, true)))
           .returning();
+        // O que saiu de graça ainda não está pago: conclui já quitado, na mesma gravação.
+        const row = pago ?? (await this.concluirSemReceber(tenantId, id, 'entregue', concluir));
         if (!row) continue; // mudou no meio (cancelado, finalizado por alguém): fica como está
         finalizados.push(id);
         await this.auditoria
@@ -7684,11 +7750,11 @@ export class DeliveryService {
       } catch (e: any) {
         // O que mudou no meio (cancelado, finalizado por alguém) fica como está: não é falha.
         const [agora] = await this.db
-          .select({ status: pedidoExterno.status, pago: pedidoExterno.pago })
+          .select()
           .from(pedidoExterno)
           .where(and(eq(pedidoExterno.tenantId, tenantId), eq(pedidoExterno.id, id)))
           .catch(() => [] as any[]);
-        if (agora && (agora.status !== 'entregue' || agora.pago !== true)) continue;
+        if (agora && (agora.status !== 'entregue' || !nadaAReceberNaPorta(agora))) continue;
         falhas.push({ id, tenantId, erro: String(e?.message ?? e) });
       }
     }

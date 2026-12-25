@@ -23,6 +23,8 @@ import { ehPausaDeCancelar } from '@/lib/pausa-de-cancelar';
 import { textoDoTelefone } from '@/lib/telefone-do-pedido';
 import { canalDoPedidoDoDelivery } from '@/lib/preco-do-canal';
 import { numerosDoCartao } from '@/lib/numero-do-pedido';
+import { descontoEmLinhas } from '@/lib/descontos-do-pedido';
+import { nadaAReceberNaPorta, pedidoSemCusto } from '@/lib/valor-na-porta';
 
 // Os canais em que quem manda no pedido é a plataforma: o Regem não altera (a mesma lista do servidor,
 // `CANAIS_SEM_ALTERACAO` em `backend/src/modules/pedido-alterado/pedido-alterado.ts`).
@@ -483,11 +485,16 @@ export function PedidoDetalhe({
                   <span className="font-semibold">📝 Observação do pedido:</span> {p.observacao}
                 </p>
               )}
-              <p className="text-xs">
-                {p.pago ? <span className="font-bold text-ok">Pago</span> : <span className="font-bold text-warn">Paga na entrega</span>}
-                {p.formaPagamento ? ` · ${p.formaPagamento}` : ''}
-                {p.trocoPara != null && Number(p.trocoPara) > 0 ? ` · troco p/ ${brl(Number(p.trocoPara))}` : ''}
-              </p>
+              {/* O pedido que o prêmio, o cupom ou o cashback cobriu inteiro não tem forma de pagamento (25/12/2026). */}
+              {pedidoSemCusto(p) ? (
+                <p className="text-xs font-bold text-ok">Sem custo: nada a cobrar</p>
+              ) : (
+                <p className="text-xs">
+                  {nadaAReceberNaPorta(p) ? <span className="font-bold text-ok">Pago</span> : <span className="font-bold text-warn">Paga na entrega</span>}
+                  {p.formaPagamento ? ` · ${p.formaPagamento}` : ''}
+                  {p.trocoPara != null && Number(p.trocoPara) > 0 ? ` · troco p/ ${brl(Number(p.trocoPara))}` : ''}
+                </p>
+              )}
               {p.entregadorNome && p.logistica?.modo !== 'logistica_canal' && (
                 <p className="text-xs font-medium">🛵 {p.entregadorNome}{p.entregadorTelefone ? ` · 📞 ${p.entregadorTelefone}` : ''}</p>
               )}
@@ -526,9 +533,9 @@ export function PedidoDetalhe({
 
             {/* Totais */}
             <div className="mt-2 space-y-0.5 border-t border-border pt-2 text-xs text-muted-foreground">
-              {Number(p.desconto) > 0 && (
-                <div className="flex justify-between"><span>Desconto</span><span>- {brl(Number(p.desconto))}</span></div>
-              )}
+              {descontoEmLinhas(p).map((d) => (
+                <div key={d.rotulo} className="flex justify-between gap-2"><span>{d.rotulo}</span><span className="whitespace-nowrap">- {brl(d.valor)}</span></div>
+              ))}
               {Number(p.taxaEntrega) > 0 && (
                 <div className="flex justify-between"><span>Taxa de entrega</span><span>{brl(Number(p.taxaEntrega))}</span></div>
               )}

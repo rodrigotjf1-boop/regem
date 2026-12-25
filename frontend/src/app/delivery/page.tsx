@@ -37,13 +37,14 @@ import { useTempoAgora } from '@/components/delivery/tempo/use-tempo-agora';
 import { FaixasDoTempo } from '@/components/delivery/tempo/faixas-do-tempo';
 import { BotaoDaChuva } from '@/components/delivery/tempo/botao-da-chuva';
 import { lerValorDigitado } from '@/lib/valor-digitado';
-import { centavosAReceber } from '@/lib/valor-na-porta';
+import { centavosAReceber, nadaAReceberNaPorta, pedidoSemCusto } from '@/lib/valor-na-porta';
+import { descontoEmLinhas } from '@/lib/descontos-do-pedido';
 import { aguardaAgendado, horaDe, rotuloDoAgendado } from '@/lib/agendado-aguarda';
 import { textoDoTelefone } from '@/lib/telefone-do-pedido';
 import { QuemLevaDialogo } from '@/components/delivery/quem-leva-dialogo';
 import { PedidoNaLojaDialogo } from '@/components/delivery/pedido-na-loja-dialogo';
 import { recusasDoAvancar, recusouPorEstarNaLoja, type PedidoNaLoja } from '@/lib/pedido-na-loja';
-import { avisoDosQuePedemCodigo, planoDoFinalizar, semOsMarcados } from '@/lib/finalizar-marcados';
+import { avisoDosQuePedemCodigo, planoDoFinalizar, resultadoDoFinalizar, semOsMarcados } from '@/lib/finalizar-marcados';
 import { OfertaNoPedido } from '@/components/delivery/oferta-ao-mei';
 import { RecadoDaEntrega } from '@/components/delivery/recado-da-entrega';
 import { useOfertasNoPainel } from '@/components/delivery/use-ofertas';
@@ -662,8 +663,8 @@ export default function DeliveryPage() {
     despacharFlow(aDespachar);
   }
 
-  // Finaliza em massa os "em andamento" marcados. Pagos online concluem direto; os
-  // a-receber entram na FILA de conferência (abre a tela p/ cada um antes de concluir).
+  // Finaliza em massa os "em andamento" marcados. Os que não têm nada a receber (pago online, ou o prêmio cobriu tudo) concluem
+  // direto; os a-receber entram na FILA de conferência (abre a tela p/ cada um antes de concluir).
   // Em rota com o código pedido: só o presidente finaliza sem ele (07/12/2026); para os outros, um a um pelo diálogo do
   // código — o código do cliente ou a senha de um gerente. Eles continuam marcados e o diálogo do primeiro abre já (ERR-1886:
   // antes o lote só avisava "finalize um a um" e nada abria — com o pedido marcado, o gerente não tinha por onde finalizar).
@@ -679,14 +680,18 @@ export default function DeliveryPage() {
     if (aviso) toast.info(aviso);
     const alvos = plano.noLote;
     if (!alvos.length) return;
-    const online = alvos.filter((p) => p.pago);
-    const aReceber = alvos.filter((p) => !p.pago);
-    if (online.length) await Promise.allSettled(online.map((p) => api.finalizarDelivery(p.id)));
+    const direto = alvos.filter((p) => nadaAReceberNaPorta(p));
+    const { finalizados, conferir, recusas } = resultadoDoFinalizar(
+      direto,
+      await Promise.allSettled(direto.map((p) => api.finalizarDelivery(p.id))),
+    );
+    if (finalizados) toast.success(`${finalizados} pedido(s) finalizado(s).`);
+    for (const r of recusas) toast.error(r);
+    const aReceber = [...alvos.filter((p) => !nadaAReceberNaPorta(p)), ...conferir];
     if (aReceber.length) {
       setFilaConferencia(aReceber); // abre a conferência de cada a-receber
     } else {
       await reload();
-      toast.success(`${online.length} pedido(s) finalizado(s).`);
     }
   }
 
@@ -1724,7 +1729,14 @@ function PreviewPedido({ pedido: p, onAbrirDetalhe, className }: { pedido: any; 
         </div>
         <div className="flex flex-wrap gap-x-3 gap-y-0.5 border-y border-border py-1.5 text-xs">
           <span className="text-muted-foreground">{dataCurta(p.criadoEm)} · {hora(p.criadoEm)}</span>
-          {p.pago ? <span className="font-bold text-ok">Pago online</span> : <span className="font-bold text-warn">A pagar {p.formaPagamento ? `· ${formaLabel(p.formaPagamento)}` : ''}</span>}
+          {/* "Sem custo": o prêmio do plano, o cupom ou o cashback cobriu tudo — não tem forma de pagamento (25/12/2026). */}
+          {pedidoSemCusto(p) ? (
+            <span className="font-bold text-ok">Sem custo</span>
+          ) : nadaAReceberNaPorta(p) ? (
+            <span className="font-bold text-ok">Pago online</span>
+          ) : (
+            <span className="font-bold text-warn">A pagar {p.formaPagamento ? `· ${formaLabel(p.formaPagamento)}` : ''}</span>
+          )}
           {p.trocoPara != null && Number(p.trocoPara) > 0 && <span className="text-muted-foreground">troco p/ {brl(Number(p.trocoPara))}</span>}
           {textoEntregadorDoCanal(p.logistica)
             ? <SeloEntregadorDoCanal l={p.logistica} />
@@ -1735,7 +1747,9 @@ function PreviewPedido({ pedido: p, onAbrirDetalhe, className }: { pedido: any; 
         {/* Como no Anota AI (dono, 28/10/2026): o produto e, embaixo, recuadas, as escolhas — uma por linha. */}
         <ItensDoPedido itens={itens} compacto valor={valorDaLinha} />
         <div className="space-y-0.5 border-t border-border pt-1.5 text-xs">
-          {p.desconto != null && Number(p.desconto) > 0 && <div className="flex justify-between text-ok"><span>Desconto</span><span className="font-mono">- {brl(Number(p.desconto))}</span></div>}
+          {descontoEmLinhas(p).map((d) => (
+            <div key={d.rotulo} className="flex justify-between gap-2 text-ok"><span>{d.rotulo}</span><span className="whitespace-nowrap font-mono">- {brl(d.valor)}</span></div>
+          ))}
           {p.taxaEntrega != null && Number(p.taxaEntrega) > 0 && <div className="flex justify-between text-muted-foreground"><span>Taxa de entrega</span><span className="font-mono">{brl(Number(p.taxaEntrega))}</span></div>}
           <div className="flex justify-between text-sm font-bold"><span>Total</span><span className="font-mono">{brl(Number(p.total))}</span></div>
         </div>

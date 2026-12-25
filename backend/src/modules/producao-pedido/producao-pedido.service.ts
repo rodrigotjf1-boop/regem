@@ -1996,13 +1996,14 @@ export class ProducaoPedidoService {
         ...(dados.taxaEntrega != null ? [`Entrega: ${money(dados.taxaEntrega)}`] : []),
         ...(Array.isArray(dados.taxasExtras) ? dados.taxasExtras.map((t: any) => `${textoNaVia(t.rotulo)}: ${money(t.valor)}`) : []),
       ],
-      // Pago online: o entregador não cobra nada — "COBRAR R$ 0,00" parecia defeito.
+      // Pago online: o entregador não cobra nada — "COBRAR R$ 0,00" parecia defeito. O que saiu de graça (o prêmio do plano, o
+      // cupom ou o cashback cobriu tudo) ninguém pagou: só "NADA A COBRAR" (pedido do dono, 25/12/2026).
       cobrarCliente: () =>
         dados.cobrarCliente == null
           ? []
           : Number(dados.cobrarCliente) > 0
             ? [`COBRAR ${money(dados.cobrarCliente)}`]
-            : ['PAGO - NADA A COBRAR'],
+            : [dados.semCusto ? 'NADA A COBRAR' : 'PAGO - NADA A COBRAR'],
       bandeiras: () => (dados.bandeiras ? [`Bandeira: ${dados.bandeiras}`] : []),
       qrcode: () => (dados.qrData ? [`@QR:${dados.qrData}`] : []),
       // Movimentos de caixa (Fase 3 — sangria/suprimento/fechamento)

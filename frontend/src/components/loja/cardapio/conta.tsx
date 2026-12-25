@@ -13,6 +13,7 @@ import { EscolhasDaEntrada, type Promocoes } from './escolhas-da-entrada';
 import { AlbumDaConta, type AlbumDoCliente } from './album-da-conta';
 import { MetaDaConta, type MetaDoCliente } from './meta-da-conta';
 import { dataCivil, rotuloDoCupom } from './cupom-na-tela';
+import { descontoEmLinhas } from '@/lib/descontos-do-pedido';
 import { emPontos, faltamPontos, itemQuePontua, nomeDoPlano, premioNestePedido, regraDoPonto } from '@/lib/premio-do-plano';
 import { diaDoPrazo, EscolherProdutoDoPremio } from './premio-no-fechamento';
 
@@ -459,7 +460,6 @@ function PedidoDetalhe({ c, pedido, onFechar, onMudou }: { c: Cardapio; pedido: 
   const [detalhe, setDetalhe] = useState('');
   const ct = getClienteToken(token) ?? '';
   const fin = finalizado(pedido.status);
-  const desconto = Number(pedido.desconto ?? 0);
   const taxa = Number(pedido.taxaEntrega ?? 0);
   // Busca o status completo (traz agendamento + sinal + prazo de cancelamento).
   const [full, setFull] = useState<any>(null);
@@ -570,10 +570,10 @@ function PedidoDetalhe({ c, pedido, onFechar, onMudou }: { c: Cardapio; pedido: 
               <dd>{hhmm(pedido.canceladoEm)}</dd>
             </div>
           )}
-          {(pedido.formaPagamento || pedido.bandeira) && (
+          {(pedido.semCusto || pedido.formaPagamento || pedido.bandeira) && (
             <div>
               <dt>Pagamento</dt>
-              <dd>{pedido.bandeira || pedido.formaPagamento}</dd>
+              <dd>{pedido.semCusto ? 'Nada a pagar' : pedido.bandeira || pedido.formaPagamento}</dd>
             </div>
           )}
         </dl>
@@ -592,12 +592,15 @@ function PedidoDetalhe({ c, pedido, onFechar, onMudou }: { c: Cardapio; pedido: 
               <span>{brl(taxa)}</span>
             </div>
           )}
-          {desconto > 0 && (
-            <div className="gr">
-              <span>Desconto{pedido.cupom ? ` (${pedido.cupom})` : ''}</span>
-              <span>− {brl(desconto)}</span>
+          {descontoEmLinhas(pedido).map((d) => (
+            <div key={d.rotulo} className="gr">
+              <span>
+                {d.rotulo}
+                {pedido.cupom && d.rotulo === 'Desconto' ? ` (${pedido.cupom})` : ''}
+              </span>
+              <span>− {brl(d.valor)}</span>
             </div>
-          )}
+          ))}
           <div className="tt">
             <span>Total</span>
             <span>{brl(Number(pedido.total))}</span>
@@ -621,7 +624,9 @@ function PedidoDetalhe({ c, pedido, onFechar, onMudou }: { c: Cardapio; pedido: 
                   <div className="c-pay">
                     <button type="button" className="p-btn2" disabled={busy} onClick={() => solicitarAlteracao('endereco')}>Endereço de entrega</button>
                     <button type="button" className="p-btn2" disabled={busy} onClick={() => solicitarAlteracao('pedido')}>Itens do pedido</button>
-                    <button type="button" className="p-btn2" disabled={busy} onClick={() => solicitarAlteracao('pagamento')}>Forma de pagamento</button>
+                    {!pedido.semCusto && (
+                      <button type="button" className="p-btn2" disabled={busy} onClick={() => solicitarAlteracao('pagamento')}>Forma de pagamento</button>
+                    )}
                   </div>
                   <button type="button" className="c-link" onClick={() => setAlterar(false)}>Desistir da alteração</button>
                 </div>
