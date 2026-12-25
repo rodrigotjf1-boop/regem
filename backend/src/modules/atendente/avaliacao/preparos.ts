@@ -7,6 +7,7 @@ import {
   BAIRROS_DA_LOJA,
   ID_DO_ENTREGADOR_DA_AVALIACAO,
   LOJA_DE_AVALIACAO,
+  VITRINE_DA_AVALIACAO,
   idDaFidelidadeDaAvaliacao,
   idDoCashbackDaAvaliacao,
   idDoProduto,
@@ -181,6 +182,24 @@ async function semearBeneficios(db: DrizzleDB, telefone: string): Promise<void> 
 }
 
 /**
+ * O CLIENTE COM O PRÊMIO PRONTO (a situação B21, ERR-1977 — 25/12/2026): os 10 pontos da fidelidade e o prêmio que eles deram, com o
+ * custo e o prazo do plano, como o `gerarResgate` grava — o saldo de pontos volta a zero pelo gatilho.
+ */
+async function semearPremio(db: DrizzleDB, telefone: string): Promise<void> {
+  const t = ID_DA_EMPRESA_DE_AVALIACAO;
+  const tel = telefone.replace(/^55/, '');
+  const { meta, prazoDias } = VITRINE_DA_AVALIACAO.fidelidade;
+  await db.transaction(async (tx) => {
+    await tx.execute(sql`
+      insert into fidelidade_ponto (tenant_id, plano_id, telefone, pedido_id)
+      select ${t}::uuid, ${idDaFidelidadeDaAvaliacao()}::uuid, ${tel}, gen_random_uuid() from generate_series(1, ${meta}::int)`);
+    await tx.execute(sql`
+      insert into fidelidade_resgate (tenant_id, plano_id, telefone, prazo_em, pontos_custo)
+      values (${t}::uuid, ${idDaFidelidadeDaAvaliacao()}::uuid, ${tel}, now() + ${prazoDias}::int * interval '1 day', ${meta}::int)`);
+  });
+}
+
+/**
  * O CLIENTE QUE PEDIA PELO OUTRO APP (a situação A16, ERR-1914 — a noite de 23/12/2026): 1 ponto da fidelidade e 5 pedidos entregues,
  * um por semana, que vieram pelo Anota Aí e não contam. Os pedidos entram como estão no banco da loja real: do canal, entregues, com
  * o telefone sem o 55 (não há serviço que receba um pedido de mentira do Anota Aí — `noOutroCanal`).
@@ -228,6 +247,10 @@ export async function prepararSituacao(
 ): Promise<PedidoDoPreparo | null> {
   if (preparo === 'cliente_com_beneficios') {
     await semearBeneficios(portas.db, telefone);
+    return null;
+  }
+  if (preparo === 'cliente_com_premio') {
+    await semearPremio(portas.db, telefone);
     return null;
   }
   if (preparo === 'pontos_de_outro_app') {

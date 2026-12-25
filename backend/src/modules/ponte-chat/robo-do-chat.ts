@@ -127,9 +127,10 @@ export function respostaDoRobo(p: PedidoDoRobo, horaPrevista: string | null, ago
   switch (p.status) {
     case 'novo':
     case 'confirmado':
-      // CH-6: o agendado ainda não está em preparo — a loja começa perto da hora marcada.
+      // CH-6: o agendado ainda não está em preparo. A hora marcada é a da entrega (ou da retirada): é ela que responde "que horas
+      // chega?" (G6 da rodada de 25/12, ERR-1985).
       if (agendado) {
-        t = `${oi} Seu pedido está agendado para ${agendado}. A loja começa a preparar perto da hora.`;
+        t = `${oi} Seu pedido está agendado: a ${retirada ? 'retirada' : 'entrega'} está marcada para ${agendado}. A loja começa a preparar mais perto da hora.`;
         break;
       }
       t = retirada
@@ -542,9 +543,12 @@ export function pedidoParaOAtendente(
   const quemEntrega = p.modo === 'retirada' ? 'retirada' : p.modo === 'logistica_canal' ? 'plataforma' : 'loja';
   const doApp = p.canal === 'ifood' ? 'do iFood' : 'da 99';
   const agendado = agendadoAindaPorVir(p, agora);
+  const marcado = agendado
+    ? `agendado: a ${quemEntrega === 'retirada' ? 'retirada' : 'entrega'} está marcada para ${agendado} (a loja começa a preparar mais perto da hora)`
+    : null;
   const situacoes: Record<string, string> = {
-    novo: agendado ? `agendado para ${agendado} — a loja começa a preparar perto da hora` : 'recebido pela loja, entrando em preparo',
-    confirmado: agendado ? `agendado para ${agendado} — a loja começa a preparar perto da hora` : 'em preparo na loja',
+    novo: marcado ?? 'recebido pela loja, entrando em preparo',
+    confirmado: marcado ?? 'em preparo na loja',
     pronto:
       quemEntrega === 'retirada'
         ? 'pronto para retirar na loja'
