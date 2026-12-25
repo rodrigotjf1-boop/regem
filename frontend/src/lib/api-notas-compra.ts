@@ -109,6 +109,11 @@ export const apiNotasCompra = {
     if (c.resposta === 'nao_realizada' && c.justificativa !== undefined) corpo.justificativa = c.justificativa;
     return postar(`/notas-compra/${encodeURIComponent(id)}/responder`, corpo);
   },
+  /** O que a loja diz da nota que cobra a mais (NS-5), com a versão que a tela mostrou: fica no Regem, nada vai à SEFAZ. */
+  anotar: (id: string, anotacao: 'chegou' | 'faltou', versao: string): Promise<{ frase: string }> =>
+    postar(`/notas-compra/${encodeURIComponent(id)}/anotar`, { anotacao, versao }),
+  /** "Avisar o presidente" (NS-3): o Mister leva o recado; a frase diz se ele recebe. */
+  avisarPresidente: (id: string): Promise<{ avisado: boolean; frase: string }> => postar(`/notas-compra/${encodeURIComponent(id)}/avisar-presidente`),
   confirmarLote: (notas: { id: string; versao: string }[], pin: string): Promise<{ confirmadas: number; resultados: ResultadoDoLote[] }> =>
     postar('/notas-compra/confirmar-lote', { notas: notas.map((n) => ({ id: n.id, versao: n.versao })), pin }),
   buscarPelaChave: (chave: string, unidadeId?: string): Promise<{ achou: boolean; frase: string; nota: NotaDetalhe | null }> =>

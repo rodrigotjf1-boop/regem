@@ -20,10 +20,14 @@ import { dhEmiSefaz } from '../fiscal/fuso-fiscal';
 import { SefazInalcancavel, SefazRecusouChamada } from '../fiscal/sefaz/soap';
 import { ehPinDeAprovacao, TEXTOS_DA_APROVACAO, type PinDaPagina } from '../mister/mister-aprovacao';
 import { ACAO_PIN_ERRADO_NA_NOTA, conferirPinDoMister, pinDaPagina, pinTravadoNoDia } from '../mister/mister-aprovacao.service';
-import { fraseDaDiferenca, fraseDasDiferencas, numeroDaChave, type Casamento, type CobradoDaNota, type ItemCasado } from './casamento';
+import { rotuloDaNota } from '../mister/mister-avisos-notas-compra';
+import { ModuloService } from '../modulo/modulo.service';
+import { anotarNaNota, marcarPedidoAoPresidente, presidenteRecebeOAviso, TEXTOS_DA_ANOTACAO, VERSAO_SQL } from './anotacao-da-nota';
+import { cobradoAMais, fraseDaDiferenca, fraseDasDiferencas, numeroDaChave, type Casamento, type CobradoDaNota, type ItemCasado } from './casamento';
 import { conferirNotaCompleta, itensDaNota, recadoDaNota, type NotaConferida } from './conferencia-da-nota';
 import { lerDocumento, lerRetornoDaDistribuicao, montarPedidoPelaChave, montarPedidoPeloNsu, type DocumentoDistribuido, type DocumentoLido } from './distribuicao';
 import {
+  AnotarNaNotaDto,
   AutorizarCienciaDto,
   BuscarPelaChaveDto,
   ConfirmarLoteDto,
@@ -61,6 +65,7 @@ import {
   recadoPedeConfirmar,
   tipoDoEvento,
   VEZ_DA_FILA_MS,
+  type AnotacaoDaNota,
   type DesfechoDaBusca,
   type NotaParaOMister,
   type NotasParaOMister,
@@ -77,7 +82,8 @@ import { TRANSPORTE_DA_SEFAZ_NACIONAL, type TransporteDaSefazNacional } from './
 //     respostas que ficaram sem resposta da SEFAZ (V147);
 //   • o PRESIDENTE liga e desliga a busca de cada loja, autoriza a Ciência (PIN de aprovação) e responde a cada nota (PIN de
 //     aprovação, na hora — NS-3);
-//   • o GERENTE lê as notas da loja dele e busca uma nota pela chave (NS-10), como o presidente.
+//   • o GERENTE lê as notas da loja dele, busca uma nota pela chave (NS-10), diz se chegou o que a nota cobra a mais (NS-5) e pede
+//     ao Mister para avisar o presidente (NS-3).
 // Toda chamada à SEFAZ anota o uso do certificado (`fiscal_certificado_uso`). Só NUVEM (NS-12): o controlador é @CloudOnly e o
 // módulo mora em CLOUD_ONLY_IMPORTS; a rotina sai cedo no servidor da loja e sem `NOTAS_SEFAZ=1`.
 
@@ -135,6 +141,9 @@ export const TEXTOS_DAS_NOTAS = {
   // N3: a resposta pelo Mister vale só com a autorização dele que está sendo feita agora (o PIN conferido na página do link).
   semAutorizacao: 'A autorização pelo Mister não vale mais para esta resposta. Nada foi enviado à SEFAZ; peça de novo.',
   notaMudou: 'A nota mudou depois que o Mister mostrou. Nada foi enviado à SEFAZ; abra a nota de novo.',
+  // N3: a anotação da loja (NS-5), que não vai à SEFAZ.
+  mudouAntesDeAnotar: 'A nota mudou depois que a tela mostrou. Confira de novo antes de anotar.',
+  naoCobraAMais: 'Esta nota não cobra mais do que o recebimento conferiu: não há o que anotar.',
 } as const;
 
 export interface ResultadoDaResposta {
@@ -176,8 +185,6 @@ const cienciaCabe = (autorizadaEm: unknown, agora: Date) => {
   const l = limiteDaCiencia(autorizadaEm);
   return !!l && agora.getTime() < l.getTime();
 };
-/** A versão da nota que a tela viu (V141): o `updated_at` em microssegundos, em texto (V66 — o µs do banco). */
-const VERSAO_SQL = sql`(extract(epoch from n.updated_at) * 1000000)::bigint::text`;
 /** Teto da lista em memória (as situações saem do casamento, que é calculado aqui, não no banco). */
 const MAX_DA_LISTA = 3000;
 /** O lote manda até 4 respostas ao mesmo tempo e para de começar novas depois de 40 segundos. */
@@ -197,6 +204,7 @@ export class NotasCompraService {
     @Inject(TRANSPORTE_DA_SEFAZ_NACIONAL) private readonly transporte: TransporteDaSefazNacional,
     private readonly auditoria: AuditoriaService,
     @Inject(ABRIR_O_CERTIFICADO) private readonly abrirCertificado: AbrirCertificado,
+    private readonly modulos: ModuloService,
   ) {}
 
   // ── Quem vê o quê ─────────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -558,6 +566,98 @@ export class NotasCompraService {
     await devolver();
   }
 
+  // ── A loja diz se chegou, e avisa o presidente (NS-5 e NS-3) ──────────────────────────────────────────────────────────────
+
+  /** O aviso chega ao presidente? O Mister ligado na loja, a busca das notas ligada nela, e o aviso ligado em Mister › Avisos e relatórios. */
+  private async presidenteRecebe(tenantId: string, unidadeId: string, tipo: 'nota_compra_faltou' | 'nota_compra_prontas'): Promise<boolean> {
+    if (!(await this.modulos.ativo(tenantId, unidadeId, 'mister'))) return false;
+    const [fila] = linhas(await this.db.execute(sql`select 1 from nota_compra_fila where tenant_id = ${tenantId}::uuid and unidade_id = ${unidadeId}::uuid and ligada limit 1`));
+    return !!fila && (await presidenteRecebeOAviso(this.db, tenantId, tipo));
+  }
+
+  /**
+   * POST /notas-compra/:id/anotar — o que a loja diz da nota que cobra mais do que o recebimento conferiu: "Chegou, contei errado" ou
+   * "Não chegou" (NS-5). Fica na nota, para quem for responder; nada vai à SEFAZ. Só com a versão que a tela mostrou (V141); o mesmo
+   * toque repetido pela mesma pessoa devolve o que já está gravado (V149).
+   */
+  async anotar(user: AuthUser, unidade: string | null, idBruto: string, corpo: unknown) {
+    this.exigirDisponivel();
+    const d = lerPelaPorta(AnotarNaNotaDto, corpo);
+    const n = await this.linhaDaNota(user, unidade, idBruto);
+    const tenantId = user.tenantId;
+    const unidadeId = String(n.unidade_id);
+    const frase = async () => {
+      if (d.anotacao === 'chegou') return TEXTOS_DA_ANOTACAO.chegou;
+      if (user.categoria === 'presidente') return TEXTOS_DA_ANOTACAO.faltouPresidente;
+      return (await this.presidenteRecebe(tenantId, unidadeId, 'nota_compra_faltou')) ? TEXTOS_DA_ANOTACAO.faltouGerente : TEXTOS_DA_ANOTACAO.faltouSemAviso;
+    };
+    const fechada = this.notaFechada(n);
+    if (fechada) throw conflito(fechada.message, fechada.code);
+    const antes = n.anotacao as AnotacaoDaNota | null;
+    if (antes?.resposta === d.anotacao && antes.por === user.colaboradorId) return { anotacao: anotacaoParaATela(antes), versao: String(n.versao), frase: await frase() };
+    if (String(n.versao) !== d.versao) throw conflito(TEXTOS_DAS_NOTAS.mudouAntesDeAnotar, 'NOTA_MUDOU');
+    const casa = await casarDaEmpresa(this.db, tenantId, hojeISO(), String(n.id));
+    if (!cobradoAMais(casa.casamentos.get(String(n.id))).length) throw conflito(TEXTOS_DAS_NOTAS.naoCobraAMais, 'NAO_COBRA_A_MAIS');
+    const gravada = await anotarNaNota(this.db, {
+      tenantId,
+      notaId: String(n.id),
+      resposta: d.anotacao,
+      por: user.colaboradorId,
+      porNome: user.nome ?? null,
+      nivel: user.categoria,
+      versao: d.versao,
+    });
+    if (!gravada) throw conflito(TEXTOS_DAS_NOTAS.mudouAntesDeAnotar, 'NOTA_MUDOU');
+    await this.auditoria.registrar({
+      tenantId,
+      atorId: user.colaboradorId,
+      atorPerfil: user.categoria,
+      tipo: 'fiscal',
+      acao: 'notas_compra_anotar',
+      unidadeId,
+      entidadeTipo: 'nota_compra',
+      entidadeId: n.id,
+      detalhe: { resposta: d.anotacao, antes: antes?.resposta ?? null },
+    });
+    return { anotacao: anotacaoParaATela(gravada.anotacao), versao: gravada.versao, frase: await frase() };
+  }
+
+  /**
+   * POST /notas-compra/:id/avisar-presidente — o recado de quem não responde à SEFAZ (NS-3): a nota que bateu vai ao presidente
+   * pronta para confirmar; a outra, com o que falta nela. Uma vez por nota a cada 7 dias. A frase só diz "aviso" se ele recebe.
+   */
+  async avisarPresidente(user: AuthUser, unidade: string | null, idBruto: string): Promise<{ avisado: boolean; frase: string }> {
+    this.exigirDisponivel();
+    const n = await this.linhaDaNota(user, unidade, idBruto);
+    const fechada = this.notaFechada(n);
+    if (fechada) throw conflito(fechada.message, fechada.code);
+    if (await this.respostaAndando(String(n.id))) throw conflito(TEXTOS_DAS_NOTAS.emAndamento, 'RESPOSTA_EM_ANDAMENTO');
+    const nome = rotuloDaNota({ numero: numeroDaChave(String(n.chave)), fornecedor: String(n.emitente_nome ?? ''), loja: String(n.loja ?? '') });
+    // A nota como os avisos a leem, agora: sem ela (a busca desligada na loja, o prazo já passou), o Mister não fala da nota.
+    const [agora] = await this.notasAgoraParaOMister(user.tenantId, [String(n.id)]);
+    if (!agora || !(await this.presidenteRecebe(user.tenantId, agora.unidadeId, agora.pronta ? 'nota_compra_prontas' : 'nota_compra_faltou')))
+      return { avisado: false, frase: TEXTOS_DA_ANOTACAO.naoRecebe(nome) };
+    // Ele já tem o aviso desta nota sem ninguém pedir: o do último dia seguro, ou o "Não chegou" que a loja anotou.
+    const jaTem =
+      (!!agora.ultimoDiaSeguro && agora.ultimoDiaSeguro <= hojeISO()) || (!agora.pronta && agora.anotacao?.resposta === 'faltou' && agora.anotacao.nivel !== 'presidente');
+    const marcou =
+      !jaTem &&
+      (await marcarPedidoAoPresidente(this.db, { tenantId: user.tenantId, unidadeId: agora.unidadeId, notaId: agora.id, nome, por: user.colaboradorId, porNome: user.nome ?? null }));
+    if (!marcou) return { avisado: true, frase: TEXTOS_DA_ANOTACAO.jaAvisado(nome) };
+    await this.auditoria.registrar({
+      tenantId: user.tenantId,
+      atorId: user.colaboradorId,
+      atorPerfil: user.categoria,
+      tipo: 'fiscal',
+      acao: 'notas_compra_avisar_presidente',
+      unidadeId: agora.unidadeId,
+      entidadeTipo: 'nota_compra',
+      entidadeId: agora.id,
+      detalhe: { pronta: agora.pronta },
+    });
+    return { avisado: true, frase: agora.pronta ? TEXTOS_DA_ANOTACAO.avisar(nome) : TEXTOS_DA_ANOTACAO.chamar(nome) };
+  }
+
   // ── Responder (NS-3) ──────────────────────────────────────────────────────────────────────────────────────────────────────
 
   private async linhaDaNota(user: AuthUser, unidade: string | null, idBruto: string): Promise<any> {
@@ -577,11 +677,26 @@ export class NotasCompraService {
     return n;
   }
 
-  /** Por que esta nota não pode receber a resposta agora (o que se confere ANTES do PIN — nada se gasta à toa). */
-  private impedimentoDaResposta(n: any, tipo: TipoDeResposta): { message: string; code: string } | null {
+  /** A nota que não pede mais nada: respondida, de outro destinatário ou cancelada. */
+  private notaFechada(n: any): { message: string; code: string } | null {
     if (n.resposta) return { message: TEXTOS_DAS_NOTAS.jaRespondida(NOME_DA_RESPOSTA[n.resposta as TipoDeResposta] ?? n.resposta), code: 'JA_RESPONDIDA' };
     if (!n.somos_destinatario) return { message: TEXTOS_DAS_NOTAS.naoDestinataria, code: 'NAO_DESTINATARIA' };
     if (n.cancelada_em || (n.situacao_sefaz && n.situacao_sefaz !== '1')) return { message: TEXTOS_DAS_NOTAS.cancelada, code: 'NOTA_CANCELADA' };
+    return null;
+  }
+
+  /** Há uma resposta desta nota a caminho da SEFAZ? */
+  private async respostaAndando(notaId: string): Promise<boolean> {
+    const [l] = linhas(
+      await this.db.execute(sql`select 1 from nota_compra_resposta where nota_id = ${notaId}::uuid and situacao in ('enviando', 'incerta') limit 1`),
+    );
+    return !!l;
+  }
+
+  /** Por que esta nota não pode receber a resposta agora (o que se confere ANTES do PIN — nada se gasta à toa). */
+  private impedimentoDaResposta(n: any, tipo: TipoDeResposta): { message: string; code: string } | null {
+    const fechada = this.notaFechada(n);
+    if (fechada) return fechada;
     if (tipo === 'ciencia' && n.ciencia_em) return { message: 'A Ciência desta nota já foi registrada.', code: 'JA_COM_CIENCIA' };
     if (tipo === 'ciencia' && n.forma === 'completa') return { message: 'A nota inteira já chegou: a Ciência não é mais necessária.', code: 'JA_COMPLETA' };
     if (tipo === 'ciencia' && !cienciaCabe(n.autorizada_em ?? n.emitida_em, new Date()))
@@ -666,10 +781,7 @@ export class NotasCompraService {
     // A nota que mudou depois que o Mister a mostrou (V141): sem resposta, com o motivo.
     if ('proposta' in aut && String(n.versao) !== aut.versao) throw conflito(TEXTOS_DAS_NOTAS.notaMudou, 'NOTA_MUDOU');
     // A resposta em andamento também antes do PIN (a reserva de verdade continua no índice único, dentro de `enviarResposta`).
-    const [andando] = linhas(
-      await this.db.execute(sql`select 1 from nota_compra_resposta where nota_id = ${n.id}::uuid and situacao in ('enviando', 'incerta') limit 1`),
-    );
-    if (andando) throw conflito(TEXTOS_DAS_NOTAS.emAndamento, 'RESPOSTA_EM_ANDAMENTO');
+    if (await this.respostaAndando(String(n.id))) throw conflito(TEXTOS_DAS_NOTAS.emAndamento, 'RESPOSTA_EM_ANDAMENTO');
     // O certificado também antes do PIN (ERR-099): o que já se sabe que não vai sair não gasta tentativa.
     const quem = { id: user.colaboradorId, nome: user.nome ?? null };
     const aberto = await this.certificadoQueServe(String(n.tenant_id), String(n.unidade_id), String(n.cnpj_destinatario));
@@ -1595,6 +1707,8 @@ export class NotasCompraService {
         cabeAte: limite ? dataNoFuso(limite) : null,
       },
       respondidaPorNome: n.respondida_por_nome ?? null,
+      // O que a loja disse da nota (NS-5, NS-8): fica no Regem.
+      anotacao: anotacaoParaATela(n.anotacao),
       // O que o fornecedor escreveu na nota: só leitura, tratado como DADO (NS-9).
       recado: completa ? recadoDaNota(String(n.xml_completo)) : null,
       itens: itens.map((i) => ({ ...i, valorUnitario: valores ? i.valorUnitario : null, valorTotal: valores ? i.valorTotal : null })),
@@ -1607,6 +1721,8 @@ export class NotasCompraService {
             itens: c.itens.map(semValor),
             diferenca: fraseDasDiferencas(c.diferencas, valores),
             diferencas: c.diferencas.length,
+            // NS-5: a loja diz se chegou.
+            cobraAMais: cobradoAMais(c).length > 0,
             // NS-11: "Conferir o que chegou" abre o recebimento do pedido já com o que a nota diz (as linhas ligadas e sem dúvida).
             conferirOQueChegou:
               c.pedido && lista && !c.pedido.recebido && c.itens.length
@@ -1726,7 +1842,7 @@ export class NotasCompraService {
         select n.id::text as id, n.tenant_id::text as tenant_id, n.unidade_id::text as "unidadeId", u.nome as loja, u.timezone as fuso,
                n.chave, n.cnpj_destinatario, n.emitente_nome as "emitenteNome", n.valor,
                to_char(n.prazo_resposta_em, 'YYYY-MM-DD') as prazo, to_char(n.ultimo_dia_seguro, 'YYYY-MM-DD') as "ultimoDiaSeguro",
-               n.resposta, n.situacao_sefaz, n.cancelada_em, n.somos_destinatario, n.forma, n.ciencia_em, ${VERSAO_SQL} as versao,
+               n.resposta, n.situacao_sefaz, n.cancelada_em, n.somos_destinatario, n.forma, n.ciencia_em, n.anotacao, ${VERSAO_SQL} as versao,
                exists (select 1 from nota_compra_resposta r where r.nota_id = n.id and r.situacao in ('enviando', 'incerta')) as em_andamento
           from nota_compra n join unidade u on u.id = n.unidade_id and u.tenant_id = n.tenant_id and u.deleted_at is null
          where n.tenant_id = ${tenantId}::uuid and n.unidade_id = any(${listaPg(lojaIds)}::uuid[]) and n.resposta is null
@@ -1764,7 +1880,8 @@ export class NotasCompraService {
         situacao: c?.situacao ?? null,
         // "Pronta" como no lote: o casamento pronto e nada que impeça a confirmação (a mesma conferência da porta).
         pronta: !!c?.pronta && !this.impedimentoDaResposta(n, 'confirmacao'),
-        faltas: c?.situacao === 'diferenca' ? c.diferencas.filter((d) => d.tipo === 'a_mais' || d.tipo === 'voltou').map((d) => fraseDaDiferenca(d, false)) : [],
+        faltas: cobradoAMais(c).map((d) => fraseDaDiferenca(d, false)),
+        anotacao: (n.anotacao as AnotacaoDaNota | null) ?? null,
         recadoPedeConfirmar: false,
       });
     }
@@ -2005,6 +2122,9 @@ export class NotasCompraService {
 }
 
 /** A frase de por que uma nota que casou fica fora da confirmação em lote. */
+/** A anotação como a tela a mostra: quem, quando e o quê (o id de quem anotou não sai). */
+const anotacaoParaATela = (a: AnotacaoDaNota | null | undefined) => (a ? { resposta: a.resposta, porNome: a.porNome ?? null, em: a.em } : null);
+
 function motivoForaDoLote(c: Casamento | null | undefined): string {
   if (!c || c.situacao === 'sem_pedido' || c.situacao === 'desconhecido') return 'O Regem não achou o pedido desta nota.';
   if (c.situacao === 'diferenca') return 'Tem diferença com o pedido ou com o que chegou.';

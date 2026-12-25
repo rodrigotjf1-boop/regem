@@ -119,6 +119,9 @@ create table if not exists nota_compra (
   respondida_por       uuid,
   respondida_por_nome  text,
   cobrado              jsonb,
+  -- O que a loja disse da nota (fase N3): {resposta: chegou | faltou | conheco, por, porNome, nivel, em}. Mora aqui, e não só no
+  -- aviso do Mister, que é apagado 90 dias depois de fechado. Nada disso vai à SEFAZ.
+  anotacao             jsonb,
   pin_erros            integer not null default 0,
   pin_erros_em         timestamptz,
   criado_em            timestamptz not null default clock_timestamp(),
@@ -128,6 +131,7 @@ alter table nota_compra enable row level security;
 -- O banco que já rodou a versão anterior desta migration (o de teste) ganha as colunas também.
 alter table nota_compra add column if not exists itens jsonb;
 alter table nota_compra add column if not exists cobrado jsonb;
+alter table nota_compra add column if not exists anotacao jsonb;
 
 -- A identidade da nota é a chave (V24): a mesma nota que chega de novo (pela fila, pela chave, em outro NSU) é a mesma linha.
 create unique index if not exists uq_nota_compra_chave on nota_compra (tenant_id, chave);

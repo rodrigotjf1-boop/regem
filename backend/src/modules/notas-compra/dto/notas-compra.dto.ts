@@ -20,6 +20,10 @@ import { RESPOSTAS_DA_TELA } from '../notas-compra.regras';
 // |                                                   |                                        | justificativa? | 15 a 255 (só "não realizada")|
 // |                                                   |                                        | motivo?        | 5 a 255 (só "não conheço")  |
 // |                                                   |                                        | pin            | o PIN de aprovação          |
+// | POST /notas-compra/:id/anotar                     | a gaveta do gerente: "Chegou, contei   | anotacao       | chegou ou faltou            |
+// |                                                   | errado" e "Não chegou" (NS-5)          | versao         | a que a tela mostrou (V141) |
+// | POST /notas-compra/:id/avisar-presidente          | a gaveta do gerente: "Avisar o         | —              | sem corpo                   |
+// |                                                   | presidente" (NS-3)                     |                |                             |
 // | POST /notas-compra/confirmar-lote                 | "Confirmar as que bateram" (NS-4)      | notas          | 1 a 50 { id, versao }       |
 // |                                                   |                                        | pin            | o PIN de aprovação          |
 // | POST /notas-compra/buscar-pela-chave              | "Buscar pela chave" (NS-10)            | chave          | 44 posições (com a máscara) |
@@ -94,6 +98,15 @@ export class ResponderNotaDto {
   @IsString({ message: 'pin: o PIN de aprovação.' })
   @MaxLength(12, { message: 'pin: o PIN de aprovação.' })
   pin!: string;
+}
+
+/** O que a loja diz da nota que cobra mais do que chegou (NS-5): fica no Regem, sem PIN; nada vai à SEFAZ. */
+export class AnotarNaNotaDto {
+  @IsIn(['chegou', 'faltou'], { message: 'anotacao: "chegou" ou "faltou".' })
+  anotacao!: 'chegou' | 'faltou';
+
+  @Matches(/^\d{1,20}$/, { message: 'versao: a versão da nota que a tela mostrou.' })
+  versao!: string;
 }
 
 /**

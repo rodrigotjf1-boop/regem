@@ -91,7 +91,7 @@ export function testesDasNotasDeCompraNoMister(h: ArreioDoMister): void {
         return retornoDoEvento({ cStat: '135', chave, tpEvento: tipo });
       },
     };
-    const notas = new NotasCompraService(db, sefaz as any, auditoria, async () => ({ credencialId: randomUUID(), cert: certDaLoja }));
+    const notas = new NotasCompraService(db, sefaz as any, auditoria, async () => ({ credencialId: randomUUID(), cert: certDaLoja }), h.modulos);
     const moduleRef = {
       get: (t: unknown) => {
         if (t === NotasCompraService) return notas;
@@ -102,7 +102,7 @@ export function testesDasNotasDeCompraNoMister(h: ArreioDoMister): void {
     const travas = new MisterTravasService(db, numero, entrada, preferencia);
     // Sem o `onModuleInit` das propostas: o botão "Autorizar" segue com o do arreio.
     const minhas = new MisterPropostasService(db, numero, entrada, h.fiscal, auditoria, h.modulos);
-    const doMister = new MisterNotasCompraService(db, ferramentas, minhas, numero, entrada, preferencia, auditoria, moduleRef, avisosConfig);
+    const doMister = new MisterNotasCompraService(db, ferramentas, minhas, numero, entrada, preferencia, auditoria, moduleRef);
     // O construtor das ações tem 23 peças: entre a auditoria (7ª) e as notas (23ª), quinze que este teste não usa.
     const acoes: MisterAcoesService = new (MisterAcoesService as any)(db, ferramentas, minhas, numero, undefined, undefined, auditoria, ...Array(15).fill(undefined), doMister);
     const avisos = h.criarAvisos(minhas, moduleRef, travas);
@@ -142,6 +142,8 @@ export function testesDasNotasDeCompraNoMister(h: ArreioDoMister): void {
       numero.pedidos.length = 0;
       return tel;
     };
+    /** O gerente na tela: a loja dele no cadastro e o nome que a sessão leva. */
+    const gil = () => ({ ...usuario('ncGil', C, 'gerente'), unidadeId: centro, nome: 'Gil Souza' });
     /** O desfecho sai depois de a proposta fechar no banco (ERR-548): espera a mensagem. */
     const esperarTexto = async (trecho: string): Promise<string> => {
       for (let i = 0; i < 100; i++) {
@@ -186,7 +188,7 @@ export function testesDasNotasDeCompraNoMister(h: ArreioDoMister): void {
       return { id: id as string, chave };
     };
     /**
-     * A 612 só se faltar (a tabela, ou a última coluna da fase N2), conferido DENTRO da transação, depois da trava de `empresa`
+     * A 612 só se faltar (a tabela, ou a última coluna: a anotação da N3), conferido DENTRO da transação, depois da trava de `empresa`
      * (ERR-539, ERR-1870): reaplicar no banco dividido do CI disputa trava com as outras specs.
      */
     const aplicarA612 = () =>
@@ -197,7 +199,7 @@ export function testesDasNotasDeCompraNoMister(h: ArreioDoMister): void {
           await c.query(TRAVA_DA_EMPRESA);
           const { rows } = await c.query(
             `select to_regclass('fiscal_certificado_uso') is not null
-                    and exists (select 1 from pg_attribute where attrelid = to_regclass('nota_compra_resposta') and attname = 'cobrado' and attnum > 0 and not attisdropped) as pronta`,
+                    and exists (select 1 from pg_attribute where attrelid = to_regclass('nota_compra') and attname = 'anotacao' and attnum > 0 and not attisdropped) as pronta`,
           );
           if (!rows[0].pronta) await c.query(readFileSync(join(__dirname, '../../../../database/migrations/612_notas_compra_sefaz.sql'), 'utf8'));
           await c.query('commit');
@@ -474,6 +476,39 @@ export function testesDasNotasDeCompraNoMister(h: ArreioDoMister): void {
       expect([...dasNotas(telDono), ...dasNotas(telGil)]).toEqual([]);
     });
 
+    it('várias notas no último dia seguro: uma mensagem só por loja; "Confirmar 1 nota" leva só a que bateu, e a respondida sai do aviso', async () => {
+      const hoje = hojeISO();
+      await pedido(centro, [['pao', 24, 1.5, 24]]);
+      const bateu = await nota(311, { seguro: hoje });
+      const outra = await nota(312, { itens: BATATA, seguro: hoje });
+      await nota(313, { loja: norte, itens: BATATA, seguro: hoje });
+      await avisos.volta([C], as(9));
+      const doCentro = dasNotas(telDono).filter((m) => m.texto.includes('Loja Centro'));
+      expect(dasNotas(telDono)).toHaveLength(2); // uma por loja, nunca uma por nota
+      expect(doCentro).toHaveLength(1);
+      expect(doCentro[0].texto).toContain('2 notas de compra · Loja Centro: hoje é o último dia seguro para responder');
+      expect(titulos(doCentro[0])).toEqual(['Confirmar 1 nota', 'Ver as notas']);
+      expect(dasNotas(telGil).map(titulos)).toEqual([['Ver as notas']]);
+      const daLojaCentro = async () => (await avisosDaC('nota_compra_dia_seguro')).filter((a) => a.unidade_id === centro);
+      const [a] = await daLojaCentro();
+      numero.pedidos.length = 0;
+      await mandar(telGil, 'Ver as notas', { botaoId: `ncp:ver:${a.id}` });
+      expect(para(telGil)[0].link.url).toMatch(/\/operacao\?aba=notas$/);
+      const c = await tocarEPegarOLink(a.id);
+      expect(await minhas.verPeloLink(c)).toMatchObject({ titulo: 'Confirmar na SEFAZ esta nota de compra?', valor: 36 });
+      await minhas.autorizarPeloLink(c, PIN);
+      expect(await h.esperarFechar((await propostasDaC())[0].id)).toBe('feita');
+      expect(sefaz.evt.map((x) => x.chave)).toEqual([bateu.chave]);
+      // O aviso continua aberto só com a outra, e o lembrete das 15h fala dela.
+      numero.pedidos.length = 0;
+      await avisos.volta([C], as(15));
+      const lembrete = dasNotas(telDono).filter((m) => m.texto.includes('Loja Centro'));
+      expect(lembrete.map((m) => m.texto)).toEqual([expect.stringContaining('Nota 312 da ATACADO DE TESTE LTDA · Loja Centro: hoje é o último dia seguro para responder')]);
+      expect(titulos(lembrete[0])).toEqual(['Não conheço', 'Ver a nota']);
+      const depois = await daLojaCentro();
+      expect(depois.map((x) => [x.id, x.situacao, x.dados.notas.map((n: any) => n.id)])).toEqual([[a.id, 'aberto', [outra.id]]]);
+    });
+
     it('com PARAR AVISOS, o último dia seguro fica na tela do presidente e segue ao gerente; e o aviso não se desliga', async () => {
       expect(await mandar(telDono, 'PARAR AVISOS')).toBe('parou');
       await pedido(centro, [['pao', 24, 1.5, 24]]);
@@ -556,7 +591,7 @@ export function testesDasNotasDeCompraNoMister(h: ArreioDoMister): void {
     it('a diferença (NS-5): só ao gerente da loja, sem valor; "Não chegou" avisa o presidente; respondida no meio da volta, não reabre', async () => {
       const telNina = await ligarMais('ncNina', 'gerente');
       await pedido(centro, [['queijo', 5, 40, 4]]);
-      await nota(801, { itens: QUEIJO });
+      const n = await nota(801, { itens: QUEIJO });
       await avisos.volta([C], as(10));
       expect([dasNotas(telDono), dasNotas(telNina)]).toEqual([[], []]);
       const [m] = dasNotas(telGil);
@@ -581,6 +616,8 @@ export function testesDasNotasDeCompraNoMister(h: ArreioDoMister): void {
       }
       expect(para(telGil).map((x) => x.texto)).toContain(TEXTOS_DO_TOQUE_DA_NOTA.faltouGerente);
       expect(await avisosDaC('nota_compra_diferenca')).toEqual([expect.objectContaining({ id: a.id, situacao: 'resolvido' })]);
+      // A resposta fica na nota: é dela que saem o recado ao presidente, a gaveta da tela e a consulta do Mister.
+      expect((await linhaDa(n.id)).anotacao).toEqual({ resposta: 'faltou', por: pessoa.ncGil, porNome: 'Gil Souza', nivel: 'gerente', em: expect.stringMatching(/^\d{4}-\d{2}-\d{2}T[\d:.]+Z$/) });
       numero.pedidos.length = 0;
       await avisos.volta([C], as(12));
       expect(dasNotas(telDono).map((x) => x.texto)).toEqual([expect.stringContaining('Gil disse que parte da nota 801 da ATACADO DE TESTE LTDA não chegou · Loja Centro')]);
@@ -603,6 +640,86 @@ export function testesDasNotasDeCompraNoMister(h: ArreioDoMister): void {
       expect(dasNotas(telDono)).toEqual([]);
     });
 
+    it('a gaveta do gerente (NS-5): "Não chegou" fica na nota, avisa o presidente e a pergunta nem abre no Mister; a última resposta vale', async () => {
+      await pedido(centro, [['queijo', 5, 40, 4]]);
+      await pedido(centro, [['pao', 24, 1.5, 24]]);
+      const n = await nota(811, { itens: QUEIJO });
+      const bateu = await nota(812);
+      const v = await versaoDe(n.id);
+      const recusa = (code: string) => ({ response: expect.objectContaining({ code }) });
+      // Outra loja, o campo errado, a versão que não é a da tela e a nota que não cobra a mais: nada gravado.
+      await expect(notas.anotar({ ...usuario('ncNina', C, 'gerente'), unidadeId: norte }, norte, n.id, { anotacao: 'faltou', versao: v })).rejects.toMatchObject({ status: 404 });
+      await expect(notas.anotar(gil(), centro, n.id, { anotacao: 'conheco', versao: v })).rejects.toMatchObject(recusa('CORPO_INVALIDO'));
+      await expect(notas.anotar(gil(), centro, n.id, { anotacao: 'faltou' })).rejects.toMatchObject(recusa('CORPO_INVALIDO'));
+      await expect(notas.anotar(gil(), centro, n.id, { anotacao: 'faltou', versao: '1' })).rejects.toMatchObject(recusa('NOTA_MUDOU'));
+      await expect(notas.anotar(gil(), centro, bateu.id, { anotacao: 'faltou', versao: await versaoDe(bateu.id) })).rejects.toMatchObject(recusa('NAO_COBRA_A_MAIS'));
+      expect([(await linhaDa(n.id)).anotacao, (await linhaDa(bateu.id)).anotacao]).toEqual([null, null]);
+      expect((await notas.detalhe(gil(), centro, n.id)).casamento).toMatchObject({ cobraAMais: true, pronta: false });
+      expect((await notas.detalhe(gil(), centro, bateu.id)).casamento).toMatchObject({ cobraAMais: false, pronta: true });
+
+      const r = await notas.anotar(gil(), centro, n.id, { anotacao: 'faltou', versao: v });
+      expect(r).toEqual({ anotacao: { resposta: 'faltou', porNome: 'Gil Souza', em: expect.any(String) }, versao: await versaoDe(n.id), frase: TEXTOS_DO_TOQUE_DA_NOTA.faltouGerente });
+      expect(r.versao).not.toBe(v);
+      // O mesmo toque de novo, com a versão de antes (a resposta que se perdeu no caminho): devolve o que já está gravado.
+      expect(await notas.anotar(gil(), centro, n.id, { anotacao: 'faltou', versao: v })).toEqual(r);
+      expect((await notas.detalhe(gil(), centro, n.id)).anotacao).toEqual(r.anotacao);
+      await avisos.volta([C], as(10));
+      expect(await avisosDaC('nota_compra_diferenca')).toEqual([]);
+      expect(dasNotas(telGil)).toEqual([]);
+      expect(dasNotas(telDono).map((m) => m.texto)).toEqual(expect.arrayContaining([expect.stringContaining('Gil disse que parte da nota 811 da ATACADO DE TESTE LTDA não chegou · Loja Centro')]));
+      // Contou de novo e estava lá: a última vale, e o recado ao presidente fecha calado.
+      expect(await notas.anotar(gil(), centro, n.id, { anotacao: 'chegou', versao: r.versao })).toMatchObject({ anotacao: { resposta: 'chegou' }, frase: TEXTOS_DO_TOQUE_DA_NOTA.chegou });
+      numero.pedidos.length = 0;
+      await avisos.volta([C], as(11));
+      expect((await avisosDaC('nota_compra_faltou')).map((a) => a.situacao)).toEqual(['resolvido']);
+      expect([...dasNotas(telDono), ...dasNotas(telGil)]).toEqual([]);
+      expect(sefaz.evt).toEqual([]);
+      // Respondida, a nota não recebe mais anotação.
+      await q(`update nota_compra set resposta = 'confirmacao', respondida_em = now() where id = $1`, [n.id]);
+      await expect(notas.anotar(gil(), centro, n.id, { anotacao: 'faltou', versao: await versaoDe(n.id) })).rejects.toMatchObject(recusa('JA_RESPONDIDA'));
+    });
+
+    it('"Avisar o presidente", na gaveta (NS-3): a que bateu vai pronta para confirmar, a outra com o que falta; uma vez só, e só diz "aviso" se ele recebe', async () => {
+      await pedido(centro, [['pao', 24, 1.5, 24]]);
+      const bateu = await nota(821);
+      const semPedido = await nota(822, { itens: BATATA });
+      const r1 = 'nota 821 da ATACADO DE TESTE LTDA · Loja Centro';
+      const r2 = 'nota 822 da ATACADO DE TESTE LTDA · Loja Centro';
+      const T = TEXTOS_DO_TOQUE_DA_NOTA;
+      const avisar = (id: string) => notas.avisarPresidente(gil(), centro, id);
+      await expect(notas.avisarPresidente({ ...usuario('ncNina', C, 'gerente'), unidadeId: norte }, norte, bateu.id)).rejects.toMatchObject({ status: 404 });
+      // O presidente não recebe — o Mister desligado, ou o aviso desligado por ele: diz a verdade e não marca nada.
+      await h.modulo(C, false);
+      expect(await avisar(bateu.id)).toEqual({ avisado: false, frase: T.naoRecebe(r1) });
+      await h.modulo(C, true);
+      const regra = (ligado: boolean) =>
+        avisosConfig.salvar(usuario('ncDono', C), { regras: [{ tipo: 'nota_compra_faltou', ligado, destinos: ['presidente'], escalaMin: null, escalaPara: [] }] });
+      await regra(false);
+      expect(await avisar(semPedido.id)).toEqual({ avisado: false, frase: T.naoRecebe(r2) });
+      await regra(true);
+      expect(await avisosDaC()).toEqual([]);
+      expect(await avisar(bateu.id)).toEqual({ avisado: true, frase: T.avisar(r1) });
+      expect(await avisar(bateu.id)).toEqual({ avisado: true, frase: T.jaAvisado(r1) });
+      expect(await avisar(semPedido.id)).toEqual({ avisado: true, frase: T.chamar(r2) });
+      numero.pedidos.length = 0;
+      await avisos.volta([C], as(10));
+      await avisos.volta([C], as(11));
+      const ms = dasNotas(telDono);
+      expect(ms).toHaveLength(2);
+      expect(ms.find((m) => m.texto.includes('nota 821'))!.texto).toContain('Gil pediu para avisar você.');
+      const daOutra = ms.find((m) => m.texto.includes('nota 822'))!;
+      expect(daOutra.texto).toContain(`Gil pediu para você ver a ${r2}`);
+      expect(daOutra.texto).toContain('Nenhum pedido bate com ela.');
+      expect(titulos(daOutra)).toEqual(['Ver a nota']);
+      expect(dasNotas(telGil)).toEqual([]);
+      // No último dia seguro ele já recebe o obrigatório; e a nota respondida não tem o que avisar.
+      const noDia = await nota(823, { itens: BATATA, seguro: hojeISO() });
+      expect(await avisar(noDia.id)).toEqual({ avisado: true, frase: T.jaAvisado('nota 823 da ATACADO DE TESTE LTDA · Loja Centro') });
+      await q(`update nota_compra set resposta = 'confirmacao', respondida_em = now() where id = $1`, [bateu.id]);
+      await expect(avisar(bateu.id)).rejects.toMatchObject({ response: expect.objectContaining({ code: 'JA_RESPONDIDA' }) });
+      expect(sefaz.evt).toEqual([]);
+    });
+
     it('o fornecedor fora do cadastro (NS-8): "Conheço" fecha, fica anotado e não pergunta de novo; "Ver a nota" leva à tela', async () => {
       const n = await nota(901, { emitente: CNPJ_SEM_CADASTRO, nome: 'DISTRIBUIDORA DESCONHECIDA' });
       await avisos.volta([C], as(10));
@@ -621,7 +738,7 @@ export function testesDasNotasDeCompraNoMister(h: ArreioDoMister): void {
       expect(dasNotas(telDono)).toEqual([]);
       expect(await avisosDaC('nota_compra_desconhecido')).toHaveLength(1);
       const r = await ferramentas.executar(await escopo('ncDono', telDono), 'notas_de_compra', { notaDeCompra: '901' });
-      expect(r.dados.anotadoPelaLoja).toEqual([{ anotacao: 'a loja conhece esta compra', quem: 'Dora', dia: dataNaTela(hojeISO()) }]);
+      expect(r.dados.anotadoPelaLoja).toEqual({ anotacao: 'a loja conhece esta compra', quem: 'Dora', dia: dataNaTela(hojeISO()) });
       expect(sefaz.evt).toEqual([]);
     });
 

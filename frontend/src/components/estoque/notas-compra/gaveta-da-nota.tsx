@@ -19,6 +19,7 @@ import {
   documentoFormatado,
   faixasDaGaveta,
   horaNaLoja,
+  linhaDaAnotacao,
   nomeDoFornecedor,
   pedidoDifere,
   quantidadeDifere,
@@ -27,6 +28,7 @@ import {
   seloDoItem,
   selosDaNota,
   textoDoJaCobrado,
+  type AtoDoGerente,
   type FaixaDaNota,
   type ItemCasado,
   type NotaDetalhe,
@@ -38,7 +40,8 @@ import { DialogoResposta } from './dialogo-resposta';
 // o prazo com as duas datas (NS-7), os itens nota × pedido × o que chegou com a diferença destacada, o fornecedor com o cadastro, o
 // que o fornecedor escreveu na nota (só leitura — NS-9: nada do que está escrito vira ação) e "O que aconteceu". No rodapé, as
 // respostas do presidente (cada uma em diálogo com o PIN) e "Conferir o que chegou" (NS-11), que abre o MESMO recebimento do pedido.
-// O gerente lê a nota da loja dele e confere o que chegou; responder à SEFAZ é do presidente (a porta recusa os outros).
+// O gerente lê a nota da loja dele, confere o que chegou, diz se chegou o que a nota cobra a mais ("Chegou, contei errado", "Não
+// chegou" — NS-5) e avisa o presidente; responder à SEFAZ é do presidente (a porta recusa os outros).
 
 type Estado = { tipo: 'carregando' } | { tipo: 'erro'; msg: string; sumiu: boolean } | { tipo: 'pronto'; n: NotaDetalhe };
 
@@ -111,6 +114,7 @@ function historico(n: NotaDetalhe): string[] {
     const pelo = c.pelo === 'referencia' ? ', pelo número da nota escrito no pedido' : c.pelo === 'valor' ? ', pelo fornecedor e pelo valor' : '';
     h.push(`Casada pelo Regem com o pedido "${c.pedido.nome}"${c.pedido.recebido ? ` e com o recebimento conferido em ${dataCompleta(c.pedido.recebidoEm)}` : ''}${pelo}.`);
   }
+  if (n.anotacao) h.push(linhaDaAnotacao(n.anotacao));
   for (const r of n.respostas) h.push(linhaDaResposta(r));
   // Só a resposta nossa que a SEFAZ REGISTROU esconde o evento do mesmo tipo: a recusada (ou que não saiu) não é a que vale, e a
   // resposta que veio de fora continua no histórico.
@@ -143,6 +147,7 @@ export function GavetaDaNota({
   const [estado, setEstado] = useState<Estado>({ tipo: 'carregando' });
   const [respondendo, setRespondendo] = useState<RespostaDaTela | null>(null);
   const [abrindo, setAbrindo] = useState(false);
+  const [mandando, setMandando] = useState<AtoDoGerente | null>(null);
   const [conferindo, setConferindo] = useState<{ lista: unknown; daNota: ConferenciaDaNota } | null>(null);
   const ler = useRef(soAMaisNova()).current;
 
@@ -178,6 +183,30 @@ export function GavetaDaNota({
       toast.error(handleApiError(e, 'Não consegui abrir o pedido agora. Tente de novo.'));
     } finally {
       setAbrindo(false);
+    }
+  };
+
+  /** O que o gerente diz da nota (NS-5) e o "Avisar o presidente" (NS-3): a frase do que aconteceu vem do servidor. */
+  const doGerente = async (ato: AtoDoGerente) => {
+    if (!n || mandando) return;
+    setMandando(ato);
+    try {
+      if (ato === 'avisar') {
+        const r = await apiNotasCompra.avisarPresidente(n.id);
+        if (r.avisado) toast.success(r.frase, 6000);
+        else toast.info(r.frase, 8000);
+      } else {
+        const r = await apiNotasCompra.anotar(n.id, ato, n.versao);
+        toast.success(r.frase, 6000);
+        aoMudar();
+        carregar();
+      }
+    } catch (e) {
+      toast.error(handleApiError(e, 'Não consegui agora. Tente de novo.'));
+      // A nota mudou no meio: a gaveta relê, e a pessoa decide pelo que está escrito agora.
+      if (e instanceof ApiError && e.status === 409) carregar();
+    } finally {
+      setMandando(null);
     }
   };
 
@@ -416,8 +445,13 @@ export function GavetaDaNota({
             type="button"
             variant={b.primaria ? 'default' : 'outline'}
             className="h-auto min-h-11 whitespace-normal"
-            disabled={b.tipo === 'conferir' && abrindo}
-            onClick={() => (b.tipo === 'conferir' ? void abrirConferir() : setRespondendo(b.tipo))}
+            disabled={(b.tipo === 'conferir' && abrindo) || !!mandando}
+            aria-busy={mandando === b.tipo || undefined}
+            onClick={() => {
+              if (b.tipo === 'conferir') void abrirConferir();
+              else if (b.tipo === 'chegou' || b.tipo === 'faltou' || b.tipo === 'avisar') void doGerente(b.tipo);
+              else setRespondendo(b.tipo);
+            }}
           >
             {b.tipo === 'conferir' && abrindo ? 'Abrindo o pedido…' : b.rotulo}
           </Button>

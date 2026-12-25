@@ -236,6 +236,20 @@ export function fraseDaConsultaPelaChave(cStat: string, motivo: string | null): 
   }
 }
 
+// ── O que a loja diz da nota (fase N3) ───────────────────────────────────────────────────────────────────────────────────────
+
+/** "Chegou, contei errado", "Não chegou" (a nota que cobra a mais, NS-5) ou "Conheço" (o fornecedor fora do cadastro, NS-8). */
+export type RespostaAnotada = 'chegou' | 'faltou' | 'conheco';
+/** A anotação na nota (`nota_compra.anotacao`, mig 612): a última vale; fica no Regem, nada vai à SEFAZ. */
+export interface AnotacaoDaNota {
+  resposta: RespostaAnotada;
+  por: string;
+  porNome: string | null;
+  nivel: string;
+  /** O instante, em UTC (ISO). */
+  em: string;
+}
+
 // ── O Mister (fase N3) ───────────────────────────────────────────────────────────────────────────────────────────────────────
 
 /**
@@ -262,6 +276,8 @@ export interface NotaParaOMister {
   pronta: boolean;
   /** As diferenças que o gerente responde (a nota cobra mais do que o recebimento conferiu, ou o que voltou inteiro): sem valor. */
   faltas: string[];
+  /** O que a loja já disse desta nota, pela gaveta ou pelo Mister. */
+  anotacao: AnotacaoDaNota | null;
   /** O recado do fornecedor na nota pede para confirmar por fora (link, e-mail, "confirme"): só a marca, o recado não vai adiante. */
   recadoPedeConfirmar: boolean;
 }

@@ -596,6 +596,10 @@ function quemJaCobrou(notas: string[], comeco: boolean): string {
 }
 const chegaram = (q: number) => (Math.abs(q - 1) < 1e-9 ? 'chegou 1' : `chegaram ${n3(q)}`);
 
+/** O que a nota cobra a mais do que o recebimento conferiu (ou o que voltou inteiro): é quando a loja diz se chegou (NS-5). */
+export const cobradoAMais = (c: Casamento | null | undefined): Diferenca[] =>
+  c?.situacao === 'diferenca' ? c.diferencas.filter((d) => d.tipo === 'a_mais' || d.tipo === 'voltou') : [];
+
 /** A frase de uma diferença; sem `valores` (quem não vê valores em R$), sem nenhum valor em reais. */
 export function fraseDaDiferenca(d: Diferenca, valores: boolean): string {
   switch (d.tipo) {

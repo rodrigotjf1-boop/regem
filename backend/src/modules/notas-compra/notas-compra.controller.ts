@@ -13,8 +13,9 @@ import { NotasCompraService } from './notas-compra.service';
 
 // Notas de compra pela SEFAZ (fases N1 e N2; protótipo `mockups/regem-notas-de-compra-sefaz.html`, NS-1 a NS-13; mig 612). Só NUVEM
 // (NS-12): registrado em CLOUD_ONLY_IMPORTS do `app.module.ts` — no servidor da loja a rota nem existe. O presidente e o gerente
-// leem (o gerente, a loja dele — a régua é do serviço); só o presidente liga, autoriza e responde (o `@Roles` do método vence o
-// da classe, e o serviço confere de novo). Os corpos são conferidos campo a campo pela porta (`lerPelaPorta`, V100/V158). Sem
+// leem, dizem se chegou o que a nota cobra a mais e buscam pela chave (o gerente, na loja dele — a régua é do serviço); só o
+// presidente liga, autoriza e responde (o `@Roles` do método vence o da classe, e o serviço confere de novo). Os corpos são
+// conferidos campo a campo pela porta (`lerPelaPorta`, V100/V158). Sem
 // `NOTAS_SEFAZ=1` as notas não existem neste ambiente (`notasSefazDisponivel`): a tela esconde a aba e as portas que falam com a
 // SEFAZ recusam com 409; ler o que já foi guardado continua.
 @Controller('notas-compra')
@@ -96,6 +97,22 @@ export class NotasCompraController {
   @Get(':id')
   detalhe(@CurrentUser() user: AuthUser, @UnidadeAtual() unidade: string | null, @Param('id') id: string) {
     return this.notas.detalhe(user, unidade, id);
+  }
+
+  // NS-5: a loja (o gerente também) diz se chegou o que a nota cobra a mais. Fica no Regem: sem PIN, nada vai à SEFAZ.
+  @Post(':id/anotar')
+  @HttpCode(200)
+  @Throttle({ default: { ttl: 60000, limit: 20 } })
+  anotar(@CurrentUser() user: AuthUser, @UnidadeAtual() unidade: string | null, @Param('id') id: string, @Body() dto: any) {
+    return this.notas.anotar(user, unidade, id, dto);
+  }
+
+  // NS-3: "Avisar o presidente" — o Mister leva o recado. Sem corpo.
+  @Post(':id/avisar-presidente')
+  @HttpCode(200)
+  @Throttle({ default: { ttl: 60000, limit: 20 } })
+  avisarPresidente(@CurrentUser() user: AuthUser, @UnidadeAtual() unidade: string | null, @Param('id') id: string) {
+    return this.notas.avisarPresidente(user, unidade, id);
   }
 
   @Post(':id/responder')

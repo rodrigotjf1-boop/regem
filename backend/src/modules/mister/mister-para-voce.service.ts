@@ -34,7 +34,7 @@ import {
 } from './mister-para-voce';
 import { MisterAvisosConfigService } from './mister-avisos-config.service';
 import { recebeOAvisoDoMarketing } from './mister-avisos-marketing';
-import { adiarAteODiaSeguro, botaoSoDaConversa, ehAvisoDeNotaDeCompra, notaPodeIrA } from './mister-avisos-notas-compra';
+import { adiarAteODiaSeguro, botaoSoDaConversa, ehAvisoDeNotaDeCompra, notaPodeIrA, notasDoAviso } from './mister-avisos-notas-compra';
 import { ehAvisoDeVencimento, vencimentoPodeIrA } from './mister-avisos-vencimentos';
 import { notasSefazDisponivel } from '../notas-compra/notas-compra.regras';
 import { dataNaTela } from '../vencimentos/vencimentos.regras';
@@ -367,7 +367,11 @@ export class MisterParaVoceService {
     }
     // Notas de compra (N3): sem resposta, nada vai à SEFAZ — até o prazo, quando a compra passa a valer como feita (NS-7).
     if (ehAvisoDeNotaDeCompra(a.tipo)) {
-      if (a.tipo === 'nota_compra_dia_seguro') return typeof a.dados?.prazo === 'string' ? `em ${dataNaTela(a.dados.prazo)} a compra passa a valer como feita` : 'continua aberto até a nota ser respondida';
+      if (a.tipo === 'nota_compra_dia_seguro') {
+        const varias = notasDoAviso(a.dados).length > 1;
+        if (typeof a.dados?.prazo !== 'string') return `continua aberto até ${varias ? 'as notas serem respondidas' : 'a nota ser respondida'}`;
+        return varias ? `a partir de ${dataNaTela(a.dados.prazo)} as compras passam a valer como feitas` : `em ${dataNaTela(a.dados.prazo)} a compra passa a valer como feita`;
+      }
       const volta = adiarAteODiaSeguro(a.dados);
       return volta ? `nada vai à SEFAZ, e eu volto a falar em ${dataNaTela(volta.fala)}, o último dia seguro` : 'nada vai à SEFAZ; continua aberto até a nota ser respondida';
     }

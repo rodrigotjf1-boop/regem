@@ -20,7 +20,9 @@
 //    PIN), o certificado que falta, e os ajustes (a busca de cada loja, a Ciência sozinha, o contador);
 //  • os estados: carregando, erro da lista e da situação com "Tentar de novo", sem acesso, a primeira busca, desligada, certificado
 //    vencido ou que falta, a SEFAZ que pediu pausa; o link `?nota=` e a nota que sumiu;
-//  • o gerente: a loja dele, sem valores, sem responder (nem lê o PIN), "Conferir o que chegou";
+//  • o gerente: a loja dele, sem valores, sem responder (nem lê o PIN), "Conferir o que chegou", "Avisar o presidente" (avisado ou o
+//    presidente que não recebe) e, na nota que cobra a mais, "Não chegou" e "Chegou, contei errado" com a versão que a tela mostrou (a
+//    nota que mudou no meio relê); o presidente lendo a anotação antes do que a nota é;
 //  • a nota em dobro: o item "Já cobrado em outra nota" (com o número da nota já confirmada) e o "Cobra menos do que chegou", com a
 //    célula destacada; a respondida fora do Regem (a faixa sem o PIN, decidida pelo dado) e, no "O que aconteceu", o evento que veio
 //    de fora junto com a nossa resposta recusada; o título da lista com o período da lista LIDA, não o do seletor (V64);
@@ -112,14 +114,14 @@ function nota(p) {
     unidadeId: U1.id, loja: U1.nome, numero: '1', versao: 'v1', emitente: { documento: null, nome: null, ie: null }, valor: 100,
     emitidaEm: instante(-k, '08:40'), autorizadaEm: instante(-k, '09:12'), prazo: dia(90 - k), ultimoDiaSeguro: dia(85 - k), passouDoDiaSeguro: false,
     prazoChegando: false, aberta: true, forma: 'completa', soResumo: false, cienciaEm: instante(-k, '09:30'), resposta: null, situacaoSefaz: 'autorizada',
-    conferencia: 'ok', somosDestinatario: true, emAndamento: false, casamento: null,
+    conferencia: 'ok', somosDestinatario: true, emAndamento: false, casamento: null, anotacao: null,
     protocolo: '135260000000123', conferenciaMotivo: null, cienciaRecusada: null, ciencia: { cabe: false, cabeAte: null }, respondidaPorNome: null, recado: null,
     itens: [], fornecedor: { cadastrado: true, nome: null, desde: '2025-03-10', comprasEm90Dias: 3, notasConfirmadas: 2 }, respostas: [], eventos: [],
     ...resto,
     chave: chaveDe(resto.emitente?.documento ?? '12345678000195', resto.numero ?? '1'),
   };
 }
-const casamento = (p) => ({ situacao: 'casou', pedido: null, recebido: false, pelo: 'itens', pronta: false, itens: [], diferenca: null, diferencas: 0, conferirOQueChegou: null, ...p });
+const casamento = (p) => ({ situacao: 'casou', pedido: null, recebido: false, pelo: 'itens', pronta: false, itens: [], diferenca: null, diferencas: 0, cobraAMais: false, conferirOQueChegou: null, ...p });
 const pedido = (nome, recebidoEm) => ({ id: `p-${nome.length}`, nome, criadoEm: instante(-8, '10:00'), recebido: !!recebidoEm, recebidoEm: recebidoEm ?? null });
 const cienciaAutomatica = (k) => ({
   tipo: 'ciencia', nome: 'Ciência da operação', origem: 'automatica', situacao: 'registrada', pedidaPorNome: null, cStat: '135', motivo: null, justificativa: null,
@@ -146,7 +148,7 @@ function notasDeExemplo() {
       id: ID.n2, k: 82, numero: '7731', valor: 2890.4, prazoChegando: true,
       emitente: { documento: '12345678000438', nome: 'Distribuidora de Bebidas Exemplo do Sul de Minas e Região Ltda', ie: null },
       casamento: casamento({
-        situacao: 'diferenca', pedido: pedido('Bebidas da semana', instante(-81, '16:20')), recebido: true, diferencas: 3,
+        situacao: 'diferenca', pedido: pedido('Bebidas da semana', instante(-81, '16:20')), recebido: true, diferencas: 3, cobraAMais: true,
         diferenca: 'A nota cobra 24 latas a mais do que chegou e o suco de uva mais caro.',
         itens: [
           item({ numero: 1, descricao: 'REFRIG COLA LT 350ML CX C/12', unidadeNaNota: 'CX', quantidadeNaNota: 10, produto: 'Refrigerante de cola lata 350 ml', unidade: 'lata', fator: 12, naNota: 120, noPedido: 96, chegou: 96, precoNaNota: 3.2, precoNoPedido: 3.2, situacao: 'a_mais' }),
@@ -277,7 +279,7 @@ const doLote = (n) => ({ id: n.id, versao: n.versao, fornecedor: n.emitente.nome
 function servidor(nivel = 'presidente', inicial = {}) {
   const S = {
     nivel, estado: 'ok', notas: notasDeExemplo(), pedidos: [], envios: [], pin: { tipo: 'aprovacao', frase: 'o gato azul da padaria' }, ciencia: { ...CIENCIA_LIGADA },
-    atrasoLista: 0, falharLista: 0, falharSituacao: 0, lista403: false, limiteChave: false, loteMudou: true, recusarLigar: {}, disponivel: true, falharDisponivel: 0,
+    presidenteRecebe: true, mudouNoMeio: false, atrasoLista: 0, falharLista: 0, falharSituacao: 0, lista403: false, limiteChave: false, loteMudou: true, recusarLigar: {}, disponivel: true, falharDisponivel: 0,
     ...inicial,
   };
   S.lojas = lojasDo(S.estado);
@@ -321,6 +323,13 @@ function listaDoServidor(S, q) {
   return { total: itens.length, pagina: 1, porPagina: 50, contagens, itens, lote };
 }
 const situacaoDoServidor = (S) => ({ disponivel: S.disponivel, ciencia: S.ciencia, lojas: S.lojas.filter((l) => veALoja(S, l.unidadeId)) });
+
+/** O que o servidor diz a quem anotou ou pediu para avisar (os textos de `anotacao-da-nota.ts`). */
+const FRASE_DA_ANOTACAO = {
+  chegou: 'Anotado: chegou tudo e a contagem do recebimento ficou errada. Corrija o recebimento em Estoque › Recebimento para a nota bater com o que chegou.',
+  faltou: 'Anotado: parte da nota não chegou. Aviso o presidente para falar com o fornecedor antes de responder à SEFAZ.',
+};
+const NOTA_N1 = 'nota 48213 da Atacado Exemplo de Alimentos Ltda · Loja Centro';
 
 /** A resposta registrada (o servidor de verdade fala com a SEFAZ; aqui ela aceita). */
 const NOME_DA_RESPOSTA = { ciencia: 'Ciência da operação', confirmacao: 'Confirmação da operação', desconhecimento: 'Desconhecimento da operação', nao_realizada: 'Operação não realizada' };
@@ -546,12 +555,34 @@ export default async function roteiroNotasCompra({ nav, base, ok, foto, larguras
             : { ...S.ciencia, ligada: false, desligadaPorNome: 'Marcos Exemplo', desligadaEm: new Date().toISOString() };
         return responder(route, S.ciencia, 201);
       }
-      m = p.match(/^\/notas-compra\/([^/]+)(\/responder)?$/);
+      m = p.match(/^\/notas-compra\/([^/]+)(?:\/(responder|anotar|avisar-presidente))?$/);
       if (m) {
         const n = S.notas.find((x) => x.id === m[1]);
         if (!n || !veALoja(S, n.unidadeId)) return responder(route, { statusCode: 404, code: 'NOTA_NAO_ENCONTRADA', message: 'Nota não encontrada.' }, 404);
         if (!m[2] && metodo === 'GET') return responder(route, noDetalhe(S, n));
-        if (m[2] && metodo === 'POST') {
+        if (m[2] === 'anotar' && metodo === 'POST') {
+          const c = corpo();
+          S.envios.push({ rota: `POST /notas-compra/${m[1]}/anotar`, c });
+          if (S.mudouNoMeio) {
+            Object.assign(n, { versao: 'mudou-no-meio', recado: 'Boleto com vencimento no dia 10.' });
+            S.mudouNoMeio = false;
+          }
+          if (c.versao !== n.versao)
+            return responder(route, { statusCode: 409, code: 'NOTA_MUDOU', message: 'A nota mudou depois que a tela mostrou. Confira de novo antes de anotar.' }, 409);
+          n.anotacao = { resposta: c.anotacao, porNome: 'Elaine Exemplo', em: new Date().toISOString() };
+          n.versao = `anotada-${S.envios.length}`;
+          return responder(route, { anotacao: n.anotacao, versao: n.versao, frase: FRASE_DA_ANOTACAO[c.anotacao] });
+        }
+        if (m[2] === 'avisar-presidente' && metodo === 'POST') {
+          S.envios.push({ rota: `POST /notas-compra/${m[1]}/avisar-presidente`, c: corpo() });
+          return responder(
+            route,
+            S.presidenteRecebe
+              ? { avisado: true, frase: `Combinado: aviso o presidente que a ${NOTA_N1} está pronta para responder.` }
+              : { avisado: false, frase: `O presidente não recebe esse aviso pelo Mister. Conte a ele que a ${NOTA_N1} espera a resposta dele.` },
+          );
+        }
+        if (m[2] === 'responder' && metodo === 'POST') {
           const c = corpo();
           S.envios.push({ rota: `POST /notas-compra/${m[1]}/responder`, c });
           if (c.pin === '111111') return responder(route, { statusCode: 403, code: 'PIN_ERRADO', message: 'PIN errado. Restam 4 tentativas.', details: { restam: 4 } }, 403);
@@ -614,6 +645,16 @@ export default async function roteiroNotasCompra({ nav, base, ok, foto, larguras
   const faixaDoEstoque = (page) => page.getByRole('group', { name: 'Seções do estoque', exact: true });
   const abaDasNotas = (page) => faixaDoEstoque(page).getByRole('button', { name: 'Notas de compra', exact: true });
   const leiturasDoDisponivel = (S) => S.pedidos.filter((x) => x === 'GET /notas-compra/disponivel').length;
+  /** O aviso da tela (o que aparece no canto depois de uma ação) com este trecho; visto, fecha — ele fica em cima do rodapé da gaveta. */
+  const avisoNaTela = async (page, trecho) => {
+    const aviso = page.locator('[role="status"]').filter({ hasText: trecho }).first();
+    const veio = await aviso.waitFor({ state: 'visible', timeout: 6000 }).then(
+      () => true,
+      () => false,
+    );
+    if (veio) await aviso.locator('button[aria-label="Fechar aviso"]').click().catch(() => null);
+    return veio;
+  };
   /** Fecha a peça de cima pelo Esc e confere que só ela fechou (ERR-275). */
   const escSo = async (page, w, rotulo, peca, debaixo) => {
     await page.keyboard.press('Escape');
@@ -1017,15 +1058,79 @@ export default async function roteiroNotasCompra({ nav, base, ok, foto, larguras
     ok((await page.locator('#notas-loja').count()) === 0, 'o gerente sem o filtro de loja');
     let g = await abrirNota(page, ...ABRIR.n3);
     r = await chega(g, ['Está pronta para o presidente', 'Conferir o que chegou', 'Responder à SEFAZ é do presidente.'].slice(1));
+    const SO_DO_PRESIDENTE = /Confirmar|Não aconteceu|Não conheço|Ciência/;
+    const O_QUE_CHEGOU = /^(Não chegou|Chegou, contei errado)$/;
     let rodape = await g.locator('button').allInnerTexts();
-    ok(r.ok && rodape.filter((b) => /Confirmar|Não aconteceu|Não conheço|Ciência/.test(b)).length === 0 && rodape.includes('Conferir o que chegou'), `o gerente só confere o que chegou (${rodape.join(' | ')})`);
+    ok(
+      r.ok && !rodape.some((b) => SO_DO_PRESIDENTE.test(b) || O_QUE_CHEGOU.test(b)) && rodape.includes('Conferir o que chegou') && rodape.includes('Avisar o presidente'),
+      `o gerente confere o que chegou e avisa o presidente, sem responder (${rodape.join(' | ')})`,
+    );
     await page.keyboard.press('Escape');
     await g.waitFor({ state: 'hidden', timeout: 4000 }).catch(() => null);
     g = await abrirNota(page, ...ABRIR.n1);
     r = await chega(g, ['Está pronta para o presidente confirmar.', 'Responder à SEFAZ é do presidente.']);
     rodape = await g.locator('button').allInnerTexts();
-    ok(r.ok && rodape.includes('Fechar'), `a nota pronta para o gerente: só ler (${rodape.join(' | ')})`);
+    ok(r.ok && rodape.includes('Avisar o presidente') && !rodape.some((b) => SO_DO_PRESIDENTE.test(b) || O_QUE_CHEGOU.test(b)), `a nota pronta para o gerente: ler e avisar o presidente (${rodape.join(' | ')})`);
+    await botao(g, 'Avisar o presidente').click();
+    ok(await avisoNaTela(page, `Combinado: aviso o presidente que a ${NOTA_N1} está pronta para responder.`), '"Avisar o presidente": a tela diz o que o servidor fez');
+    ok(JSON.stringify(envio(S, `POST /notas-compra/${ID.n1}/avisar-presidente`)) === '{}', 'o recado vai sem nada no corpo');
+    // O presidente que não recebe esse aviso: a tela conta, nunca "avisei".
+    S.presidenteRecebe = false;
+    await botao(g, 'Avisar o presidente').click();
+    ok(await avisoNaTela(page, 'O presidente não recebe esse aviso pelo Mister. Conte a ele'), 'o presidente que não recebe o aviso: a tela conta');
+    await page.keyboard.press('Escape');
+    await g.waitFor({ state: 'hidden', timeout: 4000 }).catch(() => null);
+
+    // A nota que cobra mais do que chegou (NS-5): "Não chegou" e "Chegou, contei errado", com a versão que a tela mostrou.
+    const rotaDaN2 = `POST /notas-compra/${ID.n2}/anotar`;
+    g = await abrirNota(page, ...ABRIR.n2);
+    r = await chega(g, ['A nota não bate com o pedido ou com o que chegou', 'Responder à SEFAZ é do presidente.']);
+    rodape = await g.locator('button').allInnerTexts();
+    ok(
+      r.ok && !/R\$/.test(r.t) && ['Chegou, contei errado', 'Não chegou', 'Avisar o presidente'].every((b) => rodape.includes(b)) && !rodape.some((b) => SO_DO_PRESIDENTE.test(b)),
+      `a nota que cobra a mais: o gerente diz o que chegou, sem valores e sem responder (${rodape.join(' | ')})`,
+    );
+    await botao(g, 'Não chegou').click();
+    ok(await avisoNaTela(page, FRASE_DA_ANOTACAO.faltou), '"Não chegou": a tela diz o que foi anotado');
+    ok(JSON.stringify(envio(S, rotaDaN2)) === JSON.stringify({ anotacao: 'faltou', versao: 'v1' }), `o corpo: o que a loja disse e a versão que a tela mostrou (${JSON.stringify(envio(S, rotaDaN2))})`);
+    r = await chega(g, [
+      'A loja anotou que parte da nota não chegou', `Elaine Exemplo, em ${br(HOJE)} às`, 'Fale com o fornecedor antes de responder à SEFAZ.',
+      `Elaine Exemplo anotou em ${br(HOJE)} às`, ': parte da nota não chegou.',
+    ]);
+    rodape = await g.locator('button').allInnerTexts();
+    ok(r.ok && !rodape.includes('Não chegou') && rodape.includes('Chegou, contei errado'), `a anotação na gaveta, e o que ele já disse sai do rodapé (${rodape.join(' | ')}; falta: ${r.faltam.join(' | ')})`);
+    // O toque errado se corrige, com a versão que a gaveta leu de novo.
+    await botao(g, 'Chegou, contei errado').click();
+    r = await chega(g, ['A loja anotou que chegou tudo', 'A contagem do recebimento ficou errada e ainda não foi corrigida.']);
+    ok(r.ok && envio(S, rotaDaN2)?.anotacao === 'chegou' && envio(S, rotaDaN2).versao === 'anotada-3', `"Chegou, contei errado" com a versão nova (${JSON.stringify(envio(S, rotaDaN2))}; falta: ${r.faltam.join(' | ')})`);
+    // A nota mudou no meio: a recusa com o motivo, e a gaveta lida de novo.
+    S.mudouNoMeio = true;
+    await botao(g, 'Não chegou').click();
+    ok(await avisoNaTela(page, 'A nota mudou depois que a tela mostrou. Confira de novo antes de anotar.'), 'a nota que mudou no meio: o motivo na tela');
+    ok((await chega(g, ['Boleto com vencimento no dia 10.', 'A loja anotou que chegou tudo'])).ok, 'e a gaveta lê a nota de novo, sem gravar a anotação recusada');
+    await botao(g, 'Não chegou').click();
+    r = await chega(g, ['A loja anotou que parte da nota não chegou']);
+    ok(r.ok && envio(S, rotaDaN2).versao === 'mudou-no-meio', `lida de novo, a anotação vale (${JSON.stringify(envio(S, rotaDaN2))})`);
     ok(!S.pedidos.some((x) => x.startsWith('GET /notas-compra/pin')), 'o gerente nem lê o PIN de aprovação');
+    ok(erros.length === 0, `sem erro de script (${erros.join(' | ')})`);
+    await ctx.close();
+  }
+  {
+    // O presidente lê o que a loja anotou ANTES do que a nota é, e responde como sempre.
+    const S = servidor();
+    S.notas.find((x) => x.id === ID.n2).anotacao = { resposta: 'faltou', porNome: 'Elaine Exemplo', em: instante(-1, '10:12') };
+    const { ctx, page, erros } = await abrir(1280, { S });
+    await listaPronta(page);
+    const g = await abrirNota(page, ...ABRIR.n2);
+    const r = await chega(g, [
+      'A loja anotou que parte da nota não chegou', `Elaine Exemplo, em ${br(dia(-1))} às 10:12. Fale com o fornecedor antes de responder à SEFAZ.`,
+      `Elaine Exemplo anotou em ${br(dia(-1))} às 10:12: parte da nota não chegou.`,
+    ]);
+    const rodape = await g.locator('button').allInnerTexts();
+    ok(
+      r.ok && r.t.indexOf('A loja anotou que') < r.t.indexOf('A nota não bate com o pedido') && rodape.includes('Confirmar') && !rodape.includes('Avisar o presidente') && !rodape.includes('Não chegou'),
+      `o presidente lê a anotação antes de responder (${rodape.join(' | ')}; falta: ${r.faltam.join(' | ')})`,
+    );
     ok(erros.length === 0, `sem erro de script (${erros.join(' | ')})`);
     await ctx.close();
   }
@@ -1449,6 +1554,18 @@ export default async function roteiroNotasCompra({ nav, base, ok, foto, larguras
       const g = await abrirNota(page, ...ABRIR.n3);
       await chega(g, ['Conferir o que chegou', 'Responder à SEFAZ é do presidente.']);
       await medirAberto(page, w, 'a gaveta do gerente', g, '[role="dialog"]');
+      await page.keyboard.press('Escape');
+      await g.waitFor({ state: 'hidden', timeout: 4000 }).catch(() => null);
+      // A nota que cobra a mais: os três botões dele e, depois do toque, a faixa com o que a loja anotou.
+      const g2 = await abrirNota(page, ...ABRIR.n2);
+      await chega(g2, ['Chegou, contei errado', 'Não chegou', 'Avisar o presidente']);
+      await medirAberto(page, w, 'a gaveta do gerente na nota que cobra a mais', g2, '[role="dialog"]');
+      if (FOTOS.includes(w)) await page.screenshot({ path: foto(`notas-gerente-diferenca-${w}.png`) });
+      await botao(g2, 'Não chegou').click();
+      const anotada = await chega(g2, ['A loja anotou que parte da nota não chegou']);
+      ok(anotada.ok, `${w}: o que a loja anotou na gaveta`);
+      await medirAberto(page, w, 'a gaveta com o que a loja anotou', g2, '[role="dialog"]');
+      if (FOTOS.includes(w)) await page.screenshot({ path: foto(`notas-gerente-anotada-${w}.png`) });
       ok(erros.length === 0, `${w}: gerente sem erro de script (${erros.join(' | ')})`);
       await ctx.close();
     }

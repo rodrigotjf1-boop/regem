@@ -1383,6 +1383,8 @@ export const MAPA_DO_REGEM: readonly FuncaoDoMapa[] = [
   { rota: 'POST /api/v1/notas-compra/lojas/{unidadeId}/desligar', marca: 'tela', frase: 'notas de compra: desligar a busca das notas da loja (só o presidente)' },
   { rota: 'POST /api/v1/notas-compra/ciencia/autorizar', marca: 'pin', frase: 'notas de compra: autorizar a Ciência automática das notas novas (só o presidente, com o PIN de aprovação)' },
   { rota: 'POST /api/v1/notas-compra/ciencia/desligar', marca: 'tela', frase: 'notas de compra: desligar a Ciência automática (só o presidente)' },
+  { rota: 'POST /api/v1/notas-compra/{id}/anotar', marca: 'tela', frase: 'notas de compra: a loja diz se chegou o que a nota cobra a mais (fica anotado no Regem; nada vai à SEFAZ)' },
+  { rota: 'POST /api/v1/notas-compra/{id}/avisar-presidente', marca: 'tela', frase: 'notas de compra: pedir ao Mister para avisar o presidente de uma nota que espera a resposta dele' },
   { rota: 'POST /api/v1/notas-compra/{id}/responder', marca: 'pin', frase: 'notas de compra: responder à SEFAZ — a Ciência desta nota, Confirmação, Desconhecimento ou Operação não realizada (só o presidente, com o PIN de aprovação)' },
   { rota: 'POST /api/v1/notas-compra/confirmar-lote', marca: 'pin', frase: 'notas de compra: confirmar na SEFAZ, de uma vez, as notas que bateram com o pedido e com o recebimento conferido (só o presidente, um PIN de aprovação para todas)' },
   { rota: 'POST /api/v1/ocorrencias', marca: 'botao', frase: 'ocorrencia: criar ocorrencia' },

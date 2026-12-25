@@ -53,12 +53,12 @@ const codigo = (code: string) => ({ response: expect.objectContaining({ code }) 
 const minutosAte = (t: unknown) => (new Date(t as string).getTime() - Date.now()) / 60_000;
 
 describe('rotas e rotina das notas de compra', () => {
-  it('só na nuvem; o presidente e o gerente leem; só o presidente liga, autoriza e responde', () => {
+  it('só na nuvem; o presidente e o gerente leem e dizem se chegou; só o presidente liga, autoriza e responde', () => {
     expect(Reflect.getMetadata(CLOUD_ONLY, NotasCompraController)).toBe(true);
     expect(Reflect.getMetadata(ROLES_KEY, NotasCompraController)).toEqual(['presidente', 'gerente']);
     for (const m of ['ligar', 'desligar', 'autorizarCiencia', 'desligarCiencia', 'responder', 'pin', 'confirmarLote'] as const)
       expect([m, Reflect.getMetadata(ROLES_KEY, (NotasCompraController.prototype as any)[m])]).toEqual([m, ['presidente']]);
-    for (const m of ['listar', 'situacao', 'disponivel', 'detalhe', 'buscarPelaChave'] as const)
+    for (const m of ['listar', 'situacao', 'disponivel', 'detalhe', 'buscarPelaChave', 'anotar', 'avisarPresidente'] as const)
       expect([m, Reflect.getMetadata(ROLES_KEY, (NotasCompraController.prototype as any)[m])]).toEqual([m, undefined]);
   });
 
@@ -184,7 +184,7 @@ descrever('notas de compra pela SEFAZ · Postgres', () => {
     await aplicar('598_mister_pin_de_aprovacao.sql');
     await aplicar('612_notas_compra_sefaz.sql');
     await aplicar('612_notas_compra_sefaz.sql', true); // idempotente: a segunda vez não muda nada nem falha
-    svc = new NotasCompraService(db, sefaz as any, registrar, abrir);
+    svc = new NotasCompraService(db, sefaz as any, registrar, abrir, { ativo: async () => true } as any);
 
     await q(`insert into empresa (id, nome) values ($1, 'teste notas de compra'), ($2, 'outra empresa das notas')`, [T, T2]);
     [{ id: centro }] = await q(`insert into unidade (tenant_id, nome) values ($1, 'Centro') returning id::text as id`, [T]);
@@ -1072,6 +1072,8 @@ descrever('notas de compra pela SEFAZ · Postgres', () => {
       await indisponivel(svc.responder(paulo(), null, umaNota.id, { resposta: 'confirmacao', pin: PIN }));
       await indisponivel(svc.confirmarLote(paulo(), null, { notas: [{ id: umaNota.id, versao: '1' }], pin: PIN }));
       await indisponivel(svc.buscarPelaChave(gerson(), null, { chave: ch(990), unidadeId: centro }));
+      await indisponivel(svc.anotar(gerson(), null, umaNota.id, { anotacao: 'faltou', versao: '1' }));
+      await indisponivel(svc.avisarPresidente(gerson(), null, umaNota.id));
       // Nada gravado, nada à SEFAZ, nenhum PIN gasto, nada na auditoria.
       expect(await retrato()).toEqual(antesDeTudo);
       expect({ dist: sefaz.dist.length, evt: sefaz.evt.length, auditoria: auditoria.length }).toEqual(chamadas);

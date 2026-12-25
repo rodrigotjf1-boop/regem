@@ -7,6 +7,7 @@ import { dataNoFuso, horaNoFuso } from '../../common/data';
 import { instanteDe } from '../../common/fuso-sql';
 import { uuidDeChave } from '../../common/id-deterministico';
 import { AuditoriaService } from '../auditoria/auditoria.service';
+import { anotarNaNota, marcarPedidoAoPresidente, presidenteRecebeOAviso, TEXTOS_DA_ANOTACAO } from '../notas-compra/anotacao-da-nota';
 import { SITUACOES_DA_LISTA } from '../notas-compra/dto/notas-compra.dto';
 import { notasSefazDisponivel, type NotaParaOMister } from '../notas-compra/notas-compra.regras';
 import { NotasCompraService } from '../notas-compra/notas-compra.service';
@@ -24,18 +25,17 @@ import {
   type ParametrosDaNota,
 } from './mister-acoes-notas-compra';
 import { pinDaPagina } from './mister-aprovacao.service';
-import { MisterAvisosConfigService } from './mister-avisos-config.service';
 import {
   PREFIXO_DA_NOTA,
   adiarAteODiaSeguro,
   botoesDaNota,
-  chaveDaDiferenca,
-  chaveDoDesconhecido,
-  chaveDoPedido,
   ehAvisoDeNotaDeCompra,
   lerBotaoDaNota,
   linhasQueCabem,
   notaPodeIrA,
+  notasDoAviso,
+  primeiroNome,
+  rotuloDaNota,
   textoDeFora,
 } from './mister-avisos-notas-compra';
 import { MisterEntradaService, type QuemTocou } from './mister-entrada.service';
@@ -53,8 +53,8 @@ import { MisterPropostasService } from './mister-propostas.service';
 //  • `confirmar_notas` e `nao_conheco_nota` (pela conversa ou pelo botão do aviso): só o presidente, sempre com o PIN de
 //    aprovação pela página do link; o serviço da tela confere de novo a proposta autorizada e a versão de cada nota.
 //  • Os botões dos avisos (`ncp:`): "Confirmar" (o link do PIN), "Agora não" (volta no último dia seguro), "Ver a nota",
-//    "Conheço", "Contei errado" e "Não chegou" (anotados no aviso, que fecha) e, para o gerente que pediu para responder,
-//    "Pode avisar" (o presidente recebe a nota pronta) e "Deixa".
+//    "Conheço", "Contei errado" e "Não chegou" (anotados na nota, como pela gaveta da tela; o aviso fecha) e, para o gerente que
+//    pediu para responder, "Pode avisar" (o presidente recebe a nota pronta) e "Deixa".
 //  • Tudo calado com `NOTAS_SEFAZ` desligada: a consulta recusa, a ação recusa e o botão diz que não está ligado.
 
 /** A pessoa como o serviço da tela a vê (a auditoria das respostas anota "mister" pela proposta). */
@@ -63,7 +63,6 @@ type PessoaDaNota = AuthUser & { porOnde: 'whatsapp' };
 const linhas = (r: any): any[] => r?.rows ?? r ?? [];
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const reais = (v: number) => `R$ ${v.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
-const primeiroNome = (nome: unknown) => textoDeFora(String(nome ?? '').trim().split(/\s+/)[0] ?? '', 30);
 const minuscula = (s: string) => (s ? s[0].toLowerCase() + s.slice(1) : s);
 /** A loja da nota na conversa: até 40 letras. */
 const daLoja = (loja: unknown) => textoDeFora(loja, 40) || 'loja';
@@ -71,6 +70,7 @@ const daLoja = (loja: unknown) => textoDeFora(loja, 40) || 'loja';
 const porOnde = (quem: QuemTocou): 'whatsapp' | 'tela' => (quem.wamid ? 'whatsapp' : 'tela');
 
 export const TEXTOS_DO_TOQUE_DA_NOTA = {
+  ...TEXTOS_DA_ANOTACAO,
   naoESeu: 'Esse botão não vale para você: responder à SEFAZ é do presidente.',
   jaRespondido: 'Esse aviso já foi respondido. O que vale está em Estoque › Notas de compra.',
   outraLoja: 'Essa nota é de outra loja.',
@@ -83,15 +83,7 @@ export const TEXTOS_DO_TOQUE_DA_NOTA = {
   verVarias: 'As notas estão em Estoque › Notas de compra.',
   conheco:
     'Anotado: você conhece a compra. Para responder à SEFAZ, abra a nota em Estoque › Notas de compra; para as próximas notas casarem com o pedido, cadastre o fornecedor em Cadastros › Fornecedores.',
-  chegou: 'Anotado: chegou tudo e a contagem do recebimento ficou errada. Corrija o recebimento em Estoque › Recebimento para a nota bater com o que chegou.',
-  faltouGerente: 'Anotado: parte da nota não chegou. Aviso o presidente para falar com o fornecedor antes de responder à SEFAZ.',
-  /** O presidente desligou esse aviso: dizer "avisei" seria mentira. */
-  faltouSemAviso: 'Anotado: parte da nota não chegou. O presidente não recebe esse aviso por aqui: combine com ele antes de ele responder à SEFAZ.',
-  faltouPresidente: 'Anotado. Fale com o fornecedor antes de confirmar: depois de confirmar, ele não consegue mais cancelar a nota.',
   ofertaAoGerente: (nota: string) => `Quer que eu avise o presidente que a ${nota} bateu com o pedido e com o que chegou e está pronta para ele responder?`,
-  avisar: (nota: string) => `Combinado: aviso o presidente que a ${nota} está pronta para responder.`,
-  jaAvisado: (nota: string) => `O presidente já vai receber o aviso da ${nota}.`,
-  naoRecebe: (nota: string) => `O presidente não recebe esse aviso por aqui. Conte a ele que a ${nota} está pronta para responder.`,
   naoPronta: (nota: string) => `A ${nota} não está mais pronta para confirmar (mudou ou deixou de bater). Confira em Estoque › Notas de compra.`,
   deixa: 'Combinado, não aviso.',
   falhou: 'Não consegui tratar o toque agora. Tente de novo em instantes.',
@@ -151,7 +143,6 @@ export class MisterNotasCompraService implements OnModuleInit {
     @Optional() private readonly preferencia?: MisterPreferenciaService,
     @Optional() private readonly auditoria?: AuditoriaService,
     @Optional() private readonly moduleRef?: ModuleRef,
-    @Optional() private readonly regras?: MisterAvisosConfigService,
   ) {}
 
   onModuleInit(): void {
@@ -190,17 +181,6 @@ export class MisterNotasCompraService implements OnModuleInit {
     return (await pinDaPagina(this.db, e.tenantId, e.colaboradorId, 'tela')).tipo === 'criar';
   }
 
-  /** O presidente recebe este aviso? Ele pode ter desligado em Mister › Avisos e relatórios — e aí não se diz "avisei". */
-  private async presidenteRecebe(tenantId: string, tipo: 'nota_compra_faltou' | 'nota_compra_prontas'): Promise<boolean> {
-    if (!this.regras) return true;
-    const r = (await this.regras.regrasDe([tenantId])).get(tenantId)?.get(tipo);
-    return !r || (r.ligado && r.destinos.includes('presidente'));
-  }
-
-  /** "nota 48213 da Frios da Serra · Loja Centro" — o rótulo de uma nota na conversa (o texto de fora já limpo). */
-  private rotulo(n: { numero: string | null; fornecedor: string; loja: string }): string {
-    return `nota ${n.numero ?? 'sem número'} da ${textoDeFora(n.fornecedor) || 'fornecedor sem nome'} · ${daLoja(n.loja)}`;
-  }
 
   /** A linha da nota na proposta e na página do PIN (com o valor para quem vê valores). */
   private linhaDaNota(n: NotaParaOMister, comValor: boolean): string {
@@ -238,21 +218,6 @@ export class MisterNotasCompraService implements OnModuleInit {
     return { achadas, observacao: achadas.length ? TEXTOS_DA_NOTA_NO_MISTER.doFornecedor(achadas.length, ditos.length > 0) : null };
   }
 
-  /** O que a loja respondeu aos avisos desta nota ("Contei errado", "Não chegou", "Conheço") — fica no próprio aviso, fechado. */
-  private async anotadas(tenantId: string, notaId: string): Promise<{ anotacao: string; quem?: string; dia: string }[]> {
-    const lidas = linhas(
-      await this.db.execute(sql`
-        select dados ->> 'resposta' as resposta, dados ->> 'respondidoPorNome' as nome, resolvido_em as em
-          from mister_aviso
-         where tenant_id = ${tenantId}::uuid and aberto_em > now() - interval '120 days' and situacao = 'resolvido'
-           and tipo in ('nota_compra_diferenca', 'nota_compra_desconhecido') and chave in (${chaveDaDiferenca(notaId)}, ${chaveDoDesconhecido(notaId)})
-           and dados ->> 'respondidoEm' is not null
-         order by resolvido_em desc limit 5`),
-    );
-    return lidas
-      .filter((l) => ANOTACAO[l.resposta])
-      .map((l) => ({ anotacao: ANOTACAO[l.resposta], ...(l.nome ? { quem: primeiroNome(l.nome) } : {}), dia: dataNaTela(dataNoFuso(new Date(l.em))) }));
-  }
 
   /**
    * `notas_de_compra`: a lista (os últimos 90 dias, a régua de quem vê o quê da tela) ou, com o número ou o fornecedor, a nota
@@ -288,7 +253,6 @@ export class MisterNotasCompraService implements OnModuleInit {
         if (!achadas.length) return { ok: true, dados: { loja: loja.nome, lidoAs, nota: null, observacao: TEXTOS_DA_NOTA_NO_MISTER.naoAchadaNaLista } };
         if (achadas.length > 1) return { ok: true, dados: { loja: loja.nome, lidoAs, achei: achadas.slice(0, 10).map(resumo), observacao, orientacao } };
         const d: any = await s.detalhe(user, unidade, String(achadas[0].id));
-        const anotadas = await this.anotadas(e.tenantId, String(achadas[0].id));
         // Com pedido, os itens como o casamento os ligou; sem pedido, os da nota (o casamento não tem com que comparar a quantidade).
         const doPedido: any[] = d.casamento?.pedido ? (d.casamento.itens ?? []) : [];
         const itens: any[] = doPedido.length ? doPedido : (d.itens ?? []);
@@ -331,7 +295,15 @@ export class MisterNotasCompraService implements OnModuleInit {
                 }
               : {}),
             respostas: (d.respostas as any[]).map((r) => ({ resposta: r.nome, situacao: r.situacao, ...(r.pedidaPorNome ? { quem: primeiroNome(r.pedidaPorNome) } : {}) })),
-            ...(anotadas.length ? { anotadoPelaLoja: anotadas } : {}),
+            ...(d.anotacao
+              ? {
+                  anotadoPelaLoja: {
+                    anotacao: ANOTACAO[d.anotacao.resposta],
+                    ...(d.anotacao.porNome ? { quem: primeiroNome(d.anotacao.porNome) } : {}),
+                    dia: dataNaTela(dataNoFuso(new Date(d.anotacao.em))),
+                  },
+                }
+              : {}),
             orientacao,
           },
         };
@@ -410,7 +382,7 @@ export class MisterNotasCompraService implements OnModuleInit {
     if ('erro' in achada) return achada;
     const n = achada.nota;
     const linha = this.linhaDaNota(n, true);
-    const base = { linhas: [linha], valorTotal: n.valor, rotulos: { [n.id]: this.rotulo(n) } };
+    const base = { linhas: [linha], valorTotal: n.valor, rotulos: { [n.id]: rotuloDaNota(n) } };
     if (c.acao === 'confirmar_notas') {
       if (!n.pronta) return { erro: TEXTOS_DA_NOTA_NO_MISTER.naoPronta };
       return { unidadeId: n.unidadeId, parametros: { ...base, notas: [{ id: n.id, versao: n.versao }] }, resumo: TEXTOS_DA_NOTA_NO_MISTER.resumoConfirmar([linha]), alvo: `nota:${n.id}:${n.versao}` };
@@ -437,10 +409,10 @@ export class MisterNotasCompraService implements OnModuleInit {
     if (!s || !notasSefazDisponivel() || e.nivel !== 'gerente' || en.acao !== 'confirmar_notas') return null;
     if ((await this.numero.ler()).provedor === 'evolution') return null;
     const achada = await this.acharPendente(s, e, typeof en.notaDeCompra === 'string' ? en.notaDeCompra : '', loja);
-    if ('erro' in achada || !achada.nota.pronta || !(await this.presidenteRecebe(e.tenantId, 'nota_compra_prontas'))) return null;
+    if ('erro' in achada || !achada.nota.pronta || !(await presidenteRecebeOAviso(this.db, e.tenantId, 'nota_compra_prontas'))) return null;
     const n = achada.nota;
     return {
-      texto: TEXTOS_DO_TOQUE_DA_NOTA.ofertaAoGerente(this.rotulo(n)),
+      texto: TEXTOS_DO_TOQUE_DA_NOTA.ofertaAoGerente(rotuloDaNota(n)),
       botoes: [
         { id: `${PREFIXO_DA_NOTA}avisar:${n.id}`, titulo: 'Pode avisar' },
         { id: `${PREFIXO_DA_NOTA}deixa:${n.id}`, titulo: 'Deixa' },
@@ -516,8 +488,8 @@ export class MisterNotasCompraService implements OnModuleInit {
         case 'depois':
           return await this.depoisPeloToque(a, e, quem.telefone);
         case 'ver': {
-          const ids: string[] = a.tipo === 'nota_compra_prontas' ? (Array.isArray(a.dados?.notas) ? a.dados.notas.map((r: any) => String(r?.id ?? '')) : []) : [String(a.dados?.notaId ?? '')];
-          const uma = ids.length === 1 && UUID.test(ids[0]) ? `&nota=${ids[0]}` : '';
+          const ids = notasDoAviso(a.dados).map((r) => r.id);
+          const uma = ids.length === 1 ? `&nota=${ids[0]}` : '';
           const texto = ids.length === 1 ? TEXTOS_DO_TOQUE_DA_NOTA.ver : TEXTOS_DO_TOQUE_DA_NOTA.verVarias;
           return this.falarE(quem.telefone, texto, { titulo: 'Abrir no Regem', url: `${enderecoDoApp()}/operacao?aba=notas${uma}` });
         }
@@ -526,7 +498,7 @@ export class MisterNotasCompraService implements OnModuleInit {
           if (!(await this.fecharComResposta(a, e, resposta, quem))) return this.falarE(quem.telefone, TEXTOS_DO_TOQUE_DA_NOTA.jaRespondido);
           if (resposta !== 'faltou') return this.falarE(quem.telefone, TEXTOS_DO_TOQUE_DA_NOTA[resposta]);
           if (e.nivel === 'presidente') return this.falarE(quem.telefone, TEXTOS_DO_TOQUE_DA_NOTA.faltouPresidente);
-          const avisa = await this.presidenteRecebe(e.tenantId, 'nota_compra_faltou');
+          const avisa = await presidenteRecebeOAviso(this.db, e.tenantId, 'nota_compra_faltou');
           return this.falarE(quem.telefone, avisa ? TEXTOS_DO_TOQUE_DA_NOTA.faltouGerente : TEXTOS_DO_TOQUE_DA_NOTA.faltouSemAviso);
         }
       }
@@ -537,16 +509,12 @@ export class MisterNotasCompraService implements OnModuleInit {
   }
 
   /**
-   * "Confirmar" (as N que bateram, ou a do último dia seguro): só as notas que o aviso mostrou, na MESMA versão e ainda prontas
+   * "Confirmar" (as que bateram, no lote ou no último dia seguro): só as notas que o aviso mostrou, na MESMA versão e ainda prontas
    * (lidas agora); a proposta de PIN com elas (uma por aviso e pessoa — a repetida renova a mesma) e o link da página do PIN.
    */
   private async confirmarPeloToque(s: NotasCompraService, a: any, e: EscopoDoMister, telefone: string): Promise<boolean> {
     if (await this.faltaOPin(e)) return this.falarE(telefone, TEXTOS_DA_NOTA_NO_MISTER.crieOPin);
-    const refs: { id: string; versao: string }[] = (
-      a.tipo === 'nota_compra_prontas' ? (Array.isArray(a.dados?.notas) ? a.dados.notas : []) : [{ id: a.dados?.notaId, versao: a.dados?.versao }]
-    )
-      .filter((r: any) => typeof r?.id === 'string' && UUID.test(r.id) && typeof r?.versao === 'string')
-      .map((r: any) => ({ id: r.id.toLowerCase(), versao: r.versao }));
+    const refs = notasDoAviso(a.dados);
     const agora = refs.length ? await s.notasAgoraParaOMister(e.tenantId, refs.map((r) => r.id)) : [];
     const servem = refs.map((r) => agora.find((n) => n.id === r.id && n.versao === r.versao && n.pronta)).filter((n): n is NotaParaOMister => !!n);
     if (!servem.length) return this.falarE(telefone, TEXTOS_DO_TOQUE_DA_NOTA.nenhumaServe);
@@ -558,7 +526,7 @@ export class MisterNotasCompraService implements OnModuleInit {
       notas: servem.map((n) => ({ id: n.id, versao: n.versao })),
       linhas: servem.map((n) => this.linhaDaNota(n, true)),
       valorTotal: comValor.length ? Math.round(comValor.reduce((t, n) => t + (n.valor as number) * 100, 0)) / 100 : null,
-      rotulos: Object.fromEntries(servem.map((n) => [n.id, this.rotulo(n)])),
+      rotulos: Object.fromEntries(servem.map((n) => [n.id, rotuloDaNota(n)])),
       colaboradorId: e.colaboradorId,
       nivel: e.nivel,
       avisoId: a.id,
@@ -590,21 +558,25 @@ export class MisterNotasCompraService implements OnModuleInit {
   }
 
   /**
-   * "Conheço", "Contei errado" e "Não chegou": a resposta fica anotada no PRÓPRIO aviso, que fecha (gravação condicional: o
-   * segundo toque acha o aviso fechado). O "Não chegou" de quem não é o presidente vira o aviso a ele (a fonte lê a anotação).
+   * "Conheço", "Contei errado" e "Não chegou": o aviso fecha (gravação condicional: o segundo toque o acha fechado) e a resposta fica
+   * na nota, as duas coisas juntas. O "Não chegou" de quem não é o presidente vira o aviso a ele (a fonte lê a anotação da nota).
    */
   private async fecharComResposta(a: any, e: EscopoDoMister, resposta: 'conheco' | 'chegou' | 'faltou', quem: QuemTocou): Promise<boolean> {
-    const anotado = JSON.stringify({ resposta, respondidoPor: e.colaboradorId, respondidoPorNome: primeiroNome(e.nome), respondidoNivel: e.nivel });
-    const [l] = linhas(
-      await this.db.execute(sql`
-        update mister_aviso
-           set situacao = 'resolvido', resolvido_em = clock_timestamp(),
-               dados = coalesce(dados, '{}'::jsonb) || ${anotado}::jsonb || jsonb_build_object('respondidoEm', clock_timestamp())
-         where id = ${a.id}::uuid and tenant_id = ${a.tenantId}::uuid and situacao = 'aberto'
-        returning id::text as id`),
-    );
-    if (!l) return false;
-    const notaId = typeof a.dados?.notaId === 'string' && UUID.test(a.dados.notaId) ? a.dados.notaId : null;
+    const anotado = JSON.stringify({ resposta, respondidoPor: e.colaboradorId });
+    const notaId = notasDoAviso(a.dados)[0]?.id ?? null;
+    const fechou = await this.db.transaction(async (tx) => {
+      const [l] = linhas(
+        await tx.execute(sql`
+          update mister_aviso
+             set situacao = 'resolvido', resolvido_em = clock_timestamp(),
+                 dados = coalesce(dados, '{}'::jsonb) || ${anotado}::jsonb || jsonb_build_object('respondidoEm', clock_timestamp())
+           where id = ${a.id}::uuid and tenant_id = ${a.tenantId}::uuid and situacao = 'aberto'
+          returning id::text as id`),
+      );
+      if (l && notaId) await anotarNaNota(tx, { tenantId: a.tenantId, notaId, resposta, por: e.colaboradorId, porNome: e.nome ?? null, nivel: e.nivel });
+      return !!l;
+    });
+    if (!fechou) return false;
     await this.auditoria?.registrar({
       tenantId: a.tenantId,
       atorId: e.colaboradorId,
@@ -622,8 +594,7 @@ export class MisterNotasCompraService implements OnModuleInit {
 
   /**
    * "Pode avisar" e "Deixa" (a oferta ao gerente): a nota das empresas de quem tocou, da loja dele e ainda pronta. "Pode avisar"
-   * grava a marca fechada `pedido:<nota>` (uma por nota a cada 7 dias — a repetida não duplica), e a fonte dos avisos manda ao
-   * presidente o aviso daquela nota, uma vez.
+   * deixa a mesma marca do "Avisar o presidente" da tela, e a fonte dos avisos manda a ele o aviso daquela nota, uma vez.
    */
   private async tocouNaOferta(acao: 'avisar' | 'deixa', notaId: string, quem: QuemTocou): Promise<boolean> {
     let n: any;
@@ -647,23 +618,11 @@ export class MisterNotasCompraService implements OnModuleInit {
     if (!s || !notasSefazDisponivel()) return this.falarE(quem.telefone, TEXTOS_DA_NOTA_NO_MISTER.indisponivel);
     try {
       const [agora] = await s.notasAgoraParaOMister(e.tenantId, [n.id]);
-      if (!agora?.pronta) return this.falarE(quem.telefone, TEXTOS_DO_TOQUE_DA_NOTA.naoPronta(agora ? this.rotulo(agora) : 'nota'));
-      const nome = this.rotulo(agora);
-      if (!(await this.presidenteRecebe(e.tenantId, 'nota_compra_prontas'))) return this.falarE(quem.telefone, TEXTOS_DO_TOQUE_DA_NOTA.naoRecebe(nome));
-      const quemPediu = primeiroNome(e.nome) || 'O gerente';
-      const dados = JSON.stringify({ pedido: true, notaId: agora.id, por: e.colaboradorId, porNome: quemPediu });
-      const [marca] = linhas(
-        await this.db.execute(sql`
-          insert into mister_aviso (tenant_id, unidade_id, tipo, chave, situacao, titulo, dados, resolvido_em)
-          select ${e.tenantId}::uuid, ${agora.unidadeId}::uuid, 'nota_compra_prontas', ${chaveDoPedido(agora.id)}, 'resolvido',
-                 ${`${quemPediu} pediu para avisar o presidente da ${nome}`}, ${dados}::jsonb, clock_timestamp()
-           where not exists (
-             select 1 from mister_aviso
-              where tenant_id = ${e.tenantId}::uuid and tipo = 'nota_compra_prontas' and chave = ${chaveDoPedido(agora.id)}
-                and aberto_em > clock_timestamp() - interval '7 days')
-          returning id::text as id`),
-      );
-      if (marca)
+      if (!agora?.pronta) return this.falarE(quem.telefone, TEXTOS_DO_TOQUE_DA_NOTA.naoPronta(agora ? rotuloDaNota(agora) : 'nota'));
+      const nome = rotuloDaNota(agora);
+      if (!(await presidenteRecebeOAviso(this.db, e.tenantId, 'nota_compra_prontas'))) return this.falarE(quem.telefone, TEXTOS_DO_TOQUE_DA_NOTA.naoRecebe(nome));
+      const marcou = await marcarPedidoAoPresidente(this.db, { tenantId: e.tenantId, unidadeId: agora.unidadeId, notaId: agora.id, nome, por: e.colaboradorId, porNome: e.nome ?? null });
+      if (marcou)
         await this.auditoria?.registrar({
           tenantId: e.tenantId,
           atorId: e.colaboradorId,
@@ -676,7 +635,7 @@ export class MisterNotasCompraService implements OnModuleInit {
           origem: porOnde(quem),
           detalhe: {},
         });
-      return this.falarE(quem.telefone, marca ? TEXTOS_DO_TOQUE_DA_NOTA.avisar(nome) : TEXTOS_DO_TOQUE_DA_NOTA.jaAvisado(nome));
+      return this.falarE(quem.telefone, marcou ? TEXTOS_DO_TOQUE_DA_NOTA.avisar(nome) : TEXTOS_DO_TOQUE_DA_NOTA.jaAvisado(nome));
     } catch (err: any) {
       this.logger.error(`o "Pode avisar" da nota de compra não foi tratado — ${String(err?.message ?? err).slice(0, 200)}`, err?.stack);
       return this.falarE(quem.telefone, TEXTOS_DO_TOQUE_DA_NOTA.falhou);

@@ -258,6 +258,7 @@ try {
   // ── A gaveta: as faixas e os botões ──
   const det = (o = {}) => ({
     ...base,
+    anotacao: null,
     protocolo: '135260000000001',
     conferenciaMotivo: null,
     cienciaRecusada: null,
@@ -265,7 +266,7 @@ try {
     respondidaPorNome: null,
     recado: null,
     itens: [],
-    casamento: { ...base.casamento, pedido: { id: 'p', nome: 'Hortifruti da semana', criadoEm: '2026-11-28T12:00:00Z', recebido: true, recebidoEm: '2026-12-02T12:00:00Z' }, itens: [item], diferenca: null, diferencas: 0, conferirOQueChegou: null },
+    casamento: { ...base.casamento, pedido: { id: 'p', nome: 'Hortifruti da semana', criadoEm: '2026-11-28T12:00:00Z', recebido: true, recebidoEm: '2026-12-02T12:00:00Z' }, itens: [item], diferenca: null, diferencas: 0, cobraAMais: false, conferirOQueChegou: null },
     fornecedor: { cadastrado: true, nome: 'Hortifruti da Serra', desde: '2025-01-10T12:00:00Z', comprasEm90Dias: 12, notasConfirmadas: 8 },
     respostas: [],
     eventos: [],
@@ -276,17 +277,39 @@ try {
   assert.deepEqual(titulos(det()), ['Bate com o pedido e com o que chegou']);
   assert.match(n.faixasDaGaveta(det(), false)[0].texto, /presidente confirmar/);
   assert.deepEqual(rotulos(det(), { presidente: true, podeConferir: true }), ['Não aconteceu', 'Não conheço esta compra', 'Confirmar*']);
-  assert.deepEqual(rotulos(det(), { presidente: false, podeConferir: true }), [], 'o gerente não responde');
+  assert.deepEqual(rotulos(det(), { presidente: false, podeConferir: true }), ['Avisar o presidente*'], 'o gerente não responde: avisa o presidente (NS-3)');
   // Casou e a mercadoria ainda não chegou: "Conferir o que chegou" primeiro (NS-11), também para o gerente.
   const esperando = det({ casamento: { ...det().casamento, situacao: 'casou', recebido: false, pronta: false, pedido: { ...det().casamento.pedido, recebido: false }, conferirOQueChegou: { listaId: 'p', notaRef: '48213', itens: [] } } });
   assert.deepEqual(titulos(esperando), ['Bate com o pedido; a mercadoria ainda não foi conferida']);
   assert.deepEqual(rotulos(esperando, { presidente: true, podeConferir: true }), ['Conferir o que chegou*', 'Não aconteceu', 'Confirmar']);
-  assert.deepEqual(rotulos(esperando, { presidente: false, podeConferir: true }), ['Conferir o que chegou*']);
-  assert.deepEqual(rotulos(esperando, { presidente: false, podeConferir: false }), []);
+  assert.deepEqual(rotulos(esperando, { presidente: false, podeConferir: true }), ['Conferir o que chegou*', 'Avisar o presidente']);
+  assert.deepEqual(rotulos(esperando, { presidente: false, podeConferir: false }), ['Avisar o presidente*']);
   // Com diferença: Confirmar não é a primária, e a faixa traz a frase do servidor.
-  const dif = det({ casamento: { ...det().casamento, situacao: 'diferenca', pronta: false, diferenca: 'A nota cobra 120 un de Refrigerante lata; chegaram 108.' } });
+  const dif = det({ casamento: { ...det().casamento, situacao: 'diferenca', pronta: false, cobraAMais: true, diferenca: 'A nota cobra 120 un de Refrigerante lata; chegaram 108.' } });
   assert.match(n.faixasDaGaveta(dif, true)[0].texto, /^A nota cobra 120 un .* resolva com ele antes\.$/);
   assert.deepEqual(rotulos(dif, { presidente: true, podeConferir: true }), ['Não aconteceu', 'Não conheço esta compra', 'Confirmar']);
+  // O que a loja diz da nota que cobra a mais (NS-5): o gerente tem "Chegou, contei errado" e "Não chegou"; o que ele já disse sai, o
+  // outro fica (o toque errado se corrige). O presidente não ganha botão: lê a faixa antes de responder.
+  const daLoja = { presidente: false, podeConferir: true };
+  const anotada = (resposta, o = {}) => det({ casamento: dif.casamento, anotacao: { resposta, porNome: 'Elaine Exemplo', em: '2026-12-10T13:00:00Z' }, ...o });
+  const semBater = 'A nota não bate com o pedido ou com o que chegou';
+  assert.deepEqual(rotulos(dif, daLoja), ['Chegou, contei errado', 'Não chegou', 'Avisar o presidente*']);
+  assert.deepEqual(rotulos(anotada('faltou'), daLoja), ['Chegou, contei errado', 'Avisar o presidente*']);
+  assert.deepEqual(rotulos(anotada('chegou'), daLoja), ['Não chegou', 'Avisar o presidente*']);
+  assert.deepEqual(rotulos(anotada('conheco'), daLoja), ['Chegou, contei errado', 'Não chegou', 'Avisar o presidente*'], 'conhecer a compra não diz se chegou');
+  assert.deepEqual(rotulos(anotada('faltou'), { presidente: true, podeConferir: true }), ['Não aconteceu', 'Não conheço esta compra', 'Confirmar']);
+  assert.deepEqual(rotulos(anotada('faltou', { emAndamento: true }), daLoja), [], 'a resposta a caminho: nada a dizer');
+  assert.deepEqual(rotulos(anotada('faltou', { aberta: false }), daLoja), []);
+  assert.deepEqual(titulos(anotada('faltou')), ['A loja anotou que parte da nota não chegou', semBater], 'a anotação antes do que a nota é');
+  assert.equal(n.faixasDaGaveta(anotada('faltou'), true)[0].texto, 'Elaine Exemplo, em 10/12/2026 às 10:00. Fale com o fornecedor antes de responder à SEFAZ.');
+  assert.deepEqual(titulos(anotada('chegou')), ['A loja anotou que chegou tudo', semBater]);
+  assert.deepEqual(titulos(anotada('conheco')), [semBater]);
+  // Corrigido o recebimento: a nota bate (ou só falta outra coisa), e a anotação sai das faixas e fica em "O que aconteceu".
+  assert.deepEqual(titulos(anotada('faltou', { casamento: det().casamento })), ['Bate com o pedido e com o que chegou']);
+  assert.deepEqual(titulos(anotada('chegou', { casamento: { ...dif.casamento, cobraAMais: false } })), [semBater]);
+  assert.equal(n.linhaDaAnotacao(anotada('faltou').anotacao), 'Elaine Exemplo anotou em 10/12/2026 às 10:00: parte da nota não chegou.');
+  assert.equal(n.linhaDaAnotacao({ ...anotada('chegou').anotacao, porNome: null }), 'A loja anotou em 10/12/2026 às 10:00: chegou tudo, e a contagem do recebimento ficou errada.');
+  assert.equal(n.linhaDaAnotacao(anotada('conheco').anotacao), 'Elaine Exemplo anotou em 10/12/2026 às 10:00: a loja conhece esta compra.');
   // Fornecedor desconhecido: "Não conheço" é a primária.
   const desc = det({ casamento: { ...det().casamento, situacao: 'desconhecido', pedido: null, pronta: false } });
   assert.deepEqual(titulos(desc), ['Fornecedor que ninguém conhece']);

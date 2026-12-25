@@ -1,4 +1,4 @@
-import type { NotaParaOMister } from '../notas-compra/notas-compra.regras';
+import type { NotaParaOMister, RespostaAnotada } from '../notas-compra/notas-compra.regras';
 import { conferirAcao } from './mister-acoes';
 import { TEXTOS_DA_NOTA_NO_MISTER, apresentacaoDaNota, conferirNota, doFornecedorDito, motivoDito, numerosDitos, palavrasDitas } from './mister-acoes-notas-compra';
 import { podeAprender } from './mister-aprendizado';
@@ -47,9 +47,12 @@ const nota = (n: number, mudancas: Partial<NotaParaOMister> = {}): NotaParaOMist
   situacao: 'casou',
   pronta: true,
   faltas: [],
+  anotacao: null,
   recadoPedeConfirmar: false,
   ...mudancas,
 });
+/** O que a loja disse da nota, pela gaveta ou pelo Mister: mora na nota (`nota_compra.anotacao`). */
+const dito = (resposta: RespostaAnotada, porNome: string | null = 'Gerson Lima', nivel = 'gerente') => ({ resposta, por: id(500), porNome, nivel, em: '2026-12-24T11:00:00.000Z' });
 const visto = (v: Partial<AvisoDaNotaVisto> & { tipo: string; chave: string }): AvisoDaNotaVisto => ({
   tenantId: EMPRESA,
   aberto: true,
@@ -130,14 +133,57 @@ describe('a diferença: a pergunta ao gerente, uma vez por nota (NS-5)', () => {
     expect(situacoesDasNotas([comFalta], [visto({ tipo: 'nota_compra_diferenca', chave })], as(23))).toHaveLength(1);
   });
 
-  it('a respondida não volta; o "Não chegou" do gerente vira aviso ao presidente, e o do próprio presidente não', () => {
-    const respondida = (dados: any) => [visto({ tipo: 'nota_compra_diferenca', chave, aberto: false, dados })];
-    expect(situacoesDasNotas([comFalta], respondida({ resposta: 'chegou', respondidoNivel: 'gerente' }), as(10))).toEqual([]);
-    expect(situacoesDasNotas([comFalta], respondida({ resposta: 'faltou', respondidoNivel: 'presidente' }), as(10))).toEqual([]);
-    const [s, ...resto] = situacoesDasNotas([comFalta], respondida({ resposta: 'faltou', respondidoNivel: 'gerente', respondidoPorNome: 'Gerson' }), as(10));
+  it('a respondida não volta — nem a que está aberta; o "Não chegou" do gerente vira aviso ao presidente, e o do próprio presidente não', () => {
+    const aberta = [visto({ tipo: 'nota_compra_diferenca', chave })];
+    expect(situacoesDasNotas([{ ...comFalta, anotacao: dito('chegou') }], aberta, as(10))).toEqual([]);
+    expect(situacoesDasNotas([{ ...comFalta, anotacao: dito('faltou', 'Rosa Dias', 'presidente') }], aberta, as(10))).toEqual([]);
+    const [s, ...resto] = situacoesDasNotas([{ ...comFalta, anotacao: dito('faltou') }], aberta, as(10));
     expect(resto).toEqual([]);
     expect(s).toMatchObject({ tipo: 'nota_compra_faltou', chave: `nota_compra:${id(1)}:faltou`, titulo: 'Gerson disse que parte da nota 101 da Fornecedor 1 não chegou · Loja Centro' });
     expect(s.detalhe).toContain('Fale com o fornecedor antes de confirmar: depois de confirmar, ele não consegue mais cancelar a nota.');
+  });
+
+  it('a nota que passou a bater esquece o "Não chegou": vai no lote, para confirmar, e ninguém pede para falar com o fornecedor', () => {
+    const s = situacoesDasNotas([nota(1, { anotacao: dito('faltou') })], [], as(10));
+    expect(s.map((x) => x.tipo)).toEqual(['nota_compra_prontas']);
+    expect(s[0].detalhe).not.toContain('Gerson');
+  });
+});
+
+describe('"Avisar o presidente", na gaveta do gerente (NS-3)', () => {
+  const pedido = (mudancas: Partial<AvisoDaNotaVisto> = {}) =>
+    visto({ tipo: 'nota_compra_prontas', chave: `pedido:${id(1)}`, aberto: false, abertoEm: '2026-12-24T10:00:00.000Z', dados: { porNome: 'Gerson' }, ...mudancas });
+
+  it('a nota que ainda não bateu: o presidente recebe o recado com o que falta nela e até quando responder', () => {
+    const comFalta = nota(1, { pronta: false, situacao: 'diferenca', faltas: ['queijo mussarela: a nota cobra 10 caixas e chegaram 9'], anotacao: dito('chegou') });
+    const [s, ...resto] = situacoesDasNotas([comFalta], [pedido()], as(22));
+    expect(resto).toEqual([]);
+    expect(s).toMatchObject({ tipo: 'nota_compra_faltou', chave: `nota_compra:${id(1)}:chamou`, unidadeId: LOJA, titulo: 'Gerson pediu para você ver a nota 101 da Fornecedor 1 · Loja Centro' });
+    expect(s.detalhe).toBe(
+      'A nota cobra mais do que o recebimento conferiu:\n\n• queijo mussarela: a nota cobra 10 caixas e chegaram 9\n\n' +
+        'Responder à SEFAZ é com você, em Estoque › Notas de compra. O último dia seguro é 27/02/2027.',
+    );
+    expect(botoesDaNota({ id: AVISO, tipo: s.tipo, dados: s.dados }, 'presidente').map((b) => b.titulo)).toEqual(['Ver a nota']);
+  });
+
+  it('sem diferença a mostrar, diz o que falta: o pedido, a conferência ou o cadastro do fornecedor', () => {
+    const detalhe = (situacao: NotaParaOMister['situacao']) =>
+      doTipo('nota_compra_faltou', situacoesDasNotas([nota(1, { pronta: false, situacao, anotacao: situacao === 'desconhecido' ? dito('conheco') : null })], [pedido()], as(10)))[0].detalhe;
+    expect(detalhe('sem_pedido')).toMatch(/^Nenhum pedido bate com ela\.\n\nResponder à SEFAZ é com você/);
+    expect(detalhe('casou')).toMatch(/^Ela casou com o pedido, e falta conferir o que chegou\./);
+    expect(detalhe('diferenca')).toMatch(/^Ela não bate com o pedido\./);
+    expect(detalhe('desconhecido')).toMatch(/^O fornecedor não está em Cadastros › Fornecedores\./);
+  });
+
+  it('um recado só: a que bateu vai pronta para confirmar; o "Não chegou" já diz tudo; o pedido velho e o de outra nota não contam', () => {
+    const recados = (n: NotaParaOMister, vistos: AvisoDaNotaVisto[]) => situacoesDasNotas([n], vistos, as(22)).map((s) => s.chave);
+    expect(recados(nota(1), [pedido()])).toEqual([`notas_prontas:pedido:${id(1)}`]);
+    const comFalta = nota(1, { pronta: false, situacao: 'diferenca', faltas: ['faltou 1 caixa'] });
+    expect(recados({ ...comFalta, anotacao: dito('faltou') }, [pedido()])).toEqual([`nota_compra:${id(1)}:faltou`]);
+    expect(recados(comFalta, [pedido({ abertoEm: '2026-12-10T10:00:00.000Z' })])).toEqual([]);
+    expect(recados(comFalta, [pedido({ chave: `pedido:${id(2)}` })])).toEqual([]);
+    // No último dia seguro, quem fala da nota é o obrigatório.
+    expect(situacoesDasNotas([{ ...comFalta, ultimoDiaSeguro: '2026-12-24' }], [pedido()], as(10)).map((s) => s.tipo)).toEqual(['nota_compra_dia_seguro']);
   });
 });
 
@@ -154,7 +200,7 @@ describe('o fornecedor que não está no cadastro: a pergunta ao presidente (NS-
   });
 
   it('a respondida ("Conheço") não volta a perguntar', () => {
-    expect(situacoesDasNotas([estranha], [visto({ tipo: 'nota_compra_desconhecido', chave, aberto: false, dados: { resposta: 'conheco' } })], as(11))).toEqual([]);
+    expect(situacoesDasNotas([{ ...estranha, anotacao: dito('conheco', 'Rosa Dias', 'presidente') }], [visto({ tipo: 'nota_compra_desconhecido', chave })], as(11))).toEqual([]);
   });
 });
 
@@ -166,9 +212,10 @@ describe('o último dia seguro: obrigatório, às 9h da loja, com um lembrete 6 
     expect(situacoesDasNotas([comTudo], [], as(9)).map((s) => s.tipo)).toEqual(['nota_compra_dia_seguro']);
     const [s] = situacoesDasNotas([noDia], [], as(9));
     expect(s).toMatchObject({
-      chave: `nota_compra:${id(1)}:2026-12-24`,
+      unidadeId: LOJA,
+      chave: `notas_dia_seguro:${LOJA}:2026-12-24:${id(1)}`,
       titulo: 'Nota 101 da Fornecedor 1 · Loja Centro: hoje é o último dia seguro para responder',
-      dados: { marco: 'dia_seguro', pronta: true, versao: 'v1' },
+      dados: { marco: 'dia_seguro', notas: [{ id: id(1), versao: 'v1', pronta: true }], ultimoDiaSeguro: '2026-12-24', prazo: '2027-01-03' },
     });
     expect(s.detalhe).toBe('Sem resposta, em 03/01/2027 a compra passa a valer como feita. Responder à SEFAZ é do presidente, com o PIN de aprovação: por aqui ou em Estoque › Notas de compra.');
     expect(textoDoAviso(s).startsWith('⚠️ ')).toBe(true);
@@ -176,14 +223,81 @@ describe('o último dia seguro: obrigatório, às 9h da loja, com um lembrete 6 
 
   it('o dia do aviso vira às 9h: antes disso ainda é o de ontem; às 15h, o lembrete — e ele não volta atrás de madrugada', () => {
     expect(situacoesDasNotas([noDia], [], as(8)).map((s) => s.tipo)).not.toContain('nota_compra_dia_seguro');
-    const marco = (hora: number, dia = 24) => (doTipo('nota_compra_dia_seguro', situacoesDasNotas([noDia], [], as(hora, dia)))[0].dados as any).marco;
+    const aberto = [visto({ tipo: 'nota_compra_dia_seguro', chave: `notas_dia_seguro:${LOJA}:2026-12-24:${id(1)}`, dados: { notas: [{ id: id(1), versao: 'v1', pronta: true }] } })];
+    const marco = (hora: number, dia = 24) => (doTipo('nota_compra_dia_seguro', situacoesDasNotas([noDia], aberto, as(hora, dia)))[0].dados as any).marco;
     expect([marco(9), marco(14), marco(15), marco(23), marco(2, 25), marco(9, 25)]).toEqual(['dia_seguro', 'dia_seguro', 'lembrete', 'lembrete', 'lembrete', 'lembrete']);
   });
 
-  it('o que a loja anotou da diferença vai junto: é o que o presidente precisa saber antes de responder', () => {
-    const anotou = (dados: any) => [visto({ tipo: 'nota_compra_diferenca', chave: `nota_compra:${id(1)}:diferenca`, aberto: false, dados })];
-    expect(situacoesDasNotas([noDia], anotou({ resposta: 'faltou', respondidoPorNome: 'Gerson' }), as(9))[0].detalhe).toContain('Gerson anotou que parte da nota não chegou: fale com o fornecedor antes de confirmar.');
-    expect(situacoesDasNotas([noDia], anotou({ resposta: 'chegou', respondidoPorNome: 'Gerson' }), as(9))[0].detalhe).toContain('Gerson anotou que chegou tudo e que a contagem do recebimento ficou errada.');
+  it('o que a loja anotou da diferença vai junto: é o que o presidente precisa saber antes de responder — menos na nota que já bate', () => {
+    const detalhe = (mudancas: Partial<NotaParaOMister>) => situacoesDasNotas([{ ...noDia, pronta: false, ...mudancas }], [], as(9))[0].detalhe;
+    expect(detalhe({ anotacao: dito('faltou') })).toContain('Gerson anotou que parte da nota não chegou: fale com o fornecedor antes de confirmar.');
+    expect(detalhe({ anotacao: dito('chegou') })).toContain('Gerson anotou que chegou tudo e que a contagem do recebimento ficou errada.');
+    expect(detalhe({ anotacao: dito('faltou', null) })).toContain('O gerente anotou que parte da nota não chegou');
+    expect(detalhe({ anotacao: dito('conheco') })).not.toContain('Gerson');
+    expect(detalhe({ anotacao: dito('faltou'), pronta: true })).not.toContain('Gerson');
+  });
+
+  it('várias notas no mesmo dia: um aviso só por loja, com cada uma, a data dela e o que a loja anotou — nunca um por nota', () => {
+    const OUTRA = '44444444-4444-4444-8444-444444444444';
+    const notas = [
+      noDia,
+      nota(2, { ultimoDiaSeguro: '2026-12-24', prazo: '2027-01-02', pronta: false, situacao: 'diferenca', faltas: ['faltou 1 caixa'], anotacao: dito('faltou') }),
+      nota(3, { ultimoDiaSeguro: '2026-12-24', prazo: '2027-01-03', pronta: false, situacao: 'diferenca', faltas: ['faltou 1 caixa'], anotacao: dito('chegou') }),
+      nota(4, { ultimoDiaSeguro: '2026-12-24', prazo: '2027-01-03', unidadeId: OUTRA, loja: 'Loja Norte' }),
+    ];
+    const s = situacoesDasNotas(notas, [], as(9));
+    expect(s.map((x) => [x.tipo, x.unidadeId, x.titulo])).toEqual([
+      ['nota_compra_dia_seguro', LOJA, '3 notas de compra · Loja Centro: hoje é o último dia seguro para responder'],
+      ['nota_compra_dia_seguro', OUTRA, 'Nota 104 da Fornecedor 4 · Loja Norte: hoje é o último dia seguro para responder'],
+    ]);
+    expect(s[0].detalhe).toBe(
+      'Sem resposta, cada compra passa a valer como feita na data ao lado dela.\n\n' +
+        '• Fornecedor 1 · nota 101 · 03/01/2027\n• Fornecedor 2 · nota 102 · 02/01/2027 · Gerson: parte não chegou\n• Fornecedor 3 · nota 103 · 03/01/2027 · Gerson: chegou tudo\n\n' +
+        'Responder à SEFAZ é do presidente, com o PIN de aprovação. Por aqui, só a que bateu com o pedido e com o que chegou; as outras, em Estoque › Notas de compra.',
+    );
+    expect(s[0].detalhe).not.toContain('R$');
+    // O prazo que vence primeiro é o que a caixa "Para você" mostra.
+    expect(s[0].dados).toMatchObject({ prazo: '2027-01-02', ultimoDiaSeguro: '2026-12-24' });
+  });
+
+  it('o aviso aberto só encolhe: a respondida sai; a que chega nele depois abre outro, e o lembrete de cada um tem a sua hora', () => {
+    const aberto = visto({
+      tipo: 'nota_compra_dia_seguro',
+      chave: `notas_dia_seguro:${LOJA}:2026-12-24:${id(1)}`,
+      dados: { notas: [{ id: id(1), versao: 'v1', pronta: true }, { id: id(2), versao: 'v2', pronta: true }] },
+    });
+    const mudou = nota(1, { ultimoDiaSeguro: '2026-12-24', prazo: '2027-01-03', versao: 'v1-nova', pronta: false, situacao: 'diferenca' });
+    const chegouHoje = nota(3, { ultimoDiaSeguro: '2026-12-25', prazo: '2027-01-04' });
+    const s = situacoesDasNotas([mudou, chegouHoje], [aberto], as(10, 25));
+    expect(s.map((x) => [x.chave, (x.dados as any).marco, (x.dados as any).notas])).toEqual([
+      // A versão e o "bateu" são os de agora: o botão só confirma o que a mensagem mostra.
+      [`notas_dia_seguro:${LOJA}:2026-12-24:${id(1)}`, 'lembrete', [{ id: id(1), versao: 'v1-nova', pronta: false }]],
+      [`notas_dia_seguro:${LOJA}:2026-12-25:${id(3)}`, 'dia_seguro', [{ id: id(3), versao: 'v3', pronta: true }]],
+    ]);
+    expect(s[0].titulo).toBe('Nota 101 da Fornecedor 1 · Loja Centro: passou do último dia seguro para responder (24/12/2026)');
+    // Com todas respondidas, o aviso não sai mais daqui — e a volta o fecha calado.
+    expect(situacoesDasNotas([], [aberto], as(10, 25))).toEqual([]);
+  });
+
+  it('o título diz se é hoje, se passou ou os dois; com nenhuma pronta, manda à tela; com todas, confirma por aqui', () => {
+    const duas = (a: string, b: string, pronta: boolean) => situacoesDasNotas([nota(1, { ultimoDiaSeguro: a, pronta }), nota(2, { ultimoDiaSeguro: b, pronta })], [], as(10))[0];
+    expect(duas('2026-12-24', '2026-12-24', true).titulo).toContain(': hoje é o último dia seguro');
+    expect(duas('2026-12-20', '2026-12-22', true).titulo).toContain(': passou do último dia seguro');
+    expect(duas('2026-12-20', '2026-12-24', true).titulo).toContain(': chegou o último dia seguro');
+    expect(duas('2026-12-24', '2026-12-24', true).detalhe).toMatch(/com o PIN de aprovação: por aqui ou em Estoque › Notas de compra\.$/);
+    expect(duas('2026-12-24', '2026-12-24', false).detalhe).toMatch(/com o PIN de aprovação, em Estoque › Notas de compra\.$/);
+  });
+
+  it('60 notas no mesmo dia: dois avisos (o lote vai com até 50), cada um dentro da mensagem do WhatsApp', () => {
+    const muitas = Array.from({ length: 60 }, (_, i) => nota(i + 1, { ultimoDiaSeguro: '2026-12-24', fornecedor: `Distribuidora de Alimentos e Bebidas do Interior Paulista número ${i + 1} Sociedade Limitada`, anotacao: dito('faltou'), pronta: false }));
+    const s = situacoesDasNotas(muitas, [], as(9));
+    expect(s.map((x) => (x.dados as any).notas.length)).toEqual([50, 10]);
+    expect(new Set(s.map((x) => x.chave)).size).toBe(2);
+    for (const x of s) {
+      expect(textoDoAviso(x).length).toBeLessThanOrEqual(1024);
+      expect(textoDoLembrete(x).length).toBeLessThanOrEqual(1024);
+      expect(x.detalhe).toMatch(/• e mais \d+\n\nResponder à SEFAZ é do presidente/);
+    }
   });
 
   it('é dos obrigatórios: não desliga, e só vai ao presidente e ao gerente', () => {
@@ -211,15 +325,21 @@ describe('quem recebe e quais botões', () => {
     expect(titulos('nota_compra_diferenca', 'gerente')).toEqual(['Contei errado', 'Não chegou', 'Ver a nota']);
     expect(titulos('nota_compra_desconhecido', 'presidente')).toEqual(['Conheço', 'Não conheço', 'Ver a nota']);
     expect(titulos('nota_compra_desconhecido', 'gerente')).toEqual([]);
-    expect(titulos('nota_compra_dia_seguro', 'presidente', { pronta: true })).toEqual(['Confirmar', 'Não conheço', 'Ver a nota']);
+    const doDia = (...prontas: boolean[]) => ({ notas: prontas.map((pronta, i) => ({ id: id(i + 1), versao: 'v', pronta })) });
+    expect(titulos('nota_compra_dia_seguro', 'presidente', doDia(true))).toEqual(['Confirmar', 'Não conheço', 'Ver a nota']);
     // A que não bateu não se confirma por aqui, nem no último dia.
-    expect(titulos('nota_compra_dia_seguro', 'presidente', { pronta: false })).toEqual(['Não conheço', 'Ver a nota']);
-    expect(titulos('nota_compra_dia_seguro', 'gerente', { pronta: true })).toEqual(['Ver a nota']);
+    expect(titulos('nota_compra_dia_seguro', 'presidente', doDia(false))).toEqual(['Não conheço', 'Ver a nota']);
+    expect(titulos('nota_compra_dia_seguro', 'gerente', doDia(true))).toEqual(['Ver a nota']);
+    // Com várias, confirma só as que bateram, e o "Não conheço" (qual delas?) fica para a conversa e para a tela.
+    expect(titulos('nota_compra_dia_seguro', 'presidente', doDia(true, true, false))).toEqual(['Confirmar as 2', 'Ver as notas']);
+    expect(titulos('nota_compra_dia_seguro', 'presidente', doDia(true, false))).toEqual(['Confirmar 1 nota', 'Ver as notas']);
+    expect(titulos('nota_compra_dia_seguro', 'presidente', doDia(false, false))).toEqual(['Ver as notas']);
+    expect(titulos('nota_compra_dia_seguro', 'gerente', doDia(true, true))).toEqual(['Ver as notas']);
     for (const t of TIPOS_DE_NOTA_DE_COMPRA) for (const n of ['supervisao', 'execucao', '']) expect(botoesDaNota(a(t, lote), n)).toEqual([]);
   });
 
   it('até 3 botões de até 20 letras (o limite do WhatsApp), e o "Não conheço" só pergunta', () => {
-    const cinquenta = { notas: Array.from({ length: 50 }, (_, i) => ({ id: id(i) })), ultimoDiaSeguro: '2026-12-29', pronta: true };
+    const cinquenta = { notas: Array.from({ length: 50 }, (_, i) => ({ id: id(i), versao: 'v', pronta: true })), ultimoDiaSeguro: '2026-12-29' };
     for (const t of TIPOS_DE_NOTA_DE_COMPRA)
       for (const n of ['presidente', 'gerente']) {
         const b = botoesDaNota(a(t, cinquenta), n);
@@ -270,7 +390,7 @@ describe('na tela e pela conexão por QR Code', () => {
     const b = botoesDaNota({ id: AVISO, tipo: 'nota_compra_diferenca' }, 'gerente');
     expect(avisoPelaConexao({ tipo: 'nota_compra_diferenca' }, 'texto', b, true)).toEqual({ texto: `texto\n\n${RESPONDA_NA_TELA}`, botoes: [] });
     // Só "Ver a nota": nada a responder.
-    const doGerente = botoesDaNota({ id: AVISO, tipo: 'nota_compra_dia_seguro', dados: { pronta: true } }, 'gerente');
+    const doGerente = botoesDaNota({ id: AVISO, tipo: 'nota_compra_dia_seguro', dados: { notas: [{ id: id(1), versao: 'v1', pronta: true }] } }, 'gerente');
     expect(avisoPelaConexao({ tipo: 'nota_compra_dia_seguro' }, 'texto', doGerente, true)).toEqual({ texto: 'texto', botoes: [] });
     // A API oficial, e os outros avisos, como sempre.
     expect(avisoPelaConexao({ tipo: 'nota_compra_diferenca' }, 'texto', b, false)).toEqual({ texto: 'texto', botoes: b });
@@ -382,7 +502,9 @@ describe('o gerente que pede para responder: a oferta de avisar o presidente', (
   /** O serviço das notas de mentira, com a nota 101 pronta na Loja Centro. */
   const notas = [nota(1)];
   const daTela = { paraOMister: async () => ({ notas, naoLidas: [] }), notasAgoraParaOMister: async (_empresa: string, ids: string[]) => notas.filter((n) => ids.includes(n.id)) };
-  const doMister = new MisterNotasCompraService({} as any, {} as any, {} as any, { ler: async () => ({ provedor: 'cloud' }) } as any, undefined, undefined, undefined, { get: () => daTela } as any);
+  /** O banco sem regra gravada: o aviso ao presidente vem ligado de fábrica. */
+  const banco = { execute: async () => ({ rows: [] }) } as any;
+  const doMister = new MisterNotasCompraService(banco, {} as any, {} as any, { ler: async () => ({ provedor: 'cloud' }) } as any, undefined, undefined, undefined, { get: () => daTela } as any);
   const pedir = (e: EscopoDoMister) => doMister.ofertaAoGerente(e, { acao: 'confirmar_notas', notaDeCompra: '101' }, { atual: null, nome: 'todas as lojas' });
 
   it('só da loja dele: sem loja no cadastro, ou de outra loja, não sai a oferta, que diz o fornecedor e o número', async () => {

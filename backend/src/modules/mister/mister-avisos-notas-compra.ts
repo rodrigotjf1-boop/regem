@@ -13,12 +13,15 @@ import type { Situacao } from './mister-avisos.regras';
 //  • "Bateram" (NS-4): um aviso por empresa e por dia, às 9h da loja, só ao presidente — "Confirmar as N" (o PIN de aprovação
 //    pela página do link), "Agora não" (volta no último dia seguro, nunca antes) e "Ver as notas". O lote aberto mantém a chave
 //    e só encolhe: sai a nota que mudou, que deixou de bater ou que chegou ao último dia seguro (essa vai para o obrigatório).
-//  • A diferença (NS-5): a pergunta ao gerente ("Contei errado" / "Não chegou" / "Ver a nota"); o "Não chegou" fica anotado no
-//    aviso e vira aviso ao presidente, para falar com o fornecedor antes de confirmar.
+//  • A diferença (NS-5): a pergunta ao gerente ("Contei errado" / "Não chegou" / "Ver a nota"); a resposta — daqui ou da gaveta da
+//    tela — fica na nota (`nota_compra.anotacao`), e o "Não chegou" vira aviso ao presidente, para falar com o fornecedor antes de
+//    confirmar.
+//  • "Avisar o presidente" (NS-3): a nota que bateu vai a ele pronta para confirmar; a outra, com o que falta nela.
 //  • O fornecedor desconhecido (NS-8): a pergunta ao presidente ("Conheço" / "Não conheço" / "Ver a nota"); o "Não conheço" só
 //    PERGUNTA (o prefixo `perg:`): a IA pede o motivo e propõe a resposta com o PIN.
 //  • O último dia seguro (NS-7): OBRIGATÓRIO (`mister-travas.ts`), texto fixo, às 9h da loja, um lembrete 6 horas depois, ao
-//    presidente e ao gerente da loja — o gerente sem os botões de responder. Fecha calado quando a nota é respondida.
+//    presidente e ao gerente da loja — o gerente sem os botões de responder. Um aviso por loja com as notas do dia, nunca um por
+//    nota; a nota respondida sai dele, e ele fecha calado com a última.
 //  • Tudo calado com `NOTAS_SEFAZ` desligada ou sem a busca ligada na loja: a nota nem chega aqui, e o aviso aberto fecha.
 //  • O texto da nota (o nome do fornecedor, os itens) é DADO de fora: entra limpo (sem endereço, sem e-mail) e cortado.
 
@@ -49,7 +52,7 @@ const HORA_DA_PRIMEIRA_PERGUNTA = 9;
 const HORA_DA_ULTIMA_PERGUNTA = 21;
 /** O lote do dia vai com até 50 notas (o mesmo teto da confirmação em lote); as outras ficam para o dia seguinte. */
 const MAX_DO_LOTE = 50;
-/** O pedido do gerente ("Pode avisar") vale por 7 dias. */
+/** O pedido do gerente ("Pode avisar" na conversa, "Avisar o presidente" na tela) vale por 7 dias. */
 const DIAS_DO_PEDIDO = 7;
 
 /** O botão que o serviço das notas no Mister trata (`mister-notas-compra.service.ts`). */
@@ -57,6 +60,7 @@ export const PREFIXO_DA_NOTA = 'ncp:';
 /** "Não conheço" só PERGUNTA: o mesmo prefixo de `PREFIXO_DA_PERGUNTA` (`mister-avisos.regras.ts`), que ninguém registra. */
 export const BOTAO_NAO_CONHECO = 'perg:nao-conheco-nota';
 
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 export type AcaoDoBotaoDaNota = 'conf' | 'depois' | 'ver' | 'conheco' | 'chegou' | 'faltou' | 'avisar' | 'deixa';
 const BOTAO = /^ncp:(conf|depois|ver|conheco|chegou|faltou|avisar|deixa):([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/i;
 
@@ -68,13 +72,21 @@ export function lerBotaoDaNota(id: unknown): { acao: AcaoDoBotaoDaNota; alvo: st
 
 const botao = (acao: AcaoDoBotaoDaNota, alvo: string, titulo: string) => ({ id: `${PREFIXO_DA_NOTA}${acao}:${alvo}`, titulo });
 
+/** As notas de que o aviso fala: a lista (as que bateram, as do último dia seguro) ou a única (as perguntas). */
+export function notasDoAviso(dados: any): { id: string; versao: string; pronta: boolean }[] {
+  const lista: any[] = Array.isArray(dados?.notas) ? dados.notas : [{ id: dados?.notaId, versao: dados?.versao }];
+  return lista
+    .filter((r) => typeof r?.id === 'string' && UUID.test(r.id))
+    .map((r) => ({ id: r.id.toLowerCase(), versao: String(r.versao ?? ''), pronta: r.pronta === true }));
+}
+
 /** Os botões do aviso aberto para quem o recebe (no máximo 3, títulos de até 20 letras — o limite do WhatsApp). */
 export function botoesDaNota(a: { id: string; tipo: string; dados?: any }, nivel: string): { id: string; titulo: string }[] {
   const presidente = nivel === 'presidente';
   const ver = botao('ver', a.id, 'Ver a nota');
   switch (a.tipo) {
     case 'nota_compra_prontas': {
-      const n = Array.isArray(a.dados?.notas) ? a.dados.notas.length : 0;
+      const n = notasDoAviso(a.dados).length;
       if (!presidente || !n) return [];
       return [
         botao('conf', a.id, n === 1 ? 'Confirmar' : `Confirmar as ${n}`),
@@ -88,10 +100,20 @@ export function botoesDaNota(a: { id: string; tipo: string; dados?: any }, nivel
       return presidente ? [ver] : [];
     case 'nota_compra_desconhecido':
       return presidente ? [botao('conheco', a.id, 'Conheço'), { id: BOTAO_NAO_CONHECO, titulo: 'Não conheço' }, ver] : [];
-    case 'nota_compra_dia_seguro':
-      if (nivel === 'gerente') return [ver];
+    case 'nota_compra_dia_seguro': {
+      const notas = notasDoAviso(a.dados);
+      const uma = notas.length <= 1;
+      const verEstas = uma ? ver : botao('ver', a.id, 'Ver as notas');
+      if (nivel === 'gerente') return [verEstas];
       if (!presidente) return [];
-      return [...(a.dados?.pronta === true ? [botao('conf', a.id, 'Confirmar')] : []), { id: BOTAO_NAO_CONHECO, titulo: 'Não conheço' }, ver];
+      // Com várias, "Não conheço" não diz qual: ele fica para a conversa e para a tela.
+      const prontas = notas.filter((n) => n.pronta).length;
+      return [
+        ...(prontas ? [botao('conf', a.id, uma ? 'Confirmar' : prontas === 1 ? 'Confirmar 1 nota' : `Confirmar as ${prontas}`)] : []),
+        ...(uma ? [{ id: BOTAO_NAO_CONHECO, titulo: 'Não conheço' }] : []),
+        verEstas,
+      ];
+    }
     default:
       return [];
   }
@@ -177,8 +199,12 @@ function detalheComLinhas(titulo: string, abertura: string, linhas: string[], fe
 }
 
 const reais = (v: number) => `R$ ${v.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
-const nomeDaNota = (n: NotaParaOMister) => `nota ${n.numero ?? 'sem número'} da ${textoDeFora(n.fornecedor) || 'fornecedor sem nome'}`;
-const daLoja = (n: NotaParaOMister) => textoDeFora(n.loja, 40) || 'loja';
+type DeQuemEANota = Pick<NotaParaOMister, 'numero' | 'fornecedor' | 'loja'>;
+const nomeDaNota = (n: DeQuemEANota) => `nota ${n.numero ?? 'sem número'} da ${textoDeFora(n.fornecedor) || 'fornecedor sem nome'}`;
+const daLoja = (n: DeQuemEANota) => textoDeFora(n.loja, 40) || 'loja';
+/** "nota 48213 da Frios da Serra · Loja Centro" — o nome de uma nota na conversa e na tela (o texto de fora já limpo). */
+export const rotuloDaNota = (n: DeQuemEANota) => `${nomeDaNota(n)} · ${daLoja(n)}`;
+export const primeiroNome = (nome: unknown) => textoDeFora(String(nome ?? '').trim().split(/\s+/)[0] ?? '', 30);
 const maiuscula = (s: string) => (s ? s[0].toUpperCase() + s.slice(1) : s);
 
 function horaDaLoja(agora: Date, fuso: string | null | undefined): number {
@@ -197,64 +223,134 @@ export interface AvisoDaNotaVisto {
   dados: any;
 }
 
-export const chaveDaDiferenca = (notaId: string) => `nota_compra:${notaId}:diferenca`;
-export const chaveDoDesconhecido = (notaId: string) => `nota_compra:${notaId}:desconhecido`;
-export const chaveDoFaltou = (notaId: string) => `nota_compra:${notaId}:faltou`;
+const chaveDaDiferenca = (notaId: string) => `nota_compra:${notaId}:diferenca`;
+const chaveDoDesconhecido = (notaId: string) => `nota_compra:${notaId}:desconhecido`;
+const chaveDoFaltou = (notaId: string) => `nota_compra:${notaId}:faltou`;
+const chaveDoChamado = (notaId: string) => `nota_compra:${notaId}:chamou`;
 export const chaveDoPedido = (notaId: string) => `pedido:${notaId}`;
+/** O último dia seguro, por loja: `notas_dia_seguro:<loja>:<dia em que abriu>:<a primeira nota>`. */
+const PREFIXO_DO_DIA_SEGURO = 'notas_dia_seguro:';
+
+/** O que a loja disse do que chegou, para quem vai responder: só enquanto a nota não bate com o recebimento. */
+function ditoPelaLoja(n: NotaParaOMister): { quem: string; faltou: boolean } | null {
+  const a = n.anotacao;
+  return n.pronta || !a || a.resposta === 'conheco' ? null : { quem: primeiroNome(a.porNome) || 'O gerente', faltou: a.resposta === 'faltou' };
+}
+
+/** O que falta na nota que o gerente pede ao presidente para ver. */
+const FALTA_NA_NOTA: Record<string, string> = {
+  casou: 'Ela casou com o pedido, e falta conferir o que chegou.',
+  diferenca: 'Ela não bate com o pedido.',
+  sem_pedido: 'Nenhum pedido bate com ela.',
+  desconhecido: 'O fornecedor não está em Cadastros › Fornecedores.',
+};
 
 /**
- * Os avisos das notas neste instante. Os `vistos` são os avisos destes tipos (abertos e fechados) das empresas lidas: a
- * pergunta respondida não volta, o lote aberto só encolhe e o pedido do gerente vira um aviso uma vez.
+ * O último dia seguro (NS-7): as notas da loja que chegaram nele e ainda pedem resposta, num aviso só. O aviso aberto mantém a chave
+ * e só encolhe; a nota que chega nele depois abre outro — ela nunca entra calada num aviso que a pessoa já leu. O marco do lembrete
+ * vira uma vez e não volta (o "dia" do aviso vira às 9h).
+ */
+function doUltimoDiaSeguro(notas: NotaParaOMister[], vistos: AvisoDaNotaVisto[], agora: Date): Situacao[] {
+  const fora: Situacao[] = [];
+  const porLoja = new Map<string, NotaParaOMister[]>();
+  for (const n of notas) porLoja.set(n.unidadeId, [...(porLoja.get(n.unidadeId) ?? []), n]);
+  for (const [unidadeId, daqui] of porLoja) {
+    const { tenantId, fuso } = daqui[0];
+    const dia = diaDoAvisoDaLoja(agora, fuso);
+    const hora = horaDaLoja(agora, fuso);
+    const prefixo = `${PREFIXO_DO_DIA_SEGURO}${unidadeId}:`;
+    const aviso = (chave: string, lista: NotaParaOMister[]): Situacao => {
+      const uma = lista.length === 1 ? lista[0] : null;
+      const seguros = lista.map((n) => n.ultimoDiaSeguro as string).sort();
+      const prazos = lista.map((n) => n.prazo).filter((p): p is string => !!p).sort();
+      const prontas = lista.filter((n) => n.pronta).length;
+      const passou = seguros[seguros.length - 1] < dia;
+      let titulo: string;
+      let detalhe: string;
+      if (uma) {
+        const dito = ditoPelaLoja(uma);
+        titulo = `${maiuscula(rotuloDaNota(uma))}: ${passou ? `passou do último dia seguro para responder (${dataNaTela(seguros[0])})` : 'hoje é o último dia seguro para responder'}`;
+        detalhe = [
+          uma.prazo ? `Sem resposta, em ${dataNaTela(uma.prazo)} a compra passa a valer como feita.` : '',
+          dito ? `${dito.quem} anotou que ${dito.faltou ? 'parte da nota não chegou: fale com o fornecedor antes de confirmar.' : 'chegou tudo e que a contagem do recebimento ficou errada.'}` : '',
+          'Responder à SEFAZ é do presidente, com o PIN de aprovação: por aqui ou em Estoque › Notas de compra.',
+        ]
+          .filter(Boolean)
+          .join(' ');
+      } else {
+        titulo = `${lista.length} notas de compra · ${daLoja(lista[0])}: ${passou ? 'passou do' : seguros[0] === dia ? 'hoje é o' : 'chegou o'} último dia seguro para responder`;
+        const linhas = lista.map((n) => {
+          const dito = ditoPelaLoja(n);
+          return `• ${textoDeFora(n.fornecedor) || 'sem nome'} · nota ${n.numero ?? 'sem número'}${n.prazo ? ` · ${dataNaTela(n.prazo)}` : ''}${dito ? ` · ${dito.quem}: ${dito.faltou ? 'parte não chegou' : 'chegou tudo'}` : ''}`;
+        });
+        const onde =
+          prontas === lista.length
+            ? ': por aqui ou em Estoque › Notas de compra.'
+            : prontas
+              ? `. Por aqui, só ${prontas === 1 ? 'a que bateu' : `as ${prontas} que bateram`} com o pedido e com o que chegou; as outras, em Estoque › Notas de compra.`
+              : ', em Estoque › Notas de compra.';
+        detalhe = detalheComLinhas(titulo, 'Sem resposta, cada compra passa a valer como feita na data ao lado dela.', linhas, `Responder à SEFAZ é do presidente, com o PIN de aprovação${onde}`, 10);
+      }
+      return {
+        tenantId,
+        unidadeId,
+        tipo: 'nota_compra_dia_seguro',
+        chave,
+        titulo,
+        detalhe,
+        dados: {
+          notas: lista.map((n) => ({ id: n.id, versao: n.versao, pronta: n.pronta })),
+          ultimoDiaSeguro: seguros[0],
+          prazo: prazos[0] ?? null,
+          marco: chave.slice(prefixo.length, prefixo.length + 10) < dia || hora >= HORA_DO_LEMBRETE_DA_NOTA || hora < HORA_DA_PRIMEIRA_PERGUNTA ? 'lembrete' : 'dia_seguro',
+        },
+      };
+    };
+    const livres = new Map(daqui.map((n) => [n.id, n]));
+    for (const v of vistos.filter((x) => x.tenantId === tenantId && x.aberto && x.tipo === 'nota_compra_dia_seguro' && x.chave.startsWith(prefixo))) {
+      const ficam = notasDoAviso(v.dados)
+        .map((r) => livres.get(r.id))
+        .filter((n): n is NotaParaOMister => !!n);
+      if (!ficam.length) continue;
+      ficam.forEach((n) => livres.delete(n.id));
+      fora.push(aviso(v.chave, ficam));
+    }
+    const novas = [...livres.values()].sort((a, b) => (a.ultimoDiaSeguro as string).localeCompare(b.ultimoDiaSeguro as string) || a.id.localeCompare(b.id));
+    for (let i = 0; i < novas.length; i += MAX_DO_LOTE) fora.push(aviso(`${prefixo}${dia}:${novas[i].id}`, novas.slice(i, i + MAX_DO_LOTE)));
+  }
+  return fora;
+}
+
+/**
+ * Os avisos das notas neste instante. Os `vistos` são os avisos destes tipos (abertos e fechados) das empresas lidas: o lote aberto
+ * só encolhe e o pedido do gerente vira um aviso uma vez. A pergunta que a loja já respondeu (`anotacao`, na nota) não volta.
  */
 export function situacoesDasNotas(notas: NotaParaOMister[], vistos: AvisoDaNotaVisto[], agora: Date): Situacao[] {
   const fora: Situacao[] = [];
   const porChave = new Map<string, AvisoDaNotaVisto[]>();
   for (const v of vistos) porChave.set(`${v.tenantId}|${v.chave}`, [...(porChave.get(`${v.tenantId}|${v.chave}`) ?? []), v]);
   const da = (tenantId: string, chave: string) => porChave.get(`${tenantId}|${chave}`) ?? [];
-  const respondida = (tenantId: string, chave: string) => da(tenantId, chave).find((v) => !v.aberto && typeof v.dados?.resposta === 'string');
   const aberta = (tenantId: string, chave: string) => da(tenantId, chave).some((v) => v.aberto);
   const deDia = (h: number) => h >= HORA_DA_PRIMEIRA_PERGUNTA && h < HORA_DA_ULTIMA_PERGUNTA;
   const fimDeDia = new Map<string, string>(); // a nota → o "dia" do aviso na loja dela
+  const noUltimoDia: NotaParaOMister[] = [];
+  /** O "Avisar o presidente" vale por 7 dias. */
+  const pedidosDesde = agora.getTime() - DIAS_DO_PEDIDO * 86_400_000;
 
   for (const n of notas) {
     const dia = diaDoAvisoDaLoja(agora, n.fuso);
     const hora = horaDaLoja(agora, n.fuso);
     fimDeDia.set(n.id, dia);
-    // O último dia seguro (NS-7): só ele, para esta nota — o obrigatório.
+    // O último dia seguro (NS-7): desta nota, só se fala nele.
     if (n.ultimoDiaSeguro && n.ultimoDiaSeguro <= dia) {
-      const passou = n.ultimoDiaSeguro < dia;
-      // O que a loja já respondeu à diferença vai junto: é o que o presidente precisa saber antes de responder.
-      const anotou = respondida(n.tenantId, chaveDaDiferenca(n.id))?.dados;
-      const quemAnotou = textoDeFora(anotou?.respondidoPorNome, 40) || 'O gerente';
-      const anotacao =
-        anotou?.resposta === 'faltou'
-          ? `${quemAnotou} anotou que parte da nota não chegou: fale com o fornecedor antes de confirmar. `
-          : anotou?.resposta === 'chegou'
-            ? `${quemAnotou} anotou que chegou tudo e que a contagem do recebimento ficou errada. `
-            : '';
-      fora.push({
-        tenantId: n.tenantId,
-        unidadeId: n.unidadeId,
-        tipo: 'nota_compra_dia_seguro',
-        chave: `nota_compra:${n.id}:${n.ultimoDiaSeguro}`,
-        titulo: `${maiuscula(nomeDaNota(n))} · ${daLoja(n)}: ${passou ? `passou do último dia seguro para responder (${dataNaTela(n.ultimoDiaSeguro)})` : 'hoje é o último dia seguro para responder'}`,
-        detalhe: `${n.prazo ? `Sem resposta, em ${dataNaTela(n.prazo)} a compra passa a valer como feita. ` : ''}${anotacao}Responder à SEFAZ é do presidente, com o PIN de aprovação: por aqui ou em Estoque › Notas de compra.`,
-        dados: {
-          notaId: n.id,
-          versao: n.versao,
-          pronta: n.pronta,
-          ultimoDiaSeguro: n.ultimoDiaSeguro,
-          prazo: n.prazo,
-          // O lembrete 6 horas depois: o marco vira uma vez e não volta (o "dia" do aviso vira às 9h).
-          marco: passou || hora >= HORA_DO_LEMBRETE_DA_NOTA || hora < 9 ? 'lembrete' : 'dia_seguro',
-        },
-      });
+      noUltimoDia.push(n);
       continue;
     }
+    const dito = ditoPelaLoja(n);
     // A diferença (NS-5): o que a nota cobra a mais do que o recebimento conferiu, ao gerente — uma vez por nota.
     const dif = chaveDaDiferenca(n.id);
     const faltas = n.faltas.map((f) => `• ${textoDeFora(f, 140)}`);
-    if (n.faltas.length && !respondida(n.tenantId, dif) && (aberta(n.tenantId, dif) || deDia(hora))) {
+    if (n.faltas.length && !dito && (aberta(n.tenantId, dif) || deDia(hora))) {
       const titulo = `${maiuscula(nomeDaNota(n))} · ${daLoja(n)}: a nota cobra mais do que chegou`;
       fora.push({
         tenantId: n.tenantId,
@@ -273,10 +369,9 @@ export function situacoesDasNotas(notas: NotaParaOMister[], vistos: AvisoDaNotaV
       });
     }
     // O "Não chegou" do gerente vira aviso ao presidente: falar com o fornecedor antes de confirmar.
-    const r = respondida(n.tenantId, dif);
-    if (r?.dados?.resposta === 'faltou' && r.dados?.respondidoNivel !== 'presidente') {
-      const quem = textoDeFora(r.dados?.respondidoPorNome, 40) || 'O gerente';
-      const titulo = `${quem} disse que parte da ${nomeDaNota(n)} não chegou · ${daLoja(n)}`;
+    const faltou = !!dito?.faltou && n.anotacao?.nivel !== 'presidente';
+    if (faltou) {
+      const titulo = `${dito.quem} disse que parte da ${nomeDaNota(n)} não chegou · ${daLoja(n)}`;
       fora.push({
         tenantId: n.tenantId,
         unidadeId: n.unidadeId,
@@ -287,9 +382,29 @@ export function situacoesDasNotas(notas: NotaParaOMister[], vistos: AvisoDaNotaV
         dados: { notaId: n.id, versao: n.versao, ultimoDiaSeguro: n.ultimoDiaSeguro },
       });
     }
+    // "Avisar o presidente" na nota que ainda não bateu (NS-3): o recado com o que falta nela. A que bateu vai no lote, para confirmar.
+    const pedido = n.pronta || faltou ? undefined : da(n.tenantId, chaveDoPedido(n.id)).find((v) => Date.parse(v.abertoEm) >= pedidosDesde);
+    if (pedido) {
+      const titulo = `${primeiroNome(pedido.dados?.porNome) || 'O gerente'} pediu para você ver a ${rotuloDaNota(n)}`;
+      fora.push({
+        tenantId: n.tenantId,
+        unidadeId: n.unidadeId,
+        tipo: 'nota_compra_faltou',
+        chave: chaveDoChamado(n.id),
+        titulo,
+        detalhe: detalheComLinhas(
+          titulo,
+          faltas.length ? 'A nota cobra mais do que o recebimento conferiu:' : (FALTA_NA_NOTA[n.situacao ?? ''] ?? ''),
+          faltas,
+          `Responder à SEFAZ é com você, em Estoque › Notas de compra.${n.ultimoDiaSeguro ? ` O último dia seguro é ${dataNaTela(n.ultimoDiaSeguro)}.` : ''}`,
+          5,
+        ),
+        dados: { notaId: n.id, versao: n.versao, ultimoDiaSeguro: n.ultimoDiaSeguro },
+      });
+    }
     // O fornecedor desconhecido (NS-8): a pergunta ao presidente — a respondida não volta.
     const desc = chaveDoDesconhecido(n.id);
-    if (n.situacao === 'desconhecido' && !respondida(n.tenantId, desc) && (aberta(n.tenantId, desc) || deDia(hora))) {
+    if (n.situacao === 'desconhecido' && !n.anotacao && (aberta(n.tenantId, desc) || deDia(hora))) {
       fora.push({
         tenantId: n.tenantId,
         unidadeId: n.unidadeId,
@@ -306,6 +421,8 @@ export function situacoesDasNotas(notas: NotaParaOMister[], vistos: AvisoDaNotaV
       });
     }
   }
+
+  fora.push(...doUltimoDiaSeguro(noUltimoDia, vistos, agora));
 
   // "Bateram" (NS-4): por empresa.
   const empresas = [...new Set(notas.map((n) => n.tenantId))];
@@ -353,9 +470,8 @@ export function situacoesDasNotas(notas: NotaParaOMister[], vistos: AvisoDaNotaV
     const candidatas = daEmpresa
       .filter((n) => n.pronta && !emLote.has(n.id) && !(n.ultimoDiaSeguro && n.ultimoDiaSeguro <= (fimDeDia.get(n.id) ?? '')))
       .sort((a, b) => (a.ultimoDiaSeguro ?? '9999').localeCompare(b.ultimoDiaSeguro ?? '9999') || a.id.localeCompare(b.id));
-    // O pedido do gerente ("Pode avisar", 7 dias): um aviso só daquela nota, uma vez.
-    const limite = agora.getTime() - DIAS_DO_PEDIDO * 86_400_000;
-    for (const p of vistos.filter((x) => x.tenantId === tenantId && x.tipo === 'nota_compra_prontas' && x.chave.startsWith('pedido:') && Date.parse(x.abertoEm) >= limite)) {
+    // O pedido do gerente ("Avisar o presidente"): um aviso só daquela nota, uma vez.
+    for (const p of vistos.filter((x) => x.tenantId === tenantId && x.tipo === 'nota_compra_prontas' && x.chave.startsWith('pedido:') && Date.parse(x.abertoEm) >= pedidosDesde)) {
       const notaId = p.chave.slice('pedido:'.length);
       const i = candidatas.findIndex((n) => n.id === notaId);
       const chave = `notas_prontas:${p.chave}`;

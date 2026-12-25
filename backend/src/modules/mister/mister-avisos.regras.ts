@@ -497,8 +497,9 @@ export const TIPOS_DE_AVISO: TipoDoAviso[] = [
   {
     tipo: 'nota_compra_faltou',
     grupo: 'Documentos e dinheiro',
-    titulo: 'O gerente disse que parte da nota não chegou',
-    descricao: 'Quando o gerente responde "Não chegou" a uma nota de compra: o presidente fica sabendo, para falar com o fornecedor antes de confirmar a nota na SEFAZ.',
+    titulo: 'Recado do gerente sobre uma nota de compra',
+    descricao:
+      'Quando o gerente responde "Não chegou" a uma nota de compra, para o presidente falar com o fornecedor antes de confirmar; e quando ele toca em "Avisar o presidente" numa nota que ainda não bateu.',
     padrao: regra(['presidente']),
     jaFunciona: true,
   },
@@ -516,7 +517,7 @@ export const TIPOS_DE_AVISO: TipoDoAviso[] = [
     grupo: 'Documentos e dinheiro',
     titulo: 'Último dia seguro para responder a uma nota de compra',
     descricao:
-      'No último dia seguro para responder à SEFAZ (o prazo menos a folga), a partir das 9:00 da loja, e um lembrete 6 horas depois. Aviso obrigatório: não desliga. O gerente da loja recebe sem os botões de responder. Fecha quando a nota é respondida.',
+      'No último dia seguro para responder à SEFAZ (o prazo menos a folga), a partir das 9:00 da loja, e um lembrete 6 horas depois. As notas do mesmo dia vão num aviso só por loja. Aviso obrigatório: não desliga. O gerente da loja recebe sem os botões de responder. Fecha quando as notas são respondidas.',
     padrao: regra(['presidente', 'gerente']),
     jaFunciona: true,
   },

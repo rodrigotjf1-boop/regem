@@ -119,7 +119,12 @@ export type ItemCasado = {
 
 export type ConferirOQueChegou = { listaId: string; notaRef: string | null; itens: { compraItemId: string; quantidade: number; custoUnitario: number | null }[] };
 
+/** O que a loja anotou na nota, pela gaveta ou pelo Mister: fica no Regem, nada vai à SEFAZ. */
+export type AnotacaoDaNota = { resposta: 'chegou' | 'faltou' | 'conheco'; porNome: string | null; em: string };
+
 export type NotaDetalhe = NotaDaLista & {
+  /** Nulo = a loja não anotou nada nesta nota. */
+  anotacao: AnotacaoDaNota | null;
   protocolo: string | null;
   conferenciaMotivo: string | null;
   cienciaRecusada: { em: string; motivo: string | null } | null;
@@ -133,6 +138,8 @@ export type NotaDetalhe = NotaDaLista & {
         itens: ItemCasado[];
         diferenca: string | null;
         diferencas: number;
+        /** A nota cobra mais do que o recebimento conferiu: é quando a loja diz se chegou. */
+        cobraAMais: boolean;
         conferirOQueChegou: ConferirOQueChegou | null;
       })
     | null;
@@ -501,6 +508,34 @@ const TITULO_DA_RESPOSTA: Record<string, string> = {
   nao_realizada: 'Registrado na SEFAZ: a compra não aconteceu',
 };
 
+const quandoAnotou = (a: AnotacaoDaNota) => `${dataCompleta(a.em)} às ${horaNaLoja(a.em)}`;
+
+/**
+ * O que a loja anotou, antes do que a nota é: quem responde à SEFAZ precisa ler isto primeiro. Corrigido o recebimento, a nota bate e
+ * a anotação sai daqui (a mesma regra dos avisos do Mister); ela fica em "O que aconteceu".
+ */
+function faixaDaAnotacao(n: NotaDetalhe): FaixaDaNota | null {
+  const a = n.anotacao;
+  if (!a || n.casamento?.pronta) return null;
+  const quem = `${a.porNome ?? 'A loja'}, em ${quandoAnotou(a)}.`;
+  if (a.resposta === 'faltou')
+    return { tom: 'aviso', titulo: 'A loja anotou que parte da nota não chegou', texto: `${quem} Fale com o fornecedor antes de responder à SEFAZ.` };
+  if (a.resposta === 'chegou' && n.casamento?.cobraAMais)
+    return { tom: 'info', titulo: 'A loja anotou que chegou tudo', texto: `${quem} A contagem do recebimento ficou errada e ainda não foi corrigida.` };
+  return null;
+}
+
+/** A linha da anotação em "O que aconteceu". */
+export function linhaDaAnotacao(a: AnotacaoDaNota): string {
+  const oQue =
+    a.resposta === 'faltou'
+      ? 'parte da nota não chegou'
+      : a.resposta === 'chegou'
+        ? 'chegou tudo, e a contagem do recebimento ficou errada'
+        : 'a loja conhece esta compra';
+  return `${a.porNome ?? 'A loja'} anotou em ${quandoAnotou(a)}: ${oQue}.`;
+}
+
 /** As faixas do topo da gaveta, pelo estado da nota (a ordem: o prazo que passou, depois o que a nota é agora). */
 export function faixasDaGaveta(n: NotaDetalhe, presidente: boolean): FaixaDaNota[] {
   const f: FaixaDaNota[] = [];
@@ -550,6 +585,8 @@ export function faixasDaGaveta(n: NotaDetalhe, presidente: boolean): FaixaDaNota
         ? `Sem a Ciência, a SEFAZ manda o fornecedor, o valor e a data, sem os itens. A Ciência desta nota ainda cabe até ${dataCompleta(n.ciencia.cabeAte)}.`
         : 'Sem a Ciência, a SEFAZ manda o fornecedor, o valor e a data, sem os itens. O prazo da Ciência passou: a resposta é com Confirmar, Não conheço ou Não aconteceu.',
     });
+  const anotada = faixaDaAnotacao(n);
+  if (anotada) f.push(anotada);
   const c = n.casamento;
   if (!c) return f;
   const deQuem = presidente ? 'Falta só a sua resposta.' : 'Falta a resposta do presidente.';
@@ -578,17 +615,29 @@ export function faixasDaGaveta(n: NotaDetalhe, presidente: boolean): FaixaDaNota
   return f;
 }
 
-export type BotaoDaNota = { tipo: RespostaDaTela | 'conferir'; rotulo: string; primaria: boolean };
+/** O que o gerente faz na gaveta (NS-3, NS-5): diz se chegou e avisa o presidente. */
+export type AtoDoGerente = 'chegou' | 'faltou' | 'avisar';
+export type BotaoDaNota = { tipo: RespostaDaTela | 'conferir' | AtoDoGerente; rotulo: string; primaria: boolean };
 
 /**
  * Os botões do rodapé da gaveta, pelo estado da nota (o protótipo): só o presidente responde; a nota respondida, cancelada ou com a
- * resposta a caminho não tem resposta; "Conferir o que chegou" (NS-11) é de quem confere o recebimento, também o gerente.
+ * resposta a caminho não tem resposta; "Conferir o que chegou" (NS-11) é de quem confere o recebimento, também o gerente. O gerente
+ * diz o que chegou da nota que cobra a mais (o que ele já disse sai, o outro fica: o toque errado se corrige) e avisa o presidente.
  */
 export function botoesDaNota(n: NotaDetalhe, o: { presidente: boolean; podeConferir: boolean }): BotaoDaNota[] {
   const conferir: BotaoDaNota[] =
     o.podeConferir && n.aberta && n.casamento?.conferirOQueChegou ? [{ tipo: 'conferir', rotulo: 'Conferir o que chegou', primaria: true }] : [];
-  if (!o.presidente || !n.aberta || n.emAndamento) return conferir;
+  if (!n.aberta || n.emAndamento) return conferir;
   const c = n.casamento;
+  if (!o.presidente) {
+    const dizer: BotaoDaNota[] = c?.cobraAMais
+      ? [
+          { tipo: 'chegou', rotulo: 'Chegou, contei errado', primaria: false },
+          { tipo: 'faltou', rotulo: 'Não chegou', primaria: false },
+        ]
+      : [];
+    return [...dizer.filter((b) => b.tipo !== n.anotacao?.resposta), ...conferir, { tipo: 'avisar', rotulo: 'Avisar o presidente', primaria: !conferir.length }];
+  }
   if (n.soResumo && n.ciencia.cabe)
     return [
       { tipo: 'ciencia', rotulo: 'Registrar a Ciência desta nota', primaria: !conferir.length },
