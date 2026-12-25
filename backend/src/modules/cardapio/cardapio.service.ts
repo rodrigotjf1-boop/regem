@@ -6473,15 +6473,10 @@ export class CardapioService {
       );
     const grande = paraReais(Math.max(0, somarCentavos(totalCent, -descontoCent, paraCentavos(taxa))));
 
-    // Senha PRÓPRIA do cardápio — contador ATÔMICO por tenant/canal. O upsert
-    // "on conflict do update ... returning" serializa no banco: dois pedidos
-    // simultâneos nunca recebem a mesma senha (corrige a colisão do count(*)+1).
-    const seq: any = await this.db.execute(sql`
-      insert into cardapio_senha_seq (tenant_id, canal, ultimo) values (${cfg.tenantId}, 'cardapio', 1)
-      on conflict (tenant_id, canal) do update set ultimo = cardapio_senha_seq.ultimo + 1
-      returning ultimo
-    `);
-    const senhaCardapio = String((seq.rows ?? seq)[0]?.ultimo ?? 1);
+    // O pedido do cardápio tem UM número: o do Regem, que o `ingest` reserva com a trava da empresa e grava também como código
+    // (pedido do dono, 24/12/2026: "nao tem logica ter dois numeros"). Até lá o cliente recebia um contador só do cardápio
+    // (`cardapio_senha_seq`, o "252") e o papel, o KDS e o painel diziam outro número do MESMO pedido ("46"). Os pedidos de
+    // antes guardam o código deles, e a busca pelo número continua achando (`common/pedido-pelo-numero.ts`).
 
     // ===== Valores separados por ORIGEM (mig 241) no canal PRÓPRIO =====
     // Os marketplaces mandam esse detalhe pronto no payload; no cardápio da loja ele
@@ -6561,7 +6556,6 @@ export class CardapioService {
         endereco: enderecoTexto ?? dto.endereco,
         formaPagamento: formaDoPedido,
         total: grande,
-        displayId: senhaCardapio,
         itens: itensOut,
         // Detalhe por origem — lido de volta por `adaptarGenerico`.
         valorBruto: total,

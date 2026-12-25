@@ -3,6 +3,7 @@
 // Pedido do dono (22–23/10/2026): a via do caixa saía pelo modelo do balcão, sem nome, telefone, endereço, número do
 // pedido e troco, com "Venda balcão" e com o total só dos itens (sem a taxa de entrega e sem o desconto). O troco e o
 // valor a cobrar vêm de `entregador/cobranca.ts` (a mesma conta do app do entregador).
+import { grupoDoCanal } from './grupo-do-canal';
 
 /** Nome do canal como o cliente e o entregador o conhecem. Canal desconhecido sai como veio. */
 export const ROTULO_CANAL: Record<string, string> = {
@@ -28,16 +29,64 @@ export function rotuloDoCanal(canal: string | null | undefined): string {
   return ROTULO_CANAL[c.toLowerCase()] ?? c;
 }
 
+/** O pedido nasce no Regem (cardápio, telefone, robô do WhatsApp)? O cartão do totem do GoGeM guarda "GoGeM Totem": é totem. */
+function nasceNoRegem(canal: string | null | undefined): boolean {
+  const c = String(canal ?? '').trim();
+  return !!c && grupoDoCanal(c) === 'regem' && !/totem/i.test(c);
+}
+
+/**
+ * O código do pedido no sistema de onde ele veio, para sair AO LADO do número do pedido no Regem. O pedido que nasce no Regem
+ * (cardápio, telefone, robô do WhatsApp) tem um número só (pedido do dono, 24/12/2026: "nao tem logica ter dois numeros"; "o
+ * numero externo … e para associar e ficar facil a localização no outro sistema"): o código gravado é o próprio número, e
+ * repetido ao lado dele não diz nada. No pedido de outra plataforma e no do totem o código é de lá e continua, mesmo quando
+ * calha de ser igual ao número — só o "#46", que o Regem grava quando a plataforma não manda código, é o número de novo. Sem o
+ * número do pedido não há com que comparar: sai o código. A tela tem a mesma regra (`codigoExterno`, `lib/numero-do-pedido.ts`).
+ */
+export function codigoDoCanal(
+  canal: string | null | undefined,
+  displayId: string | null | undefined,
+  numero: string | number | null | undefined,
+): string | null {
+  const gravado = String(displayId ?? '').trim();
+  const codigo = gravado.replace(/^#+/, '').trim();
+  if (!codigo) return null;
+  if (codigo !== String(numero ?? '').trim().replace(/^#+/, '').trim()) return codigo;
+  return nasceNoRegem(canal) || gravado.startsWith('#') ? null : codigo;
+}
+
 /**
  * "iFood 6214" — o canal e o número do pedido nele (o que o entregador procura no app do canal). Sem "#": o "#" é do
- * número do pedido no Regem ("PEDIDO #10"), o que o painel mostra — pedido do dono, 28/10/2026.
+ * número do pedido no Regem ("PEDIDO #10"), o que o painel mostra — pedido do dono, 28/10/2026. Com o `numero` do Regem, o
+ * pedido feito aqui sai só com o canal ("Regem"): o número dele já está no "PEDIDO #10" (`codigoDoCanal`).
  */
-export function pedidoNoCanal(canal: string | null | undefined, displayId: string | null | undefined): string | undefined {
+export function pedidoNoCanal(
+  canal: string | null | undefined,
+  displayId: string | null | undefined,
+  numero?: string | number | null,
+): string | undefined {
   const rotulo = rotuloDoCanal(canal);
-  const num = String(displayId ?? '').trim().replace(/^#+/, '');
+  const num = codigoDoCanal(canal, displayId, numero) ?? '';
   if (!rotulo && !num) return undefined;
   if (!num) return rotulo;
   return `${rotulo} ${num}`.trim();
+}
+
+/**
+ * A linha do canal nas duas formas que o modelo de via usa (`renderCupomPerfil`): `plataforma`, com a senha ou o "PEDIDO #46" à
+ * vista ("Regem", "iFood 6214"), e `plataformaComNumero`, para a loja que tirou os dois do modelo ("Regem 46"): a via do pedido
+ * de canal nunca sai sem número. Sem código de lá, entra o número do pedido — o que essa linha já mostrava.
+ */
+export function canalNaVia(
+  canal: string | null | undefined,
+  displayId: string | null | undefined,
+  numero: string | number | null | undefined,
+): { plataforma?: string; plataformaComNumero?: string } {
+  const doPedido = String(canal ?? '').trim() && numero != null ? String(numero) : null;
+  return {
+    plataforma: pedidoNoCanal(canal, displayId, numero),
+    plataformaComNumero: pedidoNoCanal(canal, String(displayId ?? '').trim() || doPedido),
+  };
 }
 
 /** "PEDIDO #10" — o número do pedido no Regem, o mesmo do painel do delivery. Vazio = não imprime. */

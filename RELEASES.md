@@ -22,6 +22,13 @@
 > inclusive o marcado "depois do `.exe` 1.30.22" — a loja que só atualiza pelo ícone não tem nada disto. O que entrar depois do
 > #1888 vai marcado "**depois do `.exe` 1.30.23**".
 
+- **O pedido do cardápio digital com um número só, o do Regem (25/12; sem migration) — depois do `.exe` 1.30.23; vale na nuvem com o
+  deploy do merge.** O número que o cliente recebe na página do pedido e no WhatsApp passa a ser o do papel, do KDS e do Painel (antes o
+  cardápio dava outro: "252" para o pedido 46). No Painel do Delivery, a coluna "Cód. ext." e a prévia mostram só o código do pedido que
+  veio de outra plataforma. Só `backend/` e `frontend/`. **O `.zip` acrescenta, no servidor da loja:** a via, o cartão do KDS e o Painel
+  dele sem o número repetido ao lado do canal ("Regem 46" junto de "PEDIDO #46" vira "Regem"). Até lá a repetição sai no papel sem
+  atrapalhar: é o mesmo número. Sem `.exe`, sem APK.
+
 - **O nome do arquivo enviado com acento chega certo (25/12; sem migration; ERR-1973) — depois do `.exe` 1.30.23; vale na nuvem com
   o deploy do merge.** "contrato de adesão.pdf" ficava gravado com as letras trocadas em todo envio de arquivo (Vencimentos, convenção
   coletiva, contrato assinado, comprovantes, planilhas de clientes e do estoque, fotos). Só `backend/`. A loja com servidor próprio

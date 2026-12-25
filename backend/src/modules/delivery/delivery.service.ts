@@ -190,7 +190,7 @@ import {
   perfilEfetivo, listarPerfis, CAMPOS_CATALOGO, type PerfilCupom, aplicarNoPersonalizado, lerOperacaoNoPersonalizado, type OperacaoNoPersonalizado,
 } from './cupom-perfis';
 import { dadosDaViaDoDelivery, valorInformado } from './via-do-delivery';
-import { pedidoNoCanal, tipoDoPedido } from '../../common/via-do-pedido';
+import { canalNaVia, codigoDoCanal, tipoDoPedido } from '../../common/via-do-pedido';
 import { emSaoPaulo, inicioDoPreparo, preparoDoTipo, quandoDoAgendado } from '../../common/pedido-agendado';
 import {
   ajusteRepetidoDaLoja,
@@ -1285,7 +1285,9 @@ export class DeliveryService {
         repetidoDe,
         clientRef: extra?.clientRef ?? null,
         externalId: norm.externalId,
-        displayId: norm.displayId ?? `#${numero}`,
+        // O pedido que nasce no Regem (cardápio, telefone, robô) tem um número só: o do Regem, também como código (pedido do
+        // dono, 24/12/2026). O "#" marca o de outra plataforma que chegou sem o código de lá: o número é nosso, não o do app dela.
+        displayId: norm.displayId ?? (grupoDoCanal(canal) === 'regem' ? String(numero) : `#${numero}`),
         clienteNome: norm.clienteNome,
         clienteTelefone: norm.clienteTelefone,
         tipo: norm.tipo,
@@ -2376,7 +2378,8 @@ export class DeliveryService {
       origem: ped.tipo === 'retirada' ? 'balcao' : 'delivery',
       setorId: (cfg as any)?.setorId ?? null,
       plataforma: PLAT[ped.canal] ?? ped.canal,
-      senhaPlataforma: ped.displayId ?? null,
+      // O código de lá, ao lado do canal no cartão e na via ("iFood 6214"). O pedido feito no Regem tem um número só: vai vazio.
+      senhaPlataforma: codigoDoCanal(ped.canal, ped.displayId, ped.numero),
       tipoPedido: tipoDoPedido(ped), // DELIVERY/RETIRADA/ENCOMENDA na via de produção
       pedidoNumero: ped.numero ?? null, // "PEDIDO #10" na via de produção — o número do painel
       repetido: repetido ? { deNumero: repetido.deNumero, deEm: repetido.deEm } : null,
@@ -3789,7 +3792,7 @@ export class DeliveryService {
           tipoMovimento: 'CANCELAMENTO',
           senha: venda?.senha ?? null,
           senhaPrefixo: venda?.senhaPrefixo ?? null,
-          plataforma: pedidoNoCanal(ped.canal, ped.displayId),
+          ...canalNaVia(ped.canal, ped.displayId, ped.numero),
           pedidoRegem: ped.numero != null ? `#${ped.numero}` : undefined,
           motivo: d.motivo || undefined,
           atendente: ator?.nome,

@@ -8,7 +8,7 @@
 
 import { dataHoraNoFuso } from '../../common/data';
 import type { Escolha } from '../../common/adicionais';
-import { enderecoDoPedido, pedidoNoCanal, rotuloDoCanal, tipoDoPedido } from '../../common/via-do-pedido';
+import { canalNaVia, enderecoDoPedido, rotuloDoCanal, tipoDoPedido } from '../../common/via-do-pedido';
 import { textoNaVia } from '../../common/texto-na-via';
 import { paraCentavos } from '../../util/dinheiro';
 import { calcularCobranca } from '../entregador/cobranca';
@@ -160,7 +160,8 @@ export function dadosDaViaDoDelivery(
     senha: extra.senha ?? null,
     senhaPrefixo: extra.senhaPrefixo ?? null,
     tipoPedido: tipoDoPedido(p),
-    plataforma: pedidoNoCanal(p.canal, p.displayId),
+    // "iFood 6214": o código de lá. O do cardápio sai só "Regem" — o número dele é um só e está no "PEDIDO #46" (24/12/2026).
+    ...canalNaVia(p.canal, p.displayId, p.numero),
     pedidoRegem: p.numero != null ? `#${p.numero}` : undefined,
     dataHora: quando(p.criadoEm),
     cliente: p.clienteNome || undefined,

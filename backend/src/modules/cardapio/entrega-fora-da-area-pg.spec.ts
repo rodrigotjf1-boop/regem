@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { Pool } from 'pg';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import * as schema from '../../db/schema';
+import { codigoDoDia } from '../../common/numero-do-dia.teste-spec';
 import { CashbackService } from '../cashback/cashback.service';
 import { FidelidadeService } from '../fidelidade/fidelidade.service';
 import { FiscalService } from '../fiscal/fiscal.service';
@@ -38,6 +39,7 @@ descrever('pedido de entrega fora da área (Postgres real)', () => {
   const empresas: string[] = [];
   const q = (s: string, p: any[] = []) => pool.query(s, p).then((r) => r.rows);
   // A entrada do pedido de sempre, reduzida ao que o teste lê (como no `robo-pedido-pg.spec`): grava a linha.
+  const codigoNovo = codigoDoDia();
   const delivery = {
     ingest: async (tenantId: string, unidadeId: string | null, canal: string, n: any, x: any) =>
       (
@@ -45,7 +47,7 @@ descrever('pedido de entrega fora da área (Postgres real)', () => {
           `insert into pedido_externo (tenant_id, unidade_id, canal, client_ref, display_id, cliente_nome, cliente_telefone, tipo, endereco,
              endereco_rua, endereco_numero, endereco_bairro, itens, total, forma_pagamento, taxa_entrega, status)
            values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13::jsonb,$14,$15,$16,'novo') returning *`,
-          [tenantId, unidadeId, canal, x.clientRef, n.displayId, n.cliente, n.clienteTelefone, n.tipo, n.endereco ?? null, x.enderecoRua ?? null,
+          [tenantId, unidadeId, canal, x.clientRef, codigoNovo(tenantId, n.displayId), n.cliente, n.clienteTelefone, n.tipo, n.endereco ?? null, x.enderecoRua ?? null,
             x.enderecoNumero ?? null, x.enderecoBairro ?? null, JSON.stringify(n.itens), n.total, n.formaPagamento, x.taxaEntrega ?? 0],
         )
       ).map((r: any) => ({ ...r, id: r.id, displayId: r.display_id, status: r.status, unidadeId: r.unidade_id }))[0],
