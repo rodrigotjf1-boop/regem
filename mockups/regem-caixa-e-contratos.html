@@ -1,0 +1,1288 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Regem — Caixa dos próximos dias, crédito e contratos (protótipo)</title>
+<meta name="claude:search" content="Protótipo navegável de um sistema de gestão de restaurantes: o caixa previsto para 90 dias com o dia em que falta dinheiro e o que resolve, da saída mais barata à mais cara; quanto custa cada tipo de crédito; as retiradas dos sócios e a reserva de dezembro; os contratos, o aluguel, o seguro e a marca com as datas que custam caro; as conversas no WhatsApp e os ajustes.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Archivo:wght@600;700;800&family=Figtree:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;700&display=swap" rel="stylesheet">
+<style>
+/* PROTÓTIPO (25/12/2026) — CAIXA DOS PRÓXIMOS DIAS, CRÉDITO E CONTRATOS (`caixa-credito` e `contratos`), a quarta peça da AG11 do plano
+   dos agentes (docs/plano-agentes.md do hub: as fichas dos dois agentes e os itens 5.1 a 5.8, 5.20 a 5.27, 5.41 e 6.39 das áreas esquecidas).
+   Para o dono aprovar ANTES do código. Nada aqui fala com o Regem, com banco, com seguradora nem com imobiliária. A empresa, as lojas, as
+   pessoas, os contratos, as propostas e os valores são inventados. O saldo de cada dia, o menor da semana, o custo de cada saída, o total das
+   propostas, o reajuste do aluguel e os prazos são CONTA, nunca escritos à mão. O Regem não pega empréstimo, não antecipa, não leva proposta a
+   banco, não transfere dinheiro, não assina nem cancela contrato e não diz o que o seguro cobre. Estilo dos irmãos regem-contas-a-pagar.html e
+   regem-vencimentos.html. */
+:root{
+  --bg:#F1F4F8; --card:#FFFFFF; --ink:#132536; --ink-2:#43586C; --line:#DEE5EC; --line-2:#C8D2DC;
+  --gold:#E8A845; --on-gold:#281B06; --navy:#0F2230; --ok:#0F6647; --ok-bg:#E3F4EC; --crit:#B93232; --crit-bg:#FBE9E9;
+  --warn:#9A4B1C; --warn-bg:#FCEDE4; --info:#2C6699; --info-bg:#E6F0F8; --ouro:#7A5209; --ouro-bg:#FCF1DD; --radius:12px;
+  --wa:#075E54; --wa-fundo:#ECE5DD; --wa-meu:#DCF8C6; --wa-dele:#FFFFFF;
+  --display:'Archivo',sans-serif; --body:'Figtree',sans-serif; --mono:'JetBrains Mono',monospace;
+}
+*{box-sizing:border-box}
+html,body{margin:0}
+body{font-family:var(--body);background:var(--bg);color:var(--ink);font-size:15px;line-height:1.45;overflow-wrap:break-word}
+button,input,select,textarea{font:inherit;color:inherit}
+button{cursor:pointer}
+button:disabled{cursor:not-allowed}
+:focus-visible{outline:3px solid #3A7FB8;outline-offset:2px}
+[hidden]{display:none!important}
+@media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+img,svg{max-width:100%}
+code{font-family:var(--mono);font-size:.9em;overflow-wrap:anywhere}
+
+/* ── faixa do protótipo (fora do app) e abas ── */
+.proto{background:#0B1822;color:#D5E0EA;padding:10px 16px;display:flex;flex-wrap:wrap;gap:10px 16px;align-items:center}
+.proto strong{font-family:var(--display);color:#fff;font-size:14px}
+.proto .obs{font-size:12.5px;color:#9FB2C4;min-width:0}
+.abas{display:flex;flex-wrap:wrap;gap:8px}
+.aba{display:inline-flex;align-items:center;gap:8px;min-height:38px;padding:6px 14px;border-radius:10px;border:1px solid #2E4456;background:#13283A;color:#D5E0EA;font-weight:600;font-size:14px}
+.aba[aria-pressed="true"]{background:var(--gold);border-color:var(--gold);color:var(--on-gold);font-weight:700}
+
+main{max-width:1500px;margin:0 auto;padding:16px 16px 110px}
+.vista > h1{font-family:var(--display);font-size:clamp(20px,2.4vw,26px);margin:4px 0 6px}
+.intro{color:var(--ink-2);max-width:920px;margin:0 0 14px}
+.sub-h{font-family:var(--display);font-size:17px;margin:22px 0 10px}
+.mono{font-family:var(--mono)}
+.lado-a-lado{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,340px),1fr));gap:18px;align-items:start}
+.ref{white-space:nowrap;font-family:var(--mono);font-size:11.5px;color:var(--info);font-weight:700}
+.conf{font-weight:700;color:var(--warn)}
+
+/* ── barra de estados do protótipo ── */
+.ctls{background:var(--card);border:1px solid var(--line);border-radius:var(--radius);padding:10px 12px;margin:0 0 16px;display:grid;gap:8px}
+.ctl{display:flex;flex-wrap:wrap;align-items:center;gap:6px 8px;font-size:13px}
+.ctl > span{font-weight:700;color:var(--ink-2);margin-right:2px}
+.ctl button{min-height:36px;padding:0 12px;border-radius:9px;border:1px solid var(--line-2);background:var(--card);font-weight:600;font-size:13px;max-width:100%}
+.ctl button[aria-pressed="true"]{background:var(--navy);border-color:var(--navy);color:#fff}
+
+/* ── chips, faixas e botões ── */
+.chip{display:inline-flex;align-items:center;gap:6px;border-radius:999px;padding:3px 10px;font-size:12.5px;font-weight:700;background:var(--info-bg);color:var(--info);max-width:100%}
+.chip.ok{background:var(--ok-bg);color:var(--ok)} .chip.warn{background:var(--warn-bg);color:var(--warn)} .chip.crit{background:var(--crit-bg);color:var(--crit)} .chip.neu{background:#EEF2F6;color:var(--ink-2)} .chip.ouro{background:var(--ouro-bg);color:var(--ouro)} .chip.info{background:var(--info-bg);color:var(--info)}
+.aviso-faixa{display:flex;flex-direction:column;gap:4px;border-radius:12px;padding:12px 14px;font-weight:600;margin:0 0 12px;min-width:0}
+.aviso-faixa b{font-size:15px}
+.aviso-faixa span,.aviso-faixa p{font-weight:500;margin:0}
+.aviso-faixa.ok{background:var(--ok-bg);color:var(--ok)}
+.aviso-faixa.warn{background:var(--warn-bg);color:var(--warn)}
+.aviso-faixa.crit{background:var(--crit-bg);color:var(--crit)}
+.aviso-faixa.info{background:var(--info-bg);color:var(--info)}
+.aviso-faixa.ouro{background:var(--ouro-bg);color:var(--ouro)}
+.aviso-faixa .acoes-l{margin-top:6px}
+.bt-a{min-height:40px;padding:0 14px;border-radius:10px;font-weight:700;font-size:14px;border:1.5px solid var(--line-2);background:#fff;color:var(--ink);max-width:100%}
+.bt-a.pri{background:var(--gold);border-color:var(--gold);color:var(--on-gold)}
+.bt-a.pri:disabled{background:#F1DDB8;border-color:#F1DDB8;color:#6B5A3A}
+.bt-a.crit{border-color:var(--crit);color:var(--crit)}
+.bt-a.peq{min-height:34px;font-size:13px;padding:0 10px}
+.acoes-l{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}
+
+/* ── a tela do app (recorte com o caminho do menu) ── */
+.tela{background:var(--card);border:1px solid var(--line);border-radius:14px;min-width:0;overflow:hidden;container-type:inline-size}
+.tela-topo{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:6px 12px;padding:10px 14px;background:var(--navy);color:#fff}
+.tela-topo b{font-family:var(--display);font-size:15px}
+.tela-topo small{color:#BFD0DE;font-size:12.5px}
+.tela-corpo{padding:14px;min-width:0}
+.tela-abas{display:flex;flex-wrap:wrap;gap:2px 4px;padding:6px 14px 0;border-bottom:1px solid var(--line)}
+.tela-abas button{min-height:40px;background:none;border:0;padding:6px 8px;font-weight:700;font-size:13.5px;color:var(--ink-2);border-bottom:3px solid transparent;border-radius:0;max-width:100%;text-align:left}
+.tela-abas button[aria-pressed="true"]{color:var(--ink);border-bottom-color:var(--gold)}
+.titulo-lista{font-family:var(--display);font-size:20px;margin:0 0 8px;display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 10px}
+.titulo-lista .n{font-family:var(--mono);font-size:16px;color:var(--ink-2)}
+.sits{display:flex;flex-wrap:wrap;gap:6px;margin:0 0 10px}
+.sits button{display:inline-flex;align-items:center;gap:6px;min-height:34px;padding:2px 12px;border-radius:999px;border:1.5px solid var(--line-2);background:#fff;font-weight:700;font-size:13px;max-width:100%;text-align:left}
+.sits button[aria-pressed="true"]{background:var(--navy);border-color:var(--navy);color:#fff}
+.sits .n{font-family:var(--mono)}
+.busca{display:flex;flex-wrap:wrap;gap:8px;margin:0 0 10px}
+.busca input,.busca select{min-height:40px;border:1.5px solid var(--line-2);border-radius:10px;padding:0 10px;background:#fff;font-size:14px;flex:1 1 180px;min-width:0;max-width:100%}
+.busca .fixa{display:inline-flex;align-items:center;min-height:40px;padding:0 12px;border-radius:10px;background:#EEF2F6;font-weight:700;font-size:13.5px;color:var(--ink-2)}
+.leitura{display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px;font-size:13px;color:var(--ink-2);margin:0 0 10px;font-weight:600}
+.leitura .bol{width:9px;height:9px;border-radius:50%;background:var(--ok);flex:none}
+.leitura .bol.des{background:var(--line-2)}
+.leitura span{min-width:0}
+
+/* ── linhas de lista (cartões que quebram) ── */
+.linhas{list-style:none;margin:0;padding:0;display:grid;gap:8px}
+.linha{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px 12px;align-items:start;border:1px solid var(--line);border-radius:12px;padding:10px 12px;background:#fff}
+.linha .l-corpo{min-width:0;display:grid;gap:3px}
+.linha .l-nome{font-weight:700}
+.linha .l-meta{font-size:12.5px;color:var(--ink-2)}
+.linha .l-chips{display:flex;flex-wrap:wrap;gap:4px 6px}
+.linha .l-acao{display:flex;flex-wrap:wrap;gap:6px;justify-content:flex-end;align-items:center}
+@container (max-width:520px){ .linha{grid-template-columns:minmax(0,1fr)} .linha .l-acao{justify-content:flex-start} }
+/* No largo, a lista é tabela no modelo do Estoque (mockups/regem-estoque-produtos.html); no estreito, os cartões. Decide pelo ESPAÇO
+   da tela (a .tela é o contêiner), no mesmo limite do Estoque (880 px). */
+.tab-larga{background:#fff;border:1px solid var(--line);border-radius:12px;overflow:hidden;min-width:0}
+.tab-larga table{width:100%;border-collapse:collapse;font-size:14px}
+.tab-larga th{font-size:12px;letter-spacing:.06em;text-transform:uppercase;text-align:left;color:var(--ink-2);background:#F7F9FB;padding:10px;border-bottom:1px solid var(--line);vertical-align:bottom;font-weight:800}
+.tab-larga td{padding:10px;border-bottom:1px solid var(--line);vertical-align:middle}
+.tab-larga tbody tr:last-child td{border-bottom:0}
+.tab-larga tbody tr:hover{background:#FAFBFD}
+.tab-larga .t-nome{display:block;font-weight:700}
+.tab-larga .t-sub{display:block;font-size:12.5px;color:var(--ink-2)}
+.tab-larga .t-num{font-family:var(--mono);font-size:13.5px;white-space:nowrap}
+.tab-larga .t-chips{display:flex;flex-wrap:wrap;gap:4px 6px}
+.tab-larga td.t-acao{width:1%;text-align:right;white-space:nowrap}
+.linhas.so-estreito{display:none}
+@container (max-width:880px){ .tab-larga{display:none} .linhas.so-estreito{display:grid} }
+
+/* ── a gaveta e os campos ── */
+.g-sec{padding:14px 18px;border-bottom:1px solid var(--line);min-width:0}
+.g-sec h3{font-size:12px;letter-spacing:.1em;text-transform:uppercase;color:var(--ink-2);margin:0 0 10px;font-family:var(--display)}
+.g-sec p{margin:0 0 8px;font-size:14px}
+.fecha{width:36px;height:36px;border-radius:9px;border:1px solid var(--line-2);background:#fff;font-size:16px;flex:none}
+.campo{display:block;font-size:13px;font-weight:700;color:var(--ink-2);margin:10px 0 4px}
+.inp{display:block;width:100%;min-height:40px;border:1.5px solid var(--line-2);border-radius:10px;padding:0 12px;font:inherit;font-size:14.5px;background:#fff;color:var(--ink);min-width:0}
+input[type="file"].inp{padding:6px 10px}
+textarea.inp{min-height:96px;padding:8px 12px}
+.pin-inp{font-family:var(--mono);letter-spacing:.35em;-webkit-text-security:disc;max-width:240px}
+.dica{font-size:12.5px;color:var(--ink-2);margin:4px 0 0}
+.erro-pin{color:var(--crit);font-weight:700;font-size:13.5px;margin:6px 0 0}
+.frase{background:var(--ouro-bg);color:var(--ouro);border-radius:10px;padding:10px 12px;font-size:14px;margin:8px 0 0}
+.frase small{display:block;font-size:12.5px;color:#6B4A0E}
+.opcoes{border:0;margin:0 0 6px;padding:0;min-width:0}
+.opcoes legend{font-weight:700;font-size:13px;color:var(--ink-2);padding:0;margin:0 0 2px}
+.marca-caixa{display:flex;align-items:flex-start;gap:10px;font-weight:600;font-size:14px;margin:8px 0 0}
+.marca-caixa input{width:20px;height:20px;flex:none;margin:2px 0 0}
+.marca-caixa span{min-width:0}
+.trava{display:inline-flex;align-items:center;gap:6px;font-size:12.5px;font-weight:700;color:var(--ink-2)}
+
+/* ── estados comuns ── */
+.esqueleto{display:grid;gap:10px}
+.esqueleto span{display:block;height:14px;border-radius:7px;background:linear-gradient(90deg,#EEF2F6,#E2E8EE,#EEF2F6)}
+.vazio{text-align:center;padding:26px 16px;color:var(--ink-2)}
+.vazio b{display:block;font-family:var(--display);font-size:17px;color:var(--ink);margin-bottom:4px}
+.vazio .acoes-l{justify-content:center}
+.erro-bloco{display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;background:var(--crit-bg);color:var(--crit);border-radius:12px;padding:12px 14px;font-weight:600}
+.erro-bloco span{flex:1 1 220px;min-width:0}
+
+/* ── cartões, pares de chave e valor ── */
+.cartao{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:14px 16px;min-width:0;container-type:inline-size}
+.mt-cartao{margin-top:10px}
+.cartao h2,.cartao h3{font-family:var(--display);font-size:16px;margin:6px 0 8px}
+.cartao > p{margin:0 0 10px;font-size:14px}
+.kvp{display:grid;grid-template-columns:minmax(0,2fr) minmax(0,3fr);gap:6px 12px;margin:0;font-size:14px}
+.kvp dt{color:var(--ink-2);min-width:0}
+.kvp dd{margin:0;font-weight:700;min-width:0}
+.kvp dd small{display:block;font-weight:500;color:var(--ink-2);font-size:12.5px;font-family:var(--body);letter-spacing:0}
+.kvp.marcas{grid-template-columns:minmax(0,1fr) minmax(0,3fr)}
+.kvp.marcas dd{font-weight:500}
+.kvp + .dica,.kvp + .lista-pontos{margin-top:10px}
+.lista-pontos{margin:0;padding-left:20px;display:grid;gap:6px;font-size:14px}
+.lista-pontos li{min-width:0}
+.passos{list-style:none;margin:0;padding:0;display:grid;gap:10px;counter-reset:passo}
+.passos > li{display:grid;grid-template-columns:32px minmax(0,1fr);gap:4px 12px;align-items:start;counter-increment:passo;font-size:14px}
+.passos > li::before{content:counter(passo);width:30px;height:30px;border-radius:50%;background:var(--navy);color:#fff;display:grid;place-items:center;font-family:var(--mono);font-weight:700;font-size:13px}
+.passos > li > div{min-width:0}
+.passos small{display:block;color:var(--ink-2);font-size:12.5px}
+
+/* ── tabela que vira cartões no estreito ── */
+.tab-caixa{container-type:inline-size;min-width:0}
+.tab{width:100%;border-collapse:collapse;font-size:14px}
+.tab th,.tab td{text-align:left;padding:9px 10px;border-top:1px solid var(--line);vertical-align:top}
+.tab th{font-size:12px;text-transform:uppercase;letter-spacing:.04em;color:var(--ink-2);border-top:0}
+.tab td small{display:block;color:var(--ink-2);font-size:12.5px}
+@container (max-width:760px){
+  .tab thead{display:none}
+  .tab tr{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,180px),1fr));gap:2px 10px;border-top:1px solid var(--line);padding:8px 0}
+  .tab td{border-top:0;padding:3px 4px}
+  .tab td::before{content:attr(data-rotulo);display:block;font-family:var(--body);font-size:11.5px;font-weight:800;letter-spacing:.06em;text-transform:uppercase;color:var(--ink-2)}
+}
+
+/* ── a gaveta de verdade (por cima da tela) e o diálogo ── */
+.ov-fundo{position:fixed;inset:0;background:rgba(15,34,48,.45)}
+.ov-gaveta{position:fixed;top:0;right:0;bottom:0;width:min(720px,100%);background:#fff;display:flex;flex-direction:column;box-shadow:-12px 0 32px rgba(15,34,48,.18);container-type:inline-size}
+.ov-gaveta > header{display:flex;align-items:flex-start;gap:10px;padding:16px 18px;border-bottom:1px solid var(--line)}
+.ov-tit{flex:1 1 auto;min-width:0}
+.ov-tit h2{font-family:var(--display);font-size:19px;margin:0}
+.ov-tit small{display:block;color:var(--ink-2);font-size:13px}
+.ov-corpo{flex:1;overflow-y:auto;min-height:0}
+.ov-gaveta > footer{display:flex;flex-wrap:wrap;gap:8px;justify-content:flex-end;padding:12px 18px;border-top:1px solid var(--line);background:#F7F9FB}
+.ov-gaveta .g-sec:last-child{border-bottom:0}
+.ov-dialogo{position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);width:min(540px,calc(100% - 24px));max-height:calc(100% - 24px);overflow-y:auto;background:#fff;border-radius:16px;box-shadow:0 20px 50px rgba(15,34,48,.3);padding:18px 16px 16px;container-type:inline-size}
+.ov-dialogo h2{font-family:var(--display);font-size:18px;margin:0 0 8px}
+.ov-dialogo p{margin:0 0 10px;font-size:14.5px}
+.ov-dialogo .bts{display:flex;flex-wrap:wrap;gap:8px;justify-content:flex-end;margin-top:12px}
+.ov-dialogo .lista-pontos,.ov-dialogo .passos{margin:0 0 10px}
+#toast{position:fixed;left:50%;bottom:22px;transform:translateX(-50%);background:var(--navy);color:#fff;padding:11px 18px;border-radius:12px;font-weight:600;z-index:200;box-shadow:0 10px 26px rgba(0,0,0,.25);width:max-content;max-width:calc(100% - 32px)}
+
+/* ── os ajustes: grupos, linha de ajuste, chave liga/desliga e a barra de salvar (modelo de regem-configuracoes.html) ── */
+.resumo{font-size:13.5px;color:var(--ink-2);margin:0 0 8px;font-weight:600}
+.grupo{background:var(--card);border:1px solid var(--line);border-radius:var(--radius);margin:0 0 12px;min-width:0}
+.grupo > header{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:baseline;gap:4px 8px;padding:12px 16px;border-bottom:1px solid var(--line)}
+.grupo > header h3{font-family:var(--display);font-size:16px;margin:0}
+.grupo > header span{font-size:12.5px;color:var(--ink-2)}
+.aj{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,280px);gap:6px 16px;align-items:center;padding:12px 16px;border-bottom:1px solid var(--line)}
+.aj:last-child{border-bottom:0}
+.aj .rot-aj{font-weight:700;display:block;margin:0}
+.aj .ajuda{display:block;font-size:12.5px;color:var(--ink-2);margin-top:2px}
+.aj.mudou{background:#FFF9EC;box-shadow:inset 3px 0 0 var(--gold)}
+.aj .ctrl{display:flex;flex-wrap:wrap;justify-content:flex-end;align-items:center;gap:8px;min-width:0}
+.aj .ctrl .inp{flex:1 1 160px}
+.aj .ctrl .suf{font-size:13px;color:var(--ink-2)}
+.liga{position:relative;flex:none;width:52px;height:40px;border:none;background:transparent;padding:0}
+.liga::before{content:"";position:absolute;left:2px;right:2px;top:8px;bottom:8px;border-radius:999px;background:#B4C0CC}
+.liga::after{content:"";position:absolute;left:5px;top:11px;width:18px;height:18px;border-radius:50%;background:#fff;box-shadow:0 1px 3px rgba(0,0,0,.3)}
+.liga[aria-checked="true"]::before{background:var(--ok)}
+.liga[aria-checked="true"]::after{transform:translateX(24px)}
+.liga-txt{font-size:13px;font-weight:700;color:var(--ink-2)}
+@container (max-width:600px){ .aj{grid-template-columns:minmax(0,1fr)} .aj .ctrl{justify-content:flex-start} }
+.barra-salvar{position:fixed;left:0;right:0;bottom:0;z-index:30;display:flex;flex-wrap:wrap;gap:8px 12px;justify-content:space-between;align-items:center;padding:10px 16px;background:var(--navy);color:#fff;box-shadow:0 -8px 24px rgba(15,34,48,.2)}
+.barra-salvar > span{font-weight:700;min-width:0}
+.barra-salvar .acoes-l{margin:0}
+.barra-salvar .bt-a{background:transparent;border-color:rgba(255,255,255,.45);color:#fff}
+.barra-salvar .bt-a.pri{background:var(--gold);border-color:var(--gold);color:var(--on-gold)}
+
+/* ── celular e WhatsApp ── */
+.fones{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),380px));justify-content:center;gap:18px;align-items:start}
+.fone{width:100%;border-radius:28px;background:#0F2230;padding:10px;box-shadow:0 16px 40px rgba(15,34,48,.25);min-width:0}
+.fone .vidro{border-radius:20px;background:#F4F6F9;overflow:hidden;display:flex;flex-direction:column;min-width:0}
+.fone .leg{font-size:13px;color:#C9D6E2;margin:8px 4px 2px;text-align:center}
+.wa-topo{background:var(--wa);color:#fff;padding:10px 12px;display:flex;align-items:center;gap:10px;min-width:0}
+.wa-topo .av{width:32px;height:32px;border-radius:50%;background:#1F7065;display:grid;place-items:center;font-weight:800;flex:none}
+.wa-topo div{min-width:0}
+.wa-topo b{font-size:14.5px;display:block}
+.wa-topo small{font-size:12px;color:#CFE7E2;display:block}
+.bolhas{background:var(--wa-fundo);padding:12px 10px;display:grid;gap:8px;align-content:start;min-height:160px}
+.bolha{max-width:92%;padding:7px 10px;border-radius:10px;font-size:14px;line-height:1.4;box-shadow:0 1px 1px rgba(0,0,0,.12)}
+.bolha p{margin:0 0 6px}
+.bolha p:last-of-type{margin:0}
+.bolha.dele{background:var(--wa-dele);justify-self:start;border-top-left-radius:2px}
+.bolha.meu{background:var(--wa-meu);justify-self:end;border-top-right-radius:2px}
+.bolha .hora{display:block;text-align:right;font-size:11px;color:#5E6E7A;margin-top:2px}
+.bolha .foto{display:block;background:#E3E8EE;border-radius:8px;padding:18px 10px;text-align:center;font-size:12.5px;color:var(--ink-2);margin:0 0 6px}
+.bolha .obrig{display:block;color:var(--crit);font-weight:800;margin:0 0 4px}
+.botoes-wa{display:grid;gap:4px;margin-top:6px}
+.botoes-wa span{display:block;text-align:center;background:#fff;border-radius:8px;padding:7px 8px;color:#0B7A66;font-weight:700;font-size:13.5px;box-shadow:0 1px 1px rgba(0,0,0,.12)}
+.sistema{justify-self:center;background:#FFF5C4;color:#5B4A10;font-size:12px;border-radius:8px;padding:4px 10px;text-align:center;max-width:96%}
+
+/* ── fontes, notas e decisões ── */
+.fontes{list-style:none;margin:0;padding:0;display:grid;gap:8px}
+.fontes li{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:10px 12px;font-size:13.5px;min-width:0}
+.fontes a{color:var(--info);overflow-wrap:anywhere}
+.fontes .id{font-family:var(--mono);font-weight:700;margin-right:6px}
+.notas{max-width:1040px;margin:0 auto}
+.notas h2{font-family:var(--display);font-size:19px;margin:24px 0 8px}
+.notas p,.notas li{max-width:940px}
+.notas ul,.notas ol{padding-left:22px}
+.notas li{margin:0 0 6px}
+.pr{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:14px 16px;margin:0 0 10px;min-width:0}
+.pr h3{margin:0 0 6px;font-family:var(--display);font-size:16px}
+.pr ul{margin:6px 0 0}
+.mig{display:inline-block;background:var(--ok-bg);color:var(--ok);font-weight:800;font-size:12.5px;border-radius:8px;padding:3px 10px;margin:8px 0 0}
+.mig.nao{background:#EEF2F6;color:var(--ink-2)}
+.dec{background:var(--card);border:1px solid var(--line);border-left:5px solid var(--gold);border-radius:12px;padding:12px 14px;margin:0 0 10px;min-width:0}
+.dec h3{margin:0 0 6px;font-size:15.5px;font-family:var(--display)}
+.dec p{margin:4px 0 0}
+.dec .pq{color:var(--ink-2);font-size:14px}
+.rec{display:inline-block;background:var(--ok-bg);color:var(--ok);font-weight:800;font-size:12px;border-radius:999px;padding:1px 8px;margin-left:4px}
+
+/* ── no estreito: os pares chave e valor empilham, e as margens encolhem ── */
+@container (max-width:420px){
+  .kvp,.kvp.marcas{grid-template-columns:minmax(0,1fr);gap:0}
+  .kvp dd{margin-bottom:8px}
+}
+@media (max-width:480px){
+  main{padding:12px 10px 110px}
+  .tela-corpo{padding:10px}
+  .g-sec{padding:12px 14px}
+  .ctls{padding:8px 10px}
+  .aj{padding:12px}
+}
+/* ── as colunas de cartões e as linhas com o valor ao lado ── */
+.pilha{display:grid;gap:18px;align-content:start;min-width:0}
+.pronta{list-style:none;margin:0;padding:0;display:grid;gap:8px}
+.pronta li{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:flex-start;gap:4px 10px;font-size:14px;border-top:1px solid var(--line);padding-top:8px;min-width:0}
+.pronta li:first-child{border-top:0;padding-top:0}
+.pronta .p-nome{flex:1 1 170px;min-width:0;font-weight:600;overflow-wrap:anywhere}
+.pronta small{display:block;font-weight:500;color:var(--ink-2);font-size:12.5px}
+.pronta .p-lado{display:flex;flex-wrap:wrap;align-items:center;gap:6px}
+.linha .mono{overflow-wrap:anywhere;font-size:13px}
+.busca .f-loja{flex:0 1 180px}
+[data-lista]{margin-top:22px}
+.inp+.kvp,.inp+.dl-conta{margin-top:12px}
+.kvp+.dica,.tab-caixa+.dica,.pronta+.dica{margin-top:10px}
+/* ── a foto, a vaga da foto e o que foi escrito ── */
+.fotos-vaga{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,150px),1fr));gap:8px;margin:12px 0 10px}
+.foto-vaga{min-height:64px;border:2px dashed #9FB2C4;border-radius:12px;background:#F7F9FB;color:var(--ink);font:600 14px var(--body);padding:8px;cursor:pointer}
+.foto-vaga:hover{border-color:var(--ink-2)}
+.frase{overflow-wrap:anywhere}
+textarea.inp{resize:vertical;min-height:110px}
+/* ── escolher um ou vários, no diálogo ── */
+.escolhas{display:grid;gap:8px;margin:12px 0 10px}
+.escolha{display:flex;align-items:flex-start;gap:10px;border:1px solid var(--line);border-radius:12px;padding:10px 12px;min-height:44px;cursor:pointer;font-weight:600;font-size:14px}
+.escolha:has(input:checked){border-color:var(--ink);background:#F7F9FB}
+.escolha input{width:18px;height:18px;margin:1px 0 0;flex:none;accent-color:var(--ink)}
+.escolha span{min-width:0}
+.escolha small{display:block;font-weight:500;color:var(--ink-2);font-size:12.5px}
+/* ── os cartões que vêm depois da lista ── */
+.depois{margin-top:22px}
+#k-novo:not(:empty){margin-bottom:14px}
+</style>
+</head>
+<body>
+<header class="proto">
+  <strong>Protótipo · caixa e contratos</strong>
+  <nav class="abas" aria-label="Partes do protótipo">
+    <button type="button" class="aba" data-grupo="vista" data-valor="achei" data-padrao>O que achei</button>
+    <button type="button" class="aba" data-grupo="vista" data-valor="caixa">Caixa</button>
+    <button type="button" class="aba" data-grupo="vista" data-valor="dinheiro">Custo do dinheiro</button>
+    <button type="button" class="aba" data-grupo="vista" data-valor="contratos">Contratos</button>
+    <button type="button" class="aba" data-grupo="vista" data-valor="celular">No celular</button>
+    <button type="button" class="aba" data-grupo="vista" data-valor="ajustes">Ajustes</button>
+    <button type="button" class="aba" data-grupo="vista" data-valor="notas">Notas e decisões</button>
+  </nav>
+  <span class="obs">Versão 1, a aprovar. Empresa, lojas, pessoas, contratos, propostas e valores são inventados. As regras têm a fonte na primeira aba. "Hoje" é sexta, 29/01/2027, às 09:00.</span>
+</header>
+
+<main>
+
+<!-- ═════════════ O QUE ACHEI ═════════════ -->
+<section class="vista" id="v-achei" data-mostra="vista:achei" aria-labelledby="t-achei">
+<h1 id="t-achei">O que achei</h1>
+<p class="intro">O caixa não aperta de um dia para o outro. Ele avisa antes: uma terça sem banco, com o salário já pago. E o contrato que vence calado pode custar o ponto. O Regem já projeta 30 dias e já guarda papel com data. Falta olhar mais longe, dizer quanto custa cada saída e ler os contratos.</p>
+<div class="lado-a-lado">
+<div class="cartao"><h3>Como fica, em 5 passos</h3><ol class="passos">
+  <li><div>Ele olha os próximos 90 dias, toda noite<small>As contas lançadas, as compras de toda semana e o que costuma entrar em cada dia.</small></div></li>
+  <li><div>Avisa 10 dias antes do aperto<small>Com o dia, o valor e o motivo.</small></div></li>
+  <li><div>Mostra o que resolve, do mais barato ao mais caro<small>Quase sempre é mudar uma data, sem banco.</small></div></li>
+  <li><div>Lê os contratos e o seguro<small>Você confere as datas. Ele lembra antes de cada uma.</small></div></li>
+  <li><div>Deixa o recado ou a pasta pronta<small>Só sai depois que você escreve "enviar" e o número.</small></div></li>
+</ol></div>
+<div class="cartao"><h3>O que ele nunca faz</h3><ul class="lista-pontos">
+  <li>Não pega empréstimo, não antecipa e não dá garantia.</li>
+  <li>Não leva a sua proposta a banco nenhum <span class="ref">MK-969</span>.</li>
+  <li>Não transfere dinheiro.</li>
+  <li>Não diz quanto dá para tirar da empresa.</li>
+  <li>Não assina, não cancela e não negocia contrato.</li>
+  <li>Não diz "está coberto" nem indica seguradora <span class="ref">MK-970</span>.</li>
+</ul></div>
+</div>
+<h2 class="sub-h">As datas e as regras que custam caro</h2>
+<div class="cartao tab-caixa">
+<table class="tab"><caption class="sr">As datas e as regras do caixa e dos contratos</caption>
+<thead><tr><th>Assunto</th><th>A regra</th><th>O que ele faz</th></tr></thead>
+<tbody>
+<tr><td data-rotulo="Assunto"><b>Renovar o aluguel</b></td><td data-rotulo="A regra">O pedido na Justiça só vale entre 1 ano e 6 meses antes do fim do contrato. Passou, o direito acaba <span class="ref">AE-173 · MK-642</span></td><td data-rotulo="O que ele faz">Avisa com 18, 13 e 12 meses. No último mês, toda semana</td></tr>
+<tr><td data-rotulo="Assunto"><b>Aluguel com contrato vencido</b></td><td data-rotulo="A regra">O dono do imóvel pode pedir a saída em 30 dias <span class="ref">AE-173</span></td><td data-rotulo="O que ele faz">Avisa e monta a pasta do advogado</td></tr>
+<tr><td data-rotulo="Assunto"><b>Reajuste do aluguel</b></td><td data-rotulo="A regra">Nunca com menos de um ano <span class="ref">AE-174</span></td><td data-rotulo="O que ele faz">Confere o boleto com o índice do contrato</td></tr>
+<tr><td data-rotulo="Assunto"><b>Seguro contra incêndio</b></td><td data-rotulo="A regra">É obrigatório para os bens da empresa <span class="ref">AE-179</span></td><td data-rotulo="O que ele faz">Compara o valor segurado com o que a loja tem</td></tr>
+<tr><td data-rotulo="Assunto"><b>Depois de um acidente</b></td><td data-rotulo="A regra">A seguradora tem 30 dias para responder e 30 para pagar <span class="ref">AE-184 · MK-624</span></td><td data-rotulo="O que ele faz">Junta as fotos e as notas e conta os dias</td></tr>
+<tr><td data-rotulo="Assunto"><b>Marca registrada</b></td><td data-rotulo="A regra">Renovar no último ano, ou nos 6 meses seguintes com taxa extra <span class="ref">MK-640</span></td><td data-rotulo="O que ele faz">Avisa quando já dá para pedir</td></tr>
+<tr><td data-rotulo="Assunto"><b>Antecipação automática do cartão</b></td><td data-rotulo="A regra">Pediu para desligar, eles têm 4 dias úteis <span class="ref">AE-203</span></td><td data-rotulo="O que ele faz">Mostra quanto saiu no mês</td></tr>
+<tr><td data-rotulo="Assunto"><b>Pronampe</b></td><td data-rotulo="A regra">Até 30% do faturamento do ano anterior. A loja mantém o número de empregados até 60 dias depois da última parcela <span class="ref">AE-206</span></td><td data-rotulo="O que ele faz">Calcula o teto, junta os papéis e vigia o número</td></tr>
+<tr><td data-rotulo="Assunto"><b>Lucro do sócio</b></td><td data-rotulo="A regra">Acima de R$ 50 mil no mês, para a mesma pessoa, paga 10% na hora <span class="ref">AE-213</span></td><td data-rotulo="O que ele faz">Soma as retiradas de cada sócio</td></tr>
+</tbody></table>
+</div>
+<h2 class="sub-h">O que já existe e é aproveitado</h2>
+<div class="cartao"><ul class="lista-pontos">
+  <li><b>O fluxo de 30 dias</b> em Financeiro › Contas a pagar, com as contas que se repetem.</li>
+  <li><b>O extrato do banco</b> em Financeiro › Banco e repasses.</li>
+  <li><b>Vencimentos</b>, que já guarda papel com data, lê a foto e avisa no último dia seguro.</li>
+  <li><b>O valor do estoque</b>, para comparar com o seguro.</li>
+  <li><b>O PIN de aprovação</b> e o "enviar" com o número, já usados pelo Mister.</li>
+</ul></div>
+<h2 class="sub-h">Onde o plano precisa de ajuste</h2>
+<ul class="lista-pontos">
+  <li><b>O fluxo de hoje só conta o que está lançado.</b> A carne de toda terça não aparece até alguém lançar. Aqui as compras de costume entram na conta, marcadas como previsão.</li>
+  <li><b>No Carnaval o banco fecha, mesmo sem ser feriado nacional.</b> Na segunda e na terça o cartão não cai. A conta segue o calendário do banco <span class="conf">[confirmar no calendário do banco]</span>.</li>
+  <li><b>A antecipação já tem lugar em Taxas do mês</b>, no desenho do lucro do prato. Aqui ela é só uma das saídas.</li>
+  <li><b>Os contratos ficam em Vencimentos.</b> O plano previa uma agenda à parte. Uma lista só evita olhar em dois lugares.</li>
+</ul>
+<h2 class="sub-h">Fontes</h2>
+<ul class="fontes">
+  <li><span class="id">AE-205</span> Banco Central, os juros de cada banco: <a href="https://olinda.bcb.gov.br/olinda/servico/taxaJuros/versao/v2/odata/ConsultaUnificada" target="_blank" rel="noopener">bcb.gov.br</a>. <span class="id">AE-203</span> Banco Central, a Resolução BCB 264/2022: <a href="https://www.bcb.gov.br/estabilidadefinanceira/exibenormativo?tipo=Resolu%C3%A7%C3%A3o%20BCB&numero=264" target="_blank" rel="noopener">bcb.gov.br</a>. <span class="id">AE-211</span> Registrato: <a href="https://www.bcb.gov.br/meubc/registrato" target="_blank" rel="noopener">bcb.gov.br</a>. <span class="id">AE-212</span> BC Protege+: <a href="https://www.bcb.gov.br/meubc/bcprotege" target="_blank" rel="noopener">bcb.gov.br</a>.</li>
+  <li><span class="id">AE-206</span> Lei 13.999/2020, o Pronampe: <a href="https://www.planalto.gov.br/ccivil_03/_ato2019-2022/2020/lei/l13999.htm" target="_blank" rel="noopener">planalto.gov.br</a>. <span class="id">AE-208</span> Banco do Nordeste, o teto do Pronampe: <a href="https://www.bnb.gov.br/pronampe" target="_blank" rel="noopener">bnb.gov.br</a>. <span class="id">AE-210</span> Sebrae RS, a reserva do fim do ano: <a href="https://digital.sebraers.com.br/blog/financas/capital-de-giro-quanto-separar-para-o-periodo-de-maior-venda-do-ano/" target="_blank" rel="noopener">sebraers.com.br</a>. <span class="id">AE-213</span> Lei 15.270/2025, o imposto sobre lucro alto: <a href="https://www.planalto.gov.br/ccivil_03/_ato2023-2026/2025/lei/l15270.htm" target="_blank" rel="noopener">planalto.gov.br</a>. <span class="id">MK-969</span> Resolução CMN 4.935/2021, quem pode levar proposta de crédito.</li>
+  <li><span class="id">AE-173</span> Lei 8.245/1991, o aluguel: <a href="https://www.planalto.gov.br/ccivil_03/leis/l8245.htm" target="_blank" rel="noopener">planalto.gov.br</a>. <span class="id">MK-642</span> a mesma lei, art. 51, § 5º. <span class="id">AE-174</span> Lei 10.192/2001, o reajuste: <a href="https://www.planalto.gov.br/ccivil_03/leis/leis_2001/l10192.htm" target="_blank" rel="noopener">planalto.gov.br</a>. <span class="id">AE-175</span> Ipeadata, o IGP-M: <a href="http://www.ipeadata.gov.br/" target="_blank" rel="noopener">ipeadata.gov.br</a>. <span class="id">AE-176</span> Código Civil, o que é emprestado: <a href="https://www.planalto.gov.br/ccivil_03/leis/2002/l10406compilada.htm" target="_blank" rel="noopener">planalto.gov.br</a>. <span class="id">AE-177</span> Anatel, os direitos de quem tem internet: <a href="https://informacoes.anatel.gov.br/legislacao/resolucoes/2023/1900-resolucao-765" target="_blank" rel="noopener">anatel.gov.br</a>.</li>
+  <li><span class="id">AE-179</span> Decreto-Lei 73/1966, os seguros obrigatórios: <a href="https://www.planalto.gov.br/ccivil_03/decreto-lei/del0073compilado.htm" target="_blank" rel="noopener">planalto.gov.br</a>. <span class="id">AE-184</span> Lei 15.040/2024, o contrato de seguro: <a href="https://www.planalto.gov.br/ccivil_03/_ato2023-2026/2024/lei/L15040.htm" target="_blank" rel="noopener">planalto.gov.br</a>. <span class="id">MK-624</span> a mesma lei, arts. 86 a 88. <span class="id">MK-970</span> Lei 4.594/1964, o trabalho do corretor.</li>
+  <li><span class="id">MK-640</span> Lei 9.279/1996, a marca. <span class="id">AE-201</span> Cade, o acordo com o iFood: <a href="https://www.gov.br/cade/pt-br/assuntos/noticias/cade-celebra-acordo-com-ifood-em-investigacao-de-exclusividade-no-mercado-de-marketplaces-de-delivery-on-line-de-comida" target="_blank" rel="noopener">gov.br/cade</a>. <span class="id">AE-288</span> Lei 14.967/2024, a segurança privada: <a href="https://www.planalto.gov.br/ccivil_03/_ato2023-2026/2024/lei/L14967.htm" target="_blank" rel="noopener">planalto.gov.br</a>. <span class="id">AE-289</span> Polícia Federal, o certificado: <a href="https://www.gov.br/pf/pt-br/assuntos/seguranca-privada/autorizacao-funcionamento-regularidade/obter-certificacado-regularidade-empresa-seguranca" target="_blank" rel="noopener">gov.br/pf</a>. <span class="id">AE-290</span> gov.br, como pedir o certificado: <a href="https://www.gov.br/pt-br/servicos/obter-o-certificado-de-regularidade-de-empresa-de-seguranca-privada" target="_blank" rel="noopener">gov.br</a>.</li>
+  <li><span class="id">BC-85</span> ZapSign, os preços: <a href="https://zapsign.com.br/planos-pre%C3%A7os" target="_blank" rel="noopener">zapsign.com.br</a>. <span class="id">BC-87</span> Autentique, os preços: <a href="https://docs.autentique.com.br/api/precos-para-uso-via-api" target="_blank" rel="noopener">autentique.com.br</a>.</li>
+</ul>
+</section>
+
+<!-- ═════════════ CAIXA DOS PRÓXIMOS DIAS ═════════════ -->
+<section class="vista" id="v-caixa" data-mostra="vista:caixa" aria-labelledby="t-caixa">
+<h1 id="t-caixa">Caixa dos próximos dias</h1>
+<p class="intro">O fluxo de 30 dias que já existe em Contas a pagar passa a olhar 90 dias. Ele mostra o dia em que falta dinheiro, o motivo e o que resolve.</p>
+<div class="ctls">
+  <div class="ctl" role="group" aria-labelledby="c-caixa-quem"><span id="c-caixa-quem">Quem vê</span><button type="button" data-grupo="quem" data-valor="presidente" data-padrao>Presidente</button><button type="button" data-grupo="quem" data-valor="gerente">Gerente da Loja Norte</button></div>
+  <div class="ctl" role="group" aria-labelledby="c-caixa-x-est"><span id="c-caixa-x-est">Estado</span><button type="button" data-grupo="x-est" data-valor="com" data-padrao>Com o saldo de hoje</button><button type="button" data-grupo="x-est" data-valor="sem">Falta o saldo</button><button type="button" data-grupo="x-est" data-valor="carregando">Carregando</button><button type="button" data-grupo="x-est" data-valor="erro">Erro</button></div>
+  <div class="ctl" role="group" aria-labelledby="c-caixa-x-prazo"><span id="c-caixa-x-prazo">Mostrar</span><button type="button" data-grupo="x-prazo" data-valor="90" data-padrao>90 dias</button><button type="button" data-grupo="x-prazo" data-valor="30">30 dias</button></div>
+  <div class="ctl" role="group" aria-labelledby="c-caixa-x-sim"><span id="c-caixa-x-sim">E se…</span><button type="button" data-grupo="x-sim" data-valor="nada" data-padrao>Como está</button><button type="button" data-grupo="x-sim" data-valor="carne">A carne na quinta</button><button type="button" data-grupo="x-sim" data-valor="retirada">Metade da retirada depois</button><button type="button" data-grupo="x-sim" data-valor="dois">As duas coisas</button><button type="button" data-grupo="x-sim" data-valor="cartao">Antecipar o cartão</button></div>
+</div>
+<div class="tela">
+  <div class="tela-topo"><b>Financeiro › Contas a pagar › Caixa dos próximos dias</b><small id="x-topo"></small></div>
+  <div class="tela-corpo">
+<div data-mostra="quem:gerente"><div class="vazio"><b>O caixa é só do presidente</b>Você vê as contas da sua loja em Contas a pagar, sem o saldo do banco.</div></div>
+<div data-mostra="quem:presidente"><div data-mostra="x-est:com"><div id="x-faixa"></div>
+<div class="lado-a-lado">
+<section class="cartao" aria-labelledby="x-resolve-t"><h3 id="x-resolve-t">O que resolve</h3><div id="x-resolve"></div></section>
+<section class="cartao" aria-labelledby="x-porque-t"><h3 id="x-porque-t">Por que acontece</h3><div id="x-porque"></div></section>
+</div>
+<div data-lista="s"></div>
+<div class="depois"><div class="lado-a-lado">
+<section class="cartao" aria-labelledby="x-socios-t"><h3 id="x-socios-t">Retiradas dos sócios</h3><div id="x-socios"></div></section>
+<section class="cartao" aria-labelledby="x-reserva-t"><h3 id="x-reserva-t">A reserva de dezembro</h3><div id="x-reserva"></div></section>
+</div></div></div>
+<div data-mostra="x-est:sem"><div class="vazio"><b>Falta o saldo de hoje</b>O último extrato é de terça, 26/01. Sem o saldo, a conta não começa.<div class="acoes-l"><button type="button" class="bt-a pri" data-abre="dlg" data-resp="saldo">Dizer o saldo</button></div></div></div>
+<div data-mostra="x-est:carregando"><div role="status" aria-label="Fazendo a conta dos próximos dias"><div class="esqueleto"><span style="width:46%"></span><span></span><span style="width:88%"></span><span></span><span style="width:60%"></span></div></div></div>
+<div data-mostra="x-est:erro"><div class="erro-bloco" role="alert"><span>Não consegui ler as contas agora. Nada mudou.</span><button type="button" class="bt-a peq" data-toast="Carregando de novo…">Tentar de novo</button></div></div></div>
+  </div>
+</div>
+</section>
+
+<!-- ═════════════ QUANTO CUSTA O DINHEIRO ═════════════ -->
+<section class="vista" id="v-dinheiro" data-mostra="vista:dinheiro" aria-labelledby="t-dinheiro">
+<h1 id="t-dinheiro">Quanto custa o dinheiro</h1>
+<p class="intro">Quando mudar uma data não basta. Ele põe as opções lado a lado, em reais. Quem contrata é você, no banco.</p>
+<div class="ctls">
+  <div class="ctl" role="group" aria-labelledby="c-dinheiro-quem"><span id="c-dinheiro-quem">Quem vê</span><button type="button" data-grupo="quem" data-valor="presidente" data-padrao>Presidente</button><button type="button" data-grupo="quem" data-valor="gerente">Gerente da Loja Norte</button></div>
+  <div class="ctl" role="group" aria-labelledby="c-dinheiro-d-valor"><span id="c-dinheiro-d-valor">Preciso de</span><button type="button" data-grupo="d-valor" data-valor="5000" data-padrao>R$ 5 mil</button><button type="button" data-grupo="d-valor" data-valor="10000">R$ 10 mil</button><button type="button" data-grupo="d-valor" data-valor="20000">R$ 20 mil</button></div>
+  <div class="ctl" role="group" aria-labelledby="c-dinheiro-d-dias"><span id="c-dinheiro-d-dias">Por</span><button type="button" data-grupo="d-dias" data-valor="7" data-padrao>7 dias</button><button type="button" data-grupo="d-dias" data-valor="30">30 dias</button><button type="button" data-grupo="d-dias" data-valor="90">90 dias</button></div>
+</div>
+<div class="tela">
+  <div class="tela-topo"><b>Financeiro › Contas a pagar › Quanto custa o dinheiro</b><small id="d-topo"></small></div>
+  <div class="tela-corpo">
+<div data-mostra="quem:gerente"><div class="vazio"><b>Esta parte é só do presidente</b>Empréstimo e conta do banco não aparecem para o gerente.</div></div>
+<div data-mostra="quem:presidente"><div class="lado-a-lado">
+<section class="cartao" aria-labelledby="d-tabela-t"><h3 id="d-tabela-t">Quanto sai do bolso</h3><div id="d-tabela"></div></section>
+<div class="pilha">
+<section class="cartao" aria-labelledby="d-auto-t"><h3 id="d-auto-t">O que sai sem ninguém ver</h3><div id="d-auto"></div></section>
+<section class="cartao" aria-labelledby="d-nome-t"><h3 id="d-nome-t">No nome da empresa</h3><div id="d-nome"></div></section>
+</div>
+</div>
+<div class="depois"><section class="cartao" aria-labelledby="d-prop-t"><h3 id="d-prop-t">As propostas que você recebeu</h3><div id="d-prop"></div></section></div>
+<div class="depois"><section class="cartao" aria-labelledby="d-gov-t"><h3 id="d-gov-t">Pronampe, o crédito do governo para empresa pequena</h3><div id="d-gov"></div></section></div></div>
+  </div>
+</div>
+</section>
+
+<!-- ═════════════ CONTRATOS E SEGURO ═════════════ -->
+<section class="vista" id="v-contratos" data-mostra="vista:contratos" aria-labelledby="t-contratos">
+<h1 id="t-contratos">Contratos e seguro</h1>
+<p class="intro">Uma parte nova em Vencimentos. Ele lê o contrato, você confere as datas, e o aviso chega enquanto ainda dá para decidir.</p>
+<div class="ctls">
+  <div class="ctl" role="group" aria-labelledby="c-contratos-quem"><span id="c-contratos-quem">Quem vê</span><button type="button" data-grupo="quem" data-valor="presidente" data-padrao>Presidente</button><button type="button" data-grupo="quem" data-valor="gerente">Gerente da Loja Norte</button></div>
+  <div class="ctl" role="group" aria-labelledby="c-contratos-k-est"><span id="c-contratos-k-est">Estado</span><button type="button" data-grupo="k-est" data-valor="lista" data-padrao>Com contratos</button><button type="button" data-grupo="k-est" data-valor="vazia">Nenhum ainda</button><button type="button" data-grupo="k-est" data-valor="carregando">Carregando</button><button type="button" data-grupo="k-est" data-valor="erro">Erro</button></div>
+</div>
+<div class="tela">
+  <div class="tela-topo"><b>Vencimentos › Contratos</b><small id="k-topo"></small></div>
+  <div class="tela-corpo">
+<div data-mostra="k-est:lista"><div id="k-faixa"></div>
+<div id="k-novo"></div>
+<div class="lado-a-lado">
+<section class="cartao" aria-labelledby="k-pede-t"><h3 id="k-pede-t">O que pede você</h3><div id="k-pede"></div></section>
+<section class="cartao" aria-labelledby="k-datas-t"><h3 id="k-datas-t">As próximas datas</h3><div id="k-datas"></div></section>
+</div>
+<div data-lista="k"></div></div>
+<div data-mostra="k-est:vazia"><div class="vazio"><b>Nenhum contrato guardado</b>Comece pelo aluguel. É o que mais custa esquecer.<div class="acoes-l"><button type="button" class="bt-a pri" data-abre="dlg" data-resp="novo">Guardar um contrato</button></div></div></div>
+<div data-mostra="k-est:carregando"><div role="status" aria-label="Carregando os contratos"><div class="esqueleto"><span style="width:46%"></span><span></span><span style="width:88%"></span><span></span><span style="width:60%"></span></div></div></div>
+<div data-mostra="k-est:erro"><div class="erro-bloco" role="alert"><span>Não consegui abrir os contratos agora. As datas estão guardadas, e os avisos continuam.</span><button type="button" class="bt-a peq" data-toast="Carregando de novo…">Tentar de novo</button></div></div>
+  </div>
+</div>
+</section>
+
+<!-- ═════════════ NO CELULAR ═════════════ -->
+<section class="vista" id="v-celular" data-mostra="vista:celular" aria-labelledby="t-celular">
+<h1 id="t-celular">No celular</h1>
+<p class="intro">As conversas com o Mister, no WhatsApp ou no app.</p>
+<div class="fones">
+  <div class="fone"><div class="vidro"><div class="wa-topo"><span class="av">M</span><div><b>Mister</b><small>administrador virtual · você</small></div></div><div class="bolhas">
+    <div class="sistema">Hoje</div>
+    <div class="bolha dele"><p>Na <b data-z="x-dia"></b>, vão faltar <b data-z="x-falta"></b> no caixa. É a terça de Carnaval: o cartão só cai na quarta, e a carne sai no Pix.</p><p>O mais barato é receber a carne na quinta. Não custa nada, e o caixa não fica mais negativo.</p><div class="botoes-wa"><span>Escrever ao fornecedor</span><span>Ver a conta</span><span>Depois</span></div><span class="hora">09:00</span></div>
+    <div class="bolha meu"><p>e se eu usar o limite do banco?</p><span class="hora">09:03</span></div>
+    <div class="bolha dele"><p>O juro de um dia é <b data-z="x-limite"></b>, mais a tarifa. Mas, se o limite não bastar, o Pix não sai e a carne não chega.</p><span class="hora">09:03</span></div>
+    <div class="bolha meu"><p>escreve pro frigorífico</p><span class="hora">09:04</span></div>
+    <div class="bolha dele"><p>"Bom dia. Na semana do Carnaval, dá para entregar na quinta, 11/02, em vez da terça? O pedido é o mesmo, e o Pix sai na entrega."</p><p>Para mandar, escreva <b>enviar 1</b>.</p><span class="hora">09:04</span></div>
+    <div class="bolha meu"><p>enviar 1</p><span class="hora">09:05</span></div>
+    <div class="bolha dele"><p>Mandada. Quando ele responder, eu mudo a data na conta.</p><span class="hora">09:05</span></div>
+  </div></div><p class="leg">O aperto do Carnaval</p></div>
+  <div class="fone"><div class="vidro"><div class="wa-topo"><span class="av">M</span><div><b>Mister</b><small>administrador virtual · você</small></div></div><div class="bolhas">
+    <div class="sistema">Hoje</div>
+    <div class="bolha dele"><p>Em 18/01 saíram R$ 3.500,00 para o Renato, sem dizer o que é. O contador vai perguntar. O que foi?</p><div class="botoes-wa"><span>Salário de sócio</span><span>Lucro</span><span>Adiantamento</span><span>Conta da empresa</span></div><span class="hora">09:20</span></div>
+    <div class="bolha meu"><p>adiantamento, ele devolve em fevereiro</p><span class="hora">09:41</span></div>
+    <div class="bolha dele"><p>Anotado como adiantamento, para voltar em fevereiro. Eu lembro no dia 26/02 se não voltar.</p><span class="hora">09:41</span></div>
+  </div></div><p class="leg">Que retirada é esta?</p></div>
+  <div class="fone"><div class="vidro"><div class="wa-topo"><span class="av">M</span><div><b>Mister</b><small>administrador virtual · você</small></div></div><div class="bolhas">
+    <div class="sistema">Hoje</div>
+    <div class="bolha dele"><p>O contrato do aluguel da Loja Norte venceu <b data-z="al-ha"></b>. O aluguel continua, mas o dono do imóvel pode pedir a saída em 30 dias.</p><p>Um contrato novo resolve. Monto a pasta para a Dra. Sônia?</p><div class="botoes-wa"><span>Montar a pasta</span><span>Ver o contrato</span><span>Depois</span></div><span class="hora">10:00</span></div>
+    <div class="bolha meu"><p>a gente nunca teve problema com eles</p><span class="hora">10:06</span></div>
+    <div class="bolha dele"><p>Que bom. O risco é outro: se o imóvel for vendido, quem comprar pode pedir a saída.</p><p>Com prazo escrito e anotado na matrícula do imóvel, a loja fica até o fim do contrato.</p><div class="botoes-wa"><span>Montar a pasta</span><span>Depois</span></div><span class="hora">10:06</span></div>
+  </div></div><p class="leg">O contrato que venceu</p></div>
+  <div class="fone"><div class="vidro"><div class="wa-topo"><span class="av">M</span><div><b>Mister</b><small>administrador virtual · você</small></div></div><div class="bolhas">
+    <div class="sistema">Hoje</div>
+    <div class="bolha dele"><p>O aluguel da Loja Norte veio em R$ 6.976,00. Pelo índice do contrato, seria <b data-z="bol-certo"></b>. São <b data-z="bol-mais"></b> a mais por mês.</p><p>O boleto vence na sexta, 05/02. Escrevo para a imobiliária?</p><div class="botoes-wa"><span>Escrever</span><span>Pagar assim mesmo</span><span>Depois</span></div><span class="hora">10:30</span></div>
+    <div class="bolha meu"><p>escreve com educação</p><span class="hora">10:33</span></div>
+    <div class="bolha dele"><p>"Bom dia. Pelo contrato, o reajuste é o IGP-M de 12 meses, que foi de 6,26%. Podem conferir e mandar o boleto certo?"</p><p>Para mandar, escreva <b>enviar 1</b>.</p><span class="hora">10:33</span></div>
+  </div></div><p class="leg">O boleto do aluguel</p></div>
+  <div class="fone"><div class="vidro"><div class="wa-topo"><span class="av">M</span><div><b>Mister</b><small>administrador virtual · você</small></div></div><div class="bolhas">
+    <div class="sistema">Hoje</div>
+    <div class="bolha dele"><p>O seguro da Loja Centro acaba na segunda, 15/02. Ele vai até <b data-z="cobre"></b> no incêndio, e a loja tem <b data-z="bens"></b> em equipamentos e estoque.</p><p>Não achei nada escrito sobre cliente que se machuca. Escrevi cinco perguntas para o seu corretor.</p><div class="botoes-wa"><span>Ver as perguntas</span><span>Depois</span></div><span class="hora">11:00</span></div>
+    <div class="bolha meu"><p>a chapa nova tá coberta?</p><span class="hora">11:02</span></div>
+    <div class="bolha dele"><p>Isso quem diz é o corretor. A troca foi em outubro, depois do seguro. É a quinta pergunta.</p><span class="hora">11:02</span></div>
+  </div></div><p class="leg">O seguro acabando</p></div>
+  <div class="fone"><div class="vidro"><div class="wa-topo"><span class="av">M</span><div><b>Mister</b><small>administrador virtual · Paulo, gerente</small></div></div><div class="bolhas">
+    <div class="sistema">Hoje</div>
+    <div class="bolha meu"><p>o moço do sorvete quer trocar o freezer, posso deixar levar?</p><span class="hora">14:10</span></div>
+    <div class="bolha dele"><p>Pode, com três cuidados:</p><p>1. Foto dele antes de sair.<br>2. O papel da retirada, com o nome de quem levou.<br>3. O papel do novo, quando chegar.</p><div class="botoes-wa"><span>Mandar a foto</span></div><span class="hora">14:10</span></div>
+    <div class="bolha meu"><p>📷 Foto</p><span class="hora">14:18</span></div>
+    <div class="bolha dele"><p>Guardada no contrato do freezer. Falta o papel da retirada.</p><span class="hora">14:18</span></div>
+  </div></div><p class="leg">O freezer emprestado</p></div>
+  <div class="fone"><div class="vidro"><div class="wa-topo"><span class="av">M</span><div><b>Mister</b><small>administrador virtual · você</small></div></div><div class="bolhas">
+    <div class="sistema">Hoje</div>
+    <div class="bolha meu"><p>o banco ofereceu 30 mil, pego?</p><span class="hora">16:00</span></div>
+    <div class="bolha dele"><p>Quem decide é você. Eu mostro a conta: em 12 vezes, a 2,30% ao mês, você paga <b data-z="prop-total"></b>.</p><p>E, pelo caixa de hoje, o aperto é de um dia só. Receber a carne na quinta resolve de graça.</p><div class="botoes-wa"><span>Ver a conta</span><span>Comparar outra proposta</span></div><span class="hora">16:00</span></div>
+  </div></div><p class="leg">Pego o empréstimo?</p></div>
+</div>
+</section>
+
+<!-- ═════════════ AJUSTES ═════════════ -->
+<section class="vista" id="v-ajustes" data-mostra="vista:ajustes" aria-labelledby="t-ajustes">
+<h1 id="t-ajustes">Ajustes</h1>
+<p class="intro">Até onde olhar, quando avisar e o que só sai com a sua confirmação.</p>
+<div class="ctls">
+  <div class="ctl" role="group" aria-labelledby="c-ajustes-ajustes-quem"><span id="c-ajustes-ajustes-quem">Quem vê</span><button type="button" data-grupo="ajustes-quem" data-valor="presidente" data-padrao>Presidente</button><button type="button" data-grupo="ajustes-quem" data-valor="gerente">Gerente</button></div>
+  <div class="ctl" role="group" aria-labelledby="c-ajustes-ajustes-mud"><span id="c-ajustes-ajustes-mud">Alterações</span><button type="button" data-grupo="ajustes-mud" data-valor="sem" data-padrao>Nenhuma</button><button type="button" data-grupo="ajustes-mud" data-valor="com">Com alterações a salvar</button></div>
+</div>
+<div class="tela">
+  <div class="tela-topo"><b>Mister › Avisos e relatórios › Caixa e contratos</b><small>Burger da Praça</small></div>
+  <div class="tela-corpo">
+    <div data-mostra="ajustes-quem:gerente"><div class="vazio"><b>Estes ajustes são do presidente</b>Você vê os contratos da sua loja, sem os valores.</div></div>
+    <div data-mostra="ajustes-quem:presidente">
+      <p class="resumo" role="status" id="ajustes-resumo"></p>
+      <div class="sits" id="ajustes-sits" role="group" aria-label="Situações dos ajustes"></div>
+      <div class="busca"><label class="sr" for="ajustes-busca">Buscar ajuste</label><input id="ajustes-busca" type="search" placeholder="Buscar ajuste" autocomplete="off"></div>
+      <section class="grupo" aria-labelledby="ajustes-g1"><header><h3 id="ajustes-g1">O caixa</h3><span class="ajustes-cont"></span></header>
+        <div class="aj"><div><label class="rot-aj" for="aj-horizonte">Quantos dias olhar</label></div><div class="campo"><select class="inp" id="aj-horizonte" data-aj data-v0="90"><option value="30">30 dias</option><option value="60">60 dias</option><option value="90" selected>90 dias</option></select></div></div>
+        <div class="aj"><div><label class="rot-aj" for="aj-aviso">Avisar antes do aperto</label></div><div class="campo"><select class="inp" id="aj-aviso" data-aj data-v0="10"><option value="7">7 dias antes</option><option value="10" selected>10 dias antes</option><option value="15">15 dias antes</option></select></div></div>
+        <div class="aj"><div><label class="rot-aj" for="aj-minimo">O mínimo na conta</label><p class="ajuda">Abaixo disso, a semana aparece como "Aperta".</p></div><div class="campo"><select class="inp" id="aj-minimo" data-aj data-v0="300000"><option value="0">Só avisar se faltar</option><option value="300000" selected>R$ 3.000,00</option><option value="500000">R$ 5.000,00</option><option value="1000000">R$ 10.000,00</option></select></div></div>
+        <div class="aj"><div><span class="rot-aj" id="aj-r-compras">Contar as compras de costume</span><p class="ajuda">Pela média das últimas 8 semanas.</p></div><div class="campo"><span class="liga-txt"></span><button type="button" class="liga" id="aj-compras" role="switch" aria-checked="true" aria-labelledby="aj-r-compras" data-aj data-v0="true"></button></div></div>
+        <div class="aj"><div><span class="rot-aj" id="aj-r-retirada">Perguntar o que é cada retirada</span></div><div class="campo"><span class="liga-txt"></span><button type="button" class="liga" id="aj-retirada" role="switch" aria-checked="true" aria-labelledby="aj-r-retirada" data-aj data-v0="true"></button></div></div>
+      </section>
+      <section class="grupo" aria-labelledby="ajustes-g2"><header><h3 id="ajustes-g2">O dinheiro</h3><span class="ajustes-cont"></span></header>
+        <div class="aj"><div><span class="rot-aj" id="aj-r-juro">Avisar o juro do limite</span><p class="ajuda">Quando ele aparecer no extrato.</p></div><div class="campo"><span class="liga-txt"></span><button type="button" class="liga" id="aj-juro" role="switch" aria-checked="true" aria-labelledby="aj-r-juro" data-aj data-v0="true"></button></div></div>
+        <div class="aj"><div><span class="rot-aj" id="aj-r-registro">Lembrar do Registrato</span><p class="ajuda">A cada 3 meses.</p></div><div class="campo"><span class="liga-txt"></span><button type="button" class="liga" id="aj-registro" role="switch" aria-checked="true" aria-labelledby="aj-r-registro" data-aj data-v0="true"></button></div></div>
+        <div class="aj"><div><span class="rot-aj">Pegar empréstimo, antecipar ou dar garantia</span></div><div class="ctrl"><span class="trava"><span aria-hidden="true">🔒</span> Só você, no banco</span></div></div>
+      </section>
+      <section class="grupo" aria-labelledby="ajustes-g3"><header><h3 id="ajustes-g3">Os contratos</h3><span class="ajustes-cont"></span></header>
+        <div class="aj"><div><label class="rot-aj" for="aj-antes">Primeiro aviso</label><p class="ajuda">Do seguro e dos serviços. O do aluguel segue a lei.</p></div><div class="campo"><select class="inp" id="aj-antes" data-aj data-v0="90"><option value="90" selected>90 dias antes</option><option value="60">60 dias antes</option><option value="30">30 dias antes</option></select></div></div>
+        <div class="aj"><div><span class="rot-aj" id="aj-r-boleto">Conferir o reajuste do aluguel</span><p class="ajuda">Contra o índice do contrato.</p></div><div class="campo"><span class="liga-txt"></span><button type="button" class="liga" id="aj-boleto" role="switch" aria-checked="true" aria-labelledby="aj-r-boleto" data-aj data-v0="true"></button></div></div>
+        <div class="aj"><div><span class="rot-aj" id="aj-r-assina">Assinar pela internet</span><p class="ajuda">Até 10 documentos por mês, de graça. Acima, R$ 99,00 por mês.</p></div><div class="campo"><span class="liga-txt"></span><button type="button" class="liga" id="aj-assina" role="switch" aria-checked="false" aria-labelledby="aj-r-assina" data-aj data-v0="false"></button></div></div>
+        <div class="aj"><div><span class="rot-aj">Mandar para fora</span><span class="ajuda">Com documento junto, pede também o PIN.</span></div><div class="ctrl"><span class="trava"><span aria-hidden="true">🔒</span> Com "enviar" e o número</span></div></div>
+        <div class="aj"><div><span class="rot-aj">Quem vê os valores</span></div><div class="ctrl"><span class="trava"><span aria-hidden="true">🔒</span> Só o presidente</span></div></div>
+      </section>
+      <div class="vazio" id="ajustes-nada" hidden><b>Nenhum ajuste com esse filtro</b>Mude a busca ou a situação.</div>
+    </div>
+  </div>
+</div>
+<div class="barra-salvar" id="ajustes-barra" role="region" aria-label="Alterações a salvar" hidden><span id="ajustes-barra-n"></span><div class="acoes-l"><button type="button" class="bt-a" id="ajustes-descartar">Descartar</button><button type="button" class="bt-a pri" data-abre="dlg" data-resp="salvar">Salvar</button></div></div>
+</section>
+
+<!-- ═════════════ NOTAS E DECISÕES ═════════════ -->
+<section class="vista" id="v-notas" data-mostra="vista:notas" aria-labelledby="t-notas">
+<h1 id="t-notas">Notas e decisões</h1>
+<div class="notas">
+<p>É a quarta peça da AG11 do plano dos agentes: quem olha o caixa (a ficha <span class="mono">caixa-credito</span>) e quem cuida dos contratos (<span class="mono">contratos</span>). Em cada decisão, a recomendada vem primeiro.</p>
+
+<h2>As decisões</h2>
+<div class="dec"><h3>CX-1 · Onde fica o caixa?</h3><p><b>A)</b> Em Contas a pagar, no lugar do fluxo de 30 dias. <span class="rec">recomendada</span></p><p><b>B)</b> Uma tela nova.</p><p class="pq">As contas já estão ali.</p></div>
+<div class="dec"><h3>CX-2 · Quantos dias olhar?</h3><p><b>A)</b> 90. <span class="rec">recomendada · o plano</span></p><p><b>B)</b> 30, como hoje.</p><p class="pq">O 13º e as férias só aparecem com prazo maior.</p></div>
+<div class="dec"><h3>CX-3 · De onde vem o que entra?</h3><p><b>A)</b> Da média das últimas 8 semanas, por dia da semana. <span class="rec">recomendada</span></p><p><b>B)</b> Da média do mês.</p><p class="pq">Sexta e segunda vendem diferente, e o cartão depende do dia do banco.</p></div>
+<div class="dec"><h3>CX-4 · As compras de costume entram?</h3><p><b>A)</b> Sim, marcadas como previsão. <span class="rec">recomendada</span></p><p><b>B)</b> Só as contas lançadas.</p><p class="pq">Sem a carne de terça, o aperto do Carnaval não apareceria.</p></div>
+<div class="dec"><h3>CX-5 · Quando avisar?</h3><p><b>A)</b> 10 dias antes, e de novo se piorar. <span class="rec">recomendada · o plano</span></p><p><b>B)</b> Só na semana.</p><p class="pq">É o tempo de mudar uma data.</p></div>
+<div class="dec"><h3>CX-6 · Em que ordem vêm as saídas?</h3><p><b>A)</b> Da mais barata à mais cara, com o custo em reais. <span class="rec">recomendada · o plano</span></p><p><b>B)</b> Da mais rápida à mais lenta.</p><p class="pq">A mais rápida costuma ser a mais cara.</p></div>
+<div class="dec"><h3>CX-7 · Comparar empréstimo pelo quê?</h3><p><b>A)</b> Pelo total pago: juro, seguro, tarifa e imposto. <span class="rec">recomendada · o plano</span></p><p><b>B)</b> Pelo juro do mês.</p><p class="pq">A de juro menor pode sair mais cara. O desenho mostra uma assim.</p></div>
+<div class="dec"><h3>CX-8 · Ele pede o crédito por você?</h3><p><b>A)</b> Nunca. Só compara o que você mostrar. <span class="rec">recomendada · o plano</span></p><p><b>B)</b> Leva a proposta ao banco.</p><p class="pq">Levar proposta é trabalho de correspondente do banco <span class="ref">MK-969</span>.</p></div>
+<div class="dec"><h3>CX-9 · As retiradas dos sócios</h3><p><b>A)</b> Perguntar o que é cada uma e somar por pessoa. <span class="rec">recomendada · o plano</span></p><p><b>B)</b> Só mostrar no extrato.</p><p class="pq">O contador precisa saber. Quanto dá para tirar é com ele, e não com o Regem.</p></div>
+<div class="dec"><h3>CX-10 · Onde ficam os contratos?</h3><p><b>A)</b> Em Vencimentos, numa parte nova. <span class="rec">recomendada</span></p><p><b>B)</b> Numa tela nova.</p><p class="pq">É o lugar que já guarda papel com data.</p></div>
+<div class="dec"><h3>CX-11 · Quando avisar do aluguel?</h3><p><b>A)</b> Com 18, 13 e 12 meses, e toda semana no último mês. <span class="rec">recomendada · o plano</span></p><p><b>B)</b> 90 dias antes.</p><p class="pq">Com 90 dias, o direito de renovar já passou <span class="ref">AE-173</span>.</p></div>
+<div class="dec"><h3>CX-12 · Como um recado sai da loja?</h3><p><b>A)</b> Com "enviar" e o número. Com documento junto, também com o PIN. <span class="rec">recomendada · o plano</span></p><p><b>B)</b> Com um toque.</p><p class="pq">Contrato e apólice têm dado que não volta.</p></div>
+<div class="dec"><h3>CX-13 · O que o gerente vê?</h3><p><b>A)</b> Internet, freezer e serviços da loja dele, sem valor. <span class="rec">recomendada</span></p><p><b>B)</b> Nada.</p><p class="pq">É ele quem vê a internet cair e cuida do freezer.</p></div>
+<div class="dec"><h3>CX-14 · Assinar pela internet?</h3><p><b>A)</b> Nasce desligado. Se ligar, pelo Autentique, de graça até 10 por mês <span class="ref">BC-87</span>. <span class="rec">recomendada · o plano</span></p><p><b>B)</b> Pelo ZapSign, por R$ 69,90 por mês <span class="ref">BC-85</span>.</p><p class="pq">Contrato novo é raro.</p></div>
+
+<h2>As fases</h2>
+<div class="pr"><h3>CX1 · O caixa de 90 dias</h3><ul><li>O saldo do extrato, as contas lançadas, as compras de costume e o calendário do banco.</li><li>As semanas, o dia mais baixo e o motivo.</li></ul><span class="mig">1 migration, só nuvem</span></div>
+<div class="pr"><h3>CX2 · As saídas</h3><ul><li>O "e se", o custo de cada saída e as retiradas dos sócios.</li><li>Os juros da semana, lidos do Banco Central.</li></ul><span class="mig nao">Sem migration</span></div>
+<div class="pr"><h3>CX3 · Os contratos</h3><ul><li>A parte nova em Vencimentos: ler o contrato, conferir a data e avisar.</li><li>A conta do reajuste do aluguel.</li></ul><span class="mig">1 migration, só nuvem</span></div>
+<div class="pr"><h3>CX4 · Os recados e a pasta</h3><ul><li>A pasta do advogado, as perguntas ao corretor, a carta de saída e o "enviar" com o número.</li></ul><span class="mig nao">Sem migration</span></div>
+<div class="pr"><h3>CX5 · O Mister e o portão</h3><ul><li>Os avisos e as conversas. O teste: um mês de previsão contra o extrato, com o dia do menor saldo certo. E nenhum botão pega dinheiro.</li></ul><span class="mig nao">Sem migration</span></div>
+
+<h2>O que depende das outras peças</h2>
+<ul>
+  <li>O extrato do banco em Banco e repasses. Sem ele, o saldo é digitado.</li>
+  <li>As contas a pagar conferidas, para nenhuma entrar duas vezes.</li>
+  <li>O leitor de documentos, que tira as datas do contrato e do seguro.</li>
+  <li>A folha que o contador manda, para o 13º e as férias.</li>
+</ul>
+
+<h2>O que fica de fora</h2>
+<ul>
+  <li>Pedir ou contratar crédito.</li>
+  <li>Ligar direto na conta do banco. O extrato segue pelo arquivo.</li>
+  <li>Investir a sobra do caixa.</li>
+  <li>Entrar na Justiça ou negociar no lugar do dono.</li>
+</ul>
+
+<h2>O que falta confirmar</h2>
+<ul>
+  <li>O imposto (IOF) e a tarifa de cada crédito, para somar na conta <span class="conf">[confirmar no banco]</span>.</li>
+  <li>Se o imposto sobre lucro acima de R$ 50 mil vale para empresa do Simples <span class="conf">[confirmar com o contador]</span>.</li>
+  <li>Os dias e a hora do banco no Carnaval <span class="conf">[confirmar no calendário do banco]</span>.</li>
+  <li>Quanto custa anotar o contrato na matrícula do imóvel <span class="conf">[confirmar no cartório]</span>.</li>
+  <li>Se a multa por exclusividade pode cobrar de volta o desconto já dado <span class="conf">[confirmar com o advogado]</span>.</li>
+</ul>
+</div>
+</section>
+</main>
+
+<!-- ═════════════ GAVETA E DIÁLOGO ═════════════ -->
+<aside class="ov-gaveta" id="gav" role="dialog" aria-modal="true" aria-labelledby="gv-t" hidden>
+  <header><div class="ov-tit"><h2 id="gv-t"></h2><small id="gv-s"></small></div><button type="button" class="fecha" data-fecha aria-label="Fechar">✕</button></header>
+  <div class="ov-corpo" id="gv-corpo"></div>
+  <footer id="gv-pe"></footer>
+</aside>
+<div class="ov-dialogo" id="dlg" role="dialog" aria-modal="true" aria-labelledby="dl-t" hidden>
+  <h2 id="dl-t"></h2>
+  <div id="dl-corpo"></div>
+  <div class="bts" id="dl-bts"></div>
+</div>
+<script>
+(function () {
+  'use strict';
+  var HOJE = '2027-01-29', AGORA = '09:00', FERIADO = ['2027-01-01', '2027-03-26', '2027-04-21'], POUCAGENTE = ['2027-02-08', '2027-02-09'];
+  function dia(iso) { var p = iso.split('-').map(Number); return Date.UTC(p[0], p[1] - 1, p[2]) / 864e5; }
+  function isoDe(n) { return new Date(n * 864e5).toISOString().slice(0, 10); }
+  function mais(iso, n) { return isoDe(dia(iso) + n); }
+  function dois(n) { return (n < 10 ? '0' : '') + n; }
+  function br(iso) { return iso.slice(8, 10) + '/' + iso.slice(5, 7) + '/' + iso.slice(0, 4); }
+  function brc(iso) { return iso.slice(8, 10) + '/' + iso.slice(5, 7); }
+  var DSEM = ['domingo', 'segunda', 'terça', 'quarta', 'quinta', 'sexta', 'sábado'];
+  function semana(iso) { return DSEM[new Date(dia(iso) * 864e5).getUTCDay()]; }
+  function brs(iso) { return semana(iso) + ', ' + (iso.slice(0, 4) === '2027' ? brc(iso) : br(iso)); }
+  function esc(t) { return String(t).replace(/[&<>"]/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]; }); }
+  var $ = function (id) { return document.getElementById(id); };
+  function chip(c, t) { return '<span class="chip ' + c + '">' + t + '</span>'; }
+  function ref(t) { return '<span class="ref">' + t + '</span>'; }
+  function conf(t) { return '<span class="conf">[' + t + ']</span>'; }
+  function plural(n, um, varios) { return n + ' ' + (n === 1 ? um : varios); }
+  function lista(L) { return '<ul class="lista-pontos">' + L.map(function (x) { return '<li>' + x + '</li>'; }).join('') + '</ul>'; }
+  function passos(L) { return '<ol class="passos">' + L.map(function (x) { return '<li><div>' + x[0] + (x[1] ? '<small>' + x[1] + '</small>' : '') + '</div></li>'; }).join('') + '</ol>'; }
+  function kvp(L) { return '<dl class="kvp">' + L.map(function (x) { return '<dt>' + esc(x[0]) + '</dt><dd>' + x[1] + '</dd>'; }).join('') + '</dl>'; }
+  function sec(t, h) { return '<div class="g-sec"><h3>' + esc(t) + '</h3>' + h + '</div>'; }
+  function faixa(c, b, t) { return '<div class="aviso-faixa ' + c + '"><b>' + b + '</b><span>' + t + '</span></div>'; }
+  function bt(resp, rot, cls, tipo, alvo) { return '<button type="button" class="bt-a' + (cls ? ' ' + cls : '') + '" data-abre="dlg" data-resp="' + resp + '"' + (tipo ? ' data-tipo="' + tipo + '"' : '') + (alvo ? ' data-alvo="' + alvo + '"' : '') + '>' + rot + '</button>'; }
+  var FECHAR = '<button type="button" class="bt-a" data-fecha>Fechar</button>';
+  /* Dinheiro em centavos, sempre inteiro. */
+  function rs(c) { var a = Math.abs(Math.round(c)); return String(Math.floor(a / 100)).replace(/\B(?=(\d{3})+(?!\d))/g, '.') + ',' + dois(a % 100); }
+  function R(c) { return (c < 0 ? '−' : '') + 'R$\u00a0' + rs(c); }
+
+  /* sentinela: motor-a · os ajudantes comuns dos desenhos da AG11 */
+  var estado = {}, D = {};
+  function minha(t) { return t.charAt(0).toLowerCase() + t.slice(1); }
+  function maiuscula(t) { return t.charAt(0).toUpperCase() + t.slice(1); }
+  function junta(L) { return L.length < 2 ? L.join('') : L.slice(0, -1).join(', ') + ' e ' + L[L.length - 1]; }
+  /* Feriado nacional não conta nos dias úteis; no dia de pouca gente o prazo corre, mas o dia seguro volta. */
+  function parado(iso) { return /sábado|domingo/.test(semana(iso)) || FERIADO.indexOf(iso) >= 0; }
+  function uteis(iso, n) { while (n > 0) { iso = mais(iso, 1); if (!parado(iso)) n--; } return iso; }
+  function utilAntes(iso) { while (parado(iso) || POUCAGENTE.indexOf(iso) >= 0) iso = mais(iso, -1); return iso; }
+  function ate(iso) { return dia(iso) - dia(HOJE); }
+  function falta(iso) { var n = ate(iso); return n < 0 ? 'há ' + plural(-n, 'dia', 'dias') : n === 0 ? 'hoje' : n === 1 ? 'amanhã' : 'em ' + n + ' dias'; }
+  function maisMeses(iso, n) { var p = iso.split('-').map(Number), m = p[1] - 1 + n, a = p[0] + Math.floor(m / 12), k = ((m % 12) + 12) % 12, u = new Date(Date.UTC(a, k + 1, 0)).getUTCDate(); return a + '-' + dois(k + 1) + '-' + dois(Math.min(p[2], u)); }
+  function mil(n) { return String(n).replace(/\B(?=(\d{3})+(?!\d))/g, '.'); }
+  /* Porcentagem com vírgula: pct(3.6) = "3,6%". */
+  function pct(n, casas) { return (n < 0 ? '−' : '') + Math.abs(n).toFixed(casas == null ? 1 : casas).replace('.', ',') + '%'; }
+  function emQue(x) { return brs(x[0]) + (x[1] ? ', às ' + x[1] : ''); }
+  function somar(L, f) { return L.reduce(function (t, x) { return t + f(x); }, 0); }
+  function li(nome, sub, lado) { return '<li><span class="p-nome">' + nome + (sub ? '<small>' + sub + '</small>' : '') + '</span><span class="p-lado">' + (lado || '') + '</span></li>'; }
+  function pronta(L) { return '<ul class="pronta">' + L.map(function (x) { return li(x[0], x[1], x[2]); }).join('') + '</ul>'; }
+  function abre(alvo, rot, cls, aria) { return '<button type="button" class="bt-a' + (cls ? ' ' + cls : '') + '" data-abre="gav" data-alvo="' + alvo + '"' + (aria ? ' aria-label="' + aria + '"' : '') + '>' + rot + '</button>'; }
+  function avisa(rot, t, cls) { return '<button type="button" class="bt-a' + (cls ? ' ' + cls : '') + '" data-toast="' + t + '">' + rot + '</button>'; }
+  function vai(vista, rot, cls, aria) { return '<button type="button" class="bt-a' + (cls ? ' ' + cls : '') + '" data-ir="' + vista + '"' + (aria ? ' aria-label="' + aria + '"' : '') + '>' + rot + '</button>'; }
+  function eu() { return estado.quem !== 'gerente'; }
+  function tabela(cabec, L, legenda) {
+    return '<div class="tab-caixa"><table class="tab"><caption class="sr">' + legenda + '</caption><thead><tr>' + cabec.map(function (c) { return '<th>' + c + '</th>'; }).join('') + '</tr></thead><tbody>' + L.map(function (l) { return '<tr>' + l.map(function (x, i) { return '<td data-rotulo="' + cabec[i] + '">' + x + '</td>'; }).join('') + '</tr>'; }).join('') + '</tbody></table></div>';
+  }
+
+  /* ── a lista viva: situações com a contagem, busca, filtros, tabela no largo e cartões no estreito ── */
+  var LISTAS = {};
+  function criaLista(c) {
+    c.f = { sit: 'todos', txt: '' }; c.filtros = c.filtros || [];
+    c.filtros.forEach(function (x) { c.f[x.id] = ''; });
+    LISTAS[c.id] = c;
+    document.querySelector('[data-lista="' + c.id + '"]').innerHTML =
+      '<h2 class="titulo-lista">' + c.titulo + ' <span class="n" id="' + c.id + '-n"></span></h2>' +
+      '<div class="sits" id="' + c.id + '-sits" role="group" aria-label="Situações: ' + minha(c.titulo) + '"></div>' +
+      '<div class="busca"><label class="sr" for="' + c.id + '-txt">' + c.busca + '</label><input id="' + c.id + '-txt" data-ltxt="' + c.id + '" type="search" placeholder="' + c.busca + '" autocomplete="off">' +
+      c.filtros.map(function (x) { return '<label class="sr" for="' + c.id + '-' + x.id + '">' + x.rot + '</label><select id="' + c.id + '-' + x.id + '" class="inp f-loja" data-lfil="' + c.id + ':' + x.id + '">' + x.ops.map(function (o) { return '<option value="' + o[0] + '">' + o[1] + '</option>'; }).join('') + '</select>'; }).join('') + '</div>' +
+      '<div class="tab-larga"><table><caption class="sr">' + c.legenda + '</caption><thead><tr>' + c.colunas.map(function (k) { return '<th>' + k[0] + '</th>'; }).join('') + '<th><span class="sr">Ação</span></th></tr></thead><tbody id="' + c.id + '-tbody"></tbody></table></div>' +
+      '<ul class="linhas so-estreito" id="' + c.id + '-cartoes"></ul>' +
+      '<div class="vazio" id="' + c.id + '-nada" hidden><b>' + c.nada + '</b>Mude a busca, o filtro ou a situação.</div>';
+  }
+  function limpaLista(c) { c.f.sit = 'todos'; c.f.txt = ''; c.filtros.forEach(function (x) { c.f[x.id] = ''; $(c.id + '-' + x.id).value = ''; }); $(c.id + '-txt').value = ''; }
+  function desenhaLista(c) {
+    var t = c.f.txt.trim().toLowerCase(), todos = c.dados();
+    var B = todos.filter(function (x) { return (!t || c.texto(x).toLowerCase().indexOf(t) >= 0) && c.filtros.every(function (k) { return !c.f[k.id] || k.vale(x, c.f[k.id]); }); }).sort(c.ordem);
+    var L = B.filter(function (x) { return c.f.sit === 'todos' || c.sit(x) === c.f.sit; });
+    $(c.id + '-n').textContent = String(B.length);
+    $(c.id + '-sits').innerHTML = c.sits.map(function (s) {
+      var n = s[0] === 'todos' ? B.length : B.filter(function (x) { return c.sit(x) === s[0]; }).length;
+      return !n && s[0] !== 'todos' && c.f.sit !== s[0] ? '' : '<button type="button" data-lsit="' + c.id + ':' + s[0] + '" aria-pressed="' + (c.f.sit === s[0]) + '">' + s[1] + ' <span class="n">' + n + '</span></button>';
+    }).join('');
+    $(c.id + '-tbody').innerHTML = L.map(function (x) { return '<tr>' + c.colunas.map(function (k) { return '<td>' + k[1](x) + '</td>'; }).join('') + '<td>' + c.acao(x) + '</td></tr>'; }).join('');
+    $(c.id + '-cartoes').innerHTML = L.map(function (x) {
+      var k = c.cartao(x);
+      return '<li class="linha"><div class="l-corpo"><span class="l-nome">' + k.nome + '</span>' + (k.sub ? '<span class="l-meta">' + k.sub + '</span>' : '') + '<div class="l-chips">' + k.chip + '</div>' + (k.meta || []).map(function (m) { return '<span class="l-meta">' + m + '</span>'; }).join('') + '<div class="acoes-l">' + c.acao(x) + '</div></div></li>';
+    }).join('');
+    $(c.id + '-nada').hidden = L.length > 0;
+  }
+  function nome2(n, sub) { return '<span class="t-nome">' + n + '</span>' + (sub || []).map(function (s) { return '<span class="t-sub">' + s + '</span>'; }).join(''); }
+
+  /* ── as peças dos diálogos ── */
+  var PIN = '<div class="frase">A sua frase: <b>"pão na chapa às seis"</b><small>Se esta não for a sua frase, não digite o PIN.</small></div><label class="campo" for="dl-pin">Seu PIN de aprovação</label><input class="inp pin-inp" id="dl-pin" inputmode="numeric" autocomplete="off" maxlength="8"><p class="erro-pin" role="alert" hidden>PIN errado. Faltam 4 tentativas.</p>';
+  function okPin(rot, feito) { return '<button type="button" class="bt-a pri" data-pin-ok data-feito="' + feito + '">' + rot + '</button>'; }
+  function okFaz(rot, feito) { return '<button type="button" class="bt-a pri" data-faz data-feito="' + feito + '">' + rot + '</button>'; }
+  /* Com "conta", a frase é a palavra mais o número de itens marcados na lista do diálogo. */
+  function escreva(verbo, frase, conta) { return '<label class="campo" for="dl-env">Para ' + verbo + ', escreva: <b>' + frase + '</b></label><input class="inp" id="dl-env" data-frase="' + frase + '"' + (conta ? ' data-conta="' + frase.split(' ')[0] + '"' : '') + ' autocomplete="off">'; }
+  function escolhas(nome, L) { return '<div class="escolhas" role="radiogroup" aria-label="' + nome + '">' + L.map(function (x, i) { return '<label class="escolha"><input type="radio" name="dl-esc"' + (i ? '' : ' checked') + '><span>' + x[0] + (x[1] ? '<small>' + x[1] + '</small>' : '') + '</span></label>'; }).join('') + '</div>'; }
+  function marcas(L) { return L.map(function (x) { return '<label class="marca-caixa"><input type="checkbox"' + (x[1] === false ? '' : ' checked') + '><span>' + x[0] + '</span></label>'; }).join(''); }
+  function seletor(id, rot, L) { return '<label class="campo" for="' + id + '">' + rot + '</label><select class="inp" id="' + id + '">' + L.map(function (x) { return '<option>' + x + '</option>'; }).join('') + '</select>'; }
+  function campo(id, rot, v) { return '<label class="campo" for="' + id + '">' + rot + '</label><input class="inp" id="' + id + '" autocomplete="off"' + (v == null ? '' : ' value="' + esc(v) + '"') + '>'; }
+  function campoDia(rot, v, livre) { return '<label class="campo" for="dl-dia">' + rot + '</label><input class="inp" id="dl-dia" type="date"' + (livre ? '' : ' max="' + HOJE + '"') + ' value="' + (v || HOJE) + '">'; }
+  function area(id, rot, t, n) { return '<label class="campo" for="' + id + '">' + rot + '</label><textarea class="inp" id="' + id + '" rows="' + n + '">' + esc(t) + '</textarea>'; }
+  function vaga(t) { return '<div class="fotos-vaga"><button type="button" class="foto-vaga" data-toast="Abre a câmera.">' + t + '</button></div>'; }
+  function dica(t) { return '<p class="dica">' + t + '</p>'; }
+
+  /* sentinela: roteiro-caixa */
+  var LOJA = { c: 'Loja Centro', n: 'Loja Norte', t: 'As duas lojas' };
+
+  /* ── o caixa de 90 dias: o que entra pelo costume de cada dia da semana, o que sai pelas contas ── */
+  var FIM = mais(HOJE, 90), SALDO = 2814000, MINIMO = 300000;
+  function banco(iso) { return !parado(iso) && POUCAGENTE.indexOf(iso) < 0; }
+  function noBanco(iso, passo) { while (!banco(iso)) iso = mais(iso, passo); return iso; }
+  function ds(iso) { return DSEM.indexOf(semana(iso)); }
+  /* De domingo a sábado, a média das últimas 8 semanas: o que cai na hora (Pix e dinheiro) e o que cai no dia útil seguinte (cartão e aplicativos). */
+  var NAHORA = [120000, 95000, 95000, 105000, 115000, 170000, 190000], DEPOIS = [450000, 325000, 350000, 380000, 410000, 630000, 670000];
+  var FRACO = { '2027-02-07': 0.9, '2027-02-08': 0.8, '2027-02-09': 0.7, '2027-02-10': 0.9 };
+  var CONTAS = (function () {
+    var L = [], i, d;
+    function poe(iso, v, nome, lancada) { if (iso >= HOJE && iso <= FIM) L.push({ d: iso, v: v, nome: nome, lancada: !!lancada }); }
+    for (i = 0; i <= 90; i++) {
+      d = mais(HOJE, i);
+      if (ds(d) === 2) poe(d, 820000, 'Carne, no Pix');
+      if (ds(d) === 4) poe(d, 240000, 'Hortifruti, no Pix');
+      if (ds(d) === 5) poe(noBanco(d, 1), 450000, 'Bebida e mercearia');
+    }
+    ['2027-02', '2027-03', '2027-04'].forEach(function (m, k) {
+      poe(['2027-02-05', '2027-03-05', '2027-04-06'][k], 3820000, 'Salários', 1);
+      poe(noBanco(m + '-05', 1), 697600, 'Aluguel da Loja Norte', 1);
+      poe(m + '-05', 800000, 'Retirada dos sócios', 1);
+      poe(noBanco(m + '-08', 1), 130000, 'Internet, sistemas e segurança', 1);
+      poe(noBanco(m + '-10', 1), 974000, 'Aluguel da Loja Centro', 1);
+      poe(noBanco(m + '-10', 1), 305000, 'Contador, IPTU e seguro', 1);
+      poe(noBanco(m + '-15', 1), 700000, 'Luz da Loja Norte, água e gás', 1);
+      poe(noBanco(m + '-18', 1), 712000, 'Luz da Loja Centro', 1);
+      poe(noBanco(m + '-20', -1), 780000, 'FGTS, INSS e IR', 1);
+      poe(noBanco(m + '-20', 1), 890000, 'DAS', 1);
+    });
+    poe('2027-03-22', 310000, 'Férias do Bruno', 1);
+    ['2027-02-07', '2027-02-08', '2027-02-09'].forEach(function (x) { poe(x, 120000, 'Diárias do Carnaval', 1); });
+    return L;
+  })();
+  /* Juro composto por dia, da taxa por ano. */
+  function custo(v, dias, ano) { return Math.round(v * (Math.pow(1 + ano, dias / 365) - 1)); }
+  var CARNE = ['2027-02-09', '2027-02-11'], RETIRA = ['2027-02-05', '2027-02-19', 400000], CARTAO = ['2027-02-05', '2027-02-10', 600000];
+  function projeta(sim) {
+    var C = CONTAS.map(function (x) { return { d: x.d, v: x.v, nome: x.nome, lancada: x.lancada }; }), E = {};
+    if (sim === 'carne' || sim === 'dois') C.forEach(function (x) { if (x.nome === 'Carne, no Pix' && x.d === CARNE[0]) x.d = CARNE[1]; });
+    if (sim === 'retirada' || sim === 'dois') { C.forEach(function (x) { if (x.nome === 'Retirada dos sócios' && x.d === RETIRA[0]) x.v -= RETIRA[2]; }); C.push({ d: RETIRA[1], v: RETIRA[2], nome: 'Retirada dos sócios, a outra metade', lancada: true }); }
+    if (sim === 'cartao') { E[CARTAO[0]] = CARTAO[2] - custo(CARTAO[2], dia(CARTAO[1]) - dia(CARTAO[0]), TAXA[0][1]); E[CARTAO[1]] = -CARTAO[2]; }
+    var P = [], s = SALDO, presa = 0;
+    for (var i = 0; i <= 90; i++) {
+      var d = mais(HOJE, i), o = mais(d, -1), entra = Math.round(NAHORA[ds(d)] * (FRACO[d] || 1)), cai = 0;
+      presa += Math.round(DEPOIS[ds(o)] * (FRACO[o] || 1));
+      if (banco(d)) { cai = presa; presa = 0; }
+      var S = C.filter(function (x) { return x.d === d; }), sai = somar(S, function (x) { return x.v; });
+      entra += cai + (E[d] || 0);
+      s += entra - sai;
+      P.push({ d: d, entra: entra, cartao: cai, sai: sai, s: s, contas: S });
+    }
+    return P;
+  }
+  function menorDe(L) { return L.reduce(function (a, x) { return x.s < a.s ? x : a; }); }
+  function semanas(sim) {
+    var P = projeta(sim), S = [], L = [];
+    P.forEach(function (x, i) { L.push(x); if (ds(x.d) === 0 || i === P.length - 1) { S.push({ id: L[0].d, ate: x.d, dias: L, entra: somar(L, function (y) { return y.entra; }), sai: somar(L, function (y) { return y.sai; }), menor: menorDe(L), fica: x.s }); L = []; } });
+    return S;
+  }
+  function sim() { return estado['x-sim']; }
+  function sitS(x) { return x.menor.s < 0 ? 'falta' : x.menor.s < MINIMO ? 'aperta' : 'folga'; }
+  var SS = { falta: ['crit', 'Falta dinheiro'], aperta: ['warn', 'Aperta'], folga: ['ok', 'Com folga'] };
+  function carnaval(x) { return x.dias.some(function (y) { return POUCAGENTE.indexOf(y.d) >= 0; }); }
+  function nomeS(x) { return x.id === x.ate ? brs(x.id) : 'De ' + brc(x.id) + ' a ' + brc(x.ate); }
+  /* O pior dia até o fim da semana do Carnaval: é o aperto que se quer resolver. */
+  function pior(s) { return menorDe(projeta(s).filter(function (x) { return x.d <= '2027-02-14'; })); }
+  function vermelhos(s) { return projeta(s).filter(function (x) { return x.s < 0; }); }
+  function na(iso) { return (/sábado|domingo/.test(semana(iso)) ? 'no ' : 'na ') + brs(iso); }
+  function contaDe(nome) { return CONTAS.filter(function (x) { return x.nome === nome; })[0]; }
+
+  /* O que resolve, do mais barato ao mais caro. */
+  var SAIDAS = ['carne', 'retirada', 'cartao', 'limite'];
+  var SAIDA = {
+    carne: { nome: 'Pagar a carne na quinta', curto: 'Peça a entrega para ' + brs(CARNE[1]), custo: function () { return 0; } },
+    retirada: { nome: 'Tirar metade da retirada depois', curto: R(RETIRA[2]) + ' ficam para ' + brs(RETIRA[1]), custo: function () { return 0; } },
+    cartao: { nome: 'Antecipar ' + R(CARTAO[2]) + ' do cartão', curto: 'Na ' + brs(CARTAO[0]) + ', só para passar o Carnaval', custo: function () { return custo(CARTAO[2], dia(CARTAO[1]) - dia(CARTAO[0]), TAXA[0][1]); } },
+    limite: { nome: 'Usar o cheque especial', curto: 'O Pix da carne sai do limite do banco', custo: function () { return custo(-pior('nada').s, 1, TAXA[3][1]); } }
+  };
+  function resolve(k) { return k !== 'limite' && pior(k).s >= 0; }
+  function custoDe(k) { var c = SAIDA[k].custo(); return c ? 'Custa ' + R(c) : 'Não custa nada'; }
+
+  var SOCIO = [
+    { id: '1', d: '2027-01-05', quem: 'Você', v: 400000, oque: 'Salário de sócio' },
+    { id: '2', d: '2027-01-05', quem: 'Renato', v: 400000, oque: 'Salário de sócio' },
+    { id: '3', d: '2027-01-18', quem: 'Renato', v: 350000, oque: '' },
+    { id: '4', d: '2027-01-22', quem: 'Você', v: 1200000, oque: 'Lucro' }
+  ];
+  var LUCROTETO = 5000000;
+  function dele(q) { return somar(SOCIO.filter(function (x) { return x.quem === q; }), function (x) { return x.v; }); }
+  /* A reserva de dezembro: o 13º das duas lojas, o estoque maior e o janeiro mais fraco, guardados de março a novembro. */
+  var RESERVA = { decimo: 3980000, estoque: 900000, janeiro: 1110000 };
+  function reserva() { return RESERVA.decimo + RESERVA.estoque + RESERVA.janeiro; }
+  function porMes() { return Math.ceil(reserva() / 9 / 1000) * 1000; }
+
+  function telaCaixa() {
+    var est = estado['x-est'];
+    if (!eu() || est !== 'com') { $('x-topo').textContent = !eu() ? 'Só o presidente' : est === 'sem' ? 'Sem o saldo de hoje' : est === 'erro' ? 'Não carregou' : 'Lendo o extrato'; return; }
+    var p = pior(sim()), V = vermelhos(sim()), antes = pior('nada'), quarta = projeta('nada').filter(function (x) { return x.d === '2027-02-10'; })[0], sexta = CONTAS.filter(function (x) { return x.d === '2027-02-05' && x.lancada; });
+    $('x-topo').textContent = 'Saldo de hoje: ' + R(SALDO) + ' · extrato das 08:40';
+    $('x-faixa').innerHTML = V.length
+      ? faixa('crit', maiuscula(na(p.d)) + ', vão faltar ' + R(-p.s), 'É a terça de Carnaval. O banco não abre na segunda nem na terça, e o cartão só cai na quarta.')
+      : faixa('ok', sim() === 'nada' ? 'O caixa não fica negativo' : 'Assim, o caixa não fica negativo', 'O dia mais apertado passa a ser ' + brs(p.d) + ', com ' + R(p.s) + '.');
+    $('x-resolve').innerHTML = pronta(SAIDAS.map(function (k, i) { return [SAIDA[k].nome, SAIDA[k].curto + '. ' + custoDe(k) + (resolve(k) ? '' : k === 'limite' ? '' : '. Sozinho não basta'), abre('o-' + k, 'Ver', i ? 'peq' : 'peq pri', 'Ver: ' + SAIDA[k].nome)]; })) + dica('Do mais barato ao mais caro. Mudar uma data quase sempre custa menos do que pegar dinheiro.');
+    $('x-porque').innerHTML = lista([
+      'O cartão de ' + brs('2027-02-05') + ' até ' + brs('2027-02-09') + ' cai de uma vez na quarta: <b>' + R(quarta.cartao) + '</b>.',
+      'Na ' + brs('2027-02-05') + ' saem os salários, um aluguel e a retirada: <b>' + R(somar(sexta, function (x) { return x.v; })) + '</b>.',
+      'A carne de terça é no Pix, <b>' + R(contaDe('Carne, no Pix').v) + '</b>, e não espera a quarta.'
+    ]);
+    $('x-reserva').innerHTML = kvp([['O 13º das duas lojas', R(RESERVA.decimo)], ['Estoque maior em dezembro', R(RESERVA.estoque)], ['Janeiro mais fraco', R(RESERVA.janeiro)], ['Guardando de março a novembro', '<b>' + R(porMes()) + '</b> por mês']]) + dica('Feita com os números de 2026. A conta de verdade sai em outubro <span class="ref">AE-210</span>.');
+    $('x-socios').innerHTML = pronta(SOCIO.slice().reverse().map(function (x) { return [x.quem + ', ' + R(x.v), 'Em ' + brs(x.d) + '. ' + (x.oque || 'Falta dizer o que é'), x.oque ? chip('neu', 'Anotada') : bt('oque', 'Dizer o que é', 'peq pri', '', x.id)]; })) + dica('Em janeiro: você, ' + R(dele('Você')) + '; Renato, ' + R(dele('Renato')) + '. Lucro acima de ' + R(LUCROTETO) + ' no mês, para a mesma pessoa, paga imposto na hora <span class="ref">AE-213</span>.');
+  }
+  criaLista({
+    id: 's', titulo: 'Semana a semana', busca: 'Buscar pelo nome da conta', legenda: 'O caixa previsto de cada semana, com o menor saldo', nada: 'Nenhuma semana com esse filtro',
+    dados: function () { return semanas(sim()).filter(function (x) { return estado['x-prazo'] === '90' || x.id <= mais(HOJE, 30); }); },
+    sit: sitS, texto: function (x) { return x.dias.map(function (y) { return y.contas.map(function (c) { return c.nome; }).join(' '); }).join(' ') + (carnaval(x) ? ' Carnaval' : ''); },
+    sits: [['todos', 'Todas'], ['falta', 'Falta dinheiro'], ['aperta', 'Aperta'], ['folga', 'Com folga']],
+    ordem: function (a, b) { return a.id < b.id ? -1 : 1; },
+    colunas: [
+      ['Semana', function (x) { return nome2(nomeS(x), carnaval(x) ? ['Carnaval'] : []); }], ['Entra', function (x) { return '<span class="mono">' + R(x.entra) + '</span>'; }], ['Sai', function (x) { return '<span class="mono">' + R(x.sai) + '</span>'; }],
+      ['Menor saldo', function (x) { return '<span class="mono">' + R(x.menor.s) + '</span><span class="t-sub">' + maiuscula(brs(x.menor.d)) + '</span>'; }], ['Situação', function (x) { return chip(SS[sitS(x)][0], SS[sitS(x)][1]); }]
+    ],
+    cartao: function (x) { return { nome: nomeS(x), sub: carnaval(x) ? 'Carnaval' : '', chip: chip(SS[sitS(x)][0], SS[sitS(x)][1]), meta: ['Menor saldo: ' + R(x.menor.s) + ', ' + na(x.menor.d), 'Entra ' + R(x.entra) + ' e sai ' + R(x.sai)] }; },
+    acao: function (x) { return abre('s-' + x.id, 'Abrir', 'peq', 'Abrir: ' + minha(nomeS(x))); }
+  });
+  function gavSemana(id) {
+    var x = semanas(sim()).filter(function (y) { return y.id === id; })[0], k = sitS(x), C = [], dentro = 0, fora = 0;
+    x.dias.forEach(function (y) { y.contas.forEach(function (c) { C.push([brs(y.d), c.nome, R(c.v)]); if (c.lancada) dentro += c.v; else fora += c.v; }); });
+    var P = [
+      ['O dia a dia', tabela(['Dia', 'Entra', 'Sai', 'Fica'], x.dias.map(function (y) { return [maiuscula(brs(y.d)) + (banco(y.d) ? '' : '<small>Banco fechado</small>'), R(y.entra), y.sai ? R(y.sai) : 'Nada', '<b>' + R(y.s) + '</b>']; }), 'O caixa previsto, dia por dia')],
+      ['O que sai', C.length ? tabela(['Dia', 'Conta', 'Valor'], C, 'As contas da semana') : '<p>Nada nesta semana.</p>'],
+      ['De onde vem', kvp([['Já em Contas a pagar', R(dentro)], ['Compras pelo costume', R(fora)], ['O que entra', 'A média das últimas 8 semanas, por dia da semana']])]
+    ];
+    var topo = k === 'falta' ? ['crit', 'Faltam ' + R(-x.menor.s) + ' ' + na(x.menor.d), 'O saldo volta a ficar positivo ' + na(projeta(sim()).filter(function (y) { return y.d > x.menor.d && y.s >= 0; })[0].d) + '.'] : k === 'aperta' ? ['warn', 'Sobra pouco ' + na(x.menor.d), R(x.menor.s) + ', abaixo dos ' + R(MINIMO) + ' que você quer manter.'] : ['ok', 'Com folga', 'O dia mais baixo é ' + brs(x.menor.d) + ', com ' + R(x.menor.s) + '.'];
+    return { t: nomeS(x), s: carnaval(x) ? 'Carnaval' : 'O dia a dia', topo: topo, partes: P, pe: k === 'falta' ? abre('o-carne', 'Ver o que resolve', 'pri') : '' };
+  }
+  function gavSaida(k) {
+    var x = SAIDA[k], a = pior('nada'), b = k === 'limite' ? a : pior(k), pe = '', como;
+    if (k === 'carne') { como = '<p>O fornecedor entrega na quinta em vez da terça. O cartão já caiu na quarta, e o Pix sai com sobra.</p><p>No Carnaval a loja vende menos, e a carne de ' + brc('2027-02-02') + ' deve dar até quarta à noite. Peça a entrega para antes de abrir.</p><p>Por que não na quarta: o banco só abre ao meio-dia, e o cartão pode cair à tarde <span class="conf">[confirmar no calendário do banco]</span>.</p>'; pe = bt('carne', 'Escrever ao fornecedor', 'pri'); }
+    if (k === 'retirada') { como = '<p>Você e o Renato tiram metade na ' + brs(RETIRA[0]) + ' e o resto na ' + brs(RETIRA[1]) + '.</p>'; pe = bt('retirada', 'Mudar a data', 'pri'); }
+    if (k === 'cartao') { como = '<p>Você pede no aplicativo da maquininha, na ' + brs(CARTAO[0]) + '. São vendas no crédito já feitas, que cairiam na quarta. O Regem não antecipa nada.</p>'; pe = bt('cartao', 'Como pedir só esta vez', 'pri'); }
+    if (k === 'limite') { como = '<p>O juro é de um dia, mas é o mais caro da lista. Se o limite não bastar, o Pix não sai, e a carne não chega.</p>'; pe = vai('dinheiro', 'Ver quanto custa o dinheiro', 'pri'); }
+    return {
+      t: x.nome, s: 'O que resolve', topo: k === 'limite' ? ['warn', 'É a saída mais cara', 'Fica aqui para comparar.'] : b.s >= 0 ? ['ok', 'Resolve', 'O caixa não fica mais negativo no Carnaval.'] : ['warn', 'Sozinho não basta', 'Ainda faltam ' + R(-b.s) + ' na ' + brs(b.d) + '.'],
+      partes: [
+        ['O que muda', kvp([['O pior dia hoje', brs(a.d) + ', com ' + R(a.s)], ['O pior dia assim', k === 'limite' ? 'O mesmo, coberto pelo banco' : brs(b.d) + ', com ' + R(b.s)], ['Custa', SAIDA[k].custo() ? R(SAIDA[k].custo()) + '<small>Sem contar tarifa e imposto</small>' : 'Nada']])],
+        ['Como faz', como]
+      ],
+      pe: pe
+    };
+  }
+
+  /* ── quanto custa o dinheiro ── */
+  var TAXA = [['Antecipar o cartão', 0.17], ['Capital de giro, até 1 ano', 0.34], ['Limite com garantia', 0.56], ['Cheque especial', 2.17]];
+  var PROP = [
+    { nome: 'Banco Exemplo', valor: 3000000, n: 12, juro: 2.3, seguro: 0, tarifa: 0 },
+    { nome: 'Cooperativa Exemplo', valor: 3000000, n: 12, juro: 1.85, seguro: 78000, tarifa: 45000 }
+  ];
+  function parcela(x) { var i = x.juro / 100; return Math.round(x.valor * i / (1 - Math.pow(1 + i, -x.n))); }
+  function total(x) { return parcela(x) * x.n + x.seguro + x.tarifa; }
+  /* O custo total por ano: o juro que iguala as parcelas ao que sobra na mão depois do seguro e da tarifa. */
+  function porAno(x) {
+    var a = 0, b = 0.5, m = 0, mao = x.valor - x.seguro - x.tarifa;
+    for (var k = 0; k < 80; k++) { m = (a + b) / 2; if (parcela(x) * (1 - Math.pow(1 + m, -x.n)) / m > mao) a = m; else b = m; }
+    return (Math.pow(1 + m, 12) - 1) * 100;
+  }
+  var FATUROU = 218000000, TETOGOV = 25000000, OLHEI = '2026-11-14';
+  function telaDinheiro() {
+    if (!eu()) { $('d-topo').textContent = 'Só o presidente'; return; }
+    var v = +estado['d-valor'] * 100, n = +estado['d-dias'], S = PROP.slice().sort(function (a, b) { return total(a) - total(b); }), ol = maisMeses(OLHEI, 3);
+    $('d-topo').textContent = 'Taxas da semana de 24 a 30/11/2026, do Banco Central';
+    $('d-tabela').innerHTML = tabela(['De onde vem', 'Juro por ano', 'Sai do bolso'], TAXA.map(function (x) { return [x[0], pct(x[1] * 100, 0), '<b>' + R(custo(v, n, x[1])) + '</b>']; }), 'Quanto custa cada tipo de dinheiro') + dica('É o meio da lista do Banco Central para empresas <span class="ref">AE-205</span>. O seu banco pode cobrar mais ou menos. Faltam a tarifa e o imposto.');
+    $('d-prop').innerHTML = '<p>As duas emprestam ' + R(PROP[0].valor) + ' em ' + PROP[0].n + ' vezes. A de juro menor sai mais cara.</p>' + tabela(['Proposta', 'Juro por mês', 'Parcela', 'Seguro e tarifa', 'Total', 'Por ano, tudo somado'], S.map(function (x, i) { return [x.nome + (i ? '' : '<small>A mais barata</small>'), pct(x.juro, 2), R(parcela(x)), x.seguro + x.tarifa ? R(x.seguro + x.tarifa) : 'Nada', '<b>' + R(total(x)) + '</b>', pct(porAno(x))]; }), 'As duas propostas, pelo custo total') + '<div class="acoes-l">' + bt('proposta', 'Pôr outra proposta', 'peq') + '</div>';
+    $('d-gov').innerHTML = kvp([['Faturamento de 2026', R(FATUROU)], ['30% dele', R(FATUROU * 0.3)], ['O teto nos bancos públicos', R(TETOGOV)], ['Até quanto dá para pedir', '<b>' + R(Math.min(FATUROU * 0.3, TETOGOV)) + '</b>']]) + lista(['Empresa em que quem manda é uma mulher pode pedir até 50% do faturamento <span class="ref">AE-206</span>.', 'Em troca, a loja mantém o número de empregados até 60 dias depois da última parcela <span class="ref">AE-206 · AE-208</span>.']) + '<div class="acoes-l">' + bt('papeis', 'Ver os papéis do pedido', 'peq') + '</div>';
+    $('d-nome').innerHTML = pronta([
+      ['Olhar o Registrato', 'Mostra os empréstimos e as contas no nome da empresa. Você olhou em ' + br(OLHEI) + '. O próximo é ' + brs(ol) + ' <span class="ref">AE-211</span>', bt('registrato', 'Como olhar', 'peq pri')],
+      ['Ligar o BC Protege+', 'Impede abrir conta em nome da empresa sem você <span class="ref">AE-212</span>', bt('protege', 'Como ligar', 'peq')]
+    ]);
+    $('d-auto').innerHTML = pronta([
+      ['Antecipação automática, Loja Norte', R(Math.round(1864000 * 0.021)) + ' em dezembro. Ninguém pediu. Para desligar, eles têm 4 dias úteis <span class="ref">AE-203</span>', avisa('Ver em Taxas do mês', 'Abre Financeiro › Formas de pagamento › Taxas do mês.', 'peq')],
+      ['Juro do limite da conta', R(4180) + ' em dezembro, por 3 dias no vermelho', avisa('Ver no extrato', 'Abre Financeiro › Banco e repasses, com os 3 dias marcados.', 'peq')]
+    ]);
+  }
+
+  /* ── os contratos e o seguro ── */
+  var IGPM = 6.26, ALUGUEL = { base: 640000, veio: 697600 };
+  function certo() { return Math.round(ALUGUEL.base * (100 + IGPM) / 100); }
+  var BENS = { estoque: 4130000, equip: 26800000, cobre: 30000000 };
+  function bens() { return BENS.estoque + BENS.equip; }
+  var EXCL = { ifood: 4100000, menos: 3, outra: 1860000, sobra: 22 };
+  function ganha() { return Math.round(EXCL.ifood * EXCL.menos / 100); }
+  function perde() { return Math.round(EXCL.outra * EXCL.sobra / 100); }
+  var K = [
+    { id: 'aluguel-n', nome: 'Aluguel da Loja Norte', loja: 'n', com: 'Imobiliária Vila Nova', tipo: 'aluguel', valor: ALUGUEL.veio, quando: '2026-10-31', oque: 'Venceu', em: 1 },
+    { id: 'seguro', nome: 'Seguro da Loja Centro', loja: 'c', com: 'Seguradora Exemplo', tipo: 'seguro', valor: 21400, quando: '2027-02-15', oque: 'Acaba', em: 1 },
+    { id: 'excl', nome: 'Exclusividade com o iFood', loja: 't', com: 'Proposta recebida em 26/01', tipo: 'proposta', quando: '2027-02-05', oque: 'Responder até' },
+    { id: 'porta', nome: 'Segurança da porta', loja: 'c', com: 'Vigia Exemplo', tipo: 'servico', valor: 52000, quando: '', oque: '', papel: 1 },
+    { id: 'internet', nome: 'Internet da Loja Norte', loja: 'n', com: 'Provedor Exemplo', tipo: 'servico', valor: 18990, quando: '2027-03-06', oque: 'A fidelidade acaba', em: 1, gerente: 1 },
+    { id: 'marca', nome: 'Marca Burger da Praça', loja: 't', com: 'Registro no INPI', tipo: 'marca', quando: '2027-06-22', oque: 'Renovar até' },
+    { id: 'aluguel-c', nome: 'Aluguel da Loja Centro', loja: 'c', com: 'Monte Azul Imóveis', tipo: 'aluguel', valor: 974000, fim: '2028-06-30', quando: maisMeses('2028-06-30', -12), oque: 'O prazo da renovação abre', em: 1 },
+    { id: 'pragas', nome: 'Controle de pragas', loja: 'n', com: 'Dedetizadora Exemplo', tipo: 'servico', valor: 16000, quando: '2027-09-30', oque: 'Acaba', em: 1, gerente: 1 },
+    { id: 'freezer', nome: 'Freezer emprestado', loja: 'n', com: 'Sorvetes Exemplo', tipo: 'emprestado', quando: '', oque: '', gerente: 1 }
+  ];
+  function contrato(id) { return K.filter(function (x) { return x.id === id; })[0]; }
+  function sitK(x) { if (x.tipo === 'proposta') return 'ler'; if (x.papel) return 'papel'; if (!x.quando) return 'dia'; var n = ate(x.quando); return n <= 30 ? 'agora' : n <= 180 ? 'perto' : 'dia'; }
+  var KS = { agora: ['crit', 'Pede você'], ler: ['ouro', 'Ler antes de assinar'], papel: ['warn', 'Falta um papel'], perto: ['info', 'Chegando'], dia: ['ok', 'Em dia'] }, KO = { agora: 0, ler: 1, papel: 2, perto: 3, dia: 4 };
+  function meus() { return eu() ? K : K.filter(function (x) { return x.gerente; }); }
+  function diaK(x) { return x.quando.slice(0, 4) !== HOJE.slice(0, 4) ? (x.em ? 'em ' : '') + br(x.quando) : x.em ? na(x.quando) : brs(x.quando); }
+  function quandoK(x) { return x.quando ? x.oque + ' ' + diaK(x) : x.papel ? 'Falta o certificado' : 'Sem data para acabar'; }
+  function telaContratos() {
+    var v = eu(), a = contrato('aluguel-n'), L = meus().filter(function (x) { return x.quando && ate(x.quando) >= 0; }).sort(function (x, y) { return x.quando < y.quando ? -1 : 1; });
+    $('k-topo').textContent = v ? 'Todas as lojas' : 'Loja Norte';
+    $('k-faixa').innerHTML = v ? faixa('crit', 'O aluguel da Loja Norte está sem contrato ' + falta(a.quando), 'O dono do imóvel pode pedir a saída em 30 dias <span class="ref">AE-173</span>. Você combina o contrato novo; eu monto a pasta.') : faixa('info', 'A fidelidade da internet acaba ' + falta('2027-03-06'), 'Depois disso, trocar não tem multa.');
+    $('k-pede').innerHTML = pronta(v ? [
+      ['Pedir o contrato novo da Loja Norte', 'Venceu em ' + br(a.quando), abre('k-aluguel-n', 'Ver', 'peq pri', 'Ver: aluguel da Loja Norte')],
+      ['Falar com o corretor sobre o seguro', 'Acaba ' + falta('2027-02-15') + '. A loja tem mais do que ele cobre', abre('k-seguro', 'Ver', 'peq', 'Ver: seguro da Loja Centro')],
+      ['Responder à proposta do iFood', 'Até ' + brs('2027-02-05') + '. A conta não fecha a seu favor', abre('k-excl', 'Ver', 'peq', 'Ver: exclusividade com o iFood')],
+      ['Pedir o certificado da segurança', 'Só empresa autorizada pode ficar na porta', abre('k-porta', 'Ver', 'peq', 'Ver: segurança da porta')]
+    ] : [
+      ['Contar as quedas da internet', 'Foram 3 em janeiro. Cada uma pode virar desconto', abre('k-internet', 'Ver', 'peq pri', 'Ver: internet da Loja Norte')],
+      ['Cuidar do freezer emprestado', 'Se estragar por descuido, a loja paga', abre('k-freezer', 'Ver', 'peq', 'Ver: freezer emprestado')]
+    ]);
+    $('k-datas').innerHTML = kvp(L.map(function (x) { return [x.nome, quandoK(x) + '<small>' + maiuscula(falta(x.quando)) + '</small>']; }));
+    $('k-novo').innerHTML = v ? '<div class="acoes-l">' + bt('novo', 'Guardar um contrato', 'pri') + '</div>' : '';
+  }
+  criaLista({
+    id: 'k', titulo: 'Os contratos', busca: 'Buscar pelo nome ou com quem é', legenda: 'Os contratos, o seguro e a marca, com a próxima data', nada: 'Nenhum contrato com esse filtro',
+    dados: meus, sit: sitK, texto: function (x) { return x.nome + ' ' + x.com; },
+    sits: [['todos', 'Todos'], ['agora', 'Pede você'], ['ler', 'Ler antes de assinar'], ['papel', 'Falta um papel'], ['perto', 'Chegando'], ['dia', 'Em dia']],
+    filtros: [{ id: 'tipo', rot: 'Tipo', ops: [['', 'Todos os tipos'], ['aluguel', 'Aluguel'], ['seguro', 'Seguro'], ['servico', 'Serviço'], ['emprestado', 'Emprestado'], ['marca', 'Marca'], ['proposta', 'Proposta']], vale: function (x, v) { return x.tipo === v; } }],
+    ordem: function (a, b) { return KO[sitK(a)] - KO[sitK(b)] || ((a.quando || '9') < (b.quando || '9') ? -1 : 1); },
+    colunas: [
+      ['Contrato', function (x) { return nome2(x.nome, [LOJA[x.loja]]); }], ['Com quem', function (x) { return x.com; }], ['A próxima data', function (x) { return quandoK(x) + (x.quando ? '<span class="t-sub">' + maiuscula(falta(x.quando)) + '</span>' : ''); }],
+      ['Por mês', function (x) { return !eu() ? 'Só o presidente vê' : x.valor ? '<span class="mono">' + R(x.valor) + '</span>' : 'Não tem'; }], ['Situação', function (x) { return chip(KS[sitK(x)][0], KS[sitK(x)][1]); }]
+    ],
+    cartao: function (x) { return { nome: x.nome, sub: LOJA[x.loja] + ' · ' + x.com, chip: chip(KS[sitK(x)][0], KS[sitK(x)][1]), meta: [quandoK(x)].concat(eu() && x.valor ? [R(x.valor) + ' por mês'] : []) }; },
+    acao: function (x) { return abre('k-' + x.id, 'Abrir', 'peq', 'Abrir: ' + x.nome); }
+  });
+  function papelLido(quem) { return ['De onde saiu', '<p>Lido do contrato que você guardou. ' + (quem || 'Você') + ' conferiu as datas.</p>']; }
+  var GK = {
+    'aluguel-n': function (x) {
+      return {
+        topo: ['crit', 'Venceu ' + falta(x.quando), 'O dono do imóvel pode pedir a saída em 30 dias <span class="ref">AE-173</span>.'],
+        partes: [
+          ['O contrato', kvp([['Com quem', x.com], ['Começou em', '01/11/2021'], ['Acabou em', br(x.quando)], ['Reajuste', 'Uma vez por ano, em janeiro, pelo IGP-M'], ['Garantia', 'Fiador']])],
+          ['O boleto de janeiro', kvp([['Era', R(ALUGUEL.base)], ['Pelo contrato', R(certo()) + '<small>IGP-M de ' + pct(IGPM, 2) + ' em 12 meses, até novembro <span class="ref">AE-175</span></small>'], ['Veio', '<b>' + R(ALUGUEL.veio) + '</b>'], ['A mais, por mês', '<b>' + R(ALUGUEL.veio - certo()) + '</b>']])],
+          ['O que a lei diz', lista(['Sem contrato novo, o aluguel continua, mas sem prazo.', 'O pedido de renovação na Justiça tinha de ser feito até ' + br(maisMeses(x.quando, -6)) + '. Esse direito passou <span class="ref">AE-173 · MK-642</span>.', 'Um contrato novo, por escrito e com prazo, devolve a segurança.'])],
+          ['O que pedir no novo', lista(['Cinco anos de prazo. É o que dá o direito de pedir a renovação depois <span class="ref">AE-173</span>.', 'O reajuste por um índice só, uma vez por ano <span class="ref">AE-174</span>.', 'A regra para o caso de o imóvel ser vendido, anotada na matrícula <span class="ref">AE-173</span>.'])],
+          papelLido()
+        ],
+        pe: bt('pasta', 'Montar a pasta', 'pri', '', x.id) + bt('boleto', 'Escrever sobre o boleto', '', '', x.id)
+      };
+    },
+    'aluguel-c': function (x) {
+      return {
+        topo: ['info', 'O prazo para garantir a renovação abre em ' + br(x.quando), 'Fecha em ' + br(maisMeses(x.fim, -6)) + '. Depois, o direito acaba <span class="ref">AE-173 · MK-642</span>.'],
+        partes: [
+          ['O contrato', kvp([['Com quem', x.com], ['Começou em', '01/07/2023'], ['Acaba em', br(x.fim)], ['Aluguel', R(x.valor)], ['Reajuste', 'Em julho, pelo IGP-M'], ['Vence', 'Todo dia 10'], ['Garantia', 'Fiador e caução']])],
+          ['O que pede atenção', lista(['O contrato tem duas garantias. A lei só aceita uma <span class="ref">AE-173</span>. Pergunte ao advogado.', 'O contrato não está anotado na matrícula do imóvel. Se ele for vendido, o novo dono pode pedir a saída em 90 dias <span class="ref">AE-173</span>.'])],
+          ['Os meus avisos', kvp([['Primeiro', br(maisMeses(x.fim, -18)) + ', já dado'], ['Próximo', brs(maisMeses(x.fim, -13))], ['No dia em que abre', brs(x.quando)], ['No último mês', 'Toda semana']])],
+          papelLido()
+        ],
+        pe: bt('pasta', 'Montar a pasta', 'pri', '', x.id) + bt('data', 'Corrigir uma data', '', '', x.id)
+      };
+    },
+    seguro: function (x) {
+      return {
+        topo: ['crit', 'Acaba ' + falta(x.quando), 'Em ' + brs(x.quando) + '. O seguro contra incêndio dos bens da empresa é obrigatório <span class="ref">AE-179</span>.'],
+        partes: [
+          ['O que ele tem', kvp([['Incêndio', 'Até ' + R(BENS.cobre)], ['Dano elétrico', 'Até R$ 20.000,00, com R$ 1.500,00 por sua conta'], ['Roubo', 'Até R$ 30.000,00']])],
+          ['O que não achei escrito', lista(['O cliente que se machuca ou passa mal.', 'A entrega feita pela loja.', 'A comida perdida quando falta luz.'])],
+          ['O que a loja tem hoje', kvp([['Equipamentos', R(BENS.equip)], ['Estoque', R(BENS.estoque)], ['Somados', '<b>' + R(bens()) + '</b>'], ['Acima do seguro', R(bens() - BENS.cobre)]])],
+          ['Se acontecer algo', '<p>Avise a seguradora no mesmo dia. Ela tem 30 dias para responder e 30 para pagar <span class="ref">AE-184 · MK-624</span>.</p>'],
+          ['Quem diz o que está coberto', '<p>É o corretor. Eu só leio o papel e preparo as perguntas <span class="ref">MK-970</span>.</p>']
+        ],
+        pe: bt('perguntas', 'Ver as perguntas ao corretor', 'pri', '', x.id)
+      };
+    },
+    excl: function (x) {
+      return {
+        topo: ['ouro', 'Responda até ' + brs(x.quando), 'Pela conta de hoje, você perde mais do que ganha.'],
+        partes: [
+          ['O que a proposta diz', kvp([['Vender só no iFood', 'Por 24 meses'], ['Em troca', EXCL.menos + ' pontos a menos de comissão'], ['Se sair antes', 'Devolve o desconto recebido']])],
+          ['A conta de um mês', kvp([['Vende no iFood', R(EXCL.ifood)], ['Economiza', '<b>' + R(ganha()) + '</b>'], ['Vende na 99', R(EXCL.outra)], ['Sobra dessas vendas', '<b>' + R(perde()) + '</b><small>' + EXCL.sobra + '%, pela conta de Taxas e margem</small>'], ['Diferença', '<b>' + R(ganha() - perde()) + '</b> por mês']])],
+          ['O que a regra diz', '<p>No acordo do iFood com o Cade, a exclusividade vai até 2 anos para marca com menos de 30 restaurantes <span class="ref">AE-201</span>.</p>'],
+          ['Antes de assinar', '<p>Peça ao advogado para ler a multa e a renovação automática.</p>']
+        ],
+        pe: bt('exclusiva', 'Responder', 'pri', '', x.id) + bt('pasta', 'Mandar ao advogado', '', '', x.id)
+      };
+    },
+    porta: function (x) {
+      return {
+        topo: ['warn', 'Falta o certificado', 'Só empresa autorizada pela Polícia Federal pode fazer segurança <span class="ref">AE-288</span>.'],
+        partes: [
+          ['O serviço', kvp([['Quem faz', x.com], ['Quando', 'Aos sábados, à noite'], ['Por mês', R(x.valor)]])],
+          ['O que pedir', '<p>O certificado de regularidade, que a Polícia Federal emite pela internet <span class="ref">AE-289 · AE-290</span>. Ele tem validade: eu lembro de pedir de novo.</p>'],
+          ['Se não tiver', '<p>Não contrate por fora. Se alguém se machucar, a conta pode vir para a loja. Fale com o advogado.</p>']
+        ],
+        pe: bt('certificado', 'Pedir o certificado', 'pri', '', x.id)
+      };
+    },
+    internet: function (x) {
+      return {
+        topo: ['info', 'A fidelidade acaba em ' + brs(x.quando), 'Ela não pode renovar sozinha <span class="ref">AE-177</span>.'],
+        partes: [
+          ['O contrato', kvp([['Com quem', x.com], ['Plano', '500 mega, com fidelidade de 12 meses']].concat(eu() ? [['Por mês', R(x.valor)]] : []))],
+          ['As quedas de janeiro', tabela(['Dia', 'Das', 'Até'], [[brs('2027-01-07'), '19:10', '20:05'], [brs('2027-01-16'), '12:20', '12:50'], [brs('2027-01-23'), '20:30', '22:00']], 'As quedas da internet em janeiro') + dica('Anotadas pelo servidor da loja. A operadora tem de descontar o tempo parado <span class="ref">AE-177</span>.')],
+          ['O que dá para fazer', lista(['Pedir o desconto das quedas.', 'Depois de ' + br(x.quando) + ', trocar de operadora sem multa.'])]
+        ],
+        pe: bt('quedas', 'Pedir o desconto', 'pri', '', x.id) + (eu() ? bt('cancelar', 'Escrever a carta de saída', '', '', x.id) : '')
+      };
+    },
+    marca: function (x) {
+      return {
+        topo: ['info', 'Renove até ' + brs(x.quando), 'O pedido já pode ser feito. Está no último ano do registro.'],
+        partes: [
+          ['O registro', kvp([['Marca', 'Burger da Praça'], ['Registrada em', '22/06/2017'], ['Vale até', br(x.quando)], ['Com taxa extra', 'Até ' + br(maisMeses(x.quando, 6))]])],
+          ['Se passar', '<p>O registro acaba, e outra pessoa pode pedir o nome <span class="ref">MK-640</span>.</p>'],
+          ['Quem faz', '<p>Você ou quem cuida da marca, no site do INPI. Cuidado com boleto de "renovação" que chega pelo correio: quem cobra é só o INPI.</p>']
+        ],
+        pe: avisa('Virar tarefa', 'Tarefa criada para ' + brs('2027-03-01') + '.', 'pri')
+      };
+    },
+    pragas: function (x) {
+      return {
+        topo: ['ok', 'Em dia', 'Vale até ' + brs(x.quando) + '.'],
+        partes: [['O contrato', kvp([['Com quem', x.com], ['Visitas', 'Uma por mês']].concat(eu() ? [['Por mês', R(x.valor)]] : []))], ['O papel de cada visita', '<p>Fica em Vencimentos. A última foi em ' + brs('2027-01-12') + '.</p>']],
+        pe: eu() ? bt('data', 'Corrigir uma data', '', '', x.id) : ''
+      };
+    },
+    freezer: function (x) {
+      return {
+        topo: ['ok', 'Sem data para devolver', 'Mas a marca pode pedir de volta.'],
+        partes: [
+          ['O que foi combinado', kvp([['De quem é', x.com], ['Está em', 'Loja Norte, no salão'], ['Para quê', 'Só os sorvetes da marca']])],
+          ['O que é da loja', lista(['Cuidar dele como se fosse seu. Se estragar por descuido, a loja paga <span class="ref">AE-176</span>.', 'Devolver quando pedirem. Se atrasar, a loja paga aluguel dele <span class="ref">AE-176</span>.'])],
+          ['A foto de quando chegou', '<p>Está guardada, de 03/09/2026. Sem risco e com o motor funcionando.</p>']
+        ],
+        pe: bt('devolver', 'Devolver o freezer', 'pri', '', x.id)
+      };
+    }
+  };
+
+  /* ── a gaveta e os diálogos ── */
+  D.gaveta = function (q) {
+    var id = q.slice(2), x;
+    if (q.slice(0, 2) === 's-') return gavSemana(id);
+    if (q.slice(0, 2) === 'o-') return gavSaida(id);
+    x = contrato(id); var g = GK[id](x);
+    return { t: x.nome, s: LOJA[x.loja], topo: g.topo, partes: g.partes, pe: g.pe };
+  };
+  var PERGUNTAS = 'Bom dia. O seguro da Loja Centro acaba em 15/02. Antes de renovar, preciso saber:\n1. Hoje a loja tem ' + R(bens()).replace('\u00a0', ' ') + ' em equipamentos e estoque. O valor do incêndio ainda serve?\n2. Se um cliente se machucar ou passar mal, está coberto?\n3. E a entrega feita pela loja?\n4. E a comida perdida quando falta luz?\n5. Trocamos a chapa em outubro. Preciso avisar?';
+  function escrita(t, para, texto, verbo, feito, comPin) {
+    return { t: t, c: kvp([['Para', para]]) + area('dl-txt', 'Pode mudar antes de mandar', texto, 7) + escreva('mandar', 'enviar 1') + (comPin ? PIN : ''), ok: okPin(verbo, feito) };
+  }
+  D.dialogo = function (resp, q) {
+    var x;
+    if (resp === 'carne') return escrita('Pedir a carne para a quinta', 'Frigorífico Exemplo, no WhatsApp', 'Bom dia. Na semana do Carnaval, dá para entregar na quinta, 11/02, em vez da terça? O pedido é o mesmo, e o Pix sai na entrega.', 'Mandar', 'Mandada. Quando ele responder, eu mudo a data na conta.');
+    if (resp === 'retirada') return { t: 'Mudar a data da retirada', c: kvp([['Na ' + brs(RETIRA[0]), R(800000 - RETIRA[2])], ['Na ' + brs(RETIRA[1]), R(RETIRA[2])]]) + dica('Muda só a previsão em Contas a pagar. Combine com o Renato.'), ok: okFaz('Mudar', 'Mudada. O caixa já foi refeito.') };
+    if (resp === 'cartao') return { t: 'Pedir só esta vez', c: passos([['Abra o aplicativo da maquininha', 'Na ' + brs(CARTAO[0]) + ', antes das 16:00'], ['Escolha antecipar um valor', 'Ponha ' + R(CARTAO[2]) + ', e não "tudo"'], ['Confira o que cobram', 'Pela média, seriam ' + R(SAIDA.cartao.custo())], ['Não aceite deixar ligado', 'Ligado, ele antecipa todo dia, sem perguntar']]) + dica('Quem antecipa é você. O Regem nunca faz isso <span class="ref">MK-969</span>.') };
+    if (resp === 'oque') { x = SOCIO.filter(function (y) { return y.id === q; })[0]; return { t: 'O que é esta retirada?', c: kvp([['Quem', x.quem], ['Quando', brs(x.d)], ['Quanto', R(x.v)]]) + escolhas('O que é', [['Salário de sócio', 'Paga INSS e imposto, como todo salário'], ['Lucro', 'Sai do que a empresa ganhou'], ['Adiantamento', 'Volta, ou é descontado depois'], ['Conta da empresa paga por ele', 'Falta juntar a nota']]) + dica('Vai anotada ao contador. Eu não digo quanto dá para tirar: isso é com ele.'), ok: okFaz('Anotar', 'Anotada. Vai no pacote do contador.') }; }
+    if (resp === 'saldo') return { t: 'Dizer o saldo de hoje', c: campo('dl-saldo', 'Quanto tem na conta da empresa agora', '') + dica('Serve até o próximo extrato. O do banco sempre vale mais.'), ok: okFaz('Guardar', 'Guardado. O caixa foi refeito.') };
+    if (resp === 'proposta') return { t: 'Pôr outra proposta', c: campo('dl-nome', 'De quem é', '') + campo('dl-valor', 'Quanto emprestam', '') + campo('dl-juro', 'Juro por mês', '') + campo('dl-vezes', 'Em quantas vezes', '') + campo('dl-extra', 'Seguro e tarifa, somados', '') + vaga('Fotografar a proposta') + dica('Eu só comparo. Não mando proposta a banco nenhum <span class="ref">MK-969</span>.'), ok: okFaz('Comparar', 'Posta na comparação.') };
+    if (resp === 'papeis') return { t: 'Os papéis do pedido', c: lista(['A receita de 2026, da declaração que o contador entrega.', 'As certidões em dia, em Vencimentos.', 'A lista de empregados de hoje: é o número que precisa ser mantido.', 'O contrato social e o documento dos sócios.']) + dica('Leve ao banco em que a empresa já tem conta. Quem pede é você <span class="ref">AE-208</span>.'), ok: okFaz('Juntar os papéis', 'Junto agora e aviso o que faltar.') };
+    if (resp === 'registrato') return { t: 'Como olhar o Registrato', c: passos([['Entre no Registrato, no site do Banco Central', 'Com a conta gov.br do dono, nível prata ou ouro'], ['Escolha a empresa', 'E baixe empréstimos e contas'], ['Guarde o PDF aqui', 'Eu aponto o que é novo ou estranho']]) + vaga('Guardar o PDF'), ok: okFaz('Já olhei', 'Anotado. O próximo é daqui a 3 meses.') };
+    if (resp === 'protege') return { t: 'Como ligar o BC Protege+', c: passos([['Entre em Meu BC, no site do Banco Central', 'Com a conta gov.br do dono'], ['Ligue a proteção', 'Para você e para a empresa'], ['Para abrir uma conta de verdade, desligue antes', 'E ligue de novo depois']]), ok: okFaz('Já liguei', 'Anotado.') };
+    if (resp === 'novo') return { t: 'Guardar um contrato', c: vaga('Fotografar as páginas') + vaga('Escolher um PDF') + dica('Eu leio o valor, o índice, o começo, o fim, a multa e a garantia. Você confere as datas antes de guardar.'), ok: okFaz('Continuar', 'Lendo o contrato…') };
+    x = contrato(q);
+    if (resp === 'pasta') return { t: 'Mandar a pasta ao advogado', c: kvp([['Para', 'Dra. Sônia, a sua advogada'], ['Sobre', x.nome]]) + marcas(x.id === 'excl' ? [['A proposta do iFood'], ['A conta de um mês, com e sem a 99']] : x.id === 'aluguel-n' ? [['O contrato vencido'], ['Os comprovantes dos últimos 12 meses'], ['O boleto de janeiro, com a conta do reajuste']] : [['O contrato'], ['Os comprovantes dos últimos 12 meses'], ['A pergunta sobre as duas garantias'], ['A pergunta sobre a matrícula do imóvel']]) + escreva('mandar', 'enviar ' + (x.id === 'excl' ? 2 : x.id === 'aluguel-n' ? 3 : 4), true) + PIN, ok: okPin('Mandar', 'Mandada para a Dra. Sônia. Guardei o que foi e a hora.') };
+    if (resp === 'boleto') return escrita('Escrever sobre o boleto', 'Imobiliária Vila Nova, por e-mail', 'Bom dia. O aluguel de janeiro da Loja Norte veio em ' + R(ALUGUEL.veio).replace('\u00a0', ' ') + '. Pelo contrato, o reajuste é o IGP-M de 12 meses, que foi de ' + pct(IGPM, 2) + ': daria ' + R(certo()).replace('\u00a0', ' ') + '. Podem conferir e mandar o boleto certo?', 'Mandar', 'Mandada. O boleto fica segurado até a resposta.');
+    if (resp === 'perguntas') return escrita('As perguntas ao corretor', 'Seu Osvaldo, corretor de seguros', PERGUNTAS, 'Mandar', 'Mandadas. Lembro de novo daqui a 3 dias úteis.');
+    if (resp === 'certificado') return escrita('Pedir o certificado', x.com + ', no WhatsApp', 'Bom dia. Para o contrato da segurança, preciso do certificado de regularidade da Polícia Federal, dentro da validade. Pode mandar até sexta, 05/02?', 'Mandar', 'Mandada. Sem o certificado, eu lembro antes do sábado.');
+    if (resp === 'quedas') return escrita('Pedir o desconto das quedas', x.com + ', no atendimento', 'Bom dia. Em janeiro, a internet da loja caiu 3 vezes: dia 07, das 19:10 às 20:05; dia 16, das 12:20 às 12:50; dia 23, das 20:30 às 22:00. Peço o desconto do tempo parado na próxima conta.', 'Mandar', 'Mandado. Confiro o desconto na próxima conta.');
+    if (resp === 'cancelar') return escrita('A carta de saída', x.com, 'Peço o cancelamento da internet da Loja Norte a partir de 08/03/2027, depois do fim da fidelidade. Confirmem por escrito o número do pedido e a data da retirada do aparelho.', 'Mandar', 'Mandada. Só troque depois de a internet nova estar funcionando.', true);
+    if (resp === 'data') return { t: 'Corrigir uma data', c: seletor('dl-qual', 'Qual data', ['O fim do contrato', 'O começo do contrato', 'O mês do reajuste']) + campoDia('A data que está no papel', x.fim || x.quando, true) + dica('Os avisos mudam junto.'), ok: okFaz('Corrigir', 'Corrigida. Os avisos foram refeitos.') };
+    if (resp === 'devolver') return { t: 'Devolver o freezer', c: passos([['Peça a retirada por escrito', 'Eu escrevo, você manda'], ['Tire foto antes de ele sair', 'De todos os lados e ligado'], ['Peça o papel da retirada', 'Com o dia, a hora e o nome de quem levou']]) + vaga('Fotografar o freezer'), ok: okFaz('Escrever o pedido', 'Pronto para você ler e mandar.') };
+    /* exclusiva: a resposta à proposta. */
+    return { t: 'Responder à proposta', c: escolhas('A sua resposta', [['Não aceito', 'Escrevo uma recusa educada'], ['Aceito negociar', 'Peço só o desconto, sem exclusividade'], ['Preciso de mais prazo', 'Peço até o fim do mês']]) + dica('Quem responde no Portal do iFood é você.'), ok: okFaz('Escrever', 'Escrita. É só copiar e responder no Portal.') };
+  };
+  D.comAlteracoes = function () { $('aj-minimo').value = '500000'; $('aj-aviso').value = '15'; $('aj-registro').setAttribute('aria-checked', 'false'); };
+  D.telas = [telaCaixa, telaDinheiro, telaContratos];
+
+  D.z = {
+    'x-falta': R(-pior('nada').s), 'x-dia': brs(pior('nada').d), 'x-limite': R(SAIDA.limite.custo()), 'prop-total': R(total(PROP[0])), 'bol-certo': R(certo()), 'bol-mais': R(ALUGUEL.veio - certo()), 'bens': R(bens()), 'cobre': R(BENS.cobre), 'al-ha': falta('2026-10-31')
+  };
+  D.contas = {
+    pior: SAIDAS.slice(0, 3).concat(['dois', 'nada']).map(function (k) { var p = pior(k); return [k, p.d, p.s]; }), vermelhos: vermelhos('nada').map(function (x) { return x.d; }),
+    semanas: semanas('nada').map(function (x) { return [x.id, x.ate, x.entra, x.sai, x.menor.d, x.menor.s, x.fica]; }), sits: semanas('nada').map(sitS), fim: projeta('nada')[90].s, fimMovido: projeta('dois')[90].s,
+    custos: [500000, 1000000, 2000000].map(function (v) { return [7, 30, 90].map(function (n) { return TAXA.map(function (t) { return custo(v, n, t[1]); }); }); }), saidas: SAIDAS.map(function (k) { return SAIDA[k].custo(); }),
+    propostas: PROP.map(function (x) { return [parcela(x), total(x), +porAno(x).toFixed(1)]; }), aluguel: [certo(), ALUGUEL.veio - certo()], excl: [ganha(), perde()], bens: [bens(), bens() - BENS.cobre], reserva: [reserva(), porMes()], socios: [dele('Você'), dele('Renato')],
+    contratos: K.map(function (x) { return [x.id, sitK(x), x.quando ? ate(x.quando) : null]; }), renova: [maisMeses('2028-06-30', -12), maisMeses('2028-06-30', -6), maisMeses('2028-06-30', -18), maisMeses('2028-06-30', -13), maisMeses('2026-10-31', -6), maisMeses('2027-06-22', 6), maisMeses(OLHEI, 3)]
+  };
+
+  /* sentinela: motor-b · gaveta, diálogo, ajustes e os cliques, iguais em todos os desenhos da AG11 */
+  function montarGav(o) {
+    var c = D.gaveta(o.dataset.alvo, o);
+    $('gv-t').textContent = c.t; $('gv-s').textContent = c.s;
+    $('gv-corpo').innerHTML = (c.topo ? '<div class="g-sec">' + faixa(c.topo[0], c.topo[1], c.topo[2]) + '</div>' : '') + c.partes.map(function (x) { return sec(x[0], x[1]); }).join('');
+    $('gv-pe').innerHTML = (c.pe || '') + FECHAR; $('gv-corpo').scrollTop = 0;
+  }
+  function mudancasAj() {
+    return Array.prototype.filter.call(document.querySelectorAll('#v-ajustes [data-aj]'), mudouAj).map(function (el) {
+      var nome = el.closest('.aj').querySelector('.rot-aj').textContent, liga = el.classList.contains('liga');
+      return '<b>' + esc(nome) + '</b>: ' + (liga ? (valAj(el) === 'true' ? 'ligado' : 'desligado') : esc(el.options ? el.options[el.selectedIndex].text : el.value));
+    });
+  }
+  function montarDlg(o) {
+    var c = o.dataset.resp === 'salvar'
+      ? { t: 'Salvar as alterações?', c: lista(mudancasAj()), ok: '<button type="button" class="bt-a pri" data-faz data-salva data-feito="Ajustes salvos.">Salvar</button>' }
+      : D.dialogo(o.dataset.resp, o.dataset.alvo, o.dataset.tipo, o);
+    $('dl-t').textContent = c.t; $('dl-corpo').innerHTML = c.c; $('dl-bts').innerHTML = '<button type="button" class="bt-a" data-fecha>' + (c.ok ? 'Voltar' : 'Fechar') + '</button>' + (c.ok || '');
+  }
+  function conferir(caixa) {
+    var pin = caixa.querySelector('.pin-inp'), env = caixa.querySelector('#dl-env');
+    if (pin) pin.value = pin.value.replace(/\D/g, '').slice(0, 8);
+    var n = env && env.dataset.conta ? caixa.querySelectorAll('.marca-caixa input:checked').length : -1;
+    if (n >= 0) { env.dataset.frase = env.dataset.conta + ' ' + n; caixa.querySelector('label[for=dl-env] b').textContent = env.dataset.frase; }
+    var ok = n !== 0 && (!pin || pin.value.length >= 6) && (!env || env.value.trim().toLowerCase() === env.dataset.frase);
+    caixa.querySelectorAll('[data-pin-ok]').forEach(function (b) { b.disabled = !ok; });
+  }
+
+  /* ── gaveta e diálogo: a pilha, e o Esc fecha só o de cima ── */
+  var pilha = [];
+  function abrir(id, origemEl) {
+    var el = $(id), n = pilha.length, fundo = document.createElement('div');
+    if (id === 'gav') montarGav(origemEl);
+    if (id === 'dlg') montarDlg(origemEl);
+    el.querySelectorAll('.pin-inp').forEach(function (i) { i.value = ''; });
+    el.querySelectorAll('.erro-pin').forEach(function (e) { e.hidden = true; });
+    el.querySelectorAll('[data-pin-ok], [data-precisa]').forEach(function (b) { b.disabled = true; });
+    fundo.className = 'ov-fundo'; fundo.style.zIndex = String(40 + n * 10); el.style.zIndex = String(41 + n * 10);
+    document.body.appendChild(fundo); el.hidden = false; pilha.push({ el: el, fundo: fundo, origem: origemEl }); fundo.addEventListener('click', fechar);
+    var foco = el.querySelector('textarea:not([readonly]), input:not([type="radio"]):not([type="checkbox"]):not([type="file"]), [data-fecha]'); if (foco) foco.focus();
+  }
+  function fechar() { var t = pilha.pop(); if (!t) return; t.el.hidden = true; t.fundo.remove(); if (t.origem && document.body.contains(t.origem)) t.origem.focus(); }
+  document.addEventListener('keydown', function (e) { if (e.key === 'Escape' && pilha.length) { e.preventDefault(); fechar(); } });
+  var toastEl = document.createElement('div'); toastEl.id = 'toast'; toastEl.setAttribute('role', 'status'); toastEl.hidden = true; document.body.appendChild(toastEl);
+  function toast(t) { toastEl.textContent = t; toastEl.hidden = false; clearTimeout(toast.t); toast.t = setTimeout(function () { toastEl.hidden = true; }, 2800); }
+  /* ── os ajustes: o que mudou, a contagem, os filtros e a barra ── */
+  var ajSit = 'todos', ajTxt = '';
+  function valAj(el) { return el.classList.contains('liga') ? el.getAttribute('aria-checked') : el.value; }
+  function mudouAj(el) { return valAj(el) !== el.dataset.v0; }
+  function desenharAj() {
+    var els = Array.prototype.slice.call(document.querySelectorAll('#v-ajustes [data-aj]'));
+    var n = 0, ligados = 0, desligados = 0;
+    els.forEach(function (el) {
+      var m = mudouAj(el); if (m) n++;
+      el.closest('.aj').classList.toggle('mudou', m);
+      if (el.classList.contains('liga')) { var on = el.getAttribute('aria-checked') === 'true'; if (on) ligados++; else desligados++; el.previousElementSibling.textContent = on ? 'Ligado' : 'Desligado'; }
+    });
+    var vis = 0, grupos = document.querySelectorAll('#v-ajustes .grupo');
+    grupos.forEach(function (g) {
+      var algum = 0;
+      g.querySelectorAll('.aj').forEach(function (row) {
+        var el = row.querySelector('[data-aj]'), txt = row.textContent.toLowerCase(), ok = !ajTxt || txt.indexOf(ajTxt) >= 0;
+        if (ajSit !== 'todos') ok = ok && !!el && (ajSit === 'mudou' ? mudouAj(el) : el.classList.contains('liga') && (el.getAttribute('aria-checked') === 'true') === (ajSit === 'ligados'));
+        row.hidden = !ok; if (ok && el) { algum++; vis++; } else if (ok) algum++;
+      });
+      g.hidden = !algum;
+      var lg = g.querySelectorAll('.liga[data-aj]'), on = Array.prototype.filter.call(lg, function (b) { return b.getAttribute('aria-checked') === 'true'; }).length;
+      var nAj = g.querySelectorAll('[data-aj]').length;
+      g.querySelector('.ajustes-cont').textContent = lg.length ? on + ' de ' + lg.length + (lg.length === 1 ? ' ligado' : ' ligados') : nAj ? plural(nAj, 'ajuste', 'ajustes') : 'só para ler';
+    });
+    $('ajustes-nada').hidden = vis > 0 || (ajSit === 'todos' && !ajTxt);
+    $('ajustes-resumo').textContent = (vis === els.length ? plural(els.length, 'ajuste', 'ajustes') : vis + ' de ' + plural(els.length, 'ajuste', 'ajustes')) + ' em ' + grupos.length + ' grupos' + (n ? ' · ' + plural(n, 'alteração ainda não salva', 'alterações ainda não salvas') : '');
+    $('ajustes-sits').innerHTML = [['todos', 'Todos', els.length], ['ligados', 'Ligados', ligados], ['desligados', 'Desligados', desligados], ['mudou', 'Alterados, sem salvar', n]].map(function (s) { return '<button type="button" data-ajsit="' + s[0] + '" aria-pressed="' + (ajSit === s[0]) + '">' + s[1] + ' <span class="n">' + s[2] + '</span></button>'; }).join('');
+    $('ajustes-barra').hidden = !n || estado['ajustes-quem'] !== 'presidente' || estado.vista !== 'ajustes';
+    $('ajustes-barra-n').textContent = plural(n, 'alteração ainda não salva', 'alterações ainda não salvas');
+  }
+  function voltarAj() { document.querySelectorAll('#v-ajustes [data-aj]').forEach(function (el) { if (el.classList.contains('liga')) el.setAttribute('aria-checked', el.dataset.v0); else el.value = el.dataset.v0; }); }
+  function salvarAj() { document.querySelectorAll('#v-ajustes [data-aj]').forEach(function (el) { el.dataset.v0 = valAj(el); }); desenharAj(); }
+  function prepararAj(v) { voltarAj(); if (v === 'com') D.comAlteracoes(); desenharAj(); }
+
+  function aplicar() {
+    document.querySelectorAll('[data-grupo]').forEach(function (b) { b.setAttribute('aria-pressed', String(estado[b.dataset.grupo] === b.dataset.valor)); });
+    document.querySelectorAll('[data-mostra]').forEach(function (el) { el.hidden = !el.getAttribute('data-mostra').trim().split(/\s+/).every(function (c) { var i = c.indexOf(':'); return c.slice(i + 1).split('|').indexOf(estado[c.slice(0, i)]) !== -1; }); });
+    D.telas.forEach(function (f) { f(); });
+    Object.keys(LISTAS).forEach(function (k) { desenhaLista(LISTAS[k]); });
+    desenharAj();
+  }
+  function irPara(vista) { while (pilha.length) fechar(); estado.vista = vista; aplicar(); if (history.replaceState) history.replaceState(null, '', '#' + vista); window.scrollTo(0, 0); }
+  function volta(sel) { var b = document.querySelector(sel); if (b) b.focus(); }
+  document.querySelectorAll('[data-padrao]').forEach(function (b) { estado[b.dataset.grupo] = b.dataset.valor; });
+  var h0 = location.hash.slice(1); if (h0 && document.querySelector('.aba[data-valor="' + h0 + '"]')) estado.vista = h0;
+  document.querySelectorAll('[data-z]').forEach(function (el) { el.innerHTML = D.z[el.dataset.z] == null ? '' : D.z[el.dataset.z]; });
+
+  document.addEventListener('input', function (e) {
+    var c = e.target.closest('.ov-dialogo'); if (c) conferir(c);
+    var l = e.target.dataset.ltxt; if (l) { LISTAS[l].f.txt = e.target.value; desenhaLista(LISTAS[l]); }
+  });
+  document.addEventListener('change', function (e) {
+    var k = e.target.dataset.lfil; if (!k) return;
+    k = k.split(':'); LISTAS[k[0]].f[k[1]] = e.target.value; desenhaLista(LISTAS[k[0]]);
+  });
+  document.addEventListener('click', function (e) {
+    var a = e.target.closest ? e.target : null; if (!a) return; var x;
+    if ((x = a.closest('[data-pin-ok]')) && !x.disabled) {
+      var caixa = x.closest('.ov-dialogo'), pin = caixa.querySelector('.pin-inp');
+      if (pin && pin.value === '000000') { var er = caixa.querySelector('.erro-pin'); if (er) er.hidden = false; pin.value = ''; x.disabled = true; pin.focus(); return; }
+      toast(x.dataset.feito); while (pilha.length) fechar(); return;
+    }
+    if ((x = a.closest('[data-faz]')) && !x.disabled) { if (x.hasAttribute('data-salva')) salvarAj(); toast(x.dataset.feito); while (pilha.length) fechar(); return; }
+    if ((x = a.closest('[data-ir]'))) { irPara(x.dataset.ir); return; }
+    if ((x = a.closest('[data-lsit]'))) { var k = x.dataset.lsit.split(':'); LISTAS[k[0]].f.sit = k[1]; desenhaLista(LISTAS[k[0]]); volta('[data-lsit="' + x.dataset.lsit + '"]'); return; }
+    if ((x = a.closest('[data-ajsit]'))) { ajSit = x.dataset.ajsit; desenharAj(); volta('[data-ajsit="' + ajSit + '"]'); return; }
+    if ((x = a.closest('button.liga[data-aj]'))) { x.setAttribute('aria-checked', String(x.getAttribute('aria-checked') !== 'true')); desenharAj(); return; }
+    if (a.closest('#ajustes-descartar')) { voltarAj(); desenharAj(); toast('Alterações descartadas.'); return; }
+    if ((x = a.closest('[data-abre]')) && !x.disabled) {
+      if (x.dataset.abre === 'gav' && !$('gav').hidden) { montarGav(x); $('gav').querySelector('[data-fecha]').focus(); return; }
+      abrir(x.dataset.abre, x); conferir($('dlg')); return;
+    }
+    if ((x = a.closest('[data-toast]')) && !x.disabled) toast(x.dataset.toast);
+    if ((x = a.closest('[data-fecha]')) && !x.disabled) fechar();
+    if ((x = a.closest('[data-grupo][data-valor]')) && !x.disabled) {
+      if (x.dataset.grupo === 'vista') { irPara(x.dataset.valor); return; }
+      while (pilha.length) fechar();
+      estado[x.dataset.grupo] = x.dataset.valor;
+      if (x.dataset.grupo === 'quem') Object.keys(LISTAS).forEach(function (l) { limpaLista(LISTAS[l]); });
+      if (x.dataset.grupo === 'ajustes-mud') prepararAj(x.dataset.valor);
+      aplicar();
+    }
+  });
+  $('ajustes-busca').addEventListener('input', function (e) { ajTxt = e.target.value.trim().toLowerCase(); desenharAj(); });
+  document.querySelectorAll('#v-ajustes input[data-aj], #v-ajustes select[data-aj]').forEach(function (el) { el.addEventListener('input', desenharAj); el.addEventListener('change', desenharAj); });
+  aplicar();
+  /* As contas, para conferir de fora. */
+  window.__prototipo = D.contas;
+  window.__prototipo.uteis = uteis; window.__prototipo.maisMeses = maisMeses;
+})();
+</script>
+</body>
+</html>

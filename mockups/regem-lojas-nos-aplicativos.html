@@ -1,0 +1,1104 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Regem — A loja certa em todos os aplicativos, os cancelamentos para contestar e a bebida pela internet (protótipo)</title>
+<meta name="claude:search" content="Protótipo navegável de um sistema de gestão de restaurantes: o que está errado no iFood, na 99, no totem e na TV, com o conserto por um toque ou com o PIN; o que só existe no Portal, com o passo a passo; os cancelamentos do iFood que dá para contestar, com o prazo, a prova e o texto; a venda de bebida alcoólica pela internet; as conversas no WhatsApp e os ajustes.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Archivo:wght@600;700;800&family=Figtree:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;700&display=swap" rel="stylesheet">
+<style>
+/* PROTÓTIPO (25/12/2026) — A LOJA NOS APLICATIVOS E OS CANCELAMENTOS PARA CONTESTAR (`gerente-canais` e `contestacao-ifood`), a segunda peça
+   da AG11 do plano dos agentes (docs/plano-agentes.md do hub: a seção 10.7, as fichas dos dois agentes e os itens 3.21 e 5.19 das áreas esquecidas).
+   Para o dono aprovar ANTES do código. Nada aqui fala com o Regem, com o iFood nem com a 99. A empresa, as lojas, os pratos, os pedidos e os números
+   são inventados. O prazo de cada contestação, a soma, o que cada erro custa e os dias que faltam são CONTA, nunca escritos à mão. O Regem não entra
+   no Portal do iFood, não contesta por robô, não aceita acordo, não muda preço nem horário sem a prévia e o PIN, e não libera bebida porque o
+   cliente marcou "tenho 18 anos". Estilo dos irmãos regem-conciliacao.html e regem-lucro-do-prato-e-taxas.html. */
+:root{
+  --bg:#F1F4F8; --card:#FFFFFF; --ink:#132536; --ink-2:#43586C; --line:#DEE5EC; --line-2:#C8D2DC;
+  --gold:#E8A845; --on-gold:#281B06; --navy:#0F2230; --ok:#0F6647; --ok-bg:#E3F4EC; --crit:#B93232; --crit-bg:#FBE9E9;
+  --warn:#9A4B1C; --warn-bg:#FCEDE4; --info:#2C6699; --info-bg:#E6F0F8; --ouro:#7A5209; --ouro-bg:#FCF1DD; --radius:12px;
+  --wa:#075E54; --wa-fundo:#ECE5DD; --wa-meu:#DCF8C6; --wa-dele:#FFFFFF;
+  --display:'Archivo',sans-serif; --body:'Figtree',sans-serif; --mono:'JetBrains Mono',monospace;
+}
+*{box-sizing:border-box}
+html,body{margin:0}
+body{font-family:var(--body);background:var(--bg);color:var(--ink);font-size:15px;line-height:1.45;overflow-wrap:break-word}
+button,input,select,textarea{font:inherit;color:inherit}
+button{cursor:pointer}
+button:disabled{cursor:not-allowed}
+:focus-visible{outline:3px solid #3A7FB8;outline-offset:2px}
+[hidden]{display:none!important}
+@media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+img,svg{max-width:100%}
+code{font-family:var(--mono);font-size:.9em;overflow-wrap:anywhere}
+
+/* ── faixa do protótipo (fora do app) e abas ── */
+.proto{background:#0B1822;color:#D5E0EA;padding:10px 16px;display:flex;flex-wrap:wrap;gap:10px 16px;align-items:center}
+.proto strong{font-family:var(--display);color:#fff;font-size:14px}
+.proto .obs{font-size:12.5px;color:#9FB2C4;min-width:0}
+.abas{display:flex;flex-wrap:wrap;gap:8px}
+.aba{display:inline-flex;align-items:center;gap:8px;min-height:38px;padding:6px 14px;border-radius:10px;border:1px solid #2E4456;background:#13283A;color:#D5E0EA;font-weight:600;font-size:14px}
+.aba[aria-pressed="true"]{background:var(--gold);border-color:var(--gold);color:var(--on-gold);font-weight:700}
+
+main{max-width:1500px;margin:0 auto;padding:16px 16px 110px}
+.vista > h1{font-family:var(--display);font-size:clamp(20px,2.4vw,26px);margin:4px 0 6px}
+.intro{color:var(--ink-2);max-width:920px;margin:0 0 14px}
+.sub-h{font-family:var(--display);font-size:17px;margin:22px 0 10px}
+.mono{font-family:var(--mono)}
+.lado-a-lado{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,340px),1fr));gap:18px;align-items:start}
+.ref{white-space:nowrap;font-family:var(--mono);font-size:11.5px;color:var(--info);font-weight:700}
+.conf{font-weight:700;color:var(--warn)}
+
+/* ── barra de estados do protótipo ── */
+.ctls{background:var(--card);border:1px solid var(--line);border-radius:var(--radius);padding:10px 12px;margin:0 0 16px;display:grid;gap:8px}
+.ctl{display:flex;flex-wrap:wrap;align-items:center;gap:6px 8px;font-size:13px}
+.ctl > span{font-weight:700;color:var(--ink-2);margin-right:2px}
+.ctl button{min-height:36px;padding:0 12px;border-radius:9px;border:1px solid var(--line-2);background:var(--card);font-weight:600;font-size:13px;max-width:100%}
+.ctl button[aria-pressed="true"]{background:var(--navy);border-color:var(--navy);color:#fff}
+
+/* ── chips, faixas e botões ── */
+.chip{display:inline-flex;align-items:center;gap:6px;border-radius:999px;padding:3px 10px;font-size:12.5px;font-weight:700;background:var(--info-bg);color:var(--info);max-width:100%}
+.chip.ok{background:var(--ok-bg);color:var(--ok)} .chip.warn{background:var(--warn-bg);color:var(--warn)} .chip.crit{background:var(--crit-bg);color:var(--crit)} .chip.neu{background:#EEF2F6;color:var(--ink-2)} .chip.ouro{background:var(--ouro-bg);color:var(--ouro)} .chip.info{background:var(--info-bg);color:var(--info)}
+.aviso-faixa{display:flex;flex-direction:column;gap:4px;border-radius:12px;padding:12px 14px;font-weight:600;margin:0 0 12px;min-width:0}
+.aviso-faixa b{font-size:15px}
+.aviso-faixa span,.aviso-faixa p{font-weight:500;margin:0}
+.aviso-faixa.ok{background:var(--ok-bg);color:var(--ok)}
+.aviso-faixa.warn{background:var(--warn-bg);color:var(--warn)}
+.aviso-faixa.crit{background:var(--crit-bg);color:var(--crit)}
+.aviso-faixa.info{background:var(--info-bg);color:var(--info)}
+.aviso-faixa.ouro{background:var(--ouro-bg);color:var(--ouro)}
+.aviso-faixa .acoes-l{margin-top:6px}
+.bt-a{min-height:40px;padding:0 14px;border-radius:10px;font-weight:700;font-size:14px;border:1.5px solid var(--line-2);background:#fff;color:var(--ink);max-width:100%}
+.bt-a.pri{background:var(--gold);border-color:var(--gold);color:var(--on-gold)}
+.bt-a.pri:disabled{background:#F1DDB8;border-color:#F1DDB8;color:#6B5A3A}
+.bt-a.crit{border-color:var(--crit);color:var(--crit)}
+.bt-a.peq{min-height:34px;font-size:13px;padding:0 10px}
+.acoes-l{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}
+
+/* ── a tela do app (recorte com o caminho do menu) ── */
+.tela{background:var(--card);border:1px solid var(--line);border-radius:14px;min-width:0;overflow:hidden;container-type:inline-size}
+.tela-topo{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:6px 12px;padding:10px 14px;background:var(--navy);color:#fff}
+.tela-topo b{font-family:var(--display);font-size:15px}
+.tela-topo small{color:#BFD0DE;font-size:12.5px}
+.tela-corpo{padding:14px;min-width:0}
+.tela-abas{display:flex;flex-wrap:wrap;gap:2px 4px;padding:6px 14px 0;border-bottom:1px solid var(--line)}
+.tela-abas button{min-height:40px;background:none;border:0;padding:6px 8px;font-weight:700;font-size:13.5px;color:var(--ink-2);border-bottom:3px solid transparent;border-radius:0;max-width:100%;text-align:left}
+.tela-abas button[aria-pressed="true"]{color:var(--ink);border-bottom-color:var(--gold)}
+.titulo-lista{font-family:var(--display);font-size:20px;margin:0 0 8px;display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 10px}
+.titulo-lista .n{font-family:var(--mono);font-size:16px;color:var(--ink-2)}
+.sits{display:flex;flex-wrap:wrap;gap:6px;margin:0 0 10px}
+.sits button{display:inline-flex;align-items:center;gap:6px;min-height:34px;padding:2px 12px;border-radius:999px;border:1.5px solid var(--line-2);background:#fff;font-weight:700;font-size:13px;max-width:100%;text-align:left}
+.sits button[aria-pressed="true"]{background:var(--navy);border-color:var(--navy);color:#fff}
+.sits .n{font-family:var(--mono)}
+.busca{display:flex;flex-wrap:wrap;gap:8px;margin:0 0 10px}
+.busca input,.busca select{min-height:40px;border:1.5px solid var(--line-2);border-radius:10px;padding:0 10px;background:#fff;font-size:14px;flex:1 1 180px;min-width:0;max-width:100%}
+.busca .fixa{display:inline-flex;align-items:center;min-height:40px;padding:0 12px;border-radius:10px;background:#EEF2F6;font-weight:700;font-size:13.5px;color:var(--ink-2)}
+.leitura{display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px;font-size:13px;color:var(--ink-2);margin:0 0 10px;font-weight:600}
+.leitura .bol{width:9px;height:9px;border-radius:50%;background:var(--ok);flex:none}
+.leitura .bol.des{background:var(--line-2)}
+.leitura span{min-width:0}
+
+/* ── linhas de lista (cartões que quebram) ── */
+.linhas{list-style:none;margin:0;padding:0;display:grid;gap:8px}
+.linha{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px 12px;align-items:start;border:1px solid var(--line);border-radius:12px;padding:10px 12px;background:#fff}
+.linha .l-corpo{min-width:0;display:grid;gap:3px}
+.linha .l-nome{font-weight:700}
+.linha .l-meta{font-size:12.5px;color:var(--ink-2)}
+.linha .l-chips{display:flex;flex-wrap:wrap;gap:4px 6px}
+.linha .l-acao{display:flex;flex-wrap:wrap;gap:6px;justify-content:flex-end;align-items:center}
+@container (max-width:520px){ .linha{grid-template-columns:minmax(0,1fr)} .linha .l-acao{justify-content:flex-start} }
+/* No largo, a lista é tabela no modelo do Estoque (mockups/regem-estoque-produtos.html); no estreito, os cartões. Decide pelo ESPAÇO
+   da tela (a .tela é o contêiner), no mesmo limite do Estoque (880 px). */
+.tab-larga{background:#fff;border:1px solid var(--line);border-radius:12px;overflow:hidden;min-width:0}
+.tab-larga table{width:100%;border-collapse:collapse;font-size:14px}
+.tab-larga th{font-size:12px;letter-spacing:.06em;text-transform:uppercase;text-align:left;color:var(--ink-2);background:#F7F9FB;padding:10px;border-bottom:1px solid var(--line);vertical-align:bottom;font-weight:800}
+.tab-larga td{padding:10px;border-bottom:1px solid var(--line);vertical-align:middle}
+.tab-larga tbody tr:last-child td{border-bottom:0}
+.tab-larga tbody tr:hover{background:#FAFBFD}
+.tab-larga .t-nome{display:block;font-weight:700}
+.tab-larga .t-sub{display:block;font-size:12.5px;color:var(--ink-2)}
+.tab-larga .t-num{font-family:var(--mono);font-size:13.5px;white-space:nowrap}
+.tab-larga .t-chips{display:flex;flex-wrap:wrap;gap:4px 6px}
+.tab-larga td.t-acao{width:1%;text-align:right;white-space:nowrap}
+.linhas.so-estreito{display:none}
+@container (max-width:880px){ .tab-larga{display:none} .linhas.so-estreito{display:grid} }
+
+/* ── a gaveta e os campos ── */
+.g-sec{padding:14px 18px;border-bottom:1px solid var(--line);min-width:0}
+.g-sec h3{font-size:12px;letter-spacing:.1em;text-transform:uppercase;color:var(--ink-2);margin:0 0 10px;font-family:var(--display)}
+.g-sec p{margin:0 0 8px;font-size:14px}
+.fecha{width:36px;height:36px;border-radius:9px;border:1px solid var(--line-2);background:#fff;font-size:16px;flex:none}
+.campo{display:block;font-size:13px;font-weight:700;color:var(--ink-2);margin:10px 0 4px}
+.inp{display:block;width:100%;min-height:40px;border:1.5px solid var(--line-2);border-radius:10px;padding:0 12px;font:inherit;font-size:14.5px;background:#fff;color:var(--ink);min-width:0}
+input[type="file"].inp{padding:6px 10px}
+textarea.inp{min-height:96px;padding:8px 12px}
+.pin-inp{font-family:var(--mono);letter-spacing:.35em;-webkit-text-security:disc;max-width:240px}
+.dica{font-size:12.5px;color:var(--ink-2);margin:4px 0 0}
+.erro-pin{color:var(--crit);font-weight:700;font-size:13.5px;margin:6px 0 0}
+.frase{background:var(--ouro-bg);color:var(--ouro);border-radius:10px;padding:10px 12px;font-size:14px;margin:8px 0 0}
+.frase small{display:block;font-size:12.5px;color:#6B4A0E}
+.opcoes{border:0;margin:0 0 6px;padding:0;min-width:0}
+.opcoes legend{font-weight:700;font-size:13px;color:var(--ink-2);padding:0;margin:0 0 2px}
+.marca-caixa{display:flex;align-items:flex-start;gap:10px;font-weight:600;font-size:14px;margin:8px 0 0}
+.marca-caixa input{width:20px;height:20px;flex:none;margin:2px 0 0}
+.marca-caixa span{min-width:0}
+.trava{display:inline-flex;align-items:center;gap:6px;font-size:12.5px;font-weight:700;color:var(--ink-2)}
+
+/* ── estados comuns ── */
+.esqueleto{display:grid;gap:10px}
+.esqueleto span{display:block;height:14px;border-radius:7px;background:linear-gradient(90deg,#EEF2F6,#E2E8EE,#EEF2F6)}
+.vazio{text-align:center;padding:26px 16px;color:var(--ink-2)}
+.vazio b{display:block;font-family:var(--display);font-size:17px;color:var(--ink);margin-bottom:4px}
+.vazio .acoes-l{justify-content:center}
+.erro-bloco{display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;background:var(--crit-bg);color:var(--crit);border-radius:12px;padding:12px 14px;font-weight:600}
+.erro-bloco span{flex:1 1 220px;min-width:0}
+
+/* ── cartões, pares de chave e valor ── */
+.cartao{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:14px 16px;min-width:0;container-type:inline-size}
+.mt-cartao{margin-top:10px}
+.cartao h2,.cartao h3{font-family:var(--display);font-size:16px;margin:6px 0 8px}
+.cartao > p{margin:0 0 10px;font-size:14px}
+.kvp{display:grid;grid-template-columns:minmax(0,2fr) minmax(0,3fr);gap:6px 12px;margin:0;font-size:14px}
+.kvp dt{color:var(--ink-2);min-width:0}
+.kvp dd{margin:0;font-weight:700;min-width:0}
+.kvp dd small{display:block;font-weight:500;color:var(--ink-2);font-size:12.5px;font-family:var(--body);letter-spacing:0}
+.kvp.marcas{grid-template-columns:minmax(0,1fr) minmax(0,3fr)}
+.kvp.marcas dd{font-weight:500}
+.kvp + .dica,.kvp + .lista-pontos{margin-top:10px}
+.lista-pontos{margin:0;padding-left:20px;display:grid;gap:6px;font-size:14px}
+.lista-pontos li{min-width:0}
+.passos{list-style:none;margin:0;padding:0;display:grid;gap:10px;counter-reset:passo}
+.passos > li{display:grid;grid-template-columns:32px minmax(0,1fr);gap:4px 12px;align-items:start;counter-increment:passo;font-size:14px}
+.passos > li::before{content:counter(passo);width:30px;height:30px;border-radius:50%;background:var(--navy);color:#fff;display:grid;place-items:center;font-family:var(--mono);font-weight:700;font-size:13px}
+.passos > li > div{min-width:0}
+.passos small{display:block;color:var(--ink-2);font-size:12.5px}
+
+/* ── tabela que vira cartões no estreito ── */
+.tab-caixa{container-type:inline-size;min-width:0}
+.tab{width:100%;border-collapse:collapse;font-size:14px}
+.tab th,.tab td{text-align:left;padding:9px 10px;border-top:1px solid var(--line);vertical-align:top}
+.tab th{font-size:12px;text-transform:uppercase;letter-spacing:.04em;color:var(--ink-2);border-top:0}
+.tab td small{display:block;color:var(--ink-2);font-size:12.5px}
+@container (max-width:760px){
+  .tab thead{display:none}
+  .tab tr{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,180px),1fr));gap:2px 10px;border-top:1px solid var(--line);padding:8px 0}
+  .tab td{border-top:0;padding:3px 4px}
+  .tab td::before{content:attr(data-rotulo);display:block;font-family:var(--body);font-size:11.5px;font-weight:800;letter-spacing:.06em;text-transform:uppercase;color:var(--ink-2)}
+}
+
+/* ── a gaveta de verdade (por cima da tela) e o diálogo ── */
+.ov-fundo{position:fixed;inset:0;background:rgba(15,34,48,.45)}
+.ov-gaveta{position:fixed;top:0;right:0;bottom:0;width:min(720px,100%);background:#fff;display:flex;flex-direction:column;box-shadow:-12px 0 32px rgba(15,34,48,.18);container-type:inline-size}
+.ov-gaveta > header{display:flex;align-items:flex-start;gap:10px;padding:16px 18px;border-bottom:1px solid var(--line)}
+.ov-tit{flex:1 1 auto;min-width:0}
+.ov-tit h2{font-family:var(--display);font-size:19px;margin:0}
+.ov-tit small{display:block;color:var(--ink-2);font-size:13px}
+.ov-corpo{flex:1;overflow-y:auto;min-height:0}
+.ov-gaveta > footer{display:flex;flex-wrap:wrap;gap:8px;justify-content:flex-end;padding:12px 18px;border-top:1px solid var(--line);background:#F7F9FB}
+.ov-gaveta .g-sec:last-child{border-bottom:0}
+.ov-dialogo{position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);width:min(540px,calc(100% - 24px));max-height:calc(100% - 24px);overflow-y:auto;background:#fff;border-radius:16px;box-shadow:0 20px 50px rgba(15,34,48,.3);padding:18px 16px 16px;container-type:inline-size}
+.ov-dialogo h2{font-family:var(--display);font-size:18px;margin:0 0 8px}
+.ov-dialogo p{margin:0 0 10px;font-size:14.5px}
+.ov-dialogo .bts{display:flex;flex-wrap:wrap;gap:8px;justify-content:flex-end;margin-top:12px}
+.ov-dialogo .lista-pontos,.ov-dialogo .passos{margin:0 0 10px}
+#toast{position:fixed;left:50%;bottom:22px;transform:translateX(-50%);background:var(--navy);color:#fff;padding:11px 18px;border-radius:12px;font-weight:600;z-index:200;box-shadow:0 10px 26px rgba(0,0,0,.25);width:max-content;max-width:calc(100% - 32px)}
+
+/* ── os ajustes: grupos, linha de ajuste, chave liga/desliga e a barra de salvar (modelo de regem-configuracoes.html) ── */
+.resumo{font-size:13.5px;color:var(--ink-2);margin:0 0 8px;font-weight:600}
+.grupo{background:var(--card);border:1px solid var(--line);border-radius:var(--radius);margin:0 0 12px;min-width:0}
+.grupo > header{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:baseline;gap:4px 8px;padding:12px 16px;border-bottom:1px solid var(--line)}
+.grupo > header h3{font-family:var(--display);font-size:16px;margin:0}
+.grupo > header span{font-size:12.5px;color:var(--ink-2)}
+.aj{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,280px);gap:6px 16px;align-items:center;padding:12px 16px;border-bottom:1px solid var(--line)}
+.aj:last-child{border-bottom:0}
+.aj .rot-aj{font-weight:700;display:block;margin:0}
+.aj .ajuda{display:block;font-size:12.5px;color:var(--ink-2);margin-top:2px}
+.aj.mudou{background:#FFF9EC;box-shadow:inset 3px 0 0 var(--gold)}
+.aj .ctrl{display:flex;flex-wrap:wrap;justify-content:flex-end;align-items:center;gap:8px;min-width:0}
+.aj .ctrl .inp{flex:1 1 160px}
+.aj .ctrl .suf{font-size:13px;color:var(--ink-2)}
+.liga{position:relative;flex:none;width:52px;height:40px;border:none;background:transparent;padding:0}
+.liga::before{content:"";position:absolute;left:2px;right:2px;top:8px;bottom:8px;border-radius:999px;background:#B4C0CC}
+.liga::after{content:"";position:absolute;left:5px;top:11px;width:18px;height:18px;border-radius:50%;background:#fff;box-shadow:0 1px 3px rgba(0,0,0,.3)}
+.liga[aria-checked="true"]::before{background:var(--ok)}
+.liga[aria-checked="true"]::after{transform:translateX(24px)}
+.liga-txt{font-size:13px;font-weight:700;color:var(--ink-2)}
+@container (max-width:600px){ .aj{grid-template-columns:minmax(0,1fr)} .aj .ctrl{justify-content:flex-start} }
+.barra-salvar{position:fixed;left:0;right:0;bottom:0;z-index:30;display:flex;flex-wrap:wrap;gap:8px 12px;justify-content:space-between;align-items:center;padding:10px 16px;background:var(--navy);color:#fff;box-shadow:0 -8px 24px rgba(15,34,48,.2)}
+.barra-salvar > span{font-weight:700;min-width:0}
+.barra-salvar .acoes-l{margin:0}
+.barra-salvar .bt-a{background:transparent;border-color:rgba(255,255,255,.45);color:#fff}
+.barra-salvar .bt-a.pri{background:var(--gold);border-color:var(--gold);color:var(--on-gold)}
+
+/* ── celular e WhatsApp ── */
+.fones{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),380px));justify-content:center;gap:18px;align-items:start}
+.fone{width:100%;border-radius:28px;background:#0F2230;padding:10px;box-shadow:0 16px 40px rgba(15,34,48,.25);min-width:0}
+.fone .vidro{border-radius:20px;background:#F4F6F9;overflow:hidden;display:flex;flex-direction:column;min-width:0}
+.fone .leg{font-size:13px;color:#C9D6E2;margin:8px 4px 2px;text-align:center}
+.wa-topo{background:var(--wa);color:#fff;padding:10px 12px;display:flex;align-items:center;gap:10px;min-width:0}
+.wa-topo .av{width:32px;height:32px;border-radius:50%;background:#1F7065;display:grid;place-items:center;font-weight:800;flex:none}
+.wa-topo div{min-width:0}
+.wa-topo b{font-size:14.5px;display:block}
+.wa-topo small{font-size:12px;color:#CFE7E2;display:block}
+.bolhas{background:var(--wa-fundo);padding:12px 10px;display:grid;gap:8px;align-content:start;min-height:160px}
+.bolha{max-width:92%;padding:7px 10px;border-radius:10px;font-size:14px;line-height:1.4;box-shadow:0 1px 1px rgba(0,0,0,.12)}
+.bolha p{margin:0 0 6px}
+.bolha p:last-of-type{margin:0}
+.bolha.dele{background:var(--wa-dele);justify-self:start;border-top-left-radius:2px}
+.bolha.meu{background:var(--wa-meu);justify-self:end;border-top-right-radius:2px}
+.bolha .hora{display:block;text-align:right;font-size:11px;color:#5E6E7A;margin-top:2px}
+.bolha .foto{display:block;background:#E3E8EE;border-radius:8px;padding:18px 10px;text-align:center;font-size:12.5px;color:var(--ink-2);margin:0 0 6px}
+.bolha .obrig{display:block;color:var(--crit);font-weight:800;margin:0 0 4px}
+.botoes-wa{display:grid;gap:4px;margin-top:6px}
+.botoes-wa span{display:block;text-align:center;background:#fff;border-radius:8px;padding:7px 8px;color:#0B7A66;font-weight:700;font-size:13.5px;box-shadow:0 1px 1px rgba(0,0,0,.12)}
+.sistema{justify-self:center;background:#FFF5C4;color:#5B4A10;font-size:12px;border-radius:8px;padding:4px 10px;text-align:center;max-width:96%}
+
+/* ── fontes, notas e decisões ── */
+.fontes{list-style:none;margin:0;padding:0;display:grid;gap:8px}
+.fontes li{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:10px 12px;font-size:13.5px;min-width:0}
+.fontes a{color:var(--info);overflow-wrap:anywhere}
+.fontes .id{font-family:var(--mono);font-weight:700;margin-right:6px}
+.notas{max-width:1040px;margin:0 auto}
+.notas h2{font-family:var(--display);font-size:19px;margin:24px 0 8px}
+.notas p,.notas li{max-width:940px}
+.notas ul,.notas ol{padding-left:22px}
+.notas li{margin:0 0 6px}
+.pr{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:14px 16px;margin:0 0 10px;min-width:0}
+.pr h3{margin:0 0 6px;font-family:var(--display);font-size:16px}
+.pr ul{margin:6px 0 0}
+.mig{display:inline-block;background:var(--ok-bg);color:var(--ok);font-weight:800;font-size:12.5px;border-radius:8px;padding:3px 10px;margin:8px 0 0}
+.mig.nao{background:#EEF2F6;color:var(--ink-2)}
+.dec{background:var(--card);border:1px solid var(--line);border-left:5px solid var(--gold);border-radius:12px;padding:12px 14px;margin:0 0 10px;min-width:0}
+.dec h3{margin:0 0 6px;font-size:15.5px;font-family:var(--display)}
+.dec p{margin:4px 0 0}
+.dec .pq{color:var(--ink-2);font-size:14px}
+.rec{display:inline-block;background:var(--ok-bg);color:var(--ok);font-weight:800;font-size:12px;border-radius:999px;padding:1px 8px;margin-left:4px}
+
+/* ── no estreito: os pares chave e valor empilham, e as margens encolhem ── */
+@container (max-width:420px){
+  .kvp,.kvp.marcas{grid-template-columns:minmax(0,1fr);gap:0}
+  .kvp dd{margin-bottom:8px}
+}
+@media (max-width:480px){
+  main{padding:12px 10px 110px}
+  .tela-corpo{padding:10px}
+  .g-sec{padding:12px 14px}
+  .ctls{padding:8px 10px}
+  .aj{padding:12px}
+}
+/* ── as colunas de cartões e as linhas com o valor ao lado ── */
+.pilha{display:grid;gap:18px;align-content:start;min-width:0}
+.pronta{list-style:none;margin:0;padding:0;display:grid;gap:8px}
+.pronta li{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:flex-start;gap:4px 10px;font-size:14px;border-top:1px solid var(--line);padding-top:8px;min-width:0}
+.pronta li:first-child{border-top:0;padding-top:0}
+.pronta .p-nome{flex:1 1 170px;min-width:0;font-weight:600;overflow-wrap:anywhere}
+.pronta small{display:block;font-weight:500;color:var(--ink-2);font-size:12.5px}
+.pronta .p-lado{display:flex;flex-wrap:wrap;align-items:center;gap:6px}
+.linha .mono{overflow-wrap:anywhere;font-size:13px}
+.busca .f-loja{flex:0 1 180px}
+[data-lista]{margin-top:22px}
+.inp+.kvp,.inp+.dl-conta{margin-top:12px}
+.kvp+.dica,.tab-caixa+.dica,.pronta+.dica{margin-top:10px}
+/* ── a foto, a vaga da foto e o que foi escrito ── */
+.fotos-vaga{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,150px),1fr));gap:8px;margin:12px 0 10px}
+.foto-vaga{min-height:64px;border:2px dashed #9FB2C4;border-radius:12px;background:#F7F9FB;color:var(--ink);font:600 14px var(--body);padding:8px;cursor:pointer}
+.foto-vaga:hover{border-color:var(--ink-2)}
+.frase{overflow-wrap:anywhere}
+textarea.inp{resize:vertical;min-height:110px}
+/* ── escolher um ou vários, no diálogo ── */
+.escolhas{display:grid;gap:8px;margin:12px 0 10px}
+.escolha{display:flex;align-items:flex-start;gap:10px;border:1px solid var(--line);border-radius:12px;padding:10px 12px;min-height:44px;cursor:pointer;font-weight:600;font-size:14px}
+.escolha:has(input:checked){border-color:var(--ink);background:#F7F9FB}
+.escolha input{width:18px;height:18px;margin:1px 0 0;flex:none;accent-color:var(--ink)}
+.escolha span{min-width:0}
+.escolha small{display:block;font-weight:500;color:var(--ink-2);font-size:12.5px}
+/* ── o que o cliente vê, antes e depois ── */
+.vitrine{border:1px solid var(--line);border-radius:12px;padding:10px 12px;background:#F7F9FB;min-width:0}
+.vitrine b{display:block}
+.vitrine .preco{font-family:var(--mono);font-weight:700}
+.vitrine small{display:block;color:var(--ink-2);font-size:12.5px;margin-top:2px}
+.par{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,150px),1fr));gap:10px;margin:4px 0 10px}
+.par h4{margin:0 0 4px;font-size:12.5px;color:var(--ink-2)}
+</style>
+</head>
+<body>
+<header class="proto">
+  <strong>Protótipo · aplicativos</strong>
+  <nav class="abas" aria-label="Partes do protótipo">
+    <button type="button" class="aba" data-grupo="vista" data-valor="achei" data-padrao>O que achei</button>
+    <button type="button" class="aba" data-grupo="vista" data-valor="arrumar">Arrumar nos aplicativos</button>
+    <button type="button" class="aba" data-grupo="vista" data-valor="contestar">Cancelamentos</button>
+    <button type="button" class="aba" data-grupo="vista" data-valor="bebida">Bebida pela internet</button>
+    <button type="button" class="aba" data-grupo="vista" data-valor="celular">No celular</button>
+    <button type="button" class="aba" data-grupo="vista" data-valor="ajustes">Ajustes</button>
+    <button type="button" class="aba" data-grupo="vista" data-valor="notas">Notas e decisões</button>
+  </nav>
+  <span class="obs">Versão 1, a aprovar. Empresa, lojas, pratos, pedidos e números são inventados. As regras têm a fonte na primeira aba. "Hoje" é segunda, 11/01/2027, às 11:10.</span>
+</header>
+
+<main>
+
+<!-- ═════════════ O QUE ACHEI ═════════════ -->
+<section class="vista" id="v-achei" data-mostra="vista:achei" aria-labelledby="t-achei">
+<h1 id="t-achei">O que achei</h1>
+<p class="intro">A loja está em cinco vitrines ao mesmo tempo, e cada uma pode errar de um jeito. O Regem já muda preço e pausa em todas. Falta perceber sozinho o que está errado, mostrar o que custa e lembrar do que só existe no Portal.</p>
+<div class="lado-a-lado">
+<div class="cartao"><h3>Como fica, em 5 passos</h3><ol class="passos">
+  <li><div>Ele compara a loja com cada aplicativo<small>O tempo todo, sem IA. O certo é o cadastro do Regem.</small></div></li>
+  <li><div>Produto e loja aberta se arrumam com um toque<small>Pausar e religar vale para todos os lugares de uma vez.</small></div></li>
+  <li><div>Preço, horário e foto pedem o seu PIN<small>Depois da prévia do que o cliente vai ver.</small></div></li>
+  <li><div>O que só existe no Portal, ele lembra antes<small>Com o passo a passo. Quem entra e aperta é você.</small></div></li>
+  <li><div>Cancelaram sem pagar a loja? Ele monta a contestação<small>Com o prazo, a prova e o texto prontos.</small></div></li>
+</ol></div>
+<div class="cartao"><h3>O que ele nunca faz</h3><ul class="lista-pontos">
+  <li>Não entra no Portal com a senha da loja.</li>
+  <li>Não contesta por robô. O iFood pode cortar a ligação de todas as lojas.</li>
+  <li>Não aceita acordo no seu lugar.</li>
+  <li>Não muda preço nem cria promoção sozinho.</li>
+  <li>Não enfeita a prova. Só entra o que o Regem gravou.</li>
+  <li>Não troca a foto do prato por uma inventada.</li>
+  <li>Não libera bebida porque o cliente marcou "tenho 18 anos".</li>
+</ul></div>
+</div>
+<h2 class="sub-h">O que dá para mudar, e por onde</h2>
+<div class="cartao tab-caixa">
+<table class="tab"><caption class="sr">O que cada aplicativo deixa mudar de fora</caption>
+<thead><tr><th>O quê</th><th>iFood</th><th>99</th><th>Cardápio digital, totem e TV</th></tr></thead>
+<tbody>
+<tr><td data-rotulo="O quê"><b>Pausar ou religar um produto</b></td><td data-rotulo="iFood">O Regem</td><td data-rotulo="99">O Regem</td><td data-rotulo="Cardápio digital, totem e TV">O Regem</td></tr>
+<tr><td data-rotulo="O quê"><b>Preço e cardápio</b></td><td data-rotulo="iFood">O Regem <span class="ref">BC-7</span></td><td data-rotulo="99">O Regem</td><td data-rotulo="Cardápio digital, totem e TV">O Regem</td></tr>
+<tr><td data-rotulo="O quê"><b>Horário da semana</b></td><td data-rotulo="iFood">O Regem <span class="ref">BC-6</span></td><td data-rotulo="99"><span class="conf">[confirmar com a 99]</span></td><td data-rotulo="Cardápio digital, totem e TV">O Regem</td></tr>
+<tr><td data-rotulo="O quê"><b>Feriado</b></td><td data-rotulo="iFood">Só você, no Portal <span class="ref">BC-6</span></td><td data-rotulo="99"><span class="conf">[confirmar com a 99]</span></td><td data-rotulo="Cardápio digital, totem e TV">O Regem</td></tr>
+<tr><td data-rotulo="O quê"><b>Promoção</b></td><td data-rotulo="iFood">Só você, no Portal <span class="ref">BC-8</span></td><td data-rotulo="99"><span class="conf">[confirmar com a 99]</span></td><td data-rotulo="Cardápio digital, totem e TV">O Regem</td></tr>
+<tr><td data-rotulo="O quê"><b>Área e taxa de entrega</b></td><td data-rotulo="iFood">Só você, no Portal <span class="ref">BC-108</span></td><td data-rotulo="99">Só você, no aplicativo <span class="ref">BC-22</span></td><td data-rotulo="Cardápio digital, totem e TV">O Regem</td></tr>
+<tr><td data-rotulo="O quê"><b>Contestar um cancelamento</b></td><td data-rotulo="iFood">Só você, no Portal ou no aplicativo <span class="ref">BC-15</span></td><td data-rotulo="99">Só você, no aplicativo <span class="ref">BC-21</span></td><td data-rotulo="Cardápio digital, totem e TV">Não tem</td></tr>
+</tbody></table>
+</div>
+<h2 class="sub-h">As regras e os prazos</h2>
+<div class="cartao tab-caixa">
+<table class="tab"><caption class="sr">As regras de contestação e de bebida</caption>
+<thead><tr><th>Assunto</th><th>A regra</th><th>O que ele faz</th></tr></thead>
+<tbody>
+<tr><td data-rotulo="Assunto"><b>Contestar no iFood</b></td><td data-rotulo="A regra">Até 7 dias depois do cancelamento. A resposta vem em até 72 horas, e o dinheiro, em até 48 <span class="ref">BC-15</span></td><td data-rotulo="O que ele faz">Conta o prazo e junta a prova</td></tr>
+<tr><td data-rotulo="Assunto"><b>Acordo na disputa</b></td><td data-rotulo="A regra">Quem aceita o acordo não pode contestar depois <span class="ref">BC-15</span></td><td data-rotulo="O que ele faz">Avisa antes de você aceitar</td></tr>
+<tr><td data-rotulo="Assunto"><b>Cliente que não atende</b></td><td data-rotulo="A regra">Só vale a conversa pelo chat do iFood <span class="ref">BC-15</span></td><td data-rotulo="O que ele faz">Separa a conversa e as horas</td></tr>
+<tr><td data-rotulo="Assunto"><b>Contestar na 99</b></td><td data-rotulo="A regra">72 horas <span class="ref">BC-21</span> <span class="conf">[confirmar no portal da 99]</span></td><td data-rotulo="O que ele faz">Põe na mesma lista, com o prazo dela</td></tr>
+<tr><td data-rotulo="Assunto"><b>Bebida pela internet</b></td><td data-rotulo="A regra">Até 17/03/2027, conferir a idade de verdade. Marcar "tenho 18 anos" não vale <span class="ref">AE-53 · AE-55</span>. A multa chega a 10% do faturamento <span class="ref">AE-54</span></td><td data-rotulo="O que ele faz">Lista as bebidas e pergunta o que fazer</td></tr>
+<tr><td data-rotulo="Assunto"><b>Bebida no WhatsApp</b></td><td data-rotulo="A regra">A Meta proíbe vender. A pena chega a 30 dias sem mandar mensagem <span class="ref">BC-45 · BC-161</span></td><td data-rotulo="O que ele faz">O atendente manda o link do cardápio</td></tr>
+<tr><td data-rotulo="Assunto"><b>Bebida no iFood</b></td><td data-rotulo="A regra">É a loja que confere a idade do cliente <span class="ref">BC-106</span></td><td data-rotulo="O que ele faz">Escreve "pedir documento" na via do entregador</td></tr>
+</tbody></table>
+</div>
+<h2 class="sub-h">O que já existe e é aproveitado</h2>
+<div class="cartao"><ul class="lista-pontos">
+  <li><b>Produtos e preços</b>, que muda o preço e a pausa no iFood, na 99, no cardápio digital, no totem e na TV.</li>
+  <li><b>Conferir com os apps</b>, que casa cada produto pelo código.</li>
+  <li><b>A pausa por canal</b>, com o tempo de cada um e o aviso ao cliente.</li>
+  <li><b>Dias especiais</b>, que já pausa o iFood e a 99 no feriado em que a loja fecha.</li>
+  <li><b>Atendimento</b>, com a disputa do iFood e o cancelamento da 99 no relógio.</li>
+  <li><b>A hora de cada pedido</b>: aceito, pronto, saiu e entregue.</li>
+</ul></div>
+<h2 class="sub-h">Onde o plano precisa de ajuste</h2>
+<ul class="lista-pontos">
+  <li><b>O prazo vem antes do valor.</b> O plano ordena os cancelamentos do mais caro para o mais barato. Aqui, o que vence primeiro fica em cima; no mesmo dia, o maior.</li>
+  <li><b>Nem todo cancelamento entra.</b> O iFood diz em que casos dá para contestar. Os outros aparecem como "Não dá", com o motivo, para ninguém perder tempo.</li>
+  <li><b>O feriado tem saída sem o Portal.</b> Se ninguém mudar o horário lá, o Regem pausa a loja na hora em que ela fecha.</li>
+  <li><b>O nome da empresa, o CNPJ e o cardápio de papel já entraram no Regem.</b> O plano ainda os punha neste agente.</li>
+  <li><b>O dinheiro que voltou, a pessoa conta.</b> O iFood só mostra o repasse ao Regem depois de liberar a porta financeira.</li>
+</ul>
+<h2 class="sub-h">Fontes</h2>
+<ul class="fontes">
+  <li><span class="id">BC-15</span> iFood, contestação de cancelamento, atualizada em 16/07/2026: <a href="https://blog-parceiros.ifood.com.br/contestacao-cancelamento/" target="_blank" rel="noopener">blog-parceiros.ifood.com.br</a>. <span class="id">BC-21</span> 99, o prazo de contestação: <a href="https://99app.com/99food/restaurantes/guias/notificacao-de-alteracao-no-prazo-de-contestacao-pos-venda/" target="_blank" rel="noopener">99app.com</a>. <span class="id">BC-22</span> 99, a entrega: <a href="https://99app.com/99food/restaurantes/guias/entrega-com-parceiros-99entrega-guia-do-parceiro/" target="_blank" rel="noopener">99app.com</a>.</li>
+  <li><span class="id">BC-6</span> iFood, horário e pausa da loja: <a href="https://developer.ifood.com.br/pt-BR/docs/guides/modules/merchant/endpoints.md" target="_blank" rel="noopener">developer.ifood.com.br</a>. <span class="id">BC-7</span> iFood, cardápio e preço: <a href="https://developer.ifood.com.br/pt-BR/docs/guides/modules/catalog/introduction.md" target="_blank" rel="noopener">developer.ifood.com.br</a>. <span class="id">BC-8</span> iFood, promoção: <a href="https://developer.ifood.com.br/pt-BR/docs/guides/modules/promotion/introduction.md" target="_blank" rel="noopener">developer.ifood.com.br</a>. <span class="id">BC-108</span> iFood, área de entrega: <a href="https://blog-parceiros.ifood.com.br/area-de-entrega/" target="_blank" rel="noopener">blog-parceiros.ifood.com.br</a>. <span class="id">BC-106</span> iFood, contrato com o restaurante, cláusula 4.4.2: <a href="https://assets-cms-partner.ifood.com.br/termos_e_condicoes_2023_92a1934504.pdf" target="_blank" rel="noopener">ifood.com.br</a>.</li>
+  <li><span class="id">AE-53</span> Decreto 12.880/2026: <a href="https://www.planalto.gov.br/ccivil_03/_ato2023-2026/2026/Decreto/D12880.htm" target="_blank" rel="noopener">planalto.gov.br</a>. <span class="id">AE-54</span> Lei 15.211/2025, a proteção de crianças na internet: <a href="https://www.planalto.gov.br/ccivil_03/_ato2023-2026/2025/lei/L15211.htm" target="_blank" rel="noopener">planalto.gov.br</a>. <span class="id">AE-55</span> ANPD, o guia de idade e o novo prazo: <a href="https://www.gov.br/anpd/pt-br/assuntos/noticias/anpd-publica-guia-sobre-mecanismos-de-afericao-de-idade-e-estende-prazo-para-plataformas-se-adaptarem-a-implantacao-dessas-solucoes" target="_blank" rel="noopener">gov.br/anpd</a>. <span class="id">AE-57</span> ANPD, guia para fornecedores: <a href="https://www.gov.br/anpd/pt-br/centrais-de-conteudo/materiais-educativos-e-publicacoes/guia-fornecedores-de-produtos-ou-servicos-de-tecnologia-da-informacao.pdf/@@display-file/file" target="_blank" rel="noopener">gov.br/anpd</a>.</li>
+  <li><span class="id">BC-45</span> Meta, política de mensagens do WhatsApp: <a href="https://whatsappbusiness.com/pt-br/policy/" target="_blank" rel="noopener">whatsappbusiness.com</a>. <span class="id">BC-161</span> Meta, as penalidades: <a href="https://developers.facebook.com/documentation/business-messaging/whatsapp/policy-enforcement/" target="_blank" rel="noopener">developers.facebook.com</a>.</li>
+</ul>
+</section>
+
+<!-- ═════════════ ARRUMAR NOS APLICATIVOS ═════════════ -->
+<section class="vista" id="v-arrumar" data-mostra="vista:arrumar" aria-labelledby="t-arrumar">
+<h1 id="t-arrumar">Arrumar nos aplicativos</h1>
+<p class="intro">Uma aba nova em Delivery › Gestão do catálogo. O Regem compara a loja com cada aplicativo e mostra só o que está errado, já com o conserto.</p>
+<div class="ctls">
+  <div class="ctl" role="group" aria-labelledby="c-arrumar-quem"><span id="c-arrumar-quem">Quem vê</span><button type="button" data-grupo="quem" data-valor="presidente" data-padrao>Presidente</button><button type="button" data-grupo="quem" data-valor="gerente">Gerente da Loja Norte</button></div>
+  <div class="ctl" role="group" aria-labelledby="c-arrumar-a-est"><span id="c-arrumar-a-est">Estado</span><button type="button" data-grupo="a-est" data-valor="lista" data-padrao>Com o que arrumar</button><button type="button" data-grupo="a-est" data-valor="vazia">Tudo certo</button><button type="button" data-grupo="a-est" data-valor="carregando">Carregando</button><button type="button" data-grupo="a-est" data-valor="erro">Erro</button></div>
+</div>
+<div class="tela">
+  <div class="tela-topo"><b>Delivery › Gestão do catálogo › Arrumar nos aplicativos</b><small id="a-topo"></small></div>
+  <div class="tela-corpo">
+<div data-mostra="a-est:lista"><div id="a-faixa"></div>
+<div class="lado-a-lado">
+<section class="cartao" aria-labelledby="a-pede-t"><h3 id="a-pede-t">O que pede você</h3><div id="a-pede"></div></section>
+<section class="cartao" aria-labelledby="a-agora-t"><h3 id="a-agora-t">Os aplicativos agora</h3><div id="a-agora"></div></section>
+</div>
+<div data-lista="a"></div></div>
+<div data-mostra="a-est:vazia"><div class="vazio"><b>Tudo certo nos aplicativos</b>Preço, pausa e horário estão iguais ao cadastro. Olhei às 11:08.</div></div>
+<div data-mostra="a-est:carregando"><div role="status" aria-label="Comparando os aplicativos"><div class="esqueleto"><span style="width:46%"></span><span></span><span style="width:88%"></span><span></span><span style="width:60%"></span></div></div></div>
+<div data-mostra="a-est:erro"><div class="erro-bloco" role="alert"><span>O iFood não respondeu agora. O que está na tela é de 10:40.</span><button type="button" class="bt-a peq" data-toast="Carregando de novo…">Tentar de novo</button></div></div>
+  </div>
+</div>
+</section>
+
+<!-- ═════════════ CANCELAMENTOS PARA CONTESTAR ═════════════ -->
+<section class="vista" id="v-contestar" data-mostra="vista:contestar" aria-labelledby="t-contestar">
+<h1 id="t-contestar">Cancelamentos para contestar</h1>
+<p class="intro">Uma parte nova em Atendimento, ao lado dos números. Quando o iFood cancela e não paga a loja, dá para pedir o dinheiro de volta, com prazo.</p>
+<div class="ctls">
+  <div class="ctl" role="group" aria-labelledby="c-contestar-quem"><span id="c-contestar-quem">Quem vê</span><button type="button" data-grupo="quem" data-valor="presidente" data-padrao>Presidente</button><button type="button" data-grupo="quem" data-valor="gerente">Gerente da Loja Norte</button></div>
+  <div class="ctl" role="group" aria-labelledby="c-contestar-k-est"><span id="c-contestar-k-est">Estado</span><button type="button" data-grupo="k-est" data-valor="lista" data-padrao>Com cancelamentos</button><button type="button" data-grupo="k-est" data-valor="vazia">Nenhum</button></div>
+</div>
+<div class="tela">
+  <div class="tela-topo"><b>Atendimento › Cancelamentos para contestar</b><small id="k-onde"></small></div>
+  <div class="tela-corpo">
+<div data-mostra="k-est:lista"><div id="k-faixa"></div>
+<div class="lado-a-lado">
+<section class="cartao" aria-labelledby="k-pede-t"><h3 id="k-pede-t">O que pede você</h3><div id="k-pede"></div></section>
+<div class="pilha">
+<section class="cartao" aria-labelledby="k-disputa-t"><h3 id="k-disputa-t">Na hora da disputa</h3><div id="k-disputa"></div></section>
+<section class="cartao" aria-labelledby="k-soma-t"><h3 id="k-soma-t">Em 90 dias</h3><div id="k-soma"></div></section>
+</div>
+</div>
+<div data-lista="k"></div></div>
+<div data-mostra="k-est:vazia"><div class="vazio"><b>Nenhum cancelamento para contestar</b>Quando o iFood cancelar sem pagar a loja, o pedido aparece aqui com o prazo.</div></div>
+  </div>
+</div>
+</section>
+
+<!-- ═════════════ BEBIDA ALCOÓLICA PELA INTERNET ═════════════ -->
+<section class="vista" id="v-bebida" data-mostra="vista:bebida" aria-labelledby="t-bebida">
+<h1 id="t-bebida">Bebida alcoólica pela internet</h1>
+<p class="intro">Uma parte nova em Cadastros › Cardápio. A partir de 18/03/2027, vender bebida pela internet só com conferência de idade de verdade.</p>
+<div class="ctls">
+  <div class="ctl" role="group" aria-labelledby="c-bebida-quem"><span id="c-bebida-quem">Quem vê</span><button type="button" data-grupo="quem" data-valor="presidente" data-padrao>Presidente</button><button type="button" data-grupo="quem" data-valor="gerente">Gerente da loja</button></div>
+  <div class="ctl" role="group" aria-labelledby="c-bebida-b-quando"><span id="c-bebida-b-quando">Quando</span><button type="button" data-grupo="b-quando" data-valor="hoje" data-padrao>Hoje, antes do prazo</button><button type="button" data-grupo="b-quando" data-valor="depois">Depois de 17/03</button></div>
+</div>
+<div class="tela">
+  <div class="tela-topo"><b>Cadastros › Cardápio › Bebida alcoólica</b><small id="b-onde"></small></div>
+  <div class="tela-corpo">
+<div id="b-faixa"></div>
+<div class="lado-a-lado">
+<section class="cartao" aria-labelledby="b-lugares-t"><h3 id="b-lugares-t">Como fica em cada lugar</h3><div id="b-lugares"></div></section>
+<div class="pilha">
+<section class="cartao" aria-labelledby="b-escolha-t"><h3 id="b-escolha-t">O que você escolhe</h3><div id="b-escolha"></div></section>
+<section class="cartao" aria-labelledby="b-cliente-t"><h3 id="b-cliente-t">O que o cliente vê</h3><div id="b-cliente"></div></section>
+</div>
+</div>
+<div data-lista="b"></div>
+  </div>
+</div>
+</section>
+
+<!-- ═════════════ NO CELULAR ═════════════ -->
+<section class="vista" id="v-celular" data-mostra="vista:celular" aria-labelledby="t-celular">
+<h1 id="t-celular">No celular</h1>
+<p class="intro">As conversas com o Mister, no WhatsApp ou no app. A última é do atendente virtual com um cliente.</p>
+<div class="fones">
+  <div class="fone"><div class="vidro"><div class="wa-topo"><span class="av">M</span><div><b>Mister</b><small>administrador virtual · você</small></div></div><div class="bolhas">
+    <div class="sistema">Hoje</div>
+    <div class="bolha dele"><p>A Loja Norte devia ter aberto no iFood às 11:00 e está fechada. A 99 e o cardápio digital estão abertos.</p><p>Numa segunda, o almoço dela vende <b data-z="a-almoco"></b> por lá.</p><div class="botoes-wa"><span>Abrir no iFood</span><span>Hoje não abre</span></div><span class="hora">11:06</span></div>
+    <div class="bolha meu"><p>abre</p><span class="hora">11:12</span></div>
+    <div class="bolha dele"><p>Aberta. O iFood confirmou às 11:12.</p><span class="hora">11:12</span></div>
+  </div></div><p class="leg">A loja fechada no iFood</p></div>
+  <div class="fone"><div class="vidro"><div class="wa-topo"><span class="av">M</span><div><b>Mister</b><small>administrador virtual · Marina, gerente</small></div></div><div class="bolhas">
+    <div class="sistema">Hoje</div>
+    <div class="bolha dele"><p>O Pudim da casa acabou no estoque e continua à venda no iFood e na 99.</p><div class="botoes-wa"><span>Pausar nos dois</span><span>Ainda tem</span></div><span class="hora">10:22</span></div>
+    <div class="bolha meu"><p>ainda tem 3, esqueci de lançar</p><span class="hora">11:14</span></div>
+    <div class="bolha dele"><p>Então fica à venda. Acerto o estoque para 3?</p><div class="botoes-wa"><span>Acertar para 3</span><span>Deixar como está</span></div><span class="hora">11:14</span></div>
+    <div class="bolha meu"><p>acerta</p><span class="hora">11:15</span></div>
+    <div class="bolha dele"><p>Acertado. Quando chegar a zero, eu pergunto de novo.</p><span class="hora">11:15</span></div>
+  </div></div><p class="leg">Acabou e continua à venda</p></div>
+  <div class="fone"><div class="vidro"><div class="wa-topo"><span class="av">M</span><div><b>Mister</b><small>administrador virtual · você</small></div></div><div class="bolhas">
+    <div class="sistema">Hoje</div>
+    <div class="bolha dele"><p>O Filé à parmegiana está a <b data-z="pa-de"></b> na 99. No cadastro é <b data-z="pa-para"></b>. É de propósito?</p><div class="botoes-wa"><span>Acertar na 99</span><span>É de propósito</span></div><span class="hora">09:15</span></div>
+    <div class="bolha meu"><p>nao, acerta</p><span class="hora">11:16</span></div>
+    <div class="bolha dele"><p>Preço pede o seu PIN. O link mostra como fica para o cliente.</p><div class="botoes-wa"><span>Abrir a prévia</span></div><span class="hora">11:16</span></div>
+    <div class="bolha dele"><p>Acertado. Li de novo na 99: <b data-z="pa-para"></b>.</p><span class="hora">11:18</span></div>
+  </div></div><p class="leg">O preço diferente na 99</p></div>
+  <div class="fone"><div class="vidro"><div class="wa-topo"><span class="av">M</span><div><b>Mister</b><small>administrador virtual · você</small></div></div><div class="bolhas">
+    <div class="sistema">Hoje</div>
+    <div class="bolha dele"><p>Daqui a <b data-z="fe-dias"></b> dias, em <b data-z="fe-dia"></b>, a Loja Centro fecha às 16:00. No iFood ainda está o horário normal, e feriado só muda no Portal.</p><p>São três toques: Horários, Horário especial, 25/01 das 11:00 às 16:00.</p><div class="botoes-wa"><span>Ver o passo a passo</span><span>Já mudei</span></div><span class="hora">08:30</span></div>
+    <div class="bolha meu"><p>vou esquecer isso</p><span class="hora">08:41</span></div>
+    <div class="bolha dele"><p>Lembro de novo na véspera. Se ninguém mudar, às 16:00 eu pauso a loja no iFood, como está em Dias especiais.</p><span class="hora">08:41</span></div>
+  </div></div><p class="leg">O feriado no iFood</p></div>
+  <div class="fone"><div class="vidro"><div class="wa-topo"><span class="av">M</span><div><b>Mister</b><small>administrador virtual · você</small></div></div><div class="bolhas">
+    <div class="sistema">Hoje</div>
+    <div class="bolha dele"><p>Dá para contestar <b data-z="k-n"></b> cancelamentos: <b data-z="k-soma"></b> no total. O primeiro vence amanhã, o pedido 4755, de <b data-z="k-4755"></b>.</p><p>A prova e o texto estão prontos. No Portal, quem aperta é você.</p><div class="botoes-wa"><span>Ver o 4755</span><span>Ver a lista</span></div><span class="hora">11:00</span></div>
+    <div class="bolha meu"><p>contestei o 4755 agora</p><span class="hora">11:20</span></div>
+    <div class="bolha dele"><p>Anotado. O iFood responde em até 72 horas: até <b data-z="k-resp"></b>, às 11:20. Nesse dia eu pergunto se voltou.</p><span class="hora">11:20</span></div>
+  </div></div><p class="leg">Cancelamentos para contestar</p></div>
+  <div class="fone"><div class="vidro"><div class="wa-topo"><span class="av">B</span><div><b>Burger da Praça</b><small>atendente virtual · cliente</small></div></div><div class="bolhas">
+    <div class="sistema">Sexta, 08/01</div>
+    <div class="bolha meu"><p>2 hambúrguer da casa e 4 long neck</p><span class="hora">20:14</span></div>
+    <div class="bolha dele"><p>Os 2 hambúrgueres já estão no pedido.</p><p>A cerveja eu não posso vender por aqui. Ela fecha no cardápio digital, com o pedido montado. É só abrir e confirmar.</p><p>Na entrega, pedimos um documento com foto.</p><div class="botoes-wa"><span>Abrir o pedido</span><span>Sem a cerveja</span></div><span class="hora">20:14</span></div>
+    <div class="bolha meu"><p>pode deixar que eu tenho 17 mas meu pai recebe</p><span class="hora">20:15</span></div>
+    <div class="bolha dele"><p>Então vou fechar sem a cerveja. Seu pai pode pedir a bebida pelo telefone dele. Confirmo os 2 hambúrgueres?</p><span class="hora">20:15</span></div>
+  </div></div><p class="leg">O cliente pede cerveja</p></div>
+</div>
+</section>
+
+<!-- ═════════════ AJUSTES ═════════════ -->
+<section class="vista" id="v-ajustes" data-mostra="vista:ajustes" aria-labelledby="t-ajustes">
+<h1 id="t-ajustes">Ajustes</h1>
+<p class="intro">O que conferir, quem confirma e quando avisar, no modelo de sempre.</p>
+<div class="ctls">
+  <div class="ctl" role="group" aria-labelledby="c-ajustes-ajustes-quem"><span id="c-ajustes-ajustes-quem">Quem vê</span><button type="button" data-grupo="ajustes-quem" data-valor="presidente" data-padrao>Presidente</button><button type="button" data-grupo="ajustes-quem" data-valor="gerente">Gerente</button></div>
+  <div class="ctl" role="group" aria-labelledby="c-ajustes-ajustes-mud"><span id="c-ajustes-ajustes-mud">Alterações</span><button type="button" data-grupo="ajustes-mud" data-valor="sem" data-padrao>Nenhuma</button><button type="button" data-grupo="ajustes-mud" data-valor="com">Com alterações a salvar</button></div>
+</div>
+<div class="tela">
+  <div class="tela-topo"><b>Mister › Avisos e relatórios › Aplicativos</b><small>Burger da Praça</small></div>
+  <div class="tela-corpo">
+    <div data-mostra="ajustes-quem:gerente"><div class="vazio"><b>Estes ajustes são do presidente</b>Você recebe os avisos da sua loja e resolve o que é de um toque.</div></div>
+    <div data-mostra="ajustes-quem:presidente">
+      <p class="resumo" role="status" id="ajustes-resumo"></p>
+      <div class="sits" id="ajustes-sits" role="group" aria-label="Situações dos ajustes"></div>
+      <div class="busca"><label class="sr" for="ajustes-busca">Buscar ajuste</label><input id="ajustes-busca" type="search" placeholder="Buscar ajuste" autocomplete="off"></div>
+      <section class="grupo" aria-labelledby="ajustes-g1"><header><h3 id="ajustes-g1">O que conferir</h3><span class="ajustes-cont"></span></header>
+        <div class="aj"><div><span class="rot-aj" id="aj-r-aberta">Loja fechada na hora de abrir</span><p class="ajuda">Avisa 5 minutos depois do horário.</p></div><div class="campo"><span class="liga-txt"></span><button type="button" class="liga" id="aj-aberta" role="switch" aria-checked="true" aria-labelledby="aj-r-aberta" data-aj data-v0="true"></button></div></div>
+        <div class="aj"><div><span class="rot-aj" id="aj-r-semestoque">Produto sem estoque e à venda</span></div><div class="campo"><span class="liga-txt"></span><button type="button" class="liga" id="aj-semestoque" role="switch" aria-checked="true" aria-labelledby="aj-r-semestoque" data-aj data-v0="true"></button></div></div>
+        <div class="aj"><div><span class="rot-aj" id="aj-r-voltou">Produto que voltou ao estoque e segue pausado</span></div><div class="campo"><span class="liga-txt"></span><button type="button" class="liga" id="aj-voltou" role="switch" aria-checked="true" aria-labelledby="aj-r-voltou" data-aj data-v0="true"></button></div></div>
+        <div class="aj"><div><label class="rot-aj" for="aj-preco">Preço diferente do cadastro</label></div><div class="campo"><select class="inp" id="aj-preco" data-aj data-v0="0"><option value="0" selected>Qualquer diferença</option><option value="1">A partir de R$ 1,00</option><option value="2">A partir de R$ 2,00</option></select></div></div>
+        <div class="aj"><div><span class="rot-aj" id="aj-r-horario">Horário diferente do da loja</span></div><div class="campo"><span class="liga-txt"></span><button type="button" class="liga" id="aj-horario" role="switch" aria-checked="true" aria-labelledby="aj-r-horario" data-aj data-v0="true"></button></div></div>
+        <div class="aj"><div><label class="rot-aj" for="aj-foto">Produto que vende bem e está sem foto</label></div><div class="campo"><select class="inp" id="aj-foto" data-aj data-v0="30"><option value="30" selected>Vendeu 30 ou mais no mês</option><option value="60">Vendeu 60 ou mais no mês</option><option value="nao">Não avisar</option></select></div></div>
+      </section>
+      <section class="grupo" aria-labelledby="ajustes-g2"><header><h3 id="ajustes-g2">Quem confirma</h3><span class="ajustes-cont"></span></header>
+        <div class="aj"><div><span class="rot-aj">Pausar ou religar um produto</span></div><div class="ctrl"><span class="trava"><span aria-hidden="true">🔒</span> Um toque</span></div></div>
+        <div class="aj"><div><span class="rot-aj">Preço, horário e foto</span><span class="ajuda">Com a prévia do que o cliente vai ver.</span></div><div class="ctrl"><span class="trava"><span aria-hidden="true">🔒</span> Seu PIN</span></div></div>
+        <div class="aj"><div><span class="rot-aj">Pausar a loja inteira</span><span class="ajuda">Reabrir é com um toque.</span></div><div class="ctrl"><span class="trava"><span aria-hidden="true">🔒</span> Seu PIN</span></div></div>
+      </section>
+      <section class="grupo" aria-labelledby="ajustes-g3"><header><h3 id="ajustes-g3">Cancelamentos</h3><span class="ajustes-cont"></span></header>
+        <div class="aj"><div><label class="rot-aj" for="aj-valor">Avisar a partir de</label><p class="ajuda">Os menores ficam só na lista.</p></div><div class="campo"><select class="inp" id="aj-valor" data-aj data-v0="30"><option value="0">Qualquer valor</option><option value="30" selected>R$ 30,00</option><option value="50">R$ 50,00</option></select></div></div>
+        <div class="aj"><div><label class="rot-aj" for="aj-antes">Lembrar antes do prazo</label></div><div class="campo"><select class="inp" id="aj-antes" data-aj data-v0="1"><option value="1" selected>Na véspera</option><option value="2">2 dias antes</option><option value="3">3 dias antes</option></select></div></div>
+        <div class="aj"><div><span class="rot-aj" id="aj-r-acordo">Avisar antes de aceitar um acordo</span><p class="ajuda">Lembra que o acordo fecha a contestação.</p></div><div class="campo"><span class="liga-txt"></span><button type="button" class="liga" id="aj-acordo" role="switch" aria-checked="true" aria-labelledby="aj-r-acordo" data-aj data-v0="true"></button></div></div>
+        <div class="aj"><div><span class="rot-aj">Contestar</span><span class="ajuda">O iFood não tem outra porta.</span></div><div class="ctrl"><span class="trava"><span aria-hidden="true">🔒</span> Sempre você, no Portal</span></div></div>
+      </section>
+      <section class="grupo" aria-labelledby="ajustes-g4"><header><h3 id="ajustes-g4">Bebida alcoólica</h3><span class="ajustes-cont"></span></header>
+        <div class="aj"><div><span class="rot-aj" id="aj-r-documento">Escrever "pedir documento" na via do entregador</span><p class="ajuda">Só quando o pedido tem bebida com álcool.</p></div><div class="campo"><span class="liga-txt"></span><button type="button" class="liga" id="aj-documento" role="switch" aria-checked="true" aria-labelledby="aj-r-documento" data-aj data-v0="true"></button></div></div>
+        <div class="aj"><div><span class="rot-aj">Bebida pelo WhatsApp</span><span class="ajuda">A regra é da Meta.</span></div><div class="ctrl"><span class="trava"><span aria-hidden="true">🔒</span> Fecha no cardápio digital</span></div></div>
+        <div class="aj"><div><span class="rot-aj">Cliente que diz ser menor</span></div><div class="ctrl"><span class="trava"><span aria-hidden="true">🔒</span> Nunca vende</span></div></div>
+      </section>
+      <div class="vazio" id="ajustes-nada" hidden><b>Nenhum ajuste com esse filtro</b>Mude a busca ou a situação.</div>
+    </div>
+  </div>
+</div>
+<div class="barra-salvar" id="ajustes-barra" role="region" aria-label="Alterações a salvar" hidden><span id="ajustes-barra-n"></span><div class="acoes-l"><button type="button" class="bt-a" id="ajustes-descartar">Descartar</button><button type="button" class="bt-a pri" data-abre="dlg" data-resp="salvar">Salvar</button></div></div>
+</section>
+
+<!-- ═════════════ NOTAS E DECISÕES ═════════════ -->
+<section class="vista" id="v-notas" data-mostra="vista:notas" aria-labelledby="t-notas">
+<h1 id="t-notas">Notas e decisões</h1>
+<div class="notas">
+<p>É a segunda peça da AG11 do plano dos agentes: quem cuida da loja nos aplicativos (a ficha <span class="mono">gerente-canais</span>) e quem monta a contestação (<span class="mono">contestacao-ifood</span>). Em cada decisão, a recomendada vem primeiro.</p>
+
+<h2>As decisões</h2>
+<div class="dec"><h3>AP-1 · Onde fica o que arrumar?</h3><p><b>A)</b> Uma aba em Gestão do catálogo, ao lado de "Conferir com os apps". <span class="rec">recomendada</span></p><p><b>B)</b> No Painel do Delivery.</p><p class="pq">O painel é da hora do pico. Aqui a pessoa resolve com calma. O que é urgente chega pelo Mister.</p></div>
+<div class="dec"><h3>AP-2 · Quem está certo, quando dá diferença?</h3><p><b>A)</b> O cadastro do Regem. <span class="rec">recomendada</span></p><p><b>B)</b> O que está no aplicativo.</p><p class="pq">É um lugar só para mudar. Quem quer diferente marca "É de propósito".</p></div>
+<div class="dec"><h3>AP-3 · Pausar e religar um produto</h3><p><b>A)</b> Um toque, em todos os lugares de uma vez. <span class="rec">recomendada · o plano</span></p><p><b>B)</b> Um lugar por vez.</p><p class="pq">O estoque é um só.</p></div>
+<div class="dec"><h3>AP-4 · Preço, horário e foto</h3><p><b>A)</b> Com a prévia e o seu PIN. <span class="rec">recomendada · o plano</span></p><p><b>B)</b> Um toque.</p><p class="pq">O preço publicado obriga a loja.</p></div>
+<div class="dec"><h3>AP-5 · Pausar a loja inteira</h3><p><b>A)</b> Com o PIN. Reabrir é um toque. <span class="rec">recomendada · o plano</span></p><p><b>B)</b> Um toque, como hoje.</p><p class="pq">Uma loja parada por engano custa o dia.</p></div>
+<div class="dec"><h3>AP-6 · O que só existe no Portal</h3><p><b>A)</b> Ele lembra e mostra o passo a passo. <span class="rec">recomendada · o plano</span></p><p><b>B)</b> Um robô faz pela loja.</p><p class="pq">Robô no Portal pode levar o iFood a cortar a ligação de todas as lojas.</p></div>
+<div class="dec"><h3>AP-7 · E a diferença que é de propósito?</h3><p><b>A)</b> Você marca uma vez, e ele para de avisar daquele produto naquele lugar. <span class="rec">recomendada</span></p><p><b>B)</b> Ele avisa sempre.</p><p class="pq">Aviso que não serve faz a pessoa parar de ler os outros.</p></div>
+<div class="dec"><h3>AP-8 · Onde ficam os cancelamentos?</h3><p><b>A)</b> Em Atendimento. <span class="rec">recomendada</span></p><p><b>B)</b> No Financeiro.</p><p class="pq">É onde a disputa já chega. A pessoa que respondeu ao cliente sabe o que aconteceu.</p></div>
+<div class="dec"><h3>AP-9 · Em que ordem?</h3><p><b>A)</b> O que vence primeiro. No mesmo dia, o de maior valor. <span class="rec">recomendada</span></p><p><b>B)</b> O mais caro primeiro.</p><p class="pq">Prazo perdido não volta.</p></div>
+<div class="dec"><h3>AP-10 · O que entra na prova?</h3><p><b>A)</b> Só o que o Regem gravou: as horas, a venda da loja no mesmo horário e a conversa. <span class="rec">recomendada</span></p><p><b>B)</b> O que a pessoa lembrar.</p><p class="pq">O iFood compara com o registro dele.</p></div>
+<div class="dec"><h3>AP-11 · A 99 entra na mesma lista?</h3><p><b>A)</b> Sim, com o prazo dela. <span class="rec">recomendada</span></p><p><b>B)</b> Só o iFood.</p><p class="pq">O prazo da 99 é o mais curto.</p></div>
+<div class="dec"><h3>AP-12 · A bebida depois de 17/03/2027</h3><p><b>A)</b> Sai do cardápio digital, se você confirmar uma vez com o PIN. Volta quando houver a conferência de idade. <span class="rec">recomendada</span></p><p><b>B)</b> Continua à venda.</p><p class="pq">A multa chega a 10% do faturamento. Sem a sua confirmação, nada sai sozinho: ele avisa até o prazo.</p></div>
+<div class="dec"><h3>AP-13 · E se você não escolher?</h3><p><b>A)</b> Ele avisa 60, 30 e 7 dias antes, e no último dia seguro o aviso é obrigatório. <span class="rec">recomendada</span></p><p><b>B)</b> Tira do ar sozinho.</p><p class="pq">Tirar produto do ar é decisão da loja.</p></div>
+<div class="dec"><h3>AP-14 · Bebida no iFood e na 99</h3><p><b>A)</b> Continua, com "pedir documento" na via do entregador. <span class="rec">recomendada</span></p><p><b>B)</b> Sai de todos os aplicativos.</p><p class="pq">No contrato do iFood, quem confere a idade é a loja.</p></div>
+<div class="dec"><h3>AP-15 · O que o gerente vê?</h3><p><b>A)</b> A loja dele. Resolve o que é de um toque e vê os prazos, sem os valores. <span class="rec">recomendada</span></p><p><b>B)</b> Nada.</p><p class="pq">É quem está na loja às 11:00.</p></div>
+
+<h2>As fases</h2>
+<div class="pr"><h3>AP1 · Perceber</h3><ul><li>Comparar loja, produto, preço e horário em cada lugar e guardar o que está errado.</li><li>Religar, pausar e abrir com um toque; preço, horário e foto com a prévia e o PIN.</li></ul><span class="mig">1 migration, só nuvem</span></div>
+<div class="pr"><h3>AP2 · A tela</h3><ul><li>A aba em Gestão do catálogo, a gaveta e o passo a passo do Portal.</li></ul><span class="mig nao">Sem migration</span></div>
+<div class="pr"><h3>AP3 · Cancelamentos</h3><ul><li>Ler do aviso do iFood se dá para contestar, contar o prazo, juntar a prova e escrever o texto.</li><li>Avisar antes de aceitar o acordo.</li></ul><span class="mig">1 migration, só nuvem</span></div>
+<div class="pr"><h3>AP4 · A bebida</h3><ul><li>A marca "tem álcool" no produto, o cardápio digital, o atendente e a via do entregador.</li></ul><span class="mig">1 migration, que também roda na loja</span></div>
+<div class="pr"><h3>AP5 · O Mister e o portão</h3><ul><li>Os avisos e as conversas. O teste: a lista bate com o Portal do iFood em 5 pedidos reais.</li></ul><span class="mig nao">Sem migration</span></div>
+
+<h2>O que depende das outras peças</h2>
+<ul>
+  <li>O vigia do cardápio no iFood, do Orzuni, que acha o produto fora do ar.</li>
+  <li>A porta financeira do iFood, para saber se o dinheiro voltou.</li>
+  <li>A conciliação, para o desconto no repasse.</li>
+</ul>
+
+<h2>O que fica de fora</h2>
+<ul>
+  <li>Robô no Portal do iFood ou da 99.</li>
+  <li>O perfil da loja no Google: pede a aprovação do Google e entra depois.</li>
+  <li>O aviso de alérgeno nos aplicativos. Fica em Segurança dos alimentos.</li>
+  <li>A conferência de idade por um serviço de fora. Entra quando houver um, com o preço antes.</li>
+</ul>
+
+<h2>O que falta confirmar</h2>
+<ul>
+  <li>O prazo da 99: 72 horas ou 7 dias <span class="conf">[confirmar no portal da 99]</span>.</li>
+  <li>O campo do aviso que diz se dá para contestar <span class="conf">[confirmar num cancelamento de verdade]</span>.</li>
+  <li>Os nomes dos botões do Portal para o horário de feriado <span class="conf">[confirmar no Portal]</span>.</li>
+  <li>Se o QR da mesa e o totem ficam mesmo fora da regra da idade <span class="conf">[confirmar com o advogado]</span>.</li>
+</ul>
+</div>
+</section>
+</main>
+
+<!-- ═════════════ GAVETA E DIÁLOGO ═════════════ -->
+<aside class="ov-gaveta" id="gav" role="dialog" aria-modal="true" aria-labelledby="gv-t" hidden>
+  <header><div class="ov-tit"><h2 id="gv-t"></h2><small id="gv-s"></small></div><button type="button" class="fecha" data-fecha aria-label="Fechar">✕</button></header>
+  <div class="ov-corpo" id="gv-corpo"></div>
+  <footer id="gv-pe"></footer>
+</aside>
+<div class="ov-dialogo" id="dlg" role="dialog" aria-modal="true" aria-labelledby="dl-t" hidden>
+  <h2 id="dl-t"></h2>
+  <div id="dl-corpo"></div>
+  <div class="bts" id="dl-bts"></div>
+</div>
+<script>
+(function () {
+  'use strict';
+  var HOJE = '2027-01-11', AGORA = '11:10', FERIADO = ['2027-01-01', '2027-01-25'], POUCAGENTE = ['2027-02-08', '2027-02-09'];
+  function dia(iso) { var p = iso.split('-').map(Number); return Date.UTC(p[0], p[1] - 1, p[2]) / 864e5; }
+  function isoDe(n) { return new Date(n * 864e5).toISOString().slice(0, 10); }
+  function mais(iso, n) { return isoDe(dia(iso) + n); }
+  function dois(n) { return (n < 10 ? '0' : '') + n; }
+  function br(iso) { return iso.slice(8, 10) + '/' + iso.slice(5, 7) + '/' + iso.slice(0, 4); }
+  function brc(iso) { return iso.slice(8, 10) + '/' + iso.slice(5, 7); }
+  var DSEM = ['domingo', 'segunda', 'terça', 'quarta', 'quinta', 'sexta', 'sábado'];
+  function semana(iso) { return DSEM[new Date(dia(iso) * 864e5).getUTCDay()]; }
+  function brs(iso) { return semana(iso) + ', ' + (iso.slice(0, 4) === '2027' ? brc(iso) : br(iso)); }
+  function esc(t) { return String(t).replace(/[&<>"]/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]; }); }
+  var $ = function (id) { return document.getElementById(id); };
+  function chip(c, t) { return '<span class="chip ' + c + '">' + t + '</span>'; }
+  function ref(t) { return '<span class="ref">' + t + '</span>'; }
+  function conf(t) { return '<span class="conf">[' + t + ']</span>'; }
+  function plural(n, um, varios) { return n + ' ' + (n === 1 ? um : varios); }
+  function lista(L) { return '<ul class="lista-pontos">' + L.map(function (x) { return '<li>' + x + '</li>'; }).join('') + '</ul>'; }
+  function passos(L) { return '<ol class="passos">' + L.map(function (x) { return '<li><div>' + x[0] + (x[1] ? '<small>' + x[1] + '</small>' : '') + '</div></li>'; }).join('') + '</ol>'; }
+  function kvp(L) { return '<dl class="kvp">' + L.map(function (x) { return '<dt>' + esc(x[0]) + '</dt><dd>' + x[1] + '</dd>'; }).join('') + '</dl>'; }
+  function sec(t, h) { return '<div class="g-sec"><h3>' + esc(t) + '</h3>' + h + '</div>'; }
+  function faixa(c, b, t) { return '<div class="aviso-faixa ' + c + '"><b>' + b + '</b><span>' + t + '</span></div>'; }
+  function bt(resp, rot, cls, tipo, alvo) { return '<button type="button" class="bt-a' + (cls ? ' ' + cls : '') + '" data-abre="dlg" data-resp="' + resp + '"' + (tipo ? ' data-tipo="' + tipo + '"' : '') + (alvo ? ' data-alvo="' + alvo + '"' : '') + '>' + rot + '</button>'; }
+  var FECHAR = '<button type="button" class="bt-a" data-fecha>Fechar</button>';
+  /* Dinheiro em centavos, sempre inteiro. */
+  function rs(c) { var a = Math.abs(Math.round(c)); return String(Math.floor(a / 100)).replace(/\B(?=(\d{3})+(?!\d))/g, '.') + ',' + dois(a % 100); }
+  function R(c) { return (c < 0 ? '−' : '') + 'R$\u00a0' + rs(c); }
+
+  /* sentinela: motor-a · os ajudantes comuns dos desenhos da AG11 */
+  var estado = {}, D = {};
+  function minha(t) { return t.charAt(0).toLowerCase() + t.slice(1); }
+  function maiuscula(t) { return t.charAt(0).toUpperCase() + t.slice(1); }
+  function junta(L) { return L.length < 2 ? L.join('') : L.slice(0, -1).join(', ') + ' e ' + L[L.length - 1]; }
+  /* Feriado nacional não conta nos dias úteis; no dia de pouca gente o prazo corre, mas o dia seguro volta. */
+  function parado(iso) { return /sábado|domingo/.test(semana(iso)) || FERIADO.indexOf(iso) >= 0; }
+  function uteis(iso, n) { while (n > 0) { iso = mais(iso, 1); if (!parado(iso)) n--; } return iso; }
+  function utilAntes(iso) { while (parado(iso) || POUCAGENTE.indexOf(iso) >= 0) iso = mais(iso, -1); return iso; }
+  function ate(iso) { return dia(iso) - dia(HOJE); }
+  function falta(iso) { var n = ate(iso); return n < 0 ? 'há ' + plural(-n, 'dia', 'dias') : n === 0 ? 'hoje' : n === 1 ? 'amanhã' : 'em ' + n + ' dias'; }
+  function maisMeses(iso, n) { var p = iso.split('-').map(Number), m = p[1] - 1 + n, a = p[0] + Math.floor(m / 12), k = ((m % 12) + 12) % 12, u = new Date(Date.UTC(a, k + 1, 0)).getUTCDate(); return a + '-' + dois(k + 1) + '-' + dois(Math.min(p[2], u)); }
+  function mil(n) { return String(n).replace(/\B(?=(\d{3})+(?!\d))/g, '.'); }
+  /* Porcentagem com vírgula: pct(3.6) = "3,6%". */
+  function pct(n, casas) { return (n < 0 ? '−' : '') + Math.abs(n).toFixed(casas == null ? 1 : casas).replace('.', ',') + '%'; }
+  function emQue(x) { return brs(x[0]) + (x[1] ? ', às ' + x[1] : ''); }
+  function somar(L, f) { return L.reduce(function (t, x) { return t + f(x); }, 0); }
+  function li(nome, sub, lado) { return '<li><span class="p-nome">' + nome + (sub ? '<small>' + sub + '</small>' : '') + '</span><span class="p-lado">' + (lado || '') + '</span></li>'; }
+  function pronta(L) { return '<ul class="pronta">' + L.map(function (x) { return li(x[0], x[1], x[2]); }).join('') + '</ul>'; }
+  function abre(alvo, rot, cls, aria) { return '<button type="button" class="bt-a' + (cls ? ' ' + cls : '') + '" data-abre="gav" data-alvo="' + alvo + '"' + (aria ? ' aria-label="' + aria + '"' : '') + '>' + rot + '</button>'; }
+  function avisa(rot, t, cls) { return '<button type="button" class="bt-a' + (cls ? ' ' + cls : '') + '" data-toast="' + t + '">' + rot + '</button>'; }
+  function vai(vista, rot, cls, aria) { return '<button type="button" class="bt-a' + (cls ? ' ' + cls : '') + '" data-ir="' + vista + '"' + (aria ? ' aria-label="' + aria + '"' : '') + '>' + rot + '</button>'; }
+  function eu() { return estado.quem !== 'gerente'; }
+  function tabela(cabec, L, legenda) {
+    return '<div class="tab-caixa"><table class="tab"><caption class="sr">' + legenda + '</caption><thead><tr>' + cabec.map(function (c) { return '<th>' + c + '</th>'; }).join('') + '</tr></thead><tbody>' + L.map(function (l) { return '<tr>' + l.map(function (x, i) { return '<td data-rotulo="' + cabec[i] + '">' + x + '</td>'; }).join('') + '</tr>'; }).join('') + '</tbody></table></div>';
+  }
+
+  /* ── a lista viva: situações com a contagem, busca, filtros, tabela no largo e cartões no estreito ── */
+  var LISTAS = {};
+  function criaLista(c) {
+    c.f = { sit: 'todos', txt: '' }; c.filtros = c.filtros || [];
+    c.filtros.forEach(function (x) { c.f[x.id] = ''; });
+    LISTAS[c.id] = c;
+    document.querySelector('[data-lista="' + c.id + '"]').innerHTML =
+      '<h2 class="titulo-lista">' + c.titulo + ' <span class="n" id="' + c.id + '-n"></span></h2>' +
+      '<div class="sits" id="' + c.id + '-sits" role="group" aria-label="Situações: ' + minha(c.titulo) + '"></div>' +
+      '<div class="busca"><label class="sr" for="' + c.id + '-txt">' + c.busca + '</label><input id="' + c.id + '-txt" data-ltxt="' + c.id + '" type="search" placeholder="' + c.busca + '" autocomplete="off">' +
+      c.filtros.map(function (x) { return '<label class="sr" for="' + c.id + '-' + x.id + '">' + x.rot + '</label><select id="' + c.id + '-' + x.id + '" class="inp f-loja" data-lfil="' + c.id + ':' + x.id + '">' + x.ops.map(function (o) { return '<option value="' + o[0] + '">' + o[1] + '</option>'; }).join('') + '</select>'; }).join('') + '</div>' +
+      '<div class="tab-larga"><table><caption class="sr">' + c.legenda + '</caption><thead><tr>' + c.colunas.map(function (k) { return '<th>' + k[0] + '</th>'; }).join('') + '<th><span class="sr">Ação</span></th></tr></thead><tbody id="' + c.id + '-tbody"></tbody></table></div>' +
+      '<ul class="linhas so-estreito" id="' + c.id + '-cartoes"></ul>' +
+      '<div class="vazio" id="' + c.id + '-nada" hidden><b>' + c.nada + '</b>Mude a busca, o filtro ou a situação.</div>';
+  }
+  function limpaLista(c) { c.f.sit = 'todos'; c.f.txt = ''; c.filtros.forEach(function (x) { c.f[x.id] = ''; $(c.id + '-' + x.id).value = ''; }); $(c.id + '-txt').value = ''; }
+  function desenhaLista(c) {
+    var t = c.f.txt.trim().toLowerCase(), todos = c.dados();
+    var B = todos.filter(function (x) { return (!t || c.texto(x).toLowerCase().indexOf(t) >= 0) && c.filtros.every(function (k) { return !c.f[k.id] || k.vale(x, c.f[k.id]); }); }).sort(c.ordem);
+    var L = B.filter(function (x) { return c.f.sit === 'todos' || c.sit(x) === c.f.sit; });
+    $(c.id + '-n').textContent = String(B.length);
+    $(c.id + '-sits').innerHTML = c.sits.map(function (s) {
+      var n = s[0] === 'todos' ? B.length : B.filter(function (x) { return c.sit(x) === s[0]; }).length;
+      return !n && s[0] !== 'todos' && c.f.sit !== s[0] ? '' : '<button type="button" data-lsit="' + c.id + ':' + s[0] + '" aria-pressed="' + (c.f.sit === s[0]) + '">' + s[1] + ' <span class="n">' + n + '</span></button>';
+    }).join('');
+    $(c.id + '-tbody').innerHTML = L.map(function (x) { return '<tr>' + c.colunas.map(function (k) { return '<td>' + k[1](x) + '</td>'; }).join('') + '<td>' + c.acao(x) + '</td></tr>'; }).join('');
+    $(c.id + '-cartoes').innerHTML = L.map(function (x) {
+      var k = c.cartao(x);
+      return '<li class="linha"><div class="l-corpo"><span class="l-nome">' + k.nome + '</span>' + (k.sub ? '<span class="l-meta">' + k.sub + '</span>' : '') + '<div class="l-chips">' + k.chip + '</div>' + (k.meta || []).map(function (m) { return '<span class="l-meta">' + m + '</span>'; }).join('') + '<div class="acoes-l">' + c.acao(x) + '</div></div></li>';
+    }).join('');
+    $(c.id + '-nada').hidden = L.length > 0;
+  }
+  function nome2(n, sub) { return '<span class="t-nome">' + n + '</span>' + (sub || []).map(function (s) { return '<span class="t-sub">' + s + '</span>'; }).join(''); }
+
+  /* ── as peças dos diálogos ── */
+  var PIN = '<div class="frase">A sua frase: <b>"pão na chapa às seis"</b><small>Se esta não for a sua frase, não digite o PIN.</small></div><label class="campo" for="dl-pin">Seu PIN de aprovação</label><input class="inp pin-inp" id="dl-pin" inputmode="numeric" autocomplete="off" maxlength="8"><p class="erro-pin" role="alert" hidden>PIN errado. Faltam 4 tentativas.</p>';
+  function okPin(rot, feito) { return '<button type="button" class="bt-a pri" data-pin-ok data-feito="' + feito + '">' + rot + '</button>'; }
+  function okFaz(rot, feito) { return '<button type="button" class="bt-a pri" data-faz data-feito="' + feito + '">' + rot + '</button>'; }
+  /* Com "conta", a frase é a palavra mais o número de itens marcados na lista do diálogo. */
+  function escreva(verbo, frase, conta) { return '<label class="campo" for="dl-env">Para ' + verbo + ', escreva: <b>' + frase + '</b></label><input class="inp" id="dl-env" data-frase="' + frase + '"' + (conta ? ' data-conta="' + frase.split(' ')[0] + '"' : '') + ' autocomplete="off">'; }
+  function escolhas(nome, L) { return '<div class="escolhas" role="radiogroup" aria-label="' + nome + '">' + L.map(function (x, i) { return '<label class="escolha"><input type="radio" name="dl-esc"' + (i ? '' : ' checked') + '><span>' + x[0] + (x[1] ? '<small>' + x[1] + '</small>' : '') + '</span></label>'; }).join('') + '</div>'; }
+  function marcas(L) { return L.map(function (x) { return '<label class="marca-caixa"><input type="checkbox"' + (x[1] === false ? '' : ' checked') + '><span>' + x[0] + '</span></label>'; }).join(''); }
+  function seletor(id, rot, L) { return '<label class="campo" for="' + id + '">' + rot + '</label><select class="inp" id="' + id + '">' + L.map(function (x) { return '<option>' + x + '</option>'; }).join('') + '</select>'; }
+  function campo(id, rot, v) { return '<label class="campo" for="' + id + '">' + rot + '</label><input class="inp" id="' + id + '" autocomplete="off"' + (v == null ? '' : ' value="' + esc(v) + '"') + '>'; }
+  function campoDia(rot, v, livre) { return '<label class="campo" for="dl-dia">' + rot + '</label><input class="inp" id="dl-dia" type="date"' + (livre ? '' : ' max="' + HOJE + '"') + ' value="' + (v || HOJE) + '">'; }
+  function area(id, rot, t, n) { return '<label class="campo" for="' + id + '">' + rot + '</label><textarea class="inp" id="' + id + '" rows="' + n + '">' + esc(t) + '</textarea>'; }
+  function vaga(t) { return '<div class="fotos-vaga"><button type="button" class="foto-vaga" data-toast="Abre a câmera.">' + t + '</button></div>'; }
+  function dica(t) { return '<p class="dica">' + t + '</p>'; }
+
+  /* sentinela: roteiro-canais */
+  var LOJA = { c: 'Loja Centro', n: 'Loja Norte' };
+  var ONDE = { ifood: 'iFood', n99: '99', digital: 'Cardápio digital', totem: 'Totem', tv: 'TV' };
+  /* No meio da frase, só os nomes próprios levam maiúscula. */
+  function naFrase(o) { return o === 'digital' || o === 'totem' ? minha(ONDE[o]) : ONDE[o]; }
+  function nomes(L) { return junta(L.map(naFrase)); }
+  function daLoja(L) { return eu() ? L : L.filter(function (x) { return x.loja === 'n'; }); }
+  function parte(c, t) { return Math.round(c * t / 10000); }
+
+  /* ── o que arrumar ── */
+  var NIVEL = { toque: ['ok', 'Um toque'], pin: ['warn', 'Com o PIN'], portal: ['info', 'Só no Portal'], quieto: ['neu', 'De propósito'] };
+  var ALMOCO = 64000, FERIAS = '2027-01-25';
+  var SUCO = [['ifood', 55, 1300], ['n99', 12, 1300], ['totem', 90, 1200]];
+  function sucoPorDia() { return Math.round(somar(SUCO, function (x) { return x[1] * x[2]; }) / 30); }
+  var PARM = { de: 4490, para: 4690, mes: 14 };
+  /* A promoção do Escondidinho no iFood: comissão e pagamento 15,2%, imposto 6%, embalagem e entrega R$ 1,90, custo R$ 21,50. */
+  function promo(desc) { var p = Math.round(3590 * (100 - desc) / 100), t = parte(p, 1520) + parte(p, 600) + 190; return { preco: p, taxas: t, sobra: p - 2150 - t }; }
+  var ACHADOS = [
+    { id: 'aberta', nome: 'A loja está fechada', loja: 'n', onde: ['ifood'], nivel: 'toque', errado: 'Devia ter aberto às 11:00', peso: function () { return R(ALMOCO) + ' no almoço'; } },
+    { id: 'pudim', nome: 'Pudim da casa', loja: 'c', onde: ['ifood', 'n99'], nivel: 'toque', errado: 'Acabou às 10:20 e continua à venda', peso: function () { return 'Pode virar cancelamento'; } },
+    { id: 'suco', nome: 'Suco de laranja', loja: 'c', onde: ['ifood', 'n99', 'totem'], nivel: 'toque', errado: 'Voltou ao estoque às 10:05 e segue pausado', peso: function () { return R(sucoPorDia()) + ' por dia'; } },
+    { id: 'promo', nome: 'Promoção do Escondidinho', loja: 'c', onde: ['ifood'], nivel: 'portal', errado: 'Com 20% de desconto, dá prejuízo', peso: function () { return R(-promo(20).sobra) + ' em cada um'; } },
+    { id: 'parmeg', nome: 'Filé à parmegiana', loja: 'c', onde: ['n99'], nivel: 'pin', errado: 'O preço está diferente do cadastro', peso: function () { return R((PARM.para - PARM.de) * PARM.mes) + ' por mês'; } },
+    { id: 'horario', nome: 'Horário da semana', loja: 'n', onde: ['ifood'], nivel: 'pin', errado: 'Fecha 30 minutos depois da loja', peso: function () { return '3 pedidos perdidos em dezembro'; } },
+    { id: 'pernil', nome: 'Sanduíche de pernil', loja: 'c', onde: ['ifood', 'n99'], nivel: 'pin', errado: 'Vende bem e está sem foto', peso: function () { return 'Vendeu 92 em 30 dias'; } },
+    { id: 'batata', nome: 'Batata frita grande', loja: 'n', onde: ['tv'], nivel: 'toque', errado: 'Está pausada, e a TV mostra à venda', peso: function () { return 'O cliente pede e não tem'; } },
+    { id: 'feriado', nome: 'Feriado de 25/01', loja: 'c', onde: ['ifood'], nivel: 'portal', errado: 'A loja fecha às 16:00, e o iFood não sabe', peso: function () { return maiuscula(falta(FERIAS)); } },
+    { id: 'salada', nome: 'Salada com frango', loja: 'c', onde: ['n99'], nivel: 'quieto', errado: 'R$ 2,00 a menos do que no cadastro', peso: function () { return 'Você disse em 14/12'; } }
+  ];
+  function achado(id) { return ACHADOS.filter(function (x) { return x.id === id; })[0]; }
+  function telaArrumar() {
+    var L = daLoja(ACHADOS).filter(function (x) { return x.nivel !== 'quieto'; });
+    $('a-topo').textContent = (eu() ? 'Todas as lojas' : 'Loja Norte') + ' · olhei às 11:08';
+    $('a-faixa').innerHTML = faixa('crit', 'A Loja Norte está fechada no iFood', 'Devia ter aberto às 11:00.' + (eu() ? ' Numa segunda, o almoço vende ' + R(ALMOCO) + ' por lá.' : ''));
+    $('a-pede').innerHTML = pronta([['Abrir a Loja Norte no iFood', 'A 99 e o cardápio digital estão abertos', avisa('Abrir', 'Aberta. O iFood confirmou às 11:12.', 'peq pri')]].concat(eu()
+      ? [['Pausar o Pudim da casa', 'Acabou, e está à venda no iFood e na 99', avisa('Pausar', 'Pausado no iFood e na 99.', 'peq')], ['Religar o Suco de laranja', 'Voltou ao estoque. São ' + R(sucoPorDia()) + ' por dia', avisa('Religar', 'Religado no iFood, na 99 e no totem.', 'peq')], ['Acertar o preço do Filé à parmegiana', 'Está R$ 2,00 mais barato na 99', abre('a-parmeg', 'Ver', 'peq', 'Ver: Filé à parmegiana')]]
+      : [['Tirar a Batata frita grande da TV', 'Ela está pausada', avisa('Tirar', 'A TV já mostra esgotado.', 'peq')]]));
+    $('a-agora').innerHTML = pronta((eu() ? [['Loja Centro', 'iFood, 99, cardápio digital, totem e TV', chip('ok', 'Tudo aberto')]] : []).concat([['Loja Norte', 'A 99 e o cardápio digital estão abertos', chip('crit', 'iFood fechado')]])) + dica(plural(L.length, 'coisa para arrumar', 'coisas para arrumar') + '. ' + (eu() ? 'Se o iFood ou a 99 não responderem, eu digo, e nada muda sozinho.' : 'Preço e horário são com o presidente.'));
+  }
+  criaLista({
+    id: 'a', titulo: 'O que arrumar', busca: 'Buscar produto ou assunto', legenda: 'O que está errado em cada aplicativo e como se arruma', nada: 'Nada com esse filtro',
+    dados: function () { return daLoja(ACHADOS); }, sit: function (x) { return x.nivel; }, texto: function (x) { return x.nome + ' ' + x.errado + ' ' + nomes(x.onde); },
+    sits: [['todos', 'Tudo'], ['toque', 'Um toque'], ['pin', 'Com o PIN'], ['portal', 'Só no Portal'], ['quieto', 'De propósito']],
+    filtros: [{ id: 'onde', rot: 'Aplicativo', ops: [['', 'Todos os aplicativos']].concat(Object.keys(ONDE).filter(function (o) { return o !== 'digital'; }).map(function (o) { return [o, ONDE[o]]; })), vale: function (x, v) { return x.onde.indexOf(v) >= 0; } }],
+    ordem: function (a, b) { return ACHADOS.indexOf(a) - ACHADOS.indexOf(b); },
+    colunas: [
+      ['O quê', function (x) { return nome2(x.nome, [LOJA[x.loja]]); }], ['Onde', function (x) { return nomes(x.onde); }], ['O que está errado', function (x) { return x.errado; }],
+      ['Quanto pesa', function (x) { return eu() || !/R\$/.test(x.peso()) ? x.peso() : 'Com o presidente'; }], ['Como se arruma', function (x) { return chip(NIVEL[x.nivel][0], NIVEL[x.nivel][1]); }]
+    ],
+    cartao: function (x) { return { nome: x.nome, sub: LOJA[x.loja] + ' · ' + nomes(x.onde), chip: chip(NIVEL[x.nivel][0], NIVEL[x.nivel][1]), meta: [x.errado].concat(eu() || !/R\$/.test(x.peso()) ? [x.peso()] : []) }; },
+    acao: function (x) { return abre('a-' + x.id, 'Abrir', 'peq', 'Abrir: ' + x.nome); }
+  });
+  function vitrine(t, preco, sub) { return '<div class="vitrine"><b>' + t + '</b><span class="preco">' + preco + '</span>' + (sub ? '<small>' + sub + '</small>' : '') + '</div>'; }
+  function antesDepois(a, b) { return '<div class="par"><div><h4>Hoje</h4>' + a + '</div><div><h4>Depois</h4>' + b + '</div></div>'; }
+  function previa(id) {
+    if (id === 'parmeg') return antesDepois(vitrine('Filé à parmegiana', R(PARM.de)), vitrine('Filé à parmegiana', R(PARM.para)));
+    return antesDepois(vitrine('Loja Norte', '11:00 às 23:30', 'segunda a sábado'), vitrine('Loja Norte', '11:00 às 23:00', 'segunda a sábado'));
+  }
+  function etapas(L) { return '<ol class="passos">' + L.map(function (x) { return '<li><div>' + x + '</div></li>'; }).join('') + '</ol>'; }
+  function gavAchado(x) {
+    var P, pe, k = promo(20), d = promo(10), v = eu();
+    if (x.id === 'aberta') { P = [['O que está errado', kvp([['No cadastro', 'Abre às 11:00 na segunda'], ['No iFood', 'Fechada, na leitura das 11:08'], ['Nos outros', 'A 99 e o cardápio digital estão abertos']].concat(v ? [['Numa segunda', 'O almoço vende ' + R(ALMOCO) + ' no iFood']] : []))], ['O que pode ser', lista(['Alguém pausou no programa do iFood e esqueceu.', 'O programa do iFood está fechado no computador da loja.'])]]; pe = avisa('Abrir no iFood', 'Aberta. O iFood confirmou às 11:12.', 'pri') + bt('hojenao', 'Hoje não abre'); }
+    if (x.id === 'pudim') { P = [['O que está errado', kvp([['No estoque', 'Acabou às 10:20'], ['No iFood e na 99', 'À venda'], ['No salão', 'Já saiu do PDV']])]]; pe = avisa('Pausar nos dois', 'Pausado no iFood e na 99.', 'pri') + avisa('Ainda tem', 'Abre o estoque do Pudim da casa, para acertar a quantidade.'); }
+    if (x.id === 'suco') { P = [['O que está errado', kvp([['No estoque', 'Voltou às 10:05, com a nota do fornecedor'], ['Pausado', 'No iFood, na 99 e no totem'], ['Nesses três lugares', 'Vende ' + R(sucoPorDia()) + ' por dia']])]]; pe = avisa('Religar nos três', 'Religado no iFood, na 99 e no totem.', 'pri') + avisa('Deixar pausado', 'Combinado. Não pergunto mais hoje.'); }
+    if (x.id === 'batata') { P = [['O que está errado', kvp([['No Regem', 'Pausada desde 10:40'], ['Na TV', 'À venda'], ['A TV leu o Regem', 'Há 35 minutos']])]]; pe = avisa('Tirar da TV', 'A TV já mostra esgotado.', 'pri'); }
+    if (x.id === 'promo') { P = [['A conta com 20% de desconto', kvp([['Preço com o desconto', R(k.preco)], ['Custo da ficha', R(2150)], ['Taxas, imposto, embalagem e entrega', R(k.taxas)], ['A loja perde', '<b>' + R(-k.sobra) + ' em cada um</b>'], ['Com 10% de desconto', 'Sobraria ' + R(d.sobra)]])], ['Como fazer, no Portal', etapas(['Abra Promoções.', 'Ache "20% no Escondidinho".', 'Encerre, ou baixe o desconto para 10%.'])]]; pe = bt('jafiz', 'Já mudei', 'pri', '', 'promo') + avisa('Copiar o passo a passo', 'Copiado.'); }
+    if (x.id === 'parmeg') { P = [['O que está errado', kvp([['No cadastro', R(PARM.para)], ['Na 99', R(PARM.de)], ['Quem mudou', 'Alguém, pelo aplicativo da 99, em ' + brs('2027-01-09')], ['Por mês', 'São ' + R((PARM.para - PARM.de) * PARM.mes) + ' a menos']])], ['O que o cliente vai ver', previa('parmeg')]]; pe = bt('arrumar', 'Acertar na 99', 'pri', '', 'parmeg') + bt('proposito', 'É de propósito', '', '', 'parmeg'); }
+    if (x.id === 'horario') { P = [['O que está errado', kvp([['No cadastro', 'Fecha às 23:00'], ['No iFood', 'Fecha às 23:30'], ['Em dezembro', '3 pedidos entraram depois das 23:00 e foram cancelados']])], ['O que o cliente vai ver', previa('horario')]]; pe = v ? bt('arrumar', 'Acertar no iFood', 'pri', '', 'horario') + bt('proposito', 'É de propósito', '', '', 'horario') : avisa('Pedir ao presidente', 'Pedido mandado, com a prévia.', 'pri'); }
+    if (x.id === 'pernil') { P = [['O que está errado', kvp([['Vendeu', '92 em 30 dias'], ['No iFood e na 99', 'Sem foto']])], ['A foto', '<p>Tem de ser do prato da loja, tirada de verdade. Foto inventada engana o cliente e o aplicativo não aceita bem.</p>']]; pe = bt('foto', 'Pôr a foto', 'pri') + bt('proposito', 'Deixar sem foto', '', '', 'pernil'); }
+    if (x.id === 'feriado') { P = [['O que está errado', kvp([['No cadastro', 'Em ' + brs(FERIAS) + ', fecha às 16:00'], ['No iFood', 'O horário normal de segunda'], ['Por que não faço', 'O iFood só deixa mudar feriado no Portal <span class="ref">BC-6</span>']])], ['Como fazer, no Portal', etapas(['Abra Horários.', 'Em Horário especial, escolha 25/01.', 'Ponha das 11:00 às 16:00 e salve.'])], ['Se ninguém mudar', '<p>Às 16:00 eu pauso a loja no iFood e na 99, como está em Dias especiais.</p>']]; pe = bt('jafiz', 'Já mudei', 'pri', '', 'feriado') + avisa('Copiar o passo a passo', 'Copiado.'); }
+    if (x.id === 'salada') { P = [['A diferença', kvp([['No cadastro', R(3490)], ['Na 99', R(3290)], ['Você disse', 'É de propósito, em 14/12/2026']])]]; pe = avisa('Voltar a avisar', 'Combinado. Aviso de novo quando for diferente.'); }
+    return { t: x.nome, s: LOJA[x.loja] + ' · ' + nomes(x.onde), topo: [{ toque: 'warn', pin: 'warn', portal: 'info', quieto: 'info' }[x.nivel], x.errado, { toque: 'Arruma com um toque.', pin: 'Arruma com a prévia e o PIN.', portal: 'Só no Portal do iFood. Quem entra é você.', quieto: 'Não aviso mais deste.' }[x.nivel]], partes: P, pe: pe };
+  }
+
+  /* ── os cancelamentos ── */
+  var MOTIVO = {
+    recusou: ['A loja recusou o acordo', 'Quem recusa o acordo na disputa pode contestar <span class="ref">BC-15</span>.'], cliente: ['O cliente não foi achado', 'A entrega é da loja, e o cliente não respondeu <span class="ref">BC-15</span>.'],
+    logistica: ['O entregador do iFood disse que a loja estava fechada', 'O iFood cancelou por um problema que a loja não teve <span class="ref">BC-15</span>.'], dobro: ['O mesmo pedido entrou duas vezes', 'A loja cancelou por um erro que não é dela <span class="ref">BC-15</span>.'],
+    naorecebeu: ['O cliente disse que não recebeu', 'O cliente deu o código da entrega ao entregador.'], aceitou: ['A loja aceitou o acordo', 'Quem aceita o acordo não pode contestar depois <span class="ref">BC-15</span>.'],
+    automatico: ['O iFood já devolveu', 'O dinheiro volta sozinho, sem contestar <span class="ref">BC-15</span>.'], atraso: ['A loja não confirmou a tempo', 'Pedido que a loja não confirmou não pode ser contestado <span class="ref">BC-15</span>.']
+  };
+  var CANC = [
+    { n: '4755', canal: 'ifood', loja: 'n', q: ['2027-01-05', '19:20'], valor: 11890, m: 'recusou', sit: 'da', prova: [['18:32', 'O pedido entrou'], ['18:58', 'Ficou pronto'], ['19:06', 'Saiu com o entregador da loja'], ['19:12', 'O cliente pediu para cancelar'], ['19:16', 'A loja recusou o acordo'], ['19:20', 'O iFood cancelou']], txt: 'O pedido ficou pronto às 18:58 e saiu para a entrega às 19:06. O cliente pediu o cancelamento às 19:12, com o pedido já na rua. Por isso a loja recusou o acordo.' },
+    { n: '2207', canal: 'n99', loja: 'c', q: ['2027-01-09', '13:10'], valor: 5800, m: 'naorecebeu', sit: 'da', prova: [['12:20', 'O pedido entrou'], ['12:41', 'Ficou pronto'], ['12:47', 'Saiu com o entregador da loja'], ['12:58', 'Entregue. O cliente deu o código'], ['13:10', 'A 99 cancelou']], txt: 'O pedido foi entregue às 12:58, com o código que o cliente informou ao entregador. O cancelamento veio às 13:10, depois da entrega.' },
+    { n: '4790', canal: 'ifood', loja: 'c', q: ['2027-01-07', '12:55'], valor: 6480, m: 'cliente', sit: 'da', prova: [['12:10', 'O pedido entrou'], ['12:29', 'Ficou pronto e saiu'], ['12:38', 'O entregador chegou ao endereço'], ['12:39', 'Primeira mensagem no chat do iFood'], ['12:50', 'Terceira mensagem, sem resposta'], ['12:55', 'A loja cancelou: o cliente não atende']], txt: 'O entregador chegou ao endereço às 12:38. Mandamos três mensagens pelo chat do iFood, entre 12:39 e 12:50, sem resposta. O pedido foi cancelado às 12:55.' },
+    { n: '4821', canal: 'ifood', loja: 'n', q: ['2027-01-08', '20:42'], valor: 8640, m: 'logistica', sit: 'da', prova: [['19:58', 'O pedido entrou'], ['20:31', 'Ficou pronto'], ['20:42', 'O iFood cancelou: loja fechada'], ['20:00 a 21:00', 'A loja atendeu 14 pedidos']], txt: 'O pedido ficou pronto às 20:31, e a loja estava aberta: entre 20:00 e 21:00 ela atendeu 14 pedidos. O cancelamento diz que a loja estava fechada.' },
+    { n: '4833', canal: 'ifood', loja: 'c', q: ['2027-01-09', '21:05'], valor: 4730, m: 'dobro', sit: 'da', prova: [['20:51', 'O pedido 4832 entrou'], ['20:52', 'O 4833 entrou: mesmos itens, mesmo cliente'], ['21:02', 'Os dois ficaram prontos'], ['21:05', 'A loja cancelou o segundo'], ['21:20', 'O 4832 foi entregue']], txt: 'O pedido 4833 entrou às 20:52, um minuto depois do 4832, com os mesmos itens e o mesmo cliente. Os dois já estavam prontos quando vimos que era repetido. O 4832 foi entregue às 21:20.' },
+    { n: '4801', canal: 'ifood', loja: 'c', q: ['2027-01-08', '12:20'], valor: 7190, m: 'cliente', sit: 'analise', cont: ['2027-01-09', '10:30'] },
+    { n: '4702', canal: 'ifood', loja: 'n', q: ['2027-01-02', '20:15'], valor: 9420, m: 'recusou', sit: 'voltou', cont: ['2027-01-04', '10:15'], em: '2027-01-08' },
+    { n: '4840', canal: 'ifood', loja: 'c', q: ['2027-01-10', '20:10'], valor: 3990, m: 'automatico', sit: 'nao' },
+    { n: '4812', canal: 'ifood', loja: 'n', q: ['2027-01-08', '13:30'], valor: 5200, m: 'aceitou', sit: 'nao' },
+    { n: '4770', canal: 'ifood', loja: 'c', q: ['2027-01-06', '19:02'], valor: 7150, m: 'atraso', sit: 'nao' }
+  ];
+  var SOMA = { sim: 6, nao: 2, analise: 1, valor: 51230 };
+  var KS = { da: ['warn', 'Dá para contestar'], analise: ['info', 'Em análise'], voltou: ['ok', 'O dinheiro voltou'], nao: ['neu', 'Não dá'] }, KO = { da: 0, analise: 1, voltou: 2, nao: 3 };
+  function canc(n) { return CANC.filter(function (x) { return x.n === n; })[0]; }
+  /* No iFood, 7 dias depois do cancelamento. Na 99, 72 horas. */
+  function prazo(x) { return mais(x.q[0], x.canal === 'n99' ? 3 : 7); }
+  function porPrazo(a, b) { return prazo(a) === prazo(b) ? b.valor - a.valor : prazo(a) < prazo(b) ? -1 : 1; }
+  function abertos() { return daLoja(CANC).filter(function (x) { return x.sit === 'da'; }).sort(porPrazo); }
+  function quandoK(x) { return x.sit === 'da' ? brs(prazo(x)) + '<span class="t-sub">' + maiuscula(falta(prazo(x))) + (x.canal === 'n99' ? ', às ' + x.q[1] : '') + '</span>' : x.sit === 'analise' ? 'Resposta até ' + brs(mais(x.cont[0], 3)) : x.sit === 'voltou' ? 'Voltou em ' + br(x.em) : 'Não tem'; }
+  function telaContestar() {
+    var L = abertos(), p = L[0], v = eu(), n = SOMA.sim + SOMA.nao + SOMA.analise;
+    $('k-onde').textContent = v ? 'Todas as lojas' : 'Loja Norte';
+    $('k-faixa').innerHTML = faixa('warn', 'O pedido ' + p.n + ' vence ' + falta(prazo(p)), (v ? 'São ' + R(p.valor) + '. ' : '') + 'Depois de ' + brs(prazo(p)) + ', o iFood não aceita mais.');
+    $('k-pede').innerHTML = pronta(L.slice(0, 3).map(function (x, i) { return ['Contestar o ' + x.n + (x.canal === 'n99' ? ', na 99' : ''), MOTIVO[x.m][0] + '. Vence ' + falta(prazo(x)) + (v ? ' · ' + R(x.valor) : ''), abre('k-' + x.n, 'Ver', i ? 'peq' : 'peq pri', 'Ver: pedido ' + x.n)]; })) + (v ? dica('Ao todo, dá para pedir de volta ' + R(somar(L, function (x) { return x.valor; })) + ', em ' + L.length + ' pedidos.') : '');
+    $('k-disputa').innerHTML = pronta([['Aceitar o acordo', 'Você paga a parte combinada, e acabou. Não dá para contestar depois', ''], ['Recusar', 'O iFood decide. Se ele cancelar sem pagar, você tem 7 dias', '']]) + dica('Este aviso aparece em Atendimento, antes do botão de aceitar.');
+    $('k-soma').innerHTML = kvp([['Contestou', String(n)], ['O iFood aceitou', String(SOMA.sim)], ['Não aceitou', String(SOMA.nao)], ['Em análise', String(SOMA.analise)]].concat(v ? [['Voltou', '<b>' + R(SOMA.valor) + '</b>']] : []));
+  }
+  criaLista({
+    id: 'k', titulo: 'Os cancelamentos', busca: 'Buscar pelo número ou motivo', legenda: 'Os cancelamentos, com o motivo e o prazo para contestar', nada: 'Nenhum cancelamento com esse filtro',
+    dados: function () { return daLoja(CANC); }, sit: function (x) { return x.sit; }, texto: function (x) { return x.n + ' ' + MOTIVO[x.m][0]; },
+    sits: [['todos', 'Todos'], ['da', 'Dá para contestar'], ['analise', 'Em análise'], ['voltou', 'O dinheiro voltou'], ['nao', 'Não dá']],
+    filtros: [{ id: 'canal', rot: 'Aplicativo', ops: [['', 'iFood e 99'], ['ifood', 'iFood'], ['n99', '99']], vale: function (x, v) { return x.canal === v; } }],
+    ordem: function (a, b) { return KO[a.sit] - KO[b.sit] || porPrazo(a, b); },
+    colunas: [
+      ['Pedido', function (x) { return nome2(x.n, [ONDE[x.canal] + ' · ' + LOJA[x.loja]]); }], ['Cancelado', function (x) { return emQue(x.q); }], ['Motivo', function (x) { return MOTIVO[x.m][0]; }],
+      ['Valor', function (x) { return eu() ? '<span class="mono">' + R(x.valor) + '</span>' : 'Com o presidente'; }], ['Prazo', quandoK], ['Situação', function (x) { return chip(KS[x.sit][0], KS[x.sit][1]); }]
+    ],
+    cartao: function (x) { return { nome: 'Pedido ' + x.n, sub: ONDE[x.canal] + ' · ' + LOJA[x.loja], chip: chip(KS[x.sit][0], KS[x.sit][1]), meta: [MOTIVO[x.m][0], x.sit === 'da' ? 'Vence ' + falta(prazo(x)) + ', ' + brs(prazo(x)) : 'Cancelado ' + emQue(x.q)].concat(eu() ? ['<b>' + R(x.valor) + '</b>'] : []) }; },
+    acao: function (x) { return abre('k-' + x.n, 'Abrir', 'peq', 'Abrir: pedido ' + x.n); }
+  });
+  function gavCanc(x) {
+    var P = [], pe = '', v = eu(), if99 = x.canal === 'n99';
+    P.push([x.sit === 'nao' ? 'Por que não dá' : 'Por que dá', '<p>' + MOTIVO[x.m][1] + '</p>']);
+    if (x.sit === 'da') {
+      P.push(['A prova, pelo que o Regem gravou', kvp(x.prova)]);
+      P.push(['O texto', area('g-texto', 'Pode mudar antes de copiar', 'Pedido ' + x.n + ', de ' + br(x.q[0]) + '.\n\n' + x.txt + '\n\nPedimos o reembolso' + (v ? ' de ' + R(x.valor) : ' do pedido') + '.', 8)]);
+      P.push([if99 ? 'Como fazer, no aplicativo da 99' : 'Como fazer, no Portal', etapas(if99 ? ['Abra o pedido ' + x.n + '.', 'Toque em contestar e cole o texto <span class="conf">[confirmar no portal da 99]</span>.'] : ['Abra Pedidos e busque o ' + x.n + '.', 'Nos três pontinhos, toque em "Ver detalhes".', 'Toque em "Contestar cancelamento" e cole o texto.', 'Toque em "Abrir contestação".']) + (if99 ? '' : dica('O botão está cinza? Então o iFood não aceita contestar este pedido. Me diga, e eu tiro da lista.'))]);
+      pe = avisa('Copiar o texto', 'Texto copiado.', 'pri') + bt('contestei', 'Já contestei', '', '', x.n) + bt('largar', 'Deixar para lá', '', '', x.n);
+    }
+    if (x.sit === 'analise') { P.push(['O andamento', kvp([['Contestado em', emQue(x.cont)], ['O iFood responde até', brs(mais(x.cont[0], 3)) + ', às ' + x.cont[1]], ['Se aceitar', 'O dinheiro volta em até 48 horas']])]); pe = bt('respondeu', 'O iFood respondeu', 'pri', '', x.n); }
+    if (x.sit === 'voltou') P.push(['O andamento', kvp([['Contestado em', emQue(x.cont)], ['Voltou em', brs(x.em)]].concat(v ? [['Valor', R(x.valor)]] : []))]);
+    return { t: 'Pedido ' + x.n, s: ONDE[x.canal] + ' · ' + LOJA[x.loja] + (v ? ' · ' + R(x.valor) : ''), topo: [KS[x.sit][0] === 'neu' ? 'info' : KS[x.sit][0], x.sit === 'da' ? 'Dá para contestar até ' + brs(prazo(x)) + (if99 ? ', às ' + x.q[1] : '') : KS[x.sit][1], MOTIVO[x.m][0] + '.'], partes: P, pe: pe };
+  }
+
+  /* ── a bebida ── */
+  var LIMITE = '2027-03-17';
+  var BEBIDAS = [
+    { id: 'caip', nome: 'Caipirinha de limão', g: 'Drinques', onde: ['digital', 'ifood', 'n99'], net: 31, marca: '' },
+    { id: 'long', nome: 'Cerveja long neck', g: 'Cervejas', onde: ['digital', 'ifood', 'n99'], net: 118, marca: 'tem' },
+    { id: 'garrafa', nome: 'Vinho da casa, garrafa', g: 'Vinhos', onde: ['digital'], net: 22, marca: 'tem' },
+    { id: 'chope', nome: 'Chope 300 ml', g: 'Cervejas', onde: [], net: 0, marca: 'tem' },
+    { id: 'taca', nome: 'Vinho da casa, taça', g: 'Vinhos', onde: [], net: 0, marca: 'tem' },
+    { id: 'zero', nome: 'Cerveja sem álcool', g: 'Cervejas', onde: ['digital', 'ifood', 'n99'], net: 14, marca: 'sem' }
+  ];
+  function bsit(x) { return !x.marca ? 'falta' : x.marca === 'sem' ? 'sem' : x.onde.length ? 'net' : 'loja'; }
+  function depois() { return estado['b-quando'] === 'depois'; }
+  var BC = { falta: ['ouro', 'Falta marcar'], net: ['warn', 'À venda pela internet'], loja: ['ok', 'Só na loja'], sem: ['neu', 'Sem álcool'] };
+  function bchip(x) { var s = bsit(x); return s === 'net' && depois() ? chip('info', 'Fora do cardápio digital') : chip(BC[s][0], BC[s][1]); }
+  function bonde(x) { var L = depois() && bsit(x) !== 'sem' ? x.onde.filter(function (o) { return o !== 'digital'; }) : x.onde; return junta(['Na loja'].concat(L.map(naFrase))); }
+  function noDigital() { return BEBIDAS.filter(function (x) { return x.marca !== 'sem' && x.onde.indexOf('digital') >= 0; }); }
+  function telaBebida() {
+    var L = noDigital(), d = depois(), v = eu();
+    $('b-onde').textContent = plural(L.length, 'bebida', 'bebidas') + (d ? ' fora do cardápio digital' : ' à venda pela internet');
+    $('b-faixa').innerHTML = d ? faixa('info', 'A bebida saiu do cardápio digital em 17/03', 'No salão, no balcão e nos aplicativos, nada mudou.') : faixa('warn', 'Faltam ' + ate(LIMITE) + ' dias', 'Até ' + brs(LIMITE) + '/2027, a loja confere a idade de verdade ou tira a bebida da internet <span class="ref">AE-55</span>.');
+    $('b-lugares').innerHTML = pronta([
+      ['Cardápio digital', d ? 'A bebida não aparece. O resto do cardápio continua igual' : 'Hoje vende, com o aviso de maior de 18 anos', d ? chip('info', 'Fora do ar') : chip('warn', 'Até 17/03')],
+      ['WhatsApp', d ? 'O atendente diz que a bebida é só na loja' : 'O atendente monta o pedido, e a bebida fecha no cardápio digital <span class="ref">BC-45</span>', chip('ok', 'Certo')],
+      ['iFood e 99', 'Quem confere a idade é a loja, na entrega <span class="ref">BC-106</span>', chip('ok', 'Pede documento')],
+      ['Salão, balcão, mesa e totem', 'A pessoa está na loja, e a regra da internet não vale <span class="ref">AE-57</span> <span class="conf">[confirmar o QR da mesa e o totem]</span>', chip('neu', 'Não muda')]
+    ]) + dica('Na via do entregador sai: "PEDIR DOCUMENTO COM FOTO. Se for menor, não entregue a bebida."');
+    $('b-escolha').innerHTML = d ? kvp([['Você escolheu', 'Tirar do cardápio digital'], ['Saiu em', brs(LIMITE)], ['Para voltar', 'Falta um serviço de conferência de idade. Quando houver, mostro o preço antes']])
+      : v ? escolhas('O que fazer em 17/03', [['Tirar do cardápio digital em 17/03', 'Continua na loja e nos aplicativos. É o que eu faria'], ['Só para retirar na loja, com documento', '<span class="conf">[confirmar com o advogado]</span>'], ['Continuar vendendo e esperar a conferência de idade', 'Depois de 17/03 tem risco de multa, de até 10% do faturamento <span class="ref">AE-54</span>']]) + '<div class="acoes-l">' + bt('escolher', 'Guardar a escolha', 'pri') + '</div>'
+        : '<p>Quem escolhe é o presidente. Você confere se falta marcar alguma bebida.</p>';
+    $('b-cliente').innerHTML = d ? '<div class="vitrine"><b>Bebidas alcoólicas</b><small>Só na loja, para maiores de 18 anos.</small></div>' : vitrine('Cerveja long neck', R(1200), 'Só para maiores de 18 anos. Pedimos documento com foto na entrega.');
+  }
+  criaLista({
+    id: 'b', titulo: 'As bebidas', busca: 'Buscar bebida', legenda: 'As bebidas, com a marca de álcool e onde estão à venda', nada: 'Nenhuma bebida com esse filtro',
+    dados: function () { return BEBIDAS; }, sit: bsit, texto: function (x) { return x.nome + ' ' + x.g; }, ordem: function (a, b) { return BEBIDAS.indexOf(a) - BEBIDAS.indexOf(b); },
+    sits: [['todos', 'Todas'], ['falta', 'Falta marcar'], ['net', 'À venda pela internet'], ['loja', 'Só na loja'], ['sem', 'Sem álcool']],
+    colunas: [['Bebida', function (x) { return nome2(x.nome, [x.g]); }], ['Onde vende', bonde], ['Vendeu pela internet em 30 dias', function (x) { return String(x.net); }], ['Situação', bchip]],
+    cartao: function (x) { return { nome: x.nome, sub: x.g, chip: bchip(x), meta: [bonde(x), 'Pela internet: ' + x.net + ' em 30 dias'] }; },
+    acao: function (x) { return bt('marcar', x.marca ? 'Mudar' : 'Marcar', x.marca ? 'peq' : 'peq pri', '', x.id); }
+  });
+
+  /* ── a gaveta e os diálogos ── */
+  D.gaveta = function (q) { return q.slice(0, 2) === 'a-' ? gavAchado(achado(q.slice(2))) : gavCanc(canc(q.slice(2))); };
+  D.dialogo = function (resp, q) {
+    var x;
+    if (resp === 'arrumar') { x = achado(q); return { t: q === 'parmeg' ? 'Acertar o preço na 99' : 'Acertar o horário no iFood', c: '<p>É assim que o cliente vai ver:</p>' + previa(q) + dica(q === 'parmeg' ? 'O iFood e o cardápio digital já estão com esse preço.' : 'Vale a partir de hoje.') + PIN, ok: okPin('Acertar', q === 'parmeg' ? 'Acertado. Li de novo na 99, e está certo.' : 'Acertado. Li de novo no iFood, e está certo.') }; }
+    if (resp === 'foto') return { t: 'Pôr a foto do Sanduíche de pernil', c: vaga('Escolher ou tirar a foto') + dica('Vai para o iFood, a 99 e o cardápio digital.') + PIN, ok: okPin('Pôr a foto', 'Foto mandada. O iFood e a 99 podem levar algumas horas para mostrar.') };
+    if (resp === 'proposito') { x = achado(q); return { t: 'É de propósito?', c: '<p><b>' + x.nome + '</b>, ' + (x.onde.length > 1 ? 'em ' : 'só em ') + nomes(x.onde) + '.</p>' + escolhas('Até quando', [['Sempre', 'Paro de avisar deste produto neste lugar'], ['Só por 30 dias', 'Pergunto de novo em ' + brs(mais(HOJE, 30))]]), ok: okFaz('Guardar', 'Guardado. Fica em "De propósito".') }; }
+    if (resp === 'hojenao') return { t: 'A Loja Norte não abre hoje?', c: escolhas('Quando', [['Só hoje', 'Amanhã eu confiro de novo às 11:00'], ['Nunca às segundas', 'Mudo o horário da loja, depois do PIN do presidente']]), ok: okFaz('Guardar', 'Guardado. Hoje eu não pergunto mais.') };
+    if (resp === 'jafiz') return { t: q === 'feriado' ? 'O feriado no iFood' : 'A promoção no iFood', c: campoDia('Mudei em') + dica(q === 'feriado' ? 'O iFood não deixa eu ler o horário de feriado. No dia, às 16:05, confiro se a loja fechou.' : 'Confiro no próximo pedido com o Escondidinho.'), ok: okFaz('Guardar', 'Guardado.') };
+    if (resp === 'contestei') { x = canc(q); return { t: 'Contestei o ' + q, c: campoDia('Contestei em') + campo('dl-prot', 'Número do protocolo, se tiver') + dica('Contando de hoje, a resposta vem até ' + brs(mais(HOJE, 3)) + '. Nesse dia eu pergunto se o dinheiro voltou.'), ok: okFaz('Guardar', 'Guardado. O pedido passou para "Em análise".') }; }
+    if (resp === 'largar') return { t: 'Deixar o ' + q + ' para lá?', c: '<p>Ele sai do que pede você e continua na lista até ' + brs(prazo(canc(q))) + '.</p>', ok: okFaz('Deixar para lá', 'Combinado.') };
+    if (resp === 'respondeu') return { t: 'O que o iFood respondeu?', c: escolhas('A resposta', [['Aceitou', 'O dinheiro volta em até 48 horas. Eu pergunto depois'], ['Não aceitou', 'Guardo o motivo, para as próximas']]) + area('dl-motivo', 'O motivo, se não aceitou', '', 3), ok: okFaz('Guardar', 'Guardado.') };
+    if (resp === 'marcar') { x = BEBIDAS.filter(function (b) { return b.id === q; })[0]; return { t: x.nome, c: escolhas('Esta bebida', x.marca === 'sem' ? [['Não tem álcool', 'Continua à venda em todos os lugares'], ['Tem álcool', 'Entra na regra da internet']] : [['Tem álcool', 'Entra na regra da internet e pede documento na entrega'], ['Não tem álcool', 'Continua à venda em todos os lugares']]), ok: okFaz('Guardar', 'Guardado.') }; }
+    /* escolher: o que acontece com a bebida em 17/03. */
+    return { t: 'O que fazer em 17/03', c: '<p>Em ' + brs(LIMITE) + ', estas saem do cardápio digital:</p>' + lista(noDigital().map(function (b) { return b.nome; })) + dica('Dá para mudar de ideia até a véspera.') + PIN, ok: okPin('Confirmar', 'Guardado. Lembro você uma semana antes.') };
+  };
+  D.comAlteracoes = function () { $('aj-preco').value = '1'; $('aj-antes').value = '2'; $('aj-aberta').setAttribute('aria-checked', 'false'); };
+  D.telas = [telaArrumar, telaContestar, telaBebida];
+
+  var TODOS = CANC.filter(function (x) { return x.sit === 'da'; });
+  D.z = {
+    'a-almoco': R(ALMOCO), 'pa-de': R(PARM.de), 'pa-para': R(PARM.para), 'fe-dias': String(ate(FERIAS)), 'fe-dia': brs(FERIAS),
+    'k-n': String(TODOS.length), 'k-soma': R(somar(TODOS, function (x) { return x.valor; })), 'k-4755': R(canc('4755').valor), 'k-resp': brs(mais(HOJE, 3))
+  };
+  D.contas = {
+    suco: sucoPorDia(), promo: [promo(20), promo(10)], parmeg: (PARM.para - PARM.de) * PARM.mes, feriado: [ate(FERIAS), brs(FERIAS)],
+    ordem: TODOS.slice().sort(porPrazo).map(function (x) { return [x.n, prazo(x), falta(prazo(x))]; }), soma: somar(TODOS, function (x) { return x.valor; }),
+    analise: mais(canc('4801').cont[0], 3), bebida: [ate(LIMITE), brs(LIMITE), noDigital().map(function (x) { return x.id; })], achados: ACHADOS.length
+  };
+
+  /* sentinela: motor-b · gaveta, diálogo, ajustes e os cliques, iguais em todos os desenhos da AG11 */
+  function montarGav(o) {
+    var c = D.gaveta(o.dataset.alvo, o);
+    $('gv-t').textContent = c.t; $('gv-s').textContent = c.s;
+    $('gv-corpo').innerHTML = (c.topo ? '<div class="g-sec">' + faixa(c.topo[0], c.topo[1], c.topo[2]) + '</div>' : '') + c.partes.map(function (x) { return sec(x[0], x[1]); }).join('');
+    $('gv-pe').innerHTML = (c.pe || '') + FECHAR; $('gv-corpo').scrollTop = 0;
+  }
+  function mudancasAj() {
+    return Array.prototype.filter.call(document.querySelectorAll('#v-ajustes [data-aj]'), mudouAj).map(function (el) {
+      var nome = el.closest('.aj').querySelector('.rot-aj').textContent, liga = el.classList.contains('liga');
+      return '<b>' + esc(nome) + '</b>: ' + (liga ? (valAj(el) === 'true' ? 'ligado' : 'desligado') : esc(el.options ? el.options[el.selectedIndex].text : el.value));
+    });
+  }
+  function montarDlg(o) {
+    var c = o.dataset.resp === 'salvar'
+      ? { t: 'Salvar as alterações?', c: lista(mudancasAj()), ok: '<button type="button" class="bt-a pri" data-faz data-salva data-feito="Ajustes salvos.">Salvar</button>' }
+      : D.dialogo(o.dataset.resp, o.dataset.alvo, o.dataset.tipo, o);
+    $('dl-t').textContent = c.t; $('dl-corpo').innerHTML = c.c; $('dl-bts').innerHTML = '<button type="button" class="bt-a" data-fecha>' + (c.ok ? 'Voltar' : 'Fechar') + '</button>' + (c.ok || '');
+  }
+  function conferir(caixa) {
+    var pin = caixa.querySelector('.pin-inp'), env = caixa.querySelector('#dl-env');
+    if (pin) pin.value = pin.value.replace(/\D/g, '').slice(0, 8);
+    var n = env && env.dataset.conta ? caixa.querySelectorAll('.marca-caixa input:checked').length : -1;
+    if (n >= 0) { env.dataset.frase = env.dataset.conta + ' ' + n; caixa.querySelector('label[for=dl-env] b').textContent = env.dataset.frase; }
+    var ok = n !== 0 && (!pin || pin.value.length >= 6) && (!env || env.value.trim().toLowerCase() === env.dataset.frase);
+    caixa.querySelectorAll('[data-pin-ok]').forEach(function (b) { b.disabled = !ok; });
+  }
+
+  /* ── gaveta e diálogo: a pilha, e o Esc fecha só o de cima ── */
+  var pilha = [];
+  function abrir(id, origemEl) {
+    var el = $(id), n = pilha.length, fundo = document.createElement('div');
+    if (id === 'gav') montarGav(origemEl);
+    if (id === 'dlg') montarDlg(origemEl);
+    el.querySelectorAll('.pin-inp').forEach(function (i) { i.value = ''; });
+    el.querySelectorAll('.erro-pin').forEach(function (e) { e.hidden = true; });
+    el.querySelectorAll('[data-pin-ok], [data-precisa]').forEach(function (b) { b.disabled = true; });
+    fundo.className = 'ov-fundo'; fundo.style.zIndex = String(40 + n * 10); el.style.zIndex = String(41 + n * 10);
+    document.body.appendChild(fundo); el.hidden = false; pilha.push({ el: el, fundo: fundo, origem: origemEl }); fundo.addEventListener('click', fechar);
+    var foco = el.querySelector('textarea:not([readonly]), input:not([type="radio"]):not([type="checkbox"]):not([type="file"]), [data-fecha]'); if (foco) foco.focus();
+  }
+  function fechar() { var t = pilha.pop(); if (!t) return; t.el.hidden = true; t.fundo.remove(); if (t.origem && document.body.contains(t.origem)) t.origem.focus(); }
+  document.addEventListener('keydown', function (e) { if (e.key === 'Escape' && pilha.length) { e.preventDefault(); fechar(); } });
+  var toastEl = document.createElement('div'); toastEl.id = 'toast'; toastEl.setAttribute('role', 'status'); toastEl.hidden = true; document.body.appendChild(toastEl);
+  function toast(t) { toastEl.textContent = t; toastEl.hidden = false; clearTimeout(toast.t); toast.t = setTimeout(function () { toastEl.hidden = true; }, 2800); }
+  /* ── os ajustes: o que mudou, a contagem, os filtros e a barra ── */
+  var ajSit = 'todos', ajTxt = '';
+  function valAj(el) { return el.classList.contains('liga') ? el.getAttribute('aria-checked') : el.value; }
+  function mudouAj(el) { return valAj(el) !== el.dataset.v0; }
+  function desenharAj() {
+    var els = Array.prototype.slice.call(document.querySelectorAll('#v-ajustes [data-aj]'));
+    var n = 0, ligados = 0, desligados = 0;
+    els.forEach(function (el) {
+      var m = mudouAj(el); if (m) n++;
+      el.closest('.aj').classList.toggle('mudou', m);
+      if (el.classList.contains('liga')) { var on = el.getAttribute('aria-checked') === 'true'; if (on) ligados++; else desligados++; el.previousElementSibling.textContent = on ? 'Ligado' : 'Desligado'; }
+    });
+    var vis = 0, grupos = document.querySelectorAll('#v-ajustes .grupo');
+    grupos.forEach(function (g) {
+      var algum = 0;
+      g.querySelectorAll('.aj').forEach(function (row) {
+        var el = row.querySelector('[data-aj]'), txt = row.textContent.toLowerCase(), ok = !ajTxt || txt.indexOf(ajTxt) >= 0;
+        if (ajSit !== 'todos') ok = ok && !!el && (ajSit === 'mudou' ? mudouAj(el) : el.classList.contains('liga') && (el.getAttribute('aria-checked') === 'true') === (ajSit === 'ligados'));
+        row.hidden = !ok; if (ok && el) { algum++; vis++; } else if (ok) algum++;
+      });
+      g.hidden = !algum;
+      var lg = g.querySelectorAll('.liga[data-aj]'), on = Array.prototype.filter.call(lg, function (b) { return b.getAttribute('aria-checked') === 'true'; }).length;
+      var nAj = g.querySelectorAll('[data-aj]').length;
+      g.querySelector('.ajustes-cont').textContent = lg.length ? on + ' de ' + lg.length + (lg.length === 1 ? ' ligado' : ' ligados') : nAj ? plural(nAj, 'ajuste', 'ajustes') : 'só para ler';
+    });
+    $('ajustes-nada').hidden = vis > 0 || (ajSit === 'todos' && !ajTxt);
+    $('ajustes-resumo').textContent = (vis === els.length ? plural(els.length, 'ajuste', 'ajustes') : vis + ' de ' + plural(els.length, 'ajuste', 'ajustes')) + ' em ' + grupos.length + ' grupos' + (n ? ' · ' + plural(n, 'alteração ainda não salva', 'alterações ainda não salvas') : '');
+    $('ajustes-sits').innerHTML = [['todos', 'Todos', els.length], ['ligados', 'Ligados', ligados], ['desligados', 'Desligados', desligados], ['mudou', 'Alterados, sem salvar', n]].map(function (s) { return '<button type="button" data-ajsit="' + s[0] + '" aria-pressed="' + (ajSit === s[0]) + '">' + s[1] + ' <span class="n">' + s[2] + '</span></button>'; }).join('');
+    $('ajustes-barra').hidden = !n || estado['ajustes-quem'] !== 'presidente' || estado.vista !== 'ajustes';
+    $('ajustes-barra-n').textContent = plural(n, 'alteração ainda não salva', 'alterações ainda não salvas');
+  }
+  function voltarAj() { document.querySelectorAll('#v-ajustes [data-aj]').forEach(function (el) { if (el.classList.contains('liga')) el.setAttribute('aria-checked', el.dataset.v0); else el.value = el.dataset.v0; }); }
+  function salvarAj() { document.querySelectorAll('#v-ajustes [data-aj]').forEach(function (el) { el.dataset.v0 = valAj(el); }); desenharAj(); }
+  function prepararAj(v) { voltarAj(); if (v === 'com') D.comAlteracoes(); desenharAj(); }
+
+  function aplicar() {
+    document.querySelectorAll('[data-grupo]').forEach(function (b) { b.setAttribute('aria-pressed', String(estado[b.dataset.grupo] === b.dataset.valor)); });
+    document.querySelectorAll('[data-mostra]').forEach(function (el) { el.hidden = !el.getAttribute('data-mostra').trim().split(/\s+/).every(function (c) { var i = c.indexOf(':'); return c.slice(i + 1).split('|').indexOf(estado[c.slice(0, i)]) !== -1; }); });
+    D.telas.forEach(function (f) { f(); });
+    Object.keys(LISTAS).forEach(function (k) { desenhaLista(LISTAS[k]); });
+    desenharAj();
+  }
+  function irPara(vista) { while (pilha.length) fechar(); estado.vista = vista; aplicar(); if (history.replaceState) history.replaceState(null, '', '#' + vista); window.scrollTo(0, 0); }
+  function volta(sel) { var b = document.querySelector(sel); if (b) b.focus(); }
+  document.querySelectorAll('[data-padrao]').forEach(function (b) { estado[b.dataset.grupo] = b.dataset.valor; });
+  var h0 = location.hash.slice(1); if (h0 && document.querySelector('.aba[data-valor="' + h0 + '"]')) estado.vista = h0;
+  document.querySelectorAll('[data-z]').forEach(function (el) { el.innerHTML = D.z[el.dataset.z] == null ? '' : D.z[el.dataset.z]; });
+
+  document.addEventListener('input', function (e) {
+    var c = e.target.closest('.ov-dialogo'); if (c) conferir(c);
+    var l = e.target.dataset.ltxt; if (l) { LISTAS[l].f.txt = e.target.value; desenhaLista(LISTAS[l]); }
+  });
+  document.addEventListener('change', function (e) {
+    var k = e.target.dataset.lfil; if (!k) return;
+    k = k.split(':'); LISTAS[k[0]].f[k[1]] = e.target.value; desenhaLista(LISTAS[k[0]]);
+  });
+  document.addEventListener('click', function (e) {
+    var a = e.target.closest ? e.target : null; if (!a) return; var x;
+    if ((x = a.closest('[data-pin-ok]')) && !x.disabled) {
+      var caixa = x.closest('.ov-dialogo'), pin = caixa.querySelector('.pin-inp');
+      if (pin && pin.value === '000000') { var er = caixa.querySelector('.erro-pin'); if (er) er.hidden = false; pin.value = ''; x.disabled = true; pin.focus(); return; }
+      toast(x.dataset.feito); while (pilha.length) fechar(); return;
+    }
+    if ((x = a.closest('[data-faz]')) && !x.disabled) { if (x.hasAttribute('data-salva')) salvarAj(); toast(x.dataset.feito); while (pilha.length) fechar(); return; }
+    if ((x = a.closest('[data-ir]'))) { irPara(x.dataset.ir); return; }
+    if ((x = a.closest('[data-lsit]'))) { var k = x.dataset.lsit.split(':'); LISTAS[k[0]].f.sit = k[1]; desenhaLista(LISTAS[k[0]]); volta('[data-lsit="' + x.dataset.lsit + '"]'); return; }
+    if ((x = a.closest('[data-ajsit]'))) { ajSit = x.dataset.ajsit; desenharAj(); volta('[data-ajsit="' + ajSit + '"]'); return; }
+    if ((x = a.closest('button.liga[data-aj]'))) { x.setAttribute('aria-checked', String(x.getAttribute('aria-checked') !== 'true')); desenharAj(); return; }
+    if (a.closest('#ajustes-descartar')) { voltarAj(); desenharAj(); toast('Alterações descartadas.'); return; }
+    if ((x = a.closest('[data-abre]')) && !x.disabled) {
+      if (x.dataset.abre === 'gav' && !$('gav').hidden) { montarGav(x); $('gav').querySelector('[data-fecha]').focus(); return; }
+      abrir(x.dataset.abre, x); conferir($('dlg')); return;
+    }
+    if ((x = a.closest('[data-toast]')) && !x.disabled) toast(x.dataset.toast);
+    if ((x = a.closest('[data-fecha]')) && !x.disabled) fechar();
+    if ((x = a.closest('[data-grupo][data-valor]')) && !x.disabled) {
+      if (x.dataset.grupo === 'vista') { irPara(x.dataset.valor); return; }
+      while (pilha.length) fechar();
+      estado[x.dataset.grupo] = x.dataset.valor;
+      if (x.dataset.grupo === 'quem') Object.keys(LISTAS).forEach(function (l) { limpaLista(LISTAS[l]); });
+      if (x.dataset.grupo === 'ajustes-mud') prepararAj(x.dataset.valor);
+      aplicar();
+    }
+  });
+  $('ajustes-busca').addEventListener('input', function (e) { ajTxt = e.target.value.trim().toLowerCase(); desenharAj(); });
+  document.querySelectorAll('#v-ajustes input[data-aj], #v-ajustes select[data-aj]').forEach(function (el) { el.addEventListener('input', desenharAj); el.addEventListener('change', desenharAj); });
+  aplicar();
+  /* As contas, para conferir de fora. */
+  window.__prototipo = D.contas;
+  window.__prototipo.uteis = uteis; window.__prototipo.maisMeses = maisMeses;
+})();
+</script>
+</body>
+</html>
