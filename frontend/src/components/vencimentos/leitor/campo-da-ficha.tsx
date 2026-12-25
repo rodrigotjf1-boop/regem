@@ -7,7 +7,7 @@ import { Label } from '@/components/ui/label';
 import { Select } from '@/components/ui/select';
 import { Selo, texto2 } from '@/components/ui/lista';
 import type { ParteDoCampo, PerguntaDoPapel } from '@/lib/api-leitor';
-import { emBranco, partesParaPreencher, textosDasPartes, type ItemDaFicha } from '@/lib/ficha-do-papel';
+import { emBranco, partesParaPreencher, semResposta, textoDigitado, textosDasPartes, type ItemDaFicha } from '@/lib/ficha-do-papel';
 import type { VerNoPapel } from './o-papel';
 
 // LEITOR DE DOCUMENTOS — um campo de "O que eu li": o valor, de que página saiu, "Lido 2 vezes, igual", "Ver no papel" e "Mudar"; ou a
@@ -64,7 +64,6 @@ function Caixa({ id, parte, valor, ruim, descrita, aoMudar }: { id: string; part
 export function CampoDaFicha({
   item,
   aberto,
-  contando,
   recusa,
   ver,
   marcado,
@@ -78,7 +77,6 @@ export function CampoDaFicha({
 }: {
   item: ItemDaFicha;
   aberto: boolean;
-  contando: boolean;
   /** A recusa do servidor para este campo. */
   recusa: string | null;
   ver: VerNoPapel | null;
@@ -99,16 +97,15 @@ export function CampoDaFicha({
   const editados = edicao && 'textos' in edicao ? edicao.textos : null;
   const textos = { ...textosDasPartes(campo, editados ? undefined : (lido ?? agora)?.partes), ...editados };
   const vazio = emBranco(textos);
-  const respondida = !!editados && !vazio;
-  const editando = aberto || (!!pergunta && !respondida);
+  const emAberto = semResposta(item);
+  const editando = aberto || emAberto;
   const fora = (!!edicao && 'tirado' in edicao) || (!!lido && !!editados && vazio);
-  /** O que vale agora: o texto do servidor. Enquanto a conta não volta, o da leitura que a pessoa escolheu. */
-  const escolhida = pergunta?.leituras?.find((l) => JSON.stringify(textosDasPartes(campo, l.partes)) === JSON.stringify(textos));
-  const mostrado = edicao ? (agora ?? null) : (lido ?? agora);
+  /** O que vale agora: o texto do servidor. Enquanto a conta não volta, o que a pessoa digitou. */
+  const mostrado = edicao ? agora : (lido ?? agora);
   const onde = mostrado?.origem === 'papel' ? mostrado.onde : (pergunta?.onde ?? null);
 
   const botaoVer = ver && (
-    <button type="button" aria-pressed={ver.marca ? marcado : undefined} aria-label={`${ver.rotulo}: ${rotulo}`} onClick={ver.acao} className={LINK}>
+    <button type="button" data-ver="" aria-pressed={ver.marca ? marcado : undefined} aria-label={`${ver.rotulo}: ${rotulo}`} onClick={ver.acao} className={LINK}>
       {ver.rotulo}
     </button>
   );
@@ -117,7 +114,7 @@ export function CampoDaFicha({
     return (
       <li id={`campo-${chave}`} className="scroll-my-4 border-b border-border py-2 last:border-b-0">
         <h4 className={`text-sm font-bold ${texto2}`}>{rotulo}</h4>
-        <p className={`break-words text-base ${fora ? 'line-through opacity-70' : ''}`}>{fora ? lido?.texto : (mostrado?.texto ?? escolhida?.texto ?? 'Fazendo a conta…')}</p>
+        <p className={`break-words text-base ${fora ? 'line-through opacity-70' : ''}`}>{fora ? lido?.texto : (mostrado?.texto ?? textoDigitado(campo, textos))}</p>
         <div className="flex flex-wrap items-center gap-x-3 text-sm">
           {fora ? (
             <span className={texto2}>Fora do que vai ser guardado.</span>
@@ -130,7 +127,7 @@ export function CampoDaFicha({
             </>
           )}
           {!fora && (
-            <button type="button" aria-label={`Mudar: ${rotulo}`} onClick={aoAbrir} className={LINK}>
+            <button type="button" data-mudar="" aria-label={`Mudar: ${rotulo}`} onClick={aoAbrir} className={LINK}>
               Mudar
             </button>
           )}
@@ -145,13 +142,13 @@ export function CampoDaFicha({
 
   const idErro = `${base}-erro`;
   const idTexto = `${base}-texto`;
-  const descrita = [recusa ? idErro : null, pergunta && !respondida ? idTexto : null].filter(Boolean).join(' ') || undefined;
+  const descrita = [recusa ? idErro : null, emAberto ? idTexto : null].filter(Boolean).join(' ') || undefined;
   const uma = partes.length === 1;
   return (
     <li id={`campo-${chave}`} className="scroll-my-4 border-b border-border py-3 last:border-b-0">
       <fieldset className="min-w-0 space-y-2">
         <legend className={`text-sm font-bold ${texto2}`}>{rotulo}</legend>
-        {pergunta && !respondida && (
+        {pergunta && emAberto && (
           <div className="space-y-1">
             <Selo tom="aviso" quebrar>
               {NAO_LI[pergunta.motivo]}
@@ -162,7 +159,7 @@ export function CampoDaFicha({
             </p>
           </div>
         )}
-        {pergunta && !respondida && !!pergunta.leituras?.length && (
+        {pergunta && emAberto && !!pergunta.leituras?.length && (
           <div className="flex flex-wrap gap-2" role="group" aria-label={`O que eu li em ${rotulo}`}>
             {pergunta.leituras.map((l) => (
               <Button key={l.texto} type="button" variant="outline" className="h-auto min-h-11 max-w-full whitespace-normal text-left" onClick={() => aoEscolher(textosDasPartes(campo, l.partes))}>
@@ -188,17 +185,17 @@ export function CampoDaFicha({
         )}
         <div className="flex flex-wrap items-center gap-x-3">
           {aberto && (
-            <Button type="button" variant="outline" size="sm" disabled={!!recusa || contando} onClick={vazio && !lido ? aoTirar : aoFechar}>
+            <Button type="button" variant="outline" size="sm" disabled={!!recusa} onClick={vazio && !lido ? aoTirar : aoFechar}>
               Pronto
             </Button>
           )}
           {botaoVer}
-          {aoTirarDeNovo && !respondida && (
+          {aoTirarDeNovo && emAberto && (
             <button type="button" onClick={aoTirarDeNovo} className={LINK}>
               Tirar de novo a página {pergunta?.pagina}
             </button>
           )}
-          {edicao && (lido || (pergunta && respondida)) ? (
+          {edicao && (lido || (pergunta && !emAberto)) ? (
             <button type="button" onClick={aoDesfazer} className={LINK}>
               {lido ? 'Voltar ao que eu li' : 'Desfazer'}
             </button>

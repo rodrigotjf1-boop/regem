@@ -24,6 +24,8 @@ export type InicioDaConferencia = {
   leitura: LeituraNaTela | null;
   /** Os campos que já abrem para preencher. */
   abertos: string[];
+  /** O que a pessoa já tinha preenchido, quando a página é lida de novo. */
+  edicoes?: Edicoes;
   pedir: (ficha: FichaNaTela, folgaDias: number | undefined) => Promise<LeituraNaTela>;
 };
 
@@ -36,6 +38,8 @@ type Estado = {
   /** Quantos dias antes, quando a pessoa escolhe. Em branco = a sugestão. */
   folga: string;
   leitura: LeituraNaTela | null;
+  /** O que a pessoa tinha feito quando a última conta voltou. */
+  contadas: Edicoes;
   conta: EstadoDaConta;
   recusa: { mensagem: string; chave: string | null } | null;
 };
@@ -45,7 +49,10 @@ export type Conferencia = Estado & {
   /** A ficha que vai no "Guardar": a lida, com o que a pessoa mudou. */
   ficha: FichaNaTela;
   folgaDias: number | undefined;
+  /** A pessoa digitou: o campo fica aberto até ela dizer "Pronto". */
   mudar: (chave: string, textos: Record<string, string>) => void;
+  /** Uma das duas leituras serve: preenche e fecha. */
+  escolher: (chave: string, textos: Record<string, string>) => void;
   tirar: (chave: string) => void;
   /** Desfaz o que a pessoa fez no campo: volta o que foi lido (ou a pergunta). */
   desfazer: (chave: string) => void;
@@ -66,7 +73,7 @@ const semA = (edicoes: Edicoes, chave: string): Edicoes => Object.fromEntries(Ob
 export function useConferencia(): { aberta: Conferencia | null; comecar: (i: InicioDaConferencia) => void; encerrar: () => void } {
   const [e, setE] = useState<Estado | null>(null);
   const ler = useRef(soAMaisNova()).current;
-  const espera = useRef<ReturnType<typeof setTimeout>>();
+  const espera = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
 
   const parar = useCallback(() => {
     clearTimeout(espera.current);
@@ -90,7 +97,7 @@ export function useConferencia(): { aberta: Conferencia | null; comecar: (i: Ini
         () =>
           void ler(
             () => pedir(ficha, folgaDias),
-            (leitura) => setE((a) => a && { ...a, leitura, conta: 'pronta', recusa: null }),
+            (leitura) => setE((a) => a && { ...a, leitura, contadas: novo.edicoes, conta: 'pronta', recusa: null }),
             (erro) => {
               const recusou = erro instanceof ApiError && erro.status >= 400 && erro.status < 500 && erro.status !== 429;
               const mensagem = mensagemDoErro(erro, 'Não deu para refazer a conta agora.');
@@ -105,16 +112,18 @@ export function useConferencia(): { aberta: Conferencia | null; comecar: (i: Ini
 
   const comecar = useCallback(
     (inicio: InicioDaConferencia) => {
+      const naFicha = (k: string) => inicio.base.campos.some((c) => c.chave === k) || inicio.base.perguntas.some((p) => p.chave === k);
       const novo: Estado = {
         inicio,
-        edicoes: Object.fromEntries(inicio.abertos.filter((k) => !inicio.base.campos.some((c) => c.chave === k) && !inicio.base.perguntas.some((p) => p.chave === k)).map((k) => [k, { textos: {} }])),
+        edicoes: { ...Object.fromEntries(inicio.abertos.filter((k) => !naFicha(k)).map((k) => [k, { textos: {} }])), ...inicio.edicoes },
         abertos: inicio.abertos,
         folga: '',
         leitura: inicio.leitura,
+        contadas: {},
         conta: 'pronta',
         recusa: null,
       };
-      if (inicio.leitura) {
+      if (inicio.leitura && !Object.keys(inicio.edicoes ?? {}).length) {
         parar();
         setE(novo);
       } else contar(novo, true);
@@ -131,10 +140,12 @@ export function useConferencia(): { aberta: Conferencia | null; comecar: (i: Ini
   const folga = folgaDe(e.folga);
   const aberta: Conferencia = {
     ...e,
-    itens: itensDaFicha(base, e.edicoes, catalogo, e.leitura?.ficha),
+    // O texto do servidor só vale para o que ele já contou: o campo que acabou de mudar mostra o que a pessoa digitou.
+    itens: itensDaFicha(base, e.edicoes, catalogo, e.leitura?.ficha).map((i) => (e.contadas[i.chave] === e.edicoes[i.chave] ? i : { ...i, agora: null })),
     ficha: fichaComEdicoes(base, e.edicoes, catalogo),
     folgaDias: folga === 'ruim' ? undefined : folga,
-    mudar: (chave, textos) => contar({ ...e, edicoes: { ...e.edicoes, [chave]: { textos } } }),
+    mudar: (chave, textos) => contar({ ...e, abertos: e.abertos.includes(chave) ? e.abertos : [...e.abertos, chave], edicoes: { ...e.edicoes, [chave]: { textos } } }),
+    escolher: (chave, textos) => contar({ ...e, abertos: e.abertos.filter((k) => k !== chave), edicoes: { ...e.edicoes, [chave]: { textos } } }, true),
     tirar: (chave) => {
       // O campo que ninguém leu e a pessoa desiste de preencher some; o lido fica na lista, riscado, e dá para pôr de volta.
       const lido = base.campos.some((c) => c.chave === chave);

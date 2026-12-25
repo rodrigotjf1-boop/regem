@@ -52,6 +52,18 @@ export const textosDasPartes = (campo: CampoDoCatalogo, partes: Partes | undefin
 
 export const emBranco = (textos: Record<string, string>): boolean => Object.values(textos).every((t) => !t.trim());
 
+/** O que a pessoa acabou de digitar, para ler enquanto a conta não volta com o texto do servidor. */
+export function textoDigitado(campo: CampoDoCatalogo, textos: Record<string, string>): string {
+  const ditos = partesParaPreencher(campo).map((p) => {
+    const t = (textos[p.chave] ?? '').trim();
+    if (!t) return '';
+    if (p.tipo === 'sim') return `${p.nome}: ${t === 'sim' ? 'sim' : 'não'}`;
+    if (p.tipo === 'opcao') return p.opcoes?.find((o) => o.valor === t)?.nome ?? t;
+    return p.tipo === 'dia' || p.tipo === 'mes' ? t.split('-').reverse().join('/') : t;
+  });
+  return ditos.filter(Boolean).join(', ');
+}
+
 /** As partes que voltam ao servidor: o texto de cada caixa (quem lê "4.200,00" é ele); em branco vai vazio. */
 const partesDosTextos = (campo: CampoDoCatalogo, textos: Record<string, string>): Partes =>
   Object.fromEntries(partesParaPreencher(campo).map((p) => [p.chave, (textos[p.chave] ?? '').trim() || null]));
@@ -106,16 +118,21 @@ export function itensDaFicha(base: FichaNaTela, edicoes: Edicoes, catalogo: read
   return itens.sort((a, b) => a.lugar - b.lugar || a.i - b.i).map((x) => x.item);
 }
 
+/** O que a leitura não resolveu e a pessoa ainda não respondeu. */
+export const semResposta = (i: ItemDaFicha): boolean => !!i.pergunta && !(i.edicao && 'textos' in i.edicao && !emBranco(i.edicao.textos));
+
 /** O nome de um campo que ninguém leu ainda: nos que se repetem, o do item ("Incêndio", "Piso do garçom"). */
 function nomeDoCampo(campo: CampoDoCatalogo, item: string | null): string {
   if (!campo.lista || !item) return campo.rotulo;
   return campo.partes.find((p) => p.chave === campo.lista!.parte)?.opcoes?.find((o) => o.valor === item)?.nome ?? campo.rotulo;
 }
 
+export type CampoQueFalta = { chave: string; rotulo: string; grupo: string | null };
+
 /** O que ainda dá para acrescentar: os campos do papel que não estão na lista. */
-export function camposQueFaltam(itens: readonly ItemDaFicha[], catalogo: readonly CampoDoCatalogo[]): { chave: string; rotulo: string; grupo: string | null }[] {
+export function camposQueFaltam(itens: readonly ItemDaFicha[], catalogo: readonly CampoDoCatalogo[]): CampoQueFalta[] {
   const tem = new Set(itens.map((i) => i.chave));
-  return catalogo.flatMap((campo) => {
+  return catalogo.flatMap((campo): CampoQueFalta[] => {
     if (!campo.lista) return tem.has(campo.chave) ? [] : [{ chave: campo.chave, rotulo: campo.rotulo, grupo: null }];
     const { parte, prefixo } = campo.lista;
     return (campo.partes.find((p) => p.chave === parte)?.opcoes ?? [])
