@@ -174,8 +174,9 @@ export function ChatDaPlataforma({ caso: c, aberto, podeResponder }: { caso: Cas
         </p>
       )}
 
-      {/* O pedido de mudança feito pelo app: sem ninguém, a conversa segue com o robô (`estaComAConversaSql`, no servidor). */}
-      {c.tipo === 'mudanca' && aberto && !c.responsavelId && (
+      {/* A mudança do pedido que ninguém pegou: a conversa segue com o robô (`estaComAConversaSql`, no servidor). A frase só vale no caso
+          que traz a conversa (`detalhe.chat.chave`): sem ela, o robô não se cala para quem o pega (ERR-1974). */}
+      {c.tipo === 'mudanca' && aberto && !c.responsavelId && c.detalhe?.chat?.chave && (
         <p data-chat="quem-pega" className="mb-2 text-sm text-secondary-foreground">
           Quem pega este caso, ou escreve por aqui, fica com a conversa: o robô se cala até o caso ser resolvido.
         </p>

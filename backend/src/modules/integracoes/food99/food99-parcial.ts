@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import { sql } from 'drizzle-orm';
+import { conversaDoPedido } from '../../ponte-chat/casos-do-chat';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -144,7 +145,8 @@ const NA_LOJA = ['novo', 'confirmado', 'pronto'];
 /**
  * Abre o caso "Mudança no pedido" (canal '99food') do cancelamento parcial, uma vez só por pedido e por "o que saiu" —
  * índice único por empresa, canal e `externo_id` (mig 351). Urgente enquanto o pedido está na loja. `achou = false`: o
- * pedido ainda não chegou ao Regem — a 99 reenvia o aviso (ERR-061).
+ * pedido ainda não chegou ao Regem — a 99 reenvia o aviso (ERR-061). A conversa do pedido vai junto (`detalhe.chat`): quem pega
+ * o caso responde por ele, e o robô do chat se cala até resolver (`estaComAConversaSql`).
  */
 export async function registrarCancelamentoParcial(
   db: any,
@@ -162,7 +164,11 @@ export async function registrarCancelamentoParcial(
   ).rows ?? [])[0];
   if (!ped) return { achou: false, aberto: false, id: null };
   const prioridade = NA_LOJA.includes(String(ped.status)) ? 'urgente' : 'normal';
-  const detalhe = { plataforma: '99food', parcial99: { pedidoExterno, tirados: c.tirados, devolvido: c.devolvido } };
+  const detalhe = {
+    plataforma: '99food',
+    parcial99: { pedidoExterno, tirados: c.tirados, devolvido: c.devolvido },
+    chat: conversaDoPedido(pedidoExterno),
+  };
   const r: any = await db.execute(sql`
     insert into atendimento_chamado (tenant_id, unidade_id, tipo, canal, cliente, pedido_id, pedido_numero, mensagem,
                                      prioridade, externo_id, detalhe, status)
