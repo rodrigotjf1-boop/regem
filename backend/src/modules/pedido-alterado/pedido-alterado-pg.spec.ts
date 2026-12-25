@@ -12,6 +12,7 @@ import { DeliveryService } from '../delivery/delivery.service';
 import { EdgeAlteracoesProcessor } from '../delivery/edge-alteracoes.processor';
 import { EntregadorService } from '../entregador/entregador.service';
 import { comTravaDaEmpresa } from '../../common/corrida-de-catalogo';
+import { semSorteio } from '../../common/sem-sorteio.teste-spec';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -327,7 +328,7 @@ descrever('pedido alterado pela equipe (Postgres real)', () => {
     const daMudanca = auditados.filter((a) => a.acao === 'alterou_pedido');
     expect(daMudanca).toHaveLength(1);
     expect(daMudanca[0].detalhe.mudanca).toBe('endereço novo · recado para o entregador');
-    expect(JSON.stringify(auditados)).not.toMatch(/Travessa|731|Jardim América|portão|Marina/i);
+    expect(semSorteio(auditados)).not.toMatch(/Travessa|731|Jardim América|portão|Marina/i);
     const [a] = (await delivery.alteracoesDoPedido(l.t, p.id) as any).alteracoes;
     expect(a.mudanca).toMatchObject({
       endereco: { para: 'Travessa do Teste, 731 · Jardim América', referencia: 'portão verde' },
