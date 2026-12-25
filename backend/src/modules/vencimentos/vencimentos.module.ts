@@ -21,6 +21,6 @@ import { LeitorService } from './leitor/leitor.service';
   imports: [PedidoManutencaoModule, VencimentoRegrasModule, IaModule],
   controllers: [LeitorController, VencimentosController],
   providers: [VencimentosService, VencimentoLeituraService, CaixaDoPresidenteService, LeitorService, LeitorConsultaService, LeitorAcoesService],
-  exports: [VencimentosService, VencimentoLeituraService, CaixaDoPresidenteService],
+  exports: [VencimentosService, VencimentoLeituraService, CaixaDoPresidenteService, LeitorService, LeitorConsultaService],
 })
 export class VencimentosModule {}

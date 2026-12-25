@@ -1,9 +1,9 @@
-import { ConflictException, ForbiddenException, Inject, Injectable, Logger, NotFoundException, Optional } from '@nestjs/common';
+import { ConflictException, ForbiddenException, HttpException, Inject, Injectable, Logger, NotFoundException, Optional } from '@nestjs/common';
 import { sql } from 'drizzle-orm';
 import { DRIZZLE, DrizzleDB } from '../../../db/drizzle.module';
 import { AuthUser } from '../../../auth/auth-user';
 import { idDoAutor, nomeDoAutor } from '../../../common/autor-da-acao';
-import { dataNoFuso, somarDias } from '../../../common/data';
+import { dataNoFuso, hojeISO, somarDias } from '../../../common/data';
 import { feriadosDaLoja } from '../../../common/dia-util';
 import { exigirBooleano } from '../../../common/exigir';
 import { repetirNoImpasse } from '../../../common/repetir-no-impasse';
@@ -35,13 +35,13 @@ import { contaDoMesQueJaTem, type ContaDoMes } from './conta-do-mes';
 import { LINHA_DO_SUSPEITO, linhasDaGaveta, oQueCadaUmPede, quemConferiu, type Conferida, type LinhaDaGaveta } from './conferidas';
 import { ajustesDoLeitor, gravarAjustes, lerMudancaDosAjustes } from './ajustes-do-leitor';
 import { aoGuardar, contaAConferir, naLoja, numeroEOrgao, type ContaAConferir } from './ao-guardar';
-import { CaixaDoPresidenteService, type PapelMandado } from './caixa.service';
+import { CaixaDoPresidenteService, type MandadoLido, type PapelMandado, type QuemMandaPelaConversa } from './caixa.service';
 import { FOLGA_DA_JANELA, consumoDaConta, dataQueVale, datasDoPapel, type DataDoPapel } from './contas';
 import { semDadoDePessoa } from './dado-de-pessoa';
 import { encerramentoNaTela, sqlEncerramento, type EncerramentoNaTela } from './encerramento';
 import { VERSAO_DA_FICHA, catalogoDoTipo, type CampoLido, type Pergunta } from './ficha';
 import { lerFichaRecebida, type FichaNaTela, type FichaRecebida } from './ficha-recebida';
-import { lerEmPassos, medirOPapel, type LeituraEmPassos } from './leitura-em-passos';
+import { lerEmPassos, medirOPapel, quePapelE, type LeituraEmPassos } from './leitura-em-passos';
 import {
   FRASES_DO_LEITOR,
   LIMITE_DE_PAGINAS,
@@ -168,6 +168,10 @@ interface ContratoDoAditivo {
   conjunto: PapelLidoDoConjunto[];
   folga: number | null;
 }
+/** Quem manda e por onde: a conversa do Mister usa este mesmo serviço. */
+type QuemManda = QuemMandaPelaConversa & { porOnde?: string };
+/** Acima disto, a leitura geral da conversa não abre o arquivo: quem sabe que papel é, é o leitor. */
+const GRANDE_PARA_A_CONVERSA = 5 * 1024 * 1024;
 /** O contrato e os 50 aditivos mais novos. */
 const MAX_DO_CONJUNTO = 51;
 interface ComoMontar {
@@ -474,6 +478,26 @@ export class LeitorService {
     return (await this.jaGuardado(user, loja, arq, tipo, pai?.id)) ?? this.lerArquivo(user, loja, arq, { tipo, paginas: d.paginas, confirmo: d.confirmo, ajustes, abreReservado: presidente, contrato: pai });
   }
 
+  /**
+   * O PDF comprido (ou pesado) que chega pela conversa: que papel é ele, pelas duas primeiras páginas, antes de mostrar o preço de ler
+   * por inteiro. `null` = segue o caminho de sempre: a foto, o PDF curto, a conta de luz, água ou gás, o que não parece papel da loja
+   * e a leitura que não sairia agora.
+   */
+  async antesDoPreco(user: AuthUser, arquivo: ArquivoEnviado): Promise<{ situacao: 'saude' } | { situacao: 'papel'; tipo: string; paginas: number } | null> {
+    this.exigirLigado();
+    const { leitura } = this;
+    const arq = this.exigirArquivo(arquivo);
+    if (!leitura || arq.mime !== 'application/pdf') return null;
+    const { lerInteiro, precoAcima } = await ajustesDoLeitor(this.db, user.tenantId);
+    const medido = medirOPapel(arq.bytes, arq.mime);
+    if (medido.saude) return { situacao: 'saude' };
+    if (!lerInteiro || medido.problema || (medido.paginas <= precoAcima && arq.bytes.length <= GRANDE_PARA_A_CONVERSA)) return null;
+    const onde = { tenantId: user.tenantId, unidadeId: user.unidadeId ?? null };
+    const e = await quePapelE({ bytes: arq.bytes, mime: arq.mime, medido, hoje: hojeISO() }, (p) => leitura.chamar(onde, p, { conferirTeto: true }));
+    if (e.situacao === 'saude') return e;
+    return e.situacao === 'papel' && !consumoDoTipo(e.tipo) ? { situacao: 'papel', tipo: e.tipo, paginas: medido.paginas } : null;
+  }
+
   /** O contrato (a apólice, a convenção) que o papel novo completa: em uso, desta loja, que a pessoa vê. O aditivo de um aditivo vai para o contrato. */
   private async paiDoAditivo(user: AuthUser, unidade: string | null, loja: Loja, v: unknown, tipoDito: unknown): Promise<ContratoDoAditivo | null> {
     const id = idOpcional(v, 'O contrato que este completa');
@@ -632,9 +656,9 @@ export class LeitorService {
   }
 
   /** O papel que o gerente recebeu e não abre (LD-5): para a caixa do presidente. Nenhum campo do papel volta para ele. */
-  private async aoPresidente(user: AuthUser, loja: Loja, arq: OArquivo, tipo: string, suspeito: boolean, ajustes: AjustesDoLeitor): Promise<LeituraDaTela> {
+  private async aoPresidente(user: QuemManda, loja: Loja, arq: OArquivo, tipo: string, suspeito: boolean, ajustes: AjustesDoLeitor): Promise<LeituraDaTela> {
     if (!ajustes.gerenteManda) return { situacao: 'so_presidente', motivo: FRASES_DO_LEITOR.gerenteNaoManda };
-    const { repetido } = await this.caixa.guardarNaCaixa(user, loja.id, arq, tipo, 'web');
+    const { repetido } = await this.caixa.guardarNaCaixa(user, loja.id, arq, tipo, user.porOnde === 'whatsapp' ? 'whatsapp' : 'web');
     // O Pix para uma pessoa se avisa mesmo a quem não abre o papel: é ele quem está com a cobrança na mão.
     return { situacao: 'mandado', frase: repetido ? FRASES_DO_LEITOR.jaMandado : FRASES_DO_LEITOR.mandado, repetido, aviso: suspeito ? `${NAO_PAGUE}: ele ${PIX_DE_PESSOA}` : null };
   }
@@ -1060,7 +1084,10 @@ export class LeitorService {
     return (await this.vencimentos.lojasDe(user, unidade)).map((l) => l.id);
   }
 
-  /** Lê o papel que espera na caixa. O de saúde sai dela na hora: o arquivo não fica (LD-9). */
+  /**
+   * Lê o papel que espera na caixa. O de saúde sai dela na hora: o arquivo não fica (LD-9). O que já foi lido (pelo Mister, ou da
+   * outra vez que se abriu) volta sem gastar de novo, com as datas e o que conferir de hoje.
+   */
   async lerMandado(user: AuthUser, unidade: string | null, id: string, dtoCru: any) {
     this.exigirLigado();
     const d = soOsCampos(dtoCru, ['tipo', ...CAMPOS_DE_RELER]);
@@ -1069,13 +1096,57 @@ export class LeitorService {
     const m = await this.caixa.abrir(user, ids, id);
     const loja = lojas.find((l) => l.id === m.unidadeId)!;
     const tipo = this.tipoDito(d.tipo);
+    const ajustes = await ajustesDoLeitor(this.db, user.tenantId);
+    const deAntes = veio(d.paginas) || veio(d.confirmo) || tipo === 'saude' ? null : await this.lidaDaCaixa(user, loja, m, tipo, ajustes);
     const lida: LeituraDaTela =
       tipo === 'saude'
         ? { situacao: 'saude' }
         : ((await this.jaGuardado(user, loja, m, tipo)) ??
-          (await this.lerArquivo(user, loja, m, { tipo, paginas: d.paginas, confirmo: d.confirmo, ajustes: await ajustesDoLeitor(this.db, user.tenantId), abreReservado: true })));
+          deAntes ??
+          (await this.lerArquivo(user, loja, m, { tipo, paginas: d.paginas, confirmo: d.confirmo, ajustes, abreReservado: true })));
     if (lida.situacao === 'saude') await this.caixa.descartar(user, ids, m.id);
+    // A leitura que não saiu não ocupa o lugar de uma que pode sair depois.
+    else if (lida !== deAntes && lida.situacao !== 'sem_leitura') await this.caixa.anotarLeitura(user, m, lida);
     return { ...lida, mandadoId: m.id, unidadeId: m.unidadeId, mandadoPor: m.mandadoPor };
+  }
+
+  /**
+   * O que já se leu do papel que espera, com a conta refeita: o prazo anda, o cadastro da loja muda, e o selo de cada campo continua
+   * valendo. `null` = ainda não foi lido, foi lido como outro tipo ou por uma versão antiga da ficha.
+   */
+  private async lidaDaCaixa(user: AuthUser, loja: Loja, m: Pick<PapelMandado, 'leitura' | 'hash'>, tipo: string | null, ajustes: AjustesDoLeitor): Promise<LeituraDaTela | null> {
+    const l = m.leitura as LeituraDaTela | null;
+    if (l?.situacao === 'suspeito' && (!tipo || tipo === l.tipo)) return l;
+    if (l?.situacao !== 'lido' || (tipo && tipo !== l.tipo)) return null;
+    if (!('leitura' in l)) return l;
+    try {
+      const { ficha } = l.leitura;
+      const dataDita = l.venceEm ? { dia: l.venceEm, conta: 'Escrito no papel' } : null;
+      const vazia: FichaCrua = { campos: [], perguntas: [], mandaFazer: false, paginasLidas: l.arquivo.lidas };
+      const leitura = ficha
+        ? await this.montarARecebida(user, loja, l.tipo, lerFichaRecebida(ficha, { tenantId: user.tenantId, sha256: m.hash, tipo: l.tipo }, loja.hoje), { ajustes, sha256: m.hash, folgaDita: null })
+        : await this.montar(user, loja, l.tipo, vazia, { ajustes, sha256: m.hash, folgaDita: null, dataDita });
+      return { ...l, venceEm: leitura.datas.find((x) => x.decide)?.dia ?? null, leitura };
+    } catch (e) {
+      // A ficha de uma versão antiga do leitor não serve mais: o papel é lido de novo.
+      if (e instanceof HttpException && e.getStatus() < 500) return null;
+      throw e;
+    }
+  }
+
+  /** O papel da caixa como o Mister mostra: o que se leu dele, com a conta de hoje (`lida: null` = falta ler). Não gasta. `null` = já saiu da caixa. */
+  async mandadoLido(user: AuthUser, id: string): Promise<{ papel: MandadoLido; loja: Loja; lida: Record<string, any> | null } | null> {
+    this.exigirLigado();
+    const lojas = await this.vencimentos.lojasDe(user, null);
+    const m = await this.caixa.ver(
+      user,
+      lojas.map((l) => l.id),
+      id,
+    );
+    const loja = m && lojas.find((l) => l.id === m.unidadeId);
+    if (!m || !loja) return null;
+    const deHoje = await this.lidaDaCaixa(user, loja, m, null, await ajustesDoLeitor(this.db, user.tenantId));
+    return { papel: m, loja, lida: deHoje ?? (m.leitura?.situacao === 'lido' ? null : m.leitura) };
   }
 
   // ───────────────────────────── a gaveta e as opções, com o leitor ligado ─────────────────────────────

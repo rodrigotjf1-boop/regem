@@ -142,6 +142,26 @@ export function lerAClasse(resposta: string, hoje: string): PapelClassificado | 
   return { ...lida, ...lerOsSinais(resposta), orgaoPublico: (jsonDaResposta(resposta) as Record<string, unknown>).orgaoPublico === 'sim' };
 }
 
+const pedidoDaClasse = () => ({ system: instrucoesDaClasse(), pergunta: 'Leia este papel no formato pedido.', formato: FORMATO_DA_CLASSE, maxTokens: MAX_TOKENS_DA_LEITURA });
+
+export type QuePapelE = { situacao: 'saude' } | { situacao: 'outro' } | { situacao: 'papel'; tipo: string } | { situacao: 'sem_leitura'; motivo: string };
+/** O prazo de quem só quer saber que papel é, antes de mostrar o preço de ler por inteiro. */
+export const PRAZO_DA_CLASSE_MS = 30_000;
+
+/** Só que papel é este, pelas duas primeiras páginas. O exame e o atestado param aqui, como na leitura inteira. */
+export async function quePapelE(p: Pick<PapelParaLer, 'bytes' | 'mime' | 'medido' | 'hoje' | 'prazoMs'>, chamar: Chamar): Promise<QuePapelE> {
+  const { medido } = p;
+  if (medido.saude) return { situacao: 'saude' };
+  if (medido.problema) return { situacao: 'sem_leitura', motivo: medido.problema === 'cifrado' ? FRASES_DO_LEITOR.cifrado : FRASES_DO_LEITOR.semPaginas };
+  const comeco = medido.pdf && medido.paginas > 2 ? medido.pdf.soAsPaginas([1, 2]) : p.bytes;
+  if (!comeco) return { situacao: 'sem_leitura', motivo: FRASES_DO_LEITOR.naoSepara };
+  const r = await chamar({ passo: 'classe', bytes: comeco, mime: p.mime, ...pedidoDaClasse(), prazoMs: p.prazoMs ?? PRAZO_DA_CLASSE_MS });
+  if ('motivo' in r) return { situacao: 'sem_leitura', motivo: r.motivo };
+  const lida = lerAClasse(r.texto, p.hoje);
+  if (!lida) return { situacao: 'sem_leitura', motivo: FRASES_DA_LEITURA.falhou };
+  return lida.especie === 'papel' ? { situacao: 'papel', tipo: lida.tipo } : { situacao: lida.especie };
+}
+
 // ─────────────── os passos ───────────────
 
 export interface PapelParaLer {
@@ -215,8 +235,7 @@ export async function lerEmPassos(p: PapelParaLer, chamar: Chamar): Promise<Leit
 
   // 1. Que papel é este. As duas primeiras páginas dizem; o PDF que não se separa vai inteiro.
   const comeco = paginas.length <= 2 ? inteiro : recorte(paginas.slice(0, 2));
-  const classificar = (nome: 'classe' | 'inteiro', bytes: Buffer): Promise<RespostaDaLeitura> =>
-    passo({ passo: nome, bytes, system: instrucoesDaClasse(), pergunta: 'Leia este papel no formato pedido.', formato: FORMATO_DA_CLASSE, maxTokens: MAX_TOKENS_DA_LEITURA });
+  const classificar = (nome: 'classe' | 'inteiro', bytes: Buffer): Promise<RespostaDaLeitura> => passo({ passo: nome, bytes, ...pedidoDaClasse() });
   const primeira = await classificar('classe', comeco ?? inteiro);
   if ('motivo' in primeira) return { situacao: 'sem_leitura', motivo: primeira.motivo };
 
