@@ -3,7 +3,7 @@ import { ALUGUEL, AUTO, LUZ, PRAGAS, SEGURO, jpegDeTeste, pdfDeTeste, type Papel
 import { DOCUMENTO_PEDE_PIN } from './mister-ferramentas.service';
 import { TEXTOS_DO_PAPEL as T } from './mister-leitor';
 import { NAO_DEU_NO_PAPEL as NAO, SIGA_DO_PAPEL as SIGA } from './mister-leitor-ferramentas';
-import { URL_PG, botao, montarOLeitor, titulos, type Casa, type Dita, type Pessoa } from './mister-leitor-pg.teste-spec';
+import { MEIO_DIA, URL_PG, botao, montarOLeitor, titulos, type Casa, type Dita, type Pessoa } from './mister-leitor-pg.teste-spec';
 import { TEXTOS_DA_PROPOSTA, TEXTOS_DA_SESSAO } from './mister-procedimentos';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -48,7 +48,7 @@ descrever('os papéis da loja pelo Mister: a caixa, as perguntas e o consumo (Po
     expect(await guarda(c, p, ditas[0], titulo)).toContain('FEITO.');
   };
   /** A gerente manda, a rotina lê, e a presidente recebe. */
-  const chegaNaPresidente = async (papel: PapelDeTeste = AUTO, aGerenteOuve = T.mandado): Promise<{ c: Casa; d: Dita; id: string }> => {
+  const chegaNaPresidente = async (papel: PapelDeTeste = AUTO, aGerenteOuve: string = T.mandado): Promise<{ c: Casa; d: Dita; id: string }> => {
     const c = await b.casa();
     expect(textos((await b.manda(c, c.marina, papel)).ditas)).toEqual([aGerenteOuve]);
     expect(await le(c)).toBe(1);
@@ -467,6 +467,8 @@ descrever('os papéis da loja pelo Mister: a caixa, as perguntas e o consumo (Po
         [c.t, c.centro, JSON.stringify(meses)],
       );
     const TITULO = 'Luz · Loja Centro: 22% acima do normal por dia em dezembro';
+    /** Quando a conta foi guardada, na hora do teste: o banco carimba a de verdade, e o aviso conta os dias da novidade por ela (V144). */
+    const guardadaEm = (c: Casa, quando: Date) => b.q(`update vencimento_consumo set atualizado_em = $2 where tenant_id = $1`, [c.t, quando]);
     const comHistorico = async (meses: Record<string, number> = { '2025-12-01': 4247.6 }): Promise<Casa> => {
       const c = await b.casa();
       await historico(c, meses);
@@ -485,11 +487,14 @@ descrever('os papéis da loja pelo Mister: a caixa, as perguntas e o consumo (Po
       );
       expect(titulos(ditas[0])).toEqual(['Ver o papel']);
       expect(await volta(c)).toEqual([]);
-      // Passados os dias da novidade, fecha calado; e a mesma conta não abre outro.
-      expect(await volta(c, hora('2027-01-20T15:00:00Z'))).toEqual([]);
+      // No décimo dia ainda é novidade; passado ele, fecha calado. E a mesma conta, guardada de novo, não abre outro.
+      await guardadaEm(c, MEIO_DIA);
+      expect(await volta(c, hora('2027-01-02T14:59:00Z'))).toEqual([]);
+      expect(await avisos(c)).toMatchObject([{ tipo: 'consumo_fora_do_normal', situacao: 'aberto' }]);
+      expect(await volta(c, hora('2027-01-02T15:01:00Z'))).toEqual([]);
       expect(await avisos(c)).toMatchObject([{ tipo: 'consumo_fora_do_normal', situacao: 'resolvido' }]);
-      await b.q(`update vencimento_consumo set atualizado_em = now() where tenant_id = $1`, [c.t]);
-      expect(await volta(c, hora('2026-12-26T15:00:00Z'))).toEqual([]);
+      await guardadaEm(c, hora('2027-01-02T15:01:00Z'));
+      expect(await volta(c, hora('2027-01-02T15:02:00Z'))).toEqual([]);
       expect(await avisos(c)).toHaveLength(1);
     });
 
