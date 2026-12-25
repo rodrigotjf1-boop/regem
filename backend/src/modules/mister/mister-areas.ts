@@ -37,6 +37,9 @@ const DO_AVISO: Record<string, Area> = {
   servidor_tecnico: 'Tecnologia e dados',
   nota_sem_resposta: 'Fiscal',
   certificado: 'Fiscal',
+  fiscal_trava: 'Fiscal',
+  fiscal_contador: 'Fiscal',
+  fiscal_datas: 'Fiscal',
   chave_ia: 'Tecnologia e dados',
   boleto_vencendo: 'Financeiro',
   ponto_esquecido: 'Pessoas',
@@ -81,6 +84,9 @@ export const areaDoAviso = (tipo: unknown): Area | null => DO_AVISO[String(tipo)
 /** Área do que foi pedido para autorizar. O que não está aqui fica sem área (não entra em "Tudo de …"). */
 const DO_PROCEDIMENTO: Record<string, Area> = {
   consultar_nota: 'Fiscal',
+  corrigir_fiscal: 'Fiscal',
+  corrigir_confirmados: 'Fiscal',
+  mandar_ao_contador: 'Fiscal',
   imprimir_teste: 'Tecnologia e dados',
   reiniciar_impressao: 'Tecnologia e dados',
   cancelar_pedido: 'Delivery e aplicativos',

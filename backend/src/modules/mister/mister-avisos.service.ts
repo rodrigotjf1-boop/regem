@@ -26,6 +26,7 @@ import { FUSO_SQL } from '../../common/fuso-sql';
 import { dataNoFuso, dataNoFusoDaLoja, somarDias } from '../../common/data';
 import { MisterAvisosConfigService } from './mister-avisos-config.service';
 import {
+  avisosLigados,
   AVISOS_DA_DISTRIBUICAO,
   AVISOS_DE_SEGURANCA,
   TELEFONE_LIGADO_ABERTO_H,
@@ -145,6 +146,8 @@ import {
   notaPodeIrA,
   situacoesDasNotas,
 } from './mister-avisos-notas-compra';
+import { botoesDoFiscal, fiscalPelaConexao, fiscalPodeIrA, TIPOS_DO_FISCAL } from './mister-avisos-fiscal';
+import { MisterFiscalAvisosService } from './mister-fiscal-avisos.service';
 import { botoesDoVencimento } from './mister-acoes-vencimentos';
 import { marcoDoConsignado, semanaDoDet, situacaoDoConsignado, situacaoDoDet } from './mister-lembretes-do-trabalho';
 import {
@@ -234,6 +237,9 @@ const SEM_RESOLVIDO: string[] = [
   // Parte 2 do ponto oficial: a senha da Secullum fecha calada — religar mostra "Ligado" na tela, e desligar a Secullum também
   // tira a situação (um "resolvido" ali seria falso). Uma mensagem por episódio.
   'ponto_oficial_parou',
+  // Fiscal do restaurante: o produto corrigido, a lista respondida e a data que passou saem calados — quem corrigiu já recebeu o
+  // desfecho, e o lembrete da semana não é um problema "resolvido".
+  ...TIPOS_DO_FISCAL,
   // Vencimentos (V1): o papel renovado, apagado ou com a data mudada sai calado — a baixa foi feita por alguém na tela.
   ...TIPOS_DE_VENCIMENTO,
   // Notas de compra (N3): a nota respondida, a que mudou e a que chegou ao último dia seguro também saem caladas.
@@ -245,7 +251,7 @@ const ESPERA_DO_EMAIL_MS = 2 * 60_000;
 /** Pedido "esperando" para o aviso do servidor sem sinal: aceito ou por aceitar, das últimas 3 horas. */
 const PEDIDO_ESPERANDO_H = 3;
 
-export const avisosLigados = (): boolean => ['1', 'true'].includes(String(process.env.MISTER_AVISOS_LIGADOS ?? '').trim().toLowerCase());
+export { avisosLigados } from './mister-avisos.regras';
 
 /** `lembrou`: o aviso continua aberto e chegou a outro marco (o certificado a 30, 15, 7 dias…) — só pelo WhatsApp. */
 export type Fase = 'abriu' | 'escalou' | 'lembrou' | 'resolveu';
@@ -333,6 +339,8 @@ export class MisterAvisosService implements OnModuleInit {
     @Optional() private readonly moduleRef?: ModuleRef,
     // O teto contra enxurrada e o diário (mig 592): cada mensagem pede a vez. Sem ele (os testes antigos), sai como antes.
     @Optional() private readonly travas?: MisterTravasService,
+    // Fiscal do restaurante (fase FR4): o que trava a nota, o contador e as datas. Sem ele, ou com a conferência desligada, nada.
+    @Optional() private readonly doFiscal?: MisterFiscalAvisosService,
   ) {}
 
   private diasEspeciais(): DiasEspeciaisService | null {
@@ -517,6 +525,8 @@ export class MisterAvisosService implements OnModuleInit {
     const v = quem.vinculos.find((x) => x.tenantId === a.tenantId);
     const recebe = !!v && (v.nivel === 'presidente' || !a.unidadeId || !v.unidadeId || v.unidadeId === a.unidadeId);
     if (!foi || !recebe) return false;
+    // O fiscal é só do presidente, também de quem mudou de perfil depois da mensagem.
+    if (!fiscalPodeIrA(a, String(v!.nivel ?? ''))) return false;
     // PC11c (V130): o aviso do marketing ao gerente só com o ajuste ligado agora.
     if (ehAvisoDoMarketing(a.tipo) && v!.nivel !== 'presidente') {
       const ajustes = await lerAjustesDoMarketing(this.db, a.tenantId).catch(() => AJUSTES_DO_MARKETING_PADRAO);
@@ -587,6 +597,11 @@ export class MisterAvisosService implements OnModuleInit {
         return botoesDaNota(a, nivel);
       case 'marketing_plano_acabando':
         return botoesDoPlanoAcabando(a.id, nivel);
+      // Fiscal do restaurante: "Corrigir", "Mandar ao contador", "Ver na tela" e "Agora não" — o toque confere tudo de novo.
+      case 'fiscal_trava':
+      case 'fiscal_contador':
+      case 'fiscal_datas':
+        return botoesDoFiscal(a, nivel);
       default:
         return [];
     }
@@ -925,6 +940,9 @@ export class MisterAvisosService implements OnModuleInit {
     // 19) As notas de compra pela SEFAZ (N3; protótipo `regem-notas-de-compra-sefaz.html`): as que bateram, a diferença, o "não
     //     chegou", o fornecedor fora do cadastro e o último dia seguro. Só das lojas com a busca ligada.
     fora.push(...(await this.notasNasSituacoes(soEmpresas, agora)));
+    // 20) O fiscal do restaurante (fase FR4; protótipo `regem-fiscal-do-restaurante.html`, FR-11): o que trava a nota, o que o
+    //     contador tem de responder e as datas. Só ao presidente; a leitura que falha não fecha o que está aberto.
+    if (this.doFiscal) fora.push(...(await this.doFiscal.situacoes(soEmpresas, agora)));
     return fora;
   }
 
@@ -2242,7 +2260,8 @@ export class MisterAvisosService implements OnModuleInit {
       // Os SÓ DA DISTRIBUIÇÃO (o segredo tirado, o relatório que não saiu) são relato técnico da DMS: nunca no texto da loja.
       // Vencimentos (V1, VD-2): o papel da loja também (contrato e seguro só o presidente vê).
       // Notas de compra (N3): também — o que é só do presidente, e o nome que o fornecedor escreveu na nota (texto de fora).
-      const sensiveis = [...Object.keys(PERMISSAO_DO_AVISO), 'ponto_do_mes', ...TIPOS_DO_MARKETING, ...TIPOS_DA_DISTRIBUICAO, ...TIPOS_DE_VENCIMENTO, ...TIPOS_DE_NOTA_DE_COMPRA];
+      // Fiscal do restaurante (FR4): também, que é só do presidente.
+      const sensiveis = [...Object.keys(PERMISSAO_DO_AVISO), 'ponto_do_mes', ...TIPOS_DO_MARKETING, ...TIPOS_DA_DISTRIBUICAO, ...TIPOS_DE_VENCIMENTO, ...TIPOS_DE_NOTA_DE_COMPRA, ...TIPOS_DO_FISCAL];
       const abertos = linhas(
         await this.db.execute(sql`
           select id::text as id, titulo, to_char(aberto_em at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') as "abertoEm"
@@ -2340,7 +2359,8 @@ export class MisterAvisosService implements OnModuleInit {
       (!permissao || l.nivel === 'presidente' || podeAcessar((l.permissoes ?? perfilPadrao(l.nivel).permissoes) as any, permissao)) &&
       recebeOAvisoDoMarketing(a.tipo, l.nivel, gerenteVeOMarketing) &&
       vencimentoPodeIrA(a, l.nivel) &&
-      notaPodeIrA(a, l.nivel);
+      notaPodeIrA(a, l.nivel) &&
+      fiscalPodeIrA(a, l.nivel);
     const alvo = new Map<string, { destino: Destino; l: any; motivo?: string }>();
     const pausados = new Map<string, any>();
     for (const papel of papeis) {
@@ -2425,8 +2445,8 @@ export class MisterAvisosService implements OnModuleInit {
         const podePausar = l.nivel === 'presidente' || podeAcessar((l.permissoes ?? perfilPadrao(l.nivel).permissoes) as any, 'delivery');
         const daPausa = !parado && a.tipo === 'servidor_sem_sinal' && (fase === 'abriu' || fase === 'escalou') && !semJanela && podePausar ? botoesDoServidorSemSinal() : [];
         const doAviso = daPausa.length ? daPausa : !valeComOMisterParado(a.tipo, parado) || (a.tipo === 'ponto_oficial_parou' && semJanela) ? [] : this.botoesDoAviso(a, String(l.nivel ?? ''));
-        // Notas de compra (N3): pela conexão por QR, sem os botões e com o lugar de responder.
-        const { texto, botoes } = avisoPelaConexao(a, t.texto, doAviso, semJanela);
+        // Notas de compra (N3) e fiscal do restaurante (FR4): pela conexão por QR, sem os botões e com o lugar de responder.
+        const { texto, botoes } = fiscalPelaConexao(a, avisoPelaConexao(a, t.texto, doAviso, semJanela), semJanela);
         await this.numero.enviar(
           l.telefone,
           comProposta ? { texto: `${texto}\n\n${proposta.pergunta}`, botoes: proposta.botoes } : botoes.length ? { texto: daPausa.length ? `${texto}\n\n${OFERTA_DA_PAUSA}` : texto, botoes } : { texto },

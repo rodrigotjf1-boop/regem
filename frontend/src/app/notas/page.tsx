@@ -5,6 +5,7 @@ import { useRouter } from 'next/navigation';
 import { api, getToken, getCategoria } from '@/lib/api';
 import { toast } from '@/lib/toast';
 import { Shell } from '@/components/app-shell/shell';
+import { AbasDoFiscal } from '@/components/fiscal/conferencia/abas-do-fiscal';
 import { Card } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 
@@ -183,7 +184,7 @@ export default function NotasPage() {
 
   return (
     <Shell eyebrow="Fiscal · NFC-e" title="Notas fiscais">
-      <div className="space-y-4">
+      <AbasDoFiscal categoria={cat}>
         {erro && <p className="text-destructive">{erro}</p>}
         {/* CONTINGÊNCIA: o caixa continua vendendo, mas a nota ainda não foi autorizada. O
             prazo é curto (fim do primeiro dia útil seguinte) e não transmitir é multa de 5%
@@ -376,7 +377,7 @@ export default function NotasPage() {
             ))}
           </div>
         </Card>
-      </div>
+      </AbasDoFiscal>
     </Shell>
   );
 }
