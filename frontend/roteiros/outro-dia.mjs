@@ -1,9 +1,11 @@
 // ROTEIRO — nenhuma tela se refaz à toa ao abrir (ERR-1990). Quase toda tela do Regem sai PRONTA da montagem do app, e a data escrita
 // no primeiro desenho fica com o dia da MONTAGEM. Aberta noutro dia, o React vê a diferença, joga fora o que veio pronto e desenha a
-// página inteira outra vez: ela pisca e demora mais, todo dia, em todo aparelho. Aqui cada página pronta abre num dia, num mês e numa
-// hora que não são os da montagem — sem ninguém logado e depois com o presidente logado — e nenhuma pode se refazer. O jeito certo: o
-// que muda com o dia ou com o aparelho entra DEPOIS de montar (`useState('')` + `useEffect`), como em Tarefas e no Painel.
-//  • a lista de páginas vem da própria montagem (`.next/prerender-manifest.json`): a tela nova entra sozinha;
+// página inteira outra vez: ela pisca e demora mais, todo dia, em todo aparelho. A página de link com código (o cardápio, o
+// acompanhamento) sai do servidor a cada pedido, no relógio DELE, que na nuvem está em UTC: depois das 21h o dia já é o seguinte. Aqui
+// cada página abre num dia, num mês e numa hora que não são os de quem a montou — sem ninguém logado e depois com o presidente logado —
+// e nenhuma pode se refazer. O jeito certo: o que muda com o dia ou com o aparelho entra DEPOIS de montar (`useState('')` +
+// `useEffect`), como em Tarefas e no Painel.
+//  • a lista de páginas vem da própria montagem (`.next/app-path-routes-manifest.json`): a tela nova entra sozinha;
 //  • a prova de que a conferência enxerga: uma página com o título trocado no que veio pronto TEM de acusar.
 // A API não importa aqui (ninguém responde por ela): o que se mede acontece antes de qualquer leitura.
 import { readFileSync } from 'node:fs';
@@ -12,7 +14,7 @@ import { fileURLToPath } from 'node:url';
 import { comALojaEscolhida, responder, tokenFalso, umaLinha } from './comum.mjs';
 import { dormir } from './medidas.mjs';
 
-const MONTAGEM = join(dirname(fileURLToPath(import.meta.url)), '..', '.next', 'prerender-manifest.json');
+const MONTAGEM = join(dirname(fileURLToPath(import.meta.url)), '..', '.next', 'app-path-routes-manifest.json');
 const DIA_MS = 86_400_000;
 /** Quantas páginas abertas ao mesmo tempo: a varredura inteira em cerca de um minuto, sem afogar o PC. */
 const JUNTAS = 4;
@@ -25,10 +27,11 @@ const AINDA_SE_REFAZEM = {
   '/escala': 'a semana é escrita no primeiro desenho; entra na próxima mudança da tela da Escala',
 };
 
-/** As páginas que a montagem deixou prontas, sem os arquivos (ícone, robots) e sem a de "não encontrada". */
-const paginasProntas = () =>
-  Object.keys(JSON.parse(readFileSync(MONTAGEM, 'utf8')).routes)
-    .filter((r) => !r.includes('.') && !r.startsWith('/_'))
+/** Todas as páginas do app montado: a de link com um código que não existe, e sem os arquivos (ícone, robots) nem a de "não encontrada". */
+const todasAsPaginas = () =>
+  Object.entries(JSON.parse(readFileSync(MONTAGEM, 'utf8')))
+    .filter(([arquivo, rota]) => arquivo.endsWith('/page') && !rota.startsWith('/_'))
+    .map(([, rota]) => rota.replace(/\[[^\]]+\]/g, 'zz'))
     .sort();
 
 /** O relógio do aparelho em outro instante, andando: `new Date()`, `Date.now()` e `Date()`. */
@@ -95,8 +98,8 @@ const VISITAS = [
 ];
 
 export default async function outroDia({ nav, base, ok }) {
-  const rotas = paginasProntas();
-  ok(rotas.length > 50, `a montagem deixou ${rotas.length} páginas prontas, e todas são abertas`);
+  const rotas = todasAsPaginas();
+  ok(rotas.length > 80 && rotas.includes('/c/zz'), `o app montado tem ${rotas.length} páginas, e todas são abertas`);
   const sumidas = Object.keys(AINDA_SE_REFAZEM).filter((r) => !rotas.includes(r));
   ok(!sumidas.length, `toda página anotada como "ainda se refaz" existe na montagem${sumidas.length ? ` (${sumidas.join(', ')})` : ''}`);
 
