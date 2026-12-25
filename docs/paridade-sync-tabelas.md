@@ -73,7 +73,7 @@ Ver `backend/src/modules/sync/sync-config.ts`. Não repetidas aqui.
 | `sync_marcador` | Infraestrutura do próprio sincronismo. Sincronizá-lo corromperia o pull (o marcador de um lado sobrescreveria o do outro). |
 | `edge_status` | Telemetria de frota; no banco da loja a tabela existe vazia. |
 | `sync_exclusao` | Aviso de exclusão; sobe e é consumido. |
-| `cardapio_senha_seq` | Contador de senha do canal online, só usado na nuvem. |
+| `cardapio_senha_seq` | Contador de senha do canal online, só usado na nuvem. Sem uso para pedido novo desde 25/12/2026: o pedido do cardápio tem um número só, o do Regem (`pedido_externo.numero`). |
 | `senha_contador` | **Gerador de sequência com trava.** Sincronizar por última-escrita-vence faria o contador andar para trás e a loja emitir senha duplicada. Ver §4. |
 | `estoque_snapshot` | Derivado de `movimento_estoque` + custo médio, que já sincronizam. Ver §4. |
 | `no_local` | Tabela morta (o conceito virou `equipamento` tipo `servidor_local`). |

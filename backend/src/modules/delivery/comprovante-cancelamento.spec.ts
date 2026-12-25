@@ -102,15 +102,15 @@ descrever('comprovante do cancelamento e quem libera (Postgres real)', () => {
   }
   type Loja = Awaited<ReturnType<typeof loja>>;
 
-  async function aceito(l: Loja, tipo: 'entrega' | 'retirada' = 'entrega') {
+  async function aceito(l: Loja, tipo: 'entrega' | 'retirada' = 'entrega', canal = 'ifood', codigo?: string) {
     display++;
     const [p] = await q(
       `insert into pedido_externo (tenant_id, unidade_id, canal, external_id, display_id, numero, cliente_nome, tipo, itens, total,
          forma_pagamento, status, pago)
-       values ($1,$2,'ifood',$3,$4,42,'Cliente de teste',$5,
+       values ($1,$2,$6,$3,$4,42,'Cliente de teste',$5,
          '[{"codigo":"XT1","descricao":"Lanche de teste","quantidade":1,"precoUnitario":20}]'::jsonb,'20.00','online','novo',true)
        returning id`,
-      [l.t, l.u, randomUUID(), String(display), tipo],
+      [l.t, l.u, randomUUID(), codigo ?? String(display), tipo, canal],
     );
     await delivery.aceitar(l.t, l.atendente, p.id);
     return p.id as string;
@@ -148,6 +148,32 @@ descrever('comprovante do cancelamento e quem libera (Postgres real)', () => {
     expect((await q(`select motivo_cancelamento from pedido_externo where id = $1`, [id]))[0].motivo_cancelamento).toBe(
       'Cliente desistiu (autorizado por Supervisora Teste)',
     );
+  });
+
+  // 25/12/2026 (pedido do dono de 24/12: "nao tem logica ter dois numeros"): o código do pedido do cardápio É o número do pedido. O
+  // cartão da cozinha guarda só o código que é de OUTRO sistema, e o comprovante diz "Regem", com o 42 uma vez só.
+  it('pedido do cardápio: um número só no cartão da cozinha, na via de produção e no comprovante; o de antes e o de fora, com o código', async () => {
+    const doCanal = async (canal: string, codigo: string) => {
+      const l = await loja();
+      await q(`update produto set vai_para_producao = true where tenant_id = $1`, [l.t]);
+      await q(`update equipamento set faz_producao = true, padrao = true where id = $1`, [l.caixaBalcao]); // a da cozinha
+      const id = await aceito(l, 'entrega', canal, codigo);
+      const [cartao] = await q(`select plataforma, senha_plataforma as codigo, senha from producao_pedido where tenant_id = $1`, [l.t]);
+      const [via] = await q(`select conteudo from impressao_job where tenant_id = $1 and via = 'producao' order by criado_em limit 1`, [l.t]);
+      await delivery.cancelar(l.t, l.atendente, 'execucao', id, 'x', SENHA.gerente, true, l.pdv);
+      const [c] = await comprovantes(l);
+      const doCanalNoPapel = (linhas: string[]) => linhas.map((s) => s.replace(/^@\S+ /, '')).filter((s) => /^(Regem|iFood)/.test(s));
+      return { cartao, via: doCanalNoPapel(semNbsp(via.conteudo).split('\n')), comprovante: doCanalNoPapel(c.linhas), linhas: c.linhas };
+    };
+    const novo = await doCanal('cardapio', '42');
+    expect(novo.cartao).toEqual({ plataforma: 'Cardápio', codigo: null, senha: 42 });
+    expect({ via: novo.via, comprovante: novo.comprovante }).toEqual({ via: ['Regem'], comprovante: ['Regem'] });
+    expect(novo.linhas.filter((s) => /\b42\b/.test(s) && !/\d{2}:\d{2}/.test(s))).toEqual(['@CB 42 - DELIVERY']);
+    // O pedido de antes: o cliente recebeu o 252, e é por ele que se acha.
+    const antigo = await doCanal('cardapio', '252');
+    expect({ codigo: antigo.cartao.codigo, via: antigo.via, comprovante: antigo.comprovante }).toEqual({ codigo: '252', via: ['Regem 252'], comprovante: ['Regem 252'] });
+    const deFora = await doCanal('ifood', '6214');
+    expect({ codigo: deFora.cartao.codigo, via: deFora.via, comprovante: deFora.comprovante }).toEqual({ codigo: '6214', via: ['iFood 6214'], comprovante: ['iFood 6214'] });
   });
 
   it('quem libera: presidente, gerente e supervisão com acesso; a execução e a senha errada, não', async () => {

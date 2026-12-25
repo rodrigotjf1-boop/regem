@@ -3,6 +3,7 @@ import { hojeISO } from '../../common/data';
 import { Pool } from 'pg';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import * as schema from '../../db/schema';
+import { codigoDoDia } from '../../common/numero-do-dia.teste-spec';
 import { CashbackService } from '../cashback/cashback.service';
 import { FidelidadeService } from '../fidelidade/fidelidade.service';
 import { FiscalService } from '../fiscal/fiscal.service';
@@ -31,12 +32,13 @@ descrever('pagamento online só com cobrança de verdade (Postgres real)', () =>
   const vendas = new VendasService(db, auditoria, eventos, producao, fiscal, {} as any);
   const q = (s: string, p: any[] = []) => pool.query(s, p).then((r) => r.rows);
   const gravados: any[] = [];
+  const codigoNovo = codigoDoDia();
   const delivery = {
     ingest: async (tenantId: string, _u: any, canal: string, n: any, x: any) => {
       const [row] = await q(
         `insert into pedido_externo (tenant_id, canal, client_ref, display_id, cliente_nome, cliente_telefone, tipo, itens, total, forma_pagamento, status, status_pagamento, desconto)
          values ($1,$2,$3,$4,$5,$6,$7,$8::jsonb,$9,$10,'novo',$11,$12) returning *`,
-        [tenantId, canal, x.clientRef ?? randomUUID(), n.displayId, n.cliente, n.clienteTelefone, n.tipo, JSON.stringify(n.itens), n.total, n.formaPagamento, x.statusPagamento, x.desconto ?? 0],
+        [tenantId, canal, x.clientRef ?? randomUUID(), codigoNovo(tenantId, n.displayId), n.cliente, n.clienteTelefone, n.tipo, JSON.stringify(n.itens), n.total, n.formaPagamento, x.statusPagamento, x.desconto ?? 0],
       );
       gravados.push(row.id);
       return { ...row, displayId: row.display_id };
