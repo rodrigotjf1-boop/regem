@@ -1,6 +1,6 @@
-import { readFileSync } from 'node:fs';
-import { join } from 'node:path';
-import { chaveDaConversa, conversasDoLote, ehSoAgradecimento } from './casos-do-chat';
+import { readFileSync, readdirSync, statSync } from 'node:fs';
+import { join, relative } from 'node:path';
+import { chaveDaConversa, conversaDoPedido, conversasDoLote, ehSoAgradecimento } from './casos-do-chat';
 import { TEXTO_MAX } from './texto-do-chat';
 
 // Os casos do chat do iFood e da 99 (ponte do chat, Etapa 2) — as regras sem banco: o agradecimento curto que não abre
@@ -40,6 +40,30 @@ describe('casos do chat: a chave e o lote', () => {
     expect(por['ifood|ext:a']).toMatchObject({ texto: 'Obrigada!', so_agradecimento: false, cliente: 'Maria S.' });
     expect(por['ifood|ext:b']).toMatchObject({ so_agradecimento: true });
     expect(por['99food|ext:a']).toMatchObject({ texto: 'Oi', so_agradecimento: false });
+  });
+});
+
+// A Central e o app dizem "quem pega este caso fica com a conversa: o robô se cala", e o robô acha a conversa de quem pegou pela chave
+// guardada no caso. Porta nova que abra este caso sem ela volta a prometer o que não acontece (ERR-1974).
+describe('o "Mudança no pedido" do iFood e da 99 nasce com a conversa do pedido', () => {
+  const SRC = join(__dirname, '..', '..');
+  const arquivos = (d: string): string[] =>
+    readdirSync(d).flatMap((n) => {
+      const p = join(d, n);
+      return statSync(p).isDirectory() ? arquivos(p) : p.endsWith('.ts') && !p.endsWith('spec.ts') ? [p] : [];
+    });
+
+  it('a conversa do pedido tem a mesma chave das mensagens dele no chat', () => {
+    expect(conversaDoPedido('abc')).toEqual({ chave: chaveDaConversa({ pedidoExterno: 'abc', pedidoId: 'u1', pedidoNumero: '4821' }), pedidoExterno: 'abc' });
+  });
+
+  it('todo lugar que abre o caso guarda a conversa nele', () => {
+    const portas = arquivos(SRC).filter((p) =>
+      [...readFileSync(p, 'utf8').matchAll(/insert into atendimento_chamado[^`]*/g)].some(([comando]) => /'mudanca',\s*'(?:ifood|99food)'/.test(comando)),
+    );
+    const semConversa = portas.filter((p) => !/chat:\s*(?:conversaDoPedido\(|\{\s*chave:\s*chaveDaConversa\()/.test(readFileSync(p, 'utf8')));
+    expect(semConversa.map((p) => relative(SRC, p).replace(/\\/g, '/'))).toEqual([]);
+    expect(portas.length).toBeGreaterThanOrEqual(4);
   });
 });
 

@@ -1,4 +1,5 @@
 import { sql } from 'drizzle-orm';
+import { conversaDoPedido } from '../../ponte-chat/casos-do-chat';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -47,7 +48,11 @@ export async function abrirCasoDoCancelamentoNa99(
        limit 1`)
   ).rows ?? [])[0];
   if (!ped) return { achou: false, aberto: false };
-  const detalhe = { plataforma: '99food', cancelamentoNaoFeito99: { pedidoExterno: orderId, tipo: 'desistido', tentativas } };
+  const detalhe = {
+    plataforma: '99food',
+    cancelamentoNaoFeito99: { pedidoExterno: orderId, tipo: 'desistido', tentativas },
+    chat: conversaDoPedido(orderId), // quem pega o caso fica com a conversa do pedido (ERR-1974)
+  };
   const r: any = await db.execute(sql`
     insert into atendimento_chamado (tenant_id, unidade_id, tipo, canal, cliente, pedido_id, pedido_numero, mensagem,
                                      prioridade, externo_id, detalhe, status)
