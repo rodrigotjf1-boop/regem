@@ -1107,6 +1107,14 @@ async function oLayout({ abrir, ok, foto, larguras }) {
     await inteira(page, w, 'conciliacao');
     for (const s of await main.locator('details > summary').all()) await s.click();
     await conferir(page, `${w}px a conciliação`, 'main');
+    // o mês de uma loja grande: os três números do quadro continuam dentro das caixas (os do exemplo passam por pouco)
+    const numeros = main.locator('dl dd.font-bold');
+    const deAntes = await numeros.evaluateAll((l) => l.map((dd) => dd.textContent));
+    ok(deAntes.length === 3, `${w}px o quadro do mês tem os três números — ${texto(deAntes)}`);
+    const escrever = (valores) => numeros.evaluateAll((l, v) => l.forEach((dd, i) => (dd.firstChild.nodeValue = v[i])), valores);
+    await escrever(['R$ 11.234.567,89', 'R$ 11.234.567,89', '−R$ 1.234.567,89']);
+    await conferir(page, `${w}px o mês de uma loja grande`, 'main');
+    await escrever(deAntes);
     for (const x of PECAS) {
       const g = await abrirRecebivel(page, x.de);
       for (const ver of await g.getByRole('button', { name: /^Ver (o pedido|os \d+ pedidos|dia por dia)$/ }).all()) await ver.click();
