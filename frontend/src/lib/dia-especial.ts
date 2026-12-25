@@ -40,30 +40,150 @@ export function avisarQueMudou(): void {
 /** "das 18:00 às 21:00" — com a virada da meia-noite; a mesma frase do servidor (`faixaDeHoras`). */
 export const faixaDeHoras = (abre: string, fecha: string) => `das ${abre} às ${fecha}${fecha <= abre ? ' do dia seguinte' : ''}`;
 
+/** "às 18:00" ou "sáb às 18:00": a próxima abertura do servidor ("18:00", "sáb 18:00", "15/01 18:00") no meio da frase. */
+export const quandoAbre = (v: string) => (v.includes(' ') ? v.replace(' ', ' às ') : `às ${v}`);
+
 /**
  * "Voltamos sáb às 18:00." a partir da próxima abertura que o servidor manda (`proximaAberturaDaData`: "18:00", "sáb 18:00"
  * ou "15/01 18:00").
  */
-export const fraseDaVolta = (volta: string) => (volta.includes(' ') ? `Voltamos ${volta.replace(' ', ' às ')}.` : `Voltamos às ${volta}.`);
+export const fraseDaVolta = (volta: string) => `Voltamos ${quandoAbre(volta)}.`;
 
-/** A faixa do dia de outro horário: o título e a linha de apoio. */
-export const textosDoOutroHorario = (nome: string, abre: string, fecha: string) => ({
-  titulo: `Hoje abrimos ${faixaDeHoras(abre, fecha)}`,
-  texto: `Horário especial de ${nome}.`,
-});
+/** A quem o dia especial vale: a loja toda, só o delivery (a entrega) ou só a retirada (e o consumo no local). */
+export type ConjuntoDoDia = 'todos' | 'entrega' | 'retirada';
+export type DiaDeHoje = { nome: string; funcionamento: string; abre?: string | null; fecha?: string | null };
+
+/**
+ * A faixa do dia de outro horário: o título e a linha de apoio. O dia especial só de um dos dois horários diz qual: "Hoje
+ * abrimos das 19:00 às 22:00" num dia especial só do delivery mandava embora quem ia retirar mais tarde (ERR-1981). `retirada`
+ * = o dia especial próprio da retirada na mesma data, quando a loja salvou um para cada.
+ */
+export function textosDoOutroHorario(nome: string, abre: string, fecha: string, conjunto: ConjuntoDoDia = 'todos', retirada: DiaDeHoje | null = null) {
+  const faixa = faixaDeHoras(abre, fecha);
+  const daRetirada = !retirada ? '' : retirada.funcionamento === 'fechada' ? 'Hoje sem retirada. ' : `A retirada é ${faixaDeHoras(String(retirada.abre), String(retirada.fecha))}. `;
+  return {
+    titulo: conjunto === 'entrega' ? `Hoje entregamos ${faixa}` : conjunto === 'retirada' ? `Hoje a retirada é ${faixa}` : `Hoje abrimos ${faixa}`,
+    texto: `${daRetirada}Horário especial de ${nome}.`,
+  };
+}
+
+/**
+ * A faixa do dia fechado. Com só a entrega (ou só a retirada) fechada, a loja abre para a outra: nada de "Fechado hoje" — diz
+ * o que não tem e quando cada uma abre. `voltas` = a próxima abertura de cada tipo, no formato do servidor.
+ */
+export function textosDoDiaFechado(nome: string, conjunto: ConjuntoDoDia, voltas: { entrega?: string | null; retirada?: string | null }) {
+  if (conjunto === 'todos') {
+    const volta = voltas.entrega ?? voltas.retirada;
+    return { titulo: `Fechado hoje · ${nome}`, texto: volta ? fraseDaVolta(volta) : '' };
+  }
+  const daEntrega = conjunto === 'entrega';
+  const abre = daEntrega ? voltas.retirada : voltas.entrega;
+  const volta = daEntrega ? voltas.entrega : voltas.retirada;
+  return {
+    titulo: `Hoje sem ${conjunto} · ${nome}`,
+    texto: [abre && `${daEntrega ? 'A retirada' : 'A entrega'} abre ${quandoAbre(abre)}.`, volta && `A ${conjunto} volta ${quandoAbre(volta)}.`].filter(Boolean).join(' '),
+  };
+}
 
 // ── as regras ────────────────────────────────────────────────────────────────────────────────────────────────────
 const HORA = /^([01]\d|2[0-3]):[0-5]\d$/;
+export type Abertura = { abre: string; fecha: string };
+
 /**
- * O horário da semana de um dia: a primeira abertura (a mesma conta do `daSemana` do servidor: `ativo` ausente conta como
- * ligado, as duas horas válidas, na ordem da hora de abrir), ou `null` (fechada nesse dia da semana).
+ * As aberturas de um dia pela semana — a mesma conta do `daSemana` do servidor: `ativo` ausente conta como ligado, as duas
+ * horas válidas, na ordem da hora de abrir.
  */
-export function normalDoDia(semana: readonly any[] | null | undefined, d: string): { abre: string; fecha: string } | null {
-  const h = (Array.isArray(semana) ? semana : [])
+function daSemana(semana: readonly any[] | null | undefined, d: string): Abertura[] {
+  return (Array.isArray(semana) ? semana : [])
     .filter((x) => x && x.ativo !== false && Number(x.dia) === diaDaSemana(d) && HORA.test(String(x.abre)) && HORA.test(String(x.fecha)))
     .map((x) => ({ abre: String(x.abre), fecha: String(x.fecha) }))
     .sort((a, b) => a.abre.localeCompare(b.abre));
-  return h[0] ?? null;
+}
+
+/** O horário da semana de um dia: a primeira abertura, ou `null` (fechada nesse dia da semana). */
+export const normalDoDia = (semana: readonly any[] | null | undefined, d: string): Abertura | null => daSemana(semana, d)[0] ?? null;
+
+/** As aberturas do dia pela semana, ou o dia inteiro (sem horário cadastrado), como o `aberturasDoDia` do servidor. */
+export const aberturasDaSemana = (semana: readonly any[] | null | undefined, d: string): Abertura[] | 'dia_inteiro' =>
+  !Array.isArray(semana) || !semana.length ? 'dia_inteiro' : daSemana(semana, d);
+
+// ── os dois horários da loja ─────────────────────────────────────────────────────────────────────────────────────
+// Com "Mesmo horário para delivery e retirada" desmarcado, a loja tem um horário para cada um, e o dia especial que vale para os
+// dois troca os DOIS. A tela dizia só o normal do delivery: o feriado salvo com o horário dele cortava a retirada, que ia até
+// mais tarde, sem ninguém ver (ERR-1980). Estas contas dizem os dois e o que o dia especial encurta.
+export type SemanaDaLoja = { horarios?: any[]; horariosRetirada?: any[]; horarioUnico?: boolean };
+
+/** A lista de horários de cada conjunto — a mesma escolha do servidor (`horariosDoTipo`): sem horário separado, a única. */
+export const semanaDe = (s: SemanaDaLoja, conjunto: ConjuntoDoDia) => (s.horarioUnico !== false || conjunto !== 'retirada' ? s.horarios : s.horariosRetirada);
+
+const fechado = (a: Abertura[] | 'dia_inteiro') => a !== 'dia_inteiro' && !a.length;
+const emTexto = (a: Abertura[] | 'dia_inteiro', semVirada = false) =>
+  a === 'dia_inteiro' ? 'o dia inteiro' : a.length ? a.map((x) => (semVirada ? `das ${x.abre} às ${x.fecha}` : faixaDeHoras(x.abre, x.fecha))).join(' e ') : 'fechada';
+
+/**
+ * O horário normal de um dia para quem o dia especial vale: um só, ou os dois quando são diferentes ("das 19:00 às 23:00 no
+ * delivery e das 19:00 às 01:00 na retirada").
+ */
+export function textoDoNormal(s: SemanaDaLoja, conjunto: ConjuntoDoDia, d: string): string {
+  const entrega = aberturasDaSemana(s.horarios, d);
+  const retirada = aberturasDaSemana(semanaDe(s, 'retirada'), d);
+  if (conjunto !== 'todos') return emTexto(conjunto === 'retirada' ? retirada : entrega);
+  if (emTexto(entrega) === emTexto(retirada)) return emTexto(entrega);
+  if (fechado(retirada)) return `${emTexto(entrega, true)} no delivery, sem retirada`;
+  if (fechado(entrega)) return `${emTexto(retirada, true)} na retirada, sem delivery`;
+  return `${emTexto(entrega, true)} no delivery e ${emTexto(retirada, true)} na retirada`;
+}
+
+const minutos = (h: string) => Number(h.slice(0, 2)) * 60 + Number(h.slice(3, 5));
+/** O fim da abertura em minutos desde a meia-noite do dia em que ela começa (a que vira a meia-noite passa de 1440). */
+const fimDe = (a: Abertura) => (a.fecha <= a.abre ? minutos(a.fecha) + 1440 : minutos(a.fecha));
+
+type Efeito = { encurta: boolean; frase: string };
+/** O que um "outro horário" faz com o normal de um dia: a frase do que muda (vazia = nada) e se tira hora de quem compra. */
+function efeitoNo(normal: Abertura[] | 'dia_inteiro', e: Abertura): Efeito {
+  const doNormal = normal !== 'dia_inteiro' && normal.length === 1 ? normal[0] : null;
+  if (doNormal) {
+    const [abre, fecha] = [e.abre !== doNormal.abre, e.fecha !== doNormal.fecha];
+    const encurta = minutos(e.abre) > minutos(doNormal.abre) || fimDe(e) < fimDe(doNormal);
+    if (!abre && !fecha) return { encurta: false, frase: '' };
+    if (!abre) return { encurta, frase: `fecha às ${e.fecha} (o normal é ${doNormal.fecha})` };
+    if (!fecha) return { encurta, frase: `abre às ${e.abre} (o normal é ${doNormal.abre})` };
+  }
+  const faixa = `das ${e.abre} às ${e.fecha}`;
+  if (fechado(normal)) return { encurta: false, frase: `abre ${faixa} (o normal é não abrir)` };
+  const encurta = normal === 'dia_inteiro' || normal.some((a) => minutos(a.abre) < minutos(e.abre) || fimDe(a) > fimDe(e));
+  return { encurta, frase: `fica ${faixa} (o normal é ${emTexto(normal, true)})` };
+}
+
+export type AvisoDosDoisHorarios = { encurta: ('entrega' | 'retirada')[]; texto: string; dica: string };
+/**
+ * O aviso da gaveta: a loja tem dois horários, eles são diferentes nesse dia e o "outro horário" vale para os dois — então ele
+ * muda pelo menos um. Diz o que muda em cada um e, quando o outro fica como sempre, a saída ("Horário normal"). `encurta` = os que
+ * perdem hora (o selo da lista). `null` = nada a avisar: um horário só, os dois iguais, ou a pessoa já escolheu um dos dois.
+ */
+export function avisoDosDoisHorarios(
+  s: SemanaDaLoja,
+  p: { data: string; dataFim?: string | null; abre?: string | null; fecha?: string | null; conjunto: ConjuntoDoDia },
+): AvisoDosDoisHorarios | null {
+  const especial = { abre: String(p.abre), fecha: String(p.fecha) };
+  if (s.horarioUnico !== false || p.conjunto !== 'todos' || !dataValida(p.data) || !HORA.test(especial.abre) || !HORA.test(especial.fecha)) return null;
+  const fim = p.dataFim && dataValida(p.dataFim) && p.dataFim > p.data ? p.dataFim : p.data;
+  const dias: { data: string; iguais: boolean; entrega: Efeito; retirada: Efeito }[] = [];
+  for (let d = p.data; d <= fim && dias.length < 62; d = somarDias(d, 1)) {
+    const entrega = aberturasDaSemana(s.horarios, d);
+    const retirada = aberturasDaSemana(s.horariosRetirada, d);
+    dias.push({ data: d, iguais: emTexto(entrega) === emTexto(retirada), entrega: efeitoNo(entrega, especial), retirada: efeitoNo(retirada, especial) });
+  }
+  const comAviso = dias.filter((x) => !x.iguais);
+  if (!comAviso.length) return null;
+  const x = comAviso[0];
+  const quando = fim === p.data ? 'Nesse dia' : `${[0, 6].includes(diaDaSemana(x.data)) ? 'No' : 'Na'} ${minusculo(porExtenso(x.data))}`;
+  const mais = comAviso.length - 1;
+  const oQue = [x.entrega.frase && `o delivery ${x.entrega.frase}`, x.retirada.frase && `a retirada ${x.retirada.frase}`].filter(Boolean).join(', e ');
+  const texto = `${quando}, ${oQue}.${mais > 0 ? ` Muda em mais ${mais === 1 ? '1 dia' : `${mais} dias`} do período.` : ''}`;
+  const encurta = (['entrega', 'retirada'] as const).filter((c) => x[c].encurta);
+  const fica = dias.every((y) => !y.entrega.frase) ? 'O delivery' : dias.every((y) => !y.retirada.frase) ? 'A retirada' : '';
+  return { encurta, texto, dica: fica && `${fica} não muda. Se a loja abre como sempre, marque "Horário normal".` };
 }
 
 /**

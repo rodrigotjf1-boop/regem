@@ -3373,7 +3373,10 @@ export class CardapioService {
       ...this.situacaoComPausa(cfg, await pausaDoCardapio),
       // Os dias especiais (H1, mig 512): o de hoje ("Fechado hoje · Natal", "Hoje abrimos das 18:00 às 21:00"), o aviso dos
       // próximos 3 dias com o texto pronto e os próximos 30 dias (o "Para quando?" e o atendente).
-      diasEspeciais: situacaoDosDiasEspeciais((cfg as any).diasEspeciais ?? []),
+      diasEspeciais: situacaoDosDiasEspeciais((cfg as any).diasEspeciais ?? [], new Date(), {
+        entrega: cfg.tipoDelivery !== false,
+        retirada: !!cfg.tipoRetirada || !!cfg.tipoLocal,
+      }),
       // Evento sazonal no ar (Natal, Black Friday, Dia de jogo…) ou `null`. A tela só enfeita.
       evento: await this.eventoDoCardapio(cfg, previaEvento),
       // Contexto para o robô/atendimento (o n8n lê tudo com o token):
