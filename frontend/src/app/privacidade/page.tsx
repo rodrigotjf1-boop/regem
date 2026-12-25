@@ -13,7 +13,7 @@ const ENDERECO = 'R. Visconde de Pirajá, 414, sala 718 — Rio de Janeiro/RJ, C
 // simplesmente não renderiza — melhor omitir do que publicar número errado.
 const CNPJ = '67.748.508/0001-43';
 // Data da última revisão do texto. Atualize ao mexer no conteúdo.
-const ATUALIZADO_EM = '22 de dezembro de 2026';
+const ATUALIZADO_EM = '25 de dezembro de 2026';
 const CONTATO = 'suporte@dmsregem.com';
 
 // Política de Privacidade pública (LGPD). Mesmo padrão visual das outras páginas
@@ -192,10 +192,10 @@ const SECOES: Secao[] = [
                 <td>Cadastro do entregador</td>
                 <td>
                   Com que ele entrega, os documentos do motofrete (CNH, curso, inspeção da moto) com a
-                  validade, os dias com entrega e, do entregador empregado que usa moto, a distância de
-                  cada saída, calculada pelos endereços das entregas. Do entregador MEI, também o CNPJ, as
-                  notas de serviço, os pedidos oferecidos com a resposta dele e o nome de quem ele indicar
-                  para substituí-lo
+                  validade e os dias com entrega. Quando a empresa usa o recurso de contratação, também a
+                  distância de cada saída do entregador empregado que usa moto, calculada pelos endereços
+                  das entregas. Do entregador MEI, também o CNPJ, as notas de serviço, os pedidos
+                  oferecidos com a resposta dele e o nome de quem ele indicar para substituí-lo
                 </td>
                 <td>Cadastro pela empresa / app do entregador</td>
               </tr>

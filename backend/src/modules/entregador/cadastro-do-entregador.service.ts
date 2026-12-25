@@ -25,6 +25,7 @@ import {
 } from './acesso-ao-motofrete';
 import { AjustesDoMotofreteDto, CadastroDoEntregadorDto } from './dto/motofrete.dto';
 import { EntregadorService } from './entregador.service';
+import { lojasQueMedem } from './lojas-que-medem';
 import { NfseDoPrestadorService } from './nfse-do-prestador.service';
 import { PastaDoMotofreteService } from './pasta-do-motofrete.service';
 import { diasDeSaidas, type SaidaMedida } from './saidas-do-entregador';
@@ -63,18 +64,19 @@ export class CadastroDoEntregadorService {
     const hoje = await dataDaLoja(this.db, tenantId, unidade);
     const pessoas = linhas(
       await this.db.execute(sql`
-        select c.id::text as id, c.nome, c.vinculo::text as vinculo
+        select c.id::text as id, c.nome, c.vinculo::text as vinculo, c.unidade_id::text as unidade_id
           from colaborador c
           join funcao f on f.id = c.funcao_id and f.tenant_id = c.tenant_id
          where c.tenant_id = ${tenantId}::uuid and c.status = 'ativo' and c.deleted_at is null and f.nome ilike '%entregador%'
                ${sqlUnidadeOuRede('c.unidade_id', unidade)}`),
-    ).map((x) => ({ id: String(x.id), nome: String(x.nome), vinculo: String(x.vinculo) }));
+    ).map((x) => ({ id: String(x.id), nome: String(x.nome), vinculo: String(x.vinculo), unidadeId: (x.unidade_id ?? null) as string | null }));
     pessoas.sort((a, b) => a.nome.localeCompare(b.nome, 'pt-BR') || (a.id < b.id ? -1 : 1));
     const ids = pessoas.map((p) => p.id);
     const situacoes = await situacaoDosEntregadores(this.db, tenantId, ids, hoje);
     const horas = verFin ? await this.horaDoContrato(tenantId, ids) : new Map<string, number>();
     const turnos = await this.ultimosTurnos(tenantId, pessoas.filter((p) => !ehPrestador(p.vinculo)).map((p) => p.id));
     const notas = await this.notas.situacoes(tenantId, pessoas);
+    const mede = await lojasQueMedem(this.db, tenantId);
     return {
       hoje,
       documentosTravam: await documentosTravam(this.db, tenantId),
@@ -82,6 +84,7 @@ export class CadastroDoEntregadorService {
       verFinanceiro: verFin,
       entregadores: pessoas.map((p) => {
         const s = situacoes.get(p.id)!;
+        const kmMedido = mede(p.unidadeId ?? unidade);
         return {
           colaboradorId: p.id,
           nome: p.nome,
@@ -91,7 +94,9 @@ export class CadastroDoEntregadorService {
           horaDiaCentavos: horas.get(p.id) ?? null,
           periculosidadePct: periculosidadeDe(s),
           pasta: { situacao: s.pasta.situacao, itens: s.pasta.itens },
-          ultimoTurno: turnos.get(p.id) ?? null,
+          // Sem a medida (Contratação desligada), o último dia gravado é de antes de desligar: não é o último turno dele (V37).
+          kmMedido,
+          ultimoTurno: kmMedido ? (turnos.get(p.id) ?? null) : null,
           nfse: notas.get(p.id)!,
         };
       }),
@@ -187,6 +192,7 @@ export class CadastroDoEntregadorService {
       substituto,
       diasComEntrega: await this.diasComEntrega(tenantId, unidade, p.id, hoje.slice(0, 7)),
       dias: await this.ultimosDias(tenantId, p.id, verFin),
+      kmMedido: (await lojasQueMedem(this.db, tenantId))(p.unidadeId ?? unidade),
       nfse: mei ? await this.notas.daGaveta(this.db, tenantId, p.id, verFin) : null,
     };
   }

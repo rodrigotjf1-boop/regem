@@ -155,7 +155,7 @@ export default async function roteiroPdvBalcao({ nav, base, ok, foto: arquivoFot
         ]);
       if (p === '/tef/config') return responder(route, { ativo: false });
       if (p === '/delivery/totem/aguardando-pagamento')
-        return responder(route, { ativo: true, aposPagamento: true, minutos: 8, pedidos: [{ id: 'tt1', senha: '12', clienteNome: null, total: 31, minutos: 2, status: 'novo', pronto: false, atrasado: false }] });
+        return responder(route, { ativo: true, aposPagamento: true, minutos: 8, pedidos: [{ id: 'tt1', senha: '12', senhaPrefixo: 'T', clienteNome: null, total: 31, minutos: 2, status: 'novo', pronto: false, atrasado: false }] });
       if (p === '/vendas/acertos') return responder(route, []);
       // o módulo "Mesas e comandas": sem a opção, a resposta vazia de sempre (a tela lê como ligado)
       if (p === '/modulos/meus' && o.mesas !== undefined) return responder(route, { mesas: o.mesas });

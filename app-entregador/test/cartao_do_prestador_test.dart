@@ -2,6 +2,7 @@
 //
 // Confere o que a tela diz e o que ela MANDA (o corpo de cada chamada), os dois jeitos de responder, o prazo contado a partir da
 // leitura, a falha da internet que nunca vira "nenhum pedido", quem vai no lugar dele, e que ficar disponível não lê a posição.
+// E que o app que vai aos entregadores hoje NÃO leva nada disso (`lib/recursos.dart`): nem com o servidor dizendo que a pessoa é MEI.
 // Os rótulos lado a lado são medidos em 320, 360 e 412 dp, com a letra normal e em 130%, na Roboto que vem com o Flutter.
 
 import 'dart:async';
@@ -20,6 +21,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:regem_entregador/api.dart';
 import 'package:regem_entregador/location.dart';
 import 'package:regem_entregador/oferta.dart';
+import 'package:regem_entregador/recursos.dart';
 import 'package:regem_entregador/theme.dart';
 import 'package:regem_entregador/screens/home_screen.dart';
 import 'package:regem_entregador/widgets/cartao_do_prestador.dart';
@@ -598,6 +600,10 @@ void main() {
     const metodoDaConexao = MethodChannel('dev.fluttercommunity.plus/connectivity');
     const avisos = MethodChannel('dexterous.com/flutter/local_notifications');
 
+    // O app gerado com as opções trabalhistas; o último teste e o grupo de baixo são do app como ele vai hoje, sem elas.
+    setUp(() => opcoesTrabalhistasNoTeste = true);
+    tearDown(() => opcoesTrabalhistasNoTeste = false);
+
     Future<_GpsEspiao> abrir(WidgetTester t) async {
       final gps = _GpsEspiao();
       GeolocatorPlatform.instance = gps;
@@ -675,6 +681,67 @@ void main() {
         expect(find.text('Entrar na fila'), findsOneWidget);
       });
       await _tirar(t);
+    });
+
+    testWidgets('sem as opções trabalhistas, a tela do MEI não existe: diz o que fazer, e a fila volta quando a loja corrige', (t) async {
+      opcoesTrabalhistasNoTeste = false;
+      final s = Servidor()..ofertas = [oferta()];
+      await comServidor(s, () async {
+        final gps = await abrir(t);
+        expect(find.text('Olá, Elias Costa'), findsOneWidget);
+        expect(find.text(kFilaNaoLiberada), findsOneWidget);
+        expect(find.text(kPedirALoja), findsOneWidget);
+        expect(find.text('Nenhum pedido em rota.\nEscaneie o cupom do pedido.'), findsOneWidget);
+        for (final texto in ['MEI', 'Disponível para pedidos', 'Pedido oferecido', 'Quem vai no meu lugar', 'Entrar na fila', 'Entre na fila']) {
+          expect(find.textContaining(texto), findsNothing, reason: texto);
+        }
+        expect(find.byType(CartaoDoPrestador), findsNothing);
+        await t.pump(const Duration(seconds: 25));
+        await t.pump();
+        expect(s.chamadas.where((c) => c.contains('ofertas')), isEmpty);
+        expect(s.gravacoes, isEmpty);
+        expect(gps.usos, 0);
+        // A loja acertou o cadastro com o app aberto.
+        s.prestador = false;
+        await t.pump(const Duration(seconds: 8));
+        await t.pump();
+        expect(find.text('Entrar na fila'), findsOneWidget);
+        expect(find.text(kFilaNaoLiberada), findsNothing);
+        expect(find.text('Nenhum pedido em rota.\nEntre na fila e puxe ou escaneie os cupons.'), findsOneWidget);
+      });
+      await _tirar(t);
+    });
+  });
+
+  group('o app sai sem as opções trabalhistas (decisão do dono, 25/12/2026)', () {
+    test('a chave nasce desligada, e nada que gera o app a liga', () {
+      expect(kOpcoesTrabalhistas, isFalse);
+      expect(opcoesTrabalhistas, isFalse);
+      final geram = [
+        File('../.github/workflows/ios-entregador.yml'),
+        ...Directory('ios/ci').listSync().whereType<File>(),
+        ...Directory('ci').listSync().whereType<File>(),
+        ...Directory('android').listSync().whereType<File>(),
+        ...Directory('android/app').listSync().whereType<File>(),
+      ].where((f) => RegExp(r'\.(yml|sh|kts|gradle|properties)$').hasMatch(f.path) && !f.path.endsWith('key.properties')).toList();
+      expect(geram.length, greaterThanOrEqualTo(6), reason: 'não achei os arquivos que geram o app');
+      for (final f in geram) {
+        expect(f.readAsStringSync(), isNot(contains('OPCOES_TRABALHISTAS')), reason: f.path);
+      }
+    });
+
+    test('a conferência do pacote procura textos que a tela do MEI escreve, sem acento, e um que todo pacote tem', () {
+      final conferencia = File('ci/sem-opcoes-trabalhistas.sh').readAsStringSync();
+      final textos = RegExp(r'^\s+"([^"]+)"\s*$', multiLine: true).allMatches(conferencia).map((m) => m[1]!).toList();
+      expect(textos.length, greaterThanOrEqualTo(3));
+      final daTela = File('lib/widgets/cartao_do_prestador.dart').readAsStringSync() + File('lib/screens/home_screen.dart').readAsStringSync();
+      for (final texto in textos) {
+        expect(daTela, contains(texto));
+        expect(texto.codeUnits.every((c) => c < 128), isTrue, reason: '"$texto": o Dart guarda o acento fora do UTF-8, e a busca não acharia');
+      }
+      expect(conferencia, contains('CONTROLE="Entrar na fila"'));
+      expect(File('lib/screens/home_screen.dart').readAsStringSync(), contains("'Entrar na fila'"));
+      expect(File('ios/ci/conferir-o-app.sh').readAsStringSync(), contains('ci/sem-opcoes-trabalhistas.sh'));
     });
   });
 }
