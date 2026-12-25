@@ -314,7 +314,8 @@ export function provaPronta(l: Linha): string[] {
     case 'maq':
       return [r.taxa?.combinada != null ? `O combinado: ${taxaEmTexto(r.taxa.combinada)}.` : 'O combinado ainda não foi informado.', r.extra?.origem ? 'O relatório da maquininha, dia por dia.' : 'As vendas no cartão, dia por dia.', doExtrato];
     case 'pix':
-      return debitoDe(r, 'golpe') ? [`O pedido ${r.extra?.pedido ?? ''}: o pagamento, a entrega e a hora.`.replace('  ', ' '), 'A devolução, com o dia e o valor.'] : ['Os pedidos pagos no Pix do cardápio.', doExtrato];
+      // Pelo dia da devolução, e não pela situação: a perda aceita continua com a mesma prova.
+      return r.extra?.devolvidoEm ? [`O pedido ${r.extra.pedido ?? ''}: o pagamento, a entrega e a hora.`.replace('  ', ' '), 'A devolução, com o dia e o valor.'] : ['Os pedidos pagos no Pix do cardápio.', doExtrato];
     case 'vale':
       return ['As vendas no vale, dia por dia.', ...(r.prazo ? [`O combinado: ${prazoEmTexto(r.prazo.combinado)}.`] : []), doExtrato];
     case 'dep':

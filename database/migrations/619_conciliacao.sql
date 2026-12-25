@@ -4,7 +4,8 @@
 -- que caiu no banco. Quase tudo é CALCULADO na leitura, das tabelas que já existem (o extrato da 499, os repasses da 99 da 549, as
 -- vendas); aqui fica só o que não existe em outro lugar: o combinado, o que cada canal informar, e o que a pessoa decidiu.
 --
--- conciliacao_config — os ajustes da empresa (uma linha): os dias de espera antes do "Não caiu" e os avisos.
+-- conciliacao_config — os ajustes da empresa (uma linha): os dias de espera antes do "Não caiu" e os avisos. `resumo_email` é o endereço
+-- que o presidente viu e confirmou com o PIN: o resumo do mês fechado só vai a ele, mesmo que alguém mude o cadastro do contador depois.
 --
 -- conciliacao_pin — o teto de PIN errado de cada pessoa nas decisões da conciliação, em 24 horas (V98). O teto do dia, somado com
 -- o de todas as outras áreas, é o de `pinTravadoNoDia`.
@@ -54,11 +55,13 @@ create table if not exists conciliacao_config (
   avisar_golpe            boolean not null default true,
   avisar_mes_bateu        boolean not null default true,
   resumo_contadora        boolean not null default false,
+  resumo_email            text,
   resumo_ligado_por       uuid,
   resumo_ligado_em        timestamptz,
   lembrar_fechar_dia      smallint default 5 check (lembrar_fechar_dia in (5, 10)),   -- nulo = não lembrar
   atualizado_por          uuid,
-  atualizado_em           timestamptz not null default clock_timestamp()
+  atualizado_em           timestamptz not null default clock_timestamp(),
+  check (not resumo_contadora or resumo_email is not null)
 );
 alter table conciliacao_config enable row level security;
 

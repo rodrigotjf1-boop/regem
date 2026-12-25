@@ -38,7 +38,7 @@ const ROTAS = Object.getOwnPropertyNames(proto)
   }));
 /** As que mexem na conta ou no combinado: nenhuma passa sem o PIN de aprovação. */
 const COM_PIN = ['POST aceitar', 'POST casar', 'POST desfazer', 'POST meses/:mes/fechar', 'POST meses/:mes/reabrir', 'POST reconhecer', 'POST taxas'];
-/** As que só anotam ou ajustam. Ligar o resumo à contadora pede o PIN no serviço. */
+/** As que só anotam ou ajustam. Ligar o resumo à contabilidade pede o PIN no serviço. */
 const SEM_PIN = ['POST anotar', 'POST golpe', 'POST golpe/desfazer', 'PUT ajustes'];
 const LEITURAS = ['GET /', 'GET ajustes', 'GET disponivel', 'GET meses', 'GET pin', 'GET pix', 'GET recebivel', 'GET taxas', 'GET taxas/:id/contrato'];
 const TIRA_DINHEIRO = /pag(a|o|ar|amento)\b|transfer|antecip|saque|contest|pix_envi/i;
@@ -82,8 +82,8 @@ describe('o que a pasta alcança', () => {
     const deFora = new Set(textos.flatMap(([, t]) => [...t.matchAll(/from '([^']+)'/g)].map((m) => m[1])).filter((i) => i.startsWith('../') && !i.startsWith('../../') && i !== '../conciliacao.regras'));
     expect([...deFora].sort()).toEqual([
       '../auditoria/auditoria.service', '../banco-repasses/banco-repasses.regras', '../banco-repasses/casar-pelo-valor', '../banco-repasses/mascara', '../contratacao/arquivo-do-acordo',
-      '../contratacao/contratacao.controller', '../convocacao/dto/oferta.dto', '../delivery/acerto-entregador', '../integracoes/food99/food99-repasses.regras', '../mister/mister-aprovacao',
-      '../mister/mister-aprovacao.service', '../perfil-cliente/calendario-regra',
+      '../contratacao/contratacao.controller', '../convocacao/dto/oferta.dto', '../delivery/acerto-entregador', '../fiscal-conferencia/fiscal-conferencia.textos',
+      '../integracoes/food99/food99-repasses.regras', '../mister/mister-aprovacao', '../mister/mister-aprovacao.service', '../perfil-cliente/calendario-regra',
     ]);
     const pacotes = new Set(textos.flatMap(([, t]) => [...t.matchAll(/from '([^'.][^']*)'/g)].map((m) => m[1])));
     expect([...pacotes].sort()).toEqual(['@nestjs/common', '@nestjs/throttler', 'class-transformer', 'class-validator', 'drizzle-orm', 'node:crypto']);

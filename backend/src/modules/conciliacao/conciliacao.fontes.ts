@@ -8,6 +8,7 @@ import { sqlVendasPorForma } from '../../common/vendas-por-forma';
 import { paraCentavos } from '../../util/dinheiro';
 import { grupoDaForma } from '../delivery/acerto-entregador';
 import { PARTES_DO_REPASSE, type ChaveDaParte } from '../integracoes/food99/food99-repasses.regras';
+import { dma } from './conciliacao.textos';
 import {
   avaliar,
   juntarTrechos,
@@ -59,6 +60,7 @@ const textos = (xs: readonly string[]): SQL => sql.join(xs.map((x) => sql`${x}`)
 const instante = (v: unknown): string | null => (v ? new Date(v as string).toISOString() : null);
 const diaDoInstante = (v: unknown): string => dataNoFuso(new Date(v as string));
 const EH_UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const EH_EMAIL = /^[^\s@]{1,64}@[^\s@]+\.[^\s@]{2,}$/;
 
 /** O dia da operação de uma coluna de instante, como texto AAAA-MM-DD. */
 const diaDe = (coluna: string): SQL => sql`${noFuso(coluna)}::date::text`;
@@ -112,6 +114,14 @@ export async function lerAjustes(ex: Executor, tenantId: string): Promise<Ajuste
     resumoContadora: !!c.resumo_contadora,
     lembrarFecharDia: c.lembrar_fechar_dia === null ? null : (inteiro(c.lembrar_fechar_dia) as 5 | 10),
   };
+}
+
+/** Quem cuida da contabilidade: o contador ativo mais novo, o mesmo cadastro do ponto e do desligamento. O e-mail que não serve é nulo. */
+export async function lerContador(ex: Executor, tenantId: string): Promise<{ nome: string; email: string | null } | null> {
+  const c = linhasDe(await ex.execute(sql`select nome, email from contador where tenant_id = ${tenantId} and ativo order by created_at desc, id limit 1`))[0];
+  if (!c) return null;
+  const email = String(c.email ?? '').trim();
+  return { nome: String(c.nome ?? '').trim(), email: EH_EMAIL.test(email) ? email : null };
 }
 
 // ── as lojas, o extrato e o que já foi decidido ─────────────────────────────────────────────────────────────────────────────────
@@ -725,7 +735,7 @@ export async function lerProva(ex: Executor, tenantId: string, r: Recebivel, dad
   }
   if (r.extra?.pedidoId) {
     const p = await pedidoDoPix(ex, tenantId, r.extra.pedidoId);
-    return responder(p ? [{ pedido: p.pedido, dia: p.pagoEm, vendaCentavos: p.centavos, repasseCentavos: null, texto: p.entregueEm ? `entregue em ${p.entregueEm}` : null }] : []);
+    return responder(p ? [{ pedido: p.pedido, dia: p.pagoEm, vendaCentavos: p.centavos, repasseCentavos: null, texto: p.entregueEm ? `entregue em ${dma(p.entregueEm)}` : null }] : []);
   }
   if (!r.de || !r.ate) return responder([]);
 

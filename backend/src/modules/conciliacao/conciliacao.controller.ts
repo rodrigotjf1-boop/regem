@@ -221,7 +221,7 @@ export class ConciliacaoController {
     return this.decisoes.desmarcarGolpe(user, ler(DesmarcarGolpeDto, dto));
   }
 
-  // Só os ajustes que mudaram. Ligar o resumo à contadora pede o PIN.
+  // Só os ajustes que mudaram. Ligar o resumo à contabilidade pede o PIN.
   @Put('ajustes')
   @Throttle(POUCAS)
   salvarAjustes(@CurrentUser() user: AuthUser, @Body() dto: any) {
