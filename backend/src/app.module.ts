@@ -120,6 +120,7 @@ import { AvisosNaTelaModule } from './modules/mister/avisos-na-tela.module';
 import { TempoAgoraModule } from './modules/tempo-estimado/tempo-agora.module';
 import { NoticiasRamoModule } from './modules/noticias-ramo/noticias-ramo.module';
 import { BancoRepassesModule } from './modules/banco-repasses/banco-repasses.module';
+import { ContasAPagarModule } from './modules/contas-a-pagar/contas-a-pagar.module';
 import { AvaliacaoPedidoModule } from './modules/avaliacao-pedido/avaliacao-pedido.module';
 import { AtendenteModule } from './modules/atendente/atendente.module';
 import { TempoEstimadoModule } from './modules/tempo-estimado/tempo-estimado.module';
@@ -187,6 +188,9 @@ const CLOUD_ONLY_IMPORTS = IS_EDGE
       ClubeModule,
       // Financeiro › Banco e repasses (mig 499): o extrato do banco, só do presidente — tabelas só da nuvem.
       BancoRepassesModule,
+      // Financeiro › Contas a pagar com a conferência de quem recebe (fase C1, mig 613): tabelas só da nuvem; nasce desligada
+      // (`CONTAS_CONFERIDAS`). Global: o Recebimento e os Pedidos leem pelo símbolo PORTA_DAS_CONTAS.
+      ContasAPagarModule,
       // O vigia do servidor da loja (mig 414): a nuvem recebe o sinal de todos os servidores; nasce desligado.
       VigiaModule,
       // O agente de IA do Mister (mig 418): responde às perguntas que chegam pelo número da distribuição. Só na nuvem.

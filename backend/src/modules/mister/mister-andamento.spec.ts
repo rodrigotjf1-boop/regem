@@ -42,6 +42,28 @@ describe('o que está em andamento na conversa', () => {
     );
   });
 
+  // Contas a pagar conferidas (`CONTAS_CONFERIDAS`): o boleto que não entrou sozinho se resolve na tela, por quem pode, com o PIN.
+  it('o boleto que espera a pessoa: com a chave desligada, o botão "Lançar"; ligada, a tela, e o que fechou sem lançar', () => {
+    const antes = process.env.CONTAS_CONFERIDAS;
+    const boleto = (o: Partial<DocumentoEmAndamento>) => linhasDoAndamento([cupom({ tipo: 'boleto', nota: null, beneficiario: 'Luz', valorCentavos: 4800, motivo: null, ...o })], [], true)[1];
+    try {
+      delete process.env.CONTAS_CONFERIDAS;
+      expect(boleto({ situacao: 'confirmar' })).toContain('esperando o toque em "Lançar"');
+      process.env.CONTAS_CONFERIDAS = '1';
+      const espera = boleto({ situacao: 'confirmar' });
+      expect(espera).toContain('NÃO entrou nas contas a pagar');
+      expect(espera).toContain('Financeiro › Contas a pagar');
+      // O gerente também lança a da loja dele: a frase não diz que o PIN é só do presidente.
+      expect(espera).toContain('com o PIN de aprovação.');
+      expect(espera).not.toContain('presidente');
+      expect(boleto({ situacao: 'recusado', motivo: 'descartado' })).toContain('a cobrança foi descartada em Financeiro › Contas a pagar');
+      expect(boleto({ situacao: 'recusado', motivo: 'repetido' })).toContain('a mesma cobrança já estava no Regem');
+    } finally {
+      if (antes === undefined) delete process.env.CONTAS_CONFERIDAS;
+      else process.env.CONTAS_CONFERIDAS = antes;
+    }
+  });
+
   it('a conta já proposta aparece como pergunta de confirmar', () => {
     const d = cupom();
     d.nota.itens[0].fatorProposto = 0.125;

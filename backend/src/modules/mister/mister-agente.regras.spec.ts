@@ -327,7 +327,13 @@ describe('Mister — o que o modelo recebe', () => {
       'propor_plano',
       // 24/11: o link para abrir a tela ou a matéria (fora da conversa até `MISTER_LINKS=1`).
       'abrir_no_regem',
+      // Contas a pagar, fase C3 (fora da conversa até `CONTAS_CONFERIDAS=1`).
+      'conferir_cobranca',
+      'golpe_na_cobranca',
+      'conta_do_fornecedor_mudou',
     ]);
+    // C3: as três guardam ou perguntam — não leem dado para responder — e vão uma de cada vez.
+    for (const n of ['conferir_cobranca', 'golpe_na_cobranca', 'conta_do_fornecedor_mudou']) expect([n, ehConsulta(n), podeRodarJunto(n)]).toEqual([n, false, false]);
     expect(ehConsulta('gasto_do_whatsapp')).toBe(true);
     // PC11b: o marketing do Liame só lê (roda junto e entra no relatório, que só aceita consulta).
     expect([ehConsulta('marketing_da_loja'), podeRodarJunto('marketing_da_loja')]).toEqual([true, true]);

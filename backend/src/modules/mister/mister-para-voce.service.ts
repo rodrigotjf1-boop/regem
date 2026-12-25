@@ -3,6 +3,7 @@ import { sql } from 'drizzle-orm';
 import { DRIZZLE, DrizzleDB } from '../../db/drizzle.module';
 import { AuthUser } from '../../auth/auth-user';
 import { podeAcessar } from '../../auth/permissoes';
+import { contasConferidasLigada } from '../../common/contas-conferidas';
 import { dataNoFuso, hojeISO, horaNoFuso, somarDias } from '../../common/data';
 import { instanteDe } from '../../common/fuso-sql';
 import { FRASE_DO_MISTER_PARADO } from '../agentes/agentes.regras';
@@ -17,6 +18,7 @@ import {
   FonteDoCartao,
   NOTA_DO_SEGURADO,
   NivelDoBotao,
+  OBRIGATORIOS_DAS_CONTAS,
   OBRIGATORIOS_NA_TELA,
   OBRIGATORIO_DAS_NOTAS,
   SituacaoDaProposta,
@@ -33,6 +35,7 @@ import {
   situacaoDoAviso,
 } from './mister-para-voce';
 import { MisterAvisosConfigService } from './mister-avisos-config.service';
+import { contaPodeIrA, contaSoNaConversa, ehAvisoDasContas, ehDeUmaConta, paraEstaPessoa, prazoDoAvisoDaConta, seNinguemResponderAConta } from './mister-avisos-contas';
 import { recebeOAvisoDoMarketing } from './mister-avisos-marketing';
 import { adiarAteODiaSeguro, botaoSoDaConversa, ehAvisoDeNotaDeCompra, notaPodeIrA, notasDoAviso } from './mister-avisos-notas-compra';
 import { ehAvisoDeVencimento, vencimentoPodeIrA } from './mister-avisos-vencimentos';
@@ -42,6 +45,8 @@ import { dataNaTela } from '../vencimentos/vencimentos.regras';
 import { trilhaDoAviso } from './mister-avisos-historico.service';
 import { NOME_DO_DESTINO, RegraDoAviso, TIPOS_DA_DISTRIBUICAO, TipoDeAviso, ehAvisoDeSeguranca, ehAvisoDoMarketing, ehTipoDeAviso, tipoDoAviso } from './mister-avisos.regras';
 import { Entrega, MisterAvisosService, PERMISSAO_DO_AVISO } from './mister-avisos.service';
+import { podeNasContas } from './mister-contas';
+import { avisoJaNoPedido, cartaoDaConta, CONTAS_NA_TELA, contasNoPedido, lerContasNaEspera, semOutroCartao } from './mister-contas-para-voce';
 import { MisterEntradaService, QuemTocou } from './mister-entrada.service';
 import { EscopoDoMister, MisterFerramentasService } from './mister-ferramentas.service';
 import { AJUSTES_DO_MARKETING_PADRAO, lerAjustesDoMarketing } from './mister-marketing.leitura';
@@ -213,11 +218,12 @@ export class MisterParaVoceService {
 
   private async itens(e: EscopoDoMister): Promise<{ itens: CartaoParaVoce[]; cortado: boolean }> {
     const agora = new Date();
-    const [ordens, { avisos, regras, lidos }, propostas, documentos, sugestoes, recados, pedidosDePlano] = await Promise.all([
+    const [ordens, { avisos, regras, lidos }, propostas, documentos, contas, sugestoes, recados, pedidosDePlano] = await Promise.all([
       this.preferencia.ordens(e),
       this.avisosComAsRegras(e),
       this.propostas.daPessoa({ tenantId: e.tenantId, colaboradorId: e.colaboradorId, nivel: e.nivel, lojas: e.lojas.map((l) => l.id), dias: DIAS, limite: POR_FONTE }),
-      e.nivel === 'presidente' ? this.lerDocumentos(e) : Promise.resolve([]),
+      this.lerDocumentos(e),
+      lerContasNaEspera(this.db, e),
       this.lerSugestoes(e),
       this.lerRecados(e),
       // P55 (mig 603): os pedidos de plano que ESTA pessoa fez (D-PC-102: o desfecho é só de quem pediu; só o presidente pede).
@@ -226,29 +232,36 @@ export class MisterParaVoceService {
     const loja = (id: string | null) => (id && e.lojas.length > 1 ? (e.lojas.find((l) => l.id === id)?.nome ?? null) : null);
     const doAviso = new Map<string, PropostaDaPessoa>();
     for (const p of propostas) if (p.procedimento in PROCEDIMENTOS && PROCEDIMENTOS[p.procedimento as keyof typeof PROCEDIMENTOS].tipoDoAviso) doAviso.set(p.avisoId, p);
+    const situacaoDe = (p: PropostaDaPessoa) => situacaoDaProposta({ situacao: p.situacao as SituacaoDaProposta, venceEm: new Date(p.venceEm) }, agora);
+    // Contas a pagar (C3): uma conta, um cartão. O pedido do PIN à espera vale pelo aviso e pela conta.
+    const noPedido = contasNoPedido(propostas.filter((p) => ['espera', 'andamento'].includes(String(situacaoDe(p)))));
+    const comAviso = new Set<string>();
 
     const saida: CartaoParaVoce[] = [];
     const naEspera = new Set<string>();
     for (const a of avisos) {
+      if (a.aberto && avisoJaNoPedido(a, noPedido)) continue;
       const c = this.cartaoDoAviso(e, a, ordens, regras.get(a.tipo as TipoDeAviso), doAviso.get(a.id), agora);
       if (!c) continue;
       saida.push({ ...c, loja: loja(a.unidadeId) });
       if (a.aberto) naEspera.add(a.id);
+      if (a.aberto && a.tipo === 'conta_segurada') comAviso.add(String(a.dados?.contaId));
     }
     for (const p of propostas) {
-      const s = situacaoDaProposta({ situacao: p.situacao as SituacaoDaProposta, venceEm: new Date(p.venceEm) }, agora);
+      const s = situacaoDe(p);
       // A proposta de um aviso aberto mora no cartão do aviso; a da sessão com PIN só interessa enquanto espera.
       if (!s || (s !== 'feita' && naEspera.has(p.avisoId)) || (PROCEDIMENTO_DE_SESSAO.includes(p.procedimento) && s !== 'espera')) continue;
       saida.push({ ...this.cartaoDaProposta(p, s), loja: loja(p.unidadeId) });
     }
-    for (const d of documentos) saida.push({ ...this.cartaoDoDocumento(d), loja: loja(d.unidadeId ?? null) });
+    for (const d of documentos) saida.push({ ...this.cartaoDoDocumento(d, e.verValores), loja: loja(d.unidadeId ?? null) });
+    for (const c of semOutroCartao(contas, noPedido, comAviso)) saida.push({ ...cartaoDaConta(c, e, agora), loja: loja(c.lojaId) });
     for (const s of sugestoes) {
       const c = this.cartaoDaSugestao(e, s);
       if (c) saida.push({ ...c, loja: loja(s.unidadeId ?? null) });
     }
     for (const r of recados) saida.push(this.cartaoDoRecado(r));
     for (const p of pedidosDePlano) saida.push({ ...cartaoDoPedido(p, agora, horaNoFuso), loja: loja(p.unidadeId) });
-    return { itens: saida, cortado: lidos >= POR_FONTE || propostas.length >= POR_FONTE || documentos.length >= POR_FONTE };
+    return { itens: saida, cortado: lidos >= POR_FONTE || propostas.length >= POR_FONTE || documentos.length >= POR_FONTE || contas.length >= CONTAS_NA_TELA };
   }
 
   // ───────────────────────────── os avisos ─────────────────────────────
@@ -296,6 +309,8 @@ export class MisterParaVoceService {
     if (!notaPodeIrA(a, e.nivel)) return false;
     // O fiscal, só o presidente — nem pela trilha de quem mudou de perfil.
     if (!fiscalPodeIrA(a, e.nivel)) return false;
+    // Contas a pagar (C3): a segurada, o golpe, o extrato, e a de aluguel e seguro, também.
+    if (!contaPodeIrA(a, e.nivel)) return false;
     if (ehAvisoDeSeguranca(a.tipo)) return e.nivel === 'presidente';
     if (a.barrou || a.entregas.some((x) => x.colaboradorId === e.colaboradorId)) return true;
     const r = ehTipoDeAviso(a.tipo) ? regras.get(a.tipo) : undefined;
@@ -318,12 +333,16 @@ export class MisterParaVoceService {
     const esperando = situacao === 'espera';
     // Os botões do WhatsApp e, para o presidente, os da proposta que ainda vale (a de um aviso é sempre de um toque).
     const pendente = p && p.situacao === 'proposta' && new Date(p.venceEm).getTime() > agora.getTime() ? p : undefined;
-    // Notas de compra (N3): o "Não conheço" (a IA pergunta o motivo) e o "Agora não" (a tela tem o dela) só valem na conversa. O "Agora não" do fiscal também.
-    const doAviso = a.tipo === 'ponto_oficial_parou' ? [] : this.avisos.botoesDoAviso(a, e.nivel).filter((b) => (!ehAvisoDeNotaDeCompra(a.tipo) || !botaoSoDaConversa(b.id)) && !soDaConversaNoFiscal(b.id));
+    // Notas de compra (N3): o "Não conheço" (a IA pergunta o motivo) e o "Agora não" (a tela tem o dela) só valem na conversa. O "Agora não" do
+    // fiscal e o "Mando a foto" das contas a pagar (C3) também.
+    const soNaConversa = (id: string) => (ehAvisoDeNotaDeCompra(a.tipo) && botaoSoDaConversa(id)) || soDaConversaNoFiscal(id) || contaSoNaConversa(id);
+    const doAviso = a.tipo === 'ponto_oficial_parou' ? [] : this.avisos.botoesDoAviso(a, e.nivel).filter((b) => !soNaConversa(b.id));
     const botoes = !a.aberto || situacao === 'guardado' ? [] : pendente ? pendente.botoes : doAviso;
     const adiado = situacao === 'andamento' && !lido.ciente ? ordens.calados.find((c) => c.escopo === 'caso' && c.alvo === a.id) : undefined;
     // A nota adiada até depois do último dia seguro: quem volta a falar dela, naquele dia, é o aviso obrigatório.
     const falaDaNota = adiado?.ate && ehAvisoDeNotaDeCompra(a.tipo) ? adiarAteODiaSeguro(a.dados)?.fala : undefined;
+    // Contas a pagar (C3): o valor só a quem o vê, e sem prometer a mensagem seguinte. Nos outros avisos, o texto é o gravado.
+    const detalhe = a.detalhe && ehDeUmaConta(a) ? paraEstaPessoa(a.detalhe, a, { nivel: e.nivel, veValores: e.verValores, naTela: true }) : a.detalhe;
     return {
       id: `aviso:${a.id}`,
       fonte: 'aviso',
@@ -334,7 +353,7 @@ export class MisterParaVoceService {
       loja: null,
       obrigatorio,
       titulo: a.titulo,
-      porque: pendente ? [a.detalhe, pendente.titulo].filter(Boolean).join('\n\n') : a.detalhe,
+      porque: pendente ? [detalhe, pendente.titulo].filter(Boolean).join('\n\n') : detalhe,
       desde: a.abertoEm,
       ate: pendente ? pendente.venceEm : diaDoPrazo(a),
       semResposta: esperando ? this.seNinguemResponder(a, regra) : null,
@@ -378,7 +397,8 @@ export class MisterParaVoceService {
       const volta = adiarAteODiaSeguro(a.dados);
       return volta ? `nada vai à SEFAZ, e eu volto a falar em ${dataNaTela(volta.fala)}, o último dia seguro` : 'nada vai à SEFAZ; continua aberto até a nota ser respondida';
     }
-    return (ehAvisoDoFiscal(a.tipo) && semRespostaNoFiscal(a.dados)) || 'continua aberto até se resolver';
+    // Contas a pagar (C3): o que acontece com a conta, e nunca "eu pago".
+    return seNinguemResponderAConta(a, hojeISO()) || (ehAvisoDoFiscal(a.tipo) && semRespostaNoFiscal(a.dados)) || 'continua aberto até se resolver';
   }
 
   // ───────────────────────────── as autorizações, os documentos e as sugestões ─────────────────────────────
@@ -412,8 +432,20 @@ export class MisterParaVoceService {
     };
   }
 
+  /**
+   * As fotos que esperam a pessoa. Com a conferência das contas (C3), a cobrança que já é uma conta tem o cartão dela, e o dado que
+   * faltou é perguntado a quem mandou a foto, também ao gerente. Sem ela, só o presidente manda foto.
+   */
   private async lerDocumentos(e: EscopoDoMister): Promise<any[]> {
+    const presidente = e.nivel === 'presidente';
+    const contas = contasConferidasLigada();
+    if (!presidente && !(contas && podeNasContas(e))) return [];
     const lojas = e.lojas.length ? sql`or d.unidade_id in (${sql.join(e.lojas.map((l) => sql`${l.id}::uuid`), sql`, `)})` : sql``;
+    const faltaDela = sql`(d.situacao = 'falta' and d.tipo <> 'nota' and d.colaborador_id = ${e.colaboradorId}::uuid)`;
+    const dasContas = !contas
+      ? sql``
+      : sql`and not exists (select 1 from conta_pagar c where c.tenant_id = d.tenant_id and c.documento_id = d.id)
+             and ${presidente ? sql`(d.situacao = 'confirmar' or d.tipo = 'nota' or ${faltaDela})` : faltaDela}`;
     try {
       return linhas(
         await this.db.execute(sql`
@@ -422,7 +454,7 @@ export class MisterParaVoceService {
             from mister_documento d
             left join fornecedor f on f.id = d.fornecedor_id and f.tenant_id = d.tenant_id
            where d.tenant_id = ${e.tenantId}::uuid and d.situacao in ('confirmar', 'falta') and (d.unidade_id is null ${lojas})
-             and d.criado_em > clock_timestamp() - make_interval(days => ${DIAS}::int)
+             and d.criado_em > clock_timestamp() - make_interval(days => ${DIAS}::int) ${dasContas}
            order by d.criado_em desc, d.id limit ${POR_FONTE}`),
       );
     } catch (err: any) {
@@ -431,10 +463,10 @@ export class MisterParaVoceService {
     }
   }
 
-  private cartaoDoDocumento(d: any): CartaoParaVoce {
+  private cartaoDoDocumento(d: any, veValores: boolean): CartaoParaVoce {
     const nota = d.tipo === 'nota';
     const quem = d.fornecedor ?? d.beneficiario ?? null;
-    const valor = d.valorCentavos != null ? `R$ ${(Number(d.valorCentavos) / 100).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}` : null;
+    const valor = d.valorCentavos != null && veValores ? `R$ ${(Number(d.valorCentavos) / 100).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}` : null;
     const falta = d.situacao === 'falta';
     return {
       id: `documento:${d.id}`,
@@ -572,7 +604,7 @@ export class MisterParaVoceService {
   // ───────────────────────────── o cartão pedido pela tela ─────────────────────────────
 
   private lerId(id: string): { fonte: FonteDoCartao; uuid: string } {
-    const m = /^(aviso|proposta|documento|sugestao|recado|plano):(.+)$/.exec(String(id ?? ''));
+    const m = /^(aviso|proposta|documento|sugestao|recado|plano|conta):(.+)$/.exec(String(id ?? ''));
     if (!m || !UUID.test(m[2])) throw new NotFoundException('Não achei isso.');
     return { fonte: m[1] as FonteDoCartao, uuid: m[2].toLowerCase() };
   }
@@ -597,6 +629,7 @@ export class MisterParaVoceService {
         sugestao: 'O Mister percebeu que isto se repete, e sugere uma vez.',
         recado: 'Nasceu de uma regra ou de um lembrete que você pediu ao Mister.',
         plano: 'Você pediu o próximo plano ao Mister; o Liame monta e responde. Só você recebe a resposta.',
+        conta: 'Nasceu de uma cobrança que chegou ao Regem.',
       }[fonte];
       const texto = {
         proposta: 'O pedido foi montado',
@@ -604,6 +637,7 @@ export class MisterParaVoceService {
         sugestao: 'O Mister sugeriu a você',
         recado: 'Chegou a hora, com o Mister parado',
         plano: 'Você pediu o plano',
+        conta: 'A cobrança chegou',
       }[fonte];
       return { cartao: c, porQue: origem, caminho: [{ quando: c.desde, texto }] };
     }
@@ -641,7 +675,7 @@ export class MisterParaVoceService {
     const { valor, respostas } = await this.numero.comEco(quem.telefone, () => this.entrada.tocarPelaTela(botao, quem));
     if (!valor) throw new NotFoundException('Isto não está mais esperando por você. Atualize a tela.');
     if (c?.botoes.some((b) => b.id === botao)) {
-      const nao = /:(nao|outra)(:|$)/.test(botao);
+      const nao = /:(nao|outra|naoeste)(:|$)/.test(botao);
       await this.preferencia.anotar(e, { sinal: nao ? 'recusou' : 'aceitou', onde: 'tela', assunto: c.tipo, ref: uuid });
     } else await this.preferencia.anotar(e, { sinal: 'tocou', onde: 'tela', assunto: c?.tipo ?? fonte, ref: uuid });
     return { respostas };
@@ -839,8 +873,9 @@ export class MisterParaVoceService {
           return r ? [{ id: `relatorio:${f.tipo}`, titulo: f.titulo, detalhe: r.regra.ligado ? `Às ${r.regra.hora}, em uma mensagem só.` : 'Desligado. Usa a IA da sua empresa.', ligado: r.regra.ligado }] : [];
         }),
       ],
-      // Notas de compra (N3): o último dia seguro da nota só entra na lista com as notas pela SEFAZ ligadas.
-      obrigatorios: notasSefazDisponivel() ? [...OBRIGATORIOS_NA_TELA, OBRIGATORIO_DAS_NOTAS] : OBRIGATORIOS_NA_TELA,
+      // Notas de compra (N3): o último dia seguro da nota só entra na lista com as notas pela SEFAZ ligadas. Contas a pagar (C3): o de
+      // corte e o do fornecedor, com a conferência ligada.
+      obrigatorios: [...OBRIGATORIOS_NA_TELA, ...(notasSefazDisponivel() ? [OBRIGATORIO_DAS_NOTAS] : []), ...(contasConferidasLigada() ? OBRIGATORIOS_DAS_CONTAS : [])],
       // O que o Mister gastou da chave de IA da empresa no mês, pela tabela de preços (o mesmo número de "IA e uso").
       iaDoMesUsd: ia.itens.filter((i) => i.origem === 'lojista' && i.recurso.startsWith('mister')).reduce((s, i) => s + (i.custoEstimadoUsd ?? 0), 0),
     };
@@ -879,6 +914,7 @@ const frase = (t: string | null): string => {
 };
 /** O dia até quando faz diferença responder, quando o aviso tem um. */
 function diaDoPrazo(a: AvisoDoBanco): string | null {
+  if (ehAvisoDasContas(a.tipo)) return prazoDoAvisoDaConta(a);
   const d = a.tipo === 'boleto_vencendo' ? a.dados?.vencimento : a.tipo === 'feriado_chegando' ? a.dados?.data : ehAvisoDeNotaDeCompra(a.tipo) ? a.dados?.ultimoDiaSeguro : prazoDoFiscal(a);
   return typeof d === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(d) ? d : null;
 }

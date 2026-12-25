@@ -7,6 +7,7 @@ import { ehServidorLocal } from '../../common/modo';
 import { areaDoAviso, ehArea } from './mister-areas';
 import { fiscalPelaConexao } from './mister-avisos-fiscal';
 import { Destino, dentroDaJanelaDoWhatsapp, textoDoAviso } from './mister-avisos.regras';
+import { contaPelaConexao, ehDeUmaConta, paraEstaPessoa, pixDaConta } from './mister-avisos-contas';
 import { avisoPelaConexao } from './mister-avisos-notas-compra';
 import { Entrega, avisosLigados, MisterAvisosService } from './mister-avisos.service';
 import { MisterEntradaService, QuemTocou } from './mister-entrada.service';
@@ -38,6 +39,8 @@ import { pessoaVale } from './mister-vinculo.service';
 const linhas = (r: any) => (r?.rows ?? r ?? []) as any[];
 const semTabela = (e: any) => ['42P01', '42703'].includes(e?.code) || ['42P01', '42703'].includes(e?.cause?.code);
 const enderecoDaTela = () => `${String(process.env.APP_URL || 'https://app.dmsregem.com').replace(/\/+$/, '')}/mister?parte=para-voce`;
+/** O texto do aviso para esta pessoa: o de uma conta (C3) leva o valor só a quem o vê. */
+const oTextoDela = (e: Pick<EscopoDoMister, 'nivel' | 'verValores'>, a: AvisoDoBanco): string => paraEstaPessoa(textoDoAviso(a), a, { nivel: e.nivel, veValores: e.verValores });
 
 /** Até quanto tempo depois do fim do silêncio a mensagem ainda sai (a nuvem parada de madrugada), e as novas tentativas. */
 export const FIM_VALE_MIN = 180;
@@ -180,7 +183,7 @@ export class MisterGuardadosService implements OnModuleInit {
     const texto = textoDoFimDoSilencio(
       avisos.map((a): GuardadoNaNoite => {
         const obrigatorio = ehAvisoObrigatorio(a.tipo);
-        return { obrigatorio, texto: obrigatorio ? textoDoAviso(a) : a.titulo, hora: horaNoFuso(new Date(a.abertoEm)) };
+        return { obrigatorio, texto: obrigatorio ? oTextoDela(e, a) : a.titulo, hora: horaNoFuso(new Date(a.abertoEm)) };
       }),
       regras,
       q,
@@ -324,18 +327,19 @@ export class MisterGuardadosService implements OnModuleInit {
       if (!vez.pode) entrega.motivo = MOTIVO_NA_TRILHA[vez.motivo];
       else if (await this.naJanela(p, agora)) {
         const proposta = e.nivel === 'presidente' ? await this.propostas?.propor({ id: a.id, tenantId: p.tenantId, unidadeId: a.unidadeId, tipo: a.tipo, chave: a.chave }) : null;
-        // Notas de compra (N3) e fiscal do restaurante (FR4): pela conexão por QR, sem os botões e com o lugar de responder — como quando
-        // o aviso abre.
+        // Notas de compra (N3), fiscal do restaurante (FR4) e contas a pagar (C3): pela conexão por QR, sem os botões e com o lugar de
+        // responder — como quando o aviso abre.
+        const inteiro = `Você pediu para eu voltar a falar disto:\n\n${oTextoDela(e, a)}${proposta ? `\n\n${proposta.pergunta}` : ''}`;
+        const doAviso = proposta ? proposta.botoes : this.avisos.botoesDoAviso(a, e.nivel);
         const semJanela = await this.numero.semJanela();
-        const mensagem = avisoPelaConexao(
-          a,
-          `Você pediu para eu voltar a falar disto:\n\n${textoDoAviso(a)}${proposta ? `\n\n${proposta.pergunta}` : ''}`,
-          proposta ? proposta.botoes : this.avisos.botoesDoAviso(a, e.nivel),
-          semJanela,
-        );
-        const { texto, botoes } = fiscalPelaConexao(a, mensagem, semJanela);
+        const { texto, botoes } = ehDeUmaConta(a)
+          ? contaPelaConexao(inteiro, doAviso, semJanela)
+          : fiscalPelaConexao(a, avisoPelaConexao(a, inteiro, doAviso, semJanela), semJanela);
         await this.numero.enviar(p.telefone, botoes.length ? { texto, botoes } : { texto }, guardar);
         entrega.ok = true;
+        // O Pix da conta, na mensagem seguinte, como o texto do aviso diz (a falha dele não desfaz o aviso).
+        const pix = pixDaConta(a);
+        if (pix) await this.numero.enviar(p.telefone, { texto: pix }).catch((err: any) => this.logger.warn(`o Pix do aviso ${a.id}, adiado, não saiu — ${err?.motivo ?? err?.message ?? err}`));
       } else {
         await this.numero.enviarModelo(p.telefone, MODELO_DO_AVISO, parametrosDoAviso(a.titulo, e.empresa), { tipo: 'aviso', id: a.id }, { ...guardar, texto: `Aviso do Mister: ${a.titulo}` });
         Object.assign(entrega, { ok: true, via: 'modelo' });

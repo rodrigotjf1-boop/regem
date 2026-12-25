@@ -101,6 +101,11 @@ const MOTIVO: Record<string, string> = {
   // A loja da entrada numa rede e o "Lançar" que o Regem recusou (frente I da auditoria do Estoque R2, 07/12/2026).
   loja: 'esperando você dizer em qual loja a mercadoria entrou',
   nao_deu: 'o Regem recusou o lançamento: o motivo foi dito na conversa',
+  // As contas conferidas (mig 613): o que se resolve em Financeiro › Contas a pagar, o comprovante de um pagamento (não vira conta) e a
+  // cobrança que veio escrita na mensagem.
+  descartado: 'descartada em Financeiro › Contas a pagar',
+  comprovante: 'é o comprovante de um pagamento, não uma conta',
+  por_mensagem: 'a cobrança veio escrita na mensagem',
 };
 const ORIGEM: Record<Exclude<Origem, null>, string> = { codigo: 'código', ia: 'IA', pessoa: 'conversa' };
 
@@ -413,7 +418,7 @@ function GavetaDoDocumento({ d, aoFechar, aoDesfazer }: { d: Documento; aoFechar
       </ol>
       <p className="mt-4 text-xs text-muted-foreground">
         &quot;código&quot; = lido do código de barras, sem IA; &quot;IA&quot; = lido da foto; &quot;conversa&quot; = você disse ao Mister; &quot;cadastro&quot; = do
-        cadastro do Regem. A foto não fica guardada.
+        cadastro do Regem. A foto lida fica guardada com o lançamento; o PDF, não.
       </p>
       {confirmando && <DialogoDesfazer d={d} aoFechar={() => setConfirmando(false)} aoDesfazer={aoDesfazer} />}
     </Gaveta>

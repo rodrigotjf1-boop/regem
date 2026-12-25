@@ -1,4 +1,5 @@
 import { pode, podeAcessar, type Permissoes } from '../../auth/permissoes';
+import { contasConferidasLigada } from '../../common/contas-conferidas';
 import { ACOES, TEXTOS_DAS_ACOES, type AcaoDoMister, type DefinicaoDaAcao } from './mister-acoes';
 import { ehAcaoFiscal, TEXTOS_DO_FISCAL_NO_MISTER } from './mister-acoes-fiscal';
 import { MOTIVO_DO_PIN, motivoDoPerfil, type MotivoDaFerramenta } from './mister-motivo';
@@ -72,6 +73,8 @@ export function recusaPeloPerfil(e: PerfilDaAcao, acao: AcaoDoMister): { erro: s
   if (def.soPresidente && e.nivel !== 'presidente') return { erro: TEXTOS_DAS_ACOES.dadoSoPresidente, motivo: motivoDoPerfil('o presidente') };
   if (def.soPresidente && e.presa) return { erro: TEXTOS_DAS_ACOES.dadoEmpresaInteira, motivo: motivoDoPerfil('o presidente da empresa inteira') };
   if (def.soPresidente && !e.verValores) return { erro: TEXTOS_DAS_ACOES.dadoPedePin, motivo: MOTIVO_DO_PIN };
+  // Contas a pagar conferidas (CB-5): a baixa é só do presidente, qualquer que seja o perfil do gerente.
+  if (acao === 'pagar_conta' && e.nivel !== 'presidente' && contasConferidasLigada()) return { erro: TEXTOS_DAS_ACOES.baixaSoPresidente, motivo: motivoDoPerfil('o presidente') };
   if (!podeFazer(e, def)) {
     const erro =
       def.id === 'mudar_horario'

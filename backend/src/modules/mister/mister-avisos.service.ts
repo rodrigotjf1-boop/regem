@@ -11,6 +11,7 @@ import { MisterRegrasService } from './mister-regras.service';
 import { EventEmitter2 } from '@nestjs/event-emitter';
 import { sql } from 'drizzle-orm';
 import { DRIZZLE, DrizzleDB } from '../../db/drizzle.module';
+import { semAsQueEsperamOComprovante } from '../../common/contas-conferidas';
 import { EDGE_JANELA_MIN } from '../../common/edge-ativo';
 import { type EmailPronto, type ResultadoDoEmail, emailADiretoria, enderecoDoConsole } from '../../common/email-a-diretoria';
 import { uuidDeChave } from '../../common/id-deterministico';
@@ -26,7 +27,6 @@ import { FUSO_SQL } from '../../common/fuso-sql';
 import { dataNoFuso, dataNoFusoDaLoja, somarDias } from '../../common/data';
 import { MisterAvisosConfigService } from './mister-avisos-config.service';
 import {
-  avisosLigados,
   AVISOS_DA_DISTRIBUICAO,
   AVISOS_DE_SEGURANCA,
   TELEFONE_LIGADO_ABERTO_H,
@@ -72,6 +72,7 @@ import {
   textoDoAviso,
   textoDoDesfecho,
   textoDoLembrete,
+  avisosLigados,
   ANTECEDENCIAS_DO_BOLETO,
   BOLETO_VENCIDO_ATE_DIAS,
   boletoNoPrazoDoAviso,
@@ -138,6 +139,9 @@ import { botoesDoPlanoAcabando } from './mister-pedido-plano';
 import { PontoService } from '../ponto/ponto.service';
 import { lerRotinaDaLoja } from './mister-rotina-da-loja.leitura';
 import { TIPOS_DE_VENCIMENTO, situacaoDoVencimento, vencimentoPodeIrA } from './mister-avisos-vencimentos';
+import { ContasParaAvisarService } from '../contas-a-pagar/contas-para-avisar.service';
+import { TIPOS_DAS_CONTAS, botoesDoAvisoDasContas, contaPelaConexao, contaPodeIrA, ehAvisoDasContas, ehDeUmaConta, paraEstaPessoa, pixDaConta } from './mister-avisos-contas';
+import { situacoesDasContas } from './mister-avisos-contas.leitura';
 import {
   type AvisoDaNotaVisto,
   TIPOS_DE_NOTA_DE_COMPRA,
@@ -214,8 +218,10 @@ const MODULO = 'mister';
  * gasto do WhatsApp (G2: fecham na virada do mês — não há o que resolver).
  */
 /** MIS-I-08 (ERR-661): a permissão que o gerente precisa para receber o aviso com dado sensível (o presidente recebe sempre). */
-export const PERMISSAO_DO_AVISO: Partial<Record<string, 'ver_financeiro' | 'ponto_gerencial' | 'candidatos' | 'admissoes'>> = {
+export const PERMISSAO_DO_AVISO: Partial<Record<string, 'ver_financeiro' | 'ponto_gerencial' | 'candidatos' | 'admissoes' | 'financeiro'>> = {
   boleto_vencendo: 'ver_financeiro',
+  // Contas a pagar (C3): perguntar por uma conta é a quem tem Financeiro no perfil. O aviso de corte vai a todo gerente da loja.
+  conta_nao_chegou: 'financeiro',
   ponto_esquecido: 'ponto_gerencial',
   // Frente 1 da contratação: o nome e as respostas do candidato só ao gerente que vê Pessoas › Candidatos.
   pre_entrevista_concluida: 'candidatos',
@@ -242,6 +248,8 @@ const SEM_RESOLVIDO: string[] = [
   ...TIPOS_DO_FISCAL,
   // Vencimentos (V1): o papel renovado, apagado ou com a data mudada sai calado — a baixa foi feita por alguém na tela.
   ...TIPOS_DE_VENCIMENTO,
+  // Contas a pagar (C3): a conta paga, liberada, descartada ou que chegou sai calada — quem resolveu já teve a resposta.
+  ...TIPOS_DAS_CONTAS,
   // Notas de compra (N3): a nota respondida, a que mudou e a que chegou ao último dia seguro também saem caladas.
   ...TIPOS_DE_NOTA_DE_COMPRA,
 ];
@@ -341,6 +349,8 @@ export class MisterAvisosService implements OnModuleInit {
     @Optional() private readonly travas?: MisterTravasService,
     // Fiscal do restaurante (fase FR4): o que trava a nota, o contador e as datas. Sem ele, ou com a conferência desligada, nada.
     @Optional() private readonly doFiscal?: MisterFiscalAvisosService,
+    // Contas a pagar (C3): o que elas têm a avisar, só com `CONTAS_CONFERIDAS` ligada (só na nuvem).
+    @Optional() private readonly contas?: ContasParaAvisarService,
   ) {}
 
   private diasEspeciais(): DiasEspeciaisService | null {
@@ -532,11 +542,15 @@ export class MisterAvisosService implements OnModuleInit {
       const ajustes = await lerAjustesDoMarketing(this.db, a.tenantId).catch(() => AJUSTES_DO_MARKETING_PADRAO);
       if (!recebeOAvisoDoMarketing(a.tipo, String(v!.nivel), ajustes.gerente)) return false;
     }
+    // Contas a pagar (C3): o aluguel e o seguro, a suspeita e o extrato são só do presidente.
+    if (!contaPodeIrA(a, v!.nivel)) return false;
     // Notas de compra (N3): o que é só do presidente não se mostra a quem deixou de ser.
     if (!notaPodeIrA(a, String(v!.nivel ?? ''))) return false;
     const fim =a.resolvidoEm ? new Date(a.resolvidoEm).getTime() : Date.now();
     const texto =
-      a.situacao === 'aberto' ? textoDoAviso(a) : textoDoDesfecho(a, Math.max(1, Math.round((fim - new Date(a.abertoEm).getTime()) / 60_000)));
+      a.situacao === 'aberto'
+        ? paraEstaPessoa(textoDoAviso(a), a, { nivel: v!.nivel, veValores: ehAvisoDasContas(a.tipo) && (v!.nivel === 'presidente' || (await this.veValores(a.tenantId, v!.colaboradorId))) })
+        : textoDoDesfecho(a, Math.max(1, Math.round((fim - new Date(a.abertoEm).getTime()) / 60_000)));
     // Com o Mister parado, só o obrigatório, e sem nada que ele mesmo faria; os outros continuam em Mister › Para você.
     const parado = !!(await this.travas?.misterParado(a));
     if (parado && !ehAvisoObrigatorio(a.tipo)) return true;
@@ -553,14 +567,26 @@ export class MisterAvisosService implements OnModuleInit {
         // H3 (mig 574): a cópia, para a resposta que citar este aviso.
         { tenantId: a.tenantId, unidadeId: a.unidadeId ?? null, colaboradorId: v!.colaboradorId ?? null, tipo: 'aviso' },
       );
-      // O Pix impresso no boleto (4b): sozinho na mensagem seguinte, para copiar inteiro.
-      if (a.tipo === 'boleto_vencendo' && botoes.length && a.dados?.pix) await this.numero.enviar(quem.telefone, { texto: String(a.dados.pix) });
+      // O Pix impresso no boleto (4b): sozinho na mensagem seguinte, para copiar inteiro. O da conta conferida (C3), também a quem não tem botão.
+      if (a.tipo === 'boleto_vencendo' && (botoes.length || (a.situacao === 'aberto' && pixDaConta(a))) && a.dados?.pix) await this.numero.enviar(quem.telefone, { texto: String(a.dados.pix) });
       if (a.tipo === 'ponto_do_mes' && botoes.length) await this.mandarPdfDoPonto(a, quem.telefone);
     } catch (e: any) {
       // Achou o aviso; o envio é que falhou. Fica no log com o motivo, e a entrada não diz "não achei".
       this.logger.warn(`o aviso ${a.id} não saiu no toque — ${e instanceof FalhaDoEnvioDoMister ? e.motivo : (e?.message ?? e)}`);
     }
     return true;
+  }
+
+  /** A pessoa tem "Ver valores em R$" agora? Sem conseguir ler, o valor não vai. */
+  private async veValores(tenantId: string, colaboradorId: string | null | undefined): Promise<boolean> {
+    if (!colaboradorId) return false;
+    const [l] = linhas(
+      await this.db.execute(sql`
+        select coalesce(p.nivel, f.categoria::text) as nivel, p.permissoes
+          from colaborador c left join funcao f on f.id = c.funcao_id left join perfil_acesso p on p.id = c.perfil_acesso_id
+         where c.id = ${colaboradorId}::uuid and c.tenant_id = ${tenantId}::uuid`).catch(() => []),
+    );
+    return !!l && (l.nivel === 'presidente' || podeAcessar((l.permissoes ?? perfilPadrao(l.nivel).permissoes) as any, 'ver_financeiro'));
   }
 
   /**
@@ -572,7 +598,8 @@ export class MisterAvisosService implements OnModuleInit {
     const presidente = nivel === 'presidente';
     switch (a.tipo) {
       case 'boleto_vencendo':
-        return presidente ? botoesDoAvisoDoBoleto(a.dados?.documentoId) : [];
+        // Com a conta no aviso (C3), o "Já paguei" espera o comprovante, venha a conta de onde vier.
+        return a.dados?.contaId ? botoesDoAvisoDasContas(a, nivel) : presidente ? botoesDoAvisoDoBoleto(a.dados?.documentoId) : [];
       case 'ponto_do_mes':
         return presidente && temArquivoDoRegem(a.dados) ? botoesDoPontoDoMes(a.id, contadorDoAviso(a.dados)) : [];
       case 'telefone_ligado':
@@ -603,7 +630,7 @@ export class MisterAvisosService implements OnModuleInit {
       case 'fiscal_datas':
         return botoesDoFiscal(a, nivel);
       default:
-        return [];
+        return ehAvisoDasContas(a.tipo) ? botoesDoAvisoDasContas(a, nivel) : [];
     }
   }
 
@@ -836,8 +863,10 @@ export class MisterAvisosService implements OnModuleInit {
     // 8) O boleto lançado por foto perto de vencer (M3a parte 4): a conta a pagar em aberto que veio de um documento do
     //    Mister, de 3 dias antes até 30 dias depois do vencimento, contados do "hoje" do aviso (o dia muda às 9h da loja).
     //    A antecedência de cada empresa é conferida na volta, com a regra. Banco sem a 439: nada.
+    //    Com `CONTAS_CONFERIDAS` ligada, quem diz o que vence é a fonte 19 (toda conta lançada, e não só a da foto).
     const dia = diaDoAvisoDoBoleto(agora);
-    try {
+    const dasContas = await situacoesDasContas(this.db, this.contas, soEmpresas, agora);
+    if (!dasContas) try {
       const boletos = linhas(
         await this.db.execute(sql`
           select t.tenant_id::text as "tenantId", t.unidade_id::text as "unidadeId", t.id::text as "tituloId", d.id::text as "documentoId",
@@ -848,7 +877,7 @@ export class MisterAvisosService implements OnModuleInit {
             join empresa emp on emp.id = t.tenant_id and emp.deleted_at is null
            where t.status = 'aberto' and t.tipo = 'pagar' and t.vencimento is not null
              and t.vencimento between ${dia}::date - ${BOLETO_VENCIDO_ATE_DIAS}::int and ${dia}::date + ${ANTECEDENCIAS_DO_BOLETO[0]}::int
-             ${so('t.tenant_id')}`),
+             ${semAsQueEsperamOComprovante(sql`t.id`, sql`t.tenant_id`)} ${so('t.tenant_id')}`),
       );
       for (const b of boletos)
         fora.push(situacaoDoBoleto({ ...b, unidadeId: b.unidadeId ?? null, valorCentavos: Number(b.valorCentavos), dias: Number(b.dias) }));
@@ -943,6 +972,9 @@ export class MisterAvisosService implements OnModuleInit {
     // 20) O fiscal do restaurante (fase FR4; protótipo `regem-fiscal-do-restaurante.html`, FR-11): o que trava a nota, o que o
     //     contador tem de responder e as datas. Só ao presidente; a leitura que falha não fecha o que está aberto.
     if (this.doFiscal) fora.push(...(await this.doFiscal.situacoes(soEmpresas, agora)));
+    // 21) Contas a pagar (C3; protótipo `regem-contas-a-pagar.html`): o que vence, a segurada, o aviso de corte, a de todo mês que não
+    //     chegou, o pagamento no extrato, o fornecedor que mudou e a devolução do Pix. Só com `CONTAS_CONFERIDAS` ligada.
+    if (dasContas) fora.push(...dasContas);
     return fora;
   }
 
@@ -2260,8 +2292,11 @@ export class MisterAvisosService implements OnModuleInit {
       // Os SÓ DA DISTRIBUIÇÃO (o segredo tirado, o relatório que não saiu) são relato técnico da DMS: nunca no texto da loja.
       // Vencimentos (V1, VD-2): o papel da loja também (contrato e seguro só o presidente vê).
       // Notas de compra (N3): também — o que é só do presidente, e o nome que o fornecedor escreveu na nota (texto de fora).
-      // Fiscal do restaurante (FR4): também, que é só do presidente.
-      const sensiveis = [...Object.keys(PERMISSAO_DO_AVISO), 'ponto_do_mes', ...TIPOS_DO_MARKETING, ...TIPOS_DA_DISTRIBUICAO, ...TIPOS_DE_VENCIMENTO, ...TIPOS_DE_NOTA_DE_COMPRA, ...TIPOS_DO_FISCAL];
+      // Fiscal do restaurante (FR4): também, que é só do presidente. Contas a pagar (C3): também — o aluguel, o seguro e a suspeita são
+      // só do presidente, e o nome de quem cobra vem de fora.
+      const sensiveis = [
+        ...Object.keys(PERMISSAO_DO_AVISO), 'ponto_do_mes', ...TIPOS_DO_MARKETING, ...TIPOS_DA_DISTRIBUICAO, ...TIPOS_DE_VENCIMENTO, ...TIPOS_DE_NOTA_DE_COMPRA, ...TIPOS_DO_FISCAL, ...TIPOS_DAS_CONTAS,
+      ];
       const abertos = linhas(
         await this.db.execute(sql`
           select id::text as id, titulo, to_char(aberto_em at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') as "abertoEm"
@@ -2360,7 +2395,8 @@ export class MisterAvisosService implements OnModuleInit {
       recebeOAvisoDoMarketing(a.tipo, l.nivel, gerenteVeOMarketing) &&
       vencimentoPodeIrA(a, l.nivel) &&
       notaPodeIrA(a, l.nivel) &&
-      fiscalPodeIrA(a, l.nivel);
+      fiscalPodeIrA(a, l.nivel) &&
+      contaPodeIrA(a, l.nivel);
     const alvo = new Map<string, { destino: Destino; l: any; motivo?: string }>();
     const pausados = new Map<string, any>();
     for (const papel of papeis) {
@@ -2439,23 +2475,28 @@ export class MisterAvisosService implements OnModuleInit {
       try {
         // M4c: o texto escrito pelo Mister (ou o fixo, com o motivo) — o mesmo para todos que recebem nesta fase.
         const t: TextoDoWhatsapp = escrever && !parado ? await escrever() : { texto: fixo };
+        // O aviso de corte leva o valor só a quem vê valores (C3).
+        const paraEsta = paraEstaPessoa(t.texto, a, { nivel: l.nivel, veValores: l.nivel === 'presidente' || podeAcessar((l.permissoes ?? perfilPadrao(l.nivel).permissoes) as any, 'ver_financeiro') });
         const comProposta = proposta && l.nivel === 'presidente';
         // Parte 2 do ponto oficial: o "Como religar?" só pergunta (a IA responde); pela conexão por QR, sem o botão.
         // O servidor sem sinal: a pausa dos canais, ao abrir ou ao escalar, a quem tem o Delivery no perfil.
         const podePausar = l.nivel === 'presidente' || podeAcessar((l.permissoes ?? perfilPadrao(l.nivel).permissoes) as any, 'delivery');
         const daPausa = !parado && a.tipo === 'servidor_sem_sinal' && (fase === 'abriu' || fase === 'escalou') && !semJanela && podePausar ? botoesDoServidorSemSinal() : [];
         const doAviso = daPausa.length ? daPausa : !valeComOMisterParado(a.tipo, parado) || (a.tipo === 'ponto_oficial_parou' && semJanela) ? [] : this.botoesDoAviso(a, String(l.nivel ?? ''));
-        // Notas de compra (N3) e fiscal do restaurante (FR4): pela conexão por QR, sem os botões e com o lugar de responder.
-        const { texto, botoes } = fiscalPelaConexao(a, avisoPelaConexao(a, t.texto, doAviso, semJanela), semJanela);
+        // Notas de compra (N3), fiscal do restaurante (FR4) e contas a pagar (C3): pela conexão por QR, sem os botões e com o lugar de responder.
+        const { texto, botoes } = ehDeUmaConta(a)
+          ? contaPelaConexao(paraEsta, doAviso, semJanela)
+          : fiscalPelaConexao(a, avisoPelaConexao(a, paraEsta, doAviso, semJanela), semJanela);
         await this.numero.enviar(
           l.telefone,
           comProposta ? { texto: `${texto}\n\n${proposta.pergunta}`, botoes: proposta.botoes } : botoes.length ? { texto: daPausa.length ? `${texto}\n\n${OFERTA_DA_PAUSA}` : texto, botoes } : { texto },
           // H3 (mig 574): a cópia, para a resposta que citar este aviso.
           { tenantId: a.tenantId, unidadeId: a.unidadeId ?? null, colaboradorId: colaboradorId ?? null, tipo: 'aviso' },
         );
-        // O Pix impresso no boleto (4b): sozinho na mensagem seguinte, para copiar inteiro (a falha dele não desfaz o aviso).
+        // O Pix impresso no boleto (4b): sozinho na mensagem seguinte, para copiar inteiro (a falha dele não desfaz o aviso). O da conta
+        // conferida (C3), também a quem não tem botão.
         const pix = (a.dados as any)?.pix;
-        if (a.tipo === 'boleto_vencendo' && botoes.length && pix) await this.numero.enviar(l.telefone, { texto: String(pix) }).catch((e: any) => this.logger.warn(`o Pix do aviso ${a.id} não saiu — ${e?.message ?? e}`));
+        if (a.tipo === 'boleto_vencendo' && (doAviso.length || pixDaConta(a)) && pix) await this.numero.enviar(l.telefone, { texto: String(pix) }).catch((e: any) => this.logger.warn(`o Pix do aviso ${a.id} não saiu — ${e?.message ?? e}`));
         if (a.tipo === 'ponto_do_mes' && botoes.length) await this.mandarPdfDoPonto(a as any, l.telefone);
         fora.push({
           destino,

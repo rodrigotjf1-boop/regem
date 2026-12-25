@@ -54,4 +54,26 @@ describe('C6 · a conferência do perfil das ações (a mesma do serviço e da a
     const comTudo = { nivel: 'gerente', verValores: true, permissoes: { ...perfilPadrao('gerente').permissoes, financeiro: true, ver_financeiro: true } };
     expect(recusaPeloPerfil(comTudo, 'classificar_banco')).toEqual({ erro: TEXTOS_DAS_ACOES.bancoSoPresidente, motivo: motivoDoPerfil('o presidente') });
   });
+
+  it('a baixa de uma conta a pagar é só do presidente quando as contas são conferidas; sem a conferência, vale o perfil', () => {
+    const comTudo = { nivel: 'gerente', verValores: true, permissoes: { ...perfilPadrao('gerente').permissoes, financeiro: true, ver_financeiro: true } };
+    const antes = { contas: process.env.CONTAS_CONFERIDAS, edge: process.env.EDGE_MODE };
+    try {
+      delete process.env.EDGE_MODE;
+      delete process.env.CONTAS_CONFERIDAS;
+      expect(recusaPeloPerfil(comTudo, 'pagar_conta')).toBeNull();
+      process.env.CONTAS_CONFERIDAS = '1';
+      const soEle = { erro: TEXTOS_DAS_ACOES.baixaSoPresidente, motivo: motivoDoPerfil('o presidente') };
+      expect(recusaPeloPerfil(comTudo, 'pagar_conta')).toEqual(soEle);
+      // Quem nem tem o financeiro ouve o mesmo: mudar o perfil dele não resolve.
+      expect(recusaPeloPerfil(GERENTE, 'pagar_conta')).toEqual(soEle);
+      expect(recusaPeloPerfil(PRESIDENTE, 'pagar_conta')).toBeNull();
+      // Lançar continua sendo também do gerente.
+      expect(recusaPeloPerfil(comTudo, 'lancar_conta')).toBeNull();
+      process.env.EDGE_MODE = 'true';
+      expect(recusaPeloPerfil(comTudo, 'pagar_conta')).toBeNull();
+    } finally {
+      for (const [nome, v] of [['CONTAS_CONFERIDAS', antes.contas], ['EDGE_MODE', antes.edge]] as const) if (v === undefined) delete process.env[nome]; else process.env[nome] = v;
+    }
+  });
 });

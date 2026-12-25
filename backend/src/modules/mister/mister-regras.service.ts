@@ -2,6 +2,7 @@ import { Inject, Injectable, Logger, NotFoundException, OnModuleInit, Optional }
 import { Cron, CronExpression } from '@nestjs/schedule';
 import { sql } from 'drizzle-orm';
 import { DRIZZLE, DrizzleDB } from '../../db/drizzle.module';
+import { semAsQueEsperamOComprovante } from '../../common/contas-conferidas';
 import { FUSO_OPERACAO, hojeISO, horaNoFuso, somarDias } from '../../common/data';
 import { FUSO_SQL } from '../../common/fuso-sql';
 import { ehServidorLocal } from '../../common/modo';
@@ -988,6 +989,7 @@ export class MisterRegrasService implements OnModuleInit {
                 from titulo_financeiro t left join fornecedor f on f.id = t.fornecedor_id and f.tenant_id = t.tenant_id
                where ${em(tenants, 't.tenant_id')} and t.tipo = 'pagar' and t.status = 'aberto'
                  and t.vencimento between ${somarDias(agora.dia, -30)}::date and ${somarDias(agora.dia, 60)}::date
+                 ${semAsQueEsperamOComprovante(sql`t.id`, sql`t.tenant_id`)}
                limit ${LINHAS_POR_FONTE}`),
           ).map((c) => ({
             id: c.id,

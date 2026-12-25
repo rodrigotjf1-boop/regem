@@ -20,6 +20,7 @@ import { PROCEDIMENTO_DO_PLANO } from './mister-plano';
 import { PROCEDIMENTO_DO_PEDIDO } from './mister-pedido';
 import { PROCEDIMENTO_DA_TAREFA } from './mister-tarefas';
 import { PROCEDIMENTOS_DA_ESCALA } from './mister-escala';
+import { ehDasContas } from './mister-contas';
 import type { ListaLida } from './mister-lista';
 import { PREFIXO_DE_CALAR } from './mister-meus-avisos';
 import { AgentesService, OndeAge } from '../agentes/agentes.service';
@@ -111,10 +112,10 @@ const MENSAGEM_VELHA_MS = 7 * 24 * 60 * 60 * 1000;
 
 /**
  * ERR-648 (rodada 7, MIS-A-09): a autorização que só QUEM PEDIU decide (a mesma regra do `responder` das propostas): a ação, o
- * plano, o pedido ao presidente e a tarefa pelo mapa. As outras (os avisos), só o presidente.
+ * plano, o pedido ao presidente, a tarefa pelo mapa e as contas a pagar. As outras (os avisos), só o presidente.
  */
 export function decididaPorQuemPediu(procedimento: unknown): boolean {
-  return ehAcaoDoMister(procedimento) || [PROCEDIMENTO_DO_PLANO, PROCEDIMENTO_DO_PEDIDO, PROCEDIMENTO_DA_TAREFA, ...PROCEDIMENTOS_DA_ESCALA].includes(String(procedimento) as never);
+  return ehAcaoDoMister(procedimento) || ehDasContas(procedimento) || [PROCEDIMENTO_DO_PLANO, PROCEDIMENTO_DO_PEDIDO, PROCEDIMENTO_DA_TAREFA, ...PROCEDIMENTOS_DA_ESCALA].includes(String(procedimento) as never);
 }
 
 /** M3a (versão 3 do protótipo): a foto ou o documento que chegou na conversa. O arquivo se baixa pelo `id` da Meta. */
