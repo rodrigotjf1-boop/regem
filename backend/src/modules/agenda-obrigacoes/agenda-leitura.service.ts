@@ -102,6 +102,8 @@ export class AgendaLeituraService {
       extras: extrasNaTela(o, v, disseSim(v.respostas, o.empresa, 'consignado')),
       seAtrasar: seAtrasarNaTela(o),
       deOnde: deOndeNaTela(o, v, v.lojas.find((l) => l.id === o.lojaId)?.taxa ?? null, v.ajuste.conferirComContador),
+      // A conta da empresa toda não é de loja nenhuma: com uma loja no seletor, Contas a pagar não a mostra.
+      contaSoEmTodas: presidente && o.lojaId === null && unidade !== null && v.cadastro.lojas.length > 1,
       comprovanteRef: presidente ? (o.linha?.comprovanteRef ?? null) : null,
       reciboRef: presidente ? (o.linha?.reciboRef ?? null) : null,
       pergunta: acoes.includes('perguntar') ? await this.pergunta(user.tenantId, v, o) : null,

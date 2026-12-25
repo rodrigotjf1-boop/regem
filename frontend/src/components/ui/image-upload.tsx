@@ -8,7 +8,7 @@ import { cn } from '@/lib/utils';
 // Reduz a imagem no cliente (canvas) para não pesar o storage — usado só em
 // complementos/opções (miniaturas), NÃO no produto principal. PNG mantém PNG
 // (transparência); o resto vira JPEG comprimido. Falha → devolve o original.
-async function reduzirImagem(file: File, maxDim: number): Promise<File> {
+export async function reduzirImagem(file: File, maxDim: number): Promise<File> {
   try {
     const bmp = await createImageBitmap(file);
     const escala = Math.min(1, maxDim / Math.max(bmp.width, bmp.height));

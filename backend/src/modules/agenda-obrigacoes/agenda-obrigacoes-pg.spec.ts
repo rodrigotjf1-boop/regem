@@ -83,6 +83,9 @@ jest.setTimeout(60_000);
       const r = await lista(e.paulo, e.praia);
       expect(r.itens.filter((i: any) => i.lojaId).every((i: any) => i.lojaId === e.praia)).toBe(true);
       expect(r.itens.some((i: any) => i.id === 'das.2026-11.empresa')).toBe(true);
+      // A conta da empresa toda só aparece em "Todas as lojas": a gaveta diz isso no lugar do caminho até ela.
+      const soEmTodas = async (loja: string | null, id: string) => ((await leitura.abrir(e.paulo, loja, id)) as any).contaSoEmTodas;
+      expect([await soEmTodas(e.praia, 'das.2026-11.empresa'), await soEmTodas(null, 'das.2026-11.empresa'), await soEmTodas(e.praia, `salario.2026-12.${e.praia}`)]).toEqual([true, false, false]);
     });
 
     it('a gaveta diz a regra, a data desta vez, as fontes e o que fazer', async () => {

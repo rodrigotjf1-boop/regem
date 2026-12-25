@@ -8,6 +8,7 @@ import { Card } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
+import { ContatoPedePin, contatoPedeOPin } from '@/components/financeiro/agenda/contato-pede-pin';
 import { UserMinus } from 'lucide-react';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -205,11 +206,13 @@ function ContadoresManager({ contadores, onChange }: { contadores: any[]; onChan
   const [nome, setNome] = useState('');
   const [whatsapp, setWhatsapp] = useState('');
   const [busy, setBusy] = useState(false);
+  const [pedePin, setPedePin] = useState('');
 
   async function add(e: React.FormEvent) {
     e.preventDefault();
     if (!nome.trim() || !whatsapp.trim()) return toast.error('Nome e WhatsApp são obrigatórios.');
     setBusy(true);
+    setPedePin('');
     try {
       await api.salvarContador({ nome, whatsapp });
       toast.success('Contador cadastrado.');
@@ -217,6 +220,8 @@ function ContadoresManager({ contadores, onChange }: { contadores: any[]; onChan
       setWhatsapp('');
       onChange();
     } catch (err: any) {
+      const frase = contatoPedeOPin(err);
+      if (frase) return setPedePin(frase);
       toast.error(err?.message || 'Falha ao salvar.');
     } finally {
       setBusy(false);
@@ -255,6 +260,7 @@ function ContadoresManager({ contadores, onChange }: { contadores: any[]; onChan
         <Input value={nome} onChange={(e) => setNome(e.target.value)} placeholder="Nome do contador / escritório" />
         <Input value={whatsapp} onChange={(e) => setWhatsapp(e.target.value)} placeholder="WhatsApp (com DDD)" />
         <Button type="submit" variant="outline" size="sm" disabled={busy}>Adicionar contador</Button>
+        {pedePin && <ContatoPedePin frase={pedePin} />}
       </form>
     </div>
   );
