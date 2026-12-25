@@ -35,8 +35,9 @@ export function vendaDoMes(porDia: ReadonlyMap<string, number>, mes: string, hoj
   const dias = Number(somarDias(`${mesSeguinte(mes)}-01`, -1).slice(8));
   return fechados < DIAS_PARA_PROJETAR ? null : { centavos: Math.round((soma * dias) / fechados), projetada: true };
 }
-/** O DAS acompanha a venda: o mesmo peso que teve no último mês com guia. */
-export const dasPelaVenda = (venda: number, ultimoDas: number, vendaDoUltimo: number): number => Math.round((venda / vendaDoUltimo) * ultimoDas);
+/** O DAS acompanha a venda: o mesmo peso que teve no último mês com guia. Nulo: sem a venda daquele mês, não há peso. */
+export const dasPelaVenda = (venda: number, ultimoDas: number, vendaDoUltimo: number): number | null =>
+  vendaDoUltimo > 0 ? Math.round((venda / vendaDoUltimo) * ultimoDas) : null;
 
 // ─── Quanto guardar para o 13º (AO-10) ──────────────────────────────────────────────────────────
 

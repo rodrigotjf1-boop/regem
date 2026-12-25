@@ -225,9 +225,10 @@ function conferirAForma(
   } else if (area === 'imposto' && g.segmento !== null && g.segmento !== 5)
     // A guia de imposto federal é de arrecadação do governo. Boleto de banco com nome de imposto é o golpe mais comum.
     nao('outro_codigo', g.segmento === 'banco' ? 'O código é de boleto de banco. Imposto sai em guia de arrecadação, que começa com 8.' : 'O código é de outro tipo de conta, não de imposto federal.');
-  const chave = lerChavePix(g.pix?.chave);
-  if (chave?.tipo === 'cpf') nao('pix_de_pessoa', 'O Pix desta guia é o CPF de uma pessoa.');
-  else if (g.pix && !g.pix.url && chave?.tipo !== 'cnpj') nao('pix_sem_cobranca', 'O Pix desta guia é uma chave solta, e não o QR Code de uma cobrança do governo.');
+  // A guia do governo traz o QR Code de uma cobrança, com o endereço dela. A chave solta segura, também a de CNPJ: o golpe abre uma empresa
+  // só para receber.
+  if (lerChavePix(g.pix?.chave)?.tipo === 'cpf') nao('pix_de_pessoa', 'O Pix desta guia é o CPF de uma pessoa.');
+  else if (g.pix && !g.pix.url) nao('pix_sem_cobranca', 'O Pix desta guia é uma chave solta, e não o QR Code de uma cobrança do governo.');
 }
 
 const TITULO_DO_NUNCA: Partial<Record<CodigoDoMotivo, string>> = {

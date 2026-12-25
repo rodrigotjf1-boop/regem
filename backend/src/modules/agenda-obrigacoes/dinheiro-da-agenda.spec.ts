@@ -23,6 +23,8 @@ describe('o valor que se espera', () => {
     expect(vendaDoMes(porDia, '2026-12', HOJE)).toEqual({ centavos: 3_100_000, projetada: true });
     expect([vendaDoMes(porDia, '2026-12', '2026-12-07'), vendaDoMes(porDia, '2027-01', HOJE), vendaDoMes(new Map(), '2026-11', HOJE)]).toEqual([null, null, null]);
     expect(dasPelaVenda(12_000_000, 700_000, 10_000_000)).toBe(840_000);
+    // Sem a venda do mês da última guia, não há com que comparar: nulo, e nunca infinito.
+    expect([dasPelaVenda(12_000_000, 700_000, 0), dasPelaVenda(0, 700_000, 0)]).toEqual([null, null]);
   });
 });
 

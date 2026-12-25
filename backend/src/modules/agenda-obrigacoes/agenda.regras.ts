@@ -56,12 +56,13 @@ export function regimeDaEmpresa(crts: readonly (number | null)[]): Regime {
 // ─── A situação ─────────────────────────────────────────────────────────────────────────────────────────────────────
 
 /** Na ordem da lista. */
-export const SITUACOES = ['atrasada', 'semguia', 'lancada', 'vencelogo', 'prevista', 'paga', 'confirmada', 'entregue'] as const;
+export const SITUACOES = ['atrasada', 'semguia', 'lancada', 'vencelogo', 'prevista', 'paga', 'confirmada', 'entregue', 'fechada'] as const;
 export type Situacao = (typeof SITUACOES)[number];
 export const ROTULO_DA_SITUACAO: Record<Situacao, string> = {
   atrasada: 'Atrasada', semguia: 'Guia não chegou', lancada: 'Guia chegou e lançada', vencelogo: 'Vence logo', prevista: 'Prevista',
-  paga: 'Paga', confirmada: 'Confirmada no governo', entregue: 'Entregue pelo contador',
+  paga: 'Paga', confirmada: 'Confirmada no governo', entregue: 'Entregue pelo contador', fechada: 'Janela fechada',
 };
+/** A janela que fechou não tem filtro: ela só aparece no mês dela, em "Todas". */
 export const FILTROS: readonly { situacao: Situacao | 'todas'; nome: string }[] = [
   { situacao: 'todas', nome: 'Todas' },
   { situacao: 'atrasada', nome: 'Atrasadas' },
@@ -92,7 +93,7 @@ export type Fatos = {
 /** A situação, a mesma em todo lugar: na lista, na contagem, na gaveta e no aviso. */
 export function situacaoDaObrigacao(tipo: Tipo, f: Fatos, hoje: string): Situacao {
   const { especie } = OBRIGACOES[tipo];
-  if (especie === 'escolher') return 'prevista';
+  if (especie === 'escolher') return f.vence < hoje ? 'fechada' : 'prevista';
   if (especie === 'declarar' && f.entregueEm) return 'entregue';
   if (especie === 'pagar' && f.confirmadaEm) return 'confirmada';
   if (especie === 'pagar' && f.pagaEm) return 'paga';
@@ -104,7 +105,7 @@ export function situacaoDaObrigacao(tipo: Tipo, f: Fatos, hoje: string): Situaca
   }
   return faltam <= VENCE_LOGO_DIAS ? 'vencelogo' : 'prevista';
 }
-export const acabou = (s: Situacao): boolean => s === 'paga' || s === 'confirmada' || s === 'entregue';
+export const acabou = (s: Situacao): boolean => s === 'paga' || s === 'confirmada' || s === 'entregue' || s === 'fechada';
 
 /** A guia que chegou e ainda não é conta: falta o presidente lançar, ou ela não confere com a agenda. */
 export type GuiaParada = 'para_lancar' | 'segurada' | null;
@@ -124,6 +125,8 @@ export type LinhaDaAgenda = Identidade & {
   escopo: string;
   situacao: Situacao;
   parada: GuiaParada;
+  /** A guia é uma conta de pé em Contas a pagar: a baixa se dá lá. */
+  naConta: boolean;
   abre: string | null;
   vence: string;
   ultimoDiaSeguro: string | null;
@@ -139,7 +142,7 @@ export type LinhaDaAgenda = Identidade & {
 export type Chip = { tipo: 'janela' | 'pode_vir_maior' | 'guia_para_lancar' | 'guia_segurada'; nome: string };
 export function chipsDaObrigacao(l: LinhaDaAgenda): Chip[] {
   const chips: Chip[] = [];
-  if (l.quemFaz === 'janela') chips.push({ tipo: 'janela', nome: 'Janela de escolha' });
+  if (l.quemFaz === 'janela' && l.situacao !== 'fechada') chips.push({ tipo: 'janela', nome: 'Janela de escolha' });
   if (l.podeVirMaior && !acabou(l.situacao)) chips.push({ tipo: 'pode_vir_maior', nome: 'Pode vir maior' });
   if (l.parada && !acabou(l.situacao))
     chips.push(l.parada === 'segurada' ? { tipo: 'guia_segurada', nome: 'Guia segurada' } : { tipo: 'guia_para_lancar', nome: 'Guia para lançar' });
@@ -151,9 +154,10 @@ const texto = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
 export const ordenarObrigacoes = (L: readonly LinhaDaAgenda[]): LinhaDaAgenda[] =>
   [...L].sort((a, b) => SITUACOES.indexOf(a.situacao) - SITUACOES.indexOf(b.situacao) || texto(a.vence, b.vence) || texto(a.id, b.id));
 
-/** "em 3 dias", "paga em 18/12", "abre em 68 dias" */
+/** "em 3 dias", "paga em 18/12", "abre em 68 dias", "fechou em 31/03" */
 export function quandoDaObrigacao(l: Pick<LinhaDaAgenda, 'situacao' | 'abre' | 'vence' | 'pagaEm' | 'entregueEm'>, hoje: string): string {
   const curto = (dia: string): string => (dia.slice(0, 4) === hoje.slice(0, 4) ? diaBr(dia).slice(0, 5) : diaBr(dia));
+  if (l.situacao === 'fechada') return `fechou em ${curto(l.vence)}`;
   if (l.situacao === 'entregue') return `entregue em ${curto(l.entregueEm as string)}`;
   if (acabou(l.situacao)) return l.pagaEm ? `paga em ${curto(l.pagaEm)}` : 'paga';
   if (l.abre && l.abre > hoje) return `abre ${quandoVence(l.abre, hoje)}`;
@@ -173,7 +177,7 @@ export type FiltroDaAgenda = {
 export function casaComOPeriodo(l: LinhaDaAgenda, periodo: string, hoje: string): boolean {
   const mes = l.vence.slice(0, 7);
   const atual = hoje.slice(0, 7);
-  if (!periodo) return mes >= atual || !acabou(l.situacao);
+  if (!periodo) return l.situacao !== 'fechada' && (mes >= atual || !acabou(l.situacao));
   return periodo === 'depois' ? mes > mesSeguinte(atual) : mes === periodo;
 }
 
@@ -224,7 +228,8 @@ export type OQuePede = { frase: string; itens: { id: string; nome: string; escop
 
 function porquePede(l: LinhaDaAgenda): string {
   const vence = diaEscrito(l.vence);
-  if (l.situacao === 'atrasada') return l.quemFaz === 'contador' ? `Venceu ${vence} · peça o recibo ao contador` : `Venceu ${vence} · pergunte ao contador`;
+  if (l.situacao === 'atrasada')
+    return `Venceu ${vence} · ${l.naConta ? 'a guia está em Contas a pagar' : l.quemFaz === 'contador' ? 'peça o recibo ao contador' : 'pergunte ao contador'}`;
   if (l.parada === 'segurada') return `A guia chegou e ficou segurada · vence ${vence}`;
   if (l.parada === 'para_lancar') return `A guia chegou: falta lançar com o PIN · vence ${vence}`;
   if (l.situacao === 'semguia') return `A guia não chegou · vence ${vence}${l.ultimoDiaSeguro ? ` · último dia seguro ${diaEscrito(l.ultimoDiaSeguro)}` : ''}`;

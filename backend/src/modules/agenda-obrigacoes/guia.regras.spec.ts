@@ -1,4 +1,5 @@
 import { boletoDeTeste, contaDeConsumo, pixDeTeste } from '../contas-a-pagar/contas-pg.teste-spec';
+import { pixDeCobranca } from './agenda-pg.teste-spec';
 import { conferirGuia, ehAMesmaDivida, identidadeDaGuia, lerGuia, type Esperado, type GuiaDigitada, type GuiaLida } from './guia.regras';
 
 // A guia que chegou × a agenda. Os casos são os da aba "A guia e o pagamento" do protótipo.
@@ -61,8 +62,16 @@ describe('a guia que chegou × a agenda', () => {
     expect(motivos(guia({ linhaDigitavel: boleto.linhaDigitavel }), esperado(), true)).toEqual(['nunca', 'outro_codigo']);
     expect(motivos(guia({ linhaDigitavel: contaDeConsumo({ segmento: 3, empresa: '4321', centavos: 1_486_235 }).linhaDigitavel }), esperado(), true)).toEqual(['nunca', 'outro_codigo']);
     expect(motivos(guia({ linhaDigitavel: undefined, pixCopiaECola: pixDeTeste('529.982.247-25'.replace(/\D/g, ''), 'FULANO DE TAL', 1_486_235) }), esperado(), true)).toEqual(['nunca', 'pix_de_pessoa']);
-    expect(motivos(guia({ linhaDigitavel: undefined, pixCopiaECola: pixDeTeste('contato@exemplo.com.br', 'RECEITA', 1_486_235) }))).toEqual(['segurada', 'pix_sem_cobranca']);
     expect(motivos(guia({ valorCentavos: 1_500_000 }), esperado(), true)).toEqual(['nunca', 'valor_do_codigo']);
+  });
+
+  it('a chave Pix solta segura sempre, também a de um CNPJ, e o contador pode confirmar; a cobrança com endereço passa', () => {
+    const comPix = (pixCopiaECola: string) => guia({ linhaDigitavel: undefined, pixCopiaECola });
+    for (const chave of ['contato@exemplo.com.br', '12345678000195', '11222333000181', '+5521999990000']) {
+      const solta = comPix(pixDeTeste(chave, 'RECEITA', 1_486_235));
+      expect([chave, motivos(solta), motivos(solta, esperado(), true)[0]]).toEqual([chave, ['segurada', 'pix_sem_cobranca'], 'confere']);
+    }
+    expect(motivos(comPix(pixDeCobranca('pix.exemplo.gov.br/cobranca/1', 1_486_235)))).toEqual(['confere']);
   });
 
   it('o FGTS é só por Pix, e o consignado pode deixar a guia mais alta', () => {

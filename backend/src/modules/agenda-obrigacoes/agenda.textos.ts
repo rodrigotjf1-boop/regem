@@ -17,9 +17,14 @@ const noDiaEscrito = (dia: string): string => `${[0, 6].includes(diaDaSemanaDe(d
 /** Os textos falam com quem paga. Para o gerente, quem paga é o presidente. */
 export const paraQuemLe = (texto: string, presidente: boolean): string => (presidente ? texto : texto.replace(/\bVocê (paga|emite)\b/g, 'O presidente $1').replace(/\bvocê paga\b/g, 'o presidente paga'));
 
+/** A guia que virou conta tem a baixa em Contas a pagar; o resto (o salário, o 13º, a guia não lançada), aqui, com o PIN. */
+const ondeDarBaixa = (naConta: boolean, presidente: boolean): string =>
+  naConta ? 'A guia está em Contas a pagar. Se já foi paga, a baixa se dá lá.' : `Se já foi paga, ${presidente ? 'dê baixa com o PIN' : 'o presidente dá baixa com o PIN'}.`;
+
 export function faixaDaObrigacao(l: LinhaDaAgenda, presidente: boolean, prova: string | null = null): Faixa {
   const declaracao = OBRIGACOES[l.tipo].especie === 'declarar';
   const vence = diaEscrito(l.vence);
+  if (l.situacao === 'fechada') return { tom: 'info', titulo: `A janela fechou em ${diaBr(l.vence)}`, texto: 'Se ficou dúvida sobre o que foi escolhido, pergunte ao contador.' };
   if (l.quemFaz === 'janela')
     return { tom: 'info', titulo: `Janela de ${diaBr(l.abre as string)} a ${diaBr(l.vence)}`, texto: 'Quem escolhe é você com o contador. O Regem leva as perguntas.' };
   if (l.situacao === 'entregue') return { tom: 'ok', titulo: `Entregue pelo contador em ${diaBr(l.entregueEm as string)}`, texto: prova ?? 'O recibo está anotado aqui.' };
@@ -28,7 +33,7 @@ export function faixaDaObrigacao(l: LinhaDaAgenda, presidente: boolean, prova: s
   if (l.situacao === 'atrasada')
     return declaracao
       ? { tom: 'critico', titulo: `Venceu ${vence} e falta o recibo`, texto: 'Se o contador já entregou, junte o recibo. Se não, pergunte a ele hoje.' }
-      : { tom: 'critico', titulo: `Venceu ${vence} e não foi paga`, texto: presidente ? 'Se já foi paga, dê baixa com o PIN.' : 'Se já foi paga, o presidente dá baixa com o PIN.' };
+      : { tom: 'critico', titulo: `Venceu ${vence} e não foi paga`, texto: ondeDarBaixa(l.naConta, presidente) };
   if (l.parada === 'segurada') return { tom: 'atencao', titulo: 'A guia chegou e ficou segurada', texto: `Vence ${vence}. Veja o que não bate e pergunte ao contador.` };
   if (l.parada === 'para_lancar') return { tom: 'ouro', titulo: 'A guia chegou e bate com a agenda', texto: `Vence ${vence}. Lance com o PIN, e ela entra em Contas a pagar.` };
   if (l.situacao === 'semguia')
@@ -72,6 +77,7 @@ export const saudacao = (quem: string | null, empresa: string): string => {
 
 /** A pergunta que cada situação pede. A pessoa lê e muda antes de mandar. */
 export function perguntaAoContador(l: LinhaDaAgenda, inicio: string, segurada: readonly Motivo[] = []): string {
+  if (l.situacao === 'fechada') return `${inicio} Sobre: ${l.nome}. A janela fechou em ${diaBr(l.vence)}. O que ficou escolhido para a empresa?`;
   if (l.quemFaz === 'janela') return perguntasDaJanela(l.tipo, l, inicio);
   const venceu = l.situacao === 'atrasada' ? 'que venceu' : 'que vence';
   const pede = segurada.length ? `A guia que chegou não bate com a agenda. ${segurada.map((m) => m.texto).join(' ')} Pode conferir?`

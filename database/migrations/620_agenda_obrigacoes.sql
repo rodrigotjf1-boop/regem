@@ -93,7 +93,9 @@ create table if not exists obrigacao (
   criado_em             timestamptz not null default clock_timestamp(),
   updated_at            timestamptz not null default clock_timestamp(),
   constraint ck_obrigacao_competencia check (competencia ~ '^20[0-9]{2}(-(0[1-9]|1[0-2]))?$'),
-  constraint ck_obrigacao_lugar check ((unidade_id is null) = (lugar = 'empresa' or lugar ~ '^[0-9A-Z]{8}$')),
+  -- O lugar é a própria loja da linha; sem loja, a empresa ou a raiz do CNPJ.
+  constraint ck_obrigacao_lugar check (
+    case when unidade_id is null then lugar = 'empresa' or lugar ~ '^[0-9A-Z]{8}$' else lugar = unidade_id::text end),
   constraint ck_obrigacao_contador check (
     contador_disse is null or (contador_disse in ('confere', 'outra_data', 'nao_tem') and (contador_disse = 'outra_data') = (contador_data is not null))),
   constraint ck_obrigacao_valor check (coalesce(valor_centavos, 1) > 0 and coalesce(bruta_centavos, 1) > 0 and coalesce(paga_centavos, 1) > 0)

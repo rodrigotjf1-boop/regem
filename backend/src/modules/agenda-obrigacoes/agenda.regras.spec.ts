@@ -12,7 +12,8 @@ const linha = (mais: Partial<LinhaDaAgenda>): LinhaDaAgenda => {
   const tipo = mais.tipo ?? 'das';
   const l = {
     tipo, competencia: '2026-12', lugar: 'empresa', lojaId: null, nome: 'DAS de dezembro', sub: 'A guia única do Simples', escopo: 'Empresa toda', situacao: 'prevista' as const, parada: null,
-    abre: null, vence: '2027-01-20', ultimoDiaSeguro: '2027-01-19', pagaEm: null, entregueEm: null, quemFaz: quemFazAObrigacao(tipo), valorCentavos: 2_130_000, estimado: true, podeVirMaior: false, ...mais,
+    naConta: false, abre: null, vence: '2027-01-20', ultimoDiaSeguro: '2027-01-19', pagaEm: null, entregueEm: null, quemFaz: quemFazAObrigacao(tipo), valorCentavos: 2_130_000, estimado: true,
+    podeVirMaior: false, ...mais,
   };
   return { ...l, id: idDaObrigacao(l) };
 };
@@ -47,6 +48,21 @@ describe('agenda de impostos e obrigações: a lista', () => {
     expect(de('dctfweb', { vence: '2026-12-22' })).toBe('atrasada');
     expect(de('dctfweb', { vence: '2026-12-22', entregueEm: '2026-12-20' })).toBe('entregue');
     expect(de('janela_ibs_cbs', { vence: '2027-03-31' })).toBe('prevista');
+  });
+
+  it('a janela que fechou sai da lista de sempre e das contagens: só aparece no mês dela, dizendo quando fechou', () => {
+    const [ultimoDia, depois] = ['2027-03-31', '2027-04-03'];
+    const situacao = (hoje: string) => situacaoDaObrigacao('janela_ibs_cbs', fatos({ vence: '2027-03-31' }), hoje);
+    expect([situacao(ultimoDia), situacao('2027-04-01'), situacao(depois)]).toEqual(['prevista', 'fechada', 'fechada']);
+    const janela = linha({ tipo: 'janela_ibs_cbs', competencia: '2027', nome: 'IBS e CBS dentro ou fora do Simples', abre: '2027-03-01', vence: '2027-03-31', valorCentavos: null, situacao: situacao(depois) });
+    const L = [janela, linha({ competencia: '2027-03', nome: 'DAS de março', vence: '2027-04-20' })];
+    const ids = (periodo?: string) => filtrarObrigacoes(L, { periodo }, depois).map((l) => l.tipo);
+    expect([ids(), ids('2027-04'), ids('2027-03')]).toEqual([['das'], ['das'], ['janela_ibs_cbs']]);
+    expect(contarObrigacoes(filtrarObrigacoes(L, {}, depois))).toMatchObject({ todas: 1, prevista: 1, fechada: 0 });
+    expect(quandoDaObrigacao(janela, depois)).toBe('fechou em 31/03');
+    expect(faixaDaObrigacao(janela, true).titulo).toBe('A janela fechou em 31/03/2027');
+    expect([chipsDaObrigacao(janela), oQuePedeVoce([janela]).itens]).toEqual([[], []]);
+    expect(perguntaAoContador(janela, 'Olá!')).toBe('Olá! Sobre: IBS e CBS dentro ou fora do Simples. A janela fechou em 31/03/2027. O que ficou escolhido para a empresa?');
   });
 
   it('o que pede você: a declaração que vence logo é com o contador, e a guia parada pede sempre', () => {
@@ -108,7 +124,11 @@ describe('agenda de impostos e obrigações: a lista', () => {
 describe('agenda de impostos e obrigações: as frases', () => {
   it('a faixa diz a mesma coisa que a situação', () => {
     expect(faixaDaObrigacao(linha({ situacao: 'semguia' }), true)).toMatchObject({ tom: 'atencao', titulo: 'A guia não chegou', texto: expect.stringContaining('último dia seguro é terça, 19/01') });
-    expect(faixaDaObrigacao(linha({ situacao: 'atrasada', vence: '2026-12-21' }), true).titulo).toBe('Venceu segunda, 21/12 e não foi paga');
+    const venceu = linha({ situacao: 'atrasada', vence: '2026-12-21' });
+    expect(faixaDaObrigacao(venceu, true)).toMatchObject({ titulo: 'Venceu segunda, 21/12 e não foi paga', texto: 'Se já foi paga, dê baixa com o PIN.' });
+    // A guia que já é conta tem a baixa lá: a frase aponta o lugar certo.
+    expect(faixaDaObrigacao({ ...venceu, naConta: true }, true)).toMatchObject({ titulo: 'Venceu segunda, 21/12 e não foi paga', texto: 'A guia está em Contas a pagar. Se já foi paga, a baixa se dá lá.' });
+    expect(oQuePedeVoce([venceu, { ...venceu, naConta: true }]).itens.map((i) => i.porque)).toEqual(['Venceu segunda, 21/12 · pergunte ao contador', 'Venceu segunda, 21/12 · a guia está em Contas a pagar']);
     expect(faixaDaObrigacao(linha({ tipo: 'dctfweb', situacao: 'atrasada', vence: '2026-12-21' }), true).titulo).toBe('Venceu segunda, 21/12 e falta o recibo');
     expect(faixaDaObrigacao(linha({ parada: 'segurada' }), true).titulo).toBe('A guia chegou e ficou segurada');
     expect(faixaDaObrigacao(linha({ tipo: 'salario', situacao: 'vencelogo' }), false).texto).toBe('O presidente paga, no banco.');
