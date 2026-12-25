@@ -4480,6 +4480,11 @@ export const vencimentoMandado = pgTable('vencimento_mandado', {
   resolvidoPor: uuid('resolvido_por'),
   resolvidoPorNome: text('resolvido_por_nome'),
   criadoEm: timestamp('criado_em', { withTimezone: true }).notNull().defaultNow(),
+  leitura: jsonb('leitura'),
+  lidoEm: timestamp('lido_em', { withTimezone: true }),
+  lendoEm: timestamp('lendo_em', { withTimezone: true }),
+  tentativas: integer('tentativas').notNull().default(0),
+  juntoDe: uuid('junto_de'),
 });
 
 export const vencimentoConsumo = pgTable('vencimento_consumo', {

@@ -12,7 +12,8 @@
 --   `vencimento_papel.vence_em` e `folga_dias`: quem só lê aquela tabela continua certo. Papel sem linha aqui tem a data única
 --   de sempre.
 -- `vencimento_mandado`: a caixa do presidente (LD-5) — o papel que o gerente recebeu e não pode abrir. O arquivo só existe
---   enquanto espera; guardado ou descartado, sai daqui.
+--   enquanto espera; guardado ou descartado, sai daqui, com o que foi lido dele (`leitura`: a tela e o Mister leem uma vez só). As
+--   fotos das páginas de um papel viram um arquivo: cada foto fica "juntado", apontando para ele, sem o arquivo dela.
 -- `vencimento_consumo`: luz, água e gás, um por loja, tipo e mês (LD-8). A comparação é por dia de leitura.
 -- `vencimento_leitura_ajuste`: os ajustes da leitura, um por empresa, só do presidente. Sem linha valem os de fábrica.
 -- `ponto_afastamento`: quem, o primeiro dia e quantos dias (LD-9) — nunca o motivo, a doença nem a foto do papel.
@@ -130,7 +131,17 @@ create table if not exists vencimento_mandado (
   resolvido_por uuid,
   resolvido_por_nome text,
   criado_em timestamptz not null default clock_timestamp(),
-  constraint ck_vencimento_mandado_situacao check (situacao in ('esperando', 'guardado', 'descartado')),
+  -- O que saiu da última leitura, e quando. Nulo: ninguém leu ainda.
+  leitura jsonb,
+  lido_em timestamptz,
+  -- A vez de quem lê sozinho (o Mister), e quantas vezes tentou.
+  lendo_em timestamptz,
+  tentativas integer not null default 0,
+  -- O arquivo em que esta foto entrou.
+  junto_de uuid references vencimento_mandado(id) on delete cascade,
+  constraint ck_vencimento_mandado_situacao check (situacao in ('esperando', 'guardado', 'descartado', 'juntado')),
+  constraint ck_vencimento_mandado_junto check ((situacao = 'juntado') = (junto_de is not null)),
+  constraint ck_vencimento_mandado_leitura check (leitura is null or (situacao = 'esperando' and lido_em is not null)),
   constraint ck_vencimento_mandado_por_onde check (por_onde in ('web', 'whatsapp')),
   constraint ck_vencimento_mandado_mime
     check (arquivo_mime is null or arquivo_mime in ('image/jpeg', 'image/png', 'image/webp', 'application/pdf')),
@@ -145,6 +156,7 @@ create unique index if not exists uq_vencimento_mandado_arquivo
   on vencimento_mandado (tenant_id, unidade_id, arquivo_sha256) where situacao = 'esperando';
 create index if not exists ix_vencimento_mandado_lista on vencimento_mandado (tenant_id, criado_em) where situacao = 'esperando';
 create index if not exists ix_vencimento_mandado_papel on vencimento_mandado (papel_id) where papel_id is not null;
+create index if not exists ix_vencimento_mandado_junto on vencimento_mandado (junto_de) where junto_de is not null;
 
 create table if not exists vencimento_consumo (
   id uuid primary key default gen_random_uuid(),
