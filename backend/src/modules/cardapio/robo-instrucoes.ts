@@ -1253,7 +1253,9 @@ export function instrucoesDoMessenger(dados: DadosDasInstrucoes, fluxo?: unknown
 // ferramenta nova ("sem cebola" era caso para a equipe); a mudança de item e de endereço pelo caminho que a plataforma tem (no
 // iFood, o cliente pede pela tela do pedido e a loja tem 5 minutos; na 99, a equipe); o que ele JÁ pediu pelo app
 // (mudancaPedidaNoApp); e a alergia, que vai à cozinha e à equipe.
-export const VERSAO_DO_CHAT = '2026-12-25.c6';
+// .c7 (25/12, G6 da rodada de 25/12 — ERR-1985): a hora do pedido agendado é a da ENTREGA. O atendente lia "agendado para…, a loja começa
+// a preparar perto da hora" e respondia "não tenho previsão de chegada" a quem perguntava que horas chega.
+export const VERSAO_DO_CHAT = '2026-12-25.c7';
 
 export type DadosDoChat = DadosDasInstrucoes & {
   /** A plataforma da conversa (o nome que o texto usa). */
@@ -1294,7 +1296,7 @@ function oPedidoNoChat(n: ReturnType<typeof nomesDaPlataforma>, teste: boolean):
     '- "O que eu pedi?", "vocês viram que é sem cebola?": responda pelos itens e pela observacao. "Já está pago?", "vai ter troco?": responda pelo pagamento. Nunca invente item nem observação que não estão ali.',
     `- "Cadê meu pedido?", "já saiu?": responda pela situacao, por saiuAs e pela previsao. Se houver respostaPronta, você pode mandá-la como está. Quando quemEntrega = plataforma, o entregador é ${n.doApp}: diga que dá para acompanhar pelo app.`,
     '- "Vai atrasar?", "está demorando": antes de sair, responda pela hora que o app prometeu (prometidoAte) e pela situação. Se vier atrasadoMin, já passou da hora: peça desculpa em uma frase e diga a situação; se vier motivoDoAtraso, diga o motivo (cozinhaCheia = a cozinha está com muitos pedidos agora; chuva = a chuva está atrasando as entregas). Não chame a equipe só por isso.',
-    '- agendadoPara: o pedido é agendado e a loja ainda vai começar — diga que está agendado para aquela hora (ex.: agendado para hoje às 19:30), nunca que está em preparo.',
+    '- agendadoPara: a hora marcada da entrega (ou da retirada) de um pedido agendado, que a loja ainda vai começar. Diga essa hora (ex.: a entrega está marcada para hoje às 19:30), nunca que está em preparo nem que não há previsão: quem pergunta a que horas chega ouve a hora marcada.',
     '- Pedido cancelado: diga o motivoCancelamento quando vier; sem ele, diga só que foi cancelado. Reembolso é com a equipe (veja NUNCA PROMETA).',
     '- Nunca invente horário nem prometa um prazo que não está no pedido. Sem previsao nem prometidoAte, diga só a situação.',
     '- Se o campo pedido vier vazio, você não sabe a situação: não invente — diga que vai pedir para a equipe olhar e use chamar_atendente.',

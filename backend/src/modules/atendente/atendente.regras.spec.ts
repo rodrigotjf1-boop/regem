@@ -1343,6 +1343,38 @@ describe('a 21ª rodada (.f78): o link de acompanhar (C2, C16), "amanhã" não �
     );
   });
 
+  it('C18 da rodada de 25/12 (ERR-1984): "pelo link você vê a situação do pedido" é de acompanhar — o do cardápio não é buscado nem entra', () => {
+    const c18 = 'Enquanto isso, pelo link você vê a situação do pedido. Como a chuva deixou a pista molhada, a entrega está levando um pouco mais.';
+    expect(anunciaLinkDoCardapioSemEndereco(c18)).toBe(false);
+    expect(porOLinkAnunciado(c18, CARDAPIO, null)).toBe(c18);
+    expect(porOLinkAnunciado(c18, CARDAPIO, ACOMPANHAR)).toBe(`${c18}\n${ACOMPANHAR}`);
+    for (const t of ['Por este link dá para ver o andamento.', 'Neste link você confere o status da entrega.', 'Pelo link aparece a situação dele.'])
+      expect([t, anunciaLinkDoCardapioSemEndereco(t)]).toEqual([t, false]);
+  });
+
+  it('ERR-1984: com o pedido consultado nesta resposta, a linha que não diz de que link fala leva o de acompanhar; a de pedir, o do cardápio', () => {
+    for (const t of ['É só abrir o link 👇', 'Por este link você vê tudo 👇']) {
+      expect([t, anunciaLinkDoCardapioSemEndereco(t, ACOMPANHAR)]).toEqual([t, false]);
+      // O link da loja, que veio junto do horário (consultar_loja), não vence o do pedido.
+      expect([t, porOLinkAnunciado(t, CARDAPIO, ACOMPANHAR, false)]).toEqual([t, t.replace('👇', `👇\n${ACOMPANHAR}`)]);
+      // A IA pediu o link do cardápio (link_personalizado): é dele que ela fala.
+      expect([t, porOLinkAnunciado(t, CARDAPIO, ACOMPANHAR)]).toEqual([t, t.replace('👇', `👇\n${CARDAPIO}`)]);
+      // Sem pedido consultado, como era.
+      expect([t, anunciaLinkDoCardapioSemEndereco(t)]).toEqual([t, true]);
+      expect([t, porOLinkAnunciado(t, CARDAPIO, null, false)]).toEqual([t, t.replace('👇', `👇\n${CARDAPIO}`)]);
+    }
+    for (const t of [
+      'Pode montar outro pedido por este link 👇',
+      'Para pedir de novo, é só abrir o link 👇',
+      'As fotos estão neste link 👇',
+      'Os acompanhamentos você vê por este link 👇',
+      'Aqui está o cardápio 👇',
+    ]) {
+      expect([t, anunciaLinkDoCardapioSemEndereco(t, ACOMPANHAR)]).toEqual([t, true]);
+      expect([t, porOLinkAnunciado(t, CARDAPIO, ACOMPANHAR, false)]).toEqual([t, t.replace('👇', `👇\n${CARDAPIO}`)]);
+    }
+  });
+
   it('B11: "Amanhã 10:45 da manhã" com a IA mandando "amanhã 10:45" — o "da manhã" vai junto (o "manha" de "amanhã" não conta)', () => {
     expect(horarioComOPeriodoDoCliente({ acao: 'agendar', observacao: 'amanhã 10:45' }, 'Amanhã 10:45 da manhã, por favor.')).toEqual({
       acao: 'agendar',

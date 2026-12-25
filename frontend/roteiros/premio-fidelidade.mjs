@@ -57,6 +57,11 @@ const CATEGORIAS = [
   { id: 'cat-p', nome: 'Porções', descricao: null, imagemRef: null },
 ];
 const TAXA = 6;
+// A caixinha das ofertas como o servidor a manda (`frasesPromocoes`, promocoes-cardapio.ts): a frase e o apoio, nunca um objeto vazio.
+const OFERTAS = {
+  frase: 'Receber promoções de Loja de demonstração pelo WhatsApp',
+  apoio: 'Desmarque se não quiser. Para sair depois, responda SAIR ou desligue no seu Perfil.',
+};
 
 // O plano como a loja o escreve: o nome é a regra inteira (comprido demais para título) e um dos marcados saiu do cardápio.
 const NOME_DO_PLANO = 'A cada 10 pedidos com um combo, o próximo trio é por nossa conta';
@@ -141,7 +146,7 @@ export default async function roteiroPremioFidelidade({ nav, base, ok, foto, lar
     const resgatados = [];
     const menu = {
       ...MENU_BASE,
-      loja: { ...MENU_BASE.loja, interesse: false, pagamentos: ['pix'], fidelidadeAtiva: true, cupomNaoSomaComPremio: true, ...loja },
+      loja: { ...MENU_BASE.loja, interesse: false, pagamentos: ['pix'], promocoes: OFERTAS, fidelidadeAtiva: true, cupomNaoSomaComPremio: true, ...loja },
       tipos: { delivery: entrega, retirada: true, local: false },
       abertoPorTipo: { entrega, retirada: true, local: false },
       bairros: entrega ? [{ id: BAIRRO, nome: 'Centro', taxa: TAXA }] : [],
@@ -539,21 +544,25 @@ export default async function roteiroPremioFidelidade({ nav, base, ok, foto, lar
       });
     }
   }
-  await caso('ponto: sem o cliente', 375, 'fluxo', { identificado: false }, async ({ page, onde }) => {
-    const chips = await dizem(page, '.f-strip span.g', `Com 10 pontos, você ganha ${RECOMPENSA}`);
-    ok(ha(chips, `Com 10 pontos, você ganha ${RECOMPENSA}`), `${onde} · a vitrine diz a regra e o prêmio (${chips.join(' | ')})`);
-    await porNaSacola(page, 'Batata rústica');
-    await abrirSacola(page);
-    const contato = await irAte(page, 'Retirada e contato');
-    await contato.locator('#lp-nome').fill('Cliente de Exemplo');
-    await contato.locator('#lp-tel').fill('21900000001');
-    const pagamento = await irAte(page, PAGAMENTO);
-    const texto = limpo(await pagamento.locator('.c-fid').innerText());
-    ok(
-      igual(texto, `Fidelidade Cada pedido com um item de Combos soma 1 ponto. Com 10 pontos, você ganha ${RECOMPENSA}.`),
-      `${onde} · o fechamento diz a regra, sem prometer o ponto (${texto})`,
-    );
-  });
+  // Sem saber quem é, a tela não promete o ponto (o intervalo da loja é por cliente): com o item no pedido ela diz a regra; sem ele, o que falta.
+  for (const [nome, item, frase] of [
+    ['sem o cliente', 'Combo da casa', 'Cada pedido com um item de Combos soma 1 ponto.'],
+    ['sem o cliente nem o item', 'Batata rústica', 'Para somar 1 ponto, ponha no pedido um item de Combos.'],
+  ]) {
+    await caso(`ponto: ${nome}`, 375, 'fluxo', { identificado: false }, async ({ page, onde, semBarra }) => {
+      const chips = await dizem(page, '.f-strip span.g', `Com 10 pontos, você ganha ${RECOMPENSA}`);
+      ok(ha(chips, `Com 10 pontos, você ganha ${RECOMPENSA}`), `${onde} · a vitrine diz a regra e o prêmio (${chips.join(' | ')})`);
+      await porNaSacola(page, item);
+      await abrirSacola(page);
+      const contato = await irAte(page, 'Retirada e contato');
+      await contato.locator('#lp-nome').fill('Cliente de Exemplo');
+      await contato.locator('#lp-tel').fill('21900000001');
+      await semBarra('contato, com a caixinha das ofertas');
+      const pagamento = await irAte(page, PAGAMENTO);
+      const texto = limpo(await pagamento.locator('.c-fid').innerText());
+      ok(igual(texto, `Fidelidade ${frase} Com 10 pontos, você ganha ${RECOMPENSA}.`), `${onde} · o fechamento não promete o ponto (${texto})`);
+    });
+  }
 
   // ── A vitrine de quem ainda junta pontos ──────────────────────────────────────────────────────────────────────────────
   for (const [tema, sel, frase] of [
