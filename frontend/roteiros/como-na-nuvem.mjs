@@ -37,20 +37,26 @@ export async function servirComoNaNuvem(direto) {
   const alvo = new URL(direto);
   const agente = new http.Agent({ keepAlive: true, maxSockets: 64 });
   const servidor = http.createServer((req, res) => {
-    const pedido = http.request(
-      { host: alvo.hostname, port: alvo.port, method: req.method, path: req.url, headers: { ...req.headers, host: NUVEM }, agent: agente },
-      (r) => {
-        const h = { ...r.headers };
-        if (h['content-security-policy']) h['content-security-policy'] = semAsRegras(h['content-security-policy'], 'report-uri', 'upgrade-insecure-requests');
-        res.writeHead(r.statusCode, h);
-        r.pipe(res);
-      },
-    );
-    pedido.on('error', (e) => {
-      if (!res.headersSent) res.writeHead(502, { 'content-type': 'text/plain; charset=utf-8' });
-      res.end(`o Next do PC não respondeu: ${e.message}`);
-    });
-    req.pipe(pedido);
+    const mandar = (agent) => {
+      const pedido = http.request(
+        { host: alvo.hostname, port: alvo.port, method: req.method, path: req.url, headers: { ...req.headers, host: NUVEM }, agent },
+        (r) => {
+          const h = { ...r.headers };
+          if (h['content-security-policy']) h['content-security-policy'] = semAsRegras(h['content-security-policy'], 'report-uri', 'upgrade-insecure-requests');
+          res.writeHead(r.statusCode, h);
+          r.pipe(res);
+        },
+      );
+      pedido.on('error', (e) => {
+        // O Next fecha a conexão que ficou uns segundos parada, e o pedido que sai por ela nesse instante volta sem ter sido lido: vai de
+        // novo, por uma conexão nova. Sem isso, de vez em quando a página vinha 502 e o roteiro só dizia "tempo estourado" (ERR-1997).
+        if (pedido.reusedSocket && !res.headersSent && ['GET', 'HEAD'].includes(req.method)) return void mandar(false).end();
+        if (!res.headersSent) res.writeHead(502, { 'content-type': 'text/plain; charset=utf-8' });
+        res.end(`o Next do PC não respondeu: ${e.message}`);
+      });
+      return pedido;
+    };
+    req.pipe(mandar(agente));
   });
   // Só neste PC. O Chrome abre "localhost" primeiro pelo IPv6; num PC sem ele, pelo IPv4.
   const escutar = (host) =>
