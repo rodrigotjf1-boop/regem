@@ -48,5 +48,5 @@ export class ArquivoAssinadoGrandeEmPortugues implements NestInterceptor {
 /** Os interceptadores do envio (a tradução por fora, o multer com o limite por dentro) — os mesmos na rota e no teste. */
 export const ENVIO_DO_ARQUIVO_ASSINADO = [
   ArquivoAssinadoGrandeEmPortugues,
-  FileInterceptor('arquivo', { limits: { fileSize: LIMITE_DO_ARQUIVO_ASSINADO, files: 1, fields: 5, fieldSize: 1024 } }),
+  FileInterceptor('arquivo', { defParamCharset: 'utf8', limits: { fileSize: LIMITE_DO_ARQUIVO_ASSINADO, files: 1, fields: 5, fieldSize: 1024 } }),
 ] as const;

@@ -102,7 +102,7 @@ export class EstoqueController {
   @Post('itens/importar/previa')
   @Roles('presidente', 'gerente')
   @RequirePerm('estoque', 'criar')
-  @UseInterceptors(FileInterceptor('file', { limits: { fileSize: 5 * 1024 * 1024 } }))
+  @UseInterceptors(FileInterceptor('file', { defParamCharset: 'utf8', limits: { fileSize: 5 * 1024 * 1024 } }))
   importarPrevia(
     @CurrentUser() user: AuthUser,
     @UnidadeAtual() atual: string | null,
